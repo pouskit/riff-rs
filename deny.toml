@@ -4,8 +4,8 @@ no-default-features = false
 
 [advisories]
 yanked = "warn"
-# cargo-deny 0.20 ne propose pas "warn" pour unmaintained : "workspace" échoue
-# seulement pour les dépendances directes, les transitives ne bloquent pas.
+# cargo-deny 0.20 has no "warn" option for unmaintained: "workspace" fails
+# only for direct dependencies, transitive ones do not block.
 unmaintained = "workspace"
 unsound = "workspace"
 ignore = []
@@ -26,13 +26,13 @@ allow = [
   "0BSD",
 ]
 confidence-threshold = 0.8
-# Presse-papiers d'iced (window_clipboard). BSL-1.0 : aucune obligation pour un binaire distribué.
+# iced clipboard (window_clipboard). BSL-1.0: no obligations for a distributed binary.
 exceptions = [
   { allow = ["BSL-1.0"], crate = "clipboard-win" },
   { allow = ["BSL-1.0"], crate = "error-code" },
-  # Icône de zone de notification sous Linux (tray-icon). Domaine public.
+  # Linux system tray icon (tray-icon). Public domain.
   { allow = ["Unlicense"], crate = "ksni" },
-  # Transport iroh (iroh-relay) : cibles WebAssembly seulement, présentes dans le graphe du lock. Domaine public.
+  # iroh transport (iroh-relay): WebAssembly-only targets, present in the lockfile graph. Public domain.
   { allow = ["Unlicense"], crate = "async_io_stream" },
   { allow = ["Unlicense"], crate = "pharos" },
   { allow = ["Unlicense"], crate = "ws_stream_wasm" },
@@ -41,7 +41,7 @@ exceptions = [
 [bans]
 multiple-versions = "warn"
 wildcards = "allow"
-# Les jokers (sentry-*) ne fonctionnent pas dans cargo-deny 0.20 : noms explicites.
+# Wildcards (sentry-*) do not work in cargo-deny 0.20: explicit names required.
 deny = [
   { crate = "sentry", reason = "télémétrie" },
   { crate = "sentry-core", reason = "télémétrie" },

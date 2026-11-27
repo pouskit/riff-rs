@@ -6,11 +6,11 @@ on:
   pull_request:
   workflow_dispatch:
 
-# Droits minimaux : lecture du dépôt seulement. Aucun secret n'est utilisé.
+# Minimal permissions: repository read only. No secrets used.
 permissions:
   contents: read
 
-# Annule les exécutions obsolètes d'une même branche ou pull request.
+# Cancel superseded runs for the same branch or pull request.
 concurrency:
   group: ci-${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
@@ -37,7 +37,7 @@ jobs:
       - run: cargo fmt --all --check
 
   lint:
-    name: check et clippy (${{ matrix.os }})
+    name: check and clippy (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
     timeout-minutes: 60
     strategy:
@@ -50,17 +50,17 @@ jobs:
           persist-credentials: false
       - name: Toolchain
         run: rustup toolchain install stable --profile minimal --component clippy --no-self-update && rustup default stable
-      - name: Dépendances système Linux
+      - name: Linux system dependencies
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update
-          # pkg-config : localisation des bibliothèques C par les crates *-sys.
-          # libasound2-dev : alsa-sys (cpal, sortie audio).
-          # libdbus-1-dev : libdbus-sys (keyring, souvlaki).
-          # libwayland-dev, libxkbcommon-dev : wayland-sys et xkbcommon-dl (iced, winit). Déduit, non vérifié :
-          # à retirer si le premier passage réel montre qu'ils sont inutiles.
-          # x11 et wayland d'iced : x11-dl (build.rs, pkg-config tolérant), wayland-sys (dlopen, build.rs sans sonde)
-          # et xkbcommon-dl (dlopen, sans build.rs) n'exigent pas de paquet -dev de plus. Déduit, non vérifié.
+          # pkg-config: C library discovery by *-sys crates.
+          # libasound2-dev: alsa-sys (cpal, audio output).
+          # libdbus-1-dev: libdbus-sys (keyring, souvlaki).
+          # libwayland-dev, libxkbcommon-dev: wayland-sys and xkbcommon-dl (iced, winit). Inferred, unverified:
+          # remove if the first real run shows they are unnecessary.
+          # iced x11 and wayland: x11-dl (build.rs, lenient pkg-config), wayland-sys (dlopen, build.rs without probe)
+          # and xkbcommon-dl (dlopen, no build.rs) do not require extra -dev packages. Inferred, unverified.
           sudo apt-get install -y --no-install-recommends pkg-config libasound2-dev libdbus-1-dev libwayland-dev libxkbcommon-dev
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       - run: cargo check --workspace --all-targets --locked
@@ -80,14 +80,14 @@ jobs:
           persist-credentials: false
       - name: Toolchain
         run: rustup toolchain install stable --profile minimal --no-self-update && rustup default stable
-      - name: Dépendances système Linux
+      - name: Linux system dependencies
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update
-          # Mêmes paquets que le job lint (voir ses commentaires).
+          # Same packages as the lint job (see its comments).
           sudo apt-get install -y --no-install-recommends pkg-config libasound2-dev libdbus-1-dev libwayland-dev libxkbcommon-dev
-      # ffmpeg et ffprobe : 7 tests de services/download_fixture_tests.rs sortent par `return;` sans rien
-      # vérifier quand l'un des deux manque. Le contrôle ci-dessous fait échouer le job à la place.
+      # ffmpeg and ffprobe: 7 tests in services/download_fixture_tests.rs return early without asserting anything
+      # when either is missing. The check below fails the job instead.
       - name: ffmpeg (Linux)
         if: runner.os == 'Linux'
         run: sudo apt-get install -y --no-install-recommends ffmpeg
@@ -97,14 +97,14 @@ jobs:
       - name: ffmpeg (Windows)
         if: runner.os == 'Windows'
         run: choco install ffmpeg --no-progress -y
-      - name: Contrôle ffmpeg et ffprobe
+      - name: Check ffmpeg and ffprobe
         run: |
           ffmpeg -version | head -n 1
           ffprobe -version | head -n 1
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-      # Inclut le test à deux processus de l'instance unique (riff-app/tests/single_instance.rs) sous Windows.
-      # ICED_TEST_BACKEND=tiny-skia : les runners n'ont pas de GPU. Sans cela, iced_test crée un moteur wgpu qui
-      # panique (Linux : « Create new headless renderer ») ou plante (Windows : STATUS_ACCESS_VIOLATION, tests/fonts.rs).
+      # Includes the two-process single-instance test (riff-app/tests/single_instance.rs) on Windows.
+      # ICED_TEST_BACKEND=tiny-skia: runners have no GPU. Without this, iced_test creates a wgpu engine that
+      # panics (Linux: "Create new headless renderer") or crashes (Windows: STATUS_ACCESS_VIOLATION, tests/fonts.rs).
       - env:
           ICED_TEST_BACKEND: tiny-skia
         run: cargo test --workspace --locked --no-fail-fast
@@ -122,7 +122,7 @@ jobs:
       - uses: taiki-e/install-action@fe3acb53a98b62c772db35de75ce0e4595e7ca8c # v2.90.8
         with:
           tool: cargo-deny@0.20.2
-      # Télécharge la base d'advisories RustSec (réseau, normal en CI).
+      # Downloads the RustSec advisory database (network access, normal in CI).
       - run: cargo deny --workspace --locked check
 
   audit:
@@ -138,12 +138,12 @@ jobs:
       - uses: taiki-e/install-action@fe3acb53a98b62c772db35de75ce0e4595e7ca8c # v2.90.8
         with:
           tool: cargo-audit
-      # Les avertissements « non maintenue » et « unsound » ne font pas échouer (aucune option -D) ;
-      # seules les vulnérabilités connues bloquent.
+      # "unmaintained" and "unsound" warnings do not fail the job (no -D flag);
+      # only known vulnerabilities block.
       - run: cargo audit
 
   no-telemetry:
-    name: absence de télémétrie
+    name: no telemetry
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -153,7 +153,7 @@ jobs:
       - name: Toolchain
         run: rustup toolchain install stable --profile minimal --no-self-update && rustup default stable
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-      # Vérifie Cargo.lock contre la liste de crates de télémétrie de deny.toml.
+      # Checks Cargo.lock against the telemetry crate banlist in deny.toml.
       - run: cargo test -p riff-core --test no_telemetry --locked
 
   build-release:
@@ -170,15 +170,15 @@ jobs:
           persist-credentials: false
       - name: Toolchain
         run: rustup toolchain install stable --profile minimal --no-self-update && rustup default stable
-      - name: Dépendances système Linux
+      - name: Linux system dependencies
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update
-          # Mêmes paquets que le job lint (voir ses commentaires).
+          # Same packages as the lint job (see its comments).
           sudo apt-get install -y --no-install-recommends pkg-config libasound2-dev libdbus-1-dev libwayland-dev libxkbcommon-dev
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       - run: cargo build --release --workspace --locked
-      # Rien n'est publié : artefact interne conservé 7 jours.
+      # Nothing is published: internal artifact retained for 7 days.
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: riff-app-${{ runner.os }}

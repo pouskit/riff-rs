@@ -1,43 +1,43 @@
-# Plugins de Riff (Rhai)
+# Riff plugins (Rhai)
 
-Les plugins de cette version de Riff sont écrits en [Rhai](https://rhai.rs), un petit langage de script embarqué, à la syntaxe proche de Rust et de JavaScript. **Les plugins JavaScript de Riff ne sont pas compatibles** : voir [PORTAGE.md](PORTAGE.md) pour les réécrire.
+Plugins in this version of Riff are written in [Rhai](https://rhai.rs), a small embedded scripting language with syntax similar to Rust and JavaScript. **Riff JavaScript plugins are incompatible**: see [PORTAGE.md](PORTAGE.md) to rewrite them.
 
-Un plugin ne peut rien faire d'autre que ce que cette page décrit : aucun accès aux fichiers, au réseau, aux processus ou à l'interface. Il ne voit que les fonctions de l'API ci-dessous, et seulement celles des permissions qu'il déclare.
+A plugin cannot do anything beyond what this page describes: no filesystem, network, process, or UI access. It only sees the API functions below, and only those for the permissions it declares.
 
-## Installer, activer, retirer
-- Les plugins sont dans `<dossier de données>/plugins/`. Réglages, catégorie **Plugins** : *Importer un plugin* (copie d'un fichier `.rhai` après vérification), *Ouvrir le dossier*, *Nouveau plugin*, *Modifier*, interrupteur d'activation, croix de suppression.
-- Les permissions d'un plugin sont affichées dans la liste **avant** son activation. Un plugin importé n'est jamais activé d'office.
-- L'activation est liée au contenu exact du fichier (empreinte SHA-256). Si le fichier change (mise à jour, modification dans l'éditeur), le plugin s'arrête et attend une nouvelle activation, après relecture de ses permissions.
-- Au premier lancement, l'exemple `hello.rhai` est copié dans le dossier, désactivé.
-- Les fichiers `.js` du dossier sont listés « incompatibles » et ne sont jamais exécutés.
+## Installing, enabling, removing
+- Plugins live in `<data directory>/plugins/`. Settings, **Plugins** category: *Import plugin* (copies a `.rhai` file after validation), *Open folder*, *New plugin*, *Edit*, enable toggle, delete cross.
+- A plugin's permissions are displayed in the list **before** it is enabled. An imported plugin is never enabled automatically.
+- Activation is bound to the exact file contents (SHA-256 hash). If the file changes (update, edit in the editor), the plugin stops and waits for re-activation after its permissions are reviewed again.
+- On first launch, the `hello.rhai` example is copied into the folder, disabled.
+- `.js` files in the folder are listed as "incompatible" and never executed.
 
-## Forme d'un plugin
-Un fichier `.rhai` d'au plus 1 Mo, au nom fait de lettres et chiffres ASCII, `.`, `_`, `-` et espaces (`^[A-Za-z0-9._ -]+\.rhai$`). Il commence par un en-tête en commentaires :
+## Plugin structure
+A `.rhai` file of at most 1 MB, whose filename consists of ASCII letters and digits, `.`, `_`, `-`, and spaces (`^[A-Za-z0-9._ -]+\.rhai$`). It starts with a comment header:
 
 ```rhai
 // @name Hello
-// @author Moi
+// @author Me
 // @version 1.0.0
-// @description Notification au changement de titre.
+// @description Notification on track change.
 // @permissions notify
 ```
 
-`@name` est obligatoire. `@permissions` liste, séparées par des virgules, des permissions parmi `queue`, `library`, `search`, `shuffle`, `notify`. Sans `@permissions` : aucune permission. Une permission inconnue rend le fichier invalide.
+`@name` is required. `@permissions` lists comma-separated permissions from `queue`, `library`, `search`, `shuffle`, `notify`. Without `@permissions`: no permissions. An unknown permission makes the file invalid.
 
-Le plugin déclare ensuite des fonctions **par leur nom** ; Riff les appelle quand il le faut :
+The plugin then defines functions **by name**; Riff calls them when needed:
 
-| Fonction | Appelée | Budget |
+| Function | Called | Budget |
 |---|---|---|
-| `on_ready()` | à l'activation | 500 ms |
-| `on_play()`, `on_pause()` | au début et à l'arrêt de la lecture | 500 ms |
-| `on_trackchange(track)` | à chaque nouveau titre (`track` est une carte, ou `()`) | 500 ms |
-| `shuffle_pick(ctx)` | en lecture aléatoire, pour choisir le titre suivant (permission `shuffle`) | 3 s |
-| `stop()` | à la désactivation | 500 ms |
+| `on_ready()` | on activation | 500 ms |
+| `on_play()`, `on_pause()` | when playback starts and pauses | 500 ms |
+| `on_trackchange(track)` | on each new track (`track` is a map, or `()`) | 500 ms |
+| `shuffle_pick(ctx)` | in shuffle mode, to pick the next track (`shuffle` permission) | 3 s |
+| `stop()` | on deactivation | 500 ms |
 
-Une fonction absente n'est simplement pas appelée.
+A missing function is simply not called.
 
-### État : `this`
-Les fonctions d'un script Rhai ne voient pas les variables globales. L'état du plugin est donc la carte `this`, disponible dans toutes les fonctions ci-dessus et conservée entre les appels :
+### State: `this`
+Functions in a Rhai script cannot see global variables. The plugin's state is therefore the `this` map, available in all functions above and persisted across calls:
 
 ```rhai
 fn on_play() {
@@ -46,49 +46,49 @@ fn on_play() {
 }
 ```
 
-`this` est enregistré dans `plugins/state/<fichier>.json` (au plus 256 Ko, écriture atomique) et relu à l'activation suivante. Les clés qui commencent par `_` restent en mémoire et ne sont pas enregistrées (pratique pour un cache). Une fonction d'aide peut lire et modifier `this` si on l'appelle comme une méthode : `this.aide(x)`.
+`this` is saved to `plugins/state/<file>.json` (at most 256 KB, atomic write) and loaded on the next activation. Keys starting with `_` stay in memory and are not saved (useful for a cache). A helper function can read and modify `this` if called as a method: `this.helper(x)`.
 
-Les instructions placées hors des fonctions sont réévaluées avant chaque appel : réservez-les aux constantes, ou mettez vos réglages dans une fonction (`fn cfg() { #{ ... } }`).
+Statements placed outside functions are re-evaluated before every call: reserve them for constants, or put your settings in a function (`fn cfg() { #{ ... } }`).
 
 ## API
-Une fonction protégée par une permission **n'existe pas** dans le moteur sans cette permission ; l'appeler donne l'erreur « permission refusée : <permission> ».
+A permission-guarded function **does not exist** in the engine without that permission; calling it returns the error `permission refusée : <permission>` (permission denied).
 
-| Fonction | Permission | Rôle |
+| Function | Permission | Role |
 |---|---|---|
-| `track()` | aucune | titre en cours (carte) ou `()` |
-| `is_playing()` | aucune | lecture en cours |
-| `same_track(a, b)` | aucune | même titre (plateforme et identifiant, sinon URL, sinon titre, artiste et durée) |
-| `random()` | aucune | nombre de 0 (inclus) à 1 (exclu) |
-| `log(message)` | aucune | ligne dans le journal de Riff, masquée des jetons (20 lignes par 10 s au plus) |
-| `queue()` | `queue` | file de lecture (2 000 titres au plus) |
-| `queue_index()` | `queue` | position du titre en cours dans la file, ou `()` |
-| `queue_context()` | `queue` | `"queue"`, `"radio"` ou `"wave"` |
-| `queue_append(pistes)` | `queue` | ajoute les titres absents de la file (50 par appel), renvoie ceux ajoutés |
-| `favorites()`, `history()` | `library` | titres aimés, historique (lecture seule) |
-| `search(q)`, `search(q, #{ limit, platform })` | `search` | recherche par Riff, `limit` de 1 à 30 (10 par défaut) |
-| `vibe(corps)` | `search` | recommandations, même corps que `/api/vibe` |
-| `shuffle_on()` | `shuffle` | lecture aléatoire activée |
-| `notify(message)`, `notify(message, type)` | `notify` | notification (`info`, `success`, `warning`, `error`), 200 caractères, 5 par 10 s ; renvoie `false` si refusée |
+| `track()` | none | current track (map) or `()` |
+| `is_playing()` | none | whether playback is active |
+| `same_track(a, b)` | none | same track (platform and ID, else URL, else title, artist, and duration) |
+| `random()` | none | number from 0 (inclusive) to 1 (exclusive) |
+| `log(message)` | none | line in Riff's log, with tokens redacted (at most 20 lines per 10 s) |
+| `queue()` | `queue` | playback queue (at most 2,000 tracks) |
+| `queue_index()` | `queue` | current track index in the queue, or `()` |
+| `queue_context()` | `queue` | `"queue"`, `"radio"`, or `"wave"` |
+| `queue_append(tracks)` | `queue` | appends tracks not already in the queue (50 per call), returns those added |
+| `favorites()`, `history()` | `library` | liked tracks, history (read-only) |
+| `search(q)`, `search(q, #{ limit, platform })` | `search` | search through Riff, `limit` from 1 to 30 (default 10) |
+| `vibe(body)` | `search` | recommendations, same body as `/api/vibe` |
+| `shuffle_on()` | `shuffle` | whether shuffle is enabled |
+| `notify(message)`, `notify(message, type)` | `notify` | notification (`info`, `success`, `warning`, `error`), 200 chars, 5 per 10 s; returns `false` if rejected |
 
-Un titre est une carte aux seuls champs `id`, `title`, `artist`, `album`, `duration`, `platform`, `url` et `thumbnail` (adresses en `https://` seulement). Aucun chemin local, cookie ou identifiant de compte n'est transmis. Un titre ajouté par `queue_append` doit avoir un `title` et un `id` ou une `url`.
+A track is a map with only the fields `id`, `title`, `artist`, `album`, `duration`, `platform`, `url`, and `thumbnail` (`https://` URLs only). No local path, cookie, or account ID is passed. A track added via `queue_append` must have a `title` and either an `id` or a `url`.
 
-`ctx` de `shuffle_pick` : `#{ queue, queue_index, context, current }`. La fonction renvoie un titre de la file, ou `()` pour laisser Riff tirer au hasard. Riff attend 3,5 s au plus, puis tire au hasard ; il le fait aussi si le titre renvoyé n'est pas dans la file.
+`ctx` for `shuffle_pick`: `#{ queue, queue_index, context, current }`. The function returns a track from the queue, or `()` to let Riff pick randomly. Riff waits at most 3.5 s, then picks randomly; it also does so if the returned track is not in the queue.
 
-`search` et `vibe` passent par Riff (mêmes serveurs et mêmes contrôles que la recherche de l'application), 30 appels par minute au plus ; au-delà, elles renvoient une liste vide. L'attente d'une réponse (10 s au plus) ne compte pas dans le budget du plugin.
+`search` and `vibe` go through Riff (same servers and checks as the app's search), at most 30 calls per minute; beyond that, they return an empty list. Waiting for a response (at most 10 s) does not count against the plugin's time budget.
 
-Langage disponible : opérateurs, chaînes, tableaux, cartes, boucles, fonctions et fermetures de Rhai, fonctions mathématiques. Absents : `eval`, `import` de fichiers, `sleep`, `exit`, heure, E/S. `print` et `debug` n'affichent rien : utilisez `log`.
+Available language features: Rhai operators, strings, arrays, maps, loops, functions, and closures, math functions. Unavailable: `eval`, file `import`, `sleep`, `exit`, time, I/O. `print` and `debug` produce no output: use `log`.
 
-## Limites et sécurité
-- Chaque plugin a son propre moteur Rhai et son propre fil d'exécution (aucun fil, aucun coût sans plugin actif). Il n'est jamais exécuté sur le fil de l'interface ni sur celui de l'audio.
-- Limites : temps (tableau ci-dessus), opérations (40 000 par milliseconde de budget), 32 niveaux d'appels, expressions de profondeur 64 (32 dans une fonction), chaînes de 256 Ko, tableaux et cartes de 10 000 éléments, 1 024 variables, 512 fonctions, aucun module.
-- Un appel qui dépasse son budget désactive le plugin aussitôt ; trois erreurs de suite aussi. La raison est affichée et retenue : le plugin reste désactivé au lancement suivant.
-- La désactivation interrompt l'appel en cours, appelle `stop()`, puis détruit le moteur : aucun redémarrage de Riff n'est nécessaire.
-- La mémoire d'un plugin n'a pas de plafond global (Rhai n'en a pas) : elle est bornée indirectement par les tailles ci-dessus.
-- Un plugin Rhai partage le processus de Riff : son isolement repose sur la surface de l'API et sur ces limites, pas sur une séparation matérielle.
+## Limits and security
+- Each plugin has its own Rhai engine and its own worker thread (no thread and zero cost with no active plugin). It never runs on the UI thread or the audio thread.
+- Limits: time (table above), operations (40,000 per ms of budget), 32 call stack levels, expression depth 64 (32 inside a function), 256 KB strings, 10,000-element arrays and maps, 1,024 variables, 512 functions, no modules.
+- A call exceeding its budget immediately disables the plugin; three consecutive errors do as well. The reason is displayed and persisted: the plugin remains disabled on the next launch.
+- Deactivation aborts the running call, calls `stop()`, then destroys the engine: no restart of Riff is needed.
+- A plugin's memory has no global cap (Rhai has none): it is bounded indirectly by the size limits above.
+- A Rhai plugin shares Riff's process: its isolation relies on the API surface and these limits, not hardware separation.
 
-## Éditeur
-*Modifier* ou *Nouveau plugin* ouvre l'éditeur de code : coloration (grammaire Rust, la plus proche de Rhai), ligne et colonne du curseur, recherche (`Ctrl+F`, suivant, précédent, remplacer, tout remplacer, casse), enregistrement (`Ctrl+S`) avec vérification de la syntaxe. Un fichier modifié affiche `•` ; fermer sans enregistrer demande confirmation. L'éditeur ouvre les fichiers jusqu'à **128 Ko** : au-delà, l'ouverture bloquerait l'interface plus de 100 ms (mesure : 77 ms à 128 Ko, 616 ms à 1 Mo, en release). Un plugin plus gros fonctionne, mais se modifie dans un autre éditeur. Pas de colonne de numéros de ligne : la position du curseur est dans la barre d'état.
+## Editor
+*Edit* or *New plugin* opens the code editor: syntax highlighting (Rust grammar, closest to Rhai), cursor line and column, search (`Ctrl+F`, next, previous, replace, replace all, case sensitivity), save (`Ctrl+S`) with syntax validation. A modified file shows `•`; closing without saving asks for confirmation. The editor opens files up to **128 KB**: beyond that, opening would block the UI for over 100 ms (measured: 77 ms at 128 KB, 616 ms at 1 MB, release build). A larger plugin still works, but must be edited in an external editor. No line-number gutter: cursor position is shown in the status bar.
 
-## Exemples
-- [`examples/hello.rhai`](examples/hello.rhai) : notification à chaque nouveau titre.
-- [`examples/better-shuffle.rhai`](examples/better-shuffle.rhai) : portage de Better Shuffle (modes `classic`, `spotify`, `smart`).
+## Examples
+- [`examples/hello.rhai`](examples/hello.rhai): notification on each new track.
+- [`examples/better-shuffle.rhai`](examples/better-shuffle.rhai): port of Better Shuffle (`classic`, `spotify`, `smart` modes).

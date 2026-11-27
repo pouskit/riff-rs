@@ -36,11 +36,11 @@ windows = { version = "0.62", features = [
 
 [dev-dependencies]
 tokio = { version = "1", features = ["test-util"] }
-# Auto-dépendance : active `replay` pour les tests seulement (les builds normaux ne la voient pas).
+# Self-dependency: enables `replay` for tests only (normal builds do not see it).
 riff-core = { path = ".", features = ["replay"] }
 
 [features]
-# Rejeu de fixtures HTTP pour les tests. Jamais par défaut, jamais dans un build de release.
+# HTTP fixture replay for tests. Never enabled by default, never in a release build.
 replay = []
 
 [lints]

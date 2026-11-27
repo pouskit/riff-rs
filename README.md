@@ -2,59 +2,59 @@
 
 [![CI](https://github.com/pouskit/riff-rs/actions/workflows/ci.yml/badge.svg)](https://github.com/pouskit/riff-rs/actions/workflows/ci.yml)
 [![Release](https://img.shields.io/github/v/release/pouskit/riff-rs)](https://github.com/pouskit/riff-rs/releases/latest)
-[![Licence MIT](https://img.shields.io/badge/licence-MIT-blue)](LICENSE)
+[![MIT License](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
 
-**Lecteur de musique de bureau, 100 % Rust, léger, rapide et sans télémétrie.**
+**Desktop music player, 100% Rust, lightweight, fast, and telemetry-free.**
 
-Riff réunit YouTube, YouTube Music, SoundCloud et tes fichiers locaux dans une seule application native : interface [iced](https://github.com/iced-rs/iced), moteur audio en Rust, aucun navigateur embarqué, aucun JavaScript.
+Riff brings YouTube, YouTube Music, SoundCloud, and your local files together in a single native application: [iced](https://github.com/iced-rs/iced) UI, Rust audio engine, no embedded browser, no JavaScript.
 
-## Points forts
-- **Léger.** Environ 110 Mo de RAM au repos, démarrage en 350 ms, installeur de 13,5 Mo ([mesures](docs/BENCHMARKS.md)).
-- **Un seul lecteur pour tout.** Recherche et lecture YouTube, YouTube Music, SoundCloud et fichiers locaux, mélangés librement dans une même playlist.
-- **Jam.** Écoute partagée par Internet avec jusqu'à 7 amis : file commune, lecture, pause et déplacement synchronisés, connexion directe chiffrée de bout en bout (`iroh`), code d'invitation à copier.
-- **Son.** Égaliseur 10 bandes, réverbération, distorsion, compresseur, normalisation, fondu enchaîné.
-- **Paroles.** Synchronisées (lrclib, Genius, Kugou, NetEase, Musixmatch), mode karaoké, textes de droite à gauche, traduction optionnelle.
-- **Respect de la vie privée.** Zéro télémétrie, paramètres de suivi retirés des adresses, secrets dans le coffre du système ([détails](docs/PRIVACY.md)).
+## Highlights
+- **Lightweight.** Around 110 MB of RAM at idle, 350 ms startup, 13.5 MB installer ([benchmarks](docs/BENCHMARKS.md)).
+- **One player for everything.** Search and play from YouTube, YouTube Music, SoundCloud, and local files, freely mixed in the same playlist.
+- **Jam.** Shared listening over the Internet with up to 7 friends: shared queue, synchronized play, pause, and seek, end-to-end encrypted direct connection (`iroh`), copyable invite code.
+- **Audio.** 10-band equalizer, reverb, distortion, compressor, normalization, crossfade.
+- **Lyrics.** Synchronized (lrclib, Genius, Kugou, NetEase, Musixmatch), karaoke mode, right-to-left text, optional translation.
+- **Privacy-respecting.** Zero telemetry, tracking parameters stripped from URLs, secrets stored in the system keyring ([details](docs/PRIVACY.md)).
 
-## Fonctions
-- Bibliothèque, favoris, titres bloqués, historique, file de lecture, téléchargements hors ligne, minuterie de veille.
-- Reprise au lancement : file, titre et position retrouvés.
-- Import de playlists Spotify, Apple Music, Yandex Music, Deezer, SoundCloud, YouTube et de fichiers d'export.
-- Visuels, fond de pochette flou, bannières et pochettes par titre, thèmes et éditeur de thème, fenêtre compacte.
-- Discord Rich Presence personnalisable, scrobbling Last.fm, contrôles multimédias du système, zone de notification, raccourcis globaux, lancement avec Windows.
-- Plugins en [Rhai](https://rhai.rs), dans un bac à sable sans accès aux fichiers ni au réseau ([API](docs/plugins/README.md)).
-- Interface en anglais, français, russe et ukrainien.
-- Commande `riff-app lyrics` : la ligne de paroles courante dans un terminal.
+## Features
+- Library, favorites, blocked tracks, history, playback queue, offline downloads, sleep timer.
+- Resume on startup: queue, current track, and position restored.
+- Playlist import from Spotify, Apple Music, Yandex Music, Deezer, SoundCloud, YouTube, and export files.
+- Visualizers, blurred cover background, per-track banners and covers, themes and theme editor, compact window.
+- Customizable Discord Rich Presence, Last.fm scrobbling, system media controls, system tray, global hotkeys, launch with Windows.
+- Plugins in [Rhai](https://rhai.rs), sandboxed with no filesystem or network access ([API](docs/plugins/README.md)).
+- Interface in English, French, Russian, and Ukrainian.
+- `riff-app lyrics` command: outputs the current lyrics line in a terminal.
 
 ## Installation
-Télécharge l'installeur depuis la page [Releases](https://github.com/pouskit/riff-rs/releases/latest).
+Download the installer from the [Releases](https://github.com/pouskit/riff-rs/releases/latest) page.
 
-| Système | Paquet | État |
+| OS | Package | Status |
 |---|---|---|
-| Windows 10/11 x64 | `riff-app_<version>_x64-setup.exe` | Pris en charge |
-| Linux x64 | AppImage | Expérimental (jamais testé à l'écran) |
-| macOS | dmg | Expérimental (jamais testé à l'écran) |
+| Windows 10/11 x64 | `riff-app_<version>_x64-setup.exe` | Supported |
+| Linux x64 | AppImage | Experimental (never tested on screen) |
+| macOS | dmg | Experimental (never tested on screen) |
 
-Les paquets ne sont pas signés par un certificat de code. Vérifie l'empreinte SHA-256 avant de les lancer et compare-la au fichier `SHA256SUMS` de la release :
+Packages are not signed with a code-signing certificate. Verify the SHA-256 checksum before running them and compare it against the release's `SHA256SUMS` file:
 
-- Windows (PowerShell) : `Get-FileHash .\<fichier> -Algorithm SHA256`
-- macOS : `shasum -a 256 <fichier>`
-- Linux : `sha256sum <fichier>`
+- Windows (PowerShell): `Get-FileHash .\<file> -Algorithm SHA256`
+- macOS: `shasum -a 256 <file>`
+- Linux: `sha256sum <file>`
 
-Windows affiche alors « Windows a protégé votre ordinateur » : clique sur « Informations complémentaires », puis « Exécuter quand même ». Sous macOS, autorise l'ouverture dans Réglages Système, Confidentialité et sécurité.
+Windows will then display "Windows protected your PC": click "More info", then "Run anyway". On macOS, allow opening in System Settings, Privacy & Security.
 
-**Mises à jour.** Riff ne contacte GitHub que sur ton clic (« À propos », désactivable). Sous Windows, l'installation d'une mise à jour vérifie sa signature minisign et son SHA-256 avant de la lancer ; un fichier non signé est refusé.
+**Updates.** Riff only contacts GitHub when you click ("About", can be disabled). On Windows, installing an update verifies its minisign signature and SHA-256 before launching it; an unsigned file is rejected.
 
-## Compiler depuis les sources
-Prérequis : Rust 1.97 ou plus récent.
+## Building from source
+Prerequisites: Rust 1.97 or newer.
 
 ```
 cargo build --release -p riff-app
 ```
 
-Le binaire est `target/release/riff-app` (`riff-app.exe` sous Windows). Sous Linux (Debian, Ubuntu) : `pkg-config libasound2-dev libdbus-1-dev libwayland-dev libxkbcommon-dev`.
+The binary is `target/release/riff-app` (`riff-app.exe` on Windows). On Linux (Debian, Ubuntu): `pkg-config libasound2-dev libdbus-1-dev libwayland-dev libxkbcommon-dev`.
 
-Vérifications :
+Checks:
 
 ```
 cargo fmt --all --check
@@ -63,27 +63,27 @@ cargo test --workspace --locked --no-fail-fast
 cargo deny --workspace --locked check
 ```
 
-Architecture : `riff-app` (interface iced), `riff-audio` (décodage `symphonia`, sortie `cpal`, effets), `riff-core` (services, bibliothèque, réseau), `riff-plugins` (moteur Rhai).
+Architecture: `riff-app` (iced UI), `riff-audio` (`symphonia` decoding, `cpal` output, DSP effects), `riff-core` (services, library, networking), `riff-plugins` (Rhai engine).
 
-## Données
-Dossier de données : `%LOCALAPPDATA%\Riff (natif)` (Windows), `~/Library/Application Support/Riff (natif)` (macOS), `~/.local/share/riff-native` et `~/.config/riff-native` (Linux). La variable `RIFF_DATA_DIR` le remplace. Au premier lancement, Riff propose d'importer les données d'une installation de Riff (Electron) existante, en lecture seule.
+## Data
+Data directory: `%LOCALAPPDATA%\Riff (natif)` (Windows), `~/Library/Application Support/Riff (natif)` (macOS), `~/.local/share/riff-native` and `~/.config/riff-native` (Linux). The `RIFF_DATA_DIR` environment variable overrides it. On first launch, Riff offers to import data from an existing Riff (Electron) installation, read-only.
 
-## Prochaines étapes
-- Corriger la navigation dans les réglages et ajouter la lecture directe depuis les cartes de l'accueil.
-- Améliorer la file automatique : moins de répétition de l'album ou des favoris, mode découverte de titres similaires hors favoris.
-- Notifications de sortie pour les artistes suivis.
-- Connexion à un compte YouTube Music : favoris synchronisés et suggestions sur l'accueil (selon les API disponibles).
-- Audits complets de sécurité et de performance.
-- Validation à l'écran sous Linux et macOS.
+## Next steps
+- Fix navigation in settings and add direct playback from home cards.
+- Improve auto-queue: less repetition from the current album or favorites, discovery mode for similar tracks outside favorites.
+- Release notifications for followed artists.
+- YouTube Music account sign-in: synchronized favorites and home suggestions (depending on available APIs).
+- Full security and performance audits.
+- On-screen validation on Linux and macOS.
 
-Suivi détaillé : [CHANGELOG](CHANGELOG.md).
+Detailed tracking: [CHANGELOG](CHANGELOG.md).
 
-## Limites connues
-- Pas d'arbre d'accessibilité (limite d'iced 0.14.0) : un lecteur d'écran ne peut pas utiliser l'application.
-- Flux SoundCloud chiffrés (FairPlay) non lisibles.
-- Plugins JavaScript de Riff (Electron) non compatibles : ils se réécrivent en Rhai ([guide](docs/plugins/PORTAGE.md)).
-- Traductions russe et ukrainienne non relues par un locuteur.
-- Kugou et NetEase sont interrogés en `http://` clair.
+## Known limitations
+- No accessibility tree (iced 0.14.0 limitation): a screen reader cannot use the application.
+- Encrypted SoundCloud streams (FairPlay) cannot be played.
+- Riff (Electron) JavaScript plugins are incompatible: they must be rewritten in Rhai ([guide](docs/plugins/PORTAGE.md)).
+- Russian and Ukrainian translations have not been reviewed by a native speaker.
+- Kugou and NetEase are queried over plaintext `http://`.
 
-## Licence
-MIT. Riff est dérivé de [Riff](https://github.com/rootscripts/riff) (Electron, MIT) : Copyright (c) 2026 rootscripts et Copyright (c) 2026 Pouskit. Voir [LICENSE](LICENSE) et [NOTICE.md](NOTICE.md). La licence couvre ce code, pas les conditions d'utilisation des services tiers ([docs/SERVICES.md](docs/SERVICES.md)).
+## License
+MIT. Riff is derived from [Riff](https://github.com/rootscripts/riff) (Electron, MIT): Copyright (c) 2026 rootscripts and Copyright (c) 2026 Pouskit. See [LICENSE](LICENSE) and [NOTICE.md](NOTICE.md). The license covers this code, not the terms of service of third-party services ([docs/SERVICES.md](docs/SERVICES.md)).

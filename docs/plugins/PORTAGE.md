@@ -1,51 +1,51 @@
-# Porter un plugin JavaScript de Riff vers Rhai
+# Porting a JavaScript Riff plugin to Rhai
 
-Les plugins JavaScript de Riff ne fonctionnent pas dans cette version : Riff n'embarque plus de moteur JavaScript ni de page web. Dans l'original, un plugin était exécuté par `new Function('Riff', 'plugin', code)` dans la fenêtre de l'application, avec un accès complet au DOM, à `localStorage`, à `fetch` et à l'élément audio, sans permission. Un plugin Rhai déclare ses permissions et ne voit que l'API décrite dans [README.md](README.md).
+JavaScript plugins from Riff do not work in this version: Riff no longer embeds a JavaScript engine or web page. In the original, a plugin ran via `new Function('Riff', 'plugin', code)` inside the app window, with full access to the DOM, `localStorage`, `fetch`, and the audio element, without permissions. A Rhai plugin declares its permissions and sees only the API described in [README.md](README.md).
 
-## Correspondance de l'API
+## API mapping
 
-| JavaScript (Riff) | Rhai | Remarque |
+| JavaScript (Riff) | Rhai | Note |
 |---|---|---|
-| en-tête `@name`, `@author`, `@version`, `@description` | identique, en commentaires `//` | ajouter `@permissions` |
-| `Riff.on('ready', fn)` | `fn on_ready()` | fonction nommée, pas de rappel |
+| header `@name`, `@author`, `@version`, `@description` | identical, in `//` comments | add `@permissions` |
+| `Riff.on('ready', fn)` | `fn on_ready()` | named function, no callback |
 | `Riff.on('play', fn)` | `fn on_play()` | |
 | `Riff.on('pause', fn)` | `fn on_pause()` | |
 | `Riff.on('trackchange', fn)` | `fn on_trackchange(track)` | |
-| objet renvoyé `{ stop() {...} }` | `fn stop()` | |
-| `Riff.toast(message, type)` | `notify(message, type)` | permission `notify`, 5 par 10 s |
+| returned object `{ stop() {...} }` | `fn stop()` | |
+| `Riff.toast(message, type)` | `notify(message, type)` | `notify` permission, 5 per 10 s |
 | `Riff.getTrack()` | `track()` | |
 | `Riff.isPlaying()` | `is_playing()` | |
 | `Riff.sameTrack(a, b)` | `same_track(a, b)` | |
-| `Riff.shuffle.setProvider(fn)` | `fn shuffle_pick(ctx)` | permission `shuffle` ; renvoyer `()` au lieu de `null` |
-| `Riff.shuffle.isOn()` | `shuffle_on()` | permission `shuffle` |
-| `Riff.queue.get()` | `queue()` | permission `queue` |
-| `Riff.queue.getIndex()` | `queue_index()` | permission `queue` |
-| `Riff.queue.getContext()` | `queue_context()` | `"queue"`, `"radio"` ou `"wave"` : l'origine de la file (recherche, playlist) n'est pas connue |
-| `Riff.queue.append(pistes)` | `queue_append(pistes)` | permission `queue`, 50 titres par appel |
-| `Riff.library.favorites()` | `favorites()` | permission `library` |
-| `Riff.library.history()` | `history()` | permission `library` |
-| `await Riff.api.search(q, { limit, platform, signal })` | `search(q, #{ limit, platform })` | permission `search` ; appel bloquant (10 s au plus), pas de `signal` |
-| `await Riff.api.vibe(corps)` | `vibe(corps)` | permission `search` |
-| `Riff.storage.get(clé, défaut)` / `set(clé, valeur)` | `this.clé` | état enregistré automatiquement ; clés `_…` non enregistrées |
+| `Riff.shuffle.setProvider(fn)` | `fn shuffle_pick(ctx)` | `shuffle` permission; return `()` instead of `null` |
+| `Riff.shuffle.isOn()` | `shuffle_on()` | `shuffle` permission |
+| `Riff.queue.get()` | `queue()` | `queue` permission |
+| `Riff.queue.getIndex()` | `queue_index()` | `queue` permission |
+| `Riff.queue.getContext()` | `queue_context()` | `"queue"`, `"radio"`, or `"wave"`: queue origin (search, playlist) is unknown |
+| `Riff.queue.append(tracks)` | `queue_append(tracks)` | `queue` permission, 50 tracks per call |
+| `Riff.library.favorites()` | `favorites()` | `library` permission |
+| `Riff.library.history()` | `history()` | `library` permission |
+| `await Riff.api.search(q, { limit, platform, signal })` | `search(q, #{ limit, platform })` | `search` permission; blocking call (at most 10 s), no `signal` |
+| `await Riff.api.vibe(body)` | `vibe(body)` | `search` permission |
+| `Riff.storage.get(key, default)` / `set(key, value)` | `this.key` | state saved automatically; `_…` keys not saved |
 | `Math.random()` | `random()` | |
 | `console.log(...)` | `log(message)` | |
-| `Riff.audio()` | aucun | pas d'élément audio : le moteur audio est natif |
-| `Riff.query(sélecteur)` | aucun | pas de DOM |
-| `Riff.addStyle(css)`, `style[data-plugin]` | aucun | pas de CSS : les thèmes natifs (Réglages, Thèmes personnalisés) les remplacent |
-| `fetch`, `localStorage`, `setTimeout`, `Promise` | aucun | pas de réseau direct, pas de minuteur ; l'état passe par `this` |
-| CSS personnalisé `riff_custom_css`, `riff_custom_css_backup` | non repris | remplacés par les thèmes natifs |
+| `Riff.audio()` | none | no audio element: the audio engine is native |
+| `Riff.query(selector)` | none | no DOM |
+| `Riff.addStyle(css)`, `style[data-plugin]` | none | no CSS: native themes (Settings, Custom themes) replace them |
+| `fetch`, `localStorage`, `setTimeout`, `Promise` | none | no direct network, no timers; state lives in `this` |
+| Custom CSS `riff_custom_css`, `riff_custom_css_backup` | not ported | replaced by native themes |
 
-## Ce qui change dans l'écriture
-- **Pas de rappels enregistrés** : les fermetures de Rhai ne partagent pas l'état comme celles de JavaScript. Riff appelle des fonctions par leur nom.
-- **Pas d'asynchrone** : `search` et `vibe` attendent leur réponse. Le budget de temps du plugin ne compte pas cette attente. Un travail réseau lancé « sans attendre » en JavaScript se fait dans un événement suivant (voir Better Shuffle).
-- **Pas de variables globales modifiables** : l'état vit dans `this`. Une fonction d'aide qui doit le modifier s'appelle `this.aide(...)`.
-- **Valeurs** : `null`/`undefined` deviennent `()`. Un tableau ou une carte passé à une fonction est copié ; pour le modifier sur place, appeler la fonction comme une méthode (`tableau.echanger(i, j)`, `this` y désigne le tableau).
-- **Syntaxe** : `let`, `fn`, `if`/`else` sans parenthèses obligatoires, cartes `#{ clé: valeur }`, chaînes avec interpolation entre accents graves `` `titre : ${t.title}` ``, `for x in tableau`, `for i in 0..n`.
+## Writing differences
+- **No registered callbacks**: Rhai closures do not share state the way JavaScript closures do. Riff calls functions by name.
+- **No async**: `search` and `vibe` block until their response arrives. The plugin's time budget does not count this wait. Fire-and-forget network work in JavaScript is done in a subsequent event (see Better Shuffle).
+- **No mutable globals**: state lives in `this`. A helper function that needs to mutate it is called as `this.helper(...)`.
+- **Values**: `null`/`undefined` become `()`. An array or map passed to a function is copied; to mutate it in place, call the function as a method (`array.swap(i, j)`, where `this` refers to the array).
+- **Syntax**: `let`, `fn`, `if`/`else` without required parentheses, maps `#{ key: value }`, interpolated strings in backticks `` `track: ${t.title}` ``, `for x in array`, `for i in 0..n`.
 
-## Exemple : Better Shuffle
-`better-shuffle.js` (317 lignes) devient [`examples/better-shuffle.rhai`](examples/better-shuffle.rhai). Mêmes modes (`classic`, `spotify`, `smart`) et mêmes réglages (`artistsToExpand` 4, `perArtist` 10, `maxExpand` 50, `smartEvery` 3, `smartBatch` 10). Différences :
-- le mode se choisit dans la fonction `default_mode()` du fichier (le clic droit sur le bouton de mélange demandait le DOM) ; changer le fichier demande de réactiver le plugin ;
-- l'apprentissage des titres passés avant 30 s (`skipSec`) n'est pas porté : il lisait la position de l'élément audio ; le goût (`taste`) reste lu et enregistré, les favoris comptent dans le score du mode `smart` ;
-- l'élargissement de la recherche ne se déclenche que si `ctx.context == "search"`, ce que Riff natif ne signale pas encore (`queue_context()` ne connaît que `queue`, `radio`, `wave`) ;
-- la recherche et les recommandations, lancées sans attendre en JavaScript, sont faites au changement de titre qui suit la création de la session ;
-- les marques visuelles sur le bouton de mélange (`addStyle`) ne sont pas portées.
+## Example: Better Shuffle
+`better-shuffle.js` (317 lines) becomes [`examples/better-shuffle.rhai`](examples/better-shuffle.rhai). Same modes (`classic`, `spotify`, `smart`) and same settings (`artistsToExpand` 4, `perArtist` 10, `maxExpand` 50, `smartEvery` 3, `smartBatch` 10). Differences:
+- the mode is selected in the file's `default_mode()` function (right-clicking the shuffle button required the DOM); editing the file requires re-enabling the plugin;
+- learning from tracks skipped before 30 s (`skipSec`) is not ported: it read the audio element's position; `taste` is still read and saved, and favorites count toward the `smart` mode score;
+- search expansion only triggers if `ctx.context == "search"`, which native Riff does not report yet (`queue_context()` only knows `queue`, `radio`, `wave`);
+- search and recommendations, launched fire-and-forget in JavaScript, run on the track change following session creation;
+- visual badges on the shuffle button (`addStyle`) are not ported.

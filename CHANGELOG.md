@@ -1,64 +1,64 @@
 # Changelog
 
-Format : [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/). Numérotation : [SemVer](https://semver.org/lang/fr/). Source unique de la version : `[workspace.package].version`.
+Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versioning: [SemVer](https://semver.org/). Single source of truth for version: `[workspace.package].version`.
 
 ## [Unreleased]
 
 ## [1.0.0] - 2026-11-26
 
-Première version publique.
+First public release.
 
 ### Added
-- Application native en Rust (iced 0.14.0) : portage de Riff 44.1.1, sans Electron, sans navigateur embarqué.
-- Moteur audio en Rust (décodage `symphonia`, sortie `cpal`) : égaliseur 10 bandes, réverbération, distorsion, compresseur, normalisation.
-- Recherche et lecture YouTube, YouTube Music, SoundCloud ; pochettes, artistes et albums par Deezer, iTunes, Last.fm, Wikipédia.
-- Lecture SoundCloud en HLS (AAC fMP4, sans chiffrement) : segments lus à la demande, durée et déplacement exacts, titres YouTube et SoundCloud mêlés dans une même playlist.
-- Paroles synchronisées (lrclib, Genius, Kugou, NetEase, Musixmatch), karaoké, texte de droite à gauche, traduction optionnelle (Google, DeepL).
-- Visuels, fond de pochette flou, bannières et pochettes par titre, fenêtre compacte, minuterie de veille, thèmes et éditeur de thème.
-- Import de playlists Spotify, Apple Music, Yandex Music, Deezer, SoundCloud, YouTube, et de fichiers d'export ; écran d'import et rapport au premier lancement (données de Riff d'origine lues en lecture seule).
-- Jam : écoute partagée par Internet avec jusqu'à 7 amis (bouton de la barre de lecture, code d'invitation, transport `iroh` chiffré de bout en bout). File commune mêlant YouTube et SoundCloud, lecture, pause, déplacement et ajouts partagés, mention « Added by » dans la file, reconnexion automatique, réglage « Jam relay URL ». Aucune connexion hors jam ; détails dans `docs/PRIVACY.md` et `docs/SERVICES.md`. Interface en anglais, français, russe et ukrainien.
-- Discord Rich Presence, scrobbling Last.fm, session média du système, zone de notification, raccourcis globaux, instance unique.
-- Plugins en Rhai (bac à sable sans fichiers ni réseau, permissions déclarées) : documentation et exemples `hello.rhai` et `better-shuffle.rhai` dans `docs/plugins/`.
-- Commande `riff-app lyrics`.
-- Vérification de mise à jour sur demande (bouton de « À propos », désactivable).
-- Mise à jour signée (Windows) : « Download and install » télécharge l'installeur sur clic, vérifie sa signature minisign (clé publique embarquée) et son SHA-256 publié, puis le lance en silencieux ; signature absente ou fausse = refus. Procédure du mainteneur : `docs/RELEASING.md`.
-- Téléchargement de `yt-dlp` et ffmpeg sur demande, avec vérification SHA-256.
-- Documents : README, LICENSE, NOTICE, `docs/PRIVACY.md`, `docs/SERVICES.md`, `docs/BENCHMARKS.md`.
-- CI GitHub Actions (format, Clippy, tests sur Windows, Linux et macOS, `cargo deny`, `cargo audit`, absence de télémétrie).
+- Native Rust application (iced 0.14.0): port of Riff 44.1.1, without Electron or an embedded browser.
+- Rust audio engine (`symphonia` decoding, `cpal` output): 10-band equalizer, reverb, distortion, compressor, normalization.
+- Search and playback for YouTube, YouTube Music, SoundCloud; covers, artists, and albums via Deezer, iTunes, Last.fm, Wikipedia.
+- SoundCloud HLS playback (unencrypted AAC fMP4): segments streamed on demand, accurate duration and seeking, YouTube and SoundCloud tracks mixed in the same playlist.
+- Synchronized lyrics (lrclib, Genius, Kugou, NetEase, Musixmatch), karaoke, right-to-left text, optional translation (Google, DeepL).
+- Visualizers, blurred cover background, per-track banners and covers, compact window, sleep timer, themes and theme editor.
+- Playlist import from Spotify, Apple Music, Yandex Music, Deezer, SoundCloud, YouTube, and export files; first-launch import screen and report (original Riff data read in read-only mode).
+- Jam: shared listening over the Internet with up to 7 friends (playback bar button, invite code, end-to-end encrypted `iroh` transport). Shared queue mixing YouTube and SoundCloud, synchronized play, pause, seek, and additions, "Added by" label in the queue, automatic reconnection, "Jam relay URL" setting. No connection outside a jam; details in `docs/PRIVACY.md` and `docs/SERVICES.md`. Interface in English, French, Russian, and Ukrainian.
+- Discord Rich Presence, Last.fm scrobbling, system media session, system tray, global hotkeys, single instance.
+- Rhai plugins (sandboxed with no filesystem or network access, declared permissions): documentation and `hello.rhai` and `better-shuffle.rhai` examples in `docs/plugins/`.
+- `riff-app lyrics` command.
+- On-demand update check (button in "About", can be disabled).
+- Signed updates (Windows): "Download and install" downloads the installer on click, verifies its minisign signature (embedded public key) and published SHA-256, then runs it silently; missing or invalid signature = rejected. Maintainer procedure: `docs/RELEASING.md`.
+- On-demand download of `yt-dlp` and ffmpeg, with SHA-256 verification.
+- Documentation: README, LICENSE, NOTICE, `docs/PRIVACY.md`, `docs/SERVICES.md`, `docs/BENCHMARKS.md`.
+- GitHub Actions CI (formatting, Clippy, tests on Windows, Linux, and macOS, `cargo deny`, `cargo audit`, no telemetry).
 
-### Changed (écarts voulus avec Riff 44.1.1)
-- Les plugins JavaScript ne sont pas compatibles (remplacés par Rhai) ; un fichier `.js` est listé « incompatible » et jamais exécuté.
-- Non portés : thèmes CSS et CSS personnalisé (`riff_custom_css`), éditeur Monaco (remplacé par un éditeur de code natif), écran de bienvenue (remplacé par l'écran d'import), carrousel de l'accueil, fonds vidéo et GIF, mode performance, barre ondulée, mise à jour automatique.
-- Paramètres de suivi supprimés des adresses (`clean_url`).
-- « Share » copie l'adresse directe du titre au lieu d'un lien `riff.hs.vc/share` (qui envoyait titre, artiste et durée au serveur de Riff) ; un titre sans adresse publique (fichier local) n'a pas de lien, un toast l'indique.
-- Traduction coupée par défaut, avec un avertissement d'envoi à Google ou DeepL.
-- Mise à jour de l'application sur clic seulement, jamais en arrière-plan.
-- Fondu enchaîné bloqué quand la minuterie « End of track » est active.
-- Pas d'annulation du lot de téléchargement ; le toast « Downloaded N tracks » n'indique pas le dossier.
-- Pochette et bannière par titre : PNG et JPEG seulement.
-- Karaoké : flou de 1,5 px non porté ; polices limitées à celles présentes sur la machine.
-- Import par fichier sans barre de progression.
-- L'encart Spotify n'est masqué que lorsqu'une playlist existe ; son bouton ouvre Réglages, Intégrations.
-- Boutons en glyphes Unicode, pas les icônes de Riff.
-- `riff-app lyrics` affiche la ligne entière, pas mot à mot.
-- Discord : « Show artist in Discord status » est remplacé par des réglages de l'activité (Réglages, Intégrations) : « Discord status » (Riff, Artist, Track, Track - Artist, repris de l'ancien interrupteur), « Discord time » (barre de progression, temps écoulé, masqué), « Discord cover », « Show when paused » (coupé par défaut, comme Riff), « Album on cover hover ». Un titre sans pochette publique montre l'icône de Riff hébergée par Discord. Un saut de lecture met le minutage à jour. Libellés traduits en `fr`, `ru` et `uk`, ces deux derniers sans relecture.
-- Chaînes ajoutées hors Riff : « File too large (20 MB max) », « Could not save the setting. » et 47 chaînes de l'écran d'import et du rapport, traduites en `ru` et `uk` sans relecture.
+### Changed (intentional differences from Riff 44.1.1)
+- JavaScript plugins are incompatible (replaced by Rhai); a `.js` file is listed as "incompatible" and never executed.
+- Not ported: CSS themes and custom CSS (`riff_custom_css`), Monaco editor (replaced by a native code editor), welcome screen (replaced by the import screen), home carousel, video and GIF backgrounds, performance mode, wavy progress bar, automatic updates.
+- Tracking parameters stripped from URLs (`clean_url`).
+- "Share" copies the direct track URL instead of a `riff.hs.vc/share` link (which sent title, artist, and duration to Riff's server); a track without a public URL (local file) has no link, indicated by a toast.
+- Translation disabled by default, with a warning about sending data to Google or DeepL.
+- Application update check on click only, never in the background.
+- Crossfade blocked when the "End of track" sleep timer is active.
+- No cancellation for batch downloads; the "Downloaded N tracks" toast does not show the folder.
+- Per-track cover and banner: PNG and JPEG only.
+- Karaoke: 1.5 px blur not ported; fonts limited to those installed on the machine.
+- File import without a progress bar.
+- The Spotify banner is only hidden when a playlist exists; its button opens Settings, Integrations.
+- Buttons use Unicode glyphs instead of Riff's icons.
+- `riff-app lyrics` outputs the whole line, not word by word.
+- Discord: "Show artist in Discord status" is replaced by activity settings (Settings, Integrations): "Discord status" (Riff, Artist, Track, Track - Artist, migrated from the previous toggle), "Discord time" (progress bar, elapsed time, hidden), "Discord cover", "Show when paused" (off by default, like Riff), "Album on cover hover". A track without a public cover shows the Riff icon hosted by Discord. Seeking updates the timestamp. Labels translated into `fr`, `ru`, and `uk`, the latter two unreviewed.
+- Strings added outside Riff: "File too large (20 MB max)", "Could not save the setting.", and 47 strings for the import screen and report, translated into `ru` and `uk` without review.
 
 ### Known issues
-- Pas d'arbre d'accessibilité (limite d'iced 0.14.0) : un lecteur d'écran est inutilisable.
-- Les flux SoundCloud chiffrés (FairPlay) ne sont pas lisibles.
-- Linux et macOS : compilés et testés par la CI, jamais lancés à l'écran.
-- Pilote AMD : `DRIVER_WARMUP_FRAMES = 240` nécessaire en DX12 sur la machine de développement ; autre GPU non essayé.
-- Éditeur de plugins : pas de numéros de ligne ni de surlignage de la ligne courante ; ouverture limitée à 128 Ko.
-- Plugins : l'élargissement par recherche de `better-shuffle` ne se déclenche jamais ; l'apprentissage des titres passés (`skipSec`) n'est pas porté.
-- Kugou et NetEase sont interrogés en `http://` clair.
-- Les paquets ne seront pas signés (ni Authenticode, ni Developer ID) : voir le README.
-- Traductions `ru` et `uk` non relues.
+- No accessibility tree (iced 0.14.0 limitation): a screen reader is unusable.
+- Encrypted SoundCloud streams (FairPlay) cannot be played.
+- Linux and macOS: built and tested in CI, never launched on screen.
+- AMD driver: `DRIVER_WARMUP_FRAMES = 240` required on DX12 on the development machine; other GPUs not tested.
+- Plugin editor: no line numbers or current line highlighting; opening capped at 128 KB.
+- Plugins: `better-shuffle` search expansion never triggers; learning from skipped tracks (`skipSec`) is not ported.
+- Kugou and NetEase are queried over plaintext `http://`.
+- Packages will not be signed (neither Authenticode nor Developer ID): see the README.
+- `ru` and `uk` translations unreviewed.
 
 ### Security
-- Zéro télémétrie, vérifiée par `deny.toml` et un test.
-- Secrets (jetons Spotify, Last.fm, Google, clé DeepL) dans le coffre du système.
-- Hôtes réseau limités à une liste fixe ; téléchargements d'outils vérifiés par SHA-256.
+- Zero telemetry, verified by `deny.toml` and a test.
+- Secrets (Spotify, Last.fm, Google tokens, DeepL key) stored in the system keyring.
+- Network hosts restricted to a fixed allowlist; tool downloads verified by SHA-256.
 
 [Unreleased]: https://github.com/pouskit/riff-rs/compare/v1.0.0...HEAD
 [1.0.0]: https://github.com/pouskit/riff-rs/releases/tag/v1.0.0

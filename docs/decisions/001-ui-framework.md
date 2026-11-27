@@ -1,57 +1,57 @@
-# Décision 001 : framework UI (iced 0.14)
+# Decision 001: UI framework (iced 0.14)
 
-**Décision : GO CONDITIONNEL pour iced 0.14.0.**
+**Decision: CONDITIONAL GO for iced 0.14.0.**
 
-Condition : refaire le test de composition IME sur une machine où un IME de composition fonctionne, avant la fin du socle UI. Si la composition échoue dans iced alors qu'elle marche dans une zone de texte Windows, le critère i passe en échec, ce qui vaut NO-GO selon les critères du test.
+Condition: re-run the IME composition test on a machine where a composition IME works, before completing the UI foundation. If composition fails in iced while working in a Windows text box, criterion `i` becomes a failure, which results in NO-GO under the test criteria.
 
-Écart avec les critères du test : leur règle réserve GO CONDITIONNEL à un échec parmi b, c, e, g, et ne prévoit pas un critère impossible à vérifier. Aucun test n'a échoué, mais une partie de i n'a pas pu être mesurée : GO n'est donc pas démontré, et aucun échec ne justifie NO-GO. Aucun seuil n'a été modifié.
+Deviation from test criteria: their rule reserves CONDITIONAL GO for a failure among b, c, e, g, and does not cover an untestable criterion. No test failed, but part of `i` could not be measured: GO is therefore not demonstrated, and no failure justifies NO-GO. No threshold was modified.
 
 ## Machine
-Ryzen 9 5900X (12 cœurs, 24 threads), Radeon RX 7800 XT (pilote 32.0.32015.7029), 32 Go. Écran principal 2560x1440 à 240 Hz, secondaire 1920x1080. Échelle Windows 100 % (96 ppp, facteur 1 relevé par iced). Fenêtre de test 1920x1080 sur l'écran principal, toujours au premier plan pour b, c, e. Build `--release` sans LTO.
+Ryzen 9 5900X (12 cores, 24 threads), Radeon RX 7800 XT (driver 32.0.32015.7029), 32 GB. Primary display 2560x1440 at 240 Hz, secondary 1920x1080. Windows scaling 100% (96 dpi, scale factor 1 reported by iced). Test window 1920x1080 on the primary display, always in the foreground for b, c, e. `--release` build without LTO.
 
-Conditions réelles : Discord, Firefox, YouTube Music, VS Code ouverts, et jusqu'à 3 processus `cargo`/`rustc` d'autres sessions pendant b, c, e (charge CPU relevée de 14 à 88 %). Backend wgpu exact non déterminé : les bibliothèques Vulkan et D3D12 sont toutes deux chargées.
+Real-world conditions: Discord, Firefox, YouTube Music, VS Code open, and up to 3 `cargo`/`rustc` processes from other sessions during b, c, e (CPU load observed between 14% and 88%). Exact wgpu backend undetermined: both Vulkan and D3D12 libraries were loaded.
 
-## Résultats
-| # | Test | Valeur mesurée | Seuil GO | Verdict |
+## Results
+| # | Test | Measured value | GO threshold | Verdict |
 |---|---|---|---|---|
-| a | RTL | Arabe lié, ordre et surlignage couleur identiques à Edge 156, sur 3 lignes et un paragraphe à la ligne | Comparaison Chromium | GO, 2 contournements |
-| b | Viz 64 barres + forme, 60 s | p50 4,18, p95 4,58, p99 4,81, max 9,14 ms ; 0 frame manquée sur 14 395 | p95 <= 16,6 ms, 0 manquée | GO |
-| c | Flou | Direct : p50 4,17, p95 4,55, max 18,26 ms. Précalculé : p95 4,51, max 10,27 ms, calcul médian 3,50 ms, max 3,69 ms | p95 <= 16,6 ms ou calcul <= 100 ms | GO |
-| d | Couleurs M3 | 3 pochettes, 78 paires `on-X/X`, 0 échec, ratio minimum 5,47 | >= 4,5:1 | GO |
-| e | Liste 50 000, 2 400 px/s | p50 4,17, p95 4,80, max 6,60 ms, 0 manquée sur 14 400. RAM 148,7 Mo contre 128,1 à vide, soit +20,6 Mo | p95 <= 16,6 ms, <= 50 Mo | GO |
-| f | RAM repos (liste 50 000 + flou direct + viz arrêtée), 5 lancements | Min 145,9, **médiane 148,8**, max 150,0 Mo, dont `conhost` 1,6 Mo | <= 158 Mo | GO |
-| g | Démarrage, 5 lancements | 326, 329, **343**, 363, 382 ms (cache disque chaud, démarrage à froid non mesuré) | Médiane <= 500 ms | GO |
-| h | Fenêtre sans bordure | 23 étapes sur 23 : déplacer, 8 poignées, taille minimale, agrandir, double-clic, Win+flèches, glisser vers les bords, réduire, fermer | Tout fonctionne ou limite documentée | GO, 1 limite |
-| i | Saisie | Accents et touches mortes, collage, copie, coupe, panneau emoji corrects. Composition IME non vérifiable | Saisie correcte | PARTIEL |
-| j | Accessibilité | Aucune occurrence d'`accesskit` dans `Cargo.lock` : pas d'arbre d'accessibilité (déduit des dépendances, lecteur d'écran non essayé) | Information | Non |
+| a | RTL | Joined Arabic, order and color highlighting identical to Edge 156, across 3 lines and a wrapped paragraph | Chromium comparison | GO, 2 workarounds |
+| b | Viz 64 bars + waveform, 60 s | p50 4.18, p95 4.58, p99 4.81, max 9.14 ms; 0 dropped frames out of 14,395 | p95 <= 16.6 ms, 0 dropped | GO |
+| c | Blur | Direct: p50 4.17, p95 4.55, max 18.26 ms. Precomputed: p95 4.51, max 10.27 ms, median compute 3.50 ms, max 3.69 ms | p95 <= 16.6 ms or compute <= 100 ms | GO |
+| d | M3 colors | 3 covers, 78 `on-X/X` pairs, 0 failures, minimum contrast ratio 5.47 | >= 4.5:1 | GO |
+| e | 50,000-item list, 2,400 px/s | p50 4.17, p95 4.80, max 6.60 ms, 0 dropped out of 14,400. RAM 148.7 MB vs. 128.1 empty, i.e., +20.6 MB | p95 <= 16.6 ms, <= 50 MB | GO |
+| f | Idle RAM (50,000 list + direct blur + viz stopped), 5 launches | Min 145.9, **median 148.8**, max 150.0 MB, including `conhost` 1.6 MB | <= 158 MB | GO |
+| g | Startup, 5 launches | 326, 329, **343**, 363, 382 ms (warm disk cache, cold startup not measured) | Median <= 500 ms | GO |
+| h | Borderless window | 23 out of 23 steps: move, 8 resize handles, minimum size, maximize, double-click, Win+arrows, edge snap, minimize, close | Everything works or limitation documented | GO, 1 limitation |
+| i | Input | Accents and dead keys, paste, copy, cut, emoji panel all work. IME composition untestable | Correct input | PARTIAL |
+| j | Accessibility | Zero occurrences of `accesskit` in `Cargo.lock`: no accessibility tree (inferred from dependencies, screen reader not tried) | Informational | No |
 
-Définitions, écrites avant les mesures : frame manquée = intervalle > 16,67 ms entre deux `RedrawRequested` (vsync à 240 Hz, donc plus exigeant qu'un écran 60 Hz) ; 2 s de préchauffage exclues ; démarrage = deuxième tick, donc borne haute du premier contenu présenté. Le seul dépassement est sur c en direct (18,26 ms), ce test n'exige pas 0 frame manquée.
+Definitions, written prior to measurement: dropped frame = interval > 16.67 ms between two `RedrawRequested` events (vsync at 240 Hz, thus stricter than a 60 Hz display); 2 s warmup excluded; startup = second tick, hence an upper bound on first presented content. The only exceedance is on direct c (18.26 ms); that test does not require 0 dropped frames.
 
-Validation du banc : `scripts/measure.ps1` sur `notepad.exe` : 54,6 / 54,7 / 54,8 Mo, 1 processus (le lanceur de Windows 11 se termine, l'enfant orphelin est bien suivi). Lancé en arrière-plan par l'outil, Notepad disparaissait, cause non identifiée : mesures faites au premier plan.
+Harness validation: `scripts/measure.ps1` on `notepad.exe`: 54.6 / 54.7 / 54.8 MB, 1 process (the Windows 11 launcher exits, the orphaned child is properly tracked). When launched in the background by the tool, Notepad disappeared, cause unidentified: measurements were run in the foreground.
 
-Captures : `prototypes/iced-spike/out/rtl-*.png` (a), `blur-*.png` (c), `palette.png` (d), plus `viz.png`, `list.png`, `idle.png`. Résultats bruts dans le même dossier (`*-frames.csv`, `ram-*.csv`, `palette.csv`, `chrome-results.csv`, `input-results.csv`). Les captures de h et i ont été supprimées : prises à l'écran, elles montraient des bouts du bureau sur les bords.
+Screenshots: `prototypes/iced-spike/out/rtl-*.png` (a), `blur-*.png` (c), `palette.png` (d), plus `viz.png`, `list.png`, `idle.png`. Raw results in the same folder (`*-frames.csv`, `ram-*.csv`, `palette.csv`, `chrome-results.csv`, `input-results.csv`). Screenshots for h and i were deleted: captured on screen, they showed parts of the desktop at the edges.
 
-## Test i, composition IME
-Fr-FR et en-GB seuls installés, Microsoft Pinyin ajouté temporairement (liste de langues restaurée et vérifiée à chaque fois). Essais scriptés et un essai manuel par l'utilisateur, icône 拼 sélectionnée : **la zone de texte Windows témoin reçoit `nihao` en latin, comme iced**, sans candidats. Le mode de conversion reste à 0 même forcé par `WM_IME_CONTROL`. La composition ne fonctionne donc sur aucune fenêtre de cette installation : le test ne dit rien sur iced.
+## Test i, IME composition
+Only fr-FR and en-GB installed, Microsoft Pinyin added temporarily (language list restored and verified each time). Scripted runs and a manual run by the user, `拼` icon selected: **the reference Windows text box receives `nihao` in Latin characters, just like iced**, with no candidate list. The conversion mode stays at 0 even when forced via `WM_IME_CONTROL`. Composition therefore does not work in any window on this installation: the test tells us nothing about iced.
 
-Indices, non équivalents à un test (lecture du code) : `winit` traite `WM_IME_STARTCOMPOSITION` et `WM_IME_COMPOSITION`, `iced_winit` active l'IME et affiche le texte en cours de composition, `text_input` déclare son curseur à l'IME. Le premier essai scripté n'avait rien écrit dans le champ, sans témoin ni journal : ce résultat reste inexpliqué.
+Clues, not equivalent to a test (code inspection): `winit` handles `WM_IME_STARTCOMPOSITION` and `WM_IME_COMPOSITION`, `iced_winit` activates IME and displays preedit text, and `text_input` reports its cursor to the IME. The first scripted attempt typed nothing into the field, with no reference control or log: that result remains unexplained.
 
-Autre écart : un emoji envoyé en deux demi-caractères par `SendInput`/`VK_PACKET` est perdu (15 unités reçues sur 17), non essayé sur le témoin, cause non établie. Le reste du même texte (accents, japonais, arabe) arrive correctement.
+Another discrepancy: an emoji sent as two surrogate halves via `SendInput`/`VK_PACKET` is lost (15 units received out of 17), not tried on the reference control, cause undetermined. The rest of the same text (accents, Japanese, Arabic) arrives intact.
 
-## Limites et bugs relevés dans iced 0.14.0
-- `Span::background` : rectangles mal placés en RTL (`span_bounds` de `iced_graphics` suppose des x croissants). Contournement vérifié : mots en tuiles dans un `Row` inversé. Le surlignage de Riff par la couleur (`.active-word`) est correct.
-- `text::Alignment::Right` sur une seule ligne RTL : texte hors de la fenêtre (`text::align` perd le relayout). Contournement vérifié : alignement par défaut et `container.align_right`.
-- Pas de menu Snap Layouts au survol du bouton agrandir : `winit` ne traite pas `HTMAXBUTTON` (lecture du code, non essayé). Win+flèches et le glisser vers les bords fonctionnent. Contournement possible par sous-classement de la fenêtre, non essayé.
-- Mode de paroles « gradient » de Riff (`background-clip: text`) : non testé.
+## Limitations and bugs found in iced 0.14.0
+- `Span::background`: misplaced rectangles in RTL (`span_bounds` in `iced_graphics` assumes increasing x coordinates). Verified workaround: per-word tiles in a reversed `Row`. Riff's color highlighting (`.active-word`) works properly.
+- `text::Alignment::Right` on a single RTL line: text rendered outside the window (`text::align` loses relayout). Verified workaround: default alignment and `container.align_right`.
+- No Snap Layouts menu when hovering the maximize button: `winit` does not handle `HTMAXBUTTON` (code inspection, untested). Win+arrows and dragging to screen edges work. Possible workaround via window subclassing, untested.
+- Riff's "gradient" lyrics mode (`background-clip: text`): untested.
 
-## Risques
-- Maintenance : dépôt actif (dernier commit 2026-11-01, 516 issues ouvertes, 31 887 étoiles), mais `iced` 0.14.0 date du 2025-12-07 (`iced_widget` 0.14.2 du 2025-12-11). iced 0.14 utilise wgpu 27, wgpu 30 est disponible.
-- RAM : 9 Mo de marge seulement sous la cible, sans `riff-core`, ni audio, ni vraie bibliothèque. Une fenêtre vide coûte déjà 128 Mo (système de polices, wgpu, pilote) : à réduire en priorité dans le socle UI.
-- Accessibilité absente : à traiter si la parité avec Riff l'exige.
-- Mesures sur une machine puissante à 240 Hz : aucune mesure sur une machine modeste.
+## Risks
+- Maintenance: active repository (last commit 2026-11-01, 516 open issues, 31,887 stars), but `iced` 0.14.0 dates from 2025-12-07 (`iced_widget` 0.14.2 from 2025-12-11). iced 0.14 uses wgpu 27; wgpu 30 is available.
+- RAM: only 9 MB of headroom below the target, without `riff-core`, audio, or a real library. An empty window already costs 128 MB (font system, wgpu, driver): prioritize reducing this in the UI foundation.
+- Missing accessibility: must be addressed if parity with Riff requires it.
+- Measurements on a high-end machine at 240 Hz: no measurements on a modest machine.
 
-## Chiffre de RAM retenu
-Cible inchangée : **158 Mo** (50 % des 317 Mo d'Electron). Mesure de référence du prototype : 148,8 Mo. La cible n'est donc pas modifiée.
+## Adopted RAM target
+Target unchanged: **158 MB** (50% of Electron's 317 MB). Prototype baseline measurement: 148.8 MB. The target is therefore unchanged.
 
-## Incident pendant le test h
-Une première version de `drive-chrome.ps1` a pris une fenêtre cachée de 16x16 pour la fenêtre de test et a envoyé de vrais clics, glissés et touches sur les fenêtres de l'utilisateur, sans l'avoir prévenu. Une fenêtre Firefox a probablement été fermée. Scripts durcis : fenêtre identifiée par PID, titre et taille, clic refusé si la fenêtre sous le curseur n'est pas la bonne, touche refusée sans focus. Après durcissement, ils se sont arrêtés d'eux-mêmes deux fois sans rien envoyer ailleurs.
+## Incident during test h
+An early version of `drive-chrome.ps1` mistook a hidden 16x16 window for the test window and sent real clicks, drags, and keystrokes to the user's windows without warning. A Firefox window was likely closed. Scripts hardened: window matched by PID, title, and size; click refused if the window under the cursor is not the target; keystroke refused without focus. After hardening, they halted on their own twice without sending anything elsewhere.

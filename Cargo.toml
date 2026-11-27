@@ -10,8 +10,8 @@ version = "1.0.0"
 
 [workspace.lints.clippy]
 
-# Debug réduit : les fichiers .pdb complets (environ 700 Mo par exécutable) dominaient le temps d'édition de liens.
-# Les numéros de ligne restent dans les paniques et les traces ; les dépendances n'ont aucune info de debug.
+# Reduced debug info: full .pdb files (~700 MB per executable) dominated link times.
+# Line numbers remain in panics and backtraces; dependencies have no debug info.
 [profile.dev]
 debug = "line-tables-only"
 
@@ -22,7 +22,7 @@ debug = false
 lto = "fat"
 codegen-units = 1
 
-# Binaires de test et de mesure locaux : `lto = "fat"` reste réservé aux releases publiées.
+# Local test and benchmark binaries: `lto = "fat"` remains reserved for published releases.
 [profile.release-local]
 inherits = "release"
 lto = "thin"
