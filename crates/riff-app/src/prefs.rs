@@ -116,6 +116,7 @@ pub enum BoolKey {
   SearchArtists,
   LikeAlbumTracks,
   Autoplay,
+  Discovery,
   Normalize,
   Translation,
   SmoothPresets,
@@ -911,6 +912,12 @@ pub const ENTRIES: &[Entry] = &[
   ),
   entry(
     Category::Advanced,
+    "Discovery mode",
+    "For you and the radio skip your liked tracks and favorite artists, only similar ones",
+    Control::Toggle(BoolKey::Discovery),
+  ),
+  entry(
+    Category::Advanced,
     "My Wave recommendations",
     "Show personal recommendations on the home page",
     Control::Toggle(BoolKey::HomeWave),
@@ -1202,6 +1209,7 @@ impl App {
       BoolKey::SearchArtists => self.data.search_artists,
       BoolKey::LikeAlbumTracks => self.data.like_album_tracks,
       BoolKey::Autoplay => self.data.autoplay,
+      BoolKey::Discovery => self.data.discovery,
       BoolKey::Normalize => self.data.normalize,
       BoolKey::Translation => self.ui.prefs.translation,
       BoolKey::SmoothPresets => settings.sound.smooth_presets,
@@ -1339,6 +1347,12 @@ impl App {
       BoolKey::Autoplay => {
         self.data.autoplay = value;
         return vec![self.data_changed()];
+      }
+      BoolKey::Discovery => {
+        self.data.discovery = value;
+        let mut effects = vec![self.data_changed()];
+        effects.extend(self.load_home(true));
+        return effects;
       }
       BoolKey::Normalize => {
         self.data.normalize = value;
@@ -1730,7 +1744,7 @@ mod tests {
       .any(|effect| matches!(effect, Effect::SaveSettings(_)))
   }
 
-  const ALL_BOOLS: [BoolKey; 32] = [
+  const ALL_BOOLS: [BoolKey; 33] = [
     BoolKey::TrayOnClose,
     BoolKey::MediaSession,
     BoolKey::DiscordRpc,
@@ -1761,6 +1775,7 @@ mod tests {
     BoolKey::SearchArtists,
     BoolKey::LikeAlbumTracks,
     BoolKey::Autoplay,
+    BoolKey::Discovery,
     BoolKey::Normalize,
     BoolKey::Translation,
   ];

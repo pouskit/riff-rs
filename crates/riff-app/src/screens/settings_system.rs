@@ -2087,6 +2087,7 @@ mod tests {
       "Auto-scroll synced lyrics",
       "Mesh follows theme intensity",
       "Autoplay similar tracks",
+      "Discovery mode",
       "My Wave recommendations",
       "Jump back in",
       "Favorite artists",

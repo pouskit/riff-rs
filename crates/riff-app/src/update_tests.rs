@@ -2228,6 +2228,92 @@ fn the_radio_refill_adds_neither_blocked_nor_liked_tracks() {
   assert_eq!(ids(&app.player.queue), ["w", "new"]);
 }
 
+/// Sans les titres aimés, le moteur ne peut ni les écarter ni reconnaître les artistes déjà connus.
+#[test]
+fn the_radio_refill_tells_the_core_which_tracks_are_liked() {
+  let mut app = app();
+  app.ui.home.wave = tracks(&["w"]);
+  let effects = player(&mut app, PlayerMessage::PlayMyWave);
+  let body: Value = effects
+    .iter()
+    .find_map(|effect| match effect {
+      Effect::CoreJson {
+        tag: ReplyTag::RadioRefill,
+        body: Some(body),
+        ..
+      } => serde_json::from_str(body).ok(),
+      _ => None,
+    })
+    .expect("demande de recharge");
+  let liked: Vec<&str> = body["favorites"]
+    .as_array()
+    .expect("favorites")
+    .iter()
+    .filter_map(|track| track["id"].as_str())
+    .collect();
+  assert_eq!(liked, ["a", "b", "c"]);
+  assert_eq!(body["limit"], 12);
+  assert!(body["clientProfile"]["topArtists"].is_array());
+}
+
+#[test]
+fn the_radio_refill_skips_another_version_of_a_liked_track() {
+  let mut app = app();
+  app.ui.home.wave = tracks(&["w"]);
+  player(&mut app, PlayerMessage::PlayMyWave);
+  let mut edit = track("a-edit");
+  edit.title = Some("Titre a (Radio Edit)".to_string());
+  edit.artist = Some("Artiste a".to_string());
+  let reply = json!({ "tracks": [edit, track("new")] });
+  ui(&mut app, UiMessage::Reply(ReplyTag::RadioRefill, Ok(reply)));
+  assert_eq!(ids(&app.player.queue), ["w", "new"]);
+}
+
+#[test]
+fn discovery_mode_keeps_liked_tracks_out_of_for_you() {
+  let mut app = app();
+  let mut heard = track("h");
+  heard.artist = Some("Artiste b".to_string());
+  app.data.history = vec![heard];
+  let reply = |app: &mut App| {
+    let found = tracks(&["a", "1", "2", "3", "4", "5"]);
+    let tag = ReplyTag::Vibe { refresh: false };
+    ui(
+      app,
+      UiMessage::Reply(tag, Ok(json!({ "success": true, "tracks": found }))),
+    );
+  };
+  reply(&mut app);
+  assert!(
+    ids(&app.ui.home.wave).contains(&"b"),
+    "favoris mélangés hors découverte"
+  );
+  app.data.discovery = true;
+  reply(&mut app);
+  assert_eq!(ids(&app.ui.home.wave), ["1", "2", "3", "4", "5"]);
+}
+
+#[test]
+fn the_discovery_switch_reloads_for_you_in_discovery_mode() {
+  let mut app = app();
+  let effects = app.update(Message::Settings(SettingsMessage::SetBool(
+    BoolKey::Discovery,
+    true,
+  )));
+  let body: Value = effects
+    .iter()
+    .find_map(|effect| match effect {
+      Effect::CoreJson {
+        tag: ReplyTag::Vibe { refresh: true },
+        body: Some(body),
+        ..
+      } => serde_json::from_str(body).ok(),
+      _ => None,
+    })
+    .expect("rechargement de For you");
+  assert_eq!(body["discovery"], true);
+}
+
 #[test]
 fn skipping_early_in_my_wave_is_remembered() {
   let mut app = app();

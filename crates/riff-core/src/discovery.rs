@@ -9,7 +9,7 @@ use crate::services::search::{
   YTM_SONGS_PARAMS, direct_youtube_search, parse_ytm_songs, ytm_search_request,
 };
 use crate::util::{
-  encode_uri_component, fetch_itunes_json, get_track_normalized_key, http_get_json,
+  base_title, encode_uri_component, fetch_itunes_json, get_track_normalized_key, http_get_json,
   is_spam_or_unofficial, is_text_explicit, is_truthy, normalize_number_value, now_millis,
   random_cand_id, random_f64, shuffle_slice, strip_youtube_topic, upgrade_artwork_url,
   value_to_string,
@@ -713,6 +713,25 @@ pub fn normalize_artist_name(name: &str) -> String {
     .to_lowercase()
 }
 
+/// Clé d'œuvre : artiste normalisé et titre de base. Les versions d'un titre (radio edit, live, remaster) du même
+/// artiste partagent cette clé, contrairement à [`get_track_normalized_key`].
+pub fn base_track_key(artist: &str, title: &str) -> String {
+  format!(
+    "{}::{}",
+    normalize_artist_name(&strip_youtube_topic(artist)),
+    base_title(title)
+  )
+}
+
+/// Artiste du profil (`topArtists` normalisés), comparé comme dans [`rank_candidates`].
+fn is_top_artist(artist: &str, top: &[String]) -> bool {
+  let name = normalize_artist_name(&strip_youtube_topic(artist));
+  !name.is_empty()
+    && top
+      .iter()
+      .any(|a| !a.is_empty() && (*a == name || name.contains(a.as_str()) || a.contains(&name)))
+}
+
 /// Noms d'artiste qui contiennent un séparateur sans être plusieurs artistes.
 pub const MULTI_ARTIST_EXCEPTIONS: [&str; 26] = [
   "simon & garfunkel",
@@ -1296,6 +1315,9 @@ pub async fn yt_mix_tracks(core: &Core, seed: &Value) -> Vec<Value> {
     clean_title.clone()
   };
   let seed_id = seed.get("id").and_then(Value::as_str).unwrap_or("");
+  // La recherche « artiste titre mix » renvoie surtout le titre lui-même : versions, reprises, karaoké.
+  let seed_base = base_title(&clean_title);
+  let seed_prefix = format!("{seed_base} ");
   let songs = search_ytm_tracks(core, &q, 14).await;
   let mut results = Vec::new();
   for (index, entry) in songs.iter().enumerate() {
@@ -1320,6 +1342,10 @@ pub async fn yt_mix_tracks(core: &Core, seed: &Value) -> Vec<Value> {
       .filter(|s| !s.is_empty())
       .unwrap_or("untitled");
     if is_spam_or_unofficial(title, duration, &artist) {
+      continue;
+    }
+    let base = base_title(title);
+    if !seed_base.is_empty() && (base == seed_base || base.starts_with(&seed_prefix)) {
       continue;
     }
     let thumbnail = entry.get("thumbnail").and_then(Value::as_str).unwrap_or("");
@@ -1694,6 +1720,7 @@ pub async fn recommend_vibe_tracks(
 
   let mut heard_ids: HashSet<String> = HashSet::new();
   let mut heard_keys: HashSet<String> = HashSet::new();
+  let mut heard_bases: HashSet<String> = HashSet::new();
   for track in normalized_history.iter().chain(normalized_favorites.iter()) {
     let id = track.get("id").and_then(Value::as_str).unwrap_or("");
     if !id.is_empty() {
@@ -1705,6 +1732,7 @@ pub async fn recommend_vibe_tracks(
     if !key.is_empty() {
       heard_keys.insert(key);
     }
+    heard_bases.insert(base_track_key(artist, title));
   }
 
   let mut artist_counts: Vec<(String, usize)> = Vec::new();
@@ -1777,6 +1805,21 @@ pub async fn recommend_vibe_tracks(
     "typicalDuration": typical_duration,
     "trackCount": total_user_tracks
   });
+
+  // Mode découverte : ni titre ni artiste favori, seulement des artistes similaires.
+  let discovery = is_truthy(extra.get("discovery"));
+  let top_names: Vec<String> = if discovery {
+    profile["topArtists"]
+      .as_array()
+      .into_iter()
+      .flatten()
+      .filter_map(|a| a.as_str().or_else(|| a.get("name").and_then(Value::as_str)))
+      .map(normalize_artist_name)
+      .filter(|name| !name.is_empty())
+      .collect()
+  } else {
+    Vec::new()
+  };
 
   if total_user_tracks < 5 && !has_extra_seeds {
     return json!({
@@ -1898,7 +1941,8 @@ pub async fn recommend_vibe_tracks(
   seed_keys.sort();
   let sorted_seed_keys = seed_keys.join("|");
   let cache_key = if !sorted_seed_keys.is_empty() {
-    format!("{sorted_seed_keys}#avoid:{avoid_hash}")
+    let mode = if discovery { "#discovery" } else { "" };
+    format!("{sorted_seed_keys}#avoid:{avoid_hash}{mode}")
   } else {
     String::new()
   };
@@ -1957,6 +2001,8 @@ pub async fn recommend_vibe_tracks(
       let k = get_track_normalized_key(a, ti);
       if !heard_ids.contains(tid)
         && (k.is_empty() || !heard_keys.contains(&k))
+        && !heard_bases.contains(&base_track_key(a, ti))
+        && !is_top_artist(a, &top_names)
         && !core.is_recently_recommended(tid, &k)
       {
         final_tracks.push(track);
@@ -2010,7 +2056,12 @@ pub async fn recommend_vibe_tracks(
   for q in queries.iter().take(3) {
     let results = search_ytm_tracks(core, q, 16).await;
     for track in results {
-      if is_candidate_avoided(&track, &avoid_keys, &avoid_artists) {
+      if is_candidate_avoided(&track, &avoid_keys, &avoid_artists)
+        || is_top_artist(
+          track.get("artist").and_then(Value::as_str).unwrap_or(""),
+          &top_names,
+        )
+      {
         continue;
       }
       all_found.push(track.clone());
@@ -2155,7 +2206,8 @@ pub async fn vibe_recommendations(core: &Core, params: Params) -> CoreResult {
   let extra = json!({
     "seeds": payload.get("seeds").cloned().unwrap_or(Value::Null),
     "avoid": payload.get("avoid").cloned().unwrap_or(Value::Null),
-    "refresh": payload.get("refresh").cloned().unwrap_or(Value::Null)
+    "refresh": payload.get("refresh").cloned().unwrap_or(Value::Null),
+    "discovery": payload.get("discovery").cloned().unwrap_or(Value::Null)
   });
 
   let mut result = recommend_vibe_tracks(

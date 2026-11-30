@@ -1556,6 +1556,9 @@ impl UserData {
     if refresh {
       payload["refresh"] = json!(true);
     }
+    if self.discovery {
+      payload["discovery"] = json!(true);
+    }
     payload
   }
 }

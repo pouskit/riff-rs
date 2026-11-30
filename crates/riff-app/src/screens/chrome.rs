@@ -138,6 +138,7 @@ pub mod tips {
   pub const CLOSE: &str = "Close";
   pub const MINIMIZE: &str = "Minimize";
   pub const REFRESH: &str = "Refresh";
+  pub const DISCOVERY: &str = "Discovery mode";
   pub const REMOVE_FROM_QUEUE: &str = "Remove from queue";
   pub const DELETE_PLAYLIST: &str = "Delete playlist";
   pub const JAM: &str = "Jam: listen together";

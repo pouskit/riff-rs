@@ -668,6 +668,8 @@ pub struct UserData {
   pub search_pos: String,
   pub show_yt_platform: bool,
   pub autoplay: bool,
+  /// Mode découverte : « For you » et la radio sans titres aimés ni artistes favoris.
+  pub discovery: bool,
   pub like_album_tracks: bool,
   pub audio_quality: String,
 }
@@ -714,6 +716,7 @@ impl Default for UserData {
       search_pos: "middle".to_string(),
       show_yt_platform: false,
       autoplay: true,
+      discovery: false,
       like_album_tracks: false,
       audio_quality: "medium".to_string(),
     }
@@ -845,6 +848,7 @@ impl UserData {
       show_yt_platform: flag("riff_show_yt_platform"),
       autoplay: stored_text(storage, "riff_adv_autoplay")
         .map_or(defaults.autoplay, |value| value == "true"),
+      discovery: defaults.discovery,
       like_album_tracks: stored_text(storage, "riff_like_album_tracks") == Some("true"),
       audio_quality: stored_text(storage, "riff_audio_quality")
         .map_or(defaults.audio_quality, str::to_string),

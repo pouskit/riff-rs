@@ -10,6 +10,7 @@ use super::chrome::{tip, tips};
 use super::window_frame::overlay;
 use crate::app::{App, Message};
 use crate::images::{ImageKey, SIZE_CARD};
+use crate::prefs::{BoolKey, SettingsMessage};
 use crate::theme::tokens::home as metrics;
 use crate::theme::{fonts, icons, tokens};
 use crate::ui::{HomeRow, ListId, PlayerMessage, UiMessage};
@@ -1024,11 +1025,25 @@ fn made_section<'a>(app: &'a App, roles: Roles) -> Option<Element<'a, Message>> 
     ),
     app.i18n.t(tips::REFRESH),
   );
+  let discovery = tip(
+    icon_toggle_pill(
+      roles,
+      icons::RADIO,
+      metrics::REFRESH_ICON,
+      metrics::REFRESH,
+      app.data.discovery,
+      Message::Settings(SettingsMessage::SetBool(
+        BoolKey::Discovery,
+        !app.data.discovery,
+      )),
+    ),
+    app.i18n.t(tips::DISCOVERY),
+  );
   Some(section(
     roles,
     icons::SECTION_FOR_YOU,
     app.i18n.t("For you"),
-    Some(refresh),
+    Some(row![discovery, refresh].spacing(metrics::H2_GAP).into()),
     row_element,
     true,
   ))
