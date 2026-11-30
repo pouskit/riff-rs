@@ -215,11 +215,19 @@ impl WallpaperCommitter {
     state.pending = None;
     cvar.notify_all();
     while state.in_progress {
-      let Ok((guard, _)) = cvar.wait_timeout(state, COMMIT_WAIT_PUMP_INTERVAL) else {
+      // Pump without the lock: a dispatched message must never run under it.
+      drop(state);
+      pump();
+      let Ok(guard) = lock.lock() else {
+        return;
+      };
+      if !guard.in_progress {
+        return;
+      }
+      let Ok((guard, _)) = cvar.wait_timeout(guard, COMMIT_WAIT_PUMP_INTERVAL) else {
         return;
       };
       state = guard;
-      pump();
     }
   }
 
