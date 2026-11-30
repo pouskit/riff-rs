@@ -221,6 +221,33 @@ pub struct MonitorTile {
   pub height: u32,
 }
 
+/// Pre-decoded RGBA cover pixels shared cheaply with the wallpaper worker.
+#[derive(Clone)]
+pub struct CoverRgba {
+  pub width: u32,
+  pub height: u32,
+  pub rgba: bytes::Bytes,
+}
+
+impl std::fmt::Debug for CoverRgba {
+  fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+    f.debug_struct("CoverRgba")
+      .field("width", &self.width)
+      .field("height", &self.height)
+      .field("len", &self.rgba.len())
+      .finish()
+  }
+}
+
+impl PartialEq for CoverRgba {
+  fn eq(&self, other: &Self) -> bool {
+    self.width == other.width
+      && self.height == other.height
+      && self.rgba.len() == other.rgba.len()
+      && self.rgba.as_ptr() == other.rgba.as_ptr()
+  }
+}
+
 /// Lightweight track snapshot passed from the UI/player state to the wallpaper worker.
 #[derive(Debug, Clone, PartialEq)]
 pub struct WallpaperTrack {
@@ -230,6 +257,7 @@ pub struct WallpaperTrack {
   pub cover_url: String,
   pub remaining_secs: Option<f64>,
   pub paused: bool,
+  pub in_memory_cover: Option<CoverRgba>,
 }
 
 /// Replaces `=wNNN-hNNN` in YouTube/Google artwork URLs with `=w{size}-h{size}`.

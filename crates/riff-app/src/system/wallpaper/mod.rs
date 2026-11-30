@@ -10,16 +10,33 @@ mod service;
 mod win32;
 
 pub use config::{
-  OutputMode, RenderParams, TransitionAnchor, TransitionEasing, WallpaperSyncConfig, WallpaperTrack,
+  CoverRgba, OutputMode, RenderParams, TransitionAnchor, TransitionEasing, WallpaperSyncConfig,
+  WallpaperTrack,
 };
 
 use crate::backend::Backend;
 use std::sync::Arc;
+#[cfg(windows)]
+use std::time::{Duration, Instant};
+
+#[cfg(windows)]
+const STATE_HEARTBEAT_INTERVAL: Duration = Duration::from_millis(400);
+
+#[cfg(windows)]
+struct LastSent {
+  config: WallpaperSyncConfig,
+  current_key: Option<(String, String, bool)>,
+  current_has_cover: bool,
+  next_key: Option<(String, String)>,
+  sent_at: Instant,
+}
 
 /// Coordinates the background wallpaper-sync worker (no-op off Windows).
 pub struct WallpaperController {
   #[cfg(windows)]
   worker: Option<service::WorkerHandle>,
+  #[cfg(windows)]
+  last_sent: Option<LastSent>,
 }
 
 impl Default for WallpaperController {
@@ -34,6 +51,8 @@ impl WallpaperController {
     Self {
       #[cfg(windows)]
       worker: None,
+      #[cfg(windows)]
+      last_sent: None,
     }
   }
 
@@ -50,11 +69,53 @@ impl WallpaperController {
         self.disable();
         return;
       }
+      let current_key = current
+        .as_ref()
+        .map(|t| (t.id.clone(), t.cover_url.clone(), t.paused));
+      let current_has_cover = current
+        .as_ref()
+        .is_some_and(|t| t.in_memory_cover.is_some());
+      let next_key = next.as_ref().map(|t| (t.id.clone(), t.cover_url.clone()));
+
+      let now = Instant::now();
+      let mut interrupt_fade = false;
+      if let Some(prev) = &self.last_sent {
+        let track_changed = prev
+          .current_key
+          .as_ref()
+          .map(|(id, url, _)| (id.as_str(), url.as_str()))
+          != current_key
+            .as_ref()
+            .map(|(id, url, _)| (id.as_str(), url.as_str()));
+        let config_changed = prev.config != *config;
+        let render_changed =
+          config_changed && prev.config.render_params() != config.render_params();
+        let metadata_changed = prev.current_key != current_key
+          || prev.next_key != next_key
+          || (!prev.current_has_cover && current_has_cover);
+
+        if !track_changed
+          && !config_changed
+          && !metadata_changed
+          && now.saturating_duration_since(prev.sent_at) < STATE_HEARTBEAT_INTERVAL
+        {
+          return;
+        }
+        interrupt_fade = track_changed || render_changed;
+      }
+
       if self.worker.is_none() {
         self.worker = service::WorkerHandle::spawn(config.clone(), Arc::clone(backend));
       }
       if let Some(worker) = &self.worker {
-        worker.send_state(config.clone(), current, next);
+        worker.send_state(config.clone(), current, next, interrupt_fade);
+        self.last_sent = Some(LastSent {
+          config: config.clone(),
+          current_key,
+          current_has_cover,
+          next_key,
+          sent_at: now,
+        });
       }
     }
     #[cfg(not(windows))]
@@ -66,23 +127,32 @@ impl WallpaperController {
   /// Signals the worker to restore the original wallpaper and go idle without blocking the UI thread.
   pub fn disable(&mut self) {
     #[cfg(windows)]
-    if let Some(worker) = &self.worker {
-      worker.disable();
+    {
+      self.last_sent = None;
+      if let Some(worker) = &self.worker {
+        worker.disable();
+      }
     }
   }
 
   /// Signals the worker to stop without blocking (used during exit before `Drop` joins).
   pub fn request_stop(&mut self) {
     #[cfg(windows)]
-    if let Some(worker) = &self.worker {
-      worker.request_stop();
+    {
+      self.last_sent = None;
+      if let Some(worker) = &self.worker {
+        worker.request_stop();
+      }
     }
   }
 
   pub fn stop(&mut self) {
     #[cfg(windows)]
-    if let Some(worker) = self.worker.take() {
-      worker.stop();
+    {
+      self.last_sent = None;
+      if let Some(worker) = self.worker.take() {
+        worker.stop();
+      }
     }
   }
 }

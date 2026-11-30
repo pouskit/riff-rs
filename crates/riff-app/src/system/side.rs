@@ -2,7 +2,7 @@
 
 use super::host::{Host, HostInit, HostRequest, Report, TrayLabels};
 use super::now_playing::SyncGate;
-use super::wallpaper::{WallpaperController, WallpaperTrack};
+use super::wallpaper::{CoverRgba, WallpaperController, WallpaperTrack};
 use super::{Command, Dedup, platform, startup};
 use super::{autostart, bridge};
 use crate::app::{App, Message};
@@ -357,8 +357,9 @@ impl SystemSide {
       self.wallpaper.disable();
       return;
     }
+    let min_px = app.settings.wallpaper_sync.quality_px.clamp(32, 320);
     let current = app.player.current.as_ref().and_then(|track| {
-      let cover_url = track.thumb_url().filter(|u| !u.is_empty())?;
+      let cover_url = app.cover_of(track).filter(|u| !u.is_empty())?;
       let duration = app.playback.duration.or_else(|| {
         track
           .duration
@@ -366,6 +367,7 @@ impl SystemSide {
           .map(Duration::from_secs_f64)
       });
       let remaining_secs = duration.map(|d| d.saturating_sub(app.playback.position).as_secs_f64());
+      let in_memory_cover = in_memory_cover(app, &cover_url, min_px);
       Some(WallpaperTrack {
         id: track.id.clone().unwrap_or_else(|| cover_url.clone()),
         title: track.title.clone().unwrap_or_default(),
@@ -373,6 +375,7 @@ impl SystemSide {
         cover_url,
         remaining_secs,
         paused: !app.playback.is_playing,
+        in_memory_cover,
       })
     });
 
@@ -385,7 +388,8 @@ impl SystemSide {
           .skip(idx + 1)
           .find(|track| !app.data.is_blocked(track))
           .and_then(|track| {
-            let cover_url = track.thumb_url().filter(|u| !u.is_empty())?;
+            let cover_url = app.cover_of(track).filter(|u| !u.is_empty())?;
+            let in_memory_cover = in_memory_cover(app, &cover_url, min_px);
             Some(WallpaperTrack {
               id: track.id.clone().unwrap_or_else(|| cover_url.clone()),
               title: track.title.clone().unwrap_or_default(),
@@ -393,6 +397,7 @@ impl SystemSide {
               cover_url,
               remaining_secs: None,
               paused: false,
+              in_memory_cover,
             })
           })
       })
@@ -434,6 +439,32 @@ fn labels(app: &App) -> TrayLabels {
 #[must_use]
 pub fn tray_labels(app: &App) -> TrayLabels {
   labels(app)
+}
+
+fn in_memory_cover(app: &App, cover_url: &str, min_px: u32) -> Option<CoverRgba> {
+  for size in [
+    crate::images::SIZE_HERO,
+    crate::images::SIZE_CARD,
+    crate::images::SIZE_ROW,
+  ] {
+    if let Some(iced::widget::image::Handle::Rgba {
+      width,
+      height,
+      pixels,
+      ..
+    }) = app
+      .images
+      .get(&crate::images::ImageKey::new(cover_url, size))
+      && (*width).max(*height) >= min_px
+    {
+      return Some(CoverRgba {
+        width: *width,
+        height: *height,
+        rgba: pixels.clone(),
+      });
+    }
+  }
+  None
 }
 
 fn cover_dir() -> PathBuf {
