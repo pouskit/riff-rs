@@ -1,4 +1,4 @@
-//! Icône et métadonnées de version du `.exe` Windows. Sans effet hors Windows.
+//! Icon and version metadata of the Windows `.exe`. No effect outside Windows.
 
 fn main() {
   println!("cargo:rerun-if-changed=build.rs");
@@ -14,7 +14,7 @@ fn main() {
       .set("CompanyName", "Pouskit")
       .set("LegalCopyright", "Copyright (c) 2026 rootscripts, Pouskit");
     if let Err(error) = resource.compile() {
-      panic!("échec de l'intégration des ressources Windows : {error}");
+      panic!("failed to embed Windows resources: {error}");
     }
   }
 }

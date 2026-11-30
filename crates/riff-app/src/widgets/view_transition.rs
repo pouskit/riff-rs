@@ -1,9 +1,9 @@
-//! Vue qui s'ouvre (`m3ContainerOpen`, `styles.css:1009-1011`) : translation et échelle autour du haut centre (`transform-origin:
-//! center top`, `styles.css:995`), contenu coupé à la zone de l'écran. iced n'a pas d'opacité de groupe : le fondu est un voile de la
-//! couleur du fond, dessiné par-dessus avec l'opacité restante, exact sur un fond uni (voir `App::view`).
-//! Au repos (`pose` vaut `None`), le contenu se dessine tel quel, sans couche ni transformation.
-//! `pop` : variante des fenêtres modales (carte des réglages, `transform: scale() translateY()` autour du centre) : origine au
-//! centre et voile arrondi dessiné dans le repère transformé, sur la carte seule.
+//! View that opens (`m3ContainerOpen`, `styles.css:1009-1011`): translation and scale around the top center (`transform-origin:
+//! center top`, `styles.css:995`), content clipped to the screen area. iced has no group opacity: the fade is a veil of the
+//! background color, drawn on top with the remaining opacity, exact on a plain background (see `App::view`).
+//! At rest (`pose` is `None`), the content is drawn as is, without layer or transform.
+//! `pop`: variant for modal windows (settings card, `transform: scale() translateY()` around the center): origin at the
+//! center and a rounded veil drawn in the transformed frame, on the card only.
 
 use crate::motion::ViewPose;
 use iced::advanced::layout::{self, Layout};
@@ -15,25 +15,25 @@ use iced::{Color, Element, Event, Length, Rectangle, Size, Transformation, Vecto
 pub struct ViewTransition<'a, Message, Theme, Renderer> {
   content: Element<'a, Message, Theme, Renderer>,
   pose: Option<ViewPose>,
-  /// Couleur du fond sous la vue, pour le fondu ; `None` si le fond n'est pas uni (image, halo).
+  /// Background color under the view, for the fade; `None` if the background is not plain (image, halo).
   veil: Option<Color>,
-  /// Origine au centre et voile arrondi de ce rayon dans le repère transformé ; `None` : voile plein.
+  /// Origin at the center and rounded veil of this radius in the transformed frame; `None`: full veil.
   pop_radius: Option<f32>,
-  /// Origine au centre de la zone au lieu du haut centre (`transform-origin` par défaut).
+  /// Origin at the center of the area instead of the top center (default `transform-origin`).
   centered: bool,
-  /// `translateX` appliqué avant l'échelle, en pixels écran.
+  /// `translateX` applied before the scale, in screen pixels.
   shift_x: f32,
-  /// Faux : le contenu se dessine mais ne reçoit aucun événement (`pointer-events: none`).
+  /// False: the content is drawn but receives no event (`pointer-events: none`).
   interactive: bool,
-  /// Hauteur ajoutée sous la zone de coupe : le contenu translaté vers le bas déborde de `bounds` (aucun `overflow` en CSS).
+  /// Height added below the clip area: the content translated downward overflows `bounds` (no `overflow` in CSS).
   spill: f32,
-  /// `clip-path: inset(0 -side bottom -side)` : seule la part `visible` de `hauteur + below` est dessinée depuis le haut.
+  /// `clip-path: inset(0 -side bottom -side)`: only the `visible` share of `height + below` is drawn from the top.
   reveal: Option<Reveal>,
-  /// Marge transparente de chaque côté de `bounds` (raccords qui débordent du panneau) : ni la découpe ni le voile ne la comptent.
+  /// Transparent margin on each side of `bounds` (joins that overflow the panel): neither the clip nor the veil counts it.
   margin: f32,
 }
 
-/// Découpe qui se déroule du haut vers le bas, dans le repère du contenu (elle suit sa transformation).
+/// Clip that unrolls from top to bottom, in the content's frame (it follows its transform).
 #[derive(Debug, Clone, Copy, PartialEq)]
 struct Reveal {
   visible: f32,
@@ -42,13 +42,13 @@ struct Reveal {
 }
 
 impl Reveal {
-  /// Hauteur visible depuis le haut : `visible * (hauteur + below)`.
+  /// Visible height from the top: `visible * (height + below)`.
   fn shown_height(&self, height: f32) -> f32 {
     (height + self.below) * self.visible.clamp(0.0, 1.0)
   }
 }
 
-/// Enveloppe `content` ; sans `pose`, l'enveloppe est transparente pour le rendu et les événements.
+/// Wraps `content`; without `pose`, the wrapper is transparent for rendering and events.
 pub fn view_transition<'a, Message, Theme, Renderer>(
   content: impl Into<Element<'a, Message, Theme, Renderer>>,
   pose: Option<ViewPose>,
@@ -69,36 +69,36 @@ pub fn view_transition<'a, Message, Theme, Renderer>(
 }
 
 impl<Message, Theme, Renderer> ViewTransition<'_, Message, Theme, Renderer> {
-  /// Fenêtre modale : transformation autour du centre, voile aux coins arrondis de `radius`.
+  /// Modal window: transform around the center, veil with `radius` rounded corners.
   #[must_use]
   pub fn pop(mut self, radius: f32) -> Self {
     self.pop_radius = Some(radius);
     self
   }
 
-  /// Origine au centre de la zone (`transform-origin: 50% 50%`).
+  /// Origin at the center of the area (`transform-origin: 50% 50%`).
   #[must_use]
   pub fn centered(mut self) -> Self {
     self.centered = true;
     self
   }
 
-  /// `translateX` en pixels écran, appliqué avant l'échelle.
+  /// `translateX` in screen pixels, applied before the scale.
   #[must_use]
   pub fn shift_x(mut self, shift_x: f32) -> Self {
     self.shift_x = shift_x;
     self
   }
 
-  /// Coupe agrandie de `spill` pixels écran vers le bas.
+  /// Clip enlarged by `spill` screen pixels downward.
   #[must_use]
   pub fn spill(mut self, spill: f32) -> Self {
     self.spill = spill;
     self
   }
 
-  /// Découpe `inset(0 -side bottom -side)` d'une transition de `clip-path` : la hauteur visible, depuis le haut du contenu, vaut
-  /// `visible * (hauteur + below)`, et la découpe suit la transformation. Le voile ne couvre que cette zone.
+  /// `inset(0 -side bottom -side)` clip of a `clip-path` transition: the visible height, from the top of the content, is
+  /// `visible * (height + below)`, and the clip follows the transform. The veil covers only this area.
   #[must_use]
   pub fn reveal(mut self, visible: f32, side: f32, below: f32) -> Self {
     self.reveal = Some(Reveal {
@@ -109,22 +109,22 @@ impl<Message, Theme, Renderer> ViewTransition<'_, Message, Theme, Renderer> {
     self
   }
 
-  /// Le contenu déborde de `margin` pixels de chaque côté de la boîte qui se découpe et se voile : `inset(.. -side ..)` se mesure
-  /// depuis cette boîte, pas depuis la marge.
+  /// The content overflows by `margin` pixels on each side of the box that is clipped and veiled: `inset(.. -side ..)` is measured
+  /// from this box, not from the margin.
   #[must_use]
   pub fn margin(mut self, margin: f32) -> Self {
     self.margin = margin;
     self
   }
 
-  /// Sans interaction : le contenu ne reçoit ni événement ni curseur.
+  /// Non-interactive: the content receives neither event nor cursor.
   #[must_use]
   pub fn interactive(mut self, interactive: bool) -> Self {
     self.interactive = interactive;
     self
   }
 
-  /// Transformation du contenu : origine en haut au centre de `bounds`, ou au centre avec `centered` ou `pop`.
+  /// Content transform: origin at the top center of `bounds`, or at the center with `centered` or `pop`.
   fn transformation(&self, pose: ViewPose, bounds: Rectangle) -> Transformation {
     let origin = (
       bounds.x + bounds.width / 2.0,
@@ -231,14 +231,14 @@ where
     let bounds = layout.bounds();
     let transformation = self.transformation(pose, bounds);
     let inverse = transformation.inverse();
-    // Le glissement horizontal sort de `bounds` : la coupe s'élargit d'autant de chaque côté.
+    // The horizontal slide leaves `bounds`: the clip widens by as much on each side.
     let local_clip = self.reveal.map(|reveal| Rectangle {
       x: bounds.x + self.margin - reveal.side,
       width: bounds.width - 2.0 * self.margin + 2.0 * reveal.side,
       height: reveal.shown_height(bounds.height),
       ..bounds
     });
-    // Les couches des enfants (défilement, bordures) ne s'intersectent pas avec celle-ci : la découpe est aussi leur zone visible.
+    // Child layers (scrolling, borders) do not intersect with this one: the clip is their visible area too.
     let content_viewport = match local_clip {
       Some(local) => local.intersection(&(*viewport * inverse)),
       None => Some(*viewport * inverse),
@@ -272,7 +272,7 @@ where
         if let (Some(radius), Some(veil)) = (self.pop_radius, self.veil)
           && pose.opacity < 1.0
         {
-          // Nouvelle couche : dans une même couche, les quads passent sous le texte.
+          // New layer: within one layer, quads pass under the text.
           let Some(veil_bounds) = bounds.intersection(&(*viewport * inverse)) else {
             return;
           };
@@ -296,8 +296,8 @@ where
       && let Some(veil) = self.veil
       && pose.opacity < 1.0
     {
-      // Nouvelle couche : dans une même couche, les quads passent sous le texte.
-      // Sous une découpe, le voile couvre la boîte découverte et rien des marges ni de l'excédent de la découpe.
+      // New layer: within one layer, quads pass under the text.
+      // Under a clip, the veil covers the uncovered box and nothing of the margins or of the clip's overflow.
       let veil_area = match self.reveal {
         Some(reveal) => {
           Rectangle {
@@ -394,22 +394,22 @@ where
   }
 }
 
-/// Calque dessiné en repère écran dans un contenu que `ViewTransition` déplace : `child` (de la taille de la fenêtre) reprend sa
-/// place, ni décalé ni mis à l'échelle, et n'apparaît que dans la boîte du contenu (marges `margin` exclues, découpe `reveal`
-/// comprise). C'est le voile d'une opacité de groupe sur un fond qui n'est pas uni : le fond du dessous, rejoué à `1 - opacité`.
-/// Le calque occupe les bornes de la `ViewTransition` (même origine de transformation, haut au centre) et se place dans une
-/// `stack!` au-dessus du contenu.
+/// Layer drawn in screen space inside content that `ViewTransition` moves: `child` (window-sized) keeps its
+/// place, neither offset nor scaled, and only appears in the content box (`margin` excluded, `reveal` clip
+/// included). It is the veil of a group opacity over a background that is not plain: the background below, replayed at `1 - opacity`.
+/// The layer takes the bounds of the `ViewTransition` (same transform origin, top center) and sits in a
+/// `stack!` above the content.
 pub struct ScreenLayer<'a, Message, Theme, Renderer> {
   child: Element<'a, Message, Theme, Renderer>,
   pose: ViewPose,
   window: Size,
   margin: f32,
-  /// Part de `hauteur + below` visible depuis le haut (`ViewTransition::reveal`).
+  /// Share of `height + below` visible from the top (`ViewTransition::reveal`).
   reveal: Option<(f32, f32)>,
 }
 
 impl<'a, Message, Theme, Renderer> ScreenLayer<'a, Message, Theme, Renderer> {
-  /// `pose` : celle de la `ViewTransition` parente ; `window` : taille de la fenêtre, donnée au calque pour sa mise en page.
+  /// `pose`: that of the parent `ViewTransition`; `window`: window size, given to the layer for its layout.
   pub fn new(
     child: impl Into<Element<'a, Message, Theme, Renderer>>,
     pose: ViewPose,
@@ -424,14 +424,14 @@ impl<'a, Message, Theme, Renderer> ScreenLayer<'a, Message, Theme, Renderer> {
     }
   }
 
-  /// Marge transparente de chaque côté (voir `ViewTransition::margin`).
+  /// Transparent margin on each side (see `ViewTransition::margin`).
   #[must_use]
   pub fn margin(mut self, margin: f32) -> Self {
     self.margin = margin;
     self
   }
 
-  /// Même découpe que `ViewTransition::reveal`.
+  /// Same clip as `ViewTransition::reveal`.
   #[must_use]
   pub fn reveal(mut self, visible: f32, below: f32) -> Self {
     self.reveal = Some((visible, below));
@@ -439,9 +439,9 @@ impl<'a, Message, Theme, Renderer> ScreenLayer<'a, Message, Theme, Renderer> {
   }
 }
 
-/// Transformation qui ramène un point du repère de la mise en page (fenêtre entière, origine en haut à gauche de l'écran) à sa place
-/// à l'écran à travers la pose de la `ViewTransition` : `inverse` de celle-ci, précédée du déplacement qui amène l'origine du calque
-/// (`bounds`) à celle de l'écran.
+/// Transform that brings a point of the layout frame (whole window, origin at the top left of the screen) back to its place
+/// on screen through the `ViewTransition`'s pose: the `inverse` of it, preceded by the move that brings the layer's origin
+/// (`bounds`) to the screen's.
 fn screen_transformation(bounds: Rectangle, pose: ViewPose) -> Transformation {
   let origin = (bounds.x + bounds.width / 2.0, bounds.y);
   let pose = Transformation::translate(origin.0, origin.1 + pose.offset_y)
@@ -510,8 +510,8 @@ where
     let Some(clip) = area.intersection(viewport) else {
       return;
     };
-    // Les couches ouvertes par le calque (les `stack!` du fond) ne s'intersectent pas avec celle-ci : leur zone visible est la découpe, ramenée
-    // dans le repère de la mise en page du calque.
+    // Layers opened by the layer (the background `stack!`s) do not intersect with this one: their visible area is the clip, brought back
+    // into the layer's layout frame.
     let transformation = screen_transformation(bounds, self.pose);
     let visible = clip * transformation.inverse();
     renderer.with_layer(clip, |renderer| {
@@ -568,12 +568,12 @@ mod tests {
       offset_y: -12.0,
       scale: 0.97,
     };
-    // Transformation de la `ViewTransition` : origine en haut au centre de `bounds`.
+    // `ViewTransition` transform: origin at the top center of `bounds`.
     let origin = (bounds.x + bounds.width / 2.0, bounds.y);
     let parent = Transformation::translate(origin.0, origin.1 + pose.offset_y)
       * Transformation::scale(pose.scale)
       * Transformation::translate(-origin.0, -origin.1);
-    // Un point de la mise en page du calque, à `(u, v)` de son origine, arrive à `(u, v)` à l'écran.
+    // A point of the layer's layout, at `(u, v)` from its origin, lands at `(u, v)` on screen.
     let point = Point::new(bounds.x + 333.0, bounds.y + 71.0);
     let landed = point * (parent * screen_transformation(bounds, pose));
     assert!((landed.x - 333.0).abs() < 1e-3, "{landed:?}");

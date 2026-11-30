@@ -1,4 +1,4 @@
-//! Réglages de l'application native, import depuis `storage.json`, et lecture seule de ce fichier.
+//! Native app settings, import from `storage.json`, and read-only access to that file.
 
 use crate::audio_prefs::SoundPrefs;
 use crate::import_report;
@@ -15,23 +15,23 @@ use std::sync::{Mutex, PoisonError};
 
 const FILE_NAME: &str = "native-settings.json";
 const DEFAULT_LANG: &str = "en";
-/// Accent d'un Riff vierge : la migration `riff_defaults_v44_hue246` (`app.js:592-597`) le pose, comme
-/// la valeur initiale de `state.themeAccent` (`app.js:817`).
+/// Accent of a fresh Riff: the migration `riff_defaults_v44_hue246` (`app.js:592-597`) sets it, like
+/// the initial value of `state.themeAccent` (`app.js:817`).
 const DEFAULT_ACCENT: &str = "#5247D1";
-/// Luminosité d'un Riff vierge (`app.js:595` et `:819`).
+/// Brightness of a fresh Riff (`app.js:595` and `:819`).
 const DEFAULT_BRIGHTNESS: u8 = 20;
-/// Intensité d'un Riff vierge (`app.js:596` et `:818`).
+/// Intensity of a fresh Riff (`app.js:596` and `:818`).
 const DEFAULT_INTENSITY: u8 = 85;
 const DEFAULT_PALETTE_STYLE: &str = "classic";
 /// Bornes de `settings-slider-scale` (`index.html:990`).
 pub const UI_SCALE_RANGE: (u32, u32) = (80, 130);
-/// Valeur de `settings-slider-scale` dans `index.html`.
+/// Value of `settings-slider-scale` in `index.html`.
 const DEFAULT_UI_SCALE: u32 = 105;
 const DEFAULT_NICKNAME: &str = "User";
 const DEFAULT_CATEGORY: &str = "interface";
 const DEFAULT_HOME_LAYOUT: &str = "spotify";
 const DEFAULT_DOWNLOAD_FORMAT: &str = "mp3";
-/// Sections de l'accueil, dans l'ordre de `DEFAULT_HOME_ORDER`.
+/// Home sections, in the order of `DEFAULT_HOME_ORDER`.
 pub const DEFAULT_HOME_ORDER: [&str; 4] = [
   "sp-made-sec",
   "sp-quick-sec",
@@ -39,7 +39,7 @@ pub const DEFAULT_HOME_ORDER: [&str; 4] = [
   "sp-artists-sec",
 ];
 
-/// Mode de thème. `Auto` (« Auto (album) » dans Riff) suit la pochette du titre en cours, sur une base sombre.
+/// Theme mode. `Auto` (`Auto (album)` in Riff) follows the cover of the current track, on a dark base.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum ThemeMode {
@@ -49,7 +49,7 @@ pub enum ThemeMode {
   Auto,
 }
 
-/// Origine des réglages au premier lancement : `Fresh` interdit tout complément depuis `storage.json`.
+/// Origin of the settings at first launch: `Fresh` forbids any completion from `storage.json`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum ImportSource {
@@ -65,16 +65,16 @@ impl ImportSource {
   }
 }
 
-/// Ligne de statut Discord (« Discord status »). Écart voulu avec Riff (demandé par Hugo), qui n'a que
-/// l'interrupteur « Show artist in Discord status » : `Riff` et `Artist` en sont les deux positions.
-/// Le défaut est en dernier : `serde(other)` l'exige, une valeur inconnue le donne.
+/// Discord status row (`Discord status`). Intended difference from Riff (requested by Hugo), which only has
+/// the `Show artist in Discord status` toggle: `Riff` and `Artist` are its two positions.
+/// The default is last: `serde(other)` requires it, an unknown value yields it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum DiscordStatus {
-  /// « Listening to Riff ».
+  /// `Listening to Riff`.
   Riff,
   Track,
-  /// Titre et artiste.
+  /// Track and artist.
   TrackArtist,
   #[default]
   #[serde(other)]
@@ -84,7 +84,7 @@ pub enum DiscordStatus {
 impl DiscordStatus {
   pub const ALL: [Self; 4] = [Self::Riff, Self::Artist, Self::Track, Self::TrackArtist];
 
-  /// Valeur stockée et envoyée à `riff_core::discord`.
+  /// Value stored and sent to `riff_core::discord`.
   #[must_use]
   pub const fn key(self) -> &'static str {
     match self {
@@ -101,14 +101,14 @@ impl DiscordStatus {
   }
 }
 
-/// Minutage de l'activité Discord (« Discord time »). Défaut en dernier, comme pour [`DiscordStatus`].
+/// Discord activity timing (`Discord time`). Default last, as for [`DiscordStatus`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum DiscordTime {
-  /// Début seul.
+  /// Start only.
   Elapsed,
   Hidden,
-  /// Début et fin : barre de progression.
+  /// Start and end: progress bar.
   #[default]
   #[serde(other)]
   Progress,
@@ -117,7 +117,7 @@ pub enum DiscordTime {
 impl DiscordTime {
   pub const ALL: [Self; 3] = [Self::Progress, Self::Elapsed, Self::Hidden];
 
-  /// Valeur stockée et envoyée à `riff_core::discord`.
+  /// Value stored and sent to `riff_core::discord`.
   #[must_use]
   pub const fn key(self) -> &'static str {
     match self {
@@ -133,7 +133,7 @@ impl DiscordTime {
   }
 }
 
-/// Réglages de `native-settings.json`.
+/// Settings of `native-settings.json`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct NativeSettings {
@@ -144,11 +144,11 @@ pub struct NativeSettings {
   pub theme_brightness: u8,
   pub theme_intensity: u8,
   pub palette_style: String,
-  /// Identifiant du thème de fichier choisi.
+  /// ID of the chosen file theme.
   pub native_theme: Option<String>,
-  /// Dernier écran affiché.
+  /// Last screen shown.
   pub screen: Screen,
-  /// Échelle de l'interface en pourcentage, sur [`UI_SCALE_RANGE`].
+  /// UI scale in percent, over [`UI_SCALE_RANGE`].
   pub ui_scale: u32,
   pub compact_engine_btns: bool,
   pub hide_engine_btns: bool,
@@ -167,18 +167,18 @@ pub struct NativeSettings {
   pub home_artists: bool,
   pub home_layout: String,
   pub nickname: String,
-  /// Nom affiché dans un jam ; vide : nom par défaut.
+  /// Name shown in a jam; empty: default name.
   pub jam_name: String,
-  /// Relais du jam choisi par l'utilisateur ; vide : relais par défaut.
+  /// Jam relay chosen by the user; empty: default relay.
   pub jam_relay: String,
-  /// Relais pkarr de rendez-vous du code court ; vide : celui de n0.
+  /// Pkarr relay for short-code rendezvous; empty: the n0 one.
   pub jam_rendezvous: String,
   pub avatar: Option<String>,
-  /// Catégorie ouverte de la page de réglages.
+  /// Open category of the settings page.
   pub settings_cat: String,
-  /// Section Avancé dépliée (`riff_adv_open`, absente = repliée).
+  /// Advanced section expanded (`riff_adv_open`, absent = collapsed).
   pub adv_open: bool,
-  /// Format de la fenêtre de téléchargement.
+  /// Download window format.
   pub download_format: String,
   pub proxy_list: Vec<String>,
   pub proxy_enabled: bool,
@@ -187,46 +187,46 @@ pub struct NativeSettings {
   pub spotify_promo_dismissed: bool,
   pub lastfm_enabled: bool,
   pub lastfm_user: String,
-  /// Fermer la fenêtre la garde dans la zone de notification (`riff_tray_on_close`, vrai hors Linux).
+  /// Closing the window keeps it in the notification area (`riff_tray_on_close`, true except on Linux).
   pub tray_on_close: bool,
-  /// Fenêtre principale au premier plan, bascule du menu de la zone de notification (`riff_main_always_on_top`, faux par défaut).
+  /// Main window on top, toggled from the notification area menu (`riff_main_always_on_top`, false by default).
   pub main_always_on_top: bool,
-  /// Session média du système : touches média et superposition.
+  /// System media session: media keys and overlay.
   pub media_session: bool,
-  /// Présence Discord (`devsize_discord_rpc`).
+  /// Discord presence (`devsize_discord_rpc`).
   pub discord_rpc: bool,
-  /// Ligne de statut Discord (`riff_rs_discord_status` ; absente : d'après `riff_discord_artist_status`).
+  /// Discord status row (`riff_rs_discord_status`; absent: from `riff_discord_artist_status`).
   pub discord_status: DiscordStatus,
   /// Minutage Discord (`riff_rs_discord_time`).
   pub discord_time: DiscordTime,
-  /// Pochette dans l'activité Discord (`riff_rs_discord_cover`).
+  /// Cover in the Discord activity (`riff_rs_discord_cover`).
   pub discord_cover: bool,
-  /// Activité gardée en pause (`riff_rs_discord_paused`) ; désactivé : effacée, comme dans Riff.
+  /// Activity kept while paused (`riff_rs_discord_paused`); disabled: cleared, as in Riff.
   pub discord_paused: bool,
-  /// Album au survol de la pochette (`riff_rs_discord_album`).
+  /// Album on cover hover (`riff_rs_discord_album`).
   pub discord_album: bool,
-  /// Réduire le mouvement (`riff_adv_reduce_motion`, `app.js:1094`). Absent : la préférence du système, relue à chaque lancement
+  /// Reduce motion (`riff_adv_reduce_motion`, `app.js:1094`). Absent: the system preference, reread at each launch
   /// (`systemPrefersReducedMotion`), comme un Riff vierge.
   #[serde(skip_serializing_if = "Option::is_none")]
   pub reduce_motion: Option<bool>,
-  /// Mode performance (`riff_perf_mode`, `app.js:17167`) : absent ou autre que `1` = désactivé.
+  /// Performance mode (`riff_perf_mode`, `app.js:17167`): absent or other than `1` = disabled.
   pub perf_mode: bool,
-  /// Bouton « Vérifier les mises à jour » dans « à propos ». Aucune requête automatique, quel que soit ce réglage.
+  /// `Check for updates` button in `About`. No automatic request, whatever this setting.
   pub update_check: bool,
-  /// Synchronisation du fond d'écran Windows avec la pochette du titre en cours.
+  /// Sync of the Windows wallpaper with the cover of the current track.
   pub wallpaper_sync: crate::system::wallpaper::WallpaperSyncConfig,
-  /// Fenêtre audio.
+  /// Audio window.
   pub sound: SoundPrefs,
-  /// Paroles, visualiseurs et fonds.
+  /// Lyrics, visualizers and backgrounds.
   pub visual: Box<VisualSettings>,
-  /// Clés de Riff sans équivalent natif, conservées telles quelles et réécrites par l'export de compte.
+  /// Riff keys with no native equivalent, kept as is and rewritten by the account export.
   /// Jamais de secret ni de cache (voir `import_report`).
   #[serde(skip_serializing_if = "Map::is_empty")]
   pub legacy: Map<String, Value>,
-  /// `Fresh` après « Start fresh » : `load_or_import` ne complète plus rien depuis `storage.json`.
+  /// `Fresh` after `Start fresh`: `load_or_import` no longer completes anything from `storage.json`.
   #[serde(skip_serializing_if = "ImportSource::is_default")]
   pub import_source: ImportSource,
-  /// Clés écrites par une autre version : conservées telles quelles à l'écriture.
+  /// Keys written by another version: kept as is on write.
   #[serde(flatten)]
   pub extra: Map<String, Value>,
 }
@@ -298,7 +298,7 @@ impl Default for NativeSettings {
 }
 
 impl NativeSettings {
-  /// Défauts de « Start fresh » : rien n'est repris de `storage.json`, ce choix est noté.
+  /// `Start fresh` defaults: nothing is taken from `storage.json`, this choice is recorded.
   #[must_use]
   pub fn fresh() -> Self {
     Self {
@@ -307,7 +307,7 @@ impl NativeSettings {
     }
   }
 
-  /// Reprend les réglages de Riff : uniquement les clés connues, une valeur invalide garde le défaut.
+  /// Takes over Riff's settings: only known keys, an invalid value keeps the default.
   #[must_use]
   pub fn imported_from(storage: &LegacyStorage) -> Self {
     let defaults = Self::default();
@@ -419,14 +419,14 @@ impl NativeSettings {
       import_source: ImportSource::Riff,
       extra: Map::new(),
     };
-    // Les clés de données sont lues ici pour qu'elles ne passent pas pour des clés sans équivalent.
+    // Data keys are read here so they do not pass as keys without an equivalent.
     let _ = UserData::imported_from(storage, 0);
     settings.legacy = import_report::legacy_entries(storage);
     settings
   }
 
-  /// Lit le fichier de réglages (un BOM UTF-8 en tête est ignoré). Absent ou corrompu : import depuis `storage`, puis écriture du fichier.
-  /// Un champ absent du fichier, ajouté par une version récente, vient lui aussi de `storage`.
+  /// Reads the settings file (a leading UTF-8 BOM is ignored). Missing or corrupt: import from `storage`, then write the file.
+  /// A field missing from the file, added by a recent version, also comes from `storage`.
   #[must_use]
   pub fn load_or_import(settings_path: &Path, storage: &LegacyStorage) -> Self {
     let imported = Self::imported_from(storage);
@@ -437,7 +437,7 @@ impl NativeSettings {
       ) {
         Ok(mut saved) => {
           migrate_discord_status(&mut saved);
-          // « Start fresh » : aucun champ absent n'est complété depuis `storage.json`.
+          // `Start fresh`: no missing field is completed from `storage.json`.
           let fresh_base;
           let base = if saved.get("importSource") == Some(&Value::String("fresh".to_string())) {
             fresh_base = Self::imported_from(&LegacyStorage::default());
@@ -447,7 +447,7 @@ impl NativeSettings {
           };
           if let Ok(Value::Object(mut merged)) = serde_json::to_value(base) {
             merged.extend(saved);
-            // Un fichier sans section `visual` (version précédente) reprend celle de Riff, ajoutée par `imported`.
+            // A file without a `visual` section (previous version) takes Riff's, added by `imported`.
             if let Ok(settings) = serde_json::from_value(Value::Object(merged)) {
               return settings;
             }
@@ -455,26 +455,26 @@ impl NativeSettings {
           had_corrupt_file = true;
         }
         Err(err) => {
-          tracing::warn!(error = %err, "native-settings.json illisible, mis de côté");
+          tracing::warn!(error = %err, "native-settings.json unreadable, set aside");
           had_corrupt_file = true;
         }
       },
       Err(err) if err.kind() == std::io::ErrorKind::NotFound => {}
-      Err(err) => tracing::warn!(error = %err, "lecture de native-settings.json"),
+      Err(err) => tracing::warn!(error = %err, "reading native-settings.json"),
     }
     if had_corrupt_file
       && let Err(err) = fs::rename(settings_path, settings_path.with_extension("json.corrupt"))
     {
-      tracing::warn!(error = %err, "mise de côté de native-settings.json");
+      tracing::warn!(error = %err, "setting aside native-settings.json");
     }
     let settings = imported;
     if let Err(err) = settings.save(settings_path) {
-      tracing::warn!(error = %err, "écriture de native-settings.json");
+      tracing::warn!(error = %err, "writing native-settings.json");
     }
     settings
   }
 
-  /// Clés de Riff, pour l'export de compte.
+  /// Riff keys, for the account export.
   #[must_use]
   pub fn to_legacy_entries(&self) -> Map<String, Value> {
     let mut out = Map::new();
@@ -589,10 +589,10 @@ impl NativeSettings {
     out
   }
 
-  /// Écrit le fichier sans jamais laisser un fichier à moitié écrit.
+  /// Writes the file without ever leaving a half-written file.
   ///
   /// # Errors
-  /// Erreur du système de fichiers.
+  /// File system error.
   pub fn save(&self, path: &Path) -> std::io::Result<()> {
     use std::io::Write as _;
     use std::sync::atomic::{AtomicU64, Ordering};
@@ -615,8 +615,8 @@ impl NativeSettings {
   }
 }
 
-/// `riff_rs_discord_status`, sinon l'interrupteur de Riff : `"0"` donne `Riff`, toute autre valeur `Artist`.
-/// Les deux clés sont lues : l'ancienne, réécrite par l'export de compte, ne passe pas pour une clé inconnue.
+/// `riff_rs_discord_status`, otherwise Riff's toggle: `"0"` gives `Riff`, any other value `Artist`.
+/// Both keys are read: the old one, rewritten by the account export, does not pass for an unknown key.
 fn discord_status_from(storage: &LegacyStorage) -> DiscordStatus {
   let artist_status = storage.text("riff_discord_artist_status");
   storage
@@ -629,7 +629,7 @@ fn discord_status_from(storage: &LegacyStorage) -> DiscordStatus {
     })
 }
 
-/// Fichier d'avant « Discord status » : l'ancien interrupteur `discordArtistStatus` donne le mode, puis disparaît.
+/// File from before `Discord status`: the old `discordArtistStatus` toggle gives the mode, then disappears.
 fn migrate_discord_status(saved: &mut Map<String, Value>) {
   if let Some(old) = saved.remove("discordArtistStatus")
     && !saved.contains_key("discordStatus")
@@ -643,7 +643,7 @@ fn migrate_discord_status(saved: &mut Map<String, Value>) {
   }
 }
 
-/// `getHomeSectionsOrder` : les sections inconnues sont retirées, les manquantes ajoutées à la fin.
+/// `getHomeSectionsOrder`: unknown sections are removed, missing ones added at the end.
 fn home_order_from(raw: Option<&str>) -> Vec<String> {
   let parsed: Vec<String> = raw
     .and_then(|raw| serde_json::from_str(raw).ok())
@@ -666,7 +666,7 @@ pub fn settings_path() -> PathBuf {
   riff_core::paths::resolve_data_dir().join(FILE_NAME)
 }
 
-/// Clés demandées à un [`LegacyStorage`]. Toutes les copies sont égales : ce suivi n'entre pas dans `PartialEq`.
+/// Keys requested from a [`LegacyStorage`]. All copies are equal: this tracking is not part of `PartialEq`.
 #[derive(Debug, Default)]
 struct ReadKeys(Mutex<BTreeSet<String>>);
 
@@ -688,16 +688,16 @@ impl PartialEq for ReadKeys {
   }
 }
 
-/// `storage.json` de Riff, en lecture seule. Lu directement : `riff_core::storage::read_storage_disk` peut réécrire
-/// le fichier et lire le coffre, et ce fichier appartient à Riff (Tauri), qui reste utilisable en parallèle.
-/// Chaque clé demandée par `get` et `text` est enregistrée : c'est la base du rapport d'import.
+/// Riff's `storage.json`, read-only. Read directly: `riff_core::storage::read_storage_disk` may rewrite
+/// the file and read the vault, and this file belongs to Riff (Tauri), which stays usable in parallel.
+/// Each key requested by `get` and `text` is recorded: it is the basis of the import report.
 #[derive(Clone, Default, PartialEq)]
 pub struct LegacyStorage {
   entries: Map<String, Value>,
   read: ReadKeys,
 }
 
-/// Les noms de clés seulement : un `Debug` ne doit jamais montrer une valeur (elles peuvent être des secrets).
+/// Key names only: a `Debug` must never show a value (they may be secrets).
 impl std::fmt::Debug for LegacyStorage {
   fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
     f.debug_struct("LegacyStorage")
@@ -714,7 +714,7 @@ impl LegacyStorage {
     }
   }
 
-  /// Stockage venu d'un fichier de compte : une valeur autre qu'un texte est écrite en JSON, comme `localStorage`.
+  /// Storage from an account file: a non-text value is written as JSON, like `localStorage`.
   #[must_use]
   pub fn from_entries(entries: &serde_json::Map<String, Value>) -> Self {
     Self::new(
@@ -731,7 +731,7 @@ impl LegacyStorage {
     )
   }
 
-  /// Lit le fichier. Absent ou corrompu : stockage vide.
+  /// Reads the file. Missing or corrupt: empty storage.
   #[must_use]
   pub fn open(path: &Path) -> Self {
     let parsed = fs::read_to_string(path)
@@ -743,7 +743,7 @@ impl LegacyStorage {
     }
   }
 
-  /// Valeur d'une clé.
+  /// Value of a key.
   #[must_use]
   pub fn get(&self, key: &str) -> Option<&Value> {
     let mut read = self.read.lock();
@@ -758,25 +758,25 @@ impl LegacyStorage {
     self.get(key).and_then(Value::as_str)
   }
 
-  /// Toutes les entrées, sans les marquer comme lues.
+  /// All entries, without marking them as read.
   #[must_use]
   pub fn entries(&self) -> &Map<String, Value> {
     &self.entries
   }
 
-  /// Aucune clé.
+  /// No key.
   #[must_use]
   pub fn is_empty(&self) -> bool {
     self.entries.is_empty()
   }
 
-  /// Clés demandées jusqu'ici (présentes ou non), triées.
+  /// Keys requested so far (present or not), sorted.
   #[must_use]
   pub fn read_keys(&self) -> BTreeSet<String> {
     self.read.lock().clone()
   }
 
-  /// Mêmes entrées, suivi des lectures remis à zéro.
+  /// Same entries, read tracking reset to zero.
   #[must_use]
   pub fn untracked_copy(&self) -> Self {
     Self::new(self.entries.clone())
@@ -809,8 +809,8 @@ mod tests {
     "riff_theme_brightness": "35",
     "riff_theme_intensity": "60",
     "riff_palette_style": "vibrant",
-    "devsize_playlists": "[{\"name\":\"ne pas importer\"}]",
-    "riff_deepl_api_key": "jeton-de-test"
+    "devsize_playlists": "[{\"name\":\"do not import\"}]",
+    "riff_deepl_api_key": "token-for-test"
   }"##;
 
   #[test]
@@ -853,7 +853,7 @@ mod tests {
         "riff_ui_lang": 12,
         "riff_tr_lang": null,
         "riff_theme_mode": "rose",
-        "riff_theme_accent": "pas une couleur",
+        "riff_theme_accent": "not a color",
         "riff_theme_brightness": "beaucoup",
         "riff_theme_intensity": "900",
         "riff_palette_style": ["a"]
@@ -896,8 +896,8 @@ mod tests {
     let settings = NativeSettings::load_or_import(&path, &storage);
     assert_eq!(settings.ui_lang, "ru");
     let written = fs::read_to_string(&path).unwrap();
-    assert!(!written.contains("ne pas importer"));
-    assert!(!written.contains("jeton-de-test"));
+    assert!(!written.contains("do not import"));
+    assert!(!written.contains("token-for-test"));
     assert!(!dir.join("native-settings.json.tmp").exists());
   }
 
@@ -1178,7 +1178,7 @@ mod tests {
   fn the_debug_of_a_storage_never_shows_a_value() {
     let (_, storage) = storage_with(FIXTURE);
     let shown = format!("{storage:?}");
-    assert!(!shown.contains("jeton-de-test"));
+    assert!(!shown.contains("token-for-test"));
     assert!(shown.contains("riff_deepl_api_key"));
   }
 
@@ -1256,7 +1256,7 @@ mod tests {
     assert_eq!(
       status(r#"{ "riff_discord_artist_status": "0", "riff_rs_discord_status": "oops" }"#),
       DiscordStatus::Riff,
-      "valeur inconnue : l'ancienne clé"
+      "unknown value: the old key"
     );
     let blank = from("{}");
     assert_eq!(blank.discord_time, DiscordTime::Progress);
@@ -1394,11 +1394,8 @@ mod tests {
   fn the_motion_settings_come_from_their_keys_and_follow_the_system_when_absent() {
     let from = |content: &str| NativeSettings::imported_from(&storage_with(content).1);
     let blank = from("{}");
-    assert_eq!(
-      blank.reduce_motion, None,
-      "absent : la préférence du système"
-    );
-    assert!(!blank.perf_mode, "absent : mode performance désactivé");
+    assert_eq!(blank.reduce_motion, None, "absent: the system preference");
+    assert!(!blank.perf_mode, "absent: performance mode disabled");
     assert_eq!(
       from(r#"{ "riff_adv_reduce_motion": "true" }"#).reduce_motion,
       Some(true)
@@ -1433,7 +1430,7 @@ mod tests {
     assert_eq!(entries["riff_perf_mode"], json!("1"));
     let again = NativeSettings::imported_from(&LegacyStorage::from_entries(&entries));
     assert_eq!((again.reduce_motion, again.perf_mode), (Some(true), true));
-    // Choix jamais fait : rien n'est écrit pour la réduction, le système décide encore au prochain lancement.
+    // Choice never made: nothing is written for the reduction, the system still decides at the next launch.
     let untouched = NativeSettings::default().to_legacy_entries();
     assert!(!untouched.contains_key("riff_adv_reduce_motion"));
     assert_eq!(untouched["riff_perf_mode"], json!("0"));
@@ -1474,16 +1471,16 @@ mod tests {
   fn legacy_keeps_the_keys_without_native_equivalent() {
     let mut entries = Map::new();
     for key in DECISION_4_KEYS {
-      entries.insert(key.to_string(), json!(format!("valeur de {key}")));
+      entries.insert(key.to_string(), json!(format!("value of {key}")));
     }
     entries.insert("riff_une_cle_future".to_string(), json!("x"));
     entries.insert("riff_ui_lang".to_string(), json!("uk"));
     let legacy = NativeSettings::imported_from(&LegacyStorage::from_entries(&entries)).legacy;
     for key in DECISION_4_KEYS {
-      assert_eq!(legacy[key], json!(format!("valeur de {key}")), "{key}");
+      assert_eq!(legacy[key], json!(format!("value of {key}")), "{key}");
     }
     assert!(legacy.contains_key("riff_une_cle_future"));
-    assert!(!legacy.contains_key("riff_ui_lang"), "clé déjà reprise");
+    assert!(!legacy.contains_key("riff_ui_lang"), "key already imported");
   }
 
   #[test]

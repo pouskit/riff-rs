@@ -1,4 +1,4 @@
-//! Page de réglages : catalogue des réglages, lecture, écriture et effets. La vue est dans `screens/settings.rs`.
+//! Settings page: settings catalog, read, write and effects. The view is in `screens/settings.rs`.
 
 use crate::app::{App, Effect, Message};
 use crate::manage::ImportKind;
@@ -14,10 +14,10 @@ use material_colors::hct::Hct;
 const TONE_RANGE: (i32, i32) = (0, 100);
 const CROSSFADE_RANGE: (i32, i32) = (0, 12);
 const HUE_RANGE: (i32, i32) = (0, 360);
-/// Échelle pour laquelle les tailles de l'interface native ont été écrites : défaut de Riff.
+/// Scale for which the native UI sizes were written: Riff default.
 const REFERENCE_SCALE: f32 = 105.0;
 
-/// Catégories de `#view-settings`, dans l'ordre de `index.html`.
+/// Categories of `#view-settings`, in the order of `index.html`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Category {
   Interface,
@@ -48,7 +48,7 @@ impl Category {
     Self::Account,
   ];
 
-  /// Valeur de `data-cat`, gardée dans `settings_cat`.
+  /// Value of `data-cat`, kept in `settings_cat`.
   #[must_use]
   pub const fn key(self) -> &'static str {
     match self {
@@ -83,7 +83,7 @@ impl Category {
     }
   }
 
-  /// Valeur inconnue : `interface`.
+  /// Unknown value: `interface`.
   #[must_use]
   pub fn parse(value: &str) -> Self {
     Self::ALL
@@ -93,7 +93,7 @@ impl Category {
   }
 }
 
-/// Réglages à deux états.
+/// Two-state settings.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum BoolKey {
   CompactEngine,
@@ -131,7 +131,7 @@ pub enum BoolKey {
   WallpaperSync,
 }
 
-/// Réglages numériques, avec leurs bornes.
+/// Numeric settings, with their bounds.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum IntKey {
   UiScale,
@@ -142,7 +142,7 @@ pub enum IntKey {
 }
 
 impl IntKey {
-  /// Bornes du curseur de `index.html`.
+  /// Slider bounds of `index.html`.
   #[must_use]
   pub const fn range(self) -> (i32, i32) {
     match self {
@@ -154,7 +154,7 @@ impl IntKey {
   }
 }
 
-/// Réglages à choix ou à saisie libre.
+/// Settings with choices or free input.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TextKey {
   UiLang,
@@ -171,7 +171,7 @@ pub enum TextKey {
   DiscordTime,
 }
 
-/// Blocs de la page qui ne sont pas de simples contrôles.
+/// Page blocks that are not simple controls.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Panel {
   SidebarOrder,
@@ -203,7 +203,7 @@ pub enum Panel {
   MiniWindow,
 }
 
-/// Contrôle d'un réglage.
+/// Control of a setting.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Control {
   Toggle(BoolKey),
@@ -213,17 +213,17 @@ pub enum Control {
   Accent,
   Input(TextKey),
   Panel(Panel),
-  /// Paroles, visualiseurs et fonds.
+  /// Lyrics, visualizers and backgrounds.
   VisualToggle(VisualBool),
   VisualSlider(VisualInt),
   VisualChoice(VisualChoice),
-  /// Choix à boutons côte à côte (`.theme-mode-toggle`) plutôt qu'en liste.
+  /// Choice with side-by-side buttons (`.theme-mode-toggle`) rather than a list.
   Segmented(TextKey, &'static [(&'static str, &'static str)]),
-  /// Ligne de plateforme avec son bouton « Import » (`#card-*-import`).
+  /// Platform row with its `Import` button (`#card-*-import`).
   Import(ImportKind),
 }
 
-/// Entrée de la page. `label` et `hint` sont des clés de traduction.
+/// Page entry. `label` and `hint` are translation keys.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Entry {
   pub category: Category,
@@ -246,13 +246,13 @@ const fn entry(
   }
 }
 
-/// Connexion YouTube de lecture.
+/// YouTube playback connection.
 pub const YOUTUBE_HINT: &str = "Stored as yt-cookies.txt in your data folder, unencrypted. These cookies give access to your Google account.";
 
-/// Texte affiché pour la traduction : décision 5 de la spec.
+/// Text shown for the translation: decision 5 of the spec.
 pub const TRANSLATION_HINT: &str = "Off by default. When on, lyrics and interface texts are sent to Google, or to DeepL if a key is set.";
 
-/// Texte affiché pour la traduction des paroles : rien ne part sans le réglage « Translation » de l'interface.
+/// Text shown for lyrics translation: nothing is sent without the `Translation` setting of the UI.
 pub const LYRICS_TRANSLATION_HINT: &str = "Lyrics are sent to Google, or to DeepL if a key is set. Needs the Translation switch in Interface.";
 
 const THEME_MODES: &[(&str, &str)] = &[
@@ -271,7 +271,7 @@ const SEARCH_POSITIONS: &[(&str, &str)] =
   &[("left", "Left"), ("middle", "Middle"), ("right", "Right")];
 const HOME_LAYOUTS: &[(&str, &str)] = &[("spotify", "Spotify"), ("riff", "Riff")];
 const QUALITIES: &[(&str, &str)] = &[("low", "Low"), ("medium", "Medium"), ("high", "High")];
-/// Valeurs de `DiscordStatus::key` et `DiscordTime::key`.
+/// Values of `DiscordStatus::key` et `DiscordTime::key`.
 const DISCORD_STATUSES: &[(&str, &str)] = &[
   ("riff", "Riff"),
   ("artist", "Artist"),
@@ -284,11 +284,11 @@ const DISCORD_TIMES: &[(&str, &str)] = &[
   ("hidden", "Hidden"),
 ];
 
-/// Tout le catalogue, dans l'ordre de la page.
+/// The whole catalog, in page order.
 pub const ENTRIES: &[Entry] = &[
-  // Interface : ordre et textes de `index.html:946-1337`. Sans réglage dans riff-rs, donc non inventées :
-  // échelle de police, police, style d'icône, moteur de recherche, rayon d'angle, opacité de l'interface,
-  // flou des panneaux, curseur, sensibilité et douceur de la barre, couvertures façonnées, karaoké sans paroles.
+  // Interface: order and texts of `index.html:946-1337`. No setting in riff-rs, so not invented:
+  // font scale, font, icon style, search engine, corner radius, UI opacity,
+  // panel blur, cursor, sensitivity and smoothness of the bar, stylized covers, karaoke without lyrics.
   entry(
     Category::Interface,
     "Interface language",
@@ -403,29 +403,29 @@ pub const ENTRIES: &[Entry] = &[
     "Higher = taller bars",
     Control::VisualSlider(VisualInt::VizSens),
   ),
-  // `index.html:1308-1314`, entre « Visualizer sensitivity » et la rangée de la barre latérale.
+  // `index.html:1308-1314`, between `Visualizer sensitivity` and the sidebar row.
   entry(
     Category::Interface,
     "Performance mode",
     "Disables visualizers, animated gradient and blur effects, limits animations to 30 FPS",
     Control::Toggle(BoolKey::PerfMode),
   ),
-  // Une seule rangée comme `#setting-sidebar-home-customizer` (`index.html:1317-1337`) : les deux listes y sont côte à côte.
+  // A single row like `#setting-sidebar-home-customizer` (`index.html:1317-1337`): the two lists sit side by side.
   entry(
     Category::Interface,
     "Customize sidebar & home layout",
     "Drag and drop to reorder sidebar navigation items and home page sections",
     Control::Panel(Panel::SidebarOrder),
   ),
-  // Riff n'a aucun réglage de traduction de l'interface (pas de « Translation » dans `index.html`) :
-  // garde-fou propre à riff-rs, laissé en fin de catégorie.
+  // Riff has no UI translation setting (no `Translation` in `index.html`):
+  // riff-rs-specific safeguard, left at the end of the category.
   entry(
     Category::Interface,
     "Translation",
     TRANSLATION_HINT,
     Control::Toggle(BoolKey::Translation),
   ),
-  // Thème : `index.html:1495-1626`. « Home button icon » (icônes d'application) n'existe pas dans riff-rs.
+  // Theme: `index.html:1495-1626`. `Home button icon` (app icons) does not exist in riff-rs.
   entry(
     Category::Theme,
     "Theme mode",
@@ -464,7 +464,7 @@ pub const ENTRIES: &[Entry] = &[
     "",
     Control::Slider(IntKey::Brightness),
   ),
-  // Écart voulu avec Riff (demandé par Hugo) : l'interrupteur est sous Theme, chez Riff il est sous Advanced (`index.html:2481`).
+  // Intended difference from Riff (requested by Hugo): the toggle is under Theme, in Riff it is under Advanced (`index.html:2481`).
   entry(
     Category::Theme,
     "Background mesh gradient",
@@ -483,7 +483,7 @@ pub const ENTRIES: &[Entry] = &[
     "Fill the main button of each screen with the accent color",
     Control::Toggle(BoolKey::HighlightButtons),
   ),
-  // Bannières : `index.html:1629-1756`.
+  // Banners: `index.html:1629-1756`.
   entry(
     Category::Banners,
     "Enable banners",
@@ -556,8 +556,8 @@ pub const ENTRIES: &[Entry] = &[
     "",
     Control::VisualSlider(VisualInt::CoverBgBrightness),
   ),
-  // Pistes : `index.html:1759-2035`. Sans réglage dans riff-rs : barre ondulée, bouton et fond de la barre de progression,
-  // sortie audio, délai du flux.
+  // Tracks: `index.html:1759-2035`. No setting in riff-rs: wavy bar, progress bar button and background,
+  // audio output, stream delay.
   entry(
     Category::Tracks,
     "Show artists in search",
@@ -612,7 +612,7 @@ pub const ENTRIES: &[Entry] = &[
     "",
     Control::Slider(IntKey::Crossfade),
   ),
-  // Les deux textes de confidentialité de la traduction sont conservés (décision 5 de la spec) : Riff n'en a pas.
+  // The two translation privacy texts are kept (decision 5 of the spec): Riff has none.
   entry(
     Category::Tracks,
     "Lyrics translation",
@@ -667,7 +667,7 @@ pub const ENTRIES: &[Entry] = &[
     "",
     Control::VisualSlider(VisualInt::LyricsTightness),
   ),
-  // Rangées propres à riff-rs, laissées en fin de catégorie : « Albums » est dans « Advanced » chez Riff (`index.html:2531`).
+  // Rows specific to riff-rs, left at the end of the category: `Albums` is under `Advanced` in Riff (`index.html:2531`).
   entry(
     Category::Tracks,
     "Albums",
@@ -698,7 +698,7 @@ pub const ENTRIES: &[Entry] = &[
     "",
     Control::Toggle(BoolKey::Normalize),
   ),
-  // Intégrations : `index.html:2039-2170`. « JSON Playlist » n'a pas d'import.
+  // Integrations: `index.html:2039-2170`. `JSON Playlist` has no import.
   entry(
     Category::Integrations,
     "Discord RPC",
@@ -711,7 +711,7 @@ pub const ENTRIES: &[Entry] = &[
     "",
     Control::Panel(Panel::Lastfm),
   ),
-  // Écart voulu avec Riff (demandé par Hugo) : ces rangées remplacent « Show artist in Discord status ».
+  // Intended difference from Riff (requested by Hugo): these rows replace `Show artist in Discord status`.
   entry(
     Category::Integrations,
     "Discord status",
@@ -940,14 +940,14 @@ pub const ENTRIES: &[Entry] = &[
     "Spotify: rows of mixes and quick access. Riff: the carousel.",
     Control::Choice(TextKey::HomeLayout, HOME_LAYOUTS),
   ),
-  // `index.html:2616-2624`, sous « Home layout ».
+  // `index.html:2616-2624`, under `Home layout`.
   entry(
     Category::Advanced,
     "Reduce motion",
     "Replace spring animations with simple fades",
     Control::Toggle(BoolKey::ReduceMotion),
   ),
-  // Réglages de riff-rs que Riff n'a pas dans cette section : gardés après les rangées de Riff.
+  // riff-rs settings that Riff does not have in this section: kept after the Riff rows.
   entry(
     Category::Advanced,
     "Global shortcuts",
@@ -1047,14 +1047,14 @@ pub const ENTRIES: &[Entry] = &[
   ),
 ];
 
-/// Entrées d'une catégorie.
+/// Entries of a category.
 pub fn in_category(category: Category) -> impl Iterator<Item = &'static Entry> {
   ENTRIES
     .iter()
     .filter(move |entry| entry.category == category)
 }
 
-/// Recherche de réglage : libellé anglais ou traduit, sans casse. `translate` donne le libellé affiché.
+/// Setting search: English or translated label, case-insensitive. `translate` gives the displayed label.
 pub fn matching(query: &str, translate: impl Fn(&str) -> String) -> Vec<&'static Entry> {
   let query = query.trim().to_lowercase();
   if query.is_empty() {
@@ -1069,23 +1069,23 @@ pub fn matching(query: &str, translate: impl Fn(&str) -> String) -> Vec<&'static
     .collect()
 }
 
-/// Liste réordonnée par glisser.
+/// List reordered by dragging.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum OrderList {
   Sidebar,
   Home,
 }
 
-/// État de la page, hors réglages enregistrés.
+/// Page state, excluding saved settings.
 #[derive(Debug, Clone, Default)]
 pub struct SettingsUi {
   pub query: String,
   pub accent_input: Option<String>,
-  /// Champ hexadécimal de l'accent déplié par le bouton « + » (Riff ouvre un sélecteur de couleur natif à la place).
+  /// Accent hex field expanded by the `+` button (Riff opens a native color picker instead).
   pub accent_open: bool,
-  /// Panneau du maillage déplié par « Configure » (Riff ouvre `#mesh-customizer-modal`).
+  /// Mesh panel expanded by `Configure` (Riff opens `#mesh-customizer-modal`).
   pub mesh_open: bool,
-  /// Instant d'ouverture du panneau : `.mesh-preview-bg` n'existe à l'écran qu'avec la fenêtre, son `meshFloat` repart de zéro.
+  /// Panel opening instant: `.mesh-preview-bg` exists on screen only with the window, its `meshFloat` restarts from zero.
   pub mesh_opened: Option<std::time::Instant>,
   /// Sub-panel toggled by "Configure" on the "Sync Windows wallpaper" row.
   pub wallpaper_sync_open: bool,
@@ -1119,43 +1119,43 @@ pub enum WallpaperSyncMessage {
   Reset,
 }
 
-/// Messages de la page.
+/// Page messages.
 #[derive(Debug, Clone)]
 pub enum SettingsMessage {
   OpenCategory(Category),
   Search(String),
   SetBool(BoolKey, bool),
-  /// Déplacement d'un curseur : appliqué sans écriture.
+  /// Slider move: applied without writing.
   SetInt(IntKey, i32),
-  /// Relâchement d'un curseur : écriture.
+  /// Slider release: write.
   CommitInt,
   SetText(TextKey, String),
   AccentInput(String),
-  /// Bouton « + » des pastilles d'accent.
+  /// `+` button of the accent swatches.
   AccentToggle,
-  /// Bouton « Configure » de « Mesh gradient brightness ».
+  /// `Configure` button of `Mesh gradient brightness`.
   MeshToggle,
-  /// Bouton « Configure » de « Sync Windows wallpaper ».
+  /// `Configure` button of `Sync Windows wallpaper`.
   WallpaperSyncTogglePanel,
   WallpaperSync(WallpaperSyncMessage),
   OrderPress(OrderList, usize),
   OrderEnter(OrderList, usize),
   OrderRelease,
   OrderReset(OrderList),
-  /// Boutons « haut » et « bas » d'une rangée : de la position `from` à la position `to`.
+  /// `up` and `down` buttons of a row: from position `from` to position `to`.
   OrderMove(OrderList, usize, usize),
-  /// Bouton « Reset » unique de `#btn-reset-sidebar-order` : remet la barre et l'accueil dans l'ordre d'origine.
+  /// Single `Reset` button of `#btn-reset-sidebar-order`: restores the bar and home to their original order.
   OrderResetAll,
-  /// `#btn-toggle-adv-section` : replie ou déplie la section Avancé (`riff_adv_open`).
+  /// `#btn-toggle-adv-section`: collapses or expands the Advanced section (`riff_adv_open`).
   ToggleAdvanced,
-  /// Bouton « Reconnect » de « Discord RPC » : relance la connexion locale.
+  /// `Reconnect` button of `Discord RPC`: restarts the local connection.
   DiscordReconnect,
-  /// « Reset avatar » du compte : revient à l'icône par défaut.
+  /// `Reset avatar` of the account: back to the default icon.
   ResetAvatar,
   UnblockArtist(usize),
   UnblockTrack(usize),
   ThemesListed(Vec<crate::theme::file::ThemeEntry>),
-  /// Paroles, visualiseurs et fonds.
+  /// Lyrics, visualizers and backgrounds.
   Visual(crate::prefs_visual::VisualMessage),
 }
 
@@ -1178,13 +1178,13 @@ fn moved<T>(items: &mut Vec<T>, from: usize, to: usize) -> bool {
 }
 
 impl App {
-  /// Échelle de l'interface. 105 %, le défaut de Riff, correspond à 1.
+  /// UI scale. 105%, the Riff default, maps to 1.
   #[must_use]
   pub fn scale_factor(&self) -> f32 {
     self.settings.ui_scale as f32 / REFERENCE_SCALE
   }
 
-  /// Valeur d'un réglage à deux états.
+  /// Value of a two-state setting.
   #[must_use]
   pub fn bool_pref(&self, key: BoolKey) -> bool {
     let settings = &self.settings;
@@ -1225,7 +1225,7 @@ impl App {
     }
   }
 
-  /// Valeur d'un réglage numérique.
+  /// Value of a numeric setting.
   #[must_use]
   pub fn int_pref(&self, key: IntKey) -> i32 {
     match key {
@@ -1241,7 +1241,7 @@ impl App {
     }
   }
 
-  /// Valeur d'un réglage texte.
+  /// Value of a text setting.
   #[must_use]
   pub fn text_pref(&self, key: TextKey) -> &str {
     match key {
@@ -1264,13 +1264,13 @@ impl App {
     }
   }
 
-  /// Langue cible de la traduction des paroles (`trLang`).
+  /// Target language for lyrics translation (`trLang`).
   #[must_use]
   pub fn translation_target(&self) -> &str {
     &self.settings.tr_lang
   }
 
-  /// Recalcule le thème après un changement de réglage. Un thème de fichier reste tel quel.
+  /// Recomputes the theme after a setting change. A file theme stays as is.
   pub(crate) fn refresh_theme(&mut self) {
     if self.settings.native_theme.is_some() {
       return;
@@ -1366,7 +1366,7 @@ impl App {
       BoolKey::Translation => {
         self.ui.prefs.translation = value;
         self.lyrics.translation_enabled = value;
-        // L'écriture du consentement passe avant la demande : le core relit `translationEnabled` à chaque requête.
+        // The consent write goes before the request: the core rereads `translationEnabled` on each request.
         let mut effects = vec![Effect::SetTranslation(value)];
         if value && self.settings.ui_lang != "en" {
           effects.push(Effect::LoadLanguage(self.settings.ui_lang.clone()));
@@ -1436,7 +1436,7 @@ impl App {
         };
         return self.update(Message::SetThemeMode(mode));
       }
-      // `app.js:18512` : une traduction en cours repart dans la nouvelle langue.
+      // `app.js:18512`: an ongoing translation restarts in the new language.
       TextKey::TrLang => {
         self.settings.tr_lang = value;
         let mut effects = self.save_settings();
@@ -1501,7 +1501,7 @@ impl App {
     }
   }
 
-  /// Messages de la page.
+  /// Page messages.
   pub fn update_settings(&mut self, message: SettingsMessage) -> Vec<Effect> {
     match message {
       SettingsMessage::OpenCategory(category) => {
@@ -1652,7 +1652,7 @@ impl App {
     }
   }
 
-  /// Sections de l'accueil à afficher, dans l'ordre choisi.
+  /// Home sections to show, in the chosen order.
   #[must_use]
   pub fn home_sections(&self) -> Vec<&str> {
     self
@@ -1669,14 +1669,14 @@ impl App {
       .collect()
   }
 
-  /// `generateDailyMixes` : ni mix sans « My Wave », ni mix dans la disposition « riff ».
+  /// `generateDailyMixes`: neither a mix without `My Wave`, nor a mix in the `riff` layout.
   #[must_use]
   pub fn wants_daily_mixes(&self) -> bool {
     self.settings.home_wave && self.settings.home_layout != "riff"
   }
 }
 
-/// Nom affiché d'une entrée de la barre.
+/// Displayed name of a bar entry.
 #[must_use]
 pub fn sidebar_entry_label(id: &str) -> &'static str {
   match id {
@@ -1689,7 +1689,7 @@ pub fn sidebar_entry_label(id: &str) -> &'static str {
   }
 }
 
-/// Nom affiché d'une section de l'accueil.
+/// Displayed name of a home section.
 #[must_use]
 pub fn home_section_label(id: &str) -> &'static str {
   match id {
@@ -1700,7 +1700,7 @@ pub fn home_section_label(id: &str) -> &'static str {
   }
 }
 
-/// Ordre par défaut de la barre, pour les tests et la réinitialisation.
+/// Default bar order, for tests and reset.
 #[must_use]
 pub const fn default_sidebar() -> [&'static str; 6] {
   DEFAULT_SIDEBAR_ORDER
@@ -1721,7 +1721,7 @@ mod tests {
     )
   }
 
-  /// Remet les interrupteurs de mouvement à zéro quand le test finit.
+  /// Resets the motion toggles to zero when the test ends.
   fn motion_reset() -> impl Drop {
     struct Reset;
     impl Drop for Reset {
@@ -1965,7 +1965,7 @@ mod tests {
       .iter()
       .position(|l| *l == "Background mesh gradient")
       .expect("sous Theme");
-    assert!(switch > brightness, "après Brightness");
+    assert!(switch > brightness, "after Brightness");
     assert_eq!(labels[switch + 1], "Mesh gradient brightness");
     assert!(
       in_category(Category::Advanced).all(|entry| entry.label != "Background mesh gradient"),
@@ -2091,7 +2091,7 @@ mod tests {
     let at = interface
       .iter()
       .position(|label| *label == "Performance mode")
-      .expect("rangée du mode performance");
+      .expect("row of the performance mode");
     assert_eq!(interface[at - 1], "Visualizer sensitivity");
     assert_eq!(interface[at + 1], "Customize sidebar & home layout");
     let advanced: Vec<&str> = in_category(Category::Advanced)
@@ -2100,7 +2100,7 @@ mod tests {
     let at = advanced
       .iter()
       .position(|label| *label == "Reduce motion")
-      .expect("rangée de la réduction de mouvement");
+      .expect("motion reduction row");
     assert_eq!(advanced[at - 1], "Home layout");
   }
 
@@ -2126,7 +2126,7 @@ mod tests {
     assert_eq!(
       app.settings.reduce_motion,
       Some(false),
-      "choix explicite gardé"
+      "explicit choice kept"
     );
   }
 
@@ -2138,7 +2138,7 @@ mod tests {
     };
     crate::motion::inject_system_preference(Some(true));
     let _app = build(NativeSettings::default());
-    assert!(crate::motion::reduced(), "réglage absent : le système");
+    assert!(crate::motion::reduced(), "setting absent: the system");
     let _app = build(NativeSettings {
       reduce_motion: Some(false),
       perf_mode: true,

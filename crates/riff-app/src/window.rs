@@ -1,4 +1,4 @@
-//! Barre de titre, poignées et `window-state.json`.
+//! Title bar, grips and `window-state.json`.
 
 use crate::theme::icons;
 use crate::widgets::button::icon;
@@ -14,15 +14,15 @@ pub const MIN_HEIGHT: u32 = 540;
 const GRIP: f32 = 6.0;
 pub const BAR_HEIGHT: f32 = 36.0;
 pub const BAR_BUTTON_WIDTH: f32 = 32.0;
-/// Position donnée par Windows à une fenêtre réduite.
+/// Position Windows gives a minimized window.
 pub const MINIMIZED_POSITION: f32 = -30000.0;
-/// Mode fenêtre compacte (`toggle-mini-window` de Riff) : taille à l'entrée et minimum.
+/// Compact window mode (`toggle-mini-window` in Riff): size on entry and minimum.
 pub const MINI_SIZE: Size = Size::new(380.0, 160.0);
 pub const MINI_MIN: Size = Size::new(280.0, 115.0);
-/// Mini-paroles (`set-mini-lyrics`, `main.js:1274-1297`) : minimum et hauteur minimale avec les paroles.
+/// Mini lyrics (`set-mini-lyrics`, `main.js:1274-1297`): minimum and minimum height with lyrics.
 pub const MINI_LYRICS_MIN: Size = Size::new(320.0, 240.0);
 pub const MINI_LYRICS_HEIGHT: f32 = 360.0;
-/// Paroles retirées : minimum de `main.js:1291` et hauteur de repli quand l'ancienne n'est pas connue.
+/// Lyrics removed: minimum from `main.js:1291` and fallback height when the previous one is unknown.
 pub const MINI_PLAIN_MIN: Size = Size::new(320.0, 140.0);
 pub const MINI_PLAIN_HEIGHT: f32 = 160.0;
 const _: () = assert!(
@@ -32,7 +32,7 @@ const _: () = assert!(
     && MINI_MIN.height < MIN_HEIGHT as f32
 );
 
-/// Bornes de la fenêtre en pixels physiques, unité du fichier écrit par Riff (Tauri).
+/// Window bounds in physical pixels, the unit of the file written by Riff (Tauri).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct WindowBounds {
   pub x: i32,
@@ -72,7 +72,7 @@ impl WindowBounds {
   }
 }
 
-/// Contenu de `window-state.json`, compatible avec Riff (Tauri) dans les deux sens.
+/// Content of `window-state.json`, compatible with Riff (Tauri) in both directions.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub struct PersistedWindowState {
   pub bounds: WindowBounds,
@@ -83,16 +83,16 @@ pub struct PersistedWindowState {
 }
 
 impl PersistedWindowState {
-  /// Lit le fichier. Absent ou corrompu : `None`.
+  /// Reads the file. Missing or corrupt: `None`.
   #[must_use]
   pub fn read(path: &Path) -> Option<Self> {
     serde_json::from_str(&fs::read_to_string(path).ok()?).ok()
   }
 
-  /// Écrit le fichier sans jamais laisser un fichier à moitié écrit.
+  /// Writes the file without ever leaving a half-written file.
   ///
   /// # Errors
-  /// Erreur du système de fichiers.
+  /// File system error.
   pub fn write(&self, path: &Path) -> std::io::Result<()> {
     if let Some(parent) = path.parent() {
       fs::create_dir_all(parent)?;
@@ -102,7 +102,7 @@ impl PersistedWindowState {
     fs::rename(&tmp, path)
   }
 
-  /// Réglages d'ouverture. L'échelle n'est connue qu'une fois la fenêtre créée : voir [`WindowTracker::rescale_for_restore`].
+  /// Opening settings. The scale is known only once the window is created: see [`WindowTracker::rescale_for_restore`].
   #[must_use]
   pub fn settings(&self) -> window::Settings {
     let (position, size) = self.bounds.to_logical(1.0);
@@ -124,17 +124,17 @@ impl PersistedWindowState {
   }
 }
 
-/// États d'une fenêtre créée cachée, rendus à sa première apparition.
+/// States of a window created hidden, applied at its first appearance.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct DeferredMode {
   pub maximized: bool,
   pub fullscreen: bool,
-  /// La fenêtre de mini-paroles voulue par les réglages, pas encore ouverte.
+  /// The mini lyrics window wanted by the settings, not yet open.
   pub mini_lyrics: bool,
 }
 
-/// Réglages d'une fenêtre qui naît cachée (lancement `--tray`). Agrandie ou en plein écran dès la création, Windows
-/// la montrerait un instant : ces deux états sont mis de côté et rendus par [`DeferredMode`] à la première apparition.
+/// Settings of a window born hidden (`--tray` launch). Maximized or full screen from creation, Windows
+/// would show it for an instant: these two states are set aside and applied by [`DeferredMode`] at first appearance.
 pub fn hide_at_creation(settings: &mut window::Settings) -> DeferredMode {
   settings.visible = false;
   DeferredMode {
@@ -144,26 +144,26 @@ pub fn hide_at_creation(settings: &mut window::Settings) -> DeferredMode {
   }
 }
 
-/// Suit la fenêtre : garde les dernières bornes de la fenêtre ni agrandie ni réduite.
+/// Tracks the window: keeps the last bounds of the window that is neither maximized nor minimized.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct WindowTracker {
   pub saved: PersistedWindowState,
   pub scale: Option<f32>,
   pub position: Option<Point>,
   pub size: Option<Size>,
-  /// Dernière taille non nulle : Windows rapporte 0x0 à la réduction, la mise en page ne doit pas en dépendre.
+  /// Last non-zero size: Windows reports 0x0 when minimized, the layout must not depend on it.
   pub visible_size: Option<Size>,
   pub is_maximized: bool,
   pub main_hidden: bool,
-  /// Bornes d'avant le mode compact ; `Some` tant que la fenêtre est compacte.
+  /// Bounds from before compact mode; `Some` while the window is compact.
   pub mini: Option<PreMini>,
-  /// `body.mini-lyrics-on` : les paroles sont affichées dans la fenêtre compacte.
+  /// `body.mini-lyrics-on`: lyrics are shown in the compact window.
   pub mini_lyrics: bool,
-  /// `preMiniLyricsH` : hauteur d'avant l'ouverture des paroles.
+  /// `preMiniLyricsH`: height from before the lyrics opened.
   pub mini_lyrics_restore: Option<f32>,
 }
 
-/// Ce que le mode compact doit rétablir.
+/// What compact mode must restore.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct PreMini {
   pub bounds: WindowBounds,
@@ -191,7 +191,7 @@ impl WindowTracker {
     }
   }
 
-  /// Taille qui décide de la mise en page : la taille reçue, sauf 0x0 (fenêtre réduite) où la dernière taille visible reste.
+  /// Size that drives the layout: the received size, except 0x0 (minimized window) where the last visible size stays.
   #[must_use]
   pub fn layout_size(&self) -> Option<Size> {
     self
@@ -206,7 +206,7 @@ impl WindowTracker {
     visible.then(|| WindowBounds::from_logical(position, size, scale))
   }
 
-  /// Réponse à la question « la fenêtre est-elle agrandie ? » posée après un déplacement ou un redimensionnement.
+  /// Answer to the question `is the window maximized?` asked after a move or a resize.
   pub fn maximized_state(&mut self, is_maximized: bool) {
     if self.mini.is_some() {
       return;
@@ -217,7 +217,7 @@ impl WindowTracker {
     }
   }
 
-  /// État à écrire à la fermeture.
+  /// State to write on close.
   #[must_use]
   pub fn closing_state(&self, is_maximized: bool, is_full_screen: bool) -> PersistedWindowState {
     if let Some(before) = self.mini {
@@ -239,8 +239,8 @@ impl WindowTracker {
     }
   }
 
-  /// Passe en mode compact en gardant les bornes actuelles (celles d'avant l'agrandissement si la fenêtre est agrandie).
-  /// Faux si le mode est déjà actif.
+  /// Enters compact mode keeping the current bounds (those from before maximizing if the window is maximized).
+  /// False if the mode is already active.
   pub fn enter_mini(&mut self) -> bool {
     if self.mini.is_some() {
       return false;
@@ -257,7 +257,7 @@ impl WindowTracker {
     true
   }
 
-  /// Quitte le mode compact. Rend position et taille logiques à rétablir, et si la fenêtre était agrandie.
+  /// Leaves compact mode. Returns the logical position and size to restore, and whether the window was maximized.
   pub fn leave_mini(&mut self) -> Option<(Point, Size, bool)> {
     let before = self.mini.take()?;
     self.mini_lyrics_restore = None;
@@ -267,16 +267,16 @@ impl WindowTracker {
     Some((position, size, before.is_maximized))
   }
 
-  /// Affiche ou masque les paroles du mode compact. Rend la taille minimale et la taille à appliquer (`set-mini-lyrics`).
-  /// `None` hors du mode compact.
+  /// Shows or hides the lyrics in compact mode. Returns the minimum size and the size to apply (`set-mini-lyrics`).
+  /// `None` outside compact mode.
   pub fn toggle_mini_lyrics(&mut self) -> Option<(Size, Size)> {
     self.mini?;
     self.mini_lyrics = !self.mini_lyrics;
     Some(self.mini_lyrics_bounds(self.size.unwrap_or(MINI_SIZE)))
   }
 
-  /// Taille du mode compact selon l'état des paroles, depuis la taille `size` de la fenêtre : Riff garde la largeur,
-  /// et rend la hauteur d'avant les paroles.
+  /// Compact mode size depending on the lyrics state, from the window size `size`: Riff keeps the width,
+  /// and returns the height from before the lyrics.
   pub fn mini_lyrics_bounds(&mut self, size: Size) -> (Size, Size) {
     if self.mini_lyrics {
       self.mini_lyrics_restore.get_or_insert(size.height);
@@ -288,7 +288,7 @@ impl WindowTracker {
     }
   }
 
-  /// Taille et position logiques à appliquer une fois l'échelle connue, si l'échelle n'est pas 1.
+  /// Logical size and position to apply once the scale is known, if the scale is not 1.
   pub fn rescale_for_restore(&mut self, scale: f32) -> Option<(Point, Size)> {
     self.scale = Some(scale);
     let restored = !self.saved.is_maximized && !self.saved.is_full_screen;
@@ -296,7 +296,7 @@ impl WindowTracker {
   }
 }
 
-/// Actions de la barre de titre et des poignées.
+/// Title bar and grip actions.
 #[derive(Debug, Clone, Copy)]
 pub enum Action {
   Drag,
@@ -327,7 +327,7 @@ fn grip<'a>(
     .into()
 }
 
-/// Les 8 poignées de redimensionnement, à poser au-dessus du contenu.
+/// The 8 resize grips, placed above the content.
 #[must_use]
 pub fn grips<'a>() -> Element<'a, Action> {
   use mouse::Interaction::{
@@ -360,7 +360,7 @@ fn bar_button<'a>(glyph: &'a str, action: Action) -> Element<'a, Action> {
   icon(glyph, Some(action), BAR_BUTTON_WIDTH, BAR_HEIGHT)
 }
 
-/// Zone du titre de la barre : elle déplace la fenêtre.
+/// Title area of the bar: it moves the window.
 #[must_use]
 pub fn title_zone<'a>(title: &'a str) -> Element<'a, Action> {
   mouse_area(
@@ -374,7 +374,7 @@ pub fn title_zone<'a>(title: &'a str) -> Element<'a, Action> {
   .into()
 }
 
-/// Zone vide qui déplace la fenêtre.
+/// Empty area that moves the window.
 #[must_use]
 pub fn drag_zone<'a>() -> Element<'a, Action> {
   mouse_area(container(space()).width(Fill).height(BAR_HEIGHT))
@@ -383,7 +383,7 @@ pub fn drag_zone<'a>() -> Element<'a, Action> {
     .into()
 }
 
-/// Boutons réduire, agrandir, fermer.
+/// Minimize, maximize, close buttons.
 #[must_use]
 pub fn window_buttons<'a>(is_maximized: bool) -> Element<'a, Action> {
   let maximize = if is_maximized {
@@ -400,7 +400,7 @@ pub fn window_buttons<'a>(is_maximized: bool) -> Element<'a, Action> {
   .into()
 }
 
-/// Fenêtre complète : contenu, et poignées seulement si la fenêtre n'est pas agrandie.
+/// Full window: content, and grips only if the window is not maximized.
 #[must_use]
 pub fn frame<'a, Message: 'a>(
   content: Element<'a, Message>,
@@ -460,7 +460,7 @@ mod tests {
       assert_eq!(
         WindowBounds::from_logical(position, size, scale),
         bounds,
-        "échelle {scale}"
+        "scale {scale}"
       );
     }
   }
@@ -489,7 +489,7 @@ mod tests {
     let (_dir, path) = temp_path("tauri.json");
     let raw = "{\n  \"bounds\": {\n    \"x\": 12,\n    \"y\": -4,\n    \"width\": 1400,\n    \"height\": 900\n  },\n  \"isMaximized\": true,\n  \"isFullScreen\": false\n}";
     std::fs::write(&path, raw).unwrap();
-    let state = PersistedWindowState::read(&path).expect("état");
+    let state = PersistedWindowState::read(&path).expect("state");
     assert_eq!(
       state.bounds,
       WindowBounds {
@@ -657,7 +657,7 @@ mod tests {
     let mut tracker = tracker();
     in_normal_window(&mut tracker);
     assert!(tracker.enter_mini());
-    assert!(!tracker.enter_mini(), "déjà en mode compact");
+    assert!(!tracker.enter_mini(), "already in compact mode");
     tracker.moved(Point::new(1500.0, 900.0));
     tracker.resized(MINI_SIZE);
     tracker.maximized_state(false);

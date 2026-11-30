@@ -1,6 +1,6 @@
-//! Langues de la page de réglages : `TRANSLATION_LANGUAGES` de Riff (`app.js:2179`), sans les drapeaux.
+//! Languages of the settings page: `TRANSLATION_LANGUAGES` from Riff (`app.js:2179`), without the flags.
 
-/// Code et nom de chaque langue.
+/// Code and name of each language.
 pub const LANGUAGES: &[(&str, &str)] = &[
   ("af", "Afrikaans"),
   ("sq", "Albanian"),

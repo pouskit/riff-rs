@@ -1,9 +1,9 @@
-//! Scénarios de bout en bout sur l'état pur de l'interface.
+//! End-to-end scenarios on the pure UI state.
 //!
-//! Chaque test enchaîne des `Message` passés à `App::update` et vérifie l'état et les `Effect`
-//! émis. Aucune fenêtre, aucun périphérique audio, aucun réseau : les effets ne sont pas exécutés.
-//! Les tests unitaires de chaque message sont dans `src/*` (`update_tests.rs`, `app.rs`,
-//! `plugins.rs`, `import_flow.rs`) ; ce fichier couvre les enchaînements, via l'API publique.
+//! Each test chains `Message`s passed to `App::update` and checks the state and the `Effect`
+//! emitted. No window, no audio device, no network: effects are not executed.
+//! Unit tests for each message live in `src/*` (`update_tests.rs`, `app.rs`,
+//! `plugins.rs`, `import_flow.rs`); this file covers the chains, through the public API.
 
 use iced::Size;
 use material_colors::color::Rgb;
@@ -26,7 +26,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::Duration;
 
-/// Dossier temporaire supprimé à la fin du test, même en cas d'échec.
+/// Temporary directory removed at the end of the test, even on failure.
 struct TempDir(PathBuf);
 
 impl TempDir {
@@ -55,8 +55,8 @@ impl Drop for TempDir {
 fn track(id: &str) -> Track {
   Track {
     id: Some(id.to_string()),
-    title: Some(format!("Titre {id}")),
-    artist: Some(format!("Artiste {id}")),
+    title: Some(format!("Track {id}")),
+    artist: Some(format!("Artist {id}")),
     duration: Some(200.0),
     url: Some(format!("https://exemple.org/{id}")),
     platform: Some("ytmusic".to_string()),
@@ -69,7 +69,7 @@ fn tracks(ids: &[&str]) -> Vec<Track> {
 }
 
 fn app_from(settings: NativeSettings, data: UserData) -> App {
-  // La machine ne décide pas : animations actives, comme un Riff vierge sur un système sans réduction.
+  // The machine does not decide: animations on, like a fresh Riff on a system without reduced motion.
   riff_app::motion::inject_system_preference(Some(false));
   App::new(PersistedWindowState::default(), settings, I18n::default()).with_data(data)
 }
@@ -155,7 +155,7 @@ fn resolve_current(app: &mut App) -> Vec<Effect> {
   resolved(app, token)
 }
 
-// 1. Démarrage
+// 1. Startup
 
 #[test]
 fn startup_without_any_file_opens_on_the_defaults_and_starts_the_engine_once() {
@@ -166,7 +166,7 @@ fn startup_without_any_file_opens_on_the_defaults_and_starts_the_engine_once() {
     LegacyStorage::open(&dir.path("absent.json")),
     0,
   );
-  assert!(startup.pending.is_none(), "rien à importer, pas d'écran");
+  assert!(startup.pending.is_none(), "nothing to import, no screen");
   let mut app = app_from(startup.settings, startup.data).with_import(startup.pending);
   assert!(!app.import_waiting());
   assert_eq!(app.settings.ui_lang, "en");
@@ -183,7 +183,7 @@ fn startup_without_any_file_opens_on_the_defaults_and_starts_the_engine_once() {
     !effects
       .iter()
       .any(|effect| matches!(effect, Effect::LoadLanguage(_))),
-    "l'anglais est la langue intégrée : rien à charger"
+    "English is the built-in language: nothing to load"
   );
 }
 
@@ -256,11 +256,11 @@ fn the_import_from_riff_holds_the_startup_until_the_choice_then_releases_it() {
     !effects
       .iter()
       .any(|effect| matches!(effect, Effect::AudioMix(..) | Effect::UpdateYtDlp)),
-    "mixage et yt-dlp attendent le choix"
+    "mix and yt-dlp wait for the choice"
   );
   assert!(
     !settings_path.exists() && !data_path.exists(),
-    "rien d'écrit"
+    "nothing written"
   );
 
   let effects = app.update(Message::Import(ImportMessage::Choose(ImportChoice::Riff)));
@@ -280,25 +280,25 @@ fn the_import_from_riff_holds_the_startup_until_the_choice_then_releases_it() {
   assert!(!app.import_waiting());
   assert_eq!(app.data.favorites.len(), 2);
   assert_eq!(app.settings.ui_lang, "uk");
-  assert!(effects.contains(&Effect::UpdateYtDlp), "démarrage libéré");
+  assert!(effects.contains(&Effect::UpdateYtDlp), "startup released");
   assert_eq!(
     effects
       .iter()
       .filter(|effect| matches!(effect, Effect::LoadLanguage(lang) if lang == "uk"))
       .count(),
     1,
-    "la langue importée n'est demandée qu'une fois"
+    "the imported language is requested only once"
   );
   assert!(matches!(app.ui.modal, Some(Modal::ImportReport(_))));
 
-  // Le fichier écrit par le choix est celui que le lancement suivant relit.
+  // The file written by the choice is the one the next launch reads back.
   let again = startup_state(&settings_path, &data_path, storage, 0);
-  assert!(again.pending.is_none(), "plus d'écran au lancement suivant");
+  assert!(again.pending.is_none(), "no screen at the next launch");
   assert_eq!(again.data, app.data);
   assert_eq!(again.settings.ui_lang, "uk");
 }
 
-// 3. Lecture d'une file
+// 3. Playing a queue
 
 #[test]
 fn playing_a_queue_walks_through_resolution_loading_progress_and_the_end_of_each_title() {
@@ -314,7 +314,7 @@ fn playing_a_queue_walks_through_resolution_loading_progress_and_the_end_of_each
   assert_eq!(current_id(&app), "a");
   assert_eq!(app.player.queue.len(), 3);
   assert!(app.player.loading && !app.playback.is_playing);
-  let first = resolve_token(&effects).expect("résolution demandée");
+  let first = resolve_token(&effects).expect("resolution requested");
   assert_eq!(first, app.player.token);
 
   let effects = resolved(&mut app, first);
@@ -325,8 +325,8 @@ fn playing_a_queue_walks_through_resolution_loading_progress_and_the_end_of_each
 
   let effects = loaded(&mut app);
   assert!(app.playback.is_playing && !app.player.loading);
-  let state = published_state(&effects).expect("état publié");
-  assert_eq!(state["title"], "Titre a");
+  let state = published_state(&effects).expect("state published");
+  assert_eq!(state["title"], "Track a");
   assert_eq!(state["isPlaying"], true);
 
   app.update(Message::Audio(AudioEvent::Position(Duration::from_secs(
@@ -334,7 +334,7 @@ fn playing_a_queue_walks_through_resolution_loading_progress_and_the_end_of_each
   ))));
   assert_eq!(app.playback.position, Duration::from_secs(12));
 
-  // Fin prématurée (flux coupé à 12 s sur 200 s) : même titre, résolution fraîche (première reprise).
+  // Early end (stream cut at 12 s of 200 s): same track, fresh resolution (first resume).
   let effects = app.update(Message::Audio(AudioEvent::Ended));
   assert_eq!(current_id(&app), "a");
   assert_eq!(resolve_forced(&effects), Some(false));
@@ -342,7 +342,7 @@ fn playing_a_queue_walks_through_resolution_loading_progress_and_the_end_of_each
   resolve_current(&mut app);
   loaded(&mut app);
 
-  // Fin réelle du premier titre : le deuxième est demandé, l'historique est tenu à jour.
+  // Real end of the first track: the second is requested, the history is kept up to date.
   app.update(Message::Audio(AudioEvent::Position(
     Duration::from_secs_f64(199.5),
   )));
@@ -350,18 +350,18 @@ fn playing_a_queue_walks_through_resolution_loading_progress_and_the_end_of_each
   let effects = app.update(Message::Audio(AudioEvent::Ended));
   assert_eq!(current_id(&app), "b");
   assert_eq!(app.player.index, Some(1));
-  let second = resolve_token(&effects).expect("résolution du suivant");
+  let second = resolve_token(&effects).expect("resolution of the next one");
   assert_ne!(second, first);
   assert_eq!(app.data.history[0].id.as_deref(), Some("b"));
   assert_eq!(app.data.history[1].id.as_deref(), Some("a"));
   assert!(
     resolved(&mut app, first).is_empty(),
-    "la réponse du premier titre arrive trop tard"
+    "the first track's response arrives too late"
   );
   resolved(&mut app, second);
   loaded(&mut app);
 
-  // Précédent avant 3 s joue le titre précédent ; après 3 s il revient au début.
+  // Previous before 3 s plays the previous track; after 3 s it goes back to the start.
   app.update(Message::Audio(AudioEvent::Position(Duration::from_secs(1))));
   let effects = app.update(Message::Player(PlayerMessage::Prev));
   assert_eq!(current_id(&app), "a");
@@ -377,7 +377,7 @@ fn playing_a_queue_walks_through_resolution_loading_progress_and_the_end_of_each
   );
   assert_eq!(current_id(&app), "a");
 
-  // Suivant deux fois, puis la fin de la file sans lecture automatique.
+  // Next twice, then the end of the queue without autoplay.
   app.update(Message::Player(PlayerMessage::Next));
   assert_eq!(current_id(&app), "b");
   resolve_current(&mut app);
@@ -390,11 +390,11 @@ fn playing_a_queue_walks_through_resolution_loading_progress_and_the_end_of_each
     Duration::from_secs_f64(199.5),
   )));
   let effects = app.update(Message::Audio(AudioEvent::Ended));
-  assert_eq!(current_id(&app), "a", "retour au début de la file");
+  assert_eq!(current_id(&app), "a", "back to the start of the queue");
   assert!(resolve_token(&effects).is_some());
 }
 
-// 4. Thème
+// 4. Theme
 
 #[test]
 fn the_theme_follows_the_mode_the_cover_and_a_theme_file_and_survives_a_restart() {
@@ -406,7 +406,7 @@ fn the_theme_follows_the_mode_the_cover_and_a_theme_file_and_survives_a_restart(
   let effects = app.update(Message::SetThemeMode(ThemeMode::Light));
   assert!(!app.theme.dark && has_save_settings(&effects));
 
-  // En mode automatique, la pochette décide ; en mode fixe, elle est sans effet.
+  // In automatic mode the cover decides; in fixed mode it has no effect.
   app.update(Message::SetThemeMode(ThemeMode::Auto));
   let effects = app.update(Message::CoverBytes(vec![1, 2, 3].into()));
   assert!(matches!(effects.as_slice(), [Effect::ExtractCover(_)]));
@@ -414,7 +414,7 @@ fn the_theme_follows_the_mode_the_cover_and_a_theme_file_and_survives_a_restart(
   assert!(matches!(app.theme.source, ThemeSource::Cover(_)));
   assert_ne!(app.theme.scheme.primary, initial_primary);
 
-  // Un fichier de thème prend la main et la pochette ne le remplace plus.
+  // A theme file takes over and the cover no longer replaces it.
   assert_eq!(
     app.update(Message::SelectThemeFile("nuit".into())),
     vec![Effect::LoadThemeFile("nuit".into())]
@@ -427,7 +427,7 @@ fn the_theme_follows_the_mode_the_cover_and_a_theme_file_and_survives_a_restart(
   app.update(Message::CoverColor(Rgb::new(0x20, 0x80, 0x20)));
   assert_eq!(app.theme.source, ThemeSource::File("nuit".into()));
 
-  // Un fichier refusé laisse le thème en place et garde la raison.
+  // A rejected file leaves the theme in place and keeps the reason.
   app.update(Message::ThemeFileLoaded(
     "casse".into(),
     Err("contraste".into()),
@@ -435,7 +435,7 @@ fn the_theme_follows_the_mode_the_cover_and_a_theme_file_and_survives_a_restart(
   assert_eq!(app.theme.source, ThemeSource::File("nuit".into()));
   assert_eq!(app.last_theme_error.as_deref(), Some("contraste"));
 
-  // Redémarrage : les réglages écrits redonnent le mode et le fichier choisis.
+  // Restart: the settings written give back the chosen mode and file.
   app.settings.save(&path).unwrap();
   let startup = startup_state(
     &path,
@@ -469,20 +469,20 @@ fn changing_the_language_loads_applies_saves_and_comes_back_at_the_next_launch()
   assert_eq!(
     app.i18n.t("Settings"),
     "Settings",
-    "pas avant la fin du chargement"
+    "not before loading ends"
   );
 
   app.update(Message::LanguageLoaded(Arc::new(I18n::load("ru", &cache))));
   assert_eq!(app.i18n.lang(), "ru");
   assert_eq!(app.i18n.t("Settings"), "Настройки");
 
-  // Un choix plus récent l'emporte sur une réponse tardive de l'ancien.
+  // A newer choice wins over a late response from the older one.
   app.update(Message::SetLanguage("uk".into()));
   app.update(Message::SetLanguage("ru".into()));
   app.update(Message::LanguageLoaded(Arc::new(I18n::load("uk", &cache))));
   assert_eq!(app.i18n.lang(), "ru");
 
-  // Le lancement suivant relit la langue et la demande après l'ouverture de la fenêtre.
+  // The next launch re-reads the language and the request after the window opens.
   app.settings.save(&path).unwrap();
   let startup = startup_state(
     &path,
@@ -493,7 +493,7 @@ fn changing_the_language_loads_applies_saves_and_comes_back_at_the_next_launch()
   let mut next = app_from(startup.settings, startup.data);
   assert!(open(&mut next).contains(&Effect::LoadLanguage("ru".into())));
 
-  // Retour à l'anglais.
+  // Back to English.
   let effects = app.update(Message::SetLanguage("en".into()));
   assert_eq!(effects[0], Effect::LoadLanguage("en".into()));
   app.update(Message::LanguageLoaded(Arc::new(I18n::load("en", &cache))));
@@ -516,7 +516,7 @@ fn enabling_a_plugin_then_playing_notifying_and_disabling_it() {
   app.player.shuffle = true;
   app.mark_resume_saved();
 
-  // Sans plugin actif, aucun événement n'est construit.
+  // Without an active plugin, no event is built.
   assert!(app.plugin_events().is_empty());
 
   let code = "// @name Bonjour\n// @permissions notify\n";
@@ -538,12 +538,12 @@ fn enabling_a_plugin_then_playing_notifying_and_disabling_it() {
   assert!(effects.contains(&Effect::ScanPlugins));
   assert_eq!(app.plugins.names["hello.rhai"], "Bonjour");
 
-  // `Program` recopie l'état de l'hôte dans l'application ; ici à la main.
+  // `Program` copies the host state into the application; here by hand.
   app.plugins.active = true;
   let events = app.plugin_events();
-  assert_eq!(events.len(), 1, "changement de titre à la première lecture");
+  assert_eq!(events.len(), 1, "track change on the first play");
 
-  // Une notification du plugin devient un toast avec le nom du plugin.
+  // A plugin notification becomes a toast with the plugin name.
   let PluginAnswer::Silent(effects) = app.answer_plugin(
     "hello.rhai",
     &HostRequest::Notify {
@@ -551,17 +551,17 @@ fn enabling_a_plugin_then_playing_notifying_and_disabling_it() {
       kind: NotifyKind::Info,
     },
   ) else {
-    panic!("une notification n'attend pas de réponse");
+    panic!("a notification does not wait for a response");
   };
   assert!(
     effects
       .iter()
       .any(|effect| matches!(effect, Effect::ToastTimer(..)))
   );
-  let toast = app.toasts.active.as_ref().expect("toast affiché");
+  let toast = app.toasts.active.as_ref().expect("toast shown");
   assert_eq!(toast.message, "Bonjour : Now playing");
 
-  // Désactivation : consentement retiré, plugin arrêté, nom oublié.
+  // Disabling: consent withdrawn, plugin stopped, name forgotten.
   let effects = app.update(Message::Plugin(PluginMessage::Toggle(
     "hello.rhai".into(),
     false,
@@ -573,7 +573,7 @@ fn enabling_a_plugin_then_playing_notifying_and_disabling_it() {
   assert!(app.plugin_events().is_empty());
 }
 
-// 7. Perte du périphérique
+// 7. Device lost
 
 #[test]
 fn losing_the_output_device_is_reported_and_the_recovery_keeps_the_position() {
@@ -600,7 +600,7 @@ fn losing_the_output_device_is_reported_and_the_recovery_keeps_the_position() {
   );
   assert_eq!(app.playback.position, Duration::from_secs(42));
   assert_eq!(current_id(&app), "a");
-  // Pas de nouvelle résolution du flux, compteur de reprises intact, toast dédié, pause publiée.
+  // No new stream resolution, resume counter intact, dedicated toast, pause published.
   assert_eq!(resolve_forced(&effects), None);
   assert_eq!(app.player.stream_retries, 0);
   assert_eq!(toasts(&effects), ["No audio output device"]);
@@ -611,8 +611,8 @@ fn losing_the_output_device_is_reported_and_the_recovery_keeps_the_position() {
   assert!(!app.playback.is_playing);
   assert!(!app.player.loading);
 
-  // Retour d'un périphérique : le moteur reprend (`resume_playing`), l'état suit. Nom mémorisé,
-  // position et titre conservés, aucune résolution.
+  // Device back: the engine resumes (`resume_playing`), the state follows. Name remembered,
+  // position and track kept, no resolution.
   let effects = app.update(Message::Audio(AudioEvent::DeviceChanged("Casque".into())));
   assert_eq!(resolve_forced(&effects), None);
   assert!(toasts(&effects).is_empty());
@@ -640,12 +640,12 @@ fn a_device_change_without_a_loss_or_after_a_manual_pause_does_not_start_playbac
   resolve_current(&mut app);
   loaded(&mut app);
 
-  // Changement de périphérique en lecture : rien à faire.
+  // Device change during playback: nothing to do.
   let effects = app.update(Message::Audio(AudioEvent::DeviceChanged("Enceinte".into())));
   assert!(effects.is_empty());
   assert!(app.playback.is_playing);
 
-  // Perte, puis pause explicite pendant la panne (lecture, pause) : le moteur ne reprend pas.
+  // Loss, then explicit pause during the outage (play, pause): the engine does not resume.
   app.update(Message::Audio(AudioEvent::Error(AudioError::NoDevice)));
   app.update(Message::Player(PlayerMessage::TogglePlay));
   app.update(Message::Player(PlayerMessage::TogglePlay));
@@ -706,7 +706,7 @@ fn losing_the_device_on_a_local_track_pauses_with_the_device_toast_and_resumes_o
   assert_eq!(current_id(&app), "l");
 }
 
-// Défaut instruit : identifiants de playlist
+// Known defect: playlist identifiers
 
 #[test]
 fn three_playlists_created_through_the_ui_get_distinct_ids() {
@@ -732,7 +732,7 @@ fn three_playlists_created_through_the_ui_get_distinct_ids() {
 
 #[test]
 fn create_playlist_ids_never_collide_by_concatenation_nor_with_existing_ones() {
-  // Mêmes `(now_ms, unique)` : la seconde playlist reçoit un autre identifiant et reste atteignable.
+  // Same `(now_ms, unique)`: the second playlist gets another identifier and stays reachable.
   let mut data = UserData::default();
   let first = data.create_playlist("Une", Vec::new(), 1_000, 1).unwrap();
   let second = data.create_playlist("Deux", Vec::new(), 1_000, 1).unwrap();
@@ -743,7 +743,7 @@ fn create_playlist_ids_never_collide_by_concatenation_nor_with_existing_ones() {
     Some("Deux")
   );
 
-  // Couples différents dont la concaténation hexadécimale serait identique.
+  // Different pairs whose hex concatenation would be identical.
   let mut data = UserData::default();
   let a = data.create_playlist("A", Vec::new(), 0x1, 0x23).unwrap();
   let b = data.create_playlist("B", Vec::new(), 0x12, 0x3).unwrap();
@@ -751,11 +751,11 @@ fn create_playlist_ids_never_collide_by_concatenation_nor_with_existing_ones() {
   assert_eq!(data.playlist(&a).unwrap().name.as_deref(), Some("A"));
   assert_eq!(data.playlist(&b).unwrap().name.as_deref(), Some("B"));
 
-  // Playlist déjà présente (importée) portant l'identifiant qui serait produit.
+  // Playlist already present (imported) carrying the identifier that would be produced.
   let mut data = UserData::default();
   data.playlists.push(Playlist {
     id: Some("pl_3e8_1".into()),
-    name: Some("Importée".into()),
+    name: Some("Imported".into()),
     ..Playlist::default()
   });
   let created = data.create_playlist("Neuve", Vec::new(), 1_000, 1).unwrap();
@@ -767,6 +767,6 @@ fn create_playlist_ids_never_collide_by_concatenation_nor_with_existing_ones() {
   );
   assert_eq!(
     data.playlist("pl_3e8_1").unwrap().name.as_deref(),
-    Some("Importée")
+    Some("Imported")
   );
 }

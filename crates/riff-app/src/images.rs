@@ -1,4 +1,4 @@
-//! Pochettes : cache mémoire borné, chargement asynchrone par le core, décodage à la taille d'affichage.
+//! Covers: bounded memory cache, asynchronous loading through the core, decoding at display size.
 
 use crate::backend::{Backend, LOCAL_BASE_URL, local_url};
 use iced::widget::image::Handle;
@@ -7,15 +7,15 @@ use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use url::{Url, form_urlencoded};
 
-/// Budget mémoire du cache (décision 5).
+/// Memory budget of the cache (decision 5).
 pub const BUDGET_BYTES: usize = 64 * 1024 * 1024;
 const MAX_IN_FLIGHT: usize = 6;
-/// Tailles de décodage, en pixels : deux fois l'affichage pour rester net sur un écran à 200 %.
+/// Decoding sizes, in pixels: twice the display size to stay sharp on a 200 % screen.
 pub const SIZE_ROW: u32 = 96;
 pub const SIZE_CARD: u32 = 320;
 pub const SIZE_HERO: u32 = 560;
 
-/// Image à la taille donnée.
+/// Image at the given size.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct ImageKey {
   pub url: String,
@@ -32,7 +32,7 @@ impl ImageKey {
   }
 }
 
-/// Image décodée.
+/// Decoded image.
 #[derive(Debug, Clone)]
 pub struct Decoded {
   pub width: u32,
@@ -48,7 +48,7 @@ struct Entry {
   used: u64,
 }
 
-/// Cache des pochettes. L'éviction retire les images les moins récemment demandées.
+/// Cover cache. Eviction removes the least recently requested images.
 #[derive(Debug, Clone, Default)]
 pub struct ImageCache {
   entries: HashMap<ImageKey, Entry>,
@@ -61,7 +61,7 @@ pub struct ImageCache {
 }
 
 impl ImageCache {
-  /// Cache de budget donné, pour les tests.
+  /// Cache with a given budget, for tests.
   #[must_use]
   pub fn with_budget(budget: usize) -> Self {
     Self {
@@ -75,19 +75,19 @@ impl ImageCache {
     self.entries.get(key).map(|entry| &entry.handle)
   }
 
-  /// Largeur et hauteur en pixels de l'image décodée.
+  /// Width and height in pixels of the decoded image.
   #[must_use]
   pub fn dimensions(&self, key: &ImageKey) -> Option<(u32, u32)> {
     self.entries.get(key).map(|entry| entry.size)
   }
 
-  /// Octets gardés en mémoire.
+  /// Bytes kept in memory.
   #[must_use]
   pub const fn total_bytes(&self) -> usize {
     self.total
   }
 
-  /// Marque les images visibles comme récentes et renvoie celles à charger, dans l'ordre demandé.
+  /// Marks visible images as recent and returns those to load, in the requested order.
   pub fn request(&mut self, wanted: &[ImageKey]) -> Vec<ImageKey> {
     self.clock += 1;
     self.wanted_clock = self.clock;
@@ -106,7 +106,7 @@ impl ImageCache {
     starts
   }
 
-  /// Retient une image décodée, puis évince jusqu'à respecter le budget. L'image la plus récente reste.
+  /// Keeps a decoded image, then evicts until the budget is met. The most recent image stays.
   pub fn insert(&mut self, key: ImageKey, decoded: Decoded) {
     self.in_flight.remove(&key);
     self.clock += 1;
@@ -128,7 +128,7 @@ impl ImageCache {
     self.evict();
   }
 
-  /// Une image illisible n'est pas redemandée.
+  /// An unreadable image is not requested again.
   pub fn failed(&mut self, key: ImageKey) {
     self.in_flight.remove(&key);
     self.failed.insert(key);
@@ -152,7 +152,7 @@ impl ImageCache {
   }
 }
 
-/// Décode et réduit à `size` pixels au plus. Calcul long : à lancer hors du fil de l'interface.
+/// Decodes and shrinks to at most `size` pixels. Slow computation: run it off the UI thread.
 ///
 /// # Errors
 /// Image illisible.
@@ -184,15 +184,15 @@ fn proxied(url: &str) -> String {
   format!("{LOCAL_BASE_URL}/api/image-proxy?{query}")
 }
 
-/// D'où lire les octets d'une pochette.
+/// Where to read a cover's bytes from.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ImageOrigin {
-  /// URL `riff://local/...` résolue par le core : réseau et cache disque passent par lui.
+  /// `riff://local/...` URL resolved by the core: network and disk cache go through it.
   Core(String),
   File(std::path::PathBuf),
 }
 
-/// Classe une URL de pochette : locale, fichier, ou distante par `/api/image-proxy`.
+/// Classifies a cover URL: local, file, or remote through `/api/image-proxy`.
 #[must_use]
 pub fn origin_of(url: &str) -> Option<ImageOrigin> {
   let rewritten = local_url(url);
@@ -215,10 +215,10 @@ pub fn origin_of(url: &str) -> Option<ImageOrigin> {
   Some(ImageOrigin::File(url.into()))
 }
 
-/// Lit les octets d'une pochette.
+/// Reads a cover's bytes.
 ///
 /// # Errors
-/// Lecture impossible.
+/// Read failed.
 pub async fn fetch_bytes(backend: &Arc<Backend>, url: &str) -> Result<Vec<u8>, String> {
   match origin_of(url).ok_or_else(|| format!("pochette non prise en charge : {url}"))? {
     ImageOrigin::Core(local) => {
@@ -238,10 +238,10 @@ pub async fn fetch_bytes(backend: &Arc<Backend>, url: &str) -> Result<Vec<u8>, S
   }
 }
 
-/// Charge et décode une pochette.
+/// Loads and decodes a cover.
 ///
 /// # Errors
-/// Lecture ou décodage impossible.
+/// Reading or decoding failed.
 pub async fn load(backend: Arc<Backend>, key: ImageKey) -> Result<Decoded, String> {
   let bytes = fetch_bytes(&backend, &key.url).await?;
   let size = key.size;
@@ -345,7 +345,7 @@ mod tests {
     assert_eq!(small.rgba.len(), 96 * 48 * 4);
     let kept = decode(&png, SIZE_HERO).unwrap();
     assert_eq!((kept.width, kept.height), (400, 200));
-    assert!(decode(b"pas une image", SIZE_ROW).is_err());
+    assert!(decode(b"not an image", SIZE_ROW).is_err());
   }
 
   #[test]
@@ -362,7 +362,7 @@ mod tests {
         "riff://local/api/local-thumbnail?p=1".to_string()
       ))
     );
-    // `to_file_path` dépend de l'OS : un chemin de lecteur n'a de sens que sous Windows.
+    // `to_file_path` depends on the OS: a drive path only makes sense on Windows.
     let (file_url, file_path) = if cfg!(windows) {
       ("file:///D:/a.png", "D:\\a.png")
     } else {
@@ -391,7 +391,7 @@ mod tests {
         break;
       }
       loads += batch.len();
-      assert!(loads <= wanted.len(), "boucle de rechargement détectée");
+      assert!(loads <= wanted.len(), "reload loop detected");
       for k in batch {
         cache.insert(k, decoded(4, 4));
       }

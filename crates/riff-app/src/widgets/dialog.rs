@@ -1,4 +1,4 @@
-//! Boîte de dialogue modale.
+//! Modal dialog box.
 
 use super::OVERLAY_ID;
 use super::button::{filled, text_button};
@@ -8,13 +8,13 @@ use iced::{Color, Element, Fill, Theme, border};
 const SCRIM: Color = Color::from_rgba(0.0, 0.0, 0.0, 0.5);
 const WIDTH: f32 = 420.0;
 
-/// Contenu d'un dialogue.
+/// Content of a dialog.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Dialog {
   pub title: String,
   pub body: String,
   pub cancel: String,
-  /// Libellé de la confirmation. Sans libellé : un seul bouton.
+  /// Label of the confirm button. Without a label: a single button.
   pub confirm: Option<String>,
 }
 
@@ -26,7 +26,7 @@ fn card_style(theme: &Theme) -> container::Style {
     .border(border::rounded(16))
 }
 
-/// Couche du dialogue, à poser au-dessus du contenu. Un clic sur le voile le ferme.
+/// Dialog layer, placed above the content. A click on the scrim closes it.
 pub fn view<'a, Message: super::touch::Touchable + 'a>(
   dialog: &'a Dialog,
   on_close: Message,

@@ -302,8 +302,8 @@ fn capitalized(message: &str) -> String {
 }
 
 /// Notification colors: the background follows `--toast-bg`, i.e. `surface-container-highest-solid` that `app.js:1170-1183` sets
-/// sur `surface-container-highest` (`styles.css:4647`) ; le texte suit `on-surface`, l'icône `info` suit `primary`, `error`
-/// suit `error` (`styles.css:4683-4723`).
+/// on `surface-container-highest` (`styles.css:4647`); the text follows `on-surface`, the `info` icon follows `primary`, `error`
+/// follows `error` (`styles.css:4683-4723`).
 #[derive(Debug, Clone, Copy)]
 pub struct Colors {
   pub background: Color,
@@ -654,7 +654,7 @@ impl<Message: Clone> canvas::Program<Message> for Droplet<Message> {
     bounds: Rectangle,
     cursor: mouse::Cursor,
   ) -> Option<Action<Message>> {
-    // Le toast spinner n'a ni clic ni survol (`app.js:10474-10487`).
+    // The spinner toast has neither click nor hover (`app.js:10474-10487`).
     if self.kind == ToastKind::Spinner {
       return None;
     }

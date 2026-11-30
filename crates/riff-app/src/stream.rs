@@ -1,4 +1,4 @@
-//! Source audio d'un titre : fichier, ou flux lu à travers le core sans serveur HTTP.
+//! Audio source of a track: file, or stream read through the core without an HTTP server.
 
 use crate::backend::{Backend, BackendError, local_url};
 use crate::hls::{self, HlsError};
@@ -24,7 +24,7 @@ use tokio::runtime::Handle;
 use url::Url;
 
 const PROXY_PATH: &str = "/api/audio-proxy";
-/// Délai de résolution d'un flux (`playTrack`).
+/// Stream resolution timeout (`playTrack`).
 pub const RESOLVE_TIMEOUT: Duration = Duration::from_secs(22);
 
 fn header_of<'a>(headers: &'a [(String, String)], name: &str) -> Option<&'a str> {
@@ -34,7 +34,7 @@ fn header_of<'a>(headers: &'a [(String, String)], name: &str) -> Option<&'a str>
     .map(|(_, value)| value.as_str())
 }
 
-/// Taille totale annoncée par une réponse : `Content-Range`, sinon `Content-Length` d'une réponse entière.
+/// Total size announced by a response: `Content-Range`, otherwise `Content-Length` of a full response.
 fn total_len(status: u16, headers: &[(String, String)]) -> Option<u64> {
   let from_range = header_of(headers, "content-range")
     .and_then(|range| range.rsplit('/').next())
@@ -49,13 +49,13 @@ fn total_len(status: u16, headers: &[(String, String)]) -> Option<u64> {
     .filter(|len| *len > 0)
 }
 
-/// Lit un corps en flux depuis un fil bloquant.
+/// Reads a body as a stream from a blocking thread.
 struct StreamReader {
   body: BoxStream<'static, Result<Bytes, CoreError>>,
   chunk: Bytes,
   skip: u64,
   runtime: Handle,
-  /// Octets reçus du corps et taille annoncée par `Content-Length`, pour le journal.
+  /// Bytes received from the body and size announced by `Content-Length`, for the log.
   received: u64,
   expected: Option<u64>,
 }
@@ -72,7 +72,7 @@ impl Read for StreamReader {
             tracing::warn!(
               received = self.received,
               expected = self.expected,
-              "flux terminé avant la taille annoncée"
+              "stream ended before the announced size"
             );
           }
           return Ok(0);
@@ -81,7 +81,7 @@ impl Read for StreamReader {
           tracing::warn!(
             error = %redact_urls(&err.to_string()),
             received = self.received,
-            "lecture du flux interrompue"
+            "stream read interrupted"
           );
           return Err(io::Error::other(err.to_string()));
         }
@@ -99,7 +99,7 @@ impl Read for StreamReader {
   }
 }
 
-/// Lecteur d'une réponse du core à partir de l'octet `start`.
+/// Reader of a core response starting at byte `start`.
 pub(crate) fn reply_reader(
   reply: Reply,
   start: u64,
@@ -107,9 +107,9 @@ pub(crate) fn reply_reader(
 ) -> io::Result<Box<dyn Read + Send>> {
   let status = reply.status();
   if !(200..300).contains(&status) {
-    return Err(io::Error::other(format!("réponse {status}")));
+    return Err(io::Error::other(format!("HTTP {status}")));
   }
-  // Un serveur qui ignore la plage renvoie 200 et le fichier depuis le début.
+  // A server that ignores the range returns 200 and the file from the start.
   let skip = if status == 206 { 0 } else { start };
   match reply {
     Reply::Stream { body, headers, .. } => Ok(Box::new(StreamReader {
@@ -138,11 +138,11 @@ pub(crate) fn reply_reader(
         }
       }
     }
-    Reply::Json { .. } | Reply::Text { .. } => Err(io::Error::other("réponse sans octets")),
+    Reply::Json { .. } | Reply::Text { .. } => Err(io::Error::other("response without bytes")),
   }
 }
 
-/// Lecture par plages à travers `audio-proxy` du core.
+/// Range reads through the core's `audio-proxy`.
 pub struct CoreRangeFetcher {
   core: Arc<Core>,
   url: String,
@@ -172,7 +172,7 @@ pub(crate) async fn proxy_call(
   }
 }
 
-/// Taille annoncée par l'URL de YouTube : évite un aller-retour.
+/// Size announced by the YouTube URL: avoids a round trip.
 fn len_from_url(url: &str) -> Option<u64> {
   Url::parse(url)
     .ok()?
@@ -182,7 +182,7 @@ fn len_from_url(url: &str) -> Option<u64> {
 }
 
 impl CoreRangeFetcher {
-  /// Prépare la lecture de `url` et cherche sa taille, nécessaire aux déplacements.
+  /// Prepares playback of `url` and looks up its size, needed for seeking.
   pub async fn open(core: Arc<Core>, url: String) -> Self {
     let mut len = len_from_url(&url);
     if len.is_none()
@@ -218,12 +218,12 @@ impl RangeFetcher for CoreRangeFetcher {
       .runtime
       .block_on(proxy_call(&self.core, Method::Get, &self.url, Some(range)))
       .map_err(|err| {
-        tracing::warn!(error = %redact_urls(&err), "ouverture du flux refusée");
+        tracing::warn!(error = %redact_urls(&err), "stream opening rejected");
         io::Error::other(err)
       })?;
-    tracing::info!(start, status = reply.status(), "flux : plage ouverte");
+    tracing::info!(start, status = reply.status(), "stream: range opened");
     reply_reader(reply, start, &self.runtime).inspect_err(|err| {
-      tracing::warn!(error = %redact_urls(&err.to_string()), "réponse du flux inutilisable");
+      tracing::warn!(error = %redact_urls(&err.to_string()), "unusable stream response");
     })
   }
 
@@ -232,7 +232,7 @@ impl RangeFetcher for CoreRangeFetcher {
   }
 }
 
-/// Chemin du fichier d'un titre local : chemin simple ou URL `file:`.
+/// File path of a local track: plain path or `file:` URL.
 #[must_use]
 pub fn local_path(track: &Track) -> Option<PathBuf> {
   let raw = track
@@ -247,19 +247,19 @@ pub fn local_path(track: &Track) -> Option<PathBuf> {
   (!raw.contains("://")).then(|| PathBuf::from(raw))
 }
 
-/// Réglages de la résolution d'un flux.
+/// Stream resolution settings.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ResolveOptions {
   pub platform: String,
   pub quality: String,
   pub force_yt_dlp: bool,
-  /// Ignore le cache et toute résolution en cours, sans écarter la résolution directe (`fresh=1`).
+  /// Ignores the cache and any ongoing resolution, without dropping the direct resolution (`fresh=1`).
   pub fresh: bool,
 }
 
-/// Plateforme qui sert à résoudre un titre. La plateforme du titre prime : une playlist mêle YouTube et
-/// SoundCloud, et la session SoundCloud ne doit pas faire passer pour SoundCloud un titre YouTube Music,
-/// Deezer ou iTunes (URL vide, lien `youtu.be`).
+/// Platform used to resolve a track. The track's platform takes precedence: a playlist mixes YouTube and
+/// SoundCloud, and the SoundCloud session must not pass a YouTube Music track off as SoundCloud,
+/// Deezer or iTunes (empty URL, `youtu.be` link).
 #[must_use]
 pub fn effective_platform(track: &Track, session_platform: &str) -> String {
   match track
@@ -282,7 +282,7 @@ pub fn effective_platform(track: &Track, session_platform: &str) -> String {
   }
 }
 
-/// Paramètres de `/api/stream-info`.
+/// Parameters of `/api/stream-info`.
 #[must_use]
 pub fn stream_info_query(track: &Track, options: &ResolveOptions) -> HashMap<String, String> {
   let text = |value: &Option<String>| value.clone().unwrap_or_default();
@@ -327,12 +327,12 @@ fn text_error(err: BackendError) -> String {
 async fn source_of_local_url(backend: &Backend, url: &str) -> Result<Source, String> {
   match backend.resolve_url(url).await.map_err(text_error)? {
     Reply::File { path, .. } => Ok(Source::File(path)),
-    other => Err(format!("réponse {}", other.status())),
+    other => Err(format!("HTTP {}", other.status())),
   }
 }
 
-/// Titre sans identifiant YouTube (album, mix, tendance) : le core ferait la course avec SoundCloud et
-/// pourrait rendre un flux SoundCloud pour un titre YouTube. On cherche d'abord l'identifiant YouTube.
+/// Track without a YouTube ID (album, mix, trending): the core would race with SoundCloud and
+/// could return a SoundCloud stream for a YouTube track. The YouTube ID is searched for first.
 #[must_use]
 pub fn needs_youtube_lookup(track: &Track, platform: &str) -> bool {
   let soundcloud = track.platform.as_deref().unwrap_or(platform) == "soundcloud"
@@ -353,7 +353,7 @@ pub fn needs_youtube_lookup(track: &Track, platform: &str) -> bool {
       .is_some_and(|title| !title.is_empty())
 }
 
-/// Premier résultat YouTube Music du titre (`preloadNextTrackStream`).
+/// First YouTube Music result for the track (`preloadNextTrackStream`).
 async fn youtube_id_of(backend: &Backend, track: &Track) -> Option<String> {
   let query = match track.artist.as_deref().filter(|artist| !artist.is_empty()) {
     Some(artist) => format!("{artist} - {}", track.title.as_deref().unwrap_or("")),
@@ -385,16 +385,16 @@ async fn stream_info(
   {
     Reply::Json { body, .. } => Ok(body),
     _ => {
-      tracing::warn!("résolution : réponse de stream-info sans JSON");
+      tracing::warn!("resolution: stream-info response without JSON");
       Err("Could not load audio stream".to_string())
     }
   }
 }
 
-/// Résout la source d'un titre (`playTrack`).
+/// Resolves the source of a track (`playTrack`).
 ///
 /// # Errors
-/// Message montré à l'utilisateur.
+/// Message shown to the user.
 pub async fn resolve_source(
   backend: Arc<Backend>,
   track: Track,
@@ -425,7 +425,7 @@ pub async fn resolve_source(
   loop {
     let body = stream_info(&backend, &lookup, &options).await?;
     match source_of_body(&backend, &body, options.fresh).await {
-      // L'URL signée du cache a expiré : une seule résolution neuve.
+      // The cached signed URL has expired: a single fresh resolution.
       Err(Failure::Expired) if !options.fresh => options.fresh = true,
       Err(Failure::Expired) => return Err("Could not load audio stream".to_string()),
       Err(Failure::Message(message)) => return Err(message),
@@ -450,13 +450,13 @@ fn hls_failure(err: HlsError) -> Failure {
     HlsError::Expired => Failure::Expired,
     HlsError::Encrypted => Failure::Message(err.to_string()),
     other => {
-      tracing::warn!(error = %redact_urls(&other.to_string()), "lecture HLS impossible");
+      tracing::warn!(error = %redact_urls(&other.to_string()), "HLS playback not possible");
       Failure::Message("Could not load audio stream".to_string())
     }
   }
 }
 
-/// Source décrite par une réponse de `stream-info`.
+/// Source described by a `stream-info` response.
 async fn source_of_body(backend: &Backend, body: &Value, fresh: bool) -> Result<Source, Failure> {
   if body["success"].as_bool() != Some(true) {
     return Err(Failure::Message(
@@ -474,7 +474,7 @@ async fn source_of_body(backend: &Backend, body: &Value, fresh: bool) -> Result<
     .as_str()
     .filter(|raw| !raw.is_empty())
     .ok_or_else(|| {
-      tracing::warn!("résolution : rawStreamUrl absent de la réponse");
+      tracing::warn!("resolution: rawStreamUrl missing from the response");
       Failure::Message("Could not load audio stream".to_string())
     })?;
   if body["isHls"].as_bool() == Some(true) {
@@ -637,7 +637,7 @@ mod tests {
       ..Track::default()
     };
     assert_eq!(local_path(&path), Some(PathBuf::from("D:\\m\\a.mp3")));
-    // `to_file_path` dépend de l'OS : un chemin de lecteur n'a de sens que sous Windows.
+    // `to_file_path` depends on the OS: a drive path only makes sense on Windows.
     let (file_url, file_path) = if cfg!(windows) {
       ("file:///D:/m/a%20b.mp3", "D:\\m\\a b.mp3")
     } else {

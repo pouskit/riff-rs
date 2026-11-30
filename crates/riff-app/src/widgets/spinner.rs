@@ -1,6 +1,6 @@
-//! `.g-spinner` de Riff : cercle de rayon 20 dans un viewBox de 48 qui tourne en 1,4 s (`g-rot`) pendant que son arc
-//! s'allonge puis se résorbe (`g-dash`, `styles.css:6248-6251`). Le temps écoulé vient de l'horloge de `App` : la vue est
-//! pure et le banc de rendu peut la figer à un instant donné.
+//! Riff's `.g-spinner`: circle of radius 20 in a 48 viewBox that rotates in 1.4 s (`g-rot`) while its arc
+//! stretches then shrinks (`g-dash`, `styles.css:6248-6251`). The elapsed time comes from `App`'s clock: the view is
+//! pure and the render bench can freeze it at a given instant.
 
 use crate::theme::tokens::g_spinner as tokens;
 use crate::visuals::state::bezier_ease;
@@ -9,15 +9,15 @@ use iced::{Color, Element, Point, Radians, Rectangle, Renderer, Theme, Vector, m
 use std::f32::consts::TAU;
 use std::time::Duration;
 
-/// Progrès (0 à 1) dans la période de 1,4 s.
+/// Progress (0 to 1) within the 1.4 s period.
 #[must_use]
 pub fn progress(elapsed: Duration) -> f32 {
   let period = Duration::from_millis(tokens::PERIOD_MS);
   (elapsed.as_secs_f32() % period.as_secs_f32()) / period.as_secs_f32()
 }
 
-/// `(stroke-dasharray, stroke-dashoffset)` de `g-dash` au progrès `t` : la courbe `ease-in-out` s'applique à chacun des deux
-/// intervalles (`0 % -> 50 %` puis `50 % -> 100 %`), comme pour une règle `@keyframes`.
+/// `(stroke-dasharray, stroke-dashoffset)` of `g-dash` at progress `t`: the `ease-in-out` curve applies to each of the two
+/// intervals (`0 % -> 50 %` then `50 % -> 100 %`), as for a `@keyframes` rule.
 #[must_use]
 pub fn dash(t: f32) -> (f32, f32) {
   if t < 0.5 {
@@ -35,14 +35,14 @@ pub fn dash(t: f32) -> (f32, f32) {
   }
 }
 
-/// Dessine le spinner dans `frame`, centré en `center`, dans une boîte de `side` pixels (le viewBox de 48 y est mis à l'échelle).
+/// Draws the spinner in `frame`, centered at `center`, in a box of `side` pixels (the 48 viewBox is scaled to it).
 ///
-/// Le tiret de SVG (`stroke-dasharray` de `dash` unités, décalé de `-stroke-dashoffset`) est un arc du cercle : tracé tel quel,
-/// coupé à la fin du cercle comme le fait SVG (le motif ne boucle pas). `LineDash` d'iced ne convient pas : son décalage est un
-/// indice d'intervalle, pas une distance, et `dashed()` (`iced_wgpu-0.14.0/src/geometry.rs:743`) relie les bornes de chaque tiret
-/// par une corde au lieu de suivre la courbe (constaté sur le rendu : un trait droit à la place des 3/4 de cercle).
+/// The SVG dash (`stroke-dasharray` of `dash` units, offset by `-stroke-dashoffset`) is an arc of the circle: drawn as is,
+/// cut at the end of the circle as SVG does (the pattern does not loop). iced's `LineDash` does not fit: its offset is an
+/// interval index, not a distance, and `dashed()` (`iced_wgpu-0.14.0/src/geometry.rs:743`) joins each dash's ends
+/// with a chord instead of following the curve (seen on render: a straight line in place of the 3/4 circle).
 ///
-/// `pen` multiplie l'épaisseur du trait : iced ne la suit pas quand le `Frame` est mis à l'échelle (1 sans transformation).
+/// `pen` multiplies the stroke width: iced does not follow it when the `Frame` is scaled (1 without transform).
 pub fn draw(
   frame: &mut Frame,
   center: Point,
@@ -70,7 +70,7 @@ pub fn draw(
   });
   frame.with_save(|frame| {
     frame.translate(Vector::new(center.x, center.y));
-    // `g-rot` (linéaire) puis le début de l'arc sur le cercle, qui part à 3 h et tourne dans le sens horaire.
+    // `g-rot` (linear), then the start of the arc on the circle, which starts at 3 o'clock and turns clockwise.
     frame.rotate(Radians(t * TAU + start / tokens::RADIUS));
     frame.stroke(
       &arc,
@@ -112,7 +112,7 @@ impl<Message> canvas::Program<Message> for GSpinner {
   }
 }
 
-/// `.g-spinner` de `side` pixels, en `color`, au temps écoulé `elapsed`.
+/// `.g-spinner` of `side` pixels, in `color`, at elapsed time `elapsed`.
 pub fn g_spinner<'a, Message: 'a>(
   side: f32,
   color: Color,
@@ -143,7 +143,7 @@ mod tests {
 
   #[test]
   fn each_interval_is_eased_separately() {
-    // `ease-in-out` vaut 0,5 au milieu de chaque intervalle : 25 % et 75 % de la période.
+    // `ease-in-out` is 0.5 at the middle of each interval: 25 % and 75 % of the period.
     let (len, offset) = dash(0.25);
     assert!(close(len, 45.5) && close(offset, -17.5), "{len} {offset}");
     let (len, offset) = dash(0.75);
@@ -152,7 +152,7 @@ mod tests {
 
   #[test]
   fn the_dash_matches_the_measured_samples() {
-    // `03b-toast-spinner/samples.json` : début de l'animation à 63,5 ms (milieu de `g-dash` à 763,5 ms : 90, -35,006).
+    // `03b-toast-spinner/samples.json`: animation start at 63.5 ms (middle of `g-dash` at 763.5 ms: 90, -35.006).
     let at = |sample_ms: f32| {
       dash(progress(Duration::from_secs_f32(
         (sample_ms - 63.5) / 1000.0,

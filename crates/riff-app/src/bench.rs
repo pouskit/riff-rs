@@ -1,5 +1,5 @@
-//! Mesures lancées par des arguments : défilement (`--bench-scroll`), délai du premier son (`--latency-log`)
-//! et scènes (`--scene`).
+//! Measurements started by arguments: scrolling (`--bench-scroll`), first-sound latency (`--latency-log`)
+//! and scenes (`--scene`).
 
 use std::fmt::Write as _;
 use std::fs::OpenOptions;
@@ -9,38 +9,38 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-/// Budget d'une image à 60 Hz.
+/// Frame budget at 60 Hz.
 const BUDGET_MS: f32 = 1000.0 / 60.0;
 const SEVERE_MS: f32 = 2000.0 / 60.0;
 const WARMUP: Duration = Duration::from_secs(3);
 const CAPTURE: Duration = Duration::from_secs(30);
-/// Vitesse du défilement automatique : 2 000 pixels par seconde, comme le prototype.
+/// Auto-scroll speed: 2,000 pixels per second, as in the prototype.
 const SCROLL_PER_SECOND: f32 = 2000.0;
 
-/// Nombre de vues construites : vaut 0 de plus par seconde quand rien n'est animé.
+/// Number of views built: adds 0 per second when nothing is animated.
 pub static VIEW_COUNT: AtomicU64 = AtomicU64::new(0);
-/// Durée du plus long calcul de fond flouté (décision 3), en microsecondes.
+/// Duration of the longest blurred background computation (decision 3), in microseconds.
 pub static BLUR_MAX_MICROS: AtomicU64 = AtomicU64::new(0);
 
-/// Arguments d'une scène : `--scene a --scene-file f --scene-log l --scene-seconds n [--scene-pause s]`.
+/// Arguments of a scene: `--scene a --scene-file f --scene-log l --scene-seconds n [--scene-pause s]`.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct SceneArgs {
   pub name: String,
   pub file: PathBuf,
   pub log: PathBuf,
   pub seconds: u64,
-  /// Met la lecture en pause après ce nombre de secondes, pour compter les vues au repos.
+  /// Pauses playback after this many seconds, to count views at rest.
   pub pause_after: Option<u64>,
-  /// `--scene-unthrottled` : images au rythme de l'écran, pour mesurer la capacité.
+  /// `--scene-unthrottled`: frames at the screen's rate, to measure capacity.
   pub unthrottled: bool,
 }
 
-/// Temps de chauffe d'une scène : le titre démarre et les textures se chargent.
+/// Warm-up time of a scene: the track starts and the textures load.
 const SCENE_WARMUP: Duration = Duration::from_secs(8);
-/// Après la pause, attente avant de compter : le défilement et les barres finissent de retomber.
+/// After the pause, wait before counting: scrolling and bars finish settling.
 const REST_SETTLE: Duration = Duration::from_secs(5);
 
-/// Images d'une scène, écrites à la fin.
+/// Frames of a scene, written at the end.
 #[derive(Debug, Default)]
 pub struct SceneFrames {
   started: Option<Instant>,
@@ -49,7 +49,7 @@ pub struct SceneFrames {
 }
 
 impl SceneFrames {
-  /// Une image reçue.
+  /// A received frame.
   pub fn frame(&mut self, at: Instant) {
     let started = *self.started.get_or_insert(at);
     if at.saturating_duration_since(started) >= SCENE_WARMUP
@@ -63,7 +63,7 @@ impl SceneFrames {
   }
 }
 
-/// Fin d'une scène, dans son propre fil : pas de message ni d'image en plus dans la mesure.
+/// End of a scene, in its own thread: no extra message or frame in the measurement.
 pub fn finish_scene_after(args: SceneArgs, frames: Arc<Mutex<SceneFrames>>) {
   let spawned = std::thread::Builder::new().name("riff-scene".into()).spawn(move || {
     let total = Duration::from_secs(args.seconds);
@@ -92,16 +92,16 @@ pub fn finish_scene_after(args: SceneArgs, frames: Arc<Mutex<SceneFrames>>) {
       let _ = write!(report, "rest_views,{views}\nrest_seconds,{seconds}\n");
     }
     if let Err(err) = std::fs::write(&args.log, report) {
-      tracing::warn!(error = %err, "écriture de la mesure de scène");
+      tracing::warn!(error = %err, "writing the scene measurement");
     }
     std::process::exit(0);
   });
   if let Err(err) = spawned {
-    tracing::error!(error = %err, "fil de la mesure de scène");
+    tracing::error!(error = %err, "scene measurement thread");
   }
 }
 
-/// Résumé des intervalles entre images.
+/// Summary of the intervals between frames.
 #[derive(Debug, Clone, PartialEq)]
 pub struct FrameStats {
   pub frames: usize,
@@ -113,7 +113,7 @@ pub struct FrameStats {
   pub severe: usize,
 }
 
-/// Calcule les statistiques d'intervalles en millisecondes.
+/// Computes the interval statistics in milliseconds.
 #[must_use]
 pub fn frame_stats(intervals: &[f32]) -> FrameStats {
   let mut sorted = intervals.to_vec();
@@ -136,7 +136,7 @@ pub fn frame_stats(intervals: &[f32]) -> FrameStats {
   }
 }
 
-/// Défilement automatique mesuré.
+/// Measured auto-scroll.
 #[derive(Debug, Clone)]
 pub struct ScrollBench {
   path: PathBuf,
@@ -158,7 +158,7 @@ impl ScrollBench {
     }
   }
 
-  /// Retient une image. Renvoie le déplacement à appliquer, `None` quand la capture est finie.
+  /// Keeps a frame. Returns the scroll offset to apply, `None` once the capture is done.
   pub fn frame(&mut self, at: Instant, offset: f32, content_end: f32) -> Option<f32> {
     let started = *self.started.get_or_insert(at);
     let elapsed = at.saturating_duration_since(started);
@@ -180,10 +180,10 @@ impl ScrollBench {
     Some(self.direction * SCROLL_PER_SECOND * delta.as_secs_f32())
   }
 
-  /// Écrit le résultat.
+  /// Writes the result.
   ///
   /// # Errors
-  /// Erreur du système de fichiers.
+  /// File system error.
   pub fn write(&self) -> std::io::Result<()> {
     write_stats(&self.path, &frame_stats(&self.intervals))
   }
@@ -201,7 +201,7 @@ fn write_stats(path: &Path, stats: &FrameStats) -> std::io::Result<()> {
   std::fs::write(path, csv)
 }
 
-/// Délai entre la demande d'un titre et sa première position : la source est prête et l'audio part.
+/// Delay between requesting a track and its first position: the source is ready and the audio starts.
 #[derive(Debug, Clone)]
 pub struct LatencyLog {
   path: PathBuf,
@@ -228,7 +228,7 @@ impl LatencyLog {
     self.resolved = Some(at);
   }
 
-  /// Première position du titre : écrit `source_ms,son_ms`.
+  /// First position of the track: writes `source_ms,son_ms`.
   pub fn first_position(&mut self, at: Instant) {
     let Some(started) = self.started.take() else {
       return;
@@ -241,7 +241,7 @@ impl LatencyLog {
       .open(&self.path)
       .and_then(|mut file| file.write_all(line.as_bytes()));
     if let Err(err) = written {
-      tracing::warn!(error = %err, "écriture de la mesure de délai");
+      tracing::warn!(error = %err, "writing the delay measurement");
     }
   }
 }
@@ -292,7 +292,7 @@ mod tests {
       .frame(start + Duration::from_millis(20), 100.0, 100.0)
       .unwrap();
     assert!(up < 0.0);
-    assert!(bench.intervals.is_empty(), "préchauffage");
+    assert!(bench.intervals.is_empty(), "warm-up");
     bench.frame(start + WARMUP, 50.0, 100.0);
     bench.frame(start + WARMUP + Duration::from_millis(16), 50.0, 100.0);
     assert_eq!(bench.intervals.len(), 2);

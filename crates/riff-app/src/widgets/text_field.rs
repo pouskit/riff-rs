@@ -1,4 +1,4 @@
-//! Champ de saisie : focus visible par Tab, validation par Entrée, Échap retire le focus (`text_input`).
+//! Text field: visible focus via Tab, submit with Enter, Escape removes focus (`text_input`).
 
 use crate::theme::tokens;
 use iced::widget::text_input;
@@ -36,7 +36,7 @@ fn style(theme: &Theme, status: Status) -> Style {
   }
 }
 
-/// Champ de saisie. `id` permet de lui donner le focus depuis une tâche.
+/// Text field. `id` lets a task give it focus.
 pub fn text_field<'a, Message: Clone + 'a>(
   id: &'static str,
   placeholder: &str,
@@ -54,7 +54,7 @@ pub fn text_field<'a, Message: Clone + 'a>(
     .into()
 }
 
-/// Champ masqué, pour un secret.
+/// Masked field, for a secret.
 pub fn secret_field<'a, Message: Clone + 'a>(
   id: &'static str,
   placeholder: &str,

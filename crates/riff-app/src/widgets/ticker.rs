@@ -1,32 +1,32 @@
-//! Minuteur d'animation à 60 Hz, calé sur les images (décision 4). `window::frames()` suit le rafraîchissement de l'écran,
-//! 240 Hz sur la machine de mesure : chaque message reconstruirait la vue quatre fois trop souvent.
+//! Animation timer at 60 Hz, synced to frames (decision 4). `window::frames()` follows the screen refresh,
+//! 240 Hz on the measuring machine: each message would rebuild the view four times too often.
 
 use iced::widget::canvas::{self, Action, Event, Geometry};
 use iced::{Rectangle, Renderer, Theme, mouse, window};
 use std::time::{Duration, Instant};
 
-/// Période visée.
+/// Target period.
 pub const PERIOD: Duration = Duration::from_nanos(16_666_667);
-/// Une image qui arrive un peu avant l'échéance compte : sinon, elle attendrait une période d'écran de plus.
+/// A frame arriving slightly before the deadline counts: otherwise it would wait one more screen period.
 const SLACK: Duration = Duration::from_millis(1);
 
-/// Décision pour une image reçue.
+/// Decision for a received frame.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Step {
-  /// Publier une image d'animation.
+  /// Publish an animation frame.
   Publish,
-  /// Réveiller l'interface à cet instant.
+  /// Wake the UI at this instant.
   WaitUntil(Instant),
 }
 
-/// État du minuteur.
+/// Timer state.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct TickerState {
   next: Option<Instant>,
 }
 
 impl TickerState {
-  /// Décide pour une image reçue à `now`. L'échéance avance d'une période fixe pour ne pas dériver, sauf après un retard.
+  /// Decides for a frame received at `now`. The deadline advances by a fixed period to avoid drift, except after a delay.
   pub fn step(&mut self, now: Instant) -> Step {
     let Some(next) = self.next else {
       self.next = Some(now + PERIOD);
@@ -45,7 +45,7 @@ impl TickerState {
   }
 }
 
-/// Widget sans taille qui publie le message donné à 60 Hz tant qu'il est dans la vue.
+/// Sizeless widget that publishes the given message at 60 Hz while it is in the view.
 #[derive(Debug, Clone, Copy)]
 pub struct Ticker<Message: Clone> {
   pub on_frame: fn(Instant) -> Message,
@@ -128,7 +128,7 @@ mod tests {
 
   #[test]
   fn the_cadence_does_not_drift_on_a_fast_screen() {
-    // 240 Hz : une image toutes les 4,1667 ms. Publier toutes les 4 images donne 60 Hz exactement.
+    // 240 Hz: one frame every 4.1667 ms. Publishing every 4 frames gives exactly 60 Hz.
     let start = Instant::now();
     let mut state = TickerState::default();
     let mut published = 0;
@@ -148,7 +148,7 @@ mod tests {
       assert_eq!(
         state.step(start + PERIOD * frame),
         Step::Publish,
-        "image {frame}"
+        "frame {frame}"
       );
     }
   }

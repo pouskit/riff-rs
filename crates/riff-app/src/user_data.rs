@@ -1,4 +1,4 @@
-//! Données de l'utilisateur dans `user-data.json`, import unique depuis `storage.json`.
+//! User data in `user-data.json`, one-time import from `storage.json`.
 
 use crate::settings::LegacyStorage;
 use crate::track_sort;
@@ -39,7 +39,7 @@ fn de_bool<'de, D: Deserializer<'de>>(de: D) -> Result<bool, D::Error> {
   Ok(Value::deserialize(de)?.as_bool().unwrap_or(false))
 }
 
-/// Une durée entière reste un entier dans le fichier.
+/// A whole duration stays a whole number in the file.
 fn ser_f64<S: Serializer>(value: &Option<f64>, ser: S) -> Result<S::Ok, S::Error> {
   match value {
     Some(number) if number.fract() == 0.0 && number.abs() < 9e15 => {
@@ -60,7 +60,7 @@ fn de_vec_lenient<'de, T: serde::de::DeserializeOwned, D: Deserializer<'de>>(
   Ok(items_from(Value::deserialize(de)?))
 }
 
-/// Éléments lisibles d'un tableau JSON : un élément invalide est ignoré, le reste est conservé.
+/// Readable elements of a JSON array: an invalid element is skipped, the rest is kept.
 fn items_from<T: serde::de::DeserializeOwned>(value: Value) -> Vec<T> {
   match value {
     Value::Array(items) => items
@@ -71,7 +71,7 @@ fn items_from<T: serde::de::DeserializeOwned>(value: Value) -> Vec<T> {
   }
 }
 
-/// Piste. Les champs inconnus de Riff restent dans `extra`.
+/// Track. Unknown Riff fields stay in `extra`.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Track {
@@ -168,7 +168,7 @@ fn non_empty(value: Option<&String>) -> Option<&str> {
   value.map(String::as_str).filter(|text| !text.is_empty())
 }
 
-/// Identifiant YouTube de 11 caractères, sans préfixe interne de Riff.
+/// 11-character YouTube ID, without Riff's internal prefix.
 #[must_use]
 pub fn is_youtube_id(id: &str) -> bool {
   id.len() == 11
@@ -183,7 +183,7 @@ pub fn is_youtube_id(id: &str) -> bool {
 }
 
 impl Track {
-  /// `getTrackCanonicalId` : identifie une piste entre les listes.
+  /// `getTrackCanonicalId`: identifies a track across lists.
   #[must_use]
   pub fn canonical_id(&self, default_platform: &str) -> String {
     let platform = non_empty(self.platform.as_ref()).unwrap_or(default_platform);
@@ -207,7 +207,7 @@ impl Track {
     self.canonical_id(default_platform) == other.canonical_id(default_platform)
   }
 
-  /// Fichier local de la machine.
+  /// Local file on the machine.
   #[must_use]
   pub fn is_local(&self) -> bool {
     self.platform.as_deref() == Some("local")
@@ -218,7 +218,7 @@ impl Track {
     non_empty(self.title.as_ref()).unwrap_or("Untitled")
   }
 
-  /// Artiste affiché, sans le suffixe « - Topic » de YouTube.
+  /// Displayed artist, without the `- Topic` suffix of YouTube.
   #[must_use]
   pub fn artist_text(&self) -> String {
     non_empty(self.artist.as_ref()).map_or_else(
@@ -227,7 +227,7 @@ impl Track {
     )
   }
 
-  /// `getTrackThumbUrl`, sans les pochettes personnalisées.
+  /// `getTrackThumbUrl`, without the custom covers.
   #[must_use]
   pub fn thumb_url(&self) -> Option<String> {
     let text = |key: &str| {
@@ -250,7 +250,7 @@ impl Track {
       })
   }
 
-  /// `isTrackExplicit`, sans le cache par identifiant.
+  /// `isTrackExplicit`, without the per-ID cache.
   #[must_use]
   pub fn is_explicit(&self) -> bool {
     let flag = |key: &str| {
@@ -321,7 +321,7 @@ pub struct Playlist {
   pub extra: Map<String, Value>,
 }
 
-/// Album enregistré, ou album à ouvrir.
+/// Saved album, or album to open.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SavedAlbum {
@@ -373,7 +373,7 @@ pub struct SavedAlbum {
   pub extra: Map<String, Value>,
 }
 
-/// Artiste suivi. Riff accepte aussi une simple chaîne.
+/// Followed artist. Riff also accepts a plain string.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(from = "FavoriteArtistRaw")]
 pub struct FavoriteArtist {
@@ -424,7 +424,7 @@ impl From<FavoriteArtistRaw> for FavoriteArtist {
   }
 }
 
-/// Mode de tri d'une liste de pistes (`riff_favorites_sort`, `riff_playlist_sort`).
+/// Sort mode of a track list (`riff_favorites_sort`, `riff_playlist_sort`).
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub enum SortMode {
   #[default]
@@ -459,7 +459,7 @@ pub struct DailyMix {
   pub extra: Map<String, Value>,
 }
 
-/// Mixes de la journée `day` (`riff_daily_mixes`).
+/// Daily mixes for `day` (`riff_daily_mixes`).
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct DailyMixes {
   #[serde(
@@ -472,7 +472,7 @@ pub struct DailyMixes {
   pub mixes: Vec<DailyMix>,
 }
 
-/// Ligne de l'historique de recherche.
+/// Search history line.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct SearchEntry {
   #[serde(
@@ -518,7 +518,7 @@ pub struct SearchEntry {
 }
 
 impl SearchEntry {
-  /// Vignette d'une ligne : `entry.thumb || getTrackThumbUrl(entry.track)` (`app.js:10165`).
+  /// Row thumbnail: `entry.thumb || getTrackThumbUrl(entry.track)` (`app.js:10165`).
   #[must_use]
   pub fn thumb_url(&self) -> Option<String> {
     non_empty(self.thumb.as_ref())
@@ -526,7 +526,7 @@ impl SearchEntry {
       .or_else(|| self.track.as_ref().and_then(Track::thumb_url))
   }
 
-  /// Pastille « artiste vérifié » (`entry.verified`).
+  /// `verified artist` badge (`entry.verified`).
   #[must_use]
   pub fn is_verified(&self) -> bool {
     self
@@ -536,7 +536,7 @@ impl SearchEntry {
       .unwrap_or(false)
   }
 
-  /// Pastille « E » (`entry.explicit`, `app.js:10190`).
+  /// `E` badge (`entry.explicit`, `app.js:10190`).
   #[must_use]
   pub fn is_explicit(&self) -> bool {
     self
@@ -547,7 +547,7 @@ impl SearchEntry {
   }
 }
 
-/// Titre bloqué (`riff_blocked_tracks`).
+/// Blocked track (`riff_blocked_tracks`).
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct BlockedTrack {
   #[serde(
@@ -574,7 +574,7 @@ pub struct BlockedTrack {
     skip_serializing_if = "Option::is_none"
   )]
   pub artist: Option<String>,
-  /// Chemin d'un fichier local bloqué : seul identifiant d'un fichier sans artiste. Clé propre à riff-rs.
+  /// Path of a blocked local file: the only ID of a file without an artist. riff-rs-specific key.
   #[serde(
     default,
     deserialize_with = "de_string",
@@ -585,7 +585,7 @@ pub struct BlockedTrack {
   pub extra: Map<String, Value>,
 }
 
-/// Pistes mises en cache par l'accueil (`riff_my_wave_cache`, `riff_trending_cache`).
+/// Tracks cached by the home (`riff_my_wave_cache`, `riff_trending_cache`).
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct TrackCache {
   #[serde(
@@ -614,15 +614,15 @@ pub struct UserData {
   pub unfollowed_artists: Vec<String>,
   pub search_history: Vec<SearchEntry>,
   pub daily_mixes: Option<DailyMixes>,
-  /// Identifiants canoniques épinglés, par portée (`favorites`, `pl:<id>`).
+  /// Pinned canonical IDs, per scope (`favorites`, `pl:<id>`).
   pub pinned_tracks: Map<String, Value>,
   pub sidebar_pinned_tracks: Vec<Track>,
   pub sidebar_order: Vec<String>,
   pub sidebar_width: u32,
   pub favorites_sort: SortMode,
   pub playlist_sort: SortMode,
-  /// Écart voulu avec Riff (demandé par Hugo) : nom, description et affiche des titres aimés, comme ceux d'une
-  /// playlist. Clés propres à riff-rs, absentes de Riff : jamais lues ni écrites dans les clés de Riff.
+  /// Intended difference from Riff (requested by Hugo): name, description and cover of liked tracks, like those of a
+  /// playlist. riff-rs-specific keys, absent from Riff: never read or written in Riff's keys.
   #[serde(
     rename = "riff_rs_liked_name",
     deserialize_with = "de_string",
@@ -635,14 +635,14 @@ pub struct UserData {
     skip_serializing_if = "Option::is_none"
   )]
   pub liked_description: Option<String>,
-  /// Chemin de l'image choisie ; `None` : cœur par défaut.
+  /// Path of the chosen image; `None`: default core.
   #[serde(
     rename = "riff_rs_liked_cover",
     deserialize_with = "de_string",
     skip_serializing_if = "Option::is_none"
   )]
   pub liked_cover: Option<String>,
-  /// Portées (`favorites`, `pl:<id>`) dont l'aléatoire est actif. Clé propre à riff-rs, omise si vide.
+  /// Scopes (`favorites`, `pl:<id>`) where shuffle is active. riff-rs-specific key, omitted if empty.
   #[serde(
     rename = "riff_rs_shuffle_lists",
     deserialize_with = "de_vec_lenient",
@@ -651,9 +651,9 @@ pub struct UserData {
   pub shuffle_lists: Vec<String>,
   pub blocked_tracks: Vec<BlockedTrack>,
   pub blocked_artists: Vec<String>,
-  /// Titres renommés, par identifiant canonique.
+  /// Renamed tracks, by canonical ID.
   pub track_renames: Map<String, Value>,
-  /// Découpes par titre (`riff_track_trims`).
+  /// Trims per track (`riff_track_trims`).
   pub track_trims: Map<String, Value>,
   pub wave_skips: Vec<Value>,
   pub mix_feedback: Map<String, Value>,
@@ -668,7 +668,7 @@ pub struct UserData {
   pub search_pos: String,
   pub show_yt_platform: bool,
   pub autoplay: bool,
-  /// Mode découverte : « For you » et la radio sans titres aimés ni artistes favoris.
+  /// Discovery mode: `For you` and the radio without liked tracks or favorite artists.
   pub discovery: bool,
   pub like_album_tracks: bool,
   pub audio_quality: String,
@@ -723,7 +723,7 @@ impl Default for UserData {
   }
 }
 
-/// Valeur JSON d'une clé : Riff range du JSON dans des chaînes. Illisible : `None`.
+/// JSON value of a key: Riff stores JSON in strings. Unreadable: `None`.
 fn stored_json(storage: &LegacyStorage, key: &str) -> Option<Value> {
   match storage.get(key)? {
     Value::String(raw) => serde_json::from_str(raw).ok(),
@@ -768,7 +768,7 @@ fn stored_sidebar_width(storage: &LegacyStorage) -> u32 {
 }
 
 impl UserData {
-  /// Reprend les données de Riff. Une valeur illisible garde le défaut.
+  /// Takes over Riff's data. An unreadable value keeps the default.
   #[must_use]
   pub fn imported_from(storage: &LegacyStorage, now_ms: i64) -> Self {
     let defaults = Self::default();
@@ -780,7 +780,7 @@ impl UserData {
     ]
     .into_iter()
     .map(|key| stored_items::<Track>(storage, key))
-    // Les trois clés sont lues : le suivi de `LegacyStorage` ne doit pas en laisser passer une.
+    // The three keys are read: the `LegacyStorage` tracking must not let one through.
     .collect::<Vec<_>>()
     .into_iter()
     .find(|files| !files.is_empty())
@@ -855,7 +855,7 @@ impl UserData {
     }
   }
 
-  /// Clés de Riff, pour l'export de compte. Aucun jeton : ils restent dans le coffre.
+  /// Riff keys, for the account export. No token: they stay in the vault.
   #[must_use]
   pub fn to_legacy_entries(&self) -> Map<String, Value> {
     fn encoded<T: Serialize>(value: &T) -> Value {
@@ -951,33 +951,33 @@ impl UserData {
     out
   }
 
-  /// Lit le fichier. Absent : import depuis `storage`, puis écriture. Corrompu : mis de côté, puis import.
+  /// Reads the file. Missing: import from `storage`, then write. Corrupt: set aside, then import.
   #[must_use]
   pub fn load_or_import(path: &Path, storage: &LegacyStorage, now_ms: i64) -> Self {
     match fs::read_to_string(path) {
       Ok(raw) => match serde_json::from_str(&raw) {
         Ok(data) => return data,
         Err(err) => {
-          tracing::warn!(error = %err, "user-data.json illisible, mis de côté");
+          tracing::warn!(error = %err, "user-data.json unreadable, set aside");
           if let Err(err) = fs::rename(path, path.with_extension("json.corrupt")) {
-            tracing::warn!(error = %err, "mise de côté de user-data.json");
+            tracing::warn!(error = %err, "setting aside user-data.json");
           }
         }
       },
       Err(err) if err.kind() == std::io::ErrorKind::NotFound => {}
-      Err(err) => tracing::warn!(error = %err, "lecture de user-data.json"),
+      Err(err) => tracing::warn!(error = %err, "reading user-data.json"),
     }
     let data = Self::imported_from(storage, now_ms);
     if let Err(err) = data.save(path) {
-      tracing::warn!(error = %err, "écriture de user-data.json");
+      tracing::warn!(error = %err, "writing user-data.json");
     }
     data
   }
 
-  /// Écrit le fichier sans jamais laisser un fichier à moitié écrit.
+  /// Writes the file without ever leaving a half-written file.
   ///
   /// # Errors
-  /// Erreur du système de fichiers.
+  /// File system error.
   pub fn save(&self, path: &Path) -> std::io::Result<()> {
     if let Some(parent) = path.parent() {
       fs::create_dir_all(parent)?;
@@ -1014,7 +1014,7 @@ mod tests {
     (dir, storage)
   }
 
-  /// Fixture écrite à la main : valeurs JSON dans une chaîne, comme le vidage de `localStorage`.
+  /// Hand-written fixture: JSON values in a string, like a `localStorage` dump.
   fn fixture() -> Value {
     json!({
       "devsize_favorites": json!([
@@ -1022,14 +1022,14 @@ mod tests {
         { "id": 42, "title": "Deux", "artist": "Y" }
       ]).to_string(),
       "devsize_playlists": json!([
-        { "id": "pl_1", "name": "Ma liste", "description": "Texte", "cover": "c.png", "couleur": "bleu",
+        { "id": "pl_1", "name": "My list", "description": "Text", "cover": "c.png", "couleur": "blue",
           "tracks": [ { "id": "b", "title": "B" }, { "id": "c", "title": "C", "addedAt": 5 } ] }
       ]).to_string(),
       "devsize_history": json!([ { "id": "h", "title": "H", "playedAt": 99 } ]).to_string(),
       "devsize_local_files": json!([ { "id": "l", "path": "D:\\m\\a.mp3", "platform": "local", "trackNumber": 3 } ]).to_string(),
       "riff_removed_local_paths": json!(["D:\\m\\z.mp3"]).to_string(),
       "riff_saved_albums": json!([ { "id": "al", "title": "T", "type": "Album", "year": "2020", "trackCount": 9 } ]).to_string(),
-      "riff_favorite_artists": json!([ "Nom simple", { "name": "Complet", "avatar": "a.png", "fans": 12, "plays": 3 } ]).to_string(),
+      "riff_favorite_artists": json!([ "Simple name", { "name": "Full", "avatar": "a.png", "fans": 12, "plays": 3 } ]).to_string(),
       "riff_unfollowed_artists": json!(["Parti"]).to_string(),
       "riff_search_history_v2": json!([ { "kind": "query", "key": "q:un", "title": "un", "ts": 7 } ]).to_string(),
       "riff_daily_mixes": json!({ "day": "2026-11-03", "mixes": [ { "id": "daily-mix-1", "title": "Daily Mix 1", "artists": ["X"], "tracks": [ { "id": "m" } ] } ] }).to_string(),
@@ -1039,7 +1039,7 @@ mod tests {
       "riff_favorites_sort": "added-desc",
       "riff_playlist_sort": "added-asc",
       "riff_blocked_tracks": json!([ { "id": "bl", "title": "Bloque" } ]).to_string(),
-      "riff_blocked_artists": json!(["Bloqué"]).to_string(),
+      "riff_blocked_artists": json!(["Blocked"]).to_string(),
       "riff_track_renames": json!({ "ytmusic:a": { "title": "Nouveau" } }).to_string(),
       "riff_track_trims": json!({ "ytmusic:a": { "start": 5, "end": 50 } }).to_string(),
       "riff_wave_skips": json!([ { "key": "k", "artist": "X", "t": 1 } ]).to_string(),
@@ -1059,7 +1059,7 @@ mod tests {
       "riff_audio_quality": "high",
       "riff_my_wave_cache": json!({ "ts": 5, "tracks": [ { "id": "w" } ] }).to_string(),
       "riff_trending_cache": json!({ "ts": 6, "tracks": [ { "id": "t" } ] }).to_string(),
-      "riff_deepl_api_key": "jeton-de-test"
+      "riff_deepl_api_key": "token-for-test"
     })
   }
 
@@ -1079,7 +1079,7 @@ mod tests {
     assert_eq!(
       UserData::imported_from(&storage, NOW).sidebar_width,
       288,
-      "sans le drapeau de Riff : largeur par défaut"
+      "without Riff's flag: default width"
     );
   }
 
@@ -1191,8 +1191,8 @@ mod tests {
   fn every_listed_key_is_imported() {
     let (_, storage) = storage_of(&fixture());
     let data = UserData::imported_from(&storage, NOW);
-    assert_eq!(data.playlists[0].name.as_deref(), Some("Ma liste"));
-    assert_eq!(data.playlists[0].extra.get("couleur"), Some(&json!("bleu")));
+    assert_eq!(data.playlists[0].name.as_deref(), Some("My list"));
+    assert_eq!(data.playlists[0].extra.get("couleur"), Some(&json!("blue")));
     assert_eq!(data.history[0].played_at, Some(99));
     assert_eq!(
       data.local_files[0].extra.get("trackNumber"),
@@ -1200,7 +1200,7 @@ mod tests {
     );
     assert_eq!(data.removed_local_paths, ["D:\\m\\z.mp3"]);
     assert_eq!(data.saved_albums[0].track_count, Some(9.0));
-    assert_eq!(data.favorite_artists[0].name, "Nom simple");
+    assert_eq!(data.favorite_artists[0].name, "Simple name");
     assert_eq!(data.favorite_artists[1].fans, Some(12.0));
     assert_eq!(data.favorite_artists[1].extra.get("plays"), Some(&json!(3)));
     assert_eq!(data.unfollowed_artists, ["Parti"]);
@@ -1220,7 +1220,7 @@ mod tests {
     assert_eq!(data.favorites_sort, SortMode::AddedDesc);
     assert_eq!(data.playlist_sort, SortMode::AddedAsc);
     assert_eq!(data.blocked_tracks[0].id.as_deref(), Some("bl"));
-    assert_eq!(data.blocked_artists, ["Bloqué"]);
+    assert_eq!(data.blocked_artists, ["Blocked"]);
     assert!(data.track_renames.contains_key("ytmusic:a"));
     assert!(data.track_trims.contains_key("ytmusic:a"));
     assert_eq!(data.wave_skips.len(), 1);
@@ -1231,7 +1231,7 @@ mod tests {
     assert_eq!(data.crossfade, 6);
     assert_eq!(
       data.sidebar_width, 288,
-      "sans riff_sidebar_default_wide_v2 : largeur par défaut"
+      "without riff_sidebar_default_wide_v2: default width"
     );
     assert!(!data.search_artists);
     assert_eq!(data.search_pos, "left");
@@ -1287,7 +1287,7 @@ mod tests {
       "devsize_history": "[1, \"x\", { \"id\": \"garde\" }]",
       "riff_volume": "beaucoup",
       "riff_crossfade": "-3",
-      "riff_favorites_sort": "pas un tri",
+      "riff_favorites_sort": "not a sort",
       "riff_daily_mixes": "[]",
       "riff_platform": 12
     }));
@@ -1347,8 +1347,8 @@ mod tests {
     let data = UserData::load_or_import(&path, &storage, NOW);
     assert_eq!(data.favorites.len(), 2);
     let written = fs::read_to_string(&path).unwrap();
-    assert!(written.contains("Ma liste"));
-    assert!(!written.contains("jeton-de-test"));
+    assert!(written.contains("My list"));
+    assert!(!written.contains("token-for-test"));
     assert!(!dir.join("user-data.json.tmp").exists());
     assert_eq!(
       before,
@@ -1392,14 +1392,14 @@ mod tests {
     let path = dir.join(FILE_NAME);
     let data = UserData {
       liked_name: Some("Mes coups de coeur".to_string()),
-      liked_description: Some("Ceux que j'aime".to_string()),
+      liked_description: Some("Songs I like".to_string()),
       liked_cover: Some("C:/images/affiche.png".to_string()),
       ..UserData::default()
     };
     data.save(&path).unwrap();
     let raw: Value = serde_json::from_str(&fs::read_to_string(&path).unwrap()).unwrap();
     assert_eq!(raw["riff_rs_liked_name"], json!("Mes coups de coeur"));
-    assert_eq!(raw["riff_rs_liked_description"], json!("Ceux que j'aime"));
+    assert_eq!(raw["riff_rs_liked_description"], json!("Songs I like"));
     assert_eq!(raw["riff_rs_liked_cover"], json!("C:/images/affiche.png"));
     let loaded = UserData::load_or_import(&path, &LegacyStorage::default(), NOW);
     assert_eq!(loaded, data);
@@ -1417,7 +1417,7 @@ mod tests {
     let raw: Value = serde_json::from_str(&fs::read_to_string(&path).unwrap()).unwrap();
     assert!(raw.get("riff_rs_liked_name").is_none());
     assert!(raw.get("riff_rs_liked_cover").is_none());
-    // Un nom vide ou en blanc (champ effacé) donne aussi le libellé de repli.
+    // An empty or blank name (cleared field) also gives the fallback label.
     data.liked_name = Some(String::new());
     assert_eq!(data.liked_custom_name(), None);
     data.liked_name = Some("   ".to_string());

@@ -1,6 +1,6 @@
-//! Carte dévoilée du bas vers le haut (`clip-path: inset(top -30px 0 -30px round 24px 24px 0 0)`, `connectedExpand` et `connectedCollapse`,
-//! `styles.css:7585-7586`). iced ne coupe qu'en rectangle : le fond est dessiné ici avec les coins du haut arrondis à la hauteur visible,
-//! et le contenu est coupé au rectangle visible, coins carrés. Au repos (`visible` vaut `None`), le contenu se dessine tel quel.
+//! Card revealed from bottom to top (`clip-path: inset(top -30px 0 -30px round 24px 24px 0 0)`, `connectedExpand` and `connectedCollapse`,
+//! `styles.css:7585-7586`). iced only clips to rectangles: the background is drawn here with the top corners rounded at the visible height,
+//! and the content is clipped to the visible rectangle, square corners. At rest (`visible` is `None`), the content is drawn as is.
 
 use iced::advanced::layout::{self, Layout};
 use iced::advanced::renderer::{self, Quad};
@@ -10,13 +10,13 @@ use iced::{Border, Color, Element, Event, Length, Rectangle, Size, Vector, borde
 
 pub struct Reveal<'a, Message, Theme, Renderer> {
   content: Element<'a, Message, Theme, Renderer>,
-  /// Part de la hauteur visible depuis le bas ; `None` : carte entière, fond du contenu.
+  /// Share of the visible height from the bottom; `None`: whole card, content background.
   visible: Option<f32>,
   background: Color,
   radius: f32,
 }
 
-/// Enveloppe `content` ; `background` et `radius` fournissent le fond de la carte pendant le dévoilement.
+/// Wraps `content`; `background` and `radius` provide the card background during the reveal.
 pub fn reveal<'a, Message, Theme, Renderer>(
   content: impl Into<Element<'a, Message, Theme, Renderer>>,
   visible: Option<f32>,
@@ -109,7 +109,7 @@ where
       height: bounds.height - hidden,
       ..bounds
     };
-    // Une couche vide fausserait la fusion des couches du dessus (`Stack::merge`) : rien à dessiner sous un pixel.
+    // An empty layer would skew the merge of the layers above (`Stack::merge`): nothing to draw under a pixel.
     if shown.height < 1.0 {
       return;
     }
@@ -133,7 +133,7 @@ where
       self.background,
     );
     renderer.with_layer(clip, |renderer| {
-      // Les couches ouvertes par le contenu ne reprennent pas la coupe de celle-ci : on réduit le `viewport` qu'elles intersectent.
+      // Layers opened by the content do not inherit this clip: the `viewport` they intersect is reduced.
       self
         .content
         .as_widget()

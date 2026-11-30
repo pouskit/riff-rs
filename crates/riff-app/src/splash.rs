@@ -1,9 +1,9 @@
-//! Splash de démarrage : le contour du logo se trace, se remplit, puis l'écran noir s'efface (`runRiffSplash`, `app.js:165-215`).
+//! Startup splash: the logo outline is drawn, filled, then the black screen fades out (`runRiffSplash`, `app.js:165-215`).
 //!
-//! Le logo est le seul `path` de `riff.svg` (`M`, `C`, `Z`). Le trait pointillé de Riff (`stroke-dasharray` = `stroke-dashoffset` =
-//! longueur) ne montre que le début du chemin : on trace donc le chemin aplati, coupé à la longueur visible. `canvas::LineDash` ne
-//! convient pas : son `offset` est un indice dans `segments` et ses tirets sont des cordes entre deux positions du motif, pas le
-//! chemin suivi.
+//! The logo is the only `path` of `riff.svg` (`M`, `C`, `Z`). Riff's dashed stroke (`stroke-dasharray` = `stroke-dashoffset` =
+//! length) only shows the start of the path: so the flattened path is drawn, cut at the visible length. `canvas::LineDash` does not
+//! fit: its `offset` is an index into `segments` and its dashes are chords between two pattern positions, not the
+//! followed path.
 
 use crate::theme::tokens::splash as tokens;
 use crate::visuals::state::bezier_ease;
@@ -14,33 +14,33 @@ use iced::{Color, Element, Fill as FillLength, Point, Rectangle, Renderer, Size,
 use std::sync::LazyLock;
 use std::time::{Duration, Instant};
 
-/// `riff.svg` de Riff, identique octet pour octet à `assets/icons/riff-logo.svg`.
+/// Riff's `riff.svg`, byte-for-byte identical to `assets/icons/riff-logo.svg`.
 const LOGO_SVG: &str = include_str!("../assets/icons/riff-logo.svg");
 
-/// Pas visé entre deux points aplatis d'une courbe, en unités du viewBox (0,5 px écran à 1920x1080).
+/// Target step between two flattened points of a curve, in viewBox units (0.5 screen px at 1920x1080).
 const FLATTEN_STEP: f32 = 3.0;
 
-/// Chemin du logo aplati, en unités du viewBox.
+/// Flattened logo path, in viewBox units.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Outline {
   subpaths: Vec<Vec<(f32, f32)>>,
 }
 
 impl Outline {
-  /// Lit l'attribut `d` du premier `path` d'un SVG.
+  /// Reads the `d` attribute of the first `path` of an SVG.
   ///
   /// # Errors
-  /// Pas d'attribut `d`, commande autre que `M`, `L`, `C`, `Z`, ou nombre manquant.
+  /// No `d` attribute, command other than `M`, `L`, `C`, `Z`, or missing number.
   pub fn from_svg(svg: &str) -> Result<Self, String> {
-    let start = svg.find(" d=\"").ok_or("pas d'attribut d")? + 4;
-    let end = svg[start..].find('"').ok_or("attribut d non fermé")? + start;
+    let start = svg.find(" d=\"").ok_or("no d attribute")? + 4;
+    let end = svg[start..].find('"').ok_or("unclosed d attribute")? + start;
     Self::from_path_data(&svg[start..end])
   }
 
-  /// Aplati les commandes absolues `M`, `L`, `C` et `Z` (répétition implicite comprise).
+  /// Flattens the absolute `M`, `L`, `C` and `Z` commands (implicit repetition included).
   ///
   /// # Errors
-  /// Commande inconnue ou nombre manquant.
+  /// Unknown command or missing number.
   pub fn from_path_data(data: &str) -> Result<Self, String> {
     let mut tokens = Tokens::new(data);
     let mut subpaths: Vec<Vec<(f32, f32)>> = Vec::new();
@@ -58,13 +58,13 @@ impl Outline {
           }
           'L' => current.push(tokens.point()?),
           'C' => {
-            let from = *current.last().ok_or("C sans point courant")?;
+            let from = *current.last().ok_or("C without current point")?;
             let (a, b, to) = (tokens.point()?, tokens.point()?, tokens.point()?);
             flatten_cubic(&mut current, from, a, b, to);
           }
           'Z' => {
             if let Some(first) = current.first().copied() {
-              // Le sous-chemin se ferme : le segment de retour compte dans la longueur.
+              // The subpath closes: the return segment counts toward the length.
               current.push(first);
             }
             if current.len() > 1 {
@@ -72,7 +72,7 @@ impl Outline {
             }
             break;
           }
-          other => return Err(format!("commande {other} non gérée")),
+          other => return Err(format!("command {other} not handled")),
         }
         if !tokens.has_number() {
           break;
@@ -85,7 +85,7 @@ impl Outline {
     Ok(Self { subpaths })
   }
 
-  /// Longueur totale, en unités du viewBox.
+  /// Total length, in viewBox units.
   #[must_use]
   pub fn length(&self) -> f32 {
     self
@@ -95,7 +95,7 @@ impl Outline {
       .sum()
   }
 
-  /// Sous-chemins coupés après `visible` unités de longueur (le décalage de pointillé de Riff est `longueur - visible`).
+  /// Subpaths cut after `visible` length units (Riff's dash offset is `length - visible`).
   #[must_use]
   pub fn trimmed(&self, visible: f32) -> Vec<Vec<(f32, f32)>> {
     let mut left = visible;
@@ -125,9 +125,9 @@ impl Outline {
   }
 }
 
-/// Chemin du logo, lu une fois.
+/// Logo path, read once.
 static OUTLINE: LazyLock<Outline> =
-  LazyLock::new(|| Outline::from_svg(LOGO_SVG).expect("riff-logo.svg : commandes M, C, Z"));
+  LazyLock::new(|| Outline::from_svg(LOGO_SVG).expect("riff-logo.svg: M, C, Z commands"));
 
 fn distance(a: (f32, f32), b: (f32, f32)) -> f32 {
   (b.0 - a.0).hypot(b.1 - a.1)
@@ -140,7 +140,7 @@ fn polyline_length(points: &[(f32, f32)]) -> f32 {
     .sum()
 }
 
-/// Ajoute les points d'une courbe de Bézier cubique (sans son point de départ).
+/// Adds the points of a cubic Bézier curve (without its start point).
 fn flatten_cubic(
   out: &mut Vec<(f32, f32)>,
   from: (f32, f32),
@@ -161,7 +161,7 @@ fn flatten_cubic(
   }
 }
 
-/// Lecteur de la chaîne `d` d'un chemin SVG.
+/// Reader for the `d` string of an SVG path.
 struct Tokens<'a> {
   rest: &'a str,
 }
@@ -212,7 +212,7 @@ impl<'a> Tokens<'a> {
     self.rest = rest;
     text
       .parse()
-      .map_err(|_| format!("nombre invalide : {text:?}"))
+      .map_err(|_| format!("invalid number: {text:?}"))
   }
 
   fn point(&mut self) -> Result<(f32, f32), String> {
@@ -220,20 +220,20 @@ impl<'a> Tokens<'a> {
   }
 }
 
-/// Départ du splash. `start` reste vide jusqu'à la première image d'animation reçue.
+/// Splash start. `start` stays empty until the first animation frame is received.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct Splash {
   pub start: Option<Instant>,
 }
 
 impl Splash {
-  /// Temps écoulé depuis le départ.
+  /// Time elapsed since the start.
   #[must_use]
   pub fn elapsed(&self, now: Instant) -> Option<Duration> {
     self.start.map(|start| now.saturating_duration_since(start))
   }
 
-  /// Le calque est retiré 420 ms après le début du fondu (`app.js:174`).
+  /// The layer is removed 420 ms after the fade starts (`app.js:174`).
   #[must_use]
   pub fn finished(&self, now: Instant) -> bool {
     self.elapsed(now).is_some_and(|elapsed| {
@@ -242,34 +242,34 @@ impl Splash {
   }
 }
 
-/// Valeurs affichées à un instant.
+/// Values shown at an instant.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Look {
-  /// Opacité du calque entier (`#splash`).
+  /// Opacity of the whole layer (`#splash`).
   pub layer_opacity: f32,
-  /// Les clics sont retenus : vrai jusqu'à la classe `hide` (`styles.css:9696`).
+  /// Clicks are held: true until the `hide` class (`styles.css:9696`).
   pub blocking: bool,
-  /// Le logo existe : faux avant le départ, le SVG n'est pas encore chargé.
+  /// The logo exists: false before the start, the SVG is not loaded yet.
   pub logo_visible: bool,
-  /// `transform: scale()` de l'hôte.
+  /// Host `transform: scale()`.
   pub logo_scale: f32,
-  /// `opacity` de l'hôte.
+  /// Host `opacity`.
   pub logo_opacity: f32,
-  /// Longueur du chemin encore visible (`longueur - stroke-dashoffset`).
+  /// Length of the path still visible (`length - stroke-dashoffset`).
   pub visible_length: f32,
   pub fill_opacity: f32,
   pub stroke_opacity: f32,
 }
 
 impl Look {
-  /// Pendant le fondu, le noir est percé sous le remplissage (opacité de groupe). Hors fondu il reste plein : le noir est sous le logo.
+  /// During the fade, the black is punched through under the fill (group opacity). Outside the fade it stays solid: the black is under the logo.
   #[must_use]
   pub fn holes_the_fill(&self) -> bool {
     self.layer_opacity < 1.0 && self.logo_visible && self.fill_opacity > 0.0
   }
 }
 
-/// Valeurs au temps écoulé `elapsed` (`None` : avant le départ).
+/// Values at elapsed time `elapsed` (`None`: before the start).
 #[must_use]
 pub fn look(elapsed: Option<Duration>) -> Look {
   let Some(elapsed) = elapsed else {
@@ -285,7 +285,7 @@ pub fn look(elapsed: Option<Duration>) -> Look {
     };
   };
   let ms = elapsed.as_secs_f32() * 1000.0;
-  // WAAPI : la courbe porte sur le progrès global, puis les images clés s'interpolent linéairement.
+  // WAAPI: the curve applies to the overall progress, then the keyframes interpolate linearly.
   let eased = bezier_ease(tokens::DRAW_CURVE, ms / tokens::DRAW_MS);
   let lerp = |from: f32, to: f32, t: f32| from + (to - from) * t;
   let (first, second) = (
@@ -314,7 +314,7 @@ pub fn look(elapsed: Option<Duration>) -> Look {
   }
 }
 
-/// Position du logo dans la fenêtre : SVG en `100 % x 100 %` dans l'hôte carré (`meet`), zoom autour du centre de l'hôte, hôte centré.
+/// Logo position in the window: SVG at `100 % x 100 %` in the square host (`meet`), zoom around the host center, host centered.
 struct Placement {
   centre: Point,
   scale: f32,
@@ -338,7 +338,7 @@ impl Placement {
   }
 }
 
-/// Calque plein fenêtre du splash.
+/// Full-window splash layer.
 struct Layer {
   look: Look,
   accent: Color,
@@ -422,8 +422,8 @@ impl<Message: Clone> canvas::Program<Message> for Layer {
       ..Color::BLACK
     };
     if self.look.holes_the_fill() {
-      // Opacité de groupe de Riff : sous le remplissage, la page vaut `page * (1 - a) + accent * a`. Le noir est donc percé à la forme du
-      // remplissage (rectangle + contour, règle pair-impair : le contour ne se recouvre pas, testé) puis le remplissage garde son alpha.
+      // Riff's group opacity: under the fill, the page is `page * (1 - a) + accent * a`. The black is thus punched in the shape of the
+      // fill (rectangle + outline, even-odd rule: the outline does not overlap, tested) then the fill keeps its alpha.
       let size = bounds.size();
       let placement = Placement::new(size, self.look.logo_scale);
       let covering = Path::new(|builder| {
@@ -458,7 +458,7 @@ impl<Message: Clone> canvas::Program<Message> for Layer {
     _bounds: Rectangle,
     _cursor: mouse::Cursor,
   ) -> mouse::Interaction {
-    // Une interaction non nulle fait voir un curseur indisponible aux couches du dessous : pas de survol pendant le splash.
+    // A non-zero interaction makes the layers below show an unavailable cursor: no hover during the splash.
     if self.look.blocking {
       mouse::Interaction::Idle
     } else {
@@ -467,7 +467,7 @@ impl<Message: Clone> canvas::Program<Message> for Layer {
   }
 }
 
-/// Le calque à l'instant `now`, ou `None` s'il est retiré.
+/// The layer at instant `now`, or `None` if it is removed.
 #[must_use]
 pub fn view<'a, Message: Clone + 'a>(
   splash: &Splash,
@@ -579,7 +579,7 @@ mod tests {
     let eased = (opacity - 0.2) / 0.8;
     assert!((3716.0 * (1.0 - eased / 0.65) - 3255.77).abs() < 1.0);
     assert!((0.15 * eased / 0.65 - 0.018_577_7).abs() < 1e-3);
-    // Même échantillon plus tard : trait 0,635002 -> remplissage 0,563665.
+    // Same sample later: stroke 0.635002 -> fill 0.563665.
     let second = (1.0_f32 - 0.635_002) / 0.75;
     assert!((0.15 + 0.85 * second - 0.563_665).abs() < 1e-3);
   }
@@ -598,10 +598,10 @@ mod tests {
 
   #[test]
   fn the_stroke_is_complete_at_the_middle_keyframe() {
-    // Le tracé finit à 65 % du progrès adouci, atteint dès 174 ms avec cette courbe.
+    // The stroke ends at 65% of the eased progress, reached from 174 ms with this curve.
     let drawn = (0..=920)
       .find(|&ms| at(ms as f32).visible_length >= 3716.0 - 1e-2)
-      .expect("tracé fini");
+      .expect("stroke finished");
     assert!((170..=180).contains(&drawn), "{drawn}");
   }
 
@@ -618,7 +618,7 @@ mod tests {
     assert!(!Splash::default().finished(now + Duration::from_secs(9)));
   }
 
-  /// Nombre d'enroulement du contour au point donné (lancer de rayon vers +x).
+  /// Winding number of the outline at the given point (ray cast toward +x).
   fn winding(points: &[(f32, f32)], (px, py): (f32, f32)) -> i32 {
     let mut total = 0;
     for pair in points.windows(2) {
@@ -645,7 +645,7 @@ mod tests {
         inside += i32::from(w != 0);
       }
     }
-    // Orientation unique ; l'enroulement 2 (recouvrement de deux lobes) laisse un peu de noir sous le remplissage : moins de 1 % de sa surface.
+    // Single orientation; winding 2 (overlap of two lobes) leaves a little black under the fill: less than 1% of its area.
     assert!(counts.keys().all(|w| [0, -1, -2].contains(w)), "{counts:?}");
     let twice = counts.get(&-2).copied().unwrap_or(0);
     assert!(inside > 5000 && twice * 100 < inside, "{counts:?}");
@@ -653,7 +653,7 @@ mod tests {
 
   #[test]
   fn the_fade_composes_like_the_group_opacity_of_riff() {
-    // Page P, accent A : sous le remplissage `P (1 - a) + A a` (noir percé, puis remplissage d'alpha `a`).
+    // Page P, accent A: under the fill `P (1 - a) + A a` (black punched, then fill with alpha `a`).
     let (page, accent) = (0.30_f32, 0.83_f32);
     for ms in [1000.0, 1100.0, 1200.0, 1300.0] {
       let look = at(ms);
@@ -662,7 +662,7 @@ mod tests {
       let alpha = look.fill_opacity * look.logo_opacity * a;
       assert!(
         (alpha - a).abs() < 1e-5,
-        "fond et logo pleins pendant le fondu"
+        "background and logo solid during the fade"
       );
       let pixel = page * (1.0 - alpha) + accent * alpha;
       assert!((pixel - (page * (1.0 - a) + accent * a)).abs() < 1e-5);
@@ -674,7 +674,7 @@ mod tests {
 
   #[test]
   fn the_curve_holds_overshoot_curves() {
-    // Courbe de la gouttelette `(0.22,1.35,0.36,1)` : dépasse 1 avant de revenir.
+    // Droplet curve `(0.22,1.35,0.36,1)`: exceeds 1 before coming back.
     let curve = [0.22, 1.35, 0.36, 1.0];
     let peak = (1..100)
       .map(|i| bezier_ease(curve, i as f32 / 100.0))

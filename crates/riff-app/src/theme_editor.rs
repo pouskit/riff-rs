@@ -1,5 +1,5 @@
-//! Éditeur de thème natif (`nom`, `mode`, `source`, `overrides`) : aperçu en direct et contrôle des 13 paires
-//! de contraste (>= 4,5:1) avant l'enregistrement.
+//! Native theme editor (`nom`, `mode`, `source`, `overrides`): live preview and check of the 13 pairs
+//! contrast (>= 4.5:1) before saving.
 
 use crate::app::{App, Effect, Message};
 use crate::code_editor::{CodeEditor, EditorTarget};
@@ -9,30 +9,30 @@ use crate::theme::file::{self, ROLES, ThemeError};
 use crate::widgets::toast::ToastKind;
 use serde_json::{Map, Value, json};
 
-/// Couleurs proposées d'un clic.
+/// Colors offered in one click.
 pub const PRESETS: [&str; 12] = [
   "#1DB954", "#5247D1", "#E91E63", "#F44336", "#FF9800", "#FFC107", "#8BC34A", "#009688",
   "#03A9F4", "#3F51B5", "#9C27B0", "#607D8B",
 ];
 
-/// Thème en cours d'édition.
+/// Theme being edited.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ThemeDraft {
-  /// Nom du fichier, sans `.json`.
+  /// File name, without `.json`.
   pub id: String,
-  /// Brouillon jamais enregistré : l'id est tiré du nom à l'enregistrement.
+  /// Draft never saved: the id is derived from the name on save.
   pub is_new: bool,
   pub name: String,
   pub dark: bool,
   pub source: String,
   pub overrides: Vec<(String, String)>,
-  /// Rôle choisi pour un nouvel override.
+  /// Role chosen for a new override.
   pub role: Option<String>,
-  /// Résultat du dernier contrôle : `None` si le thème est valide.
+  /// Result of the last check: `None` if the theme is valid.
   pub problem: Option<String>,
 }
 
-/// Messages de l'éditeur de thème.
+/// Theme editor messages.
 #[derive(Debug, Clone)]
 pub enum ThemeEditorMessage {
   New,
@@ -51,7 +51,7 @@ pub enum ThemeEditorMessage {
   EditAsText,
 }
 
-/// Premier id libre : `base`, puis `base-2`, `base-3`…
+/// First free id: `base`, then `base-2`, `base-3`…
 #[must_use]
 pub fn free_id(base: &str, taken: impl Fn(&str) -> bool) -> String {
   if !taken(base) {
@@ -63,7 +63,7 @@ pub fn free_id(base: &str, taken: impl Fn(&str) -> bool) -> String {
     .unwrap_or_else(|| base.to_string())
 }
 
-/// Identifiant de fichier tiré du nom : lettres et chiffres ASCII, tirets.
+/// File ID derived from the name: ASCII letters and digits, dashes.
 #[must_use]
 pub fn slug(name: &str) -> String {
   let mut out = String::new();
@@ -82,7 +82,7 @@ pub fn slug(name: &str) -> String {
   }
 }
 
-/// Message clair pour un thème refusé.
+/// Clear message for a rejected theme.
 #[must_use]
 pub fn explain(error: &ThemeError) -> String {
   match error {
@@ -112,10 +112,10 @@ impl ThemeDraft {
     }
   }
 
-  /// Lit un fichier de thème existant, overrides compris.
+  /// Reads an existing theme file, overrides included.
   ///
   /// # Errors
-  /// JSON invalide.
+  /// Invalid JSON.
   pub fn from_json(id: &str, raw: &str) -> Result<Self, String> {
     let file: file::ThemeFile = serde_json::from_str(raw).map_err(|err| err.to_string())?;
     let mut overrides: Vec<(String, String)> = file.overrides.into_iter().collect();
@@ -132,7 +132,7 @@ impl ThemeDraft {
     })
   }
 
-  /// Fichier JSON du thème.
+  /// JSON file of the theme.
   #[must_use]
   pub fn to_json(&self) -> String {
     let overrides: Map<String, Value> = self
@@ -149,7 +149,7 @@ impl ThemeDraft {
     serde_json::to_string_pretty(&value).unwrap_or_default()
   }
 
-  /// Valide le brouillon : thème prêt pour l'aperçu, ou le problème à corriger.
+  /// Validates the draft: theme ready for preview, or the problem to fix.
   pub fn check(&mut self) -> Option<file::LoadedTheme> {
     match file::parse(&self.to_json()) {
       Ok(loaded) => {
@@ -165,7 +165,7 @@ impl ThemeDraft {
 }
 
 impl App {
-  /// Applique le brouillon à toute l'application s'il est valide (aperçu en direct).
+  /// Applies the draft to the whole app if it is valid (live preview).
   fn preview_draft(&mut self) {
     let Some(draft) = &mut self.ui.theme_editor else {
       return;
@@ -175,7 +175,7 @@ impl App {
     }
   }
 
-  /// Retour au thème enregistré.
+  /// Back to the saved theme.
   fn restore_theme(&mut self) -> Vec<Effect> {
     match self.settings.native_theme.clone() {
       Some(id) => vec![Effect::LoadThemeFile(id)],
@@ -187,7 +187,7 @@ impl App {
     }
   }
 
-  /// Messages de l'éditeur de thème.
+  /// Theme editor messages.
   pub fn update_theme_editor(&mut self, message: ThemeEditorMessage) -> Vec<Effect> {
     match message {
       ThemeEditorMessage::New => {
@@ -246,8 +246,8 @@ impl App {
             }
           }
           ThemeEditorMessage::Save => {
-            // Le contrôle de contraste bloque l'enregistrement d'un thème illisible.
-            // Un nouveau thème prend l'id de son nom courant ; l'effet choisit un id libre sur disque.
+            // The contrast check blocks saving an unreadable theme.
+            // A new theme takes the id of its current name; the effect picks a free id on disk.
             let id = if draft.is_new {
               slug(&draft.name)
             } else {
@@ -259,8 +259,8 @@ impl App {
             return vec![Effect::SaveThemeDraft(id, draft.to_json(), draft.is_new)];
           }
           ThemeEditorMessage::EditAsText => {
-            // Le brouillon part dans l'éditeur de code : un thème jamais enregistré n'a pas de fichier.
-            // Un nouveau thème vise un id libre d'après les thèmes listés, jamais un fichier existant.
+            // The draft goes to the code editor: a theme never saved has no file.
+            // A new theme targets a free id based on the listed themes, never an existing file.
             let id = if draft.is_new {
               let listed = &self.ui.prefs.themes;
               free_id(&slug(&draft.name), |id| listed.iter().any(|t| t.id == id))
@@ -286,7 +286,7 @@ impl App {
   }
 }
 
-/// Rôles proposés pour un override, sans ceux déjà modifiés.
+/// Roles offered for an override, without those already changed.
 #[must_use]
 pub fn free_roles(draft: &ThemeDraft) -> Vec<String> {
   ROLES
@@ -396,7 +396,7 @@ mod tests {
   fn saved_id(app: &mut App) -> String {
     match editor(app, ThemeEditorMessage::Save).first() {
       Some(Effect::SaveThemeDraft(id, _, _)) => id.clone(),
-      other => panic!("pas d'enregistrement : {other:?}"),
+      other => panic!("no save: {other:?}"),
     }
   }
 

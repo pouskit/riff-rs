@@ -1,4 +1,4 @@
-//! Contrôles des paroles, visualiseurs et fonds. Le catalogue est dans `prefs.rs`, la vue dans `screens/settings.rs`.
+//! Lyrics controls, visualizers and backgrounds. The catalog is in `prefs.rs`, the view in `screens/settings.rs`.
 
 use crate::app::{App, Effect};
 use crate::images::{ImageOrigin, origin_of};
@@ -10,7 +10,7 @@ use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
 use url::Url;
 
-/// Réglages à deux états.
+/// Two-state settings.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum VisualBool {
   BarWave,
@@ -52,7 +52,7 @@ impl VisualBool {
   ];
 }
 
-/// Réglages numériques, avec les bornes et le pas du curseur de Riff.
+/// Numeric settings, with the bounds and slider step of Riff.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum VisualInt {
   BarVizOpacity,
@@ -99,7 +99,7 @@ impl VisualInt {
     Self::LyricsTightness,
   ];
 
-  /// Bornes du curseur de `index.html`. `riff_viz_sens` et `riff_viz_smooth` ont deux curseurs dans Riff : la plage la plus large.
+  /// Slider bounds of `index.html`. `riff_viz_sens` and `riff_viz_smooth` have two sliders in Riff: the wider range.
   #[must_use]
   pub const fn range(self) -> (i32, i32) {
     match self {
@@ -123,7 +123,7 @@ impl VisualInt {
     }
   }
 
-  /// Pas du curseur de `index.html`.
+  /// Slider step of `index.html`.
   #[must_use]
   pub const fn step(self) -> i32 {
     match self {
@@ -138,7 +138,7 @@ impl VisualInt {
     }
   }
 
-  /// Valeur affichée à côté du curseur.
+  /// Value shown next to the slider.
   #[must_use]
   pub fn format(self, value: i32) -> String {
     match self {
@@ -150,7 +150,7 @@ impl VisualInt {
   }
 }
 
-/// Réglages à choix.
+/// Settings with choices.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum VisualChoice {
   LyricsSource,
@@ -171,7 +171,7 @@ impl VisualChoice {
     Self::BannerFit,
   ];
 
-  /// Valeur enregistrée et libellé de Riff.
+  /// Saved value and Riff label.
   #[must_use]
   pub const fn options(self) -> &'static [(&'static str, &'static str)] {
     match self {
@@ -203,7 +203,7 @@ impl VisualChoice {
   }
 }
 
-/// Curseurs des effets de bannière d'un titre (`index.html`, fenêtre `track-art-modal`).
+/// Sliders for a track's banner effects (`index.html`, `track-art-modal` window).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ArtSlider {
   Blur,
@@ -258,7 +258,7 @@ impl ArtSlider {
   }
 }
 
-/// Fichier choisi pour une bannière ou un fond, ou pour la pochette ou la bannière du titre de la fenêtre ouverte.
+/// File chosen for a banner or a background, or for the cover or banner of the track in the open window.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum MediaTarget {
   Banner,
@@ -267,24 +267,24 @@ pub enum MediaTarget {
   TrackBanner,
 }
 
-/// Messages des contrôles visuels.
+/// Messages of the visual controls.
 #[derive(Debug, Clone)]
 pub enum VisualMessage {
   Bool(VisualBool, bool),
-  /// Déplacement d'un curseur : appliqué sans écriture. L'écriture suit au relâchement (`SettingsMessage::CommitInt`).
+  /// Slider move: applied without writing. The write follows on release (`SettingsMessage::CommitInt`).
   Int(VisualInt, i32),
   Choice(VisualChoice, String),
   PickMedia(MediaTarget),
   MediaPicked(MediaTarget, Option<PathBuf>),
   ClearMedia(MediaTarget),
-  /// Interrupteur « Custom banner effects » du titre de la fenêtre ouverte : écrit aussitôt.
+  /// `Custom banner effects` toggle of the track in the open window: written immediately.
   TrackArtFxOn(bool),
-  /// Curseur d'effet du titre, comme `Int` : l'écriture suit au relâchement.
+  /// Track effect slider, like `Int`: the write follows on release.
   TrackArtFx(ArtSlider, i32),
   ResetMesh,
 }
 
-/// Fichiers que le décodeur d'images de l'application sait lire.
+/// Files the app's image decoder can read.
 fn is_supported_image(path: &Path) -> bool {
   path
     .extension()
@@ -304,7 +304,7 @@ fn file_url(path: &Path) -> Option<String> {
     .map(String::from)
 }
 
-/// Nom affiché pour le fichier choisi : le nom du fichier local, sinon l'adresse telle quelle.
+/// Displayed name of the chosen file: the local file name, otherwise the address as is.
 #[must_use]
 pub fn media_label(url: &str) -> String {
   match origin_of(url) {
@@ -321,7 +321,7 @@ fn signed(value: u32) -> i32 {
 }
 
 impl App {
-  /// Valeur d'un interrupteur.
+  /// Value of a toggle.
   #[must_use]
   pub fn visual_bool(&self, key: VisualBool) -> bool {
     let visual = &self.settings.visual;
@@ -345,7 +345,7 @@ impl App {
     }
   }
 
-  /// Valeur d'un curseur, ramenée dans ses bornes.
+  /// Slider value, clamped to its bounds.
   #[must_use]
   pub fn visual_int(&self, key: VisualInt) -> i32 {
     let visual = &self.settings.visual;
@@ -374,7 +374,7 @@ impl App {
     value.clamp(low, high)
   }
 
-  /// Valeur enregistrée d'un choix.
+  /// Saved value of a choice.
   #[must_use]
   pub fn visual_choice(&self, key: VisualChoice) -> &str {
     let visual = &self.settings.visual;
@@ -413,7 +413,7 @@ impl App {
           self.update_lyrics(LyricsMessage::MiniOnTop)
         };
       }
-      // `app.js:18463` et `:18681` : couper masque les lignes traduites, allumer avec l'autre interrupteur lance la traduction.
+      // `app.js:18463` and `:18681`: turning off hides the translated lines, turning on with the other toggle starts the translation.
       VisualBool::TrEnabled | VisualBool::TrAuto => {
         let visual = &mut self.settings.visual;
         if key == VisualBool::TrEnabled {
@@ -509,7 +509,7 @@ impl App {
     self.save_settings()
   }
 
-  /// Identifiant du titre de la fenêtre « Customize cover & banner », si elle est ouverte.
+  /// ID of the track in the `Customize cover & banner` window, if it is open.
   fn art_track_id(&self) -> Option<String> {
     match &self.ui.modal {
       Some(Modal::TrackArt(track)) => Some(track.canonical_id(&self.data.platform)),
@@ -517,8 +517,8 @@ impl App {
     }
   }
 
-  /// `setTrackArt` : fusionne `patch` dans l'entrée du titre. Une clé nulle ou vide est retirée, une entrée vide aussi.
-  /// `false` si aucune fenêtre n'est ouverte.
+  /// `setTrackArt`: merges `patch` into the track entry. A null or empty key is removed, and so is an empty entry.
+  /// `false` if no window is open.
   fn write_track_art(&mut self, patch: &[(&str, Value)]) -> bool {
     let Some(id) = self.art_track_id() else {
       return false;
@@ -550,7 +550,7 @@ impl App {
     true
   }
 
-  /// Écrit les effets du titre avec toutes les clés de Riff, `bannerFx` compris.
+  /// Writes the track effects with all Riff keys, `bannerFx` included.
   fn write_track_fx(&mut self, change: impl FnOnce(&mut TrackFx)) -> bool {
     let Some(id) = self.art_track_id() else {
       return false;
@@ -569,7 +569,7 @@ impl App {
     ])
   }
 
-  /// Applique un fichier choisi, ou le retrait de celui-ci quand `url` est vide.
+  /// Applies a chosen file, or its removal when `url` is empty.
   fn apply_media(&mut self, target: MediaTarget, url: String) -> Vec<Effect> {
     match target {
       MediaTarget::Banner => self.settings.visual.banner_media = url,
@@ -590,7 +590,7 @@ impl App {
     self.save_settings()
   }
 
-  /// Messages des contrôles visuels.
+  /// Messages of the visual controls.
   pub fn update_visual(&mut self, message: VisualMessage) -> Vec<Effect> {
     match message {
       VisualMessage::Bool(key, value) => self.set_visual_bool(key, value),
@@ -652,8 +652,8 @@ mod tests {
   fn track() -> Track {
     Track {
       id: Some("a".into()),
-      title: Some("Titre".into()),
-      artist: Some("Artiste".into()),
+      title: Some("Track".into()),
+      artist: Some("Artist".into()),
       duration: Some(200.0),
       url: Some("https://exemple.org/a".into()),
       thumbnail: Some("https://exemple.org/p.jpg".into()),
@@ -726,7 +726,7 @@ mod tests {
     (VisualBool::MiniOnTop, false),
   ];
 
-  /// Clé, bornes, pas et défaut de `index.html` et `app.js` (`getItem(...) || 'x'`).
+  /// Key, bounds, step and default from `index.html` and `app.js` (`getItem(...) || 'x'`).
   const INT_SPECS: [(VisualInt, i32, i32, i32, i32); 19] = [
     (VisualInt::BarVizOpacity, 5, 85, 1, 22),
     (VisualInt::VizSens, 0, 300, 5, 100),
@@ -799,7 +799,7 @@ mod tests {
       assert_eq!(key.step(), step, "{key:?}");
       assert!(
         (default - low) % step == 0,
-        "{key:?} : le défaut est hors de la grille du curseur"
+        "{key:?}: the default is outside the slider grid"
       );
     }
   }
@@ -970,10 +970,7 @@ mod tests {
       VisualMessage::Choice(VisualChoice::WordStyle, "words".into()),
     );
     assert_eq!(app.settings.visual.lyrics_word_style, WordStyle::Words);
-    assert_eq!(
-      app.lyrics.active, None,
-      "la mise en page n'a pas été refaite"
-    );
+    assert_eq!(app.lyrics.active, None, "the layout was not redone");
     app.lyrics.active = Some(1);
     send(
       &mut app,
@@ -995,7 +992,7 @@ mod tests {
     );
     let effects = app.load_lyrics();
     let Some(Effect::CoreJson { query, .. }) = effects.first() else {
-      panic!("attendu : demande de paroles");
+      panic!("expected: lyrics request");
     };
     let value = |name: &str| {
       query
@@ -1091,11 +1088,11 @@ mod tests {
   #[test]
   fn the_blur_sliders_change_the_blurs_that_are_asked_for() {
     let mut app = playing();
-    app.settings.visual.bg_url = "file:///D:/fond.png".into();
+    app.settings.visual.bg_url = "file:///D:/background.png".into();
     send(&mut app, VisualMessage::Int(VisualInt::BgBlur, 0));
     assert!(app.custom_bg_key().is_none());
     send(&mut app, VisualMessage::Int(VisualInt::BgBlur, 10));
-    let ten = app.custom_bg_key().expect("fond flouté demandé");
+    let ten = app.custom_bg_key().expect("blurred background requested");
     send(&mut app, VisualMessage::Int(VisualInt::BgBlur, 20));
     assert_ne!(app.custom_bg_key().unwrap(), ten);
 
@@ -1110,7 +1107,7 @@ mod tests {
       &mut app,
       VisualMessage::Bool(VisualBool::TrackBanners, true),
     );
-    let banner = app.banner_key().expect("bannière demandée");
+    let banner = app.banner_key().expect("banner requested");
     send(&mut app, VisualMessage::Int(VisualInt::BannerBlur, 9));
     assert_ne!(app.banner_key().unwrap(), banner);
     send(&mut app, VisualMessage::Bool(VisualBool::Banners, false));
@@ -1174,7 +1171,7 @@ mod tests {
   #[test]
   fn a_picked_image_becomes_a_file_url_that_the_loader_reads_back() {
     let mut app = app();
-    let path = std::env::temp_dir().join("fond de test.PNG");
+    let path = std::env::temp_dir().join("background test.PNG");
     let effects = send(
       &mut app,
       VisualMessage::MediaPicked(MediaTarget::Background, Some(path.clone())),
@@ -1261,9 +1258,9 @@ mod tests {
   #[test]
   fn the_chosen_file_is_shown_by_its_name() {
     assert_eq!(media_label(""), "");
-    let path = std::env::temp_dir().join("mon fond.jpg");
+    let path = std::env::temp_dir().join("my background.jpg");
     let url = file_url(&path).unwrap();
-    assert_eq!(media_label(&url), "mon fond.jpg");
+    assert_eq!(media_label(&url), "my background.jpg");
     assert_eq!(
       media_label("https://exemple.org/a/b.png"),
       "https://exemple.org/a/b.png"
@@ -1291,7 +1288,7 @@ mod tests {
     assert!(app.lyrics.mini_open && app.settings.visual.mini_lyrics);
     assert!(
       send(&mut app, VisualMessage::Bool(VisualBool::MiniLyrics, true)).is_empty(),
-      "déjà ouverte"
+      "already open"
     );
     let effects = send(&mut app, VisualMessage::Bool(VisualBool::MiniLyrics, false));
     assert!(effects.contains(&Effect::CloseMini));
@@ -1333,7 +1330,7 @@ mod tests {
     let mut app = app();
     assert!(!app.translation_available());
     app.settings.visual.tr_enabled = true;
-    assert!(!app.translation_available(), "le consentement manque");
+    assert!(!app.translation_available(), "consent is missing");
     app.lyrics.translation_enabled = true;
     assert!(app.translation_available());
     app.settings.visual.tr_enabled = false;
@@ -1382,7 +1379,7 @@ mod tests {
     let effects = lyrics_arrive(&mut app);
     assert!(
       translation_requests(&effects).is_empty(),
-      "Auto-translate est coupé"
+      "Auto-translate is off"
     );
     send(&mut app, VisualMessage::Bool(VisualBool::TrAuto, true));
     app.lyrics.translate_on = false;
@@ -1442,7 +1439,7 @@ mod tests {
     let effects = set_consent(&mut app, true);
     assert!(app.lyrics.translation_enabled && app.translation_available());
     assert!(effects.contains(&Effect::SetTranslation(true)));
-    assert!(translation_requests(&effects).is_empty(), "pas de paroles");
+    assert!(translation_requests(&effects).is_empty(), "no lyrics");
   }
 
   #[test]
@@ -1499,7 +1496,7 @@ mod tests {
     )));
     assert!(
       translation_requests(&effects).is_empty(),
-      "rien à relancer quand la traduction est coupée"
+      "nothing to restart when translation is off"
     );
   }
 
@@ -1561,7 +1558,7 @@ mod tests {
     assert!(saved(&picked(
       &mut app,
       MediaTarget::TrackCover,
-      "pochette.PNG"
+      "cover.PNG"
     )));
     let url = entry(&app)["cover"].as_str().unwrap().to_string();
     assert!(url.starts_with("file:///"), "{url}");
@@ -1662,7 +1659,7 @@ mod tests {
     assert_eq!(app.banner_effects(), (9, 80, 70));
     open_art(&mut app);
     send(&mut app, VisualMessage::TrackArtFxOn(true));
-    assert_eq!(app.banner_effects(), (3, 100, 100), "défauts de Riff");
+    assert_eq!(app.banner_effects(), (3, 100, 100), "Riff defaults");
     send(&mut app, VisualMessage::TrackArtFx(ArtSlider::Blur, 7));
     send(&mut app, VisualMessage::TrackArtFx(ArtSlider::Opacity, 60));
     send(&mut app, VisualMessage::TrackArtFx(ArtSlider::Fade, 40));
@@ -1701,7 +1698,7 @@ mod tests {
     send(&mut app, VisualMessage::TrackArtFx(ArtSlider::Blur, 7));
     send(&mut app, VisualMessage::TrackArtFx(ArtSlider::Opacity, 60));
     let effects = send(&mut app, VisualMessage::TrackArtFx(ArtSlider::Fade, 40));
-    assert!(!saved(&effects), "écriture au relâchement");
+    assert!(!saved(&effects), "write on release");
     assert_eq!(
       entry(&app),
       serde_json::json!({

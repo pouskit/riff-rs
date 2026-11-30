@@ -1,13 +1,13 @@
-//! File de lecture et transport, sans E/S (`playTrack`, `playNext`, `playPrev`, événements de l'élément audio).
+//! Playback queue and transport, no I/O (`playTrack`, `playNext`, `playPrev`, audio element events).
 
 use crate::user_data::Track;
 use std::time::Duration;
 
-/// Seuil au-delà duquel « précédent » recommence le titre (`playPrev`).
+/// Threshold past which `previous` restarts the track (`playPrev`).
 pub const PREVIOUS_RESTART_AFTER: Duration = Duration::from_secs(3);
 const QUEUE_HISTORY_MAX: usize = 200;
 const PLAY_HISTORY_MAX: usize = 100;
-/// Préchargement du suivant et préparation de la lecture auto, après ce temps de lecture.
+/// Preloads the next track and prepares autoplay, after this playback time.
 const PREPARE_AFTER: Duration = Duration::from_secs(5);
 const RADIO_REFILL_REMAINING: usize = 3;
 pub(crate) const MAX_STREAM_RETRIES: u32 = 2;
@@ -15,52 +15,52 @@ const CUT_MIN_DURATION: f64 = 25.0;
 const CUT_MARGIN: f64 = 12.0;
 const CROSSFADE_MIN_DURATION: f64 = 20.0;
 
-/// Ce que « suivant » demande à l'application.
+/// What `next` asks of the app.
 #[derive(Debug, Clone, PartialEq)]
 pub enum NextStep {
-  /// File vide, ou radio sans suite pour le moment.
+  /// Queue empty, or radio with no continuation for now.
   Nothing,
   Play(Box<Track>),
-  /// Fin de la radio : compléter la file, puis rappeler [`PlayerState::advance`].
+  /// End of radio: fill the queue, then call back [`PlayerState::advance`].
   RefillRadio,
-  /// Fin de file : chercher des titres, puis [`PlayerState::append_autoplay`] ou [`PlayerState::advance`].
+  /// End of queue: search for tracks, then [`PlayerState::append_autoplay`] or [`PlayerState::advance`].
   Autoplay,
 }
 
-/// Ce que « précédent » demande à l'application.
+/// What `previous` asks of the app.
 #[derive(Debug, Clone, PartialEq)]
 pub enum PrevStep {
   Nothing,
-  /// Recommencer le titre en cours.
+  /// Restart the current track.
   Restart,
   Play(Box<Track>),
 }
 
-/// Ce qu'une fin de titre demande à l'application.
+/// What the end of a track asks of the app.
 #[derive(Debug, Clone, PartialEq)]
 pub enum EndStep {
-  /// Répétition : relire le titre depuis le début.
+  /// Repeat: replay the track from the start.
   Restart,
-  /// Flux coupé avant la fin : reprendre à cette position.
+  /// Stream cut before the end: resume at this position.
   Recover(Duration),
-  /// Enchaîner : le titre suivant, par [`PlayerState::next`].
+  /// Continue: the next track, via [`PlayerState::next`].
   Next,
 }
 
-/// Déclencheurs portés par la position de lecture.
+/// Triggers carried by the playback position.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct PositionTriggers {
-  /// Lancer le fondu enchaîné vers le suivant, de cette durée.
+  /// Start the crossfade to the next track, over this duration.
   pub crossfade: Option<u32>,
-  /// Précharger le flux du suivant et préparer la lecture auto.
+  /// Preload the next track's stream and prepare autoplay.
   pub prepare_next: bool,
 }
 
-/// État de la file et du transport.
+/// Queue and transport state.
 #[derive(Debug, Clone, PartialEq)]
 pub struct PlayerState {
   pub queue: Vec<Track>,
-  /// `queueIndex` : `None` si aucun titre de la file n'est en cours.
+  /// `queueIndex`: `None` if no queue track is playing.
   pub index: Option<usize>,
   pub queue_history: Vec<usize>,
   pub play_history: Vec<Track>,
@@ -71,15 +71,15 @@ pub struct PlayerState {
   pub radio: bool,
   /// `myWaveActive`.
   pub my_wave: bool,
-  /// Portée (`favorites`, `pl:<id>`) de la liste qui a produit la file ; `None` : autre origine.
+  /// Scope (`favorites`, `pl:<id>`) of the list that produced the queue; `None`: other origin.
   pub scope: Option<String>,
-  /// Durée du fondu enchaîné en secondes, 0 : désactivé.
+  /// Crossfade duration in seconds, 0: disabled.
   pub crossfade: u32,
-  /// Le titre demandé n'a pas encore commencé.
+  /// The requested track has not started yet.
   pub loading: bool,
-  /// Le chargement en cours se termine par un fondu : le titre précédent joue encore.
+  /// The current load ends with a fade: the previous track is still playing.
   pub crossfade_pending: bool,
-  /// Jeton du dernier titre demandé : une réponse plus ancienne est ignorée.
+  /// Token of the last requested track: an older response is ignored.
   pub token: u64,
   pub stream_retries: u32,
   crossfade_triggered: bool,
@@ -112,7 +112,7 @@ impl PlayerState {
     }
   }
 
-  /// Générateur xorshift : `update` reste pur et les tests reproductibles.
+  /// xorshift generator: `update` stays pure and tests reproducible.
   fn random_below(&mut self, bound: usize) -> usize {
     self.rng ^= self.rng << 13;
     self.rng ^= self.rng >> 7;
@@ -120,7 +120,7 @@ impl PlayerState {
     (self.rng % bound.max(1) as u64) as usize
   }
 
-  /// Mélange de Fisher-Yates (bouton « Lire » d'une playlist).
+  /// Fisher-Yates shuffle (the `Play` button of a playlist).
   pub fn shuffle_list<T>(&mut self, list: &mut [T]) {
     for index in (1..list.len()).rev() {
       let other = self.random_below(index + 1);
@@ -167,7 +167,7 @@ impl PlayerState {
     self.prepared = false;
   }
 
-  /// `playTrack` avec une liste : la liste devient la file.
+  /// `playTrack` with a list: the list becomes the queue.
   pub fn play_list(&mut self, track: Track, list: Vec<Track>, start: usize, platform: &str) {
     self.start(track.clone(), false);
     self.scope = None;
@@ -192,7 +192,7 @@ impl PlayerState {
     self.queue_history = vec![index];
   }
 
-  /// `playTrack` sans liste : le titre rejoint la file s'il n'y est pas.
+  /// `playTrack` without a list: the track joins the queue if it is not there.
   pub fn play_single(&mut self, track: Track, platform: &str) {
     self.start(track.clone(), false);
     let index = self
@@ -207,7 +207,7 @@ impl PlayerState {
     self.record_played(index);
   }
 
-  /// Titre `index` de la file, choisi par l'utilisateur ou par `next`.
+  /// Track `index` of the queue, chosen by the user or by `next`.
   fn play_index(&mut self, index: usize) -> Option<Track> {
     let track = self.queue.get(index)?.clone();
     self.start(track.clone(), false);
@@ -216,7 +216,7 @@ impl PlayerState {
     Some(track)
   }
 
-  /// Faut-il compléter la radio après le démarrage d'un titre ?
+  /// Should the radio be filled after a track starts?
   #[must_use]
   pub fn radio_needs_refill(&self) -> bool {
     self.radio && self.remaining() <= RADIO_REFILL_REMAINING
@@ -232,7 +232,7 @@ impl PlayerState {
     self.remaining() == 0
   }
 
-  /// `playNext`. `blocked` dit si un titre est bloqué.
+  /// `playNext`. `blocked` says whether a track is blocked.
   pub fn next(&mut self, blocked: &dyn Fn(&Track) -> bool, autoplay: bool) -> NextStep {
     if self.queue.is_empty() {
       return NextStep::Nothing;
@@ -246,7 +246,7 @@ impl PlayerState {
     self.advance(blocked)
   }
 
-  /// Suite de `playNext` sans compléter la file : mélange, sinon le suivant, sinon retour au début.
+  /// Continuation of `playNext` without filling the queue: shuffle, else the next track, else back to the start.
   pub fn advance(&mut self, blocked: &dyn Fn(&Track) -> bool) -> NextStep {
     if self.queue.is_empty() {
       return NextStep::Nothing;
@@ -287,7 +287,7 @@ impl PlayerState {
       next += 1;
       attempts += 1;
     }
-    // Tout est bloqué : on ne relance pas un titre bloqué.
+    // Everything is blocked: a blocked track is not restarted.
     if len > 0 && attempts >= len {
       return NextStep::Nothing;
     }
@@ -297,27 +297,27 @@ impl PlayerState {
       .map_or(NextStep::Nothing, |track| NextStep::Play(Box::new(track)))
   }
 
-  /// Le prochain « suivant » sera un tirage du mélange (et non un complément de radio).
+  /// The next `next` will be a shuffle draw (not a radio top-up).
   #[must_use]
   pub fn shuffle_applies(&self) -> bool {
     self.shuffle && !self.queue.is_empty() && !(self.radio && self.at_end())
   }
 
-  /// Joue le titre `index` de la file, choisi par un plugin de mélange.
+  /// Plays track `index` of the queue, chosen by a shuffle plugin.
   pub fn play_at(&mut self, index: usize) -> NextStep {
     self
       .play_index(index)
       .map_or(NextStep::Nothing, |track| NextStep::Play(Box::new(track)))
   }
 
-  /// Titre imposé par l'hôte d'un jam : la file ne change pas, `index` est sa place dans la file.
+  /// Track imposed by the jam host: the queue does not change, `index` is its place in the queue.
   pub fn play_external(&mut self, track: Track, index: Option<usize>) {
     self.start(track, false);
     self.index = index;
     self.queue_history = index.into_iter().collect();
   }
 
-  /// File reprise au lancement : le titre attend, sans chargement, que la reprise le relance.
+  /// Queue restored at launch: the track waits, without loading, for the resume to restart it.
   pub fn restore(&mut self, queue: Vec<Track>, index: Option<usize>, current: Option<Track>) {
     self.index = index.filter(|&index| index < queue.len());
     self.queue = queue;
@@ -328,7 +328,7 @@ impl PlayerState {
     self.token += 1;
   }
 
-  /// Relance le titre en cours sous un nouveau jeton. `false` sans titre.
+  /// Restarts the current track under a new token. `false` without a track.
   pub fn restart_current(&mut self) -> bool {
     let Some(track) = self.current.clone() else {
       return false;
@@ -337,7 +337,7 @@ impl PlayerState {
     true
   }
 
-  /// La radio a reçu des titres : joue le premier qui n'est pas bloqué, à partir du suivant.
+  /// The radio received tracks: plays the first one not blocked, starting from the next.
   pub fn play_after_refill(&mut self, blocked: &dyn Fn(&Track) -> bool) -> NextStep {
     let start = self.index.map_or(0, |index| index + 1);
     let found = (start..self.queue.len()).find(|&index| !blocked(&self.queue[index]));
@@ -349,7 +349,7 @@ impl PlayerState {
     }
   }
 
-  /// `startAutoplay` : les titres trouvés rejoignent la file, qui devient une radio.
+  /// `startAutoplay`: the tracks found join the queue, which becomes a radio.
   pub fn append_autoplay(&mut self, found: Vec<Track>) -> NextStep {
     if found.is_empty() {
       return NextStep::Nothing;
@@ -410,7 +410,7 @@ impl PlayerState {
       .index
       .filter(|&index| index > 0)
       .map_or(len - 1, |index| index - 1);
-    // Retour en arrière cyclique, sans les titres bloqués ni, hors file d'un seul titre, le titre en cours.
+    // Cyclic backward step, skipping blocked tracks and, unless the queue holds a single track, the current track.
     let Some(previous) = (0..len)
       .map(|step| (first + len - step) % len)
       .find(|&at| !blocked(&self.queue[at]) && (len == 1 || self.index != Some(at)))
@@ -424,7 +424,7 @@ impl PlayerState {
     PrevStep::Play(Box::new(track))
   }
 
-  /// Fin du titre, événement `ended`.
+  /// End of the track, `ended` event.
   pub fn ended(&mut self, position: Duration, duration: f64) -> EndStep {
     if self.repeat {
       return EndStep::Restart;
@@ -442,7 +442,7 @@ impl PlayerState {
     EndStep::Next
   }
 
-  /// `true` si le flux peut être repris après une erreur (`recoverCurrentStream`).
+  /// `true` if the stream can resume after an error (`recoverCurrentStream`).
   pub fn retry_stream(&mut self) -> bool {
     if self.current.as_ref().is_none_or(Track::is_local)
       || self.stream_retries >= MAX_STREAM_RETRIES
@@ -455,12 +455,12 @@ impl PlayerState {
     true
   }
 
-  /// Le fondu enchaîné n'a pas eu lieu : il peut encore se déclencher.
+  /// The crossfade has not happened: it can still trigger.
   pub fn cancel_crossfade_trigger(&mut self) {
     self.crossfade_triggered = false;
   }
 
-  /// Événements portés par la position (`timeupdate`). `live` : flux direct.
+  /// Events carried by the position (`timeupdate`). `live`: live stream.
   pub fn position_changed(
     &mut self,
     position: Duration,
@@ -487,7 +487,7 @@ impl PlayerState {
     triggers
   }
 
-  /// Le titre qui suivra, pour le préchargement. `None` en mélange : le tirage n'est pas encore fait.
+  /// The track that follows, for preloading. `None` in shuffle: the draw is not done yet.
   #[must_use]
   pub fn upcoming(&self) -> Option<&Track> {
     if self.shuffle {
@@ -496,7 +496,7 @@ impl PlayerState {
     self.queue.get(self.index? + 1)
   }
 
-  /// Faut-il préparer la lecture auto (`maybePrepareAutoplay`) ?
+  /// Should autoplay be prepared (`maybePrepareAutoplay`)?
   #[must_use]
   pub fn should_prepare_autoplay(&self, autoplay: bool) -> bool {
     autoplay
@@ -542,7 +542,7 @@ impl PlayerState {
     });
   }
 
-  /// Glisser-déposer dans la file (`renderQueueView`).
+  /// Drag and drop in the queue (`renderQueueView`).
   pub fn move_in_queue(&mut self, from: usize, to: usize) {
     if crate::track_sort::move_item(&mut self.queue, from, to) {
       let remap = |index: usize| crate::track_sort::remap_after_move(index, from, to);
@@ -553,7 +553,7 @@ impl PlayerState {
     }
   }
 
-  /// « Vider la file ».
+  /// `Clear queue`.
   pub fn clear_queue(&mut self) {
     self.radio = false;
     self.queue.clear();

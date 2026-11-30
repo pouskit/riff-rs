@@ -1,6 +1,6 @@
-//! Import depuis Riff : détection du premier lancement, rapport des clés de `storage.json`, secrets à reprendre.
+//! Import from Riff: first-launch detection, report of the `storage.json` keys, secrets to take over.
 //!
-//! Logique pure : rien n'est écrit ici (ni fichier natif, ni coffre). Le rapport ne contient que des noms de clés.
+//! Pure logic: nothing is written here (no native file, no vault). The report only contains key names.
 
 use crate::settings::{DiscordStatus, DiscordTime, LegacyStorage, NativeSettings, UI_SCALE_RANGE};
 use crate::user_data::UserData;
@@ -11,18 +11,18 @@ use std::collections::BTreeSet;
 use std::fmt;
 use std::path::Path;
 
-/// Jetons de Riff qui vivent dans le coffre, jamais dans `legacy` ni dans un fichier natif.
+/// Riff tokens that live in the vault, never in `legacy` or in a native file.
 pub const SECRET_KEYS: [(&str, SecretName); 3] = [
   ("riff_lastfm_apisecret", SecretName::LastfmApiSecret),
   ("riff_lastfm_sk", SecretName::LastfmSession),
   ("riff_deepl_api_key", SecretName::DeeplKey),
 ];
 
-/// Clé d'API Last.fm : reprise dans `lastfmApiKey` de la config du core (pas un secret du coffre).
+/// Last.fm API key: taken over into `lastfmApiKey` of the core config (not a vault secret).
 pub const LASTFM_API_KEY: &str = "riff_lastfm_apikey";
 
-/// Clés de Riff sans équivalent natif, avec la raison (tirée de `08-reglages.md` et `08b-options.md`).
-/// Les raisons sont les chaînes anglaises que l'écran passera à `i18n`.
+/// Riff keys with no native equivalent, with the reason (taken from `08-reglages.md` et `08b-options.md`).
+/// The reasons are the English strings the screen passes to `i18n`.
 pub const NOT_PORTED: &[(&str, &str)] = &[
   ("riff_font", "The native font is fixed at build time"),
   (
@@ -120,7 +120,7 @@ pub const NOT_PORTED: &[(&str, &str)] = &[
   ),
 ];
 
-/// Clés toujours conservées dans `legacy`, même si un importeur les lit.
+/// Keys always kept in `legacy`, even if an importer reads them.
 const KEPT_IN_LEGACY: &[&str] = &[
   "riff_ignored_update_ver",
   "riff_font",
@@ -139,7 +139,7 @@ const KEPT_IN_LEGACY: &[&str] = &[
   "riff_home_pane",
 ];
 
-/// Marqueurs de migration et clés mortes de Riff : jamais dans `legacy`.
+/// Migration markers and dead Riff keys: never in `legacy`.
 const DROPPED: &[&str] = &[
   "riff_queue_panel_open",
   "riff_artist_meta_cache",
@@ -151,7 +151,7 @@ const DROPPED: &[&str] = &[
   "riff_keyboard_shortcuts",
 ];
 
-/// Clés dont la valeur est du JSON rangé dans une chaîne : illisible = valeur invalide.
+/// Keys whose value is JSON stored in a string: unreadable = invalid value.
 const JSON_KEYS: &[&str] = &[
   "devsize_favorites",
   "devsize_history",
@@ -198,7 +198,7 @@ fn is_dropped(key: &str) -> bool {
   DROPPED.contains(&key) || is_cache(key)
 }
 
-/// Raison pour laquelle une clé n'a pas d'équivalent natif.
+/// Why a key has no native equivalent.
 #[must_use]
 pub fn not_ported_reason(key: &str) -> Option<&'static str> {
   if let Some((_, reason)) = NOT_PORTED.iter().find(|(name, _)| *name == key) {
@@ -213,8 +213,8 @@ pub fn not_ported_reason(key: &str) -> Option<&'static str> {
   }
 }
 
-/// Clés sans équivalent natif à conserver dans `NativeSettings::legacy`. À appeler après tous les importeurs :
-/// une clé déjà lue par l'un d'eux a un équivalent natif. Exclus : secrets, clé d'API Last.fm, caches, marqueurs.
+/// Keys with no native equivalent to keep in `NativeSettings::legacy`. Call after all the importers:
+/// a key already read by one of them has a native equivalent. Excluded: secrets, Last.fm API key, caches, markers.
 pub(crate) fn legacy_entries(storage: &LegacyStorage) -> Map<String, Value> {
   let read = storage.read_keys();
   storage
@@ -229,17 +229,17 @@ pub(crate) fn legacy_entries(storage: &LegacyStorage) -> Map<String, Value> {
     .collect()
 }
 
-/// Secret de Riff à reprendre dans le coffre. Le `Debug` masque la valeur.
+/// Riff secret to take over into the vault. `Debug` hides the value.
 #[derive(Clone, PartialEq, Eq)]
 pub struct LegacySecret {
   pub name: SecretName,
-  /// Nom de la clé de `storage.json`.
+  /// Name of the `storage.json` key.
   pub key: &'static str,
   value: String,
 }
 
 impl LegacySecret {
-  /// La valeur, pour l'écriture dans le coffre uniquement.
+  /// The value, only for writing into the vault.
   #[must_use]
   pub fn value(&self) -> &str {
     &self.value
@@ -256,7 +256,7 @@ impl fmt::Debug for LegacySecret {
   }
 }
 
-/// Secrets présents (texte non vide) dans `storage.json`. N'écrit rien nulle part.
+/// Secrets present (non-empty text) in `storage.json`. Writes nothing anywhere.
 #[must_use]
 pub fn legacy_secrets(storage: &LegacyStorage) -> Vec<LegacySecret> {
   SECRET_KEYS
@@ -272,15 +272,15 @@ pub fn legacy_secrets(storage: &LegacyStorage) -> Vec<LegacySecret> {
     .collect()
 }
 
-/// Clé d'API Last.fm de Riff, à reprendre dans `lastfmApiKey` de la config du core si elle n'en a pas.
+/// Riff's Last.fm API key, to take over into `lastfmApiKey` of the core config if it has none.
 #[must_use]
 pub fn legacy_lastfm_api_key(storage: &LegacyStorage) -> Option<String> {
   let key = storage.text(LASTFM_API_KEY)?.trim();
   (!key.is_empty()).then(|| key.to_string())
 }
 
-/// Vrai si la valeur d'une clé lue ne donne pas ce que Riff voulait dire (le défaut natif est gardé).
-/// Vérifié pour les clés à valeur contrôlée ; toute autre clé lue est comptée comme reprise si son type est le bon.
+/// True if the value of a read key does not give what Riff meant (the native default is kept).
+/// Checked for keys with a controlled value; any other read key counts as taken over if its type is right.
 fn is_invalid(key: &str, value: &Value) -> bool {
   if JSON_KEYS.contains(&key) {
     return value
@@ -310,47 +310,47 @@ fn is_invalid(key: &str, value: &Value) -> bool {
   }
 }
 
-/// État d'un secret dans le rapport.
+/// State of a secret in the report.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SecretState {
-  /// Repris dans le coffre.
+  /// Taken over into the vault.
   Imported,
-  /// Pas repris (coffre indisponible, ou pas encore écrit) : à ressaisir.
+  /// Not taken over (vault unavailable, or not written yet): to re-enter.
   ToReenter,
 }
 
-/// Un secret, par le nom de sa clé, jamais par sa valeur.
+/// A secret, by its key name, never by its value.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SecretReport {
   pub key: &'static str,
   pub state: SecretState,
 }
 
-/// Une clé sans équivalent natif et sa raison.
+/// A key with no native equivalent and its reason.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct NotPortedKey {
   pub key: String,
   pub reason: &'static str,
 }
 
-/// Les clés de `storage.json` rangées en quatre catégories, plus les secrets. Que des noms, jamais une valeur.
+/// The `storage.json` keys sorted into four categories, plus the secrets. Names only, never a value.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct ImportReport {
   /// Reprises.
   pub imported: Vec<String>,
-  /// Lues mais invalides : le défaut natif est gardé.
+  /// Read but invalid: the native default is kept.
   pub invalid: Vec<String>,
-  /// Sans équivalent natif, avec la raison.
+  /// No native equivalent, with the reason.
   pub not_ported: Vec<NotPortedKey>,
   /// Ni lues ni connues.
   pub unknown: Vec<String>,
-  /// Secrets présents dans `storage.json`, repris par défaut.
+  /// Secrets present in `storage.json`, taken over by default.
   pub secrets: Vec<SecretReport>,
 }
 
 impl ImportReport {
-  /// Calcule le rapport : clés de `storage.json` moins les clés lues par les importeurs. Les importeurs sont lancés ici
-  /// sur une copie, donc le résultat ne dépend pas de ce que l'appelant a déjà lu.
+  /// Computes the report: `storage.json` keys minus the keys read by the importers. The importers run here
+  /// on a copy, so the result does not depend on what the caller has already read.
   #[must_use]
   pub fn new(storage: &LegacyStorage) -> Self {
     let view = storage.untracked_copy();
@@ -390,14 +390,14 @@ impl ImportReport {
     report
   }
 
-  /// Le coffre n'a rien pu écrire : tous les secrets sont à ressaisir.
+  /// The vault could not write anything: all secrets must be re-entered.
   pub fn mark_secrets_to_reenter(&mut self) {
     for secret in &mut self.secrets {
       secret.state = SecretState::ToReenter;
     }
   }
 
-  /// Un seul secret est à ressaisir (échec d'écriture isolé). Sans effet si la clé est absente du rapport.
+  /// Only one secret must be re-entered (isolated write failure). No effect if the key is absent from the report.
   pub fn mark_secret_to_reenter(&mut self, name: SecretName) {
     for secret in &mut self.secrets {
       if SECRET_KEYS
@@ -410,18 +410,18 @@ impl ImportReport {
   }
 }
 
-/// Ce que l'écran d'import annonce : combien de données et de réglages sont trouvés dans `storage.json`.
+/// What the import screen announces: how much data and settings are found in `storage.json`.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct ImportOffer {
   pub favorites: usize,
   pub playlists: usize,
   pub local_files: usize,
-  /// Clés de réglages : ni données, ni secrets, ni caches ou marqueurs.
+  /// Settings keys: no data, secrets, caches or markers.
   pub settings: usize,
 }
 
 impl ImportOffer {
-  /// Compte ce que `storage.json` apporte.
+  /// Counts what `storage.json` provides.
   #[must_use]
   pub fn count(storage: &LegacyStorage) -> Self {
     let view = storage.untracked_copy();
@@ -451,9 +451,9 @@ fn is_absent(path: &Path) -> bool {
   )
 }
 
-/// Premier lancement : `native-settings.json` et `user-data.json` absents ET `storage.json` avec au moins une clé.
-/// Un fichier natif présent, même corrompu, ou illisible pour une autre raison qu'une absence : pas d'écran.
-/// Ne lit, n'écrit ni ne déplace aucun fichier natif.
+/// First launch: `native-settings.json` and `user-data.json` absent AND `storage.json` with at least one key.
+/// A native file present, even corrupted, or unreadable for a reason other than absence: no screen.
+/// Reads, writes or moves no native file.
 #[must_use]
 pub fn import_offer(
   settings_path: &Path,

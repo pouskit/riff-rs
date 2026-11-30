@@ -1,4 +1,4 @@
-//! Tuyau vers le core sur un dossier de données isolé.
+//! Pipe to the core on an isolated data folder.
 
 use bytes::Bytes;
 use iced::futures::StreamExt;
@@ -24,13 +24,13 @@ fn backend() -> Backend {
   static ENV: Once = Once::new();
   let dir = DIR.path();
   ENV.call_once(|| {
-    // SAFETY : `call_once` bloque les autres tests tant que les variables ne sont pas posées, et ce binaire
-    // n'a aucun autre fil d'exécution qui lit l'environnement avant le premier appel.
+    // SAFETY: `call_once` blocks the other tests until the variables are set, and this binary
+    // has no other thread that reads the environment before the first call.
     unsafe {
       std::env::set_var("RIFF_DATA_DIR", dir.join("data"));
       std::env::set_var("LOCALAPPDATA", dir.join("local"));
       std::env::set_var("XDG_CONFIG_HOME", dir.join("xdg"));
-      // macOS résout le dossier de config depuis le dossier personnel : jamais le vrai.
+      // macOS resolves the config folder from the home folder: never the real one.
       #[cfg(unix)]
       std::env::set_var("HOME", dir.join("home"));
       std::env::set_var(
@@ -39,7 +39,7 @@ fn backend() -> Backend {
       );
     }
   });
-  DIR.lease(|dir| std::fs::create_dir_all(dir.join("data")).expect("dossier de test"));
+  DIR.lease(|dir| std::fs::create_dir_all(dir.join("data")).expect("test directory"));
   let config = CoreConfig {
     secret_store: Some(Arc::new(MemoryStore::default())),
     ..CoreConfig::default()
@@ -57,7 +57,7 @@ async fn resolve_url_replies_with_the_operation() {
   let reply = backend()
     .resolve_url("riff://local/api/library")
     .await
-    .expect("réponse");
+    .expect("response");
   assert!(
     matches!(reply, Reply::Json { status: 200, .. }),
     "{reply:?}"
@@ -69,9 +69,9 @@ async fn resolve_url_decodes_the_query() {
   let reply = backend()
     .resolve_url("riff://local/api/search?q=&platform=a%20b")
     .await
-    .expect("réponse");
+    .expect("response");
   let Reply::Json { status: 200, body } = reply else {
-    panic!("attendu : JSON 200")
+    panic!("expected: JSON 200")
   };
   assert_eq!(body["tracks"], json!([]));
 }
@@ -82,8 +82,8 @@ async fn resolve_url_refuses_another_scheme_or_host() {
   for url in [
     "http://127.0.0.1:38472/api/library",
     "https://local/api/library",
-    "riff://autre/api/library",
-    "pas une url",
+    "riff://other/api/library",
+    "not a url",
   ] {
     assert!(
       matches!(backend.resolve_url(url).await, Err(BackendError::BadUrl(_))),
@@ -97,7 +97,7 @@ async fn resolve_url_replies_404_to_an_unknown_path() {
   let reply = backend()
     .resolve_url("riff://local/api/inconnu")
     .await
-    .expect("réponse");
+    .expect("response");
   assert!(
     matches!(reply, Reply::Text { status: 404, .. }),
     "{reply:?}"
@@ -111,7 +111,7 @@ async fn call_posts_when_a_body_is_given() {
   let reply = backend
     .call("/api/state", HashMap::new(), body)
     .await
-    .expect("réponse");
+    .expect("response");
   assert!(
     matches!(reply, Reply::Json { status: 200, .. }),
     "{reply:?}"
@@ -120,7 +120,7 @@ async fn call_posts_when_a_body_is_given() {
   let reply = backend
     .call("/api/state", HashMap::new(), None)
     .await
-    .expect("réponse");
+    .expect("response");
   assert!(
     matches!(reply, Reply::Text { status: 404, .. }),
     "{reply:?}"
@@ -196,12 +196,12 @@ async fn a_published_app_state_arrives_as_a_message() {
   backend
     .call("/api/state", HashMap::new(), body)
     .await
-    .expect("réponse");
+    .expect("response");
   let received = tokio::time::timeout(Duration::from_secs(2), messages.next())
     .await
-    .expect("message reçu à temps");
+    .expect("message received in time");
   let Some(Message::Core(CoreEvent::AppState(state))) = received else {
-    panic!("attendu : AppState, reçu {received:?}");
+    panic!("expected: AppState, received {received:?}");
   };
   assert_eq!(state, json!({ "a": 2 }));
 }
@@ -215,11 +215,11 @@ async fn the_stream_survives_a_slow_consumer() {
     backend
       .call("/api/state", HashMap::new(), body)
       .await
-      .expect("réponse");
+      .expect("response");
   }
   let received = tokio::time::timeout(Duration::from_secs(2), messages.next())
     .await
-    .expect("message reçu à temps");
+    .expect("message received in time");
   assert!(
     matches!(received, Some(Message::Core(CoreEvent::AppState(_)))),
     "{received:?}"

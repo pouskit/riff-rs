@@ -1,8 +1,8 @@
-//! Onde `rippleOut` d'un bouton (`styles.css:7502-7504`, `app.js:2622-2638`) et messages d'appui et de survol du widget [`Focus`].
+//! `rippleOut` ripple of a button (`styles.css:7502-7504`, `app.js:2622-2638`) and press and hover messages of the [`Focus`] widget.
 //!
-//! iced 0.14 ne découpe qu'en rectangle et ne floute rien : la coupe arrondie de `.ripple-host` (`overflow: hidden` avec
-//! `border-radius: inherit`) est faite en géométrie, par l'intersection exacte du disque et du rectangle arrondi, et le
-//! `blur(2px)` du disque par cinq disques concentriques qui portent chacun un cinquième de l'opacité (quantiles d'une loi normale).
+//! iced 0.14 only clips to rectangles and blurs nothing: the rounded clip of `.ripple-host` (`overflow: hidden` with
+//! `border-radius: inherit`) is done in geometry, by the exact intersection of the disc and the rounded rectangle, and the
+//! `blur(2px)` of the disc by five concentric discs, each carrying a fifth of the opacity (quantiles of a normal law).
 //!
 //! [`Focus`]: super::focus::Focus
 
@@ -15,25 +15,25 @@ use iced::advanced::renderer;
 use iced::widget::canvas::{Fill, Path};
 use iced::{Color, Point, Rectangle, Size, Theme, Vector};
 
-/// Côtés du polygone d'un disque : la flèche de l'arc reste sous 0,01 px pour un rayon de 100 px.
+/// Sides of a disc's polygon: the arc's sagitta stays under 0.01 px for a radius of 100 px.
 const CIRCLE_SIDES: usize = 64;
-/// Côtés de l'arc d'un coin arrondi.
+/// Sides of a rounded corner's arc.
 const CORNER_SIDES: usize = 12;
 
-/// Ce que `Focus` publie et dessine pour un bouton : survol, appui avec point du clic, relâchement, ondes en cours.
+/// What `Focus` publishes and draws for a button: hover, press with click point, release, ripples in progress.
 pub struct Touch<'a, Message> {
   pub(crate) hover: Option<Hover<'a, Message>>,
   pub(crate) press: Box<dyn Fn(Point, Size) -> Message + 'a>,
   pub(crate) release: Message,
   pub(crate) ripples: Vec<RipplePose>,
-  /// `currentColor` du bouton (`styles.css:7503`).
+  /// The button's `currentColor` (`styles.css:7503`).
   pub(crate) color: Box<dyn Fn(&Theme) -> Color + 'a>,
-  /// Rayon de coin courant du bouton : celui de `border-radius: inherit`.
+  /// Current corner radius of the button: that of `border-radius: inherit`.
   pub(crate) radius: f32,
 }
 
-/// Message qui sait porter un [`UiMessage`] : celui de l'application. Les autres (actions de la barre de titre) n'ont ni survol animé
-/// ni onde.
+/// Message able to carry a [`UiMessage`]: the application's. The others (title bar actions) have neither animated hover
+/// nor ripple.
 pub trait Touchable: Clone + Sized {
   fn from_ui(message: UiMessage) -> Option<Self>;
 }
@@ -51,7 +51,7 @@ impl Touchable for crate::window::Action {
 }
 
 impl<'a, Message: Touchable + 'a> Touch<'a, Message> {
-  /// Appui et onde de `key` ; le survol animé est ajouté par [`Touch::hover`]. `None` pour un message qui ne porte pas `UiMessage`.
+  /// Press and ripple of `key`; the animated hover is added by [`Touch::hover`]. `None` for a message that does not carry `UiMessage`.
   #[must_use]
   pub fn new(key: ControlKey, color: impl Fn(&Theme) -> Color + 'a, radius: f32) -> Option<Self> {
     let release = Message::from_ui(UiMessage::Touch(key, None))?;
@@ -69,7 +69,7 @@ impl<'a, Message: Touchable + 'a> Touch<'a, Message> {
     })
   }
 
-  /// Survol animé de `key` : fond, calque `--hl` et rayon (`styles.css:7505-7524`).
+  /// Animated hover of `key`: background, `--hl` layer and radius (`styles.css:7505-7524`).
   #[must_use]
   pub fn hover(mut self, key: ControlKey) -> Self {
     let fallback = self.release.clone();
@@ -81,12 +81,12 @@ impl<'a, Message: Touchable + 'a> Touch<'a, Message> {
   }
 }
 
-/// Part d'opacité de chacun des disques empilés pour que leur composition donne `alpha` à l'intérieur.
+/// Opacity share of each stacked disc so that their composition gives `alpha` inside.
 fn layer_alpha(alpha: f32) -> f32 {
   1.0 - (1.0 - alpha).powf(1.0 / tokens::RIPPLE_EDGE.len() as f32)
 }
 
-/// Rayons des disques empilés pour un disque de rayon `radius` : le bord flou (écart type `RIPPLE_BLUR`) est étagé en cinq marches.
+/// Radii of the stacked discs for a disc of radius `radius`: the blurred edge (standard deviation `RIPPLE_BLUR`) is stepped in five steps.
 fn layer_radii(radius: f32) -> impl Iterator<Item = f32> {
   tokens::RIPPLE_EDGE
     .into_iter()
@@ -106,7 +106,7 @@ fn circle_polygon(center: Point, radius: f32) -> Vec<Point> {
     .collect()
 }
 
-/// Contour de `[0, size]` aux coins de rayon `radius` (borné à la moitié du petit côté, comme CSS).
+/// Outline of `[0, size]` at corners of radius `radius` (capped at half the short side, as in CSS).
 fn rounded_polygon(size: Size, radius: f32) -> Vec<Point> {
   let radius = radius.min(size.width.min(size.height) / 2.0).max(0.0);
   if radius < 0.25 {
@@ -117,7 +117,7 @@ fn rounded_polygon(size: Size, radius: f32) -> Vec<Point> {
       Point::new(0.0, size.height),
     ];
   }
-  // Centres des quatre arcs, dans l'ordre haut gauche, haut droit, bas droit, bas gauche, et angle de départ de chacun.
+  // Centers of the four arcs, in the order top left, top right, bottom right, bottom left, and each start angle.
   let corners = [
     (Point::new(radius, radius), std::f32::consts::PI),
     (
@@ -140,7 +140,7 @@ fn rounded_polygon(size: Size, radius: f32) -> Vec<Point> {
       ));
     }
   }
-  // Une pilule fait coïncider la fin d'un arc et le début du suivant : les arêtes de longueur nulle fausseraient le test de côté.
+  // A pill makes the end of one arc coincide with the start of the next: zero-length edges would skew the side test.
   points.dedup_by(|a, b| (a.x - b.x).abs() < 1e-3 && (a.y - b.y).abs() < 1e-3);
   if points.len() > 1
     && (points[0].x - points[points.len() - 1].x).abs() < 1e-3
@@ -160,7 +160,7 @@ fn signed_area(polygon: &[Point]) -> f32 {
     / 2.0
 }
 
-/// Intersection de `subject` avec le polygone convexe `clip` (Sutherland-Hodgman).
+/// Intersection of `subject` with the convex polygon `clip` (Sutherland-Hodgman).
 fn clip_polygon(subject: &[Point], clip: &[Point]) -> Vec<Point> {
   let sign = signed_area(clip).signum();
   let mut output = subject.to_vec();
@@ -190,13 +190,13 @@ fn clip_polygon(subject: &[Point], clip: &[Point]) -> Vec<Point> {
   output
 }
 
-/// Surface de `polygon`, pour les tests.
+/// Area of `polygon`, for the tests.
 #[cfg(test)]
 fn area(polygon: &[Point]) -> f32 {
   signed_area(polygon).abs()
 }
 
-/// Contours (coordonnées du bouton) des disques d'une onde, coupés au rectangle arrondi du bouton, du plus petit au plus grand.
+/// Outlines (button coordinates) of a ripple's discs, clipped to the button's rounded rectangle, from smallest to largest.
 fn ripple_shapes(pose: &RipplePose, size: Size, radius: f32) -> Vec<Vec<Point>> {
   let clip = rounded_polygon(size, radius);
   layer_radii(pose.radius)
@@ -205,7 +205,7 @@ fn ripple_shapes(pose: &RipplePose, size: Size, radius: f32) -> Vec<Vec<Point>> 
     .collect()
 }
 
-/// Dessine les ondes dans `bounds`, au-dessus du contenu du bouton.
+/// Draws the ripples in `bounds`, above the button's content.
 pub fn draw_ripples<Renderer>(
   renderer: &mut Renderer,
   bounds: Rectangle,
@@ -232,7 +232,7 @@ pub fn draw_ripples<Renderer>(
         .map(move |shape| (tint, shape))
     })
     .collect();
-  // Disques entièrement hors du bouton : rien à dessiner, donc pas de couche.
+  // Discs entirely outside the button: nothing to draw, so no layer.
   if shapes.is_empty() {
     return;
   }
@@ -247,9 +247,9 @@ pub fn draw_ripples<Renderer>(
     });
     frame.fill(&path, Fill::from(tint));
   }
-  // `.ripple-host` est le dernier enfant du bouton (`app.js:2630`) : l'onde est peinte par-dessus le libellé et l'icône. iced peint le
-  // texte après la géométrie d'une même couche, donc l'onde a sa couche ; elle n'est ouverte que si une onde est visible (règle 8 :
-  // jamais de couche vide), et son cadre déborde de 1 px pour que l'arrondi de la découpe ne rogne pas le bord adouci.
+  // `.ripple-host` is the button's last child (`app.js:2630`): the ripple is painted over the label and icon. iced paints the
+  // text after the geometry of the same layer, so the ripple has its own layer; it is opened only if a ripple is visible (rule 8:
+  // never an empty layer), and its frame overflows by 1 px so the clip's rounding does not trim the softened edge.
   renderer.with_layer(bounds.expand(1.0), |renderer| {
     renderer.with_translation(Vector::new(bounds.x, bounds.y), |renderer| {
       renderer.draw_geometry(frame.into_geometry());
@@ -269,11 +269,11 @@ mod tests {
 
   #[test]
   fn the_rounded_polygon_has_the_area_of_a_rounded_rectangle() {
-    // Le polygone inscrit perd 0,3 % de l'arc : la tolérance est de 3 px² sur 3 500.
+    // The inscribed polygon loses 0.3 % of the arc: the tolerance is 3 px² out of 3,500.
     let radius = 10.0_f32;
     let exact = BOX.width * BOX.height - (4.0 - std::f32::consts::PI) * radius * radius;
     assert!(near(area(&rounded_polygon(BOX, radius)), exact, 3.0));
-    // CSS borne le rayon à la moitié du petit côté : 28 px sur 36 px de haut donne une pilule de rayon 18.
+    // CSS caps the radius at half the short side: 28 px on 36 px of height gives a pill of radius 18.
     let pill = BOX.width * BOX.height - (4.0 - std::f32::consts::PI) * 18.0 * 18.0;
     assert!(near(area(&rounded_polygon(BOX, 28.0)), pill, 3.0));
     assert!(near(
@@ -300,12 +300,12 @@ mod tests {
 
   #[test]
   fn the_cut_follows_the_corner_arc_where_a_square_clip_would_spill() {
-    // Disque de rayon 30 posé dans le coin haut gauche (clic à 4 px des bords) : une coupe rectangulaire garderait le coin carré.
+    // Disc of radius 30 placed in the top left corner (click 4 px from the edges): a rectangular clip would keep the square corner.
     let radius = 18.0;
     let disc = circle_polygon(Point::new(4.0, 4.0), 30.0);
     let rounded = area(&clip_polygon(&disc, &rounded_polygon(BOX, radius)));
     let square = area(&clip_polygon(&disc, &rounded_polygon(BOX, 0.0)));
-    // Le coin carré de côté `radius` dépasse l'arc de `radius^2 (1 - pi/4)` : l'écart que la coupe rectangulaire aurait laissé.
+    // The square corner of side `radius` exceeds the arc by `radius^2 (1 - pi/4)`: the gap a rectangular clip would have left.
     let corner = radius * radius * (1.0 - std::f32::consts::FRAC_PI_4);
     assert!(
       square - rounded > 0.8 * corner,
@@ -331,7 +331,7 @@ mod tests {
       2.0 * 1.2816 * tokens::RIPPLE_BLUR,
       1e-4
     ));
-    // Un disque plus petit que le flou perd les marches de rayon négatif.
+    // A disc smaller than the blur loses the steps of negative radius.
     assert!(layer_radii(0.5).count() < 5);
     assert_eq!(layer_radii(0.0).count(), 2);
   }

@@ -1,5 +1,5 @@
-//! Éditeur de code (remplace Monaco) : plugins `.rhai` et thèmes natifs `.json`.
-//! Recherche, remplacement, enregistrement (Ctrl+S), avertissement avant de fermer un fichier modifié.
+//! Code editor (replaces Monaco): `.rhai` plugins and native `.json` themes.
+//! Search, replace, save (Ctrl+S), warning before closing a modified file.
 
 use crate::app::{App, Effect, Message};
 use crate::lyrics::state::EditorContent;
@@ -9,28 +9,28 @@ use std::fs;
 use std::io::Write as _;
 use std::path::{Path, PathBuf};
 
-/// Plus gros fichier enregistré : le plafond d'un plugin (1 Mo).
+/// Largest saved file: the plugin cap (1 MB).
 pub const MAX_EDITOR_BYTES: u64 = riff_plugins::manifest::MAX_SOURCE_BYTES;
-/// Plus gros fichier ouvert dans l'éditeur : au-delà, l'ouverture bloquerait l'interface plus de 100 ms
-/// (mesure de `tests/editor_open.rs` en release). Un fichier plus gros reste exécutable, pas éditable ici.
+/// Largest file opened in the editor: beyond that, opening would block the UI for more than 100 ms
+/// (measured by `tests/editor_open.rs` in release). A larger file stays runnable, but cannot be edited here.
 pub const MAX_EDITOR_OPEN_BYTES: u64 = 128 * 1024;
-/// Modèle d'un nouveau plugin.
+/// Template of a new plugin.
 pub const PLUGIN_TEMPLATE: &str = "// @name My plugin\n// @author\n// @version 1.0.0\n// @description\n// @permissions notify\n\nfn on_trackchange(track) {\n  if track != () {\n    notify(\"Now playing: \" + track.title);\n  }\n}\n";
 
-/// Fichier ouvert.
+/// Open file.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum EditorTarget {
-  /// Fichier `.rhai` du dossier des plugins.
+  /// `.rhai` file in the plugins folder.
   Plugin(String),
-  /// Thème natif `<dossier des thèmes>/native/<id>.json`.
+  /// Native theme `<themes folder>/native/<id>.json`.
   Theme(String),
 }
 
 impl EditorTarget {
-  /// Chemin du fichier : le nom est validé, il ne sort jamais de son dossier.
+  /// File path: the name is validated, it never leaves its folder.
   ///
   /// # Errors
-  /// Nom refusé.
+  /// Name rejected.
   pub fn path(&self) -> Result<PathBuf, String> {
     match self {
       Self::Plugin(file) => {
@@ -48,7 +48,7 @@ impl EditorTarget {
     }
   }
 
-  /// Nom affiché.
+  /// Displayed name.
   #[must_use]
   pub fn label(&self) -> String {
     match self {
@@ -57,7 +57,7 @@ impl EditorTarget {
     }
   }
 
-  /// Jeton de coloration : Rhai n'a pas de syntaxe dans le jeu de `two-face`, Rust est la plus proche.
+  /// Highlighting token: Rhai has no syntax in the `two-face` set, Rust is the closest.
   #[must_use]
   pub const fn syntax(&self) -> &'static str {
     match self {
@@ -67,7 +67,7 @@ impl EditorTarget {
   }
 }
 
-/// État de l'éditeur ouvert.
+/// State of the open editor.
 #[derive(Debug, Clone)]
 pub struct CodeEditor {
   pub target: EditorTarget,
@@ -77,17 +77,17 @@ pub struct CodeEditor {
   pub replace: String,
   pub case_sensitive: bool,
   pub find_open: bool,
-  /// Fermeture demandée avec des modifications : avertissement affiché.
+  /// Close requested with unsaved changes: warning shown.
   pub confirm_close: bool,
-  /// Dernier message : enregistré, erreur de syntaxe, introuvable.
+  /// Last message: saved, syntax error, not found.
   pub status: Option<String>,
 }
 
-/// Messages de l'éditeur.
+/// Editor messages.
 #[derive(Debug, Clone)]
 pub enum EditorMessage {
   Open(EditorTarget),
-  /// Nouveau plugin depuis le modèle.
+  /// New plugin from the template.
   NewPlugin,
   Opened(EditorTarget, Result<String, String>),
   Action(Action),
@@ -106,32 +106,32 @@ pub enum EditorMessage {
   KeepEditing,
 }
 
-/// Lit un fichier à ouvrir : taille vérifiée avant lecture, plafond [`MAX_EDITOR_OPEN_BYTES`].
+/// Reads a file to open: size checked before reading, cap [`MAX_EDITOR_OPEN_BYTES`].
 ///
 /// # Errors
-/// Fichier absent, trop gros ou pas en UTF-8.
+/// File missing, too large or not UTF-8.
 pub fn read_capped(path: &Path) -> Result<String, String> {
   let meta = fs::symlink_metadata(path).map_err(|err| err.to_string())?;
   if meta.file_type().is_symlink() {
-    return Err("lien symbolique refusé".to_string());
+    return Err("symbolic link rejected".to_string());
   }
   if meta.len() > MAX_EDITOR_OPEN_BYTES {
     return Err(format!(
-      "fichier trop gros pour l'éditeur : {} octets (maximum {MAX_EDITOR_OPEN_BYTES})",
+      "file too large for the editor: {} bytes (maximum {MAX_EDITOR_OPEN_BYTES})",
       meta.len()
     ));
   }
   fs::read_to_string(path).map_err(|err| err.to_string())
 }
 
-/// Écriture atomique, plafonnée.
+/// Atomic capped write.
 ///
 /// # Errors
-/// Texte trop gros ou écriture impossible.
+/// Text too large or write failed.
 pub fn write_capped(path: &Path, text: &str) -> Result<(), String> {
   if text.len() as u64 > MAX_EDITOR_BYTES {
     return Err(format!(
-      "fichier trop gros : {} octets (maximum {MAX_EDITOR_BYTES})",
+      "file too large: {} bytes (maximum {MAX_EDITOR_BYTES})",
       text.len()
     ));
   }
@@ -148,16 +148,16 @@ pub fn write_capped(path: &Path, text: &str) -> Result<(), String> {
   fs::rename(&tmp, path).map_err(|err| err.to_string())
 }
 
-/// Écrit un nouveau thème sous `base`, ou `base-2`, `base-3`… : le premier fichier absent.
+/// Writes a new theme under `base`, or `base-2`, `base-3`…: the first missing file.
 ///
-/// La création exclusive évite d'écraser un thème existant, même créé entre-temps.
+/// Exclusive creation avoids overwriting an existing theme, even one created in the meantime.
 ///
 /// # Errors
-/// Id invalide, texte trop gros ou écriture impossible.
+/// Invalid id, text too large or write failed.
 pub fn write_new_theme(base: &str, text: &str) -> Result<String, String> {
   if text.len() as u64 > MAX_EDITOR_BYTES {
     return Err(format!(
-      "fichier trop gros : {} octets (maximum {MAX_EDITOR_BYTES})",
+      "file too large: {} bytes (maximum {MAX_EDITOR_BYTES})",
       text.len()
     ));
   }
@@ -193,10 +193,10 @@ pub fn write_new_theme(base: &str, text: &str) -> Result<String, String> {
       Err(err) => return Err(err.to_string()),
     }
   }
-  Err(format!("aucun identifiant libre pour {base}"))
+  Err(format!("no free id for {base}"))
 }
 
-/// Vérifie le texte enregistré : `None` s'il est valide, sinon le problème (syntaxe, contraste).
+/// Checks the saved text: `None` if it is valid, otherwise the problem (syntax, contrast).
 #[must_use]
 pub fn check(target: &EditorTarget, text: &str) -> Option<String> {
   match target {
@@ -212,7 +212,7 @@ pub fn check(target: &EditorTarget, text: &str) -> Option<String> {
   }
 }
 
-/// Positions (ligne, octet de début, octet de fin) des occurrences de `needle` dans les lignes.
+/// Positions (line, start byte, end byte) of the occurrences of `needle` in the lines.
 #[must_use]
 pub fn find_all(
   lines: &[String],
@@ -229,7 +229,7 @@ pub fn find_all(
   };
   let mut found = Vec::new();
   for (index, line) in lines.iter().enumerate() {
-    // Comparaison insensible à la casse : seulement si la mise en minuscules garde les longueurs.
+    // Case-insensitive comparison: only if lowercasing keeps the lengths.
     let haystack = if case_sensitive {
       line.clone()
     } else {
@@ -274,7 +274,7 @@ impl CodeEditor {
       .collect()
   }
 
-  /// Ligne et colonne du curseur, à partir de 1, colonne en caractères.
+  /// Cursor line and column, from 1, column in characters.
   #[must_use]
   pub fn cursor_label(&self) -> (usize, usize) {
     let position = self.content.0.cursor().position;
@@ -301,7 +301,7 @@ impl CodeEditor {
     });
   }
 
-  /// Occurrence suivante (ou précédente) depuis le curseur, en boucle.
+  /// Next (or previous) occurrence from the cursor, cycling.
   pub fn find_step(&mut self, forward: bool) {
     let matches = find_all(&self.lines(), &self.find, self.case_sensitive);
     if matches.is_empty() {
@@ -334,7 +334,7 @@ impl CodeEditor {
     }
   }
 
-  /// Remplace la sélection si elle correspond à la recherche, puis passe à la suivante.
+  /// Replaces the selection if it matches the search, then moves to the next one.
   pub fn replace_one(&mut self) {
     let selected = self.content.0.selection().unwrap_or_default();
     let matches = if self.case_sensitive {
@@ -354,7 +354,7 @@ impl CodeEditor {
     self.find_step(true);
   }
 
-  /// Remplace toutes les occurrences. Renvoie leur nombre.
+  /// Replaces all occurrences. Returns their count.
   pub fn replace_all(&mut self) -> usize {
     let matches = find_all(&self.lines(), &self.find, self.case_sensitive);
     if matches.is_empty() {
@@ -378,7 +378,7 @@ impl CodeEditor {
 }
 
 impl App {
-  /// Messages de l'éditeur de code.
+  /// Code editor messages.
   pub fn update_editor(&mut self, message: EditorMessage) -> Vec<Effect> {
     match message {
       EditorMessage::Open(target) => vec![Effect::OpenEditorFile(target)],
@@ -471,8 +471,8 @@ impl App {
     }
     let mut effects = Vec::new();
     match &target {
-      // Le code actif n'est plus celui du fichier : le plugin s'arrête ; son consentement (lié au
-      // hachage) sera redonné à la réactivation, après lecture des permissions.
+      // The active code is no longer the file's: the plugin stops; its consent (tied to the
+      // hash) will be given again on reactivation, after reading the permissions.
       EditorTarget::Plugin(file) => {
         if self.plugins.names.remove(file).is_some() {
           effects.push(Effect::DeactivatePlugin(file.clone()));
@@ -524,7 +524,7 @@ mod tests {
     editor.find_step(true);
     assert_eq!(editor.cursor_label(), (3, 3));
     editor.find_step(true);
-    assert_eq!(editor.cursor_label(), (1, 3), "retour au début");
+    assert_eq!(editor.cursor_label(), (1, 3), "back to start");
     editor.find_step(false);
     assert_eq!(editor.cursor_label(), (3, 3));
   }
@@ -583,12 +583,12 @@ mod tests {
     let big = fs::File::create(&path).unwrap();
     big.set_len(MAX_EDITOR_BYTES + 1).unwrap();
     drop(big);
-    assert!(read_capped(&path).unwrap_err().contains("trop gros"));
+    assert!(read_capped(&path).unwrap_err().contains("too large"));
     let text = "x".repeat(MAX_EDITOR_BYTES as usize + 1);
     assert!(
       write_capped(&dir.join("w.rhai"), &text)
         .unwrap_err()
-        .contains("trop gros")
+        .contains("too large")
     );
     write_capped(&dir.join("w.rhai"), "ok").unwrap();
     assert_eq!(read_capped(&dir.join("w.rhai")).unwrap(), "ok");

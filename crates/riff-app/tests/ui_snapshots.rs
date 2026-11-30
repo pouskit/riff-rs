@@ -1,30 +1,30 @@
-//! Banc de rendu hors écran : écrit un PNG par écran de l'lication dans `target/ui-snapshots/`.
+//! Off-screen render bench: writes one PNG per app screen into `target/ui-snapshots/`.
 //!
-//! Aucune fenêtre, aucun réseau, aucun fichier de l'utilisateur : l'état est construit à la main avec
-//! des données factices, les pochettes sont des dégradés générés en mémoire, et les effets émis par
-//! `App::update` ne sont jamais exécutés. Le rendu passe par `iced_test::Simulator` (moteur wgpu,
-//! rendu sur une texture, sans surface ni fenêtre).
+//! No window, no network, no user file: the state is built by hand with
+//! fake data, covers are gradients generated in memory, and the effects emitted by
+//! `App::update` are never executed. Rendering goes through `iced_test::Simulator` (wgpu backend,
+//! rendering to a texture, without surface or window).
 //!
-//! Commande unique, depuis la racine du dépôt :
+//! Single command, from the repository root:
 //!
 //! ```text
 //! cargo test -p riff-app --test ui_snapshots --locked -- --ignored --nocapture
 //! ```
 //!
 //! Variables d'environnement facultatives :
-//! - `RIFF_SNAPSHOT_QHD=1` : produit aussi chaque écran en 2560x1440 logique (`*-2560x1440.png`).
-//! - `RIFF_SNAPSHOT_DIR=<dossier>` : dossier de sortie (défaut : `target/ui-snapshots`).
-//! - `RIFF_SNAPSHOT_ONLY=<préfixe>` : ne rend que les scènes dont le nom commence par ce préfixe (ex. `04`).
-//! - `ICED_TEST_BACKEND=<nom>` : moteur choisi par `iced_test` (lu par la crate).
+//! - `RIFF_SNAPSHOT_QHD=1`: also produces each screen at 2560x1440 logical size (`*-2560x1440.png`).
+//! - `RIFF_SNAPSHOT_DIR=<dir>`: output directory (default: `target/ui-snapshots`).
+//! - `RIFF_SNAPSHOT_ONLY=<prefix>`: renders only the scenes whose name starts with this prefix (e.g. `04`).
+//! - `ICED_TEST_BACKEND=<name>`: backend chosen by `iced_test` (read by the crate).
 //!
-//! Scènes d'animation (`motion_scenes()`, numéros 41 et plus) : chaque instant `t` (en ms après le déclencheur) donne un `<scène>-tNNN.png`
-//! (`t000`, `t170`, `t1380`), rendu depuis un `App` neuf dont l'horloge `App::now` vaut `t0 + t`. Si la scène nomme une capture
-//! `reference` et que le dossier `ui-reference/motion/<reference>` existe (recherché en remontant les ancêtres de `CARGO_MANIFEST_DIR`,
-//! sans erreur s'il manque), le banc écrit aussi `<scène>-tNNN-cote.png` (image de référence la plus proche de `t` à gauche, même zone du
-//! rendu à droite) et, une fois par scène, `<scène>-reference.txt` (instant de chaque image de référence).
+//! Animation scenes (`motion_scenes()`, numbers 41 and up): each instant `t` (in ms after the trigger) gives a `<scene>-tNNN.png`
+//! (`t000`, `t170`, `t1380`), rendered from a new `App` whose clock `App::now` equals `t0 + t`. If the scene names a capture
+//! `reference` and the folder `ui-reference/motion/<reference>` exists (searched by walking up the ancestors of `CARGO_MANIFEST_DIR`,
+//! without error if it is missing), the bench also writes `<scene>-tNNN-cote.png` (closest reference image at or before `t` on the left,
+//! same area of the render on the right) and, once per scene, `<scene>-reference.txt` (instant of each reference image).
 //!
-//! Le simulateur rend à l'échelle 2 (fixe dans `iced_test` 0.14.0) : chaque image est réduite à la
-//! taille logique demandée avant l'écriture, d'où des PNG de 1920x1080 pixels.
+//! The simulator renders at scale 2 (fixed in `iced_test` 0.14.0): each image is shrunk to the
+//! requested logical size before writing, hence PNGs of 1920x1080 pixels.
 
 use iced::{Point, Settings, Size};
 use iced_test::Simulator;
@@ -139,7 +139,7 @@ fn album(n: usize) -> SavedAlbum {
   }
 }
 
-/// Paroles synchronisées au format LRC, une ligne toutes les 6 secondes.
+/// Lyrics synced in LRC format, one line every 6 seconds.
 fn lrc() -> String {
   [
     "Waiting in a car, waiting for a ride in the dark",
@@ -161,8 +161,8 @@ fn lrc() -> String {
   .join("\n")
 }
 
-/// Pochette sombre de la capture 15 : fond noir, une tache bleutée à gauche et une tache dorée en bas à droite (valeurs
-/// relevées sur le fond de la capture, pas la vraie image).
+/// Dark cover of capture 15: black background, a bluish blob on the left and a golden blob at the bottom right (values
+/// read from the capture background, not the real image).
 fn dark_cover(side: u32) -> Decoded {
   let mut rgba = Vec::with_capacity((side * side * 4) as usize);
   for y in 0..side {
@@ -188,8 +188,8 @@ fn dark_cover(side: u32) -> Decoded {
   }
 }
 
-/// Pochette de la capture motion 12 (`12-karaoke`) : bandes noires en haut et en bas, flancs rouge sombre, fond blanc et deux drapeaux
-/// (étoiles et rayures en haut à droite, Union Jack en bas à gauche). Approximation de l'image, pour que les orbes aient ses couleurs.
+/// Cover of motion capture 12 (`12-karaoke`): black bands at top and bottom, dark red flanks, white background and two flags
+/// (stars and stripes at top right, Union Jack at bottom left). Approximation of the image, so the orbs get its colors.
 fn flag_cover(side: u32) -> Decoded {
   let mut rgba = Vec::with_capacity((side * side * 4) as usize);
   for y in 0..side {
@@ -200,7 +200,7 @@ fn flag_cover(side: u32) -> Decoded {
       } else if !(0.12..=0.88).contains(&u) {
         [100, 14, 10]
       } else if (0.5..0.88).contains(&u) && (0.17..0.55).contains(&v) {
-        // Drapeau américain : cantonnement bleu, rayures rouges et blanches.
+        // US flag: blue canton, red and white stripes.
         if u < 0.7 && v < 0.36 {
           [40, 50, 120]
         } else if (((v - 0.17) / 0.38 * 13.0) as u32).is_multiple_of(2) {
@@ -209,7 +209,7 @@ fn flag_cover(side: u32) -> Decoded {
           [255, 255, 255]
         }
       } else if (0.12..0.62).contains(&u) && (0.5..0.88).contains(&v) {
-        // Union Jack : fond bleu, croix blanche bordée de rouge et diagonales.
+        // Union Jack: blue background, white cross bordered in red, and diagonals.
         let (a, b) = ((u - 0.12) / 0.5, (v - 0.5) / 0.38);
         let on_cross = (a - 0.5).abs() < 0.12 || (b - 0.5).abs() < 0.12;
         let on_diagonal = (a - b).abs() < 0.1 || (a + b - 1.0).abs() < 0.1;
@@ -233,7 +233,7 @@ fn flag_cover(side: u32) -> Decoded {
   }
 }
 
-/// Pochette factice : dégradé diagonal dont la teinte dépend de l'URL.
+/// Placeholder cover: diagonal gradient whose tint depends on the URL.
 fn gradient(key: &ImageKey) -> Decoded {
   if key.url.ends_with("/karaoke-sombre.jpg") {
     return dark_cover(key.size.max(8));
@@ -261,7 +261,7 @@ fn gradient(key: &ImageKey) -> Decoded {
   }
 }
 
-/// Ligne de l'historique de recherche : `kind` vaut `query`, `track` ou `artist`.
+/// Search history line: `kind` is `query`, `track` or `artist`.
 fn entry(kind: &str, title: &str, subtitle: &str, thumb: Option<usize>) -> SearchEntry {
   SearchEntry {
     kind: Some(kind.to_string()),
@@ -274,7 +274,7 @@ fn entry(kind: &str, title: &str, subtitle: &str, thumb: Option<usize>) -> Searc
   }
 }
 
-/// Historique comparable à celui de `02-recherche-historique` de `ui-reference`.
+/// History comparable to that of `02-search-history` in `ui-reference`.
 fn search_history() -> Vec<SearchEntry> {
   vec![
     entry("query", "rushy", "", Some(31)),
@@ -285,7 +285,7 @@ fn search_history() -> Vec<SearchEntry> {
   ]
 }
 
-/// Titres de la recherche « daft punk » de `03-resultats-recherche` : titre, artiste, durée, explicite.
+/// Tracks from the search "daft punk" in `03-results-search`: track, artist, duration, explicit.
 const RESULT_TRACKS: [(&str, &str, f64, bool); 12] = [
   ("DAFT PUNK (feat. Yway)", "NAY", 283.0, true),
   (
@@ -331,7 +331,7 @@ const RESULT_TRACKS: [(&str, &str, f64, bool); 12] = [
   ),
 ];
 
-/// Albums de `03-resultats-recherche` : titre, artiste, année.
+/// Albums of `03-results-search`: track, artist, year.
 const RESULT_ALBUMS: [(&str, &str, &str); 8] = [
   (
     "I Gotta Try You Girl (feat. Daft Punk)",
@@ -386,8 +386,8 @@ fn result_albums() -> Vec<SavedAlbum> {
     .collect()
 }
 
-/// Libellés français des pastilles, comme dans le cache de traduction du profil capturé (« Tout », « Chansons »,
-/// « Artistes ») : les captures de `ui-reference` sont en français partiel.
+/// French labels of the chips, as in the translation cache of the captured profile ("Tout", "Chansons",
+/// "Artistes"): the captures of `ui-reference` are partly in French.
 fn french_chips() -> I18n {
   let dir = temp::TempDir::new("ui-snapshots-i18n");
   fs::write(
@@ -398,7 +398,7 @@ fn french_chips() -> I18n {
   I18n::load("fr", &dir)
 }
 
-/// Recherche « daft punk » affichée : rien en lecture, panneau droit ouvert, comme les captures 03.
+/// Search "daft punk" shown: nothing playing, right panel open, as in captures 03.
 fn search_results(app: &mut App, filter: SearchFilter) {
   nothing_playing(app);
   app.lyrics.panel_open = true;
@@ -413,23 +413,23 @@ fn search_results(app: &mut App, filter: SearchFilter) {
   go(app, Screen::Search);
 }
 
-/// Scènes des résultats de recherche : captures 03 de `ui-reference`, puis variantes non capturées.
+/// Search results scenes: captures 03 of `ui-reference`, then variants not captured.
 fn result_scenes() -> Vec<Scene> {
   vec![
-    // Capture `03-resultats-recherche` : filtre Tout, sans carte d'artiste (rendu observé tel quel).
-    ("03-resultats-recherche", |app| {
+    // Capture `03-results-search`: All filter, no artist card (render observed as is).
+    ("03-results-search", |app| {
       search_results(app, SearchFilter::All);
     }),
-    // Capture `03b-resultats-artistes` : filtre Artistes, page vide faute de carte.
-    ("03b-resultats-artistes", |app| {
+    // Capture `03b-results-artists`: Artists filter, empty page for lack of a card.
+    ("03b-results-artists", |app| {
       search_results(app, SearchFilter::Artists);
     }),
-    // Capture `03c-resultats-albums` : filtre Albums.
-    ("03c-resultats-albums", |app| {
+    // Capture `03c-results-albums`: Albums filter.
+    ("03c-results-albums", |app| {
       search_results(app, SearchFilter::Albums);
     }),
-    // Réglage `riff_search_artists` actif et artiste trouvé : carte d'artiste vérifié. Non capturé.
-    ("03d-resultats-carte-artiste", |app| {
+    // Setting `riff_search_artists` on, artist found: artist card verified. Not captured.
+    ("03d-results-card-artist", |app| {
       search_results(app, SearchFilter::All);
       app.ui.search.artist = Some(ArtistCard {
         name: "Daft Punk".to_string(),
@@ -438,44 +438,44 @@ fn result_scenes() -> Vec<Scene> {
         verified: true,
       });
     }),
-    // Pointeur sur le deuxième titre : fond `surface-container` et bouton favori. Non capturé.
-    ("03e-resultats-survol-titre", |app| {
+    // Pointer on the second track: `surface-container` background and favorite button. Not captured.
+    ("03e-results-hover-track", |app| {
       search_results(app, SearchFilter::All);
       app.ui.row_hover = Some((ListId::Search, 1));
     }),
-    // Pointeur sur la deuxième carte d'album : levée de 2 px. Non capturé.
-    ("03f-resultats-survol-album", |app| {
+    // Pointer on the second album card: 2 px lift. Not captured.
+    ("03f-results-hover-album", |app| {
       search_results(app, SearchFilter::All);
       app.ui.search.album_hover = Some(1);
     }),
-    // Recherche en cours : albums déjà là, forme qui tourne à la place des titres. Non capturé.
-    ("03g-resultats-chargement", |app| {
+    // Search in progress: albums already there, shape spinning in place of the tracks. Not captured.
+    ("03g-results-loading", |app| {
       search_results(app, SearchFilter::All);
       app.ui.search.tracks.clear();
       app.ui.search.loading = true;
     }),
-    // Aucun titre, aucun album : `.empty-hint`. Non capturé.
-    ("03h-resultats-aucun", |app| {
+    // No track, no album: `.empty-hint`. Not captured.
+    ("03h-results-none", |app| {
       search_results(app, SearchFilter::All);
       app.ui.search.tracks.clear();
       app.ui.search.albums.clear();
     }),
-    // Erreur de recherche : `stopM3SearchLoaderWithError`. Non capturé.
-    ("03i-resultats-erreur", |app| {
+    // Search error: `stopM3SearchLoaderWithError`. Not captured.
+    ("03i-results-error", |app| {
       search_results(app, SearchFilter::All);
       app.ui.search.tracks.clear();
       app.ui.search.albums.clear();
       app.ui.search.error = Some("Offline: no internet connection".to_string());
     }),
-    // Un résultat en cours de lecture : barres à la place du numéro, titre `primary`. Non capturé.
-    ("03j-resultats-lecture", |app| {
+    // A result being played: bars in place of the number, `primary` title. Not captured.
+    ("03j-results-playback", |app| {
       search_results(app, SearchFilter::All);
       app.player.current = Some(result_tracks().remove(2));
     }),
   ]
 }
 
-/// Cinq « Daily Mix » de six titres aux pochettes distinctes : mosaïques 2 x 2 de l'accueil.
+/// Five "Daily Mix" of six tracks with distinct covers: 2 x 2 mosaics on the home page.
 fn daily_mixes() -> DailyMixes {
   DailyMixes {
     day: Some("2026-11-17".to_string()),
@@ -493,15 +493,15 @@ fn daily_mixes() -> DailyMixes {
   }
 }
 
-/// État de base : données déterministes, un titre à mi-parcours en lecture.
+/// Base state: deterministic data, one track halfway through playback.
 fn base_app() -> App {
-  // Le banc ne dépend pas de la machine : le système laisse les animations actives (`SPI_GETCLIENTAREAANIMATION` vrai).
+  // The bench does not depend on the machine: the system keeps animations on (`SPI_GETCLIENTAREAANIMATION` true).
   motion::inject_system_preference(Some(false));
   let favorites = tracks(0..32);
   let data = UserData {
     favorites,
     playlists: vec![
-      playlist("pl-1", "Route de nuit", 0..14),
+      playlist("pl-1", "Night road", 0..14),
       playlist("pl-2", "Concentration", 8..20),
       playlist("pl-3", "Classiques", 20..30),
       playlist("pl-4", "Sport", 3..11),
@@ -528,7 +528,7 @@ fn base_app() -> App {
     I18n::default(),
   )
   .with_data(data);
-  // Tirage des formes des spinners fixé : sans lui la graine vient de l'horloge et 03g, 03i changent à chaque rendu.
+  // Spinner shape draw fixed: without it the seed comes from the clock and 03g, 03i change on every render.
   app.spinner_seed = 1;
   app.ui.home.wave = tracks(4..16);
   app.ui.home.trending = tracks(16..28);
@@ -557,7 +557,7 @@ fn base_app() -> App {
   app
 }
 
-/// Rien en lecture : état du lancement des captures 01, 12 et 13.
+/// Nothing playing: state of the launch of captures 01, 12 and 13.
 fn nothing_playing(app: &mut App) {
   app.player.current = None;
   app.player.index = None;
@@ -570,7 +570,7 @@ fn go(app: &mut App, screen: Screen) {
   app.update(Message::Navigate(screen));
 }
 
-/// Clics sur `#btn-toggle-fav` aux instants `flips_ms` (axe des images) déjà passés à `at_ms` ; rend leur nombre.
+/// Clicks on `#btn-toggle-fav` at the instants `flips_ms` (frame axis) already past at `at_ms`; returns their count.
 fn toggle_like_at(app: &mut App, at_ms: u64, flips_ms: &[f64]) -> usize {
   let done = flips_ms
     .iter()
@@ -591,7 +591,7 @@ fn resize(app: &mut App, size: Size) {
   });
 }
 
-/// Calcule le halo `.hero-fx` de la page ouverte, comme le fait l'application en tâche de fond : pochette chargée, flou, fondu terminé.
+/// Computes the `.hero-fx` halo of the open page, as the app does in the background: cover loaded, blur, fade finished.
 fn settle_hero(app: &mut App) {
   let Some(wanted) = app.hero_key() else {
     return;
@@ -605,16 +605,16 @@ fn settle_hero(app: &mut App) {
   app.sync_layers(std::time::Instant::now());
 }
 
-/// Lignes inventées du banc de la lecture plein écran : une toutes les 4 s, la lecture est sur la quatrième (sans silence assez long pour créer une ligne vide).
+/// Invented lyric lines of the full-screen playback bench: one every 4 s, playback is on the fourth (no silence long enough to create an empty line).
 fn karaoke_lrc() -> String {
   [
-    "Première ligne du banc",
-    "Deuxième ligne du banc",
-    "Troisième ligne du banc, assez longue pour deux rangées",
-    "Quatrième ligne du banc, aussi longue pour deux rangées",
-    "Cinquième ligne du banc",
-    "Sixième ligne du banc",
-    "Septième ligne du banc",
+    "First line of the bench",
+    "Second line of the bench",
+    "Third line of the bench, long enough for two rows",
+    "Fourth line of the bench, also long enough for two rows",
+    "Fifth line of the bench",
+    "Sixth line of the bench",
+    "Seventh line of the bench",
   ]
   .iter()
   .enumerate()
@@ -629,12 +629,12 @@ fn karaoke_lrc() -> String {
   )
 }
 
-/// Plein écran du profil capturé : repos (`tv-idle`), taille 120 %, position à 32 % (13,6 s sur 42,5 s, quatrième ligne remplie à 40 %), titre et artiste inventés.
+/// Full screen of the captured profile: idle (`tv-idle`), size 120%, position at 32% (13.6 s of 42.5 s, fourth line filled at 40%), invented title and artist.
 fn karaoke_capture(app: &mut App, lrc: Option<String>) {
   go(app, Screen::Home);
   let mut current = track(5);
-  current.title = Some("Titre long du banc (feat. Invité du banc)".to_string());
-  current.artist = Some("Artiste du banc".to_string());
+  current.title = Some("Long track of the bench (feat. Guest of the bench)".to_string());
+  current.artist = Some("Bench artist".to_string());
   current.duration = Some(42.5);
   current.cover = Some("https://covers.invalid/karaoke-sombre.jpg".to_string());
   current.thumbnail = current.cover.clone();
@@ -661,15 +661,15 @@ fn karaoke_capture(app: &mut App, lrc: Option<String>) {
     std::time::Instant::now(),
     &[0; riff_app::visuals::viz::FREQ_BINS],
   );
-  // La capture de Riff est à l'état établi : la transition de la ligne active (`transition: opacity` de
-  // `.tv-karaoke[data-tvk-anim="slide"] .lyric-line`, `styles.css:9130-9141`) est finie.
+  // The Riff capture is in its settled state: the transition of the active line (`transition: opacity` of
+  // `.tv-karaoke[data-tvk-anim="slide"] .lyric-line`, `styles.css:9130-9141`) has ended.
   app.lyrics.transition = None;
   app.lyrics.tvk_idle = true;
 }
 
-/// Karaoké de la capture motion 12 : « the hood dream », pochette de drapeaux, souris bougée par le clic (`tv-idle` absent).
+/// Karaoke of motion capture 12: "the hood dream", flag cover, mouse moved by the click (`tv-idle` absent).
 fn karaoke_motion(app: &mut App) {
-  // Le panneau de paroles de droite est ouvert sous le karaoké (f001 et f021 de la capture).
+  // The right lyrics panel is open under the karaoke (f001 and f021 of the capture).
   app.lyrics.panel_open = true;
   karaoke_capture(app, Some(karaoke_lrc()));
   if let Some(track) = app.player.current.as_mut() {
@@ -681,17 +681,17 @@ fn karaoke_motion(app: &mut App) {
   app.lyrics.tvk_idle = false;
 }
 
-/// Karaoké qui vient de s'ouvrir : `tvk-in` et les orbes partent à `opened`.
+/// Karaoke that has just opened: `tvk-in` and the orbs start at `opened`.
 fn karaoke_opened(app: &mut App, opened: Instant) {
   karaoke_motion(app);
   app.lyrics.tvk_motion = motion::TvkMotion::launched();
   app.lyrics.tvk_motion.open(opened);
 }
 
-/// Karaoké fermé à `closed` : l'écran reste affiché pendant `tvk-out`, les orbes figés à l'instant de la fermeture.
+/// Karaoke closed at `closed`: the screen stays displayed during `tvk-out`, the orbs frozen at the instant of closing.
 fn karaoke_closed(app: &mut App, opened: Instant, closed: Instant) {
   karaoke_motion(app);
-  // Mouvement désactivé : le message ferme la vue sans dater `tvk-out` à l'instant réel.
+  // Motion disabled: the message closes the view without dating `tvk-out` at the real instant.
   app.update(Message::Lyrics(
     riff_app::lyrics::update::LyricsMessage::CloseTvk,
   ));
@@ -701,9 +701,9 @@ fn karaoke_closed(app: &mut App, opened: Instant, closed: Instant) {
   app.lyrics.tvk_motion.close(closed);
 }
 
-/// Animation `pop` du karaoké (réglage « Pop », vitesse de 900 ms d'un Riff vierge) : la quatrième ligne devient active à
-/// `t0 + start_ms`. L'état d'avant est celui d'une lecture qui a déjà éclairé la troisième ligne ; le vrai chemin (`animation_tick`)
-/// lance ensuite la transition.
+/// Karaoke `pop` animation ("Pop" setting, speed of 900 ms of a blank Riff): the fourth line becomes active at
+/// `t0 + start_ms`. The previous state is that of a playback that has already lit the third line; the real path (`animation_tick`)
+/// then starts the transition.
 fn karaoke_pop(app: &mut App, t0: Instant, start_ms: u64) {
   karaoke_motion(app);
   app.settings.visual.tvk.anim = riff_app::visuals::settings::TvkAnim::Pop;
@@ -722,13 +722,13 @@ fn karaoke_pop(app: &mut App, t0: Instant, start_ms: u64) {
   app.animation_tick(start, &freq);
 }
 
-/// Calcule le fond ambiant de la vue plein écran, comme le fait l'application en tâche de fond.
+/// Computes the ambient background of the full-screen view, as the app does in the background.
 fn settle_tvk(app: &mut App) {
   if app.tvk_bg_key(0).is_none() {
     return;
   }
   for job in app.take_blur_jobs() {
-    // Les quatre orbes et la vignette du fond plein écran.
+    // The four orbs and the vignette of the full-screen background.
     if job.key.ambient.is_some() {
       let done = riff_app::visuals::blur::compute(job.width, job.height, &job.pixels, &job.key);
       app.blur_ready(&job.key, done);
@@ -737,7 +737,7 @@ fn settle_tvk(app: &mut App) {
   app.sync_layers(std::time::Instant::now());
 }
 
-/// Remplit le cache de pochettes avec les images que l'écran demande.
+/// Fills the cover cache with the images the screen requests.
 fn fill_covers(app: &mut App) {
   let mut keys = app.wanted_images();
   if let Some(url) = app.player.current.as_ref().and_then(|t| t.cover.clone()) {
@@ -759,15 +759,15 @@ fn out_dir() -> PathBuf {
     || PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../target/ui-snapshots"),
     PathBuf::from,
   );
-  fs::create_dir_all(&dir).expect("dossier de sortie");
-  dir.canonicalize().expect("chemin du dossier de sortie")
+  fs::create_dir_all(&dir).expect("output directory");
+  dir.canonicalize().expect("path of the output directory")
 }
 
-/// Rend une scène du plateau. Le banc n'exécute pas l'effet de défilement des paroles : en plein écran, la ligne active est
-/// amenée au centre par un coup de molette sur la zone des paroles, comme le ferait l'application.
+/// Renders a scene of the stage. The bench does not run the lyrics scrolling effect: in full screen, the active line is
+/// brought to the center by a wheel scroll over the lyrics area, as the app would do.
 fn render_scene(app: &mut App, name: &str, size: Size) {
-  // Capture de la navigation défilée jusqu'au bouton du compte (`#settings-nav-account`).
-  if name.ends_with("-reglages-compte-nav") {
+  // Capture of the navigation scrolled down to the account button (`#settings-nav-account`).
+  if name.ends_with("-settings-account-nav") {
     let scale = size.width / 1920.0;
     return render_with(app, name, size, move |sim| {
       sim.point_at(Point::new(570.0 * scale, 500.0 * scale));
@@ -776,7 +776,7 @@ fn render_scene(app: &mut App, name: &str, size: Size) {
       })]);
     });
   }
-  // 60e : la page Thème défilée d'un écran pour montrer le panneau du maillage sous « Mesh gradient brightness ».
+  // 60e: the Theme page scrolled by one screen to show the mesh panel under "Mesh gradient brightness".
   if name.starts_with("60e") {
     let scale = size.width / 1920.0;
     return render_with(app, name, size, move |sim| {
@@ -821,24 +821,24 @@ fn render_scene(app: &mut App, name: &str, size: Size) {
   });
 }
 
-/// Nombre de défilements d'une page d'une scène des réglages `NN<lettre>-reglages-<catégorie>-pK` (K >= 2).
+/// Number of page scrolls of a settings scene `NN<letter>-settings-<category>-pK` (K >= 2).
 fn settings_page(name: &str) -> Option<u32> {
-  // Scènes d'animation : le banc ajoute `-tNNN` au nom.
+  // Animation scenes: the bench adds `-tNNN` to the name.
   let name = name
     .rsplit_once("-t")
     .filter(|(_, instant)| !instant.is_empty() && instant.bytes().all(|b| b.is_ascii_digit()))
     .map_or(name, |(head, _)| head);
-  let rest = name.split_once('-')?.1.strip_prefix("reglages-")?;
+  let rest = name.split_once('-')?.1.strip_prefix("settings-")?;
   let page = rest.rsplit_once("-p")?.1.parse::<u32>().ok()?;
   page.checked_sub(1).filter(|pages| *pages > 0)
 }
 
-/// Rend la vue de `app` et écrit `<nom>.png` à la taille logique `size`.
+/// Renders the view of `app` and writes `<name>.png` at the logical size `size`.
 fn render(app: &mut App, name: &str, size: Size) {
   render_with(app, name, size, |_| {});
 }
 
-/// Comme `render`, après avoir fait jouer `interact` sur le simulateur (clic, saisie).
+/// Like `render`, after playing `interact` on the simulator (click, input).
 fn render_with(
   app: &mut App,
   name: &str,
@@ -848,8 +848,8 @@ fn render_with(
   if std::env::var("RIFF_SNAPSHOT_ONLY").is_ok_and(|only| !name.starts_with(&only)) {
     return;
   }
-  // Un écran fixe n'est pas le premier instant d'un changement : l'état de la barre de lecture construit par `update` (titre qui
-  // vient de jouer ou de s'arrêter) y animerait ses transitions à t = 0. Les scènes d'animation posent cet état elles-mêmes.
+  // A static screen is not the first instant of a change: the playback bar state built by `update` (track that
+  // has just started or stopped) would animate its transitions at t = 0. The animation scenes set this state themselves.
   if !MOTION_RENDER.with(std::cell::Cell::get) {
     app.playbar_motion = Default::default();
   }
@@ -868,19 +868,19 @@ fn render_with(
     interact(&mut simulator);
     simulator.snapshot(&theme).expect("capture")
   };
-  // `matches_image` écrit le PNG quand le fichier n'existe pas ; le nom reçoit le suffixe du moteur.
+  // `matches_image` writes the PNG when the file does not exist; the name gets the backend suffix.
   assert!(
     snapshot
       .matches_image(scratch.join("shot.png"))
       .expect("PNG")
   );
   let written = fs::read_dir(&scratch)
-    .expect("lecture du dossier temporaire")
+    .expect("reading the temporary directory")
     .filter_map(Result::ok)
     .map(|entry| entry.path())
     .find(|path| path.extension().is_some_and(|ext| ext == "png"))
     .expect("PNG produit");
-  let full = image::open(&written).expect("lecture du PNG").into_rgba8();
+  let full = image::open(&written).expect("reading the PNG").into_rgba8();
   let reduced = image::imageops::resize(
     &full,
     size.width as u32,
@@ -888,20 +888,20 @@ fn render_with(
     FilterType::Lanczos3,
   );
   let target = out_dir().join(format!("{name}.png"));
-  reduced.save(&target).expect("écriture du PNG");
+  reduced.save(&target).expect("writing the PNG");
   println!("{}", target.display());
-  // Barre de lecture : recadrage des 91 derniers pixels de 1920x1080, comme `12b` de `ui-reference`.
-  if name.contains("-barre-") && size.height as u32 == 1080 {
+  // Playback bar: crop of the last 91 pixels of 1920x1080, as `12b` of `ui-reference`.
+  if name.contains("-bar-") && size.height as u32 == 1080 {
     let bar = image::imageops::crop_imm(&reduced, 0, 989, reduced.width(), 91).to_image();
     let target = out_dir().join(format!("{name}-recadree.png"));
-    bar.save(&target).expect("écriture du recadrage");
+    bar.save(&target).expect("writing the crop");
     println!("{}", target.display());
   }
 }
 
 type Scene = (&'static str, fn(&mut App));
 
-/// Accueil au lancement, champ de recherche sélectionné par un clic, historique ouvert.
+/// Home at launch, search field selected by a click, history open.
 fn search_open(app: &mut App) {
   go(app, Screen::Home);
   nothing_playing(app);
@@ -909,28 +909,28 @@ fn search_open(app: &mut App) {
   app.ui.search.history_open = true;
 }
 
-/// Scènes rendues après un clic sur la pastille de recherche : le focus du champ se voit au rendu.
+/// Scenes rendered after a click on the search pill: the field focus shows in the render.
 fn search_scenes() -> Vec<Scene> {
   vec![
-    // Capture `02-recherche-historique` : cinq lignes sous le champ vide.
-    ("02c-recherche-historique", search_open),
-    // Pointeur sur la deuxième ligne : croix de suppression visible.
-    ("02d-recherche-historique-survol", |app| {
+    // Capture `02-search-history`: five lines under the empty field.
+    ("02c-search-history", search_open),
+    // Pointer on the second line: delete cross visible.
+    ("02d-search-history-hover", |app| {
       search_open(app);
       app.ui.search.hover = Some(1);
     }),
-    // Historique vide : `render` de `initSearchHistory` masque le panneau. Non capturé par `ui-reference`.
-    ("02e-recherche-historique-vide", |app| {
+    // Empty history: `render` of `initSearchHistory` hides the panel. Not captured by `ui-reference`.
+    ("02e-search-history-empty", |app| {
       search_open(app);
       app.data.search_history.clear();
     }),
-    // Texte saisi : l'historique est filtré. Non capturé par `ui-reference`.
-    ("02f-recherche-historique-filtre", |app| {
+    // Text entered: the history is filtered. Not captured by `ui-reference`.
+    ("02f-search-history-filter", |app| {
       search_open(app);
       app.ui.search.input = "sacrifice".to_string();
     }),
-    // Douze lignes affichées au plus (défilement), artiste vérifié, titre explicite, vignettes manquantes.
-    ("02g-recherche-historique-long", |app| {
+    // Twelve lines shown at most (scrolling), artist verified, explicit title, missing thumbnails.
+    ("02g-search-history-long", |app| {
       search_open(app);
       let mut list = search_history();
       let mut artist = entry("artist", "Daft Punk", "", Some(40));
@@ -944,7 +944,7 @@ fn search_scenes() -> Vec<Scene> {
   ]
 }
 
-/// Titres « Recently played » de `04c-bibliotheque-file` de `ui-reference` : titre, artiste.
+/// Tracks "Recently played" of `04c-library-queue` of `ui-reference`: track, artist.
 const SIDEBAR_RECENT: [(&str, &str); 12] = [
   ("Fentanyl", "Freeze Corleone"),
   ("température", "Mairo"),
@@ -983,9 +983,9 @@ fn sidebar_history(count: usize) -> Vec<Track> {
     .collect()
 }
 
-/// Profil des captures 04 : rien en lecture, accueil au centre, 568 titres aimés, une playlist « like »
-/// de 567 titres, aucun épinglé ni album, historique de douze titres, « My files » masqué
-/// (`riff_show_local` à `false` : la rangée manque sur `04b-bibliotheque-albums`).
+/// Profile of captures 04: nothing playing, home in the center, 568 liked tracks, a "like" playlist
+/// of 567 tracks, no pinned item nor album, history of twelve tracks, "My files" hidden
+/// (`riff_show_local` set to `false`: the row is missing on `04b-library-albums`).
 fn sidebar_capture(app: &mut App, tab: SidebarTab) {
   go(app, Screen::Home);
   nothing_playing(app);
@@ -998,66 +998,66 @@ fn sidebar_capture(app: &mut App, tab: SidebarTab) {
   app.update(Message::Ui(UiMessage::SidebarTab(tab)));
 }
 
-/// Scène de la bibliothèque : `x`, `y` donnent la position du pointeur à l'échelle 1920 x 1080.
+/// Library scene: `x`, `y` give the pointer position at the 1920 x 1080 scale.
 type SidebarScene = (&'static str, fn(&mut App), Option<(f32, f32)>);
 
-/// Captures 04a, 04b et 04c de `ui-reference`, puis variantes non capturées (survol, épinglés, vide, titre long).
+/// Captures 04a, 04b and 04c of `ui-reference`, then variants not captured (hover, pinned, empty, long title).
 fn sidebar_scenes() -> Vec<SidebarScene> {
   vec![
     (
-      "04a-bibliotheque-playlists",
+      "04a-library-playlists",
       |app| {
         sidebar_capture(app, SidebarTab::Playlists);
       },
       None,
     ),
     (
-      "04b-bibliotheque-albums",
+      "04b-library-albums",
       |app| {
         sidebar_capture(app, SidebarTab::Albums);
       },
       None,
     ),
     (
-      "04c-bibliotheque-file",
+      "04c-library-queue",
       |app| {
         sidebar_capture(app, SidebarTab::Queue);
       },
       None,
     ),
-    // Pointeur sur « like » : fond à 8 %.
+    // Pointer on "like": background at 8%.
     (
-      "04a2-bibliotheque-playlists-survol",
+      "04a2-library-playlists-hover",
       |app| {
         sidebar_capture(app, SidebarTab::Playlists);
       },
       Some((130.0, 281.0)),
     ),
-    // Deux titres épinglés (épingle devant l'artiste, croix au survol du premier), playlist ouverte.
+    // Two pinned tracks (pin before the artist, cross on hover of the first), playlist open.
     (
-      "04a3-bibliotheque-playlists-epingles",
+      "04a3-library-playlists-epingles",
       |app| {
         sidebar_capture(app, SidebarTab::Playlists);
         app.data.sidebar_pinned_tracks = vec![
           sidebar_track(1, "température", "Mairo"),
           sidebar_track(
             2,
-            "Un titre très long qui dépasse la largeur de la barre latérale",
-            "Un artiste au nom tout aussi long que son titre",
+            "A very long track that exceeds the width of the sidebar",
+            "An artist with a name as long as its track",
           ),
         ];
         app
           .data
           .playlists
-          .push(playlist("pl-2", "Route de nuit", 0..14));
+          .push(playlist("pl-2", "Night road", 0..14));
         app.update(Message::Ui(UiMessage::OpenPlaylist("pl-2".to_string())));
         app.ui.sidebar_hover = Some(1);
       },
       Some((130.0, 281.0)),
     ),
-    // Playlist sans nom ni titre : « Untitled », beaucoup de rangées, fondu du bas.
+    // Playlist with no name nor track: "Untitled", many rows, fade at the bottom.
     (
-      "04a4-bibliotheque-playlists-longue",
+      "04a4-library-playlists-longue",
       |app| {
         sidebar_capture(app, SidebarTab::Playlists);
         app.data.playlists = (0..14)
@@ -1072,9 +1072,9 @@ fn sidebar_scenes() -> Vec<SidebarScene> {
       },
       None,
     ),
-    // Flux défilé de plus de 6 px : fondu du haut en plus de celui du bas.
+    // Scrolled feed over 6 px: top fade in addition to the bottom one.
     (
-      "04a5-bibliotheque-playlists-defilee",
+      "04a5-library-playlists-defilee",
       |app| {
         sidebar_capture(app, SidebarTab::Playlists);
         app.data.playlists = (0..14)
@@ -1090,9 +1090,9 @@ fn sidebar_scenes() -> Vec<SidebarScene> {
       },
       None,
     ),
-    // Albums enregistrés et « My files » (Riff vierge : `riff_show_local` absent).
+    // Saved albums and "My files" (blank Riff: `riff_show_local` absent).
     (
-      "04b2-bibliotheque-albums-enregistres",
+      "04b2-library-albums-enregistres",
       |app| {
         sidebar_capture(app, SidebarTab::Albums);
         app.settings.show_local = true;
@@ -1101,9 +1101,9 @@ fn sidebar_scenes() -> Vec<SidebarScene> {
       },
       None,
     ),
-    // « My files » seul, albums vides.
+    // "My files" only, empty albums.
     (
-      "04b3-bibliotheque-albums-fichiers",
+      "04b3-library-albums-files",
       |app| {
         sidebar_capture(app, SidebarTab::Albums);
         app.settings.show_local = true;
@@ -1111,9 +1111,9 @@ fn sidebar_scenes() -> Vec<SidebarScene> {
       },
       None,
     ),
-    // Pointeur sur un album.
+    // Pointer on an album.
     (
-      "04b4-bibliotheque-albums-survol",
+      "04b4-library-albums-hover",
       |app| {
         sidebar_capture(app, SidebarTab::Albums);
         app.settings.show_local = true;
@@ -1121,9 +1121,9 @@ fn sidebar_scenes() -> Vec<SidebarScene> {
       },
       Some((130.0, 281.0)),
     ),
-    // Titre en cours : « Now playing », « Next up » (croix au survol de la première) et « Recently played ».
+    // Current track: "Now playing", "Next up" (cross on hover of the first) and "Recently played".
     (
-      "04c2-bibliotheque-file-lecture",
+      "04c2-library-queue-playback",
       |app| {
         sidebar_capture(app, SidebarTab::Queue);
         app.player.queue = tracks(0..8);
@@ -1133,18 +1133,18 @@ fn sidebar_scenes() -> Vec<SidebarScene> {
       },
       Some((130.0, 340.0)),
     ),
-    // File et historique vides.
+    // Queue and history empty.
     (
-      "04c3-bibliotheque-file-vide",
+      "04c3-library-queue-empty",
       |app| {
         sidebar_capture(app, SidebarTab::Queue);
         app.data.history.clear();
       },
       None,
     ),
-    // Pointeur sur un titre récent.
+    // Pointer on a recent track.
     (
-      "04c4-bibliotheque-file-survol",
+      "04c4-library-queue-hover",
       |app| {
         sidebar_capture(app, SidebarTab::Queue);
       },
@@ -1153,8 +1153,8 @@ fn sidebar_scenes() -> Vec<SidebarScene> {
   ]
 }
 
-/// Libellés français des deux boutons d'en-tête de « Mes fichiers » (04e : le profil capturé est en français
-/// partiel ; les textes de la liste vide, créés après la traduction, y restent en anglais).
+/// French labels of the two header buttons of "My files" (04e: the captured profile is partly in French;
+/// partly; the texts of the empty list, created after the translation, stay in English there).
 fn french_local() -> I18n {
   let dir = temp::TempDir::new("ui-snapshots-i18n-local");
   fs::write(
@@ -1165,7 +1165,7 @@ fn french_local() -> I18n {
   I18n::load("fr", &dir)
 }
 
-/// Profil des captures 04d et 04e : celui de 04a (sidebar_capture), puis l'écran demandé.
+/// Profile of captures 04d and 04e: that of 04a (sidebar_capture), then the requested screen.
 fn view_capture(app: &mut App, screen: Screen) {
   sidebar_capture(app, SidebarTab::Playlists);
   app.data.local_files.clear();
@@ -1173,48 +1173,48 @@ fn view_capture(app: &mut App, screen: Screen) {
   go(app, screen);
 }
 
-/// Titres locaux de « Mes fichiers » : la moitié sans album, pour la rangée d'albums et les lignes seules.
+/// Local tracks of "My files": half without album, for the album row and the lone rows.
 fn local_files(count: usize) -> Vec<Track> {
   tracks(30..30 + count)
 }
 
-/// Captures 04d et 04e de `ui-reference` (vides), puis variantes remplies, survols et bords.
+/// Captures 04d and 04e of `ui-reference` (empty), then filled variants, hovers and edges.
 fn view_scenes() -> Vec<SidebarScene> {
   vec![
     (
-      "04d-vue-albums",
+      "04d-view-albums",
       |app| view_capture(app, Screen::Albums),
       None,
     ),
     (
-      "04e-mes-fichiers",
+      "04e-my-files",
       |app| view_capture(app, Screen::Library),
       None,
     ),
-    // Six albums enregistrés : la grille tient sur une seule ligne de six colonnes.
+    // Six saved albums: the grid fits on a single row of six columns.
     (
-      "04d2-vue-albums-remplie",
+      "04d2-view-albums-remplie",
       |app| {
         view_capture(app, Screen::Albums);
         app.data.saved_albums = (0..6).map(album).collect();
       },
       None,
     ),
-    // Quatorze albums : trois lignes, pochettes absentes pour le dernier.
+    // Fourteen albums: three rows, covers missing for the last one.
     (
-      "04d3-vue-albums-plusieurs-lignes",
+      "04d3-view-albums-plusieurs-lines",
       |app| {
         view_capture(app, Screen::Albums);
         app.data.saved_albums = (0..14).map(album).collect();
         app.data.saved_albums[13].cover = None;
         app.data.saved_albums[12].title =
-          Some("Un titre d'album vraiment très long qui dépasse la carte".to_string());
+          Some("A very long album track that exceeds the card".to_string());
       },
       None,
     ),
-    // Survol de la deuxième carte : levée de 2 px.
+    // Hover on the second card: 2 px lift.
     (
-      "04d4-vue-albums-survol",
+      "04d4-view-albums-hover",
       |app| {
         view_capture(app, Screen::Albums);
         app.data.saved_albums = (0..14).map(album).collect();
@@ -1222,18 +1222,18 @@ fn view_scenes() -> Vec<SidebarScene> {
       },
       None,
     ),
-    // Quarante albums : la page déborde, la barre de défilement prend sa place et les colonnes se resserrent.
+    // Forty albums: the page overflows, the scrollbar takes its place and the columns tighten.
     (
-      "04d5-vue-albums-debordement",
+      "04d5-view-albums-debordement",
       |app| {
         view_capture(app, Screen::Albums);
         app.data.saved_albums = (0..40).map(album).collect();
       },
       None,
     ),
-    // Dix-huit titres locaux : rangée d'albums, puis les lignes.
+    // Eighteen local tracks: album row, then the rows.
     (
-      "04e2-mes-fichiers-remplie",
+      "04e2-my-files-remplie",
       |app| {
         view_capture(app, Screen::Library);
         app.data.local_files = local_files(18);
@@ -1241,9 +1241,9 @@ fn view_scenes() -> Vec<SidebarScene> {
       },
       None,
     ),
-    // Aucun titre n'a d'album : pas de rangée d'albums.
+    // No track has an album: no album row.
     (
-      "04e3-mes-fichiers-sans-album",
+      "04e3-my-files-without-album",
       |app| {
         view_capture(app, Screen::Library);
         app.data.local_files = local_files(18)
@@ -1257,9 +1257,9 @@ fn view_scenes() -> Vec<SidebarScene> {
       },
       None,
     ),
-    // Recherche sans résultat : « Your library is empty... » de renderTracks.
+    // Search with no result: "Your library is empty..." from renderTracks.
     (
-      "04e4-mes-fichiers-recherche-vide",
+      "04e4-my-files-search-empty",
       |app| {
         view_capture(app, Screen::Library);
         app.data.local_files = local_files(18);
@@ -1267,21 +1267,21 @@ fn view_scenes() -> Vec<SidebarScene> {
       },
       None,
     ),
-    // Pointeur sur « Ajouter un dossier » : rayon de 18 px, fond à 8 %.
+    // Pointer on "Add folder": 18 px radius, background at 8%.
     (
-      "04e5-mes-fichiers-survol-bouton",
+      "04e5-my-files-button-hover",
       |app| view_capture(app, Screen::Library),
       Some((1480.0, 138.0)),
     ),
-    // Pointeur sur « Add files » de la liste vide.
+    // Pointer on "Add files" of the empty list.
     (
-      "04e6-mes-fichiers-survol-vide",
+      "04e6-my-files-hover-empty",
       |app| view_capture(app, Screen::Library),
       Some((858.0, 299.0)),
     ),
-    // Survol de la première carte d'album de la rangée.
+    // Hover on the first album card of the row.
     (
-      "04e7-mes-fichiers-survol-album",
+      "04e7-my-files-hover-album",
       |app| {
         view_capture(app, Screen::Library);
         app.data.local_files = local_files(18);
@@ -1293,7 +1293,7 @@ fn view_scenes() -> Vec<SidebarScene> {
   ]
 }
 
-/// Premiers titres aimés de `05-titres-aimes` de `ui-reference` : titre, artiste, durée en secondes.
+/// First liked tracks of `05-liked-tracks` of `ui-reference`: track, artist, duration in seconds.
 const LIKED_CAPTURE: [(&str, &str, f64); 13] = [
   (
     "SCOTT x MOHA LA SQUALE ( remix @elsanta315 )",
@@ -1318,7 +1318,7 @@ const LIKED_CAPTURE: [(&str, &str, f64); 13] = [
   ("AZNVR (une minute de musique)", "LuvResval", 240.0),
 ];
 
-/// 568 titres aimés dont les treize premiers sont ceux de la capture.
+/// 568 liked tracks, the first thirteen of which are those of the capture.
 fn liked_tracks() -> Vec<Track> {
   let mut all = tracks(0..568);
   for (n, (title, artist, duration)) in LIKED_CAPTURE.iter().enumerate() {
@@ -1337,29 +1337,29 @@ fn liked_tracks() -> Vec<Track> {
   all
 }
 
-/// Profil de la capture 05 : celui de 04a, puis « Titres aimés ».
+/// Profile of capture 05: that of 04a, then "Liked tracks".
 fn liked_capture(app: &mut App) {
   view_capture(app, Screen::Liked);
   app.data.favorites = liked_tracks();
   app.update(Message::Ui(UiMessage::FavoritesQuery(String::new())));
 }
 
-/// Capture 05 de `ui-reference`, puis variantes non capturées (survol, vide, lecture, recherche, épinglé).
+/// Capture 05 of `ui-reference`, then variants not captured (hover, empty, playing, search, pinned).
 fn liked_scenes() -> Vec<SidebarScene> {
   vec![
-    ("05-titres-aimes", liked_capture, None),
-    // Survol de la troisième ligne : fond de survol, actions visibles.
+    ("05-liked-tracks", liked_capture, None),
+    // Hover on the third line: hover background, actions visible.
     (
-      "05b-titres-aimes-survol",
+      "05b-liked-tracks-hover",
       |app| {
         liked_capture(app);
         app.ui.row_hover = Some((riff_app::ui::ListId::Favorites, 2));
       },
       None,
     ),
-    // Aucun favori : « No favourites yet... ».
+    // No favourite: "No favourites yet...".
     (
-      "05c-titres-aimes-vide",
+      "05c-liked-tracks-empty",
       |app| {
         liked_capture(app);
         app.data.favorites.clear();
@@ -1367,9 +1367,9 @@ fn liked_scenes() -> Vec<SidebarScene> {
       },
       None,
     ),
-    // La troisième ligne est en lecture.
+    // The third line is playing.
     (
-      "05d-titres-aimes-en-lecture",
+      "05d-liked-tracks-playing",
       |app| {
         liked_capture(app);
         app.player.current = Some(app.data.favorites[2].clone());
@@ -1384,27 +1384,27 @@ fn liked_scenes() -> Vec<SidebarScene> {
       },
       None,
     ),
-    // Recherche « luv » : les quatre titres de LuvResval.
+    // Search "luv": the four tracks of LuvResval.
     (
-      "05e-titres-aimes-recherche",
+      "05e-liked-tracks-search",
       |app| {
         liked_capture(app);
         app.update(Message::Ui(UiMessage::FavoritesQuery("luv".to_string())));
       },
       None,
     ),
-    // Recherche sans résultat : le même message vide que la liste vide.
+    // Search with no result: the same empty message as the empty list.
     (
-      "05f-titres-aimes-recherche-vide",
+      "05f-liked-tracks-search-empty",
       |app| {
         liked_capture(app);
         app.update(Message::Ui(UiMessage::FavoritesQuery("zzz".to_string())));
       },
       None,
     ),
-    // Quatrième titre épinglé : il passe en tête de liste.
+    // Fourth track pinned: it goes to the top of the list.
     (
-      "05g-titres-aimes-epingle",
+      "05g-liked-tracks-pinned",
       |app| {
         liked_capture(app);
         let id = app.data.favorites[3].canonical_id(&app.data.platform);
@@ -1419,7 +1419,7 @@ fn liked_scenes() -> Vec<SidebarScene> {
   ]
 }
 
-/// Titres de « Random Access Memories » de `08-album` : titre, artiste, durée en secondes.
+/// Tracks of "Random Access Memories" of `08-album`: track, artist, duration in seconds.
 const RAM_TRACKS: [(&str, &str, f64); 13] = [
   ("Give Life Back to Music", "Daft Punk", 274.0),
   ("The Game of Love", "Daft Punk", 322.0),
@@ -1444,7 +1444,7 @@ const RAM_TRACKS: [(&str, &str, f64); 13] = [
   ("Contact", "Daft Punk", 381.0),
 ];
 
-/// Réponse de `/api/albums/tracks` pour l'album de `08-album` (`no` : numéro du titre, `app.js:9707`).
+/// Response of `/api/albums/tracks` for the album of `08-album` (`no`: track number, `app.js:9707`).
 fn ram_reply() -> serde_json::Value {
   let tracks: Vec<_> = RAM_TRACKS
     .iter()
@@ -1460,8 +1460,8 @@ fn ram_reply() -> serde_json::Value {
   })
 }
 
-/// Album ouvert depuis une carte de la recherche « daft punk » (carte « Random Access Memories » de `03c`), rien en
-/// lecture, panneau droit ouvert : l'état des captures 08. `reply` à `false` laisse le chargement en cours.
+/// Album opened from a card of the search "daft punk" (card "Random Access Memories" of `03c`), nothing
+/// playing, right panel open: the state of captures 08. `reply` set to `false` leaves the loading in progress.
 fn open_album(app: &mut App, reply: bool) {
   nothing_playing(app);
   app.lyrics.panel_open = true;
@@ -1478,7 +1478,7 @@ fn open_album(app: &mut App, reply: bool) {
   }
 }
 
-/// Album ouvert, cinquième titre en cours de lecture (le titre dont les barres remplacent le numéro).
+/// Album open, fifth track playing (the track whose bars replace the number).
 fn open_album_playing(app: &mut App) {
   open_album(app, true);
   app.player.current = Some(app.ui.album.tracks[4].clone());
@@ -1486,9 +1486,9 @@ fn open_album_playing(app: &mut App) {
   app.player.index = Some(4);
 }
 
-/// Fond des captures de la fenêtre Audio : album ouvert, cinquième titre en lecture, panneau de droite ouvert.
-/// Dialogue « Rename track » (`button::filled` « Save » et `text_button` « Cancel ») ; la vue est construite une fois pour que les
-/// boutons génériques existent (`motion::button_key`).
+/// Background of the captures of the Audio window: album open, fifth track playing, right panel open.
+/// Dialog "Rename track" (`button::filled` "Save" and `text_button` "Cancel"); the view is built once so that the
+/// generic buttons exist (`motion::button_key`).
 fn rename_dialog(app: &mut App) {
   open_album_playing(app);
   app.ui.modal = Some(Modal::Rename {
@@ -1506,7 +1506,7 @@ fn audio_open(app: &mut App, tab: AudioTab) {
   app.ui.audio.tab = tab;
 }
 
-/// Premiers titres de la playlist « like » de `07-playlist-detail` de `ui-reference` : titre, artiste, durée en secondes.
+/// First tracks of the "like" playlist of `07-playlist-detail` of `ui-reference`: track, artist, duration in seconds.
 const PLAYLIST_CAPTURE: [(&str, &str, f64); 8] = [
   ("bipolar", "diedlonely", 133.0),
   ("Fentanyl", "Freeze Corleone", 225.0),
@@ -1526,7 +1526,7 @@ const PLAYLIST_CAPTURE: [(&str, &str, f64); 8] = [
   ("Goth Bitch", "1nonly", 137.0),
 ];
 
-/// 567 titres dont les huit premiers sont ceux de la capture ; la durée totale vaut 1683:14 comme sur la capture.
+/// 567 tracks, the first eight of which are those of the capture; the total duration is 1683:14 as on the capture.
 fn playlist_capture_tracks() -> Vec<Track> {
   let mut all: Vec<Track> = (0..567)
     .map(|n| Track {
@@ -1549,7 +1549,7 @@ fn playlist_capture_tracks() -> Vec<Track> {
   all
 }
 
-/// Libellés français du profil capturé : `Play`, `Download all` et `Export as JSON` sont traduits sur 07, pas le reste du détail.
+/// French labels of the captured profile: `Play`, `Download all` and `Export as JSON` are translated on 07, not the rest of the detail.
 fn french_playlist() -> I18n {
   let dir = temp::TempDir::new("ui-snapshots-i18n-playlist");
   fs::write(
@@ -1560,7 +1560,7 @@ fn french_playlist() -> I18n {
   I18n::load("fr", &dir)
 }
 
-/// Profil de la capture 07 : celui de 04a, puis la playlist « like » de 567 titres ouverte.
+/// Profile of capture 07: that of 04a, then the "like" playlist of 567 tracks opened.
 fn playlist_capture(app: &mut App) {
   sidebar_capture(app, SidebarTab::Playlists);
   app.i18n = std::sync::Arc::new(french_playlist());
@@ -1571,32 +1571,32 @@ fn playlist_capture(app: &mut App) {
   app.update(Message::Ui(UiMessage::OpenPlaylist("pl-like".to_string())));
 }
 
-/// Scènes du détail de playlist 07b à 07i : survol, vide, recherche, lecture, menu de tri, description, sans pochette.
+/// Playlist detail scenes 07b to 07i: hover, empty, search, playback, sort menu, description, no cover.
 fn playlist_scenes() -> Vec<Scene> {
   vec![
-    // Pointeur sur la troisième ligne : fond de survol, bouton favori visible.
-    ("07b-playlist-detail-survol", |app| {
+    // Pointer on the third line: hover background, favorite button visible.
+    ("07b-playlist-detail-hover", |app| {
       playlist_capture(app);
       app.ui.row_hover = Some((ListId::Playlist, 2));
     }),
-    // Playlist sans titre : « This playlist is empty », nombre à 0, pochette de repli.
-    ("07c-playlist-detail-vide", |app| {
+    // Playlist with no track: "This playlist is empty", count at 0, fallback cover.
+    ("07c-playlist-detail-empty", |app| {
       playlist_capture(app);
       app.data.playlists[0].tracks.clear();
       app.update(Message::Ui(UiMessage::PlaylistQuery(String::new())));
     }),
-    // Recherche « zach » : les titres dont le titre ou l'artiste la contient, et « 3 of 567 tracks ».
-    ("07d-playlist-detail-recherche", |app| {
+    // Search "zach": the tracks whose title or artist contains it, and "3 of 567 tracks".
+    ("07d-playlist-detail-search", |app| {
       playlist_capture(app);
       app.update(Message::Ui(UiMessage::PlaylistQuery("zach".to_string())));
     }),
-    // Recherche sans résultat : le même message vide.
-    ("07e-playlist-detail-recherche-vide", |app| {
+    // Search with no result: the same empty message.
+    ("07e-playlist-detail-search-empty", |app| {
       playlist_capture(app);
       app.update(Message::Ui(UiMessage::PlaylistQuery("zzz".to_string())));
     }),
-    // La troisième ligne est en lecture (barres animées, titre en `primary`).
-    ("07f-playlist-detail-en-lecture", |app| {
+    // The third line is playing (animated bars, title in `primary`).
+    ("07f-playlist-detail-playing", |app| {
       playlist_capture(app);
       let tracks = app.data.playlists[0].tracks.clone();
       app.player.current = Some(tracks[2].clone());
@@ -1609,20 +1609,21 @@ fn playlist_scenes() -> Vec<Scene> {
         ..Playback::default()
       };
     }),
-    // Menu de tri ouvert : trois options, la courante en `primary`.
-    ("07g-playlist-detail-menu-tri", |app| {
+    // Sort menu open: three options, the current one in `primary`.
+    ("07g-playlist-detail-menu-sort", |app| {
       playlist_capture(app);
       app.ui.playlist_sort_open = true;
     }),
-    // Description renseignée et tri par date d'ajout : libellé du déclencheur et option choisie.
+    // Description set and sort by date added: trigger label and chosen option.
     ("07h-playlist-detail-description", |app| {
       playlist_capture(app);
-      app.data.playlists[0].description = Some("Mes sons de nuit, à écouter en boucle".to_string());
+      app.data.playlists[0].description =
+        Some("My night sounds, to listen to on repeat".to_string());
       app.data.playlist_sort = riff_app::user_data::SortMode::AddedDesc;
       app.ui.playlist_sort_open = true;
     }),
-    // Aucune pochette : icône de note de musique sur `surface-container-high`, pas de halo.
-    ("07i-playlist-detail-sans-pochette", |app| {
+    // No cover: music note icon on `surface-container-high`, no halo.
+    ("07i-playlist-detail-no-cover", |app| {
       playlist_capture(app);
       for track in &mut app.data.playlists[0].tracks {
         track.cover = None;
@@ -1633,8 +1634,8 @@ fn playlist_scenes() -> Vec<Scene> {
   ]
 }
 
-/// Titres populaires de `09-artiste` de `ui-reference` : titre, durée en secondes. Les quatre premiers sont visibles
-/// sur la capture, les suivants complètent « Show all ».
+/// Popular tracks of `09-artist` of `ui-reference`: track, duration in seconds. The first four are visible
+/// on the capture, the following ones complete "Show all".
 const ARTIST_CAPTURE: [(&str, f64); 8] = [
   ("Instant Crush (feat. Julian Casablancas)", 337.0),
   (
@@ -1693,8 +1694,8 @@ fn artist_albums() -> Vec<SavedAlbum> {
   .collect()
 }
 
-/// Libellés français de la capture 09 : « Tracks » devient « Pistes » et « Bio » « Biographie » (cache de
-/// traduction du profil capturé) ; « Follow », « Block », « Popular Songs » et « Show all » restent en anglais.
+/// French labels of capture 09: "Tracks" becomes "Pistes" and "Bio" "Biographie" (translation cache of the
+/// captured profile); "Follow", "Block", "Popular Songs" and "Show all" stay in English.
 fn french_artist() -> I18n {
   let dir = temp::TempDir::new("ui-snapshots-i18n-artist");
   fs::write(
@@ -1705,8 +1706,8 @@ fn french_artist() -> I18n {
   I18n::load("fr", &dir)
 }
 
-/// Capture 09 de `ui-reference` : profil de 04a, recherche « daft punk » dans la barre, page de Daft Punk ouverte
-/// depuis l'album (rien en lecture, bannière, cinq titres populaires dont huit au total, huit albums).
+/// Capture 09 of `ui-reference`: profile of 04a, search "daft punk" in the bar, Daft Punk page open
+/// from the album (nothing playing, banner, five popular tracks of eight in total, eight albums).
 fn artist_capture(app: &mut App) {
   sidebar_capture(app, SidebarTab::Playlists);
   app.i18n = std::sync::Arc::new(french_artist());
@@ -1728,7 +1729,7 @@ fn artist_capture(app: &mut App) {
   go(app, Screen::Artist);
 }
 
-/// Capture 09 avec la troisième ligne en lecture.
+/// Capture 09 with the third line playing.
 fn artist_playing(app: &mut App) {
   artist_capture(app);
   app.player.current = Some(app.ui.artist.tracks[2].clone());
@@ -1742,7 +1743,7 @@ fn artist_playing(app: &mut App) {
   };
 }
 
-/// Capture 14 : page artiste, « Instant Crush » en lecture, menu ouvert au point où la capture le place.
+/// Capture 14: artist page, "Instant Crush" playing, menu open where the capture places it.
 fn context_menu_artist(app: &mut App) {
   artist_capture(app);
   app.player.current = Some(app.ui.artist.tracks[0].clone());
@@ -1762,7 +1763,7 @@ fn context_menu_artist(app: &mut App) {
   )));
 }
 
-/// Capture 14b : Titres aimés, rien en lecture, menu sur la troisième ligne.
+/// Capture 14b: Liked tracks, nothing playing, menu on the third line.
 fn context_menu_liked(app: &mut App) {
   liked_capture(app);
   nothing_playing(app);
@@ -1773,8 +1774,8 @@ fn context_menu_liked(app: &mut App) {
   )));
 }
 
-/// Centre de l'entrée `index` du menu de 14b (pas de 42 px CSS, séparateur de 9 px CSS et 2 px d'écart avant les
-/// entrées de blocage), en pixels écran.
+/// Center of the `index` entry of the menu of 14b (42 px CSS step, 9 px CSS separator and 2 px gap before the
+/// blocking entries), in screen pixels.
 fn context_menu_item_center(index: usize, after_divider: bool) -> (f32, f32) {
   use riff_app::theme::tokens::{context_menu as m, css};
   let divider = if after_divider {
@@ -1788,24 +1789,24 @@ fn context_menu_item_center(index: usize, after_divider: bool) -> (f32, f32) {
   )
 }
 
-/// Variantes de 14 qui placent le pointeur : survol d'une entrée, bords de la fenêtre.
+/// Variants of 14 that place the pointer: hover of an entry, window edges.
 fn context_menu_scenes() -> Vec<SidebarScene> {
   vec![
-    // Pointeur sur « Share link » (sixième entrée).
+    // Pointer on "Share link" (sixth entry).
     (
-      "14c-menu-contextuel-titre-survol",
+      "14c-context-menu-track-hover",
       context_menu_liked,
       Some(context_menu_item_center(5, false)),
     ),
-    // Pointeur sur « Block track » : survol rouge des entrées `danger`.
+    // Pointer on "Block track": red hover of the `danger` entries.
     (
-      "14d-menu-contextuel-titre-survol-danger",
+      "14d-context-menu-track-hover-danger",
       context_menu_liked,
       Some(context_menu_item_center(9, true)),
     ),
-    // Menu ouvert près du bord droit : il s'ouvre à gauche du pointeur.
+    // Menu open near the right edge: it opens to the left of the pointer.
     (
-      "14e-menu-contextuel-titre-bord-droit",
+      "14e-context-menu-track-right-edge",
       |app| {
         liked_capture(app);
         app.update(Message::Ui(UiMessage::RowMenu(
@@ -1816,9 +1817,9 @@ fn context_menu_scenes() -> Vec<SidebarScene> {
       },
       None,
     ),
-    // Menu ouvert près du bord bas : il s'ouvre au-dessus du pointeur.
+    // Menu open near the bottom edge: it opens above the pointer.
     (
-      "14f-menu-contextuel-titre-bord-bas",
+      "14f-context-menu-track-bottom-edge",
       |app| {
         liked_capture(app);
         app.update(Message::Ui(UiMessage::RowMenu(
@@ -1829,9 +1830,9 @@ fn context_menu_scenes() -> Vec<SidebarScene> {
       },
       None,
     ),
-    // Détail de playlist : séparateur avant « Remove from playlist », qui est `danger`.
+    // Playlist detail: separator before "Remove from playlist", which is `danger`.
     (
-      "14g-menu-contextuel-titre-playlist",
+      "14g-context-menu-track-playlist",
       |app| {
         playlist_capture(app);
         app.update(Message::Ui(UiMessage::RowMenu(
@@ -1842,9 +1843,9 @@ fn context_menu_scenes() -> Vec<SidebarScene> {
       },
       None,
     ),
-    // Clic droit sur le titre de la barre de lecture (`CurrentMenu`) : le menu s'ouvre au-dessus du pointeur.
+    // Right click on the track of the playback bar (`CurrentMenu`): the menu opens above the pointer.
     (
-      "14h-menu-contextuel-titre-barre",
+      "14h-context-menu-track-bar",
       |app| {
         app.update(Message::Ui(UiMessage::CurrentMenu(Point::new(
           110.0, 1030.0,
@@ -1855,8 +1856,8 @@ fn context_menu_scenes() -> Vec<SidebarScene> {
   ]
 }
 
-/// Premiers titres de l'historique de `10-historique` de `ui-reference` : titre, artiste, durée en secondes,
-/// pastille explicite.
+/// First tracks of the history of `10-history` of `ui-reference`: track, artist, duration in seconds,
+/// explicit chip.
 const HISTORY_CAPTURE: [(&str, &str, f64, bool); 13] = [
   ("Fentanyl", "Freeze Corleone", 225.0, false),
   ("température", "Mairo", 208.0, false),
@@ -1878,7 +1879,7 @@ const HISTORY_CAPTURE: [(&str, &str, f64, bool); 13] = [
   ("the hood dream", "808mystic", 225.0, false),
 ];
 
-/// Quarante titres écoutés dont les treize premiers sont ceux de la capture.
+/// Forty tracks played, the first thirteen of which are those of the capture.
 fn history_tracks() -> Vec<Track> {
   let mut all = tracks(0..40);
   for (n, (title, artist, duration, explicit)) in HISTORY_CAPTURE.iter().enumerate() {
@@ -1903,25 +1904,25 @@ fn history_tracks() -> Vec<Track> {
   all
 }
 
-/// Profil de la capture 10 : celui de 04a, puis « Historique ».
+/// Profile of capture 10: that of 04a, then "History".
 fn history_capture(app: &mut App) {
   view_capture(app, Screen::History);
   app.data.history = history_tracks();
 }
 
-/// Profil de la capture 11a : celui de 04a (rien en lecture), « Playback queue » ouverte, file vide.
+/// Profile of capture 11a: that of 04a (nothing playing), "Playback queue" open, empty queue.
 fn queue_capture(app: &mut App) {
   view_capture(app, Screen::Queue);
   nothing_playing(app);
 }
 
-/// File de 13 titres (ceux de l'historique de 10) pour les états de la vue non capturés.
+/// Queue of 13 tracks (those of the history of 10) for the states of the view not captured.
 fn queue_filled(app: &mut App) {
   queue_capture(app);
   app.player.queue = history_tracks()[..13].to_vec();
 }
 
-/// Profil de la capture 11b : page de Daft Punk, premier titre en lecture, panneau ouvert sur « Queue ».
+/// Profile of capture 11b: Daft Punk page, first track playing, panel open on "Queue".
 fn queue_panel_capture(app: &mut App) {
   artist_capture(app);
   app.lyrics.panel_open = false;
@@ -1941,20 +1942,20 @@ fn queue_panel_capture(app: &mut App) {
 
 fn scenes() -> Vec<Scene> {
   vec![
-    // Accueil au lancement, rien en lecture (captures 01).
-    ("01-accueil", |app| {
+    // Home at launch, nothing playing (captures 01).
+    ("01-home", |app| {
       go(app, Screen::Home);
       nothing_playing(app);
       app.lyrics.panel_open = true;
     }),
-    // Accueil pendant la lecture d'un titre (captures 01b).
-    ("01b-accueil-lecture", |app| {
+    // Home while a track plays (captures 01b).
+    ("01b-home-playback", |app| {
       go(app, Screen::Home);
       app.lyrics.lyrics = None;
       app.lyrics.panel_open = true;
     }),
-    // Premier chargement : ni vague, ni mix, ni tendances en cache. Non capturé par `ui-reference`.
-    ("01c-accueil-chargement", |app| {
+    // First load: no wave, no mix, no trends in cache. Not captured by `ui-reference`.
+    ("01c-home-loading", |app| {
       go(app, Screen::Home);
       nothing_playing(app);
       app.lyrics.panel_open = true;
@@ -1966,8 +1967,8 @@ fn scenes() -> Vec<Scene> {
       app.ui.home.mixes_planned = 5;
       app.data.daily_mixes = Some(DailyMixes::default());
     }),
-    // Riff vierge : aucune donnée, encart d'import visible. Non capturé par `ui-reference`.
-    ("01d-accueil-vierge", |app| {
+    // Blank Riff: no data, import box visible. Not captured by `ui-reference`.
+    ("01d-home-blank", |app| {
       go(app, Screen::Home);
       nothing_playing(app);
       app.lyrics.panel_open = true;
@@ -1978,47 +1979,45 @@ fn scenes() -> Vec<Scene> {
       app.ui.home.wave.clear();
       app.ui.home.trending.clear();
     }),
-    // Pointeur sur une carte de « Pour toi » (levée de 2 px) : `08a-survol-carte` n'existe pas pour l'accueil.
-    ("01e-accueil-survol-carte", |app| {
+    // Pointer on a card of "For you" (2 px lift): `08a-card-hover` does not exist for home.
+    ("01e-home-card-hover", |app| {
       go(app, Screen::Home);
       nothing_playing(app);
       app.lyrics.panel_open = true;
       app.ui.home.hover = Some((HomeRow::Made, 2));
     }),
-    // Pointeur sur une tuile de « Accueil ».
-    ("01f-accueil-survol-tuile", |app| {
+    // Pointer on a tile of "Home".
+    ("01f-home-hover-tile", |app| {
       go(app, Screen::Home);
       nothing_playing(app);
       app.lyrics.panel_open = true;
       app.ui.home.hover = Some((HomeRow::Quick, 1));
     }),
-    // Rangées qui débordent : fondu de droite de `fade_strip` (angle du dégradé).
-    ("01g-accueil-fondu-rangee", |app| {
+    // Overflowing rows: right fade of `fade_strip` (gradient angle).
+    ("01g-home-fade-row", |app| {
       go(app, Screen::Home);
       nothing_playing(app);
       app.lyrics.panel_open = true;
     }),
-    // « Mes fichiers » en lecture, données du banc (les captures vides sont 04e).
-    ("04e8-mes-fichiers-en-lecture", |app| {
-      go(app, Screen::Library)
-    }),
-    ("04-titres-aimes", |app| go(app, Screen::Liked)),
+    // "My files" playing, bench data (the empty captures are 04e).
+    ("04e8-my-files-playing", |app| go(app, Screen::Library)),
+    ("04-liked-tracks", |app| go(app, Screen::Liked)),
     ("05-playlists", |app| go(app, Screen::Playlists)),
-    // Ancre 07 : scènes du détail de playlist (07*) à insérer juste sous cette ligne.
+    // Anchor 07: playlist detail scenes (07*) to insert right below this line.
     ("07-playlist-detail", playlist_capture),
-    // Ancre 11 : scènes de la file d'attente, vue et panneau (11*) à insérer juste sous cette ligne.
-    ("11a-file-attente", queue_capture),
-    // Panneau flottant ouvert sur la page de Daft Punk (capture 11b).
-    ("11b-file-attente-panneau", queue_panel_capture),
-    // File de 13 titres, rien en lecture. Non capturé par `ui-reference`.
-    ("11c-file-attente-liste", queue_filled),
-    // Survol de la troisième ligne : fond de survol et bouton de retrait. Non capturé.
-    ("11d-file-attente-survol", |app| {
+    // Anchor 11: queue scenes, view and panel (11*) to insert right below this line.
+    ("11a-queue", queue_capture),
+    // Floating panel open on the Daft Punk page (capture 11b).
+    ("11b-queue-panel", queue_panel_capture),
+    // Queue of 13 tracks, nothing playing. Not captured by `ui-reference`.
+    ("11c-queue-list", queue_filled),
+    // Hover on the third line: hover background and remove button. Not captured.
+    ("11d-queue-hover", |app| {
       queue_filled(app);
       app.ui.row_hover = Some((riff_app::ui::ListId::Queue, 2));
     }),
-    // La troisième ligne est en lecture. Non capturé.
-    ("11e-file-attente-en-lecture", |app| {
+    // The third line is playing. Not captured.
+    ("11e-queue-playing", |app| {
       queue_filled(app);
       app.player.current = Some(app.player.queue[2].clone());
       app.player.index = Some(2);
@@ -2029,55 +2028,55 @@ fn scenes() -> Vec<Scene> {
         ..Playback::default()
       };
     }),
-    // Panneau ouvert, rien en lecture : « Nothing is playing ». Non capturé.
-    ("11f-panneau-sans-lecture", |app| {
+    // Panel open, nothing playing: "Nothing is playing". Not captured.
+    ("11f-panel-no-playback", |app| {
       queue_capture(app);
       app.ui.queue_panel.open = true;
     }),
-    // Dernier titre de la file en lecture : « Nothing queued next ». Non capturé.
-    ("11g-panneau-fin-de-file", |app| {
+    // Last track of the queue playing: "Nothing queued next". Not captured.
+    ("11g-panel-end-of-queue", |app| {
       queue_panel_capture(app);
       app.player.index = Some(7);
       app.player.current = Some(app.player.queue[7].clone());
     }),
-    // Onglet « Recently played » avec l'historique. Non capturé (`ui-reference`, section « Non capturé »).
-    ("11h-panneau-recemment-joues", |app| {
+    // "Recently played" tab with the history. Not captured (`ui-reference`, section "Not captured").
+    ("11h-panel-recently-played", |app| {
       queue_panel_capture(app);
       app.data.history = history_tracks();
       app.ui.queue_panel.tab = riff_app::ui::QueueTab::Recent;
     }),
-    // Onglet « Recently played » sans historique : « Nothing played yet ». Non capturé.
-    ("11i-panneau-recemment-vide", |app| {
+    // "Recently played" tab without history: "Nothing played yet". Not captured.
+    ("11i-panel-recently-empty", |app| {
       queue_panel_capture(app);
       app.data.history.clear();
       app.ui.queue_panel.tab = riff_app::ui::QueueTab::Recent;
     }),
-    // Ancre 08 : scènes de l'album (08*) à insérer juste sous cette ligne.
-    // Capture `08-album` : Random Access Memories, 13 titres, bouton d'enregistrement masqué (`riff_show_albums` à 0).
+    // Anchor 08: album scenes (08*) to insert right below this line.
+    // Capture `08-album`: Random Access Memories, 13 tracks, save button hidden (`riff_show_albums` at 0).
     ("08-album", |app| open_album(app, true)),
-    // Pointeur sur la troisième ligne : fond `surface-container-high` et bouton favori. Non capturé.
-    ("08b-album-survol-ligne", |app| {
+    // Pointer on the third line: `surface-container-high` background and favorite button. Not captured.
+    ("08b-album-hover-line", |app| {
       open_album(app, true);
       app.ui.row_hover = Some((ListId::Album, 2));
     }),
-    // `riff_show_albums` à 1, album pas encore enregistré : cœur vide à la suite des détails. Non capturé.
-    ("08c-album-enregistrer", |app| {
+    // `riff_show_albums` at 1, album not yet saved: empty heart after the details. Not captured.
+    ("08c-album-save", |app| {
       open_album(app, true);
       app.settings.show_albums = true;
     }),
-    // Album enregistré : cœur plein. Non capturé.
-    ("08d-album-enregistre", |app| {
+    // Album saved: filled heart. Not captured.
+    ("08d-album-saved", |app| {
       open_album(app, true);
       app.settings.show_albums = true;
       let album = app.ui.album.album.clone();
       app.data.saved_albums.insert(0, album);
     }),
-    // Un titre de l'album en cours de lecture : barres et titre `primary`. Non capturé.
-    ("08e-album-lecture", open_album_playing),
-    // Titres demandés au serveur, pas encore là : `.g-spinner` sous la pochette. Non capturé.
-    ("08f-album-chargement", |app| open_album(app, false)),
-    // Le serveur répond sans titre : `Failed to load album` en couleur d'erreur. Non capturé.
-    ("08g-album-erreur", |app| {
+    // A track of the album playing: bars and `primary` title. Not captured.
+    ("08e-album-playback", open_album_playing),
+    // Tracks requested from the server, not there yet: `.g-spinner` under the cover. Not captured.
+    ("08f-album-loading", |app| open_album(app, false)),
+    // The server answers without tracks: `Failed to load album` in error color. Not captured.
+    ("08g-album-error", |app| {
       open_album(app, false);
       let run = app.ui.album.run;
       app.update(Message::Ui(UiMessage::Reply(
@@ -2085,37 +2084,37 @@ fn scenes() -> Vec<Scene> {
         Ok(serde_json::json!({ "success": false, "error": "Failed to load album tracks" })),
       )));
     }),
-    // Album local sans pochette : aplat `surface-container` à la place de l'image, aucun fond flou. Non capturé.
-    ("08h-album-local-sans-pochette", |app| {
+    // Local album without cover: `surface-container` flat fill in place of the image, no blurred background. Not captured.
+    ("08h-album-local-no-cover", |app| {
       nothing_playing(app);
       app.lyrics.panel_open = true;
       app.data.local_files = (0..5)
         .map(|n| Track {
-          album: Some("Démos 2024".to_string()),
+          album: Some("Demos 2024".to_string()),
           cover: None,
           thumbnail: None,
           ..track(30 + n)
         })
         .collect();
       app.update(Message::Ui(UiMessage::OpenLocalAlbum(
-        "Démos 2024".to_string(),
+        "Demos 2024".to_string(),
       )));
     }),
-    // Mix quotidien non noté : mosaïque 2 x 2, artistes en texte simple, pastille « Do you like these tracks? ». Non capturé.
-    ("08i-album-mix-quotidien", |app| {
+    // Unrated daily mix: 2 x 2 mosaic, artists in plain text, "Do you like these tracks?" badge. Not captured.
+    ("08i-album-mix-daily", |app| {
       nothing_playing(app);
       app.lyrics.panel_open = true;
       app.update(Message::Ui(UiMessage::OpenMix(0)));
     }),
-    // Mix déjà noté : la pastille disparaît. Non capturé.
+    // Mix already rated: the badge disappears. Not captured.
     ("08j-album-mix-note", |app| {
       nothing_playing(app);
       app.lyrics.panel_open = true;
       app.update(Message::Ui(UiMessage::OpenMix(0)));
       app.update(Message::Ui(UiMessage::RateMix(true)));
     }),
-    // Titre et artistes longs : le titre passe sur trois lignes, les artistes à la ligne. Non capturé.
-    ("08k-album-titre-long", |app| {
+    // Long track and artists: the track runs on three lines, the artists on new lines. Not captured.
+    ("08k-album-track-long", |app| {
       open_album(app, true);
       app.ui.album.album.title = Some(
         "Random Access Memories (Drumless Edition) (Deluxe Anniversary Collector Box Set)"
@@ -2124,32 +2123,32 @@ fn scenes() -> Vec<Scene> {
       app.ui.album.album.artist =
         Some("Daft Punk, Pharrell Williams, Nile Rodgers & Julian Casablancas".to_string());
     }),
-    ("13a-paroles-panneau", |app| {
+    ("13a-lyrics-panel", |app| {
       go(app, Screen::Home);
       app.lyrics.panel_open = true;
     }),
-    // Ancre 09 : scènes de la page artiste (09*) à insérer juste sous cette ligne.
-    ("09-artiste", artist_capture),
-    // Pointeur sur la deuxième ligne : fond de survol, bouton « ... » inchangé.
-    ("09b-artiste-survol-titre", |app| {
+    // Anchor 09: artist page scenes (09*) to insert right below this line.
+    ("09-artist", artist_capture),
+    // Pointer on the second line: hover background, "..." button unchanged.
+    ("09b-artist-hover-track", |app| {
       artist_capture(app);
       app.ui.row_hover = Some((ListId::Artist, 1));
     }),
-    // Onglet Albums : non capturé par `ui-reference` (INDEX.md, « Non capturé »), rendu d'après styles.css.
-    ("09c-artiste-onglet-albums", |app| {
+    // Albums tab: not captured by `ui-reference` (INDEX.md, "Not captured"), rendered from styles.css.
+    ("09c-artist-tab-albums", |app| {
       artist_capture(app);
       app.ui.artist.tab = ArtistTab::Albums;
     }),
-    // Onglet Albums, pointeur sur la troisième carte : levée de 2 px.
-    ("09d-artiste-albums-survol-carte", |app| {
+    // Albums tab, pointer on the third card: 2 px lift.
+    ("09d-artist-albums-card-hover", |app| {
       artist_capture(app);
       app.ui.artist.tab = ArtistTab::Albums;
       app.ui.card_hover = Some((CardGrid::Artist, 2));
     }),
-    // Troisième titre en lecture : titre en `primary`, fond `surface-container-high`.
-    ("09e-artiste-en-lecture", artist_playing),
-    // Réponse du serveur attendue : chargeur, onglets masqués, aucun auditeur.
-    ("09f-artiste-chargement", |app| {
+    // Third track playing: `primary` title, `surface-container-high` background.
+    ("09e-artist-playing", artist_playing),
+    // Expected server response: loader, tabs hidden, no listener.
+    ("09f-artist-loading", |app| {
       artist_capture(app);
       let view = &mut app.ui.artist;
       *view = ArtistView {
@@ -2158,8 +2157,8 @@ fn scenes() -> Vec<Scene> {
         ..ArtistView::default()
       };
     }),
-    // Échec de `/api/artist` : « No tracks found for this artist. », sans bannière.
-    ("09g-artiste-erreur", |app| {
+    // `/api/artist` failure: "No tracks found for this artist.", without banner.
+    ("09g-artist-error", |app| {
       artist_capture(app);
       let view = &mut app.ui.artist;
       *view = ArtistView {
@@ -2168,26 +2167,26 @@ fn scenes() -> Vec<Scene> {
         ..ArtistView::default()
       };
     }),
-    // Aucune bannière ni avatar : fond `primary-container` vers `surface`.
-    ("09h-artiste-sans-image", |app| {
+    // No banner or avatar: `primary-container` to `surface` background.
+    ("09h-artist-no-image", |app| {
       artist_capture(app);
       app.ui.artist.banner = None;
       app.ui.artist.avatar = None;
     }),
-    // « Show all » ouvert : les huit titres et « Show less ».
-    ("09i-artiste-tout-afficher", |app| {
+    // "Show all" open: the eight tracks and "Show less".
+    ("09i-artist-all-show", |app| {
       artist_capture(app);
       app.ui.artist.expanded = true;
     }),
-    // Artiste suivi et bloqué : « Following » en `primary`, « Blocked » sur fond rouge à 15 %.
-    ("09j-artiste-suivi-bloque", |app| {
+    // Followed and blocked artist: "Following" in `primary`, "Blocked" on a red 15% background.
+    ("09j-artist-followed-blocked", |app| {
       artist_capture(app);
       let name = app.ui.artist.name.clone();
       app.data.toggle_follow(&name, None, None);
       app.data.toggle_block_artist(&name);
     }),
-    // Artiste sans album ni biographie ni coche, quatre titres : pas d'onglets, pas de « Show all ».
-    ("09k-artiste-sans-albums", |app| {
+    // Artist without album, biography or check, four tracks: no tabs, no "Show all".
+    ("09k-artist-no-albums", |app| {
       artist_capture(app);
       let view = &mut app.ui.artist;
       view.albums.clear();
@@ -2195,66 +2194,66 @@ fn scenes() -> Vec<Scene> {
       view.verified = false;
       view.tracks.truncate(4);
     }),
-    // Boutons Follow et Block sans « riff_highlight_buttons » : Follow prend le style des autres pastilles.
-    ("09l-artiste-sans-bouton-colore", |app| {
+    // Follow and Block buttons without `riff_highlight_buttons`: Follow takes the style of the other pills.
+    ("09l-artist-no-colored-button", |app| {
       artist_capture(app);
       app.settings.highlight_buttons = false;
     }),
-    // Ancre 15 : scènes de la lecture plein écran karaoké (15*) à insérer juste sous cette ligne.
-    ("15-paroles-plein-ecran", |app| {
+    // Anchor 15: karaoke full-screen playback scenes (15*) to insert right below this line.
+    ("15-lyrics-fullscreen", |app| {
       karaoke_capture(app, Some(karaoke_lrc()))
     }),
-    // Souris bougée : les boutons du coin haut droit sont visibles (`tv-idle` absent), titre à pleine opacité.
-    ("15b-paroles-plein-ecran-commandes", |app| {
+    // Mouse moved: the top-right corner buttons are visible (`tv-idle` absent), title at full opacity.
+    ("15b-lyrics-fullscreen-controls", |app| {
       karaoke_capture(app, Some(karaoke_lrc()));
       app.lyrics.tvk_idle = false;
     }),
-    // Lecture en pause : bouton de 56 px, rayon 28.
-    ("15c-paroles-plein-ecran-pause", |app| {
+    // Playback paused: 56 px button, radius 28.
+    ("15c-lyrics-fullscreen-pause", |app| {
       karaoke_capture(app, Some(karaoke_lrc()));
       app.playback.is_playing = false;
     }),
-    // Paroles sans temps : aucune ligne active, toutes à l'opacité de repos.
-    ("15d-paroles-plein-ecran-non-synchronisees", |app| {
+    // Lyrics without timing: no active line, all at rest opacity.
+    ("15d-lyrics-fullscreen-unsynced", |app| {
       let plain = (1..=6)
-        .map(|n| format!("Ligne du banc numéro {n}"))
+        .map(|n| format!("Bench line number {n}"))
         .collect::<Vec<_>>()
         .join("\n");
       karaoke_capture(app, Some(plain));
     }),
-    // Sans paroles : `tv-nolyrics`, colonne centrée, pochette de 36vh, barres.
-    ("15e-plein-ecran-sans-paroles", |app| {
+    // Without lyrics: `tv-nolyrics`, centered column, cover of 36vh, bars.
+    ("15e-fullscreen-without-lyrics", |app| {
       karaoke_capture(app, None)
     }),
-    // Paroles en cours de chargement : même vue que sans paroles.
-    ("15f-plein-ecran-chargement", |app| {
+    // Lyrics loading: same view as without lyrics.
+    ("15f-fullscreen-loading", |app| {
       karaoke_capture(app, None);
       app.lyrics.loading = true;
     }),
-    // Mode pochette (`#btn-tvk-cover-mode`) : pochette de 48vh.
-    ("15g-plein-ecran-mode-pochette", |app| {
+    // Cover mode (`#btn-tvk-cover-mode`): cover of 48vh.
+    ("15g-fullscreen-mode-cover", |app| {
       karaoke_capture(app, Some(karaoke_lrc()));
       app.settings.visual.tvk_cover_mode = true;
     }),
-    // Ancre 14 : scènes du menu contextuel d'un titre (14*) à insérer juste sous cette ligne.
-    // Menu contextuel ouvert depuis la page artiste, un titre en lecture (capture 14).
-    ("14-menu-contextuel-titre", context_menu_artist),
-    // Menu contextuel ouvert depuis Titres aimés, rien en lecture (capture 14b).
-    ("14b-menu-contextuel-titre-aimes", context_menu_liked),
-    // Ancre 10 : scènes de l'historique (10*) à insérer juste sous cette ligne.
-    ("10-historique", history_capture),
-    // Survol de la troisième ligne : fond de survol, actions visibles.
-    ("10b-historique-survol", |app| {
+    // Anchor 14: track context menu scenes (14*) to insert right below this line.
+    // Context menu opened from the artist page, one track playing (capture 14).
+    ("14-context-menu-track", context_menu_artist),
+    // Context menu opened from Liked tracks, nothing playing (capture 14b).
+    ("14b-context-menu-track-liked", context_menu_liked),
+    // Anchor 10: history scenes (10*) to insert right below this line.
+    ("10-history", history_capture),
+    // Hover on the third line: hover background, actions visible.
+    ("10b-history-hover", |app| {
       history_capture(app);
       app.ui.row_hover = Some((riff_app::ui::ListId::History, 2));
     }),
-    // Historique vide : « No tracks to show » (`renderTracks`, contexte `history`).
-    ("10c-historique-vide", |app| {
+    // Empty history: "No tracks to show" (`renderTracks`, `history` context).
+    ("10c-history-empty", |app| {
       history_capture(app);
       app.data.history.clear();
     }),
-    // La troisième ligne est en lecture.
-    ("10d-historique-en-lecture", |app| {
+    // The third line is playing.
+    ("10d-history-playing", |app| {
       history_capture(app);
       app.player.current = Some(app.data.history[2].clone());
       app.player.queue = app.data.history[..13].to_vec();
@@ -2266,99 +2265,99 @@ fn scenes() -> Vec<Scene> {
         ..Playback::default()
       };
     }),
-    // Ancre 21 : scènes des réglages, cadre et catégories (21* à 31*) à insérer juste sous cette ligne.
-    ("21-reglages-interface", |app| {
+    // Anchor 21: settings scenes, frame and categories (21* to 31*) to insert right below this line.
+    ("21-settings-interface", |app| {
       settings(app, Category::Interface)
     }),
-    // Défilements de `.settings-pane` (captures 21-p2 à 21-p6) : 638 px par page.
-    ("21b-reglages-interface-p2", |app| {
+    // Scrolls of `.settings-pane` (captures 21-p2 to 21-p6): 638 px per page.
+    ("21b-settings-interface-p2", |app| {
       settings(app, Category::Interface)
     }),
-    ("21c-reglages-interface-p3", |app| {
+    ("21c-settings-interface-p3", |app| {
       settings(app, Category::Interface)
     }),
-    ("21d-reglages-interface-p4", |app| {
+    ("21d-settings-interface-p4", |app| {
       settings(app, Category::Interface)
     }),
-    ("21e-reglages-interface-p5", |app| {
+    ("21e-settings-interface-p5", |app| {
       settings(app, Category::Interface)
     }),
-    ("21f-reglages-interface-p6", |app| {
+    ("21f-settings-interface-p6", |app| {
       settings(app, Category::Interface)
     }),
-    ("22-reglages-theme", |app| settings(app, Category::Theme)),
-    ("22b-reglages-theme-p2", |app| {
+    ("22-settings-theme", |app| settings(app, Category::Theme)),
+    ("22b-settings-theme-p2", |app| {
       settings(app, Category::Theme)
     }),
-    ("22c-reglages-theme-p3", |app| {
+    ("22c-settings-theme-p3", |app| {
       settings(app, Category::Theme)
     }),
-    // Mode automatique : « Intensity » et « Brightness » sont grisées (cible 22-p1).
-    ("22d-reglages-theme-auto", |app| {
+    // Automatic mode: "Intensity" and "Brightness" are greyed out (target 22-p1).
+    ("22d-settings-theme-auto", |app| {
       settings(app, Category::Theme);
       app.update(Message::Settings(SettingsMessage::SetText(
         TextKey::ThemeMode,
         "auto".to_string(),
       )));
     }),
-    ("23-reglages-bandeaux", |app| {
+    ("23-settings-banners", |app| {
       settings(app, Category::Banners)
     }),
-    ("23b-reglages-bandeaux-p2", |app| {
+    ("23b-settings-banners-p2", |app| {
       settings(app, Category::Banners)
     }),
-    ("24-reglages-titres", |app| settings(app, Category::Tracks)),
-    ("24b-reglages-titres-p2", |app| {
+    ("24-settings-tracks", |app| settings(app, Category::Tracks)),
+    ("24b-settings-tracks-p2", |app| {
       settings(app, Category::Tracks)
     }),
-    ("24c-reglages-titres-p3", |app| {
+    ("24c-settings-tracks-p3", |app| {
       settings(app, Category::Tracks)
     }),
-    ("24d-reglages-titres-p4", |app| {
+    ("24d-settings-tracks-p4", |app| {
       settings(app, Category::Tracks)
     }),
-    ("25-reglages-integrations", |app| {
+    ("25-settings-integrations", |app| {
       settings(app, Category::Integrations)
     }),
-    ("25b-reglages-integrations-p2", |app| {
+    ("25b-settings-integrations-p2", |app| {
       settings(app, Category::Integrations)
     }),
-    ("26-reglages-stockage", |app| {
+    ("26-settings-storage", |app| {
       settings(app, Category::Storage);
       storage_state(app);
     }),
-    // Capture 26-p2 : le panneau ne défile que de 16 px, il reste calé en bas.
-    ("26b-reglages-stockage-p2", |app| {
+    // Capture 26-p2: the panel scrolls only 16 px, it stays stuck at the bottom.
+    ("26b-settings-storage-p2", |app| {
       settings(app, Category::Storage);
       storage_state(app);
     }),
-    // Section Avancé dépliée (`riff_adv_open`) : captures 27-p1 à 27-p4.
-    ("27-reglages-avance", |app| {
+    // Advanced section expanded (`riff_adv_open`): captures 27-p1 to 27-p4.
+    ("27-settings-advanced", |app| {
       settings(app, Category::Advanced);
       app.settings.adv_open = true;
     }),
-    ("27b-reglages-avance-p2", |app| {
+    ("27b-settings-advanced-p2", |app| {
       settings(app, Category::Advanced);
       app.settings.adv_open = true;
     }),
-    ("27c-reglages-avance-p3", |app| {
+    ("27c-settings-advanced-p3", |app| {
       settings(app, Category::Advanced);
       app.settings.adv_open = true;
     }),
-    ("27d-reglages-avance-p4", |app| {
+    ("27d-settings-advanced-p4", |app| {
       settings(app, Category::Advanced);
       app.settings.adv_open = true;
     }),
-    // Section repliée : l'état d'un Riff vierge.
-    ("27e-reglages-avance-replie", |app| {
+    // Collapsed section: the state of a blank Riff.
+    ("27e-settings-advanced-collapsed", |app| {
       settings(app, Category::Advanced)
     }),
-    ("28-reglages-apropos", |app| settings(app, Category::About)),
-    ("29-reglages-themes-perso", |app| {
+    ("28-settings-about", |app| settings(app, Category::About)),
+    ("29-settings-themes-custom", |app| {
       settings(app, Category::CustomThemes)
     }),
-    // Capture 30 : un plugin d'exemple, désactivé.
-    ("30-reglages-plugins", |app| {
+    // Capture 30: a sample plugin, disabled.
+    ("30-settings-plugins", |app| {
       settings(app, Category::Plugins);
       app.plugins.entries = vec![riff_plugins::PluginEntry {
         file: "hello.rhai".to_string(),
@@ -2375,43 +2374,45 @@ fn scenes() -> Vec<Scene> {
         },
       }];
     }),
-    ("30b-reglages-plugins-vide", |app| {
+    ("30b-settings-plugins-empty", |app| {
       settings(app, Category::Plugins)
     }),
-    ("31-reglages-compte", |app| settings(app, Category::Account)),
-    ("31b-reglages-compte-p2", |app| {
+    ("31-settings-account", |app| {
       settings(app, Category::Account)
     }),
-    ("31c-reglages-compte-nav", |app| {
+    ("31b-settings-account-p2", |app| {
       settings(app, Category::Account)
     }),
-    // Ancre 32 : scènes de la fenêtre Audio (32*) à insérer juste sous cette ligne.
-    // Captures `32a` à `32e` de `ui-reference` : album en lecture, panneau de droite ouvert, fenêtre Audio sur l'onglet voulu.
-    ("32a-audio-ameliorateur", |app| {
+    ("31c-settings-account-nav", |app| {
+      settings(app, Category::Account)
+    }),
+    // Anchor 32: Audio window scenes (32*) to insert right below this line.
+    // Captures `32a` to `32e` of `ui-reference`: album playing, right panel open, Audio window on the wanted tab.
+    ("32a-audio-enhancer", |app| {
       audio_open(app, AudioTab::Enhance);
     }),
-    ("32b-audio-vitesse", |app| {
+    ("32b-audio-speed", |app| {
       audio_open(app, AudioTab::Tempo);
     }),
-    ("32c-audio-effets", |app| {
+    ("32c-audio-effects", |app| {
       audio_open(app, AudioTab::Effects);
     }),
-    ("32d-audio-egaliseur", |app| {
+    ("32d-audio-equalizer", |app| {
       audio_open(app, AudioTab::Equalizer);
     }),
-    ("32e-audio-dormir", |app| {
+    ("32e-audio-sleep", |app| {
       audio_open(app, AudioTab::Sleep);
     }),
-    // Haute qualité allumée : moteur et trois curseurs. Non capturé.
-    ("32f-audio-ameliorateur-actif", |app| {
+    // High quality on: engine and three sliders. Not captured.
+    ("32f-audio-enhancer-active", |app| {
       audio_open(app, AudioTab::Enhance);
       app.settings.sound.hq_enabled = true;
       app.settings.sound.hq.vocal = 12.0;
       app.settings.sound.hq.bass = -20.0;
       app.data.normalize = true;
     }),
-    // Réglages touchés : vitesse, hauteur et gain. Non capturé.
-    ("32g-audio-vitesse-reglee", |app| {
+    // Settings touched: speed, pitch and gain. Not captured.
+    ("32g-audio-speed-set", |app| {
       audio_open(app, AudioTab::Tempo);
       let live = &mut app.ui.audio.live;
       live.speed = 1.35;
@@ -2419,86 +2420,85 @@ fn scenes() -> Vec<Scene> {
       live.pitch = 3.0;
       live.volume = 1.25;
     }),
-    // Effets et égaliseur touchés. Non capturé.
-    ("32h-audio-effets-regles", |app| {
+    // Effects and equalizer touched. Not captured.
+    ("32h-audio-effects-set", |app| {
       audio_open(app, AudioTab::Effects);
       let live = &mut app.ui.audio.live;
       live.reverb = 65.0;
       live.distortion = 30.0;
       live.echo = 15.0;
     }),
-    ("32i-audio-egaliseur-regle", |app| {
+    ("32i-audio-equalizer-set", |app| {
       audio_open(app, AudioTab::Equalizer);
       let live = &mut app.ui.audio.live;
       live.eq.low = 4.0;
       live.eq.high = -3.0;
       live.eq_bands = [4.0, 3.0, 1.0, 0.0, -2.0, -4.0, 0.0, 2.0, 5.0, 8.0];
     }),
-    // Minuterie de 15 minutes en cours : compte à rebours en couleur primaire, bouton actif. Non capturé.
-    ("32j-audio-dormir-actif", |app| {
+    // 15-minute timer running: countdown in primary color, active button. Not captured.
+    ("32j-audio-sleep-active", |app| {
       audio_open(app, AudioTab::Sleep);
       app.ui.audio.sleep = SleepTimer::Minutes {
         minutes: 15,
         ends_at: std::time::Instant::now() + Duration::from_secs(14 * 60 + 30),
       };
     }),
-    // Onglet Output de riff-rs, absent de Riff : préréglages, sortie, fondu enchaîné. Non capturé.
-    ("32k-audio-sortie", |app| {
+    // Output tab of riff-rs, absent from Riff: presets, output, crossfade. Not captured.
+    ("32k-audio-out", |app| {
       audio_open(app, AudioTab::Output);
     }),
-    ("12-barre-lecture-pleine", |app| go(app, Screen::Home)),
-    // Barre à l'arrêt, mélange actif, survol de la barre : temps affichés.
-    ("12g-barre-arret-survol", |app| {
+    ("12-bar-playback-full", |app| go(app, Screen::Home)),
+    // Bar stopped, mix active, hover on the bar: times displayed.
+    ("12g-bar-stop-hover", |app| {
       go(app, Screen::Home);
       app.playback.is_playing = false;
       app.player.shuffle = true;
     }),
-    // Lecture en cours, répétition active, pochette carrée (réglage `m3_cover` coupé).
-    ("12h-barre-pochette-carree", |app| {
+    // Playback in progress, repeat active, square cover (`m3_cover` setting off).
+    ("12h-bar-cover-square", |app| {
       go(app, Screen::Home);
       app.player.repeat = true;
       app.settings.visual.m3_cover = false;
     }),
-    // Titre trop long : fondu de droite de `fade_right` (24 derniers pixels).
-    ("12i-barre-titre-long", |app| {
+    // Track too long: right fade of `fade_right` (last 24 pixels).
+    ("12i-bar-track-long", |app| {
       go(app, Screen::Home);
       if let Some(track) = app.player.current.as_mut() {
         track.title = Some(
-          "Un titre vraiment beaucoup trop long pour tenir dans la barre de lecture de Riff"
-            .to_string(),
+          "A track title that is really much too long to fit in the Riff playback bar".to_string(),
         );
       }
     }),
-    // Panneau droit sans titre en cours : `#right-panel.lyrics-empty` au lancement (captures 01).
-    ("12-panneau-sans-lecture", |app| {
+    // Right panel with no track playing: `#right-panel.lyrics-empty` at launch (captures 01).
+    ("12-panel-no-playback", |app| {
       go(app, Screen::Home);
       nothing_playing(app);
       app.lyrics.panel_open = true;
     }),
-    // Titre en cours sans paroles : pochette centrée (captures 01b).
-    ("12b-panneau-lecture", |app| {
+    // Track playing without lyrics: cover centered (captures 01b).
+    ("12b-panel-playback", |app| {
       go(app, Screen::Home);
       app.lyrics.lyrics = None;
       app.lyrics.panel_open = true;
     }),
-    // Paroles synchronisées : pochette en haut, lignes dessous (captures 13a).
-    ("12c-panneau-paroles", |app| {
+    // Synced lyrics: cover at the top, lines below (captures 13a).
+    ("12c-panel-lyrics", |app| {
       go(app, Screen::Home);
       app.lyrics.panel_open = true;
     }),
-    // Panneau masqué par `#btn-toggle-lyrics-panel` : l'écart de la grille reste (captures 13b).
-    ("12d-panneau-masque", |app| {
+    // Panel hidden by `#btn-toggle-lyrics-panel`: the grid gap remains (captures 13b).
+    ("12d-panel-masked", |app| {
       go(app, Screen::Home);
       app.lyrics.panel_open = false;
     }),
-    // Commandes du pointeur (`.rp-controls-visible`) : non capturées par `ui-reference`.
-    ("12e-panneau-commandes", |app| {
+    // Pointer controls (`.rp-controls-visible`): not captured by `ui-reference`.
+    ("12e-panel-controls", |app| {
       go(app, Screen::Home);
       app.lyrics.panel_open = true;
       app.ui.panel_controls.visible = true;
     }),
-    // Bannière activée (`riff_adv_track_banners`, coupée par défaut) : non capturée par `ui-reference`.
-    ("12f-panneau-banniere", |app| {
+    // Banner enabled (`riff_adv_track_banners`, off by default): not captured by `ui-reference`.
+    ("12f-panel-banner", |app| {
       go(app, Screen::Home);
       app.lyrics.panel_open = true;
       app.settings.visual.track_banners = true;
@@ -2512,8 +2512,8 @@ fn scenes() -> Vec<Scene> {
   ]
 }
 
-/// Réglages du profil des captures de `ui-reference` (`storage.json` : accent `#7342d7`, luminosité 66,
-/// intensité 85, mode `auto`), pas ceux d'un Riff vierge.
+/// Settings of the profile of the `ui-reference` captures (`storage.json`: accent `#7342d7`, brightness 66,
+/// intensity 85, mode `auto`), not those of a blank Riff.
 fn captured_settings() -> NativeSettings {
   NativeSettings {
     theme_accent: "#7342D7".to_string(),
@@ -2523,13 +2523,13 @@ fn captured_settings() -> NativeSettings {
 }
 
 fn settings(app: &mut App, category: Category) {
-  // La fenêtre se pose sur la page d'où l'on vient : l'album de la capture (`ui-reference/screens/21*.png`).
+  // The window is set on the page it comes from: the album of the capture (`ui-reference/screens/21*.png`).
   open_album(app, true);
   go(app, Screen::Settings);
   app.update(Message::Settings(SettingsMessage::OpenCategory(category)));
 }
 
-/// Stockage de la capture 26 : outils installés, dossiers par défaut du profil capturé.
+/// Storage of capture 26: installed tools, default folders of the captured profile.
 fn storage_state(app: &mut App) {
   let manage = &mut app.ui.manage;
   manage.tools.status.ytdlp = true;
@@ -2547,7 +2547,7 @@ fn sizes() -> Vec<(Size, &'static str)> {
 }
 
 #[test]
-#[ignore = "banc de rendu : voir l'en-tête du fichier"]
+#[ignore = "render bench: see the header of the file"]
 fn write_screen_snapshots() {
   for (size, suffix) in sizes() {
     for (name, prepare) in scenes() {
@@ -2556,7 +2556,7 @@ fn write_screen_snapshots() {
       prepare(&mut app);
       render_scene(&mut app, &format!("{name}{suffix}"), size);
     }
-    // Champ de recherche avec le focus : clic au centre de la pastille (960 px, 68 px à l'échelle 1).
+    // Search field with focus: click on the center of the pill (960 px, 68 px at scale 1).
     let (x, y) = (size.width / 2.0, size.height * 68.0 / 1080.0);
     let focus = |sim: &mut Simulator<'_, Message>| {
       sim.point_at(Point::new(x, y));
@@ -2565,12 +2565,7 @@ fn write_screen_snapshots() {
     let mut app = base_app();
     resize(&mut app, size);
     go(&mut app, Screen::Home);
-    render_with(
-      &mut app,
-      &format!("02b-recherche-focus{suffix}"),
-      size,
-      focus,
-    );
+    render_with(&mut app, &format!("02b-search-focus{suffix}"), size, focus);
     for (name, prepare) in result_scenes() {
       let mut app = base_app();
       resize(&mut app, size);
@@ -2633,8 +2628,8 @@ fn write_screen_snapshots() {
       prepare(&mut app);
       render_with(&mut app, &format!("{name}{suffix}"), size, focus);
     }
-    // Ancre 17 : scènes du mode compact (17*) à insérer juste sous cette ligne.
-    // Mode compact : fenêtre réduite (380x160), puis agrandie à 380x360 avec les mini-paroles.
+    // Anchor 17: compact-mode scenes (17*) to insert right below this line.
+    // Compact mode: window shrunk (380x160), then enlarged to 380x360 with the mini lyrics.
     for (name, size, prepare, focus) in compact_scenes() {
       let mut app = base_app();
       app.window.enter_mini();
@@ -2649,7 +2644,7 @@ fn write_screen_snapshots() {
   }
 }
 
-/// Type d'une scène du mode compact : nom, taille de fenêtre, préparation de l'état, interaction.
+/// Type of a compact-mode scene: name, window size, state preparation, interaction.
 type CompactScene = (
   &'static str,
   Size,
@@ -2657,19 +2652,19 @@ type CompactScene = (
   fn(&mut Simulator<'_, Message>),
 );
 
-/// Paroles inventées du banc du mode compact : une ligne toutes les 4 secondes, à partir de 5 s (pas de ligne de pause avant la première).
+/// Invented lyrics of the compact-mode bench: one line every 4 seconds, from 5 s (no pause line before the first one).
 fn compact_lrc() -> String {
   [
-    "Première ligne du banc",
-    "Deuxième ligne du banc",
-    "Troisième ligne du banc",
-    "Quatrième ligne du banc",
-    "Cinquième ligne du banc",
-    "Sixième ligne du banc",
-    "Septième ligne du banc",
-    "Huitième ligne du banc",
-    "Neuvième ligne du banc",
-    "Dixième ligne du banc (écho)",
+    "First line of the bench",
+    "Second line of the bench",
+    "Third line of the bench",
+    "Fourth line of the bench",
+    "Fifth line of the bench",
+    "Sixth line of the bench",
+    "Seventh line of the bench",
+    "Eighth line of the bench",
+    "Ninth line of the bench",
+    "Tenth line of the bench (echo)",
   ]
   .iter()
   .enumerate()
@@ -2684,7 +2679,7 @@ fn compact_lrc() -> String {
   )
 }
 
-/// Mode compact avec les mini-paroles ouvertes, lecture à `seconds` secondes.
+/// Compact mode with the mini lyrics open, playback at `seconds` seconds.
 fn compact_lyrics(app: &mut App, seconds: u64) {
   app.update(Message::ToggleMiniLyrics);
   let token = app.lyrics.token;
@@ -2695,11 +2690,11 @@ fn compact_lyrics(app: &mut App, seconds: u64) {
   app.update(Message::Audio(AudioEvent::Position(Duration::from_secs(
     seconds,
   ))));
-  // La ligne active est choisie par l'image d'animation, pas par l'événement du moteur.
+  // The active line is chosen by the animation frame, not by the engine event.
   app.animation_tick(std::time::Instant::now(), &[0; 64]);
 }
 
-/// Position de lecture à `seconds` secondes, ligne active recalculée.
+/// Playback position at `seconds` seconds, active line recomputed.
 fn compact_position(app: &mut App, seconds: f64) {
   app.update(Message::Audio(AudioEvent::Position(
     Duration::from_secs_f64(seconds),
@@ -2712,7 +2707,7 @@ fn compact_scenes() -> Vec<CompactScene> {
   let tall = Size::new(mini.width, 360.0);
   let none: fn(&mut Simulator<'_, Message>) = |_| {};
   vec![
-    // Cibles 17a et 17b : lecture avancée à 91 % de la piste (vague lavande de x 14 à 335, piste grise jusqu'à 365).
+    // Targets 17a and 17b: playback advanced to 91% of the track (lavender wave from x 14 to 335, grey track up to 365).
     (
       "17a-mode-compact-mini",
       mini,
@@ -2720,30 +2715,30 @@ fn compact_scenes() -> Vec<CompactScene> {
       none,
     ),
     (
-      "17b-mode-compact-mini-paroles",
+      "17b-mode-compact-mini-lyrics",
       tall,
       |app| {
         compact_lyrics(app, 0);
-        // Piste de 5 s à 4,55 s : 91 % de progression, et avant la première ligne (5 s) donc aucune ligne active.
+        // Track of 5 s at 4.55 s: 91% progress, and before the first line (5 s) so no active line.
         app.playback.duration = Some(Duration::from_secs(5));
         compact_position(app, 4.55);
       },
       none,
     ),
     (
-      "17c-mode-compact-mini-paroles-ligne-active",
+      "17c-mode-compact-mini-lyrics-line-active",
       tall,
       |app| compact_lyrics(app, 21),
       none,
     ),
     (
-      "17d-mode-compact-mini-paroles-fin",
+      "17d-mode-compact-mini-lyrics-end",
       tall,
       |app| compact_lyrics(app, 42),
       none,
     ),
     (
-      "17e-mode-compact-mini-paroles-absentes",
+      "17e-mode-compact-mini-lyrics-missing",
       tall,
       |app| {
         compact_lyrics(app, 0);
@@ -2752,7 +2747,7 @@ fn compact_scenes() -> Vec<CompactScene> {
       none,
     ),
     (
-      "17f-mode-compact-mini-rien-en-lecture",
+      "17f-mode-compact-mini-nothing-playing",
       mini,
       nothing_playing,
       none,
@@ -2764,13 +2759,13 @@ fn compact_scenes() -> Vec<CompactScene> {
       none,
     ),
     (
-      "17h-mode-compact-mini-survol-precedent",
+      "17h-mode-compact-mini-hover-previous",
       mini,
       |_| {},
       |simulator| simulator.point_at(Point::new(238.0, 79.0)),
     ),
     (
-      "17i-mode-compact-mini-survol-fermer",
+      "17i-mode-compact-mini-hover-close",
       mini,
       |_| {},
       |simulator| simulator.point_at(Point::new(352.0, 13.0)),
@@ -2778,7 +2773,7 @@ fn compact_scenes() -> Vec<CompactScene> {
   ]
 }
 
-/// Splash de démarrage dont l'animation part `offset_ms` après le déclencheur `t0` (latence d'injection de la capture de Riff).
+/// Startup splash whose animation starts `offset_ms` after the trigger `t0` (injection latency of the Riff capture).
 fn splash_at(app: &mut App, t0: Instant, offset_ms: i64) {
   go(app, Screen::Home);
   nothing_playing(app);
@@ -2792,8 +2787,8 @@ fn splash_at(app: &mut App, t0: Instant, offset_ms: i64) {
   });
 }
 
-/// Paroles de la capture `15-paroles` (« the hood dream », 808mystic) : début de chaque ligne en secondes. Les écarts de la quatrième à la
-/// septième ligne sont ceux mesurés entre les sauts de `samples.json` (1733, 1505 et 1225 ms).
+/// Lyrics of the capture `15-lyrics` ("the hood dream", 808mystic): start of each line in seconds. The gaps from the fourth to the
+/// seventh line are those measured between the jumps of `samples.json` (1733, 1505 and 1225 ms).
 const HOOD_DREAM: [(f64, &str); 7] = [
   (10.0, "My headphones goin' into my blazer sleeve"),
   (12.0, "You think i'm resting my head on my hand"),
@@ -2804,8 +2799,8 @@ const HOOD_DREAM: [(f64, &str); 7] = [
   (20.45, "Cause when you come back"),
 ];
 
-/// Panneau droit au moment où la ligne `line` de `HOOD_DREAM` devient active, à `t0 + start_ms`. L'état d'avant est celui d'une lecture
-/// qui a déjà centré la ligne précédente ; le vrai chemin (`animation_tick`) lance ensuite le défilement et la transition d'opacité.
+/// Right panel when line `line` of `HOOD_DREAM` becomes active, at `t0 + start_ms`. The previous state is that of a playback
+/// that has already centered the previous line; the real path (`animation_tick`) then starts the scrolling and the opacity transition.
 fn lyrics_jump(app: &mut App, t0: Instant, line: usize, start_ms: u64) {
   go(app, Screen::Home);
   let lrc = HOOD_DREAM
@@ -2846,9 +2841,9 @@ fn lyrics_jump(app: &mut App, t0: Instant, line: usize, start_ms: u64) {
   app.animation_tick(start, &freq);
 }
 
-/// Image d'une scène de paroles à `app.now` : la trame `animation_tick` de l'application, puis le défilement qu'elle demande
-/// (`Effect::LyricsScroll`, appliqué dans l'application par `scroll_to`) rejoué par la molette sur le panneau, seul geste que le
-/// simulateur transmet au `scrollable`.
+/// Image of a lyrics scene at `app.now`: the `animation_tick` frame of the application, then the scrolling it requests
+/// (`Effect::LyricsScroll`, applied in the application by `scroll_to`) replayed by the wheel on the panel, the only gesture that
+/// simulator passes to the `scrollable`.
 fn render_lyrics_frame(app: &mut App, name: &str, size: Size) {
   app.animation_tick(app.now, &[0; riff_app::visuals::viz::FREQ_BINS]);
   let offset = app.lyrics.offset;
@@ -2861,8 +2856,8 @@ fn render_lyrics_frame(app: &mut App, name: &str, size: Size) {
   });
 }
 
-/// Scène d'animation : `setup` prépare un `App` neuf à l'instant du déclencheur `t0` ; le banc règle ensuite `app.now` sur
-/// `t0 + t` pour chaque `t` de `times_ms` et rend `<name>-tNNN.png`. `reference` : dossier de `ui-reference/motion` à comparer.
+/// Animation scene: `setup` prepares a new `App` at the trigger instant `t0`; the bench then sets `app.now` to
+/// `t0 + t` for each `t` of `times_ms` and renders `<name>-tNNN.png`. `reference`: folder of `ui-reference/motion` to compare with.
 struct MotionScene {
   name: &'static str,
   reference: Option<&'static str>,
@@ -2872,29 +2867,29 @@ struct MotionScene {
 
 fn motion_scenes() -> Vec<MotionScene> {
   vec![
-    // Ancre 41 : splash de démarrage (scènes 41*, captures motion 01-splash-demarrage, 01b-splash-rejoue).
-    // 41a : l'animation part à +60 ms du déclencheur de `01b` (latence d'injection de 55 à 90 ms : à 62 ms la capture en est à ses premiers
-    // pour cent de tracé, au fondu elle retarde de 70 à 100 ms ; `samples.json` : départ de page ~220 ms pour un déclencheur à 191,5 ms).
+    // Anchor 41: startup splash (scenes 41*, motion captures 01-splash-startup, 01b-splash-replayed).
+    // 41a: the animation starts at +60 ms from the trigger of `01b` (injection latency of 55 to 90 ms: at 62 ms the capture is at its first
+    // percent of trace, at the fade it lags by 70 to 100 ms; `samples.json`: page start ~220 ms for a trigger at 191.5 ms).
     MotionScene {
-      name: "41a-splash-rejoue",
-      reference: Some("01b-splash-rejoue"),
+      name: "41a-splash-replayed",
+      reference: Some("01b-splash-replayed"),
       times_ms: &[
         62, 110, 160, 215, 267, 317, 421, 535, 637, 736, 840, 941, 997, 1070, 1165, 1261, 1356,
         1448, 1898,
       ],
       setup: |app, t0| splash_at(app, t0, 60),
     },
-    // 41b : rechargement réel. Le déclencheur (première image où le logo porte une transformation) suit le vrai départ d'une image au plus,
-    // mais les captures d'après rechargement sont lentes (f000 dure 781 ms) : le fondu de `f001` (1106 ms) n'est qu'entamé, d'où +100 ms.
+    // 41b: real reload. The trigger (first frame where the logo carries a transform) follows the real start of a frame at most,
+    // but the captures after reload are slow (f000 lasts 781 ms): the fade of `f001` (1106 ms) is only just started, hence +100 ms.
     MotionScene {
-      name: "41b-splash-demarrage",
-      reference: Some("01-splash-demarrage"),
+      name: "41b-splash-startup",
+      reference: Some("01-splash-startup"),
       times_ms: &[623, 1106, 1252, 1359, 1464],
       setup: |app, t0| splash_at(app, t0, 100),
     },
-    // 41c : accent par défaut d'un Riff vierge (`app.js:183`), sans capture.
+    // 41c: default accent of a blank Riff (`app.js:183`), without capture.
     MotionScene {
-      name: "41c-splash-defaut",
+      name: "41c-splash-default",
       reference: None,
       times_ms: &[650],
       setup: |app, t0| {
@@ -2902,28 +2897,28 @@ fn motion_scenes() -> Vec<MotionScene> {
         app.settings.theme_accent = "#5247d1".to_string();
       },
     },
-    // Ancre 43 : toast gouttelette et son spinner (scènes 43*, captures motion 03-toast, 03b-toast-spinner).
-    // Le temps des scènes est celui des captures (0 = déclencheur). Décalage d'injection retenu : l'animation CSS part vers
-    // 100 ms (opacité 0,70 à 133,5 ms = courbe à p = 0,15, `samples.json` de 03-toast), vers 60 ms pour 03b-toast-spinner
-    // (première rotation mesurée à 84 ms pour 0,11 rad). `.leaving` de 03-toast : vers 1630 ms (opacité 0,505 à 1758,7 ms).
+    // Anchor 43: droplet toast and its spinner (scenes 43*, motion captures 03-toast, 03b-toast-spinner).
+    // The scene time is that of the captures (0 = trigger). Injection offset kept: the CSS animation starts toward
+    // 100 ms (opacity 0.70 at 133.5 ms = curve at p = 0.15, `samples.json` of 03-toast), toward 60 ms for 03b-toast-spinner
+    // (first measured rotation at 84 ms for 0.11 rad). `.leaving` of 03-toast: toward 1630 ms (opacity 0.505 at 1758.7 ms).
     MotionScene {
-      name: "43a-toast-entree",
+      name: "43a-toast-enter",
       reference: Some("03-toast"),
       times_ms: &[0, 30, 117, 201, 289, 372, 449],
       setup: |app, t0| {
         go(app, Screen::Home);
         nothing_playing(app);
-        show_toast(app, ToastKind::Info, "Message de test", t0 + TOAST_LAG);
+        show_toast(app, ToastKind::Info, "Test message", t0 + TOAST_LAG);
       },
     },
     MotionScene {
-      name: "43b-toast-sortie",
+      name: "43b-toast-out",
       reference: Some("03-toast"),
       times_ms: &[1580, 1662, 1742, 1817, 1895, 1967],
       setup: |app, t0| {
         go(app, Screen::Home);
         nothing_playing(app);
-        show_toast(app, ToastKind::Info, "Message de test", t0 + TOAST_LAG);
+        show_toast(app, ToastKind::Info, "Test message", t0 + TOAST_LAG);
         if let Some(toast) = &mut app.toasts.active {
           toast.leaving_at = Some(t0 + TOAST_LEAVING);
         }
@@ -2941,16 +2936,16 @@ fn motion_scenes() -> Vec<MotionScene> {
         show_toast(app, ToastKind::Spinner, "", t0 + TOAST_SPINNER_LAG);
       },
     },
-    // Ancre 44 : modale des réglages, ouverture (scènes 44*, capture motion 04-reglages).
-    // 04-reglages : `samples.json` donne le départ de l'ouverture à 255,5 ms de l'horloge de la page (déclencheur à 162,7 ms : +92,8 ms)
-    // et celui de la fermeture à 1659,7 ms (+1497 ms), moindres carrés sur les trois transitions (`styles.css:7377-7405`, écart
-    // 1e-6). Les images de la capture n'aident pas à recaler : l'image à 152 ms montre encore la page seule (l'ouverture part à
-    // 93 ms) et celle à 1666 ms la page seule aussi (la fermeture finit à 1697 ms), soit des retards de signes opposés. Les départs
-    // sont donc ceux de `samples.json` sans retard, et les planches ne comparent de façon sûre que l'état ouvert (748 ms) et
-    // l'état fermé (1895 ms). La page derrière est Titres aimés avec un titre en lecture et le panneau de paroles, catégorie Thème, comme la capture (sans sa recherche).
+    // Anchor 44: settings modal, opening (scenes 44*, motion capture 04-settings).
+    // 04-settings: `samples.json` gives the start of the opening at 255.5 ms of the page clock (trigger at 162.7 ms: +92.8 ms)
+    // and that of the closing at 1659.7 ms (+1497 ms), least squares on the three transitions (`styles.css:7377-7405`, gap
+    // 1e-6). The capture images do not help realign: the image at 152 ms still shows the page alone (the opening starts at
+    // 93 ms) and the one at 1666 ms the page alone too (the closing ends at 1697 ms), i.e. lags of opposite signs. The starts
+    // are therefore those of `samples.json` without lag, and the sheets only safely compare the open state (748 ms) and
+    // the closed state (1895 ms). The page behind is Liked tracks with a track playing and the lyrics panel, Theme category, as in the capture (without its search).
     MotionScene {
-      name: "44a-reglages-ouverture",
-      reference: Some("04-reglages"),
+      name: "44a-settings-open",
+      reference: Some("04-settings"),
       times_ms: &[93, 125, 152, 190, 240, 300, 748],
       setup: |app, t0| {
         settings_behind(app);
@@ -2967,8 +2962,8 @@ fn motion_scenes() -> Vec<MotionScene> {
       },
     },
     MotionScene {
-      name: "44b-reglages-fermeture",
-      reference: Some("04-reglages"),
+      name: "44b-settings-close",
+      reference: Some("04-settings"),
       times_ms: &[1497, 1540, 1580, 1620, 1666, 1700, 1895],
       setup: |app, t0| {
         settings_behind(app);
@@ -2986,15 +2981,15 @@ fn motion_scenes() -> Vec<MotionScene> {
         );
       },
     },
-    // Ancre 45 : menu contextuel, ouverture (scènes 45*, capture motion 05-menu-contextuel).
-    // 05-menu-contextuel : `opacity 180ms ease`, départ à 277,7 ms de l'horloge de la page (déclencheur à 169,9 ms : +107,8 ms) et
-    // fermeture à 1402,8 ms (+1232,9 ms), moindres carrés sur `samples.json` (écart 1e-4). Retard des images : opacité d'un pixel du
-    // menu sur l'image à 129,5 ms (gris 30 entre 15 et 33, soit 0,83) et sur celle à 1199,5 ms (gris 21, soit 0,33 à la fermeture) :
-    // 74 ms puis 103 ms (quantification : ±10 ms). Départs posés : 107,8 - 74 = 34 ms et 1232,9 - 103 = 1130 ms. Un seul instant de
-    // chaque sens tombe au milieu du fondu : les autres instants n'ont pas d'image de référence à leur date.
+    // Anchor 45: context menu, opening (scenes 45*, motion capture 05-context-menu).
+    // 05-context-menu: `opacity 180ms ease`, start at 277.7 ms of the page clock (trigger at 169.9 ms: +107.8 ms) and
+    // closing at 1402.8 ms (+1232.9 ms), least squares on `samples.json` (gap 1e-4). Image lag: opacity of one pixel of the
+    // menu on the image at 129.5 ms (gray 30 between 15 and 33, i.e. 0.83) and on the one at 1199.5 ms (gray 21, i.e. 0.33 at closing):
+    // 74 ms then 103 ms (quantization: +/-10 ms). Starts set: 107.8 - 74 = 34 ms and 1232.9 - 103 = 1130 ms. Only one instant of
+    // each direction falls in the middle of the fade; the other instants have no reference image at their date.
     MotionScene {
-      name: "45a-menu-contextuel-ouverture",
-      reference: Some("05-menu-contextuel"),
+      name: "45a-context-menu-open",
+      reference: Some("05-context-menu"),
       times_ms: &[19, 60, 80, 100, 129, 160, 229, 334],
       setup: |app, t0| {
         context_menu_capture(app);
@@ -3005,8 +3000,8 @@ fn motion_scenes() -> Vec<MotionScene> {
       },
     },
     MotionScene {
-      name: "45b-menu-contextuel-fermeture",
-      reference: Some("05-menu-contextuel"),
+      name: "45b-context-menu-close",
+      reference: Some("05-context-menu"),
       times_ms: &[1100, 1150, 1199, 1230, 1260, 1328, 1433],
       setup: |app, t0| {
         context_menu_capture(app);
@@ -3018,17 +3013,17 @@ fn motion_scenes() -> Vec<MotionScene> {
           .close_menu(t0 + Duration::from_millis(MENU_CLOSE_MS));
       },
     },
-    // Ancre 46 : panneau de file d'attente, ouverture (scènes 46*, capture motion 06-file-attente).
-    // 06-file-attente : `.open` posé à +111,8 ms de l'horloge du déclencheur (`samples.json` : `opacity` quitte 0 à 278 pour un `mark`
-    // à 166,2 ; ajustement sur 220 ms `ease` et 260 ms `(0.2,0,0,1)`). Les images portent un retard de 29 ms (bord gauche du panneau sur `f002` à 180 ms : 3 px d'écart au repos, soit s = 0,74 donc 90 ms de
-    // transition ; rendu à 82 ms de départ) : départ posé à 111,8 - 29,8 = 82 ms.
+    // Anchor 46: queue panel, opening (scenes 46*, motion capture 06-queue).
+    // 06-queue: `.open` set at +111.8 ms of the trigger clock (`samples.json`: `opacity` leaves 0 at 278 for a `mark`
+    // at 166.2; fit on 220 ms `ease` and 260 ms `(0.2,0,0,1)`). The images carry a lag of 29 ms (left edge of the panel on `f002` at 180 ms: 3 px gap at rest, i.e. s = 0.74 so 90 ms of
+    // transition; rendered at 82 ms start): start set at 111.8 - 29.8 = 82 ms.
     MotionScene {
-      name: "46a-file-attente",
-      reference: Some("06-file-attente"),
+      name: "46a-queue",
+      reference: Some("06-queue"),
       times_ms: &[32, 180, 306, 411, 511],
       setup: |app, t0| {
         queue_panel_capture(app);
-        // La capture de Riff garde le panneau de paroles ouvert derrière (visible à travers le fondu).
+        // The Riff capture keeps the lyrics panel open behind (visible through the fade).
         app.lyrics.panel_open = true;
         app
           .ui
@@ -3037,9 +3032,9 @@ fn motion_scenes() -> Vec<MotionScene> {
           .set_open(false, true, t0 + Duration::from_millis(PANEL_START_MS));
       },
     },
-    // Fermeture sans capture de Riff : mêmes durées et courbes dans le sens inverse (`styles.css:10927`, `10934`), départ à t0.
+    // Closing without Riff capture: same durations and curves in reverse (`styles.css:10927`, `10934`), start at t0.
     MotionScene {
-      name: "46b-file-attente-fermeture-defaut",
+      name: "46b-queue-close-default",
       reference: None,
       times_ms: &[0, 50, 100, 150, 220, 255, 270],
       setup: |app, t0| {
@@ -3048,15 +3043,15 @@ fn motion_scenes() -> Vec<MotionScene> {
         app.ui.queue_panel.motion.set_open(true, false, t0);
       },
     },
-    // Ancre 47 : transition de vue (scènes 47*, capture motion 07-changement-vue).
-    // 07-changement-vue : Accueil vers Titres aimés. Départ de `m3ContainerOpen` à +102,5 ms sur l'horloge de `samples.json` (première
-    // ligne où `opacity` quitte 0, ajustement par moindres carrés sur 400 ms `(0.2,0,0,1)`, écart 1e-4). Les images portent un retard
-    // de 35 ms (opacité d'un pixel de la liste, moindres carrés sur les 6 premières images) : départ à 102,5 - 35 = 67 ms. Avant le
-    // départ Riff montre encore l'Accueil (retiré à +98 ms) : le banc n'a que la vue entrante, vide à t < 67 ms (l'image à 49 ms de
-    // Riff est vide aussi : le retard la place avant le fondu). Le départ est posé ici : la navigation du banc reste au repos.
+    // Anchor 47: view transition (scenes 47*, motion capture 07-change-view).
+    // 07-change-view: Home to Liked tracks. Start of `m3ContainerOpen` at +102.5 ms on the `samples.json` clock (first
+    // line where `opacity` leaves 0, least squares fit on 400 ms `(0.2,0,0,1)`, gap 1e-4). The images carry a lag
+    // of 35 ms (opacity of one pixel of the list, least squares on the first 6 images): start at 102.5 - 35 = 67 ms. Before the
+    // start, Riff still shows Home (removed at +98 ms): the bench only has the incoming view, empty at t < 67 ms (the image at 49 ms of
+    // Riff is empty too: the lag places it before the fade). The start is set here: the bench navigation stays at rest.
     MotionScene {
-      name: "47a-changement-vue",
-      reference: Some("07-changement-vue"),
+      name: "47a-change-view",
+      reference: Some("07-change-view"),
       times_ms: &[49, 185, 321, 446, 585, 718, 1027],
       setup: |app, t0| {
         go(app, Screen::Home);
@@ -3066,11 +3061,11 @@ fn motion_scenes() -> Vec<MotionScene> {
         app.view_motion.start = Some(t0 + Duration::from_millis(VIEW_START_MS));
       },
     },
-    // 17-recherche-loader : le loader mesure 96 px à 80 ms puis 92,16 px à 113 ms, qui regrandit jusqu'à 96 : c'est `scale(0.96)` de
-    // `m3ContainerOpen` (la vue Accueil rejouée par la recherche), départ à +113 ms. Même scène que 57a, avec la transition de vue.
+    // 17-search-loader: the loader measures 96 px at 80 ms then 92.16 px at 113 ms, which grows back to 96: it is the `scale(0.96)` of
+    // `m3ContainerOpen` (the Home view replayed by the search), start at +113 ms. Same scene as 57a, with the view transition.
     MotionScene {
-      name: "47b-vue-recherche-loader",
-      reference: Some("17-recherche-loader"),
+      name: "47b-view-search-loader",
+      reference: Some("17-search-loader"),
       times_ms: &[134, 250, 350, 450, 500, 1300],
       setup: |app, t0| {
         app.view_motion.enabled = true;
@@ -3083,14 +3078,14 @@ fn motion_scenes() -> Vec<MotionScene> {
         app.view_motion.start = Some(t0 + Duration::from_millis(113));
       },
     },
-    // Ancre 48 : survols de carte et de bouton (scènes 48*, captures motion 08a-survol-carte, 08b-survol-bouton).
-    // 08a-survol-carte : cartes de « Tendance maintenant » (`.sp-card-cover`). `transform 180ms ease` : entrée à +59,5 ms, sortie à
-    // +976,25 ms (moindres carrés sur `samples.json`, écart 1e-3 px), valeurs -2 px puis 0. Retard des images supposé égal à celui de
-    // 08b (42 ms : les pochettes ne bougent pas dans les PNG de Riff, 2 px à 0,945 tombent sous le pixel, rien à ajuster dessus).
-    // Départs posés ici : entrée à 59,5 - 42 = 17 ms, sortie à 976 - 42 = 934 ms.
+    // Anchor 48: card and button hovers (scenes 48*, motion captures 08a-card-hover, 08b-button-hover).
+    // 08a-card-hover: cards of "Trending now" (`.sp-card-cover`). `transform 180ms ease`: enter at +59.5 ms, exit at
+    // +976.25 ms (least squares on `samples.json`, gap 1e-3 px), values -2 px then 0. Image lag assumed equal to that of
+    // 08b (42 ms: the covers do not move in the Riff PNGs, 2 px at 0.945 fall below the pixel, nothing to adjust on them).
+    // Starts set here: enter at 59.5 - 42 = 17 ms, exit at 976 - 42 = 934 ms.
     MotionScene {
-      name: "48a-survol-carte",
-      reference: Some("08a-survol-carte"),
+      name: "48a-card-hover",
+      reference: Some("08a-card-hover"),
       times_ms: &[58, 134, 214, 296, 962, 1036, 1110, 1185],
       setup: |app, t0| {
         go(app, Screen::Home);
@@ -3109,13 +3104,13 @@ fn motion_scenes() -> Vec<MotionScene> {
           .set(key, 0.0, t0 + Duration::from_millis(934), motion::CARD);
       },
     },
-    // 08b-survol-bouton : `.btn-icon-pill` de la file d'attente. `--hl` et fond en `.18s ease`, `border-radius` en `.22s (.2,0,0,1)`
-    // (`styles.css:7509`, plus long que les 70/100 ms de `styles.css:131`) : entrée à +63,25 ms, sortie à +788,5 ms (moindres carrés,
-    // écart 0,008 % sur le rayon). Retard des images : 42 ms (niveau de gris d'un pixel du disque : 28 -> 43 à l'entrée, 57 -> 28 à la
-    // sortie, moindres carrés). Départs posés ici : 63 - 42 = 21 ms et 789 - 42 = 747 ms.
+    // 08b-button-hover: `.btn-icon-pill` of the queue. `--hl` and background in `.18s ease`, `border-radius` in `.22s (.2,0,0,1)`
+    // (`styles.css:7509`, longer than the 70/100 ms of `styles.css:131`): enter at +63.25 ms, exit at +788.5 ms (least squares,
+    // gap 0.008% on the radius). Image lag: 42 ms (gray level of one pixel of the disc: 28 -> 43 at enter, 57 -> 28 at
+    // exit, least squares). Starts set here: 63 - 42 = 21 ms and 789 - 42 = 747 ms.
     MotionScene {
-      name: "48b-survol-bouton",
-      reference: Some("08b-survol-bouton"),
+      name: "48b-button-hover",
+      reference: Some("08b-button-hover"),
       times_ms: &[
         15, 60, 104, 144, 199, 305, 756, 794, 833, 876, 921, 1003, 1055,
       ],
@@ -3132,17 +3127,17 @@ fn motion_scenes() -> Vec<MotionScene> {
           .set(icons::QUEUE_LIST, false, t0 + Duration::from_millis(747));
       },
     },
-    // Ancre 49 : like du bouton favori de la barre de lecture, bascule instantanée du remplissage (scènes 49*, capture motion 09-like).
-    // 09-like : titre aimé au départ, clic sur `#btn-toggle-fav` (`element.click()`, ni survol ni :active), second clic 800 ms plus tard.
-    // `samples.json` (horloge de la page, déclencheur à 170,9) : `svg.fill` passe de `currentColor` à `none` à 224,4 (+53,5 ms, image rAF
-    // suivante) puis revient à 1053,6 (+882,7 ms) ; rien d'autre ne change (fond, rayon 50 %, `--hl` 0 %, transform identité, 35,9954 px).
-    // Recalage : le contenu d'une image date de son milieu plus la latence d'injection. Les images de `-reference.txt` donnent la 1re
-    // bascule entre f001 (-67,5, pleine) et f002 (13,0, vide), la 2e entre f017 (811,5, vide) et f018 (883,5, pleine) : seule une latence
-    // de 40,5 à 71,2 ms satisfait les deux. Retenu 45 ms, soit des bascules à 53,5 - 45 = 8,5 ms et 882,7 - 45 = 837,7 ms sur l'axe des
-    // images. À t = 0 (instant minimal du banc) le titre est encore aimé mais f002, la plus proche, est déjà vide (f001 est à -67,5).
-    // 49a : barre de lecture sur l'accueil, le titre courant est dans les favoris.
+    // Anchor 49: like of the favorite button in the playback bar, instant toggle of the fill (scenes 49*, motion capture 09-like).
+    // 09-like: liked track at the start, click on `#btn-toggle-fav` (`element.click()`, neither hover nor :active), second click 800 ms later.
+    // `samples.json` (page clock, trigger at 170.9): `svg.fill` goes from `currentColor` to `none` at 224.4 (+53.5 ms, next rAF
+    // image) then returns at 1053.6 (+882.7 ms); nothing else changes (background, radius 50%, `--hl` 0%, identity transform, 35.9954 px).
+    // Realignment: the content of an image is dated from its middle plus the injection latency. The `-reference.txt` images give the 1st
+    // toggle between f001 (-67.5, full) and f002 (13.0, empty), the 2nd between f017 (811.5, empty) and f018 (883.5, full): only a latency
+    // of 40.5 to 71.2 ms satisfies both. Kept 45 ms, i.e. toggles at 53.5 - 45 = 8.5 ms and 882.7 - 45 = 837.7 ms on the frame
+    // axis. At t = 0 (minimum instant of the bench) the track is still liked but f002, the closest, is already empty (f001 is at -67.5).
+    // 49a: playback bar on home, the current track is in the favorites.
     MotionScene {
-      name: "49a-like-barre",
+      name: "49a-like-bar",
       reference: Some("09-like"),
       times_ms: &[0, 13, 89, 253, 436, 811, 884, 1043, 1661],
       setup: |app, _| {
@@ -3150,11 +3145,11 @@ fn motion_scenes() -> Vec<MotionScene> {
         toggle_like_at(app, MOTION_AT.with(std::cell::Cell::get), &[8.5, 837.7]);
       },
     },
-    // 49b (sans capture) : même clic sur l'écran Titres aimés. `toggleFavoriteTrack` appelle `renderFavoritesView` (`app.js:12274`) :
-    // toutes les lignes sont recréées et rejouent `m3FadeUp` (350 ms, 30 ms par rang) depuis le clic. Délike à t = 0, relike à 1000 ms
-    // (la liste retrouve le titre en tête, `unshift`). `entry_motion` est désactivé dans le banc : le départ du fondu est posé ici.
+    // 49b (without capture): same click on the Liked tracks screen. `toggleFavoriteTrack` calls `renderFavoritesView` (`app.js:12274`):
+    // all the rows are recreated and replay `m3FadeUp` (350 ms, 30 ms per rank) from the click. Unlike at t = 0, relike at 1000 ms
+    // (the list puts the track back at the top, `unshift`). `entry_motion` is disabled in the bench: the start of the fade is set here.
     MotionScene {
-      name: "49b-like-titres-aimes-defaut",
+      name: "49b-like-liked-tracks-default",
       reference: None,
       times_ms: &[0, 45, 175, 560, 999, 1000, 1045, 1175, 1700],
       setup: |app, t0| {
@@ -3168,16 +3163,16 @@ fn motion_scenes() -> Vec<MotionScene> {
         }
       },
     },
-    // Ancre 50 : bouton lecture/pause et morphing de l'icône (scènes 50*, capture motion 10-lecture-pause).
-    // 10-lecture-pause : clic pause à t = 0, second clic 1200 ms plus tard. `samples.json` (horloge de la page) : la transition CSS part
-    // 55 ms après le déclencheur et la seconde à 1292,5 ms (ajustement de la largeur et de `d` : écart cumulé de 0,3 px sur 5 points
-    // pour 55 ms, 5,5 px pour 50). Le contenu d'une image date du milieu de son intervalle d'envoi plus ~72 ms (f001, milieu -19 ms, est
-    // encore à 70 px ; f002, milieu 60 ms, est à 46,6 px, ce qui demande 76 ms de transition ; f025, milieu 1280 ms, est à 67,7 px
-    // soit 58 ms de transition). Sur l'axe des images, les transitions partent donc à -17 ms et à 1220,5 ms. 50a : première
-    // transition, lecture vers pause ; 50b : la seconde, pause vers lecture, après 1237,5 ms de pause.
+    // Anchor 50: play/pause button and icon morphing (scenes 50*, motion capture 10-playback-pause).
+    // 10-playback-pause: pause click at t = 0, second click 1200 ms later. `samples.json` (page clock): the CSS transition starts
+    // 55 ms after the trigger and the second at 1292.5 ms (width and `d` adjustment: cumulated gap of 0.3 px over 5 points
+    // for 55 ms, 5.5 px for 50). The content of an image is dated from the middle of its send interval plus ~72 ms (f001, middle -19 ms, is
+    // still at 70 px; f002, middle 60 ms, is at 46.6 px, which requires 76 ms of transition; f025, middle 1280 ms, is at 67.7 px
+    // i.e. 58 ms of transition). On the frame axis, the transitions therefore start at -17 ms and 1220.5 ms. 50a: first
+    // transition, playback to pause; 50b: the second, pause to playback, after 1237.5 ms of pause.
     MotionScene {
-      name: "50a-lecture-pause-vers-pause",
-      reference: Some("10-lecture-pause"),
+      name: "50a-playback-pause-to-pause",
+      reference: Some("10-playback-pause"),
       times_ms: &[60, 128, 184, 252, 319, 376, 446, 553, 800],
       setup: |app, t0| {
         go(app, Screen::Home);
@@ -3185,14 +3180,14 @@ fn motion_scenes() -> Vec<MotionScene> {
         let button = &mut app.playbar_motion.button;
         button.track(true, t0 - Duration::from_secs(10));
         button.track(false, t0 - PLAY_CLICK_EARLY);
-        // `base_app` date l'onde de l'instant réel : sans cette phase figée, sa phase aux premiers instants en dépend.
+        // `base_app` dates the wave from the real instant: without this frozen phase, its phase at the first instants depends on it.
         app.playbar_motion.wave =
           Wave::frozen(Wave::default().phase(t0, app.playback.position.as_secs_f32()));
       },
     },
     MotionScene {
-      name: "50b-lecture-pause-vers-lecture",
-      reference: Some("10-lecture-pause"),
+      name: "50b-playback-pause-to-playback",
+      reference: Some("10-playback-pause"),
       times_ms: &[1333, 1393, 1454, 1519, 1595, 1736, 2000],
       setup: |app, t0| {
         go(app, Screen::Home);
@@ -3204,17 +3199,17 @@ fn motion_scenes() -> Vec<MotionScene> {
           Wave::frozen(Wave::default().phase(t0, app.playback.position.as_secs_f32()));
       },
     },
-    // Ancre 51 : barre de progression ondulée (scènes 51*, capture motion 11-barre-ondulee).
-    // 11-barre-ondulee : lecture, clic pause à 1200 ms, clic lecture 1400 ms plus tard (la capture montre bien la pause, que MOTION.md
-    // disait non capturée). Phase de l'onde ajustée sur chaque image (moindres carrés de `y = c + a sin(k x) + b cos(k x)` sur le
-    // centre du trait) puis recalée en comparant la même mesure sur le rendu de riff-rs (écart constant de 0,10 rad sur 29 images, ce
-    // qui absorbe l'incertitude sur l'origine du canvas) : 2,08 + 3,5 t rad en lecture (3,5 rad/s tenus à 0,03 rad près), figée à
-    // 0 de 1200 à ~2565 ms, puis elle repart de 0. Durée du titre (390 s) déduite de l'avance de la fin de l'onde (4 px en 3,5 s), position
-    // de chaque scène recalée sur la fin de l'onde mesurée (écart de 40 px au premier essai).
-    // 51a : lecture avant la pause ; 51b : pause ; 51c : reprise.
+    // Anchor 51: wavy progress bar (scenes 51*, motion capture 11-bar-wavy).
+    // 11-bar-wavy: playback, pause click at 1200 ms, play click 1400 ms later (the capture does show the pause, which MOTION.md
+    // said was not captured). Wave phase fitted on each image (least squares of `y = c + a sin(k x) + b cos(k x)` on the
+    // center of the stroke), then realigned by comparing the same measure on the riff-rs render (constant gap of 0.10 rad over 29 images, which
+    // absorbs the uncertainty on the canvas origin): 2.08 + 3.5 t rad during playback (3.5 rad/s held to within 0.03 rad), frozen at
+    // 0 from 1200 to ~2565 ms, then it restarts from 0. Track duration (390 s) deduced from the advance of the wave's end (4 px in 3.5 s), position
+    // of each scene realigned on the measured wave end (gap of 40 px on the first try).
+    // 51a: playback before the pause; 51b: pause; 51c: resume.
     MotionScene {
-      name: "51a-barre-ondulee",
-      reference: Some("11-barre-ondulee"),
+      name: "51a-bar-wavy",
+      reference: Some("11-bar-wavy"),
       times_ms: &[105, 226, 335, 448, 568, 679, 793, 911, 1019, 1132],
       setup: |app, t0| {
         go(app, Screen::Home);
@@ -3223,8 +3218,8 @@ fn motion_scenes() -> Vec<MotionScene> {
       },
     },
     MotionScene {
-      name: "51b-barre-ondulee-pause",
-      reference: Some("11-barre-ondulee"),
+      name: "51b-bar-wavy-pause",
+      reference: Some("11-bar-wavy"),
       times_ms: &[
         1243, 1346, 1457, 1564, 1670, 1781, 1891, 1994, 2102, 2211, 2326, 2444, 2555,
       ],
@@ -3236,8 +3231,8 @@ fn motion_scenes() -> Vec<MotionScene> {
       },
     },
     MotionScene {
-      name: "51c-barre-ondulee-reprise",
-      reference: Some("11-barre-ondulee"),
+      name: "51c-bar-wavy-resume",
+      reference: Some("11-bar-wavy"),
       times_ms: &[2672, 2796, 2918, 3028, 3139, 3248, 3357],
       setup: |app, t0| {
         go(app, Screen::Home);
@@ -3245,38 +3240,38 @@ fn motion_scenes() -> Vec<MotionScene> {
         app.playbar_motion.wave = Wave::running(WAVE_PHASE_PAUSED, t0 + WAVE_RESUME);
       },
     },
-    // Ancre 52 : karaoké plein écran, entrée et sortie, tvk-pop, orbes (scènes 52*, capture motion 12-karaoke).
-    // 12-karaoke (`samples.json`, déclencheur à 161,7 ms de l'horloge de la page) : `display` passe à `flex` à 253,7 ms mais `tvk-in` ne
-    // part qu'à 316,2 ms (image longue de 62 ms, comme dans 13-theme-titre) : ajustement de la courbe `(0.2, 0, 0, 1)` sur l'opacité de 316
-    // à 716 ms, erreur quadratique 9e-8. Soit 154 ms après le déclencheur du banc (`TVK_ENTER_MS`). Décalage d'injection des images de
-    // référence : les images de Riff ont 32 à 48 ms d'avance sur leur étiquette de `-reference.txt`. Mesuré par l'opacité de groupe de
-    // l'image (écart d'alpha médian contre f005 et f001, relié à `samples.json`) : f002, étiquetée 255,5 ms, est la page à 466 ms
-    // (opacité 0,775), soit 303 ms du banc ; f003, étiquetée 427 ms, a l'opacité 0,978 de la page à 620 ms, soit 459 ms ; f004 (opacité
-    // 1) est établie, son instant exact n'est pas mesurable (au moins 555 ms). Les orbes partent avec l'animation d'entrée. Instants :
-    // avant le départ (écran absent), début, f002 recalée, +74, f003 recalée, f004, état établi.
-    // Lecture de la planche `-cote` : elle montre l'image de Riff choisie sur l'étiquette brute de `-reference.txt` (`nearest_frame`), et le tableau
-    // ci-dessous donne l'instant réel de chaque image (décalé de 32 à 48 ms). t082 : f001 ; t190 : f002 en partie (opacité entre f001 et f002) ; t303 : f002 ;
-    // t377 et t459 : f003 ; t581 : f004 ; t868 : f006.
+    // Anchor 52: full-screen karaoke, enter and exit, tvk-pop, orbs (scenes 52*, motion capture 12-karaoke).
+    // 12-karaoke (`samples.json`, trigger at 161.7 ms of the page clock): `display` goes to `flex` at 253.7 ms but `tvk-in` only
+    // starts at 316.2 ms (62 ms long frame, as in 13-theme-track): fit of the curve `(0.2, 0, 0, 1)` on the opacity from 316
+    // to 716 ms, squared error 9e-8. That is 154 ms after the bench trigger (`TVK_ENTER_MS`). Injection offset of the reference
+    // images: the Riff images are 32 to 48 ms ahead of their `-reference.txt` label. Measured by the group opacity of
+    // the image (median alpha gap against f005 and f001, linked to `samples.json`): f002, labeled 255.5 ms, is the page at 466 ms
+    // (opacity 0.775), i.e. 303 ms of the bench; f003, labeled 427 ms, has the opacity 0.978 of the page at 620 ms, i.e. 459 ms; f004 (opacity
+    // 1) is settled, its exact instant is not measurable (at least 555 ms). The orbs start with the enter animation. Instants:
+    // before the start (screen absent), beginning, f002 realigned, +74, f003 realigned, f004, settled state.
+    // Reading the `-cote` sheet: it shows the Riff image chosen by the raw label of `-reference.txt` (`nearest_frame`), and the table
+    // below gives the real instant of each image (offset of 32 to 48 ms). t082: f001; t190: f002 partly (opacity between f001 and f002); t303: f002;
+    // t377 and t459: f003; t581: f004; t868: f006.
     MotionScene {
-      name: "52a-karaoke-entree",
+      name: "52a-karaoke-enter",
       reference: Some("12-karaoke"),
       times_ms: &[82, 190, 303, 377, 459, 581, 868],
       setup: |app, t0| karaoke_opened(app, t0 + Duration::from_millis(TVK_ENTER_MS)),
     },
-    // `tvk-out` : même ajustement sur `1 - opacité` de 2570 à 2870 ms, départ à 2587,3 ms de la page (2426 ms après le déclencheur,
-    // `TVK_EXIT_MS`), 300 ms `(0.4, 0, 1, 1)` ; `.hidden` vient à 2874,8 ms (320 ms après le clic à 2554,8 ms, `app.js:7109`), soit
-    // 2713 ms du banc : à 2760 ms l'écran est retiré des deux côtés. Riff retire l'écran à une opacité d'environ 0,07 (l'animation n'est pas
-    // finie) ; riff-rs date la fermeture au départ de l'animation, donc l'animation finit à 2726 ms (opacité 0) et le retrait arrive à
-    // 2746 ms, 33 ms après Riff : dans la capture, `tvk-out` ne part que 32,5 ms après le clic (image longue), riff-rs les confond.
-    // Dans l'application (déduit, non mesuré), le décalage est celui d'une image. Aucun écart visible : l'écran est invisible de 2726 à 2746 ms.
-    // Décalage d'injection : les images de Riff ont 37 à 40 ms d'avance sur leur étiquette. f017, étiquetée 2442,5 ms, a l'opacité 0,942
-    // de la page à 2641 ms (soit 2481 ms du banc, 0,945 sur la courbe) ; f018, étiquetée 2606 ms, a l'opacité 0,394 (2645 ms du banc) ;
-    // f019 (opacité 0) est retirée, au moins 2713 ms. Les orbes sont figés à la fermeture (`.tvk-bg-paused`) et les paroles déjà rendues
-    // à leur panneau (`closeTvKaraoke` les déplace tout de suite).
-    // Lecture de la planche `-cote` : t2400 à t2481 : f017 ; t2560 et t2645 : f018 ; t2670 à t2760 : f019, déjà retirée (écran absent de
-    // Riff). La planche montre l'image choisie sur l'étiquette brute de `-reference.txt` ; l'instant réel de chaque image est décalé de 32 à 48 ms.
+    // `tvk-out`: same fit on `1 - opacity` from 2570 to 2870 ms, start at 2587.3 ms of the page (2426 ms after the trigger,
+    // `TVK_EXIT_MS`), 300 ms `(0.4, 0, 1, 1)`; `.hidden` comes at 2874.8 ms (320 ms after the click at 2554.8 ms, `app.js:7109`), i.e.
+    // 2713 ms of the bench: at 2760 ms the screen is removed on both sides. Riff removes the screen at an opacity of about 0.07 (the animation is not
+    // finished); riff-rs dates the closing at the start of the animation, so the animation ends at 2726 ms (opacity 0) and the removal happens at
+    // 2746 ms, 33 ms after Riff: in the capture, `tvk-out` only starts 32.5 ms after the click (long frame), riff-rs confuses them.
+    // In the application (deduced, not measured), the offset is that of one frame. No visible gap: the screen is invisible from 2726 to 2746 ms.
+    // Injection offset: the Riff images are 37 to 40 ms ahead of their label. f017, labeled 2442.5 ms, has the opacity 0.942
+    // of the page at 2641 ms (i.e. 2481 ms of the bench, 0.945 on the curve); f018, labeled 2606 ms, has the opacity 0.394 (2645 ms of the bench);
+    // f019 (opacity 0) is removed, at least 2713 ms. The orbs are frozen at closing (`.tvk-bg-paused`) and the lyrics already rendered
+    // to their panel (`closeTvKaraoke` moves them right away).
+    // Reading the `-cote` sheet: t2400 to t2481: f017; t2560 and t2645: f018; t2670 to t2760: f019, already removed (screen absent from
+    // Riff). The sheet shows the image chosen by the raw label of `-reference.txt`; the real instant of each image is offset by 32 to 48 ms.
     MotionScene {
-      name: "52b-karaoke-sortie",
+      name: "52b-karaoke-out",
       reference: Some("12-karaoke"),
       times_ms: &[2400, 2440, 2481, 2560, 2645, 2670, 2700, 2760],
       setup: |app, t0| {
@@ -3287,79 +3282,79 @@ fn motion_scenes() -> Vec<MotionScene> {
         );
       },
     },
-    // Orbes `tvkOrbit1-4` pendant les 2,2 premières secondes de la capture : l'horloge des orbes part avec `tvk-in`. Les couleurs viennent
-    // de la pochette du banc (`flag_cover`, approximation de celle de la capture) : on compare les positions et les formes des taches,
-    // pas la teinte exacte.
+    // Orbs `tvkOrbit1-4` during the first 2.2 seconds of the capture: the orbs clock starts with `tvk-in`. The colors come
+    // from the cover of the bench (`flag_cover`, approximation of that of the capture): we compare the positions and shapes of the blobs,
+    // not the exact tint.
     MotionScene {
-      name: "52c-karaoke-orbes",
+      name: "52c-karaoke-orbs",
       reference: Some("12-karaoke"),
       times_ms: &[330, 600, 900, 1200, 1500, 1800, 2100, 2390],
       setup: |app, t0| karaoke_opened(app, t0 + Duration::from_millis(TVK_ENTER_MS)),
     },
-    // Animation `pop` (`tvk-pop`, `styles.css:9110-9114`) : la courbe `(.2,0,0,1)` s'applique à chaque segment. Ce n'est pas le défaut d'un
-    // Riff vierge (`slide`, 900 ms, `app.js:7331-7332`) : sans capture de référence. Instants à 0, 11, 25, 50, 75, 89 et 100 % de 900 ms.
+    // `pop` animation (`tvk-pop`, `styles.css:9110-9114`): the curve `(.2,0,0,1)` applies to each segment. It is not the default of a
+    // blank Riff (`slide`, 900 ms, `app.js:7331-7332`): without a reference capture. Instants at 0, 11, 25, 50, 75, 89 and 100% of 900 ms.
     MotionScene {
-      name: "52d-karaoke-pop-defaut",
+      name: "52d-karaoke-pop-default",
       reference: None,
       times_ms: &[0, 100, 225, 450, 675, 800, 900],
       setup: |app, t0| karaoke_pop(app, t0, 0),
     },
-    // Orbes sur plusieurs cycles, sans référence : l'horloge vaut t + 0,4 s (l'écran s'est ouvert 400 ms avant le déclencheur). `.b2`
-    // fait 4 s (retour au départ à 3,6 s), `.b3` 6 s, `.b1` 17 s, `.b4` 22 s ; `alternate` ramène chaque orbe sur ses pas au cycle suivant.
+    // Orbs over several cycles, without reference: the clock reads t + 0.4 s (the screen opened 400 ms before the trigger). `.b2`
+    // lasts 4 s (back to start at 3.6 s), `.b3` 6 s, `.b1` 17 s, `.b4` 22 s; `alternate` brings each orb back along its steps on the next cycle.
     MotionScene {
-      name: "52e-karaoke-orbes-cycles",
+      name: "52e-karaoke-orbs-cycles",
       reference: None,
       times_ms: &[0, 1600, 3600, 5600, 7600, 9600, 11600, 17000],
       setup: |app, t0| karaoke_opened(app, t0 - Duration::from_millis(400)),
     },
-    // Ancre 53 : couleur dynamique de la pochette (scènes 53*, capture motion 13-theme-titre).
-    // 13-theme-titre (`samples.json`, déclencheur à 156,9 ms) : les variables `--md-sys-color-*` changent d'un coup à 237,7 ms (cover chargée
-    // et analysée, ~81 ms), mais la transition du bouton lecture (150 ms `ease`) et celle du fond de `body` (400 ms, fin à 708,6 ms) ne
-    // partent qu'à ~305 ms à cause d'une image longue de 62 ms entre 237,7 et 300,2 ms. riff-rs lance la transition à l'arrivée de
-    // `CoverColor` sans attente simulée : le message est donc daté `THEME_START` = 150 ms après le déclencheur (305 - 156,9 = 148 ms,
-    // ajustement des deux courbes sur `samples.json`). Décalage d'injection des images de référence : aucun, leurs instants sont
-    // ceux de `<scène>-reference.txt`. Sources de couleur : `(0, 128, 152)` à intensité 25 donne le primary de départ rgb(182, 198, 201),
-    // `(224, 16, 0)` à intensité 56 celui d'arrivée rgb(213, 172, 170) (mesuré : rgb(212, 172, 170)). Riff dérive l'intensité de la
-    // saturation de la pochette (`app.js:1849`), riff-rs lit le réglage : d'où deux intensités. Le fond de `body` ne change pas dans
-    // riff-rs (gris du thème sombre, `scheme.surface`) alors que Riff passe de #0f0f0f à #0d0d0d : seule la transition du bouton se voit.
+    // Anchor 53: dynamic cover color (scenes 53*, motion capture 13-theme-track).
+    // 13-theme-track (`samples.json`, trigger at 156.9 ms): the `--md-sys-color-*` variables change at once at 237.7 ms (cover loaded
+    // and analyzed, ~81 ms), but the transition of the play button (150 ms `ease`) and that of the `body` background (400 ms, end at 708.6 ms) only
+    // start at ~305 ms because of a 62 ms long frame between 237.7 and 300.2 ms. riff-rs starts the transition on arrival of
+    // `CoverColor` without simulated wait: the message is therefore dated `THEME_START` = 150 ms after the trigger (305 - 156.9 = 148 ms,
+    // fit of the two curves on `samples.json`). Injection offset of the reference images: none, their instants are
+    // those of `<scene>-reference.txt`. Color sources: `(0, 128, 152)` at intensity 25 gives the starting primary rgb(182, 198, 201),
+    // `(224, 16, 0)` at intensity 56 the arriving one rgb(213, 172, 170) (measured: rgb(212, 172, 170)). Riff derives the intensity from the
+    // saturation of the cover (`app.js:1849`), riff-rs reads the setting: hence two intensities. The `body` background does not change in
+    // riff-rs (dark theme gray, `scheme.surface`) whereas Riff goes from #0f0f0f to #0d0d0d: only the button transition is visible.
     MotionScene {
-      name: "53a-theme-pochette",
-      reference: Some("13-theme-titre"),
+      name: "53a-theme-cover",
+      reference: Some("13-theme-track"),
       times_ms: &[0, 168, 195, 230, 270, 330, 421, 560, 659],
       setup: |app, t0| cover_theme_change(app, t0, THEME_START, false),
     },
-    // Même transition avec `intensity_bg` : le fond suit la pochette et fond en 400 ms (`app.js:1167`). Sans capture de référence.
+    // Same transition with `intensity_bg`: the background follows the cover and fades in 400 ms (`app.js:1167`). Without reference capture.
     MotionScene {
-      name: "53b-theme-pochette-fond",
+      name: "53b-theme-cover-background",
       reference: None,
       times_ms: &[0, 60, 150, 250, 400],
       setup: |app, t0| cover_theme_change(app, t0, 0, true),
     },
-    // Thème par défaut d'un Riff vierge : accent `#5247d1` (`app.js:817`), mode `dark` (`app.js:814`), au repos. Sans capture.
+    // Default theme of a blank Riff: accent `#5247d1` (`app.js:817`), `dark` mode (`app.js:814`), at rest. Without capture.
     MotionScene {
-      name: "53c-theme-defaut",
+      name: "53c-theme-default",
       reference: None,
       times_ms: &[0],
       setup: |app, _| go(app, Screen::Liked),
     },
-    // Ancre 54 : passage en mode mini, fenêtre et mise en page compacte en une image (scènes 54*, capture motion 14-mini).
-    // Taille de la fenêtre par instant : `motion_window`. Aucune transition CSS (`MOTION.md:77`) : `samples.json` donne body 2031,75x1142,86 à
-    // 54,2 ms puis 402,12x169,31 à 58,4 ms (déclencheur à 2,3 ms, soit 51,9 et 56,1 ms après lui) ; le passage est posé à 54 ms. Aucune
-    // latence d'injection à retrancher : `samples.json` et `mark` sont sur la même horloge de page. Les images de référence (f000 à 63 ms)
-    // sont toutes après le passage : avant 54 ms il n'y a rien à comparer, la planche montre alors l'image la plus proche.
-    // Les instants de référence : 63 (f000), 146 (f001), 700 (f013), 2000 (f038).
+    // Anchor 54: switch to mini mode, window and compact layout in one image (scenes 54*, motion capture 14-mini).
+    // Window size per instant: `motion_window`. No CSS transition (`MOTION.md:77`): `samples.json` gives body 2031.75x1142.86 at
+    // 54.2 ms then 402.12x169.31 at 58.4 ms (trigger at 2.3 ms, i.e. 51.9 and 56.1 ms after it); the switch is set at 54 ms. No
+    // injection latency to subtract: `samples.json` and `mark` are on the same page clock. The reference images (f000 at 63 ms)
+    // are all after the switch: before 54 ms there is nothing to compare, the sheet then shows the closest image.
+    // The reference instants: 63 (f000), 146 (f001), 700 (f013), 2000 (f038).
     MotionScene {
-      name: "54a-mini-entree",
+      name: "54a-mini-enter",
       reference: Some("14-mini"),
       times_ms: &[0, 30, 50, 54, 63, 146, 700, 2000],
       setup: |app, _t0| {
         app.update(Message::ToggleMiniMode);
       },
     },
-    // 54b : sortie, sans capture (le 2e clic de 14-mini n'a pas restauré la fenêtre). `LeaveMiniWindow` rend la fenêtre à 1920x1080 ;
-    // tant que la nouvelle taille n'est pas reçue (avant 50 ms), la largeur de 380 px garde la mise en page compacte (`checkCompactLayout`).
+    // 54b: exit, without capture (the 2nd click of 14-mini did not restore the window). `LeaveMiniWindow` gives the window back at 1920x1080;
+    // as long as the new size is not received (before 50 ms), the 380 px width keeps the compact layout (`checkCompactLayout`).
     MotionScene {
-      name: "54b-mini-sortie-defaut",
+      name: "54b-mini-out-default",
       reference: None,
       times_ms: &[0, 40, 50, 100],
       setup: |app, _t0| {
@@ -3367,41 +3362,41 @@ fn motion_scenes() -> Vec<MotionScene> {
         app.update(Message::ToggleMiniMode);
       },
     },
-    // 54c : fenêtre compacte élargie, sans capture. 600 px > 491,4 px logiques (520 px CSS) : mise en page complète ; 480 px : compacte.
+    // 54c: compact window enlarged, without capture. 600 px > 491.4 logical px (520 CSS px): full layout; 480 px: compact.
     MotionScene {
-      name: "54c-mini-elargie-defaut",
+      name: "54c-mini-expanded-default",
       reference: None,
       times_ms: &[0, 100],
       setup: |app, _t0| {
         app.update(Message::ToggleMiniMode);
       },
     },
-    // Ancre 55 : défilement des paroles et ligne active (scènes 55*, capture motion 15-paroles).
-    // 15-paroles : déclencheur à 165,8 ms sur l'horloge de la page. Le départ des transitions est celui que donne l'ajustement des
-    // courbes de `samples.json` (opacité : 480 ms `inout`, défilement : 340 ms pour 90 px, soit 345 ms attendus) : 1504 ms page pour
-    // le premier saut (le premier échantillon à 1479,2 ms montre déjà la nouvelle ligne à 0,48 avant que la transition ne parte), 3212,7 ms
-    // pour le deuxième ; moins 165,8 ms, 1338 et 3047 ms après le déclencheur. Décalage de latence : aucun (l'image f009, à 1480 ms, est à
-    // +62 px de défilement comme la page à 1645 ms). Instants : début, +50, +100, image de référence, +247, image, +437, image.
+    // Anchor 55: lyrics scrolling and active line (scenes 55*, motion capture 15-lyrics).
+    // 15-lyrics: trigger at 165.8 ms on the page clock. The start of the transitions is the one given by the fit of the
+    // curves of `samples.json` (opacity: 480 ms `inout`, scrolling: 340 ms for 90 px, i.e. 345 ms expected): 1504 ms page for
+    // the first jump (the first sample at 1479.2 ms already shows the new line at 0.48 before the transition starts), 3212.7 ms
+    // for the second; minus 165.8 ms, 1338 and 3047 ms after the trigger. Latency offset: none (the f009 image, at 1480 ms, is at
+    // +62 px of scrolling like the page at 1645 ms). Instants: start, +50, +100, reference image, +247, image, +437, image.
     MotionScene {
-      name: "55a-paroles-saut-1",
-      reference: Some("15-paroles"),
+      name: "55a-lyrics-jump-1",
+      reference: Some("15-lyrics"),
       times_ms: &[1338, 1388, 1438, 1480, 1585, 1657, 1775, 1839],
       setup: |app, t0| lyrics_jump(app, t0, 3, 1338),
     },
     MotionScene {
-      name: "55b-paroles-saut-2",
-      reference: Some("15-paroles"),
+      name: "55b-lyrics-jump-2",
+      reference: Some("15-lyrics"),
       times_ms: &[3047, 3097, 3147, 3224, 3300, 3398, 3490, 3583],
       setup: |app, t0| lyrics_jump(app, t0, 4, 3047),
     },
-    // Ancre 56 : spinner de lecture (scènes 56*, capture motion 16-spinner-lecture).
-    // 16-spinner-lecture : `.buffering` forcé à t = 0, donc le spinner part à 14 ms (premier échantillon de `path.d`, icône à 0,99
-    // d'opacité) ; l'anti-rebond de 500 ms est avant. Formes de la capture (comparées aux profils par `samples.json`) :
-    // hexagone, arche, fantôme, d'où la graine cherchée. Rotation : au premier échantillon le 1er point est à 2,727 rad, soit
-    // 1302 ms sur l'horloge de la page (`now % 3000`).
+    // Anchor 56: playback spinner (scenes 56*, motion capture 16-spinner-playback).
+    // 16-spinner-playback: `.buffering` forced at t = 0, so the spinner starts at 14 ms (first sample of `path.d`, icon at 0.99
+    // opacity); the 500 ms debounce is before. Capture shapes (compared to the profiles by `samples.json`):
+    // hexagon, arch, ghost, hence the seed sought. Rotation: at the first sample the 1st point is at 2.727 rad, i.e.
+    // 1302 ms on the page clock (`now % 3000`).
     MotionScene {
-      name: "56a-spinner-lecture",
-      reference: Some("16-spinner-lecture"),
+      name: "56a-spinner-playback",
+      reference: Some("16-spinner-playback"),
       times_ms: &[
         14, 100, 306, 527, 722, 952, 1148, 1410, 1735, 2018, 2373, 2856,
       ],
@@ -3414,9 +3409,9 @@ fn motion_scenes() -> Vec<MotionScene> {
         app.spinner_seed = seed_for_shapes(&[HEXAGON, ARCH, GHOST]);
       },
     },
-    // Anti-rebond réel de `updatePlayPauseButton` : l'attente part à t = 0, le spinner à 500 ms. Sans capture de référence.
+    // Real debounce of `updatePlayPauseButton`: the wait starts at t = 0, the spinner at 500 ms. Without reference capture.
     MotionScene {
-      name: "56b-spinner-lecture-antirebond",
+      name: "56b-spinner-playback-debounce",
       reference: None,
       times_ms: &[0, 250, 499, 500, 541, 640, 760, 1200],
       setup: |app, t0| {
@@ -3428,16 +3423,16 @@ fn motion_scenes() -> Vec<MotionScene> {
         app.spinner_seed = seed_for_shapes(&[HEXAGON, ARCH, GHOST]);
       },
     },
-    // Ancre 57 : loader de recherche (scènes 57*, capture motion 17-recherche-loader).
-    // 17-recherche-loader : le loader existe de 80 ms (premier `path.d`, boucle de formes lancée) à 500 ms, puis les résultats le
-    // remplacent. Formes mesurées sur `samples.json` (erreur 0,02 sur les rayons) : dodécagone à bords ronds (`Cookie12Sided`) qui se
-    // fond vers l'hexagone depuis 80 ms. Rotation : le 1er point est à 5,463 rad à 80 ms, soit 2608 ms sur l'horloge de la page.
-    // Au-delà de 500 ms, pas de référence : 1300 et 2500 ms montrent le pas suivant et le tour de rotation.
-    // Taille : le loader mesure 92,28 px à 134 ms puis 95,99 px : c'est `m3ContainerOpen` (`scale(0.96)` vers `none`, 400 ms, vue
-    // qui devient active, `styles.css:1009`), pas l'animation du loader. Non reproduit ici (transition de vue).
+    // Anchor 57: search loader (scenes 57*, motion capture 17-search-loader).
+    // 17-search-loader: the loader exists from 80 ms (first `path.d`, shape loop started) to 500 ms, then the results
+    // replace it. Shapes measured on `samples.json` (error 0.02 on the radii): twelve-sided shape with rounded edges (`Cookie12Sided`) that
+    // fades toward the hexagon from 80 ms. Rotation: the 1st point is at 5.463 rad at 80 ms, i.e. 2608 ms on the page clock.
+    // Beyond 500 ms, no reference: 1300 and 2500 ms show the next step and the rotation turn.
+    // Size: the loader measures 92.28 px at 134 ms then 95.99 px: it is `m3ContainerOpen` (`scale(0.96)` toward `none`, 400 ms, view
+    // that becomes active, `styles.css:1009`), not the loader's own animation. Not reproduced here (view transition).
     MotionScene {
-      name: "57a-recherche-loader",
-      reference: Some("17-recherche-loader"),
+      name: "57a-search-loader",
+      reference: Some("17-search-loader"),
       times_ms: &[80, 150, 250, 350, 450, 500, 1300, 2500],
       setup: |app, t0| {
         search_results(app, SearchFilter::All);
@@ -3448,14 +3443,14 @@ fn motion_scenes() -> Vec<MotionScene> {
         app.spinner_seed = seed_for_shapes(&[COOKIE12, HEXAGON]);
       },
     },
-    // Ancre 58 : entrées de listes et cartes m3FadeUp (scènes 58*-defaut, sans capture motion).
-    // `m3FadeUp` (`styles.css:1016`) : opacité 0 et translateY(10px) vers le repos, `cubic-bezier(0.2, 0, 0, 1)`. Le départ de chaque scène est
-    // posé ici (`entry_motion`, désactivé dans le banc) : l'instant t = 0 est l'insertion du nœud, `backwards`/`both` le laissent à l'image de départ.
-    // 58a (`.mix-card`) et 58d (`.track-loading-overlay`) n'ont pas de scène : aucun nœud `.mix-card` n'est créé par `app.js` (la classe n'y
-    // est que dans deux sélecteurs de survol et de ripple) et `#track-loading-overlay { display: none !important }` (`styles.css:9598`).
-    // Carte d'artiste des résultats : 260 ms sans décalage. À 260 ms la carte est au repos (pas de pose).
+    // Anchor 58: list entries and cards m3FadeUp (scenes 58*-default, without motion capture).
+    // `m3FadeUp` (`styles.css:1016`): opacity 0 and translateY(10px) toward rest, `cubic-bezier(0.2, 0, 0, 1)`. The start of each scene is
+    // set here (`entry_motion`, disabled in the bench): the instant t = 0 is the node insertion, `backwards`/`both` keep it at the start frame.
+    // 58a (`.mix-card`) and 58d (`.track-loading-overlay`) have no scene: no `.mix-card` node is created by `app.js` (the class is
+    // only in two hover and ripple selectors) and `#track-loading-overlay { display: none !important }` (`styles.css:9598`).
+    // Search artist card: 260 ms without offset. At 260 ms the card is at rest (no pose).
     MotionScene {
-      name: "58b-carte-artiste-defaut",
+      name: "58b-card-artist-default",
       reference: None,
       times_ms: &[0, 65, 130, 195, 259, 260, 600],
       setup: |app, t0| {
@@ -3469,10 +3464,10 @@ fn motion_scenes() -> Vec<MotionScene> {
         app.entry_motion.artist = Some(t0);
       },
     },
-    // Lignes de titres : opacité seule (`transform: none !important`, `styles.css:1588`), 350 ms, décalage 30 ms par rang jusqu'au rang 8.
-    // La 8e ligne part à 210 ms et finit à 560 ms ; à 45 ms les lignes 1 et 2 ont commencé, les suivantes attendent à l'opacité 0.
+    // Title rows: opacity only (`transform: none !important`, `styles.css:1588`), 350 ms, 30 ms offset per rank up to rank 8.
+    // The 8th row starts at 210 ms and ends at 560 ms; at 45 ms rows 1 and 2 have started, the next ones wait at opacity 0.
     MotionScene {
-      name: "58c-lignes-defaut",
+      name: "58c-lines-default",
       reference: None,
       times_ms: &[0, 45, 120, 175, 350, 559, 560, 800],
       setup: |app, t0| {
@@ -3480,9 +3475,9 @@ fn motion_scenes() -> Vec<MotionScene> {
         app.entry_motion.rows = Some(t0);
       },
     },
-    // Choix de playlist : 200 ms, décalage `idx * 25 ms` (`app.js:13543`). Six playlists : le dernier choix part à 125 ms et finit à 325 ms.
+    // Playlist choice: 200 ms, offset `idx * 25 ms` (`app.js:13543`). Six playlists: the last choice starts at 125 ms and ends at 325 ms.
     MotionScene {
-      name: "58e-choix-playlist-defaut",
+      name: "58e-choice-playlist-default",
       reference: None,
       times_ms: &[0, 60, 125, 225, 324, 325, 600],
       setup: |app, t0| {
@@ -3502,50 +3497,50 @@ fn motion_scenes() -> Vec<MotionScene> {
         app.entry_motion.picks = Some(t0);
       },
     },
-    // Ancre 59 : halo de pochette de la barre de lecture, anneau et forme morphante (scènes 59*, sans capture motion dédiée).
-    // Horloge : le halo de Riff avance image par image (`m3cLoop`, `app.js:16953`). Le banc ne peut pas rendre l'instant t par une
-    // formule : `setup` rejoue donc, depuis t0, des images à pas fixe de 1000/240 ms (base 240 Hz de la planification) sur
-    // `app.visuals.shape`, avec la même `CoverShape::advance` que l'application. Les événements (pause, survol) sont posés aux images
-    // qui suivent leur instant. Le nombre d'images est `floor(t * 240 / 1000)` (`halo_frames`) : l'état rendu est celui de la dernière
-    // image avant t (4,2 ms de retard au plus). `t` est lu dans `MOTION_AT`, posé par le banc avant chaque `setup`.
-    // Valeurs de Riff (recalculées en rejouant la boucle `app.js:16953-16986` à 240 Hz, voir le rapport) : rotation = 2π/14000 *
-    // somme(vitesse * 4,17 ms), vitesse 0,25 puis * 0,9 d'écart par image vers 1 ; phase = 0,0075 * 4,17 ms par image en lecture.
-    // 59a : lecture depuis un halo neuf (vitesse 0,25 vers 1, phase 0, forme 0 tenue 2000 ms puis fondue en 1250 ms, `shapes.js:305-306`).
+    // Anchor 59: cover halo of the playback bar, ring and morphing shape (scenes 59*, without dedicated motion capture).
+    // Clock: the Riff halo advances frame by frame (`m3cLoop`, `app.js:16953`). The bench cannot render the instant t by a
+    // formula: `setup` therefore replays, from t0, frames at a fixed step of 1000/240 ms (240 Hz base of the scheduling) on
+    // `app.visuals.shape`, with the same `CoverShape::advance` as the application. Events (pause, hover) are set on the frames
+    // that follow their instant. The number of frames is `floor(t * 240 / 1000)` (`halo_frames`): the rendered state is that of the last
+    // frame before t (4.2 ms of lag at most). `t` is read from `MOTION_AT`, set by the bench before each `setup`.
+    // Riff values (recomputed by replaying the loop `app.js:16953-16986` at 240 Hz, see the report): rotation = 2π/14000 *
+    // sum(speed * 4.17 ms), speed 0.25 then * 0.9 gap per frame toward 1; phase = 0.0075 * 4.17 ms per frame during playback.
+    // 59a: playback from a new halo (speed 0.25 toward 1, phase 0, shape 0 held 2000 ms then faded in 1250 ms, `shapes.js:305-306`).
     MotionScene {
-      name: "59a-barre-halo-lecture-defaut",
+      name: "59a-bar-halo-playback-default",
       reference: None,
       times_ms: &[0, 250, 500, 1000, 2000, 3250],
       setup: |app, _t0| halo_replay(app, 0, true, |_| false),
     },
-    // 59b : pause à t = 0 après une lecture établie (2500 ms : vitesse 1, phase avancée, forme à 40 % de sa transition). Riff :
-    // `targetRate` passe à 0,25 (`app.js:16791`), la phase ne bouge plus (`app.js:16980`), la boucle s'arrête quand `rotRate` est à
-    // 0,25 à 0,01 près (`app.js:16983`, environ 130 ms à 240 Hz) : la forme reste figée au dernier dessin.
+    // 59b: pause at t = 0 after an established playback (2500 ms: speed 1, phase advanced, shape at 40% of its transition). Riff:
+    // `targetRate` goes to 0.25 (`app.js:16791`), the phase no longer moves (`app.js:16980`), the loop stops when `rotRate` is at
+    // 0.25 to within 0.01 (`app.js:16983`, about 130 ms at 240 Hz): the shape stays frozen at the last drawing.
     MotionScene {
-      name: "59b-barre-halo-pause-defaut",
+      name: "59b-bar-halo-pause-default",
       reference: None,
       times_ms: &[0, 17, 50, 100, 200, 400, 1000],
       setup: |app, _t0| halo_replay(app, 600, false, |_| false),
     },
-    // 59c : souris sur la pochette entrée à t = 0 et sortie à 300 ms, lecture établie (vitesse 1). Riff : `hoverProgress += diff * 0,2`
-    // par image, arrêt sous 0,002 (`app.js:16958-16964`) ; pochette * (1 + 0,16 h), centre levé de 4 h px (`app.js:16863-16866`).
+    // 59c: mouse on the cover entered at t = 0 and left at 300 ms, established playback (speed 1). Riff: `hoverProgress += diff * 0.2`
+    // per frame, stop below 0.002 (`app.js:16958-16964`); cover * (1 + 0.16 h), center raised by 4 h px (`app.js:16863-16866`).
     MotionScene {
-      name: "59c-barre-halo-survol-defaut",
+      name: "59c-bar-halo-hover-default",
       reference: None,
       times_ms: &[0, 8, 17, 33, 67, 150, 300, 317, 350, 450],
       setup: |app, _t0| halo_replay(app, 120, true, |frame| (1..=72).contains(&frame)),
     },
-    // 59d : un changement de forme complet, graine fixe 49_734_321 (`CoverShape`) : t = 0 est l'image où `now - start >= 2000` (tirage de
-    // la forme suivante, `app.js:16858`), la transition `easeInOutCubic` dure 1250 ms (`shapes.js:280`, `306`), la forme est ensuite tenue
-    // jusqu'à 2000 ms (prochain tirage).
+    // 59d: a full shape change, fixed seed 49_734_321 (`CoverShape`): t = 0 is the frame where `now - start >= 2000` (draw of
+    // the next shape, `app.js:16858`), the `easeInOutCubic` transition lasts 1250 ms (`shapes.js:280`, `306`), the shape is then held
+    // until 2000 ms (next draw).
     MotionScene {
-      name: "59d-barre-halo-forme-defaut",
+      name: "59d-bar-halo-shape-default",
       reference: None,
       times_ms: &[0, 300, 625, 950, 1250, 2000],
       setup: |app, _t0| halo_replay(app, 480, true, |_| false),
     },
-    // 59e : fenêtre compacte en lecture depuis un halo neuf (`body.mini`, canvas de 120 px ramené à 24vmin, `styles.css:7031-7050`).
+    // 59e: compact window in playback from a new halo (`body.mini`, 120 px canvas brought to 24vmin, `styles.css:7031-7050`).
     MotionScene {
-      name: "59e-halo-compact-defaut",
+      name: "59e-halo-compact-default",
       reference: None,
       times_ms: &[0, 1000, 2500],
       setup: |app, _t0| {
@@ -3554,62 +3549,62 @@ fn motion_scenes() -> Vec<MotionScene> {
         halo_replay(app, 0, true, |_| false);
       },
     },
-    // 59f : survol plein avec une pointe de la forme vers le haut (479 images de lecture : rotation 0,88 rad, la pointe de la forme 0 à
-    // -144 degrés passe à -93 degrés). `.playbar` et `.playbar-left` ont `overflow: visible` (`styles.css:2862`, `5387`) : l'anneau agrandi
-    // (x 1,16) et levé de 4 px dépasse le bord haut de la barre (y 989,3), seuls l'image et son masque sont coupés à la barre.
+    // 59f: full hover with a tip of the shape upward (479 playback frames: rotation 0.88 rad, the tip of shape 0 at
+    // -144 degrees goes to -93 degrees). `.playbar` and `.playbar-left` have `overflow: visible` (`styles.css:2862`, `5387`): the enlarged ring
+    // (x 1.16) and raised by 4 px exceeds the top edge of the bar (y 989.3); only the image and its mask are cut at the bar.
     MotionScene {
-      name: "59f-barre-halo-survol-pointe-defaut",
+      name: "59f-bar-halo-hover-tip-default",
       reference: None,
       times_ms: &[0, 150, 300],
       setup: |app, _t0| halo_replay(app, 479, true, |_| true),
     },
-    // Ancre 60 : maillage de fond meshFloat (scènes 60*, sans capture motion).
-    // Riff vierge (`#5247d1`, luminosité 20, intensité 85, mode sombre) avec `mesh_gradient` activé (`getAdv('mesh_gradient', false)`, `app.js:1673`) et
-    // `riff_mesh_cfg` par défaut (`app.js:16133` : points (20, 0) et (85, 5), vitesse 0, flou 0). Layer : `inset: -40px` (`styles.css:160`), soit
-    // 1960 x 1160 px CSS pour la fenêtre de 1920 x 1080 ; un pixel CSS vaut 0,945 px écran. Valeurs attendues, `p` = progrès de `meshFloat` :
-    // à 0, `scale(1) translate(0, 0)` ; à 50 % de l'aller, `scale(1.06) translate(2%, 1.5%)` ; à 100 %, `scale(1.03) translate(-1.5%, 1%)`.
-    // Alphas en sombre : 0,55 et 0,45 (`app.js:1703-1704`) à luminosité 100 %.
-    // 60a : vitesse 0 (« 0 (static) », `app.js:16163`), `--mesh-speed: 0s` : aucune animation, `scale(1) translate(0, 0)`.
+    // Anchor 60: background mesh meshFloat (scenes 60*, without motion capture).
+    // Blank Riff (`#5247d1`, brightness 20, intensity 85, dark mode) with `mesh_gradient` enabled (`getAdv('mesh_gradient', false)`, `app.js:1673`) and
+    // default `riff_mesh_cfg` (`app.js:16133`: points (20, 0) and (85, 5), speed 0, blur 0). Layer: `inset: -40px` (`styles.css:160`), i.e.
+    // 1960 x 1160 CSS px for the 1920 x 1080 window; one CSS pixel is worth 0.945 screen px. Expected values, `p` = progress of `meshFloat`:
+    // at 0, `scale(1) translate(0, 0)`; at 50% of the forward pass, `scale(1.06) translate(2%, 1.5%)`; at 100%, `scale(1.03) translate(-1.5%, 1%)`.
+    // Alphas in dark: 0.55 and 0.45 (`app.js:1703-1704`) at brightness 100%.
+    // 60a: speed 0 ("0 (static)", `app.js:16163`), `--mesh-speed: 0s`: no animation, `scale(1) translate(0, 0)`.
     MotionScene {
-      name: "60a-maillage-statique-defaut",
+      name: "60a-mesh-static-default",
       reference: None,
       times_ms: &[0],
       setup: |app, t0| mesh_scene(app, t0, 0.0, 0.0),
     },
-    // 60b : vitesse 20, `120 / (20 * 0.2 + 1)` = 24 s par aller (`app.js:16149`), `alternate` : le retour dure aussi 24 s. Instants et
-    // transformation attendue (chaque segment a sa courbe `cubic-bezier(0.42, 0, 0.58, 1)` : 0,5 à mi-segment) :
+    // 60b: speed 20, `120 / (20 * 0.2 + 1)` = 24 s per pass (`app.js:16149`), `alternate`: the return also lasts 24 s. Instants and
+    // expected transform (each segment has its curve `cubic-bezier(0.42, 0, 0.58, 1)`: 0.5 at mid-segment):
     //   0 ms (p 0)       scale 1,000  translate (0 %, 0 %)
     //   6000 ms (p 0,25) scale 1,030  translate (1,0 %, 0,75 %)  : mi-segment 0 -> 50 %
-    //   12000 ms (p 0,5) scale 1,060  translate (2,0 %, 1,5 %)   : clé 50 %
+    //   12000 ms (p 0.5) scale 1.060  translate (2.0%, 1.5%)   : key 50%
     //   18000 ms (p 0,75) scale 1,045 translate (0,25 %, 1,25 %) : mi-segment 50 % -> 100 %
-    //   24000 ms (p 1)   scale 1,030  translate (-1,5 %, 1,0 %)  : clé 100 %
-    //   36000 ms (p 1,5) scale 1,060  translate (2,0 %, 1,5 %)   : retour, `alternate` rejoue l'aller à l'envers
-    //   48000 ms (p 2)   scale 1,000  translate (0 %, 0 %)       : de retour au repos
+    //   24000 ms (p 1)   scale 1.030  translate (-1.5%, 1.0%)  : key 100%
+    //   36000 ms (p 1.5) scale 1.060  translate (2.0%, 1.5%)   : return, `alternate` replays the forward pass in reverse
+    //   48000 ms (p 2)   scale 1.000  translate (0%, 0%)       : back to rest
     MotionScene {
-      name: "60b-maillage-flottant-defaut",
+      name: "60b-mesh-floating-default",
       reference: None,
       times_ms: &[0, 6000, 12_000, 18_000, 24_000, 36_000, 48_000],
       setup: |app, t0| mesh_scene(app, t0, 20.0, 0.0),
     },
-    // 60c : `filter: blur(30px)` (`--mesh-blur`, `styles.css:165`) à vitesse 0, `scale(1) translate(0, 0)`. Le flou s'applique dans le repère du
-    // calque (avant `transform`), `blur(30px)` = écart type de 30 px CSS ; le bord du calque, à 40 px de la fenêtre, laisse passer le fond
-    // de `body` : au milieu du bord haut de la fenêtre le calque garde phi(40 / 30) = 91 % de son poids. Sans flou : voir 60a. 60f : 60 px (maximum).
+    // 60c: `filter: blur(30px)` (`--mesh-blur`, `styles.css:165`) at speed 0, `scale(1) translate(0, 0)`. The blur applies in the frame of the
+    // layer (before `transform`), `blur(30px)` = standard deviation of 30 CSS px; the layer edge, 40 px from the window, lets through the background
+    // of `body`: at the middle of the top window edge the layer keeps phi(40 / 30) = 91% of its weight. Without blur: see 60a. 60f: 60 px (maximum).
     MotionScene {
-      name: "60c-maillage-flou-defaut",
+      name: "60c-mesh-blur-default",
       reference: None,
       times_ms: &[0],
       setup: |app, t0| mesh_scene(app, t0, 0.0, 30.0),
     },
     MotionScene {
-      name: "60f-maillage-flou-max-defaut",
+      name: "60f-mesh-blur-max-default",
       reference: None,
       times_ms: &[0],
       setup: |app, t0| mesh_scene(app, t0, 0.0, 60.0),
     },
-    // 60g : maillage actif sous le menu contextuel d'une ligne (capture 14b), rien en lecture, un instant. Le menu doit s'afficher entier avec
-    // son fond : le voile et les fonds des calques posés après le maillage ne partagent pas ses bornes (`iced_graphics::layer::Stack::merge`).
+    // 60g: mesh active under the context menu of a row (capture 14b), nothing playing, one instant. The menu must show in full with
+    // its background: the veil and the layer backgrounds set after the mesh do not share its bounds (`iced_graphics::layer::Stack::merge`).
     MotionScene {
-      name: "60g-maillage-menu-defaut",
+      name: "60g-mesh-menu-default",
       reference: None,
       times_ms: &[0],
       setup: |app, t0| {
@@ -3617,17 +3612,17 @@ fn motion_scenes() -> Vec<MotionScene> {
         context_menu_liked(app);
       },
     },
-    // 60d : changement de couleur à t = 0 (accent `#5247d1` vers `#d14752`), vitesse 20 (période 24 s), calque parti depuis 12 s (échelle 1,06
-    // juste avant le changement). `updateMeshGradient` pose `opacity: 1` sur l'autre calque et `opacity: 0` sur l'ancien (`app.js:1721-1722`) ;
-    // `.bg-mesh-layer[style*="opacity: 0"] { display: none !important }` (`styles.css:11750`) masque l'ancien à l'instant même, et le nouveau, qui
-    // sortait de `display: none`, n'a ni transition ni animation en cours : coupure franche vers la nouvelle couleur (0,55 et 0,45 d'alpha, aucune
-    // image intermédiaire) et `meshFloat` repart de 0 % (`meshKey` change, `app.js:1695`). Attendu : t 0 `scale(1)`, 125 ms p 0,005 (échelle
-    // 1,0000), 600 ms p 0,025 (échelle 1,0007), 6000 ms p 0,25 `scale(1.03) translate(1 %, 0,75 %)`, soit loin de 1,06 d'avant le changement.
-    // Le fondu de 500 ms `ease` (`styles.css:9186-9193`) ne joue que pour le tout premier `updateMeshGradient` activé après le chargement, quand
-    // aucun calque n'a de style en ligne (`index.html:309-310`) : il n'a pas de scène ici. Sa courbe est dans `visuals::mesh::layer_fade`
-    // (0, 0,80 à 250 ms, 1 à 500 ms), non branchée.
+    // 60d: color change at t = 0 (accent `#5247d1` toward `#d14752`), speed 20 (period 24 s), layer started from 12 s (scale 1.06
+    // just before the change). `updateMeshGradient` sets `opacity: 1` on the other layer and `opacity: 0` on the old one (`app.js:1721-1722`);
+    // `.bg-mesh-layer[style*="opacity: 0"] { display: none !important }` (`styles.css:11750`) hides the old one at once, and the new one, which
+    // was coming out of `display: none`, has no transition or animation running: a clean cut to the new color (0.55 and 0.45 alpha, no
+    // intermediate image) and `meshFloat` restarts from 0% (`meshKey` changes, `app.js:1695`). Expected: t 0 `scale(1)`, 125 ms p 0.005 (scale
+    // 1.0000), 600 ms p 0.025 (scale 1.0007), 6000 ms p 0.25 `scale(1.03) translate(1%, 0.75%)`, i.e. far from 1.06 before the change.
+    // The 500 ms `ease` fade (`styles.css:9186-9193`) only plays for the very first `updateMeshGradient` enabled after loading, when
+    // no layer has an inline style (`index.html:309-310`): it has no scene here. Its curve is in `visuals::mesh::layer_fade`
+    // (0, 0.80 at 250 ms, 1 at 500 ms), not wired.
     MotionScene {
-      name: "60d-maillage-fondu-defaut",
+      name: "60d-mesh-fade-default",
       reference: None,
       times_ms: &[0, 125, 250, 375, 500, 600, 6000],
       setup: |app, t0| {
@@ -3637,7 +3632,7 @@ fn motion_scenes() -> Vec<MotionScene> {
         )));
         let (body, play) = theme_fade_targets(&app.theme);
         app.theme_fade = ThemeFade::at(body, play);
-        // `update` date le changement à l'instant réel du banc : on le ramène à `t0`.
+        // `update` dates the change at the real instant of the bench: we bring it back to `t0`.
         assert!(
           app
             .visuals
@@ -3647,11 +3642,11 @@ fn motion_scenes() -> Vec<MotionScene> {
         app.visuals.mesh_started = Some(t0);
       },
     },
-    // 60e : panneau « Configure » du maillage dans les réglages du thème, vitesse 20 (période 24 s), `.mesh-preview-bg` : `inset: -20px`
-    // (`styles.css:6891`), même `meshFloat` que le fond depuis l'ouverture du panneau, même flou. Transformation attendue comme en 60b :
+    // 60e: "Configure" panel of the mesh in the theme settings, speed 20 (period 24 s), `.mesh-preview-bg`: `inset: -20px`
+    // (`styles.css:6891`), same `meshFloat` as the background since the panel opened, same blur. Expected transform as in 60b:
     // 0 ms `scale(1)`, 12000 ms `scale(1.06) translate(2 %, 1,5 %)`, 24000 ms `scale(1.03) translate(-1,5 %, 1 %)`.
     MotionScene {
-      name: "60e-maillage-apercu-defaut",
+      name: "60e-mesh-preview-default",
       reference: None,
       times_ms: &[0, 12_000, 24_000],
       setup: |app, t0| {
@@ -3661,14 +3656,14 @@ fn motion_scenes() -> Vec<MotionScene> {
         app.ui.prefs.mesh_opened = Some(t0);
       },
     },
-    // Ancre 61 : page artiste, badge cookie et loader sur l'horloge de l'app, entrée des onglets artistPaneSlideIn (scènes 61*-defaut, sans capture motion).
-    // 61a : badge `cookieBadgeRotate 14s linear infinite` (`styles.css:1899-1918`), parti à t0 (`hidden` retiré, `app.js:12060`). Angle = t / 14000 * 360 deg,
-    // sens horaire. La forme `m3-cookie-8` a huit lobes (`app.js:366`) : elle se superpose à elle-même tous les 45 deg, seuls les instants hors
-    // multiples de 45 deg la distinguent du repos. Attendu : 0 ms 0 deg (repos) ; 875 ms 22,5 deg (demi-lobe, lobes et creux échangés) ;
-    // 3500 ms 90 deg (identique au repos) ; 6125 ms 157,5 deg (demi-lobe) ; 10500 ms 270 deg (identique au repos) ; 14000 ms 360 deg (tour fini, repos).
-    // La coche ne tourne pas (`.m3-cookie-check-icon` hors de `.m3-cookie-shape`).
+    // Anchor 61: artist page, cookie badge and loader on the app clock, enter of the tabs artistPaneSlideIn (scenes 61*-default, without motion capture).
+    // 61a: badge `cookieBadgeRotate 14s linear infinite` (`styles.css:1899-1918`), started at t0 (`hidden` removed, `app.js:12060`). Angle = t / 14000 * 360 deg,
+    // clockwise. The shape `m3-cookie-8` has eight lobes (`app.js:366`): it overlaps itself every 45 deg, only instants outside
+    // multiples of 45 deg distinguish it from rest. Expected: 0 ms 0 deg (rest); 875 ms 22.5 deg (half lobe, lobes and hollows swapped);
+    // 3500 ms 90 deg (same as rest); 6125 ms 157.5 deg (half lobe); 10500 ms 270 deg (same as rest); 14000 ms 360 deg (turn finished, rest).
+    // The check mark does not rotate (`.m3-cookie-check-icon` outside `.m3-cookie-shape`).
     MotionScene {
-      name: "61a-badge-defaut",
+      name: "61a-badge-default",
       reference: None,
       times_ms: &[0, 875, 3500, 6125, 10_500, 14_000],
       setup: |app, t0| {
@@ -3676,12 +3671,12 @@ fn motion_scenes() -> Vec<MotionScene> {
         app.artist_motion.badge = Some(t0);
       },
     },
-    // 61b : onglet Albums, `artistPaneSlideIn 260ms cubic-bezier(0.2, 0, 0, 1) both` (`styles.css:2083-2086`, `2127-2129`) parti à t0 (clic sur l'onglet,
-    // `app.js:11911-11918`). Origine : centre du panneau. Valeurs attendues (x = 0,6 s (1-s)^2 + s^3, y = 3 s^2 - 2 s^3, `translateY` = 9,45 px écran
-    // x (1 - y), échelle = 0,99 + 0,01 y) : 0 ms y = 0 (opacité 0, 9,45 px, 0,99) ; 26 ms y = 0,156 (7,97 px, 0,9916) ; 65 ms y = 0,607 (3,71 px, 0,9961) ;
-    // 130 ms y = 0,878 (1,15 px, 0,9988) ; 259 ms y = 1,000 ; 260 ms et 600 ms : repos (aucune transformation).
+    // 61b: Albums tab, `artistPaneSlideIn 260ms cubic-bezier(0.2, 0, 0, 1) both` (`styles.css:2083-2086`, `2127-2129`) started at t0 (click on the tab,
+    // `app.js:11911-11918`). Origin: center of the panel. Expected values (x = 0.6 s (1-s)^2 + s^3, y = 3 s^2 - 2 s^3, `translateY` = 9.45 px screen
+    // x (1 - y), scale = 0.99 + 0.01 y): 0 ms y = 0 (opacity 0, 9.45 px, 0.99); 26 ms y = 0.156 (7.97 px, 0.9916); 65 ms y = 0.607 (3.71 px, 0.9961);
+    // 130 ms y = 0.878 (1.15 px, 0.9988); 259 ms y = 1.000; 260 ms and 600 ms: rest (no transform).
     MotionScene {
-      name: "61b-onglet-albums-defaut",
+      name: "61b-tab-albums-default",
       reference: None,
       times_ms: &[0, 26, 65, 130, 259, 260, 600],
       setup: |app, t0| {
@@ -3690,11 +3685,11 @@ fn motion_scenes() -> Vec<MotionScene> {
         app.artist_motion.pane = Some(t0);
       },
     },
-    // 61c : chargeur de la page (`renderM3Loader`, `app.js:11846-11880`) parti à t0 : une forme par 1200 ms (rang = t / 1200), tour en 4 s (angle = t / 4000 * 360 deg,
-    // phase de Riff `now % 4000` sur l'horloge de la page, non reproductible : ici 0 au départ). Attendu : 0 ms forme 0, 0 deg ; 600 ms forme 0, 54 deg ;
+    // 61c: page loader (`renderM3Loader`, `app.js:11846-11880`) started at t0: one shape per 1200 ms (rank = t / 1200), a turn every 4 s (angle = t / 4000 * 360 deg,
+    // Riff phase `now % 4000` on the page clock, not reproducible: here 0 at the start). Expected: 0 ms shape 0, 0 deg; 600 ms shape 0, 54 deg;
     // 1200 ms forme 1, 108 deg ; 2400 ms forme 2, 216 deg ; 3600 ms forme 3, 324 deg ; 4000 ms forme 3, 360 deg.
     MotionScene {
-      name: "61c-loader-defaut",
+      name: "61c-loader-default",
       reference: None,
       times_ms: &[0, 600, 1200, 2400, 3600, 4000],
       setup: |app, t0| {
@@ -3708,9 +3703,9 @@ fn motion_scenes() -> Vec<MotionScene> {
         app.artist_motion.loader = Some(t0);
       },
     },
-    // 61d : onglet Titres (« Popular Songs »), mêmes valeurs que 61b.
+    // 61d: Tracks tab ("Popular Songs"), same values as 61b.
     MotionScene {
-      name: "61d-onglet-titres-defaut",
+      name: "61d-tab-tracks-default",
       reference: None,
       times_ms: &[0, 26, 65, 130, 259, 260, 600],
       setup: |app, t0| {
@@ -3718,14 +3713,14 @@ fn motion_scenes() -> Vec<MotionScene> {
         app.artist_motion.pane = Some(t0);
       },
     },
-    // Ancre 62 : listes, barres d'égaliseur spBarEq, survol de ligne, entrée sbRowFadeIn de la bibliothèque latérale (scènes 62*-defaut, sans capture motion).
-    // Titres aimés de la capture 05 avec la 2e ligne en lecture : ses barres d'égaliseur et le survol de la 4e ligne sont visibles.
-    // 62a : barres en lecture (`spBarEq`, `styles.css:1711-1721`). L'animation part de t = 0 (`.playing` posé par `highlightPlayingRow`) ; chaque barre
-    // reste à 100 % pendant son délai (`fill-mode: none`), puis va de 20 % à 100 % en `ease-in-out`, en alternance. Hauteurs attendues en % de 14 px
-    // (b1 délai 100 ms/750 ms, b2 300/550, b3 0/850, b4 200/650) : t=0 [100,100,20,100] ; 150 [21,100,25,100] ; 300 [32,20,41,24] ;
-    // 500 [65,42,72,55] ; 800 [99,99,99,99] ; 1100 [81,66,86,75] (b1 et b3 redescendent) ; 1400 [32,20,41,24] ; 1700 [23,66,20,36].
+    // Anchor 62: lists, equalizer bars spBarEq, row hover, sbRowFadeIn entry of the side library (scenes 62*-default, without motion capture).
+    // Liked tracks of capture 05 with the 2nd row playing: its equalizer bars and the hover of the 4th row are visible.
+    // 62a: playing bars (`spBarEq`, `styles.css:1711-1721`). The animation starts at t = 0 (`.playing` set by `highlightPlayingRow`); each bar
+    // stays at 100% during its delay (`fill-mode: none`), then goes from 20% to 100% in `ease-in-out`, alternating. Expected heights in % of 14 px
+    // (b1 delay 100 ms/750 ms, b2 300/550, b3 0/850, b4 200/650): t=0 [100,100,20,100]; 150 [21,100,25,100]; 300 [32,20,41,24];
+    // 500 [65,42,72,55]; 800 [99,99,99,99]; 1100 [81,66,86,75] (b1 and b3 go back down); 1400 [32,20,41,24]; 1700 [23,66,20,36].
     MotionScene {
-      name: "62a-barres-lecture-defaut",
+      name: "62a-bars-playback-default",
       reference: None,
       times_ms: &[0, 150, 300, 500, 800, 1100, 1400, 1700],
       setup: |app, t0| {
@@ -3735,11 +3730,11 @@ fn motion_scenes() -> Vec<MotionScene> {
         app.bars_motion.restart(t0, true);
       },
     },
-    // 62b : pause à 600 ms (`body.is-playing` retiré : `animation-play-state: paused` et `height: 35% !important`), reprise à 1200 ms là où l'animation
-    // s'était arrêtée (temps écoulé 600 ms). Attendu : t=300 [32,20,41,24] ; 590 [80,64,84,73] ; 1000 et 1190 [35,35,35,35] ; 1300 (700 ms
-    // écoulées) [93,88,95,91] ; 1500 (900 ms) [99,99,99,99] ; 1800 (1200 ms) [65,42,72,55].
+    // 62b: pause at 600 ms (`body.is-playing` removed: `animation-play-state: paused` and `height: 35% !important`), resume at 1200 ms where the animation
+    // had stopped (elapsed time 600 ms). Expected: t=300 [32,20,41,24]; 590 [80,64,84,73]; 1000 and 1190 [35,35,35,35]; 1300 (700 ms
+    // elapsed) [93,88,95,91]; 1500 (900 ms) [99,99,99,99]; 1800 (1200 ms) [65,42,72,55].
     MotionScene {
-      name: "62b-barres-pause-reprise-defaut",
+      name: "62b-bars-pause-resume-default",
       reference: None,
       times_ms: &[300, 590, 700, 1000, 1190, 1300, 1500, 1800],
       setup: |app, t0| {
@@ -3755,12 +3750,12 @@ fn motion_scenes() -> Vec<MotionScene> {
           .set_running(true, t0 + Duration::from_millis(1200));
       },
     },
-    // 62c : survol de la 4e ligne. `.track-row { transition: background-color 140ms ease !important }` (`styles.css:1589`) vers `surface-container`
-    // (`styles.css:1613`), dans les deux sens. Opacité du fond attendue (ease à p = t/140) : t=0 0 ; 35 0,409 ; 70 0,802 ; 105 0,961 ; 140 1.
-    // Entrée : pointeur arrivé à t = 0. Sortie (scène suivante) : pointeur parti à t = 0, fond à 1 avant, donc `1 - ease(p)` :
+    // 62c: hover of the 4th row. `.track-row { transition: background-color 140ms ease !important }` (`styles.css:1589`) toward `surface-container`
+    // (`styles.css:1613`), in both directions. Expected background opacity (ease at p = t/140): t=0 0; 35 0.409; 70 0.802; 105 0.961; 140 1.
+    // Enter: pointer arrived at t = 0. Exit (next scene): pointer left at t = 0, background at 1 before, so `1 - ease(p)`:
     // t=0 1 ; 35 0,591 ; 70 0,198 ; 105 0,040 ; 140 0.
     MotionScene {
-      name: "62c-survol-ligne-entree-defaut",
+      name: "62c-hover-line-enter-default",
       reference: None,
       times_ms: &[0, 35, 70, 105, 140, 300],
       setup: |app, t0| {
@@ -3773,7 +3768,7 @@ fn motion_scenes() -> Vec<MotionScene> {
       },
     },
     MotionScene {
-      name: "62c-survol-ligne-sortie-defaut",
+      name: "62c-hover-line-out-default",
       reference: None,
       times_ms: &[0, 35, 70, 105, 140, 300],
       setup: |app, t0| {
@@ -3788,13 +3783,13 @@ fn motion_scenes() -> Vec<MotionScene> {
         app.ui.row_fade.set(key, 0.0, t0, motion::ROW_HOVER);
       },
     },
-    // 62d : clic sur l'onglet « Queue » de la bibliothèque latérale. `sbRowFadeIn 240ms cubic-bezier(0.2, 0, 0, 1) both` (`styles.css:11595`), décalage
-    // `min(i, 12) * 20ms`, `i` = rang parmi les `.sb-lib-row` (les trois étiquettes de section ne comptent pas : « Now playing » = rang 0, les titres
-    // suivants 1, 2, ...). Opacité, translateY (px CSS), échelle attendus du rang 0 : t=0 (0, 8, 0,985) ; 20 (0,10, 7,2, 0,9865) ; 60 (0,607, 3,14, 0,9941) ;
-    // 100 (0,817, 1,46, 0,9973) ; 160 (0,953, 0,37, 0,9993) ; 240 au repos. Rang 2 : t=0 et 20 (0, 8, 0,985) ; 60 (0,10, 7,2, 0,9865) ; 100 (0,607,
-    // 3,14, 0,9941) ; 160 (0,878, 0,98, 0,9982) ; 240 (0,99, 0,08, 0,9998) ; 300 au repos. Rang 12 et plus : part à 240 ms, repos à 480 ms.
+    // 62d: click on the "Queue" tab of the side library. `sbRowFadeIn 240ms cubic-bezier(0.2, 0, 0, 1) both` (`styles.css:11595`), offset
+    // `min(i, 12) * 20ms`, `i` = rank among the `.sb-lib-row` (the three section labels do not count: "Now playing" = rank 0, the tracks
+    // next 1, 2, ...). Expected opacity, translateY (CSS px), scale for rank 0: t=0 (0, 8, 0.985); 20 (0.10, 7.2, 0.9865); 60 (0.607, 3.14, 0.9941);
+    // 100 (0.817, 1.46, 0.9973); 160 (0.953, 0.37, 0.9993); 240 at rest. Rank 2: t=0 and 20 (0, 8, 0.985); 60 (0.10, 7.2, 0.9865); 100 (0.607,
+    // 3.14, 0.9941); 160 (0.878, 0.98, 0.9982); 240 (0.99, 0.08, 0.9998); 300 at rest. Rank 12 and up: starts at 240 ms, rest at 480 ms.
     MotionScene {
-      name: "62d-bibliotheque-onglet-defaut",
+      name: "62d-library-tab-default",
       reference: None,
       times_ms: &[0, 20, 60, 100, 160, 240, 300, 480],
       setup: |app, t0| {
@@ -3803,14 +3798,14 @@ fn motion_scenes() -> Vec<MotionScene> {
         app.entry_motion.sidebar = Some(t0);
       },
     },
-    // Ancre 63 : entrées de panneaux, sections des réglages settingsIn, panneau du karaoké tvk-panel-in, erreur de recherche m3ErrFadeIn (scènes 63*-defaut, sans capture motion).
-    // 63a : changement de catégorie des réglages (Interface vers Thème, `app.js:17657`), départ à t = 0. `settingsIn` : opacité 0 et
-    // `translateY(6px)` vers le repos, 200 ms `ease` sur l'unique segment (`styles.css:7349-7351`). Valeurs attendues (opacité, décalage en
-    // pixels CSS) : 0 ms 0 et 6 ; 50 ms 0,41 et 3,55 ; 100 ms 0,80 et 1,19 ; 150 ms 0,96 et 0,24 ; 199 ms et 200 ms 1 et 0 ; 500 ms repos.
-    // Le décalage reste à 6 px tant que `ease` n'a pas quitté 0. La section seule bouge : le menu de gauche et le titre de la page non.
-    // L'ouverture de la fenêtre sur la dernière catégorie (44*) ne rejoue rien : la capture 04-reglages garde la section à l'opacité 1.
+    // Anchor 63: panel entries, settings sections settingsIn, karaoke panel tvk-panel-in, search error m3ErrFadeIn (scenes 63*-default, without motion capture).
+    // 63a: settings category change (Interface to Theme, `app.js:17657`), start at t = 0. `settingsIn`: opacity 0 and
+    // `translateY(6px)` toward rest, 200 ms `ease` on the single segment (`styles.css:7349-7351`). Expected values (opacity, offset in
+    // CSS px): 0 ms 0 and 6; 50 ms 0.41 and 3.55; 100 ms 0.80 and 1.19; 150 ms 0.96 and 0.24; 199 ms and 200 ms 1 and 0; 500 ms rest.
+    // The offset stays at 6 px as long as `ease` has not left 0. Only the section moves: neither the left menu nor the page title.
+    // Opening the window on the last category (44*) replays nothing: the 04-settings capture keeps the section at opacity 1.
     MotionScene {
-      name: "63a-reglages-categorie-defaut",
+      name: "63a-settings-category-default",
       reference: None,
       times_ms: &[0, 50, 100, 150, 199, 200, 500],
       setup: |app, t0| {
@@ -3822,14 +3817,14 @@ fn motion_scenes() -> Vec<MotionScene> {
         app.entry_motion.section = Some(t0);
       },
     },
-    // 63b : le panneau du karaoké s'ouvre au survol de `#tvk-top-hover-zone` (`app.js:7476`, `7495`), départ à t = 0. Les valeurs de
-    // `tvk-panel-in` ne se voient pas : `.open` pose `transform` et `opacity` en `!important`, qui l'emportent sur l'animation. Ce qui joue
-    // est la transition de 380 ms `cubic-bezier(0.22, 1, 0.36, 1)` sur `clip-path` et `transform`, de 180 ms `ease` sur `opacity`. Aucun
-    // dépassement : y1 = y2 = 1, la courbe monte sans passer 1. Valeurs attendues (découpe visible, décalage en pixels CSS, échelle,
-    // opacité) : 0 ms 0, -18, 0,98, 0 ; 40 ms 0,42, -10,5, 0,988, 0,35 ; 90 ms 0,74, -4,6, 0,995, 0,80 ; 180 ms 0,95, -0,9, 0,999, 1 ;
-    // 260 ms 0,99, -0,1, 1, 1 ; 340 ms 1, 0, 1, 1 ; 380 ms et 600 ms repos. La découpe est une part de `hauteur + 20 px` depuis le haut.
+    // 63b: the karaoke panel opens on hover of `#tvk-top-hover-zone` (`app.js:7476`, `7495`), start at t = 0. The values of
+    // `tvk-panel-in` are not seen: `.open` sets `transform` and `opacity` as `!important`, which override the animation. What plays
+    // is the 380 ms transition `cubic-bezier(0.22, 1, 0.36, 1)` on `clip-path` and `transform`, of 180 ms `ease` on `opacity`. No
+    // overshoot: y1 = y2 = 1, the curve rises without passing 1. Expected values (visible clip, offset in CSS px, scale,
+    // opacity): 0 ms 0, -18, 0.98, 0; 40 ms 0.42, -10.5, 0.988, 0.35; 90 ms 0.74, -4.6, 0.995, 0.80; 180 ms 0.95, -0.9, 0.999, 1;
+    // 260 ms 0.99, -0.1, 1, 1; 340 ms 1, 0, 1, 1; 380 ms and 600 ms rest. The clip is a share of `height + 20 px` from the top.
     MotionScene {
-      name: "63b-karaoke-panneau-ouverture-defaut",
+      name: "63b-karaoke-panel-open-default",
       reference: None,
       times_ms: &[0, 40, 90, 180, 260, 340, 380, 600],
       setup: |app, t0| {
@@ -3839,11 +3834,11 @@ fn motion_scenes() -> Vec<MotionScene> {
         app.lyrics.tvk_panel = true;
       },
     },
-    // 63b, fermeture : `.open` est retiré, mêmes transitions en sens inverse, `opacity 260ms ease 80ms` (le panneau reste opaque 80 ms) et
-    // `visibility` tient 380 ms (`styles.css:8863-8866`). Valeurs attendues : 0 ms repos ; 40 ms découpe 0,58, -7,5, 0,992, opacité 1 ;
+    // 63b, closing: `.open` is removed, same transitions in reverse, `opacity 260ms ease 80ms` (the panel stays opaque 80 ms) and
+    // `visibility` holds 380 ms (`styles.css:8863-8866`). Expected values: 0 ms rest; 40 ms clip 0.58, -7.5, 0.992, opacity 1;
     // 80 ms 0,30, -12,5, 0,986, 1 ; 150 ms 0,09, -16,5, 0,982, 0,55 ; 210 ms 0,02, -17,6, 0,981, 0,20 ; 340 ms 0, -18, 0,98, 0 ; 380 ms absent.
     MotionScene {
-      name: "63b-karaoke-panneau-fermeture-defaut",
+      name: "63b-karaoke-panel-close-default",
       reference: None,
       times_ms: &[0, 40, 80, 150, 210, 340, 379, 380],
       setup: |app, t0| {
@@ -3857,12 +3852,12 @@ fn motion_scenes() -> Vec<MotionScene> {
         app.lyrics.tvk_panel = false;
       },
     },
-    // 63c : erreur de recherche, la boîte est créée à t = 0 par `stopM3SearchLoaderWithError` (`app.js:9982`). `m3ErrFadeIn` : 320 ms `ease`
-    // après 220 ms de délai, la boîte est invisible avant (`opacity: 0` de base, `styles.css:10441`). Valeurs attendues (opacité, décalage
-    // en pixels CSS) : 0, 219 et 220 ms 0 et 8 ; 300 ms 0,41 et 4,73 ; 380 ms 0,80 et 1,58 ; 460 ms 0,96 et 0,32 ; 540 ms 1 et 0 ; 800 ms repos.
-    // L'icône d'erreur et la forme du chargeur ne font pas partie de cette scène (`m3-search-error-icon`, autre transition).
+    // 63c: search error, the box is created at t = 0 by `stopM3SearchLoaderWithError` (`app.js:9982`). `m3ErrFadeIn`: 320 ms `ease`
+    // after a 220 ms delay, the box is invisible before (`opacity: 0` base, `styles.css:10441`). Expected values (opacity, offset
+    // in CSS px): 0, 219 and 220 ms 0 and 8; 300 ms 0.41 and 4.73; 380 ms 0.80 and 1.58; 460 ms 0.96 and 0.32; 540 ms 1 and 0; 800 ms rest.
+    // The error icon and the loader shape are not part of this scene (`m3-search-error-icon`, another transition).
     MotionScene {
-      name: "63c-recherche-erreur-defaut",
+      name: "63c-search-error-default",
       reference: None,
       times_ms: &[0, 219, 220, 300, 380, 460, 540, 800],
       setup: |app, t0| {
@@ -3873,15 +3868,15 @@ fn motion_scenes() -> Vec<MotionScene> {
         app.entry_motion.error = Some(t0);
       },
     },
-    // Ancre 64 : éditeur audio connecté connectedExpand et connectedCollapse, onglets audioPanelIn, point du minuteur sleepDot (scènes 64*-defaut, sans capture motion).
-    // 64a : `connectedExpand 320ms (0.2,0,0,1)` (`styles.css:7585`, `7589`) : le haut de la carte monte du bas, `connectedContentIn` (`styles.css:7587`,
-    // `7591`) tient l'en-tête et `.audio-modal-layout` à l'opacité 0 et `translateY(8px)` jusqu'à 30 % (96 ms), puis la courbe court de 30 % à 100 %.
-    // `audioPanelIn 220ms` rejoue aussi (la carte quitte `display: none`, `app.js:14983-14987`). Départ à t0, onglet Speed & Pitch (`app.js:14991`).
-    // Valeurs attendues (part de la carte visible, opacité du contenu, `translateY` en px CSS) :
+    // Anchor 64: connected audio editor connectedExpand and connectedCollapse, tabs audioPanelIn, sleep timer dot sleepDot (scenes 64*-default, without motion capture).
+    // 64a: `connectedExpand 320ms (0.2,0,0,1)` (`styles.css:7585`, `7589`): the top of the card rises from the bottom, `connectedContentIn` (`styles.css:7587`,
+    // `7591`) holds the header and `.audio-modal-layout` at opacity 0 and `translateY(8px)` up to 30% (96 ms), then the curve runs from 30% to 100%.
+    // `audioPanelIn 220ms` also replays (the card leaves `display: none`, `app.js:14983-14987`). Start at t0, Speed & Pitch tab (`app.js:14991`).
+    // Expected values (share of the visible card, content opacity, `translateY` in CSS px):
     //   0 ms : 0 %, 0, 8 ; 48 ms : 35,1 %, 0, 8 ; 96 ms : 68,8 %, 0, 8 ; 144 ms : 84,4 %, 0,534, 3,73 ; 192 ms : 92,9 %, 0,827, 1,38 ;
-    //   240 ms : 97,5 %, 0,946, 0,44 ; 288 ms : 99,6 %, 0,993, 0,06 ; 320 ms : carte entière au repos (identique à 32b).
+    //   240 ms: 97.5%, 0.946, 0.44; 288 ms: 99.6%, 0.993, 0.06; 320 ms: whole card at rest (identical to 32b).
     MotionScene {
-      name: "64a-audio-ouverture-defaut",
+      name: "64a-audio-open-default",
       reference: None,
       times_ms: &[0, 48, 96, 144, 192, 240, 288, 320, 400],
       setup: |app, t0| {
@@ -3889,12 +3884,12 @@ fn motion_scenes() -> Vec<MotionScene> {
         app.ui.audio.motion.open(t0);
       },
     },
-    // 64b : `.connected-closing` : `connectedCollapse 200ms (0.2,0,0,1)` (`styles.css:7586`, `7590`) et `connectedContentOut 120ms (0.2,0,0,1)`
-    // (`styles.css:7588`, `7592`), carte retirée à 200 ms (`app.js:14963-14967`). Départ à t0.
-    // Valeurs attendues (part visible, opacité du contenu, `translateY` en px CSS) :
-    //   0 ms : 100 %, 1, 0 ; 60 ms : 31,2 %, 0,122, 3,51 ; 120 ms : 7,1 %, 0, 4 ; 200 ms et après : carte retirée.
+    // 64b: `.connected-closing`: `connectedCollapse 200ms (0.2,0,0,1)` (`styles.css:7586`, `7590`) and `connectedContentOut 120ms (0.2,0,0,1)`
+    // (`styles.css:7588`, `7592`), card removed at 200 ms (`app.js:14963-14967`). Start at t0.
+    // Expected values (visible share, content opacity, `translateY` in CSS px):
+    //   0 ms: 100%, 1, 0; 60 ms: 31.2%, 0.122, 3.51; 120 ms: 7.1%, 0, 4; 200 ms and after: card removed.
     MotionScene {
-      name: "64b-audio-fermeture-defaut",
+      name: "64b-audio-close-default",
       reference: None,
       times_ms: &[0, 60, 120, 199, 200, 260],
       setup: |app, t0| {
@@ -3903,12 +3898,12 @@ fn motion_scenes() -> Vec<MotionScene> {
         app.ui.audio.motion.close(t0);
       },
     },
-    // 64c : `.audio-panel.active` : `audioPanelIn 0.22s (0.2,0,0,1)` (`styles.css:7679-7680`), de `opacity: 0; translateY(6px)` à l'identité, départ au clic
-    // de l'onglet (`app.js:14785-14790`) : Speed & Pitch vers Audio FX. La carte est au repos.
-    // Valeurs attendues (opacité du panneau, `translateY` en px CSS) :
-    //   0 ms : 0, 6 ; 55 ms : 0,607, 2,36 ; 110 ms : 0,878, 0,73 ; 165 ms : 0,975, 0,15 ; 220 ms et après : 1, 0 (identique à 32c).
+    // 64c: `.audio-panel.active`: `audioPanelIn 0.22s (0.2,0,0,1)` (`styles.css:7679-7680`), from `opacity: 0; translateY(6px)` to identity, start on the click
+    // of the tab (`app.js:14785-14790`): Speed & Pitch to Audio FX. The card is at rest.
+    // Expected values (panel opacity, `translateY` in CSS px):
+    //   0 ms: 0, 6; 55 ms: 0.607, 2.36; 110 ms: 0.878, 0.73; 165 ms: 0.975, 0.15; 220 ms and after: 1, 0 (identical to 32c).
     MotionScene {
-      name: "64c-audio-onglet-defaut",
+      name: "64c-audio-tab-default",
       reference: None,
       times_ms: &[0, 55, 110, 165, 220, 300],
       setup: |app, t0| {
@@ -3916,12 +3911,12 @@ fn motion_scenes() -> Vec<MotionScene> {
         app.ui.audio.motion.switch_panel(t0, false);
       },
     },
-    // 64d : `#sleep-timer-status.active::before` : point de 6 px, `sleepDot 2s ease-in-out infinite` (`styles.css:9887-9898`), `0%, 100%` opacité 0,35 et
-    // échelle 0,75, `50%` opacité 1 et échelle 1, `ease-in-out` par segment. Départ quand le minuteur devient actif (`app.js:15335-15341`) : t0. Minuterie
-    // « End of track » (texte fixe, le compte à rebours lit l'horloge réelle). Valeurs attendues (opacité, échelle, diamètre en px CSS) :
+    // 64d: `#sleep-timer-status.active::before`: 6 px dot, `sleepDot 2s ease-in-out infinite` (`styles.css:9887-9898`), `0%, 100%` opacity 0.35 and
+    // scale 0.75, `50%` opacity 1 and scale 1, `ease-in-out` per segment. Start when the timer becomes active (`app.js:15335-15341`): t0. Timer
+    // "End of track" (fixed text, the countdown reads the real clock). Expected values (opacity, scale, diameter in CSS px):
     //   0 ms : 0,35, 0,75, 4,5 ; 500 ms : 0,675, 0,875, 5,25 ; 1000 ms : 1, 1, 6 ; 1500 ms : 0,675, 0,875, 5,25 ; 2000 ms : 0,35, 0,75, 4,5.
     MotionScene {
-      name: "64d-audio-minuteur-point-defaut",
+      name: "64d-audio-timer-point-default",
       reference: None,
       times_ms: &[0, 500, 1000, 1500, 2000],
       setup: |app, t0| {
@@ -3930,16 +3925,16 @@ fn motion_scenes() -> Vec<MotionScene> {
         app.ui.audio.motion.start_dot(t0);
       },
     },
-    // Ancre 65 : boutons, onde rippleOut au clic, état .pressed tenu 180 ms, survol --hl et rayon des boutons génériques (scènes 65*-defaut, sans capture motion).
-    // 65a : onde `rippleOut` sur `#btn-toggle-queue-panel` (`.btn-icon-pill`, 36 px CSS = 34,02 px écran, accueil, panneau ouvert). Clic gauche à
-    // t0 au point (6, 9) du bouton (`app.js:2622-2638`) : diamètre = 2 x distance au coin le plus éloigné (coin bas droit : dx 28,02, dy 25,02 =
-    // 37,57 px de rayon). `rippleOut .55s cubic-bezier(.2, 0, 0, 1) forwards` (`styles.css:7503-7504`) : échelle 0 vers 1 et opacité .16 vers 0 sur la
-    // même courbe (une seule paire d'images clés), retrait à `animationend` (550 ms), `filter: blur(2px)`, coupe `overflow: hidden` au rayon du bouton.
-    // Valeurs attendues (rayon en px écran, opacité au centre, avancement de la courbe) :
+    // Anchor 65: buttons, rippleOut wave on click, `.pressed` state held 180 ms, hover --hl and radius of the generic buttons (scenes 65*-default, without motion capture).
+    // 65a: `rippleOut` wave on `#btn-toggle-queue-panel` (`.btn-icon-pill`, 36 px CSS = 34.02 screen px, home, panel open). Left click at
+    // t0 at point (6, 9) of the button (`app.js:2622-2638`): diameter = 2 x distance to the farthest corner (bottom-right corner: dx 28.02, dy 25.02 =
+    // 37.57 px radius). `rippleOut .55s cubic-bezier(.2, 0, 0, 1) forwards` (`styles.css:7503-7504`): scale 0 to 1 and opacity .16 to 0 on the
+    // same curve (a single pair of keyframes), removed at `animationend` (550 ms), `filter: blur(2px)`, clipped by `overflow: hidden` at the button radius.
+    // Expected values (radius in screen px, opacity at the center, progress of the curve):
     //   0 ms : 0, 0,160, 0 ; 70 ms : 9,94, 0,118, 0,2646 ; 140 ms : 23,12, 0,062, 0,6154 ; 275 ms : 32,98, 0,020, 0,8778 ;
-    //   410 ms : 36,61, 0,004, 0,9745 ; 550 ms et après : aucune onde (le bouton n'a plus que son survol).
+    //   410 ms: 36.61, 0.004, 0.9745; 550 ms and after: no wave (the button only has its hover).
     MotionScene {
-      name: "65a-ripple-defaut",
+      name: "65a-ripple-default",
       reference: None,
       times_ms: &[0, 70, 140, 275, 410, 550, 700],
       setup: |app, t0| {
@@ -3953,13 +3948,13 @@ fn motion_scenes() -> Vec<MotionScene> {
         );
       },
     },
-    // 65b : `.pressed` tenu après un clic bref sur le même bouton : `pointerdown` à t0 (`app.js:2610`), `pointerup` à 60 ms, la classe part à
-    // `max(0, PRESS_MIN - 60) = 120 ms` du relâchement, soit à 180 ms de t0 (`app.js:2615-2616`). Fond `on-surface` 12 % sur 180 ms `ease` : la règle
-    // `:is(...)` de `styles.css:7508-7509` (`background-color .18s ease !important`) bat les 150 ms de `.pressed` (`styles.css:6239-6246`). Montée de 0 à 180 ms, départ de la classe à 180 ms, descente de 180 à 360 ms. L'onde du même clic est posée aussi.
-    // Avancement du fond de `.pressed` attendu (0 = fond de repos, 1 = `on-surface` à 22,56 %) :
-    //   0 ms : 0 ; 90 ms : 0,802 ; 179 ms : 1 (encore tenu) ; 270 ms : 0,198 ; 359 ms : 0 (0,0003) ; 360 ms et après : 0.
+    // 65b: `.pressed` held after a brief click on the same button: `pointerdown` at t0 (`app.js:2610`), `pointerup` at 60 ms, the class starts
+    // `max(0, PRESS_MIN - 60) = 120 ms` after release, i.e. at 180 ms from t0 (`app.js:2615-2616`). `on-surface` background 12% over 180 ms `ease`: the rule
+    // `:is(...)` of `styles.css:7508-7509` (`background-color .18s ease !important`) beats the 150 ms of `.pressed` (`styles.css:6239-6246`). Rise from 0 to 180 ms, class start at 180 ms, fall from 180 to 360 ms. The wave of the same click is set too.
+    // Expected progress of the `.pressed` background (0 = rest background, 1 = `on-surface` at 22.56%):
+    //   0 ms: 0; 90 ms: 0.802; 179 ms: 1 (still held); 270 ms: 0.198; 359 ms: 0 (0.0003); 360 ms and after: 0.
     MotionScene {
-      name: "65b-pressed-defaut",
+      name: "65b-pressed-default",
       reference: None,
       times_ms: &[0, 90, 179, 270, 359, 360, 400],
       setup: |app, t0| {
@@ -3972,13 +3967,13 @@ fn motion_scenes() -> Vec<MotionScene> {
           .release(icons::QUEUE_LIST, t0 + Duration::from_millis(60));
       },
     },
-    // 65c : survol d'une pilule générique (`button::filled` « Save » du dialogue de renommage ; `.btn-pill-primary` : `border-radius 28px` borné à
-    // 20 px vers `18px`, `styles.css:7511`, `7519`). Entrée à t0 : fond en `.18s ease`, rayon en `.22s (.2, 0, 0, 1)` (`styles.css:7509`).
-    // riff-rs garde le rayon de repos de `tokens::radius::BUTTON` (13,23 px) et lui retire les 2 px CSS (1,89 px) que Riff perd.
-    // Valeurs attendues (avancement de `--hl` : `on-surface` 8 % sur le fond de repos `primary`, soit (180,159,224) vers (183,164,225) pour `on-surface` #e2e2e9 ; rayon en px écran) :
-    //   0 ms : 0, 13,23 ; 45 ms : 0,4085 (181,161,224), 12,26 ; 90 ms : 0,8023 (183,163,225), 11,70 ; 180 ms : 1 (184,164,225), 11,36 ; 220  ms et après : 1, 11,34.
+    // 65c: hover of a generic pill (`button::filled` "Save" of the rename dialog; `.btn-pill-primary`: `border-radius 28px` capped at
+    // 20 px toward `18px`, `styles.css:7511`, `7519`). Enter at t0: background in `.18s ease`, radius in `.22s (.2, 0, 0, 1)` (`styles.css:7509`).
+    // riff-rs keeps the rest radius of `tokens::radius::BUTTON` (13.23 px) and removes the 2 CSS px (1.89 px) that Riff loses.
+    // Expected values (progress of `--hl`: `on-surface` 8% on the `primary` rest background, i.e. (180,159,224) toward (183,164,225) for `on-surface` #e2e2e9; radius in screen px):
+    //   0 ms: 0, 13.23; 45 ms: 0.4085 (181,161,224), 12.26; 90 ms: 0.8023 (183,163,225), 11.70; 180 ms: 1 (184,164,225), 11.36; 220 ms and after: 1, 11.34.
     MotionScene {
-      name: "65c-survol-pilule-defaut",
+      name: "65c-hover-pill-default",
       reference: None,
       times_ms: &[0, 45, 90, 180, 220, 400],
       setup: |app, t0| {
@@ -3987,12 +3982,12 @@ fn motion_scenes() -> Vec<MotionScene> {
         app.ui.controls.set(key, true, t0);
       },
     },
-    // 65d : survol d'un bouton rond générique (`button::icon` « presets » de la barre latérale repliée, 32 px ; `.rail-icon-btn` : `50%` vers `40%`,
-    // `styles.css:7514`, `7520`). Mêmes transitions que 65c ; le rayon perd 10 % du côté (3,2 px) sur le rayon de repos de riff-rs (13,23 px).
-    // Valeurs attendues (avancement de `--hl` : `on-surface` 8 % sur le fond de repos transparent, soit un fond de rail de 26 qui monte vers 42 ; rayon en px écran) :
-    //   0 ms : 0, 26, 13,23 ; 45 ms : 0,4085, 32,5, 11,59 ; 90 ms : 0,8023, 38,8, 10,64 ; 180 ms : 1, 42, 10,07 ; 220 ms et après : 1, 42, 10,03.
+    // 65d: hover of a generic round button (`button::icon` "presets" of the collapsed sidebar, 32 px; `.rail-icon-btn`: `50%` toward `40%`,
+    // `styles.css:7514`, `7520`). Same transitions as 65c; the radius loses 10% of the side (3.2 px) on the riff-rs rest radius (13.23 px).
+    // Expected values (progress of `--hl`: `on-surface` 8% on the transparent rest background, i.e. a rail background going from 26 up to 42; radius in screen px):
+    //   0 ms: 0, 26, 13.23; 45 ms: 0.4085, 32.5, 11.59; 90 ms: 0.8023, 38.8, 10.64; 180 ms: 1, 42, 10.07; 220 ms and after: 1, 42, 10.03.
     MotionScene {
-      name: "65d-survol-rond-defaut",
+      name: "65d-hover-round-default",
       reference: None,
       times_ms: &[0, 45, 90, 180, 220, 400],
       setup: |app, t0| {
@@ -4003,11 +3998,11 @@ fn motion_scenes() -> Vec<MotionScene> {
         app.ui.controls.set(key, true, t0);
       },
     },
-    // 65e : onde sur la pilule « Save » (70 x 36 px mesurés sur 65c), clic à 3 px du bord gauche et 5 px du haut : l'onde est plus grande que le bouton et doit suivre
-    // les coins arrondis (coupe `overflow: hidden` au rayon courant). Mêmes instants et courbe que 65a ; rayon à 0 / 70 / 140 / 275 ms, `reach` = hypot(67, 31) = 73,82 px :
+    // 65e: wave on the "Save" pill (70 x 36 px measured on 65c), click 3 px from the left edge and 5 px from the top: the wave is bigger than the button and must follow
+    // the rounded corners (clip `overflow: hidden` at the current radius). Same instants and curve as 65a; radius at 0 / 70 / 140 / 275 ms, `reach` = hypot(67, 31) = 73.82 px:
     //   0, 19,53 (73,82 x 0,2646), 45,43, 64,80.
     MotionScene {
-      name: "65e-ripple-pilule-defaut",
+      name: "65e-ripple-pill-default",
       reference: None,
       times_ms: &[0, 70, 140, 275, 550],
       setup: |app, t0| {
@@ -4019,15 +4014,15 @@ fn motion_scenes() -> Vec<MotionScene> {
           .ripple(key, Point::new(3.0, 5.0), Size::new(70.0, 36.0), t0);
       },
     },
-    // Ancre 66 : panneau du karaoké centré, transition tvk-panel, décalage de .tvk-panel-inner, icône d'erreur de recherche (scènes 66*-defaut, sans capture motion).
-    // 66a : ouverture du panneau du karaoké (`.open` posé, `app.js:7476`, `7495`), départ à t = 0. Placement `styles.css:8839-8847` : haut de la
-    // fenêtre, centré, largeur `min(380px, 100vw - 32px)`, coins du bas de 28 px, raccords concaves de 26 px en haut. Transitions `styles.css:8879-8882`
-    // sur la découpe `clip-path` (part de `hauteur + 20 px` visible depuis le haut), le `transform` (`translate3d(-50%, -18px, 0) scale(0.98)` vers
-    // `scale(1)`, origine haut centre) et l'opacité (180 ms `ease`) ; courbe de forme `cubic-bezier(0.22, 1, 0.36, 1)` sur 380 ms. Valeurs attendues
-    // (découpe, décalage en pixels CSS, échelle, opacité) : 0 ms 0, -18, 0,980, 0 ; 95 ms 0,765, -4,23, 0,9953, 0,83 ; 180 ms 0,952, -0,86, 0,9990, 1 ;
-    // 190 ms 0,961, -0,70, 0,9992, 1 ; 285 ms 0,997, -0,06, 0,9999, 1 ; 380 ms et 600 ms repos. Les raccords suivent la découpe et l'opacité.
+    // Anchor 66: centered karaoke panel, tvk-panel transition, offset of .tvk-panel-inner, search error icon (scenes 66*-default, without motion capture).
+    // 66a: opening of the karaoke panel (`.open` set, `app.js:7476`, `7495`), start at t = 0. Placement `styles.css:8839-8847`: top of the
+    // window, centered, width `min(380px, 100vw - 32px)`, bottom corners of 28 px, concave joins of 26 px at the top. Transitions `styles.css:8879-8882`
+    // on the `clip-path` clip (share of `height + 20 px` visible from the top), the `transform` (`translate3d(-50%, -18px, 0) scale(0.98)` toward
+    // `scale(1)`, origin top center) and the opacity (180 ms `ease`); shape curve `cubic-bezier(0.22, 1, 0.36, 1)` over 380 ms. Expected values
+    // (clip, offset in CSS px, scale, opacity): 0 ms 0, -18, 0.980, 0; 95 ms 0.765, -4.23, 0.9953, 0.83; 180 ms 0.952, -0.86, 0.9990, 1;
+    // 190 ms 0.961, -0.70, 0.9992, 1; 285 ms 0.997, -0.06, 0.9999, 1; 380 ms and 600 ms rest. The joins follow the clip and the opacity.
     MotionScene {
-      name: "66a-karaoke-panneau-ouverture-defaut",
+      name: "66a-karaoke-panel-open-default",
       reference: None,
       times_ms: &[0, 95, 180, 190, 285, 380, 600],
       setup: |app, t0| {
@@ -4037,12 +4032,12 @@ fn motion_scenes() -> Vec<MotionScene> {
         app.lyrics.tvk_panel = true;
       },
     },
-    // 66a, fermeture : `.open` retiré, `opacity 260ms ease 80ms` (opaque pendant 80 ms), `visibility` tient 380 ms (`styles.css:8863-8866`). Valeurs
-    // attendues (découpe, décalage, échelle, opacité) : 0 ms 1, 0, 1, 1 ; 80 ms 0,305, -12,52, 0,9861, 1 ; 95 ms 0,235, -13,77, 0,9847, 0,96 ;
-    // 190 ms 0,039, -17,30, 0,9808, 0,29 ; 285 ms 0,003, -17,94, 0,9801, 0,03 ; 340 ms 0, -18, 0,980, 0 ; 379 ms idem (encore dessiné, invisible) ;
+    // 66a, closing: `.open` removed, `opacity 260ms ease 80ms` (opaque for 80 ms), `visibility` holds 380 ms (`styles.css:8863-8866`). Expected values
+    // (clip, offset, scale, opacity): 0 ms 1, 0, 1, 1; 80 ms 0.305, -12.52, 0.9861, 1; 95 ms 0.235, -13.77, 0.9847, 0.96;
+    // 190 ms 0.039, -17.30, 0.9808, 0.29; 285 ms 0.003, -17.94, 0.9801, 0.03; 340 ms 0, -18, 0.980, 0; 379 ms same (still drawn, invisible);
     // 380 ms absent.
     MotionScene {
-      name: "66a-karaoke-panneau-fermeture-defaut",
+      name: "66a-karaoke-panel-close-default",
       reference: None,
       times_ms: &[0, 80, 95, 190, 285, 340, 379, 380],
       setup: |app, t0| {
@@ -4056,12 +4051,12 @@ fn motion_scenes() -> Vec<MotionScene> {
         app.lyrics.tvk_panel = false;
       },
     },
-    // 66b : `.tvk-panel-inner` seul (`styles.css:8904-8925`) : `translateY(-6px)` vers 0 en 220 ms `cubic-bezier(0.16, 1, 0.3, 1)`, dans les deux sens,
-    // sans délai. Le panneau est déjà ouvert et au repos (découpe, échelle, opacité à 1) ; seul le contenu glisse. Valeurs attendues du décalage
-    // en pixels CSS : 0 ms -6,00 ; 55 ms -1,05 ; 110 ms -0,17 ; 220 ms 0 ; 600 ms repos. Remplissage 18/22/24 px, espace de 14 px, hauteur
-    // `min(76vh, 580px)`, fondu de 36 px en bas par un dégradé du fond du panneau (le masque est impossible en iced).
+    // 66b: `.tvk-panel-inner` alone (`styles.css:8904-8925`): `translateY(-6px)` toward 0 in 220 ms `cubic-bezier(0.16, 1, 0.3, 1)`, in both directions,
+    // without delay. The panel is already open and at rest (clip, scale, opacity at 1); only the content slides. Expected values of the offset
+    // in CSS px: 0 ms -6.00; 55 ms -1.05; 110 ms -0.17; 220 ms 0; 600 ms rest. Padding 18/22/24 px, gap of 14 px, height
+    // `min(76vh, 580px)`, 36 px fade at the bottom by a gradient of the panel background (the mask is impossible in iced).
     MotionScene {
-      name: "66b-karaoke-panneau-interne-defaut",
+      name: "66b-karaoke-panel-inner-default",
       reference: None,
       times_ms: &[0, 55, 110, 220, 600],
       setup: |app, t0| {
@@ -4079,12 +4074,12 @@ fn motion_scenes() -> Vec<MotionScene> {
         app.lyrics.tvk_panel = true;
       },
     },
-    // 66c : icône d'erreur de la recherche (`.m3-search-error-icon`, `styles.css:10417-10432`), `.is-error` posé à t = 0 avec la boîte (`app.js:9940`,
-    // `9982`). Transitions de 320 ms après 180 ms : opacité 0 vers 0,85 en `ease`, échelle 0,75 vers 1 en `cubic-bezier(0.2, 0.9, 0.2, 1)`, origine au centre.
-    // Valeurs attendues (opacité, échelle) : 0 et 180 ms 0 et 0,750 ; 260 ms 0,347 et 0,9518 ; 340 ms 0,682 et 0,9906 ; 420 ms 0,816 et 0,9987 ;
-    // 500 ms 0,85 et 1 ; 600 ms repos. La boîte d'erreur suit 63c (délai de 220 ms).
+    // 66c: search error icon (`.m3-search-error-icon`, `styles.css:10417-10432`), `.is-error` set at t = 0 with the box (`app.js:9940`,
+    // `9982`). Transitions of 320 ms after 180 ms: opacity 0 toward 0.85 in `ease`, scale 0.75 toward 1 in `cubic-bezier(0.2, 0.9, 0.2, 1)`, origin at the center.
+    // Expected values (opacity, scale): 0 and 180 ms 0 and 0.750; 260 ms 0.347 and 0.9518; 340 ms 0.682 and 0.9906; 420 ms 0.816 and 0.9987;
+    // 500 ms 0.85 and 1; 600 ms rest. The error box follows 63c (220 ms delay).
     MotionScene {
-      name: "66c-recherche-erreur-icone-defaut",
+      name: "66c-search-error-icon-default",
       reference: None,
       times_ms: &[0, 180, 260, 340, 420, 500, 600],
       setup: |app, t0| {
@@ -4095,22 +4090,22 @@ fn motion_scenes() -> Vec<MotionScene> {
         app.entry_motion.error = Some(t0);
       },
     },
-    // Ancre 67 : accueil, entrée m3FadeUp des cartes mix, spinner circulaire M3 sur l'horloge de l'app (scènes 67*-defaut, sans capture motion).
-    // 67 : aucune scène de cartes mix. `.mix-card` (`styles.css:1426-1431`, `m3FadeUp 400ms` et délais 0, 80, 160 ms) n'est créé nulle part : `app.js` ne
-    // contient la classe que dans deux sélecteurs (`2609`, `2622`) et `index.html` pas du tout ; les cartes de l'accueil sont des `.sp-card` (`app.js:25101`,
-    // `25437`, `25495`) sans `animation`. Rien à animer, donc rien à porter (même constat que 58a).
-    // 67a : `.m3-circular-progress` (`styles.css:3353-3391`) des cartes « Pour toi » et des tendances. Le départ est posé ici (`home_spinner`, désactivé dans le banc).
-    // `m3Rotate` : 1,4 s linéaire, 360 deg. `m3Dash` : 1,4 s, `ease-in-out` (`cubic-bezier(.42,0,.58,1)`) sur chaque segment 0-50 % et 50-100 % ;
-    // dasharray 1 -> 90 puis 90, dashoffset 0 -> -35 puis -35 -> -125. Cercle r = 18 (circonférence 113,1), départ de l'arc à 3 h, sens horaire.
-    // Valeurs attendues (rotation du SVG, début de l'arc depuis 3 h en tenant compte de la rotation, longueur d'arc, en unités SVG) :
-    //    0 ms : rotation 0 deg, dash 1, offset 0 : point à 0 deg.
-    //  175 ms : rotation 45 deg, x = 0,25, ease 0,129 : dash 12,5, offset -4,5 : arc de 59 deg à 99 deg.
-    //  350 ms : rotation 90 deg, ease 0,5 : dash 45,5, offset -17,5 : arc de 146 deg à 290 deg.
-    //  700 ms : rotation 180 deg, ease 1 : dash 90, offset -35 : le tiret couvre de 35 à 113,1 unités (il ne repasse pas le début du cercle) : arc de 291 deg à 180 deg, soit 249 deg, quasi tout le tour.
-    // 1050 ms : rotation 270 deg, ease 0,5 : dash 90, offset -80, coupé au bout du cercle (113,1) : arc de 33 unités, de 165 deg à 270 deg.
-    // 1399 ms : offset -125 : arc hors du cercle, seul l'anneau de fond reste. 1400 ms : l'animation boucle, image identique à 0 ms.
+    // Anchor 67: home, m3FadeUp entry of the mix cards, M3 circular spinner on the app clock (scenes 67*-default, without motion capture).
+    // 67: no mix card scene. `.mix-card` (`styles.css:1426-1431`, `m3FadeUp 400ms` and delays 0, 80, 160 ms) is created nowhere: `app.js` does not
+    // contain the class except in two selectors (`2609`, `2622`) and `index.html` not at all; the home cards are `.sp-card` (`app.js:25101`,
+    // `25437`, `25495`) without `animation`. Nothing to animate, so nothing to carry (same finding as 58a).
+    // 67a: `.m3-circular-progress` (`styles.css:3353-3391`) of the "For you" cards and trends. The start is set here (`home_spinner`, disabled in the bench).
+    // `m3Rotate`: 1.4 s linear, 360 deg. `m3Dash`: 1.4 s, `ease-in-out` (`cubic-bezier(.42,0,.58,1)`) on each segment 0-50% and 50-100%;
+    // dasharray 1 -> 90 then 90, dashoffset 0 -> -35 then -35 -> -125. Circle r = 18 (circumference 113.1), arc start at 3 o'clock, clockwise.
+    // Expected values (SVG rotation, arc start from 3 o'clock taking the rotation into account, arc length, in SVG units):
+    //    0 ms: rotation 0 deg, dash 1, offset 0: point at 0 deg.
+    //  175 ms: rotation 45 deg, x = 0.25, ease 0.129: dash 12.5, offset -4.5: arc from 59 deg to 99 deg.
+    //  350 ms: rotation 90 deg, ease 0.5: dash 45.5, offset -17.5: arc from 146 deg to 290 deg.
+    //  700 ms: rotation 180 deg, ease 1: dash 90, offset -35: the dash covers from 35 to 113.1 units (it does not pass the circle start again): arc from 291 deg to 180 deg, i.e. 249 deg, nearly the whole turn.
+    // 1050 ms: rotation 270 deg, ease 0.5: dash 90, offset -80, cut at the end of the circle (113.1): arc of 33 units, from 165 deg to 270 deg.
+    // 1399 ms: offset -125: arc off the circle, only the background ring remains. 1400 ms: the animation loops, image identical to 0 ms.
     MotionScene {
-      name: "67a-spinner-defaut",
+      name: "67a-spinner-default",
       reference: None,
       times_ms: &[0, 175, 350, 700, 1050, 1399, 1400],
       setup: |app, t0| {
@@ -4128,20 +4123,20 @@ fn motion_scenes() -> Vec<MotionScene> {
         app.trending_spinner.start = Some(t0);
       },
     },
-    // Ancre 68 : réduction de mouvement force-reduced-motion et mode performance body.perf (scènes 68*-defaut, sans capture motion).
-    // Réglages « Performance mode » (Interface, `index.html:1308-1314`, entre « Visualizer sensitivity » et « Customize sidebar & home layout ») et
-    // « Reduce motion » (Advanced, `index.html:2616-2624`, sous « Home layout »), au repos d'un Riff vierge : interrupteurs éteints
-    // (`localStorage` absent : mode performance `=== '1'` faux ; réduction = préférence du système, que le banc impose à « animations actives »).
-    // Descriptions : « Disables visualizers, animated gradient and blur effects, limits animations to 30 FPS » et
-    // « Replace spring animations with simple fades ». Page 4 de l'Interface (638 px par page), page 3 d'Advanced (section dépliée).
+    // Anchor 68: reduced motion force-reduced-motion and performance mode body.perf (scenes 68*-default, without motion capture).
+    // "Performance mode" settings (Interface, `index.html:1308-1314`, between "Visualizer sensitivity" and "Customize sidebar & home layout") and
+    // "Reduce motion" (Advanced, `index.html:2616-2624`, under "Home layout"), at rest in a blank Riff: switches off
+    // (`localStorage` absent: performance mode `=== '1'` false; reduction = system preference, which the bench sets to "animations on").
+    // Descriptions: "Disables visualizers, animated gradient and blur effects, limits animations to 30 FPS" and
+    // "Replace spring animations with simple fades". Page 4 of Interface (638 px per page), page 3 of Advanced (section expanded).
     MotionScene {
-      name: "68a-reglages-performance-defaut-p4",
+      name: "68a-settings-performance-default-p4",
       reference: None,
       times_ms: &[0],
       setup: |app, _t0| settings(app, Category::Interface),
     },
     MotionScene {
-      name: "68b-reglages-reduction-defaut-p3",
+      name: "68b-settings-reduction-default-p3",
       reference: None,
       times_ms: &[0],
       setup: |app, _t0| {
@@ -4149,9 +4144,9 @@ fn motion_scenes() -> Vec<MotionScene> {
         app.settings.adv_open = true;
       },
     },
-    // Mêmes rangées, interrupteurs allumés : `.effect-switch-btn.active`.
+    // Same rows, switches on: `.effect-switch-btn.active`.
     MotionScene {
-      name: "68c-reglages-performance-actif-defaut-p4",
+      name: "68c-settings-performance-active-default-p4",
       reference: None,
       times_ms: &[0],
       setup: |app, _t0| {
@@ -4163,7 +4158,7 @@ fn motion_scenes() -> Vec<MotionScene> {
       },
     },
     MotionScene {
-      name: "68d-reglages-reduction-actif-defaut-p3",
+      name: "68d-settings-reduction-active-default-p3",
       reference: None,
       times_ms: &[0],
       setup: |app, _t0| {
@@ -4175,11 +4170,11 @@ fn motion_scenes() -> Vec<MotionScene> {
         )));
       },
     },
-    // 68e : transition de vue (Accueil vers Titres aimés, comme 47a) avec `force-reduced-motion` : `m3ContainerOpen` dure 0,001 ms
-    // (`styles.css:185`), la vue est à l'état final dès le départ. Attendu à t = 0, 50 et 400 ms : opacité 1, `scale(1)`, `translateY(0)`,
-    // identiques à l'état stable (sans réduction, 47a : opacité 0 et `scale(0.96)` à t = 0).
+    // 68e: view transition (Home to Liked tracks, as 47a) with `force-reduced-motion`: `m3ContainerOpen` lasts 0.001 ms
+    // (`styles.css:185`), the view is in its final state from the start. Expected at t = 0, 50 and 400 ms: opacity 1, `scale(1)`, `translateY(0)`,
+    // identical to the stable state (without reduction, 47a: opacity 0 and `scale(0.96)` at t = 0).
     MotionScene {
-      name: "68e-vue-reduite-defaut",
+      name: "68e-view-reduced-default",
       reference: None,
       times_ms: &[0, 50, 400],
       setup: |app, t0| {
@@ -4191,10 +4186,10 @@ fn motion_scenes() -> Vec<MotionScene> {
         app.view_motion.start = Some(t0);
       },
     },
-    // 68f : maillage animé (vitesse 20, 24 s par aller, comme 60b) sous `body.perf` : `[class*="mesh"], .bg-mesh-layer { animation: none }`
-    // (`styles.css:7542`). Le calque reste affiché et immobile : `scale(1) translate(0, 0)` à tout instant (60b : 1,03 à 6 s, 1,06 à 12 s).
+    // 68f: animated mesh (speed 20, 24 s per pass, as 60b) under `body.perf`: `[class*="mesh"], .bg-mesh-layer { animation: none }`
+    // (`styles.css:7542`). The layer stays displayed and still: `scale(1) translate(0, 0)` at all times (60b: 1.03 at 6 s, 1.06 at 12 s).
     MotionScene {
-      name: "68f-maillage-performance-defaut",
+      name: "68f-mesh-performance-default",
       reference: None,
       times_ms: &[0, 6000, 12_000],
       setup: |app, t0| {
@@ -4202,10 +4197,10 @@ fn motion_scenes() -> Vec<MotionScene> {
         motion::set_perf(true);
       },
     },
-    // 68g : barres d'égaliseur en lecture (comme 62a) sous `body.perf` : `animation-play-state: paused; height: 35% !important`
-    // (`styles.css:1725-1728`) : [35, 35, 35, 35] % à tout instant (62a : [100, 100, 20, 100] à t = 0, [65, 42, 72, 55] à 500 ms).
+    // 68g: playing equalizer bars (as 62a) under `body.perf`: `animation-play-state: paused; height: 35% !important`
+    // (`styles.css:1725-1728`): [35, 35, 35, 35]% at all times (62a: [100, 100, 20, 100] at t = 0, [65, 42, 72, 55] at 500 ms).
     MotionScene {
-      name: "68g-barres-performance-defaut",
+      name: "68g-bars-performance-default",
       reference: None,
       times_ms: &[0, 500, 1100],
       setup: |app, t0| {
@@ -4216,10 +4211,10 @@ fn motion_scenes() -> Vec<MotionScene> {
         motion::set_perf(true);
       },
     },
-    // 68h : mêmes barres sous `force-reduced-motion` : `spBarEq` (`animation-iteration-count 1`, 0,001 ms) s'achève sans remplissage et la
-    // hauteur revient à `height: 100%` (`styles.css:1703`), les délais de 0 à 300 ms ne changent rien : [100, 100, 100, 100] % à tout instant.
+    // 68h: same bars under `force-reduced-motion`: `spBarEq` (`animation-iteration-count 1`, 0.001 ms) ends without fill and the
+    // height returns to `height: 100%` (`styles.css:1703`), the delays of 0 to 300 ms change nothing: [100, 100, 100, 100]% at all times.
     MotionScene {
-      name: "68h-barres-reduit-defaut",
+      name: "68h-bars-reduced-default",
       reference: None,
       times_ms: &[0, 500, 1100],
       setup: |app, t0| {
@@ -4230,10 +4225,10 @@ fn motion_scenes() -> Vec<MotionScene> {
         motion::set_reduced(true);
       },
     },
-    // 68i : orbes du karaoké (comme 52e, instants 0 et 5,6 s) sous `body.perf` : `animation-play-state: paused` (`styles.css:6359`), donc sur
-    // la première image clé : b1 `scale(1.05)`, b2 `scale(1.1)`, b3 `scale(1)`, b4 `scale(1.15)`, translations et rotations nulles, à tout instant.
+    // 68i: karaoke orbs (as 52e, instants 0 and 5.6 s) under `body.perf`: `animation-play-state: paused` (`styles.css:6359`), so on
+    // the first keyframe: b1 `scale(1.05)`, b2 `scale(1.1)`, b3 `scale(1)`, b4 `scale(1.15)`, translations and rotations null, at all times.
     MotionScene {
-      name: "68i-orbes-performance-defaut",
+      name: "68i-orbs-performance-default",
       reference: None,
       times_ms: &[0, 5600],
       setup: |app, t0| {
@@ -4241,10 +4236,10 @@ fn motion_scenes() -> Vec<MotionScene> {
         motion::set_perf(true);
       },
     },
-    // 68j : barre de progression sous `body.perf` : `no-wavy` (`app.js:17013`) trace un trait droit de la même largeur (`app.js:3493`) au lieu
-    // de l'onde (amplitude 5 px, longueur d'onde 42 px). Écran d'accueil, lecture en cours à mi-titre.
+    // 68j: progress bar under `body.perf`: `no-wavy` (`app.js:17013`) draws a straight line of the same width (`app.js:3493`) instead
+    // of the wave (amplitude 5 px, wavelength 42 px). Home screen, playback in progress at mid-track.
     MotionScene {
-      name: "68j-onde-performance-defaut",
+      name: "68j-wave-performance-default",
       reference: None,
       times_ms: &[0],
       setup: |app, _t0| {
@@ -4252,14 +4247,14 @@ fn motion_scenes() -> Vec<MotionScene> {
         motion::set_perf(true);
       },
     },
-    // Ancre 69 : survol et onde des boutons, clé de survol donnée par l'appelant, onde au-dessus du texte, survol .setting-item --hl 4 % (scènes 69*-defaut, sans capture motion).
-    // 69a : survol d'une rangée de réglage (`.setting-item` « Hide top titlebar », Réglages, Interface ; fond `surface-container`). Entrée du
-    // pointeur à t0 : `.setting-item:hover { --hl: 4% }` (`styles.css:7520`, dans `@media (hover: hover)`, `styles.css:7517`), `--hl` en calque
-    // `on-surface` (`styles.css:7507`) et `transition: --hl .18s ease` (`styles.css:7509`, `!important`, bat les 150 ms de `styles.css:3480`).
-    // Avancement de `--hl` : `ease` (.25, .1, .25, 1) sur t / 180 ms, soit 0 à 0 ms, 0,4085 à 45 ms, 0,8023 à 90 ms, 1 à 180 ms et après ;
-    // couleur de la rangée = fond + (on-surface - fond) x 4 % x avancement. Valeurs attendues en RGB (fond de la rangée (33, 33, 33), `on-surface` (226, 226, 226)) : 0 ms (33, 33, 33) ; 45 ms (36, 36, 36) ; 90 ms (39, 39, 39) ; 180 ms et 400 ms (41, 41, 41).
+    // Anchor 69: button hover and wave, hover key given by the caller, wave above the text, .setting-item hover --hl 4% (scenes 69*-default, without motion capture).
+    // 69a: hover of a settings row (`.setting-item` "Hide top titlebar", Settings, Interface; background `surface-container`). Pointer entry at
+    // t0: `.setting-item:hover { --hl: 4% }` (`styles.css:7520`, in `@media (hover: hover)`, `styles.css:7517`), `--hl` on the `on-surface` layer
+    // (`styles.css:7507`) and `transition: --hl .18s ease` (`styles.css:7509`, `!important`, beats the 150 ms of `styles.css:3480`).
+    // Progress of `--hl`: `ease` (.25, .1, .25, 1) over t / 180 ms, i.e. 0 at 0 ms, 0.4085 at 45 ms, 0.8023 at 90 ms, 1 at 180 ms and after;
+    // row color = background + (on-surface - background) x 4% x progress. Expected values in RGB (row background (33, 33, 33), `on-surface` (226, 226, 226)): 0 ms (33, 33, 33); 45 ms (36, 36, 36); 90 ms (39, 39, 39); 180 ms and 400 ms (41, 41, 41).
     MotionScene {
-      name: "69a-reglage-survol-defaut",
+      name: "69a-setting-hover-default",
       reference: None,
       times_ms: &[0, 45, 90, 180, 400],
       setup: |app, t0| {
@@ -4271,10 +4266,10 @@ fn motion_scenes() -> Vec<MotionScene> {
         );
       },
     },
-    // 69b : même survol sur une rangée de la fenêtre audio (`.setting-item` « Speed », onglet Tempo, 1re rangée : `border-radius: 20px 20px 4px 4px`,
-    // `styles.css:7682`), fond `surface-container-high` (`styles.css:7681`). Mêmes instants et même courbe. Valeurs attendues en RGB (fond (41, 41, 41)) : 0 ms (41, 41, 41) ; 45 ms (44, 44, 44) ; 90 ms (47, 47, 47) ; 180 ms et 400 ms (48, 48, 48).
+    // 69b: same hover on a row of the audio window (`.setting-item` "Speed", Tempo tab, 1st row: `border-radius: 20px 20px 4px 4px`,
+    // `styles.css:7682`), background `surface-container-high` (`styles.css:7681`). Same instants and same curve. Expected values in RGB (background (41, 41, 41)): 0 ms (41, 41, 41); 45 ms (44, 44, 44); 90 ms (47, 47, 47); 180 ms and 400 ms (48, 48, 48).
     MotionScene {
-      name: "69b-audio-reglage-survol-defaut",
+      name: "69b-audio-setting-hover-default",
       reference: None,
       times_ms: &[0, 45, 90, 180, 400],
       setup: |app, t0| {
@@ -4286,10 +4281,10 @@ fn motion_scenes() -> Vec<MotionScene> {
         );
       },
     },
-    // 69c : `body.perf` : `transition: none !important` (`styles.css:7541`), la rangée prend `--hl: 4 %` dès l'entrée : avancement 1 à 0 ms.
-    // Valeurs attendues en RGB : (41, 41, 41) à 0 ms et à 90 ms (comme 69a à 180 ms).
+    // 69c: `body.perf`: `transition: none !important` (`styles.css:7541`), the row takes `--hl: 4%` on entry: progress 1 at 0 ms.
+    // Expected values in RGB: (41, 41, 41) at 0 ms and at 90 ms (as 69a at 180 ms).
     MotionScene {
-      name: "69c-reglage-survol-performance-defaut",
+      name: "69c-setting-hover-performance-default",
       reference: None,
       times_ms: &[0, 90],
       setup: |app, t0| {
@@ -4302,10 +4297,10 @@ fn motion_scenes() -> Vec<MotionScene> {
         );
       },
     },
-    // 69d : `.setting-item.is-disabled { pointer-events: none }` (`styles.css:3502-3506`) : « Intensity » (Réglages, Thème, mode automatique, opacité
-    // 0,45) ne réagit pas au survol. Même si la clé est posée, la couleur reste celle de repos à tout instant : (29, 29, 29) à 0 ms et à 180 ms
+    // 69d: `.setting-item.is-disabled { pointer-events: none }` (`styles.css:3502-3506`): "Intensity" (Settings, Theme, automatic mode, opacity
+    // 0.45) does not react to hover. Even when the key is set, the color stays at rest at all times: (29, 29, 29) at 0 ms and at 180 ms
     MotionScene {
-      name: "69d-reglage-desactive-defaut",
+      name: "69d-setting-disabled-default",
       reference: None,
       times_ms: &[0, 180],
       setup: |app, t0| {
@@ -4321,14 +4316,14 @@ fn motion_scenes() -> Vec<MotionScene> {
         );
       },
     },
-    // 69e : onde `rippleOut` au-dessus du libellé d'un bouton plein (`button::filled` « Save », 70 x 36 px mesurés sur 65c). `.ripple-host` est
-    // ajouté en dernier enfant du bouton (`app.js:2630`), `position: absolute; inset: 0; overflow: hidden; border-radius: inherit`
-    // (`styles.css:7502`) : il est peint par-dessus le texte. Clic au centre du libellé (35, 18) : `reach` = hypot(35, 18) = 39,36 px. Mêmes
-    // courbe et durée que 65a. Valeurs attendues (rayon en px écran, opacité au centre) : 70 ms : 10,41, 0,118 ; 140 ms : 24,22, 0,062 ;
-    // 275 ms : 34,55, 0,020 ; l'onde (couleur `on-primary`, `currentColor`) s'étend sur le libellé et le fond : au centre du libellé le fond
-    // monte à 70 ms vers (164, 145, 208) à 8 px au-dessus du centre (`primary` (180, 159, 224), `on-primary` ~ (44, 40, 88), 0,118 d'opacité).
+    // 69e: `rippleOut` wave above the label of a filled button (`button::filled` "Save", 70 x 36 px measured on 65c). `.ripple-host` is
+    // added as last child of the button (`app.js:2630`), `position: absolute; inset: 0; overflow: hidden; border-radius: inherit`
+    // (`styles.css:7502`): it is painted over the text. Click at the center of the label (35, 18): `reach` = hypot(35, 18) = 39.36 px. Same
+    // curve and duration as 65a. Expected values (radius in screen px, opacity at the center): 70 ms: 10.41, 0.118; 140 ms: 24.22, 0.062;
+    // 275 ms: 34.55, 0.020; the wave (`on-primary` color, `currentColor`) spreads over the label and the background: at the center of the label the background
+    // rises at 70 ms toward (164, 145, 208) 8 px above the center (`primary` (180, 159, 224), `on-primary` ~ (44, 40, 88), 0.118 opacity).
     MotionScene {
-      name: "69e-ripple-sur-libelle-defaut",
+      name: "69e-ripple-on-label-default",
       reference: None,
       times_ms: &[70, 140, 275],
       setup: |app, t0| {
@@ -4340,12 +4335,12 @@ fn motion_scenes() -> Vec<MotionScene> {
           .ripple(key, Point::new(35.0, 18.0), Size::new(70.0, 36.0), t0);
       },
     },
-    // 69f : deux boutons du même lieu d'appel et du même libellé : les flèches « monter » (`button::icon_px` `PL_CHEVRON_UP`, `icon_px_button` de
-    // `settings.rs`) des rangées du personnalisateur « Customize sidebar & home layout » (Réglages, Interface, page 6 de défilement). Seule celle
-    // de la 2e rangée est survolée à t0 : fond `on-surface` 8 % sur 180 ms (comme 65d) ; celle de la 1re rangée reste au repos à tout instant.
-    // Avancement du survolé : 0 à 0 ms, 0,4085 à 45 ms, 0,8023 à 90 ms, 1 à 180 ms et après ; l'autre : 0.
+    // 69f: two buttons from the same call site and with the same label: the "move up" arrows (`button::icon_px` `PL_CHEVRON_UP`, `icon_px_button` of
+    // `settings.rs`) of the rows of the "Customize sidebar & home layout" customizer (Settings, Interface, scroll page 6). Only that of
+    // the 2nd row is hovered at t0: background `on-surface` 8% over 180 ms (as 65d); that of the 1st row stays at rest at all times.
+    // Progress of the hovered one: 0 at 0 ms, 0.4085 at 45 ms, 0.8023 at 90 ms, 1 at 180 ms and after; the other: 0.
     MotionScene {
-      name: "69f-reglages-deux-boutons-meme-libelle-defaut-p6",
+      name: "69f-settings-two-buttons-same-label-default-p6",
       reference: None,
       times_ms: &[0, 45, 90, 180, 400],
       setup: |app, t0| {
@@ -4354,21 +4349,21 @@ fn motion_scenes() -> Vec<MotionScene> {
         app.ui.controls.set(key, true, t0);
       },
     },
-    // Ancre 70 : panneau du karaoké, voile d'opacité, masque bas et raccord droit de tvk-panel-in (scènes 70*-defaut, sans capture motion).
-    // 70a : voile d'opacité de groupe du panneau pendant l'ouverture (`.open` posé à t = 0, mêmes transitions que 66a). `tvk-panel-in`
-    // (`styles.css:8868-8873`) ne joue jamais : `.open` pose `opacity` et `transform` en `!important` (`styles.css:8875-8877`), qui
-    // l'emportent sur une animation ; l'opacité vient de la transition de 180 ms `ease` (`styles.css:8881`) et la forme de celle de 380 ms
-    // `cubic-bezier(0.22, 1, 0.36, 1)`. Opacité de groupe `o` : 0 ms 0 ; 50 ms 0,4682 ; 95 ms 0,8286 ; 170 ms 0,9983 ; 340 ms et 600 ms 1.
-    // Découpe `r` : 0, 0,5016, 0,7649, 0,9418, 0,9998, repos. Riff compose le groupe (panneau, ombre, `::before` et `::after`) à `o` sur
-    // ce qui est dessous : en un pixel de la boîte du panneau, RGB = `o * fond du panneau + (1 - o) * pixel du fond sans panneau`.
-    // Fond du panneau `--drawer-bg` = `surface_container_high` = (41, 41, 41). Pixel du fond : celui de `70c` aux mêmes coordonnées.
-    // Points A (790, 200) et B (790, 150), dans la marge de remplissage gauche du panneau (aucun contenu) : dans la boîte à partir de 50 ms
-    // (bas de la boîte à 273 px). Fond de `70c` : A (128, 106, 113), B (118, 84, 91). Valeurs attendues (A ; B) : 0 ms hors boîte, le fond ;
-    // 50 ms (87, 76, 79) ; (82, 64, 68) ; 95 ms (56, 52, 53) ; (54, 48, 50) ; 170 ms (41, 41, 41) ; 340 ms et 600 ms (41, 41, 41).
-    // Le fond (aplat, orbes, vignette) est composé en une image unique (`Orbs::flatten`) dessinée à `1 - o` : l'écart hors des lignes de
-    // paroles est de 0,5 en moyenne (max 1,2) à 50 ms. Sous une ligne de paroles (absente du fond rejoué) il monte à 16,5 à 50 ms et 5,4 à 95 ms.
+    // Anchor 70: karaoke panel, opacity veil, bottom mask and right join of tvk-panel-in (scenes 70*-default, without motion capture).
+    // 70a: group opacity veil of the panel during opening (`.open` set at t = 0, same transitions as 66a). `tvk-panel-in`
+    // (`styles.css:8868-8873`) never plays: `.open` sets `opacity` and `transform` as `!important` (`styles.css:8875-8877`), which
+    // override an animation; the opacity comes from the 180 ms `ease` transition (`styles.css:8881`) and the shape from the 380 ms one
+    // `cubic-bezier(0.22, 1, 0.36, 1)`. Group opacity `o`: 0 ms 0; 50 ms 0.4682; 95 ms 0.8286; 170 ms 0.9983; 340 ms and 600 ms 1.
+    // Clip `r`: 0, 0.5016, 0.7649, 0.9418, 0.9998, rest. Riff composes the group (panel, shadow, `::before` and `::after`) at `o` over
+    // what lies beneath: in one pixel of the panel box, RGB = `o * panel background + (1 - o) * background pixel without panel`.
+    // Panel background `--drawer-bg` = `surface_container_high` = (41, 41, 41). Background pixel: that of `70c` at the same coordinates.
+    // Points A (790, 200) and B (790, 150), in the left padding margin of the panel (no content): inside the box from 50 ms
+    // (bottom of the box at 273 px). Background of `70c`: A (128, 106, 113), B (118, 84, 91). Expected values (A; B): 0 ms outside the box, the background;
+    // 50 ms (87, 76, 79); (82, 64, 68); 95 ms (56, 52, 53); (54, 48, 50); 170 ms (41, 41, 41); 340 ms and 600 ms (41, 41, 41).
+    // The background (flat fill, orbs, vignette) is composed into a single image (`Orbs::flatten`) drawn at `1 - o`: the gap outside the lyrics lines
+    // is 0.5 on average (max 1.2) at 50 ms. Under a lyrics line (absent from the replayed background) it rises to 16.5 at 50 ms and 5.4 at 95 ms.
     MotionScene {
-      name: "70a-karaoke-panneau-voile-defaut",
+      name: "70a-karaoke-panel-veil-default",
       reference: None,
       times_ms: &[0, 50, 95, 170, 340, 600],
       setup: |app, t0| {
@@ -4378,13 +4373,13 @@ fn motion_scenes() -> Vec<MotionScene> {
         app.lyrics.tvk_panel = true;
       },
     },
-    // 70b : panneau ouvert et au repos. Masque bas (`mask-image` de `.tvk-panel-inner`, `styles.css:8916-8917`) : de l'ordonnée
-    // 548,1 - 34,02 = 514,1 à 548,1 (bas du panneau, `max-height: min(76vh, 580px)` = 580 px CSS = 548,1 px écran), l'alpha du contenu
-    // passe de 1 à 0 ; le fond `--drawer-bg` du panneau, opaque, apparaît à sa place. Abscisses (`left: 50%`, largeur 380 px CSS = 359,1 px) :
-    // bord gauche 780,45, bord droit 1139,55, bord droit du contenu 1139,55 - 22 px CSS (20,79) = 1118,76, pointe des raccords
-    // 780,45 - 24,57 = 755,88 et 1139,55 + 24,57 = 1164,12 (rangée 0), rayon de 28 px CSS (26,46) en bas.
+    // 70b: panel open and at rest. Bottom mask (`mask-image` of `.tvk-panel-inner`, `styles.css:8916-8917`): from the ordinate
+    // 548.1 - 34.02 = 514.1 to 548.1 (bottom of the panel, `max-height: min(76vh, 580px)` = 580 CSS px = 548.1 screen px), the content alpha
+    // goes from 1 to 0; the opaque panel background `--drawer-bg` appears in its place. Abscissas (`left: 50%`, width 380 CSS px = 359.1 px):
+    // left edge 780.45, right edge 1139.55, right edge of the content 1139.55 - 22 CSS px (20.79) = 1118.76, tip of the joins
+    // 780.45 - 24.57 = 755.88 and 1139.55 + 24.57 = 1164.12 (row 0), radius of 28 CSS px (26.46) at the bottom.
     MotionScene {
-      name: "70b-karaoke-panneau-masque-raccord-defaut",
+      name: "70b-karaoke-panel-masked-join-default",
       reference: None,
       times_ms: &[600],
       setup: |app, t0| {
@@ -4397,9 +4392,9 @@ fn motion_scenes() -> Vec<MotionScene> {
         app.lyrics.tvk_panel = true;
       },
     },
-    // 70c : même fond sans panneau (fermé depuis 1 s) : le pixel de fond de chaque point de 70a.
+    // 70c: same background without panel (closed for 1 s): the background pixel of each point of 70a.
     MotionScene {
-      name: "70c-karaoke-fond-sans-panneau-defaut",
+      name: "70c-karaoke-background-without-panel-default",
       reference: None,
       times_ms: &[600],
       setup: |app, t0| {
@@ -4416,48 +4411,48 @@ fn motion_scenes() -> Vec<MotionScene> {
         app.lyrics.tvk_panel = false;
       },
     },
-    // Ancre 71 : toast, pause du minuteur au survol et reprise à la sortie (scènes 71*-defaut, sans capture motion).
-    // Toast `info` de 3500 ms posé à t0 (entrée finie à 340 ms), survol et sortie datés par l'appelant. Sortie `dropletToastOut` : 200 ms,
-    // `cubic-bezier(0.4, 0, 1, 1)` (`styles.css:4668`, `4673`). Opacité attendue à 0, 50, 100, 150 et 200 ms de `.leaving` :
-    // 1,000, 0,901, 0,675, 0,370 et 0 (translateY -9,9 %, -32,5 %, -63,0 % et -100 % de la hauteur ; scaleX 0,980, 0,935, 0,874, 0,800).
-    // 71a : survol à 1000 ms, jamais quitté. La fermeture sans survol partirait à 3500 ms (fin à 3700 ms) : à 3400, 3600, 4000 et
-    // 9000 ms le toast reste posé, opacité 1,000, sans transformation.
+    // Anchor 71: toast, timer pause on hover and resume on exit (scenes 71*-default, without motion capture).
+    // `info` toast of 3500 ms set at t0 (enter finished at 340 ms), hover and exit dated by the caller. `dropletToastOut` exit: 200 ms,
+    // `cubic-bezier(0.4, 0, 1, 1)` (`styles.css:4668`, `4673`). Opacity expected at 0, 50, 100, 150 and 200 ms of `.leaving`:
+    // 1.000, 0.901, 0.675, 0.370 and 0 (translateY -9.9%, -32.5%, -63.0% and -100% of the height; scaleX 0.980, 0.935, 0.874, 0.800).
+    // 71a: hover at 1000 ms, never left. Closing without hover would start at 3500 ms (end at 3700 ms): at 3400, 3600, 4000 and
+    // 9000 ms the toast stays set, opacity 1.000, no transform.
     MotionScene {
-      name: "71a-toast-survol-defaut",
+      name: "71a-toast-hover-default",
       reference: None,
       times_ms: &[1000, 3400, 3600, 4000, 9000],
       setup: |app, t0| hovered_toast(app, t0, 1000, None),
     },
-    // 71b : survol à 1000 ms (`remaining` = 3500 - 1000 = 2500 ms), sortie du pointeur à 5000 ms : `.leaving` à 5000 + 2500 = 7500 ms.
-    // 5000 et 7400 ms : posé, opacité 1,000. 7500 : début de la sortie (1,000). 7550 : 0,901. 7600 : 0,675. 7650 : 0,370.
-    // 7700 et 7800 ms : 0 (animation finie, `fill-mode: forwards`).
+    // 71b: hover at 1000 ms (`remaining` = 3500 - 1000 = 2500 ms), pointer exit at 5000 ms: `.leaving` at 5000 + 2500 = 7500 ms.
+    // 5000 and 7400 ms: set, opacity 1.000. 7500: start of the exit (1.000). 7550: 0.901. 7600: 0.675. 7650: 0.370.
+    // 7700 and 7800 ms: 0 (animation finished, `fill-mode: forwards`).
     MotionScene {
-      name: "71b-toast-reprise-defaut",
+      name: "71b-toast-resume-default",
       reference: None,
       times_ms: &[5000, 7400, 7500, 7550, 7600, 7650, 7700, 7800],
       setup: |app, t0| hovered_toast(app, t0, 1000, Some(5000)),
     },
-    // 71c : plancher de 500 ms. Survol à 3300 ms (3500 - 3300 = 200 ms < 500 : `remaining` = 500 ms), sortie à 3400 ms : `.leaving` à
-    // 3400 + 500 = 3900 ms. 3800 ms : posé, opacité 1,000. 3900 : 1,000. 3950 : 0,901. 4000 : 0,675. 4050 : 0,370. 4100 : 0.
+    // 71c: 500 ms floor. Hover at 3300 ms (3500 - 3300 = 200 ms < 500: `remaining` = 500 ms), exit at 3400 ms: `.leaving` at
+    // 3400 + 500 = 3900 ms. 3800 ms: set, opacity 1.000. 3900: 1.000. 3950: 0.901. 4000: 0.675. 4050: 0.370. 4100: 0.
     MotionScene {
-      name: "71c-toast-plancher-defaut",
+      name: "71c-toast-floor-default",
       reference: None,
       times_ms: &[3800, 3900, 3950, 4000, 4050, 4100],
       setup: |app, t0| hovered_toast(app, t0, 3300, Some(3400)),
     },
-    // Ancre 72 : accueil, départ propre à chaque spinner circulaire M3 selon son insertion (scènes 72*-defaut, sans capture motion).
-    // 72 : chaque spinner a le départ de son insertion (`styles.css:3353-3391`, mêmes courbes que 67a). Les tendances partent quand le chargement commence
-    // (`row.innerHTML = <spinner>`, `app.js:25172`, `trending_spinner`) ; les cartes réservées partent du dernier `renderMadeForYou` (`app.js:25391`, mix reçu `25368`,
-    // plan `25330`, fin `25386`, `home_spinner`) : « For you » (`25440-25450`) et les « Daily Mix n » (`25500-25510`) naissent du même rendu et partagent leur départ.
-    // Arc par temps écoulé `e` du spinner (rotation du SVG = 360 deg * e / 1400, 3,183 deg par unité de cercle, départ de l'arc à 3 h, début -> fin en degrés) :
+    // Anchor 72: home, each M3 circular spinner's own start according to its insertion (scenes 72*-default, without motion capture).
+    // 72: each spinner has the start of its insertion (`styles.css:3353-3391`, same curves as 67a). The trends start when loading begins
+    // (`row.innerHTML = <spinner>`, `app.js:25172`, `trending_spinner`); the reserved cards start from the last `renderMadeForYou` (`app.js:25391`, mix received `25368`,
+    // plan `25330`, end `25386`, `home_spinner`): "For you" (`25440-25450`) and the "Daily Mix n" (`25500-25510`) are born from the same render and share their start.
+    // Arc by elapsed time `e` of the spinner (SVG rotation = 360 deg * e / 1400, 3.183 deg per circle unit, arc start at 3 o'clock, start -> end in degrees):
     //    0 ms : 0 -> 3.   175 ms : 59 -> 99.   350 ms : 146 -> 290.   525 ms : 232 -> 122 (ease 0,871, dash 78,5, offset -30,5).
-    //  700 ms : 291 -> 180.   875 ms : 13 -> 225 (dash 90, offset -46,6).   1050 ms : 165 -> 270.   1225 ms et 1399 ms : arc hors du cercle (anneau seul).   1400 ms : comme 0.
-    // 72a : cartes recréées 525 ms avant `t0`, tendances parties à `t0`. Valeurs attendues (tendances `e = t`, cartes `e = t + 525`, modulo 1400) :
+    //  700 ms: 291 -> 180.   875 ms: 13 -> 225 (dash 90, offset -46.6).   1050 ms: 165 -> 270.   1225 ms and 1399 ms: arc off the circle (ring only).   1400 ms: same as 0.
+    // 72a: cards recreated 525 ms before `t0`, trends started at `t0`. Expected values (trends `e = t`, cards `e = t + 525`, modulo 1400):
     //    0 ms : tendances 0 -> 3 ; cartes 232 -> 122.     175 ms : tendances 59 -> 99 ; cartes 291 -> 180.    350 ms : tendances 146 -> 290 ; cartes 13 -> 225.
     //  525 ms : tendances 232 -> 122 ; cartes 165 -> 270.  700 ms : tendances 291 -> 180 ; cartes anneau seul (e = 1225).
-    //  875 ms : tendances 13 -> 225 ; cartes 0 -> 3 (la boucle repart).  1050 ms : tendances 165 -> 270 ; cartes 59 -> 99.  1400 ms : tendances 0 -> 3 ; cartes 232 -> 122.
+    //  875 ms: trends 13 -> 225; cards 0 -> 3 (the loop restarts).  1050 ms: trends 165 -> 270; cards 59 -> 99.  1400 ms: trends 0 -> 3; cards 232 -> 122.
     MotionScene {
-      name: "72a-spinners-departs-distincts-defaut",
+      name: "72a-spinners-starts-distinct-default",
       reference: None,
       times_ms: &[0, 175, 350, 525, 700, 875, 1050, 1400],
       setup: |app, t0| {
@@ -4466,11 +4461,11 @@ fn motion_scenes() -> Vec<MotionScene> {
         app.trending_spinner.start = Some(t0);
       },
     },
-    // 72b : cartes recréées à `t0` (mix reçu), tendances parties 700 ms avant. Cartes `e = t`, tendances `e = t + 700`, modulo 1400 :
+    // 72b: cards recreated at `t0` (mix received), trends started 700 ms before. Cards `e = t`, trends `e = t + 700`, modulo 1400:
     //    0 ms : cartes 0 -> 3 ; tendances 291 -> 180.     350 ms : cartes 146 -> 290 ; tendances 165 -> 270.    700 ms : cartes 291 -> 180 ; tendances 0 -> 3.
     // 1050 ms : cartes 165 -> 270 ; tendances 146 -> 290.  1400 ms : cartes 0 -> 3 ; tendances 291 -> 180.
     MotionScene {
-      name: "72b-spinners-departs-inverses-defaut",
+      name: "72b-spinners-starts-reversed-default",
       reference: None,
       times_ms: &[0, 350, 700, 1050, 1400],
       setup: |app, t0| {
@@ -4479,21 +4474,21 @@ fn motion_scenes() -> Vec<MotionScene> {
         app.trending_spinner.start = Some(t0 - Duration::from_millis(700));
       },
     },
-    // Ancre 73 : survol des contrôles purgé quand l'élément disparaît, rang de survol stable, toast survolé dès son apparition sous un pointeur immobile (scènes 73*-defaut, sans capture motion).
-    // 73a : un survol ne reste pas posé quand l'élément disparaît sous le pointeur. Rangée `.setting-item` « Hide top titlebar » (Réglages,
-    // Interface) survolée à t0 (`--hl: 4 %`, `styles.css:7520`) ; la catégorie change sous le pointeur (Thème : la rangée est retirée du DOM, elle
-    // perd son état, aucune sortie n'arrive) ; le pointeur sort de la zone ; retour à Interface : la rangée est recréée, le pointeur n'est pas
-    // dessus, aucune transition (une `transition` ne part pas d'un élément neuf). Valeurs attendues à chaque instant après le retour (0, 45, 90, 180,
-    // 400 ms) : `--hl` 0, fond de repos de la rangée (33, 33, 33) ; sans correctif la rangée restait à `--hl` 4 % : (41, 41, 41).
+    // Anchor 73: hover on controls purged when the element disappears, stable hover rank, hovered toast as soon as it appears under a still pointer (scenes 73*-default, without motion capture).
+    // 73a: a hover does not stay set when the element disappears under the pointer. `.setting-item` row "Hide top titlebar" (Settings,
+    // Interface) hovered at t0 (`--hl: 4%`, `styles.css:7520`); the category changes under the pointer (Theme: the row is removed from the DOM, it
+    // loses its state, no exit happens); the pointer leaves the area; back to Interface: the row is recreated, the pointer is not over it,
+    // no transition (a `transition` does not start from a new element). Expected values at each instant after the return (0, 45, 90, 180,
+    // 400 ms): `--hl` 0, row rest background (33, 33, 33); without the fix the row stayed at `--hl` 4%: (41, 41, 41).
     MotionScene {
-      name: "73a-reglage-survol-purge-defaut",
+      name: "73a-setting-hover-purge-default",
       reference: None,
       times_ms: &[0, 45, 90, 180, 400],
       setup: |app, t0| {
         settings(app, Category::Interface);
         let row = motion::ControlKey::new(("setting-item", "Hide top titlebar"));
         let messages = still_pointer_on(app, "Hide top titlebar", t0);
-        assert_eq!(apply_hover(app, messages, t0), 1, "entrée de la rangée");
+        assert_eq!(apply_hover(app, messages, t0), 1, "row entry");
         assert!(app.ui.controls.mix(row, t0).hovered);
         app.update(Message::Settings(SettingsMessage::OpenCategory(
           Category::Theme,
@@ -4501,58 +4496,58 @@ fn motion_scenes() -> Vec<MotionScene> {
         app.update(Message::Settings(SettingsMessage::OpenCategory(
           Category::Interface,
         )));
-        assert!(!app.ui.controls.mix(row, t0).hovered, "survol purgé");
+        assert!(!app.ui.controls.mix(row, t0).hovered, "hover purged");
         assert!(!app.ui.controls.mix(row, t0).tracked);
       },
     },
-    // 73b : bouton qui apparaît sous un pointeur immobile. Le dialogue de renommage s'ouvre sous le pointeur, posé sur « Save » (`button::filled`,
-    // `.btn-pill-primary`) : Chromium recalcule le survol après la mise en page et envoie l'entrée à l'image d'apparition. Départ à t0 : `--hl` 8 %
-    // en `.18s ease` (`styles.css:7509`, `!important` : bat les 70 ms de `--transition-hover`, `styles.css:82` et `146`) et rayon en `.22s`. Valeurs
-    // attendues comme 65c : avancement de `--hl` 0 à 0 ms, 0,4085 à 45 ms (181, 161, 224), 0,8023 à 90 ms (183, 163, 225), 1 à 180 ms et après (184, 164, 225).
+    // 73b: button that appears under a still pointer. The rename dialog opens under the pointer, resting on "Save" (`button::filled`,
+    // `.btn-pill-primary`): Chromium recomputes the hover after layout and sends the entry to the appearance frame. Start at t0: `--hl` 8%
+    // in `.18s ease` (`styles.css:7509`, `!important`: beats the 70 ms of `--transition-hover`, `styles.css:82` and `146`) and radius in `.22s`. Values
+    // expected as 65c: progress of `--hl` 0 at 0 ms, 0.4085 at 45 ms (181, 161, 224), 0.8023 at 90 ms (183, 163, 225), 1 at 180 ms and after (184, 164, 225).
     MotionScene {
-      name: "73b-bouton-apparait-survol-defaut",
+      name: "73b-button-appears-on-hover-default",
       reference: None,
       times_ms: &[0, 45, 90, 180, 400],
       setup: |app, t0| {
         rename_dialog(app);
         let messages = still_pointer_on(app, "Save", t0);
-        assert_eq!(apply_hover(app, messages, t0), 1, "entrée du bouton");
+        assert_eq!(apply_hover(app, messages, t0), 1, "button entry");
         let key = motion::button_key("chrome.rs", "Save", 0);
         assert!(app.ui.controls.mix(key, t0).hovered);
       },
     },
-    // 73e : rangée qui apparaît sous un pointeur immobile (Réglages, Interface, « Hide top titlebar ») : même départ que 73b, mêmes valeurs que 69a
-    // (`--hl` 4 %) : (33, 33, 33) à 0 ms, (36, 36, 36) à 45 ms, (39, 39, 39) à 90 ms, (41, 41, 41) à 180 et 400 ms.
+    // 73e: row that appears under a still pointer (Settings, Interface, "Hide top titlebar"): same start as 73b, same values as 69a
+    // (`--hl` 4%): (33, 33, 33) at 0 ms, (36, 36, 36) at 45 ms, (39, 39, 39) at 90 ms, (41, 41, 41) at 180 and 400 ms.
     MotionScene {
-      name: "73e-reglage-apparait-survol-defaut",
+      name: "73e-setting-appears-hover-default",
       reference: None,
       times_ms: &[0, 45, 90, 180, 400],
       setup: |app, t0| {
         settings(app, Category::Interface);
         let messages = still_pointer_on(app, "Hide top titlebar", t0);
-        assert_eq!(apply_hover(app, messages, t0), 1, "entrée de la rangée");
+        assert_eq!(apply_hover(app, messages, t0), 1, "row entry");
       },
     },
-    // 73c : toast qui apparaît sous un pointeur immobile (en haut au centre, `app.js:534-545`) : `mouseenter` à la première image où la boîte, en
-    // `dropletToastIn`, couvre le pointeur ; la minuterie est en pause. Toast de 500 ms : sans survol `.leaving` partirait à 500 ms (fin à 700 ms) ;
-    // le pointeur part à 2000 ms, il reste `max(500 - entrée, 500)` = 500 ms (plancher `app.js:537`) : `.leaving` à 2500 ms. Opacité attendue
-    // (sortie `dropletToastOut` 200 ms, `cubic-bezier(0.4, 0, 1, 1)`, `styles.css:4668`, `4673`) : 700, 1500 et 2400 ms : 1,000 (posé, sans transformation) ;
-    // 2500 ms : 1,000 ; 2550 : 0,901 ; 2600 : 0,675 ; 2650 : 0,370 ; 2700 et 2800 : 0.
+    // 73c: toast that appears under a still pointer (top center, `app.js:534-545`): `mouseenter` at the first frame where the box, in
+    // `dropletToastIn`, covers the pointer; the timer is paused. 500 ms toast: without hover `.leaving` would start at 500 ms (end at 700 ms);
+    // the pointer leaves at 2000 ms, it remains `max(500 - entry, 500)` = 500 ms (floor `app.js:537`): `.leaving` at 2500 ms. Opacity expected
+    // (exit `dropletToastOut` 200 ms, `cubic-bezier(0.4, 0, 1, 1)`, `styles.css:4668`, `4673`): 700, 1500 and 2400 ms: 1.000 (set, no transform);
+    // 2500 ms: 1.000; 2550: 0.901; 2600: 0.675; 2650: 0.370; 2700 and 2800: 0.
     MotionScene {
-      name: "73c-toast-sous-pointeur-defaut",
+      name: "73c-toast-under-pointer-default",
       reference: None,
       times_ms: &[700, 1500, 2400, 2500, 2550, 2600, 2650, 2700, 2800],
       setup: |app, t0| {
         toast_under_still_pointer(app, t0, 500, Some(2000));
       },
     },
-    // 73d : rang de survol stable. Réglages, Intégrations : « Log out » de Spotify et de Google (`manage.rs`, même fichier et même libellé), celui de
-    // Last.fm apparaît avant eux quand le compte se connecte (bouton conditionnel). Les panneaux de compte portent leur sel (`motion::keyed`) : la clé de
-    // « Log out » de Google ne dépend plus du nombre de « Log out » placés avant. Survolé à t0 : celui de Google ; ceux de Spotify et de Last.fm restent au
-    // repos à tout instant. Survol d'un bouton texte (`.btn-pill-primary`-like `--hl` 8 %, `styles.css:7521`) sur le fond de la rangée en `.18s ease`
-    // (`styles.css:7509`) : avancement 0 à 0 ms, 0,4085 à 45 ms, 0,8023 à 90 ms, 1 à 180 ms et après.
+    // 73d: stable hover rank. Settings, Integrations: "Log out" of Spotify and of Google (`manage.rs`, same file and same label), that of
+    // Last.fm appears before them when the account logs in (conditional button). The account panels carry their salt (`motion::keyed`): the key of
+    // Google's "Log out" no longer depends on the number of "Log out" placed before it. Hovered at t0: that of Google; those of Spotify and Last.fm stay at
+    // rest at all times. Hover of a text button (`.btn-pill-primary`-like `--hl` 8%, `styles.css:7521`) on the row background in `.18s ease`
+    // (`styles.css:7509`): progress 0 at 0 ms, 0.4085 at 45 ms, 0.8023 at 90 ms, 1 at 180 ms and after.
     MotionScene {
-      name: "73d-reglages-rang-stable-defaut-p2",
+      name: "73d-settings-rank-stable-default-p2",
       reference: None,
       times_ms: &[0, 45, 90, 180, 400],
       setup: |app, t0| {
@@ -4565,19 +4560,19 @@ fn motion_scenes() -> Vec<MotionScene> {
         app.ui.controls.set(key, true, t0);
       },
     },
-    // Ancre 74 : spinners à formes .m3-btn-shape-spinner sur une boucle partagée par l'horloge d'App, reprise au dernier toIdx après un temps mort (scènes 74*-defaut, sans capture motion).
-    // Graine du banc : 1. `sequence(1, 11, n)` = [0, 7, 6, 4, 8, 3, 7, 9, ...] : arche (7), capsule (6), fantôme (4), pentagone (8),
-    // `Clover4Leaf` (3), arche (7). Le premier pas de la boucle (`app.js:9952`, page inactive) va de la 2e forme du tirage (`toIdx` initial)
-    // à la 3e : à l'apparition à `s`, arche vers capsule, puis un pas tous les 1200 ms. Rotation : `epoch = t0`, soit `(t % 3000) / 3000 * 360` degrés.
-    // 74a : loader de recherche visible de 0 à 3000 ms, caché de 3000 à 4500 ms (résultats affichés, aucun spinner), réaffiché à 4500 ms.
-    // Pas à 0, 1200, 2400 ms ; la boucle s'arrête à 3000 ms sur `fromIdx` = fantôme, `toIdx` = pentagone, `stepStart` = 2400 ms. À 4500 ms,
-    // 4500 - 2400 >= 1200 : un pas, `fromIdx` = pentagone (le dernier `toIdx`, pas une reprise depuis la graine), `toIdx` = `Clover4Leaf`.
-    // Valeurs attendues (forme de départ vers forme d'arrivée, progression `easeInOutCubic`, rotation) :
-    //   0 ms : arche vers capsule, 0, 0 deg | 600 : 0,5, 72 deg | 1200 : capsule vers fantôme, 0, 144 deg
-    //   2400 : fantôme vers pentagone, 0, 288 deg | 2999 : 0,50, 360 deg (fin de tour) | 3000 et 4000 : aucun loader
-    //   4500 : pentagone vers `Clover4Leaf`, 0, 180 deg | 5100 : 0,5, 252 deg | 5700 : `Clover4Leaf` vers arche, 0, 324 deg
+    // Anchor 74: spinners with .m3-btn-shape-spinner shapes on a loop shared by the App clock, resumed at the last toIdx after a dead time (scenes 74*-default, without motion capture).
+    // Bench seed: 1. `sequence(1, 11, n)` = [0, 7, 6, 4, 8, 3, 7, 9, ...]: arch (7), capsule (6), ghost (4), pentagon (8),
+    // `Clover4Leaf` (3), arch (7). The first step of the loop (`app.js:9952`, inactive page) goes from the 2nd shape of the draw (initial `toIdx`)
+    // to the 3rd: at the appearance at `s`, arch toward capsule, then one step every 1200 ms. Rotation: `epoch = t0`, i.e. `(t % 3000) / 3000 * 360` degrees.
+    // 74a: search loader visible from 0 to 3000 ms, hidden from 3000 to 4500 ms (results shown, no spinner), shown again at 4500 ms.
+    // Steps at 0, 1200, 2400 ms; the loop stops at 3000 ms on `fromIdx` = ghost, `toIdx` = pentagon, `stepStart` = 2400 ms. At 4500 ms,
+    // 4500 - 2400 >= 1200: one step, `fromIdx` = pentagon (the last `toIdx`, not a resume from the seed), `toIdx` = `Clover4Leaf`.
+    // Expected values (start shape to end shape, `easeInOutCubic` progress, rotation):
+    //   0 ms: arch toward capsule, 0, 0 deg | 600: 0.5, 72 deg | 1200: capsule toward ghost, 0, 144 deg
+    //   2400: ghost toward pentagon, 0, 288 deg | 2999: 0.50, 360 deg (end of turn) | 3000 and 4000: no loader
+    //   4500: pentagon toward `Clover4Leaf`, 0, 180 deg | 5100: 0.5, 252 deg | 5700: `Clover4Leaf` toward arch, 0, 324 deg
     MotionScene {
-      name: "74a-loader-temps-mort-defaut",
+      name: "74a-loader-dead-time-default",
       reference: None,
       times_ms: &[0, 600, 1200, 2400, 2999, 3000, 4000, 4500, 5100, 5700],
       setup: |app, t0| {
@@ -4585,7 +4580,7 @@ fn motion_scenes() -> Vec<MotionScene> {
         search_results(app, SearchFilter::All);
         app.epoch = t0;
         app.spinner_seed = 1;
-        // Les événements déjà arrivés à t, dans l'ordre : le rendu de t ne dépend pas du chemin.
+        // Events already arrived at t, in order: the render of t does not depend on the path.
         app.shape_loop.show(t0);
         if t >= 3000 {
           app.shape_loop.hide(t0 + Duration::from_millis(3000));
@@ -4599,12 +4594,12 @@ fn motion_scenes() -> Vec<MotionScene> {
         }
       },
     },
-    // 74b : loader de recherche affiché dès 0 ms, spinner de lecture du bouton lecture après son anti-rebond (attente à 300 ms, spinner à
-    // 800 ms). Une seule boucle : à 800 ms le spinner de lecture montre la même forme et la même rotation que le loader (pas de départ propre).
-    //   0 ms : arche vers capsule, 0, 0 deg (loader seul) | 600 : 0,5, 72 deg (loader seul) | 800 : 0,85, 96 deg (les deux)
-    //   1200 : capsule vers fantôme, 0, 144 deg | 1800 : 0,5, 216 deg | 2400 : fantôme vers pentagone, 0, 288 deg | 3000 : 0,5, 0 deg
+    // 74b: search loader shown from 0 ms, playback spinner of the play button after its debounce (wait until 300 ms, spinner at
+    // 800 ms). A single loop: at 800 ms the playback spinner shows the same shape and rotation as the loader (no clean start).
+    //   0 ms: arch toward capsule, 0, 0 deg (loader only) | 600: 0.5, 72 deg (loader only) | 800: 0.85, 96 deg (both)
+    //   1200: capsule toward ghost, 0, 144 deg | 1800: 0.5, 216 deg | 2400: ghost toward pentagon, 0, 288 deg | 3000: 0.5, 0 deg
     MotionScene {
-      name: "74b-loader-et-lecture-defaut",
+      name: "74b-loader-and-playback-default",
       reference: None,
       times_ms: &[0, 600, 800, 1200, 1800, 2400, 3000],
       setup: |app, t0| {
@@ -4618,13 +4613,13 @@ fn motion_scenes() -> Vec<MotionScene> {
         app.shape_loop.show(t0);
       },
     },
-    // 74c : temps mort court. Loader visible de 0 à 3000 ms, caché de 3000 à 3500 ms, réaffiché à 3500 ms. `stepStart` = 2400 ms : à 3500 ms
-    // 3500 - 2400 = 1100 < 1200, aucun pas, le pas fantôme vers pentagone continue sans saut et finit à 3600 ms comme sans temps mort.
-    //   2700 ms : fantôme vers pentagone, 0,06, 324 deg | 2999 : 0,50, 360 deg | 3000 et 3250 : aucun loader
-    //   3500 : 1,00 (0,998), 60 deg | 3599 : 1,00, 72 deg | 3600 : pentagone vers `Clover4Leaf`, 0, 72 deg | 4200 : 0,5, 144 deg
-    // (Riff franchit 1200 ms à la première image qui suit 3600 ms : écart d'une image au plus.)
+    // 74c: short dead time. Loader visible from 0 to 3000 ms, hidden from 3000 to 3500 ms, shown again at 3500 ms. `stepStart` = 2400 ms: at 3500 ms
+    // 3500 - 2400 = 1100 < 1200, no step, the ghost-to-pentagon step continues without jump and ends at 3600 ms as without dead time.
+    //   2700 ms: ghost toward pentagon, 0.06, 324 deg | 2999: 0.50, 360 deg | 3000 and 3250: no loader
+    //   3500: 1.00 (0.998), 60 deg | 3599: 1.00, 72 deg | 3600: pentagon toward `Clover4Leaf`, 0, 72 deg | 4200: 0.5, 144 deg
+    // (Riff passes 1200 ms at the first frame after 3600 ms: a gap of one frame at most.)
     MotionScene {
-      name: "74c-loader-temps-mort-court-defaut",
+      name: "74c-loader-dead-time-short-default",
       reference: None,
       times_ms: &[0, 2700, 2999, 3000, 3250, 3500, 3599, 3600, 4200],
       setup: |app, t0| {
@@ -4648,7 +4643,7 @@ fn motion_scenes() -> Vec<MotionScene> {
   ]
 }
 
-/// Accueil en attente partout : « For you » et les « Daily Mix n » réservés, tendances en chargement ; les départs sont posés par la scène.
+/// Home waiting everywhere: "For you" and the reserved "Daily Mix n", trends loading; the starts are set by the scene.
 fn home_spinners(app: &mut App) {
   go(app, Screen::Home);
   nothing_playing(app);
@@ -4662,7 +4657,7 @@ fn home_spinners(app: &mut App) {
   app.data.daily_mixes = Some(DailyMixes::default());
 }
 
-/// Riff vierge avec le maillage activé : vitesse et flou de `riff_mesh_cfg` posés, `meshFloat` parti à `t0` (apparition du calque).
+/// Blank Riff with the mesh enabled: speed and blur of `riff_mesh_cfg` set, `meshFloat` started at `t0` (layer appearance).
 fn mesh_scene(app: &mut App, t0: Instant, speed: f32, blur: f32) {
   app.settings.theme_accent = "#5247D1".to_string();
   app.settings.theme_brightness = 20;
@@ -4677,40 +4672,40 @@ fn mesh_scene(app: &mut App, t0: Instant, speed: f32, blur: f32) {
   visual.mesh_brightness = 100;
   visual.mesh.speed = speed;
   visual.mesh.blur = blur;
-  // Le calque apparaît à `t0` : `meshFloat` part de 0 % (clé posée sans passer par `update`, qui daterait l'instant réel du banc).
+  // The layer appears at `t0`: `meshFloat` starts at 0% (key set without going through `update`, which would date the real instant of the bench).
   app.visuals.mesh_key = None;
   app.sync_mesh(t0);
 }
 
-/// 12-karaoke : départ de `tvk-in` et de `tvk-out` sur l'axe du banc (ms après le déclencheur), voir les scènes 52.
+/// 12-karaoke: start of `tvk-in` and `tvk-out` on the bench axis (ms after the trigger), see the scenes 52.
 const TVK_ENTER_MS: u64 = 154;
 const TVK_EXIT_MS: u64 = 2426;
-/// Départ de `m3ContainerOpen` dans 07-changement-vue : voir le commentaire de la scène 47a.
+/// Start of `m3ContainerOpen` in 07-change-view: see the comment of scene 47a.
 const VIEW_START_MS: u64 = 67;
-/// Départ de la transition du panneau de file d'attente, ms après le déclencheur du banc (scène 46a, recalé sur `f002`).
+/// Start of the queue panel transition, ms after the bench trigger (scene 46a, realigned on `f002`).
 const PANEL_START_MS: u64 = 82;
 
-/// 10-lecture-pause : départ des deux transitions du bouton sur l'axe des images (voir les commentaires des scènes 50).
+/// 10-playback-pause: start of the two button transitions on the frame axis (see the comments of the scenes 50).
 const PLAY_CLICK_EARLY: Duration = Duration::from_millis(17);
 const PLAY_SECOND_CLICK: Duration = Duration::from_micros(1_220_500);
-/// 11-barre-ondulee : phase de l'onde à t = 0, figée par la pause (de 1200 ms), et instant de la reprise (voir les scènes 51).
+/// 11-bar-wavy: wave phase at t = 0, frozen by the pause (from 1200 ms), and instant of the resume (see the scenes 51).
 const WAVE_PHASE_AT_TRIGGER: f32 = 2.08;
 const WAVE_PHASE_PAUSED: f32 = 0.0;
 const WAVE_RESUME: Duration = Duration::from_millis(2565);
 
-/// Titre de 390 s (durée déduite de l'avance de l'onde dans 11-barre-ondulee) à la position `seconds`.
+/// Track of 390 s (duration deduced from the advance of the wave in 11-bar-wavy) at position `seconds`.
 fn scrubber_at(app: &mut App, seconds: f64) {
   app.playback.duration = Some(Duration::from_secs(390));
   app.playback.position = Duration::from_secs_f64(seconds);
 }
 
-/// Départs des transitions de 04-reglages et 05-menu-contextuel : voir les commentaires des scènes 44 et 45.
+/// Starts of the transitions of 04-settings and 05-context-menu: see the comments of the scenes 44 and 45.
 const SETTINGS_OPEN_MS: u64 = 93;
 const SETTINGS_CLOSE_MS: u64 = 1497;
 const MENU_OPEN_MS: u64 = 34;
 const MENU_CLOSE_MS: u64 = 1130;
 
-/// Page derrière les réglages de 04-reglages : Titres aimés avec le titre en lecture et le panneau de paroles.
+/// Page behind the settings of 04-settings: Liked tracks with the track playing and the lyrics panel.
 fn settings_behind(app: &mut App) {
   liked_capture(app);
   app.lyrics.panel_open = true;
@@ -4724,8 +4719,8 @@ fn settings_behind(app: &mut App) {
   };
 }
 
-/// Menu de la capture 05-menu-contextuel : Titres aimés, rien en lecture, clic droit sur la première ligne (menu à 606,99 et
-/// 221,99 px CSS, soit 573,62 et 209,78 px).
+/// Menu of capture 05-context-menu: Liked tracks, nothing playing, right click on the first row (menu at 606.99 and
+/// 221.99 CSS px, i.e. 573.62 and 209.78 px).
 fn context_menu_capture(app: &mut App) {
   liked_capture(app);
   nothing_playing(app);
@@ -4736,19 +4731,19 @@ fn context_menu_capture(app: &mut App) {
   )));
 }
 
-/// Départ de `dropletToastIn` dans 03-toast, 03b : voir les commentaires des scènes 43.
+/// Start of `dropletToastIn` in 03-toast, 03b: see the comments of the scenes 43.
 const TOAST_LAG: Duration = Duration::from_millis(100);
 const TOAST_SPINNER_LAG: Duration = Duration::from_millis(60);
-/// Instant de `.leaving` dans 03-toast.
+/// Instant of `.leaving` in 03-toast.
 const TOAST_LEAVING: Duration = Duration::from_millis(1630);
 
-/// Toast `info` de 3500 ms posé à `t0`, survolé à `enter_ms` et, si `leave_ms` est donné, quitté à cet instant. La minuterie de départ
-/// arrive à 3500 ms, celle de la reprise à la sortie plus ce qu'il reste : les messages passent par `App::update`, comme en production.
+/// `info` toast of 3500 ms set at `t0`, hovered at `enter_ms` and, if `leave_ms` is given, left at that instant. The start timer
+/// reaches 3500 ms, the resume timer on exit plus what remains: the messages go through `App::update`, as in production.
 fn hovered_toast(app: &mut App, t0: Instant, enter_ms: u64, leave_ms: Option<u64>) {
   go(app, Screen::Home);
   nothing_playing(app);
-  show_toast(app, ToastKind::Info, "Message de test", t0);
-  let toast = app.toasts.active.clone().expect("toast affiché");
+  show_toast(app, ToastKind::Info, "Test message", t0);
+  let toast = app.toasts.active.clone().expect("toast shown");
   let at = |ms: u64| t0 + Duration::from_millis(ms);
   app.update(Message::ToastHover(toast.id, true, at(enter_ms)));
   app.update(Message::ToastTimeout(
@@ -4758,7 +4753,7 @@ fn hovered_toast(app: &mut App, t0: Instant, enter_ms: u64, leave_ms: Option<u64
   ));
   if let Some(leave_ms) = leave_ms {
     app.update(Message::ToastHover(toast.id, false, at(leave_ms)));
-    let resumed = app.toasts.active.clone().expect("toast affiché");
+    let resumed = app.toasts.active.clone().expect("toast shown");
     app.update(Message::ToastTimeout(
       resumed.id,
       resumed.timer_gen,
@@ -4767,10 +4762,10 @@ fn hovered_toast(app: &mut App, t0: Instant, enter_ms: u64, leave_ms: Option<u64
   }
 }
 
-/// Taille logique des scènes d'animation (`sizes()` sans `RIFF_SNAPSHOT_QHD`).
+/// Logical size of the animation scenes (`sizes()` without `RIFF_SNAPSHOT_QHD`).
 const MOTION_SIZE: Size = Size::new(1920.0, 1080.0);
 
-/// Simulateur de la vue de `app`, avec les polices du banc.
+/// Simulator of the view of `app`, with the bench fonts.
 fn pointer_simulator(app: &App) -> Simulator<'_, Message> {
   let settings = Settings {
     default_font: fonts::UI,
@@ -4780,9 +4775,9 @@ fn pointer_simulator(app: &App) -> Simulator<'_, Message> {
   Simulator::with_size(settings, MOTION_SIZE, app.view())
 }
 
-/// Messages que les widgets de la vue de `app` publient à l'image `at` quand le pointeur, immobile (aucun `CursorMoved`), est posé en
-/// `point` : le survol y est recalculé par la mise en page, comme le fait Chromium. Le simulateur est détruit au retour : la vue est
-/// retirée, ses widgets survolés signalent leur disparition (`motion::take_gone`).
+/// Messages that the widgets of the view of `app` publish at frame `at` when the pointer, still (no `CursorMoved`), is set at
+/// `point`: the hover is recomputed by the layout, as Chromium does. The simulator is destroyed on return: the view is
+/// removed, its hovered widgets signal their disappearance (`motion::take_gone`).
 fn still_pointer(app: &App, point: Point, at: Instant) -> Vec<Message> {
   let mut sim = pointer_simulator(app);
   sim.point_at(point);
@@ -4792,12 +4787,12 @@ fn still_pointer(app: &App, point: Point, at: Instant) -> Vec<Message> {
   sim.into_messages().collect()
 }
 
-/// Comme [`still_pointer`], le pointeur au centre du texte `label` de la vue.
+/// As [`still_pointer`], the pointer at the center of the text `label` of the view.
 fn still_pointer_on(app: &App, label: &str, at: Instant) -> Vec<Message> {
   let mut sim = pointer_simulator(app);
   let center = sim
     .find(label)
-    .expect("texte dans la vue")
+    .expect("text in the view")
     .visible_bounds()
     .expect("texte visible")
     .center();
@@ -4808,8 +4803,8 @@ fn still_pointer_on(app: &App, label: &str, at: Instant) -> Vec<Message> {
   sim.into_messages().collect()
 }
 
-/// Rejoue sur `app.ui.controls` les messages de survol publiés par la vue, datés `at` (`update` lit l'horloge réelle, le banc non).
-/// Rend le nombre d'entrées, de sorties et d'oublis appliqués.
+/// Replays on `app.ui.controls` the hover messages published by the view, dated `at` (`update` reads the real clock, the bench does not).
+/// Returns the number of entries, exits and forgets applied.
 fn apply_hover(app: &mut App, messages: Vec<Message>, at: Instant) -> usize {
   let mut applied = 0;
   for message in messages {
@@ -4828,9 +4823,9 @@ fn apply_hover(app: &mut App, messages: Vec<Message>, at: Instant) -> usize {
   applied
 }
 
-/// Notification `info` de `duration_ms` posée à `t0` sous un pointeur immobile en haut au centre. Les images du navigateur sont rejouées
-/// toutes les 25 ms depuis `t0` : le simulateur donne le message de survol de la première image où la boîte, transformée par l'entrée,
-/// couvre le pointeur. Si `leave_ms` est donné, le pointeur part à cet instant (`mouseleave`). Rend l'instant d'entrée, en ms après `t0`.
+/// `info` notification of `duration_ms` set at `t0` under a still pointer at the top center. The browser frames are replayed
+/// every 25 ms from `t0`: the simulator gives the hover message of the first frame where the box, transformed by the entry,
+/// covers the pointer. If `leave_ms` is given, the pointer leaves at that instant (`mouseleave`). Returns the entry instant, in ms after `t0`.
 fn toast_under_still_pointer(
   app: &mut App,
   t0: Instant,
@@ -4839,13 +4834,13 @@ fn toast_under_still_pointer(
 ) -> u64 {
   go(app, Screen::Home);
   nothing_playing(app);
-  show_toast(app, ToastKind::Info, "Message de test", t0);
-  // `showToast(message, type, duration)` : durée donnée par l'appelant.
+  show_toast(app, ToastKind::Info, "Test message", t0);
+  // `showToast(message, type, duration)`: duration given by the caller.
   if let Some(toast) = &mut app.toasts.active {
     toast.duration = Duration::from_millis(duration_ms);
     toast.remaining = toast.duration;
   }
-  let toast = app.toasts.active.clone().expect("toast affiché");
+  let toast = app.toasts.active.clone().expect("toast shown");
   let at = |ms: u64| t0 + Duration::from_millis(ms);
   let entered = (0..=400_u64)
     .step_by(25)
@@ -4862,7 +4857,7 @@ fn toast_under_still_pointer(
       }
       hovered
     })
-    .expect("la boîte couvre le pointeur pendant l'entrée");
+    .expect("the box covers the pointer during the entry");
   app.update(Message::ToastTimeout(
     toast.id,
     toast.timer_gen,
@@ -4870,7 +4865,7 @@ fn toast_under_still_pointer(
   ));
   if let Some(leave_ms) = leave_ms {
     app.update(Message::ToastHover(toast.id, false, at(leave_ms)));
-    let resumed = app.toasts.active.clone().expect("toast affiché");
+    let resumed = app.toasts.active.clone().expect("toast shown");
     app.update(Message::ToastTimeout(
       resumed.id,
       resumed.timer_gen,
@@ -4880,7 +4875,7 @@ fn toast_under_still_pointer(
   entered
 }
 
-/// Affiche une notification dont l'animation d'entrée part à `start`.
+/// Shows a notification whose entry animation starts at `start`.
 fn show_toast(app: &mut App, kind: ToastKind, message: &str, start: Instant) {
   app.update(Message::ShowToast(message.to_string(), kind, None));
   if let Some(toast) = &mut app.toasts.active {
@@ -4888,25 +4883,25 @@ fn show_toast(app: &mut App, kind: ToastKind, message: &str, start: Instant) {
   }
 }
 
-/// Indices des formes de `RiffSpinnerShapes` dans les 11 profils : 4 de `shapes.js`, puis `ghost`, `dumbbell`, `capsule`, `arch`,
+/// Indices of the shapes of `RiffSpinnerShapes` in the 11 profiles: 4 from `shapes.js`, then `ghost`, `dumbbell`, `capsule`, `arch`,
 /// `pentagon`, `hexagon`, `triangle`.
 const COOKIE12: usize = 2;
 const GHOST: usize = 4;
 const ARCH: usize = 7;
 const HEXAGON: usize = 9;
 
-/// Première graine dont le tirage montre ces formes, dans l'ordre, après la forme de départ.
+/// First seed whose draw shows these shapes, in order, after the starting shape.
 fn seed_for_shapes(wanted: &[usize]) -> u64 {
   (0..)
     .find(|seed| riff_app::visuals::spinner::sequence(*seed, 11, wanted.len() + 1)[1..] == *wanted)
-    .expect("une graine existe")
+    .expect("a seed exists")
 }
 
-/// Chargement du titre en cours : la lecture n'a pas commencé, le bouton prend l'aspect `.playing`.
-/// Délai entre le déclencheur de `13-theme-titre` et le départ des transitions de thème (voir l'ancre 53).
+/// Loading of the current track: playback has not started, the button takes the `.playing` look.
+/// Delay between the trigger of `13-theme-track` and the start of the theme transitions (see anchor 53).
 const THEME_START: u64 = 150;
 
-/// Thème « Auto (album) » : une première pochette est déjà appliquée au repos, puis une seconde arrive à `t0 + lag_ms`.
+/// Theme "Auto (album)": a first cover is already applied at rest, then a second one arrives at `t0 + lag_ms`.
 fn cover_theme_change(app: &mut App, t0: Instant, lag_ms: u64, tinted_background: bool) {
   go(app, Screen::Liked);
   app.settings.theme_mode = ThemeMode::Auto;
@@ -4928,9 +4923,9 @@ fn waiting_play(app: &mut App) {
   app.player.loading = true;
 }
 
-/// Facteur appliqué aux `clipCssPx` de `timing.json` pour obtenir des pixels écran. Mesuré : le toast de `03-toast` est centré sur
-/// x = 960 et la boîte de recherche y mesure 534 px, soit les 529 px écran de `layout.json` (pas 529 / 0,945). Ces clips sont donc
-/// déjà en pixels écran (1920x1080) malgré leur nom. Les `clipScreenPx` valent 1 par définition.
+/// Factor applied to the `clipCssPx` of `timing.json` to get screen pixels. Measured: the toast of `03-toast` is centered on
+/// x = 960 and the search box measures 534 px, i.e. the 529 screen px of `layout.json` (not 529 / 0.945). These clips are therefore
+/// already in screen pixels (1920x1080) despite their name. The `clipScreenPx` are 1 by definition.
 const CSS_CLIP_ZOOM: f64 = 1.0;
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -4948,25 +4943,25 @@ struct RefFrame {
   recv_ms: f64,
 }
 
-/// Une capture de `ui-reference/motion` : dossier, zone, images et instant du déclencheur (horloge Node de `sendMs`/`recvMs`).
+/// A capture of `ui-reference/motion`: folder, area, images and trigger instant (Node clock of `sendMs`/`recvMs`).
 #[derive(Debug, Clone, PartialEq)]
 struct Reference {
   dir: PathBuf,
   clip: Clip,
   zoom: f64,
-  /// `clipCssPx.scale` : réduction des images de référence (14-mini : 0,5) ; 1 sans cette clé.
+  /// `clipCssPx.scale`: reduction of the reference images (14-mini: 0.5); 1 without this key.
   scale: f64,
   frames: Vec<RefFrame>,
   anchor_ms: f64,
 }
 
-/// Instant d'une image de référence relativement au déclencheur : milieu de `[sendMs, recvMs]` (la capture est prise entre
-/// l'envoi et la réception de `Page.captureScreenshot`) moins l'instant du déclencheur sur la même horloge Node.
+/// Instant of a reference image relative to the trigger: middle of `[sendMs, recvMs]` (the capture is taken between
+/// the sending and the reception of `Page.captureScreenshot`) minus the trigger instant on the same Node clock.
 fn frame_time_ms(frame: &RefFrame, anchor_ms: f64) -> f64 {
   f64::midpoint(frame.send_ms, frame.recv_ms) - anchor_ms
 }
 
-/// Indice de l'image dont l'instant est le plus proche de `t_ms` (égalité : la plus ancienne).
+/// Index of the image whose instant is closest to `t_ms` (tie: the oldest one).
 fn nearest_frame(frames: &[RefFrame], anchor_ms: f64, t_ms: f64) -> Option<usize> {
   let mut best: Option<(usize, f64)> = None;
   for (i, frame) in frames.iter().enumerate() {
@@ -4978,15 +4973,15 @@ fn nearest_frame(frames: &[RefFrame], anchor_ms: f64, t_ms: f64) -> Option<usize
   best.map(|(i, _)| i)
 }
 
-/// Zone en pixels écran `(x, y, largeur, hauteur)` d'un clip multiplié par `zoom`.
+/// Screen-pixel area `(x, y, width, height)` of a clip multiplied by `zoom`.
 fn clip_to_screen(clip: Clip, zoom: f64) -> (u32, u32, u32, u32) {
   let px = |v: f64| (v * zoom).round().max(0.0) as u32;
   (px(clip.x), px(clip.y), px(clip.w).max(1), px(clip.h).max(1))
 }
 
-/// Instant du déclencheur : `actionNodeMs` s'il existe. Sinon (`01-splash-demarrage`, page rechargée, aucun clic) : première
-/// ligne de `samples.json` où le logo porte une transformation (`logoTransform` différent de `none`, début du zoom 1,22 -> 1),
-/// convertie sur l'horloge Node par `dt - T0epochMs`. Elle est postérieure d'au plus une image (~130 ms ici) au vrai départ.
+/// Trigger instant: `actionNodeMs` if it exists. Otherwise (`01-splash-startup`, page reloaded, no click): first
+/// line of `samples.json` where the logo carries a transform (`logoTransform` different from `none`, start of the 1.22 -> 1 zoom),
+/// converted to the Node clock by `dt - T0epochMs`. It is at most one frame (~130 ms here) after the real start.
 fn trigger_ms(timing: &Value, samples: Option<&Value>) -> Option<f64> {
   if let Some(action) = timing["actionNodeMs"].as_f64() {
     return Some(action);
@@ -5008,7 +5003,7 @@ fn parse_reference(dir: &Path, timing: &Value, samples: Option<&Value>) -> Optio
   };
   let clip = &timing[key];
   let scale = clip["scale"].as_f64().unwrap_or(1.0);
-  // `"viewport"` (07-changement-vue) : fenêtre entière, les images de référence sont réduites de moitié.
+  // `"viewport"` (07-change-view): whole window, the reference images are halved.
   let clip = if clip.as_str() == Some("viewport") {
     Clip {
       x: 0.0,
@@ -5045,7 +5040,7 @@ fn parse_reference(dir: &Path, timing: &Value, samples: Option<&Value>) -> Optio
   })
 }
 
-/// Dossier `ui-reference/motion` : premier ancêtre de `CARGO_MANIFEST_DIR` qui le contient.
+/// `ui-reference/motion` folder: first ancestor of `CARGO_MANIFEST_DIR` that contains it.
 fn find_motion_root() -> Option<PathBuf> {
   Path::new(env!("CARGO_MANIFEST_DIR"))
     .ancestors()
@@ -5068,9 +5063,9 @@ fn only_matches(name: &str) -> bool {
   std::env::var("RIFF_SNAPSHOT_ONLY").map_or(true, |only| name.starts_with(&only))
 }
 
-/// `<scène>-reference.txt` : instant et fichier de chaque image de référence.
+/// `<scene>-reference.txt`: instant and file of each reference image.
 fn reference_listing(reference: &Reference) -> String {
-  let mut out = String::from("t (ms après le déclencheur) -> image\n");
+  let mut out = String::from("t (ms after the trigger) -> image\n");
   for frame in &reference.frames {
     let t = frame_time_ms(frame, reference.anchor_ms);
     out += &format!("{t:8.1} -> {}\n", frame.file);
@@ -5078,14 +5073,14 @@ fn reference_listing(reference: &Reference) -> String {
   out
 }
 
-/// `<nom>-cote.png` : image de référence la plus proche de `t_ms` à gauche, même zone du rendu `<nom>.png` à droite.
+/// `<name>-cote.png`: reference image closest to `t_ms` on the left, same area of the render `<name>.png` on the right.
 fn write_side_by_side(reference: &Reference, name: &str, t_ms: u64) {
   let Some(index) = nearest_frame(&reference.frames, reference.anchor_ms, t_ms as f64) else {
     return;
   };
   let frame = &reference.frames[index];
   let left = image::open(reference.dir.join(&frame.file))
-    .expect("image de référence")
+    .expect("reference image")
     .into_rgba8();
   let rendered = image::open(out_dir().join(format!("{name}.png")))
     .expect("rendu riff-rs")
@@ -5096,8 +5091,8 @@ fn write_side_by_side(reference: &Reference, name: &str, t_ms: u64) {
   let w = w.min(rendered.width() - x);
   let h = h.min(rendered.height() - y);
   let mut right = image::imageops::crop_imm(&rendered, x, y, w, h).to_image();
-  // Référence réduite (`clipCssPx.scale`, 14-mini) : l'écran entier est capturé, la fenêtre compacte n'en occupe que le coin haut gauche.
-  // Le reste de la zone prend le fond uni de la référence (son pixel en bas à droite), puis la zone entière est réduite par `scale`.
+  // Reduced reference (`clipCssPx.scale`, 14-mini): the whole screen is captured, the compact window only takes up the top left corner.
+  // The rest of the area takes the solid background of the reference (its pixel at the bottom right), then the whole area is reduced by `scale`.
   if reference.scale != 1.0 {
     let (_, _, zone_w, zone_h) = clip_to_screen(reference.clip, reference.zoom);
     if (zone_w, zone_h) != right.dimensions() {
@@ -5121,25 +5116,25 @@ fn write_side_by_side(reference: &Reference, name: &str, t_ms: u64) {
   image::imageops::replace(&mut board, &left, 0, 0);
   image::imageops::replace(&mut board, &right, i64::from(left.width()), 0);
   let target = out_dir().join(format!("{name}-cote.png"));
-  board.save(&target).expect("écriture de la planche");
+  board.save(&target).expect("writing the sheet");
   println!("{}", target.display());
 }
 
 thread_local! {
-  /// Les rendus en cours sont ceux des scènes d'animation (`motion_scenes`).
+  /// The renders in progress are those of the animation scenes (`motion_scenes`).
   static MOTION_RENDER: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
-  /// Instant `t` (ms après le déclencheur) de la scène d'animation en cours de préparation, pour les scènes qui rejouent des images.
+  /// Instant `t` (ms after the trigger) of the animation scene being prepared, for the scenes that replay frames.
   static MOTION_AT: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
 }
 
-/// Images de 1000/240 ms écoulées à `t_ms` (les scènes 59 rejouent la boucle du halo à 240 Hz).
+/// Frames of 1000/240 ms elapsed at `t_ms` (scenes 59 replay the halo loop at 240 Hz).
 fn halo_frames(t_ms: u64) -> u64 {
   t_ms * 240 / 1000
 }
 
-/// Rejoue le halo : `warmup` images de lecture avant t0, puis `halo_frames(t)` images à partir de t0, en lecture (`playing`) ou en pause
-/// (état posé aussi pour la barre). `hovered(frame)` : souris sur la pochette à l'image `frame` (1 = première image après t0).
-/// Écrit les valeurs obtenues sur la sortie standard, pour les comparer à la boucle de Riff.
+/// Replays the halo: `warmup` playback frames before t0, then `halo_frames(t)` frames from t0, playing (`playing`) or paused
+/// (state also set for the bar). `hovered(frame)`: mouse on the cover at frame `frame` (1 = first frame after t0).
+/// Writes the values obtained to the standard output, to compare them with the Riff loop.
 fn halo_replay(app: &mut App, warmup: u64, playing: bool, hovered: impl Fn(u64) -> bool) {
   const FRAME_MS: f64 = 1000.0 / 240.0;
   let t = MOTION_AT.with(std::cell::Cell::get);
@@ -5147,7 +5142,7 @@ fn halo_replay(app: &mut App, warmup: u64, playing: bool, hovered: impl Fn(u64) 
     app.visuals.shape.advance(FRAME_MS, true);
   }
   let frames = halo_frames(t);
-  // Les événements de t0 (pause, entrée de la souris) précèdent la première image.
+  // The events at t0 (pause, mouse entry) precede the first frame.
   for frame in 1..=frames {
     app.visuals.shape.hovered = hovered(frame);
     app.visuals.shape.advance(FRAME_MS, playing);
@@ -5155,7 +5150,7 @@ fn halo_replay(app: &mut App, warmup: u64, playing: bool, hovered: impl Fn(u64) 
   app.playback.is_playing = playing;
   let shape = &app.visuals.shape;
   println!(
-    "halo t={t} images={frames} survol={:.5} vitesse={:.5} rotation={:.5} phase={:.5} forme={}>{} fondu={:.1}",
+    "halo t={t} images={frames} hover={:.5} speed={:.5} rotation={:.5} phase={:.5} shape={}>{} fade={:.1}",
     shape.hover_progress,
     shape.rotation_rate,
     shape.rotation,
@@ -5166,16 +5161,16 @@ fn halo_replay(app: &mut App, warmup: u64, playing: bool, hovered: impl Fn(u64) 
   );
 }
 
-/// Taille de la fenêtre à l'instant `t_ms` des scènes qui la font changer (54*, mode mini) ; `None` : celle de la scène (1920x1080 par défaut).
-/// `LeaveMiniWindow` et `EnterMiniWindow` ne sont pas exécutés par le banc : la nouvelle taille arrive ici, comme `Event::Resized`.
+/// Size of the window at instant `t_ms` for the scenes that change it (54*, mini mode); `None`: that of the scene (1920x1080 by default).
+/// `LeaveMiniWindow` and `EnterMiniWindow` are not executed by the bench: the new size arrives here, like `Event::Resized`.
 fn motion_window(name: &str, t_ms: u64) -> Option<Size> {
   let full = Size::new(1920.0, 1080.0);
   let mini = riff_app::window::MINI_SIZE;
   match name {
-    // `samples.json` de 14-mini : le passage tombe entre 54,2 et 58,4 ms de la page.
-    "54a-mini-entree" => Some(if t_ms < 54 { full } else { mini }),
-    "54b-mini-sortie-defaut" => Some(if t_ms < 50 { mini } else { full }),
-    "54c-mini-elargie-defaut" => Some(Size::new(
+    // `samples.json` of 14-mini: the switch falls between 54.2 and 58.4 ms of the page.
+    "54a-mini-enter" => Some(if t_ms < 54 { full } else { mini }),
+    "54b-mini-out-default" => Some(if t_ms < 50 { mini } else { full }),
+    "54c-mini-expanded-default" => Some(Size::new(
       if t_ms == 0 { 600.0 } else { 480.0 },
       mini.height,
     )),
@@ -5192,26 +5187,26 @@ fn write_motion_snapshots(size: Size) {
     let reference = scene.reference.and_then(load_reference);
     if let Some(reference) = &reference {
       let target = out_dir().join(format!("{}-reference.txt", scene.name));
-      fs::write(&target, reference_listing(reference)).expect("écriture de la liste");
+      fs::write(&target, reference_listing(reference)).expect("writing the listing");
     }
     let t0 = Instant::now();
-    // Fenêtre compacte (59e) : la capture est celle de la fenêtre de 380x160.
+    // Compact window (59e): the capture is that of the 380x160 window.
     let default_size = if scene.name.starts_with("59e") {
       riff_app::window::MINI_SIZE
     } else {
       size
     };
     for &t in scene.times_ms {
-      // Taille de la fenêtre à l'instant t (scènes 54*), sinon celle de la scène.
+      // Size of the window at instant t (scenes 54*), otherwise that of the scene.
       let size = motion_window(scene.name, t).unwrap_or(default_size);
       let mut app = base_app();
       resize(&mut app, size);
       MOTION_AT.with(|at| at.set(t));
-      // Widgets survolés de la scène précédente, détruits avec leur simulateur : leurs clés n'appartiennent pas à cet `App`.
+      // Widgets hovered in the previous scene, destroyed with their simulator: their keys do not belong to this `App`.
       let _ = motion::take_gone();
       (scene.setup)(&mut app, t0);
-      // Seules les scènes 50 et 51 posent l'état de la barre de lecture ; pour les autres, il vient d'`update` et daterait un
-      // changement à l'instant réel du banc (phase de l'onde non reproductible).
+      // Only scenes 50 and 51 set the playback bar state; for the others, it comes from `update` and would date a
+      // change at the real instant of the bench (wave phase not reproducible).
       if !scene.name.starts_with("50") && !scene.name.starts_with("51") {
         app.playbar_motion = Default::default();
       }
@@ -5228,7 +5223,7 @@ fn write_motion_snapshots(size: Size) {
     }
   }
   MOTION_RENDER.with(|motion| motion.set(false));
-  // Les scènes 68* posent la réduction et le mode performance : retour aux réglages d'un Riff vierge.
+  // Scenes 68* set the reduction and the performance mode: back to the settings of a blank Riff.
   motion::apply_settings(Some(false), false);
 }
 
@@ -5252,7 +5247,7 @@ mod motion_tests {
 
   #[test]
   fn nearest_frame_picks_the_closest_and_the_older_on_a_tie() {
-    // Instants relatifs à un déclencheur à 100 : -50, 50, 150.
+    // Instants relative to a trigger at 100: -50, 50, 150.
     let frames = [frame(0.0, 100.0), frame(100.0, 200.0), frame(200.0, 300.0)];
     assert_eq!(nearest_frame(&frames, 100.0, 0.0), Some(0));
     assert_eq!(nearest_frame(&frames, 100.0, 60.0), Some(1));
@@ -5290,7 +5285,7 @@ mod motion_tests {
     });
     assert!(
       (parse_reference(dir, &timing, None)
-        .expect("sans scale")
+        .expect("without scale")
         .scale
         - 1.0)
         .abs()
@@ -5301,13 +5296,13 @@ mod motion_tests {
   #[test]
   fn the_mini_scenes_change_the_window_size_at_their_instants() {
     let size = |name, t| motion_window(name, t).map(|s| (s.width, s.height));
-    assert_eq!(size("54a-mini-entree", 50), Some((1920.0, 1080.0)));
-    assert_eq!(size("54a-mini-entree", 54), Some((380.0, 160.0)));
-    assert_eq!(size("54b-mini-sortie-defaut", 40), Some((380.0, 160.0)));
-    assert_eq!(size("54b-mini-sortie-defaut", 100), Some((1920.0, 1080.0)));
-    assert_eq!(size("54c-mini-elargie-defaut", 0), Some((600.0, 160.0)));
-    assert_eq!(size("54c-mini-elargie-defaut", 100), Some((480.0, 160.0)));
-    assert_eq!(size("53c-theme-defaut", 0), None);
+    assert_eq!(size("54a-mini-enter", 50), Some((1920.0, 1080.0)));
+    assert_eq!(size("54a-mini-enter", 54), Some((380.0, 160.0)));
+    assert_eq!(size("54b-mini-out-default", 40), Some((380.0, 160.0)));
+    assert_eq!(size("54b-mini-out-default", 100), Some((1920.0, 1080.0)));
+    assert_eq!(size("54c-mini-expanded-default", 0), Some((600.0, 160.0)));
+    assert_eq!(size("54c-mini-expanded-default", 100), Some((480.0, 160.0)));
+    assert_eq!(size("53c-theme-default", 0), None);
   }
 
   #[test]
@@ -5329,12 +5324,12 @@ mod motion_tests {
       return;
     };
     for name in [
-      "01-splash-demarrage",
-      "01b-splash-rejoue",
+      "01-splash-startup",
+      "01b-splash-replayed",
       "03-toast",
       "03b-toast-spinner",
-      "16-spinner-lecture",
-      "17-recherche-loader",
+      "16-spinner-playback",
+      "17-search-loader",
     ] {
       let reference = load_reference(name).unwrap_or_else(|| panic!("{name} se charge"));
       assert!(!reference.frames.is_empty(), "{name}");
@@ -5343,10 +5338,10 @@ mod motion_tests {
       assert_eq!(
         (f64::from(first.width()), f64::from(first.height())),
         (reference.clip.w, reference.clip.h),
-        "{name} : taille de l'image et du clip"
+        "{name}: size of the image and of the clip"
       );
       println!(
-        "{name}: {} images {}x{}, déclencheur {:.1} ms, première image à {:.1} ms",
+        "{name}: {} images {}x{}, trigger {:.1} ms, first image at {:.1} ms",
         reference.frames.len(),
         first.width(),
         first.height(),

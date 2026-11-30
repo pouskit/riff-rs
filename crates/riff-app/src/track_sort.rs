@@ -1,9 +1,9 @@
-//! Tri des listes de pistes (`track-sort.js`).
+//! Sorting of track lists (`track-sort.js`).
 
 use crate::user_data::{SortMode, Track};
 use std::cmp::Reverse;
 
-/// Ordre d'affichage : indices dans `tracks`. Sans date, une piste compte comme la plus ancienne ; à date égale, l'ordre est gardé.
+/// Display order: indices into `tracks`. Without a date, a track counts as the oldest; with equal dates, the order is kept.
 #[must_use]
 pub fn sorted_indices(tracks: &[Track], mode: SortMode) -> Vec<usize> {
   let mut order: Vec<usize> = (0..tracks.len()).collect();
@@ -16,8 +16,8 @@ pub fn sorted_indices(tracks: &[Track], mode: SortMode) -> Vec<usize> {
   order
 }
 
-/// Date les pistes qui n'ont pas `addedAt` : favoris `newest_first`, playlists les derniers titres les plus récents.
-/// Renvoie `true` si une piste a changé.
+/// Dates the tracks that lack `addedAt`: favorites `newest_first`, playlists the most recent tracks.
+/// Returns `true` if a track changed.
 pub fn backfill_added_at(tracks: &mut [Track], newest_first: bool, now_ms: i64) -> bool {
   let len = tracks.len() as i64;
   let mut changed = false;
@@ -31,7 +31,7 @@ pub fn backfill_added_at(tracks: &mut [Track], newest_first: bool, now_ms: i64) 
   changed
 }
 
-/// Déplace un élément, comme le glisser-déposer de `enableTrackSort`.
+/// Moves an item, like the drag and drop of `enableTrackSort`.
 pub fn move_item<T>(list: &mut Vec<T>, from: usize, to: usize) -> bool {
   if from == to || from >= list.len() || to >= list.len() {
     return false;
@@ -41,7 +41,7 @@ pub fn move_item<T>(list: &mut Vec<T>, from: usize, to: usize) -> bool {
   true
 }
 
-/// Nouvel indice d'un élément de la liste après `move_item(from, to)`.
+/// New index of a list item after `move_item(from, to)`.
 #[must_use]
 pub const fn remap_after_move(index: usize, from: usize, to: usize) -> usize {
   if index == from {
@@ -55,7 +55,7 @@ pub const fn remap_after_move(index: usize, from: usize, to: usize) -> usize {
   }
 }
 
-/// Fait remonter les pistes épinglées : la dernière épinglée en tête (`floatPinned`).
+/// Floats pinned tracks up: the last pinned one at the top (`floatPinned`).
 pub fn float_pinned(
   order: &mut Vec<usize>,
   tracks: &[Track],

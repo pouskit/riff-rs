@@ -1,4 +1,4 @@
-//! Composants de base : focus clavier visible, Tab, Entrée, Espace et Échap sur chacun.
+//! Base components: visible keyboard focus, Tab, Enter, Space and Escape on each.
 
 pub mod button;
 pub mod dialog;
@@ -16,5 +16,5 @@ pub mod touch;
 pub mod view_transition;
 pub mod wheel;
 
-/// Conteneur de la superposition ouverte (menu ou dialogue) : la tabulation y reste enfermée.
+/// Container of the open overlay (menu or dialog): Tab stays trapped in it.
 pub const OVERLAY_ID: &str = "riff-overlay";
