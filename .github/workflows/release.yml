@@ -1,17 +1,17 @@
 name: Release
 
-# Étiquette vX.Y.Z poussée : construit les paquets et crée un BROUILLON de release.
-# Rien n'est publié automatiquement. La signature minisign est faite à la main par le mainteneur
-# (docs/RELEASING.md) : aucune clé, aucun secret dans ce workflow.
+# Tag vX.Y.Z pushed: builds packages and creates a DRAFT release.
+# Nothing is published automatically. Minisign signing is done manually by the maintainer
+# (docs/RELEASING.md): no key and no secret in this workflow.
 on:
   push:
     tags: ["v*"]
 
-# Droits minimaux : lecture du dépôt. `contents: write` n'est accordé qu'au travail `publish`.
+# Minimal permissions: repository read. `contents: write` is granted only to the `publish` job.
 permissions:
   contents: read
 
-# Un run par étiquette ; une release en cours n'est jamais annulée.
+# One run per tag; an in-progress release is never canceled.
 concurrency:
   group: release-${{ github.ref }}
   cancel-in-progress: false
@@ -26,7 +26,7 @@ defaults:
 
 jobs:
   check-tag:
-    name: contrôle de l'étiquette
+    name: tag check
     runs-on: ubuntu-latest
     timeout-minutes: 10
     outputs:
@@ -35,7 +35,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: L'étiquette doit valoir v + [workspace.package].version
+      - name: Tag must match v + [workspace.package].version
         id: version
         env:
           TAG: ${{ github.ref_name }}
@@ -66,7 +66,7 @@ jobs:
             os: windows-latest
           - name: linux-x64
             os: ubuntu-latest
-          # macOS x64 est compilé en croisé sur le runner arm64 (macos-latest).
+          # macOS x64 is cross-compiled on the arm64 runner (macos-latest).
           - name: macos-x64
             os: macos-latest
             target: x86_64-apple-darwin
@@ -81,21 +81,21 @@ jobs:
           persist-credentials: false
       - name: Toolchain
         run: rustup toolchain install stable --profile minimal --no-self-update && rustup default stable
-      - name: Cible macOS
+      - name: macOS target
         if: runner.os == 'macOS'
         run: rustup target add "${{ matrix.target }}"
-      - name: Dépendances système Linux
+      - name: Linux system dependencies
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update
-          # Mêmes paquets que ci.yml (voir ses commentaires).
+          # Same packages as ci.yml (see its comments).
           sudo apt-get install -y --no-install-recommends pkg-config libasound2-dev libdbus-1-dev libwayland-dev libxkbcommon-dev
-      # Pas de rust-cache ici : un binaire publié ne doit pas dépendre d'un cache partagé.
+      # No rust-cache here: a published binary must not depend on a shared cache.
       - name: cargo-packager
         run: cargo install cargo-packager --version 0.11.8 --locked
 
-      # Windows : l'outil impose le nom riff-app_<version>_x64-setup.exe, que l'application télécharge (docs/RELEASING.md).
-      - name: Paquet Windows (NSIS)
+      # Windows: the tool enforces the name riff-app_<version>_x64-setup.exe, which the application downloads (docs/RELEASING.md).
+      - name: Windows package (NSIS)
         if: runner.os == 'Windows'
         run: |
           cargo build --release --locked -p riff-app
@@ -103,10 +103,10 @@ jobs:
           mkdir dist
           cp "target/release/riff-app_${VERSION}_x64-setup.exe" dist/
 
-      - name: Paquet Linux (AppImage)
+      - name: Linux package (AppImage)
         if: runner.os == 'Linux'
         env:
-          # linuxdeploy et ses greffons sont des AppImage : sans FUSE sur le runner, ils doivent s'extraire eux-mêmes.
+          # linuxdeploy and its plugins are AppImages: without FUSE on the runner, they must extract themselves.
           APPIMAGE_EXTRACT_AND_RUN: "1"
         run: |
           cargo build --release --locked -p riff-app
@@ -114,10 +114,10 @@ jobs:
           mkdir dist
           cp "target/release/riff-app_${VERSION}_x86_64.AppImage" dist/
 
-      # macOS : l'outil ne signe pas en ad hoc (il exige une identité, puis ajoute --options runtime et --timestamp).
-      # Comme l'original (scripts/mac-adhoc-sign.js), le .app est signé ad hoc avant le zip et le dmg.
-      # Le dmg est fait par hdiutil : `--formats dmg` reconstruirait un .app non signé.
-      - name: Paquets macOS (.app, zip, dmg)
+      # macOS: the tool does not ad-hoc sign (it requires an identity, then adds --options runtime and --timestamp).
+      # Like the original (scripts/mac-adhoc-sign.js), the .app is ad-hoc signed before creating the zip and dmg.
+      # The dmg is built with hdiutil: `--formats dmg` would rebuild an unsigned .app.
+      - name: macOS packages (.app, zip, dmg)
         if: runner.os == 'macOS'
         env:
           TARGET: ${{ matrix.target }}
@@ -134,7 +134,7 @@ jobs:
           ln -s /Applications stage/Applications
           hdiutil create -volname "Riff (natif)" -srcfolder stage -ov -format UDZO "dist/riff-app_${VERSION}_macos-${SUFFIX}.dmg"
 
-      - name: Contenu de dist
+      - name: List dist contents
         run: ls -l dist
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -144,7 +144,7 @@ jobs:
           retention-days: 7
 
   publish:
-    name: brouillon de release
+    name: draft release
     needs: [check-tag, build]
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -161,7 +161,7 @@ jobs:
           pattern: dist-*
           merge-multiple: true
           path: dist
-      - name: Vérifier les fichiers attendus
+      - name: Verify expected files
         run: |
           ls -l dist
           for f in \
@@ -172,19 +172,19 @@ jobs:
             test -f "dist/$f" || { echo "::error::fichier manquant : $f"; exit 1; }
           done
           test "$(ls dist | wc -l)" -eq 6 || { echo "::error::fichiers inattendus dans dist"; exit 1; }
-      # Format sha256sum (<hash>  <nom>), noms sans dossier. SHA256SUMS reste hors de dist/ pendant le calcul.
+      # sha256sum format (<hash>  <name>), filenames without directory. SHA256SUMS stays outside dist/ during calculation.
       - name: SHA256SUMS
         run: |
           (cd dist && sha256sum -- *) > SHA256SUMS
           cat SHA256SUMS
-      - name: Brouillon de release
+      - name: Draft release
         run: |
           cat > notes.md <<EOF
-          Brouillon créé par le workflow de release, non publié.
+          Draft created by the release workflow, not yet published.
 
-          Avant publication : produire à la main, sur la machine du mainteneur, la signature minisign riff-app_${VERSION}_x64-setup.exe.minisig de l'installeur Windows, puis la joindre à ce brouillon (procédure : docs/RELEASING.md). Sans elle, l'application refuse la mise à jour.
+          Before publishing: manually generate the minisign signature riff-app_${VERSION}_x64-setup.exe.minisig for the Windows installer on the maintainer's machine, then attach it to this draft (procedure: docs/RELEASING.md). Without it, the application refuses the update.
 
-          Les binaires ne sont pas signés par un certificat (SmartScreen, Gatekeeper) : vérifier les SHA-256 avec SHA256SUMS.
+          The binaries are not signed with a code-signing certificate (SmartScreen, Gatekeeper): verify the SHA-256 hashes against SHA256SUMS.
           EOF
           flags=(--draft --verify-tag)
           if [[ "$VERSION" == *-* ]]; then flags+=(--prerelease); fi

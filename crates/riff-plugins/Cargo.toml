@@ -9,7 +9,7 @@ version.workspace = true
 workspace = true
 
 [dependencies]
-# Jamais la feature `unchecked` : elle retire les limites du bac à sable.
+# Never enable the `unchecked` feature: it removes sandbox limits.
 rhai = { version = "=1.27.0", features = ["serde"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["preserve_order"] }

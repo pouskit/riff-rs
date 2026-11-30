@@ -1,48 +1,48 @@
 # Notice
 
-Ce projet est un portage dérivé de Riff (MIT, rootscripts) : https://github.com/rootscripts/riff
+This project is a derived port of Riff (MIT, rootscripts): https://github.com/rootscripts/riff
 
-## Polices embarquées
+## Embedded fonts
 
-Fichiers et textes de licence dans `crates/riff-app/assets/fonts/`.
+Font files and license texts are in `crates/riff-app/assets/fonts/`.
 
-- Google Sans, sous-ensembles statiques par graisse : SIL Open Font License 1.1, Copyright 2025 The Google Sans Project Authors (https://github.com/googlefonts/googlesans). Source : https://github.com/google/fonts/tree/main/ofl/googlesans. Les marques « Google » et « Google Sans » restent la propriété de Google LLC (`TRADEMARKS.md` de la source).
-- Material Symbols Outlined, sous-ensemble réduit au seul glyphe `discover_tune` (le seul que Riff affiche) : Apache License 2.0, Google LLC. Source : https://github.com/google/material-design-icons (dossier `variablefont`).
+- Google Sans, static subsets per weight: SIL Open Font License 1.1, Copyright 2025 The Google Sans Project Authors (https://github.com/googlefonts/googlesans). Source: https://github.com/google/fonts/tree/main/ofl/googlesans. The "Google" and "Google Sans" trademarks remain the property of Google LLC (`TRADEMARKS.md` in the source).
+- Material Symbols Outlined, subset reduced to the single `discover_tune` glyph (the only one Riff displays): Apache License 2.0, Google LLC. Source: https://github.com/google/material-design-icons (`variablefont` directory).
 
-## Icônes SVG
+## SVG icons
 
-Les fichiers de `crates/riff-app/assets/icons/` sont les SVG inline de `src/renderer/index.html` et `src/renderer/app.js` de Riff (MIT, rootscripts), de style Feather, copiés avec leurs attributs d'origine (seul `xmlns` est ajouté). `play.svg` et `pause.svg` assemblent les chemins de morphing de `styles.css:3106-3130`. `nav-home.svg` est `assets/02-editor.svg` de Riff. `jam.svg` reprend l'icône `users` de Feather (MIT), ajoutée pour Riff (natif).
+The files in `crates/riff-app/assets/icons/` are the inline SVGs from `src/renderer/index.html` and `src/renderer/app.js` of Riff (MIT, rootscripts), Feather-style, copied with their original attributes (only `xmlns` was added). `play.svg` and `pause.svg` assemble the morphing paths from `styles.css:3106-3130`. `nav-home.svg` is `assets/02-editor.svg` from Riff. `jam.svg` uses the Feather `users` icon (MIT), added for Riff (native).
 
-## Dépendance à l'original
+## Dependence on the original
 
-riff-rs est un portage de Riff 44.1.1 (Electron) : le comportement, les dictionnaires de langues et les icônes SVG viennent du code de Riff. Riff est publié sous licence MIT, Copyright (c) 2026 rootscripts. La licence MIT impose de conserver cette mention : elle figure dans [LICENSE](LICENSE).
+riff-rs is a port of Riff 44.1.1 (Electron): behavior, language dictionaries, and SVG icons come from Riff's codebase. Riff is published under the MIT license, Copyright (c) 2026 rootscripts. The MIT license requires preserving this notice: it appears in [LICENSE](LICENSE).
 
-## Icône de l'application
+## Application icon
 
-`crates/riff-app/assets/icon-512.png` (icône de la zone de notification et du lanceur Linux) vient du dépôt de Riff (https://github.com/rootscripts/riff, licence MIT, rootscripts).
+`crates/riff-app/assets/icon-512.png` (system tray and Linux launcher icon) comes from the Riff repository (https://github.com/rootscripts/riff, MIT license, rootscripts).
 
-## Outils téléchargés à l'exécution
+## Runtime-downloaded tools
 
-`yt-dlp` et ffmpeg ne sont pas distribués avec riff-rs : l'application les télécharge sur demande de l'utilisateur. Leurs licences et leurs origines sont dans [docs/SERVICES.md](docs/SERVICES.md).
+`yt-dlp` and ffmpeg are not distributed with riff-rs: the application downloads them at the user's request. Their licenses and origins are documented in [docs/SERVICES.md](docs/SERVICES.md).
 
-## Licences des dépendances Rust
+## Rust dependency licenses
 
-Les bibliothèques Rust compilées dans riff-rs sont sous les licences listées plus bas. Les textes complets de la MPL-2.0 et de l'Apache-2.0, dont les conditions de redistribution s'appliquent au binaire, sont joints :
+The Rust libraries compiled into riff-rs are under the licenses listed below. The full texts of MPL-2.0 and Apache-2.0, whose redistribution terms apply to the binary, are included:
 
-- [LICENSES/MPL-2.0.txt](LICENSES/MPL-2.0.txt) : Mozilla Public License 2.0, requise par `symphonia` et ses crates (décodage audio), `option-ext` et `smartstring` (déclarée `MPL-2.0+`, c'est-à-dire MPL 2.0 ou ultérieure). Copie du fichier `LICENSE` de la crate `symphonia-core` 0.6.1 (registre crates.io). Le code de ces crates n'est pas modifié : leur source est celle publiée sur https://crates.io (versions de `Cargo.lock`).
-- [LICENSES/Apache-2.0.txt](LICENSES/Apache-2.0.txt) : Apache License 2.0. Copie du fichier `LICENSE-APACHE` de la crate `serde` 1.0.229 (registre crates.io).
+- [LICENSES/MPL-2.0.txt](LICENSES/MPL-2.0.txt): Mozilla Public License 2.0, required by `symphonia` and its crates (audio decoding), `option-ext`, and `smartstring` (declared `MPL-2.0+`, i.e. MPL 2.0 or later). Copied from the `LICENSE` file of the `symphonia-core` 0.6.1 crate (crates.io registry). The code of these crates is unmodified: their source is as published on https://crates.io (versions from `Cargo.lock`).
+- [LICENSES/Apache-2.0.txt](LICENSES/Apache-2.0.txt): Apache License 2.0. Copied from the `LICENSE-APACHE` file of the `serde` 1.0.229 crate (crates.io registry).
 
-Les textes MIT, BSD, ISC, Zlib, Unicode-3.0, 0BSD, CC0-1.0, BSL-1.0 et Unlicense sont ceux publiés dans le code source de chaque crate (https://crates.io). Les avis de copyright de chaque auteur restent dans ces sources : ce fichier ne les recopie pas.
+The MIT, BSD, ISC, Zlib, Unicode-3.0, 0BSD, CC0-1.0, BSL-1.0, and Unlicense texts are those published in each crate's source code (https://crates.io). Each author's copyright notices remain in those sources: this file does not reproduce them.
 
-Quand une crate déclare plusieurs licences au choix (`A OR B`), la liste ci-dessous la range sous chacune d'elles. riff-rs retient l'option permissive : `self_cell` (`Apache-2.0 OR GPL-2.0-only`) sous Apache-2.0, `r-efi` (`MIT OR Apache-2.0 OR LGPL-2.1-or-later`) sous MIT ou Apache-2.0. `clipboard-win` et `error-code` sont sous BSL-1.0 et `ksni` sous Unlicense (exceptions de `deny.toml`).
+When a crate declares multiple licenses as a choice (`A OR B`), the list below places it under each of them. riff-rs selects the permissive option: `self_cell` (`Apache-2.0 OR GPL-2.0-only`) under Apache-2.0, `r-efi` (`MIT OR Apache-2.0 OR LGPL-2.1-or-later`) under MIT or Apache-2.0. `clipboard-win` and `error-code` are under BSL-1.0, and `ksni` is under Unlicense (`deny.toml` exceptions).
 
-La liste a été générée le 2026-11-22, à la racine du dépôt, par :
+The list was generated on 2026-11-22 at the repository root using:
 
 ```
 cargo deny --workspace --locked list --layout license --format human
 ```
 
-(cargo-deny 0.20.2, licence MIT OR Apache-2.0 ; la commande lit `Cargo.lock`, `deny.toml` donne le seuil de confiance de 0,8.) Les crates du workspace (`riff-app`, `riff-audio`, `riff-core`, `riff-plugins`) y figurent sous MIT. Sortie telle quelle :
+(cargo-deny 0.20.2, license MIT OR Apache-2.0; the command reads `Cargo.lock`, `deny.toml` sets the confidence threshold to 0.8.) The workspace crates (`riff-app`, `riff-audio`, `riff-core`, `riff-plugins`) are listed there under MIT. Verbatim output:
 
 ```
 0BSD (5): adler2@2.0.1, audio-codec-algorithms@0.8.1, doctest-file@1.1.1, interprocess@2.4.8, recvmsg@1.0.0

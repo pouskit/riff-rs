@@ -1,93 +1,93 @@
-# Publier une version signée
+# Publishing a signed release
 
-Les mises à jour de l'application (bouton « Download and install » de « À propos », Windows seulement) refusent tout installeur dont la signature minisign ou le SHA-256 ne correspond pas. Ce document décrit ce que le mainteneur fait sur sa machine. Les workflows de CI ne signent rien et ne contiennent aucune clé.
+Application updates ("Download and install" button in "About", Windows only) reject any installer whose minisign signature or SHA-256 does not match. This document describes what the maintainer runs on their machine. CI workflows do not sign anything and contain no keys.
 
-## Ce que l'application vérifie
+## What the application verifies
 
-Pour la version `X.Y.Z` (étiquette `vX.Y.Z`), l'application télécharge, depuis `https://github.com/<REPOSITORY>/releases/download/vX.Y.Z/` (`REPOSITORY` : `crates/riff-app/src/system/updates.rs`) :
+For version `X.Y.Z` (tag `vX.Y.Z`), the application downloads from `https://github.com/<REPOSITORY>/releases/download/vX.Y.Z/` (`REPOSITORY`: `crates/riff-app/src/system/updates.rs`):
 
-| Fichier | Rôle |
+| File | Role |
 |---|---|
-| `riff-app_X.Y.Z_x64-setup.exe` | installeur NSIS produit par `cargo packager --release --formats nsis` |
-| `riff-app_X.Y.Z_x64-setup.exe.minisig` | signature minisign de l'installeur |
-| `SHA256SUMS` | sommes au format `sha256sum` : `<64 hexadécimaux>  <nom du fichier>` |
+| `riff-app_X.Y.Z_x64-setup.exe` | NSIS installer built by `cargo packager --release --formats nsis` |
+| `riff-app_X.Y.Z_x64-setup.exe.minisig` | minisign signature of the installer |
+| `SHA256SUMS` | checksums in `sha256sum` format: `<64 hex chars>  <filename>` |
 
-Refus (fichier supprimé, rien d'exécuté) si : clé publique embarquée absente, `.minisig` absent ou illisible, signature d'une autre clé, installeur modifié, commentaire de confiance sans `file:<nom de l'installeur>`, entrée absente de `SHA256SUMS`, SHA-256 différent.
+Rejected (file deleted, nothing executed) if: embedded public key is missing, `.minisig` is missing or unreadable, signature is from another key, installer was modified, trusted comment lacks `file:<installer filename>`, entry is missing from `SHA256SUMS`, or SHA-256 differs.
 
-Le commentaire de confiance est signé : il lie la signature au nom (donc à la version) du fichier, ce qui empêche de faire passer un ancien installeur signé pour un nouveau. Ne pas utiliser `-t` à la signature, ou y mettre `file:<nom exact de l'installeur>`.
+The trusted comment is signed: it binds the signature to the filename (and thus the version), preventing an older signed installer from being passed off as a newer one. Do not use `-t` when signing, or set it to `file:<exact installer filename>`.
 
-## 1. Installer minisign
+## 1. Install minisign
 
-Version vérifiée : 0.12 (publiée le 2025-01-15), binaires Windows, Linux et macOS sur https://github.com/jedisct1/minisign/releases/tag/0.12 (page du projet : https://jedisct1.github.io/minisign/). Vérifier la signature du binaire téléchargé avec la clé publique indiquée sur la page du projet.
+Verified version: 0.12 (released 2025-01-15), Windows, Linux, and macOS binaries at https://github.com/jedisct1/minisign/releases/tag/0.12 (project page: https://jedisct1.github.io/minisign/). Verify the downloaded binary's signature using the public key listed on the project page.
 
-## 2. Générer la paire de clés (une seule fois, sur la machine du mainteneur)
+## 2. Generate the key pair (once, on the maintainer's machine)
 
 ```
 minisign -G
 ```
 
-Commande de la documentation du projet : la clé publique est affichée et écrite dans `minisign.pub` ; la clé secrète est chiffrée par un mot de passe et écrite dans `~/.minisign/minisign.key`. Choisir un mot de passe fort (n'utiliser `-W` que pour une clé de test).
+Command from the project documentation: the public key is printed and written to `minisign.pub`; the secret key is encrypted with a passphrase and written to `~/.minisign/minisign.key`. Choose a strong passphrase (only use `-W` for a test key).
 
-## 3. Garder la clé privée
+## 3. Guard the private key
 
-- `~/.minisign/minisign.key` reste sur la machine du mainteneur, avec une sauvegarde chiffrée hors ligne (support amovible). Perdre la clé impose une rotation (section 7).
-- Jamais dans le dépôt, jamais dans un secret de GitHub Actions, jamais dans un message ou une capture. `.gitignore` ne protège pas d'un ajout forcé : vérifier `git status` avant chaque commit.
+- `~/.minisign/minisign.key` stays on the maintainer's machine, with an encrypted offline backup (removable media). Losing the key requires key rotation (section 7).
+- Never commit it to the repository, never store it in a GitHub Actions secret, and never include it in a message or screenshot. `.gitignore` does not protect against a forced add: check `git status` before every commit.
 
-## 4. Embarquer la clé publique
+## 4. Embed the public key
 
-Ouvrir `minisign.pub` : la seconde ligne (base64, commence par `RW`) est la clé. La copier dans la constante unique `UPDATE_PUBLIC_KEY` de `crates/riff-app/src/system/update_install.rs`.
+Open `minisign.pub`: the second line (base64, starting with `RW`) is the key. Copy it into the single constant `UPDATE_PUBLIC_KEY` in `crates/riff-app/src/system/update_install.rs`.
 
-Clé de production embarquée depuis la 1.0.0 (identifiant `4050AF6BFAC3CAB6`), contrôlée par `the_production_key_decodes_and_refuses_test_signatures`. Une constante vide fait refuser toute mise à jour. La clé doit être embarquée dans une version publiée avant de signer les versions suivantes : une version déjà installée ne reconnaît que la clé qu'elle contient.
+Production key embedded since 1.0.0 (key ID `4050AF6BFAC3CAB6`), verified by `the_production_key_decodes_and_refuses_test_signatures`. An empty constant causes all updates to be rejected. The key must be embedded in a published release before signing subsequent versions: an already-installed version only recognizes the key it contains.
 
-## 5. Signer l'installeur du brouillon
+## 5. Sign the draft installer
 
-Le workflow `.github/workflows/release.yml` (étiquette `vX.Y.Z` poussée, égale à `v` + `[workspace.package].version`) construit les paquets en CI et crée un brouillon de release avec les installeurs et `SHA256SUMS`. Il ne signe rien. Depuis un dossier vide, télécharger l'installeur Windows et les sommes du brouillon :
+The `.github/workflows/release.yml` workflow (pushed tag `vX.Y.Z`, matching `v` + `[workspace.package].version`) builds the packages in CI and creates a draft release with the installers and `SHA256SUMS`. It does not sign anything. From an empty directory, download the Windows installer and checksums from the draft:
 
 ```
 gh release download vX.Y.Z --pattern "riff-app_X.Y.Z_x64-setup.exe" --pattern SHA256SUMS
 ```
 
-Contrôler le SHA-256 de l'installeur contre `SHA256SUMS` (Git Bash, Linux ou macOS ; PowerShell : `Get-FileHash -Algorithm SHA256`, à comparer à la ligne de l'installeur) :
+Check the installer's SHA-256 against `SHA256SUMS` (Git Bash, Linux, or macOS; PowerShell: `Get-FileHash -Algorithm SHA256`, compared to the installer's line):
 
 ```
 sha256sum --ignore-missing -c SHA256SUMS
 ```
 
-Signer :
+Sign:
 
 ```
 minisign -Sm riff-app_X.Y.Z_x64-setup.exe
 ```
 
-Commande de la documentation du projet : la signature est écrite dans `riff-app_X.Y.Z_x64-setup.exe.minisig` (par défaut `<fichier>.minisig`, option `-x` pour changer). Le commentaire de confiance par défaut est `timestamp:<epoch>` puis `file:<nom du fichier>` (source : `src/minisign.c` de la version 0.12).
+Command from the project documentation: the signature is written to `riff-app_X.Y.Z_x64-setup.exe.minisig` (default `<file>.minisig`, `-x` option to override). The default trusted comment is `timestamp:<epoch>` followed by `file:<filename>` (source: `src/minisign.c` in version 0.12).
 
-Contrôle avant publication :
+Pre-publication check:
 
 ```
-minisign -Vm riff-app_X.Y.Z_x64-setup.exe -P <clé publique en base64>
+minisign -Vm riff-app_X.Y.Z_x64-setup.exe -P <base64 public key>
 ```
 
-`SHA256SUMS` liste tous les fichiers livrés ; seule la ligne de l'installeur Windows est lue par l'application.
+`SHA256SUMS` lists all delivered files; only the Windows installer line is read by the application.
 
-## 6. Joindre à la release (brouillon)
+## 6. Attach to the release (draft)
 
-Ajouter la signature au brouillon (l'installeur et `SHA256SUMS` y sont déjà) :
+Upload the signature to the draft (the installer and `SHA256SUMS` are already attached):
 
 ```
 gh release upload vX.Y.Z riff-app_X.Y.Z_x64-setup.exe.minisig
 ```
 
-L'étiquette doit être `vX.Y.Z` (avec `v`). Relire les noms des trois fichiers, puis seulement publier le brouillon : le workflow ne publie jamais.
+The tag must be `vX.Y.Z` (with `v`). Double-check the names of all three files, and only then publish the draft: the workflow never publishes automatically.
 
-Linux (AppImage) et macOS (dmg) : pas d'installation automatique, le bouton « Open release page » ouvre la page de la release.
+Linux (AppImage) and macOS (dmg): no automatic installation; the "Open release page" button opens the release page.
 
-## 7. Rotation de clé
+## 7. Key rotation
 
-1. Générer une nouvelle paire (`minisign -G -p nouvelle.pub -s nouvelle.key`, options `-p` et `-s` de la documentation).
-2. Version de transition : embarquer la nouvelle clé publique, la signer avec l'ANCIENNE clé (les installations existantes ne connaissent que l'ancienne), publier.
-3. Versions suivantes : signer avec la nouvelle clé seulement.
-4. Clé compromise : le mécanisme actuel n'accepte qu'une seule clé embarquée. Les installations existantes ne peuvent alors pas se mettre à jour automatiquement vers une version signée par une nouvelle clé : publier un avis sur la page de la release et faire télécharger l'installeur à la main (README : vérification du SHA-256). Détruire l'ancienne clé secrète.
+1. Generate a new key pair (`minisign -G -p new.pub -s new.key`, `-p` and `-s` options from the documentation).
+2. Transition release: embed the new public key, sign it with the OLD key (existing installations only know the old key), and publish.
+3. Subsequent releases: sign with the new key only.
+4. Compromised key: the current mechanism accepts only a single embedded key. Existing installations then cannot auto-update to a version signed with a new key: publish a notice on the release page and have users download the installer manually (README: SHA-256 verification). Destroy the old secret key.
 
-## Ce qui n'a pas été essayé
+## What has not been tested
 
-L'installation réelle par mise à jour (installeur lancé avec `/S /P /NS /R`, fermeture puis relance) n'a jamais été exécutée : aucune clé de production, aucun dépôt public, aucune release. À valider par une mise à jour d'une version factice vers une autre.
+An actual in-app update installation (installer launched with `/S /P /NS /R`, app closed and relaunched) has never been executed: no production key, no public repository, no release yet. Validate with a dummy update from one version to another.
