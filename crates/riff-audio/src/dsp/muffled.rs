@@ -1,10 +1,10 @@
-//! Effet « salle de bain en soirée » : transmission à travers un mur/une porte et petite acoustique carrelée.
+//! "Party bathroom" effect: transmission through a wall/door and small tiled-room acoustics.
 //!
-//! Chaîne sans allocation temps réel :
-//! 1. Résonance murale bas-médium (peaking à 135 Hz, +2,5 dB max) pour conserver la frappe du kick.
-//! 2. Passe-bas d'ordre 4 (Butterworth en cascade) balayant 16 kHz -> 320 Hz, plus 4 % de fuite sous la porte.
-//! 3. Rétrécissement stéréo Mid/Side (la source provient d'une seule paroi).
-//! 4. Premières réflexions asymétriques + queue courte type carrelage (4 peignes amortis + 2 passe-tout).
+//! Real-time allocation-free chain:
+//! 1. Low-mid wall resonance (peaking at 135 Hz, +2.5 dB max) to preserve the kick's punch.
+//! 2. 4th-order low-pass (cascaded Butterworth) sweeping 16 kHz -> 320 Hz, plus 4 % leakage under the door.
+//! 3. Mid/Side stereo narrowing (the source comes from a single wall).
+//! 4. Asymmetric early reflections + short tile-like tail (4 damped combs + 2 all-passes).
 
 use std::f64::consts::FRAC_1_SQRT_2;
 
@@ -207,7 +207,7 @@ impl BathroomChannel {
   }
 }
 
-/// Filtre mural + acoustique de petite pièce carrelée (« Party bathroom »).
+/// Wall filter + small tiled-room acoustics ("Party bathroom").
 #[derive(Clone, Debug)]
 pub struct Muffled {
   fs: f64,
@@ -299,14 +299,14 @@ impl Muffled {
       .set_coeffs(BiquadCoeffs::low_pass(self.fs, leak_cutoff, FRAC_1_SQRT_2));
   }
 
-  /// Traite des tranches arbitraires par paquets d'au plus [`QUANTUM`] échantillons.
+  /// Processes arbitrary slices in chunks of at most [`QUANTUM`] samples.
   pub fn process(&mut self, left: &mut [f32], right: &mut [f32]) {
     for (l, r) in left.chunks_mut(QUANTUM).zip(right.chunks_mut(QUANTUM)) {
       self.process_quantum(l, r);
     }
   }
 
-  /// Traite un bloc d'au plus [`QUANTUM`] échantillons sans allocation.
+  /// Processes a block of at most [`QUANTUM`] samples without allocation.
   pub fn process_quantum(&mut self, left: &mut [f32], right: &mut [f32]) {
     let frames = left.len().min(right.len()).min(QUANTUM);
     if frames == 0 {

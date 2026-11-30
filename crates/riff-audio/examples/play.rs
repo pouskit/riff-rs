@@ -1,12 +1,12 @@
-//! Lecture sans interface : affiche la position et le niveau.
+//! Headless playback: prints the position and level.
 //!
-//! `cargo run --release -p riff-audio --example play -- <fichier|url> [--eq 0,0,3,0,0,0,0,0,0,0]
+//! `cargo run --release -p riff-audio --example play -- <file|url> [--eq 0,0,3,0,0,0,0,0,0,0]
 //! [--reverb 30] [--echo 15] [--distortion 40] [--speed 1.35] [--speed-pitch 1.3] [--pitch 2]
 //! [--hq glyphs-7B] [--volume 0.85] [--seconds 10] [--seek 30]
-//! [--crossfade-to <fichier> --crossfade 5 --crossfade-after 20] [--list-devices]`
+//! [--crossfade-to <file> --crossfade 5 --crossfade-after 20] [--list-devices]`
 //!
-//! Une URL est lue par plages avec `curl` : exemple seulement, l'application fournit son propre
-//! `RangeFetcher` à partir de `riff_core::net`.
+//! A URL is read in ranges with `curl`: example only, the app supplies its own
+//! `RangeFetcher` built on `riff_core::net`.
 
 mod common;
 
@@ -57,7 +57,7 @@ impl Read for CurlReader {
 
 impl Drop for CurlReader {
   fn drop(&mut self) {
-    // Le processus peut déjà être terminé : les deux erreurs sont sans conséquence.
+    // The process may already be finished: both errors are harmless.
     let _ = self.0.kill();
     let _ = self.0.wait();
   }
@@ -102,10 +102,10 @@ struct Options {
 }
 
 fn parse_number<T: std::str::FromStr>(flag: &str, value: Option<String>) -> Result<T, String> {
-  let value = value.ok_or_else(|| format!("{flag} : valeur manquante"))?;
+  let value = value.ok_or_else(|| format!("{flag}: missing value"))?;
   value
     .parse()
-    .map_err(|_| format!("{flag} : nombre invalide : {value}"))
+    .map_err(|_| format!("{flag}: invalid number: {value}"))
 }
 
 fn parse_args() -> Result<Option<Options>, String> {
@@ -119,8 +119,8 @@ fn parse_args() -> Result<Option<Options>, String> {
     match arg.as_str() {
       "--list-devices" => {
         for device in Engine::list_devices() {
-          let mark = if device.is_default { " (défaut)" } else { "" };
-          println!("{}{mark} : {}", device.name, device.id);
+          let mark = if device.is_default { " (default)" } else { "" };
+          println!("{}{mark}: {}", device.name, device.id);
         }
         return Ok(None);
       }
@@ -132,19 +132,19 @@ fn parse_args() -> Result<Option<Options>, String> {
       "--crossfade-after" => options.crossfade_after = parse_number(&arg, args.next())?,
       flag if flag.starts_with("--") => {
         if !options.effects.apply(flag, &mut args)? {
-          return Err(format!("option inconnue : {flag}"));
+          return Err(format!("unknown option: {flag}"));
         }
       }
       target => options.target = Some(target.to_string()),
     }
   }
   if options.target.is_none() {
-    return Err("usage : play <fichier|url> [options]".to_string());
+    return Err("usage: play <file|url> [options]".to_string());
   }
   Ok(Some(options))
 }
 
-/// Niveau RMS mesuré en sortie du limiteur, sur les derniers échantillons de l'analyseur.
+/// RMS level measured at the limiter output, over the last analyser samples.
 fn output_db(engine: &Engine) -> f64 {
   let mut bytes = [128u8; 128];
   engine.time_bytes(&mut bytes);
@@ -172,7 +172,7 @@ fn run() -> Result<(), String> {
     engine.set_hq(true, hq);
   }
   let start = Duration::from_secs_f64(options.seek.unwrap_or(0.0));
-  println!("ouverture de {target}");
+  println!("opening {target}");
   engine.load(source_of(target), start, true);
 
   let begin = Instant::now();
@@ -183,13 +183,13 @@ fn run() -> Result<(), String> {
     if let Some(limit) = options.seconds
       && begin.elapsed().as_secs_f64() >= limit
     {
-      println!("arrêt après {limit} s");
+      println!("stopping after {limit} s");
       break;
     }
     if begin.elapsed().as_secs_f64() >= options.crossfade_after
       && let Some(next) = crossfade.take()
     {
-      println!("fondu enchaîné vers {next} ({} s)", options.crossfade);
+      println!("crossfading to {next} ({} s)", options.crossfade);
       engine.crossfade_to(source_of(&next), options.crossfade);
     }
     match events.recv_timeout(Duration::from_millis(100)) {
@@ -198,29 +198,29 @@ fn run() -> Result<(), String> {
         sample_rate,
       }) => {
         loaded = true;
-        println!("chargé : durée {duration:?}, {sample_rate} Hz");
+        println!("loaded: duration {duration:?}, {sample_rate} Hz");
       }
       Ok(Event::Position(position)) => {
         println!(
-          "position {:7.2} s  niveau {:7.2} dB  sortie {:7.2} dB",
+          "position {:7.2} s  level {:7.2} dB  output {:7.2} dB",
           position.as_secs_f64(),
           engine.level_db(),
           output_db(&engine),
         );
       }
       Ok(Event::Ended) => {
-        println!("fin du titre");
+        println!("end of track");
         break;
       }
-      Ok(Event::Buffering(state)) => println!("attente de données : {state}"),
-      Ok(Event::DeviceChanged(name)) => println!("périphérique : {name}"),
+      Ok(Event::Buffering(state)) => println!("waiting for data: {state}"),
+      Ok(Event::DeviceChanged(name)) => println!("device: {name}"),
       Ok(Event::Error(err)) => {
         errors += 1;
-        // Sans titre chargé, plus aucun événement n'arrivera : attendre bloquerait pour rien.
+        // With no track loaded, no further event will arrive: waiting would block for nothing.
         if !loaded || errors > 3 {
-          return Err(format!("erreur : {err}"));
+          return Err(format!("error: {err}"));
         }
-        eprintln!("erreur : {err}");
+        eprintln!("error: {err}");
       }
       Err(_) => {}
     }

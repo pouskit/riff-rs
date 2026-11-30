@@ -1,10 +1,10 @@
-//! Écho : ligne à retard 0,3 s, contre-réaction 0,35 (`createDelay(1.0)` de Riff).
+//! Echo: 0.3 s delay line, 0.35 feedback (Riff's `createDelay(1.0)`).
 
 const DELAY_SECS: f64 = 0.3;
 const MAX_DELAY_SECS: f64 = 1.0;
 const FEEDBACK: f32 = 0.35;
-/// Chromium calcule la boucle d'après la sortie du quantum précédent : 128 échantillons de plus
-/// par tour (mesuré, voir le test).
+/// Chromium computes the loop from the previous quantum's output: 128 more samples
+/// per round trip (measured, see the test).
 const FEEDBACK_EXTRA_FRAMES: usize = 128;
 
 pub struct Echo {
@@ -31,7 +31,7 @@ impl Echo {
     self.write = 0;
   }
 
-  /// Écrit la sortie de la ligne à retard (avant le gain `echo/100`) dans `out_*`.
+  /// Writes the delay line output (before the `echo/100` gain) into `out_*`.
   pub fn process(
     &mut self,
     in_left: &[f32],
@@ -81,8 +81,8 @@ mod tests {
     out_l
   }
 
-  /// Mesuré dans Chromium 154 (`OfflineAudioContext`) : 1er écho à 13 230 échantillons (44,1 kHz),
-  /// puis 13 358 entre répétitions : la boucle ajoute un quantum de 128 échantillons.
+  /// Measured in Chromium 154 (`OfflineAudioContext`): 1st echo at 13,230 samples (44.1 kHz),
+  /// then 13,358 between repeats: the loop adds a quantum of 128 samples.
   #[test]
   fn impulse_produces_repeats_like_chromium() {
     for fs in [44_100.0, 48_000.0] {

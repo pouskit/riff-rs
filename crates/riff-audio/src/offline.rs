@@ -1,4 +1,4 @@
-//! Rendu hors ligne vers PCM `f32` et WAV 16 bits (`renderOffline` et `audioBufferToWav`).
+//! Offline rendering to `f32` PCM and 16-bit WAV (`renderOffline` and `audioBufferToWav`).
 
 use crate::AudioSettings;
 use crate::dsp::hq::HqSettings;
@@ -9,13 +9,13 @@ use crate::tempo::{TempoParams, TempoStage};
 const MIN_SPEED_FACTOR: f64 = 0.1;
 const STAGE_BLOCK_FRAMES: usize = 4096;
 
-/// Rend `pcm` (entrelacé, `channels` canaux) avec les effets. Sortie : même nombre de canaux, durée
-/// `ceil(longueur / max(0,1; facteur de vitesse))`.
+/// Renders `pcm` (interleaved, `channels` channels) with the effects. Output: same channel count, length
+/// `ceil(length / max(0.1, speed factor))`.
 ///
-/// Mêmes structures que le temps réel, avec les différences de `renderOffline` : pas de `normGain`
-/// ni de `normLimiter`, suréchantillonnage 4x, branche HQ sans dry/distorsion/écho/réverbération,
-/// `playbackRate` sans conservation de hauteur. Au-delà de 2 canaux, seuls les 2 premiers sont
-/// traités, les autres restent muets.
+/// Same structures as real time, with the differences of `renderOffline`: no `normGain`
+/// or `normLimiter`, 4x oversampling, HQ branch without dry/distortion/echo/reverb,
+/// `playbackRate` without pitch preservation. Beyond 2 channels, only the first 2 are
+/// processed, the others stay silent.
 pub fn render(
   pcm: &[f32],
   channels: usize,
@@ -80,7 +80,7 @@ fn varispeed(stereo: &[f32], rate: u32, factor: f64) -> Vec<f32> {
     stage.finish(&mut out)
   });
   if let Err(err) = stage {
-    tracing::error!(error = %err, "rééchantillonnage hors ligne");
+    tracing::error!(error = %err, "offline resampling");
   }
   out
 }
@@ -110,7 +110,7 @@ fn from_stereo(left: &[f32], right: &[f32], channels: usize) -> Vec<f32> {
   out
 }
 
-/// WAV PCM 16 bits, en-tête de 44 octets écrit à la main (`audioBufferToWav`).
+/// 16-bit PCM WAV, 44-byte header written by hand (`audioBufferToWav`).
 pub fn encode_wav_16(samples: &[f32], channels: u16, rate: u32) -> Vec<u8> {
   let block_align = channels * 2;
   let data_size = (samples.len() * 2) as u32;
@@ -213,7 +213,7 @@ mod tests {
       let want = (48_000.0 / f64::from(factor as f32).max(0.1)).ceil() as usize;
       assert!(
         out.len().abs_diff(want * 2) <= 2,
-        "{settings:?} : {} au lieu de {}",
+        "{settings:?}: {} instead of {}",
         out.len(),
         want * 2
       );
@@ -222,7 +222,7 @@ mod tests {
 
   #[test]
   fn speed_changes_pitch_as_in_the_original_buffer_source() {
-    // `renderOffline` règle `playbackRate` sans conservation de hauteur, même pour `speed`.
+    // `renderOffline` sets `playbackRate` without pitch preservation, even for `speed`.
     let input = stereo_sine(1000.0, 0.5, 96_000);
     let settings = AudioSettings {
       speed: 1.5,
@@ -316,7 +316,7 @@ mod tests {
     let out = render(&input, 2, RATE, &settings, None);
     assert!(
       (out[4800] - 2.0).abs() < 1e-5,
-      "pas de limiteur hors ligne : {}",
+      "no offline limiter: {}",
       out[4800]
     );
   }
@@ -374,7 +374,7 @@ mod tests {
       crate::decode::Decoder::open(&crate::source::Source::from(bytes)).expect("WAV lisible");
     assert_eq!(decoder.sample_rate(), RATE);
     let mut out = Vec::new();
-    while decoder.next_block(&mut out).expect("décodage").is_some() {}
+    while decoder.next_block(&mut out).expect("decode").is_some() {}
     assert_eq!(out.len(), input.len());
     assert!((out[100] - input[100]).abs() < 1e-3);
   }

@@ -1,4 +1,4 @@
-//! Égaliseur : 3 bandes (`eqLow`, `eqMid`, `eqHigh`) puis 10 bandes.
+//! Equalizer: 3 bands (`eqLow`, `eqMid`, `eqHigh`) then 10 bands.
 
 use super::biquad::{Biquad, BiquadCoeffs};
 
@@ -16,7 +16,7 @@ const SNAP_DB: f32 = 1e-3;
 const FILTERS: usize = 13;
 const SHELVES: usize = 3;
 
-/// Gains demandés, en dB. Bornés à ±12 dB à l'application.
+/// Requested gains, in dB. Clamped to ±12 dB when applied.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct EqGains {
   pub low: f32,
@@ -69,7 +69,7 @@ impl Equalizer {
     }
   }
 
-  /// Applique les gains demandés sans lissage (rendu hors ligne).
+  /// Applies the requested gains without smoothing (offline rendering).
   pub fn settle(&mut self) {
     self.current = self.target;
     for index in 0..FILTERS {
@@ -86,7 +86,7 @@ impl Equalizer {
     self.current
   }
 
-  /// Applique la chaîne. `tap` reçoit la sortie de `eqHigh` si l'égaliseur est actif.
+  /// Applies the chain. `tap` receives the `eqHigh` output if the equalizer is active.
   pub fn process(
     &mut self,
     left: &mut [f32],
@@ -94,7 +94,7 @@ impl Equalizer {
     mut tap: impl FnMut(&[f32], &[f32]),
   ) {
     if self.bypassed {
-      // Écart volontaire avec Riff : la normalisation a besoin du niveau, même sans égaliseur.
+      // Deliberate deviation from Riff: normalization needs the level, even without the equalizer.
       tap(left, right);
       return;
     }
@@ -187,8 +187,8 @@ mod tests {
       let mut l = sine(freq, frames);
       let mut r = l.clone();
       run(&mut eq, &mut l, &mut r);
-      // RMS sur 1 s (nombre entier de périodes) : à 16 kHz et 48 kHz, une période vaut
-      // 3 échantillons et le pic échantillonné sous-estime l'amplitude de 1,25 dB.
+      // RMS over 1 s (whole number of periods): at 16 kHz and 48 kHz, one period is
+      // 3 samples and the sampled peak underestimates the amplitude by 1.25 dB.
       let energy: f64 = l[frames / 2..].iter().map(|v| f64::from(*v).powi(2)).sum();
       let rms = (energy / (frames / 2) as f64).sqrt();
       let got = 20.0 * (rms * std::f64::consts::SQRT_2 / 0.1).log10();
@@ -224,7 +224,7 @@ mod tests {
     assert!(eq.is_bypassed());
     assert!(
       tapped,
-      "le niveau reste mesuré, écart volontaire avec Riff (décision 1)"
+      "the level is still measured, deliberate deviation from Riff (decision 1)"
     );
     assert_eq!(l, input);
   }
@@ -253,7 +253,7 @@ mod tests {
     let (mut l, mut r) = (vec![0.0; 48_000], vec![0.0; 48_000]);
     run(&mut eq, &mut l, &mut r);
     eq.set_gains(&EqGains::default());
-    assert!(!eq.is_bypassed(), "le retour à zéro reste lissé");
+    assert!(!eq.is_bypassed(), "the return to zero stays smoothed");
     run(&mut eq, &mut l, &mut r);
     assert!(eq.is_bypassed());
   }

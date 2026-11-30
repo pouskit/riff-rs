@@ -1,4 +1,4 @@
-//! Sources audio : fichier, mémoire, HTTP par plages via un `RangeFetcher` fourni par l'appelant.
+//! Audio sources: file, memory, HTTP by ranges via a `RangeFetcher` supplied by the caller.
 
 use std::fs::File;
 use std::io::{self, Cursor, Read, Seek, SeekFrom};
@@ -13,15 +13,15 @@ use symphonia::core::io::MediaSource;
 
 use crate::AudioError;
 
-/// Lecture par plages d'octets, implémentée par l'appelant (`riff_core::net`).
+/// Reading by byte ranges, implemented by the caller (`riff_core::net`).
 pub trait RangeFetcher: Send + Sync {
-  /// Ouvre un flux à partir de `start`, jusqu'à `end` exclu si indiqué.
+  /// Opens a stream from `start`, up to `end` exclusive if given.
   ///
   /// # Errors
-  /// Erreur réseau ou plage refusée.
+  /// Network error or range rejected.
   fn fetch(&self, start: u64, end: Option<u64>) -> io::Result<Box<dyn Read + Send>>;
 
-  /// Taille totale, si elle est connue.
+  /// Total size, if known.
   fn len(&self) -> Option<u64>;
 
   fn is_empty(&self) -> bool {
@@ -29,28 +29,28 @@ pub trait RangeFetcher: Send + Sync {
   }
 }
 
-/// Récupération des segments d'un titre découpé (HLS), implémentée par l'appelant.
+/// Fetching the segments of a split track (HLS), implemented by the caller.
 pub trait SegmentFetcher: Send + Sync {
-  /// Ouvre le flux du segment `index`.
+  /// Opens the stream of segment `index`.
   ///
   /// # Errors
-  /// Erreur réseau ou segment refusé.
+  /// Network error or segment rejected.
   fn fetch(&self, index: usize) -> io::Result<Box<dyn Read + Send>>;
 }
 
-/// Titre en segments fMP4 : un en-tête d'initialisation puis des segments de durée connue.
+/// Track in fMP4 segments: an initialization header then segments of known duration.
 #[derive(Clone)]
 pub struct Segmented {
   pub init: Arc<[u8]>,
-  /// Début de chaque segment (cumul des durées annoncées), `starts[0]` = 0.
+  /// Start of each segment (cumulative announced durations), `starts[0]` = 0.
   pub starts: Arc<[Duration]>,
-  /// Durée totale : somme des durées annoncées.
+  /// Total duration: sum of the announced durations.
   pub duration: Duration,
   pub fetcher: Arc<dyn SegmentFetcher>,
 }
 
 impl Segmented {
-  /// Segment qui contient l'instant `at`.
+  /// Segment containing the instant `at`.
   pub(crate) fn segment_at(&self, at: Duration) -> usize {
     self
       .starts
@@ -59,7 +59,7 @@ impl Segmented {
   }
 }
 
-/// Origine des données d'un titre.
+/// Origin of a track's data.
 #[derive(Clone)]
 pub enum Source {
   File(PathBuf),
@@ -78,33 +78,33 @@ impl std::fmt::Debug for Source {
   fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
     match self {
       Self::File(path) => f.debug_tuple("File").field(path).finish(),
-      Self::Memory(bytes) => write!(f, "Memory({} octets)", bytes.len()),
+      Self::Memory(bytes) => write!(f, "Memory({} bytes)", bytes.len()),
       Self::Http(_) => f.write_str("Http"),
       Self::Segmented(segmented) => write!(f, "Segmented({} segments)", segmented.starts.len()),
     }
   }
 }
 
-/// Octets gardés derrière la position de lecture : couvre l'entrelacement de deux pistes
-/// d'un mp4 (zones distantes d'une dizaine de Ko).
+/// Bytes kept behind the read position: covers the interleaving of two tracks
+/// of an mp4 (areas about ten KB apart).
 const WINDOW_KEEP: usize = 1 << 20;
-/// Taille à partir de laquelle la fenêtre est ramenée à `WINDOW_KEEP` (copie amortie).
+/// Size above which the window is trimmed back to `WINDOW_KEEP` (amortized copy).
 const WINDOW_TRIM_AT: usize = 2 * WINDOW_KEEP;
-/// Saut vers l'avant lu et gardé plutôt que de rouvrir une connexion : à quelques Mbit/s,
-/// 256 Kio se lisent en moins qu'une ouverture de requête HTTPS suivie de sa montée en débit.
+/// Forward jump read and kept rather than reopening a connection: at a few Mbit/s,
+/// 256 KiB are read in less than an HTTPS request opening followed by its ramp-up.
 const SKIP_AHEAD_MAX: u64 = 256 << 10;
 const SKIP_CHUNK: usize = 64 << 10;
 
-/// Flux HTTP : une connexion ouverte à partir de `stream_pos`, et une fenêtre des derniers
-/// octets reçus. Seul un retour hors fenêtre ou un grand saut vers l'avant rouvre une requête.
+/// HTTP stream: one connection opened from `stream_pos`, and a window of the last
+/// bytes received. Only a backward jump outside the window or a large forward jump reopens a request.
 struct RangeSource {
   fetcher: Arc<dyn RangeFetcher>,
-  /// Position logique de lecture.
+  /// Logical read position.
   position: u64,
   stream: Mutex<Option<Box<dyn Read + Send>>>,
-  /// Position du prochain octet à sortir de `stream`.
+  /// Position of the next byte to come out of `stream`.
   stream_pos: u64,
-  /// Derniers octets reçus : `window[0]` est à l'offset `window_start`, la fin à `stream_pos`.
+  /// Last bytes received: `window[0]` is at offset `window_start`, the end at `stream_pos`.
   window: Vec<u8>,
   window_start: u64,
 }
@@ -135,10 +135,10 @@ impl RangeSource {
     self
       .stream
       .get_mut()
-      .map_err(|_| io::Error::other("verrou empoisonné"))
+      .map_err(|_| io::Error::other("poisoned lock"))
   }
 
-  /// Lit au plus `buffer.len()` octets de la connexion ouverte ; 0 si aucune.
+  /// Reads at most `buffer.len()` bytes from the open connection; 0 if none.
   fn read_stream(&mut self, len: usize, buffer: &mut [u8]) -> io::Result<usize> {
     match self.slot()?.as_mut() {
       Some(stream) => stream.read(&mut buffer[..len]),
@@ -146,7 +146,7 @@ impl RangeSource {
     }
   }
 
-  /// Repart d'une nouvelle connexion à `position`.
+  /// Restarts from a new connection at `position`.
   fn reopen(&mut self) -> io::Result<()> {
     *self.slot()? = None;
     self.window.clear();
@@ -195,7 +195,7 @@ impl Read for RangeSource {
 
 impl Seek for RangeSource {
   fn seek(&mut self, target: SeekFrom) -> io::Result<u64> {
-    let invalid = || io::Error::new(io::ErrorKind::InvalidInput, "position invalide");
+    let invalid = || io::Error::new(io::ErrorKind::InvalidInput, "invalid position");
     self.position = match target {
       SeekFrom::Start(offset) => offset,
       SeekFrom::Current(delta) => self
@@ -206,7 +206,7 @@ impl Seek for RangeSource {
         let len = self
           .fetcher
           .len()
-          .ok_or_else(|| io::Error::new(io::ErrorKind::Unsupported, "taille inconnue"))?;
+          .ok_or_else(|| io::Error::new(io::ErrorKind::Unsupported, "unknown size"))?;
         len.checked_add_signed(delta).ok_or_else(invalid)?
       }
     };
@@ -224,20 +224,20 @@ impl MediaSource for RangeSource {
   }
 }
 
-/// Taille maximale d'un segment préchargé : au-delà, le serveur n'envoie pas un segment audio.
+/// Maximum size of a prefetched segment: beyond it, the server is not sending an audio segment.
 const SEGMENT_MAX: u64 = 8 << 20;
 
-/// Lecture continue de l'en-tête puis des segments à partir de `next`. Le segment suivant est
-/// téléchargé en avance par un thread : le tampon de sortie est trop court pour attendre la
-/// première réponse du serveur à chaque segment. Au plus deux segments en mémoire.
-/// Les erreurs ne sont jamais `UnexpectedEof`, que `symphonia` prendrait pour une fin de flux.
+/// Continuous reading of the header then the segments from `next`. The next segment is
+/// downloaded ahead by a thread: the output buffer is too short to wait for the
+/// server's first response at each segment. At most two segments in memory.
+/// Errors are never `UnexpectedEof`, which `symphonia` would take for an end of stream.
 pub(crate) struct SegmentReader {
   segmented: Segmented,
-  /// Derrière un verrou pour que le lecteur soit `Sync` (exigé par `MediaSource`).
+  /// Behind a lock so the reader is `Sync` (required by `MediaSource`).
   current: Mutex<Option<Box<dyn Read + Send>>>,
   next: usize,
   prefetch: Option<(usize, JoinHandle<io::Result<Vec<u8>>>)>,
-  /// Levé au `Drop` : le préchargement en cours cesse de télécharger.
+  /// Raised on `Drop`: the prefetch in progress stops downloading.
   cancel: Arc<AtomicBool>,
   position: u64,
 }
@@ -275,7 +275,7 @@ impl SegmentReader {
         let mut chunk = [0u8; 64 << 10];
         loop {
           if cancel.load(Ordering::Relaxed) {
-            return Err(io::Error::other("préchargement annulé"));
+            return Err(io::Error::other("prefetch cancelled"));
           }
           let count = match stream.read(&mut chunk) {
             Ok(count) => count,
@@ -288,11 +288,11 @@ impl SegmentReader {
           bytes.extend_from_slice(&chunk[..count]);
         }
         if bytes.len() as u64 > SEGMENT_MAX {
-          return Err(io::Error::other("segment trop volumineux"));
+          return Err(io::Error::other("segment too large"));
         }
         Ok(bytes)
       });
-    // Sans thread, le segment sera simplement lu à la demande.
+    // Without a thread, the segment will simply be read on demand.
     self.prefetch = handle.ok().map(|handle| (index, handle));
   }
 
@@ -300,10 +300,10 @@ impl SegmentReader {
     self
       .current
       .get_mut()
-      .map_err(|_| io::Error::other("verrou empoisonné"))
+      .map_err(|_| io::Error::other("poisoned lock"))
   }
 
-  /// Passe au segment suivant ; `false` après le dernier.
+  /// Moves to the next segment; `false` after the last.
   fn advance(&mut self) -> io::Result<bool> {
     let index = self.next;
     if index >= self.segmented.starts.len() {
@@ -314,7 +314,7 @@ impl SegmentReader {
       Some((at, handle)) if at == index => {
         let bytes = handle
           .join()
-          .map_err(|_| io::Error::other("préchargement interrompu"))??;
+          .map_err(|_| io::Error::other("prefetch interrupted"))??;
         Box::new(Cursor::new(bytes))
       }
       _ => self.segmented.fetcher.fetch(index)?,
@@ -354,7 +354,7 @@ impl Seek for SegmentReader {
       SeekFrom::Start(offset) if offset == self.position => Ok(self.position),
       _ => Err(io::Error::new(
         io::ErrorKind::Unsupported,
-        "déplacement impossible dans un flux segmenté",
+        "seek not possible in a segmented stream",
       )),
     }
   }
@@ -370,7 +370,7 @@ impl MediaSource for SegmentReader {
   }
 }
 
-/// Ouvre la source pour `symphonia`, avec l'extension du fichier comme indication.
+/// Opens the source for `symphonia`, with the file extension as a hint.
 pub(crate) fn open(source: &Source) -> Result<(Box<dyn MediaSource>, Hint), AudioError> {
   let mut hint = Hint::new();
   let media: Box<dyn MediaSource> = match source {
@@ -378,13 +378,13 @@ pub(crate) fn open(source: &Source) -> Result<(Box<dyn MediaSource>, Hint), Audi
       if let Some(extension) = path.extension().and_then(|e| e.to_str()) {
         hint.with_extension(extension);
       }
-      let file = File::open(path)
-        .map_err(|err| AudioError::Source(format!("{} : {err}", path.display())))?;
+      let file =
+        File::open(path).map_err(|err| AudioError::Source(format!("{}: {err}", path.display())))?;
       Box::new(file)
     }
     Source::Memory(bytes) => Box::new(Cursor::new(bytes.clone())),
     Source::Http(fetcher) => Box::new(RangeSource::new(fetcher.clone())),
-    // Sonde de l'en-tête seul, en mémoire : aucune requête avant la première lecture.
+    // Probe of the header alone, in memory: no request before the first read.
     Source::Segmented(segmented) => {
       hint.with_extension("mp4");
       Box::new(Cursor::new(segmented.init.clone()))
@@ -405,7 +405,7 @@ mod tests {
 
   impl CountingFetcher {
     fn new(len: usize) -> Arc<Self> {
-      // Suite pseudo-aléatoire : un décalage d'octets se verrait.
+      // Pseudo-random sequence: a byte offset would show.
       let mut state = 0x2545_F491u32;
       let bytes = (0..len)
         .map(|_| {
@@ -446,7 +446,7 @@ mod tests {
   fn read_at(source: &mut RangeSource, offset: u64, len: usize) -> Vec<u8> {
     source.seek(SeekFrom::Start(offset)).expect("seek");
     let mut out = vec![0u8; len];
-    source.read_exact(&mut out).expect("lecture");
+    source.read_exact(&mut out).expect("read");
     out
   }
 
@@ -484,10 +484,10 @@ mod tests {
     let fetcher = CountingFetcher::new(6 << 20);
     let mut source = RangeSource::new(fetcher.clone());
     let mut out = vec![0u8; 5 << 20];
-    source.read_exact(&mut out).expect("lecture");
+    source.read_exact(&mut out).expect("read");
     assert_eq!(out, fetcher.bytes[..5 << 20]);
     assert_eq!(fetcher.calls(), 1);
-    assert!(source.window.len() <= WINDOW_TRIM_AT, "fenêtre non bornée");
+    assert!(source.window.len() <= WINDOW_TRIM_AT, "window not bounded");
     let inside = (5u64 << 20) - 1000;
     assert_eq!(
       read_at(&mut source, inside, 500),
@@ -504,14 +504,14 @@ mod tests {
     let mut source = RangeSource::new(fetcher.clone());
     assert!(source.is_seekable());
     assert_eq!(source.byte_len(), Some(10_000));
-    assert_eq!(source.seek(SeekFrom::End(-10)).expect("fin"), 9990);
+    assert_eq!(source.seek(SeekFrom::End(-10)).expect("end"), 9990);
     let mut rest = Vec::new();
-    source.read_to_end(&mut rest).expect("lecture");
+    source.read_to_end(&mut rest).expect("read");
     assert_eq!(rest, fetcher.bytes[9990..]);
-    assert_eq!(source.seek(SeekFrom::Current(-20)).expect("relatif"), 9980);
+    assert_eq!(source.seek(SeekFrom::Current(-20)).expect("relative"), 9980);
     assert!(source.seek(SeekFrom::Current(-20_000)).is_err());
     assert_eq!(read_at(&mut source, 9980, 20), fetcher.bytes[9980..]);
-    // La fin du fichier a ouvert une connexion à 9990 ; 9980 est hors fenêtre : une seconde.
+    // The end of the file opened a connection at 9990; 9980 is outside the window: a second one.
     assert_eq!(fetcher.calls(), 2);
   }
 
@@ -524,7 +524,7 @@ mod tests {
   impl Read for FailAfter {
     fn read(&mut self, buffer: &mut [u8]) -> io::Result<usize> {
       if self.0 == 0 {
-        return Err(io::Error::other("connexion coupée"));
+        return Err(io::Error::other("connection dropped"));
       }
       let count = buffer.len().min(self.0);
       buffer[..count].fill(7);
@@ -551,14 +551,14 @@ mod tests {
     });
     let mut source = RangeSource::new(fetcher.clone());
     let mut buffer = [0u8; 64];
-    assert_eq!(source.read(&mut buffer).expect("début"), 64);
-    assert_eq!(source.read(&mut buffer).expect("fin du reste"), 36);
+    assert_eq!(source.read(&mut buffer).expect("start"), 64);
+    assert_eq!(source.read(&mut buffer).expect("end of the rest"), 36);
     assert!(source.read(&mut buffer).is_err());
     assert!(source.read(&mut buffer).is_err());
     assert_eq!(fetcher.calls.load(Ordering::Relaxed), 1);
   }
 
-  /// Segments factices : le segment `i` contient `i + 1` répété 1000 fois. Journalise les requêtes.
+  /// Fake segments: segment `i` contains `i + 1` repeated 1000 times. Logs the requests.
   struct FakeSegments {
     calls: Mutex<Vec<usize>>,
     fail_at: Option<usize>,
@@ -566,9 +566,9 @@ mod tests {
 
   impl SegmentFetcher for FakeSegments {
     fn fetch(&self, index: usize) -> io::Result<Box<dyn Read + Send>> {
-      self.calls.lock().expect("verrou").push(index);
+      self.calls.lock().expect("lock").push(index);
       if self.fail_at == Some(index) {
-        return Err(io::Error::other("segment indisponible"));
+        return Err(io::Error::other("segment unavailable"));
       }
       Ok(Box::new(Cursor::new(vec![index as u8 + 1; 1000])))
     }
@@ -590,7 +590,7 @@ mod tests {
   }
 
   fn calls(fetcher: &FakeSegments) -> Vec<usize> {
-    let mut calls = fetcher.calls.lock().expect("verrou").clone();
+    let mut calls = fetcher.calls.lock().expect("lock").clone();
     calls.sort_unstable();
     calls
   }
@@ -599,14 +599,14 @@ mod tests {
   fn segments_are_read_after_the_init_in_order_without_early_requests() {
     let (segmented, fetcher) = segmented(3, None);
     let mut reader = SegmentReader::new(segmented, 1);
-    assert!(calls(&fetcher).is_empty(), "requête avant lecture");
+    assert!(calls(&fetcher).is_empty(), "request before read");
     let mut out = Vec::new();
-    reader.read_to_end(&mut out).expect("lecture");
+    reader.read_to_end(&mut out).expect("read");
     assert_eq!(&out[..4], b"INIT");
     assert!(out[4..1004].iter().all(|b| *b == 2));
     assert!(out[1004..].iter().all(|b| *b == 3));
     assert_eq!(out.len(), 2004);
-    assert_eq!(calls(&fetcher), vec![1, 2], "chaque segment une seule fois");
+    assert_eq!(calls(&fetcher), vec![1, 2], "each segment only once");
   }
 
   #[test]
@@ -623,7 +623,7 @@ mod tests {
     let (segmented, _) = segmented(3, Some(1));
     let mut reader = SegmentReader::new(segmented, 0);
     let mut out = Vec::new();
-    let err = reader.read_to_end(&mut out).expect_err("échec attendu");
+    let err = reader.read_to_end(&mut out).expect_err("expected failure");
     assert_eq!(err.kind(), io::ErrorKind::Other);
   }
 
@@ -634,10 +634,10 @@ mod tests {
     assert!(!reader.is_seekable());
     assert_eq!(reader.byte_len(), None);
     let mut head = [0u8; 4];
-    reader.read_exact(&mut head).expect("lecture");
+    reader.read_exact(&mut head).expect("read");
     assert_eq!(reader.stream_position().expect("position"), 4);
     assert_eq!(reader.seek(SeekFrom::Start(4)).expect("position"), 4);
-    let err = reader.seek(SeekFrom::Start(0)).expect_err("retour");
+    let err = reader.seek(SeekFrom::Start(0)).expect_err("backward seek");
     assert_eq!(err.kind(), io::ErrorKind::Unsupported);
     assert!(reader.seek(SeekFrom::End(0)).is_err());
   }

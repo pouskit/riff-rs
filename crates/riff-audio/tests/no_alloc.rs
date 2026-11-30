@@ -1,4 +1,4 @@
-//! Le traitement d'un bloc ne doit effectuer aucune allocation.
+//! Processing a block must perform no allocation.
 
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::cell::Cell;
@@ -12,8 +12,8 @@ use riff_audio::dsp::waveshaper::Oversample;
 use riff_audio::dsp::{Chain, ChainConfig};
 use riff_audio::mixer::{Mixer, MixerCommand, MixerControls, voice_channel};
 
-// Drapeau et compteur locaux au fil : les tests tournent en parallèle dans le même processus,
-// un compteur global mélangerait les allocations (et la remise à zéro) de l'un avec celles de l'autre.
+// Thread-local flag and counter: the tests run in parallel in the same process,
+// a global counter would mix the allocations (and the reset) of one with those of another.
 thread_local! {
   static COUNTING: Cell<bool> = const { Cell::new(false) };
   static ALLOCATIONS: Cell<usize> = const { Cell::new(0) };
@@ -23,7 +23,7 @@ struct CountingAllocator;
 
 impl CountingAllocator {
   fn record() {
-    // `try_with` : le stockage local du fil peut être détruit pendant la fin du fil.
+    // `try_with`: the thread-local storage may already be destroyed while the thread ends.
     let _ = COUNTING.try_with(|flag| {
       if flag.get() {
         let _ = ALLOCATIONS.try_with(|count| count.set(count.get() + 1));
@@ -32,29 +32,29 @@ impl CountingAllocator {
   }
 }
 
-// SAFETY: délègue à `System` sans changer les paramètres ; le compteur ne touche pas à la mémoire.
+// SAFETY: delegates to `System` without changing the parameters; the counter does not touch memory.
 unsafe impl GlobalAlloc for CountingAllocator {
   unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
     Self::record();
-    // SAFETY: mêmes préconditions que l'appelant.
+    // SAFETY: same preconditions as the caller.
     unsafe { System.alloc(layout) }
   }
 
   unsafe fn dealloc(&self, ptr: *mut u8, layout: Layout) {
     Self::record();
-    // SAFETY: mêmes préconditions que l'appelant.
+    // SAFETY: same preconditions as the caller.
     unsafe { System.dealloc(ptr, layout) }
   }
 
   unsafe fn alloc_zeroed(&self, layout: Layout) -> *mut u8 {
     Self::record();
-    // SAFETY: mêmes préconditions que l'appelant.
+    // SAFETY: same preconditions as the caller.
     unsafe { System.alloc_zeroed(layout) }
   }
 
   unsafe fn realloc(&self, ptr: *mut u8, layout: Layout, new_size: usize) -> *mut u8 {
     Self::record();
-    // SAFETY: mêmes préconditions que l'appelant.
+    // SAFETY: same preconditions as the caller.
     unsafe { System.realloc(ptr, layout, new_size) }
   }
 }
@@ -89,7 +89,7 @@ fn all_on() -> AudioSettings {
 #[test]
 fn counter_detects_an_allocation() {
   let count = count_allocations(|| drop(std::hint::black_box(vec![0u8; 64])));
-  assert!(count > 0, "le compteur doit voir une allocation");
+  assert!(count > 0, "the counter must see an allocation");
 }
 
 #[test]
@@ -115,13 +115,13 @@ fn processing_a_block_does_not_allocate() {
 
   let mut left = vec![0.25f32; 512];
   let mut right = vec![0.25f32; 512];
-  // Couvre plusieurs blocs du grand étage de convolution (1 024 échantillons).
+  // Covers several blocks of the large convolution stage (1,024 samples).
   let count = count_allocations(|| {
     for _ in 0..64 {
       chain.process(&mut left, &mut right);
     }
   });
-  assert_eq!(count, 0, "allocations dans le traitement");
+  assert_eq!(count, 0, "allocations in processing");
 }
 
 #[test]
@@ -157,7 +157,7 @@ fn changing_settings_in_the_callback_does_not_allocate() {
       chain.process(&mut left, &mut right);
     }
   });
-  assert_eq!(count, 0, "allocations dans les réglages");
+  assert_eq!(count, 0, "allocations in settings");
 }
 
 #[test]
@@ -183,7 +183,7 @@ fn mixer_render_with_commands_and_crossfade_does_not_allocate() {
     producers.push(producer);
   }
   let (Some(third), Some(second), Some(first)) = (voices.pop(), voices.pop(), voices.pop()) else {
-    unreachable!("trois voix créées");
+    unreachable!("three voices created");
   };
   assert!(commands.push(MixerCommand::SetVoice(first)).is_ok());
   assert!(commands.push(MixerCommand::Settings(all_on())).is_ok());
@@ -205,12 +205,12 @@ fn mixer_render_with_commands_and_crossfade_does_not_allocate() {
       mixer.render(&mut left, &mut right);
     }
   });
-  assert_eq!(count, 0, "allocations dans le rendu");
+  assert_eq!(count, 0, "allocations in rendering");
 
-  // Remplacement de voix : l'ancienne part à la corbeille, sans libération dans le rendu.
+  // Voice replacement: the old one goes to the trash, with no deallocation in rendering.
   assert!(commands.push(MixerCommand::SetVoice(third)).is_ok());
   let count = count_allocations(|| mixer.render(&mut left, &mut right));
-  assert_eq!(count, 0, "allocations au remplacement de voix");
+  assert_eq!(count, 0, "allocations on voice replacement");
   assert!(trash.pop().is_ok());
 }
 
@@ -230,7 +230,7 @@ fn mixer_render_through_every_command_seek_underrun_and_end_does_not_allocate() 
   let controls = Arc::new(MixerControls::new(0.85, false));
   let mut mixer = Mixer::new(chain, command_rx, trash_tx, controls.clone(), 48_000.0);
 
-  // Voix courte : se termine et se vide pendant la mesure.
+  // Short voice: ends and drains during the measurement.
   let (mut producer, voice, shared) = voice_channel(6_000, 48_000);
   for _ in 0..(2 * 6_000) {
     assert!(producer.push(0.25f32).is_ok());
@@ -256,15 +256,15 @@ fn mixer_render_through_every_command_seek_underrun_and_end_does_not_allocate() 
   let mut left = vec![0.0f32; 480];
   let mut right = vec![0.0f32; 480];
   let count = count_allocations(|| {
-    // Lecture, fin de la voix et sous-alimentation (tampon vide) après la fin.
+    // Playback, voice end and underrun (empty buffer) after the end.
     for _ in 0..40 {
       mixer.render(&mut left, &mut right);
     }
   });
-  assert_eq!(count, 0, "allocations en lecture, fin et sous-alimentation");
+  assert_eq!(count, 0, "allocations in playback, end and underrun");
   assert!(shared.is_drained());
 
-  // Déplacement : le callback vide le tampon puis acquitte, sans allocation.
+  // Seek: the callback drains the buffer then acknowledges, with no allocation.
   let generation = shared.request_seek();
   shared.mark_seek_decoded(generation);
   let count = count_allocations(|| {
@@ -272,13 +272,13 @@ fn mixer_render_through_every_command_seek_underrun_and_end_does_not_allocate() 
       mixer.render(&mut left, &mut right);
     }
   });
-  assert_eq!(count, 0, "allocations au déplacement");
+  assert_eq!(count, 0, "allocations on seek");
   assert!(shared.seek_acknowledged(generation));
 
-  // Retrait de la voix : elle part à la corbeille, sans libération dans le rendu.
+  // Voice removal: it goes to the trash, with no deallocation in rendering.
   assert!(commands.push(MixerCommand::ClearVoice).is_ok());
   controls.set_volume(0.0, true);
   let count = count_allocations(|| mixer.render(&mut left, &mut right));
-  assert_eq!(count, 0, "allocations au retrait de la voix");
+  assert_eq!(count, 0, "allocations on voice removal");
   assert!(trash.pop().is_ok());
 }

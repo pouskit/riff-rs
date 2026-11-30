@@ -1,6 +1,6 @@
-//! Rendu hors ligne vers un WAV 16 bits.
+//! Offline rendering to a 16-bit WAV.
 //!
-//! `cargo run -p riff-audio --example render -- <entrée> <sortie.wav> [--reverb 30] [--echo 15]
+//! `cargo run -p riff-audio --example render -- <input> <output.wav> [--reverb 30] [--echo 15]
 //! [--distortion 40] [--eq 0,0,3,0,0,0,0,0,0,0] [--speed 1.35] [--speed-pitch 1.3] [--pitch 2]
 //! [--hq glyphs-7B]`
 
@@ -18,14 +18,14 @@ fn run() -> Result<(), String> {
   let mut args = std::env::args().skip(1);
   let input = args
     .next()
-    .ok_or("usage : render <entrée> <sortie.wav> [options]")?;
+    .ok_or("usage: render <input> <output.wav> [options]")?;
   let output = args
     .next()
-    .ok_or("usage : render <entrée> <sortie.wav> [options]")?;
+    .ok_or("usage: render <input> <output.wav> [options]")?;
   let mut options = EffectOptions::default();
   while let Some(flag) = args.next() {
     if !options.apply(&flag, &mut args)? {
-      return Err(format!("option inconnue : {flag}"));
+      return Err(format!("unknown option: {flag}"));
     }
   }
 
@@ -42,7 +42,7 @@ fn run() -> Result<(), String> {
   let rendered = render(&pcm, 2, rate, &options.settings, options.hq.as_ref());
   std::fs::write(&output, encode_wav_16(&rendered, 2, rate)).map_err(|e| e.to_string())?;
   println!(
-    "{output} : {:.2} s à {rate} Hz (entrée {:.2} s)",
+    "{output}: {:.2} s at {rate} Hz (input {:.2} s)",
     rendered.len() as f64 / 2.0 / f64::from(rate),
     pcm.len() as f64 / 2.0 / f64::from(rate),
   );

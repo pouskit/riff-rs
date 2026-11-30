@@ -1,4 +1,4 @@
-//! Mode HQ : compresseur, trois filtres, saturation et limiteur (`_applyHqParams` de `audio.js`).
+//! HQ mode: compressor, three filters, saturation and limiter (`_applyHqParams` from `audio.js`).
 
 use super::biquad::{Biquad, BiquadCoeffs};
 use super::dynamics::{Compressor, CompressorParams};
@@ -34,7 +34,7 @@ pub enum HqEngine {
   Fyro11,
 }
 
-/// Réglages HQ : moteur et décalages `bass`, `vocal`, `air` (0 par défaut).
+/// HQ settings: engine and `bass`, `vocal`, `air` offsets (0 by default).
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct HqSettings {
   pub engine: HqEngine,
@@ -43,7 +43,7 @@ pub struct HqSettings {
   pub air: f32,
 }
 
-/// Gains des filtres, en dB : `(bass, vocal, air)`.
+/// Filter gains, in dB: `(bass, vocal, air)`.
 pub fn filter_gains(settings: &HqSettings) -> (f64, f64, f64) {
   let (base_bass, base_air) = match settings.engine {
     HqEngine::HqMusic3 => (0.0, 0.0),
@@ -195,7 +195,7 @@ mod tests {
       chain.process(cl, cr);
     }
     let body = &l[24_000..];
-    // Retire la composante continue produite par la courbe (décalage de Web Audio).
+    // Removes the DC component produced by the curve (Web Audio offset).
     let mean = body.iter().map(|v| f64::from(*v)).sum::<f64>() / body.len() as f64;
     let energy: f64 = body.iter().map(|v| (f64::from(*v) - mean).powi(2)).sum();
     let rms = (energy / body.len() as f64).sqrt();
@@ -212,9 +212,9 @@ mod tests {
     let mut glyphs = HqChain::new(FS, Oversample::X2, settings(HqEngine::Glyphs7B));
     let want = BiquadCoeffs::high_shelf(FS, AIR_FREQ, 2.5).magnitude_db(FS, 16_000.0);
     let got = rms_gain_db(&mut glyphs, 16_000.0) - reference_high;
-    assert!((got - want).abs() < 0.5, "glyphs {got} au lieu de {want}");
+    assert!((got - want).abs() < 0.5, "glyphs {got} instead of {want}");
 
-    // Le ratio 2,0 de fyro1.1 change aussi la compensation du compresseur.
+    // The 2.0 ratio of fyro1.1 also changes the compressor compensation.
     let low_ratio = Compressor::new(FS as f32, COMPRESSOR).static_output(0.001);
     let high_ratio = Compressor::new(
       FS as f32,
@@ -228,7 +228,7 @@ mod tests {
     let mut fyro = HqChain::new(FS, Oversample::X2, settings(HqEngine::Fyro11));
     let want = BiquadCoeffs::low_shelf(FS, BASS_FREQ, 3.0).magnitude_db(FS, 30.0) + makeup;
     let got = rms_gain_db(&mut fyro, 30.0) - reference_low;
-    assert!((got - want).abs() < 0.5, "fyro {got} au lieu de {want}");
+    assert!((got - want).abs() < 0.5, "fyro {got} instead of {want}");
   }
 
   #[test]

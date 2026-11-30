@@ -596,7 +596,7 @@ fn losing_the_output_device_is_reported_and_the_recovery_keeps_the_position() {
   let effects = app.update(Message::Audio(AudioEvent::Error(AudioError::NoDevice)));
   assert_eq!(
     app.playback.error.as_deref(),
-    Some("aucun périphérique de sortie")
+    Some("no audio output device")
   );
   assert_eq!(app.playback.position, Duration::from_secs(42));
   assert_eq!(current_id(&app), "a");

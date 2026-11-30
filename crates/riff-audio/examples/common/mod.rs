@@ -1,8 +1,8 @@
-//! Lecture des options communes à `play` et `render`.
+//! Parsing of the options shared by `play` and `render`.
 
 use riff_audio::{AudioSettings, HqEngine, HqSettings};
 
-/// Options d'effets de la ligne de commande.
+/// Command-line effect options.
 #[derive(Debug, Default)]
 pub struct EffectOptions {
   pub settings: AudioSettings,
@@ -10,10 +10,10 @@ pub struct EffectOptions {
 }
 
 fn number(flag: &str, value: Option<String>) -> Result<f32, String> {
-  let value = value.ok_or_else(|| format!("{flag} : valeur manquante"))?;
+  let value = value.ok_or_else(|| format!("{flag}: missing value"))?;
   value
     .parse()
-    .map_err(|_| format!("{flag} : nombre invalide : {value}"))
+    .map_err(|_| format!("{flag}: invalid number: {value}"))
 }
 
 fn engine(value: Option<String>) -> Result<HqEngine, String> {
@@ -21,31 +21,31 @@ fn engine(value: Option<String>) -> Result<HqEngine, String> {
     Some("hqmusic-3") => Ok(HqEngine::HqMusic3),
     Some("glyphs-7B") => Ok(HqEngine::Glyphs7B),
     Some("fyro1.1") => Ok(HqEngine::Fyro11),
-    other => Err(format!("--hq : moteur inconnu : {other:?}")),
+    other => Err(format!("--hq: unknown engine: {other:?}")),
   }
 }
 
 fn bands(value: Option<String>) -> Result<[f32; 10], String> {
-  let value = value.ok_or("--eq : valeur manquante")?;
+  let value = value.ok_or("--eq: missing value")?;
   let gains: Vec<f32> = value
     .split(',')
     .map(|gain| {
       gain
         .trim()
         .parse()
-        .map_err(|_| format!("--eq : nombre invalide : {gain}"))
+        .map_err(|_| format!("--eq: invalid number: {gain}"))
     })
     .collect::<Result<_, _>>()?;
   gains
     .try_into()
-    .map_err(|_| "--eq : 10 gains attendus".to_string())
+    .map_err(|_| "--eq: 10 gains expected".to_string())
 }
 
 impl EffectOptions {
-  /// Applique `flag` s'il s'agit d'une option d'effet. Renvoie faux si elle est inconnue.
+  /// Applies `flag` if it is an effect option. Returns false if it is unknown.
   ///
   /// # Errors
-  /// Valeur absente ou invalide.
+  /// Missing or invalid value.
   pub fn apply(
     &mut self,
     flag: &str,

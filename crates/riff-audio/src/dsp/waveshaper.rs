@@ -1,4 +1,4 @@
-//! Waveshaper : courbes de distorsion et d'harmoniques de Riff, application selon Chromium.
+//! Waveshaper: Riff's distortion and harmonic curves, applied as in Chromium.
 
 use std::f64::consts::{PI, TAU};
 
@@ -7,7 +7,7 @@ pub type Curve = [f32; CURVE_LEN];
 
 const UP_KERNEL: usize = 128;
 const DOWN_KERNEL: usize = 256;
-/// Taille maximale d'un bloc à la fréquence d'entrée (quantum de Web Audio).
+/// Maximum block size at the input rate (Web Audio quantum).
 const MAX_BLOCK: usize = 128;
 const BLACKMAN_ALPHA: f64 = 0.16;
 
@@ -15,7 +15,7 @@ fn grid(i: usize) -> f64 {
   (i as f64 * 2.0) / CURVE_LEN as f64 - 1.0
 }
 
-/// Courbe de distorsion (`_makeDistortionCurve`, `amount` de 0 à 100).
+/// Distortion curve (`_makeDistortionCurve`, `amount` from 0 to 100).
 pub fn distortion_curve(amount: f32) -> Curve {
   let k = f64::from(amount) * 2.5;
   std::array::from_fn(|i| {
@@ -29,7 +29,7 @@ pub fn distortion_curve(amount: f32) -> Curve {
   })
 }
 
-/// Courbe d'harmoniques (`_makeHarmonicCurve`).
+/// Harmonic curve (`_makeHarmonicCurve`).
 pub fn harmonic_curve(amount: f32) -> Curve {
   let k = f64::from(amount) * 0.02;
   std::array::from_fn(|i| {
@@ -38,7 +38,7 @@ pub fn harmonic_curve(amount: f32) -> Curve {
   })
 }
 
-/// Valeur de la courbe pour un échantillon (`WaveShaperCurveValue` de Chromium).
+/// Curve value for one sample (Chromium's `WaveShaperCurveValue`).
 #[inline]
 pub fn shape(input: f32, curve: &Curve) -> f32 {
   let last = CURVE_LEN - 1;
@@ -64,7 +64,7 @@ fn sinc(s: f64) -> f64 {
   if s == 0.0 { 1.0 } else { s.sin() / s }
 }
 
-/// Noyau d'interpolation de `UpSampler` : sinc décalée de −0,5 fenêtrée.
+/// Interpolation kernel of `UpSampler`: sinc shifted by −0.5, windowed.
 fn up_kernel() -> Vec<f32> {
   let half = (UP_KERNEL / 2) as f64;
   (0..UP_KERNEL)
@@ -76,7 +76,7 @@ fn up_kernel() -> Vec<f32> {
     .collect()
 }
 
-/// Noyau réduit de `DownSampler` : termes impairs d'un demi-bande de 256 prises.
+/// Reduced kernel of `DownSampler`: odd terms of a half-band of 256 taps.
 fn down_kernel() -> Vec<f32> {
   let half = (DOWN_KERNEL / 2) as f64;
   (0..DOWN_KERNEL / 2)
@@ -88,7 +88,7 @@ fn down_kernel() -> Vec<f32> {
     .collect()
 }
 
-/// Produit scalaire par groupes de 8 pour permettre la vectorisation par le compilateur.
+/// Dot product in groups of 8 to let the compiler vectorize.
 #[inline]
 pub(super) fn dot(a: &[f32], b: &[f32]) -> f32 {
   let mut acc = [0.0f32; 8];
@@ -102,7 +102,7 @@ pub(super) fn dot(a: &[f32], b: &[f32]) -> f32 {
   acc.iter().sum::<f32>() + tail
 }
 
-/// Filtre FIR direct, noyau retourné, historique en tête du tampon.
+/// Direct FIR filter, flipped kernel, history at the head of the buffer.
 struct Fir {
   reversed: Box<[f32]>,
   buffer: Box<[f32]>,
@@ -127,7 +127,7 @@ impl Fir {
   }
 }
 
-/// `UpSampler` de Chromium : pairs retardés, impairs interpolés.
+/// Chromium's `UpSampler`: even samples delayed, odd samples interpolated.
 struct UpSampler {
   fir: Fir,
   delay: Box<[f32]>,
@@ -153,7 +153,7 @@ impl UpSampler {
   }
 }
 
-/// `DownSampler` de Chromium : noyau réduit sur les impairs, terme central 0,5 sur les pairs.
+/// Chromium's `DownSampler`: reduced kernel on the odd samples, central term 0.5 on the even samples.
 struct DownSampler {
   fir: Fir,
   delay: Box<[f32]>,
@@ -193,7 +193,7 @@ pub enum Oversample {
 }
 
 impl Oversample {
-  /// Latence en échantillons à la fréquence d'entrée (`WaveShaperHandler::LatencyTime`).
+  /// Latency in samples at the input rate (`WaveShaperHandler::LatencyTime`).
   pub const fn latency_frames(self) -> usize {
     match self {
       Self::None => 0,
@@ -203,7 +203,7 @@ impl Oversample {
   }
 }
 
-/// État de suréchantillonnage d'un canal.
+/// Oversampling state of one channel.
 struct OversampledChannel {
   up1: UpSampler,
   down1: DownSampler,
@@ -266,7 +266,7 @@ impl WaveShaper {
     self.curve = curve;
   }
 
-  /// Traite un bloc stéréo de longueur quelconque, découpé en blocs de 128 au plus.
+  /// Processes a stereo block of any length, split into blocks of at most 128.
   pub fn process(&mut self, left: &mut [f32], right: &mut [f32]) {
     let curve = &self.curve;
     match &mut self.channels {
@@ -391,8 +391,8 @@ mod tests {
 
   #[test]
   fn oversampling_reduces_aliasing_of_the_harmonic_curve() {
-    // Une sinusoïde de 15 kHz saturée fortement : sa troisième harmonique (45 kHz) se replie à 3 kHz
-    // sans suréchantillonnage ; le filtre de décimation l'élimine sinon.
+    // A strongly saturated 15 kHz sinusoid: its third harmonic (45 kHz) aliases down to 3 kHz
+    // without oversampling; the decimation filter removes it otherwise.
     let mut curve = [0.0; CURVE_LEN];
     for (i, value) in curve.iter_mut().enumerate() {
       let x = grid(i);

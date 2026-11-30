@@ -1,7 +1,7 @@
-//! Cœur du callback audio : deux voix (titre courant, queue de fondu) et chaîne de traitement.
+//! Core of the audio callback: two voices (current track, crossfade tail) and processing chain.
 //!
-//! Interdit ici : allocation, verrou, E/S, attente. Les voix retirées repartent par `trash` pour être
-//! libérées hors du callback.
+//! Forbidden here: allocation, locking, I/O, waiting. Removed voices leave through `trash` to be
+//! freed outside the callback.
 
 use std::collections::VecDeque;
 use std::f32::consts::FRAC_PI_2;
@@ -22,7 +22,7 @@ const MIN_TAIL_SECONDS: f32 = 0.5;
 const MIN_TAIL_GAIN: f32 = 0.01;
 const MAX_SEGMENTS: usize = 512;
 
-/// Correspondance entre échantillons écrits et position dans le titre.
+/// Mapping between written samples and position in the track.
 #[derive(Clone, Copy, Debug)]
 struct Segment {
   written: u64,
@@ -30,7 +30,7 @@ struct Segment {
   speed: f64,
 }
 
-/// État partagé entre le fil de décodage, le contrôle et le callback.
+/// State shared between the decoding thread, the control and the callback.
 pub struct VoiceShared {
   output_rate: u32,
   consumed: AtomicU64,
@@ -41,7 +41,7 @@ pub struct VoiceShared {
   drained: AtomicBool,
   starved: AtomicBool,
   failed: AtomicBool,
-  /// Jamais touché par le callback.
+  /// Never touched by the callback.
   segments: Mutex<VecDeque<Segment>>,
 }
 
@@ -61,7 +61,7 @@ impl VoiceShared {
     }
   }
 
-  /// Le fil de décodage note la position du bloc qu'il va écrire.
+  /// The decoding thread notes the position of the block it is about to write.
   pub fn record_segment(&self, written: u64, position: Duration, speed: f64) {
     if let Ok(mut segments) = self.segments.lock() {
       if segments.len() == MAX_SEGMENTS {
@@ -75,7 +75,7 @@ impl VoiceShared {
     }
   }
 
-  /// Position de lecture, d'après le nombre d'échantillons consommés par le callback.
+  /// Playback position, from the number of samples consumed by the callback.
   pub fn position(&self) -> Option<Duration> {
     let consumed = self.consumed.load(Ordering::Acquire);
     let mut segments = self.segments.lock().ok()?;
@@ -88,7 +88,7 @@ impl VoiceShared {
     Some(segment.position + Duration::from_secs_f64(seconds))
   }
 
-  /// Demande un déplacement et renvoie son numéro.
+  /// Requests a seek and returns its number.
   pub fn request_seek(&self) -> u32 {
     self
       .seek_request
@@ -96,12 +96,12 @@ impl VoiceShared {
       .wrapping_add(1)
   }
 
-  /// Numéro du dernier déplacement demandé.
+  /// Number of the last requested seek.
   pub fn seek_request_now(&self) -> u32 {
     self.seek_request.load(Ordering::Acquire)
   }
 
-  /// Le fil de décodage a déplacé le décodeur : le callback peut vider le tampon.
+  /// The decoding thread has moved the decoder: the callback may flush the buffer.
   pub fn mark_seek_decoded(&self, generation: u32) {
     if let Ok(mut segments) = self.segments.lock() {
       segments.clear();
@@ -111,7 +111,7 @@ impl VoiceShared {
     self.seek_decoded.store(generation, Ordering::Release);
   }
 
-  /// Vrai quand le callback a vidé le tampon pour ce déplacement.
+  /// True once the callback has flushed the buffer for this seek.
   pub fn seek_acknowledged(&self, generation: u32) -> bool {
     self.seek_ack.load(Ordering::Acquire) == generation
   }
@@ -120,12 +120,12 @@ impl VoiceShared {
     self.finished.store(true, Ordering::Release);
   }
 
-  /// Échantillons déjà consommés par le callback (écoutés ou vidés).
+  /// Samples already consumed by the callback (heard or flushed).
   pub fn consumed_frames(&self) -> u64 {
     self.consumed.load(Ordering::Acquire)
   }
 
-  /// Le titre n'a pas pu être ouvert.
+  /// The track could not be opened.
   pub fn mark_failed(&self) {
     self.failed.store(true, Ordering::Release);
   }
@@ -134,7 +134,7 @@ impl VoiceShared {
     self.failed.load(Ordering::Acquire)
   }
 
-  /// Vrai quand tout a été joué.
+  /// True once everything has been played.
   pub fn is_drained(&self) -> bool {
     self.drained.load(Ordering::Acquire)
   }
@@ -144,13 +144,13 @@ impl VoiceShared {
   }
 }
 
-/// Côté callback d'une voix.
+/// Callback side of a voice.
 pub struct Voice {
   consumer: Consumer<f32>,
   shared: Arc<VoiceShared>,
 }
 
-/// Crée une voix : côté écriture pour le décodage, côté lecture pour le callback.
+/// Creates a voice: write side for decoding, read side for the callback.
 pub fn voice_channel(frames: usize, output_rate: u32) -> (Producer<f32>, Voice, Arc<VoiceShared>) {
   let (producer, consumer) = rtrb::RingBuffer::new(frames * CHANNELS);
   let shared = Arc::new(VoiceShared::new(output_rate));
@@ -164,7 +164,7 @@ pub fn voice_channel(frames: usize, output_rate: u32) -> (Producer<f32>, Voice, 
   )
 }
 
-/// Commandes envoyées au callback. Aucune ne demande d'allocation à l'application.
+/// Commands sent to the callback. None requires an allocation from the application.
 pub enum MixerCommand {
   SetVoice(Voice),
   ClearVoice,
@@ -179,7 +179,7 @@ pub enum MixerCommand {
   FlushEffects,
 }
 
-/// Valeurs continues, lues à chaque bloc sans passer par la file de commandes.
+/// Continuous values, read at each block without going through the command queue.
 pub struct MixerControls {
   volume: AtomicU32,
   muted: AtomicBool,
@@ -212,7 +212,7 @@ impl MixerControls {
   }
 }
 
-/// Queue de fondu enchaîné : un second lecteur hors du graphe dans l'original.
+/// Crossfade tail: a second player outside the graph in the original.
 struct Tail {
   voice: Voice,
   elapsed_frames: f32,
@@ -222,12 +222,12 @@ struct Tail {
 
 fn retire(trash: &mut Producer<Voice>, voice: Voice) {
   if let Err(PushError::Full(voice)) = trash.push(voice) {
-    // File pleine (le contrôle vide toutes les 50 ms) : fuite préférée à une libération ici.
+    // Queue full (the control drains every 50 ms): leaking preferred over freeing here.
     std::mem::forget(voice);
   }
 }
 
-/// Lit jusqu'à `left.len()` échantillons stéréo et complète par du silence.
+/// Reads up to `left.len()` stereo samples and pads with silence.
 fn pull_voice(voice: &mut Voice, left: &mut [f32], right: &mut [f32]) -> usize {
   let frames = left.len();
   let available = voice.consumer.slots() / CHANNELS;
@@ -267,7 +267,7 @@ fn discard_all(voice: &mut Voice) {
   }
 }
 
-/// Mélange : voix courante dans la chaîne, queue de fondu à côté.
+/// Mix: current voice through the chain, crossfade tail alongside.
 pub struct Mixer {
   chain: Chain,
   commands: Consumer<MixerCommand>,
@@ -280,7 +280,7 @@ pub struct Mixer {
   master_volume: f32,
   applied_volume: (u32, bool),
   applied_normalize: u32,
-  /// Fondu d'entrée à lancer dès les premiers échantillons du titre suivant.
+  /// Fade-in to start from the first samples of the next track.
   pending_fade_in: Option<f32>,
   tail_left: Box<[f32; SCRATCH_FRAMES]>,
   tail_right: Box<[f32; SCRATCH_FRAMES]>,
@@ -387,7 +387,7 @@ impl Mixer {
     }
   }
 
-  /// Remplit la sortie stéréo.
+  /// Fills the stereo output.
   pub fn render(&mut self, left: &mut [f32], right: &mut [f32]) {
     self.apply_commands();
     self.apply_controls();
@@ -513,10 +513,7 @@ mod tests {
   }
 
   fn send(fixture: &mut Fixture, command: MixerCommand) {
-    assert!(
-      fixture.commands.push(command).is_ok(),
-      "file de commandes pleine"
-    );
+    assert!(fixture.commands.push(command).is_ok(), "command queue full");
   }
 
   fn filled_voice(value: f32, frames: usize) -> (Voice, Arc<VoiceShared>, Producer<f32>) {
@@ -586,10 +583,7 @@ mod tests {
     assert!(!shared.is_drained());
     render(&mut f, 64);
     assert!(shared.is_drained());
-    assert!(
-      !shared.is_starved(),
-      "fin de titre : pas d'attente de données"
-    );
+    assert!(!shared.is_starved(), "end of track: no waiting for data");
   }
 
   #[test]
@@ -619,7 +613,7 @@ mod tests {
     let (left, _) = render(&mut f, 64);
     assert!(
       left.iter().all(|v| *v == 0.0),
-      "ancien son coupé dès la demande"
+      "old sound cut as soon as requested"
     );
     assert!(!shared.seek_acknowledged(generation));
 
@@ -645,14 +639,14 @@ mod tests {
     assert!((left[8] - 0.25).abs() < 1e-6);
     assert!(
       f.trash.pop().is_ok(),
-      "ancienne voix récupérée hors du callback"
+      "old voice reclaimed outside the callback"
     );
   }
 
   #[test]
   fn crossfade_tail_decays_as_a_cosine_outside_the_chain() {
     let mut f = fixture();
-    // Le titre courant joue à 0,5 ; la chaîne coupe tout (muet exclu) : réverbération inutile.
+    // The current track plays at 0.5; the chain cuts everything (mute excluded): reverb useless.
     let (current, _a, _pa) = filled_voice(0.5, 48_000);
     let (next, _b, _pb) = filled_voice(0.0, 48_000);
     send(&mut f, MixerCommand::SetVoice(current));
@@ -665,13 +659,13 @@ mod tests {
     for seconds in [0.1f32, 0.25, 0.4] {
       assert!(
         (at(seconds) - expected(seconds)).abs() < 2e-3,
-        "à {seconds} s : {}",
+        "at {seconds} s: {}",
         at(seconds)
       );
     }
     let (left, _) = render(&mut f, 256);
-    assert!(left.iter().all(|v| v.abs() < 1e-6), "queue terminée");
-    assert!(f.trash.pop().is_ok(), "queue rendue au contrôle");
+    assert!(left.iter().all(|v| v.abs() < 1e-6), "tail finished");
+    assert!(f.trash.pop().is_ok(), "tail returned to the control");
   }
 
   #[test]
@@ -682,28 +676,28 @@ mod tests {
     send(&mut f, MixerCommand::SetVoice(current));
     render(&mut f, 64);
     send(&mut f, MixerCommand::Crossfade { next, seconds: 0.5 });
-    // Le fondu attend les premiers échantillons : un chargement lent ne le consomme pas.
+    // The fade waits for the first samples: a slow load does not consume it.
     render(&mut f, 4800);
     let frames = 24_000;
     for _ in 0..frames * CHANNELS {
       assert!(producer.push(1.0).is_ok());
     }
     let (left, _) = render(&mut f, frames);
-    assert!(left[0] < 0.01, "départ à {}", left[0]);
+    assert!(left[0] < 0.01, "start at {}", left[0]);
     let middle = left[(0.25 * RATE as f32) as usize];
     let want = 0.001f32.sqrt();
     assert!(
       (middle / want - 1.0).abs() < 0.05,
-      "milieu {middle} au lieu de {want}"
+      "middle {middle} instead of {want}"
     );
     assert!(
       (left[frames - 1] - 1.0).abs() < 1e-3,
-      "fin {}",
+      "end {}",
       left[frames - 1]
     );
   }
 
-  /// `app.js`, ligne 8683 : `audioEngine.fadeIn(X)`, sur toute la durée du fondu enchaîné.
+  /// `app.js`, line 8683: `audioEngine.fadeIn(X)`, over the whole crossfade duration.
   #[test]
   fn next_title_fades_in_over_the_whole_crossfade() {
     let mut f = fixture();
@@ -721,11 +715,11 @@ mod tests {
     let want = 0.001f32.sqrt();
     assert!(
       (middle / want - 1.0).abs() < 0.05,
-      "milieu {middle} au lieu de {want}"
+      "middle {middle} instead of {want}"
     );
     assert!(
       (left[frames - 1] - 1.0).abs() < 1e-3,
-      "fin {}",
+      "end {}",
       left[frames - 1]
     );
   }
@@ -739,7 +733,7 @@ mod tests {
     render(&mut f, 16);
     send(&mut f, MixerCommand::Crossfade { next, seconds: 0.1 });
     let (left, _) = render(&mut f, 12_000);
-    assert!(left[11_000] > 0.05, "toujours audible après 0,23 s");
+    assert!(left[11_000] > 0.05, "still audible after 0.23 s");
   }
 
   #[test]
@@ -773,7 +767,7 @@ mod tests {
     send(&mut f, MixerCommand::Crossfade { next, seconds: 1.0 });
     let (left, _) = render(&mut f, 64);
     assert!(left.iter().all(|v| *v == 0.0));
-    assert!(f.trash.pop().is_ok(), "voix inutile rendue immédiatement");
+    assert!(f.trash.pop().is_ok(), "unused voice returned immediately");
   }
 
   #[test]
