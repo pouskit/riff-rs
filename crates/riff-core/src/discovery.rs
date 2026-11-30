@@ -2032,11 +2032,12 @@ pub async fn recommend_vibe_tracks(
     });
   }
 
-  let mut queries = if profile
-    .get("topArtists")
-    .and_then(Value::as_array)
-    .map(|a| !a.is_empty())
-    .unwrap_or(false)
+  // Discovery mode: a search for a favorite artist only finds tracks the mode discards.
+  let mut queries = if !discovery
+    && profile
+      .get("topArtists")
+      .and_then(Value::as_array)
+      .is_some_and(|a| !a.is_empty())
   {
     build_discovery_queries(&profile)
   } else {
@@ -2056,11 +2057,16 @@ pub async fn recommend_vibe_tracks(
   for q in queries.iter().take(3) {
     let results = search_ytm_tracks(core, q, 16).await;
     for track in results {
+      let tid = track.get("id").and_then(Value::as_str).unwrap_or("");
+      let a = track.get("artist").and_then(Value::as_str).unwrap_or("");
+      let ti = track.get("title").and_then(Value::as_str).unwrap_or("");
+      let k = get_track_normalized_key(a, ti);
+      // `all_found` fills the result without scoring: a heard track or another version of it is dropped here.
       if is_candidate_avoided(&track, &avoid_keys, &avoid_artists)
-        || is_top_artist(
-          track.get("artist").and_then(Value::as_str).unwrap_or(""),
-          &top_names,
-        )
+        || is_top_artist(a, &top_names)
+        || heard_ids.contains(tid)
+        || (!k.is_empty() && heard_keys.contains(&k))
+        || heard_bases.contains(&base_track_key(a, ti))
       {
         continue;
       }

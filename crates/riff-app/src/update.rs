@@ -623,8 +623,8 @@ impl App {
     vec![Effect::PrepareAutoplay { artists, payload }]
   }
 
-  /// `buildAutoplayCandidates` : la lecture auto ne repropose ni la file, ni l'historique récent, ni un titre aimé ou
-  /// bloqué.
+  /// `buildAutoplayCandidates`: autoplay never proposes the queue, the recent history, a blocked track, a liked
+  /// track or another version of it (radio edit, live).
   fn usable_autoplay(&self, found: Vec<Track>) -> Vec<Track> {
     let platform = &self.data.platform;
     let key_of = |track: &Track| {
@@ -633,6 +633,13 @@ impl App {
         track.title.as_deref().unwrap_or(""),
       )
     };
+    let work_of = |track: &Track| {
+      base_track_key(
+        track.artist.as_deref().unwrap_or(""),
+        track.title.as_deref().unwrap_or(""),
+      )
+    };
+    let liked_works: HashSet<String> = self.data.favorites.iter().map(work_of).collect();
     let known = self
       .player
       .queue
@@ -653,6 +660,7 @@ impl App {
           .as_deref()
           .is_some_and(|title| !title.is_empty())
           && !self.data.is_blocked(track)
+          && !liked_works.contains(&work_of(track))
           && ids.insert(track.canonical_id(platform))
           && keys.insert(key_of(track))
       })
