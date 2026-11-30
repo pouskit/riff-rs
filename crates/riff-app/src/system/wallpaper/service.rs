@@ -13,7 +13,8 @@ use super::scheduler::FadeScheduler;
 use super::win32::{
   DesktopCaptureCapability, DualOverlaySession, FadeRunParams, FadeTransition, IconMask, Rect,
   capture_icon_mask, compute_layout, desktop_capture_capability, get_wallpaper,
-  get_wallpaper_style, is_desktop_obscured, set_wallpaper_raw, set_wallpaper_style,
+  get_wallpaper_style, is_desktop_obscured, pump_thread_messages, set_wallpaper_raw,
+  set_wallpaper_style,
 };
 use crate::backend::Backend;
 use crate::images;
@@ -30,6 +31,7 @@ const TICK_INTERVAL: Duration = Duration::from_millis(50);
 const LAYOUT_REFRESH_INTERVAL: Duration = Duration::from_secs(5);
 const ICON_MASK_REFRESH_INTERVAL: Duration = Duration::from_secs(5);
 const OVERLAY_IDLE_RELEASE: Duration = Duration::from_secs(8);
+const COMMIT_WAIT_PUMP_INTERVAL: Duration = Duration::from_millis(5);
 const COMMIT_SETTLE_DELAY: Duration = Duration::from_millis(120);
 const SPAM_THRESHOLD: Duration = Duration::from_millis(80);
 const SPAM_SETTLE: Duration = Duration::from_millis(40);
@@ -203,7 +205,9 @@ impl WallpaperCommitter {
     })
   }
 
-  fn cancel_pending_and_wait_idle(&self) {
+  /// Waits for an in-flight commit. `pump` runs between waits because the commit's
+  /// `SPIF_SENDCHANGE` broadcast blocks until this thread's windows handle sent messages.
+  fn cancel_pending_and_wait_idle(&self, pump: impl Fn()) {
     let (lock, cvar) = &*self.shared;
     let Ok(mut state) = lock.lock() else {
       return;
@@ -211,7 +215,16 @@ impl WallpaperCommitter {
     state.pending = None;
     cvar.notify_all();
     while state.in_progress {
-      let Ok(guard) = cvar.wait(state) else {
+      // Pump without the lock: a dispatched message must never run under it.
+      drop(state);
+      pump();
+      let Ok(guard) = lock.lock() else {
+        return;
+      };
+      if !guard.in_progress {
+        return;
+      }
+      let Ok((guard, _)) = cvar.wait_timeout(guard, COMMIT_WAIT_PUMP_INTERVAL) else {
         return;
       };
       state = guard;
@@ -902,7 +915,7 @@ impl WallpaperService {
       dual.hide();
     }
     if let Some(committer) = &self.committer {
-      committer.cancel_pending_and_wait_idle();
+      committer.cancel_pending_and_wait_idle(pump_thread_messages);
     }
 
     let params = self.config.render_params();
@@ -1101,7 +1114,7 @@ impl WallpaperService {
         dual.hide();
       }
       if let Some(committer) = &self.committer {
-        committer.cancel_pending_and_wait_idle();
+        committer.cancel_pending_and_wait_idle(pump_thread_messages);
       }
       self.cancel_schedule(Some("no active track"));
     }
@@ -1120,7 +1133,7 @@ impl WallpaperService {
       dual.hide();
     }
     if let Some(committer) = &self.committer {
-      committer.cancel_pending_and_wait_idle();
+      committer.cancel_pending_and_wait_idle(pump_thread_messages);
     }
     self.current = None;
     self.next_candidate = None;
@@ -1300,7 +1313,7 @@ impl WallpaperService {
       dual.hide();
     }
     if let Some(committer) = &self.committer {
-      committer.cancel_pending_and_wait_idle();
+      committer.cancel_pending_and_wait_idle(pump_thread_messages);
     }
     if self.enabled {
       self.restore_original();
@@ -1328,6 +1341,9 @@ impl WallpaperService {
           Err(_) => break,
         }
       };
+      // Overlay windows outlive transitions: deliver sent messages (WM_SETTINGCHANGE
+      // broadcasts) on every existing wake-up.
+      pump_thread_messages();
 
       let mut latest_state: Option<(
         WallpaperSyncConfig,
@@ -1502,5 +1518,40 @@ mod tests {
       None,
       0.43
     ));
+  }
+
+  #[test]
+  fn cancel_pending_and_wait_idle_pumps_while_commit_is_in_progress() {
+    let shared = Arc::new((
+      Mutex::new(CommitterState {
+        in_progress: true,
+        ..CommitterState::default()
+      }),
+      Condvar::new(),
+    ));
+    let committer = WallpaperCommitter {
+      shared: Arc::clone(&shared),
+      join: None,
+    };
+    let pumped = Arc::new(AtomicBool::new(false));
+    // Models SystemParametersInfoW: it returns only once the waiter pumps messages.
+    let helper = {
+      let shared = Arc::clone(&shared);
+      let pumped = Arc::clone(&pumped);
+      std::thread::spawn(move || {
+        let deadline = Instant::now() + Duration::from_secs(2);
+        while !pumped.load(Ordering::Acquire) && Instant::now() < deadline {
+          std::thread::sleep(Duration::from_millis(1));
+        }
+        let (lock, cvar) = &*shared;
+        if let Ok(mut state) = lock.lock() {
+          state.in_progress = false;
+          cvar.notify_all();
+        }
+      })
+    };
+    committer.cancel_pending_and_wait_idle(|| pumped.store(true, Ordering::Release));
+    assert!(pumped.load(Ordering::Acquire));
+    assert!(helper.join().is_ok());
   }
 }
