@@ -1,7 +1,7 @@
-//! Linux : NON COMPILÉ sur la machine de développement (Windows seul), à vérifier par la CI.
-//! Zone de notification par le protocole StatusNotifierItem (`tray-icon`, option `ksni`), session MPRIS par `souvlaki`
-//! (zbus, sans libdbus), raccourcis globaux par `global-hotkey` (X11 seulement, rien sous Wayland pur).
-//! Aucun de ces trois ne demande de boucle de messages : le fil se contente d'attendre les demandes.
+//! Linux: NOT COMPILED on the development machine (Windows only), to be checked by CI.
+//! Notification area via the StatusNotifierItem protocol (`tray-icon`, `ksni` option), MPRIS session via `souvlaki`
+//! (zbus, without libdbus), global shortcuts via `global-hotkey` (X11 only, nothing under pure Wayland).
+//! None of these three needs a message loop: the thread only waits for requests.
 
 use crate::system::host::{Core, Host, HostInit, HostRequest, Report};
 use crate::system::{SystemEvent, hotkeys, tray::Tray};
@@ -28,7 +28,7 @@ fn register_hotkeys(manager: &GlobalHotKeyManager, report: &Report) {
   let mut failed = Vec::new();
   for (hotkey, _) in hotkeys::bindings() {
     if let Err(error) = manager.register(hotkey) {
-      tracing::warn!(%error, shortcut = %hotkeys::describe(&hotkey), "raccourci global refusé");
+      tracing::warn!(%error, shortcut = %hotkeys::describe(&hotkey), "global shortcut rejected");
       failed.push(hotkeys::describe(&hotkey));
     }
   }
@@ -72,7 +72,7 @@ fn run(
     .tray_active
     .store(tray.is_some(), std::sync::atomic::Ordering::Relaxed);
   let mut core = Core::new(events.clone(), Arc::clone(report), init.media_session);
-  // MPRIS n'a pas besoin de fenêtre : la session s'ouvre dès le départ si elle est voulue.
+  // MPRIS needs no window: the session opens from the start if wanted.
   core.apply(HostRequest::MediaSession {
     enabled: init.media_session,
     hwnd: None,

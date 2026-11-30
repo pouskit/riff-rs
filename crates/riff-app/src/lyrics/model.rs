@@ -1,4 +1,4 @@
-//! Modèle de paroles : réponses de `/api/lyrics` et `/api/lyrics-words`, ligne et mot actifs selon la position.
+//! Lyrics model: responses of `/api/lyrics` and `/api/lyrics-words`, active line and word by position.
 //! Port de `loadSyncedLyrics`, `parseEnhancedLrcWords`, `getLineStartTime`, `updateSyncedLyricsHighlight`,
 //! `computeEstimatedWordIndex` et `updateActiveGradient` (`app.js`).
 
@@ -7,34 +7,35 @@ use serde::Deserialize;
 use serde_json::Value;
 use std::sync::LazyLock;
 
-/// Une ligne sans temps a un temps négatif, comme dans Riff.
+/// A line without time has a negative time, as in Riff.
 const NO_TIME: f64 = -1.0;
-/// Paroles personnalisées : avance de lecture, et avance de la première ligne (`CUSTOM_SHIFT_LEAD_SECONDS`).
+/// Custom lyrics: playback lead, and lead of the first line (`CUSTOM_SHIFT_LEAD_SECONDS`).
 const CUSTOM_LOOK_AHEAD: f64 = 0.25;
 const CUSTOM_SHIFT_LEAD: f64 = 4.0;
 const DEFAULT_LINE_SECONDS: f64 = 4.0;
 const GAP_MIN_SECONDS: f64 = 6.0;
 
 static LRC_LINE: LazyLock<Regex> =
-  LazyLock::new(|| Regex::new(r"\[(\d+):(\d+(?:\.\d+)?)\](.*)").expect("motif valide"));
+  LazyLock::new(|| Regex::new(r"\[(\d+):(\d+(?:\.\d+)?)\](.*)").expect("valid pattern"));
 static BRACKETS: LazyLock<Regex> =
-  LazyLock::new(|| Regex::new(r"\[[^\]]*\]").expect("motif valide"));
+  LazyLock::new(|| Regex::new(r"\[[^\]]*\]").expect("valid pattern"));
 static KEPT_BRACKET: LazyLock<Regex> = LazyLock::new(|| {
-  Regex::new(r"(?i-u)^(?:\d+:\d+|instrumental|music|intro|outro|solo)\b").expect("motif valide")
+  Regex::new(r"(?i-u)^(?:\d+:\d+|instrumental|music|intro|outro|solo)\b").expect("valid pattern")
 });
 static GAP_SYMBOLS: LazyLock<Regex> =
-  LazyLock::new(|| Regex::new(r"^[\s♪♫\-–—.]*$").expect("motif valide"));
+  LazyLock::new(|| Regex::new(r"^[\s♪♫\-–—.]*$").expect("valid pattern"));
 static GAP_WORD: LazyLock<Regex> = LazyLock::new(|| {
   Regex::new(r"(?i)^[\(\[]?\s*(?:instrumental|music|intro|outro|solo|interlude|break)\s*[\)\]]?$")
-    .expect("motif valide")
+    .expect("valid pattern")
 });
-static TAG: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"<[^>]+>").expect("motif valide"));
-static PAREN: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\(([^)]+)\)").expect("motif valide"));
-static SPACES: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\s{2,}").expect("motif valide"));
+static TAG: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"<[^>]+>").expect("valid pattern"));
+static PAREN: LazyLock<Regex> =
+  LazyLock::new(|| Regex::new(r"\(([^)]+)\)").expect("valid pattern"));
+static SPACES: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\s{2,}").expect("valid pattern"));
 static WORD_TAG: LazyLock<Regex> =
-  LazyLock::new(|| Regex::new(r"<(\d+):(\d+(?:\.\d+)?)>").expect("motif valide"));
+  LazyLock::new(|| Regex::new(r"<(\d+):(\d+(?:\.\d+)?)>").expect("valid pattern"));
 
-/// Un mot chronométré.
+/// A timed word.
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 pub struct Word {
   #[serde(alias = "word")]
@@ -49,7 +50,7 @@ const fn no_end() -> f64 {
   f64::NAN
 }
 
-/// Une ligne de paroles.
+/// A lyrics line.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct Line {
   pub time: f64,
@@ -68,7 +69,7 @@ impl Line {
   }
 }
 
-/// État d'un mot : classes `past-word`, `active-word` et aucune de Riff.
+/// Word state: `past-word` and `active-word` classes, and none, as in Riff.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WordState {
   Past,
@@ -76,7 +77,7 @@ pub enum WordState {
   Future,
 }
 
-/// Paroles d'un titre.
+/// Lyrics of a track.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct Lyrics {
   pub lines: Vec<Line>,
@@ -101,7 +102,7 @@ fn is_gap_text(text: &str) -> bool {
   GAP_SYMBOLS.is_match(text) || GAP_WORD.is_match(text)
 }
 
-/// `parseEnhancedLrcWords` : un mot par balise `<mm:ss.xx>`, le suivant ou la fin de ligne le termine.
+/// `parseEnhancedLrcWords`: one word per `<mm:ss.xx>` tag, ended by the next tag or the end of the line.
 #[must_use]
 pub fn parse_enhanced_words(line: &str, line_end: f64) -> Vec<Word> {
   let tags: Vec<(f64, usize, usize)> = WORD_TAG
@@ -176,7 +177,7 @@ fn parse_raw_lines(raw: &str) -> Vec<Line> {
   parsed
 }
 
-/// Fin estimée d'une ligne pour détecter un blanc : fin de son dernier mot, sinon quatre secondes.
+/// Estimated end of a line to detect a gap: end of its last word, otherwise four seconds.
 fn estimated_end(line: &Line) -> f64 {
   line
     .words
@@ -213,7 +214,7 @@ fn insert_gaps(parsed: Vec<Line>) -> Vec<Line> {
 }
 
 impl Lyrics {
-  /// Analyse le texte de `/api/lyrics`.
+  /// Parses the text of `/api/lyrics`.
   #[must_use]
   pub fn parse(raw: &str, is_custom: bool) -> Self {
     let parsed = parse_raw_lines(raw);
@@ -225,7 +226,7 @@ impl Lyrics {
     Self { lines, is_custom }
   }
 
-  /// Analyse la réponse JSON de `/api/lyrics`. `None` : pas de paroles (échec, instrumental ou texte vide).
+  /// Parses the JSON response of `/api/lyrics`. `None`: no lyrics (failure, instrumental or empty text).
   #[must_use]
   pub fn from_reply(reply: &Value) -> Option<Self> {
     if reply.get("success").and_then(Value::as_bool) != Some(true) {
@@ -243,13 +244,13 @@ impl Lyrics {
     (!lyrics.lines.is_empty()).then_some(lyrics)
   }
 
-  /// Au moins une ligne a un temps.
+  /// At least one line has a time.
   #[must_use]
   pub fn is_synced(&self) -> bool {
     self.lines.iter().any(|line| line.time >= 0.0)
   }
 
-  /// `getLineStartTime` : les lignes personnalisées commencent au temps de la ligne précédente.
+  /// `getLineStartTime`: custom lines start at the time of the previous line.
   #[must_use]
   pub fn line_start(&self, index: usize) -> f64 {
     let Some(line) = self.lines.get(index) else {
@@ -280,7 +281,7 @@ impl Lyrics {
       .unwrap_or(start + DEFAULT_LINE_SECONDS)
   }
 
-  /// Position utilisée pour chercher la ligne.
+  /// Position used to look up the line.
   #[must_use]
   pub fn match_time(&self, position: f64) -> f64 {
     if self.is_custom {
@@ -290,7 +291,7 @@ impl Lyrics {
     }
   }
 
-  /// Ligne active. Riff parcourt les lignes chronométrées dans leur ordre et prend la première qui contient la position.
+  /// Active line. Riff walks the timed lines in order and takes the first one that contains the position.
   #[must_use]
   pub fn active_line(&self, position: f64) -> Option<usize> {
     let time = self.match_time(position);
@@ -320,7 +321,7 @@ impl Lyrics {
     (raw - breath).max(0.38)
   }
 
-  /// `computeEstimatedWordIndex` : mot actif d'une ligne sans mots chronométrés, ou le nombre de mots en fin de ligne.
+  /// `computeEstimatedWordIndex`: active word of a line without timed words, or the word count at the end of the line.
   #[must_use]
   pub fn estimated_word(&self, tokens: &[&str], match_time: f64, index: usize) -> usize {
     if tokens.is_empty() {
@@ -340,7 +341,7 @@ impl Lyrics {
       .enumerate()
       .map(|(rank, token)| {
         let text = token.trim();
-        // `.length` compte les unités UTF-16 en JS.
+        // `.length` counts UTF-16 units in JS.
         let mut weight = (text.encode_utf16().count() as f64 * 0.45).max(1.2);
         if text.ends_with([',', ';', ':', '、', '，']) {
           weight += 1.65;
@@ -364,7 +365,7 @@ impl Lyrics {
     last
   }
 
-  /// États des mots de la ligne active : mode « words ». Le temps des mots chronométrés n'a pas l'avance des paroles personnalisées.
+  /// Word states of the active line: `words` mode. Timed words do not get the lead of custom lyrics.
   #[must_use]
   pub fn word_states(&self, index: usize, position: f64) -> Vec<WordState> {
     let Some(line) = self.lines.get(index) else {
@@ -402,7 +403,7 @@ impl Lyrics {
       .collect()
   }
 
-  /// `updateActiveGradient` : part remplie de la ligne, de 0 à 1, mesurée en caractères.
+  /// `updateActiveGradient`: filled share of the line, from 0 to 1, measured in characters.
   #[must_use]
   pub fn gradient_fill(&self, index: usize, position: f64) -> f32 {
     let Some(line) = self.lines.get(index) else {
@@ -451,7 +452,7 @@ impl Lyrics {
     (((rank as f64 + inside) / count as f64).clamp(0.0, 1.0)) as f32
   }
 
-  /// Fusionne les mots de `/api/lyrics-words`. Port de `fetchAndUpgradeWords` : `true` si les paroles ont changé.
+  /// Merges the words of `/api/lyrics-words`. Port of `fetchAndUpgradeWords`: `true` if the lyrics changed.
   pub fn merge_words(&mut self, reply: &Value) -> bool {
     let Some(lines) = word_lines(reply) else {
       return false;
@@ -592,8 +593,8 @@ fn char_weight(ch: char) -> f64 {
 }
 
 static PUNCTUATION: LazyLock<Regex> =
-  LazyLock::new(|| Regex::new(r"^\p{P}$").expect("motif valide"));
-static MARK: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^\p{M}$").expect("motif valide"));
+  LazyLock::new(|| Regex::new(r"^\p{P}$").expect("valid pattern"));
+static MARK: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^\p{M}$").expect("valid pattern"));
 
 fn is_punctuation(ch: char) -> bool {
   let mut buffer = [0; 4];
@@ -605,7 +606,7 @@ fn is_mark(ch: char) -> bool {
   MARK.is_match(ch.encode_utf8(&mut buffer))
 }
 
-/// `splitLyricParensToEnd` : le texte, les parenthèses reportées à la fin et leur place dans la ligne.
+/// `splitLyricParensToEnd`: the text, the parentheses moved to the end and their place in the line.
 #[derive(Debug, Clone, PartialEq)]
 pub struct GradientText {
   pub main: String,
@@ -626,7 +627,7 @@ pub fn split_parens(text: &str) -> GradientText {
   let mut joined = String::with_capacity(line.len());
   let mut cursor = 0;
   for caps in PAREN.captures_iter(line) {
-    let whole = caps.get(0).expect("groupe 0");
+    let whole = caps.get(0).expect("group 0");
     joined.push_str(&line[cursor..whole.start()]);
     joined.push(' ');
     cursor = whole.end();
@@ -691,8 +692,8 @@ mod tests {
 
   #[test]
   fn a_line_only_in_parentheses_stays_as_it_is() {
-    let split = split_parens("(tout)");
-    assert_eq!(split.main, "(tout)");
+    let split = split_parens("(all)");
+    assert_eq!(split.main, "(all)");
     assert_eq!(split.paren, "");
     assert_eq!((split.start_ratio, split.end_ratio), (0.7, 1.0));
   }
@@ -708,9 +709,9 @@ mod tests {
   #[test]
   fn the_ratios_stay_in_the_bounds_of_riff() {
     let split = split_parens("(aaaaaaaaaaaaaaaaaaaa) b");
-    assert_eq!(split.start_ratio, 0.05, "début borné");
+    assert_eq!(split.start_ratio, 0.05, "start clamped");
     let split = split_parens("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaa (b)");
-    assert_eq!(split.start_ratio, 0.85, "début borné");
+    assert_eq!(split.start_ratio, 0.85, "start clamped");
     assert_eq!(split.end_ratio, 1.0);
   }
 
@@ -902,7 +903,7 @@ mod tests {
   #[test]
   fn estimated_words_are_weighted_by_length_and_punctuation() {
     let lyrics = Lyrics::parse("[00:00.00]a bb cc\n[00:09.00]next", false);
-    // Durée 9 - 0,45 = 8,55 ; poids 1,2 / 1,2 / 1,2 + 0,65, soit des fins de mot à 2,41 et 4,83.
+    // Duration 9 - 0.45 = 8.55; weights 1.2 / 1.2 / 1.2 + 0.65, so word ends at 2.41 and 4.83.
     let tokens = ["a", "bb", "cc"];
     assert_eq!(lyrics.estimated_word(&tokens, 0.0, 0), 0);
     assert_eq!(lyrics.estimated_word(&tokens, 2.4, 0), 0);
@@ -937,7 +938,7 @@ mod tests {
     let mut previous = 0.0;
     for step in 0..40 {
       let fill = lyrics.gradient_fill(1, 10.0 + f64::from(step) * 0.1);
-      assert!(fill >= previous, "pas {step} : {fill} < {previous}");
+      assert!(fill >= previous, "step {step}: {fill} < {previous}");
       previous = fill;
     }
   }
@@ -974,7 +975,7 @@ mod tests {
     let lines: Vec<Value> = (0..8).map(|rank| json!({ "start": rank, "text": format!("line {rank}"), "words": [{ "text": "line", "start": rank, "end": rank }] })).collect();
     assert!(
       !lyrics.merge_words(&json!({ "success": true, "lines": lines })),
-      "écart de 20 %, 80 % de lignes reconnues"
+      "deviation of 20 %, 80 % of lines recognized"
     );
     assert!(lyrics.lines[0].words.is_empty());
   }

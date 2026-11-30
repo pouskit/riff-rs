@@ -1,4 +1,4 @@
-//! Réglages de l'intégration système : raccourcis globaux et raccourcis du Menu Démarrer.
+//! System integration settings: global shortcuts and Start menu shortcuts.
 
 use crate::app::{App, Message};
 use crate::system::update_install::{self, InstallState};
@@ -8,7 +8,7 @@ use crate::widgets::button::text_button;
 use iced::Element;
 use iced::widget::{column, text};
 
-/// Raccourcis globaux et ceux que le système a refusés (déjà pris par un autre programme).
+/// Global shortcuts and those the system rejected (already taken by another program).
 #[must_use]
 pub fn shortcuts_panel(app: &App) -> Element<'_, Message> {
   let mut list = column![].spacing(4);
@@ -38,7 +38,7 @@ pub fn shortcuts_panel(app: &App) -> Element<'_, Message> {
   list.into()
 }
 
-/// Raccourcis du Menu Démarrer et du Bureau : état.
+/// Start menu and Desktop shortcuts: state.
 #[must_use]
 pub fn launcher_panel(app: &App) -> Element<'_, Message> {
   let info = launcher::info();
@@ -63,7 +63,7 @@ pub fn launcher_panel(app: &App) -> Element<'_, Message> {
   content.into()
 }
 
-/// Version du programme et vérification de mise à jour, sur clic seulement.
+/// Program version and update check, on click only.
 #[must_use]
 pub fn version_panel(app: &App) -> Element<'_, Message> {
   let mut content = column![text(env!("CARGO_PKG_VERSION")).size(13)].spacing(8);

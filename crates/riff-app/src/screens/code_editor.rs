@@ -1,7 +1,7 @@
-//! Fenêtre de l'éditeur de code : coloration, barre d'état (ligne, colonne), recherche, enregistrement.
+//! Code editor window: highlighting, status bar (line, column), search, save.
 //!
-//! Pas de colonne de numéros de ligne : l'API publique de `text_editor` (iced 0.14.0) ne donne pas son
-//! défilement, la colonne ne pourrait pas le suivre. La barre d'état donne la position du curseur.
+//! No line number column: the public API of `text_editor` (iced 0.14.0) does not give its
+//! scrolling, the column could not follow it. The status bar gives the cursor position.
 
 use crate::app::{App, Message};
 use crate::code_editor::{CodeEditor, EditorMessage};
@@ -22,7 +22,7 @@ fn send(message: EditorMessage) -> Message {
   Message::Editor(message)
 }
 
-/// Ctrl+S enregistre, Ctrl+F ouvre la recherche, Échap demande la fermeture ; le reste suit iced.
+/// Ctrl+S saves, Ctrl+F opens search, Escape asks to close; the rest follows iced.
 fn binding(press: KeyPress) -> Option<Binding<Message>> {
   if !matches!(press.status, Status::Focused { .. }) {
     return None;
@@ -76,7 +76,7 @@ fn find_bar<'a>(app: &'a App, editor: &'a CodeEditor) -> Element<'a, Message> {
   .into()
 }
 
-/// Superposition de l'éditeur, s'il est ouvert.
+/// Overlay of the editor, if it is open.
 #[must_use]
 pub fn view(app: &App) -> Option<Element<'_, Message>> {
   let editor = app.ui.editor.as_ref()?;

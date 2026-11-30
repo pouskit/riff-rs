@@ -1,5 +1,5 @@
-//! Canal local de l'utilisateur : verrou d'instance unique, « montre-toi » et flux des paroles.
-//! Tube nommé sous Windows (limité à l'utilisateur, clients distants refusés), socket Unix ailleurs. Jamais de TCP.
+//! User's local channel: single-instance lock, "show yourself" and lyrics stream.
+//! Named pipe on Windows (limited to the user, remote clients rejected), Unix socket elsewhere. Never TCP.
 
 use super::platform;
 use super::protocol::{
@@ -15,21 +15,21 @@ use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 use tokio::sync::{Semaphore, mpsc, watch};
 use tokio::task::JoinHandle;
 
-/// Variable d'environnement qui remplace le nom du canal (essais : jamais le canal d'une vraie instance).
+/// Environment variable that replaces the channel name (tests: never the channel of a real instance).
 pub const NAME_OVERRIDE_ENV: &str = "RIFF_IPC_NAME";
-/// Clients servis en même temps. Les suivants sont déconnectés.
+/// Clients served at the same time. Later ones are disconnected.
 const MAX_CLIENTS: usize = 16;
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(2);
 const WRITE_TIMEOUT: Duration = Duration::from_secs(5);
 
-/// Nom du canal : `RIFF_IPC_NAME` s'il est défini, sinon `riff-rs-<identifiant de l'utilisateur>`.
+/// Channel name: `RIFF_IPC_NAME` if set, otherwise `riff-rs-<user identifier>`.
 #[must_use]
 pub fn channel_name() -> String {
   let overridden = std::env::var(NAME_OVERRIDE_ENV).ok();
   name_for(&platform::user_id(), overridden.as_deref())
 }
 
-/// Nom construit à partir de l'utilisateur et d'un remplacement éventuel. Seuls `[A-Za-z0-9_-]` sont gardés.
+/// Name built from the user and an optional override. Only `[A-Za-z0-9_-]` are kept.
 #[must_use]
 pub fn name_for(user: &str, overridden: Option<&str>) -> String {
   let clean = |text: &str| -> String {
@@ -64,7 +64,7 @@ fn local_name(label: &str) -> io::Result<Name<'static>> {
   }
 }
 
-/// Moitié d'un flux partagé : `&Stream` lit et écrit, ce qui remplace `split`, déprécié.
+/// Half of a shared stream: `&Stream` reads and writes, which replaces the deprecated `split`.
 pub struct Half(Arc<Stream>);
 
 fn halves(stream: Stream) -> (Half, Half) {
@@ -106,16 +106,16 @@ impl tokio::io::AsyncWrite for Half {
   }
 }
 
-/// Résultat de la tentative de prise du canal.
+/// Result of the attempt to take the channel.
 pub enum Claim {
-  /// Cette instance est la première : elle sert le canal.
+  /// This instance is the first: it serves the channel.
   Primary(Server),
-  /// Une instance répond déjà sur le canal.
+  /// An instance already answers on the channel.
   Existing,
 }
 
-/// Prend le canal : se connecte d'abord, crée ensuite. Sous Windows, une création qui échoue pour cause de
-/// premier tube déjà pris ressemble à un refus d'accès, d'où cette séquence et la seconde connexion.
+/// Takes the channel: connects first, creates afterwards. On Windows, a creation that fails because of
+/// an already taken first pipe looks like an access denial, hence this sequence and the second connection.
 pub async fn claim(label: &str, shows: mpsc::UnboundedSender<Vec<PathBuf>>) -> io::Result<Claim> {
   claim_with(label, shows, READ_TIMEOUT).await
 }
@@ -162,7 +162,7 @@ fn create_listener(label: &str) -> io::Result<interprocess::local_socket::tokio:
   options.create_tokio()
 }
 
-/// Serveur du canal : ses tâches s'arrêtent quand il est détruit.
+/// Channel server: its tasks stop when it is dropped.
 pub struct Server {
   lyrics: watch::Sender<LyricsState>,
   task: JoinHandle<()>,
@@ -192,7 +192,7 @@ impl Server {
     }
   }
 
-  /// Publie l'état des paroles ; les clients connectés le reçoivent s'il a changé.
+  /// Publishes the lyrics state; connected clients receive it if it changed.
   pub fn publish(&self, state: LyricsState) {
     self.lyrics.send_if_modified(|current| {
       let changed = *current != state;
@@ -216,13 +216,13 @@ async fn accept_loop(listener: interprocess::local_socket::tokio::Listener, shar
     let stream = match listener.accept().await {
       Ok(stream) => stream,
       Err(error) => {
-        tracing::warn!(%error, "connexion refusée par le canal local");
+        tracing::warn!(%error, "connection rejected by the local channel");
         tokio::time::sleep(Duration::from_millis(100)).await;
         continue;
       }
     };
     let Ok(slot) = Arc::clone(&slots).try_acquire_owned() else {
-      tracing::warn!("trop de clients sur le canal local, connexion fermée");
+      tracing::warn!("too many clients on the local channel, connection closed");
       continue;
     };
     let shared = Arc::clone(&shared);
@@ -253,7 +253,7 @@ async fn handle(stream: Stream, shared: &Shared) {
     }
     Ok(Request::Lyrics) => stream_lyrics(&mut reader, &mut writer, shared.lyrics.clone()).await,
     Err(error) => {
-      tracing::debug!(%error, "requête du canal local refusée");
+      tracing::debug!(%error, "local channel request rejected");
       write_line(&mut writer, &Reply::refused(&error)).await;
     }
   }
@@ -272,7 +272,7 @@ where
   matches!(tokio::time::timeout(WRITE_TIMEOUT, write).await, Ok(Ok(())))
 }
 
-/// Envoie l'état courant, puis chaque changement, jusqu'à la déconnexion du client ou la fin du serveur.
+/// Sends the current state, then each change, until the client disconnects or the server ends.
 async fn stream_lyrics<R, W>(
   reader: &mut R,
   writer: &mut W,
@@ -297,7 +297,7 @@ async fn stream_lyrics<R, W>(
           return;
         }
       }
-      // Le client n'envoie plus rien après sa requête : toute lecture qui rend la main signifie qu'il est parti.
+      // The client sends nothing after its request: any read that returns means it has left.
       read = reader.read(&mut probe) => {
         if !matches!(read, Ok(n) if n > 0) {
           return;
@@ -307,7 +307,7 @@ async fn stream_lyrics<R, W>(
   }
 }
 
-/// Erreur d'un client du canal.
+/// Error of a channel client.
 #[derive(Debug, thiserror::Error)]
 pub enum ClientError {
   #[error("no running Riff on the local channel: {0}")]
@@ -320,7 +320,7 @@ pub enum ClientError {
   Io(io::Error),
 }
 
-/// Seconde instance : demande à la première de se montrer et d'ouvrir les fichiers donnés.
+/// Second instance: asks the first one to show itself and open the given files.
 pub async fn notify_show(label: &str, paths: Vec<String>) -> Result<(), ClientError> {
   let stream = connect(label).await.map_err(ClientError::Unreachable)?;
   let (reader, mut writer) = halves(stream);
@@ -342,14 +342,14 @@ pub async fn notify_show(label: &str, paths: Vec<String>) -> Result<(), ClientEr
   }
 }
 
-/// Abonné au flux des paroles (`riff lyrics`).
+/// Subscriber to the lyrics stream (`riff lyrics`).
 pub struct LyricsClient {
   lines: BufReader<Half>,
   _writer: Half,
 }
 
 impl LyricsClient {
-  /// Se connecte et s'abonne. Le premier état arrive aussitôt.
+  /// Connects and subscribes. The first state arrives right away.
   pub async fn connect(label: &str) -> Result<Self, ClientError> {
     let stream = connect(label).await.map_err(ClientError::Unreachable)?;
     let (reader, mut writer) = halves(stream);
@@ -362,7 +362,7 @@ impl LyricsClient {
     })
   }
 
-  /// Prochain état, `None` quand le serveur ferme le canal.
+  /// Next state, `None` when the server closes the channel.
   pub async fn next(&mut self) -> Result<Option<LyricsState>, ClientError> {
     let mut line = Vec::new();
     let mut limited = (&mut self.lines).take(super::protocol::MAX_LINE as u64 + 1);
@@ -412,7 +412,7 @@ mod tests {
     let (tx, rx) = mpsc::unbounded_channel();
     match claim_with(label, tx, deadline).await.expect("claim") {
       Claim::Primary(server) => (server, rx),
-      Claim::Existing => panic!("le nom {label} était déjà pris"),
+      Claim::Existing => panic!("the name {label} was already taken"),
     }
   }
 
@@ -561,8 +561,8 @@ mod tests {
     let label = unique();
     let (_server, _rx) = primary(&label, SHORT).await;
     let dacl = platform::windows::dacl_of_pipe(&label).expect("security descriptor");
-    // Comparaison binaire : la conversion SDDL réécrit certains SID en alias (`LA`, ...).
-    // GENERIC_ALL est traduit par le noyau en FILE_ALL_ACCESS.
+    // Binary comparison: the SDDL conversion rewrites some SIDs as aliases (`LA`, ...).
+    // GENERIC_ALL is translated by the kernel to FILE_ALL_ACCESS.
     assert!(dacl.protected, "{dacl:?}");
     assert_eq!(dacl.ace_count, 1, "{dacl:?}");
     assert_eq!(dacl.ace_type, 0, "{dacl:?}");

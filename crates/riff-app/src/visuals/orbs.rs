@@ -1,7 +1,7 @@
-//! Orbes du fond de la vue plein écran (`.tvk-ambient-blob.b1-b4`, `tvkOrbit1-4`, `styles.css:6323-6384`) : quatre ellipses de la
-//! pochette qui dérivent sur l'horloge de `App`. Le flou du conteneur (`filter: blur`) est précalculé dans chaque orbe
-//! (`visuals::blur`) : iced ne floute pas un calque, et un flou refait à chaque image coûterait trop. Le dessin reçoit le temps
-//! écoulé, jamais une horloge propre : le banc rend n'importe quel instant.
+//! Background orbs of the full-screen view (`.tvk-ambient-blob.b1-b4`, `tvkOrbit1-4`, `styles.css:6323-6384`): four ellipses of the
+//! cover that drift on the `App` clock. The container blur (`filter: blur`) is precomputed in each orb
+//! (`visuals::blur`): iced does not blur a layer, and a blur redone at each frame would cost too much. The drawing receives the elapsed
+//! time, never a clock of its own: the bench renders any instant.
 
 use super::blur::AMBIENT_WIDTH;
 use super::state::{Layer, bezier_ease, crossfade_opacities};
@@ -12,9 +12,9 @@ use iced::widget::canvas::{self, Frame, Geometry, Image};
 use iced::widget::image::{FilterMethod, Handle};
 use iced::{Radians, Rectangle, Renderer, Size, Theme, Vector, mouse};
 
-/// Image clé de `orb` à `seconds` d'animation. `ease-in-out infinite alternate` : l'itération paire va de 0 à 100 %, l'impaire revient
-/// de 100 à 0 % ; la courbe s'applique à chaque segment entre deux images clés (`@keyframes` CSS), puis `translate3d`, `scale` et
-/// `rotate` s'interpolent terme à terme.
+/// Keyframe of `orb` at `seconds` of animation. `ease-in-out infinite alternate`: the even iteration goes from 0 to 100 %, the odd one returns
+/// from 100 to 0 %; the curve applies to each segment between two keyframes (CSS `@keyframes`), then `translate3d`, `scale` and
+/// `rotate` interpolate term by term.
 #[must_use]
 pub fn orbit_pose(orb: &Orb, seconds: f32) -> OrbitFrame {
   let cycles = seconds.max(0.0) / orb.seconds;
@@ -40,24 +40,24 @@ pub fn orbit_pose(orb: &Orb, seconds: f32) -> OrbitFrame {
   }
 }
 
-/// Opacités du fond pendant `tvk-in` et `tvk-out`. Riff compose le fond (aplat opaque, quatre orbes, vignette) puis fond le résultat à
-/// `fade` sur l'écran du dessous : la part du dessous est `1 - fade` partout et chaque couleur du fond pèse `fade` fois son poids final.
-/// iced n'a pas d'opacité de groupe : les calques se superposent chacun sur le dessous. Pour retrouver les mêmes poids on règle chaque
-/// calque, du dessus vers le dessous, pour que `k * a * Π(1 - k' * a')` des calques au-dessus vaille `fade` fois son poids final
-/// `a * Π(1 - a')`. Les opacités locales `a` (orbes floutés, vignette en dégradé) varient avec l'endroit : on prend leur valeur
-/// typique (`ORB_PRESENCE`, `VIGNETTE_TYPICAL`), donc l'opacité effective est exacte pour un pixel typique seulement.
+/// Background opacities during `tvk-in` and `tvk-out`. Riff composes the background (opaque flat fill, four orbs, vignette) then fades the result at
+/// `fade` over the screen below: the share of the bottom is `1 - fade` everywhere and each background color weighs `fade` times its final weight.
+/// iced has no group opacity: the layers each stack over the one below. To get the same weights we set each layer, from top to bottom,
+/// so that `k * a * Π(1 - k' * a')` of the layers above equals `fade` times its final weight
+/// `a * Π(1 - a')`. The local opacities `a` (blurred orbs, gradient vignette) vary with the place: we take their
+/// typical value (`ORB_PRESENCE`, `VIGNETTE_TYPICAL`), so the effective opacity is exact for a typical pixel only.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct GroupOpacity {
-  /// Aplat opaque sous les orbes.
+  /// Opaque flat fill under the orbs.
   pub base: f32,
-  /// Facteur sur l'opacité de chaque orbe.
+  /// Factor on the opacity of each orb.
   pub orbs: [f32; 4],
-  /// Facteur sur l'opacité de la vignette.
+  /// Factor on the opacity of the vignette.
   pub vignette: f32,
 }
 
 impl GroupOpacity {
-  /// Calques du fond, du dessus vers le dessous : opacité typique à pleine opacité de groupe.
+  /// Background layers, from top to bottom: typical opacity at full group opacity.
   fn typical() -> [f32; 5] {
     [
       VIGNETTE_TYPICAL,
@@ -68,12 +68,12 @@ impl GroupOpacity {
     ]
   }
 
-  /// Opacités pour l'opacité de groupe `fade` (1 au repos).
+  /// Opacities for the group opacity `fade` (1 at rest).
   #[must_use]
   pub fn at(fade: f32) -> Self {
     let fade = fade.clamp(0.0, 1.0);
     let typical = Self::typical();
-    // `kept` : produit des transparences des calques déjà posés au-dessus, à pleine opacité puis à l'opacité réglée.
+    // `kept`: product of the transparencies of the layers already placed above, at full opacity then at the set opacity.
     let (mut full, mut set) = (1.0_f32, 1.0_f32);
     let mut factors = [0.0_f32; 5];
     for (factor, alpha) in factors.iter_mut().zip(typical) {
@@ -89,29 +89,29 @@ impl GroupOpacity {
   }
 }
 
-/// Rang de la vignette parmi les calques du fond.
+/// Rank of the vignette among the background layers.
 const SHADE_INDEX: usize = 4;
 
-/// Image d'un orbe et son opacité de dessin.
+/// Image of an orb and its drawing opacity.
 #[derive(Debug, Clone)]
 struct Sprite {
   handle: Handle,
   opacity: f32,
 }
 
-/// Les orbes du moment : pour chacun, l'image qui s'efface (dessous) et l'image montrée (dessus) pendant le fondu de 600 ms au
-/// changement de pochette (`transition: background-image 600ms ease`, `styles.css:6333`).
+/// The orbs of the moment: for each, the image that fades out (bottom) and the image shown (top) during the 600 ms fade at
+/// cover change (`transition: background-image 600ms ease`, `styles.css:6333`).
 #[derive(Debug, Clone)]
 pub struct Orbs {
   sprites: [[Option<Sprite>; 2]; 4],
   seconds: f32,
-  /// Hauteur du conteneur dans l'image de sortie, pour les orbes à la proportion de la page.
+  /// Height of the container in the output image, for the orbs at the page proportion.
   baked_height: Option<f32>,
 }
 
 impl Orbs {
-  /// `layers` : les quatre orbes puis la vignette, dont la hauteur donne celle du conteneur cuit. `factors` : facteur de chaque orbe
-  /// sur son opacité (`GroupOpacity`, pendant `tvk-in` et `tvk-out`).
+  /// `layers`: the four orbs then the vignette, whose height gives that of the baked container. `factors`: factor of each orb
+  /// on its opacity (`GroupOpacity`, during `tvk-in` and `tvk-out`).
   #[must_use]
   pub fn new(layers: &[Layer; 5], seconds: f32, factors: [f32; 4]) -> Self {
     let sprites = std::array::from_fn(|index| {
@@ -131,7 +131,7 @@ impl Orbs {
     }
   }
 
-  /// Les images d'un calque : l'ancienne (dessous) et la montrée (dessus) pendant le fondu de changement de pochette, à `opacity`.
+  /// Images of a layer: the old one (bottom) and the shown one (top) during the cover change fade, at `opacity`.
   fn sprites_of(layer: &Layer, opacity: f32) -> [Option<Sprite>; 2] {
     let sprite = |handle: &Handle, opacity: f32| {
       Some(Sprite {
@@ -159,14 +159,14 @@ impl Orbs {
     }
   }
 
-  /// Rien à dessiner : aucun orbe n'a d'image.
+  /// Nothing to draw: no orb has an image.
   #[must_use]
   pub fn is_empty(&self) -> bool {
     self.sprites.iter().flatten().all(Option::is_none)
   }
 }
 
-/// Un échantillon bilinéaire en alpha droit d'une image RGBA, coordonnées de texel (centre du texel à `.5`), bords prolongés.
+/// A bilinear sample in straight alpha of an RGBA image, texel coordinates (texel center at `.5`), edges extended.
 fn texel(pixels: &[u8], width: u32, height: u32, x: f32, y: f32) -> [f32; 4] {
   let (x, y) = (x - 0.5, y - 0.5);
   let (x0, y0) = (x.floor(), y.floor());
@@ -186,10 +186,10 @@ fn texel(pixels: &[u8], width: u32, height: u32, x: f32, y: f32) -> [f32; 4] {
 }
 
 impl Orbs {
-  /// Fond composé en une seule image : l'aplat `base`, les orbes tels que `draw` les place, puis la vignette `shade` étirée sur
-  /// `size`, échantillonnés au centre de cellules de `step` pixels (le fond est flou, sans détail fin). C'est le « dessous » d'une
-  /// opacité de groupe : une image unique dessinée à `1 - opacité` par-dessus le groupe donne `groupe * opacité + dessous * (1 -
-  /// opacité)` en chaque pixel, ce que des calques superposés ne donnent qu'en un pixel typique (voir `GroupOpacity`).
+  /// Background composed into a single image: the flat `base`, the orbs as `draw` places them, then the vignette `shade` stretched over
+  /// `size`, sampled at the centers of `step` pixel cells (the background is blurred, without fine detail). This is the "bottom" of a
+  /// group opacity: a single image drawn at `1 - opacity` over the group gives `group * opacity + bottom * (1 -
+  /// opacity)` at each pixel, which stacked layers give only at a typical pixel (see `GroupOpacity`).
   #[must_use]
   pub fn flatten(&self, base: [u8; 3], shade: &Layer, size: Size, step: f32) -> Handle {
     let columns = (size.width / step).ceil().max(1.0) as u32;
@@ -197,7 +197,7 @@ impl Orbs {
     let (cell_w, cell_h) = (size.width / columns as f32, size.height / rows as f32);
     let kx = size.width / AMBIENT_WIDTH as f32;
     let ky = self.baked_height.map_or(kx, |baked| size.height / baked);
-    // Pour chaque image d'orbe : centre, échelle, sinus et cosinus de la rotation, taille dessinée.
+    // For each orb image: center, scale, sine and cosine of the rotation, drawn size.
     struct Placed<'a> {
       centre: Vector,
       scale: f32,
@@ -250,7 +250,7 @@ impl Orbs {
           }
         };
         for orb in &placed {
-          // Inverse de `translate`, `scale` puis `rotate`.
+          // Inverse of `translate`, `scale` then `rotate`.
           let (dx, dy) = (x - orb.centre.x, y - orb.centre.y);
           let u = (dx * orb.cos + dy * orb.sin) / orb.scale;
           let v = (-dx * orb.sin + dy * orb.cos) / orb.scale;
@@ -307,7 +307,7 @@ impl<Message> canvas::Program<Message> for Orbs {
   ) -> Vec<Geometry> {
     let mut frame = Frame::new(renderer, bounds.size());
     let Size { width, height } = bounds.size();
-    // Les images sont cuites dans le conteneur de `AMBIENT_WIDTH` pixels sur `baked_height` : elles s'étirent jusqu'à la fenêtre.
+    // The images are baked into the container of `AMBIENT_WIDTH` pixels over `baked_height`: they stretch up to the window.
     let (kx, ky) = (
       width / AMBIENT_WIDTH as f32,
       self
@@ -316,7 +316,7 @@ impl<Message> canvas::Program<Message> for Orbs {
     );
     for (orb, sprites) in ORBS.iter().zip(&self.sprites) {
       let pose = orbit_pose(orb, self.seconds);
-      // `translate3d(x%, y%)` : parts de la taille de l'orbe, hors de l'échelle.
+      // `translate3d(x%, y%)`: shares of the orb size, outside the scale.
       let centre = Vector::new(
         (orb.left + orb.width / 2.0 + pose.x * orb.width) * width,
         (orb.top + orb.height / 2.0 + pose.y * orb.height) * height,
@@ -332,7 +332,7 @@ impl<Message> canvas::Program<Message> for Orbs {
         };
         let (w, h) = (*pixels_w as f32 * kx, *pixels_h as f32 * ky);
         frame.with_save(|frame| {
-          // `transform-origin` au centre : translation, échelle puis rotation, comme `translate3d() scale() rotate()`.
+          // `transform-origin` at the center: translation, scale then rotation, like `translate3d() scale() rotate()`.
           frame.translate(centre);
           frame.scale(pose.scale);
           frame.rotate(Radians(pose.degrees.to_radians()));
@@ -376,14 +376,14 @@ mod tests {
 
   #[test]
   fn the_curve_applies_to_each_segment_not_to_the_whole() {
-    // `.b2` : 4 s, images clés à 0, 2 et 4 s. À 1 s, la moitié du premier segment : `ease-in-out` vaut 0,5 au milieu, donc la
-    // moitié du chemin ; à 0,5 s, un quart du segment : bien moins qu'un quart.
+    // `.b2`: 4 s, keyframes at 0, 2 and 4 s. At 1 s, half of the first segment: `ease-in-out` is 0.5 at the middle, so
+    // half of the path; at 0.5 s, a quarter of the segment: much less than a quarter.
     let orb = &ORBS[1];
     let middle = orbit_pose(orb, 1.0);
     assert!(close(middle.x, orb.frames[1].x / 2.0), "{middle:?}");
     let early = orbit_pose(orb, 0.5);
     assert!(early.x.abs() < orb.frames[1].x.abs() * 0.25, "{early:?}");
-    // Au milieu du second segment (3 s), le milieu des deux dernières images clés.
+    // At the middle of the second segment (3 s), the middle of the last two keyframes.
     let late = orbit_pose(orb, 3.0);
     assert!(
       close(late.y, f32::midpoint(orb.frames[1].y, orb.frames[2].y)),
@@ -394,7 +394,7 @@ mod tests {
   #[test]
   fn the_alternate_direction_comes_back_on_the_next_iteration() {
     let orb = &ORBS[2];
-    // Le deuxième cycle de `.b3` (6 s) revient vers la première image clé : 7,5 s et 4,5 s sont symétriques.
+    // The second cycle of `.b3` (6 s) returns to the first keyframe: 7.5 s and 4.5 s are symmetric.
     let back = orbit_pose(orb, 6.0 + 1.5);
     let forward = orbit_pose(orb, 6.0 - 1.5);
     assert!(
@@ -403,7 +403,7 @@ mod tests {
     );
     assert!(
       close(orbit_pose(orb, 12.0).x, 0.0),
-      "deux cycles : de retour au départ"
+      "two cycles: back to the start"
     );
     let third = orbit_pose(orb, 12.0 + 1.5);
     let first = orbit_pose(orb, 1.5);
@@ -422,8 +422,8 @@ mod tests {
 
   #[test]
   fn what_shows_through_the_background_is_one_minus_the_group_opacity() {
-    // Pixel typique : la part du dessous est le produit des transparences de tous les calques, comme dans Riff où le groupe se fond
-    // à `fade` sur l'écran du dessous (et non à `(1 - fade)^2` avec deux aplats opaques).
+    // Typical pixel: the bottom share is the product of the transparencies of all the layers, as in Riff where the group fades
+    // at `fade` over the screen below (and not at `(1 - fade)^2` with two opaque fills).
     let typical = GroupOpacity::typical();
     for fade in [0.1, 0.25, 0.5, 0.75, 0.9] {
       let group = GroupOpacity::at(fade);
@@ -457,7 +457,7 @@ mod tests {
 
   fn pixel(handle: &Handle, width: u32, x: u32, y: u32) -> [u8; 4] {
     let Handle::Rgba { pixels, .. } = handle else {
-      panic!("image RGBA attendue");
+      panic!("expected RGBA image");
     };
     let start = ((y * width + x) * 4) as usize;
     [
@@ -478,7 +478,7 @@ mod tests {
       8.0,
     );
     let Handle::Rgba { width, height, .. } = &flat else {
-      panic!("image RGBA attendue");
+      panic!("expected RGBA image");
     };
     assert_eq!((*width, *height), (8, 4));
     assert_eq!(pixel(&flat, 8, 3, 2), [100, 50, 20, 255]);
@@ -487,7 +487,7 @@ mod tests {
   #[test]
   fn the_flat_background_composes_an_orb_then_the_vignette_like_the_layers_do() {
     let mut layers = <[Layer; 5]>::default();
-    // Un orbe rouge opaque de 100 x 100 texels, la vignette en noir à 50 % (alpha droit).
+    // An opaque red orb of 100 x 100 texels, the vignette in black at 50 % (straight alpha).
     layers[0].current = Some(Handle::from_rgba(
       100,
       100,
@@ -496,7 +496,7 @@ mod tests {
     layers[4].current = Some(Handle::from_rgba(1, 1, vec![0, 0, 0, 128]));
     let size = Size::new(256.0, 256.0);
     let flat = Orbs::new(&layers, 0.0, [1.0; 4]).flatten([100, 50, 20], &layers[4], size, 1.0);
-    // Centre de `.b1` au départ : `(left + width / 2) * largeur`, `(top + height / 2) * hauteur`, soit (53,76 ; 43,52).
+    // Center of `.b1` at the start: `(left + width / 2) * width`, `(top + height / 2) * height`, i.e. (53.76 ; 43.52).
     let orb = 0.67_f32;
     let shade = 128.0 / 255.0;
     let expected = |base: f32, orb_color: f32| {
@@ -511,7 +511,7 @@ mod tests {
         255
       ]
     );
-    // Loin de l'orbe : seulement la vignette sur l'aplat.
+    // Far from the orb: only the vignette over the flat fill.
     assert_eq!(pixel(&flat, 256, 200, 200), [50, 25, 10, 255]);
   }
 

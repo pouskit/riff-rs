@@ -1,8 +1,8 @@
-//! Mise en page des paroles : mots en rangées (décision 1), hauteur et position de chaque ligne.
+//! Lyrics layout: words in rows (decision 1), height and position of each line.
 
 use std::ops::Range;
 
-/// Rangées de mots d'une ligne : un mot trop long reste seul sur sa rangée.
+/// Word rows of a line: a word too long stays alone on its row.
 #[must_use]
 pub fn wrap_words(widths: &[f32], available: f32, gap: f32) -> Vec<Range<usize>> {
   let mut rows = Vec::new();
@@ -22,14 +22,14 @@ pub fn wrap_words(widths: &[f32], available: f32, gap: f32) -> Vec<Range<usize>>
   rows
 }
 
-/// Position verticale d'une ligne dans le contenu.
+/// Vertical position of a line in the content.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct LineBox {
   pub top: f32,
   pub height: f32,
 }
 
-/// Empile les lignes. `padding` est ajouté en tête du contenu, `spacing` entre deux lignes.
+/// Stacks the lines. `padding` is added at the top of the content, `spacing` between two lines.
 #[must_use]
 pub fn stack_lines(heights: &[f32], padding: f32, spacing: f32) -> Vec<LineBox> {
   let mut top = padding;
@@ -46,13 +46,13 @@ pub fn stack_lines(heights: &[f32], padding: f32, spacing: f32) -> Vec<LineBox> 
     .collect()
 }
 
-/// `getLyricTargetScroll` : la ligne au centre de la zone, jamais avant le début.
+/// `getLyricTargetScroll`: the line at the center of the area, never before the start.
 #[must_use]
 pub fn target_scroll(line: LineBox, viewport: f32) -> f32 {
   (line.top - viewport / 2.0 + line.height / 2.0).max(0.0)
 }
 
-/// Lignes qui touchent la zone visible, avec une marge.
+/// Lines touching the visible area, with a margin.
 #[must_use]
 pub fn visible_lines(boxes: &[LineBox], offset: f32, viewport: f32, margin: f32) -> Range<usize> {
   let (low, high) = (offset - margin, offset + viewport + margin);

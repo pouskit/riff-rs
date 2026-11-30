@@ -1,11 +1,11 @@
-//! Réglages des paroles, visualiseurs et fonds, lus depuis `native-settings.json`. Les contrôles sont dans `prefs_visual.rs`.
+//! Lyrics, visualizer and background settings, read from `native-settings.json`. The controls are in `prefs_visual.rs`.
 
 use crate::lyrics::scroll::clamp_speed;
 use crate::settings::LegacyStorage;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-/// `riff_lyrics_word_style`. Dans Riff, toute autre valeur que `words` donne `gradient`.
+/// `riff_lyrics_word_style`. In Riff, any value other than `words` gives `gradient`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum WordStyle {
@@ -14,7 +14,7 @@ pub enum WordStyle {
   Words,
 }
 
-/// Point de `riff_mesh_cfg`, en pourcentage.
+/// Point of `riff_mesh_cfg`, in percent.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub struct MeshPoint {
   pub x: f32,
@@ -67,14 +67,14 @@ impl MeshConfig {
     })
   }
 
-  /// `--mesh-speed` : une demi-période de l'animation, en secondes. Zéro : image fixe.
+  /// `--mesh-speed`: half a period of the animation, in seconds. Zero: still image.
   #[must_use]
   pub fn period_secs(&self) -> Option<f32> {
     (self.speed > 0.0).then(|| 120.0 / (self.speed * 0.2 + 1.0))
   }
 }
 
-/// Alignement des paroles de la vue plein écran (`data-tvk-align`). Toute autre valeur donne `center`.
+/// Full-screen view lyrics alignment (`data-tvk-align`). Any other value gives `center`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize)]
 #[serde(rename_all = "lowercase")]
 pub enum TvkAlign {
@@ -111,7 +111,7 @@ impl<'de> Deserialize<'de> for TvkAlign {
   }
 }
 
-/// Animation des lignes de la vue plein écran (`data-tvk-anim`). Toute autre valeur donne `slide`.
+/// Full-screen view line animation (`data-tvk-anim`). Any other value gives `slide`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize)]
 #[serde(rename_all = "lowercase")]
 pub enum TvkAnim {
@@ -152,11 +152,11 @@ impl<'de> Deserialize<'de> for TvkAnim {
   }
 }
 
-/// `riff_tvk` : style des paroles en plein écran. Valeurs par défaut de `TVK_DEFAULTS` (`app.js`), pas celles du HTML.
+/// `riff_tvk`: full-screen lyrics style. Default values of `TVK_DEFAULTS` (`app.js`), not those of the HTML.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct TvkStyle {
-  /// Valeur de Riff : `inherit`, un alias (`serif`) ou une pile CSS. Gardée telle quelle.
+  /// Riff value: `inherit`, an alias (`serif`) or a CSS stack. Kept as is.
   pub font: String,
   pub align: TvkAlign,
   pub size: u32,
@@ -164,7 +164,7 @@ pub struct TvkStyle {
   pub gap: u32,
   pub anim: TvkAnim,
   pub speed: u32,
-  /// Clés inconnues de `riff_tvk` : conservées à l'écriture.
+  /// Unknown keys of `riff_tvk`: kept on write.
   #[serde(flatten)]
   pub extra: serde_json::Map<String, Value>,
 }
@@ -185,13 +185,13 @@ impl Default for TvkStyle {
 }
 
 impl TvkStyle {
-  /// Bornes des curseurs de `index.html`.
+  /// Bounds of the sliders of `index.html`.
   pub const SIZE: (u32, u32) = (60, 160);
   pub const WEIGHT: (u32, u32) = (400, 900);
   pub const GAP: (u32, u32) = (4, 40);
   pub const SPEED: (u32, u32) = (150, 900);
 
-  /// Les valeurs ramenées dans les bornes des curseurs.
+  /// Values brought back within the slider bounds.
   #[must_use]
   pub fn bounded(&self) -> Self {
     let fit = |value: u32, (low, high): (u32, u32)| value.clamp(low, high);
@@ -204,7 +204,7 @@ impl TvkStyle {
     }
   }
 
-  /// `getTvk` : une valeur absente ou invalide garde le défaut. Un nombre est accepté en texte, comme `Number(...)`.
+  /// `getTvk`: a missing or invalid value keeps the default. A number is accepted as text, like `Number(...)`.
   fn parse(raw: &str) -> Self {
     let defaults = Self::default();
     let Ok(Value::Object(parsed)) = serde_json::from_str::<Value>(raw) else {
@@ -218,7 +218,7 @@ impl TvkStyle {
       };
       value.is_finite().then(|| value.round().max(0.0) as u32)
     };
-    // `Number(x) || défaut` : zéro vaut le défaut, sauf pour l'interligne.
+    // `Number(x) || default`: zero gives the default, except for the line height.
     let nonzero =
       |key: &str, default: u32| number(key).filter(|value| *value > 0).unwrap_or(default);
     let text = |key: &str| parsed.get(key).and_then(Value::as_str);
@@ -242,7 +242,7 @@ impl TvkStyle {
   }
 }
 
-/// Fenêtre des mini-paroles (décision 6), propre à l'application native.
+/// Mini-lyrics window (decision 6), specific to the native application.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct MiniWindow {
@@ -265,7 +265,7 @@ impl Default for MiniWindow {
   }
 }
 
-/// Réglages visuels. Les noms rappellent les clés `riff_*`.
+/// Visual settings. The names recall the `riff_*` keys.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct VisualSettings {
@@ -278,20 +278,20 @@ pub struct VisualSettings {
   pub lyrics_ease: String,
   pub lyrics_word_style: WordStyle,
   pub lyrics_gradient_tightness: u32,
-  /// `riff_tr_enabled` : le bouton de traduction est proposé. Ne vaut pas consentement : `translationEnabled` reste prioritaire.
+  /// `riff_tr_enabled`: the translation button is offered. Not consent: `translationEnabled` still takes precedence.
   pub tr_enabled: bool,
-  /// `riff_tr_auto` : traduit dès l'arrivée des paroles.
+  /// `riff_tr_auto`: translate as soon as the lyrics arrive.
   pub tr_auto: bool,
   pub right_panel_width: f32,
   pub mini_lyrics: bool,
   pub mini_window: MiniWindow,
-  /// `riff_tvk_visualizer` : visualiseur quand le titre n'a pas de paroles.
+  /// `riff_tvk_visualizer`: visualizer when the track has no lyrics.
   pub tvk_visualizer: bool,
-  /// `riff_tvk_visualizer_lyrics` : visualiseur quand le titre a des paroles.
+  /// `riff_tvk_visualizer_lyrics`: visualizer when the track has lyrics.
   pub tvk_visualizer_lyrics: bool,
   pub tvk_visualizer_opacity: u32,
   pub tvk_bg_blur: u32,
-  /// `riff_tvk_cover_mode` : pochette à la place des paroles.
+  /// `riff_tvk_cover_mode`: cover in place of the lyrics.
   pub tvk_cover_mode: bool,
   /// `riff_tvk`.
   pub tvk: TvkStyle,
@@ -319,9 +319,9 @@ pub struct VisualSettings {
   pub banner_opacity: u32,
   pub banner_fade: u32,
   pub banner_fit: String,
-  /// `riff_track_art` : bannière et pochette par titre.
+  /// `riff_track_art`: banner and cover per track.
   pub track_art: Value,
-  /// Clés écrites par une autre version : conservées telles quelles à l'écriture.
+  /// Keys written by another version: kept as is on write.
   #[serde(flatten)]
   pub extra: serde_json::Map<String, Value>,
 }
@@ -378,7 +378,7 @@ impl Default for VisualSettings {
   }
 }
 
-/// `parseInt` : les chiffres en tête, sinon `None`.
+/// `parseInt`: leading digits, otherwise `None`.
 fn parse_int(raw: &str) -> Option<u32> {
   let trimmed = raw.trim();
   let end = trimmed
@@ -387,7 +387,7 @@ fn parse_int(raw: &str) -> Option<u32> {
   trimmed[..end].parse().ok()
 }
 
-/// Effets de bannière d'un titre (`bannerCustomFx`, `bannerBlur`, `bannerOpacity`, `bannerFade`, puis `bannerFx`).
+/// Banner effects of a track (`bannerCustomFx`, `bannerBlur`, `bannerOpacity`, `bannerFade`, then `bannerFx`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct TrackFx {
   pub enabled: bool,
@@ -397,7 +397,7 @@ pub struct TrackFx {
 }
 
 impl TrackFx {
-  /// Valeurs de Riff quand une clé manque.
+  /// Riff values when a key is missing.
   pub const DEFAULT: Self = Self {
     enabled: false,
     blur: 3,
@@ -406,7 +406,7 @@ impl TrackFx {
   };
 }
 impl VisualSettings {
-  /// Reprend les valeurs de Riff. Une valeur absente ou invalide garde le défaut de Riff.
+  /// Takes Riff's values back. A missing or invalid value keeps Riff's default.
   #[must_use]
   pub fn imported_from(storage: &LegacyStorage) -> Self {
     let defaults = Self::default();
@@ -484,7 +484,7 @@ impl VisualSettings {
     }
   }
 
-  /// Le titre a une bannière ou une pochette personnalisée dans `riff_track_art`.
+  /// The track has a custom banner or cover in `riff_track_art`.
   #[must_use]
   pub fn track_banner(&self, canonical_id: &str) -> Option<&str> {
     self
@@ -495,7 +495,7 @@ impl VisualSettings {
       .filter(|url| !url.is_empty())
   }
 
-  /// Effets de bannière du titre, lus comme `updateRightPanelBanner` : clés à plat d'abord, puis `bannerFx`.
+  /// Track banner effects, read like `updateRightPanelBanner`: flat keys first, then `bannerFx`.
   #[must_use]
   pub fn track_fx(&self, canonical_id: &str) -> TrackFx {
     let Some(entry) = self.track_art.get(canonical_id) else {
@@ -520,7 +520,7 @@ impl VisualSettings {
     }
   }
 
-  /// Un fond remplace la surface unie.
+  /// A background replaces the flat fill.
   #[must_use]
   pub fn has_background(&self) -> bool {
     self.cover_bg || !self.bg_url.is_empty() || (self.mesh_gradient && self.mesh_brightness > 0)
@@ -609,7 +609,7 @@ mod tests {
     assert_eq!(settings.mesh.p2, MeshPoint { x: 3.0, y: 4.0 });
     assert_eq!((settings.mesh.speed, settings.mesh.blur), (5.0, 6.0));
     assert_eq!(settings.track_banner("id1"), Some("x.png"));
-    assert_eq!(settings.track_banner("autre"), None);
+    assert_eq!(settings.track_banner("other"), None);
   }
 
   #[test]

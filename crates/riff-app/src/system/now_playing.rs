@@ -1,18 +1,18 @@
-//! Titre en cours tel que le système (session média, Discord, `riff lyrics`) le voit, et décision d'envoi.
+//! Current track as the system (media session, Discord, `riff lyrics`) sees it, and the decision to send.
 
 use std::path::PathBuf;
 use std::time::Duration;
 
-/// Écart entre la position annoncée et la position extrapolée au-delà duquel le système est averti (saut de lecture).
+/// Gap between the announced position and the extrapolated position beyond which the system is notified (playback jump).
 pub const POSITION_DRIFT: Duration = Duration::from_millis(1500);
 
-/// Titre et état de lecture.
+/// Track and playback state.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct NowPlaying {
   pub title: String,
   pub artist: String,
   pub album: String,
-  /// Fichier de pochette local : la session système ne télécharge jamais une pochette elle-même.
+  /// Local cover file: the system session never downloads a cover itself.
   pub cover_file: Option<PathBuf>,
   pub duration: Option<Duration>,
   pub position: Duration,
@@ -20,13 +20,13 @@ pub struct NowPlaying {
 }
 
 impl NowPlaying {
-  /// Aucun titre en cours.
+  /// No track playing.
   #[must_use]
   pub fn is_empty(&self) -> bool {
     self.title.is_empty() && self.artist.is_empty()
   }
 
-  /// Même titre, mêmes métadonnées : seul l'état de lecture ou la position diffère.
+  /// Same track, same metadata: only the playback state or the position differs.
   fn same_item(&self, other: &Self) -> bool {
     self.title == other.title
       && self.artist == other.artist
@@ -36,17 +36,17 @@ impl NowPlaying {
   }
 }
 
-/// Décide quand pousser l'état au système : à chaque changement de titre ou d'état, et sur un saut de position.
-/// La position qui avance normalement n'est pas renvoyée : le système l'extrapole.
+/// Decides when to push the state to the system: at each track or state change, and on a position jump.
+/// The position that advances normally is not sent again: the system extrapolates it.
 #[derive(Debug, Default)]
 pub struct SyncGate {
   sent: Option<NowPlaying>,
-  /// Instant d'envoi, en durée de lecture écoulée côté application.
+  /// Send instant, as elapsed playback time on the application side.
   sent_at: Option<Duration>,
 }
 
 impl SyncGate {
-  /// `clock` : horloge monotone de l'application. Rend `true` s'il faut envoyer `now`.
+  /// `clock`: monotonic clock of the application. Returns `true` if `now` must be sent.
   pub fn should_send(&mut self, now: &NowPlaying, clock: Duration) -> bool {
     let send = match (&self.sent, self.sent_at) {
       (None, _) => true,
@@ -72,7 +72,7 @@ impl SyncGate {
     send
   }
 
-  /// Oublie l'état envoyé : le prochain état est renvoyé (session recréée après une veille).
+  /// Forgets the sent state: the next state is sent again (session recreated after sleep).
   pub fn reset(&mut self) {
     self.sent = None;
     self.sent_at = None;

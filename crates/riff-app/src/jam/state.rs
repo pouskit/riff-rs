@@ -1,4 +1,4 @@
-//! État du jam côté `App` : file parallèle, participants, compteurs de l'hôte, miroir de l'invité.
+//! Jam state on the `App` side: parallel queue, participants, host counters, guest mirror.
 
 use super::protocol::{Participant, PlaybackState, SharedSound};
 use super::{Role, protocol};
@@ -10,11 +10,11 @@ use std::time::Instant;
 pub enum Phase {
   Starting,
   Live,
-  /// Numéro de l'essai, de 1 à 3.
+  /// Attempt number, from 1 to 3.
   Reconnecting(u8),
 }
 
-/// Qui a ajouté une entrée de la file ; `player.queue[i]` correspond à `entries[i]`.
+/// Who added a queue entry; `player.queue[i]` matches `entries[i]`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct EntryMeta {
   pub uid: u64,
@@ -22,7 +22,7 @@ pub struct EntryMeta {
   pub by_name: String,
 }
 
-/// Dernier état de lecture diffusé par l'hôte, sans la position.
+/// Last playback state broadcast by the host, without the position.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Sent {
   pub uid: Option<u64>,
@@ -31,18 +31,18 @@ pub struct Sent {
   pub playing: bool,
   pub shuffle: bool,
   pub repeat: bool,
-  /// Compteur des effets partagés : un changement d'effets renvoie une nouvelle ancre de position.
+  /// Counter of shared effects: a change of effects returns a new position anchor.
   pub sv: u64,
 }
 
-/// Dernier état de l'hôte reçu par l'invité, avec l'instant local de `at_ms`.
+/// Last host state received by the guest, with the local instant of `at_ms`.
 #[derive(Debug, Clone)]
 pub struct HostView {
   pub state: PlaybackState,
   pub anchor: Instant,
 }
 
-/// Lecteur de l'invité avant le jam, rendu à la sortie.
+/// Guest's player before the jam, returned on exit.
 #[derive(Debug, Clone)]
 pub struct Saved {
   pub player: PlayerState,
@@ -56,31 +56,31 @@ pub struct JamState {
   pub me: u32,
   pub participants: Vec<Participant>,
   pub entries: Vec<EntryMeta>,
-  /// L'utilisateur a demandé la fin : une fin de tâche sans événement n'est pas une perte.
+  /// The user asked to end: a task end without an event is not a loss.
   pub stopping: bool,
-  // Hôte.
+  // Host.
   pub next_uid: u64,
   pub qv: u64,
   pub pv: u64,
   pub start: u64,
   pub seek: u64,
   pub sent: Option<Sent>,
-  /// Suite d'`uid` de la dernière file diffusée.
+  /// Sequence of `uid` of the last broadcast queue.
   pub sent_queue: Option<Vec<u64>>,
   pub position_at: Option<Instant>,
   pub failures: u8,
   pub pending_fade: bool,
-  /// Battement : diffuse l'état même sans changement.
+  /// Heartbeat: broadcasts the state even without change.
   pub force: bool,
-  // Les deux.
-  /// Son personnel d'avant le jam, capturé à l'entrée (une reconnexion ne l'écrase pas) et rendu à la sortie.
-  /// Volume et égaliseur y suivent les curseurs locaux ; les champs partagés restent ceux d'avant le jam.
+  // Both.
+  /// Personal sound from before the jam, captured on entry (a reconnection does not overwrite it) and returned on exit.
+  /// Volume and equalizer follow the local sliders; the shared fields stay those from before the jam.
   pub personal: Option<Sound>,
-  /// Effets du jam. Hôte : l'état qui fait foi. Invité : le dernier état appliqué.
+  /// Jam effects. Host: the authoritative state. Guest: the last applied state.
   pub shared: Option<SharedSound>,
-  // Invité.
-  /// Identifiant de la dernière commande `Sound` envoyée et pas encore acquittée : les états reçus sont
-  /// ignorés tant qu'elle n'est pas revenue.
+  // Guest.
+  /// Id of the last `Sound` command sent and not yet acknowledged: received states are
+  /// ignored until it comes back.
   pub sound_pending: Option<u64>,
   pub host: Option<HostView>,
   pub saved: Option<Box<Saved>>,
@@ -149,7 +149,7 @@ impl JamState {
     self.entries.iter().position(|entry| entry.uid == uid)
   }
 
-  /// Nom du participant `id` ; `Guest` s'il est parti.
+  /// Name of participant `id`; `Guest` if it left.
   #[must_use]
   pub fn name_of(&self, id: u32) -> String {
     self
@@ -162,7 +162,7 @@ impl JamState {
       )
   }
 
-  /// Nom de l'hôte du jam.
+  /// Name of the jam host.
   #[must_use]
   pub fn host_name(&self) -> String {
     self
@@ -175,7 +175,7 @@ impl JamState {
       )
   }
 
-  /// `uid` du titre courant connu de l'hôte (invité).
+  /// `uid` of the current track known by the host (guest).
   #[must_use]
   pub fn host_uid(&self) -> Option<u64> {
     self

@@ -1,4 +1,4 @@
-//! Couleur dominante d'une pochette.
+//! Dominant colour of a cover.
 
 use image::imageops::FilterType;
 use material_colors::color::Rgb;
@@ -6,7 +6,7 @@ use material_colors::image::extract_color;
 
 const SAMPLE_SIZE: u32 = 128;
 
-/// Couleur source extraite d'une image PNG ou JPEG. Calcul long : à lancer hors du fil de l'interface.
+/// Source colour extracted from a PNG or JPEG image. Long computation: run off the UI thread.
 ///
 /// # Errors
 /// Image illisible.
@@ -26,7 +26,7 @@ mod tests {
 
   fn cover(index: u32) -> Vec<u8> {
     let path = Path::new(env!("CARGO_MANIFEST_DIR")).join(format!("tests/data/cover{index}.png"));
-    std::fs::read(path).expect("pochette")
+    std::fs::read(path).expect("cover")
   }
 
   #[test]
@@ -39,7 +39,7 @@ mod tests {
           let ratio = contrast::ratio(foreground, background);
           assert!(
             ratio >= contrast::REQUIRED_RATIO,
-            "pochette {index} dark={dark} {pair} {ratio:.2}"
+            "cover {index} dark={dark} {pair} {ratio:.2}"
           );
         }
       }
@@ -57,6 +57,6 @@ mod tests {
 
   #[test]
   fn invalid_bytes_give_an_error() {
-    assert!(source_from_image(b"pas une image").is_err());
+    assert!(source_from_image(b"not an image").is_err());
   }
 }

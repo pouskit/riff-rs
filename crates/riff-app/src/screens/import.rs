@@ -1,4 +1,4 @@
-//! Écran d'import au premier lancement (avant l'accueil) et rapport d'import. Noms de clés seulement, jamais de valeur.
+//! First-launch import screen (before home) and import report. Key names only, never values.
 
 use crate::app::{App, Message};
 use crate::i18n::I18n;
@@ -10,7 +10,7 @@ use crate::window;
 use iced::widget::{Stack, column, container, row, scrollable, space, text};
 use iced::{Element, Fill, Length, Theme, border};
 
-/// Largeur de la fenêtre du rapport.
+/// Width of the report window.
 pub const REPORT_WIDTH: f32 = 560.0;
 const CARD_WIDTH: f32 = 480.0;
 const REPORT_HEIGHT: f32 = 360.0;
@@ -19,14 +19,14 @@ fn choose(choice: ImportChoice) -> Message {
   Message::Import(ImportMessage::Choose(choice))
 }
 
-/// Une catégorie du rapport : titre et lignes déjà traduites.
+/// A report category: title and already translated lines.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ReportSection {
   pub title: String,
   pub lines: Vec<String>,
 }
 
-/// Les quatre catégories du rapport, puis les secrets s'il y en a. Nom de la clé, raison traduite, état : pas de valeur.
+/// The four report categories, then the secrets if any. Key name, translated reason, state: no value.
 #[must_use]
 pub fn report_sections(i18n: &I18n, report: &ImportReport) -> Vec<ReportSection> {
   let keys = |title: &str, keys: &[String]| ReportSection {
@@ -65,7 +65,7 @@ pub fn report_sections(i18n: &I18n, report: &ImportReport) -> Vec<ReportSection>
   sections
 }
 
-/// Contenu de la fenêtre du rapport.
+/// Content of the report window.
 #[must_use]
 pub fn report_view<'a>(app: &'a App, report: &ImportReport) -> Element<'a, Message> {
   let mut body = column![].spacing(12).width(Fill);
@@ -109,7 +109,7 @@ fn surface_style(theme: &Theme) -> container::Style {
     .color(palette.background.base.text)
 }
 
-/// Ce que l'écran annonce, ligne par ligne : libellé traduit et nombre.
+/// What the screen announces, line by line: translated label and count.
 #[must_use]
 pub fn offer_lines(i18n: &I18n, pending: &PendingImport) -> Vec<String> {
   let offer = pending.offer;
@@ -124,7 +124,7 @@ pub fn offer_lines(i18n: &I18n, pending: &PendingImport) -> Vec<String> {
   .collect()
 }
 
-/// Écran plein fenêtre avant l'accueil. Les boutons de la fenêtre restent atteignables.
+/// Full-window screen before home. The window buttons stay reachable.
 #[must_use]
 pub fn view<'a>(app: &'a App, pending: &'a PendingImport) -> Element<'a, Message> {
   let working = pending.working;

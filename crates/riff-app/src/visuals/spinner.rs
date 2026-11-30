@@ -1,9 +1,9 @@
-//! Spinners à forme qui se fond dans la suivante : `.m3-btn-shape-spinner` de Riff (`app.js:9944-9980`, bouton lecture et loader de
-//! recherche), avec les 11 formes de `nextSpinnerShape` (`shapes.js:418-480`) : les 4 de `shapes.js` et les 7 de `RiffSpinnerShapes`.
+//! Shape spinners that fade into the next shape: Riff's `.m3-btn-shape-spinner` (`app.js:9944-9980`, playback button and search loader),
+//! with the 11 shapes of `nextSpinnerShape` (`shapes.js:418-480`): the 4 of `shapes.js` and the 7 of `RiffSpinnerShapes`.
 //!
-//! Le temps vient de l'horloge de `App` : la forme montrée à un instant se déduit de la graine du tirage et de l'état de la boucle
-//! partagée ([`ShapeSpinnerLoop`]), qui ne bouge qu'à l'apparition et à la disparition des spinners ; le banc de rendu peut donc
-//! figer n'importe quel instant.
+//! The time comes from the `App` clock: the shape shown at an instant follows from the draw seed and the state of the shared loop
+//! ([`ShapeSpinnerLoop`]), which only moves when spinners appear and disappear; the render bench can therefore
+//! freeze any instant.
 
 use crate::theme::tokens::shape_spinner as tokens;
 use crate::visuals::shapes::{self, SAMPLE_COUNT, ease_in_out_cubic};
@@ -14,7 +14,7 @@ use std::f64::consts::PI;
 use std::sync::LazyLock;
 use std::time::{Duration, Instant};
 
-/// Contour d'un `Path2D` : sous-chemins en polylignes fines, avec les opérations de `shapes.js:317-402`.
+/// Outline of a `Path2D`: subpaths as thin polylines, with the operations of `shapes.js:317-402`.
 struct Outline {
   subs: Vec<Vec<[f64; 2]>>,
   point: [f64; 2],
@@ -33,7 +33,7 @@ impl Outline {
     self.point = [x, y];
   }
 
-  /// `lineTo` : sans point courant, comme `moveTo`.
+  /// `lineTo`: without a current point, like `moveTo`.
   fn line_to(&mut self, x: f64, y: f64) {
     match self.subs.last_mut() {
       Some(sub) => sub.push([x, y]),
@@ -42,7 +42,7 @@ impl Outline {
     self.point = [x, y];
   }
 
-  /// `closePath` : le point courant revient au début du sous-chemin, un nouveau sous-chemin y commence.
+  /// `closePath`: the current point returns to the start of the subpath, a new subpath starts there.
   fn close(&mut self) {
     if let Some(start) = self.subs.last().and_then(|sub| sub.first().copied()) {
       self.subs.push(vec![start]);
@@ -65,7 +65,7 @@ impl Outline {
     }
   }
 
-  /// `ellipse(cx, cy, rx, ry, 0, start, end)` sens horaire : un trait vers le début de l'arc, puis l'arc.
+  /// `ellipse(cx, cy, rx, ry, 0, start, end)` clockwise: a line to the start of the arc, then the arc.
   fn ellipse(&mut self, center: [f64; 2], radii: [f64; 2], start: f64, end: f64) {
     let mut sweep = end - start;
     if sweep >= 2.0 * PI {
@@ -88,7 +88,7 @@ impl Outline {
     self.ellipse(center, [radius, radius], start, end);
   }
 
-  /// `arcTo(x1, y1, x2, y2, radius)` : arc tangent aux deux droites, toujours le court.
+  /// `arcTo(x1, y1, x2, y2, radius)`: arc tangent to the two lines, always the short one.
   fn arc_to(&mut self, corner: [f64; 2], to: [f64; 2], radius: f64) {
     let from = self.point;
     let u0 = [from[0] - corner[0], from[1] - corner[1]];
@@ -130,7 +130,7 @@ impl Outline {
     }
   }
 
-  /// `isPointInPath` : règle non nulle, sous-chemins fermés implicitement.
+  /// `isPointInPath`: nonzero rule, subpaths implicitly closed.
   fn contains(&self, x: f64, y: f64) -> bool {
     let mut winding = 0_i32;
     for sub in &self.subs {
@@ -263,9 +263,9 @@ fn triangle() -> Outline {
   )
 }
 
-/// `samplePathToRadialProfile` (`shapes.js:422-452`) : la forme, centrée dans sa boîte `w` x `h` et mise à l'échelle 270 / max(w, h)
-/// sur un canevas de 320, est parcourue sur 360 angles. Chaque rayon est cherché par dichotomie en 9 pas sur `isPointInPath`
-/// entre 0 et 160 (d'où les paliers de 0,31), puis les rayons sont ramenés à un maximum de 160.
+/// `samplePathToRadialProfile` (`shapes.js:422-452`): the shape, centered in its `w` x `h` box and scaled 270 / max(w, h)
+/// on a 320 canvas, is walked over 360 angles. Each radius is found by bisection in 9 steps on `isPointInPath`
+/// between 0 and 160 (hence the 0.31 steps), then the radii are brought back to a maximum of 160.
 fn radial_profile(outline: &Outline, w: f64, h: f64) -> Vec<f32> {
   let scale = 270.0 / w.max(h);
   let mut radii = vec![0.0_f64; SAMPLE_COUNT];
@@ -291,12 +291,12 @@ fn radial_profile(outline: &Outline, w: f64, h: f64) -> Vec<f32> {
     .collect()
 }
 
-/// Noms des 7 formes de `RiffSpinnerShapes.list` (`shapes.js:394-403`), après les 4 de `shapes.js`.
+/// Names of the 7 shapes of `RiffSpinnerShapes.list` (`shapes.js:394-403`), after the 4 of `shapes.js`.
 pub const EXTRA_NAMES: [&str; 7] = [
   "ghost", "dumbbell", "capsule", "arch", "pentagon", "hexagon", "triangle",
 ];
 
-/// Profils des 7 formes de `RiffSpinnerShapes.list`, dans l'ordre de la liste.
+/// Profiles of the 7 shapes of `RiffSpinnerShapes.list`, in list order.
 #[must_use]
 pub fn extra_profiles() -> Vec<Vec<f32>> {
   [
@@ -313,19 +313,19 @@ pub fn extra_profiles() -> Vec<Vec<f32>> {
   .collect()
 }
 
-/// Les 11 profils de `allProfiles` (`shapes.js:459-463`) : les formes de `shapes.js`, puis celles de `RiffSpinnerShapes`.
+/// The 11 profiles of `allProfiles` (`shapes.js:459-463`): the shapes of `shapes.js`, then those of `RiffSpinnerShapes`.
 pub static PROFILES: LazyLock<Vec<Vec<f32>>> = LazyLock::new(|| {
   let mut all = shapes::all_profiles();
   all.extend(extra_profiles());
   all
 });
 
-/// Générateur xorshift64* : le tirage de `Math.random`, avec une graine pour que le banc soit reproductible.
+/// xorshift64* generator: the draw of `Math.random`, with a seed so that the bench is reproducible.
 struct Rng(u64);
 
 impl Rng {
   fn new(seed: u64) -> Self {
-    // splitmix64 : une graine proche d'une autre donne une suite sans rapport, et jamais l'état nul.
+    // splitmix64: a seed close to another gives an unrelated sequence, and never the zero state.
     let mut z = seed.wrapping_add(0x9e37_79b9_7f4a_7c15);
     z = (z ^ (z >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
     z = (z ^ (z >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
@@ -340,8 +340,8 @@ impl Rng {
   }
 }
 
-/// `nextSpinnerShape` (`shapes.js:465-475`) rejoué depuis le début : les `len` premiers indices montrés. L'indice 0 est la forme
-/// de départ (`spinnerHistory = [0]`) ; chaque tirage évite les 3 dernières formes de l'historique, borné à 10.
+/// `nextSpinnerShape` (`shapes.js:465-475`) replayed from the start: the first `len` shown indices. Index 0 is the start
+/// shape (`spinnerHistory = [0]`); each draw avoids the last 3 shapes of the history, capped at 10.
 #[must_use]
 pub fn sequence(seed: u64, count: usize, len: usize) -> Vec<usize> {
   let mut rng = Rng::new(seed);
@@ -364,7 +364,7 @@ pub fn sequence(seed: u64, count: usize, len: usize) -> Vec<usize> {
   shown
 }
 
-/// Forme à un instant : fondu de `from` vers `to` au progrès `ease`, rotation `rotation` en radians.
+/// Shape at an instant: fade from `from` to `to` at progress `ease`, rotation `rotation` in radians.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Pose {
   pub from: usize,
@@ -373,34 +373,34 @@ pub struct Pose {
   pub rotation: f32,
 }
 
-/// Boucle unique de `startButtonShapeSpinners` (`app.js:9944-9980`), partagée par tous les `.m3-btn-shape-spinner:not(.hidden)` :
-/// loader de recherche, `#playbar-spinner`, `#tvk-play-spinner`, boutons « Checking... » et « Signing in... ». Elle ne garde que
-/// `fromIdx` (position dans le tirage, `toIdx` est la suivante) et `stepStart` : pendant un affichage continu la pose est une
-/// fonction pure de `now`, donc le banc de rendu fige n'importe quel instant. Sans spinner affiché la boucle n'avance pas
-/// (`app.js:9953`, `if (spinners.length > 0)`) : [`Self::hide`] fige le dernier pas atteint, [`Self::show`] reprend dessus.
+/// Single loop of `startButtonShapeSpinners` (`app.js:9944-9980`), shared by all the `.m3-btn-shape-spinner:not(.hidden)`:
+/// search loader, `#playbar-spinner`, `#tvk-play-spinner`, "Checking..." and "Signing in..." buttons. It only keeps
+/// `fromIdx` (position in the draw, `toIdx` is the next one) and `stepStart`: during a continuous display the pose is a
+/// pure function of `now`, so the render bench freezes any instant. Without a spinner displayed the loop does not advance
+/// (`app.js:9953`, `if (spinners.length > 0)`): [`Self::hide`] freezes the last step reached, [`Self::show`] resumes from it.
 ///
-/// Écart connu : Riff recale `stepStart` sur l'image qui franchit 1200 ms (retard inférieur à une image par pas) ; ici les pas
-/// tombent exactement tous les 1200 ms.
+/// Known gap: Riff resets `stepStart` on the frame that crosses 1200 ms (delay under one frame per step); here the steps
+/// fall exactly every 1200 ms.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct ShapeSpinnerLoop {
-  /// Position de `fromIdx` dans `sequence` ; 0 = forme de départ (`spinnerHistory = [0]`), `toIdx` est déjà la position 1.
+  /// Position of `fromIdx` in `sequence`; 0 = start shape (`spinnerHistory = [0]`), `toIdx` is already position 1.
   from_pos: usize,
-  /// `stepStart` ; `None` tant qu'aucun spinner n'a été affiché : la page est alors inactive depuis plus de 1,2 s et le premier
-  /// pas a lieu dès la première image (`app.js:9952-9956`).
+  /// `stepStart`; `None` while no spinner has been displayed: the page is then inactive for more than 1.2 s and the first
+  /// step happens on the first frame (`app.js:9952-9956`).
   step_start: Option<Instant>,
-  /// Au moins un spinner est affiché.
+  /// At least one spinner is displayed.
   shown: bool,
 }
 
 impl ShapeSpinnerLoop {
-  /// Au moins un spinner est affiché.
+  /// At least one spinner is displayed.
   #[must_use]
   pub fn shown(&self) -> bool {
     self.shown
   }
 
-  /// Apparition du premier spinner à `at` : un pas si le dernier remonte à 1200 ms ou plus (`app.js:9952`), sans effet si la
-  /// boucle tourne déjà.
+  /// First spinner appears at `at`: one step if the last one is 1200 ms old or more (`app.js:9952`), without effect if the
+  /// loop already runs.
   pub fn show(&mut self, at: Instant) {
     if self.shown {
       return;
@@ -415,7 +415,7 @@ impl ShapeSpinnerLoop {
     }
   }
 
-  /// Disparition du dernier spinner à `at` : fige la position et `stepStart` au dernier pas atteint.
+  /// Last spinner disappears at `at`: freezes the position and `stepStart` at the last step reached.
   pub fn hide(&mut self, at: Instant) {
     if !self.shown {
       return;
@@ -428,8 +428,8 @@ impl ShapeSpinnerLoop {
     }
   }
 
-  /// Pose commune à tous les spinners à `now`. La rotation suit l'horloge de la page (`now % 3000`, `app.js:9963`), soit
-  /// `now - epoch`. Avant tout affichage, la pose est celle d'un affichage qui commence à `now`.
+  /// Pose common to all spinners at `now`. The rotation follows the page clock (`now % 3000`, `app.js:9963`), i.e.
+  /// `now - epoch`. Before any display, the pose is that of a display starting at `now`.
   #[must_use]
   pub fn pose(&self, seed: u64, count: usize, epoch: Instant, now: Instant) -> Pose {
     let step_ms = tokens::STEP_MS;
@@ -451,8 +451,8 @@ impl ShapeSpinnerLoop {
   }
 }
 
-/// Pose à `now` d'une boucle qui démarre à `started` sur une page inactive : le premier pas va de la 2e à la 3e forme du tirage
-/// (la 2e est `toIdx`, choisie au chargement, `app.js:9946`).
+/// Pose at `now` of a loop starting at `started` on an inactive page: the first step goes from the 2nd to the 3rd shape of the draw
+/// (the 2nd is `toIdx`, chosen at load, `app.js:9946`).
 #[must_use]
 pub fn pose(seed: u64, count: usize, started: Instant, epoch: Instant, now: Instant) -> Pose {
   let mut spinners = ShapeSpinnerLoop::default();
@@ -460,8 +460,8 @@ pub fn pose(seed: u64, count: usize, started: Instant, epoch: Instant, now: Inst
   spinners.pose(seed, count, epoch, now)
 }
 
-/// Trace la forme de `pose` dans `frame`, centrée en `center`, dans une boîte de `side` pixels (`viewBox="-180 -180 360 360"`) :
-/// un point sur quatre des 360, comme `app.js:9965-9970`.
+/// Draws the shape of `pose` in `frame`, centered at `center`, in a `side` pixel box (`viewBox="-180 -180 360 360"`):
+/// one point out of every 4 of the 360, like `app.js:9965-9970`.
 pub fn draw(
   frame: &mut Frame,
   center: Point,
@@ -526,7 +526,7 @@ impl<Message> canvas::Program<Message> for ShapeSpinner {
   }
 }
 
-/// `.m3-btn-shape-spinner` de `side` pixels, de couleur `color`, à la pose `pose`.
+/// `.m3-btn-shape-spinner` of `side` pixels, in color `color`, at pose `pose`.
 pub fn shape_spinner<'a, Message: 'a>(side: f32, pose: Pose, color: Color) -> Element<'a, Message> {
   canvas::Canvas::new(ShapeSpinner { pose, color })
     .width(side)
@@ -534,18 +534,18 @@ pub fn shape_spinner<'a, Message: 'a>(side: f32, pose: Pose, color: Color) -> El
     .into()
 }
 
-/// Attente de la lecture (`updatePlayPauseButton`, `app.js:14030-14065`) : le bouton prend l'aspect `.playing` tout de suite, puis
-/// `.buffering` (spinner visible, icône qui s'efface) seulement si le chargement dure encore 500 ms plus tard.
+/// Wait for playback (`updatePlayPauseButton`, `app.js:14030-14065`): the button takes the `.playing` look at once, then
+/// `.buffering` (spinner visible, icon fading out) only if loading still lasts 500 ms later.
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
 pub struct PlayWait {
-  /// Début de l'attente en cours.
+  /// Start of the current wait.
   pub since: Option<Instant>,
-  /// Fin de la dernière attente : instant, et part d'icône effacée à cet instant (le retour part de là).
+  /// End of the last wait: instant, and the faded-out icon start at that instant (the return starts from there).
   released: Option<(Instant, f32)>,
 }
 
 impl PlayWait {
-  /// Suit l'état de chargement : `waiting` vaut `player.loading || playback.buffering`.
+  /// Follows the loading state: `waiting` is `player.loading || playback.buffering`.
   pub fn track(&mut self, waiting: bool, now: Instant) {
     match (waiting, self.since) {
       (true, None) => {
@@ -561,7 +561,7 @@ impl PlayWait {
     }
   }
 
-  /// Début du spinner : l'anti-rebond de 500 ms écoulé, `.buffering` et `.hidden` retiré (`app.js:14046-14055`).
+  /// Start of the spinner: the 500 ms debounce elapsed, `.buffering` set and `.hidden` removed (`app.js:14046-14055`).
   #[must_use]
   pub fn spinner_since(&self) -> Option<Instant> {
     self
@@ -569,14 +569,14 @@ impl PlayWait {
       .map(|since| since + Duration::from_millis(tokens::PLAY_DEBOUNCE_MS))
   }
 
-  /// Le spinner est visible à `now`.
+  /// The spinner is visible at `now`.
   #[must_use]
   pub fn spinner_shown(&self, now: Instant) -> bool {
     self.spinner_since().is_some_and(|start| now >= start)
   }
 
-  /// Part effacée de l'icône (0 = pleine, 1 = effacée et à l'échelle 0,65) : `transition: opacity 260ms, transform 260ms`
-  /// de `cubic-bezier(0.2, 0, 0, 1)` (`styles.css:3147-3156`), depuis la valeur courante.
+  /// Faded-out part of the icon (0 = full, 1 = faded out and at scale 0.65): `transition: opacity 260ms, transform 260ms`
+  /// of `cubic-bezier(0.2, 0, 0, 1)` (`styles.css:3147-3156`), from the current value.
   #[must_use]
   pub fn icon_hidden(&self, now: Instant) -> f32 {
     let fade = Duration::from_millis(tokens::PLAY_FADE_MS).as_secs_f32();
@@ -590,7 +590,7 @@ impl PlayWait {
     })
   }
 
-  /// L'attente ou le retour de l'icône demande des images d'animation.
+  /// The wait or the icon's return requires animation frames.
   #[must_use]
   pub fn animating(&self, now: Instant) -> bool {
     self.since.is_some() || self.icon_hidden(now) > 0.0
@@ -609,17 +609,17 @@ mod tests {
   fn there_are_eleven_profiles_normalised_to_160() {
     assert_eq!(PROFILES.len(), 4 + EXTRA_NAMES.len());
     for (index, profile) in PROFILES.iter().enumerate() {
-      assert_eq!(profile.len(), SAMPLE_COUNT, "forme {index}");
+      assert_eq!(profile.len(), SAMPLE_COUNT, "shape {index}");
       let largest = profile.iter().copied().fold(0.0, f32::max);
-      assert!((largest - 160.0).abs() < 0.01, "forme {index} : {largest}");
-      assert!(profile.iter().all(|radius| *radius > 40.0), "forme {index}");
+      assert!((largest - 160.0).abs() < 0.01, "shape {index}: {largest}");
+      assert!(profile.iter().all(|radius| *radius > 40.0), "shape {index}");
     }
   }
 
   #[test]
   fn the_hexagon_matches_the_measured_profile() {
-    // `ui-reference/motion/16-spinner-lecture/samples.json` à 14 ms : début de la forme (hexagone), rayons des 8 premiers points
-    // (un sur quatre) lus dans `d` (x, y arrondis à 0,1).
+    // `ui-reference/motion/16-spinner-lecture/samples.json` at 14 ms: start of the shape (hexagon), radii of the first 8 points
+    // (one in four) read from `d` (x, y rounded to 0.1).
     let measured = [
       (146.4_f32, -64.6_f32),
       (150.2, -54.2),
@@ -674,7 +674,7 @@ mod tests {
     let mut spinners = ShapeSpinnerLoop::default();
     spinners.show(t0);
     spinners.hide(t0 + ms(3000));
-    // Pas à 0, 1200 et 2400 ms : la cible gelée est seq[4].
+    // Steps at 0, 1200 and 2400 ms: the frozen target is seq[4].
     spinners.show(t0 + ms(3600));
     let resumed = spinners.pose(1, 11, t0, t0 + ms(3600));
     assert_eq!((resumed.from, resumed.to), (seq[4], seq[5]));
@@ -695,7 +695,7 @@ mod tests {
     assert_eq!((before.from, before.to), (seq[3], seq[4]));
     assert_eq!((after.from, after.to), (seq[3], seq[4]));
     assert!(after.ease > before.ease && after.ease > 0.99);
-    // Le pas finit à 3600 ms comme s'il n'y avait pas eu de temps mort.
+    // The step ends at 3600 ms as if there had been no dead time.
     assert_eq!(spinners.pose(1, 11, t0, t0 + ms(3600)).from, seq[4]);
   }
 
@@ -729,7 +729,7 @@ mod tests {
     assert!(!wait.spinner_shown(start + ms(499)));
     assert!(wait.icon_hidden(start + ms(499)).abs() < f32::EPSILON);
     assert!(wait.spinner_shown(start + ms(500)));
-    // `16-spinner-lecture/samples.json` : bascule vers 14,4 ms, icône à 0,67 d'opacité (0,33 effacée) à 51,4 ms, soit 37 ms plus tard.
+    // `16-spinner-lecture/samples.json`: switch at 14.4 ms, icon at 0.67 opacity (0.33 faded) at 51.4 ms, i.e. 37 ms later.
     assert!((wait.icon_hidden(start + ms(537)) - 0.33).abs() < 0.02);
     assert!((wait.icon_hidden(start + ms(760)) - 1.0).abs() < 1e-6);
     assert!(wait.animating(start + ms(5000)));

@@ -1,4 +1,4 @@
-//! Fonds de la fenêtre et visualiseur de fond de la barre.
+//! Window backgrounds and the bar's background visualizer.
 
 use crate::app::{App, DEFAULT_WINDOW, Message};
 use crate::theme::ThemeSource;
@@ -14,12 +14,12 @@ use iced::widget::{canvas, container, image, shader, space, stack};
 use iced::{Color, ContentFit, Element, Fill, Gradient, Length, Padding, Radians, Rectangle};
 use std::time::Instant;
 
-/// Arrondi de `Math.round` : la moitié va vers le haut.
+/// Rounding of `Math.round`: half goes up.
 fn js_round(value: f64) -> f64 {
   (value + 0.5).floor()
 }
 
-/// `rgbToHsl` (`app.js:1056-1071`) : teinte en degrés, saturation et luminosité en pour cent, arrondies à l'entier.
+/// `rgbToHsl` (`app.js:1056-1071`): hue in degrees, saturation and lightness in percent, rounded to the integer.
 fn rgb_to_hsl([red, green, blue]: [u8; 3]) -> (f64, f64, f64) {
   let [r, g, b] = [red, green, blue].map(|value| f64::from(value) / 255.0);
   let (max, min) = (r.max(g).max(b), r.min(g).min(b));
@@ -59,7 +59,7 @@ fn hsl_to_rgb(hue: f64, saturation: f64, lightness: f64) -> [u8; 3] {
   [channel(0.0), channel(8.0), channel(4.0)]
 }
 
-/// `mixHex(a, b, t)` (`app.js:1558-1565`) : mélange entier par canal.
+/// `mixHex(a, b, t)` (`app.js:1558-1565`): integer mix per channel.
 fn mix_hex(a: [u8; 3], b: [u8; 3], part: f64) -> [u8; 3] {
   let channel = |a: u8, b: u8| {
     js_round(f64::from(a) + (f64::from(b) - f64::from(a)) * part).clamp(0.0, 255.0) as u8
@@ -71,9 +71,9 @@ fn mix_hex(a: [u8; 3], b: [u8; 3], part: f64) -> [u8; 3] {
   ]
 }
 
-/// Les deux couleurs que `applyTheme` passe à `updateMeshGradient` (`app.js:1831-1838`) puis que celle-ci mélange au gris
-/// (`app.js:1688-1693`) : l'accent brut et sa teinte plus 40 degrés (`app.js:1827-1830`, `accent2` nul), `#9E9E9E` et `#757575`
-/// sous 8 % d'intensité, puis `mixHex(c, '#9E9E9E', 1 - k)` avec `riff_adv_mesh_follow_intensity` (vrai par défaut).
+/// The two colors that `applyTheme` passes to `updateMeshGradient` (`app.js:1831-1838`), which then mixes them with gray
+/// (`app.js:1688-1693`): the raw accent and its hue plus 40 degrees (`app.js:1827-1830`, `accent2` null), `#9E9E9E` and `#757575`
+/// at 8 % intensity, then `mixHex(c, '#9E9E9E', 1 - k)` with `riff_adv_mesh_follow_intensity` (true by default).
 #[must_use]
 pub fn mesh_colors(accent: [u8; 3], intensity: u8, follow_intensity: bool) -> ([u8; 3], [u8; 3]) {
   let (hue, saturation, lightness) = rgb_to_hsl(accent);
@@ -94,8 +94,8 @@ pub fn mesh_colors(accent: [u8; 3], intensity: u8, follow_intensity: bool) -> ([
   }
 }
 
-/// Accent brut du thème : la couleur des réglages, ou la couleur tirée de la pochette en thème « Auto (album) » (riff-rs ne tire
-/// qu'une couleur de la pochette : `analysis.accent2` n'existe pas, la seconde couleur est donc la teinte plus 40 degrés).
+/// Raw accent of the theme: the color of the settings, or the color taken from the cover in the "Auto (album)" theme (riff-rs takes
+/// only one color from the cover: `analysis.accent2` does not exist, so the second color is the hue plus 40 degrees).
 fn mesh_accent(app: &App) -> [u8; 3] {
   let rgb = match &app.theme.source {
     ThemeSource::Cover(rgb) => *rgb,
@@ -108,7 +108,7 @@ fn mesh_accent(app: &App) -> [u8; 3] {
   [rgb.red, rgb.green, rgb.blue]
 }
 
-/// Couleurs et mode du calque : tout ce qui entre dans `meshKey` (`app.js:1695`), un changement redémarre `meshFloat`.
+/// Colors and mode of the layer: everything that goes into `meshKey` (`app.js:1695`), a change restarts `meshFloat`.
 #[must_use]
 pub fn mesh_key(app: &App) -> MeshKey {
   let (first, second) = mesh_colors(
@@ -125,8 +125,8 @@ pub fn mesh_key(app: &App) -> MeshKey {
   }
 }
 
-/// Dessin du maillage (`updateMeshGradient`) : le calque de fond (`inset: -40px`, `slot` 0) ou l'aperçu des réglages (`inset: -20px`,
-/// `slot` 1). `started` : instant d'affichage du calque, d'où se déduit le point de `meshFloat` sur l'horloge de `App`.
+/// Drawing of the mesh (`updateMeshGradient`): the background layer (`inset: -40px`, `slot` 0) or the settings preview (`inset: -20px`,
+/// `slot` 1). `started`: display instant of the layer, from which the `meshFloat` point is derived on the `App` clock.
 #[must_use]
 pub fn mesh_program(
   app: &App,
@@ -138,8 +138,8 @@ pub fn mesh_program(
   let visual = &app.settings.visual;
   let key = mesh_key(app);
   let background = app.theme.scheme.background;
-  // `meshFloat` est `infinite` : la réduction la laisse finir en une itération sans remplissage (retour à `transform: none`, la
-  // première image clé) et `body.perf` la retire (`styles.css:7542`). Dans les deux cas le calque reste affiché, immobile.
+  // `meshFloat` is `infinite`: the reduction lets it finish in one iteration without fill (back to `transform: none`, the
+  // first keyframe) and `body.perf` removes it (`styles.css:7542`). In both cases the layer stays displayed, motionless.
   let phase = visual
     .mesh
     .period_secs()
@@ -152,7 +152,7 @@ pub fn mesh_program(
     config: visual.mesh,
     first: Color::from_rgb8(key.first[0], key.first[1], key.first[2]),
     second: Color::from_rgb8(key.second[0], key.second[1], key.second[2]),
-    // `--md-sys-color-background` (`app.js:1273`, `1310`) : `scheme.background`, pas `surface` (ton 8).
+    // `--md-sys-color-background` (`app.js:1273`, `1310`): `scheme.background`, not `surface` (tone 8).
     background: Color::from_rgb8(background.red, background.green, background.blue),
     brightness: visual.mesh_brightness as f32 / 100.0,
     dark: key.dark,
@@ -163,11 +163,11 @@ pub fn mesh_program(
   }
 }
 
-/// Calques de fond, du plus bas au plus haut. `#cover-bg` masque `#custom-bg` et le mesh, comme dans Riff.
+/// Background layers, from lowest to highest. `#cover-bg` hides `#custom-bg` and the mesh, as in Riff.
 #[must_use]
 pub fn layers(app: &App) -> Vec<Element<'_, Message>> {
   let visual = &app.settings.visual;
-  // `body.perf #cover-bg { display: none }` (`styles.css:8393`) ; `body.cover-bg-on` cache déjà le maillage et le fond personnalisé.
+  // `body.perf #cover-bg { display: none }` (`styles.css:8393`); `body.cover-bg-on` already hides the mesh and the custom background.
   if visual.cover_bg && crate::motion::perf() {
     return Vec::new();
   }
@@ -194,14 +194,14 @@ pub fn layers(app: &App) -> Vec<Element<'_, Message>> {
   layers
 }
 
-/// Image d'un visuel : seule, ou en fondu croisé entre l'ancienne (dessous) et la nouvelle (dessus). Un côté vide donne
-/// un fondu vers ou depuis le vide.
+/// Image of a visual: alone, or cross-faded between the old one (below) and the new one (above). An empty side gives
+/// a fade to or from nothing.
 #[must_use]
 pub fn layer_image(layer: &Layer, fit: ContentFit, opacity: f32) -> Option<Element<'_, Message>> {
   layer_image_rounded(layer, fit, opacity, 0.0)
 }
 
-/// Comme [`layer_image`], coins arrondis : l'`overflow: hidden` d'un parent à `border-radius`.
+/// Like [`layer_image`], rounded corners: the `overflow: hidden` of a parent with `border-radius`.
 #[must_use]
 pub fn layer_image_rounded(
   layer: &Layer,
@@ -239,10 +239,10 @@ pub fn layer_image_rounded(
   }
 }
 
-/// `.hero-fx` des pages de détail : la pochette floutée (`blur(70px) saturate(1.5) brightness(0.5)`, `scale(1.3)`) sur les
-/// 70 % du haut de la fenêtre, estompée par un masque du haut vers le bas (`styles.css:5017-5031`, `8403`). `left` est le bord
-/// gauche de la page : la barre latérale reste au-dessus. Le flou est précalculé dans `visuals::blur` ; `brightness(0.5)` est un
-/// voile noir et le masque un dégradé de la couleur de la page, ce qui donne le même résultat sur le fond de la page.
+/// `.hero-fx` of detail pages: the blurred cover (`blur(70px) saturate(1.5) brightness(0.5)`, `scale(1.3)`) on the
+/// top 70 % of the window, faded by a mask from top to bottom (`styles.css:5017-5031`, `8403`). `left` is the edge
+/// left of the page: the sidebar stays on top. The blur is precomputed in `visuals::blur`; `brightness(0.5)` is a
+/// black veil and the mask a gradient of the page color, which gives the same result on the page background.
 #[must_use]
 pub fn hero_glow(app: &App, page: Color, left: f32) -> Option<Element<'_, Message>> {
   if app.settings.visual.has_background() {
@@ -317,7 +317,7 @@ pub fn hero_glow(app: &App, page: Color, left: f32) -> Option<Element<'_, Messag
   )
 }
 
-/// `#bottom-visualizer` : au-dessus de la barre de lecture, sans prendre de place.
+/// `#bottom-visualizer`: above the playbar, without taking space.
 #[must_use]
 pub fn bar_visualizer(app: &App, bar_height: f32) -> Option<Element<'_, Message>> {
   let visual = &app.settings.visual;
@@ -355,7 +355,7 @@ mod tests {
 
   #[test]
   fn the_mesh_colors_follow_the_raw_accent_and_its_hue_plus_forty() {
-    // Valeurs recalculées avec `rgbToHsl`, `hslToHex` et `mixHex` copiés de `app.js:1056-1078`, `1558-1565` (script node).
+    // Values recomputed with `rgbToHsl`, `hslToHex` and `mixHex` copied from `app.js:1056-1078`, `1558-1565` (node script).
     let accent = [0x52, 0x47, 0xD1];
     assert_eq!(
       mesh_colors(accent, 85, true),
@@ -368,7 +368,7 @@ mod tests {
     assert_eq!(
       mesh_colors(accent, 85, false),
       ([82, 71, 209], [175, 71, 209]),
-      "sans suivi de l'intensité : couleurs brutes"
+      "without intensity tracking: raw colors"
     );
     assert_eq!(
       mesh_colors([0xD1, 0x47, 0x52], 85, true),
@@ -378,7 +378,7 @@ mod tests {
 
   #[test]
   fn the_mesh_goes_grey_below_eight_percent_of_intensity() {
-    // `mono = intensity < 8` : `#9E9E9E` et `#757575`, encore mélangés au gris par `mixHex` (`app.js:1838`, `1690-1693`).
+    // `mono = intensity < 8`: `#9E9E9E` and `#757575`, still mixed with gray by `mixHex` (`app.js:1838`, `1690-1693`).
     assert_eq!(
       mesh_colors([0x52, 0x47, 0xD1], 5, true),
       ([158; 3], [156; 3])

@@ -1,4 +1,4 @@
-//! Paroles synchronisées.
+//! Synced lyrics.
 
 pub mod layout;
 pub mod model;

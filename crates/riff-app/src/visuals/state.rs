@@ -1,4 +1,4 @@
-//! État des calques animés et des fonds calculés.
+//! State of the animated layers and of the computed backgrounds.
 
 use super::blur::{BlurKey, BlurRequest, SHADE_PART};
 use super::viz::{BarBackground, CoverShape, FREQ_BINS, LiquidWave, TvkBars};
@@ -11,40 +11,40 @@ use iced::widget::image::Handle;
 use std::collections::{HashMap, HashSet};
 use std::time::{Duration, Instant};
 
-/// `.cover-bg-layer` : `blur(22px)` dans un calque au quart de la taille puis agrandi quatre fois, `inset: -15%`, `saturate(1.3)`.
+/// `.cover-bg-layer`: `blur(22px)` in a layer at a quarter of the size then enlarged four times, `inset: -15%`, `saturate(1.3)`.
 const COVER_BG_SIGMA_TENTHS: u32 = 880;
 const COVER_BG_ZOOM: u32 = 130;
 const COVER_BG_SATURATE: u32 = 130;
 /// `.banner-image` : `scale(1.06)`.
 const BANNER_ZOOM: u32 = 106;
-/// Un redimensionnement ne relance le calcul qu'après un écart visible.
+/// A resize only starts the computation again after a visible change.
 const WINDOW_BUCKET: u32 = 320;
 const ASPECT_BUCKET: f32 = 2.0;
 
-/// Délai au bout duquel un visuel qui n'arrive pas fait fondre l'ancien vers le vide : 3 s couvrent le chargement d'une
-/// pochette lente et le calcul du flou, sans garder l'image d'un autre titre quand le chargement échoue.
+/// Delay after which a visual that does not arrive fades the old one out to nothing: 3 s covers the loading of a slow
+/// cover and the blur computation, without keeping the image of another track when the loading fails.
 pub const PENDING_LIMIT: Duration = Duration::from_secs(3);
 
-/// Images présentées au démarrage. Sans elles, un fil temps critique du pilote AMD (`amdvlk64.dll`) occupe un cœur à 100 %
-/// tant que l'interface reste immobile, au repos comme en lecture. Mesuré sur une RX 7800 XT : 60 images l'arrêtent une fois
-/// sur deux, 240 images sur 7 lancements sur 7, et il reste arrêté ensuite (120 s de repos, redimensionnement).
+/// Frames presented at startup. Without them, a time-critical thread of the AMD driver (`amdvlk64.dll`) keeps one core at 100 %
+/// as long as the UI stays still, at rest as during playback. Measured on an RX 7800 XT: 60 frames stop it one time
+/// out of two, 240 frames on 7 launches out of 7, and it then stays stopped (120 s of rest, resize).
 pub const DRIVER_WARMUP_FRAMES: u32 = 240;
 
-/// Rôle d'un visuel qui fond au changement d'image.
+/// Role of a visual that fades when the image changes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum LayerRole {
   CoverBackground,
   FullScreenBackground,
   Banner,
   CustomBackground,
-  /// `.hero-fx` des pages de détail : `opacity 500ms ease` et `fxFadeIn 500ms ease` (`styles.css:9188-9210`).
+  /// `.hero-fx` of the detail pages: `opacity 500ms ease` and `fxFadeIn 500ms ease` (`styles.css:9188-9210`).
   Hero,
 }
 
 impl LayerRole {
-  /// Durée et courbe `cubic-bezier` du fondu, celles de Riff :
+  /// Duration and `cubic-bezier` curve of the fade, those of Riff:
   /// `.cover-bg-layer` `opacity 700ms ease`, `.tvk-ambient-blob` `600ms ease`, `.right-panel-banner`
-  /// `opacity 300ms cubic-bezier(0.2, 0, 0, 1)`. Le fond personnalisé ne dépend pas du titre : pas de fondu.
+  /// `opacity 300ms cubic-bezier(0.2, 0, 0, 1)`. The custom background does not depend on the title: no fade.
   fn fade(self) -> (Duration, [f32; 4]) {
     const EASE: [f32; 4] = [0.25, 0.1, 0.25, 1.0];
     match self {
@@ -56,8 +56,8 @@ impl LayerRole {
     }
   }
 
-  /// Règles qui coupent le fondu : la réduction pour tous (déclarations sans `!important`) ; `body.perf` retire la transition de
-  /// `.hero-fx` (`styles.css:9211`) et masque `#cover-bg` (`styles.css:8393`).
+  /// Rules that cut the fade: the reduction for everyone (declarations without `!important`); `body.perf` removes the transition of
+  /// `.hero-fx` (`styles.css:9211`) and hides `#cover-bg` (`styles.css:8393`).
   fn gate(self) -> crate::motion::Gate {
     match self {
       Self::Hero => crate::motion::Gate::BOTH,
@@ -66,40 +66,40 @@ impl LayerRole {
   }
 }
 
-/// Ce que le rôle doit montrer à cet instant.
+/// What the role must show at this instant.
 #[derive(Debug, Clone)]
 pub enum Target {
-  /// Rôle non demandé : retrait immédiat.
+  /// Role not requested: immediate removal.
   Off,
-  /// Demandé, sans image à montrer (titre sans pochette) : fondu vers le vide.
+  /// Requested, with no image to show (track without cover): fade to nothing.
   Empty,
-  /// Image demandée mais pas encore prête.
+  /// Image requested but not ready yet.
   Pending,
   Ready(Handle),
 }
 
-/// Fondu en cours : `from` s'efface, `current` apparaît. `None` d'un côté : fondu vers ou depuis le vide.
+/// Running fade: `from` fades out, `current` appears. `None` on one side: fade to or from nothing.
 #[derive(Debug, Clone)]
 pub struct LayerFade {
   pub from: Option<Handle>,
   pub started: Instant,
-  /// Avancement après courbe, de 0 à 1.
+  /// Progress after the curve, from 0 to 1.
   pub progress: f32,
 }
 
-/// Visuel d'un rôle : l'image montrée, et au plus une image précédente pendant un fondu.
+/// Visual of a role: the image shown, and at most one previous image during a fade.
 #[derive(Debug, Clone, Default)]
 pub struct Layer {
   pub current: Option<Handle>,
   pub fade: Option<LayerFade>,
-  /// Le rôle a déjà montré une image : la suivante apparaît en fondu au lieu de surgir.
+  /// The role has already shown an image: the next one fades in instead of popping up.
   seen: bool,
-  /// Depuis quand l'image attendue n'arrive pas, alors que l'ancienne reste affichée.
+  /// Since when the expected image has not arrived, while the old one stays displayed.
   pending_since: Option<Instant>,
 }
 
 impl Layer {
-  /// Un fondu ou une attente borne encore demande des images.
+  /// A fade or a bounded wait still requests frames.
   #[must_use]
   pub fn active(&self) -> bool {
     self.fade.is_some() || self.pending_since.is_some()
@@ -134,7 +134,7 @@ impl Layer {
   fn replace(&mut self, role: LayerRole, next: Option<Handle>, now: Instant) {
     self.pending_since = None;
     let previous = self.current.take();
-    // `transition: opacity` des calques (`styles.css:6395`, `8392`) : durée nulle sous la réduction et sous `body.perf`.
+    // Layer `transition: opacity` (`styles.css:6395`, `8392`): zero duration under the reduction and under `body.perf`.
     let fades = !role.fade().0.is_zero()
       && !role.gate().instant()
       && (previous.is_some() || (self.seen && next.is_some()));
@@ -161,7 +161,7 @@ impl Layer {
   }
 }
 
-/// `cubic-bezier(x1, y1, x2, y2)` : dichotomie sur x, comme `custom_bezier` des paroles.
+/// `cubic-bezier(x1, y1, x2, y2)`: bisection on x, like `custom_bezier` of the lyrics.
 pub(crate) fn bezier_ease([x1, y1, x2, y2]: [f32; 4], t: f32) -> f32 {
   if t <= 0.0 {
     return 0.0;
@@ -185,8 +185,8 @@ pub(crate) fn bezier_ease([x1, y1, x2, y2]: [f32; 4], t: f32) -> f32 {
   point(s, y1, y2)
 }
 
-/// Opacités de l'ancienne image (dessous) et de la nouvelle (dessus) pour un fondu croisé exact sous l'opacité `opacity`
-/// du visuel : `(1 - p) * opacity * ancienne + p * opacity * nouvelle + (1 - opacity) * fond`.
+/// Opacities of the old image (bottom) and of the new one (top) for an exact cross-fade under the visual's `opacity`
+/// `opacity`: `(1 - p) * opacity * old + p * opacity * new + (1 - opacity) * background`.
 #[must_use]
 pub fn crossfade_opacities(opacity: f32, progress: f32) -> (f32, f32) {
   let top = opacity * progress;
@@ -199,7 +199,7 @@ pub fn crossfade_opacities(opacity: f32, progress: f32) -> (f32, f32) {
   (bottom, top)
 }
 
-/// Calques animés.
+/// Animated layers.
 #[derive(Debug, Clone)]
 pub struct VisualState {
   pub bar: BarBackground,
@@ -210,23 +210,23 @@ pub struct VisualState {
   pub bar_width: f32,
   pub freq: [u8; FREQ_BINS],
   pub last_tick: Option<Instant>,
-  /// Instant où le calque `.bg-mesh-layer` est apparu : `meshFloat` repart de zéro à chaque affichage (un élément en `display: none`
-  /// n'a pas d'animation, `styles.css:11750`). `None` tant que le maillage est masqué.
+  /// Instant when the `.bg-mesh-layer` layer appeared: `meshFloat` restarts from zero at each display (an element in `display: none`
+  /// has no animation, `styles.css:11750`). `None` while the mesh is hidden.
   pub mesh_started: Option<Instant>,
-  /// `lastMeshKey` : la clé du calque affiché (`None` : maillage masqué).
+  /// `lastMeshKey`: the key of the displayed layer (`None`: mesh hidden).
   pub mesh_key: Option<crate::visuals::mesh::MeshKey>,
   pub blurred: HashMap<BlurKey, Handle>,
   pub blur_in_flight: HashSet<BlurKey>,
   pub cover_bg: Layer,
-  /// Fond de la vue plein écran : les quatre orbes `.tvk-ambient-blob`, puis la vignette ([`super::blur::SHADE_PART`]).
+  /// Background of the full-screen view: the four `.tvk-ambient-blob` orbs, then the vignette ([`super::blur::SHADE_PART`]).
   pub tvk_orbs: [Layer; 5],
   pub banner: Layer,
   pub custom_bg: Layer,
-  /// Halo flouté de la pochette d'une page de détail (`.hero-fx`).
+  /// Blurred halo of the cover of a detail page (`.hero-fx`).
   pub hero_bg: Layer,
-  /// Mesure de capacité : les images suivent l'écran, sans minuteur à 60 Hz.
+  /// Capacity measure: the images follow the screen, without a 60 Hz timer.
   pub unthrottled: bool,
-  /// Images restantes du démarrage, voir [`DRIVER_WARMUP_FRAMES`].
+  /// Startup frames remaining, see [`DRIVER_WARMUP_FRAMES`].
   pub warmup_frames: u32,
 }
 
@@ -257,7 +257,7 @@ impl Default for VisualState {
 }
 
 impl VisualState {
-  /// Un fondu ou une attente demande la prochaine image.
+  /// A fade or a wait requests the next frame.
   #[must_use]
   pub fn layers_active(&self) -> bool {
     [&self.cover_bg, &self.banner, &self.custom_bg, &self.hero_bg]
@@ -267,14 +267,14 @@ impl VisualState {
   }
 }
 
-/// Fond à calculer : l'image source et son flou.
+/// Background to compute: the source image and its blur.
 #[derive(Debug, Clone, PartialEq)]
 pub struct WantedBlur {
   pub source: ImageKey,
   pub key: BlurKey,
 }
 
-/// Calcul de flou à lancer.
+/// Blur computation to start.
 #[derive(Debug, Clone)]
 pub struct BlurJob {
   pub key: BlurKey,
@@ -303,7 +303,7 @@ impl App {
     }
   }
 
-  /// Pochette d'un titre : `cover` de `riff_track_art`, sinon la sienne. Les pochettes animées ne sont pas portées.
+  /// Cover of a track: `cover` of `riff_track_art`, otherwise its own. Animated covers are not carried.
   #[must_use]
   pub fn cover_of(&self, track: &Track) -> Option<String> {
     let art = &self.settings.visual.track_art;
@@ -319,7 +319,7 @@ impl App {
       .or_else(|| track.thumb_url())
   }
 
-  /// Bannière du titre courant : `riff_track_art`, `riff_banner_media`, puis sa pochette.
+  /// Banner of the current track: `riff_track_art`, `riff_banner_media`, then its cover.
   #[must_use]
   pub fn banner_url(&self) -> Option<String> {
     let visual = &self.settings.visual;
@@ -336,7 +336,7 @@ impl App {
     (!is_video(&chosen)).then_some(chosen)
   }
 
-  /// Flou, opacité et fondu de la bannière du titre courant : ceux du titre quand `bannerCustomFx` est actif, sinon les globaux.
+  /// Blur, opacity and fade of the current track's banner: those of the track when `bannerCustomFx` is active, otherwise the globals.
   #[must_use]
   pub fn banner_effects(&self) -> (u32, u32, u32) {
     let visual = &self.settings.visual;
@@ -356,7 +356,7 @@ impl App {
     }
   }
 
-  /// Image montrée pour la bannière d'un titre dans sa fenêtre : la sienne, la globale, puis sa pochette. Les vidéos sont omises.
+  /// Image shown for a track's banner in its window: its own, the global one, then its cover. Videos are omitted.
   #[must_use]
   pub fn banner_preview(&self, track: &Track) -> Option<String> {
     let visual = &self.settings.visual;
@@ -369,14 +369,14 @@ impl App {
       .filter(|url| !is_video(url))
   }
 
-  /// Fond personnalisé : les vidéos ne sont pas portées.
+  /// Custom background: videos are not carried.
   #[must_use]
   pub fn background_url(&self) -> Option<&str> {
     let url = self.settings.visual.bg_url.as_str();
     (!url.is_empty() && !is_video(url)).then_some(url)
   }
 
-  /// Clé du fond de pochette du titre courant.
+  /// Key of the current track's cover background.
   #[must_use]
   pub fn cover_bg_key(&self) -> Option<BlurKey> {
     if !self.settings.visual.cover_bg {
@@ -389,7 +389,7 @@ impl App {
     ))
   }
 
-  /// Clé d'une pièce du fond de la vue plein écran : un orbe (0 à 3) ou la vignette ([`SHADE_PART`]). La vue qui s'efface garde son fond.
+  /// Key of a piece of the full-screen view background: an orb (0 to 3) or the vignette ([`SHADE_PART`]). The fading view keeps its background.
   #[must_use]
   pub fn tvk_bg_key(&self, part: u8) -> Option<BlurKey> {
     if !self.tvk_shown() {
@@ -404,7 +404,7 @@ impl App {
     Some(key)
   }
 
-  /// Clé du fond personnalisé flouté.
+  /// Key of the blurred custom background.
   #[must_use]
   pub fn custom_bg_key(&self) -> Option<BlurKey> {
     let blur = self.settings.visual.bg_blur;
@@ -415,14 +415,14 @@ impl App {
     ))
   }
 
-  /// Pochette du halo `.hero-fx` de l'écran : celle de la playlist ouverte (`app.js:13417-13424`) ou de l'album ouvert
-  /// (`app.js:9642-9644`, `backgroundImage` de `#album-hero-fx`, sans mosaïque ni aplat).
+  /// Cover of the screen's `.hero-fx` halo: that of the open playlist (`app.js:13417-13424`) or of the open album
+  /// (`app.js:9642-9644`, `backgroundImage` of `#album-hero-fx`, without mosaic or flat fill).
   #[must_use]
   pub fn hero_url(&self) -> Option<String> {
     self.hero_url_on(self.screen)
   }
 
-  /// Pochette du halo qu'aurait `screen` : décide du voile des entrées avant que l'écran soit affiché.
+  /// Cover of the halo that `screen` would have: decides the veil of the entries before the screen is displayed.
   #[must_use]
   pub fn hero_url_on(&self, screen: Screen) -> Option<String> {
     match screen {
@@ -442,7 +442,7 @@ impl App {
     }
   }
 
-  /// Clé du halo : fenêtre entière sur 70 % de sa hauteur, agrandi de 1,3 (`blur(70px)` après `scale(1.3)`).
+  /// Halo key: whole window over 70 % of its height, enlarged by 1.3 (`blur(70px)` after `scale(1.3)`).
   #[must_use]
   pub fn hero_key(&self) -> Option<BlurKey> {
     let url = self.hero_url()?;
@@ -457,7 +457,7 @@ impl App {
     Some(BlurKey::new(&url, &request))
   }
 
-  /// Clé de la bannière floutée.
+  /// Key of the blurred banner.
   #[must_use]
   pub fn banner_key(&self) -> Option<BlurKey> {
     let url = self.banner_url().filter(|_| self.panel_visible())?;
@@ -467,7 +467,7 @@ impl App {
     ))
   }
 
-  /// Fonds nécessaires à cet instant.
+  /// Backgrounds needed at this instant.
   #[must_use]
   pub fn wanted_blurs(&self) -> Vec<WantedBlur> {
     let thumb = |key: BlurKey| WantedBlur {
@@ -493,7 +493,7 @@ impl App {
       .collect()
   }
 
-  /// Image du flou demandé : prête, ou en attente. Sans clé, le rôle n'a rien à montrer.
+  /// Image of the requested blur: ready, or pending. Without a key, the role has nothing to show.
   fn blur_target(&self, key: Option<BlurKey>) -> Target {
     key.map_or(Target::Empty, |key| {
       self
@@ -513,8 +513,8 @@ impl App {
       .map_or(Target::Pending, Target::Ready)
   }
 
-  /// Ce que chaque rôle doit montrer : `Off` quand le réglage, la vue ou le titre manque (retrait immédiat), `Empty` quand
-  /// le titre n'a pas d'image.
+  /// What each role must show: `Off` when the setting, the view or the track is missing (immediate removal), `Empty` when
+  /// the track has no image.
   fn layer_targets(&self) -> ([Target; 4], [Target; 5]) {
     let visual = &self.settings.visual;
     let playing = self.player.current.is_some();
@@ -551,7 +551,7 @@ impl App {
     ([cover, banner, custom, halo], tvk)
   }
 
-  /// Met les visuels à jour : nouvelle image prête, fondus qui avancent, attente trop longue.
+  /// Updates the visuals: new image ready, fades advancing, wait too long.
   pub fn sync_layers(&mut self, now: Instant) {
     let ([cover, banner, custom, halo], tvk) = self.layer_targets();
     let visuals = &mut self.visuals;
@@ -568,8 +568,8 @@ impl App {
     visuals.hero_bg.update(LayerRole::Hero, halo, now);
   }
 
-  /// Fonds à calculer maintenant : leur image source est chargée. Les fonds devenus inutiles sont oubliés ; l'image montrée
-  /// reste dans son [`Layer`] jusqu'à l'arrivée de la suivante.
+  /// Backgrounds to compute now: their source image is loaded. The backgrounds that became useless are forgotten; the displayed image
+  /// stays in its [`Layer`] until the next one arrives.
   pub fn take_blur_jobs(&mut self) -> Vec<BlurJob> {
     self.sync_layers(Instant::now());
     let wanted = self.wanted_blurs();
@@ -601,7 +601,7 @@ impl App {
     jobs
   }
 
-  /// Résultat d'un calcul de flou.
+  /// Result of a blur computation.
   pub fn blur_ready(&mut self, key: &BlurKey, decoded: Option<Decoded>) {
     self.visuals.blur_in_flight.remove(key);
     if let Some(decoded) = decoded {
@@ -613,7 +613,7 @@ impl App {
   }
 }
 
-/// Vidéo, ou GIF : le décodeur d'images de l'application ne lit que le JPEG et le PNG.
+/// Video, or GIF: the application's image decoder only reads JPEG and PNG.
 fn is_animated(url: &str) -> bool {
   is_video(url)
     || url
@@ -685,10 +685,7 @@ mod tests {
   fn the_cover_background_waits_for_the_cover_then_runs_once() {
     let mut app = app();
     app.settings.visual.cover_bg = true;
-    assert!(
-      app.take_blur_jobs().is_empty(),
-      "pochette pas encore chargée"
-    );
+    assert!(app.take_blur_jobs().is_empty(), "cover not loaded yet");
     app.images.insert(
       ImageKey::new("https://exemple.org/p.jpg", images::SIZE_CARD),
       decoded(),
@@ -697,11 +694,14 @@ mod tests {
     assert_eq!(jobs.len(), 1);
     assert_eq!(jobs[0].key.sigma_tenths, 880);
     assert_eq!((jobs[0].width, jobs[0].height), (2, 2));
-    assert!(app.take_blur_jobs().is_empty(), "calcul déjà lancé");
+    assert!(
+      app.take_blur_jobs().is_empty(),
+      "computation already started"
+    );
     let key = jobs[0].key.clone();
     app.blur_ready(&key, Some(decoded()));
     assert!(app.visuals.blurred.contains_key(&key));
-    assert!(app.take_blur_jobs().is_empty(), "déjà calculé");
+    assert!(app.take_blur_jobs().is_empty(), "already computed");
   }
 
   #[test]
@@ -741,15 +741,15 @@ mod tests {
     handle.as_ref().map(|handle| format!("{:?}", handle.id()))
   }
 
-  /// Lance puis termine le calcul de flou demandé, comme `BlurReady`. Le temps réel ne sert qu'ici : les fondus se
-  /// vérifient avec `sync_layers` et des instants choisis.
+  /// Starts then finishes the requested blur computation, like `BlurReady`. Real time is only used here: the fades are
+  /// checked with `sync_layers` and chosen instants.
   fn compute_blurs(app: &mut App) {
     for job in app.take_blur_jobs() {
       app.blur_ready(&job.key, Some(decoded()));
     }
   }
 
-  /// Passe au titre suivant, de pochette `cover`, ou sans pochette.
+  /// Moves to the next track, with a `cover` cover, or without a cover.
   fn next_title(app: &mut App, cover: Option<&str>) {
     app.player.current = Some(Track {
       id: Some("id2".into()),
@@ -774,23 +774,23 @@ mod tests {
     let old = id(&app.visuals.banner.current);
     assert!(
       old.is_some() && app.visuals.banner.fade.is_none(),
-      "premier visuel : sans fondu"
+      "first visual: no fade"
     );
     app.settings.visual.banner_blur = 9;
     let jobs = app.take_blur_jobs();
-    assert_eq!(jobs.len(), 1, "le nouveau est lancé");
+    assert_eq!(jobs.len(), 1, "the new one is started");
     assert_eq!(
       id(&app.visuals.banner.current),
       old,
-      "l'ancien reste affiché"
+      "the old one stays displayed"
     );
     app.blur_ready(&jobs[0].key, Some(decoded()));
     app.sync_layers(t0 + ms(50));
-    let fade = app.visuals.banner.fade.as_ref().expect("fondu croisé");
+    let fade = app.visuals.banner.fade.as_ref().expect("cross-fade");
     assert_eq!(id(&fade.from), old);
     assert_ne!(id(&app.visuals.banner.current), old);
     app.take_blur_jobs();
-    assert_eq!(app.visuals.blurred.len(), 1, "l'ancien flou est oublié");
+    assert_eq!(app.visuals.blurred.len(), 1, "the old blur is forgotten");
   }
 
   #[test]
@@ -802,29 +802,25 @@ mod tests {
     let old = id(&app.visuals.banner.current);
     next_title(&mut app, Some("https://exemple.org/q.jpg"));
     app.sync_layers(t0 + ms(100));
-    assert_eq!(id(&app.visuals.banner.current), old, "ancien gardé");
+    assert_eq!(id(&app.visuals.banner.current), old, "old one kept");
     assert!(app.visuals.banner.fade.is_none());
-    assert!(app.animation_needed(), "l'attente est bornée par un délai");
+    assert!(app.animation_needed(), "the wait is bounded by a delay");
     load(&mut app, "https://exemple.org/q.jpg");
     compute_blurs(&mut app);
     app.sync_layers(t0 + ms(200));
-    let fade = app.visuals.banner.fade.as_ref().expect("fondu");
+    let fade = app.visuals.banner.fade.as_ref().expect("fade");
     assert_eq!(id(&fade.from), old);
     app.sync_layers(t0 + ms(350));
     let mid = app.visuals.banner.fade.as_ref().unwrap().progress;
     assert!(
       mid > 0.5 && mid < 1.0,
-      "courbe (0.2, 0, 0, 1) : en avance à mi-durée"
+      "curve (0.2, 0, 0, 1): ahead at mid-duration"
     );
     app.sync_layers(t0 + ms(500));
     assert!(app.visuals.banner.fade.is_none());
     assert!(app.visuals.banner.current.is_some());
-    assert!(!app.animation_needed(), "rien à redessiner ensuite");
-    assert_eq!(
-      app.visuals.blurred.len(),
-      1,
-      "une seule image précédente au plus"
-    );
+    assert!(!app.animation_needed(), "nothing to redraw afterwards");
+    assert_eq!(app.visuals.blurred.len(), 1, "one previous image at most");
   }
 
   #[test]
@@ -836,12 +832,12 @@ mod tests {
     next_title(&mut app, Some("https://exemple.org/lent.jpg"));
     app.sync_layers(t0 + ms(100));
     app.sync_layers(t0 + PENDING_LIMIT + ms(99));
-    assert!(app.visuals.banner.current.is_some(), "avant le délai");
+    assert!(app.visuals.banner.current.is_some(), "before the delay");
     app.sync_layers(t0 + PENDING_LIMIT + ms(100));
     assert!(app.visuals.banner.current.is_none());
     assert!(
       app.visuals.banner.fade.as_ref().unwrap().from.is_some(),
-      "fondu vers le vide"
+      "fade to nothing"
     );
     assert!(app.animation_needed());
     app.sync_layers(t0 + PENDING_LIMIT + ms(500));
@@ -849,7 +845,7 @@ mod tests {
     load(&mut app, "https://exemple.org/lent.jpg");
     compute_blurs(&mut app);
     app.sync_layers(t0 + PENDING_LIMIT + ms(600));
-    let fade = app.visuals.banner.fade.as_ref().expect("fondu d'entrée");
+    let fade = app.visuals.banner.fade.as_ref().expect("fade-in");
     assert!(fade.from.is_none() && app.visuals.banner.current.is_some());
   }
 
@@ -881,7 +877,10 @@ mod tests {
     let t0 = Instant::now();
     app.sync_layers(t0);
     let old = id(&app.visuals.banner.current);
-    assert!(old.is_some(), "image brute montrée sans passer par blurred");
+    assert!(
+      old.is_some(),
+      "raw image shown without going through blurred"
+    );
     next_title(&mut app, Some("https://exemple.org/q.jpg"));
     app.sync_layers(t0 + ms(10));
     assert_eq!(id(&app.visuals.banner.current), old);
@@ -928,11 +927,12 @@ mod tests {
   #[test]
   fn a_custom_background_keeps_the_old_blur_without_fading() {
     let mut app = app();
-    app.settings.visual.bg_url = "fond.png".into();
+    app.settings.visual.bg_url = "background.png".into();
     app.settings.visual.bg_blur = 8;
-    app
-      .images
-      .insert(ImageKey::new("fond.png", images::SIZE_HERO), decoded());
+    app.images.insert(
+      ImageKey::new("background.png", images::SIZE_HERO),
+      decoded(),
+    );
     let t0 = Instant::now();
     compute_blurs(&mut app);
     app.sync_layers(t0);
@@ -958,11 +958,11 @@ mod tests {
     app.settings.visual.banners = false;
     app.sync_layers(t0 + ms(20));
     assert!(app.visuals.banner.current.is_none() && app.visuals.banner.fade.is_none());
-    assert!(!app.animation_needed(), "attente abandonnée");
+    assert!(!app.animation_needed(), "wait abandoned");
     app.settings.visual.banners = true;
     app.lyrics.panel_open = false;
     app.sync_layers(t0 + ms(30));
-    assert!(app.visuals.banner.current.is_none(), "panneau fermé");
+    assert!(app.visuals.banner.current.is_none(), "panel closed");
     app.settings.visual.cover_bg = true;
     load(&mut app, "https://exemple.org/q.jpg");
     compute_blurs(&mut app);
@@ -970,7 +970,7 @@ mod tests {
     assert!(app.visuals.cover_bg.current.is_some());
     app.player.current = None;
     app.sync_layers(t0 + ms(50));
-    assert!(app.visuals.cover_bg.current.is_none(), "plus de titre");
+    assert!(app.visuals.cover_bg.current.is_none(), "no more track");
   }
 
   #[test]
@@ -983,7 +983,7 @@ mod tests {
     let ease = LayerRole::CoverBackground.fade().1;
     assert!(
       (bezier_ease(ease, 0.5) - 0.8).abs() < 0.05,
-      "ease : environ 0,8 à mi-course"
+      "ease: about 0.8 at mid-course"
     );
     assert_eq!((bezier_ease(ease, 0.0), bezier_ease(ease, 1.0)), (0.0, 1.0));
     assert_eq!(LayerRole::Banner.fade().0, ms(300));
@@ -992,33 +992,33 @@ mod tests {
 
   #[test]
   fn bezier_ease_keeps_the_overshooting_curves_of_the_toast() {
-    // `dropletToastIn` : `cubic-bezier(0.22, 1.35, 0.36, 1)` dépasse 1 avant de revenir (y1 > 1).
+    // `dropletToastIn`: `cubic-bezier(0.22, 1.35, 0.36, 1)` goes above 1 before coming back (y1 > 1).
     let droplet = [0.22, 1.35, 0.36, 1.0];
     let peak = (1..100)
       .map(|step| bezier_ease(droplet, step as f32 / 100.0))
       .fold(0.0_f32, f32::max);
     assert!(peak > 1.03 && peak < 1.1, "{peak}");
-    // Point calculé à la main : s = 0,235 donne x = 0,15 et y = 0,697.
+    // Point computed by hand: s = 0.235 gives x = 0.15 and y = 0.697.
     assert!((bezier_ease(droplet, 0.15) - 0.697).abs() < 0.01);
     assert_eq!(
       (bezier_ease(droplet, 0.0), bezier_ease(droplet, 1.0)),
       (0.0, 1.0)
     );
-    // `ease-in-out` de `g-dash` vaut 0,5 au milieu.
+    // `ease-in-out` of `g-dash` is 0.5 at the middle.
     assert!((bezier_ease([0.42, 0.0, 0.58, 1.0], 0.5) - 0.5).abs() < 0.01);
   }
 
   #[test]
   fn bezier_ease_keeps_the_karaoke_panel_curve_below_one() {
-    // `tvk-panel` : `cubic-bezier(0.22, 1, 0.36, 1)` (y1 = y2 = 1) monte sans jamais dépasser 1 : y(s) = 1 - (1 - s)^3.
+    // `tvk-panel`: `cubic-bezier(0.22, 1, 0.36, 1)` (y1 = y2 = 1) rises without ever exceeding 1: y(s) = 1 - (1 - s)^3.
     let panel = [0.22, 1.0, 0.36, 1.0];
     let peak = (1..100)
       .map(|step| bezier_ease(panel, step as f32 / 100.0))
       .fold(0.0_f32, f32::max);
     assert!(peak <= 1.0, "{peak}");
-    // s = 0,5 : x = 3 * 0,25 * 0,5 * 0,22 + 3 * 0,5 * 0,25 * 0,36 + 0,125 = 0,3425 et y = 1 - 0,125 = 0,875.
+    // s = 0.5: x = 3 * 0.25 * 0.5 * 0.22 + 3 * 0.5 * 0.25 * 0.36 + 0.125 = 0.3425 and y = 1 - 0.125 = 0.875.
     assert!((bezier_ease(panel, 0.3425) - 0.875).abs() < 0.002);
-    // Même point à la main pour la courbe à dépassement `(0.22, 1.35, 0.36, 1)` : y = 1,00625.
+    // Same point by hand for the overshooting curve `(0.22, 1.35, 0.36, 1)`: y = 1.00625.
     assert!((bezier_ease([0.22, 1.35, 0.36, 1.0], 0.3425) - 1.00625).abs() < 0.002);
   }
 
@@ -1033,20 +1033,20 @@ mod tests {
   #[test]
   fn a_custom_background_is_only_computed_when_blurred() {
     let mut app = app();
-    app.settings.visual.bg_url = "fond.png".into();
+    app.settings.visual.bg_url = "background.png".into();
     assert!(app.wanted_blurs().is_empty());
-    assert_eq!(app.background_url(), Some("fond.png"));
+    assert_eq!(app.background_url(), Some("background.png"));
     app.settings.visual.bg_blur = 8;
     assert_eq!(app.wanted_blurs()[0].source.size, images::SIZE_HERO);
-    app.settings.visual.bg_url = "fond.webm".into();
-    assert_eq!(app.background_url(), None, "vidéo non portée");
+    app.settings.visual.bg_url = "background.webm".into();
+    assert_eq!(app.background_url(), None, "video not carried");
     assert!(app.wanted_blurs().is_empty());
   }
 
   #[test]
   fn the_banner_follows_the_priorities_of_riff() {
     let mut app = app();
-    assert_eq!(app.banner_url(), None, "désactivée par défaut");
+    assert_eq!(app.banner_url(), None, "disabled by default");
     app.settings.visual.track_banners = true;
     assert_eq!(
       app.banner_url().as_deref(),
@@ -1059,7 +1059,7 @@ mod tests {
     assert_eq!(app.banner_url().as_deref(), Some("propre.png"));
     app.settings.visual.track_art =
       serde_json::json!({ "ytmusic:id1": { "banner": "propre.webm" } });
-    assert_eq!(app.banner_url(), None, "bannière animée non portée");
+    assert_eq!(app.banner_url(), None, "animated banner not carried");
     app.settings.visual.banners = false;
     app.settings.visual.track_art = serde_json::json!({});
     assert_eq!(app.banner_url(), None);
@@ -1077,11 +1077,11 @@ mod tests {
     assert_eq!(app.cover_of(&current).as_deref(), Some("propre.png"));
     let other = Track {
       id: Some("id2".into()),
-      thumbnail: Some("autre.png".into()),
+      thumbnail: Some("other.png".into()),
       platform: Some("ytmusic".into()),
       ..Track::default()
     };
-    assert_eq!(app.cover_of(&other).as_deref(), Some("autre.png"));
+    assert_eq!(app.cover_of(&other).as_deref(), Some("other.png"));
   }
 
   #[test]

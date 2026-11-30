@@ -1,6 +1,6 @@
-//! Mode compact de la fenêtre principale (`body.mini` de Riff, `styles.css:6952-7222`) : barre de titre de 28 px, puis
-//! `.playbar` en grille (pochette, titre et artiste, commandes, ligne ondulée) et, quand `#btn-mini-lyrics` est
-//! actif, `#mini-lyrics-container` entre les commandes et la ligne ondulée. Les tailles suivent `vmin` : voir
+//! Compact mode of the main window (`body.mini` of Riff, `styles.css:6952-7222`): 28 px title bar, then
+//! `.playbar` as a grid (cover, title and artist, controls, wavy line) and, when `#btn-mini-lyrics` is
+//! active, `#mini-lyrics-container` between the controls and the wavy line. Sizes follow `vmin`: see
 //! [`compact::Metrics`].
 
 use super::chrome::{tip, tips};
@@ -27,7 +27,7 @@ use iced::widget::{
 };
 use iced::{Background, Color, Element, Fill, Font, Padding, Theme, border};
 
-/// Rôles de couleur de Riff utilisés par le mode compact (`--md-sys-color-*`).
+/// Riff color roles used by the compact mode (`--md-sys-color-*`).
 #[derive(Clone, Copy)]
 struct Roles {
   on_surface: Color,
@@ -39,9 +39,9 @@ struct Roles {
   on_primary: Color,
   error: Color,
   on_error: Color,
-  /// `body` : fond de la barre de titre.
+  /// `body`: title bar background.
   page: Color,
-  /// Fond de `.playbar` : `#1a1a1a` mesuré sur 17a (`surface-container-low`, `tokens.json:72`) ; `styles.css:6990` demande `surface-container` (#212121), une règle plus tardive prend le dessus.
+  /// `.playbar` background: `#1a1a1a` measured on 17a (`surface-container-low`, `tokens.json:72`); `styles.css:6990` asks for `surface-container` (#212121), a later rule wins.
   panel: Color,
 }
 
@@ -86,7 +86,7 @@ pub fn view(app: &App) -> Element<'_, Message> {
   crate::window::frame(content.into(), app.window.is_maximized, Message::Chrome)
 }
 
-/// Bouton de la barre de titre (`.titlebar-btn.win-btn`) : fond au survol seulement, rouge pour la fermeture.
+/// Title bar button (`.titlebar-btn.win-btn`): background on hover only, red for close.
 fn title_button<'a>(
   glyph: &'a str,
   message: Message,
@@ -130,7 +130,7 @@ fn title_button<'a>(
     .into()
 }
 
-/// `#titlebar` en mode compact : zone de glissement, puis paroles, mini lecteur, réduire, agrandir, fermer.
+/// `#titlebar` in compact mode: drag area, then lyrics, mini player, minimize, maximize, close.
 fn titlebar(app: &App, roles: Roles) -> Element<'_, Message> {
   let chrome = Message::Chrome;
   let maximize = if app.window.is_maximized {
@@ -194,7 +194,7 @@ fn titlebar(app: &App, roles: Roles) -> Element<'_, Message> {
     .into()
 }
 
-/// Bouton de commande : glyphe centré, focus clavier, activation par message.
+/// Control button: centered glyph, keyboard focus, activation by message.
 fn control<'a>(
   glyph: &'a str,
   message: Message,
@@ -236,7 +236,7 @@ fn skip<'a>(glyph: &'a str, message: Message, roles: Roles, size: f32) -> Elemen
   })
 }
 
-/// `.btn-play-pause` : `primary` (92 % au survol, mélangé de blanc), ou transparent avec `play-btn-nobg`.
+/// `.btn-play-pause`: `primary` (92 % on hover, mixed with white), or transparent with `play-btn-nobg`.
 fn play<'a>(app: &App, glyph: &'a str, roles: Roles, size: f32) -> Element<'a, Message> {
   let playing = app.playback.is_playing;
   let radius = if playing {
@@ -323,7 +323,7 @@ fn controls<'a>(app: &App, roles: Roles, metrics: &compact::Metrics) -> Element<
     .into()
 }
 
-/// Pochette de la piste : carré à coins de 12 px, ou forme (`#m3c-canvas`) ramenée à la taille de la pochette.
+/// Track cover: square with 12 px corners, or shape (`#m3c-canvas`) brought down to the cover size.
 fn cover<'a>(app: &App, roles: Roles, track: &Track, side: f32) -> Element<'a, Message> {
   let picture = app
     .cover_of(track)
@@ -374,13 +374,13 @@ fn cover<'a>(app: &App, roles: Roles, track: &Track, side: f32) -> Element<'a, M
     layer: CoverLayer::Both,
   };
   let shape = canvas(program).width(side).height(side);
-  // `#playbar-artwork-wrapper` est le carré de la pochette (`styles.css:7016`) : il ne bouge pas pendant le survol.
+  // `#playbar-artwork-wrapper` is the cover square (`styles.css:7016`): it does not move during hover.
   let hitbox = mouse_area(space().width(side).height(side))
     .on_enter(Message::Ui(crate::ui::UiMessage::CoverHover(true)))
     .on_exit(Message::Ui(crate::ui::UiMessage::CoverHover(false)));
   match picture {
     Some(handle) => {
-      // `imgSize = Math.ceil(currentCover * 1.06)` (`app.js:16910`) pour une pochette de 70 px sur 120, levée de 4 px sur 120.
+      // `imgSize = Math.ceil(currentCover * 1.06)` (`app.js:16910`) for a 70 px cover out of 120, lifted 4 px out of 120.
       let under = (side
         * compact::SHAPE_SHARE
         * (1.0 + tokens::halo::HOVER_SCALE * hover)
@@ -403,7 +403,7 @@ fn cover<'a>(app: &App, roles: Roles, track: &Track, side: f32) -> Element<'a, M
   }
 }
 
-/// Titre et artiste (`.track-meta`) : colonne centrée, `gap: 2px`, texte coupé par « … ».
+/// Title and artist (`.track-meta`): centered column, `gap: 2px`, text clipped by "…".
 fn meta<'a>(
   app: &App,
   roles: Roles,
@@ -438,7 +438,7 @@ fn meta<'a>(
     .into()
 }
 
-/// Ligne ondulée `#squiggly-canvas` : 18 px de haut, bitmap de 40 px écrasé.
+/// Wavy line `#squiggly-canvas`: 18 px tall, 40 px bitmap squashed.
 fn scrubber<'a>(app: &App, roles: Roles) -> Element<'a, Message> {
   let (duration, shown) = scrub_extent(app);
   let program = Scrubber {
@@ -458,8 +458,8 @@ fn scrubber<'a>(app: &App, roles: Roles) -> Element<'a, Message> {
     .into()
 }
 
-/// `.playbar` en mode compact : grille de trois colonnes (pochette, titre, commandes), puis une ligne de paroles
-/// facultative, puis la ligne ondulée.
+/// `.playbar` in compact mode: three-column grid (cover, title, controls), then a lyrics line
+/// (optional), then the wavy line.
 fn playbar<'a>(
   app: &'a App,
   roles: Roles,
@@ -469,8 +469,8 @@ fn playbar<'a>(
   let width = app.window.size.unwrap_or(MINI_SIZE).width;
   let lyrics_on = app.window.mini_lyrics;
   let cell = metrics.cover + 2.0 * compact::COVER_MARGIN;
-  // Avec les paroles, la première rangée mesure sur 17b 4 px CSS de moins que pochette + 2 marges : la marge basse
-  // de la pochette n'y compte pas (déduit de la position des paroles, la règle CSS lue donne 4 px de plus).
+  // With lyrics, the first row measures on 17b 4 CSS px less than cover + 2 margins: the bottom margin
+  // of the cover does not count there (deduced from the position of the lyrics, the CSS rule read gives 4 px more).
   let below = if lyrics_on {
     0.0
   } else {
@@ -528,12 +528,12 @@ fn playbar<'a>(
     .into()
 }
 
-/// Hauteur d'une ligne de `#mini-lyrics-container` : interligne 1,5 et `padding: 3px 0`.
+/// Height of a line of `#mini-lyrics-container`: line height 1.5 and `padding: 3px 0`.
 fn line_height(size: f32) -> f32 {
   size * compact::LINE_HEIGHT + 2.0 * compact::LINE_PADDING
 }
 
-/// Hauteur d'une rangée : une ligne de pause ne garde que son `padding`.
+/// Height of a row: a pause line keeps only its `padding`.
 fn row_height(gap: bool, active: bool) -> f32 {
   if gap {
     2.0 * compact::LINE_PADDING
@@ -546,8 +546,8 @@ fn row_height(gap: bool, active: bool) -> f32 {
   }
 }
 
-/// Première ligne affichée : la ligne active reste au milieu (`scrollTo` centré, `app.js:5480`), sans dépasser le haut
-/// ni le bas de la liste. Sans ligne active, la liste est en haut.
+/// First line shown: the active line stays in the middle (centered `scrollTo`, `app.js:5480`), without going past the top
+/// or the bottom of the list. Without an active line, the list is at the top.
 fn first_line(count: usize, visible: usize, active: Option<usize>) -> usize {
   match active {
     Some(active) => active
@@ -566,7 +566,7 @@ fn lyrics<'a>(app: &'a App, roles: Roles, area: f32) -> Element<'a, Message> {
     .as_ref()
     .filter(|lyrics| !lyrics.lines.is_empty() && state.layout.lines.len() == lyrics.lines.len());
   let Some(lyrics) = lines else {
-    // `.mini-lyrics-empty` : centré, `outline` à 0,6 (`styles.css:7209-7220`).
+    // `.mini-lyrics-empty`: centered, `outline` at 0.6 (`styles.css:7209-7220`).
     return container(
       text(app.i18n.t("No lyrics"))
         .size(compact::LINE_SIZE)
@@ -577,7 +577,7 @@ fn lyrics<'a>(app: &'a App, roles: Roles, area: f32) -> Element<'a, Message> {
     .into();
   };
   let pitch = line_height(compact::LINE_SIZE);
-  // La ligne active est plus haute (15 px) : sa place est retirée avant de compter les lignes qui tiennent.
+  // The active line is taller (15 px): its space is removed before counting the lines that fit.
   let extra = if state.active.is_some() {
     row_height(false, true) - pitch
   } else {
@@ -585,7 +585,7 @@ fn lyrics<'a>(app: &'a App, roles: Roles, area: f32) -> Element<'a, Message> {
   };
   let visible = (((inner - extra) / pitch).floor() as usize).max(1);
   let first = first_line(lyrics.lines.len(), visible, state.active);
-  // Les lignes s'ajoutent tant qu'elles tiennent (tolérance : l'arrondi des tailles écran).
+  // Lines are added as long as they fit (tolerance: rounding of screen sizes).
   let mut used = 0.0;
   let mut rows: Vec<Element<'a, Message>> = Vec::new();
   for (index, entry) in lyrics.lines.iter().enumerate().skip(first) {
@@ -597,7 +597,7 @@ fn lyrics<'a>(app: &'a App, roles: Roles, area: f32) -> Element<'a, Message> {
     }
     used += height;
     let body: Element<'a, Message> = if gap {
-      // `.lyric-gap-box` n'a aucune règle dans Riff : la ligne se réduit à son `padding`.
+      // `.lyric-gap-box` has no rule in Riff: the line shrinks to its `padding`.
       space().width(Fill).height(0).into()
     } else {
       line(app, roles, index, active)
@@ -638,7 +638,7 @@ fn line<'a>(app: &'a App, roles: Roles, index: usize, active: bool) -> Element<'
     },
     ..fonts::UI
   };
-  // Opacité de la ligne entière, puis celle de chaque mot de la ligne active.
+  // Opacity of the whole line, then that of each word of the active line.
   let base = if active { 1.0 } else { compact::LINE_OPACITY };
   let states = if active && state.word_mode {
     state.word_states(index)
@@ -654,7 +654,7 @@ fn line<'a>(app: &'a App, roles: Roles, index: usize, active: bool) -> Element<'
       None if active => (roles.primary, 1.0),
       None => (roles.on_surface, 1.0),
     };
-    // `.mini-lyric-line .lyric-paren` : 0,68 em et opacité 0,55, sauf mot actif.
+    // `.mini-lyric-line .lyric-paren`: 0.68 em and opacity 0.55, except the active word.
     let paren = word.paren;
     let paren_opacity = if paren && !matches!(states.get(position), Some(WordState::Active)) {
       0.55
@@ -706,13 +706,13 @@ mod tests {
 
   #[test]
   fn the_metrics_match_the_measured_windows() {
-    // `ui-reference/screens/17a` : 380x160 -> vmin 1,693 ; pochette 48 px CSS (45,36), contrôles 32, lecture 40.
+    // `ui-reference/screens/17a`: 380x160 -> vmin 1.693; cover 48 CSS px (45.36), controls 32, playback 40.
     let small = compact::Metrics::of(380.0, 160.0);
     assert!((small.cover - tokens::css(48.0)).abs() < 1e-3);
     assert!((small.control - tokens::css(32.0)).abs() < 1e-3);
     assert!((small.play - tokens::css(40.0)).abs() < 1e-3);
     assert!((small.pad_x - tokens::css(12.0)).abs() < 1e-3);
-    // `17b` : 380x360 -> vmin 3,81 ; pochette 24 vmin = 91,4 px CSS, contrôles 32,4, lecture 41,9, titre 13,7.
+    // `17b`: 380x360 -> vmin 3.81; cover 24 vmin = 91.4 CSS px, controls 32.4, playback 41.9, title 13.7.
     let tall = compact::Metrics::of(380.0, 360.0);
     assert!((tall.cover - tokens::css(91.43)).abs() < 0.1);
     assert!((tall.control - tokens::css(32.38)).abs() < 0.1);
@@ -726,7 +726,7 @@ mod tests {
     let mut window = crate::window::WindowTracker::default();
     assert!(
       window.toggle_mini_lyrics().is_none(),
-      "hors du mode compact"
+      "outside compact mode"
     );
     assert!(window.enter_mini());
     window.resized(MINI_SIZE);

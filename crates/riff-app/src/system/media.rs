@@ -1,5 +1,5 @@
-//! Session système (SMTC sous Windows, MPRIS sous Linux, centre de commandes sous macOS) par `souvlaki`.
-//! Une seule session. La détruire désactive les touches média ; la recréer les rétablit.
+//! System session (SMTC on Windows, MPRIS on Linux, Now Playing center on macOS) via `souvlaki`.
+//! One session only. Destroying it disables the media keys; recreating it restores them.
 
 use super::now_playing::NowPlaying;
 use super::{Command, SystemEvent};
@@ -13,8 +13,8 @@ use tokio::sync::mpsc::UnboundedSender;
 const DISPLAY_NAME: &str = "Riff";
 const DBUS_NAME: &str = "io.github.rootscripts.riff";
 
-/// Événement de la session vers l'application. Les touches Avance et Retour de la session sautent de titre,
-/// comme `seekforward` et `seekbackward` dans l'original (`app.js:1030`).
+/// Session event to the application. The session's Next and Previous keys skip the track,
+/// as `seekforward` and `seekbackward` in the original (`app.js:1030`).
 #[must_use]
 pub fn event_of(event: &MediaControlEvent) -> Option<SystemEvent> {
   let command = match event {
@@ -34,7 +34,7 @@ pub fn event_of(event: &MediaControlEvent) -> Option<SystemEvent> {
   Some(SystemEvent::Command(command))
 }
 
-/// État de lecture de la session. Sans titre : arrêté.
+/// Playback state of the session. Without a track: stopped.
 #[must_use]
 pub fn playback_of(now: &NowPlaying) -> MediaPlayback {
   if now.is_empty() {
@@ -48,11 +48,11 @@ pub fn playback_of(now: &NowPlaying) -> MediaPlayback {
   }
 }
 
-/// URL `file://` d'une pochette locale, la forme que `souvlaki` charge lui-même sous Windows.
+/// `file://` URL of a local cover, the form that `souvlaki` loads itself on Windows.
 #[must_use]
 pub fn cover_url(path: &std::path::Path) -> String {
   let raw = path.to_string_lossy();
-  // `StorageFile::GetFileFromPathAsync` refuse le préfixe `\\?\` que pose `fs::canonicalize` (0x800700A1).
+  // `StorageFile::GetFileFromPathAsync` rejects the `\\?\` prefix that `fs::canonicalize` adds (0x800700A1).
   if let Some(share) = raw.strip_prefix(r"\\?\UNC\") {
     format!(r"file://\\{share}")
   } else {
@@ -60,19 +60,19 @@ pub fn cover_url(path: &std::path::Path) -> String {
   }
 }
 
-/// Session système ouverte.
+/// Open system session.
 pub struct Session {
   controls: MediaControls,
 }
 
 impl Session {
-  /// Crée la session. `hwnd` : fenêtre principale, obligatoire sous Windows (`souvlaki` panique sans elle).
+  /// Creates the session. `hwnd`: main window, required on Windows (`souvlaki` panics without it).
   pub fn create(
     hwnd: Option<*mut c_void>,
     events: UnboundedSender<SystemEvent>,
   ) -> Result<Self, String> {
     if cfg!(windows) && hwnd.is_none() {
-      return Err("session média : fenêtre inconnue".to_string());
+      return Err("media session: unknown window".to_string());
     }
     let mut controls = MediaControls::new(PlatformConfig {
       display_name: DISPLAY_NAME,
@@ -90,7 +90,7 @@ impl Session {
     Ok(Self { controls })
   }
 
-  /// Pousse titre, durée, état et position.
+  /// Pushes track, duration, state and position.
   pub fn update(&mut self, now: &NowPlaying) {
     let cover = now.cover_file.as_deref().map(cover_url);
     let metadata = MediaMetadata {
@@ -101,10 +101,10 @@ impl Session {
       duration: now.duration,
     };
     if let Err(error) = self.controls.set_metadata(metadata) {
-      tracing::warn!(%error, "session média : métadonnées refusées");
+      tracing::warn!(%error, "media session: metadata rejected");
     }
     if let Err(error) = self.controls.set_playback(playback_of(now)) {
-      tracing::warn!(%error, "session média : état refusé");
+      tracing::warn!(%error, "media session: state rejected");
     }
   }
 }

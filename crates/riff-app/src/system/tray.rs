@@ -1,4 +1,4 @@
-//! Zone de notification par `tray-icon` : menu « Show/Hide », « Play/Pause », « Always on top », « Start with Windows », « Quit », comme l'original (`main.js:2228`).
+//! Notification area via `tray-icon`: menu "Show/Hide", "Play/Pause", "Always on top", "Start with Windows", "Quit", as in the original (`main.js:2228`).
 
 use super::autostart;
 use super::host::TrayLabels;
@@ -16,7 +16,7 @@ const ID_AUTOSTART: &str = "start-with-windows";
 const ID_QUIT: &str = "quit";
 const TOOLTIP: &str = "Riff";
 
-/// Icône décodée et réduite à 32 px, en RGBA.
+/// Icon decoded and reduced to 32 px, in RGBA.
 pub fn icon_rgba() -> Result<(Vec<u8>, u32, u32), image::ImageError> {
   let full = image::load_from_memory_with_format(ICON_PNG, image::ImageFormat::Png)?;
   let small = image::imageops::resize(
@@ -28,7 +28,7 @@ pub fn icon_rgba() -> Result<(Vec<u8>, u32, u32), image::ImageError> {
   Ok((small.into_raw(), ICON_SIZE, ICON_SIZE))
 }
 
-/// Événement du menu, d'après l'identifiant de l'entrée choisie. Le menu envoie les mêmes commandes que les touches média.
+/// Menu event, from the id of the chosen entry. The menu sends the same commands as the media keys.
 #[must_use]
 pub fn event_for_menu(id: &str) -> Option<SystemEvent> {
   match id {
@@ -41,7 +41,7 @@ pub fn event_for_menu(id: &str) -> Option<SystemEvent> {
   }
 }
 
-/// Clic sur l'icône : un clic gauche relâché affiche ou masque la fenêtre.
+/// Icon click: a released left click shows or hides the window.
 #[must_use]
 pub fn event_for_click(event: &TrayIconEvent) -> Option<SystemEvent> {
   match event {
@@ -54,7 +54,7 @@ pub fn event_for_click(event: &TrayIconEvent) -> Option<SystemEvent> {
   }
 }
 
-/// Icône visible et ses entrées de menu.
+/// Visible icon and its menu entries.
 pub struct Tray {
   _icon: TrayIcon,
   show_hide: MenuItem,
@@ -65,7 +65,7 @@ pub struct Tray {
 }
 
 impl Tray {
-  /// Crée l'icône sur le fil appelant, qui doit faire tourner une boucle de messages.
+  /// Creates the icon on the calling thread, which must run a message loop.
   pub fn create(
     labels: &TrayLabels,
     always_on_top: bool,
@@ -138,12 +138,12 @@ impl Tray {
     self.quit.set_text(&labels.quit);
   }
 
-  /// L'entrée se coche d'elle-même au clic : l'application la remet d'aplomb si le réglage diffère.
+  /// The entry checks itself on click: the application sets it straight back if the setting differs.
   pub fn set_always_on_top(&self, on: bool) {
     self.always_on_top.set_checked(on);
   }
 
-  /// La case suit le registre, relu après chaque bascule.
+  /// The checkbox follows the registry, re-read after each toggle.
   pub fn set_autostart(&self, state: autostart::State) {
     self
       .autostart
@@ -163,7 +163,7 @@ mod tests {
     assert_eq!(rgba.len(), 32 * 32 * 4);
     assert!(
       rgba.as_chunks::<4>().0.iter().any(|pixel| pixel[3] > 0),
-      "image entièrement transparente"
+      "image fully transparent"
     );
   }
 

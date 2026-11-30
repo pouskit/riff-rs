@@ -1,49 +1,49 @@
-//! Démarrage avec la session Windows : valeur `Run` de `HKCU`, lancement dans la zone de notification (`--tray`).
-//! La présence de la valeur, non désactivée dans `StartupApproved` (Gestionnaire des tâches, Paramètres), est la seule
-//! source de vérité de la case du menu.
+//! Start with the Windows session: `Run` value of `HKCU`, launch in the notification area (`--tray`).
+//! The presence of the value, not disabled in `StartupApproved` (Task Manager, Settings), is the only
+//! source of truth for the menu checkbox.
 
 use std::path::Path;
 
-/// Argument d'un lancement automatique : la fenêtre principale reste cachée.
+/// Argument of an automatic launch: the main window stays hidden.
 pub const TRAY_ARG: &str = "--tray";
-/// Nom stable de la valeur du registre.
+/// Stable name of the registry value.
 pub const VALUE_NAME: &str = "Riff";
 const DATA_DIR_ENV: &str = "RIFF_DATA_DIR";
 
-/// État de l'entrée « Start with Windows ».
+/// State of the "Start with Windows" entry.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum State {
-  /// Grisée : autre système que Windows, ou profil d'essai.
+  /// Greyed out: a system other than Windows, or a test profile.
   #[default]
   Unavailable,
   Off,
   On,
 }
 
-/// Valeur de démarrage automatique. Le registre réel passe par [`system_key`], les essais par un double.
+/// Automatic start value. The real registry goes through [`system_key`], tests through a double.
 pub trait RunKey {
   fn read(&self) -> Option<String>;
   fn write(&self, command: &str) -> Result<(), String>;
   fn remove(&self) -> Result<(), String>;
-  /// Faux si l'utilisateur a désactivé l'entrée dans Windows (`StartupApproved`) : la valeur existe mais ne démarre plus.
+  /// False if the user disabled the entry in Windows (`StartupApproved`): the value exists but no longer starts.
   fn approved(&self) -> bool;
-  /// Lève la désactivation de Windows en supprimant l'entrée `StartupApproved`.
+  /// Lifts the Windows disabling by removing the `StartupApproved` entry.
   fn approve(&self) -> Result<(), String>;
 }
 
-/// Ligne de commande de la valeur : chemin de l'exécutable entre guillemets, puis l'argument de lancement.
+/// Command line of the value: executable path in quotes, then the launch argument.
 #[must_use]
 pub fn command_for(exe: &Path) -> String {
   format!("\"{}\" {TRAY_ARG}", exe.display())
 }
 
-/// Lancement de session : l'argument `--tray` est présent.
+/// Session launch: the `--tray` argument is present.
 #[must_use]
 pub fn is_tray_launch(args: &[String]) -> bool {
   args.iter().any(|arg| arg == TRAY_ARG)
 }
 
-/// Exécutable visé par une valeur `Run` : le chemin entre guillemets, sinon le premier mot.
+/// Executable targeted by a `Run` value: the quoted path, otherwise the first word.
 fn exe_of(command: &str) -> &str {
   let command = command.trim();
   match command.strip_prefix('"') {
@@ -52,13 +52,13 @@ fn exe_of(command: &str) -> &str {
   }
 }
 
-/// Premier octet de la valeur binaire `StartupApproved` : bit 0 levé (03, 07) pour une entrée désactivée.
+/// First byte of the binary `StartupApproved` value: bit 0 set (03, 07) for a disabled entry.
 #[cfg(any(windows, test))]
 fn disabled_by_windows(data: &[u8]) -> bool {
   data.first().is_some_and(|byte| byte & 1 == 1)
 }
 
-/// Les profils d'essai (`RIFF_DATA_DIR`, `RIFF_IPC_NAME`) ne s'inscrivent jamais au démarrage.
+/// Test profiles (`RIFF_DATA_DIR`, `RIFF_IPC_NAME`) never register for startup.
 fn profile_isolated(is_set: impl Fn(&str) -> bool) -> bool {
   is_set(DATA_DIR_ENV) || is_set(super::channel::NAME_OVERRIDE_ENV)
 }
@@ -71,7 +71,7 @@ fn state_of(key: &dyn RunKey) -> State {
   }
 }
 
-/// Inscrit ou retire la valeur, puis relit le registre : l'état rendu est celui qui existe vraiment.
+/// Registers or removes the value, then re-reads the registry: the returned state is the one that really exists.
 fn set(key: &dyn RunKey, exe: &Path, on: bool) -> State {
   let result = if on {
     key.write(&command_for(exe)).and_then(|()| key.approve())
@@ -79,7 +79,7 @@ fn set(key: &dyn RunKey, exe: &Path, on: bool) -> State {
     key.remove()
   };
   if let Err(error) = result {
-    tracing::warn!(%error, on, "démarrage avec Windows non modifié");
+    tracing::warn!(%error, on, "start with Windows not changed");
   }
   state_of(key)
 }
@@ -88,8 +88,8 @@ fn toggled(key: &dyn RunKey, exe: &Path) -> State {
   set(key, exe, state_of(key) == State::Off)
 }
 
-/// Inscrit le chemin actuel si la valeur existe mais vise un exécutable disparu (programme déplacé).
-/// Un exécutable encore présent n'est jamais remplacé : un build de dev ou une copie portable ne volent pas la place.
+/// Registers the current path if the value exists but targets a missing executable (moved program).
+/// An executable still present is never replaced: a dev build or a portable copy does not take its place.
 fn refresh(key: &dyn RunKey, exe: &Path, exists: impl Fn(&Path) -> bool) {
   let expected = command_for(exe);
   if key
@@ -97,11 +97,11 @@ fn refresh(key: &dyn RunKey, exe: &Path, exists: impl Fn(&Path) -> bool) {
     .is_some_and(|stored| stored != expected && !exists(Path::new(exe_of(&stored))))
     && let Err(error) = key.write(&expected)
   {
-    tracing::warn!(%error, "chemin du démarrage avec Windows non mis à jour");
+    tracing::warn!(%error, "start with Windows path not updated");
   }
 }
 
-/// Clé réelle, sauf profil d'essai et hors Windows.
+/// Real key, except for test profiles and outside Windows.
 fn system_key() -> Option<Box<dyn RunKey>> {
   if profile_isolated(|name| std::env::var_os(name).is_some()) {
     return None;
@@ -121,7 +121,7 @@ pub fn current_state() -> State {
   system_key().map_or(State::Unavailable, |key| state_of(&*key))
 }
 
-/// Bascule l'entrée et rend l'état relu.
+/// Toggles the entry and returns the re-read state.
 pub fn toggle() -> State {
   match (system_key(), std::env::current_exe()) {
     (Some(key), Ok(exe)) => toggled(&*key, &exe),
@@ -130,14 +130,14 @@ pub fn toggle() -> State {
   }
 }
 
-/// Au lancement : réécrit la valeur si l'exécutable a changé d'emplacement.
+/// At launch: rewrites the value if the executable moved.
 pub fn refresh_at_launch() {
   if let (Some(key), Ok(exe)) = (system_key(), std::env::current_exe()) {
     refresh(&*key, &exe, Path::exists);
   }
 }
 
-/// La fenêtre principale reste cachée : lancement `--tray` avec une zone de notification qui va exister.
+/// The main window stays hidden: `--tray` launch with a notification area about to exist.
 #[must_use]
 pub const fn starts_hidden(tray_arg: bool, tray_expected: bool) -> bool {
   tray_arg && tray_expected
@@ -168,8 +168,8 @@ mod registry {
 
   pub struct Run;
 
-  /// Ouvre la clé en écriture et la referme après `action`, qui rend un code d'erreur Win32.
-  /// Une clé absente n'est pas une erreur quand il ne reste rien à y retirer (`missing_ok`).
+  /// Opens the key for writing and closes it after `action`, which returns a Win32 error code.
+  /// A missing key is not an error when there is nothing left to remove (`missing_ok`).
   fn with_key(
     key_path: &str,
     missing_ok: bool,
@@ -177,7 +177,7 @@ mod registry {
   ) -> Result<(), String> {
     let path = wide(key_path);
     let mut key = HKEY::default();
-    // SAFETY: `path` est terminé par un nul et vit pendant l'appel ; `key` est une sortie valide.
+    // SAFETY: `path` is nul-terminated and lives during the call; `key` is a valid output.
     let opened = unsafe {
       RegOpenKeyExW(
         HKEY_CURRENT_USER,
@@ -194,7 +194,7 @@ mod registry {
       return Err(format!("RegOpenKeyExW: {}", opened.0));
     }
     let code = action(key);
-    // SAFETY: `key` vient d'être ouverte avec succès.
+    // SAFETY: `key` was just opened successfully.
     unsafe {
       let _ = RegCloseKey(key);
     }
@@ -210,7 +210,7 @@ mod registry {
       let path = wide(RUN_KEY);
       let name = wide(VALUE_NAME);
       let mut size = 0u32;
-      // SAFETY: chaînes terminées par un nul ; sans tampon, l'appel ne fait que rendre la taille en octets.
+      // SAFETY: nul-terminated strings; without a buffer, the call only returns the size in bytes.
       let probe = unsafe {
         RegGetValueW(
           HKEY_CURRENT_USER,
@@ -226,7 +226,7 @@ mod registry {
         return None;
       }
       let mut buffer = vec![0u16; (size as usize).div_ceil(2)];
-      // SAFETY: le tampon couvre au moins `size` octets.
+      // SAFETY: the buffer covers at least `size` bytes.
       let read = unsafe {
         RegGetValueW(
           HKEY_CURRENT_USER,
@@ -255,7 +255,7 @@ mod registry {
         .flat_map(u16::to_le_bytes)
         .collect();
       with_key(RUN_KEY, false, |key| {
-        // SAFETY: `name` est terminé par un nul ; `data` contient la chaîne et son nul final.
+        // SAFETY: `name` is nul-terminated; `data` holds the string and its final nul.
         unsafe { RegSetValueExW(key, PCWSTR(name.as_ptr()), None, REG_SZ, Some(&data)).0 }
       })
     }
@@ -263,7 +263,7 @@ mod registry {
     fn remove(&self) -> Result<(), String> {
       let name = wide(VALUE_NAME);
       with_key(RUN_KEY, false, |key| {
-        // SAFETY: `name` est terminé par un nul et vit pendant l'appel.
+        // SAFETY: `name` is nul-terminated and lives during the call.
         unsafe { RegDeleteValueW(key, PCWSTR(name.as_ptr())).0 }
       })
     }
@@ -273,7 +273,7 @@ mod registry {
       let name = wide(VALUE_NAME);
       let mut data = [0u8; 16];
       let mut size = data.len() as u32;
-      // SAFETY: chaînes terminées par un nul ; `data` couvre `size` octets. Une valeur plus longue échoue : approuvée.
+      // SAFETY: nul-terminated strings; `data` covers `size` bytes. A longer value fails: accepted.
       let read = unsafe {
         RegGetValueW(
           HKEY_CURRENT_USER,
@@ -291,7 +291,7 @@ mod registry {
     fn approve(&self) -> Result<(), String> {
       let name = wide(VALUE_NAME);
       with_key(APPROVED_KEY, true, |key| {
-        // SAFETY: `name` est terminé par un nul et vit pendant l'appel.
+        // SAFETY: `name` is nul-terminated and lives during the call.
         unsafe { RegDeleteValueW(key, PCWSTR(name.as_ptr())).0 }
       })
     }
@@ -328,7 +328,7 @@ mod tests {
     }
   }
 
-  /// Écriture refusée : la relecture dit la vérité.
+  /// Write refused: the re-read tells the truth.
   struct Denied;
 
   impl RunKey for Denied {
@@ -336,16 +336,16 @@ mod tests {
       None
     }
     fn write(&self, _: &str) -> Result<(), String> {
-      Err("refusé".into())
+      Err("refused".into())
     }
     fn remove(&self) -> Result<(), String> {
-      Err("refusé".into())
+      Err("refused".into())
     }
     fn approved(&self) -> bool {
       true
     }
     fn approve(&self) -> Result<(), String> {
-      Err("refusé".into())
+      Err("refused".into())
     }
   }
 

@@ -1,4 +1,4 @@
-//! Fil système de Windows : boucle de messages Win32 pour `tray-icon` et `global-hotkey`, fenêtre invisible pour la veille.
+//! Windows system thread: Win32 message loop for `tray-icon` and `global-hotkey`, invisible window for sleep.
 
 use crate::system::host::{Core, Host, HostInit, HostRequest, Report};
 use crate::system::{SystemEvent, hotkeys, tray::Tray};
@@ -22,7 +22,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
 };
 use windows::core::w;
 
-/// Posé par la fenêtre de veille, lu par la boucle après chaque message.
+/// Set by the sleep window, read by the loop after each message.
 static RESUMED: AtomicBool = AtomicBool::new(false);
 
 unsafe extern "system" fn power_proc(
@@ -42,16 +42,16 @@ unsafe extern "system" fn power_proc(
   if resumed {
     RESUMED.store(true, Ordering::SeqCst);
   }
-  // SAFETY: appel direct de la procédure par défaut avec les arguments reçus.
+  // SAFETY: direct call of the default procedure with the received arguments.
   unsafe { DefWindowProcW(window, message, wparam, lparam) }
 }
 
-/// Fenêtre sans affichage qui reçoit les messages de veille et de déverrouillage.
+/// Windowless window that receives sleep and unlock messages.
 struct PowerWatcher(HWND);
 
 impl PowerWatcher {
   fn create() -> io::Result<Self> {
-    // SAFETY: classe et fenêtre locales au fil appelant, détruites dans `Drop`.
+    // SAFETY: class and window local to the calling thread, destroyed in `Drop`.
     unsafe {
       let instance = HINSTANCE(GetModuleHandleW(None).map_err(io::Error::other)?.0);
       let class = WNDCLASSW {
@@ -84,7 +84,7 @@ impl PowerWatcher {
 
 impl Drop for PowerWatcher {
   fn drop(&mut self) {
-    // SAFETY: la fenêtre a été créée par `create` sur ce fil.
+    // SAFETY: the window was created by `create` on this thread.
     unsafe {
       let _ = WTSUnRegisterSessionNotification(self.0);
       let _ = DestroyWindow(self.0);
@@ -99,7 +99,7 @@ unsafe extern "system" fn session_proc(
   lparam: LPARAM,
 ) -> LRESULT {
   match message {
-    // Arrêt ou redémarrage de Windows : l'état de lecture est écrit avant la fin du processus.
+    // Windows shutdown or restart: the playback state is written before the process ends.
     WM_QUERYENDSESSION => {
       crate::resume::flush();
       LRESULT(1)
@@ -110,17 +110,17 @@ unsafe extern "system" fn session_proc(
       }
       LRESULT(0)
     }
-    // SAFETY: appel direct de la procédure par défaut avec les arguments reçus.
+    // SAFETY: direct call of the default procedure with the received arguments.
     _ => unsafe { DefWindowProcW(window, message, wparam, lparam) },
   }
 }
 
-/// Fenêtre de premier niveau jamais affichée : une fenêtre de messages (`HWND_MESSAGE`) ne reçoit pas la fin de session.
+/// Top-level window never shown: a message window (`HWND_MESSAGE`) does not receive the session end.
 struct SessionWatcher(HWND);
 
 impl SessionWatcher {
   fn create() -> io::Result<Self> {
-    // SAFETY: classe et fenêtre locales au fil appelant, détruites dans `Drop`.
+    // SAFETY: class and window local to the calling thread, destroyed in `Drop`.
     unsafe {
       let instance = HINSTANCE(GetModuleHandleW(None).map_err(io::Error::other)?.0);
       let class = WNDCLASSW {
@@ -152,14 +152,14 @@ impl SessionWatcher {
 
 impl Drop for SessionWatcher {
   fn drop(&mut self) {
-    // SAFETY: la fenêtre a été créée par `create` sur ce fil.
+    // SAFETY: the window was created by `create` on this thread.
     unsafe {
       let _ = DestroyWindow(self.0);
     }
   }
 }
 
-/// Lance le fil système. Rend la poignée une fois la boucle de messages prête.
+/// Starts the system thread. Returns the handle once the message loop is ready.
 pub fn spawn(
   events: UnboundedSender<SystemEvent>,
   init: HostInit,
@@ -175,7 +175,7 @@ pub fn spawn(
     .recv()
     .map_err(|_| io::Error::other("system host thread did not start"))?;
   let wake = Box::new(move || {
-    // SAFETY: `thread_id` est celui du fil système ; un message perdu après sa fin est sans effet.
+    // SAFETY: `thread_id` is that of the system thread; a message lost after its end has no effect.
     let _ = unsafe { PostThreadMessageW(thread_id, WM_APP, WPARAM(0), LPARAM(0)) };
   });
   Ok(Host::new(requests, wake, join, report))
@@ -185,7 +185,7 @@ fn register_hotkeys(manager: &GlobalHotKeyManager, report: &Report) {
   let mut failed = Vec::new();
   for (hotkey, _) in hotkeys::bindings() {
     if let Err(error) = manager.register(hotkey) {
-      tracing::warn!(%error, shortcut = %hotkeys::describe(&hotkey), "raccourci global refusé");
+      tracing::warn!(%error, shortcut = %hotkeys::describe(&hotkey), "global shortcut rejected");
       failed.push(hotkeys::describe(&hotkey));
     }
   }
@@ -208,7 +208,7 @@ fn run(
   ready: &mpsc::Sender<u32>,
 ) {
   let mut message = MSG::default();
-  // SAFETY: un premier `PeekMessageW` crée la file de messages du fil avant d'annoncer son identifiant ; `message` est une sortie valide.
+  // SAFETY: a first `PeekMessageW` creates the thread's message queue before announcing its id; `message` is a valid output.
   let thread_id = unsafe {
     let _ = PeekMessageW(&mut message, None, WM_APP, WM_APP, PM_NOREMOVE);
     GetCurrentThreadId()
@@ -252,15 +252,15 @@ fn run(
     }
   };
   let _watcher = PowerWatcher::create()
-    .inspect_err(|error| tracing::warn!(%error, "veille non surveillée"))
+    .inspect_err(|error| tracing::warn!(%error, "sleep not monitored"))
     .ok();
   let _session = SessionWatcher::create()
-    .inspect_err(|error| tracing::warn!(%error, "fin de session non surveillée"))
+    .inspect_err(|error| tracing::warn!(%error, "session end not monitored"))
     .ok();
   let mut core = Core::new(events.clone(), Arc::clone(report), init.media_session);
 
   'messages: loop {
-    // SAFETY: `message` est une sortie valide ; la boucle s'arrête sur `WM_QUIT` ou une erreur.
+    // SAFETY: `message` is a valid output; the loop stops on `WM_QUIT` or an error.
     let status = unsafe { GetMessageW(&mut message, None, 0, 0) };
     if status.0 <= 0 {
       break;
@@ -307,7 +307,7 @@ fn run(
   }
 }
 
-/// Retour de veille ou déverrouillage : raccourcis ré-enregistrés, session recréée (`main.js:1225`).
+/// Resume from sleep or unlock: shortcuts re-registered, session recreated (`main.js:1225`).
 fn resume(manager: Option<&GlobalHotKeyManager>, core: &mut Core, report: &Report) {
   if let Some(manager) = manager {
     unregister_hotkeys(manager);

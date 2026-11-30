@@ -1,4 +1,4 @@
-//! Visualiseurs, formes et fonds.
+//! Visualizers, shapes and backgrounds.
 
 pub mod blur;
 pub mod canvas;

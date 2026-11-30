@@ -1,18 +1,18 @@
-//! Synchronisation de la lecture : horloge estimée, position attendue, décision de correction. Fonctions
-//! pures : l'instant courant est toujours passé en argument.
+//! Playback synchronization: estimated clock, expected position, correction decision. Pure functions:
+//! the current instant is always passed as an argument.
 
 use super::{CORRECTION_COOLDOWN, SEEK_THRESHOLD};
 use std::collections::VecDeque;
 use std::time::{Duration, Instant};
 
 const MAX_SAMPLES: usize = 8;
-/// Au-delà, la position de l'hôte n'est plus extrapolée : le moteur a cessé de publier.
+/// Beyond it, the host position is no longer extrapolated: the engine stopped publishing.
 const MAX_EXTRAPOLATION: Duration = Duration::from_secs(1);
 
-/// Écart entre l'horloge de l'hôte et celle de l'invité, estimé au plus petit aller-retour.
+/// Gap between the host clock and the guest clock, estimated from the smallest round trip.
 #[derive(Debug, Clone, Default)]
 pub struct ClockSync {
-  /// `(rtt_ms, offset_ms)`, les plus récents en dernier.
+  /// `(rtt_ms, offset_ms)`, the most recent last.
   samples: VecDeque<(u64, i64)>,
 }
 
@@ -24,8 +24,8 @@ impl ClockSync {
     self.samples.push_back((rtt, offset));
   }
 
-  /// `t0`, `t2` : ms de l'invité à l'envoi et à la réception ; `t1` : ms de l'hôte.
-  /// `rtt = t2 - t0`, `offset = t1 - (t0 + rtt / 2)`. Un `t2 < t0` (horloge incohérente) est ignoré.
+  /// `t0`, `t2`: guest ms at send and receive; `t1`: host ms.
+  /// `rtt = t2 - t0`, `offset = t1 - (t0 + rtt / 2)`. A `t2 < t0` (inconsistent clock) is ignored.
   pub fn add(&mut self, t0: u64, t1: u64, t2: u64) {
     let Some(rtt) = t2.checked_sub(t0) else {
       return;
@@ -36,14 +36,14 @@ impl ClockSync {
     }
   }
 
-  /// Premier écart, à `welcome` : `host - guest`, sans mesure d'aller-retour.
+  /// First gap, at `welcome`: `host - guest`, without round-trip measure.
   pub fn seed(&mut self, host_ms: u64, guest_ms: u64) {
     if let Ok(offset) = i64::try_from(i128::from(host_ms) - i128::from(guest_ms)) {
       self.push(u64::MAX, offset);
     }
   }
 
-  /// Écart (ms) de l'échantillon au plus petit aller-retour ; le plus récent départage.
+  /// Gap (ms) of the sample with the smallest round trip; the most recent breaks ties.
   #[must_use]
   pub fn offset(&self) -> Option<i64> {
     self
@@ -55,7 +55,7 @@ impl ClockSync {
   }
 }
 
-/// Instant local qui correspond à `at_ms` de l'hôte ; repli sur `now` si le calcul sort des bornes.
+/// Local instant matching the host's `at_ms`; falls back to `now` if the computation goes out of bounds.
 #[must_use]
 pub fn host_to_local(at_ms: u64, offset_ms: i64, guest_epoch: Instant, now: Instant) -> Instant {
   let guest_ms = i128::from(at_ms) - i128::from(offset_ms);
@@ -65,13 +65,13 @@ pub fn host_to_local(at_ms: u64, offset_ms: i64, guest_epoch: Instant, now: Inst
     .unwrap_or(now)
 }
 
-/// Temps de lecture écoulé en temps média : `elapsed × rate`.
+/// Playback time elapsed in media time: `elapsed × rate`.
 fn scaled(elapsed: Duration, rate: f64) -> Duration {
   Duration::try_from_secs_f64(elapsed.as_secs_f64() * rate).unwrap_or(Duration::MAX)
 }
 
-/// Position que doit avoir l'invité : `pos + (now - anchor) × rate` en lecture, bornée à `duration` ; figée
-/// sinon. `rate` est le facteur de vitesse du moteur de l'hôte.
+/// Position the guest must have: `pos + (now - anchor) × rate` while playing, bounded to `duration`; frozen
+/// otherwise. `rate` is the speed factor of the host engine.
 #[must_use]
 pub fn expected_position(
   pos_ms: u64,
@@ -94,7 +94,7 @@ pub fn expected_position(
   duration.map_or(position, |duration| position.min(duration))
 }
 
-/// Écart au-delà de `SEEK_THRESHOLD` et dernière correction plus vieille que `CORRECTION_COOLDOWN`.
+/// Gap beyond `SEEK_THRESHOLD` and last correction older than `CORRECTION_COOLDOWN`.
 #[must_use]
 pub fn needs_correction(
   local: Duration,
@@ -107,8 +107,8 @@ pub fn needs_correction(
     && last.is_none_or(|last| now.saturating_duration_since(last) > CORRECTION_COOLDOWN)
 }
 
-/// Position de l'hôte à `now` : dernière position du moteur plus le temps écoulé en lecture (au plus 1 s)
-/// multiplié par `rate`.
+/// Host position at `now`: last engine position plus the time elapsed while playing (at most 1 s)
+/// multiplied by `rate`.
 #[must_use]
 pub fn host_position(
   position: Duration,

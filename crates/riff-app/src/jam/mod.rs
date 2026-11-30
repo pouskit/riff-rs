@@ -1,5 +1,5 @@
-//! Jam : écoute partagée. Ce module porte le protocole, les sessions réseau et la synchronisation ; il ne
-//! connaît ni le lecteur ni l'interface (voir `docs/specs/21-jam.md`).
+//! Jam: shared listening. This module carries the protocol, the network sessions and the synchronization; it does not
+//! know the player nor the interface (see `docs/specs/21-jam.md`).
 
 pub mod app;
 #[cfg(test)]
@@ -31,13 +31,13 @@ use transport::Transport;
 pub use client::ClientConfig;
 pub use host::HostConfig;
 
-/// Messages de l'application pour le jam.
+/// Application messages for the jam.
 #[derive(Debug, Clone)]
 pub enum JamMessage {
-  /// Événement du réseau, avec la génération de la session qui l'a produit.
+  /// Network event, with the generation of the session that produced it.
   Event(u64, Box<JamEvent>),
-  /// La tâche réseau de cette génération est finie. La cause vient de la tâche elle-même : l'événement
-  /// `Ended` du canal d'abonnement arrive après, quand la génération est déjà retirée.
+  /// The network task of this generation is finished. The cause comes from the task itself: the event
+  /// `Ended` of the subscription channel arrives later, when the generation is already removed.
   TaskEnded(u64, EndCause),
   Heartbeat,
   TogglePanel,
@@ -48,22 +48,22 @@ pub enum JamMessage {
   Pasted(Option<String>),
   Join,
   CopyCode,
-  /// Invité.
+  /// Guest.
   Leave,
-  /// Hôte.
+  /// Host.
   End,
 }
 
-/// Réglages d'URL qui ne s'analysent pas.
+/// URL settings that do not parse.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct InvalidUrls {
   pub relay: bool,
   pub rendezvous: bool,
 }
 
-/// Transport réel. Un relais invalide donne ceux par défaut. Une URL de rendez-vous invalide coupe le rendez-vous
-/// (l'hôte garde le code long, l'invité n'a pas de code court) : elle ne retombe jamais sur le serveur de n0, qui
-/// verrait l'IP et les heures de quelqu'un qui en a choisi un autre. `InvalidUrls` le signale.
+/// Real transport. An invalid relay gives the default ones. An invalid rendezvous URL cuts the rendezvous
+/// (the host keeps the long code, the guest has no short code): it never falls back to n0's server, which
+/// would see the IP and the times of someone who chose another one. `InvalidUrls` reports it.
 #[must_use]
 pub fn transport(relay: Option<&str>, rendezvous: Option<&str>) -> (Transport, InvalidUrls) {
   let parsed = relay.map(str::parse::<::iroh::RelayUrl>);
@@ -82,32 +82,32 @@ pub fn transport(relay: Option<&str>, rendezvous: Option<&str>) -> (Transport, I
   (Transport::Iroh(config), invalid)
 }
 
-/// Hôte compris.
+/// Host included.
 pub const MAX_PARTICIPANTS: usize = 8;
-/// Poignées de main simultanées.
+/// Simultaneous handshakes.
 pub const MAX_PENDING: usize = 4;
 pub const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(5);
 pub const MAX_QUEUE: usize = 500;
 pub const MAX_TRACKS_PER_OP: usize = 200;
 pub const MAX_NAME_CHARS: usize = 32;
-/// Titre, artiste, album, requête.
+/// Track, artist, album, query.
 pub const MAX_TEXT_CHARS: usize = 200;
 /// `url`, `thumbnail`, `cover`.
 pub const MAX_URL_CHARS: usize = 1024;
 pub const MAX_ID_CHARS: usize = 256;
-/// Trames par seconde acceptées d'un invité.
+/// Frames per second accepted from a guest.
 pub const MAX_FRAMES_PER_SEC: u32 = 50;
-/// Trames par seconde acceptées de l'hôte : au-dessus du débit maximal qu'il produit (états regroupés,
-/// notices bornées, pongs), pour qu'un hôte qui s'emballe ne coupe pas les invités.
+/// Frames per second accepted from the host: above the maximum rate it produces (batched states,
+/// bounded notices, pongs), so that a host that runs away does not cut off the guests.
 pub const MAX_HOST_FRAMES_PER_SEC: u32 = 200;
-/// Fenêtre de regroupement de `Playback` : seul le dernier état est diffusé.
+/// Batching window of `Playback`: only the last state is broadcast.
 pub const PLAYBACK_WINDOW: Duration = Duration::from_millis(50);
-/// Fenêtre de regroupement de `Queue`, dont les trames sont lourdes.
+/// Batching window of `Queue`, whose frames are heavy.
 pub const QUEUE_WINDOW: Duration = Duration::from_millis(250);
-/// Notices par seconde diffusées par l'hôte, au-delà jetées.
+/// Notices per second broadcast by the host, beyond that dropped.
 pub const MAX_NOTICES_PER_SEC: u32 = 5;
 pub const PING_EVERY: Duration = Duration::from_secs(5);
-/// Pings à l'admission, pour mesurer l'horloge vite.
+/// Pings at admission, to measure the clock quickly.
 pub const PING_BURST: [Duration; 3] = [
   Duration::ZERO,
   Duration::from_millis(250),
@@ -122,14 +122,14 @@ pub const RECONNECT_DELAYS: [Duration; 3] = [
 pub const HEARTBEAT: Duration = Duration::from_secs(5);
 pub const SEEK_THRESHOLD: Duration = Duration::from_millis(1500);
 pub const CORRECTION_COOLDOWN: Duration = Duration::from_secs(4);
-/// Trames en attente par invité.
+/// Frames pending per guest.
 pub const GUEST_CHANNEL: usize = 64;
-/// Délai accordé à la fermeture d'une écoute ou d'un lien.
+/// Timeout granted to closing a listener or a link.
 pub const CLOSE_TIMEOUT: Duration = Duration::from_secs(2);
-/// Attente avant de fermer un lien dont la salle est fausse.
+/// Wait before closing a link whose room is wrong.
 pub const REFUSE_DELAY: Duration = Duration::from_secs(1);
-/// Attente de l'hôte resté seul (après au moins un invité) avant de fermer le jam : couvre la reconnexion d'un
-/// invité (1 + 3 + 6 s de délais plus l'établissement).
+/// Wait for the host left alone (after at least one guest) before closing the jam: covers the reconnection of a
+/// guest (1 + 3 + 6 s of delays plus the setup).
 pub const ALONE_GRACE: Duration = Duration::from_secs(30);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -142,32 +142,32 @@ pub enum Role {
 pub enum EndCause {
   Stopped,
   HostEnded,
-  /// Hôte : il a eu au moins un invité et n'en a plus depuis `ALONE_GRACE`.
+  /// Host: it had at least one guest and has none since `ALONE_GRACE`.
   Alone,
   Lost,
   Refused(Refusal),
   InvalidTicket,
-  /// Code court sans paquet de rendez-vous valable : faux, périmé, ou jam fini.
+  /// Short code without a valid rendezvous packet: false, stale, or jam over.
   CodeNotFound,
-  /// Paquet de rendez-vous trop ancien : jam fini depuis plus de 3 min, ou horloge qui diverge de celle de l'hôte.
+  /// Rendezvous packet too old: jam over for more than 3 min, or clock diverging from the host's.
   CodeStale,
   Transport(String),
 }
 
-/// Réseau vers application.
+/// Network to application.
 #[derive(Debug, Clone, PartialEq)]
 pub enum JamEvent {
-  /// Hôte prêt.
+  /// Host ready.
   Hosting {
     ticket: String,
   },
-  /// Hôte : relais non joint dans le délai.
+  /// Host: relay not reached in time.
   RelayUnreachable,
-  /// Hôte : un tiers a publié sur la clé de rendez-vous, le code a changé.
+  /// Host: a third party published on the rendezvous key, the code changed.
   CodeChanged {
     ticket: String,
   },
-  /// Invité admis, et réadmis après une reconnexion.
+  /// Guest admitted, and readmitted after a reconnection.
   Joined {
     you: u32,
     participants: Vec<Participant>,
@@ -176,64 +176,64 @@ pub enum JamEvent {
     anchor: Instant,
   },
   Participants(Vec<Participant>),
-  /// Hôte : commande d'un invité. `id` est celui de la commande, pour le refus.
+  /// Host: command from a guest. `id` is the command's, for the refusal.
   GuestOp {
     from: u32,
     id: u64,
     op: Op,
   },
-  /// Hôte : échec de résolution chez un invité.
+  /// Host: resolution failure on a guest.
   GuestReport {
     from: u32,
     uid: u64,
   },
-  /// Invité.
+  /// Guest.
   Queue(QueueState),
-  /// Invité. `anchor` : instant local qui correspond à `at_ms`.
+  /// Guest. `anchor`: local instant matching `at_ms`.
   Playback {
     state: PlaybackState,
     anchor: Instant,
   },
   Notice(Notice),
-  /// Invité.
+  /// Guest.
   Rejected {
     id: u64,
     reason: RejectReason,
   },
-  /// Invité : numéro de l'essai, de 1 à 3.
+  /// Guest: attempt number, from 1 to 3.
   Reconnecting {
     attempt: u8,
   },
   Ended(EndCause),
 }
 
-/// Application vers réseau.
+/// Application to network.
 #[derive(Debug, Clone, PartialEq)]
 pub enum JamOut {
-  /// Hôte : diffuse et garde en cache pour `welcome`.
+  /// Host: broadcasts and keeps in cache for `welcome`.
   Queue(QueueState),
-  /// Hôte : `at_ms` est calculé par la tâche à partir de `at`.
+  /// Host: `at_ms` is computed by the task from `at`.
   Playback {
     state: Box<PlaybackState>,
     at: Instant,
   },
-  /// Hôte : diffuse.
+  /// Host: broadcasts.
   Notice(Notice),
-  /// Hôte.
+  /// Host.
   Reject {
     to: u32,
     id: u64,
     reason: RejectReason,
   },
-  /// Invité.
+  /// Guest.
   Command { id: u64, op: Op },
-  /// Invité.
+  /// Guest.
   Report { uid: u64 },
-  /// Les deux : fin propre.
+  /// Both: clean end.
   Stop,
 }
 
-/// Boîte de réception des événements, reprise une seule fois par l'abonnement.
+/// Event inbox, taken over only once by the subscription.
 #[derive(Debug, Clone)]
 pub struct JamInbox {
   pub generation: u64,
@@ -248,7 +248,7 @@ impl JamInbox {
     }
   }
 
-  /// Récepteur, une seule fois ; ensuite `None`.
+  /// Receiver, only once; then `None`.
   #[must_use]
   pub fn take(&self) -> Option<mpsc::UnboundedReceiver<JamEvent>> {
     self
@@ -258,7 +258,7 @@ impl JamInbox {
       .and_then(|mut receiver| receiver.take())
   }
 
-  /// Événements avec leur génération ; vide si la boîte a déjà été reprise.
+  /// Events with their generation; empty if the inbox was already taken over.
   pub fn events(&self) -> BoxStream<'static, (u64, JamEvent)> {
     let generation = self.generation;
     match self.take() {
@@ -280,7 +280,7 @@ impl Hash for JamInbox {
   }
 }
 
-/// Abonnement aux événements du jam ; `wrap` fabrique le message de l'application.
+/// Subscription to the jam events; `wrap` builds the application message.
 pub fn subscription<M: Send + 'static>(
   inbox: JamInbox,
   wrap: fn(u64, JamEvent) -> M,
@@ -294,7 +294,7 @@ pub fn subscription<M: Send + 'static>(
   })
 }
 
-/// Lien de l'application vers une session.
+/// Link from the application to a session.
 #[derive(Debug, Clone)]
 pub struct JamLink {
   pub commands: mpsc::UnboundedSender<JamOut>,
@@ -320,7 +320,7 @@ fn channels(generation: u64) -> Channels {
   )
 }
 
-/// Session de l'hôte : rien ne tourne avant que la tâche rendue soit exécutée.
+/// Host session: nothing runs before the returned task is executed.
 pub fn start_host(
   transport: Transport,
   name: String,
@@ -339,7 +339,7 @@ pub fn start_host_with(
   (link, host::run(transport, name, config, events, commands))
 }
 
-/// Session de l'invité : rien ne tourne avant que la tâche rendue soit exécutée.
+/// Guest session: nothing runs before the returned task is executed.
 pub fn start_guest(
   transport: Transport,
   ticket: String,
@@ -363,7 +363,7 @@ pub fn start_guest_with(
   )
 }
 
-/// Tâche annulée à la destruction de sa poignée.
+/// Task cancelled when its handle is dropped.
 #[derive(Debug)]
 pub(crate) struct AbortOnDrop(pub tokio::task::JoinHandle<()>);
 
@@ -373,7 +373,7 @@ impl Drop for AbortOnDrop {
   }
 }
 
-/// Millisecondes écoulées entre `epoch` et `now`.
+/// Milliseconds elapsed between `epoch` and `now`.
 pub(crate) fn millis_since(epoch: Instant, now: Instant) -> u64 {
   u64::try_from(now.saturating_duration_since(epoch).as_millis()).unwrap_or(u64::MAX)
 }

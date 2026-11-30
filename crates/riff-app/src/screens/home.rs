@@ -1,10 +1,10 @@
-//! Accueil `#view-discover` de Riff 44.1.1, disposition « spotify » (`riff_home_layout`, défaut d'un
-//! Riff vierge) : « Pour toi », « Accueil » et « Tendance maintenant », puis les artistes favoris
-//! (`index.html:549-617`, `styles.css:9281-9420`, `app.js:24907-25600`). Les dimensions sont en
+//! Home `#view-discover` of Riff 44.1.1, "spotify" layout (`riff_home_layout`, default of a
+//! fresh Riff): "For you", "Home" and "Trending now", then the favorite artists
+//! (`index.html:549-617`, `styles.css:9281-9420`, `app.js:24907-25600`). The dimensions are in
 //! pixels CSS convertis par [`tokens::css`] ; voir [`tokens::home`].
 //!
-//! Le fondu des textes (`.sp-fade`) et des bords des rangées (`updateRowFade`) est un masque CSS dans
-//! Riff : ici, un dégradé de la couleur de la page posé par-dessus.
+//! The text fade (`.sp-fade`) and the row edges (`updateRowFade`) are a CSS mask in
+//! Riff: here, a gradient of the page color placed over it.
 
 use super::chrome::{tip, tips};
 use super::window_frame::overlay;
@@ -34,14 +34,14 @@ use material_colors::color::Rgb;
 use std::collections::HashSet;
 use std::time::Duration;
 
-/// `getMix4Covers` et `coverCandidatesFromTracks` n'examinent que les premiers titres.
+/// `getMix4Covers` and `coverCandidatesFromTracks` only examine the first tracks.
 const CANDIDATE_TRACKS: usize = 8;
-/// Cartes « Daily Mix » en attente quand `_plannedMixCount` est inconnu (`app.js:25492`).
+/// "Daily Mix" cards waiting when `_plannedMixCount` is unknown (`app.js:25492`).
 const DEFAULT_PLANNED_MIXES: usize = 5;
-/// Tuiles de l'accès rapide hors « Liked songs » (`app.js:24941`).
+/// Quick access tiles other than "Liked songs" (`app.js:24941`).
 const QUICK_TILES: usize = 5;
 
-/// Rôles de couleur de Riff utilisés par l'accueil (`--md-sys-color-*`).
+/// Riff color roles used by the home (`--md-sys-color-*`).
 #[derive(Clone, Copy)]
 pub(super) struct Roles {
   pub(super) on_surface: Color,
@@ -54,7 +54,7 @@ pub(super) struct Roles {
   pub(super) on_primary: Color,
   pub(super) primary_container: Color,
   pub(super) on_primary_container: Color,
-  /// `--page-solid` : fond de la page, sous les rangées.
+  /// `--page-solid`: page background, under the rows.
   pub(super) page: Color,
 }
 
@@ -85,7 +85,7 @@ fn ui(message: UiMessage) -> Message {
   Message::Ui(message)
 }
 
-/// `color` posé à `alpha` sur `below`.
+/// `color` placed at `alpha` over `below`.
 pub(super) fn blend(color: Color, below: Color, alpha: f32) -> Color {
   Color::from_rgb(
     color.r * alpha + below.r * (1.0 - alpha),
@@ -94,7 +94,7 @@ pub(super) fn blend(color: Color, below: Color, alpha: f32) -> Color {
   )
 }
 
-/// Premières pochettes distinctes d'un mix, complétées par des doublons : `getMix4Covers`.
+/// First distinct covers of a mix, completed with duplicates: `getMix4Covers`.
 fn mix_grid_covers(mix: &DailyMix) -> Vec<String> {
   let thumbs = || mix.tracks.iter().filter_map(Track::thumb_url);
   let mut seen = HashSet::new();
@@ -108,7 +108,7 @@ fn mix_grid_covers(mix: &DailyMix) -> Vec<String> {
   covers
 }
 
-/// Pochette seule d'un mix : première image parmi les premiers titres (`coverCandidatesFromTracks`).
+/// Single cover of a mix: first image among the first tracks (`coverCandidatesFromTracks`).
 fn mix_cover(mix: &DailyMix) -> Option<String> {
   mix
     .tracks
@@ -117,7 +117,7 @@ fn mix_cover(mix: &DailyMix) -> Option<String> {
     .find_map(Track::thumb_url)
 }
 
-/// Pochette de la carte d'un mix : mosaïque dès quatre images (`spCard`, `gridCovers`).
+/// Cover of a mix card: mosaic from four images (`spCard`, `gridCovers`).
 fn mix_card_cover(mix: &DailyMix) -> Cover {
   let grid = mix_grid_covers(mix);
   if grid.len() >= 4 {
@@ -195,7 +195,7 @@ pub fn view(app: &App) -> Element<'_, Message> {
     };
     page = page.extend(element);
   }
-  // `.main-content` défile avec son remplissage ; pouce transparent tant que la souris n'est pas dessus.
+  // `.main-content` scrolls with its padding; transparent thumb as long as the mouse is not on it.
   let content = container(page).padding(Padding {
     top: metrics::MAIN_TOP,
     right: metrics::MAIN_RIGHT,
@@ -251,8 +251,8 @@ pub(super) fn page_scroll_style(roles: Roles, status: scrollable::Status) -> scr
   }
 }
 
-/// Dégradé horizontal d'une bande de `color` : opaque à droite (`opaque_right`) ou à gauche. L'angle d'iced se lit
-/// comme en CSS : `FRAC_PI_2` va de gauche à droite (`iced_core-0.14.0/src/angle.rs:87`), `0` irait de bas en haut.
+/// Horizontal gradient of a `color` band: opaque on the right (`opaque_right`) or on the left. The iced angle is read
+/// as in CSS: `FRAC_PI_2` goes from left to right (`iced_core-0.14.0/src/angle.rs:87`), `0` would go from bottom to top.
 pub(super) fn fade_strip(
   color: Color,
   opaque_right: bool,
@@ -272,7 +272,7 @@ pub(super) fn fade_strip(
     .into()
 }
 
-/// Texte sur une ligne rognée, avec le fondu `.sp-fade` sur ses 28 derniers pixels.
+/// Text on one clipped line, with the `.sp-fade` fade on its last 28 px.
 fn faded<'a>(
   content: Element<'a, Message>,
   height: f32,
@@ -309,16 +309,16 @@ pub(super) fn line<'a>(
     .into()
 }
 
-/// Fondu des textes : absent quand un fond personnalisé remplace la page.
+/// Text fade: absent when a custom background replaces the page.
 pub(super) fn text_fade(app: &App, roles: Roles) -> Option<Color> {
   (!app.settings.visual.has_background()).then_some(roles.page)
 }
 
-/// Contenu de la pochette d'une carte.
+/// Content of a card's cover.
 enum Cover {
   /// Image seule, ou pochette vide (`showCoverPlaceholder`).
   Url(Option<String>),
-  /// Mosaïque 2 x 2 (`.sp-grid-cover`).
+  /// 2 x 2 mosaic (`.sp-grid-cover`).
   Grid(Vec<String>),
   /// Indicateur de chargement (`.m3-spinner-container`).
   Spinner,
@@ -342,7 +342,7 @@ pub(super) fn loaded<'a>(
   )
 }
 
-/// Boîte unie de `background`, contenu centré.
+/// Flat box of `background`, centered content.
 pub(super) fn flat<'a>(
   width: f32,
   height: f32,
@@ -366,7 +366,7 @@ pub(super) fn flat<'a>(
     .into()
 }
 
-/// Icône sans image, à `share` du côté et à 60 % d'opacité (`.sp-card-cover-empty svg`).
+/// Icon without image, at `share` of the side and 60 % opacity (`.sp-card-cover-empty svg`).
 fn empty_icon<'a>(css_px: f32, roles: Roles) -> Element<'a, Message> {
   container(icons::glyph_px(icons::SP_COVER_EMPTY, css_px))
     .style(move |_| {
@@ -378,8 +378,8 @@ fn empty_icon<'a>(css_px: f32, roles: Roles) -> Element<'a, Message> {
     .into()
 }
 
-/// `.m3-circular-progress` : anneau qui tourne en 1,4 s, arc de tête qui s'allonge puis se résorbe
-/// (`m3Rotate`, `m3Dash`, `styles.css:3353-3391`). `elapsed` vient de l'horloge de `App` (`SpinnerClock`) : la vue reste pure.
+/// `.m3-circular-progress`: ring turning in 1.4 s, head arc that stretches then shrinks back
+/// (`m3Rotate`, `m3Dash`, `styles.css:3353-3391`). `elapsed` comes from the `App` clock (`SpinnerClock`): the view stays pure.
 struct Spinner {
   track: Color,
   head: Color,
@@ -391,14 +391,14 @@ impl Spinner {
   const WIDTH: f32 = 4.0;
   const VIEW_BOX: f32 = 48.0;
 
-  /// Progrès (0 à 1) dans la période de 1,4 s, partagée par `m3Rotate` et `m3Dash`.
+  /// Progress (0 to 1) in the 1.4 s period, shared by `m3Rotate` and `m3Dash`.
   fn progress(elapsed: Duration) -> f32 {
     let period = metrics::SPINNER_PERIOD_SECS;
     (elapsed.as_secs_f32() % period) / period
   }
 
-  /// `(dasharray, dashoffset, rotation en radians)` à `elapsed`. Sous la réduction (`reduced`), `m3Rotate` et `m3Dash` (non `!important`,
-  /// `styles.css:3373`, `3384`) finissent à l'instant et le spinner revient à `styles.css:3381-3382` : arc de 80 unités depuis 3 h, sans rotation.
+  /// `(dasharray, dashoffset, rotation in radians)` at `elapsed`. Under reduction (`reduced`), `m3Rotate` and `m3Dash` (not `!important`,
+  /// `styles.css:3373`, `3384`) end immediately and the spinner returns to `styles.css:3381-3382`: arc of 80 units from 3 o'clock, no rotation.
   fn pose(elapsed: Duration, reduced: bool) -> (f32, f32, f32) {
     if reduced {
       return (metrics::SPINNER_BASE_DASH, 0.0, 0.0);
@@ -408,8 +408,8 @@ impl Spinner {
     (dash, offset, std::f32::consts::TAU * t)
   }
 
-  /// `(stroke-dasharray, stroke-dashoffset)` de `m3Dash` à `t` (0 à 1) : `ease-in-out` s'applique à chacun des deux
-  /// intervalles `0 % -> 50 %` et `50 % -> 100 %`, comme pour une règle `@keyframes`.
+  /// `(stroke-dasharray, stroke-dashoffset)` of `m3Dash` at `t` (0 to 1): `ease-in-out` applies to each of the two
+  /// intervals `0 % -> 50 %` and `50 % -> 100 %`, as for a `@keyframes` rule.
   fn dash(t: f32) -> (f32, f32) {
     if t < 0.5 {
       let e = bezier_ease(metrics::SPINNER_DASH_CURVE, t * 2.0);
@@ -483,12 +483,12 @@ fn spinner<'a>(side: f32, roles: Roles, elapsed: Duration) -> Element<'a, Messag
   .into()
 }
 
-/// `.g-spinner` (`styles.css:6248-6251`), au temps écoulé `elapsed` de l'horloge de `App` (voir `widgets::spinner`).
+/// `.g-spinner` (`styles.css:6248-6251`), at elapsed time `elapsed` of the `App` clock (see `widgets::spinner`).
 pub(super) fn g_spinner<'a>(side: f32, roles: Roles, elapsed: Duration) -> Element<'a, Message> {
   crate::widgets::spinner::g_spinner(side, roles.primary, elapsed)
 }
 
-/// Pochette carrée d'une carte (`.sp-card-cover`) : image, mosaïque ou attente sur `surface-container-high`.
+/// Square cover of a card (`.sp-card-cover`): image, mosaic or waiting on `surface-container-high`.
 fn card_cover<'a>(app: &App, roles: Roles, cover: &Cover) -> Element<'a, Message> {
   let side = metrics::CARD_WIDTH;
   let radius = border::Radius::from(metrics::COVER_RADIUS);
@@ -545,7 +545,7 @@ fn card_cover<'a>(app: &App, roles: Roles, cover: &Cover) -> Element<'a, Message
   }
 }
 
-/// Carte d'une rangée (`.sp-card`) : pochette, titre et sous-titre.
+/// Card of a row (`.sp-card`): cover, title and subtitle.
 struct Card {
   row: HomeRow,
   index: usize,
@@ -553,13 +553,13 @@ struct Card {
   title: String,
   sub: String,
   explicit: bool,
-  /// Sans message, la carte est une attente (`Daily Mix n` pendant la génération).
+  /// Without message, the card is a wait (`Daily Mix n` during generation).
   message: Option<Message>,
-  /// Bouton « Play » posé sur la pochette, montré au survol seulement.
+  /// "Play" button placed on the cover, shown on hover only.
   play: Option<Message>,
 }
 
-/// `.explicit-badge` : carré de 14 px, « E » de 9 px (`styles.css:9434`).
+/// `.explicit-badge`: 14 px square, 9 px "E" (`styles.css:9434`).
 pub(super) fn explicit_badge<'a>(roles: Roles) -> Element<'a, Message> {
   let side = tokens::css(14.0);
   container(
@@ -586,8 +586,8 @@ fn card<'a>(app: &App, roles: Roles, spec: Card) -> Element<'a, Message> {
   let fade = text_fade(app, roles);
   let title_height = tokens::text::CARD_TITLE * metrics::TEXT_LINE;
   let sub_height = tokens::text::SUBTITLE * metrics::TEXT_LINE;
-  // `.sp-card:hover .sp-card-cover` : `translateY(-2px)` en `transition: transform 180ms ease` (`styles.css:9378-9381`). La levée
-  // de 2 px est réservée au repos ; sans piste (état posé sans message), la valeur suit `hover`.
+  // `.sp-card:hover .sp-card-cover`: `translateY(-2px)` in `transition: transform 180ms ease` (`styles.css:9378-9381`). The lift
+  // of 2 px is reserved for rest; without track (state set without message), the value follows `hover`.
   let raised = app
     .ui
     .home
@@ -595,8 +595,8 @@ fn card<'a>(app: &App, roles: Roles, spec: Card) -> Element<'a, Message> {
     .value(key, app.now, f32::from(u8::from(hovered)));
   let lift = metrics::COVER_LIFT * (1.0 - raised);
   let cover = card_cover(app, roles, &spec.cover);
-  // Bouton seulement sous le pointeur : sans animation, rien ne s'ajoute aux images des cartes au repos. Seule la pochette
-  // change de forme, elle n'a pas d'état ; la carte, son bouton et sa zone de survol gardent le leur.
+  // Button only under the pointer: without animation, nothing is added to the card images at rest. Only the cover
+  // changes shape, it has no state; the card, its button and its hover area keep theirs.
   let cover = match spec.play.filter(|_| hovered) {
     Some(play) => stack![
       cover,
@@ -653,7 +653,7 @@ fn card<'a>(app: &App, roles: Roles, spec: Card) -> Element<'a, Message> {
   .into()
 }
 
-/// Bouton rond « Play » d'une carte : `primary`, calque `on-primary` de 8 % au survol et 12 % à l'appui, sans transition.
+/// Round "Play" button of a card: `primary`, `on-primary` layer at 8 % on hover and 12 % on press, no transition.
 fn play_button<'a>(app: &App, roles: Roles, message: Message) -> Element<'a, Message> {
   let side = metrics::CARD_PLAY;
   let widget =
@@ -678,7 +678,7 @@ fn play_button<'a>(app: &App, roles: Roles, message: Message) -> Element<'a, Mes
   tip(widget.into(), app.i18n.t("Play"))
 }
 
-/// Colonnes d'une rangée : largeur d'une carte, écart et hauteur de la rangée.
+/// Columns of a row: card width, gap and row height.
 #[derive(Clone, Copy)]
 struct RowSize {
   item_width: f32,
@@ -694,8 +694,8 @@ impl RowSize {
   };
 }
 
-/// Rangée de cartes qui défile (`.sp-row`) : barre masquée, fondu de bord au-delà de 4 px, molette
-/// verticale laissée à la page.
+/// Row of cards that scrolls (`.sp-row`): hidden bar, edge fade beyond 4 px, wheel
+/// vertical left to the page.
 fn card_row<'a>(
   app: &'a App,
   roles: Roles,
@@ -759,8 +759,8 @@ fn card_row<'a>(
   .into()
 }
 
-/// Bouton rond `.btn-icon-pill` : `surface-container`, puis `surface-container-highest` et calque
-/// `--hl` de 8 % au survol, 12 % à l'appui, rayon à 40 % au survol (`styles.css:3285`, `7501-7525`).
+/// Round `.btn-icon-pill` button: `surface-container`, then `surface-container-highest` and layer
+/// `--hl` at 8 % on hover, 12 % on press, radius at 40 % on hover (`styles.css:3285`, `7501-7525`).
 fn pill_style(roles: Roles, side: f32) -> impl Fn(&Theme, button::Status) -> button::Style {
   move |_, status| {
     let (fill, label, radius) = match status {
@@ -805,7 +805,7 @@ pub(super) fn icon_pill<'a>(
     .into()
 }
 
-/// `icon_pill` à deux états : actif, plein `primary` comme les boutons à bascule de la barre de lecture.
+/// Two-state `icon_pill`: active, solid `primary` like the toggle buttons of the playbar.
 pub(super) fn icon_toggle_pill<'a>(
   roles: Roles,
   glyph: &'a str,
@@ -847,7 +847,7 @@ pub(super) fn icon_toggle_pill<'a>(
     .into()
 }
 
-/// `icon_pill` d'une ligne de titre : Riff y pose l'onde sur `.track-row` (`closest(RIPPLE_SEL)`, `app.js:2626`), pas sur le bouton.
+/// `icon_pill` of a track row: Riff puts the ripple on `.track-row` (`closest(RIPPLE_SEL)`, `app.js:2626`), not on the button.
 pub(super) fn row_icon_pill<'a>(
   roles: Roles,
   glyph: &'a str,
@@ -867,7 +867,7 @@ pub(super) fn row_icon_pill<'a>(
     .into()
 }
 
-/// `.sp-section h2` : icône, texte en graisse 700 et, pour « Pour toi », le bouton d'actualisation.
+/// `.sp-section h2`: icon, text in weight 700 and, for "For you", the refresh button.
 fn section<'a>(
   roles: Roles,
   glyph: &'a str,
@@ -889,7 +889,7 @@ fn section<'a>(
   if let Some(action) = action {
     header = header.push(space().width(Fill)).push(action);
   }
-  // La levée de 2 px réservée au-dessus des pochettes prend sur la marge du titre : rien ne bouge.
+  // The 2 px lift reserved above the covers comes out of the title margin: nothing moves.
   let margin = if card_row {
     metrics::H2_MARGIN - metrics::COVER_LIFT
   } else {
@@ -905,7 +905,7 @@ fn section<'a>(
   .into()
 }
 
-/// Un `.m3-circular-progress` des cartes réservées est à l'écran : carte « Pour toi » sans vague, ou « Daily Mix » en attente.
+/// A `.m3-circular-progress` of the reserved cards is on screen: "For you" card without wave, or "Daily Mix" waiting.
 #[must_use]
 pub fn made_spinner_shown(app: &App) -> bool {
   if app.screen != super::Screen::Home {
@@ -929,7 +929,7 @@ pub fn made_spinner_shown(app: &App) -> bool {
           }))
 }
 
-/// Le spinner de la ligne des tendances est à l'écran (`renderTrending`, `app.js:25172`).
+/// The spinner of the trending row is on screen (`renderTrending`, `app.js:25172`).
 #[must_use]
 pub fn trending_spinner_shown(app: &App) -> bool {
   app.screen == super::Screen::Home
@@ -1049,7 +1049,7 @@ fn made_section<'a>(app: &'a App, roles: Roles) -> Option<Element<'a, Message>> 
   ))
 }
 
-/// Contenu de la pochette d'une tuile (`.sp-tile-cover`).
+/// Content of a tile's cover (`.sp-tile-cover`).
 enum TileCover {
   Heart,
   Url(Option<String>),
@@ -1101,7 +1101,7 @@ fn tile<'a>(app: &App, roles: Roles, spec: Tile) -> Element<'a, Message> {
     a: metrics::TILE_ALPHA,
     ..roles.high
   };
-  // Fond sous le texte, pour le fondu : la page sous `surface-container-high` à 70 %, ou `highest`.
+  // Background under the text, for the fade: the page under `surface-container-high` at 70 %, or `highest`.
   let behind = if hovered {
     roles.highest
   } else {
@@ -1161,8 +1161,8 @@ fn tile<'a>(app: &App, roles: Roles, spec: Tile) -> Element<'a, Message> {
   .into()
 }
 
-/// `renderQuickAccess` : « Liked songs », jusqu'à cinq titres récents, puis des playlists pour
-/// compléter ces cinq tuiles.
+/// `renderQuickAccess`: "Liked songs", up to five recent tracks, then playlists to
+/// complete these five tiles.
 fn quick_tiles(app: &App) -> Vec<Tile> {
   let favorites = app.data.favorites.len();
   let mut tiles = vec![Tile {
@@ -1223,7 +1223,7 @@ fn quick_section<'a>(app: &'a App, roles: Roles) -> Element<'a, Message> {
     if filled == 0 {
       break;
     }
-    // Colonnes `minmax(0, 1fr)` : une ligne incomplète garde la largeur des autres.
+    // `minmax(0, 1fr)` columns: an incomplete row keeps the width of the others.
     for _ in filled..metrics::QUICK_COLUMNS {
       line = line.push(space().width(Fill));
     }
@@ -1248,7 +1248,7 @@ fn trending_section<'a>(app: &'a App, roles: Roles) -> Option<Element<'a, Messag
     if !home.trending_loading {
       return None;
     }
-    // `row.innerHTML = <spinner>` : conteneur de 48 px à fond `surface-container`, centré, marge de 24 px.
+    // `row.innerHTML = <spinner>`: 48 px container with `surface-container` background, centered, 24 px margin.
     let disc = container(spinner(
       metrics::SPINNER_BIG_SVG,
       roles,
@@ -1481,7 +1481,7 @@ pub(super) fn primary_pill_style(roles: Roles) -> impl Fn(&Theme, button::Status
   }
 }
 
-/// Encart d'import (`initSpotifyPromo`) : masqué une fois fermé ou dès qu'une playlist existe.
+/// Import promo (`initSpotifyPromo`): hidden once closed or as soon as a playlist exists.
 #[must_use]
 pub fn spotify_promo(app: &App) -> Option<Element<'_, Message>> {
   if !app.spotify_promo_visible() {
@@ -1679,12 +1679,12 @@ mod tests {
 
   #[test]
   fn the_dash_uses_ease_in_out_on_each_segment() {
-    // `cubic-bezier(.42,0,.58,1)` vaut 0,5 au milieu (symétrique) et reste sous la diagonale au quart (0,129 contre 0,25).
+    // `cubic-bezier(.42,0,.58,1)` is 0.5 at the middle (symmetric) and stays under the diagonal at the quarter (0.129 against 0.25).
     let (dash, offset) = Spinner::dash(0.125);
     let e = bezier_ease(metrics::SPINNER_DASH_CURVE, 0.25);
     assert!((e - 0.129).abs() < 0.002, "{e}");
     assert!((dash - (1.0 + 89.0 * e)).abs() < 1e-3 && (offset + 35.0 * e).abs() < 1e-3);
-    // Second segment : le progrès repart de 0 à 50 %.
+    // Second segment: the progress restarts from 0 to 50 %.
     let (dash, offset) = Spinner::dash(0.75);
     assert!(
       (dash - 90.0).abs() < 1e-3 && (offset + 80.0).abs() < 0.02,

@@ -1,4 +1,4 @@
-//! Panneau de paroles, vue plein écran, mini-paroles, éditeur et synchro manuelle.
+//! Lyrics panel, full-screen view, mini lyrics, editor and manual sync.
 
 use super::chrome::{tip, tips};
 use super::sidebar::{faded as alpha, rgb};
@@ -44,7 +44,7 @@ const SCRIM: Color = Color::from_rgba(0.0, 0.0, 0.0, 0.5);
 const CARD_WIDTH: f32 = 560.0;
 const CARD_HEIGHT: f32 = 520.0;
 const TRANSLATION_SIZE: f32 = 14.0;
-/// Opacités de `.lyric-line`, `.lyric-word`, `.lyric-paren`.
+/// Opacities of `.lyric-line`, `.lyric-word`, `.lyric-paren`.
 const LINE_ALPHA: f32 = tokens::lyrics::LINE_OPACITY;
 const WORD_ALPHA: f32 = 0.85;
 const PAREN_ALPHA: f32 = 0.6;
@@ -57,7 +57,7 @@ fn lyric(message: LyricsMessage) -> Message {
   Message::Lyrics(message)
 }
 
-/// Style d'une surface de lignes.
+/// Style of a line surface.
 #[derive(Debug, Clone, Copy)]
 struct LineStyle {
   size: f32,
@@ -67,17 +67,17 @@ struct LineStyle {
   gap_max: f32,
   /// Espace entre deux lignes.
   spacing: f32,
-  /// Opacité de la ligne entière (`opacity` de `.lyric-line`).
+  /// Opacity of the whole line (`opacity` of `.lyric-line`).
   opacity: f32,
-  /// Opacité de groupe de la vue plein écran pendant `tvk-in` et `tvk-out` (1 au repos), multipliée à celle de la ligne.
+  /// Group opacity of the full-screen view during `tvk-in` and `tvk-out` (1 at rest), multiplied by that of the line.
   fade: f32,
-  /// Vue plein écran : l'aspect des lignes suit l'animation choisie.
+  /// Full-screen view: the look of the lines follows the chosen animation.
   tvk: bool,
-  /// Pixels écran par pixel CSS des marges et des écarts fixes.
+  /// Screen pixels per CSS pixel of the margins and fixed gaps.
   scale: f32,
 }
 
-/// Aspect d'une ligne hors transition : les lignes inactives sont atténuées (`.lyric-line`).
+/// Look of a line outside transition: inactive lines are dimmed (`.lyric-line`).
 fn rest_look(active: bool) -> LineLook {
   LineLook {
     opacity: if active { 1.0 } else { LINE_ALPHA },
@@ -86,7 +86,7 @@ fn rest_look(active: bool) -> LineLook {
   }
 }
 
-/// Interligne des lignes : `1.5` en plein écran, `1.45` ailleurs.
+/// Line height of the lines: `1.5` in full screen, `1.45` elsewhere.
 fn line_height(style: LineStyle) -> f32 {
   if style.tvk {
     state::TVK_LINE_HEIGHT
@@ -103,7 +103,7 @@ fn tvk_align(align: TvkAlign) -> Horizontal {
   }
 }
 
-/// Place une ligne ou une rangée selon l'alignement. Une ligne RTL à gauche se place à droite (voir `word_rows`).
+/// Places a line or a row according to the alignment. An RTL line on the left is placed on the right (see `word_rows`).
 fn place<'a>(
   content: impl Into<Element<'a, Message>>,
   align: Horizontal,
@@ -148,7 +148,7 @@ fn word_color(
   alpha(color, opacity)
 }
 
-/// Mots en tuiles (décision 1), rangée inversée en RTL.
+/// Words as tiles (decision 1), row reversed in RTL.
 fn word_rows<'a>(
   layout: &'a LineLayout,
   states: &[WordState],
@@ -189,13 +189,13 @@ fn word_rows<'a>(
     let tiles = Row::from_vec(tiles)
       .spacing(state::WORD_GAP * style.scale)
       .align_y(Vertical::Bottom);
-    // Pas d'`Alignment::Right` sur une ligne RTL : le texte disparaît.
+    // No `Alignment::Right` on an RTL line: the text disappears.
     rows.push(place(tiles, style.align, layout.rtl));
   }
   Column::from_vec(rows).width(Fill).into()
 }
 
-/// Mode « gradient » : une couleur par caractère au niveau du front. Les parenthèses passent à la fin, plus petites.
+/// "Gradient" mode: one color per character at the front level. The parentheses go to the end, smaller.
 fn gradient_line<'a>(
   text_value: &'a str,
   fill: f32,
@@ -235,7 +235,7 @@ fn gradient_line<'a>(
     .size(style.size)
     .font(style.font)
     .line_height(LineHeight::Relative(line_height(style)));
-  // Les rangées d'une ligne qui passe à la ligne sont centrées dans leur boite (`text-align: center`).
+  // The rows of a line that wraps are centered in their box (`text-align: center`).
   if style.tvk && style.align == Horizontal::Center && !rtl {
     return line.width(Fill).align_x(Horizontal::Center).into();
   }
@@ -300,7 +300,7 @@ fn line_view<'a>(
     ..style
   };
   let palette = app.theme.theme.palette();
-  // `--md-sys-color-on-surface` : la couleur des paroles dans Riff. La vue plein écran la prend du schéma, le panneau garde `palette.text`.
+  // `--md-sys-color-on-surface`: the lyrics color in Riff. The full-screen view takes it from the scheme, the panel keeps `palette.text`.
   let text_color = if style.tvk {
     rgb(app.theme.scheme.on_surface)
   } else {
@@ -350,7 +350,7 @@ fn line_view<'a>(
     .into(),
     None => body,
   };
-  // Pas de `transform` dans iced : le décalage de `slide` descend le contenu dans la cellule.
+  // No `transform` in iced: the `slide` offset moves the content down within the cell.
   let cell = container(content)
     .padding(Padding {
       top: (state::LINE_PADDING_Y + look.offset) * style.scale,
@@ -370,7 +370,7 @@ fn line_view<'a>(
   }
 }
 
-/// Lignes des paroles : seules celles proches de la zone visible sont construites.
+/// Lyrics lines: only those near the visible area are built.
 fn lyric_list<'a>(app: &'a App, style: LineStyle) -> Element<'a, Message> {
   let state = &app.lyrics;
   let boxes = &state.layout.boxes;
@@ -417,7 +417,7 @@ fn lyric_list<'a>(app: &'a App, style: LineStyle) -> Element<'a, Message> {
     })
     .width(Fill)
     .height(Fill);
-  // Le fondu repeint le fond : ni la vue plein écran, ni une bannière n'ont de couleur unie derrière les lignes.
+  // The fade repaints the background: neither the full-screen view nor a banner has a flat color behind the lines.
   if style.tvk || app.banner_url().is_some() {
     return list.into();
   }
@@ -437,8 +437,8 @@ fn lyric_list<'a>(app: &'a App, style: LineStyle) -> Element<'a, Message> {
   stack![list, veil].width(Fill).height(Fill).into()
 }
 
-/// Lignes des paroles dans `#lyrics-container` du panneau droit : police et marges en pixels CSS
-/// convertis, fondu sur la couleur de fond du panneau.
+/// Lyrics lines in `#lyrics-container` of the right panel: font and margins in CSS pixels
+/// converted, fade on the panel background color.
 pub(super) fn panel_lyrics(app: &App) -> Element<'_, Message> {
   let zoom = tokens::ZOOM;
   let style = LineStyle {
@@ -464,7 +464,7 @@ fn svg_icon<'a>(bytes: &'static [u8], css_px: f32, color: Color) -> Element<'a, 
     .into()
 }
 
-/// Les trois fonds d'un bouton rond de la vue plein écran.
+/// The three backgrounds of a round button of the full-screen view.
 #[derive(Clone, Copy)]
 struct RoundColors {
   rest: Color,
@@ -553,7 +553,7 @@ fn tvk_cover(app: &App, side: f32, fade: f32) -> Element<'_, Message> {
     .into()
 }
 
-/// `#tvk-output` : casque et nom de la sortie, la fin du nom s'efface (`mask-image` de `#tvk-output-name`, 28 px).
+/// `#tvk-output`: headphones and output name, the end of the name fades out (`mask-image` of `#tvk-output-name`, 28 px).
 fn tvk_output(app: &App, color: Color) -> Element<'_, Message> {
   let name = app.i18n.t("Default output");
   let chars: Vec<char> = name.chars().collect();
@@ -562,7 +562,7 @@ fn tvk_output(app: &App, color: Color) -> Element<'_, Message> {
     .iter()
     .enumerate()
     .map(|(index, character)| {
-      // Rampe linéaire sur les derniers caractères : le centre du dernier est à 1/8 de la zone de 28 px.
+      // Linear ramp over the last characters: the center of the last one is at 1/8 of the 28 px zone.
       let from_end = (chars.len() - index) as f32;
       let visible = if index >= fade_from {
         ((from_end - 0.5) / k::OUTPUT_FADE_CHARS as f32).clamp(0.0, 1.0)
@@ -587,13 +587,13 @@ fn tvk_output(app: &App, color: Color) -> Element<'_, Message> {
   .into()
 }
 
-/// Barre de progression `#tvk-squiggly-canvas` (`app.js:3521-3600`) : onde blanche jusqu'à la position, sans piste ni curseur
-/// (`riff_progress_bg` absent, `no-knob`). Clic et glisser cherchent dans le morceau.
+/// Progress bar `#tvk-squiggly-canvas` (`app.js:3521-3600`): white wave up to the position, no track nor thumb
+/// (`riff_progress_bg` absent, `no-knob`). Click and drag seek within the track.
 struct TvkScrubber {
   duration: f32,
   shown: f32,
   phase: f32,
-  /// Opacité de groupe de la vue (`tvk-in`, `tvk-out`).
+  /// Group opacity of the view (`tvk-in`, `tvk-out`).
   fade: f32,
 }
 
@@ -670,7 +670,7 @@ impl canvas::Program<Message> for TvkScrubber {
       let phase = (self.phase * 3.5) % std::f32::consts::TAU;
       let wave_at = |x: f32| {
         let angle = (x - k::SCRUB_PAD) * std::f32::consts::TAU / k::SCRUB_WAVE_LENGTH + phase;
-        // `taper` : l'amplitude monte sur 10 px au départ et retombe sur les 10 derniers.
+        // `taper`: the amplitude rises over the first 10 px and falls back over the last 10.
         let taper = ((x - k::SCRUB_PAD) / 10.0)
           .min((end - x) / 10.0)
           .clamp(0.0, 1.0);
@@ -713,8 +713,8 @@ impl canvas::Program<Message> for TvkScrubber {
   }
 }
 
-/// Colonne `.tv-side` : pochette, titre, sortie audio, commandes et progression. Avec les paroles, la colonne fait la largeur
-/// du `clamp(200px, 28vw, 420px)` ; sans paroles ou en mode pochette, elle est centrée et la pochette grandit.
+/// `.tv-side` column: cover, title, audio output, controls and progress. With lyrics, the column takes the width
+/// of `clamp(200px, 28vw, 420px)`; without lyrics or in cover mode, it is centered and the cover grows.
 fn tvk_side(
   app: &App,
   geo: tvk::Geometry,
@@ -729,7 +729,7 @@ fn tvk_side(
   let artist = track
     .and_then(|track| track.artist.clone())
     .unwrap_or_default();
-  // `.tv-karaoke.tv-idle .tv-karaoke-meta` : 60 % avec les paroles seulement (`styles.css:6500`, `6835`).
+  // `.tv-karaoke.tv-idle .tv-karaoke-meta`: 60 % with lyrics only (`styles.css:6500`, `6835`).
   let faded = fade
     * if app.lyrics.tvk_idle && centered.is_none() {
       k::IDLE_META_OPACITY
@@ -827,7 +827,7 @@ fn tvk_side(
     ),
     app.i18n.t(tips::play(playing)),
   );
-  // `.play-pause-wrapper` fait 70 px : le bouton de 78 px déborde de 4 px de chaque côté.
+  // `.play-pause-wrapper` is 70 px: the 78 px button overflows by 4 px on each side.
   let side_gap = tokens::css(16.0 - (play_width - k::PLAY_WRAPPER) / 2.0);
   let controls = row![
     skip(icons::PREVIOUS, PlayerMessage::Prev, tips::PREVIOUS),
@@ -860,7 +860,7 @@ fn tvk_side(
     fade,
   };
   let progress_width = (page * 0.28).clamp(220.0, 400.0);
-  // Le canvas est mesuré pendant l'animation d'ouverture (`scale(0.96)`) et garde cette largeur (`app.js:2881-2888`).
+  // The canvas is measured during the opening animation (`scale(0.96)`) and keeps that width (`app.js:2881-2888`).
   let progress = container(
     canvas(scrubber)
       .width(tokens::css(progress_width * k::PROGRESS_CANVAS_SHARE))
@@ -868,7 +868,7 @@ fn tvk_side(
   )
   .center_x(tokens::css(progress_width));
 
-  // Les marges de Riff s'ajoutent à l'écart de la colonne ; la rangée des commandes fait 48 px (`.play-pause-wrapper`) et le bouton de 56 px déborde de 4 px.
+  // Riff's margins add to the column gap; the controls row is 48 px (`.play-pause-wrapper`) and the 56 px button overflows by 4 px.
   column![
     cover,
     space().height(tokens::css(gap)),
@@ -888,8 +888,8 @@ fn tvk_side(
   .into()
 }
 
-/// Boutons du coin haut droit (`.tv-karaoke-close`, `styles.css:8766-8778`) : pochette puis fermeture, 44 px, sans fond.
-/// Au repos (`tv-idle`) ils sont invisibles et n'interceptent plus la souris.
+/// Top right corner buttons (`.tv-karaoke-close`, `styles.css:8766-8778`): cover then close, 44 px, no background.
+/// At rest (`tv-idle`) they are invisible and no longer intercept the mouse.
 fn tvk_corner(app: &App, fade: f32) -> Element<'_, Message> {
   if app.lyrics.tvk_idle {
     return space().into();
@@ -949,13 +949,13 @@ fn page_width(window: Size) -> f32 {
   window.width / tokens::ZOOM
 }
 
-/// Vue plein écran (`#tv-karaoke`), au-dessus de toute la fenêtre, barre de lecture comprise (`position: fixed; inset: 0`).
+/// Full-screen view (`#tv-karaoke`), above the whole window, playbar included (`position: fixed; inset: 0`).
 #[must_use]
 pub fn tvk(app: &App) -> Element<'_, Message> {
-  // `tvk-in` et `tvk-out` : pas d'opacité de groupe dans iced, l'opacité du moment est portée par chaque calque de la vue.
+  // `tvk-in` and `tvk-out`: no group opacity in iced, the opacity at the moment is carried by each layer of the view.
   let pose = app.lyrics.tvk_motion.pose(app.now);
   let fade = pose.map_or(1.0, |pose| pose.opacity);
-  // `closeTvKaraoke` rend les paroles à leur panneau tout de suite : la vue qui s'efface n'en montre plus.
+  // `closeTvKaraoke` gives the lyrics back to their panel right away: the fading view no longer shows them.
   let closing = !app.lyrics.tvk_open;
   let background = tvk_ambient(app, fade);
   let visual = &app.settings.visual;
@@ -1015,7 +1015,7 @@ pub fn tvk(app: &App) -> Element<'_, Message> {
       )
       .into()
   };
-  // Un seul aplat opaque sous les orbes (`tvk_ambient`) : `k::BASE` est entièrement recouvert.
+  // A single opaque flat under the orbs (`tvk_ambient`): `k::BASE` is fully covered.
   let mut layers = stack![background, body].width(Fill).height(Fill);
   if app.tvk_visualizer_shown() {
     let width = (page_width(window) * 0.64).round().clamp(360.0, 760.0);
@@ -1037,7 +1037,7 @@ pub fn tvk(app: &App) -> Element<'_, Message> {
     );
   }
   layers = layers.push(tvk_corner(app, fade));
-  // `#tvk-top-hover-zone` : 320 x 70 px en haut au centre, ouvre le panneau (`app.js:7495`).
+  // `#tvk-top-hover-zone`: 320 x 70 px at the top center, opens the panel (`app.js:7495`).
   layers = layers.push(
     container(
       mouse_area(space().width(tokens::css(320.0)).height(tokens::css(70.0)))
@@ -1052,7 +1052,7 @@ pub fn tvk(app: &App) -> Element<'_, Message> {
   {
     layers = layers.push(tvk_panel(app, window));
   }
-  // Mouvement de la souris : sort du repos (`resetTvIdleTimer`). Au repos le pointeur disparaît (`cursor: none`).
+  // Mouse movement: leaves rest (`resetTvIdleTimer`). At rest the pointer disappears (`cursor: none`).
   let surface = mouse_area(layers)
     .on_move(|_| tvk_message(TvkMessage::Activity))
     .interaction(if app.lyrics.tvk_idle {
@@ -1060,7 +1060,7 @@ pub fn tvk(app: &App) -> Element<'_, Message> {
     } else {
       mouse::Interaction::None
     });
-  // `scale(s) translateY(y)` autour du centre de la fenêtre, sans voile : l'opacité est déjà dans les calques. `.closing` pose
+  // `scale(s) translateY(y)` around the center of the window, without veil: the opacity is already in the layers. `.closing` sets
   // `pointer-events: none`.
   let view = view_transition(opaque(surface), pose, None)
     .centered()
@@ -1068,8 +1068,8 @@ pub fn tvk(app: &App) -> Element<'_, Message> {
   view.into()
 }
 
-/// Fond de la vue plein écran (`#tvk-ambient-bg`, `styles.css:6300-6313`) : l'aplat `#0d0d12` filtré, les quatre orbes de la
-/// pochette qui dérivent, puis la vignette de `.tv-karaoke::before`. Le flou et les filtres de couleur sont précalculés dans les
+/// Background of the full-screen view (`#tvk-ambient-bg`, `styles.css:6300-6313`): the filtered `#0d0d12` flat, the four orbs of the
+/// cover that drift, then the vignette of `.tv-karaoke::before`. The blur and color filters are precomputed in the
 /// images (`visuals::blur`).
 fn tvk_ambient(app: &App, fade: f32) -> Element<'_, Message> {
   let [r, g, b] = blur::ambient_base();
@@ -1102,7 +1102,7 @@ fn visual_message(message: VisualMessage) -> Message {
   Message::Settings(SettingsMessage::Visual(message))
 }
 
-/// Une option de la liste des polices.
+/// One option of the font list.
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct FontOption {
   font: TvkFont,
@@ -1115,7 +1115,7 @@ impl std::fmt::Display for FontOption {
   }
 }
 
-/// Rangée de boutons dont un seul est choisi (`.tvk-pill-group`).
+/// Row of buttons of which only one is chosen (`.tvk-pill-group`).
 fn pills<'a, T: Copy + PartialEq + 'a>(
   items: Vec<(T, String)>,
   current: T,
@@ -1168,7 +1168,7 @@ fn tvk_slider<'a>(
   .into()
 }
 
-/// Panneau de personnalisation (`#tvk-panel`), collé au haut de la fenêtre et centré (`.tv-karaoke .tvk-panel`, `styles.css:8839-8847`).
+/// Customization panel (`#tvk-panel`), stuck to the top of the window and centered (`.tv-karaoke .tvk-panel`, `styles.css:8839-8847`).
 fn tvk_panel(app: &App, window: Size) -> Element<'_, Message> {
   let visual = &app.settings.visual;
   let style = &visual.tvk;
@@ -1290,7 +1290,7 @@ fn tvk_panel(app: &App, window: Size) -> Element<'_, Message> {
     ]
     .align_y(Vertical::Center),
   );
-  // `.tvk-panel-inner` : contenu défilant sans barre, `max-height: min(76vh, 580px)`, remplissage 18/22/24 (`styles.css:8905-8912`).
+  // `.tvk-panel-inner`: scrolling content with no bar, `max-height: min(76vh, 580px)`, padding 18/22/24 (`styles.css:8905-8912`).
   let drawer = rgb(app.theme.scheme.surface_container_high);
   let controls = controls.padding(Padding {
     top: k::INNER_PAD_TOP,
@@ -1301,13 +1301,13 @@ fn tvk_panel(app: &App, window: Size) -> Element<'_, Message> {
   let inner = scrollable(controls)
     .direction(Direction::Vertical(Scrollbar::hidden()))
     .width(Fill);
-  // `mask-image` de 36 px en bas : iced n'a pas de masque. Le fond du panneau est un aplat sous le contenu, donc un dégradé de ce
-  // fond vers son opaque par-dessus donne le même mélange que le masque (`contenu * m + fond * (1 - m)`). Il ne retire pas le contenu
-  // des événements, qui restent actifs sous le dégradé comme sous un masque.
+  // `mask-image` of 36 px at the bottom: iced has no mask. The panel background is a flat under the content, so a gradient of this
+  // background toward its opaque version on top gives the same blend as the mask (`contenu * m + fond * (1 - m)`). It does not remove the content
+  // from events, which stay active under the gradient as under a mask.
   let fade = gradient::Linear::new(Radians::PI)
     .add_stop(0.0, alpha(drawer, 0.0))
     .add_stop(1.0, drawer);
-  // Le dégradé suit les coins arrondis du panneau : hors d'eux, le fond du panneau n'existe pas.
+  // The gradient follows the rounded corners of the panel: outside them, the panel background does not exist.
   let corners = border::Radius {
     top_left: 0.0,
     top_right: 0.0,
@@ -1330,7 +1330,7 @@ fn tvk_panel(app: &App, window: Size) -> Element<'_, Message> {
     .height(Fill)
     .align_bottom(Fill)
   ];
-  // `translateY(-6px)` vers 0 en 220 ms : le contenu glisse, la découpe du panneau ne bouge pas.
+  // `translateY(-6px)` toward 0 in 220 ms: the content slides, the panel clip does not move.
   let inner_offset = app.lyrics.panel_motion.inner_offset(app.now);
   let inner = view_transition(
     inner,
@@ -1352,11 +1352,11 @@ fn tvk_panel(app: &App, window: Size) -> Element<'_, Message> {
         .background(drawer)
         .border(border::rounded(corners))
     });
-  // `tvk-panel` s'efface en un seul groupe : l'ombre porte aussi l'opacité du moment (alpha sur le fond, exact hors de la boîte).
+  // `tvk-panel` fades as a single group: the shadow also carries the opacity at the moment (alpha on the background, exact outside the box).
   let motion = app.lyrics.panel_motion.pose(app.now);
   let pose = motion.unwrap_or(TvkPanelPose::REST);
-  // Le quad d'iced qui porte une ombre laisse la rangée 0 de l'écran à 75 % de son fond (mesuré : sans ombre la rangée vaut le fond
-  // du panneau). L'ombre est donc portée par un quad sans fond de mêmes bornes, sous le fond opaque qui recouvre cette rangée.
+  // The iced quad carrying a shadow leaves row 0 of the screen at 75 % of its background (measured: without shadow the row equals the background
+  // of the panel). The shadow is therefore carried by a quad with no background and the same bounds, under the opaque background that covers this row.
   let panel = container(body).style(move |_| {
     container::Style::default()
       .border(border::rounded(corners))
@@ -1366,12 +1366,12 @@ fn tvk_panel(app: &App, window: Size) -> Element<'_, Message> {
         blur_radius: k::PANEL_SHADOW_BLUR,
       })
   });
-  // `.open` : transitions de `clip-path` (découpe du haut vers le bas), `transform` (`translate3d(-50%, -18px, 0) scale(0.98)` autour du
-  // haut centre) et `opacity`, dans les deux sens (`styles.css:8863-8882`). Le fondu est une opacité de groupe sur le fond de la vue :
-  // un calque (`ScreenLayer`) rejoue ce fond (aplat, orbes, vignette) à `1 - opacité` par-dessus la boîte du panneau, à sa place à
-  // l'écran, donc `panneau * opacité + fond * (1 - opacité)` en chaque pixel, orbes comprises. Fermé, le panneau ne reçoit plus
-  // d'événements. Au repos la découpe `inset(0 -35px -20px -35px)` reste posée : elle borne l'ombre.
-  // Les raccords sont dans le groupe d'opacité du panneau mais hors de sa boîte, donc hors du voile : ils portent l'opacité en alpha.
+  // `.open`: `clip-path` transitions (cut from top to bottom), `transform` (`translate3d(-50%, -18px, 0) scale(0.98)` around the
+  // top center) and `opacity`, in both directions (`styles.css:8863-8882`). The fade is a group opacity on the view background:
+  // a layer (`ScreenLayer`) replays this background (flat, orbs, vignette) at `1 - opacity` over the panel box, in its place on
+  // the screen, so `panel * opacity + background * (1 - opacity)` at each pixel, orbs included. Closed, the panel no longer receives
+  // events. At rest the clip `inset(0 -35px -20px -35px)` stays in place: it bounds the shadow.
+  // The joins are in the panel's opacity group but outside its box, so outside the veil: they carry the opacity as alpha.
   let ears = canvas(PanelEars {
     radius: k::PANEL_EAR,
     color: alpha(drawer, pose.opacity),
@@ -1404,8 +1404,8 @@ fn tvk_panel(app: &App, window: Size) -> Element<'_, Message> {
     .into()
 }
 
-/// Dessous d'une opacité de groupe sur le fond de la vue : le fond (aplat, orbes, vignette) en une seule image, dessinée à `alpha`.
-/// Des calques superposés ne donnent le bon mélange qu'en un pixel typique (`GroupOpacity`) ; une image unique le donne en chaque pixel.
+/// Underside of a group opacity on the view background: the background (flat, orbs, vignette) as a single image, drawn at `alpha`.
+/// Stacked layers only give the right blend at a typical pixel (`GroupOpacity`); a single image gives it at each pixel.
 fn tvk_veil(app: &App, window: Size, alpha: f32) -> Element<'_, Message> {
   let orbs = Orbs::new(
     &app.visuals.tvk_orbs,
@@ -1427,7 +1427,7 @@ fn tvk_veil(app: &App, window: Size, alpha: f32) -> Element<'_, Message> {
     .into()
 }
 
-/// Fenêtre d'édition (`#custom-lyrics-modal`).
+/// Edit window (`#custom-lyrics-modal`).
 #[must_use]
 pub fn editor(app: &App) -> Option<Element<'_, Message>> {
   let editor = app.lyrics.editor.as_ref()?;
@@ -1547,7 +1547,7 @@ pub fn sync(app: &App) -> Option<Element<'_, Message>> {
   Some(card(body.into()))
 }
 
-/// Fenêtre des mini-paroles (décision 6).
+/// Mini lyrics window (decision 6).
 #[must_use]
 pub fn mini(app: &App) -> Element<'_, Message> {
   let palette = app.theme.theme.palette();

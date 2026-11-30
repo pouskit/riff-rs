@@ -1,5 +1,5 @@
-//! Éditeur de thème : nom, mode, couleur source, overrides, avec contrôle de contraste. L'aperçu est
-//! l'application elle-même, mise à jour à chaque changement valide.
+//! Theme editor: name, mode, source color, overrides, with contrast check. The preview is
+//! the app itself, updated at each valid change.
 
 use super::chrome::tip;
 use crate::app::{App, Message};
@@ -38,7 +38,7 @@ fn swatch<'a>(hex: &str, message: Option<Message>) -> Element<'a, Message> {
   }
 }
 
-/// Sélecteur de couleur : nuancier d'un clic, ou saisie `#RRGGBB`.
+/// Color picker: one-click swatch grid, or `#RRGGBB` input.
 fn color_picker<'a>(
   id: &'static str,
   value: &'a str,
@@ -60,7 +60,7 @@ fn color_picker<'a>(
   .into()
 }
 
-/// Panneau de l'éditeur de thème ouvert.
+/// Theme editor panel when open.
 #[must_use]
 pub fn panel<'a>(app: &'a App, draft: &'a ThemeDraft) -> Element<'a, Message> {
   let overrides = draft

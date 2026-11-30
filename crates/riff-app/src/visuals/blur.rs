@@ -1,27 +1,27 @@
-//! Fond flouté précalculé (décision 3) : réduction, flou, saturation. Calcul à lancer hors du fil de l'interface.
+//! Precomputed blurred background (decision 3): downscale, blur, saturation. Run off the UI thread.
 
 use crate::images::Decoded;
 use image::RgbaImage;
 use image::imageops::{self, FilterType};
 use std::sync::Arc;
 
-/// Largeur de l'image réduite : le flou élimine les détails, l'affichage étire sans perte visible.
+/// Width of the downscaled image: the blur removes the details, the display stretches it without visible loss.
 pub const TARGET_WIDTH: u32 = 200;
 
-/// Demande de flou.
+/// Blur request.
 #[derive(Debug, Clone, PartialEq)]
 pub struct BlurRequest {
-  /// Rayon CSS en pixels de la fenêtre, multiplié par 10 pour rester entier.
+  /// CSS radius in window pixels, multiplied by 10 to stay an integer.
   pub sigma_tenths: u32,
   pub aspect_tenths: u32,
-  /// Zoom de `inset: -15%`, multiplié par 100.
+  /// `inset: -15%` zoom, multiplied by 100.
   pub zoom_percent: u32,
-  /// `saturate()`, multiplié par 100.
+  /// `saturate()`, multiplied by 100.
   pub saturate_percent: u32,
   pub window_width: u32,
 }
 
-/// Identité d'un fond calculé.
+/// Identity of a computed background.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct BlurKey {
   pub url: String,
@@ -30,7 +30,7 @@ pub struct BlurKey {
   pub zoom_percent: u32,
   pub saturate_percent: u32,
   pub window_width: u32,
-  /// Pièce du fond de la vue plein écran : un orbe `.tvk-ambient-blob` (0 à 3) ou la vignette ([`SHADE_PART`]). `None` : pochette floutée.
+  /// Piece of the full-screen view background: an `.tvk-ambient-blob` orb (0 to 3) or the vignette ([`SHADE_PART`]). `None`: blurred cover.
   pub ambient: Option<u8>,
 }
 
@@ -50,7 +50,7 @@ impl BlurKey {
 }
 
 fn saturate(image: &mut RgbaImage, amount: f32) {
-  // Matrice de `saturate()` en CSS.
+  // `saturate()` matrix in CSS.
   for pixel in image.pixels_mut() {
     let [r, g, b, _] = pixel.0;
     let (r, g, b) = (f32::from(r), f32::from(g), f32::from(b));
@@ -60,7 +60,7 @@ fn saturate(image: &mut RgbaImage, amount: f32) {
   }
 }
 
-/// Calcule le fond. `None` : image vide ou données invalides.
+/// Computes the background. `None`: empty image or invalid data.
 #[must_use]
 pub fn compute(width: u32, height: u32, rgba: &[u8], key: &BlurKey) -> Option<Decoded> {
   let source = RgbaImage::from_raw(width, height, rgba.to_vec())?;
@@ -74,7 +74,7 @@ pub fn compute(width: u32, height: u32, rgba: &[u8], key: &BlurKey) -> Option<De
   }
   let aspect = key.aspect_tenths.max(1) as f32 / 10.0;
   let target_height = ((TARGET_WIDTH as f32 / aspect).round() as u32).max(1);
-  // Découpe centrée : même cadrage que `background-size: cover`, avec le zoom demandé.
+  // Centered crop: same framing as `background-size: cover`, with the requested zoom.
   let zoom = key.zoom_percent.max(100) as f32 / 100.0;
   let crop_width = (width as f32).min(height as f32 * aspect) / zoom;
   let crop_height = crop_width / aspect;
@@ -105,9 +105,9 @@ pub fn compute(width: u32, height: u32, rgba: &[u8], key: &BlurKey) -> Option<De
   })
 }
 
-/// Largeur du fond de la vue plein écran : le flou et la vignette ne gardent aucun détail.
+/// Width of the full-screen view background: the blur and the vignette keep no detail.
 pub const AMBIENT_WIDTH: u32 = 256;
-/// Pièce du fond plein écran qui n'est pas un orbe : la vignette de `.tv-karaoke::before`. Les orbes sont numérotés de 0 à 3.
+/// Piece of the full-screen background that is not an orb: the vignette of `.tv-karaoke::before`. The orbs are numbered 0 to 3.
 pub const SHADE_PART: u8 = 4;
 /// `#tvk-ambient-bg` : `background: #0d0d12` (`styles.css:6300-6313`).
 const AMBIENT_BASE: [f32; 3] = [13.0, 13.0, 18.0];
@@ -118,12 +118,12 @@ const AMBIENT_BRIGHTNESS: f32 = 0.76;
 /// `.tv-karaoke::before` : `radial-gradient(circle at 50% 45%, rgba(0,0,0,0.14) 0%, rgba(0,0,0,0.48) 100%)` (`styles.css:6315-6322`).
 const VIGNETTE: (f32, f32, f32) = (0.45, 0.14, 0.48);
 
-/// `contrast()` puis `brightness()` d'une composante de 0 à 1.
+/// `contrast()` then `brightness()` of a component from 0 to 1.
 fn tone(value: f32) -> f32 {
   ((value - 0.5) * AMBIENT_CONTRAST + 0.5) * AMBIENT_BRIGHTNESS
 }
 
-/// Couleur du fond du conteneur `#tvk-ambient-bg` après `saturate`, `contrast` et `brightness` : le flou ne change pas un aplat.
+/// Background color of the `#tvk-ambient-bg` container after `saturate`, `contrast` and `brightness`: the blur does not change a flat fill.
 #[must_use]
 pub fn ambient_base() -> [u8; 3] {
   let [r, g, b] = AMBIENT_BASE;
@@ -134,7 +134,7 @@ pub fn ambient_base() -> [u8; 3] {
   })
 }
 
-/// Échantillon bilinéaire, coordonnées en pixels de l'image.
+/// Bilinear sample, coordinates in image pixels.
 fn sample(image: &RgbaImage, x: f32, y: f32) -> [f32; 4] {
   let (width, height) = (image.width() as f32, image.height() as f32);
   let x = (x - 0.5).clamp(0.0, width - 1.0);
@@ -158,8 +158,8 @@ fn sample(image: &RgbaImage, x: f32, y: f32) -> [f32; 4] {
   out
 }
 
-/// Dimensions du conteneur du fond (`#tvk-ambient-bg`, la page entière) dans l'image de sortie, et pixels de sortie par pixel CSS du
-/// conteneur de Riff, qui fait un quart de la page avant son agrandissement par 4 : le rayon du flou se compte dans cet espace.
+/// Dimensions of the background container (`#tvk-ambient-bg`, the whole page) in the output image, and output pixels per CSS pixel of the
+/// Riff container, which is a quarter of the page before its 4x enlargement: the blur radius is counted in this space.
 fn ambient_space(key: &BlurKey) -> (f32, f32, f32) {
   let aspect = key.aspect_tenths.max(1) as f32 / 10.0;
   let height = ((AMBIENT_WIDTH as f32 / aspect).round() as u32).max(1);
@@ -171,11 +171,11 @@ fn ambient_space(key: &BlurKey) -> (f32, f32, f32) {
   )
 }
 
-/// Un orbe `.tvk-ambient-blob` du fond plein écran, dans son propre repère : l'ellipse de la pochette (`border-radius: 50%`,
-/// `background-size: cover`) entourée de la marge du flou, centrée dans l'image. Les couleurs passent par `saturate`, `contrast` et
-/// `brightness` ; l'alpha porte le bord de l'ellipse, l'opacité de l'orbe est celle du dessin. Riff floute le conteneur entier
-/// après le déplacement des orbes ; ici chaque orbe est flouté avant le sien, à un rayon divisé par l'échelle moyenne de ses images
-/// clés (voir `visuals::orbs`).
+/// An `.tvk-ambient-blob` orb of the full-screen background, in its own frame: the cover's ellipse (`border-radius: 50%`,
+/// `background-size: cover`) surrounded by the blur margin, centered in the image. Colors go through `saturate`, `contrast` and
+/// `brightness`; the alpha carries the edge of the ellipse, the orb's opacity is that of the drawing. Riff blurs the whole container
+/// after moving the orbs; here each orb is blurred before its own, with a radius divided by the average scale of its keyframes
+/// (see `visuals::orbs`).
 fn orb(source: &RgbaImage, key: &BlurKey, index: usize) -> Decoded {
   let spec = &crate::theme::tokens::karaoke::ORBS[index];
   let (container_w, container_h, scale) = ambient_space(key);
@@ -187,14 +187,14 @@ fn orb(source: &RgbaImage, key: &BlurKey, index: usize) -> Decoded {
   let (sprite_w, sprite_h) = ((w + 2.0 * pad).ceil() as u32, (h + 2.0 * pad).ceil() as u32);
   let cover = imageops::resize(source, 96, 96, FilterType::Triangle);
   let side = cover.width() as f32;
-  // `background-size: cover` sur un carré, centré.
+  // `background-size: cover` on a square, centered.
   let fit = w.max(h) / side;
   let mut premultiplied = RgbaImage::new(sprite_w, sprite_h);
   for (x, y, pixel) in premultiplied.enumerate_pixels_mut() {
     let u = x as f32 + 0.5 - sprite_w as f32 / 2.0;
     let v = y as f32 + 0.5 - sprite_h as f32 / 2.0;
     let radius = ((u / (w / 2.0)).powi(2) + (v / (h / 2.0)).powi(2)).sqrt();
-    // Bord de l'ellipse sur un pixel.
+    // Edge of the ellipse on one pixel.
     let edge = ((1.0 - radius) * (w.min(h) / 2.0) + 0.5).clamp(0.0, 1.0);
     if edge <= 0.0 {
       continue;
@@ -211,7 +211,7 @@ fn orb(source: &RgbaImage, key: &BlurKey, index: usize) -> Decoded {
   if sigma > 0.05 {
     premultiplied = imageops::fast_blur(&premultiplied, sigma);
   }
-  // Retour à l'alpha droit, puis les trois filtres de couleur du conteneur.
+  // Back to straight alpha, then the three color filters of the container.
   for pixel in premultiplied.pixels_mut() {
     let alpha = f32::from(pixel.0[3]) / 255.0;
     if alpha <= 0.0 {
@@ -231,7 +231,7 @@ fn orb(source: &RgbaImage, key: &BlurKey, index: usize) -> Decoded {
   }
 }
 
-/// Vignette de `.tv-karaoke::before` : du noir dont l'alpha monte du centre (50 %, 45 %) vers le coin le plus loin, sur toute la page.
+/// `.tv-karaoke::before` vignette: black whose alpha rises from the center (50 %, 45 %) toward the farthest corner, over the whole page.
 fn shade(key: &BlurKey) -> Decoded {
   let (width, height, _) = ambient_space(key);
   let (width, height) = (width as u32, height as u32);
@@ -252,7 +252,7 @@ fn shade(key: &BlurKey) -> Decoded {
   }
 }
 
-/// Résultat partagé.
+/// Shared result.
 pub type Blurred = Arc<Decoded>;
 
 #[cfg(test)]
@@ -271,7 +271,7 @@ mod tests {
     }
   }
 
-  /// Moitié gauche noire, moitié droite blanche.
+  /// Left half black, right half white.
   fn split(side: u32) -> Vec<u8> {
     let mut rgba = Vec::with_capacity((side * side * 4) as usize);
     for _ in 0..side {
@@ -319,7 +319,7 @@ mod tests {
       let at = ((y * image.width + x) * 4) as usize;
       <[u8; 4]>::try_from(&image.rgba[at..at + 4]).unwrap()
     };
-    // `rgba(0,0,0,0.14)` au centre (50 %, 45 %), `rgba(0,0,0,0.48)` au coin le plus loin.
+    // `rgba(0,0,0,0.14)` at the center (50 %, 45 %), `rgba(0,0,0,0.48)` at the farthest corner.
     let centre = pixel(128, 72);
     assert_eq!(&centre[..3], &[0, 0, 0]);
     assert!(
@@ -340,10 +340,10 @@ mod tests {
       let at = ((y * image.width + x) * 4) as usize;
       <[u8; 4]>::try_from(&image.rgba[at..at + 4]).unwrap()
     };
-    // `.b1` : 78 % de la page, plus la marge de 3 sigma du flou de chaque côté.
+    // `.b1`: 78 % of the page, plus the 3 sigma blur margin on each side.
     assert!(image.width > (0.78 * AMBIENT_WIDTH as f32) as u32);
     assert!(image.height > (0.78 * 160.0) as u32);
-    // Une pochette blanche : le centre reste opaque, les coins de l'image sont transparents, et `contrast(1.12)` puis `brightness(0.76)`
+    // A white cover: the center stays opaque, the image corners are transparent, and `contrast(1.12)` then `brightness(0.76)`
     // donnent 255 x 1,06 x 0,76 = 205.
     let (cx, cy) = (image.width / 2, image.height / 2);
     assert!(
@@ -357,7 +357,7 @@ mod tests {
   #[test]
   fn the_ambient_base_is_the_filtered_dark_background() {
     let [r, g, b] = ambient_base();
-    // `#0d0d12` : `saturate(1.95)` assombrit encore le bleu, `brightness(0.76)` et `contrast(1.12)` tirent vers le noir.
+    // `#0d0d12`: `saturate(1.95)` darkens the blue further, `brightness(0.76)` and `contrast(1.12)` pull toward black.
     assert!(r <= 13 && g <= 13 && b <= 18, "{r} {g} {b}");
     assert!(b >= r);
   }

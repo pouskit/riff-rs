@@ -1,4 +1,4 @@
-//! Appels Windows du canal local : identifiant de l'utilisateur et descripteur de sécurité du tube.
+//! Windows calls of the local channel: user identifier and pipe security descriptor.
 
 use std::io;
 use windows::Win32::Foundation::{CloseHandle, HANDLE, HLOCAL, LocalFree};
@@ -6,28 +6,28 @@ use windows::Win32::Security::Authorization::ConvertSidToStringSidW;
 use windows::Win32::Security::{GetTokenInformation, TOKEN_QUERY, TOKEN_USER, TokenUser};
 use windows::Win32::System::Threading::{GetCurrentProcess, OpenProcessToken};
 
-/// SID de l'utilisateur du processus, au format `S-1-5-21-...`.
+/// SID of the process user, in the `S-1-5-21-...` format.
 pub fn user_id() -> io::Result<String> {
   let mut token = HANDLE::default();
-  // SAFETY: `token` est une sortie valide, le handle est fermé plus bas dans tous les cas.
+  // SAFETY: `token` is a valid output, the handle is closed below in all cases.
   unsafe { OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut token) }
     .map_err(io::Error::other)?;
   let sid = sid_of_token(token);
-  // SAFETY: `token` vient d'être ouvert ci-dessus.
+  // SAFETY: `token` was just opened above.
   let _ = unsafe { CloseHandle(token) };
   sid
 }
 
 fn sid_of_token(token: HANDLE) -> io::Result<String> {
   let mut needed = 0u32;
-  // SAFETY: premier appel sans tampon, il ne fait que renseigner la taille demandée.
+  // SAFETY: first call without a buffer, it only fills in the requested size.
   let _ = unsafe { GetTokenInformation(token, TokenUser, None, 0, &mut needed) };
   if needed == 0 {
     return Err(io::Error::other("TokenUser size unknown"));
   }
-  // Tampon aligné sur 8 octets : `TOKEN_USER` contient des pointeurs.
+  // Buffer aligned to 8 bytes: `TOKEN_USER` contains pointers.
   let mut buffer = vec![0u64; (needed as usize).div_ceil(8)];
-  // SAFETY: le tampon fait au moins `needed` octets.
+  // SAFETY: the buffer is at least `needed` bytes.
   unsafe {
     GetTokenInformation(
       token,
@@ -38,33 +38,33 @@ fn sid_of_token(token: HANDLE) -> io::Result<String> {
     )
   }
   .map_err(io::Error::other)?;
-  // SAFETY: le tampon vient d'être rempli avec un `TOKEN_USER`, aligné par construction.
+  // SAFETY: the buffer was just filled with a `TOKEN_USER`, aligned by construction.
   let user = unsafe { &*buffer.as_ptr().cast::<TOKEN_USER>() };
   let mut text = windows::core::PWSTR::null();
-  // SAFETY: le SID pointe dans `buffer`, vivant jusqu'à la fin de la fonction.
+  // SAFETY: the SID points into `buffer`, living until the end of the function.
   unsafe { ConvertSidToStringSidW(user.User.Sid, &mut text) }.map_err(io::Error::other)?;
-  // SAFETY: `text` est une chaîne terminée par un nul allouée par le système.
+  // SAFETY: `text` is a nul-terminated string allocated by the system.
   let sid = unsafe { text.to_string() }.map_err(io::Error::other);
-  // SAFETY: la chaîne a été allouée par `ConvertSidToStringSidW`, qui exige `LocalFree`.
+  // SAFETY: the string was allocated by `ConvertSidToStringSidW`, which requires `LocalFree`.
   let _ = unsafe { LocalFree(Some(HLOCAL(text.0.cast()))) };
   sid
 }
 
-/// SDDL d'un descripteur sans héritage qui donne tous les droits au seul utilisateur `sid`.
+/// SDDL of a non-inherited descriptor that grants all rights to the `sid` user only.
 #[must_use]
 pub fn owner_only_sddl(sid: &str) -> String {
   format!("D:P(A;;GA;;;{sid})")
 }
 
-/// Contenu de la DACL d'un tube, lu en binaire : indépendant des alias SDDL (`LA`, `BA`, ...).
-/// `SystemParametersInfo(SPI_GETCLIENTAREAANIMATION)` : vrai si le système laisse les animations actives. L'appel qui échoue donne
-/// « actives », comme `Animation::UpdatePrefersReducedMotion` de Chromium (`ui/gfx/animation/animation_win.cc`).
+/// Content of a pipe DACL, read as binary: independent of SDDL aliases (`LA`, `BA`, ...).
+/// `SystemParametersInfo(SPI_GETCLIENTAREAANIMATION)`: true if the system keeps animations on. A failing call gives
+/// "on", as `Animation::UpdatePrefersReducedMotion` in Chromium (`ui/gfx/animation/animation_win.cc`).
 pub fn client_area_animations() -> bool {
   use windows::Win32::UI::WindowsAndMessaging::{
     SPI_GETCLIENTAREAANIMATION, SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS, SystemParametersInfoW,
   };
   let mut enabled = windows::core::BOOL(1);
-  // SAFETY: `enabled` est un BOOL valide pour toute la durée de l'appel, `uiparam` vaut 0 pour cette action.
+  // SAFETY: `enabled` is a valid BOOL for the whole call, `uiparam` is 0 for this action.
   let read = unsafe {
     SystemParametersInfoW(
       SPI_GETCLIENTAREAANIMATION,
@@ -81,11 +81,11 @@ pub fn client_area_animations() -> bool {
 pub struct PipeDacl {
   pub protected: bool,
   pub ace_count: u32,
-  /// Type de la première ACE (0 = accès autorisé), 0 s'il n'y a aucune ACE.
+  /// Type of the first ACE (0 = access allowed), 0 if there is no ACE.
   pub ace_type: u8,
   pub ace_flags: u8,
   pub mask: u32,
-  /// Le SID de la première ACE égale celui du jeton du processus (`EqualSid`).
+  /// The SID of the first ACE equals that of the process token (`EqualSid`).
   pub sid_is_current_user: bool,
 }
 
@@ -94,19 +94,19 @@ fn sid_is_current_user(sid: windows::Win32::Security::PSID) -> io::Result<bool> 
   use windows::Win32::Security::EqualSid;
 
   let mut token = HANDLE::default();
-  // SAFETY: `token` est une sortie valide, le handle est fermé plus bas dans tous les cas.
+  // SAFETY: `token` is a valid output, the handle is closed below in all cases.
   unsafe { OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut token) }
     .map_err(io::Error::other)?;
   let equal = (|| {
     let mut needed = 0u32;
-    // SAFETY: premier appel sans tampon, il ne fait que renseigner la taille demandée.
+    // SAFETY: first call without a buffer, it only fills in the requested size.
     let _ = unsafe { GetTokenInformation(token, TokenUser, None, 0, &mut needed) };
     if needed == 0 {
       return Err(io::Error::other("TokenUser size unknown"));
     }
-    // Tampon aligné sur 8 octets : `TOKEN_USER` contient des pointeurs.
+    // Buffer aligned to 8 bytes: `TOKEN_USER` contains pointers.
     let mut buffer = vec![0u64; (needed as usize).div_ceil(8)];
-    // SAFETY: le tampon fait au moins `needed` octets.
+    // SAFETY: the buffer is at least `needed` bytes.
     unsafe {
       GetTokenInformation(
         token,
@@ -117,18 +117,18 @@ fn sid_is_current_user(sid: windows::Win32::Security::PSID) -> io::Result<bool> 
       )
     }
     .map_err(io::Error::other)?;
-    // SAFETY: le tampon vient d'être rempli avec un `TOKEN_USER`, aligné par construction.
+    // SAFETY: the buffer was just filled with a `TOKEN_USER`, aligned by construction.
     let user = unsafe { &*buffer.as_ptr().cast::<TOKEN_USER>() };
-    // SAFETY: les deux SID sont valides : l'un dans `buffer`, l'autre fourni par l'appelant.
-    // `EqualSid` rend une erreur quand les SID diffèrent.
+    // SAFETY: both SIDs are valid: one in `buffer`, the other provided by the caller.
+    // `EqualSid` returns an error when the SIDs differ.
     Ok(unsafe { EqualSid(user.User.Sid, sid) }.is_ok())
   })();
-  // SAFETY: `token` vient d'être ouvert ci-dessus.
+  // SAFETY: `token` was just opened above.
   let _ = unsafe { CloseHandle(token) };
   equal
 }
 
-/// SAFETY: `descriptor` doit être un descripteur valide, vivant pendant l'appel.
+/// SAFETY: `descriptor` must be a valid descriptor, living during the call.
 #[cfg(test)]
 unsafe fn read_dacl(
   descriptor: windows::Win32::Security::PSECURITY_DESCRIPTOR,
@@ -140,7 +140,7 @@ unsafe fn read_dacl(
 
   let mut control = 0u16;
   let mut revision = 0u32;
-  // SAFETY: `descriptor` est valide (contrat), les sorties sont des variables locales.
+  // SAFETY: `descriptor` is valid (contract), the outputs are local variables.
   unsafe { GetSecurityDescriptorControl(descriptor, &mut control, &mut revision) }
     .map_err(io::Error::other)?;
   let protected = control & SE_DACL_PROTECTED.0 != 0;
@@ -148,7 +148,7 @@ unsafe fn read_dacl(
   let mut present = windows::core::BOOL::default();
   let mut defaulted = windows::core::BOOL::default();
   let mut acl: *mut ACL = std::ptr::null_mut();
-  // SAFETY: `descriptor` est valide (contrat), les sorties sont des variables locales.
+  // SAFETY: `descriptor` is valid (contract), the outputs are local variables.
   unsafe { GetSecurityDescriptorDacl(descriptor, &mut present, &mut acl, &mut defaulted) }
     .map_err(io::Error::other)?;
   if !present.as_bool() || acl.is_null() {
@@ -156,7 +156,7 @@ unsafe fn read_dacl(
   }
 
   let mut info = ACL_SIZE_INFORMATION::default();
-  // SAFETY: `acl` pointe dans `descriptor`, `info` a la taille annoncée.
+  // SAFETY: `acl` points into `descriptor`, `info` has the announced size.
   unsafe {
     GetAclInformation(
       acl,
@@ -179,17 +179,17 @@ unsafe fn read_dacl(
     return Ok(dacl);
   }
   let mut ace: *mut core::ffi::c_void = std::ptr::null_mut();
-  // SAFETY: l'indice 0 existe (`AceCount` > 0), `acl` est valide.
+  // SAFETY: index 0 exists (`AceCount` > 0), `acl` is valid.
   unsafe { GetAce(acl, 0, &mut ace) }.map_err(io::Error::other)?;
   let ace = ace.cast::<ACCESS_ALLOWED_ACE>();
-  // SAFETY: `ace` pointe sur une ACE de `acl` ; l'en-tête est commun à tous les types d'ACE.
+  // SAFETY: `ace` points to an ACE of `acl`; the header is common to all ACE types.
   unsafe {
     dacl.ace_type = (*ace).Header.AceType;
     dacl.ace_flags = (*ace).Header.AceFlags;
   }
-  // Type 0 = `ACCESS_ALLOWED_ACE_TYPE` : seul type dont la disposition est `ACCESS_ALLOWED_ACE`.
+  // Type 0 = `ACCESS_ALLOWED_ACE_TYPE`: the only type whose layout is `ACCESS_ALLOWED_ACE`.
   if dacl.ace_type == 0 {
-    // SAFETY: l'ACE est de type accès autorisé, donc `Mask` puis le SID (à `SidStart`) y figurent.
+    // SAFETY: the ACE is of type access allowed, so `Mask` then the SID (at `SidStart`) are in it.
     unsafe {
       dacl.mask = (*ace).Mask;
       let sid = PSID(std::ptr::addr_of_mut!((*ace).SidStart).cast());
@@ -199,7 +199,7 @@ unsafe fn read_dacl(
   Ok(dacl)
 }
 
-/// Lit la DACL du tube nommé `name` (créé par ce processus).
+/// Reads the DACL of the named pipe `name` (created by this process).
 #[cfg(test)]
 pub fn dacl_of_pipe(name: &str) -> io::Result<PipeDacl> {
   use std::os::windows::ffi::OsStrExt;
@@ -215,7 +215,7 @@ pub fn dacl_of_pipe(name: &str) -> io::Result<PipeDacl> {
     .encode_wide()
     .chain(Some(0))
     .collect();
-  // SAFETY: `path` est terminé par un nul, les autres arguments sont des constantes.
+  // SAFETY: `path` is nul-terminated, the other arguments are constants.
   let handle = unsafe {
     CreateFileW(
       windows::core::PCWSTR(path.as_ptr()),
@@ -229,7 +229,7 @@ pub fn dacl_of_pipe(name: &str) -> io::Result<PipeDacl> {
   }
   .map_err(io::Error::other)?;
   let mut descriptor = PSECURITY_DESCRIPTOR::default();
-  // SAFETY: `handle` est ouvert, `descriptor` reçoit une allocation libérée plus bas.
+  // SAFETY: `handle` is open, `descriptor` receives an allocation freed below.
   let status = unsafe {
     GetSecurityInfo(
       handle,
@@ -243,12 +243,12 @@ pub fn dacl_of_pipe(name: &str) -> io::Result<PipeDacl> {
     )
   };
   let result = if status == ERROR_SUCCESS {
-    // SAFETY: `descriptor` vient d'être alloué par `GetSecurityInfo`, libéré après la lecture.
+    // SAFETY: `descriptor` was just allocated by `GetSecurityInfo`, freed after reading.
     unsafe { read_dacl(descriptor) }
   } else {
     Err(io::Error::from_raw_os_error(status.0 as i32))
   };
-  // SAFETY: `descriptor` a été alloué par `GetSecurityInfo`, `handle` ouvert plus haut.
+  // SAFETY: `descriptor` was allocated by `GetSecurityInfo`, `handle` opened above.
   unsafe {
     let _ = LocalFree(Some(HLOCAL(descriptor.0)));
     let _ = CloseHandle(handle);

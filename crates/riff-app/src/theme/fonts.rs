@@ -1,28 +1,28 @@
-//! Polices embarquées : Google Sans (OFL 1.1) et Material Symbols (Apache 2.0).
+//! Embedded fonts: Google Sans (OFL 1.1) and Material Symbols (Apache 2.0).
 //!
-//! Fichiers statiques par graisse dans `assets/fonts/`, sous-ensembles latin, grec et cyrillique
-//! pour le texte. Material Symbols ne garde que `discover_tune`, le seul glyphe de ce jeu que Riff
-//! affiche (`theme::icons`) ; les autres icônes sont des SVG.
+//! Static files per weight in `assets/fonts/`, Latin, Greek and Cyrillic subsets
+//! for the text. Material Symbols only keeps `discover_tune`, the only glyph of that set Riff
+//! displays (`theme::icons`); the other icons are SVGs.
 
 use iced::Font;
 use iced::font::{Family, Weight};
 use std::borrow::Cow;
 
-/// Famille du texte de l'interface, `--font-family` de Riff.
+/// UI text family, Riff's `--font-family`.
 pub const UI_FAMILY: &str = "Google Sans";
-/// Famille des icônes.
+/// Icon family.
 pub const ICON_FAMILY: &str = "Material Symbols Outlined";
 
-/// Police par défaut de l'interface (graisse 400).
+/// Default UI font (weight 400).
 pub const UI: Font = ui_weight(Weight::Normal);
-/// Graisse 500 : titre de la barre de lecture.
+/// Weight 500: playbar track title.
 pub const MEDIUM: Font = ui_weight(Weight::Medium);
-/// Graisse 600.
+/// Weight 600.
 pub const SEMIBOLD: Font = ui_weight(Weight::Semibold);
-/// Graisse 700 : titres de section.
+/// Weight 700: section titles.
 pub const BOLD: Font = ui_weight(Weight::Bold);
 
-/// Glyphe `discover_tune` au contour (`FILL` 0).
+/// `discover_tune` glyph, outlined (`FILL` 0).
 pub const ICONS: Font = Font::with_name(ICON_FAMILY);
 
 const fn ui_weight(weight: Weight) -> Font {
@@ -33,7 +33,7 @@ const fn ui_weight(weight: Weight) -> Font {
   }
 }
 
-/// Octets des polices à charger au démarrage (`iced::daemon(..).font(..)`, `Settings::fonts`).
+/// Bytes of the fonts to load at startup (`iced::daemon(..).font(..)`, `Settings::fonts`).
 #[must_use]
 pub fn bytes() -> Vec<Cow<'static, [u8]>> {
   vec![

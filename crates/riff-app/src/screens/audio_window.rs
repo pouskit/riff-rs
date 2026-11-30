@@ -1,6 +1,6 @@
-//! Fenêtre Audio de Riff (`#audio-settings-modal`) : carte fixée au-dessus de la barre de lecture, cinq onglets
-//! (Enhancer, Speed & Pitch, Audio FX, Equalizer, Sleep) et le pied « Reset audio settings ». Le sixième onglet,
-//! Output, n'existe pas dans Riff : il garde les préréglages, la sortie audio et le fondu enchaîné de riff-rs.
+//! Audio window of Riff (`#audio-settings-modal`): card pinned above the playbar, five tabs
+//! (Enhancer, Speed & Pitch, Audio FX, Equalizer, Sleep) and the "Reset audio settings" footer. The sixth tab,
+//! Output, does not exist in Riff: it keeps the presets, the audio output and the crossfade of riff-rs.
 
 use super::chrome::tip;
 use super::common::{setting_fill, setting_hl, setting_hover};
@@ -41,7 +41,7 @@ fn send(message: AudioMessage) -> Message {
   Message::AudioPrefs(message)
 }
 
-/// Rôles de couleur de Riff utilisés par la fenêtre (`--md-sys-color-*`).
+/// Riff color roles used by the window (`--md-sys-color-*`).
 #[derive(Clone, Copy)]
 struct Roles {
   on_surface: Color,
@@ -80,7 +80,7 @@ impl Roles {
   }
 }
 
-/// `+N` pour une valeur positive, `N` sinon : `${v > 0 ? '+' : ''}${v}` de `app.js:3746`.
+/// `+N` for a positive value, `N` otherwise: `${v > 0 ? '+' : ''}${v}` of `app.js:3746`.
 fn signed(value: f32) -> String {
   let value = value.round() as i32;
   if value > 0 {
@@ -94,7 +94,7 @@ fn percent(value: f32) -> String {
   format!("{}%", value.round() as i32)
 }
 
-/// Texte de la valeur d'un curseur, comme `syncSettingsSlidersToState` (`app.js:3738`).
+/// Value text of a slider, like `syncSettingsSlidersToState` (`app.js:3738`).
 fn shown(field: SoundField, value: f32) -> String {
   match field {
     SoundField::Speed | SoundField::SpeedPitch => format!("{value:.2}x"),
@@ -137,7 +137,7 @@ fn head<'a>(
   )
 }
 
-/// `.setting-item-top` dont la valeur est un élément (le statut du minuteur porte son point).
+/// `.setting-item-top` whose value is an element (the timer status carries its dot).
 fn head_with<'a>(roles: Roles, label: String, value: Element<'a, Message>) -> Element<'a, Message> {
   row![name(roles, label), space().width(Length::Fill), value]
     .spacing(t::ROW_GAP)
@@ -146,7 +146,7 @@ fn head_with<'a>(roles: Roles, label: String, value: Element<'a, Message>) -> El
     .into()
 }
 
-/// `.setting-item` : sans fond visible, il a la couleur du panneau (`surface-container-high` dans la capture).
+/// `.setting-item`: no visible background, it has the panel color (`surface-container-high` in the capture).
 fn item<'a>(content: impl Into<Element<'a, Message>>, padding_y: f32) -> Element<'a, Message> {
   container(content)
     .width(Fill)
@@ -229,7 +229,7 @@ fn tab<'a>(roles: Roles, app: &App, tab: AudioTab) -> Element<'a, Message> {
     .into()
 }
 
-/// `.btn-outline-pill` : fond `surface-container-high` (invisible sur la carte), actif en `secondary-container`.
+/// `.btn-outline-pill`: `surface-container-high` background (invisible on the card), active in `secondary-container`.
 fn pill<'a>(
   roles: Roles,
   label: String,
@@ -295,8 +295,8 @@ fn slider_style(roles: Roles, status: slider::Status) -> slider::Style {
   }
 }
 
-/// `.sl` : segment plein jusqu'à 8 px du curseur, segment vide de 16 % d'`on-surface` après, curseur de 6 x 28 px.
-/// Les segments sont posés sous un `slider` d'iced dont la piste est transparente : lui seul porte le curseur et la souris.
+/// `.sl`: full segment up to 8 px from the slider, empty segment of 16 % `on-surface` after it, 6 x 28 px slider.
+/// The segments sit under an iced `slider` whose track is transparent: it alone carries the thumb and the mouse.
 fn pill_slider<F>(
   roles: Roles,
   (low, high, step): (f32, f32, f32),
@@ -372,7 +372,7 @@ fn sound_slider(roles: Roles, app: &App, field: SoundField) -> Element<'static, 
   )
 }
 
-/// Un réglage à curseur : nom et valeur, puis le curseur (`.setting-item` de `index.html:3067`).
+/// A slider setting: name and value, then the slider (`.setting-item` of `index.html:3067`).
 fn slider_item(
   roles: Roles,
   app: &App,
@@ -382,7 +382,7 @@ fn slider_item(
   titled_slider_item(roles, app, app.i18n.t(label), field)
 }
 
-/// Comme `slider_item`, avec un titre déjà traduit.
+/// Like `slider_item`, with an already translated title.
 fn titled_slider_item(
   roles: Roles,
   app: &App,
@@ -400,7 +400,7 @@ fn titled_slider_item(
   )
 }
 
-/// Note d'un jam en haut d'un onglet : les effets sont partagés (et qui les a réglés), ou restent personnels.
+/// Note of a jam at the top of a tab: the effects are shared (and who set them), or stay personal.
 fn jam_note(roles: Roles, app: &App) -> Option<Element<'static, Message>> {
   let jam = app.jam.as_ref()?;
   let note = |line: String, color: Color| -> Element<'static, Message> {
@@ -442,7 +442,7 @@ fn panel<'a>(items: Vec<Element<'a, Message>>, gap: f32) -> Element<'a, Message>
   Column::with_children(items).spacing(gap).width(Fill).into()
 }
 
-/// Coins d'une rangée `.setting-item` d'un panneau : `.audio-panel > .setting-item` (`styles.css:7682-7685`), 16 px partout dans Enhancer.
+/// Corners of a `.setting-item` row of a panel: `.audio-panel > .setting-item` (`styles.css:7682-7685`), 16 px everywhere in Enhancer.
 fn item_radius(enhance: bool, index: usize, count: usize) -> border::Radius {
   if enhance {
     return border::radius(t::ENHANCE_ITEM_RADIUS);
@@ -467,8 +467,8 @@ fn item_radius(enhance: bool, index: usize, count: usize) -> border::Radius {
   }
 }
 
-/// Panneau de rangées `.setting-item` : chacune prend le calque `--hl` de `.setting-item:hover` (`styles.css:7520`, `on-surface` 4 % sur
-/// `surface-container-high`), animé par `ControlHover`. Au repos la rangée n'a aucun fond propre, le rendu est celui de [`panel`].
+/// Panel of `.setting-item` rows: each takes the `--hl` layer of `.setting-item:hover` (`styles.css:7520`, `on-surface` 4 % on
+/// `surface-container-high`), animated by `ControlHover`. At rest the row has no background of its own, the rendering is that of [`panel`].
 fn setting_panel(
   roles: Roles,
   id: &'static str,
@@ -537,7 +537,7 @@ fn hq_group(roles: Roles, app: &App, label: &str, field: SoundField) -> Element<
   .into()
 }
 
-/// Choix du moteur : Riff ouvre un menu déroulant (`#hq-engine-dropdown`), ici les trois choix sont posés à plat.
+/// Engine choice: Riff opens a dropdown (`#hq-engine-dropdown`), here the three choices are laid out flat.
 fn hq_engines(roles: Roles, app: &App) -> Element<'static, Message> {
   let current = &app.settings.sound.hq.engine;
   let options = HQ_ENGINES.iter().map(|(id, label)| {
@@ -642,7 +642,7 @@ fn enhance(roles: Roles, app: &App) -> Element<'static, Message> {
   )
 }
 
-/// Un réglage à bascule : nom, note facultative et interrupteur à droite.
+/// A toggle setting: name, optional note and switch on the right.
 fn bool_row(
   roles: Roles,
   app: &App,
@@ -686,7 +686,7 @@ fn bool_row(
   )
 }
 
-/// Gain de volume : personnel, même en jam (il y porte la mention).
+/// Volume gain: personal, even in a jam (it carries the mention).
 fn volume_item(roles: Roles, app: &App) -> Element<'static, Message> {
   let mut title = app.i18n.t("Volume gain");
   if app.jam.is_some() {
@@ -752,7 +752,7 @@ fn eq_row(roles: Roles, app: &App, label: &str, field: SoundField) -> Element<'s
   .into()
 }
 
-/// `.eq-band` : curseur vertical de 180 px (piste de 4 px, curseur de 6 x 20 px) et sa fréquence.
+/// `.eq-band`: 180 px vertical slider (4 px track, 6 x 20 px thumb) and its frequency.
 fn band(roles: Roles, app: &App, index: usize) -> Element<'static, Message> {
   let field = SoundField::Band(index);
   let (low, high, step) = field.range();
@@ -806,7 +806,7 @@ fn grid_line(roles: Roles) -> Element<'static, Message> {
     .into()
 }
 
-/// `.eq-faders-container` : échelle `+12 / 0 / -12`, lignes de repère et dix curseurs.
+/// `.eq-faders-container`: scale `+12 / 0 / -12`, reference lines and ten sliders.
 fn faders(roles: Roles, app: &App) -> Element<'static, Message> {
   let scale_text = |label: &'static str| text(label).size(t::EQ_SCALE_SIZE).color(roles.variant);
   let scale = container(
@@ -884,7 +884,7 @@ fn equalizer(roles: Roles, app: &App) -> Element<'static, Message> {
   )
 }
 
-/// `#sleep-timer-status.active::before` : point de 6 px `currentColor`, `sleepDot` en opacité et en échelle autour de son centre.
+/// `#sleep-timer-status.active::before`: 6 px `currentColor` dot, `sleepDot` in opacity and scale around its center.
 fn sleep_dot<'a>(color: Color, pose: DotPose) -> Element<'a, Message> {
   let size = t::DOT_SIZE * pose.scale;
   let fill = Color {
@@ -936,7 +936,7 @@ fn sleep(roles: Roles, app: &App) -> Element<'static, Message> {
     vec![item(
       column![
         if counting {
-          // `display: inline-flex; gap: 6px` : le point précède le texte (`styles.css:9881-9886`).
+          // `display: inline-flex; gap: 6px`: the dot precedes the text (`styles.css:9881-9886`).
           let value: Element<'static, Message> = row![
             sleep_dot(roles.primary, app.ui.audio.motion.dot_pose(app.now)),
             text(status)
@@ -966,7 +966,7 @@ fn sleep(roles: Roles, app: &App) -> Element<'static, Message> {
   )
 }
 
-/// Préréglages (Riff les range dans le tiroir de la barre latérale, `index.html:538`).
+/// Presets (Riff puts them in the sidebar drawer, `index.html:538`).
 fn presets(roles: Roles, app: &App) -> Element<'static, Message> {
   let active = app.active_preset();
   let chips = app.all_presets().into_iter().map(|preset| {
@@ -982,7 +982,7 @@ fn presets(roles: Roles, app: &App) -> Element<'static, Message> {
     } else {
       app.i18n.t(&preset.name)
     };
-    // Les boutons de la ligne portent l'identifiant du préréglage : la clé suit la ligne quand la liste change.
+    // The row's buttons carry the preset id: the key follows the row when the list changes.
     motion::keyed(preset.id.clone(), || {
       let mut line = Row::new()
         .push(pill(
@@ -1064,7 +1064,7 @@ fn presets(roles: Roles, app: &App) -> Element<'static, Message> {
   item(block, t::ITEM_PADDING_Y)
 }
 
-/// Sortie audio, fondu enchaîné et options du son : absents de la fenêtre de Riff (ils sont dans ses réglages).
+/// Audio output, crossfade and sound options: absent from Riff's window (they are in its settings).
 fn output(roles: Roles, app: &App) -> Element<'static, Message> {
   let sound = &app.settings.sound;
   let mut devices = Column::new().spacing(t::SLEEP_GAP).push(pill(
@@ -1133,7 +1133,7 @@ fn output(roles: Roles, app: &App) -> Element<'static, Message> {
   )
 }
 
-/// `.settings-card-header` : icône et titre à gauche, bouton de fermeture rond à droite.
+/// `.settings-card-header`: icon and title on the left, round close button on the right.
 fn header(roles: Roles, app: &App) -> Element<'static, Message> {
   let close = {
     let message = Message::Ui(UiMessage::ModalClose);
@@ -1181,8 +1181,8 @@ fn header(roles: Roles, app: &App) -> Element<'static, Message> {
   .into()
 }
 
-/// Contenu animé : fondu par un voile de la couleur du fond de la carte (uni sous le contenu), décalage vertical dans le repère de
-/// la vue ; la coupe s'étend du décalage vers le bas (aucun `overflow` sur ces éléments en CSS).
+/// Animated content: fade through a veil of the card background color (solid under the content), vertical offset in the frame of
+/// the view; the clip extends from the offset downward (no `overflow` on these elements in CSS).
 fn animated<'a>(
   content: Element<'a, Message>,
   pose: Option<ViewPose>,
@@ -1195,7 +1195,7 @@ fn animated<'a>(
     .into()
 }
 
-/// Carte de la fenêtre. `pose` : dévoilement ou repli en cours (`None` au repos).
+/// Card of the window. `pose`: reveal or fold in progress (`None` at rest).
 fn card(app: &App, pose: Option<AudioPose>) -> Element<'_, Message> {
   let roles = Roles::of(app);
   let tabs = Column::with_children(AudioTab::ALL.into_iter().map(|id| tab(roles, app, id)))
@@ -1259,7 +1259,7 @@ fn card(app: &App, pose: Option<AudioPose>) -> Element<'_, Message> {
   .padding(t::CARD_PADDING)
   .style(move |_: &Theme| {
     let style = container::Style::default().color(roles.on_surface);
-    // Pendant le dévoilement, `reveal` dessine le fond aux coins arrondis de la partie visible.
+    // During the reveal, `reveal` draws the background with the rounded corners of the visible part.
     if pose.is_some() {
       return style;
     }
@@ -1282,7 +1282,7 @@ fn card(app: &App, pose: Option<AudioPose>) -> Element<'_, Message> {
   .into()
 }
 
-/// Carte collée au bord droit et posée sur la barre de lecture.
+/// Card stuck to the right edge and placed on the playbar.
 fn anchored<'a>(card: impl Into<Element<'a, Message>>) -> Element<'a, Message> {
   container(card)
     .width(Fill)
@@ -1297,7 +1297,7 @@ fn anchored<'a>(card: impl Into<Element<'a, Message>>) -> Element<'a, Message> {
     .into()
 }
 
-/// Fenêtre ouverte : sans voile, collée au bord droit et posée sur la barre de lecture ; un clic dehors la ferme.
+/// Window open: no veil, stuck to the right edge and placed on the playbar; a click outside closes it.
 #[must_use]
 pub fn overlay(app: &App) -> Element<'_, Message> {
   let outside = mouse_area(container(space()).width(Fill).height(Fill))
@@ -1307,7 +1307,7 @@ pub fn overlay(app: &App) -> Element<'_, Message> {
   opaque(stack![outside, anchored].width(Fill).height(Fill))
 }
 
-/// Carte refermée : `connected-closing` la garde 200 ms (`app.js:14961-14967`), visible et sans interaction.
+/// Card closed: `connected-closing` keeps it for 200 ms (`app.js:14961-14967`), visible and non-interactive.
 #[must_use]
 pub fn closing(app: &App) -> Option<Element<'_, Message>> {
   if app.ui.modal == Some(crate::ui::Modal::Audio) || !app.ui.audio.motion.closing(app.now) {

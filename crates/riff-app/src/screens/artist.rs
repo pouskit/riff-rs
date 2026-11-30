@@ -1,10 +1,10 @@
 //! Page artiste `#view-artist` de Riff 44.1.1 (`index.html:790-857`, `app.js:11885-12196`,
-//! `styles.css:1779-2135`) : bannière pleine largeur avec le bouton retour, les boutons Follow, Block et Bio,
-//! le nom, la pastille « vérifié » et les auditeurs mensuels, puis les onglets Tracks et Albums, « Popular Songs »
-//! et ses lignes. La page défile d'un bloc, sans barre visible (`styles.css:1786`, `1797`). Voir [`tokens::artist`].
+//! `styles.css:1779-2135`): full-width banner with the back button, the Follow, Block and Bio buttons,
+//! the name, the "verified" badge and the monthly listeners, then the Tracks and Albums tabs, "Popular Songs"
+//! and its rows. The page scrolls as one block, with no visible bar (`styles.css:1786`, `1797`). See [`tokens::artist`].
 //!
-//! Le flou du bouton retour (`backdrop-filter`) et le masque de l'image (`mask-image`) n'existent pas dans iced :
-//! le premier est un fond noir à 55 %, le second est approché par `opacity(0,8)` de l'image et le dégradé `::after`, opaque en bas.
+//! The back button blur (`backdrop-filter`) and the image mask (`mask-image`) do not exist in iced:
+//! the first is a 55 % black background, the second is approximated by `opacity(0,8)` of the image and the `::after` gradient, opaque at the bottom.
 
 use super::chrome::{tip, tips};
 use super::common::{fade_veil, track_row};
@@ -53,7 +53,7 @@ fn red() -> Color {
   Color::from_rgb8(r, g, b)
 }
 
-/// Dégradé vertical, du haut vers le bas : angle CSS 180deg, `Radians::PI` pour iced (`iced_core-0.14.0/src/angle.rs:87`).
+/// Vertical gradient, top to bottom: CSS angle 180deg, `Radians::PI` for iced (`iced_core-0.14.0/src/angle.rs:87`).
 fn vertical(stops: &[(f32, Color)]) -> Element<'static, Message> {
   let mut linear = gradient::Linear::new(Radians::PI);
   for (offset, color) in stops {
@@ -88,7 +88,7 @@ fn banner_crop(image: (u32, u32), width: f32, height: f32) -> Rectangle<u32> {
   }
 }
 
-/// `.btn-pill-primary`, `.btn-outline-pill` : pastille de 36 px, libellé de 13 px.
+/// `.btn-pill-primary`, `.btn-outline-pill`: 36 px pill, 13 px label.
 fn pill<'a>(
   label: String,
   font: iced::Font,
@@ -123,7 +123,7 @@ fn pill<'a>(
     .into()
 }
 
-/// `.btn-outline-pill` : `surface-container-high`, texte `label` ; au survol `highest` à 8 %, rayon de 18 px.
+/// `.btn-outline-pill`: `surface-container-high`, `label` text; on hover `highest` at 8 %, 18 px radius.
 fn outline_style(
   roles: Roles,
   label: Option<Color>,
@@ -157,8 +157,8 @@ fn outline_style(
   }
 }
 
-/// Follow, Block et Bio (`index.html:799-803`). `.following` impose `primary` ; sans `riff_highlight_buttons`,
-/// Follow prend sinon le style des autres boutons (`styles.css:7564`, `9662`).
+/// Follow, Block and Bio (`index.html:799-803`). `.following` forces `primary`; without `riff_highlight_buttons`,
+/// Follow otherwise takes the style of the other buttons (`styles.css:7564`, `9662`).
 fn actions<'a>(app: &App, roles: Roles) -> Element<'a, Message> {
   let artist = &app.ui.artist;
   let followed = app.data.is_followed(&artist.name);
@@ -206,8 +206,8 @@ fn actions<'a>(app: &App, roles: Roles) -> Element<'a, Message> {
   buttons.into()
 }
 
-/// `.artist-m3-cookie-badge` : forme `m3-cookie-8` qui tourne en 14 s, coche de la couleur `on-primary`. `turns` : angle en tours,
-/// calculé par la vue sur l'horloge de `App` (`motion::badge_turns`).
+/// `.artist-m3-cookie-badge`: `m3-cookie-8` shape turning in 14 s, check in `on-primary` color. `turns`: angle in turns,
+/// computed by the view on the `App` clock (`motion::badge_turns`).
 struct Badge {
   fill: Color,
   check: Color,
@@ -248,7 +248,7 @@ impl<Message> canvas::Program<Message> for Badge {
     });
     let mut frame = Frame::new(renderer, bounds.size());
     frame.fill(&shape, self.fill);
-    // Polyligne `20 6, 9 17, 4 12` d'un SVG de 24, posé au centre à 16 px CSS.
+    // Polyline `20 6, 9 17, 4 12` of a 24 SVG, centered at 16 CSS px.
     let scale = metrics::BADGE_CHECK / 24.0;
     let origin = Point::new(center.x - 12.0 * scale, center.y - 12.0 * scale);
     let at = |x: f32, y: f32| Point::new(origin.x + x * scale, origin.y + y * scale);
@@ -280,7 +280,7 @@ fn badge<'a>(app: &App, roles: Roles) -> Element<'a, Message> {
   .into()
 }
 
-/// Nom, pastille « vérifié » et auditeurs mensuels.
+/// Name, "verified" badge and monthly listeners.
 fn identity<'a>(app: &App, roles: Roles, window_width: f32) -> Element<'a, Message> {
   let artist = &app.ui.artist;
   let mut title = Row::new().align_y(Vertical::Center).push(
@@ -309,7 +309,7 @@ fn identity<'a>(app: &App, roles: Roles, window_width: f32) -> Element<'a, Messa
   info.into()
 }
 
-/// `.btn-back-artist` : rond de 40 px, noir à 55 %, flèche blanche ; au survol `highest` à 8 %.
+/// `.btn-back-artist`: 40 px round, black at 55 %, white arrow; on hover `highest` at 8 %.
 fn back<'a>(app: &App, roles: Roles) -> Element<'a, Message> {
   let widget =
     button(container(icons::glyph_px(icons::ARTIST_BACK, metrics::BACK_ICON)).center(Fill))
@@ -342,7 +342,7 @@ fn back<'a>(app: &App, roles: Roles) -> Element<'a, Message> {
   )
 }
 
-/// `.artist-hero-wrap` : fond `primary-container` vers `surface`, bannière, dégradés, retour et identité.
+/// `.artist-hero-wrap`: `primary-container` background to `surface`, banner, gradients, back button and identity.
 fn hero<'a>(app: &'a App, roles: Roles, size: Size) -> Element<'a, Message> {
   let window = app.window.size.unwrap_or(DEFAULT_WINDOW);
   let height = metrics::hero_height(window.height);
@@ -414,7 +414,7 @@ fn hero<'a>(app: &'a App, roles: Roles, size: Size) -> Element<'a, Message> {
   layers.into()
 }
 
-/// `.artist-horiz-tab` : icône et libellé, fond `on-surface` à 10 % si actif, 5 % au survol, trait de 42 px.
+/// `.artist-horiz-tab`: icon and label, `on-surface` background at 10 % if active, 5 % on hover, 42 px bar.
 fn tab<'a>(
   roles: Roles,
   label: String,
@@ -509,7 +509,7 @@ fn tab<'a>(
   layers.into()
 }
 
-/// `.artist-horiz-tabs` : onglets centrés, bordure basse de 1 px et marge de 4 px.
+/// `.artist-horiz-tabs`: centered tabs, 1 px bottom border and 4 px margin.
 fn tabs<'a>(app: &App, roles: Roles) -> Element<'a, Message> {
   let selected = app.ui.artist.tab;
   let line = rgb(app.theme.scheme.outline_variant);
@@ -546,7 +546,7 @@ fn tabs<'a>(app: &App, roles: Roles) -> Element<'a, Message> {
   .into()
 }
 
-/// `.artist-tracks-header` : titre de 22 px et, à droite, le bouton « Show all ».
+/// `.artist-tracks-header`: 22 px title and, on the right, the "Show all" button.
 fn header<'a>(
   roles: Roles,
   title: String,
@@ -603,8 +603,8 @@ fn toggle<'a>(app: &App, roles: Roles) -> Element<'a, Message> {
     .into()
 }
 
-/// Forme du chargeur de `renderM3Loader` : une forme par 1,2 s sans fondu, tour en 4 s, couleur `primary`. `step` et `turns` viennent
-/// de la vue, sur l'horloge de `App` (`motion::loader_state`).
+/// Shape of the `renderM3Loader` loader: one shape per 1.2 s without fade, turn in 4 s, `primary` color. `step` and `turns` come
+/// from the view, on the `App` clock (`motion::loader_state`).
 struct Spinner {
   fill: Color,
   step: usize,
@@ -666,7 +666,7 @@ fn loading<'a>(app: &App, roles: Roles) -> Element<'a, Message> {
   .into()
 }
 
-/// `#artist-pane-tracks` : « Popular Songs », puis les cinq premières lignes ou toutes.
+/// `#artist-pane-tracks`: "Popular Songs", then the first five rows or all of them.
 fn tracks_pane<'a>(app: &'a App, roles: Roles) -> Element<'a, Message> {
   let artist = &app.ui.artist;
   let ready = !artist.loading && !artist.failed;
@@ -689,7 +689,7 @@ fn tracks_pane<'a>(app: &'a App, roles: Roles) -> Element<'a, Message> {
   column![head, body].width(Fill).into()
 }
 
-/// Colonnes de `repeat(auto-fill, minmax(156px, 1fr))` pour une largeur utile `width` : nombre et côté d'une carte.
+/// Columns of `repeat(auto-fill, minmax(156px, 1fr))` for a usable width `width`: count and side of a card.
 #[must_use]
 pub fn grid_columns(width: f32) -> (usize, f32) {
   let columns = (((width + metrics::GRID_GAP) / (metrics::GRID_MIN + metrics::GRID_GAP)).floor()
@@ -699,7 +699,7 @@ pub fn grid_columns(width: f32) -> (usize, f32) {
   (columns, (width - gaps) / columns as f32)
 }
 
-/// `#artist-pane-albums` : titre « Albums », puis la grille de cartes « artiste · année ».
+/// `#artist-pane-albums`: "Albums" title, then the grid of "artist · year" cards.
 fn albums_pane<'a>(app: &'a App, roles: Roles, width: f32) -> Element<'a, Message> {
   let artist = &app.ui.artist;
   let head = header(roles, app.i18n.t("Albums"), None);
@@ -762,7 +762,7 @@ pub fn view(app: &App) -> Element<'_, Message> {
     } else {
       tracks_pane(app, roles)
     };
-    // `artistPaneSlideIn` : le panneau affiché glisse de 10 px et passe de 0,99 à 1 autour de son centre, sans coupe en CSS.
+    // `artistPaneSlideIn`: the shown pane slides 10 px and goes from 0.99 to 1 around its center, with no CSS clipping.
     section = section.push(
       view_transition(
         pane,
@@ -794,7 +794,7 @@ pub fn view(app: &App) -> Element<'_, Message> {
 mod tests {
   use super::*;
 
-  /// Une image carrée dans une bannière 4 fois plus large que haute : bande de 25 % de la hauteur, à 25 % de la marge.
+  /// A square image in a banner 4 times wider than tall: band of 25 % of the height, at 25 % of the margin.
   #[test]
   fn a_square_banner_is_cropped_to_a_strip_at_a_quarter_of_the_margin() {
     let crop = banner_crop((400, 400), 1000.0, 250.0);
@@ -810,7 +810,7 @@ mod tests {
     assert_eq!((crop.x, crop.width), (400, 200));
   }
 
-  /// 09, 1920 x 1080 : hero de 453,6 px écran (480 px CSS), nom de 68 px (72 px CSS).
+  /// 09, 1920 x 1080: hero of 453.6 screen px (480 CSS px), name of 68 px (72 CSS px).
   #[test]
   fn the_captured_window_gives_the_measured_hero_and_title() {
     assert!((metrics::hero_height(1080.0) - 453.6).abs() < 0.1);
@@ -819,7 +819,7 @@ mod tests {
     assert!((metrics::title_size(400.0) - metrics::TITLE_MIN).abs() < 1e-3);
   }
 
-  /// 09 : contenu de 272 à 1582 px, soit 1310 px écran ; grille de 156 px CSS minimum.
+  /// 09: content from 272 to 1582 px, i.e. 1310 screen px; grid of 156 CSS px minimum.
   #[test]
   fn the_albums_grid_fills_the_width_with_cards_of_at_least_156_css_px() {
     let (columns, side) = grid_columns(1310.0 - 2.0 * metrics::GRID_PADDING_X);
@@ -830,7 +830,7 @@ mod tests {
     assert_eq!(grid_columns(10.0).0, 1);
   }
 
-  /// 09 : lignes de 72 px CSS espacées de 4 px CSS (pas de 71,8 px écran mesuré entre 741 et 812).
+  /// 09: rows of 72 CSS px spaced 4 CSS px apart (step of 71.8 screen px measured between 741 and 812).
   #[test]
   fn a_row_of_the_artist_page_has_the_measured_pitch() {
     assert!((metrics::ROW_PITCH - 71.8).abs() < 0.1);

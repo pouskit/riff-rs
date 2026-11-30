@@ -1,5 +1,5 @@
-//! Historique de recherche `#search-history-panel` : panneau sous la pastille de recherche
-//! (`initSearchHistory`, `app.js:10098-10246`, `styles.css:11003-11081`). Les dimensions sont des
+//! Search history `#search-history-panel`: panel under the search pill
+//! (`initSearchHistory`, `app.js:10098-10246`, `styles.css:11003-11081`). The dimensions are
 //! pixels CSS convertis par [`tokens::css`] ; voir [`tokens::search`].
 
 use super::chrome::tip;
@@ -35,7 +35,7 @@ fn line<'a>(label: String, size: f32, font: iced::Font, color: Color) -> Element
     .into()
 }
 
-/// `.sh-thumb` : vignette carrée ou ronde (artiste), icône de repli tant que l'image manque.
+/// `.sh-thumb`: square or round thumbnail (artist), fallback icon while the image is missing.
 fn thumb<'a>(app: &App, roles: Roles, entry: &SearchEntry) -> Element<'a, Message> {
   let artist = entry.kind.as_deref() == Some("artist");
   let radius = if artist {
@@ -90,7 +90,7 @@ pub(super) fn verified_check<'a>(roles: Roles) -> Element<'a, Message> {
   .into()
 }
 
-/// `.sh-info` : titre (graisse 600) et ligne « Type • sous-titre ».
+/// `.sh-info`: title (weight 600) and "Type • subtitle" line.
 fn info<'a>(app: &App, roles: Roles, entry: &SearchEntry) -> Element<'a, Message> {
   let kind = match entry.kind.as_deref() {
     Some("track") => "Track",
@@ -123,7 +123,7 @@ fn info<'a>(app: &App, roles: Roles, entry: &SearchEntry) -> Element<'a, Message
     .into()
 }
 
-/// `.sh-remove` : croix ronde, invisible hors survol de la ligne (`opacity: 0`).
+/// `.sh-remove`: round cross, invisible except on row hover (`opacity: 0`).
 fn remove_button<'a>(
   app: &App,
   roles: Roles,
@@ -197,9 +197,9 @@ fn entry_row<'a>(
     .into()
 }
 
-/// `.sh-head` : « Search history » et bouton « Clear ».
+/// `.sh-head`: "Search history" and "Clear" button.
 fn head<'a>(app: &App, roles: Roles) -> Element<'a, Message> {
-  // La couleur vient du style du bouton : `.sh-clear` passe de `outline` à `on-surface` au survol.
+  // The color comes from the button style: `.sh-clear` goes from `outline` to `on-surface` on hover.
   let clear = button(
     text(app.i18n.t("Clear"))
       .size(metrics::CLEAR_TEXT)
@@ -239,7 +239,7 @@ fn head<'a>(app: &App, roles: Roles) -> Element<'a, Message> {
   .into()
 }
 
-/// Panneau d'historique, absent tant que le champ n'a pas le focus ou que la liste est vide.
+/// History panel, absent while the field has no focus or the list is empty.
 pub fn view(app: &App) -> Option<Element<'_, Message>> {
   if !app.ui.search.history_open {
     return None;

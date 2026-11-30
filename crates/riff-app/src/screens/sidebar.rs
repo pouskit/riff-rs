@@ -1,8 +1,8 @@
-//! Barre latérale dépliée de Riff 44.1.1 : bannière, onglets, bibliothèque et barre d'icônes du bas
-//! (`index.html:393-516`, `styles.css:11203-11700`). Les dimensions de Riff sont en pixels CSS :
+//! Expanded sidebar of Riff 44.1.1: banner, tabs, library and bottom icon bar
+//! (`index.html:393-516`, `styles.css:11203-11700`). Riff's dimensions are in CSS pixels:
 //! toutes passent par [`tokens::css`].
 //!
-//! Dans cette disposition Riff masque les entrées `nav-item` (Liked songs, Albums, My files,
+//! In this layout Riff hides the `nav-item` entries (Liked songs, Albums, My files,
 //! History, Queue, Settings). Leurs destinations restent atteignables : voir [`screen_link`].
 
 use super::Screen;
@@ -31,7 +31,7 @@ use iced::{
 };
 use material_colors::color::Rgb;
 
-/// Rôles de couleur de Riff utilisés par la barre (`--md-sys-color-*`).
+/// Riff color roles used by the bar (`--md-sys-color-*`).
 #[derive(Clone, Copy)]
 struct Roles {
   on_surface: Color,
@@ -86,15 +86,15 @@ fn ui(message: UiMessage) -> Message {
   Message::Ui(message)
 }
 
-/// Angle CSS vers angle d'iced : les deux comptent depuis le haut, dans le sens horaire
+/// CSS angle to iced angle: both count from the top, clockwise
 /// (`Radians::to_distance`, `iced_core` 0.14.0 : direction `(sin a, -cos a)`).
 fn css_angle(degrees: f32) -> Radians {
   Radians(degrees.to_radians())
 }
 
-/// Couleurs de la bannière `#nav-discover`. Riff les calcule sur l'icône d'application
-/// (`updateHomeBannerColorsFromIcon`, `app.js:16601`) ; ce sont les teintes mesurées sur la capture
-/// `01-accueil.png` pour l'icône par défaut `02-editor.svg`, fond sombre `::after` compris.
+/// Colors of the `#nav-discover` banner. Riff computes them from the app icon
+/// (`updateHomeBannerColorsFromIcon`, `app.js:16601`); these are the hues measured on the capture
+/// `01-accueil.png` for the default icon `02-editor.svg`, dark `::after` background included.
 const BANNER_STOPS: [(f32, Color); 3] = [
   (0.0, Color::from_rgb8(82, 52, 53)),
   (0.5, Color::from_rgb8(83, 57, 61)),
@@ -114,7 +114,7 @@ fn banner_style(_: &Theme, _: button::Status) -> button::Style {
   }
 }
 
-/// Motif flottant `.sb-home-float-logo` : blanc à 22 %, multiplié par l'opacité propre du motif.
+/// Floating pattern `.sb-home-float-logo`: white at 22 %, multiplied by the pattern's own opacity.
 fn float_logo<'a>(
   size: f32,
   opacity: f32,
@@ -142,7 +142,7 @@ fn float_logo<'a>(
     .into()
 }
 
-/// Carte « Riff » : logo, nom et pastille Radio. Un clic ouvre l'accueil, la pastille lance la radio.
+/// "Riff" card: logo, name and Radio pill. A click opens home, the pill starts the radio.
 fn banner(app: &App) -> Element<'_, Message> {
   let radio = button(
     container(
@@ -213,7 +213,7 @@ fn banner(app: &App) -> Element<'_, Message> {
   .into()
 }
 
-/// Identifiant du flux défilant : le changement d'onglet le remet en haut.
+/// Identifier of the scrolling feed: switching tab scrolls it back to the top.
 pub const FEED_ID: &str = "sidebar-library-feed";
 
 /// Onglet `.sb-horiz-tab` : fond au survol et actif, soulignement de 32 x 3 px sous l'actif.
@@ -240,7 +240,7 @@ fn tab(app: &App, c: Roles, value: SidebarTab, padding_x: f32) -> Element<'_, Me
   } else {
     space().into()
   };
-  // La pile prend la largeur de sa première couche (le libellé, `Shrink`) : l'onglet suit son texte.
+  // The stack takes the width of its first layer (the label, `Shrink`): the tab follows its text.
   let body = stack![
     container(label).center_y(Fill),
     container(underline)
@@ -283,8 +283,8 @@ fn tab(app: &App, c: Roles, value: SidebarTab, padding_x: f32) -> Element<'_, Me
 
 const TABS: [SidebarTab; 3] = [SidebarTab::Playlists, SidebarTab::Albums, SidebarTab::Queue];
 
-/// Padding horizontal des onglets : `TAB_PADDING_X`, réduit quand les libellés (`texts` : somme des
-/// largeurs en graisse active) laissent moins de place dans la barre de largeur `width`.
+/// Horizontal padding of the tabs: `TAB_PADDING_X`, reduced when the labels (`texts`: sum of the
+/// widths in the active weight) leave less room in the bar of width `width`.
 fn tabs_padding_x(texts: f32, width: f32) -> f32 {
   let available = width - 2.0 * z(12.0) - 2.0 * sb::TABS_PADDING_X - 2.0 * sb::TABS_GAP;
   ((available - texts) / (2.0 * TABS.len() as f32)).clamp(0.0, sb::TAB_PADDING_X)
@@ -298,7 +298,7 @@ fn rule<'a>(color: Color) -> Element<'a, Message> {
     .into()
 }
 
-/// Dimensions d'une rangée : normales (Playlists, Albums) ou compactes (onglet Queue).
+/// Dimensions of a row: normal (Playlists, Albums) or compact (Queue tab).
 #[derive(Clone, Copy)]
 struct Dim {
   cover: f32,
@@ -328,7 +328,7 @@ impl Dim {
   };
 }
 
-/// Pochette de 60 px (`.sb-lib-cover`, 46 px en `Dim::QUEUE`) : image, ou fond `surface-container-high` et icône.
+/// 60 px cover (`.sb-lib-cover`, 46 px in `Dim::QUEUE`): image, or `surface-container-high` background and icon.
 fn art<'a>(
   app: &App,
   c: Roles,
@@ -368,7 +368,7 @@ fn tile<'a>(
     .into()
 }
 
-/// Dégradé du cœur de « Liked songs » (`app.js:27322`), repris par l'affiche par défaut de la page des titres aimés.
+/// Gradient of the "Liked songs" heart (`app.js:27322`), reused by the default poster of the liked tracks page.
 pub(super) fn liked_background(primary: Color) -> Background {
   let end = mix(primary, Color::WHITE, sb::LIKED_END_SHARE);
   let linear = gradient::Linear::new(css_angle(135.0))
@@ -377,7 +377,7 @@ pub(super) fn liked_background(primary: Color) -> Background {
   Background::Gradient(Gradient::Linear(linear))
 }
 
-/// Pochette de « Liked songs » : l'image choisie si elle est chargée, sinon le cœur sur le dégradé.
+/// "Liked songs" cover: the chosen image if it is loaded, otherwise the heart on the gradient.
 fn liked_art<'a>(app: &App, c: Roles) -> Element<'a, Message> {
   let custom = app.data.liked_custom_cover();
   if custom.is_some_and(|url| app.images.get(&ImageKey::new(url, SIZE_ROW)).is_some()) {
@@ -400,7 +400,7 @@ fn local_art<'a>(c: Roles) -> Element<'a, Message> {
   )
 }
 
-/// Ligne de texte rognée par « … » à la largeur de la colonne (`text-overflow: ellipsis`).
+/// Text line clipped by "…" at the column width (`text-overflow: ellipsis`).
 fn line<'a>(
   content: String,
   size: f32,
@@ -422,8 +422,8 @@ fn line<'a>(
   .into()
 }
 
-/// `.sb-lib-sub` : ligne de détail, précédée de l'épingle pour les entrées épinglées. Avec l'épingle
-/// le détail est un enfant du conteneur flex : il est coupé par la colonne, sans « … ».
+/// `.sb-lib-sub`: detail line, preceded by the pin for pinned entries. With the pin
+/// the detail is a child of the flex container: it is cut by the column, without "…".
 fn sub<'a>(c: Roles, dim: Dim, value: String, pinned: bool) -> Element<'a, Message> {
   if !pinned {
     return line(value, dim.sub, sb::SUB_LINE, fonts::UI, c.variant);
@@ -441,7 +441,7 @@ fn sub<'a>(c: Roles, dim: Dim, value: String, pinned: bool) -> Element<'a, Messa
     .into()
 }
 
-/// `.sb-lib-row-action` : bouton rond de 28 px, invisible hors survol de la rangée mais qui garde sa place.
+/// `.sb-lib-row-action`: 28 px round button, invisible except on row hover but keeping its space.
 fn action_slot<'a>(
   app: &App,
   c: Roles,
@@ -468,7 +468,7 @@ fn action_slot<'a>(
   tip(entry.into(), app.i18n.t("Remove"))
 }
 
-/// Contenu d'une rangée `.sb-lib-row`.
+/// Content of a `.sb-lib-row` row.
 struct Entry<'a> {
   cover: Element<'a, Message>,
   title: String,
@@ -476,14 +476,14 @@ struct Entry<'a> {
   active: bool,
   playing: bool,
   open: Message,
-  /// Bouton de la croix (`onAction`) : retrait de l'épingle ou de la file.
+  /// Cross button (`onAction`): removes the pin or the queue entry.
   action: Option<Message>,
   context: Option<Box<dyn Fn(Point) -> Message + 'a>>,
 }
 
-/// `.sb-lib-row` : 76 px, rayon 16, actif en `secondary-container`, survol à 8 %. `index` est le rang
-/// de la rangée dans le flux, qui sert à retrouver celle sous le pointeur ; `rank` est son `--i` (`app.js:27452`) : le rang parmi les
-/// rangées seules, sans les étiquettes de section, qui règle le décalage de `sbRowFadeIn`.
+/// `.sb-lib-row`: 76 px, radius 16, active in `secondary-container`, hover at 8 %. `index` is the rank
+/// of the row in the feed, used to find the one under the pointer; `rank` is its `--i` (`app.js:27452`): the rank among the
+/// rows alone, without the section labels, which sets the offset of `sbRowFadeIn`.
 fn lib_row<'a>(
   app: &App,
   c: Roles,
@@ -551,7 +551,7 @@ fn lib_row<'a>(
     Some(context) => focus.on_context(context).into(),
     None => focus.into(),
   };
-  // `sbRowFadeIn` : le fondu se rend par un voile du fond de la barre, qui ne porte ni image ni halo.
+  // `sbRowFadeIn`: the fade renders through a veil of the bar background, which carries neither image nor glow.
   let sidebar_bg = app.theme.theme.extended_palette().background.weaker.color;
   view_transition(
     row,
@@ -563,7 +563,7 @@ fn lib_row<'a>(
   .into()
 }
 
-/// `.sb-lib-section-label`, ou lien discret vers un écran quand `target` est donné.
+/// `.sb-lib-section-label`, or a discreet link to a screen when `target` is given.
 fn section_label<'a>(c: Roles, label: String, target: Option<Screen>) -> Element<'a, Message> {
   let content = text(label.to_uppercase())
     .size(sb::LABEL_TEXT)
@@ -597,7 +597,7 @@ fn section_label<'a>(c: Roles, label: String, target: Option<Screen>) -> Element
   .into()
 }
 
-/// Accès discret à un écran que Riff ne montre plus dans cette disposition (`nav-item` masqués).
+/// Discreet access to a screen that Riff no longer shows in this layout (`nav-item` hidden).
 fn screen_link<'a>(app: &App, c: Roles, screen: Screen) -> Element<'a, Message> {
   let title = if screen == Screen::Liked {
     app.liked_title()
@@ -607,7 +607,7 @@ fn screen_link<'a>(app: &App, c: Roles, screen: Screen) -> Element<'a, Message> 
   section_label(c, title, Some(screen))
 }
 
-/// `.empty-hint` du flux : texte centré, couleur `outline`.
+/// Feed `.empty-hint`: centered text, `outline` color.
 fn empty_hint<'a>(c: Roles, label: String) -> Element<'a, Message> {
   container(
     text(label)
@@ -620,8 +620,8 @@ fn empty_hint<'a>(c: Roles, label: String) -> Element<'a, Message> {
   .into()
 }
 
-/// Carte de piste (`makeTrackCard`) : un clic joue le titre seul. `list` désigne la rangée pour le menu
-/// contextuel, `action` la croix qui apparaît au survol.
+/// Track card (`makeTrackCard`): a click plays the track alone. `list` designates the row for the menu
+/// context, `action` the cross that appears on hover.
 fn track_row<'a>(
   app: &App,
   c: Roles,
@@ -827,7 +827,7 @@ fn queue_feed<'a>(app: &'a App, c: Roles, rows: &mut Vec<Element<'a, Message>>) 
     .take(sb::UPCOMING_SHOWN)
     .collect();
   let recent = &app.data.history[..app.data.history.len().min(sb::RECENT_SHOWN)];
-  // `--i` ne compte que les rangées : les étiquettes de section n'avancent pas le rang.
+  // `--i` only counts the rows: section labels do not advance the rank.
   let mut rank = 0;
   if let Some(current) = app.player.current.as_ref() {
     rows.push(section_label(c, app.i18n.t("Now playing"), None));
@@ -885,12 +885,12 @@ fn queue_feed<'a>(app: &'a App, c: Roles, rows: &mut Vec<Element<'a, Message>>) 
   rows.push(screen_link(app, c, Screen::History));
 }
 
-/// `.fade-top` : le masque du haut n'existe que si le flux a défilé de plus de 6 px (`app.js:27454`).
+/// `.fade-top`: the top mask only exists if the feed has scrolled more than 6 px (`app.js:27454`).
 fn fade_top_visible(offset: f32) -> bool {
   offset > sb::FADE_TOP_SCROLL
 }
 
-/// Masque de `#sidebar-library-feed` : dégradé du fond de la barre vers la transparence.
+/// Mask of `#sidebar-library-feed`: gradient from the bar background toward transparency.
 fn fade<'a>(background: Color, top: bool) -> Element<'a, Message> {
   let clear = Color {
     a: 0.0,
@@ -914,7 +914,7 @@ fn fade<'a>(background: Color, top: bool) -> Element<'a, Message> {
     .into()
 }
 
-/// `.sidebar-library-feed` : colonne défilante sans barre, espacement 6, marges 6 2 14 2, fondu en bas.
+/// `.sidebar-library-feed`: scrolling column with no bar, spacing 6, margins 6 2 14 2, fade at the bottom.
 fn feed(app: &App, c: Roles) -> Element<'_, Message> {
   let mut rows: Vec<Element<'_, Message>> = Vec::new();
   match app.ui.sidebar_tab {
@@ -947,7 +947,7 @@ fn feed(app: &App, c: Roles) -> Element<'_, Message> {
   layers.height(Fill).into()
 }
 
-/// `.sb-bottom-icon-btn` : 40 px, rayon 12 ; l'écran actif passe en pastille `primary`.
+/// `.sb-bottom-icon-btn`: 40 px, radius 12; the active screen turns into a `primary` pill.
 fn bottom_button<'a>(
   app: &App,
   c: Roles,
@@ -987,7 +987,7 @@ fn bottom_button<'a>(
   )
 }
 
-/// `.sb-bottom-icon-bar` : réglages, réglages audio, nouvelle playlist, sous un trait fin.
+/// `.sb-bottom-icon-bar`: settings, audio settings, new playlist, under a thin line.
 fn bottom_bar(app: &App, c: Roles) -> Element<'_, Message> {
   let buttons = row![
     bottom_button(
@@ -1027,7 +1027,7 @@ fn bottom_bar(app: &App, c: Roles) -> Element<'_, Message> {
   column![rule(faded(c.outline_variant, 0.35)), buttons].into()
 }
 
-/// Barre latérale dépliée, `width` en pixels écran.
+/// Expanded sidebar, `width` in screen pixels.
 pub fn expanded(app: &App, width: f32) -> Element<'_, Message> {
   let c = Roles::of(app);
   let texts: f32 = TABS
@@ -1103,9 +1103,9 @@ mod tests {
       let available = 256.0 - 2.0 * z(12.0) - 2.0 * sb::TABS_PADDING_X;
       assert!(
         total <= available + 0.01,
-        "{lang} : {total} px pour {available} px"
+        "{lang}: {total} px for {available} px"
       );
-      assert!(padding > 0.0, "{lang} : plus de marge autour des libellés");
+      assert!(padding > 0.0, "{lang}: no margin left around the labels");
     }
   }
 

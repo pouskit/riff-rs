@@ -1,15 +1,15 @@
-// Calque `.bg-mesh-layer` : `linear-gradient(to bottom, transparent 35%, background 85%)` sur deux `radial-gradient(ellipse at ...)`
-// et le fond, dans une boîte qui dépasse la zone dessinée de `inset` de chaque côté, puis `filter: blur()` et `transform`.
+// Layer `.bg-mesh-layer`: `linear-gradient(to bottom, transparent 35%, background 85%)` over two `radial-gradient(ellipse at ...)`
+// and the background, in a box that overflows the drawn area by `inset` on each side, then `filter: blur()` and `transform`.
 struct Uniforms {
   first: vec4<f32>,
   second: vec4<f32>,
   background: vec4<f32>,
   points: vec4<f32>,
-  // échelle, décalage x, décalage y (fractions du calque)
+  // scale, x offset, y offset (fractions of the layer)
   transform: vec4<f32>,
-  // largeur et hauteur de la zone dessinée, `inset`, rayon des coins (pixels physiques)
+  // width and height of the drawn area, `inset`, corner radius (physical pixels)
   area: vec4<f32>,
-  // écart type du flou en pixels physiques, dans le repère du calque
+  // standard deviation of the blur in physical pixels, in the layer's frame
   blur: vec4<f32>,
 };
 
@@ -30,15 +30,15 @@ fn vs(@builtin(vertex_index) index: u32) -> VertexOut {
   return out;
 }
 
-// `farthest-corner` : même rapport que `farthest-side`, agrandi de racine de 2.
+// `farthest-corner`: same ratio as `farthest-side`, enlarged by the square root of 2.
 fn radial(q: vec2<f32>, center: vec2<f32>, stop: f32) -> f32 {
   let side = max(center, vec2<f32>(1.0) - center) * 1.41421356;
   let distance = length((q - center) / max(side, vec2<f32>(0.001)));
   return clamp(1.0 - distance / stop, 0.0, 1.0);
 }
 
-// Couleur du calque au point `q` (fractions de sa boîte) : les dégradés sont à alpha prémultiplié, donc la couleur reste celle de
-// l'arrêt de départ pendant que l'alpha tombe à zéro.
+// Color of the layer at point `q` (fractions of its box): the gradients use premultiplied alpha, so the color stays that of
+// the starting stop while the alpha drops to zero.
 fn content(q: vec2<f32>) -> vec3<f32> {
   var color = mesh.background.rgb;
   color = mix(color, mesh.second.rgb, radial(q, mesh.points.zw, 0.65) * mesh.second.a);
@@ -51,7 +51,7 @@ fn inside(local: vec2<f32>, layer: vec2<f32>) -> bool {
   return all(local >= vec2<f32>(0.0)) && all(local <= layer);
 }
 
-// Fonction de répartition de la loi normale centrée réduite (erf d'Abramowitz et Stegun 7.1.26, erreur < 1,5e-7).
+// Cumulative distribution function of the standard normal law (erf of Abramowitz and Stegun 7.1.26, error < 1.5e-7).
 fn normal_cdf(z: f32) -> f32 {
   let x = abs(z) * 0.70710678;
   let t = 1.0 / (1.0 + 0.3275911 * x);
@@ -64,9 +64,9 @@ fn covered(z0: f32, z1: f32, sigma: f32) -> f32 {
   return normal_cdf(z1 / sigma) - normal_cdf(z0 / sigma);
 }
 
-// Flou gaussien du calque, dont le bord est une coupure franche vers le fond de la fenêtre (le fond de `body` est la même couleur).
-// Part de calque couvrante : exacte, produit de deux différences de la loi normale. Couleur du calque : moyenne pondérée de 9 x 9
-// échantillons espacés de 0,75 sigma (de -3 à +3 sigma), limitée aux échantillons qui tombent dans la boîte.
+// Gaussian blur of the layer, whose edge is a hard cut to the window background (the `body` background is the same color).
+// Covering share of the layer: exact, product of two differences of the normal law. Layer color: weighted average of 9 x 9
+// samples spaced 0.75 sigma apart (from -3 to +3 sigma), limited to the samples that fall in the box.
 fn blurred(local: vec2<f32>, layer: vec2<f32>, sigma: f32) -> vec3<f32> {
   let weight = covered(-local.x, layer.x - local.x, sigma) * covered(-local.y, layer.y - local.y, sigma);
   var sum = vec3<f32>(0.0);
@@ -92,7 +92,7 @@ fn fs(in: VertexOut) -> @location(0) vec4<f32> {
   let inset = mesh.area.z;
   let layer = size + vec2<f32>(2.0 * inset);
   let center = layer * 0.5;
-  // `scale(s) translate(x, y)` : le décalage d'abord, puis l'échelle autour du centre ; on remonte du pixel au calque.
+  // `scale(s) translate(x, y)`: the offset first, then the scale around the center; we go back from the pixel to the layer.
   let local = center + (in.uv * size + vec2<f32>(inset) - center) / mesh.transform.x - mesh.transform.yz * layer;
   var color = mesh.background.rgb;
   if (mesh.blur.x > 0.01) {
@@ -100,7 +100,7 @@ fn fs(in: VertexOut) -> @location(0) vec4<f32> {
   } else if (inside(local, layer)) {
     color = content(local / layer);
   }
-  // Coins arrondis de l'aperçu (`overflow: hidden` + `border-radius`) : couverture du rectangle arrondi.
+  // Rounded corners of the preview (`overflow: hidden` + `border-radius`): coverage of the rounded rectangle.
   var cover = 1.0;
   let radius = mesh.area.w;
   if (radius > 0.0) {

@@ -1,6 +1,6 @@
-//! État de l'application, messages, mise à jour et vue (architecture Elm).
+//! Application state, messages, update and view (Elm architecture).
 //!
-//! [`App::update`] ne fait aucune E/S : il change l'état et renvoie des [`Effect`], que [`Program`] convertit en tâches.
+//! [`App::update`] performs no I/O: it changes the state and returns [`Effect`]s, which [`Program`] turns into tasks.
 
 use crate::audio_prefs::{self, AudioMessage};
 use crate::audio_sub::{self, AudioEvents};
@@ -74,7 +74,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use url::form_urlencoded;
 
-/// Taille maximale de l'historique de navigation.
+/// Maximum size of the navigation history.
 pub const MAX_BACK_STACK: usize = 50;
 const NORMALIZE_TICK: Duration = Duration::from_millis(100);
 const SAVE_DELAY: Duration = Duration::from_millis(500);
@@ -90,7 +90,7 @@ impl From<UiMessage> for Message {
   }
 }
 
-/// Messages de l'application.
+/// Application messages.
 #[derive(Debug, Clone)]
 pub enum Message {
   WindowOpened {
@@ -129,9 +129,9 @@ pub enum Message {
   ConfirmDialog,
   ShowToast(String, ToastKind, Option<Duration>),
   ToastExpired(u64),
-  /// Fin de la minuterie `(id, génération)` arrivée à l'instant donné ; sans effet si un survol l'a annulée.
+  /// End of the timer `(id, generation)` reached at the given instant; no effect if a hover cancelled it.
   ToastTimeout(u64, u32, Instant),
-  /// Le pointeur entre dans la notification `id` (vrai) ou en sort (faux) à l'instant donné (`mouseenter`, `mouseleave`, `app.js:534-544`).
+  /// The pointer enters the notification `id` (true) or leaves it (false) at the given instant (`mouseenter`, `mouseleave`, `app.js:534-544`).
   ToastHover(u64, bool, Instant),
   ImageLoaded(ImageKey, Result<Arc<images::Decoded>, String>),
   Escape,
@@ -149,49 +149,49 @@ pub enum Message {
   ProbeFrame,
   BenchFrame(Instant),
   Lyrics(LyricsMessage),
-  /// Une image du minuteur d'animation (décision 4).
+  /// One frame of the animation timer (decision 4).
   AnimationFrame(Instant),
   BlurReady(BlurKey, Option<Arc<images::Decoded>>),
-  /// Événement d'une fenêtre : `Program` l'adresse à la fenêtre principale ou aux mini-paroles.
+  /// Window event: `Program` routes it to the main window or to the mini lyrics.
   ForWindow(window::Id, Box<Message>),
   ScenePause,
-  /// Raccourci lettre : sans effet sous une boîte de dialogue.
+  /// Letter shortcut: no effect under a dialog.
   Shortcut(Box<Message>),
-  /// Événement du système : seconde instance, touche média, menu de la zone de notification, raccourci global.
+  /// System event: second instance, media key, tray menu, global shortcut.
   System(SystemEvent),
-  /// Bascule « Always on top » de la fenêtre principale (menu de la zone de notification).
+  /// "Always on top" toggle of the main window (tray menu).
   ToggleMainAlwaysOnTop,
-  /// Identifiant natif de la fenêtre principale (HWND sous Windows), pour la session média.
+  /// Native identifier of the main window (HWND on Windows), for the media session.
   MainHandle(u64),
-  /// Pochette du titre en cours, chargée pour la session média.
+  /// Cover of the current track, loaded for the media session.
   SystemCover(String, Option<Arc<images::Decoded>>),
-  /// « Vérifier les mises à jour » : une requête, sur clic seulement.
+  /// "Check for updates": one request, on click only.
   UpdateCheck,
   UpdateChecked(Result<updates::Outcome, updates::CheckError>),
-  /// « Download and install » : accord explicite, sur clic seulement.
+  /// "Download and install": explicit consent, on click only.
   UpdateInstall,
   UpdateInstallEvent(update_install::InstallEvent),
-  /// Ouvre la page de la release proposée dans le navigateur.
+  /// Opens the proposed release page in the browser.
   OpenReleasePage,
-  /// Écrit les raccourcis du Menu Démarrer et du Bureau, sur clic seulement.
+  /// Writes the Start Menu and Desktop shortcuts, on click only.
   LauncherInstall,
-  /// Bascule la fenêtre principale vers la disposition compacte, ou la rétablit.
+  /// Switches the main window to the compact layout, or restores it.
   ToggleMiniMode,
-  /// Bouton `#btn-mini-lyrics` du mode compact : affiche ou masque les paroles dans la fenêtre.
+  /// `#btn-mini-lyrics` button of the compact mode: shows or hides the lyrics in the window.
   ToggleMiniLyrics,
-  /// Ouvre le dialogue de vérification des mises à jour (« à propos »).
+  /// Opens the update check dialog ("about").
   NoOp,
-  /// Jam : écoute partagée.
+  /// Jam: shared listening.
   Jam(crate::jam::JamMessage),
   /// Plugins Rhai.
   Plugin(crate::plugins::PluginMessage),
-  /// Éditeur de code.
+  /// Code editor.
   Editor(crate::code_editor::EditorMessage),
-  /// Éditeur de thème.
+  /// Theme editor.
   ThemeEditor(crate::theme_editor::ThemeEditorMessage),
 }
 
-/// Source audio dans un effet : deux sources se comparent par leur description.
+/// Audio source in an effect: two sources compare by their description.
 #[derive(Debug, Clone)]
 pub struct SourceEffect(pub Source);
 
@@ -201,7 +201,7 @@ impl PartialEq for SourceEffect {
   }
 }
 
-/// Requête d'un mix quotidien.
+/// Daily mix request.
 #[derive(Debug, Clone, PartialEq)]
 pub struct MixJob {
   pub id: String,
@@ -210,16 +210,16 @@ pub struct MixJob {
   pub body: String,
 }
 
-/// Effets demandés par [`App::update`].
+/// Effects requested by [`App::update`].
 #[derive(Debug, Clone, PartialEq)]
 pub enum Effect {
   QueryScale,
   QueryMaximized,
   ApplyBounds(Point, Size),
   QueryCloseState,
-  /// Les données ne sont écrites que si elles sont présentes : un écran d'import sans choix les retient.
+  /// Data is written only if present: an import screen without a choice holds it back.
   SaveWindowAndExit(PersistedWindowState, Option<Box<UserData>>),
-  /// Choix de l'écran d'import, avec le `storage.json` lu au lancement.
+  /// Choice of the import screen, with the `storage.json` read at launch.
   ImportChoice(ImportChoice, Box<LegacyStorage>),
   Chrome(chrome::Action),
   SaveSettings(Box<NativeSettings>),
@@ -235,7 +235,7 @@ pub enum Effect {
     in_overlay: bool,
   },
   Unfocus,
-  /// Minuterie de la notification : identifiant, génération, durée.
+  /// Notification timer: identifier, generation, duration.
   ToastTimer(u64, u32, Duration),
   AudioPlay,
   AudioPause,
@@ -243,9 +243,9 @@ pub enum Effect {
   AudioVolume(f32),
   AudioFadeOut(f32),
   AudioFadeIn(f32),
-  /// Minuterie de sommeil : message `SleepDue` de cette génération après la durée.
+  /// Sleep timer: `SleepDue` message of this generation after the duration.
   SleepAlarm(u64, Duration),
-  /// Fin du fondu de la minuterie de sommeil : message `SleepFaded` après la durée.
+  /// End of the sleep timer fade: `SleepFaded` message after the duration.
   SleepFadeWait(Duration),
   AudioMix(f32, bool),
   NormalizeGain(f32),
@@ -271,17 +271,17 @@ pub enum Effect {
     path: &'static str,
     query: Vec<(String, String)>,
     body: Option<String>,
-    /// Requête de recherche : annulée par la recherche suivante.
+    /// Search request: cancelled by the next search.
     search: bool,
   },
   AbortSearch,
   ScheduleSave(u64),
   WriteUserData(Box<UserData>),
-  /// File et titre à reprendre au prochain lancement.
+  /// Queue and track to resume at the next launch.
   SaveResume(Box<crate::resume::ResumeState>),
-  /// Position à reprendre au prochain lancement.
+  /// Position to resume at the next launch.
   SaveResumePosition(crate::resume::ResumePosition),
-  /// Message `ResumeRetry` de ce jeton après la durée.
+  /// `ResumeRetry` message of this token after the duration.
   ResumeRetry(u64, Duration),
   Toast(String, ToastKind),
   PrepareAutoplay {
@@ -298,7 +298,7 @@ pub enum Effect {
   PickFolder,
   PickPlaylistCover(String),
   PickFavoritesCover,
-  /// Image d'une bannière ou d'un fond.
+  /// Image of a banner or a background.
   PickMedia(crate::prefs_visual::MediaTarget),
   ExportPlaylist {
     name: String,
@@ -326,7 +326,7 @@ pub enum Effect {
   BrowserCookies(String),
   DeleteCookies,
   PickPlaylistsJson,
-  /// Fichiers d'export Spotify ou Apple Music, lus puis analysés hors du fil d'interface.
+  /// Spotify or Apple Music export files, read then parsed off the UI thread.
   PickExportFiles(riff_core::import_files::ExportSource),
   ClearCache,
   PickDataFolder(manage::FolderKind),
@@ -339,11 +339,11 @@ pub enum Effect {
   SetMultiInstance(bool),
   RunDownload(Box<download_ui::DownloadJob>),
   CheckUpdate,
-  /// Télécharge, vérifie puis lance l'installeur de cette release.
+  /// Downloads, verifies, then launches the installer of this release.
   InstallUpdate(updates::Release),
   InstallLauncher,
   EnterMiniWindow,
-  /// Taille minimale puis taille de la fenêtre compacte quand les paroles s'ouvrent ou se ferment.
+  /// Minimum size then compact window size when the lyrics open or close.
   ResizeMini(Size, Size),
   LeaveMiniWindow(Point, Size, bool),
   AbortDownload,
@@ -352,26 +352,26 @@ pub enum Effect {
     track: Box<Track>,
   },
   DropTimer(u64),
-  /// Message `PanelControlsDue` de cette génération après la durée.
+  /// `PanelControlsDue` message of this generation after the duration.
   PanelControlsTimer(u64, Duration),
   RestoreFocus(Option<usize>),
   LyricsScroll(f32),
-  /// Remet le flux de la bibliothèque de la barre latérale en haut (changement d'onglet).
+  /// Scrolls the sidebar library feed back to the top (tab change).
   SidebarFeedTop,
   OpenMini(MiniWindow),
   CloseMini,
   MiniLevel(bool),
-  /// Niveau de la fenêtre principale : au premier plan ou normal.
+  /// Main window level: foreground or normal.
   MainLevel(bool),
   MiniDrag,
-  /// Demande `shuffle_pick(ctx)` au plugin de mélange.
+  /// Asks the shuffle plugin for `shuffle_pick(ctx)`.
   PluginPick {
     id: u64,
     ctx: Value,
   },
   SavePluginConsent(Box<riff_plugins::Consent>),
   ScanPlugins,
-  /// Relit la source avant de l'activer : le consentement porte sur ce qui sera exécuté.
+  /// Reads the source again before enabling it: the consent covers what will run.
   LoadPlugin(String),
   ActivatePlugin(Box<riff_plugins::PluginSource>),
   DeactivatePlugin(String),
@@ -382,26 +382,26 @@ pub enum Effect {
   SaveEditorFile(crate::code_editor::EditorTarget, String),
   ReadThemeDraft(String),
   SaveThemeDraft(String, String, bool),
-  /// Lance un jam d'hôte.
+  /// Starts a host jam.
   JamHost {
     name: String,
     relay: Option<String>,
     rendezvous: Option<String>,
   },
-  /// Rejoint le jam du code d'invitation.
+  /// Joins the jam with the invitation code.
   JamJoin {
     ticket: String,
     name: String,
     relay: Option<String>,
     rendezvous: Option<String>,
   },
-  /// Message vers la session réseau en cours.
+  /// Message to the current network session.
   JamSend(crate::jam::JamOut),
-  /// Lit le presse-papiers pour le champ du code.
+  /// Reads the clipboard for the code field.
   JamPaste,
 }
 
-/// État de lecture vu par l'interface.
+/// Playback state as seen by the interface.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Playback {
   pub position: Duration,
@@ -411,11 +411,11 @@ pub struct Playback {
   pub buffering: bool,
   pub device: Option<String>,
   pub error: Option<String>,
-  /// La lecture jouait à la perte du périphérique : le moteur reprend au retour.
+  /// Playback was running when the device was lost: the engine resumes on return.
   pub resume_on_device: bool,
 }
 
-/// État de l'application, testable sans fenêtre.
+/// Application state, testable without a window.
 #[derive(Debug, Clone)]
 pub struct App {
   pub window: WindowTracker,
@@ -428,16 +428,16 @@ pub struct App {
   pub playback: Playback,
   pub last_core_event: Option<CoreEvent>,
   pub menu: Option<Menu<Message>>,
-  /// Menu fermé qui finit de s'effacer (`.riff-ctx-menu` reste dans le DOM sans `.open`, `app.js:10659`).
+  /// Closed menu finishing its fade-out (`.riff-ctx-menu` stays in the DOM without `.open`, `app.js:10659`).
   pub menu_leaving: Option<Menu<Message>>,
-  /// Ouverture et fermeture du menu contextuel et de la modale des réglages : actives dans l'application lancée seulement.
+  /// Opening and closing of the context menu and of the settings modal: active in the running application only.
   pub overlay_motion: crate::motion::OverlayMotion,
   pub dialog: Option<Dialog>,
   pub dialog_action: Option<Box<Message>>,
   pub toasts: Toasts,
-  /// État de l'écran de développement, seulement avec `--dev`.
+  /// Development screen state, only with `--dev`.
   pub dev: Option<DevState>,
-  /// Données de l'utilisateur, enregistrées dans `user-data.json`.
+  /// User data, saved in `user-data.json`.
   pub data: UserData,
   pub data_generation: u64,
   pub player: PlayerState,
@@ -446,54 +446,54 @@ pub struct App {
   pub images: ImageCache,
   pub lyrics: LyricsState,
   pub visuals: VisualState,
-  /// Horloge des animations : les vues la lisent au lieu de `Instant::now()`. Mise à jour par `Message::AnimationFrame`, réglable par le banc de rendu.
+  /// Animation clock: the views read it instead of `Instant::now()`. Updated by `Message::AnimationFrame`, settable by the render bench.
   pub now: Instant,
-  /// Instant de création : origine de phase des animations sans départ propre (`.g-spinner` de l'album).
+  /// Creation instant: phase origin of animations without their own start (`.g-spinner` of the album).
   pub epoch: Instant,
-  /// Attente de la lecture : anti-rebond de 500 ms avant le spinner du bouton lecture (`app.js:14030-14065`).
+  /// Playback wait: 500 ms debounce before the play button spinner (`app.js:14030-14065`).
   pub play_wait: crate::visuals::spinner::PlayWait,
-  /// Boucle partagée des `.m3-btn-shape-spinner` (`startButtonShapeSpinners`, `app.js:9944-9980`) : loader de recherche, spinner de lecture.
+  /// Shared loop of the `.m3-btn-shape-spinner` (`startButtonShapeSpinners`, `app.js:9944-9980`): search loader, playback spinner.
   pub shape_loop: crate::visuals::spinner::ShapeSpinnerLoop,
-  /// Animations de la barre de lecture : bouton lecture/pause, phase de l'onde, suivi de la progression (`app.js:3377-3520`, `14030`).
+  /// Playbar animations: play/pause button, waveform phase, progress tracking (`app.js:3377-3520`, `14030`).
   pub playbar_motion: crate::visuals::playbar::BarMotion,
-  /// Fond de la fenêtre et du bouton lecture qui fondent quand le thème change (`13-theme-titre`, `styles.css:112-122`, `3059`).
+  /// Window and play button backgrounds that fade when the theme changes (`13-theme-titre`, `styles.css:112-122`, `3059`).
   pub theme_fade: crate::motion::ThemeFade,
-  /// Graine du tirage des formes des spinners (`Math.random` de `nextSpinnerShape`) : fixée par le banc de rendu.
+  /// Seed of the spinner shape draw (`Math.random` of `nextSpinnerShape`): fixed by the render bench.
   pub spinner_seed: u64,
-  /// Splash de démarrage : `None` hors du démarrage réel (`Program::boot` le pose), donc absent du banc et des tests.
+  /// Startup splash: `None` outside the real startup (`Program::boot` sets it), so absent from the bench and the tests.
   pub splash: Option<crate::splash::Splash>,
-  /// Transition de vue (`.content-view.active`) : posée par la navigation, active seulement dans l'application lancée.
+  /// View transition (`.content-view.active`): set by navigation, active only in the running application.
   pub view_motion: crate::motion::ViewMotion,
-  /// Entrées `m3FadeUp` des listes, de la carte d'artiste et des choix de playlist (`styles.css:1016`).
+  /// `m3FadeUp` entries of the lists, of the artist card and of the playlist choices (`styles.css:1016`).
   pub entry_motion: crate::motion::EntryMotion,
-  /// Horloge des spinners circulaires des cartes réservées de l'accueil (`m3Rotate`, `m3Dash`), recréés par `renderMadeForYou` (`app.js:25391`).
+  /// Clock of the circular spinners of the reserved home cards (`m3Rotate`, `m3Dash`), recreated by `renderMadeForYou` (`app.js:25391`).
   pub home_spinner: crate::motion::SpinnerClock,
-  /// Horloge du spinner des tendances, inséré par `renderTrending` (`app.js:25172`) quand le chargement commence.
+  /// Clock of the trends spinner, inserted by `renderTrending` (`app.js:25172`) when loading starts.
   pub trending_spinner: crate::motion::SpinnerClock,
-  /// Barres d'égaliseur de la ligne en cours (`spBarEq`, `styles.css:1711`).
+  /// Equalizer bars of the current row (`spBarEq`, `styles.css:1711`).
   pub bars_motion: crate::motion::BarsMotion,
-  /// Badge « vérifié », chargeur et entrée des onglets de la page artiste (`styles.css:1899`, `2083`, `app.js:11846`).
+  /// "Verified" badge, loader and tab entry of the artist page (`styles.css:1899`, `2083`, `app.js:11846`).
   pub artist_motion: crate::motion::ArtistMotion,
-  /// Dernière empreinte de la file vue sur l'écran Queue : évite de la hacher deux fois par message (`None` hors de cet écran).
+  /// Last fingerprint of the queue seen on the Queue screen: avoids hashing it twice per message (`None` outside this screen).
   pub(crate) queue_seen: Option<u64>,
-  /// Décalage du fuseau, lu au lancement : le jour des mixes quotidiens est local.
+  /// Time zone offset, read at launch: the day of the daily mixes is local.
   pub utc_offset_minutes: i64,
-  /// Vérification de mise à jour (« à propos »).
+  /// Update check ("about").
   pub update: updates::UpdateState,
   pub install: update_install::InstallState,
-  /// Plugins Rhai : état vu par l'application.
+  /// Rhai plugins: state seen by the application.
   pub plugins: crate::plugins::PluginsState,
-  /// Écran d'import du premier lancement.
+  /// Import screen of the first launch.
   pub import: ImportState,
-  /// Jam en cours : `None` hors jam, aucune tâche ni abonnement.
+  /// Current jam: `None` outside a jam, no task or subscription.
   pub jam: Option<Box<crate::jam::state::JamState>>,
-  /// Reprise de la lecture au lancement : ce qui est enregistré, relance en attente.
+  /// Playback resume at launch: what is saved, restart pending.
   pub resume: crate::resume::ResumeTracker,
   unique: u64,
 }
 
 impl App {
-  /// Effet de niveau de la fenêtre principale pour le réglage courant et le mode compact.
+  /// Main window level effect for the current setting and the compact mode.
   pub(crate) fn main_level_effect(&self) -> Effect {
     Effect::MainLevel(main_on_top(
       self.settings.main_always_on_top,
@@ -558,7 +558,7 @@ impl App {
     }
   }
 
-  /// Donne les données enregistrées à l'application.
+  /// Gives the saved data to the application.
   #[must_use]
   pub fn with_data(mut self, data: UserData) -> Self {
     self.player.shuffle = data.shuffle;
@@ -574,7 +574,7 @@ impl App {
     self.unique
   }
 
-  /// Active l'écran de développement et l'ouvre.
+  /// Enables the development screen and opens it.
   #[must_use]
   pub fn with_dev(mut self) -> Self {
     self.dev = Some(DevState::default());
@@ -582,7 +582,7 @@ impl App {
     self
   }
 
-  /// Les contrôles survolés qui ont quitté la vue n'enverront aucune sortie (`motion::take_gone`) : leur survol part avant tout
+  /// Hovered controls that left the view send no exit (`motion::take_gone`): their hover ends before any
   /// nouveau message.
   pub fn forget_gone_controls(&mut self) {
     for key in crate::motion::take_gone() {
@@ -590,7 +590,7 @@ impl App {
     }
   }
 
-  /// Applique un message. Aucune E/S ici. Sans choix de l'écran d'import, les écritures sont retenues.
+  /// Applies a message. No I/O here. Without a choice on the import screen, writes are held back.
   pub fn update(&mut self, message: Message) -> Vec<Effect> {
     self.forget_gone_controls();
     let watch_queue =
@@ -604,7 +604,7 @@ impl App {
       let saves = self.resume_after(watch, &effects);
       effects.extend(saves);
     }
-    // `renderQueueView` recrée les lignes à chaque changement de la file ou du titre en cours (`app.js:4564`, `12503`, `14689`).
+    // `renderQueueView` recreates the rows on each change of the queue or of the current track (`app.js:4564`, `12503`, `14689`).
     if let Some(before) = queue_before {
       let after = self.queue_signature();
       self.queue_seen = (self.screen == Screen::Queue).then_some(after);
@@ -635,7 +635,7 @@ impl App {
         if self.dev.is_some() {
           effects.extend([Effect::ListDevices, Effect::ListThemes]);
         }
-        // Mixage, yt-dlp, son, proxy, accueil et langue : après le choix de l'écran d'import s'il y en a un.
+        // Mixing, yt-dlp, sound, proxy, home and language: after the import screen choice, if there is one.
         effects.extend(self.start_or_hold());
         effects
       }
@@ -669,7 +669,7 @@ impl App {
         is_full_screen,
       } => {
         let mut effects = Vec::new();
-        // Au mieux : le processus peut finir avant l'envoi, les invités sortent alors après trois essais.
+        // Best effort: the process may end before sending, guests then leave after three attempts.
         if self.jam.is_some() {
           effects.push(Effect::JamSend(crate::jam::JamOut::Stop));
         }
@@ -789,7 +789,7 @@ impl App {
         self.menu = Some(*menu);
         self.menu_leaving = None;
         if self.overlay_motion.enabled {
-          // Hors animation, `now` date de la dernière image : le fondu part de l'instant réel.
+          // Outside animation, `now` dates from the last frame: the fade starts from the real instant.
           self.now = Instant::now();
           self.overlay_motion.open_menu(self.now);
         }
@@ -825,13 +825,13 @@ impl App {
       }
       Message::ShowToast(message, kind, duration) => {
         let translated = self.i18n.t(&message);
-        // Hors animation, `now` date de la dernière image : l'apparition part de l'instant réel.
+        // Outside animation, `now` dates from the last frame: the appearance starts from the real instant.
         self.now = Instant::now();
         let effects = toast_timer(self.toasts.push(&translated, kind, duration));
         self.toasts.stamp(self.now);
         effects
       }
-      // Fin de durée ou clic : la sortie `.leaving` part, le retrait suit à une image d'animation (`toast_frame`).
+      // Duration end or click: the `.leaving` exit starts, removal follows at an animation frame (`toast_frame`).
       Message::ToastExpired(id) => {
         self.now = Instant::now();
         self.toasts.begin_leave(id, self.now);
@@ -855,7 +855,7 @@ impl App {
           Effect::FocusNext { in_overlay }
         }]
       }
-      // Écran d'import sans choix : ni lecture au clavier, ni recherche (donc aucune requête réseau).
+      // Import screen without a choice: no keyboard playback, no search (so no network request).
       Message::Shortcut(_)
       | Message::Ui(UiMessage::FocusSearch)
       | Message::Player(
@@ -935,7 +935,7 @@ impl App {
       Message::ToggleMiniMode => {
         if self.window.enter_mini() {
           let mut effects = vec![Effect::EnterMiniWindow];
-          // `toggleMiniWindow` rouvre les paroles si elles étaient affichées (`app.js:18265-18268`).
+          // `toggleMiniWindow` reopens the lyrics if they were shown (`app.js:18265-18268`).
           if self.window.mini_lyrics {
             let (min, size) = self.window.mini_lyrics_bounds(MINI_SIZE);
             effects.push(Effect::ResizeMini(min, size));
@@ -970,7 +970,7 @@ impl App {
     }
   }
 
-  /// `.bg-mesh-layer` est affiché : maillage activé, luminosité non nulle (`app.js:1673`) et `body.cover-bg-on` absent
+  /// `.bg-mesh-layer` is shown: mesh enabled, non-zero brightness (`app.js:1673`) and `body.cover-bg-on` absent
   /// (`styles.css:8390`).
   #[must_use]
   pub fn mesh_shown(&self) -> bool {
@@ -978,15 +978,15 @@ impl App {
     visual.mesh_gradient && visual.mesh_brightness > 0 && !visual.cover_bg
   }
 
-  /// Clé du calque affiché, `None` s'il est masqué.
+  /// Key of the shown layer, `None` if it is hidden.
   fn mesh_key_now(&self) -> Option<crate::visuals::mesh::MeshKey> {
     self
       .mesh_shown()
       .then(|| crate::screens::backdrop::mesh_key(self))
   }
 
-  /// Date chaque changement de clé (`meshKey`, `app.js:1695`) et chaque apparition ou disparition du calque : l'animation
-  /// `meshFloat` repart de zéro, car l'autre calque sort de `display: none`.
+  /// Dates each key change (`meshKey`, `app.js:1695`) and each appearance or disappearance of the layer: the animation
+  /// `meshFloat` restarts from zero, because the other layer leaves `display: none`.
   pub fn sync_mesh(&mut self, now: Instant) {
     let key = self.mesh_key_now();
     if key != self.visuals.mesh_key {
@@ -1002,8 +1002,8 @@ impl App {
     }
   }
 
-  /// Date chaque changement de thème : Riff pose les variables d'un coup et seuls le fond de `body` et celui du bouton lecture
-  /// fondent (voir `ThemeFade`). Le départ est l'instant du message, sans attente simulée.
+  /// Dates each theme change: Riff sets the variables at once and only the `body` background and the play button background
+  /// fade (see `ThemeFade`). The start is the message instant, without simulated waiting.
   fn track_theme(&mut self) {
     let (body, play) = theme_fade_targets(&self.theme);
     if self.theme_fade.differs(body, play) {
@@ -1012,7 +1012,7 @@ impl App {
     }
   }
 
-  /// Date le début et la fin de l'attente de la lecture, pour l'anti-rebond du spinner.
+  /// Dates the start and end of the playback wait, for the spinner debounce.
   fn track_play_wait(&mut self) {
     let waiting = self.player.loading || self.playback.buffering;
     if waiting != self.play_wait.since.is_some() {
@@ -1021,15 +1021,15 @@ impl App {
     }
   }
 
-  /// Au moins un `.m3-btn-shape-spinner:not(.hidden)` existe à `now` (`app.js:9953`) : le loader de la recherche, qui reste en place sur
-  /// l'erreur et quelle que soit la vue, ou `#playbar-spinner` une fois l'anti-rebond de 500 ms passé. Les équivalents des boutons
-  /// « Checking... » et « Signing in... », du `#tvk-play-spinner` et du spinner de téléchargement n'existent pas dans riff-rs.
+  /// At least one `.m3-btn-shape-spinner:not(.hidden)` exists at `now` (`app.js:9953`): the search loader, which stays in place on
+  /// the error whatever the view, or `#playbar-spinner` once the 500 ms debounce has passed. The equivalents of the buttons
+  /// "Checking..." and "Signing in...", of the `#tvk-play-spinner` and of the download spinner do not exist in riff-rs.
   #[must_use]
   pub fn shape_spinners_shown(&self, now: Instant) -> bool {
     self.ui.search.loading || self.ui.search.error.is_some() || self.play_wait.spinner_shown(now)
   }
 
-  /// Date l'apparition et la disparition de la boucle des spinners à formes, à l'horloge d'`App`.
+  /// Dates the appearance and disappearance of the shaped spinner loop, on the `App` clock.
   fn track_shape_spinners(&mut self) {
     if self.shape_spinners_shown(self.now) != self.shape_loop.shown() {
       self.now = Instant::now();
@@ -1037,7 +1037,7 @@ impl App {
     }
   }
 
-  /// Aligne la boucle des spinners à formes sur ce qui est affiché à `at`.
+  /// Aligns the shaped spinner loop with what is shown at `at`.
   pub fn sync_shape_loop(&mut self, at: Instant) {
     if self.shape_spinners_shown(at) {
       self.shape_loop.show(at);
@@ -1046,7 +1046,7 @@ impl App {
     }
   }
 
-  /// Pose commune à tous les spinners à formes à l'horloge d'`App`.
+  /// Common set for all shaped spinners on the `App` clock.
   #[must_use]
   pub fn shape_pose(&self) -> crate::visuals::spinner::Pose {
     self.shape_loop.pose(
@@ -1057,8 +1057,8 @@ impl App {
     )
   }
 
-  /// Date l'apparition, la disparition et la recréation des spinners circulaires de l'accueil. Les deux horloges lisent le même
-  /// instant : des spinners nés du même rendu (`renderSpotifyHome`) partagent leur départ.
+  /// Dates the appearance, disappearance and recreation of the circular home spinners. Both clocks read the same
+  /// instant: spinners born from the same render (`renderSpotifyHome`) share their start.
   fn track_home_spinner(&mut self) {
     if !self.home_spinner.enabled {
       return;
@@ -1074,13 +1074,13 @@ impl App {
     }
   }
 
-  /// `renderMadeForYou` vient de recréer les cartes réservées (`row.innerHTML = ''`, `app.js:25423`) : plan des mix, mix arrivé,
-  /// fin de la génération. Les spinners de ces cartes repartent de 0 ; celui des tendances n'est pas touché.
+  /// `renderMadeForYou` has just recreated the reserved cards (`row.innerHTML = ''`, `app.js:25423`): mix plan, mix received,
+  /// end of the generation. The spinners of these cards restart from 0; the trends one is not touched.
   pub(crate) fn recreate_made_spinners(&mut self) {
     self.home_spinner.recreate();
   }
 
-  /// Date le départ des barres d'égaliseur (titre lancé) et leurs pauses : `body.is-playing` suit la lecture, `body.app-paused` la fenêtre masquée.
+  /// Dates the start of the equalizer bars (track started) and their pauses: `body.is-playing` follows playback, `body.app-paused` the hidden window.
   fn track_bars(&mut self) {
     if !self.bars_motion.enabled {
       return;
@@ -1092,7 +1092,7 @@ impl App {
     }
   }
 
-  /// Liste de titres affichée par l'écran, la seule qui porte des `.track-row`.
+  /// Track list shown by the screen, the only one carrying `.track-row`.
   fn track_list_of(&self) -> Option<ListId> {
     match self.screen {
       Screen::Album => Some(ListId::Album),
@@ -1107,7 +1107,7 @@ impl App {
     }
   }
 
-  /// Une ligne construite de l'écran porte `.playing` : ses barres d'égaliseur sont à l'écran.
+  /// A row built from the screen carries `.playing`: its equalizer bars are on screen.
   fn playing_row_shown(&self) -> bool {
     let (Some(current), Some(list)) = (self.player.current.as_ref(), self.track_list_of()) else {
       return false;
@@ -1125,7 +1125,7 @@ impl App {
     })
   }
 
-  /// Hauteurs des quatre barres de la ligne en cours à `App::now` (fractions de `.sp-playing-bars`).
+  /// Heights of the four bars of the current row at `App::now` (fractions of `.sp-playing-bars`).
   #[must_use]
   pub fn bar_heights(&self) -> [f32; 4] {
     self
@@ -1133,7 +1133,7 @@ impl App {
       .heights(self.now, self.playback.is_playing && !self.is_minimized())
   }
 
-  /// Les barres d'égaliseur bougent et sont à l'écran : l'abonnement aux images doit tourner.
+  /// The equalizer bars move and are on screen: the frame subscription must run.
   #[must_use]
   pub fn bars_animating(&self) -> bool {
     !crate::motion::Gate::BOTH.instant()
@@ -1141,7 +1141,7 @@ impl App {
       && self.playing_row_shown()
   }
 
-  /// Lignes de titres recréées : leurs barres repartent de zéro (`highlightPlayingRow` après `renderTracks`, `app.js:11485`).
+  /// Track rows recreated: their bars restart from zero (`highlightPlayingRow` after `renderTracks`, `app.js:11485`).
   fn restart_bars(&mut self) {
     if self.bars_motion.enabled {
       let running = self.playback.is_playing && !self.is_minimized();
@@ -1149,7 +1149,7 @@ impl App {
     }
   }
 
-  /// Notification affichée, en haut au centre de la fenêtre.
+  /// Displayed notification, at the top center of the window.
   pub(crate) fn toast_layer(&self) -> Option<Element<'_, Message>> {
     let toast = self.toasts.active.as_ref()?;
     let scheme = &self.theme.scheme;
@@ -1176,12 +1176,12 @@ impl App {
     )
   }
 
-  /// Image d'animation : retire la notification dont la sortie est finie et lance la minuterie de la suivante.
+  /// Animation frame: removes the notification whose exit is done and starts the next one's timer.
   pub(crate) fn toast_frame(&mut self, at: Instant) -> Vec<Effect> {
     toast_timer(self.toasts.finish_leaving(at))
   }
 
-  /// Échap ferme la couche du dessus, puis la notification, puis retire le focus.
+  /// Escape closes the top layer, then the notification, then removes focus.
   fn escape(&mut self) -> Vec<Effect> {
     if self.close_menu() {
       return self.restore_focus_effects();
@@ -1217,7 +1217,7 @@ impl App {
     vec![Effect::Unfocus]
   }
 
-  /// Ferme le menu : il s'efface sur place (180 ms) dans l'application lancée. Faux s'il n'y en avait pas.
+  /// Closes the menu: it fades out in place (180 ms) in the running application. False if there was none.
   fn close_menu(&mut self) -> bool {
     let Some(menu) = self.menu.take() else {
       return false;
@@ -1230,13 +1230,13 @@ impl App {
     true
   }
 
-  /// Rend le focus au widget qui l'avait avant la superposition.
+  /// Gives focus back to the widget that had it before the overlay.
   pub(crate) fn restore_focus_effects(&mut self) -> Vec<Effect> {
     vec![Effect::RestoreFocus(self.ui.saved_focus.take())]
   }
 
-  /// Lignes recréées par `renderTracks` ou `createTrackRow` : `m3FadeUp` repart de l'instant réel (voir `show`).
-  /// Sans effet si `screen` n'est pas l'écran affiché : une réponse tardive ne rejoue pas la liste d'un autre écran.
+  /// Rows recreated by `renderTracks` or `createTrackRow`: `m3FadeUp` restarts from the real instant (see `show`).
+  /// No effect if `screen` is not the displayed screen: a late response does not replay another screen's list.
   pub(crate) fn entered_rows(&mut self, screen: Screen) {
     if self.entry_motion.enabled && self.screen == screen {
       self.now = Instant::now();
@@ -1246,7 +1246,7 @@ impl App {
     }
   }
 
-  /// Lignes ajoutées en fin de liste par « charger plus » (`app.js:10420`) : seules les nouvelles s'animent, à partir du rang `first`.
+  /// Rows appended at the end of the list by "load more" (`app.js:10420`): only the new ones animate, from rank `first`.
   pub(crate) fn entered_more_rows(&mut self, screen: Screen, first: usize) {
     if self.entry_motion.enabled && self.screen == screen {
       self.now = Instant::now();
@@ -1255,7 +1255,7 @@ impl App {
     }
   }
 
-  /// Faux pour les messages qui ne touchent jamais la file (images d'animation, souris, défilement, fenêtre) : on ne hache pas la file pour eux.
+  /// False for messages that never touch the queue (animation frames, mouse, scrolling, window): the queue is not hashed for them.
   fn may_change_queue(message: &Message) -> bool {
     !matches!(
       message,
@@ -1287,7 +1287,7 @@ impl App {
     )
   }
 
-  /// Empreinte de la file et du titre en cours : elle change quand `renderQueueView` aurait recréé les lignes.
+  /// Fingerprint of the queue and of the current track: it changes when `renderQueueView` would have recreated the rows.
   fn queue_signature(&self) -> u64 {
     use std::hash::{Hash, Hasher};
     let mut hasher = std::collections::hash_map::DefaultHasher::new();
@@ -1299,13 +1299,13 @@ impl App {
     hasher.finish()
   }
 
-  /// Voile des entrées : le fond uni de la page seulement, décidé d'après le halo de l'écran d'arrivée (`hero_url_on`) et non
-  /// d'après `visuals.hero_bg`, qui garde le halo de l'écran quitté jusqu'au prochain `sync_layers`.
+  /// Entry veil: only the plain page background, decided from the halo of the arriving screen (`hero_url_on`) and not
+  /// from `visuals.hero_bg`, which keeps the halo of the left screen until the next `sync_layers`.
   pub(crate) fn entry_plain(&self, screen: Screen) -> bool {
     !self.settings.visual.has_background() && self.hero_url_on(screen).is_none()
   }
 
-  /// Carte d'artiste des résultats réécrite par `fetchArtistCardForSearch`.
+  /// Results artist card rewritten by `fetchArtistCardForSearch`.
   pub(crate) fn entered_artist(&mut self) {
     if self.entry_motion.enabled && self.screen == Screen::Search {
       self.now = Instant::now();
@@ -1314,8 +1314,8 @@ impl App {
     }
   }
 
-  /// `showSettingsCategory` (`app.js:17555`) : la section de la catégorie perd `cat-hidden` et rejoue `settingsIn`, sauf si elle était déjà
-  /// affichée (la classe ne change pas, l'animation ne repart pas : ouverture de la fenêtre sur la dernière catégorie, `04-reglages`).
+  /// `showSettingsCategory` (`app.js:17555`): the category section loses `cat-hidden` and replays `settingsIn`, unless it was already
+  /// shown (the class does not change, the animation does not restart: opening the window on the last category, `04-reglages`).
   pub(crate) fn show_settings_category(&mut self, key: &str) {
     if self.settings.settings_cat == key {
       return;
@@ -1327,7 +1327,7 @@ impl App {
     key.clone_into(&mut self.settings.settings_cat);
   }
 
-  /// Boîte d'erreur de la recherche recréée par `stopM3SearchLoaderWithError` (`app.js:9982`).
+  /// Search error box recreated by `stopM3SearchLoaderWithError` (`app.js:9982`).
   pub(crate) fn entered_error(&mut self) {
     if self.entry_motion.enabled && self.screen == Screen::Search {
       self.now = Instant::now();
@@ -1336,7 +1336,7 @@ impl App {
     }
   }
 
-  /// Choix de playlist recréés à l'ouverture de la fenêtre (`app.js:13543`).
+  /// Playlist choices recreated when the window opens (`app.js:13543`).
   pub(crate) fn entered_picks(&mut self) {
     if self.entry_motion.enabled {
       self.now = Instant::now();
@@ -1344,7 +1344,7 @@ impl App {
     }
   }
 
-  /// Clic sur un onglet de la bibliothèque latérale : `renderSidebarLibraryFeed(true)` recrée les rangées sans `no-sb-anim` (`app.js:27577`).
+  /// Click on a sidebar library tab: `renderSidebarLibraryFeed(true)` recreates the rows without `no-sb-anim` (`app.js:27577`).
   pub(crate) fn entered_sidebar(&mut self) {
     if self.entry_motion.enabled {
       self.now = Instant::now();
@@ -1354,14 +1354,14 @@ impl App {
 
   fn show(&mut self, screen: Screen) -> Vec<Effect> {
     if self.view_motion.enabled || self.overlay_motion.enabled || self.artist_motion.enabled {
-      // Hors animation, `now` date de la dernière image : la vue part de l'instant réel.
+      // Outside animation, `now` dates from the last frame: the view starts from the real instant.
       self.now = Instant::now();
     }
     self.view_motion.navigate(self.screen, screen, self.now);
     self.queue_seen = None;
     self.ui.playlist_sort_open = false;
-    // `renderFavoritesView`, `renderHistoryView`, `renderLocalView`, `renderQueueView` et `renderTracks` des playlists recréent les lignes à chaque ouverture ;
-    // album et artiste les créent à l'arrivée des données (`entered_rows`).
+    // `renderFavoritesView`, `renderHistoryView`, `renderLocalView`, `renderQueueView` and the playlists' `renderTracks` recreate the rows on each opening;
+    // album and artist create them when the data arrives (`entered_rows`).
     if self.entry_motion.enabled
       && matches!(
         screen,
@@ -1374,7 +1374,7 @@ impl App {
     }
     self.overlay_motion.navigate(self.screen, screen, self.now);
     if screen == Screen::Artist && self.screen != Screen::Artist {
-      // `#view-artist` sort de `display: none` : le panneau affiché et le badge visible rejouent leur animation CSS.
+      // `#view-artist` leaves `display: none`: the shown panel and the visible badge replay their CSS animation.
       if self.entry_motion.enabled {
         self.entry_motion.plain = Some(self.entry_plain(screen));
       }
@@ -1396,10 +1396,10 @@ impl App {
     self.settings.theme_mode == ThemeMode::Auto && self.settings.native_theme.is_none()
   }
 
-  /// Images à afficher sur l'écran courant, les plus importantes d'abord.
+  /// Images to show on the current screen, most important first.
   #[must_use]
   pub fn wanted_images(&self) -> Vec<ImageKey> {
-    // Données de Riff en mémoire mais pas encore consenties : aucune requête d'image avant le choix.
+    // Riff data in memory but not yet consented: no image request before the choice.
     if self.import_waiting() {
       return Vec::new();
     }
@@ -1544,8 +1544,8 @@ impl App {
     wanted
   }
 
-  /// `checkCompactLayout` (`app.js:18246-18250`) : `body.mini` suit la largeur de la fenêtre (<= 520 px CSS), pas l'ordre
-  /// de passage en mode compact. Tant que la taille est inconnue, le mode compact de la fenêtre décide.
+  /// `checkCompactLayout` (`app.js:18246-18250`): `body.mini` follows the window width (<= 520 px CSS), not the order
+  /// of entering compact mode. While the size is unknown, the window's compact mode decides.
   #[must_use]
   pub fn compact_layout(&self) -> bool {
     self.window.layout_size().map_or_else(
@@ -1554,7 +1554,7 @@ impl App {
     )
   }
 
-  /// Vue de l'application. Les boutons lisent leur survol, leur appui et leurs ondes dans l'état de `ui.controls` à `self.now`.
+  /// Application view. The buttons read their hover, press and ripples from the `ui.controls` state at `self.now`.
   #[must_use]
   pub fn view(&self) -> Element<'_, Message> {
     crate::motion::with_view_scope(&self.ui.controls, self.now, || self.view_content())
@@ -1564,7 +1564,7 @@ impl App {
     if self.compact_layout() {
       return compact::view(self);
     }
-    // Écran d'import sans choix : seul cet écran existe, aucun contrôle de l'interface n'est atteignable.
+    // Import screen without a choice: only this screen exists, no interface control is reachable.
     if let Some(pending) = &self.import.pending {
       let frame = chrome::frame(
         import_screen::view(self, pending),
@@ -1648,8 +1648,8 @@ impl App {
     if let Some(history) = crate::screens::search_history::view(self) {
       layers = layers.push(history);
     }
-    // iced apparie les enfants d'une `Stack` par index : les calques conditionnels du dessous (minuteur lancé par un survol,
-    // visualiseur, fonds) décaleraient la fenêtre des réglages et recréeraient son état (défilement, survol, appui en cours).
+    // iced matches the children of a `Stack` by index: the conditional layers below (timer started by a hover,
+    // visualizer, backgrounds) would shift the settings window and recreate its state (scrolling, hover, ongoing press).
     let mut layers = Stack::new().width(Fill).height(Fill).push(layers);
     if self.screen == Screen::Settings || self.overlay_motion.settings_leaving(self.now) {
       layers = layers.push(crate::screens::settings::modal(self));
@@ -1699,7 +1699,7 @@ impl App {
     chrome::frame(layers.into(), self.window.is_maximized, Message::Chrome)
   }
 
-  /// Calque du splash de démarrage, au-dessus de tout (`z-index: 999999`, `styles.css:9695`). Couleur : l'accent des réglages.
+  /// Startup splash layer, above everything (`z-index: 999999`, `styles.css:9695`). Colour: the settings accent.
   fn splash_layer(&self) -> Option<Element<'_, Message>> {
     let splash = self.splash.as_ref()?;
     let accent = self
@@ -1711,7 +1711,7 @@ impl App {
     crate::splash::view(splash, self.now, accent)
   }
 
-  /// Image d'animation du splash : la première image lui donne son départ, la dernière le retire.
+  /// Splash animation image: the first frame gives it its start, the last one removes it.
   pub fn splash_frame(&mut self, at: Instant) {
     let Some(splash) = &mut self.splash else {
       return;
@@ -1723,7 +1723,7 @@ impl App {
   }
 }
 
-/// Minuterie de la notification montrée ; le toast spinner n'en a pas (`app.js:10474-10487`).
+/// Timer of the shown notification; the spinner toast has none (`app.js:10474-10487`).
 fn toast_timer(shown: Option<&toast::Toast>) -> Vec<Effect> {
   shown
     .filter(|toast| toast.kind != ToastKind::Spinner)
@@ -1736,7 +1736,7 @@ fn toast_timer(shown: Option<&toast::Toast>) -> Vec<Effect> {
     })
 }
 
-/// Minuteur d'animation, absent de la vue quand rien n'est animé. Un pixel : `Stack` et `Column` retirent un enfant de taille nulle.
+/// Animation timer, absent from the view when nothing is animated. One pixel: `Stack` and `Column` drop a zero-size child.
 pub(crate) fn ticker<'a>() -> Element<'a, Message> {
   canvas(Ticker {
     on_frame: Message::AnimationFrame,
@@ -1746,7 +1746,7 @@ pub(crate) fn ticker<'a>() -> Element<'a, Message> {
   .into()
 }
 
-/// Fond de `body` (`--md-sys-color-background`) et fond du bouton lecture (`--md-sys-color-primary`) du thème.
+/// Theme `body` background (`--md-sys-color-background`) and play button background (`--md-sys-color-primary`).
 #[must_use]
 pub fn theme_fade_targets(theme: &ActiveTheme) -> (Color, Color) {
   let primary = theme.scheme.primary;
@@ -1766,7 +1766,7 @@ fn surface_style(theme: &Theme) -> container::Style {
     .color(theme.extended_palette().background.base.text)
 }
 
-/// Position et durée remises à zéro pour un nouveau titre. Le périphérique reste.
+/// Position and duration reset to zero for a new track. The device stays.
 #[must_use]
 pub fn playback_reset(previous: &Playback) -> Playback {
   Playback {
@@ -1776,7 +1776,7 @@ pub fn playback_reset(previous: &Playback) -> Playback {
 }
 
 impl Playback {
-  /// Applique un événement du moteur. `Loaded` est réémis à chaque changement de périphérique : il ne touche pas à la position.
+  /// Applies an engine event. `Loaded` is re-emitted on each device change: it does not touch the position.
   pub(crate) fn apply(&mut self, event: AudioEvent) {
     match event {
       AudioEvent::Loaded {
@@ -1796,7 +1796,7 @@ impl Playback {
   }
 }
 
-/// Raccourcis internes (`runKeyboardShortcut`). Les touches d'un champ de saisie n'arrivent pas jusqu'ici.
+/// Internal shortcuts (`runKeyboardShortcut`). Keys from an input field do not reach here.
 fn shortcut(key: &keyboard::Key, modifiers: keyboard::Modifiers) -> Option<Message> {
   let player = |message| Some(Message::Player(message));
   let command = modifiers.control() || modifiers.command();
@@ -1834,7 +1834,7 @@ fn shortcut(key: &keyboard::Key, modifiers: keyboard::Modifiers) -> Option<Messa
   }
 }
 
-/// Tant que le bord est tenu : le curseur quitte le bord, le mouvement reste suivi.
+/// While the edge is held: the cursor leaves the edge, the movement stays tracked.
 fn sidebar_drag_event(
   event: Event,
   _status: event::Status,
@@ -1854,7 +1854,7 @@ fn sidebar_drag_event(
 fn window_event(event: Event, status: event::Status, id: window::Id) -> Option<Message> {
   let for_window = |message| Some(Message::ForWindow(id, Box::new(message)));
   match event {
-    // La répétition de l'espace ne bascule pas la lecture à chaque image du clavier.
+    // Repeated space does not toggle playback on each keyboard frame.
     Event::Keyboard(keyboard::Event::KeyPressed {
       key: keyboard::Key::Named(key::Named::Space),
       repeat: true,
@@ -1892,27 +1892,27 @@ fn window_event(event: Event, status: event::Status, id: window::Id) -> Option<M
   }
 }
 
-/// Arguments de lancement.
+/// Launch arguments.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct StartArgs {
-  /// `--dev` : écran de développement.
+  /// `--dev`: development screen.
   pub dev: bool,
-  /// `--tray` : lancement de la session Windows, la fenêtre principale reste cachée dans la zone de notification.
+  /// `--tray`: Windows session launch, the main window stays hidden in the tray.
   pub tray: bool,
-  /// `--t0 <ms> --startup-log <fichier>` : mesure le démarrage depuis l'instant donné (ms Unix), puis quitte.
+  /// `--t0 <ms> --startup-log <fichier>`: measures startup from the given instant (Unix ms), then exits.
   pub startup_probe: Option<(u128, PathBuf)>,
-  /// `--bench-scroll <fichier>` : défilement automatique de « Titres aimés », mesuré, puis quitte.
+  /// `--bench-scroll <fichier>`: automatic measured scrolling of "Liked tracks", then exits.
   pub bench_scroll: Option<PathBuf>,
-  /// `--latency-log <fichier>` : délai entre la demande d'un titre et sa première position.
+  /// `--latency-log <fichier>`: delay between the request for a track and its first position.
   pub latency_log: Option<PathBuf>,
-  /// Fichiers audio passés en argument : ouverts comme un dépôt de fichiers.
+  /// Audio files passed as arguments: opened like a file drop.
   pub files: Vec<PathBuf>,
-  /// `--scene` : mesure d'une scène, puis quitte.
+  /// `--scene`: measures a scene, then exits.
   pub scene: Option<SceneArgs>,
 }
 
 impl StartArgs {
-  /// Lit les arguments. Un argument inconnu est ignoré.
+  /// Reads the arguments. An unknown argument is ignored.
   #[must_use]
   pub fn parse(args: impl IntoIterator<Item = String>) -> Self {
     let mut parsed = Self::default();
@@ -1970,7 +1970,7 @@ impl StartupProbe {
   }
 }
 
-/// Application lancée : état, core et moteur.
+/// Running application: state, core and engine.
 pub struct Program {
   probe: Option<StartupProbe>,
   pub app: App,
@@ -1982,22 +1982,22 @@ pub struct Program {
   latency: Option<LatencyLog>,
   main_window: window::Id,
   mini_window: Option<window::Id>,
-  /// Agrandie ou plein écran d'une fenêtre née cachée (`--tray`), rendus à sa première apparition.
+  /// Enlarged or fullscreen state of a window born hidden (`--tray`), restored at its first appearance.
   deferred_mode: crate::window::DeferredMode,
   analyser_hidden: bool,
   scene_frames: Option<Arc<Mutex<SceneFrames>>>,
   scene_play_pending: bool,
   system: SystemSide,
-  /// Plugins Rhai actifs : aucun fil tant qu'aucun plugin n'est activé.
+  /// Active Rhai plugins: no thread while no plugin is enabled.
   plugin_host: riff_plugins::PluginHost,
   plugin_inbox: crate::plugins::PluginInbox,
-  /// Session réseau du jam : `None` hors jam.
+  /// Jam network session: `None` outside a jam.
   jam: Option<ProgramJam>,
-  /// Génération de la dernière session lancée : les événements d'une session finie sont ignorés.
+  /// Generation of the last launched session: events from a finished session are ignored.
   jam_generation: u64,
 }
 
-/// Session réseau du jam : commandes, boîte de réception, poignée de la tâche.
+/// Jam network session: commands, inbox, task handle.
 struct ProgramJam {
   generation: u64,
   commands: tokio::sync::mpsc::UnboundedSender<crate::jam::JamOut>,
@@ -2005,7 +2005,7 @@ struct ProgramJam {
   handle: iced::task::Handle,
 }
 
-/// Actions d'une scène, en secondes après le lancement : éditeur et synchro de bout en bout.
+/// Actions of a scene, in seconds after launch: editor and end-to-end sync.
 fn scene_steps(name: &str) -> Vec<(u64, LyricsMessage)> {
   let mut steps = Vec::new();
   if name.starts_with("editor") {
@@ -2026,7 +2026,7 @@ fn scene_steps(name: &str) -> Vec<(u64, LyricsMessage)> {
   steps
 }
 
-/// Réglages d'une scène : mêmes calques que `scripts/scenes/measure-scene.ps1` pour Riff.
+/// Settings of a scene: same layers as `scripts/scenes/measure-scene.ps1` for Riff.
 fn apply_scene(app: &mut App, name: &str, file: &std::path::Path) {
   let visual = &mut app.settings.visual;
   visual.m3_cover = false;
@@ -2080,7 +2080,7 @@ fn apply_scene(app: &mut App, name: &str, file: &std::path::Path) {
       visual.bar_viz_behind = false;
     }
     "editor" | "editor-save" | "sync" | "sync-save" => app.lyrics.panel_open = true,
-    // Page de réglages, ouverte sur une catégorie (`settings-banners`) ou sur une recherche (`settings-find-lyrics`).
+    // Settings page, opened on a category (`settings-banners`) or on a search (`settings-find-lyrics`).
     _ if name.starts_with("settings") => {
       app.screen = Screen::Settings;
       if let Some(query) = name.strip_prefix("settings-find-") {
@@ -2102,14 +2102,14 @@ fn apply_scene(app: &mut App, name: &str, file: &std::path::Path) {
 }
 
 impl Program {
-  /// Crée le core et le moteur, lit l'état de la fenêtre.
+  /// Creates the core and the engine, reads the window state.
   ///
   /// # Panics
-  /// Le fil de contrôle du moteur audio n'a pas démarré.
+  /// The audio engine control thread did not start.
   pub fn boot(args: &StartArgs, mut main_settings: window::Settings) -> (Self, Task<Message>) {
     let window_state = PersistedWindowState::read(&paths::window_state_path()).unwrap_or_default();
     let storage = LegacyStorage::open(&riff_core::adopt::import_storage_path());
-    // Premier lancement : l'offre d'import se décide AVANT tout `load_or_import`, qui écrirait les fichiers.
+    // First launch: the import offer is decided BEFORE any `load_or_import`, which would write the files.
     let startup = import_flow::startup_state(
       &settings::settings_path(),
       &user_data::user_data_path(),
@@ -2129,13 +2129,13 @@ impl Program {
       app = app.with_dev();
     }
     if let Some(id) = app.settings.native_theme.clone() {
-      // Lu avant la première image : pas de passage visible par le thème par défaut.
+      // Read before the first frame: no visible switch from the default theme.
       let loaded = file::load(&paths::themes_dir(), &id).map(Box::new);
       app.update(Message::ThemeFileLoaded(id, loaded));
     }
-    let (backend, audio_events) = Backend::new().expect("fil de contrôle audio");
+    let (backend, audio_events) = Backend::new().expect("audio control thread");
     app.lyrics.translation_enabled = backend.core.translation_enabled();
-    // Pas de lecture de l'analyseur tant qu'aucun visualiseur n'est visible : petite FFT (décision 5).
+    // No analyzer read while no visualizer is visible: small FFT (decision 5).
     backend.engine.set_analyser_hidden(true);
     let mut system = SystemSide::start(&app);
     let plan = boot_plan(
@@ -2167,7 +2167,7 @@ impl Program {
     if args.bench_scroll.is_none() && args.startup_probe.is_none() {
       app.visuals.warmup_frames = DRIVER_WARMUP_FRAMES;
     }
-    // Démarrage réel seulement : ni les scènes ni le banc de défilement, que le calque noir masquerait.
+    // Real startup only: neither the scenes nor the scroll bench, which the black layer would hide.
     if args.scene.is_none() && args.bench_scroll.is_none() {
       app.splash = plan.splash.then(crate::splash::Splash::default);
       app.view_motion.enabled = true;
@@ -2208,8 +2208,8 @@ impl Program {
         }));
       }
     }
-    // Reprise de la lecture : jamais pendant une mesure, qui n'écrit pas non plus l'état.
-    // Une seconde instance (mode multi-instance) démarre vide : une seule instance joue et écrit.
+    // Playback resume: never during a measurement, which does not write the state either.
+    // A second instance (multi-instance mode) starts empty: only one instance plays and writes.
     if args.scene.is_none()
       && args.bench_scroll.is_none()
       && args.startup_probe.is_none()
@@ -2220,7 +2220,7 @@ impl Program {
         && let Some(saved) =
           crate::resume::load(&riff_core::paths::resolve_data_dir(), &app.data.platform)
       {
-        // Des fichiers ouverts avec l'application remplacent la relance du titre.
+        // Files opened with the application replace the track restart.
         app.restore_playback(saved, args.files.is_empty());
         tasks.push(Task::future(async {
           tokio::time::sleep(crate::resume::START_FALLBACK).await;
@@ -2230,7 +2230,7 @@ impl Program {
     }
     let (plugin_sink, plugin_inbox) = crate::plugins::PluginInbox::new();
     let plugin_host = riff_plugins::PluginHost::with_sink(crate::plugins::state_dir(), plugin_sink);
-    // Plugins consentis : activés au lancement, hors du fil d'interface pour la lecture des fichiers.
+    // Consented plugins: enabled at launch, off the UI thread for file reading.
     tasks.push(Task::done(Message::Plugin(PluginMessage::Scan)));
     for path in &args.files {
       tasks.push(Task::done(Message::Ui(UiMessage::FileDropped(
@@ -2267,7 +2267,7 @@ impl Program {
     )
   }
 
-  /// Applique un message et lance ses effets.
+  /// Applies a message and starts its effects.
   pub fn update(&mut self, message: Message) -> Task<Message> {
     self.app.forget_gone_controls();
     if matches!(message, Message::ProbeFrame) {
@@ -2346,7 +2346,7 @@ impl Program {
     if plugin_message {
       self.sync_plugin_flags();
     }
-    // Sans plugin actif, `plugin_events` ne construit rien.
+    // Without an active plugin, `plugin_events` builds nothing.
     for event in self.app.plugin_events() {
       self.plugin_host.dispatch(&event);
     }
@@ -2354,7 +2354,7 @@ impl Program {
     for effect in effects {
       tasks.push(self.run_effect(effect));
     }
-    // Position exacte pour l'écriture de fin de session, sans écriture ici.
+    // Exact position for the end-of-session write, without writing here.
     if let Some(at) = tick
       && self.app.resume_live()
     {
@@ -2393,7 +2393,7 @@ impl Program {
     Task::batch(tasks)
   }
 
-  /// Pousse l'état au système (session média, Discord, paroles) et charge la pochette d'un nouveau titre.
+  /// Pushes the state to the system (media session, Discord, lyrics) and loads the cover of a new track.
   fn sync_system(&mut self) -> Task<Message> {
     self.system.sync_wallpaper(&self.app, &self.backend);
     let Some(url) = self.system.sync(&self.app) else {
@@ -2409,7 +2409,7 @@ impl Program {
     })
   }
 
-  /// Fermer la fenêtre principale la masque quand la zone de notification est active.
+  /// Closing the main window hides it when the tray is active.
   fn closes_to_tray(&self, message: &Message) -> bool {
     let main_close = match message {
       Message::ForWindow(id, inner) => {
@@ -2485,7 +2485,7 @@ impl Program {
     }
   }
 
-  /// Petite FFT quand aucun visualiseur n'est visible (décision 5).
+  /// Small FFT when no visualizer is visible (decision 5).
   fn sync_analyser(&mut self) {
     let hidden = !self.app.visualizer_visible();
     if hidden != self.analyser_hidden {
@@ -2494,7 +2494,7 @@ impl Program {
     }
   }
 
-  /// Une image du minuteur d'animation. Fenêtre réduite ou aucun visualiseur : l'analyseur n'est pas lu.
+  /// One animation timer frame. Window minimized or no visualizer: the analyzer is not read.
   fn animation_frame(&mut self, at: Instant) -> Task<Message> {
     self.app.now = at;
     self.app.sync_shape_loop(at);
@@ -2529,7 +2529,7 @@ impl Program {
     )
   }
 
-  /// Une image du défilement mesuré.
+  /// One frame of the measured scrolling.
   fn bench_frame(&mut self, at: Instant) -> Task<Message> {
     let Some(bench) = &mut self.scroll_bench else {
       return Task::none();
@@ -2545,7 +2545,7 @@ impl Program {
       ),
       None => {
         if let Err(err) = bench.write() {
-          tracing::warn!(error = %err, "écriture de la mesure de défilement");
+          tracing::warn!(error = %err, "writing the scroll measurement");
         }
         iced::exit()
       }
@@ -2571,13 +2571,13 @@ impl Program {
     }
   }
 
-  /// Drapeaux des plugins vus par `App` (pur) : actifs, tirage de mélange.
+  /// Plugin flags seen by `App` (pure): enabled, shuffle draw.
   fn sync_plugin_flags(&mut self) {
     self.app.plugins.active = self.plugin_host.is_active();
     self.app.plugins.picks = self.plugin_host.picks();
   }
 
-  /// Répond à la demande d'un plugin. La recherche passe par le core (`Backend::call`), avec échéance.
+  /// Answers a plugin request. Search goes through the core (`Backend::call`), with a deadline.
   fn plugin_call(&mut self, call: riff_plugins::HostCall) -> Task<Message> {
     let answer = self.app.answer_plugin(&call.plugin, &call.request);
     let (effects, search) = match answer {
@@ -2733,7 +2733,7 @@ impl Program {
       }
       Effect::JamSend(out) => {
         if let Some(jam) = &self.jam {
-          // Tâche déjà finie : la fin arrive par `TaskEnded`.
+          // Task already finished: the end arrives through `TaskEnded`.
           let _ = jam.commands.send(out);
         }
         Task::none()
@@ -2790,7 +2790,7 @@ impl Program {
           task
         }
       }
-      // Quitter le mode mini remet la fenêtre au niveau normal : le réglage « Always on top » reprend ensuite la main.
+      // Leaving mini mode puts the window back at normal level: the "Always on top" setting then takes over again.
       Effect::LeaveMiniWindow(..) => run(effect, &self.backend).chain(window::set_level(
         self.main_window,
         mini_level(main_on_top(self.app.settings.main_always_on_top, false)),
@@ -2813,7 +2813,7 @@ impl Program {
     self.app.view()
   }
 
-  /// La deuxième image part après la première image présentée : borne haute du premier contenu.
+  /// The second frame starts after the first frame is presented: upper bound of the first content.
   fn probe_frame(&mut self) -> Task<Message> {
     let Some(probe) = &mut self.probe else {
       return Task::none();
@@ -2823,7 +2823,7 @@ impl Program {
       return Task::none();
     }
     if let Err(err) = probe.record() {
-      tracing::warn!(error = %err, "écriture de la mesure de démarrage");
+      tracing::warn!(error = %err, "writing the startup measurement");
     }
     iced::exit()
   }
@@ -2833,7 +2833,7 @@ impl Program {
     self.app.theme.theme.clone()
   }
 
-  /// Échelle de l'interface (`devsize_ui_scale`).
+  /// UI scale (`devsize_ui_scale`).
   #[must_use]
   pub fn scale_factor(&self) -> f32 {
     self.app.scale_factor()
@@ -2877,13 +2877,13 @@ impl Program {
     } else {
       Subscription::none()
     };
-    // Le minuteur à 60 Hz est un widget (`widgets/ticker.rs`). Ici, seule la mesure de capacité suit l'écran.
+    // The 60 Hz timer is a widget (`widgets/ticker.rs`). Here, only the capacity measurement follows the screen.
     let animation = if self.app.visuals.unthrottled && self.app.animation_needed() {
       window::frames().map(Message::AnimationFrame)
     } else {
       Subscription::none()
     };
-    // `resetTvIdleTimer` : une vérification par seconde tant que la vue plein écran est active.
+    // `resetTvIdleTimer`: one check per second while the fullscreen view is active.
     let tvk_idle = if self.app.lyrics.tvk_open && !self.app.lyrics.tvk_idle {
       iced::time::every(Duration::from_secs(1)).map(|_| {
         Message::Lyrics(LyricsMessage::Tvk(
@@ -2930,7 +2930,7 @@ impl Program {
   }
 }
 
-/// Événement de la fenêtre des mini-paroles.
+/// Mini lyrics window event.
 fn mini_message(event: Message) -> Option<Message> {
   let message = match event {
     Message::WindowMoved(position) if position.x > chrome::MINIMIZED_POSITION => {
@@ -2943,22 +2943,22 @@ fn mini_message(event: Message) -> Option<Message> {
   Some(Message::Lyrics(message))
 }
 
-/// Niveau voulu de la fenêtre principale : le mode compact la garde au premier plan quel que soit le réglage.
+/// Wanted main window level: the compact mode keeps it in the foreground whatever the setting.
 const fn main_on_top(setting: bool, compact: bool) -> bool {
   setting || compact
 }
 
-/// Décisions de `Program::boot` qui dépendent du lancement `--tray`.
+/// `Program::boot` decisions that depend on the `--tray` launch.
 struct BootPlan {
   start_hidden: bool,
   deferred: crate::window::DeferredMode,
-  /// Ouvrir la fenêtre de mini-paroles dès le lancement.
+  /// Open the mini lyrics window at launch.
   open_mini: bool,
-  /// Jouer le splash : caché, il se jouerait sans personne et réveillerait l'animation.
+  /// Play the splash: hidden, it would play for nobody and wake the animation.
   splash: bool,
 }
 
-/// Sans choix de l'écran d'import, pas de mini-paroles : elles viendraient de réglages pas encore acceptés (`mini_wanted`).
+/// Without a choice on the import screen, no mini lyrics: they would come from settings not yet accepted (`mini_wanted`).
 fn boot_plan(
   tray_arg: bool,
   tray_expected: bool,
@@ -2979,7 +2979,7 @@ fn boot_plan(
   }
 }
 
-/// Une fenêtre née cachée n'est ni agrandie ni en plein écran : à la fermeture, les états mis de côté comptent.
+/// A window born hidden is neither enlarged nor fullscreen: at close, the states set aside count.
 fn with_deferred_close_state(deferred: crate::window::DeferredMode, message: Message) -> Message {
   match message {
     Message::CloseStateKnown {
@@ -2993,7 +2993,7 @@ fn with_deferred_close_state(deferred: crate::window::DeferredMode, message: Mes
   }
 }
 
-/// Niveau de fenêtre d'après un réglage « au premier plan » (fenêtre principale ou paroles mini).
+/// Window level from an "on top" setting (main window or mini lyrics).
 const fn mini_level(on_top: bool) -> window::Level {
   if on_top {
     window::Level::AlwaysOnTop
@@ -3002,7 +3002,7 @@ const fn mini_level(on_top: bool) -> window::Level {
   }
 }
 
-/// Fenêtre des mini-paroles (décision 6) : sans bordure, position et taille retrouvées.
+/// Mini lyrics window (decision 6): borderless, position and size restored.
 fn mini_settings(saved: MiniWindow) -> window::Settings {
   window::Settings {
     size: Size::new(saved.width, saved.height),
@@ -3019,7 +3019,7 @@ fn i18n_cache_dir() -> PathBuf {
   paths::resolve_data_dir().join(i18n::CACHE_DIR)
 }
 
-/// Charge une langue. La traduction réseau ne part que si `translationEnabled` vaut `true` dans `config.json`.
+/// Loads a language. Network translation is sent only if `translationEnabled` is `true` in `config.json`.
 async fn load_language(backend: Arc<Backend>, lang: String) -> Arc<I18n> {
   let cache = i18n_cache_dir();
   let loaded = I18n::load(&lang, &cache);
@@ -3033,7 +3033,7 @@ async fn load_language(backend: Arc<Backend>, lang: String) -> Arc<I18n> {
   {
     Ok(_) => Arc::new(I18n::load(&lang, &cache)),
     Err(err) => {
-      tracing::warn!(error = %err, "traduction de l'interface");
+      tracing::warn!(error = %err, "interface translation");
       Arc::new(loaded)
     }
   }
@@ -3054,11 +3054,11 @@ async fn dev_search(
     .map_err(|err| err.to_string())?
   {
     Reply::Json { status: 200, body } => Ok(dev::rows_from_search(&body)),
-    other => Err(format!("réponse {}", other.status())),
+    other => Err(format!("HTTP {}", other.status())),
   }
 }
 
-/// Fichier source d'un téléchargement avec rendu : fichier local, ou audio brut demandé au core.
+/// Source file of a download with rendering: local file, or raw audio requested from the core.
 async fn raw_source(
   backend: &Backend,
   track: &Track,
@@ -3085,7 +3085,7 @@ async fn raw_source(
     .await
     .map_err(|err| err.to_string())?;
   let Reply::Json { body, .. } = reply else {
-    return Err("réponse inattendue".to_string());
+    return Err("unexpected response".to_string());
   };
   if body["success"].as_bool() != Some(true) {
     return Err(
@@ -3104,7 +3104,7 @@ async fn raw_source(
   ))
 }
 
-/// Onde d'un titre pour la découpe, calculée hors du fil d'interface.
+/// Waveform of a track for the cut, computed off the UI thread.
 async fn load_wave(backend: Arc<Backend>, track: Track) -> Result<download_ui::WaveData, String> {
   let (path, temporary) = raw_source(&backend, &track, None).await?;
   let decoded = tokio::task::spawn_blocking(move || {
@@ -3123,7 +3123,7 @@ async fn load_wave(backend: Arc<Backend>, track: Track) -> Result<download_ui::W
   })
 }
 
-/// Rendu hors ligne de l'audio avec effets, écrit dans un WAV temporaire.
+/// Offline audio render with effects, written to a temporary WAV.
 fn render_to_wav(
   source: PathBuf,
   temporary: bool,
@@ -3176,7 +3176,7 @@ async fn perform_download(
         .await
         .map_err(|err| err.to_string())?;
       let Reply::Json { body, .. } = reply else {
-        return Err("réponse inattendue".to_string());
+        return Err("unexpected response".to_string());
       };
       if body["success"].as_bool() == Some(true) {
         Ok(body["filename"].as_str().unwrap_or("").to_string())
@@ -3221,7 +3221,7 @@ fn run_download(backend: Arc<Backend>, job: download_ui::DownloadJob) -> Task<Me
   })
 }
 
-/// Lit une pochette par le core : URL locale telle quelle, URL distante par `/api/image-proxy`.
+/// Reads a cover through the core: local URL as is, remote URL through `/api/image-proxy`.
 async fn fetch_cover(backend: &Backend, url: &str) -> Result<Vec<u8>, String> {
   let local = if url.starts_with(LOCAL_BASE_URL) {
     url.to_string()
@@ -3253,7 +3253,7 @@ fn tracks_from(value: &Value) -> Vec<Track> {
     .unwrap_or_default()
 }
 
-/// Appelle le core et renvoie sa réponse JSON.
+/// Calls the core and returns its JSON response.
 fn core_json(
   backend: Arc<Backend>,
   tag: ReplyTag,
@@ -3267,14 +3267,14 @@ fn core_json(
       .await
     {
       Ok(Reply::Json { body, .. }) => Ok(body),
-      Ok(other) => Err(format!("réponse {}", other.status())),
+      Ok(other) => Err(format!("HTTP {}", other.status())),
       Err(err) => Err(err.to_string()),
     };
     Message::Ui(UiMessage::Reply(tag, result))
   })
 }
 
-/// `buildAutoplayCandidates` : titres des artistes de la file, puis recommandations.
+/// `buildAutoplayCandidates`: tracks by the artists of the queue, then recommendations.
 async fn autoplay_candidates(
   backend: Arc<Backend>,
   artists: Vec<String>,
@@ -3324,13 +3324,13 @@ async fn autoplay_candidates(
 
 const AUDIO_FILTER: &[&str] = &["mp3", "m4a", "flac", "wav", "ogg", "opus", "aac", "webm"];
 
-/// Sélecteur natif attaché à la fenêtre.
+/// Native picker attached to the window.
 fn pick_dialog() -> Task<rfd::AsyncFileDialog> {
   window::oldest()
     .and_then(|id| window::run(id, |window| rfd::AsyncFileDialog::new().set_parent(&window)))
 }
 
-/// Retient quel widget avait le focus avant d'ouvrir une superposition.
+/// Remembers which widget had focus before opening an overlay.
 fn save_focus_task() -> Task<Message> {
   let (operation, slot) = crate::widgets::focus::focused_ordinal();
   operate(operation).discard().chain(Task::future(async move {
@@ -3347,18 +3347,18 @@ fn cover_message(bytes: Result<Vec<u8>, String>) -> Message {
   }
 }
 
-/// Une opération de widget ne demande pas d'image à `iced_winit` : le message qui suit fait apparaître l'anneau de focus.
+/// A widget operation does not request a frame from `iced_winit`: the following message shows the focus ring.
 fn focus_task(focus: impl Operation<()> + 'static) -> Task<Message> {
   operate(focus).discard().chain(Task::done(Message::NoOp))
 }
 
-/// Opération de focus limitée à la superposition ouverte.
+/// Focus operation limited to the open overlay.
 fn scoped_focus(focus: impl Operation<()> + 'static) -> Task<Message> {
   focus_task(operation::scope(OVERLAY_ID.into(), focus))
 }
 
 fn run(effect: Effect, backend: &Arc<Backend>) -> Task<Message> {
-  // La fenêtre principale est toujours la plus ancienne : les mini-paroles ne reçoivent pas ces actions.
+  // The main window is always the oldest: the mini lyrics do not receive these actions.
   let latest = window::oldest();
   match effect {
     Effect::LyricsScroll(y) => iced::widget::operation::scroll_to(
@@ -3520,11 +3520,11 @@ fn run(effect: Effect, backend: &Arc<Backend>) -> Task<Message> {
     }),
     Effect::SaveWindowAndExit(state, data) => {
       if let Err(err) = state.write(&paths::window_state_path()) {
-        tracing::warn!(error = %err, "écriture de window-state.json");
+        tracing::warn!(error = %err, "writing window-state.json");
       }
       if let Some(data) = data {
         if let Err(err) = data.save(&user_data::user_data_path()) {
-          tracing::warn!(error = %err, "écriture de user-data.json");
+          tracing::warn!(error = %err, "writing user-data.json");
         }
         crate::resume::flush();
       }
@@ -3541,19 +3541,19 @@ fn run(effect: Effect, backend: &Arc<Backend>) -> Task<Message> {
           core.auth.secrets.as_ref(),
           riff_core::util::now_millis() as i64,
         );
-        // Clé d'API Last.fm : reprise seulement si la config du core n'en a pas.
+        // Last.fm API key: taken over only if the core config has none.
         if let Some(key) = &outcome.lastfm_api_key
           && let Some(merged) = import_flow::with_lastfm_key(&config::read_config(), key)
           && let Err(err) = config::write_config(&merged)
         {
-          tracing::warn!(error = %err, "écriture de config.json");
+          tracing::warn!(error = %err, "writing config.json");
         }
         outcome
       }))
       .map(|result| match result {
         Ok(outcome) => Message::Import(ImportMessage::Done(Box::new(outcome))),
         Err(err) => {
-          tracing::warn!(error = %err, "import depuis Riff");
+          tracing::warn!(error = %err, "import from Riff");
           Message::Import(ImportMessage::Failed)
         }
       })
@@ -3571,7 +3571,7 @@ fn run(effect: Effect, backend: &Arc<Backend>) -> Task<Message> {
           if SETTINGS_GEN.load(std::sync::atomic::Ordering::Relaxed) == generation
             && let Err(err) = settings.save(&settings::settings_path())
           {
-            tracing::warn!(error = %err, "écriture de native-settings.json");
+            tracing::warn!(error = %err, "writing native-settings.json");
           }
         })
         .await;
@@ -3588,7 +3588,7 @@ fn run(effect: Effect, backend: &Arc<Backend>) -> Task<Message> {
         Message::NoOp
       }
       Err(err) => {
-        tracing::warn!(error = %err, "extraction de la couleur");
+        tracing::warn!(error = %err, "colour extraction");
         Message::NoOp
       }
     }),
@@ -3689,7 +3689,7 @@ fn run(effect: Effect, backend: &Arc<Backend>) -> Task<Message> {
           .call("/api/state", HashMap::new(), Some(body.into()))
           .await
         {
-          tracing::warn!(error = %err, "publication de l'état");
+          tracing::warn!(error = %err, "publishing state");
         }
         Message::NoOp
       })
@@ -3776,7 +3776,7 @@ fn run(effect: Effect, backend: &Arc<Backend>) -> Task<Message> {
           let mut config = riff_core::config::read_config();
           config["lastfmApiKey"] = Value::String(key);
           if let Err(err) = riff_core::config::write_config(&config) {
-            tracing::warn!(error = %err, "écriture de config.json");
+            tracing::warn!(error = %err, "writing config.json");
           }
         }
         if !secret.is_empty()
@@ -3785,7 +3785,7 @@ fn run(effect: Effect, backend: &Arc<Backend>) -> Task<Message> {
             .secrets
             .set(riff_core::secrets::SecretName::LastfmApiSecret, &secret)
         {
-          tracing::warn!(error = %err, "enregistrement du secret Last.fm");
+          tracing::warn!(error = %err, "saving the Last.fm secret");
           return Message::Manage(ManageMessage::LastfmVaultFailed(LastfmVaultItem::ApiSecret));
         }
         Message::NoOp
@@ -3800,7 +3800,7 @@ fn run(effect: Effect, backend: &Arc<Backend>) -> Task<Message> {
         None => backend.core.auth.secrets.delete(LastfmSession),
       };
       if let Err(err) = result {
-        tracing::warn!(error = %err, "session Last.fm dans le coffre");
+        tracing::warn!(error = %err, "Last.fm session in the vault");
         if saving {
           return Task::done(Message::Manage(ManageMessage::LastfmVaultFailed(
             LastfmVaultItem::Session,
@@ -3826,7 +3826,7 @@ fn run(effect: Effect, backend: &Arc<Backend>) -> Task<Message> {
     }),
     Effect::DeleteCookies => {
       if !riff_core::services::ytdlp::delete_cookies() {
-        tracing::warn!("suppression de yt-cookies.txt impossible");
+        tracing::warn!("cannot delete yt-cookies.txt");
       }
       Task::none()
     }
@@ -3981,7 +3981,7 @@ fn run(effect: Effect, backend: &Arc<Backend>) -> Task<Message> {
           .call("/api/state", HashMap::new(), Some(state.to_string().into()))
           .await
         {
-          tracing::warn!(error = %err, "publication de l'état");
+          tracing::warn!(error = %err, "publishing state");
         }
         Message::NoOp
       })
@@ -4019,7 +4019,7 @@ fn run(effect: Effect, backend: &Arc<Backend>) -> Task<Message> {
     }),
     Effect::WriteUserData(data) => Task::future(tokio::task::spawn_blocking(move || {
       if let Err(err) = data.save(&user_data::user_data_path()) {
-        tracing::warn!(error = %err, "écriture de user-data.json");
+        tracing::warn!(error = %err, "writing user-data.json");
       }
     }))
     .discard(),
@@ -4197,7 +4197,7 @@ fn run(effect: Effect, backend: &Arc<Backend>) -> Task<Message> {
       ))))
     }),
     Effect::CheckUpdate => Task::future(updates::check_latest()).map(Message::UpdateChecked),
-    // Après `Launched`, l'application se ferme (chemin de `Quitter`) pour que l'installeur remplace le binaire.
+    // After `Launched`, the application closes (`Quit` path) so the installer replaces the binary.
     Effect::InstallUpdate(release) => {
       Task::stream(update_install::run(release).flat_map(|event| {
         let launched = event == update_install::InstallEvent::Launched;
@@ -4293,7 +4293,7 @@ mod tests {
   use crate::theme::{ThemeSource, contrast};
   use crate::widgets::menu::MenuItem;
 
-  /// Message d'un raccourci, sans l'enveloppe `Shortcut` des lettres.
+  /// Message of a shortcut, without the `Shortcut` wrapper of letters.
   fn pressed(key: keyboard::Key, modifiers: keyboard::Modifiers) -> Option<Message> {
     match shortcut(&key, modifiers) {
       Some(Message::Shortcut(message)) => Some(*message),
@@ -4301,7 +4301,7 @@ mod tests {
     }
   }
 
-  /// État touché par les six lettres.
+  /// State touched by the six letters.
   fn letter_state(app: &App) -> String {
     format!(
       "{} {} {} {} {} {}",
@@ -4374,7 +4374,7 @@ mod tests {
       let effects = app.update(message);
       assert!(
         letter_state(&app) != before || !effects.is_empty(),
-        "{key} sans effet"
+        "{key} has no effect"
       );
     }
   }
@@ -4397,8 +4397,8 @@ mod tests {
         let before = letter_state(&app);
         let message = shortcut(&letter(key), M::empty()).expect(key);
         let effects = app.update(message);
-        assert_eq!(letter_state(&app), before, "{key} sous une boîte");
-        assert!(effects.is_empty(), "{key} sous une boîte : {effects:?}");
+        assert_eq!(letter_state(&app), before, "{key} under a dialog");
+        assert!(effects.is_empty(), "{key} under a dialog: {effects:?}");
       }
     }
   }
@@ -4421,7 +4421,7 @@ mod tests {
     let mut app = app_playing();
     app.update(Message::OpenDialog(sample_dialog(), None));
     app.update(Message::Escape);
-    assert!(app.dialog.is_none(), "Échap ferme toujours la boîte");
+    assert!(app.dialog.is_none(), "Escape always closes the dialog");
   }
 
   fn named(key: key::Named) -> keyboard::Key {
@@ -4449,7 +4449,7 @@ mod tests {
     apply_scene(&mut app, "settings", std::path::Path::new("scene.mp3"));
     assert_eq!(
       app.settings.settings_cat, "banners",
-      "sans catégorie, celle enregistrée reste"
+      "without category, the saved one stays"
     );
     apply_scene(
       &mut app,
@@ -4544,11 +4544,11 @@ mod tests {
           window::Id::unique()
         )
         .is_none(),
-        "{key} dans un champ"
+        "{key} in a field"
       );
       assert!(
         window_event(key_event(key), event::Status::Ignored, window::Id::unique()).is_some(),
-        "{key} hors champ"
+        "{key} outside a field"
       );
     }
   }
@@ -4630,7 +4630,7 @@ mod tests {
     ));
     assert!(
       mini_message(Message::WindowMoved(Point::new(-32000.0, -32000.0))).is_none(),
-      "fenêtre réduite"
+      "reduced window"
     );
     assert!(mini_message(Message::WindowRescaled(2.0)).is_none());
   }
@@ -4932,7 +4932,7 @@ mod tests {
       )),
       Vec::new()
     );
-    // La fin de durée lance la sortie ; la suivante n'apparaît qu'une fois la sortie finie (200 ms).
+    // The duration end starts the exit; the next one appears only once the exit is done (200 ms).
     assert_eq!(app.update(Message::ToastExpired(first.id)), Vec::new());
     assert_eq!(app.toasts.active.as_ref().map(|t| t.id), Some(first.id));
     let left = app.now;
@@ -4977,7 +4977,7 @@ mod tests {
       app.update(Message::ToastHover(toast.id, true, at(1000))),
       Vec::new()
     );
-    // La minuterie de départ arrive pendant le survol : la notification reste.
+    // The start timer fires during the hover: the notification stays.
     app.update(Message::ToastTimeout(toast.id, toast.timer_gen, at(3000)));
     assert_eq!(app.toasts.active.as_ref().unwrap().leaving_at, None);
     let effects = app.update(Message::ToastHover(toast.id, false, at(10_000)));
@@ -5011,7 +5011,7 @@ mod tests {
     app.update(Message::ToastHover(toast.id, true, app.now));
     assert!(
       !app.animation_needed(),
-      "survolée et posée : le banc d'images s'arrête"
+      "hovered and set: the frame bench stops"
     );
     app.update(Message::ToastHover(toast.id, false, app.now));
     let generation = app.toasts.active.as_ref().unwrap().timer_gen;
@@ -5039,7 +5039,7 @@ mod tests {
     let shown = app.toasts.active.as_ref().and_then(|t| t.shown_at).unwrap();
     assert!(app.animation_needed());
     app.now = shown + Duration::from_millis(340);
-    assert!(!app.animation_needed(), "posée : l'abonnement s'arrête");
+    assert!(!app.animation_needed(), "set: the subscription stops");
     let id = app.toasts.active.as_ref().map(|t| t.id).unwrap();
     app.update(Message::ToastExpired(id));
     assert!(app.animation_needed(), "sortie en cours");
@@ -5230,10 +5230,7 @@ mod tests {
     app.update(Message::SetLanguage("ru".into()));
     app.update(Message::LanguageLoaded(Arc::new(I18n::load("ru", &cache))));
     assert_eq!(app.i18n.t("Settings"), "Настройки");
-    assert_eq!(
-      app.i18n.t("Pas dans le dictionnaire"),
-      "Pas dans le dictionnaire"
-    );
+    assert_eq!(app.i18n.t("Not in the dictionary"), "Not in the dictionary");
   }
 
   #[test]
@@ -5259,7 +5256,7 @@ mod tests {
   fn default_theme_comes_from_the_accent() {
     let app = app();
     assert_eq!(app.theme.source, ThemeSource::Accent);
-    // Riff vierge : accent `#5247d1`, `hslToHex(245, 51, 75)` (`app.js:1261`), calculé et non mesuré.
+    // Blank Riff: accent `#5247d1`, `hslToHex(245, 51, 75)` (`app.js:1261`), computed and not measured.
     assert_eq!(app.theme.scheme.primary, Rgb::new(164, 159, 224));
   }
 
@@ -5303,7 +5300,7 @@ mod tests {
   #[test]
   fn a_new_cover_fades_the_play_button_and_the_background() {
     let mut app = app();
-    // Le fond ne suit la couleur que sous `intensity_bg` ; sinon il reste le gris du thème sombre.
+    // The background follows the colour only under `intensity_bg`; otherwise it stays the dark theme grey.
     app.settings.intensity_bg = true;
     app.update(Message::SetThemeMode(ThemeMode::Auto));
     let (body, play) = theme_fade_targets(&app.theme);
@@ -5314,17 +5311,17 @@ mod tests {
     let (body, play) = theme_fade_targets(&app.theme);
     assert_ne!((body, play), (body_before, play_before));
     let start = app.now;
-    assert_eq!(app.theme_fade.play.value(start), play_before, "départ");
+    assert_eq!(app.theme_fade.play.value(start), play_before, "start");
     assert_eq!(app.theme_fade.body.value(start), body_before);
     assert!(app.animation_needed());
-    // 150 ms `ease` pour le bouton, 400 ms pour le fond.
+    // 150 ms `ease` for the button, 400 ms for the background.
     app.now = start + Duration::from_millis(150);
     assert_eq!(app.theme_fade.play.value(app.now), play);
     assert_ne!(app.theme_fade.body.value(app.now), body);
     app.now = start + Duration::from_millis(400);
     assert_eq!(app.theme_fade.body.value(app.now), body);
-    assert!(!app.animation_needed(), "posée : l'abonnement s'arrête");
-    // Un message sans changement de thème ne relance rien.
+    assert!(!app.animation_needed(), "set: the subscription stops");
+    // A message without theme change restarts nothing.
     app.update(Message::CoverColor(Rgb::new(0x80, 0x20, 0x20)));
     assert!(!app.theme_fade.running(app.now));
   }
@@ -5446,7 +5443,7 @@ mod tests {
     assert_eq!(app.update, updates::UpdateState::Checking);
     assert!(
       app.update(Message::UpdateCheck).is_empty(),
-      "pas de seconde requête pendant la première"
+      "no second request during the first"
     );
   }
 
@@ -5468,7 +5465,7 @@ mod tests {
     );
   }
 
-  /// `checkCompactLayout` (`app.js:18246-18259`) : la mise en page suit la largeur reçue (<= 520 px CSS), pas l'ordre de passage.
+  /// `checkCompactLayout` (`app.js:18246-18259`): the layout follows the received width (<= 520 px CSS), not the order of entry.
   #[test]
   fn the_compact_layout_follows_the_window_width_like_riff() {
     let mut app = app();
@@ -5477,18 +5474,18 @@ mod tests {
     app.update(Message::ToggleMiniMode);
     assert!(
       !app.compact_layout(),
-      "la fenêtre garde 1920 px jusqu'à la nouvelle taille"
+      "the window keeps 1920 px until the new size"
     );
     width(&mut app, 380.0);
     assert!(app.compact_layout());
-    // Fenêtre compacte élargie : 520 px CSS = 491,4 px logiques.
+    // Compact window widened: 520 px CSS = 491.4 logical px.
     width(&mut app, 600.0);
     assert!(app.window.mini.is_some() && !app.compact_layout());
     width(&mut app, 491.0);
     assert!(app.compact_layout());
     width(&mut app, 492.0);
     assert!(!app.compact_layout());
-    // Sortie : la mise en page compacte reste tant que la fenêtre n'a pas repris sa taille.
+    // Exit: the compact layout stays until the window has resumed its size.
     width(&mut app, 380.0);
     app.update(Message::ToggleMiniMode);
     assert!(app.window.mini.is_none() && app.compact_layout());
@@ -5496,7 +5493,7 @@ mod tests {
     assert!(!app.compact_layout());
   }
 
-  /// Windows envoie `Resized` en 0x0 à la réduction (WM_SIZE sans filtre) : la mise en page ne change pas, comme `innerWidth` de Chromium.
+  /// Windows sends `Resized` as 0x0 on minimize (unfiltered WM_SIZE): the layout does not change, like Chromium's `innerWidth`.
   #[test]
   fn the_compact_layout_ignores_a_zero_sized_window_while_minimized() {
     let mut app = app();
@@ -5543,7 +5540,7 @@ mod tests {
       )]
     );
     assert!(app.window.mini_lyrics);
-    // Les paroles restent demandées à la sortie, et la fenêtre les retrouve à la rentrée (`app.js:18265`).
+    // The lyrics stay requested on exit, and the window finds them again on return (`app.js:18265`).
     app.update(Message::ToggleMiniMode);
     let effects = app.update(Message::ToggleMiniMode);
     assert_eq!(
@@ -5599,7 +5596,7 @@ mod tests {
     let mut app = app();
     assert!(
       app.update(Message::UpdateInstall).is_empty(),
-      "rien d'offert"
+      "nothing offered"
     );
     assert_eq!(app.install, update_install::InstallState::Idle);
     app.update(Message::UpdateChecked(Ok(available())));
@@ -5609,10 +5606,10 @@ mod tests {
       assert_eq!(app.install, update_install::InstallState::Downloading(0));
       assert!(
         app.update(Message::UpdateInstall).is_empty(),
-        "pas de second téléchargement pendant le premier"
+        "no second download during the first"
       );
     } else {
-      assert!(effects.is_empty(), "Linux et macOS : page de la release");
+      assert!(effects.is_empty(), "Linux and macOS: release page");
       assert_eq!(app.install, update_install::InstallState::Idle);
     }
     app.settings.update_check = false;
@@ -5632,7 +5629,7 @@ mod tests {
       InstallError::Verify(VerifyError::SignatureMissing),
     )));
     let InstallState::Failed(message) = &app.install else {
-      panic!("échec attendu")
+      panic!("expected failure")
     };
     assert!(message.contains("nothing was run"));
     app.update(Message::UpdateInstallEvent(InstallEvent::Launched));
@@ -5673,7 +5670,7 @@ mod tests {
     );
   }
 
-  /// Décalage vertical de chaque liste défilante de la vue, dans l'ordre de l'arbre.
+  /// Vertical offset of each scrolling list of the view, in tree order.
   struct ScrollOffsets(Vec<f32>);
 
   impl iced::advanced::widget::Operation for ScrollOffsets {
@@ -5693,8 +5690,8 @@ mod tests {
     }
   }
 
-  /// Bug des réglages : le minuteur d'animation (`ticker`) entrait dans la pile racine avant la fenêtre des réglages. Un survol
-  /// lance une transition, le minuteur apparaît, la fenêtre change d'index et iced recrée tout son état (défilement, survol, appui).
+  /// Settings bug: the animation timer (`ticker`) entered the root stack before the settings window. A hover
+  /// starts a transition, the timer appears, the window changes index and iced recreates its whole state (scrolling, hover, press).
   #[test]
   fn the_settings_window_keeps_its_scroll_when_the_animation_ticker_toggles() {
     use iced::advanced::renderer::Headless;
@@ -5703,14 +5700,14 @@ mod tests {
     app.screen = Screen::Settings;
     app.splash = None;
     app.visuals.warmup_frames = 0;
-    assert!(!app.main_ticker(), "aucune animation au départ");
+    assert!(!app.main_ticker(), "no animation at the start");
     let mut renderer = iced_test::futures::futures::executor::block_on(iced::Renderer::new(
       iced::Font::DEFAULT,
       iced::Pixels(16.0),
       None,
     ))
-    .expect("moteur de rendu de test");
-    // Dans le volet de droite de la fenêtre centrée, à droite de la navigation.
+    .expect("test render engine");
+    // In the right pane of the centered window, right of the navigation.
     let cursor = iced::mouse::Cursor::Available(Point::new(
       DEFAULT_WINDOW.width / 2.0 + 150.0,
       DEFAULT_WINDOW.height / 2.0,
@@ -5735,11 +5732,11 @@ mod tests {
     let scrolled = offsets(&mut ui, &renderer);
     assert!(
       scrolled.iter().any(|y| *y != 0.0),
-      "le volet a défilé : {scrolled:?}"
+      "the pane scrolled: {scrolled:?}"
     );
     let cache = ui.into_cache();
     app.visuals.warmup_frames = 1;
-    assert!(app.main_ticker(), "une animation tourne");
+    assert!(app.main_ticker(), "an animation is running");
     let mut ui = UserInterface::build(app.view(), DEFAULT_WINDOW, cache, &mut renderer);
     assert_eq!(offsets(&mut ui, &renderer), scrolled);
   }

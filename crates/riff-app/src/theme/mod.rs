@@ -1,4 +1,4 @@
-//! Thèmes Material Design 3.
+//! Material Design 3 themes.
 
 pub mod contrast;
 pub mod cover;
@@ -14,14 +14,14 @@ use iced::Theme;
 use material_colors::color::Rgb;
 use material_colors::scheme::Scheme;
 
-/// Origine du schéma actif.
+/// Origin of the active scheme.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ThemeSource {
-  /// Couleur d'accent des réglages, `#5247D1` par défaut.
+  /// Settings accent colour, `#5247D1` by default.
   Accent,
-  /// Couleur dominante de la pochette du titre en cours.
+  /// Dominant colour of the current track's cover.
   Cover(Rgb),
-  /// Fichier de thème natif, par identifiant.
+  /// Native theme file, by identifier.
   File(String),
 }
 
@@ -35,7 +35,7 @@ fn style_of(settings: &NativeSettings) -> scheme::ThemeStyle {
   }
 }
 
-/// Thème appliqué à l'interface.
+/// Theme applied to the UI.
 #[derive(Debug, Clone)]
 pub struct ActiveTheme {
   pub source: ThemeSource,
@@ -65,7 +65,7 @@ impl ActiveTheme {
     }
   }
 
-  /// Thème de la couleur d'accent des réglages.
+  /// Theme of the settings accent colour.
   #[must_use]
   pub fn from_accent(settings: &NativeSettings) -> Self {
     let dark = settings.theme_mode != ThemeMode::Light;
@@ -83,7 +83,7 @@ impl ActiveTheme {
     )
   }
 
-  /// Thème de la pochette, sur une base sombre comme « Auto (album) » dans Riff.
+  /// Cover theme, on a dark base like `Auto (album)` in Riff.
   #[must_use]
   pub fn from_cover(source: Rgb, settings: &NativeSettings) -> Self {
     let style = style_of(settings);
@@ -96,7 +96,7 @@ impl ActiveTheme {
     )
   }
 
-  /// Thème d'un fichier validé.
+  /// Theme of a validated file.
   #[must_use]
   pub fn from_file(id: String, loaded: LoadedTheme) -> Self {
     Self::new(

@@ -1,4 +1,4 @@
-//! Une implémentation par plateforme. Seul Windows est compilé et testé sur la machine de développement.
+//! One implementation per platform. Only Windows is compiled and tested on the development machine.
 
 #[cfg(windows)]
 pub mod windows;
@@ -25,19 +25,19 @@ pub use linux::spawn;
 #[cfg(target_os = "macos")]
 pub use macos::spawn;
 
-/// Identifiant stable de l'utilisateur courant, utilisé dans le nom du canal local.
+/// Stable identifier of the current user, used in the local channel name.
 pub fn user_id() -> String {
   #[cfg(windows)]
   let id = windows::user_id();
   #[cfg(unix)]
   let id = unix::user_id();
   id.unwrap_or_else(|error| {
-    tracing::warn!(%error, "identifiant d'utilisateur introuvable, nom de repli");
+    tracing::warn!(%error, "user identifier not found, fallback name");
     "user".to_string()
   })
 }
 
-/// Préférence « réduire les animations » du système. Windows : `SPI_GETCLIENTAREAANIMATION` inversé ; ailleurs, animations actives.
+/// System "reduce motion" preference. Windows: inverted `SPI_GETCLIENTAREAANIMATION`; elsewhere, animations on.
 pub fn prefers_reduced_motion() -> bool {
   #[cfg(windows)]
   {

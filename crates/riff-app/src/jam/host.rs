@@ -1,4 +1,4 @@
-//! Tâche réseau de l'hôte : admission, diffusion, commandes des invités.
+//! Host network task: admission, broadcast, guest commands.
 
 use super::protocol::{
   self, ClientMsg, DecodeError, EndReason, HostMsg, MAX_FRAME, MAX_HELLO_FRAME, Notice, NoticeKind,
@@ -17,7 +17,7 @@ use tokio::io::{AsyncRead, AsyncWrite, AsyncWriteExt};
 use tokio::sync::mpsc;
 use tokio::task::{JoinHandle, JoinSet};
 
-/// Délais et bornes de la tâche de l'hôte ; les tests les raccourcissent.
+/// Delays and bounds of the host task; tests shorten them.
 #[derive(Debug, Clone)]
 pub struct HostConfig {
   pub handshake_timeout: Duration,
@@ -28,7 +28,7 @@ pub struct HostConfig {
   pub guest_channel: usize,
   pub max_participants: usize,
   pub max_pending: usize,
-  /// Attente avant de fermer un jam qui a eu des invités et n'en a plus.
+  /// Wait before closing a jam that had guests and has none left.
   pub alone_grace: Duration,
 }
 
@@ -52,9 +52,9 @@ type Outbox = mpsc::Sender<Arc<[u8]>>;
 type Reader = Box<dyn AsyncRead + Send + Unpin>;
 type Writer = Box<dyn AsyncWrite + Send + Unpin>;
 
-/// Messages des sous-tâches vers la boucle principale.
+/// Messages from the subtasks to the main loop.
 enum Inner {
-  /// Poignée de main réussie ; la boucle décide de l'admission.
+  /// Successful handshake; the loop decides on admission.
   Admit(Box<Admission>),
   Msg(u32, ClientMsg),
   Gone(u32),
@@ -82,18 +82,18 @@ struct Host {
   name: String,
   next_id: u32,
   guests: HashMap<u32, Guest>,
-  /// Vrai dès qu'un invité a été admis : un jam qui n'en a jamais eu n'est jamais fermé pour solitude.
+  /// True as soon as a guest was admitted: a jam that never had one is never closed for solitude.
   ever_guest: bool,
-  /// Instant où la liste d'invités est devenue vide (après au moins un invité).
+  /// Instant when the guest list became empty (after at least one guest).
   alone_since: Option<Instant>,
   queue: QueueState,
   playback: PlaybackState,
-  /// États en attente de diffusion : seule la dernière valeur compte.
+  /// States pending broadcast: only the last value counts.
   pending: Pending,
   notices: RateLimit,
 }
 
-/// Regroupement des états diffusés : une trame par fenêtre au plus, la première sans attente.
+/// Batching of broadcast states: one frame per window at most, the first without wait.
 #[derive(Default)]
 struct Pending {
   queue: Option<QueueState>,
@@ -103,7 +103,7 @@ struct Pending {
 }
 
 impl Pending {
-  /// Instant où une trame en attente peut partir.
+  /// Instant when a pending frame can leave.
   fn deadline(&self) -> Option<Instant> {
     let queue = self.queue.as_ref().map(|_| {
       self
@@ -137,8 +137,8 @@ pub(super) async fn run(
     Ok(room) => room,
     Err(err) => return end(EndCause::Transport(err.to_string())),
   };
-  // `listen` peut attendre le relais plusieurs secondes : un arrêt demandé pendant ce temps coupe tout de suite.
-  // Les autres commandes sont rejouées une fois l'hôte prêt.
+  // `listen` can wait for the relay several seconds: a stop requested during that time cuts immediately.
+  // The other commands are replayed once the host is ready.
   let mut early = Vec::new();
   let listening = transport.listen(room);
   tokio::pin!(listening);
@@ -192,7 +192,7 @@ pub(super) async fn run(
     tokio::select! {
       () = tokio::time::sleep(flush_in.unwrap_or_default()), if flush_in.is_some() => host.flush(),
       () = tokio::time::sleep(alone_in.unwrap_or_default()), if alone_in.is_some() => {
-        // Une arrivée déjà postée (ou un départ) passe avant la décision.
+        // An arrival already posted (or a departure) goes before the decision.
         while let Ok(message) = inner_rx.try_recv() {
           host.on_inner(message);
         }
@@ -200,7 +200,7 @@ pub(super) async fn run(
           if pending.is_empty() {
             break EndCause::Alone;
           }
-          // Poignée de main en cours : l'invité qui arrive n'est pas coupé, on réarme.
+          // Handshake in progress: the arriving guest is not cut off, we rearm.
           host.alone_since = Some(Instant::now());
         }
       },
@@ -240,7 +240,7 @@ async fn listener_close(listener: Listener, timeout: Duration) {
   }
 }
 
-/// Lit le `hello`, contrôle version et salle, puis remet le lien à la boucle principale.
+/// Reads the `hello`, checks version and room, then hands the link to the main loop.
 async fn handshake(link: Link, room: Room, cfg: HostConfig, inner: mpsc::UnboundedSender<Inner>) {
   let Link {
     mut reader,
@@ -279,7 +279,7 @@ async fn handshake(link: Link, room: Room, cfg: HostConfig, inner: mpsc::Unbound
   let _ = inner.send(Inner::Admit(Box::new(admission)));
 }
 
-/// `version` est celle de l'enveloppe : pour `Refusal::Version`, celle du `hello`, que le pair sait décoder.
+/// `version` is that of the envelope: for `Refusal::Version`, that of the `hello`, which the peer can decode.
 async fn refuse(writer: &mut Writer, reason: Refusal, version: u32) {
   if let Ok(body) = protocol::encode_versioned(&HostMsg::Refused { reason }, version) {
     let _ = protocol::write_frame(writer, &body).await;
@@ -287,7 +287,7 @@ async fn refuse(writer: &mut Writer, reason: Refusal, version: u32) {
   let _ = writer.shutdown().await;
 }
 
-/// Écrit les trames de la file jusqu'à sa fermeture, puis ferme le sens d'écriture.
+/// Writes the frames of the queue until it closes, then closes the write direction.
 async fn write_loop(mut writer: Writer, mut outbox: mpsc::Receiver<Arc<[u8]>>) {
   while let Some(body) = outbox.recv().await {
     if protocol::write_frame(&mut writer, &body).await.is_err() {
@@ -297,7 +297,7 @@ async fn write_loop(mut writer: Writer, mut outbox: mpsc::Receiver<Arc<[u8]>>) {
   let _ = writer.shutdown().await;
 }
 
-/// Lit les trames d'un invité : débit, silence, `ping` répondu sur place, le reste vers la boucle principale.
+/// Reads a guest's frames: rate, silence, `ping` answered on the spot, the rest to the main loop.
 async fn guest_reader(
   id: u32,
   mut reader: Reader,
@@ -466,7 +466,7 @@ impl Host {
     );
   }
 
-  /// Échéance de fermeture de l'hôte resté seul.
+  /// Closing deadline of the host left alone.
   fn alone_deadline(&self) -> Option<Instant> {
     self.alone_since.map(|at| at + self.cfg.alone_grace)
   }
@@ -479,7 +479,7 @@ impl Host {
     if self.guests.is_empty() && self.ever_guest && self.alone_since.is_none() {
       self.alone_since = Some(Instant::now());
     }
-    // Un pair qui ne lit plus bloquerait l'écriture : on l'annule, ce qui lâche le flux et ferme la connexion.
+    // A peer that no longer reads would block the write: we cancel it, which releases the stream and closes the connection.
     guest.writer.abort();
     let participants = self.participants();
     self.announce(
@@ -495,8 +495,8 @@ impl Host {
     );
   }
 
-  /// Arrivée ou départ : liste et notice vers les invités (sauf `except`, déjà informé par `welcome`) et vers
-  /// l'application.
+  /// Arrival or departure: list and notice to the guests (except `except`, already informed by `welcome`) and to
+  /// the application.
   fn announce(&mut self, except: Option<u32>, participants: Vec<Participant>, notice: Notice) {
     self.broadcast_except(
       except,
@@ -536,7 +536,7 @@ impl Host {
     }
   }
 
-  /// Diffuse les états en attente dont la fenêtre est écoulée ; la file passe avant l'état de lecture.
+  /// Broadcasts the pending states whose window has elapsed; the queue goes before the playback state.
   fn flush(&mut self) {
     let now = Instant::now();
     if self
@@ -559,7 +559,7 @@ impl Host {
     }
   }
 
-  /// Encode une fois, puis clone vers chaque invité ; un invité dont la file est pleine est coupé.
+  /// Encodes once, then clones to each guest; a guest whose queue is full is cut off.
   fn broadcast(&mut self, message: &HostMsg) {
     self.broadcast_except(None, message);
   }
@@ -610,7 +610,7 @@ impl Host {
     }
   }
 
-  /// Fin du jam : `end` à tous, puis attente bornée de l'écriture des files.
+  /// End of the jam: `end` to all, then bounded wait for the queues to be written.
   async fn shutdown(&mut self) {
     if let Some(queue) = self.pending.queue.take() {
       self.broadcast(&HostMsg::Queue(queue));

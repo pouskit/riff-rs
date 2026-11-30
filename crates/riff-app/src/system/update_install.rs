@@ -1,6 +1,6 @@
-//! Téléchargement, vérification et installation d'une mise à jour. Sur clic seulement, après
-//! la vérification de `updates`. L'installeur n'est lancé que si sa signature minisign (clé publique embarquée) ET
-//! son SHA-256 publié sont bons. Procédure de signature : `docs/RELEASING.md`.
+//! Download, verification and installation of an update. On click only, after
+//! the `updates` check. The installer runs only if its minisign signature (embedded public key) AND
+//! its published SHA-256 are good. Signing procedure: `docs/RELEASING.md`.
 
 use super::updates::{REPOSITORY, Release};
 use minisign_verify::{PublicKey, Signature};
@@ -11,14 +11,14 @@ use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-/// Clé publique minisign de la release, ligne en base64 de `minisign.pub` (la seconde ligne du fichier).
+/// Minisign public key of the release, base64 line of `minisign.pub` (the second line of the file).
 ///
-/// Clé de production (identifiant `4050AF6BFAC3CAB6`). Rotation : `docs/RELEASING.md`, section 7.
+/// Production key (identifier `4050AF6BFAC3CAB6`). Rotation: `docs/RELEASING.md`, section 7.
 pub const UPDATE_PUBLIC_KEY: &str = "RWS2ysP6a69QQLKW8yDdKFIIqLhWD4sA3kmQcRIvplPK82OFXw4lf3SR";
 
-/// Fichier de sommes joint à la release : lignes `<sha256 hexadécimal>  <nom du fichier>` (sortie de `sha256sum`).
+/// Checksum file attached to the release: lines `<hexadecimal sha256>  <file name>` (output of `sha256sum`).
 pub const CHECKSUMS_NAME: &str = "SHA256SUMS";
-/// Suffixe du fichier de signature joint à la release : `<installeur>.minisig`.
+/// Suffix of the signature file attached to the release: `<installer>.minisig`.
 pub const SIGNATURE_SUFFIX: &str = ".minisig";
 
 const MAX_INSTALLER_BYTES: u64 = 300 * 1024 * 1024;
@@ -26,9 +26,9 @@ const MAX_SMALL_BYTES: u64 = 64 * 1024;
 const SMALL_TIMEOUT: Duration = Duration::from_secs(20);
 const INSTALLER_TIMEOUT: Duration = Duration::from_secs(15 * 60);
 const USER_AGENT: &str = "riff-rs";
-/// Options de l'installeur NSIS (gabarit `packaging/installer.nsi`) : `/S` silencieux (NSIS), `/P` sans page
-/// (le gabarit saute alors la page de réinstallation), `/NS` sans raccourci du Bureau recréé, `/R` relance après
-/// installation. Aucune donnée utilisateur n'est touchée : `appdata_paths` n'est pas configuré.
+/// NSIS installer options (template `packaging/installer.nsi`): `/S` silent (NSIS), `/P` without page
+/// (the template then skips the reinstall page), `/NS` without recreating the Desktop shortcut, `/R` relaunches after
+/// installation. No user data is touched: `appdata_paths` is not configured.
 #[cfg(windows)]
 const INSTALLER_ARGS: [&str; 4] = ["/S", "/P", "/NS", "/R"];
 
@@ -72,15 +72,15 @@ pub enum InstallError {
   Launch(String),
 }
 
-/// Avancement de l'installation, montré dans « à propos ».
+/// Installation progress, shown in "About".
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub enum InstallState {
   #[default]
   Idle,
-  /// Pourcentage de l'installeur reçu.
+  /// Percentage of the installer received.
   Downloading(u8),
   Verifying,
-  /// L'installeur tourne : l'application se ferme pour qu'il remplace le binaire.
+  /// The installer runs: the application closes so it can replace the binary.
   Launched,
   Failed(String),
 }
@@ -93,13 +93,13 @@ pub enum InstallEvent {
   Failed(InstallError),
 }
 
-/// L'installation automatique n'existe que sous Windows (NSIS). Linux (AppImage) et macOS (dmg) : page de la release.
+/// Automatic installation exists only on Windows (NSIS). Linux (AppImage) and macOS (dmg): release page.
 #[must_use]
 pub const fn can_install() -> bool {
   cfg!(windows)
 }
 
-/// Nom de l'installeur publié par `cargo packager --formats nsis` (x64).
+/// Installer name published by `cargo packager --formats nsis` (x64).
 #[must_use]
 pub fn installer_name(version: &str) -> String {
   format!("riff-app_{version}_x64-setup.exe")
@@ -113,7 +113,7 @@ fn release_base() -> String {
   format!("https://github.com/{REPOSITORY}/releases/download")
 }
 
-/// SHA-256 hexadécimal (minuscules) publié pour `file_name` dans un fichier de sommes (`sha256sum`, `*` binaire permis).
+/// Hexadecimal SHA-256 (lowercase) published for `file_name` in a checksum file (`sha256sum`, `*` binary allowed).
 fn published_hash(sums: &str, file_name: &str) -> Option<String> {
   sums.lines().find_map(|line| {
     let (hash, rest) = line.trim().split_once(char::is_whitespace)?;
@@ -123,11 +123,11 @@ fn published_hash(sums: &str, file_name: &str) -> Option<String> {
   })
 }
 
-/// Vérifie `path` : signature minisign de `public_key` (ligne base64) ET SHA-256 publié. Les deux sont exigés.
+/// Checks `path`: minisign signature by `public_key` (base64 line) AND published SHA-256. Both are required.
 ///
 /// # Errors
-/// [`VerifyError`] au premier refus : clé absente ou invalide, signature absente, illisible, d'une autre clé ou
-/// d'un autre fichier, somme absente ou différente.
+/// [`VerifyError`] on the first refusal: key missing or invalid, signature missing, unreadable, from another key or
+/// from another file, checksum missing or different.
 pub fn verify_file(
   path: &Path,
   public_key: &str,
@@ -138,8 +138,8 @@ pub fn verify_file(
   let key = PublicKey::from_base64(public_key.trim()).map_err(|_| VerifyError::KeyNotConfigured)?;
   let signature = Signature::decode(signature.ok_or(VerifyError::SignatureMissing)?)
     .map_err(|_| VerifyError::SignatureMalformed)?;
-  // Le commentaire de confiance est signé : il lie la signature au nom (donc à la version) du fichier. Sans cela,
-  // un ancien installeur légitimement signé passerait pour le nouveau.
+  // The trusted comment is signed: it binds the signature to the file name (so to the version). Without it,
+  // an old, legitimately signed installer would pass as the new one.
   let wanted = format!("file:{file_name}");
   if !signature
     .trusted_comment()
@@ -177,7 +177,7 @@ pub fn verify_file(
   Ok(())
 }
 
-/// Petit fichier (somme, signature) : `None` si l'hôte répond 404.
+/// Small file (checksum, signature): `None` if the host answers 404.
 async fn fetch_small(http: &Http, url: &str) -> Result<Option<String>, InstallError> {
   let response = http
     .get(url)
@@ -246,11 +246,11 @@ fn file_name_of(url: &str) -> String {
   url.rsplit('/').next().unwrap_or(url).to_string()
 }
 
-/// Télécharge l'installeur de `version` depuis `base` (`<base>/v<version>/<fichier>`) dans `dir`, puis le vérifie.
-/// Au moindre refus ou échec, `dir` est vidé : aucun fichier non vérifié ne survit.
+/// Downloads the installer of `version` from `base` (`<base>/v<version>/<file>`) into `dir`, then verifies it.
+/// On any refusal or failure, `dir` is emptied: no unverified file survives.
 ///
 /// # Errors
-/// [`InstallError`] : réseau, taille, délai, fichier absent de la release ou vérification refusée.
+/// [`InstallError`]: network, size, timed out, file missing from the release or verification rejected.
 pub async fn fetch_verified(
   http: &Http,
   base: &str,
@@ -269,7 +269,7 @@ pub async fn fetch_verified(
       &asset_url(base, version, &format!("{name}{SIGNATURE_SUFFIX}")),
     )
     .await?;
-    // Refus avant de télécharger quoi que ce soit si la release n'est pas signée.
+    // Refuse before downloading anything if the release is not signed.
     if signature.is_none() {
       return Err(VerifyError::SignatureMissing.into());
     }
@@ -315,11 +315,11 @@ pub async fn fetch_verified(
   result
 }
 
-/// Lance l'installeur NSIS en mode silencieux par utilisateur. Il tue lui-même une instance encore ouverte
-/// (`CheckIfAppIsRunning`) et relance l'application (`/R`) ; l'appelant doit donc fermer l'application aussitôt.
+/// Runs the NSIS installer in silent per-user mode. It kills by itself an instance still open
+/// (`CheckIfAppIsRunning`) and relaunches the app (`/R`); the caller must therefore close the app right away.
 ///
 /// # Errors
-/// [`InstallError::Launch`] si le processus ne démarre pas, [`InstallError::Unsupported`] hors Windows.
+/// [`InstallError::Launch`] if the process does not start, [`InstallError::Unsupported`] outside Windows.
 #[cfg(windows)]
 pub fn launch_installer(path: &Path) -> Result<(), InstallError> {
   use std::os::windows::process::CommandExt;
@@ -341,7 +341,7 @@ fn work_dir() -> PathBuf {
   std::env::temp_dir().join("riff-rs-update")
 }
 
-/// Flux complet pour l'interface : téléchargement, vérification, lancement. Le dernier événement est
+/// Full flow for the interface: download, verification, launch. The last event is
 /// `Launched` ou `Failed`.
 pub fn run(release: Release) -> impl iced::futures::Stream<Item = InstallEvent> {
   iced::stream::channel(
@@ -393,8 +393,8 @@ mod tests {
   use tokio::io::{AsyncReadExt, AsyncWriteExt};
   use tokio::net::TcpListener;
 
-  // Fixtures : paire de clés A et B de TEST (jamais la clé de production), générées une fois avec la crate
-  // `minisign` 0.9.1 ; les clés secrètes ont été jetées. `payload.a.minisig` est la signature de `payload.bin` par A,
+  // Fixtures: pair of TEST keys A and B (never the production key), generated once with the crate
+  // `minisign` 0.9.1; the secret keys were discarded. `payload.a.minisig` is the signature of `payload.bin` by A,
   // commentaire de confiance `timestamp:0 file:riff-app_9.9.9_x64-setup.exe`.
   const PAYLOAD: &[u8] = include_bytes!("../../tests/data/update/payload.bin");
   const SIG_A: &str = include_str!("../../tests/data/update/payload.a.minisig");
@@ -464,7 +464,7 @@ mod tests {
   fn a_file_modified_by_one_byte_is_refused() {
     let mut changed = PAYLOAD.to_vec();
     changed[1000] ^= 1;
-    // Somme recalculée sur le fichier modifié : seule la signature peut le refuser.
+    // Checksum recomputed on the modified file: only the signature can reject it.
     let good_sums = sums(&changed, NAME);
     assert_eq!(
       check(&changed, Some(SIG_A), Some(&good_sums), &key(KEY_A)),
@@ -489,7 +489,7 @@ mod tests {
       Err(VerifyError::SignatureMissing)
     );
     assert_eq!(
-      check(PAYLOAD, Some("pas une signature"), Some(&good), &key(KEY_A)),
+      check(PAYLOAD, Some("not a signature"), Some(&good), &key(KEY_A)),
       Err(VerifyError::SignatureMalformed)
     );
   }
@@ -532,13 +532,13 @@ mod tests {
   fn the_production_key_decodes_and_refuses_test_signatures() {
     assert!(PublicKey::from_base64(UPDATE_PUBLIC_KEY).is_ok());
     let good = sums(PAYLOAD, NAME);
-    // Une signature et une somme parfaites, mais d'une clé de test, sont refusées par la clé de production.
+    // A perfect signature and checksum, but from a test key, are rejected by the production key.
     assert_eq!(
       check(PAYLOAD, Some(SIG_A), Some(&good), UPDATE_PUBLIC_KEY),
       Err(VerifyError::SignatureRejected)
     );
     assert_eq!(
-      check(PAYLOAD, Some(SIG_A), Some(&good), "pas une clé"),
+      check(PAYLOAD, Some(SIG_A), Some(&good), "not a key"),
       Err(VerifyError::KeyNotConfigured)
     );
   }
@@ -597,7 +597,7 @@ mod tests {
     );
   }
 
-  /// Serveur HTTP local minimal : `chemin -> corps`, 404 sinon.
+  /// Minimal local HTTP server: `path -> body`, 404 otherwise.
   async fn serve(files: HashMap<String, Vec<u8>>) -> String {
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let base = format!("http://{}", listener.local_addr().unwrap());
@@ -684,7 +684,7 @@ mod tests {
     let dir = scratch.0.join("update");
     let good_sums = sums(PAYLOAD, NAME);
 
-    // Octet modifié sur le serveur : signature refusée, dossier vidé.
+    // Byte modified on the server: signature rejected, folder emptied.
     let mut changed = PAYLOAD.to_vec();
     changed[7] ^= 1;
     let base = serve(release_files(
@@ -696,9 +696,9 @@ mod tests {
     .await;
     let result = fetch_verified(&Http::local(), &base, version, &dir, &key(KEY_A), |_| {}).await;
     assert_eq!(result, Err(VerifyError::SignatureRejected.into()));
-    assert!(!dir.exists(), "fichier non vérifié supprimé");
+    assert!(!dir.exists(), "unverified file removed");
 
-    // Somme fausse : refus, dossier vidé.
+    // Wrong checksum: rejected, folder emptied.
     let base = serve(release_files(
       version,
       PAYLOAD,
@@ -710,13 +710,13 @@ mod tests {
     assert_eq!(result, Err(VerifyError::ChecksumMismatch.into()));
     assert!(!dir.exists());
 
-    // Signature d'une autre clé.
+    // Signature from another key.
     let base = serve(release_files(version, PAYLOAD, Some(SIG_B), &good_sums)).await;
     let result = fetch_verified(&Http::local(), &base, version, &dir, &key(KEY_A), |_| {}).await;
     assert_eq!(result, Err(VerifyError::SignatureRejected.into()));
     assert!(!dir.exists());
 
-    // Signature absente de la release : refus avant tout téléchargement.
+    // Signature missing from the release: refused before any download.
     let base = serve(release_files(version, PAYLOAD, None, &good_sums)).await;
     let mut events = Vec::new();
     let result = fetch_verified(&Http::local(), &base, version, &dir, &key(KEY_A), |e| {
@@ -724,23 +724,26 @@ mod tests {
     })
     .await;
     assert_eq!(result, Err(VerifyError::SignatureMissing.into()));
-    assert!(events.is_empty(), "rien n'est téléchargé sans signature");
+    assert!(
+      events.is_empty(),
+      "nothing is downloaded without a signature"
+    );
     assert!(!dir.exists());
 
-    // Fichier de sommes absent.
+    // Checksum file missing.
     let mut files = release_files(version, PAYLOAD, Some(SIG_A), &good_sums);
     files.remove(&format!("/v{version}/{CHECKSUMS_NAME}"));
     let base = serve(files).await;
     let result = fetch_verified(&Http::local(), &base, version, &dir, &key(KEY_A), |_| {}).await;
     assert_eq!(result, Err(VerifyError::ChecksumMissing.into()));
 
-    // Clé vide : tout est refusé, même une release parfaite.
+    // Empty key: everything is rejected, even a perfect release.
     let base = serve(release_files(version, PAYLOAD, Some(SIG_A), &good_sums)).await;
     let result = fetch_verified(&Http::local(), &base, version, &dir, "", |_| {}).await;
     assert_eq!(result, Err(VerifyError::KeyNotConfigured.into()));
     assert!(!dir.exists());
 
-    // Clé de production : une release signée par une clé de test est refusée.
+    // Production key: a release signed by a test key is rejected.
     let base = serve(release_files(version, PAYLOAD, Some(SIG_A), &good_sums)).await;
     let result = fetch_verified(
       &Http::local(),

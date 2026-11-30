@@ -1,20 +1,20 @@
-//! Contraste WCAG des paires de texte d'un schéma.
+//! WCAG contrast of a scheme's text pairs.
 
 use material_colors::color::Rgb;
 use material_colors::scheme::Scheme;
 
-/// Contraste minimal d'une paire `on-X/X`.
+/// Minimal contrast of an `on-X/X` pair.
 pub const REQUIRED_RATIO: f64 = 4.5;
 
-/// Paire sous le contraste minimal.
+/// Pair below the minimal contrast.
 #[derive(Debug, Clone, PartialEq, thiserror::Error)]
-#[error("contraste insuffisant pour {pair} : {ratio:.2}:1")]
+#[error("insufficient contrast for {pair}: {ratio:.2}:1")]
 pub struct ContrastError {
   pub pair: &'static str,
   pub ratio: f64,
 }
 
-/// Rapport de contraste WCAG de deux couleurs.
+/// WCAG contrast ratio of two colors.
 #[must_use]
 pub fn ratio(a: Rgb, b: Rgb) -> f64 {
   let (la, lb) = (luminance(a), luminance(b));
@@ -34,7 +34,7 @@ fn luminance(color: Rgb) -> f64 {
   0.2126 * linear(color.red) + 0.7152 * linear(color.green) + 0.0722 * linear(color.blue)
 }
 
-/// Les 13 paires de texte vérifiées.
+/// The 13 text pairs checked.
 #[must_use]
 pub fn pairs(s: &Scheme) -> [(&'static str, Rgb, Rgb); 13] {
   [
@@ -82,10 +82,10 @@ pub fn pairs(s: &Scheme) -> [(&'static str, Rgb, Rgb); 13] {
   ]
 }
 
-/// Vérifie toutes les paires du schéma.
+/// Checks all pairs of the scheme.
 ///
 /// # Errors
-/// La première paire sous [`REQUIRED_RATIO`].
+/// The first pair below [`REQUIRED_RATIO`].
 pub fn check(scheme: &Scheme) -> Result<(), ContrastError> {
   for (pair, foreground, background) in pairs(scheme) {
     let ratio = ratio(foreground, background);

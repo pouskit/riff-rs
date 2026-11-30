@@ -1,4 +1,4 @@
-//! Tests de `update` : lecture, recherche, listes, playlists.
+//! Tests of `update`: playback, search, lists, playlists.
 
 use crate::app::{App, Effect, Message};
 use crate::audio_prefs::{AudioMessage, SleepChoice, SleepTimer};
@@ -23,7 +23,7 @@ use std::time::{Duration, Instant};
 fn track(id: &str) -> Track {
   Track {
     id: Some(id.to_string()),
-    title: Some(format!("Titre {id}")),
+    title: Some(format!("Track {id}")),
     artist: Some(format!("Artiste {id}")),
     duration: Some(200.0),
     url: Some(format!("https://exemple.org/{id}")),
@@ -88,7 +88,7 @@ fn resolved(effects: &[Effect]) -> Option<(u64, Option<u32>, Duration, bool)> {
   })
 }
 
-/// `(force_yt_dlp, fresh)` de la résolution demandée.
+/// `(force_yt_dlp, fresh)` of the requested resolution.
 fn modes(effects: &[Effect]) -> Option<(bool, bool)> {
   effects.iter().find_map(|effect| match effect {
     Effect::ResolveTrack { options, .. } => Some((options.force_yt_dlp, options.fresh)),
@@ -128,7 +128,7 @@ fn clicking_a_row_makes_the_list_the_queue_and_asks_for_the_stream() {
     (app.player.token, None, Duration::ZERO, false)
   );
   assert!(effects.contains(&Effect::AudioPause));
-  assert!(effects.iter().any(|effect| matches!(effect, Effect::PublishAppState(state) if state["title"] == "Titre a" && state["isPlaying"] == false)));
+  assert!(effects.iter().any(|effect| matches!(effect, Effect::PublishAppState(state) if state["title"] == "Track a" &&state["isPlaying"] == false)));
   assert_eq!(app.data.history[0].id.as_deref(), Some("a"));
 }
 
@@ -182,7 +182,7 @@ fn loaded_starts_playing_once_and_a_device_change_keeps_the_position() {
   assert_eq!(
     app.playback.position,
     Duration::ZERO,
-    "position de l'ancien titre ignorée"
+    "old track position ignored"
   );
   loaded(&mut app);
   assert!(app.playback.is_playing);
@@ -268,14 +268,14 @@ fn the_end_of_the_queue_with_autoplay_appends_tracks() {
   assert_eq!(
     audio(&mut app, AudioEvent::Ended),
     Vec::new(),
-    "la préparation est déjà en cours : on l'attend"
+    "preparation already running: wait for it"
   );
   assert_eq!(current_id(&app), "c");
   let effects = player(&mut app, PlayerMessage::AutoplayReady(tracks(&["a", "x"])));
   assert_eq!(
     current_id(&app),
     "x",
-    "un titre déjà dans la file n'est pas repris"
+    "a track already in the queue is not resumed"
   );
   assert!(app.player.radio);
   assert!(resolved(&effects).is_some());
@@ -307,7 +307,7 @@ fn autoplay_skips_another_version_of_a_liked_track() {
   audio(&mut app, AudioEvent::Position(Duration::from_secs(199)));
   audio(&mut app, AudioEvent::Ended);
   let mut live = track("l-live");
-  live.title = Some("Titre l (Live)".to_string());
+  live.title = Some("Track l (Live)".to_string());
   live.artist = Some("Artiste l".to_string());
   app.data.favorites.push(track("l"));
   player(
@@ -337,7 +337,7 @@ fn autoplay_prepared_in_advance_starts_at_once_at_the_end() {
   loaded(&mut app);
   audio(&mut app, AudioEvent::Position(Duration::from_secs(6)));
   player(&mut app, PlayerMessage::AutoplayReady(tracks(&["x"])));
-  assert_eq!(current_id(&app), "c", "pas encore la fin du titre");
+  assert_eq!(current_id(&app), "c", "not yet the end of the track");
   audio(&mut app, AudioEvent::Position(Duration::from_secs(199)));
   let effects = audio(&mut app, AudioEvent::Ended);
   assert_eq!(current_id(&app), "x");
@@ -398,7 +398,7 @@ fn an_engine_error_retries_twice_then_tells_the_user() {
   play_first(&mut app);
   loaded(&mut app);
   let error = || AudioEvent::Error(AudioError::Source("x".to_string()));
-  // Première reprise : résolution fraîche (innertube d'abord). Seconde : `yt-dlp` forcé, dernier recours.
+  // First retry: fresh resolution (innertube first). Second: forced `yt-dlp`, last resort.
   assert_eq!(modes(&audio(&mut app, error())), Some((false, true)));
   assert_eq!(modes(&audio(&mut app, error())), Some((true, false)));
   let effects = audio(&mut app, error());
@@ -441,7 +441,7 @@ fn the_crossfade_starts_the_next_track_without_stopping_the_current_one() {
   assert_eq!(
     audio(&mut app, AudioEvent::Ended),
     Vec::new(),
-    "fin de l'ancien titre ignorée"
+    "old track end ignored"
   );
   let message = PlayerMessage::Resolved {
     token: app.player.token,
@@ -483,7 +483,7 @@ fn the_crossfade_waits_for_autoplay_results() {
   assert_eq!(
     current_id(&app),
     "c",
-    "le titre continue pendant la recherche"
+    "the track continues during the search"
   );
   audio(&mut app, AudioEvent::Ended);
   let effects = player(&mut app, PlayerMessage::AutoplayReady(tracks(&["x"])));
@@ -523,7 +523,7 @@ fn a_manual_choice_cancels_the_crossfade_in_waiting() {
   assert_eq!(
     current_id(&app),
     "a",
-    "une réponse tardive ne remplace pas le choix de l'utilisateur"
+    "a late response does not replace the user's choice"
   );
   app.player.crossfade = 0;
   audio(&mut app, AudioEvent::Position(Duration::from_secs(199)));
@@ -532,7 +532,7 @@ fn a_manual_choice_cancels_the_crossfade_in_waiting() {
   assert_eq!(
     resolved(&effects).unwrap().1,
     None,
-    "fin normale, sans fondu resté en attente"
+    "normal end, no fade left pending"
   );
 }
 
@@ -651,7 +651,7 @@ fn volume_and_mute_reach_the_engine_and_are_saved() {
   assert!(app.data.muted);
   assert_eq!(effects[0], Effect::AudioMix(app.data.volume, true));
   player(&mut app, PlayerMessage::Volume(0.2));
-  assert!(!app.data.muted, "bouger le volume rétablit le son");
+  assert!(!app.data.muted, "moving the volume restores the sound");
 }
 
 #[test]
@@ -670,7 +670,7 @@ fn normalization_follows_the_level_only_when_on_and_playing() {
   let effects = ui(&mut app, UiMessage::RowActivated(ListId::Favorites, 1));
   assert!(
     effects.contains(&Effect::NormalizeGain(0.0)),
-    "nouveau titre : mesure remise à zéro"
+    "new track: measurement reset to zero"
   );
 }
 
@@ -700,16 +700,16 @@ fn every_change_of_mesh_key_restarts_the_float_but_the_same_key_does_not() {
   app.visuals.mesh_key = None;
   app.sync_mesh(start);
   assert_eq!(app.visuals.mesh_started, Some(start));
-  // Même clé : `updateMeshGradient` rend la main avant de toucher aux calques (`app.js:1696`).
+  // Same key: `updateMeshGradient` returns control before touching the layers (`app.js:1696`).
   app.sync_mesh(start + Duration::from_secs(12));
   assert_eq!(app.visuals.mesh_started, Some(start));
-  // Nouvelle couleur : l'autre calque sort de `display: none`, `meshFloat` repart de 0 %.
+  // New colour: the other layer leaves `display: none`, `meshFloat` restarts from 0 %.
   app.update(Message::Settings(SettingsMessage::AccentInput(
     "#d14752".to_string(),
   )));
-  let restarted = app.visuals.mesh_started.expect("calque affiché");
-  assert!(restarted > start, "le départ est celui du changement");
-  // Mode, luminosité, suivi de l'intensité : chacun fait partie de `meshKey` (`app.js:1695`).
+  let restarted = app.visuals.mesh_started.expect("shown layer");
+  assert!(restarted > start, "the start is that of the change");
+  // Mode, brightness, intensity tracking: each is part of `meshKey` (`app.js:1695`).
   let key = app.visuals.mesh_key;
   app.settings.visual.mesh_brightness = 60;
   app.sync_mesh(restarted + Duration::from_secs(1));
@@ -862,7 +862,7 @@ fn a_search_starts_the_shared_spinner_loop_and_asks_for_frames_until_the_answer(
     &mut app,
     UiMessage::Reply(ReplyTag::Search { token }, Err("coupure".into())),
   );
-  // L'erreur garde la forme qui tourne : la boucle reste en marche et les images continuent.
+  // The error keeps the spinning shape: the loop keeps running and the frames continue.
   assert!(app.shape_loop.shown());
   assert!(app.animation_needed());
   searching(&mut app, "second");
@@ -881,10 +881,10 @@ fn a_new_search_keeps_the_loop_steps_while_a_spinner_is_still_shown() {
   searching(&mut app, "premier");
   let first = app.shape_loop;
   std::thread::sleep(Duration::from_millis(3));
-  // Relancée pendant l'attente : le nœud est recréé mais `stepStart` de `startButtonShapeSpinners` continue (`app.js:9946-9956`).
+  // Restarted during the wait: the node is recreated but `stepStart` of `startButtonShapeSpinners` continues (`app.js:9946-9956`).
   searching(&mut app, "deuxième");
   assert_eq!(app.shape_loop, first);
-  // Idem quand le loader reste affiché sur l'erreur.
+  // Same when the loader stays shown on the error.
   let token = app.ui.search.token;
   ui(
     &mut app,
@@ -892,7 +892,7 @@ fn a_new_search_keeps_the_loop_steps_while_a_spinner_is_still_shown() {
   );
   searching(&mut app, "troisième");
   assert_eq!(app.shape_loop, first);
-  // Résultats affichés : plus aucun spinner, la boucle s'arrête ; un temps mort court garde le pas en cours.
+  // Results shown: no spinner left, the loop stops; a short idle time keeps the current step.
   let token = app.ui.search.token;
   ui(
     &mut app,
@@ -913,12 +913,12 @@ fn the_play_spinner_and_the_search_loader_share_one_loop() {
   assert!(!app.shape_loop.shown());
   app.sync_shape_loop(t0 + Duration::from_millis(500));
   assert!(app.shape_loop.shown());
-  // Le loader apparaît pendant que le spinner de lecture tourne : même boucle, aucun nouveau pas.
+  // The loader appears while the playback spinner runs: same loop, no new step.
   let running = app.shape_loop;
   app.ui.search.loading = true;
   app.sync_shape_loop(t0 + Duration::from_millis(900));
   assert_eq!(app.shape_loop, running);
-  // La boucle ne s'arrête qu'avec le dernier des deux.
+  // The loop stops only with the last of the two.
   app.play_wait.track(false, t0 + Duration::from_millis(1000));
   app.sync_shape_loop(t0 + Duration::from_millis(1000));
   assert!(app.shape_loop.shown());
@@ -947,7 +947,7 @@ fn search_results_page_when_scrolling_near_the_end() {
       UiMessage::ListScrolled(ListId::Search, 0.0, 500.0)
     ),
     Vec::new(),
-    "une seule page à la fois"
+    "one page at a time"
   );
   ui(
     &mut app,
@@ -1039,7 +1039,7 @@ fn the_history_panel_opens_on_the_field_and_closes_elsewhere() {
   ui(&mut app, UiMessage::FocusSearch);
   assert!(app.ui.search.history_open);
   app.update(Message::Navigate(Screen::Queue));
-  assert!(!app.ui.search.history_open, "changer d'écran le ferme");
+  assert!(!app.ui.search.history_open, "changing screen closes it");
 }
 
 #[test]
@@ -1051,7 +1051,7 @@ fn the_history_hover_follows_the_pointer_and_resets_when_the_list_changes() {
   assert_eq!(app.ui.search.hover, None);
   ui(&mut app, UiMessage::HistoryHover(Some(1)));
   ui(&mut app, UiMessage::SearchInput("a".to_string()));
-  assert_eq!(app.ui.search.hover, None, "le filtre change les lignes");
+  assert_eq!(app.ui.search.hover, None, "the filter changes the rows");
   ui(&mut app, UiMessage::HistoryHover(Some(1)));
   ui(&mut app, UiMessage::PressedElsewhere);
   assert_eq!(app.ui.search.hover, None);
@@ -1064,7 +1064,7 @@ fn removing_and_clearing_history_rows_follow_the_filtered_list() {
   app.data.record_search_query("beta", None, 2);
   app.data.record_search_query("alphabet", None, 3);
   ui(&mut app, UiMessage::SearchInput("alpha".to_string()));
-  // Lignes visibles : « alphabet » puis « alpha » ; l'indice 1 vise « alpha », pas « beta ».
+  // Visible rows: "alphabet" then "alpha"; index 1 targets "alpha", not "beta".
   ui(&mut app, UiMessage::HistoryRemove(1));
   let titles: Vec<_> = app
     .data
@@ -1075,7 +1075,7 @@ fn removing_and_clearing_history_rows_follow_the_filtered_list() {
   assert_eq!(titles, ["alphabet", "beta"]);
   ui(&mut app, UiMessage::HistoryClear);
   assert!(app.data.search_history.is_empty());
-  assert!(!app.ui.search.history_open, "« Clear » ferme le panneau");
+  assert!(!app.ui.search.history_open, "\"Clear\" closes the panel");
 }
 
 #[test]
@@ -1379,7 +1379,7 @@ fn refreshing_the_home_asks_again() {
   let mut app = app();
   let effects = ui(&mut app, UiMessage::HomeRefresh);
   assert!(effects.iter().any(|effect| matches!(effect, Effect::CoreJson { path: "/api/vibe", body: Some(body), .. } if body.contains("\"refresh\":true"))));
-  // `#btn-regen-mixes` ne relance pas les tendances.
+  // `#btn-regen-mixes` does not restart the trends.
   assert!(!effects.iter().any(|effect| matches!(
     effect,
     Effect::CoreJson {
@@ -1418,18 +1418,18 @@ fn the_home_spinners_ask_for_frames_only_while_one_is_shown() {
   app.ui.home.trending.clear();
   app.ui.home.trending_loading = true;
   app.update(Message::Navigate(Screen::Home));
-  let start = app.trending_spinner.start.expect("spinner des tendances");
-  assert_eq!(app.home_spinner.start, None, "aucune carte réservée");
+  let start = app.trending_spinner.start.expect("trends spinner");
+  assert_eq!(app.home_spinner.start, None, "no reserved card");
   assert!(app.animation_needed());
-  // Elle reste posée tant qu'un spinner est affiché, même mise à jour d'une autre donnée.
+  // It stays set while a spinner is shown, even when another data updates.
   app.update(Message::Navigate(Screen::Home));
   assert_eq!(app.trending_spinner.start, Some(start));
-  // Quitter l'accueil masque la vue (`display: none`) : le départ est effacé et l'abonnement s'arrête.
+  // Leaving the home hides the view (`display: none`): the start is cleared and the subscription stops.
   app.update(Message::Navigate(Screen::Library));
   assert_eq!(app.trending_spinner.start, None);
   app.now += Duration::from_secs(5);
   assert!(!app.animation_needed());
-  // Les tendances arrivées : plus aucun spinner, l'abonnement reste arrêté.
+  // Trends arrived: no spinner left, the subscription stays stopped.
   app.ui.home.trending_loading = false;
   app.update(Message::Navigate(Screen::Home));
   assert_eq!(app.trending_spinner.start, None);
@@ -1449,11 +1449,11 @@ fn each_home_spinner_restarts_when_riff_recreates_its_node() {
   app.ui.home.mixes_busy = true;
   app.ui.home.mixes_planned = 3;
   app.data.daily_mixes = Some(DailyMixes::default());
-  // `renderSpotifyHome` insère les deux familles dans le même rendu : départ commun.
+  // `renderSpotifyHome` inserts both families in the same render: common start.
   app.update(Message::Navigate(Screen::Home));
-  let first = app.home_spinner.start.expect("cartes réservées");
+  let first = app.home_spinner.start.expect("reserved cards");
   assert_eq!(app.trending_spinner.start, Some(first));
-  // Un mix arrivé relance `renderMadeForYou` : les cartes repartent, les tendances gardent leur nœud.
+  // A mix received restarts `renderMadeForYou`: the cards restart, the trends keep their node.
   pause();
   let ready = UiMessage::MixReady {
     day: "2026-11-03".into(),
@@ -1463,21 +1463,21 @@ fn each_home_spinner_restarts_when_riff_recreates_its_node() {
     tracks: tracks(&["1", "2", "3", "4", "5", "6", "7", "8"]),
   };
   ui(&mut app, ready);
-  let second = app.home_spinner.start.expect("cartes réservées");
-  assert!(second > first, "recréées");
-  assert_eq!(app.trending_spinner.start, Some(first), "gardé");
-  // Un évènement sans rendu des cartes ne touche à aucun départ.
+  let second = app.home_spinner.start.expect("reserved cards");
+  assert!(second > first, "recreated");
+  assert_eq!(app.trending_spinner.start, Some(first), "kept");
+  // An event without card render touches no start.
   pause();
   app.update(Message::Navigate(Screen::Home));
   assert_eq!(app.home_spinner.start, Some(second));
   assert_eq!(app.trending_spinner.start, Some(first));
-  // La fin de la génération rend les cartes une dernière fois : la carte « For you » sans vague repart.
+  // The end of the generation renders the cards one last time: the "For you" card without wave restarts.
   pause();
   ui(&mut app, UiMessage::MixesDone);
-  let third = app.home_spinner.start.expect("carte « For you »");
+  let third = app.home_spinner.start.expect("\"For you\" card");
   assert!(third > second);
   assert_eq!(app.trending_spinner.start, Some(first));
-  // Quitter l'accueil puis y revenir recrée tout (`display: none`), au même instant.
+  // Leaving the home then returning recreates everything (`display: none`), at the same instant.
   app.update(Message::Navigate(Screen::Library));
   pause();
   app.update(Message::Navigate(Screen::Home));
@@ -1492,7 +1492,7 @@ fn only_the_card_under_the_pointer_clears_the_hover() {
   let mut app = app();
   ui(&mut app, UiMessage::HomeHover(HomeRow::Made, 3, true));
   ui(&mut app, UiMessage::HomeHover(HomeRow::Made, 1, true));
-  // La sortie de la carte 3 arrive après l'entrée sur la carte 1 : elle ne doit rien effacer.
+  // The exit of card 3 arrives after the entry on card 1: it must erase nothing.
   ui(&mut app, UiMessage::HomeHover(HomeRow::Made, 3, false));
   assert_eq!(app.ui.home.hover, Some((HomeRow::Made, 1)));
   ui(&mut app, UiMessage::HomeHover(HomeRow::Made, 1, false));
@@ -1518,8 +1518,8 @@ fn card_hover_lifts_the_cover_over_180_ms_then_the_timer_stops() {
     1.0
   );
   app.now = start + Duration::from_millis(181);
-  assert!(!app.animation_needed(), "posée : l'abonnement s'arrête");
-  // Sortie aussitôt après l'entrée : la piste repart de la valeur courante (~0), sans saut.
+  assert!(!app.animation_needed(), "set: the subscription stops");
+  // Exit right after the entry: the track restarts from the current value (~0), without jump.
   ui(&mut app, UiMessage::HomeHover(key.0, key.1, false));
   let leave = app.now;
   assert!(app.ui.home.lift.value(key, leave, 1.0) < 0.05);
@@ -1536,7 +1536,7 @@ fn control_hover_animates_color_and_radius_separately() {
   let at = |ms| start + Duration::from_millis(ms);
   assert!(app.ui.controls.mix("queue", start).hovered);
   assert!(app.animation_needed());
-  // `.18s` pour le fond, `.22s` pour le rayon.
+  // `.18s` for the background, `.22s` for the radius.
   assert_eq!(app.ui.controls.mix("queue", at(180)).color, 1.0);
   assert!(app.ui.controls.mix("queue", at(180)).shape < 1.0);
   assert_eq!(app.ui.controls.mix("queue", at(220)).shape, 1.0);
@@ -1551,7 +1551,7 @@ fn a_hovered_control_that_leaves_the_view_is_forgotten_before_the_next_message()
   let mut app = app();
   ui(&mut app, UiMessage::ControlHover("queue".into(), true));
   assert!(app.ui.controls.mix("queue", app.now).hovered);
-  // `Drop` du widget survolé retiré de l'arbre : aucune sortie du pointeur ne viendra.
+  // `Drop` of the hovered widget removed from the tree: no pointer exit will come.
   crate::motion::mark_gone("queue".into());
   ui(&mut app, UiMessage::TitlebarHover(false));
   let mix = app.ui.controls.mix("queue", app.now);
@@ -1574,8 +1574,8 @@ fn control_gone_drops_hover_press_and_ripple_at_once() {
   assert!(app.animation_needed());
   ui(&mut app, UiMessage::ControlGone("queue".into()));
   assert_eq!(app.ui.controls.tracked(), 0);
-  assert!(!app.animation_needed(), "rien ne s'anime plus");
-  // Les autres clés gardent leur état.
+  assert!(!app.animation_needed(), "nothing animates anymore");
+  // The other keys keep their state.
   ui(&mut app, UiMessage::ControlHover("other".into(), true));
   ui(&mut app, UiMessage::ControlGone("queue".into()));
   assert!(app.ui.controls.mix("other", app.now).hovered);
@@ -1598,7 +1598,7 @@ fn a_click_starts_a_ripple_and_pressed_then_the_frames_stop() {
   assert_eq!(app.ui.controls.ripples_of("queue", start).len(), 1);
   assert!(!app.ui.controls.ripples_of("queue", at(549)).is_empty());
   assert_eq!(app.ui.controls.mix("queue", at(180)).press, 1.0);
-  // Relâché aussitôt : `.pressed` monte en 180 ms, part à 180 ms, puis 180 ms de fondu ; l'onde dure 550 ms.
+  // Released at once: `.pressed` rises in 180 ms, leaves at 180 ms, then 180 ms of fade; the ripple lasts 550 ms.
   ui(&mut app, UiMessage::Touch("queue".into(), None));
   assert_eq!(app.ui.controls.mix("queue", at(180)).press, 1.0);
   assert_eq!(app.ui.controls.mix("queue", at(360)).press, 0.0);
@@ -1606,7 +1606,7 @@ fn a_click_starts_a_ripple_and_pressed_then_the_frames_stop() {
   assert!(app.ui.controls.ripples_of("queue", app.now).is_empty());
   assert!(
     !app.animation_needed(),
-    "onde et appui finis : l'abonnement s'arrête"
+    "ripple and press done: the subscription stops"
   );
 }
 
@@ -1626,12 +1626,12 @@ fn cover_hover_grows_the_halo_then_the_frames_stop_when_paused() {
   }
   assert!(
     !app.visuals.shape.is_settling(false),
-    "pause posée : la boucle est arrêtée"
+    "pause set: the loop is stopped"
   );
   ui(&mut app, UiMessage::CoverHover(true));
   assert!(
     app.visuals.shape.is_settling(false),
-    "le survol relance la boucle"
+    "the hover restarts the loop"
   );
   for _ in 0..100 {
     at += step;
@@ -1640,7 +1640,7 @@ fn cover_hover_grows_the_halo_then_the_frames_stop_when_paused() {
   assert_eq!(app.visuals.shape.hover_progress, 1.0);
   assert!(
     app.visuals.shape.is_settling(false),
-    "tant que la souris reste dessus"
+    "as long as the mouse stays over it"
   );
   ui(&mut app, UiMessage::CoverHover(false));
   for _ in 0..200 {
@@ -1650,7 +1650,7 @@ fn cover_hover_grows_the_halo_then_the_frames_stop_when_paused() {
   assert_eq!(app.visuals.shape.hover_progress, 0.0);
   assert!(
     !app.visuals.shape.is_settling(false),
-    "sortie posée : la boucle s'arrête"
+    "exit set: the loop stops"
   );
 }
 
@@ -1660,11 +1660,11 @@ fn view_transition_starts_only_on_a_real_view_change_and_stops_after_400_ms() {
   app.update(Message::Navigate(Screen::Liked));
   assert!(
     !app.animation_needed(),
-    "hors application lancée : au repos"
+    "outside the running application: at rest"
   );
   app.view_motion.enabled = true;
   app.update(Message::Navigate(Screen::Liked));
-  assert!(!app.animation_needed(), "même écran : rien");
+  assert!(!app.animation_needed(), "same screen: nothing");
   app.update(Message::Navigate(Screen::Albums));
   let start = app.now;
   assert!(app.animation_needed());
@@ -1674,7 +1674,7 @@ fn view_transition_starts_only_on_a_real_view_change_and_stops_after_400_ms() {
   app.now = start + Duration::from_millis(400);
   assert!(!app.animation_needed());
   assert_eq!(app.view_motion.pose(app.now), None);
-  // Les réglages sont une modale : aucune transition de vue.
+  // Settings are a modal: no view transition.
   app.update(Message::Navigate(Screen::Settings));
   app.now += Duration::from_secs(1);
   app.update(Message::Back);
@@ -1702,21 +1702,21 @@ fn list_screens_and_the_playlist_choice_start_their_fade_up_only_in_the_launched
   app.now = start + Duration::from_millis(560);
   assert!(
     !app.animation_needed(),
-    "dernière ligne décalée finie : l'abonnement s'arrête"
+    "last shifted row done: the subscription stops"
   );
   app.update(Message::Navigate(Screen::Home));
   assert_eq!(
     app.entry_motion.rows,
     Some(start),
-    "l'accueil n'a pas de lignes de titres"
+    "the home has no track rows"
   );
   let _ = app.open_modal(Modal::AddToPlaylist { tracks: Vec::new() });
   assert!(app.entry_motion.picks.is_some());
   let artist = app.entry_motion.artist;
-  assert_eq!(artist, None, "la carte d'artiste attend ses données");
+  assert_eq!(artist, None, "the artist card waits for its data");
 }
 
-/// App lancée (animations actives) posée sur `screen`, sans départ en cours.
+/// Running app (animations active) set on `screen`, with no start in progress.
 fn launched_on(screen: Screen) -> App {
   let mut app = app();
   app.entry_motion.enabled = true;
@@ -1734,21 +1734,21 @@ fn a_settings_category_change_replays_settings_in_but_opening_the_window_does_no
   };
   let mut app = launched_on(Screen::Home);
   assert_eq!(app.settings.settings_cat, "interface");
-  // Même catégorie : la classe `cat-hidden` ne change pas, rien ne repart.
+  // Same category: the `cat-hidden` class does not change, nothing restarts.
   open(&mut app, Category::Interface);
   assert_eq!(app.entry_motion.section, None);
   open(&mut app, Category::Theme);
   assert_eq!(app.settings.settings_cat, "theme");
-  let start = app.entry_motion.section.expect("section qui apparaît");
+  let start = app.entry_motion.section.expect("section that appears");
   assert!(app.entry_motion.section_pose(start).is_some());
   assert!(app.entry_motion.running(start, 0));
   open(&mut app, Category::Theme);
-  assert_eq!(app.entry_motion.section, Some(start), "même catégorie");
-  // L'ouverture de la fenêtre sur la dernière catégorie ne rejoue rien (`04-reglages` : la section reste à l'opacité 1).
+  assert_eq!(app.entry_motion.section, Some(start), "same category");
+  // Opening the window on the last category replays nothing (`04-reglages`: the section stays at opacity 1).
   app.entry_motion.section = None;
   app.update(Message::Navigate(Screen::Settings));
   assert_eq!(app.entry_motion.section, None);
-  // Ouverte depuis l'accueil (Spotify) : la catégorie change, la section s'anime pendant l'ouverture.
+  // Opened from the home (Spotify): the category changes, the section animates during the opening.
   app.update(Message::Navigate(Screen::Home));
   ui(&mut app, UiMessage::SpotifyPromoOpen);
   assert_eq!(app.settings.settings_cat, "integrations");
@@ -1771,10 +1771,7 @@ fn a_failed_search_starts_the_error_box_fade_on_the_search_screen_only() {
   let mut app = launched_on(Screen::Home);
   searching(&mut app, "daft");
   let token = app.ui.search.token;
-  assert_eq!(
-    app.entry_motion.error, None,
-    "pas d'erreur pendant le chargeur"
-  );
+  assert_eq!(app.entry_motion.error, None, "no error during the loader");
   ui(
     &mut app,
     UiMessage::Reply(
@@ -1782,7 +1779,7 @@ fn a_failed_search_starts_the_error_box_fade_on_the_search_screen_only() {
       Ok(json!({ "success": false, "error": "panne" })),
     ),
   );
-  let start = app.entry_motion.error.expect("boîte d'erreur créée");
+  let start = app.entry_motion.error.expect("error box created");
   assert_eq!(
     app.entry_motion.error_pose(start).map(|pose| pose.opacity),
     Some(0.0)
@@ -1797,23 +1794,23 @@ fn a_failed_search_starts_the_error_box_fade_on_the_search_screen_only() {
       .entry_motion
       .running(start + Duration::from_millis(540), 0)
   );
-  // Erreur réseau sur une nouvelle recherche : la boîte est recréée, le départ change.
+  // Network error on a new search: the box is recreated, the start changes.
   searching(&mut app, "daft punk");
   let token = app.ui.search.token;
   app.entry_motion.error = None;
   ui(
     &mut app,
-    UiMessage::Reply(ReplyTag::Search { token }, Err("coupé".to_string())),
+    UiMessage::Reply(ReplyTag::Search { token }, Err("cut off".to_string())),
   );
   assert!(app.entry_motion.error.is_some());
-  // Réponse tardive reçue sur une autre page : rien ne démarre.
+  // Late response received on another page: nothing starts.
   searching(&mut app, "daft");
   let token = app.ui.search.token;
   app.update(Message::Navigate(Screen::Liked));
   app.entry_motion.error = None;
   ui(
     &mut app,
-    UiMessage::Reply(ReplyTag::Search { token }, Err("coupé".to_string())),
+    UiMessage::Reply(ReplyTag::Search { token }, Err("cut off".to_string())),
   );
   assert_eq!(app.entry_motion.error, None);
 }
@@ -1830,7 +1827,7 @@ fn search_data_starts_the_fade_up_only_on_the_search_screen() {
     &mut app,
     UiMessage::Reply(ReplyTag::Search { token }, Ok(results(&["a", "b"]))),
   );
-  assert_eq!(app.entry_motion.rows, liked, "réponse reçue sur Liked");
+  assert_eq!(app.entry_motion.rows, liked, "response received on Liked");
   let known =
     Ok(json!({ "success": true, "artist": { "name": "daft", "isKnownArtist": true, "fans": 1 } }));
   let artist_reply = || {
@@ -1843,7 +1840,7 @@ fn search_data_starts_the_fade_up_only_on_the_search_screen() {
     )
   };
   ui(&mut app, artist_reply());
-  assert_eq!(app.entry_motion.artist, None, "carte reçue sur Liked");
+  assert_eq!(app.entry_motion.artist, None, "card received on Liked");
   app.update(Message::Back);
   assert_eq!(app.screen, Screen::Search);
   ui(&mut app, artist_reply());
@@ -1855,7 +1852,7 @@ fn search_data_starts_the_fade_up_only_on_the_search_screen() {
   assert_ne!(app.entry_motion.rows, liked);
   assert!(
     app.entry_motion.rows.is_some(),
-    "réponse reçue sur la recherche"
+    "response received on search"
   );
 }
 
@@ -1873,7 +1870,7 @@ fn album_and_artist_replies_start_the_fade_up_only_on_their_own_screen() {
   app.update(Message::Navigate(Screen::Liked));
   let liked = app.entry_motion.rows;
   ui(&mut app, reply());
-  assert_eq!(app.entry_motion.rows, liked, "album reçu sur Liked");
+  assert_eq!(app.entry_motion.rows, liked, "album received on Liked");
   app.update(Message::Back);
   assert_eq!(app.screen, Screen::Album);
   ui(&mut app, reply());
@@ -1889,7 +1886,7 @@ fn album_and_artist_replies_start_the_fade_up_only_on_their_own_screen() {
     &mut app,
     UiMessage::Reply(ReplyTag::Artist { run }, Ok(artist_reply())),
   );
-  assert_eq!(app.entry_motion.rows, liked, "artiste reçu sur Liked");
+  assert_eq!(app.entry_motion.rows, liked, "artist received on Liked");
   app.update(Message::Back);
   ui(
     &mut app,
@@ -1901,7 +1898,7 @@ fn album_and_artist_replies_start_the_fade_up_only_on_their_own_screen() {
 
 #[test]
 fn the_player_bar_like_flips_the_heart_at_once_without_toast_or_fade_off_the_liked_screen() {
-  // `toggleFavoriteTrack` (`app.js:12261`) : `renderFavoritesView` seulement si la vue courante est `favorites`, aucun toast.
+  // `toggleFavoriteTrack` (`app.js:12261`): `renderFavoritesView` only if the current view is `favorites`, no toast.
   let mut app = launched_on(Screen::Home);
   app.player.current = Some(track("a"));
   assert!(app.data.is_favorite(&track("a")));
@@ -1911,10 +1908,7 @@ fn the_player_bar_like_flips_the_heart_at_once_without_toast_or_fade_off_the_lik
   );
   assert!(!app.data.is_favorite(&track("a")));
   assert!(effects.iter().all(|e| !matches!(e, Effect::Toast(..))));
-  assert!(
-    app.entry_motion.rows.is_none(),
-    "pas de fondu hors de Liked"
-  );
+  assert!(app.entry_motion.rows.is_none(), "no fade outside Liked");
   ui(
     &mut app,
     UiMessage::CurrentCommand(TrackCommand::ToggleFavorite),
@@ -1929,7 +1923,7 @@ fn the_player_bar_like_flips_the_heart_at_once_without_toast_or_fade_off_the_lik
     &mut app,
     UiMessage::CurrentCommand(TrackCommand::ToggleFavorite),
   );
-  assert!(app.entry_motion.rows.is_some(), "rejeu sur Liked");
+  assert!(app.entry_motion.rows.is_some(), "replay on Liked");
 }
 
 #[test]
@@ -1938,7 +1932,7 @@ fn riff_re_renders_replay_the_fade_up_on_the_liked_screen() {
   ui(&mut app, UiMessage::FavoritesQuery("a".to_string()));
   assert!(
     app.entry_motion.rows.take().is_some(),
-    "frappe dans la recherche"
+    "typing in the search"
   );
   ui(&mut app, UiMessage::SetFavoritesSort(SortMode::AddedDesc));
   assert!(app.entry_motion.rows.take().is_some(), "tri");
@@ -1949,11 +1943,11 @@ fn riff_re_renders_replay_the_fade_up_on_the_liked_screen() {
   assert!(app.entry_motion.rows.take().is_some(), "like ou unlike");
   let pin = TrackCommand::PinToTop(crate::library::FAVORITES_SCOPE.to_string());
   ui(&mut app, UiMessage::Track(Box::new(track("b")), pin));
-  assert!(app.entry_motion.rows.take().is_some(), "épinglage");
+  assert!(app.entry_motion.rows.take().is_some(), "pinning");
   ui(&mut app, UiMessage::LocalQuery("a".to_string()));
   assert!(
     app.entry_motion.rows.is_none(),
-    "la bibliothèque locale n'est pas affichée"
+    "the local library is not shown"
   );
 }
 
@@ -1963,21 +1957,21 @@ fn riff_re_renders_replay_the_fade_up_on_the_other_lists() {
   ui(&mut app, UiMessage::LocalQuery("a".to_string()));
   assert!(app.entry_motion.rows.take().is_some(), "filtre local");
   ui(&mut app, UiMessage::FavoritesQuery("a".to_string()));
-  assert!(app.entry_motion.rows.is_none(), "Liked n'est pas affiché");
+  assert!(app.entry_motion.rows.is_none(), "Liked is not shown");
 
   let mut app = launched_on(Screen::Home);
   let first = with_playlist(&mut app);
   let second = app.data.create_playlist("Q", tracks(&["u"]), 1, 1).unwrap();
   app.entry_motion.rows = None;
   ui(&mut app, UiMessage::PlaylistQuery("x".to_string()));
-  assert!(app.entry_motion.rows.take().is_some(), "filtre de playlist");
+  assert!(app.entry_motion.rows.take().is_some(), "playlist filter");
   ui(&mut app, UiMessage::SetPlaylistSort(SortMode::AddedAsc));
-  assert!(app.entry_motion.rows.take().is_some(), "tri de playlist");
+  assert!(app.entry_motion.rows.take().is_some(), "playlist sort");
   ui(&mut app, UiMessage::OpenPlaylist(second));
   assert_eq!(app.screen, Screen::PlaylistDetail);
   assert!(
     app.entry_motion.rows.take().is_some(),
-    "d'une playlist à l'autre"
+    "from one playlist to the other"
   );
   ui(&mut app, UiMessage::OpenPlaylist(first));
   assert!(app.entry_motion.rows.is_some());
@@ -1991,7 +1985,7 @@ fn riff_re_renders_replay_the_fade_up_on_the_other_lists() {
   );
   app.entry_motion.rows = None;
   ui(&mut app, UiMessage::ArtistToggleExpanded);
-  assert!(app.entry_motion.rows.is_some(), "« Show all » de l'artiste");
+  assert!(app.entry_motion.rows.is_some(), "artist's \"Show all\"");
 }
 
 #[test]
@@ -2002,9 +1996,9 @@ fn the_queue_screen_replays_the_fade_up_only_when_the_queue_changes() {
   app.update(Message::Navigate(Screen::Queue));
   app.entry_motion.rows = None;
   ui(&mut app, UiMessage::QueueScrolled(0.0, 0.0));
-  assert!(app.entry_motion.rows.is_none(), "rien n'a changé");
+  assert!(app.entry_motion.rows.is_none(), "nothing changed");
   ui(&mut app, UiMessage::ClearQueue);
-  assert!(app.entry_motion.rows.is_some(), "file vidée");
+  assert!(app.entry_motion.rows.is_some(), "queue emptied");
   app.player.queue = tracks(&["a", "b"]);
   app.update(Message::Navigate(Screen::Liked));
   app.entry_motion.rows = None;
@@ -2012,10 +2006,7 @@ fn the_queue_screen_replays_the_fade_up_only_when_the_queue_changes() {
     &mut app,
     UiMessage::Track(Box::new(track("q")), TrackCommand::AddToQueue),
   );
-  assert!(
-    app.entry_motion.rows.is_none(),
-    "la file n'est pas affichée"
-  );
+  assert!(app.entry_motion.rows.is_none(), "the queue is not shown");
 }
 
 #[test]
@@ -2037,19 +2028,13 @@ fn load_more_animates_only_the_new_search_rows() {
     )
   };
   ui(&mut app, more());
-  assert_eq!(app.entry_motion.more, None, "réponse reçue sur Liked");
+  assert_eq!(app.entry_motion.more, None, "response received on Liked");
   app.update(Message::Back);
   let before = app.ui.search.tracks.len();
   ui(&mut app, more());
-  let (start, first) = app
-    .entry_motion
-    .more
-    .expect("départ propre aux nouvelles lignes");
+  let (start, first) = app.entry_motion.more.expect("own start for the new rows");
   assert_eq!(first, before);
-  assert_eq!(
-    app.entry_motion.rows, rows,
-    "les anciennes lignes restent au repos"
-  );
+  assert_eq!(app.entry_motion.rows, rows, "the old rows stay at rest");
   let late = start + Duration::from_millis(1000);
   assert_eq!(app.entry_motion.row_pose(0, late), None);
   assert!(
@@ -2070,9 +2055,13 @@ fn the_row_veil_choice_is_frozen_when_the_fade_starts() {
   app.entry_motion.plain = Some(false);
   assert!(veil(&app).is_none());
   app.entry_motion.plain = None;
-  assert!(veil(&app).is_some(), "sans départ : état courant");
+  assert!(veil(&app).is_some(), "no start: current state");
   app.update(Message::Navigate(Screen::Library));
-  assert_eq!(app.entry_motion.plain, Some(true), "choix posé au départ");
+  assert_eq!(
+    app.entry_motion.plain,
+    Some(true),
+    "choice set at the start"
+  );
 }
 
 #[test]
@@ -2082,32 +2071,32 @@ fn the_row_veil_follows_the_halo_of_the_screen_being_entered() {
     thumbnail: Some("https://exemple.org/c.jpg".to_string()),
     ..track("x")
   };
-  // (a) Album avec halo vers Liked : le halo quitté ne supprime pas le fondu.
+  // (a) Album with halo towards Liked: the left halo does not remove the fade.
   let mut app = launched_on(Screen::Home);
   ui(&mut app, UiMessage::OpenAlbum(Box::default()));
   app.ui.album.album.cover = Some("https://exemple.org/c.jpg".to_string());
   assert!(app.hero_url().is_some());
   app.update(Message::Navigate(Screen::Liked));
-  assert_eq!(app.entry_motion.plain, Some(true), "pas de halo sur Liked");
+  assert_eq!(app.entry_motion.plain, Some(true), "no halo on Liked");
   assert!(veil(&app).is_some());
   for screen in [Screen::Library, Screen::History, Screen::Queue] {
     app.update(Message::Navigate(screen));
     assert_eq!(app.entry_motion.plain, Some(true), "{screen:?}");
   }
-  // (b) Accueil vers une playlist avec pochette : le halo arrive, pas de voile dessus.
+  // (b) Home to a playlist with cover: the halo arrives, no veil on it.
   let mut app = launched_on(Screen::Home);
   let id = app.data.create_playlist("P", vec![cover()], 1, 1).unwrap();
   ui(&mut app, UiMessage::OpenPlaylist(id));
   assert_eq!(app.entry_motion.plain, Some(false), "halo cible");
   assert!(veil(&app).is_none());
-  // Pistes d'album reçues avant la pochette : le voile figé tombe quand le halo apparaît.
+  // Album tracks received before the cover: the frozen veil drops when the halo appears.
   let mut app = launched_on(Screen::Home);
   ui(&mut app, UiMessage::OpenAlbum(Box::default()));
   app.entered_rows(Screen::Album);
   assert_eq!(app.entry_motion.plain, Some(true));
   assert!(veil(&app).is_some());
   app.ui.album.album.cover = Some("https://exemple.org/c.jpg".to_string());
-  assert!(veil(&app).is_none(), "jamais de voile sur un halo");
+  assert!(veil(&app).is_none(), "never a veil on a halo");
 }
 
 #[test]
@@ -2115,13 +2104,13 @@ fn the_history_view_replays_the_fade_up_on_play_and_on_clear() {
   let mut app = launched_on(Screen::History);
   app.player.current = Some(track("a"));
   app.start_current(None);
-  assert!(app.entry_motion.rows.take().is_some(), "lecture d'un titre");
+  assert!(app.entry_motion.rows.take().is_some(), "playing a track");
   ui(&mut app, UiMessage::ClearHistory);
-  assert!(app.entry_motion.rows.take().is_some(), "historique vidé");
+  assert!(app.entry_motion.rows.take().is_some(), "history cleared");
   app.update(Message::Navigate(Screen::Liked));
   app.entry_motion.rows = None;
   app.start_current(None);
-  assert!(app.entry_motion.rows.is_none(), "historique non affiché");
+  assert!(app.entry_motion.rows.is_none(), "history not shown");
 }
 
 #[test]
@@ -2134,15 +2123,15 @@ fn the_queue_is_hashed_only_for_messages_that_can_change_it() {
   app.update(Message::AnimationFrame(std::time::Instant::now()));
   ui(&mut app, UiMessage::RowEntered(ListId::Queue, 0));
   ui(&mut app, UiMessage::QueueScrolled(0.0, 0.0));
-  assert_eq!(app.queue_seen, None, "images et souris : pas de hachage");
+  assert_eq!(app.queue_seen, None, "frames and mouse: no hashing");
   ui(&mut app, UiMessage::ClearQueue);
   assert!(app.queue_seen.is_some());
   assert!(app.entry_motion.rows.is_some());
   app.entry_motion.rows = None;
   ui(&mut app, UiMessage::ClearQueue);
-  assert!(app.entry_motion.rows.is_none(), "file inchangée");
+  assert!(app.entry_motion.rows.is_none(), "queue unchanged");
   app.update(Message::Navigate(Screen::Liked));
-  assert_eq!(app.queue_seen, None, "oublié en quittant l'écran");
+  assert_eq!(app.queue_seen, None, "forgotten on leaving the screen");
 }
 
 #[test]
@@ -2151,7 +2140,7 @@ fn the_settings_modal_opens_and_closes_over_200_ms_then_the_timer_stops() {
   app.update(Message::Navigate(Screen::Settings));
   assert!(
     !app.animation_needed(),
-    "hors application lancée : au repos"
+    "outside the running application: at rest"
   );
   assert_eq!(app.overlay_motion.settings_pose(app.now), None);
   app.update(Message::Back);
@@ -2167,14 +2156,14 @@ fn the_settings_modal_opens_and_closes_over_200_ms_then_the_timer_stops() {
     Some(0.0)
   );
   app.now = opened + Duration::from_millis(200);
-  assert!(!app.animation_needed(), "posée : l'abonnement s'arrête");
+  assert!(!app.animation_needed(), "set: the subscription stops");
   assert_eq!(
     app.overlay_motion.settings_pose(app.now),
     None,
     "ouverte : au repos"
   );
-  // Fermeture (l'horloge de `show` est l'instant réel : la modale est posée ouverte depuis longtemps) : l'écran revient aussitôt,
-  // la modale reste dessinée jusqu'à la fin du fondu.
+  // Close (the `show` clock is the real instant: the modal has been set open for a long time): the screen comes back at once,
+  // the modal stays drawn until the end of the fade.
   app.overlay_motion = crate::motion::OverlayMotion::launched();
   app.overlay_motion.navigate(
     Screen::Home,
@@ -2247,7 +2236,7 @@ fn the_radio_refill_adds_neither_blocked_nor_liked_tracks() {
   assert_eq!(ids(&app.player.queue), ["w", "new"]);
 }
 
-/// Sans les titres aimés, le moteur ne peut ni les écarter ni reconnaître les artistes déjà connus.
+/// Without liked tracks, the engine can neither exclude them nor recognize the artists already known.
 #[test]
 fn the_radio_refill_tells_the_core_which_tracks_are_liked() {
   let mut app = app();
@@ -2263,7 +2252,7 @@ fn the_radio_refill_tells_the_core_which_tracks_are_liked() {
       } => serde_json::from_str(body).ok(),
       _ => None,
     })
-    .expect("demande de recharge");
+    .expect("reload request");
   let liked: Vec<&str> = body["favorites"]
     .as_array()
     .expect("favorites")
@@ -2281,7 +2270,7 @@ fn the_radio_refill_skips_another_version_of_a_liked_track() {
   app.ui.home.wave = tracks(&["w"]);
   player(&mut app, PlayerMessage::PlayMyWave);
   let mut edit = track("a-edit");
-  edit.title = Some("Titre a (Radio Edit)".to_string());
+  edit.title = Some("Track a (Radio Edit)".to_string());
   edit.artist = Some("Artiste a".to_string());
   let reply = json!({ "tracks": [edit, track("new")] });
   ui(&mut app, UiMessage::Reply(ReplyTag::RadioRefill, Ok(reply)));
@@ -2305,7 +2294,7 @@ fn discovery_mode_keeps_liked_tracks_out_of_for_you() {
   reply(&mut app);
   assert!(
     ids(&app.ui.home.wave).contains(&"b"),
-    "favoris mélangés hors découverte"
+    "favorites shuffled outside discovery"
   );
   app.data.discovery = true;
   reply(&mut app);
@@ -2329,7 +2318,7 @@ fn the_discovery_switch_reloads_for_you_in_discovery_mode() {
       } => serde_json::from_str(body).ok(),
       _ => None,
     })
-    .expect("rechargement de For you");
+    .expect("reload of For you");
   assert_eq!(body["discovery"], true);
 }
 
@@ -2396,7 +2385,7 @@ fn a_daily_mix_drops_the_blocked_tracks_before_it_is_kept() {
   assert_eq!(
     app.data.daily_mixes.as_ref().unwrap().mixes.len(),
     1,
-    "sept titres sains ne suffisent pas"
+    "seven healthy tracks are not enough"
   );
 }
 
@@ -2433,10 +2422,10 @@ fn the_play_button_of_a_daily_mix_plays_it_in_order_even_with_shuffle_on() {
   ui(&mut app, UiMessage::PlayMix(0));
   assert_eq!(ids(&app.player.queue), ["1", "3", "4"]);
   assert_eq!(app.player.index, Some(0));
-  assert!(!app.player.shuffle, "file dans l'ordre du mix");
+  assert!(!app.player.shuffle, "queue in mix order");
   assert!(!app.player.radio);
-  assert!(app.data.shuffle, "l'aléatoire global ne change pas");
-  assert_eq!(app.screen, screen, "la page reste l'accueil");
+  assert!(app.data.shuffle, "the global shuffle does not change");
+  assert_eq!(app.screen, screen, "the page stays the home");
   assert!(ui(&mut app, UiMessage::PlayMix(5)).is_empty());
 }
 
@@ -2589,38 +2578,38 @@ fn the_artist_page_starts_its_pane_loader_and_badge_from_the_app_clock() {
   app.artist_motion.enabled = true;
   ui(&mut app, UiMessage::OpenArtist("Muse".to_string()));
   let motion = app.artist_motion;
-  // Ouverture : le panneau entre (260 ms) et le chargeur repart ; le badge attend la réponse (`app.js:11992`, `11993`).
+  // Opening: the panel enters (260 ms) and the loader restarts; the badge waits for the response (`app.js:11992`, `11993`).
   assert!(motion.pane.is_some() && motion.loader.is_some());
   assert_eq!(motion.badge, None);
-  assert!(app.animation_needed(), "chargeur et entrée de panneau");
+  assert!(app.animation_needed(), "loader and panel entry");
   let opened = motion.pane.unwrap();
   app.now = opened + Duration::from_millis(260);
   assert!(
     app.animation_needed(),
-    "le chargeur tourne tant que la réponse manque"
+    "the loader runs while the response is missing"
   );
   let run = app.ui.artist.run;
   ui(
     &mut app,
     UiMessage::Reply(ReplyTag::Artist { run }, Ok(artist_reply())),
   );
-  // Artiste vérifié : `hidden` retiré, le badge part de zéro ; le chargeur n'est plus affiché.
-  let badge = app.artist_motion.badge.expect("badge démarré");
-  assert!(app.animation_needed(), "le badge tourne sans fin");
+  // Verified artist: `hidden` removed, the badge starts from zero; the loader is no longer shown.
+  let badge = app.artist_motion.badge.expect("badge started");
+  assert!(app.animation_needed(), "the badge spins endlessly");
   app.now = badge + Duration::from_secs(14);
   assert!(app.animation_needed());
-  // Un onglet cliqué rejoue l'entrée, même s'il était déjà actif.
+  // A clicked tab replays the entry, even if it was already active.
   ui(&mut app, UiMessage::ArtistTab(crate::ui::ArtistTab::Albums));
   let tab = app.artist_motion.pane;
   assert_ne!(tab, Some(opened));
   assert!(app.artist_motion.pane_running(tab.unwrap()));
-  // Retour sur la page depuis un autre écran : le panneau et le badge rejouent leur animation.
+  // Back to the page from another screen: the panel and the badge replay their animation.
   app.update(Message::Navigate(Screen::Liked));
   let before = app.artist_motion;
   app.update(Message::Back);
   assert_eq!(app.screen, Screen::Artist);
   assert!(app.artist_motion.pane >= before.pane && app.artist_motion.badge >= before.badge);
-  // Fin des 260 ms et sans artiste vérifié : plus rien ne demande d'image.
+  // End of the 260 ms and no verified artist: nothing requests an image anymore.
   app.ui.artist.verified = false;
   app.now = app.artist_motion.pane.unwrap() + Duration::from_millis(260);
   assert!(!app.animation_needed());
@@ -2645,14 +2634,14 @@ fn filtering_and_sorting_favorites_changes_the_rows_not_the_data() {
     app.list_track(ListId::Favorites, 0).unwrap().id.as_deref(),
     Some("b")
   );
-  ui(&mut app, UiMessage::FavoritesQuery("TITRE C".to_string()));
+  ui(&mut app, UiMessage::FavoritesQuery("TRACK C".to_string()));
   assert_eq!(app.list_len(ListId::Favorites), 1);
   ui(&mut app, UiMessage::RowActivated(ListId::Favorites, 0));
   assert_eq!(current_id(&app), "c");
   assert_eq!(
     app.player.queue.len(),
     3,
-    "la file suit le tri, pas le filtre"
+    "the queue follows the sort, not the filter"
   );
   assert_eq!(app.player.index, Some(1));
 }
@@ -2680,7 +2669,7 @@ fn dragging_a_favorite_reorders_and_goes_back_to_the_manual_order() {
   assert_eq!(ids(&app.data.favorites), ["b", "c", "a"]);
   assert!(
     app.player.current.is_none(),
-    "un glisser ne lance pas la lecture"
+    "a drag does not start playback"
   );
 }
 
@@ -2869,11 +2858,11 @@ fn the_menu_fades_in_and_out_over_180_ms_then_the_timer_stops() {
   assert_eq!(
     app.overlay_motion.menu_opacity(app.now),
     1.0,
-    "hors application lancée : ouvert d'emblée"
+    "outside the running application: open right away"
   );
   assert!(!app.animation_needed());
   app.update(Message::CloseMenu);
-  assert!(app.menu_leaving.is_none(), "banc : retiré aussitôt");
+  assert!(app.menu_leaving.is_none(), "bench: removed at once");
   app.overlay_motion.enabled = true;
   ui(
     &mut app,
@@ -2884,8 +2873,8 @@ fn the_menu_fades_in_and_out_over_180_ms_then_the_timer_stops() {
   assert!(app.animation_needed());
   app.now = opened + Duration::from_millis(180);
   assert_eq!(app.overlay_motion.menu_opacity(app.now), 1.0);
-  assert!(!app.animation_needed(), "posé : l'abonnement s'arrête");
-  // Fermeture, depuis un menu ouvert depuis longtemps (l'horloge de `close_menu` est l'instant réel) : le menu quitte `menu` mais reste dessiné jusqu'à la fin du fondu.
+  assert!(!app.animation_needed(), "set: the subscription stops");
+  // Close, from a menu open for a long time (the `close_menu` clock is the real instant): the menu leaves `menu` but stays drawn until the end of the fade.
   app.update(Message::CloseMenu);
   app.update(Message::OpenMenu(Box::new(
     app.menu_leaving.clone().unwrap(),
@@ -2975,7 +2964,7 @@ fn track_commands_do_what_their_label_says() {
     &mut app,
     UiMessage::Track(Box::new(track("q")), TrackCommand::AddToQueue),
   );
-  assert_eq!(current_id(&app), "q", "file vide : le titre démarre");
+  assert_eq!(current_id(&app), "q", "empty queue: the track starts");
   assert!(resolved(&effects).is_some());
   ui(
     &mut app,
@@ -3037,7 +3026,7 @@ fn a_playlist_is_created_from_the_dialog_and_opened() {
   assert_eq!(
     ui(&mut app, UiMessage::ModalConfirm),
     Vec::new(),
-    "nom vide refusé"
+    "empty name rejected"
   );
   ui(&mut app, UiMessage::ModalName(" Liste ".to_string()));
   ui(&mut app, UiMessage::ModalConfirm);
@@ -3091,7 +3080,7 @@ fn a_playlist_can_be_edited_sorted_and_reordered() {
     UiMessage::RowCommand(ListId::Playlist, 0, TrackCommand::RemoveFromPlaylist),
   );
   assert_eq!(ids(&app.data.playlist(&id).unwrap().tracks), ["x", "y"]);
-  ui(&mut app, UiMessage::PlaylistQuery("TITRE Y".to_string()));
+  ui(&mut app, UiMessage::PlaylistQuery("TRACK Y".to_string()));
   assert_eq!(app.list_len(ListId::Playlist), 1);
 }
 
@@ -3216,7 +3205,7 @@ fn the_list_shuffle_button_updates_the_player_only_for_the_playing_list() {
   ui(&mut app, UiMessage::OpenPlaylist(second));
   ui(&mut app, UiMessage::ListShuffleToggle);
   assert_eq!(app.player.scope, Some(format!("pl:{first}")));
-  assert!(app.player.shuffle, "la file en cours n'est pas celle-ci");
+  assert!(app.player.shuffle, "the current queue is not this one");
 }
 
 #[test]
@@ -3240,7 +3229,7 @@ fn the_playbar_toggle_follows_the_list_of_the_queue() {
   ui(&mut app, UiMessage::FavoritesPlay);
   player(&mut app, PlayerMessage::ToggleShuffle);
   assert!(app.player.shuffle && app.data.shuffle_on(FAVORITES_SCOPE));
-  assert!(!app.data.shuffle, "le réglage global reste intact");
+  assert!(!app.data.shuffle, "the global setting stays intact");
   player(&mut app, PlayerMessage::ToggleShuffle);
   assert!(!app.player.shuffle && !app.data.shuffle_on(FAVORITES_SCOPE));
 }
@@ -3289,7 +3278,7 @@ fn playing_the_favorites_follows_the_displayed_order_while_shuffle_is_off() {
   ui(&mut app, UiMessage::FavoritesPlay);
   assert!(
     !app.player.shuffle && app.data.shuffle,
-    "réglage global intact"
+    "global setting intact"
   );
   assert_eq!(ids(&app.player.queue), ["a", "b", "c"]);
   assert_eq!(
@@ -3376,15 +3365,15 @@ fn the_liked_songs_page_edits_like_a_playlist() {
   assert_eq!(app.liked_title(), "Liked songs");
   ui(
     &mut app,
-    UiMessage::FavoritesRename("Coups de coeur".to_string()),
+    UiMessage::FavoritesRename("Favorite picks".to_string()),
   );
   ui(
     &mut app,
     UiMessage::FavoritesDescription("Texte".to_string()),
   );
-  assert_eq!(app.liked_title(), "Coups de coeur");
+  assert_eq!(app.liked_title(), "Favorite picks");
   assert_eq!(app.data.liked_description.as_deref(), Some("Texte"));
-  // Champ effacé : retour au libellé traduit.
+  // Field cleared: back to the translated label.
   ui(&mut app, UiMessage::FavoritesRename(String::new()));
   assert_eq!(app.liked_title(), "Liked songs");
   assert_eq!(
@@ -3397,7 +3386,7 @@ fn the_liked_songs_page_edits_like_a_playlist() {
   );
   assert_eq!(app.data.liked_cover.as_deref(), Some("c.png"));
   assert_eq!(app.hero_url_on(Screen::Liked).as_deref(), Some("c.png"));
-  // Sélecteur annulé : rien ne change.
+  // Picker cancelled: nothing changes.
   assert!(ui(&mut app, UiMessage::FavoritesCoverPicked(None)).is_empty());
   app.screen = Screen::Liked;
   ui(&mut app, UiMessage::CoverReset);
@@ -3424,7 +3413,7 @@ fn the_custom_liked_name_and_description_are_used_for_the_export() {
   app.data.favorites = tracks(&["a"]);
   ui(
     &mut app,
-    UiMessage::FavoritesRename("Coups de coeur".to_string()),
+    UiMessage::FavoritesRename("Favorite picks".to_string()),
   );
   ui(
     &mut app,
@@ -3434,8 +3423,8 @@ fn the_custom_liked_name_and_description_are_used_for_the_export() {
   assert!(matches!(
     &effects[0],
     Effect::ExportPlaylist { name, content }
-      if name == "Coups de coeur.json"
-        && content.contains("\"name\": \"Coups de coeur\"")
+      if name == "Favorite picks.json"
+        && content.contains("\"name\": \"Favorite picks\"")
         && content.contains("\"description\": \"Texte\"")
   ));
 }
@@ -3556,36 +3545,36 @@ fn dragging_the_sidebar_edge_resizes_and_saves_on_release_only() {
   assert!(ui(&mut app, UiMessage::SidebarDragMoved(500.0)).is_empty());
   assert_eq!(
     app.data.sidebar_width, 288,
-    "aucun effet sans glisser en cours"
+    "no effect without a drag in progress"
   );
   assert!(ui(&mut app, UiMessage::SidebarDragStart).is_empty());
   assert!(ui(&mut app, UiMessage::SidebarDragMoved(290.0)).is_empty());
   assert_eq!(
     app.data.sidebar_width, 288,
-    "le premier déplacement sert de repère"
+    "the first move serves as reference"
   );
   assert!(ui(&mut app, UiMessage::SidebarDragMoved(310.0)).is_empty());
-  assert_eq!(app.data.sidebar_width, 309, "20 px écran = 21,2 px CSS");
+  assert_eq!(app.data.sidebar_width, 309, "20 screen px = 21.2 CSS px");
   assert!(ui(&mut app, UiMessage::SidebarDragMoved(100.0)).is_empty());
-  assert_eq!(app.data.sidebar_width, 84, "sous 180 px : repliée");
+  assert_eq!(app.data.sidebar_width, 84, "under 180 px: collapsed");
   assert!(ui(&mut app, UiMessage::SidebarDragMoved(250.0)).is_empty());
   assert_eq!(
     app.data.sidebar_width, 256,
-    "le repère reste celui du début"
+    "the reference stays the initial one"
   );
   let effects = ui(&mut app, UiMessage::SidebarDragEnd);
   assert!(matches!(effects.as_slice(), [Effect::ScheduleSave(_)]));
   assert_eq!(app.ui.sidebar_drag, None);
   assert!(
     ui(&mut app, UiMessage::SidebarDragEnd).is_empty(),
-    "relâchement sans glisser"
+    "release without dragging"
   );
 }
 
 #[test]
 fn a_double_click_on_the_sidebar_edge_folds_and_unfolds() {
   let mut app = app();
-  // Suite d'iced : appui, relâchement, appui, double clic, relâchement.
+  // iced sequence: press, release, press, double click, release.
   ui(&mut app, UiMessage::SidebarDragStart);
   ui(&mut app, UiMessage::SidebarDragEnd);
   ui(&mut app, UiMessage::SidebarDragStart);
@@ -3594,10 +3583,7 @@ fn a_double_click_on_the_sidebar_edge_folds_and_unfolds() {
   assert_eq!(app.data.sidebar_width, 84);
   ui(&mut app, UiMessage::SidebarDragMoved(90.0));
   ui(&mut app, UiMessage::SidebarDragMoved(95.0));
-  assert_eq!(
-    app.data.sidebar_width, 84,
-    "le double clic met fin au glisser"
-  );
+  assert_eq!(app.data.sidebar_width, 84, "the double click ends the drag");
   ui(&mut app, UiMessage::SidebarDragEnd);
   ui(&mut app, UiMessage::SidebarToggle);
   assert_eq!(app.data.sidebar_width, 288);
@@ -3627,7 +3613,7 @@ fn the_sidebar_order_can_change_and_be_reset() {
     &mut app,
     UiMessage::SidebarMove("favorites".to_string(), -1),
   );
-  assert_eq!(first(&app), Screen::Liked, "déjà en tête");
+  assert_eq!(first(&app), Screen::Liked, "already at the top");
   ui(&mut app, UiMessage::SidebarReset);
   assert_eq!(first(&app), Screen::Home);
   assert_eq!(app.sidebar_screens().len(), 6);
@@ -3721,9 +3707,9 @@ fn a_sidebar_tab_click_replays_the_row_entry_only_in_the_launched_app() {
   app.now = start + Duration::from_millis(480);
   assert!(
     !app.animation_needed(),
-    "rang 12 fini à 12 * 20 + 240 ms : l'abonnement s'arrête"
+    "rank 12 done at 12 * 20 + 240 ms: the subscription stops"
   );
-  // Un clic sur l'onglet déjà actif rejoue aussi (`renderSidebarLibraryFeed(true)`).
+  // A click on the already active tab also replays (`renderSidebarLibraryFeed(true)`).
   ui(&mut app, UiMessage::SidebarTab(SidebarTab::Queue));
   assert!(app.entry_motion.sidebar.is_some_and(|again| again > start));
 }
@@ -3733,7 +3719,7 @@ fn a_sidebar_row_stays_hovered_until_its_own_exit() {
   let mut app = app();
   ui(&mut app, UiMessage::SidebarRowEntered(1));
   ui(&mut app, UiMessage::SidebarRowEntered(2));
-  // La sortie de la rangée 1 arrive après l'entrée dans la rangée 2 : elle ne doit rien effacer.
+  // The exit of row 1 arrives after the entry into row 2: it must erase nothing.
   ui(&mut app, UiMessage::SidebarRowLeft(1));
   assert_eq!(app.ui.sidebar_hover, Some(2));
   ui(&mut app, UiMessage::SidebarRowLeft(2));
@@ -3810,24 +3796,20 @@ fn wanted_images_cover_the_visible_rows_only() {
   assert!(app.wanted_images().iter().any(|key| key.url == "u500"));
 }
 
-/// La page « Titres aimés » défile d'un bloc : le défilement de la liste est celui de la page moins l'en-tête.
+/// The "Liked tracks" page scrolls as one block: the list scrolling is that of the page minus the header.
 #[test]
 fn the_favorites_page_scroll_is_relative_to_the_list() {
   let mut app = app();
   let top = crate::screens::liked::list_top();
   ui(&mut app, UiMessage::FavoritesScrolled(top - 10.0, 600.0));
-  assert_eq!(
-    app.ui.list(ListId::Favorites).offset,
-    0.0,
-    "au-dessus de la liste"
-  );
+  assert_eq!(app.ui.list(ListId::Favorites).offset, 0.0, "above the list");
   ui(&mut app, UiMessage::FavoritesScrolled(top + 500.0, 600.0));
   assert!((app.ui.list(ListId::Favorites).offset - 500.0).abs() < 0.01);
   assert_eq!(app.ui.list(ListId::Favorites).viewport_height, 600.0);
 }
 
-/// La page d'album défile d'un bloc : le défilement de la liste est celui de la page moins le haut de la page, et la
-/// liste est virtualisée au pas des lignes d'album.
+/// The album page scrolls as one block: the list scrolling is that of the page minus the top of the page, and the
+/// list is virtualized at the step of album rows.
 #[test]
 fn the_album_page_scroll_is_relative_to_the_list() {
   let mut app = app();
@@ -3844,23 +3826,19 @@ fn the_album_page_scroll_is_relative_to_the_list() {
   );
 }
 
-/// La page « Historique » défile d'un bloc : le défilement de la liste est celui de la page moins l'en-tête.
+/// The "History" page scrolls as one block: the list scrolling is that of the page minus the header.
 #[test]
 fn the_history_page_scroll_is_relative_to_the_list() {
   let mut app = app();
   let top = crate::screens::history::list_top();
   ui(&mut app, UiMessage::HistoryScrolled(top - 10.0, 600.0));
-  assert_eq!(
-    app.ui.list(ListId::History).offset,
-    0.0,
-    "au-dessus de la liste"
-  );
+  assert_eq!(app.ui.list(ListId::History).offset, 0.0, "above the list");
   ui(&mut app, UiMessage::HistoryScrolled(top + 500.0, 600.0));
   assert!((app.ui.list(ListId::History).offset - 500.0).abs() < 0.01);
   assert_eq!(app.ui.list(ListId::History).viewport_height, 600.0);
 }
 
-/// « Clear history » vide l'historique d'écoute sans toucher aux favoris.
+/// "Clear history" empties the listening history without touching favorites.
 #[test]
 fn clear_history_empties_only_the_history() {
   let mut app = app();
@@ -3871,23 +3849,19 @@ fn clear_history_empties_only_the_history() {
   assert_eq!(app.data.favorites.len(), favorites);
 }
 
-/// La page « File d'attente » défile d'un bloc : le défilement de la liste est celui de la page moins l'en-tête.
+/// The "Queue" page scrolls as one block: the list scrolling is that of the page minus the header.
 #[test]
 fn the_queue_page_scroll_is_relative_to_the_list() {
   let mut app = app();
   let top = crate::screens::queue::list_top();
   ui(&mut app, UiMessage::QueueScrolled(top - 10.0, 600.0));
-  assert_eq!(
-    app.ui.list(ListId::Queue).offset,
-    0.0,
-    "au-dessus de la liste"
-  );
+  assert_eq!(app.ui.list(ListId::Queue).offset, 0.0, "above the list");
   ui(&mut app, UiMessage::QueueScrolled(top + 500.0, 600.0));
   assert!((app.ui.list(ListId::Queue).offset - 500.0).abs() < 0.01);
   assert_eq!(app.ui.list(ListId::Queue).viewport_height, 600.0);
 }
 
-/// `renderFavoritesView` : la recherche porte sur le titre et l'artiste, sans tenir compte de la casse.
+/// `renderFavoritesView`: the search covers the title and the artist, ignoring case.
 #[test]
 fn the_favorites_search_matches_title_and_artist() {
   let mut app = app();
@@ -3913,7 +3887,7 @@ fn the_favorites_search_matches_title_and_artist() {
   assert_eq!(app.list_len(ListId::Favorites), 2);
 }
 
-/// La page du détail d'une playlist défile d'un bloc : le défilement de la liste est celui de la page moins l'en-tête.
+/// The playlist detail page scrolls as one block: the list scrolling is that of the page minus the header.
 #[test]
 fn the_playlist_page_scroll_is_relative_to_the_list() {
   let mut app = app();
@@ -3924,7 +3898,7 @@ fn the_playlist_page_scroll_is_relative_to_the_list() {
   assert!((app.ui.list(ListId::Playlist).offset - 500.0).abs() < 0.01);
 }
 
-/// Le menu de tri s'ouvre ; choisir un tri le ferme, ouvrir une playlist le ferme aussi.
+/// The sort menu opens; choosing a sort closes it, opening a playlist closes it too.
 #[test]
 fn the_playlist_sort_menu_closes_on_choice_and_on_open() {
   let mut app = app();
@@ -4080,7 +4054,7 @@ fn the_end_of_track_timer_blocks_the_crossfade_until_it_is_turned_off() {
   assert_eq!(
     current_id(&app),
     "b",
-    "le fondu reste possible une fois la minuterie coupée"
+    "the fade stays possible once the timer is cut"
   );
   assert_eq!(resolved(&effects).unwrap().1, Some(6));
 }
@@ -4156,12 +4130,12 @@ fn the_queue_panel_animates_open_and_closed_then_stops_the_frames() {
   app.now = t0 + std::time::Duration::from_millis(259);
   assert!(app.animation_needed());
   app.now = t0 + std::time::Duration::from_millis(260);
-  assert!(!app.animation_needed(), "posé : l'abonnement s'arrête");
+  assert!(!app.animation_needed(), "set: the subscription stops");
   ui(&mut app, UiMessage::ToggleQueuePanel);
   assert!(app.animation_needed(), "fermeture en cours");
   assert!(
     crate::screens::chrome::queue_panel(&app).is_some(),
-    "visible jusqu'à la fin de la transition"
+    "visible until the end of the transition"
   );
   app.now = t0 + std::time::Duration::from_millis(520);
   assert!(!app.animation_needed());
@@ -4186,7 +4160,7 @@ fn the_audio_card_unveils_then_stops_the_frames() {
   assert!(app.animation_needed());
   app.now = t0 + Duration::from_millis(320);
   assert!(app.ui.audio.motion.card_pose(app.now).is_none());
-  assert!(!app.animation_needed(), "posée : l'abonnement s'arrête");
+  assert!(!app.animation_needed(), "set: the subscription stops");
 }
 
 #[test]
@@ -4203,7 +4177,7 @@ fn the_audio_card_stays_drawn_for_200_ms_after_closing() {
   assert!(app.animation_needed());
   assert!(
     crate::screens::audio_window::closing(&app).is_some(),
-    "visible jusqu'à la fin du repli"
+    "visible until the end of the collapse"
   );
   app.now = t0 + Duration::from_millis(199);
   assert!(crate::screens::audio_window::closing(&app).is_some());
@@ -4231,10 +4205,7 @@ fn only_a_new_audio_tab_replays_the_panel_animation() {
   app.ui.modal = Some(crate::ui::Modal::Audio);
   app.ui.audio.tab = AudioTab::Tempo;
   audio_msg(&mut app, AudioMessage::Tab(AudioTab::Tempo));
-  assert!(
-    !app.animation_needed(),
-    "même onglet : aucune classe ne change"
-  );
+  assert!(!app.animation_needed(), "same tab: no class changes");
   audio_msg(&mut app, AudioMessage::Tab(AudioTab::Effects));
   assert!(app.animation_needed());
   assert!(app.ui.audio.motion.panel_pose(app.now).is_some());
@@ -4254,11 +4225,8 @@ fn the_sleep_dot_starts_with_the_timer_and_keeps_the_frames_while_shown() {
   audio_msg(&mut app, AudioMessage::Sleep(SleepChoice::Minutes(15)));
   let started = app.now;
   app.now = started + Duration::from_secs(30);
-  assert!(
-    app.animation_needed(),
-    "le point pulse tant qu'il est affiché"
-  );
-  // Un autre choix de minuterie ne redémarre pas `sleepDot` (la classe `.active` reste posée).
+  assert!(app.animation_needed(), "the dot pulses while it is shown");
+  // Another timer choice does not restart `sleepDot` (the `.active` class stays set).
   audio_msg(&mut app, AudioMessage::Sleep(SleepChoice::Minutes(30)));
   assert_eq!(app.ui.audio.motion.dot_pose(app.now), {
     let mut again = app.ui.audio.motion;
@@ -4266,7 +4234,7 @@ fn the_sleep_dot_starts_with_the_timer_and_keeps_the_frames_while_shown() {
     again.dot_pose(app.now)
   });
   app.ui.audio.tab = AudioTab::Tempo;
-  assert!(!app.animation_needed(), "onglet masqué : plus de point");
+  assert!(!app.animation_needed(), "tab hidden: no more dot");
   audio_msg(&mut app, AudioMessage::Sleep(SleepChoice::Off));
   assert!(!app.animation_needed());
 }
@@ -4303,11 +4271,11 @@ fn the_wave_asks_for_frames_while_playing_and_the_button_transition_ends_at_rest
   app.visuals.warmup_frames = 0;
   app.player.current = Some(track("a"));
   app.playback.is_playing = true;
-  // Le premier état observé n'est pas animé ; l'onde avance avec l'horloge pendant la lecture.
+  // The first observed state is not animated; the wave advances with the clock during playback.
   app.update(Message::NoOp);
   assert!(!app.playbar_motion.button.animating(app.now));
   assert!(app.animation_needed());
-  // Pause : le bouton se transforme 400 ms, l'onde s'arrête, puis plus aucune image n'est demandée.
+  // Pause: the button transforms for 400 ms, the wave stops, then no frame is requested anymore.
   app.playback.is_playing = false;
   app.update(Message::NoOp);
   let click = app.now;
@@ -4321,7 +4289,7 @@ fn the_wave_asks_for_frames_while_playing_and_the_button_transition_ends_at_rest
   app.now = click + Duration::from_millis(401);
   assert!(!app.playbar_motion.button.animating(app.now));
   assert!(!app.animation_needed());
-  // Les deux pauses d'affilée ne relancent rien ; la reprise relance le bouton et l'onde.
+  // Two pauses in a row restart nothing; resume restarts the button and the wave.
   app.update(Message::NoOp);
   assert!(!app.animation_needed());
   app.playback.is_playing = true;
@@ -4357,7 +4325,7 @@ fn the_tabs_switch_and_keep_their_choice_when_the_panel_is_reopened() {
   assert_eq!(
     app.ui.queue_panel.tab,
     QueueTab::Recent,
-    "comme `tab` de Riff"
+    "like Riff's `tab`"
   );
 }
 
@@ -4395,7 +4363,7 @@ fn a_click_on_an_upcoming_title_plays_that_index_of_the_queue() {
   let effects = ui(&mut app, UiMessage::QueuePanelPlay(index));
   assert_eq!(current_id(&app), "t6");
   assert_eq!(app.player.index, Some(6));
-  assert_eq!(app.player.queue.len(), 10, "la file reste la même");
+  assert_eq!(app.player.queue.len(), 10, "the queue stays the same");
   assert!(resolved(&effects).is_some());
 }
 
@@ -4409,7 +4377,11 @@ fn a_click_on_a_recent_title_plays_it_in_the_list_of_the_recent_titles() {
   });
   let effects = ui(&mut app, UiMessage::QueuePanelPlayRecent(5));
   assert_eq!(current_id(&app), "t5");
-  assert_eq!(app.player.queue.len(), 40, "la file devient les 40 récents");
+  assert_eq!(
+    app.player.queue.len(),
+    40,
+    "the queue becomes the 40 recents"
+  );
   assert_eq!(app.player.index, Some(5));
   assert!(resolved(&effects).is_some());
   assert!(!app.player.radio && !app.player.my_wave);
@@ -4431,7 +4403,7 @@ fn the_queue_panel_stays_open_after_a_click_and_escape_does_not_close_it() {
   app.update(Message::Escape);
   assert!(
     app.ui.queue_panel.open,
-    "Riff n'a ni Échap ni clic extérieur"
+    "Riff has neither Escape nor outside click"
   );
 }
 
@@ -4465,7 +4437,7 @@ fn the_empty_panel_uses_the_texts_of_riff() {
   );
 }
 
-// Encart d'import Spotify de l'accueil
+// Home Spotify import box
 
 #[test]
 fn the_import_card_shows_without_a_playlist_when_not_dismissed() {
@@ -4534,15 +4506,11 @@ fn the_results_page_scrolls_the_list_from_its_own_top() {
   );
   let top = crate::screens::search::list_top(&app.ui.search);
   ui(&mut app, UiMessage::SearchScrolled(top - 10.0, 600.0));
-  assert_eq!(
-    app.ui.list(ListId::Search).offset,
-    0.0,
-    "au-dessus de la liste"
-  );
+  assert_eq!(app.ui.list(ListId::Search).offset, 0.0, "above the list");
   ui(&mut app, UiMessage::SearchScrolled(top + 500.0, 600.0));
   assert_eq!(app.ui.list(ListId::Search).offset, 500.0);
   assert_eq!(app.ui.list(ListId::Search).viewport_height, 600.0);
-  assert!(!app.ui.search.loading_more, "loin de la fin de la page");
+  assert!(!app.ui.search.loading_more, "far from the end of the page");
   let end = top + 60.0 * crate::ui::ROW_HEIGHT - 600.0;
   let effects = ui(&mut app, UiMessage::SearchScrolled(end - 100.0, 600.0));
   assert!(app.ui.search.loading_more);
@@ -4559,7 +4527,7 @@ fn a_row_is_hovered_until_the_pointer_leaves_it() {
   assert_eq!(
     app.ui.row_hover,
     Some((ListId::Favorites, 2)),
-    "la sortie d'une ligne déjà quittée ne retire pas la suivante"
+    "the exit of an already left row does not remove the next one"
   );
   ui(&mut app, UiMessage::RowLeft(ListId::Favorites, 2));
   assert_eq!(app.ui.row_hover, None);
@@ -4575,13 +4543,13 @@ fn row_hover_fades_the_background_over_140_ms_in_both_directions_then_the_timer_
   let at = |ms| start + Duration::from_millis(ms);
   assert!(app.animation_needed());
   assert_eq!(app.ui.row_fade.value(key, start, 0.0), 0.0);
-  // `ease` : à mi-durée le fond est déjà à plus de la moitié (cubic-bezier(0.25, 0.1, 0.25, 1) vaut 0,8024 à 0,5).
+  // `ease`: at half duration the background is already past half (cubic-bezier(0.25, 0.1, 0.25, 1) equals 0.8024 at 0.5).
   let half = app.ui.row_fade.value(key, at(70), 0.0);
   assert!((half - 0.8024).abs() < 0.01, "{half}");
   assert_eq!(app.ui.row_fade.value(key, at(140), 0.0), 1.0);
   app.now = at(141);
-  assert!(!app.animation_needed(), "posée : l'abonnement s'arrête");
-  // Sortie : repart de la valeur courante, même durée.
+  assert!(!app.animation_needed(), "set: the subscription stops");
+  // Exit: restarts from the current value, same duration.
   ui(&mut app, UiMessage::RowLeft(key.0, key.1));
   let leave = app.now;
   assert!(app.animation_needed());
@@ -4612,9 +4580,9 @@ fn the_current_row_bars_run_while_playing_and_stop_the_frames_when_paused() {
   app.playback.is_playing = true;
   app.update(Message::NoOp);
   let start = app.now;
-  assert!(app.bars_animating(), "ligne `a` affichée en lecture");
+  assert!(app.bars_animating(), "row `a` shown while playing");
   assert!(app.animation_needed());
-  // `b3` n'a pas de délai : 20 % au départ, les autres barres attendent à 100 %.
+  // `b3` has no delay: 20 % at the start, the other bars wait at 100 %.
   let heights = app.bar_heights();
   assert!(
     (heights[2] - 0.2).abs() < 0.01 && [heights[0], heights[1], heights[3]] == [1.0; 3],
@@ -4627,11 +4595,11 @@ fn the_current_row_bars_run_while_playing_and_stop_the_frames_when_paused() {
     app.bar_heights(),
     [crate::theme::tokens::track_row::BAR_REST; 4]
   );
-  // Le bouton lecture/pause finit sa transition : plus aucune image demandée par les barres.
+  // The play/pause button finishes its transition: no more frames requested by the bars.
   app.now += Duration::from_secs(1);
-  assert!(!app.animation_needed(), "pause : plus d'image demandée");
+  assert!(!app.animation_needed(), "pause: no more frame requested");
   assert!(app.now >= start);
-  // Le titre n'est plus dans la liste affichée : pas d'image pour des barres invisibles.
+  // The track is no longer in the displayed list: no image for invisible bars.
   app.playback.is_playing = true;
   app.player.current = Some(track("zz"));
   app.update(Message::NoOp);
@@ -4639,7 +4607,7 @@ fn the_current_row_bars_run_while_playing_and_stop_the_frames_when_paused() {
   app.update(Message::Navigate(Screen::Home));
   app.player.current = Some(track("a"));
   app.update(Message::NoOp);
-  assert!(!app.bars_animating(), "l'accueil n'a pas de ligne de titre");
+  assert!(!app.bars_animating(), "the home has no track row");
 }
 
 #[test]
@@ -4663,7 +4631,7 @@ fn recreated_rows_restart_the_bars_from_zero() {
   app.now += Duration::from_millis(900);
   assert!(app.bars_motion.elapsed_ms(app.now) > 800.0);
   app.update(Message::Navigate(Screen::History));
-  assert!(app.bars_motion.elapsed_ms(app.now) < 1.0, "liste recréée");
+  assert!(app.bars_motion.elapsed_ms(app.now) < 1.0, "list recreated");
 }
 
 #[test]
@@ -4678,7 +4646,7 @@ fn an_album_card_is_lifted_while_hovered_and_the_row_scroll_is_kept() {
   searching(&mut app, "autre");
   assert_eq!(
     app.ui.search.albums_scroll, 0.0,
-    "nouvelle recherche, rangée au début"
+    "new search, row at the start"
   );
   assert_eq!(app.ui.search.album_hover, None);
 }
@@ -4721,7 +4689,7 @@ fn a_successful_search_puts_the_first_cover_in_the_search_field() {
   assert_eq!(
     app.ui.search.icon_cover.as_deref(),
     Some("https://c.invalid/a.jpg"),
-    "la vignette reste pendant la recherche suivante"
+    "the thumbnail stays during the next search"
   );
   let token = app.ui.search.token;
   ui(
@@ -4733,7 +4701,7 @@ fn a_successful_search_puts_the_first_cover_in_the_search_field() {
   );
   assert_eq!(
     app.ui.search.icon_cover, None,
-    "aucun résultat : retour à la loupe"
+    "no result: back to the magnifier"
   );
 }
 
@@ -4784,7 +4752,7 @@ fn unblocking_or_blocking_another_track_does_not_skip() {
     UiMessage::Track(Box::new(track("c")), TrackCommand::BlockTrack),
   );
   assert!(!app.data.is_track_blocked(&track("c")));
-  assert_eq!(current_id(&app), "a", "déblocage");
+  assert_eq!(current_id(&app), "a", "unblock");
 }
 
 #[test]

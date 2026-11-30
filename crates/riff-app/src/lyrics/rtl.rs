@@ -1,13 +1,13 @@
-//! Détection du sens d'écriture : port de `lyrics-rtl.js`.
+//! Writing direction detection: port of `lyrics-rtl.js`.
 
 use regex::Regex;
 use std::sync::LazyLock;
 
-static MARKUP: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"<[^>]*>").expect("motif valide"));
-static LETTER: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\p{L}").expect("motif valide"));
-// `-u` : `\b` et l'insensibilité à la casse restent en ASCII, comme une regex JS sans drapeau `u`.
+static MARKUP: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"<[^>]*>").expect("valid pattern"));
+static LETTER: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\p{L}").expect("valid pattern"));
+// `-u`: `\b` and case insensitivity stay ASCII, like a JS regex without the `u` flag.
 static RTL_LANGUAGE: LazyLock<Regex> = LazyLock::new(|| {
-  Regex::new(r"(?i-u)^(ar|fa|per|fas|prs|pes|he|iw|ur|ps|ckb|sd|ug|yi)\b").expect("motif valide")
+  Regex::new(r"(?i-u)^(ar|fa|per|fas|prs|pes|he|iw|ur|ps|ckb|sd|ug|yi)\b").expect("valid pattern")
 });
 
 /// `RTL_CHAR_RE`.
@@ -16,7 +16,7 @@ pub const fn is_rtl_char(ch: char) -> bool {
   matches!(ch, '\u{0590}'..='\u{05FF}' | '\u{0600}'..='\u{06FF}' | '\u{0750}'..='\u{077F}' | '\u{08A0}'..='\u{08FF}' | '\u{FB50}'..='\u{FDFF}' | '\u{FE70}'..='\u{FEFF}')
 }
 
-/// `isRtlText` : la première lettre décide, le balisage est ignoré.
+/// `isRtlText`: the first letter decides, markup is ignored.
 #[must_use]
 pub fn is_rtl_text(text: &str) -> bool {
   let clean = MARKUP.replace_all(text, "");

@@ -1,4 +1,4 @@
-//! Écran « Playlists » : liste des playlists.
+//! "Playlists" screen: list of playlists.
 
 use super::common::{
   Card, card_with_context, empty_hint, playlist_cover_url, title_line, wrap_cards,

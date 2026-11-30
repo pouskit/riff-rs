@@ -1,10 +1,10 @@
-//! Panneau flottant « Now playing and queue » `#np-queue-panel` de Riff 44.1.1 (`app.js:26978-27144`,
-//! `styles.css:10908-10976`, `11380-11445`) : deux onglets (File / Récemment joués), bouton de fermeture,
-//! puis les titres. Ancré à droite, 368 px CSS. Voir [`crate::theme::tokens::queue`].
+//! Floating "Now playing and queue" panel `#np-queue-panel` of Riff 44.1.1 (`app.js:26978-27144`,
+//! `styles.css:10908-10976`, `11380-11445`): two tabs (Queue / Recently played), close button,
+//! then the tracks. Anchored right, 368 CSS px. See [`crate::theme::tokens::queue`].
 //!
-//! Ouverture et fermeture : fondu et glissement de 16 px (`styles.css:10927-10940`) par [`crate::motion::PanelMotion`]. Le fondu est
-//! approché par l'alpha de chaque couleur (pas d'opacité de groupe dans iced). Non repris : l'animation `artistPaneSlideIn` au
-//! changement d'onglet et le flou d'arrière-plan (pas de flou dans iced).
+//! Opening and closing: fade and 16 px slide (`styles.css:10927-10940`) by [`crate::motion::PanelMotion`]. The fade is
+//! approximated by the alpha of each color (no group opacity in iced). Not carried over: the `artistPaneSlideIn` animation on
+//! tab change and the background blur (no blur in iced).
 
 use super::chrome::{tip, tips};
 use super::home::{Roles, blend, page_scroll_style};
@@ -34,7 +34,7 @@ fn ui(message: UiMessage) -> Message {
   Message::Ui(message)
 }
 
-/// Texte d'un panneau sans titre à montrer (`render` de `initQueuePanel`).
+/// Text of an untitled panel to show (`render` of `initQueuePanel`).
 #[must_use]
 pub fn queue_panel_empty(app: &App, tab: QueueTab) -> String {
   app.i18n.t(match tab {
@@ -44,7 +44,7 @@ pub fn queue_panel_empty(app: &App, tab: QueueTab) -> String {
   })
 }
 
-/// Pochettes du panneau « Now playing and queue », seulement ouvert.
+/// Covers of the "Now playing and queue" panel, only when open.
 pub fn queue_panel_cover_urls(app: &App, out: &mut Vec<String>) {
   if !app.ui.queue_panel.open {
     return;
@@ -74,7 +74,7 @@ pub fn queue_panel_cover_urls(app: &App, out: &mut Vec<String>) {
   }
 }
 
-/// `.np-queue-heading` : le premier a 4 px de remplissage en haut au lieu de 12.
+/// `.np-queue-heading`: the first has 4 px top padding instead of 12.
 pub(super) fn heading<'a>(app: &App, c: Roles, label: &str, first: bool) -> Element<'a, Message> {
   container(
     text(app.i18n.t(label))
@@ -109,8 +109,8 @@ fn empty_hint<'a>(app: &App, c: Roles, tab: QueueTab) -> Element<'a, Message> {
   .into()
 }
 
-/// `.np-queue-art` : pochette de 34 px, fond `surface-container-highest` tant que l'image manque. L'opacité de l'image suit celle
-/// du panneau (`c.on_surface.a`, voir [`fade_roles`]).
+/// `.np-queue-art`: 34 px cover, `surface-container-highest` background while the image is missing. The image opacity follows that
+/// of the panel (`c.on_surface.a`, see [`fade_roles`]).
 fn art<'a>(app: &App, c: Roles, track: &Track) -> Element<'a, Message> {
   let handle = app
     .cover_of(track)
@@ -135,7 +135,7 @@ fn art<'a>(app: &App, c: Roles, track: &Track) -> Element<'a, Message> {
   }
 }
 
-/// « Added by {nom} » de l'entrée `index` pendant un jam.
+/// "Added by {name}" of entry `index` during a jam.
 pub(super) fn added_by(app: &App, index: Option<usize>) -> Option<String> {
   let entry = app.jam.as_ref()?.entries.get(index?)?;
   Some(
@@ -146,7 +146,7 @@ pub(super) fn added_by(app: &App, index: Option<usize>) -> Option<String> {
   )
 }
 
-/// Contenu d'une rangée : pochette, titre et artiste (`makeRow`). En jam, la deuxième ligne ajoute qui a ajouté le titre.
+/// Row content: cover, title and artist (`makeRow`). In a jam, the second line adds who added the track.
 fn row_content<'a>(
   app: &App,
   c: Roles,
@@ -200,7 +200,7 @@ fn row_padding() -> Padding {
   Padding::from([metrics::ROW_PADDING_Y, metrics::ROW_PADDING_X])
 }
 
-/// Rangée cliquable (`.np-queue-row`, fond `on-surface` à 7 % au survol).
+/// Clickable row (`.np-queue-row`, `on-surface` background at 7 % on hover).
 fn track_row<'a>(
   app: &App,
   c: Roles,
@@ -228,7 +228,7 @@ fn track_row<'a>(
     .into()
 }
 
-/// Rangée du titre en cours (`.np-queue-row.playing`) : sans clic, fond `primary` à 14 %.
+/// Row of the current track (`.np-queue-row.playing`): no click, `primary` background at 14 %.
 fn playing_row<'a>(
   app: &App,
   c: Roles,
@@ -246,7 +246,7 @@ fn playing_row<'a>(
     .into()
 }
 
-/// `.np-queue-tab` : largeur du texte plus 10 px de chaque côté, fond `on-surface` à 10 % et trait de 32 x 3 px si actif.
+/// `.np-queue-tab`: text width plus 10 px on each side, `on-surface` background at 10 % and 32 x 3 px bar if active.
 fn tab<'a>(c: Roles, label: String, active: bool, message: Message) -> Element<'a, Message> {
   let label = text(label)
     .size(tabs::TAB_TEXT)
@@ -269,7 +269,7 @@ fn tab<'a>(c: Roles, label: String, active: bool, message: Message) -> Element<'
   } else {
     space().into()
   };
-  // La pile prend la largeur de sa première couche (le libellé, `Shrink`) : l'onglet suit son texte.
+  // The stack takes the width of its first layer (the label, `Shrink`): the tab follows its text.
   let body = stack![
     container(label).center_y(Fill),
     container(underline)
@@ -314,7 +314,7 @@ fn tab<'a>(c: Roles, label: String, active: bool, message: Message) -> Element<'
     .into()
 }
 
-/// `.np-queue-close` : 32 px, fond transparent, `on-surface` à 10 % au survol.
+/// `.np-queue-close`: 32 px, transparent background, `on-surface` at 10 % on hover.
 fn close_button<'a>(app: &App, c: Roles) -> Element<'a, Message> {
   let message = ui(UiMessage::ToggleQueuePanel);
   let entry = button(container(icons::glyph_px(icons::CLOSE, metrics::CLOSE_ICON)).center(Fill))
@@ -341,7 +341,7 @@ fn close_button<'a>(app: &App, c: Roles) -> Element<'a, Message> {
   )
 }
 
-/// Filet de 1 px en `outline-variant` à 55 %.
+/// 1 px rule in `outline-variant` at 55 %.
 pub(super) fn rule<'a>(color: Color) -> Element<'a, Message> {
   container(space())
     .width(Fill)
@@ -350,7 +350,7 @@ pub(super) fn rule<'a>(color: Color) -> Element<'a, Message> {
     .into()
 }
 
-/// Lignes du corps selon l'onglet (`render`).
+/// Body rows depending on the tab (`render`).
 fn body_rows<'a>(app: &App, c: Roles) -> Vec<Element<'a, Message>> {
   let mut rows: Vec<Element<'a, Message>> = Vec::new();
   match (app.ui.queue_panel.tab, app.player.current.as_ref()) {
@@ -394,7 +394,7 @@ fn body_rows<'a>(app: &App, c: Roles) -> Vec<Element<'a, Message>> {
   rows
 }
 
-/// Rôles à l'opacité `alpha` : iced 0.14 n'a pas d'opacité de groupe, chaque couleur porte donc l'alpha du fondu du panneau.
+/// Roles at opacity `alpha`: iced 0.14 has no group opacity, so each color carries the alpha of the panel fade.
 pub(super) fn fade_roles(c: Roles, alpha: f32) -> Roles {
   Roles {
     on_surface: faded(c.on_surface, alpha),
@@ -411,7 +411,7 @@ pub(super) fn fade_roles(c: Roles, alpha: f32) -> Roles {
   }
 }
 
-/// Panneau flottant « Now playing and queue » (`.np-queue-panel`) : 368 px CSS, ancré à droite.
+/// Floating "Now playing and queue" panel (`.np-queue-panel`): 368 CSS px, anchored right.
 pub fn queue_panel(app: &App) -> Option<Element<'_, Message>> {
   let panel = &app.ui.queue_panel;
   if !panel.motion.visible(panel.open, app.now) {
@@ -493,7 +493,7 @@ pub fn queue_panel(app: &App) -> Option<Element<'_, Message>> {
   Some(layer(card, pose, panel.open))
 }
 
-/// Carte ancrée à droite : `transform: translateX(16px) scale(0.98)` autour du centre du panneau (`transform-origin` non posé).
+/// Card anchored right: `transform: translateX(16px) scale(0.98)` around the panel center (`transform-origin` not set).
 pub(super) fn layer<'a>(
   card: Container<'a, Message>,
   pose: Option<crate::motion::PanelPose>,
@@ -563,7 +563,7 @@ mod tests {
     assert_eq!(added_by(&app, None), None);
   }
 
-  /// `.np-queue-panel` : 368 px CSS, soit 347,8 px écran mesurés sur 11b (1557 à 1905).
+  /// `.np-queue-panel`: 368 CSS px, i.e. 347.8 screen px measured on 11b (1557 to 1905).
   #[test]
   fn the_panel_is_368_css_pixels_wide() {
     assert!((metrics::PANEL_WIDTH - 348.0).abs() < 1.0);

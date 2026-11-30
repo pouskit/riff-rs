@@ -1,4 +1,4 @@
-//! Défilement vers la ligne active : `animateLyricsScroll`, `LYRIC_EASINGS`, `riff_lyrics_speed`.
+//! Scrolling to the active line: `animateLyricsScroll`, `LYRIC_EASINGS`, `riff_lyrics_speed`.
 
 use std::f32::consts::PI;
 use std::time::{Duration, Instant};
@@ -6,7 +6,7 @@ use std::time::{Duration, Instant};
 use crate::theme::tokens::lyrics as tokens;
 use crate::visuals::state::bezier_ease;
 
-/// `customBezierEase` : 14 pas de dichotomie sur `cubic-bezier(0.786, 0.648, 0, 0.935)`.
+/// `customBezierEase`: 14 bisection steps on `cubic-bezier(0.786, 0.648, 0, 0.935)`.
 fn custom_bezier(t: f32) -> f32 {
   if t <= 0.0 {
     return 0.0;
@@ -43,7 +43,7 @@ pub enum Easing {
 }
 
 impl Easing {
-  /// Une clé inconnue donne `inout`, comme `getLyricsEase`.
+  /// An unknown key gives `inout`, as `getLyricsEase` does.
   #[must_use]
   pub fn from_key(key: &str) -> Self {
     match key {
@@ -82,8 +82,8 @@ impl Easing {
     }
   }
 
-  /// Courbe `--lyric-ease` des transitions CSS : le `cubic-bezier` de `LYRIC_EASINGS[...].css`, pas la fonction JS du défilement
-  /// (elles diffèrent sauf pour `inout`, `quad` et `sine`).
+  /// `--lyric-ease` curve of the CSS transitions: the `cubic-bezier` of `LYRIC_EASINGS[...].css`, not the JS scrolling function
+  /// (they differ except for `inout`, `quad` and `sine`).
   #[must_use]
   pub fn apply_css(self, t: f32) -> f32 {
     let curve = match self {
@@ -99,7 +99,7 @@ impl Easing {
   }
 }
 
-/// `getLyricsSpeed` : hors de 0,5 à 2,5, la vitesse vaut 1.
+/// `getLyricsSpeed`: outside 0.5 to 2.5, the speed is 1.
 #[must_use]
 pub fn clamp_speed(speed: f32) -> f32 {
   if (0.5..=2.5).contains(&speed) {
@@ -109,7 +109,7 @@ pub fn clamp_speed(speed: f32) -> f32 {
   }
 }
 
-/// Durée de l'animation d'un déplacement.
+/// Duration of a move animation.
 #[must_use]
 pub fn duration(delta: f32, speed: f32) -> Duration {
   let ms = (tokens::SCROLL_BASE_MS + delta.abs() * tokens::SCROLL_PER_PX)
@@ -117,7 +117,7 @@ pub fn duration(delta: f32, speed: f32) -> Duration {
   Duration::from_secs_f64(f64::from(ms / speed) / 1000.0)
 }
 
-/// `--lyric-duration` : durée des transitions CSS de `.lyric-line`, arrondie au centième de seconde (`toFixed(2)`).
+/// `--lyric-duration`: duration of the CSS transitions of `.lyric-line`, rounded to the hundredth of a second (`toFixed(2)`).
 #[must_use]
 pub fn transition_duration(easing: Easing, speed: f32) -> Duration {
   let base = if easing == Easing::InOut {
@@ -139,7 +139,7 @@ pub struct ScrollAnimation {
 }
 
 impl ScrollAnimation {
-  /// Un déplacement de moins d'un pixel ne s'anime pas.
+  /// A move of less than one pixel is not animated.
   #[must_use]
   pub fn new(from: f32, to: f32, started: Instant, speed: f32, easing: Easing) -> Option<Self> {
     let delta = to - from;
@@ -152,10 +152,10 @@ impl ScrollAnimation {
     })
   }
 
-  /// Position à cet instant, et vrai si l'animation est finie.
+  /// Position at this instant, and true if the animation is finished.
   #[must_use]
   pub fn at(&self, now: Instant) -> (f32, bool) {
-    // `animateLyricsScroll` (`app.js:6174`) : `requestAnimationFrame`, ni `force-reduced-motion` ni `body.perf` n'y changent rien.
+    // `animateLyricsScroll` (`app.js:6174`): `requestAnimationFrame`, neither `force-reduced-motion` nor `body.perf` changes anything here.
     let t = (now.saturating_duration_since(self.started).as_secs_f32()
       / self.duration.as_secs_f32())
     .min(1.0);
@@ -204,7 +204,7 @@ mod tests {
 
   #[test]
   fn the_values_are_those_of_the_javascript() {
-    // Calculées avec les formules de LYRIC_EASINGS.
+    // Computed with the formulas of LYRIC_EASINGS.
     assert!(close(Easing::Quad.apply(0.25), 0.125));
     assert!(close(Easing::Sine.apply(0.5), 0.5));
     assert!(close(Easing::Out.apply(0.5), 0.9375));
@@ -236,7 +236,7 @@ mod tests {
 
   #[test]
   fn the_css_transition_duration_follows_the_ease_and_the_speed() {
-    // `applyLyricsEase` : 0,48 s pour inout, 0,45 s sinon, divisé par la vitesse et arrondi au centième.
+    // `applyLyricsEase`: 0.48 s for inout, 0.45 s otherwise, divided by the speed and rounded to the hundredth.
     assert_eq!(transition_duration(Easing::InOut, 1.0).as_millis(), 480);
     assert_eq!(transition_duration(Easing::Sine, 1.0).as_millis(), 450);
     assert_eq!(transition_duration(Easing::InOut, 2.5).as_millis(), 190);
@@ -248,7 +248,7 @@ mod tests {
     for easing in [Easing::InOut, Easing::Quad, Easing::Sine, Easing::Out] {
       assert!(close(easing.apply_css(0.0), 0.0) && close(easing.apply_css(1.0), 1.0));
     }
-    // `inout` : la fonction JS et le `cubic-bezier` sont la même courbe.
+    // `inout`: the JS function and the `cubic-bezier` are the same curve.
     for step in 0..=10 {
       let t = step as f32 / 10.0;
       assert!(
@@ -257,13 +257,13 @@ mod tests {
       );
     }
     assert!(close(Easing::Linear.apply_css(0.3), 0.3));
-    // `out` : `cubic-bezier(0.22, 1, 0.36, 1)` n'est pas `1 - (1 - t)^4`.
+    // `out`: `cubic-bezier(0.22, 1, 0.36, 1)` is not `1 - (1 - t)^4`.
     assert!((Easing::Out.apply_css(0.1) - Easing::Out.apply(0.1)).abs() > 0.01);
   }
 
   #[test]
   fn a_jump_of_ninety_pixels_follows_the_measured_curve() {
-    // `15-paroles` : +90 px en 345 ms (`320 + 90 * 0,28`) ; la capture atteint 95 % de la course 210 ms après le départ du défilement.
+    // `15-paroles`: +90 px in 345 ms (`320 + 90 * 0.28`); the capture reaches 95 % of the travel 210 ms after the scroll starts.
     let start = Instant::now();
     let animation = ScrollAnimation::new(532.28, 622.28, start, 1.0, Easing::InOut).unwrap();
     assert_eq!(animation.duration.as_millis(), 345);

@@ -1,6 +1,6 @@
-//! Transport `iroh` : QUIC chiffré, hôte authentifié par son `EndpointId`. Le code d'invitation est un code court
-//! (`K7Q-M2X`) résolu par un paquet de rendez-vous chiffré (voir `rendezvous.rs`) ; l'ancien code long `riffjam`
-//! reste accepté, et sert quand le rendez-vous est indisponible.
+//! `iroh` transport: encrypted QUIC, host authenticated by its `EndpointId`. The invite code is a short code
+//! (`K7Q-M2X`) resolved by an encrypted rendezvous packet (see `rendezvous.rs`); the old long code `riffjam`
+//! is still accepted, and is used when rendezvous is unavailable.
 
 use super::code::{Invite, JamCode};
 use super::rendezvous::{self, LookupError, REPUBLISH_EVERY, RelayClient};
@@ -19,51 +19,51 @@ use tokio::task::{JoinHandle, JoinSet};
 use url::Url;
 
 pub const ALPN: &[u8] = b"riff/jam/1";
-/// Attente de la connexion au relais avant de publier le code d'invitation quand même.
+/// Wait for the relay connection before publishing the invite code anyway.
 pub const RELAY_WAIT: Duration = Duration::from_secs(10);
-/// Délai d'une connexion sortante.
+/// Timeout of an outgoing connection.
 pub const CONNECT_TIMEOUT: Duration = Duration::from_secs(15);
-/// Délai pour tirer un code et le publier : au-delà, l'hôte garde l'ancien code long.
+/// Timeout to draw a code and publish it: beyond it, the host keeps the old long code.
 pub const CLAIM_TIMEOUT: Duration = Duration::from_secs(15);
-/// Délai de lecture d'un code court par l'invité.
+/// Guest's read timeout of a short code.
 pub const LOOKUP_TIMEOUT: Duration = Duration::from_secs(15);
-/// Délai accordé à la pierre tombale à la fermeture de l'écoute.
+/// Timeout granted to the tombstone when the listener closes.
 pub const TOMBSTONE_TIMEOUT: Duration = Duration::from_secs(1);
 
 const TICKET_VERSION: u8 = 1;
-/// Version, puis salle.
+/// Version, then room.
 const TICKET_HEADER: usize = 1 + ROOM_LEN;
 const LOCAL_ADDRS_VAR: &str = "RIFF_JAM_LOCAL_ADDRS";
 
 #[derive(Debug, Clone)]
 pub struct IrohConfig {
-  /// Relais choisi par l'utilisateur ; `None` : relais par défaut de n0.
+  /// Relay chosen by the user; `None`: n0's default relay.
   pub relay: Option<RelayUrl>,
-  /// Relais pkarr du rendez-vous, indépendant du relais de transport ; `None` : celui de n0.
+  /// Rendezvous pkarr relay, independent of the transport relay; `None`: n0's.
   pub rendezvous: Option<Url>,
-  /// Garde les adresses locales dans le code d'invitation.
+  /// Keeps the local addresses in the invite code.
   pub local_addrs: bool,
-  /// L'URL de rendez-vous réglée est invalide : pas de rendez-vous du tout, jamais celui de n0 à sa place.
+  /// The configured rendezvous URL is invalid: no rendezvous at all, never n0's in its place.
   pub no_rendezvous: bool,
-  /// Tests : endpoint lié au bouclage, sans relais ni accès réseau.
+  /// Tests: endpoint bound to loopback, without relay or network access.
   #[cfg(test)]
   pub(super) loopback: bool,
-  /// Tests : relais de rendez-vous simulé (sans lui, un endpoint de bouclage n'a pas de rendez-vous).
+  /// Tests: simulated rendezvous relay (without it, a loopback endpoint has no rendezvous).
   #[cfg(test)]
   pub(super) mock: Option<rendezvous::mock::MockRelay>,
-  /// Tests : période de republication du rendez-vous.
+  /// Tests: rendezvous republish period.
   #[cfg(test)]
   pub(super) republish: Duration,
-  /// Tests : délai d'une connexion sortante.
+  /// Tests: timeout of an outgoing connection.
   #[cfg(test)]
   pub(super) connect: Duration,
-  /// Tests : nombre de connexions sortantes à faire échouer d'emblée.
+  /// Tests: number of outgoing connections to fail right away.
   #[cfg(test)]
   pub(super) connect_failures: Arc<std::sync::atomic::AtomicUsize>,
 }
 
 impl IrohConfig {
-  /// `local_addrs` est lu de `RIFF_JAM_LOCAL_ADDRS=1`.
+  /// `local_addrs` is read from `RIFF_JAM_LOCAL_ADDRS=1`.
   #[must_use]
   pub fn new(relay: Option<RelayUrl>, rendezvous: Option<Url>) -> Self {
     Self {
@@ -113,7 +113,7 @@ impl IrohConfig {
     REPUBLISH_EVERY
   }
 
-  /// Bouclage avec un relais de rendez-vous simulé : le code court est publié et résolu pour de vrai.
+  /// Loopback with a simulated rendezvous relay: the short code is published and resolved for real.
   #[cfg(test)]
   pub(super) fn loopback_with(mock: rendezvous::mock::MockRelay) -> Self {
     Self {
@@ -122,7 +122,7 @@ impl IrohConfig {
     }
   }
 
-  /// Client du relais de rendez-vous, qui prête le résolveur DNS et la configuration TLS de l'endpoint.
+  /// Client of the rendezvous relay, which lends the DNS resolver and the endpoint's TLS configuration.
   fn relay_client(&self, endpoint: &Endpoint) -> Option<RelayClient> {
     if self.no_rendezvous {
       return None;
@@ -143,7 +143,7 @@ impl IrohConfig {
     )))
   }
 
-  /// Endpoint prêt à accepter ; le booléen dit si un relais est attendu.
+  /// Endpoint ready to accept; the boolean says whether a relay is expected.
   async fn bind(&self) -> Result<(Endpoint, bool), TransportError> {
     #[cfg(test)]
     if self.loopback {
@@ -160,7 +160,7 @@ impl IrohConfig {
         .map_err(|_| bind_failed())?;
       return Ok((endpoint, false));
     }
-    // Le portmapper d'iroh (UPnP, NAT-PMP, PCP) reste actif : il améliore la connexion directe. Documenté dans PRIVACY.md et SERVICES.md.
+    // The iroh portmapper (UPnP, NAT-PMP, PCP) stays active: it improves the direct connection. Documented in PRIVACY.md and SERVICES.md.
     let mut builder = Endpoint::builder(presets::N0)
       .clear_address_lookup()
       .alpns(vec![ALPN.to_vec()]);
@@ -176,7 +176,7 @@ fn bind_failed() -> TransportError {
   TransportError::Other("endpoint bind failed".to_string())
 }
 
-/// Code d'invitation : version, salle, adresse de l'hôte.
+/// Invite code: version, room, host address.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct JamTicket {
   pub room: Room,
@@ -207,7 +207,7 @@ impl Ticket for JamTicket {
   }
 }
 
-/// Salle et adresse de l'hôte.
+/// Room and host address.
 pub(super) fn parse_ticket(ticket: &str) -> Result<(Room, EndpointAddr), TransportError> {
   let JamTicket { room, addr } =
     JamTicket::decode_string(ticket.trim()).map_err(|_| TransportError::InvalidTicket)?;
@@ -236,7 +236,7 @@ fn is_local_v6(ip: &Ipv6Addr) -> bool {
   ip.is_unspecified() || ip.is_loopback() || ip.is_unicast_link_local() || ip.is_unique_local()
 }
 
-/// Garde les relais et les adresses IP globales, sauf si `keep_local`.
+/// Keeps the relays and the global IP addresses, unless `keep_local`.
 pub(super) fn filter_addr(addr: EndpointAddr, keep_local: bool) -> EndpointAddr {
   let kept = addr.addrs.into_iter().filter(|transport| match transport {
     TransportAddr::Relay(_) => true,
@@ -250,7 +250,7 @@ fn close_connection(connection: &Connection) {
   connection.close(VarInt::from_u32(0), b"bye");
 }
 
-/// Écoute de l'hôte : un endpoint et une tâche d'acceptation, rien d'autre.
+/// Host listener: an endpoint and an accept task, nothing else.
 #[derive(Debug)]
 pub(super) struct IrohListener {
   ticket: String,
@@ -265,7 +265,7 @@ pub(super) struct IrohListener {
 
 type Connections = Arc<Mutex<Vec<WeakConnectionHandle>>>;
 
-/// Tâche qui republie le paquet de rendez-vous ; l'ordre d'arrêt lui fait publier la pierre tombale.
+/// Task that republishes the rendezvous packet; the stop order makes it publish the tombstone.
 #[derive(Debug)]
 struct Publisher {
   stop: oneshot::Sender<()>,
@@ -375,7 +375,7 @@ impl IrohListener {
   }
 }
 
-/// Tire un code libre et publie le paquet de rendez-vous. `None` : rendez-vous indisponible, l'hôte garde
+/// Draws a free code and publishes the rendezvous packet. `None`: rendezvous unavailable, the host keeps
 /// l'ancien code long.
 async fn publish_code(
   config: &IrohConfig,
@@ -398,7 +398,7 @@ async fn publish_code(
   }
 }
 
-/// Accepte les connexions entrantes ; au plus `MAX_PENDING` poignées de main en cours.
+/// Accepts incoming connections; at most `MAX_PENDING` handshakes in progress.
 async fn accept_loop(endpoint: Endpoint, links: mpsc::Sender<Link>, connections: Connections) {
   let mut pending = JoinSet::new();
   loop {
@@ -416,7 +416,7 @@ async fn accept_loop(endpoint: Endpoint, links: mpsc::Sender<Link>, connections:
   }
 }
 
-/// Poignée de main QUIC, puis premier flux ouvert par l'invité.
+/// QUIC handshake, then first stream opened by the guest.
 async fn admit(incoming: Incoming, links: mpsc::Sender<Link>, connections: Connections) {
   let handshake = async {
     let connection = incoming.await.ok()?;
@@ -444,7 +444,7 @@ async fn admit(incoming: Incoming, links: mpsc::Sender<Link>, connections: Conne
   }
 }
 
-/// Endpoint de l'invité, gardé entre deux tentatives.
+/// Guest endpoint, kept between two attempts.
 #[derive(Debug)]
 pub(super) struct IrohDialer {
   endpoint: Endpoint,
@@ -467,7 +467,7 @@ impl IrohDialer {
     })
   }
 
-  /// Salle et adresse de l'hôte d'un code court.
+  /// Room and host address of a short code.
   pub(super) async fn resolve(
     &self,
     code: &JamCode,
@@ -614,7 +614,7 @@ mod tests {
         none
       )
     );
-    // Une URL de rendez-vous invalide coupe le rendez-vous au lieu de retomber sur le serveur de n0.
+    // An invalid rendezvous URL cuts the rendezvous instead of falling back to n0's server.
     let bad_rendezvous = InvalidUrls {
       relay: false,
       rendezvous: true,
@@ -632,7 +632,7 @@ mod tests {
         "{bad}"
       );
     }
-    // Un relais de transport invalide ne touche pas au rendez-vous, et inversement.
+    // An invalid transport relay does not affect the rendezvous, and vice versa.
     assert_eq!(
       rendezvous(Some("%%"), Some("https://pkarr.example/")),
       (
@@ -706,7 +706,7 @@ mod tests {
     }
   }
 
-  /// Base32 sans remplissage, minuscule (même forme que `Ticket::encode_string`).
+  /// Base32 without padding, lowercase (same form as `Ticket::encode_string`).
   fn data_encoding_lower(bytes: &[u8], out: &mut String) {
     const ALPHABET: &[u8; 32] = b"abcdefghijklmnopqrstuvwxyz234567";
     let mut buffer = 0u32;
@@ -819,9 +819,9 @@ mod tests {
     dialer.close().await;
   }
 
-  /// Vrai réseau : relais pkarr de n0 (`dns.iroh.link`) et relais iroh. Lancer avec `--ignored`.
+  /// Real network: n0's pkarr relay (`dns.iroh.link`) and iroh relay. Run with `--ignored`.
   #[tokio::test]
-  #[ignore = "réseau"]
+  #[ignore = "network"]
   async fn the_n0_rendezvous_resolves_a_real_short_code() {
     let config = IrohConfig::new(None, None);
     let room = Room([6; ROOM_LEN]);
@@ -860,7 +860,7 @@ mod tests {
       Err(TransportError::Unreachable)
     ));
     dialer.close().await;
-    // Sans relais de rendez-vous (bouclage seul) : aucun code court ne se résout.
+    // Without a rendezvous relay (loopback only): no short code resolves.
     let bare = IrohDialer::bind(&IrohConfig::loopback())
       .await
       .expect("dialer");
@@ -931,7 +931,7 @@ mod tests {
     }
     let _ = guest.commands.send(JamOut::Stop);
     guest_task.await.expect("guest task");
-    // Le jam fini, le code ne mène plus nulle part.
+    // The jam is over, the code leads nowhere anymore.
     let (late, late_task) = start_guest(transport, ticket, "Late".to_string(), 2);
     let mut late_events = late.inbox.take().expect("inbox");
     assert_eq!(late_task.await, EndCause::CodeNotFound);
@@ -941,8 +941,8 @@ mod tests {
     ));
   }
 
-  /// Après un essai de reconnexion raté, le code est relu ; un jam disparu donne `CodeNotFound` quand tous les
-  /// essais ont échoué.
+  /// After a failed reconnection attempt, the code is read again; a vanished jam gives `CodeNotFound` when all
+  /// attempts have failed.
   #[tokio::test]
   async fn a_guest_rereads_the_code_after_a_failed_reconnection() {
     use super::super::rendezvous::mock::MockRelay;
@@ -973,7 +973,7 @@ mod tests {
         break;
       }
     }
-    // L'hôte disparaît sans prévenir ; son écoute publie la pierre tombale en tombant.
+    // The host vanishes without warning; its listener publishes the tombstone while going down.
     host_task.abort();
     drop(host);
     let cause = tokio::time::timeout(Duration::from_secs(60), guest_task)
@@ -983,8 +983,8 @@ mod tests {
     assert_eq!(cause, EndCause::CodeNotFound);
   }
 
-  /// Le code d'un hôte vivant cesse de se résoudre (pierre tombale d'un tiers) : la reconnexion tente quand même
-  /// la cible déjà connue au lieu de finir par `CodeNotFound`.
+  /// The code of a live host stops resolving (third-party tombstone): reconnection still tries
+  /// the already known target instead of ending with `CodeNotFound`.
   #[tokio::test]
   async fn a_guest_reconnects_to_a_live_host_whose_code_no_longer_resolves() {
     use super::super::code;
@@ -1025,7 +1025,7 @@ mod tests {
         break;
       }
     }
-    // Le code ne mène plus à rien, l'hôte est toujours là ; le premier essai de reconnexion échoue.
+    // The code leads nowhere, the host is still there; the first reconnection attempt fails.
     relay.put(build_packet(&keys, None).expect("tombstone"));
     failures.store(1, std::sync::atomic::Ordering::SeqCst);
     loop {
@@ -1112,7 +1112,7 @@ mod tests {
         break ticket;
       }
     };
-    // Un tiers qui connaît le code publie un paquet plus récent sur la clé de rendez-vous.
+    // A third party who knows the code publishes a newer packet on the rendezvous key.
     let keys = code::derive(&JamCode::parse(&old).expect("code"))
       .await
       .expect("kdf");

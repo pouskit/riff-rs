@@ -1,6 +1,6 @@
-//! Panneau du jam : même carte, même ancrage et même mouvement que le panneau de la file (`queue_panel.rs`).
-//! Le contenu suit l'état du jam (voir `docs/specs/21-jam.md`, section 10.2). Aucune mesure de texte hors
-//! `ellipsize` (cache borné) : les textes longs passent à la ligne par le `wrapping` du widget.
+//! Jam panel: same card, same anchor and same motion as the queue panel (`queue_panel.rs`).
+//! The content follows the jam state (see `docs/specs/21-jam.md`, section 10.2). No text measurement outside
+//! `ellipsize` (bounded cache): long texts wrap through the widget's `wrapping`.
 
 use super::chrome::{tip, tips};
 use super::home::{Roles, blend, page_scroll_style};
@@ -21,11 +21,11 @@ use iced::widget::scrollable::{Direction, Scrollbar};
 use iced::widget::{Column, button, column, container, row, scrollable, space, text};
 use iced::{Background, Element, Fill, Padding, border};
 
-/// Identifiants des champs du panneau.
+/// Field identifiers of the panel.
 pub const CODE_ID: &str = "jam-code";
 pub const NAME_ID: &str = "jam-name";
 
-/// Largeur du code d'invitation tronqué : de quoi laisser la place du bouton « Copy ».
+/// Width of the truncated invite code: room left for the "Copy" button.
 const TICKET_WIDTH: f32 = 220.0;
 const BODY_TEXT: f32 = 13.0;
 const TITLE_TEXT: f32 = 18.0;
@@ -36,7 +36,7 @@ fn jam(message: JamMessage) -> Message {
   Message::Jam(message)
 }
 
-/// Bouton texte : `.btn-outline-pill`, comme « Clear queue ».
+/// Text button: `.btn-outline-pill`, like "Clear queue".
 fn action<'a>(app: &App, c: Roles, label: &str, message: Message) -> Element<'a, Message> {
   let widget = button(
     container(
@@ -61,7 +61,7 @@ fn action<'a>(app: &App, c: Roles, label: &str, message: Message) -> Element<'a,
     .into()
 }
 
-/// Paragraphe : passe à la ligne par le widget, sans mesure.
+/// Paragraph: wraps through the widget, without measurement.
 fn paragraph<'a>(c: Roles, content: String) -> Element<'a, Message> {
   text(content)
     .size(BODY_TEXT)
@@ -70,7 +70,7 @@ fn paragraph<'a>(c: Roles, content: String) -> Element<'a, Message> {
     .into()
 }
 
-/// `.np-queue-close` : même bouton que celui de la file, pour le panneau du jam.
+/// `.np-queue-close`: same button as the queue's, for the jam panel.
 fn close_button<'a>(app: &App, c: Roles) -> Element<'a, Message> {
   let message = jam(JamMessage::TogglePanel);
   let entry = button(container(icons::glyph_px(icons::CLOSE, metrics::CLOSE_ICON)).center(Fill))
@@ -106,7 +106,7 @@ fn firewall<'a>(app: &App, c: Roles) -> Element<'a, Message> {
   )
 }
 
-/// Participants, l'hôte marqué « (host) ».
+/// Participants, the host marked "(host)".
 fn participants<'a>(app: &App, c: Roles, state: &JamState) -> Vec<Element<'a, Message>> {
   let host = app.i18n.t("(host)");
   let mut rows = vec![heading(app, c, "Participants", false)];
@@ -126,7 +126,7 @@ fn participants<'a>(app: &App, c: Roles, state: &JamState) -> Vec<Element<'a, Me
   rows
 }
 
-/// Contenu hors jam : démarrer ou rejoindre.
+/// Content outside a jam: start or join.
 fn idle<'a>(app: &App, c: Roles) -> Vec<Element<'a, Message>> {
   let panel = &app.ui.jam_panel;
   let code = row![
@@ -163,7 +163,7 @@ fn idle<'a>(app: &App, c: Roles) -> Vec<Element<'a, Message>> {
   ]
 }
 
-/// Contenu de l'hôte.
+/// Host content.
 fn host<'a>(app: &App, c: Roles, state: &JamState) -> Vec<Element<'a, Message>> {
   if state.phase == Phase::Starting {
     return vec![
@@ -198,7 +198,7 @@ fn host<'a>(app: &App, c: Roles, state: &JamState) -> Vec<Element<'a, Message>> 
   rows
 }
 
-/// Contenu de l'invité.
+/// Guest content.
 fn guest<'a>(app: &App, c: Roles, state: &JamState) -> Vec<Element<'a, Message>> {
   let mut rows: Vec<Element<'a, Message>> = Vec::new();
   match state.phase {
@@ -233,7 +233,7 @@ fn content<'a>(app: &App, c: Roles) -> Vec<Element<'a, Message>> {
   }
 }
 
-/// Panneau du jam : calque seulement ouvert ou en train de se fermer.
+/// Jam panel: layer only, open or closing.
 pub fn jam_panel(app: &App) -> Option<Element<'_, Message>> {
   let panel = &app.ui.jam_panel;
   if !panel.motion.visible(panel.open, app.now) {
@@ -345,7 +345,7 @@ mod tests {
     }
   }
 
-  /// Au repos, panneau fermé comme ouvert, le panneau ne demande aucune image.
+  /// At rest, panel closed or open, the panel requests no image.
   #[test]
   fn the_jam_panel_asks_for_no_frames_at_rest() {
     let mut app = app();

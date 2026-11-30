@@ -1,4 +1,4 @@
-//! Tests du jam au niveau `App` : aucune fenêtre, aucun réseau, `App` piloté par `Message::Jam`.
+//! Jam tests at the `App` level: no window, no network, `App` driven by `Message::Jam`.
 
 use super::protocol::{
   Current, Entry, JamSound, Notice, NoticeKind, Op, Participant, PlaybackState, QueueState,
@@ -20,7 +20,7 @@ use std::time::{Duration, Instant};
 fn track(id: &str) -> Track {
   Track {
     id: Some(id.to_string()),
-    title: Some(format!("Titre {id}")),
+    title: Some(format!("Track {id}")),
     artist: Some(format!("Artiste {id}")),
     duration: Some(200.0),
     url: Some(format!("https://exemple.org/{id}")),
@@ -41,7 +41,7 @@ fn wire(id: &str, platform: &str) -> WireTrack {
   WireTrack {
     platform: platform.to_string(),
     id: Some(id.to_string()),
-    title: Some(format!("Titre {id}")),
+    title: Some(format!("Track {id}")),
     artist: Some(format!("Artiste {id}")),
     duration: Some(200.0),
     url: Some(format!("https://exemple.org/{id}")),
@@ -121,7 +121,7 @@ fn participants() -> Vec<Participant> {
   ]
 }
 
-/// Hôte en lecture : file a, b, c, titre a chargé, jam démarré et prêt, une invitée.
+/// Host playing: queue a, b, c, track a loaded, jam started and ready, one guest.
 fn host() -> (App, Vec<Effect>) {
   let mut app = base_app(vec![track("a"), track("b"), track("c")]);
   app.update(Message::Ui(UiMessage::RowActivated(ListId::Favorites, 0)));
@@ -200,7 +200,7 @@ fn uid_of(app: &App, id: &str) -> u64 {
   app.jam.as_ref().unwrap().entries[index].uid
 }
 
-// ---- Hôte ----
+// ---- Host ----
 
 #[test]
 fn hosting_broadcasts_the_queue_and_the_playback_for_the_welcome_cache() {
@@ -264,8 +264,8 @@ fn a_guest_add_extends_the_queue_and_notifies() {
   let notice = notices(&effects);
   assert_eq!(notice.len(), 1);
   assert_eq!(notice[0].kind, NoticeKind::Added);
-  assert_eq!(notice[0].title.as_deref(), Some("Titre x"));
-  assert!(has_toast(&effects, "Ana added Titre x"));
+  assert_eq!(notice[0].title.as_deref(), Some("Track x"));
+  assert!(has_toast(&effects, "Ana added Track x"));
 }
 
 #[test]
@@ -369,9 +369,9 @@ fn the_radio_is_not_available_during_a_jam() {
   assert!(has_toast(&effects, "Not available during a Jam"));
 }
 
-// ---- Invité ----
+// ---- Guest ----
 
-/// Invité connecté : file a, b ; le jeu `entries` donne `(id, plateforme)` ; `current` est l'index joué.
+/// Guest connected: queue a, b; the `entries` set gives `(id, platform)`; `current` is the index played.
 fn guest(
   entries: &[(&str, &str)],
   current: usize,
@@ -637,7 +637,7 @@ fn the_host_left_alone_gets_an_info_toast_and_keeps_the_queue() {
   )));
 }
 
-// ---- Effets partagés ----
+// ---- Shared effects ----
 
 fn audio_pref(app: &mut App, message: AudioMessage) -> Vec<Effect> {
   app.update(Message::AudioPrefs(message))
@@ -660,7 +660,7 @@ fn sound_op(sound: JamSound) -> Op {
   }
 }
 
-/// Réglages envoyés au moteur par ces effets.
+/// Settings sent to the engine by these effects.
 fn engine_sounds(effects: &[Effect]) -> Vec<riff_audio::AudioSettings> {
   effects
     .iter()
@@ -671,7 +671,7 @@ fn engine_sounds(effects: &[Effect]) -> Vec<riff_audio::AudioSettings> {
     .collect()
 }
 
-/// Son que ces effets écrivent dans `native-settings.json`.
+/// Sound these effects write to `native-settings.json`.
 fn saved_sounds(effects: &[Effect]) -> Vec<Sound> {
   effects
     .iter()
@@ -700,7 +700,7 @@ fn shared_of(sound: JamSound, sv: u64) -> SharedSound {
   }
 }
 
-/// Invité admis avec des effets, `age` après l'ancre de l'hôte.
+/// Guest admitted with effects, `age` after the host's anchor.
 fn guest_joined_with(
   mut app: App,
   shared: SharedSound,
@@ -738,14 +738,14 @@ fn guest_joined_with(
   (app, effects)
 }
 
-/// Même état de lecture qu'à l'admission, avec de nouveaux effets.
+/// Same playback state as at admission, with new effects.
 fn sound_state(shared: SharedSound, pv: u64) -> PlaybackState {
   let mut state = playback_state(&AB, 0, pv, 1, 0, true);
   state.sound = shared;
   state
 }
 
-/// Hôte dont le son est réglé avant le démarrage du jam.
+/// Host whose sound is set before the jam starts.
 fn host_with_sound(prepare: impl FnOnce(&mut App)) -> (App, Vec<Effect>) {
   let mut app = base_app(vec![track("a"), track("b"), track("c")]);
   prepare(&mut app);
@@ -771,15 +771,15 @@ fn the_effects_of_the_host_become_those_of_the_jam() {
     app.settings.sound.active_preset = "p_slowed".to_string();
   });
   let jam = app.jam.as_ref().unwrap();
-  let shared = jam.shared.as_ref().expect("effets du jam");
+  let shared = jam.shared.as_ref().expect("jam effects");
   assert_eq!(shared.sound, slowed());
   assert_eq!(shared.sv, 0);
   assert_eq!(shared.preset.as_deref(), Some("p_slowed"));
   assert_eq!(
-    jam.personal.expect("son personnel").speed_pitch.to_bits(),
+    jam.personal.expect("personal sound").speed_pitch.to_bits(),
     0.82_f32.to_bits()
   );
-  // Le premier état diffusé (et donc le cache de `welcome`) porte les effets.
+  // The first broadcast state (and so the `welcome` cache) carries the effects.
   assert_eq!(playbacks(&effects)[0].sound.sound, slowed());
 }
 
@@ -937,7 +937,7 @@ fn setting_a_slider_alone_sends_nothing_and_releasing_it_sends_the_effects() {
   assert_eq!(sent.len(), 1);
   match sent[0].1 {
     Op::Sound { sound, .. } => assert!((sound.reverb - 20.0).abs() < f32::EPSILON),
-    other => panic!("Op::Sound attendu, reçu {other:?}"),
+    other => panic!("expected Op::Sound, got {other:?}"),
   }
   assert_eq!(app.jam.as_ref().unwrap().sound_pending, Some(sent[0].0));
 }
@@ -1029,9 +1029,9 @@ fn a_preset_in_a_jam_sends_the_effects_only_and_keeps_the_personal_volume() {
       assert!((sound.distortion - 75.0).abs() < f32::EPSILON);
       assert_eq!(preset.as_deref(), Some("p_distortion"));
     }
-    other => panic!("Op::Sound attendu, reçu {other:?}"),
+    other => panic!("expected Op::Sound, got {other:?}"),
   }
-  // Aperçu immédiat, sans le gain de 1,25 du préréglage.
+  // Immediate preview, without the 1.25 gain of the preset.
   assert!((app.ui.audio.live.distortion - 75.0).abs() < f32::EPSILON);
   assert!((app.ui.audio.live.volume - 1.0).abs() < f32::EPSILON);
   assert_eq!(app.settings.sound.active_preset, "p_default");
@@ -1071,7 +1071,7 @@ fn resetting_the_audio_settings_in_a_jam_resets_the_shared_effects() {
   let (mut app, _) = host();
   guest_op(&mut app, sound_op(slowed()));
   let effects = audio_pref(&mut app, AudioMessage::ResetAll);
-  let state = playbacks(&effects).into_iter().last().expect("état");
+  let state = playbacks(&effects).into_iter().last().expect("state");
   assert_eq!(state.sound.sound, JamSound::default());
   assert_eq!(state.sound.preset.as_deref(), Some("p_default"));
   assert_eq!(app.ui.audio.live, Sound::default());
@@ -1099,7 +1099,7 @@ fn a_guest_follows_the_effects_of_the_host() {
   }
   assert!((app.ui.audio.live.speed_pitch - 0.82).abs() < f32::EPSILON);
   assert!((app.ui.audio.live.reverb - 65.0).abs() < f32::EPSILON);
-  // Un état identique (battement) ne rejoue rien.
+  // An identical state (heartbeat) replays nothing.
   let again = event(
     &mut app,
     JamEvent::Playback {
@@ -1109,7 +1109,7 @@ fn a_guest_follows_the_effects_of_the_host() {
   );
   assert!(engine_sounds(&again).is_empty());
   assert!(app.ui.audio.tween.is_none());
-  // L'hôte retire l'effet : l'invité aussi.
+  // The host removes the effect: the guest too.
   let removed = event(
     &mut app,
     JamEvent::Playback {
@@ -1171,14 +1171,14 @@ fn joining_mid_track_applies_the_effects_before_loading_and_expects_the_position
   let sound_at = effects
     .iter()
     .position(|effect| matches!(effect, Effect::AudioSound(_)))
-    .expect("effets appliqués");
+    .expect("effects applied");
   let load_at = effects
     .iter()
     .position(|effect| matches!(effect, Effect::ResolveTrack { .. }))
-    .expect("titre chargé");
+    .expect("track loaded");
   assert!(sound_at < load_at);
   let (_, _, start) = resolved(&effects).expect("resolve");
-  // 10 s de position plus 10 s écoulées à 0,82, pas 20 s.
+  // 10 s of position plus 10 s elapsed at 0.82, not 20 s.
   assert!(start >= Duration::from_millis(18_150) && start < Duration::from_millis(18_500));
   assert!((app.ui.audio.live.speed_pitch - 0.82).abs() < f32::EPSILON);
 }
@@ -1198,11 +1198,11 @@ fn joining_mid_track_applies_a_smooth_effect_at_once_before_loading() {
   let sound_at = effects
     .iter()
     .position(|effect| matches!(effect, Effect::AudioSound(_)))
-    .expect("effets appliqués");
+    .expect("effects applied");
   let load_at = effects
     .iter()
     .position(|effect| matches!(effect, Effect::ResolveTrack { .. }))
-    .expect("titre chargé");
+    .expect("track loaded");
   assert!(sound_at < load_at);
   assert!(app.ui.audio.tween.is_none());
   assert!((app.ui.audio.live.speed_pitch - 0.82).abs() < f32::EPSILON);
@@ -1221,7 +1221,7 @@ fn no_correction_is_needed_for_twenty_seconds_of_playback_at_the_rate() {
     true,
   );
   loaded(&mut app);
-  // 20 s écoulées à 0,82 : le moteur est à 16,4 s.
+  // 20 s elapsed at 0.82: the engine is at 16.4 s.
   let at_rate = audio(
     &mut app,
     AudioEvent::Position(Duration::from_millis(16_400)),
@@ -1231,7 +1231,7 @@ fn no_correction_is_needed_for_twenty_seconds_of_playback_at_the_rate() {
       .iter()
       .any(|effect| matches!(effect, Effect::AudioSeek(_)))
   );
-  // Sans effet partagé, le même écart (3,6 s) est une dérive.
+  // Without shared effects, the same gap (3.6 s) is a drift.
   let (mut plain, _) = guest_joined_with(
     base_app(Vec::new()),
     shared_of(JamSound::default(), 0),
@@ -1257,7 +1257,7 @@ fn a_host_publishes_its_position_at_the_rate_of_its_engine() {
   guest_op(&mut app, sound_op(slowed()));
   audio(&mut app, AudioEvent::Position(Duration::from_secs(30)));
   let effects = player(&mut app, PlayerMessage::TogglePlay);
-  let state = playbacks(&effects).into_iter().last().expect("état");
+  let state = playbacks(&effects).into_iter().last().expect("state");
   assert!(state.pos_ms >= 30_000 && state.pos_ms < 31_000);
 }
 
@@ -1268,7 +1268,7 @@ fn a_guest_ignores_received_effects_until_its_own_command_is_acknowledged() {
   audio_pref(&mut app, AudioMessage::Set(SoundField::Reverb, 40.0));
   let released = audio_pref(&mut app, AudioMessage::Commit);
   let id = commands(&released)[0].0;
-  // Un état de l'hôte sans acquittement : l'aperçu local reste.
+  // A host state without acknowledgement: the local preview stays.
   let ignored = event(
     &mut app,
     JamEvent::Playback {
@@ -1279,7 +1279,7 @@ fn a_guest_ignores_received_effects_until_its_own_command_is_acknowledged() {
   assert!(engine_sounds(&ignored).is_empty());
   assert!((app.ui.audio.live.reverb - 40.0).abs() < f32::EPSILON);
   assert_eq!(app.jam.as_ref().unwrap().sound_pending, Some(id));
-  // L'acquittement revient avec le son retenu par l'hôte (un autre invité est passé après).
+  // The acknowledgement comes back with the sound kept by the host (another guest came after).
   let mut acked = SharedSound {
     smooth: false,
     ..shared_of(
@@ -1422,7 +1422,7 @@ fn every_end_of_a_jam_gives_the_guest_its_own_effects_back() {
     );
     assert!(
       saved_sounds(&effects).is_empty(),
-      "la fin du jam n'écrit rien"
+      "the end of the jam writes nothing"
     );
   }
 }
@@ -1526,12 +1526,12 @@ fn no_audio_message_writes_the_effects_of_the_jam_to_the_settings() {
         sound.reverb.abs() < f32::EPSILON
           && sound.echo.abs() < f32::EPSILON
           && (sound.speed_pitch - 1.0).abs() < f32::EPSILON,
-        "{name} écrit les effets du jam : {sound:?}"
+        "{name} writes the jam effects: {sound:?}"
       );
     }
     assert!(
       app.settings.sound.audio.reverb.abs() < f32::EPSILON,
-      "{name} laisse les effets du jam dans les réglages"
+      "{name} leaves the jam effects in the settings"
     );
     assert_eq!(app.settings.sound.active_preset, "p_default", "{name}");
   }
@@ -1903,11 +1903,11 @@ fn after_the_jam_the_blocked_tracks_are_skipped_again() {
   assert!(app.playback.is_playing);
   event(&mut app, JamEvent::Ended(EndCause::Stopped));
   assert!(app.jam.is_none());
-  assert_eq!(current_id(&app), "c", "le titre bloqué joué cède la place");
+  assert_eq!(current_id(&app), "c", "the blocked track played gives way");
   assert!(app.data.is_track_blocked(&track("b")));
   app.player.play_at(0);
   player(&mut app, PlayerMessage::Next);
-  assert_eq!(current_id(&app), "c", "Next saute le bloqué");
+  assert_eq!(current_id(&app), "c", "Next skips the blocked one");
 }
 
 #[test]
@@ -1941,7 +1941,7 @@ fn a_blocked_track_played_in_a_jam_is_neither_in_the_history_nor_scrobbled() {
   app.data.toggle_block_track(&track("b"));
   assert!(
     !app.lastfm_tick(6.0, 100.0).is_empty(),
-    "titre sain : scrobblé"
+    "healthy track: scrobbled"
   );
 }
 
@@ -2009,7 +2009,7 @@ fn a_plugin_pick_of_a_blocked_track_is_played_in_a_jam() {
     .iter()
     .find(|effect| matches!(effect, Effect::PluginPick { .. }))
   else {
-    panic!("attendu : tirage du plugin");
+    panic!("expected: plugin pick");
   };
   let id = *id;
   app.update(Message::Plugin(crate::plugins::PluginMessage::Picked(
@@ -2058,7 +2058,7 @@ fn joining_and_leaving_a_jam_writes_no_resume_state() {
   all.extend(loaded(&mut app));
   all.extend(event(&mut app, JamEvent::Ended(EndCause::HostEnded)));
   assert!(!saved(&all), "{all:?}");
-  // La file personnelle est revenue : le fichier de file est déjà à jour.
+  // The personal queue is back: the queue file is already up to date.
   let later = audio(&mut app, AudioEvent::Position(Duration::from_secs(30)));
   assert!(
     !later

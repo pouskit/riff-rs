@@ -1,5 +1,5 @@
-//! Le jam vu par `App` : commandes, application chez l'hôte, miroir chez l'invité, diffusion.
-//! Aucune E/S : les échanges avec le réseau passent par `Effect::JamSend` et `JamMessage::Event`.
+//! The jam as seen by `App`: commands, application on the host, mirror on the guest, broadcast.
+//! No I/O: network exchanges go through `Effect::JamSend` and `JamMessage::Event`.
 
 use super::code::{JamCode, is_legacy};
 use super::protocol::{
@@ -24,7 +24,7 @@ const BLOCKED: &str = "Not available during a Jam";
 const RECONNECTING: &str = "Reconnecting to the Jam…";
 const LOCAL_REFUSED: &str = "Local files can't be played in a Jam";
 
-/// Champ du code à la frappe : majuscules, sauf pour un ancien code d'invitation, qui reste tel quel.
+/// Code field while typing: uppercase, except for an old invite code, which stays as is.
 fn typed_code(input: &str) -> String {
   if is_legacy(input) {
     input.to_string()
@@ -33,7 +33,7 @@ fn typed_code(input: &str) -> String {
   }
 }
 
-/// Champ du code après un collage : un code court prend sa forme affichée (`K7Q-M2X`).
+/// Code field after a paste: a short code takes its displayed form (`K7Q-M2X`).
 fn pasted_code(input: &str) -> String {
   match JamCode::parse(input) {
     Some(code) => code.display(),
@@ -46,7 +46,7 @@ fn millis(duration: Duration) -> u64 {
 }
 
 impl App {
-  /// Texte traduit dont chaque `{clé}` est remplacée.
+  /// Translated text in which each `{key}` is replaced.
   fn jam_text(&self, key: &str, fills: &[(&str, &str)]) -> String {
     fills.iter().fold(self.i18n.t(key), |text, (name, value)| {
       text.replace(&format!("{{{name}}}"), value)
@@ -67,7 +67,7 @@ impl App {
     self.jam.as_ref().is_some_and(|jam| jam.is_host())
   }
 
-  /// Le battement de 5 s ne tourne que pour un hôte qui joue devant au moins un invité.
+  /// The 5 s heartbeat only runs for a host playing in front of at least one guest.
   #[must_use]
   pub fn jam_heartbeat_needed(&self) -> bool {
     self.playback.is_playing
@@ -90,7 +90,7 @@ impl App {
       .unwrap_or_else(|| protocol::DEFAULT_GUEST_NAME.to_string())
   }
 
-  /// Nom saisi, sinon nom enregistré, sinon nom par défaut.
+  /// Typed name, otherwise saved name, otherwise default name.
   fn jam_pick_name(&self) -> String {
     let typed = self.ui.jam_panel.name.trim();
     let saved = self.settings.jam_name.trim();
@@ -116,7 +116,7 @@ impl App {
     WireTrack::from_track(track, &self.data.platform).and_then(WireTrack::sanitized)
   }
 
-  /// Hors jam : rien. En jam : toast, la fonction appelante s'arrête.
+  /// Outside a jam: nothing. In a jam: toast, the calling function stops.
   pub(crate) fn jam_unavailable(&self) -> Option<Vec<Effect>> {
     self
       .jam
@@ -124,7 +124,7 @@ impl App {
       .map(|_| vec![self.jam_toast(BLOCKED, &[])])
   }
 
-  /// `uid` du titre courant connu : celui de l'entrée jouée chez l'hôte, celui de l'état reçu chez l'invité.
+  /// `uid` of the known current track: that of the entry played on the host, that of the state received on the guest.
   pub(crate) fn jam_known_uid(&self) -> Option<u64> {
     let jam = self.jam.as_ref()?;
     if jam.is_guest() {
@@ -144,7 +144,7 @@ impl App {
     self.jam.as_ref()?.entries.get(index).map(|entry| entry.uid)
   }
 
-  /// Hors jam : `None`. Hôte : applique la commande. Invité : l'envoie à l'hôte.
+  /// Outside a jam: `None`. Host: applies the command. Guest: sends it to the host.
   pub(crate) fn jam_divert(&mut self, op: Op) -> Option<Vec<Effect>> {
     let jam = self.jam.as_mut()?;
     if jam.is_host() {
@@ -158,7 +158,7 @@ impl App {
     Some(vec![Effect::JamSend(super::JamOut::Command { id, op })])
   }
 
-  /// Commande portant des titres : les locaux sont retirés avec un toast, rien n'est envoyé sans titre restant.
+  /// Command carrying tracks: local ones are removed with a toast, nothing is sent without a remaining track.
   fn jam_tracks_op(
     &mut self,
     tracks: Vec<Track>,
@@ -201,7 +201,7 @@ impl App {
     self.jam_tracks_op(tracks, |tracks| Op::PlayNow { tracks })
   }
 
-  /// Retrait d'entrées de la file, par index.
+  /// Removal of queue entries, by index.
   pub(crate) fn jam_remove_indices(&mut self, indices: &[usize]) -> Vec<Effect> {
     let uids: Vec<u64> = indices
       .iter()
@@ -240,9 +240,9 @@ impl App {
     })
   }
 
-  // ---- Hôte : application des commandes ----
+  // ---- Host: applying commands ----
 
-  /// Applique la commande de `by` (0 : l'hôte). Un refus part à l'invité, ou devient un toast chez l'hôte.
+  /// Applies the command of `by` (0: the host). A refusal goes to the guest, or becomes a toast on the host.
   pub(crate) fn jam_apply(&mut self, by: u32, id: u64, op: Op) -> Vec<Effect> {
     match self.jam_exec(by, id, op) {
       Ok(effects) => effects,
@@ -258,7 +258,7 @@ impl App {
         Some(self.jam_toast("The Jam queue is full", &[]))
       }
       other => {
-        tracing::debug!(?other, "commande du jam refusée");
+        tracing::debug!(?other, "jam command rejected");
         None
       }
     }
@@ -309,7 +309,7 @@ impl App {
     }
   }
 
-  /// Pistes d'une commande, assainies ; refus avant toute modification.
+  /// Tracks of a command, sanitized; refusal before any change.
   fn jam_validate(&self, tracks: Vec<WireTrack>) -> Result<Vec<WireTrack>, RejectReason> {
     if tracks.is_empty() {
       return Err(RejectReason::Invalid);
@@ -342,7 +342,7 @@ impl App {
     Ok(valid)
   }
 
-  /// Insère à `at` dans la file et dans les méta, en gardant l'index et l'historique cohérents.
+  /// Inserts at `at` into the queue and the metadata, keeping the index and history consistent.
   fn jam_insert(&mut self, at: usize, by: u32, name: &str, tracks: Vec<WireTrack>) -> usize {
     let at = at.min(self.player.queue.len());
     let count = tracks.len();
@@ -523,9 +523,9 @@ impl App {
     }
   }
 
-  // ---- Effets partagés ----
+  // ---- Shared effects ----
 
-  /// Hôte : applique les effets demandés par `by` (dernier arrivé gagne) et les applique chez lui.
+  /// Host: applies the effects requested by `by` (last one wins) and applies them locally.
   fn jam_exec_sound(
     &mut self,
     by: u32,
@@ -549,7 +549,7 @@ impl App {
     self.jam_show_shared(smooth)
   }
 
-  /// Amène le son courant aux effets du jam, avec les réglages personnels (volume, égaliseur) du courant.
+  /// Brings the current sound to the jam effects, with the current personal settings (volume, equalizer).
   fn jam_show_shared(&mut self, smooth: bool) -> Vec<Effect> {
     let Some(shared) = self.jam.as_ref().and_then(|jam| jam.shared.as_ref()) else {
       return Vec::new();
@@ -558,8 +558,8 @@ impl App {
     self.move_sound_to(target, smooth)
   }
 
-  /// Envoie des effets à l'hôte (ou les applique, chez lui). Chez l'invité, la commande reste en attente
-  /// d'acquittement : les états reçus entre-temps n'écrasent pas l'aperçu local.
+  /// Sends effects to the host (or applies them, on the host). On the guest, the command stays pending
+  /// of acknowledgement: states received in the meantime do not overwrite the local preview.
   fn jam_send_sound(
     &mut self,
     sound: JamSound,
@@ -580,8 +580,8 @@ impl App {
     effects
   }
 
-  /// Relâchement d'un curseur : envoie les effets partagés s'ils diffèrent de ceux du jam. Un `Set` seul ne
-  /// passe jamais ici : au-delà de 50 trames par seconde l'hôte coupe l'invité.
+  /// Slider release: sends the shared effects if they differ from the jam's. A `Set` alone does not
+  /// ever go through here: above 50 frames per second the host cuts off the guest.
   pub(crate) fn jam_commit_sound(&mut self) -> Vec<Effect> {
     let live = JamSound::from_sound(&self.ui.audio.live);
     let differs = self.jam.as_ref().is_some_and(|jam| {
@@ -598,8 +598,8 @@ impl App {
     }
   }
 
-  /// Préréglage choisi pendant un jam : seuls les champs partagés partent ; le volume du préréglage (Distortion
-  /// 1,25) et l'égaliseur restent ceux de l'utilisateur. Aperçu local immédiat chez l'invité.
+  /// Preset chosen during a jam: only the shared fields are sent; the preset volume (Distortion
+  /// 1.25) and the equalizer stay the user's. Immediate local preview on the guest.
   pub(crate) fn jam_apply_preset(&mut self, preset: &Preset) -> Vec<Effect> {
     let sound = JamSound::from_sound(&preset.settings);
     let smooth = self.settings.sound.smooth_presets;
@@ -618,7 +618,7 @@ impl App {
     effects
   }
 
-  /// « Reset audio settings » : les effets du jam reviennent aux valeurs par défaut pour tout le monde.
+  /// "Reset audio settings": the jam effects go back to the default values for everyone.
   pub(crate) fn jam_reset_sound(&mut self) -> Vec<Effect> {
     if self.jam.is_none() {
       return Vec::new();
@@ -626,8 +626,8 @@ impl App {
     self.jam_send_sound(JamSound::default(), false, Some(DEFAULT_PRESET.to_string()))
   }
 
-  /// Entrée dans un jam : retient le son personnel (une seule fois) et rend définitif celui qui est en
-  /// transition. Rend les effets à envoyer au moteur.
+  /// Entering a jam: keeps the personal sound (once only) and makes final the one being
+  /// transitioned. Returns the effects to send to the engine.
   fn jam_capture_sound(&mut self) -> Vec<Effect> {
     let had_tween = self.ui.audio.tween.is_some();
     let first = self.jam.as_ref().is_none_or(|jam| jam.personal.is_none());
@@ -636,7 +636,7 @@ impl App {
     if had_tween {
       effects.push(Effect::AudioSound(Box::new(live.to_engine())));
       if first {
-        // Le préréglage hors jam n'était écrit qu'à la fin de sa transition.
+        // The preset outside a jam was only written at the end of its transition.
         effects.extend(self.persist_sound());
       }
     }
@@ -648,7 +648,7 @@ impl App {
     effects
   }
 
-  /// Invité : applique les effets de l'état reçu, sauf si une commande de l'invité n'est pas encore acquittée.
+  /// Guest: applies the effects of the received state, unless a guest command is not yet acknowledged.
   fn jam_guest_sound(&mut self, received: &SharedSound) -> Vec<Effect> {
     let Some(jam) = self.jam.as_mut() else {
       return Vec::new();
@@ -670,13 +670,13 @@ impl App {
     if !changed && !acknowledged {
       return Vec::new();
     }
-    // Admission, reconnexion ou refus : pas de transition, le titre se charge avec le bon son.
+    // Admission, reconnection or refusal: no transition, the track loads with the right sound.
     self.jam_show_shared(received.smooth && !first)
   }
 
-  // ---- Hôte : compteurs et diffusion ----
+  // ---- Host: counters and broadcast ----
 
-  /// `start_current` : un titre démarre chez l'hôte.
+  /// `start_current`: a track starts on the host.
   pub(crate) fn jam_on_start(&mut self, crossfade: bool) {
     if let Some(jam) = self.jam.as_mut().filter(|jam| jam.is_host()) {
       jam.start += 1;
@@ -685,7 +685,7 @@ impl App {
     }
   }
 
-  /// Répétition : le même titre repart chez l'hôte.
+  /// Repeat: the same track restarts on the host.
   pub(crate) fn jam_on_restart(&mut self) {
     if let Some(jam) = self.jam.as_mut().filter(|jam| jam.is_host()) {
       jam.start += 1;
@@ -693,21 +693,21 @@ impl App {
     }
   }
 
-  /// Position publiée par le moteur.
+  /// Position published by the engine.
   pub(crate) fn jam_on_position(&mut self) {
     if let Some(jam) = self.jam.as_mut().filter(|jam| jam.is_host()) {
       jam.position_at = Some(Instant::now());
     }
   }
 
-  /// Le titre est chargé chez l'hôte.
+  /// The track is loaded on the host.
   pub(crate) fn jam_on_loaded(&mut self) {
     if let Some(jam) = self.jam.as_mut().filter(|jam| jam.is_host()) {
       jam.failures = 0;
     }
   }
 
-  /// Échec de résolution. Hôte : tente le titre suivant, trois fois au plus de suite. Invité : le dit à l'hôte.
+  /// Resolution failure. Host: tries the next track, three times at most in a row. Guest: tells the host.
   pub(crate) fn jam_resolve_failed(&mut self) -> Vec<Effect> {
     let uid = self.jam_known_uid();
     let Some(jam) = self.jam.as_mut() else {
@@ -751,7 +751,7 @@ impl App {
     }
   }
 
-  /// Après chaque message : l'hôte diffuse ce qui a changé.
+  /// After each message: the host broadcasts what changed.
   pub(crate) fn jam_after_update(&mut self, mut effects: Vec<Effect>) -> Vec<Effect> {
     let Some(jam) = self.jam.as_ref() else {
       return effects;
@@ -840,7 +840,7 @@ impl App {
     effects
   }
 
-  /// Filet de sécurité en production : `entries` suit toujours `player.queue`.
+  /// Production safety net: `entries` always follows `player.queue`.
   fn jam_repair_entries(&mut self) {
     let len = self.player.queue.len();
     let name = self
@@ -939,7 +939,7 @@ impl App {
     }
   }
 
-  /// Coupe radio et autoplay en attente : rien ne doit allonger la file pendant un jam.
+  /// Cuts radio and pending autoplay: nothing must lengthen the queue during a jam.
   fn jam_reset_auto(&mut self) {
     self.ui.autoplay_waiting = false;
     self.ui.autoplay_loading = false;
@@ -985,7 +985,7 @@ impl App {
       self.player.index = None;
       self.playback.is_playing = false;
     }
-    // Plateforme figée : changer la plateforme de recherche pendant le jam ne touche pas les titres déjà en file.
+    // Platform frozen: changing the search platform during the jam does not touch tracks already queued.
     let session = self.data.platform.clone();
     for track in self
       .player
@@ -1135,15 +1135,15 @@ impl App {
     }
   }
 
-  /// Fin du jam, quelle qu'en soit la cause. L'invité retrouve sa file d'avant, en pause.
+  /// End of the jam, whatever the cause. The guest gets back its previous queue, paused.
   fn jam_ended(&mut self, cause: EndCause) -> Vec<Effect> {
     let Some(mut jam) = self.jam.take() else {
       return Vec::new();
     };
     let mut effects = Vec::new();
     if let Some(mut personal) = jam.personal.take() {
-      // Chacun, hôte compris, retrouve ses effets d'avant. Rien n'est enregistré : le disque a toujours
-      // gardé le son personnel.
+      // Everyone, host included, gets back their previous effects. Nothing is saved: the disk has always
+      // kept the personal sound.
       let live = self.ui.audio.live;
       personal.volume = live.volume;
       personal.eq = live.eq;
@@ -1161,7 +1161,7 @@ impl App {
       effects.push(Effect::AudioPause);
       effects.push(self.state_effect(false));
     }
-    // Hôte : l'aléatoire et la répétition du jam redeviennent ceux de ses réglages.
+    // Host: shuffle and repeat of the jam go back to those of its settings.
     if !jam.is_guest() {
       let scope = self.player.scope.clone();
       self.player.shuffle = scope
@@ -1169,7 +1169,7 @@ impl App {
         .map_or(self.data.shuffle, |scope| self.data.shuffle_on(scope));
       self.player.repeat = self.data.repeat;
     }
-    // Hôte : le titre en cours, joué malgré son blocage pendant le jam, cède la place au suivant.
+    // Host: the current track, played despite its block during the jam, gives way to the next one.
     let current_blocked = self
       .player
       .current
@@ -1205,7 +1205,7 @@ impl App {
     effects
   }
 
-  // ---- Invité : miroir ----
+  // ---- Guest: mirror ----
 
   fn jam_joined(
     &mut self,
@@ -1222,7 +1222,7 @@ impl App {
     jam.me = you;
     jam.participants = participants;
     jam.phase = Phase::Live;
-    // Une nouvelle admission repart de l'état de l'hôte : plus de commande en attente, effets réappliqués.
+    // A new admission starts from the host's state: no pending command, effects reapplied.
     jam.sound_pending = None;
     jam.shared = None;
     if jam.saved.is_none() {
@@ -1243,7 +1243,7 @@ impl App {
     effects
   }
 
-  /// La file de l'hôte devient la file locale ; le titre en cours n'est pas touché.
+  /// The host's queue becomes the local queue; the current track is not touched.
   fn jam_mirror_queue(&mut self, queue: QueueState, current_uid: Option<u64>) {
     let mut tracks = Vec::new();
     let mut entries = Vec::new();
@@ -1279,7 +1279,7 @@ impl App {
     )
   }
 
-  /// Effets du jam au démarrage de l'hôte : ses effets du moment, avec le préréglage par défaut qui les produit.
+  /// Jam effects at the start of the host: its current effects, with the default preset that produces them.
   fn jam_initial_sound(&self) -> SharedSound {
     let sound = JamSound::from_sound(&self.ui.audio.live);
     let active = &self.settings.sound.active_preset;
@@ -1294,7 +1294,7 @@ impl App {
     }
   }
 
-  /// Invité : la commande `id` est refusée. Les effets de l'hôte reprennent la main sur l'aperçu local.
+  /// Guest: the command `id` is rejected. The host's effects take over the local preview again.
   fn jam_unpend_sound(&mut self, id: u64) -> Vec<Effect> {
     let Some(jam) = self
       .jam
@@ -1312,7 +1312,7 @@ impl App {
     self.jam_guest_sound(&latest)
   }
 
-  /// Effets d'abord (un titre qui démarre est chargé avec le bon son), puis lecture.
+  /// Effects first (a track that starts is loaded with the right sound), then playback.
   fn jam_guest_playback(&mut self, mut state: PlaybackState, anchor: Instant) -> Vec<Effect> {
     let stale = self
       .jam
@@ -1398,7 +1398,7 @@ impl App {
     effects
   }
 
-  /// L'hôte a changé de titre : l'invité le démarre à la position attendue.
+  /// The host changed track: the guest starts it at the expected position.
   fn jam_guest_start(
     &mut self,
     state: &PlaybackState,
@@ -1444,7 +1444,7 @@ impl App {
     }
   }
 
-  /// `Position` du moteur chez l'invité : recale si l'écart dépasse le seuil.
+  /// `Position` of the engine on the guest: realigns if the gap exceeds the threshold.
   pub(crate) fn jam_guest_position(&mut self, position: Duration) -> Option<Effect> {
     let now = Instant::now();
     let jam = self
@@ -1463,7 +1463,7 @@ impl App {
     Some(Effect::AudioSeek(expected))
   }
 
-  /// `Loaded` chez l'invité : se cale sur l'état de l'hôte.
+  /// `Loaded` on the guest: aligns on the host's state.
   pub(crate) fn jam_guest_loaded(&mut self) -> Vec<Effect> {
     let now = Instant::now();
     let Some(view) = self

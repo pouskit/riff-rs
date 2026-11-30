@@ -1,6 +1,6 @@
-//! Résultats de recherche `#search-results-container` de Riff 44.1.1 (`index.html:621-631`,
+//! Search results `#search-results-container` of Riff 44.1.1 (`index.html:621-631`,
 //! `app.js:9168-9232`, `9838-9910`, `10316-10400`, `26915-26943`) : pastilles de filtre, carte d'artiste,
-//! rangée d'albums et liste des titres, qui défilent d'un bloc avec la page. Les dimensions sont en
+//! album row and track list, which scroll as one block with the page. The dimensions are in
 //! pixels CSS convertis par [`tokens::css`] ; voir [`tokens::search_results`].
 
 use super::common::{fade_veil, track_row};
@@ -51,8 +51,8 @@ fn line<'a>(label: String, size: f32, font: Font, color: Color) -> Element<'a, M
     .into()
 }
 
-/// Titre d'une section ou d'une rangée à partir de laquelle la liste des titres commence : décalage de
-/// la liste dans la page qui défile (remplissage de `.main-content`, pastilles, carte, albums).
+/// Title of a section or row from which the track list starts: offset of
+/// the list in the scrolling page (padding of `.main-content`, pills, card, albums).
 #[must_use]
 pub fn list_top(search: &SearchState) -> f32 {
   let mut top = home_metrics::MAIN_TOP + metrics::CHIP_HEIGHT + metrics::CHIPS_MARGIN;
@@ -125,7 +125,7 @@ fn chips<'a>(app: &App, roles: Roles) -> Element<'a, Message> {
     .into()
 }
 
-/// `.search-artist-card` : avatar rond, nom en gras avec la pastille vérifié, « Artist • N listeners ».
+/// `.search-artist-card`: round avatar, bold name with the verified badge, "Artist • N listeners".
 fn artist_card<'a>(app: &App, roles: Roles) -> Option<Element<'a, Message>> {
   let artist = app.ui.search.artist.as_ref()?;
   let side = metrics::AVATAR;
@@ -195,7 +195,7 @@ fn artist_card<'a>(app: &App, roles: Roles) -> Option<Element<'a, Message>> {
   let card = focusable(entry)
     .on_activate(Some(message))
     .radius(metrics::ARTIST_RADIUS);
-  // `m3FadeUp 260ms both` : translation de 10 px et opacité, sans coupe en CSS (la coupe s'étend de la translation).
+  // `m3FadeUp 260ms both`: 10 px translation and opacity, with no CSS clipping (the clip extends from the translation).
   let card: Element<'a, Message> = view_transition(
     card,
     app.entry_motion.artist_pose(app.now),
@@ -211,23 +211,23 @@ fn artist_card<'a>(app: &App, roles: Roles) -> Option<Element<'a, Message>> {
   )
 }
 
-/// Contenu d'une `.search-album-card`.
+/// Content of a `.search-album-card`.
 pub(super) struct AlbumCard<'a> {
   pub cover: Option<&'a str>,
   pub title: String,
   pub sub: String,
-  /// Largeur de la carte et côté de la pochette.
+  /// Card width and cover side.
   pub side: f32,
   pub hovered: bool,
-  /// Marges haute et basse de la carte, qui laissent la place de la levée au survol.
+  /// Top and bottom margins of the card, which leave room for the lift on hover.
   pub inset: (f32, f32),
   pub open: Message,
-  /// Messages d'entrée et de sortie du pointeur.
+  /// Pointer enter and exit messages.
   pub enter: Message,
   pub exit: Message,
 }
 
-/// `.search-album-card` : pochette à coins de 18, titre (600) et sous-titre rognés par « … ».
+/// `.search-album-card`: cover with 18 corners, title (600) and subtitle clipped by "…".
 pub(super) fn album_card<'a>(app: &App, roles: Roles, card: AlbumCard<'_>) -> Element<'a, Message> {
   let AlbumCard {
     cover,
@@ -254,7 +254,7 @@ pub(super) fn album_card<'a>(app: &App, roles: Roles, card: AlbumCard<'_>) -> El
     });
   let title = ellipsize(&title, metrics::TITLE_TEXT, fonts::SEMIBOLD, side);
   let sub = ellipsize(&sub, metrics::SUB_TEXT, fonts::UI, side);
-  // `.search-album-card:hover` : `translateY(-2px)`. La hauteur de la carte ne change pas.
+  // `.search-album-card:hover`: `translateY(-2px)`. The card height does not change.
   let lift = if hovered { metrics::CARD_LIFT } else { 0.0 };
   let body = column![
     space().height(inset.0 - lift),
@@ -286,7 +286,7 @@ pub(super) fn album_card<'a>(app: &App, roles: Roles, card: AlbumCard<'_>) -> El
   .into()
 }
 
-/// Carte d'un album des résultats : sous-titre « artiste · année ».
+/// Card of a result album: subtitle "artist · year".
 fn result_card<'a>(
   app: &App,
   roles: Roles,
@@ -315,7 +315,7 @@ fn result_card<'a>(
   )
 }
 
-/// `.search-albums-row` : défilement horizontal sans barre, fondu de bord au-delà de 4 px (`updateRowFade`).
+/// `.search-albums-row`: horizontal scrolling with no bar, edge fade beyond 4 px (`updateRowFade`).
 pub(super) fn albums_strip<'a>(
   app: &App,
   roles: Roles,
@@ -387,7 +387,7 @@ fn albums_row<'a>(app: &'a App, roles: Roles) -> Element<'a, Message> {
   )
 }
 
-/// `.search-albums-section` : titre « Albums » (`h3`) puis la rangée.
+/// `.search-albums-section`: "Albums" title (`h3`) then the row.
 fn albums_section<'a>(app: &'a App, roles: Roles) -> Element<'a, Message> {
   column![
     line(
@@ -403,15 +403,15 @@ fn albums_section<'a>(app: &'a App, roles: Roles) -> Element<'a, Message> {
   .into()
 }
 
-/// `.m3-search-loader-wrap` : la forme qui tourne, et en erreur l'icône et la boîte d'erreur.
+/// `.m3-search-loader-wrap`: the rotating shape, and on error the icon and the error box.
 fn loader<'a>(app: &App, roles: Roles, error: Option<&str>) -> Element<'a, Message> {
   let share = if error.is_some() {
     metrics::LOADER_FILL_ERROR
   } else {
     metrics::LOADER_FILL
   };
-  // `.m3-search-loader` est un `.m3-btn-shape-spinner` : la boucle de `startButtonShapeSpinners` (`app.js:9944-9980`), partagée
-  // avec le bouton lecture : même pose (forme et rotation) que tous les spinners affichés, sur l'horloge de `App`.
+  // `.m3-search-loader` is a `.m3-btn-shape-spinner`: the loop of `startButtonShapeSpinners` (`app.js:9944-9980`), shared
+  // with the play button: same pose (shape and rotation) as all displayed spinners, on the `App` clock.
   let shape = spinner::shape_spinner(
     metrics::LOADER_STAGE,
     app.shape_pose(),
@@ -424,8 +424,8 @@ fn loader<'a>(app: &App, roles: Roles, error: Option<&str>) -> Element<'a, Messa
     .width(metrics::LOADER_STAGE)
     .height(metrics::LOADER_STAGE);
   if error.is_some() {
-    // `transition` d'opacité et d'échelle après 180 ms, démarrée avec la boîte d'erreur (`styles.css:10417-10432`) ; `transform-origin`
-    // au centre de la scène (valeur par défaut). L'opacité passe par l'alpha de la couleur du glyphe.
+    // `transition` of opacity and scale after 180 ms, started with the error box (`styles.css:10417-10432`); `transform-origin`
+    // at the center of the scene (default value). The opacity goes through the alpha of the glyph color.
     let pose = app.entry_motion.error_icon_pose(app.now);
     let share = pose.map_or(1.0, |pose| pose.opacity);
     stage = stage.push(
@@ -467,7 +467,7 @@ fn loader<'a>(app: &App, roles: Roles, error: Option<&str>) -> Element<'a, Messa
   .into()
 }
 
-/// `.m3-search-error-box` : titre, détail en monospace et bouton de copie du diagnostic. `m3ErrFadeIn` : invisible 220 ms, puis opacité et
+/// `.m3-search-error-box`: title, monospace detail and diagnostic copy button. `m3ErrFadeIn`: invisible 220 ms, then opacity and
 /// `translateY(8px)` en 320 ms `ease` (`styles.css:10433-10445`).
 fn error_box<'a>(app: &App, roles: Roles, error: &str) -> Element<'a, Message> {
   let title = text(
@@ -533,7 +533,7 @@ fn error_box<'a>(app: &App, roles: Roles, error: &str) -> Element<'a, Message> {
   .into()
 }
 
-/// `.empty-hint` de la liste vide.
+/// `.empty-hint` of the empty list.
 fn no_tracks<'a>(app: &App, roles: Roles) -> Element<'a, Message> {
   container(
     text(app.i18n.t("No matching tracks. Try a different search"))
@@ -546,7 +546,7 @@ fn no_tracks<'a>(app: &App, roles: Roles) -> Element<'a, Message> {
   .into()
 }
 
-/// `#search-tracks-list` : le chargeur, l'erreur, le message vide ou les lignes visibles.
+/// `#search-tracks-list`: the loader, the error, the empty message or the visible rows.
 fn tracks<'a>(app: &'a App, roles: Roles) -> Element<'a, Message> {
   let search = &app.ui.search;
   if search.loading {
@@ -581,7 +581,7 @@ pub fn view(app: &App) -> Element<'_, Message> {
   }
   let content = container(page).padding(Padding {
     top: home_metrics::MAIN_TOP,
-    // La barre de défilement de 5 px prend sa place dans la page (mesuré : bord droit à 1568 px).
+    // The 5 px scrollbar takes its place in the page (measured: right edge at 1568 px).
     right: home_metrics::MAIN_RIGHT + home_metrics::SCROLLBAR,
     bottom: home_metrics::MAIN_BOTTOM,
     left: home_metrics::MAIN_LEFT,
@@ -652,8 +652,8 @@ mod tests {
     );
   }
 
-  /// Mesuré sur `03-resultats-recherche.png` : première ligne centrée à 465 px, soit 435 px de haut de liste
-  /// dans un panneau qui commence à 97 px, remplissage compris dans `list_top` (1920 x 1080).
+  /// Measured on `03-resultats-recherche.png`: first row centered at 465 px, i.e. 435 px of list height
+  /// in a panel starting at 97 px, padding included in `list_top` (1920 x 1080).
   #[test]
   fn the_first_row_lands_where_riff_puts_it() {
     let top = list_top(&state(SearchFilter::All, true, false));
