@@ -642,6 +642,52 @@ async fn recommend_vibe_tracks_returns_recorded_recommendations() {
   assert_eq!(result["profile"]["dominantScript"], "Latin");
 }
 
+/// Graine aimée : ni elle ni une de ses versions (live, extended, karaoké) ne revient en recommandation.
+#[tokio::test]
+async fn recommend_vibe_tracks_never_returns_a_version_of_a_liked_seed() {
+  let core = core_recorded();
+  let liked = json!({
+    "id": "seed-id", "title": "One More Time", "artist": "Daft Punk", "platform": "youtube",
+    "url": "https://www.youtube.com/watch?v=seed-id"
+  });
+  let extra = json!({ "seeds": [daft_seed()] });
+  let result = discovery::recommend_vibe_tracks(&core, &[], &[liked], 10, None, &extra).await;
+  no_misses();
+  let tracks = tracks_of(&result);
+  let shown: Vec<String> = tracks
+    .iter()
+    .map(|t| format!("{} | {}", t["artist"], t["title"]))
+    .collect();
+  assert!(!tracks.is_empty());
+  assert!(
+    tracks
+      .iter()
+      .all(|t| riff_core::util::base_title(t["title"].as_str().unwrap_or("")) != "one more time"),
+    "{shown:#?}"
+  );
+}
+
+#[tokio::test]
+async fn recommend_vibe_tracks_in_discovery_mode_skips_the_favorite_artists() {
+  let core = core_recorded();
+  let profile = json!({ "topArtists": ["Daft Punk", "Martin Solveig"] });
+  let extra = json!({ "seeds": [daft_seed()], "discovery": true });
+  let result = discovery::recommend_vibe_tracks(&core, &[], &[], 10, Some(&profile), &extra).await;
+  no_misses();
+  let tracks = tracks_of(&result);
+  let artists: Vec<String> = tracks
+    .iter()
+    .map(|t| discovery::normalize_artist_name(t["artist"].as_str().unwrap_or("")))
+    .collect();
+  assert!(!tracks.is_empty());
+  assert!(
+    artists
+      .iter()
+      .all(|a| a != "daft punk" && a != "martin solveig"),
+    "{artists:?}"
+  );
+}
+
 #[tokio::test]
 async fn recommend_vibe_tracks_with_too_little_history_returns_no_tracks() {
   let core = core_offline();

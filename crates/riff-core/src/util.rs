@@ -270,6 +270,26 @@ pub fn get_track_normalized_key(artist: &str, title: &str) -> String {
   format!("{clean_a}::{clean_t}")
 }
 
+/// Titre réduit à l'œuvre : sans partie entre parenthèses ou crochets ni suffixe « - … » (live, extended, remaster,
+/// karaoké). Deux versions d'un même titre ont la même base. Un titre qui commence par une parenthèse garde tout.
+pub fn base_title(title: &str) -> String {
+  let lower = title.to_lowercase();
+  let head = lower
+    .find(['(', '['])
+    .map_or(lower.as_str(), |at| &lower[..at]);
+  let head = [" - ", " – ", " — "]
+    .iter()
+    .filter_map(|sep| head.find(sep))
+    .min()
+    .map_or(head, |at| &head[..at]);
+  let base = collapse_alnum_spaces(head);
+  if base.is_empty() {
+    collapse_alnum_spaces(&lower)
+  } else {
+    base
+  }
+}
+
 pub fn parse_duration_seconds(s: &str) -> i64 {
   if s.is_empty() {
     return 0;

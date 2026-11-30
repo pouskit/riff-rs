@@ -17,6 +17,7 @@ use crate::user_data::{DailyMix, DailyMixes, SavedAlbum, SortMode, Track, TrackC
 use crate::widgets::menu::{Menu, MenuItem};
 use crate::widgets::toast::ToastKind;
 use riff_audio::{AudioError, Event as AudioEvent};
+use riff_core::discovery::base_track_key;
 use riff_core::util::{get_track_normalized_key, now_millis};
 use serde_json::{Value, json};
 use std::collections::HashSet;
@@ -690,8 +691,9 @@ impl App {
       return Vec::new();
     }
     self.ui.radio_loading = true;
-    let taste = self.data.taste_profile(8, now_ms());
-    let avoid = self.data.wave_avoid();
+    // Même corps que l'accueil : sans titres aimés ni profil, le moteur repropose les titres aimés et leurs artistes.
+    let mut body = self.data.vibe_payload(12, false, now_ms());
+    let avoid = body["avoid"].take();
     let tail = self.player.queue.len().saturating_sub(60);
     let queue = &self.player.queue[tail..];
     let radio_key = |track: &Track| {
@@ -719,13 +721,8 @@ impl App {
       .into_iter()
       .take(40)
       .collect();
-    let body = json!({
-      "platform": self.data.platform,
-      "seeds": taste["seeds"],
-      "topArtists": taste["topArtists"],
-      "avoid": { "ids": ids, "keys": keys, "artists": artists },
-      "count": 12,
-    });
+    body["platform"] = json!(self.data.platform);
+    body["avoid"] = json!({ "ids": ids, "keys": keys, "artists": artists });
     vec![post_json(ReplyTag::RadioRefill, "/api/vibe", &body)]
   }
 
@@ -751,10 +748,18 @@ impl App {
       .filter_map(|track| track.id.clone())
       .collect();
     let mut keys: HashSet<String> = self.player.queue[tail..].iter().map(key_of).collect();
-    // Les titres aimés sont déjà connus : la radio ne les repropose pas.
+    // Les titres aimés sont déjà connus : la radio ne les repropose pas, ni une autre version (radio edit, live).
+    let work_of = |track: &Track| {
+      base_track_key(
+        track.artist.as_deref().unwrap_or(""),
+        track.title.as_deref().unwrap_or(""),
+      )
+    };
+    let mut liked_works: HashSet<String> = HashSet::new();
     for liked in &self.data.favorites {
       ids.extend(liked.id.clone());
       keys.insert(key_of(liked));
+      liked_works.insert(work_of(liked));
     }
     let fresh: Vec<Track> = incoming
       .into_iter()
@@ -765,6 +770,7 @@ impl App {
           .is_some_and(|title| !title.is_empty())
           && (track.id.is_some() || track.url.is_some())
           && !self.data.is_blocked(track)
+          && !liked_works.contains(&work_of(track))
           && track.id.as_ref().is_none_or(|id| ids.insert(id.clone()))
           && keys.insert(key_of(track))
       })
@@ -1364,7 +1370,7 @@ impl App {
     self.save_settings()
   }
 
-  fn load_home(&mut self, refresh: bool) -> Vec<Effect> {
+  pub(crate) fn load_home(&mut self, refresh: bool) -> Vec<Effect> {
     self.ui.home.wave_loading = true;
     self.ui.home.wave_failed = false;
     let payload = self.data.vibe_payload(10, refresh, now_ms());
@@ -3800,6 +3806,18 @@ Platform: {}
     let platform = self.platform();
     let mut seen_ids = HashSet::new();
     let mut seen_keys = HashSet::new();
+    let work_of = |track: &Track| {
+      base_track_key(
+        track.artist.as_deref().unwrap_or(""),
+        track.title.as_deref().unwrap_or(""),
+      )
+    };
+    // Mode découverte : le moteur ne voit que 25 titres aimés, les autres sont écartés ici.
+    let liked_works: HashSet<String> = if self.data.discovery {
+      self.data.favorites.iter().map(work_of).collect()
+    } else {
+      HashSet::new()
+    };
     let unique: Vec<Track> = result
       .ok()
       .filter(success)
@@ -3808,6 +3826,7 @@ Platform: {}
       .into_iter()
       .filter(|track| {
         !self.data.is_blocked(track)
+          && !liked_works.contains(&work_of(track))
           && seen_ids.insert(track.canonical_id(&platform))
           && seen_keys.insert(get_track_normalized_key(
             track.artist.as_deref().unwrap_or(""),
@@ -3831,8 +3850,11 @@ Platform: {}
       ts: Some(now_ms()),
       tracks: unique.clone(),
     });
-    let seed = now_millis();
-    self.ui.home.wave = blend_favorites(&self.data, unique, seed);
+    self.ui.home.wave = if self.data.discovery {
+      unique
+    } else {
+      blend_favorites(&self.data, unique, now_millis())
+    };
     vec![self.data_changed()]
   }
 }
