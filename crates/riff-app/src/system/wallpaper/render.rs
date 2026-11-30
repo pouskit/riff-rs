@@ -4,7 +4,7 @@ use super::config::{MonitorTile, RenderParams};
 use image::ImageEncoder;
 use image::codecs::jpeg::JpegEncoder;
 use std::f64::consts::PI;
-use std::sync::OnceLock;
+use std::sync::{Arc, OnceLock};
 
 const NOISE_TILE_SIZE: usize = 512;
 const NOISE_BASE_STDDEV: f64 = 64.0;
@@ -71,6 +71,43 @@ pub fn decode_rgb(bytes: &[u8]) -> Result<RgbImage, image::ImageError> {
     width,
     height,
     data: decoded.into_raw(),
+  })
+}
+
+/// Converts a pre-decoded RGBA8 buffer into an [`RgbImage`], compositing transparent pixels over black.
+#[must_use]
+pub fn rgba_to_rgb(width: u32, height: u32, rgba: &[u8]) -> Option<RgbImage> {
+  if width == 0 || height == 0 {
+    return None;
+  }
+  let pixel_count = (width as usize).checked_mul(height as usize)?;
+  let expected_bytes = pixel_count.checked_mul(4)?;
+  if rgba.len() != expected_bytes {
+    return None;
+  }
+  let mut data = vec![0u8; pixel_count * 3];
+  for (src, dst) in rgba
+    .as_chunks::<4>()
+    .0
+    .iter()
+    .zip(data.as_chunks_mut::<3>().0.iter_mut())
+  {
+    let a = src[3];
+    if a == 255 {
+      dst[0] = src[0];
+      dst[1] = src[1];
+      dst[2] = src[2];
+    } else if a > 0 {
+      let a = u16::from(a);
+      dst[0] = ((u16::from(src[0]) * a) / 255) as u8;
+      dst[1] = ((u16::from(src[1]) * a) / 255) as u8;
+      dst[2] = ((u16::from(src[2]) * a) / 255) as u8;
+    }
+  }
+  Some(RgbImage {
+    width,
+    height,
+    data,
   })
 }
 
@@ -297,6 +334,112 @@ fn build_kernels(src_len: u32, dst_len: u32, filter: Filter) -> KernelTable {
   }
 }
 
+#[inline]
+fn clamp_u8_f32(v: f32) -> u8 {
+  if v <= 0.0 {
+    0
+  } else if v >= 255.0 {
+    255
+  } else {
+    v.round() as u8
+  }
+}
+
+struct BilinearAxis {
+  idx0: Vec<usize>,
+  idx1: Vec<usize>,
+  w0: Vec<f32>,
+  w1: Vec<f32>,
+}
+
+fn build_bilinear_axis(src_len: u32, dst_len: u32, stride: usize) -> BilinearAxis {
+  let src_f = src_len as f32;
+  let ratio = src_f / dst_len as f32;
+  let dst_usize = dst_len as usize;
+  let max_src = (src_len - 1) as usize;
+  let mut idx0 = Vec::with_capacity(dst_usize);
+  let mut idx1 = Vec::with_capacity(dst_usize);
+  let mut w0 = Vec::with_capacity(dst_usize);
+  let mut w1 = Vec::with_capacity(dst_usize);
+
+  for i in 0..dst_usize {
+    let pos = (i as f32 + 0.5) * ratio - 0.5;
+    if pos <= 0.0 {
+      idx0.push(0);
+      idx1.push(0);
+      w0.push(1.0);
+      w1.push(0.0);
+    } else if pos >= max_src as f32 {
+      let last = max_src * stride;
+      idx0.push(last);
+      idx1.push(last);
+      w0.push(1.0);
+      w1.push(0.0);
+    } else {
+      let i0 = pos.floor() as usize;
+      let f = pos - i0 as f32;
+      let i1 = (i0 + 1).min(max_src);
+      idx0.push(i0 * stride);
+      idx1.push(i1 * stride);
+      w0.push(1.0 - f);
+      w1.push(f);
+    }
+  }
+
+  BilinearAxis { idx0, idx1, w0, w1 }
+}
+
+fn resize_bilinear(img: &RgbImage, dst_w: u32, dst_h: u32) -> RgbImage {
+  if img.width == dst_w && img.height == dst_h {
+    return img.clone();
+  }
+
+  let horiz_storage;
+  let mid = if img.width == dst_w {
+    img
+  } else {
+    let ax = build_bilinear_axis(img.width, dst_w, 3);
+    let mut tmp = RgbImage::new(dst_w, img.height);
+    let src_stride = img.width as usize * 3;
+    let dst_stride = dst_w as usize * 3;
+    for y in 0..img.height as usize {
+      let s_row = &img.data[y * src_stride..(y + 1) * src_stride];
+      let d_row = &mut tmp.data[y * dst_stride..(y + 1) * dst_stride];
+      for x in 0..dst_w as usize {
+        let i0 = ax.idx0[x];
+        let i1 = ax.idx1[x];
+        let w0 = ax.w0[x];
+        let w1 = ax.w1[x];
+        let d = x * 3;
+        d_row[d] = clamp_u8_f32(f32::from(s_row[i0]) * w0 + f32::from(s_row[i1]) * w1);
+        d_row[d + 1] = clamp_u8_f32(f32::from(s_row[i0 + 1]) * w0 + f32::from(s_row[i1 + 1]) * w1);
+        d_row[d + 2] = clamp_u8_f32(f32::from(s_row[i0 + 2]) * w0 + f32::from(s_row[i1 + 2]) * w1);
+      }
+    }
+    horiz_storage = tmp;
+    &horiz_storage
+  };
+
+  if mid.height == dst_h {
+    return mid.clone();
+  }
+
+  let stride = dst_w as usize * 3;
+  let ay = build_bilinear_axis(mid.height, dst_h, stride);
+  let mut out = RgbImage::new(dst_w, dst_h);
+  for y in 0..dst_h as usize {
+    let s0 = &mid.data[ay.idx0[y]..ay.idx0[y] + stride];
+    let s1 = &mid.data[ay.idx1[y]..ay.idx1[y] + stride];
+    let d_row = &mut out.data[y * stride..(y + 1) * stride];
+    let w0 = ay.w0[y];
+    let w1 = ay.w1[y];
+    for ((&a, &b), dst) in s0.iter().zip(s1.iter()).zip(d_row.iter_mut()) {
+      *dst = clamp_u8_f32(f32::from(a) * w0 + f32::from(b) * w1);
+    }
+  }
+  out
+}
+
 /// Separable resampling matching `D()` in `wallpaper-sync-mod`.
 #[must_use]
 pub fn resize(img: &RgbImage, dst_w: u32, dst_h: u32, filter: Filter) -> RgbImage {
@@ -304,6 +447,9 @@ pub fn resize(img: &RgbImage, dst_w: u32, dst_h: u32, filter: Filter) -> RgbImag
   let dst_h = dst_h.max(1);
   if img.width == dst_w && img.height == dst_h {
     return img.clone();
+  }
+  if filter == Filter::Bilinear {
+    return resize_bilinear(img, dst_w, dst_h);
   }
 
   let horiz = if img.width == dst_w {
@@ -369,6 +515,8 @@ pub fn resize(img: &RgbImage, dst_w: u32, dst_h: u32, filter: Filter) -> RgbImag
 }
 
 fn crop(img: &RgbImage, x: u32, y: u32, w: u32, h: u32) -> RgbImage {
+  let x = x.min(img.width.saturating_sub(1));
+  let y = y.min(img.height.saturating_sub(1));
   let w = w.min(img.width.saturating_sub(x)).max(1);
   let h = h.min(img.height.saturating_sub(y)).max(1);
   let mut out = RgbImage::new(w, h);
@@ -405,6 +553,12 @@ fn paste(dst: &mut RgbImage, src: &RgbImage, x: i32, y: i32) {
   }
 }
 
+/// Crops and scales `cover` to completely fill `(dst_w, dst_h)` while preserving aspect ratio.
+#[must_use]
+pub fn cover_fit_rgb(cover: &RgbImage, dst_w: u32, dst_h: u32) -> RgbImage {
+  cover_fit(cover, dst_w.max(1), dst_h.max(1))
+}
+
 fn cover_fit(img: &RgbImage, dst_w: u32, dst_h: u32) -> RgbImage {
   let src_ratio = f64::from(img.width) / f64::from(img.height);
   let dst_ratio = f64::from(dst_w) / f64::from(dst_h);
@@ -425,12 +579,11 @@ fn cover_fit(img: &RgbImage, dst_w: u32, dst_h: u32) -> RgbImage {
   crop(&scaled, cx, cy, dst_w, dst_h)
 }
 
-fn box_blur_pass(img: &RgbImage, radius: f64, vertical: bool) -> RgbImage {
+fn box_blur_pass_into(img: &RgbImage, out: &mut RgbImage, radius: f64, vertical: bool) {
   let r_int = radius.trunc() as isize;
-  let inv = 1.0 / (radius * 2.0 + 1.0);
-  let edge_weight = (1.0 - ((r_int * 2 + 1) as f64) * inv) / 2.0;
+  let inv = (1.0 / (radius * 2.0 + 1.0)) as f32;
+  let edge_weight = ((1.0 - ((r_int * 2 + 1) as f64) / (radius * 2.0 + 1.0)) / 2.0) as f32;
 
-  let mut out = RgbImage::new(img.width, img.height);
   let (outer_len, inner_len, step, stride) = if vertical {
     (
       img.width as usize,
@@ -447,26 +600,52 @@ fn box_blur_pass(img: &RgbImage, radius: f64, vertical: bool) -> RgbImage {
     )
   };
   let max_idx = inner_len - 1;
+  let interior_start = r_int + 1;
+  let interior_end = max_idx - r_int - 1;
 
   for outer in 0..outer_len {
     let base = outer * stride;
     for ch in 0..3 {
-      let sample = |idx: isize| -> f64 {
+      let sample = |idx: isize| -> f32 {
         let clamped = idx.clamp(0, max_idx) as usize;
-        f64::from(img.data[base + clamped * step + ch])
+        f32::from(img.data[base + clamped * step + ch])
       };
-      let mut acc = 0.0;
+      let mut acc = 0.0f32;
       for k in -r_int..=r_int {
         acc += sample(k);
       }
-      for i in 0..=max_idx {
-        let val = acc * inv + (sample(i - r_int - 1) + sample(i + r_int + 1)) * edge_weight;
-        out.data[base + (i as usize) * step + ch] = clamp_u8(val);
-        acc += sample(i + r_int + 1) - sample(i - r_int);
+
+      if interior_start <= interior_end {
+        for i in 0..interior_start {
+          let val = acc * inv + (sample(i - r_int - 1) + sample(i + r_int + 1)) * edge_weight;
+          out.data[base + (i as usize) * step + ch] = clamp_u8_f32(val);
+          acc += sample(i + r_int + 1) - sample(i - r_int);
+        }
+        let left_off = (-r_int - 1) * (step as isize);
+        let right_off = (r_int + 1) * (step as isize);
+        let drop_off = (-r_int) * (step as isize);
+        for i in interior_start..=interior_end {
+          let center = (base + (i as usize) * step + ch) as isize;
+          let left_edge = f32::from(img.data[(center + left_off) as usize]);
+          let right_edge = f32::from(img.data[(center + right_off) as usize]);
+          let val = acc * inv + (left_edge + right_edge) * edge_weight;
+          out.data[center as usize] = clamp_u8_f32(val);
+          acc += right_edge - f32::from(img.data[(center + drop_off) as usize]);
+        }
+        for i in (interior_end + 1)..=max_idx {
+          let val = acc * inv + (sample(i - r_int - 1) + sample(i + r_int + 1)) * edge_weight;
+          out.data[base + (i as usize) * step + ch] = clamp_u8_f32(val);
+          acc += sample(i + r_int + 1) - sample(i - r_int);
+        }
+      } else {
+        for i in 0..=max_idx {
+          let val = acc * inv + (sample(i - r_int - 1) + sample(i + r_int + 1)) * edge_weight;
+          out.data[base + (i as usize) * step + ch] = clamp_u8_f32(val);
+          acc += sample(i + r_int + 1) - sample(i - r_int);
+        }
       }
     }
   }
-  out
 }
 
 /// Three-pass fractional box blur approximating a Gaussian blur of standard deviation `sigma` (`pe`).
@@ -479,14 +658,17 @@ pub fn gaussian_blur(img: &RgbImage, sigma: f64) -> RgbImage {
   let rf = (((12.0 * n + 1.0).sqrt() - 1.0) / 2.0).floor();
   let radius =
     rf + (2.0 * rf + 1.0) * (rf * (rf + 1.0) - 3.0 * n) / (6.0 * (n - (rf + 1.0).powi(2)));
-  let mut cur = img.clone();
+  let mut buf_a = img.clone();
+  let mut buf_b = RgbImage::new(img.width, img.height);
   for _ in 0..3 {
-    cur = box_blur_pass(&cur, radius, false);
+    box_blur_pass_into(&buf_a, &mut buf_b, radius, false);
+    std::mem::swap(&mut buf_a, &mut buf_b);
   }
   for _ in 0..3 {
-    cur = box_blur_pass(&cur, radius, true);
+    box_blur_pass_into(&buf_a, &mut buf_b, radius, true);
+    std::mem::swap(&mut buf_a, &mut buf_b);
   }
-  cur
+  buf_a
 }
 
 fn flip_h(img: &RgbImage) -> RgbImage {
@@ -610,6 +792,18 @@ pub fn apply_color_mix_and_brightness(
   }
 }
 
+fn apply_glow_opacity(img: &mut RgbImage, bg: [u8; 3], glow_opacity: f32) {
+  if glow_opacity < 1.0 {
+    let op = f64::from(glow_opacity);
+    for px in img.data.as_chunks_mut::<3>().0 {
+      for c in 0..3 {
+        let base = f64::from(bg[c]);
+        px[c] = clamp_u8(base + (f64::from(px[c]) - base) * op);
+      }
+    }
+  }
+}
+
 /// Renders one monitor canvas (`F`).
 #[must_use]
 pub fn render_single(cover: &RgbImage, width: u32, height: u32, params: &RenderParams) -> RgbImage {
@@ -623,39 +817,64 @@ pub fn render_single(cover: &RgbImage, width: u32, height: u32, params: &RenderP
   let gh = ((f64::from(height) / f64::from(scale)).round() as u32).max(1);
 
   let bg = album_base_color(cover, params);
-  let mut canvas = RgbImage::filled(gw, gh, bg);
 
   let glow_w =
     ((f64::from(gw) * f64::from(params.glow_size_percent) / 100.0).trunc() as u32).max(1);
   let glow_h =
     ((f64::from(gh) * f64::from(params.glow_size_percent) / 100.0).trunc() as u32).max(1);
 
-  let mut glow = cover_fit(cover, glow_w, glow_h);
   let qw = params.quality_px.min(glow_w).max(1);
   let qh = ((f64::from(qw) * f64::from(glow_h) / f64::from(glow_w)).round() as u32).max(1);
-  glow = resize(&glow, qw, qh, Filter::Bilinear);
-  glow = resize(&glow, glow_w, glow_h, Filter::Bilinear);
+  let glow_seed = cover_fit(cover, qw, qh);
 
-  if params.glow_opacity < 1.0 {
-    let op = f64::from(params.glow_opacity);
-    for px in glow.data.as_chunks_mut::<3>().0 {
-      for c in 0..3 {
-        let base = f64::from(bg[c]);
-        px[c] = clamp_u8(base + (f64::from(px[c]) - base) * op);
-      }
-    }
-  }
-
-  let ox = (gw as i32 - glow_w as i32).div_euclid(2);
-  let oy = (gh as i32 - glow_h as i32).div_euclid(2);
-  paste(&mut canvas, &glow, ox, oy);
-
-  let blur_sigma =
+  let blur_sigma_full =
     f64::from(params.blur_px) * f64::from(gw) / f64::from(params.blur_ref_width.max(1));
-  canvas = gaussian_blur(&canvas, blur_sigma);
-  if gw != width || gh != height {
-    canvas = resize(&canvas, width, height, Filter::Bicubic);
-  }
+
+  let mut canvas = if blur_sigma_full > 4.0 && gw > 320 {
+    let work_w = 320u32.max(qw).min(gw);
+    let work_h = ((f64::from(gh) * f64::from(work_w) / f64::from(gw)).round() as u32)
+      .max(qh)
+      .max(1);
+    let work_glow_w =
+      ((f64::from(work_w) * f64::from(params.glow_size_percent) / 100.0).trunc() as u32).max(1);
+    let work_glow_h =
+      ((f64::from(work_h) * f64::from(params.glow_size_percent) / 100.0).trunc() as u32).max(1);
+
+    let mut glow = resize(&glow_seed, work_glow_w, work_glow_h, Filter::Bilinear);
+    apply_glow_opacity(&mut glow, bg, params.glow_opacity);
+
+    let mut work_canvas = RgbImage::filled(work_w, work_h, bg);
+    let ox = (work_w as i32 - work_glow_w as i32).div_euclid(2);
+    let oy = (work_h as i32 - work_glow_h as i32).div_euclid(2);
+    paste(&mut work_canvas, &glow, ox, oy);
+
+    let work_sigma = blur_sigma_full * f64::from(work_w) / f64::from(gw);
+    work_canvas = gaussian_blur(&work_canvas, work_sigma);
+    if params.dither <= 0.0 {
+      apply_color_mix_and_brightness(
+        &mut work_canvas,
+        bg,
+        params.color_mix_ratio,
+        f64::from(params.brightness),
+      );
+      return resize(&work_canvas, width, height, Filter::Bilinear);
+    }
+    resize(&work_canvas, width, height, Filter::Bilinear)
+  } else {
+    let mut glow = resize(&glow_seed, glow_w, glow_h, Filter::Bilinear);
+    apply_glow_opacity(&mut glow, bg, params.glow_opacity);
+
+    let mut canvas = RgbImage::filled(gw, gh, bg);
+    let ox = (gw as i32 - glow_w as i32).div_euclid(2);
+    let oy = (gh as i32 - glow_h as i32).div_euclid(2);
+    paste(&mut canvas, &glow, ox, oy);
+
+    canvas = gaussian_blur(&canvas, blur_sigma_full);
+    if gw != width || gh != height {
+      canvas = resize(&canvas, width, height, Filter::Bicubic);
+    }
+    canvas
+  };
 
   if params.dither > 0.0 {
     let eff =
@@ -671,6 +890,312 @@ pub fn render_single(cover: &RgbImage, width: u32, height: u32, params: &RenderP
   canvas
 }
 
+/// Compact pre-upscale tile for fast GDI `StretchDIBits` crossfade and deferred full-res expansion.
+#[derive(Debug, Clone)]
+pub struct SmallTile {
+  pub x: i32,
+  pub y: i32,
+  pub width: u32,
+  pub height: u32,
+  pub image: Arc<RgbImage>,
+}
+
+/// Compact representation of a rendered single- or multi-monitor wallpaper.
+#[derive(Debug, Clone)]
+pub struct SmallWallpaper {
+  pub width: u32,
+  pub height: u32,
+  pub bg: [u8; 3],
+  pub tiles: Vec<SmallTile>,
+}
+
+fn render_single_compact(
+  cover: &RgbImage,
+  width: u32,
+  height: u32,
+  params: &RenderParams,
+) -> RgbImage {
+  let width = width.max(1);
+  let height = height.max(1);
+  let scale = width
+    .min(height)
+    .checked_div(params.gradient_height)
+    .map_or(1, |s| s.max(1));
+  let gw = ((f64::from(width) / f64::from(scale)).round() as u32).max(1);
+  let gh = ((f64::from(height) / f64::from(scale)).round() as u32).max(1);
+
+  let bg = album_base_color(cover, params);
+
+  let glow_w =
+    ((f64::from(gw) * f64::from(params.glow_size_percent) / 100.0).trunc() as u32).max(1);
+  let glow_h =
+    ((f64::from(gh) * f64::from(params.glow_size_percent) / 100.0).trunc() as u32).max(1);
+
+  let qw = params.quality_px.min(glow_w).max(1);
+  let qh = ((f64::from(qw) * f64::from(glow_h) / f64::from(glow_w)).round() as u32).max(1);
+  let glow_seed = cover_fit(cover, qw, qh);
+
+  let blur_sigma_full =
+    f64::from(params.blur_px) * f64::from(gw) / f64::from(params.blur_ref_width.max(1));
+
+  let mut work = if blur_sigma_full > 4.0 && gw > 320 {
+    let work_w = 320u32.max(qw).min(gw);
+    let work_h = ((f64::from(gh) * f64::from(work_w) / f64::from(gw)).round() as u32)
+      .max(qh)
+      .max(1);
+    let work_glow_w =
+      ((f64::from(work_w) * f64::from(params.glow_size_percent) / 100.0).trunc() as u32).max(1);
+    let work_glow_h =
+      ((f64::from(work_h) * f64::from(params.glow_size_percent) / 100.0).trunc() as u32).max(1);
+
+    let mut glow = resize(&glow_seed, work_glow_w, work_glow_h, Filter::Bilinear);
+    apply_glow_opacity(&mut glow, bg, params.glow_opacity);
+
+    let mut work_canvas = RgbImage::filled(work_w, work_h, bg);
+    let ox = (work_w as i32 - work_glow_w as i32).div_euclid(2);
+    let oy = (work_h as i32 - work_glow_h as i32).div_euclid(2);
+    paste(&mut work_canvas, &glow, ox, oy);
+
+    let work_sigma = blur_sigma_full * f64::from(work_w) / f64::from(gw);
+    gaussian_blur(&work_canvas, work_sigma)
+  } else {
+    let mut glow = resize(&glow_seed, glow_w, glow_h, Filter::Bilinear);
+    apply_glow_opacity(&mut glow, bg, params.glow_opacity);
+
+    let mut canvas = RgbImage::filled(gw, gh, bg);
+    let ox = (gw as i32 - glow_w as i32).div_euclid(2);
+    let oy = (gh as i32 - glow_h as i32).div_euclid(2);
+    paste(&mut canvas, &glow, ox, oy);
+
+    gaussian_blur(&canvas, blur_sigma_full)
+  };
+
+  apply_color_mix_and_brightness(
+    &mut work,
+    bg,
+    params.color_mix_ratio,
+    f64::from(params.brightness),
+  );
+  work
+}
+
+/// Renders compact per-monitor tiles (deduplicating identical monitor dimensions).
+#[must_use]
+pub fn render_small_wallpaper(
+  cover: &RgbImage,
+  width: u32,
+  height: u32,
+  tiles: Option<&[MonitorTile]>,
+  params: &RenderParams,
+) -> SmallWallpaper {
+  let width = width.max(1);
+  let height = height.max(1);
+  let bg = canvas_bg_color(cover, params);
+  let mut rendered_cache: Vec<((u32, u32), Arc<RgbImage>)> = Vec::new();
+  let mut get_or_render = |tw: u32, th: u32| -> Arc<RgbImage> {
+    if let Some((_, existing)) = rendered_cache
+      .iter()
+      .find(|((w, h), _)| *w == tw && *h == th)
+    {
+      return Arc::clone(existing);
+    }
+    let img = Arc::new(render_single_compact(cover, tw, th, params));
+    rendered_cache.push(((tw, th), Arc::clone(&img)));
+    img
+  };
+
+  let small_tiles = match tiles {
+    Some(t) => t
+      .iter()
+      .filter(|tile| tile.width > 0 && tile.height > 0)
+      .map(|tile| SmallTile {
+        x: tile.x,
+        y: tile.y,
+        width: tile.width,
+        height: tile.height,
+        image: get_or_render(tile.width, tile.height),
+      })
+      .collect(),
+    None => vec![SmallTile {
+      x: 0,
+      y: 0,
+      width,
+      height,
+      image: get_or_render(width, height),
+    }],
+  };
+
+  SmallWallpaper {
+    width,
+    height,
+    bg,
+    tiles: small_tiles,
+  }
+}
+
+/// Downscales an already-rendered full-resolution wallpaper into a compact [`SmallWallpaper`].
+#[must_use]
+pub fn small_from_full(
+  full: &RgbImage,
+  tiles: Option<&[MonitorTile]>,
+  max_tile_width: u32,
+) -> SmallWallpaper {
+  let max_w = max_tile_width.max(1);
+  let shrink = |img: &RgbImage| -> Arc<RgbImage> {
+    if img.width <= max_w {
+      return Arc::new(img.clone());
+    }
+    let dst_h =
+      ((f64::from(img.height) * f64::from(max_w) / f64::from(img.width)).round() as u32).max(1);
+    Arc::new(resize(img, max_w, dst_h, Filter::Bilinear))
+  };
+
+  let small_tiles = match tiles {
+    Some(t) if !t.is_empty() => t
+      .iter()
+      .filter(|tile| tile.width > 0 && tile.height > 0)
+      .map(|tile| {
+        let sx = tile.x.max(0) as u32;
+        let sy = tile.y.max(0) as u32;
+        let cropped = crop(full, sx, sy, tile.width, tile.height);
+        SmallTile {
+          x: tile.x,
+          y: tile.y,
+          width: tile.width,
+          height: tile.height,
+          image: shrink(&cropped),
+        }
+      })
+      .collect(),
+    _ => vec![SmallTile {
+      x: 0,
+      y: 0,
+      width: full.width,
+      height: full.height,
+      image: shrink(full),
+    }],
+  };
+
+  SmallWallpaper {
+    width: full.width,
+    height: full.height,
+    bg: [0, 0, 0],
+    tiles: small_tiles,
+  }
+}
+
+/// Expands a [`SmallWallpaper`] to full resolution (deduplicating identical tiles).
+#[must_use]
+pub fn expand_small_wallpaper(small: &SmallWallpaper, params: &RenderParams) -> RgbImage {
+  let mut canvas = RgbImage::filled(small.width.max(1), small.height.max(1), small.bg);
+  let mut upscaled: Vec<(usize, u32, u32, Arc<RgbImage>)> = Vec::new();
+  for tile in &small.tiles {
+    if tile.width == 0 || tile.height == 0 {
+      continue;
+    }
+    let ptr = Arc::as_ptr(&tile.image) as usize;
+    let full_tile = if let Some((_, _, _, existing)) = upscaled
+      .iter()
+      .find(|(p, w, h, _)| *p == ptr && *w == tile.width && *h == tile.height)
+    {
+      Arc::clone(existing)
+    } else {
+      let expanded = if tile.image.width == tile.width && tile.image.height == tile.height {
+        Arc::clone(&tile.image)
+      } else {
+        Arc::new(resize(
+          &tile.image,
+          tile.width,
+          tile.height,
+          Filter::Bilinear,
+        ))
+      };
+      upscaled.push((ptr, tile.width, tile.height, Arc::clone(&expanded)));
+      expanded
+    };
+    paste(&mut canvas, &full_tile, tile.x, tile.y);
+  }
+  if params.dither > 0.0 {
+    apply_dither(&mut canvas, f64::from(params.dither));
+  }
+  canvas
+}
+
+/// Linearly blends two same-sized [`RgbImage`] buffers (`factor` in `0.0..=1.0`).
+#[must_use]
+pub fn blend_rgb(from: &RgbImage, to: &RgbImage, factor: f64) -> RgbImage {
+  let t = factor.clamp(0.0, 1.0);
+  if t <= 0.0 && from.width == to.width && from.height == to.height {
+    return from.clone();
+  }
+  if t >= 1.0 || from.width != to.width || from.height != to.height {
+    return to.clone();
+  }
+  let mut out = RgbImage::new(to.width, to.height);
+  let weight = (t * 256.0).round() as u32;
+  let inv = 256 - weight;
+  for ((&a, &b), dst) in from
+    .data
+    .iter()
+    .zip(to.data.iter())
+    .zip(out.data.iter_mut())
+  {
+    *dst = ((u32::from(a) * inv + u32::from(b) * weight + 128) >> 8) as u8;
+  }
+  out
+}
+
+/// Blends two [`SmallWallpaper`] snapshots at compact resolution for interruption handoff.
+#[must_use]
+pub fn blend_small_wallpaper(
+  from: &SmallWallpaper,
+  to: &SmallWallpaper,
+  factor: f64,
+) -> SmallWallpaper {
+  let t = factor.clamp(0.0, 1.0);
+  if t >= 1.0 || from.tiles.len() != to.tiles.len() {
+    return to.clone();
+  }
+  let matching = from
+    .tiles
+    .iter()
+    .zip(to.tiles.iter())
+    .all(|(a, b)| a.x == b.x && a.y == b.y && a.width == b.width && a.height == b.height);
+  if !matching {
+    return to.clone();
+  }
+  let weight = (t * 256.0).round() as u32;
+  let inv = 256 - weight;
+  let bg = [0, 1, 2]
+    .map(|c| ((u32::from(from.bg[c]) * inv + u32::from(to.bg[c]) * weight + 128) >> 8) as u8);
+  let tiles = from
+    .tiles
+    .iter()
+    .zip(to.tiles.iter())
+    .map(|(a, b)| {
+      let blended = if a.image.width == b.image.width && a.image.height == b.image.height {
+        blend_rgb(&a.image, &b.image, t)
+      } else {
+        let resized_a = resize(&a.image, b.image.width, b.image.height, Filter::Bilinear);
+        blend_rgb(&resized_a, &b.image, t)
+      };
+      SmallTile {
+        x: b.x,
+        y: b.y,
+        width: b.width,
+        height: b.height,
+        image: Arc::new(blended),
+      }
+    })
+    .collect();
+  SmallWallpaper {
+    width: to.width,
+    height: to.height,
+    bg,
+    tiles,
+  }
+}
+
 /// Renders one ambient glow per monitor tile and composes them onto the virtual desktop canvas (`Te`).
 #[must_use]
 pub fn render_span(
@@ -681,12 +1206,21 @@ pub fn render_span(
   params: &RenderParams,
 ) -> RgbImage {
   let mut canvas = RgbImage::filled(width.max(1), height.max(1), canvas_bg_color(cover, params));
+  let mut rendered_cache: Vec<((u32, u32), RgbImage)> = Vec::new();
   for tile in tiles {
     if tile.width == 0 || tile.height == 0 {
       continue;
     }
-    let rendered = render_single(cover, tile.width, tile.height, params);
-    paste(&mut canvas, &rendered, tile.x, tile.y);
+    if let Some((_, existing)) = rendered_cache
+      .iter()
+      .find(|((w, h), _)| *w == tile.width && *h == tile.height)
+    {
+      paste(&mut canvas, existing, tile.x, tile.y);
+    } else {
+      let rendered = render_single(cover, tile.width, tile.height, params);
+      paste(&mut canvas, &rendered, tile.x, tile.y);
+      rendered_cache.push(((tile.width, tile.height), rendered));
+    }
   }
   canvas
 }
@@ -834,5 +1368,124 @@ mod tests {
       span >= 20,
       "expected visible spatial variation, got span={span}"
     );
+  }
+
+  #[test]
+  fn rgba_to_rgb_converts_valid_and_rejects_mismatched_lengths() {
+    assert!(rgba_to_rgb(0, 2, &[0; 8]).is_none());
+    assert!(rgba_to_rgb(2, 2, &[0; 12]).is_none());
+    let rgb = rgba_to_rgb(2, 1, &[200, 100, 50, 255, 255, 0, 255, 0]).unwrap();
+    assert_eq!(rgb.width, 2);
+    assert_eq!(rgb.height, 1);
+    assert_eq!(rgb.data, vec![200, 100, 50, 0, 0, 0]);
+  }
+
+  #[test]
+  fn render_single_1080p_default_preserves_size_and_variation() {
+    let mut cover = RgbImage::new(64, 64);
+    for y in 0..64u32 {
+      for x in 0..64u32 {
+        let idx = (y as usize * 64 + x as usize) * 3;
+        let rgb = match (x < 32, y < 32) {
+          (true, true) => [90, 40, 200],
+          (false, true) => [20, 180, 190],
+          (true, false) => [230, 140, 40],
+          (false, false) => [210, 50, 140],
+        };
+        cover.data[idx..idx + 3].copy_from_slice(&rgb);
+      }
+    }
+    let params = WallpaperSyncConfig::default().render_params();
+    let out = render_single(&cover, 1920, 1080, &params);
+    assert_eq!((out.width, out.height), (1920, 1080));
+    let mut min_c = [255u8; 3];
+    let mut max_c = [0u8; 3];
+    for px in out.data.as_chunks::<3>().0 {
+      for c in 0..3 {
+        min_c[c] = min_c[c].min(px[c]);
+        max_c[c] = max_c[c].max(px[c]);
+      }
+    }
+    let span = (0..3).map(|c| max_c[c] - min_c[c]).max().unwrap_or(0);
+    assert!(
+      span >= 20,
+      "expected visible spatial variation at 1080p, got span={span}"
+    );
+    assert!(max_c.iter().copied().max().unwrap_or(0) > 20);
+  }
+
+  #[test]
+  fn render_small_wallpaper_deduplicates_identical_span_tiles_and_expands() {
+    let cover = sample_cover();
+    let params = WallpaperSyncConfig::default().render_params();
+    let tiles = [
+      MonitorTile {
+        x: 0,
+        y: 0,
+        width: 640,
+        height: 360,
+      },
+      MonitorTile {
+        x: 640,
+        y: 0,
+        width: 640,
+        height: 360,
+      },
+    ];
+    let small = render_small_wallpaper(&cover, 1280, 360, Some(&tiles), &params);
+    assert_eq!(small.tiles.len(), 2);
+    assert!(Arc::ptr_eq(&small.tiles[0].image, &small.tiles[1].image));
+    assert_eq!(small.tiles[0].image.width, 320);
+
+    let expanded = expand_small_wallpaper(&small, &params);
+    assert_eq!((expanded.width, expanded.height), (1280, 360));
+    assert_eq!(expanded.data.len(), 1280 * 360 * 3);
+  }
+
+  #[test]
+  fn blend_small_wallpaper_interpolates_endpoints_and_midpoint() {
+    let a = SmallWallpaper {
+      width: 4,
+      height: 4,
+      bg: [0, 0, 0],
+      tiles: vec![SmallTile {
+        x: 0,
+        y: 0,
+        width: 4,
+        height: 4,
+        image: Arc::new(RgbImage::filled(2, 2, [0, 100, 200])),
+      }],
+    };
+    let b = SmallWallpaper {
+      width: 4,
+      height: 4,
+      bg: [100, 100, 100],
+      tiles: vec![SmallTile {
+        x: 0,
+        y: 0,
+        width: 4,
+        height: 4,
+        image: Arc::new(RgbImage::filled(2, 2, [200, 100, 0])),
+      }],
+    };
+    let mid = blend_small_wallpaper(&a, &b, 0.5);
+    assert_eq!(mid.bg, [50, 50, 50]);
+    assert_eq!(&mid.tiles[0].image.data[0..3], &[100, 100, 100]);
+    let end = blend_small_wallpaper(&a, &b, 1.0);
+    assert_eq!(&end.tiles[0].image.data[0..3], &[200, 100, 0]);
+  }
+
+  #[test]
+  fn small_from_full_clamps_out_of_bounds_tiles_without_panicking() {
+    let full = RgbImage::filled(16, 16, [12, 34, 56]);
+    let tiles = [MonitorTile {
+      x: 32,
+      y: 32,
+      width: 16,
+      height: 16,
+    }];
+    let small = small_from_full(&full, Some(&tiles), 8);
+    assert_eq!(small.tiles.len(), 1);
+    assert_eq!(&small.tiles[0].image.data[0..3], &[12, 34, 56]);
   }
 }

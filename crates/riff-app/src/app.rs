@@ -761,6 +761,11 @@ impl App {
           effects.extend(self.on_show(screen));
           effects
         }
+        None if self.screen == Screen::Settings => {
+          let mut effects = self.show(Screen::Home);
+          effects.extend(self.on_show(Screen::Home));
+          effects
+        }
         None => Vec::new(),
       },
       Message::Audio(event) => self.audio_event(event),
@@ -5137,6 +5142,23 @@ mod tests {
     let mut app = app();
     assert_eq!(app.update(Message::Back), Vec::new());
     assert_eq!(app.screen, Screen::Home);
+  }
+
+  #[test]
+  fn back_from_settings_without_history_returns_to_home() {
+    let settings = NativeSettings {
+      screen: Screen::Settings,
+      ..NativeSettings::default()
+    };
+    let mut app = App::new(PersistedWindowState::default(), settings, I18n::default());
+    let effects = app.update(Message::Back);
+    assert_eq!(app.screen, Screen::Home);
+    assert_eq!(app.settings.screen, Screen::Home);
+    assert!(
+      effects
+        .iter()
+        .any(|effect| matches!(effect, Effect::SaveSettings(_)))
+    );
   }
 
   #[test]

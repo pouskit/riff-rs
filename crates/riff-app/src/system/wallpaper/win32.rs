@@ -1,7 +1,9 @@
 //! Win32 desktop capture, monitor layout, registry wallpaper style, and layered overlay fade.
 
 use super::config::{MonitorTile, TransitionEasing};
+use super::render::{RgbImage, SmallWallpaper, cover_fit_rgb};
 use super::scheduler::ease;
+use std::borrow::Cow;
 use std::ffi::OsStr;
 use std::os::windows::ffi::OsStrExt;
 use std::path::Path;
@@ -13,9 +15,9 @@ use windows::Win32::Foundation::{
 };
 use windows::Win32::Graphics::Gdi::{
   AC_SRC_OVER, BI_RGB, BITMAPINFO, BITMAPINFOHEADER, BLENDFUNCTION, BitBlt, CreateCompatibleDC,
-  CreateDIBSection, CreateSolidBrush, DIB_RGB_COLORS, DeleteDC, DeleteObject, EnumDisplayMonitors,
-  FillRect, GetDC, GetMonitorInfoW, HDC, HGDIOBJ, HMONITOR, MONITORINFO, ReleaseDC, SRCCOPY,
-  SelectObject, SetViewportOrgEx,
+  CreateDIBSection, DIB_RGB_COLORS, DeleteDC, DeleteObject, EnumDisplayMonitors, GdiFlush, GetDC,
+  GetMonitorInfoW, HALFTONE, HDC, HGDIOBJ, HMONITOR, MONITORINFO, ReleaseDC, SRCCOPY, SelectObject,
+  SetBrushOrgEx, SetStretchBltMode, SetViewportOrgEx, StretchDIBits,
 };
 use windows::Win32::Media::{timeBeginPeriod, timeEndPeriod};
 use windows::Win32::Storage::Xps::{PRINT_WINDOW_FLAGS, PrintWindow};
@@ -33,9 +35,10 @@ use windows::Win32::UI::WindowsAndMessaging::{
   GetWindowRect, HWND_TOP, IsIconic, IsWindow, MSG, PM_REMOVE, PeekMessageW, RegisterClassW,
   SM_CXSCREEN, SM_CXVIRTUALSCREEN, SM_CYSCREEN, SM_CYVIRTUALSCREEN, SM_XVIRTUALSCREEN,
   SM_YVIRTUALSCREEN, SPI_GETDESKWALLPAPER, SPI_SETDESKWALLPAPER, SPIF_SENDCHANGE,
-  SPIF_UPDATEINIFILE, SW_SHOWNOACTIVATE, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE,
-  SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS, SetWindowPos, ShowWindow, SystemParametersInfoW, ULW_ALPHA,
-  UpdateLayeredWindow, WNDCLASSW, WS_EX_LAYERED, WS_EX_TOOLWINDOW, WS_EX_TRANSPARENT, WS_POPUP,
+  SPIF_UPDATEINIFILE, SW_HIDE, SW_SHOWNOACTIVATE, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE,
+  SWP_SHOWWINDOW, SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS, SetWindowPos, ShowWindow,
+  SystemParametersInfoW, ULW_ALPHA, UpdateLayeredWindow, WNDCLASSW, WS_EX_LAYERED,
+  WS_EX_TOOLWINDOW, WS_EX_TRANSPARENT, WS_POPUP,
 };
 use windows::core::{BOOL, PCWSTR, w};
 
@@ -43,12 +46,10 @@ const MONITORINFOF_PRIMARY_FLAG: u32 = 1;
 const OVERLAY_CLASS_NAME: PCWSTR = w!("RiffWallpaperSyncOverlay");
 const DESKTOP_SUBKEY: PCWSTR = w!("Control Panel\\Desktop");
 
-// Sentinel RGB(0xAB, 0x37, 0xF1) -> COLORREF 0x00F137AB, BGRA bytes [0xF1, 0x37, 0xAB].
-const PROBE_SENTINEL_COLORREF: u32 = 0x00F1_37AB;
+// Sentinel RGB(0xAB, 0x37, 0xF1) -> BGRA bytes [0xF1, 0x37, 0xAB].
 const PROBE_SENTINEL_B: u8 = 0xF1;
 const PROBE_SENTINEL_G: u8 = 0x37;
 const PROBE_SENTINEL_R: u8 = 0xAB;
-const PROBE_COVERAGE_THRESHOLD: f64 = 0.99;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Rect {
@@ -519,6 +520,18 @@ impl DibBuffer {
     // SAFETY: `bits` is valid for `width * height * 4` bytes while `bitmap` lives.
     unsafe { std::slice::from_raw_parts(self.bits, len) }
   }
+
+  fn pixels_mut(&mut self) -> &mut [u8] {
+    let len = self.width as usize * self.height as usize * 4;
+    // SAFETY: `bits` is valid for `width * height * 4` bytes while `bitmap` lives and `&mut self` grants exclusive access.
+    unsafe { std::slice::from_raw_parts_mut(self.bits, len) }
+  }
+
+  fn fill_sentinel(&mut self) {
+    for px in self.pixels_mut().as_chunks_mut::<4>().0 {
+      *px = [PROBE_SENTINEL_B, PROBE_SENTINEL_G, PROBE_SENTINEL_R, 0];
+    }
+  }
 }
 
 impl Drop for DibBuffer {
@@ -569,9 +582,137 @@ fn capture_desktop(dc: HDC, x: i32, y: i32, w: i32, h: i32) -> bool {
   ok
 }
 
-/// Checks whether desktop capture yields a complete image (>= 99% non-sentinel pixels).
-pub fn probe_desktop_capture() -> bool {
-  static CACHED: OnceLock<Mutex<Option<bool>>> = OnceLock::new();
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CaptureQuality {
+  FullDesktop,
+  IconsOverBlack { has_alpha: bool },
+  IconsOverSentinel,
+  Incomplete,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DesktopCaptureCapability {
+  FullDesktop,
+  NeedsBaseWallpaper,
+  Unavailable,
+}
+
+fn is_sentinel(px: &[u8; 4]) -> bool {
+  px[0] == PROBE_SENTINEL_B && px[1] == PROBE_SENTINEL_G && px[2] == PROBE_SENTINEL_R
+}
+
+fn analyze_capture_bgra(bgra: &[u8], base_rgb: Option<&RgbImage>) -> CaptureQuality {
+  let pixels = bgra.as_chunks::<4>().0;
+  let total = pixels.len();
+  if total == 0 {
+    return CaptureQuality::Incomplete;
+  }
+
+  let mut sentinel_count = 0usize;
+  let mut black_count = 0usize;
+  let mut black_zero_alpha_count = 0usize;
+  let mut non_black_alpha_count = 0usize;
+
+  for px in pixels {
+    if is_sentinel(px) {
+      sentinel_count += 1;
+    } else if px[0] == 0 && px[1] == 0 && px[2] == 0 {
+      black_count += 1;
+      if px[3] == 0 {
+        black_zero_alpha_count += 1;
+      }
+    } else if px[3] > 0 {
+      non_black_alpha_count += 1;
+    }
+  }
+
+  let sentinel_frac = sentinel_count as f64 / total as f64;
+  if sentinel_frac > 0.01 {
+    if sentinel_frac < 0.9999 {
+      return CaptureQuality::IconsOverSentinel;
+    }
+    return CaptureQuality::Incomplete;
+  }
+
+  let base_black_frac = base_rgb.map_or(0.0, |img| {
+    let base_pixels = img.data.as_chunks::<3>().0;
+    if base_pixels.is_empty() {
+      return 0.0;
+    }
+    let dark = base_pixels
+      .iter()
+      .filter(|px| px[0] <= 2 && px[1] <= 2 && px[2] <= 2)
+      .count();
+    dark as f64 / base_pixels.len() as f64
+  });
+
+  let black_frac = black_count as f64 / total as f64;
+  if black_frac >= 0.75 && base_black_frac < 0.75 {
+    let has_alpha = black_zero_alpha_count * 2 >= black_count && non_black_alpha_count > 0;
+    return CaptureQuality::IconsOverBlack { has_alpha };
+  }
+
+  CaptureQuality::FullDesktop
+}
+
+fn composite_bgra_over_base(cap_bgra: &mut [u8], base_rgb: &RgbImage, quality: CaptureQuality) {
+  let cap_pixels = cap_bgra.as_chunks_mut::<4>().0;
+  let base_pixels = base_rgb.data.as_chunks::<3>().0;
+  if cap_pixels.len() != base_pixels.len() {
+    return;
+  }
+
+  match quality {
+    CaptureQuality::FullDesktop => {
+      for dst in cap_pixels {
+        dst[3] = 255;
+      }
+    }
+    CaptureQuality::IconsOverBlack { has_alpha: true } => {
+      for (dst, src) in cap_pixels.iter_mut().zip(base_pixels.iter()) {
+        let a = dst[3];
+        if a == 0 {
+          *dst = [src[2], src[1], src[0], 255];
+        } else if a == 255 {
+          dst[3] = 255;
+        } else {
+          let inv = u16::from(255 - a);
+          dst[0] = (u16::from(dst[0]) + (u16::from(src[2]) * inv) / 255).min(255) as u8;
+          dst[1] = (u16::from(dst[1]) + (u16::from(src[1]) * inv) / 255).min(255) as u8;
+          dst[2] = (u16::from(dst[2]) + (u16::from(src[0]) * inv) / 255).min(255) as u8;
+          dst[3] = 255;
+        }
+      }
+    }
+    CaptureQuality::IconsOverBlack { has_alpha: false } => {
+      for (dst, src) in cap_pixels.iter_mut().zip(base_pixels.iter()) {
+        if dst[0] == 0 && dst[1] == 0 && dst[2] == 0 {
+          *dst = [src[2], src[1], src[0], 255];
+        } else {
+          dst[3] = 255;
+        }
+      }
+    }
+    CaptureQuality::IconsOverSentinel => {
+      for (dst, src) in cap_pixels.iter_mut().zip(base_pixels.iter()) {
+        if is_sentinel(dst) {
+          *dst = [src[2], src[1], src[0], 255];
+        } else {
+          dst[3] = 255;
+        }
+      }
+    }
+    CaptureQuality::Incomplete => {
+      for (dst, src) in cap_pixels.iter_mut().zip(base_pixels.iter()) {
+        *dst = [src[2], src[1], src[0], 255];
+      }
+    }
+  }
+}
+
+/// Checks whether desktop capture returns full wallpaper + icons or needs base-wallpaper compositing.
+pub fn desktop_capture_capability() -> DesktopCaptureCapability {
+  static CACHED: OnceLock<Mutex<Option<DesktopCaptureCapability>>> = OnceLock::new();
   let lock = CACHED.get_or_init(|| Mutex::new(None));
   if let Ok(guard) = lock.lock()
     && let Some(val) = *guard
@@ -579,70 +720,56 @@ pub fn probe_desktop_capture() -> bool {
     return val;
   }
 
-  let available = (|| -> bool {
+  let capability = (|| -> DesktopCaptureCapability {
     let Some(def_view) = find_def_view() else {
-      return false;
+      return DesktopCaptureCapability::Unavailable;
     };
     let mut r = RECT::default();
     // SAFETY: `def_view` is valid and `r` is a valid out-pointer.
     if unsafe { GetWindowRect(def_view, &mut r) }.is_err() {
-      return false;
+      return DesktopCaptureCapability::Unavailable;
     }
     let w = r.right - r.left;
     let h = r.bottom - r.top;
     if w < 64 || h < 64 {
-      return false;
+      return DesktopCaptureCapability::Unavailable;
     }
-    let Ok(dib) = DibBuffer::new(w, h) else {
-      return false;
+    let Ok(mut dib) = DibBuffer::new(w, h) else {
+      return DesktopCaptureCapability::Unavailable;
     };
-    // SAFETY: `CreateSolidBrush` creates a GDI brush deleted immediately after `FillRect`.
-    let brush = unsafe { CreateSolidBrush(COLORREF(PROBE_SENTINEL_COLORREF)) };
-    if brush.0.is_null() {
-      return false;
-    }
-    let fill_rc = RECT {
-      left: 0,
-      top: 0,
-      right: w,
-      bottom: h,
-    };
-    // SAFETY: `dib.dc` and `brush` are valid GDI handles.
-    unsafe { FillRect(dib.dc, &fill_rc, brush) };
-    // SAFETY: `brush` is no longer selected or needed.
-    let _ = unsafe { DeleteObject(HGDIOBJ(brush.0)) };
+    dib.fill_sentinel();
     if !capture_desktop(dib.dc, r.left, r.top, w, h) {
-      return false;
+      return DesktopCaptureCapability::Unavailable;
     }
-    let pixels = dib.pixels();
-    let sentinel_count = pixels
-      .as_chunks::<4>()
-      .0
-      .iter()
-      .filter(|px| {
-        px[0] == PROBE_SENTINEL_B && px[1] == PROBE_SENTINEL_G && px[2] == PROBE_SENTINEL_R
-      })
-      .count();
-    let coverage = 1.0 - (sentinel_count as f64 / (w as f64 * h as f64));
-    if coverage >= PROBE_COVERAGE_THRESHOLD {
-      tracing::info!(
-        coverage_pct = coverage * 100.0,
-        "wallpaper-sync desktop capture active -> fade with icons preserved"
-      );
-      true
-    } else {
-      tracing::warn!(
-        coverage_pct = coverage * 100.0,
-        "wallpaper-sync desktop capture incomplete -> fade disabled"
-      );
-      false
+    match analyze_capture_bgra(dib.pixels(), None) {
+      CaptureQuality::FullDesktop => {
+        tracing::info!("wallpaper-sync desktop capture active -> fade with icons preserved");
+        DesktopCaptureCapability::FullDesktop
+      }
+      CaptureQuality::IconsOverBlack { has_alpha } => {
+        tracing::info!(
+          has_alpha,
+          "wallpaper-sync desktop capture returns icons over black (Win11 24H2+) -> compositing with previous wallpaper"
+        );
+        DesktopCaptureCapability::NeedsBaseWallpaper
+      }
+      CaptureQuality::IconsOverSentinel => {
+        tracing::info!(
+          "wallpaper-sync desktop capture leaves background transparent -> compositing with previous wallpaper"
+        );
+        DesktopCaptureCapability::NeedsBaseWallpaper
+      }
+      CaptureQuality::Incomplete => {
+        tracing::warn!("wallpaper-sync desktop capture incomplete -> fade disabled");
+        DesktopCaptureCapability::Unavailable
+      }
     }
   })();
 
   if let Ok(mut guard) = lock.lock() {
-    *guard = Some(available);
+    *guard = Some(capability);
   }
-  available
+  capability
 }
 
 unsafe extern "system" fn overlay_wnd_proc(
@@ -685,6 +812,7 @@ pub struct OverlayWindow {
   rect: Rect,
   hwnd: HWND,
   host: Option<HWND>,
+  shown: bool,
 }
 
 impl OverlayWindow {
@@ -695,7 +823,8 @@ impl OverlayWindow {
     let hinstance = HINSTANCE(hmod.0);
     ensure_overlay_class(hinstance)?;
     let host = desktop_host();
-    // SAFETY: creates a popup layered transparent tool window owned by the current thread.
+    // SAFETY: creates a hidden popup layered transparent tool window owned by the current thread;
+    // shown only after valid pixels are uploaded via `UpdateLayeredWindow`.
     let hwnd = unsafe {
       CreateWindowExW(
         WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_TOOLWINDOW,
@@ -716,9 +845,12 @@ impl OverlayWindow {
     if hwnd.0.is_null() {
       return Err("CreateWindowExW returned null".to_string());
     }
-    // SAFETY: shows without activating so focus never leaves the active window.
-    let _ = unsafe { ShowWindow(hwnd, SW_SHOWNOACTIVATE) };
-    let overlay = Self { rect, hwnd, host };
+    let overlay = Self {
+      rect,
+      hwnd,
+      host,
+      shown: false,
+    };
     overlay.place_above_desktop();
     Ok(overlay)
   }
@@ -751,11 +883,7 @@ impl OverlayWindow {
     }
   }
 
-  pub fn snapshot(&self, alpha: u8) -> Result<(), String> {
-    let dib = DibBuffer::new(self.rect.width, self.rect.height)?;
-    if !capture_desktop(dib.dc, self.rect.x, self.rect.y, dib.width, dib.height) {
-      return Err("desktop capture failed".to_string());
-    }
+  fn upload_dib(&self, dib: &DibBuffer, alpha: u8) -> Result<(), String> {
     let pt_dst = POINT {
       x: self.rect.x,
       y: self.rect.y,
@@ -785,8 +913,45 @@ impl OverlayWindow {
         ULW_ALPHA,
       )
     }
-    .map_err(|err| format!("UpdateLayeredWindow (upload) failed: {err}"))?;
+    .map_err(|err| format!("UpdateLayeredWindow (upload) failed: {err}"))
+  }
+
+  pub fn snapshot_with_base(
+    &mut self,
+    alpha: u8,
+    base_wallpaper: Option<&RgbImage>,
+  ) -> Result<(), String> {
+    let mut dib = DibBuffer::new(self.rect.width, self.rect.height)?;
+    dib.fill_sentinel();
+    let captured = capture_desktop(dib.dc, self.rect.x, self.rect.y, dib.width, dib.height);
+    let fitted_base: Option<Cow<'_, RgbImage>> = base_wallpaper.map(|base| {
+      if base.width == dib.width as u32 && base.height == dib.height as u32 {
+        Cow::Borrowed(base)
+      } else {
+        Cow::Owned(cover_fit_rgb(base, dib.width as u32, dib.height as u32))
+      }
+    });
+
+    let quality = if captured {
+      analyze_capture_bgra(dib.pixels(), fitted_base.as_deref())
+    } else {
+      CaptureQuality::Incomplete
+    };
+
+    if quality != CaptureQuality::FullDesktop {
+      let Some(base) = fitted_base.as_deref() else {
+        return Err("desktop capture did not contain wallpaper and no base image available".into());
+      };
+      composite_bgra_over_base(dib.pixels_mut(), base, quality);
+    }
+
+    self.upload_dib(&dib, alpha)?;
     self.place_above_desktop();
+    if !self.shown {
+      // SAFETY: shows without activating after valid pixels are uploaded, preventing any black frame.
+      let _ = unsafe { ShowWindow(self.hwnd, SW_SHOWNOACTIVATE) };
+      self.shown = true;
+    }
     Ok(())
   }
 
@@ -862,9 +1027,9 @@ pub struct FadeTransition {
 }
 
 impl FadeTransition {
-  pub fn new(rect: Rect) -> Result<Self, String> {
-    let overlay = OverlayWindow::new(rect)?;
-    overlay.snapshot(255)?;
+  pub fn new(rect: Rect, base_wallpaper: Option<&RgbImage>) -> Result<Self, String> {
+    let mut overlay = OverlayWindow::new(rect)?;
+    overlay.snapshot_with_base(255, base_wallpaper)?;
     Ok(Self {
       overlay,
       applied_at: None,
@@ -893,7 +1058,7 @@ impl FadeTransition {
         if now >= target {
           break;
         }
-        std::thread::sleep((target - now).min(Duration::from_millis(15)));
+        std::thread::sleep((target - now).min(Duration::from_millis(5)));
       }
     }
     if cancel_check() {
@@ -926,9 +1091,560 @@ impl FadeTransition {
       let next_frame = started + frame_period.saturating_mul(frames + 1);
       let now = Instant::now();
       if next_frame > now {
-        std::thread::sleep((next_frame - now).min(Duration::from_millis(20)));
+        std::thread::sleep((next_frame - now).min(Duration::from_millis(10)));
       }
     }
-    let _ = self.overlay.set_alpha(0);
+    if !cancel_check() {
+      let _ = self.overlay.set_alpha(0);
+    }
+  }
+}
+
+/// Sparse cache of desktop icon pixels extracted from a Win11 `PrintWindow` capture.
+pub struct IconMask {
+  pub width: i32,
+  pub height: i32,
+  pub has_alpha: bool,
+  pixels: Vec<(u32, u32)>,
+  pub captured_at: Instant,
+}
+
+fn extract_icon_mask_from_bgra(
+  bgra: &[u8],
+  width: i32,
+  height: i32,
+  quality: CaptureQuality,
+) -> Option<IconMask> {
+  if width <= 0 || height <= 0 {
+    return None;
+  }
+  let mut pixels = Vec::new();
+  match quality {
+    CaptureQuality::IconsOverBlack { has_alpha: true } => {
+      for (idx, px) in bgra.as_chunks::<4>().0.iter().enumerate() {
+        if px[3] > 0 {
+          pixels.push((idx as u32, u32::from_le_bytes(*px)));
+        }
+      }
+    }
+    CaptureQuality::IconsOverBlack { has_alpha: false } => {
+      for (idx, px) in bgra.as_chunks::<4>().0.iter().enumerate() {
+        if (px[0] | px[1] | px[2]) != 0 {
+          pixels.push((idx as u32, u32::from_le_bytes([px[0], px[1], px[2], 255])));
+        }
+      }
+    }
+    CaptureQuality::IconsOverSentinel => {
+      for (idx, px) in bgra.as_chunks::<4>().0.iter().enumerate() {
+        if !is_sentinel(px) {
+          pixels.push((idx as u32, u32::from_le_bytes([px[0], px[1], px[2], 255])));
+        }
+      }
+    }
+    CaptureQuality::FullDesktop | CaptureQuality::Incomplete => return None,
+  }
+  let has_alpha = matches!(quality, CaptureQuality::IconsOverBlack { has_alpha: true });
+  Some(IconMask {
+    width,
+    height,
+    has_alpha,
+    pixels,
+    captured_at: Instant::now(),
+  })
+}
+
+fn stamp_icon_mask(dst_bgra: &mut [u8], mask: &IconMask) {
+  let dst_pixels = dst_bgra.as_chunks_mut::<4>().0;
+  if !mask.has_alpha {
+    for &(idx, bgra_val) in &mask.pixels {
+      if let Some(slot) = dst_pixels.get_mut(idx as usize) {
+        *slot = bgra_val.to_le_bytes();
+      }
+    }
+  } else {
+    for &(idx, bgra_val) in &mask.pixels {
+      let Some(dst) = dst_pixels.get_mut(idx as usize) else {
+        continue;
+      };
+      let src = bgra_val.to_le_bytes();
+      let a = src[3];
+      if a == 255 {
+        *dst = src;
+      } else if a > 0 {
+        let inv = u16::from(255 - a);
+        dst[0] = (u16::from(src[0]) + (u16::from(dst[0]) * inv) / 255).min(255) as u8;
+        dst[1] = (u16::from(src[1]) + (u16::from(dst[1]) * inv) / 255).min(255) as u8;
+        dst[2] = (u16::from(src[2]) + (u16::from(dst[2]) * inv) / 255).min(255) as u8;
+        dst[3] = 255;
+      }
+    }
+  }
+}
+
+/// Captures a sparse [`IconMask`] from `SHELLDLL_DefView` (only valid on `NeedsBaseWallpaper` systems).
+pub fn capture_icon_mask(rect: Rect) -> Option<IconMask> {
+  let mut dib = DibBuffer::new(rect.width, rect.height).ok()?;
+  dib.fill_sentinel();
+  if !capture_desktop(dib.dc, rect.x, rect.y, dib.width, dib.height) {
+    return None;
+  }
+  let quality = analyze_capture_bgra(dib.pixels(), None);
+  extract_icon_mask_from_bgra(dib.pixels(), dib.width, dib.height, quality)
+}
+
+fn draw_small_wallpaper_into_dib(
+  dib: &mut DibBuffer,
+  small: &SmallWallpaper,
+  icon_mask: Option<&IconMask>,
+) {
+  let bg_px = [small.bg[2], small.bg[1], small.bg[0], 255];
+  let full_single = small.tiles.len() == 1
+    && small.tiles[0].x == 0
+    && small.tiles[0].y == 0
+    && small.tiles[0].width == dib.width as u32
+    && small.tiles[0].height == dib.height as u32;
+  if !full_single {
+    for px in dib.pixels_mut().as_chunks_mut::<4>().0 {
+      *px = bg_px;
+    }
+  }
+
+  // SAFETY: `dib.dc` is a valid memory DC owned by `dib`.
+  unsafe {
+    let _ = SetStretchBltMode(dib.dc, HALFTONE);
+    let _ = SetBrushOrgEx(dib.dc, 0, 0, None);
+  }
+
+  let mut bgra_buf: Vec<u8> = Vec::new();
+  for tile in &small.tiles {
+    if tile.width == 0 || tile.height == 0 {
+      continue;
+    }
+    let src_w = tile.image.width as i32;
+    let src_h = tile.image.height as i32;
+    if src_w <= 0 || src_h <= 0 {
+      continue;
+    }
+    let expected_rgb = (src_w as usize)
+      .saturating_mul(src_h as usize)
+      .saturating_mul(3);
+    if tile.image.data.len() != expected_rgb {
+      continue;
+    }
+    bgra_buf.clear();
+    bgra_buf.reserve((src_w as usize) * (src_h as usize) * 4);
+    for px in tile.image.data.as_chunks::<3>().0 {
+      bgra_buf.extend_from_slice(&[px[2], px[1], px[0], 255]);
+    }
+    let expected_bgra = (src_w as usize)
+      .saturating_mul(src_h as usize)
+      .saturating_mul(4);
+    if bgra_buf.len() != expected_bgra {
+      continue;
+    }
+    let bmi = BITMAPINFO {
+      bmiHeader: BITMAPINFOHEADER {
+        biSize: size_of::<BITMAPINFOHEADER>() as u32,
+        biWidth: src_w,
+        biHeight: -src_h,
+        biPlanes: 1,
+        biBitCount: 32,
+        biCompression: BI_RGB.0,
+        ..Default::default()
+      },
+      ..Default::default()
+    };
+    // SAFETY: `dib.dc` and `bgra_buf` (validated `src_w * src_h * 4` bytes) match `bmi` top-down 32-bit BGRA dimensions.
+    unsafe {
+      let _ = StretchDIBits(
+        dib.dc,
+        tile.x,
+        tile.y,
+        tile.width as i32,
+        tile.height as i32,
+        0,
+        0,
+        src_w,
+        src_h,
+        Some(bgra_buf.as_ptr().cast()),
+        &bmi,
+        DIB_RGB_COLORS,
+        SRCCOPY,
+      );
+    }
+  }
+
+  // SAFETY: flush queued GDI `StretchDIBits` writes before stamping sparse icon pixels into `dib.bits`.
+  let _ = unsafe { GdiFlush() };
+  if let Some(mask) = icon_mask
+    && mask.width == dib.width
+    && mask.height == dib.height
+  {
+    stamp_icon_mask(dib.pixels_mut(), mask);
+  }
+}
+
+/// Persistent dual-overlay pair for flicker-free, instant crossfades without waiting for `SPI_SETDESKWALLPAPER`.
+pub struct DualOverlaySession {
+  pub rect: Rect,
+  overlay_old: OverlayWindow,
+  overlay_new: OverlayWindow,
+  dib: DibBuffer,
+  visible: bool,
+  hidden_since: Option<Instant>,
+}
+
+impl DualOverlaySession {
+  pub fn new(rect: Rect) -> Result<Self, String> {
+    let overlay_old = OverlayWindow::new(rect)?;
+    let overlay_new = OverlayWindow::new(rect)?;
+    let dib = DibBuffer::new(rect.width, rect.height)?;
+    Ok(Self {
+      rect,
+      overlay_old,
+      overlay_new,
+      dib,
+      visible: false,
+      hidden_since: Some(Instant::now()),
+    })
+  }
+
+  fn upload_small(
+    &mut self,
+    to_old: bool,
+    small: &SmallWallpaper,
+    icon_mask: Option<&IconMask>,
+    alpha: u8,
+  ) -> Result<(), String> {
+    draw_small_wallpaper_into_dib(&mut self.dib, small, icon_mask);
+    if to_old {
+      self.overlay_old.upload_dib(&self.dib, alpha)
+    } else {
+      self.overlay_new.upload_dib(&self.dib, alpha)
+    }
+  }
+
+  fn show_stacked_above_desktop(&mut self) {
+    let Some(host) = desktop_host() else {
+      return;
+    };
+    let flags = SWP_NOMOVE
+      | SWP_NOSIZE
+      | SWP_NOACTIVATE
+      | if self.visible {
+        windows::Win32::UI::WindowsAndMessaging::SET_WINDOW_POS_FLAGS(0)
+      } else {
+        SWP_SHOWWINDOW
+      };
+    // SAFETY: finds the window immediately preceding `host` (ignoring our two overlays)
+    // and places `overlay_old` above `overlay_new` directly above `host`.
+    unsafe {
+      if !IsWindow(Some(host)).as_bool() {
+        return;
+      }
+      let mut anchor = HWND_TOP;
+      let mut cur = host;
+      for _ in 0..8 {
+        match GetWindow(cur, GW_HWNDPREV) {
+          Ok(prev) if !prev.0.is_null() => {
+            if prev == self.overlay_old.hwnd || prev == self.overlay_new.hwnd {
+              cur = prev;
+              continue;
+            }
+            anchor = prev;
+            break;
+          }
+          _ => break,
+        }
+      }
+      let _ = SetWindowPos(self.overlay_old.hwnd, Some(anchor), 0, 0, 0, 0, flags);
+      let _ = SetWindowPos(
+        self.overlay_new.hwnd,
+        Some(self.overlay_old.hwnd),
+        0,
+        0,
+        0,
+        0,
+        flags,
+      );
+    }
+    self.visible = true;
+    self.hidden_since = None;
+  }
+
+  #[must_use]
+  pub const fn is_visible(&self) -> bool {
+    self.visible
+  }
+
+  #[must_use]
+  pub fn idle_for(&self, now: Instant) -> Option<Duration> {
+    if self.visible {
+      None
+    } else {
+      self
+        .hidden_since
+        .map(|since| now.saturating_duration_since(since))
+    }
+  }
+
+  pub fn show_crossfade(
+    &mut self,
+    from: &SmallWallpaper,
+    to: &SmallWallpaper,
+    icon_mask: Option<&IconMask>,
+  ) -> Result<(), String> {
+    // Upload `from` at alpha=255 onto the top overlay first so any visible surface stays covered seamlessly.
+    self.upload_small(true, from, icon_mask, 255)?;
+    self.upload_small(false, to, icon_mask, 255)?;
+    self.show_stacked_above_desktop();
+    Ok(())
+  }
+
+  /// Runs the 60/120fps fade on `overlay_old` immediately. Returns `(final_eased_progress, completed)`.
+  pub fn run_fade(
+    &mut self,
+    params: FadeRunParams,
+    cancel_check: impl Fn() -> bool,
+  ) -> (f64, bool) {
+    if let Some(target) = params.start_at {
+      while !cancel_check() {
+        let now = Instant::now();
+        if now >= target {
+          break;
+        }
+        std::thread::sleep((target - now).min(Duration::from_millis(5)));
+      }
+    }
+    if cancel_check() {
+      return (0.0, false);
+    }
+
+    let _timer_guard = TimerPeriodGuard::new();
+    let frame_period = Duration::from_secs_f64(1.0 / f64::from(params.fps.max(1)));
+    let started = Instant::now();
+    let mut frames = 0u32;
+    let mut last_eased = 0.0;
+
+    while !cancel_check() {
+      let elapsed = started.elapsed().as_secs_f64();
+      if elapsed >= params.duration {
+        break;
+      }
+      let progress = if params.duration > 0.0 {
+        elapsed / params.duration
+      } else {
+        1.0
+      };
+      let eased = ease(progress, params.easing);
+      last_eased = eased;
+      let alpha = (255.0 * (1.0 - eased)).round().clamp(0.0, 255.0) as u8;
+      if self.overlay_old.set_alpha(alpha).is_err() {
+        return (last_eased, false);
+      }
+      frames += 1;
+      self.overlay_old.pump();
+      self.overlay_new.pump();
+      let next_frame = started + frame_period.saturating_mul(frames + 1);
+      let now = Instant::now();
+      if next_frame > now {
+        std::thread::sleep((next_frame - now).min(Duration::from_millis(10)));
+      }
+    }
+
+    if cancel_check() {
+      return (last_eased, false);
+    }
+    let _ = self.overlay_old.set_alpha(0);
+    (1.0, true)
+  }
+
+  /// Keeps `overlay_new` displayed while waiting for the async BMP + `SPI_SETDESKWALLPAPER` commit + settle.
+  /// Returns `true` if hidden cleanly, `false` if interrupted for a newer track.
+  pub fn wait_until_committed_and_hide(
+    &mut self,
+    is_committed: impl Fn() -> bool,
+    cancel_check: impl Fn() -> bool,
+    settle: f64,
+  ) -> bool {
+    let mut committed_at: Option<Instant> = None;
+    let settle_dur = Duration::from_secs_f64(settle.max(0.0));
+    while !cancel_check() {
+      if committed_at.is_none() && is_committed() {
+        committed_at = Some(Instant::now());
+      }
+      if let Some(at) = committed_at
+        && at.elapsed() >= settle_dur
+      {
+        self.hide();
+        return true;
+      }
+      self.overlay_old.pump();
+      self.overlay_new.pump();
+      std::thread::sleep(Duration::from_millis(5));
+    }
+    false
+  }
+
+  pub fn hide(&mut self) {
+    if !self.visible {
+      return;
+    }
+    // SAFETY: hides both reusable overlays without destroying HWNDs or DIB buffers.
+    unsafe {
+      let _ = ShowWindow(self.overlay_old.hwnd, SW_HIDE);
+      let _ = ShowWindow(self.overlay_new.hwnd, SW_HIDE);
+    }
+    self.visible = false;
+    self.hidden_since = Some(Instant::now());
+  }
+}
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+
+  #[test]
+  fn analyze_and_composite_win11_alpha_black_icons() {
+    let base = RgbImage::filled(2, 2, [20, 80, 160]);
+    // 3 transparent black pixels + 1 semi-transparent white icon pixel
+    let mut bgra = vec![
+      0, 0, 0, 0, //
+      0, 0, 0, 0, //
+      0, 0, 0, 0, //
+      128, 128, 128, 128, //
+    ];
+    let q = analyze_capture_bgra(&bgra, Some(&base));
+    assert_eq!(q, CaptureQuality::IconsOverBlack { has_alpha: true });
+    composite_bgra_over_base(&mut bgra, &base, q);
+    // Transparent pixels receive base BGR + alpha 255
+    assert_eq!(&bgra[0..4], &[160, 80, 20, 255]);
+    // Icon pixel blends premultiplied white over base
+    assert!(bgra[12] > 160 && bgra[15] == 255);
+  }
+
+  #[test]
+  fn analyze_and_composite_win11_opaque_black_icons() {
+    let base = RgbImage::filled(2, 2, [30, 60, 90]);
+    let mut bgra = vec![
+      0, 0, 0, 255, //
+      0, 0, 0, 255, //
+      0, 0, 0, 255, //
+      200, 210, 220, 255, //
+    ];
+    let q = analyze_capture_bgra(&bgra, Some(&base));
+    assert_eq!(q, CaptureQuality::IconsOverBlack { has_alpha: false });
+    composite_bgra_over_base(&mut bgra, &base, q);
+    assert_eq!(&bgra[0..4], &[90, 60, 30, 255]);
+    assert_eq!(&bgra[12..16], &[200, 210, 220, 255]);
+  }
+
+  #[test]
+  fn analyze_full_desktop_and_dark_base_non_false_positive() {
+    let colorful = RgbImage::filled(2, 2, [50, 100, 150]);
+    let mut bgra_full = vec![
+      40, 90, 140, 255, //
+      45, 95, 145, 255, //
+      50, 100, 150, 255, //
+      55, 105, 155, 255, //
+    ];
+    assert_eq!(
+      analyze_capture_bgra(&bgra_full, Some(&colorful)),
+      CaptureQuality::FullDesktop
+    );
+    composite_bgra_over_base(&mut bgra_full, &colorful, CaptureQuality::FullDesktop);
+    assert_eq!(&bgra_full[0..4], &[40, 90, 140, 255]);
+
+    // If base wallpaper itself is pure black, black capture is genuine FullDesktop.
+    let black_base = RgbImage::filled(2, 2, [0, 0, 0]);
+    let black_bgra = vec![0u8; 16];
+    assert_eq!(
+      analyze_capture_bgra(&black_bgra, Some(&black_base)),
+      CaptureQuality::FullDesktop
+    );
+  }
+
+  #[test]
+  fn analyze_and_composite_sentinel_background() {
+    let base = RgbImage::filled(2, 2, [10, 20, 30]);
+    let mut bgra = vec![
+      PROBE_SENTINEL_B,
+      PROBE_SENTINEL_G,
+      PROBE_SENTINEL_R,
+      0, //
+      PROBE_SENTINEL_B,
+      PROBE_SENTINEL_G,
+      PROBE_SENTINEL_R,
+      0, //
+      PROBE_SENTINEL_B,
+      PROBE_SENTINEL_G,
+      PROBE_SENTINEL_R,
+      0, //
+      250,
+      250,
+      250,
+      255, //
+    ];
+    let q = analyze_capture_bgra(&bgra, Some(&base));
+    assert_eq!(q, CaptureQuality::IconsOverSentinel);
+    composite_bgra_over_base(&mut bgra, &base, q);
+    assert_eq!(&bgra[0..4], &[30, 20, 10, 255]);
+    assert_eq!(&bgra[12..16], &[250, 250, 250, 255]);
+
+    // Pure sentinel without any non-sentinel pixel is Incomplete.
+    let all_sentinel = vec![
+      PROBE_SENTINEL_B,
+      PROBE_SENTINEL_G,
+      PROBE_SENTINEL_R,
+      0, //
+      PROBE_SENTINEL_B,
+      PROBE_SENTINEL_G,
+      PROBE_SENTINEL_R,
+      0, //
+    ];
+    assert_eq!(
+      analyze_capture_bgra(&all_sentinel, Some(&base)),
+      CaptureQuality::Incomplete
+    );
+  }
+
+  #[test]
+  fn extract_and_stamp_icon_mask_preserves_icons_over_base() {
+    let mut bgra = vec![
+      0, 0, 0, 0, //
+      0, 0, 0, 0, //
+      0, 0, 0, 0, //
+      200, 180, 160, 255, //
+    ];
+    let mask = extract_icon_mask_from_bgra(
+      &bgra,
+      2,
+      2,
+      CaptureQuality::IconsOverBlack { has_alpha: true },
+    )
+    .expect("alpha mask");
+    assert_eq!(mask.pixels.len(), 1);
+    let mut dst = vec![
+      10, 20, 30, 255, 10, 20, 30, 255, 10, 20, 30, 255, 10, 20, 30, 255,
+    ];
+    stamp_icon_mask(&mut dst, &mask);
+    assert_eq!(&dst[0..4], &[10, 20, 30, 255]);
+    assert_eq!(&dst[12..16], &[200, 180, 160, 255]);
+
+    bgra[3] = 255;
+    bgra[7] = 255;
+    bgra[11] = 255;
+    let opaque_mask = extract_icon_mask_from_bgra(
+      &bgra,
+      2,
+      2,
+      CaptureQuality::IconsOverBlack { has_alpha: false },
+    )
+    .expect("opaque mask");
+    assert_eq!(opaque_mask.pixels.len(), 1);
+    let mut dst2 = [40u8, 50, 60, 255].repeat(4);
+    stamp_icon_mask(&mut dst2, &opaque_mask);
+    assert_eq!(&dst2[0..4], &[40, 50, 60, 255]);
+    assert_eq!(&dst2[12..16], &[200, 180, 160, 255]);
   }
 }
