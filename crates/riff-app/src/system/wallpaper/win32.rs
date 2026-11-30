@@ -989,6 +989,18 @@ impl OverlayWindow {
   }
 }
 
+/// Drains the calling thread's message queue for all its windows. `PeekMessageW` first
+/// delivers cross-thread sent messages, which unblocks senders such as the wallpaper
+/// committer's `WM_SETTINGCHANGE` broadcast.
+pub fn pump_thread_messages() {
+  let mut msg = MSG::default();
+  // SAFETY: `msg` is a valid out-pointer and `None` selects every window of this thread.
+  while unsafe { PeekMessageW(&mut msg, None, 0, 0, PM_REMOVE) }.as_bool() {
+    // SAFETY: `msg` was populated by `PeekMessageW`.
+    let _ = unsafe { DispatchMessageW(&msg) };
+  }
+}
+
 impl Drop for OverlayWindow {
   fn drop(&mut self) {
     if !self.hwnd.0.is_null() {
@@ -1058,6 +1070,7 @@ impl FadeTransition {
         if now >= target {
           break;
         }
+        self.overlay.pump();
         std::thread::sleep((target - now).min(Duration::from_millis(5)));
       }
     }
@@ -1413,6 +1426,8 @@ impl DualOverlaySession {
         if now >= target {
           break;
         }
+        self.overlay_old.pump();
+        self.overlay_new.pump();
         std::thread::sleep((target - now).min(Duration::from_millis(5)));
       }
     }
