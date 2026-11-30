@@ -1,4 +1,4 @@
-//! Dossier temporaire de test, supprimé à la fin du test (même en cas de panique).
+//! Temporary test folder, removed when the test ends (even on panic).
 
 use std::ops::Deref;
 use std::path::{Path, PathBuf};
@@ -7,7 +7,7 @@ use std::sync::atomic::{AtomicU32, Ordering};
 pub struct TempDir(PathBuf);
 
 impl TempDir {
-  /// Crée un dossier vide et unique `riff-{tag}-{pid}-{n}` sous le dossier temporaire.
+  /// Creates an empty, unique folder `riff-{tag}-{pid}-{n}` under the temp folder.
   pub fn new(tag: &str) -> Self {
     static NEXT: AtomicU32 = AtomicU32::new(0);
     let dir = std::env::temp_dir().join(format!(
@@ -37,7 +37,7 @@ impl AsRef<Path> for TempDir {
 
 impl Drop for TempDir {
   fn drop(&mut self) {
-    // Sous Windows un fichier encore ouvert fait échouer la suppression : ignoré.
+    // On Windows an open file makes removal fail: ignored.
     let _ = std::fs::remove_dir_all(&self.0);
   }
 }

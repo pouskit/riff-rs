@@ -1,32 +1,32 @@
-//! Messages entre les plugins et l'application.
+//! Messages between plugins and the application.
 
 use serde_json::Value;
 use std::sync::mpsc::SyncSender;
 use std::time::Duration;
 
-/// Budget d'un événement (`on_ready`, `on_play`, `on_pause`, `on_trackchange`, `stop`).
+/// Budget of an event (`on_ready`, `on_play`, `on_pause`, `on_trackchange`, `stop`).
 pub const EVENT_BUDGET: Duration = Duration::from_millis(500);
-/// Budget de `shuffle_pick`.
+/// Budget of `shuffle_pick`.
 pub const PICK_BUDGET: Duration = Duration::from_secs(3);
-/// Attente maximale d'une réponse de l'application pour `search` et `vibe`.
+/// Maximum wait for an application reply to `search` and `vibe`.
 pub const SEARCH_WAIT: Duration = Duration::from_secs(10);
-/// Attente maximale d'une réponse de l'application pour une lecture d'état (file, favoris).
+/// Maximum wait for an application reply to a state read (queue, favorites).
 pub const READ_WAIT: Duration = Duration::from_secs(1);
-/// Échecs de suite avant désactivation.
+/// Consecutive failures before deactivation.
 pub const MAX_FAILURES: u32 = 3;
 
-/// Événement de lecture transmis aux plugins actifs.
+/// Playback event sent to active plugins.
 #[derive(Debug, Clone, PartialEq)]
 pub enum PluginEvent {
   Ready,
   Play,
   Pause,
-  /// Piste nettoyée par [`crate::track::sanitize`], ou `null`.
+  /// Track sanitized by [`crate::track::sanitize`], or `null`.
   TrackChange(Value),
 }
 
 impl PluginEvent {
-  /// Fonction appelée dans le script.
+  /// Function called in the script.
   #[must_use]
   pub const fn function(&self) -> &'static str {
     match self {
@@ -38,7 +38,7 @@ impl PluginEvent {
   }
 }
 
-/// Type d'une notification, comme `toast(message, type)`.
+/// Type of a notification, as in `toast(message, type)`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum NotifyKind {
   Info,
@@ -48,7 +48,7 @@ pub enum NotifyKind {
 }
 
 impl NotifyKind {
-  /// Valeur inconnue : `Info`.
+  /// Unknown value: `Info`.
   #[must_use]
   pub fn parse(value: &str) -> Self {
     match value {
@@ -60,7 +60,7 @@ impl NotifyKind {
   }
 }
 
-/// Demande d'un plugin à l'application.
+/// Request from a plugin to the application.
 #[derive(Debug, Clone, PartialEq)]
 pub enum HostRequest {
   Track,
@@ -69,7 +69,7 @@ pub enum HostRequest {
   Queue,
   QueueIndex,
   QueueContext,
-  /// Pistes déjà nettoyées par [`crate::track::incoming`]. Réponse : les pistes ajoutées.
+  /// Tracks already sanitized by [`crate::track::incoming`]. Reply: the tracks added.
   QueueAppend(Vec<Value>),
   Favorites,
   History,
@@ -83,18 +83,18 @@ pub enum HostRequest {
     message: String,
     kind: NotifyKind,
   },
-  /// Texte nettoyé ; l'application le masque (`logging::redact`) avant de l'écrire.
+  /// Sanitized text; the application masks it (`logging::redact`) before writing it.
   Log(String),
 }
 
-/// Réponse de l'application.
+/// Reply from the application.
 #[derive(Debug, Clone, PartialEq)]
 pub enum HostResponse {
   Value(Value),
   Error(String),
 }
 
-/// Demande d'un plugin, avec le canal de réponse quand elle en attend une.
+/// Request from a plugin, with the reply channel when it expects one.
 #[derive(Debug, Clone)]
 pub struct HostCall {
   pub plugin: String,
@@ -115,13 +115,13 @@ impl HostCall {
     }
   }
 
-  /// Le plugin attend-il une réponse ?
+  /// Does the plugin expect a reply?
   #[must_use]
   pub const fn expects_reply(&self) -> bool {
     self.reply.is_some()
   }
 
-  /// Répond. Un plugin arrêté ou qui n'attend plus ne bloque rien.
+  /// Replies. A stopped plugin, or one that no longer waits, blocks nothing.
   pub fn reply(&self, response: HostResponse) {
     if let Some(reply) = &self.reply {
       let _ = reply.try_send(response);
@@ -129,18 +129,18 @@ impl HostCall {
   }
 }
 
-/// Changement d'état d'un plugin, vu par l'application.
+/// State change of a plugin, as seen by the application.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Lifecycle {
-  /// Compilé, `on_ready` appelé.
+  /// Compiled, `on_ready` called.
   Started { file: String },
-  /// Refusé à l'activation (syntaxe, état illisible).
+  /// Rejected at activation (syntax, unreadable state).
   Failed { file: String, reason: String },
-  /// Erreur d'un appel ; le plugin reste actif.
+  /// Error from a call; the plugin stays active.
   Error { file: String, message: String },
-  /// Budget dépassé, 3 échecs de suite ou panique : le moteur est détruit.
+  /// Budget exceeded, 3 consecutive failures or panic: the engine is destroyed.
   Disabled { file: String, reason: String },
-  /// Arrêt demandé : `stop()` appelé, moteur détruit.
+  /// Stop requested: `stop()` called, engine destroyed.
   Stopped { file: String },
 }
 
@@ -157,16 +157,16 @@ impl Lifecycle {
   }
 }
 
-/// Ce que les plugins envoient à l'application, sur un seul canal.
+/// What plugins send to the application, over a single channel.
 #[derive(Debug, Clone)]
 pub enum Outgoing {
   Call(HostCall),
   Lifecycle(Lifecycle),
 }
 
-/// Destination des messages des plugins. Renvoie faux si l'application ne reçoit plus rien.
-/// Appelée depuis les fils des plugins : elle ne doit pas bloquer.
+/// Destination of plugin messages. Returns false if the application no longer receives anything.
+/// Called from plugin threads: it must not block.
 pub type Sink = std::sync::Arc<dyn Fn(Outgoing) -> bool + Send + Sync>;
 
-/// Résultat de `shuffle_pick` : une piste, `()` (aucune proposition), ou une erreur.
+/// Result of `shuffle_pick`: a track, `()` (no suggestion), or an error.
 pub type PickResult = Result<Option<Value>, String>;

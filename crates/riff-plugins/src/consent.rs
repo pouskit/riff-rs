@@ -1,6 +1,6 @@
-//! Consentement : plugins activés, liés au SHA-256 de leur source. Une source modifiée n'est plus active.
+//! Consent: enabled plugins, bound to the SHA-256 of their source. A modified source is no longer active.
 //!
-//! Fichier propre à l'interface native (`riff-plugins.json`), distinct du `plugins.json` de l'ancienne interface.
+//! File specific to the native interface (`riff-plugins.json`), distinct from the `plugins.json` of the old interface.
 
 use crate::manifest::PluginSource;
 use serde::{Deserialize, Serialize};
@@ -9,33 +9,33 @@ use std::fs;
 use std::io::{self, Write as _};
 use std::path::Path;
 
-/// Nom du fichier de consentement dans le dossier des plugins.
+/// Name of the consent file in the plugins folder.
 pub const CONSENT_FILE: &str = "riff-plugins.json";
 const MAX_CONSENT_BYTES: u64 = 256 * 1024;
 
-/// Plugins activés par l'utilisateur, et plugins désactivés automatiquement.
+/// Plugins enabled by the user, and plugins disabled automatically.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Consent {
-  /// Fichier vers le hachage de la source acceptée.
+  /// File to the hash of the accepted source.
   pub enabled: BTreeMap<String, String>,
-  /// Fichier vers la raison de la dernière désactivation automatique.
+  /// File to the reason of the last automatic deactivation.
   pub disabled: BTreeMap<String, String>,
 }
 
-/// État d'un plugin vis-à-vis du consentement.
+/// State of a plugin with respect to consent.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ConsentState {
-  /// Jamais activé, ou désactivé.
+  /// Never enabled, or disabled.
   Off,
-  /// Activé avec cette source exacte.
+  /// Enabled with this exact source.
   Granted,
-  /// Activé, mais la source a changé depuis : à réactiver après lecture des permissions.
+  /// Enabled, but the source has changed since: to re-enable after reading the permissions.
   Changed,
 }
 
 impl Consent {
-  /// Lit le fichier ; absent ou illisible : rien d'activé.
+  /// Reads the file; missing or unreadable: nothing enabled.
   #[must_use]
   pub fn load(path: &Path) -> Self {
     fs::metadata(path)
@@ -46,10 +46,10 @@ impl Consent {
       .unwrap_or_default()
   }
 
-  /// Écriture atomique.
+  /// Atomic write.
   ///
   /// # Errors
-  /// Écriture impossible.
+  /// Write failed.
   pub fn save(&self, path: &Path) -> io::Result<()> {
     if let Some(dir) = path.parent() {
       fs::create_dir_all(dir)?;
@@ -72,7 +72,7 @@ impl Consent {
     }
   }
 
-  /// L'utilisateur active ce plugin après avoir vu ses permissions.
+  /// The user enables this plugin after seeing its permissions.
   pub fn grant(&mut self, source: &PluginSource) {
     self
       .enabled
@@ -84,13 +84,13 @@ impl Consent {
     self.enabled.remove(file);
   }
 
-  /// Désactivation automatique (budget, échecs), conservée au redémarrage.
+  /// Automatic deactivation (budget, failures), kept across restarts.
   pub fn disable(&mut self, file: &str, reason: &str) {
     self.enabled.remove(file);
     self.disabled.insert(file.to_string(), reason.to_string());
   }
 
-  /// Plugin supprimé.
+  /// Plugin removed.
   pub fn forget(&mut self, file: &str) {
     self.enabled.remove(file);
     self.disabled.remove(file);
@@ -122,9 +122,9 @@ mod tests {
     let source = from_bytes("a.rhai", b"// @name A\n").unwrap();
     let mut consent = Consent::default();
     consent.grant(&source);
-    consent.disable("a.rhai", "3 échecs");
+    consent.disable("a.rhai", "3 failures");
     assert_eq!(consent.state(&source), ConsentState::Off);
-    assert_eq!(consent.disabled["a.rhai"], "3 échecs");
+    assert_eq!(consent.disabled["a.rhai"], "3 failures");
     consent.grant(&source);
     assert!(consent.disabled.is_empty());
   }
@@ -138,7 +138,7 @@ mod tests {
     consent.grant(&source);
     consent.save(&path).unwrap();
     assert_eq!(Consent::load(&path), consent);
-    fs::write(&path, "{ cassé").unwrap();
+    fs::write(&path, "{ broken").unwrap();
     assert_eq!(Consent::load(&path), Consent::default());
   }
 }

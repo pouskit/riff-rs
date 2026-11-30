@@ -1,4 +1,4 @@
-//! Étape 2 : événements, API hôte, permissions, état persistant, journal.
+//! Step 2: events, host API, permissions, persistent state, log.
 
 use crate::api::{HostRequest, Lifecycle, PluginEvent};
 use crate::runtime::STATE_MAX_BYTES;
@@ -35,14 +35,14 @@ fn ready_runs_at_activation_and_events_reach_their_function() {
 #[test]
 fn a_missing_event_function_is_not_an_error() {
   let mut fake = FakeHost::new("missing");
-  fake.start("missing.rhai", "// @name Rien\nfn on_play() { 1 }\n");
+  fake.start("missing.rhai", "// @name Nothing\nfn on_play() { 1 }\n");
   fake.host.dispatch(&PluginEvent::Pause);
   fake.host.dispatch(&PluginEvent::Play);
   std::thread::sleep(Duration::from_millis(200));
   assert!(fake.errors().is_empty(), "{:?}", fake.errors());
 }
 
-/// Chaque fonction gardée, appelée sans sa permission : fonction absente, erreur qui nomme la permission.
+/// Each guarded function, called without its permission: function missing, error naming the permission.
 #[test]
 fn every_guarded_function_is_refused_without_its_permission() {
   let calls = [
@@ -64,7 +64,7 @@ fn every_guarded_function_is_refused_without_its_permission() {
     let file = format!("deny{index}.rhai");
     fake.start(
       &file,
-      &format!("// @name Refus\nfn on_ready() {{ {call} }}\n"),
+      &format!("// @name Denied\nfn on_ready() {{ {call} }}\n"),
     );
     assert!(
       fake.wait_for(WAIT, |seen| seen
@@ -75,20 +75,20 @@ fn every_guarded_function_is_refused_without_its_permission() {
     );
     let errors = fake.errors();
     assert!(
-      errors[0].contains(&format!("permission refusée : {permission}")),
+      errors[0].contains(&format!("permission denied: {permission}")),
       "{call}: {errors:?}"
     );
     assert!(fake.seen.lock().unwrap().requests.is_empty(), "{call}");
   }
 }
 
-/// Avec sa permission, chaque fonction gardée atteint l'application et renvoie sa réponse.
+/// With its permission, each guarded function reaches the application and returns its reply.
 #[test]
 fn every_guarded_function_works_with_its_permission() {
   let mut fake = FakeHost::new("allow");
   fake.start(
     "allow.rhai",
-    "// @name Tout\n// @permissions queue, library, search, shuffle, notify\n\
+    "// @name All\n// @permissions queue, library, search, shuffle, notify\n\
      fn on_ready() {\n\
        let n = queue().len() + favorites().len() + history().len();\n\
        let found = search(\"x\", #{ limit: 99, platform: \"youtube\" }).len() + vibe(#{ limit: 1 }).len();\n\
@@ -112,7 +112,7 @@ fn functions_without_permission_are_always_available() {
   let mut fake = FakeHost::new("free");
   fake.start(
     "free.rhai",
-    "// @name Libre\n// @permissions notify\n\
+    "// @name Free\n// @permissions notify\n\
      fn on_ready() {\n\
        let t = track();\n\
        let same = same_track(t, #{ platform: \"youtube\", id: \"1\" });\n\
@@ -121,7 +121,7 @@ fn functions_without_permission_are_always_available() {
        notify(`${t.title} ${is_playing()} ${same} ${r >= 0.0 && r < 1.0}`);\n\
      }\n",
   );
-  assert!(fake.wait_notification("Un true true true"));
+  assert!(fake.wait_notification("One true true true"));
   assert!(fake.wait_for(WAIT, |seen| {
     seen
       .requests
@@ -135,12 +135,12 @@ fn appended_tracks_are_cleaned_and_need_a_title_and_an_id() {
   let mut fake = FakeHost::new("append");
   fake.start(
     "append.rhai",
-    "// @name Ajout\n// @permissions queue\n\
+    "// @name Append\n// @permissions queue\n\
      fn on_ready() {\n\
        queue_append([\n\
-         #{ title: \"Bon\", id: \"a1\", path: \"C:/secret.mp3\", url: \"file:///C:/x\" },\n\
-         #{ title: \"Sans id\" },\n\
-         \"pas une piste\"\n\
+         #{ title: \"Good\", id: \"a1\", path: \"C:/secret.mp3\", url: \"file:///C:/x\" },\n\
+         #{ title: \"No id\" },\n\
+         \"not a track\"\n\
        ]);\n\
      }\n",
   );
@@ -159,7 +159,7 @@ fn appended_tracks_are_cleaned_and_need_a_title_and_an_id() {
       _ => None,
     })
     .unwrap();
-  assert_eq!(tracks, vec![json!({ "id": "a1", "title": "Bon" })]);
+  assert_eq!(tracks, vec![json!({ "id": "a1", "title": "Good" })]);
 }
 
 #[test]
@@ -167,7 +167,7 @@ fn notifications_and_logs_are_cleaned_and_rate_limited() {
   let mut fake = FakeHost::new("rate");
   fake.start(
     "rate.rhai",
-    "// @name Débit\n// @permissions notify\n\
+    "// @name Rate\n// @permissions notify\n\
      fn on_ready() {\n\
        let sent = 0;\n\
        for i in 0..20 { if notify(\"n\" + i + \"\\x1b[2J\") { sent += 1; } }\n\
@@ -195,7 +195,7 @@ fn notifications_and_logs_are_cleaned_and_rate_limited() {
 #[test]
 fn state_is_this_and_survives_a_restart() {
   let mut fake = FakeHost::new("state");
-  let code = "// @name État\n// @permissions notify\n\
+  let code = "// @name State\n// @permissions notify\n\
      fn on_ready() { if this.runs == () { this.runs = 0; } this.runs += 1; this._temp = \"x\"; notify(`runs ${this.runs}`); }\n";
   fake.start("state.rhai", code);
   assert!(fake.wait_notification("runs 1"));
@@ -218,7 +218,7 @@ fn a_state_over_256_kb_is_refused_and_not_written() {
   let mut fake = FakeHost::new("bigstate");
   fake.start(
     "big.rhai",
-    "// @name Gros\n\
+    "// @name Big\n\
      fn on_ready() { let s = \"\"; s.pad(200000, \"x\"); this.a = s; this.b = s; }\n",
   );
   assert!(fake.wait_for(WAIT, |seen| {
@@ -228,7 +228,7 @@ fn a_state_over_256_kb_is_refused_and_not_written() {
       .any(|e| matches!(e, Lifecycle::Error { .. }))
   }));
   assert!(
-    fake.errors()[0].contains("état trop gros"),
+    fake.errors()[0].contains("state too large"),
     "{:?}",
     fake.errors()
   );
@@ -254,10 +254,10 @@ fn shuffle_pick_returns_a_track_nothing_or_an_error() {
   let mut fake = FakeHost::new("pick");
   fake.start(
     "pick.rhai",
-    "// @name Choix\n// @permissions shuffle\n\
+    "// @name Pick\n// @permissions shuffle\n\
      fn shuffle_pick(ctx) {\n\
        if ctx.mode == \"none\" { return (); }\n\
-       if ctx.mode == \"error\" { throw \"raté\"; }\n\
+       if ctx.mode == \"error\" { throw \"failed\"; }\n\
        ctx.queue[1]\n\
      }\n",
   );
@@ -273,7 +273,7 @@ fn shuffle_pick_returns_a_track_nothing_or_an_error() {
   };
   assert_eq!(ask("track"), Ok(Some(queue[1].clone())));
   assert_eq!(ask("none"), Ok(None));
-  assert!(ask("error").unwrap_err().contains("raté"));
+  assert!(ask("error").unwrap_err().contains("failed"));
 }
 
 fn fake_picks(fake: &FakeHost) -> bool {
@@ -285,7 +285,7 @@ fn shuffle_pick_needs_the_shuffle_permission() {
   let mut fake = FakeHost::new("nopick");
   fake.start(
     "nopick.rhai",
-    "// @name Sans\nfn shuffle_pick(ctx) { ctx.queue[0] }\n",
+    "// @name Plain\nfn shuffle_pick(ctx) { ctx.queue[0] }\n",
   );
   std::thread::sleep(Duration::from_millis(100));
   assert!(!fake.host.picks());

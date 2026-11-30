@@ -1,5 +1,5 @@
-//! Étape 3 : tests d'attaque. Chaque plugin hostile doit être arrêté proprement, sans panique de l'application
-//! et sans bloquer l'appelant de `dispatch`.
+//! Step 3: attack tests. Each hostile plugin must be stopped cleanly, without an application panic
+//! and without blocking the `dispatch` caller.
 
 use crate::api::{EVENT_BUDGET, HostRequest, HostResponse, Lifecycle, PluginEvent};
 use crate::test_support::{FakeHost, default_answer};
@@ -43,7 +43,7 @@ fn wait_errors(fake: &FakeHost, count: usize) -> Vec<String> {
   fake.errors()
 }
 
-/// `dispatch` ne doit jamais attendre le plugin.
+/// `dispatch` must never wait for the plugin.
 fn dispatch_is_instant(fake: &FakeHost) {
   let started = Instant::now();
   for _ in 0..100 {
@@ -56,9 +56,9 @@ fn dispatch_is_instant(fake: &FakeHost) {
 fn an_infinite_loop_is_stopped_by_the_time_budget_and_disables_the_plugin() {
   let mut fake = FakeHost::new("loop");
   let started = Instant::now();
-  fake.start("loop.rhai", "// @name Boucle\nfn on_ready() { loop { } }\n");
+  fake.start("loop.rhai", "// @name Loop\nfn on_ready() { loop { } }\n");
   dispatch_is_instant(&fake);
-  let reason = wait_disabled(&fake, WAIT).expect("désactivé");
+  let reason = wait_disabled(&fake, WAIT).expect("disabled");
   assert!(reason.contains("budget"), "{reason}");
   assert!(
     started.elapsed() >= EVENT_BUDGET && started.elapsed() < EVENT_BUDGET * 10,
@@ -72,7 +72,7 @@ fn a_busy_loop_inside_the_shuffle_pick_gets_its_own_longer_budget() {
   let mut fake = FakeHost::new("pickloop");
   fake.start(
     "pickloop.rhai",
-    "// @name Choix lent\n// @permissions shuffle\nfn shuffle_pick(ctx) { loop { } }\n",
+    "// @name Slow pick\n// @permissions shuffle\nfn shuffle_pick(ctx) { loop { } }\n",
   );
   assert!(fake.wait_for(WAIT, |_| true) && fake.host.picks());
   let started = Instant::now();
@@ -96,7 +96,7 @@ fn infinite_recursion_is_stopped_at_the_call_depth() {
   let mut fake = FakeHost::new("recursion");
   fake.start(
     "rec.rhai",
-    "// @name Récursion\nfn f(n) { f(n + 1) }\nfn on_ready() { f(0) }\n",
+    "// @name Recursion\nfn f(n) { f(n + 1) }\nfn on_ready() { f(0) }\n",
   );
   let errors = wait_errors(&fake, 1);
   assert!(errors[0].to_lowercase().contains("stack"), "{errors:?}");
@@ -106,7 +106,7 @@ fn infinite_recursion_is_stopped_at_the_call_depth() {
 fn deep_expressions_are_refused_at_compile_time() {
   let depth = 5_000;
   let code = format!(
-    "// @name Profond\nfn on_ready() {{ {}1{} }}\n",
+    "// @name Deep\nfn on_ready() {{ {}1{} }}\n",
     "(".repeat(depth),
     ")".repeat(depth)
   );
@@ -118,7 +118,7 @@ fn deep_expressions_are_refused_at_compile_time() {
     .unwrap()
     .lifecycle
     .iter()
-    .any(|event| matches!(event, Lifecycle::Failed { reason, .. } if reason.contains("ligne")));
+    .any(|event| matches!(event, Lifecycle::Failed { reason, .. } if reason.contains("line")));
   assert!(failed);
 }
 
@@ -127,7 +127,7 @@ fn a_100_mb_string_is_refused() {
   let mut fake = FakeHost::new("string");
   fake.start(
     "string.rhai",
-    "// @name Chaîne\n\
+    "// @name String\n\
      fn on_ready() { let s = \"\"; s.pad(100000000, \"x\"); }\n\
      fn on_play() { let s = \"xxxxxxxxxx\"; loop { s += s; } }\n",
   );
@@ -149,7 +149,7 @@ fn a_giant_array_is_refused() {
   let mut fake = FakeHost::new("array");
   fake.start(
     "array.rhai",
-    "// @name Tableau\n\
+    "// @name Array\n\
      fn on_ready() { let a = []; a.pad(100000000, 0); }\n\
      fn on_play() { let a = [1]; loop { a = [a, a, a, a]; } }\n\
      fn on_pause() { let a = []; a.pad(20000, 0); }\n",
@@ -165,10 +165,10 @@ fn a_giant_array_is_refused() {
     errors[1].contains("too large") || errors[1].contains("Size"),
     "{errors:?}"
   );
-  // Le troisième échec de suite désactive le plugin.
+  // The third consecutive failure disables the plugin.
   fake.host.dispatch(&PluginEvent::Pause);
-  let reason = wait_disabled(&fake, WAIT).expect("désactivé");
-  assert!(reason.contains("3 échecs"), "{reason}");
+  let reason = wait_disabled(&fake, WAIT).expect("disabled");
+  assert!(reason.contains("3 consecutive failures"), "{reason}");
 }
 
 #[test]
@@ -176,9 +176,9 @@ fn a_giant_map_is_refused() {
   let mut fake = FakeHost::new("map");
   fake.start(
     "map.rhai",
-    "// @name Carte\nfn on_ready() { let m = #{}; let i = 0; loop { m[`k${i}`] = i; i += 1; } }\n",
+    "// @name Map\nfn on_ready() { let m = #{}; let i = 0; loop { m[`k${i}`] = i; i += 1; } }\n",
   );
-  // Selon la vitesse de la machine, la limite de taille ou le budget de temps arrête le script le premier.
+  // Depending on machine speed, the size limit or the time budget stops the script first.
   fake.wait_for(WAIT, |seen| {
     seen
       .lifecycle
@@ -202,14 +202,14 @@ fn a_host_call_that_never_answers_times_out_without_blocking() {
   let mut fake = FakeHost::with("silent", silent, Some(1));
   fake.start(
     "silent.rhai",
-    "// @name Muet\n// @permissions queue\nfn on_play() { queue() }\n",
+    "// @name Silent\n// @permissions queue\nfn on_play() { queue() }\n",
   );
   let started = Instant::now();
   fake.host.dispatch(&PluginEvent::Play);
   assert!(started.elapsed() < Duration::from_millis(250));
   let errors = wait_errors(&fake, 1);
-  assert!(errors[0].contains("n'a pas répondu"), "{errors:?}");
-  // L'attente de l'application n'est pas comptée dans le budget : le plugin reste actif.
+  assert!(errors[0].contains("did not reply"), "{errors:?}");
+  // Waiting for the application is not counted in the budget: the plugin stays active.
   assert!(disabled_reason(&fake).is_none());
 }
 
@@ -232,7 +232,7 @@ fn a_stopped_executor_gives_an_error_at_once() {
     "{:?}",
     started.elapsed()
   );
-  assert!(errors[0].contains("arrêtée"), "{errors:?}");
+  assert!(errors[0].contains("stopped"), "{errors:?}");
 }
 
 #[test]
@@ -254,7 +254,7 @@ fn a_plugin_that_throws_on_every_event_is_disabled_after_three_failures() {
   let mut fake = FakeHost::new("throws");
   fake.start(
     "throws.rhai",
-    "// @name Erreurs\nfn on_play() { throw \"toujours\"; }\n",
+    "// @name Errors\nfn on_play() { throw \"always\"; }\n",
   );
   for _ in 0..2 {
     fake.host.dispatch(&PluginEvent::Play);
@@ -262,9 +262,9 @@ fn a_plugin_that_throws_on_every_event_is_disabled_after_three_failures() {
   assert_eq!(wait_errors(&fake, 2).len(), 2);
   assert!(disabled_reason(&fake).is_none());
   fake.host.dispatch(&PluginEvent::Play);
-  let reason = wait_disabled(&fake, WAIT).expect("désactivé");
+  let reason = wait_disabled(&fake, WAIT).expect("disabled");
   assert!(
-    reason.contains("3 échecs") && reason.contains("toujours"),
+    reason.contains("3 consecutive failures") && reason.contains("always"),
     "{reason}"
   );
 }
@@ -274,7 +274,7 @@ fn a_success_resets_the_failure_count() {
   let mut fake = FakeHost::new("reset");
   fake.start(
     "reset.rhai",
-    "// @name Alterné\nfn on_play() { throw \"non\"; }\nfn on_pause() { 1 }\n",
+    "// @name Alternating\nfn on_play() { throw \"no\"; }\nfn on_pause() { 1 }\n",
   );
   for event in [
     PluginEvent::Play,
@@ -307,10 +307,7 @@ fn files_network_processes_and_sleep_do_not_exist() {
   {
     let mut fake = FakeHost::new(&format!("io{index}"));
     let file = format!("io{index}.rhai");
-    fake.start(
-      &file,
-      &format!("// @name E/S\nfn on_ready() {{ {call} }}\n"),
-    );
+    fake.start(&file, &format!("// @name IO\nfn on_ready() {{ {call} }}\n"));
     let refused = fake.wait_for(WAIT, |seen| {
       seen
         .lifecycle
@@ -329,7 +326,7 @@ fn an_import_never_reads_a_file() {
     "import.rhai",
     "// @name Import\nimport \"../../secret\" as s;\nfn on_ready() { 1 }\n",
   );
-  // Les instructions globales s'exécutent avant chaque appel : l'import échoue, sans lecture de fichier.
+  // Global statements run before each call: the import fails, without reading any file.
   let errors = wait_errors(&fake, 1);
   assert!(errors[0].to_lowercase().contains("module"), "{errors:?}");
 }
@@ -339,22 +336,22 @@ fn a_panic_in_the_engine_disables_the_plugin_without_killing_the_app() {
   let mut fake = FakeHost::new("panic");
   fake.start(
     "panic.rhai",
-    "// @name Panique\nfn on_ready() { __test_panic() }\n",
+    "// @name Panic\nfn on_ready() { __test_panic() }\n",
   );
-  let reason = wait_disabled(&fake, WAIT).expect("désactivé");
-  assert!(reason.contains("panique"), "{reason}");
-  // L'hôte continue de servir les autres plugins.
+  let reason = wait_disabled(&fake, WAIT).expect("disabled");
+  assert!(reason.contains("panic"), "{reason}");
+  // The host keeps serving the other plugins.
   fake.start(
     "after.rhai",
-    "// @name Après\n// @permissions notify\nfn on_ready() { notify(\"vivant\") }\n",
+    "// @name After\n// @permissions notify\nfn on_ready() { notify(\"alive\") }\n",
   );
-  assert!(fake.wait_notification("vivant"));
+  assert!(fake.wait_notification("alive"));
 }
 
 #[test]
 fn a_disabled_plugin_receives_nothing_more() {
   let mut fake = FakeHost::new("after-disable");
-  fake.start("dead.rhai", "// @name Mort\nfn on_ready() { loop {} }\n");
+  fake.start("dead.rhai", "// @name Dead\nfn on_ready() { loop {} }\n");
   assert!(wait_disabled(&fake, WAIT).is_some());
   fake.host.forget("dead.rhai");
   assert!(!fake.host.is_active());
@@ -366,13 +363,13 @@ fn deactivation_interrupts_a_running_call() {
   let mut fake = FakeHost::new("interrupt");
   fake.start(
     "slow.rhai",
-    "// @name Lent\n// @permissions notify\nfn on_play() { loop {} }\nfn stop() { notify(\"arrêté\") }\n",
+    "// @name Slow\n// @permissions notify\nfn on_play() { loop {} }\nfn stop() { notify(\"stopped\") }\n",
   );
   fake.host.dispatch(&PluginEvent::Play);
   std::thread::sleep(Duration::from_millis(50));
   let started = Instant::now();
   fake.host.deactivate("slow.rhai");
   assert!(started.elapsed() < Duration::from_millis(100));
-  assert!(fake.wait_notification("arrêté"));
+  assert!(fake.wait_notification("stopped"));
   assert!(disabled_reason(&fake).is_none());
 }

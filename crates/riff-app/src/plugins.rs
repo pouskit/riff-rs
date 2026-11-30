@@ -1,4 +1,4 @@
-//! Pont entre les plugins Rhai (`riff-plugins`) et le lecteur : événements, mélange, réponses aux demandes.
+//! Bridge between the Rhai plugins (`riff-plugins`) and the player: events, shuffle, replies to requests.
 
 use crate::app::{App, Effect};
 use crate::user_data::Track;
@@ -16,46 +16,46 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use tokio::sync::mpsc;
 
-/// Attente d'un tirage de plugin avant de revenir au mélange de Riff.
+/// Wait for a plugin pick before falling back to Riff's shuffle.
 pub const PICK_WAIT: Duration = PICK_BUDGET.saturating_add(Duration::from_millis(500));
 
-/// Tirage demandé à un plugin, en attente de sa réponse.
+/// Pick requested from a plugin, waiting for its reply.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct PendingPick {
   pub id: u64,
   pub crossfade: Option<u32>,
 }
 
-/// État des plugins vu par l'application.
+/// Plugin state as seen by the application.
 #[derive(Debug, Clone, Default)]
 pub struct PluginsState {
-  /// Un plugin au moins est actif : sans lui, aucun événement n'est construit.
+  /// At least one plugin is active: without it, no event is built.
   pub active: bool,
-  /// Un plugin actif propose le prochain titre en mélange.
+  /// An active plugin suggests the next track in shuffle.
   pub picks: bool,
   pub pending_pick: Option<PendingPick>,
-  /// Nom affiché de chaque plugin actif, pour ses notifications.
+  /// Display name of each active plugin, for its notifications.
   pub names: HashMap<String, String>,
-  /// Dernière erreur de chaque plugin.
+  /// Last error of each plugin.
   pub errors: HashMap<String, String>,
   pub consent: Consent,
-  /// Contenu du dossier des plugins, lu à l'ouverture de la catégorie.
+  /// Contents of the plugins folder, read when the category opens.
   pub entries: Vec<PluginEntry>,
   last_token: u64,
   last_playing: bool,
 }
 
-/// Messages des plugins.
+/// Plugin messages.
 #[derive(Debug, Clone)]
 pub enum PluginMessage {
-  /// Demande ou changement d'état venu d'un fil de plugin.
+  /// Request or state change coming from a plugin thread.
   Outgoing(Outgoing),
-  /// Réponse de `shuffle_pick`, ou délai dépassé.
+  /// Reply to `shuffle_pick`, or timed out.
   Picked(u64, PickResult),
-  /// Relit le dossier des plugins.
+  /// Rereads the plugins folder.
   Scan,
   Scanned(Box<Scan>),
-  /// Activation (après lecture des permissions affichées) ou désactivation.
+  /// Activation (after reading the displayed permissions) or deactivation.
   Toggle(String, bool),
   Loaded(Result<Box<PluginSource>, String>),
   Remove(String),
@@ -65,13 +65,13 @@ pub enum PluginMessage {
   OpenFolder,
 }
 
-/// Réponse de l'application à une demande de plugin.
+/// Application reply to a plugin request.
 #[derive(Debug, Clone, PartialEq)]
 pub enum PluginAnswer {
   Now(HostResponse, Vec<Effect>),
-  /// Rien à répondre (notification, journal), seulement des effets.
+  /// Nothing to reply (notification, log), effects only.
   Silent(Vec<Effect>),
-  /// Recherche par le core, hors du fil d'interface.
+  /// Search by the core, off the UI thread.
   Search {
     query: String,
     limit: u32,
@@ -90,7 +90,7 @@ fn toast_kind(kind: NotifyKind) -> ToastKind {
 }
 
 impl App {
-  /// Piste vue par un plugin : champs autorisés seulement, plateforme renseignée.
+  /// Track seen by a plugin: allowed fields only, platform filled in.
   #[must_use]
   pub fn plugin_track(&self, track: &Track) -> Value {
     let mut value = serde_json::to_value(track).unwrap_or(Value::Null);
@@ -116,8 +116,8 @@ impl App {
     }
   }
 
-  /// Événements à transmettre depuis le dernier appel : changement de titre, lecture, pause.
-  /// Sans plugin actif, ne construit rien.
+  /// Events to forward since the last call: track change, play, pause.
+  /// Without an active plugin, builds nothing.
   pub fn plugin_events(&mut self) -> Vec<PluginEvent> {
     if !self.plugins.active {
       return Vec::new();
@@ -144,7 +144,7 @@ impl App {
     events
   }
 
-  /// `shuffle.setProvider` : en mélange, le prochain titre est demandé au plugin.
+  /// `shuffle.setProvider`: in shuffle, the next track is requested from the plugin.
   pub(crate) fn plugin_pick(&mut self, crossfade: Option<u32>) -> Option<Vec<Effect>> {
     if !self.plugins.picks || !self.player.shuffle_applies() {
       return None;
@@ -160,7 +160,7 @@ impl App {
     Some(vec![Effect::PluginPick { id, ctx }])
   }
 
-  /// Réponse d'un tirage. Piste absente de la file, `()`, erreur ou délai : mélange de Riff.
+  /// Reply to a pick. Track missing from the queue, `()`, error or timeout: Riff's shuffle.
   pub(crate) fn plugin_picked(&mut self, id: u64, result: PickResult) -> Vec<Effect> {
     if self.plugins.pending_pick.map(|pending| pending.id) != Some(id) {
       return Vec::new();
@@ -169,10 +169,10 @@ impl App {
       return Vec::new();
     };
     if let Err(reason) = &result {
-      tracing::warn!(reason = %riff_core::logging::redact(reason), "tirage du plugin refusé");
+      tracing::warn!(reason = %riff_core::logging::redact(reason), "plugin pick rejected");
     }
     let platform = self.data.platform.clone();
-    // Dans un jam, la file est commune : les titres bloqués y sont joués.
+    // In a jam, the queue is shared: blocked tracks are played there.
     let in_jam = self.jam.is_some();
     let index = result
       .ok()
@@ -195,9 +195,9 @@ impl App {
     self.apply_next(step, pending.crossfade)
   }
 
-  /// `queue.append` : ajoute les pistes absentes de la file, renvoie celles ajoutées.
+  /// `queue.append`: adds the tracks missing from the queue, returns those added.
   fn plugin_append(&mut self, tracks: &[Value]) -> Value {
-    // Pendant un jam, la file est celle de l'hôte : un plugin n'y ajoute rien.
+    // During a jam, the queue is the host's: a plugin adds nothing to it.
     if self.jam.is_some() {
       return Value::Array(Vec::new());
     }
@@ -230,7 +230,7 @@ impl App {
       .unwrap_or_else(|| file.to_string())
   }
 
-  /// Répond à une demande d'un plugin.
+  /// Replies to a plugin request.
   pub fn answer_plugin(&mut self, plugin: &str, request: &HostRequest) -> PluginAnswer {
     let value = match request {
       HostRequest::Track => self
@@ -275,7 +275,7 @@ impl App {
     PluginAnswer::Now(HostResponse::Value(value), Vec::new())
   }
 
-  /// Changement d'état d'un plugin.
+  /// State change of a plugin.
   pub(crate) fn plugin_lifecycle(&mut self, event: &Lifecycle) -> Vec<Effect> {
     match event {
       Lifecycle::Started { file } => {
@@ -323,7 +323,7 @@ impl App {
     self.update(crate::app::Message::ShowToast(text, kind, None))
   }
 
-  /// Plugins consentis et pas encore actifs : activés (lancement, ou après une relecture).
+  /// Consented plugins not yet active: activated (launch, or after a reread).
   fn activate_granted(&mut self, granted: Vec<PluginSource>) -> Vec<Effect> {
     let names = &mut self.plugins.names;
     granted
@@ -338,7 +338,7 @@ impl App {
       .collect()
   }
 
-  /// Messages des plugins (les demandes sont traitées par `Program`, qui a l'hôte).
+  /// Plugin messages (requests are handled by `Program`, which has the host).
   pub fn update_plugins(&mut self, message: PluginMessage) -> Vec<Effect> {
     match message {
       PluginMessage::Picked(id, result) => self.plugin_picked(id, result),
@@ -364,7 +364,7 @@ impl App {
         ]
       }
       PluginMessage::Loaded(Ok(source)) => {
-        // Le consentement porte sur la source lue maintenant : celle qui sera exécutée.
+        // Consent applies to the source read now: the one that will be executed.
         self.plugins.consent.grant(&source);
         self.plugins.errors.remove(&source.file);
         let mut effects = vec![self.save_consent()];
@@ -410,7 +410,7 @@ impl App {
             effects
           }
           PluginAnswer::Silent(effects) => effects,
-          // Sans `Program` (tests), la recherche n'a pas de core : réponse vide.
+          // Without `Program` (tests), search has no core: empty reply.
           PluginAnswer::Search { .. } | PluginAnswer::Vibe(_) => {
             call.reply(HostResponse::Value(Value::Array(Vec::new())));
             Vec::new()
@@ -421,13 +421,13 @@ impl App {
   }
 }
 
-/// Dossier des plugins natifs (`<données>/plugins`).
+/// Native plugins folder (`<data>/plugins`).
 #[must_use]
 pub fn plugins_dir() -> std::path::PathBuf {
   riff_core::paths::plugins_dir()
 }
 
-/// États des plugins : jamais exposés aux scripts.
+/// Plugin states: never exposed to scripts.
 #[must_use]
 pub fn state_dir() -> std::path::PathBuf {
   plugins_dir().join("state")
@@ -438,13 +438,13 @@ pub fn consent_path() -> std::path::PathBuf {
   plugins_dir().join(riff_plugins::consent::CONSENT_FILE)
 }
 
-/// Messages des fils de plugin, consommés une seule fois par l'abonnement. Aucun fil de relais :
-/// le canal est asynchrone, lu par l'exécuteur d'iced.
+/// Plugin thread messages, consumed once by the subscription. No relay thread:
+/// the channel is asynchronous, read by the iced executor.
 #[derive(Clone)]
 pub struct PluginInbox(Arc<Mutex<Option<mpsc::UnboundedReceiver<Outgoing>>>>);
 
 impl PluginInbox {
-  /// Destination à donner à [`riff_plugins::PluginHost::with_sink`], et la boîte qui la lit.
+  /// Destination to give to [`riff_plugins::PluginHost::with_sink`], and the box that reads it.
   #[must_use]
   pub fn new() -> (riff_plugins::api::Sink, Self) {
     let (sender, receiver) = mpsc::unbounded_channel();
@@ -475,12 +475,12 @@ fn inbox_stream(inbox: &PluginInbox) -> BoxStream<'static, crate::app::Message> 
   }
 }
 
-/// Abonnement aux messages des plugins.
+/// Subscription to plugin messages.
 pub fn subscription(inbox: PluginInbox) -> iced::Subscription<crate::app::Message> {
   iced::Subscription::run_with(inbox, inbox_stream)
 }
 
-/// Pistes d'une réponse du core (`{ success, tracks }`).
+/// Tracks of a core reply (`{ success, tracks }`).
 #[must_use]
 pub fn tracks_of_reply(body: &Value) -> Value {
   match body.get("tracks") {
@@ -503,7 +503,7 @@ mod tests {
   fn track(id: &str, artist: &str) -> Track {
     Track {
       id: Some(id.to_string()),
-      title: Some(format!("Titre {id}")),
+      title: Some(format!("Track {id}")),
       artist: Some(artist.to_string()),
       duration: Some(200.0),
       platform: Some("youtube".to_string()),
@@ -547,7 +547,7 @@ mod tests {
   fn ask_pick(app: &mut App) -> u64 {
     let effects = app.update(Message::Player(PlayerMessage::Next));
     let Some(Effect::PluginPick { id, ctx }) = effects.first() else {
-      panic!("attendu : tirage du plugin, {effects:?}");
+      panic!("expected: plugin pick, {effects:?}");
     };
     assert_eq!(ctx["queue"].as_array().unwrap().len(), 4);
     assert_eq!(ctx["current"]["id"], "a");
@@ -559,11 +559,11 @@ mod tests {
   fn next_in_shuffle_asks_the_plugin_and_plays_its_pick() {
     let mut app = app();
     let id = ask_pick(&mut app);
-    assert_eq!(current(&app), "a", "rien ne change avant la réponse");
+    assert_eq!(current(&app), "a", "nothing changes before the reply");
     let effects = app.update(Message::Plugin(PluginMessage::Picked(
       id,
       Ok(Some(
-        json!({ "id": "c", "platform": "youtube", "title": "Titre c" }),
+        json!({ "id": "c", "platform": "youtube", "title": "Track c" }),
       )),
     )));
     assert_eq!(current(&app), "c");
@@ -586,7 +586,7 @@ mod tests {
 
   #[test]
   fn an_error_or_a_timeout_falls_back_to_the_random_shuffle() {
-    for reason in ["shuffle_pick : raté", "délai dépassé"] {
+    for reason in ["shuffle_pick: failed", "timed out"] {
       let mut app = app();
       let id = ask_pick(&mut app);
       app.update(Message::Plugin(PluginMessage::Picked(
@@ -649,9 +649,9 @@ mod tests {
     let answer = app.answer_plugin(
       "p.rhai",
       &HostRequest::QueueAppend(vec![
-        json!({ "id": "b", "title": "Déjà là", "platform": "youtube" }),
-        json!({ "id": "e", "title": "Nouveau", "platform": "youtube" }),
-        json!({ "id": "e", "title": "Nouveau bis", "platform": "youtube" }),
+        json!({ "id": "b", "title": "Already there", "platform": "youtube" }),
+        json!({ "id": "e", "title": "New", "platform": "youtube" }),
+        json!({ "id": "e", "title": "New again", "platform": "youtube" }),
       ]),
     );
     let PluginAnswer::Now(HostResponse::Value(added), _) = answer else {
@@ -775,7 +775,7 @@ mod tests {
       &mut app,
       PluginMessage::Imported(vec![
         Ok("good.rhai".into()),
-        Err("nom de fichier invalide : évil.rhai".into()),
+        Err("invalid file name: évil.rhai".into()),
       ]),
     );
     assert_eq!(effects[0], Effect::ScanPlugins);
@@ -790,11 +790,11 @@ mod tests {
     app.plugins.consent.grant(&source);
     let effects = app.plugin_lifecycle(&Lifecycle::Disabled {
       file: "p.rhai".into(),
-      reason: "3 échecs".into(),
+      reason: "3 failures".into(),
     });
     assert!(
       matches!(&effects[0], Effect::SavePluginConsent(consent) if consent.enabled.is_empty())
     );
-    assert_eq!(app.plugins.errors["p.rhai"], "3 échecs");
+    assert_eq!(app.plugins.errors["p.rhai"], "3 failures");
   }
 }

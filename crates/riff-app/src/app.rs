@@ -2621,9 +2621,9 @@ impl Program {
           Ok(Ok(Reply::Json { body, .. })) => {
             riff_plugins::HostResponse::Value(crate::plugins::tracks_of_reply(&body))
           }
-          Ok(Ok(other)) => riff_plugins::HostResponse::Error(format!("réponse {}", other.status())),
+          Ok(Ok(other)) => riff_plugins::HostResponse::Error(format!("HTTP {}", other.status())),
           Ok(Err(err)) => riff_plugins::HostResponse::Error(err.to_string()),
-          Err(_) => riff_plugins::HostResponse::Error("délai dépassé".to_string()),
+          Err(_) => riff_plugins::HostResponse::Error("timed out".to_string()),
         };
         call.reply(response);
         Message::NoOp
@@ -2632,7 +2632,7 @@ impl Program {
     Task::batch(tasks)
   }
 
-  /// Lance la tâche réseau d'un jam et range son lien. Une session précédente encore présente est annulée.
+  /// Starts a jam's network task and stores its link. A previous session still present is cancelled.
   fn launch_jam(
     &mut self,
     link: crate::jam::JamLink,
@@ -2676,7 +2676,7 @@ impl Program {
     Task::batch(std::iter::once(task).chain(toasts))
   }
 
-  /// Effets qui touchent à l'état de `Program`, puis les autres.
+  /// Effects that touch `Program` state, then the others.
   fn run_effect(&mut self, effect: Effect) -> Task<Message> {
     match effect {
       Effect::ActivatePlugin(source) => {
@@ -2699,7 +2699,7 @@ impl Program {
           let result = tokio::task::spawn_blocking(move || {
             answer
               .recv_timeout(crate::plugins::PICK_WAIT)
-              .unwrap_or_else(|_| Err("délai dépassé".to_string()))
+              .unwrap_or_else(|_| Err("timed out".to_string()))
           })
           .await
           .unwrap_or_else(|err| Err(err.to_string()));
@@ -2707,7 +2707,7 @@ impl Program {
         }),
         None => Task::done(Message::Plugin(PluginMessage::Picked(
           id,
-          Err("aucun plugin disponible".to_string()),
+          Err("no plugin available".to_string()),
         ))),
       },
       Effect::JamHost {

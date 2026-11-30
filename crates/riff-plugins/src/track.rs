@@ -1,4 +1,4 @@
-//! Pistes échangées avec un plugin : champs autorisés seulement, sans chemin local ni URL arbitraire.
+//! Tracks exchanged with a plugin: allowed fields only, no local path or arbitrary URL.
 
 use crate::manifest::clean_text;
 use serde_json::{Map, Value};
@@ -18,8 +18,8 @@ fn text(value: Option<&Value>, max: usize) -> Option<String> {
   Some(clean_text(&raw, max)).filter(|text| !text.is_empty())
 }
 
-/// Copie d'une piste réduite aux champs connus : `id`, `title`, `artist`, `album`, `duration`, `platform`,
-/// `url` et `thumbnail` en `https://` seulement. Un identifiant qui ressemble à un chemin est retiré.
+/// Copy of a track reduced to known fields: `id`, `title`, `artist`, `album`, `duration`, `platform`,
+/// `url` and `thumbnail` as `https://` only. An identifier that looks like a path is removed.
 #[must_use]
 pub fn sanitize(value: &Value) -> Option<Value> {
   let source = value.as_object()?;
@@ -52,7 +52,7 @@ pub fn sanitize(value: &Value) -> Option<Value> {
   Some(Value::Object(out))
 }
 
-/// Piste proposée par un plugin : nettoyée, avec un titre et un identifiant ou une URL.
+/// Track proposed by a plugin: sanitized, with a title and an identifier or URL.
 #[must_use]
 pub fn incoming(value: &Value) -> Option<Value> {
   let track = sanitize(value)?;
@@ -61,7 +61,7 @@ pub fn incoming(value: &Value) -> Option<Value> {
   (has_title && has_key).then_some(track)
 }
 
-/// `getTrackCanonicalId` : plateforme, puis identifiant, URL, ou titre, artiste et durée.
+/// `getTrackCanonicalId`: platform, then identifier, URL, or title, artist and duration.
 #[must_use]
 pub fn canonical_id(track: &Value) -> String {
   let field = |key: &str| {
@@ -151,7 +151,7 @@ mod tests {
   #[test]
   fn same_track_follows_the_canonical_id() {
     let a = json!({ "platform": "youtube", "id": "1", "title": "A" });
-    let b = json!({ "platform": "youtube", "id": "1", "title": "Autre titre" });
+    let b = json!({ "platform": "youtube", "id": "1", "title": "Other title" });
     let c = json!({ "platform": "soundcloud", "id": "1" });
     assert!(same_track(&a, &b));
     assert!(!same_track(&a, &c));

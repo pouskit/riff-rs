@@ -1,4 +1,4 @@
-//! Plugins actifs : un fil par plugin, événements sans blocage, `shuffle_pick`.
+//! Active plugins: one thread per plugin, non-blocking events, `shuffle_pick`.
 
 use crate::api::{Outgoing, PickResult, PluginEvent, Sink};
 use crate::manifest::PluginSource;
@@ -15,7 +15,7 @@ struct Running {
   spawned: Spawned,
 }
 
-/// Hôte des plugins. Sans plugin actif : aucun fil, aucune allocation par événement.
+/// Plugin host. With no active plugin: no thread, no allocation per event.
 pub struct PluginHost {
   plugins: Vec<Running>,
   out: Sink,
@@ -35,7 +35,7 @@ impl std::fmt::Debug for PluginHost {
   }
 }
 
-/// Mélange de 64 bits (splitmix64) : graines distinctes par plugin.
+/// 64-bit mixing (splitmix64): distinct seeds per plugin.
 const fn mix(mut x: u64) -> u64 {
   x = x.wrapping_add(0x9E37_79B9_7F4A_7C15);
   x = (x ^ (x >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
@@ -50,8 +50,8 @@ fn file_seed(file: &str) -> u64 {
 }
 
 impl PluginHost {
-  /// Crée l'hôte et le canal par lequel les plugins parlent à l'application.
-  /// `state_dir` reçoit les états (`<fichier>.json`) ; les plugins n'en voient jamais le chemin.
+  /// Creates the host and the channel through which plugins talk to the application.
+  /// `state_dir` holds the states (`<file>.json`); plugins never see its path.
   #[must_use]
   pub fn new(state_dir: PathBuf) -> (Self, Receiver<Outgoing>) {
     let (out, incoming) = mpsc::channel();
@@ -59,7 +59,7 @@ impl PluginHost {
     (Self::with_sink(state_dir, sink), incoming)
   }
 
-  /// Comme [`PluginHost::new`], avec une destination fournie par l'application (canal asynchrone).
+  /// Like [`PluginHost::new`], with a destination provided by the application (async channel).
   #[must_use]
   pub fn with_sink(state_dir: PathBuf, out: Sink) -> Self {
     Self {
@@ -70,14 +70,14 @@ impl PluginHost {
     }
   }
 
-  /// Graine fixe de `random()`, pour des tests reproductibles.
+  /// Fixed seed for `random()`, for reproducible tests.
   #[must_use]
   pub const fn with_seed(mut self, seed: u64) -> Self {
     self.seed = Some(seed);
     self
   }
 
-  /// Un plugin au moins est actif.
+  /// At least one plugin is active.
   #[inline]
   #[must_use]
   pub const fn is_active(&self) -> bool {
@@ -89,16 +89,16 @@ impl PluginHost {
     self.plugins.iter().any(|plugin| plugin.file == file)
   }
 
-  /// Fichiers des plugins actifs.
+  /// Files of the active plugins.
   pub fn running(&self) -> impl Iterator<Item = &str> {
     self.plugins.iter().map(|plugin| plugin.file.as_str())
   }
 
-  /// Active un plugin : son fil compile la source puis appelle `on_ready`. Le résultat arrive en
-  /// [`crate::Lifecycle`]. Un plugin du même nom déjà actif est d'abord arrêté.
+  /// Activates a plugin: its thread compiles the source then calls `on_ready`. The result arrives as a
+  /// [`crate::Lifecycle`]. An already active plugin with the same name is stopped first.
   ///
   /// # Errors
-  /// Le fil n'a pas pu être créé.
+  /// The thread could not be created.
   pub fn activate(&mut self, source: PluginSource) -> Result<(), String> {
     self.deactivate(&source.file);
     let seed = mix(
@@ -110,28 +110,28 @@ impl PluginHost {
     );
     let file = source.file.clone();
     let spawned = runtime::spawn(source, self.state_dir.clone(), self.out.clone(), seed)
-      .map_err(|err| format!("fil du plugin non créé : {err}"))?;
+      .map_err(|err| format!("plugin thread not created: {err}"))?;
     self.plugins.push(Running { file, spawned });
     Ok(())
   }
 
-  /// Désactive un plugin : l'appel en cours est interrompu, `stop()` est appelé puis le moteur est détruit,
-  /// sur son fil. Ne bloque pas.
+  /// Deactivates a plugin: the running call is interrupted, `stop()` is called, then the engine is destroyed,
+  /// on its thread. Does not block.
   pub fn deactivate(&mut self, file: &str) {
     if let Some(index) = self.plugins.iter().position(|plugin| plugin.file == file) {
       let running = self.plugins.swap_remove(index);
       running.spawned.cancel.store(true, Ordering::Release);
-      // Le canal se ferme ici : le fil appelle `stop()` et s'arrête.
+      // The channel closes here: the thread calls `stop()` and exits.
       drop(running);
     }
   }
 
-  /// Oublie un plugin dont le fil s'est déjà arrêté (désactivation automatique, échec de compilation).
+  /// Forgets a plugin whose thread has already stopped (automatic deactivation, compile failure).
   pub fn forget(&mut self, file: &str) {
     self.plugins.retain(|plugin| plugin.file != file);
   }
 
-  /// Transmet un événement aux plugins actifs, sans attendre. Un plugin occupé perd l'événement.
+  /// Forwards an event to the active plugins, without waiting. A busy plugin loses the event.
   #[inline]
   pub fn dispatch(&self, event: &PluginEvent) {
     for plugin in &self.plugins {
@@ -142,7 +142,7 @@ impl PluginHost {
     }
   }
 
-  /// Un plugin actif propose le prochain titre en mélange.
+  /// An active plugin suggests the next track in shuffle.
   #[must_use]
   pub fn picks(&self) -> bool {
     self
@@ -151,7 +151,7 @@ impl PluginHost {
       .any(|plugin| plugin.spawned.picks.load(Ordering::Acquire))
   }
 
-  /// Demande `shuffle_pick(ctx)` au premier plugin qui le propose. `None` : aucun, ou plugin occupé.
+  /// Asks the first plugin that offers it for `shuffle_pick(ctx)`. `None`: none, or plugin busy.
   #[must_use]
   pub fn shuffle_pick(&self, ctx: Value) -> Option<Receiver<PickResult>> {
     let plugin = self

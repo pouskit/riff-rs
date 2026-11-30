@@ -1,4 +1,4 @@
-//! Faux hôte pour les tests : répond aux demandes des plugins et garde tout ce qu'ils envoient.
+//! Fake host for tests: answers plugin requests and keeps everything they send.
 
 use crate::api::{HostRequest, HostResponse, Lifecycle, Outgoing};
 use crate::host::PluginHost;
@@ -12,15 +12,15 @@ use std::time::{Duration, Instant};
 
 pub type Responder = Arc<dyn Fn(&HostRequest) -> Option<HostResponse> + Send + Sync>;
 
-/// Ce que le faux hôte a reçu.
+/// What the fake host received.
 #[derive(Default)]
 pub struct Seen {
   pub requests: Vec<(String, HostRequest)>,
   pub lifecycle: Vec<Lifecycle>,
 }
 
-/// Dossier d'état d'un faux hôte. Un fil de plugin peut encore enregistrer son état après la fin du test et
-/// recréer le dossier : on le vide plusieurs fois avant de laisser `TempDir` faire la suppression finale.
+/// State folder of a fake host. A plugin thread may still save its state after the test ends and
+/// recreate the folder: it is emptied several times before letting `TempDir` do the final removal.
 pub struct StateDir(TempDir);
 
 impl std::ops::Deref for StateDir {
@@ -46,17 +46,19 @@ pub struct FakeHost {
   pub state_dir: StateDir,
 }
 
-/// Réponses par défaut : une file de trois pistes, lecture en cours.
+/// Default replies: a queue of three tracks, playing.
 pub fn default_answer(request: &HostRequest) -> Option<HostResponse> {
   let value = match request {
-    HostRequest::Track => json!({ "id": "1", "title": "Un", "artist": "A", "platform": "youtube" }),
+    HostRequest::Track => {
+      json!({ "id": "1", "title": "One", "artist": "A", "platform": "youtube" })
+    }
     HostRequest::IsPlaying | HostRequest::ShuffleOn => json!(true),
     HostRequest::Queue | HostRequest::Favorites | HostRequest::History => sample_queue(),
     HostRequest::QueueIndex => json!(0),
     HostRequest::QueueContext => json!("playlist"),
     HostRequest::QueueAppend(tracks) => Value::Array(tracks.clone()),
     HostRequest::Search { .. } | HostRequest::Vibe(_) => {
-      json!([{ "id": "s1", "title": "Trouvé", "artist": "B", "platform": "youtube" }])
+      json!([{ "id": "s1", "title": "Found", "artist": "B", "platform": "youtube" }])
     }
     HostRequest::Notify { .. } | HostRequest::Log(_) => return None,
   };
@@ -65,9 +67,9 @@ pub fn default_answer(request: &HostRequest) -> Option<HostResponse> {
 
 pub fn sample_queue() -> Value {
   json!([
-    { "id": "1", "title": "Un", "artist": "A", "platform": "youtube" },
-    { "id": "2", "title": "Deux", "artist": "B", "platform": "youtube" },
-    { "id": "3", "title": "Trois", "artist": "C", "platform": "youtube" }
+    { "id": "1", "title": "One", "artist": "A", "platform": "youtube" },
+    { "id": "2", "title": "Two", "artist": "B", "platform": "youtube" },
+    { "id": "3", "title": "Three", "artist": "C", "platform": "youtube" }
   ])
 }
 
@@ -100,7 +102,7 @@ impl FakeHost {
     }
   }
 
-  /// Attend une condition sur ce qui a été reçu.
+  /// Waits for a condition on what was received.
   pub fn wait_for(&self, timeout: Duration, check: impl Fn(&Seen) -> bool) -> bool {
     let end = Instant::now() + timeout;
     while Instant::now() < end {
@@ -123,7 +125,7 @@ impl FakeHost {
           )
       })
     });
-    assert!(started, "le plugin {file} n'a pas démarré");
+    assert!(started, "plugin {file} did not start");
   }
 
   pub fn notifications(&self) -> Vec<String> {
@@ -163,12 +165,12 @@ impl FakeHost {
   }
 }
 
-/// Réponse spéciale : la demande est abandonnée sans réponse, comme par un exécuteur arrêté.
+/// Special reply: the request is dropped without a reply, as by a stopped executor.
 pub const DROP: &str = "__drop__";
 
 fn spawn_responder(incoming: Receiver<Outgoing>, responder: Responder, seen: Arc<Mutex<Seen>>) {
   thread::spawn(move || {
-    // Demandes sans réponse : gardées, le plugin attend jusqu'à son échéance.
+    // Requests without a reply: kept, the plugin waits until its deadline.
     let mut pending = Vec::new();
     while let Ok(message) = incoming.recv() {
       match message {

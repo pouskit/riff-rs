@@ -555,7 +555,7 @@ mod tests {
     let plugin = EditorTarget::Plugin("a.rhai".into());
     assert_eq!(check(&plugin, "// @name A\nfn on_ready() {}\n"), None);
     let err = check(&plugin, "// @name A\nfn on_ready( {\n").unwrap();
-    assert!(err.contains("ligne 2"), "{err}");
+    assert!(err.contains("line 2"), "{err}");
     assert!(check(&plugin, "fn x() {}").unwrap().contains("@name"));
     let theme = EditorTarget::Theme("nuit".into());
     assert_eq!(

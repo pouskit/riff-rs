@@ -1,4 +1,4 @@
-//! Dossier des plugins : liste, import par copie, suppression, exemple du premier lancement.
+//! Plugins folder: listing, import by copy, removal, first-launch example.
 
 use crate::consent::{CONSENT_FILE, Consent, ConsentState};
 use crate::manifest::{self, MAX_SOURCE_BYTES, Manifest, PluginSource};
@@ -6,20 +6,20 @@ use crate::runtime::state_path;
 use std::fs;
 use std::path::Path;
 
-/// Plugin d'exemple copié au premier lancement, comme `example-hello.js` dans Riff.
+/// Example plugin copied at first launch, like `example-hello.js` in Riff.
 pub const HELLO_FILE: &str = "hello.rhai";
 pub const HELLO_SOURCE: &str = include_str!("../../../docs/plugins/examples/hello.rhai");
 
-/// Entrée de la liste des plugins.
+/// Entry of the plugin list.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum PluginKind {
   Native {
     manifest: Manifest,
     consent: ConsentState,
   },
-  /// `.rhai` refusé : nom, taille, encodage ou en-tête.
+  /// `.rhai` rejected: name, size, encoding or header.
   Invalid(String),
-  /// Plugin JavaScript de Riff : jamais exécuté.
+  /// Riff JavaScript plugin: never executed.
   Incompatible,
 }
 
@@ -29,16 +29,16 @@ pub struct PluginEntry {
   pub kind: PluginKind,
 }
 
-/// Résultat d'une lecture du dossier.
+/// Result of a folder read.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Scan {
   pub entries: Vec<PluginEntry>,
   pub consent: Consent,
-  /// Plugins consentis avec leur source actuelle : à activer.
+  /// Plugins consented with their current source: to activate.
   pub granted: Vec<PluginSource>,
 }
 
-/// Premier lancement (pas de fichier de consentement) : écrit l'exemple `hello.rhai`, désactivé.
+/// First launch (no consent file): writes the `hello.rhai` example, disabled.
 fn first_launch(dir: &Path) {
   let consent = dir.join(CONSENT_FILE);
   if consent.exists() {
@@ -52,7 +52,7 @@ fn first_launch(dir: &Path) {
   let _ = Consent::default().save(&consent);
 }
 
-/// Lit le dossier des plugins : `.rhai` validés, `.js` incompatibles, le reste ignoré.
+/// Reads the plugins folder: valid `.rhai`, incompatible `.js`, the rest ignored.
 #[must_use]
 pub fn scan(dir: &Path) -> Scan {
   first_launch(dir);
@@ -102,25 +102,25 @@ pub fn scan(dir: &Path) -> Scan {
   scan
 }
 
-/// Copie un fichier choisi par l'utilisateur dans le dossier des plugins, après validation.
-/// Un plugin importé n'est jamais activé : l'utilisateur lit ses permissions d'abord.
+/// Copies a user-chosen file into the plugins folder, after validation.
+/// An imported plugin is never enabled: the user reads its permissions first.
 ///
 /// # Errors
-/// Nom, taille, lien symbolique, encodage, en-tête ou écriture refusés, avec la raison.
+/// Name, size, symbolic link, encoding, header or write rejected, with the reason.
 pub fn import(dir: &Path, source_path: &Path) -> Result<String, String> {
   let file = source_path
     .file_name()
     .and_then(|name| name.to_str())
-    .ok_or_else(|| "nom de fichier illisible".to_string())?
+    .ok_or_else(|| "unreadable file name".to_string())?
     .to_string();
   manifest::validate_file_name(&file).map_err(|err| err.to_string())?;
   let meta = fs::symlink_metadata(source_path).map_err(|err| err.to_string())?;
   if meta.file_type().is_symlink() {
-    return Err(format!("lien symbolique refusé : {file}"));
+    return Err(format!("symbolic link rejected: {file}"));
   }
   if meta.len() > MAX_SOURCE_BYTES {
     return Err(format!(
-      "fichier trop gros : {} octets (maximum {MAX_SOURCE_BYTES})",
+      "file too large: {} bytes (maximum {MAX_SOURCE_BYTES})",
       meta.len()
     ));
   }
@@ -131,15 +131,15 @@ pub fn import(dir: &Path, source_path: &Path) -> Result<String, String> {
   Ok(file)
 }
 
-/// Supprime un plugin et son état.
+/// Removes a plugin and its state.
 ///
 /// # Errors
-/// Nom invalide ou suppression impossible.
+/// Invalid name or removal failed.
 pub fn remove(dir: &Path, state_dir: &Path, file: &str) -> Result<(), String> {
   let lower = file.to_ascii_lowercase();
   if lower.ends_with(".js") {
     if file.contains(['/', '\\']) || file.contains("..") {
-      return Err(format!("nom de fichier invalide : {file}"));
+      return Err(format!("invalid file name: {file}"));
     }
   } else {
     manifest::validate_file_name(file).map_err(|err| err.to_string())?;
@@ -166,7 +166,7 @@ mod tests {
     ));
     assert!(scan.granted.is_empty());
     fs::remove_file(dir.join(HELLO_FILE)).unwrap();
-    assert!(super::scan(&dir).entries.is_empty(), "pas réécrit");
+    assert!(super::scan(&dir).entries.is_empty(), "not rewritten");
   }
 
   #[test]
@@ -176,7 +176,7 @@ mod tests {
     fs::write(dir.join("old.js"), "riff.on('x')").unwrap();
     fs::write(dir.join("bad.rhai"), "fn x() {}").unwrap();
     fs::write(dir.join("ok.rhai"), "// @name Ok\n").unwrap();
-    fs::write(dir.join("notes.txt"), "rien").unwrap();
+    fs::write(dir.join("notes.txt"), "nothing").unwrap();
     let scan = scan(&dir);
     let kinds: Vec<(&str, &PluginKind)> = scan
       .entries
@@ -217,31 +217,31 @@ mod tests {
   fn import_copies_a_valid_file_and_refuses_bad_names_and_sizes() {
     let from = temp_dir("import-from");
     let dir = temp_dir("import-to");
-    fs::write(from.join("good.rhai"), "// @name Bon\n").unwrap();
+    fs::write(from.join("good.rhai"), "// @name Good\n").unwrap();
     assert_eq!(
       import(&dir, &from.join("good.rhai")),
       Ok("good.rhai".to_string())
     );
     assert!(dir.join("good.rhai").exists());
 
-    fs::write(from.join("évil.rhai"), "// @name Mal\n").unwrap();
+    fs::write(from.join("évil.rhai"), "// @name Bad\n").unwrap();
     assert!(
       import(&dir, &from.join("évil.rhai"))
         .unwrap_err()
-        .contains("nom")
+        .contains("name")
     );
     fs::write(from.join("plugin.js"), "// @name Js\n").unwrap();
     assert!(
       import(&dir, &from.join("plugin.js"))
         .unwrap_err()
-        .contains("nom")
+        .contains("name")
     );
     let big = fs::File::create(from.join("big.rhai")).unwrap();
     big.set_len(MAX_SOURCE_BYTES + 1).unwrap();
     assert!(
       import(&dir, &from.join("big.rhai"))
         .unwrap_err()
-        .contains("trop gros")
+        .contains("too large")
     );
     fs::write(from.join("nohead.rhai"), "fn x() {}").unwrap();
     assert!(
