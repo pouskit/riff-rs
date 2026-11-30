@@ -29,6 +29,7 @@ use std::time::{Duration, Instant};
 const TICK_INTERVAL: Duration = Duration::from_millis(50);
 const LAYOUT_REFRESH_INTERVAL: Duration = Duration::from_secs(5);
 const ICON_MASK_REFRESH_INTERVAL: Duration = Duration::from_secs(5);
+const OVERLAY_IDLE_RELEASE: Duration = Duration::from_secs(8);
 const COMMIT_SETTLE_DELAY: Duration = Duration::from_millis(120);
 const SPAM_THRESHOLD: Duration = Duration::from_millis(80);
 const SPAM_SETTLE: Duration = Duration::from_millis(40);
@@ -291,6 +292,21 @@ impl SpamCoalescer {
     self.last_switch = None;
     self.pending = None;
   }
+}
+
+fn should_release_idle_overlay(
+  idle_for: Option<Duration>,
+  has_pending_work: bool,
+  due_in_secs: Option<f64>,
+  fade_lead: f64,
+) -> bool {
+  let Some(idle) = idle_for else {
+    return false;
+  };
+  if idle < OVERLAY_IDLE_RELEASE || has_pending_work {
+    return false;
+  }
+  due_in_secs.is_none_or(|due| due > fade_lead + 2.0)
 }
 
 pub struct WorkerHandle {
@@ -1250,6 +1266,18 @@ impl WallpaperService {
         self.superseded_at = now;
       }
     }
+
+    // 5. Release persistent overlay HWNDs + 16 MB DIB after idle timeout to keep idle RAM near zero.
+    if self.dual_overlay.as_ref().is_some_and(|dual| {
+      should_release_idle_overlay(
+        dual.idle_for(Instant::now()),
+        self.active_build.is_some() || self.coalescer.next_deadline().is_some(),
+        self.scheduler.due_in(self.clock()),
+        self.fade_lead(),
+      )
+    }) {
+      self.dual_overlay = None;
+    }
   }
 
   fn restore_original(&mut self) {
@@ -1439,5 +1467,40 @@ mod tests {
       t0 + Duration::from_millis(250),
     );
     assert_eq!(out2.as_ref().map(|t| t.id.as_str()), Some("d"));
+  }
+
+  #[test]
+  fn idle_overlay_release_respects_timeout_pending_work_and_imminent_fade() {
+    assert!(!should_release_idle_overlay(None, false, None, 0.43));
+    assert!(!should_release_idle_overlay(
+      Some(Duration::from_secs(7)),
+      false,
+      None,
+      0.43
+    ));
+    assert!(!should_release_idle_overlay(
+      Some(Duration::from_secs(10)),
+      true,
+      None,
+      0.43
+    ));
+    assert!(!should_release_idle_overlay(
+      Some(Duration::from_secs(10)),
+      false,
+      Some(2.0),
+      0.43
+    ));
+    assert!(should_release_idle_overlay(
+      Some(Duration::from_secs(8)),
+      false,
+      Some(10.0),
+      0.43
+    ));
+    assert!(should_release_idle_overlay(
+      Some(Duration::from_secs(8)),
+      false,
+      None,
+      0.43
+    ));
   }
 }

@@ -1291,6 +1291,7 @@ pub struct DualOverlaySession {
   overlay_new: OverlayWindow,
   dib: DibBuffer,
   visible: bool,
+  hidden_since: Option<Instant>,
 }
 
 impl DualOverlaySession {
@@ -1304,6 +1305,7 @@ impl DualOverlaySession {
       overlay_new,
       dib,
       visible: false,
+      hidden_since: Some(Instant::now()),
     })
   }
 
@@ -1367,11 +1369,23 @@ impl DualOverlaySession {
       );
     }
     self.visible = true;
+    self.hidden_since = None;
   }
 
   #[must_use]
   pub const fn is_visible(&self) -> bool {
     self.visible
+  }
+
+  #[must_use]
+  pub fn idle_for(&self, now: Instant) -> Option<Duration> {
+    if self.visible {
+      None
+    } else {
+      self
+        .hidden_since
+        .map(|since| now.saturating_duration_since(since))
+    }
   }
 
   pub fn show_crossfade(
@@ -1482,6 +1496,7 @@ impl DualOverlaySession {
       let _ = ShowWindow(self.overlay_new.hwnd, SW_HIDE);
     }
     self.visible = false;
+    self.hidden_since = Some(Instant::now());
   }
 }
 
