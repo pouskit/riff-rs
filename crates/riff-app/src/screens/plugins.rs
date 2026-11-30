@@ -135,7 +135,7 @@ fn entry_view<'a>(app: &'a App, entry: &'a PluginEntry) -> Element<'a, Message> 
         "{} : {}",
         entry.file,
         app.i18n.t(
-          "JavaScript plugin from Riff, incompatible. See docs/plugins/PORTAGE.md to port it to Rhai."
+          "JavaScript plugin from Riff, incompatible. See docs/plugins/PORTING.md to port it to Rhai."
         )
       ))
       .size(12)

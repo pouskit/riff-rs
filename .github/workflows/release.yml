@@ -42,11 +42,11 @@ jobs:
         run: |
           version=$(awk '/^\[/{s=($0=="[workspace.package]")} s && /^version[ ]*=/{gsub(/.*= *"|".*/,""); print; exit}' Cargo.toml)
           if [ -z "$version" ]; then
-            echo "::error::version introuvable dans [workspace.package] de Cargo.toml"
+            echo "::error::version not found in [workspace.package] of Cargo.toml"
             exit 1
           fi
           if [ "$TAG" != "v$version" ]; then
-            echo "::error::étiquette $TAG différente de v$version (Cargo.toml)"
+            echo "::error::tag $TAG differs from v$version (Cargo.toml)"
             exit 1
           fi
           echo "version=$version" >> "$GITHUB_OUTPUT"
@@ -169,9 +169,9 @@ jobs:
             "riff-app_${VERSION}_x86_64.AppImage" \
             "riff-app_${VERSION}_macos-x64.dmg" "riff-app_${VERSION}_macos-x64.zip" \
             "riff-app_${VERSION}_macos-arm64.dmg" "riff-app_${VERSION}_macos-arm64.zip"; do
-            test -f "dist/$f" || { echo "::error::fichier manquant : $f"; exit 1; }
+            test -f "dist/$f" || { echo "::error::missing file: $f"; exit 1; }
           done
-          test "$(ls dist | wc -l)" -eq 6 || { echo "::error::fichiers inattendus dans dist"; exit 1; }
+          test "$(ls dist | wc -l)" -eq 6 || { echo "::error::unexpected files in dist"; exit 1; }
       # sha256sum format (<hash>  <name>), filenames without directory. SHA256SUMS stays outside dist/ during calculation.
       - name: SHA256SUMS
         run: |

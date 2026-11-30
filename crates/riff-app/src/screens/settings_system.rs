@@ -1633,7 +1633,7 @@ fn plugin_card<'a>(app: &'a App, p: Palette, entry: &'a PluginEntry) -> Element<
       p,
       file,
       app.i18n.t(
-        "JavaScript plugin from Riff, incompatible. See docs/plugins/PORTAGE.md to port it to Rhai.",
+        "JavaScript plugin from Riff, incompatible. See docs/plugins/PORTING.md to port it to Rhai.",
       ),
       Vec::new(),
       vec![remove],

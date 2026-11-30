@@ -70,7 +70,7 @@ if (mode === 'start') {
   await until(`document.querySelectorAll('#local-tracks-list .track-row').length > 0`, 'local track row');
   await sleep(1500);
   await evaluate(`(() => { const r = document.querySelector('#local-tracks-list .track-row'); r.dispatchEvent(new MouseEvent('dblclick', { bubbles: true })); r.click(); })()`);
-  await until(`(() => { const a = document.querySelector('audio'); return !!a && !a.paused && a.currentTime > 8; })()`, 'lecture', 150);
+  await until(`(() => { const a = document.querySelector('audio'); return !!a && !a.paused && a.currentTime > 8; })()`, 'playback', 150);
   console.log(await evaluate(STATE));
 } else {
   console.log(await evaluate(STATE));

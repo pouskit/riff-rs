@@ -295,7 +295,7 @@
  "No permission": "Нет разрешений",
  "Error": "Ошибка",
  "Changed since you enabled it. Check its permissions, then enable it again.": "Изменён с момента включения. Проверьте его разрешения и включите снова.",
- "JavaScript plugin from Riff, incompatible. See docs/plugins/PORTAGE.md to port it to Rhai.": "Плагин JavaScript из Riff, несовместим. См. docs/plugins/PORTAGE.md, чтобы перенести его на Rhai.",
+ "JavaScript plugin from Riff, incompatible. See docs/plugins/PORTING.md to port it to Rhai.": "Плагин JavaScript из Riff, несовместим. См. docs/plugins/PORTING.md, чтобы перенести его на Rhai.",
  "queue: read and add to the play queue": "queue: чтение очереди и добавление в неё",
  "library: read favorites and history": "library: чтение избранного и истории",
  "search: search and get recommendations through Riff": "search: поиск и рекомендации через Riff",

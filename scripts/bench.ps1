@@ -238,44 +238,44 @@ function Write-Outputs {
 }
 
 $labels = [ordered]@{
-  'size-install'   = 'Taille du dossier d''installation'
-  'size-exe'       = 'Taille de l''ex' + [char]0x00E9 + 'cutable'
-  'size-installer' = 'Taille de l''installeur'
-  'ram-idle'       = 'RAM au repos (m' + [char]0x00E9 + 'diane)'
-  'idle-commit'    = 'Commit priv' + [char]0x00E9 + ' au repos (m' + [char]0x00E9 + 'diane)'
-  'idle-cpu'       = 'CPU au repos (m' + [char]0x00E9 + 'diane)'
-  'startup'        = 'D' + [char]0x00E9 + 'marrage jusqu''au premier rendu'
-  'ram-play'       = 'RAM en lecture (' + $PlaySeconds + ' s)'
-  'search'         = 'Temps de recherche (m' + [char]0x00E9 + 'diane)'
-  'search-uncached' = 'Temps de recherche, requ' + [char]0x00EA + 'tes distinctes (m' + [char]0x00E9 + 'diane)'
-  'scroll'         = 'D' + [char]0x00E9 + 'filement 5 000 pistes (p95)'
-  'latency'        = 'Latence de d' + [char]0x00E9 + 'but de lecture, fichier local (m' + [char]0x00E9 + 'diane)'
-  'latency-online' = 'Latence de d' + [char]0x00E9 + 'but de lecture, titre en ligne'
+  'size-install'   = 'Install folder size'
+  'size-exe'       = 'Executable size'
+  'size-installer' = 'Installer size'
+  'ram-idle'       = 'Idle RAM (median)'
+  'idle-commit'    = 'Idle private commit (median)'
+  'idle-cpu'       = 'Idle CPU (median)'
+  'startup'        = 'Startup to first render'
+  'ram-play'       = 'Playback RAM (' + $PlaySeconds + ' s)'
+  'search'         = 'Search time (median)'
+  'search-uncached' = 'Search time, distinct queries (median)'
+  'scroll'         = 'Scrolling 5,000 tracks (p95)'
+  'latency'        = 'Playback start latency, local file (median)'
+  'latency-online' = 'Playback start latency, online track'
 }
 
 $sceneNames = @{
-  a = 'rien d''affich' + [char]0x00E9; b = 'paroles mot ' + [char]0x00E0 + ' mot'; b2 = 'paroles en d' + [char]0x00E9 + 'grad' + [char]0x00E9
-  c = 'barres + forme'; d = 'fond de pochette flou'; e = 'paroles + barres + forme + fond flou'
-  mesh = 'mesh'; banner = 'banni' + [char]0x00E8 + 're'; bg = 'fond personnalis' + [char]0x00E9; liquid = 'vague li' + [char]0x00E9 + 'e'
+  a = 'nothing shown'; b = 'lyrics word by word'; b2 = 'lyrics, gradual'
+  c = 'bars + shape'; d = 'blurred cover background'; e = 'lyrics + bars + shape + blurred background'
+  mesh = 'mesh'; banner = 'banner'; bg = 'custom background'; liquid = 'liquid wave'
 }
 function Get-CpuLabel([string]$Key) {
   $scene = $Key.Substring(4)
   $name = $(if ($sceneNames.ContainsKey($scene)) { $sceneNames[$scene] } else { '' })
-  return "CPU moyen en lecture, sc$([char]0x00E8)ne $scene ($name), $PlaySeconds s"
+  return "Mean CPU during playback, scene $scene ($name), $PlaySeconds s"
 }
 
 function Format-Cell($Entry) {
-  if (-not $Entry) { return 'non lanc' + [char]0x00E9 + 'e' }
-  if ($Entry.status -ne 'measured') { return 'non mesur' + [char]0x00E9 + 'e : ' + $Entry.reason }
+  if (-not $Entry) { return 'not run' }
+  if ($Entry.status -ne 'measured') { return 'not measured: ' + $Entry.reason }
   $text = [string]::Format($culture, '{0:0.##} {1}', $Entry.value, $Entry.unit)
-  if ($Entry.trials -gt 1) { $text += [string]::Format($culture, ' ({0:0.##} ' + [char]0x00E0 + ' {1:0.##}, {2} essais)', $Entry.min, $Entry.max, $Entry.trials) }
+  if ($Entry.trials -gt 1) { $text += [string]::Format($culture, ' ({0:0.##} to {1:0.##}, {2} trials)', $Entry.min, $Entry.max, $Entry.trials) }
   return $text
 }
 
 function New-MarkdownTable {
   $rows = New-Object 'System.Collections.Generic.List[string]'
   $riffHead = $(if ($script:meta.riff) { "Riff $($script:meta.riff.version)" } else { 'Riff' })
-  $rows.Add("| Mesure | $riffHead | riff-rs ($($script:meta.rs.version)) | M" + [char]0x00E9 + 'thode |')
+  $rows.Add("| Measure | $riffHead | riff-rs ($($script:meta.rs.version)) | Method |")
   $rows.Add('|---|---|---|---|')
   $keys = @($script:results | ForEach-Object { $_.measure } | Select-Object -Unique)
   $first = @('size-install', 'size-exe', 'size-installer', 'ram-idle', 'idle-commit', 'idle-cpu', 'startup', 'ram-play')
@@ -290,7 +290,7 @@ function New-MarkdownTable {
     $rows.Add("| $label | $(Format-Cell $riff) | $(Format-Cell $rs) | $method |")
   }
   $rows.Add('')
-  $rows.Add("Machine : $machineText. Date : $($scriptStart.ToString('s')).")
+  $rows.Add("Machine: $machineText. Date: $($scriptStart.ToString('s')).")
   return (($rows -join "`n") + "`n")
 }
 
@@ -302,29 +302,29 @@ function Get-DirectoryBytes([string]$Path) {
 }
 
 function Measure-Size {
-  $method = 'Taille lue sur le disque (lecture seule), en Mo (1 Mo = 1 048 576 octets).'
+  $method = 'Size read from disk (read-only), in MB (1 MB = 1,048,576 bytes).'
   Invoke-Measure 'size-exe' 'rs' 'Mo' $method {
     $bytes = (Get-Item $RsExe).Length
     Add-Result 'size-exe' 'rs' 'Mo' @($bytes / 1MB) ($bytes / 1MB) $method
   }
   Invoke-Measure 'size-install' 'rs' 'Mo' $method {
-    Add-Missing 'size-install' 'rs' 'Mo' $method 'pas de dossier d''installation : riff-rs est un executable seul (installeur : paquet cargo-packager)'
+    Add-Missing 'size-install' 'rs' 'Mo' $method 'no install folder: riff-rs is a single executable (installer: cargo-packager package)'
   }
   Invoke-Measure 'size-installer' 'rs' 'Mo' $method {
-    Add-Missing 'size-installer' 'rs' 'Mo' $method 'installeur non produit par ce script'
+    Add-Missing 'size-installer' 'rs' 'Mo' $method 'installer not produced by this script'
   }
   if (-not $script:meta.riff) { return }
   Invoke-Measure 'size-install' 'riff' 'Mo' $method {
-    if (-not (Test-Path -LiteralPath $RiffInstallDir)) { throw "dossier absent : $RiffInstallDir" }
+    if (-not (Test-Path -LiteralPath $RiffInstallDir)) { throw "folder not found: $RiffInstallDir" }
     $bytes = Get-DirectoryBytes $RiffInstallDir
     Add-Result 'size-install' 'riff' 'Mo' @($bytes / 1MB) ($bytes / 1MB) $method
   }
   Invoke-Measure 'size-exe' 'riff' 'Mo' $method {
     $bytes = (Get-Item $RiffExe).Length
-    Add-Result 'size-exe' 'riff' 'Mo' @($bytes / 1MB) ($bytes / 1MB) $method 'Riff.exe seul : le programme charge aussi ses DLL, .pak et resources.'
+    Add-Result 'size-exe' 'riff' 'Mo' @($bytes / 1MB) ($bytes / 1MB) $method 'Riff.exe alone: the program also loads its DLLs, .pak and resources.'
   }
   Invoke-Measure 'size-installer' 'riff' 'Mo' $method {
-    if (-not (Test-Path -LiteralPath $RiffInstaller)) { throw "installeur absent : $RiffInstaller" }
+    if (-not (Test-Path -LiteralPath $RiffInstaller)) { throw "installer not found: $RiffInstaller" }
     $bytes = (Get-Item -LiteralPath $RiffInstaller).Length
     Add-Result 'size-installer' 'riff' 'Mo' @($bytes / 1MB) ($bytes / 1MB) $method
   }
@@ -350,7 +350,7 @@ function Get-AppArgs([string]$App, $Iso) {
 }
 
 function Measure-RamIdle {
-  $method = "Somme du Private Working Set de l'arbre de processus (measure.ps1), m$([char]0x00E9)diane de $IdleRuns lancements (attente $IdleWait s, 3 relev$([char]0x00E9)s), fen$([char]0xEA)tre 1280 x 800, accueil, profil vide isol$([char]0x00E9)."
+  $method = "Sum of the process tree's Private Working Set (measure.ps1), median of $IdleRuns launches (wait $IdleWait s, 3 samples), 1280 x 800 window, home page, isolated empty profile."
   foreach ($app in $apps) {
     Invoke-Measure 'ram-idle' $app 'Mo' $method {
       $iso = New-Profile $app (Join-Path $Work "idle-$app")
@@ -361,11 +361,11 @@ function Measure-RamIdle {
       if ($rows.Count -eq 0) { throw 'measure.ps1 wrote no run' }
       $values = [double[]]@($rows | ForEach-Object { [double]::Parse($_.MedianMB, $culture) })
       $procs = ($rows | ForEach-Object { $_.Processes }) -join '/'
-      Add-Result 'ram-idle' $app 'Mo' $values (Get-Median $values) $method "processus par lancement : $procs"
+      Add-Result 'ram-idle' $app 'Mo' $values (Get-Median $values) $method "processes per launch: $procs"
       $commits = [double[]]@($rows | ForEach-Object { [double]::Parse($_.CommitMB, $culture) })
-      Add-Result 'idle-commit' $app 'Mo' $commits (Get-Median $commits) "Somme du commit priv$([char]0x00E9) (PrivateMemorySize64) de l'arbre, m$([char]0x00EA)mes lancements que la RAM au repos."
+      Add-Result 'idle-commit' $app 'Mo' $commits (Get-Median $commits) "Sum of the process tree's private commit (PrivateMemorySize64), same launches as idle RAM."
       $cpus = [double[]]@($rows | ForEach-Object { [double]::Parse($_.CpuPct, $culture) })
-      Add-Result 'idle-cpu' $app '% d''un coeur' $cpus (Get-Median $cpus) "Temps CPU de l'arbre sur 15 s apr$([char]0x00E8)s l'attente, m$([char]0x00EA)mes lancements que la RAM au repos, 100 % = un c$([char]0x0153)ur logique."
+      Add-Result 'idle-cpu' $app '% of one core' $cpus (Get-Median $cpus) "Process tree CPU time over 15 s after the wait, same launches as idle RAM, 100 % = one logical core."
     }
   }
 }
@@ -433,7 +433,7 @@ function Get-SceneRuns([string]$App, [string]$Scene) {
 }
 
 function Measure-RamPlay {
-  $method = "Private Working Set de l'arbre de processus, un relev$([char]0x00E9) apr$([char]0x00E8)s $PlaySeconds s de lecture de la sc$([char]0x00E8)ne a (measure-scene.ps1) : m$([char]0x00EA)me titre local de 5 min, son coup$([char]0x00E9), fen$([char]0x00EA)tre 1280 x 800, paroles ferm$([char]0x00E9)es. M$([char]0x00E9)diane des passes valides."
+  $method = "Private Working Set of the process tree, one sample after $PlaySeconds s of scene a playback (measure-scene.ps1): same local 5-min track, muted audio, 1280 x 800 window, lyrics closed. Median of the valid passes."
   foreach ($app in $apps) {
     Invoke-Measure 'ram-play' $app 'Mo' $method {
       $runs = Get-SceneRuns $app 'a'
@@ -444,13 +444,13 @@ function Measure-RamPlay {
 }
 
 function Measure-Cpu {
-  $method = "Somme des temps CPU de l'arbre de processus, un relev$([char]0x00E9) par seconde pendant $PlaySeconds s (measure-scene.ps1), 100 % = un c$([char]0x0153)ur logique ; m$([char]0x00E9)diane des moyennes des passes valides. M$([char]0x00EA)me titre, son coup$([char]0x00E9), fen$([char]0x00EA)tre 1280 x 800. Le temps GPU n'est pas compt$([char]0x00E9)."
+  $method = "Sum of the process tree's CPU time, one sample per second for $PlaySeconds s (measure-scene.ps1), 100 % = one logical core; median of the valid pass means. Same track, muted audio, 1280 x 800 window. GPU time is not counted."
   foreach ($scene in $Scenes) {
     foreach ($app in $apps) {
-      Invoke-Measure "cpu-$scene" $app '% d''un coeur' $method {
+      Invoke-Measure "cpu-$scene" $app '% of one core' $method {
         $runs = Get-SceneRuns $app $scene
         $values = [double[]]@($runs | ForEach-Object { $_.Mean })
-        Add-Result "cpu-$scene" $app '% d''un coeur' $values (Get-Median $values) $method ("m$([char]0x00E9)dianes des relev$([char]0x00E9)s par passe : " + (($runs | ForEach-Object { '{0:N1}' -f $_.Median }) -join ' / '))
+        Add-Result "cpu-$scene" $app '% of one core' $values (Get-Median $values) $method ("medians of the samples per pass: " +(($runs | ForEach-Object { '{0:N1}' -f $_.Median }) -join ' / '))
       }
     }
   }
@@ -488,10 +488,10 @@ function New-ScrollFixture([string]$Dir) {
 }
 
 function Measure-Scroll {
-  $method = "--bench-scroll : d$([char]0x00E9)filement automatique de Titres aim$([char]0x00E9)s ($ScrollTracks pistes, $ScrollTracks PNG distincts de 256 x 256, g$([char]0x00E9)n$([char]0x00E9)r$([char]0x00E9)s par le banc) $([char]0x00E0) 2 000 px/s pendant 30 s apr$([char]0x00E8)s 3 s de chauffe ; p95 de l'intervalle entre images, m$([char]0x00E9)diane de $ScrollRuns lancements. L'intervalle suit le rythme de l'$([char]0x00E9)cran ($($machine.refreshHz) Hz)."
+  $method = "--bench-scroll: automatic scrolling of Liked Tracks ($ScrollTracks tracks, $ScrollTracks distinct 256 x 256 PNG generated by the bench) at 2,000 px/s for 30 s after 3 s of warm-up; p95 of the frame interval, median of $ScrollRuns launches. The interval follows the display refresh rate ($($machine.refreshHz) Hz)."
   if ($script:meta.riff) {
     Invoke-Measure 'scroll' 'riff' 'ms' $method {
-      Add-Missing 'scroll' 'riff' 'ms' $method 'pas de mesure equivalente dans Riff (aucun argument de defilement mesure, seul riff-rs expose --bench-scroll)'
+      Add-Missing 'scroll' 'riff' 'ms' $method 'no equivalent measure in Riff (no measured scroll argument; only riff-rs exposes --bench-scroll)'
     }
   }
   Invoke-Measure 'scroll' 'rs' 'ms' $method {
@@ -513,7 +513,7 @@ function Measure-Scroll {
         foreach ($line in Get-Content $csv) { $kv = $line.Split(','); $stats[$kv[0]] = [double]::Parse($kv[1], $culture) }
         if ($stats['frames'] -lt 500) { throw "run $run : only $($stats['frames']) frames measured (list not shown?)" }
         $p95s.Add($stats['p95_ms'])
-        $detail.Add(('frames {0}, p50 {1}, p99 {2}, max {3}, > 16,67 ms : {4}, > 33,33 ms : {5}' -f $stats['frames'], $stats['p50_ms'], $stats['p99_ms'], $stats['max_ms'], $stats['missed_over_16_67ms'], $stats['severe_over_33_33ms']))
+        $detail.Add(('frames {0}, p50 {1}, p99 {2}, max {3}, > 16.67 ms: {4}, > 33.33 ms: {5}' -f $stats['frames'], $stats['p50_ms'], $stats['p99_ms'], $stats['max_ms'], $stats['missed_over_16_67ms'], $stats['severe_over_33_33ms']))
         Write-Host "scroll run ${run}: p95 $($stats['p95_ms']) ms ($($detail[-1]))"
       } finally {
         Stop-Tree $p.Id $launched
@@ -525,9 +525,9 @@ function Measure-Scroll {
 }
 
 function Measure-Search {
-  $method = "M$([char]0x00EA)me requ$([char]0x00EA)te ('$SearchQuery', YouTube Music, 12 r$([char]0x00E9)sultats), $SearchTrials essais $([char]0x00E0) 0,5 s d'intervalle, requ$([char]0x00EA)tes r$([char]0x00E9)seau r$([char]0x00E9)elles (le r$([char]0x00E9)seau varie). Riff : dur$([char]0x00E9)e du fetch /api/search lanc$([char]0x00E9) par la page (m$([char]0x00EA)me requ$([char]0x00EA)te que l'interface, sans le rendu), lue par le protocole de d$([char]0x00E9)bogage. M$([char]0x00E9)diane. S$([char]0x00E9)rie 'requ$([char]0x00EA)tes distinctes' : une requ$([char]0x00EA)te diff$([char]0x00E9)rente par essai (contourne le cache)."
+  $method = "Same query ('$SearchQuery', YouTube Music, 12 results), $SearchTrials trials 0.5 s apart, real network requests (the network varies). Riff: duration of the /api/search fetch started by the page (same request as the UI, without rendering), read through the debugging protocol. Median. 'distinct queries' series: one different query per trial (bypasses the cache)."
   Invoke-Measure 'search' 'rs' 'ms' $method {
-    foreach ($key in 'search', 'search-uncached') { Add-Missing $key 'rs' 'ms' $method 'aucun point d''entree sans modifier le code : pas d''argument de recherche, pas de serveur HTTP local, RIFF_NET_LOG ne journalise que les hotes (pas de duree) ; piloter l''interface ne donne aucune heure de fin observable' }
+    foreach ($key in 'search', 'search-uncached') { Add-Missing $key 'rs' 'ms' $method 'no entry point without changing the code: no search argument, no local HTTP server, RIFF_NET_LOG only logs hosts (no duration); driving the UI gives no observable end time' }
   }
   if (-not $script:meta.riff) { return }
   Invoke-Measure 'search' 'riff' 'ms' $method {
@@ -547,9 +547,9 @@ function Measure-Search {
         $bad = @($trials | Where-Object { -not $_.success -or $_.tracks -lt 1 })
         if ($bad.Count -gt 0) { Add-Missing $s.Key 'riff' 'ms' $method "$($bad.Count) of $($trials.Count) searches failed: $($bad[0] | ConvertTo-Json -Compress)"; continue }
         $values = [double[]]@($trials | ForEach-Object { [double]$_.ms })
-        $note = "essai 1 : $('{0:N0}' -f $values[0]) ms"
-        if ($values.Count -gt 1) { $note += ", m$([char]0x00E9)diane des essais 2 $([char]0x00E0) $($values.Count) : $('{0:N0}' -f (Get-Median ([double[]]@($values[1..($values.Count - 1)])))) ms" }
-        if ($s.Key -eq 'search') { $note += ". Un cache du serveur de Riff rend les essais r$([char]0x00E9)p$([char]0x00E9)t$([char]0x00E9)s presque gratuits : voir la s$([char]0x00E9)rie 'requ$([char]0x00EA)tes distinctes'." }
+        $note = "trial 1: $('{0:N0}' -f $values[0]) ms"
+        if ($values.Count -gt 1) { $note += ", median of trials 2 to $($values.Count): $('{0:N0}' -f (Get-Median ([double[]]@($values[1..($values.Count - 1)])))) ms" }
+        if ($s.Key -eq 'search') { $note += ". Riff's server cache makes repeated trials almost free: see the 'distinct queries' series." }
         Add-Result $s.Key 'riff' 'ms' $values (Get-Median $values) $method $note
       }
     } finally {
@@ -559,15 +559,15 @@ function Measure-Search {
 }
 
 function Measure-Latency {
-  $method = "--latency-log : d$([char]0x00E9)lai entre la demande du titre (activation de la premi$([char]0x00E8)re ligne des fichiers locaux, d$([char]0x00E9)clench$([char]0x00E9)e par l'application elle-m$([char]0x00EA)me en mode --scene) et la premi$([char]0x00E8)re position de lecture non nulle ; m$([char]0x00E9)diane de $LatencyTrials lancements, m$([char]0x00EA)me mp3 local que les sc$([char]0x00E8)nes, arr$([char]0x00EA)t apr$([char]0x00E8)s 4 s (intro silencieuse de 3 s : rien n'est audible)."
+  $method = "--latency-log: delay between the track request (activation of the first local-file row, triggered by the application itself in --scene mode) and the first non-zero playback position; median of $LatencyTrials launches, same local mp3 as the scenes, stopped after 4 s (3 s silent intro: nothing is audible)."
   if ($script:meta.riff) {
     Invoke-Measure 'latency' 'riff' 'ms' $method {
-      Add-Missing 'latency' 'riff' 'ms' $method 'non scripte : la mesure par le protocole de debogage de Chromium est peu fiable (essais precedents : 4 sur 9 sans lecture, valeurs a 42 ms sans cause etablie), ordre de grandeur seulement'
+      Add-Missing 'latency' 'riff' 'ms' $method 'not scripted: measuring through the Chromium debugging protocol is unreliable (previous trials: 4 of 9 without playback, values at 42 ms with no established cause), order of magnitude only'
     }
   }
   Invoke-Measure 'latency' 'rs' 'ms' $method {
     $mp3 = Join-Path $Fixture 'scene-bench.mp3'
-    if (-not (Test-Path $mp3)) { throw "fixture absente : $mp3" }
+    if (-not (Test-Path $mp3)) { throw "fixture not found: $mp3" }
     $values = New-Object 'System.Collections.Generic.List[double]'
     for ($run = 1; $run -le $LatencyTrials; $run++) {
       $root = Join-Path $Work 'latency-rs'
@@ -590,14 +590,14 @@ function Measure-Latency {
   }
   foreach ($app in $apps) {
     Invoke-Measure 'latency-online' $app 'ms' $method {
-      Add-Missing 'latency-online' $app 'ms' $method 'non mesuree : exige un titre en ligne (reseau) et, pour riff-rs, une activation de ligne par entree souris/clavier (--latency-log ne reagit qu a RowActivated, RowReleased et Next) ; aucune injection fiable sans voler le curseur ou le focus'
+      Add-Missing 'latency-online' $app 'ms' $method 'not measured: requires an online track (network) and, for riff-rs, a row activation by mouse/keyboard input (--latency-log only reacts to RowActivated, RowReleased and Next); no reliable injection without taking over the cursor or focus'
     }
   }
 }
 
 function Measure-Startup {
-  $rsMethod = "Lancement avec --t0 (heure Unix en ms prise juste avant Start-Process) et --startup-log : l'application note le temps $([char]0x00E0) la deuxi$([char]0x00E8)me image pr$([char]0x00E9)sent$([char]0x00E9)e (borne haute du premier contenu), puis quitte. M$([char]0x00E9)diane de $StartupRuns lancements, profil vide, fen$([char]0x00EA)tre 1280 x 800."
-  $riffMethod = "Riff n'a pas de deuxi$([char]0x00E8)me image mesurable : temps entre le lancement (m$([char]0x00EA)me horloge Unix) et le first-contentful-paint de index.html (timeOrigin + FCP lus par le protocole de d$([char]0x00E9)bogage, port ouvert), premier rendu de la coquille, pas des listes ni des pochettes. M$([char]0x00E9)diane de $StartupRuns lancements, profil vide, fen$([char]0x00EA)tre 1280 x 800."
+  $rsMethod = "Launch with --t0 (Unix time in ms taken just before Start-Process) and --startup-log: the application records the time at the second presented frame (upper bound of the first content), then quits. Median of $StartupRuns launches, empty profile, 1280 x 800 window."
+  $riffMethod = "Riff has no measurable second frame: time between the launch (same Unix clock) and the first-contentful-paint of index.html (timeOrigin + FCP read through the debugging protocol, open port), first render of the shell, not the lists or covers. Median of $StartupRuns launches, empty profile, 1280 x 800 window."
   Invoke-Measure 'startup' 'rs' 'ms' $rsMethod {
     $values = New-Object 'System.Collections.Generic.List[double]'
     for ($run = 1; $run -le $StartupRuns; $run++) {

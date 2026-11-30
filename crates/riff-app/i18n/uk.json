@@ -232,7 +232,7 @@
  "No permission": "Немає дозволів",
  "Error": "Помилка",
  "Changed since you enabled it. Check its permissions, then enable it again.": "Змінено з моменту ввімкнення. Перевірте його дозволи та ввімкніть знову.",
- "JavaScript plugin from Riff, incompatible. See docs/plugins/PORTAGE.md to port it to Rhai.": "Плагін JavaScript із Riff, несумісний. Див. docs/plugins/PORTAGE.md, щоб перенести його на Rhai.",
+ "JavaScript plugin from Riff, incompatible. See docs/plugins/PORTING.md to port it to Rhai.": "Плагін JavaScript із Riff, несумісний. Див. docs/plugins/PORTING.md, щоб перенести його на Rhai.",
  "queue: read and add to the play queue": "queue: читання черги та додавання до неї",
  "library: read favorites and history": "library: читання вибраного та історії",
  "search: search and get recommendations through Riff": "search: пошук і рекомендації через Riff",
