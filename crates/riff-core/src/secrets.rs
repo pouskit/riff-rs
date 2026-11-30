@@ -1,9 +1,9 @@
-//! Secrets : clé publique Last.fm et coffre du système pour les jetons utilisateur.
+//! Secrets: Last.fm public key and system vault for user tokens.
 //!
-//! Repli si le coffre est indisponible (Linux sans Secret Service) : refus de stocker pour les connexions Spotify et
-//! Google. L'utilisateur reste connecté jusqu'à la fermeture et un message le prévient. Les trois jetons de
-//! `storage.json` (DeepL, Last.fm) restent dans le fichier, comme dans Riff d'origine. Un fichier chiffré avec une clé locale posée à côté ne protégerait
-//! rien de plus qu'un fichier en clair.
+//! Fallback if the vault is unavailable (Linux without Secret Service): storing is refused for the Spotify and
+//! Google connections. The user stays logged in until close and a message warns them. The three tokens of
+//! `storage.json` (DeepL, Last.fm) stay in the file, as in original Riff. A file encrypted with a local key stored next to it would protect
+//! nothing more than a plaintext file.
 
 use crate::config;
 use serde_json::Value;
@@ -11,13 +11,13 @@ use std::collections::HashMap;
 use std::fmt::Debug;
 use std::sync::Mutex;
 
-/// Clé d'API Last.fm de l'application, en lecture seule et sans `api_secret` : elle identifie le client mais n'ouvre
-/// aucun compte. Tout client distribué la contient forcément : elle reste donc dans le binaire, et les données restent
-/// dans un fichier à part pour qu'elle n'apparaisse qu'à un seul endroit. Surchargeable par `lastfmApiKey` dans `config.json`.
+/// Last.fm API key of the application, read-only and without `api_secret`: it identifies the client but opens
+/// no account. Every distributed client contains it anyway: it therefore stays in the binary, and the data stays
+/// in a separate file so that it appears in only one place. Overridable by `lastfmApiKey` in `config.json`.
 pub const LASTFM_PUBLIC_API_KEY: &str =
   include_str!("../assets/lastfm-public-api-key.txt").trim_ascii();
 
-/// Clé Last.fm à utiliser : celle de l'utilisateur si elle est réglée, sinon celle de l'application.
+/// Last.fm key to use: the user key if set, otherwise the application key.
 #[must_use]
 pub fn lastfm_api_key() -> String {
   let config = config::read_config();
@@ -33,7 +33,7 @@ pub fn lastfm_api_key() -> String {
   }
 }
 
-/// Secrets gardés dans le coffre.
+/// Secrets kept in the vault.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum SecretName {
   SpotifyAuth,
@@ -55,41 +55,41 @@ impl SecretName {
   }
 }
 
-/// Échec du coffre. Ne porte jamais le contenu du secret.
+/// Vault failure. Never carries the secret content.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 #[error("secret store unavailable: {0}")]
 pub struct SecretError(pub String);
 
-/// Coffre de secrets.
+/// Secrets vault.
 pub trait SecretStore: Send + Sync + Debug {
-  /// Lit un secret. `Ok(None)` s'il n'existe pas.
+  /// Reads a secret. `Ok(None)` if it does not exist.
   ///
   /// # Errors
-  /// [`SecretError`] si le coffre est inaccessible.
+  /// [`SecretError`] if the vault is inaccessible.
   fn get(&self, name: SecretName) -> Result<Option<String>, SecretError>;
 
-  /// Écrit un secret.
+  /// Writes a secret.
   ///
   /// # Errors
-  /// [`SecretError`] si le coffre est inaccessible ou refuse la valeur.
+  /// [`SecretError`] if the vault is inaccessible or refuses the value.
   fn set(&self, name: SecretName, value: &str) -> Result<(), SecretError>;
 
-  /// Supprime un secret. Supprimer un secret absent n'est pas une erreur.
+  /// Deletes a secret. Deleting a missing secret is not an error.
   ///
   /// # Errors
-  /// [`SecretError`] si le coffre est inaccessible.
+  /// [`SecretError`] if the vault is inaccessible.
   fn delete(&self, name: SecretName) -> Result<(), SecretError>;
 }
 
-/// Coffre du système : Gestionnaire d'identifiants sous Windows, Trousseau sous macOS, Secret Service sous Linux.
+/// System vault: Credential Manager on Windows, Keychain on macOS, Secret Service on Linux.
 #[derive(Debug, Clone)]
 pub struct KeyringStore {
   service: String,
 }
 
 impl Default for KeyringStore {
-  /// Service `riff-rs`. `RIFF_KEYRING_SERVICE` le remplace, pour que les tests et les scripts n'approchent jamais
-  /// les vrais jetons de l'utilisateur.
+  /// Service `riff-rs`. `RIFF_KEYRING_SERVICE` replaces it, so that tests and scripts never touch
+  /// the real user tokens.
   fn default() -> Self {
     let service = std::env::var("RIFF_KEYRING_SERVICE")
       .ok()
@@ -100,7 +100,7 @@ impl Default for KeyringStore {
   }
 }
 
-// Le détail de `keyring::Error` peut embarquer les octets du secret (`BadEncoding`) : seule sa nature est gardée.
+// The detail of `keyring::Error` may embed the secret bytes (`BadEncoding`): only its kind is kept.
 fn store_error(err: &keyring::Error) -> SecretError {
   let kind = match err {
     keyring::Error::NoStorageAccess(_) => "no access",
@@ -142,7 +142,7 @@ impl SecretStore for KeyringStore {
   }
 }
 
-/// Coffre en mémoire, perdu à la fermeture : tests, et tout usage où rien ne doit toucher le coffre du système.
+/// In-memory vault, lost on close: tests, and any use where nothing must touch the system vault.
 #[derive(Debug, Default)]
 pub struct MemoryStore(Mutex<HashMap<SecretName, String>>);
 
@@ -199,7 +199,7 @@ mod tests {
     assert_eq!(store.get(SecretName::DeeplKey), Ok(None));
   }
 
-  /// Écrit puis efface une entrée dédiée dans le vrai coffre du système.
+  /// Writes then erases a dedicated entry in the real system vault.
   #[cfg(windows)]
   #[test]
   fn keyring_store_round_trips_in_the_system_store() {

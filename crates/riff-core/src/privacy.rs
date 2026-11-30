@@ -1,4 +1,4 @@
-//! Nettoyage des URL : retire les paramètres de suivi. Liste écrite pour ce projet, pas de règles tierces.
+//! URL cleaning: removes tracking parameters. List written for this project, no third-party rules.
 
 use url::Url;
 
@@ -61,15 +61,15 @@ fn is_tracking(platform: Platform, key: &str) -> bool {
     }
 }
 
-// Les paires gardées restent celles de l'entrée, octet pour octet : ni réordonnées, ni réencodées.
+// Kept pairs stay those of the input, byte for byte: neither reordered nor re-encoded.
 fn is_tracking_pair(platform: Platform, pair: &str) -> bool {
   url::form_urlencoded::parse(pair.as_bytes())
     .next()
     .is_some_and(|(key, _)| is_tracking(platform, &key))
 }
 
-/// Retire les paramètres de suivi connus. Une URL invalide ou non `http(s)` est rendue telle quelle, comme un lien
-/// SoundCloud privé (`/s-…`), dont le jeton de partage ne doit pas être altéré.
+/// Removes known tracking parameters. An invalid or non-`http(s)` URL is returned as is, like a private
+/// SoundCloud link (`/s-…`), whose share token must not be altered.
 #[must_use]
 pub fn clean_url(url: &str) -> String {
   let Ok(parsed) = Url::parse(url) else {
@@ -115,7 +115,7 @@ mod tests {
   #[test]
   fn table() {
     let cases: &[(&str, &str)] = &[
-      // Globaux, sur n'importe quel hôte
+      // Global, on any host
       ("https://example.com/?utm_source=a", "https://example.com/"),
       (
         "https://example.com/?utm_medium=a&x=1",
@@ -149,7 +149,7 @@ mod tests {
         "https://example.com/?utm%5Fsource=x&y=1",
         "https://example.com/?y=1",
       ),
-      // URL inconnues et paramètres inconnus : jamais touchés
+      // Unknown URLs and unknown parameters: never touched
       (
         "https://example.com/?a=1&b=2",
         "https://example.com/?a=1&b=2",
@@ -247,7 +247,7 @@ mod tests {
         "https://www.youtube.com/watch?si=a&v=1&si=b&v=2&si=c",
         "https://www.youtube.com/watch?v=1&v=2",
       ),
-      // Fragments conservés, et jamais lus comme une requête
+      // Fragments kept, and never read as a query
       (
         "https://example.com/?utm_source=a#top",
         "https://example.com/#top",
@@ -264,9 +264,9 @@ mod tests {
         "https://example.com/#a?utm_source=b",
         "https://example.com/#a?utm_source=b",
       ),
-      // URL invalides ou d'un autre schéma : rendues telles quelles
+      // Invalid URLs or of another scheme: returned as is
       ("", ""),
-      ("pas une url", "pas une url"),
+      ("not a url", "not a url"),
       ("not a url?utm_source=a", "not a url?utm_source=a"),
       (
         "www.youtube.com/watch?v=a&si=b",
@@ -281,7 +281,7 @@ mod tests {
         "file:///C:/a.mp3?utm_source=a",
         "file:///C:/a.mp3?utm_source=a",
       ),
-      // Hôtes voisins : pas de règle de plateforme
+      // Neighboring hosts: no platform rule
       (
         "https://notyoutube.com/watch?v=a&si=b",
         "https://notyoutube.com/watch?v=a&si=b",
@@ -294,7 +294,7 @@ mod tests {
         "https://api.spotify.com/v1/x?context=1",
         "https://api.spotify.com/v1/x?context=1",
       ),
-      // URL signées de flux : intactes
+      // Signed stream URLs: intact
       (
         "https://r1.googlevideo.com/videoplayback?expire=1&si=2&sig=3",
         "https://r1.googlevideo.com/videoplayback?expire=1&si=2&sig=3",
@@ -302,7 +302,7 @@ mod tests {
     ];
     assert!(cases.len() >= 30);
     for (input, expected) in cases {
-      assert_eq!(&clean_url(input), expected, "entrée : {input}");
+      assert_eq!(&clean_url(input), expected, "input: {input}");
     }
   }
 

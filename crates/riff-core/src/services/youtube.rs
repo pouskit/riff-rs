@@ -70,9 +70,9 @@ async fn query_innertube(
   }
   let transport = |e: net::Error| {
     if e.is_timeout() {
-      "délai dépassé".to_string()
+      "timed out".to_string()
     } else {
-      "erreur réseau ou réponse illisible".to_string()
+      "network error or unreadable response".to_string()
     }
   };
   let resp = req.send().await.map_err(transport)?;
@@ -83,8 +83,8 @@ async fn query_innertube(
   select_player_stream(&data, quality)
 }
 
-// Les causes d'échec vont au journal : jamais le texte `reason` de YouTube, seulement `playabilityStatus.status`
-// (une énumération : `LOGIN_REQUIRED`, `UNPLAYABLE`...), filtré par prudence.
+// Failure causes go to the log: never the `reason` text from YouTube, only `playabilityStatus.status`
+// (an enumeration: `LOGIN_REQUIRED`, `UNPLAYABLE`...), filtered as a precaution.
 fn select_player_stream(data: &Value, quality: &str) -> Result<String, String> {
   if let Some(status) = data.get("playabilityStatus").and_then(|p| p.get("status"))
     && status.as_str() != Some("OK")
@@ -161,7 +161,7 @@ fn select_player_stream(data: &Value, quality: &str) -> Result<String, String> {
       .and_then(|f| f.get("url"))
       .and_then(Value::as_str)
       .map(str::to_string)
-      .ok_or_else(|| "aucun format audio utilisable".to_string());
+      .ok_or_else(|| "no usable audio format".to_string());
   }
   muxed
     .iter()
@@ -169,13 +169,13 @@ fn select_player_stream(data: &Value, quality: &str) -> Result<String, String> {
     .and_then(|f| f.get("url"))
     .and_then(Value::as_str)
     .map(str::to_string)
-    .ok_or_else(|| "aucun format audio utilisable".to_string())
+    .ok_or_else(|| "no usable audio format".to_string())
 }
 
 const UA_CHROME: &str = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/146.0.0.0 Safari/537.36";
 const UA_VISIONOS: &str = "Mozilla/5.0 (Macintosh; Intel Mac OS X 15_7_3) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.0 Safari/605.1.15";
 
-// Identifiant de visiteur anonyme lu sur la page d'accueil (réutilisé 6 h). Sans lui, innertube répond « Sign in to confirm you're not a bot ».
+// Anonymous visitor identifier read from the home page (reused 6 h). Without it, innertube answers "Sign in to confirm you're not a bot".
 async fn visitor_data(client: &Http) -> Option<String> {
   static CACHE: Mutex<Option<(std::time::Instant, String)>> = Mutex::new(None);
   if let Ok(guard) = CACHE.lock()
@@ -204,8 +204,8 @@ async fn visitor_data(client: &Http) -> Option<String> {
   Some(vd)
 }
 
-// Résolution directe via les clients innertube publics. VISIONOS d'abord (comme yt-dlp) : les URL du client IOS sont
-// refusées (403) au-delà du premier Mo sans jeton PO. Repli : IOS et ANDROID_MUSIC en parallèle (premier succès gagne).
+// Direct resolution via the public innertube clients. VISIONOS first (like yt-dlp): IOS client URLs are
+// refused (403) beyond the first MB without a PO token. Fallback: IOS and ANDROID_MUSIC in parallel (first success wins).
 pub async fn fetch_direct_yt_stream(core: &Core, video_id: &str, quality: &str) -> Option<String> {
   let vid = extract_yt_id_from_any(video_id);
   if vid.is_empty() {
@@ -237,7 +237,7 @@ pub async fn fetch_direct_yt_stream(core: &Core, video_id: &str, quality: &str) 
       return Some(url);
     }
   } else {
-    logging::log_entry("WARN", "youtube VISIONOS : visitorData indisponible");
+    logging::log_entry("WARN", "youtube VISIONOS: visitorData unavailable");
   }
   let mut clients = vec![
     InnertubeClient {
@@ -282,7 +282,7 @@ pub async fn fetch_direct_yt_stream(core: &Core, video_id: &str, quality: &str) 
   select_ok(futures).await.ok().map(|(url, _)| url)
 }
 
-// Requête innertube, puis sonde de l'URL rendue : un client dont l'URL est refusée compte comme un échec.
+// Innertube request, then probe of the returned URL: a client whose URL is refused counts as a failure.
 async fn resolve_client(
   core: &Core,
   c: InnertubeClient,
@@ -293,7 +293,7 @@ async fn resolve_client(
   let url = match query_innertube(&core.net.yt_client, c, vid, quality).await {
     Ok(url) => url,
     Err(cause) => {
-      logging::log_entry("WARN", &format!("youtube {name} : échec ({cause})"));
+      logging::log_entry("WARN", &format!("youtube {name}: failed ({cause})"));
       return Err(());
     }
   };
@@ -304,9 +304,9 @@ async fn resolve_client(
   }
 }
 
-// Sonde réaliste d'une URL googlevideo : GET `Range: <range>` avec le User-Agent que `audio_proxy` appliquera, redirections
-// suivies, corps non lu. `Err(Some(statut))` : refus ; `Err(None)` : pas de réponse (réseau, délai, redirections).
-// Hors googlevideo, rien à vérifier.
+// Realistic probe of a googlevideo URL: GET `Range: <range>` with the User-Agent that `audio_proxy` will apply, redirects
+// followed, body not read. `Err(Some(status))`: refusal; `Err(None)`: no response (network, timeout, redirects).
+// Outside googlevideo, nothing to check.
 async fn probe_range(core: &Core, url: &Url, range: &str) -> Result<(), Option<u16>> {
   if !url
     .host_str()
@@ -353,8 +353,8 @@ async fn probe_range(core: &Core, url: &Url, range: &str) -> Result<(), Option<u
     .unwrap_or(Err(None))
 }
 
-// Décide si une URL de flux YouTube peut être rendue au lecteur (plage ouverte `bytes=0-`, comme lui) et journalise
-// le verdict : client (`c`) et statut, jamais l'URL. `source` : « innertube » ou « yt-dlp ».
+// Decides whether a YouTube stream URL can be returned to the player (open range `bytes=0-`, like it) and logs
+// the verdict: client (`c`) and status, never the URL. `source`: "innertube" or "yt-dlp".
 pub async fn accept_stream_url(core: &Core, stream_url: &str, source: &str) -> bool {
   let Ok(url) = Url::parse(stream_url) else {
     return false;
@@ -364,15 +364,15 @@ pub async fn accept_stream_url(core: &Core, stream_url: &str, source: &str) -> b
     Ok(()) => {
       logging::log_entry(
         "INFO",
-        &format!("youtube flux retenu : source {source}, client {client}"),
+        &format!("youtube stream kept: source {source}, client {client}"),
       );
       true
     }
     Err(status) => {
-      let got = status.map_or("sans réponse".to_string(), |s| format!("statut {s}"));
+      let got = status.map_or("no response".to_string(), |s| format!("status {s}"));
       logging::log_entry(
         "WARN",
-        &format!("youtube flux écarté par la sonde : source {source}, client {client}, {got}"),
+        &format!("youtube stream discarded by the probe: source {source}, client {client}, {got}"),
       );
       false
     }
@@ -382,8 +382,8 @@ pub async fn accept_stream_url(core: &Core, stream_url: &str, source: &str) -> b
 const UA_IOS_APP: &str =
   "com.google.ios.youtube/20.10.4 (iPhone16,2; U; CPU iOS 18_3_2 like Mac OS X;)";
 
-// Les URL googlevideo sans jeton PO refusent (403) les plages ouvertes, parfois dès `bytes=0-`, parfois au-delà du
-// premier Mo selon le client et le moment : on sonde une plage ouverte après 1 Mo, comme le lecteur la demande.
+// googlevideo URLs without a PO token refuse (403) open ranges, sometimes from `bytes=0-`, sometimes beyond the
+// first MB depending on the client and the moment: we probe an open range after 1 MB, as the player requests it.
 async fn probe_second_megabyte(core: &Core, url: &Url) -> bool {
   let clen: u64 = url
     .query_pairs()
@@ -393,7 +393,7 @@ async fn probe_second_megabyte(core: &Core, url: &Url) -> bool {
   clen < 2 * 1024 * 1024 || probe_range(core, url, "bytes=1048576-").await.is_ok()
 }
 
-// Vérifie qu'une URL de flux renvoie bien de l'audio (16 Ko lus ou fin de flux), jusqu'à 3 redirections.
+// Checks that a stream URL really returns audio (16 KB read or end of stream), up to 3 redirects.
 pub async fn verify_stream_playable(core: &Core, stream_url: &str) -> bool {
   if stream_url.contains(".m3u8") {
     return true;

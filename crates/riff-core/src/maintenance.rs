@@ -1,5 +1,5 @@
-//! Cache et diagnostic de la page de réglages. Même logique que `get_cache_size`, `clear_cache` et `get_diagnostics`
-//! de l'ancienne interface Tauri.
+//! Cache and diagnostics of the settings page. Same logic as `get_cache_size`, `clear_cache` and `get_diagnostics`
+//! of the old Tauri interface.
 
 use crate::{logging, paths};
 use std::env;
@@ -42,18 +42,18 @@ fn clear_in(tracks: &Path, thumbnails: &Path) {
   }
 }
 
-/// Taille du cache audio et des miniatures, en octets.
+/// Size of the audio cache and thumbnails, in bytes.
 #[must_use]
 pub fn cache_size() -> u64 {
   size_in(&paths::tracks_dir(), &paths::thumbnails_dir())
 }
 
-/// Vide le cache audio et les miniatures.
+/// Empties the audio cache and thumbnails.
 pub fn clear_cache() {
   clear_in(&paths::tracks_dir(), &paths::thumbnails_dir());
 }
 
-/// Diagnostic à copier : version, système, dossiers, outils, fin du journal masquée.
+/// Diagnostics to copy: version, system, folders, tools, masked end of the log.
 #[must_use]
 pub fn diagnostics(app_version: &str) -> String {
   let mut lines = vec![

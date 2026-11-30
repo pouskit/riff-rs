@@ -1,4 +1,4 @@
-//! Échoue si la liste noire de `deny.toml` est contournée : entrée retirée, ou crate de télémétrie dans `Cargo.lock`.
+//! Fails if the `deny.toml` blacklist is bypassed: entry removed, or telemetry crate in `Cargo.lock`.
 
 use std::collections::BTreeSet;
 use std::path::Path;
@@ -11,8 +11,8 @@ fn workspace_file(name: &str) -> String {
 }
 
 fn banned_crates(deny_toml: &str) -> BTreeSet<String> {
-  let re = regex::Regex::new(r#"\{\s*crate\s*=\s*"([^"]+)"\s*,\s*reason\s*=\s*"télémétrie"\s*\}"#)
-    .unwrap();
+  let re =
+    regex::Regex::new(r#"\{\s*crate\s*=\s*"([^"]+)"\s*,\s*reason\s*=\s*"telemetry"\s*\}"#).unwrap();
   re.captures_iter(deny_toml)
     .map(|c| c[1].to_string())
     .collect()
@@ -40,7 +40,7 @@ fn the_telemetry_ban_list_stays_complete() {
   ] {
     assert!(
       banned.contains(name),
-      "{name} a disparu de la liste noire de deny.toml"
+      "{name} disappeared from the deny.toml blacklist"
     );
   }
 }
@@ -49,14 +49,11 @@ fn the_telemetry_ban_list_stays_complete() {
 fn no_telemetry_crate_is_locked() {
   let banned = banned_crates(&workspace_file("deny.toml"));
   let locked = locked_crates(&workspace_file("Cargo.lock"));
-  assert!(
-    locked.contains("reqwest"),
-    "lecture de Cargo.lock incorrecte"
-  );
+  assert!(locked.contains("reqwest"), "Cargo.lock read incorrectly");
   let found: Vec<&String> = banned.intersection(&locked).collect();
   assert!(
     found.is_empty(),
-    "crates de télémétrie dans Cargo.lock : {found:?}"
+    "telemetry crates in Cargo.lock: {found:?}"
   );
   let family: Vec<&String> = locked
     .iter()
@@ -66,6 +63,6 @@ fn no_telemetry_crate_is_locked() {
     .collect();
   assert!(
     family.is_empty(),
-    "crates de télémétrie dans Cargo.lock : {family:?}"
+    "telemetry crates in Cargo.lock: {family:?}"
   );
 }

@@ -1,4 +1,4 @@
-//! Dossiers de données et de configuration, recherche des binaires.
+//! Data and configuration folders, binary lookup.
 
 use crate::config::read_config;
 use serde_json::Value;
@@ -35,17 +35,17 @@ pub fn home_dir() -> PathBuf {
   dirs::home_dir().unwrap_or_else(|| PathBuf::from("."))
 }
 
-/// Nom du dossier de Riff (natif) sous Windows et macOS : distinct de `Riff`, que se partagent Riff d'origine et Riff Tauri.
+/// Name of the Riff (natif) folder on Windows and macOS: distinct from `Riff`, which original Riff and Riff Tauri share.
 pub const NATIVE_DIR_NAME: &str = "Riff (natif)";
-/// Nom du dossier de Riff (natif) sous Linux, dans `XDG_DATA_HOME` et `XDG_CONFIG_HOME`.
+/// Name of the Riff (natif) folder on Linux, in `XDG_DATA_HOME` and `XDG_CONFIG_HOME`.
 pub const LINUX_DIR_NAME: &str = "riff-native";
 
-/// Système dont on calcule les dossiers : un paramètre pour tester les trois depuis une seule machine.
+/// System whose folders are computed: a parameter to test all three from a single machine.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Platform {
   Windows,
   MacOs,
-  /// Linux et autres systèmes XDG.
+  /// Linux and other XDG systems.
   Unix,
 }
 
@@ -62,7 +62,7 @@ impl Platform {
   }
 }
 
-/// Dossiers de base du système, résolus une fois depuis l'environnement. Aucun accès disque.
+/// Base folders of the system, resolved once from the environment. No disk access.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Roots {
   pub home: PathBuf,
@@ -70,9 +70,9 @@ pub struct Roots {
   pub local_app_data: PathBuf,
   /// `%APPDATA%` (Windows).
   pub app_data: PathBuf,
-  /// `$XDG_DATA_HOME`, sinon `~/.local/share`.
+  /// `$XDG_DATA_HOME`, otherwise `~/.local/share`.
   pub xdg_data: PathBuf,
-  /// `$XDG_CONFIG_HOME`, sinon `~/.config`.
+  /// `$XDG_CONFIG_HOME`, otherwise `~/.config`.
   pub xdg_config: PathBuf,
 }
 
@@ -103,7 +103,7 @@ impl Roots {
   }
 }
 
-/// Dossier de données de Riff (natif).
+/// Data folder of Riff (natif).
 #[must_use]
 pub fn data_dir_in(platform: Platform, roots: &Roots) -> PathBuf {
   match platform {
@@ -113,7 +113,7 @@ pub fn data_dir_in(platform: Platform, roots: &Roots) -> PathBuf {
   }
 }
 
-/// Dossier de configuration de Riff (natif) : le même que les données sous Windows et macOS.
+/// Configuration folder of Riff (natif): same as the data folder on Windows and macOS.
 #[must_use]
 pub fn config_dir_in(platform: Platform, roots: &Roots) -> PathBuf {
   match platform {
@@ -122,7 +122,7 @@ pub fn config_dir_in(platform: Platform, roots: &Roots) -> PathBuf {
   }
 }
 
-/// Ancien dossier de données par défaut, celui de Riff d'origine et de Riff Tauri (et des premières versions de Riff natif).
+/// Old default data folder, the one of original Riff and Riff Tauri (and of the first Riff natif versions).
 #[must_use]
 pub fn previous_data_dir_in(platform: Platform, roots: &Roots) -> PathBuf {
   match platform {
@@ -132,7 +132,7 @@ pub fn previous_data_dir_in(platform: Platform, roots: &Roots) -> PathBuf {
   }
 }
 
-/// Ancien dossier de configuration par défaut.
+/// Old default configuration folder.
 #[must_use]
 pub fn previous_config_dir_in(platform: Platform, roots: &Roots) -> PathBuf {
   match platform {
@@ -141,8 +141,8 @@ pub fn previous_config_dir_in(platform: Platform, roots: &Roots) -> PathBuf {
   }
 }
 
-/// `userData` d'Electron de Riff d'origine : `appData` + nom de l'application (`app.setName('Riff')`, `main.js:24`).
-/// Windows : vérifié sur une machine avec Riff installé ; macOS et Linux : déduits de la documentation d'Electron.
+/// Electron `userData` of original Riff: `appData` + application name (`app.setName('Riff')`, `main.js:24`).
+/// Windows: checked on a machine with Riff installed; macOS and Linux: deduced from the Electron documentation.
 #[must_use]
 pub fn electron_user_data_dir_in(platform: Platform, roots: &Roots) -> PathBuf {
   match platform {
@@ -160,31 +160,31 @@ pub fn config_dir() -> PathBuf {
   config_dir_in(Platform::current(), &Roots::from_env())
 }
 
-/// Ancien dossier de données par défaut (voir [`previous_data_dir_in`]).
+/// Old default data folder (see [`previous_data_dir_in`]).
 pub fn previous_data_dir() -> PathBuf {
   previous_data_dir_in(Platform::current(), &Roots::from_env())
 }
 
-/// Ancien dossier de configuration par défaut (voir [`previous_config_dir_in`]).
+/// Old default configuration folder (see [`previous_config_dir_in`]).
 pub fn previous_config_dir() -> PathBuf {
   previous_config_dir_in(Platform::current(), &Roots::from_env())
 }
 
-/// `userData` d'Electron de Riff d'origine (voir [`electron_user_data_dir_in`]).
+/// Electron `userData` of original Riff (see [`electron_user_data_dir_in`]).
 pub fn electron_user_data_dir() -> PathBuf {
   electron_user_data_dir_in(Platform::current(), &Roots::from_env())
 }
 
-/// `RIFF_DATA_DIR` posé et non vide : profil d'essai ou instance multiple.
+/// `RIFF_DATA_DIR` set and non-empty: trial profile or multiple instance.
 pub fn data_dir_override() -> Option<PathBuf> {
   let value = env::var("RIFF_DATA_DIR").ok()?;
   let trimmed = value.trim();
   (!trimmed.is_empty()).then(|| PathBuf::from(trimmed))
 }
 
-/// Dossier des fichiers d'état de l'interface (`storage.json`, `window-state.json`, `cache.json`, `local-covers`).
-/// `RIFF_DATA_DIR` le déplace avec les données : essais et instances multiples n'écrasent pas l'instance réelle.
-/// Le réglage `dataDir` de `config.json` ne le déplace pas, comme dans Riff.
+/// Folder of the interface state files (`storage.json`, `window-state.json`, `cache.json`, `local-covers`).
+/// `RIFF_DATA_DIR` moves it along with the data: trials and multiple instances do not overwrite the real instance.
+/// The `dataDir` setting of `config.json` does not move it, as in Riff.
 pub fn state_dir() -> PathBuf {
   if data_dir_override().is_some() {
     resolve_data_dir()

@@ -1,16 +1,16 @@
-//! Rejeu des réponses réseau, pour les tests. Compilé seulement avec la feature `replay`, jamais par défaut ni en release.
+//! Replay of network responses, for tests. Compiled only with the `replay` feature, never by default nor in release.
 //!
-//! Une requête est identifiée par sa méthode, son URL normalisée (sans paramètres de suivi, sans fragment, paramètres
-//! triés, secrets masqués par [`redact`]) et le hachage SHA-256 de son corps. La réponse est lue dans
-//! `<dossier>/<hôte>/<hash>.json`. Sans fixture, la requête échoue avec l'URL manquante : le réseau réel n'est jamais
-//! atteint, sauf avec `RIFF_HTTP_RECORD=1`, qui enregistre alors la réponse réelle (après contrôle des secrets).
+//! A request is identified by its method, its normalized URL (without tracking parameters, without fragment, sorted
+//! parameters, secrets masked by [`redact`]) and the SHA-256 hash of its body. The response is read from
+//! `<folder>/<host>/<hash>.json`. Without a fixture, the request fails with the missing URL: the real network is never
+//! reached, except with `RIFF_HTTP_RECORD=1`, which then records the real response (after checking for secrets).
 //!
-//! Les paramètres secrets (voir [`redact`]) entrent dans la clé par un condensé SHA-256 de leur valeur : jamais en clair.
-//! Limite connue : le rejeu ne suit pas les redirections. La fixture d'une requête qui a été redirigée porte la réponse
-//! finale (`final_url`) ; une fixture 3xx écrite à la main est servie telle quelle. La politique réseau par saut est
-//! testée dans `net.rs`.
+//! Secret parameters (see [`redact`]) enter the key through a SHA-256 digest of their value: never in plaintext.
+//! Known limit: replay does not follow redirects. The fixture of a request that was redirected carries the
+//! final response (`final_url`); a handwritten 3xx fixture is served as is. The per-hop network policy is
+//! tested in `net.rs`.
 //!
-//! Activation : `RIFF_HTTP_FIXTURES=<dossier>` avant la construction du client, ou `Http::with_replay(Replay::new(dossier))`.
+//! Activation: `RIFF_HTTP_FIXTURES=<folder>` before building the client, or `Http::with_replay(Replay::new(dir))`.
 
 use super::Error;
 use crate::logging::redact;
@@ -27,9 +27,9 @@ use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 use url::Url;
 
-/// Plafond d'un corps enregistré.
+/// Cap on a recorded body.
 const RECORD_MAX_BYTES: usize = 16 * 1024 * 1024;
-/// En-têtes de réponse conservés. Tout le reste (`Set-Cookie`, `Authorization`...) est écarté.
+/// Response headers kept. Everything else (`Set-Cookie`, `Authorization`...) is dropped.
 const KEPT_HEADERS: &[&str] = &[
   "content-type",
   "content-language",
@@ -37,28 +37,28 @@ const KEPT_HEADERS: &[&str] = &[
   "retry-after",
 ];
 
-/// Fixture sur disque. Les champs sans `default` sont obligatoires, y compris pour une fixture écrite à la main.
+/// Fixture on disk. Fields without `default` are mandatory, including for a handwritten fixture.
 #[derive(Debug, Serialize, Deserialize)]
 pub struct Fixture {
-  /// Date d'enregistrement (RFC 3339), informative.
+  /// Recording date (RFC 3339), informative.
   #[serde(default)]
   pub recorded_at: String,
   pub method: String,
-  /// URL normalisée et masquée (informative : la clé est le nom du fichier).
+  /// Normalized and masked URL (informative: the key is the file name).
   pub url: String,
-  /// SHA-256 hexadécimal du corps de la requête (informatif).
+  /// Hexadecimal SHA-256 of the request body (informative).
   #[serde(default)]
   pub body_sha256: String,
   pub status: u16,
   #[serde(default)]
   pub headers: BTreeMap<String, String>,
-  /// URL finale après redirections, si elle diffère de l'URL demandée.
+  /// Final URL after redirects, if it differs from the requested URL.
   #[serde(default, skip_serializing_if = "Option::is_none")]
   pub final_url: Option<String>,
-  /// Corps en texte UTF-8.
+  /// Body as UTF-8 text.
   #[serde(default, skip_serializing_if = "Option::is_none")]
   pub body: Option<String>,
-  /// Corps binaire en base64 (si `body` est absent).
+  /// Binary body in base64 (if `body` is absent).
   #[serde(default, skip_serializing_if = "Option::is_none")]
   pub body_base64: Option<String>,
 }
@@ -82,7 +82,7 @@ fn is_tracking(key: &str) -> bool {
     )
 }
 
-/// Forme canonique d'une URL pour la clé : sans identifiants, fragment ni paramètres de suivi, paramètres triés.
+/// Canonical form of a URL for the key: without credentials, fragment or tracking parameters, sorted parameters.
 #[must_use]
 pub fn normalize_url(url: &Url) -> String {
   let mut url = url.clone();
@@ -103,7 +103,7 @@ pub fn normalize_url(url: &Url) -> String {
   url.into()
 }
 
-/// Paramètres que [`redact`] masque, avec leur valeur réelle, dans l'ordre de l'URL.
+/// Parameters that [`redact`] masks, with their real value, in URL order.
 fn secret_pairs(url: &Url) -> Vec<(String, String)> {
   url
     .query_pairs()
@@ -115,8 +115,8 @@ fn secret_pairs(url: &Url) -> Vec<(String, String)> {
     .collect()
 }
 
-/// Un champ JSON `"code":<nombre>` (statut d'erreur d'une API) n'est pas un secret : on le renomme avant le contrôle.
-/// Une valeur entre guillemets, `sk`, `*token` et tous les autres noms restent refusés par [`redact`].
+/// A JSON field `"code":<number>` (API error status) is not a secret: it is renamed before the check.
+/// A quoted value, `sk`, `*token` and all other names remain refused by [`redact`].
 fn without_numeric_codes(text: &str) -> Cow<'_, str> {
   static NUMERIC_CODE: OnceLock<regex::Regex> = OnceLock::new();
   NUMERIC_CODE
@@ -131,11 +131,11 @@ fn hex(bytes: &[u8]) -> String {
   })
 }
 
-/// Identité d'une requête : de quoi retrouver ou écrire sa fixture.
+/// Identity of a request: what is needed to find or write its fixture.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Id {
   method: String,
-  /// URL normalisée, telle qu'elle apparaît dans les messages d'erreur.
+  /// Normalized URL, as it appears in error messages.
   url: String,
   body_sha256: String,
   host_dir: String,
@@ -143,16 +143,16 @@ pub struct Id {
 }
 
 impl Id {
-  /// Règle de calcul : `hash = SHA-256(méthode "\n" masquer(url normalisée) "\n" SHA-256(corps))`, 32 premiers
-  /// caractères hexadécimaux. Le dossier est l'hôte (et `_port`), nettoyé pour être un nom de dossier valide.
+  /// Computation rule: `hash = SHA-256(method "\n" mask(normalized url) "\n" SHA-256(body))`, first 32
+  /// hexadecimal characters. The folder is the host (and `_port`), sanitized to be a valid folder name.
   #[must_use]
   pub fn new(method: &str, url: &Url, body: &[u8]) -> Self {
     let normalized = normalize_url(url);
     let body_sha256 = hex(&Sha256::digest(body));
     let method = method.to_ascii_uppercase();
     let mut material = format!("{method}\n{}\n{body_sha256}", redact(&normalized));
-    // `redact` masque la valeur des paramètres secrets : sans ceci, `code=a` et `code=b` auraient la même clé. La
-    // valeur n'entre que par son condensé, jamais en clair, ni dans le nom du fichier ni dans l'URL de la fixture.
+    // `redact` masks the value of secret parameters: without this, `code=a` and `code=b` would have the same key. The
+    // value only enters through its digest, never in plaintext, neither in the file name nor in the fixture URL.
     for (key, value) in secret_pairs(url) {
       let digest = hex(&Sha256::digest(value.as_bytes()));
       let _ = write!(material, "\n{key}:{}", &digest[..16]);
@@ -192,7 +192,7 @@ impl Id {
   }
 }
 
-/// Chemin de la fixture d'une requête, pour écrire une fixture à la main.
+/// Path of a request fixture, to write a fixture by hand.
 #[must_use]
 pub fn fixture_path(dir: &Path, method: &str, url: &Url, body: &[u8]) -> PathBuf {
   let id = Id::new(method, url, body);
@@ -203,14 +203,14 @@ thread_local! {
   static MISSES: std::cell::RefCell<Vec<String>> = const { std::cell::RefCell::new(Vec::new()) };
 }
 
-/// Fixtures manquantes vues par le fil courant depuis le dernier appel (le code appelant peut avaler l'erreur : un
-/// test qui exige zéro manque doit lire cette liste). Fiable avec un exécuteur mono-fil (`#[tokio::test]`).
+/// Missing fixtures seen by the current thread since the last call (the calling code may swallow the error: a
+/// test that requires zero misses must read this list). Reliable with a single-thread executor (`#[tokio::test]`).
 #[must_use]
 pub fn take_misses() -> Vec<String> {
   MISSES.with(|m| std::mem::take(&mut *m.borrow_mut()))
 }
 
-/// Transport de rejeu : lit (et, sur demande, enregistre) des fixtures.
+/// Replay transport: reads (and, on request, records) fixtures.
 #[derive(Debug, Clone)]
 pub struct Replay {
   dir: PathBuf,
@@ -218,7 +218,7 @@ pub struct Replay {
 }
 
 impl Replay {
-  /// Rejeu depuis `dir`. L'enregistrement est actif si `RIFF_HTTP_RECORD=1`.
+  /// Replay from `dir`. Recording is active if `RIFF_HTTP_RECORD=1`.
   #[must_use]
   pub fn new(dir: impl Into<PathBuf>) -> Self {
     Self {
@@ -227,7 +227,7 @@ impl Replay {
     }
   }
 
-  /// Rejeu depuis `RIFF_HTTP_FIXTURES`, s'il est défini et non vide.
+  /// Replay from `RIFF_HTTP_FIXTURES`, if set and non-empty.
   #[must_use]
   pub fn from_env() -> Option<Self> {
     std::env::var_os("RIFF_HTTP_FIXTURES")
@@ -235,7 +235,7 @@ impl Replay {
       .map(Self::new)
   }
 
-  /// Force l'enregistrement, indépendamment de `RIFF_HTTP_RECORD`.
+  /// Forces recording, independently of `RIFF_HTTP_RECORD`.
   #[must_use]
   pub fn recording(mut self, on: bool) -> Self {
     self.record = on;
@@ -249,7 +249,7 @@ impl Replay {
       .join(format!("{}.json", id.hash))
   }
 
-  /// Remplace l'envoi réseau. La fixture manquante donne [`Error::Replay`], sauf en mode enregistrement.
+  /// Replaces the network send. A missing fixture gives [`Error::Replay`], except in recording mode.
   pub(super) async fn execute(
     &self,
     client: &reqwest::Client,
@@ -312,10 +312,10 @@ impl Replay {
     fixture.into_response(&final_url)
   }
 
-  /// Écrit la fixture, sauf si elle contient un motif de secret connu.
+  /// Writes the fixture, unless it contains a known secret pattern.
   ///
   /// # Errors
-  /// [`Error::Replay`] si [`redact`] modifierait la réponse (rien n'est écrit) ou si l'écriture échoue.
+  /// [`Error::Replay`] if [`redact`] would modify the response (nothing is written) or if writing fails.
   pub fn write(&self, id: &Id, fixture: &Fixture) -> Result<PathBuf, Error> {
     let body = fixture.body.as_deref().map(without_numeric_codes);
     let texts = body
@@ -346,7 +346,7 @@ impl Replay {
 }
 
 impl Fixture {
-  /// Fixture d'une réponse reçue. L'URL est masquée ; l'URL finale n'est conservée que si elle diffère.
+  /// Fixture of a received response. The URL is masked; the final URL is kept only if it differs.
   #[must_use]
   pub fn capture(
     id: &Id,
@@ -406,7 +406,7 @@ mod tests {
   use super::*;
   use crate::test_temp::TempDir;
 
-  /// Dossier temporaire neuf par test.
+  /// Fresh temporary folder per test.
   fn temp_dir() -> TempDir {
     TempDir::new("replay")
   }
@@ -415,7 +415,7 @@ mod tests {
     Url::parse(s).unwrap()
   }
 
-  /// Écrit à la main une fixture JSON pour `(méthode, url, corps)`.
+  /// Writes a JSON fixture by hand for `(method, url, body)`.
   fn put(dir: &Path, method: &str, u: &str, body: &[u8], json: &str) {
     let path = fixture_path(dir, method, &url(u), body);
     std::fs::create_dir_all(path.parent().unwrap()).unwrap();
@@ -481,7 +481,7 @@ mod tests {
     let get = client.get(post).send().await.err().unwrap();
     assert!(
       matches!(get, Error::Replay(_)),
-      "la méthode fait partie de la clé"
+      "the method is part of the key"
     );
   }
 
@@ -566,7 +566,7 @@ mod tests {
     let on_disk = std::fs::read_to_string(recorder.path(&id)).unwrap();
     assert!(!on_disk.contains("SENTINEL"), "{on_disk}");
     assert!(on_disk.contains("recorded_at") && on_disk.contains("application/json"));
-    // Même requête, même clé : la fixture écrite est relue par le transport.
+    // Same request, same key: the written fixture is read back by the transport.
     let again = http(&dir)
       .get("https://api.deezer.com/search?q=daft&api_key=SENTINEL-KEY")
       .send()
@@ -679,11 +679,11 @@ mod tests {
       assert_eq!(
         a,
         path(&format!("https://api.deezer.com/p?x=1&{name}=SENTINEL-A")),
-        "{name} : l'ordre ne compte pas"
+        "{name}: order does not matter"
       );
       assert!(!a.to_string_lossy().contains("SENTINEL"));
     }
-    // Un paramètre ordinaire garde la clé de toujours (seule la valeur secrète est mêlée au condensé).
+    // An ordinary parameter keeps the usual key (only the secret value is mixed into the digest).
     assert_ne!(
       path("https://api.deezer.com/p?q=a"),
       path("https://api.deezer.com/p?q=b")
@@ -728,7 +728,7 @@ mod tests {
     assert!(matches!(err, Error::Replay(_)));
   }
 
-  /// Limite documentée : le rejeu ne suit pas les redirections. Il sert la réponse enregistrée telle quelle.
+  /// Documented limit: replay does not follow redirects. It serves the recorded response as is.
   #[tokio::test]
   async fn a_redirect_is_served_as_recorded_and_not_followed() {
     let dir = temp_dir();

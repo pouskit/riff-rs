@@ -1,7 +1,7 @@
 //! `riff_core::services::search`.
 //!
-//! Les requêtes POST (YouTube) portent un corps JSON : les fixtures écrites à la main reconstruisent ce corps avec
-//! la même charge utile que le code (même ordre de clés), sinon la clé de fixture ne correspond pas.
+//! POST requests (YouTube) carry a JSON body: the handwritten fixtures rebuild this body with
+//! the same payload as the code (same key order), otherwise the fixture key does not match.
 
 use crate::common::{
   core_hand_written, core_offline, core_recorded, json_of, misses, query, write_fixture,
@@ -21,7 +21,7 @@ fn no_misses() {
   assert!(m.is_empty(), "fixtures manquantes :\n{}", m.join("\n"));
 }
 
-/// Corps exact envoyé par `ytm_search_request`.
+/// Exact body sent by `ytm_search_request`.
 fn ytm_payload(query: &str) -> Vec<u8> {
   let mut payload = json!({
     "context": { "client": { "clientName": "WEB_REMIX", "clientVersion": YTM_CLIENT_VERSION, "hl": "en", "gl": "US" } },
@@ -31,7 +31,7 @@ fn ytm_payload(query: &str) -> Vec<u8> {
   serde_json::to_vec(&payload).expect("JSON")
 }
 
-/// Corps exact envoyé par `direct_youtube_search`.
+/// Exact body sent by `direct_youtube_search`.
 fn yt_payload(query: &str) -> Vec<u8> {
   let payload = json!({
     "context": { "client": { "clientName": "WEB", "clientVersion": "2.20250101.00.00", "hl": "en", "gl": "US" } },
@@ -40,7 +40,7 @@ fn yt_payload(query: &str) -> Vec<u8> {
   serde_json::to_vec(&payload).expect("JSON")
 }
 
-/// Réponse minimale de la recherche YouTube : une vidéo musicale.
+/// Minimal YouTube search response: a music video.
 const YT_RESULT: &str = r#"{"contents":{"twoColumnSearchResultsRenderer":{"primaryContents":{"sectionListRenderer":{"contents":[{"itemSectionRenderer":{"contents":[
   {"videoRenderer":{"videoId":"hw0000000aa","title":{"runs":[{"text":"Fake Song"}]},"ownerText":{"runs":[{"text":"Fake Artist - Topic"}]},"lengthText":{"simpleText":"3:21"},"thumbnail":{"thumbnails":[{"url":"https://i.ytimg.com/vi/hw0000000aa/hq.jpg"}]}}},
   {"adSlotRenderer":{}}
@@ -91,7 +91,7 @@ async fn search_without_network_reports_offline_and_tries_every_source() {
 
 #[tokio::test]
 async fn parse_ytm_songs_reads_the_recorded_response() {
-  // Réponse enregistrée relue via le transport de rejeu.
+  // Recorded response read back via the replay transport.
   let core = core_recorded();
   let json_val = ytm_search_request(
     &core.net.http_client,
@@ -101,7 +101,7 @@ async fn parse_ytm_songs_reads_the_recorded_response() {
     0,
   )
   .await
-  .expect("réponse enregistrée");
+  .expect("recorded response");
   no_misses();
   let songs = parse_ytm_songs(&json_val);
   assert!(!songs.is_empty());
@@ -140,7 +140,7 @@ async fn ytmusic_search_without_network_is_empty_with_and_without_fallback() {
       .await
       .is_empty()
   );
-  assert_eq!(misses().len(), 2, "un essai plus une reprise");
+  assert_eq!(misses().len(), 2, "one attempt plus one retry");
   assert!(
     ytmusic_search(&core, "rien", 1000, 0, true)
       .await
@@ -149,7 +149,7 @@ async fn ytmusic_search_without_network_is_empty_with_and_without_fallback() {
   let missed = misses().join("\n");
   assert!(
     missed.contains("www.youtube.com"),
-    "repli vers la recherche directe"
+    "fallback to the direct search"
   );
 }
 
@@ -269,7 +269,7 @@ async fn search_without_transport_reports_offline_for_each_youtube_platform() {
 
 #[tokio::test]
 async fn search_with_a_response_but_no_result_stays_a_success() {
-  // YouTube injoignable, mais Deezer répond (vide) : ce n'est pas une panne de transport.
+  // YouTube unreachable, but Deezer answers (empty): this is not a transport outage.
   let core = core_hand_written(|dir| {
     write_fixture(
       dir,

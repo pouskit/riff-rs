@@ -1,26 +1,26 @@
-//! Erreurs du core.
+//! Core errors.
 
-/// Erreur d'une opération du core.
+/// Error of a core operation.
 #[derive(Debug, thiserror::Error)]
 pub enum CoreError {
-  #[error("requête invalide : {0}")]
+  #[error("invalid request: {0}")]
   BadRequest(String),
-  #[error("introuvable")]
+  #[error("not found")]
   NotFound,
-  #[error("indisponible : {0}")]
+  #[error("unavailable: {0}")]
   Unavailable(String),
-  #[error("erreur du service {host} (statut {status:?})")]
+  #[error("service error from {host} (status {status:?})")]
   Upstream { host: String, status: Option<u16> },
   #[error(transparent)]
   Io(#[from] std::io::Error),
   #[error(transparent)]
   Json(#[from] serde_json::Error),
-  #[error("opération annulée")]
+  #[error("operation cancelled")]
   Cancelled,
 }
 
 impl CoreError {
-  /// Code HTTP de l'adaptateur, choisi parmi ceux que renvoient déjà les routes.
+  /// HTTP code of the adapter, chosen among those the routes already return.
   #[must_use]
   pub fn status(&self) -> u16 {
     match self {

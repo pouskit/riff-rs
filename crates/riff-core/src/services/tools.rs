@@ -134,7 +134,7 @@ pub async fn proxy_test(core: &Core, method: Method, params: Params) -> CoreResu
 }
 
 // ---------------------------------------------------------------------------
-// Installation de yt-dlp et ffmpeg dans <données>\bin
+// Installation of yt-dlp and ffmpeg in <data>\bin
 // ---------------------------------------------------------------------------
 
 fn yt_dlp_asset() -> &'static str {
@@ -225,7 +225,7 @@ async fn run_command(mut cmd: Command, label: &str, timeout_ms: u64) -> Result<(
   }
 }
 
-// Le 2026-11-02 : 39 Mo pour le plus gros yt-dlp, 192 Mo pour la plus grosse archive ffmpeg.
+// On 2026-11-02: 39 MB for the largest yt-dlp, 192 MB for the largest ffmpeg archive.
 const MAX_BINARY_BYTES: u64 = 128 * 1024 * 1024;
 const MAX_ARCHIVE_BYTES: u64 = 512 * 1024 * 1024;
 const MAX_CHECKSUMS_BYTES: u64 = 1024 * 1024;
@@ -235,7 +235,7 @@ fn yt_dlp_check_due(enabled: bool, last_check: Option<u64>, now: u64) -> bool {
   enabled && last_check.is_none_or(|last| last > now || now - last >= YT_DLP_CHECK_INTERVAL_MS)
 }
 
-// `:` : lecteur Windows (`C:`) ou flux NTFS caché (`a.exe:b`). Les deux séparateurs sont testés quel que soit l'OS.
+// `:` is a Windows drive (`C:`) or a hidden NTFS stream (`a.exe:b`). Both separators are tested whatever the OS.
 fn is_safe_archive_path(name: &str) -> bool {
   !name.starts_with(['/', '\\'])
     && !name.contains([':', '\0'])
@@ -295,7 +295,7 @@ fn hash_reader(mut reader: impl std::io::Read) -> Result<String, String> {
 }
 
 enum DownloadFailure {
-  /// Inutile de réessayer : origine refusée ou fichier trop gros.
+  /// No point retrying: origin refused or file too large.
   Fatal(String),
   Retry(String),
 }
@@ -358,7 +358,7 @@ async fn try_download(
   Ok(())
 }
 
-// Reprise par Range (5 essais). Renvoie le SHA-256 du fichier.
+// Resume by Range (5 attempts). Returns the SHA-256 of the file.
 async fn download_file(
   core: &Core,
   client: &Http,
@@ -428,15 +428,15 @@ fn find_file(dir: &Path, file_name: &str) -> Option<PathBuf> {
     } else if entry.file_name().to_string_lossy() == file_name
       && entry.file_type().is_ok_and(|t| t.is_file())
     {
-      // Un lien symbolique de l'archive pourrait viser un fichier hors du dossier d'extraction.
+      // A symbolic link in the archive could point to a file outside the extraction folder.
       return Some(path);
     }
   }
   None
 }
 
-// bsdtar de Windows (System32) lit aussi les zip et va bien plus vite qu'Expand-Archive.
-// Lancé depuis le dossier de l'archive avec un nom relatif (un "C:" absolu est pris pour un hôte par tar GNU).
+// Windows bsdtar (System32) also reads zips and is much faster than Expand-Archive.
+// Run from the archive folder with a relative name (an absolute "C:" is taken for a host by GNU tar).
 fn windows_tar_command(archive: &Path, args: &[&str]) -> Command {
   let sys_tar = Path::new(r"C:\Windows\System32\tar.exe");
   let tar = if sys_tar.exists() {
@@ -482,7 +482,7 @@ async fn list_archive(archive: &Path) -> Result<String, String> {
   .await
 }
 
-// Rien n'est extrait si une seule entrée sort du dossier cible (zip slip).
+// Nothing is extracted if a single entry leaves the target folder (zip slip).
 async fn extract_archive(archive: &Path, work: &Path) -> Result<(), String> {
   let listing = list_archive(archive)
     .await
@@ -631,9 +631,9 @@ pub async fn ensure_tools(core: Arc<Core>) {
   }
 }
 
-/// Vérifie la présence d'une mise à jour de yt-dlp installé dans `<données>/bin` : seule requête automatique de Riff.
-/// Au plus une fois par 24 h, même en cas d'échec, désactivable (`ytdlpAutoUpdate` dans `config.json`).
-/// À appeler après le premier écran, jamais au démarrage du core.
+/// Checks for an update of the yt-dlp installed in `<data>/bin`: the only automatic request of Riff.
+/// At most once per 24 h, even on failure, can be disabled (`ytdlpAutoUpdate` in `config.json`).
+/// To call after the first screen, never at core startup.
 pub async fn update_yt_dlp_if_managed(core: Arc<Core>) {
   let Some(bin) = paths::resolve_binary("yt-dlp") else {
     return;
@@ -728,7 +728,7 @@ pub async fn proxy_config(core: &Core, params: Params) -> CoreResult {
 mod tests {
   use super::*;
 
-  /// SHA-256 de « abc » (FIPS 180-4, annexe B.1).
+  /// SHA-256 of "abc" (FIPS 180-4, annex B.1).
   const ABC_SHA256: &str = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad";
 
   #[test]
@@ -770,7 +770,7 @@ mod tests {
     assert!(!yt_dlp_check_due(true, Some(now - day + 1), now));
     assert!(yt_dlp_check_due(true, Some(now - day), now));
     assert!(!yt_dlp_check_due(false, Some(now - day), now));
-    // Horloge reculée : le fichier est dans le futur, la vérification ne reste pas bloquée.
+    // Clock set back: the file is in the future, the check does not stay blocked.
     assert!(yt_dlp_check_due(true, Some(now + day), now));
   }
 
@@ -788,7 +788,7 @@ mod tests {
       "..",
       "a/..",
     ] {
-      assert!(!is_safe_archive_path(name), "{name} devrait être refusé");
+      assert!(!is_safe_archive_path(name), "{name} should be refused");
     }
     for name in [
       "ffmpeg-master/bin/ffmpeg.exe",
@@ -797,11 +797,11 @@ mod tests {
       "./bin/ffmpeg",
       "dir/",
     ] {
-      assert!(is_safe_archive_path(name), "{name} devrait être accepté");
+      assert!(is_safe_archive_path(name), "{name} should be accepted");
     }
   }
 
-  /// Écrit un zip non compressé minimal contenant un fichier par nom.
+  /// Writes a minimal uncompressed zip containing one file per name.
   #[cfg(windows)]
   fn write_zip(path: &Path, names: &[&str]) {
     let mut local = Vec::new();
@@ -879,12 +879,12 @@ mod tests {
       assert!(err.contains("unsafe path"), "{entry} : {err}");
       assert!(
         !dir.join("evil.exe").exists(),
-        "{entry} : fichier écrit hors du dossier"
+        "{entry}: file written outside the folder"
       );
       assert_eq!(
         fs::read_dir(dir.join("work")).unwrap().count(),
         0,
-        "{entry} : rien ne doit être extrait"
+        "{entry}: nothing must be extracted"
       );
     }
   }
@@ -896,7 +896,7 @@ mod tests {
     let archive = dir.join("ok.zip");
     write_zip(&archive, &["ffmpeg-master/bin/ffmpeg.exe"]);
     extract_archive(&archive, &dir.join("work")).await.unwrap();
-    let found = find_file(&dir.join("work"), "ffmpeg.exe").expect("fichier extrait");
+    let found = find_file(&dir.join("work"), "ffmpeg.exe").expect("extracted file");
     assert_eq!(fs::read(found).unwrap(), b"contenu");
   }
 

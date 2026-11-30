@@ -1,4 +1,4 @@
-//! Scénario complet : des jetons sentinelles passent par les chemins qui journalisent. Aucun ne doit rester dans le journal.
+//! Full scenario: sentinel tokens go through the paths that log. None must remain in the log.
 
 use bytes::Bytes;
 use riff_core::core::{Core, CoreConfig};
@@ -28,12 +28,12 @@ const SENTINELS: [&str; 8] = [
 async fn no_token_or_key_reaches_the_log() {
   let root = temp::TempDir::new("log-redaction");
   std::fs::create_dir_all(root.join("data")).unwrap();
-  // SAFETY : aucun autre fil n'existe encore dans ce binaire à un seul test.
+  // SAFETY: no other thread exists yet in this single-test binary.
   unsafe {
     std::env::set_var("RIFF_DATA_DIR", root.join("data"));
     std::env::set_var("LOCALAPPDATA", root.join("local"));
     std::env::set_var("XDG_CONFIG_HOME", root.join("xdg"));
-    // macOS résout le dossier de config depuis le dossier personnel : jamais le vrai.
+    // macOS resolves the config folder from the home folder: never the real one.
     #[cfg(unix)]
     std::env::set_var("HOME", root.join("home"));
     std::env::set_var("RIFF_NET_LOG", "1");
@@ -54,7 +54,7 @@ async fn no_token_or_key_reaches_the_log() {
     secret_store: Some(store),
   });
 
-  // Messages comme ceux que le code écrit réellement : URL, corps JSON, formulaire, en-tête, erreur réseau.
+  // Messages like those the code actually writes: URL, JSON body, form, header, network error.
   log_entry(
     "ERROR",
     "GET https://api.example/x?access_token=SENTINEL-ACCESS&a=1",
@@ -85,7 +85,7 @@ async fn no_token_or_key_reaches_the_log() {
     log_entry("ERROR", &format!("request failed: {e}"));
   }
 
-  // Requêtes refusées par la politique, avec le registre réseau actif : aucune ne quitte la machine.
+  // Requests refused by the policy, with the network registry active: none leaves the machine.
   let blocked = core
     .net
     .http_client
@@ -94,7 +94,7 @@ async fn no_token_or_key_reaches_the_log() {
     .await;
   log_entry("ERROR", &format!("{}", blocked.err().unwrap()));
 
-  // Routes qui manipulent des jetons, sans réseau : réponses sans effet attendu ici, seul le journal compte.
+  // Routes that handle tokens, without network: responses with no expected effect here, only the log counts.
   let body = Bytes::from_static(br#"{"texts":["x"],"targetLang":"fr","apiKey":"SENTINEL-DEEPL"}"#);
   let _ = translate::translate(
     &core,
@@ -118,13 +118,12 @@ async fn no_token_or_key_reaches_the_log() {
   let _ = spotify::status(&core).await;
   let _ = spotify::logout(&core).await;
 
-  let log =
-    std::fs::read_to_string(paths::log_path()).expect("le scénario a écrit dans le journal");
-  assert!(log.lines().count() >= 8, "scénario trop court :\n{log}");
+  let log = std::fs::read_to_string(paths::log_path()).expect("the scenario wrote to the log");
+  assert!(log.lines().count() >= 8, "scenario too short:\n{log}");
   for sentinel in SENTINELS {
     assert!(
       !log.contains(sentinel),
-      "{sentinel} présent dans le journal :\n{log}"
+      "{sentinel} present in the log:\n{log}"
     );
   }
 }

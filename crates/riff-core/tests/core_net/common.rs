@@ -1,4 +1,4 @@
-//! Environnement et transports de rejeu partagés par les tests de ce binaire.
+//! Environment and replay transports shared by the tests of this binary.
 
 use bytes::Bytes;
 use riff_core::core::{Core, CoreConfig};
@@ -14,19 +14,19 @@ use url::Url;
 
 use crate::temp::SharedDir;
 
-/// Dossier racine du binaire : données, config, fixtures vides. Les variables sont posées une seule fois.
+/// Root folder of the binary: data, config, empty fixtures. The variables are set only once.
 pub fn root() -> PathBuf {
   static DIR: SharedDir = SharedDir::new("core-net");
   static ENV: Once = Once::new();
   let dir = DIR.path();
   ENV.call_once(|| {
-    // SAFETY : `call_once` bloque les autres tests tant que les variables ne sont pas posées ; ce binaire n'a pas
-    // d'autre fil qui lit l'environnement avant le premier appel à `root`.
+    // SAFETY: `call_once` blocks the other tests until the variables are set; this binary has no
+    // other thread that reads the environment before the first call to `root`.
     unsafe {
       std::env::set_var("RIFF_DATA_DIR", dir.join("data"));
       std::env::set_var("LOCALAPPDATA", dir.join("local"));
       std::env::set_var("XDG_CONFIG_HOME", dir.join("xdg"));
-      // macOS résout le dossier de config depuis le dossier personnel : jamais le vrai.
+      // macOS resolves the config folder from the home folder: never the real one.
       #[cfg(unix)]
       std::env::set_var("HOME", dir.join("home"));
       std::env::set_var(
@@ -35,7 +35,7 @@ pub fn root() -> PathBuf {
       );
       std::env::set_var("RIFF_YTDLP", dir.join("tools/yt-dlp"));
       std::env::set_var("RIFF_FFMPEG", dir.join("tools/ffmpeg"));
-      // Un client construit sans rejeu explicite échoue (dossier vide) au lieu d'aller sur le réseau.
+      // A client built without explicit replay fails (empty folder) instead of going onto the network.
       std::env::set_var("RIFF_HTTP_FIXTURES", dir.join("no-fixtures"));
       std::env::remove_var("RIFF_HTTP_RECORD");
       std::env::remove_var("RIFF_LASTFM_KEY");
@@ -43,13 +43,13 @@ pub fn root() -> PathBuf {
     }
   });
   DIR.lease(|dir| {
-    std::fs::create_dir_all(dir.join("no-fixtures")).expect("dossier");
-    std::fs::create_dir_all(dir.join("tools")).expect("dossier");
+    std::fs::create_dir_all(dir.join("no-fixtures")).expect("folder");
+    std::fs::create_dir_all(dir.join("tools")).expect("folder");
     for tool in ["yt-dlp", "ffmpeg"] {
       std::fs::write(dir.join("tools").join(tool), [0u8; 4]).expect("faux outil");
     }
     let config = riff_core::paths::config_path();
-    std::fs::create_dir_all(config.parent().expect("parent")).expect("dossier de config");
+    std::fs::create_dir_all(config.parent().expect("parent")).expect("config folder");
     std::fs::write(
       config,
       serde_json::json!({ "downloadDir": dir.join("downloads") }).to_string(),
@@ -58,7 +58,7 @@ pub fn root() -> PathBuf {
   })
 }
 
-/// Fixtures enregistrées du dépôt.
+/// Recorded fixtures of the repository.
 pub fn recorded_dir() -> PathBuf {
   Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/http")
 }
@@ -66,16 +66,16 @@ pub fn recorded_dir() -> PathBuf {
 fn temp_dir() -> PathBuf {
   static N: AtomicU32 = AtomicU32::new(0);
   let dir = root().join(format!("replay-{}", N.fetch_add(1, Ordering::Relaxed)));
-  std::fs::create_dir_all(&dir).expect("dossier");
+  std::fs::create_dir_all(&dir).expect("folder");
   dir
 }
 
-/// `Core` dont les trois clients rejouent `dir`, sans enregistrement possible.
+/// `Core` whose three clients replay `dir`, with no recording possible.
 pub fn core_with(dir: &Path) -> Arc<Core> {
   core_with_store(dir, Arc::new(MemoryStore::default()))
 }
 
-/// Comme [`core_with`], avec le coffre de secrets donné.
+/// Like [`core_with`], with the given secrets vault.
 pub fn core_with_store(dir: &Path, store: Arc<dyn SecretStore>) -> Arc<Core> {
   root();
   let mut core = Core::new(CoreConfig {
@@ -83,7 +83,7 @@ pub fn core_with_store(dir: &Path, store: Arc<dyn SecretStore>) -> Arc<Core> {
     secret_store: Some(store),
   });
   let replay = || Replay::new(dir).recording(false);
-  let state = &mut Arc::get_mut(&mut core).expect("Core non partagé").net;
+  let state = &mut Arc::get_mut(&mut core).expect("Core not shared").net;
   state.http_client = state.http_client.with_replay(replay());
   state.yt_client = state.yt_client.with_replay(replay());
   state.image_client = state.image_client.with_replay(replay());
@@ -91,7 +91,7 @@ pub fn core_with_store(dir: &Path, store: Arc<dyn SecretStore>) -> Arc<Core> {
   core
 }
 
-/// Coffre qui refuse toute opération, pour les chemins d'erreur de lecture, d'écriture et de suppression.
+/// Vault that refuses every operation, for the read, write and delete error paths.
 #[derive(Debug)]
 pub struct BrokenStore;
 
@@ -100,45 +100,39 @@ impl SecretStore for BrokenStore {
     &self,
     _: riff_core::secrets::SecretName,
   ) -> Result<Option<String>, riff_core::secrets::SecretError> {
-    Err(riff_core::secrets::SecretError(
-      "coffre de test cassé".into(),
-    ))
+    Err(riff_core::secrets::SecretError("broken test vault".into()))
   }
   fn set(
     &self,
     _: riff_core::secrets::SecretName,
     _: &str,
   ) -> Result<(), riff_core::secrets::SecretError> {
-    Err(riff_core::secrets::SecretError(
-      "coffre de test cassé".into(),
-    ))
+    Err(riff_core::secrets::SecretError("broken test vault".into()))
   }
   fn delete(
     &self,
     _: riff_core::secrets::SecretName,
   ) -> Result<(), riff_core::secrets::SecretError> {
-    Err(riff_core::secrets::SecretError(
-      "coffre de test cassé".into(),
-    ))
+    Err(riff_core::secrets::SecretError("broken test vault".into()))
   }
 }
 
-/// `Core` hors ligne dont le coffre échoue toujours.
+/// Offline `Core` whose vault always fails.
 pub fn core_broken_vault() -> Arc<Core> {
   core_with_store(&temp_dir(), Arc::new(BrokenStore))
 }
 
-/// Réponses enregistrées.
+/// Recorded responses.
 pub fn core_recorded() -> Arc<Core> {
   core_with(&recorded_dir())
 }
 
-/// Réseau indisponible : aucune fixture, toute requête échoue avec « no fixture ».
+/// Network unavailable: no fixture, every request fails with "no fixture".
 pub fn core_offline() -> Arc<Core> {
   core_with(&temp_dir())
 }
 
-/// Écrit une réponse 500 écrite à la main pour chaque `(méthode, URL)` et renvoie le `Core` qui la rejoue.
+/// Writes a handwritten 500 response for each `(method, URL)` and returns the `Core` that replays it.
 pub fn core_http_500(requests: &[(&str, &str)]) -> Arc<Core> {
   let dir = temp_dir();
   for (method, url) in requests {
@@ -154,7 +148,7 @@ pub fn core_http_500(requests: &[(&str, &str)]) -> Arc<Core> {
   core_with(&dir)
 }
 
-/// Fixture écrite à la main (format de `Fixture`, `recorded_at` le dit). Le corps de requête est vide.
+/// Handwritten fixture (format of `Fixture`, `recorded_at` says so). The request body is empty.
 pub fn write_fixture(
   dir: &Path,
   method: &str,
@@ -165,9 +159,9 @@ pub fn write_fixture(
 ) {
   let parsed = Url::parse(url).expect("URL");
   let path = replay::fixture_path(dir, method, &parsed, b"");
-  std::fs::create_dir_all(path.parent().expect("parent")).expect("dossier");
+  std::fs::create_dir_all(path.parent().expect("parent")).expect("folder");
   let fixture = Fixture {
-    recorded_at: "écrit à la main".to_string(),
+    recorded_at: "handwritten".to_string(),
     method: method.to_string(),
     url: url.to_string(),
     body_sha256: String::new(),
@@ -180,14 +174,14 @@ pub fn write_fixture(
   std::fs::write(&path, serde_json::to_vec_pretty(&fixture).expect("JSON")).expect("fixture");
 }
 
-/// `Core` qui rejoue un dossier de fixtures écrites à la main par `build`.
+/// `Core` that replays a folder of fixtures handwritten by `build`.
 pub fn core_hand_written(build: impl FnOnce(&Path)) -> Arc<Core> {
   let dir = temp_dir();
   build(&dir);
   core_with(&dir)
 }
 
-/// Fixtures manquantes vues par ce fil depuis la dernière lecture.
+/// Missing fixtures seen by this thread since the last read.
 pub fn misses() -> Vec<String> {
   replay::take_misses()
 }
@@ -209,11 +203,11 @@ pub fn body(json: &str) -> Params {
   }
 }
 
-/// Statut et corps JSON d'une réponse du core. Une erreur du core devient `(status, {"error": ...})`.
+/// Status and JSON body of a core response. A core error becomes `(status, {"error": ...})`.
 pub fn json_of(result: CoreResult) -> (u16, Value) {
   match result {
     Ok(Reply::Json { status, body }) => (status, body),
-    Ok(other) => panic!("attendu : Reply::Json, reçu {other:?}"),
+    Ok(other) => panic!("expected Reply::Json, got {other:?}"),
     Err(err) => (
       err.status(),
       serde_json::json!({ "error": err.to_string() }),
@@ -221,7 +215,7 @@ pub fn json_of(result: CoreResult) -> (u16, Value) {
   }
 }
 
-/// Comme [`write_fixture`], pour une requête à corps (POST) : `request_body` est l'octet exact envoyé par le code.
+/// Like [`write_fixture`], for a request with a body (POST): `request_body` is the exact byte sent by the code.
 pub fn write_fixture_with_body(
   dir: &Path,
   method: &str,
@@ -233,9 +227,9 @@ pub fn write_fixture_with_body(
 ) {
   let parsed = Url::parse(url).expect("URL");
   let path = replay::fixture_path(dir, method, &parsed, request_body);
-  std::fs::create_dir_all(path.parent().expect("parent")).expect("dossier");
+  std::fs::create_dir_all(path.parent().expect("parent")).expect("folder");
   let fixture = Fixture {
-    recorded_at: "écrit à la main".to_string(),
+    recorded_at: "handwritten".to_string(),
     method: method.to_string(),
     url: url.to_string(),
     body_sha256: String::new(),
@@ -248,15 +242,15 @@ pub fn write_fixture_with_body(
   std::fs::write(&path, serde_json::to_vec_pretty(&fixture).expect("JSON")).expect("fixture");
 }
 
-/// Statut et texte d'une réponse `Reply::Text`.
+/// Status and text of a `Reply::Text` response.
 pub fn text_of(result: CoreResult) -> (u16, String) {
   match result {
     Ok(Reply::Text { status, text }) => (status, text),
-    other => panic!("attendu : Reply::Text, reçu {other:?}"),
+    other => panic!("expected Reply::Text, got {other:?}"),
   }
 }
 
-/// Exclusion mutuelle des tests qui changent le réglage global de traduction (fichier de config partagé).
+/// Mutual exclusion of the tests that change the global translation setting (shared config file).
 pub async fn translation_setting(enabled: bool) -> tokio::sync::MutexGuard<'static, ()> {
   static LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
   let guard = LOCK.lock().await;
@@ -265,7 +259,7 @@ pub async fn translation_setting(enabled: bool) -> tokio::sync::MutexGuard<'stat
   guard
 }
 
-/// Statut, en-têtes et corps complet d'une réponse `Reply::Stream`.
+/// Status, headers and complete body of a `Reply::Stream` response.
 pub async fn stream_of(result: CoreResult) -> (u16, Vec<(String, String)>, Vec<u8>) {
   use futures_util::StreamExt;
   match result {
@@ -280,11 +274,11 @@ pub async fn stream_of(result: CoreResult) -> (u16, Vec<(String, String)>, Vec<u
       }
       (status, headers, bytes)
     }
-    other => panic!("attendu : Reply::Stream, reçu {other:?}"),
+    other => panic!("expected Reply::Stream, got {other:?}"),
   }
 }
 
-/// `Core` hors ligne dont le coffre est fourni (par exemple pré-rempli).
+/// Offline `Core` whose vault is provided (for example pre-filled).
 pub fn core_offline_with_store(store: Arc<dyn SecretStore>) -> Arc<Core> {
   core_with_store(&temp_dir(), store)
 }

@@ -1,9 +1,9 @@
 //! `riff_core::services::soundcloud`.
 //!
-//! Aucune fixture SoundCloud n'est enregistrée (le `client_id` est extrait de bundles JavaScript de plusieurs Mo).
-//! Les cas de succès utilisent donc des fixtures écrites à la main qui respectent les expressions régulières de
-//! `scrape_sc_client_id` : une page avec un `<script src="https://a-v2.sndcdn.com/assets/...js">` et un bundle qui
-//! contient `client_id:"<32 caractères>"`. Les données sont factices.
+//! No SoundCloud fixture is recorded (the `client_id` is extracted from JavaScript bundles of several MB).
+//! The success cases therefore use handwritten fixtures that respect the regular expressions of
+//! `scrape_sc_client_id`: a page with a `<script src="https://a-v2.sndcdn.com/assets/...js">` and a bundle that
+//! contains `client_id:"<32 characters>"`. The data is dummy.
 
 use crate::common::{core_hand_written, core_offline, json_of, misses, query, write_fixture};
 use riff_core::services::search;
@@ -22,7 +22,7 @@ fn no_misses() {
   assert!(m.is_empty(), "fixtures manquantes :\n{}", m.join("\n"));
 }
 
-/// Page d'accueil factice et bundle factice qui donnent `CID`.
+/// Dummy home page and dummy bundle that give `CID`.
 fn write_scrape(dir: &Path) {
   write_fixture(
     dir,
@@ -78,7 +78,7 @@ async fn sc_client_id_is_scraped_then_cached() {
   let core = core_hand_written(write_scrape);
   assert_eq!(sc_client_id(&core, None).await, CID);
   no_misses();
-  // Deuxième appel : valeur en cache, aucune requête (les fixtures resteraient lisibles, mais le cache suffit).
+  // Second call: cached value, no request (the fixtures would remain readable, but the cache is enough).
   assert_eq!(sc_client_id(&core, None).await, CID);
   no_misses();
 }
@@ -87,7 +87,7 @@ async fn sc_client_id_is_scraped_then_cached() {
 async fn sc_client_id_without_network_is_empty() {
   let core = core_offline();
   assert_eq!(sc_client_id(&core, None).await, "");
-  assert_eq!(misses().len(), 1, "seule la page d'accueil est demandée");
+  assert_eq!(misses().len(), 1, "only the home page is requested");
 }
 
 #[tokio::test]
@@ -122,7 +122,7 @@ async fn fetch_sc_search_maps_a_hand_written_collection() {
   });
   let tracks = fetch_sc_search(&core, "lofi", 40).await;
   no_misses();
-  assert_eq!(tracks.len(), 1, "l'entrée sans titre est écartée");
+  assert_eq!(tracks.len(), 1, "the entry without a title is dropped");
   assert_eq!(tracks[0]["id"], "123456789");
   assert_eq!(tracks[0]["artist"], "Fake User");
   assert_eq!(tracks[0]["duration"], 200);
@@ -227,12 +227,12 @@ async fn fetch_direct_sc_stream_rejects_preview_urls() {
   no_misses();
 }
 
-// ------------------------------------------------- HLS SoundCloud et stream_info
+// ------------------------------------------------- HLS SoundCloud and stream_info
 
 const FAKE_ARTIST_TITLE_URL: &str =
   "https://api-v2.soundcloud.com/search/tracks?q=Fake%20Artist%20-%20Fake%20Title&limit=5";
 
-/// Recherche SoundCloud factice dont l'unique piste a une transcodification `protocol` qui rend `final_url`.
+/// Dummy SoundCloud search whose only track has a `protocol` transcoding that returns `final_url`.
 fn write_sc_search_with_transcoding(dir: &Path, protocol: &str, final_url: &str) {
   let media = "https://api-v2.soundcloud.com/media/soundcloud:tracks:123456789/fake/stream/x";
   write_scrape(dir);
@@ -274,7 +274,7 @@ async fn stream_info_of_a_youtube_id_discards_a_soundcloud_hls_stream() {
     write_sc_search_with_transcoding(dir, "hls", "https://cf-hls.sndcdn.com/fake/playlist.m3u8");
   });
   let (status, out) = json_of(stream_info(&core, youtube_params()).await);
-  // yt-dlp est un faux exécutable et la recherche YouTube n'a pas de fixture : la résolution va jusqu'au bout et échoue.
+  // yt-dlp is a fake executable and the YouTube search has no fixture: resolution goes all the way and fails.
   assert_eq!(status, 500, "{out}");
   assert_eq!(out["success"], false);
   assert!(out.get("rawStreamUrl").is_none() && out.get("isHls").is_none());
@@ -330,7 +330,7 @@ async fn stream_info_of_a_soundcloud_track_keeps_its_hls_stream() {
 
 const PERMALINK: &str = "https://soundcloud.com/fake/fake-track";
 
-/// Piste dont le permalink ne contient pas d'id : seule la résolution par id numérique passe.
+/// Track whose permalink contains no id: only resolution by numeric id passes.
 fn write_hls_track_by_id(dir: &Path, hls: &str) {
   let media = "https://api-v2.soundcloud.com/media/soundcloud:tracks:123456789/fake/stream/hls";
   write_scrape(dir);
@@ -382,7 +382,7 @@ async fn prefetch_of_a_permalink_with_a_numeric_id_fills_the_cache() {
   let (_, (_, data)) = cache
     .iter()
     .find(|(key, _)| key.starts_with("123456789_"))
-    .expect("entrée de cache");
+    .expect("cache entry");
   assert_eq!(data["rawStreamUrl"], hls);
 }
 

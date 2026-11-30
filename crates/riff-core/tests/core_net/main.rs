@@ -1,7 +1,7 @@
-//! Tests d'intégration réseau du core : `discovery` et `services`, sans réseau réel.
+//! Network integration tests of the core: `discovery` and `services`, without a real network.
 //!
-//! Chaque `Core` reçoit un transport de rejeu. Trois régimes : fixtures enregistrées (`tests/fixtures/http`), aucune
-//! fixture (réseau indisponible simulé) et réponses écrites à la main par le test (`common::core_http_500`,
+//! Each `Core` receives a replay transport. Three regimes: recorded fixtures (`tests/fixtures/http`), no
+//! fixture (simulated unavailable network) and responses handwritten by the test (`common::core_http_500`,
 //! `common::core_hand_written`).
 
 #[path = "../support/temp.rs"]

@@ -1,4 +1,4 @@
-//! État du core.
+//! Core state.
 
 use crate::config;
 use crate::events::CoreEvent;
@@ -30,9 +30,9 @@ pub type DownloadOutcome = Option<(u16, Value)>;
 /// Configuration de [`Core::new`].
 #[derive(Debug, Clone, Default)]
 pub struct CoreConfig {
-  /// Préfixe des URL locales renvoyées dans les réponses, par exemple `http://127.0.0.1:38472`.
+  /// Prefix of the local URLs returned in responses, for example `http://127.0.0.1:38472`.
   pub local_base_url: String,
-  /// Coffre des jetons. Par défaut : le coffre du système.
+  /// Token vault. Default: the system vault.
   pub secret_store: Option<Arc<dyn SecretStore>>,
 }
 
@@ -45,7 +45,7 @@ fn ensure_server_dirs() {
   let _ = fs::create_dir_all(paths::library_dir());
 }
 
-/// Clients HTTP et proxy actif.
+/// HTTP clients and active proxy.
 pub struct NetState {
   pub http_client: Http,
   pub yt_client: Http,
@@ -53,7 +53,7 @@ pub struct NetState {
   pub server_active_proxy: Mutex<String>,
 }
 
-/// Caches en mémoire.
+/// In-memory caches.
 pub struct CacheState {
   pub album_cache: Mutex<Vec<(String, (u64, Value))>>,
   pub hot_picks_cache: Mutex<Option<(u64, Value)>>,
@@ -68,13 +68,13 @@ pub struct CacheState {
   pub lyrics_cache: Mutex<HashMap<String, LyricsCacheEntry>>,
 }
 
-/// Index de la bibliothèque et des métadonnées.
+/// Library and metadata index.
 pub struct LibraryState {
   pub library_index: Mutex<Map<String, Value>>,
   pub track_metadata_index: Mutex<Map<String, Value>>,
 }
 
-/// Lecture et téléchargements en cours.
+/// Ongoing playback and downloads.
 pub struct PlaybackState {
   pub stream_inflight: Mutex<HashMap<String, watch::Receiver<stream::InflightValue>>>,
   pub prefetching: Mutex<HashSet<String>>,
@@ -82,7 +82,7 @@ pub struct PlaybackState {
   pub current_app_state: Mutex<Value>,
 }
 
-/// Sessions et jetons des services.
+/// Service sessions and tokens.
 pub struct AuthState {
   pub secrets: Arc<dyn SecretStore>,
   pub spotify: Mutex<spotify::SpotifyShared>,
@@ -92,13 +92,13 @@ pub struct AuthState {
   pub sc_refresh: AsyncMutex<()>,
 }
 
-/// Titres déjà recommandés.
+/// Tracks already recommended.
 pub struct DiscoveryState {
   pub recently_recommended_track_ids: Mutex<Vec<String>>,
   pub recently_recommended_keys: Mutex<Vec<String>>,
 }
 
-/// État partagé de toutes les opérations du core.
+/// Shared state of all core operations.
 pub struct Core {
   pub net: NetState,
   pub caches: CacheState,
@@ -165,30 +165,30 @@ impl Core {
     })
   }
 
-  /// Préfixe des URL locales.
+  /// Prefix of the local URLs.
   #[must_use]
   pub fn local_base_url(&self) -> &str {
     &self.local_base_url
   }
 
-  /// URL locale du chemin donné.
+  /// Local URL of the given path.
   #[must_use]
   pub fn local_url(&self, path: &str) -> String {
     format!("{}{path}", self.local_base_url)
   }
 
-  /// Vrai si l'utilisateur a accepté d'envoyer des textes à un service de traduction (DeepL, Google). Faux par défaut.
+  /// True if the user agreed to send texts to a translation service (DeepL, Google). False by default.
   #[must_use]
   pub fn translation_enabled(&self) -> bool {
     config::translation_enabled()
   }
 
-  /// Active ou coupe l'envoi de textes aux services de traduction, et retient le choix.
+  /// Enables or disables sending texts to translation services, and remembers the choice.
   pub fn set_translation_enabled(&self, enabled: bool) {
     config::set_translation_enabled(enabled);
   }
 
-  /// Abonnement aux événements du core.
+  /// Subscription to core events.
   #[must_use]
   pub fn subscribe(&self) -> broadcast::Receiver<CoreEvent> {
     self.events.subscribe()
@@ -198,7 +198,7 @@ impl Core {
     let _ = self.events.send(event);
   }
 
-  /// Dernier état de l'application reçu.
+  /// Last application state received.
   #[must_use]
   pub fn current_app_state(&self) -> Value {
     self

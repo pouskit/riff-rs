@@ -1,4 +1,4 @@
-//! Registre des requêtes et réglages de vie privée. Binaire à part : il change `config.json` et lit le journal entier.
+//! Request registry and privacy settings. Separate binary: it changes `config.json` and reads the whole log.
 
 #[cfg(windows)]
 use riff_core::config;
@@ -20,51 +20,47 @@ fn net_lines() -> Vec<String> {
     .collect()
 }
 
-/// Un seul test : l'ordre compte, et l'environnement n'est pas partagé avec d'autres fils.
+/// A single test: order matters, and the environment is not shared with other threads.
 #[tokio::test]
 async fn the_only_automatic_request_is_the_yt_dlp_check_at_most_once_per_day() {
   let root = temp::TempDir::new("net-startup");
   std::fs::create_dir_all(root.join("data")).unwrap();
-  // SAFETY : aucun autre fil n'existe encore dans ce binaire à un seul test.
+  // SAFETY: no other thread exists yet in this single-test binary.
   unsafe {
     std::env::set_var("RIFF_DATA_DIR", root.join("data"));
     std::env::set_var("LOCALAPPDATA", root.join("local"));
     std::env::set_var("XDG_CONFIG_HOME", root.join("xdg"));
-    // macOS résout le dossier de config depuis le dossier personnel : jamais le vrai.
+    // macOS resolves the config folder from the home folder: never the real one.
     #[cfg(unix)]
     std::env::set_var("HOME", root.join("home"));
     std::env::set_var("RIFF_NET_LOG", "1");
     std::env::remove_var("RIFF_YTDLP");
   }
 
-  // Démarrage sans action : aucune requête.
+  // Startup without action: no request.
   let core = Core::new(CoreConfig {
     local_base_url: String::new(),
     secret_store: Some(Arc::new(MemoryStore::default())),
   });
   tokio::time::sleep(std::time::Duration::from_millis(300)).await;
-  assert_eq!(
-    net_lines(),
-    Vec::<String>::new(),
-    "aucune requête au démarrage"
-  );
+  assert_eq!(net_lines(), Vec::<String>::new(), "no request at startup");
 
-  // Traduction : coupée par défaut, le choix est retenu.
+  // Translation: off by default, the choice is remembered.
   assert!(!core.translation_enabled());
   core.set_translation_enabled(true);
   assert!(core.translation_enabled());
   core.set_translation_enabled(false);
   assert!(!core.translation_enabled());
 
-  // Premier écran, yt-dlp non géré par Riff : rien.
+  // First screen, yt-dlp not managed by Riff: nothing.
   tools::update_yt_dlp_if_managed(core.clone()).await;
   assert_eq!(
     net_lines(),
     Vec::<String>::new(),
-    "yt-dlp absent : aucune requête"
+    "yt-dlp absent: no request"
   );
 
-  // yt-dlp géré (faux exécutable), réglage coupé : rien.
+  // Managed yt-dlp (fake executable), setting off: nothing.
   #[cfg(windows)]
   {
     let bin = root.join("data").join("bin");
@@ -72,23 +68,19 @@ async fn the_only_automatic_request_is_the_yt_dlp_check_at_most_once_per_day() {
     std::fs::copy(r"C:\Windows\System32\whoami.exe", bin.join("yt-dlp.exe")).unwrap();
     config::set_yt_dlp_auto_update(false);
     tools::update_yt_dlp_if_managed(core.clone()).await;
-    assert_eq!(
-      net_lines(),
-      Vec::<String>::new(),
-      "réglage coupé : aucune requête"
-    );
+    assert_eq!(net_lines(), Vec::<String>::new(), "setting off: no request");
 
-    // Réglage actif : une seule vérification, même si le lancement échoue.
+    // Setting on: a single check, even if the launch fails.
     config::set_yt_dlp_auto_update(true);
     tools::update_yt_dlp_if_managed(core.clone()).await;
     let lines = net_lines();
     assert_eq!(lines.len(), 1, "{lines:?}");
     assert!(lines[0].ends_with("external github.com"), "{lines:?}");
     tools::update_yt_dlp_if_managed(core.clone()).await;
-    assert_eq!(net_lines().len(), 1, "au plus une par 24 h");
+    assert_eq!(net_lines().len(), 1, "at most one per 24 h");
   }
 
-  // Le journal ne contient que l'hôte : ni chemin ni paramètres.
+  // The log only contains the host: no path or parameters.
   let err = core
     .net
     .http_client

@@ -1,6 +1,6 @@
-//! Jetons de `storage.json`, avec le vrai coffre du système sous un service de test, laissé vide à la fin.
-//! Binaire à part : le fichier et le coffre ne sont partagés avec aucun autre test.
-// Pas de Secret Service sur un runner Linux sans session : Windows et macOS gardent ce test.
+//! Tokens of `storage.json`, with the real system vault under a test service, left empty at the end.
+//! Separate binary: the file and the vault are shared with no other test.
+// No Secret Service on a Linux runner without a session: Windows and macOS keep this test.
 #![cfg(not(target_os = "linux"))]
 
 use riff_core::{paths, storage};
@@ -13,7 +13,7 @@ mod temp;
 fn a_plain_token_left_in_an_old_storage_file_moves_to_the_store() {
   let root = temp::TempDir::new("storage-secrets");
   std::fs::create_dir_all(root.join("data")).unwrap();
-  // SAFETY : aucun autre fil n'existe encore dans ce binaire à un seul test.
+  // SAFETY: no other thread exists yet in this single-test binary.
   unsafe {
     std::env::set_var("RIFF_DATA_DIR", root.join("data"));
     std::env::set_var("LOCALAPPDATA", root.join("local"));
@@ -35,16 +35,16 @@ fn a_plain_token_left_in_an_old_storage_file_moves_to_the_store() {
   assert_eq!(
     read["riff_deepl_api_key"],
     json!("JETON-CLAIR"),
-    "l'interface garde sa clé"
+    "the interface keeps its key"
   );
   let on_disk = std::fs::read_to_string(&file).unwrap();
   assert!(
     !on_disk.contains("JETON-CLAIR"),
-    "clé encore en clair : {on_disk}"
+    "key still in plaintext: {on_disk}"
   );
   assert!(on_disk.contains("riff_theme"));
 
-  // Une nouvelle lecture la retrouve dans le coffre ; une écriture sans la clé l'efface du coffre.
+  // A new read finds it in the vault; a write without the key erases it from the vault.
   assert_eq!(
     storage::read_storage_disk().unwrap()["riff_deepl_api_key"],
     json!("JETON-CLAIR")

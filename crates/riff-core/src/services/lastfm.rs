@@ -90,14 +90,14 @@ pub async fn lastfm(core: &Core, method: Method, path: &str, params: Params) -> 
 
   let custom_key = str_field(&payload, "apiKey").trim().to_string();
   let custom_secret = str_field(&payload, "apiSecret").trim().to_string();
-  // Pas de clé par défaut dans le code : paire personnalisée de l'UI, sinon variables d'environnement.
+  // No default key in the code: custom pair from the UI, otherwise environment variables.
   let (api_key, api_secret) = if !custom_key.is_empty() && !custom_secret.is_empty() {
     (custom_key, custom_secret)
   } else {
     let env_key = std::env::var("RIFF_LASTFM_KEY").unwrap_or_default();
     let env_secret = std::env::var("RIFF_LASTFM_SECRET").unwrap_or_default();
     if env_key.is_empty() || env_secret.is_empty() {
-      // Secret enregistré par la fenêtre Last.fm : jamais dans un fichier en clair.
+      // Secret saved by the Last.fm window: never in a plaintext file.
       let stored = core
         .auth
         .secrets

@@ -1,8 +1,8 @@
-//! Le binaire de release (`riff-app`, sans ses dépendances de développement) ne doit pas activer la feature `replay`.
+//! The release binary (`riff-app`, without its dev dependencies) must not enable the `replay` feature.
 
 use std::process::Command;
 
-/// Arbre inversé des activations de features de `riff-core` pour `riff-app`, hors dépendances de développement.
+/// Inverted tree of the `riff-core` feature activations for `riff-app`, excluding dev dependencies.
 fn features_of_riff_core(extra: &[&str]) -> String {
   let cargo = std::env::var_os("CARGO").unwrap_or_else(|| "cargo".into());
   let output = Command::new(cargo)

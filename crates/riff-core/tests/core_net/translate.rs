@@ -1,6 +1,6 @@
 //! `riff_core::services::translate`.
 //!
-//! Le réglage `translationEnabled` vit dans le fichier de config partagé : les tests qui le fixent se sérialisent par
+//! The `translationEnabled` setting lives in the shared config file: the tests that set it serialize through
 //! `translation_setting`.
 
 use crate::common::{
@@ -35,7 +35,7 @@ async fn translate_is_refused_when_the_user_has_not_opted_in() {
   assert_eq!(status, 200);
   assert_eq!(out["success"], false);
   assert_eq!(out["error"], "translation disabled");
-  assert!(misses().is_empty(), "rien n'est envoyé à un tiers");
+  assert!(misses().is_empty(), "nothing is sent to a third party");
 }
 
 #[tokio::test]
@@ -93,8 +93,8 @@ async fn translate_rejects_an_oversized_body_and_ignores_empty_input() {
 fn cleanup_i18n_dir_removes_poisoned_dictionaries_only() {
   crate::common::root();
   let dir = riff_core::paths::resolve_data_dir().join("i18n");
-  std::fs::create_dir_all(&dir).expect("dossier");
-  std::fs::write(dir.join("zz_bad.json"), r#"{"a":"visit linux.do"}"#).expect("fichier");
+  std::fs::create_dir_all(&dir).expect("folder");
+  std::fs::write(dir.join("zz_bad.json"), r#"{"a":"visit linux.do"}"#).expect("file");
   std::fs::write(dir.join("zz_good.json"), r#"{"a":"bonjour"}"#).expect("fichier");
   translate::cleanup_i18n_dir();
   assert!(!dir.join("zz_bad.json").exists());
@@ -105,8 +105,8 @@ fn cleanup_i18n_dir_removes_poisoned_dictionaries_only() {
 fn cleanup_i18n_dir_skips_entries_it_cannot_read() {
   crate::common::root();
   let dir = riff_core::paths::resolve_data_dir().join("i18n");
-  std::fs::create_dir_all(dir.join("zz_subdir.json")).expect("sous-dossier");
-  std::fs::write(dir.join("zz_binary.json"), [0xff, 0xfe, 0x00]).expect("fichier");
+  std::fs::create_dir_all(dir.join("zz_subdir.json")).expect("subfolder");
+  std::fs::write(dir.join("zz_binary.json"), [0xff, 0xfe, 0x00]).expect("file");
   translate::cleanup_i18n_dir();
   assert!(dir.join("zz_subdir.json").is_dir());
   assert!(dir.join("zz_binary.json").exists());

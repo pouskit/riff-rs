@@ -1,6 +1,6 @@
-//! `RIFF_DATA_DIR` déplace aussi les fichiers d'état de l'interface (`storage.json`, `window-state.json`, `cache.json`,
-//! `local-covers`) : une instance de test ou une instance multiple ne touche jamais ceux de l'instance réelle.
-//! Binaire à part : il change l'environnement du processus.
+//! `RIFF_DATA_DIR` also moves the interface state files (`storage.json`, `window-state.json`, `cache.json`,
+//! `local-covers`): a test instance or a multiple instance never touches those of the real instance.
+//! Separate binary: it changes the process environment.
 
 use riff_core::paths;
 
@@ -12,11 +12,11 @@ fn state_files_follow_riff_data_dir_and_fall_back_to_the_config_dir_without_it()
   let root = temp::TempDir::new("paths-override");
   let data = root.join("data");
   std::fs::create_dir_all(&data).unwrap();
-  // SAFETY : un seul test dans ce binaire, aucun autre fil ne lit l'environnement.
+  // SAFETY: a single test in this binary, no other thread reads the environment.
   unsafe {
     std::env::set_var("LOCALAPPDATA", root.join("local"));
     std::env::set_var("XDG_CONFIG_HOME", root.join("xdg"));
-    // macOS résout le dossier de config depuis le dossier personnel : jamais le vrai.
+    // macOS resolves the config folder from the home folder: never the real one.
     #[cfg(unix)]
     std::env::set_var("HOME", root.join("home"));
     std::env::remove_var("RIFF_DATA_DIR");
@@ -41,6 +41,6 @@ fn state_files_follow_riff_data_dir_and_fall_back_to_the_config_dir_without_it()
   assert_eq!(
     paths::storage_path(),
     config.join("storage.json"),
-    "valeur vide : ignorée comme par resolve_data_dir"
+    "empty value: ignored like resolve_data_dir"
   );
 }

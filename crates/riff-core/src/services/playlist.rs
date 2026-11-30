@@ -10,7 +10,7 @@ const YT_BROWSE_UA: &str = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKi
 // Utilitaires
 // ---------------------------------------------------------------------------
 
-// Équivalent de `a || b || ''` pour des chaînes JSON.
+// Equivalent of `a || b || ''` for JSON strings.
 fn first_str(vals: &[Option<&Value>]) -> String {
   vals
     .iter()
@@ -115,7 +115,7 @@ fn fail(status: u16, error: &str) -> CoreResult {
 // SoundCloud
 // ---------------------------------------------------------------------------
 
-// GET JSON avec un nouveau client_id sur 401/403 (un seul nouvel essai). Err = statut HTTP (0 : réseau/JSON).
+// GET JSON with a new client_id on 401/403 (a single retry). Err = HTTP status (0: network/JSON).
 async fn sc_json(
   core: &Core,
   cid: &mut String,
@@ -144,7 +144,7 @@ async fn sc_json(
   Err(0)
 }
 
-// Données `window.__sc_hydration` de la page publique.
+// `window.__sc_hydration` data of the public page.
 async fn sc_hydration(core: &Core, page_url: &str) -> Option<Vec<Value>> {
   static RE: OnceLock<Regex> = OnceLock::new();
   let re = RE.get_or_init(|| {
@@ -401,7 +401,7 @@ async fn soundcloud_set(core: &Core, input_url: &str) -> Option<CoreResult> {
 }
 
 // ---------------------------------------------------------------------------
-// YouTube : repli direct sur l'API innertube `browse`
+// YouTube: direct fallback on the innertube `browse` API
 // ---------------------------------------------------------------------------
 
 struct DirectPlaylist {

@@ -5,7 +5,7 @@ use std::sync::LazyLock;
 const CHROME_UA: &str = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36";
 const FIREFOX_UA: &str = "Mozilla/5.0 (X11; Linux x86_64; rv:125.0) Gecko/20100101 Firefox/125.0";
 const PATHFINDER_URL: &str = "https://api-partner.spotify.com/pathfinder/v1/query";
-// Identifiant public de la requête persistée "fetchPlaylist" (API non documentée de Spotify).
+// Public identifier of the persisted query "fetchPlaylist" (undocumented Spotify API).
 const PATHFINDER_HASH: &str = "8964e8eafb21aa992a7d951d256d83285c04be2105d209262901de70cb97584a";
 
 macro_rules! re {
@@ -919,7 +919,7 @@ async fn yandex_request(
       Err(e) => last_err = Some(e),
     }
   }
-  Err(last_err.expect("deux tentatives sans réponse"))
+  Err(last_err.expect("two attempts without a response"))
 }
 
 async fn fetch_yandex_tracks_by_ids(

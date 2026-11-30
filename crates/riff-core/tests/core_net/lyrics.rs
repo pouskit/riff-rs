@@ -1,7 +1,7 @@
 //! `riff_core::services::lyrics`.
 //!
-//! Le dossier de données est partagé par tous les tests du binaire et `lyrics` y écrit un cache disque : chaque test
-//! d'erreur utilise un couple titre/artiste que nul autre test ne charge avec succès.
+//! The data folder is shared by all tests of the binary and `lyrics` writes a disk cache there: each error test
+//! uses a track/artist pair that no other test loads successfully.
 
 use crate::common::{core_http_500, core_offline, core_recorded, json_of, misses, query};
 use riff_core::services::lyrics;
@@ -37,7 +37,7 @@ async fn lyrics_returns_the_recorded_synced_lyrics() {
   assert_eq!(body["success"], true);
   assert_eq!(body["isCustom"], false);
   assert_eq!(body["isExplicit"], false);
-  let text = body["lyrics"].as_str().expect("texte");
+  let text = body["lyrics"].as_str().expect("text");
   assert!(text.starts_with("[00:30.75] Ligne factice 1"), "{text}");
 }
 
@@ -63,7 +63,7 @@ async fn lyrics_without_network_succeeds_with_empty_text() {
   assert_eq!(body["lyrics"], "");
   assert!(
     misses().iter().any(|m| m.contains("lrclib.net")),
-    "lrclib a été interrogé"
+    "lrclib was queried"
   );
 }
 
@@ -80,9 +80,9 @@ async fn lyrics_http_500_from_lrclib_falls_through_to_empty_text() {
   let missed = misses();
   assert!(
     !missed.iter().any(|m| m.contains("lrclib.net/api/get")),
-    "le 500 de /api/get a été rejoué, la recherche lrclib a suivi"
+    "the 500 from /api/get was replayed, the lrclib search followed"
   );
-  assert!(!missed.is_empty(), "les autres sources ont été essayées");
+  assert!(!missed.is_empty(), "the other sources were tried");
 }
 
 #[tokio::test]

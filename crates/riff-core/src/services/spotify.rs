@@ -33,7 +33,7 @@ pub struct SpotifyShared {
   pub(super) auth: SpotifyAuth,
   error: String,
   loaded: bool,
-  // Incrémenté à chaque nouvelle session (auth-start, logout) pour invalider les requêtes en vol.
+  // Incremented on each new session (auth-start, logout) to invalidate in-flight requests.
   session: u64,
 }
 
@@ -78,22 +78,22 @@ fn dpapi_unprotect(_data: &[u8]) -> Option<Vec<u8>> {
   None
 }
 
-// Ancien stockage de riff-rs (DPAPI), migré vers le coffre à la première lecture.
+// Old riff-rs storage (DPAPI), migrated to the vault on first read.
 fn legacy_auth_path() -> PathBuf {
   paths::resolve_data_dir().join("spotify-auth.dpapi")
 }
 
-/// Connexion sauvegardée inutilisable.
+/// Saved login unusable.
 #[derive(Debug, PartialEq, Eq)]
 enum SavedAuthError {
-  /// Fichier présent mais illisible : l'utilisateur doit se reconnecter.
+  /// File present but unreadable: the user must log in again.
   Unreadable,
-  /// Lecture du coffre en échec et aucun ancien fichier pour la remplacer : la connexion existe peut-être.
+  /// Vault read failed and no old file to replace it: the login may exist.
   VaultUnavailable,
 }
 
-// Renvoie le JSON sauvegardé. L'ancien fichier n'est supprimé qu'après écriture et relecture réussies dans le coffre.
-// Coffre indisponible : le fichier reste en place et sert pour cette session.
+// Returns the saved JSON. The old file is deleted only after a successful write and read-back in the vault.
+// Vault unavailable: the file stays in place and is used for this session.
 fn read_saved_auth(
   store: &dyn SecretStore,
   legacy: &Path,
@@ -202,7 +202,7 @@ fn random_bytes<const N: usize>() -> Option<[u8; N]> {
   Some(buf)
 }
 
-/// Vérificateur PKCE, son défi S256 et le `state` OAuth (128 bits). `None` si l'OS ne fournit pas d'aléa.
+/// PKCE verifier, its S256 challenge and the OAuth `state` (128 bits). `None` if the OS provides no randomness.
 pub(super) fn new_login_secrets() -> Option<(String, String, String)> {
   let verifier = URL_SAFE_NO_PAD.encode(random_bytes::<48>()?);
   let challenge = URL_SAFE_NO_PAD.encode(Sha256::digest(verifier.as_bytes()));
@@ -333,7 +333,7 @@ pub async fn callback(core: &Core, params: Params) -> CoreResult {
   html_response(status, message)
 }
 
-// Applique le résultat de l'échange du code. Renvoie le statut et le message à afficher dans le navigateur.
+// Applies the result of the code exchange. Returns the status and the message to display in the browser.
 fn apply_token_result(
   core: &Core,
   session: u64,
@@ -386,16 +386,16 @@ fn apply_token_result(
   }
 }
 
-/// Connexion lancée par [`start_login`].
+/// Login started by [`start_login`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LoginStart {
-  /// Page d'autorisation à ouvrir dans le navigateur.
+  /// Authorization page to open in the browser.
   pub url: String,
-  /// Adresse de retour, avec le port choisi par l'OS. À enregistrer sans le port : `http://127.0.0.1/api/spotify-callback`.
+  /// Return address, with the OS-chosen port. To register without the port: `http://127.0.0.1/api/spotify-callback`.
   pub redirect_uri: String,
 }
 
-/// Échec du démarrage de [`start_login`].
+/// Startup failure of [`start_login`].
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum LoginError {
   #[error("Invalid Client ID")]
@@ -406,11 +406,11 @@ pub enum LoginError {
   Listener(String),
 }
 
-/// Lance la connexion Spotify sans serveur permanent : un écouteur `127.0.0.1` à port choisi par l'OS attend le retour,
-/// à usage unique, 120 s au plus. La fin est annoncée par [`CoreEvent::SpotifyLogin`](crate::events::CoreEvent).
+/// Starts the Spotify login without a permanent server: a `127.0.0.1` listener on an OS-chosen port waits for the return,
+/// single use, 120 s at most. The end is announced by [`CoreEvent::SpotifyLogin`](crate::events::CoreEvent).
 ///
 /// # Errors
-/// [`LoginError`] si le Client ID est invalide, si l'aléa manque ou si le port ne s'ouvre pas.
+/// [`LoginError`] if the Client ID is invalid, if the randomness is missing or if the port does not open.
 pub async fn start_login(core: &Arc<Core>, client_id: &str) -> Result<LoginStart, LoginError> {
   if !is_client_id(client_id) {
     return Err(LoginError::InvalidClientId);
@@ -544,7 +544,7 @@ fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
   std::hint::black_box(diff) == 0
 }
 
-// Contrôle la requête reçue par l'écouteur. Err = statut et message de refus.
+// Checks the request received by the listener. Err = refusal status and message.
 #[cfg(test)]
 fn check_callback(
   head: &str,
@@ -603,7 +603,7 @@ fn check_callback_at(
   })
 }
 
-// Lit l'en-tête d'une requête. `None` : rien de complet avant le délai ou trop long.
+// Reads a request header. `None`: nothing complete before the timeout or too long.
 async fn read_head(mut stream: TcpStream) -> (TcpStream, Option<String>) {
   let read = async {
     let mut head = Vec::with_capacity(1024);
@@ -638,8 +638,8 @@ pub(super) async fn write_http(stream: &mut TcpStream, status: u16, message: &st
   let _ = stream.shutdown().await;
 }
 
-// Attend la première requête valide. Les requêtes refusées laissent l'écouteur ouvert : une page locale hostile ne
-// peut pas faire échouer la connexion. L'écouteur se ferme au retour de cette fonction.
+// Waits for the first valid request. Refused requests leave the listener open: a hostile local page cannot
+// make the login fail. The listener closes when this function returns.
 async fn wait_for_callback(
   listener: TcpListener,
   port: u16,
@@ -657,7 +657,7 @@ async fn wait_for_callback(
   .await
 }
 
-/// Comme pour Spotify, à une autre adresse de retour.
+/// As for Spotify, at another return address.
 pub(super) async fn wait_for_callback_at(
   listener: TcpListener,
   callback_path: &str,
@@ -1104,7 +1104,7 @@ mod tests {
 
   const STATE: &str = "0123456789abcdef0123456789abcdef";
 
-  /// Crée un fichier DPAPI comme le faisait l'ancienne version.
+  /// Creates a DPAPI file like the old version did.
   #[cfg(windows)]
   fn dpapi_protect(data: &[u8]) -> Vec<u8> {
     use windows::Win32::Foundation::{HLOCAL, LocalFree};
@@ -1115,7 +1115,7 @@ mod tests {
       pbData: data.as_ptr() as *mut u8,
     };
     let mut out = CRYPT_INTEGER_BLOB::default();
-    // SAFETY : `input` pointe sur `data`, vivant pendant l'appel ; `out` est alloué par l'API et libéré ici.
+    // SAFETY: `input` points to `data`, alive during the call; `out` is allocated by the API and freed here.
     unsafe {
       CryptProtectData(&input, w!("riff-rs"), None, None, None, 0, &mut out).expect("protect");
       let bytes = std::slice::from_raw_parts(out.pbData, out.cbData as usize).to_vec();
@@ -1130,7 +1130,7 @@ mod tests {
     (dir, path)
   }
 
-  /// Coffre qui accepte tout mais ne relit jamais la bonne valeur, ou qui refuse d'écrire.
+  /// Vault that accepts everything but never reads back the right value, or that refuses to write.
   #[derive(Debug)]
   enum BrokenStore {
     ReadsBackWrong,
@@ -1171,7 +1171,7 @@ mod tests {
       store.get(SecretName::SpotifyAuth),
       Ok(Some(SAVED.to_string()))
     );
-    assert!(!path.exists(), "l'ancien fichier doit disparaître");
+    assert!(!path.exists(), "the old file must disappear");
   }
 
   #[cfg(windows)]
@@ -1188,14 +1188,14 @@ mod tests {
         Some(SAVED),
         "{name}"
       );
-      assert!(path.exists(), "{name} : le fichier doit rester");
+      assert!(path.exists(), "{name}: the file must stay");
     }
   }
 
   #[test]
   fn an_unreadable_dpapi_file_is_reported_and_kept() {
     let (_dir, path) = temp_file("illisible");
-    fs::write(&path, b"pas du dpapi").unwrap();
+    fs::write(&path, b"not dpapi").unwrap();
     assert!(read_saved_auth(&MemoryStore::default(), &path).is_err());
     assert!(path.exists());
   }
@@ -1224,8 +1224,8 @@ mod tests {
 
   #[test]
   fn a_failing_store_with_an_unreadable_legacy_file_reports_the_file() {
-    let (_dir, path) = temp_file("coffre-et-illisible");
-    fs::write(&path, b"pas du dpapi").unwrap();
+    let (_dir, path) = temp_file("vault-and-unreadable");
+    fs::write(&path, b"not dpapi").unwrap();
     assert_eq!(
       read_saved_auth(&BrokenStore::RefusesWrites, &path),
       Err(SavedAuthError::Unreadable)
@@ -1235,7 +1235,7 @@ mod tests {
 
   #[test]
   fn the_store_wins_and_a_leftover_file_is_removed() {
-    let (_dir, path) = temp_file("reste");
+    let (_dir, path) = temp_file("stays");
     fs::write(&path, b"ancien").unwrap();
     let store = MemoryStore::default();
     store.set(SecretName::SpotifyAuth, SAVED).unwrap();
@@ -1292,7 +1292,7 @@ mod tests {
       Some(405)
     );
     assert_eq!(
-      refused(request("GET", "/autre?state=x", "127.0.0.1:5000")),
+      refused(request("GET", "/other?state=x", "127.0.0.1:5000")),
       Some(404)
     );
     assert_eq!(refused(request("GET", &target, "evil.example")), Some(403));
@@ -1339,7 +1339,7 @@ mod tests {
     let mut stream = Client::connect((Ipv4Addr::LOCALHOST, port)).await.unwrap();
     stream.write_all(raw.as_bytes()).await.unwrap();
     let mut reply = String::new();
-    // Borné : une régression doit faire échouer le test, pas le bloquer.
+    // Bounded: a regression must fail the test, not block it.
     let _ = tokio::time::timeout(Duration::from_secs(5), stream.read_to_string(&mut reply)).await;
     reply
   }
@@ -1375,11 +1375,11 @@ mod tests {
       .write_all(request("GET", &good_target(), &host).as_bytes())
       .await
       .unwrap();
-    let mut hit = waiting.await.unwrap().expect("requête valide");
+    let mut hit = waiting.await.unwrap().expect("valid request");
     assert_eq!(hit.callback.code, "C");
     write_http(&mut hit.stream, 200, "ok").await;
 
-    // Deuxième requête : l'écouteur est fermé.
+    // Second request: the listener is closed.
     assert!(Client::connect((Ipv4Addr::LOCALHOST, port)).await.is_err());
   }
 

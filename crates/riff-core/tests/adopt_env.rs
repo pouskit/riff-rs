@@ -1,5 +1,5 @@
-//! Reprise et choix du `storage.json` depuis l'environnement, sur des dossiers temporaires : jamais les vrais.
-//! Binaire à part : il change l'environnement du processus.
+//! Adoption and `storage.json` choice from the environment, on temporary folders: never the real ones.
+//! Separate binary: it changes the process environment.
 
 use riff_core::adopt::{self, Adoption};
 use riff_core::paths;
@@ -20,7 +20,7 @@ fn adoption_follows_the_environment_and_ignores_a_test_profile() {
   );
   let test_profile = root.join("profil-essai");
   fs::create_dir_all(&test_profile).unwrap();
-  // SAFETY : un seul test dans ce binaire, aucun autre fil ne lit l'environnement.
+  // SAFETY: a single test in this binary, no other thread reads the environment.
   unsafe {
     std::env::set_var("LOCALAPPDATA", &local);
     std::env::set_var("APPDATA", &roaming);
@@ -41,7 +41,7 @@ fn adoption_follows_the_environment_and_ignores_a_test_profile() {
   fs::create_dir_all(&electron).unwrap();
   fs::write(electron.join("storage.json"), "{\"electron\":1}").unwrap();
 
-  // Profil d'essai : aucune reprise, le dossier réel n'est pas créé, et seul son `storage.json` compte.
+  // Trial profile: no adoption, the real folder is not created, and only its `storage.json` counts.
   assert_eq!(adopt::adopt_previous_data(), Adoption::Skipped);
   assert!(!paths::default_data_dir().exists());
   assert_eq!(
@@ -53,7 +53,7 @@ fn adoption_follows_the_environment_and_ignores_a_test_profile() {
   fs::write(test_profile.join("storage.json"), "{\"k\":1}").unwrap();
   assert_eq!(adopt::import_storage_path(), paths::storage_path());
 
-  // Sans profil d'essai : reprise, une seule fois.
+  // Without a trial profile: adoption, only once.
   // SAFETY : voir ci-dessus.
   unsafe { std::env::remove_var("RIFF_DATA_DIR") };
   assert!(matches!(
@@ -67,7 +67,7 @@ fn adoption_follows_the_environment_and_ignores_a_test_profile() {
     "{\"x\":1}"
   );
 
-  // Import : Riff d'origine ou Riff Tauri, jamais copié dans le nouveau dossier.
+  // Import: original Riff or Riff Tauri, never copied into the new folder.
   let picked = adopt::import_storage_path();
   assert!(picked == electron.join("storage.json") || picked == old_config.join("storage.json"));
   assert!(!paths::state_dir().join("storage.json").exists());

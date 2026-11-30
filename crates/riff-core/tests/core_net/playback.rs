@@ -1,4 +1,4 @@
-//! `riff_core::services::playback`. Les fixtures du proxy audio sont écrites à la main (données factices).
+//! `riff_core::services::playback`. The audio proxy fixtures are handwritten (dummy data).
 
 use crate::common::{
   core_hand_written, core_offline, json_of, misses, query, root, stream_of, text_of, write_fixture,
@@ -23,7 +23,7 @@ fn proxy_params(url: &str) -> Params {
 
 #[test]
 fn downloads_dir_is_the_configured_folder_and_exists() {
-  // `root` d'abord : il réserve le dossier partagé pour ce fil, sinon un autre test peut le recréer entre-temps.
+  // `root` first: it reserves the shared folder for this thread, otherwise another test may recreate it in the meantime.
   let root = root();
   let dir = downloads_dir();
   assert_eq!(dir, root.join("downloads"));
@@ -34,13 +34,13 @@ fn downloads_dir_is_the_configured_folder_and_exists() {
 async fn downloaded_track_serves_a_file_and_honours_ranges() {
   root();
   let dir = downloads_dir();
-  std::fs::write(dir.join("pb_track.mp3"), (0..100u8).collect::<Vec<_>>()).expect("fichier");
+  std::fs::write(dir.join("pb_track.mp3"), (0..100u8).collect::<Vec<_>>()).expect("file");
   let full = downloaded_track(query(&[("name", "pb_track.mp3")])).await;
   match full {
     Ok(Reply::File {
       range: None, mime, ..
     }) => assert_eq!(mime, "audio/mpeg"),
-    other => panic!("fichier entier attendu : {other:?}"),
+    other => panic!("whole file expected: {other:?}"),
   }
   let mut params = query(&[("name", "pb_track.mp3")]);
   params.headers = HeaderLite::new(vec![("Range".to_string(), "bytes=0-9".to_string())]);
@@ -72,7 +72,7 @@ async fn downloaded_track_ignores_path_components() {
     text_of(downloaded_track(query(&[("name", "../../etc/pb_missing2.mp3")])).await);
   assert_eq!(
     status, 404,
-    "le nom est réduit à son dernier composant, puis cherché dans le dossier"
+    "the name is reduced to its last component, then looked up in the folder"
   );
 }
 
@@ -191,7 +191,7 @@ async fn audio_proxy_without_network_is_a_502() {
   assert_eq!(
     misses().len(),
     2,
-    "un essai plus la reprise sur connexion morte"
+    "one attempt plus the retry on a dead connection"
   );
 }
 
@@ -201,7 +201,7 @@ async fn audio_proxy_rejects_bad_requests() {
   let cases: [(Method, Params, u16, &str); 5] = [
     (Method::Get, Params::default(), 400, "Missing url"),
     (Method::Post, proxy_params(GV), 405, "Method not allowed"),
-    (Method::Get, proxy_params("pas une url"), 400, "Invalid url"),
+    (Method::Get, proxy_params("not a url"), 400, "Invalid url"),
     (
       Method::Get,
       proxy_params("ftp://rr1.googlevideo.com/x"),
@@ -219,7 +219,7 @@ async fn audio_proxy_rejects_bad_requests() {
     let (status, text) = text_of(audio_proxy(&core, method, params).await);
     assert_eq!((status, text.as_str()), (want_status, want_text));
   }
-  assert!(misses().is_empty(), "aucune requête n'est partie");
+  assert!(misses().is_empty(), "no request went out");
 }
 
 #[tokio::test]

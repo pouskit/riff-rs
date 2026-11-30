@@ -1,7 +1,7 @@
-//! Analyse des exports Spotify (JSON) et Apple Music (CSV, JSON), d'après `app.js` de Riff
+//! Parsing of Spotify (JSON) and Apple Music (CSV, JSON) exports, based on `app.js` of Riff
 //! (`sp-file-input`, `parseAppleCSV`, `parseAppleExportCSV`, `parseAppleExportJSON`).
 //!
-//! Aucun rapprochement avec une recherche : les titres sont cherchés à la lecture.
+//! No matching against a search: tracks are searched at playback.
 
 use regex::Regex;
 use serde_json::{Map, Value, json};
@@ -11,26 +11,26 @@ use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
-/// Taille maximale d'un fichier d'export.
+/// Maximum size of an export file.
 pub const MAX_FILE_BYTES: u64 = 20 * 1024 * 1024;
 
-/// Profondeur maximale du parcours d'un JSON Apple.
+/// Maximum depth when walking an Apple JSON.
 const MAX_DEPTH: usize = 256;
 
-/// Fichier d'export refusé.
+/// Rejected export file.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum ImportError {
-  #[error("fichier vide")]
+  #[error("empty file")]
   Empty,
-  #[error("fichier de plus de 20 Mo")]
+  #[error("file larger than 20 MB")]
   TooLarge,
-  #[error("JSON invalide : {0}")]
+  #[error("invalid JSON: {0}")]
   InvalidJson(String),
-  #[error("fichier illisible : {0}")]
+  #[error("unreadable file: {0}")]
   Unreadable(String),
 }
 
-/// Titre d'un export, sans identifiant.
+/// Track of an export, without identifier.
 #[derive(Debug, Clone, PartialEq)]
 pub struct ImportedTrack {
   pub title: String,
@@ -45,7 +45,7 @@ pub struct ImportedPlaylist {
   pub tracks: Vec<ImportedTrack>,
 }
 
-/// Contenu d'un ou de plusieurs fichiers : le `{ likes, playlists }` de `apply_library`.
+/// Content of one or more files: the `{ likes, playlists }` of `apply_library`.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct Library {
   pub likes: Vec<ImportedTrack>,
@@ -58,7 +58,7 @@ impl Library {
     self.likes.is_empty() && self.playlists.is_empty()
   }
 
-  /// Nombre de titres des parties demandées.
+  /// Number of tracks in the requested parts.
   #[must_use]
   pub fn track_count(&self, likes: bool, playlists: bool) -> usize {
     let liked = if likes { self.likes.len() } else { 0 };
@@ -79,7 +79,7 @@ impl Library {
     self.playlists.extend(other.playlists);
   }
 
-  /// `{ likes, playlists }` des parties demandées, tel que le lit `apply_library`.
+  /// `{ likes, playlists }` of the requested parts, as read by `apply_library`.
   #[must_use]
   pub fn to_value(&self, likes: bool, playlists: bool) -> Value {
     let track = |track: &ImportedTrack| {
@@ -110,7 +110,7 @@ impl Library {
   }
 }
 
-/// Texte sans BOM (que `Blob.text()` retire), refusé s'il est trop gros ou vide.
+/// Text without BOM (which `Blob.text()` strips), rejected if too large or empty.
 fn checked(text: &str) -> Result<&str, ImportError> {
   if text.len() as u64 > MAX_FILE_BYTES {
     return Err(ImportError::TooLarge);
@@ -126,7 +126,7 @@ fn parse_json(text: &str) -> Result<Value, ImportError> {
   serde_json::from_str(checked(text)?).map_err(|error| ImportError::InvalidJson(error.to_string()))
 }
 
-/// Texte rogné d'une valeur « vraie » (chaîne non vide, nombre non nul) ; le reste est ignoré.
+/// Trimmed text of a JS "truthy" value (non-empty string, non-zero number); the rest is ignored.
 fn text_of(value: Option<&Value>) -> Option<String> {
   let text = match value? {
     Value::String(text) => text.trim().to_string(),
@@ -136,12 +136,12 @@ fn text_of(value: Option<&Value>) -> Option<String> {
   (!text.is_empty()).then_some(text)
 }
 
-/// Première des clés qui donne un texte (le `a || b || c` de Riff).
+/// First of the keys that yields a text (the `a || b || c` of Riff).
 fn first_text(object: &Map<String, Value>, keys: &[&str]) -> Option<String> {
   keys.iter().find_map(|key| text_of(object.get(*key)))
 }
 
-/// `Number(text)` de JS pour les formes décimales ; `None` si le résultat n'est pas un nombre fini.
+/// JS `Number(text)` for decimal forms; `None` if the result is not a finite number.
 fn js_number(text: &str) -> Option<f64> {
   let text = text.trim();
   if text.is_empty() {
@@ -150,7 +150,7 @@ fn js_number(text: &str) -> Option<f64> {
   text.parse::<f64>().ok().filter(|number| number.is_finite())
 }
 
-/// `Math.round(ms / 1000)` ; zéro, négatif ou illisible : pas de durée.
+/// `Math.round(ms / 1000)`; zero, negative or unreadable: no duration.
 fn seconds_of_millis(value: &Value) -> Option<f64> {
   let millis = match value {
     Value::Number(number) => number.as_f64()?,
@@ -178,7 +178,7 @@ fn track_of(
   })
 }
 
-/// Playlists regroupées par nom, dans l'ordre de première apparition (le `Map` de Riff).
+/// Playlists grouped by name, in order of first appearance (the `Map` of Riff).
 #[derive(Default)]
 struct Groups {
   index: HashMap<String, usize>,
@@ -206,11 +206,11 @@ impl Groups {
 
 // Spotify
 
-/// Export Spotify : `YourLibrary.json` (`tracks`) et `Playlist1.json` (`playlists[].items[].track`),
-/// objet ou tableau à la racine.
+/// Spotify export: `YourLibrary.json` (`tracks`) and `Playlist1.json` (`playlists[].items[].track`),
+/// object or array at the root.
 ///
 /// # Errors
-/// Fichier vide, de plus de 20 Mo ou qui n'est pas du JSON.
+/// Empty file, over 20 MB, or not JSON.
 pub fn spotify_export(text: &str) -> Result<Library, ImportError> {
   let value = parse_json(text)?;
   let mut library = Library::default();
@@ -263,7 +263,7 @@ pub fn spotify_export(text: &str) -> Result<Library, ImportError> {
 
 // Apple Music
 
-/// `parseAppleDuration` : `m:ss`, `h:mm:ss`, millisecondes (au-dessus de 1000) ou secondes.
+/// `parseAppleDuration`: `m:ss`, `h:mm:ss`, milliseconds (above 1000) or seconds.
 pub(crate) fn apple_duration(value: &str) -> Option<f64> {
   let text = value.trim();
   if text.is_empty() {
@@ -289,8 +289,8 @@ pub(crate) fn apple_duration(value: &str) -> Option<f64> {
   (seconds >= 0.0).then_some(seconds)
 }
 
-/// `parseAppleCSV` : séparateur tabulation, `;` ou `,` d'après la première ligne, guillemets doublés.
-/// Comme Riff, une ligne est un enregistrement : un retour à la ligne entre guillemets le coupe.
+/// `parseAppleCSV`: tab, `;` or `,` separator based on the first line, doubled quotes.
+/// As in Riff, a line is a record: a line break between quotes splits it.
 fn parse_csv(text: &str) -> (Vec<String>, Vec<HashMap<String, String>>) {
   let mut lines = text.lines().map(str::trim).filter(|line| !line.is_empty());
   let Some(first) = lines.next() else {
@@ -377,10 +377,10 @@ fn find_column<'a>(headers: &'a [String], pattern: &Regex) -> Option<&'a String>
   headers.iter().find(|header| pattern.is_match(header))
 }
 
-/// `parseAppleExportCSV` : une ligne sans playlist est un favori.
+/// `parseAppleExportCSV`: a line without a playlist is a favorite.
 ///
 /// # Errors
-/// Fichier vide ou de plus de 20 Mo.
+/// Empty file or over 20 MB.
 pub fn apple_export_csv(text: &str) -> Result<Library, ImportError> {
   let (headers, rows) = parse_csv(checked(text)?);
   let c = columns();
@@ -422,7 +422,7 @@ pub fn apple_export_csv(text: &str) -> Result<Library, ImportError> {
   })
 }
 
-/// Valeur « vraie » de JS.
+/// JS "truthy" value.
 fn truthy(value: &Value) -> bool {
   match value {
     Value::Null => false,
@@ -433,8 +433,8 @@ fn truthy(value: &Value) -> bool {
   }
 }
 
-/// `parseAppleExportJSON` : parcours récursif, le nom de la playlist vient du parent
-/// (`name` ou `title` avec `tracks` ou `items`) ou d'un champ `playlistName`.
+/// `parseAppleExportJSON`: recursive walk, the playlist name comes from the parent
+/// (`name` or `title` with `tracks` or `items`) or from a `playlistName` field.
 #[must_use]
 pub fn apple_export_json(value: &Value) -> Library {
   let mut likes = Vec::new();
@@ -527,10 +527,10 @@ fn walk(
   }
 }
 
-/// Fichier Apple : JSON si l'extension est `.json`, CSV sinon (`apple-file-input`).
+/// Apple file: JSON if the extension is `.json`, CSV otherwise (`apple-file-input`).
 ///
 /// # Errors
-/// Fichier vide, de plus de 20 Mo, ou JSON invalide pour une extension `.json`.
+/// Empty file, over 20 MB, or invalid JSON for a `.json` extension.
 pub fn apple_export(name: &str, text: &str) -> Result<Library, ImportError> {
   if name.to_lowercase().ends_with(".json") {
     Ok(apple_export_json(&parse_json(text)?))
@@ -547,10 +547,10 @@ pub enum ExportSource {
   Apple,
 }
 
-/// Résultat de la lecture d'une sélection de fichiers.
+/// Result of reading a file selection.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct FilesRead {
-  /// Noms de tous les fichiers choisis, refusés compris.
+  /// Names of all chosen files, rejected ones included.
   pub names: Vec<String>,
   pub library: Library,
   pub errors: Vec<(String, ImportError)>,
@@ -573,7 +573,7 @@ fn read_text(path: &Path) -> Result<String, ImportError> {
   Ok(String::from_utf8_lossy(&bytes).into_owned())
 }
 
-/// Lit et analyse les fichiers dans l'ordre. Un fichier refusé n'arrête pas les suivants.
+/// Reads and parses the files in order. A rejected file does not stop the following ones.
 #[must_use]
 pub fn read_files(source: ExportSource, paths: &[PathBuf]) -> FilesRead {
   let mut read = FilesRead::default();
@@ -718,7 +718,7 @@ mod tests {
     assert_eq!(spotify_export(&huge), Err(ImportError::TooLarge));
   }
 
-  // Apple : durée
+  // Apple: duration
 
   #[test]
   fn apple_durations_follow_the_forms_of_riff() {
@@ -939,7 +939,7 @@ mod tests {
     assert_eq!(apple_export("a.json", &huge), Err(ImportError::TooLarge));
   }
 
-  // Bibliothèque
+  // Library
 
   #[test]
   fn the_library_value_has_the_shape_read_by_the_app() {
@@ -1003,11 +1003,11 @@ mod tests {
       r#"[{ "name": "P", "items": [{ "track": { "trackName": "A", "artistName": "B" } }] }]"#,
     )
     .unwrap();
-    let empty = dir.join("vide.json");
+    let empty = dir.join("empty.json");
     std::fs::write(&empty, "").unwrap();
-    let broken = dir.join("casse.json");
+    let broken = dir.join("broken.json");
     std::fs::write(&broken, "{ pas du json").unwrap();
-    let missing = dir.join("absent.json");
+    let missing = dir.join("missing.json");
     let huge = dir.join("enorme.json");
     std::fs::File::create(&huge)
       .unwrap()
@@ -1025,9 +1025,9 @@ mod tests {
       [
         "YourLibrary.json",
         "Playlist1.json",
-        "vide.json",
-        "casse.json",
-        "absent.json",
+        "empty.json",
+        "broken.json",
+        "missing.json",
         "enorme.json"
       ]
     );
@@ -1037,14 +1037,14 @@ mod tests {
       .map(|(name, error)| (name.as_str(), error))
       .collect();
     assert_eq!(kinds.len(), 4);
-    assert_eq!(kinds[0], ("vide.json", &ImportError::Empty));
+    assert_eq!(kinds[0], ("empty.json", &ImportError::Empty));
     assert!(matches!(
       kinds[1],
-      ("casse.json", ImportError::InvalidJson(_))
+      ("broken.json", ImportError::InvalidJson(_))
     ));
     assert!(matches!(
       kinds[2],
-      ("absent.json", ImportError::Unreadable(_))
+      ("missing.json", ImportError::Unreadable(_))
     ));
     assert_eq!(kinds[3], ("enorme.json", &ImportError::TooLarge));
   }

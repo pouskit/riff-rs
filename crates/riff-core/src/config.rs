@@ -1,4 +1,4 @@
-//! Fichiers de configuration, démarrage et tutoriel.
+//! Configuration files, startup and tutorial.
 
 use crate::paths::{config_dir, config_path, home_dir, resolve_data_dir, startup_path};
 use serde_json::{Map, Value, json};
@@ -90,7 +90,7 @@ fn set_flag(key: &str, value: bool) {
   let _ = write_config(&cfg);
 }
 
-/// Envoi de textes aux services de traduction. Coupé par défaut.
+/// Sending texts to translation services. Off by default.
 pub fn translation_enabled() -> bool {
   flag("translationEnabled", false)
 }
@@ -99,7 +99,7 @@ pub fn set_translation_enabled(enabled: bool) {
   set_flag("translationEnabled", enabled);
 }
 
-/// Vérification automatique de yt-dlp. Active par défaut (YouTube casse souvent les anciennes versions).
+/// Automatic yt-dlp check. On by default (YouTube often breaks old versions).
 pub fn yt_dlp_auto_update() -> bool {
   flag("ytdlpAutoUpdate", true)
 }

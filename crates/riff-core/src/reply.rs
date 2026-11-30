@@ -1,4 +1,4 @@
-//! Réponse générique du core et paramètres d'appel, sans dépendance à HTTP.
+//! Generic core reply and call parameters, without HTTP dependency.
 
 use crate::error::CoreError;
 use bytes::Bytes;
@@ -9,10 +9,10 @@ use std::fmt;
 use std::fs::{self, File};
 use std::path::{Path, PathBuf};
 
-/// Résultat de toutes les opérations qui répondent par un [`Reply`].
+/// Result of all operations that answer with a [`Reply`].
 pub type CoreResult = Result<Reply, CoreError>;
 
-/// En-têtes d'une requête, en paires nom/valeur.
+/// Headers of a request, as name/value pairs.
 #[derive(Debug, Clone, Default)]
 pub struct HeaderLite(Vec<(String, String)>);
 
@@ -22,7 +22,7 @@ impl HeaderLite {
     Self(headers)
   }
 
-  /// Première valeur du nom donné, sans tenir compte de la casse.
+  /// First value of the given name, ignoring case.
   #[must_use]
   pub fn get(&self, name: &str) -> Option<&str> {
     self
@@ -33,7 +33,7 @@ impl HeaderLite {
   }
 }
 
-/// Paramètres d'une opération.
+/// Parameters of an operation.
 #[derive(Debug, Clone, Default)]
 pub struct Params {
   pub query: HashMap<String, String>,
@@ -41,7 +41,7 @@ pub struct Params {
   pub headers: HeaderLite,
 }
 
-/// Méthode d'appel, pour les quelques opérations dont le comportement en dépend.
+/// Call method, for the few operations whose behavior depends on it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Method {
   Get,
@@ -50,7 +50,7 @@ pub enum Method {
   Other,
 }
 
-/// Réponse d'une opération du core.
+/// Reply of a core operation.
 pub enum Reply {
   Json {
     status: u16,
@@ -65,13 +65,13 @@ pub enum Reply {
     content_type: String,
     body: Bytes,
   },
-  /// Fichier à servir, en entier ou sur une plage d'octets (bornes incluses).
+  /// File to serve, whole or over a byte range (bounds included).
   File {
     path: PathBuf,
     mime: String,
     range: Option<(u64, u64)>,
   },
-  /// Corps en flux, ou réponse qui porte des en-têtes particuliers.
+  /// Streamed body, or reply carrying particular headers.
   Stream {
     status: u16,
     headers: Vec<(String, String)>,
@@ -92,7 +92,7 @@ impl Reply {
     }
   }
 
-  /// Corps déjà en mémoire avec des en-têtes particuliers : la longueur est déclarée.
+  /// Body already in memory with particular headers: the length is declared.
   #[must_use]
   pub fn buffered(status: u16, mut headers: Vec<(String, String)>, body: Bytes) -> Self {
     headers.push(("content-length".to_string(), body.len().to_string()));
@@ -103,7 +103,7 @@ impl Reply {
     }
   }
 
-  /// Réponse sans corps avec des en-têtes particuliers.
+  /// Bodyless reply with particular headers.
   #[must_use]
   pub fn empty_with_headers(status: u16, mut headers: Vec<(String, String)>) -> Self {
     headers.push(("content-length".to_string(), "0".to_string()));
@@ -155,7 +155,7 @@ impl fmt::Debug for Reply {
   }
 }
 
-/// Réponse JSON.
+/// JSON reply.
 pub fn json_response(status: u16, body: &Value) -> CoreResult {
   Ok(Reply::Json {
     status,
@@ -163,7 +163,7 @@ pub fn json_response(status: u16, body: &Value) -> CoreResult {
   })
 }
 
-/// Réponse texte, sans type de contenu.
+/// Text reply, without content type.
 pub fn text_response(status: u16, text: &str) -> CoreResult {
   Ok(Reply::Text {
     status,
@@ -212,7 +212,7 @@ pub fn parse_byte_range(range_header: &str, file_size: u64) -> Option<(u64, u64)
   Some((start, end))
 }
 
-/// Sert un fichier en tenant compte de l'en-tête `Range`.
+/// Serves a file, honoring the `Range` header.
 pub fn serve_file_with_range(
   file_path: &Path,
   headers: &HeaderLite,
@@ -339,9 +339,9 @@ mod tests {
       &path,
       &HeaderLite::default(),
       "audio/mpeg",
-      "absent",
+      "missing",
       500,
-      "erreur",
+      "error",
     )
     .unwrap();
     assert!(matches!(reply, Reply::File { range: None, ref mime, .. } if mime == "audio/mpeg"));
@@ -354,9 +354,9 @@ mod tests {
       &path,
       &range_headers("bytes=2-4"),
       "audio/mpeg",
-      "absent",
+      "missing",
       500,
-      "erreur",
+      "error",
     )
     .unwrap();
     assert!(matches!(
@@ -375,9 +375,9 @@ mod tests {
       &path,
       &range_headers("bytes=99-"),
       "audio/mpeg",
-      "absent",
+      "missing",
       500,
-      "erreur",
+      "error",
     )
     .unwrap();
     let Reply::Stream {
@@ -392,18 +392,18 @@ mod tests {
 
   #[test]
   fn serve_missing_file_replies_404_with_the_message() {
-    let dir = TempDir::new("reply-absent");
-    let path = dir.join("fichier-absent");
+    let dir = TempDir::new("reply-missing");
+    let path = dir.join("missing-file");
     let reply = serve_file_with_range(
       &path,
       &HeaderLite::default(),
       "audio/mpeg",
-      "absent",
+      "missing",
       500,
-      "erreur",
+      "error",
     )
     .unwrap();
-    assert!(matches!(reply, Reply::Text { status: 404, ref text } if text == "absent"));
+    assert!(matches!(reply, Reply::Text { status: 404, ref text } if text == "missing"));
   }
 
   #[tokio::test]

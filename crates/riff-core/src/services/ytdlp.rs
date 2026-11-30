@@ -3,7 +3,7 @@ use std::path::Path;
 use std::sync::atomic::{AtomicU64, Ordering};
 use tokio::process::Command;
 
-/// Page publique lue par yt-dlp pour fermer proprement et écrire les cookies.
+/// Public page read by yt-dlp to close cleanly and write the cookies.
 const COOKIE_PROBE_URL: &str = "https://www.youtube.com/watch?v=jNQXAC9IVRw";
 static COOKIE_SEQ: AtomicU64 = AtomicU64::new(0);
 static COOKIE_CACHE: Mutex<(Option<SystemTime>, bool)> = Mutex::new((None, false));
@@ -15,7 +15,7 @@ pub fn yt_cookies_path() -> PathBuf {
 pub fn cookie_jar_has_yt_login(text: &str) -> bool {
   let (mut login_info, mut sapisid, mut sid) = (false, false, false);
   for line in text.lines() {
-    // `#HttpOnly_` n'est pas un commentaire : c'est le préfixe des cookies HttpOnly du format Netscape.
+    // `#HttpOnly_` is not a comment: it is the prefix of HttpOnly cookies in the Netscape format.
     let line = line.strip_prefix("#HttpOnly_").unwrap_or(line);
     if line.is_empty() || line.starts_with('#') {
       continue;
@@ -39,10 +39,10 @@ pub fn cookie_jar_has_yt_login(text: &str) -> bool {
   login_info || (sapisid && sid)
 }
 
-/// Importe un `cookies.txt` choisi par l'utilisateur vers `yt-cookies.txt` : seulement une session YouTube valide.
+/// Imports a user-chosen `cookies.txt` into `yt-cookies.txt`: only a valid YouTube session.
 ///
 /// # Errors
-/// Fichier illisible, sans session YouTube, ou écriture impossible.
+/// Unreadable file, without a YouTube session, or write impossible.
 pub fn import_cookies(source: &Path) -> Result<(), String> {
   let text = fs::read_to_string(source).map_err(|_| "Could not read that file".to_string())?;
   if !cookie_jar_has_yt_login(&text) {
@@ -51,7 +51,7 @@ pub fn import_cookies(source: &Path) -> Result<(), String> {
   write_cookies(&yt_cookies_path(), &text)
 }
 
-/// Écrit le fichier de cookies, en 0600 hors Windows, sans jamais laisser un fichier à moitié écrit.
+/// Writes the cookie file, 0600 outside Windows, never leaving a half-written file.
 fn write_cookies(target: &Path, text: &str) -> Result<(), String> {
   let failure = |_: std::io::Error| "Could not write the cookies file".to_string();
   if let Some(parent) = target.parent() {
@@ -67,7 +67,7 @@ fn write_cookies(target: &Path, text: &str) -> Result<(), String> {
   fs::rename(&temp, target).map_err(failure)
 }
 
-/// Déconnexion YouTube : supprime `yt-cookies.txt`. Vrai si le fichier a disparu.
+/// YouTube logout: deletes `yt-cookies.txt`. True if the file is gone.
 #[must_use]
 pub fn delete_cookies() -> bool {
   let path = yt_cookies_path();
@@ -77,8 +77,8 @@ pub fn delete_cookies() -> bool {
   }
 }
 
-/// Navigateurs proposés pour `--cookies-from-browser`. Sous Windows, Firefox seul : Chrome et Edge chiffrent leurs
-/// cookies (chiffrement App-Bound, yt-dlp n° 10927).
+/// Browsers offered for `--cookies-from-browser`. On Windows, Firefox only: Chrome and Edge encrypt their
+/// cookies (App-Bound encryption, yt-dlp #10927).
 #[must_use]
 pub const fn cookie_browsers() -> &'static [&'static str] {
   if cfg!(windows) {
@@ -90,7 +90,7 @@ pub const fn cookie_browsers() -> &'static [&'static str] {
   }
 }
 
-/// Arguments de yt-dlp qui exportent les cookies d'un navigateur vers `target`. yt-dlp écrit le fichier en se fermant.
+/// yt-dlp arguments that export the cookies of a browser to `target`. yt-dlp writes the file when it closes.
 #[must_use]
 pub fn browser_cookies_args(browser: &str, target: &Path) -> Vec<String> {
   vec![
@@ -105,10 +105,10 @@ pub fn browser_cookies_args(browser: &str, target: &Path) -> Vec<String> {
   ]
 }
 
-/// Exporte les cookies YouTube d'un navigateur vers `yt-cookies.txt`. Lance yt-dlp, qui contacte YouTube.
+/// Exports the YouTube cookies of a browser to `yt-cookies.txt`. Runs yt-dlp, which contacts YouTube.
 ///
 /// # Errors
-/// Navigateur non proposé, yt-dlp absent ou en échec, ou pas de session YouTube dans ce navigateur.
+/// Browser not offered, yt-dlp missing or failing, or no YouTube session in that browser.
 pub async fn import_browser_cookies(browser: &str) -> Result<(), String> {
   if !cookie_browsers().contains(&browser) {
     return Err("Unsupported browser".to_string());
@@ -158,7 +158,7 @@ pub fn has_yt_login_cookies() -> bool {
   valid
 }
 
-// En-têtes d'authentification YouTube (SAPISIDHASH), None si pas de session.
+// YouTube authentication headers (SAPISIDHASH), None if no session.
 pub fn yt_auth_headers(origin: &str) -> Option<Vec<(&'static str, String)>> {
   let raw = fs::read_to_string(yt_cookies_path()).ok()?;
   let mut pairs: Vec<String> = Vec::new();
@@ -200,8 +200,8 @@ impl Drop for CookieCopy {
   }
 }
 
-// yt-dlp.exe (PyInstaller) lance un processus enfant : tuer le parent ne suffit pas, on tue l'arbre
-// de façon synchrone (le parent doit encore exister pour que /T retrouve l'enfant).
+// yt-dlp.exe (PyInstaller) launches a child process: killing the parent is not enough, the tree is killed
+// synchronously (the parent must still exist for /T to find the child).
 struct TreeKill(Option<u32>);
 
 impl TreeKill {
@@ -230,8 +230,8 @@ fn has_flag(args: &[String], flag: &str) -> bool {
   args.iter().any(|a| a == flag)
 }
 
-// Lance yt-dlp avec les mêmes options que Riff. Le processus est tué à l'expiration
-// du délai ou si le futur est abandonné (kill_on_drop).
+// Runs yt-dlp with the same options as Riff. The process is killed on timeout
+// expiry or if the future is dropped (kill_on_drop).
 pub async fn execute_yt_dlp(
   core: &Core,
   args: &[String],
@@ -274,7 +274,7 @@ pub async fn execute_yt_dlp(
   if !has_flag(args, "--geo-bypass") {
     final_args.push("--geo-bypass".into());
   }
-  // yt-dlp réécrit le fichier de cookies : on lui donne une copie jetable.
+  // yt-dlp rewrites the cookie file: it is given a disposable copy.
   let mut cookie_copy = CookieCopy(None);
   if !has_flag(args, "--cookies") && has_yt_login_cookies() {
     let src = yt_cookies_path();
@@ -297,7 +297,7 @@ pub async fn execute_yt_dlp(
 
   let mut cmd = Command::new(&bin);
   cmd.args(&final_args).stdin(std::process::Stdio::null());
-  // Sous Windows c'est TreeKill qui tue l'arbre complet (parent d'abord = enfant orphelin).
+  // On Windows TreeKill kills the whole tree (parent first = orphaned child).
   #[cfg(not(windows))]
   cmd.kill_on_drop(true);
   if !has_proxy && final_args.iter().all(|a| a != "--proxy") {
@@ -354,8 +354,8 @@ pub async fn execute_yt_dlp(
   }
 }
 
-/// Vrai si `url` peut être donnée à yt-dlp : il fait son propre trafic, hors du client réseau, donc seules les URL que
-/// le profil `Service` accepterait lui parviennent.
+/// True if `url` may be given to yt-dlp: it does its own traffic, outside the network client, so only URLs the
+/// `Service` profile would accept reach it.
 pub fn is_allowed_target(client: &Http, url: &str) -> bool {
   Url::parse(url).is_ok_and(|parsed| client.check(&parsed).is_ok())
 }
@@ -379,7 +379,7 @@ mod target_tests {
       "file:///C:/a",
       "--exec=calc",
       "",
-      "pas une url",
+      "not a url",
     ] {
       assert!(!is_allowed_target(&client, url), "{url}");
     }
@@ -437,7 +437,7 @@ mod cookie_tests {
       Err("This file has no YouTube sign-in cookies".to_string())
     );
     assert_eq!(
-      import_cookies(Path::new("Z:/absent/rien.txt")),
+      import_cookies(Path::new("Z:/missing/nothing.txt")),
       Err("Could not read that file".to_string())
     );
   }

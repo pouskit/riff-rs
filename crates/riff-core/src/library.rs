@@ -1,4 +1,4 @@
-//! Bibliothèque locale et cache hors ligne.
+//! Local library and offline cache.
 
 use crate::core::{Core, MAX_BODY_BYTES};
 use crate::paths;

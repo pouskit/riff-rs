@@ -1,4 +1,4 @@
-//! Découverte : albums, tendances, recommandations et fiches d'artiste.
+//! Discovery: albums, trends, recommendations and artist pages.
 
 use crate::core::{Core, MAX_BODY_BYTES};
 use crate::models::normalize_track_obj;
@@ -713,8 +713,8 @@ pub fn normalize_artist_name(name: &str) -> String {
     .to_lowercase()
 }
 
-/// Clé d'œuvre : artiste normalisé et titre de base. Les versions d'un titre (radio edit, live, remaster) du même
-/// artiste partagent cette clé, contrairement à [`get_track_normalized_key`].
+/// Work key: normalized artist and base title. Versions of a track (radio edit, live, remaster) by the same
+/// artist share this key, unlike [`get_track_normalized_key`].
 pub fn base_track_key(artist: &str, title: &str) -> String {
   format!(
     "{}::{}",
@@ -723,7 +723,7 @@ pub fn base_track_key(artist: &str, title: &str) -> String {
   )
 }
 
-/// Artiste du profil (`topArtists` normalisés), comparé comme dans [`rank_candidates`].
+/// Profile artist (normalized `topArtists`), compared as in [`rank_candidates`].
 fn is_top_artist(artist: &str, top: &[String]) -> bool {
   let name = normalize_artist_name(&strip_youtube_topic(artist));
   !name.is_empty()
@@ -732,7 +732,7 @@ fn is_top_artist(artist: &str, top: &[String]) -> bool {
       .any(|a| !a.is_empty() && (*a == name || name.contains(a.as_str()) || a.contains(&name)))
 }
 
-/// Noms d'artiste qui contiennent un séparateur sans être plusieurs artistes.
+/// Artist names that contain a separator without being several artists.
 pub const MULTI_ARTIST_EXCEPTIONS: [&str; 26] = [
   "simon & garfunkel",
   "hall & oates",
@@ -762,7 +762,7 @@ pub const MULTI_ARTIST_EXCEPTIONS: [&str; 26] = [
   "tyler, the creator",
 ];
 
-/// Artistes d'un titre à plusieurs artistes (`autoplayArtistList`), un nom d'exception restant entier.
+/// Artists of a multi-artist track (`autoplayArtistList`), an exception name staying whole.
 #[must_use]
 pub fn artist_parts(artist: &str) -> Vec<String> {
   static RE_SEPARATOR: OnceLock<Regex> = OnceLock::new();
@@ -779,7 +779,7 @@ pub fn artist_parts(artist: &str) -> Vec<String> {
     .collect()
 }
 
-/// L'artiste, ou l'un des artistes du titre, est dans l'ensemble à éviter (noms déjà normalisés).
+/// The artist, or one of the track artists, is in the set to avoid (names already normalized).
 fn is_artist_avoided(artist: &str, avoid_artists: &HashSet<String>) -> bool {
   if avoid_artists.is_empty() {
     return false;
@@ -790,7 +790,7 @@ fn is_artist_avoided(artist: &str, avoid_artists: &HashSet<String>) -> bool {
       .any(|part| avoid_artists.contains(&normalize_artist_name(part)))
 }
 
-/// Un résultat brut que l'utilisateur a bloqué ou rejeté : clé, identifiant ou artiste.
+/// A raw result the user blocked or rejected: key, identifier or artist.
 fn is_candidate_avoided(
   track: &Value,
   avoid_keys: &HashSet<String>,
@@ -1315,7 +1315,7 @@ pub async fn yt_mix_tracks(core: &Core, seed: &Value) -> Vec<Value> {
     clean_title.clone()
   };
   let seed_id = seed.get("id").and_then(Value::as_str).unwrap_or("");
-  // La recherche « artiste titre mix » renvoie surtout le titre lui-même : versions, reprises, karaoké.
+  // The search "artist title mix" mostly returns the track itself: versions, covers, karaoke.
   let seed_base = base_title(&clean_title);
   let seed_prefix = format!("{seed_base} ");
   let songs = search_ytm_tracks(core, &q, 14).await;
@@ -1806,7 +1806,7 @@ pub async fn recommend_vibe_tracks(
     "trackCount": total_user_tracks
   });
 
-  // Mode découverte : ni titre ni artiste favori, seulement des artistes similaires.
+  // Discovery mode: no favorite track or artist, only similar artists.
   let discovery = is_truthy(extra.get("discovery"));
   let top_names: Vec<String> = if discovery {
     profile["topArtists"]

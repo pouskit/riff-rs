@@ -28,7 +28,7 @@ fn unique_suffix() -> String {
 }
 
 // ---------------------------------------------------------------------------
-// Garde-fous : fichiers temporaires supprimés même si le client coupe la connexion
+// Safeguards: temporary files removed even if the client drops the connection
 // ---------------------------------------------------------------------------
 
 struct TempFile(Option<PathBuf>);
@@ -68,7 +68,7 @@ fn ext_with_dot(name: &str) -> String {
     .unwrap_or_default()
 }
 
-// Équivalent de cleanupDownloadArtifacts : `keep` conserve le fichier final et supprime les restes de yt-dlp.
+// Equivalent of cleanupDownloadArtifacts: `keep` keeps the final file and removes yt-dlp leftovers.
 fn cleanup_artifacts(
   dir: &Path,
   before: &HashSet<String>,
@@ -103,7 +103,7 @@ fn cleanup_raw_partials(dir: &Path, before: &HashSet<String>, prefix: &str) {
   }
 }
 
-// Supprime les restes d'un téléchargement interrompu ou raté, sauf si on l'a désarmé (succès).
+// Removes the leftovers of an interrupted or failed download, unless it was disarmed (success).
 struct DownloadCleanup {
   dir: PathBuf,
   before: HashSet<String>,
@@ -134,7 +134,7 @@ impl Drop for DownloadCleanup {
   }
 }
 
-// Un seul téléchargement par clé : les appels identiques attendent le résultat du premier.
+// One download per key: identical calls wait for the result of the first.
 struct DownloadGuard<'a> {
   core: &'a Core,
   key: String,
@@ -193,10 +193,10 @@ fn register<'a>(core: &'a Core, key: &str) -> Registration<'a> {
 }
 
 // ---------------------------------------------------------------------------
-// Paramètres, dossiers, pochette
+// Parameters, folders, cover
 // ---------------------------------------------------------------------------
 
-// parseFloat de JavaScript : lit le préfixe numérique.
+// JavaScript parseFloat: reads the numeric prefix.
 fn parse_float_prefix(s: &str) -> Option<f64> {
   static RE: OnceLock<Regex> = OnceLock::new();
   let re =
@@ -230,7 +230,7 @@ fn pick_format(format: &str) -> String {
   }
 }
 
-// (dossier de sortie, dossier .tmp). `customDir` remplace le dossier de téléchargements s'il existe ou peut être créé.
+// (output folder, .tmp folder). `customDir` replaces the downloads folder if it exists or can be created.
 fn resolve_dirs(custom_dir: &str) -> (PathBuf, PathBuf) {
   let mut dir = downloads_dir();
   if !custom_dir.is_empty() {
@@ -249,7 +249,7 @@ fn resolve_dirs(custom_dir: &str) -> (PathBuf, PathBuf) {
   (dir, tmp)
 }
 
-/// Adresses à essayer, de la meilleure taille à la moins bonne. Écart volontaire avec Riff : `hqdefault.jpg` fait 480 x 360.
+/// Addresses to try, from best size to worst. Deliberate deviation from Riff: `hqdefault.jpg` is 480 x 360.
 fn cover_candidates(thumb: &str) -> Vec<String> {
   let upgraded = upgrade_artwork_url(thumb);
   let target = if upgraded.is_empty() {
@@ -322,12 +322,12 @@ struct FfmpegJob<'a> {
   artist: &'a str,
   start: Option<f64>,
   end: Option<f64>,
-  /// L'audio est déjà au format demandé : pas de ré-encodage. Écart volontaire avec Riff.
+  /// The audio is already in the requested format: no re-encoding. Deliberate deviation from Riff.
   copy_audio: bool,
   out: &'a Path,
 }
 
-/// L'entrée est déjà au format `ext`.
+/// The input is already in the `ext` format.
 fn same_format(input: &Path, ext: &str) -> bool {
   input
     .extension()
@@ -386,7 +386,7 @@ fn ffmpeg_args(j: &FfmpegJob) -> Vec<String> {
   a
 }
 
-/// Réintègre pochette et tags dans un fichier déjà au format demandé.
+/// Re-embeds cover and tags into a file already in the requested format.
 fn cover_embed_args(
   input: &Path,
   cover: &Path,
@@ -410,7 +410,7 @@ fn cover_embed_args(
   })
 }
 
-// Le processus est tué si le futur est abandonné (client parti).
+// The process is killed if the future is dropped (client gone).
 async fn run_ffmpeg(bin: &Path, args: &[String]) -> Result<(), String> {
   let mut cmd = Command::new(bin);
   cmd
@@ -492,7 +492,7 @@ fn yt_dlp_args(r: &DownloadReq, template: &str, target: &str) -> Vec<String> {
       Some(e) if e != 0.0 => format!(" -to {e}"),
       _ => String::new(),
     };
-    // Écart avec Riff, qui donne `ffmpeg:` : la miniature y échoue et la passe des tags recoupe l'audio (5 s donnaient 2,97 s).
+    // Deviation from Riff, which gives `ffmpeg:`: the thumbnail fails there and the tags pass re-cuts the audio (5 s gave 2.97 s).
     a.extend([
       s("--postprocessor-args"),
       format!("ExtractAudio:-ss {start}{to}"),
@@ -556,7 +556,7 @@ async fn perform_download(core: &Core, r: &DownloadReq) -> (u16, Value) {
   };
   let bitrate = bitrate_for(&r.quality);
 
-  // Fichier déjà en cache : simple transcodage ffmpeg, sans réseau.
+  // File already in cache: simple ffmpeg transcode, no network.
   if !r.clean_id.is_empty()
     && let Some(cached) = find_cached_file(&r.clean_id)
     && let Some(ffmpeg) = paths::resolve_binary("ffmpeg")
@@ -667,7 +667,7 @@ async fn perform_download(core: &Core, r: &DownloadReq) -> (u16, Value) {
     return (500, json!({ "success": false, "error": msg }));
   }
 
-  // Succès : on garde le fichier final, on retire les restes, puis on réintègre la pochette si besoin.
+  // Success: keep the final file, remove the leftovers, then re-embed the cover if needed.
   cleanup.armed = false;
   if !r.raw {
     cleanup_artifacts(
@@ -703,7 +703,7 @@ async fn perform_download(core: &Core, r: &DownloadReq) -> (u16, Value) {
   (200, ok_body())
 }
 
-// Une URL que le profil `Service` refuserait n'atteint jamais yt-dlp : le titre est cherché à la place.
+// A URL the `Service` profile would refuse never reaches yt-dlp: the title is searched instead.
 fn download_target(client: &Http, track_url: &str, artist: &str, title: &str) -> String {
   if !ytdlp::is_allowed_target(client, track_url) || track_url.contains("deezer.com") {
     format!("ytsearch1:{artist} {title} official audio")
@@ -838,14 +838,14 @@ impl IfEmptyStr for String {
 }
 
 // ---------------------------------------------------------------------------
-// /api/encode : reçoit un WAV (jusqu'à 500 Mo) en flux, sans le charger en mémoire
+// /api/encode: receives a WAV (up to 500 MB) as a stream, without loading it in memory
 // ---------------------------------------------------------------------------
 
 fn fail(status: u16, error: &str) -> CoreResult {
   json_response(status, &json!({ "success": false, "error": error }))
 }
 
-/// Le WAV arrive en flux pour ne pas le charger en mémoire : d'où ce paramètre à part plutôt que `Params`.
+/// The WAV arrives as a stream to avoid loading it in memory: hence this separate parameter rather than `Params`.
 pub async fn encode(
   core: &Core,
   method: Method,
@@ -881,7 +881,7 @@ pub async fn encode(
   }
   drop(file);
 
-  // Le WAV source (rendu par /api/download?raw=1) est supprimé dans tous les cas une fois ffmpeg lancé.
+  // The source WAV (rendered by /api/download?raw=1) is deleted in all cases once ffmpeg has started.
   static RE_WAV: OnceLock<Regex> = OnceLock::new();
   let re_wav = RE_WAV.get_or_init(|| Regex::new(r"^[A-Za-z0-9_ .\-]+\.wav$").expect("regex"));
   let _source_guard = TempFile(
@@ -910,21 +910,21 @@ pub async fn encode(
   }
 }
 
-/// Encodage d'un fichier déjà sur le disque.
+/// Encoding of a file already on disk.
 #[derive(Debug, Clone, Default)]
 pub struct EncodeFile {
   pub input: PathBuf,
   pub title: String,
   pub artist: String,
-  /// Format demandé. Vide ou inconnu : `mp3`.
+  /// Requested format. Empty or unknown: `mp3`.
   pub format: String,
-  /// Qualité de Riff : `0`, `2`, `4` ou `5`. Vide : `0`.
+  /// Riff quality: `0`, `2`, `4` or `5`. Empty: `0`.
   pub quality: String,
-  /// Pochette : adresse ou chemin local. Vide : aucune.
+  /// Cover: address or local path. Empty: none.
   pub thumbnail: String,
-  /// Dossier de sortie. Vide : dossier de téléchargement.
+  /// Output folder. Empty: download folder.
   pub custom_dir: String,
-  /// Découpe, en secondes.
+  /// Cut, in seconds.
   pub start: Option<f64>,
   pub end: Option<f64>,
 }
@@ -936,10 +936,10 @@ pub struct Encoded {
   pub directory: PathBuf,
 }
 
-/// Encode `input` avec ffmpeg, tags et pochette. `input` reste en place : il appartient à l'appelant.
+/// Encodes `input` with ffmpeg, tags and cover. `input` stays in place: it belongs to the caller.
 ///
 /// # Errors
-/// ffmpeg introuvable ou en échec.
+/// ffmpeg not found or failing.
 pub async fn encode_file(core: &Core, request: &EncodeFile) -> Result<Encoded, String> {
   let title = request.title.clone().if_empty_str("untitled");
   let artist = request.artist.clone().if_empty_str("unknown artist");
@@ -971,7 +971,7 @@ pub async fn encode_file(core: &Core, request: &EncodeFile) -> Result<Encoded, S
     artist: &artist,
     start: request.start,
     end: request.end,
-    // Un format sans perte se découpe à l'échantillon près en le réécrivant, sans rien perdre.
+    // A lossless format is cut to the sample by rewriting it, losing nothing.
     copy_audio: same_format(&request.input, &ext)
       && !(trimmed && matches!(ext.as_str(), "wav" | "flac")),
     out: &out_path,
