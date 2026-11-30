@@ -152,7 +152,7 @@ fn remove_button<'a>(
   tip(entry.into(), app.i18n.t("Remove"))
 }
 
-/// `.sh-row` : vignette, texte et croix ; fond `surface-container-high` au survol.
+/// `.sh-row`: thumbnail, text and cross; `surface-container-high` background on hover.
 fn entry_row<'a>(
   app: &App,
   roles: Roles,

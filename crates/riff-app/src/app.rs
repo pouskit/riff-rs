@@ -4738,7 +4738,7 @@ mod tests {
       Some((12, PathBuf::from("a.csv")))
     );
     assert_eq!(
-      args(&["--t0", "pas un nombre", "--startup-log", "a.csv"]).startup_probe,
+      args(&["--t0", "not a number", "--startup-log", "a.csv"]).startup_probe,
       None
     );
     assert_eq!(args(&["--t0", "12"]).startup_probe, None);

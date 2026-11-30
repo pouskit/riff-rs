@@ -723,7 +723,7 @@ fn effects(roles: Roles, app: &App) -> Element<'static, Message> {
   )
 }
 
-/// `.eq-row` : nom, curseur et valeur sur trois colonnes.
+/// `.eq-row`: name, slider and value in three columns.
 fn eq_row(roles: Roles, app: &App, label: &str, field: SoundField) -> Element<'static, Message> {
   container(
     row![

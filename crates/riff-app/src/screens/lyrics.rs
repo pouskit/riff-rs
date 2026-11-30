@@ -37,7 +37,7 @@ use iced::{
   Size, Theme, Vector, border, gradient, mouse,
 };
 
-/// `mask-image` de `.lyrics-container` : fondu sur 14 % en haut et en bas.
+/// `mask-image` of `.lyrics-container`: 14 % fade at the top and bottom.
 const MASK_SHARE: f32 = 0.14;
 const VISIBLE_MARGIN: f32 = 200.0;
 const SCRIM: Color = Color::from_rgba(0.0, 0.0, 0.0, 0.5);

@@ -435,7 +435,7 @@ impl Default for ResumeTracker {
   }
 }
 
-/// Ce qu'un message demande au suivi.
+/// What a message requires the resume tracker to watch.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Watch {
   /// Frequent message that changes the queue only with a new token: the fingerprint is recomputed only then.

@@ -216,7 +216,7 @@ fn banner(app: &App) -> Element<'_, Message> {
 /// Identifier of the scrolling feed: switching tab scrolls it back to the top.
 pub const FEED_ID: &str = "sidebar-library-feed";
 
-/// Onglet `.sb-horiz-tab` : fond au survol et actif, soulignement de 32 x 3 px sous l'actif.
+/// `.sb-horiz-tab` tab: background on hover and when active, 32 x 3 px underline under the active one.
 fn tab(app: &App, c: Roles, value: SidebarTab, padding_x: f32) -> Element<'_, Message> {
   let active = app.ui.sidebar_tab == value;
   let label = text(app.i18n.t(tab_title(value)))

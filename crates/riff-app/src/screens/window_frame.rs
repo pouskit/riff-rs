@@ -422,7 +422,7 @@ fn platform_switch(app: &App, roles: Roles) -> Element<'_, Message> {
     .into()
 }
 
-/// `.top-nav` : champ de recherche (centre, gauche ou droite selon `riff_search_pos`) et plateformes.
+/// `.top-nav`: search field (center, left or right depending on `riff_search_pos`) and platforms.
 fn top_nav(app: &App, roles: Roles) -> Element<'_, Message> {
   let sidebar = sidebar_width(app);
   let (engine, gap) = engine_space(app);
