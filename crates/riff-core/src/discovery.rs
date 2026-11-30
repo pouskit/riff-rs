@@ -2045,7 +2045,7 @@ pub async fn recommend_vibe_tracks(
   };
   if queries.is_empty() {
     queries = vec![
-      "Top Hits 2025".to_string(),
+      "Top Hits".to_string(),
       "Trending Music".to_string(),
       "Pop Hits".to_string(),
     ];

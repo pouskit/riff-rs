@@ -780,7 +780,7 @@ async fn recommend_vibe_tracks_discovery_fallback_does_not_search_the_favorite_a
     );
     write_ytm_songs(
       dir,
-      "Top Hits 2025",
+      "Top Hits",
       &[("hitsong0001", "Neon Drive", "New Artist")],
     );
   });
