@@ -7,9 +7,10 @@
 
 use crate::common::{
   body, core_hand_written, core_http_500, core_offline, core_recorded, json_of, misses, query,
-  write_fixture,
+  write_fixture, write_fixture_with_body,
 };
 use riff_core::discovery;
+use riff_core::services::search::{YTM_CLIENT_VERSION, YTM_SONGS_PARAMS};
 use serde_json::{Value, json};
 use std::collections::HashSet;
 
@@ -686,6 +687,112 @@ async fn recommend_vibe_tracks_in_discovery_mode_skips_the_favorite_artists() {
       .all(|a| a != "daft punk" && a != "martin solveig"),
     "{artists:?}"
   );
+}
+
+const YTM_URL: &str = "https://music.youtube.com/youtubei/v1/search?prettyPrint=false";
+
+/// Hand-written YouTube Music "songs" search answering `query`, with the exact payload of `ytm_search_request`.
+fn write_ytm_songs(dir: &std::path::Path, query: &str, songs: &[(&str, &str, &str)]) {
+  let mut payload = json!({
+    "context": { "client": { "clientName": "WEB_REMIX", "clientVersion": YTM_CLIENT_VERSION, "hl": "en", "gl": "US" } },
+    "query": query
+  });
+  payload["params"] = json!(YTM_SONGS_PARAMS);
+  let items: Vec<Value> = songs
+    .iter()
+    .map(|(id, title, artist)| {
+      json!({ "musicResponsiveListItemRenderer": {
+        "playlistItemData": { "videoId": id },
+        "flexColumns": [
+          { "musicResponsiveListItemFlexColumnRenderer": { "text": { "runs": [{ "text": title }] } } },
+          { "musicResponsiveListItemFlexColumnRenderer": { "text": { "runs": [
+            { "text": artist }, { "text": " • " }, { "text": "Album" }, { "text": " • " }, { "text": "3:20" }
+          ] } } }
+        ]
+      } })
+    })
+    .collect();
+  let response = json!({ "contents": { "tabbedSearchResultsRenderer": { "tabs": [{ "tabRenderer": { "content": {
+    "sectionListRenderer": { "contents": [{ "musicShelfRenderer": { "contents": items } }] }
+  } } }] } } });
+  let body = serde_json::to_vec(&payload).expect("JSON");
+  write_fixture_with_body(
+    dir,
+    "POST",
+    YTM_URL,
+    &body,
+    200,
+    &response.to_string(),
+    "application/json",
+  );
+}
+
+/// Five liked tracks, the first by "Fav Artist": enough history for a recommendation.
+fn liked_tracks() -> Vec<Value> {
+  let mut liked = vec![json!({
+    "id": "lovedsong01", "title": "Loved Song", "artist": "Fav Artist", "platform": "youtube",
+    "url": "https://www.youtube.com/watch?v=lovedsong01"
+  })];
+  liked.extend((1..5).map(|n| {
+    json!({
+      "id": format!("likedtrack{n}"), "title": format!("Song {n}"), "artist": format!("Other Artist {n}"),
+      "platform": "youtube", "url": format!("https://www.youtube.com/watch?v=likedtrack{n}")
+    })
+  }));
+  liked
+}
+
+/// Fallback (no mix nor Deezer answer): the search for a favorite artist returns a liked track and another version
+/// of it. Neither comes back, even when the search finds fewer tracks than the limit.
+#[tokio::test]
+async fn recommend_vibe_tracks_fallback_never_returns_a_liked_track_or_a_version_of_it() {
+  let core = core_hand_written(|dir| {
+    write_ytm_songs(
+      dir,
+      "Fav Artist",
+      &[
+        ("lovedsong01", "Loved Song", "Fav Artist"),
+        ("lovededit01", "Loved Song (Radio Edit)", "Fav Artist"),
+        ("newsong0001", "New Song", "Fav Artist"),
+      ],
+    );
+  });
+  let profile = json!({ "topArtists": ["Fav Artist"] });
+  let result =
+    discovery::recommend_vibe_tracks(&core, &[], &liked_tracks(), 5, Some(&profile), &json!({}))
+      .await;
+  let ids: Vec<&str> = tracks_of(&result)
+    .iter()
+    .filter_map(|t| t["id"].as_str())
+    .collect();
+  assert_eq!(ids, ["newsong0001"]);
+}
+
+/// Discovery mode fallback: searching a favorite artist only finds tracks the mode discards, so it runs the
+/// generic queries instead.
+#[tokio::test]
+async fn recommend_vibe_tracks_discovery_fallback_does_not_search_the_favorite_artists() {
+  let core = core_hand_written(|dir| {
+    write_ytm_songs(
+      dir,
+      "Fav Artist",
+      &[("favsong0001", "Fav Song", "Fav Artist")],
+    );
+    write_ytm_songs(
+      dir,
+      "Top Hits 2025",
+      &[("hitsong0001", "Neon Drive", "New Artist")],
+    );
+  });
+  let profile = json!({ "topArtists": ["Fav Artist"] });
+  let extra = json!({ "discovery": true });
+  let result =
+    discovery::recommend_vibe_tracks(&core, &[], &liked_tracks(), 5, Some(&profile), &extra).await;
+  let ids: Vec<&str> = tracks_of(&result)
+    .iter()
+    .filter_map(|t| t["id"].as_str())
+    .collect();
+  assert_eq!(ids, ["hitsong0001"]);
 }
 
 #[tokio::test]

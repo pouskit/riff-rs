@@ -299,6 +299,25 @@ fn autoplay_proposes_neither_liked_nor_blocked_tracks() {
 }
 
 #[test]
+fn autoplay_skips_another_version_of_a_liked_track() {
+  let mut app = app();
+  app.data.autoplay = true;
+  ui(&mut app, UiMessage::RowActivated(ListId::Favorites, 2));
+  loaded(&mut app);
+  audio(&mut app, AudioEvent::Position(Duration::from_secs(199)));
+  audio(&mut app, AudioEvent::Ended);
+  let mut live = track("l-live");
+  live.title = Some("Titre l (Live)".to_string());
+  live.artist = Some("Artiste l".to_string());
+  app.data.favorites.push(track("l"));
+  player(
+    &mut app,
+    PlayerMessage::AutoplayReady(vec![live, track("new")]),
+  );
+  assert_eq!(current_id(&app), "new");
+}
+
+#[test]
 fn autoplay_without_a_result_loops_like_riff() {
   let mut app = app();
   app.data.autoplay = true;
