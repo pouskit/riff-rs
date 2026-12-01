@@ -23,6 +23,7 @@ Riff has no servers of its own. It contacts the services below only in the cases
 | Musixmatch | Lyrics | `apic-desktop.musixmatch.com` |
 | Google | YouTube Data sign-in (read-only, only with a client ID), translation (off by default) | `accounts.google.com`, `www.googleapis.com`, `oauth2.googleapis.com`, `translate.googleapis.com` |
 | DeepL | Translation, if you provide an API key (off by default) | `api.deepl.com`, `api-free.deepl.com` |
+| MusicBrainz | New releases of followed artists, only if "Release notifications" is enabled (off by default); artist names and MusicBrainz IDs | `musicbrainz.org` |
 | Simple Icons | Brand icons, brand name only | `cdn.simpleicons.org` |
 | GitHub | Downloading `yt-dlp` and ffmpeg, application update checks | `github.com`, `objects.githubusercontent.com`, `release-assets.githubusercontent.com`, `api.github.com` |
 | Discord | Rich Presence, via the local Discord client (named pipe, no network) | none |

@@ -11,7 +11,7 @@ use crate::settings::NativeSettings;
 use crate::ui::{
   ListId, Modal, PlayerMessage, QueueTab, ReplyTag, SidebarTab, TrackCommand, UiMessage,
 };
-use crate::user_data::{DailyMix, DailyMixes, SavedAlbum, SortMode, Track, UserData};
+use crate::user_data::{DailyMix, DailyMixes, NewRelease, SavedAlbum, SortMode, Track, UserData};
 use crate::window::PersistedWindowState;
 use iced::Point;
 use iced::keyboard::Modifiers;
@@ -4861,4 +4861,157 @@ fn blocking_removes_the_track_from_the_favorites_and_liking_unblocks_it() {
   );
   assert!(app.data.is_favorite(&track("c")));
   assert!(!app.data.is_track_blocked(&track("c")));
+}
+
+const MBID_TEST: &str = "056e4f3e-d505-4dad-8ec1-d04f521cbb56";
+
+fn releases_app(enabled: bool, followed: &[&str]) -> App {
+  let mut data = UserData::default();
+  for name in followed {
+    data.toggle_follow(name, None, None);
+  }
+  let mut app = app_with(data);
+  app.settings.release_check = enabled;
+  app
+}
+
+fn is_release_request(effects: &[Effect]) -> bool {
+  matches!(
+    effects,
+    [Effect::CoreJson {
+      tag: ReplyTag::Releases,
+      path: "/api/releases",
+      ..
+    }]
+  )
+}
+
+#[test]
+fn a_disabled_setting_or_an_empty_list_starts_no_check() {
+  for (enabled, followed) in [(false, &["A"][..]), (true, &[][..]), (false, &[][..])] {
+    let mut app = releases_app(enabled, followed);
+    assert!(!app.release_check_wanted());
+    assert!(app.update(Message::ReleaseCheck).is_empty());
+    assert!(!app.releases_checking);
+  }
+}
+
+#[test]
+fn the_release_check_runs_when_due_one_at_a_time() {
+  let mut app = releases_app(true, &["A"]);
+  assert!(app.release_check_wanted());
+  assert!(is_release_request(&app.update(Message::ReleaseCheck)));
+  assert!(app.releases_checking);
+  assert!(
+    app.update(Message::ReleaseCheck).is_empty(),
+    "no second request during the first"
+  );
+}
+
+#[test]
+fn a_recent_check_is_not_repeated_by_the_timer() {
+  let mut app = releases_app(true, &["A"]);
+  app.data.last_release_check_ms = riff_core::util::now_millis() as i64;
+  assert!(app.update(Message::ReleaseCheck).is_empty());
+}
+
+#[test]
+fn enabling_the_setting_checks_at_once_and_disabling_does_nothing() {
+  let mut app = releases_app(false, &["A"]);
+  let effects = ui_settings(&mut app, true);
+  assert!(effects.iter().any(|effect| matches!(
+    effect,
+    Effect::CoreJson {
+      tag: ReplyTag::Releases,
+      ..
+    }
+  )));
+  assert!(app.settings.release_check);
+  let effects = ui_settings(&mut app, false);
+  assert!(
+    effects
+      .iter()
+      .all(|effect| !matches!(effect, Effect::CoreJson { .. }))
+  );
+}
+
+fn ui_settings(app: &mut App, value: bool) -> Vec<Effect> {
+  app.update(Message::Settings(SettingsMessage::SetBool(
+    BoolKey::ReleaseCheck,
+    value,
+  )))
+}
+
+#[test]
+fn the_reply_stores_the_releases_and_shows_one_toast() {
+  let mut app = releases_app(true, &["A"]);
+  app.data.favorite_artists[0].mbid = Some(MBID_TEST.to_string());
+  app.data.favorite_artists[0].releases_baseline_ms = Some(1);
+  app.releases_checking = true;
+  let reply = json!({
+    "success": true, "complete": true, "checked": [MBID_TEST], "throttled": false, "resolved": [],
+    "releases": [
+      { "artistMbid": MBID_TEST, "rgid": "rg-1", "title": "One", "primaryType": "EP", "date": "2026-12-01" },
+      { "artistMbid": MBID_TEST, "rgid": "rg-2", "title": "Two", "primaryType": "Album", "date": "2026-12-01" }
+    ]
+  });
+  let effects = ui(&mut app, UiMessage::Reply(ReplyTag::Releases, Ok(reply)));
+  assert!(!app.releases_checking);
+  assert_eq!(app.data.new_releases.len(), 2);
+  let toasts: Vec<&Effect> = effects
+    .iter()
+    .filter(|effect| matches!(effect, Effect::Toast(..)))
+    .collect();
+  assert_eq!(toasts.len(), 1);
+  assert!(matches!(
+    toasts[0],
+    Effect::Toast(text, _) if text == "2 new releases from artists you follow"
+  ));
+}
+
+#[test]
+fn a_failed_reply_moves_only_the_attempt_and_shows_no_toast() {
+  let mut app = releases_app(true, &["A"]);
+  app.releases_checking = true;
+  let effects = ui(
+    &mut app,
+    UiMessage::Reply(ReplyTag::Releases, Err("offline".to_string())),
+  );
+  assert!(!app.releases_checking);
+  assert_eq!(app.data.last_release_check_ms, 0);
+  assert!(app.data.last_release_attempt_ms > 0);
+  assert!(
+    effects
+      .iter()
+      .all(|effect| !matches!(effect, Effect::Toast(..)))
+  );
+}
+
+#[test]
+fn opening_a_release_searches_it_and_removes_it() {
+  let mut app = releases_app(true, &["A"]);
+  app.data.new_releases.push(NewRelease {
+    artist: "A".to_string(),
+    rgid: "rg-1".to_string(),
+    title: "One".to_string(),
+    ..NewRelease::default()
+  });
+  let effects = ui(&mut app, UiMessage::OpenRelease("rg-1".to_string()));
+  assert!(app.data.new_releases.is_empty());
+  assert_eq!(app.ui.search.query, "A One");
+  assert!(effects.iter().any(|effect| matches!(
+    effect,
+    Effect::CoreJson {
+      tag: ReplyTag::Search { .. },
+      ..
+    }
+  )));
+}
+
+#[test]
+fn dismissing_all_releases_empties_the_list() {
+  let mut app = releases_app(true, &["A"]);
+  app.data.new_releases = vec![NewRelease::default(), NewRelease::default()];
+  ui(&mut app, UiMessage::DismissReleases);
+  assert!(app.data.new_releases.is_empty());
 }

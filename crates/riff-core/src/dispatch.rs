@@ -6,12 +6,12 @@ use crate::services::{
   download, google, imports, lastfm, lyrics, playback, playlist, search, spotify, stream, tools,
   translate,
 };
-use crate::{covers, discovery, events, library};
+use crate::{covers, discovery, events, library, releases};
 use std::sync::Arc;
 
 /// Routes reserved to one method: with another, the response is a 404.
 const GET_ONLY: [&str; 1] = ["/api/audio-output-info"];
-const POST_ONLY: [&str; 11] = [
+const POST_ONLY: [&str; 12] = [
   "/api/state",
   "/api/proxy-config",
   "/api/vibe",
@@ -23,6 +23,7 @@ const POST_ONLY: [&str; 11] = [
   "/api/translate",
   "/api/i18n-batch",
   "/api/save-custom-lyrics",
+  "/api/releases",
 ];
 
 /// Calls the operation for the given path. `None` if the path does not exist.
@@ -92,6 +93,7 @@ pub async fn call(
     "/api/audio-proxy" => playback::audio_proxy(core, method, params).await,
     p if p.starts_with("/api/lastfm/") => lastfm::lastfm(core, method, p, params).await,
     "/api/save-custom-lyrics" => library::save_custom_lyrics(core, params).await,
+    "/api/releases" => releases::releases(core, params).await,
     _ => return None,
   })
 }

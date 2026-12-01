@@ -128,6 +128,7 @@ pub enum BoolKey {
   DiscordPaused,
   DiscordAlbum,
   UpdateCheck,
+  ReleaseCheck,
   WallpaperSync,
 }
 
@@ -950,6 +951,12 @@ pub const ENTRIES: &[Entry] = &[
   // riff-rs settings that Riff does not have in this section: kept after the Riff rows.
   entry(
     Category::Advanced,
+    "Release notifications",
+    "Looks for new releases of followed artists on MusicBrainz at launch, then every 6 hours. Sends the artist names and your IP address.",
+    Control::Toggle(BoolKey::ReleaseCheck),
+  ),
+  entry(
+    Category::Advanced,
     "Global shortcuts",
     "",
     Control::Panel(Panel::Shortcuts),
@@ -1221,6 +1228,7 @@ impl App {
       BoolKey::DiscordPaused => settings.discord_paused,
       BoolKey::DiscordAlbum => settings.discord_album,
       BoolKey::UpdateCheck => settings.update_check,
+      BoolKey::ReleaseCheck => settings.release_check,
       BoolKey::WallpaperSync => settings.wallpaper_sync.enabled,
     }
   }
@@ -1297,6 +1305,14 @@ impl App {
       BoolKey::DiscordPaused => settings.discord_paused = value,
       BoolKey::DiscordAlbum => settings.discord_album = value,
       BoolKey::UpdateCheck => settings.update_check = value,
+      BoolKey::ReleaseCheck => {
+        settings.release_check = value;
+        let mut effects = self.save_settings();
+        if value {
+          effects.extend(self.start_release_check());
+        }
+        return effects;
+      }
       BoolKey::WallpaperSync => settings.wallpaper_sync.enabled = value,
       BoolKey::CompactEngine => settings.compact_engine_btns = value,
       BoolKey::HideEngine => settings.hide_engine_btns = value,
@@ -1744,7 +1760,7 @@ mod tests {
       .any(|effect| matches!(effect, Effect::SaveSettings(_)))
   }
 
-  const ALL_BOOLS: [BoolKey; 33] = [
+  const ALL_BOOLS: [BoolKey; 34] = [
     BoolKey::TrayOnClose,
     BoolKey::MediaSession,
     BoolKey::DiscordRpc,
@@ -1752,6 +1768,7 @@ mod tests {
     BoolKey::DiscordPaused,
     BoolKey::DiscordAlbum,
     BoolKey::UpdateCheck,
+    BoolKey::ReleaseCheck,
     BoolKey::WallpaperSync,
     BoolKey::SmoothPresets,
     BoolKey::PersistSound,

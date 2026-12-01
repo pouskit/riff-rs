@@ -213,6 +213,8 @@ pub struct NativeSettings {
   pub perf_mode: bool,
   /// `Check for updates` button in `About`. No automatic request, whatever this setting.
   pub update_check: bool,
+  /// Looks for new releases of followed artists on MusicBrainz, at launch then every 6 h. Off by default.
+  pub release_check: bool,
   /// Sync of the Windows wallpaper with the cover of the current track.
   pub wallpaper_sync: crate::system::wallpaper::WallpaperSyncConfig,
   /// Audio window.
@@ -285,6 +287,7 @@ impl Default for NativeSettings {
       discord_paused: false,
       discord_album: true,
       update_check: true,
+      release_check: false,
       reduce_motion: None,
       perf_mode: false,
       wallpaper_sync: crate::system::wallpaper::WallpaperSyncConfig::default(),
@@ -408,6 +411,7 @@ impl NativeSettings {
       discord_paused: storage.text("riff_rs_discord_paused") == Some("true"),
       discord_album: storage.text("riff_rs_discord_album") != Some("false"),
       update_check: defaults.update_check,
+      release_check: defaults.release_check,
       reduce_motion: storage
         .text("riff_adv_reduce_motion")
         .map(|value| value == "true"),

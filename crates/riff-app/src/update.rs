@@ -1385,6 +1385,54 @@ impl App {
     vec![post_json(ReplyTag::Vibe { refresh }, "/api/vibe", &payload)]
   }
 
+  /// Release notifications are on and there is someone to check.
+  pub(crate) fn release_check_wanted(&self) -> bool {
+    self.settings.release_check && !self.data.favorite_artists.is_empty()
+  }
+
+  /// Launch and timer trigger: only when a check is due.
+  pub(crate) fn release_check_tick(&mut self) -> Vec<Effect> {
+    if self.release_check_wanted() && self.data.release_check_due(now_ms()) {
+      self.start_release_check()
+    } else {
+      Vec::new()
+    }
+  }
+
+  /// One check at a time, whatever the due date (explicit activation of the setting).
+  pub(crate) fn start_release_check(&mut self) -> Vec<Effect> {
+    if !self.settings.release_check || self.releases_checking {
+      return Vec::new();
+    }
+    let Some(body) = self.data.release_request(now_ms()) else {
+      return Vec::new();
+    };
+    self.releases_checking = true;
+    vec![post_json(ReplyTag::Releases, "/api/releases", &body)]
+  }
+
+  fn releases_reply(&mut self, result: Result<Value, String>) -> Vec<Effect> {
+    self.releases_checking = false;
+    let now = now_ms();
+    let found = match result {
+      Ok(response) => self.data.apply_releases(&response, now),
+      Err(_) => {
+        self.data.release_check_failed(now);
+        0
+      }
+    };
+    let mut effects = vec![self.data_changed()];
+    if found > 0 {
+      let text = if found == 1 {
+        "1 new release from artists you follow".to_string()
+      } else {
+        format!("{found} new releases from artists you follow")
+      };
+      effects.push(toast_effect_kind(&text, ToastKind::Info));
+    }
+    effects
+  }
+
   fn today(&self) -> String {
     library::local_day(now_ms(), self.utc_offset_minutes)
   }
@@ -2938,6 +2986,25 @@ Platform: {}
         let (title, body) = (self.ui.artist.name.clone(), self.ui.artist.bio.clone());
         self.open_modal(Modal::Biography { title, body })
       }
+      UiMessage::OpenRelease(rgid) => {
+        let query = self
+          .data
+          .new_releases
+          .iter()
+          .find(|release| release.rgid == rgid)
+          .map(|release| format!("{} {}", release.artist, release.title));
+        self.data.dismiss_release(&rgid);
+        let mut effects = vec![self.data_changed()];
+        if let Some(query) = query {
+          self.ui.search.input.clone_from(&query);
+          effects.extend(self.open_search(query));
+        }
+        effects
+      }
+      UiMessage::DismissReleases => {
+        self.data.new_releases.clear();
+        vec![self.data_changed()]
+      }
       UiMessage::OpenFollowedArtist(index) => {
         let name = self
           .data
@@ -3805,6 +3872,7 @@ Platform: {}
         Vec::new()
       }
       ReplyTag::RadioRefill => self.radio_reply(result),
+      ReplyTag::Releases => self.releases_reply(result),
       ReplyTag::Manage(reply) => self.manage_reply(reply, result),
       ReplyTag::Ignored => Vec::new(),
     }

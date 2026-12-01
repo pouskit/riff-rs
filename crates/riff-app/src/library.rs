@@ -2,7 +2,8 @@
 
 use crate::track_sort;
 use crate::user_data::{
-  BlockedTrack, FavoriteArtist, Playlist, SavedAlbum, SearchEntry, Track, UserData,
+  BlockedTrack, FavoriteArtist, MbidState, NewRelease, Playlist, SavedAlbum, SearchEntry, Track,
+  UserData,
 };
 use regex::Regex;
 use riff_core::discovery::{MULTI_ARTIST_EXCEPTIONS, artist_parts};
@@ -17,6 +18,14 @@ const HISTORY_MAX: usize = 100;
 const SEARCH_HISTORY_MAX: usize = 25;
 const SIDEBAR_PINS_MAX: usize = 50;
 const WAVE_SKIPS_MAX: usize = 200;
+const SEEN_RELEASES_MAX: usize = 500;
+const NEW_RELEASES_MAX: usize = 50;
+const RELEASE_RESOLVE_MAX: u32 = 10;
+const DAY_MS: i64 = 86_400_000;
+const RELEASE_CHECK_INTERVAL_MS: i64 = 6 * 3_600_000;
+const RELEASE_RETRY_MS: i64 = 3_600_000;
+const RELEASE_OVERLAP_MS: i64 = 7 * DAY_MS;
+const RELEASE_WINDOW_MS: i64 = 60 * DAY_MS;
 pub const FAVORITES_SCOPE: &str = "favorites";
 
 static FEATURING_BRACKET: LazyLock<Regex> = LazyLock::new(|| {
@@ -359,6 +368,19 @@ pub fn local_day(now_ms: i64, offset_minutes: i64) -> String {
   let month = if mp < 10 { mp + 3 } else { mp - 9 };
   let year = yoe + era * 400 + i64::from(month <= 2);
   format!("{year}-{month:02}-{day:02}")
+}
+
+fn array_of<'a>(value: &'a Value, key: &str) -> &'a [Value] {
+  value
+    .get(key)
+    .and_then(Value::as_array)
+    .map_or(&[][..], Vec::as_slice)
+}
+
+/// Keeps the newest `max` items of a list that grows at the end.
+fn trim_front<T>(list: &mut Vec<T>, max: usize) {
+  let excess = list.len().saturating_sub(max);
+  list.drain(..excess);
 }
 
 fn value_text<'a>(value: &'a Value, key: &str) -> &'a str {
@@ -887,6 +909,7 @@ impl UserData {
       if !self.unfollowed_artists.iter().any(|other| same(other)) {
         self.unfollowed_artists.push(clean.to_string());
       }
+      self.new_releases.retain(|release| !same(&release.artist));
       return false;
     }
     self.unfollowed_artists.retain(|other| !same(other));
@@ -898,6 +921,147 @@ impl UserData {
       ..FavoriteArtist::default()
     });
     true
+  }
+
+  /// A check is due every 6 h, or when the clock went back. After a failed attempt, wait 1 h.
+  #[must_use]
+  pub const fn release_check_due(&self, now: i64) -> bool {
+    let last = self.last_release_check_ms;
+    if last <= now && now - last < RELEASE_CHECK_INTERVAL_MS {
+      return false;
+    }
+    let attempt = self.last_release_attempt_ms;
+    !(attempt > last && attempt <= now && now - attempt < RELEASE_RETRY_MS)
+  }
+
+  /// Body of `POST /api/releases`. `None`: no artist to check.
+  #[must_use]
+  pub fn release_request(&self, now: i64) -> Option<Value> {
+    let artists: Vec<Value> = self
+      .followed_artists()
+      .into_iter()
+      .filter_map(|artist| match (artist.mbid_state, &artist.mbid) {
+        (MbidState::Ambiguous, _) => None,
+        (MbidState::Resolved, Some(mbid)) => Some(json!({ "name": artist.name, "mbid": mbid })),
+        _ => Some(json!({ "name": artist.name })),
+      })
+      .collect();
+    if artists.is_empty() {
+      return None;
+    }
+    let since = (self.last_release_check_ms - RELEASE_OVERLAP_MS).max(now - RELEASE_WINDOW_MS);
+    Some(json!({
+      "artists": artists,
+      "since": local_day(since, 0),
+      "today": local_day(now, 0),
+      "resolveMax": RELEASE_RESOLVE_MAX,
+    }))
+  }
+
+  /// A check that got no usable answer: only the attempt moves.
+  pub const fn release_check_failed(&mut self, now: i64) {
+    self.last_release_attempt_ms = now;
+  }
+
+  /// Applies a `/api/releases` response. Returns the number of new releases.
+  pub fn apply_releases(&mut self, response: &Value, now: i64) -> usize {
+    self.last_release_attempt_ms = now;
+    if response.get("success").and_then(Value::as_bool) != Some(true) {
+      return 0;
+    }
+    let flag = |key: &str| response.get(key).and_then(Value::as_bool) == Some(true);
+    // Only a fully answered check moves the window: a partial one is re-queried from the same `since`.
+    if flag("complete") {
+      self.last_release_check_ms = now;
+    }
+    for entry in array_of(response, "resolved") {
+      self.apply_resolution(entry);
+    }
+    let seen_before: HashSet<String> = self.seen_release_groups.iter().cloned().collect();
+    let mut handled: HashSet<(String, String)> = HashSet::new();
+    let mut announced: HashSet<String> = HashSet::new();
+    let mut notified = 0;
+    for entry in array_of(response, "releases") {
+      let text = |key: &str| value_text(entry, key).to_string();
+      let rgid = text("rgid");
+      let mbid = value_text(entry, "artistMbid");
+      let Some(artist) = self
+        .favorite_artists
+        .iter()
+        .find(|artist| !mbid.is_empty() && artist.mbid.as_deref() == Some(mbid))
+      else {
+        continue;
+      };
+      if rgid.is_empty()
+        || seen_before.contains(&rgid)
+        || !handled.insert((rgid.clone(), mbid.to_string()))
+      {
+        continue;
+      }
+      let release = NewRelease {
+        artist: artist.name.clone(),
+        rgid: rgid.clone(),
+        title: text("title"),
+        primary_type: text("primaryType"),
+        date: text("date"),
+      };
+      let baselined = artist.releases_baseline_ms.is_some();
+      if !self.seen_release_groups.contains(&rgid) {
+        self.seen_release_groups.push(rgid.clone());
+      }
+      // A collaboration is announced once, by its first credited artist that has a baseline.
+      if baselined && announced.insert(rgid) {
+        self.new_releases.push(release);
+        notified += 1;
+      }
+    }
+    trim_front(&mut self.seen_release_groups, SEEN_RELEASES_MAX);
+    trim_front(&mut self.new_releases, NEW_RELEASES_MAX);
+    let checked: HashSet<&str> = array_of(response, "checked")
+      .iter()
+      .filter_map(Value::as_str)
+      .collect();
+    for artist in &mut self.favorite_artists {
+      if artist.releases_baseline_ms.is_none()
+        && artist.mbid.as_deref().is_some_and(|m| checked.contains(m))
+      {
+        artist.releases_baseline_ms = Some(now);
+      }
+    }
+    notified
+  }
+
+  fn apply_resolution(&mut self, entry: &Value) {
+    let name = value_text(entry, "name").trim().to_lowercase();
+    let Some(artist) = self
+      .favorite_artists
+      .iter_mut()
+      .find(|artist| artist.name.trim().to_lowercase() == name)
+    else {
+      return;
+    };
+    match value_text(entry, "state") {
+      "resolved" => {
+        let mbid = value_text(entry, "mbid");
+        if mbid.len() != 36 {
+          return;
+        }
+        if artist.mbid.as_deref() != Some(mbid) {
+          artist.mbid = Some(mbid.to_string());
+          artist.releases_baseline_ms = None;
+        }
+        artist.mbid_state = MbidState::Resolved;
+      }
+      "ambiguous" => artist.mbid_state = MbidState::Ambiguous,
+      _ => {}
+    }
+  }
+
+  /// Removes a release from the home list. Returns whether it was there.
+  pub fn dismiss_release(&mut self, rgid: &str) -> bool {
+    let before = self.new_releases.len();
+    self.new_releases.retain(|release| release.rgid != rgid);
+    self.new_releases.len() != before
   }
 
   /// `getFavoriteArtistsList`: followed artists, no duplicates or left artists.
@@ -2451,5 +2615,299 @@ mod tests {
     let profile =
       json!({ "seeds": [{ "artist": "A", "weight": 1 }, { "artist": "B", "weight": 1 }] });
     assert!(plan_mixes(&profile).is_empty());
+  }
+
+  mod releases {
+    use crate::library::{NEW_RELEASES_MAX, SEEN_RELEASES_MAX};
+    use crate::user_data::{FavoriteArtist, MbidState, UserData};
+    use serde_json::{Value, json};
+
+    const NOW: i64 = 1_800_000_000_000;
+    const HOUR: i64 = 3_600_000;
+    const MBID_A: &str = "056e4f3e-d505-4dad-8ec1-d04f521cbb56";
+    const MBID_B: &str = "f4abc0b5-3f7a-4eff-8f78-ac078dbce533";
+
+    fn data_with(names: &[&str]) -> UserData {
+      let mut data = UserData::default();
+      for name in names {
+        data.toggle_follow(name, None, None);
+      }
+      data
+    }
+
+    fn release(artist_mbid: &str, rgid: &str) -> Value {
+      json!({ "artistMbid": artist_mbid, "rgid": rgid, "title": format!("T {rgid}"), "primaryType": "Album", "date": "2026-11-30" })
+    }
+
+    fn response(resolved: &[Value], releases: &[Value]) -> Value {
+      json!({ "success": true, "resolved": resolved, "releases": releases, "checked": [MBID_A, MBID_B], "reached": true, "throttled": false, "complete": true })
+    }
+
+    fn resolution(name: &str, mbid: &str) -> Value {
+      json!({ "name": name, "mbid": mbid, "state": "resolved" })
+    }
+
+    /// An artist already resolved and past its first check.
+    fn established(name: &str, mbid: &str) -> FavoriteArtist {
+      FavoriteArtist {
+        name: name.to_string(),
+        mbid: Some(mbid.to_string()),
+        mbid_state: MbidState::Resolved,
+        releases_baseline_ms: Some(NOW - 1),
+        ..FavoriteArtist::default()
+      }
+    }
+
+    #[test]
+    fn the_check_is_due_every_six_hours_and_when_the_clock_went_back() {
+      let mut data = UserData::default();
+      assert!(data.release_check_due(NOW), "never checked");
+      data.last_release_check_ms = NOW - 6 * HOUR + 1;
+      data.last_release_attempt_ms = data.last_release_check_ms;
+      assert!(!data.release_check_due(NOW));
+      data.last_release_check_ms = NOW - 6 * HOUR;
+      data.last_release_attempt_ms = data.last_release_check_ms;
+      assert!(data.release_check_due(NOW));
+      data.last_release_check_ms = NOW + 1;
+      assert!(data.release_check_due(NOW), "clock set back");
+    }
+
+    #[test]
+    fn a_failed_attempt_waits_one_hour() {
+      let mut data = UserData {
+        last_release_check_ms: NOW - 10 * HOUR,
+        ..UserData::default()
+      };
+      data.release_check_failed(NOW - HOUR + 1);
+      assert!(!data.release_check_due(NOW));
+      data.release_check_failed(NOW - HOUR);
+      assert!(data.release_check_due(NOW));
+      data.release_check_failed(NOW + 5);
+      assert!(data.release_check_due(NOW), "attempt dated in the future");
+    }
+
+    #[test]
+    fn the_request_lists_unresolved_and_resolved_artists_but_not_ambiguous_ones() {
+      let mut data = data_with(&["New", "Known", "Twin"]);
+      data.favorite_artists[1].mbid = Some(MBID_A.to_string());
+      data.favorite_artists[1].mbid_state = MbidState::Resolved;
+      data.favorite_artists[2].mbid_state = MbidState::Ambiguous;
+      let request = data.release_request(NOW).unwrap();
+      assert_eq!(
+        request["artists"],
+        json!([{ "name": "New" }, { "name": "Known", "mbid": MBID_A }])
+      );
+      assert_eq!(request["resolveMax"], 10);
+      assert_eq!(request["today"], crate::library::local_day(NOW, 0));
+      assert_eq!(
+        request["since"],
+        crate::library::local_day(NOW - 60 * 86_400_000, 0),
+        "60 days back on the first check"
+      );
+      data.last_release_check_ms = NOW - 2 * HOUR;
+      assert_eq!(
+        data.release_request(NOW).unwrap()["since"],
+        crate::library::local_day(NOW - 2 * HOUR - 7 * 86_400_000, 0)
+      );
+      assert!(UserData::default().release_request(NOW).is_none());
+    }
+
+    #[test]
+    fn the_first_check_of_an_artist_notifies_nothing() {
+      let mut data = data_with(&["A"]);
+      let reply = response(&[resolution("A", MBID_A)], &[release(MBID_A, "rg-1")]);
+      assert_eq!(data.apply_releases(&reply, NOW), 0);
+      assert!(data.new_releases.is_empty());
+      assert_eq!(data.seen_release_groups, ["rg-1"]);
+      assert_eq!(data.favorite_artists[0].releases_baseline_ms, Some(NOW));
+      assert_eq!(data.favorite_artists[0].mbid_state, MbidState::Resolved);
+      assert_eq!(
+        (data.last_release_check_ms, data.last_release_attempt_ms),
+        (NOW, NOW)
+      );
+    }
+
+    #[test]
+    fn an_artist_without_releases_gets_a_baseline_and_a_later_release_is_notified_once() {
+      let mut data = data_with(&["A"]);
+      let first = response(&[resolution("A", MBID_A)], &[]);
+      assert_eq!(data.apply_releases(&first, NOW), 0);
+      assert_eq!(data.favorite_artists[0].releases_baseline_ms, Some(NOW));
+      let reply = response(&[], &[release(MBID_A, "rg-2")]);
+      assert_eq!(data.apply_releases(&reply, NOW + HOUR), 1);
+      assert_eq!(data.new_releases.len(), 1);
+      assert_eq!(data.new_releases[0].artist, "A");
+      assert_eq!(data.new_releases[0].title, "T rg-2");
+      assert_eq!(
+        data.apply_releases(&reply, NOW + 2 * HOUR),
+        0,
+        "already seen"
+      );
+      assert_eq!(data.new_releases.len(), 1);
+    }
+
+    #[test]
+    fn a_changed_mbid_resets_the_baseline() {
+      let mut data = data_with(&[]);
+      data.favorite_artists.push(established("A", MBID_A));
+      let reply = response(&[resolution("A", MBID_B)], &[release(MBID_B, "rg-3")]);
+      assert_eq!(data.apply_releases(&reply, NOW), 0);
+      assert_eq!(data.favorite_artists[0].mbid.as_deref(), Some(MBID_B));
+      assert_eq!(data.favorite_artists[0].releases_baseline_ms, Some(NOW));
+      assert!(data.seen_release_groups.contains(&"rg-3".to_string()));
+    }
+
+    #[test]
+    fn an_ambiguous_artist_is_marked_and_never_sent_again() {
+      let mut data = data_with(&["Twin"]);
+      let reply = response(&[json!({ "name": "twin", "state": "ambiguous" })], &[]);
+      data.apply_releases(&reply, NOW);
+      assert_eq!(data.favorite_artists[0].mbid_state, MbidState::Ambiguous);
+      assert!(data.release_request(NOW).is_none());
+    }
+
+    #[test]
+    fn unfollowing_purges_the_releases_and_following_again_starts_a_new_baseline() {
+      let mut data = data_with(&[]);
+      data.favorite_artists.push(established("A", MBID_A));
+      data.favorite_artists.push(established("B", MBID_B));
+      let reply = response(&[], &[release(MBID_A, "rg-a"), release(MBID_B, "rg-b")]);
+      data.apply_releases(&reply, NOW);
+      assert_eq!(data.new_releases.len(), 2);
+      assert!(!data.toggle_follow("a", None, None));
+      assert_eq!(data.new_releases.len(), 1);
+      assert_eq!(data.new_releases[0].artist, "B");
+      assert!(data.toggle_follow("A", None, None));
+      let again = data.favorite_artists.last().unwrap();
+      assert_eq!(again.releases_baseline_ms, None);
+      assert_eq!(again.mbid, None);
+    }
+
+    #[test]
+    fn the_lists_are_capped_oldest_first() {
+      let mut data = data_with(&[]);
+      data.favorite_artists.push(established("A", MBID_A));
+      let releases: Vec<Value> = (0..SEEN_RELEASES_MAX + 20)
+        .map(|n| release(MBID_A, &format!("rg-{n}")))
+        .collect();
+      let notified = data.apply_releases(&response(&[], &releases), NOW);
+      assert_eq!(notified, SEEN_RELEASES_MAX + 20);
+      assert_eq!(data.seen_release_groups.len(), SEEN_RELEASES_MAX);
+      assert_eq!(data.seen_release_groups[0], "rg-20");
+      assert_eq!(data.new_releases.len(), NEW_RELEASES_MAX);
+      assert_eq!(
+        data.new_releases.last().unwrap().rgid,
+        format!("rg-{}", SEEN_RELEASES_MAX + 19)
+      );
+    }
+
+    #[test]
+    fn a_release_of_an_artist_not_followed_is_ignored() {
+      let mut data = data_with(&[]);
+      data.favorite_artists.push(established("A", MBID_A));
+      let reply = response(
+        &[],
+        &[
+          release(MBID_B, "rg-x"),
+          release(MBID_A, "rg-1"),
+          release(MBID_A, "rg-1"),
+        ],
+      );
+      assert_eq!(data.apply_releases(&reply, NOW), 1);
+      assert_eq!(data.seen_release_groups, ["rg-1"]);
+    }
+
+    #[test]
+    fn throttling_keeps_what_was_resolved_but_sets_no_baseline() {
+      let mut data = data_with(&["A"]);
+      let mut reply = response(&[resolution("A", MBID_A)], &[]);
+      reply["throttled"] = json!(true);
+      reply["complete"] = json!(false);
+      reply["checked"] = json!([]);
+      data.apply_releases(&reply, NOW);
+      assert_eq!(data.favorite_artists[0].mbid.as_deref(), Some(MBID_A));
+      assert_eq!(data.favorite_artists[0].releases_baseline_ms, None);
+      assert_eq!(data.last_release_attempt_ms, NOW);
+      assert_eq!(data.last_release_check_ms, 0, "the window is kept");
+    }
+
+    #[test]
+    fn a_partial_check_baselines_only_the_checked_artists_and_keeps_the_window() {
+      let mut data = data_with(&["A", "B"]);
+      let mut reply = response(
+        &[resolution("A", MBID_A), resolution("B", MBID_B)],
+        &[release(MBID_A, "rg-1")],
+      );
+      reply["checked"] = json!([MBID_A]);
+      reply["complete"] = json!(false);
+      assert_eq!(data.apply_releases(&reply, NOW), 0);
+      assert_eq!(data.favorite_artists[0].releases_baseline_ms, Some(NOW));
+      assert_eq!(data.favorite_artists[1].releases_baseline_ms, None);
+      assert_eq!(data.last_release_check_ms, 0);
+      assert_eq!(data.last_release_attempt_ms, NOW);
+    }
+
+    #[test]
+    fn a_collaboration_is_announced_once_even_if_an_unbaselined_artist_comes_first() {
+      let mut data = data_with(&["B"]);
+      data.favorite_artists[0].mbid = Some(MBID_B.to_string());
+      data.favorite_artists[0].mbid_state = MbidState::Resolved;
+      data.favorite_artists.push(established("A", MBID_A));
+      let reply = response(&[], &[release(MBID_B, "rg-1"), release(MBID_A, "rg-1")]);
+      assert_eq!(data.apply_releases(&reply, NOW), 1);
+      assert_eq!(data.new_releases.len(), 1);
+      assert_eq!(data.new_releases[0].artist, "A");
+      assert_eq!(data.seen_release_groups, ["rg-1"]);
+    }
+
+    #[test]
+    fn nothing_reached_moves_only_the_attempt() {
+      let mut data = data_with(&["A"]);
+      let mut reply = response(&[], &[]);
+      reply["complete"] = json!(false);
+      data.apply_releases(&reply, NOW);
+      assert_eq!(
+        (data.last_release_check_ms, data.last_release_attempt_ms),
+        (0, NOW)
+      );
+      assert_eq!(data.favorite_artists[0].releases_baseline_ms, None);
+      data.apply_releases(&json!({ "success": false }), NOW + 1);
+      assert_eq!(
+        (data.last_release_check_ms, data.last_release_attempt_ms),
+        (0, NOW + 1)
+      );
+    }
+
+    #[test]
+    fn a_hostile_response_changes_nothing() {
+      let mut data = data_with(&["A"]);
+      let before = data.favorite_artists.clone();
+      for reply in [
+        json!(null),
+        json!("x"),
+        json!([1]),
+        json!({ "success": true, "resolved": "x", "releases": 3, "reached": "yes" }),
+        json!({
+          "success": true,
+          "resolved": [1, null, { "name": 5 }, { "name": "A", "state": "resolved", "mbid": "short" }],
+          "releases": [null, 7, { "rgid": 1 }, { "rgid": "r" }]
+        }),
+      ] {
+        data.apply_releases(&reply, NOW);
+        assert_eq!(data.favorite_artists, before);
+        assert!(data.new_releases.is_empty() && data.seen_release_groups.is_empty());
+        assert_eq!(data.last_release_check_ms, 0);
+      }
+    }
+
+    #[test]
+    fn a_dismissed_release_leaves_the_list() {
+      let mut data = data_with(&[]);
+      data.favorite_artists.push(established("A", MBID_A));
+      data.apply_releases(&response(&[], &[release(MBID_A, "rg-1")]), NOW);
+      assert!(!data.dismiss_release("other"));
+      assert!(data.dismiss_release("rg-1"));
+      assert!(data.new_releases.is_empty());
+    }
   }
 }
