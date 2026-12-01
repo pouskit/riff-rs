@@ -186,15 +186,20 @@ pub fn view(app: &App) -> Element<'_, Message> {
   if let Some(promo) = spotify_promo(app) {
     page = page.push(container(promo).padding(Padding::ZERO.bottom(metrics::PROMO_MARGIN)));
   }
+  let mut releases = releases_section(app, roles);
   for section in app.home_sections() {
     let element = match section {
       "sp-made-sec" => made_section(app, roles),
       "sp-quick-sec" => Some(quick_section(app, roles)),
       "sp-trend-sec" => trending_section(app, roles),
-      _ => artists_section(app, roles),
+      _ => {
+        page = page.extend(releases.take());
+        artists_section(app, roles)
+      }
     };
     page = page.extend(element);
   }
+  page = page.extend(releases);
   // `.main-content` scrolls with its padding; transparent thumb as long as the mouse is not on it.
   let content = container(page).padding(Padding {
     top: metrics::MAIN_TOP,
@@ -1427,6 +1432,70 @@ fn artist_card<'a>(
   .on_enter(ui(UiMessage::HomeHover(HomeRow::Artists, index, true)))
   .on_exit(ui(UiMessage::HomeHover(HomeRow::Artists, index, false)))
   .into()
+}
+
+/// New releases of followed artists, above the artists row: avatar, title, then type, artist and date.
+fn releases_section<'a>(app: &'a App, roles: Roles) -> Option<Element<'a, Message>> {
+  let releases = &app.data.new_releases;
+  if releases.is_empty() {
+    return None;
+  }
+  let count = releases.len();
+  let body = card_row(
+    app,
+    roles,
+    HomeRow::Releases,
+    count,
+    move |index| {
+      // Newest first: the list grows at the end.
+      let release = &releases[count - 1 - index];
+      let avatar = app
+        .data
+        .favorite_artists
+        .iter()
+        .find(|artist| artist.name == release.artist)
+        .and_then(|artist| artist.avatar.clone())
+        .filter(|url| !url.is_empty());
+      let sub = [&release.primary_type, &release.artist, &release.date]
+        .into_iter()
+        .filter(|part| !part.is_empty())
+        .map(String::as_str)
+        .collect::<Vec<_>>()
+        .join(" \u{b7} ");
+      card(
+        app,
+        roles,
+        Card {
+          row: HomeRow::Releases,
+          index,
+          cover: Cover::Url(avatar),
+          title: release.title.clone(),
+          sub,
+          explicit: false,
+          message: Some(ui(UiMessage::OpenRelease(release.rgid.clone()))),
+          play: None,
+        },
+      )
+    },
+    RowSize::CARDS,
+  );
+  let dismiss = button(
+    text(app.i18n.t("Dismiss all"))
+      .size(tokens::text::SUBTITLE)
+      .font(fonts::SEMIBOLD)
+      .wrapping(Wrapping::None),
+  )
+  .padding(Padding::from([tokens::css(6.0), tokens::css(14.0)]))
+  .style(pill_style(roles, tokens::css(32.0)))
+  .on_press(ui(UiMessage::DismissReleases));
+  Some(section(
+    roles,
+    icons::SECTION_TRENDING,
+    app.i18n.t("New releases"),
+    Some(dismiss.into()),
+    body,
+    true,
+  ))
 }
 
 fn artists_section<'a>(app: &'a App, roles: Roles) -> Option<Element<'a, Message>> {

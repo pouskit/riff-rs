@@ -76,6 +76,9 @@ use url::form_urlencoded;
 
 /// Maximum size of the navigation history.
 pub const MAX_BACK_STACK: usize = 50;
+/// Release check: delay after launch, then period.
+const RELEASE_LAUNCH_DELAY: Duration = Duration::from_secs(30);
+const RELEASE_POLL: Duration = Duration::from_secs(6 * 3600);
 const NORMALIZE_TICK: Duration = Duration::from_millis(100);
 const SAVE_DELAY: Duration = Duration::from_millis(500);
 const DROP_DELAY: Duration = Duration::from_millis(150);
@@ -166,6 +169,8 @@ pub enum Message {
   /// Cover of the current track, loaded for the media session.
   SystemCover(String, Option<Arc<images::Decoded>>),
   /// "Check for updates": one request, on click only.
+  /// Release check of followed artists (launch and 6 h timer): runs only if one is due.
+  ReleaseCheck,
   UpdateCheck,
   UpdateChecked(Result<updates::Outcome, updates::CheckError>),
   /// "Download and install": explicit consent, on click only.
@@ -481,6 +486,8 @@ pub struct App {
   /// Update check ("about").
   pub update: updates::UpdateState,
   pub install: update_install::InstallState,
+  /// A release check is in flight.
+  pub releases_checking: bool,
   /// Rhai plugins: state seen by the application.
   pub plugins: crate::plugins::PluginsState,
   /// Import screen of the first launch.
@@ -549,6 +556,7 @@ impl App {
       queue_seen: None,
       utc_offset_minutes: 0,
       update: updates::UpdateState::default(),
+      releases_checking: false,
       install: update_install::InstallState::default(),
       plugins: crate::plugins::PluginsState::default(),
       import: ImportState::default(),
@@ -887,6 +895,7 @@ impl App {
       Message::Shortcut(_) if self.dialog.is_some() || self.ui.modal.is_some() => Vec::new(),
       Message::Shortcut(message) => self.update(*message),
       Message::ScenePause => self.update(Message::Player(PlayerMessage::TogglePlay)),
+      Message::ReleaseCheck => self.release_check_tick(),
       Message::UpdateCheck
         if self.settings.update_check && self.update != updates::UpdateState::Checking =>
       {
@@ -2228,6 +2237,17 @@ impl Program {
         }));
       }
     }
+    if app.release_check_wanted()
+      && args.scene.is_none()
+      && args.bench_scroll.is_none()
+      && args.startup_probe.is_none()
+      && !crate::system::startup::secondary()
+    {
+      tasks.push(Task::future(async {
+        tokio::time::sleep(RELEASE_LAUNCH_DELAY).await;
+        Message::ReleaseCheck
+      }));
+    }
     let (plugin_sink, plugin_inbox) = crate::plugins::PluginInbox::new();
     let plugin_host = riff_plugins::PluginHost::with_sink(crate::plugins::state_dir(), plugin_sink);
     // Consented plugins: enabled at launch, off the UI thread for file reading.
@@ -2867,6 +2887,11 @@ impl Program {
     } else {
       Subscription::none()
     };
+    let release_poll = if self.app.release_check_wanted() {
+      iced::time::every(RELEASE_POLL).map(|_| Message::ReleaseCheck)
+    } else {
+      Subscription::none()
+    };
     let tools_poll = if self.app.ui.manage.tools.installing {
       iced::time::every(manage::TOOLS_POLL).map(|_| Message::Manage(ManageMessage::PollTools))
     } else {
@@ -2912,6 +2937,7 @@ impl Program {
       jam,
       jam_heartbeat,
       lastfm_poll,
+      release_poll,
       tvk_idle,
       tools_poll,
       preset_tween,

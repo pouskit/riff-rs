@@ -5,7 +5,7 @@ This document describes what Riff stores on your machine and what leaves it. The
 ## Principles
 - **Zero telemetry.** No usage statistics, no crash reports, and no installation IDs are sent. Common telemetry crates are banned in `deny.toml`, and a test (`no_telemetry`) fails if the banlist is weakened or if any of them appears in `Cargo.lock`.
 - **No startup connection to a Riff server**: there isn't one. Network requests originate from your actions (search, playback, import, lyrics) and the settings you enable.
-- Two requests are sent without a click: the `yt-dlp` update check (see "Tools and updates") and loading brand icons (table below).
+- Up to three requests are sent without a click: the `yt-dlp` update check (see "Tools and updates"), loading brand icons (table below), and, only if you enable "Release notifications", the release check of the artists you follow.
 
 ## What is sent, to whom, and when
 | Action | Data sent | Recipient |
@@ -17,6 +17,7 @@ This document describes what Riff stores on your machine and what leaves it. The
 | Translation, if you enable it | Lyrics and UI text | Google, or DeepL if an API key is provided |
 | UI brand icons | Brand name only (result cached on disk) | `cdn.simpleicons.org` |
 | Downloading `yt-dlp` and ffmpeg, on your click | No personal data, one download request | GitHub |
+| Release notifications, if you enable them (off by default) | Names of the artists you follow (to find them), then their MusicBrainz IDs; your IP address and a `riff-rs/<version> ( https://github.com/pouskit/riff-rs )` User-Agent. No account, cookie, or token. MusicBrainz can infer the list of artists you follow | `musicbrainz.org` (MetaBrainz Foundation) |
 | Update check, on your click | A GET request with no body, no token, no version, and no identifier | `api.github.com` |
 | Discord Rich Presence, if Discord is running | Track title, artist, album ("Album on cover hover" setting), paused state ("Show when paused" setting), elapsed/duration timestamps, remote thumbnail URL (`http` or `https`); if no remote thumbnail is available, the Riff icon URL, which Discord loads from its own CDN (no third party); never the audio stream URL or a local path | Your local Discord client (named pipe, no network) |
 | Jam, only during a jam you host or join | Queue tracks (ID, title, artist, album, duration, platform, thumbnail URLs), playback state, display name; end-to-end encrypted between participants | Other jam participants; an n0 relay (`*.relay.n0.iroh.link`) or your configured relay, only if direct connection fails |
@@ -46,5 +47,6 @@ In Riff (native)'s data directory (`%LOCALAPPDATA%\Riff (natif)` on Windows, `~/
 ## Tools and updates
 - `yt-dlp -U`: enabled by default (`ytdlpAutoUpdate`), at most one check every 24 h against GitHub, only if `yt-dlp` is the binary Riff installed in its `bin` directory. Can be disabled in Settings, Advanced.
 - `yt-dlp` and ffmpeg are only downloaded if you click "Download" (Settings, "Required tools").
+- Release notifications: disabled by default (Settings, Advanced, "Release notifications"). Once enabled, one check shortly after launch, then every 6 hours while Riff runs, only if you follow at least one artist. Enabling the setting starts a check immediately. A failed check is not retried for 1 hour.
 - Application updates: checked on click only, never automatic, with no background download. The button can be hidden via the "Update check" setting.
 - Plugins: a Rhai plugin has no network or filesystem access; its searches go through the same servers and checks as the application itself.

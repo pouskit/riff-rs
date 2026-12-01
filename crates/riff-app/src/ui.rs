@@ -113,6 +113,7 @@ pub enum HomeRow {
   Quick,
   Trending,
   Artists,
+  Releases,
 }
 
 impl HomeRow {
@@ -124,6 +125,7 @@ impl HomeRow {
       Self::Quick => "home-quick",
       Self::Trending => "home-trending",
       Self::Artists => "home-artists",
+      Self::Releases => "home-releases",
     }
   }
 
@@ -135,6 +137,7 @@ impl HomeRow {
       Self::Quick => None,
       Self::Trending => Some(1),
       Self::Artists => Some(2),
+      Self::Releases => Some(3),
     }
   }
 }
@@ -157,7 +160,7 @@ pub struct HomeState {
   /// Cover lift on hover: `transform 180ms ease` of `.sp-card-cover`, one track per card.
   pub lift: crate::motion::Tracks<(HomeRow, usize)>,
   /// Horizontal offset of the rows `#sp-made`, `#sp-trend`, `#sp-artists`: edge fades (`updateRowFade`).
-  pub scroll: [f32; 3],
+  pub scroll: [f32; 4],
 }
 
 /// Album page.
@@ -354,23 +357,52 @@ pub enum PlayerMessage {
 /// JSON responses from the core, per request.
 #[derive(Debug, Clone, PartialEq)]
 pub enum ReplyTag {
-  Vibe { refresh: bool },
+  Vibe {
+    refresh: bool,
+  },
   Hot,
   Trending,
-  Search { token: u64 },
-  SearchMore { token: u64 },
-  SearchAlbums { token: u64 },
-  SearchArtist { token: u64, via_track: bool },
-  AlbumTracks { run: u64 },
-  Artist { run: u64 },
-  ArtistMeta { name: String },
-  TrackCover { token: u64 },
+  Search {
+    token: u64,
+  },
+  SearchMore {
+    token: u64,
+  },
+  SearchAlbums {
+    token: u64,
+  },
+  SearchArtist {
+    token: u64,
+    via_track: bool,
+  },
+  AlbumTracks {
+    run: u64,
+  },
+  Artist {
+    run: u64,
+  },
+  ArtistMeta {
+    name: String,
+  },
+  TrackCover {
+    token: u64,
+  },
   Manage(crate::manage::ManageReply),
   RadioRefill,
-  Lyrics { token: u64 },
-  LyricsWords { token: u64 },
-  LyricsTranslated { token: u64 },
-  LyricsSaved { success_message: &'static str },
+  /// New releases of followed artists.
+  Releases,
+  Lyrics {
+    token: u64,
+  },
+  LyricsWords {
+    token: u64,
+  },
+  LyricsTranslated {
+    token: u64,
+  },
+  LyricsSaved {
+    success_message: &'static str,
+  },
   Ignored,
 }
 
@@ -472,6 +504,9 @@ pub enum UiMessage {
   ArtistBlock,
   ArtistBio,
   OpenFollowedArtist(usize),
+  /// Card of a new release (release group ID): searches it and removes the entry.
+  OpenRelease(String),
+  DismissReleases,
   // Filters and sorts.
   FavoritesQuery(String),
   LocalQuery(String),

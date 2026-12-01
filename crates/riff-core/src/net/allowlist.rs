@@ -81,6 +81,8 @@ const SERVICE_HOSTS: &[&str] = &[
   "release-assets.githubusercontent.com",
   // riff-rs update check, on request. Not used to open URLs (`os::is_allowed_external_url`).
   "api.github.com",
+  // MusicBrainz: new-release check for followed artists, only if the user enables it. Receives artist names, then ids.
+  "musicbrainz.org",
 ];
 
 // `release-assets`: actual target of GitHub releases, observed on 2026-11-02 for yt-dlp.
@@ -148,6 +150,13 @@ mod tests {
     assert!(is_allowed("api.github.com"));
     assert!(!is_tool_origin("api.github.com"));
     assert!(!is_allowed("evil.api.github.com"));
+  }
+
+  #[test]
+  fn musicbrainz_is_listed_without_its_subdomains() {
+    assert!(is_allowed("musicbrainz.org"));
+    assert!(!is_allowed("sub.musicbrainz.org"));
+    assert!(!is_allowed("evilmusicbrainz.org"));
   }
 
   #[test]

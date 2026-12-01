@@ -35,6 +35,10 @@ fn de_i64<'de, D: Deserializer<'de>>(de: D) -> Result<Option<i64>, D::Error> {
   )
 }
 
+fn de_ms<'de, D: Deserializer<'de>>(de: D) -> Result<i64, D::Error> {
+  Ok(de_i64(de)?.unwrap_or(0))
+}
+
 fn de_bool<'de, D: Deserializer<'de>>(de: D) -> Result<bool, D::Error> {
   Ok(Value::deserialize(de)?.as_bool().unwrap_or(false))
 }
@@ -48,6 +52,10 @@ fn ser_f64<S: Serializer>(value: &Option<f64>, ser: S) -> Result<S::Ok, S::Error
     Some(number) => ser.serialize_f64(*number),
     None => ser.serialize_none(),
   }
+}
+
+const fn is_zero(value: &i64) -> bool {
+  *value == 0
 }
 
 const fn is_false(value: &bool) -> bool {
@@ -373,6 +381,41 @@ pub struct SavedAlbum {
   pub extra: Map<String, Value>,
 }
 
+/// Outcome of the MusicBrainz artist lookup. `Ambiguous` is never retried.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum MbidState {
+  #[default]
+  Unresolved,
+  Resolved,
+  Ambiguous,
+}
+
+impl MbidState {
+  const fn is_unresolved(&self) -> bool {
+    matches!(self, Self::Unresolved)
+  }
+}
+
+fn de_mbid_state<'de, D: Deserializer<'de>>(de: D) -> Result<MbidState, D::Error> {
+  Ok(match Value::deserialize(de)?.as_str() {
+    Some("resolved") => MbidState::Resolved,
+    Some("ambiguous") => MbidState::Ambiguous,
+    _ => MbidState::Unresolved,
+  })
+}
+
+/// A release of a followed artist, waiting on the home page.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct NewRelease {
+  pub artist: String,
+  pub rgid: String,
+  pub title: String,
+  pub primary_type: String,
+  pub date: String,
+}
+
 /// Followed artist. Riff also accepts a plain string.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(from = "FavoriteArtistRaw")]
@@ -382,6 +425,14 @@ pub struct FavoriteArtist {
   pub avatar: Option<String>,
   #[serde(serialize_with = "ser_f64", skip_serializing_if = "Option::is_none")]
   pub fans: Option<f64>,
+  /// MusicBrainz ID, once resolved.
+  #[serde(skip_serializing_if = "Option::is_none")]
+  pub mbid: Option<String>,
+  #[serde(rename = "mbidState", skip_serializing_if = "MbidState::is_unresolved")]
+  pub mbid_state: MbidState,
+  /// Set after the first release check: releases found before it are never notified.
+  #[serde(rename = "releasesBaselineMs", skip_serializing_if = "Option::is_none")]
+  pub releases_baseline_ms: Option<i64>,
   #[serde(flatten)]
   pub extra: Map<String, Value>,
 }
@@ -397,6 +448,12 @@ enum FavoriteArtistRaw {
     avatar: Option<String>,
     #[serde(default, deserialize_with = "de_f64")]
     fans: Option<f64>,
+    #[serde(default, deserialize_with = "de_string")]
+    mbid: Option<String>,
+    #[serde(default, rename = "mbidState", deserialize_with = "de_mbid_state")]
+    mbid_state: MbidState,
+    #[serde(default, rename = "releasesBaselineMs", deserialize_with = "de_i64")]
+    releases_baseline_ms: Option<i64>,
     #[serde(flatten)]
     extra: Map<String, Value>,
   },
@@ -413,11 +470,17 @@ impl From<FavoriteArtistRaw> for FavoriteArtist {
         name,
         avatar,
         fans,
+        mbid,
+        mbid_state,
+        releases_baseline_ms,
         extra,
       } => Self {
         name: name.unwrap_or_default(),
         avatar,
         fans,
+        mbid,
+        mbid_state,
+        releases_baseline_ms,
         extra,
       },
     }
@@ -612,6 +675,23 @@ pub struct UserData {
   pub saved_albums: Vec<SavedAlbum>,
   pub favorite_artists: Vec<FavoriteArtist>,
   pub unfollowed_artists: Vec<String>,
+  /// Last release check that answered every request, in ms. 0: never.
+  #[serde(deserialize_with = "de_ms", skip_serializing_if = "is_zero")]
+  pub last_release_check_ms: i64,
+  /// Last release check attempt, successful or not, in ms.
+  #[serde(deserialize_with = "de_ms", skip_serializing_if = "is_zero")]
+  pub last_release_attempt_ms: i64,
+  /// Release group IDs already handled, oldest first.
+  #[serde(
+    deserialize_with = "de_vec_lenient",
+    skip_serializing_if = "Vec::is_empty"
+  )]
+  pub seen_release_groups: Vec<String>,
+  #[serde(
+    deserialize_with = "de_vec_lenient",
+    skip_serializing_if = "Vec::is_empty"
+  )]
+  pub new_releases: Vec<NewRelease>,
   pub search_history: Vec<SearchEntry>,
   pub daily_mixes: Option<DailyMixes>,
   /// Pinned canonical IDs, per scope (`favorites`, `pl:<id>`).
@@ -687,6 +767,10 @@ impl Default for UserData {
       saved_albums: Vec::new(),
       favorite_artists: Vec::new(),
       unfollowed_artists: Vec::new(),
+      last_release_check_ms: 0,
+      last_release_attempt_ms: 0,
+      seen_release_groups: Vec::new(),
+      new_releases: Vec::new(),
       search_history: Vec::new(),
       daily_mixes: None,
       pinned_tracks: Map::new(),
@@ -807,6 +891,10 @@ impl UserData {
       saved_albums: stored_items(storage, "riff_saved_albums"),
       favorite_artists: stored_items(storage, "riff_favorite_artists"),
       unfollowed_artists: stored_items(storage, "riff_unfollowed_artists"),
+      last_release_check_ms: 0,
+      last_release_attempt_ms: 0,
+      seen_release_groups: Vec::new(),
+      new_releases: Vec::new(),
       search_history: stored_items(storage, "riff_search_history_v2"),
       daily_mixes: stored_json(storage, "riff_daily_mixes")
         .filter(Value::is_object)
@@ -1477,5 +1565,86 @@ mod tests {
     fs::write(&path, r#"{"riff_rs_shuffle_lists":"oops"}"#).unwrap();
     let loaded = UserData::load_or_import(&path, &LegacyStorage::default(), NOW);
     assert!(loaded.shuffle_lists.is_empty());
+  }
+
+  #[test]
+  fn an_old_file_loads_with_release_defaults() {
+    let dir = temp_dir();
+    let path = dir.join(FILE_NAME);
+    fs::write(
+      &path,
+      r#"{"favoriteArtists":["Old",{"name":"Full","fans":3}]}"#,
+    )
+    .unwrap();
+    let loaded = UserData::load_or_import(&path, &LegacyStorage::default(), NOW);
+    assert_eq!(loaded.favorite_artists.len(), 2);
+    assert_eq!(loaded.favorite_artists[1].mbid, None);
+    assert_eq!(loaded.favorite_artists[1].mbid_state, MbidState::Unresolved);
+    assert_eq!(loaded.favorite_artists[1].releases_baseline_ms, None);
+    assert_eq!(loaded.last_release_check_ms, 0);
+    assert!(loaded.seen_release_groups.is_empty() && loaded.new_releases.is_empty());
+  }
+
+  #[test]
+  fn wrong_typed_release_fields_fall_back_and_the_rest_is_kept() {
+    let dir = temp_dir();
+    let path = dir.join(FILE_NAME);
+    let file = json!({
+      "volume": 0.3,
+      "lastReleaseCheckMs": "oops",
+      "lastReleaseAttemptMs": [1],
+      "seenReleaseGroups": ["a", 3, null],
+      "newReleases": [{ "artist": "X", "rgid": "r", "title": "T", "primaryType": "Album", "date": "2026-11" }, 7],
+      "favoriteArtists": [{ "name": "A", "mbid": 5, "mbidState": 9, "releasesBaselineMs": "x" }]
+    });
+    fs::write(&path, file.to_string()).unwrap();
+    let loaded = UserData::load_or_import(&path, &LegacyStorage::default(), NOW);
+    assert!((loaded.volume - 0.3).abs() < f32::EPSILON);
+    assert_eq!(
+      (loaded.last_release_check_ms, loaded.last_release_attempt_ms),
+      (0, 0)
+    );
+    assert_eq!(loaded.seen_release_groups, ["a"]);
+    assert_eq!(loaded.new_releases.len(), 1);
+    assert_eq!(loaded.new_releases[0].primary_type, "Album");
+    let artist = &loaded.favorite_artists[0];
+    assert_eq!(artist.mbid.as_deref(), Some("5"));
+    assert_eq!(artist.mbid_state, MbidState::Unresolved);
+    assert_eq!(artist.releases_baseline_ms, None);
+  }
+
+  #[test]
+  fn release_state_round_trips_through_the_file_and_the_legacy_bridge() {
+    let dir = temp_dir();
+    let path = dir.join(FILE_NAME);
+    let data = UserData {
+      last_release_check_ms: NOW,
+      last_release_attempt_ms: NOW + 1,
+      seen_release_groups: vec!["rg1".to_string()],
+      new_releases: vec![NewRelease {
+        artist: "A".to_string(),
+        rgid: "rg1".to_string(),
+        title: "T".to_string(),
+        primary_type: "EP".to_string(),
+        date: "2026-12-01".to_string(),
+      }],
+      favorite_artists: vec![FavoriteArtist {
+        name: "A".to_string(),
+        mbid: Some("056e4f3e-d505-4dad-8ec1-d04f521cbb56".to_string()),
+        mbid_state: MbidState::Resolved,
+        releases_baseline_ms: Some(NOW),
+        ..FavoriteArtist::default()
+      }],
+      ..UserData::default()
+    };
+    data.save(&path).unwrap();
+    assert_eq!(
+      UserData::load_or_import(&path, &LegacyStorage::default(), NOW),
+      data
+    );
+    let entries = data.to_legacy_entries();
+    let (_dir, storage) = storage_of(&Value::Object(entries));
+    let back = UserData::imported_from(&storage, NOW);
+    assert_eq!(back.favorite_artists, data.favorite_artists);
   }
 }
