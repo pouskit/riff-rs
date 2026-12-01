@@ -1,7 +1,7 @@
-//! Vue « Détail d'album » `#view-album` de Riff 44.1.1 (`index.html:770-790`, `app.js:9518-9760`,
-//! `styles.css:8495-8700`, `9640-9646`) : fond `#album-hero-fx` (pochette floutée), bouton retour rond, puis la grille
-//! `.album-layout` avec la colonne `.album-side` (pochette, titre, artiste cliquable, détails, bouton d'enregistrement ou
-//! pastille de note d'un mix) et la liste des titres. La page défile d'un bloc. Sert aussi au mix quotidien. Voir
+//! "Album detail" view `#view-album` of Riff 44.1.1 (`index.html:770-790`, `app.js:9518-9760`,
+//! `styles.css:8495-8700`, `9640-9646`): background `#album-hero-fx` (blurred cover), round back button, then the grid
+//! `.album-layout` with the `.album-side` column (cover, title, clickable artist, details, save button or
+//! rating dot of a mix) and the track list. The page scrolls as one block. Also serves the daily mix. See
 //! [`tokens::album_detail`].
 
 use super::chrome::{tip, tips};
@@ -23,10 +23,10 @@ use iced::widget::{button, column, container, image, mouse_area, responsive, row
 use iced::{Background, Color, ContentFit, Element, Fill, Padding, border, mouse};
 
 const PAGE_ID: &str = "view-album";
-/// Nom que Riff ne rend pas cliquable (`app.js:11607`).
+/// Name that Riff does not make clickable (`app.js:11607`).
 const UNKNOWN_ARTIST: &str = "unknown artist";
 
-/// Ligne de détails `#album-detail-count` : type, année, nombre de titres (`app.js:9640-9645`).
+/// Details line `#album-detail-count`: type, year, track count (`app.js:9640-9645`).
 fn meta_line(album: &SavedAlbum, count: usize) -> String {
   let plural = if count == 1 { "" } else { "s" };
   [
@@ -40,13 +40,13 @@ fn meta_line(album: &SavedAlbum, count: usize) -> String {
   .join(" · ")
 }
 
-/// Un nom d'artiste ouvre sa page, sauf « Unknown artist » (`app.js:11607`).
+/// An artist name opens its page, except "Unknown artist" (`app.js:11607`).
 fn is_openable(name: &str) -> bool {
   !name.is_empty() && name.to_lowercase() != UNKNOWN_ARTIST
 }
 
-/// `#album-detail-artist` : un lien `.artist-link-part` par artiste (`renderClickableArtists`), séparateurs à 75 %
-/// d'opacité (`.artist-sep`), le tout en graisse 600 et couleur `primary`. Un mix n'a qu'un texte simple.
+/// `#album-detail-artist`: one `.artist-link-part` link per artist (`renderClickableArtists`), separators at 75 %
+/// opacity (`.artist-sep`), all in weight 600 and color `primary`. A mix has only plain text.
 fn artist_line<'a>(roles: Roles, raw: &str, mix: bool) -> Element<'a, Message> {
   let size = metrics::ARTIST_TEXT;
   let line = |label: String, color: Color| {
@@ -91,7 +91,7 @@ fn artist_line<'a>(roles: Roles, raw: &str, mix: bool) -> Element<'a, Message> {
   row(parts).wrap().into()
 }
 
-/// `#album-detail-cover` : image carrée à coins de 20 px, mosaïque 2 x 2 d'un mix, ou aplat `surface-container`.
+/// `#album-detail-cover`: square image with 20 px corners, 2 x 2 mosaic for a mix, or flat `surface-container`.
 fn cover<'a>(app: &App, roles: Roles, side: f32) -> Element<'a, Message> {
   let view = &app.ui.album;
   let radius = border::Radius::from(metrics::COVER_RADIUS);
@@ -150,7 +150,7 @@ fn cover<'a>(app: &App, roles: Roles, side: f32) -> Element<'a, Message> {
   }
 }
 
-/// Bouton rond de la pastille de note d'un mix (`.daily-mix-rate-btn`) : `surface-container-high`, `highest` au survol.
+/// Round button of a mix's rating dot (`.daily-mix-rate-btn`): `surface-container-high`, `highest` on hover.
 fn rate_button<'a>(roles: Roles, glyph: &'a str, message: Message) -> Element<'a, Message> {
   let side = metrics::MIX_BUTTON;
   let widget = button(container(icons::glyph_px(glyph, metrics::MIX_ICON)).center(Fill))
@@ -181,7 +181,7 @@ fn rate_button<'a>(roles: Roles, glyph: &'a str, message: Message) -> Element<'a
     .into()
 }
 
-/// `.daily-mix-feedback` : « Do you like these tracks? » et les deux pouces, tant que le mix n'a pas de note.
+/// `.daily-mix-feedback`: "Do you like these tracks?" and the two thumbs, as long as the mix has no rating.
 fn mix_feedback<'a>(app: &App, roles: Roles) -> Element<'a, Message> {
   let label = text(app.i18n.t("Do you like these tracks?"))
     .size(metrics::MIX_LABEL_TEXT)
@@ -215,7 +215,7 @@ fn mix_feedback<'a>(app: &App, roles: Roles) -> Element<'a, Message> {
   column![space().height(metrics::MIX_MARGIN_TOP), pill].into()
 }
 
-/// `.album-side` : fond `surface-container` à 72 % sur le fond flou, coins de 24 px.
+/// `.album-side`: `surface-container` background at 72 % over the blurred background, 24 px corners.
 fn side<'a>(app: &'a App, roles: Roles, window_width: f32) -> Element<'a, Message> {
   let view = &app.ui.album;
   let album = &view.album;
@@ -257,7 +257,7 @@ fn side<'a>(app: &'a App, roles: Roles, window_width: f32) -> Element<'a, Messag
       body = body.push(mix_feedback(app, roles));
     }
   } else if app.settings.show_albums {
-    // `body.hide-albums-tab #btn-save-album { display: none }` (`styles.css:9741`), `riff_show_albums` à 1 pour l'afficher.
+    // `body.hide-albums-tab #btn-save-album { display: none }` (`styles.css:9741`), `riff_show_albums` set to 1 to show it.
     let glyph = if app.data.is_album_saved(album) {
       icons::FAVORITE_FILLED
     } else {
@@ -288,7 +288,7 @@ fn side<'a>(app: &'a App, roles: Roles, window_width: f32) -> Element<'a, Messag
     .into()
 }
 
-/// Liste des titres, ou l'indicateur de chargement, ou le message d'erreur (`.empty-hint` en couleur `error`).
+/// Track list, or the loading indicator, or the error message (`.empty-hint` in `error` color).
 fn tracks<'a>(app: &'a App, roles: Roles) -> Element<'a, Message> {
   let view = &app.ui.album;
   if view.loading {
@@ -323,13 +323,13 @@ fn tracks<'a>(app: &'a App, roles: Roles) -> Element<'a, Message> {
     })
 }
 
-/// Décalage de la liste dans la page qui défile : remplissage, bouton retour et remplissage de la grille.
+/// Offset of the list in the scrolling page: padding, back button and grid padding.
 #[must_use]
 pub fn list_top() -> f32 {
   page::MAIN_TOP + metrics::BACK_SIZE + metrics::BACK_MARGIN + metrics::LAYOUT_PADDING_TOP
 }
 
-/// Hauteur approximative du contenu, pour savoir si la barre de défilement prend sa place.
+/// Approximate content height, to know whether the scrollbar takes its place.
 fn content_height(app: &App) -> f32 {
   let list = if app.ui.album.loading || app.ui.album.error.is_some() {
     2.0 * metrics::LOADER_PADDING_Y + metrics::LOADER_SIZE
@@ -411,7 +411,7 @@ mod tests {
     }
   }
 
-  /// 08 : « Album · 2013 · 13 tracks ».
+  /// 08: "Album · 2013 · 13 tracks".
   #[test]
   fn the_meta_line_lists_type_year_and_count() {
     assert_eq!(
@@ -424,7 +424,7 @@ mod tests {
     );
   }
 
-  /// `[type, year, count].filter(Boolean)` : une année vide ou aucun titre sont omis.
+  /// `[type, year, count].filter(Boolean)`: an empty year or no track are omitted.
   #[test]
   fn the_meta_line_skips_what_is_missing() {
     assert_eq!(meta_line(&album(None, Some("")), 0), "Album");
@@ -441,7 +441,7 @@ mod tests {
     assert!(!is_openable(""));
   }
 
-  /// `clamp(26px, 2.6vw, 36px)` : 36 px CSS au viewport de la cible (2031 px CSS), 26 px sous 1000 px CSS.
+  /// `clamp(26px, 2.6vw, 36px)`: 36 px CSS at the target viewport (2031 px CSS), 26 px below 1000 px CSS.
   #[test]
   fn the_title_follows_the_viewport_width_between_26_and_36_css_px() {
     assert!((metrics::title_size(1920.0) - tokens::css(36.0)).abs() < 1e-4);
@@ -450,7 +450,7 @@ mod tests {
     assert!(mid > tokens::css(26.0) && mid < tokens::css(36.0), "{mid}");
   }
 
-  /// 08, 1920 x 1080 : le panneau latéral couvre 314 à 616 px, la liste commence à 658 px.
+  /// 08, 1920 x 1080: the side panel covers 314 to 616 px, the list starts at 658 px.
   #[test]
   fn the_side_and_the_list_sit_where_the_capture_puts_them() {
     let left = 272.0 + page::MAIN_LEFT + metrics::LAYOUT_PADDING_X;

@@ -1,8 +1,8 @@
-//! Reprise de la lecture au lancement : file et titre dans `playback-state.json`, position dans `playback-position.json`.
+//! Playback resume at launch: queue and track in `playback-state.json`, position in `playback-position.json`.
 //!
-//! Les deux fichiers vivent dans le dossier de données (`RIFF_DATA_DIR`, réglage `dataDir`). La file ne s'écrit que
-//! quand elle change ; la position, petite, au plus toutes les [`POSITION_EVERY`] pendant la lecture, à la pause, au
-//! déplacement, à la fermeture et à la fin de session de Windows. Jamais pendant un jam : la file du jam n'est pas
+//! Both files live in the data folder (`RIFF_DATA_DIR`, setting `dataDir`). The queue is written only
+//! when it changes; the position, small, at most every [`POSITION_EVERY`] during playback, on pause, on
+//! seek, on close and at Windows session end. Never during a jam: the jam's queue is not
 //! celle de l'utilisateur.
 
 use crate::app::{App, Effect, Message};
@@ -21,15 +21,15 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 use std::time::Duration;
 
-/// Version des deux fichiers : un autre numéro n'est pas lu.
+/// Version of both files: another number is not read.
 pub const FORMAT: u32 = 1;
 pub const STATE_FILE: &str = "playback-state.json";
 pub const POSITION_FILE: &str = "playback-position.json";
-/// Titres gardés autour du titre en cours.
+/// Tracks kept around the current track.
 pub const MAX_QUEUE: usize = 1000;
-/// Écart de position qui déclenche une écriture pendant la lecture.
+/// Position gap that triggers a write during playback.
 pub const POSITION_EVERY: Duration = Duration::from_secs(10);
-/// Attentes entre les essais de résolution du titre repris (réseau pas encore prêt) : environ deux minutes au total.
+/// Waits between resolution attempts for the resumed track (network not ready yet): about two minutes in total.
 pub const RETRY_DELAYS: [Duration; 6] = [
   Duration::from_secs(3),
   Duration::from_secs(5),
@@ -38,9 +38,9 @@ pub const RETRY_DELAYS: [Duration; 6] = [
   Duration::from_secs(30),
   Duration::from_secs(60),
 ];
-/// Relance sans fenêtre : si l'ouverture de la fenêtre n'a pas lancé la reprise après ce délai, elle part seule.
+/// Launch without a window: if opening the window has not started the resume after this delay, it starts on its own.
 pub const START_FALLBACK: Duration = Duration::from_secs(3);
-/// Clés libres de [`Track`] utiles à la relecture et à l'affichage ; les autres ne sont pas gardées.
+/// Free keys of [`Track`] useful for re-reading and display; the others are not kept.
 const KEPT_EXTRA: [&str; 11] = [
   "filePath",
   "localThumbnail",
@@ -77,7 +77,7 @@ pub struct ResumeState {
   pub my_wave: bool,
 }
 
-/// Contenu de `playback-position.json` : la position ne vaut que pour ce titre (identifiant canonique).
+/// Content of `playback-position.json`: the position only applies to this track (canonical ID).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ResumePosition {
@@ -97,7 +97,7 @@ impl ResumePosition {
   }
 }
 
-/// Titre réduit aux champs utiles à la relecture : ni dates, ni clés libres inconnues.
+/// Track reduced to the fields useful for re-reading: no dates, no unknown free keys.
 fn slim(track: &Track) -> Track {
   Track {
     id: track.id.clone(),
@@ -123,7 +123,7 @@ fn slim(track: &Track) -> Track {
   }
 }
 
-/// Bornes de la partie de la file enregistrée : au plus [`MAX_QUEUE`] titres autour du titre en cours.
+/// Bounds of the saved part of the queue: at most [`MAX_QUEUE`] tracks around the current track.
 fn window(player: &PlayerState) -> (usize, usize) {
   let len = player.queue.len();
   let start = player
@@ -133,7 +133,7 @@ fn window(player: &PlayerState) -> (usize, usize) {
   (start, (start + MAX_QUEUE).min(len))
 }
 
-/// État à enregistrer : au plus [`MAX_QUEUE`] titres, pris autour du titre en cours.
+/// State to save: at most [`MAX_QUEUE`] tracks, taken around the current track.
 #[must_use]
 pub fn capture(player: &PlayerState) -> ResumeState {
   let (start, end) = window(player);
@@ -161,8 +161,8 @@ fn hash_track(track: &Track, hasher: &mut impl Hasher) {
   track.path.hash(hasher);
 }
 
-/// Empreinte de ce que [`capture`] enregistre (même fenêtre, donc coût borné) : une écriture seulement quand elle
-/// change. Rien à reprendre : zéro.
+/// Fingerprint of what [`capture`] saves (same window, so bounded cost): a write only when it
+/// changes. Nothing to resume: zero.
 fn signature(player: &PlayerState) -> u64 {
   if player.queue.is_empty() && player.current.is_none() {
     return 0;
@@ -186,17 +186,17 @@ fn signature(player: &PlayerState) -> u64 {
   hasher.finish()
 }
 
-/// État lu au lancement.
+/// State read at launch.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Restore {
   pub state: ResumeState,
-  /// Position enregistrée pour le titre en cours ; zéro si elle est absente ou d'un autre titre.
+  /// Saved position for the current track; zero if it is absent or belongs to another track.
   pub position: Duration,
-  /// Le titre en cours est un fichier local absent.
+  /// The current track is a missing local file.
   pub missing: bool,
 }
 
-/// Fichier de version [`FORMAT`]. Absent, illisible ou d'un autre format : `None`, journalisé sauf s'il est absent.
+/// File of version [`FORMAT`]. Missing, unreadable or of another format: `None`, logged unless it is missing.
 fn read_versioned<T: DeserializeOwned>(path: &Path) -> Option<T> {
   let name = path
     .file_name()
@@ -206,28 +206,24 @@ fn read_versioned<T: DeserializeOwned>(path: &Path) -> Option<T> {
     Ok(raw) => raw,
     Err(err) if err.kind() == io::ErrorKind::NotFound => return None,
     Err(err) => {
-      tracing::warn!(error = %err, fichier = name, "lecture de l'état de lecture");
+      tracing::warn!(error = %err, file = name, "reading the playback state");
       return None;
     }
   };
   let value: Value = serde_json::from_slice(&raw)
-    .inspect_err(|err| tracing::warn!(error = %err, fichier = name, "état de lecture illisible"))
+    .inspect_err(|err| tracing::warn!(error = %err, file = name, "unreadable playback state"))
     .ok()?;
   let version = value.get("version").and_then(Value::as_u64);
   if version != Some(u64::from(FORMAT)) {
-    tracing::warn!(
-      ?version,
-      fichier = name,
-      "état de lecture d'un format inconnu"
-    );
+    tracing::warn!(?version, file = name, "playback state of an unknown format");
     return None;
   }
   serde_json::from_value(value)
-    .inspect_err(|err| tracing::warn!(error = %err, fichier = name, "état de lecture illisible"))
+    .inspect_err(|err| tracing::warn!(error = %err, file = name, "unreadable playback state"))
     .ok()
 }
 
-/// Lit l'état enregistré dans `dir`. `platform` : plateforme par défaut des identifiants canoniques.
+/// Reads the state saved in `dir`. `platform`: default platform of the canonical IDs.
 #[must_use]
 pub fn load(dir: &Path, platform: &str) -> Option<Restore> {
   let mut state: ResumeState = read_versioned(&dir.join(STATE_FILE))?;
@@ -252,7 +248,7 @@ pub fn load(dir: &Path, platform: &str) -> Option<Restore> {
   })
 }
 
-/// Écrit `value` sans jamais laisser un fichier à moitié écrit.
+/// Writes `value` without ever leaving a half-written file.
 fn write_json<T: Serialize>(path: &Path, value: &T) -> io::Result<()> {
   static SEQ: AtomicU64 = AtomicU64::new(0);
   if let Some(parent) = path.parent() {
@@ -285,14 +281,14 @@ struct Latest {
   position_written: Option<ResumePosition>,
 }
 
-/// Dernier état voulu et dernier état écrit : l'écriture de fin de session de Windows et celle de la fermeture
-/// n'écrivent que ce qui a changé.
+/// Last wanted state and last written state: the Windows session-end write and the close write
+/// only write what changed.
 #[derive(Debug)]
 pub struct Keeper {
-  /// `None` : le dossier de données courant, relu à chaque écriture.
+  /// `None`: the current data folder, reread on each write.
   dir: Option<PathBuf>,
   latest: Mutex<Latest>,
-  /// Une écriture à la fois : la fin de session peut croiser une écriture en cours.
+  /// One write at a time: the session end may overlap a write in progress.
   io: Mutex<()>,
 }
 
@@ -316,17 +312,17 @@ impl Keeper {
     lock(&self.latest).position = Some(position);
   }
 
-  /// Position de lecture du titre déjà connu, sans écriture.
+  /// Playback position of the already known track, without writing.
   pub fn note_position(&self, at: Duration) {
     if let Some(position) = lock(&self.latest).position.as_mut() {
       position.position_ms = u64::try_from(at.as_millis()).unwrap_or(u64::MAX);
     }
   }
 
-  /// Écrit ce qui a changé depuis la dernière écriture.
+  /// Writes what changed since the last write.
   ///
   /// # Errors
-  /// Erreur du système de fichiers.
+  /// File system error.
   pub fn write(&self) -> io::Result<()> {
     let _io = lock(&self.io);
     let (state, generation, position) = {
@@ -362,7 +358,7 @@ impl Keeper {
 
 static KEEPER: OnceLock<Keeper> = OnceLock::new();
 
-/// Active l'enregistrement pour ce processus (jamais pendant une mesure).
+/// Enables saving for this process (never during a measurement).
 pub fn install() {
   let _ = KEEPER.set(Keeper::new(None));
 }
@@ -390,12 +386,12 @@ pub fn note_position(at: Duration) {
   }
 }
 
-/// Écriture synchrone : hors du fil d'interface, sauf à la fermeture et à la fin de session.
+/// Synchronous write: off the UI thread, except on close and session end.
 pub fn flush() {
   if let Some(keeper) = KEEPER.get()
     && let Err(err) = keeper.write()
   {
-    tracing::warn!(error = %err, "écriture de l'état de lecture");
+    tracing::warn!(error = %err, "writing the playback state");
   }
 }
 
@@ -405,22 +401,22 @@ struct Pending {
   attempts: usize,
 }
 
-/// Suivi de l'état enregistré, côté [`App`].
+/// Tracking of the saved state, on the [`App`] side.
 #[derive(Debug, Clone)]
 pub struct ResumeTracker {
-  /// Empreinte de la dernière file enregistrée ; au départ, celle d'un lecteur vide : rien n'est écrit sans lecture.
+  /// Fingerprint of the last saved queue; initially, that of an empty player: nothing is written without playback.
   saved: Option<u64>,
-  /// Jeton du lecteur au dernier calcul de l'empreinte.
+  /// Player token at the last fingerprint computation.
   token: u64,
-  /// Jeton et position de la dernière position enregistrée.
+  /// Token and position of the last saved position.
   position: Option<(u64, Duration)>,
   was_playing: bool,
-  /// Position où relancer le titre restauré, tant que la reprise n'est pas partie.
+  /// Position to restart the restored track at, until the resume has started.
   armed: Option<Duration>,
   missing: bool,
-  /// Reprise partie, en attente du chargement du flux.
+  /// Resume started, waiting for the stream to load.
   pending: Option<Pending>,
-  /// Le démarrage retenu jusqu'à l'ouverture de la fenêtre (proxy, périphérique, reprise) est parti.
+  /// The startup held until the window opens (proxy, device, resume) has been released.
   pub startup_done: bool,
 }
 
@@ -439,12 +435,12 @@ impl Default for ResumeTracker {
   }
 }
 
-/// Ce qu'un message demande au suivi.
+/// What a message requires the resume tracker to watch.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Watch {
-  /// Message fréquent qui ne change la file qu'avec un nouveau jeton : l'empreinte n'est recalculée qu'alors.
+  /// Frequent message that changes the queue only with a new token: the fingerprint is recomputed only then.
   light: bool,
-  /// Position du moteur.
+  /// Engine position.
   tick: bool,
 }
 
@@ -462,7 +458,7 @@ impl Watch {
 }
 
 impl App {
-  /// Rétablit la file, la place, l'aléatoire et la portée enregistrés. `start` arme la relance du titre.
+  /// Restores the saved queue, place, shuffle and scope. `start` arms the track restart.
   pub fn restore_playback(&mut self, saved: Restore, start: bool) {
     let Restore {
       state,
@@ -480,13 +476,13 @@ impl App {
     self.resume.armed = (start && self.player.current.is_some()).then_some(position);
   }
 
-  /// Prend l'état du lecteur comme déjà enregistré (lecteur préparé sans passer par `update`).
+  /// Takes the player state as already saved (player prepared without going through `update`).
   pub fn mark_resume_saved(&mut self) {
     self.resume.saved = Some(signature(&self.player));
     self.resume.token = self.player.token;
   }
 
-  /// L'état peut suivre la lecture : hors jam, hors écran d'import, titre chargé.
+  /// The state can follow playback: outside a jam, outside the import screen, track loaded.
   #[must_use]
   pub fn resume_live(&self) -> bool {
     self.jam.is_none()
@@ -495,7 +491,7 @@ impl App {
       && self.player.current.is_some()
   }
 
-  /// Relance le titre restauré, une seule fois : à l'ouverture de la fenêtre, ou seule si la fenêtre ne s'ouvre pas.
+  /// Restarts the restored track, once: when the window opens, or alone if the window does not open.
   pub(crate) fn resume_start(&mut self) -> Vec<Effect> {
     let Some(at) = self.resume.armed.take() else {
       return Vec::new();
@@ -509,8 +505,8 @@ impl App {
     let mut effects = vec![Effect::AudioMix(self.data.volume, self.data.muted)];
     let missing = self.resume.missing;
     if missing || self.data.is_blocked(&track) {
-      // Comme « suivant » : le titre bloqué ou le fichier absent est sauté.
-      tracing::info!(missing, "reprise : titre indisponible, passage au suivant");
+      // Like `next`: a blocked track or a missing file is skipped.
+      tracing::info!(missing, "resume: track unavailable, skipping to next");
       let platform = self.platform();
       let data = &self.data;
       let unusable = |candidate: &Track| {
@@ -526,7 +522,7 @@ impl App {
       return effects;
     }
     self.player.restart_current();
-    // Résolution normale du flux (jamais une URL de flux enregistrée), puis lecture à la position enregistrée.
+    // Normal stream resolution (never a saved stream URL), then playback at the saved position.
     effects.extend(self.start_current_at(at));
     if !track.is_local() {
       self.resume.pending = Some(Pending { at, attempts: 0 });
@@ -534,7 +530,7 @@ impl App {
     effects
   }
 
-  /// Toute autre lecture remplace la reprise en attente.
+  /// Any other playback replaces the pending resume.
   pub(crate) fn resume_cancel(&mut self) {
     self.resume.armed = None;
     self.resume.pending = None;
@@ -544,7 +540,7 @@ impl App {
     self.resume.pending = None;
   }
 
-  /// La résolution du titre repris a échoué : nouvel essai plus tard, tant qu'il en reste.
+  /// Resolution of the resumed track failed: retry later, as long as attempts remain.
   pub(crate) fn resume_failed(&mut self) -> Option<Vec<Effect>> {
     let pending = self.resume.pending.as_mut()?;
     let Some(&delay) = RETRY_DELAYS.get(pending.attempts) else {
@@ -553,7 +549,7 @@ impl App {
       return None;
     };
     pending.attempts += 1;
-    // Le titre reste en chargement pendant l'attente : la reprise n'a pas échoué, elle est en cours.
+    // The track stays loading during the wait: the resume has not failed, it is in progress.
     self.player.loading = true;
     tracing::warn!(
       attempt = pending.attempts,
@@ -563,7 +559,7 @@ impl App {
     Some(vec![Effect::ResumeRetry(self.player.token, delay)])
   }
 
-  /// Nouvel essai de la reprise, si rien d'autre n'a été lu entre-temps.
+  /// Retries the resume, if nothing else was played in the meantime.
   pub(crate) fn resume_retry(&mut self, token: u64) -> Vec<Effect> {
     let Some(pending) = self.resume.pending.filter(|_| token == self.player.token) else {
       return Vec::new();
@@ -571,12 +567,12 @@ impl App {
     let Some(track) = self.player.current.clone() else {
       return Vec::new();
     };
-    // Nouveau jeton, mais ni historique, ni paroles, ni pochette : seule la résolution du flux repart.
+    // New token, but no history, lyrics or cover: only stream resolution restarts.
     self.player.restart_current();
     vec![self.resolve_effect(&track, pending.at, None, false)]
   }
 
-  /// Écritures demandées par le message qui vient d'être appliqué.
+  /// Writes requested by the message that was just applied.
   pub(crate) fn resume_after(&mut self, watch: Watch, effects: &[Effect]) -> Vec<Effect> {
     if self.jam.is_some() || self.import_waiting() {
       return Vec::new();
@@ -594,7 +590,7 @@ impl App {
     if !self.resume_live() {
       return saves;
     }
-    // Un déplacement vaut pour sa cible : le moteur n'a pas encore rendu la nouvelle position.
+    // A seek applies to its target: the engine has not yet reported the new position.
     let seek = effects.iter().rev().find_map(|effect| match effect {
       Effect::AudioSeek(to) => Some(*to),
       _ => None,
@@ -603,8 +599,8 @@ impl App {
     let at = seek.unwrap_or(self.playback.position);
     let paused = std::mem::replace(&mut self.resume.was_playing, self.playback.is_playing)
       && !self.playback.is_playing;
-    // Pendant la lecture, un déplacement n'écrit pas : le tic suivant le fait au rythme de `POSITION_EVERY`
-    // (flèche maintenue, boucle d'un extrait). En pause, la position exacte part tout de suite.
+    // During playback, a seek does not write: the next tick does it at the `POSITION_EVERY` rate
+    // (held arrow key, clip loop). When paused, the exact position is written right away.
     let due = match self.resume.position {
       Some((saved, last)) if saved == token => {
         (watch.tick && at.abs_diff(last) >= POSITION_EVERY)
@@ -638,8 +634,8 @@ mod tests {
   fn track(id: &str) -> Track {
     Track {
       id: Some(id.to_string()),
-      title: Some(format!("Titre {id}")),
-      artist: Some(format!("Artiste {id}")),
+      title: Some(format!("Track {id}")),
+      artist: Some(format!("Artist {id}")),
       duration: Some(200.0),
       url: Some(format!("https://exemple.org/{id}")),
       platform: Some("ytmusic".to_string()),
@@ -719,7 +715,7 @@ mod tests {
     ))))
   }
 
-  /// Titre `ids[at]` lancé puis chargé : la file part à l'écriture une fois.
+  /// Track `ids[at]` started then loaded: the queue is written once.
   fn playing(ids: &[&str], at: usize) -> App {
     let mut app = app();
     let list = tracks(ids);
@@ -878,7 +874,7 @@ mod tests {
     assert_eq!(app.player.scope.as_deref(), Some("pl:abc"));
     assert!(!app.player.loading);
     let effects = app.update(Message::Player(PlayerMessage::Resume));
-    let (token, start, resolved) = resolve_of(&effects).expect("résolution du titre");
+    let (token, start, resolved) = resolve_of(&effects).expect("track resolution");
     assert_eq!(token, app.player.token);
     assert_eq!(start, Duration::from_secs(73));
     assert_eq!(resolved.id.as_deref(), Some("b"));
@@ -888,7 +884,7 @@ mod tests {
         .iter()
         .any(|effect| matches!(effect, Effect::AudioMix(..)))
     );
-    // Le flux résolu se charge à la position, en lecture.
+    // The resolved stream loads at the position, playing.
     let effects = app.update(Message::Player(PlayerMessage::Resolved {
       token,
       start,
@@ -899,7 +895,7 @@ mod tests {
       effects.as_slice(),
       [Effect::AudioLoadSource(_, at)] if *at == Duration::from_secs(73)
     ));
-    // Une seule relance.
+    // A single restart.
     assert!(resolve_of(&app.update(Message::Player(PlayerMessage::Resume))).is_none());
   }
 
@@ -1034,7 +1030,7 @@ mod tests {
         .iter()
         .any(|effect| matches!(effect, Effect::AudioDevice(_)))
     );
-    // Et dans l'autre sens : la fenêtre d'abord, le secours ensuite ne relance rien.
+    // And the other way round: the window first, the fallback then restarts nothing.
     let mut app = self::app();
     app.restore_playback(restore(state(&["a"], 0), Duration::from_secs(20)), true);
     let opened = app.update(Message::WindowOpened {
@@ -1110,7 +1106,7 @@ mod tests {
   #[test]
   fn track_changes_pause_and_seek_are_saved_and_positions_at_most_every_ten_seconds() {
     let mut app = playing(&["a", "b"], 0);
-    // La file a été enregistrée au changement de titre ; la position l'est au premier tic du titre.
+    // The queue was saved on track change; the position is saved on the track's first tick.
     assert_eq!(saves(&position(&mut app, 0)), (0, 1));
     assert_eq!(saves(&position(&mut app, 4)), (0, 0));
     assert_eq!(saves(&position(&mut app, 9)), (0, 0));
@@ -1118,7 +1114,7 @@ mod tests {
     assert_eq!(saves(&position(&mut app, 15)), (0, 0));
     let effects = app.update(Message::Player(PlayerMessage::TogglePlay));
     assert_eq!(saves(&effects), (0, 1));
-    // En pause, rien ne change : rien n'est écrit.
+    // When paused, nothing changes: nothing is written.
     assert_eq!(
       saves(&app.update(Message::Player(PlayerMessage::ToggleRepeat))),
       (0, 0)

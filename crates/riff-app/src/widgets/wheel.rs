@@ -1,8 +1,8 @@
-//! Rangée à défilement horizontal qui laisse la molette verticale à la page.
+//! Horizontally scrolling row that leaves the vertical wheel to the page.
 //!
-//! `bindHorizontalWheel` (`app.js:9783`) ne détourne que la molette horizontale ou Maj + molette :
-//! la molette verticale fait défiler la page même au-dessus d'une rangée. Le `scrollable` d'iced
-//! convertit toute molette en défilement horizontal ; ce conteneur ne lui transmet que les mêmes cas.
+//! `bindHorizontalWheel` (`app.js:9783`) only takes over horizontal wheel or Shift + wheel:
+//! the vertical wheel scrolls the page even above a row. iced's `scrollable`
+//! turns every wheel event into horizontal scrolling; this container only forwards the same cases to it.
 
 use iced::advanced::layout::{self, Layout};
 use iced::advanced::widget::{Operation, Tree, tree};
@@ -15,12 +15,12 @@ struct State {
   shift: bool,
 }
 
-/// Contenu dont seule la molette horizontale est transmise. Voir [`horizontal_wheel`].
+/// Content to which only the horizontal wheel is forwarded. See [`horizontal_wheel`].
 pub struct HorizontalWheel<'a, Message, Renderer = iced::Renderer> {
   content: Element<'a, Message, Theme, Renderer>,
 }
 
-/// Enveloppe `content` (un `scrollable` horizontal).
+/// Wraps `content` (a horizontal `scrollable`).
 pub fn horizontal_wheel<'a, Message, Renderer>(
   content: impl Into<Element<'a, Message, Theme, Renderer>>,
 ) -> HorizontalWheel<'a, Message, Renderer> {
@@ -29,7 +29,7 @@ pub fn horizontal_wheel<'a, Message, Renderer>(
   }
 }
 
-/// Vrai si la molette doit atteindre la rangée : plus horizontale que verticale, ou Maj tenue.
+/// True if the wheel must reach the row: more horizontal than vertical, or Shift held.
 fn reaches_row(x: f32, y: f32, shift: bool) -> bool {
   shift || x.abs() > y.abs()
 }

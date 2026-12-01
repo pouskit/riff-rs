@@ -1,4 +1,4 @@
-//! Application native de Riff, avec iced.
+//! Native Riff application, built with iced.
 
 pub mod app;
 pub mod audio_prefs;

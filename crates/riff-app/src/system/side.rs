@@ -1,4 +1,4 @@
-//! Côté système du `Program` : fil système, déduplication, envoi de l'état (session média, Discord, paroles), pochette.
+//! System side of the `Program`: system thread, deduplication, state sending (media session, Discord, lyrics), cover.
 
 use super::host::{Host, HostInit, HostRequest, Report, TrayLabels};
 use super::now_playing::SyncGate;
@@ -15,12 +15,12 @@ use std::sync::Arc;
 use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant};
 
-/// Écart, en millisecondes, entre la position réelle et la position attendue à partir duquel l'activité est
-/// renvoyée : saut de lecture, attente du flux. Moins que cela : retard de la position entre deux `Event::Position`
-/// (`POSITION_PERIOD`, 250 ms), pas un saut.
+/// Gap, in milliseconds, between the real position and the expected position beyond which the activity is
+/// sent again: playback jump, stream wait. Less than that: position lag between two `Event::Position`
+/// (`POSITION_PERIOD`, 250 ms), not a jump.
 const DISCORD_DRIFT_MS: f64 = 2000.0;
 
-/// Ce que Discord a reçu en dernier : un changement de l'un de ces éléments renvoie l'activité.
+/// What Discord received last: a change in any of these items sends the activity again.
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct DiscordKey {
   enabled: bool,
@@ -29,9 +29,9 @@ struct DiscordKey {
   cover: bool,
   paused_shown: bool,
   album_shown: bool,
-  /// Vitesse de lecture au millième : un changement renvoie `start` et la durée.
+  /// Playback speed to the thousandth: a change sends `start` and the duration again.
   rate_milli: u32,
-  /// `None` : aucune activité (rien en lecture, ou en pause sans « Show when paused »).
+  /// `None`: no activity (nothing playing, or paused without "Show when paused").
   track: Option<DiscordTrack>,
 }
 
@@ -40,33 +40,33 @@ struct DiscordTrack {
   title: String,
   artist: String,
   album: String,
-  /// Image envoyée : une pochette publique qui arrive après le premier envoi la remplace.
+  /// Image sent: a public cover arriving after the first send replaces it.
   cover: String,
-  /// Libellé de pause traduit, `None` en lecture : un changement de langue renvoie la carte en pause.
+  /// Translated pause label, `None` while playing: a language change sends the paused card again.
   paused: Option<String>,
 }
 
-/// Position attendue depuis le dernier envoi, quand un minutage est affiché. Elle avance au rythme de la lecture
-/// (vitesse comprise) : seule une discontinuité renvoie l'activité, pas la vitesse ni le retard de la position.
+/// Expected position since the last send, when a timing is shown. It advances at the playback rate
+/// (speed included): only a discontinuity sends the activity again, not the speed nor the position lag.
 #[derive(Debug, Clone, Copy)]
 struct DiscordClock {
-  /// Position attendue à `at_ms`, en millisecondes.
+  /// Expected position at `at_ms`, in milliseconds.
   expected_ms: f64,
-  /// Heure Unix de la dernière synchronisation, en millisecondes.
+  /// Unix time of the last sync, in milliseconds.
   at_ms: i64,
 }
 
-/// Dernier envoi à Discord : l'état, et la position suivie quand un minutage est affiché.
+/// Last send to Discord: the state, and the position tracked when a timing is shown.
 #[derive(Debug)]
 struct DiscordSent {
   key: DiscordKey,
   clock: Option<DiscordClock>,
 }
 
-/// Pochette du titre en cours, enregistrée sur disque pour la session média.
+/// Cover of the current track, saved to disk for the media session.
 #[derive(Debug, Default)]
 struct Cover {
-  /// Adresse demandée pour le titre en cours.
+  /// Address requested for the current track.
   url: Option<String>,
   file: Option<PathBuf>,
   slot: u8,
@@ -82,18 +82,18 @@ pub struct SystemSide {
   cover: Cover,
   discord: Option<DiscordSent>,
   media_wanted: Option<bool>,
-  /// Dernier état de la case « Always on top » envoyé au menu.
+  /// Last state of the "Always on top" checkbox sent to the menu.
   always_on_top_sent: bool,
   hwnd: Option<isize>,
-  /// La fenêtre principale est masquée dans la zone de notification.
+  /// The main window is hidden in the notification area.
   pub main_hidden: bool,
-  /// Quitter pour de bon : la fermeture ne masque plus la fenêtre.
+  /// Quit for good: closing no longer hides the window.
   pub quitting: bool,
 }
 
 impl SystemSide {
-  /// Démarre le fil système si cette instance sert le canal local. Sans canal (essais, seconde instance en mode
-  /// multi-instance), aucune icône, aucune session, aucun raccourci : une seule instance les porte.
+  /// Starts the system thread if this instance serves the local channel. Without a channel (tests, second instance in
+  /// multi-instance mode), no icon, no session, no shortcut: a single instance carries them.
   #[must_use]
   pub fn start(app: &App) -> Self {
     let host = startup::sender().and_then(|events| {
@@ -106,7 +106,7 @@ impl SystemSide {
       let report = Arc::new(Report::default());
       startup::set_report(Arc::clone(&report));
       platform::spawn(events, init, report)
-        .inspect_err(|error| tracing::warn!(%error, "fil système indisponible"))
+        .inspect_err(|error| tracing::warn!(%error, "system thread unavailable"))
         .ok()
     });
     if host.is_some() {
@@ -131,7 +131,7 @@ impl SystemSide {
     }
   }
 
-  /// Aucun fil système : tests, ou instance secondaire.
+  /// No system thread: tests, or secondary instance.
   #[must_use]
   pub fn inactive() -> Self {
     Self {
@@ -156,7 +156,7 @@ impl SystemSide {
     self.host.as_ref().map(Host::report)
   }
 
-  /// La fermeture de la fenêtre doit la masquer au lieu de quitter.
+  /// Closing the window must hide it instead of quitting.
   #[must_use]
   pub fn hides_on_close(&self, tray_on_close: bool) -> bool {
     tray_on_close
@@ -166,26 +166,26 @@ impl SystemSide {
         .is_some_and(|report| report.tray_active.load(Ordering::Relaxed))
   }
 
-  /// Le fil système crée une zone de notification : une fenêtre cachée au lancement pourra y être rappelée.
+  /// The system thread creates a notification area: a window hidden at launch can be recalled from it.
   #[must_use]
   pub fn expects_tray(&self) -> bool {
     cfg!(any(windows, target_os = "linux")) && self.host.is_some()
   }
 
-  /// Bascule « Start with Windows » et remet la case du menu d'aplomb d'après le registre.
+  /// Toggles "Start with Windows" and sets the menu checkbox straight from the registry.
   pub fn toggle_autostart(&self) {
     if let Some(host) = &self.host {
       host.send(HostRequest::Autostart(autostart::toggle()));
     }
   }
 
-  /// Fenêtre principale connue : la session média peut s'ouvrir sous Windows.
+  /// Main window known: the media session can open on Windows.
   pub fn main_window_handle(&mut self, hwnd: u64) {
     self.hwnd = isize::try_from(hwnd).ok();
     self.media_wanted = None;
   }
 
-  /// Messages d'une commande du système, après déduplication.
+  /// Messages of a system command, after deduplication.
   pub fn messages_for(&mut self, command: Command, app: &App, now: Instant) -> Vec<Message> {
     if !self.dedup.accept(command, now) {
       return Vec::new();
@@ -197,7 +197,7 @@ impl SystemSide {
     )
   }
 
-  /// Pousse l'état courant au système. Rend l'adresse de la pochette à charger si le titre a changé.
+  /// Pushes the current state to the system. Returns the cover address to load if the track changed.
   pub fn sync(&mut self, app: &App) -> Option<String> {
     let wanted = app.settings.media_session;
     if let Some(host) = &self.host
@@ -236,9 +236,9 @@ impl SystemSide {
     self.push_discord(app, unix_ms);
   }
 
-  /// Renvoie l'activité Discord si elle a changé ; `true` si un message est parti vers la tâche Discord.
-  /// Seule la position réelle compte : un glissement de la barre (`SeekPreview`) ne la change pas. Pendant une
-  /// résolution ou une attente du flux, la position est figée : l'écart n'est mesuré qu'une fois la lecture repartie.
+  /// Sends the Discord activity again if it changed; `true` if a message left for the Discord task.
+  /// Only the real position counts: a seek bar drag (`SeekPreview`) does not change it. During a
+  /// resolution or a stream wait, the position is frozen: the gap is measured only once playback resumes.
   fn push_discord(&mut self, app: &App, unix_ms: i64) -> bool {
     let settings = &app.settings;
     let paused = bridge::discord_paused_label(app);
@@ -263,7 +263,7 @@ impl SystemSide {
           paused: paused.clone(),
         }),
     };
-    // Présence coupée, en pause ou sans minutage affiché, `start` n'est pas envoyé : il ne compte pas.
+    // Presence off, paused or without a shown timing: `start` is not sent, it does not count.
     let timed =
       key.enabled && paused.is_none() && key.track.is_some() && key.time != DiscordTime::Hidden;
     let position_ms = app.playback.position.as_secs_f64() * 1000.0;
@@ -303,7 +303,7 @@ impl SystemSide {
     true
   }
 
-  /// Nouveau titre : oublie l'ancienne pochette et rend l'adresse de la nouvelle.
+  /// New track: forgets the old cover and returns the address of the new one.
   fn follow_cover(&mut self, app: &App) -> Option<String> {
     let url = app
       .player
@@ -318,7 +318,7 @@ impl SystemSide {
     url
   }
 
-  /// Pochette chargée : enregistrée, puis envoyée avec le prochain état.
+  /// Cover loaded: saved, then sent with the next state.
   pub fn cover_loaded(&mut self, url: &str, decoded: &Decoded) {
     if self.cover.url.as_deref() != Some(url) {
       return;
@@ -326,7 +326,7 @@ impl SystemSide {
     self.cover.slot ^= 1;
     match write_cover(&cover_dir(), self.cover.slot, decoded) {
       Ok(path) => self.cover.file = Some(path),
-      Err(error) => tracing::warn!(%error, "pochette non enregistrée pour la session média"),
+      Err(error) => tracing::warn!(%error, "cover not saved for the media session"),
     }
   }
 
@@ -336,7 +336,7 @@ impl SystemSide {
     }
   }
 
-  /// Dernier état envoyé au système, pour les essais.
+  /// Last state sent to the system, for tests.
   #[must_use]
   pub fn cover_file(&self) -> Option<&Path> {
     self.cover.file.as_deref()
@@ -435,7 +435,7 @@ fn labels(app: &App) -> TrayLabels {
   }
 }
 
-/// Libellés du menu de la zone de notification dans la langue de l'interface.
+/// Notification area menu labels in the interface language.
 #[must_use]
 pub fn tray_labels(app: &App) -> TrayLabels {
   labels(app)
@@ -471,7 +471,7 @@ fn cover_dir() -> PathBuf {
   riff_core::paths::thumbnails_dir()
 }
 
-/// Écrit la pochette en PNG. Deux fichiers en alternance : le système peut encore lire le précédent.
+/// Writes the cover as PNG. Two files alternate: the system may still read the previous one.
 pub fn write_cover(dir: &Path, slot: u8, decoded: &Decoded) -> io::Result<PathBuf> {
   std::fs::create_dir_all(dir)?;
   let image = image::RgbaImage::from_raw(decoded.width, decoded.height, decoded.rgba.clone())
@@ -532,20 +532,20 @@ mod tests {
     assert!(!side.push_discord(&app, 1_000_000));
     assert!(
       !side.push_discord(&app, 1_001_000),
-      "position figée : moins de 2 s"
+      "position frozen: less than 2 s"
     );
     app.playback.position = std::time::Duration::from_secs(40);
     assert!(!side.push_discord(&app, 1_010_000), "lecture normale");
   }
 
-  /// Position telle que `Event::Position` la publie : un tick toutes les 250 ms, lue en retard entre deux ticks.
+  /// Position as `Event::Position` publishes it: a tick every 250 ms, read late between two ticks.
   fn at(app: &mut App, seconds: f64) {
     app.playback.position = std::time::Duration::from_secs_f64(seconds);
   }
 
   #[test]
   fn a_stale_position_is_not_taken_for_a_seek() {
-    // Début réel à 1000,9 s : la position lue a jusqu'à 250 ms de retard, l'arrondi des secondes donnait 1000 puis 1002.
+    // Real start at 1000.9 s: the position read is up to 250 ms late, rounding the seconds gave 1000 then 1002.
     let mut side = SystemSide::inactive();
     let mut app = playing_app();
     at(&mut app, 1000.05);
@@ -553,7 +553,7 @@ mod tests {
     at(&mut app, 1008.95);
     assert!(
       !side.push_discord(&app, 2_010_050),
-      "survol 200 ms après un tick"
+      "hover 200 ms after a tick"
     );
     at(&mut app, 1011.05);
     assert!(!side.push_discord(&app, 2_011_950), "tick suivant");
@@ -573,7 +573,7 @@ mod tests {
       );
     }
     at(&mut app, 90.0);
-    assert!(side.push_discord(&app, 1_010_250), "saut à vitesse 2");
+    assert!(side.push_discord(&app, 1_010_250), "jump at speed 2");
   }
 
   #[test]
@@ -602,17 +602,14 @@ mod tests {
       );
     }
     let shared = app.jam.as_mut().and_then(|jam| jam.shared.as_mut());
-    let shared = shared.expect("effets partagés");
+    let shared = shared.expect("shared effects");
     shared.sv = 2;
     shared.sound.speed = 1.0;
-    assert!(
-      side.push_discord(&app, 1_010_000),
-      "la vitesse du jam change"
-    );
+    assert!(side.push_discord(&app, 1_010_000), "the jam speed changes");
     assert!(!side.push_discord(&app, 1_010_000));
     app.jam = None;
     app.settings.sound.audio.speed = 1.5;
-    assert!(side.push_discord(&app, 1_010_000), "fin du jam");
+    assert!(side.push_discord(&app, 1_010_000), "end of the jam");
   }
 
   #[test]
@@ -627,10 +624,10 @@ mod tests {
         SoundField::Speed,
         1.0 + f32::from(step) * 0.05,
       )));
-      assert!(!side.push_discord(&app, 1_000_000), "pas {step}");
+      assert!(!side.push_discord(&app, 1_000_000), "step {step}");
     }
     app.update(Message::AudioPrefs(AudioMessage::Commit));
-    assert!(side.push_discord(&app, 1_000_000), "relâché à vitesse 2");
+    assert!(side.push_discord(&app, 1_000_000), "released at speed 2");
     assert!(!side.push_discord(&app, 1_000_000));
   }
 
@@ -659,12 +656,12 @@ mod tests {
     let mut app = playing_app();
     assert!(side.push_discord(&app, 1_000_000));
     app.settings.sound.audio.speed = 2.0;
-    assert!(side.push_discord(&app, 1_000_000), "vitesse 2");
+    assert!(side.push_discord(&app, 1_000_000), "speed 2");
     assert!(!side.push_discord(&app, 1_000_000));
     app.settings.sound.audio.speed = 2.0004;
-    assert!(!side.push_discord(&app, 1_000_000), "sous le millième");
+    assert!(!side.push_discord(&app, 1_000_000), "below the thousandth");
     app.settings.sound.audio.speed = 0.82;
-    assert!(side.push_discord(&app, 1_000_000), "vitesse 0,82");
+    assert!(side.push_discord(&app, 1_000_000), "speed 0.82");
   }
 
   #[test]
@@ -680,7 +677,7 @@ mod tests {
       );
     }
     app.playback.buffering = false;
-    assert!(side.push_discord(&app, 1_005_250), "minutage recalé");
+    assert!(side.push_discord(&app, 1_005_250), "timing realigned");
     at(&mut app, 30.25);
     assert!(!side.push_discord(&app, 1_005_500));
   }
@@ -695,13 +692,13 @@ mod tests {
     app.playback.is_playing = false;
     app.player.loading = true;
     at(&mut app, 0.0);
-    assert!(side.push_discord(&app, 1_000_000), "nouveau titre");
+    assert!(side.push_discord(&app, 1_000_000), "new track");
     assert!(!side.push_discord(&app, 1_001_000));
     app.player.loading = false;
     app.playback.is_playing = true;
     assert!(
       !side.push_discord(&app, 1_001_500),
-      "chargé en moins de 2 s"
+      "loaded in less than 2 s"
     );
   }
 
@@ -724,7 +721,7 @@ mod tests {
     app.playback.is_playing = false;
     assert!(side.push_discord(&app, 1_000_000));
     app.i18n = Arc::new(I18n::load("fr", Path::new("absent")));
-    assert!(side.push_discord(&app, 1_000_000), "« En pause »");
+    assert!(side.push_discord(&app, 1_000_000), "\"Paused\" label");
     assert!(!side.push_discord(&app, 1_000_000));
   }
 
@@ -737,13 +734,13 @@ mod tests {
     let _ = app.update(Message::Player(PlayerMessage::SeekPreview(120.0)));
     assert!(
       !side.push_discord(&app, 1_000_000),
-      "aperçu : position inchangée"
+      "preview: position unchanged"
     );
     let _ = app.update(Message::Player(PlayerMessage::SeekRelease));
     assert_eq!(app.playback.position, std::time::Duration::from_secs(120));
     assert!(side.push_discord(&app, 1_000_000));
     app.playback.position = std::time::Duration::from_secs(118);
-    assert!(side.push_discord(&app, 1_000_000), "2 s en arrière");
+    assert!(side.push_discord(&app, 1_000_000), "2 s back");
   }
 
   #[test]
@@ -752,14 +749,11 @@ mod tests {
     let mut app = playing_app();
     assert!(side.push_discord(&app, 1_000_000));
     app.playback.is_playing = false;
-    assert!(side.push_discord(&app, 1_005_000), "effacée en pause");
+    assert!(side.push_discord(&app, 1_005_000), "cleared when paused");
     assert!(!side.push_discord(&app, 1_100_000));
     app.settings.discord_paused = true;
     assert!(side.push_discord(&app, 1_100_000), "carte en pause");
-    assert!(
-      !side.push_discord(&app, 1_200_000),
-      "aucun minutage en pause"
-    );
+    assert!(!side.push_discord(&app, 1_200_000), "no timing when paused");
     app.playback.is_playing = true;
     assert!(side.push_discord(&app, 1_200_000), "reprise");
   }

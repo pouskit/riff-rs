@@ -23,7 +23,7 @@ fn pool_put(core: &Core, key: String, pool: &[Value]) {
   }
 }
 
-// Filtre les compilations ("3 hours", "playlist of") et dédoublonne par id puis par titre/artiste normalisés.
+// Filters compilations ("3 hours", "playlist of") and deduplicates by id then by normalized title/artist.
 fn clean_search_results(tracks: Vec<Value>) -> Vec<Value> {
   static RE_HOURS: OnceLock<Regex> = OnceLock::new();
   static RE_COMPIL: OnceLock<Regex> = OnceLock::new();
@@ -67,8 +67,8 @@ fn clean_search_results(tracks: Vec<Value>) -> Vec<Value> {
     .collect()
 }
 
-// Repli Deezer puis iTunes quand YouTube ne renvoie rien (métadonnées seules, pas de lecture directe).
-// Rend aussi « une réponse HTTP est arrivée de Deezer ou d'iTunes » (faux = échec de transport partout).
+// Deezer then iTunes fallback when YouTube returns nothing (metadata only, no direct playback).
+// Also returns "an HTTP response arrived from Deezer or iTunes" (false = transport failure everywhere).
 async fn fetch_metadata_search_fallback_reached(
   core: &Core,
   query: &str,
@@ -194,7 +194,7 @@ async fn fetch_metadata_search_fallback_reached(
   (Vec::new(), dz_reached || it_reached)
 }
 
-// Recherche YouTube Music (WEB_REMIX, filtre "Songs"). `use_fallback` : recherche YouTube directe si la requête échoue.
+// YouTube Music search (WEB_REMIX, "Songs" filter). `use_fallback`: direct YouTube search if the query fails.
 pub async fn ytmusic_search(
   core: &Core,
   query: &str,
@@ -248,7 +248,7 @@ pub async fn ytmusic_search(
     .collect()
 }
 
-// Rend le pool et « une réponse HTTP est arrivée au dernier maillon » (faux : pool vide à cause du réseau).
+// Returns the pool and "an HTTP response arrived at the last link" (false: empty pool because of the network).
 async fn build_pool(core: &Core, platform: &str, q: &str) -> (Vec<Value>, bool) {
   let client = &core.net.http_client;
   let mut reached = true;

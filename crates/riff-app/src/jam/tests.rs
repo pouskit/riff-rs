@@ -1,4 +1,4 @@
-//! Tests de session : transport en mémoire, aucun réseau, délais raccourcis par `HostConfig` et `ClientConfig`.
+//! Session tests: in-memory transport, no network, delays shortened by `HostConfig` and `ClientConfig`.
 
 use super::memory::Hub;
 use super::protocol::*;
@@ -11,7 +11,7 @@ use tokio::sync::mpsc::UnboundedReceiver;
 use tokio::task::JoinHandle;
 
 const WAIT: Duration = Duration::from_secs(5);
-/// Grâce de l'hôte seul dans les tests ; les attentes de non-fin valent trois fois cette durée.
+/// Host-alone grace in tests; the non-end waits last three times this duration.
 const ALONE: Duration = Duration::from_millis(300);
 
 fn host_config() -> HostConfig {
@@ -54,7 +54,7 @@ impl Peer {
       .expect("event channel open")
   }
 
-  /// Jette les événements jusqu'à celui que `pick` retient.
+  /// Discards the events until the one `pick` selects.
   async fn until<T>(&mut self, mut pick: impl FnMut(&JamEvent) -> Option<T>) -> T {
     loop {
       let event = self.next().await;
@@ -140,7 +140,7 @@ fn wire(id: &str) -> WireTrack {
   WireTrack {
     platform: "youtube".to_string(),
     id: Some(id.to_string()),
-    title: Some(format!("Titre {id}")),
+    title: Some(format!("Track {id}")),
     ..WireTrack::default()
   }
 }
@@ -188,7 +188,7 @@ fn playback(playing: bool) -> PlaybackState {
   }
 }
 
-/// Invité brut : parle le protocole à la main.
+/// Raw guest: speaks the protocol by hand.
 struct Raw {
   link: Link,
 }
@@ -230,7 +230,7 @@ impl Raw {
       .await;
   }
 
-  /// Prochain message, `None` à la fermeture du lien.
+  /// Next message, `None` when the link closes.
   async fn read(&mut self) -> Option<HostMsg> {
     let frame = tokio::time::timeout(WAIT, protocol::read_frame(&mut self.link.reader, MAX_FRAME))
       .await
@@ -268,7 +268,7 @@ fn every_message_survives_a_json_round_trip() {
     },
     Participant {
       id: 1,
-      name: "Invité".into(),
+      name: "Guest".into(),
       host: false,
     },
   ];
@@ -350,14 +350,14 @@ fn every_message_survives_a_json_round_trip() {
     HostMsg::Notice(Notice {
       kind: NoticeKind::Added,
       by: 1,
-      name: "Invité".into(),
-      title: Some("Titre".into()),
+      name: "Guest".into(),
+      title: Some("Track".into()),
       count: None,
     }),
     HostMsg::Notice(Notice {
       kind: NoticeKind::Added,
       by: 1,
-      name: "Invité".into(),
+      name: "Guest".into(),
       title: None,
       count: Some(3),
     }),
@@ -447,7 +447,7 @@ fn a_state_without_sound_reads_as_no_effect() {
       assert_eq!(state.sound.sound, JamSound::default());
       assert!((state.sound.sound.rate() - 1.0).abs() < f64::EPSILON);
     }
-    other => panic!("playback attendu, reçu {other:?}"),
+    other => panic!("expected playback, got {other:?}"),
   }
 }
 
@@ -498,7 +498,7 @@ fn the_rate_is_the_engine_speed_factor_never_speed_times_speed_pitch() {
     }),
     2.0
   ));
-  // `speed_pitch` change aussi la vitesse, `speed` est alors ignoré.
+  // `speed_pitch` also changes the speed, `speed` is then ignored.
   assert!(close(
     rate(JamSound {
       speed: 2.0,
@@ -507,7 +507,7 @@ fn the_rate_is_the_engine_speed_factor_never_speed_times_speed_pitch() {
     }),
     0.82
   ));
-  // Une hauteur de +12 demi-tons double la vitesse de défilement.
+  // A +12 semitone pitch doubles the scrolling speed.
   assert!(close(
     rate(JamSound {
       pitch: 12.0,
@@ -524,7 +524,7 @@ async fn frames_are_bounded_and_checked() {
     protocol::read_frame(&mut empty, 100).await,
     Err(FrameError::Empty)
   ));
-  // Seul l'en-tête est présent : une lecture du corps échouerait en `Truncated`.
+  // Only the header is present: a body read would fail with `Truncated`.
   let mut huge: &[u8] = &101u32.to_be_bytes();
   assert!(matches!(
     protocol::read_frame(&mut huge, 100).await,
@@ -644,7 +644,7 @@ fn received_tracks_are_sanitized() {
   );
   let nothing = WireTrack {
     platform: "youtube".to_string(),
-    artist: Some("Seul".to_string()),
+    artist: Some("Solo".to_string()),
     ..WireTrack::default()
   };
   assert!(nothing.sanitized().is_none());
@@ -820,7 +820,7 @@ async fn a_guest_with_the_right_room_gets_the_cached_state() {
     state: Box::new(playback(true)),
     at: Instant::now(),
   });
-  // Le premier invité a reçu les deux états : la tâche de l'hôte les a en cache.
+  // The first guest received both states: the host task has them cached.
   first
     .until(|event| matches!(event, JamEvent::Playback { .. }).then_some(()))
     .await;
@@ -961,7 +961,7 @@ async fn an_unknown_message_after_admission_is_ignored() {
   raw.write(&ClientMsg::Ping { t0: 3 }).await;
   match raw.read().await {
     Some(HostMsg::Pong { t0, .. }) => assert_eq!(t0, 3),
-    other => panic!("pong attendu, reçu {other:?}"),
+    other => panic!("expected pong, got {other:?}"),
   }
 }
 
@@ -1025,7 +1025,10 @@ async fn a_guest_command_reaches_the_host_and_state_reaches_every_guest() {
     assert!(!state.playing);
     assert_eq!(state.pos_ms, 10_000);
     let gap = anchor.max(at) - anchor.min(at);
-    assert!(gap < Duration::from_millis(250), "ancre décalée de {gap:?}");
+    assert!(
+      gap < Duration::from_millis(250),
+      "anchor shifted by {gap:?}"
+    );
   }
 
   host.send(JamOut::Reject {
@@ -1112,7 +1115,7 @@ async fn the_host_ending_the_jam_ends_every_guest_without_reconnecting() {
           assert_eq!(cause, EndCause::HostEnded);
           break;
         }
-        JamEvent::Reconnecting { .. } => panic!("pas de reconnexion après `end`"),
+        JamEvent::Reconnecting { .. } => panic!("no reconnection after `end`"),
         _ => {}
       }
     }
@@ -1132,7 +1135,7 @@ fn alone_config() -> HostConfig {
   }
 }
 
-/// Vrai si le pair reçoit `Ended` avant `within`.
+/// True if the peer receives `Ended` before `within`.
 async fn ends_within(peer: &mut Peer, within: Duration) -> Option<EndCause> {
   tokio::time::timeout(within, peer.ended()).await.ok()
 }
@@ -1147,7 +1150,7 @@ async fn the_host_ends_the_jam_once_its_last_guest_left_for_the_grace() {
   let left = Instant::now();
   alice.send(JamOut::Stop);
   assert_eq!(host.ended().await, EndCause::Alone);
-  assert!(left.elapsed() >= ALONE, "pas de fin avant la grâce");
+  assert!(left.elapsed() >= ALONE, "no end before the grace");
   assert!(
     tokio::time::timeout(WAIT, host.task)
       .await
@@ -1218,7 +1221,10 @@ async fn an_arrival_before_the_deadline_cancels_the_countdown() {
   let left = Instant::now();
   bob.send(JamOut::Stop);
   assert_eq!(host.ended().await, EndCause::Alone);
-  assert!(left.elapsed() >= ALONE, "la grâce repart du dernier départ");
+  assert!(
+    left.elapsed() >= ALONE,
+    "the grace restarts from the last departure"
+  );
 }
 
 #[tokio::test]
@@ -1286,7 +1292,7 @@ async fn a_guest_over_the_frame_rate_is_cut() {
   for _ in 0..=MAX_FRAMES_PER_SEC + 10 {
     raw.write(&ClientMsg::Ping { t0: 1 }).await;
   }
-  // Les `pong` arrivent, puis le lien se ferme.
+  // The `pong` arrive, then the link closes.
   while raw.read().await.is_some() {}
   host
     .until(|event| match event {
@@ -1304,12 +1310,12 @@ async fn ping_is_answered_by_pong_and_pong_makes_no_event() {
   raw.write(&ClientMsg::Ping { t0: 41 }).await;
   match raw.read().await {
     Some(HostMsg::Pong { t0, .. }) => assert_eq!(t0, 41),
-    other => panic!("pong attendu, reçu {other:?}"),
+    other => panic!("expected pong, got {other:?}"),
   }
 
   let mut alice = guest(&hub, &ticket, "Alice");
   alice.joined().await;
-  // Plusieurs `ping` partent pendant ce délai ; les `pong` ne produisent aucun événement.
+  // Several `ping` leave during this delay; the `pong` produce no event.
   tokio::time::sleep(Duration::from_millis(300)).await;
   assert!(alice.events.try_recv().is_err());
 }
@@ -1329,13 +1335,13 @@ fn the_clock_keeps_the_offset_of_the_smallest_round_trip() {
   // t0 = 1000, t2 = 1100 : rtt 100 ; t1 = 1550 : offset = 1550 - (1000 + 50) = 500.
   clock.add(1000, 1550, 1100);
   assert_eq!(clock.offset(), Some(500));
-  // rtt 20, offset 480 : plus précis.
+  // rtt 20, offset 480: more precise.
   clock.add(2000, 2490, 2020);
   assert_eq!(clock.offset(), Some(480));
-  // rtt plus grand : ne remplace pas.
+  // Larger rtt: does not replace.
   clock.add(3000, 3700, 3400);
   assert_eq!(clock.offset(), Some(480));
-  // t2 < t0 : ignoré.
+  // t2 < t0: ignored.
   clock.add(5000, 0, 4000);
   assert_eq!(clock.offset(), Some(480));
 }
@@ -1359,7 +1365,7 @@ fn the_clock_keeps_eight_samples() {
   for index in 1..=8 {
     clock.add(index * 100, index * 100 + 50, index * 100 + 50);
   }
-  // L'échantillon le plus précis est sorti de la fenêtre.
+  // The most precise sample left the window.
   assert_eq!(clock.offset(), Some(25));
 }
 
@@ -1367,17 +1373,17 @@ fn the_clock_keeps_eight_samples() {
 fn host_time_maps_to_a_local_instant_with_either_offset_sign() {
   let epoch = Instant::now();
   let now = epoch + Duration::from_secs(60);
-  // L'hôte est en avance de 500 ms : 2 000 ms chez l'hôte = 1 500 ms chez l'invité.
+  // The host is 500 ms ahead: 2 000 ms on the host = 1 500 ms on the guest.
   assert_eq!(
     sync::host_to_local(2_000, 500, epoch, now),
     epoch + Duration::from_millis(1_500)
   );
-  // L'hôte est en retard de 500 ms.
+  // The host is 500 ms behind.
   assert_eq!(
     sync::host_to_local(2_000, -500, epoch, now),
     epoch + Duration::from_millis(2_500)
   );
-  // Avant l'origine de l'invité : repli sur `now`.
+  // Before the guest's origin: falls back to `now`.
   assert_eq!(sync::host_to_local(100, 500, epoch, now), now);
 }
 
@@ -1404,7 +1410,7 @@ fn the_expected_position_follows_the_anchor_and_is_clamped() {
     ),
     Duration::from_secs(11)
   );
-  // Ancre dans le futur : la position n'a pas encore atteint `pos_ms`.
+  // Anchor in the future: the position has not yet reached `pos_ms`.
   assert_eq!(
     sync::expected_position(10_000, now, true, anchor, None, 1.0),
     Duration::from_secs(8)
@@ -1438,7 +1444,7 @@ fn the_expected_position_runs_at_the_engine_rate() {
     ),
     Duration::from_secs(25)
   );
-  // Ancre dans le futur : le retrait se fait aussi à la vitesse du moteur.
+  // Anchor in the future: the withdrawal also happens at the engine speed.
   assert_eq!(
     sync::expected_position(10_000, now, true, anchor, None, 2.0),
     Duration::from_secs(0)
@@ -1514,7 +1520,7 @@ fn the_host_position_extrapolates_at_the_engine_rate() {
     sync::host_position(position, at(500), true, now, 2.0),
     Duration::from_secs(31)
   );
-  // Au plus 1 s d'extrapolation, multiplié par le facteur.
+  // At most 1 s of extrapolation, multiplied by the factor.
   assert_eq!(
     sync::host_position(position, at(5_000), true, now, 2.0),
     Duration::from_secs(32)
@@ -1552,9 +1558,9 @@ async fn host_states_are_coalesced_and_notices_are_budgeted() {
         }
       }
       Some(HostMsg::Notice(_)) => notices += 1,
-      other => assert!(other.is_some(), "lien fermé avant le dernier état"),
+      other => assert!(other.is_some(), "link closed before the last state"),
     }
   }
-  assert!(states < 40, "{states} trames pour 40 états");
+  assert!(states < 40, "{states} frames for 40 states");
   assert!(notices <= MAX_NOTICES_PER_SEC, "{notices} notices");
 }

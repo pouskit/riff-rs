@@ -1,19 +1,19 @@
-//! Raccourcis du Menu Démarrer et du Bureau (`launcher.js`). Windows : `.lnk`. Linux : fichier `.desktop`. macOS : non pris en charge.
-//! Le nom diffère de l'original (`Riff.lnk`) tant que le vrai Riff peut coexister : `Riff (natif)`.
+//! Start Menu and Desktop shortcuts (`launcher.js`). Windows: `.lnk`. Linux: `.desktop` file. macOS: not supported.
+//! The name differs from the original (`Riff.lnk`) while the real Riff can coexist: `Riff (natif)`.
 
 use serde::Serialize;
 use std::path::{Path, PathBuf};
 
-/// Nom des raccourcis, sans extension.
+/// Shortcut name, without extension.
 pub const NAME: &str = "Riff (natif)";
-/// Identité de la barre des tâches. Différente de celle du vrai Riff (`io.github.rootscripts.riff`) : les deux
-/// applications ne se regroupent pas.
+/// Taskbar identity. Different from the real Riff one (`io.github.rootscripts.riff`): the two
+/// applications do not group together.
 pub const APP_ID: &str = "io.github.rootscripts.riff.native";
 const COMMENT: &str = "Riff - music player";
 #[cfg(target_os = "linux")]
 const ICON_PNG: &[u8] = include_bytes!("../../assets/icon-512.png");
 
-/// État du lanceur, au format de `launcher-info` de l'original.
+/// Launcher state, in the format of the original's `launcher-info`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Info {
@@ -23,17 +23,17 @@ pub struct Info {
   pub reason: String,
 }
 
-/// Dossiers d'écriture. Les essais passent des dossiers temporaires ; l'application passe [`system_dirs`].
+/// Write folders. Tests pass temporary folders; the application passes [`system_dirs`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Dirs {
-  /// Windows : programmes du Menu Démarrer. Linux : `~/.local/share/applications`.
+  /// Windows: Start Menu programs. Linux: `~/.local/share/applications`.
   pub menu: PathBuf,
   pub desktop: Option<PathBuf>,
-  /// Linux : dossier des icônes (`~/.local/share/icons`).
+  /// Linux: icons folder (`~/.local/share/icons`).
   pub icons: Option<PathBuf>,
 }
 
-/// Dossiers réels de l'utilisateur. `None` : pas de lanceur sur ce système.
+/// The user's real folders. `None`: no launcher on this system.
 #[must_use]
 pub fn system_dirs() -> Option<Dirs> {
   if cfg!(windows) {
@@ -66,7 +66,7 @@ fn menu_entry(dirs: &Dirs) -> PathBuf {
   }
 }
 
-/// Le lanceur peut-il s'installer, et l'est-il déjà. Rien n'est écrit.
+/// Can the launcher be installed, and is it already. Nothing is written.
 #[must_use]
 pub fn info_for(dirs: Option<&Dirs>) -> Info {
   let platform = if cfg!(windows) {
@@ -97,7 +97,7 @@ pub fn info() -> Info {
   info_for(system_dirs().as_ref())
 }
 
-/// Écrit les raccourcis de l'exécutable `exe`. Rend le chemin à montrer à l'utilisateur.
+/// Writes the shortcuts of the `exe` executable. Returns the path to show the user.
 pub fn install_into(dirs: &Dirs, exe: &Path) -> Result<PathBuf, String> {
   std::fs::create_dir_all(&dirs.menu).map_err(|error| error.to_string())?;
   let entry = menu_entry(dirs);
@@ -112,7 +112,7 @@ pub fn install_into(dirs: &Dirs, exe: &Path) -> Result<PathBuf, String> {
   Ok(shown)
 }
 
-/// Installe dans le vrai Menu Démarrer et sur le Bureau. N'est appelé que par un clic de l'utilisateur.
+/// Installs into the real Start Menu and on the Desktop. Called only by a user click.
 pub fn install() -> Result<PathBuf, String> {
   let dirs = system_dirs().ok_or("Cannot install launcher on this system")?;
   let exe = std::env::current_exe().map_err(|error| error.to_string())?;
@@ -144,8 +144,8 @@ fn write_entry(_path: &Path, _exe: &Path, _dirs: &Dirs) -> Result<(), String> {
   Err("Cannot install launcher on this system".into())
 }
 
-/// Contenu d'un fichier `.desktop` (spécification freedesktop). Le chemin est mis entre guillemets avec ses
-/// caractères spéciaux protégés ; `%F` reçoit les fichiers ouverts depuis le gestionnaire.
+/// Content of a `.desktop` file (freedesktop specification). The path is quoted with its
+/// special characters escaped; `%F` receives the files opened from the file manager.
 #[must_use]
 pub fn desktop_entry(exe: &Path, icon: &str) -> String {
   let quoted: String = exe

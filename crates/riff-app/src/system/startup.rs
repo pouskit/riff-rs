@@ -1,4 +1,4 @@
-//! Démarrage : instance unique, seconde instance, canal local partagé avec le reste de l'application.
+//! Startup: single instance, second instance, local channel shared with the rest of the application.
 
 use super::SystemEvent;
 use super::channel::{self, Claim, Server};
@@ -16,16 +16,16 @@ static REPORT: OnceLock<Arc<Report>> = OnceLock::new();
 static SECONDARY: AtomicBool = AtomicBool::new(false);
 static RECEIVER: Mutex<Option<mpsc::UnboundedReceiver<SystemEvent>>> = Mutex::new(None);
 
-/// Suite du démarrage.
+/// Continuation of the startup.
 #[derive(Debug, PartialEq, Eq)]
 pub enum Outcome {
-  /// Lancer l'application.
+  /// Launch the application.
   Run,
-  /// Quitter avec ce code : la fenêtre d'une autre instance a été montrée, ou l'essai a échoué.
+  /// Exit with this code: another instance's window was shown, or the test failed.
   Exit(i32),
 }
 
-/// Runtime du canal local et des tâches système : un seul fil, l'activité est faible.
+/// Runtime of the local channel and system tasks: a single thread, the activity is low.
 pub fn runtime() -> &'static tokio::runtime::Runtime {
   RUNTIME.get_or_init(|| {
     tokio::runtime::Builder::new_multi_thread()
@@ -33,51 +33,51 @@ pub fn runtime() -> &'static tokio::runtime::Runtime {
       .thread_name("riff-system")
       .enable_all()
       .build()
-      .expect("runtime du canal local")
+      .expect("local channel runtime")
   })
 }
 
-/// Émetteur des événements système, une fois [`acquire`] appelé.
+/// Sender of system events, once [`acquire`] is called.
 pub fn sender() -> Option<mpsc::UnboundedSender<SystemEvent>> {
   SENDER.get().cloned()
 }
 
-/// Récepteur des événements système, remis une seule fois à l'abonnement d'`iced`.
+/// Receiver of system events, handed over only once to the `iced` subscription.
 pub fn take_events() -> Option<mpsc::UnboundedReceiver<SystemEvent>> {
   RECEIVER.lock().ok()?.take()
 }
 
-/// État du fil système, lisible par la page des réglages.
+/// System thread state, readable by the settings page.
 pub fn report() -> Option<Arc<Report>> {
   REPORT.get().cloned()
 }
 
-/// Enregistre l'état du fil système (une seule fois).
+/// Records the system thread state (once only).
 pub fn set_report(report: Arc<Report>) {
   let _ = REPORT.set(report);
 }
 
-/// Seconde instance du mode multi-instance : elle ne sert pas le canal local.
+/// Second instance of the multi-instance mode: it does not serve the local channel.
 #[must_use]
 pub fn secondary() -> bool {
   SECONDARY.load(Ordering::Relaxed)
 }
 
-/// Cette instance sert le canal local.
+/// This instance serves the local channel.
 #[must_use]
 pub fn serving() -> bool {
   SERVER.get().is_some()
 }
 
-/// Publie l'état des paroles aux clients `riff lyrics`. Sans effet si cette instance ne sert pas le canal.
+/// Publishes the lyrics state to `riff lyrics` clients. No effect if this instance does not serve the channel.
 pub fn publish_lyrics(state: LyricsState) {
   if let Some(server) = SERVER.get() {
     server.publish(state);
   }
 }
 
-/// Arguments qui désignent des fichiers : tout ce qui ne commence pas par un tiret, en chemins absolus.
-/// La seconde instance part d'un autre dossier courant, d'où le chemin absolu.
+/// Arguments that designate files: anything not starting with a dash, as absolute paths.
+/// The second instance starts from another working folder, hence the absolute path.
 #[must_use]
 pub fn files_from_args(args: &[String], cwd: &Path) -> Vec<PathBuf> {
   args
@@ -94,7 +94,7 @@ pub fn files_from_args(args: &[String], cwd: &Path) -> Vec<PathBuf> {
     .collect()
 }
 
-/// `multiInstance` de `startup.json` : faux par défaut.
+/// `multiInstance` of `startup.json`: false by default.
 pub fn multi_instance() -> bool {
   riff_core::config::read_startup_config()
     .get("multiInstance")
@@ -102,7 +102,7 @@ pub fn multi_instance() -> bool {
     == Some(true)
 }
 
-/// Prend le canal local. Seconde instance : demande à la première de se montrer puis rend [`Outcome::Exit`].
+/// Takes the local channel. Second instance: asks the first to show itself, then returns [`Outcome::Exit`].
 pub fn acquire(args: &[String]) -> Outcome {
   let label = channel::channel_name();
   let (shows, mut show_events) = mpsc::unbounded_channel();
@@ -125,8 +125,8 @@ pub fn acquire(args: &[String]) -> Outcome {
       let _ = SERVER.set(server);
       Outcome::Run
     }
-    // Lancement de session alors qu'une instance tourne déjà : rien à montrer, la fenêtre ne doit pas surgir.
-    // Avant le mode multi-instance : une seconde instance n'a pas de zone de notification et s'afficherait.
+    // Session launch while an instance is already running: nothing to show, the window must not pop up.
+    // Before the multi-instance mode: a second instance has no notification area and would show itself.
     Ok(Claim::Existing) if super::autostart::is_tray_launch(args) => Outcome::Exit(0),
     Ok(Claim::Existing) if multi_instance() => {
       SECONDARY.store(true, Ordering::Relaxed);
@@ -142,24 +142,24 @@ pub fn acquire(args: &[String]) -> Outcome {
       match runtime().block_on(channel::notify_show(&label, files)) {
         Ok(()) => Outcome::Exit(0),
         Err(error) => {
-          tracing::error!(%error, "une autre instance de Riff répond mal sur le canal local");
+          tracing::error!(%error, "another Riff instance answers badly on the local channel");
           Outcome::Exit(1)
         }
       }
     }
     Err(error) => {
-      // Pas de canal : l'application démarre quand même, sans instance unique ni `riff lyrics`.
-      tracing::warn!(%error, "canal local indisponible");
+      // No channel: the application starts anyway, without single instance or `riff lyrics`.
+      tracing::warn!(%error, "local channel unavailable");
       Outcome::Run
     }
   }
 }
 
-/// Mode multi-instance : un dossier de données par processus, comme `userData-instance-<pid>` de l'original.
+/// Multi-instance mode: one data folder per process, like `userData-instance-<pid>` in the original.
 fn separate_data_dir() {
   let mut dir = riff_core::paths::resolve_data_dir().into_os_string();
   dir.push(format!("-instance-{}", std::process::id()));
-  // SAFETY: appelé au début de `main`, avant l'application ; les fils du runtime système sont au repos.
+  // SAFETY: called at the start of `main`, before the application; the system runtime threads are idle.
   unsafe { std::env::set_var("RIFF_DATA_DIR", dir) };
 }
 

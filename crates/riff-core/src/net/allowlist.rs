@@ -1,64 +1,64 @@
-//! Hôtes autorisés du profil `Service`. Motifs : nom exact, ou `*.domaine` (sous-domaines seulement, pas le domaine nu).
+//! Hosts allowed for the `Service` profile. Patterns: exact name, or `*.domain` (subdomains only, not the bare domain).
 
 const SERVICE_HOSTS: &[&str] = &[
-  // YouTube : recherche et lecture innertube, playlists, pages de repli.
+  // YouTube: innertube search and playback, playlists, fallback pages.
   "www.youtube.com",
   "youtube.com",
   "m.youtube.com",
   "music.youtube.com",
-  // Lien court YouTube, résolu pendant un import.
+  // YouTube short link, resolved during an import.
   "youtu.be",
-  // Flux audio de YouTube (audio-proxy, vérification de flux).
+  // YouTube audio streams (audio-proxy, stream check).
   "*.googlevideo.com",
-  // Miniatures YouTube (`i.ytimg.com`, `i9.ytimg.com`...) ; aussi joignables par `PublicImage`.
+  // YouTube thumbnails (`i.ytimg.com`, `i9.ytimg.com`...); also reachable by `PublicImage`.
   "*.ytimg.com",
-  // Deezer : recherche, artistes, albums, import de playlists.
+  // Deezer: search, artists, albums, playlist import.
   "api.deezer.com",
-  // Pages Deezer : cible des liens courts et des imports.
+  // Deezer pages: target of short links and imports.
   "deezer.com",
   "www.deezer.com",
-  // Lien court Deezer, résolu pendant un import.
+  // Deezer short link, resolved during an import.
   "link.deezer.com",
-  // Pochettes Deezer (`cdn-images.dzcdn.net`, `e-cdns-images.dzcdn.net`) ; aussi joignables par `PublicImage`.
+  // Deezer covers (`cdn-images.dzcdn.net`, `e-cdns-images.dzcdn.net`); also reachable by `PublicImage`.
   "*.dzcdn.net",
-  // iTunes : recherche, classements, repli de pochette et d'album.
+  // iTunes: search, charts, cover and album fallback.
   "itunes.apple.com",
-  // Apple Music : import de playlists.
+  // Apple Music: playlist import.
   "music.apple.com",
-  // Pochettes iTunes (`is1-ssl.mzstatic.com`...) ; aussi joignables par `PublicImage`.
+  // iTunes covers (`is1-ssl.mzstatic.com`...); also reachable by `PublicImage`.
   "*.mzstatic.com",
-  // SoundCloud : pages publiques, client_id, API, import, résolution de flux.
+  // SoundCloud: public pages, client_id, API, import, stream resolution.
   "soundcloud.com",
   "www.soundcloud.com",
   "m.soundcloud.com",
   "api.soundcloud.com",
   "api-v2.soundcloud.com",
-  // Lien court SoundCloud, résolu pendant un import.
+  // SoundCloud short link, resolved during an import.
   "on.soundcloud.com",
   "soundcloud.app.goo.gl",
-  // SoundCloud : flux audio (`playback.media-streaming.soundcloud.cloud`, constaté le 2026-11-02).
+  // SoundCloud: audio streams (`playback.media-streaming.soundcloud.cloud`, observed on 2026-11-02).
   "*.soundcloud.cloud",
-  // SoundCloud : scripts (`a-v2`) et CDN média.
+  // SoundCloud: scripts (`a-v2`) and media CDN.
   "*.sndcdn.com",
   // Spotify : API officielle (connexion utilisateur).
   "api.spotify.com",
-  // Spotify : jeton OAuth et page d'autorisation.
+  // Spotify: OAuth token and authorization page.
   "accounts.spotify.com",
-  // Spotify : page intégrée pour les imports publics.
+  // Spotify: embedded page for public imports.
   "open.spotify.com",
-  // Spotify : API Pathfinder pour les imports publics.
+  // Spotify: Pathfinder API for public imports.
   "api-partner.spotify.com",
-  // Google : API YouTube Data et jetons de la connexion, seulement avec un identifiant client.
+  // Google: YouTube Data API and login tokens, only with a client ID.
   "www.googleapis.com",
   "oauth2.googleapis.com",
-  // Google : page d'autorisation, ouverte dans le navigateur.
+  // Google: authorization page, opened in the browser.
   "accounts.google.com",
   // Last.fm : API (biographie, auditeurs, scrobble).
   "ws.audioscrobbler.com",
-  // Last.fm : page d'autorisation.
+  // Last.fm: authorization page.
   "www.last.fm",
   "last.fm",
-  // Wikipédia : biographie d'artiste de repli.
+  // Wikipedia: fallback artist biography.
   "en.wikipedia.org",
   "ru.wikipedia.org",
   // Paroles.
@@ -67,23 +67,23 @@ const SERVICE_HOSTS: &[&str] = &[
   "lyrics.kugou.com",
   "music.163.com",
   "apic-desktop.musixmatch.com",
-  // Yandex Music : import de playlists.
+  // Yandex Music: playlist import.
   "api.music.yandex.net",
-  // Traduction, seulement si l'utilisateur l'active. Reçoit les paroles et textes à traduire.
+  // Translation, only if the user enables it. Receives the lyrics and texts to translate.
   "translate.googleapis.com",
   "api.deepl.com",
   "api-free.deepl.com",
-  // Icônes de marque de l'UI, mises en cache disque. Reçoit seulement le nom de la marque.
+  // UI brand icons, cached on disk. Receives only the brand name.
   "cdn.simpleicons.org",
-  // Téléchargement de yt-dlp et ffmpeg (voir `TOOL_ORIGINS`).
+  // yt-dlp and ffmpeg download (see `TOOL_ORIGINS`).
   "github.com",
   "objects.githubusercontent.com",
   "release-assets.githubusercontent.com",
-  // Vérification de mise à jour de riff-rs, sur demande. Ne sert pas à ouvrir des URL (`os::is_allowed_external_url`).
+  // riff-rs update check, on request. Not used to open URLs (`os::is_allowed_external_url`).
   "api.github.com",
 ];
 
-// `release-assets` : cible réelle des releases GitHub, constatée le 2026-11-02 sur yt-dlp.
+// `release-assets`: actual target of GitHub releases, observed on 2026-11-02 for yt-dlp.
 const TOOL_ORIGINS: &[&str] = &[
   "github.com",
   "objects.githubusercontent.com",
@@ -104,13 +104,13 @@ fn listed(patterns: &[&str], host: &str) -> bool {
   patterns.iter().any(|p| matches(p, &host))
 }
 
-/// Vrai si `host` figure dans la liste du profil `Service`.
+/// True if `host` is in the `Service` profile list.
 #[must_use]
 pub fn is_allowed(host: &str) -> bool {
   listed(SERVICE_HOSTS, host)
 }
 
-/// Vrai si `host` est une origine acceptée pour télécharger yt-dlp et ffmpeg.
+/// True if `host` is an accepted origin to download yt-dlp and ffmpeg.
 #[must_use]
 pub fn is_tool_origin(host: &str) -> bool {
   listed(TOOL_ORIGINS, host)
@@ -159,7 +159,7 @@ mod tests {
     assert!(!is_tool_origin("evil.githubusercontent.com"));
   }
 
-  /// Parcourt les sources du core : tout hôte constant dans le code de production doit être listé.
+  /// Walks the core sources: every constant host in production code must be listed.
   #[test]
   fn every_host_written_in_the_core_sources_is_listed() {
     let re = regex::Regex::new(r"https?://([A-Za-z0-9.-]+)").expect("regex");
@@ -168,7 +168,7 @@ mod tests {
     let mut missing = std::collections::BTreeSet::new();
     let mut seen = 0usize;
     while let Some(dir) = stack.pop() {
-      for entry in std::fs::read_dir(&dir).expect("dossier source").flatten() {
+      for entry in std::fs::read_dir(&dir).expect("source folder").flatten() {
         let path = entry.path();
         if path.is_dir() {
           stack.push(path);
@@ -178,17 +178,17 @@ mod tests {
           continue;
         }
         let text = std::fs::read_to_string(&path).expect("source lisible");
-        // Le code de test est toujours en fin de fichier.
+        // Test code is always at the end of the file.
         let production = text.split("#[cfg(test)]").next().unwrap_or("");
         for line in production
           .lines()
           .filter(|l| !l.trim_start().starts_with("//"))
         {
-          // Les motifs de regex écrivent `a-v2\.sndcdn\.com`.
+          // Regex patterns write `a-v2\.sndcdn\.com`.
           let line = line.replace("\\.", ".");
           for caps in re.captures_iter(&line) {
             let host = &caps[1];
-            // Boucle locale : adaptateur HTTP hérité (`local_base_url`), hors du profil `Service`.
+            // Loopback: inherited HTTP adapter (`local_base_url`), outside the `Service` profile.
             if host == "127.0.0.1" {
               continue;
             }
@@ -202,11 +202,11 @@ mod tests {
     }
     assert!(
       seen > 30,
-      "le parcours n'a trouvé que {seen} URL : regex ou dossier faux"
+      "the walk found only {seen} URLs: wrong regex or folder"
     );
     assert!(
       missing.is_empty(),
-      "hôtes absents de la liste : {missing:#?}"
+      "hosts missing from the list: {missing:#?}"
     );
   }
 }

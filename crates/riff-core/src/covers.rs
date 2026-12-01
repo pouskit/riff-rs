@@ -1,4 +1,4 @@
-//! Pochettes, miniatures et icônes.
+//! Covers, thumbnails and icons.
 
 use crate::core::Core;
 use crate::net::Http;

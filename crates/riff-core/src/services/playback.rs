@@ -65,7 +65,7 @@ pub(crate) fn google_video_user_agent(url: &Url) -> &'static str {
   }
 }
 
-// Nom du client YouTube de l'URL (paramètre `c`), prêt pour le journal : majuscules, `A-Z0-9_`, 24 caractères au plus.
+// YouTube client name from the URL (`c` parameter), ready for the log: uppercase, `A-Z0-9_`, 24 characters at most.
 pub(crate) fn client_label(url: &Url) -> String {
   let label: String = query_param(url, "c")
     .to_ascii_uppercase()
@@ -74,13 +74,13 @@ pub(crate) fn client_label(url: &Url) -> String {
     .take(24)
     .collect();
   if label.is_empty() {
-    "inconnu".to_string()
+    "unknown".to_string()
   } else {
     label
   }
 }
 
-// Retire du cache les résolutions dont l'URL brute ou proxifiée correspond (URL expirée, refusée ou coupée).
+// Removes from the cache the resolutions whose raw or proxied URL matches (expired, refused or cut URL).
 pub fn evict_stream_cache(core: &Core, raw_url: &str) {
   if raw_url.is_empty() {
     return;
@@ -162,7 +162,7 @@ pub async fn audio_proxy(core: &Arc<Core>, method: Method, params: Params) -> Co
       req = req.header(header::USER_AGENT, ua);
     }
 
-    // Un seul nouvel essai si la connexion réutilisée est morte avant toute réponse (GET/HEAD sans corps).
+    // A single retry if the reused connection died before any response (GET/HEAD without body).
     let retry = req.try_clone();
     let mut sent = tokio::time::timeout(Duration::from_secs(30), req.send()).await;
     if matches!(sent, Ok(Err(_)))
@@ -176,12 +176,12 @@ pub async fn audio_proxy(core: &Arc<Core>, method: Method, params: Params) -> Co
       failed => {
         let cause = match failed {
           Ok(Err(error)) => error.to_string(),
-          _ => "délai de 30 s dépassé".to_string(),
+          _ => "timed out after 30 s".to_string(),
         };
         logging::log_entry(
           "WARN",
           &format!(
-            "audio-proxy 502 : {host} sans réponse ({cause}), range {range}, c={}",
+            "audio-proxy 502: {host} no response ({cause}), range {range}, c={}",
             client_label(&current)
           ),
         );
@@ -208,7 +208,7 @@ pub async fn audio_proxy(core: &Arc<Core>, method: Method, params: Params) -> Co
       logging::log_entry(
         "WARN",
         &format!(
-          "audio-proxy 502 : {host} a répondu {}, range {range}, c={}",
+          "audio-proxy 502: {host} replied {}, range {range}, c={}",
           status.as_u16(),
           client_label(&current)
         ),

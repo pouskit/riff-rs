@@ -1,4 +1,4 @@
-//! Analyseur : tampon circulaire écrit par le callback, calcul à la demande dans le fil appelant.
+//! Analyser: circular buffer written by the callback, computed on demand in the calling thread.
 
 use std::f64::consts::TAU;
 use std::sync::Arc;
@@ -7,11 +7,11 @@ use std::sync::atomic::{AtomicU32, AtomicUsize, Ordering};
 use rustfft::num_complex::Complex32;
 use rustfft::{Fft, FftPlanner};
 
-/// Capacité des tampons, en échantillons.
+/// Buffer capacity, in samples.
 pub const RING_CAPACITY: usize = 4096;
-/// `analyserNode.fftSize` de Riff.
+/// Riff's `analyserNode.fftSize`.
 pub const DEFAULT_FFT_SIZE: usize = 128;
-/// `analyserNode.fftSize` quand l'interface est masquée.
+/// `analyserNode.fftSize` when the UI is hidden.
 pub const HIDDEN_FFT_SIZE: usize = 32;
 const LEVEL_FFT_SIZE: usize = 2048;
 const SMOOTHING: f64 = 0.8;
@@ -20,32 +20,29 @@ const MAX_DECIBELS: f64 = -30.0;
 const BLACKMAN_ALPHA: f64 = 0.16;
 const SILENCE_DB: f32 = -120.0;
 
-/// Tampon circulaire d'échantillons mono. Un seul écrivain, des lectures sans verrou : une lecture
-/// concurrente peut mêler ancien et nouveau échantillon, sans conséquence pour un affichage.
+/// Circular buffer of mono samples. A single writer, lock-free reads: a concurrent read
+/// may mix old and new samples, with no consequence for a display.
 pub struct SampleRing {
   data: Box<[AtomicU32]>,
   written: AtomicUsize,
 }
 
 impl SampleRing {
-  /// `capacity` : puissance de 2.
+  /// `capacity`: power of 2.
   pub fn new(capacity: usize) -> Self {
-    assert!(
-      capacity.is_power_of_two(),
-      "capacité du tampon de l'analyseur"
-    );
+    assert!(capacity.is_power_of_two(), "analyser buffer capacity");
     Self {
       data: (0..capacity).map(|_| AtomicU32::new(0)).collect(),
       written: AtomicUsize::new(0),
     }
   }
 
-  /// Nombre total d'échantillons écrits depuis la création.
+  /// Total number of samples written since creation.
   pub fn written(&self) -> usize {
     self.written.load(Ordering::Acquire)
   }
 
-  /// Réduit en mono par `0,5·(L+R)` (règle « speakers » de Web Audio) et écrit.
+  /// Downmixed to mono by `0.5·(L+R)` (Web Audio "speakers" rule) and written.
   pub fn push_stereo(&self, left: &[f32], right: &[f32]) {
     let mask = self.data.len() - 1;
     let mut index = self.written.load(Ordering::Relaxed);
@@ -56,7 +53,7 @@ impl SampleRing {
     self.written.store(index, Ordering::Release);
   }
 
-  /// Copie les `out.len()` derniers échantillons, du plus ancien au plus récent.
+  /// Copies the last `out.len()` samples, from oldest to newest.
   pub fn read_latest(&self, out: &mut [f32]) {
     let mask = self.data.len() - 1;
     let end = self.written();
@@ -71,7 +68,7 @@ impl SampleRing {
     }
   }
 
-  /// Remet le tampon à zéro.
+  /// Resets the buffer to zero.
   pub fn clear(&self) {
     for slot in &self.data {
       slot.store(0, Ordering::Relaxed);
@@ -79,9 +76,9 @@ impl SampleRing {
   }
 }
 
-/// Analyseur des visualiseurs et mesure de niveau (lecture seule du tampon).
+/// Visualizer analyser and level measurement (read-only on the buffer).
 ///
-/// Formules de la section `AnalyserNode` de la spécification Web Audio, voir `NOTES.md`.
+/// Formulas from the `AnalyserNode` section of the Web Audio specification, see `NOTES.md`.
 pub struct Analyser {
   ring: Arc<SampleRing>,
   level_ring: Arc<SampleRing>,
@@ -119,7 +116,7 @@ impl Analyser {
     analyser
   }
 
-  /// Change la taille de FFT : 128 normalement, 32 quand l'interface est masquée.
+  /// Changes the FFT size: 128 normally, 32 when the UI is hidden.
   pub fn set_fft_size(&mut self, size: usize) {
     if size == self.fft_size || !size.is_power_of_two() || size > RING_CAPACITY {
       return;
@@ -156,7 +153,7 @@ impl Analyser {
     }
   }
 
-  /// `getByteFrequencyData` : `floor(255/(max−min)·(dB−min))`, borné à 0..=255.
+  /// `getByteFrequencyData`: `floor(255/(max−min)·(dB−min))`, clamped to 0..=255.
   pub fn frequency_bytes(&mut self, out: &mut [u8]) {
     self.analyse();
     let factor = 255.0 / (MAX_DECIBELS - MIN_DECIBELS);
@@ -166,7 +163,7 @@ impl Analyser {
     }
   }
 
-  /// `getByteTimeDomainData` : `128·(x+1)`, borné à 0..=255.
+  /// `getByteTimeDomainData`: `128·(x+1)`, clamped to 0..=255.
   pub fn time_bytes(&self, out: &mut [u8]) {
     let mut samples = vec![0.0; self.fft_size];
     self.ring.read_latest(&mut samples);
@@ -175,7 +172,7 @@ impl Analyser {
     }
   }
 
-  /// `getLevelDb` : RMS des 2 048 derniers échantillons, −120 si nul.
+  /// `getLevelDb`: RMS of the last 2,048 samples, −120 if zero.
   pub fn level_db(&mut self) -> f32 {
     self.level_ring.read_latest(&mut self.level_samples);
     let energy: f64 = self
@@ -252,14 +249,14 @@ mod tests {
     let expected = (1000.0f64 / (48_000.0 / 2048.0)).round() as i64;
     assert!(
       (peak - expected).abs() <= 1,
-      "case {peak} au lieu de {expected}"
+      "bin {peak} instead of {expected}"
     );
     assert!(bytes[peak as usize] > 0);
   }
 
   #[test]
   fn frequency_bytes_follow_the_web_audio_formulas() {
-    // Constante 1 : X[0] = somme(w)/N = a0 = 0,42 ; lissage τ = 0,8 sur un tampon nul.
+    // Constant 1: X[0] = sum(w)/N = a0 = 0.42; smoothing τ = 0.8 on a zero buffer.
     let ring = Arc::new(SampleRing::new(RING_CAPACITY));
     let mut analyser = Analyser::new(ring.clone(), ring.clone());
     analyser.set_fft_size(128);
@@ -271,7 +268,7 @@ mod tests {
     let want = (255.0 / 70.0 * (20.0 * first.log10() + 100.0)).floor() as u8;
     assert!(
       bytes[0].abs_diff(want) <= 1,
-      "{} au lieu de {want}",
+      "{} instead of {want}",
       bytes[0]
     );
 
@@ -281,7 +278,7 @@ mod tests {
     let want = (255.0 / 70.0 * (20.0 * second.log10() + 100.0)).floor() as u8;
     assert!(
       bytes[0].abs_diff(want) <= 1,
-      "{} au lieu de {want}",
+      "{} instead of {want}",
       bytes[0]
     );
   }
@@ -315,7 +312,7 @@ mod tests {
     let analyser = analyser_with(&[0.0, 0.5, 1.0, -1.0, 2.0, -0.5], 32);
     let mut bytes = [0u8; 6];
     analyser.time_bytes(&mut bytes);
-    // Les 32 derniers échantillons, on regarde les 6 derniers.
+    // The last 32 samples, we look at the last 6.
     let mut all = [0u8; 32];
     analyser.time_bytes(&mut all);
     assert_eq!(all[26..], [128, 192, 255, 0, 255, 64]);
@@ -332,7 +329,7 @@ mod tests {
   #[test]
   fn level_of_a_full_scale_sine_is_minus_three_db() {
     let got = analyser_with(&sine(1000.0, 1.0, 4800), 128).level_db();
-    assert!((got - (-3.01)).abs() < 0.05, "niveau {got}");
+    assert!((got - (-3.01)).abs() < 0.05, "level {got}");
   }
 
   #[test]

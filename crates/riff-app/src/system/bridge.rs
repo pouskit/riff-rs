@@ -1,4 +1,4 @@
-//! Pont entre l'état de l'application et le système : commandes reçues, état envoyé (session média, Discord, paroles).
+//! Bridge between the application state and the system: commands received, state sent (media session, Discord, lyrics).
 
 use super::Command;
 use super::now_playing::NowPlaying;
@@ -11,16 +11,16 @@ use serde_json::{Value, json};
 use std::path::PathBuf;
 use std::time::Duration;
 
-/// Icône publique de l'application Discord de Riff (`1520100510877749358`), pour un titre sans pochette publique.
-/// Discord la charge depuis son CDN, riff-rs ne la demande jamais (hors de `riff_core::net::allowlist`).
-/// L'application n'a aucun asset ; l'adresse casse si les auteurs de Riff changent l'icône.
+/// Public icon of Riff's Discord application (`1520100510877749358`), for a track without a public cover.
+/// Discord loads it from its CDN, riff-rs never requests it (outside `riff_core::net::allowlist`).
+/// The app has no asset; the address breaks if Riff's authors change the icon.
 const DISCORD_FALLBACK_COVER: &str = "https://cdn.discordapp.com/app-icons/1520100510877749358/b1a6475151bda2cd50daec6650febffa.png?size=512";
 
-/// Pas de volume d'un raccourci global : `PlayerMessage::VolumeBy` ne lit que le signe.
+/// No volume for a global shortcut: `PlayerMessage::VolumeBy` only reads the sign.
 const VOLUME_SIGN: f32 = 1.0;
 
-/// Messages à appliquer pour une commande du système. `Play` et `Pause` sont idempotents ;
-/// `Stop` met en pause, comme dans l'original (`handleMediaCommand`, `app.js:1026`).
+/// Messages to apply for a system command. `Play` and `Pause` are idempotent;
+/// `Stop` pauses, as in the original (`handleMediaCommand`, `app.js:1026`).
 #[must_use]
 pub fn messages_for(command: Command, playing: bool, has_track: bool) -> Vec<Message> {
   let player = |message| Message::Player(message);
@@ -46,7 +46,7 @@ fn artist_of(track: &Track) -> String {
   riff_core::util::strip_youtube_topic(track.artist.as_deref().unwrap_or_default())
 }
 
-/// Titre en cours. `cover_file` : pochette déjà enregistrée sur disque pour ce titre.
+/// Current track. `cover_file`: cover already saved to disk for this track.
 #[must_use]
 pub fn now_playing(app: &App, cover_file: Option<PathBuf>) -> NowPlaying {
   let Some(track) = &app.player.current else {
@@ -68,7 +68,7 @@ pub fn now_playing(app: &App, cover_file: Option<PathBuf>) -> NowPlaying {
   }
 }
 
-/// État diffusé à `riff lyrics` : titre, artiste et ligne courante.
+/// State broadcast to `riff lyrics`: track, artist and current line.
 #[must_use]
 pub fn lyrics_state(app: &App) -> LyricsState {
   let Some(track) = &app.player.current else {
@@ -91,19 +91,19 @@ pub fn lyrics_state(app: &App) -> LyricsState {
   }
 }
 
-/// `start` de l'activité Discord, en secondes arrondies : instant Unix où la lecture aurait commencé sans pause ni
-/// saut. `unix_ms` : heure Unix en millisecondes.
+/// `start` of the Discord activity, in rounded seconds: Unix instant when playback would have started without pause or
+/// jump. `unix_ms`: Unix time in milliseconds.
 #[must_use]
 pub fn discord_start(app: &App, unix_ms: i64) -> i64 {
   let position = (app.playback.position.as_secs_f64() * 1000.0 / discord_rate(app)).round() as i64;
   (unix_ms - position + 500).div_euclid(1000)
 }
 
-/// Vitesse de lecture réelle (`speed_factor` du moteur, pitch compris) : la position de la piste avance de `rate` s par
-/// seconde réelle. Toujours finie et strictement positive. Lue sur le réglage enregistré (`settings.sound.audio`), pas
-/// sur `ui.audio.live` : celui-ci change à chaque pas d'un curseur ou d'une transition de préréglage, l'autre une fois
-/// au relâchement ou à la fin de la transition. Pendant un jam, `settings.sound.audio` garde le son personnel : la vitesse
-/// est lue sur les effets partagés (`jam.shared`), ceux que joue le moteur.
+/// Real playback speed (engine `speed_factor`, pitch included): the track position advances by `rate` s per
+/// real second. Always finite and strictly positive. Read from the saved setting (`settings.sound.audio`), not
+/// from `ui.audio.live`: that one changes at each slider step or preset transition, the other once
+/// on release or at the end of the transition. During a jam, `settings.sound.audio` keeps the personal sound: the speed
+/// is read from the shared effects (`jam.shared`), the ones the engine plays.
 #[must_use]
 pub fn discord_rate(app: &App) -> f64 {
   if let Some(shared) = app.jam.as_ref().and_then(|jam| jam.shared.as_ref()) {
@@ -117,15 +117,15 @@ pub fn discord_rate(app: &App) -> f64 {
   }
 }
 
-/// Libellé de pause de l'activité Discord dans la langue de l'interface, `None` en lecture. Un titre en cours de
-/// résolution compte comme lu : `Loaded` le lance, ce n'est pas une pause.
+/// Pause label of the Discord activity in the interface language, `None` while playing. A track being
+/// resolved counts as playing: `Loaded` starts it, so it is not a pause.
 #[must_use]
 pub fn discord_paused_label(app: &App) -> Option<String> {
   (!app.playback.is_playing && !app.player.loading).then(|| app.i18n.t("Paused"))
 }
 
-/// Image de l'activité Discord. Seule une pochette `http(s)` est transmise (Discord la charge de son côté, comme dans
-/// l'original) ; sans elle, l'icône de Riff sur le CDN de Discord. « Discord cover » coupé : aucune image.
+/// Image of the Discord activity. Only an `http(s)` cover is passed (Discord loads it on its side, as in
+/// the original); without it, Riff's icon on Discord's CDN. "Discord cover" off: no image.
 #[must_use]
 pub fn discord_cover<'a>(track: &'a Track, settings: &NativeSettings) -> &'a str {
   if !settings.discord_cover {
@@ -140,8 +140,8 @@ pub fn discord_cover<'a>(track: &'a Track, settings: &NativeSettings) -> &'a str
     .unwrap_or(DISCORD_FALLBACK_COVER)
 }
 
-/// Activité Discord, ou `None` pour l'effacer : un titre en lecture, comme `sendDiscordRpcUpdate`, ou en pause si
-/// « Show when paused » est actif. `unix_ms` : heure Unix en millisecondes.
+/// Discord activity, or `None` to clear it: a track playing, as `sendDiscordRpcUpdate`, or paused if
+/// "Show when paused" is on. `unix_ms`: Unix time in milliseconds.
 #[must_use]
 pub fn discord_info(app: &App, unix_ms: i64) -> Option<Value> {
   let track = app.player.current.as_ref()?;
@@ -370,7 +370,7 @@ mod tests {
     let info = discord_info(&app, 1_000_000_000).unwrap();
     assert_eq!(
       info["startTimestamp"], 999_985,
-      "30 s de lecture = 15 s réelles"
+      "30 s of playback = 15 s real"
     );
     assert_eq!(info["duration"], 100.0);
     app.settings.sound.audio.speed = 0.82;
@@ -386,7 +386,7 @@ mod tests {
     app.settings.sound.audio.speed_pitch = 1.5;
     assert!(
       (discord_rate(&app) - 1.5).abs() < 1e-6,
-      "speed_pitch, pas speed x pitch"
+      "speed_pitch, not speed x pitch"
     );
     app.settings.sound.audio.speed_pitch = 1.0;
     app.settings.sound.audio.speed = 1.0;

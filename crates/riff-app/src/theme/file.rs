@@ -1,4 +1,4 @@
-//! Fichiers de thème natifs : `<dossier thèmes>/native/*.json`.
+//! Native theme files: `<themes folder>/native/*.json`.
 
 use crate::theme::contrast::{self, ContrastError};
 use crate::theme::scheme;
@@ -9,23 +9,23 @@ use std::collections::HashMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-/// Sous-dossier des thèmes natifs dans le dossier des thèmes.
+/// Native themes subfolder inside the themes folder.
 pub const NATIVE_DIR: &str = "native";
 
-/// Erreurs d'un fichier de thème.
+/// Errors of a theme file.
 #[derive(Debug, Clone, PartialEq, thiserror::Error)]
 pub enum ThemeError {
   #[error("JSON invalide : {0}")]
   Json(String),
-  #[error("couleur mal formée pour {field} : {value}")]
+  #[error("malformed color for {field}: {value}")]
   BadColor { field: String, value: String },
-  #[error("rôle M3 inconnu : {0}")]
+  #[error("unknown M3 role: {0}")]
   UnknownRole(String),
   #[error(transparent)]
   Contrast(#[from] ContrastError),
 }
 
-/// Mode d'un thème.
+/// Mode of a theme.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum FileMode {
@@ -33,7 +33,7 @@ pub enum FileMode {
   Light,
 }
 
-/// Contenu d'un fichier de thème.
+/// Content of a theme file.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 pub struct ThemeFile {
   pub name: String,
@@ -43,7 +43,7 @@ pub struct ThemeFile {
   pub overrides: HashMap<String, String>,
 }
 
-/// Thème de fichier validé.
+/// Validated theme file.
 #[derive(Debug, Clone, PartialEq)]
 pub struct LoadedTheme {
   pub name: String,
@@ -51,7 +51,7 @@ pub struct LoadedTheme {
   pub scheme: Scheme,
 }
 
-/// Lit et valide un thème : JSON, couleurs, rôles, puis contraste des 13 paires.
+/// Reads and validates a theme: JSON, colors, roles, then contrast of the 13 pairs.
 ///
 /// # Errors
 /// Voir [`ThemeError`].
@@ -87,10 +87,10 @@ fn parse_color(field: &str, value: &str) -> Result<Rgb, ThemeError> {
 
 macro_rules! roles {
   ($($role:ident),+ $(,)?) => {
-    /// Rôles M3 modifiables par `overrides`.
+    /// M3 roles editable through `overrides`.
     pub const ROLES: &[&str] = &[$(stringify!($role)),+];
 
-    /// Rôle M3 d'après son nom, `on_primary` ou `on-primary`.
+    /// M3 role from its name, `on_primary` or `on-primary`.
     fn role_mut<'a>(scheme: &'a mut Scheme, role: &str) -> Option<&'a mut Rgb> {
       match role.replace('-', "_").as_str() {
         $(stringify!($role) => Some(&mut scheme.$role),)+
@@ -152,51 +152,51 @@ roles!(
   scrim,
 );
 
-/// Taille maximale d'un fichier de thème, vérifiée avant lecture.
+/// Maximum size of a theme file, checked before reading.
 pub const MAX_THEME_BYTES: u64 = 64 * 1024;
 
-/// Identifiant de thème : ne sort jamais du dossier.
+/// Theme identifier: never leaves the folder.
 ///
 /// # Errors
-/// Identifiant vide ou avec un séparateur ou `..`.
+/// Empty identifier, or one with a separator or `..`.
 pub fn validate_id(id: &str) -> Result<(), String> {
   if id.is_empty() || id.contains(['/', '\\', ':']) || id.contains("..") {
-    return Err(format!("identifiant de thème invalide : {id}"));
+    return Err(format!("invalid theme identifier: {id}"));
   }
   Ok(())
 }
 
-/// Lit un fichier de thème après avoir vérifié sa taille.
+/// Reads a theme file after checking its size.
 fn read_capped(path: &Path) -> Result<String, String> {
   let size = fs::metadata(path).map_err(|err| err.to_string())?.len();
   if size > MAX_THEME_BYTES {
     return Err(format!(
-      "fichier de thème trop gros : {size} octets (maximum {MAX_THEME_BYTES})"
+      "theme file too large: {size} bytes (maximum {MAX_THEME_BYTES})"
     ));
   }
   fs::read_to_string(path).map_err(|err| err.to_string())
 }
 
-/// Lit le thème natif d'identifiant `id`. L'identifiant vient des réglages : il ne sort jamais du dossier.
+/// Reads the native theme with identifier `id`. The identifier comes from the settings: it never leaves the folder.
 ///
 /// # Errors
-/// Identifiant invalide, fichier illisible ou thème refusé, avec la raison.
+/// Invalid identifier, unreadable file or rejected theme, with the reason.
 pub fn load(themes_dir: &Path, id: &str) -> Result<LoadedTheme, String> {
   validate_id(id)?;
   let raw = read_capped(&themes_dir.join(NATIVE_DIR).join(format!("{id}.json")))?;
   parse(&raw).map_err(|err| err.to_string())
 }
 
-/// État d'un thème de la liste.
+/// State of a theme in the list.
 #[derive(Debug, Clone, PartialEq)]
 pub enum ThemeStatus {
   Valid(Box<LoadedTheme>),
   Refused(String),
-  /// Ancien thème CSS de Riff : pas importable.
+  /// Former Riff CSS theme: not importable.
   Incompatible,
 }
 
-/// Entrée de la liste des thèmes.
+/// Entry in the theme list.
 #[derive(Debug, Clone, PartialEq)]
 pub struct ThemeEntry {
   pub id: String,
@@ -204,7 +204,7 @@ pub struct ThemeEntry {
   pub status: ThemeStatus,
 }
 
-/// Liste les thèmes natifs de `themes_dir/native`, et les thèmes CSS donnés comme incompatibles.
+/// Lists the native themes in `themes_dir/native`, and the CSS themes given as incompatible.
 #[must_use]
 pub fn list_themes(themes_dir: &Path, css_names: &[String]) -> Vec<ThemeEntry> {
   let mut paths: Vec<PathBuf> = fs::read_dir(themes_dir.join(NATIVE_DIR))
@@ -330,7 +330,7 @@ mod tests {
     let raw = r##"{ "name": "A", "mode": "dark", "source": "#5247D1",
       "overrides": { "primary": "#101010", "on_primary": "#202020" } }"##;
     let Err(ThemeError::Contrast(err)) = parse(raw) else {
-      panic!("attendu : contraste")
+      panic!("expected: contrast")
     };
     assert_eq!(err.pair, "on_primary/primary");
     assert!(err.ratio < 4.5);
@@ -343,7 +343,7 @@ mod tests {
     std::fs::create_dir_all(&native).unwrap();
     std::fs::write(native.join("nuit.json"), VALID).unwrap();
     std::fs::write(native.join("casse.json"), "{").unwrap();
-    std::fs::write(native.join("ignore.txt"), "pas un thème").unwrap();
+    std::fs::write(native.join("ignore.txt"), "not a theme").unwrap();
 
     let entries = list_themes(&dir, &["Ancien".to_string()]);
     assert_eq!(entries.len(), 3);
@@ -368,7 +368,9 @@ mod tests {
     let dir = std::env::temp_dir();
     for id in ["../secret", "a/b", "a\\b", ".."] {
       assert!(
-        load(&dir, id).unwrap_err().starts_with("identifiant"),
+        load(&dir, id)
+          .unwrap_err()
+          .starts_with("invalid theme identifier"),
         "{id}"
       );
     }
@@ -382,17 +384,17 @@ mod tests {
     let file = std::fs::File::create(native.join("gros.json")).unwrap();
     file.set_len(MAX_THEME_BYTES + 1).unwrap();
     drop(file);
-    assert!(load(&dir, "gros").unwrap_err().contains("trop gros"));
+    assert!(load(&dir, "gros").unwrap_err().contains("too large"));
     let entries = list_themes(&dir, &[]);
     assert!(
-      matches!(&entries[0].status, ThemeStatus::Refused(reason) if reason.contains("trop gros"))
+      matches!(&entries[0].status, ThemeStatus::Refused(reason) if reason.contains("too large"))
     );
   }
 
   #[test]
   fn a_missing_folder_gives_an_empty_list() {
     assert_eq!(
-      list_themes(&std::env::temp_dir().join("riff-app-sans-themes"), &[]),
+      list_themes(&std::env::temp_dir().join("riff-app-no-themes"), &[]),
       Vec::new()
     );
   }

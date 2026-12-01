@@ -1,8 +1,8 @@
-//! Écran d'import au premier lancement : état d'attente, choix de l'utilisateur, écritures sur disque.
+//! First-launch import screen: waiting state, user choice, disk writes.
 //!
-//! Tant qu'un choix est attendu, ni `native-settings.json` ni `user-data.json` ne sont écrits
-//! ([`App::suspend_writes`]) et rien ne part sur le réseau (le démarrage attend, [`App::held_startup`]).
-//! `storage.json` n'est jamais écrit.
+//! While a choice is awaited, neither `native-settings.json` nor `user-data.json` is written
+//! ([`App::suspend_writes`]) and nothing goes out over the network (startup waits, [`App::held_startup`]).
+//! `storage.json` is never written.
 
 use crate::app::{App, Effect};
 use crate::import_report::{
@@ -16,33 +16,33 @@ use riff_core::secrets::SecretStore;
 use serde_json::Value;
 use std::path::Path;
 
-/// Choix de l'écran d'import.
+/// Choice on the import screen.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ImportChoice {
-  /// « Import from Riff ».
+  /// `Import from Riff`.
   Riff,
-  /// « Start fresh ».
+  /// `Start fresh`.
   Fresh,
 }
 
-/// Premier lancement en attente d'un choix. Garde `storage.json` en mémoire pour l'import.
+/// First launch waiting for a choice. Keeps `storage.json` in memory for the import.
 #[derive(Debug, Clone, PartialEq)]
 pub struct PendingImport {
   pub offer: ImportOffer,
   pub storage: LegacyStorage,
-  /// Un choix est parti, son résultat n'est pas revenu.
+  /// A choice was sent, its result has not come back.
   pub working: bool,
 }
 
-/// État de l'écran d'import dans [`App`].
+/// State of the import screen in [`App`].
 #[derive(Debug, Clone, Default)]
 pub struct ImportState {
   pub pending: Option<PendingImport>,
-  /// La fenêtre s'est ouverte pendant l'attente : le démarrage reste à lancer après le choix.
+  /// The window opened while waiting: startup still has to start after the choice.
   startup_held: bool,
 }
 
-/// Réglages et données du lancement, avec l'offre d'import s'il y en a une.
+/// Launch settings and data, with the import offer if there is one.
 #[derive(Debug)]
 pub struct Startup {
   pub settings: NativeSettings,
@@ -50,8 +50,8 @@ pub struct Startup {
   pub pending: Option<PendingImport>,
 }
 
-/// Décide du démarrage. Avec une offre : réglages et données de Riff en mémoire, AUCUN fichier écrit.
-/// Sans offre : comportement d'avant (`load_or_import`, qui écrit les fichiers absents et met le corrompu de côté).
+/// Decides the startup. With an offer: Riff's settings and data in memory, NO file written.
+/// Without an offer: previous behavior (`load_or_import`, which writes the missing files and sets the corrupted one aside).
 #[must_use]
 pub fn startup_state(
   settings_path: &Path,
@@ -71,7 +71,7 @@ pub fn startup_state(
     },
     None => {
       let settings = NativeSettings::load_or_import(settings_path, &storage);
-      // L'ordre compte : `write_files` écrit les réglages avant les données, donc `fresh` est lu ici d'abord.
+      // Order matters: `write_files` writes the settings before the data, so `fresh` is read here first.
       let data = if settings.import_source == ImportSource::Fresh {
         UserData::load_or_import(user_data_path, &LegacyStorage::default(), now_ms)
       } else {
@@ -86,28 +86,28 @@ pub fn startup_state(
   }
 }
 
-/// Résultat d'un choix, rendu par la tâche d'écriture.
+/// Result of a choice, returned by the write task.
 #[derive(Debug, Clone, PartialEq)]
 pub struct ImportOutcome {
   pub choice: ImportChoice,
   pub settings: NativeSettings,
   pub data: UserData,
-  /// Rapport de l'import (jamais pour « Start fresh »).
+  /// Import report (never for `Start fresh`).
   pub report: Option<ImportReport>,
-  /// Clé d'API Last.fm de Riff, à reprendre dans la config du core si elle n'en a pas (`with_lastfm_key`).
+  /// Riff's Last.fm API key, to take over into the core config if it has none (`with_lastfm_key`).
   pub lastfm_api_key: Option<String>,
 }
 
-/// Messages de l'écran d'import.
+/// Messages of the import screen.
 #[derive(Debug, Clone)]
 pub enum ImportMessage {
   Choose(ImportChoice),
   Done(Box<ImportOutcome>),
-  /// La tâche d'écriture a planté : l'écran reste, un nouveau choix est possible.
+  /// The write task crashed: the screen stays, a new choice is possible.
   Failed,
 }
 
-/// Écrit les secrets dans le coffre. Un échec laisse le secret non écrit et le marque « à ressaisir ».
+/// Writes the secrets to the vault. A failure leaves the secret unwritten and marks it as to re-enter.
 pub fn store_secrets(store: &dyn SecretStore, secrets: &[LegacySecret], report: &mut ImportReport) {
   for secret in secrets {
     if let Err(err) = store.set(secret.name, secret.value()) {
@@ -117,7 +117,7 @@ pub fn store_secrets(store: &dyn SecretStore, secrets: &[LegacySecret], report: 
   }
 }
 
-/// Config du core avec la clé Last.fm de Riff. `None` : la config en a déjà une, ou la clé est vide.
+/// Core config with Riff's Last.fm key. `None`: the config already has one, or the key is empty.
 #[must_use]
 pub fn with_lastfm_key(config: &Value, key: &str) -> Option<Value> {
   let key = key.trim();
@@ -140,14 +140,14 @@ fn write_files(
   user_data_path: &Path,
 ) {
   if let Err(err) = settings.save(settings_path) {
-    tracing::warn!(error = %err, "écriture de native-settings.json");
+    tracing::warn!(error = %err, "writing native-settings.json");
   }
   if let Err(err) = data.save(user_data_path) {
-    tracing::warn!(error = %err, "écriture de user-data.json");
+    tracing::warn!(error = %err, "writing user-data.json");
   }
 }
 
-/// Exécute un choix : écrit les deux fichiers natifs (et les secrets pour l'import). Ne touche pas à `storage.json`.
+/// Runs a choice: writes the two native files (and the secrets for the import). Does not touch `storage.json`.
 #[must_use]
 pub fn run_choice(
   choice: ImportChoice,
@@ -174,7 +174,7 @@ pub fn run_choice(
       let settings = NativeSettings::imported_from(storage);
       let data = UserData::imported_from(storage, now_ms);
       let mut report = ImportReport::new(storage);
-      // Les secrets d'abord : un arrêt avant l'écriture des fichiers ramène l'écran, sans perdre de jeton.
+      // Secrets first: a stop before the files are written brings the screen back, without losing a token.
       store_secrets(secrets, &legacy_secrets(storage), &mut report);
       write_files(&settings, &data, settings_path, user_data_path);
       ImportOutcome {
@@ -189,21 +189,21 @@ pub fn run_choice(
 }
 
 impl App {
-  /// Donne l'offre d'import à l'application.
+  /// Gives the import offer to the application.
   #[must_use]
   pub fn with_import(mut self, pending: Option<PendingImport>) -> Self {
     self.import.pending = pending;
     self
   }
 
-  /// Vrai tant que l'écran d'import attend un choix.
+  /// True while the import screen waits for a choice.
   #[must_use]
   pub const fn import_waiting(&self) -> bool {
     self.import.pending.is_some()
   }
 
-  /// Point de passage unique des écritures : sans choix, ni réglages ni données ne partent sur disque.
-  /// L'état de la fenêtre s'écrit toujours.
+  /// Single gate for writes: without a choice, neither settings nor data go to disk.
+  /// The window state is always written.
   pub(crate) fn suspend_writes(&self, effects: Vec<Effect>) -> Vec<Effect> {
     if !self.import_waiting() {
       return effects;
@@ -222,7 +222,7 @@ impl App {
       .collect()
   }
 
-  /// Fin du démarrage : tout ce qui lit les réglages ou les données, ou qui peut toucher le réseau.
+  /// End of the startup: everything that reads the settings or data, or that may touch the network.
   fn held_startup(&mut self) -> Vec<Effect> {
     self.resume.startup_done = true;
     let mut effects = vec![
@@ -232,18 +232,18 @@ impl App {
     effects.extend(self.startup_sound());
     effects.extend(self.startup_proxy());
     effects.extend(self.start_home());
-    // Après le premier écran : la traduction réseau éventuelle ne part jamais avant.
+    // After the first screen: any network translation never starts earlier.
     if self.settings.ui_lang != "en" {
       effects.push(Effect::LoadLanguage(self.settings.ui_lang.clone()));
     }
-    // Après le son et le périphérique : la reprise de la lecture du lancement.
+    // After the sound and the device: the launch playback resume.
     effects.extend(self.resume_start());
     effects
   }
 
-  /// La fenêtre s'ouvre : le démarrage part, ou attend le choix de l'écran d'import.
+  /// The window opens: startup goes, or waits for the choice on the import screen.
   pub(crate) fn start_or_hold(&mut self) -> Vec<Effect> {
-    // Déjà parti (secours de la reprise avant l'ouverture de la fenêtre) : une seule fois.
+    // Already started (fallback of the resume before the window opens): only once.
     if self.resume.startup_done {
       Vec::new()
     } else if self.import_waiting() {
@@ -254,7 +254,7 @@ impl App {
     }
   }
 
-  /// Messages de l'écran d'import.
+  /// Messages of the import screen.
   pub(crate) fn update_import(&mut self, message: ImportMessage) -> Vec<Effect> {
     match message {
       ImportMessage::Choose(choice) => match &mut self.import.pending {
@@ -424,7 +424,7 @@ mod tests {
     )
   }
 
-  // Déclencheur.
+  // Trigger.
 
   #[test]
   fn an_offer_starts_in_memory_and_writes_nothing() {
@@ -485,7 +485,7 @@ mod tests {
     assert!(dirs.settings.with_extension("json.corrupt").exists());
   }
 
-  // Choix.
+  // Choice.
 
   #[test]
   fn start_fresh_writes_the_defaults_and_imports_nothing() {
@@ -522,11 +522,11 @@ mod tests {
       0,
     );
     let again = LegacyStorage::open(&dirs.storage);
-    assert!(import_offer_of(&dirs, &again).is_none(), "plus d'écran");
+    assert!(import_offer_of(&dirs, &again).is_none(), "no more screen");
     let settings = NativeSettings::load_or_import(&dirs.settings, &again);
     let data = UserData::load_or_import(&dirs.data, &again, 0);
     assert_eq!(settings.ui_lang, NativeSettings::default().ui_lang);
-    assert!(settings.media_session, "touches média : défaut natif");
+    assert!(settings.media_session, "media keys: native default");
     assert!(settings.legacy.is_empty());
     assert!(data.favorites.is_empty());
     assert!(data.playlists.is_empty());
@@ -692,7 +692,7 @@ mod tests {
       }
       fn set(&self, name: SecretName, value: &str) -> Result<(), SecretError> {
         if name == SecretName::LastfmSession {
-          Err(SecretError("refusé".into()))
+          Err(SecretError("refused".into()))
         } else {
           self.0.set(name, value)
         }
@@ -764,7 +764,7 @@ mod tests {
     }
   }
 
-  // Suspension des écritures.
+  // Write suspension.
 
   fn writes_of(effects: &[Effect]) -> usize {
     effects
@@ -788,7 +788,7 @@ mod tests {
     assert!(effects.contains(&Effect::LoadLanguage("ru".into())));
     let effects = app.update(Message::Player(crate::ui::PlayerMessage::ToggleMute));
     assert_eq!(writes_of(&effects), 0, "{effects:?}");
-    assert!(app.data.muted, "l'état en mémoire change quand même");
+    assert!(app.data.muted, "the in-memory state still changes");
     let effects = app.update(Message::Ui(UiMessage::SaveDue(app.data_generation)));
     assert_eq!(writes_of(&effects), 0, "{effects:?}");
   }
@@ -855,7 +855,7 @@ mod tests {
     let effects = open(&mut app);
     assert_eq!(effects[0], Effect::QueryScale);
     assert!(!effects.contains(&Effect::UpdateYtDlp));
-    // Seules restent deux lectures locales du core (état des outils et de Google, sans réseau).
+    // Only two local core reads remain (tools and Google status, no network).
     assert!(effects.iter().all(|effect| match effect {
       Effect::CoreJson { path, .. } => ["/api/tools-status", "/api/google-status"].contains(path),
       other => !matches!(other, Effect::LoadLanguage(_) | Effect::AudioMix(..)),
@@ -886,7 +886,7 @@ mod tests {
     assert!(app.import_waiting());
     assert!(
       app.wanted_images().is_empty(),
-      "aucune image avant le choix : {:?}",
+      "no image before the choice: {:?}",
       app.wanted_images()
     );
     let done = outcome_of(&app, ImportChoice::Riff, &MemoryStore::default());
@@ -1067,7 +1067,7 @@ mod tests {
     assert!(!app.lyrics.tvk_open);
   }
 
-  // Rapport après un compte .rfacc.
+  // Report after a .rfacc account.
 
   #[test]
   fn an_account_import_opens_the_report_with_secrets_to_reenter() {
@@ -1097,7 +1097,7 @@ mod tests {
         .secrets
         .iter()
         .all(|secret| secret.state == SecretState::ToReenter),
-      "un compte n'apporte aucun jeton"
+      "an account brings no token"
     );
     assert!(!format!("{report:?}").contains("VALEUR"));
   }

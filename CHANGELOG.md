@@ -4,6 +4,11 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versioning: [S
 
 ## [Unreleased]
 
+### Changed
+- **Plugin API:** error messages returned to Rhai scripts and plugin lifecycle reasons are now in English, for example `permission denied: <permission> (<function>)` (was `permission refusée : …`), `timed out` (was `délai dépassé`), `HTTP <status>` (was `réponse <status>`), `<n> consecutive failures, last: <message>`. Plugins that match the old French texts must be updated. Reasons already saved for disabled plugins stay in French until the plugin is re-enabled.
+- Error messages shown as is in the interface (audio output, decoding, file import, theme files, plugin files, code editor) are now in English in every interface language.
+- Code comments, logs, and internal messages are now in English. `docs/plugins/PORTAGE.md` is renamed `docs/plugins/PORTING.md`.
+
 ## [1.0.0] - 2026-11-26
 
 First public release.

@@ -1,7 +1,7 @@
-//! Vue « Historique » `#view-history` de Riff 44.1.1 (`index.html:696-704`, `app.js:12462-12465`,
-//! `styles.css:1483-1493`, `3323-3340`) : le titre et le sous-titre sont masqués (`styles.css:1483-1488`),
-//! l'en-tête ne garde que le bouton « Clear history » aligné à droite, puis la liste des titres écoutés.
-//! La page défile d'un bloc. Voir [`tokens::history_view`].
+//! "History" view `#view-history` of Riff 44.1.1 (`index.html:696-704`, `app.js:12462-12465`,
+//! `styles.css:1483-1493`, `3323-3340`): the title and subtitle are hidden (`styles.css:1483-1488`),
+//! the header only keeps the right-aligned "Clear history" button, then the list of listened tracks.
+//! The page scrolls as one block. See [`tokens::history_view`].
 
 use super::common::{main_page, track_row};
 use super::home::Roles;
@@ -20,13 +20,13 @@ use iced::{Element, Fill, Padding};
 
 const PAGE_ID: &str = "list-history";
 
-/// Décalage de la liste dans la page qui défile : remplissage, en-tête et marge sous l'en-tête.
+/// Offset of the list in the scrolling page: padding, header and margin under the header.
 #[must_use]
 pub fn list_top() -> f32 {
   page::MAIN_TOP + metrics::HEADER_HEIGHT + metrics::HEADER_MARGIN
 }
 
-/// `#btn-clear-history` : `.btn-outline-pill` sans icône.
+/// `#btn-clear-history`: `.btn-outline-pill` without icon.
 fn clear_button<'a>(app: &App, roles: Roles) -> Element<'a, Message> {
   let message = Message::Ui(UiMessage::ClearHistory);
   let widget = button(
@@ -62,7 +62,7 @@ pub fn view(app: &App) -> Element<'_, Message> {
       .width(Fill)
       .push(header)
       .push(space().height(metrics::HEADER_MARGIN));
-    // `renderTracks` : le contexte `history` n'a pas de message propre, `app.js:11436-11444`.
+    // `renderTracks`: the `history` context has no message of its own, `app.js:11436-11444`.
     page = page.push(if shown == 0 {
       hint(app, roles, "No tracks to show")
     } else {
@@ -90,7 +90,7 @@ pub fn view(app: &App) -> Element<'_, Message> {
 mod tests {
   use super::*;
 
-  /// 10, 1920 x 1080 : le bouton couvre 119 à 156 px, la première ligne (centre à 202 px) commence vers 171 px, la page à 97 px.
+  /// 10, 1920 x 1080: the button covers 119 to 156 px, the first row (center at 202 px) starts around 171 px, the page at 97 px.
   #[test]
   fn the_list_starts_under_the_clear_button() {
     assert!((list_top() + 97.0 - 171.0).abs() < 2.0, "{}", list_top());

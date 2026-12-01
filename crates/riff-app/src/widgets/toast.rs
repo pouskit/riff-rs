@@ -1,6 +1,6 @@
-//! File de notifications, comme `showToast` de `app.js` : une à la fois, 10 en attente au maximum. Chaque notification est une
-//! gouttelette qui tombe du haut de la fenêtre (`dropletToastIn`) puis remonte (`dropletToastOut`), dessinée dans un canevas
-//! parce que `transform: translateY() scaleY() scaleX()` de Riff n'existe pas pour les widgets d'iced.
+//! Notification queue, like `showToast` of `app.js`: one at a time, 10 waiting at most. Each notification is a
+//! droplet that falls from the top of the window (`dropletToastIn`) then rises back (`dropletToastOut`), drawn in a canvas
+//! because Riff's `transform: translateY() scaleY() scaleX()` does not exist for iced widgets.
 
 use crate::theme::fonts;
 use crate::theme::tokens::toast as tokens;
@@ -17,12 +17,12 @@ use iced::{
 use std::collections::VecDeque;
 use std::time::{Duration, Instant};
 
-/// Notifications en attente au maximum : au-delà, la plus ancienne est retirée (`MAX_QUEUED_TOASTS`).
+/// Notifications waiting at most: beyond that, the oldest is removed (`MAX_QUEUED_TOASTS`).
 pub const MAX_QUEUED: usize = 10;
-/// Durée d'affichage par défaut.
+/// Default display duration.
 pub const DEFAULT_DURATION: Duration = Duration::from_millis(3500);
 
-/// Genre d'une notification.
+/// Kind of a notification.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum ToastKind {
   #[default]
@@ -30,8 +30,8 @@ pub enum ToastKind {
   Success,
   Warning,
   Error,
-  /// `.riff-share-spinner-toast` (`app.js:10474-10487`) : boîte de 44 px avec un `.g-spinner`, sans message ni minuterie.
-  /// Elle reste jusqu'à `Message::ToastExpired`.
+  /// `.riff-share-spinner-toast` (`app.js:10474-10487`): 44 px box with a `.g-spinner`, no message nor timer.
+  /// It stays until `Message::ToastExpired`.
   Spinner,
 }
 
@@ -42,34 +42,34 @@ pub struct Toast {
   pub message: String,
   pub kind: ToastKind,
   pub duration: Duration,
-  /// Instant d'apparition (départ de `dropletToastIn`). `None` : jamais posé, la notification est affichée sans animation.
+  /// Appearance instant (start of `dropletToastIn`). `None`: never set, the notification is shown without animation.
   pub shown_at: Option<Instant>,
-  /// Instant de la classe `.leaving` (départ de `dropletToastOut`).
+  /// Instant of the `.leaving` class (start of `dropletToastOut`).
   pub leaving_at: Option<Instant>,
-  /// Durée de la minuterie de fermeture en cours : `remaining` de `app.js:508`, amputée du temps écoulé à chaque entrée du survol.
+  /// Duration of the running close timer: `remaining` of `app.js:508`, reduced by the time elapsed at each hover enter.
   pub remaining: Duration,
-  /// Départ de la minuterie reprise à la sortie du survol (`startTimestamp`, `app.js:524`). `None` : la minuterie date de `shown_at`.
+  /// Start of the timer resumed on hover exit (`startTimestamp`, `app.js:524`). `None`: the timer dates from `shown_at`.
   pub timer_from: Option<Instant>,
-  /// Survolée : la minuterie est arrêtée (`clearTimeout`, `app.js:535`).
+  /// Hovered: the timer is stopped (`clearTimeout`, `app.js:535`).
   pub paused: bool,
-  /// Génération de la minuterie lancée : une minuterie arrivée après un survol n'est plus la bonne (`clearTimeout` ne peut pas rappeler
-  /// une tâche déjà partie).
+  /// Generation of the launched timer: a timer arriving after a hover is no longer the right one (`clearTimeout` cannot recall
+  /// a task already started).
   pub timer_gen: u32,
 }
 
-/// Valeurs animées de la notification : l'opacité, et la transformation `translateY(shift x hauteur) scaleY() scaleX()` autour
-/// du haut au centre (`transform-origin: top center`, `styles.css:4665`).
+/// Animated values of the notification: the opacity, and the transform `translateY(shift x height) scaleY() scaleX()` around
+/// the top center (`transform-origin: top center`, `styles.css:4665`).
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Pose {
   pub opacity: f32,
-  /// Décalage vertical en fraction de la hauteur de la boîte (`-1` = `translateY(-100%)`).
+  /// Vertical offset as a fraction of the box height (`-1` = `translateY(-100%)`).
   pub shift: f32,
   pub scale_x: f32,
   pub scale_y: f32,
 }
 
 impl Pose {
-  /// Notification posée : aucune transformation.
+  /// Notification placed: no transform.
   pub const SETTLED: Self = Self {
     opacity: 1.0,
     shift: 0.0,
@@ -82,8 +82,8 @@ fn lerp(from: f32, to: f32, e: f32) -> f32 {
   from * (1.0 - e) + to * e
 }
 
-/// `dropletToastIn` à `elapsed` après l'apparition. La courbe `animation-timing-function` s'applique à chaque intervalle entre
-/// deux images clés (0 % -> 65 % puis 65 % -> 100 %), `fill-mode: both` retient l'image à 0 % avant le départ.
+/// `dropletToastIn` at `elapsed` after appearance. The `animation-timing-function` curve applies to each interval between
+/// two keyframes (0 % -> 65 % then 65 % -> 100 %), `fill-mode: both` holds the 0 % keyframe before the start.
 #[must_use]
 pub fn enter_pose(elapsed: Duration) -> Pose {
   let t = (elapsed.as_secs_f32() / (tokens::ENTER_MS as f32 / 1000.0)).clamp(0.0, 1.0);
@@ -109,7 +109,7 @@ pub fn enter_pose(elapsed: Duration) -> Pose {
   }
 }
 
-/// `dropletToastOut` à `elapsed` après `.leaving` : un seul intervalle, `fill-mode: forwards`.
+/// `dropletToastOut` at `elapsed` after `.leaving`: a single interval, `fill-mode: forwards`.
 #[must_use]
 pub fn leave_pose(elapsed: Duration) -> Pose {
   let t = (elapsed.as_secs_f32() / (tokens::LEAVE_MS as f32 / 1000.0)).clamp(0.0, 1.0);
@@ -123,11 +123,11 @@ pub fn leave_pose(elapsed: Duration) -> Pose {
 }
 
 impl Toast {
-  /// Valeurs animées à l'instant `now`.
+  /// Animated values at instant `now`.
   #[must_use]
   pub fn pose(&self, now: Instant) -> Pose {
-    // `body.perf .riff-toast, .leaving { animation: none }` (`styles.css:4674`). La réduction de mouvement n'y change rien :
-    // `.riff-toast { animation: dropletToastIn ... !important }` (`styles.css:4666`) vient après `.force-reduced-motion *`.
+    // `body.perf .riff-toast, .leaving { animation: none }` (`styles.css:4674`). Reduced motion changes nothing here:
+    // `.riff-toast { animation: dropletToastIn ... !important }` (`styles.css:4666`) comes after `.force-reduced-motion *`.
     if crate::motion::perf() {
       return Pose::SETTLED;
     }
@@ -139,7 +139,7 @@ impl Toast {
     })
   }
 
-  /// Délai entre `.leaving` et le retrait : `animationend` (200 ms), ou 180 ms pour le toast spinner (`app.js:10485`).
+  /// Delay between `.leaving` and removal: `animationend` (200 ms), or 180 ms for the spinner toast (`app.js:10485`).
   fn leave_delay(&self) -> Duration {
     Duration::from_millis(if self.kind == ToastKind::Spinner {
       tokens::SPINNER_LEAVE_MS
@@ -148,7 +148,7 @@ impl Toast {
     })
   }
 
-  /// Une image d'animation est nécessaire : entrée ou sortie en cours, ou spinner qui tourne.
+  /// An animation frame is needed: entry or exit in progress, or spinner turning.
   fn animating(&self, now: Instant) -> bool {
     if self.leaving_at.is_some() || self.kind == ToastKind::Spinner {
       return true;
@@ -159,7 +159,7 @@ impl Toast {
   }
 }
 
-/// File des notifications.
+/// Notification queue.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Toasts {
   pub active: Option<Toast>,
@@ -168,7 +168,7 @@ pub struct Toasts {
 }
 
 impl Toasts {
-  /// Ajoute une notification. Renvoie la notification à afficher maintenant, si aucune n'est affichée.
+  /// Adds a notification. Returns the notification to show now, if none is shown.
   pub fn push(
     &mut self,
     message: &str,
@@ -202,7 +202,7 @@ impl Toasts {
     None
   }
 
-  /// Retire tout de suite la notification affichée si c'est bien `id`. Renvoie la suivante à afficher.
+  /// Removes the shown notification right away if it is indeed `id`. Returns the next one to show.
   pub fn dismiss(&mut self, id: u64) -> Option<&Toast> {
     if self.active.as_ref().is_none_or(|toast| toast.id != id) {
       return None;
@@ -211,23 +211,23 @@ impl Toasts {
     self.active.as_ref()
   }
 
-  /// Pose l'instant d'apparition de la notification affichée si elle n'en a pas.
+  /// Sets the appearance instant of the shown notification if it has none.
   pub fn stamp(&mut self, now: Instant) {
     if let Some(toast) = &mut self.active {
       toast.shown_at.get_or_insert(now);
     }
   }
 
-  /// `dismiss` de `app.js:513-525` : la classe `.leaving` part de `now`. Sans effet si `id` n'est pas la notification
-  /// affichée ou si elle part déjà (le clic et la minuterie peuvent arriver tous les deux).
+  /// `dismiss` of `app.js:513-525`: the `.leaving` class starts at `now`. No effect if `id` is not the shown
+  /// notification or if it is already leaving (the click and the timer can both arrive).
   pub fn begin_leave(&mut self, id: u64, now: Instant) {
     if let Some(toast) = self.active.as_mut().filter(|toast| toast.id == id) {
       toast.leaving_at.get_or_insert(now);
     }
   }
 
-  /// Retire la notification dont la sortie est finie et pose le départ de la suivante. Renvoie la suivante, à afficher
-  /// (`finish` puis `processToastQueue`, `app.js:517-521`).
+  /// Removes the notification whose exit is finished and sets the start of the next one. Returns the next one, to show
+  /// (`finish` then `processToastQueue`, `app.js:517-521`).
   pub fn finish_leaving(&mut self, now: Instant) -> Option<&Toast> {
     let done = self.active.as_ref().is_some_and(|toast| {
       toast
@@ -242,8 +242,8 @@ impl Toasts {
     self.active.as_ref()
   }
 
-  /// `mouseenter` (`app.js:534-538`) : la minuterie s'arrête et ce qu'il reste est retenu, au moins 500 ms. Sans effet si `id` n'est
-  /// pas la notification affichée, si elle part déjà (`.leaving`) ou si c'est le toast spinner, qui n'a pas d'écouteur.
+  /// `mouseenter` (`app.js:534-538`): the timer stops and what remains is kept, at least 500 ms. No effect if `id` is not
+  /// the shown notification, if it is already leaving (`.leaving`) or if it is the spinner toast, which has no listener.
   pub fn hover_enter(&mut self, id: u64, now: Instant) {
     let floor = Duration::from_millis(tokens::HOVER_FLOOR_MS);
     if let Some(toast) = self.active.as_mut().filter(|toast| toast.id == id) {
@@ -260,8 +260,8 @@ impl Toasts {
     }
   }
 
-  /// `mouseleave` (`app.js:540-544`) : si elle ne part pas, la minuterie repart pour ce qu'il reste. Renvoie la notification dont la
-  /// minuterie est à relancer (`Effect::ToastTimer`, génération et durée).
+  /// `mouseleave` (`app.js:540-544`): if it is not leaving, the timer restarts for what remains. Returns the notification whose
+  /// timer must restart (`Effect::ToastTimer`, generation and duration).
   pub fn hover_leave(&mut self, id: u64, now: Instant) -> Option<&Toast> {
     let toast = self
       .active
@@ -273,7 +273,7 @@ impl Toasts {
     Some(&*toast)
   }
 
-  /// Fin de la minuterie `generation` de `id`, arrivée à `at` : la sortie part, sauf si le survol l'a annulée ou remplacée.
+  /// End of the `generation` timer of `id`, arrived at `at`: the exit starts, unless the hover cancelled or replaced it.
   pub fn timeout(&mut self, id: u64, generation: u32, at: Instant) -> bool {
     let Some(toast) = self.active.as_mut().filter(|toast| {
       toast.id == id && toast.timer_gen == generation && !toast.paused && toast.leaving_at.is_none()
@@ -284,7 +284,7 @@ impl Toasts {
     true
   }
 
-  /// Une image d'animation est nécessaire à `now`.
+  /// An animation frame is needed at `now`.
   #[must_use]
   pub fn animating(&self, now: Instant) -> bool {
     self
@@ -301,9 +301,9 @@ fn capitalized(message: &str) -> String {
   })
 }
 
-/// Couleurs de la notification : le fond suit `--toast-bg`, soit `surface-container-highest-solid` que `app.js:1170-1183` règle
-/// sur `surface-container-highest` (`styles.css:4647`) ; le texte suit `on-surface`, l'icône `info` suit `primary`, `error`
-/// suit `error` (`styles.css:4683-4723`).
+/// Notification colors: the background follows `--toast-bg`, i.e. `surface-container-highest-solid` that `app.js:1170-1183` sets
+/// on `surface-container-highest` (`styles.css:4647`); the text follows `on-surface`, the `info` icon follows `primary`, `error`
+/// follows `error` (`styles.css:4683-4723`).
 #[derive(Debug, Clone, Copy)]
 pub struct Colors {
   pub background: Color,
@@ -312,12 +312,12 @@ pub struct Colors {
   pub error: Color,
 }
 
-/// Dimensions de la boîte, sans les coins concaves.
+/// Box dimensions, without the concave corners.
 #[derive(Debug, Clone, PartialEq)]
 struct Shape {
   width: f32,
   height: f32,
-  /// Message tronqué par `text-overflow: ellipsis`.
+  /// Message clipped by `text-overflow: ellipsis`.
   text: String,
 }
 
@@ -342,8 +342,8 @@ fn shape_of(toast: &Toast) -> Shape {
   }
 }
 
-/// Notification affichée, en haut au centre (`.toast-container`, `styles.css:4622-4633`). Un clic la ferme (`app.js:546`), l'entrée et
-/// la sortie du pointeur arrêtent et relancent sa minuterie (`on_hover(id, survolée, instant)`).
+/// Shown notification, at the top center (`.toast-container`, `styles.css:4622-4633`). A click closes it (`app.js:546`), the enter and
+/// exit of the pointer stop and restart its timer (`on_hover(id, hovered, instant)`).
 pub fn view<'a, Message: Clone + 'a>(
   toast: &Toast,
   now: Instant,
@@ -352,7 +352,7 @@ pub fn view<'a, Message: Clone + 'a>(
   on_hover: fn(u64, bool, Instant) -> Message,
 ) -> Element<'a, Message> {
   let shape = shape_of(toast);
-  // La boîte dépasse de 6 % vers le bas pendant l'entrée, et l'ombre du toast spinner de 4 + 16 px.
+  // The box overflows 6 % downward during the entry, and the spinner toast shadow by 4 + 16 px.
   let height = shape.height * 1.1 + tokens::SPINNER_SHADOW_OFFSET + tokens::SPINNER_SHADOW_BLUR;
   let width = shape.width + 2.0 * tokens::FILLET;
   canvas::Canvas::new(Droplet {
@@ -376,7 +376,7 @@ struct Droplet<Message> {
   id: u64,
   kind: ToastKind,
   pose: Pose,
-  /// Temps depuis l'apparition : phase de `g-rot` et `g-dash` du toast spinner.
+  /// Time since appearance: phase of `g-rot` and `g-dash` of the spinner toast.
   spin: Duration,
   shape: Shape,
   colors: Colors,
@@ -391,12 +391,12 @@ fn with_alpha(color: Color, alpha: f32) -> Color {
   }
 }
 
-/// Fonction de répartition de la loi normale centrée réduite (approximation logistique, écart maximal 0,01).
+/// Cumulative distribution function of the standard normal law (logistic approximation, maximum error 0.01).
 fn normal_cdf(x: f32) -> f32 {
   1.0 / (1.0 + (-1.702 * x).exp())
 }
 
-/// Boîte de `left` à `right`, de `top` à `bottom`, aux coins du bas arrondis de rayon `radius`.
+/// Box from `left` to `right`, from `top` to `bottom`, with bottom corners rounded at radius `radius`.
 fn rounded_bottom(left: f32, right: f32, top: f32, bottom: f32, radius: f32) -> Path {
   let radius = radius.max(0.0);
   Path::new(|path| {
@@ -418,7 +418,7 @@ fn rounded_bottom(left: f32, right: f32, top: f32, bottom: f32, radius: f32) -> 
   })
 }
 
-/// Boîte et coins concaves `::before`/`::after` : le plafond s'évase d'un quart de cercle de rayon `--trb` de chaque côté
+/// Box and concave corners `::before`/`::after`: the ceiling flares by a quarter circle of radius `--trb` on each side
 /// (`radial-gradient(circle at 0 100%, transparent calc(var(--trb) - 0.5px), bg var(--trb))`, `styles.css:4670-4671`).
 fn body(left: f32, right: f32, height: f32, radius: f32) -> Path {
   let fillet = tokens::FILLET;
@@ -448,8 +448,8 @@ fn body(left: f32, right: f32, height: f32, radius: f32) -> Path {
   })
 }
 
-/// Ombre `0 4px 16px rgba(0, 0, 0, 0.4)` du toast spinner. `iced` n'a pas de flou dans un canevas : l'ombre est un empilement
-/// de boîtes agrandies, dont l'opacité cumulée suit la courbe d'une gaussienne d'écart-type `blur / 2` (le flou CSS).
+/// Shadow `0 4px 16px rgba(0, 0, 0, 0.4)` of the spinner toast. `iced` has no blur in a canvas: the shadow is a stack
+/// of enlarged boxes, whose cumulative opacity follows the curve of a Gaussian with standard deviation `blur / 2` (the CSS blur).
 fn shadow(frame: &mut Frame, left: f32, right: f32, height: f32, radius: f32, opacity: f32) {
   const LAYERS: u8 = 9;
   let blur = tokens::SPINNER_SHADOW_BLUR;
@@ -474,8 +474,8 @@ fn shadow(frame: &mut Frame, left: f32, right: f32, height: f32, radius: f32, op
   }
 }
 
-/// Icône SVG de 24 x 24 de `app.js:488-497`, mise à l'échelle dans la boîte de `tokens::ICON` dont le coin haut gauche est `at`.
-/// `pen` : épaisseur de trait déjà multipliée par l'échelle de la transformation courante.
+/// 24 x 24 SVG icon of `app.js:488-497`, scaled into the `tokens::ICON` box whose top left corner is `at`.
+/// `pen`: stroke width already multiplied by the scale of the current transform.
 fn icon(frame: &mut Frame, kind: ToastKind, at: Point, color: Color, pen: f32) {
   let k = tokens::ICON / 24.0;
   let p = |x: f32, y: f32| Point::new(at.x + x * k, at.y + y * k);
@@ -507,8 +507,8 @@ fn icon(frame: &mut Frame, kind: ToastKind, at: Point, color: Color, pen: f32) {
       frame.stroke(&check, stroke(2.6, LineJoin::Miter));
     }
     ToastKind::Warning => {
-      // `M10.29 3.86 L1.82 18 a2 2 0 0 0 1.71 3 h16.94 a2 2 0 0 0 1.71-3 L13.71 3.86 a2 2 0 0 0-3.42 0z` : triangle dont les
-      // trois sommets (12 1, 0.02 21, 23.98 21) sont arrondis par des arcs de rayon 2.
+      // `M10.29 3.86 L1.82 18 a2 2 0 0 0 1.71 3 h16.94 a2 2 0 0 0 1.71-3 L13.71 3.86 a2 2 0 0 0-3.42 0z`: triangle whose
+      // three vertices (12 1, 0.02 21, 23.98 21) are rounded by arcs of radius 2.
       let (top, left, right) = (p(12.0, 1.007), p(0.0225, 21.0), p(23.9775, 21.0));
       let triangle = Path::new(|path| {
         path.move_to(p(12.0, 21.0));
@@ -532,7 +532,7 @@ fn icon(frame: &mut Frame, kind: ToastKind, at: Point, color: Color, pen: f32) {
 }
 
 impl<Message> Droplet<Message> {
-  /// Zone cliquable : la boîte à sa place de repos (`pointer-events: auto`, `cursor: pointer`).
+  /// Clickable area: the box at its rest place (`pointer-events: auto`, `cursor: pointer`).
   fn hit(&self, bounds: Rectangle) -> Rectangle {
     Rectangle::new(
       Point::new(bounds.x + tokens::FILLET, bounds.y),
@@ -540,8 +540,8 @@ impl<Message> Droplet<Message> {
     )
   }
 
-  /// Boîte telle que dessinée, transformation comprise (`translateY` puis échelle autour du haut au centre) : le navigateur teste
-  /// le survol sur le rectangle transformé.
+  /// Box as drawn, transform included (`translateY` then scale around the top center): the browser tests
+  /// the hover on the transformed rectangle.
   fn drawn_hit(&self, bounds: Rectangle) -> Rectangle {
     let rest = self.hit(bounds);
     let Pose {
@@ -590,7 +590,7 @@ impl<Message> Droplet<Message> {
     let (width, height) = (self.shape.width, self.shape.height);
     let (left, right) = (tokens::FILLET, tokens::FILLET + width);
     let origin = canvas_width / 2.0;
-    // Les traits d'iced ne suivent pas l'échelle du `Frame` : leur épaisseur prend la moyenne des deux échelles.
+    // iced strokes do not follow the `Frame` scale: their width takes the average of the two scales.
     let pen = (scale_x * scale_y).sqrt();
     frame.with_save(|frame| {
       if self.pose != Pose::SETTLED {
@@ -643,8 +643,8 @@ impl<Message> Droplet<Message> {
 }
 
 impl<Message: Clone> canvas::Program<Message> for Droplet<Message> {
-  /// Identifiant de la notification sous le pointeur : une notification qui en remplace une autre sous un pointeur immobile est
-  /// entrée à son tour.
+  /// Identifier of the notification under the pointer: a notification that replaces another under a still pointer is
+  /// entered in turn.
   type State = Option<u64>;
 
   fn update(
@@ -654,7 +654,7 @@ impl<Message: Clone> canvas::Program<Message> for Droplet<Message> {
     bounds: Rectangle,
     cursor: mouse::Cursor,
   ) -> Option<Action<Message>> {
-    // Le toast spinner n'a ni clic ni survol (`app.js:10474-10487`).
+    // The spinner toast has neither click nor hover (`app.js:10474-10487`).
     if self.kind == ToastKind::Spinner {
       return None;
     }
@@ -662,15 +662,15 @@ impl<Message: Clone> canvas::Program<Message> for Droplet<Message> {
       Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left)) => cursor
         .is_over(self.hit(bounds))
         .then(|| Action::publish(self.on_close.clone()).and_capture()),
-      // Le survol est recalculé à chaque événement, redessin compris : Chromium recalcule le survol après une mise en page sans que
-      // le pointeur bouge et envoie alors l'entrée ou la sortie (`codereview.chromium.org/2956023004`). Une notification apparue
-      // sous un pointeur immobile est survolée dès que sa boîte le couvre.
+      // The hover is recomputed at each event, redraw included: Chromium recomputes the hover after a layout without the
+      // pointer moving and then sends the enter or exit (`codereview.chromium.org/2956023004`). A notification that appears
+      // under a still pointer is hovered as soon as its box covers it.
       _ => {
         let over = cursor.is_over(self.drawn_hit(bounds));
         let was = *hovered == Some(self.id);
         *hovered = over.then_some(self.id);
-        // Instant du redessin quand c'est lui qui change le survol ; sinon celui de l'événement du pointeur, que le widget lit
-        // lui-même (les événements de souris d'iced 0.14 n'ont pas d'horodatage).
+        // Redraw instant when it is the redraw that changes the hover; otherwise that of the pointer event, which the widget reads
+        // itself (iced 0.14 mouse events have no timestamp).
         let at = match event {
           Event::Window(window::Event::RedrawRequested(at)) => *at,
           _ => Instant::now(),
@@ -736,7 +736,7 @@ mod tests {
     let shown = toasts
       .push("un", ToastKind::Info, None)
       .cloned()
-      .expect("affichée");
+      .expect("shown");
     assert_eq!(shown.message, "Un");
     assert_eq!(shown.duration, DEFAULT_DURATION);
     assert!(toasts.queue.is_empty());
@@ -789,7 +789,7 @@ mod tests {
   #[test]
   fn the_queue_keeps_ten_toasts_and_drops_the_oldest() {
     let mut toasts = Toasts::default();
-    toasts.push("affichée", ToastKind::Info, None);
+    toasts.push("shown", ToastKind::Info, None);
     for index in 0..12 {
       toasts.push(&format!("attente {index}"), ToastKind::Info, None);
     }
@@ -804,7 +804,7 @@ mod tests {
     );
     assert_eq!(
       toasts.active.as_ref().map(|t| t.message.as_str()),
-      Some("Affichée")
+      Some("Shown")
     );
   }
 
@@ -843,7 +843,7 @@ mod tests {
         scale_y: 0.4
       }
     );
-    // 65 % de 340 ms : `translateY(0) scaleY(1.06) scaleX(0.97)`, opacité 1.
+    // 65 % of 340 ms: `translateY(0) scaleY(1.06) scaleX(0.97)`, opacity 1.
     assert!(near(enter_pose(ms(221)), 1.0, 0.0, 0.97, 1.06, 0.01));
     assert_eq!(enter_pose(ms(340)), Pose::SETTLED);
     assert_eq!(enter_pose(ms(5000)), Pose::SETTLED);
@@ -851,10 +851,10 @@ mod tests {
 
   #[test]
   fn the_entry_matches_the_measured_samples() {
-    // `ui-reference/motion/03-toast/samples.json` : opacité 0,701, matrice (0,904, 0,863, ty -11,94 sur 39,96) à 33,5 ms.
+    // `ui-reference/motion/03-toast/samples.json`: opacity 0.701, matrix (0.904, 0.863, ty -11.94 of 39.96) at 33.5 ms.
     let pose = enter_pose(Duration::from_micros(33_500));
     assert!(near(pose, 0.70, -0.30, 0.904, 0.863, 0.02), "{pose:?}");
-    // Dépassement de la courbe (y1 = 1,35) : le sommet de scaleY (1,0864) tombe vers 217 ms - 100 ms de départ.
+    // Curve overshoot (y1 = 1.35): the scaleY peak (1.0864) falls around 217 ms - 100 ms of start.
     assert!(enter_pose(ms(116)).scale_y > 1.06);
   }
 
@@ -866,7 +866,7 @@ mod tests {
       (end.opacity, end.shift, end.scale_x, end.scale_y),
       (0.0, -1.0, 0.8, 0.5)
     );
-    // `samples.json` de `03-toast` : `.leaving` vers 1630 ms, opacité 0,505, matrice (0,901, 0,7526), ty -19,78 sur 39,96 à 1758,7 ms.
+    // `samples.json` of `03-toast`: `.leaving` around 1630 ms, opacity 0.505, matrix (0.901, 0.7526), ty -19.78 of 39.96 at 1758.7 ms.
     let pose = leave_pose(Duration::from_micros(128_700));
     assert!(near(pose, 0.505, -0.495, 0.901, 0.7526, 0.02), "{pose:?}");
   }
@@ -936,7 +936,7 @@ mod tests {
     assert!(!toasts.animating(Instant::now()));
   }
 
-  /// Notification de 3 s affichée à `start`, et son identifiant.
+  /// 3 s notification shown at `start`, and its identifier.
   fn shown(start: Instant, duration: Duration) -> (Toasts, u64) {
     let mut toasts = Toasts::default();
     let id = toasts
@@ -958,7 +958,7 @@ mod tests {
     let first = timer_generation(&toasts);
     toasts.hover_enter(id, start + ms(1000));
     assert_eq!(toasts.active.as_ref().unwrap().remaining, ms(2000));
-    // La minuterie de départ (3 s) arrive pendant le survol ou après : sans effet.
+    // The starting timer (3 s) arrives during the hover or after: no effect.
     assert!(!toasts.timeout(id, first, start + ms(3000)));
     assert!(!toasts.timeout(id, first, start + ms(10_000)));
     let resumed = toasts.hover_leave(id, start + ms(10_000)).cloned().unwrap();
@@ -981,7 +981,7 @@ mod tests {
     let (mut toasts, id) = shown(start, ms(3000));
     toasts.hover_enter(id, start + ms(2800));
     assert_eq!(toasts.active.as_ref().unwrap().remaining, ms(500));
-    // Survol après l'échéance (la minuterie n'est pas encore arrivée) : même plancher.
+    // Hover after the deadline (the timer has not arrived yet): same floor.
     let (mut late, id) = shown(start, ms(3000));
     late.hover_enter(id, start + ms(3100));
     assert_eq!(late.active.as_ref().unwrap().remaining, ms(500));
@@ -1022,7 +1022,7 @@ mod tests {
     let second = toasts.finish_leaving(start + ms(1700)).cloned().unwrap();
     assert_eq!(second.remaining, ms(4000));
     assert!(!second.paused);
-    // Un survol destiné à la précédente ne touche pas la suivante.
+    // A hover meant for the previous one does not touch the next.
     toasts.hover_enter(first, start + ms(1800));
     assert!(!toasts.active.as_ref().unwrap().paused);
     assert!(toasts.timeout(second.id, second.timer_gen, start + ms(5700)));
@@ -1077,7 +1077,7 @@ mod tests {
     let rest = drop(Pose::SETTLED).drawn_hit(bounds);
     let hit = drop(Pose::SETTLED).hit(bounds);
     assert!((rest.x - hit.x).abs() < 1e-3 && rest.y == hit.y && rest.size() == hit.size());
-    // `translateY(-50 %) scaleY(0.5) scaleX(0.5)` autour du haut au centre.
+    // `translateY(-50 %) scaleY(0.5) scaleX(0.5)` around the top center.
     let pose = Pose {
       opacity: 1.0,
       shift: -0.5,
@@ -1091,7 +1091,7 @@ mod tests {
     assert!((moved.y + 20.0).abs() < 1e-3);
   }
 
-  /// Vue d'une notification posée dans un simulateur d'iced (1024 x 768, centrée en haut).
+  /// View of a notification placed in an iced simulator (1024 x 768, centered at the top).
   fn toast_simulator<'a>(shown_at: Instant, now: Instant) -> (Simulator<'a, (u64, bool)>, u64) {
     let mut toasts = Toasts::default();
     toasts.push("Message", ToastKind::Info, None);
@@ -1118,7 +1118,7 @@ mod tests {
   fn a_toast_under_a_still_pointer_is_entered_on_a_redraw_and_left_when_the_pointer_goes() {
     let start = Instant::now();
     let (mut sim, id) = toast_simulator(start, start + ms(400));
-    // Le pointeur n'a pas bougé depuis l'apparition : seul un redessin arrive.
+    // The pointer has not moved since appearance: only a redraw arrives.
     sim.point_at(Point::new(512.0, 20.0));
     let _ = sim.simulate([redraw(start + ms(400))]);
     sim.point_at(Point::new(10.0, 700.0));
@@ -1130,7 +1130,7 @@ mod tests {
   #[test]
   fn a_toast_whose_box_does_not_cover_the_pointer_yet_is_not_entered() {
     let start = Instant::now();
-    // 0 ms d'entrée : la boîte est à `translateY(-100 %)`, hors de la fenêtre.
+    // 0 ms entry: the box is at `translateY(-100 %)`, outside the window.
     let (mut sim, _) = toast_simulator(start, start);
     sim.point_at(Point::new(512.0, 20.0));
     let _ = sim.simulate([redraw(start)]);

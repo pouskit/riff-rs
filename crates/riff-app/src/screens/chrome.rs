@@ -1,4 +1,4 @@
-//! Autour des écrans : barre du haut, historique de recherche, barre latérale, barre de lecture, fenêtres.
+//! Around the screens: top bar, search history, sidebar, playbar, windows.
 
 use super::Screen;
 use super::common::{cover, placeholder_style, plain_column, playlist_cover_url};
@@ -25,14 +25,14 @@ use iced::widget::{
 };
 use iced::{Color, Element, Fill, Length, Theme, border, mouse};
 
-/// Champ de recherche : Ctrl+K lui donne le focus.
+/// Search field: Ctrl+K gives it focus.
 pub const SEARCH_ID: &str = "riff-search";
 pub(super) const SIDEBAR_EDGE_WIDTH: f32 = 6.0;
 const SIDEBAR_EDGE_ACTIVE: f32 = 0.75;
 const RAIL_ENTRY: f32 = 48.0;
-/// Taille des SVG de la barre latérale (`nav-*`, `index.html:425-516`), en pixels CSS.
+/// Size of the sidebar SVGs (`nav-*`, `index.html:425-516`), in CSS pixels.
 const RAIL_ICON_PX: f32 = 20.0;
-/// Hauteur de la barre de lecture : `.playbar` de Riff, 96 px CSS.
+/// Height of the playbar: Riff's `.playbar`, 96 CSS px.
 pub const PLAYER_HEIGHT: f32 = tokens::playbar::HEIGHT;
 const FEED_COVER: f32 = 36.0;
 const MODAL_WIDTH: f32 = 420.0;
@@ -44,7 +44,7 @@ fn ui(message: UiMessage) -> Message {
   Message::Ui(message)
 }
 
-/// Boutons mini-paroles et mini lecteur (`btn-mini-lyrics`, `btn-mini-player`) : glyphe, libellé, message.
+/// Mini-lyrics and mini player buttons (`btn-mini-lyrics`, `btn-mini-player`): glyph, label, message.
 pub fn mini_button_specs() -> [(&'static str, &'static str, Message); 2] {
   [
     (
@@ -65,7 +65,7 @@ pub fn tip<'a>(content: Element<'a, Message>, label: String) -> Element<'a, Mess
   tip_at(content, label, tooltip::Position::Bottom)
 }
 
-/// Infobulle du côté donné : au-dessus pour la barre de lecture, collée au bas de la fenêtre.
+/// Tooltip of the given side: above for the playbar, stuck to the bottom of the window.
 pub fn tip_at<'a>(
   content: Element<'a, Message>,
   label: String,
@@ -81,7 +81,7 @@ pub fn tip_at<'a>(
   .into()
 }
 
-/// Clés i18n des infobulles des boutons à icône seule : celles qui suivent l'état du bouton prennent cet état.
+/// i18n keys of the tooltips of icon-only buttons: those that follow the button state take that state.
 pub mod tips {
   pub const fn play(playing: bool) -> &'static str {
     if playing { "Pause" } else { "Play" }
@@ -144,7 +144,7 @@ pub mod tips {
   pub const JAM: &str = "Jam: listen together";
   pub const JAM_LIVE: &str = "Jam: {count} participants";
 
-  /// Toutes les clés, états compris.
+  /// All keys, states included.
   pub const ALL: &[&str] = &[
     "Play",
     "Pause",
@@ -244,7 +244,7 @@ fn feed_row<'a>(
     .on_press(message)
 }
 
-/// URL des pochettes de la barre latérale.
+/// URL of the sidebar covers.
 pub fn feed_cover_urls(app: &App, out: &mut Vec<String>) {
   match app.ui.sidebar_tab {
     SidebarTab::Playlists => {
@@ -288,12 +288,12 @@ pub fn feed_cover_urls(app: &App, out: &mut Vec<String>) {
     }
   }
 }
-/// Bouton de la barre de lecture : libellé de `btn-toggle-queue-panel` et message envoyé.
+/// Playbar button: label of `btn-toggle-queue-panel` and message sent.
 pub(super) fn queue_button_spec() -> (&'static str, Message) {
   ("Now playing and queue", ui(UiMessage::ToggleQueuePanel))
 }
 
-/// Bord de la barre latérale : glisser pour redimensionner, double clic pour replier ou déplier.
+/// Sidebar edge: drag to resize, double click to collapse or expand.
 pub fn sidebar_edge(app: &App) -> Element<'_, Message> {
   let opacity = if app.ui.sidebar_drag.is_some() || app.ui.sidebar_edge_hovered {
     SIDEBAR_EDGE_ACTIVE
@@ -364,7 +364,7 @@ fn rail_entry(app: &App, id: String, screen: Screen) -> Element<'_, Message> {
   .into()
 }
 
-/// `btn-sb-presets` : ouvre la fenêtre audio, où se trouvent les préréglages (pas de tiroir).
+/// `btn-sb-presets`: opens the audio window, where the presets are (no drawer).
 pub fn presets_message() -> Message {
   Message::AudioPrefs(crate::audio_prefs::AudioMessage::Open)
 }
@@ -376,7 +376,7 @@ fn presets_button(app: &App) -> Element<'_, Message> {
   )
 }
 
-/// Barre repliée : icônes seules, comme `body:not(.sidebar-expanded)`.
+/// Collapsed bar: icons only, like `body:not(.sidebar-expanded)`.
 fn rail(app: &App) -> Element<'_, Message> {
   let entries = app
     .sidebar_screens()
@@ -414,7 +414,7 @@ fn rail(app: &App) -> Element<'_, Message> {
     .into()
 }
 
-/// Barre latérale : repliée en rail d'icônes, dépliée dans `sidebar.rs`.
+/// Sidebar: collapsed to an icon rail, expanded in `sidebar.rs`.
 pub fn sidebar(app: &App) -> Element<'_, Message> {
   let width = tokens::css(app.data.sidebar_width as f32);
   if app.data.sidebar_width <= SIDEBAR_COLLAPSED_WIDTH {
@@ -453,7 +453,7 @@ fn sized_modal<'a>(title: String, body: Element<'a, Message>, width: f32) -> Ele
   )
 }
 
-/// Fenêtre ouverte.
+/// Window open.
 pub fn modal(app: &App) -> Option<Element<'_, Message>> {
   let modal = app.ui.modal.as_ref()?;
   let cancel = || text_button(app.i18n.t("Cancel"), Some(ui(UiMessage::ModalClose)));
@@ -528,7 +528,7 @@ pub fn modal(app: &App) -> Option<Element<'_, Message>> {
             false,
             choose.clone(),
           );
-          // `m3FadeUp 200ms backwards`, décalage `idx * 25ms` (`app.js:13543`).
+          // `m3FadeUp 200ms backwards`, offset `idx * 25ms` (`app.js:13543`).
           let entry: Element<'_, Message> = focusable(entry).on_activate(Some(choose)).into();
           Some(
             view_transition(
@@ -611,12 +611,12 @@ pub fn modal(app: &App) -> Option<Element<'_, Message>> {
   })
 }
 
-/// Message d'un contrôle visuel.
+/// Message of a visual control.
 fn visual(message: VisualMessage) -> Message {
   Message::Settings(SettingsMessage::Visual(message))
 }
 
-/// Image de prévisualisation : l'image chargée, sinon un aplat.
+/// Preview image: the loaded image, otherwise a flat color.
 fn art_preview<'a>(app: &App, url: Option<&str>, width: f32, height: f32) -> Element<'a, Message> {
   match url.and_then(|url| app.images.get(&ImageKey::new(url, SIZE_ROW))) {
     Some(handle) => image(handle.clone())
@@ -633,7 +633,7 @@ fn art_preview<'a>(app: &App, url: Option<&str>, width: f32, height: f32) -> Ele
   }
 }
 
-/// Ligne « Cover » ou « Banner » : aperçu, nom, état, choisir, réinitialiser.
+/// "Cover" or "Banner" row: preview, name, state, choose, reset.
 fn art_row<'a>(
   app: &App,
   preview: Element<'a, Message>,
@@ -663,7 +663,7 @@ fn art_row<'a>(
   .into()
 }
 
-/// Fenêtre « Customize cover & banner » (`track-art-modal`).
+/// "Customize cover & banner" window (`track-art-modal`).
 fn track_art_window<'a>(app: &'a App, track: &'a Track) -> Element<'a, Message> {
   let visual_settings = &app.settings.visual;
   let id = track.canonical_id(&app.data.platform);

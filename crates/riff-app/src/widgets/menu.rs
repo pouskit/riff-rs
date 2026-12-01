@@ -1,4 +1,4 @@
-//! Menu contextuel en superposition : `.riff-ctx-menu` de Riff (`styles.css:10016-10111`).
+//! Context menu as an overlay: Riff's `.riff-ctx-menu` (`styles.css:10016-10111`).
 
 use super::OVERLAY_ID;
 use super::focus::focusable;
@@ -17,18 +17,18 @@ use iced::{Background, Color, Element, Fill, Point, Size, border};
 use material_colors::color::Rgb;
 use material_colors::scheme::Scheme;
 
-/// Entrée de menu.
+/// Menu entry.
 #[derive(Debug, Clone, PartialEq)]
 pub struct MenuItem<Message> {
   pub label: String,
   pub message: Message,
-  /// Icône de `theme::icons` ; sans icône, seul le libellé est affiché.
+  /// Icon from `theme::icons`; without an icon, only the label is shown.
   pub icon: Option<&'static str>,
-  /// `.riff-ctx-item.danger` : survol rouge.
+  /// `.riff-ctx-item.danger`: red hover.
   pub danger: bool,
-  /// `.riff-ctx-item.is-active` : icône à la couleur d'accent au repos.
+  /// `.riff-ctx-item.is-active`: icon in the accent color at rest.
   pub active: bool,
-  /// `.riff-ctx-divider` avant cette entrée.
+  /// `.riff-ctx-divider` before this entry.
   pub divider_before: bool,
 }
 
@@ -70,28 +70,28 @@ impl<Message> MenuItem<Message> {
   }
 }
 
-/// Menu ouvert.
+/// Open menu.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Menu<Message> {
   pub position: Point,
   pub items: Vec<MenuItem<Message>>,
 }
 
-/// Couleurs du menu, lues dans le schéma du thème (`--md-sys-color-*`).
+/// Menu colors, read from the theme scheme (`--md-sys-color-*`).
 #[derive(Debug, Clone, Copy)]
 pub struct Colors {
-  /// `surface-container-high` : fond (`styles.css:11020`, opaque quand `--ui-alpha` vaut 100 %).
+  /// `surface-container-high`: background (`styles.css:11020`, opaque when `--ui-alpha` is 100%).
   pub surface: Color,
   pub on_surface: Color,
-  /// `on-surface-variant` : icônes au repos.
+  /// `on-surface-variant`: icons at rest.
   pub variant: Color,
   pub primary: Color,
   pub outline_variant: Color,
 }
 
 impl Colors {
-  /// Couleurs à `opacity` : `opacity` de `.riff-ctx-menu` en transition. iced n'a pas d'opacité de groupe, l'alpha passe sur chaque
-  /// couleur (fond, texte, icônes, séparateur, survol) : exact hors des zones où un élément en recouvre un autre.
+  /// Colors at `opacity`: `opacity` of `.riff-ctx-menu` in transition. iced has no group opacity, so the alpha is applied to each
+  /// color (background, text, icons, separator, hover): exact except where one element overlaps another.
   #[must_use]
   fn faded(self, opacity: f32) -> Self {
     Self {
@@ -116,12 +116,12 @@ impl Colors {
   }
 }
 
-/// Mêmes paramètres de `Text` que `right_panel::text_width` (vérifié champ par champ) : le cache borné est partagé.
+/// Same `Text` parameters as `right_panel::text_width` (checked field by field): the bounded cache is shared.
 fn text_width(content: &str) -> f32 {
   right_panel::text_width(content, metrics::ITEM_TEXT, fonts::MEDIUM)
 }
 
-/// Taille du menu : `min-width: 216px`, sinon la largeur de l'entrée la plus large (`.riff-ctx-item` en flex).
+/// Menu size: `min-width: 216px`, otherwise the width of the widest entry (`.riff-ctx-item` in flex).
 #[must_use]
 pub fn size<Message>(items: &[MenuItem<Message>]) -> Size {
   let widest = items
@@ -147,8 +147,8 @@ pub fn size<Message>(items: &[MenuItem<Message>]) -> Size {
   Size::new(width, height)
 }
 
-/// Position du menu (`openTrackContextMenu`, `app.js:10891-10894`) : à gauche ou au-dessus du pointeur
-/// quand il manque 12 px, jamais à moins de 8 px du bord haut ou gauche.
+/// Menu position (`openTrackContextMenu`, `app.js:10891-10894`): to the left or above the pointer
+/// when 12 px are missing, never less than 8 px from the top or left edge.
 #[must_use]
 pub fn place(position: Point, menu: Size, window: Size) -> Point {
   let flip = |at: f32, length: f32, limit: f32| {
@@ -172,7 +172,7 @@ fn card_style(colors: Colors) -> container::Style {
     .border(border::rounded(metrics::RADIUS))
 }
 
-/// Contenu d'une entrée : icône et libellé, avec les couleurs du repos ou du survol.
+/// Content of an entry: icon and label, with the rest or hover colors.
 fn content<'a, Message: 'a>(
   item: &'a MenuItem<Message>,
   icon: Color,
@@ -232,7 +232,7 @@ fn item_view<'a, Message: Clone + 'a>(
   .height(metrics::ITEM_HEIGHT)
   .width(Fill)
   .style(|_, _: Status| button::Style::default());
-  // Survol : l'entrée est redessinée par-dessus avec son fond, son icône et son texte de survol.
+  // Hover: the entry is redrawn on top with its hover background, icon and text.
   let hovered = container(content(item, hover_icon, hover_label))
     .padding([0.0, metrics::ITEM_PADDING_X])
     .height(metrics::ITEM_HEIGHT)
@@ -261,7 +261,7 @@ fn divider<'a, Message: 'a>(colors: Colors) -> Element<'a, Message> {
   .into()
 }
 
-/// Carte du menu et sa position, à `opacity` (1 : exactement le rendu au repos).
+/// Menu card and its position, at `opacity` (1: exactly the resting render).
 fn card_at<'a, Message: Clone + 'a>(
   menu: &'a Menu<Message>,
   window: Size,
@@ -293,7 +293,7 @@ fn card_at<'a, Message: Clone + 'a>(
   (card.into(), position)
 }
 
-/// Menu qui s'efface après sa fermeture : dessiné à `opacity`, sans interaction (`pointer-events: none`, `styles.css:10036`).
+/// Menu that fades out after closing: drawn at `opacity`, without interaction (`pointer-events: none`, `styles.css:10036`).
 pub fn fading<'a, Message: Clone + 'a>(
   menu: &'a Menu<Message>,
   window: Size,
@@ -305,7 +305,7 @@ pub fn fading<'a, Message: Clone + 'a>(
   inert(pin(card).position(position)).into()
 }
 
-/// Couche du menu, à poser au-dessus du contenu. Un clic hors du menu le ferme. `opacity` : transition d'ouverture (1 au repos).
+/// Menu layer, placed above the content. A click outside the menu closes it. `opacity`: opening transition (1 at rest).
 pub fn view<'a, Message: Clone + 'a>(
   menu: &'a Menu<Message>,
   window: Size,

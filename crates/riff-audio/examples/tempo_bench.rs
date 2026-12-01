@@ -1,7 +1,7 @@
-//! Banc d'essai de l'étirement temporel : `wsola` contre `timestretch`.
+//! Time-stretch test bench: `wsola` versus `timestretch`.
 //!
-//! `cargo run --release -p riff-audio --example tempo_bench [dossier]` affiche les mesures et écrit
-//! des fichiers WAV (16 bits) pour l'écoute. Les signaux sont synthétiques.
+//! `cargo run --release -p riff-audio --example tempo_bench [folder]` prints the measurements and writes
+//! WAV files (16-bit) for listening. The signals are synthetic.
 
 use std::f64::consts::TAU;
 use std::fs;
@@ -23,7 +23,7 @@ type Engine = (&'static str, fn(&[f32], f64) -> Vec<f32>);
 
 fn wsola_with(input: &[f32], tempo: f64, config: Config) -> Vec<f32> {
   let (Some(rate), Some(channels)) = (NonZeroU32::new(RATE), NonZeroU16::new(2)) else {
-    unreachable!("constantes non nulles");
+    unreachable!("non-zero constants");
   };
   let mut stretch = TimeStretch::with_config(rate, channels, config).expect("configuration wsola");
   stretch.set_tempo(tempo as f32);
@@ -102,7 +102,7 @@ fn chord() -> Vec<f32> {
   stereo(frames(), |i| chord_sample(i as f64 / f64::from(RATE)))
 }
 
-/// Accord, grosse caisse toutes les 0,5 s, bruit court toutes les 0,25 s.
+/// Chord, kick drum every 0.5 s, short noise every 0.25 s.
 fn music() -> Vec<f32> {
   let mut seed = 0x1234_5678u32;
   stereo(frames(), |i| {
@@ -118,8 +118,8 @@ fn music() -> Vec<f32> {
   })
 }
 
-/// Impulsions à 120 Hz filtrées par deux formants, 0,25 s de voyelle puis 0,1 s de pause.
-/// Approximation grossière de la parole : ne remplace pas une vraie voix à l'écoute.
+/// Impulses at 120 Hz filtered by two formants, 0.25 s of vowel then 0.1 s of pause.
+/// Rough approximation of speech: does not replace a real voice when listening.
 fn speech_like() -> Vec<f32> {
   let rate = f64::from(RATE);
   let resonator = |freq: f64, bandwidth: f64| {
@@ -144,7 +144,7 @@ fn speech_like() -> Vec<f32> {
   })
 }
 
-/// Clics isolés toutes les 0,25 s.
+/// Isolated clicks every 0.25 s.
 fn clicks() -> Vec<f32> {
   let spacing = (0.25 * f64::from(RATE)) as usize;
   stereo(frames(), |i| if i % spacing == 100 { 0.9 } else { 0.0 })
@@ -165,7 +165,7 @@ fn hann_window(n: usize) -> Vec<f64> {
     .collect()
 }
 
-/// Energie hors des partiels de l'accord, en dB par rapport au total (plus bas = plus propre).
+/// Energy outside the chord partials, in dB relative to the total (lower = cleaner).
 fn out_of_partials_db(signal: &[f64]) -> f64 {
   let n = (4 * RATE) as usize;
   let start = (signal.len() - n) / 2;
@@ -198,7 +198,7 @@ fn out_of_partials_db(signal: &[f64]) -> f64 {
   10.0 * (outside / total).max(1e-12).log10()
 }
 
-/// Variation du niveau RMS sur 20 ms (écart-type / moyenne, en %) : fluctuation d'amplitude.
+/// RMS level variation over 20 ms (standard deviation / mean, in %): amplitude fluctuation.
 fn flutter_percent(signal: &[f64]) -> f64 {
   let window = (0.02 * f64::from(RATE)) as usize;
   let start = signal.len() / 4;
@@ -212,8 +212,8 @@ fn flutter_percent(signal: &[f64]) -> f64 {
   100.0 * variance.sqrt() / mean
 }
 
-/// Clics : hauteur moyenne conservée (rapport au clic d'origine) et étalement à 10 % de la crête,
-/// en échantillons.
+/// Clicks: average height preserved (ratio to the original click) and spread at 10 % of the peak,
+/// in samples.
 fn click_stats(signal: &[f64], spacing_out: f64) -> (f64, f64, f64) {
   let spacing = spacing_out as usize;
   let (mut peaks, mut widths, mut count, mut lost) = (0.0, 0.0, 0.0, 0.0);
@@ -242,7 +242,7 @@ fn click_stats(signal: &[f64], spacing_out: f64) -> (f64, f64, f64) {
 }
 
 fn write_wav(path: &Path, samples: &[f32]) -> std::io::Result<()> {
-  let data_size = u32::try_from(samples.len() * 2).expect("taille du WAV");
+  let data_size = u32::try_from(samples.len() * 2).expect("WAV size");
   let mut bytes = Vec::with_capacity(44 + samples.len() * 2);
   bytes.extend_from_slice(b"RIFF");
   bytes.extend_from_slice(&(36 + data_size).to_le_bytes());
@@ -275,14 +275,14 @@ fn main() -> std::io::Result<()> {
   fs::create_dir_all(&dir)?;
   let engines: [Engine; 3] = [
     ("wsola-chromium", wsola_chromium),
-    ("wsola-defaut", wsola_default),
+    ("wsola-default", wsola_default),
     ("timestretch", timestretch_keylock),
   ];
   let (chord_in, music_in, speech_in, clicks_in) = (chord(), music(), speech_like(), clicks());
-  write_wav(&dir.join("original_musique.wav"), &music_in)?;
-  write_wav(&dir.join("original_parole.wav"), &speech_in)?;
+  write_wav(&dir.join("original_music.wav"), &music_in)?;
+  write_wav(&dir.join("original_speech.wav"), &speech_in)?;
   println!(
-    "moteur            tempo  xTR    durée%  horsPart dB  fluct%  clicHaut  clicLarg  clicPerdu%"
+    "engine            tempo  xRT    dur%    offPart  dB  fluct%  clkPitch  clkWidth  clkLost%"
   );
   let chord_ref = left(&chord_in);
   let (height, width, lost) = click_stats(&left(&clicks_in), 0.25 * f64::from(RATE));
@@ -314,15 +314,15 @@ fn main() -> std::io::Result<()> {
         flutter_percent(&chord_left),
       );
       write_wav(
-        &dir.join(format!("{name}_musique_{tempo}.wav")),
+        &dir.join(format!("{name}_music_{tempo}.wav")),
         &engine(&music_in, tempo),
       )?;
       write_wav(
-        &dir.join(format!("{name}_parole_{tempo}.wav")),
+        &dir.join(format!("{name}_speech_{tempo}.wav")),
         &engine(&speech_in, tempo),
       )?;
     }
   }
-  println!("fichiers d'écoute : {}", dir.display());
+  println!("listening files: {}", dir.display());
   Ok(())
 }

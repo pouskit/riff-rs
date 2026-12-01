@@ -10,7 +10,7 @@ use riff_core::paths;
 
 const WORKER_THREADS: usize = 2;
 
-/// Exécuteur d'iced : tokio (requis par `reqwest`) avec peu de fils, le travail bloquant du core a son propre groupe.
+/// iced executor: tokio (required by `reqwest`) with few threads, the core's blocking work has its own group.
 struct Executor(tokio::runtime::Runtime);
 
 impl iced::executor::Executor for Executor {
@@ -57,15 +57,15 @@ fn init_tracing() {
 fn main() -> iced::Result {
   #[cfg(windows)]
   if std::env::var_os("WGPU_BACKEND").is_none() {
-    // SAFETY: aucun autre fil n'est encore démarré au tout début de `main`.
+    // SAFETY: no other thread has started yet at the very beginning of `main`.
     unsafe {
       std::env::set_var("WGPU_BACKEND", "dx12");
     }
   }
-  // Avant tout accès au dossier de données (journal, `riff lyrics`) : reprise de l'ancien dossier par défaut.
+  // Before any access to the data folder (log, `riff lyrics`): takes over the old default folder.
   let adoption = riff_core::adopt::adopt_previous_data();
   let raw_args: Vec<String> = std::env::args().skip(1).collect();
-  // `riff lyrics` : jamais de fenêtre ni de canal pris, détecté en premier.
+  // `riff lyrics`: never opens a window or takes the channel, detected first.
   if cli::is_lyrics_command(&raw_args) {
     std::process::exit(cli::run());
   }
@@ -77,23 +77,23 @@ fn main() -> iced::Result {
       entries,
       skipped,
     } => {
-      tracing::info!(from = %from.display(), entries, ?skipped, "données de l'ancien dossier reprises")
+      tracing::info!(from = %from.display(), entries, ?skipped, "data taken over from the old folder")
     }
     riff_core::adopt::Adoption::Failed { from, error } => {
-      tracing::warn!(from = %from.display(), %error, "reprise de l'ancien dossier impossible");
+      tracing::warn!(from = %from.display(), %error, "takeover of the old folder failed");
     }
   }
-  // Mesures et essais (`--t0`, `--scene`, `--bench-scroll`...) ne prennent jamais le canal d'une vraie instance.
+  // Measurements and tests (`--t0`, `--scene`, `--bench-scroll`...) never take the channel of a real instance.
   if !raw_args.iter().any(|arg| {
     arg == "--t0" || arg == "--scene" || arg == "--bench-scroll" || arg == "--latency-log"
   }) {
     if let Outcome::Exit(code) = startup::acquire(&raw_args) {
       std::process::exit(code);
     }
-    // Instance principale seulement : un exécutable déplacé reprend sa place dans le démarrage de la session.
+    // Main instance only: a moved executable takes its place again in session startup.
     autostart::refresh_at_launch();
   }
-  // Identité de la barre des tâches : les fenêtres se regroupent avec le raccourci « Riff (natif) ». Avant la première fenêtre.
+  // Taskbar identity: windows group with the `Riff (natif)` shortcut. Before the first window.
   #[cfg(windows)]
   riff_app::system::platform::windows_shell::set_process_app_id(riff_app::system::launcher::APP_ID);
   let window_state = PersistedWindowState::read(&paths::window_state_path()).unwrap_or_default();

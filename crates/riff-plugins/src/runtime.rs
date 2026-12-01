@@ -1,4 +1,4 @@
-//! Fil d'un plugin : moteur, API hôte selon les permissions, budgets, état persistant.
+//! Plugin thread: engine, host API according to permissions, budgets, persistent state.
 
 use crate::api::{
   EVENT_BUDGET, HostCall, HostRequest, HostResponse, Lifecycle, MAX_FAILURES, NotifyKind, Outgoing,
@@ -22,33 +22,33 @@ use std::sync::mpsc::{self, Receiver, RecvTimeoutError, SyncSender};
 use std::thread;
 use std::time::{Duration, Instant};
 
-/// Taille maximale de l'état enregistré d'un plugin.
+/// Maximum size of a plugin's saved state.
 pub const STATE_MAX_BYTES: usize = 256 * 1024;
-/// Pile du fil d'un plugin : Rhai en debug consomme beaucoup de pile par niveau d'appel.
+/// Stack of a plugin thread: Rhai in debug uses a lot of stack per call level.
 const STACK_SIZE: usize = 16 * 1024 * 1024;
-/// Plafond absolu d'un appel, attentes de l'application comprises.
+/// Absolute cap of a call, application waits included.
 const HOST_WAIT_CAP: Duration = Duration::from_secs(30);
-/// Listes renvoyées au plugin (file, favoris, historique), en nombre de pistes.
+/// Lists returned to the plugin (queue, favorites, history), in number of tracks.
 const HOST_LIST_MAX: usize = 2_000;
 const APPEND_MAX: usize = 50;
 const NOTIFY_CHARS: usize = 200;
 const LOG_CHARS: usize = 500;
 const QUERY_CHARS: usize = 200;
-/// Opérations Rhai autorisées par milliseconde de budget (500 ms : 2 milliards). Environ 4 fois le débit
-/// mesuré d'une boucle vide en release (465 millions par seconde) : le temps arrête le script le premier.
+/// Rhai operations allowed per millisecond of budget (500 ms: 2 billion). About 4 times the throughput
+/// measured for an empty loop in release (465 million per second): time stops the script first.
 const OPS_PER_MS: u64 = 4_000_000;
-/// Commandes en attente par plugin : au-delà, un événement est abandonné.
+/// Pending commands per plugin: beyond that, an event is dropped.
 pub(crate) const COMMAND_QUEUE: usize = 32;
 
 static THREADS_SPAWNED: AtomicUsize = AtomicUsize::new(0);
 
-/// Nombre de fils de plugin créés depuis le lancement : aucun plugin, aucun fil.
+/// Number of plugin threads created since launch: no plugin, no thread.
 #[must_use]
 pub fn threads_spawned() -> usize {
   THREADS_SPAWNED.load(Ordering::Relaxed)
 }
 
-/// Fonctions de l'API soumises à une permission. Absentes du moteur sans elle.
+/// API functions gated by a permission. Absent from the engine without it.
 const GUARDED: [(&str, Permission); 10] = [
   ("queue", Permission::Queue),
   ("queue_index", Permission::Queue),
@@ -70,15 +70,15 @@ pub(crate) enum Command {
   },
 }
 
-/// Côté hôte d'un fil de plugin.
+/// Host side of a plugin thread.
 pub(crate) struct Spawned {
   pub commands: SyncSender<Command>,
   pub cancel: Arc<AtomicBool>,
-  /// Vrai quand le script est compilé, a `shuffle_pick` et la permission `shuffle`.
+  /// True when the script is compiled, has `shuffle_pick` and the `shuffle` permission.
   pub picks: Arc<AtomicBool>,
 }
 
-/// Fenêtre glissante de débit.
+/// Sliding rate window.
 struct Rate {
   max: usize,
   span: Duration,
@@ -110,7 +110,7 @@ impl Rate {
   }
 }
 
-/// État d'un appel en cours, partagé avec les fonctions de l'hôte et le rappel de progression.
+/// State of a call in progress, shared with the host functions and the progress callback.
 struct Ctx {
   file: String,
   out: Sink,
@@ -140,8 +140,8 @@ impl Ctx {
     )));
   }
 
-  /// Demande à l'application et attend sa réponse. L'attente ne compte pas dans le budget du plugin,
-  /// dans la limite du plafond absolu.
+  /// Asks the application and waits for its reply. The wait does not count toward the plugin's budget,
+  /// within the absolute cap.
   fn ask(&self, request: HostRequest, wait: Duration) -> Result<Value, Box<EvalAltResult>> {
     let started = Instant::now();
     let (reply, answer) = mpsc::sync_channel(1);
@@ -151,26 +151,26 @@ impl Ctx {
       Some(reply),
     )));
     if !delivered {
-      return Err(runtime_error("l'application est arrêtée"));
+      return Err(runtime_error("application stopped"));
     }
     let result = answer.recv_timeout(wait);
     let credited = (self.deadline.get() + started.elapsed()).min(self.hard_deadline.get());
     self.deadline.set(credited);
     if self.cancel.load(Ordering::Acquire) {
-      return Err(runtime_error("plugin arrêté"));
+      return Err(runtime_error("plugin stopped"));
     }
     match result {
       Ok(HostResponse::Value(value)) => Ok(value),
       Ok(HostResponse::Error(message)) => Err(runtime_error(&message)),
       Err(RecvTimeoutError::Timeout) => Err(runtime_error(&format!(
-        "l'application n'a pas répondu en {} s",
+        "application did not reply within {} s",
         wait.as_secs()
       ))),
-      Err(RecvTimeoutError::Disconnected) => Err(runtime_error("l'application est arrêtée")),
+      Err(RecvTimeoutError::Disconnected) => Err(runtime_error("application stopped")),
     }
   }
 
-  /// `Math.random()` : xorshift64*, reproductible avec une graine fixe.
+  /// `Math.random()`: xorshift64*, reproducible with a fixed seed.
   fn random(&self) -> f64 {
     let mut x = self.rng.get();
     x ^= x >> 12;
@@ -194,7 +194,7 @@ fn from_dynamic(value: &Dynamic) -> Value {
   rhai::serde::from_dynamic(value).unwrap_or(Value::Null)
 }
 
-/// Liste de pistes de l'application, bornée, nettoyée.
+/// Track list from the application, bounded, sanitized.
 fn track_list(value: &Value) -> Dynamic {
   let tracks: Vec<Value> = value
     .as_array()
@@ -211,9 +211,9 @@ fn track_list(value: &Value) -> Dynamic {
 
 fn register_api(engine: &mut Engine, ctx: &Rc<Ctx>, permissions: &[Permission]) {
   let allows = |perm: Permission| permissions.contains(&perm);
-  // Simule un défaut de l'hôte : le test vérifie qu'une panique désactive le plugin sans tuer l'application.
+  // Simulates a host fault: the test checks that a panic disables the plugin without killing the application.
   #[cfg(test)]
-  engine.register_fn("__test_panic", || -> bool { panic!("panique de test") });
+  engine.register_fn("__test_panic", || -> bool { panic!("test panic") });
 
   let c = Rc::clone(ctx);
   engine.register_fn("track", move || -> Result<Dynamic, Box<EvalAltResult>> {
@@ -379,7 +379,7 @@ fn register_api(engine: &mut Engine, ctx: &Rc<Ctx>, permissions: &[Permission]) 
   }
 }
 
-/// Message d'erreur affichable, avec « permission refusée » pour une fonction gardée absente.
+/// Displayable error message, with "permission denied" for a missing guarded function.
 fn describe(err: &EvalAltResult, permissions: &[Permission]) -> String {
   if let EvalAltResult::ErrorFunctionNotFound(signature, _) = err.unwrap_inner() {
     let name = signature
@@ -390,19 +390,19 @@ fn describe(err: &EvalAltResult, permissions: &[Permission]) -> String {
       .iter()
       .find(|(guarded, perm)| *guarded == name && !permissions.contains(perm))
     {
-      return format!("permission refusée : {} ({name})", perm.as_str());
+      return format!("permission denied: {} ({name})", perm.as_str());
     }
   }
   err.to_string()
 }
 
-/// Issue d'un appel de fonction du script.
+/// Outcome of a script function call.
 enum Outcome {
   Done(Dynamic),
-  /// Fonction absente : rien à faire.
+  /// Function missing: nothing to do.
   Missing,
   Failed(String),
-  /// Budget de temps ou d'opérations dépassé : désactivation immédiate.
+  /// Time or operation budget exceeded: immediate deactivation.
   OverBudget(String),
   Cancelled,
 }
@@ -430,7 +430,7 @@ impl Plugin {
       return Outcome::Missing;
     }
     self.ctx.begin(budget);
-    // Plafond d'opérations proportionnel au budget : seconde barrière derrière le temps.
+    // Operation cap proportional to the budget: second barrier behind time.
     self
       .engine
       .set_max_operations(OPS_PER_MS.saturating_mul(budget.as_millis() as u64));
@@ -445,18 +445,18 @@ impl Plugin {
       return Outcome::Cancelled;
     }
     let outcome = match result {
-      Err(_) => return Outcome::OverBudget(format!("panique pendant {name}")),
+      Err(_) => return Outcome::OverBudget(format!("panic during {name}")),
       Ok(Ok(value)) => Outcome::Done(value),
       Ok(Err(err)) => {
         let over = self.ctx.over_budget.get()
           || matches!(err.unwrap_inner(), EvalAltResult::ErrorTooManyOperations(_));
         if over {
           return Outcome::OverBudget(format!(
-            "{name} a dépassé son budget ({} ms)",
+            "{name} exceeded its budget ({} ms)",
             budget.as_millis()
           ));
         }
-        Outcome::Failed(format!("{name} : {}", describe(&err, &self.permissions)))
+        Outcome::Failed(format!("{name}: {}", describe(&err, &self.permissions)))
       }
     };
     match self.save_state() {
@@ -465,11 +465,11 @@ impl Plugin {
     }
   }
 
-  /// Écrit l'état s'il a changé. Les clés qui commencent par `_` ne sont pas enregistrées.
+  /// Writes the state if it changed. Keys starting with `_` are not saved.
   fn save_state(&mut self) -> Result<(), String> {
     if !self.state.is_map() {
       self.state = Dynamic::from_map(Map::new());
-      return Err("l'état (this) doit rester une carte".to_string());
+      return Err("state (this) must stay a map".to_string());
     }
     let mut value = from_dynamic(&self.state);
     if let Some(map) = value.as_object_mut() {
@@ -478,7 +478,7 @@ impl Plugin {
     let text = serde_json::to_string(&value).unwrap_or_default();
     if text.len() > STATE_MAX_BYTES {
       return Err(format!(
-        "état trop gros : {} octets (maximum {STATE_MAX_BYTES})",
+        "state too large: {} bytes (maximum {STATE_MAX_BYTES})",
         text.len()
       ));
     }
@@ -486,13 +486,13 @@ impl Plugin {
       return Ok(());
     }
     write_atomic(&self.state_path, text.as_bytes())
-      .map_err(|err| format!("état non enregistré : {err}"))?;
+      .map_err(|err| format!("state not saved: {err}"))?;
     self.saved_state = text;
     Ok(())
   }
 }
 
-/// Écriture complète dans un fichier temporaire, puis renommage.
+/// Full write to a temporary file, then rename.
 fn write_atomic(path: &Path, bytes: &[u8]) -> io::Result<()> {
   if let Some(dir) = path.parent() {
     fs::create_dir_all(dir)?;
@@ -505,7 +505,7 @@ fn write_atomic(path: &Path, bytes: &[u8]) -> io::Result<()> {
   fs::rename(&tmp, path)
 }
 
-/// Lit l'état enregistré : absent ou illisible, une carte vide.
+/// Reads the saved state: missing or unreadable, an empty map.
 fn read_state(path: &Path) -> (Dynamic, String) {
   let text = fs::metadata(path)
     .ok()
@@ -518,7 +518,7 @@ fn read_state(path: &Path) -> (Dynamic, String) {
   }
 }
 
-/// Chemin de l'état d'un plugin : `<dossier>/<fichier>.json`, nom déjà validé.
+/// Path of a plugin's state: `<folder>/<file>.json`, name already validated.
 #[must_use]
 pub fn state_path(state_dir: &Path, file: &str) -> PathBuf {
   state_dir.join(format!("{file}.json"))
@@ -559,11 +559,11 @@ impl Thread {
         return None;
       }
       if progress.cancel.load(Ordering::Acquire) {
-        return Some("plugin arrêté".into());
+        return Some("plugin stopped".into());
       }
       if Instant::now() > progress.deadline.get() {
         progress.over_budget.set(true);
-        return Some("budget dépassé".into());
+        return Some("budget exceeded".into());
       }
       None
     });
@@ -590,7 +590,7 @@ impl Thread {
     })
   }
 
-  /// Applique la règle d'échec. `Some(raison)` : le plugin doit être désactivé.
+  /// Applies the failure rule. `Some(reason)`: the plugin must be disabled.
   fn settle(&self, plugin: &mut Plugin, outcome: &Outcome) -> Option<String> {
     match outcome {
       Outcome::Done(_) => {
@@ -606,7 +606,7 @@ impl Thread {
           message: message.clone(),
         });
         (plugin.failures >= MAX_FAILURES)
-          .then(|| format!("{MAX_FAILURES} échecs de suite, dernier : {message}"))
+          .then(|| format!("{MAX_FAILURES} consecutive failures, last: {message}"))
       }
     }
   }
@@ -629,11 +629,11 @@ impl Thread {
       self.disable(&file, reason);
       return;
     }
-    // Le canal se ferme quand l'hôte désactive le plugin : `stop()`, puis fin du fil.
+    // The channel closes when the host deactivates the plugin: `stop()`, then the thread ends.
     while let Ok(command) = self.commands.recv() {
       if self.cancel.load(Ordering::Acquire) {
         if let Command::Pick { reply, .. } = command {
-          let _ = reply.try_send(Err("plugin arrêté".to_string()));
+          let _ = reply.try_send(Err("plugin stopped".to_string()));
         }
         continue;
       }
@@ -656,7 +656,7 @@ impl Thread {
             Outcome::Done(value) => Ok(track::sanitize(&from_dynamic(value))),
             Outcome::Missing => Ok(None),
             Outcome::Failed(reason) | Outcome::OverBudget(reason) => Err(reason.clone()),
-            Outcome::Cancelled => Err("plugin arrêté".to_string()),
+            Outcome::Cancelled => Err("plugin stopped".to_string()),
           });
           outcome
         }
@@ -667,7 +667,7 @@ impl Thread {
       }
     }
     self.picks.store(false, Ordering::Release);
-    // `stop()` s'exécute même si l'arrêt a interrompu l'appel précédent.
+    // `stop()` runs even if the stop interrupted the previous call.
     self.cancel.store(false, Ordering::Release);
     let _ = plugin.call("stop", Vec::new(), EVENT_BUDGET);
     self.lifecycle(Lifecycle::Stopped { file });
@@ -682,10 +682,10 @@ impl Thread {
   }
 }
 
-/// Lance le fil d'un plugin. Il compile, appelle `on_ready`, puis attend ses commandes.
+/// Starts a plugin thread. It compiles, calls `on_ready`, then waits for its commands.
 ///
 /// # Errors
-/// Le système refuse de créer le fil.
+/// The system refuses to create the thread.
 pub(crate) fn spawn(
   source: PluginSource,
   state_dir: PathBuf,
@@ -714,7 +714,7 @@ pub(crate) fn spawn(
       if catch_unwind(AssertUnwindSafe(|| thread.run())).is_err() {
         let _ = panic_out(Outgoing::Lifecycle(Lifecycle::Disabled {
           file: panic_file,
-          reason: "panique du fil du plugin".to_string(),
+          reason: "plugin thread panic".to_string(),
         }));
       }
     })?;

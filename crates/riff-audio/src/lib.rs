@@ -1,4 +1,4 @@
-//! Moteur audio natif de Riff.
+//! Native audio engine for Riff.
 
 pub mod analyser;
 pub mod decode;
@@ -19,7 +19,7 @@ pub use output::DeviceInfo;
 pub use source::{RangeFetcher, SegmentFetcher, Segmented, Source};
 use tempo::TempoParams;
 
-/// Réglages d'effets de Riff (`audioSettings` de `audio.js`).
+/// Riff effect settings (`audioSettings` from `audio.js`).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct AudioSettings {
   pub speed: f32,
@@ -59,18 +59,18 @@ impl AudioSettings {
   }
 }
 
-/// Erreurs du moteur audio.
+/// Audio engine errors.
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
 #[non_exhaustive]
 pub enum AudioError {
-  #[error("aucun périphérique de sortie")]
+  #[error("no audio output device")]
   NoDevice,
-  #[error("flux de sortie : {0}")]
+  #[error("output stream: {0}")]
   Stream(String),
-  #[error("source : {0}")]
+  #[error("source: {0}")]
   Source(String),
-  #[error("décodage : {0}")]
+  #[error("decoding: {0}")]
   Decode(String),
-  #[error("rééchantillonnage : {0}")]
+  #[error("resampling: {0}")]
   Resample(String),
 }

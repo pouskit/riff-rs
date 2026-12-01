@@ -1,8 +1,8 @@
-//! Filtres biquad de la spécification Web Audio (section BiquadFilterNode).
+//! Biquad filters from the Web Audio specification (BiquadFilterNode section).
 
 use std::f64::consts::PI;
 
-/// Coefficients normalisés (`a0 = 1`), calculés en `f64`.
+/// Normalized coefficients (`a0 = 1`), computed in `f64`.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct BiquadCoeffs {
   pub b0: f64,
@@ -122,7 +122,7 @@ impl BiquadCoeffs {
     }
   }
 
-  /// Gain en dB à `freq`, par évaluation de `H(e^jω)`.
+  /// Gain in dB at `freq`, by evaluating `H(e^jω)`.
   pub fn magnitude_db(&self, fs: f64, freq: f64) -> f64 {
     let w = 2.0 * PI * freq / fs;
     let (c1, s1) = (w.cos(), w.sin());
@@ -141,7 +141,7 @@ fn normalized(fs: f64, f0: f64) -> f64 {
   (f0 / (fs / 2.0)).clamp(0.0, 1.0)
 }
 
-/// Termes communs des shelfs, avec `S = 1` : `(cos ω0, 2·√A·αS)`.
+/// Terms shared by the shelves, with `S = 1`: `(cos ω0, 2·√A·αS)`.
 fn shelf_terms(freq: f64, a: f64) -> (f64, f64) {
   let w0 = PI * freq;
   let alpha = 0.5 * w0.sin() * 2f64.sqrt();
@@ -153,7 +153,7 @@ fn flush_denormal(v: f32) -> f32 {
   if v.abs() < 1e-20 { 0.0 } else { v }
 }
 
-/// Filtre stéréo en forme directe transposée II, état en `f32`.
+/// Stereo filter in transposed direct form II, `f32` state.
 #[derive(Clone, Debug)]
 pub struct Biquad {
   b0: f32,

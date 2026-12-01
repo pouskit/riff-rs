@@ -1,8 +1,8 @@
-//! Réverbération : réponse impulsionnelle de Riff et convolution partitionnée.
+//! Reverb: Riff's impulse response and partitioned convolution.
 //!
-//! La convolution est sans latence, comme `ConvolverNode` : les 128 premières prises sont appliquées
-//! en direct, le reste par deux étages FFT dont le retard égale exactement le décalage de leur
-//! segment dans la réponse.
+//! The convolution is latency-free, like `ConvolverNode`: the first 128 taps are applied
+//! directly, the rest by two FFT stages whose delay exactly equals the offset of their
+//! segment in the response.
 
 use std::sync::Arc;
 
@@ -11,9 +11,9 @@ use rustfft::{Fft, FftPlanner};
 
 const IR_SECONDS: f64 = 0.6;
 const DECAY_SECONDS: f64 = 0.15;
-/// Graine fixe : réponse déterministe, pour des tests et des rendus reproductibles.
+/// Fixed seed: deterministic response, for reproducible tests and renders.
 const IR_SEED: u64 = 0x5249_4646_2d52_5331;
-/// `kGainCalibration` de Chromium, en dB.
+/// Chromium's `kGainCalibration`, in dB.
 const GAIN_CALIBRATION_DB: f64 = -58.0;
 const GAIN_CALIBRATION_RATE: f64 = 44_100.0;
 const MIN_POWER: f64 = 0.000125;
@@ -21,7 +21,7 @@ const DIRECT_TAPS: usize = 128;
 const SMALL_BLOCK: usize = 128;
 const LARGE_BLOCK: usize = 1024;
 
-/// Générateur xorshift64*, suffisant pour du bruit (`Math.random()` dans l'original).
+/// xorshift64* generator, good enough for noise (`Math.random()` in the original).
 struct Prng(u64);
 
 impl Prng {
@@ -34,7 +34,7 @@ impl Prng {
   }
 }
 
-/// Réponse impulsionnelle stéréo de `_createReverbImpulse`, avant normalisation.
+/// Stereo impulse response of `_createReverbImpulse`, before normalization.
 pub fn impulse_response(fs: f64) -> [Vec<f32>; 2] {
   let len = (fs * IR_SECONDS).floor() as usize;
   let mut prng = Prng(IR_SEED);
@@ -48,7 +48,7 @@ pub fn impulse_response(fs: f64) -> [Vec<f32>; 2] {
   [left, right]
 }
 
-/// `CalculateNormalizationScale` de Chromium (`ConvolverNode.normalize`, vrai par défaut).
+/// Chromium's `CalculateNormalizationScale` (`ConvolverNode.normalize`, true by default).
 pub fn normalization_scale(ir: &[Vec<f32>; 2], fs: f64) -> f32 {
   let samples = (ir[0].len() + ir[1].len()) as f64;
   let energy: f64 = ir.iter().flatten().map(|v| f64::from(*v).powi(2)).sum();
@@ -59,7 +59,7 @@ pub fn normalization_scale(ir: &[Vec<f32>; 2], fs: f64) -> f32 {
   (10f64.powf(GAIN_CALIBRATION_DB / 20.0) / power * (GAIN_CALIBRATION_RATE / fs)) as f32
 }
 
-/// Convolution uniforme par recouvrement-sauvegarde : retard égal à `block`.
+/// Uniform overlap-save convolution: delay equal to `block`.
 struct FftStage {
   block: usize,
   forward: Arc<dyn Fft<f32>>,
@@ -123,7 +123,7 @@ impl FftStage {
     self.fill = 0;
   }
 
-  /// Ajoute la sortie de l'étage à `out`.
+  /// Adds the stage output to `out`.
   fn process(&mut self, input: &[f32], out: &mut [f32]) {
     let mut pos = 0;
     while pos < input.len() {
@@ -193,7 +193,7 @@ impl FftStage {
   }
 }
 
-/// Filtre direct des premières prises, sans latence.
+/// Direct filter for the first taps, latency-free.
 struct DirectStage {
   reversed: Box<[f32]>,
   buffer: Box<[f32]>,
@@ -288,7 +288,7 @@ impl Reverb {
     self.channels.iter_mut().for_each(Convolver::reset);
   }
 
-  /// Écrit la sortie de la convolution (avant le gain `reverb/100`) dans `out_*`.
+  /// Writes the convolution output (before the `reverb/100` gain) into `out_*`.
   pub fn process(
     &mut self,
     in_left: &[f32],
@@ -345,7 +345,7 @@ mod tests {
     assert_eq!(ir[1].len(), 28_800);
     assert_eq!(impulse_response(44_100.0)[0].len(), 26_460);
     assert_eq!(ir, impulse_response(FS));
-    assert_ne!(ir[0], ir[1], "canaux décorrélés");
+    assert_ne!(ir[0], ir[1], "decorrelated channels");
   }
 
   #[test]
@@ -362,7 +362,7 @@ mod tests {
         .sum();
       assert!(
         (energy / want - 1.0).abs() < 0.15,
-        "fenêtre {w} : {energy} au lieu de {want}"
+        "window {w}: {energy} instead of {want}"
       );
     }
   }
@@ -380,7 +380,7 @@ mod tests {
     let want = 10f64.powf(-58.0 / 20.0) / power.sqrt();
     assert!(
       (scale / want - 1.0).abs() < 1e-3,
-      "{scale} au lieu de {want}"
+      "{scale} instead of {want}"
     );
 
     let ir = impulse_response(FS);
@@ -394,7 +394,7 @@ mod tests {
     let want = 10f64.powf(-58.0 / 20.0) / power.sqrt() * (44_100.0 / FS);
     assert!(
       (at_48k / want - 1.0).abs() < 1e-3,
-      "{at_48k} au lieu de {want}"
+      "{at_48k} instead of {want}"
     );
   }
 
@@ -420,8 +420,8 @@ mod tests {
       let mut reverb = Reverb::new(FS);
       let (got_l, got_r) = run(&mut reverb, &left, &right, block);
       for i in 0..4096 {
-        assert!((got_l[i] - want_l[i]).abs() < 1e-4, "bloc {block} L[{i}]");
-        assert!((got_r[i] - want_r[i]).abs() < 1e-4, "bloc {block} R[{i}]");
+        assert!((got_l[i] - want_l[i]).abs() < 1e-4, "block {block} L[{i}]");
+        assert!((got_r[i] - want_r[i]).abs() < 1e-4, "block {block} R[{i}]");
       }
     }
   }
@@ -439,13 +439,13 @@ mod tests {
       let want = ir[0].get(i).copied().unwrap_or(0.0) * scale;
       assert!(
         (left[i] - want).abs() < 1e-5,
-        "L[{i}] = {} au lieu de {want}",
+        "L[{i}] = {} instead of {want}",
         left[i]
       );
       let want = ir[1].get(i).copied().unwrap_or(0.0) * scale;
       assert!(
         (right[i] - want).abs() < 1e-5,
-        "R[{i}] = {} au lieu de {want}",
+        "R[{i}] = {} instead of {want}",
         right[i]
       );
     }

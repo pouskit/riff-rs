@@ -1,4 +1,4 @@
-//! Ouverture de dossiers et d'URL par le système.
+//! Opening of folders and URLs by the system.
 
 use std::fs;
 use std::path::Path;

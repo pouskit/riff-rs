@@ -1,5 +1,5 @@
-//! Animations de la barre de lecture : bouton lecture/pause (largeur, rayon), icône qui se transforme, phase de l'onde et suivi
-//! de la barre de progression. Tout se calcule depuis l'horloge de `App` (`App::now`) : les vues ne lisent jamais l'heure.
+//! Playbar animations: play/pause button (width, radius), icon that transforms, wave phase and tracking
+//! of the progress bar. Everything is computed from the `App` clock (`App::now`): the views never read the time.
 
 use crate::app::App;
 use crate::theme::tokens::playbar as bar;
@@ -9,29 +9,29 @@ use iced::{Color, Point, Rectangle, Renderer, Theme, Vector, mouse};
 use std::f32::consts::TAU;
 use std::time::{Duration, Instant};
 
-/// Écart sous lequel deux valeurs d'une transition sont la même.
+/// Gap under which two values of a transition are the same.
 const EPSILON: f32 = 1e-4;
 
-/// `transition` CSS d'une valeur scalaire, depuis la valeur affichée quand la cible change. Si la cible redevient la valeur de départ
-/// d'une transition en cours (aller-retour), la durée est raccourcie comme le fait CSS Transitions 1 (« reversing shortening factor »).
+/// CSS `transition` of a scalar value, from the displayed value when the target changes. If the target returns to the start value
+/// of a running transition (back and forth), the duration is shortened as CSS Transitions 1 does ("reversing shortening factor").
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Transition {
   from: f32,
   to: f32,
   start: Instant,
-  /// Durée de la transition en cours (raccourcie après un retour en arrière).
+  /// Duration of the running transition (shortened after a reversal).
   duration: Duration,
-  /// Durée de `transition-duration`.
+  /// Duration of `transition-duration`.
   base: Duration,
   curve: [f32; 4],
-  /// Facteur de raccourcissement de la transition en cours (1 hors retour en arrière).
+  /// Shortening factor of the running transition (1 when not reversed).
   factor: f32,
-  /// « Reversing-adjusted start value » : valeur dont le retour déclenche un raccourcissement.
+  /// "Reversing-adjusted start value": value whose return triggers a shortening.
   adjusted_start: f32,
 }
 
 impl Transition {
-  /// Transition terminée, au repos sur `value`.
+  /// Transition finished, at rest on `value`.
   #[must_use]
   pub fn rest(value: f32, millis: u64, curve: [f32; 4], now: Instant) -> Self {
     Self {
@@ -54,24 +54,24 @@ impl Transition {
     now.saturating_duration_since(self.start).as_secs_f32() / duration
   }
 
-  /// Progrès après la courbe de la transition (peut dépasser 1 avec une courbe à dépassement).
+  /// Progress after the transition curve (can exceed 1 with an overshooting curve).
   fn eased(&self, now: Instant) -> f32 {
     bezier_ease(self.curve, self.linear(now))
   }
 
-  /// Valeur affichée à `now`.
+  /// Value displayed at `now`.
   #[must_use]
   pub fn value(&self, now: Instant) -> f32 {
     self.from + (self.to - self.from) * self.eased(now)
   }
 
-  /// La transition n'est pas arrivée à sa fin.
+  /// The transition has not reached its end.
   #[must_use]
   pub fn running(&self, now: Instant) -> bool {
     (self.to - self.from).abs() > EPSILON && self.linear(now) < 1.0
   }
 
-  /// Nouvelle cible à `now` : repart de la valeur affichée.
+  /// New target at `now`: starts again from the displayed value.
   pub fn retarget(&mut self, to: f32, now: Instant) {
     if (to - self.to).abs() < EPSILON {
       return;
@@ -94,7 +94,7 @@ impl Transition {
   }
 }
 
-/// Bouton lecture/pause : largeur et rayon (jelly, 200 ms) et forme de l'icône (400 ms), de 0 (lecture) à 1 (pause, classe `.playing`).
+/// Play/pause button: width and radius (jelly, 200 ms) and icon shape (400 ms), from 0 (playing) to 1 (pause, `.playing` class).
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
 pub struct PlayButton {
   state: Option<ButtonState>,
@@ -107,17 +107,17 @@ struct ButtonState {
   morph: Transition,
 }
 
-/// Aspect du bouton à un instant, en pixels écran.
+/// Button look at an instant, in screen pixels.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct PlayPose {
   pub width: f32,
   pub radius: f32,
-  /// Forme de l'icône pendant sa transformation (0 = lecture, 1 = pause) ; `None` au repos : l'icône SVG s'affiche telle quelle.
+  /// Icon shape during its transformation (0 = play, 1 = pause); `None` at rest: the SVG icon is shown as is.
   pub morph: Option<f32>,
 }
 
 impl PlayButton {
-  /// Suit l'état `.playing` du bouton. Le premier état observé n'est pas animé. Vrai si l'état a changé.
+  /// Follows the `.playing` state of the button. The first observed state is not animated. True if the state changed.
   pub fn track(&mut self, playing: bool, now: Instant) -> bool {
     let target = if playing { 1.0 } else { 0.0 };
     match &mut self.state {
@@ -139,8 +139,8 @@ impl PlayButton {
     }
   }
 
-  /// Aspect du bouton quand la vue montre l'état `playing`. Si le suivi n'a pas vu cet état (état posé sans passer par `update`),
-  /// le bouton est au repos sur `playing`.
+  /// Button look when the view shows the `playing` state. If the tracker did not see this state (state set without going through `update`),
+  /// the button is at rest on `playing`.
   #[must_use]
   pub fn pose(&self, playing: bool, now: Instant) -> PlayPose {
     let rest = if playing { 1.0 } else { 0.0 };
@@ -151,19 +151,19 @@ impl PlayButton {
       ),
       _ => (rest, None),
     };
-    // `a * (1 - t) + b * t` rend `a` et `b` exacts aux extrémités (pas d'écart d'un ulp au repos).
+    // `a * (1 - t) + b * t` gives `a` and `b` exactly at the ends (no one-ulp gap at rest).
     let mix = |paused: f32, playing: f32| paused * (1.0 - jelly) + playing * jelly;
     let width = mix(bar::PLAY_WIDTH_PAUSED, bar::PLAY_WRAPPER_WIDTH);
     let radius = mix(bar::PLAY_RADIUS_PAUSED, bar::PLAY_RADIUS_PLAYING);
     PlayPose {
       width,
-      // Le rayon calculé n'est pas borné par CSS, le rendu le réduit à la moitié du plus petit côté.
+      // The computed radius is not bounded by CSS, the rendering reduces it to half of the smaller side.
       radius: radius.clamp(0.0, width.min(bar::PLAY_HEIGHT) / 2.0),
       morph,
     }
   }
 
-  /// Une transition du bouton est en cours.
+  /// A button transition is running.
   #[must_use]
   pub fn animating(&self, now: Instant) -> bool {
     self
@@ -172,18 +172,18 @@ impl PlayButton {
   }
 }
 
-/// Phase de l'onde `scrubPhase` : avance de 3,5 rad/s pendant la lecture, figée en pause, jamais remise à zéro par un changement de
-/// titre ou une recherche (`app.js:3453-3455`). Elle se calcule depuis l'instant de reprise, pas depuis un compteur d'images.
+/// Wave phase `scrubPhase`: advances at 3.5 rad/s during playback, frozen when paused, never reset by a track change or
+/// a search (`app.js:3453-3455`). It is computed from the resume instant, not from a frame counter.
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
 pub struct Wave {
-  /// Phase en radians à la dernière reprise ou pause. Le premier état observé la prend de la position (au lancement : 0, comme Riff).
+  /// Phase in radians at the last resume or pause. The first observed state takes it from the position (at launch: 0, like Riff).
   base: Option<f64>,
-  /// Instant de la reprise en cours.
+  /// Instant of the current resume.
   since: Option<Instant>,
 }
 
 impl Wave {
-  /// Onde en lecture depuis `since`, à la phase `phase` (radians) à cet instant.
+  /// Wave while playing since `since`, at phase `phase` (radians) at that instant.
   #[must_use]
   pub fn running(phase: f32, since: Instant) -> Self {
     Self {
@@ -192,7 +192,7 @@ impl Wave {
     }
   }
 
-  /// Onde en pause sur la phase `phase` (radians).
+  /// Wave while paused at phase `phase` (radians).
   #[must_use]
   pub fn frozen(phase: f32) -> Self {
     Self {
@@ -201,7 +201,7 @@ impl Wave {
     }
   }
 
-  /// Suit l'état de lecture à l'instant réel `at`.
+  /// Follows the playback state at the real instant `at`.
   pub fn track(&mut self, playing: bool, position: f32, at: Instant) {
     let base = *self
       .base
@@ -217,7 +217,7 @@ impl Wave {
     }
   }
 
-  /// Phase de l'onde à `now`, en radians dans `[0, 2π)`. `position` sert tant que le suivi n'a rien observé.
+  /// Wave phase at `now`, in radians in `[0, 2π)`. `position` is used as long as the tracker has observed nothing.
   #[must_use]
   pub fn phase(&self, now: Instant, position: f32) -> f32 {
     let Some(base) = self.base else {
@@ -233,10 +233,10 @@ impl Wave {
   }
 }
 
-/// Suivi de la position par la barre : `scrubProgress += (cible - scrubProgress) * min(1, dt * k)` (`app.js:3430-3432`), `k` = 45, ou 32
-/// pendant un glissement. Riff avance ce lerp à chaque image : à 60 images par seconde il laisse `1 - k/60` de l'écart par image. L'approche
-/// exponentielle de même constante de temps, `exp(-r * dt)` avec `r = -60 * ln(1 - k/60)`, donne la même valeur à chaque image de 1/60 s
-/// et ne dépend plus de la cadence.
+/// Position tracking of the bar: `scrubProgress += (target - scrubProgress) * min(1, dt * k)` (`app.js:3430-3432`), `k` = 45, or 32
+/// during a drag. Riff advances this lerp at each frame: at 60 frames per second it leaves `1 - k/60` of the gap per frame. The exponential approach
+/// with the same time constant, `exp(-r * dt)` with `r = -60 * ln(1 - k/60)`, gives the same value at each frame of 1/60 s
+/// and no longer depends on the frame rate.
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
 pub struct Follow {
   state: Option<FollowState>,
@@ -248,11 +248,11 @@ struct FollowState {
   target: f32,
   at: Instant,
   rate: f32,
-  /// Titre suivi : un nouveau titre remet le suivi à la cible (`scrubProgress = 0`, `app.js:4514`).
+  /// Tracked title: a new title resets the tracking to the target (`scrubProgress = 0`, `app.js:4514`).
   key: u64,
 }
 
-/// Constante de l'approche exponentielle équivalente à `lerp(dt * k)` à 60 images par seconde.
+/// Constant of the exponential approach equivalent to `lerp(dt * k)` at 60 frames per second.
 #[must_use]
 pub fn follow_rate(k: f32) -> f32 {
   let hz = bar::SCRUB_FOLLOW_REFERENCE_HZ;
@@ -267,7 +267,7 @@ impl FollowState {
 }
 
 impl Follow {
-  /// Nouvelle cible à l'instant réel `at`.
+  /// New target at the real instant `at`.
   pub fn track(&mut self, target: f32, dragging: bool, key: u64, at: Instant) {
     let k = if dragging {
       bar::SCRUB_FOLLOW_RATE_DRAG
@@ -287,7 +287,7 @@ impl Follow {
     });
   }
 
-  /// Progression affichée à `now` pour la cible `target`. Une cible que le suivi n'a pas vue s'affiche telle quelle.
+  /// Progress displayed at `now` for the target `target`. A target the tracker has not seen is displayed as is.
   #[must_use]
   pub fn value(&self, now: Instant, target: f32) -> f32 {
     match &self.state {
@@ -296,7 +296,7 @@ impl Follow {
     }
   }
 
-  /// La progression affichée n'a pas rejoint la cible (moins de 0,06 px sur 600 px).
+  /// The displayed progress has not reached the target (less than 0.06 px over 600 px).
   #[must_use]
   pub fn settling(&self, now: Instant) -> bool {
     self
@@ -305,10 +305,10 @@ impl Follow {
   }
 }
 
-/// Valeurs d'entrée du suivi, lues dans `App` après chaque message.
+/// Input values of the tracker, read from `App` after each message.
 #[derive(Debug, Clone, Copy)]
 pub struct BarInput {
-  /// Le bouton a l'aspect `.playing` : lecture, ou attente du chargement (`app.js:14030`).
+  /// The button has the `.playing` look: playing, or waiting for loading (`app.js:14030`).
   pub button_playing: bool,
   pub playing: bool,
   pub position: f32,
@@ -317,7 +317,7 @@ pub struct BarInput {
   pub key: u64,
 }
 
-/// Animations de la barre de lecture.
+/// Playbar animations.
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
 pub struct BarMotion {
   pub button: PlayButton,
@@ -326,7 +326,7 @@ pub struct BarMotion {
 }
 
 impl BarMotion {
-  /// Suit l'état de la barre à l'instant réel `at`. Vrai si le bouton a changé d'aspect : l'horloge de `App` doit alors avancer à `at`.
+  /// Follows the bar state at the real instant `at`. True if the button changed look: the `App` clock must then advance to `at`.
   pub fn track(&mut self, input: &BarInput, at: Instant) -> bool {
     self.wave.track(input.playing, input.position, at);
     self
@@ -335,14 +335,14 @@ impl BarMotion {
     self.button.track(input.button_playing, at)
   }
 
-  /// Une des animations demande des images.
+  /// One of the animations requests frames.
   #[must_use]
   pub fn animating(&self, now: Instant) -> bool {
     self.button.animating(now) || self.scrub.settling(now)
   }
 }
 
-/// Durée du titre et position affichée (l'aperçu d'une recherche en cours, sinon la lecture), en secondes.
+/// Track duration and displayed position (the preview of a running search, otherwise playback), in seconds.
 #[must_use]
 pub fn scrub_extent(app: &App) -> (f32, f32) {
   let duration = app
@@ -367,7 +367,7 @@ pub fn scrub_extent(app: &App) -> (f32, f32) {
   (duration, shown)
 }
 
-/// Part du titre atteinte par `shown` (`targetProgress`, `app.js:3428`).
+/// Share of the track reached by `shown` (`targetProgress`, `app.js:3428`).
 #[must_use]
 pub fn scrub_target(duration: f32, shown: f32) -> f32 {
   if duration > 0.0 {
@@ -378,7 +378,7 @@ pub fn scrub_target(duration: f32, shown: f32) -> f32 {
 }
 
 impl App {
-  /// Entrées du suivi de la barre à l'état actuel.
+  /// Tracker inputs for the current state of the bar.
   fn bar_input(&self) -> BarInput {
     let (duration, shown) = scrub_extent(self);
     BarInput {
@@ -391,7 +391,7 @@ impl App {
     }
   }
 
-  /// Date les changements d'aspect de la barre de lecture (voir `BarMotion::track`).
+  /// Dates the look changes of the playbar (see `BarMotion::track`).
   pub(crate) fn track_playbar(&mut self) {
     let at = Instant::now();
     let input = self.bar_input();
@@ -400,7 +400,7 @@ impl App {
     }
   }
 
-  /// Progression de la barre affichée à `App::now`, suivi de la position compris.
+  /// Bar progress displayed at `App::now`, tracking of the position included.
   #[must_use]
   pub fn scrub_progress(&self, duration: f32, shown: f32) -> f32 {
     self
@@ -409,7 +409,7 @@ impl App {
       .value(self.now, scrub_target(duration, shown))
   }
 
-  /// Phase de l'onde à `App::now`.
+  /// Wave phase at `App::now`.
   #[must_use]
   pub fn wave_phase(&self) -> f32 {
     self
@@ -419,8 +419,8 @@ impl App {
   }
 }
 
-/// Points des deux chemins de `#play-icon` (`index.html:2824-2825`, `styles.css:3119-3130`) : lecture, puis pause. Même structure
-/// (quatre points, chemin fermé), donc `d` s'interpole point par point.
+/// Points of the two paths of `#play-icon` (`index.html:2824-2825`, `styles.css:3119-3130`): play, then pause. Same structure
+/// (four points, closed path), so `d` interpolates point by point.
 const PLAY_PATHS: [[(f32, f32); 4]; 2] = [
   [(8.8, 5.8), (13.5, 8.8), (13.5, 15.2), (8.8, 18.2)],
   [(13.5, 8.8), (18.0, 12.0), (18.0, 12.0), (13.5, 15.2)],
@@ -430,7 +430,7 @@ const PAUSE_PATHS: [[(f32, f32); 4]; 2] = [
   [(14.8, 5.8), (17.2, 5.8), (17.2, 18.2), (14.8, 18.2)],
 ];
 
-/// Points des deux chemins quand `d` est à la part `morph` de lecture (0) vers pause (1).
+/// Points of the two paths when `d` is at the `morph` share from play (0) to pause (1).
 #[must_use]
 pub fn morph_points(morph: f32) -> [[(f32, f32); 4]; 2] {
   let mut out = PLAY_PATHS;
@@ -445,11 +445,11 @@ pub fn morph_points(morph: f32) -> [[(f32, f32); 4]; 2] {
   out
 }
 
-/// Icône lecture/pause en cours de transformation : deux chemins pleins avec un trait rond de 1,6, `currentColor`.
+/// Play/pause icon being transformed: two filled paths with a 1.6 round stroke, `currentColor`.
 pub struct MorphIcon {
   pub morph: f32,
   pub color: Color,
-  /// Côté du SVG en pixels écran (22 px CSS).
+  /// Side of the SVG in screen pixels (22 CSS px).
   pub size: f32,
 }
 
@@ -465,7 +465,7 @@ impl<Message> canvas::Program<Message> for MorphIcon {
     _cursor: mouse::Cursor,
   ) -> Vec<Geometry> {
     let mut frame = Frame::new(renderer, bounds.size());
-    // Le SVG de 22 px reste centré dans sa cellule quand `size` rétrécit (échelle 0,65 pendant l'attente).
+    // The 22 px SVG stays centered in its cell when `size` shrinks (scale 0.65 during the wait).
     frame.translate(Vector::new(
       (bounds.width - self.size) / 2.0,
       (bounds.height - self.size) / 2.0,
@@ -516,7 +516,7 @@ mod tests {
       (bezier_ease(curve, 0.0), bezier_ease(curve, 1.0)),
       (0.0, 1.0)
     );
-    // Valeur calculée à la main : s = 0,5 donne x = 0,605 et y = 1,04.
+    // Value computed by hand: s = 0.5 gives x = 0.605 and y = 1.04.
     let x =
       |s: f32| 3.0 * (1.0 - s) * (1.0 - s) * s * 0.34 + 3.0 * (1.0 - s) * s * s * 0.64 + s * s * s;
     let y = |s: f32| 3.0 * (1.0 - s) * (1.0 - s) * s * 1.56 + 3.0 * (1.0 - s) * s * s + s * s * s;
@@ -525,9 +525,9 @@ mod tests {
 
   #[test]
   fn the_button_width_follows_the_measured_jelly_between_play_and_pause() {
-    // `10-lecture-pause/samples.json`, de 70 à 48 px : 64,15 px à 67,3 ms, 62,40 à 71,5, 52,99 à 100,7, 47,40 à 134, creux de 46,02 à
-    // 183,9 ms, 48 à 254,8 ms. La CSS part à 55 ms après le déclencheur (latence d'injection : écart total de 0,3 px sur ces 5 points
-    // pour 55 ms, 5,5 px pour 50 ms et 4 px pour 58 ms). Largeur = 48 + 22 s.
+    // `10-lecture-pause/samples.json`, from 70 to 48 px: 64.15 px at 67.3 ms, 62.40 at 71.5, 52.99 at 100.7, 47.40 at 134, dip of 46.02 at
+    // 183.9 ms, 48 at 254.8 ms. The CSS starts 55 ms after the trigger (injection latency: total gap of 0.3 px on these 5 points
+    // for 55 ms, 5.5 px for 50 ms and 4 px for 58 ms). Width = 48 + 22 s.
     let t0 = Instant::now();
     let mut transition = Transition::rest(1.0, bar::PLAY_JELLY_MS, bar::PLAY_JELLY_CURVE, t0);
     transition.retarget(0.0, t0);
@@ -555,7 +555,7 @@ mod tests {
 
   #[test]
   fn the_radius_goes_beyond_its_target_like_the_measure() {
-    // Rayon mesuré : 24 -> 18 donne 24,54 au creux de la largeur (jelly), rayon = 24 - 6 s.
+    // Measured radius: 24 -> 18 gives 24.54 at the width dip (jelly), radius = 24 - 6 s.
     let now = Instant::now();
     let mut state = PlayButton::default();
     assert!(!state.track(true, now));
@@ -564,7 +564,7 @@ mod tests {
     let radius = |at: u64| css(state.pose(false, now + ms(at)).radius);
     assert!((radius(0) - 18.0).abs() < 1e-3);
     assert!((radius(300) - 24.0).abs() < 1e-3);
-    // Au creux de la largeur (46 px) le rendu borne le rayon calculé (24,5) à la moitié du côté : 23 px.
+    // At the width dip (46 px) the rendering bounds the computed radius (24.5) to half the side: 23 px.
     let trough = state.pose(false, now + ms(128));
     assert!(trough.radius <= trough.width / 2.0 + 1e-3);
     assert!(
@@ -577,7 +577,7 @@ mod tests {
       "{}",
       css(trough.radius)
     );
-    // Pause vers lecture : le rayon passe sous 18 (17,4 mesuré à 1405 ms).
+    // Pause to play: the radius goes under 18 (17.4 measured at 1405 ms).
     let mut back = PlayButton::default();
     back.track(false, now);
     back.track(true, now);
@@ -596,7 +596,7 @@ mod tests {
     assert_eq!(pose.morph, None);
     assert!((pose.width - bar::PLAY_WRAPPER_WIDTH).abs() < 1e-3);
     assert!(!state.animating(now));
-    // Un état que le suivi n'a pas vu s'affiche au repos.
+    // A state the tracker has not seen is displayed at rest.
     let paused = state.pose(false, now);
     assert!((paused.width - bar::PLAY_WIDTH_PAUSED).abs() < 1e-3);
     assert_eq!(paused.morph, None);
@@ -604,7 +604,7 @@ mod tests {
 
   #[test]
   fn the_icon_morph_interpolates_the_points_over_400_ms() {
-    // `10-lecture-pause/samples.json` : à 67,3 ms le point 1 du chemin 1 est (6,81964 ; 5,8) soit 0,0098 de la course de 2 px.
+    // `10-lecture-pause/samples.json`: at 67.3 ms point 1 of path 1 is (6.81964 ; 5.8), i.e. 0.0098 of the 2 px course.
     let now = Instant::now();
     let mut state = PlayButton::default();
     state.track(true, now);
@@ -613,11 +613,11 @@ mod tests {
     assert!(state.animating(now + ms(399)));
     assert!(!state.animating(now + ms(401)));
     let morph = |at: u64| state.pose(false, now + ms(at)).morph;
-    // Lecture -> pause part de la pause (1) vers la lecture (0).
+    // Play to pause starts from pause (1) toward play (0).
     assert!(morph(0).is_some_and(|value| (value - 1.0).abs() < 1e-3));
     let mid = morph(100).expect("en cours");
     assert!(mid > 0.0 && mid < 1.0);
-    // Abscisse du premier point du chemin 1 mesurée (6,8 vers 8,8) : la CSS part à 55 ms après le déclencheur.
+    // Measured abscissa of the first point of path 1 (6.8 to 8.8): the CSS starts 55 ms after the trigger.
     for (measured_at, measured) in [
       (67.3, 6.81964),
       (100.7, 7.22837),
@@ -646,7 +646,7 @@ mod tests {
     transition.retarget(1.0, t0);
     let before = transition.value(t0 + ms(60));
     assert!(before > 0.0 && before < 1.5);
-    // Cible différente du départ : pas un retour en arrière (départ à 0, nouvelle cible 2).
+    // Target different from the start: not a reversal (start at 0, new target 2).
     transition.retarget(2.0, t0 + ms(60));
     assert!((transition.value(t0 + ms(60)) - before).abs() < 1e-4);
     assert_eq!(transition.duration, ms(200));
@@ -657,13 +657,13 @@ mod tests {
     let t0 = Instant::now();
     let mut transition = Transition::rest(0.0, 400, [0.0, 0.0, 1.0, 1.0], t0);
     transition.retarget(1.0, t0);
-    // Linéaire : à 100 ms la valeur vaut 0,25 ; le retour vers 0 dure 400 * 0,25 = 100 ms.
+    // Linear: at 100 ms the value is 0.25; the return to 0 lasts 400 * 0.25 = 100 ms.
     transition.retarget(0.0, t0 + ms(100));
     assert!(transition.duration.abs_diff(ms(100)) < Duration::from_micros(100));
     assert!((transition.value(t0 + ms(100)) - 0.25).abs() < 1e-4);
     assert!(transition.value(t0 + ms(150)) < 0.2);
     assert!(transition.value(t0 + ms(200)).abs() < 1e-4);
-    // Après un retour, un nouvel aller est raccourci par le facteur cumulé : 0,5 * 0,25 + 0,75 = 0,875.
+    // After a reversal, a new forward pass is shortened by the cumulated factor: 0.5 * 0.25 + 0.75 = 0.875.
     transition.retarget(1.0, t0 + ms(150));
     assert!(
       (transition.factor - 0.875).abs() < 1e-3,
@@ -693,7 +693,7 @@ mod tests {
     let wave = Wave::default();
     let now = Instant::now();
     assert!((wave.phase(now, 105.0) - (105.0_f32 * 3.5) % TAU).abs() < 1e-6);
-    // Premier état observé : même phase, puis l'horloge la fait avancer.
+    // First observed state: same phase, then the clock makes it advance.
     let mut tracked = Wave::default();
     tracked.track(true, 105.0, now);
     assert_eq!(tracked.phase(now, 105.0), wave.phase(now, 105.0));
@@ -701,7 +701,7 @@ mod tests {
 
   #[test]
   fn the_follow_matches_riffs_lerp_at_sixty_frames_per_second() {
-    // Riff : p += (cible - p) * min(1, dt * 45) à chaque image de 1/60 s.
+    // Riff: p += (target - p) * min(1, dt * 45) at each frame of 1/60 s.
     let t0 = Instant::now();
     let mut follow = Follow::default();
     follow.track(0.0, false, 1, t0);
@@ -736,7 +736,7 @@ mod tests {
     follow.track(0.5, false, 2, t0 + ms(20));
     assert!(follow.settling(t0 + ms(20)));
     assert!(!follow.settling(t0 + ms(500)));
-    // Une cible que le suivi n'a pas vue s'affiche telle quelle.
+    // A target the tracker has not seen is displayed as is.
     assert_eq!(follow.value(t0, 0.3), 0.3);
   }
 }

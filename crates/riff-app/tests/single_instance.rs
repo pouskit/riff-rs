@@ -1,6 +1,6 @@
-//! Deux vrais processus sur le canal local : le premier le prend, le second le trouve occupé, demande « montre-toi »
-//! avec ses fichiers, puis s'arrête. Le test se relance lui-même (aucune fenêtre, aucune icône, aucun raccourci).
-//! Le canal porte un nom unique : l'instance réelle de l'utilisateur n'est jamais touchée.
+//! Two real processes on the local channel: the first claims it, the second finds it taken and asks it to
+//! show itself, with its files, then exits. The test re-runs itself (no window, no icon, no shortcut).
+//! The channel has a unique name: the user's real instance is never touched.
 
 use riff_app::system::channel::{Claim, claim, notify_show};
 use std::path::PathBuf;
@@ -10,7 +10,7 @@ use tokio::sync::mpsc;
 
 const CHILD_LABEL: &str = "RIFF_TEST_CHILD_LABEL";
 
-/// Rôle du second processus : ne fait rien quand le test tourne normalement.
+/// Role of the second process: does nothing when the test runs normally.
 #[tokio::test]
 async fn second_instance_role() {
   let Ok(label) = std::env::var(CHILD_LABEL) else {
@@ -34,10 +34,10 @@ async fn a_second_process_finds_the_first_asks_it_to_show_and_exits() {
   let label = format!("riff-two-process-{}", std::process::id());
   let (tx, mut rx) = mpsc::unbounded_channel();
   let Claim::Primary(_server) = claim(&label, tx).await.expect("claim") else {
-    panic!("canal déjà pris")
+    panic!("channel already taken")
   };
 
-  let exe = std::env::current_exe().expect("exe du test");
+  let exe = std::env::current_exe().expect("test exe");
   let mut child = Command::new(exe)
     .args([
       "second_instance_role",
@@ -47,19 +47,19 @@ async fn a_second_process_finds_the_first_asks_it_to_show_and_exits() {
     ])
     .env(CHILD_LABEL, &label)
     .spawn()
-    .expect("second processus");
+    .expect("second process");
   let status = tokio::task::spawn_blocking(move || child.wait())
     .await
     .unwrap()
-    .expect("attente");
+    .expect("wait");
   assert!(
     status.success(),
-    "second processus : {status:?} (3 = a pris le canal, 4 = envoi refusé)"
+    "second process: {status:?} (3 = claimed the channel, 4 = send refused)"
   );
 
   let paths = tokio::time::timeout(Duration::from_secs(5), rx.recv())
     .await
-    .expect("délai")
-    .expect("montre-toi reçu");
+    .expect("timed out")
+    .expect("show request received");
   assert_eq!(paths, vec![PathBuf::from("a.mp3"), PathBuf::from("b.flac")]);
 }

@@ -1,8 +1,8 @@
-//! Code d'invitation court : 6 caractères, dérivation de clés (Argon2id) et chiffrement de la charge utile.
+//! Short invite code: 6 characters, key derivation (Argon2id) and encryption of the payload.
 //!
-//! Le code ne circule jamais : il sert seulement à dériver une clé de rendez-vous (Ed25519, qui signe le paquet
-//! publié) et une clé AES-256-GCM (qui chiffre l'adresse de l'hôte). Jamais de code, de clé ni de charge utile
-//! dans un journal.
+//! The code never circulates: it only serves to derive a rendezvous key (Ed25519, which signs the packet
+//! published) and an AES-256-GCM key (which encrypts the host's address). Never code, key or payload
+//! in a log.
 
 use super::transport::{ROOM_LEN, Room};
 use aes_gcm::aead::{Aead, KeyInit, Payload};
@@ -12,10 +12,10 @@ use iroh::{EndpointAddr, PublicKey, RelayUrl, SecretKey, TransportAddr};
 use std::fmt;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
 
-/// 32 symboles, sans I, O, 0 ni 1 : 5 bits par caractère.
+/// 32 symbols, without I, O, 0 or 1: 5 bits per character.
 pub const ALPHABET: &[u8; 32] = b"ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
 pub const CODE_LEN: usize = 6;
-/// Préfixe de l'ancien code d'invitation, gardé en secours.
+/// Prefix of the old invite code, kept as a fallback.
 pub const LEGACY_PREFIX: &str = "riffjam";
 
 const SALT: &[u8] = b"riff/jam/rdv/v1";
@@ -23,14 +23,14 @@ const AAD: &[u8] = b"riff/jam/v1";
 const NONCE_LEN: usize = 12;
 const KEY_LEN: usize = 32;
 const KDF_OUT: usize = 2 * KEY_LEN;
-/// Argon2id : 64 MiB, 3 passes, 1 voie (environ 200 ms en release, mesuré).
+/// Argon2id: 64 MiB, 3 passes, 1 lane (about 200 ms in release, measured).
 const PROD_MEMORY_KIB: u32 = 64 * 1024;
 const PROD_PASSES: u32 = 3;
 #[cfg(not(test))]
 const MEMORY_KIB: u32 = PROD_MEMORY_KIB;
 #[cfg(not(test))]
 const PASSES: u32 = PROD_PASSES;
-/// Tests : paramètres réduits, la dérivation reste déterministe.
+/// Tests: reduced parameters, the derivation stays deterministic.
 #[cfg(test)]
 const MEMORY_KIB: u32 = 32;
 #[cfg(test)]
@@ -39,7 +39,7 @@ const PASSES: u32 = 1;
 const INVITE_VERSION: u8 = 1;
 const MAX_IPS: usize = 6;
 
-/// Code de 6 caractères tiré dans [`ALPHABET`] : 30 bits.
+/// 6-character code drawn from [`ALPHABET`]: 30 bits.
 #[derive(Clone, PartialEq, Eq)]
 pub struct JamCode([u8; CODE_LEN]);
 
@@ -51,14 +51,14 @@ impl fmt::Debug for JamCode {
 
 impl JamCode {
   /// # Errors
-  /// Échec du générateur aléatoire du système.
+  /// System random generator failure.
   pub fn random() -> Result<Self, getrandom::Error> {
     let mut bytes = [0u8; 4];
     getrandom::fill(&mut bytes)?;
     Ok(Self::from_bits(u32::from_be_bytes(bytes)))
   }
 
-  /// Les 30 bits de poids faible, 5 par caractère : 32 = 2^5, aucun rejet.
+  /// The 30 low bits, 5 per character: 32 = 2^5, no rejection.
   fn from_bits(bits: u32) -> Self {
     let mut symbols = [0u8; CODE_LEN];
     for (index, symbol) in symbols.iter_mut().enumerate() {
@@ -68,7 +68,7 @@ impl JamCode {
     Self(symbols)
   }
 
-  /// Saisie tolérante : espaces autour, minuscules, tirets et espaces retirés. `None` si ce n'est pas un code.
+  /// Tolerant input: surrounding spaces, lowercase, dashes and spaces removed. `None` if it is not a code.
   #[must_use]
   pub fn parse(input: &str) -> Option<Self> {
     let mut symbols = [0u8; CODE_LEN];
@@ -87,13 +87,13 @@ impl JamCode {
     (count == CODE_LEN).then_some(Self(symbols))
   }
 
-  /// Forme normalisée : 6 majuscules et chiffres, sans tiret.
+  /// Normalized form: 6 uppercase letters and digits, without dash.
   #[must_use]
   pub fn normalized(&self) -> &str {
     std::str::from_utf8(&self.0).unwrap_or_default()
   }
 
-  /// Forme affichée : `K7Q-M2X`.
+  /// Displayed form: `K7Q-M2X`.
   #[must_use]
   pub fn display(&self) -> String {
     let text = self.normalized();
@@ -102,7 +102,7 @@ impl JamCode {
   }
 }
 
-/// `true` pour une saisie qui commence par `riffjam` (sans tenir compte de la casse) : ancien code d'invitation.
+/// `true` for an input starting with `riffjam` (case-insensitive): old invite code.
 #[must_use]
 pub fn is_legacy(input: &str) -> bool {
   input
@@ -121,7 +121,7 @@ pub enum CryptoError {
   Seal,
 }
 
-/// Clés dérivées du code.
+/// Keys derived from the code.
 pub struct Keys {
   rendezvous: SecretKey,
   cipher: [u8; KEY_LEN],
@@ -134,7 +134,7 @@ impl fmt::Debug for Keys {
 }
 
 impl Keys {
-  /// Clé publique de rendez-vous : adresse du paquet sur le relais.
+  /// Rendezvous public key: address of the packet on the relay.
   #[must_use]
   pub fn public(&self) -> PublicKey {
     self.rendezvous.public()
@@ -144,10 +144,10 @@ impl Keys {
     &self.rendezvous
   }
 
-  /// Chiffre avec la clé AES du code ; nonce aléatoire devant le texte chiffré.
+  /// Encrypts with the code's AES key; random nonce in front of the ciphertext.
   ///
   /// # Errors
-  /// Générateur aléatoire ou chiffrement en échec.
+  /// Random generator or encryption failure.
   pub fn seal(&self, plain: &[u8]) -> Result<Vec<u8>, CryptoError> {
     let mut nonce = [0u8; NONCE_LEN];
     getrandom::fill(&mut nonce).map_err(|_| CryptoError::Random)?;
@@ -167,7 +167,7 @@ impl Keys {
     Ok(out)
   }
 
-  /// `None` si le texte est trop court, altéré, ou chiffré avec une autre clé.
+  /// `None` if the text is too short, altered, or encrypted with another key.
   #[must_use]
   pub fn open(&self, sealed: &[u8]) -> Option<Vec<u8>> {
     if sealed.len() < NONCE_LEN {
@@ -187,7 +187,7 @@ impl Keys {
   }
 }
 
-/// Argon2id sur le code normalisé, sel fixe. Bloquant : environ 200 ms et 64 MiB, à lancer dans `spawn_blocking`.
+/// Argon2id on the normalized code, fixed salt. Blocking: about 200 ms and 64 MiB, to run in `spawn_blocking`.
 fn derive_with(code: &JamCode, memory_kib: u32, passes: u32) -> Result<Keys, CryptoError> {
   let params = Params::new(memory_kib, passes, 1, Some(KDF_OUT)).map_err(|_| CryptoError::Kdf)?;
   let mut out = [0u8; KDF_OUT];
@@ -204,10 +204,10 @@ fn derive_with(code: &JamCode, memory_kib: u32, passes: u32) -> Result<Keys, Cry
   })
 }
 
-/// Dérivation hors du fil asynchrone.
+/// Derivation off the async thread.
 ///
 /// # Errors
-/// Paramètres refusés par Argon2, ou tâche annulée.
+/// Parameters rejected by Argon2, or task cancelled.
 pub async fn derive(code: &JamCode) -> Result<Keys, CryptoError> {
   let code = code.clone();
   tokio::task::spawn_blocking(move || derive_with(&code, MEMORY_KIB, PASSES))
@@ -215,7 +215,7 @@ pub async fn derive(code: &JamCode) -> Result<Keys, CryptoError> {
     .map_err(|_| CryptoError::Kdf)?
 }
 
-/// Ce que le paquet de rendez-vous porte : la salle et l'adresse de l'hôte.
+/// What the rendezvous packet carries: the room and the host's address.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Invite {
   pub room: Room,
@@ -223,7 +223,7 @@ pub struct Invite {
 }
 
 impl Invite {
-  /// Le même sans adresses IP : plus petit, pour un paquet qui dépasse la limite.
+  /// The same without IP addresses: smaller, for a packet that exceeds the limit.
   #[must_use]
   pub fn relay_only(&self) -> Self {
     let kept = self
@@ -238,7 +238,7 @@ impl Invite {
     }
   }
 
-  /// `version | EndpointId 32 | salle 16 | longueur du relais (0 : aucun) | relais | n | adresses IP`.
+  /// `version | EndpointId 32 | room 16 | relay length (0: none) | relay | n | IP addresses`.
   #[must_use]
   pub fn encode(&self) -> Vec<u8> {
     let mut out = vec![INVITE_VERSION];
@@ -275,7 +275,7 @@ impl Invite {
     out
   }
 
-  /// `None` pour toute forme inattendue : version, longueurs, octets en trop.
+  /// `None` for any unexpected shape: version, lengths, extra bytes.
   #[must_use]
   pub fn decode(bytes: &[u8]) -> Option<Self> {
     let mut reader = Reader(bytes);
@@ -331,7 +331,7 @@ impl<'a> Reader<'a> {
 
 const BASE32: &[u8; 32] = b"abcdefghijklmnopqrstuvwxyz234567";
 
-/// Base32 minuscule sans remplissage.
+/// Lowercase base32 without padding.
 #[must_use]
 pub fn base32_encode(bytes: &[u8]) -> String {
   let mut out = String::with_capacity((bytes.len() * 8).div_ceil(5));
@@ -414,7 +414,7 @@ mod tests {
   fn every_bit_pattern_maps_to_six_symbols_of_the_alphabet() {
     assert_eq!(JamCode::from_bits(0).normalized(), "AAAAAA");
     assert_eq!(JamCode::from_bits((1 << 30) - 1).normalized(), "999999");
-    // Les 2 bits de poids fort du mot sont ignorés.
+    // The 2 high bits of the word are ignored.
     assert_eq!(
       JamCode::from_bits(u32::MAX),
       JamCode::from_bits((1 << 30) - 1)
@@ -480,35 +480,35 @@ mod tests {
     assert_ne!(first.rendezvous.to_bytes(), first.cipher);
   }
 
-  /// Vecteur figé : une dérivation qui changerait casserait la compatibilité entre deux versions de Riff.
+  /// Frozen vector: a derivation change would break compatibility between two versions of Riff.
   #[test]
   fn the_kdf_matches_a_frozen_vector() {
     let keys = derive_with(&code("K7QM2X"), MEMORY_KIB, PASSES).expect("kdf");
     assert_eq!(
       hex(&keys.rendezvous.to_bytes()),
       "71ff61de8b1cd677761c4f3f29701940da28e36f3470fbd05e511bddbf457098",
-      "clé de rendez-vous"
+      "rendezvous key"
     );
     assert_eq!(
       hex(&keys.cipher),
       "dc51d887c307f4c40763802b489b34104a564864bb43d0e90eb31b293c482ec9",
-      "clé AES"
+      "AES key"
     );
   }
 
-  /// Mêmes paramètres que la production (64 MiB, 3 passes).
+  /// Same parameters as production (64 MiB, 3 passes).
   #[test]
   fn the_kdf_matches_a_frozen_vector_with_production_parameters() {
     let keys = derive_with(&code("K7QM2X"), PROD_MEMORY_KIB, PROD_PASSES).expect("kdf");
     assert_eq!(
       hex(&keys.rendezvous.to_bytes()),
       "893040fbe5544f3ea783a2ec738b462d34c944e4fc620c6e9e5c543534b29d4f",
-      "clé de rendez-vous"
+      "rendezvous key"
     );
     assert_eq!(
       hex(&keys.cipher),
       "3164514ea7df31e647f054a75c9698ec26aa02a663249a1222e8863d850a14b6",
-      "clé AES"
+      "AES key"
     );
   }
 

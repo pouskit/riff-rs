@@ -47,7 +47,7 @@ fn import_body(names: &[&str]) -> Value {
     .iter()
     .map(|name| json!({ "id": name, "title": name, "artist": "A" }))
     .collect();
-  json!({ "success": true, "name": "Ma liste", "cover": "https://i.ytimg.com/a.jpg", "tracks": tracks })
+  json!({ "success": true, "name": "My list", "cover": "https://i.ytimg.com/a.jpg", "tracks": tracks })
 }
 
 fn core_path(effects: &[Effect]) -> Option<&'static str> {
@@ -130,10 +130,10 @@ fn an_error_stops_the_polling_and_a_retry_clears_it() {
   reply(
     &mut app,
     ManageReply::ToolsStatus,
-    status(false, false, "error", "yt-dlp", 0, "réseau coupé"),
+    status(false, false, "error", "yt-dlp", 0, "network down"),
   );
   assert!(!app.ui.manage.tools.installing);
-  assert_eq!(app.ui.manage.tools.status.failure(), Some("réseau coupé"));
+  assert_eq!(app.ui.manage.tools.status.failure(), Some("network down"));
   send(&mut app, ManageMessage::InstallTools);
   assert!(app.ui.manage.tools.installing);
   assert_eq!(app.ui.manage.tools.status.failure(), None);
@@ -143,9 +143,9 @@ fn an_error_stops_the_polling_and_a_retry_clears_it() {
 fn a_failed_install_call_is_reported() {
   let mut app = app();
   send(&mut app, ManageMessage::InstallTools);
-  failed(&mut app, ManageReply::ToolsStarted, "réponse 500");
+  failed(&mut app, ManageReply::ToolsStarted, "HTTP 500");
   assert!(!app.ui.manage.tools.installing);
-  assert_eq!(app.ui.manage.tools.status.failure(), Some("réponse 500"));
+  assert_eq!(app.ui.manage.tools.status.failure(), Some("HTTP 500"));
 }
 
 #[test]
@@ -191,7 +191,7 @@ fn an_import_creates_a_playlist_by_default() {
     import_body(&["a", "b"]),
   );
   assert_eq!(app.data.playlists.len(), 1);
-  assert_eq!(app.data.playlists[0].name.as_deref(), Some("Ma liste"));
+  assert_eq!(app.data.playlists[0].name.as_deref(), Some("My list"));
   assert_eq!(app.data.playlists[0].tracks.len(), 2);
   assert_eq!(
     app.data.playlists[0].cover.as_deref(),
@@ -299,10 +299,10 @@ fn an_import_without_tracks_is_a_failure() {
     app.ui.manage.import.progress,
     Progress::Failed("Failed to import playlist".to_string())
   );
-  failed(&mut app, ManageReply::Import(ImportKind::Link), "réseau");
+  failed(&mut app, ManageReply::Import(ImportKind::Link), "network");
   assert_eq!(
     app.ui.manage.import.progress,
-    Progress::Failed("réseau".to_string())
+    Progress::Failed("network".to_string())
   );
 }
 
@@ -387,12 +387,12 @@ fn the_end_of_the_spotify_login_arrives_by_the_core_event() {
   assert_eq!(app.ui.manage.spotify.progress, Progress::Idle);
   app.update(Message::Core(CoreEvent::SpotifyLogin {
     connected: false,
-    error: "refusé".to_string(),
+    error: "refused".to_string(),
   }));
   assert!(!app.ui.manage.spotify.connected);
   assert_eq!(
     app.ui.manage.spotify.progress,
-    Progress::Failed("refusé".to_string())
+    Progress::Failed("refused".to_string())
   );
 }
 
@@ -489,7 +489,7 @@ fn the_lastfm_vault_messages_are_translated() {
     for item in [LastfmVaultItem::ApiSecret, LastfmVaultItem::Session] {
       let effects = send(&mut app, ManageMessage::LastfmVaultFailed(item));
       let [Effect::Toast(text, _)] = &effects[..] else {
-        panic!("un toast attendu");
+        panic!("expected a toast");
       };
       assert!(!text.starts_with("Last.fm"), "{lang}: {text}");
     }
@@ -565,7 +565,7 @@ fn the_lastfm_login_opens_the_browser_then_reads_the_session() {
   assert_eq!(core_path(&effects), Some("/api/lastfm/token"));
   assert!(
     app.ui.manage.lastfm.api_secret.is_empty(),
-    "le secret ne reste pas en mémoire d'interface"
+    "the secret does not stay in UI memory"
   );
   let effects = reply(
     &mut app,
@@ -589,7 +589,7 @@ fn the_lastfm_login_opens_the_browser_then_reads_the_session() {
       json!({ "success": false })
     )
     .is_empty(),
-    "pas encore autorisé"
+    "not yet authorized"
   );
   let effects = reply(
     &mut app,
@@ -663,10 +663,7 @@ fn a_track_is_scrobbled_at_half_its_length() {
   let mut state = ScrobbleState::default();
   assert_eq!(play(&mut state, "a", 99, 200.0), 0);
   assert!(state.tick("a", 100.0, 200.0, 1000).scrobble);
-  assert!(
-    !state.tick("a", 101.0, 200.0, 1000).scrobble,
-    "une seule fois"
-  );
+  assert!(!state.tick("a", 101.0, 200.0, 1000).scrobble, "only once");
 }
 
 #[test]
@@ -706,7 +703,7 @@ fn a_new_track_starts_again_and_a_replay_can_scrobble_again() {
   assert_eq!(play(&mut state, "a", 60, 100.0), 1);
   assert_eq!(play(&mut state, "b", 60, 100.0), 1);
   assert_eq!(state.key, "b");
-  assert_eq!(play(&mut state, "b", 60, 100.0), 1, "le titre a recommencé");
+  assert_eq!(play(&mut state, "b", 60, 100.0), 1, "the track restarted");
 }
 
 #[test]
@@ -751,7 +748,7 @@ fn the_scrobble_sends_the_start_time_of_the_track() {
       }
     }
   }
-  let body: Value = serde_json::from_str(&sent.expect("scrobble envoyé")).unwrap();
+  let body: Value = serde_json::from_str(&sent.expect("scrobble sent")).unwrap();
   assert_eq!(body["track"], "T");
   assert_eq!(body["artist"], "A");
   assert!(body["timestamp"].as_u64().unwrap() > 0);
@@ -777,12 +774,12 @@ fn importing_cookies_reports_the_result() {
   );
   send(
     &mut app,
-    ManageMessage::CookiesPicked(Err("sans session".to_string())),
+    ManageMessage::CookiesPicked(Err("no session".to_string())),
   );
   assert!(!app.ui.manage.youtube.signed_in);
   assert_eq!(
     app.ui.manage.youtube.progress,
-    Progress::Failed("sans session".to_string())
+    Progress::Failed("no session".to_string())
   );
   send(&mut app, ManageMessage::CookiesPicked(Ok(())));
   assert!(app.ui.manage.youtube.signed_in);
@@ -954,7 +951,7 @@ fn an_account_round_trip_keeps_the_data_and_contains_no_secret() {
     true
   );
   let raw = std::fs::read(&path).unwrap();
-  assert_eq!(&raw[0..4], b"RFAC", "fichier chiffré comme Riff");
+  assert_eq!(&raw[0..4], b"RFAC", "file encrypted like Riff");
   let read = read_account(&path).unwrap();
 
   let mut other = self::app();
@@ -1046,7 +1043,7 @@ fn a_proxy_can_be_added_chosen_tested_and_removed() {
     ManageMessage::ProxyInput("http://p:1".to_string()),
   );
   send(&mut app, ManageMessage::ProxyAdd);
-  assert_eq!(app.settings.proxy_list.len(), 1, "pas de doublon");
+  assert_eq!(app.settings.proxy_list.len(), 1, "no duplicate");
 
   let effects = send(&mut app, ManageMessage::ProxyToggle(true));
   assert!(effects.iter().any(|effect| matches!(effect, Effect::CoreJson { path: "/api/proxy-config", body: Some(body), .. } if body.contains("http://p:1") && body.contains("\"enabled\":true"))));
@@ -1122,7 +1119,7 @@ fn opening_the_settings_reads_the_accounts_only_then() {
         ..
       }
     )),
-    "aucune requête réseau au lancement"
+    "no network request at launch"
   );
   assert!(app.settings_opened().iter().any(|effect| matches!(
     effect,
@@ -1133,7 +1130,7 @@ fn opening_the_settings_reads_the_accounts_only_then() {
   )));
 }
 
-// Import par fichier (exports Spotify et Apple Music)
+// Import from file (Spotify and Apple Music exports)
 
 fn exported(title: &str, artist: &str, duration: Option<f64>) -> ImportedTrack {
   ImportedTrack {
@@ -1153,7 +1150,7 @@ fn exported_list(name: &str, titles: &[&str]) -> ImportedPlaylist {
   }
 }
 
-/// Fenêtre ouverte en mode fichier, avec une sélection déjà lue.
+/// Window opened in file mode, with a selection already read.
 fn file_import(app: &mut App, kind: ImportKind, library: Library) {
   send(app, ManageMessage::OpenImport(kind));
   send(app, ManageMessage::ImportMode(ImportMode::File));
@@ -1247,12 +1244,12 @@ fn exported_likes_reach_the_favorites_without_duplicates() {
     .collect();
   assert_eq!(titles, ["Aube", "Brume"]);
   assert!(app.data.playlists.is_empty());
-  assert!(!effects.is_empty(), "les données sont sauvegardées");
+  assert!(!effects.is_empty(), "the data is saved");
   assert!(
     effects
       .iter()
       .all(|effect| !matches!(effect, Effect::CoreJson { .. })),
-    "aucune requête : les titres sont cherchés à la lecture"
+    "no request: tracks are searched on playback"
   );
   assert!(matches!(app.ui.manage.import.progress, Progress::Done(_)));
 }
@@ -1436,7 +1433,7 @@ fn the_mode_decides_between_the_url_and_the_files() {
   );
   send(&mut app, ManageMessage::ImportMode(ImportMode::File));
   let effects = send(&mut app, ManageMessage::ImportStart(ImportKind::Spotify));
-  assert!(effects.is_empty(), "mode fichier : le lien n'est pas lu");
+  assert!(effects.is_empty(), "file mode: the link is not read");
   send(&mut app, ManageMessage::ImportMode(ImportMode::Link));
   let effects = send(&mut app, ManageMessage::ImportStart(ImportKind::Spotify));
   assert_eq!(core_path(&effects), Some("/api/spotify-import"));

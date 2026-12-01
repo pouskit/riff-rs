@@ -113,7 +113,7 @@ pub fn list_themes() -> Vec<Value> {
   read_list()
 }
 
-/// Importe les thèmes des fichiers donnés et renvoie la liste à jour.
+/// Imports the themes from the given files and returns the up-to-date list.
 pub fn import_themes_from(paths: Vec<PathBuf>) -> Vec<Value> {
   let dir = ensure_dir();
   if paths.is_empty() {

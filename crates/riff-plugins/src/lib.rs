@@ -1,6 +1,6 @@
-//! Plugins Rhai de Riff : en-tête, bac à sable, API hôte et cycle de vie.
+//! Riff Rhai plugins: header, sandbox, host API and lifecycle.
 //!
-//! Aucune dépendance à l'interface : `riff-app` relie [`PluginHost`] au lecteur.
+//! No dependency on the UI: `riff-app` connects [`PluginHost`] to the player.
 
 pub mod api;
 pub mod consent;

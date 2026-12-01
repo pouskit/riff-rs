@@ -1,4 +1,4 @@
-//! Raccourcis `.lnk` et identité de l'application dans la barre des tâches (Windows).
+//! `.lnk` shortcuts and application identity in the taskbar (Windows).
 
 use std::ffi::OsStr;
 use std::os::windows::ffi::OsStrExt;
@@ -17,18 +17,18 @@ fn wide(text: &OsStr) -> Vec<u16> {
   text.encode_wide().chain(std::iter::once(0)).collect()
 }
 
-/// Identité du processus dans la barre des tâches : les fenêtres se regroupent avec le raccourci de même identité.
-/// À appeler avant la création de la première fenêtre.
+/// Process identity in the taskbar: windows group with the shortcut of the same identity.
+/// Call before creating the first window.
 pub fn set_process_app_id(app_id: &str) {
   let id = wide(OsStr::new(app_id));
-  // SAFETY: `id` est terminé par un nul et vit pendant l'appel, qui copie la chaîne.
+  // SAFETY: `id` is nul-terminated and lives during the call, which copies the string.
   if let Err(error) = unsafe { SetCurrentProcessExplicitAppUserModelID(PCWSTR(id.as_ptr())) } {
-    tracing::warn!(%error, "identité de la barre des tâches non posée");
+    tracing::warn!(%error, "taskbar identity not set");
   }
 }
 
-/// Écrit un `.lnk` vers `target` (dossier de travail et icône : l'exécutable), avec son identité de barre des tâches.
-/// COM exige son propre fil à appartement monofil.
+/// Writes a `.lnk` to `target` (working folder and icon: the executable), with its taskbar identity.
+/// COM requires its own single-threaded apartment thread.
 pub fn create_shortcut(
   lnk: &Path,
   target: &Path,
@@ -42,7 +42,7 @@ pub fn create_shortcut(
     app_id.to_string(),
   );
   std::thread::spawn(move || {
-    // SAFETY: COM est initialisé et libéré sur ce fil, les objets COM ne le quittent pas.
+    // SAFETY: COM is initialized and released on this thread, the COM objects do not leave it.
     unsafe {
       let initialized = CoInitializeEx(None, COINIT_APARTMENTTHREADED).is_ok();
       let result =
@@ -63,7 +63,7 @@ unsafe fn write_link(
   description: &str,
   app_id: &str,
 ) -> windows::core::Result<()> {
-  // SAFETY: toutes les chaînes passées sont terminées par un nul et vivent jusqu'à la fin de la fonction.
+  // SAFETY: all strings passed are nul-terminated and live until the end of the function.
   unsafe {
     let link: IShellLinkW = CoCreateInstance(&ShellLink, None, CLSCTX_INPROC_SERVER)?;
     let target_w = wide(target.as_os_str());
@@ -75,7 +75,7 @@ unsafe fn write_link(
     link.SetIconLocation(PCWSTR(target_w.as_ptr()), 0)?;
 
     let store: IPropertyStore = link.cast()?;
-    // La chaîne est allouée par COM et libérée par `Drop` de `PROPVARIANT` (`PropVariantClear`).
+    // The string is allocated by COM and freed by the `Drop` of `PROPVARIANT` (`PropVariantClear`).
     let value = PROPVARIANT::from(app_id);
     store.SetValue(&PKEY_AppUserModel_ID, &value)?;
     store.Commit()?;
@@ -85,12 +85,12 @@ unsafe fn write_link(
   }
 }
 
-/// Cible et identité lues dans un `.lnk`, pour les essais.
+/// Target and identity read from a `.lnk`, for tests.
 #[cfg(test)]
 pub fn read_shortcut(lnk: &Path) -> Result<(String, String), String> {
   let lnk = lnk.to_path_buf();
   std::thread::spawn(move || {
-    // SAFETY: même contrat que `create_shortcut`.
+    // SAFETY: same contract as `create_shortcut`.
     unsafe {
       let initialized = CoInitializeEx(None, COINIT_APARTMENTTHREADED).is_ok();
       let result = read_link(&lnk).map_err(|error| error.to_string());
@@ -108,7 +108,7 @@ pub fn read_shortcut(lnk: &Path) -> Result<(String, String), String> {
 unsafe fn read_link(lnk: &Path) -> windows::core::Result<(String, String)> {
   use windows::Win32::Storage::FileSystem::WIN32_FIND_DATAW;
   use windows::Win32::System::Com::STGM_READ;
-  // SAFETY: tampons locaux de taille connue, chaînes terminées par un nul.
+  // SAFETY: local buffers of known size, nul-terminated strings.
   unsafe {
     let link: IShellLinkW = CoCreateInstance(&ShellLink, None, CLSCTX_INPROC_SERVER)?;
     let file: IPersistFile = link.cast()?;

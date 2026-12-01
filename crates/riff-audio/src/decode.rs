@@ -1,4 +1,4 @@
-//! Décodage par `symphonia` : formats, déplacement à l'échantillon près, sortie stéréo entrelacée.
+//! Decoding via `symphonia`: formats, sample-accurate seeking, interleaved stereo output.
 
 use std::time::Duration;
 
@@ -17,7 +17,7 @@ fn decode_error(err: impl std::fmt::Display) -> AudioError {
   AudioError::Decode(err.to_string())
 }
 
-/// Lecteur de titre : produit des blocs `f32` stéréo entrelacés.
+/// Track reader: produces interleaved stereo `f32` blocks.
 pub struct Decoder {
   format: Box<dyn FormatReader>,
   decoder: Box<dyn AudioDecoder>,
@@ -25,16 +25,16 @@ pub struct Decoder {
   time_base: Option<TimeBase>,
   sample_rate: u32,
   duration: Option<Duration>,
-  /// Après un déplacement : horodatage à partir duquel garder les échantillons.
+  /// After a seek: timestamp from which to keep samples.
   keep_from: Option<Timestamp>,
   scratch: Vec<f32>,
-  /// Titre en segments : `symphonia` ne voit qu'un segment à la fois, d'où les trois champs.
+  /// Segmented track: `symphonia` sees one segment at a time, hence the three fields.
   segmented: Option<Segmented>,
-  /// Début, dans le titre, du segment lu par `format`.
+  /// Start, within the track, of the segment read by `format`.
   offset: Duration,
-  /// Reconstruction paresseuse du lecteur à cet instant, avant la prochaine lecture.
+  /// Lazy rebuild of the reader at this instant, before the next read.
   reopen_at: Option<Duration>,
-  /// Déplacement tombé après le dernier échantillon d'un titre segmenté : plus rien à lire.
+  /// Seek landed past the last sample of a segmented track: nothing left to read.
   ended: bool,
 }
 
@@ -52,26 +52,26 @@ fn probe(media: Box<dyn MediaSource>, hint: &Hint) -> Result<Box<dyn FormatReade
 
 impl Decoder {
   /// # Errors
-  /// Source illisible, format inconnu ou absence de piste audio.
+  /// Unreadable source, unknown format or no audio track.
   pub fn open(source: &Source) -> Result<Self, AudioError> {
     let (media, hint) = source::open(source)?;
     let format = probe(media, &hint)?;
     let track = format
       .default_track(TrackType::Audio)
-      .ok_or_else(|| AudioError::Decode("pas de piste audio".into()))?;
+      .ok_or_else(|| AudioError::Decode("no audio track".into()))?;
     let params = track
       .codec_params
       .as_ref()
       .and_then(|params| params.audio())
-      .ok_or_else(|| AudioError::Decode("paramètres audio absents".into()))?;
+      .ok_or_else(|| AudioError::Decode("missing audio parameters".into()))?;
     let sample_rate = params
       .sample_rate
-      .ok_or_else(|| AudioError::Decode("fréquence inconnue".into()))?;
+      .ok_or_else(|| AudioError::Decode("unknown sample rate".into()))?;
     let decoder = symphonia::default::get_codecs()
       .make_audio_decoder(params, &AudioDecoderOptions::default())
       .map_err(decode_error)?;
     let time_base = track.time_base;
-    // La durée d'un segment ne dit rien du titre : `symphonia` ne lit que le premier `sidx`.
+    // A segment's duration says nothing about the track: `symphonia` only reads the first `sidx`.
     let segmented = match source {
       Source::Segmented(segmented) => Some(segmented.clone()),
       _ => None,
@@ -103,7 +103,7 @@ impl Decoder {
     })
   }
 
-  /// Repart du segment qui contient `at`, sur un lecteur de flux neuf.
+  /// Restarts from the segment containing `at`, on a fresh stream reader.
   fn reopen_segmented(&mut self, at: Duration) -> Result<(), AudioError> {
     let Some(segmented) = self.segmented.clone() else {
       return Ok(());
@@ -122,12 +122,12 @@ impl Decoder {
     if !inside.is_zero()
       && let Err(err) = self.seek_format(inside)
     {
-      // La somme des `EXTINF` dépasse l'audio réel d'une trame : un déplacement en toute fin
-      // tombe hors du dernier segment, ce qui est la fin du titre et non une erreur.
+      // The sum of `EXTINF` exceeds the real audio by one frame: a seek at the very end
+      // lands past the last segment, which is the end of the track and not an error.
       if index + 1 < segmented.starts.len() {
         return Err(err);
       }
-      tracing::debug!(error = %err, "déplacement après la fin du dernier segment");
+      tracing::debug!(error = %err, "seek past the end of the last segment");
       self.ended = true;
     }
     Ok(())
@@ -141,10 +141,10 @@ impl Decoder {
     self.duration
   }
 
-  /// Ajoute un bloc à `out` et renvoie sa position, ou `None` en fin de titre.
+  /// Appends a block to `out` and returns its position, or `None` at the end of the track.
   ///
   /// # Errors
-  /// Erreur de lecture non récupérable.
+  /// Unrecoverable read error.
   pub fn next_block(&mut self, out: &mut Vec<f32>) -> Result<Option<Duration>, AudioError> {
     if let Some(at) = self.reopen_at.take() {
       self.reopen_segmented(at)?;
@@ -165,18 +165,18 @@ impl Decoder {
       let buffer = match self.decoder.decode(&packet) {
         Ok(buffer) => buffer,
         Err(SymphoniaError::DecodeError(err)) => {
-          tracing::warn!(error = err, "paquet audio ignoré");
+          tracing::warn!(error = err, "audio packet skipped");
           continue;
         }
         Err(SymphoniaError::IoError(err)) => {
-          tracing::warn!(error = %err, "paquet audio ignoré");
+          tracing::warn!(error = %err, "audio packet skipped");
           continue;
         }
         Err(err) => return Err(decode_error(err)),
       };
       let rate = buffer.spec().rate();
       let ticks_per_frame = ticks_per_frame(self.time_base, rate);
-      // Durée utile du paquet : le décodeur AAC ne retire pas le remplissage de fin d'encodeur.
+      // Useful packet duration: the AAC decoder does not strip the encoder end padding.
       let valid = (packet.dur.get() as f64 / ticks_per_frame).round() as usize;
       let frames = if valid > 0 {
         buffer.frames().min(valid)
@@ -220,11 +220,11 @@ impl Decoder {
   }
 
   /// # Errors
-  /// Format sans déplacement possible ou position hors du titre.
+  /// Format without seek support or position outside the track.
   pub fn seek(&mut self, to: Duration) -> Result<(), AudioError> {
     if let Some(segmented) = &self.segmented {
       if to > segmented.duration {
-        return Err(AudioError::Decode("position hors du titre".into()));
+        return Err(AudioError::Decode("position outside the track".into()));
       }
       self.reopen_at = Some(to);
       self.ended = false;
@@ -235,7 +235,7 @@ impl Decoder {
 
   fn seek_format(&mut self, to: Duration) -> Result<(), AudioError> {
     let time = Time::try_from_secs_f64(to.as_secs_f64())
-      .ok_or_else(|| AudioError::Decode("position invalide".into()))?;
+      .ok_or_else(|| AudioError::Decode("invalid position".into()))?;
     let seeked = self
       .format
       .seek(
@@ -262,7 +262,7 @@ fn ticks_per_frame(time_base: Option<TimeBase>, rate: u32) -> f64 {
   })
 }
 
-/// Mono dupliqué, stéréo copié, au-delà : les deux premiers canaux (voir `NOTES.md`).
+/// Mono duplicated, stereo copied, beyond that: the first two channels (see `NOTES.md`).
 fn append_stereo(samples: &[f32], channels: usize, out: &mut Vec<f32>) {
   match channels {
     1 => out.extend(samples.iter().flat_map(|v| [*v, *v])),
@@ -283,8 +283,8 @@ pub(crate) mod test_support {
   use std::sync::Arc;
   use std::time::Duration;
 
-  /// Fichier WAV 16 bits généré par le test : l'échantillon `i` vaut `i` (rampe), pour vérifier
-  /// un déplacement à l'échantillon près.
+  /// 16-bit WAV file generated by the test: sample `i` equals `i` (ramp), to check
+  /// a sample-accurate seek.
   pub(crate) fn ramp_wav(rate: u32, channels: u16, frames: u32) -> Vec<u8> {
     let data_size = frames * u32::from(channels) * 2;
     let mut bytes = Vec::with_capacity(44 + data_size as usize);
@@ -317,7 +317,7 @@ pub(crate) mod test_support {
     .expect("fixture")
   }
 
-  /// Segments HLS de `tests/data/hls`, avec journal des requêtes.
+  /// HLS segments from `tests/data/hls`, with a request log.
   pub(crate) struct FixtureSegments {
     pub(crate) init: Vec<u8>,
     segments: Vec<Vec<u8>>,
@@ -326,12 +326,12 @@ pub(crate) mod test_support {
 
   impl crate::source::SegmentFetcher for FixtureSegments {
     fn fetch(&self, index: usize) -> std::io::Result<Box<dyn Read + Send>> {
-      self.calls.lock().expect("verrou").push(index);
+      self.calls.lock().expect("lock").push(index);
       Ok(Box::new(Cursor::new(self.segments[index].clone())))
     }
   }
 
-  /// Durées EXTINF de `tone.m3u8`.
+  /// EXTINF durations of `tone.m3u8`.
   pub(crate) const EXTINF: [f64; 4] = [1.021678, 0.998458, 0.998458, 0.023220];
 
   pub(crate) fn hls_fixture() -> (Source, Arc<FixtureSegments>) {
@@ -380,7 +380,7 @@ mod tests {
 
   fn decode_all(decoder: &mut Decoder) -> Vec<f32> {
     let mut out = Vec::new();
-    while decoder.next_block(&mut out).expect("décodage").is_some() {}
+    while decoder.next_block(&mut out).expect("decode").is_some() {}
     out
   }
 
@@ -390,7 +390,7 @@ mod tests {
 
   #[test]
   fn wav_is_decoded_with_its_properties() {
-    let mut decoder = Decoder::open(&Source::from(ramp_wav(44_100, 2, 44_100))).expect("ouverture");
+    let mut decoder = Decoder::open(&Source::from(ramp_wav(44_100, 2, 44_100))).expect("open");
     assert_eq!(decoder.sample_rate(), 44_100);
     assert_eq!(decoder.duration(), Some(Duration::from_secs(1)));
     let out = decode_all(&mut decoder);
@@ -401,7 +401,7 @@ mod tests {
 
   #[test]
   fn mono_is_duplicated_to_stereo() {
-    let mut decoder = Decoder::open(&Source::from(ramp_wav(48_000, 1, 4800))).expect("ouverture");
+    let mut decoder = Decoder::open(&Source::from(ramp_wav(48_000, 1, 4800))).expect("open");
     let out = decode_all(&mut decoder);
     assert_eq!(out.len(), 9600);
     assert_eq!(out[200], out[201]);
@@ -410,21 +410,19 @@ mod tests {
 
   #[test]
   fn seek_on_wav_is_sample_accurate() {
-    let mut decoder = Decoder::open(&Source::from(ramp_wav(48_000, 2, 48_000))).expect("ouverture");
+    let mut decoder = Decoder::open(&Source::from(ramp_wav(48_000, 2, 48_000))).expect("open");
     for (to_ms, frame) in [(500u64, 24_000), (123, 5904), (900, 43_200), (0, 0)] {
-      decoder
-        .seek(Duration::from_millis(to_ms))
-        .expect("déplacement");
+      decoder.seek(Duration::from_millis(to_ms)).expect("seek");
       let mut block = Vec::new();
       let position = decoder
         .next_block(&mut block)
-        .expect("décodage")
-        .expect("bloc");
-      assert_eq!(sample_index(block[0]), frame % 32_768, "à {to_ms} ms");
+        .expect("decode")
+        .expect("block");
+      assert_eq!(sample_index(block[0]), frame % 32_768, "at {to_ms} ms");
       let got_ms = position.as_secs_f64() * 1000.0;
       assert!(
         (got_ms - to_ms as f64).abs() < 0.05,
-        "position {got_ms} ms à {to_ms} ms"
+        "position {got_ms} ms after seek to {to_ms} ms"
       );
     }
   }
@@ -432,40 +430,38 @@ mod tests {
   #[test]
   fn compressed_formats_decode_to_about_one_second_of_tone() {
     for name in FORMATS {
-      let mut decoder = Decoder::open(&data(name)).unwrap_or_else(|e| panic!("{name} : {e}"));
+      let mut decoder = Decoder::open(&data(name)).unwrap_or_else(|e| panic!("{name}: {e}"));
       assert_eq!(decoder.sample_rate(), 44_100, "{name}");
       let out = decode_all(&mut decoder);
       let frames = out.len() / 2;
       assert!(
         (frames as i64 - 44_100).abs() < 1200,
-        "{name} : {frames} échantillons"
+        "{name}: {frames} samples"
       );
       let peak = out.iter().fold(0f32, |m, v| m.max(v.abs()));
-      assert!(peak > 0.05, "{name} : crête {peak}");
+      assert!(peak > 0.05, "{name}: peak {peak}");
       let middle: Vec<f32> = out[40_000..60_000].iter().step_by(2).copied().collect();
       let crossings = middle
         .windows(2)
         .filter(|w| w[0] < 0.0 && w[1] >= 0.0)
         .count();
       let freq = crossings as f64 / (middle.len() as f64 / 44_100.0);
-      assert!((freq - 1000.0).abs() < 20.0, "{name} : {freq} Hz");
+      assert!((freq - 1000.0).abs() < 20.0, "{name}: {freq} Hz");
     }
   }
 
   #[test]
   fn seek_on_compressed_formats_lands_on_the_requested_frame() {
     for name in FORMATS {
-      let mut reference = Decoder::open(&data(name)).expect("ouverture");
+      let mut reference = Decoder::open(&data(name)).expect("open");
       let total = decode_all(&mut reference).len() / 2;
-      let mut decoder = Decoder::open(&data(name)).expect("ouverture");
-      decoder
-        .seek(Duration::from_millis(500))
-        .expect("déplacement");
+      let mut decoder = Decoder::open(&data(name)).expect("open");
+      decoder.seek(Duration::from_millis(500)).expect("seek");
       let rest = decode_all(&mut decoder).len() / 2;
       let want = total - 22_050;
       assert!(
         (rest as i64 - want as i64).abs() <= 1,
-        "{name} : {rest} au lieu de {want}"
+        "{name}: {rest} instead of {want}"
       );
     }
   }
@@ -495,23 +491,21 @@ mod tests {
       bytes: ramp_wav(48_000, 2, 48_000),
       calls: AtomicUsize::new(0),
     });
-    let mut decoder = Decoder::open(&Source::Http(fetcher.clone())).expect("ouverture");
-    decoder
-      .seek(Duration::from_millis(500))
-      .expect("déplacement");
+    let mut decoder = Decoder::open(&Source::Http(fetcher.clone())).expect("open");
+    decoder.seek(Duration::from_millis(500)).expect("seek");
     let mut block = Vec::new();
     decoder
       .next_block(&mut block)
-      .expect("décodage")
-      .expect("bloc");
+      .expect("decode")
+      .expect("block");
     assert_eq!(sample_index(block[0]), 24_000);
     assert!(
       fetcher.calls.load(Ordering::Relaxed) >= 2,
-      "une requête par déplacement"
+      "one request per seek"
     );
   }
 
-  /// Enregistre l'octet de départ de chaque requête.
+  /// Records the start byte of each request.
   struct LoggingFetcher {
     bytes: Vec<u8>,
     starts: std::sync::Mutex<Vec<u64>>,
@@ -526,13 +520,13 @@ mod tests {
     }
 
     fn starts(&self) -> Vec<u64> {
-      self.starts.lock().expect("verrou").clone()
+      self.starts.lock().expect("lock").clone()
     }
   }
 
   impl RangeFetcher for LoggingFetcher {
     fn fetch(&self, start: u64, end: Option<u64>) -> std::io::Result<Box<dyn Read + Send>> {
-      self.starts.lock().expect("verrou").push(start);
+      self.starts.lock().expect("lock").push(start);
       let end = end.map_or(self.bytes.len(), |e| e as usize);
       Ok(Box::new(Cursor::new(
         self.bytes[start as usize..end].to_vec(),
@@ -548,19 +542,19 @@ mod tests {
   fn two_track_mp4_after_seek_needs_few_requests() {
     let bytes = data_bytes("tone_video.mp4");
     let reference = {
-      let mut decoder = Decoder::open(&Source::from(bytes.clone())).expect("ouverture");
-      decoder.seek(Duration::from_secs(2)).expect("déplacement");
+      let mut decoder = Decoder::open(&Source::from(bytes.clone())).expect("open");
+      decoder.seek(Duration::from_secs(2)).expect("seek");
       decode_all(&mut decoder)
     };
-    assert!(reference.len() > 100_000, "fixture mal lue");
+    assert!(reference.len() > 100_000, "fixture read incorrectly");
     let fetcher = LoggingFetcher::new(bytes);
-    let mut decoder = Decoder::open(&Source::Http(fetcher.clone())).expect("ouverture");
-    decoder.seek(Duration::from_secs(2)).expect("déplacement");
+    let mut decoder = Decoder::open(&Source::Http(fetcher.clone())).expect("open");
+    decoder.seek(Duration::from_secs(2)).expect("seek");
     let out = decode_all(&mut decoder);
-    assert_eq!(out, reference, "échantillons décodés différents");
+    assert_eq!(out, reference, "decoded samples differ");
     let starts = fetcher.starts();
-    eprintln!("mp4 deux pistes : {} requêtes {starts:?}", starts.len());
-    assert!(starts.len() <= 3, "{} requêtes : {starts:?}", starts.len());
+    eprintln!("mp4 two tracks: {} requests {starts:?}", starts.len());
+    assert!(starts.len() <= 3, "{} requests: {starts:?}", starts.len());
   }
 
   fn hls_reference() -> Vec<f32> {
@@ -568,12 +562,12 @@ mod tests {
     for i in 0..4 {
       bytes.extend(data_bytes(&format!("hls/seg{i}.m4s")));
     }
-    let mut decoder = Decoder::open(&Source::from(bytes)).expect("ouverture");
+    let mut decoder = Decoder::open(&Source::from(bytes)).expect("open");
     decode_all(&mut decoder)
   }
 
   fn hls_calls(fetcher: &FixtureSegments) -> Vec<usize> {
-    let mut calls = fetcher.calls.lock().expect("verrou").clone();
+    let mut calls = fetcher.calls.lock().expect("lock").clone();
     calls.sort_unstable();
     calls.dedup();
     calls
@@ -582,9 +576,9 @@ mod tests {
   #[test]
   fn segmented_open_makes_no_request_and_reports_the_sum_of_durations() {
     let (source, fetcher) = hls_fixture();
-    let decoder = Decoder::open(&source).expect("ouverture");
+    let decoder = Decoder::open(&source).expect("open");
     assert_eq!(decoder.sample_rate(), 44_100);
-    let secs = decoder.duration().expect("durée").as_secs_f64();
+    let secs = decoder.duration().expect("duration").as_secs_f64();
     assert!((secs - 3.041_814).abs() < 1e-6, "{secs} s");
     assert!(hls_calls(&fetcher).is_empty());
   }
@@ -592,19 +586,19 @@ mod tests {
   #[test]
   fn segmented_decodes_like_the_concatenated_file_with_growing_positions() {
     let reference = hls_reference();
-    assert!(reference.len() > 100_000, "fixture mal lue");
+    assert!(reference.len() > 100_000, "fixture read incorrectly");
     let (source, _) = hls_fixture();
-    let mut decoder = Decoder::open(&source).expect("ouverture");
+    let mut decoder = Decoder::open(&source).expect("open");
     let mut out = Vec::new();
     let mut last = Duration::ZERO;
-    while let Some(position) = decoder.next_block(&mut out).expect("décodage") {
-      assert!(position >= last, "position décroissante");
+    while let Some(position) = decoder.next_block(&mut out).expect("decode") {
+      assert!(position >= last, "decreasing position");
       last = position;
     }
     assert_eq!(out, reference);
     assert!(
       last > Duration::from_secs(2),
-      "décalage non appliqué : {last:?}"
+      "offset not applied: {last:?}"
     );
   }
 
@@ -613,15 +607,13 @@ mod tests {
     let reference = hls_reference();
     let total = reference.len() / 2;
     let (source, fetcher) = hls_fixture();
-    let mut decoder = Decoder::open(&source).expect("ouverture");
-    decoder
-      .seek(Duration::from_millis(1500))
-      .expect("déplacement");
+    let mut decoder = Decoder::open(&source).expect("open");
+    decoder.seek(Duration::from_millis(1500)).expect("seek");
     let mut out = Vec::new();
     let position = decoder
       .next_block(&mut out)
-      .expect("décodage")
-      .expect("bloc");
+      .expect("decode")
+      .expect("block");
     assert!(
       (position.as_secs_f64() - 1.5).abs() < 0.001,
       "position {position:?}"
@@ -630,18 +622,18 @@ mod tests {
     let want = total - 66_150;
     assert!(
       (out.len() as i64 / 2 - want as i64).abs() <= 1,
-      "{} au lieu de {want}",
+      "{} instead of {want}",
       out.len() / 2
     );
     let start = reference.len() - out.len();
-    // Le recouvrement MDCT du premier paquet manque après la reconstruction : 2 paquets ignorés.
+    // The MDCT overlap of the first packet is missing after the rebuild: 2 packets skipped.
     let settle = 2 * 2048;
     assert!(
       reference[start + settle..]
         .iter()
         .zip(&out[settle..])
         .all(|(a, b)| (a - b).abs() < 1e-6),
-      "échantillons différents de la référence"
+      "samples differ from the reference"
     );
     assert_eq!(hls_calls(&fetcher), vec![1, 2, 3]);
   }
@@ -649,10 +641,8 @@ mod tests {
   #[test]
   fn segmented_seek_skips_the_leading_segments() {
     let (source, fetcher) = hls_fixture();
-    let mut decoder = Decoder::open(&source).expect("ouverture");
-    decoder
-      .seek(Duration::from_millis(2500))
-      .expect("déplacement");
+    let mut decoder = Decoder::open(&source).expect("open");
+    decoder.seek(Duration::from_millis(2500)).expect("seek");
     decode_all(&mut decoder);
     assert_eq!(hls_calls(&fetcher), vec![2, 3]);
   }
@@ -660,45 +650,41 @@ mod tests {
   #[test]
   fn segmented_backward_seek_after_reading_restarts_the_stream() {
     let (source, _) = hls_fixture();
-    let mut decoder = Decoder::open(&source).expect("ouverture");
+    let mut decoder = Decoder::open(&source).expect("open");
     let mut out = Vec::new();
     for _ in 0..200 {
-      decoder.next_block(&mut out).expect("décodage");
+      decoder.next_block(&mut out).expect("decode");
     }
-    decoder
-      .seek(Duration::from_millis(500))
-      .expect("déplacement");
+    decoder.seek(Duration::from_millis(500)).expect("seek");
     let mut block = Vec::new();
     let position = decoder
       .next_block(&mut block)
-      .expect("décodage")
-      .expect("bloc");
+      .expect("decode")
+      .expect("block");
     assert!((position.as_secs_f64() - 0.5).abs() < 0.001, "{position:?}");
   }
 
   #[test]
   fn segmented_seek_to_the_exact_end_finishes_the_track() {
     let (source, _) = hls_fixture();
-    let mut decoder = Decoder::open(&source).expect("ouverture");
-    let duration = decoder.duration().expect("durée");
-    decoder.seek(duration).expect("déplacement");
+    let mut decoder = Decoder::open(&source).expect("open");
+    let duration = decoder.duration().expect("duration");
+    decoder.seek(duration).expect("seek");
     let mut out = Vec::new();
-    assert_eq!(decoder.next_block(&mut out).expect("fin de titre"), None);
-    assert_eq!(decoder.next_block(&mut out).expect("fin de titre"), None);
+    assert_eq!(decoder.next_block(&mut out).expect("end of track"), None);
+    assert_eq!(decoder.next_block(&mut out).expect("end of track"), None);
     decoder
       .seek(duration - Duration::from_millis(1))
-      .expect("déplacement");
-    assert_eq!(decoder.next_block(&mut out).expect("fin de titre"), None);
-    decoder
-      .seek(Duration::from_millis(500))
-      .expect("déplacement");
-    assert!(decoder.next_block(&mut out).expect("décodage").is_some());
+      .expect("seek");
+    assert_eq!(decoder.next_block(&mut out).expect("end of track"), None);
+    decoder.seek(Duration::from_millis(500)).expect("seek");
+    assert!(decoder.next_block(&mut out).expect("decode").is_some());
   }
 
   #[test]
   fn segmented_seek_past_the_end_is_an_error() {
     let (source, _) = hls_fixture();
-    let mut decoder = Decoder::open(&source).expect("ouverture");
+    let mut decoder = Decoder::open(&source).expect("open");
     assert!(decoder.seek(Duration::from_secs(4)).is_err());
   }
 

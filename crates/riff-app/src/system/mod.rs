@@ -1,4 +1,4 @@
-//! Intégration système : canal local, zone de notification, touches média, raccourcis globaux.
+//! System integration: local channel, notification area, media keys, global shortcuts.
 
 pub mod autostart;
 pub mod bridge;
@@ -25,7 +25,7 @@ pub mod wallpaper;
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
-/// Commande venue du système : touche média, session système, menu de la zone de notification, raccourci global.
+/// Command from the system: media key, system session, notification area menu, global shortcut.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Command {
   Toggle,
@@ -36,29 +36,29 @@ pub enum Command {
   Stop,
   VolumeUp,
   VolumeDown,
-  /// Position demandée par la session système.
+  /// Position requested by the system session.
   SeekTo(Duration),
 }
 
-/// Événement du système vers l'application.
+/// Event from the system to the application.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SystemEvent {
-  /// Seconde instance : montrer la fenêtre, ouvrir ces fichiers.
+  /// Second instance: show the window, open these files.
   Show(Vec<PathBuf>),
   Command(Command),
-  /// Menu de la zone de notification : afficher ou masquer la fenêtre.
+  /// Notification area menu: show or hide the window.
   ToggleWindow,
-  /// Menu de la zone de notification : bascule « Always on top » de la fenêtre principale.
+  /// Notification area menu: toggles "Always on top" of the main window.
   ToggleAlwaysOnTop,
-  /// Menu de la zone de notification : bascule « Start with Windows ».
+  /// Notification area menu: toggles "Start with Windows".
   ToggleAutostart,
-  /// L'icône de la zone de notification n'a pas pu être créée : une fenêtre cachée doit réapparaître.
+  /// The notification area icon could not be created: a hidden window must reappear.
   TrayUnavailable,
-  /// Menu de la zone de notification : quitter.
+  /// Notification area menu: quit.
   Quit,
 }
 
-/// Délai pendant lequel une commande du même groupe est ignorée (`handleMediaCommand`, `app.js:1017`).
+/// Time during which a command of the same group is ignored (`handleMediaCommand`, `app.js:1017`).
 pub const DEDUP_WINDOW: Duration = Duration::from_millis(350);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -70,7 +70,7 @@ enum Group {
 }
 
 impl Command {
-  /// Groupe de déduplication. Les volumes et la position n'en ont pas : un raccourci répété doit agir à chaque fois.
+  /// Deduplication group. Volumes and position have none: a repeated shortcut must act each time.
   fn group(self) -> Option<Group> {
     match self {
       Self::Toggle | Self::Play | Self::Pause => Some(Group::PlayPause),
@@ -82,14 +82,14 @@ impl Command {
   }
 }
 
-/// Ignore une commande si le même groupe vient d'être traité (touche média reçue deux fois par deux chemins).
+/// Ignores a command if the same group was just processed (media key received twice via two paths).
 #[derive(Debug, Default)]
 pub struct Dedup {
   last: Option<(Group, Instant)>,
 }
 
 impl Dedup {
-  /// `true` si la commande doit être exécutée.
+  /// `true` if the command must be executed.
   pub fn accept(&mut self, command: Command, now: Instant) -> bool {
     let Some(group) = command.group() else {
       return true;

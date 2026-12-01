@@ -10,13 +10,13 @@ pub type InflightValue = Option<Option<String>>;
 const STREAM_CACHE_TTL_MS: u64 = 7_200_000;
 const STREAM_CACHE_MAX: usize = 35;
 const SC_AUDIO_FORMAT: &str = "http_mp3_128/bestaudio[ext=mp3][protocol^=http][protocol!=http_dash_segments]/bestaudio[ext=m4a][protocol^=http]/bestaudio[acodec^=mp4a]/bestaudio[protocol=https]/bestaudio/18/best";
-// Écart voulu avec Riff (server.js:3021, `bestaudio/best`) : le moteur ne décode pas Opus, or `bestaudio` choisit
-// le format 251 (WebM, Opus) pour YouTube. On préfère le m4a (AAC) progressif, sans HLS ni DASH, le reste en dernier.
+// Deliberate deviation from Riff (server.js:3021, `bestaudio/best`): the engine does not decode Opus, yet `bestaudio` picks
+// format 251 (WebM, Opus) for YouTube. We prefer progressive m4a (AAC), without HLS or DASH, the rest last.
 const YT_DLP_AUDIO_FORMAT: &str = "bestaudio[ext=m4a][protocol^=http][protocol!=http_dash_segments]/bestaudio[ext=m4a]/18/bestaudio/best";
 pub const YT_EXTRACTOR_ARGS: &str = "youtube:player_client=default,android_vr";
 
 // ---------------------------------------------------------------------------
-// Cache des URLs de flux, résolutions en cours, préchargement
+// Stream URL cache, ongoing resolutions, preloading
 // ---------------------------------------------------------------------------
 
 fn stream_cache_get(core: &Core, key: &str) -> Option<(u64, Value)> {
@@ -24,8 +24,8 @@ fn stream_cache_get(core: &Core, key: &str) -> Option<(u64, Value)> {
   guard.iter().find(|(k, _)| k == key).map(|(_, v)| v.clone())
 }
 
-// Les URLs signées de SoundCloud portent `expires` (secondes Unix) : une entrée de cache qui expire dans
-// moins de `EXPIRY_MARGIN_MS` ne doit plus être servie.
+// Signed SoundCloud URLs carry `expires` (Unix seconds): a cache entry that expires within
+// less than `EXPIRY_MARGIN_MS` must no longer be served.
 const EXPIRY_MARGIN_MS: u64 = 600_000;
 
 fn expires_soon(data: &Value, now_ms: u64) -> bool {
@@ -58,7 +58,7 @@ fn stream_cache_delete(core: &Core, key: &str) {
   }
 }
 
-// Une résolution par clé à la fois : les appels concurrents attendent le résultat du premier.
+// One resolution per key at a time: concurrent calls wait for the result of the first.
 struct InflightGuard<'a> {
   core: &'a Core,
   key: String,
@@ -95,7 +95,7 @@ fn register_inflight<'a>(core: &'a Core, key: &str) -> InflightGuard<'a> {
   }
 }
 
-// None : rien en cours pour cette clé. Some(None) : la résolution en cours a échoué.
+// None: nothing in progress for this key. Some(None): the ongoing resolution failed.
 async fn wait_inflight(core: &Core, key: &str) -> Option<Option<String>> {
   let mut rx = core
     .playback
@@ -115,15 +115,15 @@ fn local_track_url(base: &str, id: &str) -> String {
   format!("{base}/api/local-track?id={}", encode_uri_component(id))
 }
 
-// Écart voulu avec Riff : pour un titre qui n'est pas SoundCloud (YouTube, Deezer, iTunes), un flux SoundCloud
-// `.m3u8` trouvé par recherche est écarté afin que la résolution continue (yt-dlp, recherche). riff-rs sait lire
-// le HLS AAC fMP4 de SoundCloud, mais ne substitue pas SoundCloud à un titre YouTube.
+// Deliberate deviation from Riff: for a track that is not SoundCloud (YouTube, Deezer, iTunes), a SoundCloud
+// `.m3u8` stream found by search is discarded so that resolution continues (yt-dlp, search). riff-rs can play
+// SoundCloud HLS AAC fMP4, but does not substitute SoundCloud for a YouTube track.
 fn drop_hls(url: Option<String>) -> Option<String> {
   url.filter(|u| !u.contains(".m3u8"))
 }
 
-/// `keep_hls` : le titre demandé est SoundCloud, dont le flux n'est plus que du HLS ; sinon un HLS trouvé
-/// par recherche est écarté.
+/// `keep_hls`: the requested track is SoundCloud, whose stream is now only HLS; otherwise an HLS found
+/// by search is discarded.
 async fn fetch_sc_stream_by_query(core: &Core, query: &str, keep_hls: bool) -> Option<String> {
   let url = soundcloud::fetch_direct_sc_stream(core, "", query).await;
   if keep_hls { url } else { drop_hls(url) }
@@ -150,7 +150,7 @@ fn stream_data(base: &str, raw: &str, resolved_id: Option<&str>) -> Value {
   data
 }
 
-// Préchargement : résout l'URL de flux (sans yt-dlp) pour que le clic sur lecture soit instantané.
+// Preloading: resolves the stream URL (without yt-dlp) so that the play click is instant.
 pub async fn prefetch_track(core: &Core, track_url: &str, track_id: &str, platform: &str) {
   let track_url = soundcloud::normalize_soundcloud_url(track_url);
   let mut clean_id = clean_track_id(track_id);
@@ -210,7 +210,7 @@ pub async fn prefetch_track(core: &Core, track_url: &str, track_id: &str, platfo
 }
 
 // ---------------------------------------------------------------------------
-// Fichiers locaux : métadonnées et dossier de téléchargements
+// Local files: metadata and downloads folder
 // ---------------------------------------------------------------------------
 
 pub fn sanitize_filename(s: &str) -> String {
@@ -254,7 +254,7 @@ fn find_cached_file_by_meta(core: &Core, title: &str, artist: &str) -> Option<Pa
 
 static DOWNLOADS_INDEX: Mutex<(u64, Option<HashMap<String, String>>)> = Mutex::new((0, None));
 
-// Un téléchargement ou un encodage vient d'ajouter un fichier : l'index est reconstruit à la prochaine recherche.
+// A download or an encoding just added a file: the index is rebuilt at the next search.
 pub fn invalidate_downloads_index() {
   if let Ok(mut g) = DOWNLOADS_INDEX.lock() {
     *g = (0, None);
@@ -309,7 +309,7 @@ fn find_downloaded_file(title: &str, artist: &str) -> Option<String> {
 }
 
 // ---------------------------------------------------------------------------
-// Classement des candidats et requêtes de recherche
+// Candidate ranking and search queries
 // ---------------------------------------------------------------------------
 
 fn strip_symbols(s: &str) -> String {
@@ -325,8 +325,8 @@ fn norm_text(s: &str) -> String {
   strip_symbols(&s.to_lowercase())
 }
 
-// Premier artiste d'une liste. Différence voulue avec Riff : feat/ft ne coupent que comme mots entiers
-// (Riff coupait "Daft Punk" en "Da" et "Taylor Swift" en "Taylor Swi").
+// First artist of a list. Deliberate difference from Riff: feat/ft only split as whole words
+// (Riff split "Daft Punk" into "Da" and "Taylor Swift" into "Taylor Swi").
 fn first_artist_part(artist: &str) -> String {
   static RE: OnceLock<Regex> = OnceLock::new();
   let re = RE.get_or_init(|| Regex::new(r"(?i)[,;&/]|\bfeat\b\.?|\bft\b\.?").expect("regex"));
@@ -485,18 +485,18 @@ fn first_http_lines(raw: &str) -> Vec<String> {
     .collect()
 }
 
-// Comme `first_http_lines`, sans les flux `.m3u8` : un titre YouTube ne bascule pas sur un HLS.
+// Like `first_http_lines`, without `.m3u8` streams: a YouTube track does not switch to an HLS.
 fn non_hls_http_lines(raw: &str) -> Vec<String> {
   let mut lines = first_http_lines(raw);
   lines.retain(|l| !l.contains(".m3u8"));
   lines
 }
 
-// Clients yt-dlp essayés dans l'ordre pour la relance `forceYtDlp`. Mesuré le 2026-11-16 : `tv_simply` rend une URL
-// qui répond 206 aux plages ouvertes, `web_embedded` aussi mais pas toujours ; le client par défaut (`TVHTML5`) répond
-// 403. Volatil : la sonde `youtube::accept_stream_url` décide, cet ordre ne fait que fixer les essais.
+// yt-dlp clients tried in order for the `forceYtDlp` retry. Measured on 2026-11-16: `tv_simply` returns a URL
+// that answers 206 to open ranges, `web_embedded` too but not always; the default client (`TVHTML5`) answers
+// 403. Volatile: the `youtube::accept_stream_url` probe decides, this order only sets the attempts.
 const YT_DLP_PLAYER_CLIENTS: [Option<&str>; 3] = [Some("tv_simply"), Some("web_embedded"), None];
-// Budget total des essais, sous le délai de 20 s de `stream_info`. Un essai de yt-dlp dure environ 4 s.
+// Total budget of the attempts, under the 20 s timeout of `stream_info`. A yt-dlp attempt lasts about 4 s.
 const YT_DLP_BUDGET_MS: u64 = 17_000;
 const YT_DLP_ATTEMPT_MAX_MS: u64 = 15_000;
 const YT_DLP_ATTEMPT_MIN_MS: u64 = 3_000;
@@ -540,7 +540,7 @@ fn args_of(list: &[&str]) -> Vec<String> {
   list.iter().map(|s| s.to_string()).collect()
 }
 
-// État partagé par les résolutions concurrentes d'une même requête.
+// State shared by the concurrent resolutions of a same request.
 struct Resolver<'a> {
   core: &'a Core,
   quality: &'a str,
@@ -640,7 +640,7 @@ impl Resolver<'_> {
     })
   }
 
-  // Recherche YouTube Music + YouTube, classe les candidats et résout les meilleurs en parallèle.
+  // YouTube Music + YouTube search, ranks the candidates and resolves the best in parallel.
   async fn search_candidates_stream(
     &self,
     title: &str,
@@ -761,7 +761,7 @@ pub async fn stream_info(core: &Arc<Core>, params: Params) -> CoreResult {
   .await
   {
     Ok(resp) => resp,
-    // Le futur abandonné tue les processus yt-dlp en cours (kill_on_drop).
+    // The dropped future kills the running yt-dlp processes (kill_on_drop).
     Err(_) => json_response(
       504,
       &json!({ "success": false, "error": "Stream resolution timed out" }),
@@ -879,7 +879,7 @@ async fn resolve_stream_info(core: &Core, req: StreamReq) -> CoreResult {
   let cache_key = format!("{}_{quality}", key_src.to_lowercase());
   let id_key = (!clean_id.is_empty()).then(|| format!("{clean_id}_{quality}"));
 
-  // Écart voulu avec Riff : `fresh` vide le cache et n'attend pas une résolution en cours (son URL peut être la morte), comme `forceYtDlp`, mais garde la résolution directe en premier.
+  // Deliberate deviation from Riff: `fresh` clears the cache and does not wait for an ongoing resolution (its URL may be the dead one), like `forceYtDlp`, but keeps direct resolution first.
   let uncached = force_yt_dlp || fresh;
   if uncached {
     stream_cache_delete(core, &cache_key);
@@ -960,7 +960,7 @@ async fn resolve_stream_info(core: &Core, req: StreamReq) -> CoreResult {
     failed_ids: Mutex::new(HashSet::new()),
   };
 
-  // Réponse de succès : met en cache, libère les appels en attente.
+  // Success response: caches, releases the waiting calls.
   let respond = |url: &str, resolved_id: Option<&str>| -> CoreResult {
     guard.resolve(Some(url.to_string()));
     let final_id = resolved_id

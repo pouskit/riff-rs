@@ -1,7 +1,7 @@
-//! Reprise de l'ancien dossier par défaut dans le dossier de Riff (natif), et choix du `storage.json` à importer.
+//! Adoption of the old default folder into the Riff (natif) folder, and choice of the `storage.json` to import.
 //!
-//! L'ancien dossier (`%LOCALAPPDATA%\Riff` sous Windows) appartient aussi à Riff d'origine et à Riff Tauri :
-//! il n'est jamais déplacé, modifié ni supprimé. Seules des copies (ou des liens physiques) en partent.
+//! The old folder (`%LOCALAPPDATA%\Riff` on Windows) also belongs to the original Riff and to Riff Tauri:
+//! it is never moved, modified or deleted. Only copies (or hard links) leave it.
 
 use crate::paths::{self, Platform, Roots};
 use serde_json::Value;
@@ -10,37 +10,37 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
-/// Posé dans le nouveau dossier par la reprise, pour ne jamais la refaire.
+/// Placed in the new folder by the adoption, to never redo it.
 pub const MARKER: &str = ".reprise-riff-natif";
 
-/// Fichiers qui n'existent que si Riff (natif) a tourné dans ce dossier.
+/// Files that only exist if Riff (natif) has run in this folder.
 const OWN_FILES: [&str; 3] = ["native-settings.json", "user-data.json", MARKER];
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Mode {
-  /// Copie. Un échec annule la reprise.
+  /// Copy. A failure aborts the adoption.
   Copy,
-  /// Copie dont l'échec est toléré : cache ou binaire que l'application sait refaire.
+  /// Copy whose failure is tolerated: cache or binary the application can rebuild.
   Optional,
-  /// Lien physique (copie si le volume diffère) : fichiers jamais réécrits sur place, sans doublon de gigaoctets.
+  /// Hard link (copy if the volume differs): files never rewritten in place, without gigabytes of duplicates.
   Link,
 }
 
-/// Entrées de l'ancien dossier de configuration (côté `config_dir`).
+/// Entries of the old configuration folder (`config_dir` side).
 const CONFIG_ENTRIES: [(&str, Mode); 3] = [
   ("config.json", Mode::Copy),
   ("window-state.json", Mode::Copy),
   ("local-covers", Mode::Optional),
 ];
 
-/// Entrées de l'ancien dossier de données. Absentes de cette liste, volontairement :
-/// `tracks/`, `thumbnails/`, `metadata.json` (cache que « Clear cache » vide, retéléchargé à la lecture),
-/// `logs/`, `storage.json`, `cache.json` (état de Riff), `google-oauth.enc` et `spotify-auth.enc` (chiffrés par Electron,
-/// illisibles ici : les jetons passent par le coffre du système).
+/// Entries of the old data folder. Deliberately absent from this list:
+/// `tracks/`, `thumbnails/`, `metadata.json` (cache that "Clear cache" empties, re-downloaded on playback),
+/// `logs/`, `storage.json`, `cache.json` (Riff state), `google-oauth.enc` and `spotify-auth.enc` (encrypted by Electron,
+/// unreadable here: tokens go through the system vault).
 const DATA_ENTRIES: [(&str, Mode); 15] = [
   ("native-settings.json", Mode::Copy),
   ("user-data.json", Mode::Copy),
-  // `library/` se lit par nom de fichier relatif au dossier de données, avec `library.json` : les deux vont ensemble.
+  // `library/` is read by file name relative to the data folder, with `library.json`: the two go together.
   ("library.json", Mode::Copy),
   ("library", Mode::Link),
   ("custom-lyrics", Mode::Copy),
@@ -49,16 +49,16 @@ const DATA_ENTRIES: [(&str, Mode); 15] = [
   ("themes", Mode::Copy),
   ("startup.json", Mode::Copy),
   ("yt-cookies.txt", Mode::Copy),
-  // Jeton Spotify de DPAPI, lié au compte Windows et non au dossier : la copie reste lisible (`services/spotify.rs:83`).
+  // Spotify DPAPI token, tied to the Windows account and not to the folder: the copy stays readable (`services/spotify.rs:83`).
   ("spotify-auth.dpapi", Mode::Copy),
   (".yt-logged-out", Mode::Copy),
   (".rifftutorial", Mode::Optional),
   ("i18n", Mode::Optional),
-  // `yt-dlp -U` réécrit ces binaires sur place : copie, jamais de lien.
+  // `yt-dlp -U` rewrites these binaries in place: copy, never link.
   ("bin", Mode::Optional),
 ];
 
-/// Les quatre dossiers en jeu.
+/// The four folders involved.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Layout {
   pub old_data: PathBuf,
@@ -79,16 +79,16 @@ impl Layout {
   }
 }
 
-/// Issue de la reprise, à journaliser par l'appelant (le journal n'existe pas encore au moment de la reprise).
+/// Outcome of the adoption, to be logged by the caller (the log does not exist yet at adoption time).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Adoption {
-  /// Rien à faire : profil d'essai, déjà repris, ou ancien dossier sans données de Riff (natif).
+  /// Nothing to do: trial profile, already adopted, or old folder without Riff (natif) data.
   Skipped,
   Done {
     from: PathBuf,
-    /// Nombre d'entrées reprises.
+    /// Number of adopted entries.
     entries: usize,
-    /// Entrées facultatives qui n'ont pas pu être copiées.
+    /// Optional entries that could not be copied.
     skipped: Vec<String>,
   },
   Failed {
@@ -97,8 +97,8 @@ pub enum Adoption {
   },
 }
 
-/// Reprise au lancement. Sans effet avec `RIFF_DATA_DIR` : le profil d'essai ne touche jamais aux dossiers réels.
-/// À appeler avant tout accès au dossier de données. Ne panique pas et ne bloque jamais le démarrage.
+/// Adoption at launch. No effect with `RIFF_DATA_DIR`: the trial profile never touches the real folders.
+/// To call before any access to the data folder. Does not panic and never blocks startup.
 #[must_use]
 pub fn adopt_previous_data() -> Adoption {
   if paths::data_dir_override().is_some() {
@@ -107,13 +107,13 @@ pub fn adopt_previous_data() -> Adoption {
   adopt_previous(&Layout::new(Platform::current(), &Roots::from_env()))
 }
 
-/// Reprise entre quatre dossiers donnés (testable sur des dossiers temporaires).
+/// Adoption between four given folders (testable on temporary folders).
 #[must_use]
 pub fn adopt_previous(layout: &Layout) -> Adoption {
   if has_own_entries(&layout.new_data) {
     return Adoption::Skipped;
   }
-  // Un `dataDir` dans l'ancien `config.json` : les données de Riff (natif) y vivent, la reprise ne les copie pas.
+  // A `dataDir` in the old `config.json`: Riff (natif) data lives there, the adoption does not copy it.
   let custom = custom_data_dir(&layout.old_config);
   let source_data = custom.clone().unwrap_or_else(|| layout.old_data.clone());
   if !OWN_FILES[..2]
@@ -182,7 +182,7 @@ struct JobDone {
   skipped: Vec<String>,
 }
 
-/// Copie `entries` de `src` dans un dossier voisin de `dest`, puis le renomme en `dest`.
+/// Copies `entries` from `src` into a sibling folder of `dest`, then renames it to `dest`.
 fn run_job(
   src: &Path,
   dest: &Path,
@@ -191,11 +191,11 @@ fn run_job(
 ) -> io::Result<JobDone> {
   let name = dest
     .file_name()
-    .ok_or_else(|| io::Error::other("dossier de destination sans nom"))?;
+    .ok_or_else(|| io::Error::other("destination folder has no name"))?;
   let mut staging_name = name.to_os_string();
   staging_name.push(".reprise");
   let staging = dest.with_file_name(staging_name);
-  // Reste d'une reprise interrompue : il nous appartient.
+  // Leftover of an interrupted adoption: it belongs to us.
   if staging.exists() {
     fs::remove_dir_all(&staging)?;
   }
@@ -247,7 +247,7 @@ fn fill_staging(
   Ok(done)
 }
 
-/// Copie récursive en lecture seule sur la source. `link` : lien physique d'abord, copie si le lien échoue.
+/// Recursive copy, read-only on the source. `link`: hard link first, copy if the link fails.
 fn copy_tree(from: &Path, to: &Path, link: bool) -> io::Result<()> {
   fs::create_dir_all(to)?;
   for entry in fs::read_dir(from)? {
@@ -270,9 +270,9 @@ fn copy_tree(from: &Path, to: &Path, link: bool) -> io::Result<()> {
   Ok(())
 }
 
-/// Renomme `staging` en `dest`. Si `dest` existe déjà (créé par l'initialisation du cœur avant la reprise : journal,
-/// dossiers vides), fusionne : tout fichier absent de `dest` y est déplacé, aucun fichier existant n'est écrasé.
-/// Le marqueur passe en dernier.
+/// Renames `staging` to `dest`. If `dest` already exists (created by core initialisation before the adoption: log,
+/// empty folders), merges: any file missing from `dest` is moved there, no existing file is overwritten.
+/// The marker goes last.
 fn place(staging: &Path, dest: &Path) -> io::Result<()> {
   if !dest.exists() {
     if let Some(parent) = dest.parent() {
@@ -288,7 +288,7 @@ fn place(staging: &Path, dest: &Path) -> io::Result<()> {
   fs::remove_dir_all(staging)
 }
 
-/// Déplace de `from` vers `to` ce qui manque dans `to`. Deux dossiers de même nom sont fusionnés récursivement.
+/// Moves from `from` to `to` what is missing in `to`. Two folders with the same name are merged recursively.
 fn merge_into(from: &Path, to: &Path, top: bool) -> io::Result<()> {
   for entry in fs::read_dir(from)? {
     let entry = entry?;
@@ -305,12 +305,12 @@ fn merge_into(from: &Path, to: &Path, top: bool) -> io::Result<()> {
   Ok(())
 }
 
-/// `storage.json` à importer, en lecture seule.
+/// `storage.json` to import, read-only.
 ///
-/// - `RIFF_DATA_DIR` actif : `<dossier>/storage.json` seulement, comme avant.
-/// - Sinon : `storage.json` du dossier d'état de Riff (natif) s'il y est, puis le plus récent (date de modification)
-///   entre celui de Riff d'origine (`userData` d'Electron) et celui de Riff Tauri (ancien dossier d'état).
-///   Le plus récent est celui que l'utilisateur a utilisé en dernier ; à date égale ou illisible, Riff d'origine.
+/// - `RIFF_DATA_DIR` active: `<folder>/storage.json` only, as before.
+/// - Otherwise: `storage.json` of the Riff (natif) state folder if present, then the most recent (modification date)
+///   between the original Riff one (Electron `userData`) and the Riff Tauri one (old state folder).
+///   The most recent is the one the user used last; on equal or unreadable date, original Riff.
 #[must_use]
 pub fn import_storage_path() -> PathBuf {
   if paths::data_dir_override().is_some() {
@@ -325,7 +325,7 @@ pub fn import_storage_path() -> PathBuf {
   )
 }
 
-/// Choix entre trois chemins : le propre, puis Riff d'origine, puis Riff Tauri.
+/// Choice between three paths: its own, then original Riff, then Riff Tauri.
 #[must_use]
 pub fn pick_storage(own: &Path, electron: &Path, tauri: &Path) -> PathBuf {
   if usable(own).is_some() {
@@ -336,12 +336,12 @@ pub fn pick_storage(own: &Path, electron: &Path, tauri: &Path) -> PathBuf {
     (None, Some(_)) => tauri.to_path_buf(),
     (Some(e), Some(t)) if t > e => tauri.to_path_buf(),
     (Some(_), Some(_)) => electron.to_path_buf(),
-    // Aucun : le chemin propre, comme avant la reprise (stockage vide, pas d'écran d'import).
+    // None: the clean path, as before the adoption (empty storage, no import screen).
     (None, None) => own.to_path_buf(),
   }
 }
 
-/// Date de modification d'un `storage.json` qui est un objet JSON non vide. `UNIX_EPOCH` si la date est illisible.
+/// Modification date of a `storage.json` that is a non-empty JSON object. `UNIX_EPOCH` if the date is unreadable.
 fn usable(path: &Path) -> Option<SystemTime> {
   let raw = fs::read_to_string(path).ok()?;
   let Value::Object(fields) = serde_json::from_str(&raw).ok()? else {
@@ -381,7 +381,7 @@ mod tests {
     fs::write(path, text).unwrap();
   }
 
-  /// Chemin relatif, taille et date de chaque fichier, dossiers compris.
+  /// Relative path, size and date of each file, folders included.
   fn snapshot(dir: &Path) -> Vec<(String, u64, SystemTime)> {
     fn walk(base: &Path, dir: &Path, out: &mut Vec<(String, u64, SystemTime)>) {
       for entry in fs::read_dir(dir).unwrap() {
@@ -462,7 +462,7 @@ mod tests {
     ] {
       assert!(
         !l.new_data.join(left).exists(),
-        "{left} ne devait pas venir"
+        "{left} should not be present"
       );
     }
     assert_eq!(
@@ -471,11 +471,11 @@ mod tests {
     );
     assert!(
       !l.new_data.with_file_name("Riff (natif).reprise").exists(),
-      "dossier temporaire laissé"
+      "temporary folder left behind"
     );
-    assert_eq!(snapshot(&l.old_data), before, "l'ancien dossier a changé");
+    assert_eq!(snapshot(&l.old_data), before, "old folder changed");
 
-    // Une seconde reprise ne fait rien, même si l'utilisateur change un réglage entre-temps.
+    // A second adoption does nothing, even if the user changes a setting in the meantime.
     write(&l.new_data.join("native-settings.json"), "{\"a\":99}");
     write(&l.old_data.join("user-data.json"), "{\"b\":3}");
     assert_eq!(adopt_previous(&l), Adoption::Skipped);
@@ -489,13 +489,13 @@ mod tests {
   fn adoption_needs_riff_native_files_in_the_old_folder() {
     let root = temp_dir();
     let l = layout(&root);
-    // Dossier de Riff d'origine ou de Tauri seul : pas de reprise.
+    // Original Riff or Tauri folder alone: no adoption.
     write(&l.old_data.join("storage.json"), "{\"k\":1}");
     write(&l.old_data.join("config.json"), "{}");
     write(&l.old_data.join("library/x.mp3"), "audio");
     assert_eq!(adopt_previous(&l), Adoption::Skipped);
     assert!(!l.new_data.exists());
-    // Pas d'ancien dossier du tout.
+    // No old folder at all.
     let empty = temp_dir();
     assert_eq!(adopt_previous(&layout(&empty)), Adoption::Skipped);
     assert!(!layout(&empty).new_data.exists());
@@ -542,10 +542,10 @@ mod tests {
       assert!(l.new_data.join(kept).is_file(), "{kept} absent");
     }
     for dir in ["i18n", "lyrics", "thumbnails", "tracks"] {
-      assert!(l.new_data.join(dir).is_dir(), "{dir} disparu");
+      assert!(l.new_data.join(dir).is_dir(), "{dir} missing");
     }
     assert!(!l.new_data.with_file_name("Riff (natif).reprise").exists());
-    assert_eq!(snapshot(&l.old_data), before, "l'ancien dossier a changé");
+    assert_eq!(snapshot(&l.old_data), before, "old folder changed");
   }
 
   #[test]
@@ -587,7 +587,7 @@ mod tests {
     let root = temp_dir();
     let l = layout(&root);
     fill_old(&l.old_data);
-    // Un fichier à la place d'un dossier voisin : le dossier temporaire ne peut pas se créer.
+    // A file in place of a sibling folder: the temporary folder cannot be created.
     write(&root.join("Riff (natif).reprise"), "obstacle");
     let outcome = adopt_previous(&l);
     assert!(matches!(outcome, Adoption::Failed { .. }), "{outcome:?}");
@@ -650,19 +650,19 @@ mod tests {
     let own = root.join("own/storage.json");
     let electron = root.join("electron/storage.json");
     let tauri = root.join("tauri/storage.json");
-    // Aucune source : le chemin propre.
+    // No source: the clean path.
     assert_eq!(pick_storage(&own, &electron, &tauri), own);
-    // Tauri seul.
+    // Tauri alone.
     write(&tauri, "{\"k\":1}");
     assert_eq!(pick_storage(&own, &electron, &tauri), tauri);
-    // Les deux : le plus récent.
+    // Both: the most recent.
     write(&electron, "{\"k\":2}");
     set_age(&tauri, 1000);
     set_age(&electron, 10);
     assert_eq!(pick_storage(&own, &electron, &tauri), electron);
     set_age(&electron, 5000);
     assert_eq!(pick_storage(&own, &electron, &tauri), tauri);
-    // Égalité de dates : Riff d'origine.
+    // Equal dates: original Riff.
     let stamp = SystemTime::now() - Duration::from_secs(60);
     for file in [&electron, &tauri] {
       fs::OpenOptions::new()
@@ -673,12 +673,12 @@ mod tests {
         .unwrap();
     }
     assert_eq!(pick_storage(&own, &electron, &tauri), electron);
-    // Un fichier vide ou corrompu ne compte pas.
+    // An empty or corrupted file does not count.
     write(&electron, "");
     assert_eq!(pick_storage(&own, &electron, &tauri), tauri);
     write(&tauri, "{}");
     assert_eq!(pick_storage(&own, &electron, &tauri), own);
-    // Le fichier propre prime.
+    // The own file takes precedence.
     write(&own, "{\"k\":3}");
     write(&electron, "{\"k\":4}");
     assert_eq!(pick_storage(&own, &electron, &tauri), own);

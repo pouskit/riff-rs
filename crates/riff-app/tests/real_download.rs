@@ -1,6 +1,6 @@
-//! Vérification réelle : réseau, yt-dlp et ffmpeg, résultats lus par ffprobe.
+//! Real check: network, yt-dlp and ffmpeg, results read by ffprobe.
 //!
-//! Ignoré par défaut. À lancer sur un dossier de données temporaire :
+//! Ignored by default. Run against a temporary data directory:
 //! `cargo test -p riff-app --test real_download -- --ignored --nocapture --test-threads=1`
 
 use bytes::Bytes;
@@ -18,10 +18,10 @@ use std::process::Command;
 #[path = "support/temp.rs"]
 mod temp;
 
-/// « Me at the zoo », 19 s : court et stable.
+/// "Me at the zoo", 19 s: short and stable.
 const VIDEO_ID: &str = "jNQXAC9IVRw";
-const TITLE: &str = "Essai partie 8";
-const ARTIST: &str = "Riff natif";
+const TITLE: &str = "Trial part 8";
+const ARTIST: &str = "Riff native";
 
 fn out_dir(name: &str) -> temp::TempDir {
   temp::TempDir::new(&format!("p8-real-{name}"))
@@ -83,7 +83,7 @@ fn report(label: &str, file: &Path) -> Value {
   let audio = stream(&probe, "audio").expect("flux audio");
   let cover = stream(&probe, "video");
   println!(
-    "{label} : codec {}, débit {}, durée {:.2} s, titre {:?}, artiste {:?}, pochette {}",
+    "{label}: codec {}, bit rate {}, duration {:.2} s, track {:?}, artist {:?}, cover {}",
     audio["codec_name"].as_str().unwrap_or("?"),
     probe["format"]["bit_rate"].as_str().unwrap_or("?"),
     duration(&probe),
@@ -104,7 +104,7 @@ async fn call(backend: &Backend, path: &str, query: &[(&str, String)]) -> Value 
     .collect();
   match backend.call(path, query, None::<Bytes>).await.unwrap() {
     Reply::Json { body, .. } => body,
-    other => panic!("réponse {}", other.status()),
+    other => panic!("HTTP {}", other.status()),
   }
 }
 
@@ -142,7 +142,7 @@ fn backend() -> Backend {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-#[ignore = "réseau, yt-dlp et ffmpeg réels"]
+#[ignore = "network, yt-dlp and ffmpeg real"]
 async fn a_real_mp3_download_has_its_tags_and_cover_without_320_kbits() {
   let dir = out_dir("mp3");
   let file = download(&backend(), &dir, "mp3", "0", None).await;
@@ -156,11 +156,11 @@ async fn a_real_mp3_download_has_its_tags_and_cover_without_320_kbits() {
     .unwrap()
     .parse()
     .unwrap();
-  assert!(rate < 315_000, "pas de ré-encodage à 320 kbit/s : {rate}");
+  assert!(rate < 315_000, "no re-encoding at 320 kbit/s: {rate}");
 }
 
 #[tokio::test(flavor = "multi_thread")]
-#[ignore = "réseau, yt-dlp et ffmpeg réels"]
+#[ignore = "network, yt-dlp and ffmpeg real"]
 async fn a_real_flac_download_has_its_tags_and_cover() {
   let dir = out_dir("flac");
   let file = download(&backend(), &dir, "flac", "0", None).await;
@@ -172,20 +172,17 @@ async fn a_real_flac_download_has_its_tags_and_cover() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-#[ignore = "réseau, yt-dlp et ffmpeg réels"]
+#[ignore = "network, yt-dlp and ffmpeg real"]
 async fn a_real_trimmed_download_has_the_expected_length_and_cover() {
   let dir = out_dir("trim");
   let file = download(&backend(), &dir, "mp3", "0", Some((2.0, 7.0))).await;
-  let probe = report("découpe mp3", &file);
+  let probe = report("mp3 trim", &file);
   assert!((duration(&probe) - 5.0).abs() < 0.3, "{}", duration(&probe));
-  assert!(
-    stream(&probe, "video").is_some(),
-    "pochette avec une découpe"
-  );
+  assert!(stream(&probe, "video").is_some(), "cover with a trim");
 }
 
 #[tokio::test(flavor = "multi_thread")]
-#[ignore = "réseau, yt-dlp et ffmpeg réels"]
+#[ignore = "network, yt-dlp and ffmpeg real"]
 async fn a_real_download_with_effects_has_the_rendered_length() {
   let dir = out_dir("effects");
   let backend = backend();
@@ -223,7 +220,7 @@ async fn a_real_download_with_effects_has_the_rendered_length() {
   )
   .await
   .unwrap();
-  let probe = report("avec effets x1,5", &done.directory.join(&done.filename));
+  let probe = report("with effects x1,5", &done.directory.join(&done.filename));
   let frames = pcm.samples.len() / 2;
   let expected = (frames as f64 / 1.5).ceil() / f64::from(pcm.rate);
   println!(
@@ -238,7 +235,7 @@ async fn a_real_download_with_effects_has_the_rendered_length() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-#[ignore = "réseau, yt-dlp et ffmpeg réels"]
+#[ignore = "network, yt-dlp and ffmpeg real"]
 async fn a_real_cover_uses_the_best_size_available() {
   let dir = out_dir("cover");
   let body = call(
@@ -272,7 +269,7 @@ async fn a_real_cover_uses_the_best_size_available() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-#[ignore = "réseau réel"]
+#[ignore = "real network"]
 async fn a_real_playlist_import_returns_tracks() {
   let backend = backend();
   for url in [
@@ -286,7 +283,7 @@ async fn a_real_playlist_import_returns_tracks() {
     )
     .await;
     println!(
-      "{url} : succès {}, {} titres, nom {:?}, erreur {:?}",
+      "{url}: success {}, {} tracks, name {:?}, error {:?}",
       body["success"],
       body["tracks"].as_array().map_or(0, Vec::len),
       body["name"],
@@ -298,15 +295,15 @@ async fn a_real_playlist_import_returns_tracks() {
 }
 
 fn isolated_data_dir() -> PathBuf {
-  let dir = std::env::var_os("RIFF_DATA_DIR")
-    .expect("à lancer avec RIFF_DATA_DIR sur un dossier temporaire");
+  let dir =
+    std::env::var_os("RIFF_DATA_DIR").expect("run with RIFF_DATA_DIR set to a temporary directory");
   let dir = PathBuf::from(dir);
   std::fs::create_dir_all(&dir).unwrap();
   dir
 }
 
 #[test]
-#[ignore = "écrit dans RIFF_DATA_DIR"]
+#[ignore = "writes to RIFF_DATA_DIR"]
 fn cookies_are_imported_then_deleted_by_the_log_out_button() {
   use riff_core::services::ytdlp::{
     delete_cookies, has_yt_login_cookies, import_cookies, yt_cookies_path,
@@ -329,11 +326,11 @@ fn cookies_are_imported_then_deleted_by_the_log_out_button() {
   assert!(delete_cookies());
   assert!(!yt_cookies_path().exists());
   assert!(!has_yt_login_cookies());
-  assert!(delete_cookies(), "déjà supprimé : pas une erreur");
+  assert!(delete_cookies(), "already removed: not an error");
 }
 
 #[test]
-#[ignore = "écrit dans RIFF_DATA_DIR"]
+#[ignore = "writes to RIFF_DATA_DIR"]
 fn the_data_folder_changes_with_and_without_its_content() {
   let current = isolated_data_dir();
   std::fs::write(current.join("user-data.json"), "{}").unwrap();
@@ -342,21 +339,21 @@ fn the_data_folder_changes_with_and_without_its_content() {
   let moved = scratch.join("moved");
   let empty = scratch.join("empty");
   assert!(riff_app::manage::change_data_dir(&moved, true).is_ok());
-  assert!(moved.join("user-data.json").exists(), "données déplacées");
+  assert!(moved.join("user-data.json").exists(), "data moved");
   assert!(
     moved.join("native-settings.json").exists(),
-    "réglages déplacés"
+    "settings moved"
   );
   assert!(
     !current.join("user-data.json").exists(),
-    "plus rien à l'ancien endroit"
+    "nothing left in the old location"
   );
   std::fs::write(current.join("user-data.json"), "{}").unwrap();
   assert!(riff_app::manage::change_data_dir(&empty, false).is_ok());
-  assert!(!empty.join("user-data.json").exists(), "sans déplacement");
+  assert!(!empty.join("user-data.json").exists(), "without a move");
   assert!(
     current.join("user-data.json").exists(),
-    "sans déplacement, rien n'est retiré"
+    "without a move, nothing is removed"
   );
   let _ = riff_core::config::set_data_dir_config(None);
 }

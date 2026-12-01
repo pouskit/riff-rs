@@ -1,4 +1,4 @@
-//! Mise à jour des écrans et du lecteur, sans E/S : tout passe par des [`Effect`].
+//! Updates of the screens and the player, without I/O: everything goes through [`Effect`].
 
 use crate::app::{App, Effect, Message, MixJob, SourceEffect, playback_reset};
 use crate::jam::protocol::Op;
@@ -23,7 +23,7 @@ use serde_json::{Value, json};
 use std::collections::HashSet;
 use std::time::{Duration, Instant};
 
-/// `initQueuePanel` : titres à venir et récents affichés.
+/// `initQueuePanel`: displayed upcoming and recent tracks.
 const QUEUE_PANEL_UPCOMING: usize = 50;
 const QUEUE_PANEL_RECENT: usize = 40;
 const SEARCH_PAGE: usize = 12;
@@ -37,7 +37,7 @@ const VOLUME_STEP: f32 = 0.05;
 const MIX_LIMIT: u32 = 20;
 const MIX_MIN_TRACKS: usize = 8;
 const QUICK_RECENT: usize = 5;
-/// Nom de la playlist et du fichier à l'export des titres aimés.
+/// Name of the playlist and of the file when exporting liked tracks.
 const FAVORITES_EXPORT_NAME: &str = "Liked Songs";
 const ARTIST_META_MAX: usize = 8;
 pub const DEFAULT_SIDEBAR_ORDER: [&str; 6] = [
@@ -101,14 +101,14 @@ impl App {
     self.data.platform.clone()
   }
 
-  /// Sauvegarde différée : seul le dernier changement écrit le fichier.
+  /// Deferred save: only the last change writes the file.
   pub(crate) fn data_changed(&mut self) -> Effect {
     self.refresh_orders();
     self.data_generation += 1;
     Effect::ScheduleSave(self.data_generation)
   }
 
-  /// Recalcule l'ordre d'affichage des listes triées et filtrées.
+  /// Recomputes the display order of sorted and filtered lists.
   pub(crate) fn refresh_orders(&mut self) {
     let text_of = |value: &Option<String>| value.as_deref().unwrap_or("").to_lowercase();
     let matches = |track: &Track, query: &str, with_album: bool| {
@@ -153,7 +153,7 @@ impl App {
     };
   }
 
-  /// Nombre de lignes d'une liste.
+  /// Number of rows in a list.
   #[must_use]
   pub fn list_len(&self, list: ListId) -> usize {
     match list {
@@ -171,7 +171,7 @@ impl App {
     }
   }
 
-  /// Ligne affichée d'une liste.
+  /// Displayed row of a list.
   #[must_use]
   pub fn list_track(&self, list: ListId, index: usize) -> Option<&Track> {
     match list {
@@ -195,7 +195,7 @@ impl App {
     }
   }
 
-  /// Pistes récentes de l'accès rapide, sans doublon.
+  /// Recent tracks of the quick access, without duplicates.
   #[must_use]
   pub fn recent_tracks(&self) -> Vec<&Track> {
     let mut seen = HashSet::new();
@@ -209,10 +209,10 @@ impl App {
       .collect()
   }
 
-  /// Toute la liste, dans l'ordre affiché : elle devient la file de lecture.
+  /// The whole list, in displayed order: it becomes the play queue.
   pub(crate) fn list_as_queue(&self, list: ListId) -> Vec<Track> {
     match list {
-      // Comme `sortTracksFor` : la file suit le tri mais pas le filtre.
+      // As `sortTracksFor`: the queue follows the sort but not the filter.
       ListId::Favorites => {
         let order = self.data.display_order(
           &self.data.favorites,
@@ -246,7 +246,7 @@ impl App {
     }
   }
 
-  /// Portée d'aléatoire d'une liste : `favorites` ou `pl:<id>` ; `None` pour les autres.
+  /// Shuffle scope of a list: `favorites` or `pl:<id>`; `None` for the others.
   fn list_scope(&self, list: ListId) -> Option<String> {
     match list {
       ListId::Favorites => Some(FAVORITES_SCOPE.to_string()),
@@ -255,7 +255,7 @@ impl App {
     }
   }
 
-  /// La liste devient la file. Avec une portée, l'aléatoire du lecteur prend celui de la portée ; sans, le réglage
+  /// The list becomes the queue. With a scope, the player shuffle takes the scope's value; without, the setting
   /// global.
   fn replace_queue(&mut self, track: Track, list: Vec<Track>, start: usize, scope: Option<String>) {
     let platform = self.platform();
@@ -266,8 +266,8 @@ impl App {
     self.player.scope = scope;
   }
 
-  /// Bouton « Play » d'une playlist ou des titres aimés : la liste devient la file, mélangée si l'aléatoire de sa
-  /// portée est actif.
+  /// "Play" button of a playlist or liked tracks: the list becomes the queue, shuffled if the shuffle of its
+  /// scope is on.
   fn play_all(&mut self, mut list: Vec<Track>, scope: String) -> Vec<Effect> {
     if list.is_empty() {
       return Vec::new();
@@ -289,7 +289,7 @@ impl App {
     self.start_current(None)
   }
 
-  /// Nom affiché des titres aimés : celui choisi, sinon « Liked songs » traduit.
+  /// Displayed name of liked tracks: the chosen one, otherwise the translated "Liked songs".
   #[must_use]
   pub fn liked_title(&self) -> String {
     self
@@ -298,7 +298,7 @@ impl App {
       .map_or_else(|| self.i18n.t("Liked songs"), str::to_string)
   }
 
-  /// Portée d'épingle de l'écran courant (`currentPinScope`).
+  /// Pin scope of the current screen (`currentPinScope`).
   #[must_use]
   pub fn pin_scope(&self) -> Option<String> {
     match self.screen {
@@ -308,7 +308,7 @@ impl App {
     }
   }
 
-  /// `playTrack`, depuis une ligne.
+  /// `playTrack`, from a row.
   fn play_row(&mut self, list: ListId, index: usize) -> Vec<Effect> {
     let Some(track) = self.list_track(list, index).cloned() else {
       return Vec::new();
@@ -339,7 +339,7 @@ impl App {
         .position(|at| at.is_same(&track, &platform))
         .unwrap_or(index);
       if list == ListId::Queue {
-        // La file ne change pas d'origine : contexte et aléatoire restent ceux en cours.
+        // The queue keeps its origin: context and shuffle stay the current ones.
         let scope = self.player.scope.clone();
         self.player.play_list(track, queue, index, &platform);
         self.player.scope = scope;
@@ -351,7 +351,7 @@ impl App {
     self.start_current(None)
   }
 
-  /// Titres « Next up » avec leur index dans la file : 50 au plus, après le titre en cours.
+  /// "Next up" tracks with their index in the queue: 50 at most, after the current track.
   #[must_use]
   pub fn queue_panel_upcoming(&self) -> Vec<(usize, &Track)> {
     let start = self.player.index.map_or(0, |index| index + 1);
@@ -361,14 +361,14 @@ impl App {
       .collect()
   }
 
-  /// Titres « Recently played » : 40 au plus.
+  /// "Recently played" tracks: 40 at most.
   #[must_use]
   pub fn queue_panel_recent(&self) -> &[Track] {
     &self.data.history[..self.data.history.len().min(QUEUE_PANEL_RECENT)]
   }
 
-  /// Rangée de la bibliothèque latérale : `playTrack(fullTrack, [fullTrack], 0, 'sidebar-pinned')` (`app.js:27306-27309`).
-  /// `fullTrack` est la version des favoris ou de l'historique si elle existe : elle est plus complète.
+  /// Sidebar library row: `playTrack(fullTrack, [fullTrack], 0, 'sidebar-pinned')` (`app.js:27306-27309`).
+  /// `fullTrack` is the favorites or history version if it exists: it is more complete.
   fn play_sidebar_track(&mut self, track: Track) -> Vec<Effect> {
     let platform = self.platform();
     let full = self
@@ -389,7 +389,7 @@ impl App {
     self.start_current(None)
   }
 
-  /// `playTrack(tr, recent, recent.indexOf(tr))` : les récents affichés deviennent la file.
+  /// `playTrack(tr, recent, recent.indexOf(tr))`: the displayed recents become the queue.
   fn play_recent(&mut self, index: usize) -> Vec<Effect> {
     let recent = self.queue_panel_recent().to_vec();
     let Some(track) = recent.get(index).cloned() else {
@@ -404,7 +404,7 @@ impl App {
     self.start_current(None)
   }
 
-  /// Démarre le titre courant à une position donnée.
+  /// Starts the current track at a given position.
   pub(crate) fn start_current_at(&mut self, start: Duration) -> Vec<Effect> {
     let mut effects = self.start_current(None);
     for effect in &mut effects {
@@ -418,7 +418,7 @@ impl App {
     effects
   }
 
-  /// Démarre le titre courant du lecteur : historique, source, état diffusé.
+  /// Starts the player's current track: history, source, broadcast state.
   pub(crate) fn start_current(&mut self, crossfade: Option<u32>) -> Vec<Effect> {
     let Some(track) = self.player.current.clone() else {
       return Vec::new();
@@ -433,11 +433,11 @@ impl App {
     self.ui.autoplay_loading = false;
     self.ui.autoplay_waiting = false;
     self.ui.radio_waiting = false;
-    // Un titre bloqué joué dans le jam d'un autre n'entre pas dans l'historique.
+    // A blocked track played in another's jam does not enter the history.
     if self.jam.is_none() || !self.data.is_blocked(&track) {
       self.data.record_played(&track, now_ms());
     }
-    // `playTrack` rappelle `renderHistoryView` quand l'historique est affiché (`app.js:4572`).
+    // `playTrack` calls back `renderHistoryView` when the history is shown (`app.js:4572`).
     self.entered_rows(Screen::History);
     let mut effects = vec![
       self.data_changed(),
@@ -493,8 +493,8 @@ impl App {
     }
   }
 
-  /// Relance d'un flux interrompu. Écart voulu avec Riff (qui force `yt-dlp` dès la première relance) :
-  /// la première relance repart d'une résolution directe fraîche, `yt-dlp` reste le dernier recours.
+  /// Retry of an interrupted stream. Deliberate difference from Riff (which forces `yt-dlp` from the first retry):
+  /// the first retry starts again from a fresh direct resolution; `yt-dlp` remains the last resort.
   fn retry_effect(&self, track: &Track, position: Duration) -> Effect {
     let force_yt_dlp = self.player.stream_retries >= MAX_STREAM_RETRIES;
     let mut effect = self.resolve_effect(track, position, None, force_yt_dlp);
@@ -544,7 +544,7 @@ impl App {
       return effects;
     }
     let data = &self.data;
-    // Dans un jam, la file est commune : les titres bloqués y sont joués, sans être débloqués.
+    // In a jam, the queue is shared: blocked tracks are played there, without being unblocked.
     let in_jam = self.jam.is_some();
     let step = self.player.next(
       &|track| !in_jam && data.is_blocked(track),
@@ -670,7 +670,7 @@ impl App {
   fn autoplay_ready(&mut self, found: Vec<Track>) -> Vec<Effect> {
     self.ui.autoplay_loading = false;
     if self.jam.is_some() {
-      // La file appartient au jam : une réponse tardive ne l'allonge pas.
+      // The queue belongs to the jam: a late response does not extend it.
       self.ui.autoplay_waiting = false;
       return Vec::new();
     }
@@ -699,7 +699,7 @@ impl App {
       return Vec::new();
     }
     self.ui.radio_loading = true;
-    // Même corps que l'accueil : sans titres aimés ni profil, le moteur repropose les titres aimés et leurs artistes.
+    // Same body as the home: without liked tracks or profile, the engine suggests the liked tracks and their artists again.
     let mut body = self.data.vibe_payload(12, false, now_ms());
     let avoid = body["avoid"].take();
     let tail = self.player.queue.len().saturating_sub(60);
@@ -756,7 +756,7 @@ impl App {
       .filter_map(|track| track.id.clone())
       .collect();
     let mut keys: HashSet<String> = self.player.queue[tail..].iter().map(key_of).collect();
-    // Les titres aimés sont déjà connus : la radio ne les repropose pas, ni une autre version (radio edit, live).
+    // Liked tracks are already known: radio does not suggest them again, nor another version (radio edit, live).
     let work_of = |track: &Track| {
       base_track_key(
         track.artist.as_deref().unwrap_or(""),
@@ -803,7 +803,7 @@ impl App {
     self.apply_next(step, None)
   }
 
-  /// Fin de la découpe du titre : on reboucle en mode répétition, sinon on passe au suivant (`app.js:8808`).
+  /// End of the track cut: loop back in repeat mode, otherwise move to the next one (`app.js:8808`).
   fn trim_end_reached(&mut self, position: Duration) -> Option<Vec<Effect>> {
     let track = self.player.current.as_ref()?;
     let (start, end) = self.saved_trim(track)?;
@@ -819,11 +819,11 @@ impl App {
     Some(self.go_next(true, None))
   }
 
-  /// Événements du moteur.
+  /// Engine events.
   pub(crate) fn audio_event(&mut self, event: AudioEvent) -> Vec<Effect> {
     let was_loading = self.player.loading;
     match event {
-      // Le moteur peut encore signaler l'ancien titre pendant que le suivant se résout.
+      // The engine can still report the old track while the next one resolves.
       AudioEvent::Position(_) | AudioEvent::Ended if was_loading => Vec::new(),
       AudioEvent::Position(position) => {
         self.playback.apply(AudioEvent::Position(position));
@@ -859,8 +859,8 @@ impl App {
         }
         if let Some(seconds) = triggers.crossfade {
           if self.sleep_at_end() || self.jam_is_guest() {
-            // Écart voulu avec Riff : le fondu ne doit pas enchaîner avant la pause. Chez l'invité d'un jam,
-            // l'hôte décide du changement de titre.
+            // Deliberate difference from Riff: the fade must not chain before the pause. For a jam guest,
+            // the host decides the track change.
             self.player.cancel_crossfade_trigger();
           } else {
             effects.extend(self.go_next(true, Some(seconds)));
@@ -906,7 +906,7 @@ impl App {
           position_s = self.playback.position.as_secs(),
           origin,
           platform,
-          "erreur du moteur audio"
+          "audio engine error"
         );
         self.playback.apply(AudioEvent::Error(err));
         self.stream_failed()
@@ -916,7 +916,7 @@ impl App {
           tracing::warn!(
             buffering,
             position_s = self.playback.position.as_secs(),
-            "mise en mémoire tampon"
+            "buffering"
           );
         }
         self.playback.apply(AudioEvent::Buffering(buffering));
@@ -925,7 +925,7 @@ impl App {
     }
   }
 
-  /// Durée lue dans le flux pour un titre qui n'en a pas (`loadedmetadata`). Renvoie `true` si des données ont changé.
+  /// Duration read from the stream for a track that has none (`loadedmetadata`). Returns `true` if data changed.
   fn fill_duration(&mut self, duration: f64) -> bool {
     let Some(current) = self.player.current.clone() else {
       return false;
@@ -974,7 +974,7 @@ impl App {
     let duration = self.duration_secs();
     match self.player.ended(self.playback.position, duration) {
       EndStep::Restart | EndStep::Next if self.sleep_at_end() => self.sleep_stop(),
-      // Chez l'invité d'un jam, l'hôte décide de la suite.
+      // For a jam guest, the host decides what comes next.
       EndStep::Restart | EndStep::Next if self.jam_is_guest() => {
         self.playback.is_playing = false;
         Vec::new()
@@ -989,7 +989,7 @@ impl App {
       EndStep::Recover(position) => {
         tracing::warn!(
           position_s = position.as_secs(),
-          "fin prématurée : nouvelle résolution"
+          "premature end: resolving again"
         );
         self.player.token += 1;
         self.player.loading = true;
@@ -1002,8 +1002,8 @@ impl App {
     }
   }
 
-  /// Aucun périphérique de sortie : pause, sans nouvelle résolution du flux (Riff : `pauseSmooth`
-  /// au `devicechange`). Le moteur signale l'erreur une fois par panne et reprendra seul au retour.
+  /// No output device: pause, without resolving the stream again (Riff: `pauseSmooth`
+  /// on `devicechange`). The engine reports the error once per failure and resumes by itself on return.
   fn device_lost(&mut self) -> Vec<Effect> {
     self.playback.apply(AudioEvent::Error(AudioError::NoDevice));
     self.playback.resume_on_device = self.playback.is_playing || self.player.loading;
@@ -1015,8 +1015,8 @@ impl App {
     ]
   }
 
-  /// Retour d'un périphérique : le moteur reprend la lecture s'il jouait à la perte
-  /// (`retry_output`, `resume_playing`). L'état de l'application suit.
+  /// Device back: the engine resumes playback if it was playing when the device was lost
+  /// (`retry_output`, `resume_playing`). The application state follows.
   fn device_back(&mut self) -> Vec<Effect> {
     let resume = std::mem::take(&mut self.playback.resume_on_device);
     if !resume || self.playback.is_playing || self.player.loading {
@@ -1026,12 +1026,12 @@ impl App {
     vec![self.state_effect(true)]
   }
 
-  /// Origine du titre courant pour le journal : jamais le titre ni l'artiste.
+  /// Origin of the current track for the log: never the title or the artist.
   fn track_origin(&self) -> (&'static str, &str) {
     match self.player.current.as_ref() {
-      None => ("aucun", "-"),
+      None => ("none", "-"),
       Some(track) if track.is_local() => ("local", "local"),
-      Some(track) => ("en ligne", track.platform.as_deref().unwrap_or("inconnue")),
+      Some(track) => ("online", track.platform.as_deref().unwrap_or("unknown")),
     }
   }
 
@@ -1044,7 +1044,7 @@ impl App {
       tracing::warn!(
         attempt = self.player.stream_retries,
         position_s = position.as_secs(),
-        "flux interrompu : nouvelle résolution"
+        "interrupted stream: resolving again"
       );
       return vec![self.retry_effect(&track, position)];
     }
@@ -1071,7 +1071,7 @@ impl App {
     ]
   }
 
-  /// Messages du lecteur.
+  /// Player messages.
   pub fn update_player(&mut self, message: PlayerMessage) -> Vec<Effect> {
     match message {
       PlayerMessage::TogglePlay => {
@@ -1093,7 +1093,7 @@ impl App {
           return self.jam_divert(Op::Shuffle { on }).unwrap_or_default();
         }
         self.player.shuffle = !self.player.shuffle;
-        // Une file issue d'une liste porte l'aléatoire de cette liste ; sinon le réglage global.
+        // A queue coming from a list carries that list's shuffle; otherwise the global setting.
         let known = self.player.scope.clone().filter(|scope| {
           scope == FAVORITES_SCOPE
             || scope.strip_prefix("pl:").is_some_and(|id| {
@@ -1194,7 +1194,7 @@ impl App {
               reason = %riff_core::logging::redact_urls(&reason),
               origin,
               platform,
-              "résolution du flux échouée"
+              "stream resolution failed"
             );
             self.player.loading = false;
             self.player.crossfade_pending = false;
@@ -1221,13 +1221,13 @@ impl App {
       }
       PlayerMessage::AutoplayReady(found) => self.autoplay_ready(found),
       PlayerMessage::PlayMyWave => self.play_my_wave(),
-      // Secours : même démarrage que l'ouverture de la fenêtre (proxy et périphérique avant tout flux).
+      // Fallback: same startup as opening the window (proxy and device before any stream).
       PlayerMessage::Resume => self.start_or_hold(),
       PlayerMessage::ResumeRetry(token) => self.resume_retry(token),
     }
   }
 
-  /// Corps de « précédent » : recommence le titre ou revient au précédent.
+  /// Body of "previous": restarts the track or goes back to the previous one.
   pub(crate) fn go_prev(&mut self) -> Vec<Effect> {
     let platform = self.platform();
     let in_jam = self.jam.is_some();
@@ -1256,13 +1256,13 @@ impl App {
     if self.player.loading {
       return Vec::new();
     }
-    // Un choix explicite pendant la panne remplace la reprise automatique.
+    // An explicit choice during the failure replaces the automatic resume.
     self.playback.resume_on_device = false;
     if self.playback.is_playing {
       self.playback.is_playing = false;
       return vec![Effect::AudioPause, self.state_effect(false)];
     }
-    // Après la fin d'un titre, il n'y a plus de voix : on recharge.
+    // After a track ends, no voice is left: reload.
     if self.playback.duration.is_none()
       || self.duration_secs() - self.playback.position.as_secs_f64() < 0.5
     {
@@ -1278,7 +1278,7 @@ impl App {
     }
     let data = &self.data;
     let wave = &self.ui.home.wave;
-    // Une carte bloquée depuis son affichage ne lance rien : la radio démarre sur la suivante.
+    // A card blocked since it was shown starts nothing: radio starts on the next one.
     let Some(first) = (start..wave.len()).find(|&at| !data.is_blocked(&wave[at])) else {
       return Vec::new();
     };
@@ -1318,7 +1318,7 @@ impl App {
     effects
   }
 
-  /// Après le premier écran : accueil, sans réseau avant.
+  /// After the first screen: home, without network before.
   pub(crate) fn start_home(&mut self) -> Vec<Effect> {
     if self.ui.home.started {
       return Vec::new();
@@ -1353,7 +1353,7 @@ impl App {
       effects.push(get_json(ReplyTag::Trending, "/api/trending", Vec::new()));
     }
     effects.extend(self.generate_mixes());
-    // Artistes favoris sans image (`renderFavArtistsHome`).
+    // Favorite artists without image (`renderFavArtistsHome`).
     let missing: Vec<String> = self
       .data
       .followed_artists()
@@ -1368,7 +1368,7 @@ impl App {
     effects
   }
 
-  /// L'encart d'import se montre tant qu'il n'est pas fermé et qu'aucune playlist n'existe (`initSpotifyPromo`).
+  /// The import box shows while it is not closed and no playlist exists (`initSpotifyPromo`).
   pub(crate) fn spotify_promo_visible(&self) -> bool {
     !self.settings.spotify_promo_dismissed && self.data.playlists.is_empty()
   }
@@ -1409,7 +1409,7 @@ impl App {
     }
     self.ui.home.mixes_busy = true;
     self.ui.home.mixes_planned = buckets.len();
-    // `renderMadeForYou` après `planMixes` (`app.js:25330`) : les cartes réservées sont recréées.
+    // `renderMadeForYou` after `planMixes` (`app.js:25330`): the reserved cards are recreated.
     self.recreate_made_spinners();
     self.data.daily_mixes = Some(DailyMixes {
       day: Some(today.clone()),
@@ -1449,8 +1449,8 @@ impl App {
     search.albums.clear();
     search.artist = None;
     search.has_more = false;
-    // `renderM3SearchLoader` recrée le nœud, mais `startButtonShapeSpinners` (`app.js:9944-9980`) garde `fromIdx`, `toIdx` et
-    // `stepStart` tant qu'un `.m3-btn-shape-spinner` reste affiché : `App::track_shape_spinners` date l'apparition et la disparition.
+    // `renderM3SearchLoader` recreates the node, but `startButtonShapeSpinners` (`app.js:9944-9980`) keeps `fromIdx`, `toIdx` and
+    // `stepStart` while a `.m3-btn-shape-spinner` stays shown: `App::track_shape_spinners` dates the appearance and the disappearance.
     search.loading = true;
     search.loading_more = false;
     search.error = None;
@@ -1520,7 +1520,7 @@ impl App {
     }
     self.ui.search.has_more = value["hasMore"].as_bool().unwrap_or(false);
     let first_thumb = tracks.first().and_then(Track::thumb_url);
-    // `setSearchIconCover(firstThumb)` (`app.js:10377`) : seule une recherche réussie change la vignette.
+    // `setSearchIconCover(firstThumb)` (`app.js:10377`): only a successful search changes the thumbnail.
     self.ui.search.icon_cover.clone_from(&first_thumb);
     self.data.record_search_query(&query, first_thumb, now_ms());
     let mut effects = vec![self.data_changed()];
@@ -1615,7 +1615,7 @@ impl App {
     }]
   }
 
-  /// Ouvre un album : titres fournis (fichiers locaux, mix), sinon demandés au core.
+  /// Opens an album: tracks provided (local files, mix), otherwise requested from the core.
   pub(crate) fn open_album(
     &mut self,
     album: SavedAlbum,
@@ -1747,7 +1747,7 @@ impl App {
       return Vec::new();
     }
     let run = self.ui.artist.run + 1;
-    // Page déjà affichée sur l'onglet Albums : `paneTracks` perd `hidden`, son animation repart (`app.js:11911-11918`).
+    // Page already shown on the Albums tab: `paneTracks` loses `hidden`, its animation restarts (`app.js:11911-11918`).
     let pane_returns = self.screen == Screen::Artist && self.ui.artist.tab == ArtistTab::Albums;
     self.ui.artist = crate::ui::ArtistView {
       name: clean.clone(),
@@ -1765,7 +1765,7 @@ impl App {
       .unwrap_or_default();
     let mut effects = self.update(crate::app::Message::Navigate(Screen::Artist));
     if self.artist_motion.enabled {
-      // `renderM3Loader(el.artistTracksList)` (`app.js:11993`) : le chargeur repart à chaque ouverture.
+      // `renderM3Loader(el.artistTracksList)` (`app.js:11993`): the loader restarts on each opening.
       self.now = Instant::now();
       self.artist_motion.start_loader(self.now);
       if pane_returns {
@@ -1851,10 +1851,10 @@ impl App {
       view.avatar.clone(),
       Some(view.fans).filter(|fans| *fans > 0.0),
     );
-    // `renderTracks(el.artistTracksList, ...)` : les lignes sont créées à l'arrivée de la page.
+    // `renderTracks(el.artistTracksList, ...)`: the rows are created when the page arrives.
     self.entered_rows(Screen::Artist);
     if badge_shown && self.artist_motion.enabled {
-      // `classList.toggle('hidden', !isVerified)` (`app.js:12060`) : le badge devient visible, son tour part de zéro.
+      // `classList.toggle('hidden', !isVerified)` (`app.js:12060`): the badge becomes visible, its cycle starts from zero.
       self.now = Instant::now();
       self.artist_motion.start_badge(self.now);
     }
@@ -1956,7 +1956,7 @@ impl App {
         let was_current_blocked = self.is_current_blocked(UserData::is_track_blocked);
         let was_favorite = self.data.is_favorite(&track);
         let blocked = self.data.toggle_block_track(&track);
-        // Le blocage retire le titre des favoris : même rafraîchissement qu'un retrait normal.
+        // Blocking removes the track from favorites: same refresh as a normal removal.
         if blocked && was_favorite {
           self.entered_rows(Screen::Liked);
         }
@@ -1984,7 +1984,7 @@ impl App {
     }
   }
 
-  /// Le titre en cours est bloqué selon `blocked` : `is_track_blocked` pour un dislike, `is_blocked` pour un artiste.
+  /// The current track is blocked according to `blocked`: `is_track_blocked` for a dislike, `is_blocked` for an artist.
   fn is_current_blocked(&self, blocked: fn(&UserData, &Track) -> bool) -> bool {
     self
       .player
@@ -1993,7 +1993,7 @@ impl App {
       .is_some_and(|current| blocked(&self.data, current))
   }
 
-  /// Dislike = skip du titre en cours, sauf dans un jam (la file est commune).
+  /// Dislike = skip the current track, except in a jam (the queue is shared).
   fn skip_current_if_newly_blocked(
     &mut self,
     was_current_blocked: bool,
@@ -2004,7 +2004,7 @@ impl App {
     }
     let was_playing = self.playback.is_playing;
     let mut effects = self.go_next(false, None);
-    // Plus rien à jouer (tout est bloqué) : le moteur audio doit s'arrêter.
+    // Nothing left to play (everything is blocked): the audio engine must stop.
     if was_playing && !self.playback.is_playing {
       effects.push(Effect::AudioPause);
       effects.push(self.state_effect(false));
@@ -2012,7 +2012,7 @@ impl App {
     effects
   }
 
-  /// Retire des listes de l'accueil (vague, tendances, mixes du jour) ce que le blocage vient d'exclure.
+  /// Removes from the home lists (wave, trends, daily mixes) what the block has just excluded.
   fn purge_blocked_from_home(&mut self) {
     let data = &self.data;
     self.ui.home.wave.retain(|track| !data.is_blocked(track));
@@ -2028,14 +2028,14 @@ impl App {
           .artists
           .retain(|name| !self.data.is_artist_blocked(name));
       }
-      // Même seuil qu'à la génération : un mix réduit ne reste pas affiché (et en cache) toute la journée.
+      // Same threshold as at generation: a reduced mix does not stay shown (and cached) all day.
       mixes.mixes.retain(|mix| mix.tracks.len() >= MIX_MIN_TRACKS);
       self.data.daily_mixes = Some(mixes);
     }
   }
 
-  /// Bloque ou débloque un artiste. Le bloquer retire ses titres des titres aimés et de l'accueil, arrête son suivi
-  /// et passe au titre suivant si le titre en cours est de lui.
+  /// Blocks or unblocks an artist. Blocking removes its tracks from liked tracks and the home, stops its following
+  /// and moves to the next track if the current track is theirs.
   fn block_artist(&mut self, name: &str) -> Vec<Effect> {
     let was_current_blocked = self.is_current_blocked(UserData::is_blocked);
     let favorites = self.data.favorites.len();
@@ -2069,7 +2069,7 @@ impl App {
     effects
   }
 
-  /// Entrées du menu contextuel d'une piste (`openTrackContextMenu`, `app.js:10670-10880`).
+  /// Context menu entries of a track (`openTrackContextMenu`, `app.js:10670-10880`).
   fn track_menu(
     &self,
     track: &Track,
@@ -2215,7 +2215,7 @@ impl App {
   }
 
   fn close_modal(&mut self) -> Vec<Effect> {
-    // `closeConnected` : la carte audio reste affichée 200 ms (`connectedCollapse`).
+    // `closeConnected`: the audio card stays shown for 200 ms (`connectedCollapse`).
     if self.overlay_motion.enabled && self.ui.modal == Some(Modal::Audio) {
       self.now = std::time::Instant::now();
       self.ui.audio.motion.close(self.now);
@@ -2224,7 +2224,7 @@ impl App {
     self.restore_focus_effects()
   }
 
-  /// Ferme la fenêtre ouverte. `true` si elle existait (Échap).
+  /// Closes the open window. `true` if it existed (Escape).
   pub(crate) fn dismiss_modal(&mut self) -> Option<Vec<Effect>> {
     self.ui.modal.is_some().then(|| self.close_modal())
   }
@@ -2245,7 +2245,7 @@ impl App {
       .collect()
   }
 
-  /// Échap efface la sélection (`clearTrackSelection`).
+  /// Escape clears the selection (`clearTrackSelection`).
   pub(crate) fn clear_selection(&mut self) -> bool {
     let had = !self.ui.selection.is_empty();
     self.ui.selection.clear();
@@ -2326,7 +2326,7 @@ impl App {
     }
   }
 
-  /// Entrée de menu de la barre latérale : déplacer.
+  /// Sidebar menu entry: move.
   pub(crate) fn sidebar_order(&self) -> Vec<String> {
     let mut order: Vec<String> = self
       .data
@@ -2343,7 +2343,7 @@ impl App {
     order
   }
 
-  /// Écrans de la barre latérale, dans l'ordre choisi.
+  /// Sidebar screens, in the chosen order.
   #[must_use]
   pub fn sidebar_screens(&self) -> Vec<(String, Screen)> {
     self
@@ -2368,7 +2368,7 @@ impl App {
       .collect()
   }
 
-  /// Quand on ouvre « Mes fichiers » : liste noire, relecture des métadonnées manquantes.
+  /// When "My files" opens: blocklist, re-reading of missing metadata.
   pub(crate) fn on_show(&mut self, screen: Screen) -> Vec<Effect> {
     self.ui.card_hover = None;
     match screen {
@@ -2390,7 +2390,7 @@ impl App {
     }
   }
 
-  /// Fond de survol d'une ligne de titre : `background-color 140ms ease` repart de la valeur courante (`styles.css:1589`).
+  /// Hover background of a track row: `background-color 140ms ease` restarts from the current value (`styles.css:1589`).
   fn fade_row(&mut self, list: ListId, index: usize, hovered: bool) {
     self.now = std::time::Instant::now();
     self.ui.row_fade.set(
@@ -2401,7 +2401,7 @@ impl App {
     );
   }
 
-  /// Messages des écrans.
+  /// Screen messages.
   pub fn update_ui(&mut self, message: UiMessage) -> Vec<Effect> {
     match message {
       UiMessage::Reply(tag, result) => self.reply(tag, result),
@@ -2437,7 +2437,7 @@ impl App {
           })
       }
       UiMessage::RowLeft(list, index) => {
-        // Une ligne plus tôt dans l'arbre a pu recevoir l'entrée avant cette sortie.
+        // A row earlier in the tree may have received the entry before this exit.
         if self.ui.row_hover == Some((list, index)) {
           self.ui.row_hover = None;
         }
@@ -2780,7 +2780,7 @@ Platform: {}
         self.ui.search.hover = None;
         vec![Effect::FocusId(crate::screens::chrome::SEARCH_ID)]
       }
-      // `#btn-regen-mixes` : nouvelle vague, puis nouveaux mix si aucun n'est en cours.
+      // `#btn-regen-mixes`: new wave, then new mixes if none is running.
       UiMessage::HomeRefresh => {
         let mut effects = if self.ui.home.wave_loading {
           Vec::new()
@@ -2805,7 +2805,7 @@ Platform: {}
         if entered {
           self.ui.home.hover = key;
         } else if self.ui.home.hover == key {
-          // Une carte plus tôt dans l'arbre a pu recevoir l'entrée avant cette sortie.
+          // A card earlier in the tree may have received the entry before this exit.
           self.ui.home.hover = None;
         }
         Vec::new()
@@ -2857,14 +2857,14 @@ Platform: {}
           tracks,
           ..DailyMix::default()
         });
-        // `renderMadeForYou` à chaque mix reçu (`app.js:25368`) : toutes les cartes réservées sont recréées.
+        // `renderMadeForYou` on each mix received (`app.js:25368`): all reserved cards are recreated.
         self.recreate_made_spinners();
         vec![self.data_changed()]
       }
       UiMessage::MixesDone => {
         self.ui.home.mixes_busy = false;
         self.ui.home.mixes_planned = 0;
-        // `renderMadeForYou` dans le `finally` de `generateDailyMixes` (`app.js:25386`).
+        // `renderMadeForYou` in the `finally` of `generateDailyMixes` (`app.js:25386`).
         self.recreate_made_spinners();
         Vec::new()
       }
@@ -2903,7 +2903,7 @@ Platform: {}
       UiMessage::ArtistTab(tab) => {
         self.ui.artist.tab = tab;
         if self.artist_motion.enabled {
-          // Le clic rejoue `artistPaneSlideIn` sur le panneau choisi, même si l'onglet était déjà actif.
+          // The click replays `artistPaneSlideIn` on the chosen panel, even if the tab was already active.
           self.now = Instant::now();
           self.artist_motion.start_pane(self.now);
         }
@@ -3221,7 +3221,7 @@ Platform: {}
         Vec::new()
       }
       UiMessage::SidebarRowLeft(index) => {
-        // Une rangée plus tôt dans l'arbre a pu recevoir l'entrée avant cette sortie.
+        // A row earlier in the tree may have received the entry before this exit.
         if self.ui.sidebar_hover == Some(index) {
           self.ui.sidebar_hover = None;
         }
@@ -3403,7 +3403,7 @@ Platform: {}
     effects
   }
 
-  /// Échap dans le champ de recherche, ou sur les résultats.
+  /// Escape in the search field, or on the results.
   pub(crate) fn escape_search(&mut self) -> Option<Vec<Effect>> {
     if self.ui.search.history_open {
       self.ui.search.history_open = false;
@@ -3471,7 +3471,7 @@ Platform: {}
     else {
       return Vec::new();
     };
-    // Un mix gardé pour la journée peut contenir un titre bloqué depuis.
+    // A mix kept for the day may contain a track blocked since.
     mix.tracks.retain(|track| !self.data.is_blocked(track));
     let title = mix
       .title
@@ -3507,8 +3507,8 @@ Platform: {}
     self.open_album(album, Some(mix.tracks), grid)
   }
 
-  /// Lecture d'un mix depuis sa carte. Portée `mix:<id>` : jamais dans `shuffle_lists` (la bascule de la barre de lecture
-  /// ne mémorise que les portées connues), donc la file suit l'ordre du mix sans toucher l'aléatoire global.
+  /// Playing a mix from its card. Scope `mix:<id>`: never in `shuffle_lists` (the playbar toggle
+  /// only remembers known scopes), so the queue follows the mix order without touching the global shuffle.
   fn play_mix(&mut self, index: usize) -> Vec<Effect> {
     let Some(mix) = self
       .data
@@ -3589,7 +3589,7 @@ Platform: {}
     self.ui.lists.remove(&ListId::Playlist);
     self.refresh_orders();
     let effects = self.update(crate::app::Message::Navigate(Screen::PlaylistDetail));
-    // Déjà sur le détail d'une playlist : `Navigate` sort tôt, `openPlaylistDetail` rappelle `renderTracks` (`app.js:13440`).
+    // Already on a playlist detail: `Navigate` returns early, `openPlaylistDetail` calls `renderTracks` back (`app.js:13440`).
     self.entered_rows(Screen::PlaylistDetail);
     effects
   }
@@ -3820,7 +3820,7 @@ Platform: {}
         track.title.as_deref().unwrap_or(""),
       )
     };
-    // Mode découverte : le moteur ne voit que 25 titres aimés, les autres sont écartés ici.
+    // Discovery mode: the engine sees only 25 liked tracks, the others are discarded here.
     let liked_works: HashSet<String> = if self.data.discovery {
       self.data.favorites.iter().map(work_of).collect()
     } else {
@@ -3867,10 +3867,10 @@ Platform: {}
   }
 }
 
-/// Texte d'une erreur audio pour le journal : URL réduites à l'hôte, chemin d'un fichier local omis.
+/// Audio error text for the log: URLs reduced to the host, local file path omitted.
 fn audio_error_text(err: &AudioError) -> String {
   match err {
-    AudioError::Source(_) => "source : ouverture impossible (détail omis)".to_string(),
+    AudioError::Source(_) => "source: cannot open (detail omitted)".to_string(),
     other => riff_core::logging::redact_urls(&other.to_string()),
   }
 }
@@ -3909,7 +3909,7 @@ fn strip_tags(html: &str) -> String {
   out
 }
 
-/// `fetchArtistCardForSearch` : si la requête contient l'artiste du premier titre, on cherche cet artiste.
+/// `fetchArtistCardForSearch`: if the query contains the artist of the first track, that artist is searched.
 fn artist_lookup(query: &str, first: Option<&Track>) -> (String, bool) {
   let wanted = library::normalize_match_text(query);
   let top = first
@@ -3925,7 +3925,7 @@ fn artist_lookup(query: &str, first: Option<&Track>) -> (String, bool) {
   (query.to_string(), false)
 }
 
-/// `blendFavoritesIntoWave` : quelques favoris d'artistes récents, un tous les 3 titres.
+/// `blendFavoritesIntoWave`: a few favorite artists from recent ones, one every 3 tracks.
 fn blend_favorites(data: &crate::user_data::UserData, wave: Vec<Track>, seed: u64) -> Vec<Track> {
   let platform = &data.platform;
   let recent: Vec<&Track> = data.history.iter().take(20).collect();

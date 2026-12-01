@@ -1,5 +1,5 @@
-//! Calque sans interaction : `pointer-events: none` de Riff sur un menu ou une modale qui se ferme (`styles.css:10035`, `7378`).
-//! Le contenu se dessine tel quel (curseur absent, donc sans survol) ; événements, curseur et opérations de focus ne le traversent pas.
+//! Non-interactive layer: Riff's `pointer-events: none` on a menu or modal that is closing (`styles.css:10035`, `7378`).
+//! The content is drawn as is (no cursor, so no hover); events, cursor and focus operations do not pass through it.
 
 use iced::advanced::layout::{self, Layout};
 use iced::advanced::renderer;
@@ -11,7 +11,7 @@ pub struct Inert<'a, Message, Theme, Renderer> {
   content: Element<'a, Message, Theme, Renderer>,
 }
 
-/// Enveloppe `content` : il reste visible, rien ne l'atteint.
+/// Wraps `content`: it stays visible, nothing reaches it.
 pub fn inert<'a, Message, Theme, Renderer>(
   content: impl Into<Element<'a, Message, Theme, Renderer>>,
 ) -> Inert<'a, Message, Theme, Renderer> {

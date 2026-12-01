@@ -1,7 +1,7 @@
-//! Vue « Playback queue » `#view-queue` de Riff 44.1.1 (`index.html:706-715`, `app.js:12514-12560`,
-//! `styles.css:1483-1493`, `3323-3340`) : le titre est masqué (`styles.css:1483-1488`), l'en-tête ne garde
-//! que le bouton « Clear queue » aligné à droite, puis la liste des titres de la file (bouton de retrait
-//! ajouté par `track_row`). La page défile d'un bloc. Voir [`tokens::queue`].
+//! "Playback queue" view `#view-queue` of Riff 44.1.1 (`index.html:706-715`, `app.js:12514-12560`,
+//! `styles.css:1483-1493`, `3323-3340`): the title is hidden (`styles.css:1483-1488`), the header only keeps
+//! the right-aligned "Clear queue" button, then the list of queue tracks (remove button
+//! added by `track_row`). The page scrolls as one block. See [`tokens::queue`].
 
 use super::common::{main_page, track_row};
 use super::home::Roles;
@@ -20,13 +20,13 @@ use iced::{Element, Fill, Padding};
 
 const PAGE_ID: &str = "list-queue";
 
-/// Décalage de la liste dans la page qui défile : remplissage, en-tête et marge sous l'en-tête.
+/// Offset of the list in the scrolling page: padding, header and margin under the header.
 #[must_use]
 pub fn list_top() -> f32 {
   page::MAIN_TOP + metrics::HEADER_HEIGHT + metrics::HEADER_MARGIN
 }
 
-/// `#btn-clear-queue` : `.btn-outline-pill` sans icône.
+/// `#btn-clear-queue`: `.btn-outline-pill` without icon.
 fn clear_button<'a>(app: &App, roles: Roles) -> Element<'a, Message> {
   let message = Message::Ui(UiMessage::ClearQueue);
   let widget = button(
@@ -62,7 +62,7 @@ pub fn view(app: &App) -> Element<'_, Message> {
       .width(Fill)
       .push(header)
       .push(space().height(metrics::HEADER_MARGIN));
-    // `renderTracks(…, 'queue')` : le contexte `queue` n'a pas de message propre, `app.js:11436-11444`.
+    // `renderTracks(…, 'queue')`: the `queue` context has no message of its own, `app.js:11436-11444`.
     page = page.push(if shown == 0 {
       hint(app, roles, "No tracks to show")
     } else {
@@ -90,7 +90,7 @@ pub fn view(app: &App) -> Element<'_, Message> {
 mod tests {
   use super::*;
 
-  /// Même en-tête que « Historique » (`styles.css:1483-1493`) : bouton de 40 px puis 16 px de marge.
+  /// Same header as "History" (`styles.css:1483-1493`): 40 px button then 16 px margin.
   #[test]
   fn the_list_starts_under_the_clear_button() {
     assert!((list_top() - crate::screens::history::list_top()).abs() < 0.01);

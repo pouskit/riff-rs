@@ -1,4 +1,4 @@
-//! Écrans de l'application.
+//! Application screens.
 
 pub mod album;
 pub mod albums;
@@ -41,7 +41,7 @@ use iced::widget::{container, text};
 use iced::{Element, Fill};
 use serde::{Deserialize, Serialize};
 
-/// Écran affiché.
+/// Displayed screen.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum Screen {
@@ -55,18 +55,18 @@ pub enum Screen {
   Queue,
   Playlists,
   Settings,
-  /// Détail d'une playlist, jamais mémorisé.
+  /// Playlist detail, never remembered.
   PlaylistDetail,
-  /// Page d'album, jamais mémorisée.
+  /// Album page, never remembered.
   Album,
-  /// Page d'artiste, jamais mémorisée.
+  /// Artist page, never remembered.
   Artist,
-  /// Écran de développement, derrière `--dev`. Jamais mémorisé.
+  /// Development screen, behind `--dev`. Never remembered.
   Dev,
 }
 
 impl Screen {
-  /// Entrées `nav-item` de la barre latérale de Riff, dans l'ordre de `index.html`.
+  /// Riff's sidebar `nav-item` entries, in `index.html` order.
   pub const NAV: [Self; 7] = [
     Self::Home,
     Self::Liked,
@@ -77,10 +77,10 @@ impl Screen {
     Self::Settings,
   ];
 
-  /// Écrans atteints hors de la barre : barre de recherche et tiroir des playlists dans Riff.
+  /// Screens reached outside the bar: search bar and playlist drawer in Riff.
   pub const SECONDARY: [Self; 2] = [Self::Search, Self::Playlists];
 
-  /// Titre de l'écran : chaîne anglaise, clé de traduction.
+  /// Screen title: English string, translation key.
   #[must_use]
   pub const fn title_key(self) -> &'static str {
     match self {
@@ -100,7 +100,7 @@ impl Screen {
     }
   }
 
-  /// Les pages de détail dépendent de ce qui les a ouvertes : on ne les rouvre pas au lancement.
+  /// Detail pages depend on what opened them: they are not reopened at launch.
   #[must_use]
   pub const fn is_remembered(self) -> bool {
     !matches!(
@@ -109,7 +109,7 @@ impl Screen {
     )
   }
 
-  /// Vue d'un écran. `Dev` a sa propre vue : `dev::view`.
+  /// View of a screen. `Dev` has its own view: `dev::view`.
   #[must_use]
   pub fn view(self, app: &App) -> Element<'_, Message> {
     match self {
@@ -130,7 +130,7 @@ impl Screen {
   }
 }
 
-/// Coquille vide : le titre traduit de l'écran.
+/// Empty shell: the translated title of the screen.
 pub(crate) fn shell<'a>(i18n: &I18n, screen: Screen) -> Element<'a, Message> {
   container(text(i18n.t(screen.title_key())).size(28))
     .padding(32)

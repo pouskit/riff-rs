@@ -1,10 +1,10 @@
 //! Panneau droit `#right-panel` de Riff 44.1.1 (`index.html:2719-2769`, `styles.css:2137-2545`,
-//! `10761-10766`, `11704-11736`). Les dimensions sont en pixels CSS convertis par [`tokens::css`] ;
+//! `10761-10766`, `11704-11736`). The dimensions are in CSS pixels converted by [`tokens::css`];
 //! voir [`tokens::right_panel`].
 //!
-//! Deux dispositions : sans paroles (`.lyrics-empty`, état au lancement) la boîte de pochette est
-//! centrée dans la hauteur du panneau ; avec des paroles, la pochette passe en haut et la liste des
-//! lignes occupe le reste. Les commandes de `.right-panel-header` n'apparaissent que sous le
+//! Two layouts: without lyrics (`.lyrics-empty`, launch state) the cover box is
+//! centered in the height of the panel; with lyrics, the cover moves to the top and the list of
+//! lines takes the rest. The `.right-panel-header` commands only appear under the
 //! pointeur (`.rp-controls-visible`).
 
 use super::chrome::tip;
@@ -32,7 +32,7 @@ use material_colors::color::Rgb;
 use std::cell::RefCell;
 use std::collections::HashMap;
 
-/// Rôles de couleur de Riff utilisés par le panneau (`--md-sys-color-*`).
+/// Riff color roles used by the panel (`--md-sys-color-*`).
 #[derive(Clone, Copy)]
 struct Roles {
   on_surface: Color,
@@ -77,7 +77,7 @@ fn with_alpha(color: Color, alpha: f32) -> Color {
   }
 }
 
-/// Fond du panneau : `color-mix(in srgb, var(--page-bg) 98%, white 2%)` (`styles.css:10764`).
+/// Panel background: `color-mix(in srgb, var(--page-bg) 98%, white 2%)` (`styles.css:10764`).
 #[must_use]
 pub(super) fn background(app: &App) -> Color {
   let page = Roles::of(app).page;
@@ -85,7 +85,7 @@ pub(super) fn background(app: &App) -> Color {
   Color::from_rgb(mix(page.r), mix(page.g), mix(page.b))
 }
 
-/// Dispositif sans paroles (`.lyrics-empty`) : aucune ligne à montrer.
+/// Without-lyrics layout (`.lyrics-empty`): no line to show.
 fn lyrics_empty(app: &App) -> bool {
   app
     .lyrics
@@ -94,7 +94,7 @@ fn lyrics_empty(app: &App) -> bool {
     .is_none_or(|lyrics| lyrics.lines.is_empty())
 }
 
-/// Largeur d'un texte sur une ligne, mémoïsée comme `ellipsize` (`menu::text_width` y passe aussi).
+/// Width of a text on one line, memoized like `ellipsize` (`menu::text_width` goes through it too).
 pub(crate) fn text_width(content: &str, size: f32, font: Font) -> f32 {
   const CAPACITY: usize = 512;
   type Key = (String, u32, Font);
@@ -117,7 +117,7 @@ pub(crate) fn text_width(content: &str, size: f32, font: Font) -> f32 {
 
 #[expect(
   clippy::disallowed_methods,
-  reason = "mesure de référence, derrière les caches bornés de `text_width` et d'`ellipsize` (dont la recherche dichotomique appelle cette mesure directement)"
+  reason = "reference measurement, behind the bounded caches of `text_width` and `ellipsize` (whose binary search calls this measurement directly)"
 )]
 fn text_width_uncached(content: &str, size: f32, font: Font) -> f32 {
   Paragraph::with_text(advanced_text::Text {
@@ -135,7 +135,7 @@ fn text_width_uncached(content: &str, size: f32, font: Font) -> f32 {
   .width
 }
 
-/// `text-overflow: ellipsis` : le plus long début qui tient avec « … » dans `max`.
+/// `text-overflow: ellipsis`: the longest prefix that fits with "…" in `max`.
 pub(crate) fn ellipsize(content: &str, size: f32, font: Font, max: f32) -> String {
   const CAPACITY: usize = 512;
   type Key = (String, u32, Font, u32);
@@ -174,8 +174,8 @@ fn ellipsize_uncached(content: &str, size: f32, font: Font, max: f32) -> String 
   chars[..low].iter().collect::<String>() + "\u{2026}"
 }
 
-/// Pochette (`#right-panel-cover`) ou, sans image, `#right-panel-fallback` : `surface-container`,
-/// coins `--md-shape-corner-l`, icône de lecture de 36 px.
+/// Cover (`#right-panel-cover`) or, without image, `#right-panel-fallback`: `surface-container`,
+/// `--md-shape-corner-l` corners, 36 px play icon.
 fn cover<'a>(app: &App, roles: Roles, track: Option<&Track>, side: f32) -> Element<'a, Message> {
   let url = track.and_then(|track| app.cover_of(track));
   let handle = url
@@ -235,7 +235,7 @@ fn artist_row<'a>(raw: &str, size: f32, line: f32) -> Element<'a, Message> {
     .into()
 }
 
-/// `.right-panel-artwork-box` : pochette, titre et artiste centrés.
+/// `.right-panel-artwork-box`: cover, title and artist centered.
 fn artwork<'a>(app: &'a App, roles: Roles, width_css: f32, empty: bool) -> Element<'a, Message> {
   let track = app.player.current.as_ref();
   let side = rp::cover_side(width_css, empty);
@@ -302,7 +302,7 @@ fn artwork<'a>(app: &'a App, roles: Roles, width_css: f32, empty: bool) -> Eleme
   .into()
 }
 
-/// Opacité de `.right-panel-banner::after` à la hauteur relative `t` (`styles.css:2168`).
+/// Opacity of `.right-panel-banner::after` at relative height `t` (`styles.css:2168`).
 fn veil_alpha(t: f32) -> f32 {
   let stops = [(0.0, 0.15), (0.45, 0.55), (1.0, 0.75)];
   stops
@@ -314,7 +314,7 @@ fn veil_alpha(t: f32) -> f32 {
     })
 }
 
-/// Masque de `.right-panel-banner` à `t` : plein jusqu'à 55 % de `fade`, nul à `fade` (`styles.css:2162`).
+/// Mask of `.right-panel-banner` at `t`: full up to 55 % of `fade`, zero at `fade` (`styles.css:2162`).
 fn banner_mask(t: f32, fade: f32) -> f32 {
   let start = fade * 0.55;
   if t <= start {
@@ -326,9 +326,9 @@ fn banner_mask(t: f32, fade: f32) -> f32 {
   }
 }
 
-/// Bannière (`#right-panel-banner`) : image floutée, voile de `surface-container-low`, le tout fondu
-/// vers le panneau par le masque. Le fondu masque l'ensemble : un voile de la couleur du fond, dont
-/// l'opacité et la teinte suivent les points de rupture du masque et du voile, donne le même résultat.
+/// Banner (`#right-panel-banner`): blurred image, `surface-container-low` veil, the whole faded
+/// toward the panel by the mask. The fade masks the whole: a veil of the background color, whose
+/// opacity and hue follow the break points of the mask and the veil, gives the same result.
 fn banner<'a>(app: &'a App, roles: Roles) -> Option<Element<'a, Message>> {
   let visual = &app.settings.visual;
   let (_, opacity, fade) = app.banner_effects();
@@ -371,7 +371,7 @@ fn banner<'a>(app: &'a App, roles: Roles) -> Option<Element<'a, Message>> {
   Some(stack![picture, veil].width(Fill).height(Fill).into())
 }
 
-/// `riff_banner_fit` : `object-fit` de la bannière. Toute valeur inconnue donne `zoom`, comme dans Riff.
+/// `riff_banner_fit`: banner `object-fit`. Any unknown value gives `zoom`, as in Riff.
 fn banner_fit(key: &str) -> ContentFit {
   match key {
     "fit" => ContentFit::Contain,
@@ -380,7 +380,7 @@ fn banner_fit(key: &str) -> ContentFit {
   }
 }
 
-/// Bouton rond de `.lyrics-action-btn` : 32 px, fond blanc à 12 %, `primary` au survol
+/// Round button of `.lyrics-action-btn`: 32 px, white background at 12 %, `primary` on hover
 /// (`styles.css:2498-2545`).
 fn action_button<'a>(
   app: &App,
@@ -502,7 +502,7 @@ fn close_button<'a>(app: &App, roles: Roles) -> Element<'a, Message> {
   )
 }
 
-/// `.right-panel-header-actions` : pastille flottante en haut du panneau, centrée.
+/// `.right-panel-header-actions`: floating pill at the top of the panel, centered.
 fn header<'a>(app: &'a App, roles: Roles) -> Element<'a, Message> {
   let lyric = Message::Lyrics;
   let mut actions = Row::new()
@@ -562,7 +562,7 @@ fn header<'a>(app: &'a App, roles: Roles) -> Element<'a, Message> {
     .into()
 }
 
-/// Place de `#right-panel` quand il est masqué : largeur nulle, l'écart de la grille reste.
+/// Space of `#right-panel` when hidden: zero width, the grid gap stays.
 #[must_use]
 pub fn hidden<'a>() -> Element<'a, Message> {
   space().width(0).height(Fill).into()
@@ -578,7 +578,7 @@ pub fn panel(app: &App) -> Element<'_, Message> {
   let body: Element<'_, Message> = if empty {
     container(artwork).center_y(Fill).into()
   } else {
-    // `openTvKaraoke` déplace `#lyrics-container` dans `.tv-karaoke-content` : le panneau garde sa pochette et son titre, sans lignes.
+    // `openTvKaraoke` moves `#lyrics-container` into `.tv-karaoke-content`: the panel keeps its cover and title, without lines.
     let moved = app.lyrics.tvk_open;
     let lines: Element<'_, Message> = if moved {
       space().into()
@@ -648,7 +648,7 @@ mod tests {
     assert_eq!(banner_fit("autre"), ContentFit::Cover);
   }
 
-  /// `layout.json` : `cover-container` 311,99 px CSS sans paroles, 294,83 px écran.
+  /// `layout.json`: `cover-container` 311.99 CSS px without lyrics, 294.83 screen px.
   #[test]
   fn the_cover_follows_the_clamps_of_riff() {
     assert!((rp::cover_side(340.0, true) - 294.83).abs() < 0.05);
@@ -657,7 +657,7 @@ mod tests {
     assert!((rp::cover_side(720.0, true) - tokens::css(356.0)).abs() < 1e-3);
   }
 
-  /// `layout.json` : `right-panel-artwork-box` 355,14 px de haut sans paroles.
+  /// `layout.json`: `right-panel-artwork-box` 355.14 px tall without lyrics.
   #[test]
   fn the_artwork_box_has_the_measured_height() {
     assert!((rp::artwork_height(340.0, true) - 355.14).abs() < 0.5);
@@ -667,7 +667,7 @@ mod tests {
   fn the_lyrics_zone_starts_under_the_title_and_ends_above_the_bar() {
     let window = 1080.0;
     let zone = window - rp::chrome_height(340.0);
-    // Écran de 1080 px : 1142 px CSS moins 104 (barres), 96 (lecture), 10, 56, 24, 12 et la boîte.
+    // 1080 px screen: 1142 CSS px minus 104 (bars), 96 (playback), 10, 56, 24, 12 and the box.
     assert!((zone - 455.0).abs() < 4.0, "zone {zone}");
   }
 

@@ -1,7 +1,7 @@
-//! Lecture HLS en AAC fMP4 (SoundCloud) : analyse des playlists et récupération des segments par le core.
+//! HLS playback in AAC fMP4 (SoundCloud): playlist parsing and segment retrieval through the core.
 //!
-//! Seuls les flux non chiffrés, à segments fMP4 avec `#EXT-X-MAP`, terminés par `#EXT-X-ENDLIST` sont lus.
-//! Le décodage et le déplacement par segment sont dans `riff_audio::decode`.
+//! Only unencrypted streams with fMP4 segments, with `#EXT-X-MAP` and ending in `#EXT-X-ENDLIST`, are read.
+//! Decoding and per-segment seeking are in `riff_audio::decode`.
 
 use crate::stream::{proxy_call, reply_reader};
 use bytes::Bytes;
@@ -15,13 +15,13 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use tokio::runtime::Handle;
 use url::Url;
 
-/// Taille maximale d'une playlist : 371 segments d'un titre de une heure font environ 305 Ko.
+/// Maximum size of a playlist: 371 segments of a one-hour track are about 305 KB.
 const PLAYLIST_MAX: usize = 4 << 20;
-/// Taille maximale de l'en-tête d'initialisation (761 octets observés).
+/// Maximum size of the init header (761 bytes observed).
 const INIT_MAX: usize = 1 << 20;
-/// Marge avant l'expiration d'une URL signée sous laquelle elle n'est plus utilisée.
+/// Margin before the expiry of a signed URL below which it is no longer used.
 const EXPIRY_MARGIN_SECS: u64 = 60;
-/// Durée maximale annoncée pour un segment : au-delà, la playlist est aberrante.
+/// Maximum announced duration for a segment: beyond it, the playlist is absurd.
 const SEGMENT_SECS_MAX: f64 = 86_400.0;
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -32,9 +32,9 @@ pub enum HlsError {
   Unsupported(&'static str),
   #[error("playlist HLS invalide : {0}")]
   Invalid(&'static str),
-  #[error("URL signée expirée")]
+  #[error("signed URL expired")]
   Expired,
-  #[error("réseau : {0}")]
+  #[error("network: {0}")]
   Network(String),
 }
 
@@ -45,8 +45,8 @@ pub struct Variant {
   pub uri: Url,
 }
 
-/// URLs des segments : préfixe et suffixe communs mémorisés une fois (les URLs signées d'un titre ne
-/// diffèrent que par le numéro), ce qui ramène environ 305 Ko à environ 5 Ko.
+/// Segment URLs: common prefix and suffix stored once (a track's signed URLs only
+/// differ by the number), which brings about 305 KB down to about 5 KB.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct SegmentUrls {
   prefix: String,
@@ -118,7 +118,7 @@ impl SegmentUrls {
 #[derive(Debug, Clone, PartialEq)]
 pub struct MediaPlaylist {
   pub init: Url,
-  /// Durée de chaque segment (`#EXTINF`), en secondes.
+  /// Duration of each segment (`#EXTINF`), in seconds.
   pub durations: Vec<f64>,
   pub segments: SegmentUrls,
 }
@@ -129,7 +129,7 @@ pub enum Playlist {
   Media(MediaPlaylist),
 }
 
-/// Attributs `CLE=valeur,CLE="valeur, avec virgule"` d'une ligne de balise.
+/// `KEY=value,KEY="value, with comma"` attributes of a tag line.
 fn attributes(list: &str) -> Vec<(&str, &str)> {
   let mut out = Vec::new();
   let (mut start, mut quoted) = (0, false);
@@ -152,10 +152,10 @@ fn attribute<'a>(list: &[(&'a str, &'a str)], key: &str) -> Option<&'a str> {
   list.iter().find(|(k, _)| *k == key).map(|(_, v)| *v)
 }
 
-/// Analyse une playlist maîtresse ou média ; les URI relatives sont résolues sur `base`.
+/// Parses a master or media playlist; relative URIs are resolved against `base`.
 ///
 /// # Errors
-/// Texte qui n'est pas une playlist, flux chiffré ou forme non prise en charge.
+/// Text that is not a playlist, an encrypted stream or an unsupported form.
 pub fn parse(text: &str, base: &Url) -> Result<Playlist, HlsError> {
   let mut lines = text
     .trim_start_matches('\u{feff}')
@@ -195,7 +195,7 @@ pub fn parse(text: &str, base: &Url) -> Result<Playlist, HlsError> {
       if attribute(&attrs, "BYTERANGE").is_some() {
         return Err(HlsError::Unsupported("BYTERANGE"));
       }
-      let uri = attribute(&attrs, "URI").ok_or(HlsError::Invalid("MAP sans URI"))?;
+      let uri = attribute(&attrs, "URI").ok_or(HlsError::Invalid("MAP without URI"))?;
       init = Some(resolve(uri)?);
     } else if line.starts_with("#EXT-X-BYTERANGE") {
       return Err(HlsError::Unsupported("BYTERANGE"));
@@ -226,12 +226,12 @@ pub fn parse(text: &str, base: &Url) -> Result<Playlist, HlsError> {
   if !variants.is_empty() {
     return Ok(Playlist::Master(variants));
   }
-  let init = init.ok_or(HlsError::Unsupported("segments sans #EXT-X-MAP"))?;
+  let init = init.ok_or(HlsError::Unsupported("segments without #EXT-X-MAP"))?;
   if !ended {
-    return Err(HlsError::Unsupported("flux sans #EXT-X-ENDLIST"));
+    return Err(HlsError::Unsupported("stream without #EXT-X-ENDLIST"));
   }
   if urls.is_empty() {
-    return Err(HlsError::Invalid("aucun segment"));
+    return Err(HlsError::Invalid("no segment"));
   }
   Ok(Playlist::Media(MediaPlaylist {
     init,
@@ -240,7 +240,7 @@ pub fn parse(text: &str, base: &Url) -> Result<Playlist, HlsError> {
   }))
 }
 
-/// Variante à lire dans une playlist maîtresse : le plus haut débit en AAC (ou sans codec indiqué).
+/// Variant to read from a master playlist: the highest bitrate in AAC (or with no codec given).
 #[must_use]
 pub fn pick_variant(variants: &[Variant]) -> Option<&Variant> {
   variants
@@ -254,7 +254,7 @@ pub fn pick_variant(variants: &[Variant]) -> Option<&Variant> {
     .max_by_key(|variant| variant.bandwidth)
 }
 
-/// Instant d'expiration (secondes Unix) d'une URL signée.
+/// Expiry time (Unix seconds) of a signed URL.
 #[must_use]
 pub fn expires_of(url: &str) -> Option<u64> {
   Url::parse(url)
@@ -264,7 +264,7 @@ pub fn expires_of(url: &str) -> Option<u64> {
     .and_then(|(_, value)| value.parse().ok())
 }
 
-/// Segments lus à travers `audio-proxy` du core.
+/// Segments read through the core's `audio-proxy`.
 pub struct HlsFetcher {
   core: Arc<Core>,
   urls: SegmentUrls,
@@ -276,9 +276,9 @@ impl SegmentFetcher for HlsFetcher {
     let url = self
       .urls
       .get(index)
-      .ok_or_else(|| io::Error::other("segment hors playlist"))?;
-    // Un seul nouvel essai : une connexion réutilisée peut être morte, ou le CDN répondre 5xx.
-    let mut last = io::Error::other("segment indisponible");
+      .ok_or_else(|| io::Error::other("segment outside the playlist"))?;
+    // A single retry: a reused connection may be dead, or the CDN may answer 5xx.
+    let mut last = io::Error::other("segment unavailable");
     for _ in 0..2 {
       match self
         .runtime
@@ -302,20 +302,20 @@ impl SegmentFetcher for HlsFetcher {
               None => reader,
             })
             .inspect_err(|err| {
-              tracing::warn!(index, error = %err, "segment HLS inutilisable");
+              tracing::warn!(index, error = %err, "unusable HLS segment");
             });
         }
-        Ok(reply) => last = io::Error::other(format!("réponse {}", reply.status())),
+        Ok(reply) => last = io::Error::other(format!("HTTP {}", reply.status())),
         Err(err) => last = io::Error::other(err),
       }
     }
-    tracing::warn!(index, error = %last, "segment HLS refusé");
+    tracing::warn!(index, error = %last, "HLS segment rejected");
     Err(last)
   }
 }
 
-/// Signale un segment tronqué : une fin de corps avant `Content-Length` est une erreur, pas une fin
-/// de segment, sans quoi le décodeur lirait des octets coupés comme un segment complet.
+/// Reports a truncated segment: a body ending before `Content-Length` is an error, not a segment end
+/// otherwise the decoder would read cut bytes as a complete segment.
 struct ExactLength {
   inner: Box<dyn Read + Send>,
   expected: u64,
@@ -328,7 +328,7 @@ impl Read for ExactLength {
     self.received += count as u64;
     if count == 0 && !buffer.is_empty() && self.received < self.expected {
       return Err(io::Error::other(format!(
-        "segment tronqué : {} octets sur {}",
+        "truncated segment: {} bytes out of {}",
         self.received, self.expected
       )));
     }
@@ -336,11 +336,11 @@ impl Read for ExactLength {
   }
 }
 
-/// Lit le corps d'une réponse en mémoire, au plus `max` octets.
+/// Reads a response body into memory, at most `max` bytes.
 async fn read_body(reply: Reply, max: usize) -> Result<Bytes, HlsError> {
   let status = reply.status();
   if !(200..300).contains(&status) {
-    return Err(HlsError::Network(format!("réponse {status}")));
+    return Err(HlsError::Network(format!("HTTP {status}")));
   }
   match reply {
     Reply::Bytes { body, .. } if body.len() <= max => Ok(body),
@@ -349,12 +349,12 @@ async fn read_body(reply: Reply, max: usize) -> Result<Bytes, HlsError> {
       while let Some(chunk) = body.next().await {
         out.extend_from_slice(&chunk.map_err(|err| HlsError::Network(err.to_string()))?);
         if out.len() > max {
-          return Err(HlsError::Invalid("réponse trop volumineuse"));
+          return Err(HlsError::Invalid("response too large"));
         }
       }
       Ok(out.into())
     }
-    _ => Err(HlsError::Invalid("réponse sans octets")),
+    _ => Err(HlsError::Invalid("response without bytes")),
   }
 }
 
@@ -377,8 +377,8 @@ fn now_secs() -> u64 {
     .map_or(0, |elapsed| elapsed.as_secs())
 }
 
-/// Un refus ou une erreur réseau sur la playlist ou l'en-tête, sans résolution neuve : l'URL signée
-/// du cache est sans doute périmée (le proxy rend 502 pour tout refus en amont).
+/// A refusal or network error on the playlist or the header, without a fresh resolution: the signed URL
+/// from the cache is probably stale (the proxy returns 502 for any upstream refusal).
 fn stale_if_cached(err: HlsError, fresh: bool) -> HlsError {
   match err {
     HlsError::Network(_) if !fresh => HlsError::Expired,
@@ -386,14 +386,14 @@ fn stale_if_cached(err: HlsError, fresh: bool) -> HlsError {
   }
 }
 
-/// Ouvre un titre HLS : lit la playlist (et la variante choisie d'une playlist maîtresse) et l'en-tête.
-/// Aucun segment n'est demandé avant la lecture.
+/// Opens an HLS track: reads the playlist (and the variant chosen from a master playlist) and the header.
+/// No segment is requested before playback.
 ///
-/// Sans `fresh`, l'URL peut venir du cache : elle doit rester valable pendant tout le titre, et un
-/// échec réseau sur la playlist ou l'en-tête rend `Expired` pour provoquer une résolution neuve.
+/// Without `fresh`, the URL may come from the cache: it must stay valid for the whole track, and a
+/// network failure on the playlist or the header returns `Expired` to trigger a fresh resolution.
 ///
 /// # Errors
-/// Flux chiffré ou non pris en charge, URL signée expirée, erreur réseau.
+/// Encrypted or unsupported stream, signed URL expired, network error.
 pub async fn open(core: &Arc<Core>, url: &str, fresh: bool) -> Result<Source, HlsError> {
   let base = Url::parse(url).map_err(|_| HlsError::Invalid("URL illisible"))?;
   let media = match fetch_playlist(core, &base)
@@ -408,17 +408,17 @@ pub async fn open(core: &Arc<Core>, url: &str, fresh: bool) -> Result<Source, Hl
         .map_err(|err| stale_if_cached(err, fresh))?
       {
         Playlist::Media(media) => media,
-        Playlist::Master(_) => return Err(HlsError::Unsupported("playlists imbriquées")),
+        Playlist::Master(_) => return Err(HlsError::Unsupported("nested playlists")),
       }
     }
   };
   let mut starts = Vec::with_capacity(media.durations.len());
   let mut total = 0.0;
   for seconds in &media.durations {
-    starts.push(Duration::try_from_secs_f64(total).map_err(|_| HlsError::Invalid("durée"))?);
+    starts.push(Duration::try_from_secs_f64(total).map_err(|_| HlsError::Invalid("duration"))?);
     total += seconds;
   }
-  let duration = Duration::try_from_secs_f64(total).map_err(|_| HlsError::Invalid("durée"))?;
+  let duration = Duration::try_from_secs_f64(total).map_err(|_| HlsError::Invalid("duration"))?;
   let first = media.segments.get(0).unwrap_or_default();
   let needed = if fresh { 0 } else { duration.as_secs() };
   let limit = now_secs() + EXPIRY_MARGIN_SECS + needed;
@@ -459,7 +459,7 @@ mod tests {
   fn media(text: &str) -> MediaPlaylist {
     match parse(text, &base()).unwrap() {
       Playlist::Media(media) => media,
-      Playlist::Master(_) => panic!("playlist maîtresse"),
+      Playlist::Master(_) => panic!("master playlist"),
     }
   }
 
@@ -534,7 +534,7 @@ mod tests {
       #EXT-X-STREAM-INF:BANDWIDTH=160000,CODECS=\"mp4a.40.2\"\nhigh/p.m3u8\n\
       #EXT-X-STREAM-INF:BANDWIDTH=320000,CODECS=\"opus\"\nopus/p.m3u8\n";
     let Playlist::Master(variants) = parse(master, &base()).unwrap() else {
-      panic!("playlist média");
+      panic!("media playlist");
     };
     assert_eq!(variants.len(), 3);
     let picked = pick_variant(&variants).unwrap();
@@ -546,7 +546,7 @@ mod tests {
   fn variant_without_codecs_is_a_candidate() {
     let master = "#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=128000\nv.m3u8\n";
     let Playlist::Master(variants) = parse(master, &base()).unwrap() else {
-      panic!("playlist média");
+      panic!("media playlist");
     };
     assert!(pick_variant(&variants).is_some());
   }
@@ -585,7 +585,7 @@ mod tests {
       Some(1_795_580_766)
     );
     assert_eq!(expires_of("https://cdn.example/p.m3u8?a=1"), None);
-    assert_eq!(expires_of("pas une url"), None);
+    assert_eq!(expires_of("not a url"), None);
   }
 
   #[test]
@@ -615,20 +615,22 @@ s.m4s
       received: 0,
     };
     let mut out = Vec::new();
-    full.read_to_end(&mut out).expect("corps complet");
+    full.read_to_end(&mut out).expect("full body");
     assert_eq!(out.len(), 10);
     let mut cut = ExactLength {
       inner: Box::new(io::Cursor::new(vec![7u8; 6])),
       expected: 10,
       received: 0,
     };
-    let err = cut.read_to_end(&mut Vec::new()).expect_err("corps tronqué");
+    let err = cut
+      .read_to_end(&mut Vec::new())
+      .expect_err("truncated body");
     assert_eq!(err.kind(), io::ErrorKind::Other);
   }
 
   #[test]
   fn a_network_failure_on_a_cached_url_asks_for_a_fresh_resolution() {
-    let net = || HlsError::Network("réponse 502".into());
+    let net = || HlsError::Network("HTTP 502".into());
     assert_eq!(stale_if_cached(net(), false), HlsError::Expired);
     assert_eq!(stale_if_cached(net(), true), net());
     assert_eq!(

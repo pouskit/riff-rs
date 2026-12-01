@@ -1,7 +1,7 @@
-//! `riff lyrics` : affiche la ligne de paroles en cours dans le terminal (`cli.js`). Même exécutable, détecté avant
-//! toute fenêtre. L'état vient du canal local d'une instance déjà lancée ; la connexion est reprise toutes les 1,5 s.
-//! Rendu : une ligne centrée, majuscules grasses cyan pour l'ASCII (repli de l'original quand `cfonts` manque).
-//! Écart avec l'original : une ligne entière, pas mot à mot, parce que le flux du canal local porte la ligne courante.
+//! `riff lyrics`: shows the current lyrics line in the terminal (`cli.js`). Same executable, detected before
+//! any window. The state comes from the local channel of an instance already running; the connection is retried every 1.5 s.
+//! Rendering: one centered line, bold cyan uppercase for ASCII (fallback of the original when `cfonts` is missing).
+//! Difference from the original: a whole line, not word by word, because the local channel stream carries the current line.
 
 use super::channel::{self, ClientError, LyricsClient};
 use super::protocol::LyricsState;
@@ -27,7 +27,7 @@ pub fn is_lyrics_command(args: &[String]) -> bool {
   )
 }
 
-/// Largeur d'affichage d'un caractère : 0 pour les accents combinants, 2 pour les écritures larges et les emoji.
+/// Display width of a character: 0 for combining accents, 2 for wide scripts and emoji.
 fn char_width(c: char) -> usize {
   match u32::from(c) {
     0x0300..=0x036F | 0x200B..=0x200F | 0xFE00..=0xFE0F => 0,
@@ -50,7 +50,7 @@ pub fn display_width(text: &str) -> usize {
   text.chars().map(char_width).sum()
 }
 
-/// Le texte vient d'un fichier ou du réseau : aucune séquence d'échappement ne doit atteindre le terminal.
+/// The text comes from a file or the network: no escape sequence must reach the terminal.
 fn clean(text: &str) -> String {
   text
     .chars()
@@ -60,7 +60,7 @@ fn clean(text: &str) -> String {
     .to_string()
 }
 
-/// Coupe à `max` colonnes, avec « … » si le texte est coupé.
+/// Cuts to `max` columns, with "…" if the text is cut.
 fn fit(text: &str, max: usize) -> String {
   if display_width(text) <= max {
     return text.to_string();
@@ -86,7 +86,7 @@ fn centred(text: &str, cols: usize) -> String {
   )
 }
 
-/// Image complète du terminal pour cet état. Pure, pour les essais.
+/// Full terminal frame for this state. Pure, for tests.
 #[must_use]
 pub fn frame(state: &LyricsState, cols: usize, rows: usize) -> String {
   let cols = cols.max(10);
@@ -129,9 +129,9 @@ fn waiting(text: &str) -> String {
 /// Fin de [`follow`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Ended {
-  /// Au moins une connexion a réussi.
+  /// At least one connection succeeded.
   Connected,
-  /// Aucune instance de Riff n'a répondu avant l'arrêt.
+  /// No Riff instance answered before the stop.
   NeverConnected,
 }
 
@@ -187,7 +187,7 @@ async fn session<W: Write>(
   }
 }
 
-/// Suit l'instance de Riff jusqu'à `stop`, en se reconnectant tous les `retry`. Une erreur d'écriture (sortie fermée) l'arrête.
+/// Follows the Riff instance until `stop`, reconnecting every `retry`. A write error (output closed) stops it.
 pub async fn follow<W: Write>(
   label: &str,
   out: &mut W,
@@ -214,14 +214,14 @@ pub async fn follow<W: Write>(
   })
 }
 
-/// Sortie terminal. Sous Windows, l'exécutable release est du sous-système GUI et n'a pas de sortie standard sauf
-/// redirection : on s'attache à la console du parent et on écrit dans `CONOUT$`.
+/// Terminal output. On Windows, the release executable uses the GUI subsystem and has no standard output unless
+/// redirected: it attaches to the parent console and writes to `CONOUT$`.
 struct Term {
   #[cfg(windows)]
   console: Option<std::fs::File>,
 }
 
-/// Mesure de la fenêtre du terminal, indépendante de la sortie pour que les deux se prêtent à `follow`.
+/// Measures the terminal window, independent of the output so that both can be used with `follow`.
 struct Probe {
   #[cfg(windows)]
   handle: Option<windows::Win32::Foundation::HANDLE>,
@@ -237,14 +237,14 @@ impl Term {
         ATTACH_PARENT_PROCESS, AttachConsole, ENABLE_VIRTUAL_TERMINAL_PROCESSING, GetConsoleMode,
         GetStdHandle, STD_OUTPUT_HANDLE, SetConsoleMode,
       };
-      // SAFETY: appels Win32 sans pointeur de l'appelant ; les handles ne sont pas fermés ici.
+      // SAFETY: Win32 calls without caller pointers; the handles are not closed here.
       let standard = unsafe { GetStdHandle(STD_OUTPUT_HANDLE) }
         .ok()
         .filter(|handle| !handle.is_invalid() && !handle.0.is_null());
       let (console, handle) = match standard {
         Some(handle) => (None, Some(handle)),
         None => {
-          // SAFETY: voir plus haut. L'échec (pas de console parente) laisse `CONOUT$` introuvable, géré ci-dessous.
+          // SAFETY: see above. Failure (no parent console) leaves `CONOUT$` not found, handled below.
           let _ = unsafe { AttachConsole(ATTACH_PARENT_PROCESS) };
           let console = std::fs::OpenOptions::new()
             .read(true)
@@ -257,9 +257,9 @@ impl Term {
       };
       if let Some(handle) = handle {
         let mut mode = Default::default();
-        // SAFETY: `mode` est une variable locale valide pour l'appel.
+        // SAFETY: `mode` is a valid local variable for the call.
         if unsafe { GetConsoleMode(handle, &mut mode) }.is_ok() {
-          // SAFETY: handle de console valide, vérifié par `GetConsoleMode`.
+          // SAFETY: valid console handle, checked by `GetConsoleMode`.
           let _ = unsafe { SetConsoleMode(handle, mode | ENABLE_VIRTUAL_TERMINAL_PROCESSING) };
         }
       }
@@ -271,7 +271,7 @@ impl Term {
 }
 
 impl Probe {
-  /// (colonnes, lignes) ; 80x24 si la taille est inconnue ou la sortie redirigée.
+  /// (columns, rows); 80x24 if the size is unknown or the output is redirected.
   fn size(&self) -> (usize, usize) {
     #[cfg(windows)]
     if let Some(handle) = self.handle {
@@ -279,7 +279,7 @@ impl Probe {
         CONSOLE_SCREEN_BUFFER_INFO, GetConsoleScreenBufferInfo,
       };
       let mut info = CONSOLE_SCREEN_BUFFER_INFO::default();
-      // SAFETY: `info` est une structure locale valide pour l'appel.
+      // SAFETY: `info` is a valid local structure for the call.
       if unsafe { GetConsoleScreenBufferInfo(handle, &mut info) }.is_ok() {
         let cols =
           usize::try_from(i32::from(info.srWindow.Right) - i32::from(info.srWindow.Left) + 1)
@@ -326,7 +326,7 @@ impl Write for Term {
   }
 }
 
-/// Lance le mode terminal. Rend le code de sortie : 0 après une session, 1 si Riff n'a jamais répondu ou si la sortie est fermée.
+/// Runs the terminal mode. Returns the exit code: 0 after a session, 1 if Riff never answered or if the output is closed.
 pub fn run() -> i32 {
   let (mut term, probe) = Term::open();
   let label = channel::channel_name();
@@ -367,8 +367,8 @@ mod tests {
 
   fn state(line: &str) -> LyricsState {
     LyricsState {
-      title: "Titre".into(),
-      artist: "Artiste".into(),
+      title: "Track".into(),
+      artist: "Artist".into(),
       line: line.into(),
       playing: true,
     }
@@ -443,7 +443,7 @@ mod tests {
   #[test]
   fn an_empty_line_shows_only_the_header() {
     let out = frame(&state(""), 40, 10);
-    assert!(out.contains("Artiste - Titre") && !out.contains(CYAN_BOLD));
+    assert!(out.contains("Artist - Track") && !out.contains(CYAN_BOLD));
   }
 
   #[tokio::test]
@@ -469,7 +469,7 @@ mod tests {
     let label = unique();
     let (tx, _rx) = mpsc::unbounded_channel();
     let Claim::Primary(server) = claim(&label, tx).await.expect("claim") else {
-      panic!("canal déjà pris")
+      panic!("channel already taken")
     };
     server.publish(state("first line"));
     let buffer = std::sync::Arc::new(std::sync::Mutex::new(Vec::<u8>::new()));
@@ -511,11 +511,11 @@ mod tests {
         false
       }
     };
-    assert!(wait_for("FIRST LINE").await, "première ligne non dessinée");
+    assert!(wait_for("FIRST LINE").await, "first line not drawn");
     drop(server);
     assert!(
       wait_for("Connection lost").await,
-      "perte de connexion non signalée"
+      "connection loss not reported"
     );
     let (tx2, _rx2) = mpsc::unbounded_channel();
     let mut second = None;
@@ -526,7 +526,7 @@ mod tests {
       }
       tokio::time::sleep(Duration::from_millis(100)).await;
     }
-    let second = second.expect("canal libéré après l'arrêt du serveur");
+    let second = second.expect("channel released after the server stopped");
     second.publish(state("second line"));
     assert!(wait_for("SECOND LINE").await, "reconnexion absente");
     let _ = stop_tx.send(());

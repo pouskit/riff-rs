@@ -1,19 +1,19 @@
-//! Vérification de mise à jour, sur demande seulement. Une requête GET sans corps ni jeton vers
-//! l'API des releases, par le client `Service` du core. Aucune donnée de l'utilisateur ni de l'installation n'est
-//! envoyée : pas de version dans l'agent, pas d'identifiant. Le téléchargement et l'installation sont dans `update_install`.
+//! Update check, on request only. A GET request without body or token to
+//! the releases API, through the core's `Service` client. No user or installation data is
+//! sent: no version in the agent, no identifier. Download and installation are in `update_install`.
 
 use riff_core::net::Http;
 use serde::Deserialize;
 use std::cmp::Ordering;
 use std::time::Duration;
 
-/// Dépôt des releases. Constante unique. Une réponse 404 de l'API (sans jeton) est affichée par l'interface comme
-/// « aucune release publique ».
+/// Releases repository. Single constant. A 404 response from the API (without token) is shown by the interface as
+/// "no public release".
 pub const REPOSITORY: &str = "pouskit/riff-rs";
 const TIMEOUT: Duration = Duration::from_secs(10);
 const MAX_BODY: u64 = 1024 * 1024;
 const MAX_NOTES_CHARS: usize = 2000;
-/// La page de release ne peut être qu'ici : l'adresse vient du réseau, elle n'est jamais ouverte telle quelle sinon.
+/// The release page can only be here: the address comes from the network, it is never opened as is otherwise.
 const RELEASE_PAGE_PREFIX: &str = "https://github.com/";
 
 #[must_use]
@@ -32,11 +32,11 @@ pub struct Release {
 pub enum Outcome {
   UpToDate,
   Available(Release),
-  /// Le dépôt ne publie aucune release lisible sans jeton (404).
+  /// The repository publishes no release readable without a token (404).
   NoRelease,
 }
 
-/// Avancement de la vérification, montré dans « à propos ».
+/// Check progress, shown in "About".
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub enum UpdateState {
   #[default]
@@ -70,7 +70,7 @@ struct RawRelease {
   prerelease: bool,
 }
 
-/// Composantes numériques d'une version `v1.2.3-rc1+meta` et présence d'un suffixe de préversion.
+/// Numeric parts of a version `v1.2.3-rc1+meta` and presence of a pre-release suffix.
 fn parse_version(text: &str) -> Option<(Vec<u64>, bool)> {
   let text = text.trim().trim_start_matches(['v', 'V']);
   let without_build = text.split('+').next()?;
@@ -85,7 +85,7 @@ fn parse_version(text: &str) -> Option<(Vec<u64>, bool)> {
   (!parts.is_empty()).then_some((parts, pre))
 }
 
-/// `candidate` est strictement plus récente que `current`. `None` : l'une des deux n'est pas une version.
+/// `candidate` is strictly newer than `current`. `None`: one of the two is not a version.
 fn compare(candidate: &str, current: &str) -> Option<Ordering> {
   let (mut a, a_pre) = parse_version(candidate)?;
   let (mut b, b_pre) = parse_version(current)?;
@@ -102,7 +102,7 @@ fn truncate(notes: &str) -> String {
   }
 }
 
-/// Lit la réponse de l'API. Pure : les essais lui passent des réponses enregistrées.
+/// Reads the API response. Pure: tests pass it recorded responses.
 pub fn interpret(status: u16, body: &[u8], current: &str) -> Result<Outcome, CheckError> {
   match status {
     200 => {}
@@ -131,12 +131,12 @@ pub fn interpret(status: u16, body: &[u8], current: &str) -> Result<Outcome, Che
   }
 }
 
-/// Une requête GET vers `url`. `http` est le client `Service` : l'hôte doit figurer dans sa liste d'autorisation.
+/// A GET request to `url`. `http` is the `Service` client: the host must be in its allowlist.
 pub async fn check(http: &Http, url: &str, current: &str) -> Result<Outcome, CheckError> {
   let response = http
     .get(url)
     .header("Accept", "application/vnd.github+json")
-    // GitHub refuse une requête sans agent. Valeur fixe : ni version ni identifiant.
+    // GitHub rejects a request without an agent. Fixed value: neither version nor identifier.
     .header("User-Agent", "riff-rs")
     .timeout(TIMEOUT)
     .max_bytes(MAX_BODY)
@@ -151,7 +151,7 @@ pub async fn check(http: &Http, url: &str, current: &str) -> Result<Outcome, Che
   interpret(status, &body, current)
 }
 
-/// Vérifie la dernière release du dépôt par rapport à la version de ce programme.
+/// Checks the latest release of the repository against this program's version.
 pub async fn check_latest() -> Result<Outcome, CheckError> {
   check(&Http::service(), &releases_url(), env!("CARGO_PKG_VERSION")).await
 }
@@ -162,7 +162,7 @@ mod tests {
 
   fn release(tag: &str) -> String {
     format!(
-      r#"{{"tag_name":"{tag}","name":"Riff","draft":false,"prerelease":false,"html_url":"https://github.com/pouskit/riff-rs/releases/tag/{tag}","body":"- correctif\n- nouveauté"}}"#
+      r#"{{"tag_name":"{tag}","name":"Riff","draft":false,"prerelease":false,"html_url":"https://github.com/pouskit/riff-rs/releases/tag/{tag}","body":"- fix\n- nouveauté"}}"#
     )
   }
 
@@ -173,7 +173,7 @@ mod tests {
       outcome,
       Outcome::Available(Release {
         version: "0.2.0".into(),
-        notes: "- correctif\n- nouveauté".into(),
+        notes: "- fix\n- nouveauté".into(),
         url: "https://github.com/pouskit/riff-rs/releases/tag/v0.2.0".into(),
       })
     );
@@ -249,9 +249,9 @@ mod tests {
 
   #[test]
   fn long_notes_are_cut_on_a_character_boundary() {
-    let body = release("v0.2.0").replace("- correctif", &"é".repeat(MAX_NOTES_CHARS + 50));
+    let body = release("v0.2.0").replace("- fix", &"é".repeat(MAX_NOTES_CHARS + 50));
     let Outcome::Available(found) = interpret(200, body.as_bytes(), "0.1.0").unwrap() else {
-      panic!("release attendue")
+      panic!("expected release")
     };
     assert_eq!(
       found.notes.chars().filter(|c| *c == 'é').count(),

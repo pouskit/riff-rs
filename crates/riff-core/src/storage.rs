@@ -1,4 +1,4 @@
-//! Lecture et écriture atomique de storage.json et cache.json. Les jetons de l'interface passent par le coffre.
+//! Atomic read and write of storage.json and cache.json. Interface tokens go through the vault.
 
 use crate::paths;
 use crate::secrets::{KeyringStore, SecretName, SecretStore};
@@ -13,7 +13,7 @@ pub fn read_storage_disk() -> Option<Value> {
     return None;
   }
   let store = KeyringStore::default();
-  // Fichier d'une version précédente : les jetons en clair quittent le disque dès la première lecture.
+  // File from a previous version: plaintext tokens leave the disk on first read.
   if SECRET_KEYS.iter().any(|(key, _)| parsed.get(key).is_some()) {
     write_storage_disk(&parsed);
   }
@@ -76,15 +76,15 @@ pub fn write_cache_disk(data: &Value) {
   }
 }
 
-// Jetons que l'interface garde dans son stockage : ils vivent dans le coffre, et dans le fichier seulement si le coffre les refuse.
+// Tokens the interface keeps in its storage: they live in the vault, and in the file only if the vault refuses them.
 const SECRET_KEYS: [(&str, SecretName); 3] = [
   ("riff_deepl_api_key", SecretName::DeeplKey),
   ("riff_lastfm_sk", SecretName::LastfmSession),
   ("riff_lastfm_apisecret", SecretName::LastfmApiSecret),
 ];
 
-/// Copie à écrire sur le disque. Les jetons passent au coffre ; une clé absente est effacée du coffre (l'interface
-/// l'a supprimée). Si le coffre refuse l'écriture, le jeton reste dans le fichier, comme dans Riff d'origine : sinon il serait perdu.
+/// Copy to write to disk. Tokens go to the vault; a missing key is erased from the vault (the interface
+/// deleted it). If the vault refuses the write, the token stays in the file, as in original Riff: otherwise it would be lost.
 fn split_secrets(data: &Value, store: &dyn SecretStore) -> Value {
   let mut on_disk = data.clone();
   let Some(fields) = on_disk.as_object_mut() else {
@@ -114,8 +114,8 @@ fn split_secrets(data: &Value, store: &dyn SecretStore) -> Value {
   on_disk
 }
 
-/// Remet dans le stockage lu les jetons du coffre. Un jeton déjà dans le fichier est celui que le coffre a refusé,
-/// donc le plus récent : il n'est pas remplacé.
+/// Puts the vault tokens back into the read storage. A token already in the file is the one the vault refused,
+/// hence the most recent: it is not replaced.
 fn merge_secrets(data: &mut Value, store: &dyn SecretStore) {
   let Some(fields) = data.as_object_mut() else {
     return;
@@ -199,7 +199,7 @@ mod tests {
     assert_eq!(read, data);
   }
 
-  /// Coffre dont l'écriture échoue pour les noms listés, et dont la suppression échoue si `fail_delete`.
+  /// Vault whose write fails for the listed names, and whose deletion fails if `fail_delete`.
   #[derive(Debug, Default)]
   struct FlakyStore {
     inner: MemoryStore,

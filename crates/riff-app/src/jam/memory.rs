@@ -1,4 +1,4 @@
-//! Transport en mémoire pour les tests : aucun réseau, liens coupables à la demande.
+//! In-memory transport for tests: no network, links that can be cut on demand.
 
 use super::transport::{Link, Room, TransportError};
 use std::collections::HashMap;
@@ -20,7 +20,7 @@ struct HubInner {
   switches: Vec<Arc<Switch>>,
 }
 
-/// Annuaire partagé des écoutes en mémoire.
+/// Shared directory of the in-memory listeners.
 #[derive(Debug, Clone, Default)]
 pub struct Hub(Arc<Mutex<HubInner>>);
 
@@ -81,7 +81,7 @@ impl Hub {
     Ok(guest_link)
   }
 
-  /// Coupe toutes les connexions ouvertes ; les écoutes restent.
+  /// Cuts all open connections; the listeners stay.
   pub fn cut_all(&self) {
     let switches = std::mem::take(&mut self.lock().switches);
     for switch in switches {
@@ -111,7 +111,7 @@ impl Drop for MemoryListener {
   }
 }
 
-/// `riffmem<écoute>-<salle en hexadécimal>`.
+/// `riffmem<listener>-<room in hexadecimal>`.
 pub(super) fn parse_ticket(ticket: &str) -> Result<(u64, Room), TransportError> {
   let rest = ticket
     .strip_prefix(TICKET_PREFIX)
@@ -123,7 +123,7 @@ pub(super) fn parse_ticket(ticket: &str) -> Result<(u64, Room), TransportError> 
   ))
 }
 
-/// Interrupteur d'un lien : une fois coupé, toute lecture ou écriture échoue.
+/// Switch of a link: once cut, any read or write fails.
 #[derive(Debug, Default)]
 struct Switch {
   cut: AtomicBool,
@@ -144,7 +144,7 @@ impl Switch {
     }
   }
 
-  /// `Err` si le lien est coupé ; sinon mémorise le réveil.
+  /// `Err` if the link is cut; otherwise records the waker.
   fn check(&self, cx: &Context<'_>) -> io::Result<()> {
     if self.cut.load(Ordering::SeqCst) {
       return Err(io::ErrorKind::ConnectionReset.into());
@@ -157,7 +157,7 @@ impl Switch {
       wakers.push(cx.waker().clone());
     }
     drop(wakers);
-    // Coupure survenue entre le test et l'enregistrement du réveil.
+    // Cut happened between the check and the recording of the waker.
     if self.cut.load(Ordering::SeqCst) {
       return Err(io::ErrorKind::ConnectionReset.into());
     }

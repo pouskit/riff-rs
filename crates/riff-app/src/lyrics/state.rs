@@ -1,4 +1,4 @@
-//! État des paroles : titre chargé, surface affichée, défilement, éditeur et synchro manuelle.
+//! Lyrics state: loaded track, displayed surface, scrolling, editor and manual sync.
 
 use super::layout::{self, LineBox};
 use super::model::{Lyrics, WordState};
@@ -16,33 +16,33 @@ use iced::{Pixels, Size};
 use std::collections::HashMap;
 use std::ops::Range;
 
-/// Identifiant du `scrollable` des paroles.
+/// Id of the lyrics `scrollable`.
 pub const SCROLL_ID: &str = "lyrics-scroll";
 /// `.lyric-line` : 18 px par `--font-scale` 1,1875, interligne 1,45, marges 8 et 12.
 pub const PANEL_FONT: f32 = 21.375;
-/// `.tv-karaoke-content .lyric-line` : `clamp(1.8rem, 3.2vw, 2.8rem)`, en pixels écran (le `vw` est celui de la page CSS).
+/// `.tv-karaoke-content .lyric-line`: `clamp(1.8rem, 3.2vw, 2.8rem)`, in screen pixels (the `vw` is that of the CSS page).
 #[must_use]
 pub fn tvk_font(window_width: f32) -> f32 {
   (window_width / tokens::ZOOM * 0.032).clamp(28.8, 44.8) * tokens::ZOOM
 }
 pub const LINE_HEIGHT: f32 = 1.45;
-/// `.tv-karaoke-content .lyric-line` : `line-height: 1.5` (`styles.css:6554-6560`), plus précis que `1.45` de `styles.css:8348`.
+/// `.tv-karaoke-content .lyric-line`: `line-height: 1.5` (`styles.css:6554-6560`), more precise than `1.45` of `styles.css:8348`.
 pub const TVK_LINE_HEIGHT: f32 = 1.5;
 pub const LINE_PADDING_Y: f32 = 8.0;
 pub const LINE_PADDING_X: f32 = 12.0;
 /// `.lyrics-container` : `gap: 16px`.
 pub const LINE_SPACING: f32 = 16.0;
-/// Parenthèses du mode gradient : `0.66em`.
+/// Parentheses of the gradient mode: `0.66em`.
 pub const GRADIENT_PAREN_SCALE: f32 = 0.66;
 pub const WORD_GAP: f32 = 6.0;
 pub const PAREN_SCALE: f32 = 0.72;
 const GAP_HEIGHT: f32 = 38.0;
 const TVK_GAP_HEIGHT: f32 = 62.0;
 const TRANSLATION_HEIGHT: f32 = 24.0;
-/// `updateLyricsPadding` : marge haute et basse, en part de la zone.
+/// `updateLyricsPadding`: top and bottom margin, as a share of the area.
 const PADDING_SHARE: f32 = 0.42;
 
-/// Police des paroles : graisse 600 de `.lyric-line` (`styles.css:2546`), qui n'a pas de `font-family` et hérite donc de
+/// Lyrics font: weight 600 of `.lyric-line` (`styles.css:2546`), which has no `font-family` and therefore inherits from
 /// `--font-family` (`styles.css:76`), Google Sans.
 #[must_use]
 pub fn lyric_font(bold: bool) -> Font {
@@ -52,23 +52,23 @@ pub fn lyric_font(bold: bool) -> Font {
   }
 }
 
-/// Mise en page d'une ligne.
+/// Layout of a line.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct LineLayout {
-  /// Rangées de mots : plages d'indices dans les mots de la ligne.
+  /// Word rows: index ranges within the words of the line.
   pub rows: Vec<Range<usize>>,
   pub words: Vec<LineWord>,
   pub rtl: bool,
 }
 
-/// Un mot affiché.
+/// A displayed word.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct LineWord {
   pub text: String,
   pub paren: bool,
 }
 
-/// Découpe une ligne en mots : texte des mots chronométrés, sinon les mots du texte. Port du marquage `inParen`.
+/// Splits a line into words: text of the timed words, otherwise the words of the text. Port of the `inParen` marking.
 #[must_use]
 pub fn line_words(line: &super::model::Line) -> Vec<LineWord> {
   let tokens: Vec<&str> = if line.words.is_empty() {
@@ -95,10 +95,10 @@ pub fn line_words(line: &super::model::Line) -> Vec<LineWord> {
     .collect()
 }
 
-/// Mesure du texte, remplacée dans les tests par une largeur par caractère.
+/// Text measurement, replaced in tests by a width per character.
 #[expect(
   clippy::disallowed_methods,
-  reason = "hors de `view` : seul appelant `LyricsLayout::compute` (state.rs:151), appelé par `relayout` (lyrics/update.rs:294) sur message, avec cache de largeur par mot dans `compute_with`"
+  reason = "outside `view`: only caller is `LyricsLayout::compute` (state.rs:151), called by `relayout` (lyrics/update.rs:294) on message, with a per-word width cache in `compute_with`"
 )]
 fn measure_text(content: &str, size: f32, face: Font, width: f32) -> Size {
   let paragraph = Paragraph::with_text(text::Text {
@@ -115,23 +115,23 @@ fn measure_text(content: &str, size: f32, face: Font, width: f32) -> Size {
   paragraph.min_bounds()
 }
 
-/// Paramètres d'une mise en page.
+/// Parameters of a layout.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct LayoutParams {
   pub width: f32,
   pub viewport: f32,
   pub font: f32,
   pub face: Font,
-  /// Espace entre deux lignes : `gap` de `.lyrics-container`, ou `--tvk-gap` en plein écran.
+  /// Space between two lines: `gap` of `.lyrics-container`, or `--tvk-gap` in full screen.
   pub spacing: f32,
   pub style: WordStyle,
   pub word_mode: bool,
   pub tvk: bool,
-  /// Pixels écran par pixel CSS des marges fixes : le zoom de Riff dans le panneau, 1 en plein écran.
+  /// Screen pixels per CSS pixel of the fixed margins: Riff's zoom in the panel, 1 in full screen.
   pub scale: f32,
 }
 
-/// Résultat d'une mise en page.
+/// Result of a layout.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct LyricsLayout {
   pub params: Option<LayoutParams>,
@@ -141,7 +141,7 @@ pub struct LyricsLayout {
 }
 
 impl LyricsLayout {
-  /// Calcule la mise en page. Une largeur par texte déjà mesuré évite de remesurer le même mot.
+  /// Computes the layout. A width per already measured text avoids measuring the same word again.
   #[must_use]
   pub fn compute(lyrics: &Lyrics, params: LayoutParams, translations: Option<&[String]>) -> Self {
     Self::compute_with(
@@ -185,7 +185,7 @@ impl LyricsLayout {
         let height = if split.paren.is_empty() {
           measure(&split.main, params.font, params.face, params.width).height
         } else {
-          // Parenthèses plus petites, à la suite du texte : `margin-left: 0.28em`.
+          // Smaller parentheses, after the text: `margin-left: 0.28em`.
           let main = measure(&split.main, params.font, params.face, f32::INFINITY).width;
           let paren = measure(
             &split.paren,
@@ -241,7 +241,7 @@ impl LyricsLayout {
   }
 }
 
-/// Ligne en cours de synchro manuelle (`syncState.lines`).
+/// Line being manually synced (`syncState.lines`).
 #[derive(Debug, Clone, PartialEq)]
 pub struct SyncLine {
   pub text: String,
@@ -258,7 +258,7 @@ pub struct SyncState {
 }
 
 impl SyncState {
-  /// `handleSyncLineClick` : note le temps, puis cherche la prochaine ligne sans temps.
+  /// `handleSyncLineClick`: records the time, then looks for the next line without time.
   pub fn mark(&mut self, index: usize, time: f64) {
     let Some(line) = self.lines.get_mut(index) else {
       return;
@@ -279,13 +279,13 @@ impl SyncState {
     self.current = 0;
   }
 
-  /// Nombre de lignes chronométrées.
+  /// Number of timed lines.
   #[must_use]
   pub fn synced(&self) -> usize {
     self.lines.iter().filter(|line| line.time.is_some()).count()
   }
 
-  /// `saveSyncAndExit` : une ligne `[m:ss.xx]texte`, ou le texte seul.
+  /// `saveSyncAndExit`: a `[m:ss.xx]text` line, or the text alone.
   #[must_use]
   pub fn to_lrc(&self) -> String {
     self
@@ -308,7 +308,7 @@ impl SyncState {
   }
 }
 
-/// Contenu de l'éditeur : `text_editor::Content` n'est pas clonable.
+/// Editor content: `text_editor::Content` is not cloneable.
 #[derive(Debug)]
 pub struct EditorContent(pub text_editor::Content);
 
@@ -318,24 +318,24 @@ impl Clone for EditorContent {
   }
 }
 
-/// Paroles et surfaces qui les montrent.
+/// Lyrics and the surfaces that show them.
 #[derive(Debug, Clone)]
 pub struct LyricsState {
   pub lyrics: Option<Lyrics>,
   pub loading: bool,
-  /// Le titre courant quand la demande est partie : une réponse tardive est ignorée.
+  /// The current track when the request was sent: a late response is ignored.
   pub token: u64,
   pub panel_open: bool,
   /// `state.lyricsMode === 'word'`.
   pub word_mode: bool,
   pub tvk_open: bool,
-  /// Panneau de personnalisation de la vue plein écran (`#tvk-panel`).
+  /// Customization panel of the full-screen view (`#tvk-panel`).
   pub tvk_panel: bool,
-  /// `.tv-karaoke.tv-idle` : 3 s sans mouvement de souris, boutons de la vue masqués (`app.js:6540-6552`).
+  /// `.tv-karaoke.tv-idle`: 3 s without mouse movement, view buttons hidden (`app.js:6540-6552`).
   pub tvk_idle: bool,
-  /// Dernier mouvement de souris dans la vue plein écran.
+  /// Last mouse movement in the full-screen view.
   pub tvk_active: Option<std::time::Instant>,
-  /// Entrée, sortie et horloge des orbes de la vue plein écran.
+  /// Entry, exit and clock of the orbs of the full-screen view.
   pub tvk_motion: crate::motion::TvkMotion,
   /// Transitions d'ouverture et de fermeture de `#tvk-panel`.
   pub panel_motion: crate::motion::TvkPanelMotion,
@@ -344,13 +344,13 @@ pub struct LyricsState {
   pub active: Option<usize>,
   pub offset: f32,
   pub viewport: f32,
-  /// Hauteur annoncée par le `scrollable` de la surface affichée. Sans elle, une estimation.
+  /// Height announced by the `scrollable` of the displayed surface. Without it, an estimate.
   pub reported_viewport: Option<f32>,
   pub animation: Option<ScrollAnimation>,
-  /// Changement de ligne active en cours dans la vue plein écran.
+  /// Active line change in progress in the full-screen view.
   pub transition: Option<LineTransition>,
   pub last_set_offset: f32,
-  /// Position lissée entre deux événements du moteur.
+  /// Position smoothed between two engine events.
   pub position: f64,
   pub clock_base: f64,
   pub clock_at: Option<std::time::Instant>,
@@ -397,13 +397,13 @@ impl Default for LyricsState {
 }
 
 impl LyricsState {
-  /// Les paroles ont des temps.
+  /// The lyrics have times.
   #[must_use]
   pub fn is_synced(&self) -> bool {
     self.lyrics.as_ref().is_some_and(Lyrics::is_synced)
   }
 
-  /// La ligne active est un blanc : ses barres suivent l'analyseur.
+  /// The active line is a gap: its bars follow the analyzer.
   #[must_use]
   pub fn active_gap(&self) -> bool {
     match (self.lyrics.as_ref(), self.active) {
@@ -412,7 +412,7 @@ impl LyricsState {
     }
   }
 
-  /// États des mots d'une ligne, pour le mode `words`. Les autres lignes n'ont ni mot actif, ni couleur propre.
+  /// Word states of a line, for the `words` mode. Other lines have neither an active word nor their own color.
   #[must_use]
   pub fn word_states(&self, index: usize) -> Vec<WordState> {
     match self.lyrics.as_ref() {
@@ -422,10 +422,10 @@ impl LyricsState {
   }
 }
 
-/// Points de mesure du dégradé par caractère.
+/// Per-character gradient measurement points.
 const SAMPLES: usize = 16;
 
-/// `riff_lyrics_gradient_tightness` : portion de la ligne couverte par le front du dégradé, et position de chaque caractère.
+/// `riff_lyrics_gradient_tightness`: share of the line covered by the gradient front, and position of each character.
 #[must_use]
 pub fn gradient_runs(text: &str, fill: f32, tightness: u32) -> Vec<(String, f32)> {
   let chars: Vec<char> = text.chars().collect();
@@ -437,7 +437,7 @@ pub fn gradient_runs(text: &str, fill: f32, tightness: u32) -> Vec<(String, f32)
   // `calc(k * (100% + fw) - fw)` et `calc(k * (100% + fw))`.
   let start = fill * (1.0 + front) - front;
   let end = fill * (1.0 + front);
-  // Part remplie d'un caractère : moyenne du dégradé sur sa largeur, le texte n'étant colorable que caractère par caractère.
+  // Filled share of a character: average of the gradient over its width, since text can only be colored character by character.
   let amount = |rank: usize| -> f32 {
     let at = |x: f32| {
       if x <= start {
@@ -482,7 +482,7 @@ mod tests {
     }
   }
 
-  /// Un caractère aussi large que la police, retour à la ligne par largeur.
+  /// A character as wide as the font, line wrap by width.
   fn fake_measure(content: &str, size: f32, _face: Font, width: f32) -> Size {
     let chars = content.chars().count() as f32 * size;
     if width.is_finite() {
@@ -570,10 +570,10 @@ mod tests {
 
   #[test]
   fn small_parentheses_do_not_add_a_row_when_they_fit() {
-    // « aaaa » 40 px, marge 2,8 px, « (bb) » 26,4 px en petit : 69,2 px dans une zone de 100.
+    // "aaaa" 40 px, margin 2.8 px, "(bb)" 26.4 px small: 69.2 px in an area of 100.
     let result = layout("[00:01.00]aaaa (bb)", WordStyle::Gradient, true);
     assert_eq!(result.boxes[0].height, 14.5 + 16.0);
-    // 70 + 2,8 + 26,4 px dépassent 80 px : deux rangées.
+    // 70 + 2.8 + 26.4 px exceed 80 px: two rows.
     let lyrics = Lyrics::parse("[00:01.00]aaaaaaa (bb)", false);
     let narrow = LayoutParams {
       width: 80.0,
@@ -618,7 +618,7 @@ mod tests {
     assert_eq!(sync.current, 1);
     sync.lines[2].time = Some(9.0);
     sync.mark(1, 2.0);
-    assert_eq!(sync.current, 3, "plus aucune ligne après");
+    assert_eq!(sync.current, 3, "no more lines after");
     assert_eq!(sync.synced(), 3);
     sync.mark(99, 2.0);
     assert_eq!(sync.synced(), 3);

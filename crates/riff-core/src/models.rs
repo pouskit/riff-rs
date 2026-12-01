@@ -1,17 +1,17 @@
-//! Types du domaine. Seul `Track` est typé pour l'instant, les autres réponses restent des `Value`.
+//! Domain types. Only `Track` is typed for now, the other responses remain `Value`s.
 
 use crate::error::CoreError;
 use crate::privacy::clean_url;
 use crate::util::{normalize_number_value, value_to_string};
 use serde_json::{Value, json};
 
-/// Titre normalisé, avec les mêmes règles que `normalize_track_obj`.
+/// Normalized track, with the same rules as `normalize_track_obj`.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Track {
   pub id: String,
   pub title: String,
   pub artist: String,
-  /// En secondes : entier ou flottant selon la source.
+  /// In seconds: integer or float depending on the source.
   pub duration: f64,
   pub thumbnail: String,
   pub url: String,
@@ -208,7 +208,7 @@ mod tests {
   #[test]
   fn rejects_what_normalize_track_obj_rejects() {
     assert!(matches!(
-      Track::try_from(&json!("texte")),
+      Track::try_from(&json!("text")),
       Err(CoreError::BadRequest(_))
     ));
     assert!(matches!(

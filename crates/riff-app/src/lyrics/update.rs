@@ -1,5 +1,5 @@
-//! Messages des paroles et image d'animation. Port de `loadSyncedLyrics`, `updateSyncedLyricsHighlight`,
-//! `openCustomLyricsEditor`, `openSyncMode` et de la décision de lancer ou non `startVisualizers`.
+//! Lyrics messages and animation frame. Port of `loadSyncedLyrics`, `updateSyncedLyricsHighlight`,
+//! `openCustomLyricsEditor`, `openSyncMode`, and the decision whether to start `startVisualizers`.
 
 use super::model::Lyrics;
 use super::scroll::{Easing, ScrollAnimation, clamp_speed};
@@ -21,18 +21,18 @@ use serde_json::{Value, json};
 use std::sync::LazyLock;
 use std::time::{Duration, Instant};
 
-/// Les images plus rapprochées sont ignorées : deux fenêtres ou un écran rapide gardent le pas de 60 Hz.
+/// Frames closer together are ignored: two windows or a fast screen keep the 60 Hz step.
 pub const MIN_TICK: Duration = Duration::from_millis(14);
 /// `body.perf` : `timestamp - lastFrameTime < 33` saute l'image (`app.js:3080`).
 pub const PERF_TICK: Duration = Duration::from_millis(33);
-/// Écart maximal de la position lissée par rapport au dernier événement du moteur.
+/// Maximum gap of the smoothed position from the last engine event.
 const MAX_INTERPOLATION: f64 = 1.0;
 
 static GAP_LINE: LazyLock<Regex> = LazyLock::new(|| {
   Regex::new(r"(?i)^\[?\s*(?:instrumental|music|intro|outro|solo)\s*\]?$").expect("motif valide")
 });
 
-/// Messages des paroles.
+/// Lyrics messages.
 #[derive(Debug, Clone)]
 pub enum LyricsMessage {
   TogglePanel,
@@ -61,7 +61,7 @@ pub enum LyricsMessage {
 }
 
 impl App {
-  /// Demande les paroles du titre courant.
+  /// Requests the lyrics of the current track.
   pub(crate) fn load_lyrics(&mut self) -> Vec<Effect> {
     let token = self.player.token;
     let state = &mut self.lyrics;
@@ -148,7 +148,7 @@ impl App {
     }]
   }
 
-  /// Réponses du core pour les paroles.
+  /// Core responses for the lyrics.
   pub(crate) fn lyrics_reply(
     &mut self,
     tag: &ReplyTag,
@@ -171,7 +171,7 @@ impl App {
         self.lyrics.lyrics = Some(lyrics);
         self.relayout();
         let mut effects = self.lyrics_words_request(token);
-        // `app.js:5241` : `trEnabled && trAuto` lance la traduction à l'arrivée des paroles.
+        // `app.js:5241`: `trEnabled && trAuto` starts the translation when the lyrics arrive.
         if self.settings.visual.tr_auto && !self.lyrics.translate_on {
           effects.extend(self.start_translation());
         }
@@ -208,12 +208,12 @@ impl App {
             let error = reply.get("error").and_then(Value::as_str).unwrap_or("");
             tracing::warn!(
               error = %riff_core::logging::redact_urls(error),
-              "traduction des paroles refusée"
+              "lyrics translation rejected"
             );
           }
           Err(error) => tracing::warn!(
             error = %riff_core::logging::redact_urls(&error),
-            "traduction des paroles en échec"
+            "lyrics translation failed"
           ),
         }
         Vec::new()
@@ -238,7 +238,7 @@ impl App {
     }
   }
 
-  /// Largeur et hauteur de la zone des paroles.
+  /// Width and height of the lyrics area.
   fn lyric_zone(&self) -> (f32, f32) {
     let window = self.window.size.unwrap_or(crate::app::DEFAULT_WINDOW);
     if self.lyrics.tvk_open {
@@ -249,7 +249,7 @@ impl App {
       );
     }
     let panel = self.settings.visual.right_panel_width;
-    // Panneau, zone des paroles puis marge de chaque ligne : tout en pixels CSS convertis.
+    // Panel, lyrics area, then margin of each line: all converted from CSS pixels.
     let width = tokens::css(panel)
       - tokens::right_panel::PADDING_SIDE * 2.0
       - tokens::right_panel::LYRICS_PADDING_X * 2.0
@@ -260,7 +260,7 @@ impl App {
     )
   }
 
-  /// Recalcule la mise en page après un changement de paroles, de surface ou de taille.
+  /// Recomputes the layout after a change of lyrics, surface or size.
   pub(crate) fn relayout(&mut self) {
     let (width, estimated) = self.lyric_zone();
     let viewport = self.lyrics.reported_viewport.unwrap_or(estimated);
@@ -304,7 +304,7 @@ impl App {
     state.animation = None;
   }
 
-  /// Le mode gradient est actif (`isGradientMode`).
+  /// The gradient mode is active (`isGradientMode`).
   #[must_use]
   pub fn is_gradient_mode(&self) -> bool {
     self.lyrics.word_mode
@@ -312,20 +312,20 @@ impl App {
       && self.settings.visual.lyrics_word_style == WordStyle::Gradient
   }
 
-  /// La traduction est proposée : décision 8. Il faut le consentement du core (`translationEnabled`, coupé par défaut)
-  /// et `riff_tr_enabled`, qui masque le bouton dans Riff (`app.js:6096`). L'interrupteur ne vaut jamais consentement.
+  /// Translation is offered: decision 8. The core's consent is required (`translationEnabled`, off by default)
+  /// and `riff_tr_enabled`, which hides the button in Riff (`app.js:6096`). The switch never counts as consent.
   #[must_use]
   pub const fn translation_available(&self) -> bool {
     self.lyrics.translation_enabled && self.settings.visual.tr_enabled
   }
 
-  /// `#right-panel` prend sa place : Riff l'ouvre au lancement, avec ou sans titre en cours. Il reste affiché sous `.tv-karaoke`.
+  /// `#right-panel` takes its place: Riff opens it at launch, with or without a current track. It stays shown under `.tv-karaoke`.
   #[must_use]
   pub const fn panel_shown(&self) -> bool {
     self.lyrics.panel_open
   }
 
-  /// `showRpControls` : montre les commandes du panneau, puis les cache 1,8 s après le dernier mouvement.
+  /// `showRpControls`: shows the panel controls, then hides them 1.8 s after the last movement.
   pub(crate) fn show_panel_controls(&mut self) -> Vec<Effect> {
     let controls = &mut self.ui.panel_controls;
     controls.visible = true;
@@ -337,13 +337,13 @@ impl App {
     )]
   }
 
-  /// Le panneau de paroles est affiché.
+  /// The lyrics panel is shown.
   #[must_use]
   pub fn panel_visible(&self) -> bool {
     self.lyrics.panel_open && self.player.current.is_some()
   }
 
-  /// Fenêtre principale réduite ou masquée dans la zone de notification.
+  /// Main window minimized or hidden in the notification area.
   #[must_use]
   pub fn is_minimized(&self) -> bool {
     self.window.main_hidden
@@ -353,25 +353,25 @@ impl App {
         .is_some_and(|position| position.x <= crate::window::MINIMIZED_POSITION)
   }
 
-  /// Une surface montre les paroles : le mode pochette de la vue plein écran les masque.
+  /// A surface shows the lyrics: the full-screen view's cover mode hides them.
   fn lyrics_visible(&self) -> bool {
-    // Sous le plein écran, `openTvKaraoke` a déplacé les paroles hors du panneau : il reste affiché, sans paroles.
+    // In full screen, `openTvKaraoke` moved the lyrics out of the panel: it stays shown, without lyrics.
     (self.panel_visible() && !self.lyrics.tvk_open)
       || (self.lyrics.tvk_open && self.tvk_lyrics_shown())
       || self.lyrics.mini_open
       || (self.compact_layout() && self.window.mini_lyrics)
   }
 
-  /// Pochette façonnée de la barre de lecture : `m3cEnabled` est faux sous `body.perf` (`app.js:16812`).
+  /// Shaped cover of the playback bar: `m3cEnabled` is false under `body.perf` (`app.js:16812`).
   #[must_use]
   pub fn m3_cover_on(&self) -> bool {
     self.settings.visual.m3_cover && !crate::motion::perf()
   }
 
-  /// Un visualiseur lit l'analyseur : sinon il passe à sa petite FFT (décision 5).
+  /// A visualizer reads the analyzer: otherwise it switches to its small FFT (decision 5).
   #[must_use]
   pub fn visualizer_visible(&self) -> bool {
-    // `body.perf` : l'analyseur n'est plus lu et les visualiseurs ne sont plus dessinés (`app.js:3089`).
+    // `body.perf`: the analyzer is no longer read and the visualizers are no longer drawn (`app.js:3089`).
     if self.is_minimized() || crate::motion::perf() {
       return false;
     }
@@ -381,19 +381,19 @@ impl App {
     self.player.current.is_some() && (bars || tvk || gap)
   }
 
-  /// Un calque ou la barre de lecture a besoin de la prochaine image (décision 4). Faux : aucun rendu demandé.
+  /// A layer or the playback bar needs the next frame (decision 4). False: no render requested.
   #[must_use]
   pub fn animation_needed(&self) -> bool {
     self.layers_need_frames() || self.playbar_needs_frames() || self.theme_fade.running(self.now)
   }
 
-  /// La barre de lecture demande des images : l'onde ondule avec l'horloge pendant la lecture (`app.js:3453`), et le bouton
-  /// lecture/pause ou le suivi de la position ont une transition en cours.
+  /// The playback bar requests frames: the wave ripples with the clock during playback (`app.js:3453`), and the button
+  /// play/pause or the position tracking has a transition in progress.
   fn playbar_needs_frames(&self) -> bool {
     if self.is_minimized() {
       return false;
     }
-    // `body.no-wavy` (posé par `body.perf`) : trait droit, la phase n'est plus dessinée.
+    // `body.no-wavy` (set by `body.perf`): straight line, the phase is no longer drawn.
     let wave = !crate::motion::perf()
       && self.player.current.is_some()
       && self.playback.is_playing
@@ -401,7 +401,7 @@ impl App {
     wave || self.playbar_motion.animating(self.now)
   }
 
-  /// Un calque a besoin de la prochaine image, sans la barre de lecture.
+  /// A layer needs the next frame, without the playback bar.
   #[must_use]
   pub fn layers_need_frames(&self) -> bool {
     if self.is_minimized() {
@@ -423,7 +423,7 @@ impl App {
       && self.m3_cover_on()
       && !self.lyrics.tvk_open
       && (playing || self.visuals.shape.is_settling(playing));
-    // Le calque du fond et l'aperçu des réglages ont chacun leur `meshFloat` ; speed 0 : `animation-duration: 0s`, rien ne bouge.
+    // The background layer and the settings preview each have their `meshFloat`; speed 0: `animation-duration: 0s`, nothing moves.
     let mesh = visual.mesh.period_secs().is_some()
       && !crate::motion::mesh_frozen()
       && (self.mesh_shown()
@@ -431,7 +431,7 @@ impl App {
           && self.screen == crate::screens::Screen::Settings
           && visual.mesh_gradient
           && visual.mesh_brightness > 0));
-    // Les `.g-spinner` (toast spinner, chargement d'un album) et les `.m3-circular-progress` de l'accueil tournent avec l'horloge de `App`.
+    // The `.g-spinner` (toast spinner, album loading) and the `.m3-circular-progress` of the home turn with `App`'s clock.
     let spinners = self.toasts.animating(self.now)
       || self.play_wait.animating(self.now)
       || (self.screen == crate::screens::Screen::Search
@@ -439,7 +439,7 @@ impl App {
       || (self.screen == crate::screens::Screen::Album && self.ui.album.loading)
       || self.home_spinner.animating()
       || self.trending_spinner.animating();
-    // Page artiste : le badge tourne tant qu'il est affiché (`infinite`), le chargeur tant que la réponse n'est pas là.
+    // Artist page: the badge turns while it is shown (`infinite`), the loader while the response has not arrived.
     let artist = self.screen == crate::screens::Screen::Artist && {
       let view = &self.ui.artist;
       let motion = &self.artist_motion;
@@ -465,7 +465,7 @@ impl App {
       || self
         .entry_motion
         .running(self.now, self.data.playlists.len());
-    // Les orbes du fond tournent tant que la vue plein écran est ouverte (`tvkOrbit1-4`, `infinite`).
+    // The background orbs turn while the full-screen view is open (`tvkOrbit1-4`, `infinite`).
     let orbits = self.lyrics.tvk_open && self.lyrics.tvk_motion.orbiting();
     scrolling
       || motion
@@ -480,19 +480,19 @@ impl App {
       || self.splash.is_some()
   }
 
-  /// Le minuteur vit dans la fenêtre principale tant qu'elle est dessinée.
+  /// The timer lives in the main window while it is drawn.
   #[must_use]
   pub fn main_ticker(&self) -> bool {
     !self.visuals.unthrottled && !self.is_minimized() && self.animation_needed()
   }
 
-  /// Fenêtre principale réduite : le minuteur passe dans les mini-paroles.
+  /// Main window minimized: the timer moves to the mini lyrics.
   #[must_use]
   pub fn mini_ticker(&self) -> bool {
     !self.visuals.unthrottled && self.is_minimized() && self.animation_needed()
   }
 
-  /// Une image d'animation : `freq` vaut les octets de l'analyseur si un visualiseur est visible.
+  /// An animation frame: `freq` holds the analyzer bytes if a visualizer is visible.
   pub fn animation_tick(&mut self, at: Instant, freq: &[u8; FREQ_BINS]) -> Vec<Effect> {
     let mut effects = self.toast_frame(at);
     if self.menu_leaving.is_some() && !self.overlay_motion.menu_fading(at) {
@@ -512,7 +512,7 @@ impl App {
     self.visuals.freq = *freq;
     let visual = &self.settings.visual;
     let (smooth, sens) = viz::viz_settings(visual.viz_smooth, visual.viz_sens);
-    // `body.perf` : ni lecture de l'analyseur ni dessin des visualiseurs, les barres gardent leur dernier état (`app.js:3089`).
+    // `body.perf`: neither analyzer reads nor visualizer drawing, the bars keep their last state (`app.js:3089`).
     let drawn = !crate::motion::perf();
     if drawn && visual.bar_wave {
       if playing {
@@ -544,7 +544,7 @@ impl App {
     effects
   }
 
-  /// Lisse la position entre deux événements du moteur.
+  /// Smooths the position between two engine events.
   fn update_position(&mut self, at: Instant) {
     let engine = self.playback.position.as_secs_f64();
     let state = &mut self.lyrics;
@@ -562,7 +562,7 @@ impl App {
     };
   }
 
-  /// `updateSyncedLyricsHighlight` : ligne active, puis défilement.
+  /// `updateSyncedLyricsHighlight`: active line, then scrolling.
   fn follow_active_line(&mut self, at: Instant) -> Vec<Effect> {
     let mut effects = Vec::new();
     let mut changed_from = None;
@@ -605,7 +605,7 @@ impl App {
     effects
   }
 
-  /// Messages des paroles.
+  /// Lyrics messages.
   pub(crate) fn update_lyrics(&mut self, message: LyricsMessage) -> Vec<Effect> {
     match message {
       LyricsMessage::TogglePanel => {
@@ -626,7 +626,7 @@ impl App {
       LyricsMessage::Scrolled { offset, viewport } => {
         let state = &mut self.lyrics;
         state.offset = offset;
-        // `wheel` annule l'animation dans Riff.
+        // `wheel` cancels the animation in Riff.
         if state.animation.is_some() && (offset - state.last_set_offset).abs() > 2.0 {
           state.animation = None;
         }
@@ -739,7 +739,7 @@ impl App {
         }
         if !self.lyrics.tvk_open {
           if self.lyrics.tvk_motion.enabled {
-            // Hors animation, `now` date de la dernière image : `tvk-in` part de l'instant réel.
+            // Outside animation, `now` is dated from the last frame: `tvk-in` starts from the real instant.
             self.now = Instant::now();
           }
           self.lyrics.tvk_motion.open(self.now);
@@ -827,14 +827,14 @@ impl App {
     self.start_translation()
   }
 
-  /// Cache les lignes traduites (`state.trActive = false`).
+  /// Hides the translated lines (`state.trActive = false`).
   pub(crate) fn stop_translation(&mut self) {
     self.lyrics.translate_on = false;
     self.lyrics.translations = None;
     self.relayout();
   }
 
-  /// Active la traduction et la demande si des paroles sont chargées.
+  /// Enables the translation and the request if lyrics are loaded.
   pub(crate) fn start_translation(&mut self) -> Vec<Effect> {
     if !self.translation_available() {
       return Vec::new();
@@ -843,7 +843,7 @@ impl App {
     self.request_translation()
   }
 
-  /// Demande les lignes traduites dans la langue cible courante (`fetchAndApplyTranslation`). Rien ne part sans consentement.
+  /// Requests the translated lines in the current target language (`fetchAndApplyTranslation`). Nothing is sent without consent.
   pub(crate) fn request_translation(&self) -> Vec<Effect> {
     if !self.translation_available() {
       return Vec::new();
@@ -949,13 +949,13 @@ impl App {
     vec![Effect::AudioSeek(Duration::ZERO), Effect::AudioPlay, toast]
   }
 
-  /// Espace pendant la synchro : note la ligne attendue. `None` si la synchro est fermée.
+  /// Space during sync: records the expected line. `None` if sync is closed.
   pub(crate) fn sync_space(&mut self) -> Option<Vec<Effect>> {
     let current = self.lyrics.sync.as_ref()?.current;
     Some(self.update_lyrics(LyricsMessage::SyncLine(current)))
   }
 
-  /// Échap : d'abord la synchro, l'éditeur, le panneau de personnalisation, puis la vue plein écran.
+  /// Escape: first the sync, then the editor, the customization panel, then the full-screen view.
   pub(crate) fn escape_lyrics(&mut self) -> Option<Vec<Effect>> {
     if self.lyrics.sync.take().is_some() || self.lyrics.editor.take().is_some() {
       return Some(Vec::new());
@@ -975,7 +975,7 @@ fn save_failed(reason: &str) -> Effect {
   Effect::Toast(format!("Failed to save lyrics: {reason}"), ToastKind::Error)
 }
 
-/// Hauteur maximale de la zone des barres de la vue plein écran, en pixels CSS : `clamp(52px, 8.5vh, 84px)` (`app.js:2850`).
+/// Maximum height of the bars area of the full-screen view, in CSS pixels: `clamp(52px, 8.5vh, 84px)` (`app.js:2850`).
 pub const TVK_BAR_ZONE: f32 = 84.0;
 
 #[cfg(test)]
@@ -992,7 +992,7 @@ mod tests {
   fn track(id: &str) -> Track {
     Track {
       id: Some(id.to_string()),
-      title: Some("Titre".to_string()),
+      title: Some("Track".to_string()),
       artist: Some("Artiste".to_string()),
       duration: Some(200.0),
       url: Some(format!("https://exemple.org/{id}")),
@@ -1058,7 +1058,7 @@ mod tests {
 
   const SYNCED: &str = "[00:01.00]one\n[00:03.00]two\n[00:05.00]three\n[00:07.00]four";
 
-  /// Une image : `AnimationFrame` règle l'horloge de `App` avant le tick.
+  /// A frame: `AnimationFrame` sets `App`'s clock before the tick.
   fn tick(app: &mut App, at: Instant) -> Vec<Effect> {
     app.now = at;
     app.animation_tick(at, &[0; FREQ_BINS])
@@ -1075,7 +1075,7 @@ mod tests {
       crate::ui::ListId::Favorites,
       0,
     )));
-    let (tag, path, query) = lyric_request(&effects).expect("demande de paroles");
+    let (tag, path, query) = lyric_request(&effects).expect("lyrics request");
     assert_eq!(
       *tag,
       ReplyTag::Lyrics {
@@ -1083,7 +1083,7 @@ mod tests {
       }
     );
     assert_eq!(path, "/api/lyrics");
-    assert_eq!(query_value(query, "title"), Some("Titre"));
+    assert_eq!(query_value(query, "title"), Some("Track"));
     assert_eq!(query_value(query, "artist"), Some("Artiste"));
     assert_eq!(query_value(query, "source"), Some("lrclib"));
     assert_eq!(query_value(query, "online"), Some("1"));
@@ -1205,7 +1205,7 @@ mod tests {
     );
     assert!(
       tick(&mut app, start + Duration::from_secs(3)).is_empty(),
-      "rien tant que la ligne ne change pas"
+      "nothing while the line does not change"
     );
   }
 
@@ -1234,13 +1234,10 @@ mod tests {
     tick(&mut app, start + Duration::from_millis(200));
     assert_eq!(app.lyrics.position, 2.25);
     tick(&mut app, start + Duration::from_secs(60));
-    assert_eq!(app.lyrics.position, 3.25, "l'écart reste borné");
+    assert_eq!(app.lyrics.position, 3.25, "the gap stays bounded");
     app.playback.is_playing = false;
     tick(&mut app, start + Duration::from_secs(61));
-    assert_eq!(
-      app.lyrics.position, 2.25,
-      "à l'arrêt, la position du moteur"
-    );
+    assert_eq!(app.lyrics.position, 2.25, "at rest, the engine position");
   }
 
   #[test]
@@ -1266,7 +1263,7 @@ mod tests {
     app.playback.is_playing = false;
     assert!(
       !app.animation_needed(),
-      "à l'arrêt, sans effet continu : aucun rendu"
+      "at rest, no continuous effect: no render"
     );
   }
 
@@ -1303,7 +1300,7 @@ mod tests {
     assert!(app.animation_needed());
     assert!(
       !app.main_ticker() && app.mini_ticker(),
-      "le minuteur vit dans la fenêtre encore dessinée"
+      "the timer lives in the window still drawn"
     );
     app.playback.is_playing = false;
     assert!(!app.animation_needed());
@@ -1314,7 +1311,10 @@ mod tests {
     let mut app = with_lyrics(SYNCED);
     assert!(app.main_ticker() && !app.mini_ticker());
     app.visuals.unthrottled = true;
-    assert!(!app.main_ticker(), "la mesure de capacité suit l'écran");
+    assert!(
+      !app.main_ticker(),
+      "the capacity measure follows the screen"
+    );
     app.visuals.unthrottled = false;
     app.playback.is_playing = false;
     assert!(!app.main_ticker() && !app.mini_ticker());
@@ -1364,7 +1364,7 @@ mod tests {
     while app.animation_needed() {
       tick(&mut app, start);
       frames += 1;
-      assert!(frames < 200, "les barres ne s'arrêtent pas");
+      assert!(frames < 200, "the bars do not stop");
     }
   }
 
@@ -1373,7 +1373,7 @@ mod tests {
     let mut app = playing(app());
     app.settings.visual.m3_cover = true;
     assert!(app.animation_needed());
-    // Les approches de la vitesse se calculent sur le temps écoulé : des images à 60 Hz.
+    // The speed approaches are computed on the elapsed time: frames at 60 Hz.
     let start = Instant::now();
     let mut frames = 0_u32;
     let mut next = |app: &mut App| {
@@ -1405,7 +1405,7 @@ mod tests {
     assert!(!app.animation_needed());
   }
 
-  /// Remet les interrupteurs de mouvement à zéro quand un test finit.
+  /// Resets the motion switches when a test ends.
   struct MotionGuard;
 
   impl MotionGuard {
@@ -1440,10 +1440,10 @@ mod tests {
       let _guard = MotionGuard::new(reduced, perf);
       assert!(
         !app.animation_needed(),
-        "réduit {reduced}, performance {perf}"
+        "reduced {reduced}, performance {perf}"
       );
       assert_eq!(phase(&app), 0.0, "`meshFloat` : `transform: none`");
-      assert!(app.mesh_shown(), "le calque reste affiché");
+      assert!(app.mesh_shown(), "the layer stays shown");
     }
   }
 
@@ -1452,7 +1452,7 @@ mod tests {
     let mut app = app();
     app.lyrics.tvk_open = true;
     app.lyrics.tvk_motion = crate::motion::TvkMotion::launched();
-    // L'entrée `tvk-in` est finie : seules les orbes tiennent encore le rythme (`body.perf` ne touche pas `tvk-in`).
+    // The `tvk-in` entry is finished: only the orbs still keep the rhythm (`body.perf` does not touch `tvk-in`).
     app
       .lyrics
       .tvk_motion
@@ -1462,7 +1462,7 @@ mod tests {
       let _guard = MotionGuard::new(true, false);
       assert!(
         app.animation_needed(),
-        "`!important` plus spécifique que `.force-reduced-motion *`"
+        "`!important` more specific than `.force-reduced-motion *`"
       );
     }
     let _guard = MotionGuard::new(false, true);
@@ -1479,16 +1479,13 @@ mod tests {
     app.animation_tick(start, &[255; FREQ_BINS]);
     let bars = app.visuals.bar.clone();
     let _guard = MotionGuard::new(false, true);
-    assert!(!app.visualizer_visible(), "l'analyseur n'est plus lu");
+    assert!(!app.visualizer_visible(), "the analyzer is no longer read");
     assert!(!app.m3_cover_on());
     app.animation_tick(start + Duration::from_millis(40), &[255; FREQ_BINS]);
-    assert_eq!(
-      app.visuals.bar, bars,
-      "les barres gardent leur dernier état"
-    );
+    assert_eq!(app.visuals.bar, bars, "the bars keep their last state");
     assert!(
       !app.animation_needed(),
-      "ni barres, ni onde, ni pochette façonnée à animer"
+      "no bars, no wave, no shaped cover to animate"
     );
   }
 
@@ -1505,7 +1502,7 @@ mod tests {
     app.sync_mesh(at);
     assert!(
       app.visuals.mesh_started.is_none(),
-      "maillage coupé : calque en display none"
+      "mesh cut: layer in display none"
     );
     app.settings.visual.mesh_gradient = true;
     app.sync_mesh(at);
@@ -1515,13 +1512,13 @@ mod tests {
     assert_eq!(
       app.visuals.mesh_started,
       Some(at),
-      "un calque déjà affiché garde son départ"
+      "an already shown layer keeps its start"
     );
     app.settings.visual.cover_bg = true;
     app.sync_mesh(later);
     assert!(
       app.visuals.mesh_started.is_none(),
-      "`body.cover-bg-on` masque le calque"
+      "`body.cover-bg-on` hides the layer"
     );
     app.settings.visual.cover_bg = false;
     app.sync_mesh(later);
@@ -1535,7 +1532,7 @@ mod tests {
     app.settings.visual.mesh.speed = 20.0;
     app.screen = crate::screens::Screen::Settings;
     app.ui.prefs.mesh_open = true;
-    assert!(!app.animation_needed(), "maillage coupé : aperçu vide");
+    assert!(!app.animation_needed(), "mesh cut: empty preview");
     app.settings.visual.mesh_gradient = true;
     assert!(app.animation_needed());
     app.ui.prefs.mesh_open = false;
@@ -1546,7 +1543,7 @@ mod tests {
   #[test]
   fn the_analyser_is_only_needed_by_a_visible_visualizer() {
     let mut app = with_lyrics(SYNCED);
-    assert!(!app.visualizer_visible(), "paroles seules");
+    assert!(!app.visualizer_visible(), "lyrics only");
     app.settings.visual.bar_wave = true;
     assert!(app.visualizer_visible());
     app.settings.visual.bar_wave = false;
@@ -1596,7 +1593,7 @@ mod tests {
       ..
     }) = effects.first()
     else {
-      panic!("attendu : demande de traduction");
+      panic!("expected: translation request");
     };
     assert_eq!(*path, "/api/translate");
     let body: Value = serde_json::from_str(body).unwrap();
@@ -1631,10 +1628,10 @@ mod tests {
       ..
     }) = effects.first()
     else {
-      panic!("attendu : enregistrement");
+      panic!("expected: recording");
     };
     assert_eq!(*path, "/api/save-custom-lyrics");
-    assert_eq!(query_value(query, "title"), Some("Titre"));
+    assert_eq!(query_value(query, "title"), Some("Track"));
     assert_eq!(
       serde_json::from_str::<Value>(body).unwrap(),
       json!({ "lyrics": "[Instrumental]\none" })
@@ -1712,7 +1709,7 @@ mod tests {
       ..
     }) = effects.first()
     else {
-      panic!("attendu : enregistrement");
+      panic!("expected: recording");
     };
     assert_eq!(*path, "/api/save-custom-lyrics");
     assert_eq!(
@@ -1728,7 +1725,10 @@ mod tests {
     app.update_lyrics(LyricsMessage::OpenSync);
     let was_playing = app.playback.is_playing;
     app.update(Message::Player(PlayerMessage::TogglePlay));
-    assert_eq!(app.playback.is_playing, was_playing, "Espace note la ligne");
+    assert_eq!(
+      app.playback.is_playing, was_playing,
+      "Space records the line"
+    );
     assert_eq!(app.lyrics.sync.as_ref().unwrap().synced(), 1);
   }
 
@@ -1802,7 +1802,7 @@ mod tests {
     app.update_lyrics(LyricsMessage::ToggleMode);
     assert!(
       !app.lyrics.word_mode,
-      "sans karaoke_words, le mode reste en lignes"
+      "without karaoke_words, the mode stays in lines"
     );
   }
 
@@ -1816,7 +1816,7 @@ mod tests {
       offset: app.lyrics.last_set_offset + 1.0,
       viewport,
     });
-    assert!(app.lyrics.animation.is_some(), "notre propre défilement");
+    assert!(app.lyrics.animation.is_some(), "our own scrolling");
     app.update_lyrics(LyricsMessage::Scrolled {
       offset: 900.0,
       viewport,
@@ -1841,7 +1841,7 @@ mod tests {
       offset: 10.0,
       viewport: 512.0,
     });
-    assert_eq!(app.lyrics.active, Some(2), "la même zone ne relance rien");
+    assert_eq!(app.lyrics.active, Some(2), "the same area restarts nothing");
   }
 
   #[test]
@@ -1878,10 +1878,7 @@ mod tests {
     app.update_lyrics(LyricsMessage::TogglePanel);
     assert!(app.panel_shown());
     app.lyrics.tvk_open = true;
-    assert!(
-      app.panel_shown(),
-      "le panneau reste affiché sous le plein écran"
-    );
+    assert!(app.panel_shown(), "the panel stays shown under full screen");
   }
 
   #[test]
@@ -1891,23 +1888,23 @@ mod tests {
     assert!(!app.ui.panel_controls.visible);
     let effects = app.update_ui(UiMessage::PanelMoved);
     let [Effect::PanelControlsTimer(first, delay)] = effects.as_slice() else {
-      panic!("une échéance attendue : {effects:?}");
+      panic!("expected a deadline: {effects:?}");
     };
     assert!(app.ui.panel_controls.visible);
     assert_eq!(*delay, CONTROLS_AFTER_MOVE);
-    // Un mouvement de plus ne lance pas d'autre minuteur.
+    // One more movement starts no other timer.
     assert!(app.update_ui(UiMessage::PanelMoved).is_empty());
-    // Échéance atteinte pendant un mouvement récent : le panneau attend le reste du délai.
+    // Deadline reached during a recent movement: the panel waits for the rest of the delay.
     let effects = app.update_ui(UiMessage::PanelControlsDue(*first));
     assert!(matches!(
       effects.as_slice(),
       [Effect::PanelControlsTimer(generation, rest)] if generation == first && *rest <= CONTROLS_AFTER_MOVE
     ));
     assert!(app.ui.panel_controls.visible);
-    // Sortie : 350 ms, et l'ancienne échéance ne compte plus.
+    // Exit: 350 ms, and the old deadline no longer counts.
     let effects = app.update_ui(UiMessage::PanelLeft);
     let [Effect::PanelControlsTimer(second, delay)] = effects.as_slice() else {
-      panic!("une échéance attendue : {effects:?}");
+      panic!("expected a deadline: {effects:?}");
     };
     assert_eq!(*delay, CONTROLS_AFTER_LEAVE);
     assert!(second > first);

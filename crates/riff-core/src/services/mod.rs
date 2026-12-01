@@ -1,4 +1,4 @@
-//! Services : recherche, flux, paroles, imports et outils externes.
+//! Services: search, streams, lyrics, imports and external tools.
 
 use crate::core::{Core, MAX_BODY_BYTES};
 use crate::library::find_cached_file;

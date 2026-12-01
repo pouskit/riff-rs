@@ -1,4 +1,4 @@
-//! Écran de développement (`--dev`) : prouve le tuyau vers le core et le moteur audio.
+//! Development screen (`--dev`): proves the pipe to the core and the audio engine.
 
 use crate::app::{App, Effect, Message};
 use crate::settings::ThemeMode;
@@ -25,11 +25,11 @@ const PATH_FIELD: &str = "dev-path";
 const QUERY_FIELD: &str = "dev-query";
 const COVER_FIELD: &str = "dev-cover";
 const SEARCH_LIMIT: &str = "50";
-/// Volume de départ du moteur (`DEFAULT_VOLUME` de `riff_audio::engine`).
+/// Starting volume of the engine (`DEFAULT_VOLUME` in `riff_audio::engine`).
 const ENGINE_DEFAULT_VOLUME: f32 = 0.85;
 const LANGUAGES: [&str; 3] = ["en", "ru", "uk"];
 
-/// Résultat de recherche affiché brut.
+/// Raw search result as displayed.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TrackRow {
   pub title: String,
@@ -37,7 +37,7 @@ pub struct TrackRow {
   pub thumbnail: String,
 }
 
-/// Lit les titres d'une réponse de `/api/search`.
+/// Reads the tracks from a `/api/search` response.
 #[must_use]
 pub fn rows_from_search(body: &Value) -> Vec<TrackRow> {
   let field = |track: &Value, name: &str| {
@@ -63,7 +63,7 @@ pub fn rows_from_search(body: &Value) -> Vec<TrackRow> {
     .unwrap_or_default()
 }
 
-/// Messages de l'écran de développement.
+/// Messages of the development screen.
 #[derive(Debug, Clone)]
 pub enum DevMessage {
   PathChanged(String),
@@ -87,7 +87,7 @@ pub enum DevMessage {
   PublishState,
 }
 
-/// État de l'écran de développement.
+/// State of the development screen.
 #[derive(Debug, Clone)]
 pub struct DevState {
   pub path: String,
@@ -119,7 +119,7 @@ impl Default for DevState {
   }
 }
 
-/// Mise à jour. Aucune E/S ici.
+/// Update. No I/O here.
 pub fn update(app: &mut App, message: DevMessage) -> Vec<Effect> {
   let Some(dev) = app.dev.as_mut() else {
     return Vec::new();
@@ -177,11 +177,11 @@ pub fn update(app: &mut App, message: DevMessage) -> Vec<Effect> {
       };
       let items = vec![
         MenuItem::new(
-          "Thème depuis la pochette",
+          "Theme from cover",
           Message::Dev(DevMessage::ApplyRowCover(index)),
         ),
         MenuItem::new(
-          "Afficher le titre",
+          "Show title",
           Message::ShowToast(row.title.clone(), ToastKind::Info, None),
         ),
       ];
@@ -237,27 +237,27 @@ fn playback_section<'a>(app: &'a App, dev: &'a DevState) -> Element<'a, Message>
   let duration = playback.duration.unwrap_or_default().as_secs_f32();
   let position = dev.seek_preview.unwrap_or(playback.position.as_secs_f32());
   let status = format!(
-    "Position {} / {}  |  {} Hz  |  {}{}  |  périphérique : {}",
+    "Position {} / {}  |  {} Hz  |  {}{}  |  device: {}",
     clock(playback.position),
     clock(playback.duration.unwrap_or_default()),
     playback.sample_rate.unwrap_or_default(),
     if playback.is_playing {
-      "lecture"
+      "playing"
     } else {
-      "arrêt"
+      "stopped"
     },
     if playback.buffering {
-      ", mémoire tampon"
+      ", buffering"
     } else {
       ""
     },
-    playback.device.as_deref().unwrap_or("par défaut"),
+    playback.device.as_deref().unwrap_or("default"),
   );
   let mut body = column![
     row![
       text_field(
         PATH_FIELD,
-        "Chemin d'un fichier audio local",
+        "Path to a local audio file",
         &dev.path,
         |path| dev_message(DevMessage::PathChanged(path)),
         Some(dev_message(DevMessage::LoadPath)),
@@ -327,13 +327,9 @@ fn search_section(dev: &DevState) -> Element<'_, Message> {
     },
     |index| result_row(dev, index),
   );
-  let label = if dev.searching {
-    "Recherche en cours"
-  } else {
-    "Chercher"
-  };
+  let label = if dev.searching { "Searching" } else { "Search" };
   section(
-    "Recherche (core réel)",
+    "Search (real core)",
     column![
       row![
         text_field(
@@ -347,7 +343,7 @@ fn search_section(dev: &DevState) -> Element<'_, Message> {
       ]
       .spacing(8),
       text(format!(
-        "{} résultat(s). Clic : thème depuis la pochette, clic droit : menu.",
+        "{} result(s). Click: theme from cover, right-click: menu.",
         dev.results.len()
       ))
       .size(13),
@@ -360,12 +356,12 @@ fn search_section(dev: &DevState) -> Element<'_, Message> {
 fn devices_section(dev: &DevState) -> Element<'_, Message> {
   let mut list = Column::new().spacing(4);
   list = list.push(text_button(
-    "Périphérique par défaut",
+    "Default device",
     Some(dev_message(DevMessage::SelectDevice(None))),
   ));
   for device in &dev.devices {
     let label = if device.is_default {
-      format!("{} (défaut)", device.name)
+      format!("{} (default)", device.name)
     } else {
       device.name.clone()
     };
@@ -376,7 +372,7 @@ fn devices_section(dev: &DevState) -> Element<'_, Message> {
       )))),
     ));
   }
-  section("Périphériques", list)
+  section("Devices", list)
 }
 
 fn theme_section<'a>(app: &'a App, dev: &'a DevState) -> Element<'a, Message> {
@@ -389,8 +385,8 @@ fn theme_section<'a>(app: &'a App, dev: &'a DevState) -> Element<'a, Message> {
   };
   let source = match &app.theme.source {
     ThemeSource::Accent => format!("accent {}", app.settings.theme_accent),
-    ThemeSource::Cover(color) => format!("pochette {color}"),
-    ThemeSource::File(id) => format!("fichier {id}"),
+    ThemeSource::Cover(color) => format!("cover {color}"),
+    ThemeSource::File(id) => format!("file {id}"),
   };
   let mut files = Column::new().spacing(4);
   for entry in &dev.themes {
@@ -399,26 +395,26 @@ fn theme_section<'a>(app: &'a App, dev: &'a DevState) -> Element<'a, Message> {
         entry.name.as_str(),
         Some(Message::SelectThemeFile(entry.id.clone())),
       )),
-      ThemeStatus::Refused(reason) => text(format!("{} : refusé, {reason}", entry.name))
+      ThemeStatus::Refused(reason) => text(format!("{}: refused, {reason}", entry.name))
         .size(13)
         .into(),
-      ThemeStatus::Incompatible => text(format!("{} : thème CSS incompatible", entry.name))
+      ThemeStatus::Incompatible => text(format!("{}: incompatible CSS theme", entry.name))
         .size(13)
         .into(),
     });
   }
   let mut body = column![
     text(format!(
-      "Source : {source}, primaire {}",
+      "Source: {source}, primary {}",
       app.theme.scheme.primary
     ))
     .size(13),
     row![
-      mode("Sombre", ThemeMode::Dark),
-      mode("Clair", ThemeMode::Light),
-      mode("Auto (pochette)", ThemeMode::Auto),
+      mode("Dark", ThemeMode::Dark),
+      mode("Light", ThemeMode::Light),
+      mode("Auto (cover)", ThemeMode::Auto),
       text_button(
-        "Quitter le fichier",
+        "Leave file",
         app
           .settings
           .native_theme
@@ -430,21 +426,21 @@ fn theme_section<'a>(app: &'a App, dev: &'a DevState) -> Element<'a, Message> {
     row![
       text_field(
         COVER_FIELD,
-        "Chemin d'une pochette PNG ou JPEG",
+        "Path to a PNG or JPEG cover",
         &dev.cover_path,
         |path| dev_message(DevMessage::CoverPathChanged(path)),
         Some(dev_message(DevMessage::ApplyCoverPath)),
       ),
-      tonal("Appliquer", Some(dev_message(DevMessage::ApplyCoverPath))),
+      tonal("Apply", Some(dev_message(DevMessage::ApplyCoverPath))),
     ]
     .spacing(8),
     files,
   ]
   .spacing(8);
   if let Some(error) = &app.last_theme_error {
-    body = body.push(text(format!("Thème refusé : {error}")).size(13));
+    body = body.push(text(format!("Theme refused: {error}")).size(13));
   }
-  section("Thème", body)
+  section("Theme", body)
 }
 
 fn language_section(app: &App) -> Element<'_, Message> {
@@ -456,55 +452,51 @@ fn language_section(app: &App) -> Element<'_, Message> {
     }
   });
   let [en, ru, uk] = buttons;
-  section("Langue", row![en, ru, uk].spacing(8))
+  section("Language", row![en, ru, uk].spacing(8))
 }
 
 fn components_section(app: &App) -> Element<'_, Message> {
   let dialog = Dialog {
-    title: "Dialogue de démonstration".to_string(),
-    body: "Tab reste dans le dialogue, Échap ou un clic sur le voile le ferme.".to_string(),
-    cancel: "Annuler".to_string(),
-    confirm: Some("Confirmer".to_string()),
+    title: "Demo dialog".to_string(),
+    body: "Tab stays in the dialog, Escape or a click on the scrim closes it.".to_string(),
+    cancel: "Cancel".to_string(),
+    confirm: Some("Confirm".to_string()),
   };
-  let confirmed = Message::ShowToast("Dialogue confirmé".to_string(), ToastKind::Success, None);
+  let confirmed = Message::ShowToast("Dialog confirmed".to_string(), ToastKind::Success, None);
   let core_event = app
     .last_core_event
     .as_ref()
-    .map_or_else(|| "aucun".to_string(), |event| format!("{event:?}"));
+    .map_or_else(|| "none".to_string(), |event| format!("{event:?}"));
   section(
-    "Composants et événements",
+    "Components and events",
     column![
       row![
         tonal(
-          "Dialogue",
+          "Dialog",
           Some(Message::OpenDialog(dialog, Some(Box::new(confirmed))))
         ),
         tonal(
           "Notification",
           Some(Message::ShowToast(
-            "Notification de démonstration".to_string(),
+            "Demo notification".to_string(),
             ToastKind::Info,
             None
           ))
         ),
         tonal(
-          "Publier AppState",
+          "Publish AppState",
           Some(dev_message(DevMessage::PublishState))
         ),
       ]
       .spacing(8),
-      text(format!("Dernier CoreEvent : {core_event}")).size(13),
-      text(format!(
-        "Notifications en attente : {}",
-        app.toasts.queue.len()
-      ))
-      .size(13),
+      text(format!("Last CoreEvent: {core_event}")).size(13),
+      text(format!("Pending notifications: {}", app.toasts.queue.len())).size(13),
     ]
     .spacing(8),
   )
 }
 
-/// Vue de l'écran.
+/// Screen view.
 #[must_use]
 pub fn view(app: &App) -> Element<'_, Message> {
   let Some(dev) = app.dev.as_ref() else {
@@ -651,7 +643,7 @@ mod tests {
     let mut app = app();
     send(
       &mut app,
-      DevMessage::SearchDone(Err("réseau coupé".to_string())),
+      DevMessage::SearchDone(Err("network down".to_string())),
     );
     assert_eq!(
       app.toasts.active.map(|toast| toast.kind),

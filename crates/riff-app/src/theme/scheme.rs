@@ -1,4 +1,4 @@
-//! Schémas M3 et thème iced correspondant.
+//! M3 schemes and the matching iced theme.
 
 use crate::theme::contrast;
 use iced::theme::Palette;
@@ -12,20 +12,20 @@ use material_colors::hct::Hct;
 use material_colors::scheme::Scheme;
 use material_colors::theme::ThemeBuilder;
 
-/// Couleur source d'un Riff vierge (`app.js:594`, `:183`, `:817`). Le lavande `rgb(180, 159, 224)` des captures vient
-/// de l'accent `#7342D7` du profil de l'utilisateur, pas de ce défaut.
+/// Source color of a fresh Riff (`app.js:594`, `:183`, `:817`). The lavender `rgb(180, 159, 224)` of the captures comes
+/// from the `#7342D7` accent of the user's profile, not from this default.
 pub const DEFAULT_SOURCE: Rgb = Rgb::new(0x52, 0x47, 0xD1);
-/// Fond sombre de Riff (`--page-solid`).
+/// Riff's dark background (`--page-solid`).
 pub const DARK_SURFACE: Rgb = Rgb::new(0x12, 0x12, 0x12);
 
-/// Schéma M3 généré à partir d'une couleur source.
+/// M3 scheme generated from a source color.
 #[must_use]
 pub fn from_source(source: Rgb, dark: bool) -> Scheme {
   let schemes = ThemeBuilder::with_source(source).build().schemes;
   if dark { schemes.dark } else { schemes.light }
 }
 
-/// Schéma du thème par couleur d'accent : fond de Riff en sombre, primaire égale à l'accent si le contraste le permet.
+/// Scheme of the accent-color theme: Riff's dark background, primary equal to the accent when the contrast allows it.
 #[must_use]
 pub fn from_accent(accent: Rgb, dark: bool) -> Scheme {
   let mut scheme = from_source(accent, dark);
@@ -39,7 +39,7 @@ pub fn from_accent(accent: Rgb, dark: bool) -> Scheme {
   scheme
 }
 
-/// Style de palette de la page de réglages (`PALETTE_STYLES`, `app.js:1099`).
+/// Palette style of the settings page (`PALETTE_STYLES`, `app.js:1099`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PaletteStyle {
   Classic,
@@ -50,7 +50,7 @@ pub enum PaletteStyle {
 }
 
 impl PaletteStyle {
-  /// Valeur inconnue : `classic`, comme `PALETTE_STYLES[styleKey] || PALETTE_STYLES.classic`.
+  /// Unknown value: `classic`, like `PALETTE_STYLES[styleKey] || PALETTE_STYLES.classic`.
   #[must_use]
   pub fn parse(value: &str) -> Self {
     match value {
@@ -62,7 +62,7 @@ impl PaletteStyle {
     }
   }
 
-  /// Décalages de teinte secondaire et tertiaire, échelles de saturation primaire et des conteneurs (`PALETTE_STYLES`).
+  /// Secondary and tertiary hue shifts, primary and container saturation scales (`PALETTE_STYLES`).
   const fn dark_scales(self) -> (f64, f64, f64, f64) {
     match self {
       Self::Classic => (0.0, 0.0, 1.0, 1.0),
@@ -84,7 +84,7 @@ impl PaletteStyle {
   }
 }
 
-/// Réglages du thème : luminosité et intensité en pourcentage.
+/// Theme settings: lightness and intensity in percent.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ThemeStyle {
   pub brightness: u8,
@@ -94,13 +94,13 @@ pub struct ThemeStyle {
   pub highlight_buttons: bool,
 }
 
-/// Intensité par défaut de Riff : l'accent y reste exact.
+/// Riff's default intensity: the accent stays exact.
 const REFERENCE_INTENSITY: f64 = 85.0;
-/// `isMonochrome` (`app.js:1195`) : sous ce seuil, plus aucune couleur.
+/// `isMonochrome` (`app.js:1195`): below this threshold, no color left.
 const MONOCHROME_BELOW: u8 = 8;
 const TONAL_SPOT_TERTIARY_SHIFT: f64 = 60.0;
 
-/// `hslToHex` de Riff, `saturation` et `lightness` en pourcentage.
+/// Riff's `hslToHex`, `saturation` and `lightness` in percent.
 fn hsl(hue: f64, saturation: f64, lightness: f64) -> Rgb {
   let (s, l) = (saturation / 100.0, lightness / 100.0);
   let a = s * l.min(1.0 - l);
@@ -112,7 +112,7 @@ fn hsl(hue: f64, saturation: f64, lightness: f64) -> Rgb {
   Rgb::new(channel(0.0), channel(8.0), channel(4.0))
 }
 
-/// Teinte et saturation HSL d'une couleur, arrondies à l'entier comme `rgbToHsl` (`app.js:1056`).
+/// HSL hue and saturation of a color, rounded to the integer like `rgbToHsl` (`app.js:1056`).
 fn hue_saturation(color: Rgb) -> (f64, f64) {
   let (r, g, b) = (
     f64::from(color.red) / 255.0,
@@ -141,8 +141,8 @@ fn hue_saturation(color: Rgb) -> (f64, f64) {
   ((hue * 60.0).round(), (saturation * 100.0).round())
 }
 
-/// Schéma M3 avec les réglages de la page « Thème ». Les surfaces suivent les formules de `app.js:1199` et `:1260`,
-/// les couleurs viennent de `material-colors`, avec une chrominance réduite par l'intensité.
+/// M3 scheme with the settings of the `Theme` page. Surfaces follow the formulas of `app.js:1199` and `:1260`,
+/// colors come from `material-colors`, with chroma reduced by the intensity.
 #[must_use]
 pub fn styled(accent: Rgb, dark: bool, style: ThemeStyle) -> Scheme {
   let mut source = Hct::new(accent);
@@ -159,7 +159,7 @@ pub fn styled(accent: Rgb, dark: bool, style: ThemeStyle) -> Scheme {
   };
   let mut builder = ThemeBuilder::with_source(scaled).variant(variant);
   if style.palette == PaletteStyle::Classic && !monochrome {
-    // `classic` garde la même teinte pour la couleur tertiaire (`tertHueShift: 0`) : `TonalSpot` y ajoute 60 degrés.
+    // `classic` keeps the same hue for the tertiary color (`tertHueShift: 0`): `TonalSpot` adds 60 degrees there.
     let mut tertiary = Hct::new(scaled);
     let hue = tertiary.get_hue();
     tertiary.set_hue(hue - TONAL_SPOT_TERTIARY_SHIFT);
@@ -184,9 +184,9 @@ pub fn styled(accent: Rgb, dark: bool, style: ThemeStyle) -> Scheme {
   scheme
 }
 
-/// Erreur : `generateM3Palette` ne la pose qu'en monochrome (`app.js:1225`, `:1286`) ; sinon la valeur de `:root`
-/// (`styles.css:58`) reste. Le gris clair monochrome de Riff (`#777777` sur blanc, 4,48:1) passe sous le contraste
-/// exigé : il garde l'erreur de `material-colors`.
+/// Error: `generateM3Palette` only sets it in monochrome (`app.js:1225`, `:1286`); otherwise the `:root` value
+/// (`styles.css:58`) stays. Riff's monochrome light gray (`#777777` on white, 4.48:1) falls below the contrast
+/// required: it keeps the `material-colors` error.
 fn apply_error(scheme: &mut Scheme, dark: bool, monochrome: bool) {
   let (error, on_error) = match (monochrome, dark) {
     (false, _) => (Rgb::new(0xf2, 0xb8, 0xb5), Rgb::new(0x60, 0x14, 0x10)),
@@ -197,8 +197,8 @@ fn apply_error(scheme: &mut Scheme, dark: bool, monochrome: bool) {
   scheme.on_error = on_error;
 }
 
-/// Rôles de couleur du thème sombre de Riff (`generateM3Palette`, `app.js:1285`) : formules HSL de l'application
-/// d'origine, mesurées sur `tokens.json` (accent de repos lavande, texte sur accent `#2c1d49`).
+/// Color roles of Riff's dark theme (`generateM3Palette`, `app.js:1285`): HSL formulas of the original
+/// application, measured on `tokens.json` (lavender resting accent, text on accent `#2c1d49`).
 fn apply_dark_roles(scheme: &mut Scheme, accent: Rgb, style: ThemeStyle) {
   let (hue, _) = hue_saturation(accent);
   let (secondary_shift, tertiary_shift, primary_scale, container_scale) =
@@ -217,7 +217,7 @@ fn apply_dark_roles(scheme: &mut Scheme, accent: Rgb, style: ThemeStyle) {
   let primary = hsl(hue, sat, 75.0);
   scheme.primary = primary;
   scheme.on_primary = hsl(hue, sat_med, 20.0);
-  // `rgba(primary, 0.18)` sur le fond de la page.
+  // `rgba(primary, 0.18)` on the page background.
   scheme.primary_container = mix(scheme.surface, primary, 0.18);
   scheme.on_primary_container = primary;
   scheme.secondary = hsl(secondary_hue, sat_low2, 75.0);
@@ -231,7 +231,7 @@ fn apply_dark_roles(scheme: &mut Scheme, accent: Rgb, style: ThemeStyle) {
   scheme.outline_variant = Rgb::new(0x28, 0x2a, 0x33);
 }
 
-/// Mélange linéaire par canal : `weight` de `over` sur `base`.
+/// Linear per-channel blend: `weight` of `over` on `base`.
 fn mix(base: Rgb, over: Rgb, weight: f64) -> Rgb {
   let channel =
     |b: u8, o: u8| (f64::from(b) * (1.0 - weight) + f64::from(o) * weight).round() as u8;
@@ -285,13 +285,13 @@ fn apply_surfaces(scheme: &mut Scheme, accent: Rgb, dark: bool, style: ThemeStyl
   }
 }
 
-/// Thème iced : chaque widget de base lit les rôles M3 par `extended_palette`.
+/// iced theme: each base widget reads the M3 roles through `extended_palette`.
 #[must_use]
 pub fn to_iced_theme(name: String, scheme: &Scheme, dark: bool) -> Theme {
   to_iced_theme_with(name, scheme, dark, true)
 }
 
-/// Comme [`to_iced_theme`]. Sans `highlight`, les boutons principaux sont neutres (`body:not(.highlight-buttons)`).
+/// Like [`to_iced_theme`]. Without `highlight`, the primary buttons are neutral (`body:not(.highlight-buttons)`).
 #[must_use]
 pub fn to_iced_theme_with(name: String, scheme: &Scheme, dark: bool, highlight: bool) -> Theme {
   let s = scheme;
@@ -364,7 +364,7 @@ fn color(rgb: Rgb) -> Color {
   Color::from_rgb8(rgb.red, rgb.green, rgb.blue)
 }
 
-/// Couche d'état M3 du survol : 8 % de la couleur du texte.
+/// M3 state layer for hover: 8 % of the text color.
 fn state_layer(background: Rgb, text: Rgb) -> Color {
   const OPACITY: f32 = 0.08;
   let (b, t) = (color(background), color(text));
@@ -379,7 +379,7 @@ fn state_layer(background: Rgb, text: Rgb) -> Color {
 mod tests {
   use super::*;
 
-  /// Lavande des captures, accent de test.
+  /// Lavender of the captures, test accent.
   const LAVENDER: Rgb = Rgb::new(0xB4, 0x9E, 0xE0);
 
   #[test]

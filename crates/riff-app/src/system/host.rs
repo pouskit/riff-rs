@@ -1,5 +1,5 @@
-//! Fil système : zone de notification, raccourcis globaux et session média vivent sur un fil à boucle de messages,
-//! à l'écart de la boucle d'`iced`. Les événements remontent par `SystemEvent`, les demandes descendent par `HostRequest`.
+//! System thread: notification area, global shortcuts and media session live on a message-loop thread,
+//! apart from the `iced` loop. Events go up through `SystemEvent`, requests go down through `HostRequest`.
 
 use super::SystemEvent;
 use super::autostart;
@@ -10,7 +10,7 @@ use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
 use tokio::sync::mpsc::UnboundedSender;
 
-/// Libellés du menu de la zone de notification.
+/// Labels of the notification area menu.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TrayLabels {
   pub show_hide: String,
@@ -32,44 +32,44 @@ impl Default for TrayLabels {
   }
 }
 
-/// Réglages initiaux du fil système.
+/// Initial settings of the system thread.
 #[derive(Debug, Clone, Default)]
 pub struct HostInit {
   pub labels: TrayLabels,
   pub media_session: bool,
-  /// État initial de la case « Always on top » du menu.
+  /// Initial state of the "Always on top" menu checkbox.
   pub always_on_top: bool,
-  /// État initial de l'entrée « Start with Windows » du menu.
+  /// Initial state of the "Start with Windows" menu entry.
   pub autostart: autostart::State,
 }
 
-/// Demande de l'application au fil système.
+/// Request from the application to the system thread.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum HostRequest {
   NowPlaying(NowPlaying),
-  /// Active ou coupe la session média. `hwnd` : fenêtre principale (Windows), connue après son ouverture.
+  /// Enables or disables the media session. `hwnd`: main window (Windows), known after it opens.
   MediaSession {
     enabled: bool,
     hwnd: Option<isize>,
   },
   Labels(TrayLabels),
-  /// Coche ou décoche l'entrée « Always on top » du menu pour suivre le réglage.
+  /// Checks or unchecks the "Always on top" menu entry to follow the setting.
   AlwaysOnTop(bool),
-  /// Coche ou grise l'entrée « Start with Windows » d'après le registre.
+  /// Checks or greys out the "Start with Windows" entry according to the registry.
   Autostart(autostart::State),
-  /// Ré-enregistre raccourcis et session (retour de veille ou déverrouillage).
+  /// Re-registers shortcuts and session (resume from sleep or unlock).
   Resume,
   Quit,
 }
 
-/// État observable depuis l'interface.
+/// Observable state from the interface.
 #[derive(Debug, Default)]
 pub struct Report {
-  /// Raccourcis refusés (déjà pris par un autre programme), au format lisible.
+  /// Rejected shortcuts (already taken by another program), in readable form.
   pub failed_hotkeys: Mutex<Vec<String>>,
-  /// La session média est ouverte.
+  /// The media session is open.
   pub session_active: AtomicBool,
-  /// L'icône de la zone de notification est affichée.
+  /// The notification area icon is shown.
   pub tray_active: AtomicBool,
 }
 
@@ -89,7 +89,7 @@ impl Report {
   }
 }
 
-/// Poignée du fil système.
+/// Handle of the system thread.
 pub struct Host {
   requests: Sender<HostRequest>,
   wake: Box<dyn Fn() + Send + Sync>,
@@ -112,7 +112,7 @@ impl Host {
     }
   }
 
-  /// Envoie une demande et réveille la boucle de messages.
+  /// Sends a request and wakes the message loop.
   pub fn send(&self, request: HostRequest) {
     if self.requests.send(request).is_ok() {
       (self.wake)();
@@ -136,7 +136,7 @@ impl Drop for Host {
   }
 }
 
-/// Partie commune aux plateformes : la session média et le dernier titre connu.
+/// Cross-platform part: the media session and the last known track.
 #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
 pub struct Core {
   events: UnboundedSender<SystemEvent>,
@@ -161,7 +161,7 @@ impl Core {
     }
   }
 
-  /// Applique une demande commune. `false` : l'application demande l'arrêt.
+  /// Applies a common request. `false`: the application requests a stop.
   pub fn apply(&mut self, request: HostRequest) -> bool {
     match request {
       HostRequest::NowPlaying(now) => {
@@ -184,11 +184,11 @@ impl Core {
     true
   }
 
-  /// Ouvre ou ferme la session pour correspondre au réglage. Fermer la session libère les touches média.
+  /// Opens or closes the session to match the setting. Closing the session releases the media keys.
   fn sync_session(&mut self) {
     match (self.wanted, self.session.is_some()) {
       (true, false) => {
-        // Windows : pas de session sans fenêtre. Linux et macOS n'en ont pas besoin.
+        // Windows: no session without a window. Linux and macOS do not need one.
         if cfg!(windows) && self.hwnd.is_none() {
           return;
         }
@@ -200,7 +200,7 @@ impl Core {
             }
             self.session = Some(session);
           }
-          Err(error) => tracing::warn!(%error, "session média indisponible"),
+          Err(error) => tracing::warn!(%error, "media session unavailable"),
         }
       }
       (false, true) => self.session = None,
@@ -212,7 +212,7 @@ impl Core {
       .store(self.session.is_some(), Ordering::Relaxed);
   }
 
-  /// Retour de veille : la session est détruite puis recréée avec le dernier titre.
+  /// Resume from sleep: the session is destroyed then recreated with the last track.
   pub fn recreate_session(&mut self) {
     self.session = None;
     self.sync_session();

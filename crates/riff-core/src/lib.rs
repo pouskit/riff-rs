@@ -1,4 +1,4 @@
-//! Logique métier de Riff, sans HTTP.
+//! Riff business logic, without HTTP.
 
 pub mod adopt;
 pub mod config;

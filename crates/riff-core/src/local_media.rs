@@ -31,7 +31,7 @@ pub fn is_audio_file(p: &Path) -> bool {
     .unwrap_or(false)
 }
 
-/// Copie les fichiers donnés dans la bibliothèque et renvoie leurs entrées.
+/// Copies the given files into the library and returns their entries.
 pub fn import_audio_files_from(files: Vec<PathBuf>) -> Vec<Value> {
   let lib_dir = paths::library_dir();
   let _ = fs::create_dir_all(&lib_dir);
@@ -530,7 +530,7 @@ pub fn extract_local_track_metadata(file_path: &Path) -> Option<Value> {
   }))
 }
 
-/// Lit les tags des fichiers donnés.
+/// Reads the tags of the given files.
 pub fn local_files_metadata(files: Vec<PathBuf>) -> Vec<Value> {
   files
     .into_iter()
@@ -565,7 +565,7 @@ fn collect_audio_files(dir: &Path, depth: usize, out: &mut Vec<PathBuf>) {
   }
 }
 
-/// Parcourt les dossiers donnés et lit les tags des fichiers audio trouvés.
+/// Walks the given folders and reads the tags of the audio files found.
 pub fn local_folders_metadata(dirs: Vec<PathBuf>) -> Vec<Value> {
   if dirs.is_empty() {
     return Vec::new();
@@ -599,7 +599,7 @@ pub fn rescan_local_metadata(paths: Vec<String>) -> Vec<Value> {
   out
 }
 
-/// Nom de fichier proposé et contenu de l'export des playlists.
+/// Proposed file name and content of the playlist export.
 #[must_use]
 pub fn playlists_export(payload: &Value) -> (String, String) {
   let default_name = payload
@@ -617,7 +617,7 @@ pub fn playlists_export(payload: &Value) -> (String, String) {
   (default_name.to_string(), content)
 }
 
-/// Écrit l'export des playlists à l'emplacement choisi.
+/// Writes the playlist export to the chosen location.
 #[must_use]
 pub fn write_playlists_export(file_path: &Path, content: &str) -> Value {
   match fs::write(file_path, content) {
@@ -709,7 +709,7 @@ fn decrypt_account(buffer: &[u8]) -> Result<Value, String> {
   serde_json::from_str::<Value>(&decompressed).map_err(|e| e.to_string())
 }
 
-/// Nom de fichier proposé pour l'export du compte.
+/// Proposed file name for the account export.
 #[must_use]
 pub fn account_export_name(payload: &Value) -> String {
   payload
@@ -720,7 +720,7 @@ pub fn account_export_name(payload: &Value) -> String {
     .to_string()
 }
 
-/// Chiffre le compte et l'écrit à l'emplacement choisi.
+/// Encrypts the account and writes it to the chosen location.
 #[must_use]
 pub fn write_account_export(file_path: &Path, payload: &Value) -> Value {
   match encrypt_account(payload)
@@ -739,7 +739,7 @@ pub fn write_account_export(file_path: &Path, payload: &Value) -> Value {
   }
 }
 
-/// Lit un fichier de compte (`.rfacc` chiffré ou ancien JSON).
+/// Reads an account file (encrypted `.rfacc` or old JSON).
 #[must_use]
 pub fn read_account_file(file_path: &Path) -> Value {
   let raw = match fs::read(file_path) {
@@ -790,7 +790,7 @@ mod tests {
     }
   }
 
-  /// Fichier `.rfacc` produit avec aes-gcm 0.10.3 : le format disque ne doit pas changer.
+  /// `.rfacc` file produced with aes-gcm 0.10.3: the on-disk format must not change.
   const ACCOUNT_REFERENCE_HEX: &str = "524641432402777f9ce342f31c49b2cecb8e5abb74b3bd1ac085d2d3644eca7859b2a427e9333e3e1e9ab99b945f667ec350b14d94b8957255749a74a4e751bf2e43";
 
   fn hex_decode(hex: &str) -> Vec<u8> {

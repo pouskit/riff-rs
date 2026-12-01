@@ -1,4 +1,4 @@
-//! Chaîne de traitement du signal.
+//! Signal processing chain.
 
 pub mod biquad;
 pub mod dynamics;
@@ -21,7 +21,7 @@ use muffled::Muffled;
 use reverb::Reverb;
 use waveshaper::{Oversample, WaveShaper, distortion_curve};
 
-/// Quantum de rendu de Web Audio.
+/// Web Audio render quantum.
 pub const QUANTUM: usize = 128;
 
 const NORM_LIMITER: CompressorParams = CompressorParams {
@@ -35,7 +35,7 @@ const NORM_TIME_CONSTANT: f64 = 0.8;
 const PAUSE_TIME_CONSTANT: f64 = 0.035;
 const FADE_FLOOR: f32 = 0.001;
 
-/// Valeur appliquée en rampe linéaire sur un quantum, pour éviter les claquements.
+/// Value applied as a linear ramp over one quantum, to avoid clicks.
 #[derive(Clone, Copy, Debug)]
 struct Ramp {
   current: f32,
@@ -77,7 +77,7 @@ impl Ramp {
     self.apply_to(self.target, samples);
   }
 
-  /// Approche exponentielle de la cible (`setTargetAtTime`).
+  /// Exponential approach to the target (`setTargetAtTime`).
   #[inline]
   fn step_exponential(&mut self, coefficient: f32, samples: [&mut [f32]; 2]) {
     let next = self.current + (self.target - self.current) * coefficient;
@@ -90,25 +90,25 @@ impl Ramp {
   }
 }
 
-/// Fondu exponentiel de `masterGain` (`exponentialRampToValueAtTime`).
+/// Exponential fade of `masterGain` (`exponentialRampToValueAtTime`).
 #[derive(Clone, Copy, Debug)]
 struct MasterFade {
   remaining: usize,
-  /// Rapport par échantillon.
+  /// Ratio per sample.
   ratio: f64,
   end: f32,
 }
 
-/// Configuration fixe d'une chaîne.
+/// Fixed configuration of a chain.
 #[derive(Clone, Copy, Debug)]
 pub struct ChainConfig {
   pub sample_rate: f64,
   pub hq_oversample: Oversample,
-  /// `normGain` et `normLimiter` : présents en direct, absents du rendu hors ligne.
+  /// `normGain` and `normLimiter`: present live, absent from offline rendering.
   pub output_stage: bool,
 }
 
-/// Traitement complet d'un flux stéréo. Aucune allocation dans `process` ni dans les réglages.
+/// Full processing of a stereo stream. No allocation in `process` or in the settings.
 pub struct Chain {
   fs: f64,
   output_stage: bool,
@@ -189,7 +189,7 @@ impl Chain {
     }
   }
 
-  /// Amène tous les réglages à leur cible sans lissage (rendu hors ligne).
+  /// Brings all settings to their target without smoothing (offline rendering).
   pub fn settle(&mut self) {
     self.eq.settle();
     self.muffled.settle();
@@ -206,7 +206,7 @@ impl Chain {
     }
   }
 
-  /// Prises de l'analyseur (après le limiteur) et du niveau (après `eqHigh`).
+  /// Analyser taps (after the limiter) and level taps (after `eqHigh`).
   pub fn set_taps(&mut self, analyser: Option<Arc<SampleRing>>, level: Option<Arc<SampleRing>>) {
     self.analyser_tap = analyser;
     self.level_tap = level;
@@ -242,7 +242,7 @@ impl Chain {
     self.hq.set_settings(*settings);
   }
 
-  /// Volume utilisateur : `clamp(volume, 0, 1)²` à l'entrée du graphe, comme l'élément audio.
+  /// User volume: `clamp(volume, 0, 1)²` at the graph input, like the audio element.
   pub fn set_volume(&mut self, volume: f32, muted: bool) {
     let raw = if muted {
       0.0
@@ -295,18 +295,18 @@ impl Chain {
     });
   }
 
-  /// Fondu de `fadeGain` à la pause : `setTargetAtTime(0, t, 0.035)`.
+  /// `fadeGain` fade on pause: `setTargetAtTime(0, t, 0.035)`.
   pub fn begin_pause_fade(&mut self) {
     self.pause.target = 0.0;
   }
 
-  /// `fadeGain` à 1 à la reprise.
+  /// `fadeGain` back to 1 on resume.
   pub fn end_pause_fade(&mut self) {
     self.pause.target = 1.0;
     self.pause.current = 1.0;
   }
 
-  /// `flushEffects` : vide l'écho, la réverbération et l'acoustique mural/carrelée.
+  /// `flushEffects`: empties the echo, the reverb and the wall/tile acoustics.
   pub fn flush_effects(&mut self) {
     self.echo.reset();
     self.reverb.reset();
@@ -579,7 +579,7 @@ mod tests {
     let want = 0.5 * (1.0 - 0.5 * 0.4) + waveshaper::shape(0.5, &curve) * 0.5 * 0.75;
     assert!(
       (out[512] - want).abs() < 1e-5,
-      "{} au lieu de {want}",
+      "{} instead of {want}",
       out[512]
     );
   }
@@ -609,7 +609,7 @@ mod tests {
     let want = 1.0 + (target - 1.0) * (1.0 - (-1f32).exp());
     assert!(
       (c.norm.current - want).abs() < 0.01,
-      "{} au lieu de {want}",
+      "{} instead of {want}",
       c.norm.current
     );
   }
@@ -624,7 +624,7 @@ mod tests {
     let want = (1f32 * 0.001).sqrt();
     assert!(
       (quarter / want - 1.0).abs() < 0.05,
-      "{quarter} au lieu de {want}"
+      "{quarter} instead of {want}"
     );
     assert!((out[23_999] - 0.001).abs() < 1e-4);
   }
@@ -644,7 +644,7 @@ mod tests {
     let want = (0.001f32 * 0.5).sqrt();
     assert!(
       (middle / want - 1.0).abs() < 0.05,
-      "{middle} au lieu de {want}"
+      "{middle} instead of {want}"
     );
     assert!((out[23_999] - 0.5).abs() < 1e-4);
   }
@@ -657,8 +657,8 @@ mod tests {
     let out = run(&mut c, &vec![1.0; 9600]);
     let want = (-1f32).exp();
     let at_tau = out[(0.035 * FS) as usize];
-    assert!((at_tau - want).abs() < 0.02, "{at_tau} au lieu de {want}");
-    assert!(out[8159] < 0.01, "silencieux après 170 ms : {}", out[8159]);
+    assert!((at_tau - want).abs() < 0.02, "{at_tau} instead of {want}");
+    assert!(out[8159] < 0.01, "silent after 170 ms: {}", out[8159]);
     c.end_pause_fade();
     let out = run(&mut c, &vec![1.0; 256]);
     assert!((out[0] - 1.0).abs() < 1e-6);
@@ -673,7 +673,7 @@ mod tests {
     assert_eq!(
       ring.written(),
       1024,
-      "égaliseur contourné : niveau mesuré, écart volontaire avec Riff"
+      "equalizer bypassed: level measured, deliberate deviation from Riff"
     );
     let gains = crate::dsp::eq::EqGains {
       low: 3.0,

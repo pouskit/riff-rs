@@ -1,4 +1,4 @@
-//! Dessin des visualiseurs en `Canvas` (décision 3). Un dessin par image : pas de cache, le contenu change à chaque image.
+//! Visualizer drawing on `Canvas` (decision 3). One drawing per frame: no cache, the content changes at each frame.
 
 use super::shapes::SAMPLE_COUNT;
 use super::viz::{self, BAR_HALF, MINI_BARS, MINI_HEIGHT, TVK_BARS};
@@ -9,7 +9,7 @@ use iced::widget::canvas::{
 use iced::{Color, Point, Rectangle, Renderer, Size, Theme, Vector, mouse};
 use std::f32::consts::{PI, TAU};
 
-/// Dessine le contour fermé de `drawConnectedLiquidWave` (tension 0,18).
+/// Draws the closed contour of `drawConnectedLiquidWave` (tension 0.18).
 fn liquid_path(points: &[(f32, f32)], height: f32) -> Path {
   const TENSION: f32 = 0.18;
   Path::new(|path| {
@@ -33,7 +33,7 @@ fn liquid_path(points: &[(f32, f32)], height: f32) -> Path {
   })
 }
 
-/// Barre de fond (`#bottom-visualizer`).
+/// Background bar (`#bottom-visualizer`).
 #[derive(Debug, Clone)]
 pub struct BarCanvas {
   pub heights: [f32; BAR_HALF * 2],
@@ -78,7 +78,7 @@ impl<Message> canvas::Program<Message> for BarCanvas {
   }
 }
 
-/// Petit visualiseur de la barre de lecture (`#visualizer-canvas`).
+/// Small playbar visualizer (`#visualizer-canvas`).
 #[derive(Debug, Clone)]
 pub struct MiniBarsCanvas {
   pub heights: [f32; MINI_BARS],
@@ -112,7 +112,7 @@ impl<Message> canvas::Program<Message> for MiniBarsCanvas {
   }
 }
 
-/// Barres de la vue plein écran (`#tvk-visualizer-canvas`).
+/// Bars of the full-screen view (`#tvk-visualizer-canvas`).
 #[derive(Debug, Clone)]
 pub struct TvkCanvas {
   pub heights: [f32; TVK_BARS],
@@ -131,7 +131,7 @@ impl<Message> canvas::Program<Message> for TvkCanvas {
     _cursor: mouse::Cursor,
   ) -> Vec<Geometry> {
     let mut frame = Frame::new(renderer, bounds.size());
-    // Le dessin de Riff est en pixels CSS (`app.js:2847-2857`) : une échelle passe aux pixels écran.
+    // Riff's drawing is in CSS pixels (`app.js:2847-2857`): a scale converts to screen pixels.
     frame.scale(crate::theme::tokens::ZOOM);
     let bounds = Size::new(
       bounds.width / crate::theme::tokens::ZOOM,
@@ -156,7 +156,7 @@ impl<Message> canvas::Program<Message> for TvkCanvas {
   }
 }
 
-/// Pochette en forme avec son anneau de progression (`m3cDraw`).
+/// Shaped cover with its progress ring (`m3cDraw`).
 #[derive(Debug, Clone)]
 pub struct ShapeCover {
   pub radii: Vec<f32>,
@@ -166,21 +166,21 @@ pub struct ShapeCover {
   pub has_image: bool,
   pub ring: Color,
   pub background: Color,
-  /// `--md-sys-color-surface-container-highest-solid` : remplissage de la forme sans image (`app.js:16913`).
+  /// `--md-sys-color-surface-container-highest-solid`: fill of the shape without image (`app.js:16913`).
   pub fill: Color,
   pub cover: f32,
-  /// `m3c.hoverProgress` : de 0 à 1.
+  /// `m3c.hoverProgress`: from 0 to 1.
   pub hover: f32,
-  /// Pixels écran par pixel CSS du canvas de 120 px de Riff (1 dans la barre, `side / 120` dans le mode compact).
+  /// Screen pixels per CSS pixel of Riff's 120 px canvas (1 in the bar, `side / 120` in compact mode).
   pub unit: f32,
-  /// Centre de la pochette au repos dans le canvas ; `None` : le centre du canvas.
+  /// Resting center of the cover in the canvas; `None`: the center of the canvas.
   pub center: Option<Point>,
   pub layer: CoverLayer,
 }
 
-/// Part du dessin de `m3cDraw`. Dans la barre, l'image et son masque restent coupés aux bords de la barre, mais l'anneau levé et
-/// agrandi par le survol sort par le haut (`.playbar` et `.playbar-left` : `overflow: visible`, `styles.css:2862`, `5387`) : deux
-/// canvas, l'un dans la barre coupée (`Body`), l'autre au-dessus de la page (`Ring`). Le mode compact dessine tout (`Both`).
+/// Part of the `m3cDraw` drawing. In the bar, the image and its mask stay cut at the bar edges, but the ring, raised and
+/// enlarged by hover, goes out the top (`.playbar` and `.playbar-left`: `overflow: visible`, `styles.css:2862`, `5387`): two
+/// canvases, one in the cut bar (`Body`), the other above the page (`Ring`). Compact mode draws everything (`Both`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CoverLayer {
   Both,
@@ -188,14 +188,14 @@ pub enum CoverLayer {
   Ring,
 }
 
-/// `RING_GAP` et `RING_W` de `m3cDraw` (`app.js:16770`) : 5 et 2,4 pixels CSS du canvas de 120 px.
+/// `RING_GAP` and `RING_W` of `m3cDraw` (`app.js:16770`): 5 and 2.4 CSS pixels of the 120 px canvas.
 const RING_GAP: f32 = css(5.0);
 const RING_WIDTH: f32 = css(2.4);
-/// Côté du canvas de Riff, `CANVAS_PX` (`app.js:16769`), en pixels écran dans la barre.
+/// Side of Riff's canvas, `CANVAS_PX` (`app.js:16769`), in screen pixels in the bar.
 pub const CANVAS_CSS: f32 = css(120.0);
 
 impl ShapeCover {
-  /// Rayon interpolé à un angle de la forme, en pixels.
+  /// Radius interpolated at one angle of the shape, in pixels.
   fn radius_at(&self, angle: f32, scale: f32) -> f32 {
     let count = SAMPLE_COUNT as f32;
     let position = (angle + PI) / TAU * count;
@@ -207,8 +207,8 @@ impl ShapeCover {
   }
 }
 
-/// `setLineDash([0.1, 5.5])` à la main : des traits de `length` tous les `pitch`, comptés le long de la ligne brisée depuis son
-/// premier point. Le tiret qui franchit un sommet suit la direction du segment où il commence.
+/// `setLineDash([0.1, 5.5])` by hand: strokes of `length` every `pitch`, counted along the polyline from its
+/// first point. The dash that crosses a vertex follows the direction of the segment where it starts.
 fn dash_segments(points: &[Point], pitch: f32, length: f32) -> Vec<(Point, Point)> {
   let mut segments = Vec::new();
   let mut start = 0.0_f32;
@@ -258,7 +258,7 @@ impl<Message> canvas::Program<Message> for ShapeCover {
     let mut frame = Frame::new(renderer, bounds.size());
     let unit = self.unit;
     let (gap, width) = (RING_GAP * unit, RING_WIDTH * unit);
-    // `hoverScale` et `hoverLift` (`app.js:16863-16866`) : la pochette grandit de 16 % et monte de 4 px, l'anneau suit.
+    // `hoverScale` and `hoverLift` (`app.js:16863-16866`): the cover grows by 16 % and rises 4 px, the ring follows.
     let cover = self.cover * (1.0 + halo::HOVER_SCALE * self.hover);
     let lift = css(halo::HOVER_LIFT) * unit * self.hover;
     let middle = self.center.unwrap_or_else(|| frame.center());
@@ -282,11 +282,11 @@ impl<Message> canvas::Program<Message> for ShapeCover {
       path.close();
     };
     if self.layer != CoverLayer::Ring && self.has_image {
-      // `Canvas` ne découpe pas une image selon un chemin, et dessine ses images au-dessus de ses formes : l'image est un widget
-      // placé dessous dans un `Stack`, et le dehors de la forme est repeint à la couleur de la barre.
-      // Seule l'image est masquée (carré de `ceil(cover * 1,06)`, plus 2 px) : le reste du canvas déborde sur
-      // la barre et doit rester transparent.
-      // Pendant le survol l'image, posée par le moteur à une position arrondie, déborde de 1 px : marge de 4 px.
+      // `Canvas` does not clip an image along a path, and draws its images above its shapes: the image is a widget
+      // placed under it in a `Stack`, and the outside of the shape is repainted in the bar color.
+      // Only the image is masked (square of `ceil(cover * 1.06)`, plus 2 px): the rest of the canvas overflows onto
+      // the bar and must stay transparent.
+      // During hover the image, placed by the engine at a rounded position, overflows by 1 px: 4 px margin.
       let side = (cover * halo::IMAGE_SCALE).ceil() + if self.hover > 0.0 { 4.0 } else { 2.0 };
       let mask = Path::new(|path| {
         path.rectangle(
@@ -366,7 +366,7 @@ impl<Message> canvas::Program<Message> for ShapeCover {
   }
 }
 
-/// Rayons courants de la forme.
+/// Current radii of the shape.
 #[must_use]
 pub fn shape_radii(shape: &viz::CoverShape, profiles: &[Vec<f32>]) -> Vec<f32> {
   (0..SAMPLE_COUNT)
@@ -380,7 +380,7 @@ mod tests {
 
   #[test]
   fn the_dashes_start_at_the_first_point_and_repeat_every_pitch_along_the_polyline() {
-    // Une ligne brisée de 12 px (6 + 6) : des tirets en 0, 5,6 et 11,2 px, comme `setLineDash([0.1, 5.5])`.
+    // A 12 px polyline (6 + 6): dashes at 0, 5.6 and 11.2 px, like `setLineDash([0.1, 5.5])`.
     let points = [
       Point::new(0.0, 0.0),
       Point::new(6.0, 0.0),
@@ -400,9 +400,9 @@ mod tests {
   }
 }
 
-/// Raccords concaves du panneau du karaoké (`.tvk-panel::before` et `::after`, `styles.css:8885-8902`). Le canvas fait la largeur du
-/// panneau plus deux marges de `radius` ; chaque raccord est le coin haut d'un carré de `radius`, creusé d'un quart de disque centré
-/// sur le coin bas extérieur du carré (`radial-gradient(circle 26px at 0 100%, transparent 25.5px, fond 26px)`).
+/// Concave joints of the karaoke panel (`.tvk-panel::before` and `::after`, `styles.css:8885-8902`). The canvas is the width of the
+/// panel plus two `radius` margins; each joint is the top corner of a `radius` square, hollowed by a quarter disc centered
+/// on the square's outer bottom corner (`radial-gradient(circle 26px at 0 100%, transparent 25.5px, background 26px)`).
 #[derive(Debug, Clone, Copy)]
 pub struct PanelEars {
   pub radius: f32,
@@ -410,14 +410,14 @@ pub struct PanelEars {
 }
 
 impl PanelEars {
-  /// Quart de cercle de rayon `r` en Bézier cubique : la poignée vaut `4/3 * (sqrt(2) - 1) * r`.
+  /// Quarter circle of radius `r` as a cubic Bézier: the handle is `4/3 * (sqrt(2) - 1) * r`.
   const KAPPA: f32 = 0.552_284_8;
 
   fn path(self, width: f32) -> Path {
     let r = self.radius;
     let k = Self::KAPPA * r;
     Path::new(|path| {
-      // Gauche : carré `[0, r]`, centre du disque en `(0, r)`.
+      // Left: `[0, r]` square, disc center at `(0, r)`.
       path.move_to(Point::new(0.0, 0.0));
       path.line_to(Point::new(r, 0.0));
       path.line_to(Point::new(r, r));
@@ -427,7 +427,7 @@ impl PanelEars {
         Point::new(0.0, 0.0),
       );
       path.close();
-      // Droite : carré `[width - r, width]`, centre du disque en `(width, r)`.
+      // Right: `[width - r, width]` square, disc center at `(width, r)`.
       path.move_to(Point::new(width, 0.0));
       path.line_to(Point::new(width - r, 0.0));
       path.line_to(Point::new(width - r, r));

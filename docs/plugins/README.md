@@ -1,6 +1,6 @@
 # Riff plugins (Rhai)
 
-Plugins in this version of Riff are written in [Rhai](https://rhai.rs), a small embedded scripting language with syntax similar to Rust and JavaScript. **Riff JavaScript plugins are incompatible**: see [PORTAGE.md](PORTAGE.md) to rewrite them.
+Plugins in this version of Riff are written in [Rhai](https://rhai.rs), a small embedded scripting language with syntax similar to Rust and JavaScript. **Riff JavaScript plugins are incompatible**: see [PORTING.md](PORTING.md) to rewrite them.
 
 A plugin cannot do anything beyond what this page describes: no filesystem, network, process, or UI access. It only sees the API functions below, and only those for the permissions it declares.
 
@@ -51,7 +51,7 @@ fn on_play() {
 Statements placed outside functions are re-evaluated before every call: reserve them for constants, or put your settings in a function (`fn cfg() { #{ ... } }`).
 
 ## API
-A permission-guarded function **does not exist** in the engine without that permission; calling it returns the error `permission refusée : <permission>` (permission denied).
+A permission-guarded function **does not exist** in the engine without that permission; calling it returns the error `permission denied: <permission>`.
 
 | Function | Permission | Role |
 |---|---|---|

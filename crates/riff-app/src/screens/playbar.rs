@@ -1,10 +1,10 @@
 //! Barre de lecture `#playbar` de Riff 44.1.1 (`index.html:2781-2878`, `styles.css:2808-3320`,
-//! `9599-9625`, `10769-10782`). Les dimensions sont en pixels CSS convertis par [`tokens::css`] ;
+//! `9599-9625`, `10769-10782`). The dimensions are in CSS pixels converted by [`tokens::css`];
 //! voir [`tokens::playbar`].
 //!
-//! Grille en trois colonnes : pochette, titre et boutons de la piste à gauche ; transport et ligne
-//! ondulée au centre ; panneaux, audio et volume à droite. La pochette est posée par-dessus la
-//! barre : son anneau (120 px) déborde de la ligne, comme `#m3c-canvas`.
+//! Three-column grid: cover, title and track buttons on the left; transport and wavy line
+//! in the center; panels, audio and volume on the right. The cover is placed over the
+//! bar: its ring (120 px) overflows the line, like `#m3c-canvas`.
 
 use super::chrome::{queue_button_spec, tip_at, tips};
 use super::common::artist_links;
@@ -37,7 +37,7 @@ use iced::{
 };
 use material_colors::color::Rgb;
 
-/// Infobulle au-dessus du bouton : la barre touche le bas de la fenêtre.
+/// Tooltip above the button: the bar touches the bottom of the window.
 fn tip<'a>(content: Element<'a, Message>, label: String) -> Element<'a, Message> {
   tip_at(content, label, iced::widget::tooltip::Position::Top)
 }
@@ -50,7 +50,7 @@ fn player(message: PlayerMessage) -> Message {
   Message::Player(message)
 }
 
-/// Rôles de couleur de Riff utilisés par la barre (`--md-sys-color-*`).
+/// Riff color roles used by the bar (`--md-sys-color-*`).
 #[derive(Clone, Copy)]
 struct Roles {
   on_surface: Color,
@@ -61,9 +61,9 @@ struct Roles {
   highest: Color,
   primary: Color,
   on_primary: Color,
-  /// Fond de `.btn-play-pause` : `primary` qui fond en 150 ms quand le thème change (`styles.css:3059`).
+  /// `.btn-play-pause` background: `primary` that fades in 150 ms when the theme changes (`styles.css:3059`).
   play: Color,
-  /// `--panel-bg` : fond de la barre.
+  /// `--panel-bg`: bar background.
   panel: Color,
 }
 
@@ -89,7 +89,7 @@ impl Roles {
   }
 }
 
-/// `color` posé à `alpha` sur `below` : l'`opacity` d'un élément entier.
+/// `color` placed at `alpha` over `below`: the `opacity` of a whole element.
 fn blend(color: Color, below: Color, alpha: f32) -> Color {
   Color::from_rgb(
     color.r * alpha + below.r * (1.0 - alpha),
@@ -98,7 +98,7 @@ fn blend(color: Color, below: Color, alpha: f32) -> Color {
   )
 }
 
-/// Rayon d'un bouton rond selon son état : cercle, 40 % au survol, 12 px à l'appui
+/// Radius of a round button depending on its state: circle, 40 % on hover, 12 px on press
 /// (`styles.css:7522`, `4969`).
 pub(super) fn state_radius(size: f32, status: button::Status) -> f32 {
   match status {
@@ -134,8 +134,8 @@ fn lerp_color(from: Color, to: Color, t: f32) -> Color {
   )
 }
 
-/// Bouton rond entre le repos et le survol, à l'avancement de la transition : fond et texte en `.18s ease`, rayon de 50 % à 40 %
-/// en `.22s` (`styles.css:7509`). L'appui reste instantané. Les couleurs sont `(fond, texte)`.
+/// Round button between rest and hover, at the transition progress: background and text in `.18s ease`, radius from 50 % to 40 %
+/// in `.22s` (`styles.css:7509`). Pressing stays instant. The colors are `(background, text)`.
 fn hover_style(
   size: f32,
   status: button::Status,
@@ -151,8 +151,8 @@ fn hover_style(
     lerp_color(rest.0, hovered.0, mix.color),
     lerp_color(rest.1, hovered.1, mix.color),
   );
-  // `.pressed` tient au moins 180 ms après le relâchement (`app.js:2607-2620`) puis part en `PRESS` (150 ms) ; le rayon de 12 px
-  // est celui de `:active` seul (`styles.css:4969`), pas de `.pressed`.
+  // `.pressed` holds at least 180 ms after release (`app.js:2607-2620`) then goes to `PRESS` (150 ms); the 12 px radius
+  // is that of `:active` alone (`styles.css:4969`), not of `.pressed`.
   button::Style {
     background: Some(Background::Color(lerp_color(fill, pressed.0, mix.press))),
     text_color: lerp_color(label, pressed.1, mix.press),
@@ -162,9 +162,9 @@ fn hover_style(
 }
 
 /// `.btn-icon-pill` : fond `surface-container`, `surface-container-highest` au survol, calque `--hl`
-/// de 12 % à l'appui (`styles.css:3285-3301`, `7501-7525`). `lit` : `#btn-toggle-queue-panel.active`.
-/// Au survol le fond est `highest` seul (`background: highest` de `:hover` remet `background-image: none`, mesuré sur
-/// `08b-survol-bouton`) ; à la sortie le calque `--hl` repart à 8 % et s'efface avec le fond.
+/// of 12 % on press (`styles.css:3285-3301`, `7501-7525`). `lit`: `#btn-toggle-queue-panel.active`.
+/// On hover the background is `highest` alone (`background: highest` of `:hover` resets `background-image: none`, measured on
+/// `08b-survol-bouton`); on exit the `--hl` layer goes back to 8 % and fades with the background.
 fn pill_style(
   roles: Roles,
   lit: bool,
@@ -196,7 +196,7 @@ fn pill_style(
   }
 }
 
-/// `#btn-shuffle`, `#btn-repeat` : `surface-container-high` à 85 % d'opacité, plein `primary` une
+/// `#btn-shuffle`, `#btn-repeat`: `surface-container-high` at 85 % opacity, solid `primary` once
 /// fois actifs (`styles.css:2966-3008`).
 fn toggle_style(
   roles: Roles,
@@ -253,7 +253,7 @@ fn skip_style(roles: Roles, mix: HoverMix) -> impl Fn(&Theme, button::Status) ->
   }
 }
 
-/// `.btn-play-pause` : `primary` (92 % au survol, mélangé de blanc), ou transparent avec
+/// `.btn-play-pause`: `primary` (92 % on hover, mixed with white), or transparent with
 /// `play-btn-nobg` (`styles.css:3040-3090`, `11801-11815`).
 fn play_style(
   roles: Roles,
@@ -286,7 +286,7 @@ fn play_style(
   }
 }
 
-/// Clé du survol animé d'un bouton : les deux cœurs de `#fav-icon` sont un seul bouton dont seul l'attribut `fill` change.
+/// Animated hover key of a button: the two hearts of `#fav-icon` are a single button of which only the `fill` attribute changes.
 fn hover_key(glyph: &'static str) -> ControlKey {
   ControlKey::from(if glyph == icons::FAVORITE_FILLED {
     icons::FAVORITE
@@ -295,7 +295,7 @@ fn hover_key(glyph: &'static str) -> ControlKey {
   })
 }
 
-/// Bouton de la barre : glyphe centré, focus clavier, activation par message. `ripple` : `currentColor` de l'onde du clic.
+/// Bar button: centered glyph, keyboard focus, activation by message. `ripple`: `currentColor` of the click ripple.
 fn control<'a>(
   glyph: &'static str,
   message: Message,
@@ -305,7 +305,7 @@ fn control<'a>(
   ripple: Color,
   style: impl Fn(&Theme, button::Status) -> button::Style + 'a,
 ) -> Element<'a, Message> {
-  // Le survol animé a besoin des instants d'entrée et de sortie : ils passent par l'état de l'application.
+  // The animated hover needs the enter and exit instants: they go through the application state.
   let key = hover_key(glyph);
   let mix = motion::view_mix(key);
   let size = width.min(height);
@@ -321,7 +321,7 @@ fn control<'a>(
   )
 }
 
-/// Bouton de la barre dont le contenu est donné.
+/// Bar button whose content is given.
 fn control_with<'a>(
   content: Element<'a, Message>,
   message: Message,
@@ -364,8 +364,8 @@ fn pill<'a>(
   )
 }
 
-/// Mélange, aléatoire ou répétition : le bouton de 36 px dans la cellule de 40 px qui porte
-/// l'anneau `box-shadow: 0 0 0 2px primary-container, 0 2px 8px rgba(0, 0, 0, .25)` de l'état actif.
+/// Shuffle or repeat: the 36 px button in the 40 px cell that carries
+/// the `box-shadow: 0 0 0 2px primary-container, 0 2px 8px rgba(0, 0, 0, .25)` ring of the active state.
 fn toggle<'a>(
   app: &App,
   roles: Roles,
@@ -413,8 +413,8 @@ fn toggle<'a>(
     .into()
 }
 
-/// Boutons de la piste en cours dans l'ordre de Riff : favori, dislike (bloquer le titre),
-/// renommer, télécharger (titre non local), partager.
+/// Buttons of the current track in Riff's order: favorite, dislike (block the track),
+/// rename, download (non-local track), share.
 pub fn current_commands(track: &Track) -> Vec<TrackCommand> {
   let mut commands = vec![
     TrackCommand::ToggleFavorite,
@@ -428,15 +428,15 @@ pub fn current_commands(track: &Track) -> Vec<TrackCommand> {
   commands
 }
 
-/// Profils des formes : calculés une seule fois.
+/// Shape profiles: computed only once.
 pub(super) static PROFILES: std::sync::LazyLock<Vec<Vec<f32>>> =
   std::sync::LazyLock::new(shapes::all_profiles);
 
-/// Pochette de la piste (de la taille de la barre, déjà placée) et l'anneau à poser au-dessus de la barre : carré de 72 px à coins
-/// de 12 px, ou forme (`#m3c-canvas`, 120 px centré sur la pochette de 72 px, `styles.css:9269-9271`). L'image et son masque sont
-/// coupés aux bords de la barre ; l'anneau de progression est un second canvas de la taille de la barre, qui déborde au survol
-/// (`.playbar` : `overflow: visible`, `styles.css:5387`). Les canvas ont la taille de la barre : un `pin` au centre du canvas de
-/// 120 px aurait une ordonnée négative et ses limites rognées le décaleraient vers le haut (mesuré : 6,6 px).
+/// Track cover (bar-sized, already placed) and the ring to place above the bar: 72 px square with corners
+/// of 12 px, or shape (`#m3c-canvas`, 120 px centered on the 72 px cover, `styles.css:9269-9271`). The image and its mask are
+/// cut at the edges of the bar; the progress ring is a second canvas the size of the bar, which overflows on hover
+/// (`.playbar`: `overflow: visible`, `styles.css:5387`). The canvases have the size of the bar: a `pin` at the center of the canvas of
+/// 120 px would have a negative ordinate and its clipped bounds would shift it upward (measured: 6.6 px).
 fn current_cover<'a>(
   app: &App,
   track: &Track,
@@ -500,8 +500,8 @@ fn current_cover<'a>(
   let shape = canvas_widget(program(CoverLayer::Body, Some(center)))
     .width(Fill)
     .height(bar::HEIGHT);
-  // Un `Frame` coupe son dessin à ses bords (comme le `<canvas>` de Riff) : le canvas de l'anneau monte au-dessus de la barre, jusqu'au
-  // haut du canvas de 120 px de Riff (centré sur la pochette), pour que l'anneau levé et agrandi dépasse du bord haut de la barre.
+  // A `Frame` clips its drawing at its edges (like Riff's `<canvas>`): the ring canvas rises above the bar, up to the
+  // top of Riff's 120 px canvas (centered on the cover), so that the lifted and enlarged ring overflows the top edge of the bar.
   let above = (bar::COVER_CANVAS / 2.0 - center.y).max(0.0);
   let ring = pin(
     canvas_widget(program(
@@ -512,7 +512,7 @@ fn current_cover<'a>(
     .height(bar::HEIGHT + above),
   )
   .y(-above);
-  // `#playbar-artwork-wrapper` : 72 px, fixe pendant le survol (le survol ne dépend pas de la pochette qui grandit).
+  // `#playbar-artwork-wrapper`: 72 px, fixed during hover (the hover does not depend on the growing cover).
   let hitbox = container(
     mouse_area(space().width(bar::COVER).height(bar::COVER))
       .on_enter(ui(UiMessage::CoverHover(true)))
@@ -527,7 +527,7 @@ fn current_cover<'a>(
   .height(bar::HEIGHT);
   let element = match picture {
     Some(handle) => {
-      // `imgSize = Math.ceil(currentCover * 1.06)` (`app.js:16910`), en pixels CSS, centrée sur la pochette levée.
+      // `imgSize = Math.ceil(currentCover * 1.06)` (`app.js:16910`), in CSS pixels, centered on the lifted cover.
       let side = tokens::css(
         (70.0_f32 * (1.0 + tokens::halo::HOVER_SCALE * hover) * tokens::halo::IMAGE_SCALE).ceil(),
       );
@@ -553,8 +553,8 @@ fn current_cover<'a>(
   (element.into(), Some(ring.into()))
 }
 
-/// Fondu de droite des titres : `mask-image` sur les 24 derniers pixels, rendu par un dégradé du
-/// fond de la barre posé par-dessus.
+/// Right fade of the titles: `mask-image` over the last 24 px, rendered by a gradient of the
+/// bar background placed over it.
 fn fade_right<'a>(color: Color) -> Element<'a, Message> {
   let linear = gradient::Linear::new(Radians(std::f32::consts::FRAC_PI_2))
     .add_stop(0.0, Color { a: 0.0, ..color })
@@ -637,7 +637,7 @@ fn left_column<'a>(app: &'a App, roles: Roles) -> Element<'a, Message> {
     ..Padding::ZERO
   })
   .clip(true);
-  // La pochette est dessinée par-dessus la barre : ici, sa place dans la ligne.
+  // The cover is drawn over the bar: here, its place in the row.
   let slot = space().width(bar::COVER).height(bar::COVER);
   let content = focusable(
     row![slot, meta]
@@ -654,14 +654,14 @@ fn left_column<'a>(app: &'a App, roles: Roles) -> Element<'a, Message> {
     .into()
 }
 
-/// Largeur de la colonne centrale : `clamp(340px, 40vw, 580px)`.
+/// Width of the central column: `clamp(340px, 40vw, 580px)`.
 fn center_width(app: &App) -> f32 {
   let window = app.window.size.unwrap_or(DEFAULT_WINDOW).width;
   (window * bar::CENTER_VIEWPORT_SHARE).clamp(bar::CENTER_MIN, bar::CENTER_MAX)
 }
 
-/// Contenu du bouton lecture : le glyphe, ou pendant l'attente le glyphe qui s'efface (opacité et échelle 0,65) sous le spinner
-/// `#playbar-spinner` (`styles.css:3139-3160`, `index.html:2828`). Sans attente, le glyphe seul.
+/// Play button content: the glyph, or while waiting the glyph that fades (opacity and scale 0.65) under the spinner
+/// `#playbar-spinner` (`styles.css:3139-3160`, `index.html:2828`). Without waiting, the glyph alone.
 fn play_content<'a>(
   app: &App,
   roles: Roles,
@@ -695,7 +695,7 @@ fn play_content<'a>(
     .center(Fill)
   ];
   if spinner_start.is_some() {
-    // `.btn-play-pause .m3-btn-shape-spinner` : `on-primary`, ou `primary` avec `play-btn-nobg` (`styles.css:10843`, `11817`).
+    // `.btn-play-pause .m3-btn-shape-spinner`: `on-primary`, or `primary` with `play-btn-nobg` (`styles.css:10843`, `11817`).
     let color = if filled {
       roles.on_primary
     } else {
@@ -713,8 +713,8 @@ fn play_content<'a>(
   layers.width(Fill).height(Fill).into()
 }
 
-/// `#play-icon` : l'icône SVG au repos ; pendant la transformation de `d` (`styles.css:3117`), les deux chemins interpolés. L'icône SVG
-/// ignore `scale` (comme avant), le dessin interpolé le suit.
+/// `#play-icon`: the SVG icon at rest; during the transformation of `d` (`styles.css:3117`), the two interpolated paths. The SVG icon
+/// ignores `scale` (as before), the interpolated drawing follows it.
 fn play_icon<'a>(
   glyph: &'a str,
   morph: Option<f32>,
@@ -735,12 +735,12 @@ fn play_icon<'a>(
 }
 
 fn transport<'a>(app: &App, roles: Roles) -> Element<'a, Message> {
-  // `updatePlayPauseButton` (`app.js:14030-14065`) : pendant l'attente le bouton prend l'aspect `.playing` tout de suite.
+  // `updatePlayPauseButton` (`app.js:14030-14065`): while waiting, the button takes the `.playing` look right away.
   let waiting = app.player.loading || app.playback.buffering;
   let playing = app.playback.is_playing || waiting;
   let play_glyph = if playing { icons::PAUSE } else { icons::PLAY };
   let play_message = player(PlayerMessage::TogglePlay);
-  // `transition: width, border-radius 200ms jelly` et `d` 400 ms depuis la valeur affichée (`styles.css:3059`, `3117`).
+  // `transition: width, border-radius 200ms jelly` and `d` 400 ms from the displayed value (`styles.css:3059`, `3117`).
   let pose = app.playbar_motion.button.pose(playing, app.now);
   let play = container(tip(
     control_with(
@@ -770,7 +770,7 @@ fn transport<'a>(app: &App, roles: Roles) -> Element<'a, Message> {
       app.i18n.t(label),
     )
   };
-  // Cellules de 40 px pour les anneaux de 2 px : l'écart suivant perd 2 px de chaque côté.
+  // 40 px cells for the 2 px rings: the next gap loses 2 px on each side.
   let edge = bar::CONTROL_GAP + bar::SKIP_MARGIN - bar::RING;
   row![
     tip(
@@ -827,7 +827,7 @@ fn center_column<'a>(app: &'a App, roles: Roles) -> Element<'a, Message> {
     track: roles.on_surface,
     squash: 1.0,
   };
-  // Temps écoulé et durée toujours affichés, sans masquage au repos (demande de Hugo, ex-réglage `autohide`).
+  // Elapsed time and duration always shown, without hiding at rest (requested by Hugo, former `autohide` setting).
   let label_color = roles.outline;
   let timeline = row![
     time_label(shown, label_color),
@@ -849,11 +849,11 @@ fn center_column<'a>(app: &'a App, roles: Roles) -> Element<'a, Message> {
     .into()
 }
 
-/// Diamètre de la pastille du nombre de participants.
+/// Diameter of the participant count badge.
 const JAM_BADGE: f32 = 14.0;
 const JAM_BADGE_TEXT: f32 = 10.0;
 
-/// Bouton « Jam » : allumé panneau ouvert ou jam actif, pastille du nombre de participants pendant un jam.
+/// "Jam" button: lit when the panel is open or a jam is active, participant count badge during a jam.
 fn jam_button<'a>(app: &App, roles: Roles) -> Element<'a, Message> {
   let count = app.jam.as_ref().map_or(0, |jam| jam.participants.len());
   let base = pill(
@@ -1007,7 +1007,7 @@ pub fn player_bar(app: &App) -> Element<'_, Message> {
     .width(Fill)
     .height(bar::HEIGHT)
     .style(move |_| container::Style::default().background(roles.panel));
-  // Centre de la pochette : 36 px CSS de la ligne de gauche, au milieu de la ligne de la grille.
+  // Cover center: 36 CSS px from the left line, in the middle of the grid line.
   let center = Point::new(
     bar::PADDING_X + bar::LEFT_PADDING + bar::COVER / 2.0,
     bar::PADDING_TOP + bar::ROW_HEIGHT / 2.0,
@@ -1020,10 +1020,10 @@ pub fn player_bar(app: &App) -> Element<'_, Message> {
       }
       None => (None, None),
     };
-  // Clip aux bords de la barre : l'image levée par le survol et son masque ne doivent pas déborder. Sans morceau, aucun enfant
-  // n'est ajouté : `Stack` ouvre une couche par enfant, et une couche vide aux bornes de la barre posée juste au-dessus d'une couche
-  // pleine écran devient la cible de fusion de `iced_graphics::layer::Stack::merge` (`target_index = current`, layer.rs:178) ; les
-  // quads des calques suivants (voile et fond des modales) héritent alors des bornes de la barre et sont coupés.
+  // Clip at the edges of the bar: the image lifted by hover and its mask must not overflow. Without a track, no child
+  // is added: `Stack` opens one layer per child, and an empty layer at the bounds of the bar placed just above a
+  // full-screen layer becomes the merge target of `iced_graphics::layer::Stack::merge` (`target_index = current`, layer.rs:178); the
+  // quads of the following layers (veil and modal background) then inherit the bounds of the bar and are cut.
   let clipped = match cover {
     Some(cover) => stack![base, cover]
       .width(Fill)
@@ -1039,23 +1039,23 @@ pub fn player_bar(app: &App) -> Element<'_, Message> {
   bar.into()
 }
 
-/// Barre de progression `#squiggly-canvas` (`app.js:3377-3520`) : ligne ondulée jusqu'au curseur,
-/// piste droite après lui, curseur de 7,5 x 24 px. Clic et glisser cherchent dans le morceau.
+/// Progress bar `#squiggly-canvas` (`app.js:3377-3520`): wavy line up to the thumb,
+/// straight track after it, 7.5 x 24 px thumb. Click and drag seek within the track.
 pub(super) struct Scrubber {
   pub(super) duration: f32,
-  /// Part du titre affichée (`scrubProgress`), après le suivi de la position.
+  /// Displayed share of the track (`scrubProgress`), after following the position.
   pub(super) progress: f32,
   /// Phase de l'onde en radians (`scrubPhase`, `App::wave_phase`).
   pub(super) phase: f32,
-  /// Onde (faux sous `body.no-wavy`, posé par `body.perf` : `app.js:3493`) ou trait droit.
+  /// Wave (false under `body.no-wavy`, set by `body.perf`: `app.js:3493`) or straight line.
   pub(super) wavy: bool,
   pub(super) primary: Color,
   pub(super) track: Color,
-  /// Écrasement vertical du dessin (1 dans la barre ; mode compact : canvas de 18 px pour un bitmap de 40 px).
+  /// Vertical squash of the drawing (1 in the bar; compact mode: 18 px canvas for a 40 px bitmap).
   pub(super) squash: f32,
 }
 
-/// Marges du canvas : `padLeft = padRight = 5.5` (`app.js:3447`), en pixels CSS.
+/// Canvas margins: `padLeft = padRight = 5.5` (`app.js:3447`), in CSS pixels.
 const SCRUB_PAD: f32 = 5.5;
 const WAVE_AMPLITUDE: f32 = 5.0;
 const WAVE_LENGTH: f32 = 42.0;
@@ -1063,8 +1063,8 @@ const WAVE_WIDTH: f32 = 9.5;
 const TRACK_WIDTH: f32 = 11.0;
 const KNOB_REST: (f32, f32) = (7.5, 24.0);
 const KNOB_DRAG: (f32, f32) = (9.0, 32.0);
-/// `updateProgressKnobUI` (`app.js:16752`) : `no-knob` sauf si `riff_progress_knob` vaut `true`. Pas de réglage natif
-/// pour cette clé : le curseur reste désactivé, comme dans un Riff vierge, y compris pendant un glissement.
+/// `updateProgressKnobUI` (`app.js:16752`): `no-knob` unless `riff_progress_knob` is `true`. No native setting
+/// for this key: the thumb stays disabled, as in a fresh Riff, including during a drag.
 const SHOW_KNOB: bool = false;
 
 #[derive(Default)]
@@ -1073,7 +1073,7 @@ pub(super) struct DragState {
 }
 
 impl Scrubber {
-  /// Instant visé par l'abscisse `x` (pixels écran) dans le canvas : `updateScrubberPositionFromEvent`.
+  /// Instant targeted by the abscissa `x` (screen pixels) in the canvas: `updateScrubberPositionFromEvent`.
   fn time_at(&self, x: f32, width: f32) -> f32 {
     let pad = tokens::css(SCRUB_PAD);
     let span = width - 2.0 * pad;
@@ -1127,7 +1127,7 @@ impl canvas::Program<Message> for Scrubber {
     _cursor: mouse::Cursor,
   ) -> Vec<Geometry> {
     let mut frame = Frame::new(renderer, bounds.size());
-    // Le dessin de Riff est en pixels CSS : une échelle suffit pour passer aux pixels écran.
+    // Riff's drawing is in CSS pixels: one scale is enough to go to screen pixels.
     frame.scale_nonuniform(Vector::new(tokens::ZOOM, tokens::ZOOM * self.squash));
     let width = bounds.width / tokens::ZOOM;
     let height = bounds.height / (tokens::ZOOM * self.squash);
@@ -1223,7 +1223,7 @@ impl canvas::Program<Message> for Scrubber {
 }
 
 /// Curseur de volume `.sl` (`styles.css:7568-7576`, `app.js:16696-16715`) : segment actif, segment
-/// inactif à 16 % de `on-surface` et poignée de 6 x 28 px, séparés de 5 px.
+/// inactive at 16 % `on-surface` and 6 x 28 px thumb, separated by 5 px.
 struct VolumeSlider {
   value: f32,
   primary: Color,
@@ -1231,7 +1231,7 @@ struct VolumeSlider {
 }
 
 impl VolumeSlider {
-  /// `value` de l'`input[type=range]` pour l'abscisse `x` (pixels écran) : poignée de 6 px.
+  /// `value` of the `input[type=range]` for the abscissa `x` (screen pixels): 6 px thumb.
   fn value_at(x: f32, width: f32) -> f32 {
     let handle = tokens::css(6.0);
     let span = width - handle;
@@ -1291,7 +1291,7 @@ impl canvas::Program<Message> for VolumeSlider {
     frame.scale(tokens::ZOOM);
     let width = bounds.width / tokens::ZOOM;
     let height = bounds.height / tokens::ZOOM;
-    // `sync` : la position visuelle part de 6 % pour que la poignée ne touche pas le bord.
+    // `sync`: the visual position starts at 6 % so the thumb does not touch the edge.
     let visual = if self.value > 0.0 {
       0.06 + self.value.clamp(0.0, 1.0) * 0.94
     } else {
@@ -1366,7 +1366,7 @@ mod tests {
 
   #[test]
   fn the_favorite_button_keeps_one_hover_key_for_both_hearts() {
-    // Le pointeur reste sur le bouton après le clic : le survol ne doit pas repartir de zéro avec l'autre icône (`:hover` de CSS).
+    // The pointer stays on the button after the click: the hover must not restart from zero with the other icon (CSS `:hover`).
     assert_eq!(
       hover_key(icons::FAVORITE_FILLED),
       hover_key(icons::FAVORITE)
@@ -1406,9 +1406,9 @@ mod tests {
 
   #[test]
   fn the_bar_is_96_css_pixels_high_and_its_columns_fill_the_measured_width() {
-    // `layout.json`, `playbar.px.h` : 90,72 px écran.
+    // `layout.json`, `playbar.px.h`: 90.72 screen px.
     assert!((bar::HEIGHT - 90.72).abs() < 1e-3);
-    // 1920 px : 2 x 17,01 de marge, 2 x 15,12 d'écart, colonne centrale de 548,1 px.
+    // 1920 px: 2 x 17.01 margin, 2 x 15.12 gap, central column of 548.1 px.
     let side = (1920.0 - 2.0 * bar::PADDING_X - 2.0 * bar::COLUMN_GAP - bar::CENTER_MAX) / 2.0;
     assert!((side - 653.8).abs() < 0.1, "{side}");
   }

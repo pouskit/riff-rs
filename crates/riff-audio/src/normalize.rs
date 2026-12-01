@@ -1,4 +1,4 @@
-//! Contrôleur de normalisation de volume (`app.js`, lignes 2715-2731).
+//! Volume normalization controller (`app.js`, lines 2715-2731).
 
 const INITIAL_AVERAGE_DB: f32 = -120.0;
 const MIN_LEVEL_DB: f32 = -50.0;
@@ -6,7 +6,7 @@ const COEFFICIENT: f32 = 0.05;
 const TARGET_DB: f32 = -17.0;
 const MAX_GAIN_DB: f32 = 9.0;
 
-/// Moyenne glissante du niveau. La fréquence d'appel de l'original est de 100 ms.
+/// Sliding average of the level. The original's call rate is 100 ms.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct NormalizeState {
   average_db: f32,
@@ -20,7 +20,7 @@ impl Default for NormalizeState {
   }
 }
 
-/// Renvoie le gain à appliquer, ou `None` si le niveau est trop faible pour être pris en compte.
+/// Returns the gain to apply, or `None` if the level is too low to be taken into account.
 pub fn next_gain_db(state: &mut NormalizeState, level_db: f32) -> Option<f32> {
   if level_db <= MIN_LEVEL_DB {
     return None;
@@ -71,7 +71,7 @@ mod tests {
     for _ in 0..1000 {
       last = next_gain_db(&mut state, -12.0);
     }
-    let gain = last.expect("niveau pris en compte");
+    let gain = last.expect("level taken into account");
     assert!((gain - -5.0).abs() < 1e-3, "gain {gain}");
   }
 

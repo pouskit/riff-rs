@@ -1,4 +1,4 @@
-//! Journal de l'application. Tout message est masqué avant d'être écrit.
+//! Application log. Every message is masked before being written.
 
 use crate::paths::{log_dir, log_path};
 use regex::Regex;
@@ -10,18 +10,18 @@ const TS_FORMAT: &str = "%Y-%m-%dT%H:%M:%S%.3fZ";
 
 pub const LOG_MAX_BYTES: u64 = 1024 * 1024;
 
-/// Remplace la valeur des en-têtes et paramètres sensibles par `***`, dans une URL, un corps JSON ou un formulaire.
+/// Replaces the value of sensitive headers and parameters with `***`, in a URL, a JSON body or a form.
 #[must_use]
 pub fn redact(message: &str) -> String {
   static HEADERS: OnceLock<Regex> = OnceLock::new();
   static FIELDS: OnceLock<Regex> = OnceLock::new();
-  // La valeur d'un en-tête va jusqu'à la fin de la ligne ou de la chaîne JSON : `Bearer x`, `SID=a; HSID=b`.
+  // A header value runs to the end of the line or JSON string: `Bearer x`, `SID=a; HSID=b`.
   let headers = HEADERS.get_or_init(|| {
     Regex::new(r#"(?i)\b(authorization|cookie)(["']?\s*(?:[:=]|%3D)\s*["']?)[^"\r\n]+"#)
       .expect("regex")
   });
-  // Tout nom qui finit par token, secret ou key d'API, plus `code`, `sk`, `password`, `api_sig`, `deeplKey`.
-  // `%3F`, `%26`, `%3D` : `?`, `&`, `=` encodés, quand une URL est elle-même passée en paramètre.
+  // Any name ending in token, secret or API key, plus `code`, `sk`, `password`, `api_sig`, `deeplKey`.
+  // `%3F`, `%26`, `%3D`: encoded `?`, `&`, `=`, when a URL is itself passed as a parameter.
   let fields = FIELDS.get_or_init(|| {
     Regex::new(r#"(?i)(\b|%3F|%26)([\w-]*(?:token|secret|api_?key)|deepl_?key|code|sk|password|api_sig)(["']?\s*(?:[:=]|%3D)\s*["']?)[^&\s"',;})]+"#)
       .expect("regex")
@@ -30,7 +30,7 @@ pub fn redact(message: &str) -> String {
   fields.replace_all(&masked, "$1$2$3***").into_owned()
 }
 
-/// Réduit toute URL `http(s)://` du texte à `schéma://hôte/…` : ni identifiant, ni chemin, ni paramètres.
+/// Reduces any `http(s)://` URL in the text to `scheme://host/…`: no credentials, path or parameters.
 #[must_use]
 pub fn redact_urls(message: &str) -> String {
   static URLS: OnceLock<Regex> = OnceLock::new();
@@ -39,7 +39,7 @@ pub fn redact_urls(message: &str) -> String {
   });
   urls
     .replace_all(message, |caps: &regex::Captures| {
-      // Ce qui précède `@` est un identifiant : jamais écrit.
+      // What precedes `@` is a credential: never written.
       let authority = &caps[2];
       let host = authority.rsplit('@').next().unwrap_or(authority);
       format!("{}://{host}/…", caps[1].to_ascii_lowercase())
@@ -167,13 +167,10 @@ mod tests {
       "GET https://rr3---sn-x.googlevideo.com/… a"
     );
     assert_eq!(
-      redact_urls("(http://user:pw@h.example:8080/p#f) et HTTPS://H.example"),
-      "(http://h.example:8080/…) et https://H.example/…"
+      redact_urls("(http://user:pw@h.example:8080/p#f) and HTTPS://H.example"),
+      "(http://h.example:8080/…) and https://H.example/…"
     );
-    assert_eq!(
-      redact_urls("réponse 403, sans URL"),
-      "réponse 403, sans URL"
-    );
+    assert_eq!(redact_urls("response 403, no URL"), "response 403, no URL");
   }
 
   #[test]

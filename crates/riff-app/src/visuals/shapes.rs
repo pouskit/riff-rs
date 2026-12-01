@@ -1,14 +1,14 @@
-//! Formes de `shapes.js` : profils radiaux de 360 échantillons.
+//! Shapes of `shapes.js`: radial profiles of 360 samples.
 
 use std::f64::consts::{PI, TAU};
 
-/// Nombre d'échantillons d'un profil.
+/// Number of samples in a profile.
 pub const SAMPLE_COUNT: usize = 360;
-/// Maintien d'une forme, puis durée de la transition, en secondes.
+/// Hold time of a shape, then transition duration, in seconds.
 pub const HOLD_SECS: f32 = 2.0;
 pub const MORPH_SECS: f32 = 1.25;
 
-/// Noms des formes, dans l'ordre de `SHAPE_DEFINITIONS`.
+/// Shape names, in the order of `SHAPE_DEFINITIONS`.
 pub const NAMES: [&str; 4] = [
   "Cookie7Sided",
   "Cookie9Sided",
@@ -102,7 +102,7 @@ fn straight_line(from: P, to: P) -> Curve {
   ]
 }
 
-/// Le reste garde le signe du dividende, comme `%` en JS.
+/// The rest keeps the sign of the dividend, like `%` in JS.
 fn normalize_angle(difference: f64) -> f64 {
   let mut result = difference % TAU;
   if result > PI {
@@ -344,7 +344,7 @@ fn compute_profile(outline: &[Curve]) -> Vec<f64> {
   radii.into_iter().map(|radius| radius * scale).collect()
 }
 
-/// Profil radial d'une forme.
+/// Radial profile of a shape.
 #[must_use]
 pub fn profile(index: usize) -> Vec<f64> {
   match COOKIES.get(index) {
@@ -353,7 +353,7 @@ pub fn profile(index: usize) -> Vec<f64> {
   }
 }
 
-/// Profils des 4 formes en `f32`, ce que dessine l'interface. `Float32Array` en JS.
+/// Profiles of the 4 shapes in `f32`, what the UI draws. `Float32Array` in JS.
 #[must_use]
 pub fn all_profiles() -> Vec<Vec<f32>> {
   (0..NAMES.len())
@@ -421,7 +421,7 @@ mod tests {
       for (sample, (a, b)) in ours.iter().zip(&theirs).enumerate() {
         assert!(
           (a - b).abs() <= TOLERANCE,
-          "{name} échantillon {sample} : {a} contre {b}"
+          "{name} sample {sample}: {a} against {b}"
         );
       }
     }
@@ -445,7 +445,7 @@ mod tests {
 
   #[test]
   fn each_shape_has_the_symmetry_of_the_javascript() {
-    // Écart entre le profil et sa rotation d'un lobe : même valeur que le code JS.
+    // Gap between the profile and its one-lobe rotation: same value as the JS code.
     for (index, lobes) in [(0, 7_usize), (1, 9), (2, 12), (3, 4)] {
       let step = SAMPLE_COUNT / lobes;
       let asymmetry = |radii: &[f64]| {

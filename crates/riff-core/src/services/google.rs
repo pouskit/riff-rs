@@ -1,7 +1,7 @@
-//! Connexion Google et import de la bibliothèque YouTube : `google-oauth.js` et `youtube-data.js` de Riff.
+//! Google login and YouTube library import: `google-oauth.js` and `youtube-data.js` of Riff.
 //!
-//! L'identifiant client n'est pas celui de Riff : il vient de `RIFF_GOOGLE_CLIENT_ID` ou de
-//! `googleClientId` dans `config.json`. Sans lui, la connexion est désactivée.
+//! The client ID is not Riff's: it comes from `RIFF_GOOGLE_CLIENT_ID` or from
+//! `googleClientId` in `config.json`. Without it, login is disabled.
 
 use super::spotify::{LoginError, LoginStart, new_login_secrets, wait_for_callback_at, write_http};
 use super::*;
@@ -23,7 +23,7 @@ const REFRESH_MARGIN_MS: u64 = 60_000;
 const DISABLED: &str = "Google sign-in is not configured in this build: no client ID.";
 const VAULT_UNAVAILABLE: &str = "Secure storage is unavailable. Google login could not be loaded.";
 
-/// Identifiant client configuré.
+/// Configured client ID.
 #[must_use]
 pub fn client_id() -> Option<String> {
   let from_env = std::env::var("RIFF_GOOGLE_CLIENT_ID").ok();
@@ -37,7 +37,7 @@ pub fn client_id() -> Option<String> {
     .filter(|id| !id.is_empty())
 }
 
-/// Page d'autorisation : PKCE S256, `youtube.readonly` seulement.
+/// Authorization page: PKCE S256, `youtube.readonly` only.
 #[must_use]
 pub fn authorization_url(
   client_id: &str,
@@ -59,7 +59,7 @@ pub fn authorization_url(
   format!("{AUTH_URL}?{query}")
 }
 
-/// Corps de l'échange du code : sans secret client, application de bureau.
+/// Body of the code exchange: no client secret, desktop application.
 #[must_use]
 pub fn exchange_params(
   client_id: &str,
@@ -76,7 +76,7 @@ pub fn exchange_params(
   ]
 }
 
-/// Corps du rafraîchissement du jeton.
+/// Body of the token refresh.
 #[must_use]
 pub fn refresh_params(client_id: &str, refresh_token: &str) -> Vec<(&'static str, String)> {
   vec![
@@ -86,7 +86,7 @@ pub fn refresh_params(client_id: &str, refresh_token: &str) -> Vec<(&'static str
   ]
 }
 
-/// Jetons enregistrés dans le coffre.
+/// Tokens stored in the vault.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct GoogleAuth {
   pub access_token: String,
@@ -108,7 +108,7 @@ impl GoogleAuth {
     })
   }
 
-  /// Applique une réponse du point de jeton. Google ne renvoie pas toujours le jeton de rafraîchissement : l'ancien reste.
+  /// Applies a response from the token endpoint. Google does not always return the refresh token: the old one stays.
   fn updated_with(&self, reply: &Value, now_ms: u64) -> Result<Self, String> {
     let Some(access) = reply["access_token"]
       .as_str()
@@ -132,10 +132,10 @@ impl GoogleAuth {
   }
 }
 
-/// Lecture du coffre en échec : la connexion existe peut-être, ce n'est pas « pas connecté ».
+/// Vault read failed: the connection may exist, it is not "not connected".
 struct VaultUnavailable;
 
-/// Coffre vide ou donnée illisible : `Ok(None)`. Seul un `get` en échec donne `Err`.
+/// Empty vault or unreadable data: `Ok(None)`. Only a failing `get` gives `Err`.
 fn read_auth(core: &Core) -> Result<Option<GoogleAuth>, VaultUnavailable> {
   let stored = core
     .auth
@@ -185,10 +185,10 @@ fn finish_login(core: &Core, failure: Option<String>) {
   });
 }
 
-/// Lance la connexion : écouteur `127.0.0.1` à port choisi par l'OS, mêmes refus que Spotify, 120 s au plus.
+/// Starts the login: `127.0.0.1` listener on an OS-chosen port, same refusals as Spotify, 120 s at most.
 ///
 /// # Errors
-/// [`LoginError`] si l'aléa manque ou si le port ne s'ouvre pas.
+/// [`LoginError`] if the randomness is missing or if the port does not open.
 pub async fn start_login(core: &Arc<Core>, client_id: &str) -> Result<LoginStart, LoginError> {
   let (verifier, challenge, state) = new_login_secrets().ok_or(LoginError::NoRandom)?;
   let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0))
@@ -290,8 +290,8 @@ pub async fn status(core: &Core) -> CoreResult {
   )
 }
 
-/// Comme Spotify, `error` signale un coffre indisponible, mais seulement si Google est configuré : sans identifiant
-/// client (build livré), le corps reste `{enabled, connected}`.
+/// Like Spotify, `error` reports an unavailable vault, but only if Google is configured: without a client
+/// ID (shipped build), the body stays `{enabled, connected}`.
 fn status_body(enabled: bool, connected: Result<bool, VaultUnavailable>) -> Value {
   let mut body = json!({ "enabled": enabled, "connected": connected.as_ref().is_ok_and(|c| *c) });
   if enabled && connected.is_err() {
@@ -311,7 +311,7 @@ pub async fn logout(core: &Core) -> CoreResult {
   }
 }
 
-/// Lecture d'une page de l'API : adresse complète, réponse JSON ou message d'erreur.
+/// Read of an API page: full address, JSON response or error message.
 trait YoutubeApi {
   async fn get(&self, url: String) -> Result<Value, String>;
 }
@@ -359,7 +359,7 @@ fn thumbnail_url(thumbnails: &Value) -> String {
     .to_string()
 }
 
-/// `durationInSeconds` : durée ISO 8601 `PT1H2M3S`. Autre forme : 0.
+/// `durationInSeconds`: ISO 8601 duration `PT1H2M3S`. Other form: 0.
 #[must_use]
 pub fn duration_in_seconds(value: &str) -> u64 {
   static RE: OnceLock<Regex> = OnceLock::new();
@@ -387,7 +387,7 @@ fn page_url(path: &str, params: &[(&str, &str)], page_token: &str) -> String {
   format!("{API_BASE}/{path}?{}", query.finish())
 }
 
-/// `listAll` : toutes les pages. Un jeton de page répété est une erreur, pas une boucle sans fin.
+/// `listAll`: all pages. A repeated page token is an error, not an endless loop.
 async fn list_all(
   api: &impl YoutubeApi,
   path: &str,
@@ -466,7 +466,7 @@ fn map_item(item: &Value, platform: &str) -> Option<Value> {
   ))
 }
 
-/// `addDurations` : par lots de 50 identifiants distincts.
+/// `addDurations`: in batches of 50 distinct IDs.
 async fn add_durations(api: &impl YoutubeApi, playlists: &mut [Value]) -> Result<(), String> {
   let mut ids: Vec<String> = Vec::new();
   for track in playlists
@@ -511,16 +511,16 @@ async fn add_durations(api: &impl YoutubeApi, playlists: &mut [Value]) -> Result
   Ok(())
 }
 
-/// Ce qu'il faut importer.
+/// What to import.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LibraryOptions {
-  /// `youtube` ou `ytmusic`.
+  /// `youtube` or `ytmusic`.
   pub platform: String,
   pub likes: bool,
   pub playlists: bool,
 }
 
-/// `fetchYouTubeLibrary`. Erreur : message de l'API, ou jeton de page répété.
+/// `fetchYouTubeLibrary`. Error: API message, or repeated page token.
 async fn fetch_library(api: &impl YoutubeApi, options: &LibraryOptions) -> Result<Value, String> {
   let platform = if options.platform == "ytmusic" {
     "ytmusic"
@@ -629,7 +629,7 @@ mod tests {
   use super::*;
   use std::sync::Mutex;
 
-  /// API simulée : chaque adresse lue est notée, la réponse vient de la fonction donnée.
+  /// Simulated API: each address read is recorded, the response comes from the given function.
   struct FakeApi<F> {
     answer: F,
     urls: Mutex<Vec<String>>,
@@ -776,11 +776,11 @@ mod tests {
   fn a_refused_token_gives_the_description_of_google() {
     let error = GoogleAuth::default()
       .updated_with(
-        &json!({ "error": "invalid_grant", "error_description": "expiré" }),
+        &json!({ "error": "invalid_grant", "error_description": "expired" }),
         0,
       )
       .unwrap_err();
-    assert_eq!(error, "Google token request failed: expiré");
+    assert_eq!(error, "Google token request failed: expired");
   }
 
   #[test]
@@ -848,7 +848,7 @@ mod tests {
         json!({ "items": [{ "id": "video-3", "contentDetails": { "duration": "PT45S" } }] }),
       );
     }
-    Err(format!("requête inattendue : {url}"))
+    Err(format!("unexpected request: {url}"))
   }
 
   #[tokio::test]
@@ -933,7 +933,7 @@ mod tests {
     let api = fake(|_: &str| Ok(json!({ "items": [], "nextPageToken": "same" })));
     let error = fetch_library(&api, &options()).await.unwrap_err();
     assert_eq!(error, "YouTube API returned a repeated page token");
-    assert_eq!(api.urls.lock().unwrap().len(), 2, "pas de boucle sans fin");
+    assert_eq!(api.urls.lock().unwrap().len(), 2, "no endless loop");
   }
 
   #[tokio::test]
@@ -1101,13 +1101,13 @@ mod tests {
       .write_all(request(&good, &host).as_bytes())
       .await
       .unwrap();
-    let hit = waiting.await.unwrap().expect("requête valide");
+    let hit = waiting.await.unwrap().expect("valid request");
     assert_eq!(hit.callback.code, "C");
     assert!(
       TcpStream::connect((Ipv4Addr::LOCALHOST, port))
         .await
         .is_err(),
-      "deuxième requête : écouteur fermé"
+      "second request: listener closed"
     );
   }
 

@@ -1,8 +1,8 @@
-//! Rendez-vous du code court : un paquet pkarr signé par la clé dérivée du code, dont le contenu (adresse de
-//! l'hôte) est chiffré avec l'autre clé dérivée. Il vit sur un relais pkarr (celui de n0 par défaut, réglable).
+//! Short code rendezvous: a pkarr packet signed by the key derived from the code, whose content (address of
+//! the host) is encrypted with the other derived key. It lives on a pkarr relay (n0's by default, configurable).
 //!
-//! Le relais voit l'adresse IP de chacun, les heures, la clé publique de rendez-vous et un texte chiffré. Jamais de
-//! code, de clé ni de charge utile dans un journal.
+//! The relay sees each one's IP address, the times, the rendezvous public key and a ciphertext. Never
+//! code, key or payload in a log.
 
 use super::code::{self, CryptoError, Invite, JamCode, Keys};
 use iroh::PublicKey;
@@ -13,31 +13,31 @@ use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use tokio::sync::{oneshot, watch};
 
-/// Nom DNS des enregistrements TXT du paquet.
+/// DNS name of the packet's TXT records.
 pub const TXT_NAME: &str = "_riffjam";
 const TTL: u32 = 30;
-/// Période de republication : le paquet reste frais et l'adresse de l'hôte à jour.
+/// Republish period: the packet stays fresh and the host address up to date.
 pub const REPUBLISH_EVERY: Duration = Duration::from_secs(60);
-/// Âge au-delà duquel un invité ignore un paquet, et au-delà duquel un code n'est plus tenu pour pris.
+/// Age beyond which a guest ignores a packet, and beyond which a code is no longer considered taken.
 pub const MAX_AGE: Duration = Duration::from_secs(180);
 const CLAIM_ATTEMPTS: usize = 8;
-/// Délai d'une lecture ou d'une écriture de la boucle de publication : le client HTTP d'iroh n'en pose aucun.
+/// Timeout of a read or write of the publish loop: iroh's HTTP client sets none.
 const TICK_TIMEOUT: Duration = Duration::from_secs(10);
-/// Délai du tirage d'un nouveau code en cours de jam (jusqu'à 8 dérivations plus le réseau).
+/// Timeout for drawing a new code during a jam (up to 8 derivations plus the network).
 const ROTATE_TIMEOUT: Duration = Duration::from_secs(15);
-/// Délai total des pierres tombales à l'arrêt, juste sous celui que l'écoute accorde à la tâche avant de l'avorter.
+/// Total timeout of the tombstones at shutdown, just under the one the listener grants the task before aborting it.
 pub const TOMBSTONE_BUDGET: Duration = Duration::from_millis(800);
-/// Un caractère d'ordre, puis 254 de données : 255 octets au plus par chaîne TXT.
+/// One order character, then 254 bytes of data: 255 bytes at most per TXT string.
 const CHUNK_DATA: usize = 254;
 
-/// Le relais n'a pas répondu comme prévu : réseau, serveur ou réponse invalide.
+/// The relay did not answer as expected: network, server or invalid response.
 #[derive(Debug, thiserror::Error)]
 #[error("rendezvous relay unreachable")]
 pub struct RelayError;
 
-/// Relais pkarr : lire et écrire le paquet d'une clé.
+/// pkarr relay: read and write the packet of a key.
 pub trait Relay: Send + Sync + 'static {
-  /// `Ok(None)` : rien n'est publié pour cette clé.
+  /// `Ok(None)`: nothing is published for this key.
   fn resolve(
     &self,
     key: PublicKey,
@@ -46,7 +46,7 @@ pub trait Relay: Send + Sync + 'static {
   fn publish(&self, packet: &SignedPacket) -> impl Future<Output = Result<(), RelayError>> + Send;
 }
 
-/// Relais réel, ou simulé dans les tests.
+/// Real relay, or simulated in tests.
 #[derive(Debug, Clone)]
 pub enum RelayClient {
   Pkarr(PkarrRelayClient),
@@ -54,8 +54,8 @@ pub enum RelayClient {
   Mock(mock::MockRelay),
 }
 
-/// Statut HTTP d'une erreur de relais. Les erreurs d'iroh sont opaques et leur texte court ne le porte pas : seul
-/// le `Debug` alterné le montre (`HttpRequest { status: 404, .. }`).
+/// HTTP status of a relay error. iroh's errors are opaque and their short text does not carry it: only
+/// the alternate `Debug` shows it (`HttpRequest { status: 404, .. }`).
 fn http_status(err: &(dyn std::error::Error + 'static)) -> Option<u16> {
   parse_http_status(&format!("{err:#?}"))
 }
@@ -74,7 +74,7 @@ impl Relay for RelayClient {
     match self {
       Self::Pkarr(client) => match client.resolve(key).await {
         Ok(packet) => Ok(Some(packet)),
-        // Seul le 404 dit « rien de publié » ; 429, 5xx et le reste sont des pannes du relais.
+        // Only the 404 means "nothing published"; 429, 5xx and the rest are relay failures.
         Err(err) if http_status(&err) == Some(404) => Ok(None),
         Err(_) => Err(RelayError),
       },
@@ -92,7 +92,7 @@ impl Relay for RelayClient {
   }
 }
 
-/// Microsecondes depuis l'époque Unix.
+/// Microseconds since the Unix epoch.
 #[must_use]
 pub fn now_micros() -> u64 {
   SystemTime::now()
@@ -126,11 +126,11 @@ fn txt_strings(keys: &Keys, invite: &Invite) -> Result<Vec<String>, PacketError>
     .collect()
 }
 
-/// Paquet signé qui porte l'invitation chiffrée ; `None` : paquet vide (pierre tombale, plus récent que tout
-/// paquet publié avant). Trop gros avec les adresses IP : seul le relais est gardé.
+/// Signed packet that carries the encrypted invitation; `None`: empty packet (tombstone, more recent than any
+/// packet published before). Too big with the IP addresses: only the relay is kept.
 ///
 /// # Errors
-/// Chiffrement ou encodage en échec.
+/// Encryption or encoding failure.
 pub fn build_packet(keys: &Keys, invite: Option<&Invite>) -> Result<SignedPacket, PacketError> {
   let build = |invite: Option<&Invite>| {
     let strings = invite.map(|invite| txt_strings(keys, invite)).transpose()?;
@@ -145,18 +145,18 @@ pub fn build_packet(keys: &Keys, invite: Option<&Invite>) -> Result<SignedPacket
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum OpenError {
-  /// Pierre tombale : le jam est fini.
+  /// Tombstone: the jam is over.
   Gone,
-  /// Paquet publié il y a plus de [`MAX_AGE`].
+  /// Packet published more than [`MAX_AGE`] ago.
   Stale,
-  /// Autre clé, texte altéré ou charge utile illisible.
+  /// Other key, altered text or unreadable payload.
   Invalid,
 }
 
-/// Lit un paquet : fraîcheur, déchiffrement, charge utile.
+/// Reads a packet: freshness, decryption, payload.
 ///
 /// # Errors
-/// [`OpenError`] : pierre tombale, paquet périmé ou invalide.
+/// [`OpenError`]: tombstone, stale or invalid packet.
 pub fn open(keys: &Keys, packet: &SignedPacket, now: u64) -> Result<Invite, OpenError> {
   if packet.public_key() != keys.public() {
     return Err(OpenError::Invalid);
@@ -178,7 +178,7 @@ pub fn open(keys: &Keys, packet: &SignedPacket, now: u64) -> Result<Invite, Open
   Invite::decode(&plain).ok_or(OpenError::Invalid)
 }
 
-/// Un paquet non vide et récent : le code est pris.
+/// A non-empty and recent packet: the code is taken.
 fn is_live(packet: &SignedPacket, now: u64) -> bool {
   !packet.txt_records(TXT_NAME).is_empty()
     && age_micros(packet, now) <= u64::try_from(MAX_AGE.as_micros()).unwrap_or(u64::MAX)
@@ -198,7 +198,7 @@ pub enum ClaimError {
   Packet(#[from] PacketError),
 }
 
-/// Code publié : le code, ses clés et le dernier paquet accepté par le relais.
+/// Published code: the code, its keys and the last packet accepted by the relay.
 #[derive(Debug)]
 pub struct Published {
   pub code: JamCode,
@@ -206,11 +206,11 @@ pub struct Published {
   last: SignedPacket,
 }
 
-/// Tire un code libre et publie l'invitation. Un paquet récent et non vide sur la clé dérivée est une collision :
-/// nouveau tirage. `draw` rend `None` si le générateur aléatoire échoue.
+/// Draws a free code and publishes the invitation. A recent non-empty packet on the derived key is a collision:
+/// new draw. `draw` returns `None` if the random generator fails.
 ///
 /// # Errors
-/// Relais injoignable, aucun code libre, générateur aléatoire, chiffrement ou encodage en échec.
+/// Relay unreachable, no free code, random generator, encryption or encoding failure.
 pub async fn claim<R: Relay>(
   relay: &R,
   invite: &Invite,
@@ -222,8 +222,8 @@ pub async fn claim<R: Relay>(
     match relay.resolve(keys.public()).await {
       Ok(Some(found)) if is_live(&found, now_micros()) => continue,
       Ok(_) => {}
-      // Les erreurs du relais sont opaques : une lecture en échec ne bloque pas la publication, qui échoue
-      // d'elle-même si le relais est hors service.
+      // Relay errors are opaque: a failed read does not block the publication, which fails
+      // by itself if the relay is down.
       Err(_) => tracing::debug!("jam: rendezvous collision check failed"),
     }
     let packet = build_packet(&keys, Some(invite))?;
@@ -250,13 +250,13 @@ pub enum LookupError {
   Unreachable,
 }
 
-/// Invité : dérive les clés du code, lit le paquet et le déchiffre.
+/// Guest: derives the keys of the code, reads the packet and decrypts it.
 ///
 /// # Errors
-/// [`LookupError::NotFound`] : rien de publié, pierre tombale ou paquet illisible.
-/// [`LookupError::Stale`] : paquet publié il y a plus de [`MAX_AGE`] à l'horloge de l'invité, jam fini ou horloge
-/// qui diverge de celle de l'hôte de plus de 2 min environ.
-/// [`LookupError::Unreachable`] : relais injoignable.
+/// [`LookupError::NotFound`]: nothing published, tombstone or unreadable packet.
+/// [`LookupError::Stale`]: packet published more than [`MAX_AGE`] ago by the guest's clock, jam over or clock
+/// diverging from the host's by more than about 2 min.
+/// [`LookupError::Unreachable`]: relay unreachable.
 pub async fn lookup<R: Relay>(relay: &R, code: &JamCode) -> Result<Invite, LookupError> {
   let keys = code::derive(code)
     .await
@@ -271,7 +271,7 @@ pub async fn lookup<R: Relay>(relay: &R, code: &JamCode) -> Result<Invite, Looku
   }
 }
 
-/// Borne une opération du relais.
+/// Bounds a relay operation.
 async fn bounded<T>(
   limit: Duration,
   op: impl Future<Output = Result<T, RelayError>>,
@@ -281,16 +281,16 @@ async fn bounded<T>(
     .unwrap_or(Err(RelayError))
 }
 
-/// Publie un paquet vide : le code ne mène plus à rien.
+/// Publishes an empty packet: the code leads nowhere anymore.
 async fn tombstone<R: Relay>(relay: &R, published: &Published) -> Result<(), RelayError> {
   match build_packet(&published.keys, None) {
     Ok(packet) => bounded(TICK_TIMEOUT, relay.publish(&packet)).await,
-    // Rien à publier : inutile de réessayer.
+    // Nothing to publish: no need to retry.
     Err(_) => Ok(()),
   }
 }
 
-/// Publie la pierre tombale des codes abandonnés, le plus récent d'abord ; un échec garde le reste pour plus tard.
+/// Publishes the tombstone of abandoned codes, most recent first; a failure keeps the rest for later.
 async fn bury<R: Relay>(relay: &R, retired: &mut Vec<Published>) {
   while let Some(old) = retired.last() {
     if tombstone(relay, old).await.is_err() {
@@ -301,8 +301,8 @@ async fn bury<R: Relay>(relay: &R, retired: &mut Vec<Published>) {
   }
 }
 
-/// Une période : détecte un paquet étranger plus récent (code compromis : nouveau code), sinon republie. Chaque
-/// requête est bornée ; l'état n'est changé qu'entre deux attentes, pour que l'arrêt puisse l'interrompre.
+/// One period: detects a newer foreign packet (compromised code: new code), otherwise republishes. Each
+/// request is bounded; the state only changes between two waits, so that the stop can interrupt it.
 async fn tick<R: Relay>(
   relay: &R,
   source: &(impl Fn() -> Invite + Send + Sync),
@@ -342,8 +342,8 @@ async fn tick<R: Relay>(
   }
 }
 
-/// Republie toutes les `every` ; à l'arrêt (ordre reçu ou émetteur détruit), interrompt la période en cours et
-/// publie la pierre tombale, bornée par [`TOMBSTONE_BUDGET`]. `codes` reçoit le nouveau code quand il change.
+/// Republishes every `every`; on stop (order received or sender dropped), interrupts the current period and
+/// publishes the tombstone, bounded by [`TOMBSTONE_BUDGET`]. `codes` receives the new code when it changes.
 pub async fn publish_loop<R: Relay>(
   relay: Arc<R>,
   source: impl Fn() -> Invite + Send + Sync,
@@ -382,7 +382,7 @@ pub mod mock {
     publishes: usize,
   }
 
-  /// Relais pkarr en mémoire : garde le paquet le plus récent de chaque clé.
+  /// In-memory pkarr relay: keeps the most recent packet of each key.
   #[derive(Debug, Clone, Default)]
   pub struct MockRelay(Arc<Mutex<State>>);
 
@@ -391,7 +391,7 @@ pub mod mock {
       self.0.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// Relais injoignable (vrai) ou de nouveau joignable (faux).
+    /// Relay unreachable (true) or reachable again (false).
     pub fn set_down(&self, down: bool) {
       self.state().down = down;
     }
@@ -400,7 +400,7 @@ pub mod mock {
       self.state().packets.get(key).cloned()
     }
 
-    /// Publication faite par un tiers : passe par le même chemin que l'hôte.
+    /// Publication made by a third party: goes through the same path as the host.
     pub fn put(&self, packet: SignedPacket) {
       self.state().packets.insert(packet.public_key(), packet);
     }
@@ -476,7 +476,7 @@ mod tests {
     move || queue.pop_front()
   }
 
-  /// Même paquet, publié `age` plus tôt : la signature n'est plus valable, le relais simulé ne la vérifie pas.
+  /// Same packet, published `age` earlier: the signature is no longer valid, the simulated relay does not check it.
   fn aged(packet: &SignedPacket, age: Duration) -> SignedPacket {
     let micros = packet
       .timestamp()
@@ -529,7 +529,7 @@ mod tests {
   async fn a_packet_that_is_too_big_falls_back_to_the_relay_only() {
     let keys = keys("K7QM2X").await;
     let mut huge = invite(1);
-    // Chaque adresse IPv6 occupe 19 octets : 6 au plus partent dans la charge utile, le paquet reste valide.
+    // Each IPv6 address takes 19 bytes: 6 at most go in the payload, the packet stays valid.
     for port in 2..=40u16 {
       huge.addr = huge
         .addr
@@ -562,7 +562,7 @@ mod tests {
       open(&keys, &packet, now + three_minutes + 5_000_000),
       Err(OpenError::Stale)
     );
-    // Une horloge locale en retard ne rend pas le paquet périmé.
+    // A late local clock does not make the packet stale.
     assert!(open(&keys, &packet, now.saturating_sub(10_000_000)).is_ok());
   }
 
@@ -572,7 +572,7 @@ mod tests {
     let other = self::keys("K7QM2Y").await;
     let foreign = build_packet(&other, Some(&invite(4000))).expect("packet");
     assert_eq!(open(&keys, &foreign, now_micros()), Err(OpenError::Invalid));
-    // Mêmes clés de rendez-vous, charge utile qui n'est pas du texte chiffré.
+    // Same rendezvous keys, payload that is not ciphertext.
     let junk =
       SignedPacket::from_txt_strings(keys.secret(), TXT_NAME, ["0abc!"], TTL).expect("junk");
     assert_eq!(open(&keys, &junk, now_micros()), Err(OpenError::Invalid));
@@ -642,7 +642,7 @@ mod tests {
       .expect("claim");
     let key = published.keys.public();
     relay.put(aged(&published.last, Duration::from_secs(240)));
-    // Périmé : un paquet qui existe mais trop ancien se dit à part, l'horloge de l'invité peut être en cause.
+    // Stale: a packet that exists but is too old is reported apart; the guest's clock may be the cause.
     assert_eq!(
       lookup(&relay, &code("K7QM2X")).await,
       Err(LookupError::Stale)
@@ -694,7 +694,7 @@ mod tests {
   #[tokio::test]
   async fn a_failed_collision_check_does_not_block_the_publication() {
     use std::sync::atomic::AtomicBool;
-    /// Lecture toujours en échec, écriture qui passe.
+    /// Read always failing, write succeeding.
     struct BlindRelay(MockRelay, AtomicBool);
     impl Relay for BlindRelay {
       async fn resolve(&self, _: PublicKey) -> Result<Option<SignedPacket>, RelayError> {
@@ -736,7 +736,7 @@ mod tests {
     assert!(matches!(result, Err(ClaimError::Random)));
   }
 
-  /// Boucle de publication de test : période courte, adresse qui change à chaque lecture.
+  /// Test publish loop: short period, address that changes at each read.
   struct Loop {
     relay: MockRelay,
     codes: watch::Receiver<String>,
@@ -782,7 +782,7 @@ mod tests {
     panic!("condition not met in time");
   }
 
-  /// Relais dont la lecture ou l'écriture peut se bloquer sans jamais répondre.
+  /// Relay whose read or write can block without ever answering.
   #[derive(Clone, Default)]
   struct Gated {
     inner: MockRelay,
@@ -806,7 +806,7 @@ mod tests {
     }
   }
 
-  /// Boucle de publication sur un relais qui se bloque, avec une période de 20 ms.
+  /// Publish loop on a relay that blocks, with a period of 20 ms.
   async fn gated_loop() -> (
     Gated,
     oneshot::Sender<()>,
@@ -866,7 +866,7 @@ mod tests {
       .await
       .expect("found");
     let port = invite.addr.ip_addrs().next().expect("ip").port();
-    assert!(port > 4000, "adresse relue à chaque période : {port}");
+    assert!(port > 4000, "address reread at each period: {port}");
     let _ = running.stop.send(());
     running.task.await.expect("loop");
   }
@@ -913,7 +913,7 @@ mod tests {
       .await
       .expect("new code");
     assert_ne!(found.addr.ip_addrs().next().expect("ip").port(), 9999);
-    // L'ancien code ne mène plus à l'invité : la pierre tombale est plus récente que le paquet étranger.
+    // The old code no longer leads to the guest: the tombstone is more recent than the foreign packet.
     assert_eq!(
       lookup(&running.relay, &code("K7QM2X")).await,
       Err(LookupError::NotFound)
@@ -941,7 +941,7 @@ mod tests {
     running.task.await.expect("loop");
   }
 
-  /// Relais HTTP local qui répond toujours `status` ; le point d'accès prête sa TLS et son résolveur au client.
+  /// Local HTTP relay that always answers `status`; the access point lends its TLS and resolver to the client.
   async fn relay_answering(status: &'static str) -> (RelayClient, iroh::Endpoint) {
     use iroh::endpoint::{NetReportConfig, PortmapperConfig, presets};
     use tokio::io::{AsyncReadExt, AsyncWriteExt};

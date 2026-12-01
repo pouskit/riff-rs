@@ -1,4 +1,4 @@
-//! Interface de transport du jam : un flux bidirectionnel, fiable et ordonné, par participant.
+//! Jam transport interface: a bidirectional, reliable and ordered stream, per participant.
 use super::code::{self, JamCode};
 use std::fmt;
 use tokio::io::{AsyncRead, AsyncWrite};
@@ -6,7 +6,7 @@ use tokio::sync::watch;
 
 pub const ROOM_LEN: usize = 16;
 
-/// Jeton de salle : 128 bits aléatoires. Jamais écrit dans un journal.
+/// Room token: 128 random bits. Never written to a log.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub struct Room(pub [u8; ROOM_LEN]);
 
@@ -18,14 +18,14 @@ impl fmt::Debug for Room {
 
 impl Room {
   /// # Errors
-  /// Échec du générateur aléatoire du système.
+  /// System random generator failure.
   pub fn random() -> Result<Self, getrandom::Error> {
     let mut bytes = [0u8; ROOM_LEN];
     getrandom::fill(&mut bytes)?;
     Ok(Self(bytes))
   }
 
-  /// 32 caractères hexadécimaux minuscules.
+  /// 32 lowercase hexadecimal characters.
   #[must_use]
   pub fn to_hex(&self) -> String {
     use std::fmt::Write;
@@ -38,7 +38,7 @@ impl Room {
       })
   }
 
-  /// Exactement 32 caractères hexadécimaux minuscules.
+  /// Exactly 32 lowercase hexadecimal characters.
   #[must_use]
   pub fn from_hex(hex: &str) -> Option<Self> {
     if hex.len() != 2 * ROOM_LEN || !hex.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f')) {
@@ -55,7 +55,7 @@ impl Room {
     Some(Self(bytes))
   }
 
-  /// Comparaison à temps constant.
+  /// Constant-time comparison.
   #[must_use]
   pub fn ct_eq(&self, other: &Self) -> bool {
     self
@@ -67,11 +67,11 @@ impl Room {
   }
 }
 
-/// Flux bidirectionnel vers un pair.
+/// Bidirectional stream to a peer.
 pub struct Link {
   pub reader: Box<dyn AsyncRead + Send + Unpin>,
   pub writer: Box<dyn AsyncWrite + Send + Unpin>,
-  /// Étiquette de journal : identifiant court du pair, jamais une adresse IP.
+  /// Log label: short identifier of the peer, never an IP address.
   pub peer: String,
 }
 
@@ -83,7 +83,7 @@ impl fmt::Debug for Link {
   }
 }
 
-/// Sécurité garantie par le canal. Un transport `Plain` exige une authentification HMAC avant tout usage.
+/// Security guaranteed by the channel. A `Plain` transport requires HMAC authentication before any use.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Security {
   Confidential,
@@ -94,10 +94,10 @@ pub enum Security {
 pub enum TransportError {
   #[error("invalid ticket")]
   InvalidTicket,
-  /// Code court sans paquet de rendez-vous valable : jam fini, code faux ou périmé.
+  /// Short code without a valid rendezvous packet: jam over, wrong or stale code.
   #[error("code not found")]
   NotFound,
-  /// Paquet de rendez-vous trop ancien : jam fini, ou horloge de l'invité qui diverge de celle de l'hôte.
+  /// Rendezvous packet too old: jam over, or guest clock diverging from the host's.
   #[error("code expired")]
   Stale,
   #[error("unreachable")]
@@ -129,13 +129,13 @@ pub struct Listener {
 }
 
 impl Listener {
-  /// Code d'invitation copiable : code court (`K7Q-M2X`), ou ancien code long si le rendez-vous est indisponible.
+  /// Copyable invite code: short code (`K7Q-M2X`), or old long code if the rendezvous is unavailable.
   #[must_use]
   pub fn ticket(&self) -> &str {
     &self.ticket
   }
 
-  /// Prochaine connexion entrante ; `None` quand l'écoute est fermée.
+  /// Next incoming connection; `None` when the listener is closed.
   pub async fn accept(&mut self) -> Option<Result<Link, TransportError>> {
     match self.kind {
       ListenerKind::Iroh(ref mut listener) => listener.accept().await,
@@ -144,7 +144,7 @@ impl Listener {
     }
   }
 
-  /// Faux si l'hôte n'a pas joint de relais dans le délai : le code d'invitation ne porte que des adresses directes.
+  /// False if the host did not reach a relay in time: the invite code only carries direct addresses.
   #[must_use]
   pub const fn relay_reached(&self) -> bool {
     match self.kind {
@@ -154,7 +154,7 @@ impl Listener {
     }
   }
 
-  /// Suit les changements de code : l'hôte en change quand un tiers publie sur sa clé de rendez-vous.
+  /// Follows code changes: the host changes it when a third party publishes on its rendezvous key.
   #[must_use]
   pub fn codes(&self) -> CodeWatch {
     match self.kind {
@@ -164,7 +164,7 @@ impl Listener {
     }
   }
 
-  /// Ferme l'écoute et toutes les connexions.
+  /// Closes the listener and all connections.
   pub async fn close(self) {
     match self.kind {
       ListenerKind::Iroh(listener) => listener.close().await,
@@ -174,12 +174,12 @@ impl Listener {
   }
 }
 
-/// Changements du code d'invitation d'un hôte.
+/// Invite code changes of a host.
 #[derive(Debug)]
 pub struct CodeWatch(Option<watch::Receiver<String>>);
 
 impl CodeWatch {
-  /// Prochain code ; n'aboutit jamais si le code ne change pas.
+  /// Next code; never completes if the code does not change.
   pub async fn changed(&mut self) -> String {
     if let Some(receiver) = self.0.as_mut()
       && receiver.changed().await.is_ok()
@@ -197,19 +197,19 @@ enum Address {
   Memory(u64),
 }
 
-/// Destination d'un invité, lue dans un code d'invitation.
+/// Destination of a guest, read from an invite code.
 #[derive(Debug, Clone)]
 pub struct Target {
   pub room: Room,
   address: Address,
 }
 
-/// Saisie d'un invité reconnue, avant toute résolution.
+/// Guest input recognized, before any resolution.
 #[derive(Debug, Clone)]
 pub enum Lookup {
-  /// Ancien code d'invitation : l'adresse y est déjà.
+  /// Old invite code: the address is already in it.
   Direct(Target),
-  /// Code court : l'adresse se lit sur le relais de rendez-vous.
+  /// Short code: the address is read from the rendezvous relay.
   Code(JamCode),
 }
 
@@ -220,7 +220,7 @@ enum DialerKind {
   Memory(super::memory::Hub),
 }
 
-/// Point de départ des connexions d'un invité, gardé entre deux tentatives.
+/// Starting point of a guest's connections, kept between two attempts.
 #[derive(Debug)]
 pub struct Dialer {
   kind: DialerKind,
@@ -228,7 +228,7 @@ pub struct Dialer {
 
 impl Dialer {
   /// # Errors
-  /// Pair injoignable, ou transport fermé.
+  /// Peer unreachable, or transport closed.
   pub async fn connect(&self, target: &Target) -> Result<Link, TransportError> {
     match (&self.kind, &target.address) {
       (DialerKind::Iroh(dialer), Address::Iroh(addr)) => dialer.connect(addr).await,
@@ -239,12 +239,12 @@ impl Dialer {
     }
   }
 
-  /// Cible de la saisie ; un code court passe par le relais de rendez-vous.
+  /// Target of the input; a short code goes through the rendezvous relay.
   ///
   /// # Errors
-  /// [`TransportError::NotFound`] : code inconnu ou jam fini. [`TransportError::Stale`] : paquet périmé.
-  /// [`TransportError::Unreachable`] : relais
-  /// de rendez-vous injoignable.
+  /// [`TransportError::NotFound`]: unknown code or jam over. [`TransportError::Stale`]: stale packet.
+  /// [`TransportError::Unreachable`]: rendezvous relay
+  /// unreachable.
   pub async fn resolve(&self, lookup: &Lookup) -> Result<Target, TransportError> {
     match (lookup, &self.kind) {
       (Lookup::Direct(target), _) => Ok(target.clone()),
@@ -271,7 +271,7 @@ impl Dialer {
 
 impl Transport {
   /// # Errors
-  /// Le transport ne peut pas ouvrir l'écoute.
+  /// The transport cannot open the listener.
   pub async fn listen(&self, room: Room) -> Result<Listener, TransportError> {
     match *self {
       Self::Iroh(ref config) => {
@@ -292,10 +292,10 @@ impl Transport {
     }
   }
 
-  /// Reconnaît la saisie d'un invité : ancien code d'invitation ou code court (saisie tolérante).
+  /// Recognizes a guest's input: old invite code or short code (tolerant input).
   ///
   /// # Errors
-  /// [`TransportError::InvalidTicket`] si la saisie n'est pas un code de ce transport.
+  /// [`TransportError::InvalidTicket`] if the input is not a code of this transport.
   pub fn classify(&self, input: &str) -> Result<Lookup, TransportError> {
     match *self {
       Self::Iroh(_) => {
@@ -314,10 +314,10 @@ impl Transport {
     }
   }
 
-  /// Cible d'un code d'invitation qui porte déjà l'adresse (ancien code, ou transport en mémoire).
+  /// Target of an invite code that already carries the address (old code, or in-memory transport).
   ///
   /// # Errors
-  /// [`TransportError::InvalidTicket`] si le code n'est pas celui de ce transport.
+  /// [`TransportError::InvalidTicket`] if the code is not that of this transport.
   pub fn parse(&self, ticket: &str) -> Result<Target, TransportError> {
     match *self {
       Self::Iroh(_) => {
@@ -339,7 +339,7 @@ impl Transport {
   }
 
   /// # Errors
-  /// Le transport ne peut pas préparer les connexions sortantes.
+  /// The transport cannot prepare outgoing connections.
   pub async fn dialer(&self) -> Result<Dialer, TransportError> {
     match *self {
       Self::Iroh(ref config) => Ok(Dialer {
@@ -352,7 +352,7 @@ impl Transport {
     }
   }
 
-  /// Sécurité garantie par le canal.
+  /// Security guaranteed by the channel.
   #[must_use]
   pub const fn security(&self) -> Security {
     match *self {

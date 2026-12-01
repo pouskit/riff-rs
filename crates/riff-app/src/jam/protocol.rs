@@ -1,4 +1,4 @@
-//! Fil du jam : trames, messages, pistes diffusées et assainissement des données reçues.
+//! Jam thread: frames, messages, broadcast tracks and sanitizing of received data.
 
 use super::{MAX_ID_CHARS, MAX_NAME_CHARS, MAX_PARTICIPANTS, MAX_TEXT_CHARS, MAX_URL_CHARS};
 use crate::audio_prefs::{Sound, is_default_preset};
@@ -11,14 +11,14 @@ use std::time::{Duration, Instant};
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 
 pub const PROTOCOL_VERSION: u32 = 2;
-/// Borne d'une trame avant admission.
+/// Bound of a frame before admission.
 pub const MAX_HELLO_FRAME: usize = 4 * 1024;
-/// Borne d'une trame après admission.
+/// Bound of a frame after admission.
 pub const MAX_FRAME: usize = 1 << 20;
 /// Plateforme : longueur maximale.
 const MAX_PLATFORM_CHARS: usize = 32;
 const MAX_DURATION_SECS: f64 = 86_400.0;
-/// Nom d'un participant qui n'en a pas.
+/// Name of a participant who has none.
 pub const DEFAULT_GUEST_NAME: &str = "Guest";
 
 #[derive(Debug, thiserror::Error)]
@@ -33,8 +33,8 @@ pub enum FrameError {
   Io(#[from] std::io::Error),
 }
 
-/// Lit une trame : longueur `u32` gros-boutiste, puis le corps. `Ok(None)` sur fin de flux propre entre deux
-/// trames. Une longueur hors borne est refusée avant toute lecture du corps.
+/// Reads a frame: big-endian `u32` length, then the body. `Ok(None)` on a clean end of stream between two
+/// frames. An out-of-bounds length is rejected before any read of the body.
 pub async fn read_frame<R>(reader: &mut R, max: usize) -> Result<Option<Vec<u8>>, FrameError>
 where
   R: AsyncRead + Unpin + ?Sized,
@@ -78,7 +78,7 @@ where
   Ok(())
 }
 
-/// Enveloppe d'un message : `{"v": 1, "t": "...", ...}`.
+/// Message envelope: `{"v": 1, "t": "...", ...}`.
 #[derive(Serialize)]
 struct Envelope<'a, T> {
   v: u32,
@@ -86,12 +86,12 @@ struct Envelope<'a, T> {
   body: &'a T,
 }
 
-/// Corps JSON d'un message, prêt à être cloné vers chaque destinataire.
+/// JSON body of a message, ready to be cloned to each recipient.
 pub fn encode<T: Serialize>(message: &T) -> Result<Arc<[u8]>, serde_json::Error> {
   encode_versioned(message, PROTOCOL_VERSION)
 }
 
-/// Comme [`encode`], avec une version d'enveloppe choisie : le refus de version doit rester lisible par le pair.
+/// Like [`encode`], with a chosen envelope version: the version refusal must stay readable by the peer.
 pub fn encode_versioned<T: Serialize>(
   message: &T,
   version: u32,
@@ -111,7 +111,7 @@ pub enum DecodeError {
   Version(u64),
 }
 
-/// Décode un message ; la version est contrôlée avant le corps.
+/// Decodes a message; the version is checked before the body.
 pub fn decode<T: DeserializeOwned>(body: &[u8]) -> Result<T, DecodeError> {
   let value: serde_json::Value = serde_json::from_slice(body)?;
   let version = value
@@ -124,7 +124,7 @@ pub fn decode<T: DeserializeOwned>(body: &[u8]) -> Result<T, DecodeError> {
   Ok(serde_json::from_value(value)?)
 }
 
-/// Limite le débit des trames reçues : plus de `max` dans une fenêtre d'une seconde.
+/// Limits the rate of received frames: more than `max` in a one-second window.
 #[derive(Debug)]
 pub struct RateLimit {
   max: u32,
@@ -142,7 +142,7 @@ impl RateLimit {
     }
   }
 
-  /// Compte une trame ; `false` si la limite est dépassée.
+  /// Counts a frame; `false` if the limit is exceeded.
   pub fn allow(&mut self, now: Instant) -> bool {
     match self.window_start {
       Some(start) if now.saturating_duration_since(start) < Duration::from_secs(1) => {
@@ -217,7 +217,7 @@ pub struct Notice {
   pub count: Option<u32>,
 }
 
-/// Piste telle qu'elle voyage : jamais de chemin local.
+/// Track as it travels: never a local path.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct WireTrack {
   pub platform: String,
@@ -250,8 +250,8 @@ fn clean_text(text: Option<String>, max_chars: usize) -> Option<String> {
   (!text.is_empty()).then_some(text)
 }
 
-/// Hôte joignable seulement depuis la machine ou le réseau local : refusé, car l'URL serait résolue chez
-/// chaque participant (SSRF, et routes du core via `backend::local_url`).
+/// Host reachable only from the machine or the local network: refused, because the URL would be resolved on
+/// each participant (SSRF, and core routes via `backend::local_url`).
 fn is_internal_host(host: url::Host<&str>) -> bool {
   match host {
     url::Host::Domain(domain) => {
@@ -287,9 +287,9 @@ fn clean_url(url: Option<String>) -> Option<String> {
 }
 
 impl WireTrack {
-  /// `None` pour un fichier local. La plateforme est calculée avec celle de la session de l'émetteur, comme
-  /// `stream_info_query` : chaque participant résout le titre depuis la plateforme du titre. Une plateforme
-  /// vide (ni sur le titre ni en session) donne aussi `None` : la règle du jam exige une plateforme explicite.
+  /// `None` for a local file. The platform is computed with that of the sender's session, as
+  /// `stream_info_query`: each participant resolves the track from the track's platform. A platform
+  /// empty (neither on the track nor in the session) also gives `None`: the jam rule requires an explicit platform.
   #[must_use]
   pub fn from_track(track: &Track, session_platform: &str) -> Option<Self> {
     if track.is_local() {
@@ -313,7 +313,7 @@ impl WireTrack {
     })
   }
 
-  /// Piste reçue d'un pair, jamais crue : `None` si elle est inutilisable.
+  /// Track received from a peer, never trusted: `None` if it is unusable.
   #[must_use]
   pub fn sanitized(self) -> Option<Self> {
     let platform = strip_controls(&self.platform);
@@ -363,7 +363,7 @@ impl WireTrack {
   }
 }
 
-/// Nom affiché : sans caractère de contrôle, `MAX_NAME_CHARS` au plus, `Guest` si vide.
+/// Displayed name: no control character, `MAX_NAME_CHARS` at most, `Guest` if empty.
 #[must_use]
 pub fn sanitize_name(name: &str) -> String {
   let name: String = strip_controls(name.trim())
@@ -378,7 +378,7 @@ pub fn sanitize_name(name: &str) -> String {
   }
 }
 
-/// Nom unique parmi `taken` : suffixe ` (2)`, ` (3)`… sans dépasser `MAX_NAME_CHARS`.
+/// Unique name among `taken`: suffix ` (2)`, ` (3)`… without exceeding `MAX_NAME_CHARS`.
 #[must_use]
 pub fn unique_name<'a>(name: &str, taken: impl Iterator<Item = &'a str> + Clone) -> String {
   let is_taken = |candidate: &str| taken.clone().any(|other| other == candidate);
@@ -411,7 +411,7 @@ pub struct QueueState {
 }
 
 impl QueueState {
-  /// La file tient dans une trame, avec une marge pour l'enveloppe et les autres champs.
+  /// The queue fits in a frame, with a margin for the envelope and the other fields.
   #[must_use]
   pub fn fits_in_frame(&self) -> bool {
     encode(self).is_ok_and(|body| body.len() <= MAX_FRAME - 4096)
@@ -424,7 +424,7 @@ pub struct Current {
   pub track: WireTrack,
 }
 
-/// Effets partagés par tout le jam : ceux qui changent le son ou le défilement. Volume, égaliseur, HQ et
+/// Shared effects for the whole jam: those that change the sound or the scrolling. Volume, equalizer, HQ and
 /// normalisation restent personnels.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -456,7 +456,7 @@ impl JamSound {
     }
   }
 
-  /// `base` dont les champs partagés sont remplacés ; le reste (volume, égaliseur) est gardé.
+  /// `base` whose shared fields are replaced; the rest (volume, equalizer) is kept.
   #[must_use]
   pub const fn apply_to(self, mut base: Sound) -> Sound {
     base.speed = self.speed;
@@ -468,13 +468,13 @@ impl JamSound {
     base
   }
 
-  /// Valeurs reçues d'un pair : bornées comme les curseurs, une valeur non finie reprend le défaut.
+  /// Values received from a peer: bounded like the sliders, a non-finite value takes the default back.
   #[must_use]
   pub fn sanitized(self) -> Self {
     Self::from_sound(&self.apply_to(Sound::default()).clamped())
   }
 
-  /// Facteur d'écoulement de la position, celui du moteur : le pitch change aussi la vitesse.
+  /// Position flow factor, that of the engine: pitch also changes the speed.
   #[must_use]
   pub fn rate(self) -> f64 {
     let rate = self
@@ -490,31 +490,31 @@ impl JamSound {
   }
 }
 
-/// Plus petit facteur de vitesse admis dans les calculs de position (garde-fou, les curseurs vont à 0,25).
+/// Smallest speed factor accepted in position computations (safeguard, the sliders go down to 0.25).
 const MIN_RATE: f64 = 0.05;
-/// Acquittements portés par un état : un par participant, hôte exclu.
+/// Acknowledgements carried by a state: one per participant, host excluded.
 const MAX_ACKS: usize = MAX_PARTICIPANTS;
 
-/// Effets du jam tels que l'hôte les a appliqués.
+/// Jam effects as the host applied them.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct SharedSound {
-  /// Compteur de l'hôte, +1 à chaque changement.
+  /// Host counter, +1 at each change.
   pub sv: u64,
-  /// Participant qui a réglé les effets.
+  /// Participant who set the effects.
   pub by: u32,
-  /// Transition douce demandée par l'auteur.
+  /// Smooth transition requested by the author.
   pub smooth: bool,
-  /// Préréglage par défaut qui a produit ces valeurs.
+  /// Default preset that produced these values.
   #[serde(skip_serializing_if = "Option::is_none")]
   pub preset: Option<String>,
   pub sound: JamSound,
-  /// Dernier identifiant de commande `Sound` appliqué pour chaque participant.
+  /// Last `Sound` command id applied for each participant.
   pub acks: Vec<(u32, u64)>,
 }
 
 impl SharedSound {
-  /// État reçu de l'hôte, jamais cru : valeurs bornées, préréglage connu, acquittements en nombre borné.
+  /// State received from the host, never trusted: bounded values, known preset, acknowledgements in a bounded number.
   #[must_use]
   pub fn sanitized(mut self) -> Self {
     self.sound = self.sound.sanitized();
@@ -523,7 +523,7 @@ impl SharedSound {
     self
   }
 
-  /// Dernier acquittement de `participant`.
+  /// Last acknowledgement of `participant`.
   #[must_use]
   pub fn ack_of(&self, participant: u32) -> Option<u64> {
     self
@@ -533,7 +533,7 @@ impl SharedSound {
       .map(|(_, ack)| *ack)
   }
 
-  /// Note que la commande `id` de `participant` est appliquée.
+  /// Records that the command `id` of `participant` is applied.
   pub fn acknowledge(&mut self, participant: u32, id: u64) {
     self.acks.retain(|(who, _)| *who != participant);
     self.acks.push((participant, id));
@@ -559,7 +559,7 @@ pub struct PlaybackState {
   pub sound: SharedSound,
 }
 
-/// Commande d'un participant, appliquée par l'hôte.
+/// Command from a participant, applied by the host.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "op", rename_all = "snake_case")]
 pub enum Op {
@@ -598,7 +598,7 @@ pub enum Op {
   Repeat {
     on: bool,
   },
-  /// Effets partagés. `preset` n'est retenu que s'il est un préréglage par défaut.
+  /// Shared effects. `preset` is kept only if it is a default preset.
   Sound {
     sound: JamSound,
     #[serde(default)]
@@ -608,7 +608,7 @@ pub enum Op {
   },
 }
 
-/// Messages de l'invité vers l'hôte.
+/// Messages from the guest to the host.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "t", rename_all = "snake_case")]
 pub enum ClientMsg {
@@ -629,12 +629,12 @@ pub enum ClientMsg {
     t0: u64,
   },
   Bye,
-  /// Type inconnu : ignoré (compatibilité ascendante).
+  /// Unknown type: ignored (backward compatibility).
   #[serde(other)]
   Unknown,
 }
 
-/// Messages de l'hôte vers l'invité.
+/// Messages from the host to the guest.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "t", rename_all = "snake_case")]
 pub enum HostMsg {
@@ -665,7 +665,7 @@ pub enum HostMsg {
   End {
     reason: EndReason,
   },
-  /// Type inconnu : ignoré (compatibilité ascendante).
+  /// Unknown type: ignored (backward compatibility).
   #[serde(other)]
   Unknown,
 }

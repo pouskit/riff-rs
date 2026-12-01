@@ -1,4 +1,4 @@
-//! Tuyau vers le core et le moteur audio, sans serveur HTTP.
+//! Pipe to the core and the audio engine, without an HTTP server.
 
 use bytes::Bytes;
 use iced::futures::StreamExt;
@@ -26,12 +26,12 @@ fn read_file_range(path: &Path, range: Option<(u64, u64)>) -> io::Result<Vec<u8>
   Ok(bytes)
 }
 
-/// Préfixe des URL locales : résolues par [`Backend::resolve_url`], jamais par le réseau.
+/// Prefix of local URLs: resolved by [`Backend::resolve_url`], never over the network.
 pub const LOCAL_BASE_URL: &str = "riff://local";
 const LOCAL_SCHEME: &str = "riff";
 const LOCAL_HOST: &str = "local";
 
-/// Réécrit vers [`LOCAL_BASE_URL`] une URL du serveur local de Riff, qui reste dans les données importées.
+/// Rewrites to [`LOCAL_BASE_URL`] a URL of Riff's local server that remains in imported data.
 #[must_use]
 pub fn local_url(url: &str) -> String {
   for host in ["http://127.0.0.1", "http://localhost"] {
@@ -46,16 +46,16 @@ pub fn local_url(url: &str) -> String {
   url.to_string()
 }
 
-/// Erreurs du tuyau vers le core.
+/// Errors from the pipe to the core.
 #[derive(Debug, thiserror::Error)]
 pub enum BackendError {
   #[error("URL locale invalide : {0}")]
   BadUrl(String),
-  #[error("réponse {0}")]
+  #[error("HTTP {0}")]
   Status(u16),
-  #[error("la réponse ne contient pas d'octets")]
+  #[error("the response contains no bytes")]
   NotBytes,
-  #[error("lecture impossible : {0}")]
+  #[error("read failed: {0}")]
   Read(String),
   #[error(transparent)]
   Core(#[from] CoreError),
@@ -68,18 +68,18 @@ pub struct Backend {
 }
 
 impl Backend {
-  /// Crée le core et le moteur.
+  /// Creates the core and the engine.
   ///
   /// # Errors
-  /// Le fil de contrôle du moteur n'a pas démarré.
+  /// The engine control thread did not start.
   pub fn new() -> Result<(Self, Receiver<Event>), AudioError> {
     Self::with_config(CoreConfig::default())
   }
 
-  /// Comme [`Backend::new`], avec une configuration du core. Son préfixe d'URL est toujours [`LOCAL_BASE_URL`].
+  /// Like [`Backend::new`], with a core configuration. Its URL prefix is always [`LOCAL_BASE_URL`].
   ///
   /// # Errors
-  /// Le fil de contrôle du moteur n'a pas démarré.
+  /// The engine control thread did not start.
   pub fn with_config(config: CoreConfig) -> Result<(Self, Receiver<Event>), AudioError> {
     let core = Core::new(CoreConfig {
       local_base_url: LOCAL_BASE_URL.to_string(),
@@ -89,10 +89,10 @@ impl Backend {
     Ok((Self { core, engine }, events))
   }
 
-  /// Appelle une opération du core : `POST` si `body` est donné, sinon `GET`. Chemin inconnu : réponse 404.
+  /// Calls a core operation: `POST` if `body` is given, otherwise `GET`. Unknown path: HTTP 404.
   ///
   /// # Errors
-  /// Erreur renvoyée par l'opération.
+  /// Error returned by the operation.
   pub async fn call(
     &self,
     path: &str,
@@ -118,10 +118,10 @@ impl Backend {
     }
   }
 
-  /// Lit le corps complet d'une réponse : image, fichier ou flux.
+  /// Reads the full body of a response: image, file or stream.
   ///
   /// # Errors
-  /// Statut autre que 2xx, réponse sans octets, ou lecture impossible.
+  /// Status other than 2xx, response without bytes, or unreadable body.
   pub async fn reply_bytes(reply: Reply) -> Result<Bytes, BackendError> {
     let status = reply.status();
     if !(200..300).contains(&status) {
@@ -147,10 +147,10 @@ impl Backend {
     }
   }
 
-  /// Résout une URL `riff://local/<chemin>?<query>` renvoyée par le core.
+  /// Resolves a `riff://local/<path>?<query>` URL returned by the core.
   ///
   /// # Errors
-  /// URL d'un autre schéma ou d'un autre hôte, ou erreur renvoyée par l'opération.
+  /// URL with another scheme or host, or error returned by the operation.
   pub async fn resolve_url(&self, url: &str) -> Result<Reply, BackendError> {
     let parsed = Url::parse(url).map_err(|_| BackendError::BadUrl(url.to_string()))?;
     if parsed.scheme() != LOCAL_SCHEME || parsed.host_str() != Some(LOCAL_HOST) {

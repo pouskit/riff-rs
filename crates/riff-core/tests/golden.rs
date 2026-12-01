@@ -1,18 +1,18 @@
-//! Références de `tests/golden/` rejouées sur `riff_core::dispatch::call`, en mémoire, sans serveur HTTP.
+//! References of `tests/golden/` replayed on `riff_core::dispatch::call`, in memory, without an HTTP server.
 //!
-//! Les 91 fichiers ont été enregistrés sur l'ancien serveur HTTP (`src-tauri/src/server.rs`, retiré depuis). L'app native n'a pas de
-//! serveur (`riff://local`, routeur `dispatch`) : seuls le statut et le corps sont comparés, jamais les en-têtes
-//! enregistrés (CORS, `content-length`, `accept-ranges`, `content-range`, `content-type`). Les corps binaires sont
-//! comparés par `sha256` et longueur, comme dans l'ancien `scripts/golden.ps1`.
+//! The 91 files were recorded on the old HTTP server (`src-tauri/src/server.rs`, since removed). The native app has no
+//! server (`riff://local`, `dispatch` router): only the status and the body are compared, never the recorded
+//! headers (CORS, `content-length`, `accept-ranges`, `content-range`, `content-type`). Binary bodies are
+//! compared by `sha256` and length, as in the old `scripts/golden.ps1`.
 //!
-//! Catégories (le test `golden_files_are_all_accounted_for` impose que leur somme égale le nombre de fichiers) :
-//! - 69 cas exacts : statut et corps identiques, dans l'ordre du script (état partagé entre les cas) ;
-//! - 2 cas `None` : `05` et `06`, le 501 « pas encore porté » et le 404 « Not found » sont produits par le serveur ;
-//! - 1 cas de forme non réseau : `67-spotify-auth-start` ;
-//! - 13 cas réseau `79` à `91`, rejoués depuis `tests/fixtures/http` (forme comparée, zéro fixture manquante exigé) ;
-//! - 6 cas sans objet : `01` à `04` (OPTIONS, origine et hôte interdits : couche HTTP qui ne sera pas livrée),
-//!   `09-devsize-memes` (route retirée avec l'ancienne interface) et `12-lyrics-stream` (cadrage SSE du serveur ; la part du core, `subscribe` et `current_app_state`, est testée
-//!   dans `core_env.rs`).
+//! Categories (the `golden_files_are_all_accounted_for` test requires their sum to equal the number of files):
+//! - 69 exact cases: identical status and body, in script order (state shared between cases);
+//! - 2 `None` cases: `05` and `06`, the 501 "pas encore porté" and the 404 "Not found" are produced by the server;
+//! - 1 non-network shape case: `67-spotify-auth-start`;
+//! - 13 network cases `79` to `91`, replayed from `tests/fixtures/http` (shape compared, zero missing fixtures required);
+//! - 6 not-applicable cases: `01` to `04` (OPTIONS, forbidden origin and host: HTTP layer that will not be shipped),
+//!   `09-devsize-memes` (route removed with the old interface) and `12-lyrics-stream` (SSE framing of the server; the core part, `subscribe` and `current_app_state`, is tested
+//!   in `core_env.rs`).
 
 use bytes::Bytes;
 use futures_util::StreamExt;
@@ -36,15 +36,15 @@ const BASE: &str = "http://127.0.0.1:<PORT>";
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum Kind {
-  /// Statut et corps exacts.
+  /// Exact status and body.
   Exact,
-  /// `dispatch::call` doit renvoyer `None`.
+  /// `dispatch::call` must return `None`.
   Absent,
-  /// Statut exact, forme du JSON (clés conservées, valeurs remplacées par `*`).
+  /// Exact status, JSON shape (keys kept, values replaced by `*`).
   Shape,
-  /// Comme `Shape`, via le rejeu réseau.
+  /// Like `Shape`, via network replay.
   Network,
-  /// Produit par le serveur HTTP seulement.
+  /// Produced by the HTTP server only.
   NotApplicable,
 }
 
@@ -90,7 +90,7 @@ const fn with_headers(mut case: Case, headers: &'static [(&'static str, &'static
 
 use Kind::{Absent, Exact, Network, NotApplicable, Shape};
 
-/// Ordre et numéros de l'ancien `scripts/golden.ps1`.
+/// Order and numbers of the old `scripts/golden.ps1`.
 fn cases() -> Vec<Case> {
   vec![
     c(1, "options", "OPTIONS", "/api/library", NotApplicable),
@@ -552,12 +552,12 @@ fn golden_dir() -> PathBuf {
 }
 
 fn pattern_file(path: &Path, size: usize) {
-  fs::create_dir_all(path.parent().expect("parent")).expect("dossier");
+  fs::create_dir_all(path.parent().expect("parent")).expect("folder");
   let bytes: Vec<u8> = (0..size).map(|i| (i % 251) as u8).collect();
-  fs::write(path, bytes).expect("fichier");
+  fs::write(path, bytes).expect("file");
 }
 
-/// Un seul dossier par exécution, comme `core_env.rs`. Les données reproduisent celles de l'ancien `scripts/golden.ps1`.
+/// A single folder per run, like `core_env.rs`. The data reproduces that of the old `scripts/golden.ps1`.
 fn root() -> PathBuf {
   static DIR: SharedDir = SharedDir::new("core-golden");
   static ENV: Once = Once::new();
@@ -566,13 +566,13 @@ fn root() -> PathBuf {
   let downloads = dir.join("downloads");
   ENV.call_once(|| {
     let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/http");
-    // SAFETY : `call_once` bloque les autres tests tant que les variables ne sont pas posées, et ce binaire
-    // n'a aucun autre fil qui lit l'environnement avant le premier appel à `root`.
+    // SAFETY: `call_once` blocks the other tests until the variables are set, and this binary
+    // has no other thread that reads the environment before the first call to `root`.
     unsafe {
       std::env::set_var("RIFF_DATA_DIR", &data);
       std::env::set_var("LOCALAPPDATA", dir.join("local"));
       std::env::set_var("XDG_CONFIG_HOME", dir.join("xdg"));
-      // macOS résout le dossier de config depuis le dossier personnel : jamais le vrai.
+      // macOS resolves the config folder from the home folder: never the real one.
       #[cfg(unix)]
       std::env::set_var("HOME", dir.join("home"));
       std::env::set_var(
@@ -581,7 +581,7 @@ fn root() -> PathBuf {
       );
       std::env::set_var("RIFF_YTDLP", dir.join("tools/yt-dlp"));
       std::env::set_var("RIFF_FFMPEG", dir.join("tools/ffmpeg"));
-      // Toute requête réseau passe par le rejeu : sans fixture elle échoue, jamais de réseau réel.
+      // Every network request goes through replay: without a fixture it fails, never the real network.
       std::env::set_var("RIFF_HTTP_FIXTURES", &fixtures);
     }
   });
@@ -599,8 +599,8 @@ fn root() -> PathBuf {
     )
     .expect("metadata");
     let config = paths::config_path();
-    fs::create_dir_all(config.parent().expect("parent")).expect("dossier de config");
-    // La traduction est coupée par défaut (envoi de texte à un tiers) ; le cas 90 a été enregistré avec elle active.
+    fs::create_dir_all(config.parent().expect("parent")).expect("config folder");
+    // Translation is off by default (sending text to a third party); case 90 was recorded with it on.
     fs::write(
       config,
       json!({ "downloadDir": downloads, "translationEnabled": true }).to_string(),
@@ -654,11 +654,11 @@ fn sha_text(bytes: &[u8]) -> String {
   format!("sha256:{hex} len:{}", bytes.len())
 }
 
-/// Corps normalisé comme l'ancien `scripts/golden.ps1` : binaire audio ou image en empreinte, sinon JSON ou texte.
+/// Body normalized like the old `scripts/golden.ps1`: audio or image binary as a fingerprint, otherwise JSON or text.
 fn body_value(content_type: &str, bytes: &[u8], shape: bool) -> Value {
   if content_type.starts_with("audio/") || content_type.starts_with("image/") {
     return Value::String(if shape {
-      "(binaire)".to_string()
+      "(binary)".to_string()
     } else {
       sha_text(bytes)
     });
@@ -673,12 +673,12 @@ fn body_value(content_type: &str, bytes: &[u8], shape: bool) -> Value {
         parsed
       }
     }
-    _ if shape => Value::String("(texte)".to_string()),
+    _ if shape => Value::String("(text)".to_string()),
     _ => Value::String(text),
   }
 }
 
-/// Chemins du dossier temporaire et port remplacés par des jetons stables.
+/// Temporary folder paths and port replaced by stable tokens.
 fn normalize(text: &str) -> String {
   let root = root().to_string_lossy().into_owned();
   text
@@ -686,8 +686,8 @@ fn normalize(text: &str) -> String {
     .replace(&root, "<ROOT>")
 }
 
-/// Forme d'un JSON : clés conservées, valeurs remplacées, tableaux réduits à une seule forme qui réunit les clés de
-/// tous leurs éléments (le tirage aléatoire de `vibe` change quel titre vient en premier, et ses clés).
+/// Shape of a JSON: keys kept, values replaced, arrays reduced to a single shape that merges the keys of
+/// all their elements (the random draw of `vibe` changes which track comes first, and its keys).
 fn shape_of(value: &Value) -> Value {
   match value {
     Value::Object(map) => Value::Object(
@@ -739,7 +739,7 @@ struct Outcome {
 async fn outcome(result: CoreResult, shape: bool) -> Outcome {
   let reply = match result {
     Ok(reply) => reply,
-    // Même traduction que `reply_to_response` de l'ancien `src-tauri/src/server.rs`.
+    // Same translation as `reply_to_response` of the old `src-tauri/src/server.rs`.
     Err(err) => {
       let body = json!({ "success": false, "error": err.to_string() });
       return Outcome {
@@ -751,7 +751,7 @@ async fn outcome(result: CoreResult, shape: bool) -> Outcome {
   let status = reply.status();
   let body = match reply {
     Reply::Json { body, .. } => {
-      let body = serde_json::from_str(&normalize(&body.to_string())).expect("JSON normalisé");
+      let body = serde_json::from_str(&normalize(&body.to_string())).expect("normalized JSON");
       if shape { shape_of(&body) } else { body }
     }
     Reply::Text { text, .. } => body_value("text/plain", text.as_bytes(), shape),
@@ -759,7 +759,7 @@ async fn outcome(result: CoreResult, shape: bool) -> Outcome {
       content_type, body, ..
     } => body_value(&content_type, &body, shape),
     Reply::File { path, mime, range } => {
-      let all = fs::read(&path).expect("fichier servi");
+      let all = fs::read(&path).expect("served file");
       let bytes = match range {
         Some((start, end)) => all[start as usize..=end as usize].to_vec(),
         None => all,
@@ -787,8 +787,8 @@ async fn outcome(result: CoreResult, shape: bool) -> Outcome {
 fn golden_of(case: &Case) -> Value {
   let file = golden_dir().join(format!("{:02}-{}.json", case.n, case.name));
   let text = fs::read_to_string(&file).unwrap_or_else(|e| panic!("{} : {e}", file.display()));
-  let mut golden: Value = serde_json::from_str(&text).expect("JSON de référence");
-  // Enregistré sous Windows (`false`) ; en production ffmpeg est optionnel sous macOS seulement.
+  let mut golden: Value = serde_json::from_str(&text).expect("reference JSON");
+  // Recorded on Windows (`false`); in production ffmpeg is optional on macOS only.
   if matches!(case.n, 42 | 43) {
     golden["body"]["ffmpegOptional"] = json!(cfg!(target_os = "macos"));
   }
@@ -799,7 +799,7 @@ fn expected_status(golden: &Value) -> u16 {
   golden["status"]
     .as_str()
     .and_then(|s| s.parse().ok())
-    .expect("statut de référence")
+    .expect("reference status")
 }
 
 fn short(value: &Value) -> String {
@@ -811,7 +811,7 @@ fn short(value: &Value) -> String {
   }
 }
 
-/// `None` si le cas est conforme, sinon le résumé de l'écart.
+/// `None` if the case conforms, otherwise the summary of the difference.
 async fn check(core: &Arc<Core>, case: &Case, shape: bool) -> Option<String> {
   let (method, path, params) = params_of(case);
   let result = dispatch::call(core, method, path, params).await?;
@@ -846,7 +846,7 @@ async fn local_cases_match_the_references() {
       let reply = dispatch::call(&core, method, path, params).await;
       assert!(
         reply.is_none(),
-        "{:02}-{} : une route existe",
+        "{:02}-{}: a route exists",
         case.n,
         case.name
       );
@@ -861,7 +861,7 @@ async fn local_cases_match_the_references() {
   assert_eq!(compared, 72, "69 exacts + 2 absents + 1 forme");
   assert!(
     diffs.is_empty(),
-    "{} écart(s) :\n{}",
+    "{} difference(s):\n{}",
     diffs.len(),
     diffs.join("\n")
   );
@@ -873,7 +873,7 @@ async fn network_case(n: u8) {
   let case = all.iter().find(|c| c.n == n).expect("cas");
   assert_eq!(case.kind, Network);
   let diff = check(&core, case, true).await;
-  // La forme est la même pour un succès et pour une erreur avalée : seule l'absence de fixture manquante prouve le rejeu.
+  // The shape is the same for a success and for a swallowed error: only the absence of a missing fixture proves the replay.
   let misses = riff_core::net::replay::take_misses();
   assert!(
     misses.is_empty(),
@@ -912,7 +912,7 @@ network_tests! {
   net_lastfm_token => 91,
 }
 
-/// Un fichier ajouté ou oublié dans `tests/golden/` fait échouer ce test.
+/// A file added or forgotten in `tests/golden/` makes this test fail.
 #[test]
 fn golden_files_are_all_accounted_for() {
   let all = cases();
@@ -925,12 +925,7 @@ fn golden_files_are_all_accounted_for() {
 
   let mut on_disk: Vec<String> = fs::read_dir(golden_dir())
     .expect("tests/golden")
-    .map(|e| {
-      e.expect("entrée")
-        .file_name()
-        .to_string_lossy()
-        .into_owned()
-    })
+    .map(|e| e.expect("entry").file_name().to_string_lossy().into_owned())
     .collect();
   on_disk.sort();
   let mut listed: Vec<String> = all
@@ -938,10 +933,7 @@ fn golden_files_are_all_accounted_for() {
     .map(|c| format!("{:02}-{}.json", c.n, c.name))
     .collect();
   listed.sort();
-  assert_eq!(
-    on_disk, listed,
-    "fichiers de référence et cas déclarés différents"
-  );
+  assert_eq!(on_disk, listed, "reference files and declared cases differ");
 
   for case in &all {
     let golden = golden_of(case);

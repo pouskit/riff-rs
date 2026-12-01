@@ -1,10 +1,10 @@
-//! Abonnement d'iced aux événements système (seconde instance, touches média, menu de la zone de notification, raccourcis).
+//! iced subscription to system events (second instance, media keys, notification area menu, shortcuts).
 
 use super::startup;
 use crate::app::Message;
 use iced::futures::{Stream, stream};
 
-/// Flux des événements système. Le récepteur n'est remis qu'une fois : un second abonnement rend un flux vide.
+/// System event stream. The receiver is handed over only once: a second subscription returns an empty stream.
 pub fn subscription() -> iced::Subscription<Message> {
   iced::Subscription::run(events)
 }

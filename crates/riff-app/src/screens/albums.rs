@@ -1,5 +1,5 @@
-//! Vue « Albums » `#view-albums` de Riff 44.1.1 (`index.html:666`, `app.js:9481-9526`) : sans en-tête, la
-//! grille `#saved-albums-grid` des albums enregistrés, ou son message vide. Les dimensions sont en pixels
+//! "Albums" view `#view-albums` of Riff 44.1.1 (`index.html:666`, `app.js:9481-9526`): no header, the
+//! `#saved-albums-grid` grid of saved albums, or its empty message. Dimensions are in pixels
 //! CSS convertis par [`tokens::css`] ; voir [`tokens::albums`].
 
 use super::common::main_page;
@@ -16,7 +16,7 @@ use iced::{Element, Fill, Padding, Size};
 
 const PAGE_ID: &str = "page-albums";
 
-/// Colonnes de `repeat(auto-fill, minmax(180px, 1fr))` pour une largeur utile `width`.
+/// Columns of `repeat(auto-fill, minmax(180px, 1fr))` for a usable width `width`.
 #[must_use]
 pub fn grid_columns(width: f32) -> (usize, f32) {
   let columns = (((width + metrics::GRID_GAP) / (metrics::GRID_MIN + metrics::GRID_GAP)).floor()
@@ -26,7 +26,7 @@ pub fn grid_columns(width: f32) -> (usize, f32) {
   (columns, (width - gaps) / columns as f32)
 }
 
-/// Hauteur d'une carte de la grille de côté `side` : pochette, écart, titre, écart, sous-titre.
+/// Height of a grid card of side `side`: cover, gap, title, gap, subtitle.
 fn card_height(side: f32) -> f32 {
   side
     + card::CARD_GAP
@@ -35,7 +35,7 @@ fn card_height(side: f32) -> f32 {
     + card::SUB_TEXT * page::H2_LINE
 }
 
-/// Disposition de la grille dans une page de `size` : colonnes, côté d'une carte, barre de défilement.
+/// Grid layout in a page of `size`: columns, card side, scrollbar.
 #[must_use]
 pub fn layout(size: Size, count: usize) -> (usize, f32, bool) {
   let width = |overflow: bool| {
@@ -156,7 +156,7 @@ mod tests {
   use super::*;
   use crate::theme::tokens;
 
-  /// 04d, 1920 x 1080 : contenu de 291 à 1572 px écran, 6 colonnes de 206,3 px CSS.
+  /// 04d, 1920 x 1080: content from 291 to 1572 screen px, 6 columns of 206.3 CSS px.
   #[test]
   fn the_captured_window_has_six_columns_of_about_206_css_px() {
     let panel = (1572.0 - 291.0) - 2.0 * metrics::GRID_PADDING_SIDE;

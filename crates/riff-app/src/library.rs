@@ -1,4 +1,4 @@
-//! Opérations sur les données de l'utilisateur, sans E/S.
+//! Operations on user data, without I/O.
 
 use crate::track_sort;
 use crate::user_data::{
@@ -44,7 +44,7 @@ static AUTOPLAY_SEPARATOR: LazyLock<Regex> =
 static ARTIST_NAME_NOISE: LazyLock<Regex> =
   LazyLock::new(|| Regex::new(r"(?i) - Topic|VEVO|Official|Records").expect("regex valide"));
 
-/// Taille maximale du cache de `normalize_artist_name`.
+/// Maximum size of the `normalize_artist_name` cache.
 const NORMALIZED_ARTISTS_MAX: usize = 1024;
 
 thread_local! {
@@ -56,8 +56,8 @@ fn normalized_artists_len() -> usize {
   NORMALIZED_ARTISTS.with_borrow(HashMap::len)
 }
 
-/// `normalizeArtistName`. Appelée par titre et par entrée de blocage à chaque vue : les résultats sont mis en cache
-/// (borné, vidé quand il est plein).
+/// `normalizeArtistName`. Called per track and per block entry on each view: results are cached
+/// (bounded, cleared when full).
 #[must_use]
 pub fn normalize_artist_name(name: &str) -> String {
   if let Some(hit) = NORMALIZED_ARTISTS.with_borrow(|cache| cache.get(name).cloned()) {
@@ -91,13 +91,13 @@ pub fn strip_featuring(title: &str) -> String {
   SPACES.replace_all(&text, " ").trim().to_string()
 }
 
-/// Nom d'artiste nettoyé à l'ouverture de sa page (`openArtistProfile`).
+/// Artist name cleaned when its page is opened (`openArtistProfile`).
 #[must_use]
 pub fn clean_artist_name(name: &str) -> String {
   ARTIST_NAME_NOISE.replace_all(name, "").trim().to_string()
 }
 
-/// Artistes d'un texte, séparateurs retirés (`splitArtistTokens`).
+/// Artists of a text, separators removed (`splitArtistTokens`).
 #[must_use]
 pub fn split_artists(raw: &str) -> Vec<String> {
   let raw = strip_youtube_topic(raw);
@@ -122,14 +122,14 @@ pub fn split_artists(raw: &str) -> Vec<String> {
   }
 }
 
-/// Morceau d'un texte d'artistes : un nom ou le séparateur d'origine, espaces compris.
+/// Piece of an artist text: a name or the original separator, spaces included.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ArtistToken {
   Artist(String),
   Sep(String),
 }
 
-/// Noms et séparateurs d'un texte d'artistes, tels que Riff les affiche (`splitArtistTokens`, `app.js:11569`).
+/// Names and separators of an artist text, as Riff displays them (`splitArtistTokens`, `app.js:11569`).
 #[must_use]
 pub fn split_artist_tokens(raw: &str) -> Vec<ArtistToken> {
   let raw = strip_youtube_topic(raw);
@@ -155,7 +155,7 @@ pub fn split_artist_tokens(raw: &str) -> Vec<ArtistToken> {
     last = separator.end();
   }
   push_name(&clean[last..], &mut tokens);
-  // Un seul nom : le texte d'origine (`parts.length <= 1`).
+  // Single name: the original text (`parts.length <= 1`).
   if tokens
     .iter()
     .filter(|token| matches!(token, ArtistToken::Artist(_)))
@@ -181,7 +181,7 @@ pub fn autoplay_artists(artist: &str) -> Vec<String> {
     .collect()
 }
 
-/// `rankSearchTracks` : les correspondances exactes d'abord.
+/// `rankSearchTracks`: exact matches first.
 #[must_use]
 pub fn rank_search_tracks(query: &str, tracks: Vec<Track>) -> Vec<Track> {
   let wanted = normalize_match_text(&strip_featuring(query));
@@ -198,9 +198,9 @@ pub fn rank_search_tracks(query: &str, tracks: Vec<Track>) -> Vec<Track> {
   exact.into_iter().chain(rest).collect()
 }
 
-/// Largeur de la barre latérale dépliée par défaut.
+/// Width of the sidebar expanded by default.
 pub const SIDEBAR_DEFAULT_WIDTH: u32 = 288;
-/// Largeur de la barre latérale repliée.
+/// Width of the collapsed sidebar.
 pub const SIDEBAR_COLLAPSED_WIDTH: u32 = 84;
 const SIDEBAR_EXPAND_THRESHOLD: f32 = 180.0;
 const SIDEBAR_MIN_WIDTH: f32 = 256.0;
@@ -226,8 +226,8 @@ pub fn format_duration(seconds: f64) -> String {
   format!("{}:{:02}", total / 60, total % 60)
 }
 
-/// Durée totale d'une liste, lisible : `28 hr 7 min`, `4 min 5 sec`, `59 sec`. Les unités nulles de fin sont omises.
-/// Vide si la durée n'est pas finie ou nulle.
+/// Total duration of a list, readable: `28 hr 7 min`, `4 min 5 sec`, `59 sec`. Trailing zero units are omitted.
+/// Empty if the duration is not finite or zero.
 #[must_use]
 pub fn format_total_duration(seconds: f64) -> String {
   if !seconds.is_finite() || seconds < 1.0 {
@@ -244,8 +244,8 @@ pub fn format_total_duration(seconds: f64) -> String {
   }
 }
 
-/// Lien de partage : l'adresse directe du titre (page YouTube, SoundCloud...), jamais un service tiers. Pas d'adresse connue
-/// (fichier local, flux sur 127.0.0.1) : `None`, rien n'est copié. L'URL du flux local est exclue : elle contient l'adresse IP de l'utilisateur.
+/// Share link: the direct address of the track (YouTube, SoundCloud... page), never a third-party service. No known address
+/// (local file, stream on 127.0.0.1): `None`, nothing is copied. The local stream URL is excluded: it contains the user's IP address.
 #[must_use]
 pub fn share_url(track: &Track) -> Option<String> {
   let is_http = |url: &str| {
@@ -262,7 +262,7 @@ pub fn share_url(track: &Track) -> Option<String> {
   })
 }
 
-/// Export d'une playlist (`exportPlaylistsAsJson`, `formatTrackForExport`).
+/// Export of a playlist (`exportPlaylistsAsJson`, `formatTrackForExport`).
 #[must_use]
 pub fn playlist_export(playlist: &Playlist, exported_at: &str) -> Value {
   tracks_export(
@@ -277,7 +277,7 @@ fn non_blank(text: Option<&str>) -> Option<&str> {
   text.map(str::trim).filter(|text| !text.is_empty())
 }
 
-/// Même format pour une liste de titres hors playlist (« Liked Songs »).
+/// Same format for a list of tracks outside a playlist (`Liked Songs`).
 #[must_use]
 pub fn tracks_export(name: &str, description: &str, tracks: &[Track], exported_at: &str) -> Value {
   let basename = |value: &str| {
@@ -335,7 +335,7 @@ pub fn tracks_export(name: &str, description: &str, tracks: &[Track], exported_a
   })
 }
 
-/// Nom de fichier proposé à l'export.
+/// File name suggested for the export.
 #[must_use]
 pub fn safe_file_name(name: &str) -> String {
   name
@@ -344,7 +344,7 @@ pub fn safe_file_name(name: &str) -> String {
     .collect()
 }
 
-/// Jour local au format de Riff, depuis les millisecondes et le décalage du fuseau.
+/// Local day in Riff's format, from milliseconds and the time zone offset.
 #[must_use]
 pub fn local_day(now_ms: i64, offset_minutes: i64) -> String {
   let days = (now_ms + offset_minutes * 60_000).div_euclid(86_400_000);
@@ -381,7 +381,7 @@ impl UserData {
       .any(|favorite| favorite.is_same(track, &self.platform))
   }
 
-  /// `toggleFavoriteTrack`. Renvoie `true` si le titre rejoint les favoris (et sort des titres bloqués).
+  /// `toggleFavoriteTrack`. Returns `true` if the track joins the favorites (and leaves the blocked tracks).
   pub fn toggle_favorite(&mut self, track: &Track, now_ms: i64) -> bool {
     if self.is_favorite(track) {
       let platform = self.platform.clone();
@@ -403,7 +403,7 @@ impl UserData {
     }
   }
 
-  /// Ajoute ceux qui manquent (sélection). Renvoie le nombre ajouté. Un titre aimé n'est plus bloqué.
+  /// Adds the missing ones (selection). Returns the number added. A liked track is no longer blocked.
   pub fn add_favorites(&mut self, tracks: &[Track], now_ms: i64) -> usize {
     let mut added = 0;
     for track in tracks {
@@ -423,7 +423,7 @@ impl UserData {
     added
   }
 
-  /// Le titre passe en tête de l'historique (`playTrack`).
+  /// The track moves to the top of the history (`playTrack`).
   pub fn record_played(&mut self, track: &Track, now_ms: i64) {
     let platform = self.platform.clone();
     self
@@ -460,7 +460,7 @@ impl UserData {
     }
   }
 
-  /// Renomme un titre partout (`btnConfirmRenameTrack`).
+  /// Renames a track everywhere (`btnConfirmRenameTrack`).
   pub fn rename_track(&mut self, track: &Track, title: &str, artist: &str, now_ms: i64) {
     let title = if title.trim().is_empty() {
       "Untitled track"
@@ -508,7 +508,7 @@ impl UserData {
     let title = track.title.as_deref().unwrap_or("").trim().to_lowercase();
     let artist = normalize_artist_name(track.artist.as_deref().unwrap_or(""));
     let path = track.path.as_deref().filter(|path| !path.is_empty());
-    // Un fichier local sans artiste n'a d'identité que par son id ou son chemin : le titre seul en nomme plusieurs.
+    // A local file without an artist is identified only by its id or path: the track title alone would name several.
     let local_anonymous = track.is_local() && artist.is_empty();
     self.blocked_tracks.iter().position(|blocked| {
       if track.id.is_some() && track.id != Some(String::new()) && blocked.id == track.id {
@@ -539,7 +539,7 @@ impl UserData {
     self.blocked_entry(track).is_some()
   }
 
-  /// Bloqué directement ou par son artiste.
+  /// Blocked directly or through its artist.
   #[must_use]
   pub fn is_blocked(&self, track: &Track) -> bool {
     self.is_track_blocked(track)
@@ -549,7 +549,7 @@ impl UserData {
         .is_some_and(|artist| self.is_artist_text_blocked(artist))
   }
 
-  /// Le texte d'artistes d'un titre, ou l'un des artistes qu'il nomme, est bloqué.
+  /// The artist text of a track, or one of the artists it names, is blocked.
   fn is_artist_text_blocked(&self, text: &str) -> bool {
     !self.blocked_artists.is_empty()
       && (self.is_artist_blocked(text)
@@ -558,7 +558,7 @@ impl UserData {
           .any(|part| self.is_artist_blocked(part)))
   }
 
-  /// Débloque l'artiste d'un titre aimé, ou chacun de ses artistes.
+  /// Unblocks the artist of a liked track, or each of its artists.
   fn unblock_artists_of(&mut self, text: &str) {
     if self.blocked_artists.is_empty() {
       return;
@@ -574,7 +574,7 @@ impl UserData {
       .retain(|blocked| !names.contains(&normalize_artist_name(blocked)));
   }
 
-  /// `toggleBlockTrack`. Renvoie `true` si le titre est désormais bloqué (et sorti des favoris).
+  /// `toggleBlockTrack`. Returns `true` if the track is now blocked (and removed from the favorites).
   pub fn toggle_block_track(&mut self, track: &Track) -> bool {
     if let Some(index) = self.blocked_entry(track) {
       self.blocked_tracks.remove(index);
@@ -588,7 +588,7 @@ impl UserData {
       path: track.path.clone().filter(|_| track.is_local()),
       ..BlockedTrack::default()
     });
-    // Après l'insertion : retire aussi les favoris que l'entrée couvre (autre id, même artiste-titre).
+    // After the insert: also removes the favorites the entry covers (other id, same artist-title).
     let blocked = std::mem::take(&mut self.favorites);
     self.favorites = blocked
       .into_iter()
@@ -597,14 +597,14 @@ impl UserData {
     true
   }
 
-  /// Retire le blocage direct du titre (pas celui de son artiste).
+  /// Removes the direct block on the track (not the one on its artist).
   pub(crate) fn unblock_track(&mut self, track: &Track) {
     while let Some(index) = self.blocked_entry(track) {
       self.blocked_tracks.remove(index);
     }
   }
 
-  /// `toggleBlockArtist`. Renvoie `true` si l'artiste est désormais bloqué.
+  /// `toggleBlockArtist`. Returns `true` if the artist is now blocked.
   pub fn toggle_block_artist(&mut self, name: &str) -> bool {
     let clean = name.trim();
     let target = normalize_artist_name(clean);
@@ -617,7 +617,7 @@ impl UserData {
       return false;
     }
     self.blocked_artists.push(clean.to_string());
-    // Un artiste bloqué n'est ni suivi ni dans les titres aimés.
+    // A blocked artist is neither followed nor in the liked tracks.
     if self.is_followed(clean) {
       self.toggle_follow(clean, None, None);
     }
@@ -629,7 +629,7 @@ impl UserData {
     true
   }
 
-  /// Identifiants épinglés d'une portée.
+  /// Pinned ids of a scope.
   #[must_use]
   pub fn pinned_ids(&self, scope: &str) -> Vec<&str> {
     self
@@ -647,7 +647,7 @@ impl UserData {
     self.pinned_ids(scope).contains(&id.as_str())
   }
 
-  /// `togglePinTrack`. Renvoie `true` si le titre est désormais épinglé.
+  /// `togglePinTrack`. Returns `true` if the track is now pinned.
   pub fn toggle_pin(&mut self, scope: &str, track: &Track) -> bool {
     let id = track.canonical_id(&self.platform);
     let mut ids: Vec<String> = self
@@ -670,7 +670,7 @@ impl UserData {
     pinned
   }
 
-  /// Ordre d'affichage d'une liste : tri, puis épinglés en tête (`sortTracksFor`).
+  /// Display order of a list: sort, then pinned first (`sortTracksFor`).
   #[must_use]
   pub fn display_order(
     &self,
@@ -691,7 +691,7 @@ impl UserData {
       .any(|pinned| pinned.is_same(track, &self.platform))
   }
 
-  /// `togglePinTrackToSidebar`. Renvoie `true` si le titre est désormais épinglé.
+  /// `togglePinTrackToSidebar`. Returns `true` if the track is now pinned.
   pub fn toggle_sidebar_pin(&mut self, track: &Track) -> bool {
     let platform = self.platform.clone();
     if self.is_pinned_to_sidebar(track) {
@@ -710,7 +710,7 @@ impl UserData {
     true
   }
 
-  /// `createPlaylist`. Renvoie l'identifiant, `None` si le nom est vide.
+  /// `createPlaylist`. Returns the id, `None` if the name is empty.
   pub fn create_playlist(
     &mut self,
     name: &str,
@@ -722,8 +722,8 @@ impl UserData {
     if name.is_empty() {
       return None;
     }
-    // Le séparateur rend le couple injectif (l'hexadécimal n'a pas de `_`). Une playlist
-    // existante (importée comprise) de même identifiant fait avancer le compteur.
+    // The separator makes the pair injective (hex has no `_`). A playlist
+    // existing (imported included) with the same id advances the counter.
     let mut counter = unique;
     let id = loop {
       let candidate = format!("pl_{now_ms:x}_{counter:x}");
@@ -769,19 +769,19 @@ impl UserData {
       .find(|playlist| playlist.id.as_deref() == Some(id))
   }
 
-  /// Nom choisi pour les titres aimés ; vide ou en blanc : `None`, l'appelant prend le libellé traduit.
+  /// Name chosen for the liked tracks; empty or blank: `None`, the caller uses the translated label.
   #[must_use]
   pub fn liked_custom_name(&self) -> Option<&str> {
     non_blank(self.liked_name.as_deref())
   }
 
-  /// Image choisie pour les titres aimés ; `None` : cœur par défaut.
+  /// Image chosen for the liked tracks; `None`: default heart.
   #[must_use]
   pub fn liked_custom_cover(&self) -> Option<&str> {
     non_blank(self.liked_cover.as_deref())
   }
 
-  /// Supprime une playlist et ses épingles.
+  /// Deletes a playlist and its pins.
   pub fn delete_playlist(&mut self, id: &str) {
     self
       .playlists
@@ -791,13 +791,13 @@ impl UserData {
     self.shuffle_lists.retain(|entry| *entry != scope);
   }
 
-  /// L'aléatoire est-il actif pour cette portée ?
+  /// Is shuffle active for this scope?
   #[must_use]
   pub fn shuffle_on(&self, scope: &str) -> bool {
     self.shuffle_lists.iter().any(|entry| entry == scope)
   }
 
-  /// Inverse l'aléatoire d'une portée et rend le nouvel état.
+  /// Toggles shuffle for a scope and returns the new state.
   pub fn toggle_shuffle_scope(&mut self, scope: &str) -> bool {
     if let Some(at) = self.shuffle_lists.iter().position(|entry| entry == scope) {
       self.shuffle_lists.remove(at);
@@ -808,14 +808,14 @@ impl UserData {
     }
   }
 
-  /// Fixe l'aléatoire d'une portée.
+  /// Sets shuffle for a scope.
   pub fn set_shuffle_scope(&mut self, scope: &str, on: bool) {
     if self.shuffle_on(scope) != on {
       self.toggle_shuffle_scope(scope);
     }
   }
 
-  /// Comme Riff, le même titre peut figurer plusieurs fois dans une playlist.
+  /// As in Riff, the same track can appear several times in a playlist.
   pub fn add_to_playlist(&mut self, id: &str, tracks: &[Track], now_ms: i64) -> bool {
     let Some(playlist) = self.playlist_mut(id) else {
       return false;
@@ -851,7 +851,7 @@ impl UserData {
     self.saved_album_index(album).is_some()
   }
 
-  /// Bouton « Save album ». Renvoie `true` si l'album est désormais enregistré.
+  /// `Save album` button. Returns `true` if the album is now saved.
   pub fn toggle_saved_album(&mut self, album: &SavedAlbum) -> bool {
     if let Some(index) = self.saved_album_index(album) {
       self.saved_albums.remove(index);
@@ -877,7 +877,7 @@ impl UserData {
       .any(|artist| artist.name.trim().to_lowercase() == lower)
   }
 
-  /// `toggleFollowArtist`. Renvoie `true` si l'artiste est désormais suivi.
+  /// `toggleFollowArtist`. Returns `true` if the artist is now followed.
   pub fn toggle_follow(&mut self, name: &str, avatar: Option<&str>, fans: Option<f64>) -> bool {
     let clean = name.trim();
     let lower = clean.to_lowercase();
@@ -900,7 +900,7 @@ impl UserData {
     true
   }
 
-  /// `getFavoriteArtistsList` : suivis, sans doublon ni artiste quitté.
+  /// `getFavoriteArtistsList`: followed artists, no duplicates or left artists.
   #[must_use]
   pub fn followed_artists(&self) -> Vec<&FavoriteArtist> {
     let unfollowed: HashSet<String> = self
@@ -922,7 +922,7 @@ impl UserData {
       .collect()
   }
 
-  /// Retient l'avatar et les abonnés d'un artiste suivi.
+  /// Keeps the avatar and follower count of a followed artist.
   pub fn update_artist_meta(&mut self, name: &str, avatar: Option<String>, fans: Option<f64>) {
     let lower = name.trim().to_lowercase();
     for artist in self
@@ -1012,7 +1012,7 @@ impl UserData {
     );
   }
 
-  /// Lignes affichées sous le champ : 12 au plus, filtrées par le texte saisi.
+  /// Rows shown under the field: 12 at most, filtered by the typed text.
   #[must_use]
   pub fn search_history_matching(&self, typed: &str) -> Vec<&SearchEntry> {
     let typed = normalize_match_text(typed);
@@ -1041,7 +1041,7 @@ impl UserData {
       .filter(|key| !key.is_empty())
   }
 
-  /// `mergeLocalFiles`. Renvoie le nombre de pistes ajoutées.
+  /// `mergeLocalFiles`. Returns the number of tracks added.
   pub fn merge_local_files(&mut self, new_tracks: Vec<Track>) -> usize {
     let added_keys: HashSet<String> = new_tracks
       .iter()
@@ -1079,7 +1079,7 @@ impl UserData {
     added
   }
 
-  /// `removeTracksFromLocalLibrary`. Renvoie les identifiants pour `/api/library-remove`.
+  /// `removeTracksFromLocalLibrary`. Returns the ids for `/api/library-remove`.
   pub fn remove_local_files(&mut self, tracks: &[Track]) -> Vec<String> {
     let ids: HashSet<String> = tracks
       .iter()
@@ -1104,7 +1104,7 @@ impl UserData {
     ids.into_iter().collect()
   }
 
-  /// Retire les pistes de la liste noire (`renderLocalFiles`).
+  /// Removes the tracks from the blocklist (`renderLocalFiles`).
   pub fn drop_removed_local_files(&mut self) {
     let removed: HashSet<&str> = self
       .removed_local_paths
@@ -1117,7 +1117,7 @@ impl UserData {
     });
   }
 
-  /// Fichiers à relire : sans pochette ou sans artiste (`renderLocalFiles`).
+  /// Files to re-read: without cover or artist (`renderLocalFiles`).
   #[must_use]
   pub fn local_files_to_rescan(&self) -> Vec<String> {
     self
@@ -1131,7 +1131,7 @@ impl UserData {
       .collect()
   }
 
-  /// Applique les métadonnées relues.
+  /// Applies the re-read metadata.
   pub fn apply_rescan(&mut self, fresh: Vec<Track>) {
     let by_path: HashMap<String, Track> = fresh
       .into_iter()
@@ -1540,7 +1540,7 @@ impl UserData {
     })
   }
 
-  /// Corps d'une requête `/api/vibe` pour l'accueil et les mixes.
+  /// Body of a `/api/vibe` request for the home page and mixes.
   #[must_use]
   pub fn vibe_payload(&self, limit: u32, refresh: bool, now_ms: i64) -> Value {
     let profile = self.taste_profile(8, now_ms);
@@ -1563,7 +1563,7 @@ impl UserData {
   }
 }
 
-/// Groupe d'artistes d'un mix quotidien (`planMixes`).
+/// Group of artists of a daily mix (`planMixes`).
 #[derive(Debug, Clone, PartialEq)]
 pub struct MixBucket {
   pub id: String,
@@ -1572,7 +1572,7 @@ pub struct MixBucket {
   pub seeds: Vec<Value>,
 }
 
-/// `planMixes`, sans le tirage au sort : le classement par poids décide.
+/// `planMixes`, without the random draw: the weight ranking decides.
 #[must_use]
 pub fn plan_mixes(profile: &Value) -> Vec<MixBucket> {
   struct Artist {
@@ -1879,7 +1879,7 @@ mod tests {
       .iter()
       .map(|t| t.id.clone().unwrap())
       .collect();
-    assert_eq!(ids, ["b"], "le titre à plusieurs artistes part aussi");
+    assert_eq!(ids, ["b"], "the track with several artists is included too");
     assert!(!data.is_followed("Muse"));
   }
 
@@ -2102,7 +2102,7 @@ mod tests {
     );
     assert_eq!(data.search_history_matching("").len(), 2);
     assert_eq!(data.search_history_matching("daft").len(), 1);
-    assert!(data.search_history_matching("rien").is_empty());
+    assert!(data.search_history_matching("nothing").is_empty());
   }
 
   #[test]

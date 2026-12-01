@@ -1,6 +1,6 @@
-//! Rend un widget focalisable au clavier : anneau de focus, activation par Entrée et Espace, menu contextuel.
+//! Makes a widget keyboard-focusable: focus ring, activation with Enter and Space, context menu.
 //!
-//! `iced::widget::button` n'a pas de focus clavier en 0.14.0 : ce conteneur l'ajoute à n'importe quel contenu.
+//! `iced::widget::button` has no keyboard focus in 0.14.0: this container adds it to any content.
 
 use super::hover::HoverTrack;
 use super::touch::{Touch, Touchable, draw_ripples};
@@ -16,7 +16,7 @@ use std::sync::{Arc, Mutex};
 
 const RING_WIDTH: f32 = 2.0;
 const RING_OFFSET: f32 = 4.0;
-// La bordure est dessinée à l'intérieur du rectangle : sans écart, l'anneau se confond avec un bouton plein.
+// The border is drawn inside the rectangle: without a gap, the ring blends into a filled button.
 const _: () = assert!(RING_OFFSET > RING_WIDTH);
 
 #[derive(Debug, Default)]
@@ -24,8 +24,8 @@ struct State {
   hover: HoverTrack,
   pressed: bool,
   focused: bool,
-  /// Décalage du repère du contenu vers celui de la fenêtre, reçu par `overlay` avant chaque mise à jour. Une `scrollable` passe
-  /// à son contenu un curseur et des bornes décalés de son défilement : un menu s'ouvre en repère de fenêtre.
+  /// Offset from content coordinates to window coordinates, received by `overlay` before each update. A `scrollable` passes
+  /// its content a cursor and bounds offset by its scrolling: a menu opens in window coordinates.
   translation: Vector,
 }
 
@@ -43,7 +43,7 @@ impl Focusable for State {
   }
 }
 
-/// Donne le focus au widget focalisable de rang `target` et le retire aux autres.
+/// Gives focus to the focusable widget at rank `target` and removes it from the others.
 struct FocusAt {
   target: Option<usize>,
   current: usize,
@@ -64,7 +64,7 @@ impl<T> Operation<T> for FocusAt {
   }
 }
 
-/// Rang suivant ou précédent, sans passage par « aucun focus » en fin de cycle.
+/// Next or previous rank, without passing through `no focus` at the end of the cycle.
 const fn cycle_target(focused: Option<usize>, total: usize, back: bool) -> Option<usize> {
   if total == 0 {
     return None;
@@ -77,7 +77,7 @@ const fn cycle_target(focused: Option<usize>, total: usize, back: bool) -> Optio
   })
 }
 
-/// Tab : `focus_next` d'iced passe par un état sans focus en fin de cycle, pas celle-ci.
+/// Tab: iced's `focus_next` goes through a no-focus state at the end of the cycle, this one does not.
 pub fn cycle_next<T: Send + 'static>() -> impl Operation<T> {
   operation::then(operation::focusable::count(), |count| FocusAt {
     target: cycle_target(count.focused, count.total, false),
@@ -85,7 +85,7 @@ pub fn cycle_next<T: Send + 'static>() -> impl Operation<T> {
   })
 }
 
-/// Maj+Tab.
+/// Shift+Tab.
 pub fn cycle_previous<T: Send + 'static>() -> impl Operation<T> {
   operation::then(operation::focusable::count(), |count| FocusAt {
     target: cycle_target(count.focused, count.total, true),
@@ -93,7 +93,7 @@ pub fn cycle_previous<T: Send + 'static>() -> impl Operation<T> {
   })
 }
 
-/// Donne le focus au widget de rang `ordinal`.
+/// Gives focus to the widget at rank `ordinal`.
 #[must_use]
 pub const fn focus_nth(ordinal: usize) -> impl Operation<()> {
   FocusAt {
@@ -122,7 +122,7 @@ impl Operation<()> for FocusedOrdinal {
   }
 }
 
-/// Note le rang du widget qui a le focus, lu dans le second élément une fois l'opération faite.
+/// Records the rank of the widget that has focus, read from the second element once the operation is done.
 #[must_use]
 pub fn focused_ordinal() -> (impl Operation<()>, Arc<Mutex<Option<usize>>>) {
   let slot = Arc::new(Mutex::new(None));
@@ -135,7 +135,7 @@ pub fn focused_ordinal() -> (impl Operation<()>, Arc<Mutex<Option<usize>>>) {
   )
 }
 
-/// Contenu focalisable. Voir [`focusable`].
+/// Focusable content. See [`focusable`].
 pub struct Focus<'a, Message, Renderer = iced::Renderer> {
   content: Element<'a, Message, Theme, Renderer>,
   on_activate: Option<Message>,
@@ -147,7 +147,7 @@ pub struct Focus<'a, Message, Renderer = iced::Renderer> {
   radius: f32,
 }
 
-/// Enveloppe `content` pour le rendre atteignable par Tab.
+/// Wraps `content` to make it reachable by Tab.
 pub fn focusable<'a, Message, Renderer>(
   content: impl Into<Element<'a, Message, Theme, Renderer>>,
 ) -> Focus<'a, Message, Renderer> {
@@ -164,29 +164,29 @@ pub fn focusable<'a, Message, Renderer>(
 }
 
 impl<'a, Message, Renderer> Focus<'a, Message, Renderer> {
-  /// Message envoyé par Entrée ou Espace quand le contenu a le focus.
+  /// Message sent by Enter or Space when the content has focus.
   #[must_use]
   pub fn on_activate(mut self, message: Option<Message>) -> Self {
     self.on_activate = message;
     self
   }
 
-  /// Message du menu contextuel : clic droit, ou touche Menu et Maj+F10 au clavier.
+  /// Context menu message: right click, or the Menu key and Shift+F10 on the keyboard.
   #[must_use]
   pub fn on_context(mut self, on_context: impl Fn(Point) -> Message + 'a) -> Self {
     self.on_context = Some(Box::new(on_context));
     self
   }
 
-  /// Message d'un clic gauche, avec sa position : bouton qui ouvre un menu.
+  /// Left click message, with its position: button that opens a menu.
   #[must_use]
   pub fn on_left_press(mut self, on_left_press: impl Fn(Point) -> Message + 'a) -> Self {
     self.on_left_press = Some(Box::new(on_left_press));
     self
   }
 
-  /// Message d'un clic gauche sur le contenu, même si le contenu le garde (champ de saisie).
-  /// Le conteneur sort alors de l'ordre de tabulation : le contenu y est déjà.
+  /// Left click message on the content, even if the content captures it (text input).
+  /// The container then leaves the tab order: the content is already there.
   #[must_use]
   pub fn observe_press(mut self, message: Message) -> Self {
     self.on_any_press = Some(message);
@@ -194,15 +194,15 @@ impl<'a, Message, Renderer> Focus<'a, Message, Renderer> {
     self
   }
 
-  /// Survol animé, appui et onde du bouton (`widgets/touch.rs`).
+  /// Animated hover, press and ripple of the button (`widgets/touch.rs`).
   #[must_use]
   pub fn touch(mut self, touch: Touch<'a, Message>) -> Self {
     self.touch = Some(touch);
     self
   }
 
-  /// Comme [`Focus::ripple`], avec la clé de l'instance donnée par l'appelant (identifiant de liste et rang, hachage d'un titre) : deux
-  /// rangées d'une même liste ne partagent pas leur onde.
+  /// Like [`Focus::ripple`], with the instance key given by the caller (list id and rank, hash of a track title): two
+  /// rows of the same list do not share their ripple.
   #[must_use]
   pub fn ripple_key(mut self, key: ControlKey, color: Color, radius: f32) -> Self
   where
@@ -212,8 +212,8 @@ impl<'a, Message, Renderer> Focus<'a, Message, Renderer> {
     self
   }
 
-  /// Onde du clic seule (`rippleOut`), sans survol animé ni `.pressed` : `label`, le fichier de l'appel et le rang d'apparition dans la
-  /// vue donnent la clé (`motion::touch_key`), `color` est `currentColor` et `radius` le rayon de coin du bouton.
+  /// Click ripple only (`rippleOut`), without animated hover or `.pressed`: `label`, the call-site file and the appearance rank in the
+  /// view give the key (`motion::touch_key`), `color` is `currentColor` and `radius` the button's corner radius.
   #[track_caller]
   #[must_use]
   pub fn ripple(mut self, label: &str, color: Color, radius: f32) -> Self
@@ -225,7 +225,7 @@ impl<'a, Message, Renderer> Focus<'a, Message, Renderer> {
     self
   }
 
-  /// Comme [`Focus::ripple`], avec `currentColor` lue dans le thème : le texte du style du bouton au repos.
+  /// Like [`Focus::ripple`], with `currentColor` read from the theme: the button style's text at rest.
   #[track_caller]
   #[must_use]
   pub fn ripple_by(mut self, label: &str, color: impl Fn(&Theme) -> Color + 'a, radius: f32) -> Self
@@ -237,7 +237,7 @@ impl<'a, Message, Renderer> Focus<'a, Message, Renderer> {
     self
   }
 
-  /// Rayon de l'anneau de focus.
+  /// Focus ring radius.
   #[must_use]
   pub fn radius(mut self, radius: f32) -> Self {
     self.radius = radius;
@@ -263,7 +263,7 @@ where
   }
 
   fn diff(&self, tree: &mut Tree) {
-    // `keyed_column` appelle `diff` sans comparer les types quand les clés changent : l'arbre peut être celui d'un autre widget.
+    // `keyed_column` calls `diff` without comparing types when keys change: the tree may belong to another widget.
     if tree.tag == tree::Tag::of::<State>() {
       tree.diff_children(std::slice::from_ref(&self.content));
     } else {
@@ -465,7 +465,7 @@ where
 }
 
 impl<Message: Clone, Renderer> Focus<'_, Message, Renderer> {
-  /// Survol, appui et relâchement du bouton : l'appui est vu avant le contenu (`pointerdown` en capture, `app.js:2607`).
+  /// Hover, press and release of the button: the press is seen before the content (`pointerdown` in capture, `app.js:2607`).
   fn touch_event(
     &self,
     state: &mut State,
@@ -477,8 +477,8 @@ impl<Message: Clone, Renderer> Focus<'_, Message, Renderer> {
     let Some(touch) = &self.touch else {
       return;
     };
-    // Le survol est recalculé à chaque événement, redessin compris : un bouton qui apparaît sous un pointeur immobile est survolé à
-    // l'image suivante, un bouton remplacé par une autre instance à sa place laisse partir l'ancienne.
+    // Hover is recomputed on each event, redraw included: a button that appears under a still pointer is hovered at
+    // the next frame; a button replaced by another instance in its place lets the old one leave.
     if let Some(hover) = &touch.hover {
       for message in state.hover.sync(hover.key, cursor.is_over(bounds)) {
         shell.publish((hover.send)(message));
@@ -609,7 +609,7 @@ mod tests {
     tree
   }
 
-  // `keyed_column` appelle `diff` directement sur l'état d'un autre widget quand les clés changent.
+  // `keyed_column` calls `diff` directly on another widget's state when keys change.
   #[test]
   fn diff_on_the_tree_of_another_widget_gives_a_usable_state() {
     let mut widget = widget();
@@ -773,7 +773,7 @@ mod tests {
     let iced::advanced::widget::operation::Outcome::Chain(mut next) =
       iced::advanced::widget::Operation::finish(&operation)
     else {
-      panic!("attendu : opération en deux temps");
+      panic!("expected: two-step operation");
     };
     Widget::operate(
       &mut widget,
@@ -785,7 +785,7 @@ mod tests {
     assert!(tree.state.downcast_ref::<State>().focused);
   }
 
-  /// Lignes de 40 px dans une liste défilante, avec le simulateur d'iced : le défilement passe par les vrais widgets.
+  /// 40 px rows in a scrolling list, with iced's simulator: scrolling goes through the real widgets.
   fn scrolled_list<'a>() -> iced_test::Simulator<'a, Msg> {
     let rows = (0..40).map(|_| {
       Element::from(
@@ -815,7 +815,7 @@ mod tests {
     );
   }
 
-  /// La touche Menu ouvre au centre de la ligne, décalé comme le contenu défilé.
+  /// The Menu key opens at the center of the row, offset like the scrolled content.
   #[test]
   fn the_menu_key_in_a_scrolled_list_gives_the_window_center() {
     let mut widget = widget();

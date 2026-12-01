@@ -1,9 +1,9 @@
-//! `riff_core::discovery` : un test de succès et un test d'erreur par fonction publique.
+//! `riff_core::discovery`: one success test and one error test per public function.
 //!
-//! Succès : réponses enregistrées (`tests/fixtures/http`), zéro fixture manquante exigé, valeur tirée de la fixture.
-//! Erreur : entrée invalide, fixture manquante (réseau indisponible) ou réponse 500 écrite à la main. Plusieurs
-//! fonctions avalent l'échec réseau et renvoient un résultat vide : le test vérifie alors que la requête est bien
-//! partie (`misses()` non vide ou 500 rejoué).
+//! Success: recorded responses (`tests/fixtures/http`), zero missing fixtures required, value taken from the fixture.
+//! Error: invalid input, missing fixture (network unavailable) or handwritten 500 response. Several
+//! functions swallow the network failure and return an empty result: the test then checks that the request did
+//! go out (`misses()` non-empty or 500 replayed).
 
 use crate::common::{
   body, core_hand_written, core_http_500, core_offline, core_recorded, json_of, misses, query,
@@ -52,7 +52,7 @@ async fn album_search_without_network_returns_an_empty_list() {
   let (status, body) = json_of(discovery::album_search(&core, query(&[("q", "daft punk")])).await);
   assert_eq!(status, 200);
   assert_eq!(body, json!({ "success": true, "albums": [] }));
-  assert_eq!(misses().len(), 2, "les deux recherches iTunes sont parties");
+  assert_eq!(misses().len(), 2, "both iTunes searches went out");
 }
 
 #[tokio::test]
@@ -169,13 +169,13 @@ fn resolve_candidate_obj_cleans_and_completes_the_candidate() {
   assert_eq!(out["platform"], "youtube");
   assert!(!out["id"].as_str().unwrap_or("").is_empty());
   for dropped in ["match", "source", "seedWeight", "key"] {
-    assert!(out.get(dropped).is_none(), "{dropped} doit disparaître");
+    assert!(out.get(dropped).is_none(), "{dropped} must disappear");
   }
 }
 
 #[test]
 fn resolve_candidate_obj_rejects_non_objects() {
-  assert!(discovery::resolve_candidate_obj(&json!("texte")).is_none());
+  assert!(discovery::resolve_candidate_obj(&json!("text")).is_none());
   assert!(discovery::resolve_candidate_obj(&json!([1])).is_none());
 }
 
@@ -197,7 +197,7 @@ async fn hot_picks_returns_the_recorded_chart() {
   let tracks = tracks_of(&body);
   assert!(!tracks.is_empty() && tracks.len() <= 12);
   assert!(tracks.iter().any(|t| t["title"] == "Dai Dai"));
-  // Le plafond `limit` s'applique à la réponse en cache.
+  // The `limit` cap applies to the cached response.
   let (_, cached) = json_of(discovery::hot_picks(&core, query(&[("limit", "2")])).await);
   assert_eq!(tracks_of(&cached).len(), 2);
 }
@@ -218,7 +218,7 @@ async fn hot_picks_http_500_is_not_a_success() {
   assert_eq!(body, json!({ "success": false }));
 }
 
-// ------------------------------------------------ fonctions pures de texte
+// ------------------------------------------------ pure text functions
 
 #[test]
 fn normalize_artist_name_strips_labels_and_symbols() {
@@ -285,7 +285,7 @@ fn pick_weighted_seeds_picks_distinct_seeds_up_to_the_count() {
   let picked = discovery::pick_weighted_seeds(&seeds, 4);
   assert_eq!(picked.len(), 4);
   let titles: HashSet<String> = picked.iter().map(|s| s["title"].to_string()).collect();
-  assert_eq!(titles.len(), 4, "sans remise");
+  assert_eq!(titles.len(), 4, "without replacement");
   assert_eq!(discovery::pick_weighted_seeds(&seeds, 99).len(), 6);
 }
 
@@ -341,7 +341,7 @@ async fn search_ytm_tracks_without_network_is_empty() {
   let core = core_offline();
   let tracks = discovery::search_ytm_tracks(&core, "introuvable", 5).await;
   assert!(tracks.is_empty());
-  assert!(!misses().is_empty(), "la recherche est bien partie");
+  assert!(!misses().is_empty(), "the search did go out");
 }
 
 // ------------------------------------------------------- fetch_itunes_top_songs
@@ -401,7 +401,7 @@ async fn trending_falls_back_to_the_deezer_chart_when_itunes_fails() {
     "https://itunes.apple.com/us/rss/topsongs/limit=24/json",
   )]);
   let (_, body) = json_of(discovery::trending(&core).await);
-  // Le classement Deezer limit=24 n'est pas enregistré : repli suivant (YouTube Music), lui aussi absent.
+  // The Deezer ranking limit=24 is not recorded: next fallback (YouTube Music), also absent.
   assert_eq!(body["tracks"], json!([]));
   assert!(!misses().is_empty());
 }
@@ -422,7 +422,7 @@ async fn dz_artist_id_finds_the_recorded_artist() {
 async fn dz_artist_id_fails_on_blank_name_and_on_http_500() {
   let core = core_offline();
   assert_eq!(discovery::dz_artist_id(&core, " VEVO ").await, None);
-  assert!(misses().is_empty(), "nom vide : aucune requête");
+  assert!(misses().is_empty(), "empty name: no request");
   let core = core_http_500(&[(
     "GET",
     "https://api.deezer.com/search/artist?q=Daft%20Punk&limit=1",
@@ -450,7 +450,7 @@ async fn dz_related_tracks_without_network_is_empty() {
       .await
       .is_empty()
   );
-  assert_eq!(misses().len(), 1, "seule la recherche d'artiste est partie");
+  assert_eq!(misses().len(), 1, "only the artist search went out");
 }
 
 // -------------------------------------------------------------- dz_radio_tracks
@@ -603,7 +603,7 @@ async fn score_discovery_candidate_scores_a_playable_track() {
   let (score, track) =
     discovery::score_discovery_candidate(&core, &candidate(), &profile, &none, &none)
       .expect("candidat retenu");
-  // 1 (base) + 3 (artiste connu) + 1 (script) + 2 (durée) avant l'aléa [0, 1,5).
+  // 1 (base) + 3 (known artist) + 1 (script) + 2 (duration) before the random draw [0, 1.5).
   assert!((7.0..8.5).contains(&score), "score {score}");
   assert_eq!(track["score"], json!(score));
 }
@@ -643,7 +643,7 @@ async fn recommend_vibe_tracks_returns_recorded_recommendations() {
   assert_eq!(result["profile"]["dominantScript"], "Latin");
 }
 
-/// Graine aimée : ni elle ni une de ses versions (live, extended, karaoké) ne revient en recommandation.
+/// Liked seed: neither it nor one of its versions (live, extended, karaoke) comes back as a recommendation.
 #[tokio::test]
 async fn recommend_vibe_tracks_never_returns_a_version_of_a_liked_seed() {
   let core = core_recorded();
@@ -806,7 +806,7 @@ async fn recommend_vibe_tracks_with_too_little_history_returns_no_tracks() {
   assert_eq!(result["profile"]["trackCount"], 1);
   assert!(
     misses().is_empty(),
-    "aucune requête sous le seuil de 5 titres"
+    "no request below the threshold of 5 tracks"
   );
 }
 
@@ -904,7 +904,7 @@ async fn fetch_artist_info_http_500_leaves_an_unknown_artist() {
   assert_eq!(info["monthlyListeners"], "");
   assert!(
     !misses().is_empty(),
-    "les replis ont été tentés sans fixture"
+    "the fallbacks were tried without a fixture"
   );
 }
 

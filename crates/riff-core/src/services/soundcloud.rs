@@ -32,8 +32,8 @@ fn urlencoding_decode(s: &str) -> String {
   String::from_utf8_lossy(&out).into_owned()
 }
 
-// Récupère le client_id public du site SoundCloud (aucune valeur par défaut codée en dur).
-// `stale` : id qui vient d'être refusé (401/403), force un nouveau scrape s'il est encore en cache.
+// Fetches the public client_id from the SoundCloud site (no hardcoded default value).
+// `stale`: id that was just refused (401/403), forces a new scrape if it is still cached.
 pub async fn sc_client_id(core: &Core, stale: Option<&str>) -> String {
   let current = |s: &Core| {
     s.auth
@@ -110,7 +110,7 @@ pub async fn fetch_sc_search(core: &Core, query: &str, limit: usize) -> Vec<Valu
   fetch_sc_search_reached(core, query, limit).await.0
 }
 
-// Comme `fetch_sc_search`, avec « une réponse HTTP est arrivée » (faux = échec de transport à chaque essai).
+// Like `fetch_sc_search`, with "an HTTP response arrived" (false = transport failure on every attempt).
 pub async fn fetch_sc_search_reached(core: &Core, query: &str, limit: usize) -> (Vec<Value>, bool) {
   let mut reached = false;
   let mut cid = sc_client_id(core, None).await;
@@ -201,8 +201,8 @@ fn transcoding_field<'a>(t: &'a Value, field: &str) -> &'a str {
     .unwrap_or("")
 }
 
-// Choisit le transcoding lisible : progressif, sinon HLS AAC (160k d'abord), sinon la playlist maîtresse.
-// Les flux chiffrés et les HLS Opus/Ogg (non décodés) sont exclus, sans repli sur le premier venu.
+// Picks the playable transcoding: progressive, otherwise HLS AAC (160k first), otherwise the master playlist.
+// Encrypted streams and Opus/Ogg HLS (not decoded) are excluded, without falling back on the first one available.
 pub(crate) fn pick_transcoding<'a>(list: &[&'a Value]) -> Option<&'a Value> {
   list
     .iter()
@@ -211,7 +211,7 @@ pub(crate) fn pick_transcoding<'a>(list: &[&'a Value]) -> Option<&'a Value> {
     .map(|(_, t)| t)
 }
 
-// Rang de préférence (0 = meilleur) ; `None` pour un flux inutilisable.
+// Preference rank (0 = best); `None` for an unusable stream.
 fn transcoding_rank(t: &Value) -> Option<u8> {
   let protocol = transcoding_field(t, "protocol").to_lowercase();
   let mime = transcoding_field(t, "mime_type").to_lowercase();
@@ -232,8 +232,8 @@ fn transcoding_rank(t: &Value) -> Option<u8> {
   }
 }
 
-// Source passée à la résolution directe : l'id numérique de la piste si on l'a (l'URL d'un résultat de
-// recherche est un permalink, d'où l'on ne tire pas d'id), sinon l'URL, sinon l'id tel quel.
+// Source passed to direct resolution: the numeric track id if we have it (the URL of a search
+// result is a permalink, from which no id is drawn), otherwise the URL, otherwise the id as is.
 pub fn sc_stream_source<'a>(url: &'a str, id: &'a str) -> &'a str {
   let numeric = id.len() >= 6 && id.bytes().all(|b| b.is_ascii_digit());
   if numeric || url.is_empty() { id } else { url }
@@ -275,7 +275,7 @@ async fn resolve_sc_transcoding(client: &Http, track: &Value, cid: &str) -> Opti
   (!is_preview_url(url)).then(|| url.to_string())
 }
 
-// Flux SoundCloud direct : par id de piste si présent dans l'URL, sinon par recherche (`query_fallback`).
+// Direct SoundCloud stream: by track id if present in the URL, otherwise by search (`query_fallback`).
 pub async fn fetch_direct_sc_stream(
   core: &Core,
   url_or_id: &str,

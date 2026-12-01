@@ -1,4 +1,4 @@
-//! Fenêtre de téléchargement : formats, qualité, découpe avec onde et poignées.
+//! Download window: formats, quality, cut with waveform and handles.
 
 use super::common::{chip, cover};
 use crate::app::{App, Message};
@@ -24,13 +24,13 @@ fn send(message: DownloadMessage) -> Message {
   Message::Download(message)
 }
 
-/// Onde et poignées.
+/// Waveform and handles.
 struct TrimCanvas<'a> {
   peaks: &'a [f32],
   range: TrimRange,
 }
 
-/// Poignée saisie.
+/// Grabbed handle.
 #[derive(Default)]
 struct CanvasState {
   dragging: Option<Handle>,
@@ -283,7 +283,7 @@ fn status_line(app: &App) -> Option<Element<'_, Message>> {
   }
 }
 
-/// Mode lot : nom et nombre de titres, format et qualité, sans découpe ni effets.
+/// Batch mode: name and track count, format and quality, without cut or effects.
 fn batch_view<'a>(app: &'a App, batch: &'a DownloadBatch) -> Element<'a, Message> {
   let total = batch.tracks.len();
   let count = format!("{total} track{}", if total == 1 { "" } else { "s" });
@@ -311,7 +311,7 @@ fn batch_view<'a>(app: &'a App, batch: &'a DownloadBatch) -> Element<'a, Message
   column![head, file_tab(app), actions].spacing(14).into()
 }
 
-/// Contenu de la fenêtre.
+/// Window content.
 #[must_use]
 pub fn view(app: &App) -> Element<'_, Message> {
   let download = &app.ui.download;

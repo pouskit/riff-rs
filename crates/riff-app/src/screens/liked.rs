@@ -1,15 +1,15 @@
-//! Vue « Titres aimés » `#view-favorites` de Riff 44.1.1 (`index.html:634-663`, `app.js:12376-12399`,
-//! `styles.css:1483-1493`, `1543-1570`) : l'en-tête de Riff n'a rien de visible (titre, sous-titre et menu de tri
-//! sont masqués par `styles.css:1483-1488`).
+//! "Liked tracks" view `#view-favorites` of Riff 44.1.1 (`index.html:634-663`, `app.js:12376-12399`,
+//! `styles.css:1483-1493`, `1543-1570`): Riff's header has nothing visible (title, subtitle and sort menu
+//! are hidden by `styles.css:1483-1488`).
 //!
-//! Écart voulu avec Riff (demandé par Hugo) : la page est celle d'une playlist, `playlist_detail::liked_view` : affiche
-//! changeable, nom et description éditables, nombre de titres et durée, menu de tri, « Play », « Shuffle »,
-//! « Download all » et « Export as JSON », champ de recherche, puis la liste. La page défile d'un bloc.
+//! Deliberate deviation from Riff (requested by Hugo): the page is that of a playlist, `playlist_detail::liked_view`: shows
+//! changeable, name and description editable, track count and duration, sort menu, "Play", "Shuffle",
+//! "Download all" and "Export as JSON", search field, then the list. The page scrolls as one block.
 
 use crate::app::{App, Message};
 use iced::Element;
 
-/// Décalage de la liste dans la page qui défile : celui du détail d'une playlist.
+/// Offset of the list in the scrolling page: that of a playlist detail.
 #[must_use]
 pub fn list_top() -> f32 {
   super::playlist_detail::list_top()
@@ -22,7 +22,7 @@ pub fn view(app: &App) -> Element<'_, Message> {
 
 #[cfg(test)]
 mod tests {
-  /// La liste commence sous le champ de recherche de l'en-tête de playlist : 480 px à 1920 x 1080, page à 97 px.
+  /// The list starts under the search field of the playlist header: 480 px at 1920 x 1080, page at 97 px.
   #[test]
   fn the_list_starts_where_a_playlist_list_does() {
     assert!(

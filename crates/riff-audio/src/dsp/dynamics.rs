@@ -1,4 +1,4 @@
-//! Compresseur : portage de `DynamicsCompressor` de Chromium, sans le calcul de `reduction`.
+//! Compressor: port of Chromium's `DynamicsCompressor`, without the `reduction` computation.
 
 use std::f32::consts::FRAC_PI_2;
 
@@ -11,7 +11,7 @@ const MIN_ATTACK_SECONDS: f32 = 0.001;
 const MAKEUP_EXPONENT: f32 = 0.6;
 const KNEE_SEARCH_STEPS: usize = 15;
 
-// Comme en C++ : littéraux en double, zones en float élargies, résultat réduit en float.
+// As in C++: double literals, widened float zones, result narrowed back to float.
 const RELEASE_ZONE_1: f64 = 0.09f32 as f64;
 const RELEASE_ZONE_2: f64 = 0.16f32 as f64;
 const RELEASE_ZONE_3: f64 = 0.42f32 as f64;
@@ -62,7 +62,7 @@ fn flush_denormal(value: f32) -> f32 {
   }
 }
 
-/// Réglages `threshold` (dB), `knee` (dB), `ratio`, `attack` (s), `release` (s).
+/// Settings `threshold` (dB), `knee` (dB), `ratio`, `attack` (s), `release` (s).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct CompressorParams {
   pub threshold: f32,
@@ -72,7 +72,7 @@ pub struct CompressorParams {
   pub release: f32,
 }
 
-/// Courbe statique, recalculée seulement quand seuil, genou ou ratio changent.
+/// Static curve, recomputed only when threshold, knee or ratio change.
 #[derive(Clone, Copy, Debug)]
 struct StaticCurve {
   linear_threshold: f32,
@@ -205,7 +205,7 @@ impl Compressor {
     self.max_attack_diff_db = -1.0;
   }
 
-  /// Courbe statique avec gain de compensation : niveau de sortie stabilisé pour une crête `input`.
+  /// Static curve with makeup gain: stabilized output level for an `input` peak.
   pub fn static_output(&self, input: f32) -> f32 {
     self.curve.saturate(input) * self.curve.post_gain
   }
@@ -214,7 +214,7 @@ impl Compressor {
     self.pre_delay_frames
   }
 
-  /// Taux d'enveloppe du bloc courant : `< 1` en attaque, `> 1` en relâchement.
+  /// Envelope rate of the current block: `< 1` in attack, `> 1` in release.
   fn envelope_rate(&mut self, scaled_desired: f32, attack_frames: f32, release_frames: f32) -> f32 {
     let releasing = scaled_desired > self.compressor_gain;
     let diff_db = if scaled_desired == 0.0 {
@@ -353,7 +353,7 @@ mod tests {
     signal.iter().fold(0f32, |m, v| m.max(v.abs())).into()
   }
 
-  /// (a) Courbe statique : sinus de 1 kHz, à ±1 dB de la courbe avec genou et compensation.
+  /// (a) Static curve: 1 kHz sine, within ±1 dB of the curve with knee and compensation.
   #[test]
   fn static_curve_of_a_1khz_sine_matches_the_knee_formula() {
     for params in [NORM_LIMITER, HQ_COMPRESSOR, HQ_LIMITER, CHROMIUM_DEFAULT] {
@@ -365,7 +365,7 @@ mod tests {
         let got = db(peak(&out[24_000..]));
         assert!(
           (got - want).abs() < 1.0,
-          "{params:?} entrée {input_db} dB : obtenu {got:.2}, attendu {want:.2}"
+          "{params:?} input {input_db} dB: got {got:.2}, expected {want:.2}"
         );
       }
     }
@@ -374,13 +374,13 @@ mod tests {
   #[test]
   fn makeup_gain_is_the_chromium_value() {
     let comp = Compressor::new(FS, NORM_LIMITER);
-    // Sous le seuil, seule la compensation agit : (1/Saturate(1))^0,6 avec Saturate(1) = −1,9 dB.
+    // Below the threshold, only the compensation acts: (1/Saturate(1))^0.6 with Saturate(1) = −1.9 dB.
     let got = db(f64::from(comp.static_output(0.1)) / 0.1);
     assert!((got - 1.14).abs() < 0.01, "compensation {got}");
   }
 
-  /// (b) Attaque : après `attack`, l'écart de gain est réduit au rapport `0,25/écart_dB`
-  /// (définition de Chromium). Mesuré sur le gain avant la déformation en sinus.
+  /// (b) Attack: after `attack`, the gain gap is reduced to the ratio `0.25/gap_dB`
+  /// (Chromium definition). Measured on the gain before the sine shaping.
   #[test]
   fn attack_time_matches_the_requested_constant() {
     for params in [NORM_LIMITER, HQ_COMPRESSOR, HQ_LIMITER] {
@@ -397,8 +397,8 @@ mod tests {
       let start = f64::from(comp.compressor_gain);
       let span_db = db(start / settled).max(0.5);
       let target = settled + (start - settled) * (0.25 / span_db);
-      // Le détecteur ne réagit qu'au bloc suivant de 32 échantillons : ce retard est retiré,
-      // la constante d'attaque est mesurée à partir du début de la descente du gain.
+      // The detector only reacts at the next block of 32 samples: this delay is removed,
+      // the attack constant is measured from the start of the gain descent.
       let mut frames = 0.0;
       let mut previous = start;
       loop {
@@ -410,18 +410,18 @@ mod tests {
         }
         frames += loud.len() as f64;
         previous = gain;
-        assert!(frames < 48_000.0, "{params:?} : cible non atteinte");
+        assert!(frames < 48_000.0, "{params:?}: target not reached");
       }
       let seconds = (frames - loud.len() as f64) / f64::from(FS);
       let want = f64::from(params.attack);
       assert!(
         (seconds - want).abs() <= want * 0.25,
-        "{params:?} : attaque mesurée {seconds:.5} s (écart {span_db:.2} dB)"
+        "{params:?}: measured attack {seconds:.5} s (gap {span_db:.2} dB)"
       );
     }
   }
 
-  /// (b) Relâchement : près de la fin, la pente vaut 5 dB pour `0,98·release`.
+  /// (b) Release: near the end, the slope is 5 dB per `0.98·release`.
   #[test]
   fn release_time_matches_the_requested_constant() {
     for params in [NORM_LIMITER, HQ_COMPRESSOR, HQ_LIMITER] {
@@ -433,26 +433,26 @@ mod tests {
       for _ in 0..3000 {
         run(&mut comp, &quiet);
         let gain = f64::from(comp.compressor_gain);
-        // Fin du relâchement : à moins de 0,5 dB de la cible, tant que le gain monte encore.
+        // End of release: within 0.5 dB of the target, while the gain is still rising.
         if gain < 0.999 && gain > 0.95 && gain > last {
           slopes.push(db(gain / last) / (32.0 / f64::from(FS)));
         }
         last = gain;
       }
-      assert!(!slopes.is_empty(), "{params:?} : aucun point de mesure");
+      assert!(!slopes.is_empty(), "{params:?}: no measurement point");
       let mean = slopes.iter().sum::<f64>() / slopes.len() as f64;
       let measured_release = 5.0 / mean / 0.98;
       let want = f64::from(params.release);
       assert!(
         (measured_release - want).abs() <= want * 0.25,
-        "{params:?} : relâchement mesuré {measured_release:.4} s"
+        "{params:?}: measured release {measured_release:.4} s"
       );
     }
   }
 
-  /// (c) Limiteur de sortie. La spec demandait −1,5 dBFS, impossible avec la compensation de Chromium
-  /// que l'utilisateur a choisi de garder. Calcul : −0,46 dBFS ; mesure sur sinus : −0,26 dBFS, car le
-  /// gain ondule à chaque période. Plafond retenu : −0,2 dBFS.
+  /// (c) Output limiter. The spec asked for −1.5 dBFS, impossible with Chromium's compensation
+  /// which the user chose to keep. Calculation: −0.46 dBFS; sine measurement: −0.26 dBFS, because the
+  /// gain ripples every period. Ceiling kept: −0.2 dBFS.
   #[test]
   fn output_limiter_never_exceeds_the_ceiling_at_plus_six_dbfs() {
     let ceiling = 10f64.powf(-0.2 / 20.0);
@@ -467,15 +467,15 @@ mod tests {
         }
       })
       .collect();
-    for (name, signal) in [("sinus", sine(amplitude, 96_000)), ("carré", square)] {
+    for (name, signal) in [("sine", sine(amplitude, 96_000)), ("square", square)] {
       let mut comp = Compressor::new(FS, NORM_LIMITER);
       let out = run(&mut comp, &signal);
       let got = peak(&out);
-      assert!(got <= ceiling, "{name} : pic {:.3} dBFS", db(got));
+      assert!(got <= ceiling, "{name}: peak {:.3} dBFS", db(got));
     }
   }
 
-  /// (d) Pas de NaN.
+  /// (d) No NaN.
   #[test]
   fn silence_and_full_scale_stay_finite() {
     for params in [NORM_LIMITER, HQ_COMPRESSOR, HQ_LIMITER, CHROMIUM_DEFAULT] {

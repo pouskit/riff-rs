@@ -19,7 +19,7 @@ param(
   [string]$Lyrics = 'scene-bench.lrc',
   # Minimizes the window before sampling, without taking the focus.
   [switch]$Minimize,
-  # riff-rs: contenu de native-settings.json écrit avant le lancement (par exemple '{"uiScale":130}').
+  # riff-rs: content of native-settings.json written before launch (for example '{"uiScale":130}').
   [string]$SettingsJson = ''
 )
 $ErrorActionPreference = 'Stop'

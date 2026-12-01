@@ -1,7 +1,7 @@
 //! `riff_core::services::lastfm::lastfm`.
 //!
-//! Les fixtures de succès sont écrites à la main : la requête Last.fm est signée (MD5 des paramètres triés plus le
-//! secret), le test recalcule la même signature avec une paire de clés factice passée dans le corps (`apiKey`,
+//! The success fixtures are handwritten: the Last.fm request is signed (MD5 of the sorted parameters plus the
+//! secret), the test recomputes the same signature with a dummy key pair passed in the body (`apiKey`,
 //! `apiSecret`).
 
 use crate::common::{
@@ -66,7 +66,7 @@ async fn token_is_returned_with_its_authorization_url() {
 
 #[tokio::test]
 async fn token_without_a_configured_secret_is_an_error() {
-  // Ni paire personnalisée, ni variables d'environnement, ni secret enregistré (coffre mémoire vide).
+  // Neither custom pair, nor environment variables, nor saved secret (empty in-memory vault).
   let core = core_offline();
   let (status, out) =
     json_of(lastfm(&core, Method::Get, "/api/lastfm/token", Params::default()).await);

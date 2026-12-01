@@ -1,4 +1,4 @@
-//! Tests du core sur un dossier de données isolé. Binaire à part : les variables d'environnement ne concernent que lui.
+//! Core tests on an isolated data folder. Separate binary: the environment variables only affect it.
 
 use bytes::Bytes;
 use riff_core::core::{Core, CoreConfig};
@@ -19,29 +19,29 @@ use temp::SharedDir;
 
 const BASE: &str = "http://127.0.0.1:1234";
 
-/// Un seul dossier par exécution : les variables sont posées une fois, avant toute lecture par les tests.
+/// A single folder per run: the variables are set once, before any read by the tests.
 fn root() -> PathBuf {
   static DIR: SharedDir = SharedDir::new("core-tests");
   static ENV: Once = Once::new();
   let dir = DIR.path();
   ENV.call_once(|| {
-    // SAFETY : `call_once` bloque les autres tests tant que les variables ne sont pas posées, et ce binaire
-    // n'a aucun autre fil d'exécution qui lit l'environnement avant le premier appel à `root`.
+    // SAFETY: `call_once` blocks the other tests until the variables are set, and this binary
+    // has no other thread that reads the environment before the first call to `root`.
     unsafe {
       std::env::set_var("RIFF_DATA_DIR", dir.join("data"));
       std::env::set_var("LOCALAPPDATA", dir.join("local"));
       std::env::set_var("XDG_CONFIG_HOME", dir.join("xdg"));
-      // macOS résout le dossier de config depuis le dossier personnel : jamais le vrai.
+      // macOS resolves the config folder from the home folder: never the real one.
       #[cfg(unix)]
       std::env::set_var("HOME", dir.join("home"));
-      // `storage` passe par le coffre du système : jamais celui des vrais jetons.
+      // `storage` goes through the system vault: never the one with the real tokens.
       std::env::set_var(
         "RIFF_KEYRING_SERVICE",
         format!("riff-rs-core-env-{}", std::process::id()),
       );
     }
   });
-  DIR.lease(|dir| std::fs::create_dir_all(dir.join("data")).expect("dossier de test"))
+  DIR.lease(|dir| std::fs::create_dir_all(dir.join("data")).expect("test folder"))
 }
 
 fn new_core() -> Arc<Core> {
@@ -55,7 +55,7 @@ fn new_core() -> Arc<Core> {
 fn json_body(reply: Reply) -> Value {
   match reply {
     Reply::Json { body, .. } => body,
-    other => panic!("attendu : Reply::Json, reçu {other:?}"),
+    other => panic!("expected Reply::Json, got {other:?}"),
   }
 }
 
@@ -119,8 +119,8 @@ async fn spotify_authorize_url_carries_the_oauth_state_and_the_local_redirect() 
       .unwrap(),
   );
   let url = body["url"].as_str().unwrap();
-  assert!(url.contains("&state="), "paramètre state absent : {url}");
-  assert!(!url.contains("&core="), "paramètre renommé : {url}");
+  assert!(url.contains("&state="), "state parameter missing: {url}");
+  assert!(!url.contains("&core="), "parameter renamed: {url}");
   assert_eq!(
     body["redirectUri"],
     json!(format!("{BASE}/api/spotify-callback"))
@@ -263,7 +263,7 @@ async fn start_login_opens_an_ephemeral_loopback_listener_with_pkce_and_state() 
     .collect();
   assert_eq!(pairs["redirect_uri"], start.redirect_uri);
   assert_eq!(pairs["code_challenge_method"], "S256");
-  assert_eq!(pairs["state"].len(), 32, "128 bits en hexadécimal");
+  assert_eq!(pairs["state"].len(), 32, "128 bits in hexadecimal");
   assert!(!pairs["code_challenge"].is_empty());
 
   let mut stream = tokio::net::TcpStream::connect(("127.0.0.1", port))
@@ -317,7 +317,7 @@ async fn dispatch_replies_404_to_a_forbidden_method() {
     let reply = dispatch::call(&core, method, path, Params::default())
       .await
       .expect("route connue")
-      .expect("réponse");
+      .expect("response");
     assert!(
       matches!(reply, Reply::Text { status: 404, ref text } if text == "Not found"),
       "{path} : {reply:?}"
@@ -335,7 +335,7 @@ async fn dispatch_calls_the_operation_of_a_known_path() {
   let reply = dispatch::call(&core, Method::Post, "/api/state", params)
     .await
     .expect("route connue")
-    .expect("réponse");
+    .expect("response");
   assert!(matches!(reply, Reply::Json { status: 200, .. }));
   assert_eq!(core.current_app_state(), json!({ "a": 1 }));
 }

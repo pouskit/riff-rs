@@ -1,8 +1,8 @@
-//! Boutons Material Design 3 : plein, tonal, texte, icône, et entrée de navigation.
+//! Material Design 3 buttons: filled, tonal, text, icon, and navigation entry.
 //!
-//! Chaque bouton actif porte le survol animé (`--hl` et fond en `.18s`, rayon en `.22s`), l'état `.pressed` (fond `on-surface` à
-//! 12 %, tenu au moins 180 ms) et l'onde du clic (`styles.css:6239-6246`, `7502-7524`, `app.js:2607-2638`), tous lus dans
-//! `ui.controls` par la clé du bouton : lieu de l'appel et libellé.
+//! Each active button has an animated hover (`--hl` and background in `.18s`, radius in `.22s`), the `.pressed` state (`on-surface` background at
+//! 12%, held at least 180 ms) and the click ripple (`styles.css:6239-6246`, `7502-7524`, `app.js:2607-2638`), all read in
+//! `ui.controls` by the button key: call site and label.
 
 use super::focus::focusable;
 use super::touch::{Touch, Touchable};
@@ -18,30 +18,30 @@ use std::panic::Location;
 const RADIUS: f32 = tokens::radius::BUTTON;
 const LABEL_SIZE: f32 = tokens::text::CARD_TITLE;
 const DISABLED_OPACITY: f32 = 0.38;
-/// Rayon de l'anneau de focus des boutons icône.
+/// Focus ring radius of icon buttons.
 const ICON_FOCUS_RADIUS: f32 = 4.0;
 
-/// Couleurs d'un bouton : fond au repos, fond au survol, libellé.
+/// Button colors: resting background, hover background, label.
 #[derive(Debug, Clone, Copy)]
 struct Palette {
   background: Option<Color>,
-  /// Fond au survol des styles statiques (`filled_style` et les autres) ; le survol animé peint `--hl` sur le repos.
+  /// Hover background of the static styles (`filled_style` and the others); the animated hover paints `--hl` at rest.
   hovered: Option<Color>,
   label: Color,
 }
 
-/// Forme du bouton dans Riff : la pilule perd 2 px de rayon au survol (`28px` borné à 20 vers `18px`), le bouton rond 10 % de son côté
-/// (`50%` vers `40%`, `styles.css:7511-7520`).
+/// Button shape in Riff: the pill loses 2 px of radius on hover (`28px` clamped at 20, toward `18px`), the round button 10% of its side
+/// (`50%` to `40%`, `styles.css:7511-7520`).
 #[derive(Debug, Clone, Copy)]
 enum Shape {
   Pill,
   Round(f32),
-  /// Entrée de navigation : `.nav-item` n'est pas dans la liste de `styles.css:7508`, ni fond ni rayon n'animent.
+  /// Navigation entry: `.nav-item` is not in the list at `styles.css:7508`, so neither background nor radius animate.
   Fixed,
 }
 
 impl Shape {
-  /// Rayon perdu au survol, en pixels écran.
+  /// Radius lost on hover, in screen pixels.
   fn shrink(self) -> f32 {
     match self {
       Self::Pill => {
@@ -98,7 +98,7 @@ fn style(palette: Palette, status: Status) -> Style {
   }
 }
 
-/// Mélange de deux fonds en alpha prémultiplié, comme une transition CSS de `background-color` ; `None` vaut transparent.
+/// Blends two backgrounds in premultiplied alpha, like a CSS `background-color` transition; `None` is transparent.
 fn mix_fill(from: Option<Color>, to: Option<Color>, share: f32) -> Option<Color> {
   if share <= 0.0 {
     return from;
@@ -114,7 +114,7 @@ fn mix_fill(from: Option<Color>, to: Option<Color>, share: f32) -> Option<Color>
   (alpha > 0.0).then(|| Color::from_rgba(lerp(0) / alpha, lerp(1) / alpha, lerp(2) / alpha, alpha))
 }
 
-/// `layer` peint par-dessus `fill` (composition « source over »).
+/// `layer` is painted over `fill` (`source over` compositing).
 fn over(fill: Color, layer: Color) -> Color {
   let alpha = layer.a + fill.a * (1.0 - layer.a);
   let channel = |top: f32, below: f32| (top * layer.a + below * fill.a * (1.0 - layer.a)) / alpha;
@@ -126,7 +126,7 @@ fn over(fill: Color, layer: Color) -> Color {
   )
 }
 
-/// Avancement du survol : celui de la transition une fois le pointeur vu entrer ou sortir, sinon l'état d'iced (écran posé).
+/// Hover progress: the transition's once the pointer has been seen entering or leaving, otherwise iced's state (settled screen).
 fn hover_share(status: Status, mix: HoverMix, tracked: f32) -> f32 {
   if mix.tracked {
     tracked
@@ -146,13 +146,13 @@ fn press_share(status: Status, mix: HoverMix) -> f32 {
   }
 }
 
-/// Rayon de coin à l'avancement `mix` du survol.
+/// Corner radius at hover progress `mix`.
 fn radius_at(shape: Shape, status: Status, mix: HoverMix) -> f32 {
   RADIUS - shape.shrink() * hover_share(status, mix, mix.shape)
 }
 
-/// Style animé : fond entre repos et survol, puis fond de `.pressed` : `on-surface` à 12 % sous le calque `--hl` de 12 %, soit
-/// 22,56 % d'opacité (`styles.css:6244`, `7523`).
+/// Animated style: background between rest and hover, then the `.pressed` background: `on-surface` at 12% under the 12% `--hl` layer, i.e.
+/// 22.56% opacity (`styles.css:6244`, `7523`).
 fn animated_style(
   theme: &Theme,
   palette: Palette,
@@ -165,7 +165,7 @@ fn animated_style(
   }
   let on_surface = theme.extended_palette().background.base.text;
   let rest = palette.background;
-  // `--hl: 8%` : calque `on-surface` 8 % peint sur le fond de repos (`styles.css:7507`, `7517`), jamais une autre couleur de fond.
+  // `--hl: 8%`: `on-surface` layer at 8% painted over the resting background (`styles.css:7507`, `7517`), never another background color.
   let layer = on_surface.scale_alpha(touch_tokens::HOVER_SHARE);
   let hovered = Some(rest.map_or(layer, |fill| over(fill, layer)));
   let fill = mix_fill(rest, hovered, hover_share(status, mix, mix.color));
@@ -183,25 +183,25 @@ fn animated_style(
   }
 }
 
-/// Style du bouton plein.
+/// Filled button style.
 #[must_use]
 pub fn filled_style(theme: &Theme, status: Status) -> Style {
   style(filled_palette(theme), status)
 }
 
-/// Style du bouton tonal.
+/// Tonal button style.
 #[must_use]
 pub fn tonal_style(theme: &Theme, status: Status) -> Style {
   style(tonal_palette(theme), status)
 }
 
-/// Style du bouton texte.
+/// Text button style.
 #[must_use]
 pub fn text_style(theme: &Theme, status: Status) -> Style {
   style(text_palette(theme), status)
 }
 
-/// Enveloppe focalisable avec l'appui, l'onde et, selon `shape`, le survol animé. Sans message le bouton est désactivé : rien de tout cela.
+/// Focusable wrapper with the press, the ripple and, depending on `shape`, the animated hover. Without a message the button is disabled: none of this applies.
 fn wrap<'a, Message: Touchable + 'a>(
   widget: Button<'a, Message>,
   message: Option<Message>,
@@ -252,7 +252,7 @@ fn labeled<'a, Message: Touchable + 'a>(
   wrap(widget, message, key, flavour, Shape::Pill)
 }
 
-/// Bouton plein. Sans message : désactivé.
+/// Filled button. Without a message: disabled.
 #[track_caller]
 pub fn filled<'a, Message: Touchable + 'a>(
   label: impl Into<String>,
@@ -261,7 +261,7 @@ pub fn filled<'a, Message: Touchable + 'a>(
   labeled(label.into(), message, filled_palette)
 }
 
-/// Bouton tonal. Sans message : désactivé.
+/// Tonal button. Without a message: disabled.
 #[track_caller]
 pub fn tonal<'a, Message: Touchable + 'a>(
   label: impl Into<String>,
@@ -270,7 +270,7 @@ pub fn tonal<'a, Message: Touchable + 'a>(
   labeled(label.into(), message, tonal_palette)
 }
 
-/// Bouton texte. Sans message : désactivé.
+/// Text button. Without a message: disabled.
 #[track_caller]
 pub fn text_button<'a, Message: Touchable + 'a>(
   label: impl Into<String>,
@@ -279,7 +279,7 @@ pub fn text_button<'a, Message: Touchable + 'a>(
   labeled(label.into(), message, text_palette)
 }
 
-/// Bouton icône de la taille donnée. Sans message : désactivé.
+/// Icon button of the given size. Without a message: disabled.
 #[track_caller]
 pub fn icon<'a, Message: Touchable + 'a>(
   glyph: &'a str,
@@ -291,8 +291,8 @@ pub fn icon<'a, Message: Touchable + 'a>(
   icon_button(icons::glyph(glyph, LABEL_SIZE), key, message, width, height)
 }
 
-/// Comme [`icon`], avec l'icône à `css_px` pixels CSS : Riff dessine le même SVG à 14, 15, 16
-/// ou 18 px selon l'endroit.
+/// Like [`icon`], with the icon at `css_px` CSS pixels: Riff draws the same SVG at 14, 15, 16
+/// or 18 px depending on where it is used.
 #[track_caller]
 pub fn icon_px<'a, Message: Touchable + 'a>(
   glyph: &'a str,
@@ -328,7 +328,7 @@ fn icon_button<'a, Message: Touchable + 'a>(
   wrap(widget, message, key, text_palette, shape)
 }
 
-/// Entrée de navigation de la barre latérale.
+/// Sidebar navigation entry.
 #[track_caller]
 pub fn nav_item<'a, Message: Touchable + 'a>(
   label: String,
@@ -365,12 +365,9 @@ mod tests {
   #[test]
   fn fills_mix_in_premultiplied_alpha_so_a_transparent_end_keeps_the_hue() {
     let red = Color::from_rgb(1.0, 0.0, 0.0);
-    let half = mix_fill(None, Some(red), 0.5).expect("moitié");
+    let half = mix_fill(None, Some(red), 0.5).expect("half");
     assert!((half.a - 0.5).abs() < 1e-6);
-    assert!(
-      (half.r - 1.0).abs() < 1e-6 && half.g == 0.0,
-      "teinte conservée"
-    );
+    assert!((half.r - 1.0).abs() < 1e-6 && half.g == 0.0, "hue kept");
     assert_eq!(mix_fill(None, None, 0.5), None);
     assert_eq!(mix_fill(Some(red), None, 0.0), Some(red));
     assert_eq!(mix_fill(Some(red), None, 1.0), None);
@@ -386,7 +383,7 @@ mod tests {
       Status::Active,
       tracked(0.0, 0.0, 0.0),
     );
-    // Pointeur déjà dessus mais la piste vient de partir : encore le repos.
+    // Pointer already over it but the track just started: still at rest.
     let early = animated_style(
       &theme,
       text_palette(&theme),
@@ -396,7 +393,7 @@ mod tests {
     );
     assert_eq!(rest.background, early.background);
     assert_eq!(rest.border.radius, early.border.radius);
-    // Écran posé (aucune piste) : l'état d'iced fait foi.
+    // Settled screen (no track): iced's state is authoritative.
     let still = animated_style(
       &theme,
       text_palette(&theme),
@@ -439,16 +436,16 @@ mod tests {
     let fill = |palette: Palette, mix| {
       let style = animated_style(&theme, palette, Shape::Pill, Status::Active, mix);
       let Some(Background::Color(color)) = style.background else {
-        panic!("fond attendu");
+        panic!("background expected");
       };
       color
     };
-    let primary = filled_palette(&theme).background.expect("repos");
+    let primary = filled_palette(&theme).background.expect("rest");
     let lit = fill(filled_palette(&theme), tracked(1.0, 1.0, 0.0));
     assert!((lit.r - (0.92 * primary.r + 0.08 * on_surface.r)).abs() < 1e-5);
     assert!(
       lit.r > primary.r && lit.g > primary.g,
-      "le bouton s'éclaircit"
+      "the button lightens"
     );
     let text = fill(text_palette(&theme), tracked(1.0, 1.0, 0.0));
     assert!((text.a - 0.08).abs() < 1e-6 && (text.r - on_surface.r).abs() < 1e-6);
@@ -465,7 +462,7 @@ mod tests {
       tracked(0.0, 0.0, 1.0),
     );
     let Some(Background::Color(fill)) = style.background else {
-      panic!("fond attendu");
+      panic!("background expected");
     };
     assert!((fill.a - (1.0 - 0.88 * 0.88)).abs() < 1e-5);
   }

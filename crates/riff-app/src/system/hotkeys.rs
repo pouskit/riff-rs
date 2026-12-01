@@ -1,9 +1,9 @@
-//! Les 5 raccourcis globaux de l'original (`GLOBAL_SHORTCUTS`, `main.js`), par `global-hotkey`.
+//! The 5 global shortcuts of the original (`GLOBAL_SHORTCUTS`, `main.js`), via `global-hotkey`.
 
 use super::Command;
 use global_hotkey::hotkey::{Code, HotKey, Modifiers};
 
-/// Combinaisons et commandes. Les touches média physiques passent par la session système, pas par ici.
+/// Key combinations and commands. Physical media keys go through the system session, not here.
 #[must_use]
 pub fn bindings() -> [(HotKey, Command); 5] {
   let ctrl_shift = Modifiers::CONTROL | Modifiers::SHIFT;
@@ -29,7 +29,7 @@ pub fn bindings() -> [(HotKey, Command); 5] {
   ]
 }
 
-/// Commande liée à l'identifiant d'un raccourci.
+/// Command bound to the identifier of a shortcut.
 #[must_use]
 pub fn command_for(id: u32) -> Option<Command> {
   bindings()
@@ -38,7 +38,7 @@ pub fn command_for(id: u32) -> Option<Command> {
     .map(|(_, command)| command)
 }
 
-/// Texte lisible d'une combinaison, pour le journal et les réglages.
+/// Readable text of a combination, for the log and the settings.
 #[must_use]
 pub fn describe(hotkey: &HotKey) -> String {
   hotkey.into_string()

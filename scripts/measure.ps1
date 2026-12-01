@@ -1,6 +1,6 @@
 # Measures the idle RAM of a program: Private Working Set summed over its process tree. Also gives the private commit
 # (PrivateMemorySize64, summed, median of the samples) and the idle CPU (tree CPU time over -CpuSeconds, 100 % = one core).
-# Method: NOTES.md, section "Etat fin Phase 6". Compatible with Windows PowerShell 5.1.
+# Compatible with Windows PowerShell 5.1.
 #
 #   .\scripts\measure.ps1 -Command notepad.exe
 #   .\scripts\measure.ps1 -Command .\app.exe -Arguments '--scene idle' -CsvPath out\ram.csv

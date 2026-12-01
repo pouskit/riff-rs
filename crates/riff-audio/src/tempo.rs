@@ -1,4 +1,4 @@
-//! Étage de vitesse : étirement sans changement de hauteur et varispeed (fil de décodage).
+//! Speed stage: time stretching without pitch change and varispeed (decoding thread).
 
 use std::num::{NonZeroU16, NonZeroU32};
 
@@ -16,14 +16,14 @@ const CHUNK_FRAMES: usize = 1024;
 const SINC_LEN: usize = 128;
 const OVERSAMPLING: usize = 256;
 const MAX_RELATIVE_RATIO: f64 = 8.0;
-/// Fenêtre OLA de 20 ms et recherche de 30 ms au total : valeurs de `AudioRendererAlgorithm`.
+/// 20 ms OLA window and 30 ms total search: values from `AudioRendererAlgorithm`.
 const WSOLA_CONFIG: Config = Config {
   hop_ms: 10.0,
   search_ms: 15.0,
 };
 const PULL_MULTIPLE: usize = 8;
 
-/// Réglages de vitesse de Riff (`applySettings` de `audio.js`).
+/// Riff speed settings (`applySettings` from `audio.js`).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct TempoParams {
   pub speed: f32,
@@ -41,7 +41,7 @@ impl Default for TempoParams {
   }
 }
 
-/// Facteurs appliqués : étirement et varispeed.
+/// Applied factors: stretching and varispeed.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct TempoFactors {
   pub stretch: f64,
@@ -64,7 +64,7 @@ impl TempoParams {
     }
   }
 
-  /// Facteur de vitesse global (`speedFactor` de `renderOffline`).
+  /// Global speed factor (`speedFactor` from `renderOffline`).
   pub fn speed_factor(&self) -> f64 {
     let factors = self.factors();
     factors.stretch * factors.varispeed
@@ -75,7 +75,7 @@ fn resample_error(err: impl std::fmt::Display) -> AudioError {
   AudioError::Resample(err.to_string())
 }
 
-/// Convertit un flux stéréo entrelacé vers la fréquence de sortie, à la vitesse demandée.
+/// Converts an interleaved stereo stream to the output rate, at the requested speed.
 pub struct TempoStage {
   base_ratio: f64,
   varispeed: f64,
@@ -94,10 +94,10 @@ pub struct TempoStage {
 
 impl TempoStage {
   /// # Errors
-  /// Fréquences invalides, refusées par `wsola` ou `rubato`.
+  /// Invalid rates, rejected by `wsola` or `rubato`.
   pub fn new(source_rate: u32, output_rate: u32) -> Result<Self, AudioError> {
-    let rate = NonZeroU32::new(source_rate).ok_or_else(|| resample_error("fréquence nulle"))?;
-    let channels = NonZeroU16::new(2).ok_or_else(|| resample_error("canaux nuls"))?;
+    let rate = NonZeroU32::new(source_rate).ok_or_else(|| resample_error("zero sample rate"))?;
+    let channels = NonZeroU16::new(2).ok_or_else(|| resample_error("zero channels"))?;
     let stretcher =
       TimeStretch::with_config(rate, channels, WSOLA_CONFIG).map_err(resample_error)?;
     let base_ratio = f64::from(output_rate) / f64::from(source_rate);
@@ -135,7 +135,7 @@ impl TempoStage {
   }
 
   /// # Errors
-  /// Rapport hors des bornes du rééchantillonneur.
+  /// Ratio outside the resampler's bounds.
   pub fn set_params(&mut self, params: TempoParams) -> Result<(), AudioError> {
     let factors = params.factors();
     let stretch = factors
@@ -186,10 +186,10 @@ impl TempoStage {
     self.produced_frames = 0;
   }
 
-  /// Ajoute `input` et écrit à la suite de `output` ce qui est disponible.
+  /// Appends `input` and writes what is available after `output`.
   ///
   /// # Errors
-  /// Échec du rééchantillonneur.
+  /// Resampler failure.
   pub fn process(&mut self, input: &[f32], output: &mut Vec<f32>) -> Result<(), AudioError> {
     if self.stretch_factor == 1.0 {
       return self.resample(input, output);
@@ -260,10 +260,10 @@ impl TempoStage {
     Ok(real_input)
   }
 
-  /// Vide les tampons internes en fin de flux.
+  /// Flushes the internal buffers at end of stream.
   ///
   /// # Errors
-  /// Échec du rééchantillonneur.
+  /// Resampler failure.
   pub fn finish(&mut self, output: &mut Vec<f32>) -> Result<(), AudioError> {
     if self.stretch_factor != 1.0 {
       self.stretcher.set_draining();
@@ -277,7 +277,7 @@ impl TempoStage {
       self.resample_chunk(0, Some(remaining), output)?;
       self.pending.clear();
     }
-    // Pousse du silence pour extraire ce que le filtre retient encore, puis coupe à la durée exacte.
+    // Pushes silence to extract what the filter still holds, then cuts to the exact duration.
     let wanted = self.expected_frames.round() as u64;
     let start = output.len();
     while self.produced_frames < wanted {
@@ -325,7 +325,7 @@ mod tests {
   }
 
   fn dominant_freq(signal: &[f32], rate: u32) -> f64 {
-    // Passages à zéro montants, sur la partie centrale pour ignorer les bords.
+    // Rising zero crossings, on the central part to ignore the edges.
     let mid = &signal[signal.len() / 4..signal.len() * 3 / 4];
     let crossings: Vec<usize> = mid
       .windows(2)
@@ -366,7 +366,7 @@ mod tests {
       pitch: 0.0,
     };
     let f = vari.factors();
-    assert_eq!(f.stretch, 1.0, "speedPitch ignore speed");
+    assert_eq!(f.stretch, 1.0, "speedPitch ignores speed");
     assert!((f.varispeed - 0.82).abs() < 1e-6);
 
     let pitch = TempoParams {
@@ -391,7 +391,7 @@ mod tests {
     let got = dominant_freq(&left(&out), RATE);
     assert!((got - 1000.0).abs() < 1.0, "freq={got}");
     let seconds = out.len() as f64 / 2.0 / f64::from(RATE);
-    assert!((seconds - 2.0).abs() < 0.02, "durée={seconds}");
+    assert!((seconds - 2.0).abs() < 0.02, "duration={seconds}");
   }
 
   #[test]
@@ -415,7 +415,7 @@ mod tests {
       let expected = 2.0 / f64::from(factor);
       assert!(
         (seconds - expected).abs() < 0.02,
-        "factor={factor} durée={seconds}"
+        "factor={factor} duration={seconds}"
       );
     }
   }
@@ -442,13 +442,13 @@ mod tests {
     stage.process(second, &mut out).unwrap();
     stage.finish(&mut out).unwrap();
     let signal = left(&out);
-    // Une sinusoïde de 200 Hz d'amplitude 0,5 varie de moins de 0,02 par échantillon.
+    // A 200 Hz sine of amplitude 0.5 varies by less than 0.02 per sample.
     let start = 4096;
     let end = signal.len() - 4096;
     let jump = signal[start..end]
       .windows(2)
       .fold(0f32, |m, w| m.max((w[1] - w[0]).abs()));
-    assert!(jump < 0.02, "saut={jump}");
+    assert!(jump < 0.02, "jump={jump}");
   }
 
   #[test]
@@ -468,7 +468,7 @@ mod tests {
       let expected = 4.0 / f64::from(speed);
       assert!(
         (seconds - expected).abs() < expected * 0.02,
-        "speed={speed} durée={seconds}"
+        "speed={speed} duration={seconds}"
       );
     }
   }
@@ -498,6 +498,6 @@ mod tests {
     out.clear();
     stage.finish(&mut out).unwrap();
     let peak = out.iter().fold(0f32, |m, v| m.max(v.abs()));
-    assert!(peak < 1e-3, "pic={peak}");
+    assert!(peak < 1e-3, "peak={peak}");
   }
 }

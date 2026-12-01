@@ -1,12 +1,12 @@
-//! Vue « Détail d'une playlist » `#view-playlist-detail` de Riff 44.1.1 (`index.html:716-762`, `app.js:13352-13450`,
-//! `styles.css:5003-5230`, `9588-9596`, `9689-9693`) : bouton retour rond, en-tête (pochette de 160 px, surtitre, titre et
-//! description éditables sur place, nombre de titres, menu de tri, boutons), champ de recherche, liste de titres. La page
-//! défile d'un bloc et le halo `.hero-fx` de la pochette passe derrière toute la fenêtre (`screens::backdrop::hero_glow`).
+//! "Playlist detail" view `#view-playlist-detail` of Riff 44.1.1 (`index.html:716-762`, `app.js:13352-13450`,
+//! `styles.css:5003-5230`, `9588-9596`, `9689-9693`): round back button, header (160 px cover, eyebrow, title and
+//! description editable in place, track count, sort menu, buttons), search field, track list. The page
+//! scrolls as one block and the `.hero-fx` glow of the cover goes behind the whole window (`screens::backdrop::hero_glow`).
 //! Voir [`tokens::playlist_detail`].
 //!
-//! Écart voulu avec Riff (demandé par Hugo) : la page « Liked songs » (`screens::liked`) réutilise cette page, avec son nom,
-//! sa description et son affiche éditables. [`Kind`] dit laquelle des deux est affichée. Sans objet pour les favoris, le
-//! bouton de suppression est masqué.
+//! Deliberate deviation from Riff (requested by Hugo): the "Liked songs" page (`screens::liked`) reuses this page, with its name,
+//! its description and its editable poster. [`Kind`] says which of the two is shown. Not applicable to favorites, the
+//! delete button is hidden.
 
 use super::chrome::{tip, tips};
 use super::common::{empty_hint, main_page, playlist_cover_url, track_row};
@@ -44,7 +44,7 @@ const DESCRIPTION_ID: &str = "playlist-description";
 const SEARCH_ID: &str = "playlist-search";
 const LIKED_SEARCH_ID: &str = "favorites-search";
 
-/// Décalage de la liste dans la page qui défile : remplissage, bouton retour, en-tête et champ de recherche.
+/// Offset of the list in the scrolling page: padding, back button, header and search field.
 #[must_use]
 pub fn list_top() -> f32 {
   page::MAIN_TOP
@@ -64,7 +64,7 @@ fn rgb(red: u8, green: u8, blue: u8) -> Color {
   Color::from_rgb8(red, green, blue)
 }
 
-/// Page affichée : le détail d'une playlist ou les titres aimés.
+/// Displayed page: the detail of a playlist or the liked tracks.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Kind {
   Playlist,
@@ -101,12 +101,12 @@ impl Kind {
   }
 }
 
-/// Ce que la page affiche : valeurs des champs éditables, affiche, nombre de titres et durée.
+/// What the page shows: values of the editable fields, cover, track count and duration.
 struct Subject {
   kind: Kind,
-  /// Identifiant de la playlist (vide pour les titres aimés).
+  /// Playlist identifier (empty for liked tracks).
   id: String,
-  /// Valeur du champ du nom, et libellé affiché quand il est vide.
+  /// Value of the name field, and label shown when it is empty.
   name: String,
   name_hint: String,
   description: String,
@@ -115,14 +115,14 @@ struct Subject {
   seconds: f64,
 }
 
-/// Retrait de 10 px à gauche des éléments qui ne sont pas des champs éditables (marge négative de Riff).
+/// 10 px left offset of the elements that are not editable fields (Riff's negative margin).
 fn indent(element: Element<'_, Message>) -> Element<'_, Message> {
   container(element)
     .padding(Padding::ZERO.left(metrics::EDIT_PADDING_X))
     .into()
 }
 
-/// Libellé du tri (`#playlist-sort-menu`, `index.html:726-728`).
+/// Sort label (`#playlist-sort-menu`, `index.html:726-728`).
 const fn sort_label(mode: SortMode) -> &'static str {
   match mode {
     SortMode::Manual => "Manual order",
@@ -131,7 +131,7 @@ const fn sort_label(mode: SortMode) -> &'static str {
   }
 }
 
-/// Durée totale affichée (`28 hr 7 min`) seulement si elle n'est pas nulle (`app.js:13392-13395`).
+/// Total duration shown (`28 hr 7 min`) only if it is not zero (`app.js:13392-13395`).
 pub(super) fn count_text(total: usize, shown: usize, query: bool, seconds: f64) -> String {
   let duration = match format_total_duration(seconds) {
     text if text.is_empty() => text,
@@ -144,8 +144,8 @@ pub(super) fn count_text(total: usize, shown: usize, query: bool, seconds: f64) 
   }
 }
 
-/// `#playlist-detail-title` et `#playlist-detail-desc` : champ éditable sur place, bordure transparente de 1,5 px ;
-/// survol `on-surface` à 6 % et bordure `outline` à 35 %, focus bordure `primary` sur `surface-container-high`.
+/// `#playlist-detail-title` and `#playlist-detail-desc`: editable in place, transparent 1.5 px border;
+/// hover `on-surface` at 6 % and `outline` border at 35 %, focus `primary` border on `surface-container-high`.
 fn edit_style(
   roles: Roles,
   value: Color,
@@ -181,7 +181,7 @@ fn edit_style(
   }
 }
 
-/// Police, hauteur de ligne, couleurs et tailles d'un champ éditable.
+/// Font, line height, colors and sizes of an editable field.
 struct Field {
   font: Font,
   size: f32,
@@ -192,8 +192,8 @@ struct Field {
   max_width: f32,
 }
 
-/// Champ éditable de la largeur de son texte (`width: fit-content; max-width: 100%`). Sa boîte déborde de 4 px en haut et
-/// en bas et de 10 px à gauche (marges négatives de Riff) : l'appelant décale les voisins, voir [`view`].
+/// Editable field as wide as its text (`width: fit-content; max-width: 100%`). Its box overflows by 4 px at the top and
+/// at the bottom and by 10 px on the left (Riff's negative margins): the caller shifts the neighbours, see [`view`].
 fn editable<'a>(
   roles: Roles,
   id: &'static str,
@@ -232,7 +232,7 @@ fn editable<'a>(
     .into()
 }
 
-/// `.playlist-type-badge` : majuscules, graisse 700, `letter-spacing: .08em` (une cellule par lettre).
+/// `.playlist-type-badge`: uppercase, weight 700, `letter-spacing: .08em` (one cell per letter).
 fn badge<'a>(app: &App, roles: Roles) -> Element<'a, Message> {
   let letters = app
     .i18n
@@ -254,8 +254,8 @@ fn badge<'a>(app: &App, roles: Roles) -> Element<'a, Message> {
     .into()
 }
 
-/// `#playlist-detail-cover` : image choisie ou première pochette, sinon la note de musique sur `surface-container-high`
-/// (le cœur sur le dégradé de la barre latérale pour les titres aimés). Clic : choisir une image ; clic droit : menu.
+/// `#playlist-detail-cover`: chosen image or first cover, otherwise the music note on `surface-container-high`
+/// (the heart on the sidebar gradient for liked tracks). Click: choose an image; right click: menu.
 fn cover<'a>(app: &App, roles: Roles, subject: &Subject) -> Element<'a, Message> {
   let handle = subject
     .cover
@@ -299,8 +299,8 @@ fn cover<'a>(app: &App, roles: Roles, subject: &Subject) -> Element<'a, Message>
   .into()
 }
 
-/// `.btn-pill-primary` (Jouer) ou `.btn-outline-pill` : icône, libellé en graisse 500. Sans `riff_highlight_buttons`, le
-/// bouton primaire prend le style de l'autre (`styles.css:7564`).
+/// `.btn-pill-primary` (Play) or `.btn-outline-pill`: icon, label in weight 500. Without `riff_highlight_buttons`, the
+/// primary button takes the style of the other (`styles.css:7564`).
 pub(super) fn pill<'a>(
   app: &App,
   roles: Roles,
@@ -344,7 +344,7 @@ pub(super) fn pill<'a>(
 }
 
 /// `#btn-delete-playlist` : rond de 44 px, `error` sur `surface-container-high` ; survol `error-container`, calque de 8 %
-/// et rayon à 40 % (`styles.css:5169-5192`, `7501-7522`).
+/// and radius at 40 % (`styles.css:5169-5192`, `7501-7522`).
 fn delete_button<'a>(app: &App, roles: Roles) -> Element<'a, Message> {
   let scheme = &app.theme.scheme;
   let (error, container_fill, on_container) = (
@@ -398,7 +398,7 @@ fn delete_button<'a>(app: &App, roles: Roles) -> Element<'a, Message> {
   )
 }
 
-/// `#playlist-sort-trigger` : `surface-container-highest`, libellé en graisse 500 et flèche ; ouvert, les coins du bas passent à 6 px.
+/// `#playlist-sort-trigger`: `surface-container-highest`, label in weight 500 and arrow; open, the bottom corners go to 6 px.
 fn sort_trigger<'a>(app: &App, roles: Roles, open: bool, mode: SortMode) -> Element<'a, Message> {
   let message = ui(UiMessage::PlaylistSortOpen(!open));
   let radius = border::Radius {
@@ -461,7 +461,7 @@ fn sort_trigger<'a>(app: &App, roles: Roles, open: bool, mode: SortMode) -> Elem
     .into()
 }
 
-/// `#playlist-sort-menu` : trois options, la courante en `primary`, survol `primary` à 18 %.
+/// `#playlist-sort-menu`: three options, the current one in `primary`, hover `primary` at 18 %.
 fn sort_menu<'a>(app: &App, roles: Roles, kind: Kind) -> Element<'a, Message> {
   let current = kind.sort_mode(app);
   let options = [SortMode::Manual, SortMode::AddedDesc, SortMode::AddedAsc]
@@ -552,7 +552,7 @@ pub fn view(app: &App) -> Element<'_, Message> {
   )
 }
 
-/// Page des titres aimés : le même en-tête, avec le nom, la description et l'affiche enregistrés dans `UserData`.
+/// Liked tracks page: the same header, with the name, description and poster saved in `UserData`.
 #[must_use]
 pub fn liked_view(app: &App) -> Element<'_, Message> {
   let fallback = app.i18n.t("Liked songs");
@@ -591,7 +591,7 @@ fn page(app: &App, subject: Subject) -> Element<'_, Message> {
     let content_height = list_top() + shown as f32 * PITCH + page::MAIN_BOTTOM;
     let overflow = content_height > size.height;
 
-    // Largeur disponible pour la colonne de texte, pour borner les champs éditables (`max-width: 100%`).
+    // Available width for the text column, to bound the editable fields (`max-width: 100%`).
     let text_max = size.width
       - page::MAIN_LEFT
       - page::MAIN_RIGHT
@@ -689,7 +689,7 @@ fn page(app: &App, subject: Subject) -> Element<'_, Message> {
         ui(message),
       )
     };
-    // Bascule de l'aléatoire de cette liste, mémorisée pour elle seule. Bouton icône de l'encombrement de la corbeille.
+    // Shuffle toggle of this list, remembered for it alone. Icon button of the trash bin's footprint.
     let shuffle_on = app
       .pin_scope()
       .is_some_and(|scope| app.data.shuffle_on(&scope));
@@ -713,7 +713,7 @@ fn page(app: &App, subject: Subject) -> Element<'_, Message> {
         export(UiMessage::PlaylistExport(subject.id.clone())),
         delete_button(app, roles),
       ],
-      // Pas de bouton de suppression : les titres aimés ne se suppriment pas.
+      // No delete button: liked tracks are not deleted.
       Kind::Liked => row![
         sort,
         play(UiMessage::FavoritesPlay),
@@ -724,7 +724,7 @@ fn page(app: &App, subject: Subject) -> Element<'_, Message> {
     }
     .spacing(metrics::ACTIONS_GAP)
     .align_y(Vertical::Center);
-    // Les marges négatives de Riff sont reprises en retirant 4 px aux écarts autour des champs éditables.
+    // Riff's negative margins are reproduced by removing 4 px from the gaps around the editable fields.
     let gap = metrics::META_GAP - metrics::EDIT_PADDING_Y;
     let meta = column![
       indent(badge(app, roles)),
@@ -796,7 +796,7 @@ fn page(app: &App, subject: Subject) -> Element<'_, Message> {
       .push(space().height(metrics::SEARCH_MARGIN));
     body = body.push(if shown == 0 {
       match kind {
-        // `renderTracks` : le même message vide pour « aucun favori » et « aucun résultat » (`app.js:11436-11440`).
+        // `renderTracks`: the same empty message for "no favorite" and "no result" (`app.js:11436-11440`).
         Kind::Liked => hint(
           app,
           roles,
@@ -812,7 +812,7 @@ fn page(app: &App, subject: Subject) -> Element<'_, Message> {
     });
     let mut layers = stack![body].width(Fill);
     if app.ui.playlist_sort_open {
-      // Le menu s'ouvre sous le déclencheur : `top: calc(100% + 2px)`, sur sa largeur.
+      // The menu opens under the trigger: `top: calc(100% + 2px)`, on its width.
       let menu_x = metrics::HEADER_PADDING_X + metrics::COVER + metrics::HEADER_GAP;
       let menu_y = metrics::BACK_SIZE
         + metrics::BACK_MARGIN
@@ -846,7 +846,7 @@ fn page(app: &App, subject: Subject) -> Element<'_, Message> {
 mod tests {
   use super::*;
 
-  /// 07, 1920 x 1080 : le champ de recherche couvre 432 à 466 px, la première ligne commence vers 480 px, la page à 97 px.
+  /// 07, 1920 x 1080: the search field covers 432 to 466 px, the first row starts around 480 px, the page at 97 px.
   #[test]
   fn the_list_starts_under_the_search_box() {
     assert!((list_top() + 97.0 - 480.0).abs() < 3.0, "{}", list_top());

@@ -1,4 +1,4 @@
-//! Tâche réseau de l'invité : admission, réception de l'état, reconnexion.
+//! Guest network task: admission, state reception, reconnection.
 
 use super::protocol::{self, ClientMsg, DecodeError, HostMsg, MAX_FRAME, RateLimit, Refusal};
 use super::sync::{self, ClockSync};
@@ -13,7 +13,7 @@ use std::time::{Duration, Instant};
 use tokio::io::{AsyncWrite, AsyncWriteExt};
 use tokio::sync::mpsc;
 
-/// Délais et bornes de la tâche de l'invité ; les tests les raccourcissent.
+/// Delays and bounds of the guest task; tests shorten them.
 #[derive(Debug, Clone)]
 pub struct ClientConfig {
   pub handshake_timeout: Duration,
@@ -41,14 +41,14 @@ impl Default for ClientConfig {
 
 type Writer = Box<dyn AsyncWrite + Send + Unpin>;
 
-/// Connexion admise : écriture directe, lecture par une tâche qui rend les messages décodés.
+/// Admitted connection: direct write, read by a task that returns the decoded messages.
 struct Session {
   writer: Writer,
   frames: mpsc::UnboundedReceiver<HostMsg>,
   _reader: AbortOnDrop,
 }
 
-/// Réponse `welcome`, avec l'instant local de réception.
+/// `welcome` response, with the local reception instant.
 struct Welcome {
   you: u32,
   participants: Vec<protocol::Participant>,
@@ -92,7 +92,7 @@ async fn join(
   let Ok(lookup) = transport.classify(ticket) else {
     return EndCause::InvalidTicket;
   };
-  // Le point d'accès est lié avant la résolution : un code court se lit par son résolveur DNS et sa TLS.
+  // The access point is bound before resolution: a short code is read through its DNS resolver and its TLS.
   let dialer = match transport.dialer().await {
     Ok(dialer) => dialer,
     Err(err) => return EndCause::Transport(err.to_string()),
@@ -122,7 +122,7 @@ async fn join(
   cause
 }
 
-/// Cause de fin quand la saisie ne mène à aucun hôte.
+/// End cause when the input leads to no host.
 fn resolve_cause(err: TransportError) -> EndCause {
   match err {
     TransportError::InvalidTicket => EndCause::InvalidTicket,
@@ -134,7 +134,7 @@ fn resolve_cause(err: TransportError) -> EndCause {
 
 struct Guest {
   dialer: Dialer,
-  /// Saisie de l'invité : un code court se résout de nouveau après un échec de reconnexion.
+  /// Guest input: a short code is resolved again after a reconnection failure.
   lookup: Lookup,
   target: Target,
   name: String,
@@ -144,8 +144,8 @@ struct Guest {
   events: mpsc::UnboundedSender<JamEvent>,
 }
 
-/// Attend `fut` ; `None` si l'application demande l'arrêt (ou disparaît) entre-temps. Les autres
-/// commandes sont jetées : l'application les bloque déjà hors connexion.
+/// Waits for `fut`; `None` if the application asks to stop (or disappears) in the meantime. The other
+/// commands are dropped: the application already blocks them while offline.
 async fn interruptible<F: Future>(
   commands: &mut mpsc::UnboundedReceiver<JamOut>,
   fut: F,
@@ -172,7 +172,7 @@ async fn send(writer: &mut Writer, message: &ClientMsg, timeout: Duration) -> bo
   )
 }
 
-/// Lit les messages de l'hôte : débit, silence, version ; la fin du canal signale la perte du lien.
+/// Reads the host's messages: rate, silence, version; the end of the channel signals the loss of the link.
 async fn read_loop(
   mut reader: Box<dyn tokio::io::AsyncRead + Send + Unpin>,
   frames: mpsc::UnboundedSender<HostMsg>,
@@ -203,7 +203,7 @@ async fn read_loop(
       }
       Err(DecodeError::Version(version)) => {
         tracing::debug!(version, "jam: unsupported protocol version");
-        // Réponse à notre `hello` dans une autre version : `establish` en fait un refus de version.
+        // Reply to our `hello` in another version: `establish` turns it into a version refusal.
         if was_first {
           let _ = frames.send(HostMsg::Refused {
             reason: Refusal::Version,
@@ -228,7 +228,7 @@ impl Guest {
     millis_since(self.epoch, Instant::now())
   }
 
-  /// Connexion, `hello`, puis `welcome` ou `refused`.
+  /// Connection, `hello`, then `welcome` or `refused`.
   async fn establish(&mut self) -> Result<(Session, Welcome), Failure> {
     let link = self
       .dialer
@@ -291,7 +291,7 @@ impl Guest {
     )
   }
 
-  /// Première connexion, puis sessions successives tant que la reconnexion réussit.
+  /// First connection, then successive sessions as long as reconnection succeeds.
   async fn session(&mut self, commands: &mut mpsc::UnboundedReceiver<JamOut>) -> EndCause {
     let first = match interruptible(commands, self.establish()).await {
       None => return EndCause::Stopped,
@@ -321,9 +321,9 @@ impl Guest {
     }
   }
 
-  /// Trois essais espacés par `reconnect_delays` ; `Err` porte la cause de fin. Un code qui ne se résout plus ne
-  /// condamne pas la cible déjà connue (code changé ou enterré par un tiers, hôte toujours là) : elle est tentée
-  /// quand même, et `CodeNotFound` n'est rendu que si tout échoue après une dernière lecture sans paquet.
+  /// Three attempts spaced by `reconnect_delays`; `Err` carries the end cause. A code that no longer resolves does not
+  /// condemn the target already known (code changed or buried by a third party, host still there): it is tried
+  /// anyway, and `CodeNotFound` is returned only if everything fails after a last read without packet.
   async fn reconnect(
     &mut self,
     commands: &mut mpsc::UnboundedReceiver<JamOut>,
@@ -338,7 +338,7 @@ impl Guest {
       {
         return Err(EndCause::Stopped);
       }
-      // Un essai a déjà échoué : l'hôte a peut-être changé d'adresse ou de code, ou le jam est fini.
+      // An attempt already failed: the host may have changed address or code, or the jam is over.
       if index > 0 {
         match interruptible(commands, self.dialer.resolve(&self.lookup)).await {
           None => return Err(EndCause::Stopped),

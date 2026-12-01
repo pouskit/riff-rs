@@ -1,6 +1,6 @@
 //! `riff_core::services::playlist::playlist_import`, chemin Deezer (fixture `playlist/3155776842`).
 //!
-//! Les chemins YouTube et SoundCloud passent par `yt-dlp` (processus externe) : non testés ici.
+//! The YouTube and SoundCloud paths go through `yt-dlp` (external process): not tested here.
 
 use crate::common::{core_http_500, core_offline, core_recorded, json_of, misses, query};
 use riff_core::services::playlist::playlist_import;
@@ -44,7 +44,7 @@ async fn deezer_playlist_http_500_is_a_502() {
     json_of(playlist_import(&core, deezer("https://www.deezer.com/playlist/2")).await);
   assert_eq!(status, 502);
   assert_eq!(out["success"], false);
-  assert!(misses().is_empty(), "le 500 écrit à la main a été rejoué");
+  assert!(misses().is_empty(), "the handwritten 500 was replayed");
 }
 
 #[tokio::test]
@@ -63,7 +63,7 @@ async fn unsupported_links_are_a_400() {
   assert!(misses().is_empty());
 }
 
-/// Comme l'original (`server.js`, motif `^/playlist/(\d+)`), un lien avec préfixe de langue est refusé.
+/// Like the original (`server.js`, pattern `^/playlist/(\d+)`), a link with a language prefix is refused.
 #[tokio::test]
 async fn deezer_link_with_a_locale_prefix_is_unsupported_like_the_original() {
   let core = core_offline();

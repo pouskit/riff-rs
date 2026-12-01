@@ -1,20 +1,20 @@
-//! Calcul des visualiseurs de `startVisualizers`, sans dessin : hauteurs des barres, forme de la pochette.
+//! Visualizer computation of `startVisualizers`, without drawing: bar heights, cover shape.
 
 use crate::theme::tokens::halo;
 use crate::visuals::shapes;
 use std::f32::consts::{PI, TAU};
 
-/// Octets de fréquence lus à chaque image : `frequencyBinCount` pour une FFT de 128.
+/// Frequency bytes read at each frame: `frequencyBinCount` for a 128 FFT.
 pub const FREQ_BINS: usize = 64;
 
-/// Barre de fond : moitié des barres (la seconde est son miroir) et hauteur du canvas.
+/// Background bar: half of the bars (the second is its mirror) and canvas height.
 pub const BAR_HALF: usize = 26;
 pub const BAR_HEIGHT: f32 = 36.0;
 const BAR_MIN: f32 = 3.0;
-/// Vue plein écran : nombre de barres et hauteur minimale.
+/// Full-screen view: number of bars and minimum height.
 pub const TVK_BARS: usize = 28;
 pub const TVK_MIN: f32 = 4.0;
-/// Petit visualiseur de la barre de lecture.
+/// Small playbar visualizer.
 pub const MINI_BARS: usize = 12;
 pub const MINI_HEIGHT: f32 = 24.0;
 const REST_FACTOR: f32 = 0.15;
@@ -37,7 +37,7 @@ const fn rate_target(playing: bool) -> f32 {
   if playing { 1.0 } else { 0.25 }
 }
 
-/// `vizSettings` : lissage et sensibilité en pourcentage, bornés.
+/// `vizSettings`: smoothing and sensitivity in percent, clamped.
 #[must_use]
 pub fn viz_settings(smooth: u32, sens: u32) -> (f32, f32) {
   (
@@ -46,7 +46,7 @@ pub fn viz_settings(smooth: u32, sens: u32) -> (f32, f32) {
   )
 }
 
-/// Barre de fond : `barBgSmoothedHeights`.
+/// Background bar: `barBgSmoothedHeights`.
 #[derive(Debug, Clone, PartialEq)]
 pub struct BarBackground {
   pub heights: [f32; BAR_HALF],
@@ -63,7 +63,7 @@ impl Default for BarBackground {
 }
 
 impl BarBackground {
-  /// Une image en lecture.
+  /// A frame during playback.
   pub fn update(&mut self, freq: &[u8], smooth: f32, sens: f32) {
     let usable = BAR_HEIGHT - 6.0;
     for (index, height) in self.heights.iter_mut().enumerate() {
@@ -76,12 +76,12 @@ impl BarBackground {
     self.active = true;
   }
 
-  /// Une image sans lecture : les barres retombent. `active` passe à faux une fois au repos.
+  /// A frame without playback: the bars fall back. `active` goes false once at rest.
   pub fn decay(&mut self) {
     self.active = decay_towards(&mut self.heights, BAR_MIN);
   }
 
-  /// Hauteurs symétriques, de gauche à droite.
+  /// Symmetric heights, from left to right.
   #[must_use]
   pub fn symmetric(&self) -> [f32; BAR_HALF * 2] {
     let mut symmetric = [0.0; BAR_HALF * 2];
@@ -93,7 +93,7 @@ impl BarBackground {
   }
 }
 
-/// Barres de la vue plein écran : `vizPrev` et `tvkSmoothedHeights`.
+/// Full-screen view bars: `vizPrev` and `tvkSmoothedHeights`.
 #[derive(Debug, Clone, PartialEq)]
 pub struct TvkBars {
   previous: [f32; FREQ_BINS],
@@ -112,7 +112,7 @@ impl Default for TvkBars {
 }
 
 impl TvkBars {
-  /// Une image en lecture, pour une zone de hauteur donnée.
+  /// A frame during playback, for a given height area.
   pub fn update(&mut self, freq: &[u8], smooth: f32, sens: f32, height: f32) {
     for (index, previous) in self.previous.iter_mut().enumerate() {
       *previous = *previous * smooth + (bin(freq, index) * sens).min(255.0) * (1.0 - smooth);
@@ -126,19 +126,19 @@ impl TvkBars {
     self.active = true;
   }
 
-  /// Une image sans lecture.
+  /// A frame without playback.
   pub fn decay(&mut self) {
     self.active = decay_towards(&mut self.heights, TVK_MIN);
   }
 }
 
-/// Hauteurs du petit visualiseur : une valeur sur deux, 2 pixels au moins.
+/// Small visualizer heights: one value out of two, 2 pixels at least.
 #[must_use]
 pub fn mini_bars(freq: &[u8]) -> [f32; MINI_BARS] {
   std::array::from_fn(|index| (bin(freq, index * 2) / 255.0 * (MINI_HEIGHT - 4.0)).max(2.0))
 }
 
-/// Barres d'une ligne de blanc : `h0` à `h3`.
+/// Bars of a white line: `h0` to `h3`.
 #[must_use]
 pub fn gap_bars(freq: &[u8], playing: bool, min: f32, max: f32) -> [f32; 4] {
   if !playing {
@@ -151,7 +151,7 @@ pub fn gap_bars(freq: &[u8], playing: bool, min: f32, max: f32) -> [f32; 4] {
   })
 }
 
-/// Liquide de `drawConnectedLiquidWave` : ressorts et phase.
+/// Liquid of `drawConnectedLiquidWave`: springs and phase.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct LiquidWave {
   nodes: Vec<f32>,
@@ -159,7 +159,7 @@ pub struct LiquidWave {
 }
 
 impl LiquidWave {
-  /// Une image : points du contour, du bord gauche au bord droit, en pixels.
+  /// A frame: contour points, from the left edge to the right edge, in pixels.
   pub fn points(&mut self, heights: &[f32], width: f32, height: f32) -> Vec<(f32, f32)> {
     const COUNT: usize = 34;
     if heights.is_empty() || width <= 0.0 || height <= 0.0 {
@@ -182,7 +182,7 @@ impl LiquidWave {
       let fraction = mapped - low as f32;
       let raw = heights[low] * (1.0 - fraction) + heights[high] * fraction;
       let boosted = ((raw - 1.8).max(0.0) / reference).min(1.0).powf(0.62) * height * 1.18;
-      // En f32, sin(PI) est négatif et sa puissance vaudrait NaN.
+      // In f32, sin(PI) is negative and its power would be NaN.
       let envelope = (x * PI).sin().max(0.0).powf(0.58);
       let rank = index as f32;
       let harmonic = if boosted > 0.6 {
@@ -211,23 +211,23 @@ impl LiquidWave {
   }
 }
 
-/// État de la pochette en forme : `m3c` (`app.js:286`). Le tirage de la forme suivante est décidé par l'appelant.
+/// Shaped cover state: `m3c` (`app.js:286`). The draw of the next shape is decided by the caller.
 #[derive(Debug, Clone, PartialEq)]
 pub struct CoverShape {
   pub from: usize,
   pub to: usize,
-  /// Temps écoulé depuis le début de la période de la forme (`now - m3c.start`), en ms.
+  /// Time elapsed since the start of the shape's period (`now - m3c.start`), in ms.
   pub morph_ms: f64,
   pub rotation: f32,
   pub rotation_rate: f32,
   pub phase: f32,
-  /// `m3c.isHovered` : la souris est sur la pochette.
+  /// `m3c.isHovered`: the mouse is on the cover.
   pub hovered: bool,
-  /// `m3c.hoverProgress`, de 0 à 1.
+  /// `m3c.hoverProgress`, from 0 to 1.
   pub hover_progress: f32,
-  /// La boucle de Riff a demandé une image de plus (`m3c.raf`).
+  /// Riff's loop requested one more frame (`m3c.raf`).
   running: bool,
-  /// Temps écoulé depuis la dernière image de la boucle, accumulé tant qu'elle était arrêtée (`now - m3c.last`).
+  /// Time elapsed since the last frame of the loop, accumulated while it was stopped (`now - m3c.last`).
   idle_ms: f64,
   history: Vec<usize>,
   seed: u32,
@@ -252,23 +252,23 @@ impl Default for CoverShape {
   }
 }
 
-/// Approche exponentielle de `value` vers `target` : `valeur += (cible - valeur) * facteur` par image de 1000/240 ms
-/// (`halo::FRAME_MS`), soit `reste = (1 - facteur)^(dt / FRAME_MS)` pour une durée `dt` quelconque.
+/// Exponential approach of `value` toward `target`: `value += (target - value) * factor` per frame of 1000/240 ms
+/// (`halo::FRAME_MS`), i.e. `rest = (1 - factor)^(dt / FRAME_MS)` for any duration `dt`.
 fn approach(value: f32, target: f32, factor: f32, dt_ms: f64) -> f32 {
   target + (value - target) * (1.0 - factor).powf((dt_ms / halo::FRAME_MS) as f32)
 }
 
 impl CoverShape {
-  /// Une image de `m3cLoop` (`app.js:16953`), `delta_ms` après la précédente image de l'application. Tant que la boucle de Riff est
-  /// arrêtée (pause, sans survol, vitesse stabilisée), l'état est figé : le temps écoulé est gardé pour la reprise, où le pas de
-  /// rotation et de phase est borné à 64 ms et où la forme calcule sur `now - start`.
+  /// One frame of `m3cLoop` (`app.js:16953`), `delta_ms` after the previous frame of the application. While Riff's loop is
+  /// stopped (pause, no hover, speed stabilized), the state is frozen: the elapsed time is kept for the resume, where the rotation
+  /// and phase step is capped at 64 ms and where the shape computes on `now - start`.
   pub fn advance(&mut self, delta_ms: f64, playing: bool) {
     let delta_ms = delta_ms.max(0.0);
     if !playing && !self.is_settling(playing) {
       self.idle_ms += delta_ms;
       return;
     }
-    // Première image après un arrêt : une seule étape d'approche, comme la première image de Riff après `m3cStart`.
+    // First frame after a stop: a single approach step, like Riff's first frame after `m3cStart`.
     let approach_ms = if self.running {
       delta_ms
     } else {
@@ -309,7 +309,7 @@ impl CoverShape {
     self.running = self.hovered || hover_moving || rate_moving;
   }
 
-  /// `chooseNextShape` : jamais l'une des deux dernières formes.
+  /// `chooseNextShape`: never one of the last two shapes.
   fn next_shape(&mut self, current: usize) -> usize {
     if self.history.last() != Some(&current) {
       self.history.push(current);
@@ -329,7 +329,7 @@ impl CoverShape {
     chosen
   }
 
-  /// Rayon interpolé pour un indice d'échantillon.
+  /// Interpolated radius for a sample index.
   #[must_use]
   pub fn radius(&self, profiles: &[Vec<f32>], sample: usize) -> f32 {
     let (from, to) = (profiles[self.from][sample], profiles[self.to][sample]);
@@ -337,8 +337,8 @@ impl CoverShape {
       + (to - from) * shapes::ease_in_out_cubic(((self.morph_ms / halo::MORPH_MS).min(1.0)) as f32)
   }
 
-  /// `true` tant que la boucle de Riff demande une image hors lecture : survol, approche du survol ou de la vitesse en cours, ou
-  /// image d'arrêt (valeurs collées à leur cible) encore due. En lecture, la boucle tourne toujours (l'appelant le sait).
+  /// `true` while Riff's loop requests a frame outside playback: hover, approach of the hover or of the current speed, or
+  /// stop frame (values stuck to their target) still due. During playback, the loop always runs (the caller knows it).
   #[must_use]
   pub fn is_settling(&self, playing: bool) -> bool {
     self.running
@@ -389,7 +389,7 @@ mod tests {
     strong.update(&freq, 0.0, 3.0);
     assert!(
       close(strong.heights[0], 33.0),
-      "le signal est borné à 1 : {}",
+      "signal is capped at 1: {}",
       strong.heights[0]
     );
   }
@@ -507,7 +507,7 @@ mod tests {
     }
     assert_ne!(
       shape.to, shape.from,
-      "la forme suivante est choisie après le maintien"
+      "the next shape is chosen after the hold"
     );
   }
 
@@ -554,7 +554,7 @@ mod tests {
       std::f32::consts::TAU / 14_000.0 * 16.0
     ));
     assert!(close(shape.phase, 0.0075 * 16.0));
-    // Une image de la boucle est due (`running`) : l'écart depuis la précédente (500 ms) est borné à 64 ms.
+    // A loop frame is due (`running`): the gap since the previous one (500 ms) is capped at 64 ms.
     let mut paused = CoverShape {
       rotation_rate: 0.25,
       running: true,
@@ -566,12 +566,12 @@ mod tests {
         paused.rotation,
         std::f32::consts::TAU / 14_000.0 * 0.25 * 64.0
       ),
-      "le pas est borné à 64 ms"
+      "the step is capped at 64 ms"
     );
     assert_eq!(paused.phase, 0.0);
   }
 
-  /// `m3cLoop` de Riff (`app.js:16953-16986`) recopié image par image, sans la forme.
+  /// Riff's `m3cLoop` (`app.js:16953-16986`) copied frame by frame, without the shape.
   #[derive(Default)]
   struct Loop {
     hover: f32,
@@ -623,7 +623,7 @@ mod tests {
         reference.hovered = false;
       }
       let playing = frame < 200;
-      // Après la pause, la boucle de Riff s'arrête : la référence n'a plus d'image.
+      // After the pause, Riff's loop stops: the reference has no frame anymore.
       if !playing && !shape.is_settling(playing) {
         break;
       }
@@ -631,12 +631,9 @@ mod tests {
       reference.frame(playing, FRAME as f32);
       assert!(
         close(shape.hover_progress, reference.hover),
-        "survol {frame}"
+        "hover {frame}"
       );
-      assert!(
-        close(shape.rotation_rate, reference.rate),
-        "vitesse {frame}"
-      );
+      assert!(close(shape.rotation_rate, reference.rate), "speed {frame}");
       assert!(
         close(shape.rotation, reference.rotation),
         "rotation {frame}"
@@ -647,7 +644,7 @@ mod tests {
 
   #[test]
   fn the_approach_is_exponential_in_time() {
-    // Deux demi-pas valent un pas : `reste = (1 - facteur)^(dt / 1000/240 ms)`.
+    // Two half steps make one step: `rest = (1 - factor)^(dt / 1000/240 ms)`.
     let whole = approach(0.0, 1.0, 0.2, FRAME);
     let halves = approach(approach(0.0, 1.0, 0.2, FRAME / 2.0), 1.0, 0.2, FRAME / 2.0);
     assert!(close(whole, 0.2) && close(halves, 0.2));
@@ -668,10 +665,7 @@ mod tests {
     for _ in 0..200 {
       shape.advance(FRAME, false);
     }
-    assert!(
-      shape.hovered && shape.is_settling(false),
-      "tant que survolée"
-    );
+    assert!(shape.hovered && shape.is_settling(false), "while hovered");
     assert_eq!(shape.hover_progress, 1.0);
     shape.hovered = false;
     let mut frames = 0;
@@ -695,15 +689,15 @@ mod tests {
       phase: 3.0,
       ..CoverShape::default()
     };
-    // Pause stabilisée : les images des autres calques ne changent rien, le temps est gardé.
+    // Stabilized pause: the frames of the other layers change nothing, the time is kept.
     for _ in 0..100 {
       shape.advance(16.0, false);
     }
     assert!(!shape.is_settling(false));
     assert_eq!((shape.from, shape.to, shape.morph_ms), (2, 5, 500.0));
     assert_eq!((shape.rotation, shape.phase), (1.0, 3.0));
-    // Reprise après 1600 ms : pas borné à 64 ms pour la rotation et la phase, une seule période écoulée pour la forme
-    // (`now - start` = 500 + 1600 >= 2000), qui repart à 0.
+    // Resume after 1600 ms: step not capped at 64 ms for the rotation and phase, a single period elapsed for the shape
+    // (`now - start` = 500 + 1600 >= 2000), which restarts at 0.
     shape.advance(16.0, true);
     assert!(close(
       shape.rotation,

@@ -1,4 +1,4 @@
-//! Liste virtualisée : un seul `scrollable`, des espaces autour des lignes visibles.
+//! Virtualized list: a single `scrollable`, spacers around the visible rows.
 
 use iced::widget::scrollable::Viewport;
 use iced::widget::{keyed_column, scrollable, space};
@@ -7,7 +7,7 @@ use std::ops::Range;
 
 const OVERSCAN: usize = 4;
 
-/// Position de défilement d'une liste à lignes de hauteur fixe.
+/// Scroll position of a list with fixed-height rows.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct VirtualList {
   pub row_height: f32,
@@ -25,7 +25,7 @@ impl VirtualList {
     }
   }
 
-  /// Lignes à construire pour une liste de `len` lignes, marge comprise.
+  /// Rows to build for a list of `len` rows, margin included.
   #[must_use]
   pub fn visible(&self, len: usize) -> Range<usize> {
     let first = ((self.offset / self.row_height) as usize).saturating_sub(OVERSCAN);
@@ -33,14 +33,14 @@ impl VirtualList {
     first.min(len)..first.saturating_add(count).min(len)
   }
 
-  /// Retient le défilement signalé par le `scrollable`.
+  /// Keeps the scrolling reported by the `scrollable`.
   pub fn scrolled(&mut self, offset: f32, viewport_height: f32) {
     self.offset = offset;
     self.viewport_height = viewport_height;
   }
 
-  /// Lignes visibles entre deux espaces qui gardent la hauteur totale, sans `scrollable` : pour une liste
-  /// posée dans une page qui défile d'un bloc.
+  /// Visible rows between two spacers that keep the total height, without `scrollable`: for a list
+  /// placed in a page that scrolls as one block.
   pub fn window<'a, Message: Clone + 'a>(
     &self,
     len: usize,
@@ -62,7 +62,7 @@ impl VirtualList {
     .into()
   }
 
-  /// Vue de la liste : `row` construit une ligne visible.
+  /// List view: `row` builds a visible row.
   pub fn view<'a, Message: Clone + 'a>(
     &self,
     id: &'static str,

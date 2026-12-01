@@ -1,6 +1,6 @@
-//! Portage de `src/main/discord.js` : Rich Presence Discord sur l'IPC local (tube nommé `discord-ipc-N`).
-//! Client écrit à la main plutôt qu'avec la crate `discord-rich-presence` : celle-ci lit en bloquant sans délai
-//! possible (le thread restait coincé quand Discord ne répondait pas au handshake) et ignore les réponses.
+//! Port of `src/main/discord.js`: Discord Rich Presence over the local IPC (named pipe `discord-ipc-N`).
+//! Client written by hand rather than with the `discord-rich-presence` crate: that one does blocking reads without a possible timeout
+//! (the thread got stuck when Discord did not answer the handshake) and ignores the responses.
 
 use futures_util::FutureExt;
 use futures_util::future::BoxFuture;
@@ -13,11 +13,11 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::sync::mpsc;
 use tokio::time::{Instant, sleep_until, timeout};
 
-/// Identifiant public de l'application Discord de Riff (surchargeable par `RIFF_DISCORD_CLIENT_ID`).
+/// Public identifier of the Riff Discord application (overridable with `RIFF_DISCORD_CLIENT_ID`).
 const CLIENT_ID: &str = "1520100510877749358";
 const RECONNECT_DELAY: Duration = Duration::from_secs(15);
 const RESTART_DELAY: Duration = Duration::from_millis(600);
-/// Discord met un instant à libérer le tube après une fermeture (`isDestroying` de l'original : 500 ms).
+/// Discord takes a moment to release the pipe after a close (`isDestroying` in the original: 500 ms).
 const SETTLE_DELAY: Duration = Duration::from_millis(500);
 const IO_TIMEOUT: Duration = Duration::from_secs(5);
 const MAX_FRAME: usize = 1 << 20;
@@ -42,14 +42,14 @@ enum Msg {
 }
 
 impl Msg {
-  /// `Update` ou `Clear` : seul le dernier d'une suite compte.
+  /// `Update` or `Clear`: only the last of a run counts.
   fn is_activity(&self) -> bool {
     matches!(self, Self::Update(_) | Self::Clear)
   }
 }
 
-/// `first` puis les messages déjà en file, dans l'ordre. Une suite d'`Update`/`Clear` se réduit au dernier :
-/// Discord limite le débit de `SET_ACTIVITY` et seul l'état final compte. `SetEnabled` et `Reconnect` restent à leur place.
+/// `first` then the messages already queued, in order. A run of `Update`/`Clear` reduces to the last one:
+/// Discord rate-limits `SET_ACTIVITY` and only the final state matters. `SetEnabled` and `Reconnect` keep their place.
 fn coalesce(first: Msg, rx: &mut mpsc::UnboundedReceiver<Msg>) -> Vec<Msg> {
   let mut batch = vec![first];
   while let Ok(next) = rx.try_recv() {
@@ -69,8 +69,8 @@ struct Handle {
 
 static HANDLE: OnceLock<Handle> = OnceLock::new();
 
-/// Démarre la tâche et tente la première connexion (équivalent de `initRPC()` dans `createWindow`).
-/// Démarre le client. `spawn` exécute la tâche de fond sur le runtime de l'application.
+/// Starts the task and attempts the first connection (equivalent of `initRPC()` in `createWindow`).
+/// Starts the client. `spawn` runs the background task on the application runtime.
 pub fn init(spawn: impl FnOnce(BoxFuture<'static, ()>)) {
   HANDLE.get_or_init(|| {
     let (tx, rx) = mpsc::unbounded_channel();
@@ -145,7 +145,7 @@ async fn open_pipe() -> Option<Conn> {
   None
 }
 
-/// Non testé hors Windows.
+/// Not tested outside Windows.
 #[cfg(not(windows))]
 async fn open_pipe() -> Option<Conn> {
   let base = std::env::var("XDG_RUNTIME_DIR").unwrap_or_else(|_| "/tmp".to_string());
@@ -187,7 +187,7 @@ async fn read_frame(c: &mut Conn) -> io::Result<(u32, Value)> {
   .map_err(|_| io::Error::from(io::ErrorKind::TimedOut))?
 }
 
-/// Prochaine réponse en répondant aux PING. `None` si Discord ferme ou si l'E/S échoue.
+/// Next response, answering PINGs. `None` if Discord closes or if I/O fails.
 async fn read_reply(c: &mut Conn) -> Option<Value> {
   loop {
     let (op, data) = read_frame(c).await.ok()?;
@@ -199,7 +199,7 @@ async fn read_reply(c: &mut Conn) -> Option<Value> {
   }
 }
 
-/// Traite les trames reçues hors requête (complète une trame coupée). `false` si la connexion est à fermer.
+/// Handles frames received outside a request (completes a split frame). `false` if the connection must be closed.
 async fn handle_idle_bytes(c: &mut Conn, mut data: Vec<u8>) -> bool {
   while !data.is_empty() {
     let Ok(missing) = missing_for_header(&data, c).await else {
@@ -235,7 +235,7 @@ async fn handle_idle_bytes(c: &mut Conn, mut data: Vec<u8>) -> bool {
   true
 }
 
-/// Octets manquants pour avoir un en-tête de 8 octets complet.
+/// Bytes missing to have a complete 8-byte header.
 async fn missing_for_header(data: &[u8], c: &mut Conn) -> io::Result<Vec<u8>> {
   if data.len() >= 8 {
     return Ok(Vec::new());
@@ -247,7 +247,7 @@ async fn missing_for_header(data: &[u8], c: &mut Conn) -> io::Result<Vec<u8>> {
   Ok(rest)
 }
 
-/// Ouvre le tube, fait le handshake et attend `READY`.
+/// Opens the pipe, does the handshake and waits for `READY`.
 async fn handshake(client_id: &str) -> Option<(Conn, String)> {
   let mut c = open_pipe().await?;
   let hello = json!({ "v": 1, "client_id": client_id });
@@ -264,7 +264,7 @@ async fn handshake(client_id: &str) -> Option<(Conn, String)> {
   Some((c, name))
 }
 
-/// `SET_ACTIVITY` (activité `null` = effacement). `None` si la connexion est perdue, `Some(accepté)` sinon.
+/// `SET_ACTIVITY` (activity `null` = clear). `None` if the connection is lost, `Some(accepted)` otherwise.
 async fn set_activity(c: &mut Conn, activity: Value) -> Option<bool> {
   let nonce = SystemTime::now()
     .duration_since(UNIX_EPOCH)
@@ -280,21 +280,21 @@ async fn set_activity(c: &mut Conn, activity: Value) -> Option<bool> {
   Some(reply.get("evt").and_then(Value::as_str) != Some("ERROR"))
 }
 
-/// Envoie l'activité avec `status_display_type`, puis sans si Discord la refuse. `false` si la connexion est perdue.
+/// Sends the activity with `status_display_type`, then without it if Discord refuses it. `false` if the connection is lost.
 async fn push_track(c: &mut Conn, info: &Value) -> bool {
   let p = Params::from(info);
   match set_activity(c, p.activity(true)).await {
     None => false,
     Some(true) => true,
     Some(false) if p.display_type.is_none() => {
-      tracing::warn!("[Discord RPC] SET_ACTIVITY refusé par Discord");
+      tracing::warn!("[Discord RPC] SET_ACTIVITY rejected by Discord");
       true
     }
     Some(false) => match set_activity(c, p.activity(false)).await {
       None => false,
       Some(true) => true,
       Some(false) => {
-        tracing::warn!("[Discord RPC] SET_ACTIVITY refusé par Discord");
+        tracing::warn!("[Discord RPC] SET_ACTIVITY rejected by Discord");
         true
       }
     },
@@ -381,12 +381,12 @@ impl Worker {
     }
   }
 
-  /// Données ou fermeture reçues hors requête : PING, fermeture (événement `disconnected` de l'original).
+  /// Data or close received outside a request: PING, close (`disconnected` event of the original).
   async fn on_incoming(&mut self) {
     let Some(c) = self.conn.as_mut() else {
       return;
     };
-    // `readable()` peut se réveiller à tort : `try_read` tranche (WouldBlock = fausse alerte).
+    // `readable()` can wake up wrongly: `try_read` settles it (WouldBlock = false alarm).
     let mut buf = [0u8; 4096];
     let alive = match c.try_read(&mut buf) {
       Err(e) if e.kind() == io::ErrorKind::WouldBlock => true,
@@ -420,7 +420,7 @@ impl Worker {
     }
   }
 
-  /// Équivalent de l'événement `disconnected` / d'un échec de login : nouvel essai dans 15 s.
+  /// Equivalent of the `disconnected` event / of a login failure: retry in 15 s.
   fn connection_lost(&mut self) {
     self.conn = None;
     self.connected.store(false, Ordering::SeqCst);
@@ -429,7 +429,7 @@ impl Worker {
     }
   }
 
-  /// Fermeture propre (trame `CLOSE`) : sans elle Discord ne répond plus au handshake suivant.
+  /// Clean close (`CLOSE` frame): without it Discord stops answering the next handshake.
   async fn destroy_conn(&mut self) {
     self.retry_at = None;
     if let Some(mut c) = self.conn.take() {
@@ -458,23 +458,23 @@ impl Worker {
   }
 }
 
-/// Ligne de statut du profil compact (`statusDisplay`).
+/// Status line of the compact profile (`statusDisplay`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Status {
-  /// « Listening to Riff », `state` = `by <artiste>`.
+  /// "Listening to Riff", `state` = `by <artist>`.
   Riff,
   Artist,
   Track,
-  /// `details` = `<titre> - <artiste>`.
+  /// `details` = `<track> - <artist>`.
   TrackArtist,
 }
 
-/// Minutage affiché (`timeDisplay`).
+/// Displayed timing (`timeDisplay`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Time {
-  /// Début et fin : barre de progression.
+  /// Start and end: progress bar.
   Progress,
-  /// Début seul : temps écoulé.
+  /// Start only: elapsed time.
   Elapsed,
   Hidden,
 }
@@ -483,14 +483,14 @@ struct Params {
   details: String,
   state: String,
   thumbnail: String,
-  /// Texte au survol de la pochette : l'album.
+  /// Text on hover over the cover: the album.
   large_text: Option<String>,
   url: Option<String>,
-  /// Dépôt de Riff : second bouton, `https` seulement.
+  /// Riff repository: second button, `https` only.
   repo_url: Option<String>,
   start: i64,
   duration: i64,
-  /// `status_display_type` : 1 = `state`, 2 = `details` ; `None` = nom de l'application.
+  /// `status_display_type`: 1 = `state`, 2 = `details`; `None` = application name.
   display_type: Option<u8>,
   time: Time,
   paused: bool,
@@ -581,7 +581,7 @@ impl Params {
     }
   }
 
-  /// Objet `activity` du protocole (type 2 = « Listening »). En pause, aucun minutage.
+  /// `activity` object of the protocol (type 2 = "Listening"). When paused, no timing.
   fn activity(&self, with_display: bool) -> Value {
     let mut a = json!({
       "type": 2,
@@ -624,7 +624,7 @@ impl Params {
   }
 }
 
-/// `substring(0, 128).padEnd(2, ' ')` : Discord refuse les champs de moins de 2 caractères.
+/// `substring(0, 128).padEnd(2, ' ')`: Discord rejects fields shorter than 2 characters.
 fn clean(s: &str) -> String {
   let mut out: String = s.chars().take(128).collect();
   while out.chars().count() < 2 {
@@ -654,7 +654,7 @@ mod tests {
     assert_eq!(p.url.as_deref(), Some("https://x"));
     assert_eq!((p.start, p.duration), (1000, 215));
     assert_eq!(p.state, "Unknown Artist");
-    assert_eq!(p.display_type, Some(1), "sans mode : l'artiste");
+    assert_eq!(p.display_type, Some(1), "no mode: the artist");
   }
 
   #[test]
@@ -686,7 +686,7 @@ mod tests {
     assert_eq!(
       local["buttons"],
       json!([{ "label": "Riff", "url": "https://github.com/o/r" }]),
-      "sans adresse : Riff seul"
+      "no address: Riff only"
     );
     assert!(activity_of(json!({})).get("buttons").is_none());
   }
@@ -764,7 +764,7 @@ mod tests {
       activity_of(json!({ "timeDisplay": "progress", "startTimestamp": 50, "duration": 100 }));
     assert_eq!(a["timestamps"], json!({ "start": 50, "end": 150 }));
     let live = activity_of(json!({ "timeDisplay": "progress", "startTimestamp": 50 }));
-    assert_eq!(live["timestamps"], json!({ "start": 50 }), "sans durée");
+    assert_eq!(live["timestamps"], json!({ "start": 50 }), "no duration");
   }
 
   #[test]
@@ -782,13 +782,13 @@ mod tests {
   #[test]
   fn a_paused_track_has_no_timestamps_and_a_suffixed_state() {
     let a = activity_of(json!({
-      "statusDisplay": "riff", "paused": true, "pausedLabel": "En pause",
+      "statusDisplay": "riff", "paused": true, "pausedLabel": "On hold",
       "startTimestamp": 50, "duration": 100
     }));
     assert!(a.get("timestamps").is_none());
-    assert_eq!(a["state"], "by Art · En pause");
+    assert_eq!(a["state"], "by Art · On hold");
     let a = activity_of(json!({ "paused": true }));
-    assert_eq!(a["state"], "Art · Paused", "libellé de repli");
+    assert_eq!(a["state"], "Art · Paused", "fallback label");
   }
 
   #[test]
@@ -801,7 +801,7 @@ mod tests {
     let a = activity_of(json!({ "thumbnail": "https://i/x.jpg", "album": " " }));
     assert_eq!(a["assets"], json!({ "large_image": "https://i/x.jpg" }));
     let a = activity_of(json!({ "thumbnail": "", "album": "Alb" }));
-    assert!(a.get("assets").is_none(), "pochette coupée : aucun asset");
+    assert!(a.get("assets").is_none(), "cover cut: no asset");
   }
 
   fn queue(messages: Vec<Msg>) -> mpsc::UnboundedReceiver<Msg> {
@@ -839,7 +839,7 @@ mod tests {
     assert_eq!(coalesce(Msg::Clear, &mut empty), [Msg::Clear]);
   }
 
-  /// Nécessite un Discord ouvert ; modifie brièvement la présence de l'utilisateur.
+  /// Needs an open Discord; briefly changes the user presence.
   #[tokio::test]
   #[ignore]
   async fn live_presence() {
@@ -854,11 +854,11 @@ mod tests {
     println!("clear={:?}", set_activity(&mut c, Value::Null).await);
   }
 
-  /// Nécessite un Discord ouvert ; teste la tâche (connexion, désactivation, réactivation, reconnexion).
+  /// Needs an open Discord; tests the task (connection, disabling, re-enabling, reconnection).
   #[tokio::test]
   #[ignore]
   async fn live_worker() {
-    // Discord ignore les handshakes pendant ~30 s après plusieurs connexions rapprochées.
+    // Discord ignores handshakes for ~30 s after several connections in quick succession.
     async fn wait_for(expected: bool) -> bool {
       for _ in 0..120 {
         if get_connected() == expected {
@@ -871,22 +871,22 @@ mod tests {
     init(|task| {
       tokio::spawn(task);
     });
-    assert!(wait_for(true).await, "connecté au démarrage");
+    assert!(wait_for(true).await, "connected at startup");
     update(json!({ "title": "riff-rs test", "artist": "test", "duration": 200 }));
     tokio::time::sleep(Duration::from_millis(1500)).await;
     set_enabled(false);
     assert!(
       wait_for(false).await && !get_enabled(),
-      "déconnecté une fois désactivé"
+      "disconnected once disabled"
     );
     set_enabled(true);
     assert!(
       wait_for(true).await && get_enabled(),
-      "reconnecté une fois réactivé"
+      "reconnected once re-enabled"
     );
     reconnect();
     tokio::time::sleep(Duration::from_millis(200)).await;
-    assert!(wait_for(true).await, "reconnecté après reconnect()");
+    assert!(wait_for(true).await, "reconnected after reconnect()");
     clear();
     tokio::time::sleep(Duration::from_millis(1500)).await;
   }

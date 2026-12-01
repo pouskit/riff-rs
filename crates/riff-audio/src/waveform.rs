@@ -1,4 +1,4 @@
-//! Décodage complet d'un fichier et onde affichée par la découpe. À appeler hors du fil d'interface.
+//! Full file decoding and the waveform shown for the trim. Call off the UI thread.
 
 use crate::AudioError;
 use crate::decode::Decoder;
@@ -6,7 +6,7 @@ use crate::source::Source;
 
 const CHANNELS: usize = 2;
 
-/// Audio décodé : stéréo entrelacée.
+/// Decoded audio: interleaved stereo.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Pcm {
   pub samples: Vec<f32>,
@@ -14,7 +14,7 @@ pub struct Pcm {
 }
 
 impl Pcm {
-  /// Durée en secondes.
+  /// Duration in seconds.
   #[must_use]
   pub fn duration_secs(&self) -> f64 {
     if self.rate == 0 {
@@ -23,7 +23,7 @@ impl Pcm {
     (self.samples.len() / CHANNELS) as f64 / f64::from(self.rate)
   }
 
-  /// Extrait entre `start` et `end` secondes, bornes ramenées à la durée.
+  /// Extract between `start` and `end` seconds, bounds clamped to the duration.
   #[must_use]
   pub fn slice(&self, start: f64, end: f64) -> &[f32] {
     let frames = self.samples.len() / CHANNELS;
@@ -37,10 +37,10 @@ impl Pcm {
   }
 }
 
-/// Décode toute la source.
+/// Decodes the whole source.
 ///
 /// # Errors
-/// Source illisible, format inconnu, ou erreur de lecture.
+/// Unreadable source, unknown format, or read error.
 pub fn decode_all(source: &Source) -> Result<Pcm, AudioError> {
   let mut decoder = Decoder::open(source)?;
   let rate = decoder.sample_rate();
@@ -49,7 +49,7 @@ pub fn decode_all(source: &Source) -> Result<Pcm, AudioError> {
   Ok(Pcm { samples, rate })
 }
 
-/// Crête par colonne de l'onde, de 0 à 1.
+/// Peak per waveform column, from 0 to 1.
 #[must_use]
 pub fn peaks(samples: &[f32], width: usize) -> Vec<f32> {
   let frames = samples.len() / CHANNELS;

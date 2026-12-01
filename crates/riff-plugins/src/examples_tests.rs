@@ -1,4 +1,4 @@
-//! Étape 6 : les deux plugins d'exemple, avec une graine fixe pour `random()`.
+//! Step 6: the two example plugins, with a fixed seed for `random()`.
 
 use crate::api::{HostRequest, HostResponse, PluginEvent};
 use crate::runtime::state_path;
@@ -13,7 +13,7 @@ const SHUFFLE_FILE: &str = "better-shuffle.rhai";
 const SHUFFLE_SOURCE: &str = include_str!("../../../docs/plugins/examples/better-shuffle.rhai");
 const WAIT: Duration = Duration::from_secs(20);
 
-/// Fixture commune : 12 titres, 4 artistes (5, 3, 2, 2 titres).
+/// Shared fixture: 12 tracks, 4 artists (5, 3, 2, 2 tracks).
 fn fixture() -> Vec<Value> {
   let artists = [("Alpha", 5), ("Beta", 3), ("Gamma", 2), ("Delta", 2)];
   let mut tracks = Vec::new();
@@ -34,7 +34,7 @@ fn artist(track: &Value) -> String {
   track["artist"].as_str().unwrap_or("").to_lowercase()
 }
 
-/// Recherche : 20 titres de l'artiste cherché ; recommandations : 15 titres neufs.
+/// Search: 20 tracks by the searched artist; recommendations: 15 new tracks.
 fn music_host() -> Responder {
   Arc::new(|request: &HostRequest| {
     match request {
@@ -68,7 +68,7 @@ fn start_shuffle(tag: &str, mode: &str, seed: u64) -> FakeHost {
     std::thread::sleep(Duration::from_millis(10));
     fake.host.picks()
   });
-  assert!(ready, "better-shuffle ne propose pas de tirage");
+  assert!(ready, "better-shuffle does not offer a pick");
   fake
 }
 
@@ -79,10 +79,10 @@ fn pick(fake: &FakeHost, queue: &[Value], current: &Value, context: &str) -> Opt
     .shuffle_pick(
       json!({ "queue": queue, "queue_index": index, "context": context, "current": current }),
     )
-    .expect("plugin disponible")
+    .expect("plugin available")
     .recv_timeout(WAIT)
-    .expect("réponse")
-    .expect("tirage sans erreur")
+    .expect("reply")
+    .expect("pick without error")
 }
 
 #[test]
@@ -106,8 +106,8 @@ fn classic_mode_leaves_the_choice_to_riff() {
   assert_eq!(pick(&fake, &queue, &queue[0], "playlist"), None);
 }
 
-/// Mode `spotify`, 200 tirages, graine fixe : jamais la piste courante, toujours une piste de la file,
-/// toute la file avant une répétition, jamais deux fois le même artiste de suite quand c'est évitable.
+/// `spotify` mode, 200 picks, fixed seed: never the current track, always a track from the queue,
+/// the whole queue before a repeat, never the same artist twice in a row when avoidable.
 #[test]
 fn spotify_mode_over_200_picks_follows_the_javascript_rules() {
   let fake = start_shuffle("bs-spotify", "spotify", 42);
@@ -117,12 +117,12 @@ fn spotify_mode_over_200_picks_follows_the_javascript_rules() {
     HashSet::from([current["id"].as_str().unwrap().to_string()]);
   let mut same_artist_in_a_row = 0;
   for round in 0..200 {
-    let next = pick(&fake, &queue, &current, "playlist").expect("une piste");
+    let next = pick(&fake, &queue, &current, "playlist").expect("a track");
     assert!(
       queue.contains(&next),
-      "tour {round} : piste hors file {next}"
+      "round {round}: track outside queue {next}"
     );
-    assert_ne!(next["id"], current["id"], "tour {round} : piste courante");
+    assert_ne!(next["id"], current["id"], "round {round}: current track");
     let id = next["id"].as_str().unwrap().to_string();
     if since_refill.len() == queue.len() {
       since_refill.clear();
@@ -130,16 +130,19 @@ fn spotify_mode_over_200_picks_follows_the_javascript_rules() {
     }
     assert!(
       since_refill.insert(id),
-      "tour {round} : répétition avant la fin de la file"
+      "round {round}: repeat before the end of the queue"
     );
     if artist(&next) == artist(&current) {
       same_artist_in_a_row += 1;
     }
     current = next;
   }
-  // Tirage uniforme : même artiste deux fois de suite dans (5x4 + 3x2 + 2x1 + 2x1) / (12x11) = 22,7 % des cas,
-  // soit environ 45 fois sur 200. L'arrangement du JavaScript ne laisse que les fins de cycle où c'est inévitable.
-  assert!(same_artist_in_a_row <= 10, "{same_artist_in_a_row} sur 200");
+  // Uniform pick: same artist twice in a row in (5x4 + 3x2 + 2x1 + 2x1) / (12x11) = 22.7% of cases,
+  // i.e. about 45 out of 200. The JavaScript arrangement leaves only cycle ends where it is unavoidable.
+  assert!(
+    same_artist_in_a_row <= 10,
+    "{same_artist_in_a_row} out of 200"
+  );
   assert!(fake.errors().is_empty(), "{:?}", fake.errors());
 }
 
@@ -159,8 +162,8 @@ fn the_same_seed_gives_the_same_order() {
   assert_eq!(order("bs-seed-a"), order("bs-seed-b"));
 }
 
-/// Mêmes bornes que le JavaScript : 4 artistes cherchés (`artistsToExpand`), 10 résultats chacun
-/// (`perArtist`), 50 titres ajoutés au plus (`maxExpand`).
+/// Same bounds as the JavaScript: 4 searched artists (`artistsToExpand`), 10 results each
+/// (`perArtist`), at most 50 tracks added (`maxExpand`).
 #[test]
 fn search_expansion_respects_the_javascript_bounds() {
   let mut many = fixture();
@@ -188,7 +191,7 @@ fn search_expansion_respects_the_javascript_bounds() {
     })
     .collect();
   assert_eq!(searches.len(), 4, "{searches:?}");
-  assert_eq!(searches[0].0, "Alpha", "l'artiste le plus présent d'abord");
+  assert_eq!(searches[0].0, "Alpha", "most frequent artist first");
   assert!(searches.iter().all(|(_, limit)| *limit == 10));
   let appended = seen
     .requests
@@ -198,7 +201,7 @@ fn search_expansion_respects_the_javascript_bounds() {
       _ => None,
     })
     .unwrap();
-  // 4 artistes x 10 résultats = 40, sous le plafond de 50.
+  // 4 artists x 10 results = 40, under the cap of 50.
   assert_eq!(appended, 40);
 }
 
@@ -211,8 +214,8 @@ fn search_expansion_is_capped_at_max_expand() {
     }
   }
   let fake = start_shuffle("bs-cap", "spotify", 5);
-  // Paramètres par défaut : 4 artistes x 10 = 40, sous maxExpand (50), comme dans le JavaScript ;
-  // l'hôte refuse de toute façon plus de 50 pistes par queue_append.
+  // Default parameters: 4 artists x 10 = 40, under maxExpand (50), as in the JavaScript;
+  // the host refuses more than 50 tracks per queue_append anyway.
   let first = pick(&fake, &many, &many[0], "search").unwrap();
   fake.host.dispatch(&PluginEvent::TrackChange(first));
   assert!(fake.wait_for(WAIT, |seen| {
@@ -258,7 +261,7 @@ fn smart_mode_asks_for_recommendations_and_mixes_them_in() {
       _ => None,
     });
   assert_eq!(vibe_limit, Some(10), "smartBatch");
-  // `smartEvery` = 3 : un titre recommandé arrive après trois titres de la file.
+  // `smartEvery` = 3: a recommended track arrives after three queue tracks.
   let mut picks = Vec::new();
   for _ in 0..4 {
     current = pick(&fake, &queue, &current, "playlist").unwrap();

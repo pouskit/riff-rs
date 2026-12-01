@@ -1,7 +1,7 @@
-//! Vue « Mes fichiers » `#view-local` de Riff 44.1.1 (`index.html:668-690`, `app.js:12653-12814`,
-//! `styles.css:1483-1493`, `1543-1570`, `3303-3340`) : en-tête réduit aux deux boutons d'ajout (titre et
-//! sous-titre masqués par `styles.css:1483`), champ de recherche, rangée d'albums, puis la liste des titres ou
-//! le message vide. La page défile d'un bloc. Voir [`tokens::local`].
+//! "My files" view `#view-local` of Riff 44.1.1 (`index.html:668-690`, `app.js:12653-12814`,
+//! `styles.css:1483-1493`, `1543-1570`, `3303-3340`): header reduced to the two add buttons (title and
+//! subtitle hidden by `styles.css:1483`), search field, album row, then the list of tracks or
+//! the empty message. The page scrolls as one block. See [`tokens::local`].
 
 use super::common::{main_page, track_row};
 use super::home::{Roles, primary_pill_style};
@@ -28,8 +28,8 @@ use std::collections::HashMap;
 const SEARCH_ID: &str = "local-search";
 const PAGE_ID: &str = "list-local";
 
-/// Albums des fichiers locaux, dans l'ordre d'apparition (`Map` de `renderLocalFiles`, `app.js:12746`) :
-/// nom, artiste du premier titre, première pochette trouvée, nombre de titres.
+/// Albums of the local files, in order of appearance (`Map` of `renderLocalFiles`, `app.js:12746`):
+/// name, artist of the first track, first cover found, track count.
 #[must_use]
 pub fn local_albums(files: &[Track]) -> Vec<(String, String, Option<String>, usize)> {
   let mut albums: Vec<(String, String, Option<String>, usize)> = Vec::new();
@@ -55,7 +55,7 @@ pub fn local_albums(files: &[Track]) -> Vec<(String, String, Option<String>, usi
   albums
 }
 
-/// Au moins un titre a un album : la rangée d'albums est affichée.
+/// At least one track has an album: the album row is shown.
 #[must_use]
 pub fn has_albums(files: &[Track]) -> bool {
   files
@@ -63,8 +63,8 @@ pub fn has_albums(files: &[Track]) -> bool {
     .any(|track| !track.album.as_deref().unwrap_or("").trim().is_empty())
 }
 
-/// Décalage de la liste des titres dans la page qui défile : remplissage, en-tête, champ de recherche et,
-/// s'il y en a, rangée d'albums.
+/// Offset of the track list in the scrolling page: padding, header, search field and,
+/// if any, album row.
 #[must_use]
 pub fn list_top(has_albums: bool) -> f32 {
   let mut top = page::MAIN_TOP
@@ -82,7 +82,7 @@ fn ui(message: UiMessage) -> Message {
   Message::Ui(message)
 }
 
-/// `.btn-outline-pill` : `surface-container-high`, texte `on-surface-variant` ; au survol `highest` à 8 %,
+/// `.btn-outline-pill`: `surface-container-high`, `on-surface-variant` text; on hover `highest` at 8 %,
 /// rayon de 18 px (`styles.css:3323-3340`, `7521`).
 pub(super) fn outline_style(roles: Roles) -> impl Fn(&Theme, button::Status) -> button::Style {
   move |_, status| {
@@ -111,8 +111,8 @@ pub(super) fn outline_style(roles: Roles) -> impl Fn(&Theme, button::Status) -> 
   }
 }
 
-/// `.btn-pill-primary` ou `.btn-outline-pill` : icône de 16 px, libellé en graisse 500.
-/// Sans `riff_highlight_buttons`, le bouton primaire prend le style de l'autre (`styles.css:7564`).
+/// `.btn-pill-primary` or `.btn-outline-pill`: 16 px icon, label in weight 500.
+/// Without `riff_highlight_buttons`, the primary button takes the style of the other (`styles.css:7564`).
 fn pill<'a>(
   app: &App,
   roles: Roles,
@@ -176,7 +176,7 @@ fn add_folder<'a>(app: &App, roles: Roles) -> Element<'a, Message> {
   )
 }
 
-/// `.view-search-box` : la pastille est le champ lui-même, `surface-container`, puis `highest` au focus.
+/// `.view-search-box`: the pill is the field itself, `surface-container`, then `highest` on focus.
 fn search_style(roles: Roles) -> impl Fn(&Theme, InputStatus) -> text_input::Style {
   move |theme, status| text_input::Style {
     background: Background::Color(if matches!(status, InputStatus::Focused { .. }) {
@@ -231,7 +231,7 @@ pub(super) fn search_box<'a>(
     .into()
 }
 
-/// `.search-album-card` des albums locaux : sous-titre « artiste · N tracks » (`app.js:12776`).
+/// `.search-album-card` of local albums: subtitle "artist · N tracks" (`app.js:12776`).
 fn albums_row<'a>(app: &'a App, roles: Roles) -> Option<Element<'a, Message>> {
   let albums = local_albums(&app.data.local_files);
   if albums.is_empty() {
@@ -280,7 +280,7 @@ fn albums_row<'a>(app: &'a App, roles: Roles) -> Option<Element<'a, Message>> {
   ))
 }
 
-/// `.empty-hint` du texte seul.
+/// `.empty-hint` text only.
 pub(super) fn hint<'a>(app: &App, roles: Roles, key: &str) -> Element<'a, Message> {
   container(
     text(app.i18n.t(key))
@@ -293,7 +293,7 @@ pub(super) fn hint<'a>(app: &App, roles: Roles, key: &str) -> Element<'a, Messag
   .into()
 }
 
-/// Bibliothèque vide : message, puis les deux boutons d'ajout (`app.js:12796-12805`).
+/// Empty library: message, then the two add buttons (`app.js:12796-12805`).
 fn empty<'a>(app: &App, roles: Roles) -> Element<'a, Message> {
   let buttons = row![add_files(app, roles), add_folder(app, roles)]
     .spacing(metrics::EMPTY_BUTTONS_GAP)
@@ -404,7 +404,7 @@ mod tests {
     );
   }
 
-  /// `Map` de Riff : l'ordre est celui de la première apparition, pas l'ordre alphabétique.
+  /// `Map` of Riff: the order is that of first appearance, not alphabetical order.
   #[test]
   fn albums_keep_the_order_of_first_appearance() {
     let albums = local_albums(&[
@@ -414,7 +414,7 @@ mod tests {
     ]);
     let names: Vec<_> = albums.iter().map(|album| album.0.as_str()).collect();
     assert_eq!(names, ["Zebra", "Alpha"]);
-    assert_eq!(albums[0].1, "A", "artiste du premier titre");
+    assert_eq!(albums[0].1, "A", "artist of the first track");
     assert_eq!(albums[0].3, 2);
   }
 
@@ -425,7 +425,7 @@ mod tests {
     assert!(has_albums(&[Track::default(), track("X", "A", None)]));
   }
 
-  /// 04e, 1920 x 1080 : le champ de recherche se termine à 205 px, la page commence à 97 px.
+  /// 04e, 1920 x 1080: the search field ends at 205 px, the page starts at 97 px.
   #[test]
   fn the_list_starts_under_the_search_box_and_the_album_row() {
     let bare = list_top(false);

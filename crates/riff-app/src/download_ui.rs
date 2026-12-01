@@ -1,4 +1,4 @@
-//! Téléchargement et découpe d'un titre. La vue est dans `screens/download.rs`.
+//! Track download and trimming. The view is in `screens/download.rs`.
 
 use crate::app::{App, Effect};
 use crate::ui::{ListId, Modal};
@@ -15,24 +15,24 @@ pub const FORMATS: [(&str, &str); 5] = [
   ("opus", "Modern"),
   ("wav", "WAV"),
 ];
-/// Qualités de `#quality-chips-grid`.
+/// Qualities of `#quality-chips-grid`.
 pub const QUALITIES: [(&str, &str); 4] = [
   ("0", "Studio"),
   ("2", "High quality"),
   ("4", "Standard"),
   ("5", "Compact"),
 ];
-/// Écart minimal entre les poignées (`minRatio`).
+/// Minimum gap between the handles (`minRatio`).
 pub const MIN_TRIM: f64 = 1.0;
 /// Colonnes de l'onde.
 pub const WAVE_COLUMNS: usize = 420;
-/// Durée supposée d'un titre sans durée connue (`openDownloadModal`).
+/// Assumed duration of a track with no known duration (`openDownloadModal`).
 const UNKNOWN_DURATION: f64 = 180.0;
-/// `saveTrackTrim` : une découpe qui couvre tout le titre est retirée.
+/// `saveTrackTrim`: a trim covering the whole track is removed.
 const FULL_START: f64 = 0.15;
 const FULL_END: f64 = 0.25;
 
-/// Onglets de la fenêtre.
+/// Tabs of the window.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum DownloadTab {
   #[default]
@@ -40,14 +40,14 @@ pub enum DownloadTab {
   Trim,
 }
 
-/// Poignée de la découpe.
+/// Trim handle.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Handle {
   Start,
   End,
 }
 
-/// Sélection de la découpe, en secondes.
+/// Trim selection, in seconds.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct TrimRange {
   pub start: f64,
@@ -60,7 +60,7 @@ fn tenth(value: f64) -> f64 {
 }
 
 impl TrimRange {
-  /// Toute la durée.
+  /// The whole duration.
   #[must_use]
   pub fn whole(duration: f64) -> Self {
     let duration = if duration.is_finite() && duration > 0.0 {
@@ -75,7 +75,7 @@ impl TrimRange {
     }
   }
 
-  /// Déplace une poignée : arrondi au dixième, au moins [`MIN_TRIM`] entre les deux, jamais hors du titre.
+  /// Moves a handle: rounded to the tenth, at least [`MIN_TRIM`] between the two, never outside the track.
   #[must_use]
   pub fn moved(self, handle: Handle, seconds: f64) -> Self {
     let seconds = if seconds.is_finite() {
@@ -95,27 +95,27 @@ impl TrimRange {
     }
   }
 
-  /// Toute la durée est sélectionnée.
+  /// The whole duration is selected.
   #[must_use]
   pub fn is_whole(self) -> bool {
     self.start <= FULL_START && self.end >= self.duration - FULL_END
   }
 
-  /// Durée sélectionnée.
+  /// Selected duration.
   #[must_use]
   pub fn length(self) -> f64 {
     self.end - self.start
   }
 }
 
-/// Ce qu'il faut faire pour produire le fichier.
+/// What to do to produce the file.
 #[derive(Debug, Clone, PartialEq)]
 pub enum DownloadPlan {
-  /// Titre en ligne, sans effets : `/api/download`.
+  /// Online track, without effects: `/api/download`.
   Remote,
-  /// Fichier local : découpe et encodage par `encode_file`, sans réseau.
+  /// Local file: trim and encode through `encode_file`, without network.
   Local(PathBuf),
-  /// Avec effets : audio brut, `offline::render`, puis `encode_file`.
+  /// With effects: raw audio, `offline::render`, then `encode_file`.
   Rendered {
     local: Option<PathBuf>,
     settings: Box<AudioSettings>,
@@ -123,7 +123,7 @@ pub enum DownloadPlan {
   },
 }
 
-/// Téléchargement demandé.
+/// Requested download.
 #[derive(Debug, Clone, PartialEq)]
 pub struct DownloadJob {
   pub token: u64,
@@ -134,7 +134,7 @@ pub struct DownloadJob {
   pub plan: DownloadPlan,
 }
 
-/// Paramètres de `/api/download`, comme `downloadTrack` de Riff.
+/// Parameters of `/api/download`, as in Riff's `downloadTrack`.
 #[must_use]
 pub fn download_query(job: &DownloadJob, raw: bool) -> Vec<(String, String)> {
   let track = &job.track;
@@ -162,7 +162,7 @@ pub fn download_query(job: &DownloadJob, raw: bool) -> Vec<(String, String)> {
   query
 }
 
-/// État du téléchargement.
+/// Download state.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub enum DownloadState {
   #[default]
@@ -172,7 +172,7 @@ pub enum DownloadState {
   Failed(String),
 }
 
-/// Onde de la découpe : calculée à la demande.
+/// Trim waveform: computed on demand.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub enum WaveState {
   #[default]
@@ -182,27 +182,27 @@ pub enum WaveState {
   Failed(String),
 }
 
-/// Résultat du calcul de l'onde.
+/// Result of the waveform computation.
 #[derive(Debug, Clone, PartialEq)]
 pub struct WaveData {
   pub peaks: Vec<f32>,
   pub duration: f64,
 }
 
-/// « Download all » : titres distants d'une playlist, téléchargés l'un après l'autre.
+/// `Download all`: remote tracks of a playlist, downloaded one after another.
 #[derive(Debug, Clone, PartialEq)]
 pub struct DownloadBatch {
   pub name: String,
   pub tracks: Vec<Track>,
-  /// Rang du titre en cours, ou du prochain.
+  /// Rank of the current track, or of the next one.
   pub current: usize,
   pub done: usize,
   pub failed: usize,
-  /// Cancel demandé : le lot s'arrête à la fin du titre en cours.
+  /// Cancel requested: the batch stops at the end of the current track.
   pub cancelling: bool,
 }
 
-/// État de la fenêtre.
+/// State of the window.
 #[derive(Debug, Clone, Default)]
 pub struct DownloadUi {
   pub batch: Option<DownloadBatch>,
@@ -215,17 +215,17 @@ pub struct DownloadUi {
   pub trim: Option<TrimRange>,
   pub wave: WaveState,
   pub wave_token: u64,
-  /// Écoute de l'extrait : la lecture s'arrête à cette position.
+  /// Excerpt preview: playback stops at this position.
   pub preview_end: Option<f64>,
 }
 
-/// Messages de la fenêtre.
+/// Messages of the window.
 #[derive(Debug, Clone)]
 pub enum DownloadMessage {
   Open(Box<Track>),
-  /// « Download all » de la playlist ouverte.
+  /// `Download all` of the open playlist.
   OpenAll,
-  /// « Download all » de « Titres aimés ».
+  /// `Download all` of the liked tracks.
   OpenAllFavorites,
   Tab(DownloadTab),
   Format(String),
@@ -242,7 +242,7 @@ pub enum DownloadMessage {
 }
 
 impl App {
-  /// Découpe enregistrée d'un titre (`getTrackTrim`) : ignorée si elle fait moins de 1,5 s, comme Riff.
+  /// Saved trim of a track (`getTrackTrim`): ignored if it is shorter than 1.5 s, as in Riff.
   #[must_use]
   pub fn saved_trim(&self, track: &Track) -> Option<(f64, f64)> {
     let trim = self
@@ -286,7 +286,7 @@ impl App {
     self.ui.download.batch.is_some() && self.ui.download.state == DownloadState::Running
   }
 
-  /// « Downloading i/N » pendant un lot.
+  /// `Downloading i/N` during a batch.
   #[must_use]
   pub fn batch_progress(&self) -> Option<String> {
     let batch = self.ui.download.batch.as_ref()?;
@@ -300,7 +300,7 @@ impl App {
     })
   }
 
-  /// `openDownloadAllModal` : titres locaux exclus, toast s'il n'en reste aucun.
+  /// `openDownloadAllModal`: local tracks excluded, toast if none remain.
   fn open_download_all(&mut self) -> Vec<Effect> {
     let Some(playlist) = self
       .ui
@@ -322,7 +322,7 @@ impl App {
     )
   }
 
-  /// Même fenêtre pour les titres aimés, dans l'ordre affiché.
+  /// Same window for the liked tracks, in displayed order.
   fn open_download_favorites(&mut self) -> Vec<Effect> {
     let tracks = self.list_as_queue(ListId::Favorites);
     let name = self.liked_title();
@@ -365,7 +365,7 @@ impl App {
     self.open_modal(Modal::Download)
   }
 
-  /// Lance le titre en cours du lot, par la voie de `DownloadPlan::Remote`.
+  /// Starts the current track of the batch, through `DownloadPlan::Remote`.
   fn run_batch_track(&mut self) -> Vec<Effect> {
     let download = &mut self.ui.download;
     let Some(track) = download
@@ -388,7 +388,7 @@ impl App {
     }))]
   }
 
-  /// Un titre du lot est terminé : suivant, ou fin avec le toast de Riff.
+  /// A track of the batch finished: next one, or the end with Riff's toast.
   fn batch_finished(&mut self, succeeded: bool) -> Vec<Effect> {
     use crate::widgets::toast::ToastKind;
     let Some(batch) = &mut self.ui.download.batch else {
@@ -442,7 +442,7 @@ impl App {
     )
   }
 
-  /// Prépare le travail à lancer.
+  /// Prepares the work to start.
   #[must_use]
   pub fn download_job(&self) -> Option<DownloadJob> {
     let download = &self.ui.download;
@@ -514,7 +514,7 @@ impl App {
     ]
   }
 
-  /// Messages de la fenêtre.
+  /// Messages of the window.
   pub fn update_download(&mut self, message: DownloadMessage) -> Vec<Effect> {
     match message {
       DownloadMessage::Open(track) => self.open_download(track),
@@ -561,7 +561,7 @@ impl App {
       }
       DownloadMessage::Cancel => {
         if self.batch_running() {
-          // Riff n'a pas d'annulation : le titre en cours va à son terme.
+          // Riff has no cancel: the current track runs to its end.
           if let Some(batch) = &mut self.ui.download.batch {
             batch.cancelling = true;
           }
@@ -601,7 +601,7 @@ impl App {
         }
         match result {
           Ok(wave) => {
-            // La durée réelle remplace celle des métadonnées.
+            // The actual duration replaces the metadata one.
             if let Some(range) = &mut self.ui.download.trim {
               let full = range.is_whole();
               range.duration = wave.duration;
@@ -659,7 +659,7 @@ impl App {
     self.start_current_at(start)
   }
 
-  /// Arrête l'écoute de l'extrait à sa fin. Vrai si la lecture doit s'arrêter.
+  /// Stops the excerpt preview at its end. True if playback must stop.
   pub(crate) fn preview_reached(&mut self, position: f64) -> bool {
     match self.ui.download.preview_end {
       Some(end) if position >= end => {
@@ -709,7 +709,7 @@ mod tests {
         Effect::RunDownload(job) => Some(&**job),
         _ => None,
       })
-      .expect("téléchargement lancé")
+      .expect("download started")
   }
 
   #[test]
@@ -898,11 +898,11 @@ mod tests {
     let token = job_of(&send(&mut app, DownloadMessage::Start)).token;
     send(
       &mut app,
-      DownloadMessage::Finished(token, Err("réseau".to_string())),
+      DownloadMessage::Finished(token, Err("network".to_string())),
     );
     assert_eq!(
       app.ui.download.state,
-      DownloadState::Failed("réseau".to_string())
+      DownloadState::Failed("network".to_string())
     );
     let token = job_of(&send(&mut app, DownloadMessage::Start)).token;
     send(
@@ -1019,7 +1019,7 @@ mod tests {
     );
     assert!(!app.preview_reached(15.0));
     assert!(app.preview_reached(20.0));
-    assert!(!app.preview_reached(21.0), "une seule fois");
+    assert!(!app.preview_reached(21.0), "only once");
   }
 
   fn named(id: &str, platform: Option<&str>) -> Track {
@@ -1033,7 +1033,7 @@ mod tests {
     }
   }
 
-  /// Playlist ouverte dans le détail, puis « Download all ».
+  /// Playlist opened in detail, then `Download all`.
   fn open_all(app: &mut App, tracks: Vec<Track>) -> Vec<Effect> {
     static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
     let unique = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
@@ -1063,7 +1063,7 @@ mod tests {
     })
   }
 
-  /// Termine le titre en cours et rend les effets de la suite.
+  /// Finishes the current track and returns the effects that follow.
   fn finish(app: &mut App, result: Result<String, String>) -> Vec<Effect> {
     let token = app.ui.download.token;
     send(app, DownloadMessage::Finished(token, result))
@@ -1131,7 +1131,7 @@ mod tests {
     let mut effects = send(&mut app, DownloadMessage::Start);
     loop {
       let jobs = runs(&effects);
-      assert_eq!(jobs.len(), 1, "jamais deux téléchargements en même temps");
+      assert_eq!(jobs.len(), 1, "never two downloads at the same time");
       assert_eq!(app.ui.download.state, DownloadState::Running);
       seen.push(jobs[0].track.id.clone().unwrap());
       assert!(send(&mut app, DownloadMessage::Start).is_empty());
@@ -1149,7 +1149,7 @@ mod tests {
     let mut app = app();
     open_all(&mut app, remote(&["a", "b", "c"]));
     send(&mut app, DownloadMessage::Start);
-    let effects = finish(&mut app, Err("réseau".to_string()));
+    let effects = finish(&mut app, Err("network".to_string()));
     assert_eq!(runs(&effects)[0].track.id.as_deref(), Some("b"));
     let effects = finish(&mut app, Ok("b.mp3".to_string()));
     assert_eq!(runs(&effects)[0].track.id.as_deref(), Some("c"));
@@ -1182,7 +1182,7 @@ mod tests {
     open_all(&mut app, remote(&["a", "b", "c"]));
     send(&mut app, DownloadMessage::Start);
     finish(&mut app, Ok("a.mp3".to_string()));
-    finish(&mut app, Err("réseau".to_string()));
+    finish(&mut app, Err("network".to_string()));
     let effects = finish(&mut app, Ok("c.mp3".to_string()));
     assert_eq!(
       toast_of(&effects),

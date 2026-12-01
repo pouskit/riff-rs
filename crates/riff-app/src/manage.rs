@@ -1,4 +1,4 @@
-//! Écrans de gestion : outils, imports, comptes, stockage. Les vues sont dans `screens/manage.rs`.
+//! Management screens: tools, imports, accounts, storage. The views are in `screens/manage.rs`.
 
 use crate::app::{App, Effect};
 use crate::import_report::ImportReport;
@@ -12,20 +12,20 @@ use serde_json::{Value, json};
 use std::path::PathBuf;
 use std::time::Duration;
 
-/// Intervalle de lecture de l'état de l'installation.
+/// Interval for reading the installation state.
 pub const TOOLS_POLL: Duration = Duration::from_millis(500);
-/// Intervalle de lecture de la session Last.fm pendant l'autorisation.
+/// Interval for reading the Last.fm session during authorization.
 pub const LASTFM_POLL: Duration = Duration::from_secs(3);
-/// Essais de lecture de la session : 2 minutes.
+/// Session read attempts: 2 minutes.
 const LASTFM_POLL_MAX: u32 = 40;
-/// `onLastFmTimeUpdate` : seuils du scrobble.
+/// `onLastFmTimeUpdate`: scrobble thresholds.
 const SCROBBLE_MIN: f64 = 25.0;
 const SCROBBLE_MAX: f64 = 240.0;
 const SCROBBLE_UNKNOWN: f64 = 180.0;
 const NOW_PLAYING_AFTER: f64 = 1.0;
-/// Écart maximal entre deux positions comptées comme une lecture continue.
+/// Maximum gap between two positions counted as continuous playback.
 const MAX_TICK: f64 = 2.5;
-/// Textes de toast, clés du dictionnaire de traduction.
+/// Toast texts, translation dictionary keys.
 const LASTFM_SECRET_NOT_SAVED: &str =
   "Last.fm API secret could not be saved securely; enter it again after restarting Riff.";
 const LASTFM_SESSION_NOT_SAVED: &str =
@@ -33,13 +33,13 @@ const LASTFM_SESSION_NOT_SAVED: &str =
 const NEW_TARGET: &str = "__new__";
 const FAVORITES_TARGET: &str = "__favorites__";
 
-/// État lu dans `/api/tools-status`.
+/// State read from `/api/tools-status`.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct ToolsStatus {
   pub ytdlp: bool,
   pub ffmpeg: bool,
   pub ffmpeg_optional: bool,
-  /// `idle`, `downloading`, `done` ou `error`.
+  /// `idle`, `downloading`, `done` or `error`.
   pub status: String,
   /// Outil en cours d'installation.
   pub tool: String,
@@ -49,7 +49,7 @@ pub struct ToolsStatus {
 }
 
 impl ToolsStatus {
-  /// Lit la réponse du core.
+  /// Reads the core response.
   #[must_use]
   pub fn parse(value: &Value) -> Self {
     let text = |source: &Value, key: &str| {
@@ -82,13 +82,13 @@ impl ToolsStatus {
     }
   }
 
-  /// Tout ce qu'il faut est installé.
+  /// Everything needed is installed.
   #[must_use]
   pub const fn is_ready(&self) -> bool {
     self.ytdlp && (self.ffmpeg || self.ffmpeg_optional)
   }
 
-  /// Message d'erreur à afficher.
+  /// Error message to display.
   #[must_use]
   pub fn failure(&self) -> Option<&str> {
     [self.error.as_str(), self.ffmpeg_error.as_str()]
@@ -96,7 +96,7 @@ impl ToolsStatus {
       .find(|text| !text.is_empty())
   }
 
-  /// Avancement d'un outil, de 0 à 100.
+  /// Progress of a tool, from 0 to 100.
   #[must_use]
   pub fn progress_of(&self, tool: &str, installed: bool) -> u32 {
     if installed {
@@ -109,11 +109,11 @@ impl ToolsStatus {
   }
 }
 
-/// État de la fenêtre des outils.
+/// State of the tools window.
 #[derive(Debug, Clone, Default)]
 pub struct ToolsUi {
   pub status: ToolsStatus,
-  /// L'installation est lancée : l'état est relu jusqu'à sa fin.
+  /// Installation is running: the state is read until it ends.
   pub installing: bool,
 }
 
@@ -127,7 +127,7 @@ pub enum ImportKind {
 }
 
 impl ImportKind {
-  /// Route du core.
+  /// Core route.
   #[must_use]
   pub const fn route(self) -> &'static str {
     match self {
@@ -138,7 +138,7 @@ impl ImportKind {
     }
   }
 
-  /// Titre de la fenêtre.
+  /// Window title.
   #[must_use]
   pub const fn title(self) -> &'static str {
     match self {
@@ -149,7 +149,7 @@ impl ImportKind {
     }
   }
 
-  /// Format des fichiers d'export, pour les sources qui en ont.
+  /// Export file format, for sources that have one.
   #[must_use]
   pub const fn export_source(self) -> Option<ExportSource> {
     match self {
@@ -159,7 +159,7 @@ impl ImportKind {
     }
   }
 
-  /// Consigne de l'onglet « Export files » (sources qui en ont).
+  /// Hint for the `Export files` tab (sources that have one).
   #[must_use]
   pub const fn file_hint(self) -> &'static str {
     match self {
@@ -173,7 +173,7 @@ impl ImportKind {
     }
   }
 
-  /// Texte d'aide du champ.
+  /// Field help text.
   #[must_use]
   pub const fn hint(self) -> &'static str {
     match self {
@@ -185,7 +185,7 @@ impl ImportKind {
   }
 }
 
-/// État d'une action longue.
+/// State of a long action.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub enum Progress {
   #[default]
@@ -195,7 +195,7 @@ pub enum Progress {
   Failed(String),
 }
 
-/// Onglet de la fenêtre d'import : « Playlist link » ou « Export files ».
+/// Tab of the import window: `Playlist link` or `Export files`.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum ImportMode {
   #[default]
@@ -203,19 +203,19 @@ pub enum ImportMode {
   File,
 }
 
-/// Fenêtre d'import.
+/// Import window.
 #[derive(Debug, Clone, Default)]
 pub struct ImportUi {
   pub url: String,
-  /// `__new__`, `__favorites__` ou identifiant de playlist.
+  /// `__new__`, `__favorites__` or playlist ID.
   pub target: String,
   pub progress: Progress,
   pub mode: ImportMode,
-  /// Noms des fichiers choisis.
+  /// Names of the chosen files.
   pub files: Vec<String>,
-  /// Contenu des fichiers choisis (`parsedSpotifyExport`, `parsedAppleExport`).
+  /// Contents of the chosen files (`parsedSpotifyExport`, `parsedAppleExport`).
   pub export: Library,
-  /// Cases « Liked songs » et « Playlists ».
+  /// `Liked songs` and `Playlists` checkboxes.
   pub likes: bool,
   pub playlists: bool,
 }
@@ -225,7 +225,7 @@ pub struct ImportUi {
 pub struct SpotifyUi {
   pub connected: bool,
   pub progress: Progress,
-  /// Adresse à enregistrer côté Spotify, sans le port.
+  /// Address to register on the Spotify side, without the port.
   pub redirect: String,
 }
 
@@ -250,14 +250,14 @@ pub struct GoogleUi {
   pub ytmusic: bool,
 }
 
-/// Session YouTube de lecture.
+/// YouTube playback session.
 #[derive(Debug, Clone, Default)]
 pub struct YoutubeUi {
   pub signed_in: bool,
   pub progress: Progress,
 }
 
-/// Stockage et avancé.
+/// Storage and advanced.
 #[derive(Debug, Clone, Default)]
 pub struct StorageUi {
   pub cache_bytes: Option<u64>,
@@ -268,11 +268,11 @@ pub struct StorageUi {
   pub proxy_test: Progress,
   pub yt_dlp_auto_update: bool,
   pub multi_instance: bool,
-  /// Le dossier de données a changé : il faut relancer l'application.
+  /// The data folder changed: the app must be restarted.
   pub restart_needed: bool,
 }
 
-/// État des écrans de gestion.
+/// State of the management screens.
 #[derive(Debug, Clone, Default)]
 pub struct ManageUi {
   pub tools: ToolsUi,
@@ -284,7 +284,7 @@ pub struct ManageUi {
   pub storage: StorageUi,
 }
 
-/// Réponses du core attendues par ces écrans.
+/// Core responses expected by these screens.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ManageReply {
   ToolsStatus,
@@ -303,7 +303,7 @@ pub enum ManageReply {
   ProxyTest,
 }
 
-/// Résultat d'une action hors du fil d'interface.
+/// Result of an action outside the UI thread.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LocalInfo {
   pub cache_bytes: u64,
@@ -316,24 +316,24 @@ pub struct LocalInfo {
   pub lastfm_has_secret: bool,
 }
 
-/// Dossier à changer.
+/// Folder to change.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum FolderKind {
-  /// Dossier de données : `move_data` copie les données existantes.
+  /// Data folder: `move_data` copies the existing data.
   Data {
     move_data: bool,
   },
   Download,
 }
 
-/// Valeur Last.fm que le coffre n'a pas pu enregistrer.
+/// Last.fm value the vault could not save.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum LastfmVaultItem {
   ApiSecret,
   Session,
 }
 
-/// Messages de ces écrans.
+/// Messages for these screens.
 #[derive(Debug, Clone)]
 pub enum ManageMessage {
   OpenTools,
@@ -346,7 +346,7 @@ pub enum ManageMessage {
   ImportStart(ImportKind),
   ImportMode(ImportMode),
   ImportFilesPick(ImportKind),
-  /// Fichiers lus ; `None` si le choix est annulé.
+  /// Files read; `None` if the choice is cancelled.
   ImportFilesRead(Option<Box<FilesRead>>),
   ImportLikes(bool),
   ImportPlaylists(bool),
@@ -366,7 +366,7 @@ pub enum ManageMessage {
   LastfmPoll,
   LastfmLogout,
   LastfmToggle(bool),
-  /// Le coffre a refusé une valeur Last.fm.
+  /// The vault rejected a Last.fm value.
   LastfmVaultFailed(LastfmVaultItem),
   // Google.
   GoogleConnect,
@@ -393,9 +393,9 @@ pub enum ManageMessage {
   ImportAccount,
   AccountRead(Result<Option<Value>, String>),
   YtDlpAutoUpdate(bool),
-  /// Interrupteur « Allow multiple instances » ; la réponse de l'écriture revient par `MultiInstanceSaved`.
+  /// `Allow multiple instances` toggle; the write response comes back through `MultiInstanceSaved`.
   MultiInstance(bool),
-  /// Échec : la valeur relue dans `startup.json`.
+  /// Failure: the value read back from `startup.json`.
   MultiInstanceSaved(Result<(), bool>),
   ProxyInput(String),
   ProxyAdd,
@@ -449,7 +449,7 @@ fn tracks_of(value: &Value) -> Vec<Track> {
     .unwrap_or_default()
 }
 
-/// Avancement du scrobble du titre en cours (`onLastFmTimeUpdate`).
+/// Scrobble progress of the current track (`onLastFmTimeUpdate`).
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct ScrobbleState {
   pub key: String,
@@ -460,7 +460,7 @@ pub struct ScrobbleState {
   pub scrobbled: bool,
 }
 
-/// Ce que le passage d'une position demande.
+/// What a position update requires.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct ScrobbleStep {
   pub now_playing: bool,
@@ -468,7 +468,7 @@ pub struct ScrobbleStep {
 }
 
 impl ScrobbleState {
-  /// Avance avec une position de lecture. `duration` à 0 : inconnue, 180 s supposées.
+  /// Advances with a playback position. `duration` at 0: unknown, 180 s assumed.
   pub fn tick(&mut self, key: &str, position: f64, duration: f64, now_secs: u64) -> ScrobbleStep {
     if self.key != key {
       *self = Self {
@@ -489,7 +489,7 @@ impl ScrobbleState {
       self.played += delta;
     }
     if self.scrobbled {
-      // Le titre recommence : `onLastFmTrackStart`.
+      // The track restarts: `onLastFmTrackStart`.
       if position < 3.0 && self.played > SCROBBLE_MIN {
         *self = Self {
           key: key.to_string(),
@@ -516,7 +516,7 @@ impl ScrobbleState {
   }
 }
 
-/// Playlists d'un fichier JSON : `{ "playlists": [...] }`, ou un tableau.
+/// Playlists from a JSON file: `{ "playlists": [...] }`, or an array.
 #[must_use]
 pub fn playlists_from_json(raw: &str) -> Vec<Playlist> {
   let Ok(value) = serde_json::from_str::<Value>(raw) else {
@@ -546,7 +546,7 @@ pub fn human_size(bytes: u64) -> String {
 }
 
 impl App {
-  /// Au lancement : la fenêtre s'ouvre si un outil manque. Lecture locale, sans réseau.
+  /// At launch: the window opens if a tool is missing. Local read, no network.
   pub(crate) fn startup_tools(&self) -> Vec<Effect> {
     vec![
       get(ManageReply::ToolsStatus, "/api/tools-status", Vec::new()),
@@ -555,7 +555,7 @@ impl App {
     ]
   }
 
-  /// Lectures locales à l'ouverture de la page de réglages. `spotify-status` peut rafraîchir un jeton : seulement ici.
+  /// Local reads when the settings page opens. `spotify-status` may refresh a token: only here.
   pub(crate) fn settings_opened(&self) -> Vec<Effect> {
     vec![
       Effect::LoadLocalInfo,
@@ -585,12 +585,12 @@ impl App {
           .iter()
           .map(|track| track.canonical_id(&platform))
           .collect();
-        // Comme `some(isSameTrack)` de Riff, un doublon à l'intérieur du lot compte aussi.
+        // Like `some(isSameTrack)` in Riff, a duplicate within the batch counts too.
         let fresh: Vec<Track> = tracks
           .into_iter()
           .filter(|track| known.insert(track.canonical_id(&platform)))
           .collect();
-        // Un titre aimé n'est plus bloqué.
+        // A liked track is no longer blocked.
         for track in &fresh {
           self.data.unblock_track(track);
         }
@@ -636,8 +636,8 @@ impl App {
     count
   }
 
-  /// `handleSpotifyFileImport` et `handleAppleImportAction` (mode fichier). Pas de rapprochement
-  /// par recherche : un titre sans identifiant est cherché à la lecture.
+  /// `handleSpotifyFileImport` et `handleAppleImportAction` (file mode). No matching
+  /// by search: a track without an ID is searched on playback.
   fn import_exported_files(&mut self, kind: ImportKind) -> Vec<Effect> {
     let import = &self.ui.manage.import;
     let export = &import.export;
@@ -686,7 +686,7 @@ impl App {
     vec![self.data_changed()]
   }
 
-  /// `apple-file-summary` : ce que contiennent les fichiers choisis.
+  /// `apple-file-summary`: what the chosen files contain.
   #[must_use]
   pub fn export_summary(&self) -> Option<String> {
     let import = &self.ui.manage.import;
@@ -748,7 +748,7 @@ impl App {
     payload
   }
 
-  /// Scrobble : appelé à chaque position de lecture.
+  /// Scrobble: called on each playback position.
   pub(crate) fn lastfm_tick(&mut self, position: f64, duration: f64) -> Vec<Effect> {
     if !self.settings.lastfm_enabled || !self.ui.manage.lastfm.connected {
       return Vec::new();
@@ -756,7 +756,7 @@ impl App {
     let Some(track) = self.player.current.clone() else {
       return Vec::new();
     };
-    // Un titre bloqué joué dans le jam d'un autre n'est pas scrobblé.
+    // A blocked track played in another's jam is not scrobbled.
     if self.jam.is_some() && self.data.is_blocked(&track) {
       return Vec::new();
     }
@@ -791,7 +791,7 @@ impl App {
     effects
   }
 
-  /// Fin d'une connexion annoncée par le core.
+  /// End of a connection announced by the core.
   pub(crate) fn login_event(&mut self, event: &riff_core::events::CoreEvent) -> Vec<Effect> {
     match event {
       riff_core::events::CoreEvent::SpotifyLogin { connected, error } => {
@@ -817,7 +817,7 @@ impl App {
     Vec::new()
   }
 
-  /// Remplace les données et les réglages par ceux d'un fichier de compte. Rend le rapport d'import.
+  /// Replaces the data and settings with those of an account file. Returns the import report.
   fn apply_account(&mut self, value: &Value) -> Result<ImportReport, String> {
     let store = value.get("localStorage").unwrap_or(value);
     let entries = store.as_object().ok_or("Failed to read account file")?;
@@ -833,16 +833,16 @@ impl App {
     self.player.crossfade = self.data.crossfade;
     self.refresh_theme();
     self.refresh_orders();
-    // Un compte n'apporte aucun jeton : ce que `storage` en contient n'est écrit nulle part.
+    // An account brings no token: what `storage` holds is written nowhere.
     let mut report = ImportReport::new(&storage);
     report.mark_secrets_to_reenter();
     Ok(report)
   }
 
-  /// Fichier de compte : `app`, `version`, `exportedAt`, `localStorage`, comme Riff. Aucun jeton.
+  /// Account file: `app`, `version`, `exportedAt`, `localStorage`, like Riff. No token.
   #[must_use]
   pub fn account_payload(&self) -> Value {
-    // `legacy` d'abord : une clé connue l'emporte.
+    // `legacy` first: a known key wins.
     let mut entries = self.settings.legacy.clone();
     entries.extend(self.data.to_legacy_entries());
     entries.extend(self.settings.to_legacy_entries());
@@ -858,7 +858,7 @@ impl App {
     )
   }
 
-  /// Le proxy enregistré est réappliqué au lancement.
+  /// The saved proxy is reapplied at launch.
   pub(crate) fn startup_proxy(&self) -> Vec<Effect> {
     if self.settings.proxy_enabled && self.settings.proxy_active.is_some() {
       vec![self.proxy_effect()]
@@ -871,7 +871,7 @@ impl App {
     Effect::SaveSettings(Box::new(self.settings.clone()))
   }
 
-  /// Messages des écrans de gestion.
+  /// Messages of the management screens.
   pub fn update_manage(&mut self, message: ManageMessage) -> Vec<Effect> {
     match message {
       ManageMessage::OpenTools => {
@@ -934,7 +934,7 @@ impl App {
         let import = &mut self.ui.manage.import;
         import.files = names;
         import.export = library;
-        // Riff recoche les deux cases à chaque choix de fichiers Apple, pas Spotify.
+        // Riff ticks both boxes on each Apple file choice, not Spotify.
         if matches!(self.ui.modal, Some(Modal::Import(ImportKind::Apple))) {
           import.likes = true;
           import.playlists = true;
@@ -1190,7 +1190,7 @@ impl App {
         vec![toast("Account exported successfully")]
       }
       ManageMessage::ExportedAccount(Err(error)) => vec![Effect::Toast(error, ToastKind::Error)],
-      // Un compte importé remplace les données et le lecteur : impossible pendant un jam.
+      // An imported account replaces the data and the player: impossible during a jam.
       ManageMessage::ImportAccount => self
         .jam_unavailable()
         .unwrap_or_else(|| vec![Effect::PickAccount]),
@@ -1293,7 +1293,7 @@ impl App {
     vec![self.data_changed(), toast("Playlist imported")]
   }
 
-  /// Réponses du core pour ces écrans.
+  /// Core responses for these screens.
   pub(crate) fn manage_reply(
     &mut self,
     reply: ManageReply,
@@ -1431,7 +1431,7 @@ impl App {
   }
 }
 
-/// Chemin affiché : sans le préfixe `\\?\` de Windows.
+/// Displayed path: without the Windows `\\?\` prefix.
 #[must_use]
 pub fn display_path(path: &std::path::Path) -> String {
   let text = path.display().to_string();
@@ -1440,7 +1440,7 @@ pub fn display_path(path: &std::path::Path) -> String {
     .map_or(text.clone(), str::to_string)
 }
 
-/// Écrit `multiInstance` dans `startup.json` (les autres clés sont conservées). Échec : la valeur relue.
+/// Writes `multiInstance` to `startup.json` (other keys are kept). Failure: the value read back.
 pub fn write_multi_instance(enabled: bool) -> Result<(), bool> {
   let mut patch = serde_json::Map::new();
   patch.insert("multiInstance".to_string(), Value::Bool(enabled));
@@ -1451,13 +1451,13 @@ pub fn write_multi_instance(enabled: bool) -> Result<(), bool> {
   }
 }
 
-/// Valeur de `multiInstance` dans `startup.json`, faux par défaut.
+/// `multiInstance` value in `startup.json`, false by default.
 #[must_use]
 pub fn multi_instance_enabled() -> bool {
   crate::system::startup::multi_instance()
 }
 
-/// Lecture locale pour la page de réglages. À appeler hors du fil d'interface.
+/// Local read for the settings page. Call outside the UI thread.
 #[must_use]
 pub fn read_local_info(core: &riff_core::core::Core) -> LocalInfo {
   use riff_core::secrets::SecretName;
@@ -1485,10 +1485,10 @@ pub fn read_local_info(core: &riff_core::core::Core) -> LocalInfo {
   }
 }
 
-/// Change le dossier de données : refuse un dossier imbriqué, vérifie l'écriture, déplace si demandé (`set_data_dir`).
+/// Changes the data folder: rejects a nested folder, checks writability, moves the data if requested (`set_data_dir`).
 ///
 /// # Errors
-/// Dossier imbriqué, non inscriptible, ou copie impossible.
+/// Nested folder, not writable, or copy impossible.
 pub fn change_data_dir(target: &std::path::Path, move_data: bool) -> Result<String, String> {
   let current = riff_core::paths::resolve_data_dir();
   if target == current {
@@ -1512,10 +1512,10 @@ pub fn change_data_dir(target: &std::path::Path, move_data: bool) -> Result<Stri
   Ok(display_path(target))
 }
 
-/// Lit un fichier de compte.
+/// Reads an account file.
 ///
 /// # Errors
-/// Fichier illisible ou corrompu.
+/// Unreadable or corrupt file.
 pub fn read_account(path: &std::path::Path) -> Result<Value, String> {
   let read = riff_core::local_media::read_account_file(path);
   if read["success"].as_bool() == Some(true) {
@@ -1525,7 +1525,7 @@ pub fn read_account(path: &std::path::Path) -> Result<Value, String> {
   }
 }
 
-/// Dossier des journaux.
+/// Log folder.
 #[must_use]
 pub fn logs_dir() -> PathBuf {
   riff_core::paths::log_dir()

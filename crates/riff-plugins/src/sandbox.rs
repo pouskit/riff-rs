@@ -1,4 +1,4 @@
-//! Moteur Rhai d'un plugin : paquets sans E/S, limites explicites, compilation.
+//! Rhai engine of a plugin: I/O-free packages, explicit limits, compilation.
 
 use rhai::module_resolvers::DummyModuleResolver;
 use rhai::packages::{
@@ -7,36 +7,36 @@ use rhai::packages::{
 };
 use rhai::{AST, Engine};
 
-/// Opérations par appel. Le budget de temps (`on_progress`) arrête le script avant dans la plupart des cas.
+/// Operations per call. The time budget (`on_progress`) stops the script first in most cases.
 pub const MAX_OPERATIONS: u64 = 20_000_000;
-/// Profondeur d'appels de fonctions : la récursion infinie s'arrête là.
+/// Function call depth: infinite recursion stops there.
 pub const MAX_CALL_LEVELS: usize = 32;
-/// Profondeur d'expressions, au niveau global et dans les fonctions.
+/// Expression depth, at global level and in functions.
 pub const MAX_EXPR_DEPTH: usize = 64;
 pub const MAX_FUNCTION_EXPR_DEPTH: usize = 32;
-/// Taille d'une chaîne, en octets.
+/// Size of a string, in bytes.
 pub const MAX_STRING_BYTES: usize = 256 * 1024;
-/// Éléments d'un tableau, et propriétés d'une carte.
+/// Elements of an array, and properties of a map.
 pub const MAX_ARRAY_LEN: usize = 10_000;
 pub const MAX_MAP_LEN: usize = 10_000;
 pub const MAX_VARIABLES: usize = 1_024;
 pub const MAX_FUNCTIONS: usize = 512;
 
-/// Erreur de syntaxe, avec sa position (ligne et colonne à partir de 1).
+/// Syntax error, with its position (line and column starting at 1).
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
-#[error("{message} (ligne {line}, colonne {column})")]
+#[error("{message} (line {line}, column {column})")]
 pub struct CompileError {
   pub message: String,
   pub line: usize,
   pub column: usize,
 }
 
-/// Moteur nu : aucun paquet d'E/S, aucun module, pas d'`eval`, toutes les limites fixées.
-/// Les fonctions de l'hôte sont ajoutées ensuite, selon les permissions.
+/// Bare engine: no I/O package, no module, no `eval`, all limits set.
+/// Host functions are added afterwards, according to permissions.
 #[must_use]
 pub fn base_engine() -> Engine {
   let mut engine = Engine::new_raw();
-  // `CorePackage` est évité : il contient `LanguageCorePackage` et son `sleep` natif, hors budget.
+  // `CorePackage` is avoided: it contains `LanguageCorePackage` and its native `sleep`, outside the budget.
   ArithmeticPackage::new().register_into_engine(&mut engine);
   LogicPackage::new().register_into_engine(&mut engine);
   BasicMathPackage::new().register_into_engine(&mut engine);
@@ -61,10 +61,10 @@ pub fn base_engine() -> Engine {
   engine
 }
 
-/// Compile une source avec le moteur donné.
+/// Compiles a source with the given engine.
 ///
 /// # Errors
-/// Erreur de syntaxe avec ligne et colonne.
+/// Syntax error with line and column.
 pub fn compile_with(engine: &Engine, code: &str) -> Result<AST, CompileError> {
   engine.compile(code).map_err(|err| CompileError {
     message: err.err_type().to_string(),
@@ -73,10 +73,10 @@ pub fn compile_with(engine: &Engine, code: &str) -> Result<AST, CompileError> {
   })
 }
 
-/// Compile une source avec le moteur nu : vérification de syntaxe sans exécution.
+/// Compiles a source with the bare engine: syntax check without execution.
 ///
 /// # Errors
-/// Erreur de syntaxe avec ligne et colonne.
+/// Syntax error with line and column.
 pub fn compile(code: &str) -> Result<AST, CompileError> {
   compile_with(&base_engine(), code)
 }
@@ -100,7 +100,7 @@ mod tests {
     let err = compile("// @name A\nfn on_ready() {\n  let x = ;\n}\n").unwrap_err();
     assert_eq!(err.line, 3);
     assert!(err.column > 0, "{err}");
-    assert!(err.to_string().contains("ligne 3"));
+    assert!(err.to_string().contains("line 3"));
   }
 
   #[test]

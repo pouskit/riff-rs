@@ -1,6 +1,6 @@
-; Copie de cargo-packager 0.11.8, crates/packager/src/package/nsis/installer.nsi (Apache-2.0 OR MIT).
-; Seule modification : dossier d'installation par défaut $LOCALAPPDATA\Programs\<produit> (au lieu de $LOCALAPPDATA\<produit>), car
-; $LOCALAPPDATA\Riff (natif) est le dossier de données de l'application (riff-core, paths.rs : NATIVE_DIR_NAME).
+; Copy of cargo-packager 0.11.8, crates/packager/src/package/nsis/installer.nsi (Apache-2.0 OR MIT).
+; Only change: default install folder $LOCALAPPDATA\Programs\<product> (instead of $LOCALAPPDATA\<product>), because
+; $LOCALAPPDATA\Riff (natif) is the app data folder (riff-core, paths.rs: NATIVE_DIR_NAME).
 ; Set the compression algorithm.
 !if "{{compression}}" == ""
   SetCompressor /SOLID lzma

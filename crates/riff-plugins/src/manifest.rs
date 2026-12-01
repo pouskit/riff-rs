@@ -1,4 +1,4 @@
-//! En-tête d'un plugin (`// @name ...`), nom de fichier et lecture bornée de la source.
+//! Plugin header (`// @name ...`), file name and bounded source read.
 
 use sha2::{Digest, Sha256};
 use std::fmt::Write as _;
@@ -6,15 +6,15 @@ use std::fs;
 use std::io::Read as _;
 use std::path::Path;
 
-/// Taille maximale d'un fichier `.rhai` (décision 3).
+/// Maximum size of a `.rhai` file (decision 3).
 pub const MAX_SOURCE_BYTES: u64 = 1024 * 1024;
-/// Longueur maximale d'un nom de fichier de plugin.
+/// Maximum length of a plugin file name.
 pub const MAX_FILE_NAME: usize = 128;
-/// L'en-tête est lu dans les premières lignes seulement.
+/// The header is read from the first lines only.
 const HEADER_LINES: usize = 64;
-/// Longueur maximale d'une valeur de l'en-tête, en caractères.
+/// Maximum length of a header value, in characters.
 const MAX_FIELD_CHARS: usize = 200;
-/// Extension des plugins natifs.
+/// Extension of native plugins.
 pub const EXTENSION: &str = ".rhai";
 
 const RESERVED_WINDOWS: [&str; 22] = [
@@ -22,7 +22,7 @@ const RESERVED_WINDOWS: [&str; 22] = [
   "com9", "lpt1", "lpt2", "lpt3", "lpt4", "lpt5", "lpt6", "lpt7", "lpt8", "lpt9",
 ];
 
-/// Permission déclarée par `@permissions`.
+/// Permission declared by `@permissions`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum Permission {
   Queue,
@@ -52,40 +52,40 @@ impl Permission {
     }
   }
 
-  /// Nom exact, en minuscules.
+  /// Exact name, lowercase.
   #[must_use]
   pub fn parse(value: &str) -> Option<Self> {
     Self::ALL.into_iter().find(|perm| perm.as_str() == value)
   }
 }
 
-/// Erreurs de l'en-tête, du nom ou de la lecture d'un plugin.
+/// Errors from a plugin's header, name or read.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum ManifestError {
-  #[error("nom de fichier invalide : {0}")]
+  #[error("invalid file name: {0}")]
   InvalidName(String),
-  #[error("fichier trop gros : {size} octets (maximum {MAX_SOURCE_BYTES})")]
+  #[error("file too large: {size} bytes (maximum {MAX_SOURCE_BYTES})")]
   TooLarge { size: u64 },
-  #[error("lien symbolique refusé : {0}")]
+  #[error("symbolic link rejected: {0}")]
   Symlink(String),
-  #[error("métadonnée absente : @{0}")]
+  #[error("missing metadata: @{0}")]
   Missing(&'static str),
-  #[error("permission inconnue : {0}")]
+  #[error("unknown permission: {0}")]
   UnknownPermission(String),
-  #[error("fichier illisible : {0}")]
+  #[error("unreadable file: {0}")]
   Read(String),
-  #[error("le fichier n'est pas en UTF-8")]
+  #[error("file is not UTF-8")]
   NotUtf8,
 }
 
-/// Métadonnées d'un plugin.
+/// Plugin metadata.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct Manifest {
   pub name: String,
   pub author: String,
   pub version: String,
   pub description: String,
-  /// Triées, sans doublon. Vide par défaut : aucune permission.
+  /// Sorted, no duplicates. Empty by default: no permission.
   pub permissions: Vec<Permission>,
 }
 
@@ -96,17 +96,17 @@ impl Manifest {
   }
 }
 
-/// Source lue, validée et hachée.
+/// Source read, validated and hashed.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PluginSource {
   pub file: String,
   pub manifest: Manifest,
   pub code: String,
-  /// SHA-256 hexadécimal de la source : le consentement y est lié.
+  /// Hexadecimal SHA-256 of the source: consent is bound to it.
   pub hash: String,
 }
 
-/// Nom de fichier accepté : `^[A-Za-z0-9._ -]+\.rhai$`, sans `..`, sans nom réservé de Windows.
+/// Accepted file name: `^[A-Za-z0-9._ -]+\.rhai$`, no `..`, no reserved Windows name.
 ///
 /// # Errors
 /// [`ManifestError::InvalidName`].
@@ -130,7 +130,7 @@ pub fn validate_file_name(name: &str) -> Result<(), ManifestError> {
   Ok(())
 }
 
-/// Texte affichable : caractères de contrôle retirés, longueur bornée.
+/// Displayable text: control characters removed, length bounded.
 #[must_use]
 pub fn clean_text(value: &str, max_chars: usize) -> String {
   value
@@ -142,10 +142,10 @@ pub fn clean_text(value: &str, max_chars: usize) -> String {
     .to_string()
 }
 
-/// Lit l'en-tête : lignes `//` du début du fichier.
+/// Reads the header: `//` lines at the start of the file.
 ///
 /// # Errors
-/// `@name` absent, ou permission inconnue.
+/// Missing `@name`, or unknown permission.
 pub fn parse_header(code: &str) -> Result<Manifest, ManifestError> {
   let mut manifest = Manifest::default();
   for line in code.lines().take(HEADER_LINES) {
@@ -188,7 +188,7 @@ pub fn parse_header(code: &str) -> Result<Manifest, ManifestError> {
   Ok(manifest)
 }
 
-/// SHA-256 hexadécimal.
+/// Hexadecimal SHA-256.
 #[must_use]
 pub fn sha256_hex(bytes: &[u8]) -> String {
   Sha256::digest(bytes)
@@ -199,10 +199,10 @@ pub fn sha256_hex(bytes: &[u8]) -> String {
     })
 }
 
-/// Valide une source déjà en mémoire.
+/// Validates a source already in memory.
 ///
 /// # Errors
-/// Nom, taille, encodage ou en-tête refusés.
+/// Name, size, encoding or header rejected.
 pub fn from_bytes(file: &str, bytes: &[u8]) -> Result<PluginSource, ManifestError> {
   validate_file_name(file)?;
   let size = bytes.len() as u64;
@@ -219,10 +219,10 @@ pub fn from_bytes(file: &str, bytes: &[u8]) -> Result<PluginSource, ManifestErro
   })
 }
 
-/// Lit `dir/file` : nom validé avant tout accès, lien symbolique refusé, taille vérifiée avant lecture.
+/// Reads `dir/file`: name validated before any access, symbolic link rejected, size checked before reading.
 ///
 /// # Errors
-/// Voir [`ManifestError`].
+/// See [`ManifestError`].
 pub fn load(dir: &Path, file: &str) -> Result<PluginSource, ManifestError> {
   validate_file_name(file)?;
   let path = dir.join(file);
@@ -231,7 +231,7 @@ pub fn load(dir: &Path, file: &str) -> Result<PluginSource, ManifestError> {
     return Err(ManifestError::Symlink(file.to_string()));
   }
   if !meta.is_file() {
-    return Err(ManifestError::Read(format!("{file} n'est pas un fichier")));
+    return Err(ManifestError::Read(format!("{file} is not a file")));
   }
   if meta.len() > MAX_SOURCE_BYTES {
     return Err(ManifestError::TooLarge { size: meta.len() });
@@ -247,7 +247,7 @@ pub fn load(dir: &Path, file: &str) -> Result<PluginSource, ManifestError> {
 mod tests {
   use super::*;
 
-  const HEADER: &str = "// @name Hello\n// @author Riff\n// @version 1.0.0\n// @description Dit bonjour\n// @permissions notify, queue\n\nfn on_ready() {}\n";
+  const HEADER: &str = "// @name Hello\n// @author Riff\n// @version 1.0.0\n// @description Says hello\n// @permissions notify, queue\n\nfn on_ready() {}\n";
 
   #[test]
   fn a_full_header_is_read() {
@@ -255,7 +255,7 @@ mod tests {
     assert_eq!(manifest.name, "Hello");
     assert_eq!(manifest.author, "Riff");
     assert_eq!(manifest.version, "1.0.0");
-    assert_eq!(manifest.description, "Dit bonjour");
+    assert_eq!(manifest.description, "Says hello");
     assert_eq!(
       manifest.permissions,
       vec![Permission::Queue, Permission::Notify]
@@ -420,7 +420,7 @@ mod tests {
   fn load_refuses_a_symlink() {
     let dir = temp_dir("link");
     fs::write(dir.join("real.rhai"), HEADER).unwrap();
-    // Sans le mode développeur, Windows refuse de créer un lien : le test n'a alors rien à vérifier.
+    // Without developer mode, Windows refuses to create a link: the test then has nothing to check.
     if std::os::windows::fs::symlink_file(dir.join("real.rhai"), dir.join("link.rhai")).is_ok() {
       assert!(matches!(
         load(&dir, "link.rhai"),

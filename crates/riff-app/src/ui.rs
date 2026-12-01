@@ -1,4 +1,4 @@
-//! État des écrans et messages de l'interface. La logique se trouve dans `update.rs`, les vues dans `screens/`.
+//! Screen state and interface messages. The logic lives in `update.rs`, the views in `screens/`.
 
 use crate::user_data::{SavedAlbum, SortMode, Track};
 use crate::widgets::list::VirtualList;
@@ -9,18 +9,18 @@ use serde_json::Value;
 use std::collections::{HashMap, HashSet};
 use std::time::{Duration, Instant};
 
-/// Glisser du bord de la barre latérale. `start_x` est connu au premier déplacement.
+/// Drag from the edge of the sidebar. `start_x` is known on the first move.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct SidebarDrag {
   pub start_width: u32,
   pub start_x: Option<f32>,
 }
 
-/// Pas d'une ligne de piste : boîte et écart de `.tracks-list`.
+/// Track row step: box and gap of `.tracks-list`.
 pub const ROW_HEIGHT: f32 = crate::theme::tokens::track_row::PITCH;
 const INITIAL_LIST_HEIGHT: f32 = 600.0;
 
-/// Liste de pistes affichée.
+/// Displayed track list.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum ListId {
   Favorites,
@@ -37,7 +37,7 @@ pub enum ListId {
 }
 
 impl ListId {
-  /// Identifiant du `scrollable`.
+  /// Identifier of the `scrollable`.
   #[must_use]
   pub const fn scroll_id(self) -> &'static str {
     match self {
@@ -55,14 +55,14 @@ impl ListId {
     }
   }
 
-  /// Le glisser-déposer réordonne cette liste.
+  /// Drag and drop reorders this list.
   #[must_use]
   pub const fn can_reorder(self) -> bool {
     matches!(self, Self::Favorites | Self::Playlist | Self::Queue)
   }
 }
 
-/// Filtre des résultats de recherche.
+/// Search results filter.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum SearchFilter {
   #[default]
@@ -72,7 +72,7 @@ pub enum SearchFilter {
   Albums,
 }
 
-/// Carte d'artiste en tête des résultats.
+/// Artist card at the top of the results.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct ArtistCard {
   pub name: String,
@@ -81,7 +81,7 @@ pub struct ArtistCard {
   pub verified: bool,
 }
 
-/// Résultats de recherche.
+/// Search results.
 #[derive(Debug, Clone, Default)]
 pub struct SearchState {
   pub input: String,
@@ -96,17 +96,17 @@ pub struct SearchState {
   pub loading_more: bool,
   pub error: Option<String>,
   pub history_open: bool,
-  /// Ligne de l'historique sous le pointeur (`.sh-row:hover`).
+  /// History row under the pointer (`.sh-row:hover`).
   pub hover: Option<usize>,
-  /// Pochette du premier résultat à la place de la loupe (`.search-icon-cover`, `setSearchIconCover`).
+  /// Cover of the first result in place of the magnifier (`.search-icon-cover`, `setSearchIconCover`).
   pub icon_cover: Option<String>,
-  /// Carte d'album sous le pointeur (`.search-album-card:hover`).
+  /// Album card under the pointer (`.search-album-card:hover`).
   pub album_hover: Option<usize>,
-  /// Défilement horizontal de la rangée d'albums (`updateRowFade`).
+  /// Horizontal scrolling of the album row (`updateRowFade`).
   pub albums_scroll: f32,
 }
 
-/// Rangées de l'accueil (`#sp-made`, `#sp-quick`, `#sp-trend`, `#sp-artists`).
+/// Home rows (`#sp-made`, `#sp-quick`, `#sp-trend`, `#sp-artists`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum HomeRow {
   Made,
@@ -116,7 +116,7 @@ pub enum HomeRow {
 }
 
 impl HomeRow {
-  /// Identifiant du `scrollable` horizontal.
+  /// Identifier of the horizontal `scrollable`.
   #[must_use]
   pub const fn scroll_id(self) -> &'static str {
     match self {
@@ -127,7 +127,7 @@ impl HomeRow {
     }
   }
 
-  /// Index dans `HomeState::scroll` ; `#sp-quick` est une grille qui ne défile pas.
+  /// Index into `HomeState::scroll`; `#sp-quick` is a grid that does not scroll.
   #[must_use]
   pub const fn index(self) -> Option<usize> {
     match self {
@@ -147,20 +147,20 @@ pub struct HomeState {
   pub wave_loading: bool,
   pub wave_failed: bool,
   pub mixes_busy: bool,
-  /// Nombre de mix annoncés par `planMixes` tant que `mixes_busy` (`state._plannedMixCount`).
+  /// Number of mixes announced by `planMixes` while `mixes_busy` (`state._plannedMixCount`).
   pub mixes_planned: usize,
-  /// `/api/trending` en cours : `renderTrending` montre alors un indicateur de chargement.
+  /// `/api/trending` in progress: `renderTrending` then shows a loading indicator.
   pub trending_loading: bool,
   pub started: bool,
-  /// Carte sous le pointeur (`.sp-card:hover`).
+  /// Card under the pointer (`.sp-card:hover`).
   pub hover: Option<(HomeRow, usize)>,
-  /// Levée de la pochette au survol : `transform 180ms ease` de `.sp-card-cover`, une piste par carte.
+  /// Cover lift on hover: `transform 180ms ease` of `.sp-card-cover`, one track per card.
   pub lift: crate::motion::Tracks<(HomeRow, usize)>,
-  /// Décalage horizontal des rangées `#sp-made`, `#sp-trend`, `#sp-artists` : fondus de bord (`updateRowFade`).
+  /// Horizontal offset of the rows `#sp-made`, `#sp-trend`, `#sp-artists`: edge fades (`updateRowFade`).
   pub scroll: [f32; 3],
 }
 
-/// Page d'album.
+/// Album page.
 #[derive(Debug, Clone, Default)]
 pub struct AlbumView {
   pub album: SavedAlbum,
@@ -172,14 +172,14 @@ pub struct AlbumView {
 }
 
 impl AlbumView {
-  /// Mix quotidien : ni enregistrement ni artiste cliquable.
+  /// Daily mix: neither recording nor clickable artist.
   #[must_use]
   pub fn is_mix(&self) -> bool {
     self.album.kind.as_deref() == Some("Daily Mix")
   }
 }
 
-/// Onglet de la page d'artiste.
+/// Artist page tab.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum ArtistTab {
   #[default]
@@ -187,7 +187,7 @@ pub enum ArtistTab {
   Albums,
 }
 
-/// Page d'artiste.
+/// Artist page.
 #[derive(Debug, Clone, Default)]
 pub struct ArtistView {
   pub name: String,
@@ -207,7 +207,7 @@ pub struct ArtistView {
 }
 
 impl ArtistView {
-  /// Nombre de titres affichés : 5, ou tous.
+  /// Number of tracks shown: 5, or all.
   #[must_use]
   pub fn visible_tracks(&self) -> usize {
     if self.expanded {
@@ -218,7 +218,7 @@ impl ArtistView {
   }
 }
 
-/// Grille de cartes d'album hors recherche : vue « Albums », rangée d'albums de « Mes fichiers » ou onglet « Albums » d'un artiste.
+/// Album card grid outside search: "Albums" view, album row of "My files", or the "Albums" tab of an artist.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CardGrid {
   Saved,
@@ -226,7 +226,7 @@ pub enum CardGrid {
   Artist,
 }
 
-/// Onglet de la bibliothèque de la barre latérale.
+/// Sidebar library tab.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum SidebarTab {
   #[default]
@@ -235,7 +235,7 @@ pub enum SidebarTab {
   Queue,
 }
 
-/// Onglet du panneau « Now playing and queue ».
+/// Tab of the "Now playing and queue" panel.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum QueueTab {
   #[default]
@@ -243,27 +243,27 @@ pub enum QueueTab {
   Recent,
 }
 
-/// Panneau « Now playing and queue » : fermé à chaque lancement, jamais écrit sur disque.
+/// "Now playing and queue" panel: closed on each launch, never written to disk.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct QueuePanel {
   pub open: bool,
   pub tab: QueueTab,
-  /// Fondu et glissement de `.open` (`styles.css:10927-10940`).
+  /// Fade and slide of `.open` (`styles.css:10927-10940`).
   pub motion: crate::motion::PanelMotion,
 }
 
-/// Panneau du jam : fermé à chaque lancement, jamais écrit sur disque.
+/// Jam panel: closed on each launch, never written to disk.
 #[derive(Debug, Clone, Default)]
 pub struct JamPanel {
   pub open: bool,
   pub motion: crate::motion::PanelMotion,
-  /// Code d'invitation à rejoindre.
+  /// Invitation code to join.
   pub code: String,
-  /// Nom saisi ; vide : nom enregistré ou par défaut.
+  /// Name entered; empty: saved or default name.
   pub name: String,
 }
 
-/// Fenêtre de saisie ou d'information.
+/// Input or information window.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Modal {
   CreatePlaylist {
@@ -287,11 +287,11 @@ pub enum Modal {
   Tools,
   Download,
   Import(crate::manage::ImportKind),
-  /// Rapport d'un import depuis Riff ou depuis un compte `.rfacc` : des noms de clés, jamais de valeur.
+  /// Report of an import from Riff or from a `.rfacc` account: key names only, never values.
   ImportReport(Box<crate::import_report::ImportReport>),
 }
 
-/// Pression sur une ligne, en attente de son relâchement.
+/// Press on a row, waiting for its release.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct RowPress {
   pub list: ListId,
@@ -299,13 +299,13 @@ pub struct RowPress {
   pub over: usize,
 }
 
-/// Commandes sur une piste, depuis une ligne, un menu ou la barre de lecture.
+/// Track commands, from a row, a menu or the playbar.
 #[derive(Debug, Clone, PartialEq)]
 pub enum TrackCommand {
   ToggleFavorite,
   AddToPlaylist,
   AddToQueue,
-  /// Seulement dans un jam : juste après le titre en cours.
+  /// Only in a jam: right after the current track.
   PlayNext,
   PinToSidebar,
   PinToTop(String),
@@ -321,7 +321,7 @@ pub enum TrackCommand {
   OpenArtist(String),
 }
 
-/// Messages du lecteur.
+/// Player messages.
 #[derive(Debug, Clone)]
 pub enum PlayerMessage {
   TogglePlay,
@@ -345,13 +345,13 @@ pub enum PlayerMessage {
   Level(f32),
   AutoplayReady(Vec<Track>),
   PlayMyWave,
-  /// Reprise du lancement, quand la fenêtre ne l'a pas encore lancée.
+  /// Launch resume, when the window has not started it yet.
   Resume,
-  /// Nouvel essai de la reprise pour ce jeton.
+  /// New resume attempt for this token.
   ResumeRetry(u64),
 }
 
-/// Réponses JSON du core, par demande.
+/// JSON responses from the core, per request.
 #[derive(Debug, Clone, PartialEq)]
 pub enum ReplyTag {
   Vibe { refresh: bool },
@@ -374,12 +374,12 @@ pub enum ReplyTag {
   Ignored,
 }
 
-/// Messages des écrans.
+/// Screen messages.
 #[derive(Debug, Clone)]
 pub enum UiMessage {
   Reply(ReplyTag, Result<Value, String>),
   SaveDue(u64),
-  // Lignes de piste.
+  // Track rows.
   RowPressed(ListId, usize),
   RowEntered(ListId, usize),
   RowLeft(ListId, usize),
@@ -407,30 +407,30 @@ pub enum UiMessage {
   HistoryHover(Option<usize>),
   SetPlatform(String),
   SetSearchFilter(SearchFilter),
-  /// Page des résultats défilée : décalage et hauteur visible (`#main-content` scroll, `app.js:10417`).
+  /// Scrolled results page: offset and visible height (`#main-content` scroll, `app.js:10417`).
   SearchScrolled(f32, f32),
-  /// Pointeur entré (`true`) ou sorti (`false`) d'une carte d'album.
+  /// Pointer entered (`true`) or left (`false`) an album card.
   SearchAlbumHover(usize, bool),
   SearchAlbumsScrolled(f32),
-  /// Pointeur entré (`true`) ou sorti (`false`) d'une carte des vues « Albums » et « Mes fichiers ».
+  /// Pointer entered (`true`) or left (`false`) a card of the "Albums" and "My files" views.
   CardHover(CardGrid, usize, bool),
-  /// Page « Mes fichiers » défilée : décalage et hauteur visible.
+  /// Scrolled "My files" page: offset and visible height.
   LocalScrolled(f32, f32),
-  /// Page « Titres aimés » défilée : décalage et hauteur visible.
+  /// Scrolled "Liked tracks" page: offset and visible height.
   FavoritesScrolled(f32, f32),
-  /// Page « Détail d'album » défilée : décalage et hauteur visible.
+  /// Scrolled "Album detail" page: offset and visible height.
   AlbumScrolled(f32, f32),
-  /// Page du détail d'une playlist défilée : décalage et hauteur visible.
+  /// Scrolled playlist detail page: offset and visible height.
   PlaylistScrolled(f32, f32),
-  /// Menu de tri de la playlist ouvert ou fermé (`#playlist-sort-dropdown.open`, `app.js:12419-12439`).
+  /// Playlist sort menu open or closed (`#playlist-sort-dropdown.open`, `app.js:12419-12439`).
   PlaylistSortOpen(bool),
-  /// Page « Historique » défilée : décalage et hauteur visible.
+  /// Scrolled "History" page: offset and visible height.
   HistoryScrolled(f32, f32),
-  /// Page « File d'attente » défilée : décalage et hauteur visible.
+  /// Scrolled "Queue" page: offset and visible height.
   QueueScrolled(f32, f32),
-  /// Rangée d'albums de « Mes fichiers » défilée (`updateRowFade`).
+  /// Scrolled album row of "My files" (`updateRowFade`).
   LocalAlbumsScrolled(f32),
-  /// Bouton « Copy error & diagnostics » (`#btn-copy-search-err`, `app.js:10004`).
+  /// Button "Copy error & diagnostics" (`#btn-copy-search-err`, `app.js:10004`).
   CopySearchError,
   HistoryOpen(usize),
   HistoryRemove(usize),
@@ -439,15 +439,15 @@ pub enum UiMessage {
   FocusSearch,
   // Accueil.
   HomeRefresh,
-  /// Pointeur entré (`true`) ou sorti (`false`) d'une carte de l'accueil.
+  /// Pointer entered (`true`) or left (`false`) a home card.
   HomeHover(HomeRow, usize, bool),
-  /// Rangée de cartes défilée (`updateRowFade`).
+  /// Scrolled card row (`updateRowFade`).
   HomeRowScrolled(HomeRow, f32),
-  /// Encart d'import Spotify : bouton « Open Integrations » et croix.
+  /// Spotify import box: "Open Integrations" button and close icon.
   SpotifyPromoOpen,
   SpotifyPromoClose,
   OpenMix(usize),
-  /// Bouton « Play » d'une carte de mix de l'accueil : lecture dans l'ordre, sans ouvrir la page.
+  /// "Play" button of a home mix card: plays in order, without opening the page.
   PlayMix(usize),
   RateMix(bool),
   MixReady {
@@ -472,7 +472,7 @@ pub enum UiMessage {
   ArtistBlock,
   ArtistBio,
   OpenFollowedArtist(usize),
-  // Filtres et tris.
+  // Filters and sorts.
   FavoritesQuery(String),
   LocalQuery(String),
   PlaylistQuery(String),
@@ -498,12 +498,12 @@ pub enum UiMessage {
   PlaylistRename(String),
   PlaylistDescription(String),
   PlaylistPlay,
-  /// « Play » de « Titres aimés » : dans l'ordre affiché.
+  /// "Play" of "Liked tracks": in displayed order.
   FavoritesPlay,
-  /// Bascule de l'aléatoire de la liste ouverte (titres aimés ou playlist), mémorisée pour elle seule.
+  /// Shuffle toggle of the open list (liked tracks or playlist), remembered for that list only.
   ListShuffleToggle,
   FavoritesExport,
-  /// Nom, description et affiche des titres aimés, éditables comme ceux d'une playlist.
+  /// Name, description and poster of liked tracks, editable like those of a playlist.
   FavoritesRename(String),
   FavoritesDescription(String),
   FavoritesPickCover,
@@ -512,21 +512,21 @@ pub enum UiMessage {
   PlaylistDeleted(String),
   PlaylistPickCover,
   PlaylistCoverPicked(String, Option<std::path::PathBuf>),
-  /// Clic droit sur l'affiche de la page (playlist ouverte ou titres aimés) : choisir une image, revenir à l'affiche par défaut.
+  /// Right click on the page poster (open playlist or liked tracks): choose an image, or go back to the default poster.
   CoverMenu(Point),
-  /// Revient à l'affiche par défaut de la page affichée.
+  /// Goes back to the default poster of the displayed page.
   CoverReset,
   PlaylistExport(String),
   PlaylistExported(Result<String, String>),
   PlaylistMenu(String, Point),
-  // Barre latérale.
+  // Sidebar.
   SidebarTab(SidebarTab),
-  /// Titre de la bibliothèque joué seul (`playTrack(track, [track], 0, 'sidebar-pinned')`, `app.js:27309`).
+  /// Library track played alone (`playTrack(track, [track], 0, 'sidebar-pinned')`, `app.js:27309`).
   SidebarPlayTrack(Box<Track>),
-  /// Rangée `.sb-lib-row` de la bibliothèque sous le pointeur (indice dans le flux).
+  /// `.sb-lib-row` library row under the pointer (index in the feed).
   SidebarRowEntered(usize),
   SidebarRowLeft(usize),
-  /// Défilement du flux de la bibliothèque (`fade-top`, `app.js:27454`).
+  /// Library feed scrolling (`fade-top`, `app.js:27454`).
   SidebarFeedScrolled(f32),
   SidebarMenu(String, Point),
   SidebarMove(String, i32),
@@ -536,46 +536,46 @@ pub enum UiMessage {
   SidebarDragEnd,
   SidebarToggle,
   SidebarEdgeHover(bool),
-  // Panneau « Now playing and queue ».
+  // "Now playing and queue" panel.
   ToggleQueuePanel,
   QueuePanelTab(QueueTab),
-  /// Index dans la file d'un titre « Next up ».
+  /// Queue index of a "Next up" track.
   QueuePanelPlay(usize),
-  /// Rang dans les récents affichés.
+  /// Rank in the displayed recents.
   QueuePanelPlayRecent(usize),
-  // Fenêtre.
+  // Window.
   TitlebarHover(bool),
-  /// Pointeur entré ou sorti de la pochette de la barre de lecture (`#playbar-artwork-wrapper`, `app.js:16830-16841`).
+  /// Pointer entered or left the playbar cover (`#playbar-artwork-wrapper`, `app.js:16830-16841`).
   CoverHover(bool),
-  /// Pointeur entré (`true`) ou sorti d'un bouton rond de la barre de lecture, désigné par son glyphe.
+  /// Pointer entered (`true`) or left a round playbar button, identified by its glyph.
   ControlHover(crate::motion::ControlKey, bool),
-  /// L'élément de cette clé a quitté la vue sous le pointeur (liste rechargée, catégorie changée, instance remplacée à sa place) : aucune
-  /// sortie ne viendra, son survol, son appui et ses ondes sont oubliés sans transition (`motion::ControlHover::forget`).
+  /// The element of this key left the view under the pointer (list reloaded, category changed, instance replaced in place): no
+  /// exit event will come; its hover, press and ripples are forgotten without transition (`motion::ControlHover::forget`).
   ControlGone(crate::motion::ControlKey),
-  /// Appui sur un bouton (`pointerdown`, avec le point du clic relatif au bouton et sa taille) ou relâchement (`pointerup`) : pose
-  /// la classe `.pressed` et l'onde (`app.js:2607-2638`).
+  /// Press on a button (`pointerdown`, with the click point relative to the button and its size) or release (`pointerup`): sets
+  /// the `.pressed` class and the ripple (`app.js:2607-2638`).
   Touch(crate::motion::ControlKey, Option<(iced::Point, iced::Size)>),
-  /// Pointeur dans `#right-panel` : montre les commandes (`showRpControls`, `app.js:14243`).
+  /// Pointer in `#right-panel`: shows the controls (`showRpControls`, `app.js:14243`).
   PanelMoved,
   PanelLeft,
-  /// Échéance du cache des commandes, de cette génération.
+  /// Expiry of the command cache, for this generation.
   PanelControlsDue(u64),
   FileDropped(std::path::PathBuf),
   DropFlush(u64),
   FocusSaved(Option<usize>),
 }
 
-/// Commandes du panneau droit (`.rp-controls-visible`) : visibles tant que le pointeur bouge dans le panneau.
+/// Right panel controls (`.rp-controls-visible`): visible while the pointer moves in the panel.
 #[derive(Debug, Clone, Default)]
 pub struct PanelControls {
   pub visible: bool,
   pub hovered: bool,
   pub last_move: Option<Instant>,
-  /// Seule l'échéance de la dernière génération agit.
+  /// Only the expiry of the latest generation takes effect.
   pub generation: u64,
 }
 
-/// État des écrans, hors données enregistrées.
+/// Screen state, excluding saved data.
 #[derive(Debug, Clone, Default)]
 pub struct Ui {
   pub search: SearchState,
@@ -586,16 +586,16 @@ pub struct Ui {
   pub favorites_query: String,
   pub local_query: String,
   pub playlist_query: String,
-  /// Menu de tri du détail de playlist ouvert (ou de la page des titres aimés, qui a le même en-tête).
+  /// Playlist detail sort menu open (or the "Liked tracks" page sort menu, which has the same header).
   pub playlist_sort_open: bool,
-  /// Ordre d'affichage des listes triées et filtrées : indices dans les données.
+  /// Display order of sorted and filtered lists: indices into the data.
   pub favorites_order: Vec<usize>,
   pub local_order: Vec<usize>,
   pub playlist_order: Vec<usize>,
   pub lists: HashMap<ListId, VirtualList>,
-  /// Ligne de piste sous le pointeur (`.track-row:hover`).
+  /// Track row under the pointer (`.track-row:hover`).
   pub row_hover: Option<(ListId, usize)>,
-  /// Fond de survol animé des lignes de titres : une piste par ligne, 0 au repos et 1 survolée.
+  /// Animated hover background of track rows: one track per row, 0 at rest and 1 when hovered.
   pub row_fade: crate::motion::Tracks<(ListId, usize)>,
   pub press: Option<RowPress>,
   pub modifiers: Modifiers,
@@ -604,9 +604,9 @@ pub struct Ui {
   pub selection_list: Option<ListId>,
   pub modal: Option<Modal>,
   pub sidebar_tab: SidebarTab,
-  /// Rangée de la bibliothèque sous le pointeur (`.sb-lib-row:hover`).
+  /// Library row under the pointer (`.sb-lib-row:hover`).
   pub sidebar_hover: Option<usize>,
-  /// Défilement vertical du flux de la bibliothèque, en pixels écran.
+  /// Vertical scrolling of the library feed, in screen pixels.
   pub sidebar_scroll: f32,
   pub queue_panel: QueuePanel,
   pub jam_panel: JamPanel,
@@ -618,36 +618,36 @@ pub struct Ui {
   pub autoplay_loading: bool,
   pub radio_loading: bool,
   pub radio_waiting: bool,
-  /// Fondu à appliquer quand la lecture auto ou la radio auront trouvé le titre suivant.
+  /// Fade to apply when autoplay or radio has found the next track.
   pub waiting_crossfade: Option<u32>,
   pub local_rescanned: bool,
-  /// Carte sous le pointeur (`.search-album-card:hover`) dans « Albums » ou « Mes fichiers ».
+  /// Card under the pointer (`.search-album-card:hover`) in "Albums" or "My files".
   pub card_hover: Option<(CardGrid, usize)>,
-  /// Défilement horizontal de la rangée d'albums de « Mes fichiers ».
+  /// Horizontal scrolling of the album row of "My files".
   pub local_albums_scroll: f32,
   pub dropped: Vec<std::path::PathBuf>,
   pub drop_generation: u64,
-  /// Ordinal du widget qui avait le focus avant la superposition.
+  /// Ordinal of the widget that had focus before the overlay.
   pub saved_focus: Option<usize>,
-  /// Page de réglages.
+  /// Settings page.
   pub prefs: crate::prefs::SettingsUi,
-  /// Éditeur de code ouvert (plugin ou thème).
+  /// Code editor open (plugin or theme).
   pub editor: Option<crate::code_editor::CodeEditor>,
-  /// Éditeur de thème ouvert.
+  /// Theme editor open.
   pub theme_editor: Option<crate::theme_editor::ThemeDraft>,
-  /// Fenêtre audio et son courant.
+  /// Audio window and current audio output.
   pub audio: crate::audio_prefs::AudioUi,
-  /// Écrans de gestion.
+  /// Management screens.
   pub manage: crate::manage::ManageUi,
-  /// Fenêtre de téléchargement.
+  /// Download window.
   pub download: crate::download_ui::DownloadUi,
   pub titlebar_hovered: bool,
-  /// Survol animé des boutons ronds de la barre de lecture (`.btn-icon-pill`, `.control-btn`).
+  /// Animated hover of the round playbar buttons (`.btn-icon-pill`, `.control-btn`).
   pub controls: crate::motion::ControlHover,
   pub panel_controls: PanelControls,
 }
 
-/// Pas d'une ligne : celui de `track_row`, plus bas dans un album (sans vignette).
+/// Row step: that of `track_row`, lower in an album (without thumbnail).
 fn row_height(id: ListId) -> f32 {
   if id == ListId::Album {
     crate::theme::tokens::album_detail::ROW_HEIGHT + crate::theme::tokens::track_row::LIST_GAP
@@ -657,7 +657,7 @@ fn row_height(id: ListId) -> f32 {
 }
 
 impl Ui {
-  /// Défilement d'une liste.
+  /// Scrolling of a list.
   #[must_use]
   pub fn list(&self, id: ListId) -> VirtualList {
     self

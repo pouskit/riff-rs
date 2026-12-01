@@ -1,4 +1,4 @@
-//! Éléments communs des écrans : pochettes, cartes, lignes de piste.
+//! Common screen elements: covers, cards, track rows.
 
 use super::chrome::{tip, tips};
 use super::home::{Roles, blend, explicit_badge, row_icon_pill};
@@ -29,14 +29,14 @@ use iced::{
 const CARD_WIDTH: f32 = 148.0;
 pub const SIZE_DETAIL: f32 = 200.0;
 
-/// Part de `on-surface` du calque `--hl` d'une rangée de réglage à l'instant de la vue : `.setting-item:hover { --hl: 4% }`
-/// (`tokens::touch::SETTING_HOVER_SHARE`), animé en `.18s ease` par `ControlHover`.
+/// Share of `on-surface` in the `--hl` layer of a setting row at the view instant: `.setting-item:hover { --hl: 4% }`
+/// (`tokens::touch::SETTING_HOVER_SHARE`), animated in `.18s ease` by `ControlHover`.
 #[must_use]
 pub fn setting_hl(key: ControlKey) -> f32 {
   tokens::touch::SETTING_HOVER_SHARE * crate::motion::view_mix(key).color
 }
 
-/// Fond d'une rangée de réglage : `base` (fond de repos) sous le calque `on-surface` de `--hl`.
+/// Background of a setting row: `base` (rest background) under the `on-surface` layer of `--hl`.
 #[must_use]
 pub fn setting_fill(on_surface: Color, base: Color, key: ControlKey) -> Color {
   let share = setting_hl(key);
@@ -47,7 +47,7 @@ pub fn setting_fill(on_surface: Color, base: Color, key: ControlKey) -> Color {
   }
 }
 
-/// Entrée et sortie du pointeur d'une rangée de réglage : instants du survol animé (`ControlHover`). À omettre pour une rangée
+/// Pointer enter and exit of a setting row: instants of the animated hover (`ControlHover`). Omit for a row
 /// `.is-disabled` (`pointer-events: none`, `styles.css:3502-3506`).
 pub fn setting_hover<'a>(
   key: ControlKey,
@@ -62,7 +62,7 @@ pub fn placeholder_style(theme: &Theme) -> container::Style {
     .border(border::rounded(8))
 }
 
-/// Pochette de la taille affichée `display`, décodée à `size`. Absente ou pas encore chargée : un aplat.
+/// Cover at displayed size `display`, decoded at `size`. Absent or not loaded yet: a flat color.
 pub fn cover<'a>(
   app: &App,
   url: Option<&str>,
@@ -87,7 +87,7 @@ pub fn cover<'a>(
   }
 }
 
-/// Grande pochette d'une page.
+/// Large cover of a page.
 pub fn big_cover<'a>(
   app: &App,
   url: Option<String>,
@@ -97,7 +97,7 @@ pub fn big_cover<'a>(
   cover(app, url.as_deref(), display, SIZE_HERO, round)
 }
 
-/// Pochette à 4 images d'un mix.
+/// Cover made of 4 images of a mix.
 pub fn grid_cover<'a>(app: &App, urls: &[String], display: f32) -> Element<'a, Message> {
   let side = (display - 4.0) / 2.0;
   let cell = |index: usize| {
@@ -117,7 +117,7 @@ pub fn grid_cover<'a>(app: &App, urls: &[String], display: f32) -> Element<'a, M
   .into()
 }
 
-/// Pochette d'une playlist : image choisie, sinon première pochette (`renderPlaylistCover`).
+/// Cover of a playlist: chosen image, otherwise first cover (`renderPlaylistCover`).
 #[must_use]
 pub fn playlist_cover_url(playlist: &Playlist) -> Option<String> {
   playlist
@@ -129,7 +129,7 @@ pub fn playlist_cover_url(playlist: &Playlist) -> Option<String> {
     .or_else(|| playlist.tracks.iter().find_map(Track::thumb_url))
 }
 
-/// Titre et sous-titre d'un écran.
+/// Title and subtitle of a screen.
 pub fn title_line<'a>(title: String, subtitle: String) -> Element<'a, Message> {
   column![text(title).size(26), text(subtitle).size(13)]
     .spacing(2)
@@ -144,7 +144,7 @@ pub fn section_title<'a>(title: String) -> Element<'a, Message> {
     .into()
 }
 
-/// Message centré d'une liste vide.
+/// Centered message of an empty list.
 pub fn empty_hint<'a>(app: &App, key: &str) -> Element<'a, Message> {
   container(text(app.i18n.t(key)).size(14))
     .center_x(Fill)
@@ -164,7 +164,7 @@ pub fn chip<'a>(label: String, selected: bool, message: Message) -> Element<'a, 
     .into()
 }
 
-/// Choix du tri : manuel, plus récent, plus ancien.
+/// Sort choice: manual, newest, oldest.
 pub fn sort_chips<'a>(
   app: &App,
   current: SortMode,
@@ -181,7 +181,7 @@ pub fn sort_chips<'a>(
   .into()
 }
 
-/// Contenu d'une carte.
+/// Card content.
 pub struct Card {
   pub cover: Option<String>,
   pub title: String,
@@ -230,7 +230,7 @@ pub fn card<'a>(app: &App, card: Card) -> Element<'a, Message> {
     .into()
 }
 
-/// Carte avec menu contextuel.
+/// Card with context menu.
 pub fn card_with_context<'a>(
   app: &App,
   card: Card,
@@ -244,7 +244,7 @@ pub fn card_with_context<'a>(
     .into()
 }
 
-/// Rangée de cartes qui défile horizontalement.
+/// Row of cards scrolling horizontally.
 pub fn cards_row<'a>(
   cards: impl IntoIterator<Item = Element<'a, Message>>,
 ) -> Element<'a, Message> {
@@ -261,7 +261,7 @@ pub fn cards_row<'a>(
   .into()
 }
 
-/// Cartes qui passent à la ligne.
+/// Cards that wrap onto the next line.
 pub fn wrap_cards<'a>(cards: Vec<Element<'a, Message>>) -> Element<'a, Message> {
   Row::from_vec(cards).spacing(4).wrap().into()
 }
@@ -294,7 +294,7 @@ pub fn album_grid<'a>(
   wrap_cards(cards.collect())
 }
 
-/// Artistes cliquables, séparés par des virgules.
+/// Clickable artists, separated by commas.
 pub fn artist_links<'a>(
   raw: &str,
   size: f32,
@@ -316,7 +316,7 @@ pub fn artist_links<'a>(
   Row::with_children(parts).spacing(4).clip(true).into()
 }
 
-/// Boutons d'une ligne.
+/// Buttons of a row.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RowAction {
   Share,
@@ -344,8 +344,8 @@ impl RowAction {
   }
 }
 
-/// Boutons d'une ligne dans l'ordre de Riff (`createTrackRow`) : partage, favori, pochette et bannière, ajout à une
-/// playlist, puis téléchargement ou retrait des fichiers, puis retrait de la playlist ou de la file.
+/// Buttons of a row in Riff's order (`createTrackRow`): share, favorite, cover and banner, add to a
+/// playlist, then download or removal of the files, then removal from the playlist or the queue.
 pub fn row_actions(list: ListId, track: &Track) -> Vec<RowAction> {
   let local = list == ListId::Local || track.is_local();
   let mut actions = vec![
@@ -367,13 +367,13 @@ pub fn row_actions(list: ListId, track: &Track) -> Vec<RowAction> {
   actions
 }
 
-/// Boutons visibles d'une ligne : `.track-row .track-row-actions > button:not(.btn-fav):not(.btn-remove-from-queue)`
-/// est masqué (`styles.css:10013`). Les autres actions passent par le menu contextuel.
+/// Visible buttons of a row: `.track-row .track-row-actions > button:not(.btn-fav):not(.btn-remove-from-queue)`
+/// is hidden (`styles.css:10013`). The other actions go through the context menu.
 const fn shown_in_row(action: RowAction) -> bool {
   matches!(action, RowAction::Favorite | RowAction::RemoveFromQueue)
 }
 
-/// Clé i18n de l'infobulle d'un bouton de ligne : le favori suit son état.
+/// i18n key of the tooltip of a row button: the favorite follows its state.
 const fn row_action_key(action: RowAction, favorite: bool) -> &'static str {
   match action {
     RowAction::Favorite => tips::favorite(favorite),
@@ -382,7 +382,7 @@ const fn row_action_key(action: RowAction, favorite: bool) -> &'static str {
   }
 }
 
-/// Numéro de la ligne : `index + 1`, ou `track.no` dans un album (`app.js:11198`).
+/// Row number: `index + 1`, or `track.no` in an album (`app.js:11198`).
 fn row_number(list: ListId, track: &Track, index: usize) -> usize {
   let album_no = (list == ListId::Album)
     .then(|| track.extra.get("no").and_then(serde_json::Value::as_u64))
@@ -400,7 +400,7 @@ fn row_line<'a>(label: String, size: f32, font: iced::Font, color: Color) -> Ele
     .into()
 }
 
-/// `.sp-playing-bars` : quatre barres de hauteur `heights` (fractions de 14 px, `App::bar_heights`), à la place du numéro de la piste en cours.
+/// `.sp-playing-bars`: four bars of height `heights` (fractions of 14 px, `App::bar_heights`), in place of the current track number.
 fn playing_bars<'a>(roles: Roles, heights: [f32; 4]) -> Element<'a, Message> {
   let bar = |height: f32| {
     container(space())
@@ -428,7 +428,7 @@ fn playing_bars<'a>(roles: Roles, heights: [f32; 4]) -> Element<'a, Message> {
   .into()
 }
 
-/// `.track-row-thumb-wrap` : icône de repli sous l'image, `surface-container-high`.
+/// `.track-row-thumb-wrap`: fallback icon under the image, `surface-container-high`.
 fn row_thumb<'a>(
   app: &App,
   roles: Roles,
@@ -461,8 +461,8 @@ fn row_thumb<'a>(
     .into()
 }
 
-/// `.track-row-artist-wrap` : pastille explicite puis un lien par artiste (`renderClickableArtists`),
-/// séparés par `, ` à 75 % d'opacité (`.artist-sep`, `styles.css:1743`).
+/// `.track-row-artist-wrap`: explicit badge then one link per artist (`renderClickableArtists`),
+/// separated by `, ` at 75 % opacity (`.artist-sep`, `styles.css:1743`).
 fn row_artist<'a>(
   roles: Roles,
   track: &Track,
@@ -507,10 +507,10 @@ fn row_artist<'a>(
   wrap.clip(true).into()
 }
 
-/// Couleur du voile qui rend l'opacité d'un groupe (`m3FadeUp`) : celle de `base` sur le fond uni de la page, aucune sur une image de fond
-/// ou un halo (iced n'a pas d'opacité de groupe, voir `widgets::view_transition`).
+/// Color of the veil that renders the opacity of a group (`m3FadeUp`): that of `base` on the solid page background, none on a background image
+/// or a glow (iced has no group opacity, see `widgets::view_transition`).
 pub fn fade_veil(app: &App, base: Color) -> Option<Color> {
-  // Le choix du départ ne tient plus si un halo apparaît pendant le fondu : le voile ne se peint jamais sur lui.
+  // The starting choice no longer holds if a glow appears during the fade: the veil is never painted over it.
   (app
     .entry_motion
     .plain
@@ -519,12 +519,12 @@ pub fn fade_veil(app: &App, base: Color) -> Option<Color> {
   .then_some(base)
 }
 
-/// Largeur maximale du libellé « Added by » d'une rangée de la file en jam.
+/// Maximum width of the "Added by" label of a queue row in a jam.
 const ADDED_BY_WIDTH: f32 = 140.0;
 
-/// Ligne d'une piste (`createTrackRow`, `styles.css:1577-1780`) : numéro, vignette, titre et artiste,
-/// durée, puis le bouton favori qui n'apparaît qu'au survol. Dans la page artiste, `#view-artist` change les
-/// mesures (`styles.css:2034-2082`), retire le numéro et remplace le favori par le bouton « ... » toujours visible.
+/// Track row (`createTrackRow`, `styles.css:1577-1780`): number, thumbnail, title and artist,
+/// duration, then the favorite button that only appears on hover. On the artist page, `#view-artist` changes the
+/// measures (`styles.css:2034-2082`), removes the number and replaces the favorite with the "..." button, always visible.
 pub fn track_row(app: &App, list: ListId, index: usize) -> Element<'_, Message> {
   let in_artist = list == ListId::Artist;
   let pitch = if in_artist {
@@ -551,7 +551,7 @@ pub fn track_row(app: &App, list: ListId, index: usize) -> Element<'_, Message> 
     press.list == list && press.over == index && press.from != index && list.can_reorder()
   });
   let hovered = app.ui.row_hover == Some((list, index));
-  // `background-color 140ms ease` : sans piste (état posé sans message, banc), le survol vaut 0 ou 1.
+  // `background-color 140ms ease`: without track (state set without message, bench), the hover is 0 or 1.
   let hover_mix = app
     .ui
     .row_fade
@@ -559,7 +559,7 @@ pub fn track_row(app: &App, list: ListId, index: usize) -> Element<'_, Message> 
   let ui = |message: UiMessage| Message::Ui(message);
   let command = |command: TrackCommand| ui(UiMessage::RowCommand(list, index, command));
 
-  // Mesures de la ligne : celles de `.track-row`, ou de `#view-artist .track-row` (`styles.css:2034-2068`).
+  // Row measures: those of `.track-row`, or of `#view-artist .track-row` (`styles.css:2034-2068`).
   let (title_size, artist_size, duration_size, thumb, thumb_radius, pad_x, pad_y, gap, height) =
     if in_artist {
       (
@@ -608,7 +608,7 @@ pub fn track_row(app: &App, list: ListId, index: usize) -> Element<'_, Message> 
   } else {
     roles.on_surface
   };
-  // `.track-row-title` : `text-overflow: ellipsis` (`styles.css:1681`) sur la largeur de la colonne.
+  // `.track-row-title`: `text-overflow: ellipsis` (`styles.css:1681`) on the column width.
   let title_text = track.title_text().to_string();
   let title_height = title_size * tokens::home::H2_LINE;
   let title = responsive(move |size| {
@@ -640,8 +640,8 @@ pub fn track_row(app: &App, list: ListId, index: usize) -> Element<'_, Message> 
     },
   );
   let favorite = app.data.is_favorite(track);
-  // `.track-row-actions` : `opacity: 0` hors survol, la place reste réservée. Page artiste : `opacity: 1`
-  // et seul `.btn-row-more` reste affiché (`styles.css:2069-2081`, `app.js:11375`).
+  // `.track-row-actions`: `opacity: 0` except on hover, the space stays reserved. Artist page: `opacity: 1`
+  // and only `.btn-row-more` stays displayed (`styles.css:2069-2081`, `app.js:11375`).
   let actions = if in_artist {
     Row::new().push(tip(
       row_icon_pill(
@@ -697,7 +697,7 @@ pub fn track_row(app: &App, list: ListId, index: usize) -> Element<'_, Message> 
     ));
   }
   line = line.push(info);
-  // En jam, la file dit qui a ajouté le titre, juste avant la durée.
+  // In a jam, the queue says who added the track, just before the duration.
   if list == ListId::Queue
     && let Some(by) = super::queue_panel::added_by(app, Some(index))
   {
@@ -723,7 +723,7 @@ pub fn track_row(app: &App, list: ListId, index: usize) -> Element<'_, Message> 
   } else if current {
     Some(roles.high)
   } else if hover_mix > 0.0 {
-    // `transparent` vers la couleur : interpolation prémultipliée, la teinte reste, seule l'opacité monte.
+    // `transparent` toward the color: premultiplied interpolation, the hue stays, only the opacity rises.
     let target = if in_album {
       roles.high
     } else {
@@ -768,7 +768,7 @@ pub fn track_row(app: &App, list: ListId, index: usize) -> Element<'_, Message> 
     .on_context(move |position| Message::Ui(UiMessage::RowMenu(list, index, position)))
     .ripple_key(ControlKey::new((list, index)), roles.on_surface, radius)
     .radius(radius);
-  // `m3FadeUp` de `.track-row` : opacité seule (voir `tokens::fade_up::ROW_OFFSET`), rang = `:nth-child` de la ligne.
+  // `m3FadeUp` of `.track-row`: opacity only (see `tokens::fade_up::ROW_OFFSET`), rank = the row's `:nth-child`.
   let entry: Element<'_, Message> = view_transition(
     entry,
     app.entry_motion.row_pose(index, app.now),
@@ -780,7 +780,7 @@ pub fn track_row(app: &App, list: ListId, index: usize) -> Element<'_, Message> 
     .into()
 }
 
-/// Liste virtualisée de pistes.
+/// Virtualized track list.
 pub fn track_list(app: &App, list: ListId) -> Element<'_, Message> {
   app.ui.list(list).view(
     list.scroll_id(),
@@ -796,7 +796,7 @@ pub fn track_list(app: &App, list: ListId) -> Element<'_, Message> {
   )
 }
 
-/// Barre de sélection (`updateBulkSelectBar`).
+/// Selection bar (`updateBulkSelectBar`).
 pub fn selection_bar(app: &App) -> Option<Element<'_, Message>> {
   if app.ui.selection.is_empty() {
     return None;
@@ -842,8 +842,8 @@ pub fn selection_bar(app: &App) -> Option<Element<'_, Message>> {
   )
 }
 
-/// `.main-content` : page qui défile d'un bloc, avec le remplissage du panneau central. La barre de
-/// 5 px ne prend sa place que si la page déborde (mesuré : bord droit à 1572 px sur `04e`, 1568 px sur `03`).
+/// `.main-content`: page that scrolls as one block, with the padding of the central panel. The bar
+/// 5 px only takes its place if the page overflows (measured: right edge at 1572 px on `04e`, 1568 px on `03`).
 pub(super) fn main_page<'a>(
   roles: Roles,
   content: Element<'a, Message>,
@@ -870,7 +870,7 @@ pub(super) fn main_page<'a>(
   .height(Fill)
 }
 
-/// Colonne de lignes simples pour la barre latérale.
+/// Column of simple rows for the sidebar.
 pub fn plain_column<'a>(items: Vec<Element<'a, Message>>) -> Element<'a, Message> {
   Column::from_vec(items).spacing(2).width(Fill).into()
 }

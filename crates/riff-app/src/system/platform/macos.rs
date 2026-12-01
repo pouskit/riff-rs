@@ -1,7 +1,7 @@
-//! macOS : NON COMPILÉ sur la machine de développement (Windows seul), à vérifier par la CI.
-//! Repli documenté : seule la session média (`souvlaki`, centre de commandes) est ouverte. La zone de notification
-//! (`tray-icon`) et les raccourcis globaux (`global-hotkey`) exigent d'être créés sur le fil principal, que la boucle
-//! d'iced occupe : ils sont désactivés sur ce système, sans erreur, et `riff_tray_on_close` n'y a pas d'effet.
+//! macOS: NOT COMPILED on the development machine (Windows only), to be checked by CI.
+//! Documented fallback: only the media session (`souvlaki`, Now Playing center) is opened. The notification area
+//! (`tray-icon`) and global shortcuts (`global-hotkey`) must be created on the main thread, which the loop
+//! of iced occupies: they are disabled on this system, without error, and `riff_tray_on_close` has no effect there.
 
 use crate::system::SystemEvent;
 use crate::system::host::{Core, Host, HostInit, HostRequest, Report};

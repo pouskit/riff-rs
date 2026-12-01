@@ -1,26 +1,26 @@
-//! Événements diffusés par le core.
+//! Events broadcast by the core.
 
 use crate::core::{Core, MAX_BODY_BYTES};
 use crate::reply::{CoreResult, Params, json_response, text_response};
 use serde_json::{Value, json};
 
-/// Événement du core. `/api/lyrics-stream` ne diffuse que l'état de l'application : pas de variante pour les paroles.
+/// Core event. `/api/lyrics-stream` only broadcasts the application state: no variant for lyrics.
 #[derive(Debug, Clone, PartialEq)]
 pub enum CoreEvent {
   AppState(Value),
-  /// Fin d'une connexion lancée par `spotify::start_login` : `error` vide si tout s'est bien passé.
+  /// End of a login started by `spotify::start_login`: `error` empty if everything went well.
   SpotifyLogin {
     connected: bool,
     error: String,
   },
-  /// Fin d'une connexion lancée par `google::start_login`.
+  /// End of a login started by `google::start_login`.
   GoogleLogin {
     connected: bool,
     error: String,
   },
 }
 
-/// Enregistre l'état de l'application et le diffuse aux abonnés.
+/// Records the application state and broadcasts it to subscribers.
 pub async fn app_state(core: &Core, params: Params) -> CoreResult {
   let body = &params.body;
   if body.len() > MAX_BODY_BYTES {

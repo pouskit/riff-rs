@@ -1,31 +1,31 @@
-//! Protocole du canal local : une requête JSON par ligne, 64 Ko au plus, lue avec un délai.
+//! Local channel protocol: one JSON request per line, 64 KB at most, read with a timeout.
 
 use serde::{Deserialize, Serialize};
 use std::time::Duration;
 use tokio::io::{AsyncBufReadExt, AsyncRead, AsyncReadExt, BufReader};
 
-/// Taille maximale d'une ligne, saut de ligne compris dans la limite de lecture mais pas dans la ligne.
+/// Maximum size of a line; the newline counts toward the read limit but not toward the line.
 pub const MAX_LINE: usize = 64 * 1024;
-/// Délai accordé à un client pour envoyer sa ligne entière.
+/// Time granted to a client to send its whole line.
 pub const READ_TIMEOUT: Duration = Duration::from_secs(5);
-/// Nombre maximal de fichiers dans une requête `show`.
+/// Maximum number of files in a `show` request.
 pub const MAX_PATHS: usize = 256;
 const MAX_PATH_LEN: usize = 4096;
 
-/// Requête d'un client.
+/// Client request.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum Request {
-  /// Seconde instance : montrer la fenêtre, avec des fichiers audio à ouvrir.
+  /// Second instance: show the window, with audio files to open.
   Show {
     #[serde(default)]
     paths: Vec<String>,
   },
-  /// `riff lyrics` : recevoir l'état des paroles à chaque changement.
+  /// `riff lyrics`: receive the lyrics state at each change.
   Lyrics,
 }
 
-/// Réponse à une requête `show`, ou refus d'une requête invalide.
+/// Response to a `show` request, or rejection of an invalid request.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
 pub struct Reply {
   pub ok: bool,
@@ -51,12 +51,12 @@ impl Reply {
   }
 }
 
-/// État diffusé aux clients `riff lyrics`.
+/// State broadcast to `riff lyrics` clients.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize, Serialize)]
 pub struct LyricsState {
   pub title: String,
   pub artist: String,
-  /// Ligne de paroles courante, vide entre deux lignes.
+  /// Current lyrics line, empty between two lines.
   pub line: String,
   pub playing: bool,
 }
@@ -76,7 +76,7 @@ pub enum ProtocolError {
 }
 
 impl Request {
-  /// Refuse les requêtes dont les chemins sont démesurés ou contiennent un octet nul.
+  /// Rejects requests whose paths are excessive or contain a nul byte.
   pub fn validate(self) -> Result<Self, ProtocolError> {
     if let Self::Show { paths } = &self {
       if paths.len() > MAX_PATHS {
@@ -97,7 +97,7 @@ impl Request {
   }
 }
 
-/// Lit une ligne JSON bornée. Le délai couvre la ligne entière : un client qui goutte à goutte est coupé aussi.
+/// Reads a bounded JSON line. The timeout covers the whole line: a client sending drop by drop is cut off too.
 pub async fn read_request<R: AsyncRead + Unpin>(
   reader: &mut R,
   deadline: Duration,
@@ -132,7 +132,7 @@ async fn read_line<R: AsyncRead + Unpin>(reader: &mut R) -> Result<Vec<u8>, Prot
   }
 }
 
-/// Sérialise une valeur sur une ligne terminée par un saut de ligne.
+/// Serializes a value to a line ended by a newline.
 #[must_use]
 pub fn encode_line<T: Serialize>(value: &T) -> Vec<u8> {
   let mut bytes = serde_json::to_vec(value).unwrap_or_default();

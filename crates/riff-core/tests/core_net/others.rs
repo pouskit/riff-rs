@@ -1,6 +1,6 @@
-//! Fonctions publiques de `services` sans réseau enregistré : `youtube`, `stream`, `tools`, `download`, `spotify`,
-//! `google`, `imports`, `ytdlp`. Aucun processus externe n'est lancé (`RIFF_YTDLP` et `RIFF_FFMPEG` pointent vers des
-//! fichiers de 4 octets non exécutables). Ce qui exige `yt-dlp`, `ffmpeg` ou une page réelle n'est pas couvert ici.
+//! Public functions of `services` without recorded network: `youtube`, `stream`, `tools`, `download`, `spotify`,
+//! `google`, `imports`, `ytdlp`. No external process is launched (`RIFF_YTDLP` and `RIFF_FFMPEG` point to
+//! 4-byte non-executable files). What requires `yt-dlp`, `ffmpeg` or a real page is not covered here.
 
 use crate::common::{
   body, core_broken_vault, core_hand_written, core_offline, json_of, misses, query, root, text_of,
@@ -58,7 +58,10 @@ async fn fetch_direct_yt_stream_without_network_is_none() {
     youtube::fetch_direct_yt_stream(&core, "dQw4w9WgXcQ", "medium").await,
     None
   );
-  assert!(!misses().is_empty(), "la résolution a bien tenté le réseau");
+  assert!(
+    !misses().is_empty(),
+    "the resolution did attempt the network"
+  );
 }
 
 #[tokio::test]
@@ -71,7 +74,7 @@ async fn verify_stream_playable_accepts_hls_playlists_without_a_request() {
 #[tokio::test]
 async fn verify_stream_playable_rejects_invalid_and_unreachable_urls() {
   let core = core_offline();
-  assert!(!youtube::verify_stream_playable(&core, "pas une url").await);
+  assert!(!youtube::verify_stream_playable(&core, "not a url").await);
   assert!(misses().is_empty());
   assert!(
     !youtube::verify_stream_playable(
@@ -83,8 +86,8 @@ async fn verify_stream_playable_rejects_invalid_and_unreachable_urls() {
   assert!(!misses().is_empty());
 }
 
-// Fixtures écrites à la main pour `fetch_direct_yt_stream`. Le rejeu ignore les en-têtes (dont `Range`) : une URL
-// googlevideo a donc une seule réponse, quelle que soit la plage. Les corps POST doivent être ceux du code, octet pour octet.
+// Handwritten fixtures for `fetch_direct_yt_stream`. Replay ignores headers (including `Range`): a googlevideo URL
+// therefore has a single response, whatever the range. POST bodies must be those of the code, byte for byte.
 const UA_VISIONOS: &str = "Mozilla/5.0 (Macintosh; Intel Mac OS X 15_7_3) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.0 Safari/605.1.15";
 const INNERTUBE: &str = "https://www.youtube.com/youtubei/v1/player?prettyPrint=false";
 const INNERTUBE_MUSIC: &str = "https://music.youtube.com/youtubei/v1/player?prettyPrint=false";
@@ -195,8 +198,8 @@ async fn fetch_direct_yt_stream_rejects_an_ios_url_that_answers_403_to_the_open_
   let bad = gv("IOS", "b");
   let core = core_hand_written(|dir| {
     write_home(dir);
-    // VISIONOS échoue (HTTP 500), IOS rend une URL refusée, ANDROID_MUSIC n'a pas de réponse.
-    write_post(dir, INNERTUBE, &visionos_body(vid), 500, "erreur");
+    // VISIONOS fails (HTTP 500), IOS returns a refused URL, ANDROID_MUSIC has no response.
+    write_post(dir, INNERTUBE, &visionos_body(vid), 500, "error");
     write_post(dir, INNERTUBE, &ios_body(vid), 200, &player_json(&bad));
     write_fixture(dir, "GET", &bad, 403, "denied", "text/plain");
   });
@@ -228,7 +231,7 @@ async fn fetch_direct_yt_stream_falls_back_to_the_first_client_whose_url_passes_
   let good = gv("ANDROID_MUSIC", "e");
   let core = core_hand_written(|dir| {
     write_home(dir);
-    write_post(dir, INNERTUBE, &visionos_body(vid), 500, "erreur");
+    write_post(dir, INNERTUBE, &visionos_body(vid), 500, "error");
     write_post(dir, INNERTUBE, &ios_body(vid), 200, &player_json(&bad));
     write_post(
       dir,
@@ -251,12 +254,12 @@ async fn accept_stream_url_follows_redirects_and_judges_the_final_status() {
   let first = gv("TVHTML5_SIMPLY", "f");
   let target = "https://rr2---sn-test.googlevideo.com/videoplayback?c=TVHTML5_SIMPLY&id=g";
   let core = core_hand_written(|dir| {
-    // Une fixture 3xx est servie telle quelle (voir `replay.rs`).
+    // A 3xx fixture is served as is (see `replay.rs`).
     let parsed = url::Url::parse(&first).expect("URL");
     let path = riff_core::net::replay::fixture_path(dir, "GET", &parsed, b"");
-    std::fs::create_dir_all(path.parent().expect("parent")).expect("dossier");
+    std::fs::create_dir_all(path.parent().expect("parent")).expect("folder");
     let fixture = riff_core::net::replay::Fixture {
-      recorded_at: "écrit à la main".to_string(),
+      recorded_at: "handwritten".to_string(),
       method: "GET".to_string(),
       url: first.clone(),
       body_sha256: String::new(),
@@ -280,10 +283,10 @@ async fn accept_stream_url_refuses_403_unreachable_and_invalid_urls() {
   });
   assert!(!youtube::accept_stream_url(&core, &refused, "test").await);
   assert!(!youtube::accept_stream_url(&core, &gv("IOS", "absente"), "test").await);
-  assert!(!youtube::accept_stream_url(&core, "pas une url", "test").await);
+  assert!(!youtube::accept_stream_url(&core, "not a url", "test").await);
 }
 
-// ------------------------------------------- stream_info : `fresh` et `forceYtDlp`
+// ------------------------------------------- stream_info: `fresh` and `forceYtDlp`
 
 fn relaunch_params(vid: &str, extra: Option<(&str, &str)>) -> Params {
   let mut pairs = vec![
@@ -298,7 +301,7 @@ fn relaunch_params(vid: &str, extra: Option<(&str, &str)>) -> Params {
   query(&pairs)
 }
 
-/// Réécrit la réponse innertube VISIONOS du dossier : l'URL rendue change, comme après un réveil de veille.
+/// Rewrites the VISIONOS innertube response of the folder: the returned URL changes, as after a wake from sleep.
 fn write_visionos(dir: &std::path::Path, vid: &str, url: &str) {
   write_home(dir);
   write_post(dir, INNERTUBE, &visionos_body(vid), 200, &player_json(url));
@@ -314,17 +317,17 @@ async fn stream_info_fresh_ignores_the_cache_and_returns_the_new_innertube_url()
     write_visionos(dir, vid, &old);
     fixtures = Some(dir.to_path_buf());
   });
-  let dir = fixtures.expect("dossier");
+  let dir = fixtures.expect("folder");
   let (status, out) = json_of(stream::stream_info(&core, relaunch_params(vid, None)).await);
   assert_eq!((status, out["rawStreamUrl"].as_str()), (200, Some(&*old)));
-  // L'innertube rend maintenant une autre URL ; l'entrée de cache garde la vieille.
+  // Innertube now returns another URL; the cache entry keeps the old one.
   write_visionos(&dir, vid, &new);
   let (_, cached) = json_of(stream::stream_info(&core, relaunch_params(vid, None)).await);
   assert_eq!(cached["rawStreamUrl"].as_str(), Some(&*old));
   let fresh = relaunch_params(vid, Some(("fresh", "1")));
   let (status, out) = json_of(stream::stream_info(&core, fresh).await);
   assert_eq!((status, out["rawStreamUrl"].as_str()), (200, Some(&*new)));
-  // L'entrée de cache est remplacée par la nouvelle URL.
+  // The cache entry is replaced by the new URL.
   let (_, again) = json_of(stream::stream_info(&core, relaunch_params(vid, None)).await);
   assert_eq!(again["rawStreamUrl"].as_str(), Some(&*new));
 }
@@ -334,11 +337,11 @@ async fn stream_info_force_yt_dlp_skips_the_direct_innertube_resolution() {
   let vid = "force00test";
   let url = gv("VISIONOS", "directe");
   let core = core_hand_written(|dir| write_visionos(dir, vid, &url));
-  // Sans le paramètre, l'innertube rend l'URL (fixture présente).
+  // Without the parameter, innertube returns the URL (fixture present).
   let (status, out) = json_of(stream::stream_info(&core, relaunch_params(vid, None)).await);
   assert_eq!((status, out["rawStreamUrl"].as_str()), (200, Some(&*url)));
-  // Avec `forceYtDlp=1`, la résolution directe est sautée malgré la fixture et le cache vidé : le faux `yt-dlp`
-  // n'exécute rien, la résolution échoue.
+  // With `forceYtDlp=1`, direct resolution is skipped despite the fixture and the cache emptied: the fake `yt-dlp`
+  // runs nothing, resolution fails.
   let forced = relaunch_params(vid, Some(("forceYtDlp", "1")));
   let (status, out) = json_of(stream::stream_info(&core, forced).await);
   assert_eq!(status, 500, "{out}");
@@ -353,7 +356,7 @@ async fn stream_info_after_a_failed_fresh_attempt_still_reaches_the_yt_dlp_path(
   let fresh = relaunch_params(vid, Some(("fresh", "1")));
   let (status, out) = json_of(stream::stream_info(&core, fresh).await);
   assert_eq!((status, out["rawStreamUrl"].as_str()), (200, Some(&*url)));
-  // La seconde relance écarte l URL directe malgré la fixture : le chemin yt-dlp (faux exécutable ici) est le seul restant.
+  // The second retry discards the direct URL despite the fixture: the yt-dlp path (fake executable here) is the only one left.
   let forced = relaunch_params(vid, Some(("forceYtDlp", "1")));
   let (status, _) = json_of(stream::stream_info(&core, forced).await);
   assert_eq!(status, 500);
@@ -384,7 +387,7 @@ fn invalidate_downloads_index_is_idempotent() {
 #[tokio::test]
 async fn prefetch_acknowledges_the_request() {
   let core = core_offline();
-  // Sans URL ni identifiant, la tâche lancée retourne aussitôt : aucune requête.
+  // Without URL or identifier, the launched task returns immediately: no request.
   let (status, out) = json_of(stream::prefetch(&core, query(&[])).await);
   assert_eq!((status, out), (200, json!({"success": true})));
   tokio::task::yield_now().await;
@@ -419,7 +422,7 @@ async fn tools_status_reports_the_installed_tools() {
   let core = core_offline();
   let (status, out) = json_of(tools::tools_status(&core).await);
   assert_eq!(status, 200);
-  // Les faux outils de `root()` sont résolus par RIFF_YTDLP et RIFF_FFMPEG.
+  // The fake tools of `root()` are resolved by RIFF_YTDLP and RIFF_FFMPEG.
   assert_eq!(out["ytDlp"], true);
   assert_eq!(out["ffmpeg"], true);
   assert_eq!(out["percent"], 0);
@@ -515,10 +518,10 @@ fn is_valid_tmp_wav_name_rejects_traversal_and_other_extensions() {
 async fn tmp_file_serves_a_preview_from_the_downloads_tmp_folder() {
   root();
   let dir = riff_core::config::resolve_download_dir()
-    .expect("dossier configuré")
+    .expect("configured folder")
     .join(".tmp");
-  std::fs::create_dir_all(&dir).expect("dossier");
-  std::fs::write(dir.join("pb_preview.wav"), [1u8, 2, 3]).expect("fichier");
+  std::fs::create_dir_all(&dir).expect("folder");
+  std::fs::write(dir.join("pb_preview.wav"), [1u8, 2, 3]).expect("file");
   match download::tmp_file(query(&[("name", "pb_preview.wav")])).await {
     Ok(Reply::Bytes {
       status: 200, body, ..
@@ -576,10 +579,10 @@ async fn spotify_auth_start_refuses_an_invalid_client_id() {
 async fn spotify_callback_refuses_a_session_it_did_not_start() {
   let core = core_offline();
   let reply = spotify::callback(&core, query(&[("code", "c"), ("state", "unknown")])).await;
-  assert_eq!(reply.expect("réponse").status(), 400);
+  assert_eq!(reply.expect("response").status(), 400);
   assert!(
     misses().is_empty(),
-    "aucun échange de code sans état valide"
+    "no code exchange without a valid state"
   );
 }
 
@@ -600,7 +603,7 @@ async fn spotify_callback_with_a_matching_state_but_denied_access_is_an_error_pa
     query(&[("state", &state), ("error", "access_denied")]),
   )
   .await;
-  assert_eq!(reply.expect("réponse").status(), 400);
+  assert_eq!(reply.expect("response").status(), 400);
   let (_, status_body) = json_of(spotify::status(&core).await);
   assert_eq!(status_body["connected"], false);
   assert_eq!(status_body["error"], "Spotify authorization was denied.");
@@ -733,7 +736,7 @@ async fn google_unreadable_saved_login_keeps_the_sign_in_message() {
   let store = Arc::new(MemoryStore::default());
   store
     .set(SecretName::GoogleAuth, "{pas du json")
-    .expect("coffre mémoire");
+    .expect("in-memory vault");
   let core = crate::common::core_offline_with_store(store);
   let (status, out) = json_of(google::library(&core, query(&[])).await);
   assert_eq!(status, 500);
@@ -852,7 +855,7 @@ async fn yandex_import_without_network_is_an_error() {
 
 // --------------------------------------------------------------------- ytdlp
 
-/// Cycle de vie du fichier de cookies (état disque partagé : un seul test, étapes dans l'ordre).
+/// Cookie file lifecycle (shared disk state: a single test, steps in order).
 #[test]
 fn cookies_file_lifecycle() {
   let core_root = root();
@@ -861,15 +864,15 @@ fn cookies_file_lifecycle() {
     path.file_name().and_then(|n| n.to_str()),
     Some("yt-cookies.txt")
   );
-  // Erreur : pas de fichier.
+  // Error: no file.
   let _ = std::fs::remove_file(&path);
   assert!(!ytdlp::has_yt_login_cookies());
   assert!(ytdlp::yt_auth_headers("https://www.youtube.com").is_none());
   assert!(
     ytdlp::delete_cookies(),
-    "supprimer un fichier absent n'est pas une erreur"
+    "deleting a missing file is not an error"
   );
-  // Succès : un fichier avec une session valide.
+  // Success: a file with a valid session.
   let jar = core_root.join("jar.txt");
   std::fs::write(
     &jar,
@@ -878,7 +881,7 @@ fn cookies_file_lifecycle() {
   .expect("jar");
   ytdlp::import_cookies(&jar).expect("import");
   assert!(ytdlp::has_yt_login_cookies());
-  let headers = ytdlp::yt_auth_headers("https://www.youtube.com").expect("en-têtes");
+  let headers = ytdlp::yt_auth_headers("https://www.youtube.com").expect("headers");
   assert!(
     headers
       .iter()
@@ -894,7 +897,7 @@ async fn execute_yt_dlp_reports_a_binary_that_cannot_run() {
   let result = ytdlp::execute_yt_dlp(&core, &["--version".to_string()], 5_000, true).await;
   assert!(
     result.is_err(),
-    "le faux yt-dlp de 4 octets ne s'exécute pas : {result:?}"
+    "the fake 4-byte yt-dlp does not run: {result:?}"
   );
   assert!(misses().is_empty());
 }
@@ -906,7 +909,7 @@ async fn spotify_load_auth_flags_an_unreadable_saved_login() {
   let store = Arc::new(MemoryStore::default());
   store
     .set(SecretName::SpotifyAuth, "{pas du json")
-    .expect("coffre mémoire");
+    .expect("in-memory vault");
   let core = crate::common::core_offline_with_store(store);
   {
     let mut shared = spotify::lock(&core);
@@ -920,8 +923,8 @@ async fn spotify_load_auth_flags_an_unreadable_saved_login() {
   );
 }
 
-/// Garde-fou : un client qui n'a pas reçu de rejeu explicite échoue (dossier vide de `RIFF_HTTP_FIXTURES`), il
-/// n'atteint jamais le réseau réel.
+/// Safeguard: a client that did not receive an explicit replay fails (empty `RIFF_HTTP_FIXTURES` folder), it
+/// never reaches the real network.
 #[tokio::test]
 async fn a_core_without_explicit_replay_fails_closed() {
   root();
@@ -936,7 +939,7 @@ async fn a_core_without_explicit_replay_fails_closed() {
       .send()
       .await
     else {
-      panic!("une réponse est arrivée sans fixture");
+      panic!("a response arrived without a fixture");
     };
     assert!(err.to_string().contains("no fixture"), "{err}");
   }

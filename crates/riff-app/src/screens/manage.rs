@@ -1,4 +1,4 @@
-//! Vues des écrans de gestion : outils, imports, comptes, stockage.
+//! Management screen views: tools, imports, accounts, storage.
 
 use super::chrome::tip;
 use super::common::chip;
@@ -20,7 +20,7 @@ const LASTFM_KEY_ID: &str = "lastfm-key";
 const LASTFM_SECRET_ID: &str = "lastfm-secret";
 const PROXY_ID: &str = "proxy-url";
 
-/// Choix d'une liste déroulante.
+/// Choice of a drop-down list.
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct Choice {
   value: String,
@@ -53,7 +53,7 @@ fn tool_row<'a>(app: &App, name: &'static str, installed: bool) -> Element<'a, M
   .into()
 }
 
-/// Fenêtre d'installation de yt-dlp et ffmpeg.
+/// yt-dlp and ffmpeg installation window.
 #[must_use]
 pub fn tools_window(app: &App) -> Element<'_, Message> {
   let tools = &app.ui.manage.tools;
@@ -125,7 +125,7 @@ fn switch<'a>(
   .into()
 }
 
-/// Bloc « outils » de la page de réglages.
+/// "Tools" block of the settings page.
 #[must_use]
 pub fn tools_panel(app: &App) -> Element<'_, Message> {
   let status = &app.ui.manage.tools.status;
@@ -148,7 +148,7 @@ pub fn tools_panel(app: &App) -> Element<'_, Message> {
   .into()
 }
 
-/// Fenêtre d'import d'une playlist.
+/// Playlist import window.
 #[must_use]
 pub fn import_window(app: &App, kind: ImportKind) -> Element<'_, Message> {
   let import = &app.ui.manage.import;
@@ -233,7 +233,7 @@ pub fn import_window(app: &App, kind: ImportKind) -> Element<'_, Message> {
   body.push(actions).into()
 }
 
-/// Onglet « Export files » : choix des fichiers, cases et résumé.
+/// "Export files" tab: file choice, checkboxes and summary.
 fn export_pane(app: &App, kind: ImportKind) -> Column<'_, Message> {
   let import = &app.ui.manage.import;
   let names = if import.files.is_empty() {
@@ -254,7 +254,7 @@ fn export_pane(app: &App, kind: ImportKind) -> Column<'_, Message> {
     .align_y(Vertical::Center),
   ]
   .spacing(10);
-  // Riff n'affiche les cases d'Apple que si les fichiers ont les deux sortes de contenu.
+  // Riff only shows the Apple checkboxes if the files have both kinds of content.
   let both = !import.export.likes.is_empty() && !import.export.playlists.is_empty();
   if kind == ImportKind::Spotify || both {
     pane = pane
@@ -388,7 +388,7 @@ pub fn lastfm_panel(app: &App) -> Element<'_, Message> {
   with_progress(app, body, &lastfm.progress)
 }
 
-/// Compte Google : désactivé sans identifiant client.
+/// Google account: disabled without client ID.
 #[must_use]
 pub fn google_panel(app: &App) -> Element<'_, Message> {
   let google = &app.ui.manage.google;
@@ -465,7 +465,7 @@ pub fn youtube_panel(app: &App) -> Element<'_, Message> {
   with_progress(app, body, &youtube.progress)
 }
 
-/// Dossiers de données et de téléchargement.
+/// Data and download folders.
 #[must_use]
 pub fn folders_panel(app: &App) -> Element<'_, Message> {
   let storage = &app.ui.manage.storage;
@@ -499,7 +499,7 @@ pub fn folders_panel(app: &App) -> Element<'_, Message> {
   with_progress(app, body, &storage.progress)
 }
 
-/// Taille du cache et vidage.
+/// Cache size and clearing.
 #[must_use]
 pub fn cache_panel(app: &App) -> Element<'_, Message> {
   let size = app
@@ -546,7 +546,7 @@ pub fn backups_panel(app: &App) -> Element<'_, Message> {
   .into()
 }
 
-/// Export et import du compte.
+/// Account export and import.
 #[must_use]
 pub fn account_panel(app: &App) -> Element<'_, Message> {
   let import = Message::OpenDialog(
@@ -627,7 +627,7 @@ pub fn proxy_panel(app: &App) -> Element<'_, Message> {
   with_progress(app, body, &storage.proxy_test)
 }
 
-/// Mise à jour automatique de yt-dlp.
+/// Automatic yt-dlp update.
 #[must_use]
 pub fn yt_dlp_panel(app: &App) -> Element<'_, Message> {
   switch(
@@ -637,7 +637,7 @@ pub fn yt_dlp_panel(app: &App) -> Element<'_, Message> {
   )
 }
 
-/// Plusieurs instances (`multiInstance` de `startup.json`), appliqué au prochain démarrage.
+/// Multiple instances (`multiInstance` of `startup.json`), applied at the next startup.
 #[must_use]
 pub fn multi_instance_panel(app: &App) -> Element<'_, Message> {
   switch(

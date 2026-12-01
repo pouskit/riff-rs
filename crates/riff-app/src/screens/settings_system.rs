@@ -1,6 +1,6 @@
-//! Catégories Stockage, Avancé, À propos, Thèmes personnalisés, Plugins et Compte de `#view-settings` (Riff 44.1.1).
-//! Le cadre, la navigation et les rangées communes sont dans `settings.rs` ; ici : rangées à icône, boutons en pastille,
-//! en-têtes (`.ct-head`, héros À propos, héros du compte), listes de cartes et section Avancé repliable.
+//! Storage, Advanced, About, Custom themes, Plugins and Account categories of `#view-settings` (Riff 44.1.1).
+//! The frame, the navigation and the common rows are in `settings.rs`; here: icon rows, pill buttons,
+//! headers (`.ct-head`, About hero, account hero), card lists and the collapsible Advanced section.
 
 use super::settings::{
   NICKNAME_ID, Palette, VERSION_TAG, dropdown, options_of, row_radius, send, switch, with_alpha,
@@ -55,7 +55,7 @@ fn rgb((r, g, b): t::Rgb8) -> Color {
   Color::from_rgb8(r, g, b)
 }
 
-/// Icône SVG de `css_px` pixels CSS ; `color` la teinte (les SVG en `currentColor`), sinon couleurs d'origine.
+/// SVG icon of `css_px` CSS pixels; `color` the tint (SVGs in `currentColor`), otherwise original colors.
 fn glyph<'a>(bytes: &'static [u8], css_px: f32, color: Option<Color>) -> Element<'a, Message> {
   let size = tokens::css(css_px);
   let widget = svg(svg::Handle::from_memory(bytes))
@@ -90,21 +90,21 @@ struct Size {
 }
 
 impl Size {
-  /// Boutons des rangées du Stockage et de À propos : `padding` en ligne `6px 14px`, 12 px, graisse 500.
+  /// Buttons of the Storage and About rows: inline `padding` `6px 14px`, 12 px, weight 500.
   const ROW: Self = Self {
     height: t::BTN_HEIGHT,
     padding_x: t::BTN_PADDING_X,
     text: t::BTN_TEXT,
     font: fonts::MEDIUM,
   };
-  /// Boutons sans style en ligne : en-têtes `.ct-head`.
+  /// Buttons without inline style: `.ct-head` headers.
   const HEAD: Self = Self {
     height: t::BTN_HEIGHT,
     padding_x: t::HEAD_BTN_PADDING_X,
     text: t::HEAD_BTN_TEXT,
     font: fonts::MEDIUM,
   };
-  /// « Reconnect » de « Discord RPC » : `padding: 4px 10px`, 12 px (`index.html:2052`), hauteur de `.btn-outline-pill`.
+  /// "Reconnect" of "Discord RPC": `padding: 4px 10px`, 12 px (`index.html:2052`), height of `.btn-outline-pill`.
   const RECONNECT: Self = Self {
     height: t::BTN_HEIGHT,
     padding_x: tokens::css(10.0),
@@ -123,7 +123,7 @@ impl Size {
     text: t::SIGN_BTN_TEXT,
     font: fonts::MEDIUM,
   };
-  /// `.acc-btn` du compte.
+  /// Account `.acc-btn`.
   const ACCOUNT: Self = Self {
     height: t::ACC_BTN_HEIGHT,
     padding_x: t::ACC_BTN_PADDING_X,
@@ -132,7 +132,7 @@ impl Size {
   };
 }
 
-/// Bouton en pastille, avec une icône facultative avant le libellé. Sans message : désactivé.
+/// Pill button, with an optional icon before the label. Without message: disabled.
 fn pill<'a>(
   p: Palette,
   label: String,
@@ -189,7 +189,7 @@ fn pill<'a>(
     .into()
 }
 
-/// Nom d'une rangée, 13 px graisse 500 (`.setting-name`).
+/// Name of a row, 13 px weight 500 (`.setting-name`).
 fn name<'a>(p: Palette, label: String) -> Element<'a, Message> {
   text(label)
     .size(tokens::settings::NAME_TEXT)
@@ -211,7 +211,7 @@ fn hint<'a>(p: Palette, hinted: bool, label: String) -> Element<'a, Message> {
   }
 }
 
-/// Nom et description de l'entrée.
+/// Name and description of the entry.
 fn name_column<'a>(app: &App, p: Palette, entry: &Entry, hinted: bool) -> Column<'a, Message> {
   let mut column = column![name(p, app.i18n.t(entry.label))].width(Fill);
   if hinted {
@@ -223,7 +223,7 @@ fn name_column<'a>(app: &App, p: Palette, entry: &Entry, hinted: bool) -> Column
   column
 }
 
-/// Pastille d'icône : 32 px sur `surface-container-high`, icône en `primary`.
+/// Icon badge: 32 px on `surface-container-high`, icon in `primary`.
 fn icon_disc<'a>(p: Palette, bytes: &'static [u8]) -> Element<'a, Message> {
   container(glyph(bytes, t::ICON_GLYPH, Some(p.roles.primary)))
     .center(t::ICON_CIRCLE)
@@ -235,7 +235,7 @@ fn icon_disc<'a>(p: Palette, bytes: &'static [u8]) -> Element<'a, Message> {
     .into()
 }
 
-/// Rangée à icône : pastille, nom, textes secondaires, boutons à droite.
+/// Icon row: badge, name, secondary texts, buttons on the right.
 fn icon_row<'a>(
   p: Palette,
   lead: Element<'a, Message>,
@@ -266,7 +266,7 @@ fn toggle_row<'a>(
     .into()
 }
 
-/// Message de la boîte de confirmation `OpenDialog`.
+/// Message of the `OpenDialog` confirmation box.
 fn confirm(app: &App, title: &str, body: &str, accept: &str, on_accept: Message) -> Message {
   Message::OpenDialog(
     Dialog {
@@ -380,7 +380,7 @@ fn storage_row<'a>(
       p,
       icon_disc(p, SVG_FOLDER),
       two_lines(Some(storage.data_dir.clone())),
-      // « Change without moving » n'existe pas dans Riff : fonction de riff-rs gardée à côté de « Change ».
+      // "Change without moving" does not exist in Riff: riff-rs function kept next to "Change".
       vec![
         outline(
           "Change without moving",
@@ -452,7 +452,7 @@ fn storage_row<'a>(
   Some(row)
 }
 
-/// Remplacement du compte : confirmation avant de lire le fichier.
+/// Account replacement: confirmation before reading the file.
 fn import_account(app: &App) -> Message {
   confirm(
     app,
@@ -463,7 +463,7 @@ fn import_account(app: &App) -> Message {
   )
 }
 
-/// Ligne d'état sous la liste du Stockage : dernier export, import ou changement de dossier.
+/// Status line under the Storage list: last export, import or folder change.
 fn storage_tail<'a>(app: &App, p: Palette) -> Option<Element<'a, Message>> {
   let storage = &app.ui.manage.storage;
   let mut lines = Column::new().spacing(tokens::css(4.0));
@@ -498,10 +498,10 @@ fn error_color(app: &App) -> Color {
 }
 
 // ---------------------------------------------------------------------------------------------
-// Avancé
+// Advanced
 // ---------------------------------------------------------------------------------------------
 
-/// `#btn-toggle-adv-section` : titre et chevron ; le chevron tourne quand la section est dépliée.
+/// `#btn-toggle-adv-section`: title and chevron; the chevron turns when the section is expanded.
 fn advanced_header<'a>(app: &App, p: Palette) -> Element<'a, Message> {
   let open = app.settings.adv_open;
   let size = tokens::css(18.0);
@@ -519,7 +519,7 @@ fn advanced_header<'a>(app: &App, p: Palette) -> Element<'a, Message> {
     .font(fonts::MEDIUM)
     .color(with_alpha(p.roles.variant, t::SECTION_TITLE_OPACITY));
   let line = row![title, space().width(Fill), chevron].align_y(Vertical::Center);
-  // `.adv-items-list` : `padding-top: 12px`, seulement quand la section est dépliée.
+  // `.adv-items-list`: `padding-top: 12px`, only when the section is expanded.
   let below = if open { tokens::css(12.0) } else { 0.0 };
   let widget = button(
     container(line)
@@ -576,7 +576,7 @@ fn proxy_item<'a>(app: &App, p: Palette, proxy: &str, selected: bool) -> Element
     .into()
 }
 
-/// `#setting-proxy-manager` : interrupteur, puis champ, « + », « Test » et liste.
+/// `#setting-proxy-manager`: switch, then field, "+", "Test" and list.
 fn proxy_row<'a>(app: &'a App, p: Palette, entry: &'static Entry) -> Element<'a, Message> {
   let settings = &app.settings;
   let storage = &app.ui.manage.storage;
@@ -680,7 +680,7 @@ fn proxy_row<'a>(app: &'a App, p: Palette, entry: &'static Entry) -> Element<'a,
   body.into()
 }
 
-/// `#setting-yt-account` : tuile YouTube, état de la connexion, « Sign in » ou « Sign out ».
+/// `#setting-yt-account`: YouTube tile, connection state, "Sign in" or "Sign out".
 fn youtube_row<'a>(app: &'a App, p: Palette, entry: &'static Entry) -> Element<'a, Message> {
   let signed_in = app.ui.manage.youtube.signed_in;
   let tile = container(glyph(SVG_YOUTUBE_TILE, 20.0, None))
@@ -698,7 +698,7 @@ fn youtube_row<'a>(app: &'a App, p: Palette, entry: &'static Entry) -> Element<'
   let texts = column![name(p, app.i18n.t(entry.label)), hint(p, true, status)]
     .spacing(tokens::css(2.0))
     .push(hint(p, true, app.i18n.t(entry.hint)));
-  // « Read from <navigateur> » n'existe pas dans Riff : connexion par navigateur de riff-rs, gardée sous les textes.
+  // "Read from <browser>" does not exist in Riff: browser sign-in of riff-rs, kept under the texts.
   let texts = if signed_in {
     texts
   } else {
@@ -740,7 +740,7 @@ fn youtube_row<'a>(app: &'a App, p: Palette, entry: &'static Entry) -> Element<'
   icon_row(p, tile.into(), texts, vec![action])
 }
 
-/// `#setting-home-layout` : nom, deux choix avec icône, explication dessous.
+/// `#setting-home-layout`: name, two choices with icon, explanation below.
 fn layout_row<'a>(app: &'a App, p: Palette, entry: &'static Entry) -> Element<'a, Message> {
   let current = app.text_pref(TextKey::HomeLayout);
   let choice = |value: &'static str, label: &str, bytes: &'static [u8], tint: bool| {
@@ -852,7 +852,7 @@ fn advanced_row<'a>(
     }
     ("Home layout", _) => plain(layout_row(app, p, entry)),
     ("Legacy media key capture (Windows)", Control::Toggle(key)) => {
-      // Riff : activé = capture des touches. riff-rs : `MediaSession` activé = superposition du système, sens inverse.
+      // Riff: enabled = key capture. riff-rs: `MediaSession` enabled = system overlay, reverse meaning.
       let capture = !app.bool_pref(key);
       plain(toggle_row(
         app,
@@ -874,7 +874,7 @@ fn advanced_row<'a>(
         manage(ManageMessage::MultiInstance(!on)),
       ))
     }
-    // Réglages de riff-rs que Riff n'a pas : mêmes rangées que celles de Riff.
+    // riff-rs settings that Riff does not have: same rows as Riff's.
     ("Update yt-dlp automatically", _) => {
       let on = app.ui.manage.storage.yt_dlp_auto_update;
       hinted(toggle_row(
@@ -952,10 +952,10 @@ fn icon_row_plain<'a>(
 }
 
 // ---------------------------------------------------------------------------------------------
-// À propos
+// About
 // ---------------------------------------------------------------------------------------------
 
-/// Texte du dialogue « Keyboard shortcuts » : raccourcis globaux, et ceux que le système a refusés.
+/// Text of the "Keyboard shortcuts" dialog: global shortcuts, and those the system rejected.
 fn shortcuts_text(app: &App) -> String {
   #[cfg(any(windows, target_os = "linux"))]
   {
@@ -1005,7 +1005,7 @@ fn update_lines<'a>(app: &App, p: Palette) -> Vec<Element<'a, Message>> {
   .collect()
 }
 
-/// État du téléchargement et de l'installation, seulement une fois lancés.
+/// Download and install state, only once started.
 fn install_line(app: &App) -> Option<String> {
   Some(match &app.install {
     InstallState::Idle => return None,
@@ -1016,7 +1016,7 @@ fn install_line(app: &App) -> Option<String> {
   })
 }
 
-/// « Download and install » : seulement quand une version plus récente est offerte, sous Windows, hors installation.
+/// "Download and install": only when a newer version is offered, on Windows, outside the installation.
 fn can_start_install(app: &App) -> bool {
   update_install::can_install()
     && matches!(app.install, InstallState::Idle | InstallState::Failed(_))
@@ -1117,7 +1117,7 @@ fn about_row<'a>(app: &'a App, p: Palette, entry: &'static Entry) -> Option<Elem
   }
 }
 
-/// Bannière de la page À propos : fond violet, logos flottants et « cookie » central, titre dessous.
+/// About page banner: purple background, floating logos and central "cookie", title below.
 fn about_hero<'a>(p: Palette) -> Element<'a, Message> {
   let radius = border::Radius {
     top_left: t::HERO_RADIUS_TOP,
@@ -1175,7 +1175,7 @@ fn about_hero<'a>(p: Palette) -> Element<'a, Message> {
 // Compte
 // ---------------------------------------------------------------------------------------------
 
-/// Héros du compte : dégradé teinté par l'avatar, motif de logos, avatar de 96 px et pseudo modifiable.
+/// Account hero: gradient tinted by the avatar, logo pattern, 96 px avatar and editable username.
 fn account_hero<'a>(app: &'a App) -> Element<'a, Message> {
   let background = Linear::new(Radians::PI)
     .add_stop(0.0, rgb(t::ACCOUNT_C1))
@@ -1250,7 +1250,7 @@ fn account_hero<'a>(app: &'a App) -> Element<'a, Message> {
     .into()
 }
 
-/// Satellites autour du logo : `.acc-orbital-widget`.
+/// Satellites around the logo: `.acc-orbital-widget`.
 fn orbital<'a>() -> Element<'a, Message> {
   let mut layers = stack![space().width(t::ORBIT).height(t::ORBIT)]
     .width(t::ORBIT)
@@ -1358,10 +1358,10 @@ fn account_row<'a>(
 }
 
 // ---------------------------------------------------------------------------------------------
-// Thèmes personnalisés et Plugins
+// Custom themes and Plugins
 // ---------------------------------------------------------------------------------------------
 
-/// `.ct-head` : titre et texte à gauche, boutons à droite.
+/// `.ct-head`: title and text on the left, buttons on the right.
 fn ct_head<'a>(
   p: Palette,
   title: String,
@@ -1474,7 +1474,7 @@ fn send_plugin(message: PluginMessage) -> Message {
   Message::Plugin(message)
 }
 
-/// `.ct-empty` : texte centré sur `surface-container-high`.
+/// `.ct-empty`: text centered on `surface-container-high`.
 fn empty_card<'a>(p: Palette, content: String) -> Element<'a, Message> {
   container(
     text(content)
@@ -1486,8 +1486,8 @@ fn empty_card<'a>(p: Palette, content: String) -> Element<'a, Message> {
   .into()
 }
 
-/// `.ct-card` : nom, méta, puis boutons.
-/// Raccourcit `text` pour tenir dans `width` pixels à `size`, avec « … » (largeur moyenne d'un caractère : 0,5 em).
+/// `.ct-card`: name, meta, then buttons.
+/// Shortens `text` to fit in `width` pixels at `size`, with "…" (average character width: 0.5 em).
 fn ellipsize(text: &str, width: f32, size: f32) -> String {
   let fit = (width / (size * 0.5)).floor().max(1.0) as usize;
   if text.chars().count() <= fit {
@@ -1512,7 +1512,7 @@ fn card<'a>(
       .color(p.roles.on_surface)
       .wrapping(text::Wrapping::None),
     container(responsive(move |size| {
-      // `text-overflow: ellipsis` : iced ne coupe pas avec « … », la ligne est raccourcie d'après sa largeur moyenne.
+      // `text-overflow: ellipsis`: iced does not cut with "…", the line is shortened from its average width.
       text(ellipsize(&meta, size.width, t::CARD_META_TEXT))
         .size(t::CARD_META_TEXT)
         .color(meta_color)
@@ -1555,7 +1555,7 @@ fn delete_button<'a>(p: Palette, message: Message) -> Element<'a, Message> {
     .into()
 }
 
-/// Ce que chaque permission autorise, montré avant l'activation.
+/// What each permission allows, shown before activation.
 const fn permission_text(permission: riff_plugins::Permission) -> &'static str {
   use riff_plugins::Permission;
   match permission {
@@ -1633,7 +1633,7 @@ fn plugin_card<'a>(app: &'a App, p: Palette, entry: &'a PluginEntry) -> Element<
       p,
       file,
       app.i18n.t(
-        "JavaScript plugin from Riff, incompatible. See docs/plugins/PORTAGE.md to port it to Rhai.",
+        "JavaScript plugin from Riff, incompatible. See docs/plugins/PORTING.md to port it to Rhai.",
       ),
       Vec::new(),
       vec![remove],
@@ -1701,7 +1701,7 @@ fn theme_card<'a>(
   }
 }
 
-/// `.ct-card` dans `.ct-list.m3-group` : `surface-container-high`, coins du groupe.
+/// `.ct-card` in `.ct-list.m3-group`: `surface-container-high`, group corners.
 fn card_shell<'a>(
   p: Palette,
   content: Element<'a, Message>,
@@ -1749,7 +1749,7 @@ fn empty_group<'a>(p: Palette, content: String) -> Element<'a, Message> {
 }
 
 // ---------------------------------------------------------------------------------------------
-// Points d'entrée de `settings.rs`
+// Entry points of `settings.rs`
 // ---------------------------------------------------------------------------------------------
 
 fn plain_padding() -> Padding {
@@ -1766,9 +1766,9 @@ fn hint_padding() -> Padding {
   ])
 }
 
-/// Rangées Discord de l'onglet Intégrations (`index.html:2043-2087`) ; les autres restent communes. Les réglages
-/// de l'activité reprennent la rangée de « Show artist in Discord status », qu'ils remplacent, sans sa description :
-/// marges de `.setting-item` sans `.setting-hint`.
+/// Discord rows of the Integrations tab (`index.html:2043-2087`); the others stay common. The settings
+/// of the activity take over the "Show artist in Discord status" row, which they replace, without its description:
+/// `.setting-item` margins without `.setting-hint`.
 fn integrations_row<'a>(
   app: &'a App,
   p: Palette,
@@ -1829,7 +1829,7 @@ fn integrations_row<'a>(
   }
 }
 
-/// Corps et marges d'une rangée de ces catégories ; `None` : rangée commune.
+/// Body and margins of a row of these categories; `None`: common row.
 pub(super) fn body<'a>(
   app: &'a App,
   p: Palette,
@@ -1854,17 +1854,17 @@ pub(super) fn body<'a>(
   }
 }
 
-/// La rangée fait-elle partie du groupe affiché ? Le pseudo du compte est dans le héros.
+/// Is the row part of the displayed group? The account username is in the hero.
 pub(super) fn grouped(entry: &Entry) -> bool {
   !(entry.category == Category::Account && entry.label == "Nickname")
 }
 
-/// Section Avancé repliée : aucune rangée.
+/// Advanced section collapsed: no row.
 pub(super) fn hides(app: &App, category: Category) -> bool {
   category == Category::Advanced && !app.settings.adv_open
 }
 
-/// En-tête au-dessus du groupe.
+/// Header above the group.
 pub(super) fn head<'a>(
   app: &'a App,
   p: Palette,
@@ -1880,7 +1880,7 @@ pub(super) fn head<'a>(
   }
 }
 
-/// Liste de cartes à la place des rangées (Thèmes personnalisés, Plugins).
+/// Card list in place of rows (Custom themes, Plugins).
 pub(super) fn custom_group<'a>(
   app: &'a App,
   p: Palette,
@@ -1904,7 +1904,7 @@ pub(super) fn custom_group<'a>(
       } else {
         card_group(p, cards)
       };
-      // « New plugin » n'existe pas dans Riff : bouton en plus, sous la liste.
+      // "New plugin" does not exist in Riff: extra button, under the list.
       let create = row![
         space().width(Fill),
         pill(
@@ -1945,14 +1945,14 @@ pub(super) fn custom_group<'a>(
   }
 }
 
-/// Ligne d'état sous le groupe.
+/// Status line under the group.
 pub(super) fn tail<'a>(app: &App, p: Palette, category: Category) -> Option<Element<'a, Message>> {
   (category == Category::Storage)
     .then(|| storage_tail(app, p))
     .flatten()
 }
 
-/// `#settings-nav-account` (`index.html:935-943`, `index.html:14-40`) : avatar de 30 px, pseudo et « Account », 48 px de haut.
+/// `#settings-nav-account` (`index.html:935-943`, `index.html:14-40`): 30 px avatar, username and "Account", 48 px tall.
 pub(super) fn account_nav_button<'a>(
   app: &App,
   p: Palette,
@@ -2044,7 +2044,7 @@ mod tests {
   fn the_nickname_lives_in_the_account_hero_not_in_the_rows() {
     let nickname = crate::prefs::in_category(Category::Account)
       .find(|entry| entry.label == "Nickname")
-      .expect("réglage du pseudo");
+      .expect("username setting");
     assert!(!grouped(nickname));
     assert!(crate::prefs::in_category(Category::Storage).all(grouped));
   }

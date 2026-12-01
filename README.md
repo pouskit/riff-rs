@@ -81,7 +81,7 @@ Detailed tracking: [CHANGELOG](CHANGELOG.md).
 ## Known limitations
 - No accessibility tree (iced 0.14.0 limitation): a screen reader cannot use the application.
 - Encrypted SoundCloud streams (FairPlay) cannot be played.
-- Riff (Electron) JavaScript plugins are incompatible: they must be rewritten in Rhai ([guide](docs/plugins/PORTAGE.md)).
+- Riff (Electron) JavaScript plugins are incompatible: they must be rewritten in Rhai ([guide](docs/plugins/PORTING.md)).
 - Russian and Ukrainian translations have not been reviewed by a native speaker.
 - Kugou and NetEase are queried over plaintext `http://`.
 

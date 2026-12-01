@@ -1,15 +1,15 @@
-//! Survol d'un contrôle recalculé à chaque événement, comme le fait Chromium après une mise en page.
+//! Control hover recomputed on each event, as Chromium does after a layout.
 //!
-//! Riff : un élément retiré du DOM perd son état, un élément en `display: none` perd `:hover` et n'a pas de transition à
-//! l'affichage, un élément qui apparaît sous un pointeur immobile devient survolé à l'image suivante (Chromium recalcule le survol
-//! après une mise en page et envoie alors les événements d'entrée et de sortie : `codereview.chromium.org/2956023004`, commit
-//! `c0b6b772`). `iced::widget::MouseArea` ne publie `on_exit` que si son widget existe encore : un contrôle qui disparaît sous le
-//! pointeur garderait sa cible à 1 dans `ControlHover`.
+//! Riff: an element removed from the DOM loses its state, an element with `display: none` loses `:hover` and has no transition to
+//! its display, an element that appears under a still pointer becomes hovered on the next frame (Chromium recomputes hover
+//! after a layout and then sends enter and exit events: `codereview.chromium.org/2956023004`, commit
+//! `c0b6b772`). `iced::widget::MouseArea` publishes `on_exit` only if its widget still exists: a control that disappears under the
+//! pointer would keep its target at 1 in `ControlHover`.
 //!
-//! [`HoverTrack`] est l'état de survol de chaque widget qui porte une clé de `ControlHover` (`Focus`, [`HoverArea`]) : il compare
-//! le survol à chaque événement (redessin compris, `MouseArea` d'iced 0.14 fait de même : `iced_widget-0.14.2/src/mouse_area.rs:342`),
-//! publie l'entrée et la sortie, la sortie de l'ancienne clé quand le widget change d'instance à sa place, et signale sa disparition
-//! (`Drop`) à l'application, qui oublie la clé au prochain message (`motion::take_gone`).
+//! [`HoverTrack`] is the hover state of each widget that carries a `ControlHover` key (`Focus`, [`HoverArea`]): it compares
+//! the hover on each event (redraw included, iced 0.14's `MouseArea` does the same: `iced_widget-0.14.2/src/mouse_area.rs:342`),
+//! publishes enter and exit, the exit of the old key when the widget changes instance in its place, and reports its disappearance
+//! (`Drop`) to the application, which forgets the key at the next message (`motion::take_gone`).
 
 use crate::motion::{self, ControlKey};
 use crate::ui::UiMessage;
@@ -18,13 +18,13 @@ use iced::advanced::widget::{Operation, Tree, tree};
 use iced::advanced::{Clipboard, Shell, Widget, mouse, overlay, renderer};
 use iced::{Element, Event, Length, Rectangle, Size, Theme, Vector};
 
-/// Clé de survol d'un widget et façon d'en faire un message de l'application.
+/// Hover key of a widget and how to turn it into an application message.
 pub struct Hover<'a, Message> {
   pub(crate) key: ControlKey,
   pub(crate) send: Box<dyn Fn(UiMessage) -> Message + 'a>,
 }
 
-/// État de survol d'un widget : instance qu'il représente et pointeur dessus ou non.
+/// Hover state of a widget: the instance it represents and whether the pointer is over it.
 #[derive(Debug, Default)]
 pub struct HoverTrack {
   key: Option<ControlKey>,
@@ -32,9 +32,9 @@ pub struct HoverTrack {
 }
 
 impl HoverTrack {
-  /// Recalcule le survol de l'instance `key` : `over` est l'état du pointeur sur les bornes courantes. Renvoie les messages à publier :
-  /// l'oubli de l'instance qui occupait la place avant (la liste a changé sous le pointeur), puis l'entrée ou la sortie.
-  /// Un widget neuf part hors survol : s'il apparaît sous un pointeur immobile, la première image publie l'entrée.
+  /// Recomputes the hover of instance `key`: `over` is the pointer state on the current bounds. Returns the messages to publish:
+  /// forgetting the instance that previously occupied the slot (the list changed under the pointer), then the enter or exit.
+  /// A new widget starts outside hover: if it appears under a still pointer, the first frame publishes the enter.
   #[must_use]
   pub fn sync(&mut self, key: ControlKey, over: bool) -> Vec<UiMessage> {
     let mut messages = Vec::new();
@@ -54,7 +54,7 @@ impl HoverTrack {
 }
 
 impl Drop for HoverTrack {
-  /// Le widget quitte l'arbre : aucune sortie du pointeur n'arrivera pour l'élément retiré.
+  /// The widget leaves the tree: no pointer exit will arrive for the removed element.
   fn drop(&mut self) {
     if let (true, Some(key)) = (self.over, self.key) {
       motion::mark_gone(key);
@@ -62,13 +62,13 @@ impl Drop for HoverTrack {
   }
 }
 
-/// Zone de survol d'un contenu : `mouse_area(content).on_enter().on_exit()` qui suit [`HoverTrack`].
+/// Hover area for content: `mouse_area(content).on_enter().on_exit()` tracked by [`HoverTrack`].
 pub struct HoverArea<'a, Message, Renderer = iced::Renderer> {
   content: Element<'a, Message, Theme, Renderer>,
   hover: Hover<'a, Message>,
 }
 
-/// Enveloppe `content` pour publier le survol de `key`.
+/// Wraps `content` to publish the hover of `key`.
 pub fn area<'a, Message, Renderer>(
   key: ControlKey,
   send: impl Fn(UiMessage) -> Message + 'a,
@@ -100,7 +100,7 @@ where
   }
 
   fn diff(&self, tree: &mut Tree) {
-    // `keyed_column` appelle `diff` sans comparer les types quand les clés changent : l'arbre peut être celui d'un autre widget.
+    // `keyed_column` calls `diff` without comparing types when keys change: the tree may belong to another widget.
     if tree.tag == tree::Tag::of::<HoverTrack>() {
       tree.diff_children(std::slice::from_ref(&self.content));
     } else {
@@ -253,7 +253,7 @@ mod tests {
     ControlKey::from(name)
   }
 
-  /// Messages sous une forme comparable : `Enter`, `Exit` ou `Gone`, et la clé.
+  /// Messages in a comparable form: `Enter`, `Exit` or `Gone`, and the key.
   fn shape(messages: Vec<UiMessage>) -> Vec<(&'static str, ControlKey)> {
     messages
       .into_iter()
@@ -261,7 +261,7 @@ mod tests {
         UiMessage::ControlHover(key, true) => ("enter", key),
         UiMessage::ControlHover(key, false) => ("exit", key),
         UiMessage::ControlGone(key) => ("gone", key),
-        other => panic!("message inattendu : {other:?}"),
+        other => panic!("unexpected message: {other:?}"),
       })
       .collect()
   }
@@ -313,7 +313,7 @@ mod tests {
     assert!(motion::take_gone().is_empty());
   }
 
-  /// Zone de survol d'un texte dans un simulateur d'iced : le texte occupe le coin haut gauche.
+  /// Hover area of a text in an iced simulator: the text fills the top-left corner.
   fn simulator<'a>(name: &'static str) -> Simulator<'a, UiMessage> {
     let content: Element<'a, UiMessage> = text("Row").into();
     Simulator::new(area::<UiMessage, iced::Renderer>(
@@ -352,7 +352,7 @@ mod tests {
     let mut sim = simulator("removed");
     sim.point_at(Point::new(4.0, 4.0));
     let _ = sim.simulate([redraw()]);
-    assert!(motion::take_gone().is_empty(), "encore dans l'arbre");
+    assert!(motion::take_gone().is_empty(), "still in the tree");
     drop(sim);
     assert_eq!(motion::take_gone(), vec![key("removed")]);
   }

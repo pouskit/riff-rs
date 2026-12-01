@@ -1,12 +1,12 @@
-//! Icônes de Riff : les SVG inline de `index.html` et `app.js`, copiés tels quels dans
-//! `assets/icons/` (style Feather, `currentColor`), dessinés avec le rendu SVG d'iced.
+//! Riff icons: the inline SVGs of `index.html` and `app.js`, copied as-is into
+//! `assets/icons/` (Feather style, `currentColor`), drawn with iced's SVG renderer.
 //!
-//! Une seule icône de Riff est un glyphe Material Symbols : `discover_tune` (préréglages audio,
-//! `index.html:504`), servie par une police réduite à ce glyphe.
+//! Only one Riff icon is a Material Symbols glyph: `discover_tune` (audio presets,
+//! `index.html:504`), served by a font reduced to that glyph.
 //!
-//! Chaque constante est un point de code de la zone d'usage privé qui sert de clé : [`glyph`],
-//! [`glyph_px`] et [`is_icon`] la reconnaissent. La couleur suit celle du texte du parent (un
-//! bouton la change au survol et à la désactivation), comme `currentColor` dans Riff.
+//! Each constant is a code point of the private use area that serves as its key: [`glyph`],
+//! [`glyph_px`] and [`is_icon`] recognize it. The color follows the parent's text color (a
+//! button changes it on hover and when disabled), like `currentColor` in Riff.
 
 use crate::theme::{fonts, tokens};
 use iced::advanced::layout::{self, Layout};
@@ -23,107 +23,107 @@ pub const NEXT: &str = "\u{f003}";
 pub const SHUFFLE: &str = "\u{f004}";
 pub const REPEAT: &str = "\u{f005}";
 pub const FAVORITE: &str = "\u{f006}";
-/// Cœur plein : `fill="currentColor"` posé sur `#fav-icon` (`app.js:12284`).
+/// Solid heart: `fill="currentColor"` set on `#fav-icon` (`app.js:12284`).
 pub const FAVORITE_FILLED: &str = "\u{f007}";
 pub const EDIT: &str = "\u{f008}";
 pub const DOWNLOAD: &str = "\u{f009}";
 pub const SHARE: &str = "\u{f00a}";
-/// Bouton de la barre de lecture (`btn-toggle-queue-panel`).
+/// Playbar button (`btn-toggle-queue-panel`).
 pub const QUEUE_LIST: &str = "\u{f00b}";
-/// Entrée « File d'attente » de la barre latérale (`nav-queue`).
+/// "Queue" entry of the sidebar (`nav-queue`).
 pub const NAV_QUEUE: &str = "\u{f00c}";
 pub const MUSIC_NOTE: &str = "\u{f00d}";
-/// Mini-paroles de la barre de titre (`btn-mini-lyrics`), même dessin en 14 px.
+/// Mini-lyrics of the title bar (`btn-mini-lyrics`), same drawing at 14 px.
 pub const MINI_LYRICS: &str = "\u{f00e}";
-/// Curseurs de la barre de lecture (`btn-open-settings`).
+/// Playbar sliders (`btn-open-settings`).
 pub const TUNE: &str = "\u{f00f}";
 pub const VOLUME_UP: &str = "\u{f010}";
 pub const VOLUME_OFF: &str = "\u{f011}";
 pub const SETTINGS: &str = "\u{f012}";
-/// Logo de l'application, icône par défaut `02-editor.svg` (`app.js:16652`), couleurs d'origine.
+/// App logo, default icon `02-editor.svg` (`app.js:16652`), original colors.
 pub const HOME: &str = "\u{f013}";
 pub const HISTORY: &str = "\u{f014}";
 pub const ALBUM: &str = "\u{f015}";
 pub const FOLDER: &str = "\u{f016}";
-/// Tiroir des playlists (`btn-toggle-playlists-drawer`).
+/// Playlists drawer (`btn-toggle-playlists-drawer`).
 pub const QUEUE_MUSIC: &str = "\u{f017}";
 pub const PLAYLIST_ADD: &str = "\u{f018}";
-/// Croix des fenêtres modales (`btn-close-settings`), 16 px.
+/// Modal window close cross (`btn-close-settings`), 16 px.
 pub const CLOSE: &str = "\u{f019}";
-/// Croix de la barre de titre (`btn-close`), 14 px.
+/// Title bar close cross (`btn-close`), 14 px.
 pub const WIN_CLOSE: &str = "\u{f01a}";
 pub const MINIMIZE: &str = "\u{f01b}";
 pub const MAXIMIZE: &str = "\u{f01c}";
-/// Riff n'a pas d'icône de restauration : `btn-maximize` garde le même dessin.
+/// Riff has no restore icon: `btn-maximize` keeps the same drawing.
 pub const RESTORE: &str = "\u{f01d}";
 pub const MINI_PLAYER: &str = "\u{f01e}";
 pub const SEARCH: &str = "\u{f01f}";
 pub const SEARCH_CLEAR: &str = "\u{f020}";
-/// Plus des lignes de piste (`btn-row-add-playlist`).
+/// Plus of the track rows (`btn-row-add-playlist`).
 pub const ADD: &str = "\u{f021}";
-/// Croix des lignes de piste (`btn-row-remove-playlist`, `btn-remove-from-queue`).
+/// Cross of the track rows (`btn-row-remove-playlist`, `btn-remove-from-queue`).
 pub const REMOVE: &str = "\u{f022}";
-/// Corbeille des lignes de piste locales (`btn-row-remove-local`).
+/// Trash of the local track rows (`btn-row-remove-local`).
 pub const DELETE: &str = "\u{f023}";
-/// Trois points des lignes de piste (`btn-row-more`).
+/// Three dots of the track rows (`btn-row-more`).
 pub const MORE: &str = "\u{f024}";
-/// Image des lignes de piste (`btn-row-art`).
+/// Image of the track rows (`btn-row-art`).
 pub const IMAGE: &str = "\u{f025}";
 pub const SECTION_FOR_YOU: &str = "\u{f026}";
 pub const SECTION_HOME: &str = "\u{f027}";
 pub const SECTION_TRENDING: &str = "\u{f028}";
 pub const SECTION_ARTISTS: &str = "\u{f029}";
-/// Pastille « Radio » de la bannière de la barre latérale (`index.html:403`).
+/// "Radio" badge of the sidebar banner (`index.html:403`).
 pub const RADIO: &str = "\u{f02a}";
-/// Épingle des lignes de la bibliothèque (`app.js:27262`).
+/// Pin of the library rows (`app.js:27262`).
 pub const PIN: &str = "\u{f02b}";
-/// Cœur plein de la pochette « Liked songs » de la barre latérale (`app.js:27322`).
+/// Solid heart of the "Liked songs" cover in the sidebar (`app.js:27322`).
 pub const LIKED_HEART: &str = "\u{f02c}";
-/// Logo `riff.svg` des motifs flottants de la bannière (`styles.css:11304`).
+/// `riff.svg` logo of the banner's floating patterns (`styles.css:11304`).
 pub const BANNER_LOGO: &str = "\u{f02d}";
-/// Boutons de plateforme du haut de fenêtre (`platform-yt`, `platform-ytm`, `platform-sc`, `index.html:369-387`).
+/// Platform buttons at the top of the window (`platform-yt`, `platform-ytm`, `platform-sc`, `index.html:369-387`).
 pub const PLATFORM_YT: &str = "\u{f02e}";
 pub const PLATFORM_YTM: &str = "\u{f02f}";
 pub const PLATFORM_SC: &str = "\u{f030}";
-/// Boutons de `.right-panel-header-actions` (`index.html:2724-2740`) et pochette vide (`index.html:2750`).
+/// Buttons of `.right-panel-header-actions` (`index.html:2724-2740`) and empty cover (`index.html:2750`).
 pub const LYRICS_EDIT: &str = "\u{f031}";
 pub const LYRICS_SYNC: &str = "\u{f032}";
 pub const LYRICS_TRANSLATE: &str = "\u{f033}";
 pub const LYRICS_FULLSCREEN: &str = "\u{f034}";
 pub const COVER_FALLBACK: &str = "\u{f035}";
-/// Actualisation du bouton `#btn-regen-mixes` de « Pour toi » (`index.html:617`).
+/// Refresh of the `#btn-regen-mixes` button of "For you" (`index.html:617`).
 pub const SP_REFRESH: &str = "\u{f036}";
-/// Pochette sans image des cartes de l'accueil (`showCoverPlaceholder`, `app.js:25036`).
+/// Cover without image for the home cards (`showCoverPlaceholder`, `app.js:25036`).
 pub const SP_COVER_EMPTY: &str = "\u{f037}";
-/// Triangle de la pastille d'écoutes des artistes favoris (`app.js:11774`).
+/// Triangle of the favorite artists play-count badge (`app.js:11774`).
 pub const SP_PLAYS: &str = "\u{f038}";
-/// Pastilles de l'encart d'import (`.sp-promo-ico`, `index.html:603-607`), couleurs de marque d'origine.
+/// Badges of the import promo (`.sp-promo-ico`, `index.html:603-607`), original brand colors.
 pub const PROMO_SPOTIFY: &str = "\u{f039}";
 pub const PROMO_YTMUSIC: &str = "\u{f03a}";
 pub const PROMO_SOUNDCLOUD: &str = "\u{f03b}";
 pub const PROMO_APPLE: &str = "\u{f03c}";
 pub const PROMO_YANDEX: &str = "\u{f03d}";
-/// Croix d'une ligne de l'historique de recherche (`.sh-remove`, `app.js:10211`).
+/// Cross of a search history row (`.sh-remove`, `app.js:10211`).
 pub const SH_REMOVE: &str = "\u{f03e}";
-/// Silhouette d'une ligne « artiste » sans image (`fallbackSvg`, `app.js:10170`).
+/// Silhouette of an "artist" row without image (`fallbackSvg`, `app.js:10170`).
 pub const SH_ARTIST: &str = "\u{f03f}";
-/// Pastille `verified-check` (`app.js:10023`) : disque, puis coche de la couleur `on-primary`.
+/// `verified-check` badge (`app.js:10023`): disc, then check mark in the `on-primary` color.
 pub const VERIFIED_DISC: &str = "\u{f040}";
 pub const VERIFIED_TICK: &str = "\u{f041}";
-/// Note de musique d'une vignette ou d'une pochette de recherche absente (`track-row-fallback-icon`, `app.js:11206`, `9876`).
+/// Music note for a missing search thumbnail or cover (`track-row-fallback-icon`, `app.js:11206`, `9876`).
 pub const ROW_FALLBACK: &str = "\u{f042}";
-/// Icône d'erreur du chargeur de recherche (`.m3-search-error-icon`, `app.js:9923`).
+/// Error icon of the search loader (`.m3-search-error-icon`, `app.js:9923`).
 pub const SEARCH_ERROR: &str = "\u{f043}";
-/// Dossier de la pochette « My files » de la barre latérale (`app.js:27370`) : sans bouts arrondis, contrairement à `nav-local`.
+/// Folder of the "My files" cover in the sidebar (`app.js:27370`): without rounded ends, unlike `nav-local`.
 pub const SB_FOLDER: &str = "\u{f044}";
-/// Dossier avec « + » du bouton « Add folder » de « My files » (`index.html:673`, `app.js:12799`).
+/// Folder with "+" of the "Add folder" button of "My files" (`index.html:673`, `app.js:12799`).
 pub const LOCAL_ADD_FOLDER: &str = "\u{f045}";
-/// Flèche de `#btn-back-album` (`index.html:772`).
+/// Arrow of `#btn-back-album` (`index.html:772`).
 pub const ALBUM_BACK: &str = "\u{f080}";
-/// Pouces de `#btn-dm-like` et `#btn-dm-dislike` (`index.html:779`).
+/// Thumbs of `#btn-dm-like` and `#btn-dm-dislike` (`index.html:779`).
 pub const MIX_LIKE: &str = "\u{f081}";
 pub const MIX_DISLIKE: &str = "\u{f082}";
-/// Détail de playlist (`index.html:717-760`) : flèche de retour, flèches du menu de tri, lecture, téléchargement, export et corbeille.
+/// Playlist detail (`index.html:717-760`): back arrow, sort menu arrows, play, download, export and trash.
 pub const PL_BACK: &str = "\u{f070}";
 pub const PL_CHEVRON_DOWN: &str = "\u{f071}";
 pub const PL_CHEVRON_UP: &str = "\u{f072}";
@@ -131,11 +131,11 @@ pub const PL_PLAY: &str = "\u{f073}";
 pub const PL_DOWNLOAD: &str = "\u{f074}";
 pub const PL_EXPORT: &str = "\u{f075}";
 pub const PL_DELETE: &str = "\u{f076}";
-/// Flèche du bouton retour de la page artiste (`#btn-back-artist`, `index.html:793`).
+/// Back button arrow of the artist page (`#btn-back-artist`, `index.html:793`).
 pub const ARTIST_BACK: &str = "\u{f090}";
-/// Quatre carrés de l'onglet « Albums » de la page artiste (`index.html:831`).
+/// Four squares of the "Albums" tab of the artist page (`index.html:831`).
 pub const ARTIST_TAB_ALBUMS: &str = "\u{f091}";
-/// Entrées du menu contextuel d'un titre (`app.js:10710-10850`), SVG de 20 px (`.riff-ctx-item svg`, `styles.css:10058-10064`).
+/// Track context menu entries (`app.js:10710-10850`), 20 px SVGs (`.riff-ctx-item svg`, `styles.css:10058-10064`).
 pub const CTX_FAV: &str = "\u{f0c0}";
 pub const CTX_FAV_FILLED: &str = "\u{f0c1}";
 pub const CTX_PLAYLIST: &str = "\u{f0c2}";
@@ -150,7 +150,7 @@ pub const CTX_TRASH: &str = "\u{f0ca}";
 pub const CTX_X: &str = "\u{f0cb}";
 pub const CTX_BLOCK: &str = "\u{f0cc}";
 pub const CTX_BLOCK_ARTIST: &str = "\u{f0cd}";
-/// Réglages : catégories de `.settings-nav-btn` (`index.html:854-936`), recherche, fermeture et flèche des listes.
+/// Settings: `.settings-nav-btn` categories (`index.html:854-936`), search, close and list arrows.
 pub const SET_INTERFACE: &str = "\u{f0e0}";
 pub const SET_THEME: &str = "\u{f0e1}";
 pub const SET_BANNERS: &str = "\u{f0e2}";
@@ -163,14 +163,14 @@ pub const SET_PLUGINS: &str = "\u{f0e8}";
 pub const SET_SEARCH: &str = "\u{f0e9}";
 pub const SET_CLOSE: &str = "\u{f0ea}";
 pub const SET_ARROW: &str = "\u{f0eb}";
-/// Bouton « Jam » de la barre de lecture.
+/// "Jam" button of the playbar.
 pub const JAM: &str = "\u{f0ec}";
-/// Seul glyphe Material Symbols : préréglages audio du bas de la barre latérale.
+/// Only Material Symbols glyph: audio presets at the bottom of the sidebar.
 pub const DISCOVER_TUNE: &str = "\u{e018}";
-/// Taille du glyphe `discover_tune` dans Riff (`index.html:504`), en pixels CSS.
+/// Size of the `discover_tune` glyph in Riff (`index.html:504`), in CSS pixels.
 const DISCOVER_TUNE_PX: f32 = 22.0;
 
-/// Une icône SVG : octets du fichier, taille CSS d'origine, couleur du thème ou couleurs propres.
+/// An SVG icon: file bytes, original CSS size, theme color or its own colors.
 struct Spec {
   key: &'static str,
   svg: &'static [u8],
@@ -189,7 +189,7 @@ macro_rules! spec {
   };
 }
 
-/// Tailles d'après l'attribut `width` du SVG d'origine.
+/// Sizes from the `width` attribute of the original SVG.
 const SPECS: &[Spec] = &[
   spec!(PLAY, "play", 22.0),
   spec!(PAUSE, "pause", 22.0),
@@ -336,7 +336,7 @@ fn spec(glyph: &str) -> Option<&'static Spec> {
   SPECS.iter().find(|spec| spec.key == glyph)
 }
 
-/// Vrai si `glyph` est une icône de ce module (zone d'usage privé).
+/// True if `glyph` is an icon of this module (private use area).
 #[must_use]
 pub fn is_icon(glyph: &str) -> bool {
   let mut chars = glyph.chars();
@@ -346,12 +346,12 @@ pub fn is_icon(glyph: &str) -> bool {
   )
 }
 
-/// Clés de toutes les icônes SVG.
+/// Keys of all the SVG icons.
 pub fn all() -> impl Iterator<Item = &'static str> {
   SPECS.iter().map(|spec| spec.key)
 }
 
-/// Taille CSS d'origine de l'icône dans Riff, ou `None` pour un libellé ordinaire.
+/// Original CSS size of the icon in Riff, or `None` for a plain label.
 #[must_use]
 pub fn css_size(glyph: &str) -> Option<f32> {
   if glyph == DISCOVER_TUNE {
@@ -360,7 +360,7 @@ pub fn css_size(glyph: &str) -> Option<f32> {
   spec(glyph).map(|spec| spec.px)
 }
 
-/// Dessin SVG teinté par la couleur du texte du parent.
+/// SVG drawing tinted by the parent's text color.
 struct SvgIcon {
   handle: svg::Handle,
   size: f32,
@@ -397,7 +397,7 @@ where
     let bounds = layout.bounds();
     let mut image = Svg::new(self.handle.clone());
     if self.tinted {
-      // Le rendu SVG ne garde que l'alpha du dessin : l'opacité de la couleur passe à part.
+      // The SVG renderer only keeps the drawing's alpha: the color opacity is passed separately.
       image = image
         .color(iced::Color {
           a: 1.0,
@@ -409,8 +409,8 @@ where
   }
 }
 
-/// Icône ou libellé à `css_px` pixels CSS de Riff (converti en pixels écran), `text_size` pour un
-/// libellé ordinaire.
+/// Icon or label at `css_px` Riff CSS pixels (converted to screen pixels), `text_size` for a
+/// plain label.
 fn render<'a, Message: 'a>(
   content: &'a str,
   css_px: Option<f32>,
@@ -432,13 +432,13 @@ fn render<'a, Message: 'a>(
   }
 }
 
-/// Icône à sa taille d'origine dans Riff, ou libellé ordinaire (`text_size`).
+/// Icon at its original size in Riff, or plain label (`text_size`).
 #[must_use]
 pub fn glyph<'a, Message: 'a>(content: &'a str, text_size: f32) -> Element<'a, Message> {
   render(content, None, text_size)
 }
 
-/// Icône à `css_px` pixels CSS (taille du SVG d'origine selon l'endroit où Riff l'affiche).
+/// Icon at `css_px` CSS pixels (original SVG size depending on where Riff displays it).
 #[must_use]
 pub fn glyph_px<'a, Message: 'a>(content: &'a str, css_px: f32) -> Element<'a, Message> {
   render(content, Some(css_px), css_px)
@@ -459,10 +459,10 @@ mod tests {
     for (index, spec) in SPECS.iter().enumerate() {
       assert!(
         SPECS[index + 1..].iter().all(|other| other.key != spec.key),
-        "clé en double : {:?}",
+        "duplicate key: {:?}",
         spec.key
       );
-      let text = std::str::from_utf8(spec.svg).expect("SVG en UTF-8");
+      let text = std::str::from_utf8(spec.svg).expect("SVG in UTF-8");
       assert!(text.starts_with("<svg"), "{:?}", spec.key);
       assert!(is_icon(spec.key));
     }

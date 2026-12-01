@@ -1,4 +1,4 @@
-//! Budget CPU : traitement d'une seconde de stéréo à 48 kHz, tout activé.
+//! CPU budget: processing one second of 48 kHz stereo with everything enabled.
 //!
 //! `cargo run --release -p riff-audio --example bench`
 
@@ -29,7 +29,7 @@ fn signal() -> (Vec<f32>, Vec<f32>) {
 
 fn measure(name: &str, chain: &mut Chain, source: &(Vec<f32>, Vec<f32>)) -> f64 {
   let (mut left, mut right) = source.clone();
-  // Le signal se répète ; recopié à chaque seconde pour rester à niveau constant.
+  // The signal repeats; copied every second to keep a constant level.
   let start = Instant::now();
   for _ in 0..SECONDS {
     left.copy_from_slice(&source.0);
@@ -40,7 +40,7 @@ fn measure(name: &str, chain: &mut Chain, source: &(Vec<f32>, Vec<f32>)) -> f64 
     std::hint::black_box(&left);
   }
   let factor = SECONDS as f64 / start.elapsed().as_secs_f64();
-  println!("{name:<34} {factor:>8.1}x temps réel");
+  println!("{name:<34} {factor:>8.1}x real time");
   factor
 }
 
@@ -67,21 +67,21 @@ fn main() {
     bands: [1.0; 10],
   };
 
-  measure("neutre (limiteur seul)", &mut new_chain(), &source);
+  measure("neutral (limiter only)", &mut new_chain(), &source);
 
   let mut only_eq = new_chain();
   only_eq.set_settings(&AudioSettings {
     eq,
     ..AudioSettings::default()
   });
-  measure("égaliseur 13 filtres", &mut only_eq, &source);
+  measure("13-band equalizer", &mut only_eq, &source);
 
   let mut only_reverb = new_chain();
   only_reverb.set_settings(&AudioSettings {
     reverb: 60.0,
     ..AudioSettings::default()
   });
-  measure("réverbération", &mut only_reverb, &source);
+  measure("reverb", &mut only_reverb, &source);
 
   let mut only_hq = new_chain();
   only_hq.set_hq(
@@ -91,7 +91,7 @@ fn main() {
       ..HqSettings::default()
     },
   );
-  measure("HQ (suréchantillonnage 2x)", &mut only_hq, &source);
+  measure("HQ (2x oversampling)", &mut only_hq, &source);
 
   let mut all = new_chain();
   all.set_settings(&AudioSettings {
@@ -108,13 +108,13 @@ fn main() {
       ..HqSettings::default()
     },
   );
-  let factor = measure("TOUT activé", &mut all, &source);
+  let factor = measure("ALL enabled", &mut all, &source);
   println!(
-    "critère >= 50x : {}",
+    "criterion >= 50x: {}",
     if factor >= 50.0 {
-      "atteint"
+      "reached"
     } else {
-      "NON atteint"
+      "NOT reached"
     }
   );
 }

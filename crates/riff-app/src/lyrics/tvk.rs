@@ -1,4 +1,4 @@
-//! Personnalisation du plein écran des paroles (`#tvk-panel`) : police, graisse, animation des lignes.
+//! Full-screen lyrics customization (`#tvk-panel`): font, weight, line animation.
 
 use super::layout::target_scroll;
 use super::scroll::{Easing, clamp_speed, transition_duration};
@@ -14,16 +14,16 @@ use iced::{Font, Size};
 use std::sync::OnceLock;
 use std::time::{Duration, Instant};
 
-/// Police des paroles de Riff dans l'application (`lyric_font`), toujours proposée : `TVK_FONTS.default` vaut `inherit`
-/// (`app.js:7222`), donc `--font-family`, Google Sans.
+/// Riff's lyrics font in the application (`lyric_font`), always offered: `TVK_FONTS.default` is `inherit`
+/// (`app.js:7222`), so `--font-family`, Google Sans.
 pub const DEFAULT_FAMILY: &str = fonts::UI_FAMILY;
 /// `translateY(24px)` de l'animation `slide`.
 const SLIDE_OFFSET: f32 = 24.0;
 /// `@keyframes tvk-pop` : 1, 1,08, 1.
 const POP_SCALE: f32 = 1.08;
-/// `transform: scale(0.92)` des lignes inactives de l'animation `smooth`.
+/// `transform: scale(0.92)` of the inactive lines of the `smooth` animation.
 const SMOOTH_SCALE: f32 = 0.92;
-/// `clamp(260px, 48vh, 560px)` de la pochette du mode pochette.
+/// `clamp(260px, 48vh, 560px)` of the cover in cover mode.
 const COVER_MIN: f32 = 260.0;
 const COVER_MAX: f32 = 560.0;
 /// `.tv-karaoke-layout` : `padding: 40px` en haut et en bas.
@@ -33,8 +33,8 @@ const CONTAINER_GAP: f32 = 16.0;
 /// `setTimeout(..., 3000)` de `resetTvIdleTimer`.
 pub const IDLE_DELAY: Duration = Duration::from_secs(3);
 
-/// Choix de la liste « Font ». Les piles CSS de Riff n'ont pas d'équivalent : chaque choix a ses familles candidates,
-/// la première installée est utilisée comme dans une pile CSS.
+/// Choices of the "Font" list. Riff's CSS stacks have no equivalent: each choice has its candidate families,
+/// the first installed one is used, as in a CSS stack.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TvkFont {
   Default,
@@ -55,7 +55,7 @@ impl TvkFont {
     Self::Condensed,
   ];
 
-  /// Libellé de `index.html`.
+  /// Label of `index.html`.
   #[must_use]
   pub const fn label(self) -> &'static str {
     match self {
@@ -68,7 +68,7 @@ impl TvkFont {
     }
   }
 
-  /// `data-value` de `index.html`, écrit dans `riff_tvk`.
+  /// `data-value` of `index.html`, written to `riff_tvk`.
   #[must_use]
   pub const fn stored(self) -> &'static str {
     match self {
@@ -83,8 +83,8 @@ impl TvkFont {
     }
   }
 
-  /// Familles de la pile CSS qu'une machine Windows peut avoir. `ui-rounded`, `-apple-system` et `system-ui` n'existent pas
-  /// ici ; `monospace` vaut Consolas dans Chrome sous Windows (déduit, non vérifié).
+  /// CSS stack families a Windows machine may have. `ui-rounded`, `-apple-system` and `system-ui` do not exist
+  /// here; `monospace` is Consolas in Chrome on Windows (inferred, not verified).
   const fn candidates(self) -> &'static [&'static str] {
     match self {
       Self::Default => &[DEFAULT_FAMILY],
@@ -96,7 +96,7 @@ impl TvkFont {
     }
   }
 
-  /// `TVK_FONTS` : alias courts et piles exactes. Une valeur inconnue s'affiche avec la police par défaut.
+  /// `TVK_FONTS`: short aliases and exact stacks. An unknown value is shown with the default font.
   #[must_use]
   pub fn from_stored(value: &str) -> Self {
     Self::ALL
@@ -116,7 +116,7 @@ impl TvkFont {
   }
 }
 
-/// Choix de police dont une famille est installée, avec la famille retenue. « Default » reste toujours proposé.
+/// Font choices with an installed family, with the family kept. "Default" is always offered.
 #[must_use]
 pub fn available_fonts(installed: &dyn Fn(&str) -> bool) -> Vec<(TvkFont, &'static str)> {
   TvkFont::ALL
@@ -133,7 +133,7 @@ pub fn available_fonts(installed: &dyn Fn(&str) -> bool) -> Vec<(TvkFont, &'stat
     .collect()
 }
 
-/// Famille d'un choix, ou celle par défaut s'il n'est pas dans la liste.
+/// Family of a choice, or the default one if it is not in the list.
 #[must_use]
 pub fn family_in(list: &[(TvkFont, &'static str)], font: TvkFont) -> &'static str {
   list
@@ -142,8 +142,8 @@ pub fn family_in(list: &[(TvkFont, &'static str)], font: TvkFont) -> &'static st
     .map_or(DEFAULT_FAMILY, |(_, family)| family)
 }
 
-/// Polices proposées sur cette machine, lues une fois dans la base de polices d'iced (celle que le rendu interroge).
-/// Le premier appel a lieu dans `relayout`, jamais dans `view`.
+/// Fonts offered on this machine, read once from iced's font database (the one rendering queries).
+/// The first call happens in `relayout`, never in `view`.
 #[must_use]
 pub fn fonts() -> &'static [(TvkFont, &'static str)] {
   static LIST: OnceLock<Vec<(TvkFont, &'static str)>> = OnceLock::new();
@@ -160,7 +160,7 @@ pub fn fonts() -> &'static [(TvkFont, &'static str)] {
   })
 }
 
-/// Les neuf graisses d'iced : le CSS arrondi à la centaine la plus proche.
+/// iced's nine weights: the CSS rounded to the nearest hundred.
 #[must_use]
 pub fn weight_of(css: u32) -> Weight {
   match (css.clamp(100, 900) + 50) / 100 {
@@ -176,7 +176,7 @@ pub fn weight_of(css: u32) -> Weight {
   }
 }
 
-/// Police des lignes : famille choisie (ou celle par défaut) et graisse.
+/// Line font: chosen family (or the default one) and weight.
 #[must_use]
 pub fn face(style: &TvkStyle) -> Font {
   Font {
@@ -186,12 +186,12 @@ pub fn face(style: &TvkStyle) -> Font {
   }
 }
 
-/// Valeurs de `applyTvk` ramenées dans les bornes des curseurs.
+/// `applyTvk` values brought back within the slider bounds.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Metrics {
   /// `--tvk-scale`.
   pub scale: f32,
-  /// `--tvk-gap` : espace entre deux lignes.
+  /// `--tvk-gap`: space between two lines.
   pub gap: f32,
   /// `--tvk-speed`.
   pub speed: Duration,
@@ -207,39 +207,39 @@ pub fn metrics(style: &TvkStyle) -> Metrics {
   }
 }
 
-/// Espace entre deux lignes : `margin: var(--tvk-gap) 0` de chaque ligne (`styles.css:9096-9100`, sans fusion des marges dans une
-/// colonne flex) et `gap: 16px` du conteneur (`styles.css:2428-2445`), en pixels écran.
+/// Space between two lines: `margin: var(--tvk-gap) 0` of each line (`styles.css:9096-9100`, without margin collapsing in a
+/// flex column) and `gap: 16px` of the container (`styles.css:2428-2445`), in screen pixels.
 #[must_use]
 pub fn line_spacing(style: &TvkStyle) -> f32 {
   (2.0 * metrics(style).gap + CONTAINER_GAP) * ZOOM
 }
 
-/// Côté de la pochette du mode pochette pour une fenêtre de cette hauteur.
+/// Side of the cover in cover mode for a window of this height.
 #[must_use]
 pub fn cover_side(window_height: f32) -> f32 {
   (window_height / ZOOM * 0.48).clamp(COVER_MIN, COVER_MAX) * ZOOM
 }
 
-/// Côté de la pochette sans paroles (`.tv-nolyrics .tv-cover`) : `clamp(220px, 36vh, 440px)` (`styles.css:6630-6633`).
+/// Side of the cover without lyrics (`.tv-nolyrics .tv-cover`): `clamp(220px, 36vh, 440px)` (`styles.css:6630-6633`).
 #[must_use]
 pub fn nolyrics_cover_side(window_height: f32) -> f32 {
   (window_height / ZOOM * 0.36).clamp(220.0, 440.0) * ZOOM
 }
 
-/// Mesures de `.tv-karaoke-layout` (`styles.css:6461-6473`, `6477-6491`, `6531-6553`, `9060-9090`) en pixels écran.
+/// Measures of `.tv-karaoke-layout` (`styles.css:6461-6473`, `6477-6491`, `6531-6553`, `9060-9090`) in screen pixels.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Geometry {
   /// `padding: 40px clamp(32px, 6vw, 96px)` : marge horizontale.
   pub pad_x: f32,
-  /// Marge verticale du plateau.
+  /// Vertical margin of the stage.
   pub pad_y: f32,
   /// `gap: clamp(32px, 5vw, 72px)`.
   pub gap: f32,
-  /// `clamp(200px, 28vw, 420px)` : largeur de `.tv-side`, de la pochette et du bloc de titre.
+  /// `clamp(200px, 28vw, 420px)`: width of `.tv-side`, of the cover and of the track block.
   pub side: f32,
-  /// Largeur de la zone des paroles (`.tv-karaoke-content`).
+  /// Width of the lyrics area (`.tv-karaoke-content`).
   pub content: f32,
-  /// `.lyric-line` : `max-width: 900px` dans un conteneur de `padding-inline: 8vw`.
+  /// `.lyric-line`: `max-width: 900px` in a container with `padding-inline: 8vw`.
   pub line: f32,
 }
 
@@ -261,7 +261,7 @@ pub fn geometry(window: Size) -> Geometry {
   }
 }
 
-/// Curseurs du panneau, avec les bornes et le pas de `index.html`.
+/// Panel sliders, with the bounds and step of `index.html`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TvkSlider {
   Size,
@@ -314,7 +314,7 @@ impl TvkSlider {
     }
   }
 
-  /// Valeur affichée : celle du style, ramenée dans les bornes.
+  /// Displayed value: the one from the style, brought back within the bounds.
   #[must_use]
   pub fn value(self, style: &TvkStyle) -> i32 {
     let (low, high) = self.range();
@@ -339,7 +339,7 @@ impl TvkSlider {
   }
 }
 
-/// Messages du panneau. Visualiseur avec paroles, opacité, flou et onde connectée passent par `VisualMessage`.
+/// Panel messages. Visualizer with lyrics, opacity, blur and connected wave go through `VisualMessage`.
 #[derive(Debug, Clone)]
 pub enum TvkMessage {
   TogglePanel,
@@ -347,12 +347,12 @@ pub enum TvkMessage {
   SetPanel(bool),
   /// Mouvement de souris : `resetTvIdleTimer` (`app.js:6540`).
   Activity,
-  /// Une seconde de plus : après 3 s sans mouvement, la vue passe en repos, sauf panneau ouvert.
+  /// One second more: after 3 s without movement, the view goes idle, unless the panel is open.
   IdleCheck,
   Font(TvkFont),
   Align(TvkAlign),
   Anim(TvkAnim),
-  /// Appliqué à chaque pas ; l'écriture suit au relâchement (`SettingsMessage::CommitInt`).
+  /// Applied at each step; the write follows on release (`SettingsMessage::CommitInt`).
   Slider(TvkSlider, i32),
   /// `riff_tvk_visualizer`.
   Visualizer(bool),
@@ -360,17 +360,17 @@ pub enum TvkMessage {
   Reset,
 }
 
-/// Changement de ligne active en cours d'animation. Il n'existe que pendant `speed` ms : c'est lui qui demande les images.
+/// Active line change in progress. It exists only for `speed` ms: it is what requests the frames.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct LineTransition {
-  /// La ligne qui était active.
+  /// The line that was active.
   pub prev: Option<usize>,
   pub started: Instant,
   pub duration: Duration,
 }
 
 impl LineTransition {
-  /// Avancement brut de 0 à 1 à l'instant `now` de l'horloge de `App`.
+  /// Raw progress from 0 to 1 at the instant `now` of `App`'s clock.
   #[must_use]
   pub fn progress_at(&self, now: Instant) -> f32 {
     if crate::motion::Gate::REDUCED.instant() {
@@ -381,7 +381,7 @@ impl LineTransition {
   }
 }
 
-/// Rôle d'une ligne pendant une transition.
+/// Role of a line during a transition.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum LineRole {
   Idle,
@@ -389,17 +389,17 @@ pub enum LineRole {
   Leaving,
 }
 
-/// Aspect d'une ligne : `opacity` et `transform` des règles `.tv-karaoke[data-tvk-anim] .lyric-line`.
+/// Look of a line: `opacity` and `transform` of the `.tv-karaoke[data-tvk-anim] .lyric-line` rules.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct LineLook {
   pub opacity: f32,
-  /// Décalage vers le bas, en pixels.
+  /// Downward offset, in pixels.
   pub offset: f32,
-  /// Facteur de la taille du texte.
+  /// Text size factor.
   pub scale: f32,
 }
 
-/// Opacité d'une ligne inactive.
+/// Opacity of an inactive line.
 #[must_use]
 pub const fn inactive_opacity(anim: TvkAnim) -> f32 {
   match anim {
@@ -410,7 +410,7 @@ pub const fn inactive_opacity(anim: TvkAnim) -> f32 {
   }
 }
 
-/// 0 : état inactif, 1 : état actif. `eased` est l'avancement après la courbe, `None` au repos.
+/// 0: inactive state, 1: active state. `eased` is the progress after the curve, `None` at rest.
 fn activity(role: LineRole, eased: Option<f32>) -> f32 {
   match (role, eased) {
     (LineRole::Idle, _) | (LineRole::Leaving, None) => 0.0,
@@ -420,8 +420,8 @@ fn activity(role: LineRole, eased: Option<f32>) -> f32 {
   }
 }
 
-/// Opacité d'une ligne du panneau : `transition: opacity var(--lyric-duration) var(--lyric-ease)` de `.lyric-line` (`styles.css:2562`)
-/// entre `opacity: 0.48` et `opacity: 1` (`styles.css:2558`, `2571`). `progress` : avancement brut, `None` au repos.
+/// Opacity of a line of the panel: `transition: opacity var(--lyric-duration) var(--lyric-ease)` of `.lyric-line` (`styles.css:2562`)
+/// between `opacity: 0.48` and `opacity: 1` (`styles.css:2558`, `2571`). `progress`: raw progress, `None` at rest.
 #[must_use]
 pub fn panel_line_opacity(easing: Easing, role: LineRole, progress: Option<f32>) -> f32 {
   let active = activity(
@@ -431,8 +431,8 @@ pub fn panel_line_opacity(easing: Easing, role: LineRole, progress: Option<f32>)
   LINE_OPACITY + (1.0 - LINE_OPACITY) * active
 }
 
-/// `@keyframes tvk-pop` (`scale(1)`, `scale(1.08)` à 50 %, `scale(1)`) : la courbe `cubic-bezier(.2,0,0,1)` de `animation` s'applique à
-/// chaque segment entre images clés, pas à l'ensemble (`styles.css:9110-9114`, `9166`). `progress` : avancement brut, de 0 à 1.
+/// `@keyframes tvk-pop` (`scale(1)`, `scale(1.08)` at 50 %, `scale(1)`): the `cubic-bezier(.2,0,0,1)` curve of `animation` applies to
+/// each segment between keyframes, not to the whole (`styles.css:9110-9114`, `9166`). `progress`: raw progress, from 0 to 1.
 fn pop_scale(progress: f32) -> f32 {
   let (from, to, local) = if progress < 0.5 {
     (1.0, POP_SCALE, progress * 2.0)
@@ -442,7 +442,7 @@ fn pop_scale(progress: f32) -> f32 {
   from + (to - from) * bezier_ease(POP_CURVE, local)
 }
 
-/// Aspect d'une ligne. `progress` est l'avancement brut de la transition en cours, `None` au repos.
+/// Look of a line. `progress` is the raw progress of the transition in progress, `None` at rest.
 #[must_use]
 pub fn line_look(anim: TvkAnim, easing: Easing, role: LineRole, progress: Option<f32>) -> LineLook {
   let progress = progress.map(|value| value.clamp(0.0, 1.0));
@@ -465,7 +465,7 @@ pub fn line_look(anim: TvkAnim, easing: Easing, role: LineRole, progress: Option
 }
 
 impl App {
-  /// Il y a des paroles à montrer (`tv-nolyrics` absent).
+  /// There are lyrics to show (`tv-nolyrics` absent).
   #[must_use]
   pub fn tvk_has_lyrics(&self) -> bool {
     self
@@ -475,13 +475,13 @@ impl App {
       .is_some_and(|lyrics| !lyrics.lines.is_empty())
   }
 
-  /// La vue plein écran se dessine : ouverte, ou en train de s'effacer (`tvk-out`, l'écran reste affiché jusqu'au retrait à 320 ms).
+  /// The full-screen view is drawn: open, or fading out (`tvk-out`, the screen stays shown until removal at 320 ms).
   #[must_use]
   pub fn tvk_shown(&self) -> bool {
     self.lyrics.tvk_open || self.lyrics.tvk_motion.leaving(self.now)
   }
 
-  /// Les barres de la vue plein écran : `riff_tvk_visualizer_lyrics` avec des paroles, `riff_tvk_visualizer` sans.
+  /// The bars of the full-screen view: `riff_tvk_visualizer_lyrics` with lyrics, `riff_tvk_visualizer` without.
   #[must_use]
   pub fn tvk_visualizer_shown(&self) -> bool {
     let visual = &self.settings.visual;
@@ -493,13 +493,13 @@ impl App {
       }
   }
 
-  /// Les paroles sont montrées : le mode pochette les masque.
+  /// Lyrics are shown: the cover mode hides them.
   #[must_use]
   pub fn tvk_lyrics_shown(&self) -> bool {
     !self.settings.visual.tvk_cover_mode
   }
 
-  /// Aspect de la ligne `index` dans la vue plein écran.
+  /// Look of line `index` in the full-screen view.
   #[must_use]
   pub fn tvk_look(&self, index: usize) -> LineLook {
     let visual = &self.settings.visual;
@@ -515,7 +515,7 @@ impl App {
       LineRole::Idle
     };
     let anim = visual.tvk.anim;
-    // `smooth` et `slide` suivent `--lyric-ease` ; `fade` et `pop` ont leur courbe, approchée par une sortie rapide.
+    // `smooth` and `slide` follow `--lyric-ease`; `fade` and `pop` have their own curve, approximated by a fast ease-out.
     let easing = match anim {
       TvkAnim::Smooth | TvkAnim::Slide => Easing::from_key(&visual.lyrics_ease),
       _ => Easing::Out,
@@ -530,7 +530,7 @@ impl App {
     )
   }
 
-  /// Opacité d'une ligne du panneau droit : transition de `.lyric-line`, sur la courbe et la durée de `riff_lyrics_ease`.
+  /// Opacity of a line of the right panel: transition of `.lyric-line`, on the curve and duration of `riff_lyrics_ease`.
   #[must_use]
   pub fn panel_look(&self, index: usize) -> LineLook {
     let state = &self.lyrics;
@@ -558,8 +558,8 @@ impl App {
     }
   }
 
-  /// Transition d'une ligne qui devient active. Plein écran : `none` n'anime rien, la durée est `--tvk-speed`. Panneau droit : durée
-  /// `--lyric-duration`. Les mini-paroles ont leurs propres règles, sans transition ici.
+  /// Transition of a line that becomes active. Full screen: `none` animates nothing, the duration is `--tvk-speed`. Right panel: duration
+  /// `--lyric-duration`. Mini lyrics have their own rules, with no transition here.
   pub(crate) fn line_transition(&self, prev: Option<usize>, at: Instant) -> Option<LineTransition> {
     let visual = &self.settings.visual;
     let duration = if self.lyrics.tvk_open {
@@ -579,7 +579,7 @@ impl App {
     })
   }
 
-  /// Une transition finie disparaît : elle ne demande plus d'image.
+  /// A finished transition is removed: it no longer requests a frame.
   pub(crate) fn line_advance(&mut self, at: Instant) {
     if self
       .lyrics
@@ -590,7 +590,7 @@ impl App {
     }
   }
 
-  /// Recalcule la mise en page en gardant la ligne active et en la recentrant, sans nouvelle transition.
+  /// Recomputes the layout, keeping the active line and recentering it, without a new transition.
   fn relayout_in_place(&mut self) -> Vec<Effect> {
     let active = self.lyrics.active;
     self.relayout();
@@ -608,8 +608,8 @@ impl App {
     vec![Effect::LyricsScroll(target)]
   }
 
-  /// `.open` posé ou retiré sur `#tvk-panel` (`openTvkPanel`, `closeTvkPanel`, `app.js:7482-7494`) : sans effet si le panneau est déjà
-  /// dans cet état. En application, la transition part de l'instant réel (`now` date de la dernière image).
+  /// `.open` set or removed on `#tvk-panel` (`openTvkPanel`, `closeTvkPanel`, `app.js:7482-7494`): no effect if the panel is already
+  /// in this state. In the app, the transition starts from the real instant (`now` is dated from the last frame).
   pub(crate) fn set_tvk_panel(&mut self, open: bool) {
     if self.lyrics.tvk_panel == open {
       return;
@@ -621,7 +621,7 @@ impl App {
     self.lyrics.tvk_panel = open;
   }
 
-  /// Messages du panneau de personnalisation.
+  /// Customization panel messages.
   pub(crate) fn update_tvk(&mut self, message: TvkMessage) -> Vec<Effect> {
     let visual = &mut self.settings.visual;
     match message {
@@ -671,7 +671,7 @@ impl App {
       }
       TvkMessage::Visualizer(on) => visual.tvk_visualizer = on,
       TvkMessage::ToggleCoverMode => visual.tvk_cover_mode = !visual.tvk_cover_mode,
-      // `app.js:7734` : le style, les deux visualiseurs et l'opacité. Ni le flou, ni le mode pochette. Les clés inconnues restent.
+      // `app.js:7734`: the style, both visualizers and the opacity. Neither the blur nor the cover mode. Unknown keys stay.
       TvkMessage::Reset => {
         visual.tvk = TvkStyle {
           extra: std::mem::take(&mut visual.tvk.extra),
@@ -720,7 +720,7 @@ mod tests {
     app.settings.visual.m3_cover = false;
     app.player.current = Some(Track {
       id: Some("a".into()),
-      title: Some("Titre".into()),
+      title: Some("Track".into()),
       platform: Some("ytmusic".into()),
       ..Track::default()
     });
@@ -750,7 +750,7 @@ mod tests {
     app.animation_tick(at, &[0; FREQ_BINS]);
   }
 
-  /// Une lecture en pause, positionnée dans la deuxième ligne.
+  /// A paused playback, positioned in the second line.
   fn paused_on_second_line(app: &mut App) {
     app.playback.is_playing = false;
     app.playback.position = Duration::from_secs_f64(3.5);
@@ -778,7 +778,7 @@ mod tests {
     assert!(app.lyrics.tvk_panel);
     assert!(app.lyrics.panel_motion.pose(opened).is_some());
     assert!(app.layers_need_frames(), "ouverture en cours");
-    // Le survol répété de la zone ne relance rien.
+    // Repeated hover over the area restarts nothing.
     send(&mut app, TvkMessage::SetPanel(true));
     assert_eq!(app.now, opened);
     assert_eq!(
@@ -794,7 +794,7 @@ mod tests {
         .panel_motion
         .running(opened + Duration::from_millis(380))
     );
-    // Panneau resté ouvert depuis une seconde : la fermeture part de la forme pleine.
+    // Panel left open for a second: closing starts from the full shape.
     app.lyrics.panel_motion = crate::motion::TvkPanelMotion::launched();
     app
       .lyrics
@@ -808,7 +808,7 @@ mod tests {
         .lyrics
         .panel_motion
         .visible(false, closed + Duration::from_millis(379)),
-      "`visibility` tient pendant la fermeture"
+      "`visibility` holds during closing"
     );
     assert!(
       !app
@@ -916,22 +916,25 @@ mod tests {
     assert!(visual.tvk.extra.contains_key("future"));
     assert!(visual.tvk_visualizer && visual.tvk_visualizer_lyrics);
     assert_eq!(visual.tvk_visualizer_opacity, 85);
-    assert_eq!(visual.tvk_bg_blur, 50, "Riff ne touche pas au flou du fond");
-    assert!(visual.tvk_cover_mode, "ni au mode pochette");
-    let params = app.lyrics.layout.params.expect("mise en page");
+    assert_eq!(
+      visual.tvk_bg_blur, 50,
+      "Riff does not touch the background blur"
+    );
+    assert!(visual.tvk_cover_mode, "not in cover mode");
+    let params = app.lyrics.layout.params.expect("layout");
     assert_eq!(params.spacing, line_spacing(&TvkStyle::default()));
     assert_eq!(params.font, crate::lyrics::state::tvk_font(1280.0));
   }
 
   #[test]
   fn the_layout_follows_the_riff_clamps() {
-    // 1920 px écran = 2031 px CSS : 6 vw = 122 donc 96, 5 vw = 101 donc 72, 28 vw = 569 donc 420.
+    // 1920 screen px = 2031 CSS px: 6 vw = 122 so 96, 5 vw = 101 so 72, 28 vw = 569 so 420.
     let geo = geometry(Size::new(1920.0, 1080.0));
     assert!((geo.pad_x - 96.0 * ZOOM).abs() < 1e-3);
     assert!((geo.gap - 72.0 * ZOOM).abs() < 1e-3);
     assert!((geo.side - 420.0 * ZOOM).abs() < 1e-3);
     assert!((geo.pad_y - 40.0 * ZOOM).abs() < 1e-3);
-    // Zone des paroles 1347 px CSS, lignes plafonnées à 900.
+    // Lyrics area 1347 CSS px, lines capped at 900.
     assert!((geo.content - (2031.7 - 192.0 - 420.0 - 72.0) * ZOOM).abs() < 1.0);
     assert!((geo.line - 900.0 * ZOOM).abs() < 1e-3);
     let narrow = geometry(Size::new(500.0, 800.0));
@@ -959,7 +962,7 @@ mod tests {
     app.update_tvk(TvkMessage::IdleCheck);
     assert!(app.lyrics.tvk_idle);
     app.update_tvk(TvkMessage::Activity);
-    assert!(!app.lyrics.tvk_idle, "un mouvement réveille la vue");
+    assert!(!app.lyrics.tvk_idle, "a movement wakes the view");
   }
 
   #[test]
@@ -979,7 +982,7 @@ mod tests {
   fn the_visualizer_shows_with_the_setting_that_matches_the_lyrics() {
     let mut app = with_lyrics();
     let cases = [
-      // (paroles, visualiseur sans paroles, visualiseur avec paroles, affiché)
+      // (lyrics, visualizer without lyrics, visualizer with lyrics, shown)
       (true, true, true, true),
       (true, true, false, false),
       (true, false, true, true),
@@ -996,13 +999,13 @@ mod tests {
       assert_eq!(
         app.tvk_visualizer_shown(),
         shown,
-        "paroles {lyrics}, sans {without}, avec {with}"
+        "lyrics {lyrics}, without {without}, with {with}"
       );
     }
     app.lyrics.tvk_open = false;
     app.settings.visual.tvk_visualizer = true;
     app.settings.visual.tvk_visualizer_lyrics = true;
-    assert!(!app.tvk_visualizer_shown(), "vue fermée");
+    assert!(!app.tvk_visualizer_shown(), "view closed");
   }
 
   #[test]
@@ -1011,12 +1014,9 @@ mod tests {
     app.playback.is_playing = true;
     app.settings.visual.tvk_visualizer_lyrics = false;
     app.settings.visual.tvk_visualizer = true;
-    assert!(
-      !app.visualizer_visible(),
-      "paroles présentes, barres coupées"
-    );
+    assert!(!app.visualizer_visible(), "lyrics present, bars cut");
     app.lyrics.lyrics = None;
-    assert!(app.visualizer_visible(), "sans paroles, barres allumées");
+    assert!(app.visualizer_visible(), "no lyrics, bars on");
     app.settings.visual.tvk_visualizer = false;
     assert!(!app.visualizer_visible());
   }
@@ -1090,7 +1090,7 @@ mod tests {
   fn a_transition_moves_both_lines_between_their_two_looks() {
     let entering = line_look(TvkAnim::Slide, Easing::Linear, LineRole::Active, Some(0.5));
     let leaving = line_look(TvkAnim::Slide, Easing::Linear, LineRole::Leaving, Some(0.5));
-    // La ligne qui arrive part de l'état inactif ; l'autre y retourne.
+    // The incoming line starts from the inactive state; the other one returns to it.
     assert!((entering.opacity - 0.675).abs() < 1e-6 && (entering.offset - 12.0).abs() < 1e-6);
     assert!((leaving.opacity - 0.675).abs() < 1e-6 && (leaving.offset - 12.0).abs() < 1e-6);
     let start = line_look(TvkAnim::Slide, Easing::Linear, LineRole::Active, Some(0.0));
@@ -1113,8 +1113,8 @@ mod tests {
     assert_eq!(scale(0.0), 1.0);
     assert!((scale(0.5) - 1.08).abs() < 1e-6);
     assert_eq!(scale(1.0), 1.0);
-    // La courbe `cubic-bezier(.2,0,0,1)` s'applique à chaque segment : à 25 % de la durée, la ligne a déjà fait plus de la moitié
-    // de la montée (un triangle linéaire donnerait 1,04), et à 75 % elle est déjà redescendue de la même part.
+    // The `cubic-bezier(.2,0,0,1)` curve applies to each segment: at 25 % of the duration, the line has already done more than half
+    // of the rise (a linear triangle would give 1.04), and at 75 % it has already come back down by the same share.
     let eased = bezier_ease(POP_CURVE, 0.5);
     assert!(eased > 0.8, "{eased}");
     assert!((scale(0.25) - (1.0 + 0.08 * eased)).abs() < 1e-6);
@@ -1126,17 +1126,14 @@ mod tests {
     let leaving = line_look(TvkAnim::Pop, Easing::Linear, LineRole::Leaving, Some(0.5));
     assert_eq!(leaving.scale, 1.0);
     let smooth = line_look(TvkAnim::Smooth, Easing::Linear, LineRole::Idle, None);
-    assert_eq!(
-      smooth.scale, 0.92,
-      "le CSS de smooth réduit les lignes inactives"
-    );
+    assert_eq!(smooth.scale, 0.92, "the smooth CSS shrinks inactive lines");
   }
 
   #[test]
   fn a_transition_only_runs_while_a_line_changes() {
     let mut app = with_lyrics();
     paused_on_second_line(&mut app);
-    assert!(!app.animation_needed(), "au repos : aucun minuteur");
+    assert!(!app.animation_needed(), "at rest: no timer");
     let start = Instant::now();
     tick(&mut app, start);
     assert!(app.lyrics.transition.is_some());
@@ -1145,18 +1142,21 @@ mod tests {
     let progress = app
       .lyrics
       .transition
-      .expect("encore en cours")
+      .expect("still in progress")
       .progress_at(app.now);
     assert!(progress > 0.4 && progress < 0.6, "{progress}");
     let mut at = start + Duration::from_millis(900);
     tick(&mut app, at);
-    assert!(app.lyrics.transition.is_none(), "finie après la durée");
+    assert!(
+      app.lyrics.transition.is_none(),
+      "finished after the duration"
+    );
     let mut frames = 0;
     while app.animation_needed() {
       at += Duration::from_millis(500);
       tick(&mut app, at);
       frames += 1;
-      assert!(frames < 20, "le défilement ne s'arrête pas");
+      assert!(frames < 20, "the scrolling does not stop");
     }
     tick(&mut app, at);
     assert!(app.lyrics.transition.is_none() && !app.animation_needed());
@@ -1168,7 +1168,7 @@ mod tests {
     app.playback.is_playing = true;
     app.settings.visual.tvk_visualizer = false;
     app.settings.visual.tvk_visualizer_lyrics = false;
-    assert!(app.animation_needed(), "paroles synchronisées visibles");
+    assert!(app.animation_needed(), "synced lyrics visible");
     app.settings.visual.tvk_cover_mode = true;
     assert!(!app.animation_needed());
     assert!(!app.main_ticker());
@@ -1198,13 +1198,13 @@ mod tests {
     app.now = opened + Duration::from_millis(1000);
     assert!(
       app.animation_needed(),
-      "les orbes tournent tant que la vue est ouverte"
+      "the orbs turn while the view is open"
     );
     app.update(Message::Lyrics(LyricsMessage::CloseTvk));
     let closed = app.now;
     assert!(
       !app.lyrics.tvk_open,
-      "le reste de l'application voit la vue fermée"
+      "the rest of the application sees the view closed"
     );
     assert!(
       app.tvk_shown() && app.animation_needed(),
@@ -1215,7 +1215,7 @@ mod tests {
     app.now = closed + Duration::from_millis(320);
     assert!(
       !app.tvk_shown() && !app.animation_needed(),
-      "`.hidden` : plus rien à animer"
+      "`.hidden`: nothing left to animate"
     );
   }
 
@@ -1253,7 +1253,7 @@ mod tests {
     tick(&mut app, Instant::now());
     assert!(app.lyrics.transition.is_none());
 
-    // Ni le panneau fermé ni les mini-paroles n'ont de transition ici.
+    // Neither the closed panel nor mini lyrics have a transition here.
     let mut hidden = with_lyrics();
     hidden.lyrics.tvk_open = false;
     hidden.lyrics.panel_open = false;
@@ -1283,7 +1283,7 @@ mod tests {
     assert_eq!(
       panel.panel_look(1).opacity,
       0.48,
-      "départ de la ligne qui s'allume"
+      "start of the line that lights up"
     );
     assert_eq!(panel.panel_look(0).opacity, 0.48);
     tick(&mut panel, start + Duration::from_millis(240));
@@ -1291,12 +1291,12 @@ mod tests {
     assert!((panel.panel_look(1).opacity - expected).abs() < 1e-4);
     assert!(
       panel.panel_look(1).opacity > 0.9,
-      "inout est déjà à 88 % à mi-course"
+      "inout is already at 88 % at mid-course"
     );
     panel.settings.visual.lyrics_ease = "linear".to_string();
     assert!(
       (panel.panel_look(1).opacity - 0.74).abs() < 1e-4,
-      "linéaire : 240 ms sur 480 ms"
+      "linear: 240 ms of 480 ms"
     );
     tick(&mut panel, start + Duration::from_millis(480));
     assert!(panel.lyrics.transition.is_none());
@@ -1304,7 +1304,7 @@ mod tests {
     assert_eq!(panel.panel_look(0).opacity, 0.48);
     assert!(
       panel.lyrics.animation.is_none() && !panel.animation_needed(),
-      "l'abonnement s'arrête"
+      "the subscription stops"
     );
   }
 
@@ -1337,11 +1337,15 @@ mod tests {
     let mut app = with_lyrics();
     paused_on_second_line(&mut app);
     let rest = app.tvk_look(0);
-    assert_eq!(rest.opacity, 0.35, "pas encore de ligne active");
+    assert_eq!(rest.opacity, 0.35, "no active line yet");
     let start = Instant::now();
     tick(&mut app, start);
     assert_eq!(app.lyrics.active, Some(1));
-    assert_eq!(app.tvk_look(1).opacity, 0.35, "au début de la transition");
+    assert_eq!(
+      app.tvk_look(1).opacity,
+      0.35,
+      "at the start of the transition"
+    );
     tick(&mut app, start + Duration::from_millis(900));
     assert_eq!(app.tvk_look(1).opacity, 1.0);
     assert_eq!(app.tvk_look(0).opacity, 0.35);
@@ -1352,11 +1356,11 @@ mod tests {
   fn size_weight_gap_and_font_change_the_layout_and_alignment_does_not() {
     let mut app = with_lyrics();
     let base = app.lyrics.layout.clone();
-    let base_params = base.params.expect("mise en page");
+    let base_params = base.params.expect("layout");
     assert_eq!(
       base_params.spacing,
       line_spacing(&TvkStyle::default()),
-      "le défaut garde l'espacement actuel"
+      "the default keeps the current spacing"
     );
     assert_eq!(base_params.face.weight, Weight::Bold);
     send(&mut app, TvkMessage::Slider(TvkSlider::Size, 150));
@@ -1384,7 +1388,7 @@ mod tests {
     app.settings.visual.tvk.size = 160;
     app.relayout();
     let params = app.lyrics.layout.params.unwrap();
-    // Pixels CSS de Riff convertis en pixels écran : la taille choisie pour le plein écran ne passe pas.
+    // Riff CSS pixels converted to screen pixels: the size chosen for full screen does not pass.
     assert_eq!(
       params.font,
       crate::theme::tokens::css(crate::lyrics::state::PANEL_FONT)
@@ -1453,7 +1457,7 @@ mod tests {
     let listed = available_fonts(&stack);
     assert!(
       listed.contains(&(TvkFont::Serif, "Times New Roman")),
-      "pile CSS : premier présent"
+      "CSS stack: first present"
     );
     assert!(listed.contains(&(TvkFont::Mono, "JetBrains Mono")));
   }

@@ -1,4 +1,4 @@
-//! Moteur : fil de contrôle, fils de décodage, événements.
+//! Engine: control thread, decoding threads, events.
 
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
 use std::sync::{Arc, Mutex};
@@ -20,13 +20,13 @@ use crate::{AudioError, AudioSettings};
 
 const TICK: Duration = Duration::from_millis(50);
 const POSITION_PERIOD: Duration = Duration::from_millis(250);
-/// Délai de `pauseSmooth` avant l'arrêt réel et le vidage des effets.
+/// `pauseSmooth` delay before the actual stop and the effects flush.
 const PAUSE_FADE: Duration = Duration::from_millis(170);
 /// `suspendAudioContextDebounced(5000)`.
 const SUSPEND_DELAY: Duration = Duration::from_secs(5);
-/// Délai entre deux essais de réouverture de la sortie.
+/// Delay between two attempts to reopen the output.
 const OUTPUT_RETRY: Duration = Duration::from_millis(500);
-/// Fréquence de vérification du périphérique par défaut.
+/// How often to check the default device.
 const DEVICE_POLL: Duration = Duration::from_millis(500);
 const BUFFER_SECONDS: f64 = 0.25;
 const COMMAND_CAPACITY: usize = 256;
@@ -37,21 +37,21 @@ const IDLE_WAIT: Duration = Duration::from_millis(20);
 const SEEK_ACK_TIMEOUT: Duration = Duration::from_millis(500);
 const SEEK_ACK_POLL: Duration = Duration::from_millis(1);
 
-/// Réglages de démarrage.
+/// Startup settings.
 #[derive(Clone, Debug, Default)]
 pub struct EngineConfig {
-  /// Identifiant de périphérique, `None` pour le périphérique par défaut.
+  /// Device identifier, `None` for the default device.
   pub output_device: Option<String>,
 }
 
-/// Événements émis par le moteur.
+/// Events emitted by the engine.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Event {
   Loaded {
     duration: Option<Duration>,
     sample_rate: u32,
   },
-  /// Émis 4 fois par seconde au plus.
+  /// Emitted at most 4 times per second.
   Position(Duration),
   Ended,
   Buffering(bool),
@@ -105,7 +105,7 @@ struct OpenOutput {
   suspended: bool,
 }
 
-/// Lecteur audio.
+/// Audio player.
 pub struct Engine {
   control: Sender<Control>,
   controls: Arc<MixerControls>,
@@ -114,11 +114,11 @@ pub struct Engine {
 }
 
 impl Engine {
-  /// Crée le moteur. L'absence de périphérique n'est pas une erreur ici : elle est signalée par
-  /// `Event::Error(AudioError::NoDevice)` au premier chargement.
+  /// Creates the engine. A missing device is not an error here: it is reported by
+  /// `Event::Error(AudioError::NoDevice)` on the first load.
   ///
   /// # Errors
-  /// Impossible de lancer le fil de contrôle.
+  /// Unable to start the control thread.
   pub fn new(cfg: EngineConfig) -> Result<(Self, Receiver<Event>), AudioError> {
     Self::with_backend(cfg, Box::new(CpalBackend))
   }
@@ -133,7 +133,7 @@ impl Engine {
     let analyser_ring = Arc::new(SampleRing::new(RING_CAPACITY));
     let level_ring = Arc::new(SampleRing::new(RING_CAPACITY));
     let analyser = Mutex::new(Analyser::new(analyser_ring.clone(), level_ring.clone()));
-    // La sortie (`cpal::Stream`) n'est pas forcément `Send` : le contrôleur naît dans son fil.
+    // The output (`cpal::Stream`) is not necessarily `Send`: the controller is born in its thread.
     let device = cfg.output_device;
     let (thread_control, thread_controls) = (control.clone(), controls.clone());
     let thread = thread::Builder::new()
@@ -179,7 +179,7 @@ impl Engine {
 
   fn send(&self, command: Control) {
     if self.control.send(command).is_err() {
-      tracing::error!("fil de contrôle audio arrêté");
+      tracing::error!("audio control thread stopped");
     }
   }
 
@@ -207,7 +207,7 @@ impl Engine {
     self.send(Control::Seek(to));
   }
 
-  /// `volume` de 0 à 1 : le carré est appliqué par la chaîne.
+  /// `volume` from 0 to 1: the square is applied by the chain.
   pub fn set_volume(&self, volume: f32, muted: bool) {
     self.controls.set_volume(volume, muted);
   }
@@ -232,7 +232,7 @@ impl Engine {
     self.send(Control::FadeIn(secs));
   }
 
-  /// Le titre courant devient la queue de fondu, `next` démarre avec un fondu d'entrée.
+  /// The current track becomes the crossfade tail, `next` starts with a fade-in.
   pub fn crossfade_to(&self, next: Source, secs: f32) {
     self.send(Control::Crossfade {
       next,
@@ -284,7 +284,7 @@ impl Drop for Engine {
     if let Some(thread) = self.thread.take()
       && thread.join().is_err()
     {
-      tracing::error!("fil de contrôle audio terminé en erreur");
+      tracing::error!("audio control thread ended with an error");
     }
   }
 }
@@ -309,10 +309,10 @@ struct Controller {
   buffering: bool,
   pause_at: Option<Instant>,
   suspend_at: Option<Instant>,
-  /// Sortie indisponible : prochain essai de réouverture.
+  /// Output unavailable: next attempt to reopen.
   retry_at: Option<Instant>,
   next_device_poll: Instant,
-  /// La lecture reprendra au retour de la sortie.
+  /// Playback will resume when the output returns.
   resume_playing: bool,
 }
 
@@ -329,7 +329,7 @@ impl Controller {
   }
 
   fn emit(&self, event: Event) {
-    // Le récepteur peut avoir été abandonné par l'appelant : rien à faire de plus.
+    // The receiver may have been dropped by the caller: nothing more to do.
     let _ = self.events.send(event);
   }
 
@@ -357,7 +357,7 @@ impl Controller {
         self.reopen_output();
       }
       Control::OutputLost(reason) => {
-        tracing::warn!(%reason, "sortie audio perdue");
+        tracing::warn!(%reason, "audio output lost");
         self.reopen_output();
       }
       Control::OutputRerouted => {
@@ -373,12 +373,12 @@ impl Controller {
     if let Some(output) = &mut self.output
       && output.commands.push(command).is_err()
     {
-      tracing::warn!("file de commandes audio pleine, commande perdue");
+      tracing::warn!("audio command queue full, command dropped");
     }
   }
 
-  /// Ouvre la sortie si besoin. Échec : erreur signalée une fois, lecture en pause, nouvel essai
-  /// planifié (un périphérique en cours de retrait peut refuser l'ouverture un instant).
+  /// Opens the output if needed. Failure: error reported once, playback paused, new attempt
+  /// scheduled (a device being removed may refuse to open for a moment).
   fn ensure_output(&mut self) -> bool {
     if self.output.is_some() {
       return true;
@@ -402,7 +402,7 @@ impl Controller {
         if self.retry_at.is_none() {
           self.emit(Event::Error(err));
         } else {
-          tracing::debug!(error = %err, "sortie toujours indisponible");
+          tracing::debug!(error = %err, "output still unavailable");
         }
         self.retry_at = Some(Instant::now() + OUTPUT_RETRY);
         false
@@ -426,7 +426,7 @@ impl Controller {
         output_stage: true,
       });
       chain.set_taps(Some(analyser_ring.clone()), Some(level_ring.clone()));
-      let (command_rx, trash_tx) = parts.take().expect("mélangeur construit une seule fois");
+      let (command_rx, trash_tx) = parts.take().expect("mixer built only once");
       Mixer::new(chain, command_rx, trash_tx, controls.clone(), rate as f32)
     };
     let control = self.control.clone();
@@ -449,7 +449,7 @@ impl Controller {
     })
   }
 
-  /// Rouvre la sortie et reprend à la dernière position connue.
+  /// Reopens the output and resumes at the last known position.
   fn reopen_output(&mut self) {
     self.output = None;
     self.voice = None;
@@ -541,7 +541,7 @@ impl Controller {
     }
   }
 
-  /// Nouvel essai d'ouverture : au succès, reprend là où la lecture s'était arrêtée.
+  /// New open attempt: on success, resumes where playback had stopped.
   fn retry_output(&mut self) {
     if !self.ensure_output() {
       return;
@@ -615,7 +615,7 @@ impl Controller {
         .send(DecodeCommand::Seek { to, generation })
         .is_err()
       {
-        tracing::warn!("fil de décodage arrêté, déplacement ignoré");
+        tracing::warn!("decoding thread stopped, seek ignored");
       }
     }
   }
@@ -629,7 +629,7 @@ impl Controller {
         .send(DecodeCommand::Tempo(settings.tempo()))
         .is_err()
     {
-      tracing::warn!("fil de décodage arrêté, vitesse ignorée");
+      tracing::warn!("decoding thread stopped, speed ignored");
     }
   }
 
@@ -643,7 +643,7 @@ impl Controller {
     };
     self.resume_stream();
     let (voice, active) = self.spawn_voice(next, Duration::ZERO, rate);
-    // L'ancien fil de décodage continue pour la queue : il s'arrête quand sa voix est libérée.
+    // The old decoding thread continues for the tail: it stops when its voice is freed.
     self.voice = Some(active);
     self.position = Duration::ZERO;
     self.ended = false;
@@ -737,7 +737,7 @@ impl Controller {
   }
 }
 
-/// Fil de décodage : source → décodeur → vitesse et rééchantillonnage → tampon du callback.
+/// Decoding thread: source → decoder → speed and resampling → callback buffer.
 struct DecodeTask {
   source: Source,
   start: Duration,
@@ -852,7 +852,7 @@ impl DecodeTask {
   }
 }
 
-/// Écrit des images entières dans le tampon, renvoie le nombre d'échantillons écrits.
+/// Writes whole frames into the buffer, returns the number of samples written.
 fn push_samples(producer: &mut Producer<f32>, samples: &[f32]) -> usize {
   let count = producer.slots().min(samples.len()) & !1;
   if count == 0 {
@@ -878,7 +878,7 @@ mod tests {
   const RATE: u32 = 48_000;
   const TIMEOUT: Duration = Duration::from_secs(5);
 
-  /// Sortie simulée : appelle le mélangeur depuis un fil, à vitesse réelle multipliée par `speed`.
+  /// Simulated output: calls the mixer from a thread, at real speed multiplied by `speed`.
   #[derive(Clone)]
   struct FakeOutput {
     state: Arc<FakeState>,
@@ -920,14 +920,14 @@ mod tests {
     }
 
     fn unplug(&self) {
-      let notifier = self.state.notifier.lock().expect("verrou").take();
+      let notifier = self.state.notifier.lock().expect("lock").take();
       if let Some(notifier) = notifier {
-        notifier(OutputNotice::Lost("périphérique débranché".to_string()));
+        notifier(OutputNotice::Lost("device unplugged".to_string()));
       }
     }
 
     fn reroute(&self) {
-      if let Some(notifier) = self.state.notifier.lock().expect("verrou").as_ref() {
+      if let Some(notifier) = self.state.notifier.lock().expect("lock").as_ref() {
         notifier(OutputNotice::Rerouted);
       }
     }
@@ -946,7 +946,7 @@ mod tests {
     }
 
     fn name(&self) -> String {
-      "simulé".to_string()
+      "simulated".to_string()
     }
 
     fn device_changed(&self) -> bool {
@@ -982,7 +982,7 @@ mod tests {
         return Err(AudioError::NoDevice);
       }
       self.state.opens.fetch_add(1, Ordering::Relaxed);
-      *self.state.notifier.lock().expect("verrou") = Some(notifier);
+      *self.state.notifier.lock().expect("lock") = Some(notifier);
       let mut mixer = build(RATE);
       let stop = Arc::new(AtomicBool::new(false));
       let suspended = Arc::new(AtomicBool::new(false));
@@ -998,7 +998,7 @@ mod tests {
             state
               .captured
               .lock()
-              .expect("verrou")
+              .expect("lock")
               .extend_from_slice(&left);
             let peak = left.iter().fold(0f32, |m, v| m.max(v.abs()));
             let previous = f64::from_bits(state.peak_bits.load(Ordering::Relaxed));
@@ -1008,7 +1008,7 @@ mod tests {
                 .store(f64::from(peak).to_bits(), Ordering::Relaxed);
             }
           }
-          let speed = *state.speed.lock().expect("verrou");
+          let speed = *state.speed.lock().expect("lock");
           thread::sleep(Duration::from_micros(10_000 / u64::from(speed.max(1))));
         }
       });
@@ -1026,17 +1026,17 @@ mod tests {
   }
 
   fn engine(output: &FakeOutput) -> (Engine, Receiver<Event>) {
-    Engine::with_backend(EngineConfig::default(), Box::new(output.clone())).expect("moteur")
+    Engine::with_backend(EngineConfig::default(), Box::new(output.clone())).expect("engine")
   }
 
-  /// Garde contre un test suspendu (fil de sortie simulée mort) : jamais atteinte quand la machine
-  /// est seulement lente.
+  /// Guard against a hung test (dead simulated output thread): never reached when the machine
+  /// is merely slow.
   const HANG_GUARD: Duration = Duration::from_secs(60);
 
-  /// Comme `wait_for`, mais la limite est un budget de temps audio rendu par la sortie simulée, pas
-  /// une durée d'horloge : chaque bloc rendu coûte un réveil du fil de sortie, qui sous charge dure
-  /// des dizaines de millisecondes. Un événement qui n'arrive pas malgré `budget` de son rendu est
-  /// un vrai défaut du moteur ; `HANG_GUARD` borne seulement la durée d'un test suspendu.
+  /// Like `wait_for`, but the limit is a budget of audio time rendered by the simulated output, not
+  /// a clock duration: each rendered block costs one wake-up of the output thread, which under load takes
+  /// tens of milliseconds. An event that does not arrive despite `budget` of its rendering is
+  /// a real engine defect; `HANG_GUARD` only bounds the duration of a hung test.
   fn wait_for_rendered(
     events: &Receiver<Event>,
     output: &FakeOutput,
@@ -1051,14 +1051,14 @@ mod tests {
       match events.recv_timeout(Duration::from_millis(10)) {
         Ok(event) if test(&event) => return event,
         Ok(_) | Err(RecvTimeoutError::Timeout) => {}
-        Err(RecvTimeoutError::Disconnected) => panic!("moteur arrêté avant : {what}"),
+        Err(RecvTimeoutError::Disconnected) => panic!("engine stopped before: {what}"),
       }
       let rendered = output.state.frames.load(Ordering::Relaxed) - start;
       assert!(
         rendered < budget_frames,
-        "événement attendu non reçu après {budget:?} de son rendu : {what}"
+        "expected event not received after {budget:?} of its rendering: {what}"
       );
-      assert!(Instant::now() < guard, "test suspendu : {what}");
+      assert!(Instant::now() < guard, "hung test: {what}");
     }
   }
 
@@ -1069,7 +1069,7 @@ mod tests {
       match events.recv_timeout(remaining) {
         Ok(event) if test(&event) => return event,
         Ok(_) => {}
-        Err(_) => panic!("événement attendu non reçu : {what}"),
+        Err(_) => panic!("expected event not received: {what}"),
       }
     }
   }
@@ -1119,9 +1119,9 @@ mod tests {
     wait_for_rendered(&events, &output, budget, "Position", |e| {
       matches!(e, Event::Position(_))
     });
-    // Fenêtre de 1,5 s de son rendu, pas d'horloge : la sortie simulée ne rend jamais plus vite que
-    // le temps réel, donc la fenêtre dure au moins 1,5 s, davantage sous charge. La cadence est
-    // limitée par l'horloge (`POSITION_PERIOD`) : on la compare à la durée réelle mesurée.
+    // Window of 1.5 s of rendered sound, not clock: the simulated output never renders faster than
+    // real time, so the window lasts at least 1.5 s, more under load. The cadence is
+    // limited by the clock (`POSITION_PERIOD`): it is compared with the measured real duration.
     let window = Instant::now();
     let rendered_at_start = output.state.frames.load(Ordering::Relaxed);
     let window_frames = (1.5 * f64::from(RATE)) as u64;
@@ -1130,14 +1130,14 @@ mod tests {
       if let Ok(Event::Position(_)) = events.recv_timeout(Duration::from_millis(10)) {
         count += 1;
       }
-      assert!(window.elapsed() < HANG_GUARD, "test suspendu : positions");
+      assert!(window.elapsed() < HANG_GUARD, "hung test: positions");
     }
     let elapsed = window.elapsed();
-    // Un événement par période au plus, plus un de marge (le premier a été émis avant la fenêtre).
+    // At most one event per period, plus one of margin (the first was emitted before the window).
     let at_most = (elapsed.as_secs_f64() / POSITION_PERIOD.as_secs_f64()) as u32 + 1;
     assert!(
       (2..=at_most).contains(&count),
-      "{count} positions en {elapsed:?} (de 2 à {at_most} attendues)"
+      "{count} positions in {elapsed:?} (2 to {at_most} expected)"
     );
   }
 
@@ -1150,7 +1150,7 @@ mod tests {
     engine.seek(Duration::from_secs(7));
     wait_for(
       &events,
-      "Position après déplacement",
+      "Position after seek",
       |e| matches!(e, Event::Position(at) if *at >= Duration::from_secs(7)),
     );
   }
@@ -1165,12 +1165,12 @@ mod tests {
     let Event::Loaded { duration, .. } = loaded else {
       unreachable!()
     };
-    let secs = duration.expect("durée").as_secs_f64();
+    let secs = duration.expect("duration").as_secs_f64();
     assert!((secs - 3.041_814).abs() < 1e-6, "{secs} s");
     engine.seek(Duration::from_millis(2500));
     wait_for(
       &events,
-      "Position après déplacement",
+      "Position after seek",
       |e| matches!(e, Event::Position(at) if *at >= Duration::from_millis(2500)),
     );
   }
@@ -1188,17 +1188,15 @@ mod tests {
       shared: shared.clone(),
     };
     let g1 = shared.request_seek();
-    // Délai bien plus long que `TIMEOUT` : seul un déplacement plus récent peut libérer le fil.
+    // Delay much longer than `TIMEOUT`: only a more recent seek can free the thread.
     let waiter = thread::spawn(move || {
       task.wait_for_flush_within(g1, &producer, Duration::from_secs(60));
       producer
     });
     thread::sleep(Duration::from_millis(5));
     let _g2 = shared.request_seek();
-    wait_until("fil libéré par le second déplacement", || {
-      waiter.is_finished()
-    });
-    let _producer = waiter.join().expect("fil de décodage");
+    wait_until("thread freed by the second seek", || waiter.is_finished());
+    let _producer = waiter.join().expect("decoding thread");
   }
 
   #[test]
@@ -1212,13 +1210,13 @@ mod tests {
     while events.try_recv().is_ok() {}
     assert!(
       events.recv_timeout(Duration::from_millis(400)).is_err(),
-      "aucun événement en pause"
+      "no event while paused"
     );
     output.reset_peak();
     thread::sleep(Duration::from_millis(50));
-    assert_eq!(output.peak(), 0.0, "silence en pause");
+    assert_eq!(output.peak(), 0.0, "silence while paused");
     engine.play();
-    wait_for(&events, "Position après reprise", |e| {
+    wait_for(&events, "Position after resume", |e| {
       matches!(e, Event::Position(_))
     });
   }
@@ -1246,12 +1244,12 @@ mod tests {
     let after = events.recv_timeout(Duration::from_millis(400));
     assert!(
       after.is_err(),
-      "rien après l'erreur, surtout pas Ended : {after:?}"
+      "nothing after the error, above all not Ended: {after:?}"
     );
     engine.play();
     assert!(
       events.recv_timeout(Duration::from_millis(500)).is_ok(),
-      "nouvel essai signalé"
+      "new attempt reported"
     );
   }
 
@@ -1268,9 +1266,9 @@ mod tests {
     assert_eq!(
       output.state.opens.load(Ordering::Relaxed),
       1,
-      "le flux reste ouvert"
+      "the stream stays open"
     );
-    wait_for(&events, "Position après bascule", |e| {
+    wait_for(&events, "Position after switch", |e| {
       matches!(e, Event::Position(_))
     });
   }
@@ -1286,7 +1284,7 @@ mod tests {
     });
     output.state.available.store(true, Ordering::Release);
     engine.play();
-    wait_for(&events, "Position après retour du périphérique", |e| {
+    wait_for(&events, "Position after the device returns", |e| {
       matches!(e, Event::Position(_))
     });
   }
@@ -1302,7 +1300,7 @@ mod tests {
       matches!(e, Event::DeviceChanged(_))
     });
     assert_eq!(output.state.opens.load(Ordering::Relaxed), 2);
-    let position = wait_for(&events, "Position après reprise", |e| {
+    let position = wait_for(&events, "Position after resume", |e| {
       matches!(e, Event::Position(_))
     });
     let Event::Position(at) = position else {
@@ -1340,7 +1338,7 @@ mod tests {
       matches!(e, Event::DeviceChanged(_))
     });
     assert_eq!(output.state.opens.load(Ordering::Relaxed), 2);
-    let position = wait_for(&events, "Position après bascule", |e| {
+    let position = wait_for(&events, "Position after switch", |e| {
       matches!(e, Event::Position(_))
     });
     let Event::Position(at) = position else {
@@ -1368,7 +1366,7 @@ mod tests {
     wait_for(&events, "DeviceChanged", |e| {
       matches!(e, Event::DeviceChanged(_))
     });
-    let position = wait_for(&events, "Position après retour", |e| {
+    let position = wait_for(&events, "Position after return", |e| {
       matches!(e, Event::Position(_))
     });
     let Event::Position(at) = position else {
@@ -1391,7 +1389,7 @@ mod tests {
     });
     assert!(
       events.recv_timeout(Duration::from_millis(1500)).is_err(),
-      "une seule erreur pendant les nouveaux essais"
+      "a single error during the retries"
     );
   }
 
@@ -1416,18 +1414,18 @@ mod tests {
     output.reset_peak();
     assert!(
       events.recv_timeout(Duration::from_millis(500)).is_err(),
-      "reste en pause"
+      "stays paused"
     );
     assert_eq!(output.peak(), 0.0);
   }
 
-  /// Le tampon d'une voix dure 250 ms : la queue d'un fondu doit continuer à être décodée.
+  /// A voice's buffer lasts 250 ms: the tail of a fade must keep being decoded.
   #[test]
   fn crossfade_tail_keeps_decoding_past_its_buffer() {
     let output = FakeOutput::new(10);
     let (engine, events) = engine(&output);
     engine.load(tone(30), Duration::ZERO, true);
-    wait_for(&events, "premier Loaded", |e| {
+    wait_for(&events, "first Loaded", |e| {
       matches!(e, Event::Loaded { .. })
     });
     let mut silent = ramp_wav(RATE, 2, RATE * 30);
@@ -1437,16 +1435,16 @@ mod tests {
     wait_for(&events, "second Loaded", |e| {
       matches!(e, Event::Loaded { .. })
     });
-    output.state.captured.lock().expect("verrou").clear();
+    output.state.captured.lock().expect("lock").clear();
     let frames = |seconds: f32| (seconds * RATE as f32) as usize;
-    wait_until_within("sortie rendue", HANG_GUARD, || {
-      output.state.captured.lock().expect("verrou").len() >= frames(1.2)
+    wait_until_within("output rendered", HANG_GUARD, || {
+      output.state.captured.lock().expect("lock").len() >= frames(1.2)
     });
-    let samples = output.state.captured.lock().expect("verrou").clone();
-    assert!(samples.len() >= frames(1.2), "sortie trop courte");
+    let samples = output.state.captured.lock().expect("lock").clone();
+    assert!(samples.len() >= frames(1.2), "output too short");
     let window = &samples[frames(0.8)..frames(1.2)];
     let peak = window.iter().fold(0f32, |m, v| m.max(v.abs()));
-    assert!(peak > 0.01, "queue muette après son tampon : crête {peak}");
+    assert!(peak > 0.01, "tail silent after its buffer: peak {peak}");
   }
 
   #[test]
@@ -1455,7 +1453,7 @@ mod tests {
     let (engine, events) = engine(&output);
     engine.load(tone(30), Duration::ZERO, true);
     let budget = Duration::from_secs(10);
-    wait_for_rendered(&events, &output, budget, "premier Loaded", |e| {
+    wait_for_rendered(&events, &output, budget, "first Loaded", |e| {
       matches!(e, Event::Loaded { .. })
     });
     engine.crossfade_to(tone(1), 0.5);
@@ -1469,15 +1467,15 @@ mod tests {
         sample_rate: RATE
       }
     );
-    wait_for_rendered(&events, &output, budget, "Ended du titre suivant", |e| {
+    wait_for_rendered(&events, &output, budget, "Ended of the next track", |e| {
       matches!(e, Event::Ended)
     });
   }
-  /// Attend que la sortie simulée ait rendu `frames` échantillons de plus : l'attente suit le temps
-  /// audio rendu, pas l'horloge, donc une machine chargée n'affame pas le test.
+  /// Waits until the simulated output has rendered `frames` more samples: the wait follows audio
+  /// time rendered, not the clock, so a loaded machine does not starve the test.
   fn wait_rendered(output: &FakeOutput, frames: u64) {
     let target = output.state.frames.load(Ordering::Relaxed) + frames;
-    wait_until_within("échantillons rendus", HANG_GUARD, || {
+    wait_until_within("samples rendered", HANG_GUARD, || {
       output.state.frames.load(Ordering::Relaxed) >= target
     });
   }
@@ -1489,7 +1487,7 @@ mod tests {
   fn wait_until_within(what: &str, limit: Duration, mut condition: impl FnMut() -> bool) {
     let deadline = Instant::now() + limit;
     while !condition() {
-      assert!(Instant::now() < deadline, "condition non atteinte : {what}");
+      assert!(Instant::now() < deadline, "condition not reached: {what}");
       thread::sleep(Duration::from_millis(1));
     }
   }
@@ -1501,11 +1499,11 @@ mod tests {
     engine.set_volume(1.0, true);
     engine.load(tone(10), Duration::from_secs(1), true);
     wait_for(&events, "Position", |e| matches!(e, Event::Position(_)));
-    // 50 ms puis 100 ms de signal rendu (sortie à 48 kHz).
+    // 50 ms then 100 ms of rendered signal (output at 48 kHz).
     wait_rendered(&output, 2_400);
     output.reset_peak();
     wait_rendered(&output, 4_800);
-    assert_eq!(output.peak(), 0.0, "muet");
+    assert_eq!(output.peak(), 0.0, "muted");
     engine.set_volume(1.0, false);
     engine.set_hq(true, HqSettings::default());
     engine.set_settings(AudioSettings {
@@ -1513,7 +1511,7 @@ mod tests {
       ..AudioSettings::default()
     });
     engine.set_normalize_gain_db(3.0);
-    wait_until("son rétabli", || output.peak() > 0.0);
+    wait_until("sound restored", || output.peak() > 0.0);
   }
   fn sine_wav(freq: f64, amplitude: f64, seconds: u32) -> Source {
     let frames = RATE * seconds;
@@ -1544,7 +1542,7 @@ mod tests {
     let output = FakeOutput::new(1);
     let (engine, events) = engine(&output);
     engine.set_volume(1.0, false);
-    // Même ordre que l'exemple play : réglages d'abord, chargement ensuite.
+    // Same order as the play example: settings first, loading afterwards.
     engine.set_settings(settings);
     engine.load(sine_wav(64.0, 0.05, 10), Duration::ZERO, true);
     wait_for(&events, "Position", |e| matches!(e, Event::Position(_)));
@@ -1566,8 +1564,8 @@ mod tests {
       ..AudioSettings::default()
     });
     let gain_db = 20.0 * (boosted / neutral).log10();
-    eprintln!("neutre {neutral:.4}, égaliseur {boosted:.4}, écart {gain_db:.2} dB");
-    assert!(gain_db > 6.0, "écart mesuré {gain_db:.2} dB");
+    eprintln!("neutral {neutral:.4}, equalizer {boosted:.4}, gap {gain_db:.2} dB");
+    assert!(gain_db > 6.0, "measured gap {gain_db:.2} dB");
   }
 
   fn output_frequency(settings: AudioSettings) -> f64 {
@@ -1581,19 +1579,19 @@ mod tests {
       matches!(e, Event::Position(_))
     });
     wait_rendered(&output, u64::from(RATE / 2));
-    output.state.captured.lock().expect("verrou").clear();
-    // Une demi-seconde de son rendu, pas d'horloge : sous charge, l'horloge en rendrait moins.
-    wait_until_within("demi-seconde rendue", HANG_GUARD, || {
-      output.state.captured.lock().expect("verrou").len() >= (RATE / 2) as usize
+    output.state.captured.lock().expect("lock").clear();
+    // Half a second of rendered sound, not clock: under load, the clock would render less.
+    wait_until_within("half second rendered", HANG_GUARD, || {
+      output.state.captured.lock().expect("lock").len() >= (RATE / 2) as usize
     });
-    let samples = output.state.captured.lock().expect("verrou").clone();
+    let samples = output.state.captured.lock().expect("lock").clone();
     let rising: Vec<usize> = samples
       .windows(2)
       .enumerate()
       .filter(|(_, w)| w[0] < 0.0 && w[1] >= 0.0)
       .map(|(i, _)| i)
       .collect();
-    assert!(rising.len() > 10, "signal absent en sortie");
+    assert!(rising.len() > 10, "no signal at the output");
     let span = (rising[rising.len() - 1] - rising[0]) as f64;
     (rising.len() - 1) as f64 * f64::from(RATE) / span
   }
@@ -1601,15 +1599,12 @@ mod tests {
   #[test]
   fn speed_pitch_lowers_the_frequency_at_the_output() {
     let neutral = output_frequency(AudioSettings::default());
-    assert!((neutral - 1000.0).abs() < 5.0, "neutre {neutral} Hz");
+    assert!((neutral - 1000.0).abs() < 5.0, "neutral {neutral} Hz");
     let slowed = output_frequency(AudioSettings {
       speed_pitch: 0.82,
       ..AudioSettings::default()
     });
-    assert!(
-      (slowed - 820.0).abs() < 5.0,
-      "speedPitch 0,82 : {slowed} Hz"
-    );
+    assert!((slowed - 820.0).abs() < 5.0, "speedPitch 0.82: {slowed} Hz");
   }
 
   #[test]
@@ -1624,7 +1619,7 @@ mod tests {
       engine.time_bytes(&mut time);
       time.iter().any(|v| *v != 128)
     });
-    wait_until_within("égaliseur contourné : niveau mesuré", HANG_GUARD, || {
+    wait_until_within("equalizer bypassed: level measured", HANG_GUARD, || {
       engine.level_db() > -120.0
     });
     let mut freq = [0u8; 64];
@@ -1641,7 +1636,7 @@ mod tests {
       eq,
       ..AudioSettings::default()
     });
-    wait_until_within("égaliseur actif : niveau mesuré", HANG_GUARD, || {
+    wait_until_within("equalizer active: level measured", HANG_GUARD, || {
       engine.level_db() > -120.0
     });
   }
@@ -1669,11 +1664,11 @@ mod tests {
     engine.pause();
     engine.set_output_device(Some("absent".to_string()));
     engine.stop();
-    // Les commandes sont traitées dans l'ordre : fermer le moteur joint le fil de contrôle, ce
-    // qui rend la liste d'événements complète sans attente chronométrée.
+    // Commands are processed in order: closing the engine joins the control thread, which
+    // makes the event list complete without a timed wait.
     let mut time = [0u8; 64];
     engine.time_bytes(&mut time);
-    assert!(time.iter().all(|v| *v == 128), "aucun signal sans sortie");
+    assert!(time.iter().all(|v| *v == 128), "no signal without output");
     assert!(engine.level_db() <= -120.0);
     drop(engine);
     let received: Vec<Event> = events.try_iter().collect();
@@ -1688,14 +1683,14 @@ mod tests {
         e,
         Event::Error(_) | Event::Buffering(_) | Event::Loaded { .. }
       )),
-      "aucune position ni fin sans sortie : {received:?}"
+      "no position or end without output: {received:?}"
     );
     assert_eq!(output.state.opens.load(Ordering::Relaxed), 0);
     assert_eq!(output.state.frames.load(Ordering::Relaxed), 0);
   }
 
-  /// Latence de seek en images rendues (temps audio, pas horloge) : entre l'appel de `seek` et la
-  /// première image de la nouvelle position dans la sortie simulée.
+  /// Seek latency in rendered frames (audio time, not clock): between the `seek` call and the
+  /// first frame of the new position in the simulated output.
   #[test]
   fn seek_reaches_the_output_within_a_quarter_of_a_second_of_audio() {
     let output = FakeOutput::new(2);
@@ -1706,28 +1701,22 @@ mod tests {
       matches!(e, Event::Position(_))
     });
     wait_rendered(&output, 4_800);
-    let before = output.state.captured.lock().expect("verrou").len();
-    // La rampe de `tone` vaut `image / 32768` : l'image 30 000 est à 0,92, loin de l'avant-seek.
+    let before = output.state.captured.lock().expect("lock").len();
+    // The `tone` ramp is `frame / 32768`: frame 30,000 is at 0.92, far from the pre-seek content.
     engine.seek(Duration::from_millis(625));
     let mut index = None;
-    // Borné par deux secondes de son rendu : passé ce budget, le seek n'a pas atteint la sortie.
-    wait_until_within("nouvelle position en sortie", HANG_GUARD, || {
-      let captured = output.state.captured.lock().expect("verrou");
+    // Bounded by two seconds of rendered sound: past this budget, the seek did not reach the output.
+    wait_until_within("new position at the output", HANG_GUARD, || {
+      let captured = output.state.captured.lock().expect("lock");
       index = captured[before..].iter().position(|v| *v > 0.6);
       index.is_some() || captured.len() - before > 2 * RATE as usize
     });
-    let latency = index.expect("trouvé") as f64 / f64::from(RATE);
-    eprintln!(
-      "latence de seek : {:.1} ms de temps audio",
-      latency * 1000.0
-    );
+    let latency = index.expect("found") as f64 / f64::from(RATE);
+    eprintln!("seek latency: {:.1} ms of audio time", latency * 1000.0);
     assert!(latency < 0.25, "{latency:.3} s");
-    let max_before = output.state.captured.lock().expect("verrou")[..before]
+    let max_before = output.state.captured.lock().expect("lock")[..before]
       .iter()
       .fold(0f32, |m, v| m.max(*v));
-    assert!(
-      max_before < 0.6,
-      "contenu avant le déplacement : {max_before}"
-    );
+    assert!(max_before < 0.6, "content before the seek: {max_before}");
   }
 }

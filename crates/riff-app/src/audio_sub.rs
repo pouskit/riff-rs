@@ -1,4 +1,4 @@
-//! Événements du moteur audio vers un flux de messages.
+//! Audio engine events as a message stream.
 
 use crate::app::Message;
 use iced::Subscription;
@@ -11,7 +11,7 @@ use std::sync::{Arc, Mutex};
 use std::thread;
 use tokio::sync::mpsc;
 
-/// Flux des événements d'un récepteur du moteur. Le récepteur est bloquant : il vit dans son propre fil.
+/// Event stream of an engine receiver. The receiver blocks, so it runs on its own thread.
 pub fn stream(events: Receiver<Event>) -> impl Stream<Item = Message> {
   let (sender, receiver) = mpsc::unbounded_channel();
   let spawned = thread::Builder::new()
@@ -24,14 +24,14 @@ pub fn stream(events: Receiver<Event>) -> impl Stream<Item = Message> {
       }
     });
   if let Err(err) = spawned {
-    tracing::error!(error = %err, "fil des événements audio");
+    tracing::error!(error = %err, "audio event thread");
   }
   stream::unfold(receiver, |mut receiver| async move {
     receiver.recv().await.map(|message| (message, receiver))
   })
 }
 
-/// Récepteur du moteur, consommé une seule fois par l'abonnement.
+/// Engine receiver, consumed once by the subscription.
 #[derive(Clone)]
 pub struct AudioEvents(Arc<Mutex<Option<Receiver<Event>>>>);
 
@@ -56,7 +56,7 @@ fn start(events: &AudioEvents) -> BoxStream<'static, Message> {
   )
 }
 
-/// Abonnement aux événements du moteur.
+/// Subscription to engine events.
 pub fn subscription(events: AudioEvents) -> Subscription<Message> {
   Subscription::run_with(events, start)
 }

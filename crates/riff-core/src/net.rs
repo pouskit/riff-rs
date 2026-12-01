@@ -1,8 +1,8 @@
-//! Client réseau unique du core. Aucune requête ne passe ailleurs : `clippy.toml` interdit de construire un client hors d'ici.
+//! Single network client of the core. No request goes anywhere else: `clippy.toml` forbids building a client outside this file.
 //!
-//! Le contrôle se fait à deux niveaux, car aucun ne suffit seul :
-//! - sur l'URL, à chaque saut (une IP littérale ne passe jamais par le résolveur DNS) ;
-//! - sur l'adresse résolue, dans le résolveur (un nom public peut pointer vers une adresse privée).
+//! The check happens at two levels, because neither is enough alone:
+//! - on the URL, at each hop (a literal IP never goes through the DNS resolver);
+//! - on the resolved address, in the resolver (a public name can point to a private address).
 
 pub mod allowlist;
 #[cfg(feature = "replay")]
@@ -31,14 +31,14 @@ const IMAGE_MAX_BYTES: u64 = 10 * 1024 * 1024;
 const LOCAL_MAX_BYTES: u64 = 16 * 1024 * 1024;
 const STREAM_MAX_BYTES: u64 = 8 * 1024 * 1024 * 1024;
 
-/// Ce qu'un client a le droit de contacter.
+/// What a client is allowed to contact.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Profile {
-  /// Hôtes de [`allowlist`] uniquement, redirections comprises.
+  /// Hosts of [`allowlist`] only, redirects included.
   Service,
-  /// N'importe quel hôte public : adresses privées refusées, 10 Mo au plus, type `image/*`.
+  /// Any public host: private addresses refused, 10 MB at most, `image/*` type.
   PublicImage,
-  /// Réseau privé et boucle locale uniquement, jamais un hôte public.
+  /// Private network and loopback only, never a public host.
   Local,
 }
 
@@ -52,7 +52,7 @@ impl Profile {
   }
 }
 
-/// Raison d'un refus par la politique réseau.
+/// Reason for a refusal by the network policy.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum Blocked {
   #[error("unsupported scheme")]
@@ -69,7 +69,7 @@ pub enum Blocked {
   TooManyRedirects,
 }
 
-/// Erreur d'une requête. Le message ne contient jamais l'URL (chemin et paramètres peuvent porter des jetons).
+/// Request error. The message never contains the URL (path and parameters may carry tokens).
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
   #[error(transparent)]
@@ -84,32 +84,32 @@ pub enum Error {
   Decode(#[from] serde_json::Error),
   #[error("{0}")]
   Request(reqwest::Error),
-  /// Fixture absente, illisible ou refusée à l'enregistrement. Le message porte l'URL : réservé aux tests.
+  /// Fixture missing, unreadable or rejected at recording. The message carries the URL: reserved for tests.
   #[cfg(feature = "replay")]
   #[error("replay: {0}")]
   Replay(String),
 }
 
 impl Error {
-  /// Vrai si le délai de la requête a expiré.
+  /// True if the request timed out.
   #[must_use]
   pub fn is_timeout(&self) -> bool {
     matches!(self, Self::Request(e) if e.is_timeout())
   }
 
-  /// Vrai si la connexion a échoué.
+  /// True if the connection failed.
   #[must_use]
   pub fn is_connect(&self) -> bool {
     matches!(self, Self::Request(e) if e.is_connect())
   }
 
-  /// Vrai si l'envoi de la requête a échoué.
+  /// True if sending the request failed.
   #[must_use]
   pub fn is_request(&self) -> bool {
     matches!(self, Self::Request(e) if e.is_request())
   }
 
-  /// Vrai si la politique réseau a refusé la requête.
+  /// True if the network policy refused the request.
   #[must_use]
   pub fn is_blocked(&self) -> bool {
     matches!(self, Self::Blocked(_))
@@ -117,7 +117,7 @@ impl Error {
 }
 
 impl From<reqwest::Error> for Error {
-  // Résolveur et redirections signalent un refus par un `Blocked` enfoui dans la chaîne d'erreurs de reqwest.
+  // The resolver and redirects signal a refusal by a `Blocked` buried in the reqwest error chain.
   fn from(err: reqwest::Error) -> Self {
     let mut source: Option<&(dyn std::error::Error + 'static)> = Some(&err);
     while let Some(current) = source {
@@ -143,7 +143,7 @@ fn is_blocked_v4(ip: Ipv4Addr) -> bool {
     || (a == 192 && b == 0 && c == 0)
 }
 
-// IPv4 embarquée : mappée `::ffff:0:0/96`, compatible `::/96`, NAT64 `64:ff9b::/96`, 6to4 `2002::/16`.
+// Embedded IPv4: mapped `::ffff:0:0/96`, compatible `::/96`, NAT64 `64:ff9b::/96`, 6to4 `2002::/16`.
 fn embedded_v4(ip: Ipv6Addr) -> Option<Ipv4Addr> {
   let s = ip.segments();
   let from = |hi: u16, lo: u16| Ipv4Addr::from((u32::from(hi) << 16) | u32::from(lo));
@@ -156,8 +156,8 @@ fn embedded_v4(ip: Ipv6Addr) -> Option<Ipv4Addr> {
   }
 }
 
-/// Vrai pour toute adresse qui n'est pas publique : boucle locale, réseaux privés, lien local, CGNAT, multidiffusion,
-/// non spécifiée, et les formes IPv6 qui embarquent une telle adresse IPv4.
+/// True for any address that is not public: loopback, private networks, link-local, CGNAT, multicast,
+/// unspecified, and the IPv6 forms that embed such an IPv4 address.
 #[must_use]
 pub fn is_blocked_ip(ip: IpAddr) -> bool {
   match ip {
@@ -178,7 +178,7 @@ fn is_localhost(domain: &str) -> bool {
   d == "localhost" || d.ends_with(".localhost")
 }
 
-/// Applique la politique d'un profil à une URL (à chaque saut, redirections comprises).
+/// Applies a profile policy to a URL (at each hop, redirects included).
 fn check_url(profile: Profile, allowed: fn(&str) -> bool, url: &Url) -> Result<(), Blocked> {
   if !matches!(url.scheme(), "http" | "https") {
     return Err(Blocked::Scheme);
@@ -201,14 +201,14 @@ fn check_url(profile: Profile, allowed: fn(&str) -> bool, url: &Url) -> Result<(
   }
 }
 
-/// Journalise un hôte contacté si `RIFF_NET_LOG=1`. Jamais le chemin ni les paramètres.
+/// Logs a contacted host if `RIFF_NET_LOG=1`. Never the path or the parameters.
 fn record(label: &str, host: &str) {
   if std::env::var("RIFF_NET_LOG").is_ok_and(|v| v == "1") {
     logging::log_entry("NET", &format!("{label} {host}"));
   }
 }
 
-/// Journalise le trafic d'un processus externe (yt-dlp), qui échappe à ce client.
+/// Logs the traffic of an external process (yt-dlp), which escapes this client.
 pub fn record_external(host: &str) {
   record("external", host);
 }
@@ -228,7 +228,7 @@ impl Resolve for SystemResolver {
   }
 }
 
-/// Retire les adresses non publiques d'une résolution. Échoue si aucune ne reste.
+/// Removes non-public addresses from a resolution. Fails if none remains.
 struct PublicOnlyResolver {
   inner: Arc<dyn Resolve>,
 }
@@ -259,12 +259,12 @@ struct Inner {
   profile: Profile,
   allowed: fn(&str) -> bool,
   max_bytes: u64,
-  /// Transport de remplacement : si présent, `send` lit des fixtures au lieu d'ouvrir une connexion.
+  /// Replacement transport: if present, `send` reads fixtures instead of opening a connection.
   #[cfg(feature = "replay")]
   replay: Option<replay::Replay>,
 }
 
-/// Réglages de construction d'un client.
+/// Client build settings.
 struct Config {
   profile: Profile,
   allowed: fn(&str) -> bool,
@@ -299,16 +299,16 @@ impl Config {
   }
 }
 
-/// Client HTTP du core. Se clone sans coût.
+/// HTTP client of the core. Cloning is free.
 #[derive(Clone)]
 pub struct Http {
   inner: Arc<Inner>,
 }
 
 impl Http {
-  // Seul endroit du dépôt qui construit un client reqwest : `clippy.toml` l'interdit partout ailleurs pour que toute
-  // requête subisse la politique de ce module. Échec = TLS indisponible, le core ne peut rien faire sans réseau
-  // (l'ancien repli sur `Client::new` paniquait dans ce même cas).
+  // Only place in the repository that builds a reqwest client: `clippy.toml` forbids it everywhere else so that every
+  // request goes through the policy of this module. Failure = TLS unavailable, the core can do nothing without network
+  // (the old fallback on `Client::new` panicked in this same case).
   #[allow(clippy::disallowed_methods)]
   fn build(config: Config) -> Self {
     let Config {
@@ -367,7 +367,7 @@ impl Http {
     }
     let client = builder
       .build()
-      .expect("TLS indisponible : client réseau impossible à construire");
+      .expect("TLS unavailable: network client cannot be built");
     Self {
       inner: Arc::new(Inner {
         client,
@@ -380,7 +380,7 @@ impl Http {
     }
   }
 
-  /// Remplace le transport réseau par un rejeu de fixtures. La politique du profil s'applique toujours avant.
+  /// Replaces the network transport with a fixture replay. The profile policy still applies first.
   #[cfg(feature = "replay")]
   #[must_use]
   pub fn with_replay(&self, replay: replay::Replay) -> Self {
@@ -392,7 +392,7 @@ impl Http {
     }
   }
 
-  /// Profil `Service`. Garde le proxy système : le contrôle sur l'hôte suffit à la liste d'autorisation.
+  /// `Service` profile. Keeps the system proxy: the host check is enough for the allowlist.
   #[must_use]
   pub fn service() -> Self {
     Self::build(Config {
@@ -401,8 +401,8 @@ impl Http {
     })
   }
 
-  /// Profil `Service` pour les flux YouTube : IPv4 uniquement (les URL googlevideo sont liées à l'IP qui les a
-  /// demandées), sans proxy système, sans redirection automatique (l'appelant revalide chaque saut).
+  /// `Service` profile for YouTube streams: IPv4 only (googlevideo URLs are bound to the IP that requested
+  /// them), no system proxy, no automatic redirect (the caller revalidates each hop).
   #[must_use]
   pub fn stream() -> Self {
     Self::build(Config {
@@ -412,7 +412,7 @@ impl Http {
     })
   }
 
-  /// Profil `PublicImage`. Sans proxy : un proxy résoudrait le nom lui-même, hors du filtre d'adresses.
+  /// `PublicImage` profile. No proxy: a proxy would resolve the name itself, outside the address filter.
   #[must_use]
   pub fn public_image() -> Self {
     Self::build(Config {
@@ -421,7 +421,7 @@ impl Http {
     })
   }
 
-  /// Profil `Local`. Sans délai d'inactivité : un flux local (SSE) peut rester muet longtemps.
+  /// `Local` profile. No idle timeout: a local stream (SSE) can stay silent for a long time.
   #[must_use]
   pub fn local() -> Self {
     Self::build(Config {
@@ -431,7 +431,7 @@ impl Http {
     })
   }
 
-  /// Profil `Service` restreint aux origines GitHub, pour télécharger yt-dlp et ffmpeg.
+  /// `Service` profile restricted to GitHub origins, to download yt-dlp and ffmpeg.
   #[must_use]
   pub fn tools(user_agent: &'static str) -> Self {
     Self::build(Config {
@@ -444,10 +444,10 @@ impl Http {
     })
   }
 
-  /// Vérifie qu'une URL passe la politique de ce client, sans rien envoyer.
+  /// Checks that a URL passes the policy of this client, without sending anything.
   ///
   /// # Errors
-  /// [`Blocked`] si l'URL est refusée.
+  /// [`Blocked`] if the URL is refused.
   pub fn check(&self, url: &Url) -> Result<(), Blocked> {
     check_url(self.inner.profile, self.inner.allowed, url)
   }
@@ -480,7 +480,7 @@ impl Http {
   }
 }
 
-/// Requête en construction. La politique s'applique à l'envoi.
+/// Request under construction. The policy applies on send.
 pub struct RequestBuilder {
   http: Http,
   url: Result<Url, Error>,
@@ -522,14 +522,14 @@ impl RequestBuilder {
     self.map(|r| r.bearer_auth(token))
   }
 
-  /// Délai total de la requête, corps compris. 30 s si non précisé.
+  /// Total request timeout, body included. 30 s if unspecified.
   #[must_use]
   pub fn timeout(mut self, timeout: Duration) -> Self {
     self.explicit_timeout = true;
     self.map(|r| r.timeout(timeout))
   }
 
-  /// Corps long lu au fil de l'eau : pas de délai total, seul le délai d'inactivité du client s'applique.
+  /// Long body read as it streams: no total timeout, only the client idle timeout applies.
   #[must_use]
   pub fn streaming(mut self) -> Self {
     self.streaming = true;
@@ -537,14 +537,14 @@ impl RequestBuilder {
     self
   }
 
-  /// Plafond de taille du corps de la réponse.
+  /// Cap on the response body size.
   #[must_use]
   pub fn max_bytes(mut self, limit: u64) -> Self {
     self.max_bytes = limit;
     self
   }
 
-  /// Copie pour un nouvel essai. `None` si le corps n'est pas copiable.
+  /// Copy for a retry. `None` if the body cannot be copied.
   #[must_use]
   pub fn try_clone(&self) -> Option<Self> {
     let url = match &self.url {
@@ -565,11 +565,11 @@ impl RequestBuilder {
     })
   }
 
-  /// Applique la politique réseau puis envoie la requête.
+  /// Applies the network policy then sends the request.
   ///
   /// # Errors
-  /// [`Error::Blocked`] si la politique refuse la cible ou un saut de redirection, [`Error::NotImage`] pour une
-  /// réponse réussie sans type `image/*` en profil `PublicImage`, [`Error::Request`] pour une erreur de transport.
+  /// [`Error::Blocked`] if the policy refuses the target or a redirect hop, [`Error::NotImage`] for a
+  /// successful response without `image/*` type in the `PublicImage` profile, [`Error::Request`] for a transport error.
   pub async fn send(self) -> Result<Response, Error> {
     let url = self.url?;
     self.http.check(&url)?;
@@ -618,7 +618,7 @@ fn is_image(headers: &HeaderMap) -> bool {
     })
 }
 
-/// Réponse dont le corps ne peut pas dépasser le plafond de la requête.
+/// Response whose body cannot exceed the request cap.
 pub struct Response {
   inner: reqwest::Response,
   max_bytes: u64,
@@ -636,7 +636,7 @@ impl Response {
     self.inner.headers()
   }
 
-  /// URL finale, après redirections.
+  /// Final URL, after redirects.
   #[must_use]
   pub fn url(&self) -> &Url {
     self.inner.url()
@@ -647,10 +647,10 @@ impl Response {
     self.inner.content_length()
   }
 
-  /// Morceau suivant du corps.
+  /// Next chunk of the body.
   ///
   /// # Errors
-  /// [`Error::TooLarge`] au-delà du plafond, [`Error::Request`] pour une erreur de transport.
+  /// [`Error::TooLarge`] beyond the cap, [`Error::Request`] for a transport error.
   pub async fn chunk(&mut self) -> Result<Option<Bytes>, Error> {
     let Some(chunk) = self.inner.chunk().await? else {
       return Ok(None);
@@ -664,7 +664,7 @@ impl Response {
     Ok(Some(chunk))
   }
 
-  /// Corps entier en mémoire.
+  /// Whole body in memory.
   ///
   /// # Errors
   /// Voir [`Response::chunk`].
@@ -685,7 +685,7 @@ impl Response {
     Ok(Bytes::from(body))
   }
 
-  /// Corps en texte, décodé selon le jeu de caractères de `Content-Type` (mêmes règles que reqwest).
+  /// Body as text, decoded according to the `Content-Type` charset (same rules as reqwest).
   ///
   /// # Errors
   /// Voir [`Response::chunk`].
@@ -697,15 +697,15 @@ impl Response {
     Ok(reqwest::Response::from(rebuilt).text().await?)
   }
 
-  /// Corps décodé depuis du JSON.
+  /// Body decoded from JSON.
   ///
   /// # Errors
-  /// Voir [`Response::chunk`] ; [`Error::Decode`] si le JSON est invalide.
+  /// See [`Response::chunk`]; [`Error::Decode`] if the JSON is invalid.
   pub async fn json<T: DeserializeOwned>(self) -> Result<T, Error> {
     Ok(serde_json::from_slice(&self.bytes().await?)?)
   }
 
-  /// Corps au fil de l'eau. S'arrête sur [`Error::TooLarge`] au-delà du plafond.
+  /// Body as it streams. Stops on [`Error::TooLarge`] beyond the cap.
   pub fn bytes_stream(self) -> impl Stream<Item = Result<Bytes, Error>> {
     let limit = self.max_bytes;
     let mut read = 0u64;
@@ -764,7 +764,7 @@ mod tests {
       "64:ff9b::7f00:1",
       "2002:7f00:1::",
     ] {
-      assert!(is_blocked_ip(ip(s)), "{s} devrait être bloquée");
+      assert!(is_blocked_ip(ip(s)), "{s} should be blocked");
     }
   }
 
@@ -779,7 +779,7 @@ mod tests {
       "::ffff:8.8.8.8",
       "64:ff9b::808:808",
     ] {
-      assert!(!is_blocked_ip(ip(s)), "{s} devrait être acceptée");
+      assert!(!is_blocked_ip(ip(s)), "{s} should be accepted");
     }
   }
 
@@ -801,7 +801,7 @@ mod tests {
     ] {
       assert!(
         check_url(Profile::PublicImage, allow, &url(s)).is_err(),
-        "{s} devrait être refusée"
+        "{s} should be refused"
       );
     }
     assert_eq!(
@@ -920,7 +920,7 @@ mod tests {
     );
   }
 
-  /// Le résolveur de test renvoie du privé : la requête doit échouer en `Blocked`, sans rien contacter.
+  /// The test resolver returns private addresses: the request must fail with `Blocked`, without contacting anything.
   #[tokio::test]
   async fn a_request_to_a_domain_resolving_to_private_is_blocked() {
     let http = Http::build(Config {
@@ -939,7 +939,7 @@ mod tests {
     );
   }
 
-  /// Sert des réponses brutes dans l'ordre, une par connexion. Renvoie le port.
+  /// Serves raw responses in order, one per connection. Returns the port.
   async fn serve(responses: Vec<String>) -> u16 {
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let port = listener.local_addr().unwrap().port();
@@ -970,7 +970,7 @@ mod tests {
     )
   }
 
-  /// `ok.example` pointe vers le serveur local de test ; le filtre ne voit que les autres noms.
+  /// `ok.example` points to the local test server; the filter only sees the other names.
   async fn image_client_for(responses: Vec<String>) -> (Http, u16) {
     let port = serve(responses).await;
     let overrides = vec![("ok.example", SocketAddr::new(ip("127.0.0.1"), port))];
@@ -1178,7 +1178,7 @@ mod tests {
       .enable_all()
       .build()
       .unwrap();
-    // Port 9 fermé : la connexion échoue, l'erreur de reqwest citerait l'URL sans `without_url`.
+    // Port 9 closed: the connection fails, the reqwest error would quote the URL without `without_url`.
     let err = runtime
       .block_on(
         http

@@ -1,4 +1,4 @@
-//! Catégorie « Plugins » : liste, permissions, activation, import, suppression.
+//! "Plugins" category: list, permissions, activation, import, removal.
 
 use super::chrome::tip;
 use crate::app::{App, Message};
@@ -12,7 +12,7 @@ use iced::widget::{Column, column, row, text, toggler};
 use iced::{Element, Fill};
 use riff_plugins::{ConsentState, Manifest, Permission, PluginEntry, PluginKind};
 
-/// Ouvre le fichier dans l'éditeur de code (refusé pour un nom invalide).
+/// Opens the file in the code editor (rejected for an invalid name).
 fn edit_button<'a>(app: &App, file: &str) -> Element<'a, Message> {
   let target = EditorTarget::Plugin(file.to_string());
   let message = target
@@ -26,7 +26,7 @@ fn send(message: PluginMessage) -> Message {
   Message::Plugin(message)
 }
 
-/// Ce que chaque permission autorise, montré avant l'activation.
+/// What each permission allows, shown before activation.
 const fn permission_text(permission: Permission) -> &'static str {
   match permission {
     Permission::Queue => "queue: read and add to the play queue",
@@ -135,7 +135,7 @@ fn entry_view<'a>(app: &'a App, entry: &'a PluginEntry) -> Element<'a, Message> 
         "{} : {}",
         entry.file,
         app.i18n.t(
-          "JavaScript plugin from Riff, incompatible. See docs/plugins/PORTAGE.md to port it to Rhai."
+          "JavaScript plugin from Riff, incompatible. See docs/plugins/PORTING.md to port it to Rhai."
         )
       ))
       .size(12)
@@ -155,7 +155,7 @@ fn entry_view<'a>(app: &'a App, entry: &'a PluginEntry) -> Element<'a, Message> 
   }
 }
 
-/// Panneau des plugins.
+/// Plugins panel.
 #[must_use]
 pub fn panel(app: &App) -> Element<'_, Message> {
   let actions = row![

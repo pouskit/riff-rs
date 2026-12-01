@@ -1,4 +1,4 @@
-//! Sortie audio par `cpal`, derrière un trait pour tester le moteur sans périphérique.
+//! Audio output via `cpal`, behind a trait so the engine can be tested without a device.
 
 use std::sync::Arc;
 
@@ -10,7 +10,7 @@ use crate::mixer::Mixer;
 
 const BUFFER_FRAMES: usize = 1024;
 
-/// Description d'un périphérique de sortie.
+/// Description of an output device.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct DeviceInfo {
   pub id: String,
@@ -18,21 +18,21 @@ pub struct DeviceInfo {
   pub is_default: bool,
 }
 
-/// Ce que la sortie signale au contrôle.
+/// What the output reports to the controller.
 pub(crate) enum OutputNotice {
-  /// Flux inutilisable : à rouvrir.
+  /// Unusable stream: to be reopened.
   Lost(String),
-  /// Le système a basculé le flux sur un autre périphérique : le flux reste actif.
+  /// The system moved the stream to another device: the stream stays active.
   Rerouted,
 }
 
-/// Rappel de la sortie vers le contrôle.
+/// Callback from the output to the controller.
 pub(crate) type OutputNotifier = Arc<dyn Fn(OutputNotice) + Send + Sync>;
 
 pub(crate) trait OutputStream {
   fn sample_rate(&self) -> u32;
   fn name(&self) -> String;
-  /// Vrai si le flux suit le périphérique par défaut et que celui-ci a changé.
+  /// True if the stream follows the default device and the default has changed.
   fn device_changed(&self) -> bool {
     false
   }
@@ -41,7 +41,7 @@ pub(crate) trait OutputStream {
 }
 
 pub(crate) trait OutputBackend: Send {
-  /// Ouvre la sortie : `build` reçoit la fréquence retenue et fournit le mélangeur du callback.
+  /// Opens the output: `build` receives the chosen sample rate and supplies the callback's mixer.
   fn open(
     &mut self,
     device: Option<&str>,
@@ -50,14 +50,14 @@ pub(crate) trait OutputBackend: Send {
   ) -> Result<Box<dyn OutputStream>, AudioError>;
 }
 
-/// Sortie réelle.
+/// Real output.
 pub(crate) struct CpalBackend;
 
 struct CpalStream {
   stream: cpal::Stream,
   sample_rate: u32,
   name: String,
-  /// Identifiant du périphérique ouvert s'il a été choisi comme défaut, sinon `None`.
+  /// Identifier of the open device if it was chosen as the default, otherwise `None`.
   default_id: Option<cpal::DeviceId>,
 }
 
@@ -82,13 +82,13 @@ impl OutputStream for CpalStream {
 
   fn suspend(&self) {
     if let Err(err) = self.stream.pause() {
-      tracing::warn!(error = %err, "suspension de la sortie refusée");
+      tracing::warn!(error = %err, "output suspend refused");
     }
   }
 
   fn resume(&self) {
     if let Err(err) = self.stream.play() {
-      tracing::warn!(error = %err, "reprise de la sortie refusée");
+      tracing::warn!(error = %err, "output resume refused");
     }
   }
 }
@@ -97,11 +97,12 @@ fn stream_error(err: impl std::fmt::Display) -> AudioError {
   AudioError::Stream(err.to_string())
 }
 
-/// Choisit le périphérique et renvoie aussi l'identifiant du défaut si c'est lui qui est ouvert.
+/// Picks the device and also returns the default's identifier if that is the one opened.
 ///
-/// Le défaut est ouvert par son identifiant précis, pas par le périphérique virtuel de `cpal` :
-/// mesuré sous Windows 11 sur un casque débranché, le virtuel échoue ensuite à chaque ouverture dans
-/// tout le processus (`0x80010106`), même périphérique rebranché, alors que le précis réussit.
+/// The default is opened by its exact identifier, not through `cpal`'s virtual device:
+/// measured on Windows 11 with an unplugged headset, the virtual one then fails on every open
+/// across the whole process (`0x80010106`), even once the device is plugged back in, whereas the
+/// exact one succeeds.
 fn select_device(host: &Host, id: Option<&str>) -> Option<(Device, Option<cpal::DeviceId>)> {
   if let Some(id) = id
     && let Ok(parsed) = id.parse()
@@ -118,10 +119,9 @@ fn select_device(host: &Host, id: Option<&str>) -> Option<(Device, Option<cpal::
 }
 
 fn device_name(device: &Device) -> String {
-  device.description().map_or_else(
-    |_| "périphérique inconnu".to_string(),
-    |d| d.name().to_string(),
-  )
+  device
+    .description()
+    .map_or_else(|_| "unknown device".to_string(), |d| d.name().to_string())
 }
 
 impl OutputBackend for CpalBackend {
@@ -145,7 +145,7 @@ impl OutputBackend for CpalBackend {
       SampleFormat::U16 => build_stream::<u16>(&device, config, mixer, notifier),
       SampleFormat::U8 => build_stream::<u8>(&device, config, mixer, notifier),
       other => Err(AudioError::Stream(format!(
-        "format d'échantillon non géré : {other}"
+        "unsupported sample format: {other}"
       ))),
     }?;
     stream.play().map_err(stream_error)?;
@@ -181,7 +181,7 @@ where
   let error = move |err: cpal::Error| match err.kind() {
     ErrorKind::DeviceChanged => notifier(OutputNotice::Rerouted),
     ErrorKind::Xrun | ErrorKind::RealtimeDenied => {
-      tracing::warn!(error = %err, "événement de sortie audio");
+      tracing::warn!(error = %err, "audio output event");
     }
     _ => notifier(OutputNotice::Lost(err.to_string())),
   };
@@ -190,7 +190,7 @@ where
     .map_err(stream_error)
 }
 
-/// Écrit la sortie : stéréo sur les deux premiers canaux, moyenne en mono, silence au-delà.
+/// Writes the output: stereo on the first two channels, mono average, silence beyond.
 fn interleave<T>(output: &mut [T], channels: usize, left: &[f32], right: &[f32])
 where
   T: Sample + FromSample<f32>,
@@ -207,7 +207,7 @@ where
   }
 }
 
-/// Liste des périphériques de sortie.
+/// List of output devices.
 pub(crate) fn list_devices() -> Vec<DeviceInfo> {
   let host = cpal::default_host();
   let default_id = host

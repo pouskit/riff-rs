@@ -1,12 +1,12 @@
-//! Ossature de la fenêtre de Riff 44.1.1 : barre de titre, champ de recherche en pastille, boutons
+//! Frame of the Riff 44.1.1 window: title bar, search field as a pill, buttons
 //! de plateforme et panneau central arrondi (`index.html:329-390`, `styles.css:225-440`,
-//! `10600-10690`). Les dimensions sont en pixels CSS convertis par [`tokens::css`] ; voir
+//! `10600-10690`). The dimensions are in CSS pixels converted by [`tokens::css`]; see
 //! [`tokens::shell`].
 //!
-//! Dans Riff, la barre latérale occupe toute la hauteur au-dessus de la barre de lecture, puis la
-//! barre de titre et la barre de navigation se posent à sa droite. Le panneau central n'est pas un
-//! élément arrondi : la page (`surface-dim`) est découpée par les coins concaves de la barre latérale
-//! et de la barre de lecture, sur un fond de panneau (`surface-container-low`).
+//! In Riff, the sidebar occupies the full height above the playbar, then the
+//! title bar and the navigation bar are placed to its right. The central panel is not a
+//! rounded element: the page (`surface-dim`) is cut by the concave corners of the sidebar
+//! and the playbar, on a panel background (`surface-container-low`).
 
 use super::chrome::{SEARCH_ID, SIDEBAR_EDGE_WIDTH, mini_button_specs, tip, tips};
 use crate::app::{App, DEFAULT_WINDOW, Message};
@@ -28,10 +28,10 @@ use iced::{
 };
 use material_colors::color::Rgb;
 
-/// Bandeau de rappel de la barre de titre masquée (`body.hide-titlebar::before`).
+/// Reminder strip of the hidden title bar (`body.hide-titlebar::before`).
 const TITLEBAR_EDGE: f32 = 6.0;
 
-/// Rôles de couleur de Riff utilisés par le haut de fenêtre (`--md-sys-color-*`).
+/// Riff color roles used by the top of the window (`--md-sys-color-*`).
 #[derive(Clone, Copy)]
 struct Roles {
   on_surface: Color,
@@ -45,9 +45,9 @@ struct Roles {
   primary: Color,
   error: Color,
   on_error: Color,
-  /// `--page-solid` : fond de la page.
+  /// `--page-solid`: page background.
   page: Color,
-  /// `--panel-bg` : fond de la barre latérale et de la barre de lecture.
+  /// `--panel-bg`: sidebar and playbar background.
   panel: Color,
 }
 
@@ -76,7 +76,7 @@ impl Roles {
   }
 }
 
-/// Calque `--hl` de Riff : `share` de `on_surface` posé sur `base` (`styles.css:7501`).
+/// Riff `--hl` layer: `share` of `on_surface` placed on `base` (`styles.css:7501`).
 pub(super) fn overlay(base: Color, on_surface: Color, share: f32) -> Color {
   Color::from_rgb(
     on_surface.r * share + base.r * (1.0 - share),
@@ -93,7 +93,7 @@ fn sidebar_width(app: &App) -> f32 {
   tokens::css(app.data.sidebar_width as f32)
 }
 
-/// Barre de titre masquée (`riff_adv_hide_titlebar`) tant que la souris n'est pas au bord haut.
+/// Hidden title bar (`riff_adv_hide_titlebar`) as long as the mouse is not at the top edge.
 fn titlebar_hidden(app: &App) -> bool {
   app.settings.hide_titlebar && !app.ui.titlebar_hovered
 }
@@ -106,7 +106,7 @@ fn titlebar_height(app: &App) -> f32 {
   }
 }
 
-/// Largeur du bloc des plateformes (`--engine-w`) et marge qui le sépare du champ (`--engine-gap`).
+/// Width of the platforms block (`--engine-w`) and margin separating it from the field (`--engine-gap`).
 fn engine_space(app: &App) -> (f32, f32) {
   if app.settings.hide_engine_btns {
     (0.0, 0.0)
@@ -117,7 +117,7 @@ fn engine_space(app: &App) -> (f32, f32) {
   }
 }
 
-/// Bouton de fenêtre `.titlebar-btn.win-btn` : fond au survol seulement, rouge pour la fermeture.
+/// Window button `.titlebar-btn.win-btn`: background on hover only, red for close.
 fn window_button<'a>(
   glyph: &'a str,
   message: Message,
@@ -168,7 +168,7 @@ fn window_button<'a>(
     .into()
 }
 
-/// `#titlebar` : zone de glissement, logo au centre de la fenêtre, boutons à droite.
+/// `#titlebar`: drag area, logo at the center of the window, buttons on the right.
 fn titlebar(app: &App, roles: Roles) -> Element<'_, Message> {
   let chrome = Message::Chrome;
   let maximize = if app.window.is_maximized {
@@ -177,7 +177,7 @@ fn titlebar(app: &App, roles: Roles) -> Element<'_, Message> {
     icons::MAXIMIZE
   };
   let [_, mini] = mini_button_specs();
-  // `#btn-mini-lyrics` n'existe à l'écran qu'en mode compact (`styles.css:7163`).
+  // `#btn-mini-lyrics` only exists on screen in compact mode (`styles.css:7163`).
   let controls = row![
     tip(
       window_button(icons::MINI_PLAYER, mini.2, roles, false),
@@ -204,7 +204,7 @@ fn titlebar(app: &App, roles: Roles) -> Element<'_, Message> {
   let bar = row![drag, controls]
     .padding([0.0, shell::TITLEBAR_PADDING])
     .align_y(Vertical::Center);
-  // `.app-logo` : centre de la fenêtre (`left: calc(50vw - var(--sidebar-w))`), pas de la barre.
+  // `.app-logo`: center of the window (`left: calc(50vw - var(--sidebar-w))`), not of the bar.
   let logo = container(icons::glyph_px(icons::BANNER_LOGO, 20.0))
     .style(move |_| container::Style::default().color(roles.primary));
   let logo = container(logo).center(Fill).padding(Padding {
@@ -221,7 +221,7 @@ fn titlebar(app: &App, roles: Roles) -> Element<'_, Message> {
   }
 }
 
-/// Style du champ : la pastille `.search-box` est le champ lui-même, `surface-container`, puis
+/// Style of the field: the `.search-box` pill is the field itself, `surface-container`, then
 /// `surface-container-highest` au focus (`.search-box:focus-within`).
 fn search_style(roles: Roles) -> impl Fn(&Theme, Status) -> text_input::Style {
   move |theme, status| text_input::Style {
@@ -242,7 +242,7 @@ fn search_style(roles: Roles) -> impl Fn(&Theme, Status) -> text_input::Style {
   }
 }
 
-/// `.search-box` : icône, champ et bouton d'effacement.
+/// `.search-box`: icon, field and clear button.
 fn search_box(app: &App, roles: Roles) -> Element<'_, Message> {
   let search = &app.ui.search;
   let clear_size = tokens::css(22.0);
@@ -277,7 +277,7 @@ fn search_box(app: &App, roles: Roles) -> Element<'_, Message> {
   let field = focusable(field)
     .observe_press(ui(UiMessage::SearchFocus))
     .radius(shell::SEARCH_HEIGHT / 2.0);
-  // `.search-icon-cover` remplace la loupe tant que la dernière recherche a une pochette.
+  // `.search-icon-cover` replaces the magnifier while the last search has a cover.
   let icon: Element<'_, Message> = match cover {
     Some(Some(handle)) => image(handle.clone())
       .width(tokens::search_results::ICON_COVER)
@@ -293,7 +293,7 @@ fn search_box(app: &App, roles: Roles) -> Element<'_, Message> {
       .style(move |_| container::Style::default().color(roles.variant))
       .into(),
   };
-  // `#search-icon-btn` : un clic relance la recherche du texte saisi (`app.js:14442`).
+  // `#search-icon-btn`: a click reruns the search of the typed text (`app.js:14442`).
   let mut icon = mouse_area(icon).interaction(mouse::Interaction::Pointer);
   if has_text {
     icon = icon.on_press(ui(UiMessage::SearchSubmit));
@@ -332,7 +332,7 @@ fn search_box(app: &App, roles: Roles) -> Element<'_, Message> {
   layers.into()
 }
 
-/// `.platform-btn` : pastille tonale quand la plateforme est active.
+/// `.platform-btn`: tonal pill when the platform is active.
 fn platform_button<'a>(
   app: &'a App,
   roles: Roles,
@@ -376,7 +376,7 @@ fn platform_button<'a>(
       }
     })
     .on_press(ui(UiMessage::SetPlatform(id.to_string())));
-  // Sans texte visible (boutons compacts), le nom de la plateforme passe en infobulle.
+  // Without visible text (compact buttons), the platform name becomes a tooltip.
   if compact {
     tip(entry.into(), label.to_string())
   } else {
@@ -422,7 +422,7 @@ fn platform_switch(app: &App, roles: Roles) -> Element<'_, Message> {
     .into()
 }
 
-/// `.top-nav` : champ de recherche (centre, gauche ou droite selon `riff_search_pos`) et plateformes.
+/// `.top-nav`: search field (center, left or right depending on `riff_search_pos`) and platforms.
 fn top_nav(app: &App, roles: Roles) -> Element<'_, Message> {
   let sidebar = sidebar_width(app);
   let (engine, gap) = engine_space(app);
@@ -446,7 +446,7 @@ fn top_nav(app: &App, roles: Roles) -> Element<'_, Message> {
         ..Padding::ZERO
       },
     ),
-    // Centré sur la fenêtre et non sur la barre : `left: calc(50vw - var(--sidebar-w))`.
+    // Centered on the window and not on the bar: `left: calc(50vw - var(--sidebar-w))`.
     _ => {
       let reserved = engine + tokens::css(36.0);
       let left = (reserved - sidebar).max(0.0);
@@ -483,7 +483,7 @@ fn top_nav(app: &App, roles: Roles) -> Element<'_, Message> {
   layers.into()
 }
 
-/// Barre de titre puis barre de navigation, à droite de la barre latérale.
+/// Title bar then navigation bar, to the right of the sidebar.
 fn top_bar(app: &App, roles: Roles) -> Element<'_, Message> {
   let title: Element<'_, Message> = if titlebar_hidden(app) {
     mouse_area(container(space()).width(Fill).height(TITLEBAR_EDGE))
@@ -495,9 +495,9 @@ fn top_bar(app: &App, roles: Roles) -> Element<'_, Message> {
   column![title, top_nav(app, roles)].into()
 }
 
-/// Dégradé vertical de la page vers la transparence : le masque de `#main-content`. L'angle d'iced se lit
-/// depuis le haut : `to_distance` retranche `FRAC_PI_2` (`iced_core-0.14.0/src/angle.rs:87`), donc `PI`
-/// va du haut vers le bas et `FRAC_PI_2` serait horizontal.
+/// Vertical gradient of the page toward transparency: the mask of `#main-content`. The iced angle is read
+/// from the top: `to_distance` subtracts `FRAC_PI_2` (`iced_core-0.14.0/src/angle.rs:87`), so `PI`
+/// goes from top to bottom and `FRAC_PI_2` would be horizontal.
 fn fade(color: Color, from_top: bool) -> Element<'static, Message> {
   let clear = Color { a: 0.0, ..color };
   let linear = gradient::Linear::new(Radians::PI);
@@ -517,8 +517,8 @@ fn fade(color: Color, from_top: bool) -> Element<'static, Message> {
     .into()
 }
 
-/// Zone au-dessus de la barre de lecture : barre latérale pleine hauteur, puis la page arrondie
-/// (barre de titre, barre de navigation, écran et panneau droit).
+/// Zone above the playbar: full-height sidebar, then the rounded page
+/// (title bar, navigation bar, screen and right panel).
 pub fn main_area<'a>(
   app: &'a App,
   sidebar: Element<'a, Message>,
@@ -529,11 +529,11 @@ pub fn main_area<'a>(
   let roles = Roles::of(app);
   let has_background = app.settings.visual.has_background();
   let glow = super::backdrop::hero_glow(app, roles.page, sidebar_width(app));
-  // `m3ContainerOpen` : le fondu est un voile de la couleur de la page, exact seulement sur le fond uni (ni image ni halo).
+  // `m3ContainerOpen`: the fade is a veil of the page color, exact only on the solid background (no image or glow).
   let veil = (!has_background && glow.is_none()).then_some(roles.page);
   let screen: Element<'a, Message> =
     view_transition(screen, app.view_motion.pose(app.now), veil).into();
-  // Le halo remplace les fondus de la page : `#main-content` les fait par un masque, qui laisse voir le halo.
+  // The glow replaces the page fades: `#main-content` does them with a mask, which lets the glow show through.
   let screen = if has_background || glow.is_some() {
     screen
   } else {
@@ -572,7 +572,7 @@ pub fn main_area<'a>(
     if has_background {
       return container::Style::default();
     }
-    // Coins concaves de la barre latérale (haut et bas) et de la barre de lecture (droite, bas).
+    // Concave corners of the sidebar (top and bottom) and of the playbar (right, bottom).
     let radius = border::Radius {
       top_left: shell::PANEL_RADIUS,
       top_right: 0.0,
@@ -583,7 +583,7 @@ pub fn main_area<'a>(
       .background(roles.page)
       .border(border::Border::default().rounded(radius))
   });
-  // Le bord de la barre latérale chevauche la barre : il est centré sur sa limite droite.
+  // The sidebar edge overlaps the bar: it is centered on its right limit.
   let grip = container(edge).width(Fill).height(Fill).padding(Padding {
     left: (sidebar_width(app) - SIDEBAR_EDGE_WIDTH / 2.0).max(0.0),
     ..Padding::ZERO
@@ -601,7 +601,7 @@ pub fn main_area<'a>(
     .into()
 }
 
-/// Position et largeur de la pastille de recherche en pixels de la fenêtre : le panneau d'historique
+/// Position and width of the search pill in window pixels: the history panel
 /// s'y accroche (`.search-history-panel` : `top: calc(100% + 8px)`, `left: 0`, `right: 0`).
 pub fn search_geometry(app: &App) -> (f32, f32, f32) {
   let window = app.window.size.unwrap_or(DEFAULT_WINDOW).width;
@@ -652,7 +652,7 @@ mod tests {
     app.data.sidebar_width = 288;
     let (x, _, width) = search_geometry(&app);
     assert!((x + width / 2.0 - 960.0).abs() < 1e-3);
-    // `layout.json`, `search-box` : 559,99 px CSS de large, centrée à 960 px.
+    // `layout.json`, `search-box`: 559.99 CSS px wide, centered at 960 px.
     assert!((width - tokens::css(560.0)).abs() < 1e-3);
   }
 
@@ -674,7 +674,7 @@ mod tests {
   fn the_history_panel_sits_8_css_pixels_under_the_pill() {
     let app = app();
     let (_, y, _) = search_geometry(&app);
-    // Barre de titre 40 + marge de 10 au-dessus de la pastille de 44 : bas à 94, puis 8.
+    // Title bar 40 + 10 margin above the 44 pill: bottom at 94, then 8.
     assert!((y - tokens::css(102.0)).abs() < 1e-3);
   }
 

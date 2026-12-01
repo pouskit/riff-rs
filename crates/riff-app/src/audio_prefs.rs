@@ -1,4 +1,4 @@
-//! Réglages de son : effets, égaliseur, HQ, préréglages et sortie audio. La vue est dans `screens/audio_window.rs`.
+//! Sound settings: effects, equalizer, HQ, presets and audio output. The view is in `screens/audio_window.rs`.
 
 use crate::app::{App, Effect};
 use crate::settings::LegacyStorage;
@@ -9,13 +9,13 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::time::{Duration, Instant};
 
-/// Durée de la transition entre deux préréglages (`applyPreset`).
+/// Duration of the transition between two presets (`applyPreset`).
 pub const TWEEN: Duration = Duration::from_millis(400);
-/// Pas de la transition.
+/// Step of the transition.
 pub const TWEEN_TICK: Duration = Duration::from_millis(16);
 pub(crate) const DEFAULT_PRESET: &str = "p_default";
 
-/// Bornes des curseurs de `#audio-settings-modal`.
+/// Slider bounds of `#audio-settings-modal`.
 pub const SPEED_RANGE: (f32, f32) = (0.5, 2.0);
 pub const PITCH_RANGE: (f32, f32) = (-12.0, 12.0);
 pub const VOLUME_RANGE: (f32, f32) = (0.0, 2.0);
@@ -23,7 +23,7 @@ pub const EFFECT_RANGE: (f32, f32) = (0.0, 100.0);
 pub const EQ_RANGE: (f32, f32) = (-12.0, 12.0);
 pub const HQ_RANGE: (f32, f32) = (-50.0, 50.0);
 
-/// `eq` de `audioSettings` : les trois bandes.
+/// `eq` of `audioSettings`: the three bands.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Eq3 {
@@ -32,7 +32,7 @@ pub struct Eq3 {
   pub high: f32,
 }
 
-/// `audioSettings` de Riff, mêmes noms de champs.
+/// `audioSettings` from Riff, same field names.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct Sound {
@@ -74,7 +74,7 @@ fn bounded(value: f32, (low, high): (f32, f32), default: f32) -> f32 {
 }
 
 impl Sound {
-  /// Valeurs ramenées aux bornes des curseurs. Une valeur non finie reprend le défaut.
+  /// Values clamped to the slider bounds. A non-finite value falls back to the default.
   #[must_use]
   pub fn clamped(mut self) -> Self {
     self.speed = bounded(self.speed, SPEED_RANGE, 1.0);
@@ -92,7 +92,7 @@ impl Sound {
     self
   }
 
-  /// Réglages du moteur.
+  /// Engine settings.
   #[must_use]
   pub const fn to_engine(&self) -> AudioSettings {
     AudioSettings {
@@ -113,7 +113,7 @@ impl Sound {
     }
   }
 
-  /// `normalizePreset` : `settings` ou `values`, `pitchSemitones` pour `pitch`, `gain` pour `volume`.
+  /// `normalizePreset`: `settings` or `values`, `pitchSemitones` for `pitch`, `gain` for `volume`.
   fn from_legacy(value: &Value) -> Self {
     let source = value
       .get("settings")
@@ -164,7 +164,7 @@ impl Sound {
     .clamped()
   }
 
-  /// `tweenSettings` : `progress` va de 0 à 1, courbe `k * k * (3 - 2 * k)`.
+  /// `tweenSettings`: `progress` goes from 0 to 1, curve `k * k * (3 - 2 * k)`.
   #[must_use]
   pub fn tweened(&self, to: &Self, progress: f32) -> Self {
     let k = progress.clamp(0.0, 1.0);
@@ -193,7 +193,7 @@ impl Sound {
   }
 }
 
-/// `riff_hq_settings` : le champ `preset` de Riff n'a aucun effet sur le son, il est conservé.
+/// `riff_hq_settings`: the `preset` field of Riff has no effect on the sound, it is kept.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Hq {
@@ -216,7 +216,7 @@ impl Default for Hq {
   }
 }
 
-/// Moteurs HQ : valeur enregistrée et libellé.
+/// HQ engines: stored value and label.
 pub const HQ_ENGINES: [(&str, &str); 3] = [
   ("hqmusic-3", "hqmusic-3 (Harmonic Restorer)"),
   ("glyphs-7B", "glyphs-7B (High-End Upscaler)"),
@@ -224,7 +224,7 @@ pub const HQ_ENGINES: [(&str, &str); 3] = [
 ];
 
 impl Hq {
-  /// Réglages du moteur.
+  /// Engine settings.
   #[must_use]
   pub fn to_engine(&self) -> HqSettings {
     HqSettings {
@@ -240,7 +240,7 @@ impl Hq {
   }
 }
 
-/// Préréglage de son.
+/// Sound preset.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Preset {
   pub id: String,
@@ -273,7 +273,7 @@ fn preset(id: &str, name: &str, settings: Sound) -> Preset {
   }
 }
 
-/// Six préréglages de Riff (`defaultPresets`, `app.js:651`).
+/// Six presets of Riff (`defaultPresets`, `app.js:651`).
 #[must_use]
 pub fn default_presets() -> Vec<Preset> {
   let base = Sound::default();
@@ -336,13 +336,13 @@ pub fn default_presets() -> Vec<Preset> {
   ]
 }
 
-/// L'identifiant est celui d'un préréglage par défaut : seuls ceux-là ont un sens chez les autres participants d'un jam.
+/// The id is that of a default preset: only those have meaning for the other participants of a jam.
 #[must_use]
 pub fn is_default_preset(id: &str) -> bool {
   default_presets().iter().any(|preset| preset.id == id)
 }
 
-/// Réglages de son de `native-settings.json`.
+/// Sound settings of `native-settings.json`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct SoundPrefs {
@@ -374,7 +374,7 @@ impl Default for SoundPrefs {
 }
 
 impl SoundPrefs {
-  /// Clés de Riff : `riff_audio_settings`, `riff_hq_settings`, `riff_hq_enabled`, `riff_active_preset`,
+  /// Riff keys: `riff_audio_settings`, `riff_hq_settings`, `riff_hq_enabled`, `riff_active_preset`,
   /// `devsize_custom_presets`, `riff_persist_sound_settings`, `riff_smooth_presets`, `riff_audio_output_device`,
   /// `riff_adv_connected_audio`.
   #[must_use]
@@ -404,7 +404,7 @@ impl SoundPrefs {
   }
 }
 
-/// Onglets de la fenêtre audio (`data-audio-tab`).
+/// Tabs of the audio window (`data-audio-tab`).
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum AudioTab {
   Enhance,
@@ -413,7 +413,7 @@ pub enum AudioTab {
   Effects,
   Equalizer,
   Sleep,
-  /// Absent de Riff : sortie audio, fondu enchaîné et préréglages, après les cinq onglets de Riff.
+  /// Not in Riff: audio output, fade and presets, after the five Riff tabs.
   Output,
 }
 
@@ -440,14 +440,14 @@ impl AudioTab {
   }
 }
 
-/// Durée du fondu de la minuterie de sommeil (`fadeOutAndPause`).
+/// Fade duration of the sleep timer (`fadeOutAndPause`).
 pub const SLEEP_FADE: Duration = Duration::from_secs(4);
-/// Montée qui rétablit le gain maître après la pause : `set_volume` serait ignoré tant que le fondu du moteur dure.
+/// Ramp that restores the master gain after the pause: `set_volume` would be ignored while the engine fade lasts.
 const SLEEP_RESTORE: f32 = 0.05;
-/// Durées proposées, en minutes.
+/// Offered durations, in minutes.
 pub const SLEEP_MINUTES: [u32; 4] = [15, 30, 45, 60];
 
-/// `state.sleepTimer` : en mémoire seulement.
+/// `state.sleepTimer`: in memory only.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum SleepTimer {
   #[default]
@@ -468,7 +468,7 @@ pub enum SleepChoice {
 }
 
 impl SleepTimer {
-  /// Texte du statut : « Off », « m:ss » ou « End of track » (`updateSleepTimerUI`).
+  /// Status text: `Off`, `m:ss` or `End of track` (`updateSleepTimerUI`).
   #[must_use]
   pub fn status(self, now: Instant, translate: impl Fn(&str) -> String) -> String {
     match self {
@@ -481,7 +481,7 @@ impl SleepTimer {
     }
   }
 
-  /// Le bouton `choice` est celui de la minuterie en cours.
+  /// The `choice` button is the one of the running sleep timer.
   #[must_use]
   pub fn selects(self, choice: SleepChoice) -> bool {
     match (self, choice) {
@@ -492,7 +492,7 @@ impl SleepTimer {
   }
 }
 
-/// Champ d'effet réglé par un curseur.
+/// Effect field set by a slider.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SoundField {
   Speed,
@@ -513,7 +513,7 @@ pub enum SoundField {
 }
 
 impl SoundField {
-  /// Bornes et pas du curseur.
+  /// Slider bounds and step.
   #[must_use]
   pub const fn range(self) -> (f32, f32, f32) {
     match self {
@@ -529,14 +529,14 @@ impl SoundField {
   }
 }
 
-/// Saisie d'un nom de préréglage : nouveau, ou renommage de `id`.
+/// Preset name input: new, or renaming of `id`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PresetEdit {
   pub id: Option<String>,
   pub name: String,
 }
 
-/// Transition en cours entre deux préréglages.
+/// Transition in progress between two presets.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Tween {
   pub from: Sound,
@@ -544,7 +544,7 @@ pub struct Tween {
   pub elapsed: Duration,
 }
 
-/// État de la fenêtre audio et son courant.
+/// State of the audio window and its current settings.
 #[derive(Debug, Clone, Default)]
 pub struct AudioUi {
   pub tab: AudioTab,
@@ -553,13 +553,13 @@ pub struct AudioUi {
   pub edit: Option<PresetEdit>,
   pub devices: Vec<DeviceInfo>,
   pub sleep: SleepTimer,
-  /// Numéro de l'échéance en cours : une échéance plus ancienne est ignorée.
+  /// Number of the current deadline: an older deadline is ignored.
   pub sleep_generation: u64,
-  /// Ouverture, fermeture, changement d'onglet et point du minuteur (`styles.css:7585-7592`, `7679`, `9887`).
+  /// Opening, closing, tab switch and timer point (`styles.css:7585-7592`, `7679`, `9887`).
   pub motion: crate::motion::AudioMotion,
 }
 
-/// Messages de la fenêtre audio.
+/// Messages of the audio window.
 #[derive(Debug, Clone)]
 pub enum AudioMessage {
   Open,
@@ -577,23 +577,23 @@ pub enum AudioMessage {
   PresetCancel,
   DeletePreset(String),
   ResetBands,
-  /// `#btn-reset-audio` : réglages, HQ, préréglage actif et normalisation remis aux défauts.
+  /// `#btn-reset-audio`: settings, HQ, active preset and normalization reset to defaults.
   ResetAll,
   TogglePersist(bool),
   ToggleSmooth(bool),
   Devices(Vec<DeviceInfo>),
   Device(Option<String>),
   Sleep(SleepChoice),
-  /// Échéance de la génération donnée.
+  /// Deadline of the given generation.
   SleepDue(u64),
-  /// Fin du fondu : pause puis gain rétabli.
+  /// End of the fade: pause, then gain restored.
   SleepFaded,
-  /// Rafraîchit le compte à rebours affiché.
+  /// Refreshes the displayed countdown.
   SleepTick,
 }
 
 impl App {
-  /// Préréglages par défaut puis préréglages de l'utilisateur.
+  /// Default presets, then user presets.
   #[must_use]
   pub fn all_presets(&self) -> Vec<Preset> {
     default_presets()
@@ -626,7 +626,7 @@ impl App {
     }
   }
 
-  /// `loadSoundSettings` : sans « Save sound settings », chaque lancement repart des défauts.
+  /// `loadSoundSettings`: without `Save sound settings`, each launch starts from the defaults.
   pub(crate) fn startup_sound(&mut self) -> Vec<Effect> {
     let sound = &mut self.settings.sound;
     if !sound.persist {
@@ -656,8 +656,8 @@ impl App {
     )
   }
 
-  /// Son à écrire sur disque : le son personnel pendant un jam (un effet reçu du jam n'est jamais enregistré),
-  /// le son courant sinon.
+  /// Sound to write to disk: the personal sound during a jam (an effect received from the jam is never saved),
+  /// the current sound otherwise.
   fn personal_sound(&mut self) -> Sound {
     let live = self.ui.audio.live;
     match self.jam.as_mut().and_then(|jam| jam.personal.as_mut()) {
@@ -676,8 +676,8 @@ impl App {
     vec![Effect::SaveSettings(Box::new(self.settings.clone()))]
   }
 
-  /// Amène le son courant à `target`, avec la transition de 400 ms si `smooth` et si le réglage la permet.
-  /// Rien n'est enregistré : le son d'un jam ne doit pas atteindre le disque.
+  /// Moves the current sound to `target`, with the 400 ms transition if `smooth` and if the setting allows it.
+  /// Nothing is saved: a jam's sound must not reach the disk.
   pub(crate) fn move_sound_to(&mut self, target: Sound, smooth: bool) -> Vec<Effect> {
     let audio = &mut self.ui.audio;
     if audio.live == target {
@@ -700,7 +700,7 @@ impl App {
     vec![Effect::AudioSound(Box::new(target.to_engine()))]
   }
 
-  /// Son courant sans transition en cours : la valeur d'arrivée si une transition tourne.
+  /// Current sound without a transition in progress: the target value if a transition is running.
   pub(crate) fn settled_sound(&mut self) -> Sound {
     if let Some(tween) = self.ui.audio.tween.take() {
       self.ui.audio.live = tween.to;
@@ -708,7 +708,7 @@ impl App {
     self.ui.audio.live
   }
 
-  /// Préréglage actif : celui du jam pendant un jam, celui des réglages sinon.
+  /// Active preset: the jam's during a jam, the settings' otherwise.
   #[must_use]
   pub fn active_preset(&self) -> &str {
     match self.jam.as_ref() {
@@ -729,7 +729,7 @@ impl App {
       return Vec::new();
     };
     if self.jam.is_some() {
-      // Le curseur personnel part de la valeur d'arrivée : jamais d'effet intermédiaire du jam.
+      // The personal slider starts from the target value: never an intermediate effect from the jam.
       self.settled_sound();
     }
     self.ui.audio.tween = None;
@@ -829,7 +829,7 @@ impl App {
         }
       }
       None => {
-        // Identifiant unique : `custom_` puis un compteur, comme le suffixe aléatoire de Riff.
+        // Unique id: `custom_` then a counter, like the random suffix of Riff.
         let id = format!(
           "custom_{:x}{:x}",
           riff_core::util::now_millis(),
@@ -875,7 +875,7 @@ impl App {
     effects
   }
 
-  /// Messages de la fenêtre audio.
+  /// Messages of the audio window.
   pub fn update_audio(&mut self, message: AudioMessage) -> Vec<Effect> {
     match message {
       AudioMessage::Open => {
@@ -888,7 +888,7 @@ impl App {
         effects
       }
       AudioMessage::Tab(tab) => {
-        // Cliquer l'onglet déjà actif ne change aucune classe : `audioPanelIn` ne rejoue pas.
+        // Clicking the already active tab changes no class: `audioPanelIn` does not replay.
         if self.overlay_motion.enabled && tab != self.ui.audio.tab {
           self.now = Instant::now();
           self
@@ -1001,7 +1001,7 @@ impl App {
 
   /// `setSleepTimer`.
   fn set_sleep(&mut self, choice: SleepChoice) -> Vec<Effect> {
-    // `.active` arrive sur `#sleep-timer-status` quand la minuterie passe de coupée à posée ; elle reste posée d'un choix à l'autre.
+    // `.active` lands on `#sleep-timer-status` when the timer goes from off to set; it stays set from one choice to the next.
     if self.overlay_motion.enabled
       && self.ui.audio.sleep == SleepTimer::Off
       && choice != SleepChoice::Off
@@ -1042,7 +1042,7 @@ impl App {
     }
   }
 
-  /// Échéance en minutes : `fadeOutAndPause`. Sans son à couper, on met en pause tout de suite.
+  /// Deadline in minutes: `fadeOutAndPause`. With no sound to cut, pause right away.
   fn sleep_due(&mut self, generation: u64) -> Vec<Effect> {
     let audio = &mut self.ui.audio;
     if generation != audio.sleep_generation || !matches!(audio.sleep, SleepTimer::Minutes { .. }) {
@@ -1063,18 +1063,18 @@ impl App {
     vec![Effect::AudioPause, self.state_effect(false)]
   }
 
-  /// Minuterie « fin de titre » armée.
+  /// End-of-track timer armed.
   pub(crate) fn sleep_at_end(&self) -> bool {
     self.ui.audio.sleep == SleepTimer::EndOfTrack
   }
 
-  /// Fin de titre atteinte avec la minuterie « fin de titre » : pause, minuterie levée.
+  /// End of track reached with the end-of-track timer: pause, timer cleared.
   pub(crate) fn sleep_stop(&mut self) -> Vec<Effect> {
     self.ui.audio.sleep = SleepTimer::Off;
     self.sleep_pause()
   }
 
-  /// Une animation de la fenêtre audio demande l'image suivante : carte, panneau, ou point du minuteur (infini tant qu'il est affiché).
+  /// An animation of the audio window requests the next frame: card, panel, or timer point (endless while it is shown).
   #[must_use]
   pub fn audio_animating(&self) -> bool {
     let audio = &self.ui.audio;
@@ -1085,7 +1085,7 @@ impl App {
         && audio.motion.dot_started())
   }
 
-  /// Le compte à rebours n'est affiché que dans l'onglet Sleep de la fenêtre audio.
+  /// The countdown is shown only in the Sleep tab of the audio window.
   #[must_use]
   pub fn sleep_countdown_visible(&self) -> bool {
     self.ui.modal == Some(crate::ui::Modal::Audio)
@@ -1133,7 +1133,7 @@ mod tests {
         Effect::AudioSound(settings) => Some(**settings),
         _ => None,
       })
-      .expect("réglages envoyés au moteur")
+      .expect("settings sent to the engine")
   }
 
   #[test]
@@ -1483,11 +1483,11 @@ mod tests {
   #[test]
   fn the_custom_presets_of_riff_are_imported() {
     let storage = storage(
-      r#"{ "devsize_custom_presets": "[{\"id\":\"custom_a\",\"name\":\"Ma basse\",\"settings\":{\"speed\":1.1,\"speedPitch\":0.9,\"pitch\":2,\"reverb\":12,\"distortion\":3,\"volume\":1.5,\"echo\":4,\"eq\":{\"low\":5,\"mid\":-1,\"high\":2},\"eqBands\":[1,2,3,4,5,6,7,8,9,10]}},{\"id\":\"old\",\"values\":{\"pitchSemitones\":-3,\"gain\":0.5,\"eqBands\":[1,2]}},{\"name\":\"sans id\"}]" }"#,
+      r#"{ "devsize_custom_presets": "[{\"id\":\"custom_a\",\"name\":\"My bass\",\"settings\":{\"speed\":1.1,\"speedPitch\":0.9,\"pitch\":2,\"reverb\":12,\"distortion\":3,\"volume\":1.5,\"echo\":4,\"eq\":{\"low\":5,\"mid\":-1,\"high\":2},\"eqBands\":[1,2,3,4,5,6,7,8,9,10]}},{\"id\":\"old\",\"values\":{\"pitchSemitones\":-3,\"gain\":0.5,\"eqBands\":[1,2]}},{\"name\":\"no id\"}]" }"#,
     );
     let presets = SoundPrefs::imported_from(&storage).custom_presets;
     assert_eq!(presets.len(), 2);
-    assert_eq!(presets[0].name, "Ma basse");
+    assert_eq!(presets[0].name, "My bass");
     let sound = presets[0].settings;
     assert_close(sound.speed, 1.1);
     assert_close(sound.speed_pitch, 0.9);
@@ -1505,7 +1505,7 @@ mod tests {
     assert_close(presets[1].settings.volume, 0.5);
     assert_eq!(
       presets[1].settings.eq_bands, [0.0; 10],
-      "eqBands de 2 valeurs ignoré, comme normalizePreset"
+      "eqBands with 2 values ignored, as in normalizePreset"
     );
   }
 
@@ -1644,7 +1644,7 @@ mod tests {
   fn fifteen_minutes_arms_one_deadline_and_a_toast() {
     let mut app = app();
     let effects = send(&mut app, AudioMessage::Sleep(SleepChoice::Minutes(15)));
-    let (generation, delay) = alarm_of(&effects).expect("échéance");
+    let (generation, delay) = alarm_of(&effects).expect("deadline");
     assert_eq!(delay, Duration::from_secs(900));
     assert_eq!(generation, app.ui.audio.sleep_generation);
     assert_eq!(toast_text(&effects), Some("Sleep timer: 15 min"));
@@ -1702,10 +1702,7 @@ mod tests {
       vec![Effect::AudioFadeOut(4.0), Effect::SleepFadeWait(SLEEP_FADE)]
     );
     assert_eq!(app.ui.audio.sleep, SleepTimer::Off);
-    assert!(
-      app.playback.is_playing,
-      "pas de pause avant la fin du fondu"
-    );
+    assert!(app.playback.is_playing, "no pause before the fade ends");
     let faded = send(&mut app, AudioMessage::SleepFaded);
     assert_eq!(faded.first(), Some(&Effect::AudioPause));
     assert_eq!(faded.last(), Some(&Effect::AudioFadeIn(SLEEP_RESTORE)));
@@ -1747,14 +1744,14 @@ mod tests {
   #[test]
   fn only_a_running_countdown_on_the_open_sleep_tab_needs_a_tick() {
     let mut app = app();
-    assert!(!app.sleep_countdown_visible(), "minuterie coupée");
+    assert!(!app.sleep_countdown_visible(), "sleep timer off");
     send(&mut app, AudioMessage::Open);
     send(&mut app, AudioMessage::Tab(AudioTab::Sleep));
-    assert!(!app.sleep_countdown_visible(), "minuterie coupée");
+    assert!(!app.sleep_countdown_visible(), "sleep timer off");
     send(&mut app, AudioMessage::Sleep(SleepChoice::EndOfTrack));
     assert!(
       !app.sleep_countdown_visible(),
-      "fin de titre : rien à compter"
+      "end of track: nothing to count"
     );
     send(&mut app, AudioMessage::Sleep(SleepChoice::Minutes(15)));
     assert!(app.sleep_countdown_visible());
@@ -1762,7 +1759,7 @@ mod tests {
     assert!(!app.sleep_countdown_visible(), "autre onglet");
     send(&mut app, AudioMessage::Tab(AudioTab::Sleep));
     app.update(Message::Escape);
-    assert!(!app.sleep_countdown_visible(), "fenêtre fermée");
+    assert!(!app.sleep_countdown_visible(), "window closed");
     send(&mut app, AudioMessage::Sleep(SleepChoice::Off));
     assert!(!app.sleep_countdown_visible());
   }

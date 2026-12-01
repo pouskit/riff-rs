@@ -1,4 +1,4 @@
-//! Table des chemins vers les opérations du core, sans serveur HTTP.
+//! Path table to core operations, without an HTTP server.
 
 use crate::core::Core;
 use crate::reply::{CoreResult, Method, Params, text_response};
@@ -9,7 +9,7 @@ use crate::services::{
 use crate::{covers, discovery, events, library};
 use std::sync::Arc;
 
-/// Routes réservées à une méthode : avec une autre, la réponse est un 404.
+/// Routes reserved to one method: with another, the response is a 404.
 const GET_ONLY: [&str; 1] = ["/api/audio-output-info"];
 const POST_ONLY: [&str; 11] = [
   "/api/state",
@@ -25,7 +25,7 @@ const POST_ONLY: [&str; 11] = [
   "/api/save-custom-lyrics",
 ];
 
-/// Appelle l'opération du chemin donné. `None` si le chemin n'existe pas.
+/// Calls the operation for the given path. `None` if the path does not exist.
 pub async fn call(
   core: &Arc<Core>,
   method: Method,

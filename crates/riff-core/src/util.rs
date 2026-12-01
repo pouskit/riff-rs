@@ -191,7 +191,7 @@ pub async fn http_get_json(client: &Http, url: &str, timeout_ms: u64, ua: &str) 
   http_get_json_reached(client, url, timeout_ms, ua).await.0
 }
 
-// Comme `http_get_json`, avec en plus « une réponse HTTP est arrivée » (faux = échec de transport).
+// Like `http_get_json`, plus "an HTTP response arrived" (false = transport failure).
 pub async fn http_get_json_reached(
   client: &Http,
   url: &str,
@@ -270,8 +270,8 @@ pub fn get_track_normalized_key(artist: &str, title: &str) -> String {
   format!("{clean_a}::{clean_t}")
 }
 
-/// Titre réduit à l'œuvre : sans partie entre parenthèses ou crochets ni suffixe « - … » (live, extended, remaster,
-/// karaoké). Deux versions d'un même titre ont la même base. Un titre qui commence par une parenthèse garde tout.
+/// Title reduced to the work: without a parenthesized or bracketed part or a " - …" suffix (live, extended, remaster,
+/// karaoke). Two versions of the same title have the same base. A title that starts with a parenthesis keeps everything.
 pub fn base_title(title: &str) -> String {
   let lower = title.to_lowercase();
   let head = lower

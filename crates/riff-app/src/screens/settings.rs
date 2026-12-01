@@ -1,5 +1,5 @@
-//! Réglages `#view-settings` de Riff 44.1.1 : fenêtre modale par-dessus la page ouverte (`styles.css:7356-7480`),
-//! navigation des catégories à gauche, panneau `.settings-pane` qui défile à droite. Voir [`tokens::settings`].
+//! Settings `#view-settings` of Riff 44.1.1: modal window over the open page (`styles.css:7356-7480`),
+//! category navigation on the left, `.settings-pane` panel that scrolls on the right. See [`tokens::settings`].
 
 use super::chrome::tip;
 use super::common::{chip, setting_fill, setting_hover};
@@ -36,7 +36,7 @@ const ACCENT_ID: &str = "settings-accent";
 pub(super) const NICKNAME_ID: &str = "settings-nickname";
 const JAM_RELAY_ID: &str = "settings-jam-relay";
 const JAM_RENDEZVOUS_ID: &str = "settings-jam-rendezvous";
-/// Version affichée par `.settings-version-tag`.
+/// Version shown by `.settings-version-tag`.
 pub(super) const VERSION_TAG: &str = "v44.1.1";
 
 pub(super) fn send(message: SettingsMessage) -> Message {
@@ -51,17 +51,17 @@ fn rgb(color: Rgb) -> Color {
   Color::from_rgb8(color.red, color.green, color.blue)
 }
 
-/// Rôles de couleur de la fenêtre, lus dans le thème actif.
+/// Window color roles, read from the active theme.
 #[derive(Clone, Copy)]
 pub(super) struct Palette {
   pub(super) roles: Roles,
-  /// `surface-container-low` : fond de la fenêtre.
+  /// `surface-container-low`: window background.
   pub(super) low: Color,
-  /// `surface-container-lowest` : fond de la navigation.
+  /// `surface-container-lowest`: navigation background.
   pub(super) lowest: Color,
   pub(super) secondary_container: Color,
   pub(super) on_secondary_container: Color,
-  /// Pastilles de `.palette-preview-dots` : `secondary`, `tertiary`, `surface` et la bordure `outline-variant`.
+  /// `.palette-preview-dots` dots: `secondary`, `tertiary`, `surface` and the `outline-variant` border.
   pub(super) secondary: Color,
   pub(super) tertiary: Color,
   pub(super) surface: Color,
@@ -69,7 +69,7 @@ pub(super) struct Palette {
 }
 
 impl Palette {
-  /// `.setting-item.is-disabled { opacity: 0.45 }` (`styles.css:3502`) : chaque couleur posée à `alpha` sur le fond du panneau.
+  /// `.setting-item.is-disabled { opacity: 0.45 }` (`styles.css:3502`): each color placed at `alpha` over the panel background.
   fn faded(self, alpha: f32) -> Self {
     let fade = |color: Color| home::blend(color, self.low, alpha);
     let r = self.roles;
@@ -126,7 +126,7 @@ fn label_text<'a>(p: Palette, label: String) -> Element<'a, Message> {
     .into()
 }
 
-/// Description d'une rangée : avec la classe `.setting-hint` (opacité 0,78, interligne 1,35) ou en style en ligne (couleur pleine).
+/// Description of a row: with the `.setting-hint` class (opacity 0.78, line height 1.35) or inline style (full color).
 fn hint_text<'a>(p: Palette, hint: String, classed: bool) -> Element<'a, Message> {
   let caption = text(hint).size(metrics::HINT_TEXT);
   if classed {
@@ -141,7 +141,7 @@ fn hint_text<'a>(p: Palette, hint: String, classed: bool) -> Element<'a, Message
   }
 }
 
-/// Nom et description d'une rangée.
+/// Name and description of a row.
 fn label_column<'a>(app: &App, p: Palette, entry: &Entry) -> Column<'a, Message> {
   let mut label = column![label_text(p, app.i18n.t(entry.label))]
     .spacing(tokens::css(2.0))
@@ -171,7 +171,7 @@ pub(super) fn switch<'a>(p: Palette, on: bool, message: Message) -> Element<'a, 
   )
 }
 
-/// L'interrupteur à partir de ses couleurs `[primary, on-primary, outline, surface-container-highest]` : la fenêtre Audio a ses propres rôles.
+/// The switch from its colors `[primary, on-primary, outline, surface-container-highest]`: the Audio window has its own roles.
 pub(super) fn switch_colors<'a>(
   [primary, on_primary, outline, highest]: [Color; 4],
   on: bool,
@@ -219,7 +219,7 @@ pub(super) fn switch_colors<'a>(
     .into()
 }
 
-/// `.sl` : rail de 16 px (plein à gauche du pouce, 16 % de `on-surface` à droite), pouce de 6 px.
+/// `.sl`: 16 px rail (full on the left of the thumb, 16 % of `on-surface` on the right), 6 px thumb.
 fn m3_slider<'a>(
   p: Palette,
   range: (i32, i32),
@@ -257,7 +257,7 @@ fn m3_slider<'a>(
     .into()
 }
 
-/// `.slider-ticks` : repères à chaque pas, majeurs là où un libellé est posé, libellés dessous.
+/// `.slider-ticks`: marks at each step, major where a label is placed, labels below.
 fn ticks<'a>(
   p: Palette,
   range: (i32, i32),
@@ -297,7 +297,7 @@ fn ticks<'a>(
         .padding(Padding::ZERO.left(at(value) - metrics::TICK_WIDTH / 2.0)),
       );
     }
-    // `.slider-ticks i.major:first-child span` et `:last-child` : collés aux bords ; les autres, centrés sur leur repère.
+    // `.slider-ticks i.major:first-child span` and `:last-child`: stuck to the edges; the others, centered on their mark.
     for (value, content) in &labels {
       let wide = 160.0;
       let caption = text(content.clone())
@@ -321,7 +321,7 @@ fn ticks<'a>(
   .into()
 }
 
-/// `.setting-hints` des curseurs de `index.html` : libellé de la rangée, attribut `value` (la valeur par défaut) et les trois textes.
+/// `.setting-hints` of the sliders in `index.html`: row label, `value` attribute (the default value) and the three texts.
 const SLIDER_HINTS: &[(&str, i32, [&str; 3])] = &[
   ("UI scale", 105, ["Compact", "Default", "Large"]),
   ("Intensity", 0, ["Gray", "Soft", "Vivid"]),
@@ -353,8 +353,8 @@ fn slider_hints(label: &str) -> Option<(i32, [&'static str; 3])> {
     .map(|(_, default, texts)| (*default, *texts))
 }
 
-/// Libellés posés sur les repères (`addSliderTicks`, `app.js:18108-18126`) : minimum, valeur par défaut, maximum ;
-/// un libellé posé sur une valeur déjà prise la remplace.
+/// Labels placed on the marks (`addSliderTicks`, `app.js:18108-18126`): minimum, default value, maximum;
+/// a label placed on a value already taken replaces it.
 fn tick_labels(range: (i32, i32), default: i32, texts: [&str; 3]) -> Vec<(i32, &str)> {
   let mut labels: Vec<(i32, &str)> = Vec::new();
   for (value, text) in [
@@ -370,7 +370,7 @@ fn tick_labels(range: (i32, i32), default: i32, texts: [&str; 3]) -> Vec<(i32, &
   labels
 }
 
-/// Au-delà de 20 pas, Riff garde le `.setting-hints` d'origine : les trois textes, sans repères (`app.js:18135-18138`).
+/// Beyond 20 steps, Riff keeps the original `.setting-hints`: the three texts, without marks (`app.js:18135-18138`).
 fn has_ticks(range: (i32, i32), step: i32) -> bool {
   (range.1 - range.0) / step.max(1) <= 20
 }
@@ -393,7 +393,7 @@ fn plain_hints<'a>(p: Palette, texts: [String; 3]) -> Element<'a, Message> {
   .into()
 }
 
-/// Valeur affichée à droite du nom d'un curseur d'`IntKey`.
+/// Value shown on the right of the name of an `IntKey` slider.
 fn int_text(key: IntKey, value: i32) -> String {
   match key {
     IntKey::UiScale | IntKey::Brightness | IntKey::Intensity => format!("{value}%"),
@@ -410,7 +410,7 @@ fn int_step(key: IntKey) -> i32 {
   }
 }
 
-/// `.setting-item-top` d'un curseur : nom et description à gauche, valeur à droite.
+/// `.setting-item-top` of a slider: name and description on the left, value on the right.
 fn slider_head<'a>(
   app: &App,
   p: Palette,
@@ -434,7 +434,7 @@ fn slider_head<'a>(
     .into()
 }
 
-/// Nom, valeur, curseur et repères d'une rangée à curseur.
+/// Name, value, slider and marks of a slider row.
 fn slider_body<'a>(
   app: &App,
   p: Palette,
@@ -476,7 +476,7 @@ fn switch_body<'a>(
     .into()
 }
 
-/// Une option d'une liste déroulante : la valeur enregistrée et le libellé affiché.
+/// An option of a drop-down list: the saved value and the displayed label.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct Option_ {
   pub(super) value: String,
@@ -533,7 +533,7 @@ pub(super) fn dropdown<'a>(
     selected_background: Background::Color(with_alpha(p.roles.on_surface, 0.12)),
     shadow: iced::Shadow::default(),
   });
-  // `.m3-dropdown-arrow` : le chevron fin de Riff est un SVG, posé par-dessus la liste (les clics la traversent).
+  // `.m3-dropdown-arrow`: Riff's thin chevron is an SVG, placed over the list (clicks go through it).
   let arrow = container(
     container(icons::glyph_px(icons::SET_ARROW, 18.0))
       .style(move |_: &Theme| container::Style::default().color(p.roles.variant)),
@@ -546,7 +546,7 @@ pub(super) fn dropdown<'a>(
   stack![list, arrow].width(Fill).into()
 }
 
-/// `.theme-mode-toggle` : boutons à plat, le choix actif sur `secondary-container`, graisse 700.
+/// `.theme-mode-toggle`: flat buttons, the active choice on `secondary-container`, weight 700.
 fn segmented<'a>(
   p: Palette,
   options: Vec<Option_>,
@@ -631,7 +631,7 @@ const ACCENT_SWATCHES: [&str; 7] = [
   "#B69DF8", "#7AA7FF", "#56C5C5", "#6DD58C", "#F5B83D", "#F28B82", "#F48FB1",
 ];
 
-/// Une pastille de 36 px ; la couleur choisie porte un anneau de 3 px à 3 px (`.theme-swatch.active`).
+/// A 36 px swatch; the chosen color carries a 3 px ring at 3 px (`.theme-swatch.active`).
 fn swatch_cell<'a>(
   p: Palette,
   fill: Color,
@@ -664,7 +664,7 @@ fn swatch_cell<'a>(
   widget.into()
 }
 
-/// `.theme-palette-picker` : sept pastilles et le bouton « + ». Le champ hexadécimal, absent de Riff, s'ouvre sous la rangée avec « + ».
+/// `.theme-palette-picker`: seven swatches and the "+" button. The hex field, absent from Riff, opens under the row with "+".
 fn accent_control(app: &App) -> Element<'_, Message> {
   let p = Palette::of(app);
   let current = app.settings.theme_accent.to_uppercase();
@@ -686,7 +686,7 @@ fn accent_control(app: &App) -> Element<'_, Message> {
     Some(icons::glyph_px(icons::ADD, 14.0)),
     send(SettingsMessage::AccentToggle),
   );
-  // Les anneaux débordent des pastilles : la rangée se resserre de leur marge pour garder le pas de 36 + 10 px de Riff.
+  // The rings overflow the swatches: the row tightens by their margin to keep Riff's 36 + 10 px step.
   let picker = Row::with_children(cells.chain([plus]))
     .spacing(metrics::SWATCH_GAP - 2.0 * margin)
     .align_y(Vertical::Center);
@@ -758,7 +758,7 @@ fn hue_color(degrees: f32) -> Color {
   Color::from_rgb(channel(0.0), channel(8.0), channel(4.0))
 }
 
-/// `.sl.hue-seg` : douze segments en dégradé, une trouée de chaque côté du pouce, qui reste un trait de 6 px.
+/// `.sl.hue-seg`: twelve gradient segments, a gap on each side of the thumb, which stays a 6 px line.
 fn hue_slider<'a>(p: Palette, value: i32) -> Element<'a, Message> {
   let (low, high) = IntKey::Hue.range();
   let share = (value - low) as f32 / (high - low) as f32;
@@ -836,7 +836,7 @@ fn hue_slider<'a>(p: Palette, value: i32) -> Element<'a, Message> {
   .into()
 }
 
-/// `.btn-pill-primary` (plein : `primary` si « Highlight buttons » est actif, sinon `surface-container-high`) et `.btn-outline-pill`.
+/// `.btn-pill-primary` (solid: `primary` if "Highlight buttons" is active, otherwise `surface-container-high`) and `.btn-outline-pill`.
 fn big_pill<'a>(
   app: &App,
   p: Palette,
@@ -910,7 +910,7 @@ fn blocked_panel(app: &App) -> Element<'_, Message> {
     .iter()
     .enumerate()
     .map(|(index, name)| {
-      // Une entrée retirée décale le rang des suivantes : le sel suit l'entrée, pas sa place.
+      // A removed entry shifts the rank of the following ones: the salt follows the entry, not its place.
       crate::motion::keyed(("blocked-artist", name), || {
         row![
           text(name.clone()).size(13).width(Fill),
@@ -1027,8 +1027,8 @@ fn themes_panel(app: &App) -> Element<'_, Message> {
   .into()
 }
 
-/// `.setting-item-top` d'un réglage de média : le nom à gauche, « Choose file » et le bouton pour revenir à l'image du titre ou au fond uni à droite.
-/// Riff n'affiche pas le fichier choisi : riff-rs le garde sous le nom, seulement quand un fichier est posé.
+/// `.setting-item-top` of a media setting: the name on the left, "Choose file" and the button to go back to the track image or the flat background on the right.
+/// Riff does not display the chosen file: riff-rs keeps it under the name, only when a file is set.
 fn media_row<'a>(
   app: &App,
   p: Palette,
@@ -1040,7 +1040,7 @@ fn media_row<'a>(
       app.settings.visual.banner_media.as_str(),
       "Reset to track art",
     ),
-    // Les cibles du titre n'ont pas de panneau de réglages : elles vivent dans la fenêtre du titre.
+    // Track targets have no settings panel: they live in the track window.
     _ => (app.settings.visual.bg_url.as_str(), "Remove"),
   };
   let mut name = column![label_text(p, app.i18n.t(entry.label))]
@@ -1074,9 +1074,9 @@ fn media_row<'a>(
   .into()
 }
 
-/// `#mesh-preview-box` (280 x 160, bordure de 1 px, coins de 12 px, `overflow: hidden`) et son `.mesh-preview-bg` : même dégradé,
-/// même flou et même `meshFloat` que le fond, avec `inset: -20px` (`styles.css:6878-6895`). Riff ne remplit l'aperçu que si le
-/// maillage a déjà été activé (`previewBg.style.background`, `app.js:1721`, `16208`) ; sinon la boîte garde le fond du thème.
+/// `#mesh-preview-box` (280 x 160, 1 px border, 12 px corners, `overflow: hidden`) and its `.mesh-preview-bg`: same gradient,
+/// same blur and same `meshFloat` as the background, with `inset: -20px` (`styles.css:6878-6895`). Riff only fills the preview if the
+/// mesh was already enabled (`previewBg.style.background`, `app.js:1721`, `16208`); otherwise the box keeps the theme background.
 fn mesh_preview(app: &App) -> Element<'_, Message> {
   use tokens::mesh as geometry;
   let p = Palette::of(app);
@@ -1464,7 +1464,7 @@ fn wallpaper_sync_panel<'a>(app: &'a App, p: Palette) -> Element<'a, Message> {
   Column::with_children(items).spacing(8).width(Fill).into()
 }
 
-/// `#mesh-customizer-modal` : les deux points glissés dans l'aperçu de Riff deviennent quatre curseurs.
+/// `#mesh-customizer-modal`: the two points dragged in Riff's preview become four sliders.
 fn mesh_panel(app: &App) -> Element<'_, Message> {
   const SLIDERS: [(&str, VisualInt); 5] = [
     ("Animation speed", VisualInt::MeshSpeed),
@@ -1498,15 +1498,15 @@ fn panel<'a>(app: &'a App, panel: Panel) -> Element<'a, Message> {
     Panel::SidebarOrder | Panel::HomeOrder => customizer_panel(app),
     Panel::Blocked => blocked_panel(app),
     Panel::NativeThemes => themes_panel(app),
-    // Rendus par `media_row` : la rangée entière change de forme.
+    // Rendered by `media_row`: the whole row changes shape.
     Panel::BannerMedia | Panel::BackgroundMedia => space().into(),
     Panel::Mesh => mesh_panel(app),
     Panel::Plugins => super::plugins::panel(app),
     Panel::Version => super::system::version_panel(app),
     Panel::Tools => super::manage::tools_panel(app),
     Panel::Imports => super::manage::imports_panel(app),
-    // Ces quatre comptes ont des boutons de même libellé (« Log out », « Log in », « Import library ») dont la présence dépend de la
-    // connexion : sans sel, la connexion d'un compte décale le rang des suivants et le survol saute sur un autre bouton.
+    // These four accounts have buttons with the same label ("Log out", "Log in", "Import library") whose presence depends on the
+    // login: without salt, logging into an account shifts the rank of the following ones and the hover jumps to another button.
     Panel::Spotify => crate::motion::keyed("spotify", || super::manage::spotify_panel(app)),
     Panel::Lastfm => crate::motion::keyed("lastfm", || super::manage::lastfm_panel(app)),
     Panel::Google => crate::motion::keyed("google", || super::manage::google_panel(app)),
@@ -1532,7 +1532,7 @@ fn panel<'a>(app: &'a App, panel: Panel) -> Element<'a, Message> {
   }
 }
 
-/// Contrôle posé sous le nom : ceux qui ne tiennent pas à droite du nom.
+/// Control placed under the name: those that do not fit on the right of the name.
 fn wide_control<'a>(app: &'a App, control: Control) -> Element<'a, Message> {
   match control {
     Control::Accent => accent_control(app),
@@ -1542,8 +1542,8 @@ fn wide_control<'a>(app: &'a App, control: Control) -> Element<'a, Message> {
   }
 }
 
-/// `.setting-item` dont la description porte la classe `.setting-hint` (ou qui contient un `input[type=text]`) :
-/// `padding: 14px 18px` au lieu de `10px 16px` (`styles.css:3482-3492`, `index.html` pour chaque rangée).
+/// `.setting-item` whose description carries the `.setting-hint` class (or that contains an `input[type=text]`):
+/// `padding: 14px 18px` instead of `10px 16px` (`styles.css:3482-3492`, `index.html` for each row).
 fn has_hint_class(label: &str) -> bool {
   matches!(
     label,
@@ -1600,7 +1600,7 @@ fn entry_body<'a>(app: &'a App, p: Palette, entry: &'static Entry) -> Element<'a
         move |next| send(SettingsMessage::SetInt(key, next)),
       )
     }
-    // Riff : « Configure » ouvre la fenêtre du maillage ; riff-rs déplie le panneau sous le curseur.
+    // Riff: "Configure" opens the mesh window; riff-rs unfolds the panel under the slider.
     Control::VisualSlider(VisualInt::MeshBrightness) => {
       let key = VisualInt::MeshBrightness;
       let value = app.visual_int(key);
@@ -1699,7 +1699,7 @@ fn entry_body<'a>(app: &'a App, p: Palette, entry: &'static Entry) -> Element<'a
         })
         .collect();
       let select = move |value| visual(VisualMessage::Choice(key, value));
-      // Seul `.theme-mode-selector` (« Playbar visualizer position ») est en boutons à droite du nom ; les autres choix sont des listes.
+      // Only `.theme-mode-selector` ("Playbar visualizer position") is buttons on the right of the name; the other choices are lists.
       if key == VisualChoice::BarVizPos {
         row![
           label_column(app, p, entry),
@@ -1728,7 +1728,7 @@ fn entry_body<'a>(app: &'a App, p: Palette, entry: &'static Entry) -> Element<'a
         MediaTarget::Background
       },
     ),
-    // `.setting-item-top` en colonne : le gap de 14 px de `.setting-item-top` l'emporte sur le `gap: 4px` en ligne.
+    // `.setting-item-top` in a column: the 14 px gap of `.setting-item-top` wins over the inline `gap: 4px`.
     Control::Panel(Panel::Blocked) => column![
       label_text(p, app.i18n.t(entry.label)),
       hint_text(p, app.i18n.t(entry.hint), false),
@@ -1770,7 +1770,7 @@ fn entry_body<'a>(app: &'a App, p: Palette, entry: &'static Entry) -> Element<'a
   }
 }
 
-/// `.m3-group > *` : coins de 28 px aux extrémités du groupe, de 6 px entre deux rangées (`styles.css:7481-7484`).
+/// `.m3-group > *`: 28 px corners at the ends of the group, 6 px between two rows (`styles.css:7481-7484`).
 pub(super) fn row_radius(index: usize, count: usize) -> border::Radius {
   let top = if index == 0 {
     metrics::GROUP_OUTER
@@ -1790,7 +1790,7 @@ pub(super) fn row_radius(index: usize, count: usize) -> border::Radius {
   }
 }
 
-/// `.setting-item.is-disabled` : « Intensity » et « Brightness » en mode de thème automatique (`app.js:1819-1827`).
+/// `.setting-item.is-disabled`: "Intensity" and "Brightness" in automatic theme mode (`app.js:1819-1827`).
 fn is_disabled(label: &str, theme_mode: &str) -> bool {
   (theme_mode == "auto" && matches!(label, "Intensity" | "Brightness"))
     || (!cfg!(windows) && label == "Sync Windows wallpaper")
@@ -1805,21 +1805,21 @@ fn entry_view<'a>(
 ) -> Element<'a, Message> {
   let radius = row_radius(index, count);
   let disabled = is_disabled(entry.label, app.text_pref(TextKey::ThemeMode));
-  // `.setting-item:hover { --hl: 4% }` (`styles.css:7520`) : calque `on-surface` sur le fond de la rangée ; `.is-disabled` : `pointer-events: none`.
+  // `.setting-item:hover { --hl: 4% }` (`styles.css:7520`): `on-surface` layer on the row background; `.is-disabled`: `pointer-events: none`.
   let key = ControlKey::new(("setting-item", entry.label));
   let background = if disabled {
     p.faded(metrics::DISABLED_OPACITY).roles.container
   } else {
     setting_fill(p.roles.on_surface, p.roles.container, key)
   };
-  // Stockage, Avancé, À propos et Compte : rangées propres, voir `settings_system.rs`.
+  // Storage, Advanced, About and Account: their own rows, see `settings_system.rs`.
   let (body, padding) = super::settings_system::body(app, p, entry).unwrap_or_else(|| {
     let padding = if has_hint_class(entry.label) {
       Padding::from([metrics::ROW_HINT_PADDING_Y, metrics::ROW_HINT_PADDING_X])
     } else {
       Padding::from([metrics::ROW_PADDING_Y, metrics::ROW_PADDING_X])
     };
-    // `pointer-events: none` : un calque opaque pose sur la rangée avale les clics.
+    // `pointer-events: none`: an opaque layer placed on the row swallows the clicks.
     let body: Element<'a, Message> = if disabled {
       let faded = p.faded(metrics::DISABLED_OPACITY);
       let guard = opaque(container(space()).width(Fill).height(Fill));
@@ -1858,7 +1858,7 @@ fn category_icon(category: Category) -> &'static str {
   }
 }
 
-/// `.settings-nav-btn` : pastille de 48 px ; la catégorie ouverte prend `primary`.
+/// `.settings-nav-btn`: 48 px pill; the open category takes `primary`.
 fn nav_button<'a>(
   app: &App,
   p: Palette,
@@ -1957,25 +1957,25 @@ fn search_box<'a>(app: &App, p: Palette) -> Element<'a, Message> {
     .into()
 }
 
-/// Catégories de la navigation : le compte a son propre bouton en bas (`#settings-nav-account`).
+/// Navigation categories: the account has its own button at the bottom (`#settings-nav-account`).
 fn nav_categories() -> impl Iterator<Item = Category> {
   Category::ALL
     .into_iter()
     .filter(|category| *category != Category::Account)
 }
 
-/// `.settings-nav { min-height: calc(100vh - 210px) }` (`styles.css:11756`) : plus haute que la fenêtre, la navigation défile
-/// (barre masquée, `styles.css:7260`) et le bouton du compte reste sous le bord.
+/// `.settings-nav { min-height: calc(100vh - 210px) }` (`styles.css:11756`): taller than the window, the navigation scrolls
+/// (bar hidden, `styles.css:7260`) and the account button stays under the edge.
 const NAV_MIN_HEIGHT: f32 = tokens::css(870.0);
 
-/// `#view-settings .settings-nav` : fond `surface-container-lowest`, coins gauches de la fenêtre.
+/// `#view-settings .settings-nav`: `surface-container-lowest` background, left corners of the window.
 fn navigation(app: &App, p: Palette, current: Category) -> Element<'_, Message> {
   let searching = !app.ui.prefs.query.trim().is_empty();
   let entries = nav_categories()
     .map(|category| nav_button(app, p, category, !searching && category == current));
   let account =
     super::settings_system::account_nav_button(app, p, !searching && current == Category::Account);
-  // Intercalaire `flex: 1 1 auto; min-height: 12px` : le bouton du compte se pose au bas de la navigation.
+  // Spacer `flex: 1 1 auto; min-height: 12px`: the account button sits at the bottom of the navigation.
   let list = column![
     Column::with_children(entries).spacing(metrics::NAV_GAP),
     space().height(Fill),
@@ -2004,7 +2004,7 @@ fn navigation(app: &App, p: Palette, current: Category) -> Element<'_, Message> 
     .into()
 }
 
-/// `.settings-credits` : crédit et pastille de version, à 50 % d'opacité (`styles.css:3841-3885`).
+/// `.settings-credits`: credit and version pill, at 50 % opacity (`styles.css:3841-3885`).
 fn credits<'a>(p: Palette) -> Element<'a, Message> {
   let faded = with_alpha(p.roles.outline, 0.5);
   let tag = container(
@@ -2039,7 +2039,7 @@ fn credits<'a>(p: Palette) -> Element<'a, Message> {
   .into()
 }
 
-/// `.settings-pane` : groupe de rangées qui défile, sans barre visible.
+/// `.settings-pane`: group of rows that scrolls, with no visible bar.
 fn pane(app: &App, p: Palette, current: Category) -> Element<'_, Message> {
   let query = &app.ui.prefs.query;
   let searching = !query.trim().is_empty();
@@ -2088,7 +2088,7 @@ fn pane(app: &App, p: Palette, current: Category) -> Element<'_, Message> {
   let tail = (!searching)
     .then(|| super::settings_system::tail(app, p, current))
     .flatten();
-  // `.settings-section` : `gap: 12px` entre l'en-tête et le groupe.
+  // `.settings-section`: `gap: 12px` between the header and the group.
   let mut section = Column::new().spacing(tokens::css(12.0));
   if let Some(head) = head {
     section = section.push(head);
@@ -2099,7 +2099,7 @@ fn pane(app: &App, p: Palette, current: Category) -> Element<'_, Message> {
   if let Some(tail) = tail {
     section = section.push(tail);
   }
-  // `settingsIn` : opacité et `translateY(6px)` de la section qui vient d'apparaître (`styles.css:7349-7351`), voile de la carte dessous.
+  // `settingsIn`: opacity and `translateY(6px)` of the section that just appeared (`styles.css:7349-7351`), card veil under it.
   let section = view_transition(section, app.entry_motion.section_pose(app.now), Some(p.low))
     .pop(0.0)
     .spill(metrics::SECTION_OFFSET);
@@ -2118,7 +2118,7 @@ fn pane(app: &App, p: Palette, current: Category) -> Element<'_, Message> {
   .into()
 }
 
-/// `.settings-modal-close-btn` : cercle de 36 px bordé, « ESC » dessous.
+/// `.settings-modal-close-btn`: bordered 36 px circle, "ESC" below.
 fn close_button<'a>(p: Palette) -> Element<'a, Message> {
   let circle = container(icons::glyph_px(icons::SET_CLOSE, 18.0))
     .center(metrics::CLOSE_CIRCLE)
@@ -2148,9 +2148,9 @@ fn close_button<'a>(p: Palette) -> Element<'a, Message> {
     .into()
 }
 
-/// Fenêtre des réglages et son voile, par-dessus la page qui était ouverte. Ouverture et fermeture : `app.overlay_motion`
-/// (`#view-settings` en `opacity`, `.settings-view` en `opacity` et `transform`, `styles.css:7377-7405`). Le fondu de la carte est un
-/// voile de la couleur de la page sous le voile noir, exact sur un fond uni (pas d'opacité de groupe dans iced).
+/// Settings window and its veil, over the page that was open. Opening and closing: `app.overlay_motion`
+/// (`#view-settings` in `opacity`, `.settings-view` in `opacity` and `transform`, `styles.css:7377-7405`). The card fade is a
+/// veil of the page color under the black veil, exact on a solid background (no group opacity in iced).
 #[must_use]
 pub fn modal(app: &App) -> Element<'_, Message> {
   let pose = app.overlay_motion.settings_pose(app.now);
@@ -2191,7 +2191,7 @@ pub fn modal(app: &App) -> Element<'_, Message> {
       }),
   )
   .on_press(Message::Back);
-  // Sous la carte : la page assombrie par le voile à son opacité du moment.
+  // Under the card: the page darkened by the veil at its opacity at the moment.
   let veil = (!app.settings.visual.has_background()).then(|| {
     let dark = 1.0 - scrim_alpha;
     Color::from_rgb(
@@ -2205,14 +2205,14 @@ pub fn modal(app: &App) -> Element<'_, Message> {
     .width(Fill)
     .height(Fill);
   if app.overlay_motion.settings_leaving(app.now) {
-    // `pointer-events: none` tant que la fenêtre se ferme.
+    // `pointer-events: none` while the window is closing.
     inert(layers).into()
   } else {
     opaque(layers)
   }
 }
 
-/// Page visible derrière la fenêtre : celle d'où l'on vient, `Accueil` à défaut.
+/// Page visible behind the window: the one we came from, `Home` otherwise.
 #[must_use]
 pub fn view(app: &App) -> Element<'_, Message> {
   use super::Screen;
@@ -2223,7 +2223,7 @@ pub fn view(app: &App) -> Element<'_, Message> {
   behind.view(app)
 }
 
-/// Curseur de la fenêtre du maillage, avec sa valeur à droite.
+/// Slider of the mesh window, with its value on the right.
 fn visual_slider<'a>(app: &App, key: VisualInt) -> Element<'a, Message> {
   let value = app.visual_int(key);
   row![
@@ -2242,7 +2242,7 @@ fn visual_slider<'a>(app: &App, key: VisualInt) -> Element<'a, Message> {
   .into()
 }
 
-/// Nom d'une entrée de la barre latérale dans la liste (`app.js` : `renderSettingsSidebarReplica`).
+/// Name of a sidebar entry in the list (`app.js`: `renderSettingsSidebarReplica`).
 fn replica_label(list: OrderList, id: &str) -> &'static str {
   match (list, id) {
     (OrderList::Sidebar, "favorites") => "Favorites",
@@ -2289,7 +2289,7 @@ fn grip<'a>(p: Palette) -> Element<'a, Message> {
     .into()
 }
 
-/// `.customizer-drag-row` : poignée, icône, nom, boutons « haut » et « bas ».
+/// `.customizer-drag-row`: handle, icon, name, "up" and "down" buttons.
 fn replica_row<'a>(
   app: &App,
   p: Palette,
@@ -2353,7 +2353,7 @@ fn icon_px_button<'a>(glyph: &'static str, message: Option<Message>) -> Element<
   crate::widgets::button::icon_px(glyph, 14.0, message, 24, 24)
 }
 
-/// `.customizer-box` : titre et liste d'une colonne.
+/// `.customizer-box`: title and list of a column.
 fn replica_box<'a>(
   app: &App,
   p: Palette,
@@ -2389,7 +2389,7 @@ fn replica_box<'a>(
   .into()
 }
 
-/// Les deux listes côte à côte de `#setting-sidebar-home-customizer`.
+/// The two lists side by side in `#setting-sidebar-home-customizer`.
 fn customizer_panel(app: &App) -> Element<'_, Message> {
   let p = Palette::of(app);
   row![
@@ -2401,7 +2401,7 @@ fn customizer_panel(app: &App) -> Element<'_, Message> {
   .into()
 }
 
-/// `.btn-outline-pill` d'une rangée : fond `surface-container-high`, 30 px de haut.
+/// `.btn-outline-pill` of a row: `surface-container-high` background, 30 px tall.
 fn pill_button<'a>(p: Palette, label: String, message: Message) -> Element<'a, Message> {
   let widget = button(
     container(
@@ -2476,7 +2476,7 @@ mod tests {
 
   #[test]
   fn intensity_and_brightness_are_disabled_only_in_auto_mode() {
-    // `app.js:1819-1827` : `isAuto` désactive ces deux curseurs.
+    // `app.js:1819-1827`: `isAuto` disables these two sliders.
     assert!(is_disabled("Intensity", "auto"));
     assert!(is_disabled("Brightness", "auto"));
     assert!(!is_disabled("Intensity", "dark"));
@@ -2509,7 +2509,7 @@ mod tests {
 
   #[test]
   fn a_default_on_an_end_replaces_the_end_label_like_riff() {
-    // `app.js:18115` : la valeur par défaut écrase le libellé du minimum ou du maximum qui porte la même valeur.
+    // `app.js:18115`: the default value overrides the label of the minimum or maximum that carries the same value.
     assert_eq!(
       tick_labels((20, 100), 100, ["20%", "60%", "100%"]),
       vec![(20, "20%"), (100, "100%")]
