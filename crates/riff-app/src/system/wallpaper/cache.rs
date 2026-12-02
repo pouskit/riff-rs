@@ -9,6 +9,7 @@ use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
 const BMP_RING_SIZE: u8 = 4;
+const RENDER_ALGO_VERSION: u32 = 2;
 
 /// Computes the deterministic SHA-256 cache key from cover URL, output dimensions, and render params.
 #[must_use]
@@ -21,6 +22,7 @@ pub fn cache_key(
 ) -> String {
   #[derive(Serialize)]
   struct Key<'a> {
+    version: u32,
     url: &'a str,
     size: [u32; 2],
     params: &'a RenderParams,
@@ -28,6 +30,7 @@ pub fn cache_key(
     tiles: Option<&'a [MonitorTile]>,
   }
   let payload = serde_json::to_vec(&Key {
+    version: RENDER_ALGO_VERSION,
     url: cover_url,
     size: [width, height],
     params,

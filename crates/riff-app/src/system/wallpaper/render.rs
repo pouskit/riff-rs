@@ -188,6 +188,59 @@ pub fn rms_average_color(img: &RgbImage) -> [u8; 3] {
   ]
 }
 
+/// Chroma-weighted RMS average RGB color favoring saturated accents while staying neutral on B&W covers.
+#[must_use]
+pub fn vibrant_average_color(img: &RgbImage) -> [u8; 3] {
+  const BASE_WEIGHT: f64 = 0.05;
+  const CHROMA_BOOST: f64 = 12.0;
+
+  let (mut r_acc, mut g_acc, mut b_acc, mut w_sum) = (0.0f64, 0.0f64, 0.0f64, 0.0f64);
+  for px in img.data.as_chunks::<3>().0 {
+    let r = f64::from(px[0]);
+    let g = f64::from(px[1]);
+    let b = f64::from(px[2]);
+    let chroma = (r.max(g).max(b) - r.min(g).min(b)) / 255.0;
+    let w = BASE_WEIGHT + CHROMA_BOOST * chroma * chroma;
+    r_acc += w * r * r;
+    g_acc += w * g * g;
+    b_acc += w * b * b;
+    w_sum += w;
+  }
+  if w_sum <= 0.0 {
+    return [0, 0, 0];
+  }
+  [
+    clamp_u8((r_acc / w_sum).sqrt()),
+    clamp_u8((g_acc / w_sum).sqrt()),
+    clamp_u8((b_acc / w_sum).sqrt()),
+  ]
+}
+
+/// Soft-knee luminance cap preserving shadows and hue ratios while taming overly bright/white covers.
+pub fn cap_luminance_soft_knee(img: &mut RgbImage, cap: f64) {
+  if cap >= 1.0 {
+    return;
+  }
+  let cap = cap.clamp(0.05, 1.0) as f32;
+  let knee = cap * 0.75;
+  let headroom = (cap - knee).max(1e-6);
+
+  for px in img.data.as_chunks_mut::<3>().0 {
+    let rf = f32::from(px[0]);
+    let gf = f32::from(px[1]);
+    let bf = f32::from(px[2]);
+    let lum = (0.299 * rf + 0.587 * gf + 0.114 * bf) * (1.0 / 255.0);
+    if lum > knee {
+      let excess = lum - knee;
+      let target = knee + headroom * (excess / (excess + headroom));
+      let scale = target / lum;
+      px[0] = clamp_u8_f32(rf * scale);
+      px[1] = clamp_u8_f32(gf * scale);
+      px[2] = clamp_u8_f32(bf * scale);
+    }
+  }
+}
+
 #[inline]
 fn perceived_luminance(rgb: [f64; 3]) -> f64 {
   (0.299 * rgb[0] + 0.587 * rgb[1] + 0.114 * rgb[2]) / 255.0
@@ -214,7 +267,7 @@ pub fn darken_color(rgb: [u8; 3], cap: f64, step: f64) -> [u8; 3] {
 #[must_use]
 pub fn album_base_color(cover: &RgbImage, params: &RenderParams) -> [u8; 3] {
   darken_color(
-    rms_average_color(cover),
+    vibrant_average_color(cover),
     f64::from(params.luminosity_cap),
     f64::from(params.darken_step),
   )
@@ -804,9 +857,12 @@ fn apply_glow_opacity(img: &mut RgbImage, bg: [u8; 3], glow_opacity: f32) {
   }
 }
 
-/// Renders one monitor canvas (`F`).
-#[must_use]
-pub fn render_single(cover: &RgbImage, width: u32, height: u32, params: &RenderParams) -> RgbImage {
+fn render_single_core(
+  cover: &RgbImage,
+  width: u32,
+  height: u32,
+  params: &RenderParams,
+) -> (RgbImage, Filter) {
   let width = width.max(1);
   let height = height.max(1);
   let scale = width
@@ -815,8 +871,6 @@ pub fn render_single(cover: &RgbImage, width: u32, height: u32, params: &RenderP
     .map_or(1, |s| s.max(1));
   let gw = ((f64::from(width) / f64::from(scale)).round() as u32).max(1);
   let gh = ((f64::from(height) / f64::from(scale)).round() as u32).max(1);
-
-  let bg = album_base_color(cover, params);
 
   let glow_w =
     ((f64::from(gw) * f64::from(params.glow_size_percent) / 100.0).trunc() as u32).max(1);
@@ -827,10 +881,13 @@ pub fn render_single(cover: &RgbImage, width: u32, height: u32, params: &RenderP
   let qh = ((f64::from(qw) * f64::from(glow_h) / f64::from(glow_w)).round() as u32).max(1);
   let glow_seed = cover_fit(cover, qw, qh);
 
+  // Extract dominant color from the compact cropped seed rather than the full cover (~200x faster).
+  let bg = album_base_color(&glow_seed, params);
+
   let blur_sigma_full =
     f64::from(params.blur_px) * f64::from(gw) / f64::from(params.blur_ref_width.max(1));
 
-  let mut canvas = if blur_sigma_full > 4.0 && gw > 320 {
+  let (mut work, upscale_filter) = if blur_sigma_full > 4.0 && gw > 320 {
     let work_w = 320u32.max(qw).min(gw);
     let work_h = ((f64::from(gh) * f64::from(work_w) / f64::from(gw)).round() as u32)
       .max(qh)
@@ -849,17 +906,7 @@ pub fn render_single(cover: &RgbImage, width: u32, height: u32, params: &RenderP
     paste(&mut work_canvas, &glow, ox, oy);
 
     let work_sigma = blur_sigma_full * f64::from(work_w) / f64::from(gw);
-    work_canvas = gaussian_blur(&work_canvas, work_sigma);
-    if params.dither <= 0.0 {
-      apply_color_mix_and_brightness(
-        &mut work_canvas,
-        bg,
-        params.color_mix_ratio,
-        f64::from(params.brightness),
-      );
-      return resize(&work_canvas, width, height, Filter::Bilinear);
-    }
-    resize(&work_canvas, width, height, Filter::Bilinear)
+    (gaussian_blur(&work_canvas, work_sigma), Filter::Bilinear)
   } else {
     let mut glow = resize(&glow_seed, glow_w, glow_h, Filter::Bilinear);
     apply_glow_opacity(&mut glow, bg, params.glow_opacity);
@@ -869,24 +916,31 @@ pub fn render_single(cover: &RgbImage, width: u32, height: u32, params: &RenderP
     let oy = (gh as i32 - glow_h as i32).div_euclid(2);
     paste(&mut canvas, &glow, ox, oy);
 
-    canvas = gaussian_blur(&canvas, blur_sigma_full);
-    if gw != width || gh != height {
-      canvas = resize(&canvas, width, height, Filter::Bicubic);
-    }
-    canvas
+    (gaussian_blur(&canvas, blur_sigma_full), Filter::Bicubic)
   };
 
-  if params.dither > 0.0 {
-    let eff =
-      ((1.0 - f64::from(params.color_mix_ratio) / 100.0) * f64::from(params.brightness)).max(0.01);
-    apply_dither(&mut canvas, f64::from(params.dither) / eff);
-  }
+  cap_luminance_soft_knee(&mut work, f64::from(params.luminosity_cap));
   apply_color_mix_and_brightness(
-    &mut canvas,
+    &mut work,
     bg,
     params.color_mix_ratio,
     f64::from(params.brightness),
   );
+  (work, upscale_filter)
+}
+
+/// Renders one monitor canvas (`F`).
+#[must_use]
+pub fn render_single(cover: &RgbImage, width: u32, height: u32, params: &RenderParams) -> RgbImage {
+  let width = width.max(1);
+  let height = height.max(1);
+  let (mut canvas, upscale_filter) = render_single_core(cover, width, height, params);
+  if canvas.width != width || canvas.height != height {
+    canvas = resize(&canvas, width, height, upscale_filter);
+  }
+  if params.dither > 0.0 {
+    apply_dither(&mut canvas, f64::from(params.dither));
+  }
   canvas
 }
 
@@ -915,68 +969,7 @@ fn render_single_compact(
   height: u32,
   params: &RenderParams,
 ) -> RgbImage {
-  let width = width.max(1);
-  let height = height.max(1);
-  let scale = width
-    .min(height)
-    .checked_div(params.gradient_height)
-    .map_or(1, |s| s.max(1));
-  let gw = ((f64::from(width) / f64::from(scale)).round() as u32).max(1);
-  let gh = ((f64::from(height) / f64::from(scale)).round() as u32).max(1);
-
-  let bg = album_base_color(cover, params);
-
-  let glow_w =
-    ((f64::from(gw) * f64::from(params.glow_size_percent) / 100.0).trunc() as u32).max(1);
-  let glow_h =
-    ((f64::from(gh) * f64::from(params.glow_size_percent) / 100.0).trunc() as u32).max(1);
-
-  let qw = params.quality_px.min(glow_w).max(1);
-  let qh = ((f64::from(qw) * f64::from(glow_h) / f64::from(glow_w)).round() as u32).max(1);
-  let glow_seed = cover_fit(cover, qw, qh);
-
-  let blur_sigma_full =
-    f64::from(params.blur_px) * f64::from(gw) / f64::from(params.blur_ref_width.max(1));
-
-  let mut work = if blur_sigma_full > 4.0 && gw > 320 {
-    let work_w = 320u32.max(qw).min(gw);
-    let work_h = ((f64::from(gh) * f64::from(work_w) / f64::from(gw)).round() as u32)
-      .max(qh)
-      .max(1);
-    let work_glow_w =
-      ((f64::from(work_w) * f64::from(params.glow_size_percent) / 100.0).trunc() as u32).max(1);
-    let work_glow_h =
-      ((f64::from(work_h) * f64::from(params.glow_size_percent) / 100.0).trunc() as u32).max(1);
-
-    let mut glow = resize(&glow_seed, work_glow_w, work_glow_h, Filter::Bilinear);
-    apply_glow_opacity(&mut glow, bg, params.glow_opacity);
-
-    let mut work_canvas = RgbImage::filled(work_w, work_h, bg);
-    let ox = (work_w as i32 - work_glow_w as i32).div_euclid(2);
-    let oy = (work_h as i32 - work_glow_h as i32).div_euclid(2);
-    paste(&mut work_canvas, &glow, ox, oy);
-
-    let work_sigma = blur_sigma_full * f64::from(work_w) / f64::from(gw);
-    gaussian_blur(&work_canvas, work_sigma)
-  } else {
-    let mut glow = resize(&glow_seed, glow_w, glow_h, Filter::Bilinear);
-    apply_glow_opacity(&mut glow, bg, params.glow_opacity);
-
-    let mut canvas = RgbImage::filled(gw, gh, bg);
-    let ox = (gw as i32 - glow_w as i32).div_euclid(2);
-    let oy = (gh as i32 - glow_h as i32).div_euclid(2);
-    paste(&mut canvas, &glow, ox, oy);
-
-    gaussian_blur(&canvas, blur_sigma_full)
-  };
-
-  apply_color_mix_and_brightness(
-    &mut work,
-    bg,
-    params.color_mix_ratio,
-    f64::from(params.brightness),
-  );
-  work
+  render_single_core(cover, width, height, params).0
 }
 
 /// Renders compact per-monitor tiles (deduplicating identical monitor dimensions).
@@ -1487,5 +1480,116 @@ mod tests {
     let small = small_from_full(&full, Some(&tiles), 8);
     assert_eq!(small.tiles.len(), 1);
     assert_eq!(&small.tiles[0].image.data[0..3], &[12, 34, 56]);
+  }
+
+  #[test]
+  fn vibrant_average_color_favors_vivid_accent_and_keeps_bw_neutral() {
+    let mut dark_with_accent = RgbImage::filled(10, 10, [15, 15, 15]);
+    for px in dark_with_accent
+      .data
+      .as_chunks_mut::<3>()
+      .0
+      .iter_mut()
+      .take(15)
+    {
+      *px = [30, 110, 235];
+    }
+    let accent = vibrant_average_color(&dark_with_accent);
+    assert!(
+      accent[2] > accent[0].saturating_add(100) && accent[2] > 160,
+      "expected blue accent to dominate, got {accent:?}"
+    );
+
+    let mut bw_with_tint = RgbImage::filled(10, 10, [120, 120, 120]);
+    bw_with_tint.data[0..3].copy_from_slice(&[126, 120, 118]);
+    let neutral = vibrant_average_color(&bw_with_tint);
+    let spread =
+      neutral.iter().copied().max().unwrap_or(0) - neutral.iter().copied().min().unwrap_or(0);
+    assert!(
+      spread <= 4,
+      "expected near-neutral average, got {neutral:?}"
+    );
+
+    assert_eq!(
+      vibrant_average_color(&RgbImage::filled(4, 4, [40, 120, 200])),
+      [40, 120, 200]
+    );
+  }
+
+  #[test]
+  fn cap_luminance_soft_knee_tames_white_and_preserves_dark_and_hue() {
+    let mut white = RgbImage::filled(2, 2, [255, 255, 255]);
+    cap_luminance_soft_knee(&mut white, 0.5);
+    let white_px = &white.data[0..3];
+    let white_lum = perceived_luminance([
+      f64::from(white_px[0]),
+      f64::from(white_px[1]),
+      f64::from(white_px[2]),
+    ]);
+    assert!(
+      white_lum < 0.5,
+      "expected capped white < 0.5, got {white_lum}"
+    );
+
+    let mut dark = RgbImage::filled(2, 2, [60, 40, 90]);
+    cap_luminance_soft_knee(&mut dark, 0.5);
+    assert_eq!(&dark.data[0..3], &[60, 40, 90]);
+
+    let mut ramp = RgbImage {
+      width: 3,
+      height: 1,
+      data: vec![210, 140, 100, 230, 160, 120, 255, 190, 150],
+    };
+    cap_luminance_soft_knee(&mut ramp, 0.5);
+    let lums: Vec<f64> = ramp
+      .data
+      .as_chunks::<3>()
+      .0
+      .iter()
+      .map(|px| {
+        assert!(px[0] > px[1] && px[1] > px[2], "hue shifted: {px:?}");
+        perceived_luminance([f64::from(px[0]), f64::from(px[1]), f64::from(px[2])])
+      })
+      .collect();
+    assert!(
+      lums[0] < lums[1] && lums[1] < lums[2],
+      "expected monotonic ramp, got {lums:?}"
+    );
+
+    let mut uncapped = RgbImage::filled(1, 1, [255, 255, 255]);
+    cap_luminance_soft_knee(&mut uncapped, 1.0);
+    assert_eq!(&uncapped.data[0..3], &[255, 255, 255]);
+  }
+
+  #[test]
+  fn render_single_tames_pure_white_cover_even_without_color_mix() {
+    let cover = RgbImage::filled(64, 64, [255, 255, 255]);
+    let mut params = WallpaperSyncConfig::default().render_params();
+    params.color_mix_ratio = 0;
+    params.brightness = 1.0;
+    params.luminosity_cap = 0.5;
+    params.dither = 0.0;
+
+    let out = render_single(&cover, 320, 180, &params);
+    let max_lum = out
+      .data
+      .as_chunks::<3>()
+      .0
+      .iter()
+      .map(|px| perceived_luminance([f64::from(px[0]), f64::from(px[1]), f64::from(px[2])]))
+      .fold(0.0f64, f64::max);
+    assert!(max_lum < 0.5, "expected max lum < 0.5, got {max_lum}");
+  }
+
+  #[test]
+  fn render_single_and_compact_expand_produce_consistent_output() {
+    let cover = sample_cover();
+    let mut params = WallpaperSyncConfig::default().render_params();
+    params.dither = 0.8;
+
+    let full = render_single(&cover, 640, 360, &params);
+    let small = render_small_wallpaper(&cover, 640, 360, None, &params);
+    let expanded = expand_small_wallpaper(&small, &params);
+    assert_eq!(full, expanded);
   }
 }

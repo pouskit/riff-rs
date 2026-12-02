@@ -91,7 +91,7 @@ impl TransitionAnchor {
   }
 }
 
-/// Persisted settings for Windows wallpaper synchronization (1:1 defaults from `wallpaper-sync-mod`).
+/// Persisted settings for Windows wallpaper synchronization (native anti-banding dither enabled by default).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct WallpaperSyncConfig {
@@ -144,7 +144,7 @@ impl Default for WallpaperSyncConfig {
       darken_step: 0.9,
       brightness: 0.6,
       gradient_height: 0,
-      dither: 0.0,
+      dither: 0.8,
       transition_enabled: true,
       transition_duration: 1.0,
       transition_fps: 120,
@@ -285,7 +285,7 @@ mod tests {
     assert_eq!(cfg.color_mix_ratio, 50);
     assert!((cfg.brightness - 0.6).abs() < f32::EPSILON);
     assert_eq!(cfg.gradient_height, 0);
-    assert!(cfg.dither.abs() < f32::EPSILON);
+    assert!((cfg.dither - 0.8).abs() < f32::EPSILON);
     assert!(cfg.transition_enabled);
     assert!((cfg.transition_duration - 1.0).abs() < f32::EPSILON);
     assert_eq!(cfg.transition_fps, 120);
