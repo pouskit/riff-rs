@@ -34,6 +34,7 @@ No connections are made unless you start or join a jam. The invite code is a 6-c
 
 ## Secrets
 - Spotify, Last.fm, and Google tokens, the DeepL key, and the Last.fm API secret are stored in the system keyring (Windows Credential Manager, macOS Keychain, Secret Service on Linux), never in a plaintext file or in the account export (`.rfacc`).
+- Signing out of Google sends the stored token once to `oauth2.googleapis.com/revoke`, which revokes Riff's access to your account, then deletes it from the keyring. If Google cannot be reached, the token is still deleted locally; you can remove the access at myaccount.google.com/permissions.
 - If no keyring is available (Linux without Secret Service), Riff refuses to store them: the session lasts until the app closes and keys must be re-entered.
 - Logs redact `Authorization` and `Cookie` headers as well as fields such as token, secret, API key, or password.
 
