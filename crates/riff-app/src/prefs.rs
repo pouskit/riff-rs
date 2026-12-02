@@ -1102,6 +1102,7 @@ pub struct SettingsUi {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WallpaperSyncMessage {
   OutputMode(OutputMode),
+  BlurPx(u32),
   BlurRefWidth(u32),
   ColorMixRatio(u8),
   Brightness(u8),
@@ -1119,6 +1120,7 @@ pub enum WallpaperSyncMessage {
   CacheEnabled(bool),
   ForceFillStyle(bool),
   RestoreOnStop(bool),
+  MatchImmersive,
   Reset,
 }
 
@@ -1581,9 +1583,11 @@ impl App {
         Vec::new()
       }
       SettingsMessage::WallpaperSync(msg) => {
+        let im = self.settings.immersive;
         let ws = &mut self.settings.wallpaper_sync;
         match msg {
           WallpaperSyncMessage::OutputMode(mode) => ws.output_mode = mode,
+          WallpaperSyncMessage::BlurPx(px) => ws.blur_px = px.clamp(30, 200),
           WallpaperSyncMessage::BlurRefWidth(px) => ws.blur_ref_width = px.max(1),
           WallpaperSyncMessage::ColorMixRatio(pct) => ws.color_mix_ratio = pct.min(100),
           WallpaperSyncMessage::Brightness(pct) => {
@@ -1605,6 +1609,14 @@ impl App {
           WallpaperSyncMessage::CacheEnabled(v) => ws.cache_enabled = v,
           WallpaperSyncMessage::ForceFillStyle(v) => ws.force_fill_style = v,
           WallpaperSyncMessage::RestoreOnStop(v) => ws.restore_on_stop = v,
+          WallpaperSyncMessage::MatchImmersive => {
+            ws.brightness = f32::from(im.brightness.clamp(20, 100)) / 100.0;
+            ws.blur_px = u32::from(im.blur.clamp(30, 200));
+            ws.blur_ref_width = 1920;
+            ws.color_mix_ratio = im.color_mix.min(100);
+            ws.glow_size_percent = 100;
+            ws.gradient_height = 0;
+          }
           WallpaperSyncMessage::Reset => ws.reset_options(),
         }
         self.save_settings()
@@ -2037,9 +2049,50 @@ mod tests {
 
     send(
       &mut app,
-      SettingsMessage::WallpaperSync(WallpaperSyncMessage::Brightness(80)),
+      SettingsMessage::WallpaperSync(WallpaperSyncMessage::Brightness(55)),
     );
-    assert!((app.settings.wallpaper_sync.brightness - 0.8).abs() < 1e-6);
+    assert!((app.settings.wallpaper_sync.brightness - 0.55).abs() < 1e-6);
+
+    send(
+      &mut app,
+      SettingsMessage::WallpaperSync(WallpaperSyncMessage::BlurPx(140)),
+    );
+    assert_eq!(app.settings.wallpaper_sync.blur_px, 140);
+    send(
+      &mut app,
+      SettingsMessage::WallpaperSync(WallpaperSyncMessage::BlurPx(5)),
+    );
+    assert_eq!(app.settings.wallpaper_sync.blur_px, 30);
+
+    app.settings.immersive = crate::settings::ImmersiveConfig {
+      brightness: 65,
+      blur: 130,
+      color_mix: 35,
+      panel_opacity: 40,
+    };
+    send(
+      &mut app,
+      SettingsMessage::WallpaperSync(WallpaperSyncMessage::BlurRefWidth(544)),
+    );
+    send(
+      &mut app,
+      SettingsMessage::WallpaperSync(WallpaperSyncMessage::GlowSizePercent(70)),
+    );
+    send(
+      &mut app,
+      SettingsMessage::WallpaperSync(WallpaperSyncMessage::GradientHeight(180)),
+    );
+    let effects = send(
+      &mut app,
+      SettingsMessage::WallpaperSync(WallpaperSyncMessage::MatchImmersive),
+    );
+    assert!(saved(&effects));
+    assert!((app.settings.wallpaper_sync.brightness - 0.65).abs() < 1e-6);
+    assert_eq!(app.settings.wallpaper_sync.blur_px, 130);
+    assert_eq!(app.settings.wallpaper_sync.blur_ref_width, 1920);
+    assert_eq!(app.settings.wallpaper_sync.color_mix_ratio, 35);
+    assert_eq!(app.settings.wallpaper_sync.glow_size_percent, 100);
+    assert_eq!(app.settings.wallpaper_sync.gradient_height, 0);
 
     send(
       &mut app,

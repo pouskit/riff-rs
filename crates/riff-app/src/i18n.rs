@@ -763,6 +763,7 @@ pub const UI_KEYS: &[&str] = &[
   "Cache renders on disk",
   "Force the Windows wallpaper style",
   "Restore the previous wallpaper when disabled",
+  "Match app background",
   "Discovery mode",
   "For you and the radio skip your liked tracks and favorite artists, only similar ones",
   "Immersive",
@@ -1137,6 +1138,7 @@ mod tests {
       "Monitors",
       "Primary monitor only",
       "One render per monitor (span)",
+      "Blur",
       "Blur reference width",
       "Album colour mix",
       "Brightness",
@@ -1161,6 +1163,7 @@ mod tests {
       "Cache renders on disk",
       "Force the Windows wallpaper style",
       "Restore the previous wallpaper when disabled",
+      "Match app background",
       "Reset",
     ];
     for lang in ["fr", "ru", "uk"] {

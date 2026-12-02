@@ -1369,32 +1369,34 @@ fn wallpaper_sync_panel<'a>(app: &'a App, p: Palette) -> Element<'a, Message> {
     .align_y(Vertical::Center)
     .width(Fill)
     .into(),
-    dropdown_row(
-      "Blur reference width",
-      blur_options,
-      ws.blur_ref_width.to_string(),
-      Box::new(move |v| ws_msg(WallpaperSyncMessage::BlurRefWidth(v.parse().unwrap_or(544)))),
-    ),
-    slider_row(
-      "Album colour mix",
-      (0, 100),
-      10,
-      i32::from(ws.color_mix_ratio),
-      format!("{}%", ws.color_mix_ratio),
-      Box::new(move |v| ws_msg(WallpaperSyncMessage::ColorMixRatio(v.clamp(0, 100) as u8))),
-    ),
     slider_row(
       "Brightness",
       (20, 100),
-      10,
+      5,
       brightness_pct,
       format!("{brightness_pct}%"),
       Box::new(move |v| ws_msg(WallpaperSyncMessage::Brightness(v.clamp(20, 100) as u8))),
     ),
     slider_row(
+      "Blur",
+      (30, 200),
+      10,
+      ws.blur_px as i32,
+      format!("{} px", ws.blur_px),
+      Box::new(move |v| ws_msg(WallpaperSyncMessage::BlurPx(v.clamp(30, 200) as u32))),
+    ),
+    slider_row(
+      "Album colour mix",
+      (0, 100),
+      5,
+      i32::from(ws.color_mix_ratio),
+      format!("{}%", ws.color_mix_ratio),
+      Box::new(move |v| ws_msg(WallpaperSyncMessage::ColorMixRatio(v.clamp(0, 100) as u8))),
+    ),
+    slider_row(
       "Glow size",
       (40, 100),
-      15,
+      5,
       ws.glow_size_percent as i32,
       format!("{}%", ws.glow_size_percent),
       Box::new(move |v| {
@@ -1402,6 +1404,12 @@ fn wallpaper_sync_panel<'a>(app: &'a App, p: Palette) -> Element<'a, Message> {
           v.clamp(40, 100) as u32
         ))
       }),
+    ),
+    dropdown_row(
+      "Blur reference width",
+      blur_options,
+      ws.blur_ref_width.to_string(),
+      Box::new(move |v| ws_msg(WallpaperSyncMessage::BlurRefWidth(v.parse().unwrap_or(544)))),
     ),
     dropdown_row(
       "Dithering",
@@ -1557,10 +1565,20 @@ fn wallpaper_sync_panel<'a>(app: &'a App, p: Palette) -> Element<'a, Message> {
       ws.restore_on_stop,
       WallpaperSyncMessage::RestoreOnStop(!ws.restore_on_stop),
     ),
-    text_button(
-      app.i18n.t("Reset"),
-      Some(ws_msg(WallpaperSyncMessage::Reset)),
-    ),
+    row![
+      pill_button(
+        p,
+        app.i18n.t("Match app background"),
+        ws_msg(WallpaperSyncMessage::MatchImmersive),
+      ),
+      text_button(
+        app.i18n.t("Reset"),
+        Some(ws_msg(WallpaperSyncMessage::Reset)),
+      ),
+    ]
+    .spacing(12)
+    .align_y(Vertical::Center)
+    .into(),
   ]);
 
   Column::with_children(items).spacing(8).width(Fill).into()

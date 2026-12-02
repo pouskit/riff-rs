@@ -434,6 +434,7 @@
  "Cache renders on disk": "Кэшировать рендеры на диске",
  "Force the Windows wallpaper style": "Принудительно задавать стиль обоев Windows",
  "Restore the previous wallpaper when disabled": "Восстанавливать прежние обои при отключении",
+ "Match app background": "Как фон приложения",
  "Immersive": "Иммерсивный",
  "Configure": "Настроить",
  "Blur": "Размытие",

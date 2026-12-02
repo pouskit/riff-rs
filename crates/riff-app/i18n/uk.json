@@ -373,6 +373,7 @@
  "Cache renders on disk": "Кешувати рендери на диску",
  "Force the Windows wallpaper style": "Примусово задавати стиль шпалер Windows",
  "Restore the previous wallpaper when disabled": "Відновлювати попередні шпалери при вимкненні",
+ "Match app background": "Як фон застосунку",
  "Immersive": "Імерсивний",
  "Configure": "Налаштувати",
  "Blur": "Розмиття",
