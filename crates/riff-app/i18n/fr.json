@@ -105,5 +105,10 @@
  "Cache renders on disk": "Mettre les rendus en cache sur le disque",
  "Force the Windows wallpaper style": "Forcer le style de fond d'écran Windows",
  "Restore the previous wallpaper when disabled": "Restaurer le fond d'écran précédent à la désactivation",
+ "Immersive": "Immersif",
+ "Configure": "Configurer",
+ "Blur": "Flou",
+ "Background brightness": "Luminosité du fond",
+ "Panel opacity": "Opacité des panneaux",
  "Reset": "Réinitialiser"
 }

@@ -482,6 +482,7 @@ fn current_cover<'a>(
     0.0
   };
   let hover = app.visuals.shape.hover_progress;
+  let immersive = app.immersive_active();
   let program = |layer, center| ShapeCover {
     radii: shape_radii(&app.visuals.shape, &PROFILES),
     rotation: app.visuals.shape.rotation,
@@ -496,6 +497,7 @@ fn current_cover<'a>(
     unit: 1.0,
     center,
     layer,
+    mask_exterior: !immersive,
   };
   let shape = canvas_widget(program(CoverLayer::Body, Some(center)))
     .width(Fill)
@@ -528,23 +530,28 @@ fn current_cover<'a>(
   let element = match picture {
     Some(handle) => {
       // `imgSize = Math.ceil(currentCover * 1.06)` (`app.js:16910`), in CSS pixels, centered on the lifted cover.
-      let side = tokens::css(
-        (70.0_f32 * (1.0 + tokens::halo::HOVER_SCALE * hover) * tokens::halo::IMAGE_SCALE).ceil(),
-      );
+      let scale = if immersive {
+        1.0
+      } else {
+        tokens::halo::IMAGE_SCALE
+      };
+      let side = tokens::css((70.0_f32 * (1.0 + tokens::halo::HOVER_SCALE * hover) * scale).ceil());
       let lift = tokens::css(tokens::halo::HOVER_LIFT) * hover;
-      let under = container(
-        image(handle)
-          .width(side)
-          .height(side)
-          .content_fit(iced::ContentFit::Cover),
-      )
-      .padding(Padding {
-        left: (center.x - side / 2.0).max(0.0),
-        top: (center.y - lift - side / 2.0).max(0.0),
-        ..Padding::ZERO
-      })
-      .width(Fill)
-      .height(bar::HEIGHT);
+      let mut picture = image(handle)
+        .width(side)
+        .height(side)
+        .content_fit(iced::ContentFit::Cover);
+      if immersive {
+        picture = picture.border_radius(side / 2.0);
+      }
+      let under = container(picture)
+        .padding(Padding {
+          left: (center.x - side / 2.0).max(0.0),
+          top: (center.y - lift - side / 2.0).max(0.0),
+          ..Padding::ZERO
+        })
+        .width(Fill)
+        .height(bar::HEIGHT);
       stack![under, shape, hitbox]
     }
     None => stack![shape, hitbox],
@@ -621,16 +628,20 @@ fn left_column<'a>(app: &'a App, roles: Roles) -> Element<'a, Message> {
   ))
   .style(move |_| container::Style::default().color(roles.variant));
   let lines = column![title, artist].spacing(bar::META_GAP).clip(true);
-  let meta = container(
-    stack![
-      lines,
-      container(fade_right(roles.panel))
-        .width(Fill)
-        .height(Fill)
-        .align_right(Fill)
-    ]
-    .width(Fill),
-  )
+  let meta = if app.immersive_active() {
+    container(lines)
+  } else {
+    container(
+      stack![
+        lines,
+        container(fade_right(roles.panel))
+          .width(Fill)
+          .height(Fill)
+          .align_right(Fill)
+      ]
+      .width(Fill),
+    )
+  }
   .width(Fill)
   .padding(Padding {
     right: bar::META_PADDING_RIGHT,
@@ -997,6 +1008,8 @@ pub fn player_bar(app: &App) -> Element<'_, Message> {
   .spacing(bar::COLUMN_GAP)
   .align_y(Vertical::Center)
   .height(bar::ROW_HEIGHT);
+  let immersive = app.immersive_active();
+  let panel_alpha = app.immersive_panel_alpha();
   let base = container(line)
     .padding(Padding {
       top: bar::PADDING_TOP,
@@ -1006,7 +1019,25 @@ pub fn player_bar(app: &App) -> Element<'_, Message> {
     })
     .width(Fill)
     .height(bar::HEIGHT)
-    .style(move |_| container::Style::default().background(roles.panel));
+    .style(move |_| {
+      if immersive {
+        container::Style::default()
+          .background(Color {
+            a: (panel_alpha * 1.15).min(0.92),
+            ..roles.panel
+          })
+          .border(border::Border {
+            color: Color {
+              a: 0.08,
+              ..roles.on_surface
+            },
+            width: 1.0,
+            ..border::Border::default()
+          })
+      } else {
+        container::Style::default().background(roles.panel)
+      }
+    });
   // Cover center: 36 CSS px from the left line, in the middle of the grid line.
   let center = Point::new(
     bar::PADDING_X + bar::LEFT_PADDING + bar::COVER / 2.0,

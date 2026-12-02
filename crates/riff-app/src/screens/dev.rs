@@ -413,6 +413,7 @@ fn theme_section<'a>(app: &'a App, dev: &'a DevState) -> Element<'a, Message> {
       mode("Dark", ThemeMode::Dark),
       mode("Light", ThemeMode::Light),
       mode("Auto (cover)", ThemeMode::Auto),
+      mode("Immersive", ThemeMode::Immersive),
       text_button(
         "Leave file",
         app

@@ -417,8 +417,8 @@ fn lyric_list<'a>(app: &'a App, style: LineStyle) -> Element<'a, Message> {
     })
     .width(Fill)
     .height(Fill);
-  // The fade repaints the background: neither the full-screen view nor a banner has a flat color behind the lines.
-  if style.tvk || app.banner_url().is_some() {
+  // The fade repaints the background: neither the full-screen view, nor a banner, nor immersive mode has a flat color behind the lines.
+  if style.tvk || app.banner_url().is_some() || app.immersive_active() {
     return list.into();
   }
   let edge = super::right_panel::background(app);

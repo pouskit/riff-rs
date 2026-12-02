@@ -372,5 +372,10 @@
  "Pre-render as soon as the next song is known": "Рендерити одразу, щойно відомий наступний трек",
  "Cache renders on disk": "Кешувати рендери на диску",
  "Force the Windows wallpaper style": "Примусово задавати стиль шпалер Windows",
- "Restore the previous wallpaper when disabled": "Відновлювати попередні шпалери при вимкненні"
+ "Restore the previous wallpaper when disabled": "Відновлювати попередні шпалери при вимкненні",
+ "Immersive": "Імерсивний",
+ "Configure": "Налаштувати",
+ "Blur": "Розмиття",
+ "Background brightness": "Яскравість фону",
+ "Panel opacity": "Непрозорість панелей"
 }

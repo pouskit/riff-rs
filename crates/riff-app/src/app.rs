@@ -32,7 +32,7 @@ use crate::stream::{self, ResolveOptions};
 use crate::system::side::{SystemSide, tray_labels};
 use crate::system::{SystemEvent, autostart, update_install, updates};
 use crate::theme::file::{self, LoadedTheme};
-use crate::theme::{ActiveTheme, cover};
+use crate::theme::{ActiveTheme, ThemeSource, cover};
 use crate::ui::{ListId, PlayerMessage, ReplyTag, Ui, UiMessage};
 use crate::user_data::{self, Track, UserData};
 use crate::visuals::blur::{self, BlurKey};
@@ -699,9 +699,12 @@ impl App {
       Message::SetThemeMode(mode) => {
         self.settings.theme_mode = mode;
         if self.settings.native_theme.is_none() {
-          self.theme = ActiveTheme::from_accent(&self.settings);
+          self.theme = match (&self.theme.source, self.follows_cover()) {
+            (ThemeSource::Cover(source), true) => ActiveTheme::from_cover(*source, &self.settings),
+            _ => ActiveTheme::from_accent(&self.settings),
+          };
         }
-        vec![Effect::SaveSettings(Box::new(self.settings.clone()))]
+        self.save_and_sync_cover()
       }
       Message::CoverBytes(bytes) if self.follows_cover() => vec![Effect::ExtractCover(bytes)],
       Message::CoverBytes(_) => Vec::new(),
@@ -725,7 +728,7 @@ impl App {
       Message::ClearThemeFile => {
         self.settings.native_theme = None;
         self.theme = ActiveTheme::from_accent(&self.settings);
-        vec![Effect::SaveSettings(Box::new(self.settings.clone()))]
+        self.save_and_sync_cover()
       }
       Message::SetLanguage(lang) => {
         self.settings.ui_lang.clone_from(&lang);
@@ -975,7 +978,10 @@ impl App {
   #[must_use]
   pub fn mesh_shown(&self) -> bool {
     let visual = &self.settings.visual;
-    visual.mesh_gradient && visual.mesh_brightness > 0 && !visual.cover_bg
+    !self.immersive_active()
+      && visual.mesh_gradient
+      && visual.mesh_brightness > 0
+      && !visual.cover_bg
   }
 
   /// Key of the shown layer, `None` if it is hidden.
@@ -1302,7 +1308,7 @@ impl App {
   /// Entry veil: only the plain page background, decided from the halo of the arriving screen (`hero_url_on`) and not
   /// from `visuals.hero_bg`, which keeps the halo of the left screen until the next `sync_layers`.
   pub(crate) fn entry_plain(&self, screen: Screen) -> bool {
-    !self.settings.visual.has_background() && self.hero_url_on(screen).is_none()
+    !self.has_backdrop() && self.hero_url_on(screen).is_none()
   }
 
   /// Results artist card rewritten by `fetchArtistCardForSearch`.
@@ -1393,7 +1399,39 @@ impl App {
   }
 
   pub(crate) fn follows_cover(&self) -> bool {
-    self.settings.theme_mode == ThemeMode::Auto && self.settings.native_theme.is_none()
+    matches!(
+      self.settings.theme_mode,
+      ThemeMode::Auto | ThemeMode::Immersive
+    ) && self.settings.native_theme.is_none()
+  }
+
+  fn save_and_sync_cover(&self) -> Vec<Effect> {
+    let mut effects = vec![Effect::SaveSettings(Box::new(self.settings.clone()))];
+    if self.follows_cover()
+      && !matches!(self.theme.source, ThemeSource::Cover(_))
+      && let Some(url) = self.player.current.as_ref().and_then(|t| self.cover_of(t))
+    {
+      effects.push(Effect::FetchCover(url));
+    }
+    effects
+  }
+
+  /// Vrai lorsque le mode immersif plein cadre est actif (sans thème de fichier prioritaire).
+  #[must_use]
+  pub fn immersive_active(&self) -> bool {
+    self.settings.theme_mode == ThemeMode::Immersive && self.settings.native_theme.is_none()
+  }
+
+  /// Vrai lorsqu'un fond plein fenêtre (immersif, pochette, média ou maillage) remplace le fond uni.
+  #[must_use]
+  pub fn has_backdrop(&self) -> bool {
+    self.immersive_active() || self.settings.visual.has_background()
+  }
+
+  /// Opacité des panneaux semi-translucides en mode immersif (`0.0..=0.9`).
+  #[must_use]
+  pub fn immersive_panel_alpha(&self) -> f32 {
+    f32::from(self.settings.immersive.panel_opacity.min(90)) / 100.0
   }
 
   /// Images to show on the current screen, most important first.
@@ -1541,6 +1579,10 @@ impl App {
         .iter()
         .for_each(|entry| add(entry.thumb_url(), images::SIZE_ROW));
     }
+    add(
+      self.immersive_next_bg_key().map(|key| key.url),
+      images::SIZE_CARD,
+    );
     wanted
   }
 
@@ -1601,23 +1643,26 @@ impl App {
       page = page.push(selection);
     }
     page = page.push(crate::screens::playbar::player_bar(self));
-    let has_background = self.settings.visual.has_background();
+    let has_backdrop = self.has_backdrop();
+    let immersive_active = self.immersive_active();
     let body = self.theme_fade.body.value(self.now);
     let content = container(page).style(move |theme: &Theme| {
-      if has_background {
+      if has_backdrop {
         transparent_surface_style(theme)
       } else {
         surface_style(theme).background(body)
       }
     });
     let mut layers = Stack::new().width(Fill).height(Fill);
-    if has_background {
-      layers = layers.push(
-        container(space())
-          .width(Fill)
-          .height(Fill)
-          .style(move |theme: &Theme| surface_style(theme).background(body)),
-      );
+    if has_backdrop {
+      if !immersive_active {
+        layers = layers.push(
+          container(space())
+            .width(Fill)
+            .height(Fill)
+            .style(move |theme: &Theme| surface_style(theme).background(body)),
+        );
+      }
       layers = layers.extend(backdrop::layers(self));
     }
     layers = layers.push(content);

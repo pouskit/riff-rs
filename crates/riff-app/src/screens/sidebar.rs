@@ -556,7 +556,7 @@ fn lib_row<'a>(
   view_transition(
     row,
     app.entry_motion.sidebar_pose(rank, app.now),
-    Some(sidebar_bg),
+    (!app.immersive_active()).then_some(sidebar_bg),
   )
   .centered()
   .spill(sb::ENTER_OFFSET)
@@ -939,6 +939,9 @@ fn feed(app: &App, c: Roles) -> Element<'_, Message> {
   ))
   .on_scroll(|viewport| ui(UiMessage::SidebarFeedScrolled(viewport.absolute_offset().y)))
   .height(Fill);
+  if app.immersive_active() {
+    return list.height(Fill).into();
+  }
   let background = app.theme.theme.extended_palette().background.weaker.color;
   let mut layers = stack![list, fade(background, false)];
   if fade_top_visible(app.ui.sidebar_scroll) {
@@ -1049,6 +1052,8 @@ pub fn expanded(app: &App, width: f32) -> Element<'_, Message> {
   let library = column![tabs, feed(app, c), bottom_bar(app, c)]
     .spacing(z(8.0))
     .height(Fill);
+  let immersive = app.immersive_active();
+  let panel_alpha = app.immersive_panel_alpha();
   container(
     column![
       container(banner(app)).padding(Padding {
@@ -1071,8 +1076,25 @@ pub fn expanded(app: &App, width: f32) -> Element<'_, Message> {
   })
   .width(width)
   .height(Fill)
-  .style(|theme: &Theme| {
-    container::Style::default().background(theme.extended_palette().background.weaker.color)
+  .style(move |theme: &Theme| {
+    let bg = theme.extended_palette().background.weaker.color;
+    if immersive {
+      container::Style::default()
+        .background(Color {
+          a: panel_alpha,
+          ..bg
+        })
+        .border(border::Border {
+          color: Color {
+            a: 0.08,
+            ..c.on_surface
+          },
+          width: 1.0,
+          ..border::Border::default()
+        })
+    } else {
+      container::Style::default().background(bg)
+    }
   })
   .into()
 }

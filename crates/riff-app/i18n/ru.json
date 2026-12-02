@@ -433,5 +433,10 @@
  "Pre-render as soon as the next song is known": "Рендерить сразу, как известен следующий трек",
  "Cache renders on disk": "Кэшировать рендеры на диске",
  "Force the Windows wallpaper style": "Принудительно задавать стиль обоев Windows",
- "Restore the previous wallpaper when disabled": "Восстанавливать прежние обои при отключении"
+ "Restore the previous wallpaper when disabled": "Восстанавливать прежние обои при отключении",
+ "Immersive": "Иммерсивный",
+ "Configure": "Настроить",
+ "Blur": "Размытие",
+ "Background brightness": "Яркость фона",
+ "Panel opacity": "Непрозрачность панелей"
 }

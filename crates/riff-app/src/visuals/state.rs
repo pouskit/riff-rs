@@ -1,6 +1,6 @@
 //! State of the animated layers and of the computed backgrounds.
 
-use super::blur::{BlurKey, BlurRequest, SHADE_PART};
+use super::blur::{BlurKey, BlurRequest, IMMERSIVE_PART, SHADE_PART};
 use super::viz::{BarBackground, CoverShape, FREQ_BINS, LiquidWave, TvkBars};
 use crate::app::{App, DEFAULT_WINDOW};
 use crate::images::{self, Decoded, ImageKey};
@@ -30,10 +30,14 @@ pub const PENDING_LIMIT: Duration = Duration::from_secs(3);
 /// out of two, 240 frames on 7 launches out of 7, and it then stays stopped (120 s of rest, resize).
 pub const DRIVER_WARMUP_FRAMES: u32 = 240;
 
+/// Maximum capacity of the 320x180 immersive background LRU cache (~3.6 MB max).
+const IMMERSIVE_CACHE_CAPACITY: usize = 16;
+
 /// Role of a visual that fades when the image changes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum LayerRole {
   CoverBackground,
+  ImmersiveBackground,
   FullScreenBackground,
   Banner,
   CustomBackground,
@@ -47,8 +51,10 @@ impl LayerRole {
   /// `opacity 300ms cubic-bezier(0.2, 0, 0, 1)`. The custom background does not depend on the title: no fade.
   fn fade(self) -> (Duration, [f32; 4]) {
     const EASE: [f32; 4] = [0.25, 0.1, 0.25, 1.0];
+    const SMOOTHSTEP: [f32; 4] = [1.0 / 3.0, 0.0, 2.0 / 3.0, 1.0];
     match self {
       Self::CoverBackground => (Duration::from_millis(700), EASE),
+      Self::ImmersiveBackground => (Duration::from_millis(1000), SMOOTHSTEP),
       Self::FullScreenBackground => (Duration::from_millis(600), EASE),
       Self::Banner => (Duration::from_millis(300), [0.2, 0.0, 0.0, 1.0]),
       Self::CustomBackground => (Duration::ZERO, EASE),
@@ -61,6 +67,7 @@ impl LayerRole {
   fn gate(self) -> crate::motion::Gate {
     match self {
       Self::Hero => crate::motion::Gate::BOTH,
+      Self::ImmersiveBackground => crate::motion::Gate::PERF,
       _ => crate::motion::Gate::REDUCED,
     }
   }
@@ -137,7 +144,8 @@ impl Layer {
     // Layer `transition: opacity` (`styles.css:6395`, `8392`): zero duration under the reduction and under `body.perf`.
     let fades = !role.fade().0.is_zero()
       && !role.gate().instant()
-      && (previous.is_some() || (self.seen && next.is_some()));
+      && (previous.is_some()
+        || ((self.seen || role == LayerRole::ImmersiveBackground) && next.is_some()));
     self.fade = fades.then(|| LayerFade {
       from: previous,
       started: now,
@@ -218,6 +226,8 @@ pub struct VisualState {
   pub blurred: HashMap<BlurKey, Handle>,
   pub blur_in_flight: HashSet<BlurKey>,
   pub cover_bg: Layer,
+  pub immersive_bg: Layer,
+  pub immersive_cache: Vec<(BlurKey, Handle)>,
   /// Background of the full-screen view: the four `.tvk-ambient-blob` orbs, then the vignette ([`super::blur::SHADE_PART`]).
   pub tvk_orbs: [Layer; 5],
   pub banner: Layer,
@@ -246,6 +256,8 @@ impl Default for VisualState {
       blurred: HashMap::new(),
       blur_in_flight: HashSet::new(),
       cover_bg: Layer::default(),
+      immersive_bg: Layer::default(),
+      immersive_cache: Vec::new(),
       tvk_orbs: Default::default(),
       banner: Layer::default(),
       custom_bg: Layer::default(),
@@ -260,10 +272,16 @@ impl VisualState {
   /// A fade or a wait requests the next frame.
   #[must_use]
   pub fn layers_active(&self) -> bool {
-    [&self.cover_bg, &self.banner, &self.custom_bg, &self.hero_bg]
-      .into_iter()
-      .chain(&self.tvk_orbs)
-      .any(Layer::active)
+    [
+      &self.cover_bg,
+      &self.immersive_bg,
+      &self.banner,
+      &self.custom_bg,
+      &self.hero_bg,
+    ]
+    .into_iter()
+    .chain(&self.tvk_orbs)
+    .any(Layer::active)
   }
 }
 
@@ -379,7 +397,7 @@ impl App {
   /// Key of the current track's cover background.
   #[must_use]
   pub fn cover_bg_key(&self) -> Option<BlurKey> {
-    if !self.settings.visual.cover_bg {
+    if self.immersive_active() || !self.settings.visual.cover_bg {
       return None;
     }
     let url = self.cover_of(self.player.current.as_ref()?)?;
@@ -387,6 +405,58 @@ impl App {
       &url,
       &self.blur_request(COVER_BG_SIGMA_TENTHS, COVER_BG_ZOOM, COVER_BG_SATURATE),
     ))
+  }
+
+  /// 320x180 immersive background key for the current track.
+  #[must_use]
+  pub fn immersive_bg_key(&self) -> Option<BlurKey> {
+    if !self.immersive_active() {
+      return None;
+    }
+    let url = self.cover_of(self.player.current.as_ref()?)?;
+    Some(BlurKey::immersive(
+      &url,
+      self.settings.immersive.blur,
+      self.settings.immersive.color_mix,
+    ))
+  }
+
+  /// 320x180 immersive background key for the next unblocked track in the queue (eager precompute).
+  /// Waits until the current background is ready so it does not contend with the active track or live sliders.
+  #[must_use]
+  pub fn immersive_next_bg_key(&self) -> Option<BlurKey> {
+    if !self.immersive_active()
+      || self.player.current.is_none()
+      || self.player.shuffle
+      || self.player.repeat
+    {
+      return None;
+    }
+    let current_key = self.immersive_bg_key();
+    let current_ready = current_key.as_ref().is_none_or(|key| {
+      self
+        .visuals
+        .immersive_cache
+        .iter()
+        .any(|(cached, _)| cached == key)
+    });
+    if !current_ready {
+      return None;
+    }
+    let idx = self.player.index?;
+    let next = self
+      .player
+      .queue
+      .iter()
+      .skip(idx + 1)
+      .find(|track| !self.data.is_blocked(track))?;
+    let url = self.cover_of(next).filter(|u| !u.is_empty())?;
+    let key = BlurKey::immersive(
+      &url,
+      self.settings.immersive.blur,
+      self.settings.immersive.color_mix,
+    );
+    (current_key.as_ref() != Some(&key)).then_some(key)
   }
 
   /// Key of a piece of the full-screen view background: an orb (0 to 3) or the vignette ([`SHADE_PART`]). The fading view keeps its background.
@@ -407,6 +477,9 @@ impl App {
   /// Key of the blurred custom background.
   #[must_use]
   pub fn custom_bg_key(&self) -> Option<BlurKey> {
+    if self.immersive_active() {
+      return None;
+    }
     let blur = self.settings.visual.bg_blur;
     let url = self.background_url().filter(|_| blur > 0)?;
     Some(BlurKey::new(
@@ -482,6 +555,8 @@ impl App {
       .cover_bg_key()
       .map(thumb)
       .into_iter()
+      .chain(self.immersive_bg_key().map(thumb))
+      .chain(self.immersive_next_bg_key().map(thumb))
       .chain(
         (0..=SHADE_PART)
           .filter_map(|part| self.tvk_bg_key(part))
@@ -500,6 +575,15 @@ impl App {
         .visuals
         .blurred
         .get(&key)
+        .or_else(|| {
+          self
+            .visuals
+            .immersive_cache
+            .iter()
+            .rev()
+            .find(|(cached, _)| *cached == key)
+            .map(|(_, handle)| handle)
+        })
         .cloned()
         .map_or(Target::Pending, Target::Ready)
     })
@@ -515,11 +599,21 @@ impl App {
 
   /// What each role must show: `Off` when the setting, the view or the track is missing (immediate removal), `Empty` when
   /// the track has no image.
-  fn layer_targets(&self) -> ([Target; 4], [Target; 5]) {
+  fn layer_targets(&self) -> ([Target; 5], [Target; 5]) {
     let visual = &self.settings.visual;
     let playing = self.player.current.is_some();
-    let cover = if visual.cover_bg && playing {
+    let immersive_active = self.immersive_active();
+    let cover = if !immersive_active && visual.cover_bg && playing {
       self.blur_target(self.cover_bg_key())
+    } else {
+      Target::Off
+    };
+    let immersive = if immersive_active {
+      if playing {
+        self.blur_target(self.immersive_bg_key())
+      } else {
+        Target::Empty
+      }
     } else {
       Target::Off
     };
@@ -537,27 +631,34 @@ impl App {
     } else {
       Target::Off
     };
-    let custom = match self.background_url() {
-      None => Target::Off,
-      Some(url) => match self.custom_bg_key() {
-        Some(key) => self.blur_target(Some(key)),
-        None => self.raw_target(url, images::SIZE_HERO),
-      },
+    let custom = if immersive_active {
+      Target::Off
+    } else {
+      match self.background_url() {
+        None => Target::Off,
+        Some(url) => match self.custom_bg_key() {
+          Some(key) => self.blur_target(Some(key)),
+          None => self.raw_target(url, images::SIZE_HERO),
+        },
+      }
     };
     let halo = match self.hero_key() {
       Some(key) => self.blur_target(Some(key)),
       None => Target::Off,
     };
-    ([cover, banner, custom, halo], tvk)
+    ([cover, banner, custom, halo, immersive], tvk)
   }
 
   /// Updates the visuals: new image ready, fades advancing, wait too long.
   pub fn sync_layers(&mut self, now: Instant) {
-    let ([cover, banner, custom, halo], tvk) = self.layer_targets();
+    let ([cover, banner, custom, halo, immersive], tvk) = self.layer_targets();
     let visuals = &mut self.visuals;
     visuals
       .cover_bg
       .update(LayerRole::CoverBackground, cover, now);
+    visuals
+      .immersive_bg
+      .update(LayerRole::ImmersiveBackground, immersive, now);
     for (layer, target) in visuals.tvk_orbs.iter_mut().zip(tvk) {
       layer.update(LayerRole::FullScreenBackground, target, now);
     }
@@ -580,6 +681,15 @@ impl App {
     let mut jobs = Vec::new();
     for item in wanted {
       if visuals.blurred.contains_key(&item.key) || visuals.blur_in_flight.contains(&item.key) {
+        continue;
+      }
+      if let Some(pos) = visuals
+        .immersive_cache
+        .iter()
+        .position(|(cached, _)| *cached == item.key)
+      {
+        let entry = visuals.immersive_cache.remove(pos);
+        visuals.immersive_cache.push(entry);
         continue;
       }
       if let Some(Handle::Rgba {
@@ -605,10 +715,19 @@ impl App {
   pub fn blur_ready(&mut self, key: &BlurKey, decoded: Option<Decoded>) {
     self.visuals.blur_in_flight.remove(key);
     if let Some(decoded) = decoded {
-      self.visuals.blurred.insert(
-        key.clone(),
-        Handle::from_rgba(decoded.width, decoded.height, decoded.rgba),
-      );
+      let handle = Handle::from_rgba(decoded.width, decoded.height, decoded.rgba);
+      if key.ambient == Some(IMMERSIVE_PART) {
+        let cache = &mut self.visuals.immersive_cache;
+        if let Some(pos) = cache.iter().position(|(cached, _)| cached == key) {
+          cache.remove(pos);
+        }
+        cache.push((key.clone(), handle));
+        if cache.len() > IMMERSIVE_CACHE_CAPACITY {
+          cache.remove(0);
+        }
+      } else {
+        self.visuals.blurred.insert(key.clone(), handle);
+      }
     }
   }
 }
@@ -1104,5 +1223,186 @@ mod tests {
     let before = app.cover_bg_key();
     app.window.size = Some(Size::new(1300.0, 815.0));
     assert_eq!(app.cover_bg_key(), before);
+  }
+
+  #[test]
+  fn immersive_mode_crossfades_caches_lru_and_supersedes_cover_and_custom_bg() {
+    let mut app = app();
+    app.settings.theme_mode = crate::settings::ThemeMode::Immersive;
+    app.settings.visual.cover_bg = true;
+    app.settings.visual.bg_url = "fond.png".into();
+    app.settings.visual.bg_blur = 8;
+    assert!(app.cover_bg_key().is_none());
+    assert!(app.custom_bg_key().is_none());
+    assert!(app.immersive_bg_key().is_some());
+
+    load(&mut app, "https://exemple.org/p.jpg");
+    let t0 = Instant::now();
+    compute_blurs(&mut app);
+    app.sync_layers(t0);
+    let first = id(&app.visuals.immersive_bg.current);
+    assert!(first.is_some());
+    assert!(
+      app.visuals.immersive_bg.fade.is_some(),
+      "first cover fades in from dark fallback"
+    );
+    app.sync_layers(t0 + ms(500));
+    let mid_fade = app
+      .visuals
+      .immersive_bg
+      .fade
+      .as_ref()
+      .expect("1000 ms smoothstep fade still running at 500 ms");
+    assert!(
+      (mid_fade.progress - 0.5).abs() < 0.02,
+      "smoothstep midpoint expected near 0.5, got {}",
+      mid_fade.progress
+    );
+    app.sync_layers(t0 + ms(1050));
+    assert!(app.visuals.immersive_bg.fade.is_none());
+
+    next_title(&mut app, Some("https://exemple.org/q.jpg"));
+    load(&mut app, "https://exemple.org/q.jpg");
+    compute_blurs(&mut app);
+    app.sync_layers(t0 + ms(1100));
+    assert_eq!(
+      id(&app.visuals.immersive_bg.fade.as_ref().unwrap().from),
+      first
+    );
+
+    // Returning to p.jpg hits the LRU cache (0 blur jobs).
+    next_title(&mut app, Some("https://exemple.org/p.jpg"));
+    assert!(app.take_blur_jobs().is_empty(), "LRU cache hit");
+    app.sync_layers(t0 + ms(2200));
+    assert_eq!(id(&app.visuals.immersive_bg.current), first);
+
+    // Clearing playback fades back out to empty (dark fallback).
+    app.player.current = None;
+    app.sync_layers(t0 + ms(3300));
+    assert!(app.visuals.immersive_bg.current.is_none());
+    assert!(app.visuals.immersive_bg.fade.is_some());
+  }
+
+  #[test]
+  fn immersive_crossfades_even_when_system_reduced_motion_is_active() {
+    let mut app = app();
+    app.settings.theme_mode = crate::settings::ThemeMode::Immersive;
+    crate::motion::set_reduced(true);
+    crate::motion::set_perf(false);
+
+    load(&mut app, "https://exemple.org/p.jpg");
+    let t0 = Instant::now();
+    compute_blurs(&mut app);
+    app.sync_layers(t0);
+    assert!(app.visuals.immersive_bg.fade.is_some());
+
+    app.sync_layers(t0 + ms(1050));
+    assert!(app.visuals.immersive_bg.fade.is_none());
+
+    next_title(&mut app, Some("https://exemple.org/q.jpg"));
+    load(&mut app, "https://exemple.org/q.jpg");
+    compute_blurs(&mut app);
+    app.sync_layers(t0 + ms(1100));
+    assert!(app.visuals.immersive_bg.fade.is_some());
+
+    crate::motion::set_reduced(false);
+  }
+
+  #[test]
+  fn immersive_perf_mode_keeps_background_with_instant_cut() {
+    let mut app = app();
+    app.settings.theme_mode = crate::settings::ThemeMode::Immersive;
+    app.settings.perf_mode = true;
+    crate::motion::set_perf(true);
+    load(&mut app, "https://exemple.org/p.jpg");
+    compute_blurs(&mut app);
+    app.sync_layers(Instant::now());
+    assert!(app.visuals.immersive_bg.current.is_some());
+    assert!(app.visuals.immersive_bg.fade.is_none());
+    app.settings.perf_mode = false;
+    crate::motion::set_perf(false);
+  }
+
+  #[test]
+  fn immersive_prefetches_next_unblocked_track_for_zero_latency_crossfade() {
+    let mut app = app();
+    app.settings.theme_mode = crate::settings::ThemeMode::Immersive;
+    let url_a = "https://exemple.org/a.jpg";
+    let url_blocked = "https://exemple.org/blocked.jpg";
+    let url_b = "https://exemple.org/b.jpg";
+    let track_of = |id: &str, url: &str| Track {
+      id: Some(id.into()),
+      thumbnail: Some(url.into()),
+      platform: Some("ytmusic".into()),
+      ..Track::default()
+    };
+    let track_a = track_of("a", url_a);
+    let track_blocked = track_of("blocked", url_blocked);
+    let track_b = track_of("b", url_b);
+    assert!(app.data.toggle_block_track(&track_blocked));
+    app.player.current = Some(track_a.clone());
+    app.player.queue = vec![track_a, track_blocked, track_b.clone()];
+    app.player.index = Some(0);
+
+    // Before A is computed, do not contend on B yet.
+    assert!(app.immersive_next_bg_key().is_none());
+    assert!(
+      !app
+        .wanted_images()
+        .contains(&ImageKey::new(url_b, images::SIZE_CARD))
+    );
+
+    // Once A is ready, B (skipping blocked track) is wanted and precomputed silently.
+    let t0 = Instant::now();
+    load(&mut app, url_a);
+    compute_blurs(&mut app);
+    app.sync_layers(t0);
+    let current_shown = id(&app.visuals.immersive_bg.current);
+    assert!(current_shown.is_some());
+    assert_eq!(
+      app.immersive_next_bg_key().map(|k| k.url),
+      Some(url_b.to_string())
+    );
+    assert!(
+      app
+        .wanted_images()
+        .contains(&ImageKey::new(url_b, images::SIZE_CARD))
+    );
+    assert!(
+      !app
+        .wanted_images()
+        .contains(&ImageKey::new(url_blocked, images::SIZE_CARD))
+    );
+
+    // Finish B in the background: LRU cache warms up without disturbing A.
+    load(&mut app, url_b);
+    compute_blurs(&mut app);
+    assert_eq!(id(&app.visuals.immersive_bg.current), current_shown);
+
+    // Advancing to B hits cache with 0 blur jobs and starts crossfade immediately.
+    app.sync_layers(t0 + ms(1050));
+    app.player.index = Some(2);
+    app.player.current = Some(track_b);
+    assert!(app.take_blur_jobs().is_empty(), "instant prefetched hit");
+    assert_eq!(
+      id(&app.visuals.immersive_bg.fade.as_ref().unwrap().from),
+      current_shown
+    );
+    assert_ne!(id(&app.visuals.immersive_bg.current), current_shown);
+
+    // Shuffle, repeat, or matching cover URL suppresses prefetch.
+    app.player.queue.push(track_of("b2", url_b));
+    assert!(app.immersive_next_bg_key().is_none());
+    app
+      .player
+      .queue
+      .push(track_of("c", "https://exemple.org/c.jpg"));
+    app.player.queue.swap(3, 4);
+    assert!(app.immersive_next_bg_key().is_some());
+    app.player.shuffle = true;
+    assert!(app.immersive_next_bg_key().is_none());
+    app.player.shuffle = false;
+    app.player.repeat = true;
+    assert!(app.immersive_next_bg_key().is_none());
   }
 }

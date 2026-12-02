@@ -176,6 +176,8 @@ pub struct ShapeCover {
   /// Resting center of the cover in the canvas; `None`: the center of the canvas.
   pub center: Option<Point>,
   pub layer: CoverLayer,
+  /// Masque le carré extérieur à la forme avec `self.background` (désactivé sur fond immersif translucide).
+  pub mask_exterior: bool,
 }
 
 /// Part of the `m3cDraw` drawing. In the bar, the image and its mask stay cut at the bar edges, but the ring, raised and
@@ -281,7 +283,7 @@ impl<Message> canvas::Program<Message> for ShapeCover {
       }
       path.close();
     };
-    if self.layer != CoverLayer::Ring && self.has_image {
+    if self.layer != CoverLayer::Ring && self.has_image && self.mask_exterior {
       // `Canvas` does not clip an image along a path, and draws its images above its shapes: the image is a widget
       // placed under it in a `Stack`, and the outside of the shape is repainted in the bar color.
       // Only the image is masked (square of `ceil(cover * 1.06)`, plus 2 px): the rest of the canvas overflows onto
@@ -302,7 +304,7 @@ impl<Message> canvas::Program<Message> for ShapeCover {
           rule: fill::Rule::EvenOdd,
         },
       );
-    } else if self.layer != CoverLayer::Ring {
+    } else if self.layer != CoverLayer::Ring && !self.has_image {
       frame.fill(&Path::new(|path| outline(path)), self.fill);
     }
     if self.layer == CoverLayer::Body {

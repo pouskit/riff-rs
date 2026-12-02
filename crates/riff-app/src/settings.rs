@@ -40,6 +40,7 @@ pub const DEFAULT_HOME_ORDER: [&str; 4] = [
 ];
 
 /// Theme mode. `Auto` (`Auto (album)` in Riff) follows the cover of the current track, on a dark base.
+/// `Immersive` extends this to a full-frame ambient wallpaper-style background and translucent panels.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum ThemeMode {
@@ -47,6 +48,39 @@ pub enum ThemeMode {
   Dark,
   Light,
   Auto,
+  Immersive,
+}
+
+/// Immersive background mode settings (`native-settings.json`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct ImmersiveConfig {
+  /// Background brightness percentage (`20..=100`, default `55`).
+  pub brightness: u8,
+  /// Blur radius (`30..=200` at 1920 px reference width, default `100`).
+  pub blur: u16,
+  /// Blend ratio with the darkened cover dominant color (`0..=100`, default `50`).
+  pub color_mix: u8,
+  /// Opacity of translucent UI panels (`0..=90`, default `55`).
+  pub panel_opacity: u8,
+}
+
+impl Default for ImmersiveConfig {
+  fn default() -> Self {
+    Self {
+      brightness: 55,
+      blur: 100,
+      color_mix: 50,
+      panel_opacity: 55,
+    }
+  }
+}
+
+impl ImmersiveConfig {
+  /// Réinitialise les paramètres visuels du mode immersif aux valeurs par défaut.
+  pub fn reset(&mut self) {
+    *self = Self::default();
+  }
 }
 
 /// Origin of the settings at first launch: `Fresh` forbids any completion from `storage.json`.
@@ -215,6 +249,8 @@ pub struct NativeSettings {
   pub update_check: bool,
   /// Sync of the Windows wallpaper with the cover of the current track.
   pub wallpaper_sync: crate::system::wallpaper::WallpaperSyncConfig,
+  /// Full-frame ambient background and translucent panels for immersive mode.
+  pub immersive: ImmersiveConfig,
   /// Audio window.
   pub sound: SoundPrefs,
   /// Lyrics, visualizers and backgrounds.
@@ -288,6 +324,7 @@ impl Default for NativeSettings {
       reduce_motion: None,
       perf_mode: false,
       wallpaper_sync: crate::system::wallpaper::WallpaperSyncConfig::default(),
+      immersive: ImmersiveConfig::default(),
       sound: SoundPrefs::default(),
       visual: Box::default(),
       legacy: Map::new(),
@@ -325,6 +362,7 @@ impl NativeSettings {
       theme_mode: match storage.text("riff_theme_mode") {
         Some("light") => ThemeMode::Light,
         Some("auto") => ThemeMode::Auto,
+        Some("immersive") => ThemeMode::Immersive,
         _ => ThemeMode::Dark,
       },
       theme_accent: storage
@@ -413,6 +451,7 @@ impl NativeSettings {
         .map(|value| value == "true"),
       perf_mode: storage.text("riff_perf_mode") == Some("1"),
       wallpaper_sync: defaults.wallpaper_sync,
+      immersive: defaults.immersive,
       sound: SoundPrefs::imported_from(storage),
       visual: Box::new(VisualSettings::imported_from(storage)),
       legacy: Map::new(),
@@ -497,6 +536,7 @@ impl NativeSettings {
         ThemeMode::Dark => "dark",
         ThemeMode::Light => "light",
         ThemeMode::Auto => "auto",
+        ThemeMode::Immersive => "immersive",
       }
       .to_string(),
     );
@@ -1583,5 +1623,38 @@ mod tests {
     assert_eq!(riff.ui_lang, "ru");
     assert!(!riff.media_session);
     assert!(riff.legacy.contains_key("riff_font"));
+  }
+
+  #[test]
+  fn immersive_mode_and_config_round_trip_with_defaults() {
+    let mut settings = NativeSettings {
+      theme_mode: ThemeMode::Immersive,
+      immersive: ImmersiveConfig {
+        brightness: 70,
+        blur: 140,
+        color_mix: 35,
+        panel_opacity: 40,
+      },
+      ..NativeSettings::default()
+    };
+    let json = serde_json::to_string(&settings).unwrap();
+    let back: NativeSettings = serde_json::from_str(&json).unwrap();
+    assert_eq!(back.theme_mode, ThemeMode::Immersive);
+    assert_eq!(back.immersive, settings.immersive);
+
+    let partial: NativeSettings = serde_json::from_str(r#"{"themeMode":"immersive"}"#).unwrap();
+    assert_eq!(partial.theme_mode, ThemeMode::Immersive);
+    assert_eq!(partial.immersive, ImmersiveConfig::default());
+
+    settings.immersive.reset();
+    assert_eq!(
+      settings.immersive,
+      ImmersiveConfig {
+        brightness: 55,
+        blur: 100,
+        color_mix: 50,
+        panel_opacity: 55,
+      }
+    );
   }
 }

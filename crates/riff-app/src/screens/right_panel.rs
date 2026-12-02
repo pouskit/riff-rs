@@ -610,6 +610,8 @@ pub fn panel(app: &App) -> Element<'_, Message> {
   if app.ui.panel_controls.visible {
     layers = layers.push(header(app, roles));
   }
+  let immersive = app.immersive_active();
+  let panel_alpha = app.immersive_panel_alpha();
   let fill = background(app);
   let surface = container(
     mouse_area(layers)
@@ -621,9 +623,22 @@ pub fn panel(app: &App) -> Element<'_, Message> {
   .height(Fill)
   .clip(true)
   .style(move |_: &Theme| {
-    container::Style::default().background(fill).border(Border {
+    let bg = if immersive {
+      Color {
+        a: panel_alpha,
+        ..fill
+      }
+    } else {
+      fill
+    };
+    container::Style::default().background(bg).border(Border {
       radius: rp::RADIUS.into(),
-      ..Border::default()
+      color: if immersive {
+        with_alpha(roles.on_surface, 0.08)
+      } else {
+        Color::TRANSPARENT
+      },
+      width: if immersive { 1.0 } else { 0.0 },
     })
   });
   container(surface)

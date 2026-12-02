@@ -765,6 +765,9 @@ pub const UI_KEYS: &[&str] = &[
   "Restore the previous wallpaper when disabled",
   "Discovery mode",
   "For you and the radio skip your liked tracks and favorite artists, only similar ones",
+  "Immersive",
+  "Background brightness",
+  "Panel opacity",
 ];
 
 const ENGLISH: &str = "en";
@@ -1164,6 +1167,29 @@ mod tests {
       let i18n = I18n::load(lang, &empty_cache());
       for key in keys {
         assert!(UI_KEYS.contains(&key), "{key} missing from UI_KEYS");
+        assert!(
+          i18n.translated(key).is_some(),
+          "{key} non traduit en {lang}"
+        );
+      }
+    }
+  }
+
+  #[test]
+  fn immersive_labels_are_translated() {
+    let keys = [
+      "Immersive",
+      "Configure",
+      "Background brightness",
+      "Blur",
+      "Album colour mix",
+      "Panel opacity",
+      "Reset",
+    ];
+    for lang in ["fr", "ru", "uk"] {
+      let i18n = I18n::load(lang, &empty_cache());
+      for key in keys {
+        assert!(UI_KEYS.contains(&key), "{key} absent de UI_KEYS");
         assert!(
           i18n.translated(key).is_some(),
           "{key} non traduit en {lang}"

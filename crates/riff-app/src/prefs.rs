@@ -259,6 +259,7 @@ const THEME_MODES: &[(&str, &str)] = &[
   ("light", "Light"),
   ("dark", "Dark"),
   ("auto", "Auto (album)"),
+  ("immersive", "Immersive"),
 ];
 const PALETTES: &[(&str, &str)] = &[
   ("classic", "Classic"),
@@ -1089,6 +1090,8 @@ pub struct SettingsUi {
   pub mesh_opened: Option<std::time::Instant>,
   /// Sub-panel toggled by "Configure" on the "Sync Windows wallpaper" row.
   pub wallpaper_sync_open: bool,
+  /// Sub-panel toggled by "Configure" on the "Theme mode" row when Immersive is selected.
+  pub immersive_open: bool,
   pub order_drag: Option<(OrderList, usize)>,
   /// `translationEnabled` de `config.json`, lu au lancement.
   pub translation: bool,
@@ -1119,6 +1122,16 @@ pub enum WallpaperSyncMessage {
   Reset,
 }
 
+/// Configuration updates for the immersive album background mode.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ImmersiveMessage {
+  Brightness(u8),
+  Blur(u16),
+  ColorMix(u8),
+  PanelOpacity(u8),
+  Reset,
+}
+
 /// Page messages.
 #[derive(Debug, Clone)]
 pub enum SettingsMessage {
@@ -1138,6 +1151,9 @@ pub enum SettingsMessage {
   /// `Configure` button of `Sync Windows wallpaper`.
   WallpaperSyncTogglePanel,
   WallpaperSync(WallpaperSyncMessage),
+  /// Bouton « Configure » du mode immersif dans « Theme mode ».
+  ImmersiveTogglePanel,
+  Immersive(ImmersiveMessage),
   OrderPress(OrderList, usize),
   OrderEnter(OrderList, usize),
   OrderRelease,
@@ -1251,6 +1267,7 @@ impl App {
         ThemeMode::Dark => "dark",
         ThemeMode::Light => "light",
         ThemeMode::Auto => "auto",
+        ThemeMode::Immersive => "immersive",
       },
       TextKey::PaletteStyle => &self.settings.palette_style,
       TextKey::SearchPos => &self.data.search_pos,
@@ -1432,6 +1449,7 @@ impl App {
         let mode = match value.as_str() {
           "light" => ThemeMode::Light,
           "auto" => ThemeMode::Auto,
+          "immersive" => ThemeMode::Immersive,
           _ => ThemeMode::Dark,
         };
         return self.update(Message::SetThemeMode(mode));
@@ -1588,6 +1606,21 @@ impl App {
           WallpaperSyncMessage::ForceFillStyle(v) => ws.force_fill_style = v,
           WallpaperSyncMessage::RestoreOnStop(v) => ws.restore_on_stop = v,
           WallpaperSyncMessage::Reset => ws.reset_options(),
+        }
+        self.save_settings()
+      }
+      SettingsMessage::ImmersiveTogglePanel => {
+        self.ui.prefs.immersive_open = !self.ui.prefs.immersive_open;
+        Vec::new()
+      }
+      SettingsMessage::Immersive(msg) => {
+        let im = &mut self.settings.immersive;
+        match msg {
+          ImmersiveMessage::Brightness(pct) => im.brightness = pct.clamp(20, 100),
+          ImmersiveMessage::Blur(px) => im.blur = px.clamp(30, 200),
+          ImmersiveMessage::ColorMix(pct) => im.color_mix = pct.min(100),
+          ImmersiveMessage::PanelOpacity(pct) => im.panel_opacity = pct.min(90),
+          ImmersiveMessage::Reset => im.reset(),
         }
         self.save_settings()
       }
@@ -2015,6 +2048,57 @@ mod tests {
     assert!(app.settings.wallpaper_sync.enabled);
     assert_eq!(app.settings.wallpaper_sync.output_mode, OutputMode::Span);
     assert!((app.settings.wallpaper_sync.brightness - 0.6).abs() < 1e-6);
+  }
+
+  #[test]
+  fn immersive_panel_toggles_and_options_update_clamp_and_reset() {
+    let mut app = app();
+    assert!(!app.ui.prefs.immersive_open);
+    send(&mut app, SettingsMessage::ImmersiveTogglePanel);
+    assert!(app.ui.prefs.immersive_open);
+    send(&mut app, SettingsMessage::ImmersiveTogglePanel);
+    assert!(!app.ui.prefs.immersive_open);
+
+    send(
+      &mut app,
+      SettingsMessage::SetText(TextKey::ThemeMode, "immersive".into()),
+    );
+    assert_eq!(app.settings.theme_mode, ThemeMode::Immersive);
+    assert_eq!(app.text_pref(TextKey::ThemeMode), "immersive");
+
+    let effects = send(
+      &mut app,
+      SettingsMessage::Immersive(ImmersiveMessage::Brightness(10)),
+    );
+    assert!(saved(&effects));
+    assert_eq!(app.settings.immersive.brightness, 20);
+
+    send(
+      &mut app,
+      SettingsMessage::Immersive(ImmersiveMessage::Blur(250)),
+    );
+    assert_eq!(app.settings.immersive.blur, 200);
+
+    send(
+      &mut app,
+      SettingsMessage::Immersive(ImmersiveMessage::ColorMix(120)),
+    );
+    assert_eq!(app.settings.immersive.color_mix, 100);
+
+    send(
+      &mut app,
+      SettingsMessage::Immersive(ImmersiveMessage::PanelOpacity(99)),
+    );
+    assert_eq!(app.settings.immersive.panel_opacity, 90);
+
+    send(
+      &mut app,
+      SettingsMessage::Immersive(ImmersiveMessage::Reset),
+    );
+    assert_eq!(
+      app.settings.immersive,
+      crate::settings::ImmersiveConfig::default()
+    );
   }
 
   #[test]

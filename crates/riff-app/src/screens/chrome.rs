@@ -418,11 +418,32 @@ fn rail(app: &App) -> Element<'_, Message> {
 pub fn sidebar(app: &App) -> Element<'_, Message> {
   let width = tokens::css(app.data.sidebar_width as f32);
   if app.data.sidebar_width <= SIDEBAR_COLLAPSED_WIDTH {
+    let immersive = app.immersive_active();
+    let panel_alpha = app.immersive_panel_alpha();
+    let on_surface = app.theme.scheme.on_surface;
+    let on_surface = Color::from_rgb8(on_surface.red, on_surface.green, on_surface.blue);
     return container(rail(app))
       .width(width)
       .height(Fill)
-      .style(|theme: &Theme| {
-        container::Style::default().background(theme.extended_palette().background.weaker.color)
+      .style(move |theme: &Theme| {
+        let bg = theme.extended_palette().background.weaker.color;
+        if immersive {
+          container::Style::default()
+            .background(Color {
+              a: panel_alpha,
+              ..bg
+            })
+            .border(border::Border {
+              color: Color {
+                a: 0.08,
+                ..on_surface
+              },
+              width: 1.0,
+              ..border::Border::default()
+            })
+        } else {
+          container::Style::default().background(bg)
+        }
       })
       .into();
   }

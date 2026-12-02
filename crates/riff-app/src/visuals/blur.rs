@@ -47,6 +47,20 @@ impl BlurKey {
       ambient: None,
     }
   }
+
+  /// Clé d'un fond immersif plein cadre 320×180 (indépendant du ratio de fenêtre).
+  #[must_use]
+  pub fn immersive(url: &str, blur: u16, color_mix: u8) -> Self {
+    Self {
+      url: url.to_string(),
+      sigma_tenths: u32::from(blur),
+      aspect_tenths: 18,
+      zoom_percent: 100,
+      saturate_percent: u32::from(color_mix),
+      window_width: IMMERSIVE_WIDTH,
+      ambient: Some(IMMERSIVE_PART),
+    }
+  }
 }
 
 fn saturate(image: &mut RgbaImage, amount: f32) {
@@ -63,10 +77,13 @@ fn saturate(image: &mut RgbaImage, amount: f32) {
 /// Computes the background. `None`: empty image or invalid data.
 #[must_use]
 pub fn compute(width: u32, height: u32, rgba: &[u8], key: &BlurKey) -> Option<Decoded> {
-  let source = RgbaImage::from_raw(width, height, rgba.to_vec())?;
   if width == 0 || height == 0 {
     return None;
   }
+  if key.ambient == Some(IMMERSIVE_PART) {
+    return immersive_canvas(width, height, rgba, key);
+  }
+  let source = RgbaImage::from_raw(width, height, rgba.to_vec())?;
   match key.ambient {
     Some(SHADE_PART) => return Some(shade(key)),
     Some(index) => return Some(orb(&source, key, usize::from(index).min(3))),
@@ -109,6 +126,10 @@ pub fn compute(width: u32, height: u32, rgba: &[u8], key: &BlurKey) -> Option<De
 pub const AMBIENT_WIDTH: u32 = 256;
 /// Piece of the full-screen background that is not an orb: the vignette of `.tv-karaoke::before`. The orbs are numbered 0 to 3.
 pub const SHADE_PART: u8 = 4;
+/// Fond immersif plein cadre rendu par le moteur wallpaper en 320×180 (upscalé et dithéré sur GPU).
+pub const IMMERSIVE_PART: u8 = 5;
+pub const IMMERSIVE_WIDTH: u32 = 320;
+pub const IMMERSIVE_HEIGHT: u32 = 180;
 /// `#tvk-ambient-bg` : `background: #0d0d12` (`styles.css:6300-6313`).
 const AMBIENT_BASE: [f32; 3] = [13.0, 13.0, 18.0];
 /// `filter: ... saturate(1.95) contrast(1.12) brightness(0.76)` (`styles.css:6312`).
@@ -252,6 +273,33 @@ fn shade(key: &BlurKey) -> Decoded {
   }
 }
 
+/// Wallpaper-style 320x180 ambient render (darkened vibrant base + soft-capped blurred glow + color mix),
+/// rendered at unit brightness without CPU dithering since brightness and dithering run on the GPU.
+fn immersive_canvas(width: u32, height: u32, rgba: &[u8], key: &BlurKey) -> Option<Decoded> {
+  use crate::system::wallpaper::WallpaperSyncConfig;
+  use crate::system::wallpaper::render::{render_single, rgba_to_rgb};
+
+  let cover = rgba_to_rgb(width, height, rgba)?;
+  let mut params = WallpaperSyncConfig::default().render_params();
+  params.blur_px = key.sigma_tenths.clamp(30, 200);
+  params.blur_ref_width = 1920;
+  params.color_mix_ratio = key.saturate_percent.min(100) as u8;
+  params.brightness = 1.0;
+  params.dither = 0.0;
+  params.gradient_height = 0;
+
+  let rendered = render_single(&cover, IMMERSIVE_WIDTH, IMMERSIVE_HEIGHT, &params);
+  let mut out = Vec::with_capacity((IMMERSIVE_WIDTH * IMMERSIVE_HEIGHT * 4) as usize);
+  for rgb in rendered.data.as_chunks::<3>().0 {
+    out.extend_from_slice(&[rgb[0], rgb[1], rgb[2], 255]);
+  }
+  Some(Decoded {
+    width: IMMERSIVE_WIDTH,
+    height: IMMERSIVE_HEIGHT,
+    rgba: out,
+  })
+}
+
 /// Shared result.
 pub type Blurred = Arc<Decoded>;
 
@@ -375,5 +423,23 @@ mod tests {
   #[test]
   fn invalid_data_gives_nothing() {
     assert!(compute(10, 10, &[0; 3], &key(10)).is_none());
+  }
+
+  #[test]
+  fn immersive_render_outputs_320x180_opaque_rgba_and_responds_to_blur_and_mix() {
+    let rgba = split(128);
+    let sharp = compute(128, 128, &rgba, &BlurKey::immersive("c", 30, 0)).unwrap();
+    assert_eq!(
+      (sharp.width, sharp.height),
+      (IMMERSIVE_WIDTH, IMMERSIVE_HEIGHT)
+    );
+    assert_eq!(
+      sharp.rgba.len(),
+      (IMMERSIVE_WIDTH * IMMERSIVE_HEIGHT * 4) as usize
+    );
+    assert!(sharp.rgba.as_chunks::<4>().0.iter().all(|px| px[3] == 255));
+
+    let mixed = compute(128, 128, &rgba, &BlurKey::immersive("c", 180, 90)).unwrap();
+    assert_ne!(sharp.rgba, mixed.rgba);
   }
 }

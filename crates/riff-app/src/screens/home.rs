@@ -311,7 +311,7 @@ pub(super) fn line<'a>(
 
 /// Text fade: absent when a custom background replaces the page.
 pub(super) fn text_fade(app: &App, roles: Roles) -> Option<Color> {
-  (!app.settings.visual.has_background()).then_some(roles.page)
+  (!app.has_backdrop()).then_some(roles.page)
 }
 
 /// Content of a card's cover.

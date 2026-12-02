@@ -5,6 +5,7 @@ use crate::theme::ThemeSource;
 use crate::theme::tokens::mesh as mesh_tokens;
 use crate::theme::tokens::playlist_detail as hero;
 use crate::visuals::canvas::BarCanvas;
+use crate::visuals::immersive::ImmersiveProgram;
 use crate::visuals::mesh::{self, MeshKey, MeshProgram};
 use crate::visuals::state::{Layer, crossfade_opacities};
 use crate::visuals::viz;
@@ -163,9 +164,23 @@ pub fn mesh_program(
   }
 }
 
+/// Full-screen immersive mode layer (1-pass WGSL shader: cover blur, 1000 ms crossfade, brightness, and dithering).
+#[must_use]
+pub fn immersive_layer(app: &App) -> Element<'_, Message> {
+  let program = ImmersiveProgram::from_layer(
+    &app.visuals.immersive_bg,
+    f32::from(app.settings.immersive.brightness) / 100.0,
+    app.theme_fade.body.value(app.now),
+  );
+  shader(program).width(Fill).height(Fill).into()
+}
+
 /// Background layers, from lowest to highest. `#cover-bg` hides `#custom-bg` and the mesh, as in Riff.
 #[must_use]
 pub fn layers(app: &App) -> Vec<Element<'_, Message>> {
+  if app.immersive_active() {
+    return vec![immersive_layer(app)];
+  }
   let visual = &app.settings.visual;
   // `body.perf #cover-bg { display: none }` (`styles.css:8393`); `body.cover-bg-on` already hides the mesh and the custom background.
   if visual.cover_bg && crate::motion::perf() {
@@ -245,7 +260,7 @@ pub fn layer_image_rounded(
 /// black veil and the mask a gradient of the page color, which gives the same result on the page background.
 #[must_use]
 pub fn hero_glow(app: &App, page: Color, left: f32) -> Option<Element<'_, Message>> {
-  if app.settings.visual.has_background() {
+  if app.has_backdrop() {
     return None;
   }
   let layer = &app.visuals.hero_bg;

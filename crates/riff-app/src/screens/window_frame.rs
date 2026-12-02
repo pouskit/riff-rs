@@ -527,14 +527,16 @@ pub fn main_area<'a>(
   side: Option<Element<'a, Message>>,
 ) -> Element<'a, Message> {
   let roles = Roles::of(app);
-  let has_background = app.settings.visual.has_background();
+  let has_backdrop = app.has_backdrop();
+  let immersive = app.immersive_active();
+  let panel_alpha = app.immersive_panel_alpha();
   let glow = super::backdrop::hero_glow(app, roles.page, sidebar_width(app));
   // `m3ContainerOpen`: the fade is a veil of the page color, exact only on the solid background (no image or glow).
-  let veil = (!has_background && glow.is_none()).then_some(roles.page);
+  let veil = (!has_backdrop && glow.is_none()).then_some(roles.page);
   let screen: Element<'a, Message> =
     view_transition(screen, app.view_motion.pose(app.now), veil).into();
   // The glow replaces the page fades: `#main-content` does them with a mask, which lets the glow show through.
-  let screen = if has_background || glow.is_some() {
+  let screen = if has_backdrop || glow.is_some() {
     screen
   } else {
     stack![
@@ -569,9 +571,6 @@ pub fn main_area<'a>(
     None => content,
   };
   let page = container(content).width(Fill).height(Fill).style(move |_| {
-    if has_background {
-      return container::Style::default();
-    }
     // Concave corners of the sidebar (top and bottom) and of the playbar (right, bottom).
     let radius = border::Radius {
       top_left: shell::PANEL_RADIUS,
@@ -579,6 +578,24 @@ pub fn main_area<'a>(
       bottom_right: shell::PANEL_RADIUS,
       bottom_left: shell::PANEL_RADIUS,
     };
+    if immersive {
+      return container::Style::default()
+        .background(Color {
+          a: panel_alpha * 0.35,
+          ..roles.page
+        })
+        .border(border::Border {
+          color: Color {
+            a: 0.07,
+            ..roles.on_surface
+          },
+          width: 1.0,
+          radius,
+        });
+    }
+    if has_backdrop {
+      return container::Style::default();
+    }
     container::Style::default()
       .background(roles.page)
       .border(border::Border::default().rounded(radius))
@@ -592,7 +609,7 @@ pub fn main_area<'a>(
     .width(Fill)
     .height(Fill)
     .style(move |_| {
-      if has_background {
+      if has_backdrop {
         container::Style::default()
       } else {
         container::Style::default().background(roles.panel)
