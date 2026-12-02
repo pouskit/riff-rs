@@ -13,6 +13,8 @@ use tokio::net::TcpListener;
 
 const AUTH_URL: &str = "https://accounts.google.com/o/oauth2/v2/auth";
 const TOKEN_URL: &str = "https://oauth2.googleapis.com/token";
+const REVOKE_URL: &str = "https://oauth2.googleapis.com/revoke";
+const REVOKE_TIMEOUT: Duration = Duration::from_secs(10);
 const API_BASE: &str = "https://www.googleapis.com/youtube/v3";
 const SCOPE: &str = "https://www.googleapis.com/auth/youtube.readonly";
 const CALLBACK_PATH: &str = "/oauth2callback";
@@ -300,9 +302,47 @@ fn status_body(enabled: bool, connected: Result<bool, VaultUnavailable>) -> Valu
   body
 }
 
-/// `/api/google-logout`.
+/// Revokes the grant at Google (Developer Policies III.D.2). Revoking the refresh token also invalidates its
+/// access tokens; the access token is only a fallback, since an expired one may be refused. One attempt, no
+/// retry: a failure is logged and never blocks the local sign-out.
+async fn revoke(core: &Core, auth: &GoogleAuth) {
+  let token = if auth.refresh_token.is_empty() {
+    &auth.access_token
+  } else {
+    &auth.refresh_token
+  };
+  let body: String = url::form_urlencoded::Serializer::new(String::new())
+    .append_pair("token", token)
+    .finish();
+  let failure = match core
+    .net
+    .http_client
+    .post(REVOKE_URL)
+    .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
+    .body(body)
+    .timeout(REVOKE_TIMEOUT)
+    .send()
+    .await
+  {
+    Ok(response) if response.status().is_success() => return,
+    Ok(response) => format!("HTTP {}", response.status().as_u16()),
+    Err(_) => "Google unreachable".to_string(),
+  };
+  logging::log_entry(
+    "WARN",
+    &format!("Google token revocation failed ({failure}): signed out locally only"),
+  );
+}
+
+/// `/api/google-logout`: deletes the token from the vault first, so the local sign-out never waits for the
+/// network or survives a quit, then revokes the in-memory copy at Google.
 pub async fn logout(core: &Core) -> CoreResult {
-  match core.auth.secrets.delete(SecretName::GoogleAuth) {
+  let auth = load_auth(core);
+  let deleted = core.auth.secrets.delete(SecretName::GoogleAuth);
+  if let Some(auth) = auth {
+    revoke(core, &auth).await;
+  }
+  match deleted {
     Ok(()) => json_response(200, &json!({ "success": true })),
     Err(_) => json_response(
       500,
