@@ -398,11 +398,14 @@ fn refused_source(raw: &str, plain_is_path: bool) -> bool {
     return false;
   }
   let path = std::path::Path::new(raw);
-  if plain_is_path {
-    !local_image_path(path)
-  } else {
-    (raw.starts_with("\\\\") || raw.starts_with("//")) && !local_image_path(path)
-  }
+  // A schemeless `url` is opened as a path too: only a relative one (a service link without its
+  // scheme) stays harmless. `/\host` and `\??\UNC` have a root but no disk prefix.
+  let anchored = path.has_root()
+    || matches!(
+      path.components().next(),
+      Some(std::path::Component::Prefix(_))
+    );
+  (plain_is_path || anchored) && !local_image_path(path)
 }
 
 fn has_refused_source(item: &serde_json::Map<String, Value>) -> bool {
@@ -858,6 +861,9 @@ mod tests {
       serde_json::json!({ "id": "4", "path": "\\\\?\\UNC\\hote\\s\\a.mp3" }),
       serde_json::json!({ "id": "5", "url": "\\\\hote\\s\\a.mp3" }),
       serde_json::json!({ "id": "6", "path": "//hote/s/a.mp3" }),
+      serde_json::json!({ "id": "7", "url": "/\\hote\\s\\a.mp3" }),
+      serde_json::json!({ "id": "8", "url": "\\/hote/s/a.mp3" }),
+      serde_json::json!({ "id": "9", "url": "\\??\\UNC\\hote\\s\\a.mp3" }),
     ];
     if !cfg!(windows) {
       hostile.truncate(3);
