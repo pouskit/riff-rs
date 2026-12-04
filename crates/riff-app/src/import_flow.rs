@@ -855,9 +855,9 @@ mod tests {
     let effects = open(&mut app);
     assert_eq!(effects[0], Effect::QueryScale);
     assert!(!effects.contains(&Effect::UpdateYtDlp));
-    // Only two local core reads remain (tools and Google status, no network).
+    // Only one local core read remains (tools status, no network).
     assert!(effects.iter().all(|effect| match effect {
-      Effect::CoreJson { path, .. } => ["/api/tools-status", "/api/google-status"].contains(path),
+      Effect::CoreJson { path, .. } => *path == "/api/tools-status",
       other => !matches!(other, Effect::LoadLanguage(_) | Effect::AudioMix(..)),
     }));
     assert!(!app.ui.home.started);

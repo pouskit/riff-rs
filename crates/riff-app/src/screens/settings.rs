@@ -1505,11 +1505,10 @@ fn panel<'a>(app: &'a App, panel: Panel) -> Element<'a, Message> {
     Panel::Version => super::system::version_panel(app),
     Panel::Tools => super::manage::tools_panel(app),
     Panel::Imports => super::manage::imports_panel(app),
-    // These four accounts have buttons with the same label ("Log out", "Log in", "Import library") whose presence depends on the
+    // These three accounts have buttons with the same label ("Log out", "Log in", "Import library") whose presence depends on the
     // login: without salt, logging into an account shifts the rank of the following ones and the hover jumps to another button.
     Panel::Spotify => crate::motion::keyed("spotify", || super::manage::spotify_panel(app)),
     Panel::Lastfm => crate::motion::keyed("lastfm", || super::manage::lastfm_panel(app)),
-    Panel::Google => crate::motion::keyed("google", || super::manage::google_panel(app)),
     Panel::YoutubeSignIn => crate::motion::keyed("youtube", || super::manage::youtube_panel(app)),
     Panel::Folders => super::manage::folders_panel(app),
     Panel::Cache => super::manage::cache_panel(app),

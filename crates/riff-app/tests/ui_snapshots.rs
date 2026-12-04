@@ -4541,9 +4541,9 @@ fn motion_scenes() -> Vec<MotionScene> {
         toast_under_still_pointer(app, t0, 500, Some(2000));
       },
     },
-    // 73d: stable hover rank. Settings, Integrations: "Log out" of Spotify and of Google (`manage.rs`, same file and same label), that of
-    // Last.fm appears before them when the account logs in (conditional button). The account panels carry their salt (`motion::keyed`): the key of
-    // Google's "Log out" no longer depends on the number of "Log out" placed before it. Hovered at t0: that of Google; those of Spotify and Last.fm stay at
+    // 73d: stable hover rank. Settings, Integrations: "Log out" of Spotify and of Last.fm (`manage.rs`, same file and same label), that of
+    // Last.fm appears when the account logs in (conditional button). The account panels carry their salt (`motion::keyed`): the key of
+    // Spotify's "Log out" no longer depends on the number of "Log out" placed around it. Hovered at t0: that of Spotify; that of Last.fm stays at
     // rest at all times. Hover of a text button (`.btn-pill-primary`-like `--hl` 8%, `styles.css:7521`) on the row background in `.18s ease`
     // (`styles.css:7509`): progress 0 at 0 ms, 0.4085 at 45 ms, 0.8023 at 90 ms, 1 at 180 ms and after.
     MotionScene {
@@ -4553,10 +4553,8 @@ fn motion_scenes() -> Vec<MotionScene> {
       setup: |app, t0| {
         settings(app, Category::Integrations);
         app.ui.manage.spotify.connected = true;
-        app.ui.manage.google.enabled = true;
-        app.ui.manage.google.connected = true;
         app.ui.manage.lastfm.connected = true;
-        let key = motion::button_key_with("google", "manage.rs", "Log out", 0);
+        let key = motion::button_key_with("spotify", "manage.rs", "Log out", 0);
         app.ui.controls.set(key, true, t0);
       },
     },

@@ -23,7 +23,6 @@ pub fn open_folder(path: &Path) {
 pub fn is_allowed_external_url(u: &str) -> bool {
   let lower = u.trim().to_ascii_lowercase();
   lower.starts_with("https://accounts.spotify.com/")
-    || lower.starts_with("https://accounts.google.com/")
     || lower.starts_with("https://last.fm/")
     || lower.starts_with("https://www.last.fm/")
     || lower.starts_with("https://github.com/")
@@ -46,5 +45,20 @@ pub fn open_external_url(u: &str) {
   #[cfg(all(not(target_os = "windows"), not(target_os = "macos")))]
   {
     let _ = Command::new("xdg-open").arg(u.trim()).spawn();
+  }
+}
+
+#[cfg(test)]
+mod tests {
+  use super::is_allowed_external_url;
+
+  #[test]
+  fn google_sign_in_pages_are_not_external_urls_any_more() {
+    assert!(!is_allowed_external_url(
+      "https://accounts.google.com/o/oauth2/v2/auth?client_id=x"
+    ));
+    assert!(is_allowed_external_url(
+      "https://accounts.spotify.com/authorize"
+    ));
   }
 }

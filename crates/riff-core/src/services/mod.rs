@@ -25,7 +25,6 @@ use std::time::{Duration, SystemTime};
 use url::Url;
 
 pub mod download;
-pub mod google;
 pub mod imports;
 pub mod lastfm;
 pub mod lyrics;

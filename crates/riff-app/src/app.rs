@@ -321,7 +321,6 @@ pub enum Effect {
   LoadLocalInfo,
   OpenUrl(String),
   SpotifyLogin(String),
-  GoogleLogin,
   SaveLastfmKeys {
     key: String,
     secret: String,
@@ -777,7 +776,7 @@ impl App {
         None => Vec::new(),
       },
       Message::Audio(event) => self.audio_event(event),
-      Message::Core(event @ (CoreEvent::SpotifyLogin { .. } | CoreEvent::GoogleLogin { .. })) => {
+      Message::Core(event @ CoreEvent::SpotifyLogin { .. }) => {
         self.last_core_event = Some(event.clone());
         self.login_event(&event)
       }
@@ -3780,19 +3779,6 @@ fn run(effect: Effect, backend: &Arc<Backend>) -> Task<Message> {
             .map(|login| (login.url, login.redirect_uri))
             .map_err(|err| err.to_string()),
         ))
-      })
-    }
-    Effect::GoogleLogin => {
-      let core = Arc::clone(&backend.core);
-      Task::future(async move {
-        let result = match riff_core::services::google::client_id() {
-          Some(client_id) => riff_core::services::google::start_login(&core, &client_id)
-            .await
-            .map(|login| login.url)
-            .map_err(|err| err.to_string()),
-          None => Err("Google sign-in is not configured in this build: no client ID.".to_string()),
-        };
-        Message::Manage(ManageMessage::GoogleStarted(result))
       })
     }
     Effect::SaveLastfmKeys { key, secret } => {

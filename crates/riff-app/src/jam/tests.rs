@@ -666,7 +666,7 @@ fn received_tracks_are_sanitized() {
 fn received_urls_never_target_the_local_machine() {
   for bad in [
     "http://127.0.0.1:9/api/x",
-    "http://localhost:9/api/google-logout",
+    "http://localhost:9/api/spotify-logout",
     "http://LOCALHOST./api/x",
     "http://a.localhost/x",
     "http://0.0.0.0/x",
