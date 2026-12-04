@@ -4,7 +4,7 @@ use super::ytdlp::execute_yt_dlp;
 use super::*;
 
 const CHROME_UA: &str = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/131.0.0.0 Safari/537.36";
-const YT_BROWSE_UA: &str = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36";
+pub(crate) const YT_BROWSE_UA: &str = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36";
 
 // ---------------------------------------------------------------------------
 // Utilitaires
@@ -410,7 +410,7 @@ struct DirectPlaylist {
   tracks: Vec<Value>,
 }
 
-fn yt_text(v: Option<&Value>) -> String {
+pub(crate) fn yt_text(v: Option<&Value>) -> String {
   match v {
     Some(Value::String(s)) => s.clone(),
     Some(o) => {
@@ -455,13 +455,79 @@ fn parse_duration_str(s: &str) -> i64 {
   v as i64
 }
 
-struct Walker<'a> {
-  platform: &'a str,
-  seen: HashSet<String>,
-  tracks: Vec<Value>,
+pub(crate) struct Walker<'a> {
+  pub(crate) platform: &'a str,
+  pub(crate) seen: HashSet<String>,
+  pub(crate) tracks: Vec<Value>,
+}
+
+/// `m:ss` or `h:mm:ss`: digits only, so a badge such as `NEW` or `LIVE` is not read as a duration.
+fn is_clock_text(s: &str) -> bool {
+  let parts: Vec<&str> = s.split(':').collect();
+  (2..=3).contains(&parts.len())
+    && parts
+      .iter()
+      .all(|p| !p.is_empty() && p.len() <= 3 && p.bytes().all(|b| b.is_ascii_digit()))
+}
+
+/// A video id as YouTube writes it: short, `[A-Za-z0-9_-]`. Anything else is not a video of this list.
+fn is_plausible_video_id(id: &str) -> bool {
+  !id.is_empty()
+    && id.len() <= 32
+    && id
+      .bytes()
+      .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
 }
 
 impl Walker<'_> {
+  /// Reads a `lockupViewModel` (new YouTube list format). Only `LOCKUP_CONTENT_TYPE_VIDEO` is a track.
+  fn lockup(&mut self, item: &Value) {
+    if item.get("contentType").and_then(Value::as_str) != Some("LOCKUP_CONTENT_TYPE_VIDEO") {
+      return;
+    }
+    let id = first_str(&[
+      item.get("contentId"),
+      item.pointer("/rendererContext/commandContext/onTap/innertubeCommand/watchEndpoint/videoId"),
+    ]);
+    if !is_plausible_video_id(&id) || !self.seen.insert(id.clone()) {
+      return;
+    }
+    let text_at = |path: &str| {
+      item
+        .pointer(path)
+        .and_then(Value::as_str)
+        .unwrap_or_default()
+    };
+    let raw_t = text_at("/metadata/lockupMetadataViewModel/title/content")
+      .to_string()
+      .if_empty("untitled");
+    let raw_a = text_at(
+      "/metadata/lockupMetadataViewModel/metadata/contentMetadataViewModel/metadataRows/0/metadataParts/0/text/content",
+    )
+    .to_string()
+    .if_empty("unknown artist");
+    let duration = item
+      .pointer("/contentImage/thumbnailViewModel/overlays")
+      .and_then(Value::as_array)
+      .into_iter()
+      .flatten()
+      .filter_map(|o| {
+        o.pointer("/thumbnailBottomOverlayViewModel/badges")?
+          .as_array()
+      })
+      .flatten()
+      .filter_map(|b| b.pointer("/thumbnailBadgeViewModel/text")?.as_str())
+      .find(|t| is_clock_text(t))
+      .map_or(0, parse_duration_str);
+    self.push(
+      &id,
+      &raw_t,
+      &raw_a,
+      duration,
+      last_thumb_url(item.pointer("/contentImage/thumbnailViewModel/image/sources")),
+    );
+  }
+
   fn push(
     &mut self,
     id: &str,
@@ -488,7 +554,7 @@ impl Walker<'_> {
     ));
   }
 
-  fn walk(&mut self, node: &Value) {
+  pub(crate) fn walk(&mut self, node: &Value) {
     match node {
       Value::Object(map) => {
         if let Some(item) = map.get("playlistVideoRenderer") {
@@ -510,6 +576,9 @@ impl Walker<'_> {
               last_thumb_url(item.pointer("/thumbnail/thumbnails")),
             );
           }
+        }
+        if let Some(item) = map.get("lockupViewModel") {
+          self.lockup(item);
         }
         if let Some(item) = map.get("musicResponsiveListItemRenderer") {
           let id = first_str(&[
@@ -1004,6 +1073,92 @@ pub async fn playlist_import(core: &Core, params: Params) -> CoreResult {
 #[cfg(test)]
 mod tests {
   use super::*;
+
+  fn walk_tracks(data: &Value) -> Vec<Value> {
+    let mut walker = Walker {
+      platform: "ytmusic",
+      seen: HashSet::new(),
+      tracks: Vec::new(),
+    };
+    walker.walk(data);
+    walker.tracks
+  }
+
+  #[test]
+  fn walker_reads_a_video_lockup_view_model() {
+    let data = json!({ "items": [{ "lockupViewModel": {
+      "contentId": "vid00000001",
+      "contentType": "LOCKUP_CONTENT_TYPE_VIDEO",
+      "metadata": { "lockupMetadataViewModel": {
+        "title": { "content": "Some Song" },
+        "metadata": { "contentMetadataViewModel": { "metadataRows": [
+          { "metadataParts": [{ "text": { "content": "Some Artist" } }] }
+        ] } }
+      } },
+      "contentImage": { "thumbnailViewModel": {
+        "image": { "sources": [
+          { "url": "https://i.ytimg.com/small.jpg" },
+          { "url": "https://i.ytimg.com/large.jpg" }
+        ] },
+        "overlays": [
+          { "thumbnailHoverOverlayViewModel": {} },
+          { "thumbnailBottomOverlayViewModel": { "badges": [
+            { "thumbnailBadgeViewModel": { "text": "NEW" } },
+            { "thumbnailBadgeViewModel": { "text": "1:02:03" } }
+          ] } }
+        ]
+      } }
+    } }] });
+    let tracks = walk_tracks(&data);
+    assert_eq!(tracks.len(), 1);
+    let t = &tracks[0];
+    assert_eq!(t["id"], "vid00000001");
+    assert_eq!(t["title"], "Some Song");
+    assert_eq!(t["artist"], "Some Artist");
+    assert_eq!(t["duration"], 3723);
+    assert_eq!(t["thumbnail"], "https://i.ytimg.com/large.jpg");
+    assert_eq!(t["platform"], "ytmusic");
+  }
+
+  #[test]
+  fn walker_lockup_falls_back_to_the_watch_endpoint_and_skips_other_types() {
+    let data = json!([
+      { "lockupViewModel": {
+        "contentType": "LOCKUP_CONTENT_TYPE_VIDEO",
+        "rendererContext": { "commandContext": { "onTap": { "innertubeCommand": {
+          "watchEndpoint": { "videoId": "vid00000002" }
+        } } } }
+      } },
+      { "lockupViewModel": { "contentId": "PLxxxxxxxx", "contentType": "LOCKUP_CONTENT_TYPE_PLAYLIST" } },
+      { "lockupViewModel": { "contentId": "not an id!", "contentType": "LOCKUP_CONTENT_TYPE_VIDEO" } }
+    ]);
+    let tracks = walk_tracks(&data);
+    assert_eq!(tracks.len(), 1);
+    assert_eq!(tracks[0]["id"], "vid00000002");
+    assert_eq!(tracks[0]["title"], "untitled");
+    assert_eq!(tracks[0]["duration"], 0);
+    assert_eq!(
+      tracks[0]["thumbnail"],
+      "https://i.ytimg.com/vi/vid00000002/hqdefault.jpg"
+    );
+  }
+
+  #[test]
+  fn walker_still_reads_a_playlist_video_renderer() {
+    let data = json!({ "contents": [{ "playlistVideoRenderer": {
+      "videoId": "vid00000003",
+      "title": { "runs": [{ "text": "Old Song" }] },
+      "shortBylineText": { "runs": [{ "text": "Old Artist" }] },
+      "lengthSeconds": "185",
+      "thumbnail": { "thumbnails": [{ "url": "https://i.ytimg.com/old.jpg" }] }
+    } }] });
+    let tracks = walk_tracks(&data);
+    assert_eq!(tracks.len(), 1);
+    assert_eq!(tracks[0]["title"], "Old Song");
+    assert_eq!(tracks[0]["artist"], "Old Artist");
+    assert_eq!(tracks[0]["duration"], 185);
+    assert_eq!(tracks[0]["thumbnail"], "https://i.ytimg.com/old.jpg");
+  }
 
   #[test]
   fn smart_title_splits_artist_from_generic_channel() {

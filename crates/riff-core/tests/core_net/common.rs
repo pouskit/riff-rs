@@ -282,3 +282,6 @@ pub async fn stream_of(result: CoreResult) -> (u16, Vec<(String, String)>, Vec<u
 pub fn core_offline_with_store(store: Arc<dyn SecretStore>) -> Arc<Core> {
   core_with_store(&temp_dir(), store)
 }
+
+/// Mutual exclusion of the tests that touch the YouTube session file (shared disk state of the binary).
+pub static SESSION: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());

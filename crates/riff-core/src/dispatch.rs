@@ -4,13 +4,14 @@ use crate::core::Core;
 use crate::reply::{CoreResult, Method, Params, text_response};
 use crate::services::{
   download, imports, lastfm, lyrics, playback, playlist, search, spotify, stream, tools, translate,
+  ytm_likes,
 };
 use crate::{covers, discovery, events, library, releases};
 use std::sync::Arc;
 
 /// Routes reserved to one method: with another, the response is a 404.
 const GET_ONLY: [&str; 1] = ["/api/audio-output-info"];
-const POST_ONLY: [&str; 12] = [
+const POST_ONLY: [&str; 13] = [
   "/api/state",
   "/api/proxy-config",
   "/api/vibe",
@@ -23,6 +24,7 @@ const POST_ONLY: [&str; 12] = [
   "/api/i18n-batch",
   "/api/save-custom-lyrics",
   "/api/releases",
+  "/api/ytm-likes",
 ];
 
 /// Calls the operation for the given path. `None` if the path does not exist.
@@ -54,6 +56,7 @@ pub async fn call(
     "/api/check-cache" => library::check_cache(core, params).await,
     "/api/download" => download::download(core, params).await,
     "/api/playlist-import" => playlist::playlist_import(core, params).await,
+    "/api/ytm-likes" => ytm_likes::ytm_likes(core, params).await,
     "/api/tools-status" | "/api/tools/status" => tools::tools_status(core).await,
     "/api/tools-install" | "/api/tools/install" => tools::tools_install(core).await,
     "/api/proxy-test" => tools::proxy_test(core, method, params).await,
