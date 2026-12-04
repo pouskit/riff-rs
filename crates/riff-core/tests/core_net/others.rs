@@ -792,6 +792,7 @@ async fn yandex_import_without_network_is_an_error() {
 /// Cookie file lifecycle (shared disk state: a single test, steps in order).
 #[test]
 fn cookies_file_lifecycle() {
+  let _session = crate::common::SESSION.blocking_lock();
   let core_root = root();
   let path = ytdlp::yt_cookies_path();
   assert_eq!(
