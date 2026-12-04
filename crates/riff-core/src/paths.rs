@@ -25,7 +25,6 @@ pub const RIFF_DATA_ENTRIES: &[&str] = &[
   "playback-state.json",
   "playback-position.json",
   "yt-cookies.txt",
-  "google-oauth.enc",
   "spotify-auth.enc",
   ".yt-logged-out",
   ".rifftutorial",

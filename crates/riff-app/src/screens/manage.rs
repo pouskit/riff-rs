@@ -388,50 +388,6 @@ pub fn lastfm_panel(app: &App) -> Element<'_, Message> {
   with_progress(app, body, &lastfm.progress)
 }
 
-/// Google account: disabled without client ID.
-#[must_use]
-pub fn google_panel(app: &App) -> Element<'_, Message> {
-  let google = &app.ui.manage.google;
-  if !google.enabled {
-    return text(
-      app
-        .i18n
-        .t("Not available: this build has no Google client ID."),
-    )
-    .size(13)
-    .into();
-  }
-  let mut body = Column::new().spacing(8);
-  if google.connected {
-    body = body
-      .push(switch(
-        app.i18n.t("Import as YouTube Music tracks"),
-        google.ytmusic,
-        |value| send(ManageMessage::GoogleMusic(value)),
-      ))
-      .push(
-        row![
-          tonal(
-            app.i18n.t("Import library"),
-            (google.progress != Progress::Running)
-              .then_some(send(ManageMessage::GoogleImportLibrary))
-          ),
-          text_button(
-            app.i18n.t("Log out"),
-            Some(send(ManageMessage::GoogleLogout))
-          ),
-        ]
-        .spacing(8),
-      );
-  } else {
-    body = body.push(filled(
-      app.i18n.t("Log in"),
-      (google.progress != Progress::Running).then_some(send(ManageMessage::GoogleConnect)),
-    ));
-  }
-  with_progress(app, body, &google.progress)
-}
-
 /// Connexion YouTube de lecture.
 #[must_use]
 pub fn youtube_panel(app: &App) -> Element<'_, Message> {

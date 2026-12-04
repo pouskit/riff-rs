@@ -1,5 +1,5 @@
 //! Public functions of `services` without recorded network: `youtube`, `stream`, `tools`, `download`, `spotify`,
-//! `google`, `imports`, `ytdlp`. No external process is launched (`RIFF_YTDLP` and `RIFF_FFMPEG` point to
+//! `imports`, `ytdlp`. No external process is launched (`RIFF_YTDLP` and `RIFF_FFMPEG` point to
 //! 4-byte non-executable files). What requires `yt-dlp`, `ffmpeg` or a real page is not covered here.
 
 use crate::common::{
@@ -7,7 +7,7 @@ use crate::common::{
   write_fixture, write_fixture_with_body,
 };
 use riff_core::reply::{Method, Params, Reply};
-use riff_core::services::{download, google, imports, spotify, stream, tools, youtube, ytdlp};
+use riff_core::services::{download, imports, spotify, stream, tools, youtube, ytdlp};
 use serde_json::json;
 use std::time::Duration;
 
@@ -686,190 +686,6 @@ async fn spotify_get_with_retry_without_a_login_fails_before_any_request() {
   let core = core_offline();
   let result = spotify::get_with_retry(&core, "https://api.spotify.com/v1/me").await;
   assert!(result.is_err());
-  assert!(misses().is_empty());
-}
-
-// -------------------------------------------------------------------- google
-
-#[tokio::test]
-async fn google_status_and_logout_on_a_fresh_vault() {
-  let core = core_offline();
-  let (status, out) = json_of(google::status(&core).await);
-  assert_eq!(status, 200);
-  assert_eq!(out["connected"], false);
-  let (status, out) = json_of(google::logout(&core).await);
-  assert_eq!((status, out), (200, json!({"success": true})));
-  assert!(misses().is_empty(), "no saved login, nothing to revoke");
-}
-
-const GOOGLE_REVOKE: &str = "https://oauth2.googleapis.com/revoke";
-
-/// Vault holding a Google login, and a `Core` replaying the fixtures written by `build` in a fresh folder.
-fn google_signed_in(
-  refresh_token: &str,
-  build: impl FnOnce(&std::path::Path),
-) -> (
-  std::sync::Arc<riff_core::core::Core>,
-  std::sync::Arc<riff_core::secrets::MemoryStore>,
-  std::path::PathBuf,
-) {
-  use riff_core::secrets::{MemoryStore, SecretName, SecretStore};
-  use std::sync::atomic::{AtomicU32, Ordering};
-  static N: AtomicU32 = AtomicU32::new(0);
-  let store = std::sync::Arc::new(MemoryStore::default());
-  store
-    .set(
-      SecretName::GoogleAuth,
-      &json!({ "accessToken": "ACCESS", "refreshToken": refresh_token, "expiresAt": 1 })
-        .to_string(),
-    )
-    .expect("in-memory vault");
-  let dir = root().join(format!(
-    "google-revoke-{}",
-    N.fetch_add(1, Ordering::Relaxed)
-  ));
-  let _ = std::fs::remove_dir_all(&dir);
-  std::fs::create_dir_all(&dir).expect("folder");
-  build(&dir);
-  let core = crate::common::core_with_store(&dir, store.clone());
-  (core, store, dir)
-}
-
-fn google_vault_is_empty(store: &riff_core::secrets::MemoryStore) -> bool {
-  use riff_core::secrets::{SecretName, SecretStore};
-  store
-    .get(SecretName::GoogleAuth)
-    .expect("in-memory vault")
-    .is_none()
-}
-
-/// Without a fixture, the single miss names the fixture path, which is hashed from the request body: it proves
-/// that exactly one revocation was sent, with exactly `body`.
-fn assert_one_revocation_sent(dir: &std::path::Path, body: &[u8]) {
-  let expected = riff_core::net::replay::fixture_path(
-    dir,
-    "POST",
-    &url::Url::parse(GOOGLE_REVOKE).expect("URL"),
-    body,
-  );
-  let m = misses();
-  assert_eq!(m.len(), 1, "one revocation attempt, no retry: {m:?}");
-  assert!(m[0].contains(&expected.display().to_string()), "{m:?}");
-}
-
-#[tokio::test]
-async fn google_logout_sends_the_refresh_token_to_google() {
-  let (core, store, dir) = google_signed_in("REFRESH", |_| {});
-  let (status, out) = json_of(google::logout(&core).await);
-  assert_eq!((status, out), (200, json!({"success": true})));
-  assert_one_revocation_sent(&dir, b"token=REFRESH");
-  assert!(google_vault_is_empty(&store));
-}
-
-#[tokio::test]
-async fn google_logout_sends_the_access_token_without_a_refresh_token() {
-  let (core, store, dir) = google_signed_in("", |_| {});
-  let (status, _) = json_of(google::logout(&core).await);
-  assert_eq!(status, 200);
-  assert_one_revocation_sent(&dir, b"token=ACCESS");
-  assert!(google_vault_is_empty(&store));
-}
-
-#[tokio::test]
-async fn google_logout_succeeds_when_google_revokes_the_token() {
-  let (core, store, _) = google_signed_in("REVOKED", |dir| {
-    write_fixture_with_body(
-      dir,
-      "POST",
-      GOOGLE_REVOKE,
-      b"token=REVOKED",
-      200,
-      "{}",
-      "application/json",
-    );
-  });
-  let (status, out) = json_of(google::logout(&core).await);
-  assert_eq!((status, out), (200, json!({"success": true})));
-  let m = misses();
-  assert!(m.is_empty(), "{m:?}");
-  assert!(google_vault_is_empty(&store));
-}
-
-#[tokio::test]
-async fn google_logout_signs_out_locally_when_google_refuses_the_revocation() {
-  let (core, store, _) = google_signed_in("REFUSED", |dir| {
-    write_fixture_with_body(
-      dir,
-      "POST",
-      GOOGLE_REVOKE,
-      b"token=REFUSED",
-      400,
-      r#"{"error":"invalid_token"}"#,
-      "application/json",
-    );
-  });
-  let (status, out) = json_of(google::logout(&core).await);
-  assert_eq!((status, out), (200, json!({"success": true})));
-  let m = misses();
-  assert!(m.is_empty(), "{m:?}");
-  assert!(google_vault_is_empty(&store));
-}
-
-#[tokio::test]
-async fn google_logout_reports_a_vault_failure() {
-  let core = core_broken_vault();
-  let (status, out) = json_of(google::logout(&core).await);
-  assert_eq!(status, 500);
-  assert_eq!(out["error"], "Could not remove saved Google login");
-}
-
-#[tokio::test]
-async fn google_library_flags_an_unavailable_vault() {
-  let core = core_broken_vault();
-  let (status, out) = json_of(google::library(&core, query(&[])).await);
-  assert_eq!(status, 500);
-  assert_eq!(out["success"], false);
-  assert_eq!(
-    out["error"],
-    "Secure storage is unavailable. Google login could not be loaded."
-  );
-}
-
-#[tokio::test]
-async fn google_status_of_an_unconfigured_build_is_unchanged_with_a_failing_vault() {
-  let core = core_broken_vault();
-  let (status, out) = json_of(google::status(&core).await);
-  assert_eq!(status, 200);
-  assert_eq!(out, json!({"enabled": false, "connected": false}));
-}
-
-#[tokio::test]
-async fn google_unreadable_saved_login_keeps_the_sign_in_message() {
-  use riff_core::secrets::{MemoryStore, SecretName, SecretStore};
-  use std::sync::Arc;
-  let store = Arc::new(MemoryStore::default());
-  store
-    .set(SecretName::GoogleAuth, "{pas du json")
-    .expect("in-memory vault");
-  let core = crate::common::core_offline_with_store(store.clone());
-  let (status, out) = json_of(google::library(&core, query(&[])).await);
-  assert_eq!(status, 500);
-  assert_eq!(
-    out["error"],
-    "Sign in to Google before importing your YouTube library"
-  );
-  let (status, _) = json_of(google::logout(&core).await);
-  assert_eq!(status, 200);
-  assert!(misses().is_empty(), "no readable token, nothing to revoke");
-  assert!(store.get(SecretName::GoogleAuth).expect("vault").is_none());
-}
-
-#[tokio::test]
-async fn google_library_without_a_login_is_an_error_status() {
-  let core = core_offline();
-  let (status, out) = json_of(google::library(&core, query(&[])).await);
-  assert!(status >= 400, "statut {status} : {out}");
-  assert_eq!(out["success"], false);
   assert!(misses().is_empty());
 }
 

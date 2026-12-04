@@ -430,34 +430,6 @@ fn a_library_adds_likes_and_playlists() {
 }
 
 #[test]
-fn google_stays_disabled_without_a_client_id() {
-  let mut app = app();
-  reply(
-    &mut app,
-    ManageReply::GoogleStatus,
-    json!({ "enabled": false, "connected": false }),
-  );
-  assert!(!app.ui.manage.google.enabled);
-  assert!(send(&mut app, ManageMessage::GoogleConnect).is_empty());
-}
-
-#[test]
-fn a_vault_error_in_the_google_status_is_shown() {
-  let mut app = app();
-  reply(
-    &mut app,
-    ManageReply::GoogleStatus,
-    json!({ "enabled": true, "connected": false, "error": "Secure storage is unavailable. Google login could not be loaded." }),
-  );
-  assert_eq!(
-    app.ui.manage.google.progress,
-    Progress::Failed(
-      "Secure storage is unavailable. Google login could not be loaded.".to_string()
-    )
-  );
-}
-
-#[test]
 fn a_lastfm_vault_failure_raises_an_error_toast() {
   let mut app = app();
   for (item, text) in [
@@ -494,56 +466,6 @@ fn the_lastfm_vault_messages_are_translated() {
       assert!(!text.starts_with("Last.fm"), "{lang}: {text}");
     }
   }
-}
-
-#[test]
-fn google_connects_when_a_client_id_is_there() {
-  let mut app = app();
-  reply(
-    &mut app,
-    ManageReply::GoogleStatus,
-    json!({ "enabled": true, "connected": false }),
-  );
-  assert_eq!(
-    send(&mut app, ManageMessage::GoogleConnect),
-    [Effect::GoogleLogin]
-  );
-  assert_eq!(
-    send(
-      &mut app,
-      ManageMessage::GoogleStarted(Ok("https://accounts.google.com/x".to_string()))
-    ),
-    [Effect::OpenUrl("https://accounts.google.com/x".to_string())]
-  );
-  app.update(Message::Core(CoreEvent::GoogleLogin {
-    connected: true,
-    error: String::new(),
-  }));
-  assert!(app.ui.manage.google.connected);
-}
-
-#[test]
-fn the_google_library_asks_for_the_chosen_platform_and_shows_the_warning() {
-  let mut app = app();
-  send(&mut app, ManageMessage::GoogleMusic(true));
-  let effects = send(&mut app, ManageMessage::GoogleImportLibrary);
-  assert!(
-    matches!(&effects[0], Effect::CoreJson { path: "/api/google-library", query, .. } if query[0] == ("platform".to_string(), "ytmusic".to_string()))
-  );
-  reply(
-    &mut app,
-    ManageReply::GoogleLibrary,
-    json!({ "success": true, "likes": [], "playlists": [], "warning": "1,000" }),
-  );
-  assert_eq!(
-    app.ui.manage.google.progress,
-    Progress::Done("1,000".to_string())
-  );
-  failed(&mut app, ManageReply::GoogleLibrary, "quota");
-  assert_eq!(
-    app.ui.manage.google.progress,
-    Progress::Failed("quota".to_string())
-  );
 }
 
 #[test]

@@ -21,7 +21,7 @@ Riff has no servers of its own. It contacts the services below only in the cases
 | Kugou | Lyrics, over plaintext `http://` | `lyrics.kugou.com` |
 | NetEase Cloud Music | Lyrics, over plaintext `http://` | `music.163.com` |
 | Musixmatch | Lyrics | `apic-desktop.musixmatch.com` |
-| Google | YouTube Data sign-in (read-only, only with a client ID), translation (off by default) | `accounts.google.com`, `www.googleapis.com`, `oauth2.googleapis.com`, `translate.googleapis.com` |
+| Google | Translation (off by default) | `translate.googleapis.com` |
 | DeepL | Translation, if you provide an API key (off by default) | `api.deepl.com`, `api-free.deepl.com` |
 | MusicBrainz | New releases of followed artists, only if "Release notifications" is enabled (off by default); artist names and MusicBrainz IDs | `musicbrainz.org` |
 | Simple Icons | Brand icons, brand name only | `cdn.simpleicons.org` |

@@ -241,15 +241,6 @@ pub struct LastfmUi {
   pub scrobble: ScrobbleState,
 }
 
-/// Compte Google.
-#[derive(Debug, Clone, Default)]
-pub struct GoogleUi {
-  pub enabled: bool,
-  pub connected: bool,
-  pub progress: Progress,
-  pub ytmusic: bool,
-}
-
 /// YouTube playback session.
 #[derive(Debug, Clone, Default)]
 pub struct YoutubeUi {
@@ -279,7 +270,6 @@ pub struct ManageUi {
   pub import: ImportUi,
   pub spotify: SpotifyUi,
   pub lastfm: LastfmUi,
-  pub google: GoogleUi,
   pub youtube: YoutubeUi,
   pub storage: StorageUi,
 }
@@ -293,9 +283,6 @@ pub enum ManageReply {
   SpotifyStatus,
   SpotifyLogout,
   SpotifyLibrary,
-  GoogleStatus,
-  GoogleLogout,
-  GoogleLibrary,
   LastfmToken,
   LastfmSession,
   LastfmSent,
@@ -368,12 +355,6 @@ pub enum ManageMessage {
   LastfmToggle(bool),
   /// The vault rejected a Last.fm value.
   LastfmVaultFailed(LastfmVaultItem),
-  // Google.
-  GoogleConnect,
-  GoogleStarted(Result<String, String>),
-  GoogleLogout,
-  GoogleImportLibrary,
-  GoogleMusic(bool),
   // YouTube.
   CookiesPick,
   CookiesPicked(Result<(), String>),
@@ -550,7 +531,6 @@ impl App {
   pub(crate) fn startup_tools(&self) -> Vec<Effect> {
     vec![
       get(ManageReply::ToolsStatus, "/api/tools-status", Vec::new()),
-      get(ManageReply::GoogleStatus, "/api/google-status", Vec::new()),
       Effect::LoadLocalInfo,
     ]
   }
@@ -559,7 +539,6 @@ impl App {
   pub(crate) fn settings_opened(&self) -> Vec<Effect> {
     vec![
       Effect::LoadLocalInfo,
-      get(ManageReply::GoogleStatus, "/api/google-status", Vec::new()),
       get(
         ManageReply::SpotifyStatus,
         "/api/spotify-status",
@@ -798,15 +777,6 @@ impl App {
         let spotify = &mut self.ui.manage.spotify;
         spotify.connected = *connected;
         spotify.progress = if error.is_empty() {
-          Progress::Idle
-        } else {
-          Progress::Failed(error.clone())
-        };
-      }
-      riff_core::events::CoreEvent::GoogleLogin { connected, error } => {
-        let google = &mut self.ui.manage.google;
-        google.connected = *connected;
-        google.progress = if error.is_empty() {
           Progress::Idle
         } else {
           Progress::Failed(error.clone())
@@ -1090,13 +1060,6 @@ impl App {
         self.settings.lastfm_enabled = enabled;
         vec![self.save()]
       }
-      ManageMessage::GoogleConnect => {
-        if !self.ui.manage.google.enabled {
-          return Vec::new();
-        }
-        self.ui.manage.google.progress = Progress::Running;
-        vec![Effect::GoogleLogin]
-      }
       ManageMessage::LastfmVaultFailed(item) => vec![Effect::Toast(
         self.i18n.t(match item {
           LastfmVaultItem::ApiSecret => LASTFM_SECRET_NOT_SAVED,
@@ -1104,33 +1067,6 @@ impl App {
         }),
         ToastKind::Error,
       )],
-      ManageMessage::GoogleStarted(Ok(url)) => vec![Effect::OpenUrl(url)],
-      ManageMessage::GoogleStarted(Err(error)) => {
-        self.ui.manage.google.progress = Progress::Failed(error);
-        Vec::new()
-      }
-      ManageMessage::GoogleLogout => vec![get(
-        ManageReply::GoogleLogout,
-        "/api/google-logout",
-        Vec::new(),
-      )],
-      ManageMessage::GoogleImportLibrary => {
-        self.ui.manage.google.progress = Progress::Running;
-        let platform = if self.ui.manage.google.ytmusic {
-          "ytmusic"
-        } else {
-          "youtube"
-        };
-        vec![get(
-          ManageReply::GoogleLibrary,
-          "/api/google-library",
-          vec![("platform".to_string(), platform.to_string())],
-        )]
-      }
-      ManageMessage::GoogleMusic(ytmusic) => {
-        self.ui.manage.google.ytmusic = ytmusic;
-        Vec::new()
-      }
       ManageMessage::CookiesPick => vec![Effect::PickCookies],
       ManageMessage::CookiesPicked(result) => {
         match result {
@@ -1339,23 +1275,7 @@ impl App {
         self.ui.manage.spotify.progress = Progress::Idle;
         Vec::new()
       }
-      ManageReply::SpotifyLibrary => self.library_reply(result, true),
-      ManageReply::GoogleStatus => {
-        if let Ok(value) = result {
-          self.ui.manage.google.enabled = value["enabled"].as_bool().unwrap_or(false);
-          self.ui.manage.google.connected = value["connected"].as_bool().unwrap_or(false);
-          if let Some(error) = value["error"].as_str().filter(|error| !error.is_empty()) {
-            self.ui.manage.google.progress = Progress::Failed(error.to_string());
-          }
-        }
-        Vec::new()
-      }
-      ManageReply::GoogleLogout => {
-        self.ui.manage.google.connected = false;
-        self.ui.manage.google.progress = Progress::Idle;
-        Vec::new()
-      }
-      ManageReply::GoogleLibrary => self.library_reply(result, false),
+      ManageReply::SpotifyLibrary => self.library_reply(result),
       ManageReply::LastfmToken => {
         let lastfm = &mut self.ui.manage.lastfm;
         match result {
@@ -1405,7 +1325,7 @@ impl App {
     }
   }
 
-  fn library_reply(&mut self, result: Result<Value, String>, spotify: bool) -> Vec<Effect> {
+  fn library_reply(&mut self, result: Result<Value, String>) -> Vec<Effect> {
     let (progress, effects) = match result {
       Ok(value) if value["success"].as_bool() == Some(true) || value.get("likes").is_some() => {
         let (likes, lists) = self.apply_library(&value);
@@ -1422,11 +1342,7 @@ impl App {
       ),
       Err(error) => (Progress::Failed(error), Vec::new()),
     };
-    if spotify {
-      self.ui.manage.spotify.progress = progress;
-    } else {
-      self.ui.manage.google.progress = progress;
-    }
+    self.ui.manage.spotify.progress = progress;
     effects
   }
 }

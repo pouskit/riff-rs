@@ -13,11 +13,6 @@ pub enum CoreEvent {
     connected: bool,
     error: String,
   },
-  /// End of a login started by `google::start_login`.
-  GoogleLogin {
-    connected: bool,
-    error: String,
-  },
 }
 
 /// Records the application state and broadcasts it to subscribers.

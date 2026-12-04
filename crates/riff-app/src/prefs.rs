@@ -189,7 +189,6 @@ pub enum Panel {
   Imports,
   Spotify,
   Lastfm,
-  Google,
   YoutubeSignIn,
   Folders,
   Cache,
@@ -784,12 +783,6 @@ pub const ENTRIES: &[Entry] = &[
     "Yandex Music",
     "",
     Control::Import(ImportKind::Yandex),
-  ),
-  entry(
-    Category::Integrations,
-    "Google and YouTube",
-    "Imports your liked videos and playlists. Read-only access.",
-    Control::Panel(Panel::Google),
   ),
   entry(
     Category::Storage,

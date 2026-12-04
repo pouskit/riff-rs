@@ -3,8 +3,7 @@
 use crate::core::Core;
 use crate::reply::{CoreResult, Method, Params, text_response};
 use crate::services::{
-  download, google, imports, lastfm, lyrics, playback, playlist, search, spotify, stream, tools,
-  translate,
+  download, imports, lastfm, lyrics, playback, playlist, search, spotify, stream, tools, translate,
 };
 use crate::{covers, discovery, events, library, releases};
 use std::sync::Arc;
@@ -80,9 +79,6 @@ pub async fn call(
     "/api/spotify-status" => spotify::status(core).await,
     "/api/spotify-logout" => spotify::logout(core).await,
     "/api/spotify-library" => spotify::library(core, params).await,
-    "/api/google-status" => google::status(core).await,
-    "/api/google-logout" => google::logout(core).await,
-    "/api/google-library" => google::library(core, params).await,
     "/api/lyrics" => lyrics::lyrics(core, params).await,
     "/api/lyrics-words" => lyrics::lyrics_words(core, params).await,
     "/api/track-cover" => covers::track_cover(core, params).await,

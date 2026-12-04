@@ -48,11 +48,6 @@ const SERVICE_HOSTS: &[&str] = &[
   "open.spotify.com",
   // Spotify: Pathfinder API for public imports.
   "api-partner.spotify.com",
-  // Google: YouTube Data API and login tokens, only with a client ID.
-  "www.googleapis.com",
-  "oauth2.googleapis.com",
-  // Google: authorization page, opened in the browser.
-  "accounts.google.com",
   // Last.fm : API (biographie, auditeurs, scrobble).
   "ws.audioscrobbler.com",
   // Last.fm: authorization page.
@@ -130,6 +125,18 @@ mod tests {
     assert!(!is_allowed("evilgooglevideo.com"));
     assert!(!is_allowed("googlevideo.com.evil.example"));
     assert!(!is_allowed("evil.example"));
+  }
+
+  #[test]
+  fn google_oauth_hosts_are_refused() {
+    for host in [
+      "accounts.google.com",
+      "oauth2.googleapis.com",
+      "www.googleapis.com",
+    ] {
+      assert!(!is_allowed(host), "{host}");
+    }
+    assert!(is_allowed("translate.googleapis.com"));
   }
 
   #[test]
