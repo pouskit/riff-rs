@@ -2,6 +2,7 @@
 
 pub mod adopt;
 pub mod config;
+pub mod cookie_jar;
 pub mod core;
 pub mod covers;
 pub mod discord;

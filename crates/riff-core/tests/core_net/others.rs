@@ -798,6 +798,10 @@ fn cookies_file_lifecycle() {
     path.file_name().and_then(|n| n.to_str()),
     Some("yt-cookies.txt")
   );
+  assert_eq!(
+    path.parent(),
+    Some(riff_core::paths::session_dir().as_path())
+  );
   // Error: no file.
   let _ = std::fs::remove_file(&path);
   assert!(!ytdlp::has_yt_login_cookies());

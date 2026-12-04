@@ -10,6 +10,7 @@ use serde_json::Value;
 use std::collections::HashMap;
 use std::fmt::Debug;
 use std::sync::Mutex;
+use zeroize::{Zeroize, Zeroizing};
 
 /// Last.fm API key of the application, read-only and without `api_secret`: it identifies the client but opens
 /// no account. Every distributed client contains it anyway: it therefore stays in the binary, and the data stays
@@ -57,6 +58,182 @@ impl SecretName {
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 #[error("secret store unavailable: {0}")]
 pub struct SecretError(pub String);
+
+/// Magic of a sealed file.
+const SEAL_MAGIC: &[u8; 8] = b"RIFFSEAL";
+/// Format version written after the magic.
+const SEAL_VERSION: u8 = 1;
+
+/// Failure of [`seal`] or [`unseal`]. Never carries content.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+pub enum SealError {
+  /// The bytes do not start with the sealed-file magic.
+  #[error("data is not sealed")]
+  NotSealed,
+  /// Sealed by a newer format.
+  #[error("sealed with a newer format (version {0})")]
+  FutureVersion(u8),
+  /// Truncated, corrupted, or sealed for another user, machine or purpose.
+  #[error("sealed data unreadable")]
+  Unreadable,
+  /// The purpose is empty or has a character outside `[a-z0-9-]`.
+  #[error("invalid seal purpose")]
+  InvalidPurpose,
+  /// The platform refused to seal.
+  #[error("sealing failed")]
+  Failed,
+  /// Sealing is not available on this platform.
+  #[error("sealing unsupported on this platform")]
+  Unsupported,
+}
+
+fn check_purpose(purpose: &str) -> Result<(), SealError> {
+  let valid = !purpose.is_empty()
+    && purpose
+      .bytes()
+      .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-');
+  if valid {
+    Ok(())
+  } else {
+    Err(SealError::InvalidPurpose)
+  }
+}
+
+/// Seals `plain` for the current Windows user and machine (DPAPI), bound to `purpose`. Format: `RIFFSEAL`,
+/// one version byte, then the DPAPI blob.
+///
+/// # Errors
+/// [`SealError::InvalidPurpose`], [`SealError::Failed`], or [`SealError::Unsupported`] outside Windows.
+#[cfg(windows)]
+pub fn seal(purpose: &str, plain: &[u8]) -> Result<Vec<u8>, SealError> {
+  use windows::Win32::Foundation::{HLOCAL, LocalFree};
+  use windows::Win32::Security::Cryptography::{
+    CRYPT_INTEGER_BLOB, CRYPTPROTECT_UI_FORBIDDEN, CryptProtectData,
+  };
+  check_purpose(purpose)?;
+  let entropy = format!("riff-rs/webauth/{purpose}").into_bytes();
+  let input = CRYPT_INTEGER_BLOB {
+    cbData: u32::try_from(plain.len()).map_err(|_| SealError::Failed)?,
+    pbData: plain.as_ptr().cast_mut(),
+  };
+  let entropy_blob = CRYPT_INTEGER_BLOB {
+    cbData: u32::try_from(entropy.len()).map_err(|_| SealError::Failed)?,
+    pbData: entropy.as_ptr().cast_mut(),
+  };
+  let mut out = CRYPT_INTEGER_BLOB::default();
+  // SAFETY: `input` and `entropy_blob` point to buffers alive and unmodified during the call (the API only
+  // reads them); `out` is a valid destination, filled with a buffer allocated by the API.
+  unsafe {
+    CryptProtectData(
+      &raw const input,
+      None,
+      Some(&raw const entropy_blob),
+      None,
+      None,
+      CRYPTPROTECT_UI_FORBIDDEN,
+      &raw mut out,
+    )
+  }
+  .map_err(|_| SealError::Failed)?;
+  // SAFETY: on success `out.pbData` points to `out.cbData` readable bytes, until the `LocalFree` below.
+  let blob = unsafe { std::slice::from_raw_parts(out.pbData, out.cbData as usize) };
+  let mut sealed = Vec::with_capacity(SEAL_MAGIC.len() + 1 + blob.len());
+  sealed.extend_from_slice(SEAL_MAGIC);
+  sealed.push(SEAL_VERSION);
+  sealed.extend_from_slice(blob);
+  // SAFETY: `out.pbData` was allocated by the API with LocalAlloc and is not used afterwards.
+  unsafe {
+    let _ = LocalFree(Some(HLOCAL(out.pbData.cast())));
+  }
+  Ok(sealed)
+}
+
+/// Not available outside Windows.
+///
+/// # Errors
+/// Always [`SealError::Unsupported`], or [`SealError::InvalidPurpose`].
+#[cfg(not(windows))]
+pub fn seal(purpose: &str, _plain: &[u8]) -> Result<Vec<u8>, SealError> {
+  check_purpose(purpose)?;
+  Err(SealError::Unsupported)
+}
+
+/// Opens bytes written by [`seal`] with the same `purpose`. The plaintext is zeroed when dropped.
+///
+/// # Errors
+/// [`SealError::InvalidPurpose`], [`SealError::NotSealed`] (magic absent), [`SealError::FutureVersion`],
+/// [`SealError::Unreadable`] (empty blob, other user or purpose, corruption), or [`SealError::Unsupported`]
+/// outside Windows.
+pub fn unseal(purpose: &str, sealed: &[u8]) -> Result<Zeroizing<Vec<u8>>, SealError> {
+  check_purpose(purpose)?;
+  let rest = sealed
+    .strip_prefix(SEAL_MAGIC.as_slice())
+    .ok_or(SealError::NotSealed)?;
+  let (&version, blob) = rest.split_first().ok_or(SealError::Unreadable)?;
+  if version != SEAL_VERSION {
+    return Err(SealError::FutureVersion(version));
+  }
+  if blob.is_empty() {
+    return Err(SealError::Unreadable);
+  }
+  unprotect(purpose, blob)
+}
+
+#[cfg(windows)]
+fn unprotect(purpose: &str, blob: &[u8]) -> Result<Zeroizing<Vec<u8>>, SealError> {
+  use windows::Win32::Foundation::{HLOCAL, LocalFree};
+  use windows::Win32::Security::Cryptography::{
+    CRYPT_INTEGER_BLOB, CRYPTPROTECT_UI_FORBIDDEN, CryptUnprotectData,
+  };
+  let entropy = format!("riff-rs/webauth/{purpose}").into_bytes();
+  let input = CRYPT_INTEGER_BLOB {
+    cbData: u32::try_from(blob.len()).map_err(|_| SealError::Unreadable)?,
+    pbData: blob.as_ptr().cast_mut(),
+  };
+  let entropy_blob = CRYPT_INTEGER_BLOB {
+    cbData: u32::try_from(entropy.len()).map_err(|_| SealError::Unreadable)?,
+    pbData: entropy.as_ptr().cast_mut(),
+  };
+  let mut out = CRYPT_INTEGER_BLOB::default();
+  // SAFETY: `input` and `entropy_blob` point to buffers alive and unmodified during the call; `out` is a valid
+  // destination, filled with a buffer allocated by the API.
+  unsafe {
+    CryptUnprotectData(
+      &raw const input,
+      None,
+      Some(&raw const entropy_blob),
+      None,
+      None,
+      CRYPTPROTECT_UI_FORBIDDEN,
+      &raw mut out,
+    )
+  }
+  .map_err(|_| SealError::Unreadable)?;
+  if out.pbData.is_null() || out.cbData == 0 {
+    if !out.pbData.is_null() {
+      // SAFETY: `out.pbData` was allocated by the API with LocalAlloc and is not used afterwards.
+      unsafe {
+        let _ = LocalFree(Some(HLOCAL(out.pbData.cast())));
+      }
+    }
+    return Ok(Zeroizing::new(Vec::new()));
+  }
+  // SAFETY: `out.pbData` is non-null and, on success, points to `out.cbData` writable bytes owned by this
+  // function until the `LocalFree` below; no other reference to them exists.
+  let plain = unsafe { std::slice::from_raw_parts_mut(out.pbData, out.cbData as usize) };
+  let copy = Zeroizing::new(plain.to_vec());
+  plain.zeroize();
+  // SAFETY: `out.pbData` was allocated by the API with LocalAlloc, `plain` is not used afterwards.
+  unsafe {
+    let _ = LocalFree(Some(HLOCAL(out.pbData.cast())));
+  }
+  Ok(copy)
+}
+
+#[cfg(not(windows))]
+fn unprotect(_purpose: &str, _blob: &[u8]) -> Result<Zeroizing<Vec<u8>>, SealError> {
+  Err(SealError::Unsupported)
+}
 
 /// Secrets vault.
 pub trait SecretStore: Send + Sync + Debug {
@@ -276,5 +453,66 @@ mod tests {
       Err(keyring::Error::NoEntry)
     ));
     assert_eq!(delete_legacy_google(&store), Ok(()));
+  }
+
+  #[cfg(windows)]
+  #[test]
+  fn seal_then_unseal_round_trips_exactly() {
+    let plain = b"fake-cookie-data \x00\xff end";
+    let sealed = seal("youtube", plain).unwrap();
+    assert!(sealed.starts_with(b"RIFFSEAL\x01"));
+    assert!(!sealed.windows(plain.len()).any(|w| w == plain));
+    assert_eq!(unseal("youtube", &sealed).unwrap().as_slice(), plain);
+    let empty = seal("youtube", b"").unwrap();
+    assert_eq!(unseal("youtube", &empty).unwrap().as_slice(), b"");
+  }
+
+  #[cfg(windows)]
+  #[test]
+  fn unseal_with_another_purpose_fails() {
+    let sealed = seal("youtube", b"fake").unwrap();
+    assert_eq!(unseal("other", &sealed), Err(SealError::Unreadable));
+  }
+
+  #[test]
+  fn an_invalid_purpose_is_refused() {
+    for purpose in ["", "A", "a/b", "a b", "é"] {
+      assert_eq!(
+        seal(purpose, b"x"),
+        Err(SealError::InvalidPurpose),
+        "{purpose:?}"
+      );
+      assert_eq!(
+        unseal(purpose, b"RIFFSEAL\x01x"),
+        Err(SealError::InvalidPurpose),
+        "{purpose:?}"
+      );
+    }
+  }
+
+  #[test]
+  fn unseal_tells_the_failures_apart() {
+    assert_eq!(unseal("youtube", b""), Err(SealError::NotSealed));
+    assert_eq!(unseal("youtube", b"plain text"), Err(SealError::NotSealed));
+    assert_eq!(unseal("youtube", b"RIFFSEA"), Err(SealError::NotSealed));
+    assert_eq!(unseal("youtube", b"RIFFSEAL"), Err(SealError::Unreadable));
+    assert_eq!(
+      unseal("youtube", b"RIFFSEAL\x02blob"),
+      Err(SealError::FutureVersion(2))
+    );
+    assert_eq!(
+      unseal("youtube", b"RIFFSEAL\x01"),
+      Err(SealError::Unreadable)
+    );
+  }
+
+  #[cfg(windows)]
+  #[test]
+  fn a_corrupted_blob_is_unreadable() {
+    let mut sealed = seal("youtube", b"fake").unwrap();
+    let last = sealed.len() - 1;
+    sealed[last] ^= 0xff;
+    sealed.truncate(sealed.len() - 3);
+    assert_eq!(unseal("youtube", &sealed), Err(SealError::Unreadable));
   }
 }

@@ -150,13 +150,6 @@ pub async fn audio_proxy(core: &Arc<Core>, method: Method, params: Params) -> Co
         req = req.header(header::RANGE, "bytes=0-");
       }
       req = req.header(header::USER_AGENT, google_video_user_agent(&current));
-      let client_name = query_param(&current, "c").to_uppercase();
-      if matches!(client_name.as_str(), "WEB" | "WEB_REMIX" | "TVHTML5")
-        && let Some(auth) = ytdlp::yt_auth_headers("https://www.youtube.com")
-        && let Some((_, cookie)) = auth.into_iter().find(|(k, _)| *k == "Cookie")
-      {
-        req = req.header(header::COOKIE, cookie);
-      }
     } else {
       let ua = headers.get("user-agent").unwrap_or(UA_WEB);
       req = req.header(header::USER_AGENT, ua);
