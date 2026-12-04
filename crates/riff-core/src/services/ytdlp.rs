@@ -4,6 +4,7 @@ use std::io::Read;
 use std::path::Path;
 use std::sync::atomic::{AtomicU64, Ordering};
 use tokio::process::Command;
+use zeroize::Zeroizing;
 
 /// Public page read by yt-dlp to close cleanly and write the cookies.
 const COOKIE_PROBE_URL: &str = "https://www.youtube.com/watch?v=jNQXAC9IVRw";
@@ -13,7 +14,7 @@ const COOKIE_FILE: &str = "yt-cookies.txt";
 #[cfg(windows)]
 const SEAL_PURPOSE: &str = "youtube";
 /// Largest cookie file read, sealed or clear.
-const MAX_COOKIE_FILE: u64 = 8 * 1024 * 1024;
+const MAX_COOKIE_FILE: u64 = crate::cookie_jar::MAX_TEXT_BYTES;
 /// Age after which a yt-dlp copy left in `tmp/` is swept (a second instance may own a live one).
 const STALE_COPY_AGE: Duration = Duration::from_secs(3600);
 static COOKIE_SEQ: AtomicU64 = AtomicU64::new(0);
@@ -21,6 +22,12 @@ static COOKIE_SEQ: AtomicU64 = AtomicU64::new(0);
 /// Last file read: modification time, size, and the jar if the file decoded.
 type CookieCache = Option<(SystemTime, u64, Option<Arc<CookieJar>>)>;
 static COOKIE_CACHE: Mutex<CookieCache> = Mutex::new(None);
+/// Serializes the writers of the session file (import, reseal, migration, logout).
+static STORE_LOCK: Mutex<()> = Mutex::new(());
+
+fn lock_store() -> std::sync::MutexGuard<'static, ()> {
+  STORE_LOCK.lock().unwrap_or_else(|e| e.into_inner())
+}
 
 /// State of the YouTube session file.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -75,8 +82,7 @@ fn decode_store(bytes: &[u8]) -> Result<CookieJar, StoreError> {
   #[cfg(not(windows))]
   let plain = bytes;
   let text = std::str::from_utf8(&plain).map_err(|_| StoreError)?;
-  let mut jar = CookieJar::parse(text);
-  jar.retain_domain("youtube.com");
+  let jar = CookieJar::parse_domain(text, "youtube.com");
   if jar.has_yt_login() {
     Ok(jar)
   } else {
@@ -84,12 +90,12 @@ fn decode_store(bytes: &[u8]) -> Result<CookieJar, StoreError> {
   }
 }
 
-/// At most `MAX_COOKIE_FILE + 1` bytes of a file.
-fn read_bounded(path: &Path) -> std::io::Result<Vec<u8>> {
-  let mut bytes = Vec::new();
-  File::open(path)?
-    .take(MAX_COOKIE_FILE + 1)
-    .read_to_end(&mut bytes)?;
+/// At most `MAX_COOKIE_FILE + 1` bytes of a file, in a buffer sized from the file so it is never reallocated.
+fn read_bounded(path: &Path) -> std::io::Result<Zeroizing<Vec<u8>>> {
+  let file = File::open(path)?;
+  let size = file.metadata().map_or(0, |m| m.len()).min(MAX_COOKIE_FILE);
+  let mut bytes = Zeroizing::new(Vec::with_capacity(usize::try_from(size).unwrap_or(0) + 1));
+  file.take(MAX_COOKIE_FILE + 1).read_to_end(&mut bytes)?;
   Ok(bytes)
 }
 
@@ -169,16 +175,20 @@ pub fn yt_session_state() -> YtSession {
 /// YouTube cookies with a login in `bytes` (a `cookies.txt`), or `None`. Everything else is dropped.
 fn filtered_login_jar(bytes: &[u8]) -> Option<CookieJar> {
   let text = String::from_utf8_lossy(bytes);
-  let mut jar = CookieJar::parse(&text);
-  jar.retain_domain("youtube.com");
+  let jar = CookieJar::parse_domain(&text, "youtube.com");
   jar.has_yt_login().then_some(jar)
 }
 
-/// Encodes then writes `jar` to `target` atomically.
-fn store_jar(target: &Path, jar: &CookieJar) -> Result<(), String> {
+/// Encodes then writes `jar` to `target` atomically. The caller holds [`lock_store`].
+fn store_jar_locked(target: &Path, jar: &CookieJar) -> Result<(), String> {
   let result = write_cookies(target, &encode_store(jar)?);
   clear_cache();
   result
+}
+
+fn store_jar(target: &Path, jar: &CookieJar) -> Result<(), String> {
+  let _guard = lock_store();
+  store_jar_locked(target, jar)
 }
 
 /// Imports a user-chosen `cookies.txt` into `yt-cookies.txt`: only a valid YouTube session.
@@ -231,6 +241,7 @@ fn private_options() -> fs::OpenOptions {
 /// session file is gone.
 #[must_use]
 pub fn delete_cookies() -> bool {
+  let _guard = lock_store();
   let path = yt_cookies_path();
   let legacy = paths::resolve_data_dir().join(COOKIE_FILE);
   if !same_path(&legacy, &path) && fs::symlink_metadata(&legacy).is_ok_and(|m| m.is_file()) {
@@ -288,24 +299,53 @@ pub async fn import_browser_cookies(browser: &str) -> Result<(), String> {
   if let Some(parent) = temp.parent() {
     let _ = fs::create_dir_all(parent);
   }
+  // The temporary goes away in every case: success, failure, timeout or abandoned future.
+  let _temp_guard = TempFile(temp.clone());
   let mut command = Command::new(bin);
   command
     .args(browser_cookies_args(browser, &temp))
     .stdin(std::process::Stdio::null())
     .stdout(std::process::Stdio::null())
-    .stderr(std::process::Stdio::null())
-    .kill_on_drop(true);
+    .stderr(std::process::Stdio::null());
+  // On Windows `TreeKill` kills the whole tree: yt-dlp.exe (PyInstaller) launches a child process.
+  #[cfg(not(windows))]
+  command.kill_on_drop(true);
   #[cfg(windows)]
   command.creation_flags(0x0800_0000);
-  let ran = command.status().await;
+  let mut child = command
+    .spawn()
+    .map_err(|_| "No YouTube sign-in found in this browser".to_string())?;
+  let mut tree_kill = TreeKill(child.id());
+  let ran = child.wait().await;
+  tree_kill.disarm();
   // The export holds every cookie of the browser: only the YouTube ones leave this function.
   let jar = read_bounded(&temp)
     .ok()
     .and_then(|b| filtered_login_jar(&b));
-  let _ = fs::remove_file(&temp);
   match jar {
     Some(jar) if ran.is_ok() => store_jar(&target, &jar),
     _ => Err("No YouTube sign-in found in this browser".to_string()),
+  }
+}
+
+/// Removes a file when dropped.
+struct TempFile(PathBuf);
+
+impl Drop for TempFile {
+  fn drop(&mut self) {
+    remove_with_retries(&self.0);
+  }
+}
+
+/// Removes a file, trying again a few times if a process just killed still holds it.
+fn remove_with_retries(path: &Path) {
+  for attempt in 0..3 {
+    match fs::remove_file(path) {
+      Ok(()) => return,
+      Err(e) if e.kind() == std::io::ErrorKind::NotFound => return,
+      Err(_) if attempt < 2 => std::thread::sleep(Duration::from_millis(50)),
+      Err(_) => {}
+    }
   }
 }
 
@@ -368,8 +408,17 @@ fn read_clear_candidate(path: &Path) -> Option<(CookieJar, SystemTime)> {
 /// Moves the clear `yt-cookies.txt` of the data folder (or of the session folder) to the sealed store. Nothing is
 /// deleted before the sealed file is written and read back.
 fn migrate_in(session: &Path, data: &Path) {
+  let _guard = lock_store();
   let target = session.join(COOKIE_FILE);
-  let session_ok = load_store(&target).is_ok();
+  let session_ok = match load_store(&target) {
+    Ok(_) => true,
+    Err(LoadError::Io) => {
+      // The store may be fine but unreachable for now: nothing is replaced or deleted.
+      tracing::warn!("YouTube session store not readable, migration postponed to next launch");
+      return;
+    }
+    Err(_) => false,
+  };
   let mut candidates: Vec<PathBuf> = Vec::new();
   for dir in [data, session] {
     let path = dir.join(COOKIE_FILE);
@@ -387,7 +436,7 @@ fn migrate_in(session: &Path, data: &Path) {
     let Some((_, jar, _)) = clear.iter().max_by_key(|(_, _, mtime)| *mtime) else {
       return;
     };
-    let sealed = store_jar(&target, jar).is_ok() && load_store(&target).is_ok();
+    let sealed = store_jar_locked(&target, jar).is_ok() && load_store(&target).is_ok();
     if !sealed {
       tracing::warn!("YouTube session not migrated to the sealed store, will retry at next launch");
       return;
@@ -470,6 +519,7 @@ impl CookieCopy {
   }
 
   /// Seals the copy back if yt-dlp refreshed it and the sealed file did not change meanwhile. True if sealed.
+  /// The comparison is on the normalized cookies, so a changed header alone seals nothing.
   fn reseal_if_changed(&self) -> bool {
     let Some(bytes) = read_bounded(&self.path)
       .ok()
@@ -477,22 +527,24 @@ impl CookieCopy {
     else {
       return false;
     };
-    if sha2::Sha256::digest(&bytes).as_slice() == self.hash {
-      return false;
-    }
     let Some(jar) = filtered_login_jar(&bytes) else {
       return false;
     };
+    if sha2::Sha256::digest(jar.to_netscape().as_bytes()).as_slice() == self.hash {
+      return false;
+    }
+    // The check of the modification time and the write are one critical section against logout and import.
+    let _guard = lock_store();
     let unchanged = fs::metadata(&self.target)
       .and_then(|m| m.modified())
       .is_ok_and(|m| m == self.sealed_mtime);
-    unchanged && store_jar(&self.target, &jar).is_ok()
+    unchanged && store_jar_locked(&self.target, &jar).is_ok()
   }
 }
 
 impl Drop for CookieCopy {
   fn drop(&mut self) {
-    let _ = fs::remove_file(&self.path);
+    remove_with_retries(&self.path);
   }
 }
 
@@ -749,6 +801,43 @@ mod cookie_tests {
       ".example.com\tTRUE\t/\tTRUE\t1\tLOGIN_INFO\tv\n"
     ));
     assert!(cookie_jar_has_yt_login(JAR));
+  }
+
+  #[test]
+  fn a_large_export_with_youtube_last_is_accepted() {
+    let mut text = ".example.com\tTRUE\t/\tTRUE\t1\tA\tfake\n".repeat(3_500);
+    text.push_str(JAR_B);
+    assert!(filtered_login_jar(text.as_bytes()).is_some());
+  }
+
+  #[test]
+  fn a_changed_header_alone_does_not_reseal() {
+    let root = TempDir::new("reseal-header");
+    put_store(&root, JAR);
+    let copy = prepare_cookie_copy(&root).unwrap();
+    let text = fs::read_to_string(copy.path()).unwrap();
+    let body = text.split_once('\n').unwrap().1;
+    fs::write(
+      copy.path(),
+      format!("# Netscape HTTP Cookie File\n# other header\n{body}"),
+    )
+    .unwrap();
+    assert!(!copy.reseal_if_changed());
+  }
+
+  #[test]
+  fn a_store_that_cannot_be_read_blocks_the_migration() {
+    let root = TempDir::new("migrate-io");
+    let (session, data) = (root.join("session"), root.join("data"));
+    fs::create_dir_all(sealed_path(&session)).unwrap();
+    fs::create_dir_all(&data).unwrap();
+    fs::write(data.join("yt-cookies.txt"), JAR).unwrap();
+    migrate_in(&session, &data);
+    assert_eq!(
+      fs::read(data.join("yt-cookies.txt")).unwrap(),
+      JAR.as_bytes()
+    );
+    assert!(sealed_path(&session).is_dir());
   }
 
   #[test]

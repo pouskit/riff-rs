@@ -209,8 +209,17 @@ fn unprotect(purpose: &str, blob: &[u8]) -> Result<Zeroizing<Vec<u8>>, SealError
     )
   }
   .map_err(|_| SealError::Unreadable)?;
-  // SAFETY: on success `out.pbData` points to `out.cbData` writable bytes owned by this function until the
-  // `LocalFree` below; no other reference to them exists.
+  if out.pbData.is_null() || out.cbData == 0 {
+    if !out.pbData.is_null() {
+      // SAFETY: `out.pbData` was allocated by the API with LocalAlloc and is not used afterwards.
+      unsafe {
+        let _ = LocalFree(Some(HLOCAL(out.pbData.cast())));
+      }
+    }
+    return Ok(Zeroizing::new(Vec::new()));
+  }
+  // SAFETY: `out.pbData` is non-null and, on success, points to `out.cbData` writable bytes owned by this
+  // function until the `LocalFree` below; no other reference to them exists.
   let plain = unsafe { std::slice::from_raw_parts_mut(out.pbData, out.cbData as usize) };
   let copy = Zeroizing::new(plain.to_vec());
   plain.zeroize();
