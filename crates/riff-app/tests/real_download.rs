@@ -317,6 +317,10 @@ fn cookies_are_imported_then_deleted_by_the_log_out_button() {
   )
   .unwrap();
   import_cookies(&source).unwrap();
+  assert_eq!(
+    yt_cookies_path().parent(),
+    Some(riff_core::paths::session_dir().as_path())
+  );
   assert!(
     yt_cookies_path().starts_with(isolated_data_dir().canonicalize().unwrap())
       || yt_cookies_path().starts_with(isolated_data_dir())

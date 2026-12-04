@@ -24,7 +24,6 @@ pub const RIFF_DATA_ENTRIES: &[&str] = &[
   "native-settings.json",
   "playback-state.json",
   "playback-position.json",
-  "yt-cookies.txt",
   "spotify-auth.enc",
   ".yt-logged-out",
   ".rifftutorial",
@@ -194,6 +193,16 @@ pub fn state_dir() -> PathBuf {
 
 pub fn config_path() -> PathBuf {
   config_dir().join("config.json")
+}
+
+/// Folder of the sealed web sessions (`yt-cookies.txt`): `RIFF_DATA_DIR` if set, else the default data folder.
+/// Never the `dataDir` of `config.json`: DPAPI seals per user and machine, and that folder may sit on a shared
+/// disk or a synchronized one (OneDrive), where a sealed file would be unreadable elsewhere or leave the machine.
+pub fn session_dir() -> PathBuf {
+  match data_dir_override() {
+    Some(p) => fs::canonicalize(&p).unwrap_or(p),
+    None => default_data_dir(),
+  }
 }
 
 pub fn resolve_data_dir() -> PathBuf {
@@ -476,5 +485,10 @@ mod tests {
       let _ = env::set_current_dir(p);
     }
     assert_eq!(found, None);
+  }
+
+  #[test]
+  fn the_sealed_session_is_not_a_data_entry() {
+    assert!(!RIFF_DATA_ENTRIES.contains(&"yt-cookies.txt"));
   }
 }
