@@ -92,8 +92,8 @@ fn main() -> iced::Result {
     }
     // Main instance only: a moved executable takes its place again in session startup.
     autostart::refresh_at_launch();
-    // Leftovers of the removed Google sign-in: vault entry and sealed token file, best effort.
-    riff_core::secrets::remove_legacy_google(&paths::resolve_data_dir());
+    // Leftovers of the removed Google sign-in: vault entry only, best effort.
+    riff_core::secrets::remove_legacy_google();
   }
   // Taskbar identity: windows group with the `Riff (natif)` shortcut. Before the first window.
   #[cfg(windows)]

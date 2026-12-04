@@ -9,8 +9,6 @@ use crate::config;
 use serde_json::Value;
 use std::collections::HashMap;
 use std::fmt::Debug;
-use std::fs;
-use std::path::Path;
 use std::sync::Mutex;
 
 /// Last.fm API key of the application, read-only and without `api_secret`: it identifies the client but opens
@@ -124,8 +122,6 @@ impl KeyringStore {
 
 /// Vault account of the removed Google sign-in.
 const LEGACY_GOOGLE_ACCOUNT: &str = "google-auth";
-/// Sealed token file of the removed Google sign-in, in the data folder.
-const LEGACY_GOOGLE_FILE: &str = "google-oauth.enc";
 
 /// Deletes the vault entry of the removed Google sign-in. A missing entry is not an error. No network call.
 fn delete_legacy_google(store: &KeyringStore) -> Result<(), SecretError> {
@@ -135,21 +131,12 @@ fn delete_legacy_google(store: &KeyringStore) -> Result<(), SecretError> {
   }
 }
 
-fn remove_legacy_google_in(store: &KeyringStore, data_dir: &Path) {
-  if let Err(err) = delete_legacy_google(store) {
+/// Removes the vault entry `google-auth` left by the removed Google sign-in. The token file of Riff Electron
+/// in the data folder is never touched. Best effort, silent, to run once per launch in the main instance.
+pub fn remove_legacy_google() {
+  if let Err(err) = delete_legacy_google(&KeyringStore::default()) {
     tracing::warn!(account = LEGACY_GOOGLE_ACCOUNT, error = %err, "leftover Google vault entry not removed");
   }
-  if let Err(err) = fs::remove_file(data_dir.join(LEGACY_GOOGLE_FILE))
-    && err.kind() != std::io::ErrorKind::NotFound
-  {
-    tracing::warn!(file = LEGACY_GOOGLE_FILE, kind = ?err.kind(), "leftover Google token file not removed");
-  }
-}
-
-/// Removes what the removed Google sign-in left behind: the vault entry `google-auth` and the file
-/// `google-oauth.enc` of the data folder. Best effort, silent, to run once per launch in the main instance.
-pub fn remove_legacy_google(data_dir: &Path) {
-  remove_legacy_google_in(&KeyringStore::default(), data_dir);
 }
 
 impl SecretStore for KeyringStore {
@@ -250,23 +237,6 @@ mod tests {
     assert_eq!(store.get(name), Ok(None));
   }
 
-  #[test]
-  fn legacy_google_cleanup_removes_the_file_and_tolerates_its_absence() {
-    let dir = std::env::temp_dir().join(format!("riff-legacy-google-{}", std::process::id()));
-    fs::create_dir_all(&dir).unwrap();
-    let store = KeyringStore {
-      service: format!("riff-rs-test-legacy-{}", std::process::id()),
-    };
-    fs::write(dir.join(LEGACY_GOOGLE_FILE), "enc").unwrap();
-    fs::write(dir.join("user-data.json"), "{}").unwrap();
-    remove_legacy_google_in(&store, &dir);
-    assert!(!dir.join(LEGACY_GOOGLE_FILE).exists());
-    assert!(dir.join("user-data.json").is_file());
-    remove_legacy_google_in(&store, &dir);
-    remove_legacy_google_in(&store, &dir.join("missing"));
-    let _ = fs::remove_dir_all(&dir);
-  }
-
   /// A vault without the `google-auth` entry gives no error.
   #[cfg(windows)]
   #[test]
@@ -284,11 +254,19 @@ mod tests {
     let store = KeyringStore {
       service: format!("riff-rs-test-legacy-entry-{}", std::process::id()),
     };
+    // Removes the test entry from the real vault even if an assertion fails.
+    struct Cleanup<'a>(&'a KeyringStore);
+    impl Drop for Cleanup<'_> {
+      fn drop(&mut self) {
+        let _ = delete_legacy_google(self.0);
+      }
+    }
     store
       .entry_for(LEGACY_GOOGLE_ACCOUNT)
       .unwrap()
       .set_password("x")
       .unwrap();
+    let _cleanup = Cleanup(&store);
     assert_eq!(delete_legacy_google(&store), Ok(()));
     assert!(matches!(
       store
