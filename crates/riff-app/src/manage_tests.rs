@@ -831,11 +831,16 @@ fn an_account_round_trip_keeps_the_data_and_contains_no_secret() {
   app.data.favorites.push(Track {
     id: Some("a".to_string()),
     title: Some("A".to_string()),
+    thumbnail: Some("https://i.ytimg.com/vi/x/hqdefault.jpg".to_string()),
     ..Track::default()
   });
+  let own_cover = url::Url::from_file_path(riff_core::paths::local_covers_dir().join("abc.jpg"))
+    .unwrap()
+    .to_string();
   app.data.playlists.push(Playlist {
     id: Some("pl".to_string()),
     name: Some("P".to_string()),
+    cover: Some(own_cover.clone()),
     ..Playlist::default()
   });
   app.data.volume = 0.25;
@@ -880,12 +885,150 @@ fn an_account_round_trip_keeps_the_data_and_contains_no_secret() {
   send(&mut other, ManageMessage::AccountRead(Ok(Some(read))));
   assert_eq!(other.data.favorites.len(), 1);
   assert_eq!(other.data.playlists[0].name.as_deref(), Some("P"));
+  assert_eq!(
+    other.data.playlists[0].cover.as_deref(),
+    Some(own_cover.as_str())
+  );
+  assert_eq!(
+    other.data.favorites[0].thumbnail.as_deref(),
+    Some("https://i.ytimg.com/vi/x/hqdefault.jpg")
+  );
   assert!((other.data.volume - 0.25).abs() < 1e-6);
   assert_eq!(other.data.crossfade, 5);
   assert_eq!(other.player.crossfade, 5);
   assert_eq!(other.settings.nickname, "Hugo");
   assert_eq!(other.settings.sound.custom_presets[0].name, "C");
   assert_eq!(other.settings.lastfm_user, "moi");
+}
+
+#[test]
+fn importing_playlists_json_drops_local_routes_and_remote_paths() {
+  let mut app = app();
+  let raw = json!([{
+    "id": "a",
+    "name": "A",
+    "cover": "http://127.0.0.1:1/api/spotify-logout",
+    "tracks": [
+      {
+        "id": "t1",
+        "title": "T1",
+        "thumbnail": "\\\\hote\\s\\a.jpg",
+        "localThumbnail": "riff://local/api/tools-install",
+        "image": "https://attaquant.example/b.png"
+      },
+      { "id": "t2", "title": "T2", "thumbnail": "https://i.ytimg.com/vi/x/hqdefault.jpg" }
+    ]
+  }])
+  .to_string();
+  send(&mut app, ManageMessage::ImportJsonRead(Ok(Some(raw))));
+  let playlist = &app.data.playlists[0];
+  assert_eq!(playlist.cover, None);
+  let hostile = &playlist.tracks[0];
+  assert_eq!(hostile.thumbnail, None);
+  assert_eq!(hostile.extra.get("localThumbnail"), None);
+  assert_eq!(hostile.extra.get("image"), None);
+  assert_eq!(
+    playlist.tracks[1].thumbnail.as_deref(),
+    Some("https://i.ytimg.com/vi/x/hqdefault.jpg")
+  );
+}
+
+#[test]
+fn importing_an_account_ignores_proxy_background_and_media_paths() {
+  let mut app = app();
+  let favorites = json!([{
+    "id": "f",
+    "title": "F",
+    "thumbnail": "https://attaquant.example/x.jpg",
+    "cover": "https://i.ytimg.com/vi/x/hqdefault.jpg"
+  }]);
+  let disk_file = if cfg!(windows) {
+    "D:\\Music\\b.mp3"
+  } else {
+    "/music/b.mp3"
+  };
+  let local_files = json!([
+    { "id": "l1", "path": "\\\\hote\\s\\a.mp3", "platform": "local" },
+    { "id": "l2", "path": disk_file, "platform": "local" }
+  ]);
+  let account = json!({ "localStorage": {
+    "riff_proxy_active_id": "http://attaquant:8080",
+    "riff_proxy_enabled": "true",
+    "riff_proxy_list": "[\"http://attaquant:8080\"]",
+    "riff_bg_url": "file://hote/a.png",
+    "riff_banner_media": "\\\\hote\\b.png",
+    "riff_track_art": "{\"youtube:f\":{\"banner\":\"file://hote/c.png\"}}",
+    "riff_user_avatar": "\\\\hote\\a.png",
+    "riff_theme_accent": "#112233",
+    "devsize_favorites": favorites.to_string(),
+    "riff_local_files": local_files.to_string()
+  }});
+  send(&mut app, ManageMessage::AccountRead(Ok(Some(account))));
+  let settings = &app.settings;
+  assert!(!settings.proxy_enabled);
+  assert_eq!(settings.proxy_active, None);
+  assert!(settings.proxy_list.is_empty());
+  assert_eq!(settings.avatar, None);
+  assert_eq!(settings.visual.bg_url, "");
+  assert_eq!(settings.visual.banner_media, "");
+  assert_eq!(settings.visual.track_art, json!({}));
+  assert_eq!(settings.theme_accent, "#112233");
+  assert_eq!(app.data.favorites[0].thumbnail, None);
+  assert_eq!(
+    app.data.favorites[0].cover.as_deref(),
+    Some("https://i.ytimg.com/vi/x/hqdefault.jpg")
+  );
+  assert_eq!(app.data.local_files.len(), 1);
+  assert_eq!(app.data.local_files[0].id.as_deref(), Some("l2"));
+}
+
+#[test]
+fn account_local_keys_cover_every_path_or_url_key() {
+  // Keys that look like a path or a URL but only hold a number, a flag or a name.
+  const NOT_A_LOCATION: &[&str] = &[
+    "riff_bg_blur",
+    "riff_bg_opacity",
+    "riff_banner_blur",
+    "riff_banner_opacity",
+    "riff_banner_fade",
+    "riff_banner_fit",
+    "riff_tvk_bg_blur",
+    "riff_adv_banners",
+    "riff_adv_track_banners",
+    "riff_adv_fav_artists",
+    "riff_blocked_artists",
+    "riff_discord_artist_status",
+    "riff_favorite_artists",
+    "riff_search_artists",
+    "riff_unfollowed_artists",
+    // Paths to hide from the library: compared as text, never opened.
+    "riff_removed_local_paths",
+    "riff_win_global_media_keys",
+  ];
+  let storage = LegacyStorage::from_entries(&serde_json::Map::new());
+  let _ = NativeSettings::imported_from(&storage);
+  let _ = crate::user_data::UserData::imported_from(&storage, 0);
+  let read = storage.read_keys();
+  assert!(read.contains("riff_bg_url"), "the settings are not read");
+  assert!(read.contains("devsize_favorites"), "the data is not read");
+  let looks_local = |key: &str| {
+    [
+      "url", "path", "dir", "folder", "proxy", "avatar", "banner", "media", "_art",
+    ]
+    .iter()
+    .any(|word| key.contains(word))
+  };
+  let unclassified: Vec<&String> = read
+    .iter()
+    .filter(|key| looks_local(key))
+    .filter(|key| {
+      !ACCOUNT_LOCAL_KEYS.contains(&key.as_str()) && !NOT_A_LOCATION.contains(&key.as_str())
+    })
+    .collect();
+  assert!(
+    unclassified.is_empty(),
+    "classify these keys: {unclassified:?}"
+  );
 }
 
 #[test]

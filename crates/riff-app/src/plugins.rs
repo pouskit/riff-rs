@@ -89,6 +89,23 @@ fn toast_kind(kind: NotifyKind) -> ToastKind {
   }
 }
 
+/// A plugin is not trusted: its tracks keep covers only on the image CDNs and links only on
+/// the allowed service hosts, so a track cannot make Riff contact a host the plugin chooses.
+fn confine_plugin_track(track: &mut Track) {
+  let cover = |url: Option<String>| url.and_then(|url| crate::images::peer_cover(&url));
+  track.thumbnail = cover(track.thumbnail.take());
+  track.cover = cover(track.cover.take());
+  track.url = track
+    .url
+    .take()
+    .and_then(|url| crate::images::service_url(&url));
+  let mut extra = Value::Object(std::mem::take(&mut track.extra));
+  crate::images::confine_media(&mut extra, crate::images::peer_cover);
+  if let Value::Object(map) = extra {
+    track.extra = map;
+  }
+}
+
 impl App {
   /// Track seen by a plugin: allowed fields only, platform filled in.
   #[must_use]
@@ -204,9 +221,10 @@ impl App {
     let platform = self.data.platform.clone();
     let mut added = Vec::new();
     for value in tracks {
-      let Ok(track) = serde_json::from_value::<Track>(value.clone()) else {
+      let Ok(mut track) = serde_json::from_value::<Track>(value.clone()) else {
         continue;
       };
+      confine_plugin_track(&mut track);
       if self
         .player
         .queue
@@ -660,6 +678,44 @@ mod tests {
     assert_eq!(added.as_array().unwrap().len(), 1);
     assert_eq!(added[0]["id"], "e");
     assert_eq!(app.player.queue.len(), 5);
+  }
+
+  #[test]
+  fn a_plugin_track_keeps_only_cdn_thumbnails_and_service_urls() {
+    let mut app = app();
+    app.answer_plugin(
+      "p.rhai",
+      &HostRequest::QueueAppend(vec![
+        json!({
+          "id": "h1", "title": "Hostile", "platform": "youtube",
+          "thumbnail": "https://attaquant.example/x.jpg?d=meta",
+          "url": "https://attaquant.example/t",
+          "image": "https://attaquant.example/i.png"
+        }),
+        json!({
+          "id": "h2", "title": "Fine", "platform": "youtube",
+          "thumbnail": "https://i.ytimg.com/vi/x/hqdefault.jpg",
+          "url": "https://www.youtube.com/watch?v=dQw4w9WgXcQ"
+        }),
+      ]),
+    );
+    let queue = &app.player.queue;
+    let hostile = queue
+      .iter()
+      .find(|t| t.id.as_deref() == Some("h1"))
+      .unwrap();
+    assert_eq!(hostile.thumbnail, None);
+    assert_eq!(hostile.url, None);
+    assert_eq!(hostile.extra.get("image"), None);
+    let fine = queue
+      .iter()
+      .find(|t| t.id.as_deref() == Some("h2"))
+      .unwrap();
+    assert_eq!(
+      fine.thumbnail.as_deref(),
+      Some("https://i.ytimg.com/vi/x/hqdefault.jpg")
+    );
+    assert!(fine.url.is_some());
   }
 
   #[test]

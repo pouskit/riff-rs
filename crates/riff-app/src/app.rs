@@ -4,7 +4,7 @@
 
 use crate::audio_prefs::{self, AudioMessage};
 use crate::audio_sub::{self, AudioEvents};
-use crate::backend::{Backend, LOCAL_BASE_URL};
+use crate::backend::Backend;
 use crate::bench::{
   BLUR_MAX_MICROS, LatencyLog, SceneArgs, SceneFrames, ScrollBench, VIEW_COUNT, finish_scene_after,
 };
@@ -72,7 +72,6 @@ use std::path::PathBuf;
 use std::sync::atomic::Ordering;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
-use url::form_urlencoded;
 
 /// Maximum size of the navigation history.
 pub const MAX_BACK_STACK: usize = 50;
@@ -3246,26 +3245,6 @@ fn run_download(backend: Arc<Backend>, job: download_ui::DownloadJob) -> Task<Me
   })
 }
 
-/// Reads a cover through the core: local URL as is, remote URL through `/api/image-proxy`.
-async fn fetch_cover(backend: &Backend, url: &str) -> Result<Vec<u8>, String> {
-  let local = if url.starts_with(LOCAL_BASE_URL) {
-    url.to_string()
-  } else {
-    let query: String = form_urlencoded::Serializer::new(String::new())
-      .append_pair("url", url)
-      .finish();
-    format!("{LOCAL_BASE_URL}/api/image-proxy?{query}")
-  };
-  let reply = backend
-    .resolve_url(&local)
-    .await
-    .map_err(|err| err.to_string())?;
-  Backend::reply_bytes(reply)
-    .await
-    .map(|bytes| bytes.to_vec())
-    .map_err(|err| err.to_string())
-}
-
 fn tracks_from(value: &Value) -> Vec<Track> {
   value
     .as_array()
@@ -3696,7 +3675,7 @@ fn run(effect: Effect, backend: &Arc<Backend>) -> Task<Message> {
     .map(|themes| Message::Dev(DevMessage::ThemesLoaded(themes.unwrap_or_default()))),
     Effect::FetchCover(url) => {
       let backend = Arc::clone(backend);
-      Task::future(async move { cover_message(fetch_cover(&backend, &url).await) })
+      Task::future(async move { cover_message(images::fetch_bytes(&backend, &url).await) })
     }
     Effect::ReadCoverFile(path) => {
       Task::future(tokio::task::spawn_blocking(move || std::fs::read(path))).map(
