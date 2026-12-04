@@ -3185,7 +3185,7 @@ async fn perform_download(
       artist: job.track.artist.clone().unwrap_or_default(),
       format: job.format.clone(),
       quality: job.quality.clone(),
-      thumbnail: job.track.thumb_url().unwrap_or_default(),
+      thumbnail: images::download_thumbnail(&job.track.thumb_url().unwrap_or_default()),
       custom_dir: String::new(),
       start: trim.map(|(start, _)| start),
       end: trim.map(|(_, end)| end),
@@ -3677,14 +3677,13 @@ fn run(effect: Effect, backend: &Arc<Backend>) -> Task<Message> {
       let backend = Arc::clone(backend);
       Task::future(async move { cover_message(images::fetch_bytes(&backend, &url).await) })
     }
-    Effect::ReadCoverFile(path) => {
-      Task::future(tokio::task::spawn_blocking(move || std::fs::read(path))).map(
-        |read| match read {
-          Ok(result) => cover_message(result.map_err(|err| err.to_string())),
-          Err(err) => cover_message(Err(err.to_string())),
-        },
-      )
-    }
+    Effect::ReadCoverFile(path) => Task::future(tokio::task::spawn_blocking(move || {
+      images::read_cover_file(&path)
+    }))
+    .map(|read| match read {
+      Ok(result) => cover_message(result),
+      Err(err) => cover_message(Err(err.to_string())),
+    }),
     Effect::PublishState => {
       let backend = Arc::clone(backend);
       Task::future(async move {

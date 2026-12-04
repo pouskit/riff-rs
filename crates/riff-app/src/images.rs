@@ -284,7 +284,7 @@ pub fn peer_cover(url: &str) -> Option<String> {
     && parsed.password().is_none()
     && parsed.port().is_none();
   let on_cdn = matches!(parsed.host(), Some(url::Host::Domain(host)) if is_cover_host(host));
-  (plain && on_cdn).then(|| url.to_string())
+  (plain && on_cdn).then(|| parsed.to_string())
 }
 
 /// Track link received from a peer or a plugin: https on a host of the `Service` list.
@@ -295,7 +295,7 @@ pub fn service_url(url: &str) -> Option<String> {
     && parsed
       .host_str()
       .is_some_and(riff_core::net::allowlist::is_allowed))
-  .then(|| url.to_string())
+  .then(|| parsed.to_string())
 }
 
 /// Folder test, case-insensitive on Windows, without any `..` component.
@@ -315,6 +315,24 @@ fn is_under(path: &std::path::Path, folder: &std::path::Path) -> bool {
   }
 }
 
+/// True unless the URL is a `brand-icon` route whose `name` is not a brand Riff draws.
+fn known_brand_icon(local: &str) -> bool {
+  let Ok(parsed) = Url::parse(local) else {
+    return false;
+  };
+  if parsed.path() != "/api/brand-icon" {
+    return true;
+  }
+  parsed.query_pairs().any(|(key, name)| {
+    let brand: String = name
+      .to_ascii_lowercase()
+      .chars()
+      .filter(char::is_ascii_alphanumeric)
+      .collect();
+    key == "name" && !riff_core::covers::brand_icon_color(&brand).is_empty()
+  })
+}
+
 /// Cover coming from an imported file (playlists JSON, account file): the CDNs of
 /// [`peer_cover`], Riff's own thumbnail and brand routes, or a file in Riff's cover folders.
 #[must_use]
@@ -323,7 +341,8 @@ pub fn imported_cover(url: &str) -> Option<String> {
     return Some(kept);
   }
   if local_url(url).starts_with(LOCAL_BASE_URL) {
-    return local_route(url, &["/api/local-thumbnail", "/api/brand-icon"]).map(|_| url.to_string());
+    let rewritten = local_route(url, &["/api/local-thumbnail", "/api/brand-icon"])?;
+    return known_brand_icon(&rewritten).then_some(rewritten);
   }
   let ImageOrigin::File(path) = origin_of(url)? else {
     return None;
@@ -360,6 +379,82 @@ pub fn confine_media(value: &mut Value, keep: fn(&str) -> Option<String>) {
     Value::Array(items) => items.iter_mut().for_each(|item| confine_media(item, keep)),
     _ => {}
   }
+}
+
+/// Source of a track that Riff would open as a file: `path`, `filePath` or a `file:` URL. True if
+/// it is not a local disk file (network share, device, malformed `file:` URL).
+fn refused_source(raw: &str, plain_is_path: bool) -> bool {
+  if raw
+    .get(..5)
+    .is_some_and(|head| head.eq_ignore_ascii_case("file:"))
+  {
+    return Url::parse(raw)
+      .ok()
+      .filter(|parsed| parsed.host_str().is_none_or(str::is_empty))
+      .and_then(|parsed| parsed.to_file_path().ok())
+      .is_none_or(|path| !local_image_path(&path));
+  }
+  if raw.contains("://") {
+    return false;
+  }
+  let path = std::path::Path::new(raw);
+  if plain_is_path {
+    !local_image_path(path)
+  } else {
+    (raw.starts_with("\\\\") || raw.starts_with("//")) && !local_image_path(path)
+  }
+}
+
+fn has_refused_source(item: &serde_json::Map<String, Value>) -> bool {
+  let text = |key: &str| {
+    item
+      .get(key)
+      .and_then(Value::as_str)
+      .filter(|value| !value.is_empty())
+  };
+  text("path").is_some_and(|raw| refused_source(raw, true))
+    || text("filePath").is_some_and(|raw| refused_source(raw, true))
+    || text("url").is_some_and(|raw| refused_source(raw, false))
+}
+
+/// Removes, anywhere in an imported JSON value, every object that names a source outside the
+/// local disks (see [`refused_source`]): playback and the startup check would open it.
+pub fn confine_tracks(value: &mut Value) {
+  match value {
+    Value::Object(map) => {
+      map.retain(|_, item| !item.as_object().is_some_and(has_refused_source));
+      map.values_mut().for_each(confine_tracks);
+    }
+    Value::Array(items) => {
+      items.retain(|item| !item.as_object().is_some_and(has_refused_source));
+      items.iter_mut().for_each(confine_tracks);
+    }
+    _ => {}
+  }
+}
+
+/// Thumbnail given to the download: a web URL or a file on a local disk, else empty.
+#[must_use]
+pub fn download_thumbnail(url: &str) -> String {
+  let lower = url.to_ascii_lowercase();
+  if lower.starts_with("http://") || lower.starts_with("https://") {
+    return url.to_string();
+  }
+  match origin_of(url) {
+    Some(ImageOrigin::File(path)) => path.to_string_lossy().into_owned(),
+    _ => String::new(),
+  }
+}
+
+/// Reads a cover file picked by the user: local disk only, at most [`IMAGE_FILE_MAX_BYTES`].
+///
+/// # Errors
+/// Path outside the local disks, file too big or read failed.
+pub fn read_cover_file(path: &std::path::Path) -> Result<Vec<u8>, String> {
+  if !local_image_path(path) {
+    return Err("cover file outside the local disks".to_string());
+  }
+  read_capped(path, IMAGE_FILE_MAX_BYTES).map_err(|err| err.to_string())
 }
 
 /// Reads a file of at most `max` bytes: bigger, or grown while reading, is an error.
@@ -646,7 +741,7 @@ mod tests {
     for url in [
       own.as_str(),
       "riff://local/api/local-thumbnail?id=a",
-      "http://127.0.0.1:5/api/brand-icon?name=x",
+      "riff://local/api/brand-icon?name=json",
       "https://i.ytimg.com/vi/x/hqdefault.jpg",
     ] {
       assert_eq!(imported_cover(url).as_deref(), Some(url), "{url}");
@@ -680,6 +775,117 @@ mod tests {
         }]
       })
     );
+  }
+
+  #[test]
+  fn imported_covers_refuse_a_local_url_with_userinfo_and_unknown_brands() {
+    for url in [
+      "http://localhost:1@attaquant.example/api/brand-icon?name=json",
+      "http://127.0.0.1:1@attaquant.example/api/local-thumbnail?id=a",
+      "riff://local/api/brand-icon?name=attaquant",
+      "riff://local/api/brand-icon",
+    ] {
+      assert_eq!(imported_cover(url), None, "{url}");
+    }
+    // The legacy form is stored as the local `riff://` URL.
+    assert_eq!(
+      imported_cover("http://127.0.0.1:5/api/brand-icon?name=Spotify").as_deref(),
+      Some("riff://local/api/brand-icon?name=Spotify")
+    );
+  }
+
+  #[test]
+  fn peer_covers_and_service_urls_come_back_normalized() {
+    assert_eq!(
+      peer_cover("https://i.ytimg.com\\@evil.example/x").as_deref(),
+      Some("https://i.ytimg.com/@evil.example/x")
+    );
+    assert_eq!(
+      service_url("https://www.youtube.com\\@evil.example/x").as_deref(),
+      Some("https://www.youtube.com/@evil.example/x")
+    );
+    assert_eq!(service_url("https://evil.example/x"), None);
+  }
+
+  #[test]
+  fn a_download_thumbnail_is_a_web_url_or_a_local_disk_file() {
+    let disk = if cfg!(windows) {
+      "D:\\Pictures\\a.jpg"
+    } else {
+      "/pictures/a.jpg"
+    };
+    assert_eq!(download_thumbnail(disk), disk);
+    for url in ["https://i.ytimg.com/a.jpg", "http://example.com/a.jpg"] {
+      assert_eq!(download_thumbnail(url), url);
+    }
+    for url in [
+      "\\\\hote\\s\\a.jpg",
+      "\\\\?\\UNC\\hote\\s\\a.jpg",
+      "file://hote/a.png",
+      "riff://local/api/spotify-logout",
+      "a.png",
+      "",
+    ] {
+      if cfg!(windows) || !url.starts_with('\\') {
+        assert_eq!(download_thumbnail(url), "", "{url}");
+      }
+    }
+  }
+
+  #[test]
+  fn a_cover_file_read_refuses_network_paths_and_big_files() {
+    let dir = crate::test_temp::TempDir::new("cover-read");
+    let small = dir.join("a.jpg");
+    std::fs::write(&small, b"abc").unwrap();
+    assert_eq!(read_cover_file(&small).unwrap(), b"abc");
+    assert!(read_cover_file(std::path::Path::new("relative.jpg")).is_err());
+    if cfg!(windows) {
+      assert!(read_cover_file(std::path::Path::new("\\\\hote\\s\\a.jpg")).is_err());
+    }
+  }
+
+  #[test]
+  fn confine_tracks_removes_tracks_whose_source_is_not_a_local_disk_file() {
+    let disk = if cfg!(windows) {
+      "C:\\Music\\a.mp3"
+    } else {
+      "/music/a.mp3"
+    };
+    let mut hostile = vec![
+      serde_json::json!({ "id": "1", "path": "\\\\hote\\s\\a.mp3" }),
+      serde_json::json!({ "id": "2", "filePath": "\\\\hote\\s\\a.mp3" }),
+      serde_json::json!({ "id": "3", "url": "file://hote/s/b.mp3" }),
+      serde_json::json!({ "id": "4", "path": "\\\\?\\UNC\\hote\\s\\a.mp3" }),
+      serde_json::json!({ "id": "5", "url": "\\\\hote\\s\\a.mp3" }),
+      serde_json::json!({ "id": "6", "path": "//hote/s/a.mp3" }),
+    ];
+    if !cfg!(windows) {
+      hostile.truncate(3);
+    }
+    for item in &hostile {
+      let mut value = serde_json::json!({
+        "playlists": [{ "tracks": [item.clone(), { "id": "ok", "path": disk }] }],
+        "nested": { "track": item.clone() },
+        "title": "https://example.com/not-a-track"
+      });
+      confine_tracks(&mut value);
+      assert_eq!(
+        value,
+        serde_json::json!({
+          "playlists": [{ "tracks": [{ "id": "ok", "path": disk }] }],
+          "nested": {},
+          "title": "https://example.com/not-a-track"
+        }),
+        "{item}"
+      );
+    }
+    let mut services = serde_json::json!([
+      { "id": "s", "url": "https://soundcloud.com/a/b" },
+      { "id": "t", "url": "soundcloud.com/a/b" }
+    ]);
+    let before = services.clone();
+    confine_tracks(&mut services);
+    assert_eq!(services, before);
   }
 
   #[test]

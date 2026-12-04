@@ -515,14 +515,8 @@ fn confined_account_data(data: UserData) -> Result<UserData, String> {
   let invalid = |err: serde_json::Error| format!("Failed to read account file: {err}");
   let mut value = serde_json::to_value(&data).map_err(invalid)?;
   crate::images::confine_media(&mut value, crate::images::imported_cover);
-  let mut data: UserData = serde_json::from_value(value).map_err(invalid)?;
-  data.local_files.retain(|track| {
-    track
-      .path
-      .as_deref()
-      .is_none_or(|path| crate::images::local_image_path(std::path::Path::new(path)))
-  });
-  Ok(data)
+  crate::images::confine_tracks(&mut value);
+  serde_json::from_value(value).map_err(invalid)
 }
 
 /// Playlists from a JSON file: `{ "playlists": [...] }`, or an array.
@@ -541,6 +535,7 @@ pub fn playlists_from_json(raw: &str) -> Vec<Playlist> {
           // The file is foreign: only covers on the CDNs or in Riff's own folders survive.
           let mut item = item.clone();
           crate::images::confine_media(&mut item, crate::images::imported_cover);
+          crate::images::confine_tracks(&mut item);
           serde_json::from_value(item).ok()
         })
         .collect()

@@ -982,6 +982,65 @@ fn importing_an_account_ignores_proxy_background_and_media_paths() {
   assert_eq!(app.data.local_files[0].id.as_deref(), Some("l2"));
 }
 
+fn hostile_tracks() -> Vec<Value> {
+  let mut tracks = vec![
+    json!({ "id": "h1", "title": "H", "path": "\\\\hote\\s\\a.mp3" }),
+    json!({ "id": "h2", "title": "H", "filePath": "\\\\hote\\s\\a.mp3" }),
+    json!({ "id": "h3", "title": "H", "url": "file://hote/s/b.mp3" }),
+    json!({ "id": "h4", "title": "H", "path": "\\\\?\\UNC\\hote\\s\\a.mp3" }),
+  ];
+  if !cfg!(windows) {
+    tracks.truncate(3);
+  }
+  tracks
+}
+
+fn disk_track() -> Value {
+  let path = if cfg!(windows) {
+    "C:\\Music\\a.mp3"
+  } else {
+    "/music/a.mp3"
+  };
+  json!({ "id": "ok", "title": "Fine", "path": path, "platform": "local" })
+}
+
+#[test]
+fn an_account_drops_every_track_with_a_network_source() {
+  let mut mixed = hostile_tracks();
+  mixed.push(disk_track());
+  let list = Value::Array(mixed).to_string();
+  let account = json!({ "localStorage": {
+    "devsize_favorites": list,
+    "devsize_history": list,
+    "riff_local_files": list,
+    "devsize_playlists": json!([{ "id": "p", "name": "P", "tracks": serde_json::from_str::<Value>(&list).unwrap() }]).to_string()
+  }});
+  let mut app = app();
+  send(&mut app, ManageMessage::AccountRead(Ok(Some(account))));
+  let ids = |tracks: &[crate::user_data::Track]| -> Vec<String> {
+    tracks.iter().filter_map(|t| t.id.clone()).collect()
+  };
+  assert_eq!(ids(&app.data.favorites), ["ok"]);
+  assert_eq!(ids(&app.data.history), ["ok"]);
+  assert_eq!(ids(&app.data.local_files), ["ok"]);
+  assert_eq!(ids(&app.data.playlists[0].tracks), ["ok"]);
+}
+
+#[test]
+fn a_playlists_json_drops_every_track_with_a_network_source() {
+  let mut mixed = hostile_tracks();
+  mixed.push(disk_track());
+  let raw = json!([{ "id": "p", "name": "P", "tracks": mixed }]).to_string();
+  let mut app = app();
+  send(&mut app, ManageMessage::ImportJsonRead(Ok(Some(raw))));
+  let ids: Vec<_> = app.data.playlists[0]
+    .tracks
+    .iter()
+    .filter_map(|t| t.id.as_deref())
+    .collect();
+  assert_eq!(ids, ["ok"]);
+}
+
 #[test]
 fn account_local_keys_cover_every_path_or_url_key() {
   // Keys that look like a path or a URL but only hold a number, a flag or a name.
@@ -1004,6 +1063,17 @@ fn account_local_keys_cover_every_path_or_url_key() {
     // Paths to hide from the library: compared as text, never opened.
     "riff_removed_local_paths",
     "riff_win_global_media_keys",
+    // Flags and numbers.
+    "riff_adv_cover_bg",
+    "riff_adv_intensity_bg",
+    "riff_cover_bg_brightness",
+    "riff_m3_cover",
+    "riff_play_btn_bg",
+    "riff_rs_discord_cover",
+    "riff_tvk_cover_mode",
+    // Track lists: their sources are filtered by `confine_tracks` at import.
+    "devsize_local_files",
+    "riff_local_files",
   ];
   let storage = LegacyStorage::from_entries(&serde_json::Map::new());
   let _ = NativeSettings::imported_from(&storage);
@@ -1013,7 +1083,8 @@ fn account_local_keys_cover_every_path_or_url_key() {
   assert!(read.contains("devsize_favorites"), "the data is not read");
   let looks_local = |key: &str| {
     [
-      "url", "path", "dir", "folder", "proxy", "avatar", "banner", "media", "_art",
+      "url", "path", "dir", "folder", "proxy", "avatar", "banner", "media", "_art", "cover",
+      "image", "file", "icon", "bg",
     ]
     .iter()
     .any(|word| key.contains(word))

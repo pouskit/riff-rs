@@ -66,6 +66,9 @@ pub fn local_url(url: &str) -> String {
     if let Some(rest) = url
       .strip_prefix(host)
       .and_then(|rest| rest.strip_prefix(':'))
+      && let Some((port, _)) = rest.split_once('/')
+      && !port.is_empty()
+      && port.bytes().all(|byte| byte.is_ascii_digit())
       && let Some(path) = rest.find('/').map(|slash| &rest[slash..])
     {
       return format!("{LOCAL_BASE_URL}{path}");
