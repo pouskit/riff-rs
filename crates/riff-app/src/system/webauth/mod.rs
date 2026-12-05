@@ -232,22 +232,47 @@ pub fn start(
     })
     .map_err(|_| LoginError::WebView("thread could not start".into()))?;
   let cancel = LoginCancel(state);
-  let on_timeout = cancel.clone();
   let limit = req.timeout.saturating_add(CALLER_MARGIN);
-  let purpose = req.purpose;
-  let future = async move {
-    let _busy = busy;
+  Ok((cancel.clone(), wait(rx, cancel, busy, limit, req.purpose)))
+}
+
+/// Held by the caller's future: however it ends (result, deadline, future dropped), the window is asked to
+/// close before `Busy` is freed, so a second sign-in never finds the first window still open.
+struct Ending {
+  cancel: LoginCancel,
+  _busy: BusyGuard,
+}
+
+impl Drop for Ending {
+  fn drop(&mut self) {
+    // Runs before the fields are dropped: `Busy` is freed afterwards. No effect once the thread is done.
+    self.cancel.cancel();
+  }
+}
+
+/// Caller side of a sign-in: the thread's answer, or [`LoginError::TimedOut`] after `limit`.
+fn wait(
+  rx: tokio::sync::oneshot::Receiver<Result<SealedCookies, LoginError>>,
+  cancel: LoginCancel,
+  busy: BusyGuard,
+  limit: Duration,
+  purpose: &'static str,
+) -> impl Future<Output = Result<SealedCookies, LoginError>> + Send {
+  let ending = Ending {
+    cancel,
+    _busy: busy,
+  };
+  async move {
+    let _ending = ending;
     match tokio::time::timeout(limit, rx).await {
       Ok(Ok(result)) => result,
       Ok(Err(_)) => Err(LoginError::WebView("sign-in thread ended".into())),
       Err(_) => {
         tracing::warn!(purpose, "sign-in window unresponsive, abandoned");
-        on_timeout.cancel();
         Err(LoginError::TimedOut)
       }
     }
-  };
-  Ok((cancel, future))
+  }
 }
 
 fn validate(req: &LoginRequest) -> Result<(), LoginError> {
@@ -755,6 +780,24 @@ mod tests {
       blob: sealed.blob.clone(),
     };
     assert_eq!(other.cookie("SID"), Err(SealError::Unreadable));
+  }
+
+  #[test]
+  fn dropping_the_future_closes_the_window_then_frees_busy() {
+    let busy = BusyGuard::acquire().expect("no sign-in running in tests");
+    let state = Arc::new(AtomicIsize::new(OPENING));
+    let (_tx, rx) = tokio::sync::oneshot::channel();
+    let future = wait(
+      rx,
+      LoginCancel(Arc::clone(&state)),
+      busy,
+      Duration::from_secs(1),
+      "test",
+    );
+    assert!(BusyGuard::acquire().is_none());
+    drop(future);
+    assert_eq!(state.load(Ordering::SeqCst), CANCELLED);
+    assert!(BusyGuard::acquire().is_some());
   }
 
   #[test]

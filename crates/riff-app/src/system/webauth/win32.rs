@@ -31,7 +31,9 @@ use windows::Win32::Graphics::Gdi::{
   COLOR_WINDOW, GetMonitorInfoW, GetSysColorBrush, MONITOR_DEFAULTTOPRIMARY, MONITORINFO,
   MonitorFromPoint, MonitorFromWindow,
 };
-use windows::Win32::System::Com::CoTaskMemFree;
+use windows::Win32::System::Com::{
+  COINIT_APARTMENTTHREADED, CoInitializeEx, CoTaskMemFree, CoUninitialize,
+};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::HiDpi::GetDpiForWindow;
 use windows::Win32::UI::WindowsAndMessaging::{
@@ -46,7 +48,8 @@ use wry::raw_window_handle::{
   HandleError, HasWindowHandle, RawWindowHandle, Win32WindowHandle, WindowHandle,
 };
 use wry::{
-  NewWindowResponse, PageLoadEvent, WebContext, WebView, WebViewBuilder, WebViewExtWindows,
+  NewWindowResponse, PageLoadEvent, WebContext, WebView, WebViewBuilder, WebViewBuilderExtWindows,
+  WebViewExtWindows,
 };
 use zeroize::{Zeroize, Zeroizing};
 
@@ -302,12 +305,48 @@ impl HasWindowHandle for Parent {
   }
 }
 
-/// Window thread body: window, WebView2, loop, teardown. The WebView is dropped before its window.
+/// COM initializations of the window thread, undone after its window is gone.
+struct Com {
+  inits: u32,
+}
+
+impl Com {
+  /// Single-threaded apartment, as wry needs it.
+  fn init() -> Self {
+    // SAFETY: first COM call of this new thread, no reserved pointer; balanced in `Drop` if it succeeded.
+    let status = unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED) };
+    Self {
+      inits: u32::from(status.is_ok()),
+    }
+  }
+
+  /// `WebViewBuilder::build` calls `CoInitializeEx(None, COINIT_APARTMENTTHREADED)` first thing and ignores the
+  /// result (wry 0.58.2, `webview2/mod.rs:127`). Once this thread is in that apartment, that call returns
+  /// `S_FALSE`, a success to balance too. Unknown if ours failed: then nothing is counted.
+  fn build_initializes(&mut self) {
+    if self.inits > 0 {
+      self.inits += 1;
+    }
+  }
+}
+
+impl Drop for Com {
+  fn drop(&mut self) {
+    for _ in 0..self.inits {
+      // SAFETY: one call per successful `CoInitializeEx` of this thread, after its window and WebView are gone.
+      unsafe { CoUninitialize() };
+    }
+  }
+}
+
+/// Window thread body: window, WebView2, loop, teardown. The WebView is dropped before its window, COM is
+/// released last.
 pub(super) fn run(
   req: &LoginRequest,
   data_dir: PathBuf,
   state: &AtomicIsize,
 ) -> Result<SealedCookies, LoginError> {
+  let mut com = Com::init();
   let instance = instance()?;
   register_class(instance)?;
   let hwnd = create_window(req, instance)?;
@@ -319,19 +358,26 @@ pub(super) fn run(
       let _ = ShowWindow(hwnd, SW_SHOWNORMAL);
       let _ = SetForegroundWindow(hwnd);
     }
-    session(req, hwnd, data_dir)
+    session(req, hwnd, data_dir, &mut com)
   } else {
     Err(LoginError::Cancelled)
   };
   state.store(super::FINISHED, Ordering::SeqCst);
   // SAFETY: `hwnd` was created by this thread and only this function destroys it.
   let _ = unsafe { DestroyWindow(hwnd) };
+  drop(com);
   result
 }
 
-fn session(req: &LoginRequest, hwnd: HWND, data_dir: PathBuf) -> Result<SealedCookies, LoginError> {
+fn session(
+  req: &LoginRequest,
+  hwnd: HWND,
+  data_dir: PathBuf,
+  com: &mut Com,
+) -> Result<SealedCookies, LoginError> {
   let deadline = Instant::now() + req.timeout;
   let mut context = WebContext::new(Some(data_dir));
+  com.build_initializes();
   let webview = build_webview(req, hwnd, &mut context)?;
   let result = attach_handlers(&webview.webview()).and_then(|manager| {
     // SAFETY: timer of this thread's window, killed below before the window goes.
@@ -358,6 +404,9 @@ fn build_webview(
     .with_autoplay(false)
     .with_clipboard(false)
     .with_hotkeys_zoom(false)
+    // Replaces wry's default, which also turns off SmartScreen (`msSmartScreenProtection`). Its other defaults
+    // only apply with autoplay or a proxy, both unused here.
+    .with_additional_browser_args("--disable-features=msWebOOUI,msPdfOOUI")
     .with_navigation_handler(move |url| guarded(false, || super::navigate(&navigation, &url)))
     .with_new_window_req_handler(|url, _| {
       guarded((), || super::open_in_browser(&url));
