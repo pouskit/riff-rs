@@ -695,10 +695,14 @@ fn the_scrobble_sends_the_start_time_of_the_track() {
 fn deleting_the_cookies_signs_out() {
   let mut app = app();
   app.ui.manage.youtube.signed_in = true;
-  assert_eq!(
-    send(&mut app, ManageMessage::CookiesDelete),
-    [Effect::YtmSignInCancel, Effect::DeleteCookies]
-  );
+  assert!(matches!(
+    send(&mut app, ManageMessage::CookiesDelete).as_slice(),
+    [
+      Effect::YtmSignInCancel,
+      Effect::DeleteCookies,
+      Effect::ScheduleSave(_)
+    ]
+  ));
   assert!(!app.ui.manage.youtube.signed_in);
 }
 

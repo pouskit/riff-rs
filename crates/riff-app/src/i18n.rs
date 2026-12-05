@@ -773,6 +773,7 @@ pub const UI_KEYS: &[&str] = &[
   "Restore the previous wallpaper when disabled",
   "Discovery mode",
   "For you and the radio skip your liked tracks and favorite artists, only similar ones",
+  "Your YouTube session can't be read on this PC. Sign in again.",
 ];
 
 const ENGLISH: &str = "en";

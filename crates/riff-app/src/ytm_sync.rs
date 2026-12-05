@@ -9,6 +9,7 @@ use crate::manage::Progress;
 use crate::ui::ReplyTag;
 use crate::user_data::{Track, YtmSyncState};
 use crate::widgets::toast::ToastKind;
+use riff_core::services::ytdlp::YtSession;
 use riff_core::util::now_millis;
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -32,6 +33,8 @@ pub const LOGGED_OUT: &str =
 pub const SESSION_ENDED: &str =
   "Your YouTube session has ended. Sign in again in Settings, Integrations, YouTube Account.";
 const SESSION_ENDED_LINE: &str = "Your YouTube session has ended. Sign in again.";
+const SESSION_UNREADABLE_LINE: &str =
+  "Your YouTube session can't be read on this PC. Sign in again.";
 const SAVE_FAILED: &str = "Could not save the YouTube session. Free some disk space.";
 
 /// Why a read of the liked songs failed.
@@ -280,8 +283,15 @@ impl App {
   }
 
   /// Launch task: reads the session off the first frames, then syncs unless a sync succeeded a moment ago.
-  pub(crate) fn ytm_launch(&mut self, signed_in: bool) -> Vec<Effect> {
-    self.ui.manage.youtube.signed_in = signed_in;
+  pub(crate) fn ytm_launch(&mut self, session: YtSession) -> Vec<Effect> {
+    self.ui.manage.youtube.signed_in = session == YtSession::SignedIn;
+    if session == YtSession::Unreadable {
+      self
+        .ui
+        .manage
+        .youtube
+        .set_line(SESSION_UNREADABLE_LINE.to_string(), true);
+    }
     self.ytm_refresh_line();
     let recent = self.data.ytm_sync.last_ok_ms > 0
       && (0..RECENT_SUCCESS_MS).contains(&(now_ms() - self.data.ytm_sync.last_ok_ms));
@@ -303,11 +313,16 @@ impl App {
 
   /// One sync at a time, none during a sign-in. `announce`: the user asked, or just signed in.
   pub(crate) fn start_ytm_sync(&mut self, announce: bool) -> Vec<Effect> {
+    self.start_ytm_sync_in(announce, crate::system::startup::secondary())
+  }
+
+  pub(crate) fn start_ytm_sync_in(&mut self, announce: bool, secondary: bool) -> Vec<Effect> {
     let youtube = &mut self.ui.manage.youtube;
-    if !youtube.signed_in || youtube.syncing || youtube.signing_in {
+    if secondary || !youtube.signed_in || youtube.syncing || youtube.signing_in {
       return Vec::new();
     }
     youtube.syncing = true;
+    youtube.sync_generation = youtube.generation;
     if announce {
       self.ytm_announce = true;
       youtube.progress = Progress::Done(SYNCING.to_string());
@@ -326,8 +341,13 @@ impl App {
     if matches!(&youtube.progress, Progress::Done(text) if text == SYNCING) {
       youtube.progress = Progress::Idle;
     }
-    // Signed out while the request ran: its answer belongs to nobody.
-    if !youtube.signed_in {
+    // Signed out while the request ran (even if signed in again since), or a silent sync whose setting was
+    // turned off meanwhile: its answer belongs to nobody. "Sync now" stays applied, its button shows with the
+    // setting off.
+    if youtube.sync_generation != youtube.generation
+      || !youtube.signed_in
+      || (!announce && !self.settings.ytm_likes_sync)
+    {
       return Vec::new();
     }
     let now = now_ms();
@@ -424,7 +444,12 @@ impl App {
     let youtube = &mut self.ui.manage.youtube;
     // Log out already closed the window: its late "cancelled" must not replace the log out text.
     if !std::mem::take(&mut youtube.signing_in) {
-      return Vec::new();
+      // The task may have stored the session after Log out deleted it: delete it again.
+      return if result.is_ok() {
+        vec![Effect::DeleteCookies]
+      } else {
+        Vec::new()
+      };
     }
     match result {
       Ok(()) => {

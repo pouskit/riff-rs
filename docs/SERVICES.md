@@ -8,7 +8,7 @@ Riff has no servers of its own. It contacts the services below only in the cases
 
 | Service | Usage in Riff | Hosts |
 |---|---|---|
-| YouTube, YouTube Music | Search, playback, playlists, thumbnails; one-way sync of your liked songs into Riff when you sign in and enable it (your session cookies go to `www.youtube.com`, at most one list read of 1 to 120 requests every 6 hours: YouTube's terms forbid automated access, so your account could be limited or signed out) | `www.youtube.com`, `youtube.com`, `m.youtube.com`, `music.youtube.com`, `youtu.be`, `*.googlevideo.com`, `*.ytimg.com` |
+| YouTube, YouTube Music | Search, playback, playlists, thumbnails; one-way sync of your liked songs into Riff when you sign in and enable it (your session cookies go to `www.youtube.com`, a list read of 1 to 120 requests at launch unless one succeeded less than 30 minutes ago, when you sign in, when you turn it on, on "Sync now", and every 6 hours while Riff runs: YouTube's terms forbid automated access, so your account could be limited or signed out) | `www.youtube.com`, `youtube.com`, `m.youtube.com`, `music.youtube.com`, `youtu.be`, `*.googlevideo.com`, `*.ytimg.com` |
 | Microsoft Edge WebView2 (sign-in window) | Windows only, while the YouTube sign-in window is open, and its runtime may also contact Microsoft: not through Riff's host filter | `config.edge.skype.com`, `ecs.nel.measure.office.net` |
 | Deezer | Search, artists, albums, cover art, playlist import | `api.deezer.com`, `deezer.com`, `www.deezer.com`, `link.deezer.com`, `*.dzcdn.net` |
 | iTunes, Apple Music | Search, charts, cover art, playlist import | `itunes.apple.com`, `music.apple.com`, `*.mzstatic.com` |

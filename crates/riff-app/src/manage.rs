@@ -248,8 +248,14 @@ pub struct YoutubeUi {
   pub progress: Progress,
   /// A sign-in window is open.
   pub signing_in: bool,
+  /// A sign-in task has not reported yet, even if Log out closed its window: it may still be storing the session.
+  pub sign_in_pending: bool,
   /// A sync request is in flight.
   pub syncing: bool,
+  /// Bumped by Log out: an answer of an older request belongs to no one.
+  pub generation: u64,
+  /// `generation` when the request in flight was launched.
+  pub sync_generation: u64,
   /// Status of the last sync, worked out when its answer arrives (never in `view`).
   pub line: String,
   pub line_failed: bool,
@@ -1136,7 +1142,12 @@ impl App {
         }),
         ToastKind::Error,
       )],
-      ManageMessage::CookiesPick => vec![Effect::PickCookies],
+      ManageMessage::CookiesPick => {
+        if self.ui.manage.youtube.sign_in_pending {
+          return Vec::new();
+        }
+        vec![Effect::PickCookies]
+      }
       ManageMessage::CookiesPicked(result) => {
         match result {
           Ok(()) => {
@@ -1149,6 +1160,9 @@ impl App {
         Vec::new()
       }
       ManageMessage::CookiesBrowser(browser) => {
+        if self.ui.manage.youtube.sign_in_pending {
+          return Vec::new();
+        }
         self.ui.manage.youtube.progress = Progress::Running;
         vec![Effect::BrowserCookies(browser)]
       }
@@ -1159,21 +1173,31 @@ impl App {
         youtube.signing_in = false;
         youtube.webview_missing = false;
         youtube.pending = 0;
+        youtube.generation += 1;
         youtube.set_line(String::new(), false);
         youtube.progress = Progress::Done(crate::ytm_sync::LOGGED_OUT.to_string());
-        vec![Effect::YtmSignInCancel, Effect::DeleteCookies]
+        self.data.ytm_sync.pending_removal.clear();
+        vec![
+          Effect::YtmSignInCancel,
+          Effect::DeleteCookies,
+          self.data_changed(),
+        ]
       }
       ManageMessage::YtmSignIn => {
         let youtube = &mut self.ui.manage.youtube;
-        if !cfg!(windows) || youtube.signing_in || youtube.syncing {
+        if !cfg!(windows) || youtube.signing_in || youtube.sign_in_pending || youtube.syncing {
           return Vec::new();
         }
         youtube.signing_in = true;
+        youtube.sign_in_pending = true;
         youtube.webview_missing = false;
         youtube.progress = Progress::Done(crate::ytm_sync::SIGN_IN_STATUS.to_string());
         vec![Effect::YtmSignIn]
       }
-      ManageMessage::YtmSignInEnded(result) => self.ytm_sign_in_ended(result),
+      ManageMessage::YtmSignInEnded(result) => {
+        self.ui.manage.youtube.sign_in_pending = false;
+        self.ytm_sign_in_ended(result)
+      }
       ManageMessage::YtmOtherWays => {
         let youtube = &mut self.ui.manage.youtube;
         youtube.others_open = !youtube.others_open;
