@@ -202,6 +202,37 @@ pub fn import_cookies(source: &Path) -> Result<(), String> {
   store_jar(&yt_cookies_path(), &jar)
 }
 
+/// Stores a jar the sign-in window already sealed (`webauth`), after checking that it opens with the YouTube
+/// purpose and holds a YouTube login. Nothing is written otherwise.
+///
+/// # Errors
+/// Not sealed for YouTube, not UTF-8, no YouTube login, or write impossible.
+pub fn store_sealed_cookies(blob: &[u8]) -> Result<(), String> {
+  store_sealed_at(&yt_cookies_path(), blob)
+}
+
+fn store_sealed_at(target: &Path, blob: &[u8]) -> Result<(), String> {
+  #[cfg(windows)]
+  {
+    let plain = crate::secrets::unseal(SEAL_PURPOSE, blob)
+      .map_err(|_| "The sign-in result could not be read".to_string())?;
+    let text = std::str::from_utf8(&plain)
+      .map_err(|_| "The sign-in result could not be read".to_string())?;
+    if !cookie_jar_has_yt_login(text) {
+      return Err("The sign-in result has no YouTube sign-in cookies".to_string());
+    }
+    let _guard = lock_store();
+    let result = write_cookies(target, blob);
+    clear_cache();
+    result
+  }
+  #[cfg(not(windows))]
+  {
+    let _ = (target, blob);
+    Err("Signing in through a window is not available on this system".to_string())
+  }
+}
+
 /// Writes the cookie file, 0600 outside Windows, never leaving a half-written file.
 fn write_cookies(target: &Path, bytes: &[u8]) -> Result<(), String> {
   use std::io::Write;
@@ -783,6 +814,48 @@ mod cookie_tests {
     file
       .set_modified(SystemTime::now() + Duration::from_secs(60))
       .unwrap();
+  }
+
+  #[cfg(windows)]
+  #[test]
+  fn a_sealed_jar_with_a_login_is_stored_and_read_back() {
+    let dir = TempDir::new("store-sealed-ok");
+    let blob = crate::secrets::seal(SEAL_PURPOSE, JAR.as_bytes()).unwrap();
+    let target = sealed_path(&dir);
+    store_sealed_at(&target, &blob).unwrap();
+    assert_eq!(fs::read(&target).unwrap(), blob);
+    assert_eq!(session_state_at(&target), YtSession::SignedIn);
+  }
+
+  #[cfg(windows)]
+  #[test]
+  fn an_unusable_blob_is_refused_without_writing() {
+    let dir = TempDir::new("store-sealed-refused");
+    let target = sealed_path(&dir);
+    let other_purpose = crate::secrets::seal("spotify", JAR.as_bytes()).unwrap();
+    let no_login = crate::secrets::seal(SEAL_PURPOSE, NO_LOGIN.as_bytes()).unwrap();
+    let not_utf8 = crate::secrets::seal(SEAL_PURPOSE, &[0xff, 0xfe, 0x00]).unwrap();
+    for blob in [
+      JAR.as_bytes().to_vec(),
+      Vec::new(),
+      other_purpose,
+      no_login,
+      not_utf8,
+    ] {
+      assert!(store_sealed_at(&target, &blob).is_err());
+      assert!(!target.exists());
+    }
+  }
+
+  #[cfg(windows)]
+  #[test]
+  fn a_refused_blob_leaves_the_stored_session_intact() {
+    let dir = TempDir::new("store-sealed-intact");
+    put_store(&dir, JAR);
+    let target = sealed_path(&dir);
+    let before = fs::read(&target).unwrap();
+    assert!(store_sealed_at(&target, b"RIFFSEAL").is_err());
+    assert_eq!(fs::read(&target).unwrap(), before);
   }
 
   #[test]

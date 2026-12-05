@@ -215,6 +215,8 @@ pub struct NativeSettings {
   pub update_check: bool,
   /// Looks for new releases of followed artists on MusicBrainz, at launch then every 6 h. Off by default.
   pub release_check: bool,
+  /// One-way sync of the liked songs of YouTube Music into the favorites, at sign-in, after 30 s and every 6 h.
+  pub ytm_likes_sync: bool,
   /// Sync of the Windows wallpaper with the cover of the current track.
   pub wallpaper_sync: crate::system::wallpaper::WallpaperSyncConfig,
   /// Audio window.
@@ -288,6 +290,7 @@ impl Default for NativeSettings {
       discord_album: true,
       update_check: true,
       release_check: false,
+      ytm_likes_sync: false,
       reduce_motion: None,
       perf_mode: false,
       wallpaper_sync: crate::system::wallpaper::WallpaperSyncConfig::default(),
@@ -412,6 +415,7 @@ impl NativeSettings {
       discord_album: storage.text("riff_rs_discord_album") != Some("false"),
       update_check: defaults.update_check,
       release_check: defaults.release_check,
+      ytm_likes_sync: defaults.ytm_likes_sync,
       reduce_motion: storage
         .text("riff_adv_reduce_motion")
         .map(|value| value == "true"),

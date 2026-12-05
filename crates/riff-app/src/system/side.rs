@@ -185,6 +185,12 @@ impl SystemSide {
     self.media_wanted = None;
   }
 
+  /// Native handle of the main window, once known.
+  #[must_use]
+  pub fn hwnd(&self) -> Option<isize> {
+    self.hwnd
+  }
+
   /// Messages of a system command, after deduplication.
   pub fn messages_for(&mut self, command: Command, app: &App, now: Instant) -> Vec<Message> {
     if !self.dedup.accept(command, now) {

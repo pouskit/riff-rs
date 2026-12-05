@@ -246,6 +246,26 @@ pub struct LastfmUi {
 pub struct YoutubeUi {
   pub signed_in: bool,
   pub progress: Progress,
+  /// A sign-in window is open.
+  pub signing_in: bool,
+  /// A sync request is in flight.
+  pub syncing: bool,
+  /// Status of the last sync, worked out when its answer arrives (never in `view`).
+  pub line: String,
+  pub line_failed: bool,
+  /// Likes gone from YouTube that wait for "Remove N songs".
+  pub pending: usize,
+  /// The WebView2 Runtime is absent: "Get WebView2" is offered.
+  pub webview_missing: bool,
+  /// "Other ways to sign in" is unfolded.
+  pub others_open: bool,
+}
+
+impl YoutubeUi {
+  pub fn set_line(&mut self, line: String, failed: bool) {
+    self.line = line;
+    self.line_failed = failed;
+  }
 }
 
 /// Storage and advanced.
@@ -360,6 +380,16 @@ pub enum ManageMessage {
   CookiesPicked(Result<(), String>),
   CookiesBrowser(String),
   CookiesDelete,
+  /// "Sign in to YouTube": the WebView2 window (Windows).
+  YtmSignIn,
+  /// The window ended: session stored, or why not.
+  YtmSignInEnded(Result<(), crate::ytm_sync::SignInFailure>),
+  /// "Other ways to sign in".
+  YtmOtherWays,
+  YtmGetWebView2,
+  YtmSyncToggle(bool),
+  YtmSyncNow,
+  YtmRemovePending,
   // Stockage.
   RefreshLocal,
   LocalLoaded(Box<LocalInfo>),
@@ -596,6 +626,10 @@ impl App {
         let fresh: Vec<Track> = tracks
           .into_iter()
           .filter(|track| known.insert(track.canonical_id(&platform)))
+          .map(|track| Track {
+            like_source: None,
+            ..track
+          })
           .collect();
         // A liked track is no longer blocked.
         for track in &fresh {
@@ -1108,6 +1142,7 @@ impl App {
           Ok(()) => {
             self.ui.manage.youtube.signed_in = true;
             self.ui.manage.youtube.progress = Progress::Done("Signed in".to_string());
+            self.data.ytm_signed_in();
           }
           Err(error) => self.ui.manage.youtube.progress = Progress::Failed(error),
         }
@@ -1117,11 +1152,46 @@ impl App {
         self.ui.manage.youtube.progress = Progress::Running;
         vec![Effect::BrowserCookies(browser)]
       }
+      // The window is closed first, then the session files go. Likes and their markers stay.
       ManageMessage::CookiesDelete => {
-        self.ui.manage.youtube.signed_in = false;
-        self.ui.manage.youtube.progress = Progress::Idle;
-        vec![Effect::DeleteCookies]
+        let youtube = &mut self.ui.manage.youtube;
+        youtube.signed_in = false;
+        youtube.signing_in = false;
+        youtube.webview_missing = false;
+        youtube.pending = 0;
+        youtube.set_line(String::new(), false);
+        youtube.progress = Progress::Done(crate::ytm_sync::LOGGED_OUT.to_string());
+        vec![Effect::YtmSignInCancel, Effect::DeleteCookies]
       }
+      ManageMessage::YtmSignIn => {
+        let youtube = &mut self.ui.manage.youtube;
+        if !cfg!(windows) || youtube.signing_in || youtube.syncing {
+          return Vec::new();
+        }
+        youtube.signing_in = true;
+        youtube.webview_missing = false;
+        youtube.progress = Progress::Done(crate::ytm_sync::SIGN_IN_STATUS.to_string());
+        vec![Effect::YtmSignIn]
+      }
+      ManageMessage::YtmSignInEnded(result) => self.ytm_sign_in_ended(result),
+      ManageMessage::YtmOtherWays => {
+        let youtube = &mut self.ui.manage.youtube;
+        youtube.others_open = !youtube.others_open;
+        Vec::new()
+      }
+      ManageMessage::YtmGetWebView2 => vec![Effect::OpenBrowser(
+        crate::ytm_sync::WEBVIEW2_URL.to_string(),
+      )],
+      ManageMessage::YtmSyncToggle(enabled) => {
+        self.settings.ytm_likes_sync = enabled;
+        let mut effects = self.save_settings();
+        if enabled {
+          effects.extend(self.start_ytm_sync(false));
+        }
+        effects
+      }
+      ManageMessage::YtmSyncNow => self.start_ytm_sync(true),
+      ManageMessage::YtmRemovePending => self.ytm_remove_pending(),
       ManageMessage::RefreshLocal => vec![Effect::LoadLocalInfo],
       ManageMessage::LocalLoaded(info) => {
         let storage = &mut self.ui.manage.storage;
@@ -1131,6 +1201,7 @@ impl App {
         storage.yt_dlp_auto_update = info.yt_dlp_auto_update;
         storage.multi_instance = info.multi_instance;
         self.ui.manage.youtube.signed_in = info.yt_signed_in;
+        self.ytm_refresh_line();
         self.ui.manage.lastfm.connected = info.lastfm_connected;
         Vec::new()
       }

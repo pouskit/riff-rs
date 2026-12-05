@@ -70,7 +70,7 @@ fn get_json(tag: ReplyTag, path: &'static str, query: Vec<(String, String)>) -> 
   }
 }
 
-fn post_json(tag: ReplyTag, path: &'static str, body: &Value) -> Effect {
+pub(crate) fn post_json(tag: ReplyTag, path: &'static str, body: &Value) -> Effect {
   Effect::CoreJson {
     tag,
     path,
@@ -3873,6 +3873,7 @@ Platform: {}
       }
       ReplyTag::RadioRefill => self.radio_reply(result),
       ReplyTag::Releases => self.releases_reply(result),
+      ReplyTag::YtmLikes => self.ytm_reply(result),
       ReplyTag::Manage(reply) => self.manage_reply(reply, result),
       ReplyTag::Ignored => Vec::new(),
     }

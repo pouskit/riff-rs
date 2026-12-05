@@ -391,6 +391,8 @@ pub enum ReplyTag {
   RadioRefill,
   /// New releases of followed artists.
   Releases,
+  /// Liked songs of YouTube Music.
+  YtmLikes,
   Lyrics {
     token: u64,
   },

@@ -16,6 +16,7 @@ use crate::system::update_install::{self, InstallState};
 use crate::system::updates::{Outcome, UpdateState};
 use crate::theme::tokens::settings::system as t;
 use crate::theme::{fonts, icons, tokens};
+use crate::user_data::YtmSyncState;
 use crate::widgets::dialog::Dialog;
 use crate::widgets::focus::focusable;
 use iced::alignment::{Horizontal, Vertical};
@@ -680,9 +681,11 @@ fn proxy_row<'a>(app: &'a App, p: Palette, entry: &'static Entry) -> Element<'a,
   body.into()
 }
 
-/// `#setting-yt-account`: YouTube tile, connection state, "Sign in" or "Sign out".
+/// `#setting-yt-account`: YouTube tile, connection state, sign-in, sync of the liked songs and sign-out.
 fn youtube_row<'a>(app: &'a App, p: Palette, entry: &'static Entry) -> Element<'a, Message> {
-  let signed_in = app.ui.manage.youtube.signed_in;
+  let youtube = &app.ui.manage.youtube;
+  let signed_in = youtube.signed_in;
+  let ended = app.data.ytm_sync.state != YtmSyncState::Ok;
   let tile = container(glyph(SVG_YOUTUBE_TILE, 20.0, None))
     .center(t::YT_TILE)
     .style(|_: &Theme| {
@@ -695,49 +698,169 @@ fn youtube_row<'a>(app: &'a App, p: Palette, entry: &'static Entry) -> Element<'
   } else {
     app.i18n.t("Sign in to import your YouTube library")
   };
-  let texts = column![name(p, app.i18n.t(entry.label)), hint(p, true, status)]
+  let mut texts = column![name(p, app.i18n.t(entry.label)), hint(p, true, status)]
     .spacing(tokens::css(2.0))
     .push(hint(p, true, app.i18n.t(entry.hint)));
-  // "Read from <browser>" does not exist in Riff: browser sign-in of riff-rs, kept under the texts.
-  let texts = if signed_in {
-    texts
-  } else {
-    let reading = app.ui.manage.youtube.progress != Progress::Running;
-    let browsers = riff_core::services::ytdlp::cookie_browsers()
-      .iter()
-      .fold(Row::new().spacing(tokens::css(6.0)), |browsers, browser| {
-        browsers.push(pill(
-          p,
-          format!("{} {browser}", app.i18n.t("Read from")),
-          Kind::Outline,
-          Size::SMALL,
-          None,
-          reading.then(|| manage(ManageMessage::CookiesBrowser((*browser).to_string()))),
-        ))
-      })
-      .wrap();
-    texts.push(container(browsers).padding(Padding::ZERO.top(tokens::css(6.0))))
-  };
-  let action = if signed_in {
+  let gap = Padding::ZERO.top(tokens::css(6.0));
+  let mut actions = Vec::new();
+  let busy = youtube.signing_in || youtube.syncing;
+  let sign_in = |kind| {
     pill(
+      p,
+      app.i18n.t("Sign in to YouTube"),
+      kind,
+      Size::SIGN,
+      None,
+      (!busy).then(|| manage(ManageMessage::YtmSignIn)),
+    )
+  };
+  if signed_in {
+    texts = texts
+      .push(
+        container(
+          row![
+            text(app.i18n.t("Sync liked songs"))
+              .size(tokens::settings::HINT_TEXT)
+              .width(Fill),
+            switch(
+              p,
+              app.settings.ytm_likes_sync,
+              manage(ManageMessage::YtmSyncToggle(!app.settings.ytm_likes_sync)),
+            ),
+          ]
+          .align_y(Vertical::Center),
+        )
+        .padding(gap),
+      )
+      .push(hint(
+        p,
+        true,
+        app.i18n.t("Changes made in Riff are not sent to YouTube."),
+      ))
+      .push(hint(
+        p,
+        true,
+        app.i18n.t("Syncs the main channel of the account."),
+      ));
+    if youtube.pending > 0 {
+      texts = texts.push(
+        container(
+          row![
+            hint(p, true, crate::ytm_sync::pending_line(youtube.pending)),
+            pill(
+              p,
+              crate::ytm_sync::remove_label(youtube.pending),
+              Kind::Outline,
+              Size::SMALL,
+              None,
+              Some(manage(ManageMessage::YtmRemovePending)),
+            ),
+          ]
+          .spacing(tokens::css(8.0))
+          .align_y(Vertical::Center),
+        )
+        .padding(gap),
+      );
+    }
+    if cfg!(windows) && ended {
+      actions.push(sign_in(Kind::Primary));
+    }
+    actions.push(pill(
+      p,
+      app.i18n.t("Sync now"),
+      Kind::Outline,
+      Size::SIGN,
+      None,
+      (!busy).then(|| manage(ManageMessage::YtmSyncNow)),
+    ));
+    actions.push(pill(
       p,
       app.i18n.t("Sign out"),
       Kind::Outline,
       Size::SIGN,
       None,
       Some(manage(ManageMessage::CookiesDelete)),
-    )
+    ));
+  } else if cfg!(windows) {
+    actions.push(sign_in(Kind::Primary));
   } else {
-    pill(
+    actions.push(pill(
       p,
-      app.i18n.t("Sign in"),
+      app.i18n.t("Import cookies.txt"),
       Kind::Primary,
       Size::SIGN,
       None,
       Some(manage(ManageMessage::CookiesPick)),
-    )
-  };
-  icon_row(p, tile.into(), texts, vec![action])
+    ));
+  }
+  // "Read from <browser>" does not exist in Riff: browser sign-in of riff-rs, kept under the texts.
+  if !signed_in {
+    let reading = youtube.progress != Progress::Running;
+    let mut others = Row::new().spacing(tokens::css(6.0));
+    if cfg!(windows) {
+      others = others.push(pill(
+        p,
+        app.i18n.t("Other ways to sign in"),
+        Kind::Outline,
+        Size::SMALL,
+        None,
+        Some(manage(ManageMessage::YtmOtherWays)),
+      ));
+      if youtube.webview_missing {
+        others = others.push(pill(
+          p,
+          app.i18n.t("Get WebView2"),
+          Kind::Outline,
+          Size::SMALL,
+          None,
+          Some(manage(ManageMessage::YtmGetWebView2)),
+        ));
+      }
+    }
+    if youtube.others_open || !cfg!(windows) {
+      if cfg!(windows) {
+        others = others.push(pill(
+          p,
+          app.i18n.t("Import cookies.txt"),
+          Kind::Outline,
+          Size::SMALL,
+          None,
+          Some(manage(ManageMessage::CookiesPick)),
+        ));
+      }
+      others =
+        riff_core::services::ytdlp::cookie_browsers()
+          .iter()
+          .fold(others, |others, browser| {
+            others.push(pill(
+              p,
+              format!("{} {browser}", app.i18n.t("Read from")),
+              Kind::Outline,
+              Size::SMALL,
+              None,
+              reading.then(|| manage(ManageMessage::CookiesBrowser((*browser).to_string()))),
+            ))
+          });
+    }
+    texts = texts.push(container(others.wrap()).padding(gap));
+  }
+  if let Some((line, failed)) = youtube_status(app) {
+    let color = if failed {
+      error_color(app)
+    } else {
+      p.roles.variant
+    };
+    texts =
+      texts.push(container(text(line).size(tokens::settings::HINT_TEXT).color(color)).padding(gap));
+  }
+  icon_row(p, tile.into(), texts, actions)
+}
+
+/// Line under the YouTube tile: what is happening now, else the outcome of the last sync.
+fn youtube_status(app: &App) -> Option<(String, bool)> {
+  let youtube = &app.ui.manage.youtube;
+  progress_text(app, &youtube.progress)
+    .or_else(|| (!youtube.line.is_empty()).then(|| (youtube.line.clone(), youtube.line_failed)))
 }
 
 /// `#setting-home-layout`: name, two choices with icon, explanation below.
@@ -831,7 +954,6 @@ fn advanced_row<'a>(
         vec![action],
       ))
     }
-    ("YouTube Account", _) => hinted(youtube_row(app, p, entry)),
     ("In-app proxy (YouTube / SoundCloud bypass)", _) => hinted(proxy_row(app, p, entry)),
     ("Song quality", Control::Choice(key, options)) => {
       let select = dropdown(
@@ -1822,6 +1944,7 @@ fn integrations_row<'a>(
       .align_y(Vertical::Center);
       Some((line.into(), plain_padding()))
     }
+    "YouTube Account" => Some((youtube_row(app, p, entry), hint_padding())),
     "Discord cover" | "Show when paused" | "Album on cover hover" => {
       Some((toggle_row(app, p, entry, hinted, on, message), padding))
     }
@@ -2070,13 +2193,24 @@ mod tests {
   }
 
   #[test]
+  fn the_youtube_account_row_follows_spotify_in_integrations() {
+    let labels: Vec<&str> = crate::prefs::in_category(Category::Integrations)
+      .map(|entry| entry.label)
+      .collect();
+    let spotify = labels.iter().position(|label| *label == "Spotify").unwrap();
+    assert_eq!(labels[spotify + 1], "YouTube Account");
+    assert!(
+      crate::prefs::in_category(Category::Advanced).all(|entry| entry.label != "YouTube Account")
+    );
+  }
+
+  #[test]
   fn the_advanced_rows_of_riff_come_first_in_their_order() {
     let labels: Vec<&str> = crate::prefs::in_category(Category::Advanced)
       .map(|entry| entry.label)
       .collect();
     let riff = [
       "Create desktop & app menu shortcut",
-      "YouTube Account",
       "In-app proxy (YouTube / SoundCloud bypass)",
       "Song quality",
       "Minimize to tray on close",

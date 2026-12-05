@@ -114,6 +114,7 @@ fn slim(track: &Track) -> Track {
     added_at: None,
     played_at: None,
     is_cached: track.is_cached,
+    like_source: None,
     extra: track
       .extra
       .iter()
