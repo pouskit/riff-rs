@@ -247,6 +247,21 @@ fn an_import_into_favorites_unblocks_the_imported_tracks() {
 }
 
 #[test]
+fn an_import_into_favorites_makes_manual_likes_whatever_the_file_says() {
+  let mut app = app();
+  send(&mut app, ManageMessage::OpenImport(ImportKind::Link));
+  send(
+    &mut app,
+    ManageMessage::ImportTarget(FAVORITES_TARGET.to_string()),
+  );
+  let mut body = import_body(&["a"]);
+  body["tracks"][0]["riff_rs_like_source"] = json!("youtube");
+  reply(&mut app, ManageReply::Import(ImportKind::Link), body);
+  assert_eq!(app.data.favorites.len(), 1);
+  assert_eq!(app.data.favorites[0].like_source, None);
+}
+
+#[test]
 fn an_import_into_an_existing_playlist_adds_only_new_tracks() {
   let mut app = app();
   app.data.playlists.push(Playlist {
@@ -682,7 +697,7 @@ fn deleting_the_cookies_signs_out() {
   app.ui.manage.youtube.signed_in = true;
   assert_eq!(
     send(&mut app, ManageMessage::CookiesDelete),
-    [Effect::DeleteCookies]
+    [Effect::YtmSignInCancel, Effect::DeleteCookies]
   );
   assert!(!app.ui.manage.youtube.signed_in);
 }

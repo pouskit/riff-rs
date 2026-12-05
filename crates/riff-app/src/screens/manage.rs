@@ -6,6 +6,7 @@ use crate::app::{App, Message};
 use crate::manage::{FolderKind, ImportKind, ImportMode, ManageMessage, Progress, human_size};
 use crate::theme::icons;
 use crate::ui::UiMessage;
+use crate::user_data::YtmSyncState;
 use crate::widgets::button::{filled, icon, text_button, tonal};
 use crate::widgets::dialog::Dialog;
 use crate::widgets::focus::focusable;
@@ -388,37 +389,97 @@ pub fn lastfm_panel(app: &App) -> Element<'_, Message> {
   with_progress(app, body, &lastfm.progress)
 }
 
-/// Connexion YouTube de lecture.
+/// YouTube connection: sign-in, sync of the liked songs, sign-out.
 #[must_use]
 pub fn youtube_panel(app: &App) -> Element<'_, Message> {
   let youtube = &app.ui.manage.youtube;
   let mut body = Column::new().spacing(8);
+  let windows = cfg!(windows);
+  let sign_in = || {
+    filled(
+      app.i18n.t("Sign in to YouTube"),
+      (!(youtube.signing_in || youtube.syncing)).then_some(send(ManageMessage::YtmSignIn)),
+    )
+  };
   if youtube.signed_in {
-    body = body.push(
-      row![
-        text(app.i18n.t("Signed in")).size(13).width(Fill),
-        text_button(
-          app.i18n.t("Log out"),
-          Some(send(ManageMessage::CookiesDelete))
-        ),
-      ]
-      .align_y(Vertical::Center),
-    );
-  } else {
+    let busy = youtube.signing_in || youtube.syncing;
+    body = body
+      .push(
+        row![
+          text(app.i18n.t("Signed in")).size(13).width(Fill),
+          text_button(
+            app.i18n.t("Log out"),
+            Some(send(ManageMessage::CookiesDelete))
+          ),
+        ]
+        .align_y(Vertical::Center),
+      )
+      .push(switch(
+        app.i18n.t("Sync liked songs"),
+        app.settings.ytm_likes_sync,
+        |value| send(ManageMessage::YtmSyncToggle(value)),
+      ))
+      .push(text(app.i18n.t("Changes made in Riff are not sent to YouTube.")).size(12))
+      .push(text(app.i18n.t("Syncs the main channel of the account.")).size(12));
     let mut actions = Row::new().spacing(6).push(tonal(
-      app.i18n.t("Import cookies.txt"),
-      Some(send(ManageMessage::CookiesPick)),
+      app.i18n.t("Sync now"),
+      (!busy).then_some(send(ManageMessage::YtmSyncNow)),
     ));
-    for browser in riff_core::services::ytdlp::cookie_browsers() {
-      actions = actions.push(tonal(
-        format!("{} {browser}", app.i18n.t("Read from")),
-        (youtube.progress != Progress::Running)
-          .then_some(send(ManageMessage::CookiesBrowser((*browser).to_string()))),
-      ));
+    if windows && app.data.ytm_sync.state != YtmSyncState::Ok {
+      actions = actions.push(sign_in());
     }
     body = body.push(actions.wrap());
+    if youtube.pending > 0 {
+      body = body
+        .push(text(crate::ytm_sync::pending_line(youtube.pending)).size(13))
+        .push(tonal(
+          crate::ytm_sync::remove_label(youtube.pending),
+          Some(send(ManageMessage::YtmRemovePending)),
+        ));
+    }
+  } else {
+    if windows {
+      body = body.push(sign_in());
+      let mut links = Row::new().spacing(6).push(text_button(
+        app.i18n.t("Other ways to sign in"),
+        Some(send(ManageMessage::YtmOtherWays)),
+      ));
+      if youtube.webview_missing {
+        links = links.push(tonal(
+          app.i18n.t("Get WebView2"),
+          Some(send(ManageMessage::YtmGetWebView2)),
+        ));
+      }
+      body = body.push(links.wrap());
+    }
+    if youtube.others_open || !windows {
+      let mut actions = Row::new().spacing(6).push(tonal(
+        app.i18n.t("Import cookies.txt"),
+        Some(send(ManageMessage::CookiesPick)),
+      ));
+      for browser in riff_core::services::ytdlp::cookie_browsers() {
+        actions = actions.push(tonal(
+          format!("{} {browser}", app.i18n.t("Read from")),
+          (youtube.progress != Progress::Running)
+            .then_some(send(ManageMessage::CookiesBrowser((*browser).to_string()))),
+        ));
+      }
+      body = body.push(actions.wrap());
+    }
   }
-  with_progress(app, body, &youtube.progress)
+  let body = match progress_line(app, &youtube.progress) {
+    Some(line) => body.push(line),
+    None if !youtube.line.is_empty() => {
+      let line = text(youtube.line.clone()).size(13);
+      body.push(if youtube.line_failed {
+        line.style(text::danger)
+      } else {
+        line
+      })
+    }
+    None => body,
+  };
+  body.into()
 }
 
 /// Data and download folders.

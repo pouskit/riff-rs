@@ -38,6 +38,7 @@ pub mod user_data;
 pub mod visuals;
 pub mod widgets;
 pub mod window;
+pub mod ytm_sync;
 
 #[cfg(test)]
 #[path = "../tests/support/temp.rs"]

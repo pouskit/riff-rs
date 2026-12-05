@@ -182,6 +182,12 @@ impl Drop for BusyGuard {
   }
 }
 
+/// Folder of the WebView2 browser data of the sign-in window, under the session folder (never the data folder).
+#[must_use]
+pub fn data_dir() -> std::path::PathBuf {
+  riff_core::paths::session_dir().join("WebView2")
+}
+
 /// Opens the sign-in window on its own thread. Checks the request, the environment, the instance and the runtime
 /// first: no window on any error. The future ends at the latest `timeout` + 30 s after the call.
 ///
@@ -212,7 +218,7 @@ pub fn start(
   }
   let busy = BusyGuard::acquire().ok_or(LoginError::Busy)?;
   check_runtime(win32::runtime_version().as_deref())?;
-  let data_dir = riff_core::paths::session_dir().join("WebView2");
+  let data_dir = data_dir();
   let state = Arc::new(AtomicIsize::new(OPENING));
   let (tx, rx) = tokio::sync::oneshot::channel();
   let thread_state = Arc::clone(&state);

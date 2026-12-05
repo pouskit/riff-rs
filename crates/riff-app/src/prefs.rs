@@ -247,7 +247,8 @@ const fn entry(
 }
 
 /// YouTube playback connection.
-pub const YOUTUBE_HINT: &str = "Stored as yt-cookies.txt in your data folder, unencrypted. These cookies give access to your Google account.";
+pub const YOUTUBE_HINT: &str =
+  "Sign in to sync your liked songs into Riff, one way. Also used for playback.";
 
 /// Text shown for the translation: decision 5 of the spec.
 pub const TRANSLATION_HINT: &str = "Off by default. When on, lyrics and interface texts are sent to Google, or to DeepL if a key is set.";
@@ -750,6 +751,12 @@ pub const ENTRIES: &[Entry] = &[
   ),
   entry(
     Category::Integrations,
+    "YouTube Account",
+    YOUTUBE_HINT,
+    Control::Panel(Panel::YoutubeSignIn),
+  ),
+  entry(
+    Category::Integrations,
     "YouTube",
     "",
     Control::Import(ImportKind::Link),
@@ -837,12 +844,6 @@ pub const ENTRIES: &[Entry] = &[
     "Create desktop & app menu shortcut",
     "Add Riff shortcut to your desktop and system applications menu",
     Control::Panel(Panel::Launcher),
-  ),
-  entry(
-    Category::Advanced,
-    "YouTube Account",
-    YOUTUBE_HINT,
-    Control::Panel(Panel::YoutubeSignIn),
   ),
   entry(
     Category::Advanced,

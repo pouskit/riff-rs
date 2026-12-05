@@ -58,6 +58,15 @@ const fn is_zero(value: &i64) -> bool {
   *value == 0
 }
 
+/// A damaged sync state falls back to the default instead of failing the whole file.
+fn de_sync<'de, D: Deserializer<'de>>(de: D) -> Result<YtmSync, D::Error> {
+  Ok(serde_json::from_value(Value::deserialize(de)?).unwrap_or_default())
+}
+
+fn is_default_sync(value: &YtmSync) -> bool {
+  *value == YtmSync::default()
+}
+
 const fn is_false(value: &bool) -> bool {
   !*value
 }
@@ -168,6 +177,14 @@ pub struct Track {
     skip_serializing_if = "is_false"
   )]
   pub is_cached: bool,
+  /// Where a liked track came from: `youtube` for one imported by the YouTube Music sync, `None` for a like made in
+  /// Riff. riff-rs-specific key, omitted if empty.
+  #[serde(
+    rename = "riff_rs_like_source",
+    default,
+    skip_serializing_if = "Option::is_none"
+  )]
+  pub like_source: Option<String>,
   #[serde(flatten)]
   pub extra: Map<String, Value>,
 }
@@ -661,6 +678,43 @@ pub struct TrackCache {
   pub tracks: Vec<Track>,
 }
 
+/// Outcome of the last YouTube Music sync, as far as it decides whether to keep syncing.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum YtmSyncState {
+  /// Session believed valid.
+  #[default]
+  Ok,
+  /// YouTube ended the session: sync suspended until the next sign-in.
+  Expired,
+  /// The account cannot use YouTube Music: sync suspended.
+  Restricted,
+}
+
+/// Most ids kept in [`YtmSync::suppressed`].
+pub const YTM_SUPPRESSED_MAX: usize = 10_000;
+
+/// Persistent state of the YouTube Music liked songs sync. riff-rs-specific key, omitted while default.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct YtmSync {
+  /// Last sync that read the whole list, in ms. 0: never.
+  #[serde(deserialize_with = "de_ms", skip_serializing_if = "is_zero")]
+  pub last_ok_ms: i64,
+  /// Last attempt, successful or not, in ms.
+  #[serde(deserialize_with = "de_ms", skip_serializing_if = "is_zero")]
+  pub last_attempt_ms: i64,
+  pub state: YtmSyncState,
+  /// Fingerprint of the account the markers belong to. Empty: unknown.
+  pub account: String,
+  /// Video ids unliked in Riff while still liked on YouTube: not imported again until YouTube drops them.
+  #[serde(deserialize_with = "de_vec_lenient")]
+  pub suppressed: Vec<String>,
+  /// Video ids unliked on YouTube that Riff did not remove by itself (over the threshold), awaiting a click.
+  #[serde(deserialize_with = "de_vec_lenient")]
+  pub pending_removal: Vec<String>,
+}
+
 /// Contenu de `user-data.json`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
@@ -729,6 +783,13 @@ pub struct UserData {
     skip_serializing_if = "Vec::is_empty"
   )]
   pub shuffle_lists: Vec<String>,
+  /// YouTube Music liked songs sync state. riff-rs-specific key, omitted while default.
+  #[serde(
+    rename = "riff_rs_ytm_sync",
+    deserialize_with = "de_sync",
+    skip_serializing_if = "is_default_sync"
+  )]
+  pub ytm_sync: YtmSync,
   pub blocked_tracks: Vec<BlockedTrack>,
   pub blocked_artists: Vec<String>,
   /// Renamed tracks, by canonical ID.
@@ -783,6 +844,7 @@ impl Default for UserData {
       liked_description: None,
       liked_cover: None,
       shuffle_lists: Vec::new(),
+      ytm_sync: YtmSync::default(),
       blocked_tracks: Vec::new(),
       blocked_artists: Vec::new(),
       track_renames: Map::new(),
@@ -909,6 +971,7 @@ impl UserData {
       liked_description: None,
       liked_cover: None,
       shuffle_lists: Vec::new(),
+      ytm_sync: YtmSync::default(),
       blocked_tracks: stored_items(storage, "riff_blocked_tracks"),
       blocked_artists: stored_items(storage, "riff_blocked_artists"),
       track_renames: stored_map(storage, "riff_track_renames"),
@@ -1565,6 +1628,114 @@ mod tests {
     fs::write(&path, r#"{"riff_rs_shuffle_lists":"oops"}"#).unwrap();
     let loaded = UserData::load_or_import(&path, &LegacyStorage::default(), NOW);
     assert!(loaded.shuffle_lists.is_empty());
+  }
+
+  #[test]
+  fn the_like_marker_and_the_sync_state_survive_a_save_and_a_reload() {
+    let dir = temp_dir();
+    let path = dir.join(FILE_NAME);
+    let mut data = UserData::default();
+    data.favorites.push(Track {
+      id: Some("a".into()),
+      like_source: Some("youtube".into()),
+      ..Track::default()
+    });
+    data.favorites.push(Track {
+      id: Some("b".into()),
+      ..Track::default()
+    });
+    data.ytm_sync = YtmSync {
+      last_ok_ms: 5,
+      last_attempt_ms: 6,
+      state: YtmSyncState::Expired,
+      account: "0123456789abcdef".into(),
+      suppressed: vec!["s".into()],
+      pending_removal: vec!["p".into()],
+    };
+    data.save(&path).unwrap();
+    let raw: Value = serde_json::from_str(&fs::read_to_string(&path).unwrap()).unwrap();
+    assert_eq!(raw["favorites"][0]["riff_rs_like_source"], json!("youtube"));
+    assert!(raw["favorites"][1].get("riff_rs_like_source").is_none());
+    assert_eq!(raw["riff_rs_ytm_sync"]["state"], json!("expired"));
+    assert_eq!(raw["riff_rs_ytm_sync"]["suppressed"], json!(["s"]));
+    let loaded = UserData::load_or_import(&path, &LegacyStorage::default(), NOW);
+    assert_eq!(loaded, data);
+    assert!(
+      data
+        .to_legacy_entries()
+        .keys()
+        .all(|key| !key.starts_with("riff_rs_"))
+    );
+  }
+
+  #[test]
+  fn a_file_without_the_sync_fields_loads_with_defaults_and_writes_none() {
+    let dir = temp_dir();
+    let path = dir.join(FILE_NAME);
+    fs::write(
+      &path,
+      r#"{"favorites":[{"id":"a","title":"T"}],"volume":0.3}"#,
+    )
+    .unwrap();
+    let loaded = UserData::load_or_import(&path, &LegacyStorage::default(), NOW);
+    assert_eq!(loaded.favorites[0].like_source, None);
+    assert_eq!(loaded.ytm_sync, YtmSync::default());
+    assert_eq!(loaded.ytm_sync.state, YtmSyncState::Ok);
+    loaded.save(&path).unwrap();
+    let raw: Value = serde_json::from_str(&fs::read_to_string(&path).unwrap()).unwrap();
+    assert!(raw.get("riff_rs_ytm_sync").is_none());
+    assert!(raw["favorites"][0].get("riff_rs_like_source").is_none());
+  }
+
+  #[test]
+  fn a_damaged_sync_state_falls_back_without_losing_the_rest() {
+    let dir = temp_dir();
+    let path = dir.join(FILE_NAME);
+    for bad in [
+      r#""oops""#,
+      r#"{"state":"gone"}"#,
+      r#"{"suppressed":"x","lastOkMs":"y"}"#,
+      "null",
+      "7",
+    ] {
+      fs::write(
+        &path,
+        format!(r#"{{"volume":0.3,"favorites":[{{"id":"a"}}],"riff_rs_ytm_sync":{bad}}}"#),
+      )
+      .unwrap();
+      let loaded = UserData::load_or_import(&path, &LegacyStorage::default(), NOW);
+      assert_eq!(loaded.favorites.len(), 1, "{bad}");
+      assert!((loaded.volume - 0.3).abs() < 1e-6, "{bad}");
+      assert_eq!(loaded.ytm_sync.state, YtmSyncState::Ok, "{bad}");
+    }
+    fs::write(
+      &path,
+      r#"{"riff_rs_ytm_sync":{"suppressed":["a",3,null],"pendingRemoval":"x","account":"k"}}"#,
+    )
+    .unwrap();
+    let loaded = UserData::load_or_import(&path, &LegacyStorage::default(), NOW);
+    assert_eq!(loaded.ytm_sync.suppressed, ["a"]);
+    assert!(loaded.ytm_sync.pending_removal.is_empty());
+    assert_eq!(loaded.ytm_sync.account, "k");
+  }
+
+  #[test]
+  fn a_track_round_trips_with_and_without_the_marker() {
+    let marked: Track =
+      serde_json::from_value(json!({ "id": "a", "riff_rs_like_source": "youtube", "x": 1 }))
+        .unwrap();
+    assert_eq!(marked.like_source.as_deref(), Some("youtube"));
+    assert!(marked.extra.get("riff_rs_like_source").is_none());
+    let again: Track = serde_json::from_value(serde_json::to_value(&marked).unwrap()).unwrap();
+    assert_eq!(again, marked);
+    let plain: Track = serde_json::from_value(json!({ "id": "a" })).unwrap();
+    assert_eq!(plain.like_source, None);
+    assert!(
+      serde_json::to_value(&plain)
+        .unwrap()
+        .get("riff_rs_like_source")
+        .is_none()
+    );
   }
 
   #[test]

@@ -78,6 +78,9 @@ pub const MAX_BACK_STACK: usize = 50;
 /// Release check: delay after launch, then period.
 const RELEASE_LAUNCH_DELAY: Duration = Duration::from_secs(30);
 const RELEASE_POLL: Duration = Duration::from_secs(6 * 3600);
+/// YouTube Music likes sync: delay after launch, then period.
+const YTM_LAUNCH_DELAY: Duration = Duration::from_secs(30);
+const YTM_POLL: Duration = Duration::from_secs(6 * 3600);
 const NORMALIZE_TICK: Duration = Duration::from_millis(100);
 const SAVE_DELAY: Duration = Duration::from_millis(500);
 const DROP_DELAY: Duration = Duration::from_millis(150);
@@ -170,6 +173,10 @@ pub enum Message {
   /// "Check for updates": one request, on click only.
   /// Release check of followed artists (launch and 6 h timer): runs only if one is due.
   ReleaseCheck,
+  /// YouTube Music likes sync, launch task: the session was read off the UI thread (`true`: a login exists).
+  YtmLaunch(bool),
+  /// YouTube Music likes sync, 6 h timer: silent.
+  YtmSyncTick,
   UpdateCheck,
   UpdateChecked(Result<updates::Outcome, updates::CheckError>),
   /// "Download and install": explicit consent, on click only.
@@ -328,6 +335,12 @@ pub enum Effect {
   PickCookies,
   BrowserCookies(String),
   DeleteCookies,
+  /// Opens the YouTube sign-in window (Windows).
+  YtmSignIn,
+  /// Closes the sign-in window, if one is open.
+  YtmSignInCancel,
+  /// Opens an `https` page in the default browser.
+  OpenBrowser(String),
   PickPlaylistsJson,
   /// Spotify or Apple Music export files, read then parsed off the UI thread.
   PickExportFiles(riff_core::import_files::ExportSource),
@@ -486,6 +499,8 @@ pub struct App {
   pub install: update_install::InstallState,
   /// A release check is in flight.
   pub releases_checking: bool,
+  /// The sync in flight, or the next one, ends with a toast about the songs it added.
+  pub ytm_announce: bool,
   /// Rhai plugins: state seen by the application.
   pub plugins: crate::plugins::PluginsState,
   /// Import screen of the first launch.
@@ -555,6 +570,7 @@ impl App {
       utc_offset_minutes: 0,
       update: updates::UpdateState::default(),
       releases_checking: false,
+      ytm_announce: false,
       install: update_install::InstallState::default(),
       plugins: crate::plugins::PluginsState::default(),
       import: ImportState::default(),
@@ -894,6 +910,8 @@ impl App {
       Message::Shortcut(message) => self.update(*message),
       Message::ScenePause => self.update(Message::Player(PlayerMessage::TogglePlay)),
       Message::ReleaseCheck => self.release_check_tick(),
+      Message::YtmLaunch(signed_in) => self.ytm_launch(signed_in),
+      Message::YtmSyncTick => self.ytm_tick(),
       Message::UpdateCheck
         if self.settings.update_check && self.update != updates::UpdateState::Checking =>
       {
@@ -2002,6 +2020,9 @@ pub struct Program {
   jam: Option<ProgramJam>,
   /// Generation of the last launched session: events from a finished session are ignored.
   jam_generation: u64,
+  /// Closes the YouTube sign-in window: kept from its start to the next one, to Log out or to the exit.
+  #[cfg(windows)]
+  login_cancel: Option<crate::system::webauth::LoginCancel>,
 }
 
 /// Jam network session: commands, inbox, task handle.
@@ -2246,6 +2267,22 @@ impl Program {
         Message::ReleaseCheck
       }));
     }
+    if app.settings.ytm_likes_sync
+      && app.data.ytm_sync.state == user_data::YtmSyncState::Ok
+      && args.scene.is_none()
+      && args.bench_scroll.is_none()
+      && args.startup_probe.is_none()
+      && !crate::system::startup::secondary()
+    {
+      tasks.push(Task::future(async {
+        tokio::time::sleep(YTM_LAUNCH_DELAY).await;
+        let signed_in =
+          tokio::task::spawn_blocking(riff_core::services::ytdlp::has_yt_login_cookies)
+            .await
+            .unwrap_or(false);
+        Message::YtmLaunch(signed_in)
+      }));
+    }
     let (plugin_sink, plugin_inbox) = crate::plugins::PluginInbox::new();
     let plugin_host = riff_plugins::PluginHost::with_sink(crate::plugins::state_dir(), plugin_sink);
     // Consented plugins: enabled at launch, off the UI thread for file reading.
@@ -2280,6 +2317,8 @@ impl Program {
         plugin_inbox,
         jam: None,
         jam_generation: 0,
+        #[cfg(windows)]
+        login_cancel: None,
       },
       Task::batch(tasks),
     )
@@ -2694,6 +2733,40 @@ impl Program {
     Task::batch(std::iter::once(task).chain(toasts))
   }
 
+  /// Opens the YouTube sign-in window near the main window. The result comes back as one message, after the
+  /// sealed session was stored off the UI thread.
+  #[cfg(windows)]
+  fn start_sign_in(&mut self) -> Task<Message> {
+    use crate::system::webauth::{self, youtube::YOUTUBE};
+    use crate::ytm_sync::SignInFailure;
+    let request = webauth::LoginRequest {
+      near: self.system.hwnd(),
+      ..YOUTUBE
+    };
+    let ended = |result| Message::Manage(ManageMessage::YtmSignInEnded(result));
+    match webauth::start(request) {
+      Ok((cancel, login)) => {
+        self.login_cancel = Some(cancel);
+        Task::future(async move {
+          let sealed = match login.await {
+            Ok(sealed) => sealed,
+            Err(error) => return ended(Err(SignInFailure::from_login(&error))),
+          };
+          let blob = sealed.bytes().to_vec();
+          let stored = tokio::task::spawn_blocking(move || {
+            riff_core::services::ytdlp::store_sealed_cookies(&blob)
+          })
+          .await;
+          ended(match stored {
+            Ok(Ok(())) => Ok(()),
+            _ => Err(SignInFailure::save_failed()),
+          })
+        })
+      }
+      Err(error) => Task::done(ended(Err(SignInFailure::from_login(&error)))),
+    }
+  }
+
   /// Effects that touch `Program` state, then the others.
   fn run_effect(&mut self, effect: Effect) -> Task<Message> {
     match effect {
@@ -2813,7 +2886,22 @@ impl Program {
         self.main_window,
         mini_level(main_on_top(self.app.settings.main_always_on_top, false)),
       )),
+      #[cfg(windows)]
+      Effect::YtmSignIn => self.start_sign_in(),
+      #[cfg(not(windows))]
+      Effect::YtmSignIn => Task::none(),
+      Effect::YtmSignInCancel => {
+        #[cfg(windows)]
+        if let Some(cancel) = self.login_cancel.take() {
+          cancel.cancel();
+        }
+        Task::none()
+      }
       Effect::SaveWindowAndExit(..) => {
+        #[cfg(windows)]
+        if let Some(cancel) = self.login_cancel.take() {
+          cancel.cancel();
+        }
         self.system.request_stop_wallpaper();
         run(effect, &self.backend)
       }
@@ -2890,6 +2978,11 @@ impl Program {
     } else {
       Subscription::none()
     };
+    let ytm_poll = if self.app.ytm_sync_wanted() {
+      iced::time::every(YTM_POLL).map(|_| Message::YtmSyncTick)
+    } else {
+      Subscription::none()
+    };
     let tools_poll = if self.app.ui.manage.tools.installing {
       iced::time::every(manage::TOOLS_POLL).map(|_| Message::Manage(ManageMessage::PollTools))
     } else {
@@ -2936,6 +3029,7 @@ impl Program {
       jam_heartbeat,
       lastfm_poll,
       release_poll,
+      ytm_poll,
       tvk_idle,
       tools_poll,
       preset_tween,
@@ -3359,6 +3453,26 @@ fn focus_task(focus: impl Operation<()> + 'static) -> Task<Message> {
 /// Focus operation limited to the open overlay.
 fn scoped_focus(focus: impl Operation<()> + 'static) -> Task<Message> {
   focus_task(operation::scope(OVERLAY_ID.into(), focus))
+}
+
+/// Log out: the browser data of the sign-in window goes too (best effort, a closing window may still hold files).
+fn delete_sign_in_data() -> Task<Message> {
+  #[cfg(windows)]
+  {
+    Task::future(tokio::task::spawn_blocking(|| {
+      let dir = crate::system::webauth::data_dir();
+      match std::fs::remove_dir_all(&dir) {
+        Ok(()) => {}
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+        Err(error) => tracing::warn!(%error, "cannot delete the sign-in browser data"),
+      }
+    }))
+    .map(|_| Message::NoOp)
+  }
+  #[cfg(not(windows))]
+  {
+    Task::none()
+  }
 }
 
 fn run(effect: Effect, backend: &Arc<Backend>) -> Task<Message> {
@@ -3818,8 +3932,16 @@ fn run(effect: Effect, backend: &Arc<Backend>) -> Task<Message> {
       if !riff_core::services::ytdlp::delete_cookies() {
         tracing::warn!("cannot delete yt-cookies.txt");
       }
+      delete_sign_in_data()
+    }
+    Effect::OpenBrowser(url) => {
+      if !riff_core::os::open_https_in_browser(&url) {
+        tracing::warn!("could not open a page in the browser");
+      }
       Task::none()
     }
+    // Handled by `Program::run_effect`, which owns the window handle.
+    Effect::YtmSignIn | Effect::YtmSignInCancel => Task::none(),
     Effect::PickPlaylistsJson => pick_dialog().then(|dialog| {
       Task::future(async move {
         let Some(file) = dialog.add_filter("JSON", &["json"]).pick_file().await else {
