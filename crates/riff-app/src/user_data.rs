@@ -182,6 +182,7 @@ pub struct Track {
   #[serde(
     rename = "riff_rs_like_source",
     default,
+    deserialize_with = "de_string",
     skip_serializing_if = "Option::is_none"
   )]
   pub like_source: Option<String>,
@@ -1736,6 +1737,21 @@ mod tests {
         .get("riff_rs_like_source")
         .is_none()
     );
+  }
+
+  #[test]
+  fn a_damaged_like_marker_does_not_set_the_file_aside() {
+    let dir = temp_dir();
+    let path = dir.join(FILE_NAME);
+    fs::write(
+      &path,
+      r#"{"favorites":[{"id":"a","riff_rs_like_source":{}},{"id":"b","riff_rs_like_source":[1]},{"id":"c"}]}"#,
+    )
+    .unwrap();
+    let loaded = UserData::load_or_import(&path, &LegacyStorage::default(), NOW);
+    assert_eq!(loaded.favorites.len(), 3);
+    assert!(loaded.favorites.iter().all(|f| f.like_source.is_none()));
+    assert!(!path.with_extension("json.corrupt").exists());
   }
 
   #[test]

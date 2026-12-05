@@ -7,6 +7,7 @@ use crate::manage::ManageMessage;
 use crate::settings::NativeSettings;
 use crate::user_data::UserData;
 use crate::window::PersistedWindowState;
+use riff_core::services::ytdlp::YtSession;
 use serde_json::json;
 
 fn app() -> App {
@@ -214,14 +215,48 @@ fn the_timer_syncs_only_when_wanted_and_one_at_a_time() {
 fn a_launch_skips_a_recent_success_and_syncs_otherwise() {
   let mut app = connected();
   app.data.ytm_sync.last_ok_ms = now_ms() - 60_000;
-  assert!(app.update(Message::YtmLaunch(true)).is_empty());
+  assert!(
+    app
+      .update(Message::YtmLaunch(YtSession::SignedIn))
+      .is_empty()
+  );
   assert!(app.ui.manage.youtube.signed_in);
   let mut app = connected();
   app.data.ytm_sync.last_ok_ms = now_ms() - 3_600_000;
-  assert!(is_sync_request(&app.update(Message::YtmLaunch(true))));
+  assert!(is_sync_request(
+    &app.update(Message::YtmLaunch(YtSession::SignedIn))
+  ));
   let mut gone = connected();
-  assert!(gone.update(Message::YtmLaunch(false)).is_empty());
+  assert!(
+    gone
+      .update(Message::YtmLaunch(YtSession::Missing))
+      .is_empty()
+  );
   assert!(!gone.ui.manage.youtube.signed_in);
+  assert!(gone.ui.manage.youtube.line.is_empty());
+}
+
+#[test]
+fn an_unreadable_session_signs_out_with_a_line_and_asks_nothing() {
+  let mut app = connected();
+  let effects = app.update(Message::YtmLaunch(YtSession::Unreadable));
+  assert!(effects.is_empty());
+  let youtube = &app.ui.manage.youtube;
+  assert!(!youtube.signed_in && !youtube.syncing);
+  assert_eq!(
+    youtube.line,
+    "Your YouTube session can't be read on this PC. Sign in again."
+  );
+  assert!(youtube.line_failed);
+  assert!(crate::i18n::UI_KEYS.contains(&SESSION_UNREADABLE_LINE));
+}
+
+#[test]
+fn a_secondary_instance_starts_no_sync() {
+  let mut app = connected();
+  assert!(app.start_ytm_sync_in(true, true).is_empty());
+  assert!(!app.ui.manage.youtube.syncing);
+  assert!(is_sync_request(&app.start_ytm_sync_in(true, false)));
 }
 
 #[test]
@@ -353,6 +388,95 @@ fn an_answer_after_log_out_is_dropped() {
 }
 
 #[test]
+fn an_answer_of_a_request_older_than_a_log_out_is_dropped_even_after_signing_in_again() {
+  let mut app = connected();
+  app.update(Message::YtmSyncTick);
+  app.update(Message::Manage(ManageMessage::CookiesDelete));
+  app.update(Message::Manage(ManageMessage::CookiesPicked(Ok(()))));
+  assert!(app.ui.manage.youtube.signed_in);
+  let effects = reply(&mut app, Ok(success(&["a"], true)));
+  assert!(effects.is_empty());
+  assert!(app.data.favorites.is_empty());
+  assert!(!app.ui.manage.youtube.syncing);
+  // The next request belongs to the new session.
+  assert!(is_sync_request(&app.update(Message::YtmSyncTick)));
+  reply(&mut app, Ok(success(&["a"], true)));
+  assert_eq!(app.data.favorites.len(), 1);
+}
+
+#[test]
+fn a_silent_answer_is_dropped_when_the_setting_went_off_but_sync_now_still_applies() {
+  let mut app = connected();
+  app.update(Message::YtmSyncTick);
+  app.settings.ytm_likes_sync = false;
+  assert!(reply(&mut app, Ok(success(&["a"], true))).is_empty());
+  assert!(app.data.favorites.is_empty());
+  assert!(!app.ui.manage.youtube.syncing);
+  app.update(Message::Manage(ManageMessage::YtmSyncNow));
+  reply(&mut app, Ok(success(&["a"], true)));
+  assert_eq!(app.data.favorites.len(), 1);
+}
+
+#[test]
+fn log_out_forgets_the_waiting_removals() {
+  let mut app = connected();
+  app.data.favorites = (0..30)
+    .map(|i| Track {
+      id: Some(format!("old{i}")),
+      like_source: Some("youtube".into()),
+      ..Track::default()
+    })
+    .collect();
+  app.update(Message::YtmSyncTick);
+  reply(&mut app, Ok(success(&[], true)));
+  assert_eq!(app.data.ytm_sync.pending_removal.len(), 30);
+  app.update(Message::Manage(ManageMessage::CookiesDelete));
+  assert!(app.data.ytm_sync.pending_removal.is_empty());
+  app.update(Message::Manage(ManageMessage::YtmRemovePending));
+  assert_eq!(app.data.favorites.len(), 30);
+  assert_eq!(app.ui.manage.youtube.pending, 0);
+}
+
+#[test]
+fn a_late_stored_session_after_log_out_is_deleted_again() {
+  let mut app = connected();
+  app.settings.ytm_likes_sync = false;
+  app.ui.manage.youtube.signing_in = true;
+  app.ui.manage.youtube.sign_in_pending = true;
+  app.update(Message::Manage(ManageMessage::CookiesDelete));
+  let effects = app.update(Message::Manage(ManageMessage::YtmSignInEnded(Ok(()))));
+  assert_eq!(effects, [Effect::DeleteCookies]);
+  assert!(!app.ui.manage.youtube.signed_in);
+  assert!(!app.settings.ytm_likes_sync, "the setting is not turned on");
+  assert_eq!(
+    app.ui.manage.youtube.progress,
+    Progress::Done(LOGGED_OUT.to_string())
+  );
+}
+
+#[cfg(windows)]
+#[test]
+fn no_new_session_starts_before_the_old_sign_in_task_reports() {
+  let mut app = app();
+  app.update(Message::Manage(ManageMessage::YtmSignIn));
+  app.update(Message::Manage(ManageMessage::CookiesDelete));
+  assert!(app.ui.manage.youtube.sign_in_pending, "Log out keeps it");
+  for message in [
+    ManageMessage::YtmSignIn,
+    ManageMessage::CookiesPick,
+    ManageMessage::CookiesBrowser(String::new()),
+  ] {
+    assert!(app.update(Message::Manage(message)).is_empty());
+  }
+  app.update(Message::Manage(ManageMessage::YtmSignInEnded(Ok(()))));
+  assert!(!app.ui.manage.youtube.sign_in_pending);
+  assert_eq!(
+    app.update(Message::Manage(ManageMessage::YtmSignIn)),
+    [Effect::YtmSignIn]
+  );
+}
+
+#[test]
 fn a_waiting_removal_shows_up_and_the_click_applies_it() {
   let mut app = connected();
   app.data.favorites = (0..30)
@@ -385,7 +509,14 @@ fn log_out_closes_the_window_first_then_deletes_and_keeps_the_likes() {
   });
   app.ui.manage.youtube.signing_in = true;
   let effects = app.update(Message::Manage(ManageMessage::CookiesDelete));
-  assert_eq!(effects, [Effect::YtmSignInCancel, Effect::DeleteCookies]);
+  assert!(matches!(
+    effects.as_slice(),
+    [
+      Effect::YtmSignInCancel,
+      Effect::DeleteCookies,
+      Effect::ScheduleSave(_)
+    ]
+  ));
   assert!(!app.ui.manage.youtube.signed_in);
   assert!(!app.ui.manage.youtube.signing_in);
   assert_eq!(

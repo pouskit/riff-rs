@@ -1965,6 +1965,8 @@ impl UserData {
         .ytm_sync
         .suppressed
         .retain(|id| live.contains(id.as_str()));
+    } else {
+      self.ytm_sync.pending_removal.clear();
     }
     let added = fresh.len();
     self.favorites.splice(0..0, fresh);
@@ -3219,6 +3221,18 @@ mod tests {
       let applied = data.apply_ytm_likes(&list(&keep, true), NOW);
       assert_eq!(applied.removed, 20, "at the limit the removal goes through");
       assert!(data.ytm_sync.pending_removal.is_empty());
+    }
+
+    #[test]
+    fn an_incomplete_read_empties_the_waiting_removals() {
+      let mut data = UserData {
+        favorites: vec![imported("w1"), imported("w2")],
+        ..UserData::default()
+      };
+      data.ytm_sync.pending_removal = vec!["w1".into(), "w2".into()];
+      data.apply_ytm_likes(&list(&["w1"], false), NOW);
+      assert!(data.ytm_sync.pending_removal.is_empty());
+      assert_eq!(ids(&data), ["w1", "w2"]);
     }
 
     #[test]

@@ -173,8 +173,8 @@ pub enum Message {
   /// "Check for updates": one request, on click only.
   /// Release check of followed artists (launch and 6 h timer): runs only if one is due.
   ReleaseCheck,
-  /// YouTube Music likes sync, launch task: the session was read off the UI thread (`true`: a login exists).
-  YtmLaunch(bool),
+  /// YouTube Music likes sync, launch task: the session was read off the UI thread.
+  YtmLaunch(riff_core::services::ytdlp::YtSession),
   /// YouTube Music likes sync, 6 h timer: silent.
   YtmSyncTick,
   UpdateCheck,
@@ -910,7 +910,7 @@ impl App {
       Message::Shortcut(message) => self.update(*message),
       Message::ScenePause => self.update(Message::Player(PlayerMessage::TogglePlay)),
       Message::ReleaseCheck => self.release_check_tick(),
-      Message::YtmLaunch(signed_in) => self.ytm_launch(signed_in),
+      Message::YtmLaunch(session) => self.ytm_launch(session),
       Message::YtmSyncTick => self.ytm_tick(),
       Message::UpdateCheck
         if self.settings.update_check && self.update != updates::UpdateState::Checking =>
@@ -2276,11 +2276,10 @@ impl Program {
     {
       tasks.push(Task::future(async {
         tokio::time::sleep(YTM_LAUNCH_DELAY).await;
-        let signed_in =
-          tokio::task::spawn_blocking(riff_core::services::ytdlp::has_yt_login_cookies)
-            .await
-            .unwrap_or(false);
-        Message::YtmLaunch(signed_in)
+        let session = tokio::task::spawn_blocking(riff_core::services::ytdlp::yt_session_state)
+          .await
+          .unwrap_or(riff_core::services::ytdlp::YtSession::Missing);
+        Message::YtmLaunch(session)
       }));
     }
     let (plugin_sink, plugin_inbox) = crate::plugins::PluginInbox::new();
