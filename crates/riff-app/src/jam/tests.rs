@@ -584,7 +584,7 @@ fn received_tracks_are_sanitized() {
     title: Some(long),
     artist: Some("Art\u{0}iste\u{7}".to_string()),
     thumbnail: Some("file:///etc/passwd".to_string()),
-    cover: Some("https://example.com/c.jpg".to_string()),
+    cover: Some("https://i.ytimg.com/c.jpg".to_string()),
     url: Some(format!("https://example.com/{}", "a".repeat(MAX_URL_CHARS))),
     duration: Some(f64::NAN),
     ..base.clone()
@@ -597,18 +597,18 @@ fn received_tracks_are_sanitized() {
   );
   assert_eq!(track.artist.as_deref(), Some("Artiste"));
   assert_eq!(track.thumbnail, None);
-  assert_eq!(track.cover.as_deref(), Some("https://example.com/c.jpg"));
+  assert_eq!(track.cover.as_deref(), Some("https://i.ytimg.com/c.jpg"));
   assert_eq!(track.url, None);
   assert_eq!(track.duration, None);
 
   let http = WireTrack {
-    thumbnail: Some("http://example.com/t.png".to_string()),
+    thumbnail: Some("http://i.ytimg.com/t.png".to_string()),
     duration: Some(215.5),
     ..base.clone()
   }
   .sanitized()
   .expect("usable");
-  assert_eq!(http.thumbnail.as_deref(), Some("http://example.com/t.png"));
+  assert_eq!(http.thumbnail.as_deref(), Some("http://i.ytimg.com/t.png"));
   assert_eq!(http.duration, Some(215.5));
   let too_long = WireTrack {
     duration: Some(86_401.0),
@@ -695,12 +695,62 @@ fn received_urls_never_target_the_local_machine() {
     assert_eq!(track.url, None, "{bad}");
   }
   let ok = WireTrack {
-    thumbnail: Some("https://[2606:4700::1]/t.png".to_string()),
+    thumbnail: Some("https://i.ytimg.com/t.png".to_string()),
     ..wire("abc")
   }
   .sanitized()
   .expect("usable");
   assert!(ok.thumbnail.is_some());
+}
+
+#[test]
+fn a_peer_cover_outside_the_cdn_list_is_dropped() {
+  let track = WireTrack {
+    thumbnail: Some("https://attaquant.example/x.jpg".to_string()),
+    cover: Some("http://203.0.113.5/x.png".to_string()),
+    ..wire("abc")
+  }
+  .sanitized()
+  .expect("the track is kept");
+  assert_eq!(track.thumbnail, None);
+  assert_eq!(track.cover, None);
+  assert_eq!(track.id.as_deref(), Some("abc"));
+}
+
+#[test]
+fn a_peer_cover_on_a_listed_cdn_is_kept() {
+  let track = WireTrack {
+    thumbnail: Some("https://i.ytimg.com/vi/x/hqdefault.jpg".to_string()),
+    cover: Some("https://cdn-images.dzcdn.net/images/cover/x/500x500.jpg".to_string()),
+    ..wire("abc")
+  }
+  .sanitized()
+  .expect("usable");
+  assert!(track.thumbnail.is_some());
+  assert!(track.cover.is_some());
+}
+
+#[test]
+fn a_peer_track_url_stays_on_https_service_hosts() {
+  for bad in [
+    "https://attaquant.example/t",
+    "http://www.youtube.com/watch?v=x",
+  ] {
+    let track = WireTrack {
+      url: Some(bad.to_string()),
+      ..wire("abc")
+    }
+    .sanitized()
+    .expect("usable");
+    assert_eq!(track.url, None, "{bad}");
+  }
+  let ok = WireTrack {
+    url: Some("https://www.youtube.com/watch?v=dQw4w9WgXcQ".to_string()),
+    ..wire("abc")
+  }
+  .sanitized()
+  .expect("usable");
+  assert!(ok.url.is_some());
 }
 
 #[test]

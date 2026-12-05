@@ -1,6 +1,6 @@
 # Third-party services
 
-Riff has no servers of its own. It contacts the services below only in the cases described in [PRIVACY.md](PRIVACY.md). Allowed hosts are hardcoded (`crates/riff-core/src/net/allowlist.rs`): requests to any other host are rejected. Exception: Jam bypasses this filter. Its connections (QUIC to other participants and to the relay, HTTPS to the rendezvous server) are handled by the `iroh` crate, only during a jam.
+Riff has no servers of its own. It contacts the services below only in the cases described in [PRIVACY.md](PRIVACY.md). Allowed hosts are hardcoded (`crates/riff-core/src/net/allowlist.rs`): requests to any other host are rejected. Exceptions: cover images (`/api/image-proxy`) may come from any public host, private addresses refused, 10 MB max, for covers returned by these services or chosen by you; covers from jam participants, plugins and imported files are limited to the image CDNs of `COVER_HOSTS`. Jam connections (QUIC to other participants and to the relay, HTTPS to the rendezvous server) also bypass this filter; they are handled by the `iroh` crate, only during a jam.
 
 **The MIT license covers the code in this repository, not the terms of service of these services: users remain responsible for their own usage.** Service and brand names belong to their respective owners; Riff is not affiliated with any of them. Several services (YouTube, SoundCloud, Spotify, Kugou, NetEase, Musixmatch) are queried via undocumented public interfaces or web-page endpoints: they may change or stop working without notice.
 

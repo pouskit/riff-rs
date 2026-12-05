@@ -8,21 +8,40 @@ use riff_core::dispatch;
 use riff_core::error::CoreError;
 use riff_core::reply::{Method, Params, Reply};
 use std::collections::HashMap;
-use std::fs::{self, File};
+use std::fs::File;
 use std::io::{self, Read, Seek, SeekFrom};
 use std::path::Path;
 use std::sync::Arc;
 use std::sync::mpsc::Receiver;
 use url::Url;
 
-fn read_file_range(path: &Path, range: Option<(u64, u64)>) -> io::Result<Vec<u8>> {
-  let Some((start, end)) = range else {
-    return fs::read(path);
+/// Largest body [`Backend::reply_bytes`] accepts. It serves images, never audio: local playback
+/// reads files through [`Backend::resolve_url`] and `Reply::File` without this function.
+pub const MAX_REPLY_BYTES: u64 = 64 * 1024 * 1024;
+
+fn read_file_range(path: &Path, range: Option<(u64, u64)>) -> Result<Vec<u8>, BackendError> {
+  let read_error = |err: io::Error| BackendError::Read(err.to_string());
+  let mut file = File::open(path).map_err(read_error)?;
+  let wanted = match range {
+    Some((start, end)) => {
+      file.seek(SeekFrom::Start(start)).map_err(read_error)?;
+      end
+        .checked_sub(start)
+        .map_or(0, |gap| gap.saturating_add(1))
+    }
+    None => file.metadata().map_err(read_error)?.len(),
   };
-  let mut file = File::open(path)?;
-  file.seek(SeekFrom::Start(start))?;
+  if wanted > MAX_REPLY_BYTES {
+    return Err(BackendError::TooLarge);
+  }
   let mut bytes = Vec::new();
-  file.take(end - start + 1).read_to_end(&mut bytes)?;
+  file
+    .take(wanted.min(MAX_REPLY_BYTES) + u64::from(range.is_none()))
+    .read_to_end(&mut bytes)
+    .map_err(read_error)?;
+  if bytes.len() as u64 > MAX_REPLY_BYTES {
+    return Err(BackendError::TooLarge);
+  }
   Ok(bytes)
 }
 
@@ -31,6 +50,15 @@ pub const LOCAL_BASE_URL: &str = "riff://local";
 const LOCAL_SCHEME: &str = "riff";
 const LOCAL_HOST: &str = "local";
 
+/// Routes the core emits as URLs: the image routes and the local audio files.
+pub const RESOLVABLE_PATHS: [&str; 5] = [
+  "/api/image-proxy",
+  "/api/local-thumbnail",
+  "/api/brand-icon",
+  "/api/local-track",
+  "/api/downloaded-track",
+];
+
 /// Rewrites to [`LOCAL_BASE_URL`] a URL of Riff's local server that remains in imported data.
 #[must_use]
 pub fn local_url(url: &str) -> String {
@@ -38,6 +66,9 @@ pub fn local_url(url: &str) -> String {
     if let Some(rest) = url
       .strip_prefix(host)
       .and_then(|rest| rest.strip_prefix(':'))
+      && let Some((port, _)) = rest.split_once('/')
+      && !port.is_empty()
+      && port.bytes().all(|byte| byte.is_ascii_digit())
       && let Some(path) = rest.find('/').map(|slash| &rest[slash..])
     {
       return format!("{LOCAL_BASE_URL}{path}");
@@ -57,6 +88,8 @@ pub enum BackendError {
   NotBytes,
   #[error("read failed: {0}")]
   Read(String),
+  #[error("the response is over the {} MiB limit", MAX_REPLY_BYTES / (1024 * 1024))]
+  TooLarge,
   #[error(transparent)]
   Core(#[from] CoreError),
 }
@@ -118,28 +151,34 @@ impl Backend {
     }
   }
 
-  /// Reads the full body of a response: image, file or stream.
+  /// Reads the full body of a response: image, file or stream, up to [`MAX_REPLY_BYTES`].
   ///
   /// # Errors
-  /// Status other than 2xx, response without bytes, or unreadable body.
+  /// Status other than 2xx, response without bytes, unreadable or oversized body.
   pub async fn reply_bytes(reply: Reply) -> Result<Bytes, BackendError> {
     let status = reply.status();
     if !(200..300).contains(&status) {
       return Err(BackendError::Status(status));
     }
     match reply {
+      Reply::Bytes { body, .. } if body.len() as u64 > MAX_REPLY_BYTES => {
+        Err(BackendError::TooLarge)
+      }
       Reply::Bytes { body, .. } => Ok(body),
       Reply::File { path, range, .. } => {
         let bytes = tokio::task::spawn_blocking(move || read_file_range(&path, range))
           .await
-          .map_err(|err| BackendError::Read(err.to_string()))?
-          .map_err(|err| BackendError::Read(err.to_string()))?;
+          .map_err(|err| BackendError::Read(err.to_string()))??;
         Ok(bytes.into())
       }
       Reply::Stream { mut body, .. } => {
         let mut bytes = Vec::new();
         while let Some(chunk) = body.next().await {
-          bytes.extend_from_slice(&chunk?);
+          let chunk = chunk?;
+          if (bytes.len() + chunk.len()) as u64 > MAX_REPLY_BYTES {
+            return Err(BackendError::TooLarge);
+          }
+          bytes.extend_from_slice(&chunk);
         }
         Ok(bytes.into())
       }
@@ -147,13 +186,17 @@ impl Backend {
     }
   }
 
-  /// Resolves a `riff://local/<path>?<query>` URL returned by the core.
+  /// Resolves a `riff://local/<path>?<query>` URL returned by the core. Only the routes of
+  /// [`RESOLVABLE_PATHS`] answer: a URL from imported data can never reach a write route.
   ///
   /// # Errors
-  /// URL with another scheme or host, or error returned by the operation.
+  /// URL with another scheme or host, path outside the list, or error returned by the operation.
   pub async fn resolve_url(&self, url: &str) -> Result<Reply, BackendError> {
     let parsed = Url::parse(url).map_err(|_| BackendError::BadUrl(url.to_string()))?;
     if parsed.scheme() != LOCAL_SCHEME || parsed.host_str() != Some(LOCAL_HOST) {
+      return Err(BackendError::BadUrl(url.to_string()));
+    }
+    if !RESOLVABLE_PATHS.contains(&parsed.path()) {
       return Err(BackendError::BadUrl(url.to_string()));
     }
     let query = parsed.query_pairs().into_owned().collect();

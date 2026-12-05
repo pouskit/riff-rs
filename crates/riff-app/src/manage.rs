@@ -497,6 +497,28 @@ impl ScrobbleState {
   }
 }
 
+/// Keys of an account file that hold a proxy, a path or a media location of the machine that
+/// exported it. They are never applied: a crafted file could route traffic through a proxy or point
+/// Riff at a network path. The unit test lists every key read that looks like one of them.
+const ACCOUNT_LOCAL_KEYS: [&str; 7] = [
+  "riff_proxy_list",
+  "riff_proxy_enabled",
+  "riff_proxy_active_id",
+  "riff_bg_url",
+  "riff_banner_media",
+  "riff_track_art",
+  "riff_user_avatar",
+];
+
+/// Data of an account file without foreign covers or local files outside a local disk.
+fn confined_account_data(data: UserData) -> Result<UserData, String> {
+  let invalid = |err: serde_json::Error| format!("Failed to read account file: {err}");
+  let mut value = serde_json::to_value(&data).map_err(invalid)?;
+  crate::images::confine_media(&mut value, crate::images::imported_cover);
+  crate::images::confine_tracks(&mut value);
+  serde_json::from_value(value).map_err(invalid)
+}
+
 /// Playlists from a JSON file: `{ "playlists": [...] }`, or an array.
 #[must_use]
 pub fn playlists_from_json(raw: &str) -> Vec<Playlist> {
@@ -509,7 +531,13 @@ pub fn playlists_from_json(raw: &str) -> Vec<Playlist> {
     .map(|items| {
       items
         .iter()
-        .filter_map(|item| serde_json::from_value(item.clone()).ok())
+        .filter_map(|item| {
+          // The file is foreign: only covers on the CDNs or in Riff's own folders survive.
+          let mut item = item.clone();
+          crate::images::confine_media(&mut item, crate::images::imported_cover);
+          crate::images::confine_tracks(&mut item);
+          serde_json::from_value(item).ok()
+        })
         .collect()
     })
     .unwrap_or_default()
@@ -790,13 +818,20 @@ impl App {
   /// Replaces the data and settings with those of an account file. Returns the import report.
   fn apply_account(&mut self, value: &Value) -> Result<ImportReport, String> {
     let store = value.get("localStorage").unwrap_or(value);
-    let entries = store.as_object().ok_or("Failed to read account file")?;
-    let storage = LegacyStorage::from_entries(entries);
+    let entries: serde_json::Map<String, Value> = store
+      .as_object()
+      .ok_or("Failed to read account file")?
+      .iter()
+      .filter(|(key, _)| !ACCOUNT_LOCAL_KEYS.contains(&key.as_str()))
+      .map(|(key, value)| (key.clone(), value.clone()))
+      .collect();
+    let storage = LegacyStorage::from_entries(&entries);
+    let data = confined_account_data(UserData::imported_from(&storage, now_millis() as i64))?;
     let keep_window = self.settings.screen;
     self.settings = NativeSettings::imported_from(&storage);
     self.settings.screen = keep_window;
     crate::motion::apply_settings(self.settings.reduce_motion, self.settings.perf_mode);
-    self.data = UserData::imported_from(&storage, now_millis() as i64);
+    self.data = data;
     self.player.shuffle = self.data.shuffle;
     self.player.scope = None;
     self.player.repeat = self.data.repeat;

@@ -87,6 +87,17 @@ const TOOL_ORIGINS: &[&str] = &[
   "release-assets.githubusercontent.com",
 ];
 
+/// Image CDNs accepted for covers received from a jam participant, a plugin or an imported file.
+/// The first four are also reachable by `PublicImage`; the Google hosts serve YouTube Music art.
+pub const COVER_HOSTS: &[&str] = &[
+  "*.ytimg.com",
+  "*.dzcdn.net",
+  "*.mzstatic.com",
+  "*.sndcdn.com",
+  "lh3.googleusercontent.com",
+  "yt3.googleusercontent.com",
+];
+
 fn matches(pattern: &str, host: &str) -> bool {
   match pattern.strip_prefix("*.") {
     Some(domain) => host
@@ -105,6 +116,12 @@ fn listed(patterns: &[&str], host: &str) -> bool {
 #[must_use]
 pub fn is_allowed(host: &str) -> bool {
   listed(SERVICE_HOSTS, host)
+}
+
+/// True if `host` is an image CDN of `COVER_HOSTS`.
+#[must_use]
+pub fn is_cover_host(host: &str) -> bool {
+  listed(COVER_HOSTS, host)
 }
 
 /// True if `host` is an accepted origin to download yt-dlp and ffmpeg.
@@ -173,6 +190,29 @@ mod tests {
     assert!(is_tool_origin("release-assets.githubusercontent.com"));
     assert!(!is_tool_origin("api.deezer.com"));
     assert!(!is_tool_origin("evil.githubusercontent.com"));
+  }
+
+  #[test]
+  fn cover_hosts_are_image_cdns_only() {
+    for host in [
+      "evil.example",
+      "ytimg.com",
+      "api.deezer.com",
+      "github.com",
+      "x.googleusercontent.com",
+    ] {
+      assert!(!is_cover_host(host), "{host}");
+    }
+    for host in [
+      "i.ytimg.com",
+      "cdn-images.dzcdn.net",
+      "is1-ssl.mzstatic.com",
+      "i1.sndcdn.com",
+      "lh3.googleusercontent.com",
+      "yt3.googleusercontent.com",
+    ] {
+      assert!(is_cover_host(host), "{host}");
+    }
   }
 
   /// Walks the core sources: every constant host in production code must be listed.

@@ -148,7 +148,7 @@ pub fn download_query(job: &DownloadJob, raw: bool) -> Vec<(String, String)> {
     ("url".to_string(), track.url.clone().unwrap_or_default()),
     (
       "thumbnail".to_string(),
-      track.thumb_url().unwrap_or_default(),
+      crate::images::download_thumbnail(&track.thumb_url().unwrap_or_default()),
     ),
     ("format".to_string(), job.format.clone()),
     ("quality".to_string(), job.quality.clone()),

@@ -286,6 +286,16 @@ fn clean_url(url: Option<String>) -> Option<String> {
   })
 }
 
+/// Cover from a peer: a safe URL on an image CDN of `COVER_HOSTS`, else dropped.
+fn clean_cover(url: Option<String>) -> Option<String> {
+  clean_url(url).and_then(|url| crate::images::peer_cover(&url))
+}
+
+/// Track link from a peer: https on a host of the `Service` list, else dropped.
+fn clean_track_url(url: Option<String>) -> Option<String> {
+  clean_url(url).and_then(|url| crate::images::service_url(&url))
+}
+
 impl WireTrack {
   /// `None` for a local file. The platform is computed with that of the sender's session, as
   /// `stream_info_query`: each participant resolves the track from the track's platform. A platform
@@ -324,7 +334,7 @@ impl WireTrack {
       .id
       .map(|id| strip_controls(&id))
       .filter(|id| !id.is_empty() && id.chars().count() <= MAX_ID_CHARS);
-    let url = clean_url(self.url);
+    let url = clean_track_url(self.url);
     let title = clean_text(self.title, MAX_TEXT_CHARS);
     if id.is_none() && url.is_none() && title.is_none() {
       return None;
@@ -338,8 +348,8 @@ impl WireTrack {
       duration: self
         .duration
         .filter(|secs| secs.is_finite() && (0.0..=MAX_DURATION_SECS).contains(secs)),
-      thumbnail: clean_url(self.thumbnail),
-      cover: clean_url(self.cover),
+      thumbnail: clean_cover(self.thumbnail),
+      cover: clean_cover(self.cover),
       url,
       search_query: clean_text(self.search_query, MAX_TEXT_CHARS),
     })

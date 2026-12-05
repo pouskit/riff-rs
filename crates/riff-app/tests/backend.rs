@@ -3,7 +3,7 @@
 use bytes::Bytes;
 use iced::futures::StreamExt;
 use riff_app::app::Message;
-use riff_app::backend::{Backend, BackendError};
+use riff_app::backend::{Backend, BackendError, MAX_REPLY_BYTES};
 use riff_app::core_sub;
 use riff_core::core::CoreConfig;
 use riff_core::events::CoreEvent;
@@ -55,25 +55,60 @@ async fn local_urls_of_the_core_use_the_riff_scheme() {
 #[tokio::test]
 async fn resolve_url_replies_with_the_operation() {
   let reply = backend()
-    .resolve_url("riff://local/api/library")
+    .resolve_url("riff://local/api/local-thumbnail?id=absent")
     .await
     .expect("response");
   assert!(
-    matches!(reply, Reply::Json { status: 200, .. }),
+    matches!(reply, Reply::Text { status: 404, .. }),
     "{reply:?}"
   );
 }
 
 #[tokio::test]
 async fn resolve_url_decodes_the_query() {
-  let reply = backend()
-    .resolve_url("riff://local/api/search?q=&platform=a%20b")
+  let backend = backend();
+  let thumbnails = riff_core::paths::thumbnails_dir();
+  std::fs::create_dir_all(&thumbnails).expect("thumbnails folder");
+  std::fs::write(thumbnails.join("a_b.jpg"), b"jpeg bytes").expect("thumbnail");
+  let reply = backend
+    .resolve_url("riff://local/api/local-thumbnail?id=a%20b")
     .await
     .expect("response");
-  let Reply::Json { status: 200, body } = reply else {
-    panic!("expected: JSON 200")
-  };
-  assert_eq!(body["tracks"], json!([]));
+  assert_eq!(reply.status(), 200);
+  assert_eq!(
+    Backend::reply_bytes(reply).await.unwrap(),
+    Bytes::from_static(b"jpeg bytes")
+  );
+}
+
+#[tokio::test]
+async fn resolve_url_refuses_routes_outside_the_resolvable_list() {
+  let backend = backend();
+  for url in [
+    "riff://local/api/spotify-logout",
+    "riff://local/api/tools-install",
+    "riff://local/api/download?url=x",
+    "riff://local/api/library",
+    "riff://local/api/inconnu",
+  ] {
+    assert!(
+      matches!(backend.resolve_url(url).await, Err(BackendError::BadUrl(_))),
+      "{url}"
+    );
+  }
+}
+
+#[tokio::test]
+async fn fetch_bytes_never_reaches_a_write_route() {
+  let backend = Arc::new(backend());
+  let status = || backend.call("/api/spotify-status", HashMap::new(), None);
+  let before = format!("{:?}", status().await.expect("status"));
+  assert!(
+    riff_app::images::fetch_bytes(&backend, "riff://local/api/spotify-logout")
+      .await
+      .is_err()
+  );
+  assert_eq!(format!("{:?}", status().await.expect("status")), before);
 }
 
 #[tokio::test]
@@ -90,18 +125,6 @@ async fn resolve_url_refuses_another_scheme_or_host() {
       "{url}"
     );
   }
-}
-
-#[tokio::test]
-async fn resolve_url_replies_404_to_an_unknown_path() {
-  let reply = backend()
-    .resolve_url("riff://local/api/inconnu")
-    .await
-    .expect("response");
-  assert!(
-    matches!(reply, Reply::Text { status: 404, .. }),
-    "{reply:?}"
-  );
 }
 
 #[tokio::test]
@@ -166,6 +189,48 @@ async fn reply_bytes_reads_every_kind_of_body() {
     Backend::reply_bytes(part).await.unwrap(),
     Bytes::from_static(b"234")
   );
+}
+
+#[tokio::test]
+async fn reply_bytes_stops_a_stream_over_the_cap() {
+  let mebibyte = Bytes::from(vec![0_u8; 1024 * 1024]);
+  let chunks = (0..65).map(move |_| Ok(mebibyte.clone()));
+  let reply = Reply::Stream {
+    status: 200,
+    headers: Vec::new(),
+    body: iced::futures::stream::iter(chunks).boxed(),
+  };
+  assert!(matches!(
+    Backend::reply_bytes(reply).await,
+    Err(BackendError::TooLarge)
+  ));
+}
+
+#[tokio::test]
+async fn reply_bytes_refuses_a_file_over_the_cap() {
+  let dir = temp::TempDir::new("app-cap");
+  let path = dir.join("sparse");
+  let file = std::fs::File::create(&path).unwrap();
+  file.set_len(MAX_REPLY_BYTES + 1).unwrap();
+  drop(file);
+  let whole = Reply::File {
+    path: path.clone(),
+    mime: "image/png".into(),
+    range: None,
+  };
+  assert!(matches!(
+    Backend::reply_bytes(whole).await,
+    Err(BackendError::TooLarge)
+  ));
+  let part = Reply::File {
+    path,
+    mime: "image/png".into(),
+    range: Some((0, MAX_REPLY_BYTES)),
+  };
+  assert!(matches!(
+    Backend::reply_bytes(part).await,
+    Err(BackendError::TooLarge)
+  ));
 }
 
 #[tokio::test]
