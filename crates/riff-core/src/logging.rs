@@ -15,6 +15,7 @@ pub const LOG_MAX_BYTES: u64 = 1024 * 1024;
 pub fn redact(message: &str) -> String {
   static HEADERS: OnceLock<Regex> = OnceLock::new();
   static FIELDS: OnceLock<Regex> = OnceLock::new();
+  static NETSCAPE: OnceLock<Regex> = OnceLock::new();
   // A header value runs to the end of the line or JSON string: `Bearer x`, `SID=a; HSID=b`.
   let headers = HEADERS.get_or_init(|| {
     Regex::new(r#"(?i)\b(authorization|cookie)(["']?\s*(?:[:=]|%3D)\s*["']?)[^"\r\n]+"#)
@@ -26,7 +27,15 @@ pub fn redact(message: &str) -> String {
     Regex::new(r#"(?i)(\b|%3F|%26)([\w-]*(?:token|secret|api_?key)|deepl_?key|code|sk|password|api_sig)(["']?\s*(?:[:=]|%3D)\s*["']?)[^&\s"',;})]+"#)
       .expect("regex")
   });
-  let masked = headers.replace_all(message, "$1$2***");
+  // A `cookies.txt` line (domain, flag, path, secure, expiry, name, then the value): the value is masked.
+  let netscape = NETSCAPE.get_or_init(|| {
+    Regex::new(
+      r"(?i)((?:#HttpOnly_)?[^\s]*\t(?:TRUE|FALSE)\t[^\t\r\n]*\t(?:TRUE|FALSE)\t-?\d+\t[^\t\r\n]*\t)[^\r\n]+",
+    )
+    .expect("regex")
+  });
+  let masked = netscape.replace_all(message, "$1***");
+  let masked = headers.replace_all(&masked, "$1$2***");
   fields.replace_all(&masked, "$1$2$3***").into_owned()
 }
 
@@ -144,6 +153,23 @@ mod tests {
       assert!(!out.contains(SECRET), "fuite : {message} -> {out}");
       assert!(out.contains("***"), "{out}");
     }
+  }
+
+  #[test]
+  fn a_netscape_cookie_line_is_masked() {
+    for message in [
+      format!(".youtube.com\tTRUE\t/\tTRUE\t1893456000\tSID\t{SECRET}"),
+      format!("#HttpOnly_.youtube.com\tTRUE\t/\tTRUE\t0\t__Secure-3PSID\t{SECRET}\n"),
+      format!("bad jar: music.youtube.com\tFALSE\t/\tFALSE\t-1\tPREF\tf={SECRET}&tz=x\r\nnext"),
+    ] {
+      let out = redact(&message);
+      assert!(!out.contains(SECRET), "leak: {message:?} -> {out:?}");
+      assert!(out.contains("***"), "{out:?}");
+    }
+    assert_eq!(
+      redact("music.youtube.com\tFALSE\t/\tFALSE\t0\tPREF\tv\r\nnext"),
+      "music.youtube.com\tFALSE\t/\tFALSE\t0\tPREF\t***\r\nnext"
+    );
   }
 
   #[test]

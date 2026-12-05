@@ -3,6 +3,8 @@
 use std::fs;
 use std::path::Path;
 use std::process::Command;
+use std::sync::Mutex;
+use std::time::{Duration, Instant};
 
 pub fn open_folder(path: &Path) {
   let _ = fs::create_dir_all(path);
@@ -48,9 +50,67 @@ pub fn open_external_url(u: &str) {
   }
 }
 
+/// Longest URL handed to the default browser.
+const MAX_BROWSER_URL: usize = 2048;
+/// Shortest delay between two openings by [`open_https_in_browser`].
+const BROWSER_OPEN_INTERVAL: Duration = Duration::from_secs(2);
+
+/// URL to hand to the default browser: `https`, ASCII domain name (no `xn--` label), default port, no
+/// credentials, at most 2 048 bytes. Returns the normalized form (percent-encoded), never the raw input.
+#[must_use]
+pub fn openable_https(u: &str) -> Option<String> {
+  if u.len() > MAX_BROWSER_URL {
+    return None;
+  }
+  let url = url::Url::parse(u.trim()).ok()?;
+  // `url` turns an IDN into punycode: an `xn--` label is refused as well (look-alike hosts).
+  let ascii_domain = matches!(url.host(), Some(url::Host::Domain(host))
+    if host.is_ascii() && !host.split('.').any(|label| label.starts_with("xn--")));
+  let plain = url.scheme() == "https"
+    && ascii_domain
+    && url.port().is_none()
+    && url.username().is_empty()
+    && url.password().is_none();
+  (plain && url.as_str().len() <= MAX_BROWSER_URL).then(|| url.into())
+}
+
+/// Opens any `https` page accepted by [`openable_https`] in the default browser, at most once every 2 s
+/// (a page cannot flood the desktop with tabs). Unlike [`open_external_url`], no fixed list: the sign-in window
+/// sends here the pages it refuses to show. `true` if the browser was asked to open it.
+pub fn open_https_in_browser(u: &str) -> bool {
+  static LAST: Mutex<Option<Instant>> = Mutex::new(None);
+  let Some(url) = openable_https(u) else {
+    return false;
+  };
+  let Ok(mut last) = LAST.lock() else {
+    return false;
+  };
+  let now = Instant::now();
+  if last.is_some_and(|at| now.saturating_duration_since(at) < BROWSER_OPEN_INTERVAL) {
+    return false;
+  }
+  *last = Some(now);
+  drop(last);
+  #[cfg(target_os = "windows")]
+  {
+    let _ = Command::new("rundll32")
+      .args(["url.dll,FileProtocolHandler", &url])
+      .spawn();
+  }
+  #[cfg(target_os = "macos")]
+  {
+    let _ = Command::new("open").arg(&url).spawn();
+  }
+  #[cfg(all(not(target_os = "windows"), not(target_os = "macos")))]
+  {
+    let _ = Command::new("xdg-open").arg(&url).spawn();
+  }
+  true
+}
+
 #[cfg(test)]
 mod tests {
-  use super::is_allowed_external_url;
+  use super::{is_allowed_external_url, openable_https};
 
   #[test]
   fn google_sign_in_pages_are_not_external_urls_any_more() {
@@ -60,5 +120,31 @@ mod tests {
     assert!(is_allowed_external_url(
       "https://accounts.spotify.com/authorize"
     ));
+  }
+
+  #[test]
+  fn only_plain_https_pages_go_to_the_browser() {
+    assert_eq!(
+      openable_https(" https://Support.Google.com/accounts?p=x y ").as_deref(),
+      Some("https://support.google.com/accounts?p=x%20y")
+    );
+    for refused in [
+      "http://support.google.com/",
+      "https://user:pw@support.google.com/",
+      "https://user@support.google.com/",
+      "https://support.google.com:8443/",
+      "https://127.0.0.1/",
+      "https://[::1]/",
+      "https://bücher.example/",
+      "https://xn--bcher-kva.example/",
+      "file:///C:/Windows/notepad.exe",
+      "javascript:alert(1)",
+      "ms-settings:privacy",
+      "not a url",
+    ] {
+      assert_eq!(openable_https(refused), None, "{refused}");
+    }
+    let long = format!("https://support.google.com/{}", "a".repeat(2048));
+    assert_eq!(openable_https(&long), None);
   }
 }
