@@ -77,6 +77,15 @@ fn parse_line(line: &str, only: Option<&str>) -> Option<Cookie> {
   })
 }
 
+/// Same bound as [`CookieJar::parse`]: 3 000 cookies at most.
+impl FromIterator<Cookie> for CookieJar {
+  fn from_iter<I: IntoIterator<Item = Cookie>>(iter: I) -> Self {
+    Self {
+      cookies: iter.into_iter().take(MAX_COOKIES).collect(),
+    }
+  }
+}
+
 impl CookieJar {
   /// Parses Netscape text. Tolerant: unusable lines are skipped. Bounded input (8 MiB, 3 000 cookies).
   #[must_use]

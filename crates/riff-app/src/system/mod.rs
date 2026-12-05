@@ -21,6 +21,8 @@ pub mod tray;
 pub mod update_install;
 pub mod updates;
 pub mod wallpaper;
+#[cfg(windows)]
+pub mod webauth;
 
 use std::path::PathBuf;
 use std::time::{Duration, Instant};

@@ -63,6 +63,10 @@ widestring = "1"
 tray-icon = { version = "=0.26.1", default-features = false }
 global-hotkey = "=0.10.0"
 souvlaki = "=0.9.3"
+# Sign-in window (system/webauth): WebView2 through wry, cookie API through webview2-com.
+wry = { version = "=0.58.2", default-features = false }
+webview2-com = "0.39.1"
+zeroize = "1"
 windows = { version = "0.62", features = [
   "Win32_Foundation",
   "Win32_Graphics_Gdi",
@@ -80,6 +84,7 @@ windows = { version = "0.62", features = [
   "Win32_System_RemoteDesktop",
   "Win32_System_Threading",
   "Win32_System_Variant",
+  "Win32_UI_HiDpi",
   "Win32_UI_Shell",
   "Win32_UI_Shell_PropertiesSystem",
   "Win32_UI_WindowsAndMessaging",
