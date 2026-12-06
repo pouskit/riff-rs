@@ -252,6 +252,16 @@ fn an_unreadable_session_signs_out_with_a_line_and_asks_nothing() {
 }
 
 #[test]
+fn imported_cookies_clear_the_unreadable_session_line() {
+  let mut app = connected();
+  app.update(Message::YtmLaunch(YtSession::Unreadable));
+  app.update(Message::Manage(ManageMessage::CookiesPicked(Ok(()))));
+  let youtube = &app.ui.manage.youtube;
+  assert!(youtube.signed_in);
+  assert!(youtube.line.is_empty() && !youtube.line_failed);
+}
+
+#[test]
 fn a_secondary_instance_starts_no_sync() {
   let mut app = connected();
   assert!(app.start_ytm_sync_in(true, true).is_empty());

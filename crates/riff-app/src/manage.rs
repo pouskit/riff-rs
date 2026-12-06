@@ -1153,6 +1153,7 @@ impl App {
           Ok(()) => {
             self.ui.manage.youtube.signed_in = true;
             self.ui.manage.youtube.progress = Progress::Done("Signed in".to_string());
+            self.ui.manage.youtube.set_line(String::new(), false);
             self.data.ytm_signed_in();
           }
           Err(error) => self.ui.manage.youtube.progress = Progress::Failed(error),
