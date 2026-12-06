@@ -58,9 +58,16 @@ fn clamp_u8(v: f64) -> u8 {
 /// Decodes raw image bytes (PNG/JPEG/WebP) into an RGB24 buffer.
 ///
 /// # Errors
-/// Returns an error when the bytes cannot be decoded or dimensions are zero.
+/// Returns an error when the bytes cannot be decoded, exceed the limits of
+/// `images::decode` (4096 px, 64 MiB) or dimensions are zero.
 pub fn decode_rgb(bytes: &[u8]) -> Result<RgbImage, image::ImageError> {
-  let decoded = image::load_from_memory(bytes)?.into_rgb8();
+  let mut reader = image::ImageReader::new(std::io::Cursor::new(bytes)).with_guessed_format()?;
+  let mut limits = image::Limits::default();
+  limits.max_image_width = Some(4096);
+  limits.max_image_height = Some(4096);
+  limits.max_alloc = Some(64 * 1024 * 1024);
+  reader.limits(limits);
+  let decoded = reader.decode()?.into_rgb8();
   let (width, height) = (decoded.width(), decoded.height());
   if width == 0 || height == 0 {
     return Err(image::ImageError::Limits(
@@ -1241,6 +1248,32 @@ mod tests {
       }
     }
     img
+  }
+
+  fn png(width: u32, height: u32) -> Vec<u8> {
+    let mut bytes = Vec::new();
+    image::codecs::png::PngEncoder::new(&mut bytes)
+      .write_image(
+        &vec![7u8; width as usize * height as usize * 3],
+        width,
+        height,
+        image::ExtendedColorType::Rgb8,
+      )
+      .unwrap();
+    bytes
+  }
+
+  #[test]
+  fn decode_rgb_accepts_a_cover_and_refuses_oversized_dimensions() {
+    let cover = decode_rgb(&png(1, 1)).unwrap();
+    assert_eq!(
+      (cover.width, cover.height, cover.data),
+      (1, 1, vec![7, 7, 7])
+    );
+    assert!(matches!(
+      decode_rgb(&png(8192, 1)),
+      Err(image::ImageError::Limits(_))
+    ));
   }
 
   #[test]
