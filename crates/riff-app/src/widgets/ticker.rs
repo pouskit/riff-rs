@@ -43,6 +43,14 @@ impl TickerState {
     });
     Step::Publish
   }
+
+  /// Next redraw instant for a widget that draws itself without publishing: the deadline `step` waits for, or the one it just set.
+  pub fn deadline(&mut self, now: Instant) -> Instant {
+    match self.step(now) {
+      Step::WaitUntil(at) => at,
+      Step::Publish => self.next.unwrap_or(now + PERIOD),
+    }
+  }
 }
 
 /// Sizeless widget that publishes the given message at 60 Hz while it is in the view.
@@ -164,5 +172,37 @@ mod tests {
       state.step(late + Duration::from_millis(1)),
       Step::WaitUntil(late + PERIOD)
     );
+  }
+
+  #[test]
+  fn the_first_deadline_is_one_period_ahead() {
+    let start = Instant::now();
+    assert_eq!(TickerState::default().deadline(start), start + PERIOD);
+  }
+
+  #[test]
+  fn an_early_redraw_keeps_the_same_deadline() {
+    let start = Instant::now();
+    let mut state = TickerState::default();
+    let first = state.deadline(start);
+    assert_eq!(state.deadline(start + Duration::from_millis(4)), first);
+    assert_eq!(state.deadline(start + Duration::from_millis(8)), first);
+  }
+
+  #[test]
+  fn deadlines_are_one_period_apart_on_a_fast_screen() {
+    let start = Instant::now();
+    let mut state = TickerState::default();
+    let mut deadlines = Vec::new();
+    for frame in 0..=2400_u32 {
+      let at = state.deadline(start + Duration::from_nanos(4_166_667) * frame);
+      if deadlines.last() != Some(&at) {
+        deadlines.push(at);
+      }
+    }
+    assert_eq!(deadlines.len(), 601);
+    for pair in deadlines.windows(2) {
+      assert_eq!(pair[1] - pair[0], PERIOD);
+    }
   }
 }
