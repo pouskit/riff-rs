@@ -287,7 +287,8 @@ pub enum Effect {
   },
   AbortSearch,
   ScheduleSave(u64),
-  WriteUserData(Box<UserData>),
+  /// Snapshot and the write generation taken when it was made.
+  WriteUserData(Box<UserData>, PathBuf, u64),
   /// Queue and track to resume at the next launch.
   SaveResume(Box<crate::resume::ResumeState>),
   /// Position to resume at the next launch.
@@ -3640,7 +3641,7 @@ fn run(effect: Effect, backend: &Arc<Backend>) -> Task<Message> {
         tracing::warn!(error = %err, "writing window-state.json");
       }
       if let Some(data) = data {
-        if let Err(err) = data.save(&user_data::user_data_path()) {
+        if let Err(err) = data.save_final(&user_data::user_data_path()) {
           tracing::warn!(error = %err, "writing user-data.json");
         }
         crate::resume::flush();
@@ -3660,8 +3661,13 @@ fn run(effect: Effect, backend: &Arc<Backend>) -> Task<Message> {
         );
         // Last.fm API key: taken over only if the core config has none.
         if let Some(key) = &outcome.lastfm_api_key
-          && let Some(merged) = import_flow::with_lastfm_key(&config::read_config(), key)
-          && let Err(err) = config::write_config(&merged)
+          && let Err(err) = config::update_config(|map| {
+            if let Some(Value::Object(merged)) =
+              import_flow::with_lastfm_key(&Value::Object(map.clone()), key)
+            {
+              *map = merged;
+            }
+          })
         {
           tracing::warn!(error = %err, "writing config.json");
         }
@@ -3679,6 +3685,9 @@ fn run(effect: Effect, backend: &Arc<Backend>) -> Task<Message> {
     Effect::SaveSettings(settings) => {
       static SETTINGS_GEN: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
       let generation = SETTINGS_GEN.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1;
+      // Path resolved once, store generation taken now (UI thread): the order of the snapshots is the order of the writes.
+      let path = settings::settings_path();
+      let store_generation = riff_core::persist::Store::for_path(&path).generation();
       Task::future(async move {
         tokio::time::sleep(Duration::from_millis(120)).await;
         if SETTINGS_GEN.load(std::sync::atomic::Ordering::Relaxed) != generation {
@@ -3686,7 +3695,7 @@ fn run(effect: Effect, backend: &Arc<Backend>) -> Task<Message> {
         }
         let _ = tokio::task::spawn_blocking(move || {
           if SETTINGS_GEN.load(std::sync::atomic::Ordering::Relaxed) == generation
-            && let Err(err) = settings.save(&settings::settings_path())
+            && let Err(err) = settings.save_with_generation(&path, store_generation)
           {
             tracing::warn!(error = %err, "writing native-settings.json");
           }
@@ -3875,12 +3884,12 @@ fn run(effect: Effect, backend: &Arc<Backend>) -> Task<Message> {
     Effect::SaveLastfmKeys { key, secret } => {
       let core = Arc::clone(&backend.core);
       Task::future(tokio::task::spawn_blocking(move || {
-        if !key.is_empty() {
-          let mut config = riff_core::config::read_config();
-          config["lastfmApiKey"] = Value::String(key);
-          if let Err(err) = riff_core::config::write_config(&config) {
-            tracing::warn!(error = %err, "writing config.json");
-          }
+        if !key.is_empty()
+          && let Err(err) = riff_core::config::update_config(|map| {
+            map.insert("lastfmApiKey".to_string(), Value::String(key));
+          })
+        {
+          tracing::warn!(error = %err, "writing config.json");
         }
         if !secret.is_empty()
           && let Err(err) = core
@@ -4128,12 +4137,14 @@ fn run(effect: Effect, backend: &Arc<Backend>) -> Task<Message> {
       tokio::time::sleep(SAVE_DELAY).await;
       Message::Ui(UiMessage::SaveDue(generation))
     }),
-    Effect::WriteUserData(data) => Task::future(tokio::task::spawn_blocking(move || {
-      if let Err(err) = data.save(&user_data::user_data_path()) {
-        tracing::warn!(error = %err, "writing user-data.json");
-      }
-    }))
-    .discard(),
+    Effect::WriteUserData(data, path, generation) => {
+      Task::future(tokio::task::spawn_blocking(move || {
+        if let Err(err) = data.save_with_generation(&path, generation) {
+          tracing::warn!(error = %err, "writing user-data.json");
+        }
+      }))
+      .discard()
+    }
     Effect::SaveResume(_) | Effect::SaveResumePosition(_) if !crate::resume::installed() => {
       Task::none()
     }

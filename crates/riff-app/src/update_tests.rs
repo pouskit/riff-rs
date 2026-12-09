@@ -770,8 +770,26 @@ fn saving_waits_for_the_last_change() {
   assert_eq!(ui(&mut app, UiMessage::SaveDue(*old)), Vec::new());
   assert!(matches!(
     ui(&mut app, UiMessage::SaveDue(*new)).as_slice(),
-    [Effect::WriteUserData(_)]
+    [Effect::WriteUserData(..)]
   ));
+}
+
+#[test]
+fn a_due_save_carries_the_resolved_path_and_a_generation_taken_on_that_path() {
+  let mut app = app();
+  let scheduled = player(&mut app, PlayerMessage::ToggleShuffle);
+  let [Effect::ScheduleSave(generation)] = scheduled.as_slice() else {
+    panic!()
+  };
+  let effects = ui(&mut app, UiMessage::SaveDue(*generation));
+  let [Effect::WriteUserData(_, path, taken)] = effects.as_slice() else {
+    panic!()
+  };
+  assert_eq!(path.file_name().unwrap(), "user-data.json");
+  assert_eq!(
+    riff_core::persist::Store::for_path(path).generation(),
+    taken + 1
+  );
 }
 
 #[test]

@@ -46,6 +46,28 @@ impl Drop for TempDir {
   }
 }
 
+/// The `<name>.corrupt-<ms>` files set aside next to `path`, sorted.
+pub fn corrupt_copies(path: &Path) -> Vec<PathBuf> {
+  let prefix = format!("{}.corrupt-", path.file_name().unwrap().to_string_lossy());
+  let mut found: Vec<PathBuf> = std::fs::read_dir(path.parent().unwrap())
+    .unwrap()
+    .filter_map(Result::ok)
+    .filter(|entry| entry.file_name().to_string_lossy().starts_with(&prefix))
+    .map(|entry| entry.path())
+    .collect();
+  found.sort();
+  found
+}
+
+/// Number of `.tmp` files left in `dir`.
+pub fn leftover_tmp(dir: &Path) -> usize {
+  std::fs::read_dir(dir)
+    .unwrap()
+    .filter_map(Result::ok)
+    .filter(|entry| entry.file_name().to_string_lossy().ends_with(".tmp"))
+    .count()
+}
+
 /// Directory shared by all tests of a binary, at a stable path (environment variables point to it).
 /// Created (again) when no test thread uses it, removed when the last of those threads ends.
 pub struct SharedDir {

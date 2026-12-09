@@ -12,6 +12,7 @@ use crate::settings::{ImportSource, LegacyStorage, NativeSettings};
 use crate::ui::Modal;
 use crate::user_data::UserData;
 use crate::widgets::toast::ToastKind;
+use riff_core::persist::{Loaded, Store};
 use riff_core::secrets::SecretStore;
 use serde_json::Value;
 use std::path::Path;
@@ -133,18 +134,31 @@ pub fn with_lastfm_key(config: &Value, key: &str) -> Option<Value> {
   Some(Value::Object(merged))
 }
 
+/// Writes a native file only if it is still absent (or invalid, then set aside). A file that appeared since the
+/// offer, or that cannot be read, is left alone.
+fn write_if_absent(path: &Path, name: &str, write: impl FnOnce() -> std::io::Result<()>) {
+  match Store::for_path(path).load_object(riff_core::util::now_millis()) {
+    Loaded::Missing | Loaded::SetAside(_) => {
+      if let Err(err) = write() {
+        tracing::warn!(error = %err, "writing {name}");
+      }
+    }
+    Loaded::Ok(_) | Loaded::Locked => tracing::warn!("{name} already exists, import not written"),
+  }
+}
+
 fn write_files(
   settings: &NativeSettings,
   data: &UserData,
   settings_path: &Path,
   user_data_path: &Path,
 ) {
-  if let Err(err) = settings.save(settings_path) {
-    tracing::warn!(error = %err, "writing native-settings.json");
-  }
-  if let Err(err) = data.save(user_data_path) {
-    tracing::warn!(error = %err, "writing user-data.json");
-  }
+  write_if_absent(settings_path, "native-settings.json", || {
+    settings.save(settings_path)
+  });
+  write_if_absent(user_data_path, "user-data.json", || {
+    data.save(user_data_path)
+  });
 }
 
 /// Runs a choice: writes the two native files (and the secrets for the import). Does not touch `storage.json`.
@@ -213,7 +227,7 @@ impl App {
       .filter_map(|effect| match effect {
         Effect::SaveSettings(_)
         | Effect::ScheduleSave(_)
-        | Effect::WriteUserData(_)
+        | Effect::WriteUserData(..)
         | Effect::SaveResume(_)
         | Effect::SaveResumePosition(_) => None,
         Effect::SaveWindowAndExit(state, _) => Some(Effect::SaveWindowAndExit(state, None)),
@@ -482,7 +496,7 @@ mod tests {
     );
     assert!(startup.pending.is_none());
     assert_eq!(startup.settings.ui_lang, "uk");
-    assert!(dirs.settings.with_extension("json.corrupt").exists());
+    assert_eq!(crate::test_temp::corrupt_copies(&dirs.settings).len(), 1);
   }
 
   // Choice.
@@ -507,6 +521,23 @@ mod tests {
     let written = fs::read_to_string(&dirs.settings).unwrap();
     assert!(written.contains("\"importSource\": \"fresh\""), "{written}");
     assert!(dirs.data.exists());
+  }
+
+  #[test]
+  fn a_choice_never_overwrites_a_file_that_appeared_after_the_offer() {
+    let dirs = dirs(STORAGE);
+    let storage = LegacyStorage::open(&dirs.storage);
+    fs::write(&dirs.data, r#"{"muted":true}"#).unwrap();
+    let _ = run_choice(
+      ImportChoice::Fresh,
+      &storage,
+      &dirs.settings,
+      &dirs.data,
+      &MemoryStore::default(),
+      0,
+    );
+    assert_eq!(fs::read_to_string(&dirs.data).unwrap(), r#"{"muted":true}"#);
+    assert!(dirs.settings.exists());
   }
 
   #[test]
@@ -772,7 +803,7 @@ mod tests {
       .filter(|effect| {
         matches!(
           effect,
-          Effect::SaveSettings(_) | Effect::ScheduleSave(_) | Effect::WriteUserData(_)
+          Effect::SaveSettings(_) | Effect::ScheduleSave(_) | Effect::WriteUserData(..)
         )
       })
       .count()

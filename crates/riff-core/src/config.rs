@@ -1,6 +1,7 @@
 //! Configuration files, startup and tutorial.
 
-use crate::paths::{config_dir, config_path, home_dir, resolve_data_dir, startup_path};
+use crate::paths::{config_path, home_dir, resolve_data_dir, startup_path};
+use crate::persist::update_object;
 use serde_json::{Map, Value, json};
 use std::fs;
 use std::path::PathBuf;
@@ -16,32 +17,35 @@ pub fn read_config() -> Value {
   json!({})
 }
 
+/// Read-modify-write of `config.json`, see [`update_object`].
+pub fn update_config(f: impl FnOnce(&mut Map<String, Value>)) -> std::io::Result<()> {
+  update_object(&config_path(), f)
+}
+
+/// Replaces the whole content of `config.json`. Prefer [`update_config`], which keeps the other keys.
 pub fn write_config(cfg: &Value) -> std::io::Result<()> {
-  let dir = config_dir();
-  fs::create_dir_all(&dir)?;
-  let text = serde_json::to_string_pretty(cfg).map_err(std::io::Error::other)?;
-  let path = config_path();
-  let tmp = path.with_extension("json.tmp");
-  fs::write(&tmp, text)?;
-  fs::rename(&tmp, path)
+  let Some(obj) = cfg.as_object() else {
+    return Err(std::io::Error::new(
+      std::io::ErrorKind::InvalidInput,
+      "config must be a JSON object",
+    ));
+  };
+  update_config(|map| *map = obj.clone())
+}
+
+fn set_or_remove(map: &mut Map<String, Value>, key: &str, dir: Option<&str>) {
+  match dir.map(str::trim).filter(|s| !s.is_empty()) {
+    Some(d) => {
+      map.insert(key.to_string(), Value::String(d.to_string()));
+    }
+    None => {
+      map.remove(key);
+    }
+  }
 }
 
 pub fn set_data_dir_config(dir: Option<&str>) -> std::io::Result<PathBuf> {
-  let mut cfg = read_config();
-  if !cfg.is_object() {
-    cfg = json!({});
-  }
-  if let Some(obj) = cfg.as_object_mut() {
-    match dir.map(str::trim).filter(|s| !s.is_empty()) {
-      Some(d) => {
-        obj.insert("dataDir".to_string(), Value::String(d.to_string()));
-      }
-      None => {
-        obj.remove("dataDir");
-      }
-    }
-  }
-  write_config(&cfg)?;
+  update_config(|map| set_or_remove(map, "dataDir", dir))?;
   Ok(resolve_data_dir())
 }
 
@@ -57,21 +61,9 @@ pub fn resolve_download_dir() -> Option<PathBuf> {
 }
 
 pub fn set_download_dir_config(dir: Option<&str>) -> Option<PathBuf> {
-  let mut cfg = read_config();
-  if !cfg.is_object() {
-    cfg = json!({});
+  if let Err(err) = update_config(|map| set_or_remove(map, "downloadDir", dir)) {
+    tracing::warn!(error = %err, "writing config.json");
   }
-  if let Some(obj) = cfg.as_object_mut() {
-    match dir.map(str::trim).filter(|s| !s.is_empty()) {
-      Some(d) => {
-        obj.insert("downloadDir".to_string(), Value::String(d.to_string()));
-      }
-      None => {
-        obj.remove("downloadDir");
-      }
-    }
-  }
-  let _ = write_config(&cfg);
   resolve_download_dir()
 }
 
@@ -83,11 +75,11 @@ fn flag(key: &str, default: bool) -> bool {
 }
 
 fn set_flag(key: &str, value: bool) {
-  let mut cfg = read_config();
-  if let Some(obj) = cfg.as_object_mut() {
-    obj.insert(key.to_string(), Value::Bool(value));
+  if let Err(err) = update_config(|map| {
+    map.insert(key.to_string(), Value::Bool(value));
+  }) {
+    tracing::warn!(error = %err, "writing config.json");
   }
-  let _ = write_config(&cfg);
 }
 
 /// Sending texts to translation services. Off by default.
@@ -119,24 +111,12 @@ pub fn read_startup_config() -> Value {
 }
 
 pub fn write_startup_config(patch: &Map<String, Value>) -> bool {
-  let data_dir = resolve_data_dir();
-  if fs::create_dir_all(&data_dir).is_err() {
-    return false;
-  }
-  let mut current = read_startup_config();
-  if !current.is_object() {
-    current = json!({});
-  }
-  if let Some(obj) = current.as_object_mut() {
+  update_object(&startup_path(), |map| {
     for (k, v) in patch {
-      obj.insert(k.clone(), v.clone());
+      map.insert(k.clone(), v.clone());
     }
-  }
-  if let Ok(s) = serde_json::to_string(&current) {
-    fs::write(startup_path(), s).is_ok()
-  } else {
-    false
-  }
+  })
+  .is_ok()
 }
 
 pub fn tutorial_markers() -> Vec<PathBuf> {

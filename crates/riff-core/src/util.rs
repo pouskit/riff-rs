@@ -159,11 +159,10 @@ pub fn read_json_map(path: &Path) -> Map<String, Value> {
 }
 
 pub fn write_json_map(path: &Path, map: &Map<String, Value>) {
-  if let Some(parent) = path.parent() {
-    let _ = fs::create_dir_all(parent);
-  }
-  if let Ok(text) = serde_json::to_string_pretty(&Value::Object(map.clone())) {
-    let _ = fs::write(path, text);
+  if let Ok(text) = serde_json::to_string_pretty(map)
+    && let Err(err) = crate::persist::write_atomic(path, text.as_bytes())
+  {
+    tracing::warn!(path = %path.display(), error = %err, "writing JSON file");
   }
 }
 

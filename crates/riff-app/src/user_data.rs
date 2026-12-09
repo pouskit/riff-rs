@@ -2,6 +2,7 @@
 
 use crate::settings::LegacyStorage;
 use crate::track_sort;
+use riff_core::persist::{CURRENT_VERSION, Loaded, Store, lenient};
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use serde_json::{Map, Value};
 use std::fs;
@@ -720,14 +721,22 @@ pub struct YtmSync {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct UserData {
+  /// Format version of the file; always written as the current one.
+  pub version: u64,
   pub wave_cache: Option<TrackCache>,
   pub trending_cache: Option<TrackCache>,
+  #[serde(deserialize_with = "de_vec_lenient")]
   pub favorites: Vec<Track>,
+  #[serde(deserialize_with = "de_vec_lenient")]
   pub playlists: Vec<Playlist>,
+  #[serde(deserialize_with = "de_vec_lenient")]
   pub history: Vec<Track>,
+  #[serde(deserialize_with = "de_vec_lenient")]
   pub local_files: Vec<Track>,
   pub removed_local_paths: Vec<String>,
+  #[serde(deserialize_with = "de_vec_lenient")]
   pub saved_albums: Vec<SavedAlbum>,
+  #[serde(deserialize_with = "de_vec_lenient")]
   pub favorite_artists: Vec<FavoriteArtist>,
   pub unfollowed_artists: Vec<String>,
   /// Last release check that answered every request, in ms. 0: never.
@@ -747,10 +756,12 @@ pub struct UserData {
     skip_serializing_if = "Vec::is_empty"
   )]
   pub new_releases: Vec<NewRelease>,
+  #[serde(deserialize_with = "de_vec_lenient")]
   pub search_history: Vec<SearchEntry>,
   pub daily_mixes: Option<DailyMixes>,
   /// Pinned canonical IDs, per scope (`favorites`, `pl:<id>`).
   pub pinned_tracks: Map<String, Value>,
+  #[serde(deserialize_with = "de_vec_lenient")]
   pub sidebar_pinned_tracks: Vec<Track>,
   pub sidebar_order: Vec<String>,
   pub sidebar_width: u32,
@@ -791,6 +802,7 @@ pub struct UserData {
     skip_serializing_if = "is_default_sync"
   )]
   pub ytm_sync: YtmSync,
+  #[serde(deserialize_with = "de_vec_lenient")]
   pub blocked_tracks: Vec<BlockedTrack>,
   pub blocked_artists: Vec<String>,
   /// Renamed tracks, by canonical ID.
@@ -814,11 +826,16 @@ pub struct UserData {
   pub discovery: bool,
   pub like_album_tracks: bool,
   pub audio_quality: String,
+  /// Keys this version does not know (written by a newer one), kept on save.
+  #[serde(flatten)]
+  pub extra: Map<String, Value>,
 }
 
 impl Default for UserData {
   fn default() -> Self {
     Self {
+      version: CURRENT_VERSION,
+      extra: Map::new(),
       wave_cache: None,
       trending_cache: None,
       favorites: Vec::new(),
@@ -944,6 +961,8 @@ impl UserData {
         .and_then(|value| serde_json::from_value(value).ok())
     };
     Self {
+      version: CURRENT_VERSION,
+      extra: Map::new(),
       wave_cache: track_cache("riff_my_wave_cache"),
       trending_cache: track_cache("riff_trending_cache"),
       favorites,
@@ -1103,21 +1122,16 @@ impl UserData {
     out
   }
 
-  /// Reads the file. Missing: import from `storage`, then write. Corrupt: set aside, then import.
+  /// Reads the file. Missing: import from `storage`, then write. Invalid: set aside, then import.
+  /// Unreadable (lock, offline sync): imported in memory only, the file is never written this session.
+  /// An invalid key is dropped alone; a copy of the file is kept before it can be rewritten.
   #[must_use]
   pub fn load_or_import(path: &Path, storage: &LegacyStorage, now_ms: i64) -> Self {
-    match fs::read_to_string(path) {
-      Ok(raw) => match serde_json::from_str(&raw) {
-        Ok(data) => return data,
-        Err(err) => {
-          tracing::warn!(error = %err, "user-data.json unreadable, set aside");
-          if let Err(err) = fs::rename(path, path.with_extension("json.corrupt")) {
-            tracing::warn!(error = %err, "setting aside user-data.json");
-          }
-        }
-      },
-      Err(err) if err.kind() == std::io::ErrorKind::NotFound => {}
-      Err(err) => tracing::warn!(error = %err, "reading user-data.json"),
+    let ms = u64::try_from(now_ms).unwrap_or(0);
+    match Store::for_path(path).load_object(ms) {
+      Loaded::Ok(map) => return Self::from_map(map, path, ms),
+      Loaded::Locked => return Self::imported_from(storage, now_ms),
+      Loaded::Missing | Loaded::SetAside(_) => {}
     }
     let data = Self::imported_from(storage, now_ms);
     if let Err(err) = data.save(path) {
@@ -1126,17 +1140,125 @@ impl UserData {
     data
   }
 
-  /// Writes the file without ever leaving a half-written file.
+  fn from_map(map: Map<String, Value>, path: &Path, ms: u64) -> Self {
+    let file_version = map.get("version").and_then(Value::as_u64);
+    let shapes = list_shapes(&map);
+    let (mut data, dropped): (Self, Vec<String>) = lenient(map);
+    if !dropped.is_empty() {
+      tracing::warn!(keys = ?dropped, "user-data.json: invalid keys dropped");
+    }
+    let damaged = damaged_lists(&shapes, &data);
+    if !damaged.is_empty() {
+      tracing::warn!(keys = ?damaged, "user-data.json: invalid list elements dropped");
+    }
+    if !dropped.is_empty() || !damaged.is_empty() {
+      keep_copy_or_lock(path, ms);
+    }
+    if let Some(version) = file_version.filter(|v| *v > CURRENT_VERSION) {
+      keep_version_backup(path, version);
+    }
+    data.version = CURRENT_VERSION;
+    data
+  }
+
+  /// Writes the file without ever leaving a half-written file. Takes a new generation.
   ///
   /// # Errors
   /// File system error.
   pub fn save(&self, path: &Path) -> std::io::Result<()> {
-    if let Some(parent) = path.parent() {
-      fs::create_dir_all(parent)?;
-    }
-    let tmp = path.with_extension("json.tmp");
-    fs::write(&tmp, serde_json::to_vec(self)?)?;
-    fs::rename(&tmp, path)
+    self.save_with_generation(path, Store::for_path(path).generation())
+  }
+
+  /// Like [`Self::save`] with the generation taken when the snapshot was made: a snapshot older than the
+  /// one already on disk is skipped.
+  ///
+  /// # Errors
+  /// File system error.
+  pub fn save_with_generation(&self, path: &Path, generation: u64) -> std::io::Result<()> {
+    Store::for_path(path)
+      .write(generation, &serde_json::to_vec(self)?)
+      .map(|_| ())
+  }
+
+  /// Closing write: no later write of this file is accepted.
+  ///
+  /// # Errors
+  /// File system error.
+  pub fn save_final(&self, path: &Path) -> std::io::Result<()> {
+    Store::for_path(path)
+      .write_final(&serde_json::to_vec(self)?)
+      .map(|_| ())
+  }
+}
+
+/// Top-level keys read by `de_vec_lenient`: an element or a value they drop does not make `lenient` report anything.
+const LENIENT_LIST_KEYS: [&str; 12] = [
+  "favorites",
+  "playlists",
+  "history",
+  "localFiles",
+  "savedAlbums",
+  "favoriteArtists",
+  "seenReleaseGroups",
+  "newReleases",
+  "searchHistory",
+  "sidebarPinnedTracks",
+  "riff_rs_shuffle_lists",
+  "blockedTracks",
+];
+
+/// Length of each lenient list as found in the file. `None`: the value is not an array. Absent or `null`: not listed.
+fn list_shapes(map: &Map<String, Value>) -> Vec<(&'static str, Option<usize>)> {
+  LENIENT_LIST_KEYS
+    .iter()
+    .filter_map(|key| match map.get(*key)? {
+      Value::Null => None,
+      Value::Array(items) => Some((*key, Some(items.len()))),
+      _ => Some((*key, None)),
+    })
+    .collect()
+}
+
+/// Lists that lost an element or were not an array, compared with their shape in the file.
+fn damaged_lists(shapes: &[(&'static str, Option<usize>)], data: &UserData) -> Vec<&'static str> {
+  let Ok(Value::Object(kept)) = serde_json::to_value(data) else {
+    return Vec::new();
+  };
+  shapes
+    .iter()
+    .filter(|(key, len)| {
+      let loaded = kept.get(*key).and_then(Value::as_array).map_or(0, Vec::len);
+      *len != Some(loaded)
+    })
+    .map(|(key, _)| *key)
+    .collect()
+}
+
+/// Keeps a `.corrupt-` copy of `path` before it can be rewritten. If the copy cannot be made, the file is never
+/// written this session: the original is the only trace of the dropped data.
+pub(crate) fn keep_copy_or_lock(path: &Path, ms: u64) {
+  if let Err(err) = riff_core::persist::keep_copy(path, ms) {
+    tracing::warn!(path = %path.display(), error = %err, "keeping a copy failed, file locked for this session");
+    Store::for_path(path).lock_writes();
+  }
+}
+
+/// Copies a file written by a newer version to `<name>.v<N>.bak`, once. If the copy cannot be made, the file is
+/// never written this session.
+pub(crate) fn keep_version_backup(path: &Path, version: u64) {
+  let Some(name) = path.file_name() else {
+    return;
+  };
+  let mut backup = name.to_os_string();
+  backup.push(format!(".v{version}.bak"));
+  let backup = path.with_file_name(backup);
+  if backup.exists() {
+    return;
+  }
+  let copied = fs::read(path).and_then(|bytes| riff_core::persist::write_atomic(&backup, &bytes));
+  if let Err(err) = copied {
+    tracing::warn!(path = %path.display(), error = %err, "keeping a copy of a newer file failed, file locked for this session");
+    Store::for_path(path).lock_writes();
   }
 }
 
@@ -1149,13 +1271,13 @@ pub fn user_data_path() -> PathBuf {
 #[cfg(test)]
 mod tests {
   use super::*;
-  use crate::test_temp::TempDir;
+  use crate::test_temp::{TempDir, corrupt_copies, leftover_tmp};
   use serde_json::json;
 
   const NOW: i64 = 1_800_000_000_000;
 
   fn temp_dir() -> TempDir {
-    TempDir::new("app-user-data")
+    TempDir::new("app-user-data é ü")
   }
 
   fn storage_of(value: &Value) -> (TempDir, LegacyStorage) {
@@ -1501,7 +1623,7 @@ mod tests {
     let written = fs::read_to_string(&path).unwrap();
     assert!(written.contains("My list"));
     assert!(!written.contains("token-for-test"));
-    assert!(!dir.join("user-data.json.tmp").exists());
+    assert_eq!(leftover_tmp(&dir), 0);
     assert_eq!(
       before,
       (
@@ -1532,10 +1654,148 @@ mod tests {
     fs::write(&path, "{ pas du json").unwrap();
     let data = UserData::load_or_import(&path, &storage, NOW);
     assert_eq!(data.favorites.len(), 2);
-    assert_eq!(
-      fs::read_to_string(dir.join("user-data.json.corrupt")).unwrap(),
-      "{ pas du json"
-    );
+    let aside = corrupt_copies(&path);
+    assert_eq!(aside.len(), 1);
+    assert_eq!(fs::read_to_string(&aside[0]).unwrap(), "{ pas du json");
+  }
+
+  #[test]
+  fn an_invalid_element_or_key_is_dropped_alone_and_a_copy_is_kept() {
+    let dir = temp_dir();
+    let path = dir.join(FILE_NAME);
+    let original = r#"{"favorites":[{"id":"a","title":"A"},42,{"id":"b","title":"B"}],"volume":"0.8","muted":true}"#;
+    fs::write(&path, original).unwrap();
+    let data = UserData::load_or_import(&path, &LegacyStorage::default(), NOW);
+    let ids: Vec<_> = data
+      .favorites
+      .iter()
+      .filter_map(|t| t.id.as_deref())
+      .collect();
+    assert_eq!(ids, ["a", "b"]);
+    assert!(data.muted);
+    assert_eq!(data.volume, DEFAULT_VOLUME);
+    let copies = corrupt_copies(&path);
+    assert_eq!(copies.len(), 1);
+    assert_eq!(fs::read_to_string(&copies[0]).unwrap(), original);
+    assert_eq!(fs::read_to_string(&path).unwrap(), original);
+    data.save(&path).unwrap();
+    assert_ne!(fs::read_to_string(&path).unwrap(), original);
+  }
+
+  #[test]
+  fn a_dropped_list_element_alone_keeps_a_copy_before_any_rewrite() {
+    let dir = temp_dir();
+    let path = dir.join(FILE_NAME);
+    let original = r#"{"favorites":[{"id":"a","title":"A"},42]}"#;
+    fs::write(&path, original).unwrap();
+    let data = UserData::load_or_import(&path, &LegacyStorage::default(), NOW);
+    let ids: Vec<_> = data
+      .favorites
+      .iter()
+      .filter_map(|t| t.id.as_deref())
+      .collect();
+    assert_eq!(ids, ["a"]);
+    let copies = corrupt_copies(&path);
+    assert_eq!(copies.len(), 1);
+    assert_eq!(fs::read_to_string(&copies[0]).unwrap(), original);
+  }
+
+  #[test]
+  fn a_list_key_that_is_not_an_array_keeps_a_copy() {
+    let dir = temp_dir();
+    let path = dir.join(FILE_NAME);
+    let original = r#"{"favorites":{},"muted":true}"#;
+    fs::write(&path, original).unwrap();
+    let data = UserData::load_or_import(&path, &LegacyStorage::default(), NOW);
+    assert!(data.favorites.is_empty());
+    assert!(data.muted);
+    assert_eq!(corrupt_copies(&path).len(), 1);
+  }
+
+  #[test]
+  fn a_valid_list_or_a_null_list_keeps_no_copy() {
+    let dir = temp_dir();
+    let path = dir.join(FILE_NAME);
+    fs::write(
+      &path,
+      r#"{"favorites":[{"id":"a","title":"A"}],"history":null}"#,
+    )
+    .unwrap();
+    let _ = UserData::load_or_import(&path, &LegacyStorage::default(), NOW);
+    assert!(corrupt_copies(&path).is_empty());
+  }
+
+  #[test]
+  fn a_failed_copy_locks_the_file_for_the_session() {
+    let dir = temp_dir();
+    let path = dir.join(FILE_NAME);
+    let original = r#"{"favorites":[{"id":"a","title":"A"},42]}"#;
+    fs::write(&path, original).unwrap();
+    // Every `.corrupt-` name is taken: the copy cannot be made.
+    let base = format!("{FILE_NAME}.corrupt-{NOW}");
+    fs::write(dir.join(&base), "x").unwrap();
+    for n in 1..=1000 {
+      fs::write(dir.join(format!("{base}-{n}")), "x").unwrap();
+    }
+    let data = UserData::load_or_import(&path, &LegacyStorage::default(), NOW);
+    assert_eq!(data.favorites.len(), 1);
+    data.save(&path).unwrap();
+    data.save_final(&path).unwrap();
+    assert_eq!(fs::read_to_string(&path).unwrap(), original);
+  }
+
+  #[test]
+  fn an_unknown_key_survives_a_load_and_a_save() {
+    let dir = temp_dir();
+    let path = dir.join(FILE_NAME);
+    fs::write(&path, r#"{"futureKey":{"a":[1,2]},"muted":true}"#).unwrap();
+    let data = UserData::load_or_import(&path, &LegacyStorage::default(), NOW);
+    assert_eq!(data.extra["futureKey"], json!({ "a": [1, 2] }));
+    assert!(corrupt_copies(&path).is_empty());
+    data.save(&path).unwrap();
+    let raw: Value = serde_json::from_str(&fs::read_to_string(&path).unwrap()).unwrap();
+    assert_eq!(raw["futureKey"], json!({ "a": [1, 2] }));
+    assert_eq!(raw["muted"], json!(true));
+    assert_eq!(raw["version"], json!(1));
+  }
+
+  #[test]
+  fn a_file_of_a_newer_version_is_backed_up_once_and_loaded() {
+    let dir = temp_dir();
+    let path = dir.join(FILE_NAME);
+    let original = r#"{"version":99,"muted":true,"futureKey":3}"#;
+    fs::write(&path, original).unwrap();
+    let data = UserData::load_or_import(&path, &LegacyStorage::default(), NOW);
+    let backup = dir.join("user-data.json.v99.bak");
+    assert_eq!(fs::read_to_string(&backup).unwrap(), original);
+    assert!(data.muted);
+    assert_eq!(data.extra["futureKey"], json!(3));
+    assert_eq!(data.version, 1);
+    data.save(&path).unwrap();
+    let _ = UserData::load_or_import(&path, &LegacyStorage::default(), NOW);
+    assert_eq!(fs::read_to_string(&backup).unwrap(), original);
+  }
+
+  #[test]
+  fn an_older_snapshot_never_replaces_a_newer_one_and_the_closing_write_is_last() {
+    let dir = temp_dir();
+    let path = dir.join(FILE_NAME);
+    let store = Store::for_path(&path);
+    let (first, second) = (store.generation(), store.generation());
+    let with_volume = |volume| UserData {
+      volume,
+      ..UserData::default()
+    };
+    with_volume(0.2)
+      .save_with_generation(&path, second)
+      .unwrap();
+    with_volume(0.9).save_with_generation(&path, first).unwrap();
+    let read =
+      |path: &Path| -> UserData { serde_json::from_slice(&fs::read(path).unwrap()).unwrap() };
+    assert_eq!(read(&path).volume, 0.2);
+    with_volume(0.5).save_final(&path).unwrap();
+    with_volume(0.7).save(&path).unwrap();
+    assert_eq!(read(&path).volume, 0.5);
   }
 
   #[test]
@@ -1751,7 +2011,7 @@ mod tests {
     let loaded = UserData::load_or_import(&path, &LegacyStorage::default(), NOW);
     assert_eq!(loaded.favorites.len(), 3);
     assert!(loaded.favorites.iter().all(|f| f.like_source.is_none()));
-    assert!(!path.with_extension("json.corrupt").exists());
+    assert!(corrupt_copies(&path).is_empty());
   }
 
   #[test]

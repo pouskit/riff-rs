@@ -10,7 +10,7 @@ use riff_core::{config, dispatch, library, paths, storage};
 use serde_json::{Map, Value, json};
 use std::collections::HashMap;
 use std::path::PathBuf;
-use std::sync::{Arc, Once};
+use std::sync::{Arc, Mutex, Once};
 
 #[path = "support/temp.rs"]
 mod temp;
@@ -28,7 +28,7 @@ fn root() -> PathBuf {
     // SAFETY: `call_once` blocks the other tests until the variables are set, and this binary
     // has no other thread that reads the environment before the first call to `root`.
     unsafe {
-      std::env::set_var("RIFF_DATA_DIR", dir.join("data"));
+      std::env::set_var("RIFF_DATA_DIR", dir.join("dàta é ü"));
       std::env::set_var("LOCALAPPDATA", dir.join("local"));
       std::env::set_var("XDG_CONFIG_HOME", dir.join("xdg"));
       // macOS resolves the config folder from the home folder: never the real one.
@@ -41,8 +41,11 @@ fn root() -> PathBuf {
       );
     }
   });
-  DIR.lease(|dir| std::fs::create_dir_all(dir.join("data")).expect("test folder"))
+  DIR.lease(|dir| std::fs::create_dir_all(dir.join("dàta é ü")).expect("test folder"))
 }
+
+/// Tests that write `config.json` (one file for the whole binary) take turns.
+static CONFIG_TESTS: Mutex<()> = Mutex::new(());
 
 fn new_core() -> Arc<Core> {
   root();
@@ -150,7 +153,7 @@ async fn cached_track_url_uses_the_local_base() {
 
 #[test]
 fn data_dir_follows_the_environment_variable() {
-  let expected = std::fs::canonicalize(root().join("data")).unwrap();
+  let expected = std::fs::canonicalize(root().join("dàta é ü")).unwrap();
   assert_eq!(paths::resolve_data_dir(), expected);
   assert_eq!(paths::tracks_dir(), expected.join("tracks"));
   assert_eq!(paths::library_path(), expected.join("library.json"));
@@ -160,6 +163,7 @@ fn data_dir_follows_the_environment_variable() {
 #[test]
 fn download_dir_config_round_trips() {
   root();
+  let _turn = CONFIG_TESTS.lock().unwrap_or_else(|e| e.into_inner());
   assert_eq!(config::resolve_download_dir(), None);
   let chosen = root().join("musique").to_string_lossy().into_owned();
   assert_eq!(
@@ -338,4 +342,58 @@ async fn dispatch_calls_the_operation_of_a_known_path() {
     .expect("response");
   assert!(matches!(reply, Reply::Json { status: 200, .. }));
   assert_eq!(core.current_app_state(), json!({ "a": 1 }));
+}
+
+#[test]
+fn invalid_config_is_set_aside_with_its_data_dir_before_a_flag_is_written() {
+  root();
+  let _turn = CONFIG_TESTS.lock().unwrap_or_else(|e| e.into_inner());
+  let path = paths::config_path();
+  std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+  let original = b"{\"dataDir\": \"D:\\Music\", \"lastfmApiKey\": \"k\"";
+  std::fs::write(&path, original).unwrap();
+  config::set_yt_dlp_auto_update(false);
+  assert!(!config::yt_dlp_auto_update());
+  let aside: Vec<PathBuf> = std::fs::read_dir(path.parent().unwrap())
+    .unwrap()
+    .filter_map(Result::ok)
+    .map(|e| e.path())
+    .filter(|p| {
+      p.file_name()
+        .and_then(|n| n.to_str())
+        .is_some_and(|n| n.starts_with("config.json.corrupt-"))
+    })
+    .collect();
+  assert!(
+    aside
+      .iter()
+      .any(|p| std::fs::read(p).is_ok_and(|b| b == original))
+  );
+  config::set_yt_dlp_auto_update(true);
+}
+
+#[tokio::test]
+async fn library_entries_cannot_reach_files_outside_the_library_folder() {
+  let core = new_core();
+  let data = paths::resolve_data_dir();
+  let victim = data.join("victim é.txt");
+  std::fs::write(&victim, b"keep").unwrap();
+  let mut lib = Map::new();
+  lib.insert("evil-a".into(), json!({ "file": "..\\victim é.txt" }));
+  lib.insert("evil-b".into(), json!({ "file": "../victim é.txt" }));
+  core.save_library(&lib);
+
+  for id in ["evil-a", "evil-b"] {
+    let reply = library::library_file(&core, with_query(&[("id", id)]))
+      .await
+      .expect("reply");
+    assert!(matches!(reply, Reply::Text { status: 404, .. }), "{id}");
+  }
+  let params = Params {
+    body: Bytes::from_static(br#"{"ids":["evil-a","evil-b"]}"#),
+    ..Params::default()
+  };
+  library::library_remove(&core, params).await.expect("reply");
+  assert_eq!(std::fs::read(&victim).unwrap(), b"keep");
+  let _ = std::fs::remove_file(&victim);
 }

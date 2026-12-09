@@ -19,6 +19,7 @@ pub mod models;
 pub mod net;
 pub mod os;
 pub mod paths;
+pub mod persist;
 pub mod privacy;
 pub mod releases;
 pub mod reply;
