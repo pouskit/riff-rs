@@ -575,11 +575,7 @@ pub async fn clear_offline_library(core: &Core) -> CoreResult {
       let _ = fs::remove_file(entry.path());
     }
   }
-  let empty_map = Map::new();
-  if let Ok(mut guard) = core.library.track_metadata_index.lock() {
-    *guard = empty_map;
-  }
-  let _ = crate::persist::write_atomic(&paths::metadata_path(), b"{}");
+  core.save_metadata(&Map::new());
 
   json_response(200, &json!({ "success": true }))
 }

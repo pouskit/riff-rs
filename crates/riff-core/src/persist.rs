@@ -145,6 +145,12 @@ pub fn read(path: &Path, max_bytes: u64) -> Read {
 /// Parses a JSON object. A UTF-8 BOM is dropped. Not UTF-8, invalid JSON or a root that is not an object: `None`.
 #[must_use]
 pub fn parse_object(bytes: &[u8]) -> Option<Map<String, Value>> {
+  parse_json(bytes)
+}
+
+/// Parses any JSON root into `T`. A UTF-8 BOM is dropped. Not UTF-8 or invalid JSON: `None`.
+#[must_use]
+pub fn parse_json<T: DeserializeOwned>(bytes: &[u8]) -> Option<T> {
   let bytes = bytes.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(bytes);
   serde_json::from_slice(bytes).ok()
 }
@@ -251,12 +257,12 @@ pub fn lenient<T: DeserializeOwned + Default>(map: Map<String, Value>) -> (T, Ve
   }
 }
 
-/// Outcome of [`Store::load_object`].
+/// Outcome of [`Store::load_object`] and [`Store::load_with`].
 #[derive(Debug)]
-pub enum Loaded {
+pub enum Loaded<T = Map<String, Value>> {
   /// No file: writable.
   Missing,
-  Ok(Map<String, Value>),
+  Ok(T),
   /// Unusable file (invalid or too big) moved to this path: writable.
   SetAside(PathBuf),
   /// Unreadable, or impossible to set aside: the file is never overwritten for the rest of the session.
@@ -272,8 +278,17 @@ pub enum Written {
 
 struct State {
   written_gen: u64,
-  writable: bool,
+  /// The file was unreadable or could not be set aside. Lifted by a later successful read.
+  read_locked: bool,
+  /// Writes refused by [`Store::lock_writes`]: never lifted.
+  hard_locked: bool,
   sealed: bool,
+}
+
+impl State {
+  const fn writable(&self) -> bool {
+    !self.read_locked && !self.hard_locked
+  }
 }
 
 /// Write guard of one file: ordered generations, locked and closing states.
@@ -295,44 +310,61 @@ impl Store {
         next_gen: AtomicU64::new(0),
         state: Mutex::new(State {
           written_gen: 0,
-          writable: true,
+          read_locked: false,
+          hard_locked: false,
           sealed: false,
         }),
       })
     }))
   }
 
-  /// Reads the file as a JSON object. An invalid or oversized file is set aside. `Locked` is sticky.
+  /// Reads the file as a JSON object. An invalid or oversized file is set aside.
+  /// `Locked` lasts until a later read succeeds, except after [`Self::lock_writes`].
   pub fn load_object(&self, now_ms: u64) -> Loaded {
+    self.load_with(now_ms, parse_object)
+  }
+
+  /// Like [`Self::load_object`] for any root: `parse` returns `None` for an unusable content.
+  pub fn load_with<T>(&self, now_ms: u64, parse: impl FnOnce(&[u8]) -> Option<T>) -> Loaded<T> {
     let mut state = lock(&self.state);
-    if !state.writable {
+    if state.hard_locked {
       return Loaded::Locked;
     }
     match read(&self.path, MAX_FILE_BYTES) {
-      Read::Missing => return Loaded::Missing,
+      Read::Missing => {
+        state.read_locked = false;
+        return Loaded::Missing;
+      }
       Read::Unreadable(err) => {
         tracing::warn!(path = %self.path.display(), error = %err, "file unreadable, left untouched");
-        state.writable = false;
+        state.read_locked = true;
         return Loaded::Locked;
       }
       Read::TooBig => {}
       Read::Bytes(bytes) => {
-        if let Some(map) = parse_object(&bytes) {
-          return Loaded::Ok(map);
+        if let Some(value) = parse(&bytes) {
+          state.read_locked = false;
+          return Loaded::Ok(value);
         }
       }
     }
     match set_aside(&self.path, now_ms) {
       Ok(dest) => {
         tracing::warn!(path = %self.path.display(), aside = %dest.display(), "invalid file set aside");
+        state.read_locked = false;
         Loaded::SetAside(dest)
       }
       Err(err) => {
         tracing::warn!(path = %self.path.display(), error = %err, "invalid file could not be set aside");
-        state.writable = false;
+        state.read_locked = true;
         Loaded::Locked
       }
     }
+  }
+
+  /// Refuses every later write and load of this store for the rest of the session. Never lifted.
+  pub fn lock_writes(&self) {
+    lock(&self.state).hard_locked = true;
   }
 
   /// A new generation, to take when the snapshot is made.
@@ -343,7 +375,7 @@ impl Store {
   /// Writes `bytes` unless the store is locked, closed, or a newer generation is already on disk.
   pub fn write(&self, generation: u64, bytes: &[u8]) -> io::Result<Written> {
     let mut state = lock(&self.state);
-    if !state.writable || state.sealed || generation <= state.written_gen {
+    if !state.writable() || state.sealed || generation <= state.written_gen {
       return Ok(Written::Skipped);
     }
     write_atomic(&self.path, bytes)?;
@@ -354,7 +386,7 @@ impl Store {
   /// Closing write: takes a new generation, writes, then refuses every later write.
   pub fn write_final(&self, bytes: &[u8]) -> io::Result<Written> {
     let mut state = lock(&self.state);
-    if !state.writable || state.sealed {
+    if !state.writable() || state.sealed {
       return Ok(Written::Skipped);
     }
     let generation = self.generation();
@@ -365,6 +397,39 @@ impl Store {
     }
     result.map(|()| Written::Written)
   }
+}
+
+static UPDATE_LOCK: Mutex<()> = Mutex::new(());
+
+/// Read-modify-write of a JSON file under a process-wide lock, for any root type. The file is read again before
+/// each write. An invalid file is set aside before the write; an unreadable one (lock, offline sync) is never
+/// overwritten and the update is refused.
+pub fn update_with<T: Default + serde::Serialize>(
+  path: &Path,
+  parse: impl FnOnce(&[u8]) -> Option<T>,
+  f: impl FnOnce(&mut T),
+) -> io::Result<()> {
+  let _guard = lock(&UPDATE_LOCK);
+  let store = Store::for_path(path);
+  let mut value = match store.load_with(crate::util::now_millis(), parse) {
+    Loaded::Missing | Loaded::SetAside(_) => T::default(),
+    Loaded::Ok(value) => value,
+    Loaded::Locked => {
+      return Err(io::Error::other(format!(
+        "{} is unreadable and was left untouched",
+        path.display()
+      )));
+    }
+  };
+  f(&mut value);
+  let text = serde_json::to_string_pretty(&value).map_err(io::Error::other)?;
+  let generation = store.generation();
+  store.write(generation, text.as_bytes()).map(|_| ())
+}
+
+/// [`update_with`] for a file whose root is a JSON object.
+pub fn update_object(path: &Path, f: impl FnOnce(&mut Map<String, Value>)) -> io::Result<()> {
+  update_with(path, parse_object, f)
 }
 
 #[cfg(test)]
@@ -616,5 +681,114 @@ mod tests {
     assert_eq!(dropped, vec!["volume".to_string()]);
     assert_eq!(sample.names, vec!["a".to_string()]);
     assert!(sample.volume.abs() < f32::EPSILON);
+  }
+
+  #[test]
+  fn lock_writes_refuses_writes_and_is_never_lifted_by_a_readable_file() {
+    let tmp = dir("hardlock");
+    let path = tmp.join("data.json");
+    fs::write(&path, b"{\"keep\":1}").unwrap();
+    let store = Store::for_path(&path);
+    assert!(matches!(store.load_object(1), Loaded::Ok(_)));
+    store.lock_writes();
+    assert!(matches!(store.load_object(2), Loaded::Locked));
+    let generation = store.generation();
+    assert_eq!(store.write(generation, b"{}").unwrap(), Written::Skipped);
+    assert_eq!(store.write_final(b"{}").unwrap(), Written::Skipped);
+    assert_eq!(fs::read(&path).unwrap(), b"{\"keep\":1}");
+  }
+
+  #[cfg(windows)]
+  #[test]
+  fn a_released_lock_is_lifted_by_the_next_read() {
+    use std::os::windows::fs::OpenOptionsExt;
+    let tmp = dir("released");
+    let path = tmp.join("data.json");
+    fs::write(&path, b"{\"keep\":1}").unwrap();
+    let store = Store::for_path(&path);
+    let held = fs::OpenOptions::new()
+      .read(true)
+      .share_mode(0)
+      .open(&path)
+      .unwrap();
+    assert!(matches!(store.load_object(1), Loaded::Locked));
+    drop(held);
+    assert!(matches!(store.load_object(2), Loaded::Ok(_)));
+    let generation = store.generation();
+    assert_eq!(store.write(generation, b"{}").unwrap(), Written::Written);
+  }
+
+  #[cfg(windows)]
+  #[test]
+  fn update_object_is_refused_while_locked_then_succeeds_without_losing_keys() {
+    use std::os::windows::fs::OpenOptionsExt;
+    let tmp = dir("update");
+    let path = tmp.join("config é.json");
+    fs::write(&path, b"{\"dataDir\":\"D:/Music\",\"other\":1}").unwrap();
+    let held = fs::OpenOptions::new()
+      .read(true)
+      .share_mode(0)
+      .open(&path)
+      .unwrap();
+    let refused = update_object(&path, |map| {
+      map.insert("flag".to_string(), Value::Bool(true));
+    });
+    assert!(refused.is_err());
+    drop(held);
+    update_object(&path, |map| {
+      map.insert("flag".to_string(), Value::Bool(true));
+    })
+    .unwrap();
+    let saved = parse_object(&fs::read(&path).unwrap()).unwrap();
+    assert_eq!(saved["dataDir"], "D:/Music");
+    assert_eq!(saved["other"], 1);
+    assert_eq!(saved["flag"], true);
+    assert!(aside_files(&tmp, "config é.json").is_empty());
+  }
+
+  #[test]
+  fn update_object_does_not_overwrite_a_hard_locked_store() {
+    let tmp = dir("updatelock");
+    let path = tmp.join("data.json");
+    fs::write(&path, b"{\"keep\":1}").unwrap();
+    Store::for_path(&path).lock_writes();
+    assert!(update_object(&path, |map| map.clear()).is_err());
+    assert_eq!(fs::read(&path).unwrap(), b"{\"keep\":1}");
+  }
+
+  #[test]
+  fn update_object_sets_an_invalid_file_aside_before_writing() {
+    let tmp = dir("updateaside");
+    let path = tmp.join("startup.json");
+    fs::write(&path, b"{\"a\":").unwrap();
+    update_object(&path, |map| {
+      map.insert("b".to_string(), Value::from(2));
+    })
+    .unwrap();
+    let aside = aside_files(&tmp, "startup.json");
+    assert_eq!(aside.len(), 1);
+    assert_eq!(fs::read(tmp.join(&aside[0])).unwrap(), b"{\"a\":");
+    assert_eq!(parse_object(&fs::read(&path).unwrap()).unwrap()["b"], 2);
+  }
+
+  #[test]
+  fn update_with_keeps_an_array_root_and_sets_a_non_array_aside() {
+    let tmp = dir("updatearray");
+    let path = tmp.join("index.json");
+    fs::write(&path, br#"[{"id":"a"}]"#).unwrap();
+    update_with(&path, parse_json::<Vec<Value>>, |list| {
+      list.push(serde_json::json!({ "id": "b" }));
+    })
+    .unwrap();
+    let list: Vec<Value> = parse_json(&fs::read(&path).unwrap()).unwrap();
+    assert_eq!(list.len(), 2);
+    fs::write(&path, br#"{"not":"an array"}"#).unwrap();
+    update_with(&path, parse_json::<Vec<Value>>, |list| {
+      list.push(serde_json::json!({ "id": "c" }));
+    })
+    .unwrap();
+    assert_eq!(aside_files(&tmp, "index.json").len(), 1);
+    let list: Vec<Value> = parse_json(&fs::read(&path).unwrap()).unwrap();
+    assert_eq!(list.len(), 1);
   }
 }

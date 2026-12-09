@@ -2455,9 +2455,12 @@ impl App {
       UiMessage::Reply(tag, result) => self.reply(tag, result),
       UiMessage::SaveDue(generation) => {
         if generation == self.data_generation {
+          let path = crate::user_data::user_data_path();
+          let generation = riff_core::persist::Store::for_path(&path).generation();
           vec![Effect::WriteUserData(
             Box::new(self.data.clone()),
-            crate::user_data::next_generation(),
+            path,
+            generation,
           )]
         } else {
           Vec::new()

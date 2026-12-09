@@ -1142,12 +1142,17 @@ impl UserData {
 
   fn from_map(map: Map<String, Value>, path: &Path, ms: u64) -> Self {
     let file_version = map.get("version").and_then(Value::as_u64);
+    let shapes = list_shapes(&map);
     let (mut data, dropped): (Self, Vec<String>) = lenient(map);
     if !dropped.is_empty() {
       tracing::warn!(keys = ?dropped, "user-data.json: invalid keys dropped");
-      if let Err(err) = riff_core::persist::keep_copy(path, ms) {
-        tracing::warn!(error = %err, "keeping a copy of user-data.json");
-      }
+    }
+    let damaged = damaged_lists(&shapes, &data);
+    if !damaged.is_empty() {
+      tracing::warn!(keys = ?damaged, "user-data.json: invalid list elements dropped");
+    }
+    if !dropped.is_empty() || !damaged.is_empty() {
+      keep_copy_or_lock(path, ms);
     }
     if let Some(version) = file_version.filter(|v| *v > CURRENT_VERSION) {
       keep_version_backup(path, version);
@@ -1186,13 +1191,60 @@ impl UserData {
   }
 }
 
-/// Generation to take when a snapshot of `user-data.json` is made.
-#[must_use]
-pub fn next_generation() -> u64 {
-  Store::for_path(&user_data_path()).generation()
+/// Top-level keys read by `de_vec_lenient`: an element or a value they drop does not make `lenient` report anything.
+const LENIENT_LIST_KEYS: [&str; 12] = [
+  "favorites",
+  "playlists",
+  "history",
+  "localFiles",
+  "savedAlbums",
+  "favoriteArtists",
+  "seenReleaseGroups",
+  "newReleases",
+  "searchHistory",
+  "sidebarPinnedTracks",
+  "riff_rs_shuffle_lists",
+  "blockedTracks",
+];
+
+/// Length of each lenient list as found in the file. `None`: the value is not an array. Absent or `null`: not listed.
+fn list_shapes(map: &Map<String, Value>) -> Vec<(&'static str, Option<usize>)> {
+  LENIENT_LIST_KEYS
+    .iter()
+    .filter_map(|key| match map.get(*key)? {
+      Value::Null => None,
+      Value::Array(items) => Some((*key, Some(items.len()))),
+      _ => Some((*key, None)),
+    })
+    .collect()
 }
 
-/// Copies a file written by a newer version to `<name>.v<N>.bak`, once.
+/// Lists that lost an element or were not an array, compared with their shape in the file.
+fn damaged_lists(shapes: &[(&'static str, Option<usize>)], data: &UserData) -> Vec<&'static str> {
+  let Ok(Value::Object(kept)) = serde_json::to_value(data) else {
+    return Vec::new();
+  };
+  shapes
+    .iter()
+    .filter(|(key, len)| {
+      let loaded = kept.get(*key).and_then(Value::as_array).map_or(0, Vec::len);
+      *len != Some(loaded)
+    })
+    .map(|(key, _)| *key)
+    .collect()
+}
+
+/// Keeps a `.corrupt-` copy of `path` before it can be rewritten. If the copy cannot be made, the file is never
+/// written this session: the original is the only trace of the dropped data.
+pub(crate) fn keep_copy_or_lock(path: &Path, ms: u64) {
+  if let Err(err) = riff_core::persist::keep_copy(path, ms) {
+    tracing::warn!(path = %path.display(), error = %err, "keeping a copy failed, file locked for this session");
+    Store::for_path(path).lock_writes();
+  }
+}
+
+/// Copies a file written by a newer version to `<name>.v<N>.bak`, once. If the copy cannot be made, the file is
+/// never written this session.
 pub(crate) fn keep_version_backup(path: &Path, version: u64) {
   let Some(name) = path.file_name() else {
     return;
@@ -1203,9 +1255,10 @@ pub(crate) fn keep_version_backup(path: &Path, version: u64) {
   if backup.exists() {
     return;
   }
-  if let Err(err) = fs::copy(path, &backup) {
-    let _ = fs::remove_file(&backup);
-    tracing::warn!(error = %err, "keeping a copy of a newer file");
+  let copied = fs::read(path).and_then(|bytes| riff_core::persist::write_atomic(&backup, &bytes));
+  if let Err(err) = copied {
+    tracing::warn!(path = %path.display(), error = %err, "keeping a copy of a newer file failed, file locked for this session");
+    Store::for_path(path).lock_writes();
   }
 }
 
@@ -1627,6 +1680,68 @@ mod tests {
     assert_eq!(fs::read_to_string(&path).unwrap(), original);
     data.save(&path).unwrap();
     assert_ne!(fs::read_to_string(&path).unwrap(), original);
+  }
+
+  #[test]
+  fn a_dropped_list_element_alone_keeps_a_copy_before_any_rewrite() {
+    let dir = temp_dir();
+    let path = dir.join(FILE_NAME);
+    let original = r#"{"favorites":[{"id":"a","title":"A"},42]}"#;
+    fs::write(&path, original).unwrap();
+    let data = UserData::load_or_import(&path, &LegacyStorage::default(), NOW);
+    let ids: Vec<_> = data
+      .favorites
+      .iter()
+      .filter_map(|t| t.id.as_deref())
+      .collect();
+    assert_eq!(ids, ["a"]);
+    let copies = corrupt_copies(&path);
+    assert_eq!(copies.len(), 1);
+    assert_eq!(fs::read_to_string(&copies[0]).unwrap(), original);
+  }
+
+  #[test]
+  fn a_list_key_that_is_not_an_array_keeps_a_copy() {
+    let dir = temp_dir();
+    let path = dir.join(FILE_NAME);
+    let original = r#"{"favorites":{},"muted":true}"#;
+    fs::write(&path, original).unwrap();
+    let data = UserData::load_or_import(&path, &LegacyStorage::default(), NOW);
+    assert!(data.favorites.is_empty());
+    assert!(data.muted);
+    assert_eq!(corrupt_copies(&path).len(), 1);
+  }
+
+  #[test]
+  fn a_valid_list_or_a_null_list_keeps_no_copy() {
+    let dir = temp_dir();
+    let path = dir.join(FILE_NAME);
+    fs::write(
+      &path,
+      r#"{"favorites":[{"id":"a","title":"A"}],"history":null}"#,
+    )
+    .unwrap();
+    let _ = UserData::load_or_import(&path, &LegacyStorage::default(), NOW);
+    assert!(corrupt_copies(&path).is_empty());
+  }
+
+  #[test]
+  fn a_failed_copy_locks_the_file_for_the_session() {
+    let dir = temp_dir();
+    let path = dir.join(FILE_NAME);
+    let original = r#"{"favorites":[{"id":"a","title":"A"},42]}"#;
+    fs::write(&path, original).unwrap();
+    // Every `.corrupt-` name is taken: the copy cannot be made.
+    let base = format!("{FILE_NAME}.corrupt-{NOW}");
+    fs::write(dir.join(&base), "x").unwrap();
+    for n in 1..=1000 {
+      fs::write(dir.join(format!("{base}-{n}")), "x").unwrap();
+    }
+    let data = UserData::load_or_import(&path, &LegacyStorage::default(), NOW);
+    assert_eq!(data.favorites.len(), 1);
+    data.save(&path).unwrap();
+    data.save_final(&path).unwrap();
+    assert_eq!(fs::read_to_string(&path).unwrap(), original);
   }
 
   #[test]

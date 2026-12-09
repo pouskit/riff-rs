@@ -47,19 +47,22 @@ fn ensure_server_dirs() {
   let _ = fs::create_dir_all(paths::library_dir());
 }
 
-/// Loads a JSON map through its [`Store`]. `None`: no file, or unreadable (left untouched, never overwritten).
-/// An invalid file is set aside and gives an empty map.
-fn load_map(path: &Path) -> Option<Map<String, Value>> {
+/// Index at the first load. No file, unreadable file (left untouched, never overwritten) or invalid file
+/// (set aside): empty.
+fn initial_map(path: &Path) -> Map<String, Value> {
   match Store::for_path(path).load_object(now_millis()) {
-    Loaded::Ok(map) => Some(map),
-    Loaded::SetAside(_) => Some(Map::new()),
-    Loaded::Missing | Loaded::Locked => None,
+    Loaded::Ok(map) => map,
+    Loaded::Missing | Loaded::SetAside(_) | Loaded::Locked => Map::new(),
   }
 }
 
-/// Refreshes an in-memory index from its file. No file or unreadable file: the memory copy stays.
+/// Refreshes an in-memory index from its file. No file, unreadable file or invalid file (set aside): the
+/// memory copy stays, and the next save writes it back.
 fn sync_index(index: &Mutex<Map<String, Value>>, path: &Path) -> Map<String, Value> {
-  let disk = load_map(path);
+  let disk = match Store::for_path(path).load_object(now_millis()) {
+    Loaded::Ok(map) => Some(map),
+    Loaded::Missing | Loaded::SetAside(_) | Loaded::Locked => None,
+  };
   match index.lock() {
     Ok(mut guard) => {
       if let Some(map) = disk {
@@ -181,8 +184,8 @@ impl Core {
         lyrics_cache: Mutex::new(HashMap::new()),
       },
       library: LibraryState {
-        library_index: Mutex::new(load_map(&paths::library_path()).unwrap_or_default()),
-        track_metadata_index: Mutex::new(load_map(&paths::metadata_path()).unwrap_or_default()),
+        library_index: Mutex::new(initial_map(&paths::library_path())),
+        track_metadata_index: Mutex::new(initial_map(&paths::metadata_path())),
       },
       playback: PlaybackState {
         stream_inflight: Mutex::new(HashMap::new()),
@@ -365,5 +368,34 @@ impl Core {
       &paths::metadata_path(),
       map,
     );
+  }
+}
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+  use crate::test_temp::TempDir;
+
+  #[test]
+  fn an_invalid_file_mid_session_keeps_the_memory_index_and_the_next_save_restores_it() {
+    let tmp = TempDir::new("sync é ü");
+    let path = tmp.join("library é.json");
+    let mut valid = Map::new();
+    valid.insert("a".to_string(), json!(1));
+    let index = Mutex::new(valid.clone());
+    fs::write(&path, b"{ not json").unwrap();
+    assert_eq!(sync_index(&index, &path), valid);
+    assert_eq!(*index.lock().unwrap(), valid);
+    save_index(&index, &path, &valid);
+    let saved: Map<String, Value> = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+    assert_eq!(saved, valid);
+  }
+
+  #[test]
+  fn the_first_load_of_an_invalid_file_gives_an_empty_index() {
+    let tmp = TempDir::new("initial é ü");
+    let path = tmp.join("library.json");
+    fs::write(&path, b"[1]").unwrap();
+    assert!(initial_map(&path).is_empty());
   }
 }

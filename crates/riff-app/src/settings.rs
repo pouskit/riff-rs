@@ -467,9 +467,7 @@ impl NativeSettings {
         let (mut settings, dropped): (Self, Vec<String>) = lenient(merged);
         if !dropped.is_empty() {
           tracing::warn!(keys = ?dropped, "native-settings.json: invalid keys dropped");
-          if let Err(err) = riff_core::persist::keep_copy(settings_path, ms) {
-            tracing::warn!(error = %err, "keeping a copy of native-settings.json");
-          }
+          crate::user_data::keep_copy_or_lock(settings_path, ms);
         }
         if let Some(version) = file_version.filter(|v| *v > CURRENT_VERSION) {
           crate::user_data::keep_version_backup(settings_path, version);
@@ -606,9 +604,16 @@ impl NativeSettings {
   /// # Errors
   /// File system error.
   pub fn save(&self, path: &Path) -> std::io::Result<()> {
-    let store = Store::for_path(path);
-    let generation = store.generation();
-    store
+    self.save_with_generation(path, Store::for_path(path).generation())
+  }
+
+  /// Like [`Self::save`] with the generation taken when the snapshot was made: a snapshot older than the
+  /// one already on disk is skipped.
+  ///
+  /// # Errors
+  /// File system error.
+  pub fn save_with_generation(&self, path: &Path, generation: u64) -> std::io::Result<()> {
+    Store::for_path(path)
       .write(generation, serde_json::to_string_pretty(self)?.as_bytes())
       .map(|_| ())
   }
@@ -1164,6 +1169,21 @@ mod tests {
       original
     );
     assert_eq!(fs::read_to_string(&path).unwrap(), original);
+  }
+
+  #[test]
+  fn an_older_settings_snapshot_never_replaces_a_newer_one() {
+    let dir = temp_dir();
+    let path = dir.join(FILE_NAME);
+    let store = Store::for_path(&path);
+    let (first, second) = (store.generation(), store.generation());
+    let with_lang = |lang: &str| NativeSettings {
+      ui_lang: lang.into(),
+      ..NativeSettings::default()
+    };
+    with_lang("uk").save_with_generation(&path, second).unwrap();
+    with_lang("ru").save_with_generation(&path, first).unwrap();
+    assert!(fs::read_to_string(&path).unwrap().contains("\"uk\""));
   }
 
   #[test]

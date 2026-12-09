@@ -288,7 +288,7 @@ pub enum Effect {
   AbortSearch,
   ScheduleSave(u64),
   /// Snapshot and the write generation taken when it was made.
-  WriteUserData(Box<UserData>, u64),
+  WriteUserData(Box<UserData>, PathBuf, u64),
   /// Queue and track to resume at the next launch.
   SaveResume(Box<crate::resume::ResumeState>),
   /// Position to resume at the next launch.
@@ -3685,6 +3685,9 @@ fn run(effect: Effect, backend: &Arc<Backend>) -> Task<Message> {
     Effect::SaveSettings(settings) => {
       static SETTINGS_GEN: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
       let generation = SETTINGS_GEN.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1;
+      // Path resolved once, store generation taken now (UI thread): the order of the snapshots is the order of the writes.
+      let path = settings::settings_path();
+      let store_generation = riff_core::persist::Store::for_path(&path).generation();
       Task::future(async move {
         tokio::time::sleep(Duration::from_millis(120)).await;
         if SETTINGS_GEN.load(std::sync::atomic::Ordering::Relaxed) != generation {
@@ -3692,7 +3695,7 @@ fn run(effect: Effect, backend: &Arc<Backend>) -> Task<Message> {
         }
         let _ = tokio::task::spawn_blocking(move || {
           if SETTINGS_GEN.load(std::sync::atomic::Ordering::Relaxed) == generation
-            && let Err(err) = settings.save(&settings::settings_path())
+            && let Err(err) = settings.save_with_generation(&path, store_generation)
           {
             tracing::warn!(error = %err, "writing native-settings.json");
           }
@@ -4134,9 +4137,9 @@ fn run(effect: Effect, backend: &Arc<Backend>) -> Task<Message> {
       tokio::time::sleep(SAVE_DELAY).await;
       Message::Ui(UiMessage::SaveDue(generation))
     }),
-    Effect::WriteUserData(data, generation) => {
+    Effect::WriteUserData(data, path, generation) => {
       Task::future(tokio::task::spawn_blocking(move || {
-        if let Err(err) = data.save_with_generation(&user_data::user_data_path(), generation) {
+        if let Err(err) = data.save_with_generation(&path, generation) {
           tracing::warn!(error = %err, "writing user-data.json");
         }
       }))

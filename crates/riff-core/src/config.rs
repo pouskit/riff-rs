@@ -1,12 +1,10 @@
 //! Configuration files, startup and tutorial.
 
 use crate::paths::{config_path, home_dir, resolve_data_dir, startup_path};
-use crate::persist::{Loaded, Store, write_atomic};
-use crate::util::now_millis;
+use crate::persist::update_object;
 use serde_json::{Map, Value, json};
 use std::fs;
 use std::path::PathBuf;
-use std::sync::Mutex;
 
 pub fn read_config() -> Value {
   let path = config_path();
@@ -19,26 +17,9 @@ pub fn read_config() -> Value {
   json!({})
 }
 
-static CONFIG_LOCK: Mutex<()> = Mutex::new(());
-
-/// Read-modify-write of `config.json` under a process-wide lock. An invalid file is set aside before the
-/// write; an unreadable one (lock, offline sync) is never overwritten and the update is refused.
+/// Read-modify-write of `config.json`, see [`update_object`].
 pub fn update_config(f: impl FnOnce(&mut Map<String, Value>)) -> std::io::Result<()> {
-  let _guard = CONFIG_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-  let store = Store::for_path(&config_path());
-  let mut map = match store.load_object(now_millis()) {
-    Loaded::Missing | Loaded::SetAside(_) => Map::new(),
-    Loaded::Ok(map) => map,
-    Loaded::Locked => {
-      return Err(std::io::Error::other(
-        "config.json is unreadable and was left untouched",
-      ));
-    }
-  };
-  f(&mut map);
-  let text = serde_json::to_string_pretty(&map).map_err(std::io::Error::other)?;
-  let generation = store.generation();
-  store.write(generation, text.as_bytes()).map(|_| ())
+  update_object(&config_path(), f)
 }
 
 /// Replaces the whole content of `config.json`. Prefer [`update_config`], which keeps the other keys.
@@ -130,20 +111,12 @@ pub fn read_startup_config() -> Value {
 }
 
 pub fn write_startup_config(patch: &Map<String, Value>) -> bool {
-  let data_dir = resolve_data_dir();
-  if fs::create_dir_all(&data_dir).is_err() {
-    return false;
-  }
-  let mut current = read_startup_config();
-  if !current.is_object() {
-    current = json!({});
-  }
-  if let Some(obj) = current.as_object_mut() {
+  update_object(&startup_path(), |map| {
     for (k, v) in patch {
-      obj.insert(k.clone(), v.clone());
+      map.insert(k.clone(), v.clone());
     }
-  }
-  serde_json::to_string(&current).is_ok_and(|s| write_atomic(&startup_path(), s.as_bytes()).is_ok())
+  })
+  .is_ok()
 }
 
 pub fn tutorial_markers() -> Vec<PathBuf> {

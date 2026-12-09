@@ -1,4 +1,5 @@
 use crate::paths;
+use crate::persist::{parse_json, update_with};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::fs;
@@ -59,20 +60,11 @@ fn read_list() -> Vec<Value> {
   out
 }
 
-fn write_list(list: &[ThemeIndexEntry]) {
+/// Read-modify-write of the index. Its root is an array, written as before: `[{id, name, enabled}]`.
+fn update_index(f: impl FnOnce(&mut Vec<ThemeIndexEntry>)) {
   let _ = ensure_dir();
-  let clean: Vec<Value> = list
-    .iter()
-    .map(|t| {
-      json!({
-        "id": t.id,
-        "name": t.name,
-        "enabled": t.enabled,
-      })
-    })
-    .collect();
-  if let Ok(text) = serde_json::to_string_pretty(&clean) {
-    let _ = crate::persist::write_atomic(&index_file(), text.as_bytes());
+  if let Err(err) = update_with(&index_file(), parse_json::<Vec<ThemeIndexEntry>>, f) {
+    tracing::warn!(error = %err, "writing themes index");
   }
 }
 
@@ -120,15 +112,7 @@ pub fn import_themes_from(paths: Vec<PathBuf>) -> Vec<Value> {
     return read_list();
   }
 
-  let mut list: Vec<ThemeIndexEntry> = read_index_entries()
-    .into_iter()
-    .filter(|item| {
-      sanitize_theme_id(&item.id)
-        .map(|id| dir.join(format!("{id}.css")).is_file())
-        .unwrap_or(false)
-    })
-    .collect();
-
+  let mut added = Vec::new();
   for src in paths {
     let Ok(raw) = fs::read_to_string(&src) else {
       continue;
@@ -137,7 +121,7 @@ pub fn import_themes_from(paths: Vec<PathBuf>) -> Vec<Value> {
     let name = parse_theme_name(&raw, stem);
     let id = generate_theme_id();
     if fs::write(dir.join(format!("{id}.css")), &raw).is_ok() {
-      list.push(ThemeIndexEntry {
+      added.push(ThemeIndexEntry {
         id,
         name,
         enabled: true,
@@ -145,32 +129,37 @@ pub fn import_themes_from(paths: Vec<PathBuf>) -> Vec<Value> {
     }
   }
 
-  write_list(&list);
+  update_index(|list| {
+    list.retain(|item| {
+      sanitize_theme_id(&item.id)
+        .map(|id| dir.join(format!("{id}.css")).is_file())
+        .unwrap_or(false)
+    });
+    list.extend(added);
+  });
   read_list()
 }
 
 pub fn set_theme_enabled(id: &str, on: bool) {
-  let mut list = read_index_entries();
-  if let Some(entry) = list.iter_mut().find(|t| t.id == id) {
-    entry.enabled = on;
-    write_list(&list);
-  }
+  update_index(|list| {
+    if let Some(entry) = list.iter_mut().find(|t| t.id == id) {
+      entry.enabled = on;
+    }
+  });
 }
 
 pub fn disable_all_themes() {
-  let mut list = read_index_entries();
-  for entry in &mut list {
-    entry.enabled = false;
-  }
-  write_list(&list);
+  update_index(|list| {
+    for entry in list {
+      entry.enabled = false;
+    }
+  });
 }
 
 pub fn remove_theme(id: &str) {
   let Some(safe_id) = sanitize_theme_id(id) else {
     return;
   };
-  let mut list = read_index_entries();
-  list.retain(|t| t.id != safe_id);
+  update_index(|list| list.retain(|t| t.id != safe_id));
   let _ = fs::remove_file(paths::themes_dir().join(format!("{safe_id}.css")));
-  write_list(&list);
 }
