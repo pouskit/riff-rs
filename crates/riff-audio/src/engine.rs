@@ -916,13 +916,15 @@ fn control_wait(now: Instant, active: bool, deadlines: [Option<Instant>; 4]) -> 
 }
 
 /// Waits up to `d` for a command, which is returned to the caller. A closed channel (voice whose
-/// `ActiveVoice` was replaced, crossfade tail) cannot wake up: waits the full `d` anyway.
+/// `ActiveVoice` was replaced, crossfade tail) cannot receive `Wake`: it sleeps out the rest of
+/// `d`, capped at `RING_FULL_WAIT` so a paused-then-resumed tail never parks past its ring margin.
 fn wait_command(rx: &Receiver<DecodeCommand>, d: Duration) -> Option<DecodeCommand> {
+  let deadline = Instant::now() + d.min(RING_FULL_WAIT);
   match rx.recv_timeout(d) {
     Ok(command) => Some(command),
     Err(RecvTimeoutError::Timeout) => None,
     Err(RecvTimeoutError::Disconnected) => {
-      thread::sleep(d);
+      thread::sleep(deadline.saturating_duration_since(Instant::now()));
       None
     }
   }
@@ -1210,6 +1212,16 @@ mod tests {
   }
 
   #[test]
+  fn wait_command_never_parks_a_closed_channel_past_the_ring_margin() {
+    let (tx, rx) = mpsc::channel::<DecodeCommand>();
+    drop(tx);
+    let start = Instant::now();
+    assert!(wait_command(&rx, PARK_WAIT).is_none());
+    assert!(start.elapsed() >= RING_FULL_WAIT);
+    assert!(start.elapsed() < PARK_WAIT);
+  }
+
+  #[test]
   fn wait_command_returns_a_command_at_once() {
     let (tx, rx) = mpsc::channel();
     tx.send(DecodeCommand::Wake).expect("send");
@@ -1411,6 +1423,28 @@ mod tests {
     wait_for(&events, "Position after resume", |e| {
       matches!(e, Event::Position(_))
     });
+  }
+
+  #[test]
+  fn resume_after_a_parked_pause_does_not_starve() {
+    let output = FakeOutput::new(1);
+    let (engine, events) = engine(&output);
+    engine.load(tone(10), Duration::ZERO, true);
+    wait_for(&events, "Position", |e| matches!(e, Event::Position(_)));
+    engine.pause();
+    // Long enough for the decoder to see a frozen ring and park (`PARK_WAIT`).
+    thread::sleep(PARK_WAIT + Duration::from_millis(500));
+    while events.try_recv().is_ok() {}
+    engine.play();
+    let until = Instant::now() + PARK_WAIT;
+    while let Some(left) = until.checked_duration_since(Instant::now()) {
+      if let Ok(event) = events.recv_timeout(left) {
+        assert!(
+          !matches!(event, Event::Buffering(true)),
+          "parked decoder must be woken on resume"
+        );
+      }
+    }
   }
 
   #[test]

@@ -67,7 +67,7 @@ struct BuiltWallpaper {
 }
 
 #[derive(Debug)]
-struct BuildDone {
+pub(super) struct BuildDone {
   generation: u64,
   build_id: u64,
   is_prefetch: bool,
@@ -356,9 +356,6 @@ fn worker_wait(
   fade_fire_in: Option<f64>,
   prefetch_in: Option<f64>,
 ) -> Option<Duration> {
-  if windows_alive {
-    return Some(TICK_INTERVAL);
-  }
   let secs = |s: f64| {
     if s > 0.0 {
       Duration::try_from_secs_f64(s).map_or(MAX_WAIT, |d| d.min(MAX_WAIT))
@@ -367,10 +364,14 @@ fn worker_wait(
     }
   };
   let coalescer = coalescer_in.map(|d| if d.is_zero() { TICK_INTERVAL } else { d });
-  [coalescer, fade_fire_in.map(secs), prefetch_in.map(secs)]
+  let earliest = [coalescer, fade_fire_in.map(secs), prefetch_in.map(secs)]
     .into_iter()
     .flatten()
-    .min()
+    .min();
+  if windows_alive {
+    return Some(earliest.map_or(TICK_INTERVAL, |d| d.min(TICK_INTERVAL)));
+  }
+  earliest
 }
 
 /// Joins `join` within `timeout`; on timeout the handle is dropped (thread detached) and `false` is returned.
@@ -479,7 +480,7 @@ impl WorkerHandle {
   pub fn stop(mut self) {
     self.request_stop();
     if let Some(join) = self.join.take() {
-      let _ = join.join();
+      join_bounded(join, STOP_JOIN_TIMEOUT);
     }
   }
 }
@@ -704,9 +705,7 @@ impl WallpaperService {
 
   /// Seconds until the prepared fade must be armed and fired (`<= 0` when due); `None` without a scheduled fade.
   fn fade_fire_in(&self) -> Option<f64> {
-    if self.prepared.is_none() {
-      return None;
-    }
+    self.prepared.as_ref()?;
     self
       .scheduler
       .due_in(self.clock())
@@ -752,10 +751,19 @@ impl WallpaperService {
     } else {
       self.prefetch_due_in()
     };
+    // `plan` refuses to schedule within `MIN_FIRE_INTERVAL` of the last fire: wake when it may.
+    let replan_in = self
+      .prepared
+      .as_ref()
+      .and_then(|_| self.scheduler.replan_in(self.clock()));
+    let fade_in = match (self.fade_fire_in(), replan_in) {
+      (Some(a), Some(b)) => Some(a.min(b)),
+      (a, b) => a.or(b),
+    };
     worker_wait(
       self.dual_overlay.is_some() || self.armed.is_some(),
       coalescer_in,
-      self.fade_fire_in(),
+      fade_in,
       prefetch_in,
     )
   }
@@ -1698,6 +1706,14 @@ mod tests {
     assert_eq!(
       worker_wait(true, None, Some(30.0), Some(20.0)),
       Some(TICK_INTERVAL)
+    );
+  }
+
+  #[test]
+  fn worker_wait_keeps_a_closer_coalescer_deadline_while_windows_are_alive() {
+    assert_eq!(
+      worker_wait(true, Some(Duration::from_millis(40)), None, None),
+      Some(Duration::from_millis(40))
     );
   }
 
