@@ -128,8 +128,9 @@ impl WallpaperController {
   pub fn disable(&mut self) {
     #[cfg(windows)]
     {
-      self.last_sent = None;
-      if let Some(worker) = &self.worker {
+      // Nothing was sent since the last disable: the worker is already idle, do not wake it.
+      let was_active = self.last_sent.take().is_some();
+      if was_active && let Some(worker) = &self.worker {
         worker.disable();
       }
     }
@@ -160,5 +161,47 @@ impl WallpaperController {
 impl Drop for WallpaperController {
   fn drop(&mut self) {
     self.stop();
+  }
+}
+
+#[cfg(all(test, windows))]
+mod tests {
+  use super::*;
+
+  fn controller_with_worker() -> (
+    WallpaperController,
+    std::sync::mpsc::Receiver<service::WorkerMsg>,
+  ) {
+    let (worker, rx) = service::WorkerHandle::for_test();
+    let mut controller = WallpaperController::new();
+    controller.worker = Some(worker);
+    (controller, rx)
+  }
+
+  fn last_sent() -> LastSent {
+    LastSent {
+      config: WallpaperSyncConfig::default(),
+      current_key: None,
+      current_has_cover: false,
+      next_key: None,
+      sent_at: Instant::now(),
+    }
+  }
+
+  #[test]
+  fn disable_without_sent_state_does_not_wake_the_worker() {
+    let (mut controller, rx) = controller_with_worker();
+    controller.disable();
+    assert!(rx.try_recv().is_err());
+  }
+
+  #[test]
+  fn disable_after_sent_state_notifies_the_worker_once() {
+    let (mut controller, rx) = controller_with_worker();
+    controller.last_sent = Some(last_sent());
+    controller.disable();
+    assert!(matches!(rx.try_recv(), Ok(service::WorkerMsg::Disable)));
+    controller.disable();
+    assert!(rx.try_recv().is_err());
   }
 }
