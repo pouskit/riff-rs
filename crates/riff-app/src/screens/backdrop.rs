@@ -148,12 +148,18 @@ pub fn mesh_program(
     .map_or(0.0, |(period, start)| {
       mesh::phase(app.now.saturating_duration_since(start), period)
     });
-  // The widget redraws itself unless the layer is frozen, the clock is pinned (bench) or nothing is visible.
+  // The widget redraws itself unless the layer is frozen, the clock is pinned (bench) or nothing is visible. While the
+  // 60 Hz timer runs, each frame rebuilds the view with `phase`: a second deadline grid would double the redraws.
   let motion = visual
     .mesh
     .period_secs()
     .zip(started)
-    .filter(|_| !crate::motion::mesh_frozen() && !app.visuals.pinned_clock && !app.is_minimized())
+    .filter(|_| {
+      !crate::motion::mesh_frozen()
+        && !app.visuals.pinned_clock
+        && !app.is_minimized()
+        && !app.main_ticker()
+    })
     .map(|(period_secs, started)| mesh::MeshMotion {
       started,
       period_secs,

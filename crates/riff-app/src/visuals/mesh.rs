@@ -416,6 +416,40 @@ mod tests {
   }
 
   #[test]
+  fn only_a_moving_mesh_asks_for_a_later_redraw() {
+    let now = Instant::now();
+    let redraw = Event::Window(window::Event::RedrawRequested(now));
+    let still = program_with(0.9, None);
+    let mut clock = MeshClock::default();
+    let action: Option<Action<()>> = shader::Program::update(
+      &still,
+      &mut clock,
+      &redraw,
+      Rectangle::default(),
+      mouse::Cursor::Unavailable,
+    );
+    assert!(action.is_none() && clock.at.is_none());
+    let moving = program_with(
+      0.9,
+      Some(MeshMotion {
+        started: now,
+        period_secs: 6.0,
+      }),
+    );
+    let action: Option<Action<()>> = shader::Program::update(
+      &moving,
+      &mut clock,
+      &redraw,
+      Rectangle::default(),
+      mouse::Cursor::Unavailable,
+    );
+    let (message, request, _) = action.expect("redraw requested").into_inner();
+    assert!(message.is_none());
+    assert!(matches!(request, window::RedrawRequest::At(at) if at > now));
+    assert_eq!(clock.at, Some(now));
+  }
+
+  #[test]
   fn a_redraw_before_the_start_saturates_to_zero() {
     let started = Instant::now() + Duration::from_secs(5);
     let program = program_with(

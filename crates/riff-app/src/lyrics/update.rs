@@ -1445,6 +1445,13 @@ mod tests {
     app.window.main_hidden = false;
     app.visuals.pinned_clock = true;
     assert!(program(&app).motion.is_none(), "bench clock pinned");
+    app.visuals.pinned_clock = false;
+    app.splash = Some(crate::splash::Splash::default());
+    assert!(app.main_ticker());
+    assert!(
+      program(&app).motion.is_none(),
+      "the timer already rebuilds the view each frame"
+    );
   }
 
   #[test]
