@@ -32,8 +32,13 @@ const BUFFER_SECONDS: f64 = 0.25;
 const COMMAND_CAPACITY: usize = 256;
 const TRASH_CAPACITY: usize = 16;
 const DEFAULT_VOLUME: f32 = 0.85;
-const RING_WAIT: Duration = Duration::from_millis(5);
-const IDLE_WAIT: Duration = Duration::from_millis(20);
+/// Decoding thread wait when the ring is full: the ring holds `BUFFER_SECONDS`, the rest is margin.
+const RING_FULL_WAIT: Duration = Duration::from_millis(100);
+/// Decoding thread wait when the ring is full and the callback consumed nothing (voice stopped).
+/// `DecodeCommand::Wake` ends it early on resume.
+const PARK_WAIT: Duration = Duration::from_secs(1);
+/// Decoding thread wait at the end of the stream (producer abandonment check).
+const EOF_WAIT: Duration = Duration::from_millis(500);
 const SEEK_ACK_TIMEOUT: Duration = Duration::from_millis(500);
 const SEEK_ACK_POLL: Duration = Duration::from_millis(1);
 
@@ -87,8 +92,13 @@ enum Control {
 }
 
 enum DecodeCommand {
-  Seek { to: Duration, generation: u32 },
+  Seek {
+    to: Duration,
+    generation: u32,
+  },
   Tempo(TempoParams),
+  /// The voice resumed: stop waiting on a full ring.
+  Wake,
 }
 
 struct ActiveVoice {
@@ -319,13 +329,36 @@ struct Controller {
 impl Controller {
   fn run(mut self, commands: &Receiver<Control>) {
     loop {
-      match commands.recv_timeout(TICK) {
+      let now = Instant::now();
+      let received = match self.control_wait(now) {
+        Some(at) => commands.recv_timeout(at.saturating_duration_since(now)),
+        None => commands.recv().map_err(|_| RecvTimeoutError::Disconnected),
+      };
+      match received {
         Ok(Control::Shutdown) | Err(RecvTimeoutError::Disconnected) => return,
         Ok(command) => self.handle(command),
         Err(RecvTimeoutError::Timeout) => {}
       }
       self.tick();
     }
+  }
+
+  /// Next wake-up of the control loop, `None` to sleep until a command arrives.
+  fn control_wait(&self, now: Instant) -> Option<Instant> {
+    let poll = self
+      .output
+      .as_ref()
+      .filter(|output| !output.suspended)
+      .map(|_| self.next_device_poll);
+    control_wait(
+      now,
+      self.playing
+        || self
+          .voice
+          .as_ref()
+          .is_some_and(|voice| voice.seek_pending.is_some()),
+      [self.retry_at, self.pause_at, self.suspend_at, poll],
+    )
   }
 
   fn emit(&self, event: Event) {
@@ -574,6 +607,10 @@ impl Controller {
     self.suspend_at = None;
     self.resume_stream();
     self.send_mixer(MixerCommand::Resume);
+    if let Some(voice) = &self.voice {
+      // The decoding thread may be parked on a full ring. A closed channel only means it ended.
+      let _ = voice.commands.send(DecodeCommand::Wake);
+    }
     self.playing = true;
   }
 
@@ -664,13 +701,13 @@ impl Controller {
     if self.retry_at.is_some_and(|at| now >= at) {
       self.retry_output();
     }
-    if now >= self.next_device_poll {
+    // A suspended output is not probed: the first tick after the resume probes at once.
+    if now >= self.next_device_poll
+      && let Some(output) = &self.output
+      && !output.suspended
+    {
       self.next_device_poll = now + DEVICE_POLL;
-      if self
-        .output
-        .as_ref()
-        .is_some_and(|output| output.stream.device_changed())
-      {
+      if output.stream.device_changed() {
         self.reopen_output();
       }
     }
@@ -777,9 +814,15 @@ impl DecodeTask {
     let mut speed = self.tempo.speed_factor();
     let (mut block, mut pending) = (Vec::new(), Vec::new());
     let (mut offset, mut written, mut eof) = (0usize, 0u64, false);
+    // Command received while waiting, handled first on the next turn.
+    let mut carried = None;
+    // Frames consumed when the previous full-ring wait began.
+    let mut full_at = None;
     while !producer.is_abandoned() {
-      for command in commands.try_iter() {
+      for command in carried.take().into_iter().chain(commands.try_iter()) {
+        full_at = None;
         match command {
+          DecodeCommand::Wake => {}
           DecodeCommand::Tempo(params) => {
             speed = params.speed_factor();
             if let Err(err) = stage.set_params(params) {
@@ -804,11 +847,20 @@ impl DecodeTask {
         offset += pushed;
         written += (pushed / 2) as u64;
         if pushed == 0 {
-          thread::sleep(RING_WAIT);
+          let consumed = self.shared.consumed_frames();
+          let wait = if full_at == Some(consumed) {
+            PARK_WAIT
+          } else {
+            RING_FULL_WAIT
+          };
+          full_at = Some(consumed);
+          carried = wait_command(commands, wait);
+        } else {
+          full_at = None;
         }
       } else if eof {
         self.shared.mark_finished();
-        thread::sleep(IDLE_WAIT);
+        carried = wait_command(commands, EOF_WAIT);
       } else {
         pending.clear();
         offset = 0;
@@ -848,6 +900,30 @@ impl DecodeTask {
       && Instant::now() < deadline
     {
       thread::sleep(SEEK_ACK_POLL);
+    }
+  }
+}
+
+/// Earliest deadline of the control loop. A deadline already passed gives `now + TICK`, never an
+/// immediate wake-up: the tick that just ran did not consume it.
+fn control_wait(now: Instant, active: bool, deadlines: [Option<Instant>; 4]) -> Option<Instant> {
+  let next = if active {
+    Some(now + TICK)
+  } else {
+    deadlines.into_iter().flatten().min()
+  };
+  next.map(|at| if at <= now { now + TICK } else { at })
+}
+
+/// Waits up to `d` for a command, which is returned to the caller. A closed channel (voice whose
+/// `ActiveVoice` was replaced, crossfade tail) cannot wake up: waits the full `d` anyway.
+fn wait_command(rx: &Receiver<DecodeCommand>, d: Duration) -> Option<DecodeCommand> {
+  match rx.recv_timeout(d) {
+    Ok(command) => Some(command),
+    Err(RecvTimeoutError::Timeout) => None,
+    Err(RecvTimeoutError::Disconnected) => {
+      thread::sleep(d);
+      None
     }
   }
 }
@@ -892,6 +968,7 @@ mod tests {
     peak_bits: AtomicU64,
     captured: Mutex<Vec<f32>>,
     default_changed: AtomicBool,
+    device_polls: AtomicU64,
     notifier: Mutex<Option<OutputNotifier>>,
   }
 
@@ -906,6 +983,7 @@ mod tests {
           peak_bits: AtomicU64::new(0),
           captured: Mutex::new(Vec::new()),
           default_changed: AtomicBool::new(false),
+          device_polls: AtomicU64::new(0),
           notifier: Mutex::new(None),
         }),
       }
@@ -950,6 +1028,7 @@ mod tests {
     }
 
     fn device_changed(&self) -> bool {
+      self.state.device_polls.fetch_add(1, Ordering::Relaxed);
       self.state.default_changed.swap(false, Ordering::AcqRel)
     }
 
@@ -1027,6 +1106,119 @@ mod tests {
 
   fn engine(output: &FakeOutput) -> (Engine, Receiver<Event>) {
     Engine::with_backend(EngineConfig::default(), Box::new(output.clone())).expect("engine")
+  }
+
+  fn controller(output: &FakeOutput) -> Controller {
+    let (control, _control_rx) = mpsc::channel();
+    let (events, _event_rx) = mpsc::channel();
+    let analyser_ring = Arc::new(SampleRing::new(RING_CAPACITY));
+    let level_ring = Arc::new(SampleRing::new(RING_CAPACITY));
+    Controller {
+      backend: Box::new(output.clone()),
+      device: None,
+      control,
+      events,
+      controls: Arc::new(MixerControls::new(DEFAULT_VOLUME, false)),
+      analyser_ring,
+      level_ring,
+      settings: AudioSettings::default(),
+      hq: (false, HqSettings::default()),
+      output: None,
+      source: None,
+      voice: None,
+      playing: false,
+      position: Duration::ZERO,
+      last_emit: None,
+      ended: false,
+      buffering: false,
+      pause_at: None,
+      suspend_at: None,
+      retry_at: None,
+      next_device_poll: Instant::now() + DEVICE_POLL,
+      resume_playing: false,
+    }
+  }
+
+  #[test]
+  fn control_wait_sleeps_without_deadline() {
+    let now = Instant::now();
+    assert_eq!(control_wait(now, false, [None; 4]), None);
+  }
+
+  #[test]
+  fn control_wait_ticks_while_playing() {
+    let now = Instant::now();
+    let far = Some(now + Duration::from_secs(5));
+    assert_eq!(control_wait(now, true, [far; 4]), Some(now + TICK));
+  }
+
+  #[test]
+  fn control_wait_takes_the_earliest_deadline() {
+    let now = Instant::now();
+    let poll = Some(now + Duration::from_millis(500));
+    let suspend = Some(now + Duration::from_secs(5));
+    assert_eq!(control_wait(now, false, [None, None, suspend, poll]), poll);
+    assert_eq!(
+      control_wait(now, false, [None, None, suspend, None]),
+      suspend
+    );
+  }
+
+  #[test]
+  fn control_wait_never_returns_a_passed_deadline() {
+    let now = Instant::now();
+    let past = Some(now - Duration::from_millis(10));
+    assert_eq!(
+      control_wait(now, false, [past, None, None, None]),
+      Some(now + TICK)
+    );
+    assert_eq!(
+      control_wait(now, false, [None, None, None, Some(now)]),
+      Some(now + TICK)
+    );
+  }
+
+  #[test]
+  fn suspended_output_is_not_probed_until_play() {
+    let output = FakeOutput::new(10);
+    let mut controller = controller(&output);
+    controller.handle(Control::Load {
+      source: tone(1),
+      start: Duration::ZERO,
+      autoplay: false,
+    });
+    controller.output.as_mut().expect("output").suspended = true;
+    controller.next_device_poll = Instant::now() - Duration::from_millis(1);
+    controller.tick();
+    assert_eq!(output.state.device_polls.load(Ordering::Relaxed), 0);
+    // The suspend deadline has fired in a real run: only the suspended state is under test.
+    controller.suspend_at = None;
+    assert_eq!(controller.control_wait(Instant::now()), None);
+    controller.handle(Control::Play);
+    controller.tick();
+    assert_eq!(output.state.device_polls.load(Ordering::Relaxed), 1);
+  }
+
+  #[test]
+  fn wait_command_waits_on_a_closed_channel() {
+    let (tx, rx) = mpsc::channel::<DecodeCommand>();
+    drop(tx);
+    let wait = Duration::from_millis(20);
+    let start = Instant::now();
+    assert!(wait_command(&rx, wait).is_none());
+    assert!(start.elapsed() >= wait);
+  }
+
+  #[test]
+  fn wait_command_returns_a_command_at_once() {
+    let (tx, rx) = mpsc::channel();
+    tx.send(DecodeCommand::Wake).expect("send");
+    let start = Instant::now();
+    assert!(matches!(
+      wait_command(&rx, Duration::from_secs(5)),
+      Some(DecodeCommand::Wake)
+    ));
+    assert!(start.elapsed() < Duration::from_secs(1));
   }
 
   /// Guard against a hung test (dead simulated output thread): never reached when the machine
