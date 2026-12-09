@@ -213,7 +213,7 @@ impl App {
       .filter_map(|effect| match effect {
         Effect::SaveSettings(_)
         | Effect::ScheduleSave(_)
-        | Effect::WriteUserData(_)
+        | Effect::WriteUserData(..)
         | Effect::SaveResume(_)
         | Effect::SaveResumePosition(_) => None,
         Effect::SaveWindowAndExit(state, _) => Some(Effect::SaveWindowAndExit(state, None)),
@@ -482,7 +482,7 @@ mod tests {
     );
     assert!(startup.pending.is_none());
     assert_eq!(startup.settings.ui_lang, "uk");
-    assert!(dirs.settings.with_extension("json.corrupt").exists());
+    assert_eq!(crate::test_temp::corrupt_copies(&dirs.settings).len(), 1);
   }
 
   // Choice.
@@ -772,7 +772,7 @@ mod tests {
       .filter(|effect| {
         matches!(
           effect,
-          Effect::SaveSettings(_) | Effect::ScheduleSave(_) | Effect::WriteUserData(_)
+          Effect::SaveSettings(_) | Effect::ScheduleSave(_) | Effect::WriteUserData(..)
         )
       })
       .count()

@@ -770,7 +770,7 @@ fn saving_waits_for_the_last_change() {
   assert_eq!(ui(&mut app, UiMessage::SaveDue(*old)), Vec::new());
   assert!(matches!(
     ui(&mut app, UiMessage::SaveDue(*new)).as_slice(),
-    [Effect::WriteUserData(_)]
+    [Effect::WriteUserData(..)]
   ));
 }
 

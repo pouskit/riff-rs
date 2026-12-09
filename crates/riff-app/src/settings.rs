@@ -6,6 +6,7 @@ use crate::screens::Screen;
 use crate::user_data::UserData;
 use crate::visuals::settings::VisualSettings;
 use material_colors::color::Rgb;
+use riff_core::persist::{CURRENT_VERSION, Loaded, Store, lenient};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 use std::collections::BTreeSet;
@@ -137,6 +138,8 @@ impl DiscordTime {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct NativeSettings {
+  /// Format version of the file; always written as the current one.
+  pub version: u64,
   pub ui_lang: String,
   pub tr_lang: String,
   pub theme_mode: ThemeMode,
@@ -299,6 +302,7 @@ impl Default for NativeSettings {
       legacy: Map::new(),
       import_source: ImportSource::default(),
       extra: Map::new(),
+      version: CURRENT_VERSION,
     }
   }
 }
@@ -426,6 +430,7 @@ impl NativeSettings {
       legacy: Map::new(),
       import_source: ImportSource::Riff,
       extra: Map::new(),
+      version: CURRENT_VERSION,
     };
     // Data keys are read here so they do not pass as keys without an equivalent.
     let _ = UserData::imported_from(storage, 0);
@@ -433,53 +438,52 @@ impl NativeSettings {
     settings
   }
 
-  /// Reads the settings file (a leading UTF-8 BOM is ignored). Missing or corrupt: import from `storage`, then write the file.
+  /// Reads the settings file (a leading UTF-8 BOM is ignored). Missing or invalid: import from `storage`, then write the file.
+  /// Unreadable (lock, offline sync): imported in memory only, the file is never written this session.
   /// A field missing from the file, added by a recent version, also comes from `storage`.
+  /// An invalid key is dropped alone; a copy of the file is kept before it can be rewritten.
   #[must_use]
   pub fn load_or_import(settings_path: &Path, storage: &LegacyStorage) -> Self {
     let imported = Self::imported_from(storage);
-    let mut had_corrupt_file = false;
-    match fs::read_to_string(settings_path) {
-      Ok(raw) => match serde_json::from_str::<Map<String, Value>>(
-        raw.strip_prefix('\u{feff}').unwrap_or(&raw),
-      ) {
-        Ok(mut saved) => {
-          migrate_discord_status(&mut saved);
-          // `Start fresh`: no missing field is completed from `storage.json`.
-          let fresh_base;
-          let base = if saved.get("importSource") == Some(&Value::String("fresh".to_string())) {
-            fresh_base = Self::imported_from(&LegacyStorage::default());
-            &fresh_base
-          } else {
-            &imported
-          };
-          if let Ok(Value::Object(mut merged)) = serde_json::to_value(base) {
-            merged.extend(saved);
-            // A file without a `visual` section (previous version) takes Riff's, added by `imported`.
-            if let Ok(settings) = serde_json::from_value(Value::Object(merged)) {
-              return settings;
-            }
+    let ms = riff_core::util::now_millis();
+    match Store::for_path(settings_path).load_object(ms) {
+      Loaded::Ok(mut saved) => {
+        let file_version = saved.get("version").and_then(Value::as_u64);
+        migrate_discord_status(&mut saved);
+        // `Start fresh`: no missing field is completed from `storage.json`.
+        let fresh_base;
+        let base = if saved.get("importSource") == Some(&Value::String("fresh".to_string())) {
+          fresh_base = Self::imported_from(&LegacyStorage::default());
+          &fresh_base
+        } else {
+          &imported
+        };
+        let mut merged = match serde_json::to_value(base) {
+          Ok(Value::Object(merged)) => merged,
+          _ => Map::new(),
+        };
+        // A file without a `visual` section (previous version) takes Riff's, added by `imported`.
+        merged.extend(saved);
+        let (mut settings, dropped): (Self, Vec<String>) = lenient(merged);
+        if !dropped.is_empty() {
+          tracing::warn!(keys = ?dropped, "native-settings.json: invalid keys dropped");
+          if let Err(err) = riff_core::persist::keep_copy(settings_path, ms) {
+            tracing::warn!(error = %err, "keeping a copy of native-settings.json");
           }
-          had_corrupt_file = true;
         }
-        Err(err) => {
-          tracing::warn!(error = %err, "native-settings.json unreadable, set aside");
-          had_corrupt_file = true;
+        if let Some(version) = file_version.filter(|v| *v > CURRENT_VERSION) {
+          crate::user_data::keep_version_backup(settings_path, version);
         }
-      },
-      Err(err) if err.kind() == std::io::ErrorKind::NotFound => {}
-      Err(err) => tracing::warn!(error = %err, "reading native-settings.json"),
+        settings.version = CURRENT_VERSION;
+        return settings;
+      }
+      Loaded::Locked => return imported,
+      Loaded::Missing | Loaded::SetAside(_) => {}
     }
-    if had_corrupt_file
-      && let Err(err) = fs::rename(settings_path, settings_path.with_extension("json.corrupt"))
-    {
-      tracing::warn!(error = %err, "setting aside native-settings.json");
-    }
-    let settings = imported;
-    if let Err(err) = settings.save(settings_path) {
+    if let Err(err) = imported.save(settings_path) {
       tracing::warn!(error = %err, "writing native-settings.json");
     }
-    settings
+    imported
   }
 
   /// Riff keys, for the account export.
@@ -602,24 +606,11 @@ impl NativeSettings {
   /// # Errors
   /// File system error.
   pub fn save(&self, path: &Path) -> std::io::Result<()> {
-    use std::io::Write as _;
-    use std::sync::atomic::{AtomicU64, Ordering};
-    static SEQ: AtomicU64 = AtomicU64::new(0);
-    if let Some(parent) = path.parent() {
-      fs::create_dir_all(parent)?;
-    }
-    let seq = SEQ.fetch_add(1, Ordering::Relaxed);
-    let tmp = path.with_extension(format!("json.{seq}.tmp"));
-    let bytes = serde_json::to_string_pretty(self)?;
-    let mut file = fs::File::create(&tmp)?;
-    file.write_all(bytes.as_bytes())?;
-    file.sync_all()?;
-    drop(file);
-    let res = fs::rename(&tmp, path);
-    if res.is_err() {
-      let _ = fs::remove_file(&tmp);
-    }
-    res
+    let store = Store::for_path(path);
+    let generation = store.generation();
+    store
+      .write(generation, serde_json::to_string_pretty(self)?.as_bytes())
+      .map(|_| ())
   }
 }
 
@@ -794,11 +785,11 @@ impl LegacyStorage {
 #[cfg(test)]
 mod tests {
   use super::*;
-  use crate::test_temp::TempDir;
+  use crate::test_temp::{TempDir, corrupt_copies, leftover_tmp};
   use serde_json::json;
 
   fn temp_dir() -> TempDir {
-    TempDir::new("app-settings")
+    TempDir::new("app-settings é ü")
   }
 
   fn storage_with(content: &str) -> (TempDir, LegacyStorage) {
@@ -906,7 +897,7 @@ mod tests {
     let written = fs::read_to_string(&path).unwrap();
     assert!(!written.contains("do not import"));
     assert!(!written.contains("token-for-test"));
-    assert!(!dir.join("native-settings.json.tmp").exists());
+    assert_eq!(leftover_tmp(&dir), 0);
   }
 
   #[test]
@@ -1149,10 +1140,30 @@ mod tests {
     fs::write(&path, b"{ broken json").unwrap();
     let settings = NativeSettings::load_or_import(&path, &storage);
     assert_eq!(settings.ui_lang, "uk");
+    let aside = corrupt_copies(&path);
+    assert_eq!(aside.len(), 1);
+    assert_eq!(fs::read_to_string(&aside[0]).unwrap(), "{ broken json");
+  }
+
+  #[test]
+  fn an_invalid_key_is_dropped_alone_and_a_newer_version_is_backed_up() {
+    let dir = temp_dir();
+    let path = dir.join(FILE_NAME);
+    let original = r#"{"version":7,"uiLang":"uk","uiScale":"big","futureKey":1}"#;
+    fs::write(&path, original).unwrap();
+    let settings = NativeSettings::load_or_import(&path, &LegacyStorage::default());
+    assert_eq!(settings.ui_lang, "uk");
+    assert_eq!(settings.ui_scale, NativeSettings::default().ui_scale);
+    assert_eq!(settings.extra["futureKey"], json!(1));
+    assert_eq!(settings.version, 1);
+    let copies = corrupt_copies(&path);
+    assert_eq!(copies.len(), 1);
+    assert_eq!(fs::read_to_string(&copies[0]).unwrap(), original);
     assert_eq!(
-      fs::read_to_string(path.with_extension("json.corrupt")).unwrap(),
-      "{ broken json"
+      fs::read_to_string(dir.join("native-settings.json.v7.bak")).unwrap(),
+      original
     );
+    assert_eq!(fs::read_to_string(&path).unwrap(), original);
   }
 
   #[test]
@@ -1162,7 +1173,7 @@ mod tests {
     fs::write(&path, "\u{feff}{ \"uiLang\": \"ru\" }").unwrap();
     let settings = NativeSettings::load_or_import(&path, &storage);
     assert_eq!(settings.ui_lang, "ru");
-    assert!(!path.with_extension("json.corrupt").exists());
+    assert!(corrupt_copies(&path).is_empty());
     settings.save(&path).unwrap();
     assert!(!fs::read(&path).unwrap().starts_with(&[0xEF, 0xBB, 0xBF]));
   }
@@ -1395,7 +1406,7 @@ mod tests {
       (loaded.discord_status, loaded.discord_time),
       (DiscordStatus::Artist, DiscordTime::Progress)
     );
-    assert!(!dir.join("native-settings.json.corrupt").exists());
+    assert!(corrupt_copies(&dir.join("native-settings.json")).is_empty());
   }
 
   #[test]
@@ -1542,7 +1553,7 @@ mod tests {
     let settings = NativeSettings::load_or_import(&path, &LegacyStorage::default());
     assert_eq!(settings.ui_lang, "uk");
     assert_eq!(settings.ui_scale, 120);
-    assert!(!path.with_extension("json.corrupt").exists());
+    assert!(corrupt_copies(&path).is_empty());
   }
 
   #[test]

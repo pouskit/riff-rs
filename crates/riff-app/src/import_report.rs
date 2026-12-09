@@ -560,7 +560,7 @@ mod tests {
       None
     );
     assert_eq!(fs::read_to_string(&settings).unwrap(), "{ cassé");
-    assert!(!settings.with_extension("json.corrupt").exists());
+    assert!(crate::test_temp::corrupt_copies(&settings).is_empty());
   }
 
   #[test]

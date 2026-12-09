@@ -94,12 +94,7 @@ impl PersistedWindowState {
   /// # Errors
   /// File system error.
   pub fn write(&self, path: &Path) -> std::io::Result<()> {
-    if let Some(parent) = path.parent() {
-      fs::create_dir_all(parent)?;
-    }
-    let tmp = path.with_extension("json.tmp");
-    fs::write(&tmp, serde_json::to_string_pretty(self)?)?;
-    fs::rename(&tmp, path)
+    riff_core::persist::write_atomic(path, serde_json::to_string_pretty(self)?.as_bytes())
   }
 
   /// Opening settings. The scale is known only once the window is created: see [`WindowTracker::rescale_for_restore`].
@@ -522,7 +517,7 @@ mod tests {
     assert_eq!(raw["isMaximized"], serde_json::json!(true));
     assert_eq!(raw["bounds"]["width"], serde_json::json!(900));
     assert_eq!(PersistedWindowState::read(&path), Some(state));
-    assert!(!path.with_extension("json.tmp").exists());
+    assert_eq!(crate::test_temp::leftover_tmp(path.parent().unwrap()), 0);
   }
 
   #[test]

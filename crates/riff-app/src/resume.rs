@@ -15,9 +15,8 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 use std::fs;
 use std::hash::{Hash, Hasher};
-use std::io::{self, Write as _};
+use std::io;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 use std::time::Duration;
 
@@ -251,22 +250,7 @@ pub fn load(dir: &Path, platform: &str) -> Option<Restore> {
 
 /// Writes `value` without ever leaving a half-written file.
 fn write_json<T: Serialize>(path: &Path, value: &T) -> io::Result<()> {
-  static SEQ: AtomicU64 = AtomicU64::new(0);
-  if let Some(parent) = path.parent() {
-    fs::create_dir_all(parent)?;
-  }
-  let seq = SEQ.fetch_add(1, Ordering::Relaxed);
-  let tmp = path.with_extension(format!("json.{seq}.tmp"));
-  let bytes = serde_json::to_vec(value)?;
-  let mut file = fs::File::create(&tmp)?;
-  file.write_all(&bytes)?;
-  file.sync_all()?;
-  drop(file);
-  let res = fs::rename(&tmp, path);
-  if res.is_err() {
-    let _ = fs::remove_file(&tmp);
-  }
-  res
+  riff_core::persist::write_atomic(path, &serde_json::to_vec(value)?)
 }
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {

@@ -2455,7 +2455,10 @@ impl App {
       UiMessage::Reply(tag, result) => self.reply(tag, result),
       UiMessage::SaveDue(generation) => {
         if generation == self.data_generation {
-          vec![Effect::WriteUserData(Box::new(self.data.clone()))]
+          vec![Effect::WriteUserData(
+            Box::new(self.data.clone()),
+            crate::user_data::next_generation(),
+          )]
         } else {
           Vec::new()
         }
