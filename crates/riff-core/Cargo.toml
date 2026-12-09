@@ -30,7 +30,7 @@ keyring = "4.2.0"
 zeroize = "1"
 
 [target.'cfg(windows)'.dependencies]
-windows = { version = "0.62", features = [
+windows = { version = "0.101", features = [
   "Win32_Foundation",
   "Win32_Security_Cryptography",
 ] }

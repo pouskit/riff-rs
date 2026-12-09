@@ -67,7 +67,7 @@ souvlaki = "=0.9.3"
 wry = { version = "=0.58.2", default-features = false }
 webview2-com = "0.39.1"
 zeroize = "1"
-windows = { version = "0.62", features = [
+windows = { version = "0.101", features = [
   "Win32_Foundation",
   "Win32_Graphics_Gdi",
   "Win32_Media",
