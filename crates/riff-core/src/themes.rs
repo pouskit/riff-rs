@@ -72,7 +72,7 @@ fn write_list(list: &[ThemeIndexEntry]) {
     })
     .collect();
   if let Ok(text) = serde_json::to_string_pretty(&clean) {
-    let _ = fs::write(index_file(), text);
+    let _ = crate::persist::write_atomic(&index_file(), text.as_bytes());
   }
 }
 

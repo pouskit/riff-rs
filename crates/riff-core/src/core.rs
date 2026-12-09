@@ -4,13 +4,15 @@ use crate::config;
 use crate::events::CoreEvent;
 use crate::net::Http;
 use crate::paths;
+use crate::persist::{Loaded, Store};
 use crate::privacy::clean_url;
 use crate::secrets::{KeyringStore, SecretStore};
 use crate::services::{spotify, stream, tools, translate};
-use crate::util::{now_millis, read_json_map, write_json_map};
+use crate::util::now_millis;
 use serde_json::{Map, Value, json};
 use std::collections::{HashMap, HashSet};
 use std::fs;
+use std::path::Path;
 use std::sync::{Arc, Mutex};
 use tokio::sync::{Mutex as AsyncMutex, broadcast, watch};
 
@@ -43,6 +45,49 @@ fn ensure_server_dirs() {
   let _ = fs::create_dir_all(paths::resolve_data_dir().join("lyrics"));
   let _ = fs::create_dir_all(paths::thumbnails_dir());
   let _ = fs::create_dir_all(paths::library_dir());
+}
+
+/// Loads a JSON map through its [`Store`]. `None`: no file, or unreadable (left untouched, never overwritten).
+/// An invalid file is set aside and gives an empty map.
+fn load_map(path: &Path) -> Option<Map<String, Value>> {
+  match Store::for_path(path).load_object(now_millis()) {
+    Loaded::Ok(map) => Some(map),
+    Loaded::SetAside(_) => Some(Map::new()),
+    Loaded::Missing | Loaded::Locked => None,
+  }
+}
+
+/// Refreshes an in-memory index from its file. No file or unreadable file: the memory copy stays.
+fn sync_index(index: &Mutex<Map<String, Value>>, path: &Path) -> Map<String, Value> {
+  let disk = load_map(path);
+  match index.lock() {
+    Ok(mut guard) => {
+      if let Some(map) = disk {
+        *guard = map;
+      }
+      guard.clone()
+    }
+    Err(_) => disk.unwrap_or_default(),
+  }
+}
+
+/// Replaces an index and writes it. The generation is taken under the index lock: the write order follows the
+/// order of the snapshots, a stale snapshot never replaces a newer one.
+fn save_index(index: &Mutex<Map<String, Value>>, path: &Path, map: &Map<String, Value>) {
+  let store = Store::for_path(path);
+  let generation = match index.lock() {
+    Ok(mut guard) => {
+      *guard = map.clone();
+      store.generation()
+    }
+    Err(_) => store.generation(),
+  };
+  let result = serde_json::to_string_pretty(map)
+    .map_err(std::io::Error::other)
+    .and_then(|text| store.write(generation, text.as_bytes()));
+  if let Err(err) = result {
+    tracing::warn!(path = %path.display(), error = %err, "writing JSON file");
+  }
 }
 
 /// HTTP clients and active proxy.
@@ -136,8 +181,8 @@ impl Core {
         lyrics_cache: Mutex::new(HashMap::new()),
       },
       library: LibraryState {
-        library_index: Mutex::new(read_json_map(&paths::library_path())),
-        track_metadata_index: Mutex::new(read_json_map(&paths::metadata_path())),
+        library_index: Mutex::new(load_map(&paths::library_path()).unwrap_or_default()),
+        track_metadata_index: Mutex::new(load_map(&paths::metadata_path()).unwrap_or_default()),
       },
       playback: PlaybackState {
         stream_inflight: Mutex::new(HashMap::new()),
@@ -303,40 +348,22 @@ impl Core {
   }
 
   pub fn sync_library_from_disk(&self) -> Map<String, Value> {
-    let path = paths::library_path();
-    let disk_map = read_json_map(&path);
-    if let Ok(mut guard) = self.library.library_index.lock() {
-      if path.exists() {
-        *guard = disk_map.clone();
-      }
-      return guard.clone();
-    }
-    disk_map
+    sync_index(&self.library.library_index, &paths::library_path())
   }
 
   pub fn save_library(&self, map: &Map<String, Value>) {
-    if let Ok(mut guard) = self.library.library_index.lock() {
-      *guard = map.clone();
-    }
-    write_json_map(&paths::library_path(), map);
+    save_index(&self.library.library_index, &paths::library_path(), map);
   }
 
   pub fn sync_metadata_from_disk(&self) -> Map<String, Value> {
-    let path = paths::metadata_path();
-    let disk_map = read_json_map(&path);
-    if let Ok(mut guard) = self.library.track_metadata_index.lock() {
-      if path.exists() {
-        *guard = disk_map.clone();
-      }
-      return guard.clone();
-    }
-    disk_map
+    sync_index(&self.library.track_metadata_index, &paths::metadata_path())
   }
 
   pub fn save_metadata(&self, map: &Map<String, Value>) {
-    if let Ok(mut guard) = self.library.track_metadata_index.lock() {
-      *guard = map.clone();
-    }
-    write_json_map(&paths::metadata_path(), map);
+    save_index(
+      &self.library.track_metadata_index,
+      &paths::metadata_path(),
+      map,
+    );
   }
 }

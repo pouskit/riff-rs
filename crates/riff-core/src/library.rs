@@ -52,6 +52,12 @@ pub fn local_track_mime_type(ext: &str) -> &'static str {
   }
 }
 
+/// Path of the file of a `library.json` entry, only if its name is a valid library file name:
+/// the entry comes from a file on disk and must not reach outside `lib_dir`.
+fn library_entry_file(lib_dir: &Path, entry_file: &str) -> Option<PathBuf> {
+  is_valid_library_file_name(entry_file).then(|| lib_dir.join(entry_file))
+}
+
 pub fn is_valid_library_file_name(file: &str) -> bool {
   let Some(rest) = file.strip_prefix("local_") else {
     return false;
@@ -202,10 +208,9 @@ pub async fn library_add(core: &Core, params: Params) -> CoreResult {
       if id.is_empty() || file.is_empty() {
         continue;
       }
-      if !is_valid_library_file_name(&file) {
+      let Some(full_path) = library_entry_file(&lib_dir, &file) else {
         continue;
-      }
-      let full_path = lib_dir.join(&file);
+      };
       if !full_path.exists() {
         continue;
       }
@@ -349,7 +354,9 @@ pub async fn library_file(core: &Core, params: Params) -> CoreResult {
     return text_response(404, "File not found in library");
   };
 
-  let file_path = paths::library_dir().join(file_name);
+  let Some(file_path) = library_entry_file(&paths::library_dir(), file_name) else {
+    return text_response(404, "File not found in library");
+  };
   let ext = file_path
     .extension()
     .and_then(|e| e.to_str())
@@ -400,12 +407,9 @@ pub async fn library_remove(core: &Core, params: Params) -> CoreResult {
       if !id.is_empty()
         && let Some(removed) = lib_map.remove(&id)
         && let Some(file_name) = removed.get("file").and_then(Value::as_str)
-        && !file_name.is_empty()
+        && let Some(full_path) = library_entry_file(&lib_dir, file_name)
       {
-        let full_path = lib_dir.join(file_name);
-        if full_path.exists() {
-          let _ = fs::remove_file(full_path);
-        }
+        let _ = fs::remove_file(full_path);
       }
     }
     core.save_library(&lib_map);
@@ -420,12 +424,9 @@ pub async fn library_remove(core: &Core, params: Params) -> CoreResult {
       && let Some(removed) = lib_map.remove(&id)
     {
       if let Some(file_name) = removed.get("file").and_then(Value::as_str)
-        && !file_name.is_empty()
+        && let Some(full_path) = library_entry_file(&lib_dir, file_name)
       {
-        let full_path = lib_dir.join(file_name);
-        if full_path.exists() {
-          let _ = fs::remove_file(full_path);
-        }
+        let _ = fs::remove_file(full_path);
       }
       core.save_library(&lib_map);
     }
@@ -578,7 +579,7 @@ pub async fn clear_offline_library(core: &Core) -> CoreResult {
   if let Ok(mut guard) = core.library.track_metadata_index.lock() {
     *guard = empty_map;
   }
-  let _ = fs::write(paths::metadata_path(), "{}");
+  let _ = crate::persist::write_atomic(&paths::metadata_path(), b"{}");
 
   json_response(200, &json!({ "success": true }))
 }
