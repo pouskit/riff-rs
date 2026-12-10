@@ -3,6 +3,7 @@
 use crate::audio_prefs::SoundPrefs;
 use crate::import_report;
 use crate::screens::Screen;
+use crate::theme::fonts::UiFont;
 use crate::user_data::UserData;
 use crate::visuals::settings::VisualSettings;
 use material_colors::color::Rgb;
@@ -165,6 +166,8 @@ pub struct NativeSettings {
   pub show_local: bool,
   pub show_albums: bool,
   pub hide_titlebar: bool,
+  /// Interface font, applied at the next launch (`theme::fonts::apply`). Not a Riff setting: no `riff_*` key.
+  pub ui_font: UiFont,
   pub home_wave: bool,
   pub home_recent: bool,
   pub home_artists: bool,
@@ -263,6 +266,7 @@ impl Default for NativeSettings {
       show_local: true,
       show_albums: false,
       hide_titlebar: false,
+      ui_font: UiFont::default(),
       home_wave: true,
       home_recent: true,
       home_artists: true,
@@ -363,6 +367,7 @@ impl NativeSettings {
       show_local: storage.text("riff_show_local") != Some("false"),
       show_albums: storage.text("riff_show_albums") == Some("1"),
       hide_titlebar: storage.text("riff_adv_hide_titlebar") == Some("true"),
+      ui_font: defaults.ui_font,
       home_wave: storage.text("riff_adv_my_wave") != Some("false"),
       home_recent: storage.text("riff_adv_jump_back") != Some("false"),
       home_artists: storage.text("riff_adv_fav_artists") != Some("false"),
@@ -670,6 +675,27 @@ pub fn settings_path() -> PathBuf {
   riff_core::paths::resolve_data_dir().join(FILE_NAME)
 }
 
+/// Upper bound of the settings file read by [`read_ui_font`].
+const FONT_READ_LIMIT: u64 = 8 * 1024 * 1024;
+
+/// `uiFont` of the settings file, read before the interface starts, without importing or writing anything.
+/// Missing, unreadable, oversized or unknown: the default font.
+#[must_use]
+pub fn read_ui_font(path: &Path) -> UiFont {
+  use std::io::Read;
+  let mut bytes = Vec::new();
+  let read =
+    fs::File::open(path).and_then(|file| file.take(FONT_READ_LIMIT + 1).read_to_end(&mut bytes));
+  if read.is_err() || bytes.len() as u64 > FONT_READ_LIMIT {
+    return UiFont::default();
+  }
+  let text = String::from_utf8_lossy(&bytes);
+  serde_json::from_str::<Value>(text.trim_start_matches('\u{feff}'))
+    .ok()
+    .and_then(|value| value.get("uiFont")?.as_str().and_then(UiFont::parse))
+    .unwrap_or_default()
+}
+
 /// Keys requested from a [`LegacyStorage`]. All copies are equal: this tracking is not part of `PartialEq`.
 #[derive(Debug, Default)]
 struct ReadKeys(Mutex<BTreeSet<String>>);
@@ -931,6 +957,41 @@ mod tests {
       NativeSettings::load_or_import(&path, &storage).ui_lang,
       "uk"
     );
+  }
+
+  #[test]
+  fn the_interface_font_persists_and_an_unknown_value_gives_the_default() {
+    let (dir, storage) = storage_with("{}");
+    let path = dir.join(FILE_NAME);
+    let mut settings = NativeSettings::load_or_import(&path, &storage);
+    assert_eq!(settings.ui_font, UiFont::GoogleSans);
+    settings.ui_font = UiFont::Bahnschrift;
+    settings.save(&path).unwrap();
+    assert_eq!(
+      NativeSettings::load_or_import(&path, &storage).ui_font,
+      UiFont::Bahnschrift
+    );
+    assert_eq!(read_ui_font(&path), UiFont::Bahnschrift);
+    let written = fs::read_to_string(&path).unwrap();
+    fs::write(&path, written.replace("\"bahnschrift\"", "\"comic-sans\"")).unwrap();
+    assert_eq!(
+      NativeSettings::load_or_import(&path, &storage).ui_font,
+      UiFont::GoogleSans
+    );
+    assert_eq!(read_ui_font(&path), UiFont::GoogleSans);
+  }
+
+  #[test]
+  fn the_early_font_read_never_fails_on_a_bad_file() {
+    let dir = temp_dir();
+    assert_eq!(read_ui_font(&dir.join("absent.json")), UiFont::GoogleSans);
+    let path = dir.join(FILE_NAME);
+    fs::write(&path, "{ pas du json").unwrap();
+    assert_eq!(read_ui_font(&path), UiFont::GoogleSans);
+    fs::write(&path, "\u{feff}{\"uiFont\": \"verdana\"}").unwrap();
+    assert_eq!(read_ui_font(&path), UiFont::Verdana);
+    fs::write(&path, "{\"uiFont\": 12}").unwrap();
+    assert_eq!(read_ui_font(&path), UiFont::GoogleSans);
   }
 
   #[test]

@@ -1510,7 +1510,7 @@ mod tests {
     };
     for label in ["Lyrics translation", "Auto-translate"] {
       let entry = entry(label);
-      assert_eq!(entry.category, crate::prefs::Category::Tracks);
+      assert_eq!(entry.category, crate::prefs::Category::Lyrics);
       assert!(
         entry.hint.contains("Google")
           && entry.hint.contains("DeepL")

@@ -644,26 +644,6 @@ pub fn proxy_panel(app: &App) -> Element<'_, Message> {
   with_progress(app, body, &storage.proxy_test)
 }
 
-/// Automatic yt-dlp update.
-#[must_use]
-pub fn yt_dlp_panel(app: &App) -> Element<'_, Message> {
-  switch(
-    app.i18n.t("Enabled"),
-    app.ui.manage.storage.yt_dlp_auto_update,
-    |value| send(ManageMessage::YtDlpAutoUpdate(value)),
-  )
-}
-
-/// Multiple instances (`multiInstance` of `startup.json`), applied at the next startup.
-#[must_use]
-pub fn multi_instance_panel(app: &App) -> Element<'_, Message> {
-  switch(
-    app.i18n.t("Enabled"),
-    app.ui.manage.storage.multi_instance,
-    |value| send(ManageMessage::MultiInstance(value)),
-  )
-}
-
 /// Diagnostic et journaux.
 #[must_use]
 pub fn diagnostics_panel(app: &App) -> Element<'_, Message> {
