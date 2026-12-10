@@ -81,6 +81,8 @@ pub struct PlayerState {
   pub crossfade_pending: bool,
   /// Token of the last requested track: an older response is ignored.
   pub token: u64,
+  /// Changes only when another track (or the same one again) starts, not when its stream is resolved again.
+  pub track_gen: u64,
   pub stream_retries: u32,
   /// Failed resolutions of the current track since the last success.
   pub resolve_failures: u32,
@@ -113,6 +115,7 @@ impl PlayerState {
       loading: false,
       crossfade_pending: false,
       token: 0,
+      track_gen: 0,
       stream_retries: 0,
       resolve_failures: 0,
       stale_source: false,
@@ -173,6 +176,7 @@ impl PlayerState {
     self.current = Some(track);
     self.loading = true;
     self.token += 1;
+    self.track_gen += 1;
     self.stream_retries = 0;
     self.resolve_failures = 0;
     self.stale_source = false;
@@ -342,6 +346,7 @@ impl PlayerState {
     self.current = current;
     self.loading = false;
     self.token += 1;
+    self.track_gen += 1;
   }
 
   /// Restarts the current track under a new token. `false` without a track.
@@ -349,7 +354,9 @@ impl PlayerState {
     let Some(track) = self.current.clone() else {
       return false;
     };
+    let track_gen = self.track_gen;
     self.start(track, true);
+    self.track_gen = track_gen;
     true
   }
 

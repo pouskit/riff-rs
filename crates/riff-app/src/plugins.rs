@@ -41,7 +41,7 @@ pub struct PluginsState {
   pub consent: Consent,
   /// Contents of the plugins folder, read when the category opens.
   pub entries: Vec<PluginEntry>,
-  last_token: u64,
+  last_track_gen: u64,
   last_playing: bool,
 }
 
@@ -140,8 +140,8 @@ impl App {
       return Vec::new();
     }
     let mut events = Vec::new();
-    if self.player.token != self.plugins.last_token {
-      self.plugins.last_token = self.player.token;
+    if self.player.track_gen != self.plugins.last_track_gen {
+      self.plugins.last_track_gen = self.player.track_gen;
       let track = self
         .player
         .current
@@ -659,6 +659,33 @@ mod tests {
     assert_eq!(app.plugin_events(), vec![PluginEvent::Play]);
     app.playback.is_playing = false;
     assert_eq!(app.plugin_events(), vec![PluginEvent::Pause]);
+  }
+
+  #[test]
+  fn resolving_the_same_track_again_is_not_a_track_change() {
+    let mut app = app();
+    app.plugins.picks = false;
+    app.player.loading = false;
+    app.plugin_events();
+    app.playback.is_playing = true;
+    app.plugin_events();
+    app.update(Message::Player(PlayerMessage::Woke));
+    let refresh = app.player.wake_gen;
+    app.update(Message::Player(PlayerMessage::WakeRefresh(refresh)));
+    assert!(app.player.loading, "the wake refresh resolves again");
+    assert!(
+      !app
+        .plugin_events()
+        .iter()
+        .any(|event| matches!(event, PluginEvent::TrackChange(_)))
+    );
+    app.update(Message::Player(PlayerMessage::Next));
+    assert!(
+      app
+        .plugin_events()
+        .iter()
+        .any(|event| matches!(event, PluginEvent::TrackChange(_)))
+    );
   }
 
   #[test]

@@ -1097,6 +1097,7 @@ impl App {
       EndStep::Restart => {
         self.jam_on_restart();
         self.player.token += 1;
+        self.player.track_gen += 1;
         self.player.loading = true;
         self.playback = playback_reset(&self.playback);
         vec![self.resolve_effect(&track, Duration::ZERO, None, false)]
