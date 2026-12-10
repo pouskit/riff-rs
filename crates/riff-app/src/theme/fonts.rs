@@ -262,6 +262,48 @@ mod tests {
     assert!(stand_ins(&[]).is_empty());
   }
 
+  /// Each system family must be named as the font database reports it, or `resolve` silently falls back
+  /// ("Segoe UI Variable Text" is an instance name, so System never used Segoe UI Variable). Checked
+  /// against the font files present, so a machine without one of them skips only that one.
+  #[cfg(windows)]
+  #[test]
+  fn system_families_match_the_names_of_their_font_files() {
+    const FILES: [(&str, &str); 5] = [
+      ("Segoe UI Variable", "SegUIVar.ttf"),
+      ("Segoe UI", "segoeui.ttf"),
+      ("Bahnschrift", "bahnschrift.ttf"),
+      ("Arial", "arial.ttf"),
+      ("Verdana", "verdana.ttf"),
+    ];
+    for font in UiFont::ALL {
+      for family in font
+        .families()
+        .iter()
+        .filter(|family| **family != UI_FAMILY)
+      {
+        assert!(
+          FILES.iter().any(|(name, _)| name == family),
+          "{family}: add its font file to FILES"
+        );
+      }
+    }
+    let fonts = std::path::Path::new(&std::env::var("WINDIR").unwrap_or_default()).join("Fonts");
+    for (family, file) in FILES {
+      let path = fonts.join(file);
+      if !path.exists() {
+        continue;
+      }
+      let mut db = Database::new();
+      db.load_font_file(&path).unwrap();
+      assert!(
+        db.faces()
+          .any(|face| face.families.iter().any(|(name, _)| name == family)),
+        "{} does not report the family {family}",
+        path.display()
+      );
+    }
+  }
+
   /// The UI fonts go through the generic family that `apply` repoints: they must not name a family.
   #[test]
   fn the_ui_fonts_use_the_generic_family() {
