@@ -7,12 +7,13 @@
 use super::focus::focusable;
 use super::touch::{Touch, Touchable};
 use crate::motion::{self, ControlKey, HoverMix};
+use crate::theme::tokens::button_outline;
 use crate::theme::tokens::touch as touch_tokens;
 use crate::theme::{icons, tokens};
 use iced::border;
 use iced::widget::button::{Status, Style};
 use iced::widget::{Button, button, container, text};
-use iced::{Background, Color, Element, Fill, Length, Theme};
+use iced::{Background, Border, Color, Element, Fill, Length, Theme};
 use std::panic::Location;
 
 const RADIUS: f32 = tokens::radius::BUTTON;
@@ -78,6 +79,40 @@ fn text_palette(theme: &Theme) -> Palette {
     hovered: Some(palette.background.weak.color),
     label: palette.background.base.text,
   }
+}
+
+/// Contour of a button, the single definition of the shared look: `outline` of the scheme (the `strongest` background of
+/// the iced theme) at [`button_outline::REST_ALPHA`], moving to [`button_outline::HOVER_ALPHA`] with `share` (hover progress, 0 to 1).
+/// A border is drawn inside the button's bounds: it never moves the content.
+fn outline_at(theme: &Theme, share: f32, radius: f32, opacity: f32) -> Border {
+  let share = share.clamp(0.0, 1.0);
+  let alpha =
+    button_outline::REST_ALPHA + (button_outline::HOVER_ALPHA - button_outline::REST_ALPHA) * share;
+  Border {
+    color: theme
+      .extended_palette()
+      .background
+      .strongest
+      .color
+      .scale_alpha(alpha * opacity),
+    width: button_outline::WIDTH,
+    radius: border::radius(radius),
+  }
+}
+
+/// Contour for the buttons that draw their own style (`status` is iced's): same look as the shared buttons.
+#[must_use]
+pub fn outline(theme: &Theme, status: Status, radius: f32) -> Border {
+  let share = f32::from(u8::from(matches!(
+    status,
+    Status::Hovered | Status::Pressed
+  )));
+  let opacity = if status == Status::Disabled {
+    DISABLED_OPACITY
+  } else {
+    1.0
+  };
+  outline_at(theme, share, radius, opacity)
 }
 
 fn style(palette: Palette, status: Status) -> Style {
@@ -161,7 +196,10 @@ fn animated_style(
   mix: HoverMix,
 ) -> Style {
   if status == Status::Disabled {
-    return style(palette, status);
+    return Style {
+      border: outline(theme, status, RADIUS),
+      ..style(palette, status)
+    };
   }
   let on_surface = theme.extended_palette().background.base.text;
   let rest = palette.background;
@@ -178,7 +216,12 @@ fn animated_style(
   Style {
     background: fill.map(Background::Color),
     text_color: palette.label,
-    border: border::rounded(radius_at(shape, status, mix)),
+    border: outline_at(
+      theme,
+      hover_share(status, mix, mix.color),
+      radius_at(shape, status, mix),
+      1.0,
+    ),
     ..Style::default()
   }
 }
@@ -288,7 +331,33 @@ pub fn icon<'a, Message: Touchable + 'a>(
   height: impl Into<Length>,
 ) -> Element<'a, Message> {
   let key = motion::touch_key(Location::caller(), glyph);
-  icon_button(icons::glyph(glyph, LABEL_SIZE), key, message, width, height)
+  icon_button(
+    icons::glyph(glyph, LABEL_SIZE),
+    key,
+    message,
+    width,
+    height,
+    true,
+  )
+}
+
+/// Like [`icon`] without the contour: for the caption buttons of a title bar, which fill its whole height and have no edge of their own.
+#[track_caller]
+pub fn icon_flat<'a, Message: Touchable + 'a>(
+  glyph: &'a str,
+  message: Option<Message>,
+  width: impl Into<Length>,
+  height: impl Into<Length>,
+) -> Element<'a, Message> {
+  let key = motion::touch_key(Location::caller(), glyph);
+  icon_button(
+    icons::glyph(glyph, LABEL_SIZE),
+    key,
+    message,
+    width,
+    height,
+    false,
+  )
 }
 
 /// Like [`icon`], with the icon at `css_px` CSS pixels: Riff draws the same SVG at 14, 15, 16
@@ -302,7 +371,14 @@ pub fn icon_px<'a, Message: Touchable + 'a>(
   height: impl Into<Length>,
 ) -> Element<'a, Message> {
   let key = motion::touch_key(Location::caller(), glyph);
-  icon_button(icons::glyph_px(glyph, css_px), key, message, width, height)
+  icon_button(
+    icons::glyph_px(glyph, css_px),
+    key,
+    message,
+    width,
+    height,
+    true,
+  )
 }
 
 fn icon_button<'a, Message: Touchable + 'a>(
@@ -311,6 +387,7 @@ fn icon_button<'a, Message: Touchable + 'a>(
   message: Option<Message>,
   width: impl Into<Length>,
   height: impl Into<Length>,
+  outlined: bool,
 ) -> Element<'a, Message> {
   let (width, height) = (width.into(), height.into());
   let side = match (width, height) {
@@ -324,7 +401,13 @@ fn icon_button<'a, Message: Touchable + 'a>(
     .padding(0)
     .width(width)
     .height(height)
-    .style(move |theme, status| animated_style(theme, text_palette(theme), shape, status, mix));
+    .style(move |theme, status| {
+      let mut style = animated_style(theme, text_palette(theme), shape, status, mix);
+      if !outlined {
+        style.border.width = 0.0;
+      }
+      style
+    });
   wrap(widget, message, key, text_palette, shape)
 }
 
@@ -449,6 +532,56 @@ mod tests {
     );
     let text = fill(text_palette(&theme), tracked(1.0, 1.0, 0.0));
     assert!((text.a - 0.08).abs() < 1e-6 && (text.r - on_surface.r).abs() < 1e-6);
+  }
+
+  #[test]
+  fn every_shared_button_has_a_one_pixel_contour_that_strengthens_on_hover() {
+    let theme = Theme::Dark;
+    let line = theme.extended_palette().background.strongest.color;
+    let border = |palette: Palette, status, mix| {
+      animated_style(&theme, palette, Shape::Pill, status, mix).border
+    };
+    for palette in [
+      text_palette(&theme),
+      tonal_palette(&theme),
+      filled_palette(&theme),
+    ] {
+      let rest = border(palette, Status::Active, tracked(0.0, 0.0, 0.0));
+      let hover = border(palette, Status::Active, tracked(1.0, 1.0, 0.0));
+      assert_eq!(rest.width, button_outline::WIDTH);
+      assert_eq!(
+        hover.width, rest.width,
+        "the width never changes: no layout shift"
+      );
+      assert_eq!(
+        (rest.color.r, rest.color.g, rest.color.b),
+        (line.r, line.g, line.b)
+      );
+      assert!((rest.color.a - line.a * button_outline::REST_ALPHA).abs() < 1e-6);
+      assert!((hover.color.a - line.a * button_outline::HOVER_ALPHA).abs() < 1e-6);
+      assert!(hover.color.a > rest.color.a);
+    }
+    let disabled = border(text_palette(&theme), Status::Disabled, HoverMix::default());
+    assert!(
+      disabled.color.a < line.a * button_outline::REST_ALPHA,
+      "dimmed like the label"
+    );
+  }
+
+  #[test]
+  fn the_contour_helper_of_hand_made_styles_matches_the_shared_one() {
+    let theme = Theme::Dark;
+    let shared = animated_style(
+      &theme,
+      text_palette(&theme),
+      Shape::Fixed,
+      Status::Hovered,
+      HoverMix::default(),
+    )
+    .border;
+    assert_eq!(outline(&theme, Status::Hovered, RADIUS), shared);
+    assert_eq!(outline(&theme, Status::Pressed, RADIUS), shared);
+    assert!(outline(&theme, Status::Active, RADIUS).color.a < shared.color.a);
   }
 
   #[test]

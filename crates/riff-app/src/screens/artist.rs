@@ -21,6 +21,7 @@ use crate::theme::tokens::search_results as card;
 use crate::theme::{fonts, icons, tokens};
 use crate::ui::{ArtistTab, CardGrid, ListId, UiMessage};
 use crate::visuals::shapes::SAMPLE_COUNT;
+use crate::widgets::button::outline;
 use crate::widgets::focus::focusable;
 use crate::widgets::view_transition::view_transition;
 use iced::alignment::{Horizontal, Vertical};
@@ -129,7 +130,7 @@ fn outline_style(
   label: Option<Color>,
   fill: Option<Color>,
 ) -> impl Fn(&Theme, button::Status) -> button::Style {
-  move |_, status| {
+  move |theme, status| {
     let rest = fill.unwrap_or(roles.high);
     let (background, text_color, radius) = match status {
       button::Status::Hovered => (
@@ -151,7 +152,7 @@ fn outline_style(
     button::Style {
       background: Some(Background::Color(background)),
       text_color,
-      border: border::rounded(radius),
+      border: outline(theme, status, radius),
       ..button::Style::default()
     }
   }

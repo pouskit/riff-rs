@@ -16,7 +16,7 @@ use crate::theme::tokens::{self, audio as t};
 use crate::theme::{fonts, icons};
 use crate::ui::UiMessage;
 use crate::widgets::OVERLAY_ID;
-use crate::widgets::button::icon;
+use crate::widgets::button::{icon, outline};
 use crate::widgets::focus::focusable;
 use crate::widgets::inert::inert;
 use crate::widgets::reveal::reveal;
@@ -245,7 +245,7 @@ fn pill<'a>(
   )
   .padding(Padding::from([0.0, t::PILL_PADDING_X]))
   .height(t::PILL_HEIGHT)
-  .style(move |_, status| {
+  .style(move |theme, status| {
     let hovered = matches!(status, button::Status::Hovered | button::Status::Pressed);
     let (fill, label) = if active {
       (roles.secondary_container, roles.on_secondary_container)
@@ -257,7 +257,7 @@ fn pill<'a>(
     button::Style {
       background: Some(Background::Color(fill)),
       text_color: label,
-      border: border::rounded(tokens::radius::FULL),
+      border: outline(theme, status, tokens::radius::FULL),
       ..button::Style::default()
     }
   })
@@ -1141,7 +1141,7 @@ fn header(roles: Roles, app: &App) -> Element<'static, Message> {
       .padding(0)
       .width(t::CLOSE_SIZE)
       .height(t::CLOSE_SIZE)
-      .style(move |_, status| {
+      .style(move |theme, status| {
         let hovered = matches!(status, button::Status::Hovered | button::Status::Pressed);
         button::Style {
           background: Some(Background::Color(if hovered {
@@ -1154,14 +1154,18 @@ fn header(roles: Roles, app: &App) -> Element<'static, Message> {
           } else {
             roles.variant
           },
-          border: border::rounded(tokens::radius::FULL),
+          border: outline(theme, status, tokens::radius::FULL),
           ..button::Style::default()
         }
       })
       .on_press(message.clone());
-    focusable(widget)
-      .on_activate(Some(message))
-      .radius(t::CLOSE_SIZE / 2.0)
+    tip(
+      focusable(widget)
+        .on_activate(Some(message))
+        .radius(t::CLOSE_SIZE / 2.0)
+        .into(),
+      app.i18n.t("Close"),
+    )
   };
   row![
     svg_icon(

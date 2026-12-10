@@ -2417,6 +2417,18 @@ pub mod touch {
   pub const PILL_HEIGHT: f32 = css(40.0);
 }
 
+/// Contour shared by every button style (`widgets::button::outline`): 1 px line in the scheme's `outline`. `outline_variant` was tried
+/// first: in the dark schemes it is almost the color of the buttons' own fill, so the line did not show. Only the alphas are meant
+/// to be tuned.
+pub mod button_outline {
+  /// Line width, in logical pixels: not zoomed, so the contour stays a hairline.
+  pub const WIDTH: f32 = 1.0;
+  /// Alpha of the line at rest.
+  pub const REST_ALPHA: f32 = 0.28;
+  /// Alpha of the line while the pointer is over the button or presses it.
+  pub const HOVER_ALPHA: f32 = 0.6;
+}
+
 /// `m3FadeUp` entries (`styles.css:1016-1019`): `from { opacity: 0; transform: translateY(10px) }` to the rest state, curve
 /// `cubic-bezier(0.2, 0, 0, 1)` for all uses. Durations in ms.
 pub mod fade_up {

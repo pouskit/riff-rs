@@ -103,6 +103,7 @@ pub const UI_KEYS: &[&str] = &[
   "Classic",
   "Classic rounded track cards",
   "Clear",
+  "Clear search",
   "Clear history",
   "Clear queue",
   "Close",
