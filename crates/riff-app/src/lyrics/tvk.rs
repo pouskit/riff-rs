@@ -951,6 +951,7 @@ mod tests {
   #[test]
   fn the_view_goes_idle_after_three_quiet_seconds_unless_the_panel_is_open() {
     let mut app = app();
+    app.lyrics.lyrics = Some(Lyrics::parse(SYNCED, false));
     app.update_lyrics(LyricsMessage::OpenTvk);
     app.update_tvk(TvkMessage::IdleCheck);
     assert!(!app.lyrics.tvk_idle, "moins de 3 s");
@@ -1222,6 +1223,7 @@ mod tests {
   #[test]
   fn opening_twice_keeps_the_first_entrance() {
     let mut app = app();
+    app.lyrics.lyrics = Some(Lyrics::parse(SYNCED, false));
     app.lyrics.tvk_motion = crate::motion::TvkMotion::launched();
     app.update(Message::Lyrics(LyricsMessage::OpenTvk));
     let first = app.now;

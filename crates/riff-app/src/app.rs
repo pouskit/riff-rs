@@ -4552,6 +4552,7 @@ mod tests {
     use keyboard::Modifiers as M;
     for key in ["m", "h", "r", "l", "f", "p"] {
       let mut app = app_playing();
+      app.lyrics.lyrics = Some(crate::lyrics::model::Lyrics::parse("[00:01.00]one", false));
       let before = letter_state(&app);
       let message = shortcut(&letter(key), M::empty()).expect(key);
       let effects = app.update(message);
