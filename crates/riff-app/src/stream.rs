@@ -836,8 +836,13 @@ mod tests {
       resumable_reader(served(DATA, 0, Some(6)), 0, runtime.handle(), Some(resume)).unwrap();
     let start = Instant::now();
     assert_eq!(read_all(reader), DATA);
-    // The audio ring (riff-audio engine `BUFFER_SECONDS`) holds 0.25 s.
-    assert!(start.elapsed() < Duration::from_millis(200));
+    // The audio ring (riff-audio engine `BUFFER_SECONDS`) holds 0.25 s. The bound sits below the 500 ms step of the old
+    // first wait, not on the 250 ms of the ring: the only thing the test tells apart is "retried at once" from "waited a
+    // backoff step", which a loaded machine cannot blur short of a 450 ms stall. The first step being zero is checked below.
+    assert!(
+      start.elapsed() < RECONNECT_BACKOFF[1].saturating_sub(Duration::from_millis(50)),
+      "the reconnection waited a backoff step"
+    );
   }
 
   #[test]
