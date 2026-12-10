@@ -6,6 +6,7 @@ use crate::prefs_visual::{VisualBool, VisualChoice, VisualInt};
 use crate::screens::Screen;
 use crate::settings::{DEFAULT_HOME_ORDER, DiscordStatus, DiscordTime, ThemeMode, UI_SCALE_RANGE};
 use crate::system::wallpaper::{OutputMode, TransitionAnchor, TransitionEasing};
+use crate::theme::fonts::UiFont;
 use crate::theme::{ActiveTheme, ThemeSource};
 use crate::update::DEFAULT_SIDEBAR_ORDER;
 use material_colors::color::Rgb;
@@ -17,13 +18,16 @@ const HUE_RANGE: (i32, i32) = (0, 360);
 /// Scale for which the native UI sizes were written: Riff default.
 const REFERENCE_SCALE: f32 = 105.0;
 
-/// Categories of `#view-settings`, in the order of `index.html`.
+/// Categories of the settings page, in navigation order. Each setting lives in the category of the feature it controls.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Category {
   Interface,
   Theme,
   Banners,
+  Home,
   Tracks,
+  Playback,
+  Lyrics,
   Integrations,
   Storage,
   Advanced,
@@ -34,11 +38,14 @@ pub enum Category {
 }
 
 impl Category {
-  pub const ALL: [Self; 11] = [
+  pub const ALL: [Self; 14] = [
     Self::Interface,
     Self::Theme,
     Self::Banners,
+    Self::Home,
     Self::Tracks,
+    Self::Playback,
+    Self::Lyrics,
     Self::Integrations,
     Self::Storage,
     Self::Advanced,
@@ -55,7 +62,10 @@ impl Category {
       Self::Interface => "interface",
       Self::Theme => "theme",
       Self::Banners => "banners",
+      Self::Home => "home",
       Self::Tracks => "tracks",
+      Self::Playback => "playback",
+      Self::Lyrics => "lyrics",
       Self::Integrations => "integrations",
       Self::Storage => "storage",
       Self::Advanced => "advanced",
@@ -72,7 +82,10 @@ impl Category {
       Self::Interface => "Interface",
       Self::Theme => "Theme",
       Self::Banners => "Banners",
+      Self::Home => "Home",
       Self::Tracks => "Tracks",
+      Self::Playback => "Playback",
+      Self::Lyrics => "Lyrics",
       Self::Integrations => "Integrations",
       Self::Storage => "Storage",
       Self::Advanced => "Advanced",
@@ -159,6 +172,7 @@ impl IntKey {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TextKey {
   UiLang,
+  UiFont,
   TrLang,
   ThemeMode,
   PaletteStyle,
@@ -254,7 +268,8 @@ pub const YOUTUBE_HINT: &str =
 pub const TRANSLATION_HINT: &str = "Off by default. When on, lyrics and interface texts are sent to Google, or to DeepL if a key is set.";
 
 /// Text shown for lyrics translation: nothing is sent without the `Translation` setting of the UI.
-pub const LYRICS_TRANSLATION_HINT: &str = "Lyrics are sent to Google, or to DeepL if a key is set. Needs the Translation switch in Interface.";
+pub const LYRICS_TRANSLATION_HINT: &str =
+  "Lyrics are sent to Google, or to DeepL if a key is set. Needs the Translation switch above.";
 
 const THEME_MODES: &[(&str, &str)] = &[
   ("light", "Light"),
@@ -267,6 +282,15 @@ const PALETTES: &[(&str, &str)] = &[
   ("expressive", "Expressive"),
   ("vibrant", "Vibrant"),
   ("neutral", "Neutral"),
+];
+/// Values of `UiFont::key`.
+const UI_FONTS: &[(&str, &str)] = &[
+  ("google-sans", "Google Sans"),
+  ("system", "System"),
+  ("segoe-ui", "Segoe UI"),
+  ("bahnschrift", "Bahnschrift"),
+  ("arial", "Arial"),
+  ("verdana", "Verdana"),
 ];
 const SEARCH_POSITIONS: &[(&str, &str)] =
   &[("left", "Left"), ("middle", "Middle"), ("right", "Right")];
@@ -287,9 +311,7 @@ const DISCORD_TIMES: &[(&str, &str)] = &[
 
 /// The whole catalog, in page order.
 pub const ENTRIES: &[Entry] = &[
-  // Interface: order and texts of `index.html:946-1337`. No setting in riff-rs, so not invented:
-  // font scale, font, icon style, search engine, corner radius, UI opacity,
-  // panel blur, cursor, sensitivity and smoothness of the bar, stylized covers, karaoke without lyrics.
+  // Interface: window, bar, visualizers and motion. Common settings first; a switch sits right above what it conditions.
   entry(
     Category::Interface,
     "Interface language",
@@ -298,15 +320,21 @@ pub const ENTRIES: &[Entry] = &[
   ),
   entry(
     Category::Interface,
-    "Hide top titlebar",
-    "Hide the window titlebar and reveal it on top edge hover",
-    Control::Toggle(BoolKey::HideTitlebar),
+    "Interface font",
+    "Restart Riff to apply",
+    Control::Choice(TextKey::UiFont, UI_FONTS),
   ),
   entry(
     Category::Interface,
     "UI scale",
     "",
     Control::Slider(IntKey::UiScale),
+  ),
+  entry(
+    Category::Interface,
+    "Hide top titlebar",
+    "Hide the window titlebar and reveal it on top edge hover",
+    Control::Toggle(BoolKey::HideTitlebar),
   ),
   entry(
     Category::Interface,
@@ -322,21 +350,27 @@ pub const ENTRIES: &[Entry] = &[
   ),
   entry(
     Category::Interface,
-    "Compact engine buttons",
-    "Show only icons for YouTube, YouTube Music, and SoundCloud in the top bar",
-    Control::Toggle(BoolKey::CompactEngine),
-  ),
-  entry(
-    Category::Interface,
     "Hide engine buttons",
     "Hide search engine buttons from the top bar",
     Control::Toggle(BoolKey::HideEngine),
   ),
   entry(
     Category::Interface,
+    "Compact engine buttons",
+    "Show only icons for YouTube, YouTube Music, and SoundCloud in the top bar",
+    Control::Toggle(BoolKey::CompactEngine),
+  ),
+  entry(
+    Category::Interface,
     "Play/Pause button background",
     "Show or hide the rounded background behind the main play/pause button",
     Control::Toggle(BoolKey::PlayBtnBg),
+  ),
+  entry(
+    Category::Interface,
+    "Shaped cover in the bottom bar",
+    "Morphing Material 3 shape with a wavy progress ring around the cover",
+    Control::VisualToggle(VisualBool::M3Cover),
   ),
   entry(
     Category::Interface,
@@ -364,36 +398,6 @@ pub const ENTRIES: &[Entry] = &[
   ),
   entry(
     Category::Interface,
-    "Shaped cover in the bottom bar",
-    "Morphing Material 3 shape with a wavy progress ring around the cover",
-    Control::VisualToggle(VisualBool::M3Cover),
-  ),
-  entry(
-    Category::Interface,
-    "Show explicit tag [E] on tracks",
-    "Displays [E] badge next to tracks with explicit content",
-    Control::Toggle(BoolKey::ShowExplicit),
-  ),
-  entry(
-    Category::Interface,
-    "Visualizer with lyrics",
-    "Show wave visualizer at the bottom even when track has lyrics",
-    Control::VisualToggle(VisualBool::TvkVisualizerLyrics),
-  ),
-  entry(
-    Category::Interface,
-    "Visualizer opacity",
-    "Adjust transparency of the TV karaoke visualizer",
-    Control::VisualSlider(VisualInt::TvkVisualizerOpacity),
-  ),
-  entry(
-    Category::Interface,
-    "Background blur",
-    "Blur of the ambient background in fullscreen karaoke",
-    Control::VisualSlider(VisualInt::TvkBgBlur),
-  ),
-  entry(
-    Category::Interface,
     "Visualizer smoothness",
     "Higher = calmer, slower bars",
     Control::VisualSlider(VisualInt::VizSmooth),
@@ -404,29 +408,37 @@ pub const ENTRIES: &[Entry] = &[
     "Higher = taller bars",
     Control::VisualSlider(VisualInt::VizSens),
   ),
-  // `index.html:1308-1314`, between `Visualizer sensitivity` and the sidebar row.
   entry(
     Category::Interface,
     "Performance mode",
     "Disables visualizers, animated gradient and blur effects, limits animations to 30 FPS",
     Control::Toggle(BoolKey::PerfMode),
   ),
-  // A single row like `#setting-sidebar-home-customizer` (`index.html:1317-1337`): the two lists sit side by side.
+  entry(
+    Category::Interface,
+    "Reduce motion",
+    "Replace spring animations with simple fades",
+    Control::Toggle(BoolKey::ReduceMotion),
+  ),
+  entry(
+    Category::Interface,
+    "Minimize to tray on close",
+    "Keep running in background when window is closed",
+    Control::Toggle(BoolKey::TrayOnClose),
+  ),
+  entry(
+    Category::Interface,
+    "Compact window",
+    "",
+    Control::Panel(Panel::MiniWindow),
+  ),
   entry(
     Category::Interface,
     "Customize sidebar & home layout",
     "Drag and drop to reorder sidebar navigation items and home page sections",
     Control::Panel(Panel::SidebarOrder),
   ),
-  // Riff has no UI translation setting (no `Translation` in `index.html`):
-  // riff-rs-specific safeguard, left at the end of the category.
-  entry(
-    Category::Interface,
-    "Translation",
-    TRANSLATION_HINT,
-    Control::Toggle(BoolKey::Translation),
-  ),
-  // Theme: `index.html:1495-1626`. `Home button icon` (app icons) does not exist in riff-rs.
+  // Theme: colors first, then the mesh switch with the two settings it conditions.
   entry(
     Category::Theme,
     "Theme mode",
@@ -465,7 +477,12 @@ pub const ENTRIES: &[Entry] = &[
     "",
     Control::Slider(IntKey::Brightness),
   ),
-  // Intended difference from Riff (requested by Hugo): the toggle is under Theme, in Riff it is under Advanced (`index.html:2481`).
+  entry(
+    Category::Theme,
+    "Highlight buttons",
+    "Fill the main button of each screen with the accent color",
+    Control::Toggle(BoolKey::HighlightButtons),
+  ),
   entry(
     Category::Theme,
     "Background mesh gradient",
@@ -480,11 +497,10 @@ pub const ENTRIES: &[Entry] = &[
   ),
   entry(
     Category::Theme,
-    "Highlight buttons",
-    "Fill the main button of each screen with the accent color",
-    Control::Toggle(BoolKey::HighlightButtons),
+    "Mesh follows theme intensity",
+    "Low intensity makes the gradient colors grayer",
+    Control::VisualToggle(VisualBool::MeshFollowIntensity),
   ),
-  // Banners: `index.html:1629-1756`.
   entry(
     Category::Banners,
     "Enable banners",
@@ -557,19 +573,43 @@ pub const ENTRIES: &[Entry] = &[
     "",
     Control::VisualSlider(VisualInt::CoverBgBrightness),
   ),
-  // Tracks: `index.html:1759-2035`. No setting in riff-rs: wavy bar, progress bar button and background,
-  // audio output, stream delay.
+  // Home: the layout first, then the sections it can show.
   entry(
-    Category::Tracks,
-    "Show artists in search",
-    "",
-    Control::Toggle(BoolKey::SearchArtists),
+    Category::Home,
+    "Home layout",
+    "Spotify: rows of mixes and quick access. Riff: the carousel.",
+    Control::Choice(TextKey::HomeLayout, HOME_LAYOUTS),
   ),
+  entry(
+    Category::Home,
+    "My Wave recommendations",
+    "Show personal recommendations on the home page",
+    Control::Toggle(BoolKey::HomeWave),
+  ),
+  entry(
+    Category::Home,
+    "Jump back in",
+    "Recently played tracks on the home page",
+    Control::Toggle(BoolKey::HomeRecent),
+  ),
+  entry(
+    Category::Home,
+    "Favorite artists",
+    "Favorite artists on home page",
+    Control::Toggle(BoolKey::HomeArtists),
+  ),
+  // Tracks: how tracks, albums and search results appear in the library.
   entry(
     Category::Tracks,
     "Classic rounded track cards",
     "Use rounder 20px corners and press animation on track rows",
     Control::Toggle(BoolKey::ClassicRows),
+  ),
+  entry(
+    Category::Tracks,
+    "Show explicit tag [E] on tracks",
+    "Displays [E] badge next to tracks with explicit content",
+    Control::Toggle(BoolKey::ShowExplicit),
   ),
   entry(
     Category::Tracks,
@@ -591,84 +631,10 @@ pub const ENTRIES: &[Entry] = &[
   ),
   entry(
     Category::Tracks,
-    "Blocked artists & tracks",
-    "Blocked items are hidden from recommendations and auto-skipped",
-    Control::Panel(Panel::Blocked),
-  ),
-  entry(
-    Category::Tracks,
-    "Smooth preset transitions",
+    "Show artists in search",
     "",
-    Control::Toggle(BoolKey::SmoothPresets),
+    Control::Toggle(BoolKey::SearchArtists),
   ),
-  entry(
-    Category::Tracks,
-    "Save sound settings",
-    "Automatically save High Quality, effects and the active preset",
-    Control::Toggle(BoolKey::PersistSound),
-  ),
-  entry(
-    Category::Tracks,
-    "Crossfade",
-    "",
-    Control::Slider(IntKey::Crossfade),
-  ),
-  // The two translation privacy texts are kept (decision 5 of the spec): Riff has none.
-  entry(
-    Category::Tracks,
-    "Lyrics translation",
-    LYRICS_TRANSLATION_HINT,
-    Control::VisualToggle(VisualBool::TrEnabled),
-  ),
-  entry(
-    Category::Tracks,
-    "Translation language",
-    "",
-    Control::Languages(TextKey::TrLang),
-  ),
-  entry(
-    Category::Tracks,
-    "Auto-translate",
-    LYRICS_TRANSLATION_HINT,
-    Control::VisualToggle(VisualBool::TrAuto),
-  ),
-  entry(
-    Category::Tracks,
-    "Lyrics animation",
-    "How the active line moves",
-    Control::VisualChoice(VisualChoice::LyricsEase),
-  ),
-  entry(
-    Category::Tracks,
-    "Lyrics animation speed",
-    "",
-    Control::VisualSlider(VisualInt::LyricsSpeed),
-  ),
-  entry(
-    Category::Tracks,
-    "Lyrics source",
-    "Preferred lyrics provider with automatic fallback",
-    Control::VisualChoice(VisualChoice::LyricsSource),
-  ),
-  entry(
-    Category::Tracks,
-    "Word-by-word source",
-    "Source for karaoke word timings",
-    Control::VisualChoice(VisualChoice::WordSource),
-  ),
-  entry(
-    Category::Tracks,
-    "Word mode style",
-    "How the active line is highlighted in Word mode",
-    Control::VisualChoice(VisualChoice::WordStyle),
-  ),
-  entry(
-    Category::Tracks,
-    "Gradient tightness",
-    "",
-    Control::VisualSlider(VisualInt::LyricsTightness),
-  ),
-  // Rows specific to riff-rs, left at the end of the category: `Albums` is under `Advanced` in Riff (`index.html:2531`).
   entry(
     Category::Tracks,
     "Albums",
@@ -677,29 +643,168 @@ pub const ENTRIES: &[Entry] = &[
   ),
   entry(
     Category::Tracks,
+    "Blocked artists & tracks",
+    "Blocked items are hidden from recommendations and auto-skipped",
+    Control::Panel(Panel::Blocked),
+  ),
+  // Playback: what plays next, then sound.
+  entry(
+    Category::Playback,
+    "Song quality",
+    "Audio bitrate and streaming format selection",
+    Control::Choice(TextKey::AudioQuality, QUALITIES),
+  ),
+  entry(
+    Category::Playback,
+    "Autoplay similar tracks",
+    "When the queue ends, keep playing more from the same artists, then your wave",
+    Control::Toggle(BoolKey::Autoplay),
+  ),
+  entry(
+    Category::Playback,
+    "Discovery mode",
+    "For you and the radio skip your liked tracks and favorite artists, only similar ones",
+    Control::Toggle(BoolKey::Discovery),
+  ),
+  entry(
+    Category::Playback,
+    "Crossfade",
+    "",
+    Control::Slider(IntKey::Crossfade),
+  ),
+  entry(
+    Category::Playback,
+    "Volume normalization",
+    "",
+    Control::Toggle(BoolKey::Normalize),
+  ),
+  entry(
+    Category::Playback,
     "Audio settings",
     "",
     Control::Panel(Panel::AudioWindow),
   ),
   entry(
-    Category::Tracks,
+    Category::Playback,
+    "Smooth preset transitions",
+    "",
+    Control::Toggle(BoolKey::SmoothPresets),
+  ),
+  entry(
+    Category::Playback,
+    "Save sound settings",
+    "Automatically save High Quality, effects and the active preset",
+    Control::Toggle(BoolKey::PersistSound),
+  ),
+  // Lyrics: where they come from, how they scroll and highlight, then translation and the other windows.
+  entry(
+    Category::Lyrics,
+    "Online lyrics lookup",
+    "Fetch synced and plain lyrics from network providers",
+    Control::VisualToggle(VisualBool::OnlineLyrics),
+  ),
+  entry(
+    Category::Lyrics,
+    "Lyrics source",
+    "Preferred lyrics provider with automatic fallback",
+    Control::VisualChoice(VisualChoice::LyricsSource),
+  ),
+  entry(
+    Category::Lyrics,
+    "Auto-scroll synced lyrics",
+    "Smoothly follow the active lyric line during playback",
+    Control::VisualToggle(VisualBool::LyricsAutoscroll),
+  ),
+  entry(
+    Category::Lyrics,
+    "Lyrics animation",
+    "How the active line moves",
+    Control::VisualChoice(VisualChoice::LyricsEase),
+  ),
+  entry(
+    Category::Lyrics,
+    "Lyrics animation speed",
+    "",
+    Control::VisualSlider(VisualInt::LyricsSpeed),
+  ),
+  entry(
+    Category::Lyrics,
     "Mini lyrics window",
     "",
     Control::VisualToggle(VisualBool::MiniLyrics),
   ),
   entry(
-    Category::Tracks,
+    Category::Lyrics,
     "Mini lyrics always on top",
     "",
     Control::VisualToggle(VisualBool::MiniOnTop),
   ),
   entry(
-    Category::Tracks,
-    "Volume normalization",
-    "",
-    Control::Toggle(BoolKey::Normalize),
+    Category::Lyrics,
+    "Karaoke word highlighting",
+    "Highlight individual words in synchronized lyrics",
+    Control::VisualToggle(VisualBool::KaraokeWords),
   ),
-  // Integrations: `index.html:2039-2170`. `JSON Playlist` has no import.
+  entry(
+    Category::Lyrics,
+    "Word-by-word source",
+    "Source for karaoke word timings",
+    Control::VisualChoice(VisualChoice::WordSource),
+  ),
+  entry(
+    Category::Lyrics,
+    "Word mode style",
+    "How the active line is highlighted in Word mode",
+    Control::VisualChoice(VisualChoice::WordStyle),
+  ),
+  entry(
+    Category::Lyrics,
+    "Gradient tightness",
+    "",
+    Control::VisualSlider(VisualInt::LyricsTightness),
+  ),
+  entry(
+    Category::Lyrics,
+    "Translation",
+    TRANSLATION_HINT,
+    Control::Toggle(BoolKey::Translation),
+  ),
+  entry(
+    Category::Lyrics,
+    "Lyrics translation",
+    LYRICS_TRANSLATION_HINT,
+    Control::VisualToggle(VisualBool::TrEnabled),
+  ),
+  entry(
+    Category::Lyrics,
+    "Translation language",
+    "",
+    Control::Languages(TextKey::TrLang),
+  ),
+  entry(
+    Category::Lyrics,
+    "Auto-translate",
+    LYRICS_TRANSLATION_HINT,
+    Control::VisualToggle(VisualBool::TrAuto),
+  ),
+  entry(
+    Category::Lyrics,
+    "Visualizer with lyrics",
+    "Show wave visualizer at the bottom even when track has lyrics",
+    Control::VisualToggle(VisualBool::TvkVisualizerLyrics),
+  ),
+  entry(
+    Category::Lyrics,
+    "Visualizer opacity",
+    "Adjust transparency of the TV karaoke visualizer",
+    Control::VisualSlider(VisualInt::TvkVisualizerOpacity),
+  ),
+  entry(
+    Category::Lyrics,
+    "Background blur",
+    "Blur of the ambient background in fullscreen karaoke",
+    Control::VisualSlider(VisualInt::TvkBgBlur),
+  ),
   entry(
     Category::Integrations,
     "Discord RPC",
@@ -712,7 +817,6 @@ pub const ENTRIES: &[Entry] = &[
     "",
     Control::Panel(Panel::Lastfm),
   ),
-  // Intended difference from Riff (requested by Hugo): these rows replace `Show artist in Discord status`.
   entry(
     Category::Integrations,
     "Discord status",
@@ -742,6 +846,12 @@ pub const ENTRIES: &[Entry] = &[
     "Album on cover hover",
     "",
     Control::Toggle(BoolKey::DiscordAlbum),
+  ),
+  entry(
+    Category::Integrations,
+    "Release notifications",
+    "Looks for new releases of followed artists on MusicBrainz at launch, then every 6 hours. Sends the artist names and your IP address.",
+    Control::Toggle(BoolKey::ReleaseCheck),
   ),
   entry(
     Category::Integrations,
@@ -839,121 +949,12 @@ pub const ENTRIES: &[Entry] = &[
     "Restore entire account from encrypted binary backup",
     Control::Panel(Panel::AccountBackup),
   ),
-  entry(
-    Category::Advanced,
-    "Create desktop & app menu shortcut",
-    "Add Riff shortcut to your desktop and system applications menu",
-    Control::Panel(Panel::Launcher),
-  ),
+  // Advanced: technical settings only.
   entry(
     Category::Advanced,
     "In-app proxy (YouTube / SoundCloud bypass)",
     "Route Riff audio and stream extraction through a proxy without slowing down your whole system",
     Control::Panel(Panel::Proxy),
-  ),
-  entry(
-    Category::Advanced,
-    "Song quality",
-    "Audio bitrate and streaming format selection",
-    Control::Choice(TextKey::AudioQuality, QUALITIES),
-  ),
-  entry(
-    Category::Advanced,
-    "Minimize to tray on close",
-    "Keep running in background when window is closed",
-    Control::Toggle(BoolKey::TrayOnClose),
-  ),
-  entry(
-    Category::Advanced,
-    "Legacy media key capture (Windows)",
-    "Leave off to use the Windows media overlay and lock screen controls. Turning this on takes media keys away from the overlay",
-    Control::Toggle(BoolKey::MediaSession),
-  ),
-  entry(
-    Category::Advanced,
-    "Allow multiple instances",
-    "For testing: lets you start a second Riff window. Applies after restart. The second window uses its own clean profile.",
-    Control::Panel(Panel::MultiInstance),
-  ),
-  entry(
-    Category::Advanced,
-    "Online lyrics lookup",
-    "Fetch synced and plain lyrics from network providers",
-    Control::VisualToggle(VisualBool::OnlineLyrics),
-  ),
-  entry(
-    Category::Advanced,
-    "Karaoke word highlighting",
-    "Highlight individual words in synchronized lyrics",
-    Control::VisualToggle(VisualBool::KaraokeWords),
-  ),
-  entry(
-    Category::Advanced,
-    "Auto-scroll synced lyrics",
-    "Smoothly follow the active lyric line during playback",
-    Control::VisualToggle(VisualBool::LyricsAutoscroll),
-  ),
-  entry(
-    Category::Advanced,
-    "Mesh follows theme intensity",
-    "Low intensity makes the gradient colors grayer",
-    Control::VisualToggle(VisualBool::MeshFollowIntensity),
-  ),
-  entry(
-    Category::Advanced,
-    "Autoplay similar tracks",
-    "When the queue ends, keep playing more from the same artists, then your wave",
-    Control::Toggle(BoolKey::Autoplay),
-  ),
-  entry(
-    Category::Advanced,
-    "Discovery mode",
-    "For you and the radio skip your liked tracks and favorite artists, only similar ones",
-    Control::Toggle(BoolKey::Discovery),
-  ),
-  entry(
-    Category::Advanced,
-    "My Wave recommendations",
-    "Show personal recommendations on the home page",
-    Control::Toggle(BoolKey::HomeWave),
-  ),
-  entry(
-    Category::Advanced,
-    "Jump back in",
-    "Recently played tracks on the home page",
-    Control::Toggle(BoolKey::HomeRecent),
-  ),
-  entry(
-    Category::Advanced,
-    "Favorite artists",
-    "Favorite artists on home page",
-    Control::Toggle(BoolKey::HomeArtists),
-  ),
-  entry(
-    Category::Advanced,
-    "Home layout",
-    "Spotify: rows of mixes and quick access. Riff: the carousel.",
-    Control::Choice(TextKey::HomeLayout, HOME_LAYOUTS),
-  ),
-  // `index.html:2616-2624`, under `Home layout`.
-  entry(
-    Category::Advanced,
-    "Reduce motion",
-    "Replace spring animations with simple fades",
-    Control::Toggle(BoolKey::ReduceMotion),
-  ),
-  // riff-rs settings that Riff does not have in this section: kept after the Riff rows.
-  entry(
-    Category::Advanced,
-    "Release notifications",
-    "Looks for new releases of followed artists on MusicBrainz at launch, then every 6 hours. Sends the artist names and your IP address.",
-    Control::Toggle(BoolKey::ReleaseCheck),
-  ),
-  entry(
-    Category::Advanced,
-    "Global shortcuts",
-    "",
-    Control::Panel(Panel::Shortcuts),
   ),
   entry(
     Category::Advanced,
@@ -963,9 +964,27 @@ pub const ENTRIES: &[Entry] = &[
   ),
   entry(
     Category::Advanced,
-    "Compact window",
+    "Legacy media key capture (Windows)",
+    "Leave off to use the Windows media overlay and lock screen controls. Turning this on takes media keys away from the overlay",
+    Control::Toggle(BoolKey::MediaSession),
+  ),
+  entry(
+    Category::Advanced,
+    "Global shortcuts",
     "",
-    Control::Panel(Panel::MiniWindow),
+    Control::Panel(Panel::Shortcuts),
+  ),
+  entry(
+    Category::Advanced,
+    "Allow multiple instances",
+    "For testing: lets you start a second Riff window. Applies after restart. The second window uses its own clean profile.",
+    Control::Panel(Panel::MultiInstance),
+  ),
+  entry(
+    Category::Advanced,
+    "Create desktop & app menu shortcut",
+    "Add Riff shortcut to your desktop and system applications menu",
+    Control::Panel(Panel::Launcher),
   ),
   entry(
     Category::Advanced,
@@ -1248,6 +1267,7 @@ impl App {
   pub fn text_pref(&self, key: TextKey) -> &str {
     match key {
       TextKey::UiLang => &self.settings.ui_lang,
+      TextKey::UiFont => self.settings.ui_font.key(),
       TextKey::TrLang => &self.settings.tr_lang,
       TextKey::ThemeMode => match self.settings.theme_mode {
         ThemeMode::Dark => "dark",
@@ -1438,6 +1458,13 @@ impl App {
   fn set_text(&mut self, key: TextKey, value: String) -> Vec<Effect> {
     match key {
       TextKey::UiLang => return self.update(Message::SetLanguage(value)),
+      // Applied at the next launch: the font system caches its matches.
+      TextKey::UiFont => {
+        let Some(font) = UiFont::parse(&value) else {
+          return Vec::new();
+        };
+        self.settings.ui_font = font;
+      }
       TextKey::ThemeMode => {
         let mode = match value.as_str() {
           "light" => ThemeMode::Light,
@@ -1942,7 +1969,7 @@ mod tests {
   fn the_search_finds_a_setting_of_any_category() {
     let found = matching("crossf", |label| label.to_string());
     assert_eq!(found.len(), 1);
-    assert_eq!(found[0].category, Category::Tracks);
+    assert_eq!(found[0].category, Category::Playback);
     assert!(matching("   ", |label| label.to_string()).is_empty());
   }
 
@@ -2029,7 +2056,7 @@ mod tests {
   }
 
   #[test]
-  fn the_discord_rows_are_under_integrations_in_riff_order() {
+  fn the_discord_rows_are_grouped_at_the_top_of_integrations() {
     let labels: Vec<&str> = in_category(Category::Integrations)
       .map(|entry| entry.label)
       .collect();
@@ -2043,7 +2070,7 @@ mod tests {
         "Discord cover",
         "Show when paused",
         "Album on cover hover",
-        "Spotify"
+        "Release notifications"
       ]
     );
     assert!(in_category(Category::Advanced).all(|entry| !entry.label.contains("Discord")));
@@ -2094,25 +2121,133 @@ mod tests {
     assert_eq!(app.settings.discord_time, DiscordTime::Hidden);
   }
 
+  /// Labels of a category, in page order.
+  fn labels(category: Category) -> Vec<&'static str> {
+    in_category(category).map(|entry| entry.label).collect()
+  }
+
+  /// `label` is in `category`, and `next` is the very next row: a switch sits right above what it conditions.
+  fn assert_followed_by(category: Category, label: &str, next: &str) {
+    let rows = labels(category);
+    let at = rows
+      .iter()
+      .position(|row| *row == label)
+      .unwrap_or_else(|| panic!("{label} is not in {category:?}"));
+    assert_eq!(rows.get(at + 1), Some(&next), "{label} then {next}");
+  }
+
   #[test]
-  fn the_motion_rows_sit_where_riff_puts_them() {
-    let interface: Vec<&str> = in_category(Category::Interface)
-      .map(|entry| entry.label)
-      .collect();
-    let at = interface
-      .iter()
-      .position(|label| *label == "Performance mode")
-      .expect("row of the performance mode");
-    assert_eq!(interface[at - 1], "Visualizer sensitivity");
-    assert_eq!(interface[at + 1], "Customize sidebar & home layout");
-    let advanced: Vec<&str> = in_category(Category::Advanced)
-      .map(|entry| entry.label)
-      .collect();
-    let at = advanced
-      .iter()
-      .position(|label| *label == "Reduce motion")
-      .expect("motion reduction row");
-    assert_eq!(advanced[at - 1], "Home layout");
+  fn the_motion_rows_sit_together_in_interface() {
+    assert_followed_by(
+      Category::Interface,
+      "Visualizer sensitivity",
+      "Performance mode",
+    );
+    assert_followed_by(Category::Interface, "Performance mode", "Reduce motion");
+  }
+
+  #[test]
+  fn each_setting_lives_in_the_category_of_its_feature() {
+    let home = labels(Category::Home);
+    assert_eq!(
+      home,
+      [
+        "Home layout",
+        "My Wave recommendations",
+        "Jump back in",
+        "Favorite artists"
+      ]
+    );
+    let playback = labels(Category::Playback);
+    for label in [
+      "Song quality",
+      "Autoplay similar tracks",
+      "Discovery mode",
+      "Crossfade",
+    ] {
+      assert!(playback.contains(&label), "{label}");
+    }
+    let lyrics = labels(Category::Lyrics);
+    for label in [
+      "Online lyrics lookup",
+      "Karaoke word highlighting",
+      "Auto-scroll synced lyrics",
+      "Lyrics translation",
+    ] {
+      assert!(lyrics.contains(&label), "{label}");
+    }
+  }
+
+  #[test]
+  fn advanced_keeps_only_technical_settings() {
+    assert_eq!(
+      labels(Category::Advanced),
+      [
+        "In-app proxy (YouTube / SoundCloud bypass)",
+        "Update yt-dlp automatically",
+        "Legacy media key capture (Windows)",
+        "Global shortcuts",
+        "Allow multiple instances",
+        "Create desktop & app menu shortcut",
+        "Jam relay URL",
+        "Jam rendezvous URL",
+      ]
+    );
+  }
+
+  #[test]
+  fn a_switch_sits_right_above_what_it_conditions() {
+    assert_followed_by(Category::Home, "Home layout", "My Wave recommendations");
+    assert_followed_by(Category::Lyrics, "Online lyrics lookup", "Lyrics source");
+    assert_followed_by(Category::Lyrics, "Translation", "Lyrics translation");
+    assert_followed_by(
+      Category::Lyrics,
+      "Karaoke word highlighting",
+      "Word-by-word source",
+    );
+    assert_followed_by(
+      Category::Interface,
+      "Hide engine buttons",
+      "Compact engine buttons",
+    );
+    assert_followed_by(
+      Category::Theme,
+      "Mesh gradient brightness",
+      "Mesh follows theme intensity",
+    );
+  }
+
+  #[test]
+  fn a_category_has_at_least_three_settings_or_is_a_fixed_page() {
+    for category in [Category::Home, Category::Playback, Category::Lyrics] {
+      assert!(labels(category).len() >= 3, "{category:?}");
+    }
+  }
+
+  #[test]
+  fn the_interface_font_is_chosen_from_interface_and_waits_for_a_restart() {
+    let entry = in_category(Category::Interface)
+      .find(|entry| entry.label == "Interface font")
+      .expect("font row");
+    assert_eq!(entry.hint, "Restart Riff to apply");
+    let mut app = app();
+    assert_eq!(app.text_pref(TextKey::UiFont), "google-sans");
+    let effects = send(
+      &mut app,
+      SettingsMessage::SetText(TextKey::UiFont, "verdana".into()),
+    );
+    assert!(saved(&effects));
+    assert_eq!(app.settings.ui_font, UiFont::Verdana);
+    assert_eq!(app.text_pref(TextKey::UiFont), "verdana");
+    let effects = send(
+      &mut app,
+      SettingsMessage::SetText(TextKey::UiFont, "comic-sans".into()),
+    );
+    assert!(effects.is_empty());
+    assert_eq!(app.settings.ui_font, UiFont::Verdana);
+    for (value, _) in UI_FONTS {
+      assert!(UiFont::parse(value).is_some(), "{value}");
+    }
   }
 
   #[test]

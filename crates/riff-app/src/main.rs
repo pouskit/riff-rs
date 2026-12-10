@@ -102,6 +102,10 @@ fn main() -> iced::Result {
   riff_app::system::platform::windows_shell::set_process_app_id(riff_app::system::launcher::APP_ID);
   let window_state = PersistedWindowState::read(&paths::window_state_path()).unwrap_or_default();
   let args = StartArgs::parse(raw_args);
+  // Applied when the fonts are loaded below, before the first text is laid out.
+  fonts::select(riff_app::settings::read_ui_font(
+    &riff_app::settings::settings_path(),
+  ));
   let app = iced::daemon(
     move || Program::boot(&args, window_state.settings()),
     Program::update,

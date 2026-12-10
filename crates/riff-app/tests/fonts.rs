@@ -74,6 +74,14 @@ fn the_four_google_sans_weights_render_with_growing_ink() {
   );
 }
 
+/// The UI fonts name no family: loading the fonts must point the generic one at Google Sans by default.
+#[test]
+fn the_ui_font_resolves_to_google_sans_by_default() {
+  let ui = ink(SAMPLE, fonts::UI, 24.0);
+  let named = ink(SAMPLE, Font::with_name(fonts::UI_FAMILY), 24.0);
+  assert_eq!(ui, named);
+}
+
 #[test]
 fn the_embedded_font_replaces_the_system_one() {
   let google = ink(SAMPLE, fonts::UI, 24.0);

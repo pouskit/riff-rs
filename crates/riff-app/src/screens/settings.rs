@@ -671,20 +671,26 @@ fn accent_control(app: &App) -> Element<'_, Message> {
   let margin = metrics::SWATCH_RING + metrics::SWATCH_RING_OFFSET;
   let cells = ACCENT_SWATCHES.iter().map(|hex| {
     let fill = hex.parse::<Color>().unwrap_or(Color::BLACK);
-    swatch_cell(
-      p,
-      fill,
-      current == *hex,
-      None,
-      send(SettingsMessage::AccentInput((*hex).to_string())),
+    tip(
+      swatch_cell(
+        p,
+        fill,
+        current == *hex,
+        None,
+        send(SettingsMessage::AccentInput((*hex).to_string())),
+      ),
+      (*hex).to_string(),
     )
   });
-  let plus = swatch_cell(
-    p,
-    p.roles.highest,
-    false,
-    Some(icons::glyph_px(icons::ADD, 14.0)),
-    send(SettingsMessage::AccentToggle),
+  let plus = tip(
+    swatch_cell(
+      p,
+      p.roles.highest,
+      false,
+      Some(icons::glyph_px(icons::ADD, 14.0)),
+      send(SettingsMessage::AccentToggle),
+    ),
+    app.i18n.t("Custom color"),
   );
   // The rings overflow the swatches: the row tightens by their margin to keep Riff's 36 + 10 px step.
   let picker = Row::with_children(cells.chain([plus]))
@@ -1514,8 +1520,8 @@ fn panel<'a>(app: &'a App, panel: Panel) -> Element<'a, Message> {
     Panel::Cache => super::manage::cache_panel(app),
     Panel::Backups => super::manage::backups_panel(app),
     Panel::Proxy => super::manage::proxy_panel(app),
-    Panel::YtDlp => super::manage::yt_dlp_panel(app),
-    Panel::MultiInstance => super::manage::multi_instance_panel(app),
+    // Rendered by `settings_system::advanced_row`: the whole row is the title and its switch.
+    Panel::YtDlp | Panel::MultiInstance => space().into(),
     Panel::Diagnostics => super::manage::diagnostics_panel(app),
     Panel::AccountBackup => super::manage::account_panel(app),
     Panel::Shortcuts => super::system::shortcuts_panel(app),
@@ -1848,7 +1854,10 @@ fn category_icon(category: Category) -> &'static str {
     Category::Interface => icons::SET_INTERFACE,
     Category::Theme | Category::CustomThemes => icons::SET_THEME,
     Category::Banners => icons::SET_BANNERS,
+    Category::Home => icons::SET_HOME,
     Category::Tracks => icons::SET_TRACKS,
+    Category::Playback => icons::SET_PLAYBACK,
+    Category::Lyrics => icons::SET_LYRICS,
     Category::Integrations => icons::SET_INTEGRATIONS,
     Category::Storage => icons::SET_STORAGE,
     Category::Advanced => icons::SET_ADVANCED,
@@ -2303,10 +2312,13 @@ fn replica_row<'a>(
     .order_drag
     .filter(|(dragging, _)| *dragging == list)
     .map(|(_, at)| at);
-  let step = |glyph: &'static str, to: usize| {
-    icon_px_button(
-      glyph,
-      Some(send(SettingsMessage::OrderMove(list, index, to))),
+  let step = |glyph: &'static str, to: usize, label: &str| {
+    tip(
+      icon_px_button(
+        glyph,
+        Some(send(SettingsMessage::OrderMove(list, index, to))),
+      ),
+      app.i18n.t(label),
     )
   };
   let line = container(
@@ -2320,8 +2332,12 @@ fn replica_row<'a>(
         .font(fonts::MEDIUM)
         .color(p.roles.on_surface)
         .width(Fill),
-      step(icons::PL_CHEVRON_UP, index.saturating_sub(1)),
-      step(icons::PL_CHEVRON_DOWN, (index + 1).min(count - 1)),
+      step(icons::PL_CHEVRON_UP, index.saturating_sub(1), "Move up"),
+      step(
+        icons::PL_CHEVRON_DOWN,
+        (index + 1).min(count - 1),
+        "Move down"
+      ),
     ]
     .spacing(metrics::CUSTOMIZER_ROW_GAP)
     .align_y(Vertical::Center),
@@ -2551,8 +2567,8 @@ mod tests {
   }
 
   #[test]
-  fn account_is_not_in_the_navigation_of_riff() {
-    assert_eq!(nav_categories().count(), 10);
+  fn account_is_not_in_the_navigation() {
+    assert_eq!(nav_categories().count(), Category::ALL.len() - 1);
     assert!(nav_categories().all(|category| category != Category::Account));
     assert_eq!(category_icon(Category::CustomThemes), icons::SET_THEME);
   }
