@@ -9,21 +9,17 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver};
 use std::time::{Duration, Instant};
 use tokio::sync::mpsc::UnboundedSender;
-use windows::Win32::Foundation::{HANDLE, HINSTANCE, HWND, LPARAM, LRESULT, WPARAM};
+use windows::Win32::Foundation::{HINSTANCE, HWND, LPARAM, LRESULT, WPARAM};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
-use windows::Win32::System::Power::{
-  HPOWERNOTIFY, RegisterSuspendResumeNotification, UnregisterSuspendResumeNotification,
-};
 use windows::Win32::System::RemoteDesktop::{
   NOTIFY_FOR_THIS_SESSION, WTSRegisterSessionNotification, WTSUnRegisterSessionNotification,
 };
 use windows::Win32::System::Threading::GetCurrentThreadId;
 use windows::Win32::UI::WindowsAndMessaging::{
-  CreateWindowExW, DEVICE_NOTIFY_WINDOW_HANDLE, DefWindowProcW, DestroyWindow, DispatchMessageW,
-  GetMessageW, HWND_MESSAGE, MSG, PBT_APMRESUMEAUTOMATIC, PBT_APMRESUMESUSPEND, PM_NOREMOVE,
-  PeekMessageW, PostThreadMessageW, RegisterClassW, TranslateMessage, WM_APP, WM_ENDSESSION,
-  WM_POWERBROADCAST, WM_QUERYENDSESSION, WM_WTSSESSION_CHANGE, WNDCLASSW, WS_OVERLAPPED,
-  WTS_SESSION_UNLOCK,
+  CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, GetMessageW, HWND_MESSAGE, MSG,
+  PBT_APMRESUMEAUTOMATIC, PBT_APMRESUMESUSPEND, PM_NOREMOVE, PeekMessageW, PostThreadMessageW,
+  RegisterClassW, TranslateMessage, WM_APP, WM_ENDSESSION, WM_POWERBROADCAST, WM_QUERYENDSESSION,
+  WM_WTSSESSION_CHANGE, WNDCLASSW, WS_OVERLAPPED, WTS_SESSION_UNLOCK,
 };
 use windows::core::w;
 
@@ -58,9 +54,7 @@ unsafe extern "system" fn power_proc(
   wparam: WPARAM,
   lparam: LPARAM,
 ) -> LRESULT {
-  if message == WM_POWERBROADCAST {
-    power_broadcast("power", wparam);
-  } else if message == WM_WTSSESSION_CHANGE && wparam.0 as u32 == WTS_SESSION_UNLOCK {
+  if message == WM_WTSSESSION_CHANGE && wparam.0 as u32 == WTS_SESSION_UNLOCK {
     signal_resumed();
   }
   // SAFETY: direct call of the default procedure with the received arguments.
@@ -70,12 +64,9 @@ unsafe extern "system" fn power_proc(
 /// Thread message that only makes `GetMessageW` return after a wake or unlock (distinct from `WM_APP`).
 const WM_POWER_FLAGS: u32 = WM_APP + 1;
 
-/// Windowless window that receives sleep and unlock messages.
-struct PowerWatcher {
-  window: HWND,
-  /// Directed suspend/resume notifications: a message-only window gets no broadcast.
-  power: Option<HPOWERNOTIFY>,
-}
+/// Windowless window that receives unlock messages. Sleep goes to `SessionWatcher`: a message-only
+/// window received no `WM_POWERBROADCAST` on a real S3 resume, even with `RegisterSuspendResumeNotification`.
+struct PowerWatcher(HWND);
 
 impl PowerWatcher {
   fn create() -> io::Result<Self> {
@@ -105,25 +96,17 @@ impl PowerWatcher {
       )
       .map_err(io::Error::other)?;
       let _ = WTSRegisterSessionNotification(window, NOTIFY_FOR_THIS_SESSION);
-      // SAFETY (this call): `window` is valid; the registration is released in `Drop`.
-      let power = RegisterSuspendResumeNotification(HANDLE(window.0), DEVICE_NOTIFY_WINDOW_HANDLE)
-        .inspect(|_| tracing::info!("suspend/resume notification registered"))
-        .inspect_err(|error| tracing::warn!(%error, "wake from sleep not notified"))
-        .ok();
-      Ok(Self { window, power })
+      Ok(Self(window))
     }
   }
 }
 
 impl Drop for PowerWatcher {
   fn drop(&mut self) {
-    // SAFETY: the window and the registration were created by `create` on this thread.
+    // SAFETY: the window was created by `create` on this thread.
     unsafe {
-      if let Some(power) = self.power.take() {
-        let _ = UnregisterSuspendResumeNotification(power);
-      }
-      let _ = WTSUnRegisterSessionNotification(self.window);
-      let _ = DestroyWindow(self.window);
+      let _ = WTSUnRegisterSessionNotification(self.0);
+      let _ = DestroyWindow(self.0);
     }
   }
 }
