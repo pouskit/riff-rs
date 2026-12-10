@@ -2731,6 +2731,18 @@ impl App {
         }
         Vec::new()
       }
+      UiMessage::SavedAlbumsScrolled {
+        offset,
+        width,
+        height,
+      } => {
+        self.ui.saved_albums_view = Some(crate::ui::GridViewport {
+          offset,
+          width,
+          height,
+        });
+        Vec::new()
+      }
       UiMessage::LocalAlbumsScrolled(offset) => {
         self.ui.local_albums_scroll = offset;
         Vec::new()

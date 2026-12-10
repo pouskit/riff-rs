@@ -315,19 +315,46 @@ fn result_card<'a>(
   )
 }
 
+/// Cards kept on each side of the visible part of an album strip.
+const STRIP_MARGIN: usize = 2;
+
+/// Cards to build for a strip of `count` cards seen through `width` and scrolled by `offset`, with the
+/// widths of the spacers before and after them: the strip keeps its full width, so the scroll bar and
+/// offsets are those of a strip that is built whole. An offset beyond the content is clamped.
+pub fn strip_window(count: usize, offset: f32, width: f32) -> (std::ops::Range<usize>, f32, f32) {
+  let pitch = metrics::CARD_WIDTH + metrics::ROW_GAP;
+  let content = (count as f32 * pitch - metrics::ROW_GAP).max(0.0);
+  let offset = offset.max(0.0).min((content - width).max(0.0));
+  let first = (offset / pitch).floor() as usize;
+  let last = ((offset + width) / pitch).ceil() as usize;
+  let start = first.saturating_sub(STRIP_MARGIN).min(count);
+  let end = last.saturating_add(STRIP_MARGIN).min(count).max(start);
+  (
+    start..end,
+    start as f32 * pitch,
+    (count - end) as f32 * pitch,
+  )
+}
+
 /// `.search-albums-row`: horizontal scrolling with no bar, edge fade beyond 4 px (`updateRowFade`).
+/// Only the cards near the visible part are built: `cards` receives their absolute indices.
 pub(super) fn albums_strip<'a>(
   app: &App,
   roles: Roles,
   count: usize,
   offset: f32,
   on_scroll: fn(f32) -> Message,
-  cards: impl Fn() -> Vec<Element<'a, Message>> + 'a,
+  cards: impl Fn(std::ops::Range<usize>) -> Vec<Element<'a, Message>> + 'a,
 ) -> Element<'a, Message> {
   let height = metrics::ROW_PADDING_TOP + metrics::CARD_HEIGHT + metrics::ROW_PADDING_BOTTOM;
   let fade = text_fade(app, roles);
   responsive(move |size: Size| {
-    let cards = Row::with_children(cards()).spacing(metrics::ROW_GAP);
+    let (range, lead, trail) = strip_window(count, offset, size.width);
+    let cards = Row::with_children(cards(range)).spacing(metrics::ROW_GAP);
+    let cards = Row::new()
+      .push(space().width(lead))
+      .push(cards)
+      .push(space().width(trail));
     let scroller = scrollable(cards)
       .direction(Direction::Horizontal(
         Scrollbar::new().width(0).scroller_width(0).margin(0),
@@ -377,10 +404,12 @@ fn albums_row<'a>(app: &'a App, roles: Roles) -> Element<'a, Message> {
     albums.len(),
     app.ui.search.albums_scroll,
     |offset| ui(UiMessage::SearchAlbumsScrolled(offset)),
-    move || {
+    move |range| {
       albums
         .iter()
         .enumerate()
+        .skip(range.start)
+        .take(range.len())
         .map(|(index, album)| result_card(app, roles, album, index))
         .collect()
     },
@@ -622,6 +651,49 @@ mod tests {
       artist: artist.then(ArtistCard::default),
       ..SearchState::default()
     }
+  }
+
+  /// Width of the row built from the window: spacers, visible cards and the gaps between cards.
+  fn built_width(window: &(std::ops::Range<usize>, f32, f32)) -> f32 {
+    let shown = window.0.len();
+    window.1
+      + window.2
+      + shown as f32 * metrics::CARD_WIDTH
+      + shown.saturating_sub(1) as f32 * metrics::ROW_GAP
+  }
+
+  fn full_width(count: usize) -> f32 {
+    if count == 0 {
+      return 0.0;
+    }
+    count as f32 * metrics::CARD_WIDTH + (count - 1) as f32 * metrics::ROW_GAP
+  }
+
+  #[test]
+  fn the_strip_window_keeps_the_total_width_at_every_position() {
+    let pitch = metrics::CARD_WIDTH + metrics::ROW_GAP;
+    let view = 1000.0;
+    for count in [0, 1, 3, 100] {
+      let max = (full_width(count) - view).max(0.0);
+      for offset in [0.0, max / 2.0, max, max + 5000.0, -10.0, f32::NAN] {
+        let window = strip_window(count, offset, view);
+        assert!(window.0.end <= count);
+        let diff = (built_width(&window) - full_width(count)).abs();
+        assert!(diff < 0.01, "count {count} offset {offset}: {diff}");
+      }
+    }
+    let middle = strip_window(100, 50.0 * pitch, view);
+    assert!(middle.0.contains(&50));
+    assert!(middle.0.len() < 20, "{:?}", middle.0);
+    assert_eq!(strip_window(100, 0.0, view).0.start, 0);
+    assert_eq!(strip_window(100, 1.0e9, view).0.end, 100);
+  }
+
+  #[test]
+  fn a_strip_that_fits_its_width_is_built_whole_whatever_the_stale_offset() {
+    let window = strip_window(3, 4000.0, 2000.0);
+    assert_eq!(window.0, 0..3);
+    assert_eq!((window.1, window.2), (0.0, 0.0));
   }
 
   #[test]

@@ -76,6 +76,9 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 /// Maximum size of the navigation history.
 pub const MAX_BACK_STACK: usize = 50;
 /// Release check: delay after launch, then period.
+/// Width assumed for the "My files" album strip when asking for covers (a 4K screen): the real width is
+/// unknown outside the view, and asking for a few more covers costs less than missing visible ones.
+const STRIP_WANTED_WIDTH: f32 = 3840.0;
 const RELEASE_LAUNCH_DELAY: Duration = Duration::from_secs(30);
 const RELEASE_POLL: Duration = Duration::from_secs(6 * 3600);
 /// YouTube Music likes sync: delay after launch, then period.
@@ -1410,6 +1413,11 @@ impl App {
       }
     }
     self.screen = screen;
+    if matches!(screen, Screen::Albums | Screen::Library) {
+      // The scrollables restart at the top: the windows built from the old offsets would be empty.
+      self.ui.saved_albums_view = None;
+      self.ui.local_albums_scroll = 0.0;
+    }
     self.ui.search.history_open = false;
     if !screen.is_remembered() {
       return Vec::new();
@@ -1489,11 +1497,21 @@ impl App {
           .into_iter()
           .for_each(|url| add(Some(url), images::SIZE_CARD));
       }
-      Screen::Albums => self
-        .data
-        .saved_albums
-        .iter()
-        .for_each(|album| add(album.cover.clone(), images::SIZE_CARD)),
+      Screen::Albums => {
+        let albums = &self.data.saved_albums;
+        let shown = self.ui.saved_albums_view.map_or(
+          0..albums.len().min(crate::screens::albums::INITIAL_WANTED),
+          |view| {
+            let size = iced::Size::new(view.width, view.height);
+            crate::screens::albums::grid_window(size, albums.len(), view.offset).cards(albums.len())
+          },
+        );
+        albums
+          .iter()
+          .skip(shown.start)
+          .take(shown.len())
+          .for_each(|album| add(album.cover.clone(), images::SIZE_CARD));
+      }
       Screen::Playlists => self
         .data
         .playlists
@@ -1516,9 +1534,19 @@ impl App {
           images::SIZE_CARD,
         );
       }
-      Screen::Library => crate::screens::library::local_albums(&self.data.local_files)
-        .into_iter()
-        .for_each(|(_, _, cover, _)| add(cover, images::SIZE_CARD)),
+      Screen::Library => {
+        let albums = crate::screens::library::local_albums(&self.data.local_files);
+        let (shown, _, _) = crate::screens::search::strip_window(
+          albums.len(),
+          self.ui.local_albums_scroll,
+          STRIP_WANTED_WIDTH,
+        );
+        albums
+          .into_iter()
+          .skip(shown.start)
+          .take(shown.len())
+          .for_each(|(_, _, cover, _)| add(cover, images::SIZE_CARD));
+      }
       Screen::Album => {
         add(self.ui.album.album.cover.clone(), images::SIZE_HERO);
         self

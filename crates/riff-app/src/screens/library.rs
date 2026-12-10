@@ -33,13 +33,13 @@ const PAGE_ID: &str = "list-local";
 #[must_use]
 pub fn local_albums(files: &[Track]) -> Vec<(String, String, Option<String>, usize)> {
   let mut albums: Vec<(String, String, Option<String>, usize)> = Vec::new();
-  let mut index: HashMap<String, usize> = HashMap::new();
+  let mut index: HashMap<&str, usize> = HashMap::new();
   for track in files {
     let name = track.album.as_deref().unwrap_or("").trim();
     if name.is_empty() {
       continue;
     }
-    let at = *index.entry(name.to_string()).or_insert_with(|| {
+    let at = *index.entry(name).or_insert_with(|| {
       albums.push((
         name.to_string(),
         track.artist.clone().unwrap_or_default(),
@@ -248,10 +248,12 @@ fn albums_row<'a>(app: &'a App, roles: Roles) -> Option<Element<'a, Message>> {
     count,
     app.ui.local_albums_scroll,
     |offset| ui(UiMessage::LocalAlbumsScrolled(offset)),
-    move || {
+    move |range| {
       albums
         .iter()
         .enumerate()
+        .skip(range.start)
+        .take(range.len())
         .map(|(index, (name, artist, cover, tracks))| {
           let plural = if *tracks == 1 { "" } else { "s" };
           let sub = if artist.is_empty() {
@@ -416,6 +418,25 @@ mod tests {
     assert_eq!(names, ["Zebra", "Alpha"]);
     assert_eq!(albums[0].1, "A", "artist of the first track");
     assert_eq!(albums[0].3, 2);
+  }
+
+  #[test]
+  fn six_tracks_give_the_same_albums_counts_and_first_cover() {
+    let albums = local_albums(&[
+      track("B", "X", None),
+      track("A", "Y", Some("a1")),
+      track(" B ", "Z", Some("b1")),
+      track("", "Y", Some("none")),
+      track("A", "W", Some("a2")),
+      track("B", "X", Some("b2")),
+    ]);
+    assert_eq!(
+      albums,
+      [
+        ("B".to_string(), "X".to_string(), Some("b1".to_string()), 3),
+        ("A".to_string(), "Y".to_string(), Some("a1".to_string()), 2),
+      ]
+    );
   }
 
   #[test]

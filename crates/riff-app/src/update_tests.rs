@@ -3814,6 +3814,95 @@ fn wanted_images_cover_the_visible_rows_only() {
   assert!(app.wanted_images().iter().any(|key| key.url == "u500"));
 }
 
+fn saved_albums(count: usize) -> Vec<crate::user_data::SavedAlbum> {
+  (0..count)
+    .map(|index| crate::user_data::SavedAlbum {
+      cover: Some(format!("c{index}")),
+      ..crate::user_data::SavedAlbum::default()
+    })
+    .collect()
+}
+
+fn card_covers(app: &App) -> Vec<usize> {
+  app
+    .wanted_images()
+    .iter()
+    .filter(|key| key.size == crate::images::SIZE_CARD)
+    .filter_map(|key| key.url.strip_prefix('c')?.parse().ok())
+    .collect()
+}
+
+#[test]
+fn the_albums_grid_asks_for_the_first_cards_before_any_scroll_event() {
+  let mut app = app();
+  app.data.saved_albums = saved_albums(500);
+  app.update(Message::Navigate(Screen::Albums));
+  let covers = card_covers(&app);
+  assert_eq!(covers.len(), crate::screens::albums::INITIAL_WANTED);
+  assert_eq!(covers[0], 0);
+}
+
+#[test]
+fn the_albums_grid_asks_only_for_the_visible_rows_once_scrolled() {
+  let mut app = app();
+  app.data.saved_albums = saved_albums(500);
+  app.update(Message::Navigate(Screen::Albums));
+  let size = iced::Size::new(1318.0, 900.0);
+  let (columns, side, _) = crate::screens::albums::layout(size, 500);
+  let pitch = crate::screens::albums::row_pitch(side);
+  ui(
+    &mut app,
+    UiMessage::SavedAlbumsScrolled {
+      offset: 40.0 * pitch,
+      width: size.width,
+      height: size.height,
+    },
+  );
+  let covers = card_covers(&app);
+  assert!(!covers.is_empty());
+  assert!(covers.contains(&(40 * columns)));
+  assert!(
+    covers
+      .iter()
+      .all(|index| *index >= 38 * columns && *index < 50 * columns)
+  );
+  assert!(!covers.contains(&0));
+  app.update(Message::Navigate(Screen::Home));
+  app.update(Message::Navigate(Screen::Albums));
+  assert!(
+    card_covers(&app).contains(&0),
+    "reopening starts at the top"
+  );
+}
+
+#[test]
+fn the_local_albums_strip_asks_only_for_the_window_around_its_scroll() {
+  let mut app = app();
+  app.data.local_files = (0..500)
+    .map(|index| Track {
+      album: Some(format!("album {index}")),
+      thumbnail: Some(format!("c{index}")),
+      ..track(&format!("i{index}"))
+    })
+    .collect();
+  app.update(Message::Navigate(Screen::Library));
+  let at_start = card_covers(&app);
+  assert!(
+    at_start.contains(&0) && !at_start.contains(&200),
+    "{at_start:?}"
+  );
+  assert!(at_start.len() < 40, "{}", at_start.len());
+  app.ui.local_albums_scroll = 200.0
+    * (crate::theme::tokens::search_results::CARD_WIDTH
+      + crate::theme::tokens::search_results::ROW_GAP);
+  let scrolled = card_covers(&app);
+  assert!(
+    scrolled.contains(&200) && !scrolled.contains(&0),
+    "{scrolled:?}"
+  );
+  assert!(scrolled.len() < 40, "{}", scrolled.len());
+}
+
 /// The "Liked tracks" page scrolls as one block: the list scrolling is that of the page minus the header.
 #[test]
 fn the_favorites_page_scroll_is_relative_to_the_list() {
