@@ -206,19 +206,28 @@ fn scan_quoted(b: &[u8], i: usize, quote: u8) -> usize {
   }
 }
 
-/// End of a Rhai character literal opening at `i`: one char or one escape (`\n`, `\xHH`, `\uHHHH`,
-/// `\UHHHHHHHH`) then `'`. `None` for a lone apostrophe, which stays plain text.
+/// End of a Rhai character literal opening at `i`: one char or one escape then `'`. Escapes follow
+/// the rhai 1.27 tokenizer: `\r \n \t \\ \'`, and `\xHH`, `\uHHHH`, `\UHHHHHHHH` naming a valid char.
+/// `None` for a lone apostrophe or a malformed literal, which stay plain text.
 fn scan_char(line: &str, i: usize) -> Option<usize> {
   let b = line.as_bytes();
   let body = i + 1;
   let close = if b.get(body) == Some(&b'\\') {
-    let len = match b.get(body + 1)? {
-      b'x' => 4,
-      b'u' => 6,
-      b'U' => 10,
-      _ => 2,
+    let hex = match b.get(body + 1)? {
+      b'r' | b'n' | b't' | b'\\' | b'\'' => 0,
+      b'x' => 2,
+      b'u' => 4,
+      b'U' => 8,
+      _ => return None,
     };
-    body + len
+    if hex > 0 {
+      let digits = line.get(body + 2..body + 2 + hex)?;
+      if !digits.bytes().all(|c| c.is_ascii_hexdigit()) {
+        return None;
+      }
+      char::from_u32(u32::from_str_radix(digits, 16).ok()?)?;
+    }
+    body + 2 + hex
   } else {
     let c = line.get(body..)?.chars().next()?;
     if c == '\'' {
@@ -456,6 +465,22 @@ mod tests {
         (r#""x\"y""#, Token::String),
         ("'c'", Token::String),
         (r"'\''", Token::String)
+      ]
+    );
+  }
+
+  #[test]
+  fn rhai_malformed_char_escapes_stay_plain() {
+    assert_eq!(
+      one(
+        Lang::Rhai,
+        "a = '\\uzzzz' + '\\xG1' + '\\uD800' + '\\q' + '\\n' + '\\'' + '\\U0001F3B5' let"
+      ),
+      vec![
+        ("'\\n'", Token::String),
+        ("'\\''", Token::String),
+        ("'\\U0001F3B5'", Token::String),
+        ("let", Token::Keyword)
       ]
     );
   }
