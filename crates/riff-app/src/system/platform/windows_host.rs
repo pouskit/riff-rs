@@ -34,28 +34,34 @@ static WOKE: AtomicBool = AtomicBool::new(false);
 /// The two wake notifications often arrive together: a second one within this delay is ignored.
 const WAKE_COALESCE: Duration = Duration::from_secs(5);
 
+/// Raises `RESUMED` and wakes the loop: the notification is sent and handled inside `GetMessageW`,
+/// which only returns on a posted message, so one is posted to the own thread to read the flags now.
+fn signal_resumed() {
+  RESUMED.store(true, Ordering::SeqCst);
+  // SAFETY: called from a window procedure running on the system thread, whose message queue exists.
+  let _ = unsafe { PostThreadMessageW(GetCurrentThreadId(), WM_POWER_FLAGS, WPARAM(0), LPARAM(0)) };
+}
+
+/// `WM_POWERBROADCAST` received by the window `source`: logged, and a resume raises `WOKE`.
+fn power_broadcast(source: &'static str, wparam: WPARAM) {
+  let code = wparam.0 as u32;
+  tracing::info!(window = source, wparam = code, "WM_POWERBROADCAST received");
+  if matches!(code, PBT_APMRESUMEAUTOMATIC | PBT_APMRESUMESUSPEND) {
+    WOKE.store(true, Ordering::SeqCst);
+    signal_resumed();
+  }
+}
+
 unsafe extern "system" fn power_proc(
   window: HWND,
   message: u32,
   wparam: WPARAM,
   lparam: LPARAM,
 ) -> LRESULT {
-  let woke = message == WM_POWERBROADCAST
-    && matches!(
-      wparam.0 as u32,
-      PBT_APMRESUMEAUTOMATIC | PBT_APMRESUMESUSPEND
-    );
-  let resumed = woke || (message == WM_WTSSESSION_CHANGE && wparam.0 as u32 == WTS_SESSION_UNLOCK);
-  if woke {
-    WOKE.store(true, Ordering::SeqCst);
-  }
-  if resumed {
-    RESUMED.store(true, Ordering::SeqCst);
-    // The notification is sent and handled inside `GetMessageW`, which only returns on a posted message:
-    // post one to the own thread so the loop reads the flags now.
-    // SAFETY: the window procedure runs on the system thread, whose message queue exists.
-    let _ =
-      unsafe { PostThreadMessageW(GetCurrentThreadId(), WM_POWER_FLAGS, WPARAM(0), LPARAM(0)) };
+  if message == WM_POWERBROADCAST {
+    power_broadcast("power", wparam);
+  } else if message == WM_WTSSESSION_CHANGE && wparam.0 as u32 == WTS_SESSION_UNLOCK {
+    signal_resumed();
   }
   // SAFETY: direct call of the default procedure with the received arguments.
   unsafe { DefWindowProcW(window, message, wparam, lparam) }
@@ -101,6 +107,7 @@ impl PowerWatcher {
       let _ = WTSRegisterSessionNotification(window, NOTIFY_FOR_THIS_SESSION);
       // SAFETY (this call): `window` is valid; the registration is released in `Drop`.
       let power = RegisterSuspendResumeNotification(HANDLE(window.0), DEVICE_NOTIFY_WINDOW_HANDLE)
+        .inspect(|_| tracing::info!("suspend/resume notification registered"))
         .inspect_err(|error| tracing::warn!(%error, "wake from sleep not notified"))
         .ok();
       Ok(Self { window, power })
@@ -138,6 +145,11 @@ unsafe extern "system" fn session_proc(
         crate::resume::flush();
       }
       LRESULT(0)
+    }
+    // Top-level windows receive the power broadcast, unlike the message-only one.
+    WM_POWERBROADCAST => {
+      power_broadcast("session", wparam);
+      LRESULT(1)
     }
     // SAFETY: direct call of the default procedure with the received arguments.
     _ => unsafe { DefWindowProcW(window, message, wparam, lparam) },

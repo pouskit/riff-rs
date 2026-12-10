@@ -517,6 +517,7 @@ mod tests {
   use crate::ui::PlayerMessage;
   use crate::user_data::UserData;
   use crate::window::PersistedWindowState;
+  use riff_audio::{AudioError, Event as AudioEvent};
 
   fn track(id: &str, artist: &str) -> Track {
     Track {
@@ -669,10 +670,10 @@ mod tests {
     app.plugin_events();
     app.playback.is_playing = true;
     app.plugin_events();
-    app.update(Message::Player(PlayerMessage::Woke));
-    let refresh = app.player.wake_gen;
-    app.update(Message::Player(PlayerMessage::WakeRefresh(refresh)));
-    assert!(app.player.loading, "the wake refresh resolves again");
+    app.update(Message::Audio(AudioEvent::Error(AudioError::Source(
+      "x".to_string(),
+    ))));
+    assert!(app.player.loading, "the interrupted stream resolves again");
     assert!(
       !app
         .plugin_events()

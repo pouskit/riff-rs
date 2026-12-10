@@ -208,7 +208,15 @@ pub async fn audio_proxy(core: &Arc<Core>, method: Method, params: Params) -> Co
       );
       evict_stream_cache(core, &initial);
       evict_stream_cache(core, current.as_str());
-      return proxy_error(502, "Upstream error");
+      // The upstream status stays readable: 403/404/410 mean an expired URL, not a network fault.
+      return Ok(Reply::buffered(
+        502,
+        vec![
+          ("access-control-allow-origin".to_string(), "*".to_string()),
+          ("x-upstream-status".to_string(), status.as_u16().to_string()),
+        ],
+        Bytes::from_static(b"Upstream error"),
+      ));
     }
     break resp;
   };

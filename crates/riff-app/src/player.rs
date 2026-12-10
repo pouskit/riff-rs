@@ -11,6 +11,8 @@ const PLAY_HISTORY_MAX: usize = 100;
 const PREPARE_AFTER: Duration = Duration::from_secs(5);
 const RADIO_REFILL_REMAINING: usize = 3;
 pub(crate) const MAX_STREAM_RETRIES: u32 = 2;
+/// Continuous playback after a retry that restores all the retries.
+const RETRY_RESET_AFTER: Duration = Duration::from_secs(30);
 const CUT_MIN_DURATION: f64 = 25.0;
 const CUT_MARGIN: f64 = 12.0;
 const CROSSFADE_MIN_DURATION: f64 = 20.0;
@@ -84,14 +86,10 @@ pub struct PlayerState {
   /// Changes only when another track (or the same one again) starts, not when its stream is resolved again.
   pub track_gen: u64,
   pub stream_retries: u32,
+  /// First position played after the last retry.
+  retry_anchor: Option<Duration>,
   /// Failed resolutions of the current track since the last success.
   pub resolve_failures: u32,
-  /// Woke from sleep while paused: the loaded source is dead, the next play resolves again.
-  pub stale_source: bool,
-  /// Generation of the last wake: a delayed refresh from an older wake or track is ignored.
-  pub wake_gen: u64,
-  /// A wake refresh is under way (audio paused, resuming on the fresh source).
-  pub wake_refreshing: bool,
   crossfade_triggered: bool,
   prepared: bool,
   rng: u64,
@@ -117,10 +115,8 @@ impl PlayerState {
       token: 0,
       track_gen: 0,
       stream_retries: 0,
+      retry_anchor: None,
       resolve_failures: 0,
-      stale_source: false,
-      wake_gen: 0,
-      wake_refreshing: false,
       crossfade_triggered: false,
       prepared: false,
       rng: seed | 1,
@@ -178,10 +174,8 @@ impl PlayerState {
     self.token += 1;
     self.track_gen += 1;
     self.stream_retries = 0;
+    self.retry_anchor = None;
     self.resolve_failures = 0;
-    self.stale_source = false;
-    self.wake_gen += 1;
-    self.wake_refreshing = false;
     self.crossfade_triggered = false;
     self.crossfade_pending = false;
     self.prepared = false;
@@ -460,6 +454,7 @@ impl PlayerState {
       && self.stream_retries < MAX_STREAM_RETRIES
     {
       self.stream_retries += 1;
+      self.retry_anchor = None;
       return EndStep::Recover(position);
     }
     EndStep::Next
@@ -473,6 +468,7 @@ impl PlayerState {
       return false;
     }
     self.stream_retries += 1;
+    self.retry_anchor = None;
     self.token += 1;
     self.loading = true;
     true
@@ -491,6 +487,13 @@ impl PlayerState {
     live: bool,
   ) -> PositionTriggers {
     let mut triggers = PositionTriggers::default();
+    if self.stream_retries > 0 {
+      let anchor = *self.retry_anchor.get_or_insert(position);
+      if position.saturating_sub(anchor) >= RETRY_RESET_AFTER {
+        self.stream_retries = 0;
+        self.retry_anchor = None;
+      }
+    }
     let pos = position.as_secs_f64();
     let fade = f64::from(self.crossfade);
     if self.crossfade > 0

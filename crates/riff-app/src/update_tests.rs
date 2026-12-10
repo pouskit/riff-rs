@@ -411,6 +411,24 @@ fn an_engine_error_retries_twice_then_tells_the_user() {
 }
 
 #[test]
+fn thirty_seconds_of_playback_after_a_retry_restores_the_retries() {
+  let mut app = app();
+  play_first(&mut app);
+  loaded(&mut app);
+  let error = || AudioEvent::Error(AudioError::Source("x".to_string()));
+  for _ in 0..3 {
+    audio(&mut app, AudioEvent::Position(Duration::from_secs(10)));
+    assert_eq!(modes(&audio(&mut app, error())), Some((false, true)));
+    loaded(&mut app);
+    audio(&mut app, AudioEvent::Position(Duration::from_secs(10)));
+    audio(&mut app, AudioEvent::Position(Duration::from_secs(39)));
+    assert_eq!(app.player.stream_retries, 1, "29 s: not enough");
+    audio(&mut app, AudioEvent::Position(Duration::from_secs(40)));
+    assert_eq!(app.player.stream_retries, 0);
+  }
+}
+
+#[test]
 fn a_missing_local_file_says_so() {
   let mut app = app();
   let local = Track {
@@ -5511,147 +5529,6 @@ fn a_local_track_shows_its_resolution_error_at_once() {
   );
 }
 
-fn wake_refresh_of(effects: &[Effect]) -> Option<u64> {
-  effects.iter().find_map(|effect| match effect {
-    Effect::WakeRefresh(token, _) => Some(*token),
-    _ => None,
-  })
-}
-
-#[test]
-fn a_wake_while_playing_resolves_again_once_at_the_position() {
-  let mut app = playing_app();
-  loaded(&mut app);
-  audio(&mut app, AudioEvent::Position(Duration::from_secs(42)));
-  assert!(app.playback.is_playing);
-  let retries = app.player.stream_retries;
-  let first = player(&mut app, PlayerMessage::Woke);
-  let second = player(&mut app, PlayerMessage::Woke);
-  let stale = wake_refresh_of(&first).expect("first refresh");
-  let current = wake_refresh_of(&second).expect("second refresh");
-  assert!(player_refresh(&mut app, stale).is_empty());
-  let effects = player_refresh(&mut app, current);
-  let (_, _, start, _) = resolved(&effects).expect("resolution");
-  assert_eq!(start, Duration::from_secs(42));
-  assert_eq!(modes(&effects), Some((false, true)));
-  assert_eq!(app.player.stream_retries, retries);
-  assert!(player_refresh(&mut app, current).is_empty());
-}
-
-fn player_refresh(app: &mut App, token: u64) -> Vec<Effect> {
-  player(app, PlayerMessage::WakeRefresh(token))
-}
-
-#[test]
-fn a_wake_while_paused_makes_the_next_play_resolve_at_the_position() {
-  let mut app = playing_app();
-  loaded(&mut app);
-  audio(&mut app, AudioEvent::Position(Duration::from_secs(42)));
-  player(&mut app, PlayerMessage::TogglePlay);
-  assert!(!app.playback.is_playing);
-  assert_eq!(player(&mut app, PlayerMessage::Woke), Vec::new());
-  let token = app.player.token;
-  let effects = player(&mut app, PlayerMessage::TogglePlay);
-  let (next, _, start, _) = resolved(&effects).expect("resolution");
-  assert!(next > token);
-  assert_eq!(start, Duration::from_secs(42));
-  assert_eq!(modes(&effects), Some((false, true)));
-  assert!(app.player.loading);
-  // Played again: the flag is consumed.
-  loaded(&mut app);
-  player(&mut app, PlayerMessage::TogglePlay);
-  let effects = player(&mut app, PlayerMessage::TogglePlay);
-  assert!(resolved(&effects).is_none(), "{effects:?}");
-}
-
-fn woken_at_42s() -> (App, u64) {
-  let mut app = playing_app();
-  loaded(&mut app);
-  audio(&mut app, AudioEvent::Position(Duration::from_secs(42)));
-  let token = app.player.token;
-  let generation = wake_refresh_of(&player(&mut app, PlayerMessage::Woke)).expect("refresh");
-  assert_eq!(app.player.token, token, "a wake alone keeps the token");
-  (app, generation)
-}
-
-#[test]
-fn a_wake_while_loading_does_nothing() {
-  let mut app = playing_app();
-  assert!(app.player.loading);
-  let (token, generation) = (app.player.token, app.player.wake_gen);
-  assert_eq!(player(&mut app, PlayerMessage::Woke), Vec::new());
-  assert_eq!((app.player.token, app.player.wake_gen), (token, generation));
-}
-
-#[test]
-fn the_refresh_pauses_the_audio_and_keeps_the_position() {
-  let (mut app, generation) = woken_at_42s();
-  let token = app.player.token;
-  let effects = player_refresh(&mut app, generation);
-  assert!(
-    matches!(effects.first(), Some(Effect::AudioPause)),
-    "{effects:?}"
-  );
-  let (next, _, start, _) = resolved(&effects).expect("resolution");
-  assert_eq!((next, start), (token + 1, Duration::from_secs(42)));
-  assert!(app.player.loading && app.playback.is_playing);
-}
-
-#[test]
-fn a_pause_before_the_refresh_leaves_a_stale_source() {
-  let (mut app, generation) = woken_at_42s();
-  player(&mut app, PlayerMessage::TogglePlay);
-  assert!(!app.playback.is_playing);
-  assert_eq!(player_refresh(&mut app, generation), Vec::new());
-  assert!(app.player.stale_source && !app.player.loading);
-  let effects = player(&mut app, PlayerMessage::TogglePlay);
-  let (_, _, start, _) = resolved(&effects).expect("resolution");
-  assert_eq!(start, Duration::from_secs(42));
-}
-
-#[test]
-fn a_track_change_before_the_refresh_makes_it_stale() {
-  let (mut app, generation) = woken_at_42s();
-  ui(&mut app, UiMessage::RowActivated(ListId::Favorites, 1));
-  assert_eq!(player_refresh(&mut app, generation), Vec::new());
-}
-
-#[test]
-fn a_pause_during_the_refresh_cancels_it() {
-  let (mut app, generation) = woken_at_42s();
-  let effects = player_refresh(&mut app, generation);
-  let (token, ..) = resolved(&effects).expect("resolution");
-  let effects = player(&mut app, PlayerMessage::TogglePlay);
-  assert!(resolved(&effects).is_none(), "{effects:?}");
-  assert!(!app.player.loading && !app.playback.is_playing);
-  assert!(app.player.stale_source && !app.player.wake_refreshing);
-  // The late answer of the cancelled resolution is ignored.
-  assert_eq!(resolve_failed(&mut app, token), Vec::new());
-  let effects = player(&mut app, PlayerMessage::TogglePlay);
-  let (_, _, start, _) = resolved(&effects).expect("resolution");
-  assert_eq!(start, Duration::from_secs(42));
-}
-
-#[test]
-fn a_failed_refresh_leaves_a_paused_stale_player() {
-  let (mut app, generation) = woken_at_42s();
-  let effects = player_refresh(&mut app, generation);
-  let (mut token, ..) = resolved(&effects).expect("resolution");
-  for _ in 0..2 {
-    let effects = resolve_failed(&mut app, token);
-    assert!(resolve_retry_of(&effects).is_some(), "{effects:?}");
-    assert!(app.player.loading && app.player.wake_refreshing);
-    let effects = player(&mut app, retry_message(token));
-    token = resolved(&effects).expect("new resolution").0;
-  }
-  let effects = resolve_failed(&mut app, token);
-  assert!(is_toast(&effects), "{effects:?}");
-  assert!(!app.player.loading && !app.playback.is_playing);
-  assert!(app.player.stale_source && !app.player.wake_refreshing);
-  let effects = player(&mut app, PlayerMessage::TogglePlay);
-  assert!(resolved(&effects).is_some(), "{effects:?}");
-}
-
 #[test]
 fn the_failure_counter_restarts_after_the_final_toast() {
   let mut app = playing_app();
@@ -5670,18 +5547,13 @@ fn the_failure_counter_restarts_after_the_final_toast() {
 }
 
 #[test]
-fn a_wake_without_a_track_or_with_a_local_track_does_nothing() {
+fn a_wake_leaves_the_stream_alone() {
   let mut app = app();
   assert_eq!(player(&mut app, PlayerMessage::Woke), Vec::new());
-  assert!(!app.player.stale_source);
   let mut app = playing_app();
   loaded(&mut app);
-  if let Some(track) = app.player.current.as_mut() {
-    track.platform = Some("local".to_string());
-  }
   let token = app.player.token;
-  let effects = player(&mut app, PlayerMessage::Woke);
-  assert!(wake_refresh_of(&effects).is_none() && resolved(&effects).is_none());
+  assert_eq!(player(&mut app, PlayerMessage::Woke), Vec::new());
   assert_eq!(app.player.token, token);
-  assert!(!app.player.stale_source);
+  assert!(app.playback.is_playing && !app.player.loading);
 }

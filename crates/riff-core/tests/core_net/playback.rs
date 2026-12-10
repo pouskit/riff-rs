@@ -167,11 +167,17 @@ async fn audio_proxy_upstream_error_is_a_502_and_evicts_the_cache() {
     .lock()
     .expect("verrou")
     .push(("k".into(), (u64::MAX, json!({"rawStreamUrl": GV}))));
-  let (status, _, body) = stream_of(audio_proxy(&core, Method::Get, proxy_params(GV)).await).await;
+  let (status, headers, body) =
+    stream_of(audio_proxy(&core, Method::Get, proxy_params(GV)).await).await;
   no_misses();
   assert_eq!(
     (status, body.as_slice()),
     (502, b"Upstream error".as_slice())
+  );
+  assert!(
+    headers
+      .iter()
+      .any(|(k, v)| k == "x-upstream-status" && v == "500")
   );
   assert!(
     core

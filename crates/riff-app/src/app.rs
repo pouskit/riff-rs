@@ -307,8 +307,6 @@ pub enum Effect {
     start: Duration,
     crossfade: Option<u32>,
   },
-  /// `WakeRefresh` message of this token after the duration.
-  WakeRefresh(u64, Duration),
   Toast(String, ToastKind),
   PrepareAutoplay {
     artists: Vec<String>,
@@ -4279,10 +4277,6 @@ fn run(effect: Effect, backend: &Arc<Backend>) -> Task<Message> {
         start,
         crossfade,
       })
-    }),
-    Effect::WakeRefresh(token, delay) => Task::future(async move {
-      tokio::time::sleep(delay).await;
-      Message::Player(PlayerMessage::WakeRefresh(token))
     }),
     Effect::Toast(text, kind) => Task::done(Message::ShowToast(text, kind, None)),
     Effect::PrepareAutoplay { artists, payload } => {

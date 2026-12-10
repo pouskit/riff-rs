@@ -24,12 +24,10 @@ use serde_json::{Value, json};
 use std::collections::HashSet;
 use std::time::{Duration, Instant};
 
-/// `initQueuePanel`: displayed upcoming and recent tracks.
 /// Waits before the new resolutions of a failed track: 2 s, then 6 s (last attempt with `yt-dlp`).
 const RESOLVE_RETRY_DELAYS: [Duration; 2] = [Duration::from_secs(2), Duration::from_secs(6)];
-/// Wait after a wake for the network to come back before replacing the stream.
-const WAKE_REFRESH_DELAY: Duration = Duration::from_secs(3);
 
+/// `initQueuePanel`: displayed upcoming and recent tracks.
 const QUEUE_PANEL_UPCOMING: usize = 50;
 const QUEUE_PANEL_RECENT: usize = 40;
 const SEARCH_PAGE: usize = 12;
@@ -524,61 +522,10 @@ impl App {
     effect
   }
 
-  /// The computer woke from sleep: covers are asked again, the online stream of the current track is replaced.
+  /// The computer woke from sleep: covers are asked again. A dead stream is recovered by the read error.
   fn woke(&mut self) -> Vec<Effect> {
     self.images.clear_failures();
-    let online = self
-      .player
-      .current
-      .as_ref()
-      .is_some_and(|track| !track.is_local());
-    if !online || self.jam_is_guest() || self.player.loading {
-      return Vec::new();
-    }
-    if self.playback.is_playing {
-      // New generation at each wake: a second wake makes the first delayed refresh stale.
-      self.player.wake_gen += 1;
-      return vec![Effect::WakeRefresh(
-        self.player.wake_gen,
-        WAKE_REFRESH_DELAY,
-      )];
-    }
-    if self.playback.duration.is_some() {
-      self.player.stale_source = true;
-    }
     Vec::new()
-  }
-
-  /// Delayed refresh after a wake: still playing, same track, the network had time to come back.
-  fn wake_refresh(&mut self, generation: u64) -> Vec<Effect> {
-    if generation != self.player.wake_gen || self.player.loading {
-      return Vec::new();
-    }
-    let Some(track) = self.player.current.clone() else {
-      return Vec::new();
-    };
-    if !self.playback.is_playing {
-      self.player.stale_source = true;
-      return Vec::new();
-    }
-    self.player.token += 1;
-    self.player.loading = true;
-    self.player.wake_refreshing = true;
-    // Frozen position: the dead source stops, the fresh one resumes where it stopped.
-    vec![
-      Effect::AudioPause,
-      self.fresh_effect(&track, self.playback.position, None, false),
-    ]
-  }
-
-  /// Pause during a wake refresh: the resolution is dropped, the next play resolves again.
-  fn cancel_wake_refresh(&mut self) -> Vec<Effect> {
-    self.player.token += 1;
-    self.player.loading = false;
-    self.player.wake_refreshing = false;
-    self.player.stale_source = true;
-    self.playback.is_playing = false;
-    vec![self.state_effect(false)]
   }
 
   /// Resolution of an online track failed: retries after a delay, as long as attempts remain.
@@ -1302,7 +1249,6 @@ impl App {
         match result {
           Ok(source) => {
             self.player.resolve_failures = 0;
-            self.player.wake_refreshing = false;
             match crossfade {
               Some(seconds) => vec![Effect::AudioCrossfade(SourceEffect(source), seconds)],
               None => vec![Effect::AudioLoadSource(SourceEffect(source), start)],
@@ -1329,10 +1275,6 @@ impl App {
               return effects;
             }
             self.player.resolve_failures = 0;
-            // The dead source stays paused: the next play resolves again.
-            if std::mem::take(&mut self.player.wake_refreshing) {
-              self.player.stale_source = true;
-            }
             let mut effects = vec![toast_effect_kind(&reason, ToastKind::Error)];
             effects.extend(self.jam_resolve_failed());
             effects
@@ -1353,7 +1295,6 @@ impl App {
       PlayerMessage::Resume => self.start_or_hold(),
       PlayerMessage::ResumeRetry(token) => self.resume_retry(token),
       PlayerMessage::Woke => self.woke(),
-      PlayerMessage::WakeRefresh(token) => self.wake_refresh(token),
       PlayerMessage::ResolveRetry {
         token,
         start,
@@ -1389,25 +1330,13 @@ impl App {
       return self.start_radio(0, false);
     }
     if self.player.loading {
-      return if self.player.wake_refreshing {
-        self.cancel_wake_refresh()
-      } else {
-        Vec::new()
-      };
+      return Vec::new();
     }
     // An explicit choice during the failure replaces the automatic resume.
     self.playback.resume_on_device = false;
     if self.playback.is_playing {
       self.playback.is_playing = false;
       return vec![Effect::AudioPause, self.state_effect(false)];
-    }
-    // Woke from sleep while paused: the loaded source is dead, resolve again at the same position.
-    if std::mem::take(&mut self.player.stale_source)
-      && let Some(track) = self.player.current.clone()
-    {
-      self.player.token += 1;
-      self.player.loading = true;
-      return vec![self.fresh_effect(&track, self.playback.position, None, false)];
     }
     // After a track ends, no voice is left: reload.
     if self.playback.duration.is_none()

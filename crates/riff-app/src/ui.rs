@@ -360,8 +360,6 @@ pub enum PlayerMessage {
     start: Duration,
     crossfade: Option<u32>,
   },
-  /// Fresh resolution after a wake, if this token is still current.
-  WakeRefresh(u64),
 }
 
 /// JSON responses from the core, per request.

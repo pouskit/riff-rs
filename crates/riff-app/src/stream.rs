@@ -5,6 +5,7 @@ use crate::hls::{self, HlsError};
 use crate::user_data::{Track, is_youtube_id};
 use bytes::Bytes;
 use iced::futures::StreamExt;
+use iced::futures::future::BoxFuture;
 use iced::futures::stream::BoxStream;
 use riff_audio::{RangeFetcher, Source};
 use riff_core::core::Core;
@@ -49,6 +50,22 @@ fn total_len(status: u16, headers: &[(String, String)]) -> Option<u64> {
     .filter(|len| *len > 0)
 }
 
+/// Pauses before each reconnection of a body cut by the network.
+const RECONNECT_BACKOFF: [Duration; 2] = [Duration::from_millis(500), Duration::from_secs(2)];
+/// Time allowed to reopen a cut body.
+const RECONNECT_TIMEOUT: Duration = Duration::from_secs(10);
+/// Statuses of an expired URL: re-resolving, not reconnecting, fixes them.
+const EXPIRED_STATUSES: [u16; 3] = [403, 404, 410];
+
+/// Opens the same resource again from a byte offset.
+type Reopen = Box<dyn Fn(u64) -> BoxFuture<'static, Result<Reply, String>> + Send>;
+
+/// How a body cut by the network is reopened.
+struct Resume {
+  reopen: Reopen,
+  backoff: Vec<Duration>,
+}
+
 /// Reads a body as a stream from a blocking thread.
 struct StreamReader {
   body: BoxStream<'static, Result<Bytes, CoreError>>,
@@ -58,6 +75,67 @@ struct StreamReader {
   /// Bytes received from the body and size announced by `Content-Length`, for the log.
   received: u64,
   expected: Option<u64>,
+  /// Absolute offset of the next byte handed to the caller.
+  offset: u64,
+  resume: Option<Resume>,
+  /// Reconnections since the last byte received.
+  attempts: usize,
+}
+
+impl StreamReader {
+  /// Reopens the body at `offset`; false when the error must reach the caller.
+  fn reconnect(&mut self) -> bool {
+    let Some(resume) = &self.resume else {
+      return false;
+    };
+    while let Some(delay) = resume.backoff.get(self.attempts).copied() {
+      self.attempts += 1;
+      std::thread::sleep(delay);
+      let reopening = (resume.reopen)(self.offset);
+      let opened = self
+        .runtime
+        .block_on(async { tokio::time::timeout(RECONNECT_TIMEOUT, reopening).await });
+      match opened {
+        Ok(Ok(Reply::Stream {
+          status,
+          headers,
+          body,
+        }))
+          if (200..300).contains(&status) =>
+        {
+          tracing::info!(
+            attempt = self.attempts,
+            offset = self.offset,
+            "stream: reconnected after a read error"
+          );
+          self.skip = if status == 206 { 0 } else { self.offset };
+          self.expected =
+            header_of(&headers, "content-length").and_then(|length| length.trim().parse().ok());
+          self.received = 0;
+          self.body = body;
+          return true;
+        }
+        Ok(Ok(reply)) => {
+          let upstream = match &reply {
+            Reply::Stream { headers, .. } => {
+              header_of(headers, "x-upstream-status").and_then(|status| status.trim().parse().ok())
+            }
+            _ => None,
+          };
+          let status = upstream.unwrap_or_else(|| reply.status());
+          tracing::warn!(status, "stream: reconnection refused");
+          if EXPIRED_STATUSES.contains(&status) {
+            return false;
+          }
+        }
+        Ok(Err(err)) => {
+          tracing::warn!(error = %redact_urls(&err), "stream: reconnection failed");
+        }
+        Err(_) => tracing::warn!("stream: reconnection timed out"),
+      }
+    }
+    false
+  }
 }
 
 impl Read for StreamReader {
@@ -83,9 +161,15 @@ impl Read for StreamReader {
             received = self.received,
             "stream read interrupted"
           );
+          if self.reconnect() {
+            continue;
+          }
           return Err(io::Error::other(err.to_string()));
         }
         Some(Ok(mut chunk)) => {
+          if !chunk.is_empty() {
+            self.attempts = 0;
+          }
           self.received += chunk.len() as u64;
           let dropped = self.skip.min(chunk.len() as u64);
           self.skip -= dropped;
@@ -95,6 +179,7 @@ impl Read for StreamReader {
     }
     let count = buffer.len().min(self.chunk.len());
     buffer[..count].copy_from_slice(&self.chunk.split_to(count));
+    self.offset += count as u64;
     Ok(count)
   }
 }
@@ -104,6 +189,16 @@ pub(crate) fn reply_reader(
   reply: Reply,
   start: u64,
   runtime: &Handle,
+) -> io::Result<Box<dyn Read + Send>> {
+  resumable_reader(reply, start, runtime, None)
+}
+
+/// Like `reply_reader`; a stream cut by the network is reopened through `resume`.
+fn resumable_reader(
+  reply: Reply,
+  start: u64,
+  runtime: &Handle,
+  resume: Option<Resume>,
 ) -> io::Result<Box<dyn Read + Send>> {
   let status = reply.status();
   if !(200..300).contains(&status) {
@@ -119,6 +214,9 @@ pub(crate) fn reply_reader(
       runtime: runtime.clone(),
       received: 0,
       expected: header_of(&headers, "content-length").and_then(|length| length.trim().parse().ok()),
+      offset: start,
+      resume,
+      attempts: 0,
     })),
     Reply::Bytes { body, .. } => {
       let mut cursor = Cursor::new(body);
@@ -208,12 +306,16 @@ impl CoreRangeFetcher {
   }
 }
 
+fn range_header(start: u64, end: Option<u64>) -> String {
+  match end {
+    Some(end) => format!("bytes={start}-{}", end.saturating_sub(1)),
+    None => format!("bytes={start}-"),
+  }
+}
+
 impl RangeFetcher for CoreRangeFetcher {
   fn fetch(&self, start: u64, end: Option<u64>) -> io::Result<Box<dyn Read + Send>> {
-    let range = match end {
-      Some(end) => format!("bytes={start}-{}", end.saturating_sub(1)),
-      None => format!("bytes={start}-"),
-    };
+    let range = range_header(start, end);
     let reply = self
       .runtime
       .block_on(proxy_call(&self.core, Method::Get, &self.url, Some(range)))
@@ -222,7 +324,17 @@ impl RangeFetcher for CoreRangeFetcher {
         io::Error::other(err)
       })?;
     tracing::info!(start, status = reply.status(), "stream: range opened");
-    reply_reader(reply, start, &self.runtime).inspect_err(|err| {
+    let (core, url) = (Arc::clone(&self.core), self.url.clone());
+    let resume = Resume {
+      reopen: Box::new(move |offset| {
+        let (core, url) = (Arc::clone(&core), url.clone());
+        Box::pin(async move {
+          proxy_call(&core, Method::Get, &url, Some(range_header(offset, end))).await
+        })
+      }),
+      backoff: RECONNECT_BACKOFF.to_vec(),
+    };
+    resumable_reader(reply, start, &self.runtime, Some(resume)).inspect_err(|err| {
       tracing::warn!(error = %redact_urls(&err.to_string()), "unusable stream response");
     })
   }
@@ -552,6 +664,120 @@ mod tests {
     };
     let mut reader = reply_reader(reply, 0, runtime.handle()).unwrap();
     assert!(reader.read(&mut [0; 4]).is_err());
+  }
+
+  fn cut_error() -> CoreError {
+    CoreError::Upstream {
+      host: "h".to_string(),
+      status: None,
+    }
+  }
+
+  /// Reply of `data` from `offset` that dies after `cut` bytes, or ends cleanly when `cut` is `None`.
+  fn served(data: &'static [u8], offset: u64, cut: Option<usize>) -> Reply {
+    let rest = &data[offset as usize..];
+    let items: Vec<Result<Bytes, CoreError>> = match cut {
+      Some(cut) => vec![Ok(Bytes::from_static(&rest[..cut])), Err(cut_error())],
+      None => vec![Ok(Bytes::from_static(rest))],
+    };
+    Reply::Stream {
+      status: 206,
+      headers: Vec::new(),
+      body: stream::iter(items).boxed(),
+    }
+  }
+
+  /// Resume whose answers come from `answer(call_index, offset)`; offsets asked are recorded.
+  fn scripted(
+    asked: &Arc<std::sync::Mutex<Vec<u64>>>,
+    answer: impl Fn(usize, u64) -> Reply + Send + Sync + 'static,
+  ) -> Resume {
+    let asked = Arc::clone(asked);
+    Resume {
+      reopen: Box::new(move |offset| {
+        let mut asked = asked.lock().unwrap();
+        asked.push(offset);
+        let reply = answer(asked.len() - 1, offset);
+        Box::pin(async move { Ok(reply) })
+      }),
+      backoff: vec![Duration::from_millis(1); 2],
+    }
+  }
+
+  #[test]
+  fn a_body_cut_mid_stream_resumes_at_the_right_offset() {
+    const DATA: &[u8] = b"0123456789abcdef";
+    let runtime = runtime();
+    let asked = Arc::default();
+    let resume = scripted(&asked, |_, offset| served(DATA, offset, None));
+    let reader =
+      resumable_reader(served(DATA, 0, Some(6)), 0, runtime.handle(), Some(resume)).unwrap();
+    assert_eq!(read_all(reader), DATA);
+    assert_eq!(*asked.lock().unwrap(), vec![6]);
+  }
+
+  #[test]
+  fn a_resume_after_a_seek_uses_the_absolute_offset() {
+    const DATA: &[u8] = b"0123456789abcdef";
+    let runtime = runtime();
+    let asked = Arc::default();
+    let resume = scripted(&asked, |_, offset| served(DATA, offset, None));
+    let reader =
+      resumable_reader(served(DATA, 4, Some(3)), 4, runtime.handle(), Some(resume)).unwrap();
+    assert_eq!(read_all(reader), &DATA[4..]);
+    assert_eq!(*asked.lock().unwrap(), vec![7]);
+  }
+
+  #[test]
+  fn an_expired_url_is_not_retried() {
+    const DATA: &[u8] = b"0123456789";
+    let runtime = runtime();
+    let asked = Arc::default();
+    let resume = scripted(&asked, |_, _| Reply::Stream {
+      status: 502,
+      headers: vec![("x-upstream-status".to_string(), "403".to_string())],
+      body: stream::empty().boxed(),
+    });
+    let mut reader =
+      resumable_reader(served(DATA, 0, Some(4)), 0, runtime.handle(), Some(resume)).unwrap();
+    let mut out = Vec::new();
+    assert!(reader.read_to_end(&mut out).is_err());
+    assert_eq!(out, b"0123");
+    assert_eq!(asked.lock().unwrap().len(), 1);
+  }
+
+  #[test]
+  fn reconnections_stop_after_two_failures() {
+    const DATA: &[u8] = b"0123456789";
+    let runtime = runtime();
+    let asked = Arc::default();
+    let resume = scripted(&asked, |_, offset| served(DATA, offset, Some(0)));
+    let mut reader =
+      resumable_reader(served(DATA, 0, Some(4)), 0, runtime.handle(), Some(resume)).unwrap();
+    assert!(reader.read_to_end(&mut Vec::new()).is_err());
+    assert_eq!(*asked.lock().unwrap(), vec![4, 4]);
+  }
+
+  #[test]
+  fn a_server_error_while_reconnecting_is_retried() {
+    const DATA: &[u8] = b"0123456789";
+    let runtime = runtime();
+    let asked = Arc::default();
+    let resume = scripted(&asked, |call, offset| {
+      if call == 0 {
+        Reply::Stream {
+          status: 502,
+          headers: Vec::new(),
+          body: stream::empty().boxed(),
+        }
+      } else {
+        served(DATA, offset, None)
+      }
+    });
+    let reader =
+      resumable_reader(served(DATA, 0, Some(5)), 0, runtime.handle(), Some(resume)).unwrap();
+    assert_eq!(read_all(reader), DATA);
+    assert_eq!(asked.lock().unwrap().len(), 2);
   }
 
   #[test]
