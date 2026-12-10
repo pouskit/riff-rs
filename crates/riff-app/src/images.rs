@@ -187,6 +187,21 @@ impl ImageCache {
     );
   }
 
+  /// Frees every decoded image of `size` pixels that is not in `keep`: a size decoded only while a view is shown.
+  pub fn release_size(&mut self, size: u32, keep: &[ImageKey]) {
+    let freed: Vec<ImageKey> = self
+      .entries
+      .keys()
+      .filter(|key| key.size == size && !keep.contains(key))
+      .cloned()
+      .collect();
+    for key in freed {
+      if let Some(entry) = self.entries.remove(&key) {
+        self.total -= entry.bytes;
+      }
+    }
+  }
+
   /// Forgets every failure: the next request asks for those images again.
   pub fn clear_failures(&mut self) {
     self.failed.clear();
@@ -661,6 +676,20 @@ mod tests {
     cache.insert(key("c"), decoded(4, 4));
     assert!(cache.get(&key("a")).is_some());
     assert!(cache.get(&key("b")).is_none());
+    assert_eq!(cache.total_bytes(), 128);
+  }
+
+  #[test]
+  fn releasing_a_size_frees_only_the_unwanted_images_of_that_size() {
+    let mut cache = ImageCache::default();
+    let large = |name: &str| ImageKey::new(name, SIZE_HERO);
+    cache.insert(large("a"), decoded(4, 4));
+    cache.insert(large("b"), decoded(4, 4));
+    cache.insert(key("a"), decoded(4, 4));
+    cache.release_size(SIZE_HERO, &[large("b")]);
+    assert!(cache.get(&large("a")).is_none());
+    assert!(cache.get(&large("b")).is_some());
+    assert!(cache.get(&key("a")).is_some(), "other sizes are kept");
     assert_eq!(cache.total_bytes(), 128);
   }
 

@@ -690,6 +690,8 @@ pub const UI_KEYS: &[&str] = &[
   "Reset cover",
   "Jam",
   "Jam: listen together",
+  "Expand player",
+  "Collapse player",
   "Jam: {count} participants",
   "Listen to the same music with friends. Everyone can add tracks, pause and skip.",
   "Your name",

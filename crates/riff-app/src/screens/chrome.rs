@@ -143,6 +143,8 @@ pub mod tips {
   pub const DELETE_PLAYLIST: &str = "Delete playlist";
   pub const JAM: &str = "Jam: listen together";
   pub const JAM_LIVE: &str = "Jam: {count} participants";
+  pub const EXPAND_PLAYER: &str = "Expand player";
+  pub const COLLAPSE_PLAYER: &str = "Collapse player";
 
   /// All keys, states included.
   pub const ALL: &[&str] = &[
@@ -177,6 +179,8 @@ pub mod tips {
     DELETE_PLAYLIST,
     JAM,
     JAM_LIVE,
+    EXPAND_PLAYER,
+    COLLAPSE_PLAYER,
   ];
 }
 

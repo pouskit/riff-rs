@@ -605,6 +605,11 @@ pub enum UiMessage {
   SidebarDragEnd,
   SidebarToggle,
   SidebarEdgeHover(bool),
+  // Expanded player.
+  ExpandPlayer,
+  CollapsePlayer,
+  /// Lyrics button of the expanded bar: the pane closes, then the lyrics panel toggles.
+  ExpandedLyrics,
   // "Now playing and queue" panel.
   ToggleQueuePanel,
   QueuePanelTab(QueueTab),
@@ -686,6 +691,8 @@ pub struct Ui {
   /// Vertical scrolling of the library feed, in screen pixels.
   pub sidebar_scroll: f32,
   pub queue_panel: QueuePanel,
+  /// Expanded player (cover, queue and bar controls over the whole window).
+  pub expanded: crate::screens::expanded_player::ExpandedPlayer,
   pub jam_panel: JamPanel,
   pub sidebar_drag: Option<SidebarDrag>,
   pub sidebar_edge_hovered: bool,

@@ -11,6 +11,7 @@ pub mod common;
 pub mod compact;
 pub mod dev;
 pub mod download;
+pub mod expanded_player;
 pub mod history;
 pub mod home;
 pub mod import;

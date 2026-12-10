@@ -450,6 +450,7 @@ impl App {
       || self.bars_animating()
       || self.overlay_motion.animating(self.now)
       || self.ui.queue_panel.motion.running(self.now)
+      || self.ui.expanded.running(self.now)
       || self.ui.jam_panel.motion.running(self.now)
       || self.audio_animating()
       || self.lyrics.tvk_motion.running(self.now)
@@ -489,6 +490,7 @@ impl App {
     if self.menu_leaving.is_some() && !self.overlay_motion.menu_fading(at) {
       self.menu_leaving = None;
     }
+    self.expanded_settled(at);
     self.visuals.warmup_frames = self.visuals.warmup_frames.saturating_sub(1);
     self.sync_mesh(at);
     self.sync_layers(at);

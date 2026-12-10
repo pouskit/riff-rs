@@ -89,7 +89,7 @@ fn ui(message: UiMessage) -> Message {
   Message::Ui(message)
 }
 
-fn sidebar_width(app: &App) -> f32 {
+pub(super) fn sidebar_width(app: &App) -> f32 {
   tokens::css(app.data.sidebar_width as f32)
 }
 
@@ -98,7 +98,7 @@ fn titlebar_hidden(app: &App) -> bool {
   app.settings.hide_titlebar && !app.ui.titlebar_hovered
 }
 
-fn titlebar_height(app: &App) -> f32 {
+pub(super) fn titlebar_height(app: &App) -> f32 {
   if titlebar_hidden(app) {
     TITLEBAR_EDGE
   } else {
