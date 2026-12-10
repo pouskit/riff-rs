@@ -106,7 +106,16 @@ pub fn grid_window(size: Size, count: usize, offset: f32) -> GridWindow {
   let rows = count.div_ceil(columns);
   let pitch = row_pitch(side);
   let first_top = page::MAIN_TOP + metrics::GRID_PADDING_TOP - card::CARD_LIFT;
-  let offset = if overflow { offset.max(0.0) } else { 0.0 };
+  // Same height as the one `layout` compares to the page; an offset beyond it is clamped, as the scrollable does.
+  let content = page::MAIN_TOP + metrics::GRID_PADDING_TOP + rows as f32 * pitch
+    - metrics::GRID_GAP
+    + metrics::GRID_PADDING_BOTTOM
+    + page::MAIN_BOTTOM;
+  let offset = if overflow {
+    offset.max(0.0).min((content - size.height).max(0.0))
+  } else {
+    0.0
+  };
   let first = ((offset - first_top) / pitch).floor().max(0.0) as usize;
   let last = ((offset + size.height - first_top) / pitch).ceil().max(0.0) as usize;
   let start = first.saturating_sub(1).min(rows.saturating_sub(1));
@@ -318,6 +327,16 @@ mod tests {
     let window = grid_window(size, 6, 4000.0);
     assert_eq!(window.rows, 0..1);
     assert_eq!((window.top, window.bottom), (0.0, 0.0));
+  }
+
+  #[test]
+  fn an_offset_beyond_the_content_still_builds_the_visible_rows() {
+    let size = Size::new(1318.0, 900.0);
+    let (columns, _, _) = layout(size, 500);
+    let window = grid_window(size, 500, 1.0e9);
+    assert_eq!(window.rows.end, 500usize.div_ceil(columns));
+    assert!(window.rows.len() > 3, "{:?}", window.rows);
+    assert!(window.rows.len() < 12, "{:?}", window.rows);
   }
 
   #[test]

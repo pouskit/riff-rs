@@ -75,10 +75,10 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 /// Maximum size of the navigation history.
 pub const MAX_BACK_STACK: usize = 50;
-/// Release check: delay after launch, then period.
-/// Width assumed for the "My files" album strip when asking for covers (a 4K screen): the real width is
-/// unknown outside the view, and asking for a few more covers costs less than missing visible ones.
+/// Width assumed for the "My files" album strip when asking for covers (a 4K screen), until the view has
+/// reported its real width: asking for a few more covers costs less than missing visible ones.
 const STRIP_WANTED_WIDTH: f32 = 3840.0;
+/// Release check: delay after launch, then period.
 const RELEASE_LAUNCH_DELAY: Duration = Duration::from_secs(30);
 const RELEASE_POLL: Duration = Duration::from_secs(6 * 3600);
 /// YouTube Music likes sync: delay after launch, then period.
@@ -1418,6 +1418,11 @@ impl App {
       self.ui.saved_albums_view = None;
       self.ui.saved_albums_size = None;
       self.ui.local_albums_scroll = 0.0;
+      self.ui.local_albums_width = None;
+    }
+    if screen == Screen::Playlists {
+      self.ui.playlists_view = None;
+      self.ui.playlists_size = None;
     }
     self.ui.search.history_open = false;
     if !screen.is_remembered() {
@@ -1532,11 +1537,32 @@ impl App {
           .take(shown.len())
           .for_each(|album| add(album.cover.clone(), images::SIZE_CARD));
       }
-      Screen::Playlists => self
-        .data
-        .playlists
-        .iter()
-        .for_each(|playlist| add(common::playlist_cover_url(playlist), images::SIZE_CARD)),
+      Screen::Playlists => {
+        // The page lists the playlists that have an id.
+        let lists: Vec<_> = self
+          .data
+          .playlists
+          .iter()
+          .filter(|playlist| playlist.id.is_some())
+          .collect();
+        let view = self.ui.playlists_view;
+        let size = self
+          .ui
+          .playlists_size
+          .or_else(|| view.map(|view| iced::Size::new(view.width, view.height)));
+        let shown = size.map_or(
+          0..lists.len().min(crate::screens::playlists::INITIAL_WANTED),
+          |size| {
+            let offset = view.map_or(0.0, |view| view.offset);
+            crate::screens::playlists::visible_cards(size, lists.len(), offset)
+          },
+        );
+        lists
+          .into_iter()
+          .skip(shown.start)
+          .take(shown.len())
+          .for_each(|playlist| add(common::playlist_cover_url(playlist), images::SIZE_CARD));
+      }
       Screen::Search => {
         self
           .ui
@@ -1559,7 +1585,7 @@ impl App {
         let (shown, _, _) = crate::screens::search::strip_window(
           albums.len(),
           self.ui.local_albums_scroll,
-          STRIP_WANTED_WIDTH,
+          self.ui.local_albums_width.unwrap_or(STRIP_WANTED_WIDTH),
         );
         albums
           .into_iter()

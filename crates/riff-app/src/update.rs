@@ -2754,6 +2754,26 @@ impl App {
         self.ui.saved_albums_size = Some(iced::Size::new(width, height));
         Vec::new()
       }
+      UiMessage::LocalAlbumsResized(width) => {
+        self.ui.local_albums_width = Some(width);
+        Vec::new()
+      }
+      UiMessage::PlaylistsScrolled {
+        offset,
+        width,
+        height,
+      } => {
+        self.ui.playlists_view = Some(crate::ui::GridViewport {
+          offset,
+          width,
+          height,
+        });
+        Vec::new()
+      }
+      UiMessage::PlaylistsResized { width, height } => {
+        self.ui.playlists_size = Some(iced::Size::new(width, height));
+        Vec::new()
+      }
       UiMessage::LocalAlbumsScrolled(offset) => {
         if crate::screens::search::strip_start(offset)
           != crate::screens::search::strip_start(self.ui.local_albums_scroll)

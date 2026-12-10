@@ -20,9 +20,10 @@ use iced::alignment::{Horizontal, Vertical};
 use iced::widget::text::LineHeight;
 use iced::widget::text_input::{self, Status as InputStatus};
 use iced::widget::{
-  Column, button, column, container, responsive, row, space, stack, text, text_input as input,
+  Column, button, column, container, responsive, row, sensor, space, stack, text,
+  text_input as input,
 };
-use iced::{Background, Border, Color, Element, Fill, Padding, Theme};
+use iced::{Background, Border, Color, Element, Fill, Padding, Size, Theme};
 use std::collections::HashMap;
 
 const SEARCH_ID: &str = "local-search";
@@ -242,7 +243,7 @@ fn albums_row<'a>(app: &'a App, roles: Roles) -> Option<Element<'a, Message>> {
     _ => None,
   };
   let count = albums.len();
-  Some(albums_strip(
+  let strip = albums_strip(
     app,
     roles,
     count,
@@ -279,7 +280,18 @@ fn albums_row<'a>(app: &'a App, roles: Roles) -> Option<Element<'a, Message>> {
         })
         .collect()
     },
-  ))
+  );
+  // The strip reports no size of its own: the sensor gives the width the covers are asked for.
+  Some(
+    sensor(strip)
+      .on_show(strip_resized)
+      .on_resize(strip_resized)
+      .into(),
+  )
+}
+
+fn strip_resized(size: Size) -> Message {
+  ui(UiMessage::LocalAlbumsResized(size.width))
 }
 
 /// `.empty-hint` text only.
