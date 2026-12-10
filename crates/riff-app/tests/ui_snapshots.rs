@@ -530,6 +530,7 @@ fn base_app() -> App {
   .with_data(data);
   // Spinner shape draw fixed: without it the seed comes from the clock and 03g, 03i change on every render.
   app.spinner_seed = 1;
+  app.visuals.pinned_clock = true;
   app.ui.home.wave = tracks(4..16);
   app.ui.home.trending = tracks(16..28);
   app.ui.home.started = true;

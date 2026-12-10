@@ -423,14 +423,6 @@ impl App {
       && self.m3_cover_on()
       && !self.lyrics.tvk_open
       && (playing || self.visuals.shape.is_settling(playing));
-    // The background layer and the settings preview each have their `meshFloat`; speed 0: `animation-duration: 0s`, nothing moves.
-    let mesh = visual.mesh.period_secs().is_some()
-      && !crate::motion::mesh_frozen()
-      && (self.mesh_shown()
-        || (self.ui.prefs.mesh_open
-          && self.screen == crate::screens::Screen::Settings
-          && visual.mesh_gradient
-          && visual.mesh_brightness > 0));
     // The `.g-spinner` (toast spinner, album loading) and the `.m3-circular-progress` of the home turn with `App`'s clock.
     let spinners = self.toasts.animating(self.now)
       || self.play_wait.animating(self.now)
@@ -474,7 +466,6 @@ impl App {
       || bars
       || tvk
       || shape
-      || mesh
       || spinners
       || self.visuals.layers_active()
       || self.splash.is_some()
@@ -1395,12 +1386,12 @@ mod tests {
   }
 
   #[test]
-  fn only_an_animated_mesh_needs_frames_during_a_pause() {
+  fn an_animated_mesh_alone_needs_no_frames_during_a_pause() {
     let mut app = app();
     app.settings.visual.mesh_gradient = true;
-    assert!(!app.animation_needed());
     app.settings.visual.mesh.speed = 10.0;
-    assert!(app.animation_needed());
+    assert!(!app.animation_needed());
+    assert!(!app.main_ticker());
     app.settings.visual.mesh_brightness = 0;
     assert!(!app.animation_needed());
   }
@@ -1424,27 +1415,43 @@ mod tests {
   }
 
   #[test]
-  fn a_frozen_mesh_asks_for_no_frames_and_stays_on_its_first_key() {
+  fn a_live_mesh_redraws_itself_and_a_frozen_one_stays_on_its_first_key() {
     let mut app = app();
     app.settings.visual.mesh_gradient = true;
     app.settings.visual.mesh.speed = 10.0;
     let start = Instant::now();
     app.sync_mesh(start);
     app.now = start + Duration::from_secs(4);
-    let phase = |app: &App| {
-      crate::screens::backdrop::mesh_program(app, app.visuals.mesh_started, 0.0, 0.0, 0).phase
+    let program = |app: &App| {
+      crate::screens::backdrop::mesh_program(app, app.visuals.mesh_started, 0.0, 0.0, 0)
     };
-    assert!(app.animation_needed());
-    assert!(phase(&app) > 0.0);
+    assert!(!app.animation_needed());
+    assert!(!app.main_ticker());
+    assert!(program(&app).motion.is_some());
+    assert!(program(&app).phase > 0.0);
     for (reduced, perf) in [(true, false), (false, true)] {
       let _guard = MotionGuard::new(reduced, perf);
       assert!(
         !app.animation_needed(),
         "reduced {reduced}, performance {perf}"
       );
-      assert_eq!(phase(&app), 0.0, "`meshFloat` : `transform: none`");
+      let frozen = program(&app);
+      assert!(frozen.motion.is_none());
+      assert_eq!(frozen.phase, 0.0, "`meshFloat` : `transform: none`");
       assert!(app.mesh_shown(), "the layer stays shown");
     }
+    app.window.main_hidden = true;
+    assert!(program(&app).motion.is_none(), "minimized");
+    app.window.main_hidden = false;
+    app.visuals.pinned_clock = true;
+    assert!(program(&app).motion.is_none(), "bench clock pinned");
+    app.visuals.pinned_clock = false;
+    app.splash = Some(crate::splash::Splash::default());
+    assert!(app.main_ticker());
+    assert!(
+      program(&app).motion.is_none(),
+      "the timer already rebuilds the view each frame"
+    );
   }
 
   #[test]
@@ -1526,18 +1533,17 @@ mod tests {
   }
 
   #[test]
-  fn the_mesh_preview_animates_only_while_its_panel_is_open() {
+  fn the_mesh_preview_redraws_itself_without_frames() {
     let mut app = app();
-    app.settings.visual.mesh_gradient = false;
+    app.settings.visual.mesh_gradient = true;
     app.settings.visual.mesh.speed = 20.0;
     app.screen = crate::screens::Screen::Settings;
     app.ui.prefs.mesh_open = true;
-    assert!(!app.animation_needed(), "mesh cut: empty preview");
-    app.settings.visual.mesh_gradient = true;
-    assert!(app.animation_needed());
-    app.ui.prefs.mesh_open = false;
-    app.settings.visual.cover_bg = true;
+    app.ui.prefs.mesh_opened = Some(Instant::now());
     assert!(!app.animation_needed());
+    let preview =
+      crate::screens::backdrop::mesh_program(&app, app.ui.prefs.mesh_opened, 0.0, 0.0, 1);
+    assert!(preview.motion.is_some());
   }
 
   #[test]

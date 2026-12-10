@@ -7,9 +7,11 @@
 use crate::theme::tokens::mesh as tokens;
 use crate::visuals::settings::MeshConfig;
 use crate::visuals::state::bezier_ease;
+use crate::widgets::ticker::TickerState;
+use iced::widget::shader::Action;
 use iced::widget::shader::{self, Viewport};
-use iced::{Color, Rectangle, mouse, wgpu};
-use std::time::Duration;
+use iced::{Color, Event, Rectangle, mouse, wgpu, window};
+use std::time::{Duration, Instant};
 
 /// Number of mesh draws in one frame: the background layer (0) and the settings preview (1).
 const SLOTS: u64 = 2;
@@ -27,6 +29,20 @@ pub struct MeshKey {
   pub follow_intensity: bool,
 }
 
+/// Clock of a self-animated layer: `meshFloat` started at `started`, one pass lasting `period_secs`.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct MeshMotion {
+  pub started: Instant,
+  pub period_secs: f32,
+}
+
+/// Widget state: 60 Hz cadence and the instant of the last redraw, read by `draw`.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct MeshClock {
+  ticker: TickerState,
+  at: Option<Instant>,
+}
+
 /// Draw parameters.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct MeshProgram {
@@ -38,6 +54,8 @@ pub struct MeshProgram {
   pub dark: bool,
   /// `meshFloat` progress: from 0 to 2 (see [`phase`]).
   pub phase: f32,
+  /// Present: the widget requests its own redraws and derives the phase from the redraw instant. `phase` is the fallback.
+  pub motion: Option<MeshMotion>,
   /// Negative `inset` of the layer, in logical pixels.
   pub inset: f32,
   /// Corner radius of the drawn area, in logical pixels (preview: `overflow: hidden` and `border-radius`).
@@ -89,13 +107,25 @@ pub fn layer_fade(elapsed_ms: f32) -> f32 {
 }
 
 impl MeshProgram {
-  fn uniforms(&self) -> Uniforms {
+  /// Phase to draw: from the instant of the last redraw when the widget animates itself, else [`MeshProgram::phase`].
+  #[must_use]
+  pub fn phase_at(&self, clock: &MeshClock) -> f32 {
+    match (self.motion, clock.at) {
+      (Some(motion), Some(at)) => phase(
+        at.saturating_duration_since(motion.started),
+        motion.period_secs,
+      ),
+      _ => self.phase,
+    }
+  }
+
+  fn uniforms(&self, phase: f32) -> Uniforms {
     let (alpha_first, alpha_second) = if self.dark {
       tokens::ALPHA_DARK
     } else {
       tokens::ALPHA_LIGHT
     };
-    let (scale, x, y) = mesh_float(self.phase);
+    let (scale, x, y) = mesh_float(phase);
     let rgba = |color: Color, alpha: f32| [color.r, color.g, color.b, alpha * self.brightness];
     Uniforms {
       first: rgba(self.first, alpha_first),
@@ -115,12 +145,27 @@ impl MeshProgram {
 }
 
 impl<Message> shader::Program<Message> for MeshProgram {
-  type State = ();
+  type State = MeshClock;
   type Primitive = MeshPrimitive;
 
-  fn draw(&self, _state: &(), _cursor: mouse::Cursor, _bounds: Rectangle) -> MeshPrimitive {
+  fn update(
+    &self,
+    state: &mut MeshClock,
+    event: &Event,
+    _bounds: Rectangle,
+    _cursor: mouse::Cursor,
+  ) -> Option<Action<Message>> {
+    let Event::Window(window::Event::RedrawRequested(now)) = event else {
+      return None;
+    };
+    self.motion?;
+    state.at = Some(*now);
+    Some(Action::request_redraw_at(state.ticker.deadline(*now)))
+  }
+
+  fn draw(&self, state: &MeshClock, _cursor: mouse::Cursor, _bounds: Rectangle) -> MeshPrimitive {
     MeshPrimitive {
-      uniforms: self.uniforms(),
+      uniforms: self.uniforms(self.phase_at(state)),
       inset: self.inset,
       radius: self.radius,
       // `--mesh-blur` is in CSS pixels: same zoom as the rest of the UI.
@@ -336,6 +381,91 @@ mod tests {
     );
   }
 
+  fn program_with(phase: f32, motion: Option<MeshMotion>) -> MeshProgram {
+    MeshProgram {
+      config: MeshConfig::default(),
+      first: Color::WHITE,
+      second: Color::BLACK,
+      background: Color::BLACK,
+      brightness: 1.0,
+      dark: true,
+      phase,
+      motion,
+      inset: 0.0,
+      radius: 0.0,
+      slot: 0,
+    }
+  }
+
+  #[test]
+  fn the_phase_comes_from_the_redraw_instant_of_the_clock() {
+    let started = Instant::now();
+    let motion = MeshMotion {
+      started,
+      period_secs: 6.0,
+    };
+    let program = program_with(0.9, Some(motion));
+    let clock = MeshClock {
+      at: Some(started + Duration::from_secs(3)),
+      ..MeshClock::default()
+    };
+    assert!((program.phase_at(&clock) - 0.5).abs() < 1e-6);
+    assert_eq!(program.phase_at(&MeshClock::default()), 0.9);
+    let still = program_with(0.9, None);
+    assert_eq!(still.phase_at(&clock), 0.9);
+  }
+
+  #[test]
+  fn only_a_moving_mesh_asks_for_a_later_redraw() {
+    let now = Instant::now();
+    let redraw = Event::Window(window::Event::RedrawRequested(now));
+    let still = program_with(0.9, None);
+    let mut clock = MeshClock::default();
+    let action: Option<Action<()>> = shader::Program::update(
+      &still,
+      &mut clock,
+      &redraw,
+      Rectangle::default(),
+      mouse::Cursor::Unavailable,
+    );
+    assert!(action.is_none() && clock.at.is_none());
+    let moving = program_with(
+      0.9,
+      Some(MeshMotion {
+        started: now,
+        period_secs: 6.0,
+      }),
+    );
+    let action: Option<Action<()>> = shader::Program::update(
+      &moving,
+      &mut clock,
+      &redraw,
+      Rectangle::default(),
+      mouse::Cursor::Unavailable,
+    );
+    let (message, request, _) = action.expect("redraw requested").into_inner();
+    assert!(message.is_none());
+    assert!(matches!(request, window::RedrawRequest::At(at) if at > now));
+    assert_eq!(clock.at, Some(now));
+  }
+
+  #[test]
+  fn a_redraw_before_the_start_saturates_to_zero() {
+    let started = Instant::now() + Duration::from_secs(5);
+    let program = program_with(
+      0.9,
+      Some(MeshMotion {
+        started,
+        period_secs: 6.0,
+      }),
+    );
+    let clock = MeshClock {
+      at: Some(started - Duration::from_secs(1)),
+      ..MeshClock::default()
+    };
+    assert_eq!(program.phase_at(&clock), 0.0);
+  }
+
   #[test]
   fn the_layer_fade_follows_the_ease_of_the_id_selector() {
     // `ease` (`styles.css:9186-9193`): 0 at 0 ms, 0.8024 at 250 ms, 1 at 500 ms.
@@ -359,11 +489,12 @@ mod tests {
       brightness: 0.5,
       dark: true,
       phase: 0.0,
+      motion: None,
       inset: 0.0,
       radius: 0.0,
       slot: 0,
     };
-    let uniforms = program.uniforms();
+    let uniforms = program.uniforms(program.phase);
     assert!((uniforms.first[3] - 0.275).abs() < 1e-6);
     assert!((uniforms.second[3] - 0.225).abs() < 1e-6);
     assert_eq!(uniforms.points, [0.2, 0.0, 0.85, 0.05]);
@@ -372,7 +503,7 @@ mod tests {
       brightness: 1.0,
       ..program
     }
-    .uniforms();
+    .uniforms(0.0);
     assert!((light.first[3] - 0.22).abs() < 1e-6);
   }
 
