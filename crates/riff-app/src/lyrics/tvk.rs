@@ -2,6 +2,7 @@
 
 use super::layout::target_scroll;
 use super::scroll::{Easing, clamp_speed, transition_duration};
+use super::state::LyricsState;
 use crate::app::{App, Effect};
 use crate::theme::fonts;
 use crate::theme::tokens::ZOOM;
@@ -32,6 +33,8 @@ const LAYOUT_PADDING_Y: f32 = 40.0;
 const CONTAINER_GAP: f32 = 16.0;
 /// `setTimeout(..., 3000)` de `resetTvIdleTimer`.
 pub const IDLE_DELAY: Duration = Duration::from_secs(3);
+/// Delay before the panel closes once the pointer has left it.
+pub const PANEL_GRACE: Duration = Duration::from_millis(500);
 
 /// Choices of the "Font" list. Riff's CSS stacks have no equivalent: each choice has its candidate families,
 /// the first installed one is used, as in a CSS stack.
@@ -345,6 +348,16 @@ pub enum TvkMessage {
   TogglePanel,
   /// `openTvkPanel` et `closeTvkPanel` (`app.js:7480-7500`).
   SetPanel(bool),
+  /// Pointer left the top hover zone.
+  ZoneExit,
+  /// Pointer entered or left the panel.
+  PanelHover(bool),
+  /// Grace delay of this generation elapsed: close the panel if the pointer is still away.
+  PanelGrace(u64),
+  /// A dropdown of the panel opened or closed: its menu overlay extends outside the panel.
+  Dropdown(bool),
+  /// Press on the view, outside the panel (presses inside are captured by the panel).
+  ClickOutside,
   /// Mouvement de souris : `resetTvIdleTimer` (`app.js:6540`).
   Activity,
   /// One second more: after 3 s without movement, the view goes idle, unless the panel is open.
@@ -619,6 +632,29 @@ impl App {
     }
     self.lyrics.panel_motion.set_open(open, self.now);
     self.lyrics.tvk_panel = open;
+    // The unmounted dropdown and panel report neither their close nor their exit.
+    self.lyrics.tvk_dropdown = false;
+    self.lyrics.tvk_panel_hover = false;
+  }
+
+  /// Open panel with the pointer on neither the panel nor the hover zone and no dropdown menu open.
+  fn panel_abandoned(state: &LyricsState) -> bool {
+    state.tvk_panel && !state.tvk_zone_hover && !state.tvk_panel_hover && !state.tvk_dropdown
+  }
+
+  /// Invalidates the pending grace delay, and starts a new one if the pointer is away from the panel. One-shot: nothing
+  /// runs while the pointer stays put.
+  fn schedule_panel_grace(&mut self) -> Vec<Effect> {
+    let state = &mut self.lyrics;
+    state.tvk_panel_generation += 1;
+    if Self::panel_abandoned(state) {
+      vec![Effect::TvkPanelGrace(
+        state.tvk_panel_generation,
+        PANEL_GRACE,
+      )]
+    } else {
+      Vec::new()
+    }
   }
 
   /// Customization panel messages.
@@ -631,9 +667,35 @@ impl App {
       }
       TvkMessage::SetPanel(open) => {
         self.set_tvk_panel(open);
+        let state = &mut self.lyrics;
+        state.tvk_panel_generation += 1;
+        state.tvk_zone_hover = open;
         if open {
-          self.lyrics.tvk_idle = false;
+          state.tvk_idle = false;
         }
+        return Vec::new();
+      }
+      TvkMessage::ZoneExit => {
+        self.lyrics.tvk_zone_hover = false;
+        return self.schedule_panel_grace();
+      }
+      TvkMessage::PanelHover(hovered) => {
+        self.lyrics.tvk_panel_hover = hovered;
+        return self.schedule_panel_grace();
+      }
+      TvkMessage::PanelGrace(generation) => {
+        let state = &self.lyrics;
+        if generation == state.tvk_panel_generation && Self::panel_abandoned(state) {
+          self.set_tvk_panel(false);
+        }
+        return Vec::new();
+      }
+      TvkMessage::Dropdown(open) => {
+        self.lyrics.tvk_dropdown = open;
+        return Vec::new();
+      }
+      TvkMessage::ClickOutside => {
+        self.set_tvk_panel(false);
         return Vec::new();
       }
       TvkMessage::Activity => {
@@ -818,6 +880,86 @@ mod tests {
     );
   }
 
+  /// Generation of the grace delay requested by the effects, if any.
+  fn grace_of(effects: &[Effect]) -> Option<u64> {
+    effects.iter().find_map(|effect| match effect {
+      Effect::TvkPanelGrace(generation, _) => Some(*generation),
+      _ => None,
+    })
+  }
+
+  fn open_panel(app: &mut App) {
+    send(app, TvkMessage::SetPanel(true));
+    send(app, TvkMessage::PanelHover(true));
+    send(app, TvkMessage::ZoneExit);
+  }
+
+  #[test]
+  fn leaving_the_panel_closes_it_after_the_grace_delay() {
+    let mut app = with_lyrics();
+    open_panel(&mut app);
+    let effects = send(&mut app, TvkMessage::PanelHover(false));
+    let generation = grace_of(&effects).expect("a delayed message is requested");
+    assert!(app.lyrics.tvk_panel, "still open during the grace delay");
+    send(&mut app, TvkMessage::PanelGrace(generation));
+    assert!(!app.lyrics.tvk_panel);
+  }
+
+  #[test]
+  fn coming_back_before_the_grace_delay_keeps_the_panel_open() {
+    let mut app = with_lyrics();
+    open_panel(&mut app);
+    let generation = grace_of(&send(&mut app, TvkMessage::PanelHover(false))).unwrap();
+    send(&mut app, TvkMessage::PanelHover(true));
+    send(&mut app, TvkMessage::PanelGrace(generation));
+    assert!(app.lyrics.tvk_panel);
+  }
+
+  #[test]
+  fn a_stale_grace_message_is_ignored() {
+    let mut app = with_lyrics();
+    open_panel(&mut app);
+    let stale = grace_of(&send(&mut app, TvkMessage::PanelHover(false))).unwrap();
+    send(&mut app, TvkMessage::PanelHover(true));
+    let current = grace_of(&send(&mut app, TvkMessage::PanelHover(false))).unwrap();
+    assert_ne!(stale, current);
+    send(&mut app, TvkMessage::PanelGrace(stale));
+    assert!(app.lyrics.tvk_panel);
+    send(&mut app, TvkMessage::PanelGrace(current));
+    assert!(!app.lyrics.tvk_panel);
+  }
+
+  #[test]
+  fn an_open_dropdown_keeps_the_panel_open() {
+    let mut app = with_lyrics();
+    open_panel(&mut app);
+    send(&mut app, TvkMessage::Dropdown(true));
+    // The menu overlay hides the cursor from the panel: an exit is reported.
+    assert_eq!(
+      grace_of(&send(&mut app, TvkMessage::PanelHover(false))),
+      None
+    );
+    let generation = app.lyrics.tvk_panel_generation;
+    send(&mut app, TvkMessage::PanelGrace(generation));
+    assert!(app.lyrics.tvk_panel);
+    // Closing the menu requests no delay: only a pointer exit does.
+    assert_eq!(grace_of(&send(&mut app, TvkMessage::Dropdown(false))), None);
+    assert!(app.lyrics.tvk_panel);
+  }
+
+  #[test]
+  fn a_click_outside_closes_the_panel_and_a_click_inside_does_not() {
+    let mut app = with_lyrics();
+    open_panel(&mut app);
+    // A click inside is captured by the panel: the surface never sees it.
+    assert!(app.lyrics.tvk_panel);
+    send(&mut app, TvkMessage::ClickOutside);
+    assert!(!app.lyrics.tvk_panel);
+    // Closed panel: nothing to do.
+    send(&mut app, TvkMessage::ClickOutside);
+    assert!(!app.lyrics.tvk_panel);
+  }
+
   #[test]
   fn escape_closes_the_panel_before_the_karaoke() {
     let mut app = with_lyrics();
@@ -951,6 +1093,7 @@ mod tests {
   #[test]
   fn the_view_goes_idle_after_three_quiet_seconds_unless_the_panel_is_open() {
     let mut app = app();
+    app.lyrics.lyrics = Some(Lyrics::parse(SYNCED, false));
     app.update_lyrics(LyricsMessage::OpenTvk);
     app.update_tvk(TvkMessage::IdleCheck);
     assert!(!app.lyrics.tvk_idle, "moins de 3 s");
@@ -1222,6 +1365,7 @@ mod tests {
   #[test]
   fn opening_twice_keeps_the_first_entrance() {
     let mut app = app();
+    app.lyrics.lyrics = Some(Lyrics::parse(SYNCED, false));
     app.lyrics.tvk_motion = crate::motion::TvkMotion::launched();
     app.update(Message::Lyrics(LyricsMessage::OpenTvk));
     let first = app.now;

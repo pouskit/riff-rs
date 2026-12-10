@@ -7,23 +7,50 @@ use std::io;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver};
+use std::time::{Duration, Instant};
 use tokio::sync::mpsc::UnboundedSender;
-use windows::Win32::Foundation::{HINSTANCE, HWND, LPARAM, LRESULT, WPARAM};
+use windows::Win32::Foundation::{HANDLE, HINSTANCE, HWND, LPARAM, LRESULT, WPARAM};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
+use windows::Win32::System::Power::{
+  HPOWERNOTIFY, RegisterSuspendResumeNotification, UnregisterSuspendResumeNotification,
+};
 use windows::Win32::System::RemoteDesktop::{
   NOTIFY_FOR_THIS_SESSION, WTSRegisterSessionNotification, WTSUnRegisterSessionNotification,
 };
 use windows::Win32::System::Threading::GetCurrentThreadId;
 use windows::Win32::UI::WindowsAndMessaging::{
-  CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, GetMessageW, HWND_MESSAGE, MSG,
-  PBT_APMRESUMEAUTOMATIC, PBT_APMRESUMESUSPEND, PM_NOREMOVE, PeekMessageW, PostThreadMessageW,
-  RegisterClassW, TranslateMessage, WM_APP, WM_ENDSESSION, WM_POWERBROADCAST, WM_QUERYENDSESSION,
-  WM_WTSSESSION_CHANGE, WNDCLASSW, WS_OVERLAPPED, WTS_SESSION_UNLOCK,
+  CreateWindowExW, DEVICE_NOTIFY_WINDOW_HANDLE, DefWindowProcW, DestroyWindow, DispatchMessageW,
+  GetMessageW, HWND_MESSAGE, MSG, PBT_APMRESUMEAUTOMATIC, PBT_APMRESUMESUSPEND, PM_NOREMOVE,
+  PeekMessageW, PostThreadMessageW, RegisterClassW, TranslateMessage, WM_APP, WM_ENDSESSION,
+  WM_POWERBROADCAST, WM_QUERYENDSESSION, WM_WTSSESSION_CHANGE, WNDCLASSW, WS_OVERLAPPED,
+  WTS_SESSION_UNLOCK,
 };
 use windows::core::w;
 
 /// Set by the sleep window, read by the loop after each message.
 static RESUMED: AtomicBool = AtomicBool::new(false);
+/// Set on wake from sleep only (not on unlock: the network does not change).
+static WOKE: AtomicBool = AtomicBool::new(false);
+/// The two wake notifications often arrive together: a second one within this delay is ignored.
+const WAKE_COALESCE: Duration = Duration::from_secs(5);
+
+/// Raises `RESUMED` and wakes the loop: the notification is sent and handled inside `GetMessageW`,
+/// which only returns on a posted message, so one is posted to the own thread to read the flags now.
+fn signal_resumed() {
+  RESUMED.store(true, Ordering::SeqCst);
+  // SAFETY: called from a window procedure running on the system thread, whose message queue exists.
+  let _ = unsafe { PostThreadMessageW(GetCurrentThreadId(), WM_POWER_FLAGS, WPARAM(0), LPARAM(0)) };
+}
+
+/// `WM_POWERBROADCAST` received by the window `source`: logged, and a resume raises `WOKE`.
+fn power_broadcast(source: &'static str, wparam: WPARAM) {
+  let code = wparam.0 as u32;
+  tracing::info!(window = source, wparam = code, "WM_POWERBROADCAST received");
+  if matches!(code, PBT_APMRESUMEAUTOMATIC | PBT_APMRESUMESUSPEND) {
+    WOKE.store(true, Ordering::SeqCst);
+    signal_resumed();
+  }
+}
 
 unsafe extern "system" fn power_proc(
   window: HWND,
@@ -31,23 +58,24 @@ unsafe extern "system" fn power_proc(
   wparam: WPARAM,
   lparam: LPARAM,
 ) -> LRESULT {
-  let resumed = match message {
-    WM_POWERBROADCAST => matches!(
-      wparam.0 as u32,
-      PBT_APMRESUMEAUTOMATIC | PBT_APMRESUMESUSPEND
-    ),
-    WM_WTSSESSION_CHANGE => wparam.0 as u32 == WTS_SESSION_UNLOCK,
-    _ => false,
-  };
-  if resumed {
-    RESUMED.store(true, Ordering::SeqCst);
+  if message == WM_POWERBROADCAST {
+    power_broadcast("power", wparam);
+  } else if message == WM_WTSSESSION_CHANGE && wparam.0 as u32 == WTS_SESSION_UNLOCK {
+    signal_resumed();
   }
   // SAFETY: direct call of the default procedure with the received arguments.
   unsafe { DefWindowProcW(window, message, wparam, lparam) }
 }
 
+/// Thread message that only makes `GetMessageW` return after a wake or unlock (distinct from `WM_APP`).
+const WM_POWER_FLAGS: u32 = WM_APP + 1;
+
 /// Windowless window that receives sleep and unlock messages.
-struct PowerWatcher(HWND);
+struct PowerWatcher {
+  window: HWND,
+  /// Directed suspend/resume notifications: a message-only window gets no broadcast.
+  power: Option<HPOWERNOTIFY>,
+}
 
 impl PowerWatcher {
   fn create() -> io::Result<Self> {
@@ -77,17 +105,25 @@ impl PowerWatcher {
       )
       .map_err(io::Error::other)?;
       let _ = WTSRegisterSessionNotification(window, NOTIFY_FOR_THIS_SESSION);
-      Ok(Self(window))
+      // SAFETY (this call): `window` is valid; the registration is released in `Drop`.
+      let power = RegisterSuspendResumeNotification(HANDLE(window.0), DEVICE_NOTIFY_WINDOW_HANDLE)
+        .inspect(|_| tracing::info!("suspend/resume notification registered"))
+        .inspect_err(|error| tracing::warn!(%error, "wake from sleep not notified"))
+        .ok();
+      Ok(Self { window, power })
     }
   }
 }
 
 impl Drop for PowerWatcher {
   fn drop(&mut self) {
-    // SAFETY: the window was created by `create` on this thread.
+    // SAFETY: the window and the registration were created by `create` on this thread.
     unsafe {
-      let _ = WTSUnRegisterSessionNotification(self.0);
-      let _ = DestroyWindow(self.0);
+      if let Some(power) = self.power.take() {
+        let _ = UnregisterSuspendResumeNotification(power);
+      }
+      let _ = WTSUnRegisterSessionNotification(self.window);
+      let _ = DestroyWindow(self.window);
     }
   }
 }
@@ -109,6 +145,11 @@ unsafe extern "system" fn session_proc(
         crate::resume::flush();
       }
       LRESULT(0)
+    }
+    // Top-level windows receive the power broadcast, unlike the message-only one.
+    WM_POWERBROADCAST => {
+      power_broadcast("session", wparam);
+      LRESULT(1)
     }
     // SAFETY: direct call of the default procedure with the received arguments.
     _ => unsafe { DefWindowProcW(window, message, wparam, lparam) },
@@ -258,6 +299,7 @@ fn run(
     .inspect_err(|error| tracing::warn!(%error, "session end not monitored"))
     .ok();
   let mut core = Core::new(events.clone(), Arc::clone(report), init.media_session);
+  let mut last_wake: Option<Instant> = None;
 
   'messages: loop {
     // SAFETY: `message` is a valid output; the loop stops on `WM_QUIT` or an error.
@@ -297,6 +339,12 @@ fn run(
         let _ = TranslateMessage(&message);
         DispatchMessageW(&message);
       }
+    }
+    if WOKE.swap(false, Ordering::SeqCst) && last_wake.is_none_or(|at| at.elapsed() > WAKE_COALESCE)
+    {
+      last_wake = Some(Instant::now());
+      tracing::info!("woke from sleep");
+      let _ = events.send(SystemEvent::Woke);
     }
     if RESUMED.swap(false, Ordering::SeqCst) {
       resume(manager.as_ref(), &mut core, report);

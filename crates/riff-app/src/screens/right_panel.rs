@@ -563,16 +563,18 @@ fn header<'a>(app: &'a App, roles: Roles) -> Element<'a, Message> {
       lyric(LyricsMessage::ToggleTranslate),
     ));
   }
-  let actions = actions
-    .push(action_button(
-      app,
-      roles,
-      icons::LYRICS_FULLSCREEN,
-      "Fullscreen karaoke",
-      lyric(LyricsMessage::OpenTvk),
-    ))
-    .push(mode_button(app, roles))
-    .push(close_button(app, roles));
+  if app.lyrics.is_synced() {
+    actions = actions
+      .push(action_button(
+        app,
+        roles,
+        icons::LYRICS_FULLSCREEN,
+        "Fullscreen karaoke",
+        lyric(LyricsMessage::OpenTvk),
+      ))
+      .push(mode_button(app, roles));
+  }
+  let actions = actions.push(close_button(app, roles));
   let pill = container(actions)
     .padding([rp::HEADER_PADDING_Y, rp::HEADER_PADDING_X])
     .style(move |_| {

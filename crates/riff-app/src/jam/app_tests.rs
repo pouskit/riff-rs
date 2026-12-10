@@ -471,6 +471,13 @@ fn a_guest_toggle_play_only_sends_a_command() {
 }
 
 #[test]
+fn a_wake_does_nothing_for_a_guest() {
+  let (mut app, _, _) = guest(&AB, 0, 0, true, Vec::new());
+  loaded(&mut app);
+  assert_eq!(player(&mut app, PlayerMessage::Woke), Vec::new());
+}
+
+#[test]
 fn joining_mid_track_starts_at_the_expected_position_and_mirrors_the_queue() {
   let (app, effects, _) = guest(&AB, 0, 30_000, true, Vec::new());
   let (track, _, start) = resolved(&effects).expect("resolve");

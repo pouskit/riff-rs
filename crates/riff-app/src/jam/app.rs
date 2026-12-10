@@ -1414,6 +1414,7 @@ impl App {
     });
     let Some((uid, track)) = current else {
       self.player.token += 1;
+      self.player.track_gen += 1;
       self.player.loading = false;
       self.player.current = None;
       self.player.index = None;

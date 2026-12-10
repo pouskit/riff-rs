@@ -3,6 +3,7 @@
 use crate::app::{App, Effect, Message};
 use crate::audio_prefs::{AudioMessage, SleepChoice, SleepTimer};
 use crate::i18n::I18n;
+use crate::images::{self, ImageKey};
 use crate::library::FAVORITES_SCOPE;
 use crate::prefs::{BoolKey, SettingsMessage};
 use crate::resume::ResumePosition;
@@ -168,6 +169,8 @@ fn a_failed_resolution_stops_and_says_why() {
     crossfade: None,
     result: Err("raison".to_string()),
   };
+  // Retries already used up: this failure is the last one.
+  app.player.resolve_failures = 2;
   let effects = player(&mut app, message);
   assert!(!app.player.loading);
   assert!(!app.playback.is_playing);
@@ -405,6 +408,24 @@ fn an_engine_error_retries_twice_then_tells_the_user() {
   assert!(
     matches!(effects.as_slice(), [Effect::Toast(text, _)] if text == "Could not load audio stream")
   );
+}
+
+#[test]
+fn thirty_seconds_of_playback_after_a_retry_restores_the_retries() {
+  let mut app = app();
+  play_first(&mut app);
+  loaded(&mut app);
+  let error = || AudioEvent::Error(AudioError::Source("x".to_string()));
+  for _ in 0..3 {
+    audio(&mut app, AudioEvent::Position(Duration::from_secs(10)));
+    assert_eq!(modes(&audio(&mut app, error())), Some((false, true)));
+    loaded(&mut app);
+    audio(&mut app, AudioEvent::Position(Duration::from_secs(10)));
+    audio(&mut app, AudioEvent::Position(Duration::from_secs(39)));
+    assert_eq!(app.player.stream_retries, 1, "29 s: not enough");
+    audio(&mut app, AudioEvent::Position(Duration::from_secs(40)));
+    assert_eq!(app.player.stream_retries, 0);
+  }
 }
 
 #[test]
@@ -753,6 +774,95 @@ fn a_track_without_a_cover_asks_for_one_and_applies_it() {
   assert_eq!(
     app.player.current.as_ref().unwrap().thumbnail.as_deref(),
     Some("c.png")
+  );
+}
+
+fn track_cover_requests(effects: &[Effect]) -> usize {
+  effects
+    .iter()
+    .filter(|effect| {
+      matches!(
+        effect,
+        Effect::CoreJson {
+          path: "/api/track-cover",
+          ..
+        }
+      )
+    })
+    .count()
+}
+
+fn cover_failed(app: &mut App, url: &str) -> Vec<Effect> {
+  app.update(Message::ImageLoaded(
+    ImageKey::new(url, images::SIZE_ROW),
+    Err("boom".to_string()),
+  ))
+}
+
+#[test]
+fn a_failed_now_playing_cover_asks_for_the_fallback_once_per_token() {
+  let mut app = app();
+  app.data.favorites[0].thumbnail = Some("https://x/dead.jpg".to_string());
+  play_first(&mut app);
+  assert_eq!(
+    track_cover_requests(&cover_failed(&mut app, "https://x/other.jpg")),
+    0
+  );
+  assert_eq!(
+    track_cover_requests(&cover_failed(&mut app, "https://x/dead.jpg")),
+    1
+  );
+  assert_eq!(
+    track_cover_requests(&cover_failed(&mut app, "https://x/dead.jpg")),
+    0
+  );
+  // A new track gets its own attempt.
+  ui(&mut app, UiMessage::RowActivated(ListId::Favorites, 1));
+  app.data.favorites[1].thumbnail = None;
+  app.player.current.as_mut().unwrap().thumbnail = Some("https://x/dead2.jpg".to_string());
+  assert_eq!(
+    track_cover_requests(&cover_failed(&mut app, "https://x/dead2.jpg")),
+    1
+  );
+}
+
+#[test]
+fn a_failed_cover_of_a_local_track_has_no_fallback() {
+  let mut app = app();
+  app.data.favorites[0].thumbnail = Some("https://x/dead.jpg".to_string());
+  app.data.favorites[0].platform = Some("local".to_string());
+  play_first(&mut app);
+  assert_eq!(
+    track_cover_requests(&cover_failed(&mut app, "https://x/dead.jpg")),
+    0
+  );
+}
+
+#[test]
+fn the_fallback_reply_ignores_the_url_that_just_failed() {
+  let mut app = app();
+  app.data.favorites[0].cover = Some("https://x/dead.jpg".to_string());
+  play_first(&mut app);
+  cover_failed(&mut app, "https://x/dead.jpg");
+  let token = app.player.token;
+  ui(
+    &mut app,
+    UiMessage::Reply(
+      ReplyTag::TrackCover { token },
+      Ok(json!({ "cover": "https://x/dead.jpg" })),
+    ),
+  );
+  assert_eq!(app.player.current.as_ref().unwrap().thumbnail, None);
+  ui(
+    &mut app,
+    UiMessage::Reply(
+      ReplyTag::TrackCover { token },
+      Ok(json!({ "cover": "https://x/itunes.jpg" })),
+    ),
+  );
+  assert_eq!(
+    app.player.current.as_ref().unwrap().thumbnail.as_deref(),
+    Some("https://x/itunes.jpg")
   );
 }
 
@@ -3997,12 +4107,14 @@ fn the_playlists_page_loads_the_cards_at_the_end_once_scrolled_there() {
   // The cache starts a few images per request: settle each batch until the end of the page is reached.
   let mut reached = false;
   for _ in 0..100 {
-    let started = app.images.request(&app.wanted_images());
+    let started = app.images.request(&app.wanted_images(), Instant::now());
     reached |= started.iter().any(|key| key.url == "p299");
     if started.is_empty() {
       break;
     }
-    started.into_iter().for_each(|key| app.images.failed(key));
+    started
+      .into_iter()
+      .for_each(|key| app.images.failed(key, Instant::now()));
   }
   assert!(reached, "the cache never started the last card");
 }
@@ -5312,4 +5424,136 @@ fn dismissing_all_releases_empties_the_list() {
   app.data.new_releases = vec![NewRelease::default(), NewRelease::default()];
   ui(&mut app, UiMessage::DismissReleases);
   assert!(app.data.new_releases.is_empty());
+}
+
+fn resolve_failed(app: &mut App, token: u64) -> Vec<Effect> {
+  player(
+    app,
+    PlayerMessage::Resolved {
+      token,
+      start: Duration::from_secs(30),
+      crossfade: None,
+      result: Err("offline".into()),
+    },
+  )
+}
+
+fn resolve_retry_of(effects: &[Effect]) -> Option<(u64, Duration)> {
+  effects.iter().find_map(|effect| match effect {
+    Effect::ResolveRetry { token, delay, .. } => Some((*token, *delay)),
+    _ => None,
+  })
+}
+
+fn retry_message(token: u64) -> PlayerMessage {
+  PlayerMessage::ResolveRetry {
+    token,
+    start: Duration::from_secs(30),
+    crossfade: None,
+  }
+}
+
+fn is_toast(effects: &[Effect]) -> bool {
+  matches!(effects, [Effect::Toast(..)])
+}
+
+#[test]
+fn a_failed_resolution_is_retried_twice_then_shown_without_looping() {
+  let mut app = playing_app();
+  let mut token = app.player.token;
+  let mut seen = Vec::new();
+  for (attempt, expected) in [(0, Duration::from_secs(2)), (1, Duration::from_secs(6))] {
+    let effects = resolve_failed(&mut app, token);
+    assert_eq!(
+      resolve_retry_of(&effects),
+      Some((token, expected)),
+      "{effects:?}"
+    );
+    assert!(app.player.loading, "attempt {attempt}");
+    let effects = player(&mut app, retry_message(token));
+    let (next, _, start, force) = resolved(&effects).expect("new resolution");
+    assert!(next > token);
+    assert_eq!(start, Duration::from_secs(30));
+    seen.push((force, modes(&effects).map(|modes| modes.1)));
+    token = next;
+  }
+  // Fresh direct resolution first, `yt-dlp` forced on the last attempt.
+  assert_eq!(seen, vec![(false, Some(true)), (true, Some(false))]);
+  let effects = resolve_failed(&mut app, token);
+  assert!(is_toast(&effects), "{effects:?}");
+  assert!(!app.player.loading);
+  // No loop: a retry message of the final token starts nothing more.
+  assert!(resolved(&player(&mut app, retry_message(token + 1))).is_none());
+}
+
+#[test]
+fn a_track_change_during_the_wait_makes_the_retry_stale() {
+  let mut app = playing_app();
+  let token = app.player.token;
+  let effects = resolve_failed(&mut app, token);
+  assert!(resolve_retry_of(&effects).is_some());
+  ui(&mut app, UiMessage::RowActivated(ListId::Favorites, 1));
+  assert_eq!(current_id(&app), "b");
+  assert_eq!(player(&mut app, retry_message(token)), Vec::new());
+}
+
+#[test]
+fn the_retry_counter_restarts_on_each_new_track() {
+  let mut app = playing_app();
+  let token = app.player.token;
+  resolve_failed(&mut app, token);
+  assert_eq!(app.player.resolve_failures, 1);
+  ui(&mut app, UiMessage::RowActivated(ListId::Favorites, 1));
+  assert_eq!(app.player.resolve_failures, 0);
+  let token = app.player.token;
+  let effects = resolve_failed(&mut app, token);
+  assert_eq!(
+    resolve_retry_of(&effects).map(|retry| retry.1),
+    Some(Duration::from_secs(2))
+  );
+}
+
+#[test]
+fn a_local_track_shows_its_resolution_error_at_once() {
+  let mut app = playing_app();
+  if let Some(track) = app.player.current.as_mut() {
+    track.platform = Some("local".to_string());
+  }
+  let token = app.player.token;
+  let effects = resolve_failed(&mut app, token);
+  assert!(resolve_retry_of(&effects).is_none());
+  assert!(
+    effects
+      .iter()
+      .any(|effect| matches!(effect, Effect::Toast(..)))
+  );
+}
+
+#[test]
+fn the_failure_counter_restarts_after_the_final_toast() {
+  let mut app = playing_app();
+  let mut token = app.player.token;
+  for _ in 0..2 {
+    let effects = resolve_failed(&mut app, token);
+    token = resolved(&player(&mut app, retry_message(token)))
+      .expect("new resolution")
+      .0;
+    assert!(resolve_retry_of(&effects).is_some());
+  }
+  assert!(is_toast(&resolve_failed(&mut app, token)));
+  assert_eq!(app.player.resolve_failures, 0);
+  let effects = resolve_failed(&mut app, token);
+  assert!(resolve_retry_of(&effects).is_some(), "{effects:?}");
+}
+
+#[test]
+fn a_wake_leaves_the_stream_alone() {
+  let mut app = app();
+  assert_eq!(player(&mut app, PlayerMessage::Woke), Vec::new());
+  let mut app = playing_app();
+  loaded(&mut app);
+  let token = app.player.token;
+  assert_eq!(player(&mut app, PlayerMessage::Woke), Vec::new());
+  assert_eq!(app.player.token, token);
+  assert!(app.playback.is_playing && !app.player.loading);
 }

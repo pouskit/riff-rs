@@ -352,6 +352,14 @@ pub enum PlayerMessage {
   Resume,
   /// New resume attempt for this token.
   ResumeRetry(u64),
+  /// The computer woke from sleep.
+  Woke,
+  /// New resolution of the failed track, if this token is still current.
+  ResolveRetry {
+    token: u64,
+    start: Duration,
+    crossfade: Option<u32>,
+  },
 }
 
 /// JSON responses from the core, per request.

@@ -4,6 +4,7 @@ use crate::app::{App, Effect, Message, MixJob, SourceEffect, playback_reset};
 use crate::jam::protocol::Op;
 use crate::library::{self, FAVORITES_SCOPE};
 use crate::player::{EndStep, MAX_STREAM_RETRIES, NextStep, PrevStep};
+
 use crate::prefs::Category;
 use crate::screens::Screen;
 use crate::stream::ResolveOptions;
@@ -22,6 +23,9 @@ use riff_core::util::{get_track_normalized_key, now_millis};
 use serde_json::{Value, json};
 use std::collections::HashSet;
 use std::time::{Duration, Instant};
+
+/// Waits before the new resolutions of a failed track: 2 s, then 6 s (last attempt with `yt-dlp`).
+const RESOLVE_RETRY_DELAYS: [Duration; 2] = [Duration::from_secs(2), Duration::from_secs(6)];
 
 /// `initQueuePanel`: displayed upcoming and recent tracks.
 const QUEUE_PANEL_UPCOMING: usize = 50;
@@ -68,6 +72,18 @@ fn get_json(tag: ReplyTag, path: &'static str, query: Vec<(String, String)>) -> 
     body: None,
     search: false,
   }
+}
+
+/// Asks the core for the cover of an online track by artist and title.
+pub(crate) fn track_cover_request(token: u64, track: &Track) -> Effect {
+  get_json(
+    ReplyTag::TrackCover { token },
+    "/api/track-cover",
+    pairs(&[
+      ("artist", track.artist.as_deref().unwrap_or("")),
+      ("title", track.title.as_deref().unwrap_or("")),
+    ]),
+  )
 }
 
 pub(crate) fn post_json(tag: ReplyTag, path: &'static str, body: &Value) -> Effect {
@@ -454,16 +470,7 @@ impl App {
     effects.extend(self.load_lyrics());
     match track.thumb_url() {
       Some(url) if self.follows_cover() => effects.push(Effect::FetchCover(url)),
-      None if !track.is_local() => effects.push(get_json(
-        ReplyTag::TrackCover {
-          token: self.player.token,
-        },
-        "/api/track-cover",
-        pairs(&[
-          ("artist", track.artist.as_deref().unwrap_or("")),
-          ("title", track.title.as_deref().unwrap_or("")),
-        ]),
-      )),
+      None if !track.is_local() => effects.push(track_cover_request(self.player.token, &track)),
       _ => {}
     }
     if self.player.radio_needs_refill() {
@@ -497,11 +504,66 @@ impl App {
   /// the first retry starts again from a fresh direct resolution; `yt-dlp` remains the last resort.
   fn retry_effect(&self, track: &Track, position: Duration) -> Effect {
     let force_yt_dlp = self.player.stream_retries >= MAX_STREAM_RETRIES;
-    let mut effect = self.resolve_effect(track, position, None, force_yt_dlp);
+    self.fresh_effect(track, position, None, force_yt_dlp)
+  }
+
+  /// Resolution that ignores the caches, unless `yt-dlp` is forced.
+  fn fresh_effect(
+    &self,
+    track: &Track,
+    start: Duration,
+    crossfade: Option<u32>,
+    force_yt_dlp: bool,
+  ) -> Effect {
+    let mut effect = self.resolve_effect(track, start, crossfade, force_yt_dlp);
     if let Effect::ResolveTrack { options, .. } = &mut effect {
       options.fresh = !force_yt_dlp;
     }
     effect
+  }
+
+  /// The computer woke from sleep: covers are asked again. A dead stream is recovered by the read error.
+  fn woke(&mut self) -> Vec<Effect> {
+    self.images.clear_failures();
+    Vec::new()
+  }
+
+  /// Resolution of an online track failed: retries after a delay, as long as attempts remain.
+  fn resolve_failed_retry(
+    &mut self,
+    start: Duration,
+    crossfade: Option<u32>,
+  ) -> Option<Vec<Effect>> {
+    if self.player.current.as_ref().is_none_or(Track::is_local) {
+      return None;
+    }
+    self.player.resolve_failures += 1;
+    let delay = *RESOLVE_RETRY_DELAYS.get(self.player.resolve_failures as usize - 1)?;
+    tracing::warn!(
+      attempt = self.player.resolve_failures,
+      delay_s = delay.as_secs(),
+      "stream resolution: new attempt later"
+    );
+    self.player.loading = true;
+    self.player.crossfade_pending = crossfade.is_some();
+    Some(vec![Effect::ResolveRetry {
+      token: self.player.token,
+      delay,
+      start,
+      crossfade,
+    }])
+  }
+
+  fn resolve_retry(&mut self, token: u64, start: Duration, crossfade: Option<u32>) -> Vec<Effect> {
+    if token != self.player.token {
+      return Vec::new();
+    }
+    let Some(track) = self.player.current.clone() else {
+      return Vec::new();
+    };
+    self.player.token += 1;
+    let last = self.player.resolve_failures as usize >= RESOLVE_RETRY_DELAYS.len();
+    vec![self.fresh_effect(&track, start, crossfade, last)]
   }
 
   pub(crate) fn state_effect(&self, playing: bool) -> Effect {
@@ -982,6 +1044,7 @@ impl App {
       EndStep::Restart => {
         self.jam_on_restart();
         self.player.token += 1;
+        self.player.track_gen += 1;
         self.player.loading = true;
         self.playback = playback_reset(&self.playback);
         vec![self.resolve_effect(&track, Duration::ZERO, None, false)]
@@ -1184,10 +1247,13 @@ impl App {
           return Vec::new();
         }
         match result {
-          Ok(source) => match crossfade {
-            Some(seconds) => vec![Effect::AudioCrossfade(SourceEffect(source), seconds)],
-            None => vec![Effect::AudioLoadSource(SourceEffect(source), start)],
-          },
+          Ok(source) => {
+            self.player.resolve_failures = 0;
+            match crossfade {
+              Some(seconds) => vec![Effect::AudioCrossfade(SourceEffect(source), seconds)],
+              None => vec![Effect::AudioLoadSource(SourceEffect(source), start)],
+            }
+          }
           Err(reason) => {
             let (origin, platform) = self.track_origin();
             tracing::warn!(
@@ -1205,6 +1271,10 @@ impl App {
             if let Some(effects) = self.resume_failed() {
               return effects;
             }
+            if let Some(effects) = self.resolve_failed_retry(start, crossfade) {
+              return effects;
+            }
+            self.player.resolve_failures = 0;
             let mut effects = vec![toast_effect_kind(&reason, ToastKind::Error)];
             effects.extend(self.jam_resolve_failed());
             effects
@@ -1224,6 +1294,12 @@ impl App {
       // Fallback: same startup as opening the window (proxy and device before any stream).
       PlayerMessage::Resume => self.start_or_hold(),
       PlayerMessage::ResumeRetry(token) => self.resume_retry(token),
+      PlayerMessage::Woke => self.woke(),
+      PlayerMessage::ResolveRetry {
+        token,
+        start,
+        crossfade,
+      } => self.resolve_retry(token, start, crossfade),
     }
   }
 
@@ -3918,6 +3994,10 @@ Platform: {}
           .map(str::to_string);
         if token == self.player.token
           && let (Some(cover), Some(current)) = (cover, &mut self.player.current)
+          && self
+            .cover_fallback
+            .as_ref()
+            .is_none_or(|(_, failed)| *failed != cover)
         {
           current.thumbnail = Some(cover.clone());
           if self.follows_cover() {

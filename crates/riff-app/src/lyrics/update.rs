@@ -608,6 +608,9 @@ impl App {
         Vec::new()
       }
       LyricsMessage::ToggleMode => {
+        if !self.lyrics.is_synced() {
+          return Vec::new();
+        }
         self.lyrics.word_mode = !self.lyrics.word_mode && self.settings.visual.karaoke_words;
         self.relayout();
         Vec::new()
@@ -725,7 +728,7 @@ impl App {
         Vec::new()
       }
       LyricsMessage::OpenTvk => {
-        if self.player.current.is_none() {
+        if self.player.current.is_none() || !self.lyrics.is_synced() {
           return Vec::new();
         }
         if !self.lyrics.tvk_open {
@@ -1810,6 +1813,27 @@ mod tests {
       !app.lyrics.word_mode,
       "without karaoke_words, the mode stays in lines"
     );
+  }
+
+  #[test]
+  fn full_screen_and_mode_do_nothing_without_synced_lyrics() {
+    let mut app = with_lyrics("plain one\nplain two");
+    assert!(!app.lyrics.is_synced());
+    app.update_lyrics(LyricsMessage::OpenTvk);
+    assert!(!app.lyrics.tvk_open);
+    let before = app.lyrics.word_mode;
+    app.update_lyrics(LyricsMessage::ToggleMode);
+    assert_eq!(app.lyrics.word_mode, before);
+  }
+
+  #[test]
+  fn full_screen_already_open_stays_open_when_the_lyrics_lose_their_times() {
+    let mut app = with_lyrics(SYNCED);
+    app.update_lyrics(LyricsMessage::OpenTvk);
+    assert!(app.lyrics.tvk_open);
+    app.lyrics.lyrics = Some(Lyrics::parse("plain one\nplain two", false));
+    app.relayout();
+    assert!(app.lyrics.tvk_open);
   }
 
   #[test]

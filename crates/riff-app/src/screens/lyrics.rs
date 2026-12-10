@@ -1041,7 +1041,8 @@ pub fn tvk(app: &App) -> Element<'_, Message> {
   layers = layers.push(
     container(
       mouse_area(space().width(tokens::css(320.0)).height(tokens::css(70.0)))
-        .on_enter(tvk_message(TvkMessage::SetPanel(true))),
+        .on_enter(tvk_message(TvkMessage::SetPanel(true)))
+        .on_exit(tvk_message(TvkMessage::ZoneExit)),
     )
     .center_x(Fill),
   );
@@ -1055,6 +1056,7 @@ pub fn tvk(app: &App) -> Element<'_, Message> {
   // Mouse movement: leaves rest (`resetTvIdleTimer`). At rest the pointer disappears (`cursor: none`).
   let surface = mouse_area(layers)
     .on_move(|_| tvk_message(TvkMessage::Activity))
+    .on_press(tvk_message(TvkMessage::ClickOutside))
     .interaction(if app.lyrics.tvk_idle {
       mouse::Interaction::Hidden
     } else {
@@ -1190,6 +1192,8 @@ fn tvk_panel(app: &App, window: Size) -> Element<'_, Message> {
       pick_list(fonts, selected, |option: FontOption| tvk_message(
         TvkMessage::Font(option.font)
       ))
+      .on_open(tvk_message(TvkMessage::Dropdown(true)))
+      .on_close(tvk_message(TvkMessage::Dropdown(false)))
       .text_size(13)
       .width(Fill),
     ]
@@ -1383,8 +1387,14 @@ fn tvk_panel(app: &App, window: Size) -> Element<'_, Message> {
     offset_y: pose.offset_y,
     scale: pose.scale,
   };
-  let mut framed =
-    stack![container(opaque(panel)).padding(Padding::ZERO.left(k::PANEL_EAR).right(k::PANEL_EAR)),];
+  let mut framed = stack![
+    container(
+      mouse_area(opaque(panel))
+        .on_enter(tvk_message(TvkMessage::PanelHover(true)))
+        .on_exit(tvk_message(TvkMessage::PanelHover(false))),
+    )
+    .padding(Padding::ZERO.left(k::PANEL_EAR).right(k::PANEL_EAR)),
+  ];
   if pose.opacity < 1.0 {
     framed = framed.push(
       ScreenLayer::new(tvk_veil(app, window, 1.0 - pose.opacity), view_pose, window)
