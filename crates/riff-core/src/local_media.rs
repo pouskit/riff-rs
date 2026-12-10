@@ -8,9 +8,10 @@ use serde_json::{Value, json};
 use sha1::Sha1;
 use sha2::{Digest, Sha256};
 use std::collections::HashSet;
-use std::fs::{self, File};
-use std::io::{Read, Write};
+use std::fs::{self, File, OpenOptions};
+use std::io::{ErrorKind, Read, Write};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::UNIX_EPOCH;
 use url::Url;
 
@@ -413,7 +414,56 @@ fn find_folder_cover(track_path: &Path) -> Option<PathBuf> {
   None
 }
 
+/// File name derived from the image bytes: same picture, same file.
+fn cover_file_name(bytes: &[u8], ext: &str) -> String {
+  let mut hasher = Sha1::new();
+  hasher.update(bytes);
+  let hash_hex: String = hasher
+    .finalize()
+    .iter()
+    .take(10)
+    .map(|b| format!("{b:02x}"))
+    .collect();
+  format!("{hash_hex}.{ext}")
+}
+
+/// Writes `bytes` under a content-derived name through a unique temporary file and a rename,
+/// so concurrent scans never expose a partial image. Returns the final path, or `None` on failure.
+fn store_cover(covers_dir: &Path, ext: &str, bytes: &[u8]) -> Option<PathBuf> {
+  static NEXT_TEMP: AtomicU64 = AtomicU64::new(0);
+  let name = cover_file_name(bytes, ext);
+  let target = covers_dir.join(&name);
+  if target.is_file() {
+    return Some(target);
+  }
+  let pid = std::process::id();
+  let (temp, mut file) = loop {
+    let n = NEXT_TEMP.fetch_add(1, Ordering::Relaxed);
+    let temp = covers_dir.join(format!("{name}.{pid}-{n}.tmp"));
+    match OpenOptions::new().write(true).create_new(true).open(&temp) {
+      Ok(file) => break (temp, file),
+      Err(e) if e.kind() == ErrorKind::AlreadyExists => continue,
+      Err(_) => return None,
+    }
+  };
+  if file.write_all(bytes).and_then(|()| file.flush()).is_err() {
+    drop(file);
+    let _ = fs::remove_file(&temp);
+    return None;
+  }
+  drop(file);
+  if fs::rename(&temp, &target).is_err() {
+    let _ = fs::remove_file(&temp);
+    return target.is_file().then_some(target);
+  }
+  Some(target)
+}
+
 pub fn extract_local_track_metadata(file_path: &Path) -> Option<Value> {
+  extract_local_track_metadata_in(file_path, &paths::local_covers_dir())
+}
+
+fn extract_local_track_metadata_in(file_path: &Path, covers_dir: &Path) -> Option<Value> {
   let meta = fs::metadata(file_path).ok()?;
   if !meta.is_file() {
     return None;
@@ -446,25 +496,11 @@ pub fn extract_local_track_metadata(file_path: &Path) -> Option<Value> {
   let track_num = tags.track_num;
 
   let mut cover_url = String::new();
-  if let Some((ext, bytes)) = tags.cover {
-    let covers_dir = paths::local_covers_dir();
-    if fs::create_dir_all(&covers_dir).is_ok() {
-      let mut hasher = Sha1::new();
-      hasher.update(format!("{}:{}:{}", file_path.to_string_lossy(), mtime_ms, size).as_bytes());
-      let hash_hex: String = hasher
-        .finalize()
-        .iter()
-        .take(10)
-        .map(|b| format!("{b:02x}"))
-        .collect();
-      let cover_path = covers_dir.join(format!("{hash_hex}.{ext}"));
-      if !cover_path.exists() {
-        let _ = fs::write(&cover_path, bytes);
-      }
-      if cover_path.is_file() {
-        cover_url = path_to_file_url(&cover_path);
-      }
-    }
+  if let Some((ext, bytes)) = tags.cover
+    && fs::create_dir_all(covers_dir).is_ok()
+    && let Some(cover_path) = store_cover(covers_dir, ext, &bytes)
+  {
+    cover_url = path_to_file_url(&cover_path);
   }
 
   if cover_url.is_empty()
@@ -805,5 +841,168 @@ mod tests {
     let buffer = hex_decode(ACCOUNT_REFERENCE_HEX);
     let value = decrypt_account(&buffer).unwrap();
     assert_eq!(value, json!({"name": "reference", "n": [1, 2, 3]}));
+  }
+
+  fn scratch_dir(tag: &str) -> PathBuf {
+    let dir = std::env::temp_dir().join(format!("riff-local-media-{}-{tag}", std::process::id()));
+    let _ = fs::remove_dir_all(&dir);
+    fs::create_dir_all(&dir).unwrap();
+    dir
+  }
+
+  fn image(seed: u8) -> Vec<u8> {
+    vec![seed; 64]
+  }
+
+  /// Minimal ID3v2.3 file holding only a PNG picture frame.
+  fn write_tagged_file(path: &Path, picture: &[u8]) {
+    let mut payload = vec![0u8];
+    payload.extend_from_slice(b"image/png\0");
+    payload.push(3);
+    payload.push(0);
+    payload.extend_from_slice(picture);
+    let mut frame = b"APIC".to_vec();
+    frame.extend_from_slice(&(payload.len() as u32).to_be_bytes());
+    frame.extend_from_slice(&[0, 0]);
+    frame.extend_from_slice(&payload);
+    let size = frame.len();
+    let mut file = b"ID3\x03\x00\x00".to_vec();
+    file.extend_from_slice(&[
+      ((size >> 21) & 0x7f) as u8,
+      ((size >> 14) & 0x7f) as u8,
+      ((size >> 7) & 0x7f) as u8,
+      (size & 0x7f) as u8,
+    ]);
+    file.extend_from_slice(&frame);
+    fs::write(path, file).unwrap();
+  }
+
+  fn cover_url_of(path: &Path, covers: &Path) -> String {
+    extract_local_track_metadata_in(path, covers).unwrap()["coverUrl"]
+      .as_str()
+      .unwrap()
+      .to_string()
+  }
+
+  fn file_count(dir: &Path) -> usize {
+    fs::read_dir(dir).unwrap().count()
+  }
+
+  #[test]
+  fn two_tracks_with_the_same_picture_share_one_cover_file() {
+    let dir = scratch_dir("shared");
+    let covers = dir.join("covers");
+    fs::create_dir_all(&covers).unwrap();
+    let picture = image(7);
+    let first = store_cover(&covers, "png", &picture).unwrap();
+    let second = store_cover(&covers, "png", &picture).unwrap();
+    assert_eq!(first, second);
+    assert_eq!(file_count(&covers), 1);
+    let _ = fs::remove_dir_all(&dir);
+  }
+
+  #[test]
+  fn tracks_extracted_with_the_same_picture_get_the_same_cover_url() {
+    let dir = scratch_dir("same-url");
+    let covers = dir.join("covers");
+    let picture = image(11);
+    let (a, b) = (dir.join("a.mp3"), dir.join("b.mp3"));
+    write_tagged_file(&a, &picture);
+    write_tagged_file(&b, &picture);
+    let url = cover_url_of(&a, &covers);
+    assert!(url.starts_with("file:"), "{url}");
+    assert_eq!(url, cover_url_of(&b, &covers));
+    assert_eq!(file_count(&covers), 1);
+    let _ = fs::remove_dir_all(&dir);
+  }
+
+  #[test]
+  fn a_changed_mtime_with_the_same_picture_keeps_the_cover_url() {
+    let dir = scratch_dir("mtime");
+    let covers = dir.join("covers");
+    let track = dir.join("a.mp3");
+    write_tagged_file(&track, &image(13));
+    let before = cover_url_of(&track, &covers);
+    let files_before = file_count(&covers);
+    let later = std::time::SystemTime::now() + std::time::Duration::from_secs(3600);
+    File::options()
+      .write(true)
+      .open(&track)
+      .unwrap()
+      .set_modified(later)
+      .unwrap();
+    assert_eq!(before, cover_url_of(&track, &covers));
+    assert_eq!(files_before, 1);
+    assert_eq!(file_count(&covers), files_before);
+    let _ = fs::remove_dir_all(&dir);
+  }
+
+  #[test]
+  fn different_pictures_get_different_cover_files() {
+    let dir = scratch_dir("different");
+    let covers = dir.join("covers");
+    fs::create_dir_all(&covers).unwrap();
+    let first = store_cover(&covers, "png", &image(1)).unwrap();
+    let second = store_cover(&covers, "png", &image(2)).unwrap();
+    assert_ne!(first, second);
+    assert_eq!(file_count(&covers), 2);
+    let (a, b) = (dir.join("a.mp3"), dir.join("b.mp3"));
+    write_tagged_file(&a, &image(21));
+    write_tagged_file(&b, &image(22));
+    assert_ne!(cover_url_of(&a, &covers), cover_url_of(&b, &covers));
+    let _ = fs::remove_dir_all(&dir);
+  }
+
+  #[test]
+  fn no_temporary_file_remains_after_storing_a_cover() {
+    let dir = scratch_dir("temp");
+    let covers = dir.join("covers");
+    fs::create_dir_all(&covers).unwrap();
+    store_cover(&covers, "png", &image(5)).unwrap();
+    store_cover(&covers, "png", &image(5)).unwrap();
+    let names: Vec<String> = fs::read_dir(&covers)
+      .unwrap()
+      .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+      .collect();
+    assert_eq!(names.len(), 1, "{names:?}");
+    assert!(names.iter().all(|n| !n.ends_with(".tmp")), "{names:?}");
+    let _ = fs::remove_dir_all(&dir);
+  }
+
+  #[test]
+  fn concurrent_stores_of_the_same_cover_leave_one_intact_file() {
+    let dir = scratch_dir("concurrent");
+    let covers = dir.join("covers");
+    fs::create_dir_all(&covers).unwrap();
+    let picture = vec![0xAB; 512 * 1024];
+    let results: Vec<Option<PathBuf>> = std::thread::scope(|s| {
+      let handles: Vec<_> = (0..8)
+        .map(|_| s.spawn(|| store_cover(&covers, "png", &picture)))
+        .collect();
+      handles.into_iter().map(|h| h.join().unwrap()).collect()
+    });
+    let first = results[0].clone().unwrap();
+    assert!(results.iter().all(|r| r.as_ref() == Some(&first)));
+    assert_eq!(file_count(&covers), 1);
+    assert_eq!(fs::read(&first).unwrap(), picture);
+    let _ = fs::remove_dir_all(&dir);
+  }
+
+  #[test]
+  fn a_failed_store_leaves_no_temporary_file() {
+    let dir = scratch_dir("failed");
+    let covers = dir.join("covers");
+    let picture = image(3);
+    fs::create_dir_all(covers.join(cover_file_name(&picture, "png"))).unwrap();
+    assert!(store_cover(&covers, "png", &picture).is_none());
+    assert_eq!(file_count(&covers), 1);
+    let _ = fs::remove_dir_all(&dir);
+  }
+
+  #[test]
+  fn storing_a_cover_in_a_missing_folder_fails_without_panic() {
+    let dir = scratch_dir("missing");
+    assert!(store_cover(&dir.join("absent"), "png", &image(9)).is_none());
+    let _ = fs::remove_dir_all(&dir);
   }
 }
