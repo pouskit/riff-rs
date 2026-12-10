@@ -16,6 +16,7 @@ use crate::theme::{fonts, icons, tokens};
 use crate::ui::{HomeRow, ListId, PlayerMessage, UiMessage};
 use crate::user_data::{DailyMix, Track};
 use crate::visuals::state::bezier_ease;
+use crate::widgets::button::outline;
 use crate::widgets::focus::focusable;
 use crate::widgets::wheel::horizontal_wheel;
 use iced::alignment::{Horizontal, Vertical};
@@ -767,7 +768,7 @@ fn card_row<'a>(
 /// Round `.btn-icon-pill` button: `surface-container`, then `surface-container-highest` and layer
 /// `--hl` at 8 % on hover, 12 % on press, radius at 40 % on hover (`styles.css:3285`, `7501-7525`).
 fn pill_style(roles: Roles, side: f32) -> impl Fn(&Theme, button::Status) -> button::Style {
-  move |_, status| {
+  move |theme, status| {
     let (fill, label, radius) = match status {
       button::Status::Hovered => (
         overlay(roles.highest, roles.on_surface, 0.08),
@@ -784,7 +785,7 @@ fn pill_style(roles: Roles, side: f32) -> impl Fn(&Theme, button::Status) -> but
     button::Style {
       background: Some(Background::Color(fill)),
       text_color: label,
-      border: border::rounded(radius),
+      border: outline(theme, status, radius),
       ..button::Style::default()
     }
   }
@@ -822,7 +823,7 @@ pub(super) fn icon_toggle_pill<'a>(
   if !active {
     return icon_pill(roles, glyph, css_px, side, message);
   }
-  let style = move |_: &Theme, status: button::Status| {
+  let style = move |theme: &Theme, status: button::Status| {
     let share = match status {
       button::Status::Hovered => 0.08,
       button::Status::Pressed => 0.12,
@@ -835,7 +836,7 @@ pub(super) fn icon_toggle_pill<'a>(
         share,
       ))),
       text_color: roles.on_primary,
-      border: border::rounded(side / 2.0),
+      border: outline(theme, status, side / 2.0),
       ..button::Style::default()
     }
   };
@@ -1531,7 +1532,7 @@ fn artists_section<'a>(app: &'a App, roles: Roles) -> Option<Element<'a, Message
 
 /// Pastille primaire `.btn-pill-primary` : plein `primary`, rayon de 18 px au survol, calque `--hl`.
 pub(super) fn primary_pill_style(roles: Roles) -> impl Fn(&Theme, button::Status) -> button::Style {
-  move |_, status| {
+  move |theme, status| {
     let (share, radius) = match status {
       button::Status::Hovered => (0.08, tokens::css(18.0)),
       button::Status::Pressed => (0.12, tokens::css(12.0)),
@@ -1544,7 +1545,7 @@ pub(super) fn primary_pill_style(roles: Roles) -> impl Fn(&Theme, button::Status
         share,
       ))),
       text_color: roles.on_primary,
-      border: border::rounded(radius),
+      border: outline(theme, status, radius),
       ..button::Style::default()
     }
   }

@@ -165,7 +165,7 @@ pub fn view<'a>(app: &'a App, pending: &'a PendingImport) -> Element<'a, Message
   .style(card_style);
   let bar = row![
     window::drag_zone().map(Message::Chrome),
-    window::window_buttons(app.window.is_maximized).map(Message::Chrome),
+    window::window_buttons(app.window.is_maximized, &app.i18n).map(Message::Chrome),
   ]
   .height(window::BAR_HEIGHT);
   let page = container(column![bar, container(card).center(Fill)])

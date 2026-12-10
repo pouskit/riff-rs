@@ -15,6 +15,7 @@ use crate::theme::tokens::track_row::PITCH;
 use crate::theme::{fonts, icons, tokens};
 use crate::ui::{CardGrid, ListId, UiMessage};
 use crate::user_data::Track;
+use crate::widgets::button::outline;
 use crate::widgets::focus::focusable;
 use iced::alignment::{Horizontal, Vertical};
 use iced::widget::text::LineHeight;
@@ -86,7 +87,7 @@ fn ui(message: UiMessage) -> Message {
 /// `.btn-outline-pill`: `surface-container-high`, `on-surface-variant` text; on hover `highest` at 8 %,
 /// rayon de 18 px (`styles.css:3323-3340`, `7521`).
 pub(super) fn outline_style(roles: Roles) -> impl Fn(&Theme, button::Status) -> button::Style {
-  move |_, status| {
+  move |theme, status| {
     let (fill, label, radius) = match status {
       button::Status::Hovered => (
         overlay(roles.highest, roles.on_surface, 0.08),
@@ -103,10 +104,7 @@ pub(super) fn outline_style(roles: Roles) -> impl Fn(&Theme, button::Status) -> 
     button::Style {
       background: Some(Background::Color(fill)),
       text_color: label,
-      border: Border {
-        radius: radius.into(),
-        ..Border::default()
-      },
+      border: outline(theme, status, radius),
       ..button::Style::default()
     }
   }

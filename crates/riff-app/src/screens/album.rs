@@ -16,6 +16,7 @@ use crate::theme::tokens::home as page;
 use crate::theme::{fonts, icons};
 use crate::ui::{ListId, UiMessage};
 use crate::user_data::SavedAlbum;
+use crate::widgets::button::outline;
 use crate::widgets::focus::focusable;
 use iced::alignment::{Horizontal, Vertical};
 use iced::widget::text::LineHeight;
@@ -157,7 +158,7 @@ fn rate_button<'a>(roles: Roles, glyph: &'a str, message: Message) -> Element<'a
     .padding(0)
     .width(side)
     .height(side)
-    .style(move |_, status| {
+    .style(move |theme, status| {
       let hovered = matches!(status, button::Status::Hovered | button::Status::Pressed);
       button::Style {
         background: Some(Background::Color(if hovered {
@@ -170,7 +171,7 @@ fn rate_button<'a>(roles: Roles, glyph: &'a str, message: Message) -> Element<'a
         } else {
           roles.variant
         },
-        border: border::rounded(side / 2.0),
+        border: outline(theme, status, side / 2.0),
         ..button::Style::default()
       }
     })
@@ -189,15 +190,21 @@ fn mix_feedback<'a>(app: &App, roles: Roles) -> Element<'a, Message> {
     .color(roles.variant)
     .wrapping(text::Wrapping::None);
   let buttons = row![
-    rate_button(
-      roles,
-      icons::MIX_LIKE,
-      Message::Ui(UiMessage::RateMix(true))
+    tip(
+      rate_button(
+        roles,
+        icons::MIX_LIKE,
+        Message::Ui(UiMessage::RateMix(true))
+      ),
+      app.i18n.t("Like"),
     ),
-    rate_button(
-      roles,
-      icons::MIX_DISLIKE,
-      Message::Ui(UiMessage::RateMix(false))
+    tip(
+      rate_button(
+        roles,
+        icons::MIX_DISLIKE,
+        Message::Ui(UiMessage::RateMix(false))
+      ),
+      app.i18n.t("Dislike"),
     ),
   ]
   .spacing(metrics::MIX_BUTTONS_GAP);

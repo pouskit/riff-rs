@@ -1,7 +1,9 @@
 //! Title bar, grips and `window-state.json`.
 
+use crate::i18n::I18n;
+use crate::screens::chrome::{tip, tips};
 use crate::theme::icons;
-use crate::widgets::button::icon;
+use crate::widgets::button::icon_flat;
 use iced::widget::{column, container, mouse_area, row, space, stack, text};
 use iced::window::{self, Direction};
 use iced::{Element, Fill, Length, Point, Size, mouse};
@@ -351,8 +353,11 @@ pub fn grips<'a>() -> Element<'a, Action> {
   .into()
 }
 
-fn bar_button<'a>(glyph: &'a str, action: Action) -> Element<'a, Action> {
-  icon(glyph, Some(action), BAR_BUTTON_WIDTH, BAR_HEIGHT)
+fn bar_button<'a>(glyph: &'a str, action: Action, label: String) -> Element<'a, Action> {
+  tip(
+    icon_flat(glyph, Some(action), BAR_BUTTON_WIDTH, BAR_HEIGHT),
+    label,
+  )
 }
 
 /// Title area of the bar: it moves the window.
@@ -380,16 +385,20 @@ pub fn drag_zone<'a>() -> Element<'a, Action> {
 
 /// Minimize, maximize, close buttons.
 #[must_use]
-pub fn window_buttons<'a>(is_maximized: bool) -> Element<'a, Action> {
+pub fn window_buttons<'a>(is_maximized: bool, i18n: &I18n) -> Element<'a, Action> {
   let maximize = if is_maximized {
     icons::RESTORE
   } else {
     icons::MAXIMIZE
   };
   row![
-    bar_button(icons::MINIMIZE, Action::Minimize),
-    bar_button(maximize, Action::ToggleMaximize),
-    bar_button(icons::WIN_CLOSE, Action::Close),
+    bar_button(icons::MINIMIZE, Action::Minimize, i18n.t(tips::MINIMIZE)),
+    bar_button(
+      maximize,
+      Action::ToggleMaximize,
+      i18n.t(tips::maximize(is_maximized)),
+    ),
+    bar_button(icons::WIN_CLOSE, Action::Close, i18n.t(tips::CLOSE)),
   ]
   .height(BAR_HEIGHT)
   .into()

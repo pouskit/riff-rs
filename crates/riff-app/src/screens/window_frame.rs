@@ -298,6 +298,11 @@ fn search_box(app: &App, roles: Roles) -> Element<'_, Message> {
   if has_text {
     icon = icon.on_press(ui(UiMessage::SearchSubmit));
   }
+  let icon: Element<'_, Message> = if has_text {
+    tip(icon.into(), app.i18n.t("Search"))
+  } else {
+    icon.into()
+  };
   let glyph = container(icon)
     .width(Fill)
     .height(Fill)
@@ -310,12 +315,15 @@ fn search_box(app: &App, roles: Roles) -> Element<'_, Message> {
     .width(Fill)
     .height(shell::SEARCH_HEIGHT);
   if has_text {
-    let clear = icon_px(
-      icons::SEARCH_CLEAR,
-      14.0,
-      Some(ui(UiMessage::SearchClear)),
-      clear_size,
-      clear_size,
+    let clear = tip(
+      icon_px(
+        icons::SEARCH_CLEAR,
+        14.0,
+        Some(ui(UiMessage::SearchClear)),
+        clear_size,
+        clear_size,
+      ),
+      app.i18n.t("Clear search"),
     );
     layers = layers.push(
       container(clear)

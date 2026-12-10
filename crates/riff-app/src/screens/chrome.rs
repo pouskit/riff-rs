@@ -61,16 +61,16 @@ pub fn mini_button_specs() -> [(&'static str, &'static str, Message); 2] {
 }
 
 /// Infobulle sous un bouton.
-pub fn tip<'a>(content: Element<'a, Message>, label: String) -> Element<'a, Message> {
+pub fn tip<'a, M: 'a>(content: Element<'a, M>, label: String) -> Element<'a, M> {
   tip_at(content, label, tooltip::Position::Bottom)
 }
 
 /// Tooltip of the given side: above for the playbar, stuck to the bottom of the window.
-pub fn tip_at<'a>(
-  content: Element<'a, Message>,
+pub fn tip_at<'a, M: 'a>(
+  content: Element<'a, M>,
   label: String,
   position: tooltip::Position,
-) -> Element<'a, Message> {
+) -> Element<'a, M> {
   tooltip(
     content,
     container(text(label).size(12))
@@ -819,6 +819,30 @@ mod tests {
         crate::i18n::UI_KEYS.contains(key),
         "{key} absent de UI_KEYS"
       );
+    }
+  }
+
+  #[test]
+  fn the_icon_button_tooltips_added_with_the_contour_are_translated_everywhere() {
+    let keys = [
+      "Clear search",
+      "Search",
+      "Like",
+      "Dislike",
+      "Close",
+      "Minimize",
+      "Maximize",
+      "Restore",
+    ];
+    for lang in ["fr", "ru", "uk"] {
+      let i18n = crate::i18n::I18n::load(lang, &std::env::temp_dir().join("riff-app-tips-absent"));
+      for key in keys {
+        assert!(
+          crate::i18n::UI_KEYS.contains(&key),
+          "{key} absent de UI_KEYS"
+        );
+        assert_ne!(i18n.t(key), key, "{key} non traduit en {lang}");
+      }
     }
   }
 
