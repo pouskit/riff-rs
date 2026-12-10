@@ -86,6 +86,10 @@ pub struct PlayerState {
   pub resolve_failures: u32,
   /// Woke from sleep while paused: the loaded source is dead, the next play resolves again.
   pub stale_source: bool,
+  /// Generation of the last wake: a delayed refresh from an older wake or track is ignored.
+  pub wake_gen: u64,
+  /// A wake refresh is under way (audio paused, resuming on the fresh source).
+  pub wake_refreshing: bool,
   crossfade_triggered: bool,
   prepared: bool,
   rng: u64,
@@ -112,6 +116,8 @@ impl PlayerState {
       stream_retries: 0,
       resolve_failures: 0,
       stale_source: false,
+      wake_gen: 0,
+      wake_refreshing: false,
       crossfade_triggered: false,
       prepared: false,
       rng: seed | 1,
@@ -170,6 +176,8 @@ impl PlayerState {
     self.stream_retries = 0;
     self.resolve_failures = 0;
     self.stale_source = false;
+    self.wake_gen += 1;
+    self.wake_refreshing = false;
     self.crossfade_triggered = false;
     self.crossfade_pending = false;
     self.prepared = false;

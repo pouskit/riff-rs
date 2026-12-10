@@ -536,9 +536,12 @@ impl App {
       return Vec::new();
     }
     if self.playback.is_playing {
-      // New token at each wake: a second wake makes the first delayed refresh stale.
-      self.player.token += 1;
-      return vec![Effect::WakeRefresh(self.player.token, WAKE_REFRESH_DELAY)];
+      // New generation at each wake: a second wake makes the first delayed refresh stale.
+      self.player.wake_gen += 1;
+      return vec![Effect::WakeRefresh(
+        self.player.wake_gen,
+        WAKE_REFRESH_DELAY,
+      )];
     }
     if self.playback.duration.is_some() {
       self.player.stale_source = true;
@@ -547,8 +550,8 @@ impl App {
   }
 
   /// Delayed refresh after a wake: still playing, same track, the network had time to come back.
-  fn wake_refresh(&mut self, token: u64) -> Vec<Effect> {
-    if token != self.player.token {
+  fn wake_refresh(&mut self, generation: u64) -> Vec<Effect> {
+    if generation != self.player.wake_gen || self.player.loading {
       return Vec::new();
     }
     let Some(track) = self.player.current.clone() else {
@@ -560,7 +563,22 @@ impl App {
     }
     self.player.token += 1;
     self.player.loading = true;
-    vec![self.fresh_effect(&track, self.playback.position, None, false)]
+    self.player.wake_refreshing = true;
+    // Frozen position: the dead source stops, the fresh one resumes where it stopped.
+    vec![
+      Effect::AudioPause,
+      self.fresh_effect(&track, self.playback.position, None, false),
+    ]
+  }
+
+  /// Pause during a wake refresh: the resolution is dropped, the next play resolves again.
+  fn cancel_wake_refresh(&mut self) -> Vec<Effect> {
+    self.player.token += 1;
+    self.player.loading = false;
+    self.player.wake_refreshing = false;
+    self.player.stale_source = true;
+    self.playback.is_playing = false;
+    vec![self.state_effect(false)]
   }
 
   /// Resolution of an online track failed: retries after a delay, as long as attempts remain.
@@ -1283,6 +1301,7 @@ impl App {
         match result {
           Ok(source) => {
             self.player.resolve_failures = 0;
+            self.player.wake_refreshing = false;
             match crossfade {
               Some(seconds) => vec![Effect::AudioCrossfade(SourceEffect(source), seconds)],
               None => vec![Effect::AudioLoadSource(SourceEffect(source), start)],
@@ -1307,6 +1326,11 @@ impl App {
             }
             if let Some(effects) = self.resolve_failed_retry(start, crossfade) {
               return effects;
+            }
+            self.player.resolve_failures = 0;
+            // The dead source stays paused: the next play resolves again.
+            if std::mem::take(&mut self.player.wake_refreshing) {
+              self.player.stale_source = true;
             }
             let mut effects = vec![toast_effect_kind(&reason, ToastKind::Error)];
             effects.extend(self.jam_resolve_failed());
@@ -1364,7 +1388,11 @@ impl App {
       return self.start_radio(0, false);
     }
     if self.player.loading {
-      return Vec::new();
+      return if self.player.wake_refreshing {
+        self.cancel_wake_refresh()
+      } else {
+        Vec::new()
+      };
     }
     // An explicit choice during the failure replaces the automatic resume.
     self.playback.resume_on_device = false;
