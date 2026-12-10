@@ -2449,6 +2449,22 @@ fn scenes() -> Vec<Scene> {
       audio_open(app, AudioTab::Output);
     }),
     ("12-bar-playback-full", |app| go(app, Screen::Home)),
+    // Expanded player (click on the bar): cover on the left, queue on the right, controls of the bar at the bottom.
+    ("13-volet", |app| {
+      go(app, Screen::Home);
+      app.update(Message::Ui(UiMessage::ExpandPlayer));
+    }),
+    // Expanded player, local track without cover and empty queue.
+    ("13b-volet-sans-pochette", |app| {
+      go(app, Screen::Home);
+      app.player.queue.truncate(1);
+      if let Some(track) = app.player.current.as_mut() {
+        track.platform = Some("local".to_string());
+        track.cover = None;
+        track.thumbnail = None;
+      }
+      app.update(Message::Ui(UiMessage::ExpandPlayer));
+    }),
     // Bar stopped, mix active, hover on the bar: times displayed.
     ("12g-bar-stop-hover", |app| {
       go(app, Screen::Home);
@@ -2638,6 +2654,15 @@ fn write_screen_snapshots() {
       prepare(&mut app);
       resize(&mut app, size);
       render_with(&mut app, &format!("{name}{suffix}"), size, focus);
+    }
+    // Expanded player in the smallest window (800x540).
+    if suffix.is_empty() {
+      let small = Size::new(800.0, 540.0);
+      let mut app = base_app();
+      resize(&mut app, small);
+      go(&mut app, Screen::Home);
+      app.update(Message::Ui(UiMessage::ExpandPlayer));
+      render_scene(&mut app, "13c-volet-petite-fenetre", small);
     }
     if suffix.is_empty() {
       write_motion_snapshots(size);

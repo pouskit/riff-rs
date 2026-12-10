@@ -3436,6 +3436,20 @@ Platform: {}
         self.ui.sidebar_scroll = offset;
         Vec::new()
       }
+      UiMessage::ExpandPlayer => {
+        self.open_expanded();
+        Vec::new()
+      }
+      UiMessage::CollapsePlayer => {
+        self.close_expanded();
+        Vec::new()
+      }
+      UiMessage::ExpandedLyrics => {
+        self.close_expanded();
+        self.update(crate::app::Message::Lyrics(
+          crate::lyrics::update::LyricsMessage::TogglePanel,
+        ))
+      }
       UiMessage::QueuePanelPlay(index) => self.play_row(ListId::Queue, index),
       UiMessage::ToggleQueuePanel => {
         let was_open = self.ui.queue_panel.open;

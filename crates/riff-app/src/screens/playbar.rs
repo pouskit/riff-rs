@@ -8,6 +8,7 @@
 
 use super::chrome::{queue_button_spec, tip_at, tips};
 use super::common::artist_links;
+use super::right_panel::ellipsize;
 use super::window_frame::overlay;
 use crate::app::{App, DEFAULT_WINDOW, Message};
 use crate::images::{ImageKey, SIZE_CARD};
@@ -567,60 +568,84 @@ fn fade_right<'a>(color: Color) -> Element<'a, Message> {
     .into()
 }
 
-fn left_column<'a>(app: &'a App, roles: Roles) -> Element<'a, Message> {
-  let Some(track) = app.player.current.as_ref() else {
-    return space().into();
-  };
+/// Buttons of the current track, in the order of [`current_commands`], each with its tooltip.
+fn track_buttons<'a>(app: &App, roles: Roles, track: &Track) -> Vec<Element<'a, Message>> {
   let favorite = app.data.is_favorite(track);
   let blocked = app.data.is_track_blocked(track);
-  let buttons = current_commands(track).into_iter().map(|command| {
-    let button = |glyph| {
-      pill(
-        app,
-        roles,
-        glyph,
-        ui(UiMessage::CurrentCommand(command.clone())),
-        false,
-      )
-    };
-    match command {
-      TrackCommand::ToggleFavorite => tip(
-        button(if favorite {
-          icons::FAVORITE_FILLED
-        } else {
-          icons::FAVORITE
-        }),
-        app.i18n.t(tips::favorite(favorite)),
-      ),
-      TrackCommand::BlockTrack => tip(
+  current_commands(track)
+    .into_iter()
+    .map(|command| {
+      let button = |glyph| {
         pill(
           app,
           roles,
-          icons::MIX_DISLIKE,
+          glyph,
           ui(UiMessage::CurrentCommand(command.clone())),
-          blocked,
+          false,
+        )
+      };
+      match command {
+        TrackCommand::ToggleFavorite => tip(
+          button(if favorite {
+            icons::FAVORITE_FILLED
+          } else {
+            icons::FAVORITE
+          }),
+          app.i18n.t(tips::favorite(favorite)),
         ),
-        app.i18n.t(tips::dislike(blocked)),
-      ),
-      TrackCommand::Rename => tip(button(icons::EDIT), app.i18n.t(tips::RENAME)),
-      TrackCommand::Download => tip(button(icons::DOWNLOAD), app.i18n.t(tips::DOWNLOAD)),
-      _ => tip(button(icons::SHARE), app.i18n.t(tips::SHARE)),
-    }
-  });
-  let title = container(
-    text(track.title_text().to_string())
-      .size(tokens::text::PLAYBAR_TITLE)
+        TrackCommand::BlockTrack => tip(
+          pill(
+            app,
+            roles,
+            icons::MIX_DISLIKE,
+            ui(UiMessage::CurrentCommand(command.clone())),
+            blocked,
+          ),
+          app.i18n.t(tips::dislike(blocked)),
+        ),
+        TrackCommand::Rename => tip(button(icons::EDIT), app.i18n.t(tips::RENAME)),
+        TrackCommand::Download => tip(button(icons::DOWNLOAD), app.i18n.t(tips::DOWNLOAD)),
+        _ => tip(button(icons::SHARE), app.i18n.t(tips::SHARE)),
+      }
+    })
+    .collect()
+}
+
+/// Title line: one line, medium weight.
+fn title_line<'a>(label: String, size: f32, roles: Roles) -> Element<'a, Message> {
+  container(
+    text(label)
+      .size(size)
       .font(fonts::MEDIUM)
       .line_height(LineHeight::Relative(bar::LINE_HEIGHT))
       .wrapping(text::Wrapping::None),
   )
-  .style(move |_| container::Style::default().color(roles.on_surface));
-  let artist = container(artist_links(
+  .style(move |_| container::Style::default().color(roles.on_surface))
+  .into()
+}
+
+/// Artist line: one link per artist.
+fn artist_line<'a>(track: &Track, size: f32, roles: Roles) -> Element<'a, Message> {
+  container(artist_links(
     track.artist.as_deref().unwrap_or(""),
-    bar::ARTIST_TEXT,
+    size,
     |name| Message::Ui(UiMessage::OpenArtist(name)),
   ))
-  .style(move |_| container::Style::default().color(roles.variant));
+  .style(move |_| container::Style::default().color(roles.variant))
+  .into()
+}
+
+fn left_column<'a>(app: &'a App, roles: Roles) -> Element<'a, Message> {
+  let Some(track) = app.player.current.as_ref() else {
+    return space().into();
+  };
+  let buttons = track_buttons(app, roles, track);
+  let title = title_line(
+    track.title_text().to_string(),
+    tokens::text::PLAYBAR_TITLE,
+    roles,
+  );
+  let artist = artist_line(track, bar::ARTIST_TEXT, roles);
   let lines = column![title, artist].spacing(bar::META_GAP).clip(true);
   let meta = container(
     stack![
@@ -896,7 +921,9 @@ fn jam_button<'a>(app: &App, roles: Roles) -> Element<'a, Message> {
   )
 }
 
-fn right_column<'a>(app: &'a App, roles: Roles) -> Element<'a, Message> {
+/// Right column. In the expanded player (`expanded`), the queue is already on screen and its button is dropped, the
+/// lyrics button leaves the pane first (the panel lives under it), and the expand chevron has no place.
+fn right_column<'a>(app: &'a App, roles: Roles, expanded: bool) -> Element<'a, Message> {
   let visual = &app.settings.visual;
   let mut right = Row::new().spacing(bar::RIGHT_GAP).align_y(Vertical::Center);
   if visual.bar_wave && !visual.bar_viz_behind {
@@ -917,14 +944,13 @@ fn right_column<'a>(app: &'a App, roles: Roles) -> Element<'a, Message> {
     ),
     app.i18n.t(queue_label),
   );
+  let lyrics_message = if expanded {
+    ui(UiMessage::ExpandedLyrics)
+  } else {
+    Message::Lyrics(LyricsMessage::TogglePanel)
+  };
   let lyrics = tip(
-    pill(
-      app,
-      roles,
-      icons::MUSIC_NOTE,
-      Message::Lyrics(LyricsMessage::TogglePanel),
-      false,
-    ),
+    pill(app, roles, icons::MUSIC_NOTE, lyrics_message, false),
     app.i18n.t(tips::LYRICS),
   );
   let audio = tip(
@@ -967,16 +993,27 @@ fn right_column<'a>(app: &'a App, roles: Roles) -> Element<'a, Message> {
     };
     player(PlayerMessage::VolumeBy(y))
   });
-  let right = right
-    .push(jam_button(app, roles))
-    .push(queue)
-    .push(lyrics)
-    .push(audio)
-    .push(
-      row![mute, volume]
-        .spacing(bar::VOLUME_GAP)
-        .align_y(Vertical::Center),
-    );
+  if !expanded {
+    right = right.push(tip(
+      pill(
+        app,
+        roles,
+        icons::PL_CHEVRON_UP,
+        ui(UiMessage::ExpandPlayer),
+        false,
+      ),
+      app.i18n.t(tips::EXPAND_PLAYER),
+    ));
+  }
+  right = right.push(jam_button(app, roles));
+  if !expanded {
+    right = right.push(queue);
+  }
+  let right = right.push(lyrics).push(audio).push(
+    row![mute, volume]
+      .spacing(bar::VOLUME_GAP)
+      .align_y(Vertical::Center),
+  );
   container(right)
     .padding(Padding {
       right: bar::RIGHT_PADDING,
@@ -993,7 +1030,7 @@ pub fn player_bar(app: &App) -> Element<'_, Message> {
   let line = row![
     container(left_column(app, roles)).width(Length::FillPortion(1)),
     center_column(app, roles),
-    right_column(app, roles),
+    right_column(app, roles, false),
   ]
   .spacing(bar::COLUMN_GAP)
   .align_y(Vertical::Center)
@@ -1037,7 +1074,111 @@ pub fn player_bar(app: &App) -> Element<'_, Message> {
     Some(ring) => stack![clipped, ring].width(Fill).height(bar::HEIGHT),
     None => stack![clipped].width(Fill).height(bar::HEIGHT),
   };
-  bar.into()
+  // A press nothing else captured (background, cover, title block) expands the player; buttons, links, the
+  // scrubber and the volume slider capture theirs. Without a track there is nothing to expand.
+  if app.player.current.is_some() {
+    mouse_area(bar).on_press(ui(UiMessage::ExpandPlayer)).into()
+  } else {
+    bar.into()
+  }
+}
+
+/// Chevron that closes the expanded player.
+pub fn collapse_button<'a>(app: &App) -> Element<'a, Message> {
+  tip_at(
+    pill(
+      app,
+      Roles::of(app),
+      icons::PL_CHEVRON_DOWN,
+      ui(UiMessage::CollapsePlayer),
+      false,
+    ),
+    app.i18n.t(tips::COLLAPSE_PLAYER),
+    iced::widget::tooltip::Position::Bottom,
+  )
+}
+
+/// Margin on each side of the title block and of the track buttons of the expanded bar.
+const EXPANDED_EDGE: f32 = tokens::css(18.0);
+/// Height of the centered title block above the bar row of the expanded player.
+const EXPANDED_META_HEIGHT: f32 = tokens::css(64.0);
+/// Below this window width the three columns of the bar no longer fit side by side: the controls go on two rows.
+const EXPANDED_NARROW: f32 = tokens::css(1100.0);
+
+fn expanded_narrow(window: Size) -> bool {
+  window.width < EXPANDED_NARROW
+}
+
+/// Height of [`expanded_bar`] in a window of this size.
+#[must_use]
+pub fn expanded_bar_height(window: Size) -> f32 {
+  let rows = if expanded_narrow(window) {
+    bar::ROW_HEIGHT + bar::PILL + tokens::css(8.0)
+  } else {
+    bar::ROW_HEIGHT
+  };
+  EXPANDED_META_HEIGHT + rows
+}
+
+/// Bottom of the expanded player: title and artist centered, then the same controls as the bar (track buttons,
+/// transport and line, panels and volume), on the bar background.
+pub fn expanded_bar(app: &App) -> Element<'_, Message> {
+  let roles = Roles::of(app);
+  let Some(track) = app.player.current.as_ref() else {
+    return space().into();
+  };
+  let window = app.window.size.unwrap_or(DEFAULT_WINDOW);
+  let max = (window.width - 2.0 * EXPANDED_EDGE).clamp(0.0, tokens::css(760.0));
+  let size = tokens::text::PLAYBAR_TITLE * 1.25;
+  let title = ellipsize(track.title_text(), size, fonts::MEDIUM, max);
+  let meta = column![
+    container(title_line(title, size, roles)).center_x(Fill),
+    container(container(artist_line(track, bar::ARTIST_TEXT * 1.1, roles)).max_width(max))
+      .center_x(Fill),
+  ]
+  .spacing(bar::META_GAP)
+  .padding(Padding {
+    top: bar::PADDING_TOP * 2.0,
+    ..Padding::ZERO
+  })
+  .height(EXPANDED_META_HEIGHT);
+  let buttons = Row::with_children(track_buttons(app, roles, track))
+    .spacing(tokens::css(2.0))
+    .align_y(Vertical::Center);
+  let buttons = container(buttons)
+    .width(Length::FillPortion(1))
+    .padding(Padding {
+      left: EXPANDED_EDGE,
+      ..Padding::ZERO
+    })
+    .clip(true);
+  let lines: Element<'_, Message> = if expanded_narrow(window) {
+    // Transport and line on their own row, buttons and panels below.
+    let edges = row![buttons, right_column(app, roles, true)]
+      .spacing(bar::COLUMN_GAP)
+      .align_y(Vertical::Center)
+      .height(bar::PILL + tokens::css(8.0));
+    column![container(center_column(app, roles)).center_x(Fill), edges].into()
+  } else {
+    row![
+      buttons,
+      center_column(app, roles),
+      right_column(app, roles, true),
+    ]
+    .spacing(bar::COLUMN_GAP)
+    .align_y(Vertical::Center)
+    .height(bar::ROW_HEIGHT)
+    .into()
+  };
+  container(column![meta, lines])
+    .padding(Padding {
+      right: bar::PADDING_X,
+      left: bar::PADDING_X,
+      ..Padding::ZERO
+    })
+    .width(Fill)
+    .style(move |_| container::Style::default().background(roles.panel))
+    .into()
 }
 
 /// Progress bar `#squiggly-canvas` (`app.js:3377-3520`): wavy line up to the thumb,
