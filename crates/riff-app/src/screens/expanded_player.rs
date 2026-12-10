@@ -126,6 +126,19 @@ impl App {
     true
   }
 
+  /// The current track is gone (queue emptied, playback stopped): the pane closes at once, without the fall, so that it
+  /// does not come back by itself with the next track. Called after every message.
+  pub(crate) fn close_expanded_without_track(&mut self) {
+    if !self.ui.expanded.open || self.player.current.is_some() {
+      return;
+    }
+    self.ui.expanded = ExpandedPlayer {
+      release: true,
+      ..ExpandedPlayer::default()
+    };
+    self.expanded_settled(self.now);
+  }
+
   /// The pane has gone (end of the fall, or instant): the large cover is freed, except what another view still wants.
   pub fn expanded_settled(&mut self, now: Instant) {
     if !self.ui.expanded.release || self.ui.expanded.visible(now) {
@@ -341,6 +354,22 @@ mod tests {
     app.player.current = None;
     ui(&mut app, UiMessage::ExpandPlayer);
     assert!(!app.ui.expanded.open);
+  }
+
+  #[test]
+  fn the_pane_closes_at_once_when_the_track_goes_and_stays_closed_for_the_next_one() {
+    let mut app = playing();
+    app.view_motion.enabled = true;
+    ui(&mut app, UiMessage::ExpandPlayer);
+    app.player.current = None;
+    ui(&mut app, UiMessage::QueueScrolled(0.0, 0.0));
+    assert!(!app.ui.expanded.open);
+    assert!(!app.ui.expanded.visible(app.now), "no fall");
+    assert!(!app.ui.expanded.running(app.now));
+    assert!(!app.animation_needed());
+    app.player.current = Some(track());
+    ui(&mut app, UiMessage::QueueScrolled(0.0, 0.0));
+    assert!(!app.expanded_shown(), "the next track does not reopen it");
   }
 
   #[test]

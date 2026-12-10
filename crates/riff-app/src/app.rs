@@ -657,6 +657,7 @@ impl App {
     self.track_playbar();
     self.track_theme();
     self.track_mesh();
+    self.close_expanded_without_track();
     self.suspend_writes(effects)
   }
 
