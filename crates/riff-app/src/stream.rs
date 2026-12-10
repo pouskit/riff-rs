@@ -515,7 +515,16 @@ fn produce(
         Ok(count) => {
           let keep = count.min(usize::try_from(remaining).unwrap_or(usize::MAX));
           if keep > 0 {
-            let mut pipe = shared.lock();
+            let pipe = shared.lock();
+            // A full answer is the whole rest of the title: keep the pipe bounded, as the old path did.
+            let mut pipe = if status == 206 {
+              pipe
+            } else {
+              shared
+                .ready
+                .wait_while(pipe, |pipe| pipe.unread > k && !pipe.cancel)
+                .unwrap_or_else(PoisonError::into_inner)
+            };
             if pipe.cancel {
               return None;
             }
@@ -1516,6 +1525,34 @@ mod tests {
     let reader = chunked_fetch(open, 0, 10, 4, runtime.handle()).unwrap();
     assert_eq!(read_all(reader), TEN);
     assert_eq!(asked.lock().unwrap().len(), 2);
+  }
+
+  #[test]
+  fn a_full_answer_on_a_later_range_keeps_the_pipe_bounded() {
+    static BIG: [u8; 40] = [7; 40];
+    let runtime = mt_runtime();
+    let asked = Asked::default();
+    let open = scripted_open(&asked, |call, a, b| {
+      if call == 0 {
+        whole(&BIG, a, b)
+      } else {
+        stream_reply(200, BIG.chunks(4).collect())
+      }
+    });
+    let first = first_of(&open, &runtime, 0, 4, 40);
+    let reader = chunked_reader(first, 0, 40, 4, open, runtime.handle().clone()).unwrap();
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while reader.unread() < 8 {
+      assert!(
+        Instant::now() < deadline,
+        "the full answer never reached the pipe"
+      );
+      std::thread::yield_now();
+    }
+    // Without back-pressure the whole 40-byte answer would land in the pipe within this grace period.
+    std::thread::sleep(Duration::from_millis(50));
+    assert!(reader.unread() <= 8, "unread = {}", reader.unread());
+    assert_eq!(read_all(Box::new(reader)), &BIG[..]);
   }
 
   #[test]
