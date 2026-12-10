@@ -11,8 +11,9 @@ use crate::theme::tokens::home as page;
 use crate::theme::tokens::search_results as card;
 use crate::ui::{CardGrid, UiMessage};
 use iced::alignment::Horizontal;
-use iced::widget::{Column, Row, container, responsive, space, text};
+use iced::widget::{Column, Row, container, keyed_column, responsive, sensor, space, text};
 use iced::{Element, Fill, Padding, Size};
+use std::ops::Range;
 
 const PAGE_ID: &str = "page-albums";
 
@@ -65,6 +66,70 @@ pub fn layout(size: Size, count: usize) -> (usize, f32, bool) {
   }
 }
 
+/// Albums asked for before the page has reported its first scroll event (`on_scroll` is silent
+/// while the content fits the page).
+pub const INITIAL_WANTED: usize = 48;
+
+/// Vertical step between two rows of the grid.
+#[must_use]
+pub fn row_pitch(side: f32) -> f32 {
+  card_height(side) + metrics::GRID_GAP
+}
+
+/// Rows of the grid to build for a page of `size` scrolled by `offset`, and the spacers that keep the
+/// height of the whole grid. The same window drives the view and the covers to load.
+#[derive(Debug, Clone, PartialEq)]
+pub struct GridWindow {
+  pub columns: usize,
+  pub side: f32,
+  pub overflow: bool,
+  pub rows: Range<usize>,
+  /// Height of the space standing for the rows before the window.
+  pub top: f32,
+  /// Height of the space standing for the rows after the window.
+  pub bottom: f32,
+}
+
+impl GridWindow {
+  /// Indices of the albums in the window.
+  #[must_use]
+  pub fn cards(&self, count: usize) -> Range<usize> {
+    self.rows.start * self.columns..(self.rows.end * self.columns).min(count)
+  }
+}
+
+/// Window of `count` albums: the visible rows, one more on each side. A grid that fits the page is
+/// built whole, whatever the offset kept from an earlier layout.
+#[must_use]
+pub fn grid_window(size: Size, count: usize, offset: f32) -> GridWindow {
+  let (columns, side, overflow) = layout(size, count);
+  let rows = count.div_ceil(columns);
+  let pitch = row_pitch(side);
+  let first_top = page::MAIN_TOP + metrics::GRID_PADDING_TOP - card::CARD_LIFT;
+  // Same height as the one `layout` compares to the page; an offset beyond it is clamped, as the scrollable does.
+  let content = page::MAIN_TOP + metrics::GRID_PADDING_TOP + rows as f32 * pitch
+    - metrics::GRID_GAP
+    + metrics::GRID_PADDING_BOTTOM
+    + page::MAIN_BOTTOM;
+  let offset = if overflow {
+    offset.max(0.0).min((content - size.height).max(0.0))
+  } else {
+    0.0
+  };
+  let first = ((offset - first_top) / pitch).floor().max(0.0) as usize;
+  let last = ((offset + size.height - first_top) / pitch).ceil().max(0.0) as usize;
+  let start = first.saturating_sub(1).min(rows.saturating_sub(1));
+  let end = last.saturating_add(1).min(rows).max((start + 1).min(rows));
+  GridWindow {
+    columns,
+    side,
+    overflow,
+    rows: start..end,
+    top: start as f32 * pitch,
+    bottom: (rows - end) as f32 * pitch,
+  }
+}
+
 fn hint<'a>(app: &App, roles: Roles, side: f32) -> Element<'a, Message> {
   container(
     text(
@@ -85,9 +150,16 @@ fn hint<'a>(app: &App, roles: Roles, side: f32) -> Element<'a, Message> {
 #[must_use]
 pub fn view(app: &App) -> Element<'_, Message> {
   let roles = Roles::of(app);
-  responsive(move |size| {
+  let page = responsive(move |size| {
     let albums = &app.data.saved_albums;
-    let (columns, side, overflow) = layout(size, albums.len());
+    let offset = app.ui.saved_albums_view.map_or(0.0, |view| view.offset);
+    let window = grid_window(size, albums.len(), offset);
+    let GridWindow {
+      columns,
+      side,
+      overflow,
+      ..
+    } = window;
     let body: Element<'_, Message> = if albums.is_empty() {
       hint(app, roles, side)
     } else {
@@ -95,9 +167,12 @@ pub fn view(app: &App) -> Element<'_, Message> {
         Some((CardGrid::Saved, index)) => Some(index),
         _ => None,
       };
+      let shown = window.cards(albums.len());
       let cards: Vec<Element<'_, Message>> = albums
         .iter()
         .enumerate()
+        .skip(shown.start)
+        .take(shown.len())
         .map(|(index, album)| {
           let sub: Vec<&str> = [
             album.kind.as_deref().unwrap_or("Album"),
@@ -123,16 +198,27 @@ pub fn view(app: &App) -> Element<'_, Message> {
           )
         })
         .collect();
-      let mut rows = Column::new().spacing(metrics::GRID_GAP - card::CARD_LIFT);
+      // Keyed by the absolute row: the widget states (hover, focus) follow their card when the window moves.
       let mut cards = cards.into_iter();
-      loop {
-        let row: Vec<_> = cards.by_ref().take(columns).collect();
-        if row.is_empty() {
+      let mut built = Vec::new();
+      for row in window.rows.clone() {
+        let row_cards: Vec<_> = cards.by_ref().take(columns).collect();
+        if row_cards.is_empty() {
           break;
         }
-        rows = rows.push(Row::with_children(row).spacing(metrics::GRID_GAP));
+        built.push((
+          row,
+          Row::with_children(row_cards)
+            .spacing(metrics::GRID_GAP)
+            .into(),
+        ));
       }
-      rows.into()
+      let rows = keyed_column(built).spacing(metrics::GRID_GAP - card::CARD_LIFT);
+      Column::new()
+        .push(space().height(window.top))
+        .push(rows)
+        .push(space().height(window.bottom))
+        .into()
     };
     let grid = Column::new()
       .push(body)
@@ -144,11 +230,27 @@ pub fn view(app: &App) -> Element<'_, Message> {
         left: metrics::GRID_PADDING_SIDE,
       })
       .width(Fill);
-    main_page(roles, grid.into(), PAGE_ID, overflow).into()
+    main_page(roles, grid.into(), PAGE_ID, overflow)
+      .on_scroll(|viewport| {
+        Message::Ui(UiMessage::SavedAlbumsScrolled {
+          offset: viewport.absolute_offset().y,
+          width: viewport.bounds().width,
+          height: viewport.bounds().height,
+        })
+      })
+      .into()
   })
   .width(Fill)
-  .height(Fill)
-  .into()
+  .height(Fill);
+  // `on_scroll` is silent while the content fits: the sensor reports the size of the page in every case.
+  sensor(page).on_show(resized).on_resize(resized).into()
+}
+
+fn resized(size: Size) -> Message {
+  Message::Ui(UiMessage::SavedAlbumsResized {
+    width: size.width,
+    height: size.height,
+  })
 }
 
 #[cfg(test)]
@@ -163,6 +265,78 @@ mod tests {
     let (columns, side) = grid_columns(panel);
     assert_eq!(columns, 6);
     assert!((side / tokens::ZOOM - 206.3).abs() < 1.0, "{side}");
+  }
+
+  fn built_height(window: &GridWindow, side: f32) -> f32 {
+    let shown = window.rows.len();
+    let row = card_height(side) + card::CARD_LIFT;
+    let gap = metrics::GRID_GAP - card::CARD_LIFT;
+    window.top + window.bottom + shown as f32 * row + shown.saturating_sub(1) as f32 * gap
+  }
+
+  fn full_height(rows: usize, side: f32) -> f32 {
+    if rows == 0 {
+      return 0.0;
+    }
+    let row = card_height(side) + card::CARD_LIFT;
+    let gap = metrics::GRID_GAP - card::CARD_LIFT;
+    rows as f32 * row + (rows - 1) as f32 * gap
+  }
+
+  #[test]
+  fn the_grid_window_keeps_the_total_height_at_every_position() {
+    let size = Size::new(1318.0, 900.0);
+    for count in [0, 1, 6, 7, 500] {
+      let (columns, side, _) = layout(size, count);
+      let rows = count.div_ceil(columns);
+      let end = full_height(rows, side);
+      for offset in [0.0, end / 2.0, end, end + 9000.0, -5.0, f32::NAN] {
+        let window = grid_window(size, count, offset);
+        assert!(window.rows.end <= rows);
+        let diff = (built_height(&window, side) - end).abs();
+        assert!(diff < 0.05, "count {count} offset {offset}: {diff}");
+      }
+    }
+  }
+
+  #[test]
+  fn the_grid_window_covers_the_visible_rows_plus_one_on_each_side() {
+    let size = Size::new(1318.0, 900.0);
+    let (columns, side, _) = layout(size, 500);
+    let pitch = card_height(side) + metrics::GRID_GAP;
+    let window = grid_window(size, 500, 40.0 * pitch);
+    assert!(
+      window.rows.start <= 39 && window.rows.end >= 41,
+      "{:?}",
+      window.rows
+    );
+    assert!(window.rows.len() < 12, "{:?}", window.rows);
+    let cards = window.cards(500);
+    assert_eq!(cards.start, window.rows.start * columns);
+    assert!(cards.end <= 500);
+    assert_eq!(grid_window(size, 500, 0.0).rows.start, 0);
+    assert_eq!(
+      grid_window(size, 500, 1.0e9).rows.end,
+      500usize.div_ceil(columns)
+    );
+  }
+
+  #[test]
+  fn a_grid_that_fits_the_page_is_built_whole_whatever_the_stale_offset() {
+    let size = Size::new(1318.0, 900.0);
+    let window = grid_window(size, 6, 4000.0);
+    assert_eq!(window.rows, 0..1);
+    assert_eq!((window.top, window.bottom), (0.0, 0.0));
+  }
+
+  #[test]
+  fn an_offset_beyond_the_content_still_builds_the_visible_rows() {
+    let size = Size::new(1318.0, 900.0);
+    let (columns, _, _) = layout(size, 500);
+    let window = grid_window(size, 500, 1.0e9);
+    assert_eq!(window.rows.end, 500usize.div_ceil(columns));
+    assert!(window.rows.len() > 3, "{:?}", window.rows);
+    assert!(window.rows.len() < 12, "{:?}", window.rows);
   }
 
   #[test]

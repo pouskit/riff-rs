@@ -89,12 +89,29 @@ impl ImageCache {
     self.total
   }
 
-  /// Marks visible images as recent and returns those to load, in the requested order.
+  /// Marks wanted images as recent and returns those to load, in the requested order.
+  /// Only the longest prefix of `wanted` that fits the budget is kept and loaded.
   pub fn request(&mut self, wanted: &[ImageKey]) -> Vec<ImageKey> {
     self.clock += 1;
     self.wanted_clock = self.clock;
+    let budget = self.budget.unwrap_or(BUDGET_BYTES);
     let mut starts = Vec::new();
-    for key in wanted {
+    let mut protected = 0usize;
+    for (rank, key) in wanted.iter().enumerate() {
+      // Protected prefix: keys that fit the budget, the first one always. The rest stays
+      // evictable and is never loaded, so nothing is loaded just to be evicted again.
+      let cost = self.entries.get(key).map_or_else(
+        || {
+          (key.size as usize)
+            .saturating_mul(key.size as usize)
+            .saturating_mul(4)
+        },
+        |entry| entry.bytes,
+      );
+      protected = protected.saturating_add(cost);
+      if rank > 0 && protected > budget {
+        break;
+      }
       if let Some(entry) = self.entries.get_mut(key) {
         entry.used = self.clock;
       } else if self.in_flight.len() < MAX_IN_FLIGHT
@@ -534,6 +551,46 @@ mod tests {
   }
 
   #[test]
+  fn two_hundred_cards_load_only_the_prefix_that_fits_the_budget_once() {
+    let mut cache = ImageCache::default();
+    let wanted: Vec<ImageKey> = (0..200)
+      .map(|index| ImageKey::new(&format!("{index}"), SIZE_CARD))
+      .collect();
+    let estimate = (SIZE_CARD * SIZE_CARD * 4) as usize;
+    let prefix = BUDGET_BYTES / estimate;
+    let mut started = 0;
+    for _ in 0..40 {
+      for key in cache.request(&wanted) {
+        started += 1;
+        cache.insert(key, decoded(SIZE_CARD, SIZE_CARD));
+      }
+      assert!(cache.total_bytes() <= BUDGET_BYTES);
+    }
+    assert_eq!(started, prefix);
+    assert!(cache.get(&wanted[prefix - 1]).is_some());
+    assert!(cache.get(&wanted[prefix]).is_none());
+  }
+
+  #[test]
+  fn the_first_key_is_always_requested_even_above_the_budget() {
+    let mut cache = ImageCache::with_budget(10);
+    let wanted = [key("a"), key("b")];
+    assert_eq!(cache.request(&wanted), [key("a")]);
+  }
+
+  #[test]
+  fn a_key_outside_the_prefix_is_not_refreshed_and_gets_evicted() {
+    let mut cache = ImageCache::with_budget(130);
+    cache.insert(key("a"), decoded(4, 4));
+    cache.insert(key("b"), decoded(4, 4));
+    assert!(cache.request(&[key("a"), key("c"), key("b")]).is_empty());
+    cache.insert(key("d"), decoded(4, 4));
+    assert!(cache.get(&key("a")).is_some());
+    assert!(cache.get(&key("b")).is_none());
+    assert!(cache.get(&key("d")).is_some());
+  }
+
+  #[test]
   fn the_budget_of_the_decision_is_64_mib() {
     assert_eq!(BUDGET_BYTES, 67_108_864);
   }
@@ -896,8 +953,11 @@ mod tests {
 
   #[test]
   fn actively_wanted_keys_never_enter_a_reload_loop() {
-    let mut cache = ImageCache::with_budget(64);
-    let wanted: Vec<ImageKey> = (0..200).map(|i| key(&format!("img-{i}"))).collect();
+    // Keys of size 4 are estimated at 64 bytes: the budget protects the first 10 of 200.
+    let mut cache = ImageCache::with_budget(640);
+    let wanted: Vec<ImageKey> = (0..200)
+      .map(|i| ImageKey::new(&format!("img-{i}"), 4))
+      .collect();
     let mut loads = 0;
     loop {
       let batch = cache.request(&wanted);
@@ -905,12 +965,12 @@ mod tests {
         break;
       }
       loads += batch.len();
-      assert!(loads <= wanted.len(), "reload loop detected");
+      assert!(loads <= 10, "reload loop detected");
       for k in batch {
         cache.insert(k, decoded(4, 4));
       }
     }
-    assert_eq!(loads, 200);
+    assert_eq!(loads, 10);
     assert!(cache.request(&wanted).is_empty());
   }
 }

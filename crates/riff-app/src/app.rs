@@ -75,6 +75,9 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 /// Maximum size of the navigation history.
 pub const MAX_BACK_STACK: usize = 50;
+/// Width assumed for the "My files" album strip when asking for covers (a 4K screen), until the view has
+/// reported its real width: asking for a few more covers costs less than missing visible ones.
+const STRIP_WANTED_WIDTH: f32 = 3840.0;
 /// Release check: delay after launch, then period.
 const RELEASE_LAUNCH_DELAY: Duration = Duration::from_secs(30);
 const RELEASE_POLL: Duration = Duration::from_secs(6 * 3600);
@@ -1410,6 +1413,17 @@ impl App {
       }
     }
     self.screen = screen;
+    if matches!(screen, Screen::Albums | Screen::Library) {
+      // The scrollables restart at the top: the windows built from the old offsets would be empty.
+      self.ui.saved_albums_view = None;
+      self.ui.saved_albums_size = None;
+      self.ui.local_albums_scroll = 0.0;
+      self.ui.local_albums_width = None;
+    }
+    if screen == Screen::Playlists {
+      self.ui.playlists_view = None;
+      self.ui.playlists_size = None;
+    }
     self.ui.search.history_open = false;
     if !screen.is_remembered() {
       return Vec::new();
@@ -1481,6 +1495,20 @@ impl App {
       }
     }
     add(self.ui.search.icon_cover.clone(), images::SIZE_ROW);
+    // Bounded interface covers come before the cards of the screen: a long grid must not push them out of the cache budget.
+    let mut feed = Vec::new();
+    screen_chrome::feed_cover_urls(self, &mut feed);
+    screen_chrome::queue_panel_cover_urls(self, &mut feed);
+    feed
+      .into_iter()
+      .for_each(|url| add(Some(url), images::SIZE_ROW));
+    if self.ui.search.history_open {
+      self
+        .data
+        .search_history_matching(&self.ui.search.input)
+        .iter()
+        .for_each(|entry| add(entry.thumb_url(), images::SIZE_ROW));
+    }
     match self.screen {
       Screen::Home => {
         let mut urls = Vec::new();
@@ -1489,16 +1517,52 @@ impl App {
           .into_iter()
           .for_each(|url| add(Some(url), images::SIZE_CARD));
       }
-      Screen::Albums => self
-        .data
-        .saved_albums
-        .iter()
-        .for_each(|album| add(album.cover.clone(), images::SIZE_CARD)),
-      Screen::Playlists => self
-        .data
-        .playlists
-        .iter()
-        .for_each(|playlist| add(common::playlist_cover_url(playlist), images::SIZE_CARD)),
+      Screen::Albums => {
+        let albums = &self.data.saved_albums;
+        let view = self.ui.saved_albums_view;
+        let size = self
+          .ui
+          .saved_albums_size
+          .or_else(|| view.map(|view| iced::Size::new(view.width, view.height)));
+        let shown = size.map_or(
+          0..albums.len().min(crate::screens::albums::INITIAL_WANTED),
+          |size| {
+            let offset = view.map_or(0.0, |view| view.offset);
+            crate::screens::albums::grid_window(size, albums.len(), offset).cards(albums.len())
+          },
+        );
+        albums
+          .iter()
+          .skip(shown.start)
+          .take(shown.len())
+          .for_each(|album| add(album.cover.clone(), images::SIZE_CARD));
+      }
+      Screen::Playlists => {
+        // The page lists the playlists that have an id.
+        let lists: Vec<_> = self
+          .data
+          .playlists
+          .iter()
+          .filter(|playlist| playlist.id.is_some())
+          .collect();
+        let view = self.ui.playlists_view;
+        let size = self
+          .ui
+          .playlists_size
+          .or_else(|| view.map(|view| iced::Size::new(view.width, view.height)));
+        let shown = size.map_or(
+          0..lists.len().min(crate::screens::playlists::INITIAL_WANTED),
+          |size| {
+            let offset = view.map_or(0.0, |view| view.offset);
+            crate::screens::playlists::visible_cards(size, lists.len(), offset)
+          },
+        );
+        lists
+          .into_iter()
+          .skip(shown.start)
+          .take(shown.len())
+          .for_each(|playlist| add(common::playlist_cover_url(playlist), images::SIZE_CARD));
+      }
       Screen::Search => {
         self
           .ui
@@ -1516,9 +1580,19 @@ impl App {
           images::SIZE_CARD,
         );
       }
-      Screen::Library => crate::screens::library::local_albums(&self.data.local_files)
-        .into_iter()
-        .for_each(|(_, _, cover, _)| add(cover, images::SIZE_CARD)),
+      Screen::Library => {
+        let albums = crate::screens::library::local_albums(&self.data.local_files);
+        let (shown, _, _) = crate::screens::search::strip_window(
+          albums.len(),
+          self.ui.local_albums_scroll,
+          self.ui.local_albums_width.unwrap_or(STRIP_WANTED_WIDTH),
+        );
+        albums
+          .into_iter()
+          .skip(shown.start)
+          .take(shown.len())
+          .for_each(|(_, _, cover, _)| add(cover, images::SIZE_CARD));
+      }
       Screen::Album => {
         add(self.ui.album.album.cover.clone(), images::SIZE_HERO);
         self
@@ -1553,19 +1627,6 @@ impl App {
         );
       }
       _ => {}
-    }
-    let mut feed = Vec::new();
-    screen_chrome::feed_cover_urls(self, &mut feed);
-    screen_chrome::queue_panel_cover_urls(self, &mut feed);
-    feed
-      .into_iter()
-      .for_each(|url| add(Some(url), images::SIZE_ROW));
-    if self.ui.search.history_open {
-      self
-        .data
-        .search_history_matching(&self.ui.search.input)
-        .iter()
-        .for_each(|entry| add(entry.thumb_url(), images::SIZE_ROW));
     }
     wanted
   }

@@ -3814,6 +3814,286 @@ fn wanted_images_cover_the_visible_rows_only() {
   assert!(app.wanted_images().iter().any(|key| key.url == "u500"));
 }
 
+fn saved_albums(count: usize) -> Vec<crate::user_data::SavedAlbum> {
+  (0..count)
+    .map(|index| crate::user_data::SavedAlbum {
+      cover: Some(format!("c{index}")),
+      ..crate::user_data::SavedAlbum::default()
+    })
+    .collect()
+}
+
+fn card_covers(app: &App) -> Vec<usize> {
+  app
+    .wanted_images()
+    .iter()
+    .filter(|key| key.size == crate::images::SIZE_CARD)
+    .filter_map(|key| key.url.strip_prefix('c')?.parse().ok())
+    .collect()
+}
+
+#[test]
+fn the_albums_grid_asks_for_the_first_cards_before_any_scroll_event() {
+  let mut app = app();
+  app.data.saved_albums = saved_albums(500);
+  app.update(Message::Navigate(Screen::Albums));
+  let covers = card_covers(&app);
+  assert_eq!(covers.len(), crate::screens::albums::INITIAL_WANTED);
+  assert_eq!(covers[0], 0);
+}
+
+#[test]
+fn the_albums_grid_asks_only_for_the_visible_rows_once_scrolled() {
+  let mut app = app();
+  app.data.saved_albums = saved_albums(500);
+  app.update(Message::Navigate(Screen::Albums));
+  let size = iced::Size::new(1318.0, 900.0);
+  let (columns, side, _) = crate::screens::albums::layout(size, 500);
+  let pitch = crate::screens::albums::row_pitch(side);
+  ui(
+    &mut app,
+    UiMessage::SavedAlbumsScrolled {
+      offset: 40.0 * pitch,
+      width: size.width,
+      height: size.height,
+    },
+  );
+  let covers = card_covers(&app);
+  assert!(!covers.is_empty());
+  assert!(covers.contains(&(40 * columns)));
+  assert!(
+    covers
+      .iter()
+      .all(|index| *index >= 38 * columns && *index < 50 * columns)
+  );
+  assert!(!covers.contains(&0));
+  app.update(Message::Navigate(Screen::Home));
+  app.update(Message::Navigate(Screen::Albums));
+  assert!(
+    card_covers(&app).contains(&0),
+    "reopening starts at the top"
+  );
+}
+
+#[test]
+fn the_sidebar_covers_stay_inside_the_budget_prefix_on_a_long_playlists_grid() {
+  let mut app = app();
+  app.data.playlists = (0..300)
+    .map(|index| crate::user_data::Playlist {
+      cover: Some(format!("p{index}")),
+      ..crate::user_data::Playlist::default()
+    })
+    .collect();
+  app.data.sidebar_pinned_tracks = vec![Track {
+    thumbnail: Some("pinned".to_string()),
+    ..track("pin")
+  }];
+  app.update(Message::Navigate(Screen::Playlists));
+  let wanted = app.wanted_images();
+  let position = wanted
+    .iter()
+    .position(|key| key.url == "pinned" && key.size == crate::images::SIZE_ROW)
+    .expect("the pinned cover of the sidebar is wanted");
+  let before: usize = wanted[..position]
+    .iter()
+    .map(|key| key.size as usize * key.size as usize * 4)
+    .sum();
+  assert!(before <= crate::images::BUDGET_BYTES, "{before}");
+}
+
+#[test]
+fn the_albums_grid_asks_for_every_card_once_a_resize_shows_them_all() {
+  let mut app = app();
+  app.data.saved_albums = saved_albums(40);
+  app.update(Message::Navigate(Screen::Albums));
+  ui(
+    &mut app,
+    UiMessage::SavedAlbumsScrolled {
+      offset: 0.0,
+      width: 1280.0,
+      height: 720.0,
+    },
+  );
+  assert!(card_covers(&app).len() < 40);
+  // The page grew until the 40 cards fit: the scrollable stays silent, the sensor reports the size.
+  ui(
+    &mut app,
+    UiMessage::SavedAlbumsResized {
+      width: 2400.0,
+      height: 2000.0,
+    },
+  );
+  assert_eq!(card_covers(&app).len(), 40);
+}
+
+#[test]
+fn the_albums_grid_asks_past_the_initial_cards_when_the_page_fits_them_all() {
+  let mut app = app();
+  app.data.saved_albums = saved_albums(100);
+  app.update(Message::Navigate(Screen::Albums));
+  ui(
+    &mut app,
+    UiMessage::SavedAlbumsResized {
+      width: 3800.0,
+      height: 9000.0,
+    },
+  );
+  assert_eq!(card_covers(&app).len(), 100);
+}
+
+fn playlists_with_covers(count: usize) -> Vec<crate::user_data::Playlist> {
+  (0..count)
+    .map(|index| crate::user_data::Playlist {
+      id: Some(format!("id{index}")),
+      cover: Some(format!("p{index}")),
+      ..crate::user_data::Playlist::default()
+    })
+    .collect()
+}
+
+fn playlist_covers(app: &App) -> Vec<usize> {
+  app
+    .wanted_images()
+    .iter()
+    .filter(|key| key.size == crate::images::SIZE_CARD)
+    .filter_map(|key| key.url.strip_prefix('p')?.parse().ok())
+    .collect()
+}
+
+#[test]
+fn the_playlists_page_asks_for_the_first_cards_before_any_event() {
+  let mut app = app();
+  app.data.playlists = playlists_with_covers(300);
+  app.update(Message::Navigate(Screen::Playlists));
+  let covers = playlist_covers(&app);
+  assert_eq!(covers.len(), crate::screens::playlists::INITIAL_WANTED);
+  assert_eq!(covers[0], 0);
+}
+
+#[test]
+fn the_playlists_page_loads_the_cards_at_the_end_once_scrolled_there() {
+  let mut app = app();
+  app.data.playlists = playlists_with_covers(300);
+  app.update(Message::Navigate(Screen::Playlists));
+  ui(
+    &mut app,
+    UiMessage::PlaylistsResized {
+      width: 1280.0,
+      height: 720.0,
+    },
+  );
+  ui(
+    &mut app,
+    UiMessage::PlaylistsScrolled {
+      offset: 1.0e9,
+      width: 1280.0,
+      height: 720.0,
+    },
+  );
+  let covers = playlist_covers(&app);
+  assert!(covers.contains(&299), "{covers:?}");
+  assert!(!covers.contains(&0));
+  assert!(covers.len() < 80, "{}", covers.len());
+  // The cache starts a few images per request: settle each batch until the end of the page is reached.
+  let mut reached = false;
+  for _ in 0..100 {
+    let started = app.images.request(&app.wanted_images());
+    reached |= started.iter().any(|key| key.url == "p299");
+    if started.is_empty() {
+      break;
+    }
+    started.into_iter().for_each(|key| app.images.failed(key));
+  }
+  assert!(reached, "the cache never started the last card");
+}
+
+#[test]
+fn the_playlists_page_asks_for_every_card_when_they_fit() {
+  let mut app = app();
+  app.data.playlists = playlists_with_covers(20);
+  app.update(Message::Navigate(Screen::Playlists));
+  ui(
+    &mut app,
+    UiMessage::PlaylistsResized {
+      width: 1280.0,
+      height: 720.0,
+    },
+  );
+  assert_eq!(playlist_covers(&app).len(), 20);
+  app.update(Message::Navigate(Screen::Home));
+  app.update(Message::Navigate(Screen::Playlists));
+  assert_eq!(
+    playlist_covers(&app).len(),
+    20,
+    "reopening asks for the first cards again"
+  );
+}
+
+#[test]
+fn the_local_albums_strip_asks_for_the_cards_up_to_its_real_width() {
+  let mut app = app();
+  app.data.local_files = (0..500)
+    .map(|index| Track {
+      album: Some(format!("album {index}")),
+      thumbnail: Some(format!("c{index}")),
+      ..track(&format!("i{index}"))
+    })
+    .collect();
+  app.update(Message::Navigate(Screen::Library));
+  ui(&mut app, UiMessage::LocalAlbumsResized(5000.0));
+  let (range, _, _) = crate::screens::search::strip_window(500, 0.0, 5000.0);
+  let mut covers = card_covers(&app);
+  covers.sort_unstable();
+  assert_eq!(covers, range.collect::<Vec<_>>());
+  app.update(Message::Navigate(Screen::Home));
+  app.update(Message::Navigate(Screen::Library));
+  assert_eq!(app.ui.local_albums_width, None);
+}
+
+#[test]
+fn a_strip_scroll_that_moves_the_window_clears_the_card_hover() {
+  let mut app = app();
+  let pitch = crate::theme::tokens::search_results::CARD_WIDTH
+    + crate::theme::tokens::search_results::ROW_GAP;
+  app.ui.card_hover = Some((crate::ui::CardGrid::Local, 3));
+  ui(&mut app, UiMessage::LocalAlbumsScrolled(2.0));
+  assert_eq!(app.ui.card_hover, Some((crate::ui::CardGrid::Local, 3)));
+  ui(&mut app, UiMessage::LocalAlbumsScrolled(100.0 * pitch));
+  assert_eq!(app.ui.card_hover, None);
+  app.ui.search.albums_scroll = 100.0 * pitch;
+  app.ui.search.album_hover = Some(3);
+  ui(&mut app, UiMessage::SearchAlbumsScrolled(0.0));
+  assert_eq!(app.ui.search.album_hover, None);
+}
+
+#[test]
+fn the_local_albums_strip_asks_only_for_the_window_around_its_scroll() {
+  let mut app = app();
+  app.data.local_files = (0..500)
+    .map(|index| Track {
+      album: Some(format!("album {index}")),
+      thumbnail: Some(format!("c{index}")),
+      ..track(&format!("i{index}"))
+    })
+    .collect();
+  app.update(Message::Navigate(Screen::Library));
+  let at_start = card_covers(&app);
+  assert!(
+    at_start.contains(&0) && !at_start.contains(&200),
+    "{at_start:?}"
+  );
+  assert!(at_start.len() < 40, "{}", at_start.len());
+  app.ui.local_albums_scroll = 200.0
+    * (crate::theme::tokens::search_results::CARD_WIDTH
+      + crate::theme::tokens::search_results::ROW_GAP);
+  let scrolled = card_covers(&app);
+  assert!(
+    scrolled.contains(&200) && !scrolled.contains(&0),
+    "{scrolled:?}"
+  );
+  assert!(scrolled.len() < 40, "{}", scrolled.len());
+}
+
 /// The "Liked tracks" page scrolls as one block: the list scrolling is that of the page minus the header.
 #[test]
 fn the_favorites_page_scroll_is_relative_to_the_list() {
