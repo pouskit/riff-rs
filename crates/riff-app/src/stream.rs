@@ -53,7 +53,13 @@ fn total_len(status: u16, headers: &[(String, String)]) -> Option<u64> {
 /// Pauses before each reconnection of a body cut by the network. The first is immediate: the
 /// server closed a connection read at playback pace and a new one answers at once (measured), while
 /// the audio ring only holds 0.25 s.
-const RECONNECT_BACKOFF: [Duration; 2] = [Duration::ZERO, Duration::from_secs(2)];
+///
+/// The later pauses keep the tolerance to a real network drop (refused connection, DNS) near 2.5 s.
+const RECONNECT_BACKOFF: [Duration; 3] = [
+  Duration::ZERO,
+  Duration::from_millis(500),
+  Duration::from_secs(2),
+];
 /// Useful bytes a reopened body must deliver before the attempts are given back. Without it a server
 /// that sends one byte then cuts would loop requests with no delay.
 const RESUME_PROGRESS_BYTES: u64 = 64 << 10;
@@ -832,6 +838,12 @@ mod tests {
     assert_eq!(read_all(reader), DATA);
     // The audio ring (riff-audio engine `BUFFER_SECONDS`) holds 0.25 s.
     assert!(start.elapsed() < Duration::from_millis(200));
+  }
+
+  #[test]
+  fn the_backoff_is_immediate_first_and_keeps_the_outage_tolerance() {
+    assert_eq!(RECONNECT_BACKOFF[0], Duration::ZERO);
+    assert!(RECONNECT_BACKOFF.iter().sum::<Duration>() >= Duration::from_millis(2500));
   }
 
   #[test]
