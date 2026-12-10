@@ -16,11 +16,12 @@ use riff_core::reply::{HeaderLite, Method, Params, Reply};
 use riff_core::util::clean_track_id;
 use serde_json::Value;
 use std::collections::HashMap;
+use std::collections::VecDeque;
 use std::fs::File;
 use std::io::{self, Cursor, Read, Seek, SeekFrom};
 use std::path::PathBuf;
-use std::sync::Arc;
-use std::time::Duration;
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
+use std::time::{Duration, Instant};
 use tokio::runtime::Handle;
 use url::Url;
 
@@ -68,6 +69,14 @@ const RECONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 /// Statuses of an expired URL: re-resolving, not reconnecting, fixes them.
 const EXPIRED_STATUSES: [u16; 3] = [403, 404, 410];
 
+/// Size of the bounded ranges requested from googlevideo. Each one is read in one go at network speed:
+/// that host cuts a connection read at playback pace about 46 s after its opening (measured 2026-12-10),
+/// while a 512 KiB burst never was. 512 KiB is 26 to 33 s of the usual 128 to 160 kbit/s audio, far above
+/// the reopening delay, and costs at most `2 * CHUNK_BYTES` of buffered bytes per open reader.
+const CHUNK_BYTES: u64 = 512 << 10;
+/// Copy buffer of the producer thread: the pipe lock is held for one piece at most.
+const PIPE_PIECE: usize = 64 << 10;
+
 /// Opens the same resource again from a byte offset.
 type Reopen = Box<dyn Fn(u64) -> BoxFuture<'static, Result<Reply, String>> + Send>;
 
@@ -101,57 +110,79 @@ impl StreamReader {
     let Some(resume) = &self.resume else {
       return false;
     };
-    while let Some(delay) = resume.backoff.get(self.attempts).copied() {
-      self.attempts += 1;
-      if !delay.is_zero() {
-        std::thread::sleep(delay);
+    match open_with_backoff(resume, self.offset, &mut self.attempts, &self.runtime) {
+      Ok((status, headers, body)) => {
+        tracing::info!(
+          attempt = self.attempts,
+          offset = self.offset,
+          "stream: reconnected after a read error"
+        );
+        self.skip = if status == 206 { 0 } else { self.offset };
+        self.expected =
+          header_of(&headers, "content-length").and_then(|length| length.trim().parse().ok());
+        self.received = 0;
+        self.since_reopen = 0;
+        self.body = body;
+        true
       }
-      let reopening = (resume.reopen)(self.offset);
-      let opened = self
-        .runtime
-        .block_on(async { tokio::time::timeout(RECONNECT_TIMEOUT, reopening).await });
-      match opened {
-        Ok(Ok(Reply::Stream {
-          status,
-          headers,
-          body,
-        }))
-          if (200..300).contains(&status) =>
-        {
-          tracing::info!(
-            attempt = self.attempts,
-            offset = self.offset,
-            "stream: reconnected after a read error"
-          );
-          self.skip = if status == 206 { 0 } else { self.offset };
-          self.expected =
-            header_of(&headers, "content-length").and_then(|length| length.trim().parse().ok());
-          self.received = 0;
-          self.since_reopen = 0;
-          self.body = body;
-          return true;
-        }
-        Ok(Ok(reply)) => {
-          let upstream = match &reply {
-            Reply::Stream { headers, .. } => {
-              header_of(headers, "x-upstream-status").and_then(|status| status.trim().parse().ok())
-            }
-            _ => None,
-          };
-          let status = upstream.unwrap_or_else(|| reply.status());
-          tracing::warn!(status, "stream: reconnection refused");
-          if EXPIRED_STATUSES.contains(&status) {
-            return false;
-          }
-        }
-        Ok(Err(err)) => {
-          tracing::warn!(error = %redact_urls(&err), "stream: reconnection failed");
-        }
-        Err(_) => tracing::warn!("stream: reconnection timed out"),
-      }
+      Err(_) => false,
     }
-    false
   }
+}
+
+/// Body of an opened response with its status and headers.
+type Opened = (
+  u16,
+  Vec<(String, String)>,
+  BoxStream<'static, Result<Bytes, CoreError>>,
+);
+
+/// Reopens at `offset`, pausing as `resume.backoff` says. `Err(Some(status))` is a terminal status
+/// (expired URL or 416), `Err(None)` means the attempts ran out.
+fn open_with_backoff(
+  resume: &Resume,
+  offset: u64,
+  attempts: &mut usize,
+  runtime: &Handle,
+) -> Result<Opened, Option<u16>> {
+  while let Some(delay) = resume.backoff.get(*attempts).copied() {
+    *attempts += 1;
+    if !delay.is_zero() {
+      std::thread::sleep(delay);
+    }
+    let reopening = (resume.reopen)(offset);
+    let opened =
+      runtime.block_on(async { tokio::time::timeout(RECONNECT_TIMEOUT, reopening).await });
+    match opened {
+      Ok(Ok(Reply::Stream {
+        status,
+        headers,
+        body,
+      }))
+        if (200..300).contains(&status) =>
+      {
+        return Ok((status, headers, body));
+      }
+      Ok(Ok(reply)) => {
+        let upstream = match &reply {
+          Reply::Stream { headers, .. } => {
+            header_of(headers, "x-upstream-status").and_then(|status| status.trim().parse().ok())
+          }
+          _ => None,
+        };
+        let status = upstream.unwrap_or_else(|| reply.status());
+        tracing::warn!(status, "stream: reconnection refused");
+        if EXPIRED_STATUSES.contains(&status) || status == 416 {
+          return Err(Some(status));
+        }
+      }
+      Ok(Err(err)) => {
+        tracing::warn!(error = %redact_urls(&err), "stream: reconnection failed");
+      }
+      Err(_) => tracing::warn!("stream: reconnection timed out"),
+    }
+  }
+  Err(None)
 }
 
 impl Read for StreamReader {
@@ -260,11 +291,358 @@ fn resumable_reader(
   }
 }
 
+/// Opens the bytes `[start, end)` of the resource.
+type OpenRange = Arc<dyn Fn(u64, u64) -> BoxFuture<'static, Result<Reply, String>> + Send + Sync>;
+
+enum PipeState {
+  Open,
+  Eof,
+  Failed(String),
+}
+
+struct Pipe {
+  pieces: VecDeque<Bytes>,
+  unread: u64,
+  state: PipeState,
+  cancel: bool,
+}
+
+/// Bytes handed from the producer thread to the reader, bounded by the producer's back-pressure.
+struct Shared {
+  pipe: Mutex<Pipe>,
+  ready: Condvar,
+  /// Chunk size: the producer opens a range only while `unread <= k`.
+  k: u64,
+}
+
+impl Shared {
+  fn lock(&self) -> MutexGuard<'_, Pipe> {
+    self.pipe.lock().unwrap_or_else(PoisonError::into_inner)
+  }
+
+  /// Ends the stream unless it already ended.
+  fn finish(&self, state: PipeState) {
+    let mut pipe = self.lock();
+    if matches!(pipe.state, PipeState::Open) {
+      pipe.state = state;
+    }
+    drop(pipe);
+    self.ready.notify_all();
+  }
+}
+
+/// Fails the pipe when the producer thread dies without a verdict (panic), so the reader never waits forever.
+struct FailOnDrop(Arc<Shared>);
+
+impl Drop for FailOnDrop {
+  fn drop(&mut self) {
+    self
+      .0
+      .finish(PipeState::Failed("chunk producer stopped".to_string()));
+  }
+}
+
+/// Reader fed by a thread that fetches bounded ranges, each read at network speed.
+struct ChunkedReader {
+  shared: Arc<Shared>,
+}
+
+impl ChunkedReader {
+  #[cfg(test)]
+  fn unread(&self) -> u64 {
+    self.shared.lock().unread
+  }
+}
+
+impl Read for ChunkedReader {
+  fn read(&mut self, buffer: &mut [u8]) -> io::Result<usize> {
+    if buffer.is_empty() {
+      return Ok(0);
+    }
+    let mut pipe = self.shared.lock();
+    loop {
+      if let Some(front) = pipe.pieces.front_mut() {
+        let count = buffer.len().min(front.len());
+        buffer[..count].copy_from_slice(&front.split_to(count));
+        if front.is_empty() {
+          pipe.pieces.pop_front();
+        }
+        pipe.unread -= count as u64;
+        let wake = pipe.unread <= self.shared.k;
+        drop(pipe);
+        if wake {
+          self.shared.ready.notify_all();
+        }
+        return Ok(count);
+      }
+      match &pipe.state {
+        PipeState::Open => {
+          pipe = self
+            .shared
+            .ready
+            .wait(pipe)
+            .unwrap_or_else(PoisonError::into_inner);
+        }
+        PipeState::Eof => return Ok(0),
+        // Never `UnexpectedEof`: the decoder would take it for a clean end of stream.
+        PipeState::Failed(message) => return Err(io::Error::other(message.clone())),
+      }
+    }
+  }
+}
+
+impl Drop for ChunkedReader {
+  fn drop(&mut self) {
+    // No join: the decoding thread must not wait for a network read.
+    let mut pipe = self.shared.lock();
+    pipe.cancel = true;
+    pipe.pieces.clear();
+    pipe.unread = 0;
+    drop(pipe);
+    self.shared.ready.notify_all();
+  }
+}
+
+/// Start offset of a `Content-Range: bytes a-b/total` value.
+fn content_range_start(value: &str) -> Option<u64> {
+  value
+    .trim()
+    .strip_prefix("bytes")?
+    .trim_start()
+    .split('-')
+    .next()?
+    .trim()
+    .parse()
+    .ok()
+}
+
+fn stream_parts(reply: Reply) -> Option<Opened> {
+  match reply {
+    Reply::Stream {
+      status,
+      headers,
+      body,
+    } => Some((status, headers, body)),
+    _ => None,
+  }
+}
+
+/// Producer loop: reads `[start, total)` in ranges of `shared.k` bytes. `None` when the reader left.
+fn produce(
+  shared: &Shared,
+  first: Reply,
+  start: u64,
+  total: u64,
+  open: &OpenRange,
+  runtime: &Handle,
+) -> Option<PipeState> {
+  let k = shared.k;
+  let mut first = Some(first);
+  let mut pos = start;
+  let mut empties = 0u8;
+  let mut warned_full = false;
+  let mut piece = vec![0u8; PIPE_PIECE];
+  loop {
+    if pos >= total {
+      return Some(PipeState::Eof);
+    }
+    {
+      let pipe = shared.lock();
+      let pipe = shared
+        .ready
+        .wait_while(pipe, |pipe| pipe.unread > k && !pipe.cancel)
+        .unwrap_or_else(PoisonError::into_inner);
+      if pipe.cancel {
+        return None;
+      }
+    }
+    let end = (pos + k).min(total);
+    let began = Instant::now();
+    let resume = {
+      let open = Arc::clone(open);
+      Resume {
+        reopen: Box::new(move |offset| open(offset, end)),
+        backoff: RECONNECT_BACKOFF.to_vec(),
+      }
+    };
+    let opened = match first.take() {
+      Some(reply) => stream_parts(reply).ok_or(None),
+      None => open_with_backoff(&resume, pos, &mut 0, runtime),
+    };
+    let (status, headers, body) = match opened {
+      Ok(parts) => parts,
+      Err(Some(416)) if pos > start => {
+        tracing::warn!(pos, "stream: range past the end, announced size too large");
+        return Some(PipeState::Eof);
+      }
+      Err(Some(status)) => return Some(PipeState::Failed(format!("HTTP {status}"))),
+      Err(None) => return Some(PipeState::Failed("stream reopening failed".to_string())),
+    };
+    if status == 206 {
+      let from = header_of(&headers, "content-range").and_then(content_range_start);
+      if from.is_some_and(|from| from != pos) {
+        return Some(PipeState::Failed("range mismatch".to_string()));
+      }
+    } else if !warned_full {
+      warned_full = true;
+      tracing::warn!(
+        status,
+        "stream: bounded range answered in full, skipping to the offset"
+      );
+    }
+    let mut reader = StreamReader {
+      body,
+      chunk: Bytes::new(),
+      skip: if status == 206 { 0 } else { pos },
+      runtime: runtime.clone(),
+      received: 0,
+      expected: header_of(&headers, "content-length").and_then(|length| length.trim().parse().ok()),
+      offset: pos,
+      resume: Some(resume),
+      attempts: 0,
+      since_reopen: 0,
+    };
+    let mut remaining = end - pos;
+    let mut failure = None;
+    // Read to the end of the body even once `remaining` is zero, so the connection ends cleanly.
+    loop {
+      let room = usize::try_from(remaining).map_or(PIPE_PIECE, |r| r.min(PIPE_PIECE));
+      match reader.read(&mut piece[..room.max(1)]) {
+        Ok(0) => break,
+        Ok(count) => {
+          let keep = count.min(usize::try_from(remaining).unwrap_or(usize::MAX));
+          if keep > 0 {
+            let mut pipe = shared.lock();
+            if pipe.cancel {
+              return None;
+            }
+            pipe
+              .pieces
+              .push_back(Bytes::copy_from_slice(&piece[..keep]));
+            pipe.unread += keep as u64;
+            drop(pipe);
+            shared.ready.notify_all();
+            remaining -= keep as u64;
+          }
+          if keep < count {
+            break;
+          }
+        }
+        Err(err) => {
+          failure = Some(err.to_string());
+          break;
+        }
+      }
+    }
+    let got = end - pos - remaining;
+    tracing::info!(
+      start = pos,
+      end,
+      status,
+      ms = u64::try_from(began.elapsed().as_millis()).unwrap_or(u64::MAX),
+      "stream: chunk"
+    );
+    pos += got;
+    if let Some(message) = failure {
+      return Some(PipeState::Failed(message));
+    }
+    empties = if got == 0 { empties + 1 } else { 0 };
+    if empties >= 2 {
+      return Some(PipeState::Failed("empty ranges".to_string()));
+    }
+  }
+}
+
+/// Reader of `[start, total)` made of bounded ranges of `k` bytes; `first` is the already opened first one.
+fn chunked_reader(
+  first: Reply,
+  start: u64,
+  total: u64,
+  k: u64,
+  open: OpenRange,
+  runtime: Handle,
+) -> io::Result<ChunkedReader> {
+  let shared = Arc::new(Shared {
+    pipe: Mutex::new(Pipe {
+      pieces: VecDeque::new(),
+      unread: 0,
+      state: PipeState::Open,
+      cancel: false,
+    }),
+    ready: Condvar::new(),
+    k,
+  });
+  let producer = Arc::clone(&shared);
+  std::thread::Builder::new()
+    .name("riff-stream-chunks".to_string())
+    .spawn(move || {
+      let guard = FailOnDrop(Arc::clone(&producer));
+      if let Some(state) = produce(&producer, first, start, total, &open, &runtime) {
+        producer.finish(state);
+      }
+      drop(guard);
+    })?;
+  Ok(ChunkedReader { shared })
+}
+
+/// Opens `[start, total)` through bounded ranges of `k` bytes. The first one is opened here, on the
+/// calling thread.
+fn chunked_fetch(
+  open: OpenRange,
+  start: u64,
+  total: u64,
+  k: u64,
+  runtime: &Handle,
+) -> io::Result<Box<dyn Read + Send>> {
+  if start >= total {
+    return Ok(Box::new(io::empty()));
+  }
+  let reply = runtime
+    .block_on(open(start, (start + k).min(total)))
+    .map_err(|err| {
+      tracing::warn!(error = %redact_urls(&err), "stream opening rejected");
+      io::Error::other(err)
+    })?;
+  tracing::info!(start, status = reply.status(), "stream: range opened");
+  if reply.status() == 206 {
+    return Ok(Box::new(chunked_reader(
+      reply,
+      start,
+      total,
+      k,
+      open,
+      runtime.clone(),
+    )?));
+  }
+  // A server that ignores the range answers 200 with the whole file: read it as one body.
+  let resume = Resume {
+    reopen: Box::new(move |offset| open(offset, total)),
+    backoff: RECONNECT_BACKOFF.to_vec(),
+  };
+  resumable_reader(reply, start, runtime, Some(resume))
+}
+
+/// Whether `url` points at googlevideo, the only host known to cut slowly read connections. This only
+/// picks the reading mode; the proxy's own check stays the only guard.
+fn is_googlevideo(url: &str) -> bool {
+  Url::parse(url)
+    .ok()
+    .and_then(|url| url.host_str().map(str::to_ascii_lowercase))
+    .is_some_and(|host| host == "googlevideo.com" || host.ends_with(".googlevideo.com"))
+}
+
+/// Chunk size to use for `url`, when its size is known.
+fn chunk_for(url: &str, len: Option<u64>) -> Option<u64> {
+  (len.is_some() && is_googlevideo(url)).then_some(CHUNK_BYTES)
+}
+
 /// Range reads through the core's `audio-proxy`.
 pub struct CoreRangeFetcher {
   core: Arc<Core>,
   url: String,
   len: Option<u64>,
+  /// Chunk size when the range is read as bounded chunks.
+  chunk: Option<u64>,
   runtime: Handle,
 }
 
@@ -317,10 +695,12 @@ impl CoreRangeFetcher {
     {
       len = total_len(status, &headers);
     }
+    let chunk = chunk_for(&url, len);
     Self {
       core,
       url,
       len,
+      chunk,
       runtime: Handle::current(),
     }
   }
@@ -335,6 +715,17 @@ fn range_header(start: u64, end: Option<u64>) -> String {
 
 impl RangeFetcher for CoreRangeFetcher {
   fn fetch(&self, start: u64, end: Option<u64>) -> io::Result<Box<dyn Read + Send>> {
+    if let (Some(chunk), Some(len)) = (self.chunk, self.len) {
+      let (core, url) = (Arc::clone(&self.core), self.url.clone());
+      let open: OpenRange = Arc::new(move |from, to| {
+        let (core, url) = (Arc::clone(&core), url.clone());
+        Box::pin(async move {
+          proxy_call(&core, Method::Get, &url, Some(range_header(from, Some(to)))).await
+        })
+      });
+      let total = end.unwrap_or(len).min(len);
+      return chunked_fetch(open, start, total, chunk, &self.runtime);
+    }
     let range = range_header(start, end);
     let reply = self
       .runtime
@@ -864,6 +1255,332 @@ mod tests {
       resumable_reader(served(&DATA, 0, Some(1)), 0, runtime.handle(), Some(resume)).unwrap();
     assert!(reader.read_to_end(&mut Vec::new()).is_err());
     assert_eq!(asked.lock().unwrap().len(), 2);
+  }
+
+  // ---- bounded ranges ----
+
+  type Asked = Arc<Mutex<Vec<(u64, u64)>>>;
+  const TEN: &[u8] = b"0123456789";
+
+  fn mt_runtime() -> tokio::runtime::Runtime {
+    tokio::runtime::Builder::new_multi_thread()
+      .worker_threads(1)
+      .enable_all()
+      .build()
+      .unwrap()
+  }
+
+  /// 206 reply with `keep` bytes of `[a, b)`, then an error when `cut`; `Content-Range` unless `header` is false.
+  fn partial(data: &'static [u8], a: u64, b: u64, keep: usize, cut: bool, header: bool) -> Reply {
+    let part = &data[a as usize..b as usize][..keep];
+    let mut items = vec![Ok(Bytes::from_static(part))];
+    if cut {
+      items.push(Err(cut_error()));
+    }
+    let headers = if header {
+      vec![(
+        "content-range".to_string(),
+        format!("bytes {a}-{}/{}", b - 1, data.len()),
+      )]
+    } else {
+      Vec::new()
+    };
+    Reply::Stream {
+      status: 206,
+      headers,
+      body: stream::iter(items).boxed(),
+    }
+  }
+
+  fn whole(data: &'static [u8], a: u64, b: u64) -> Reply {
+    partial(data, a, b, (b - a) as usize, false, true)
+  }
+
+  fn refused(status: u16, upstream: Option<&str>) -> Reply {
+    Reply::Stream {
+      status,
+      headers: upstream
+        .map(|status| vec![("x-upstream-status".to_string(), status.to_string())])
+        .unwrap_or_default(),
+      body: stream::empty().boxed(),
+    }
+  }
+
+  /// `OpenRange` whose answers come from `answer(call_index, start, end)`; ranges asked are recorded.
+  fn scripted_open(
+    asked: &Asked,
+    answer: impl Fn(usize, u64, u64) -> Reply + Send + Sync + 'static,
+  ) -> OpenRange {
+    let asked = Arc::clone(asked);
+    Arc::new(move |a, b| {
+      let mut asked = asked.lock().unwrap();
+      asked.push((a, b));
+      let reply = answer(asked.len() - 1, a, b);
+      Box::pin(async move { Ok(reply) })
+    })
+  }
+
+  fn plain(asked: &Asked) -> OpenRange {
+    scripted_open(asked, |_, a, b| whole(TEN, a, b))
+  }
+
+  fn drain(mut reader: impl Read) -> (Vec<u8>, bool) {
+    let mut out = Vec::new();
+    let failed = reader.read_to_end(&mut out).is_err();
+    (out, failed)
+  }
+
+  #[test]
+  fn bounded_ranges_cover_the_title_exactly() {
+    let runtime = mt_runtime();
+    let asked = Asked::default();
+    let reader = chunked_fetch(plain(&asked), 0, 10, 4, runtime.handle()).unwrap();
+    assert_eq!(read_all(reader), TEN);
+    assert_eq!(*asked.lock().unwrap(), vec![(0, 4), (4, 8), (8, 10)]);
+  }
+
+  #[test]
+  fn each_range_is_drained_at_network_speed_whatever_the_reader_pace() {
+    let runtime = mt_runtime();
+    let opened = Arc::new(Mutex::new(Vec::<Instant>::new()));
+    let drained = Arc::new(Mutex::new(Vec::<Instant>::new()));
+    let (o, d) = (Arc::clone(&opened), Arc::clone(&drained));
+    let open: OpenRange = Arc::new(move |a, b| {
+      o.lock().unwrap().push(Instant::now());
+      let d = Arc::clone(&d);
+      let end = stream::once(async move {
+        d.lock().unwrap().push(Instant::now());
+      })
+      .filter_map(|()| async { None::<Result<Bytes, CoreError>> });
+      let Reply::Stream {
+        status,
+        headers,
+        body,
+      } = whole(TEN, a, b)
+      else {
+        unreachable!()
+      };
+      Box::pin(async move {
+        Ok(Reply::Stream {
+          status,
+          headers,
+          body: body.chain(end).boxed(),
+        })
+      })
+    });
+    let mut reader = chunked_fetch(open, 0, 10, 4, runtime.handle()).unwrap();
+    let mut out = Vec::new();
+    let mut byte = [0u8; 1];
+    while reader.read(&mut byte).unwrap() == 1 {
+      out.push(byte[0]);
+      std::thread::sleep(Duration::from_millis(100));
+    }
+    assert_eq!(out, TEN);
+    let (opened, drained) = (opened.lock().unwrap(), drained.lock().unwrap());
+    assert_eq!(opened.len(), 3);
+    assert_eq!(drained.len(), 3);
+    for (open, done) in opened.iter().zip(drained.iter()) {
+      assert!(done.duration_since(*open) < Duration::from_millis(50));
+    }
+  }
+
+  fn first_of(
+    open: &OpenRange,
+    runtime: &tokio::runtime::Runtime,
+    start: u64,
+    k: u64,
+    total: u64,
+  ) -> Reply {
+    runtime
+      .block_on(open(start, (start + k).min(total)))
+      .unwrap()
+  }
+
+  #[test]
+  fn back_pressure_stops_the_producer_between_ranges() {
+    static BIG: [u8; 40] = [9; 40];
+    let runtime = mt_runtime();
+    let asked = Asked::default();
+    let open = scripted_open(&asked, |_, a, b| whole(&BIG, a, b));
+    let first = first_of(&open, &runtime, 0, 4, 40);
+    let reader = chunked_reader(first, 0, 40, 4, open, runtime.handle().clone()).unwrap();
+    std::thread::sleep(Duration::from_millis(100));
+    assert_eq!(asked.lock().unwrap().len(), 2);
+    assert!(reader.unread() <= 8);
+    assert_eq!(read_all(Box::new(reader)), &BIG[..]);
+  }
+
+  #[test]
+  fn a_body_cut_inside_a_range_resumes_with_a_bounded_range() {
+    let runtime = mt_runtime();
+    let asked = Asked::default();
+    let open = scripted_open(&asked, |call, a, b| {
+      let keep = (b - a) as usize;
+      if call == 1 {
+        partial(TEN, a, b, 2, true, true)
+      } else {
+        partial(TEN, a, b, keep, false, true)
+      }
+    });
+    let reader = chunked_fetch(open, 0, 10, 4, runtime.handle()).unwrap();
+    assert_eq!(read_all(reader), TEN);
+    assert_eq!(
+      *asked.lock().unwrap(),
+      vec![(0, 4), (4, 8), (6, 8), (8, 10)]
+    );
+  }
+
+  #[test]
+  fn a_server_that_answers_in_full_takes_the_old_path() {
+    let runtime = mt_runtime();
+    let asked = Asked::default();
+    let open = scripted_open(&asked, |_, _, _| {
+      stream_reply(200, vec![b"012", b"3456789"])
+    });
+    let reader = chunked_fetch(open, 3, 10, 4, runtime.handle()).unwrap();
+    assert_eq!(read_all(reader), &TEN[3..]);
+    assert_eq!(asked.lock().unwrap().len(), 1);
+  }
+
+  #[test]
+  fn a_content_range_starting_elsewhere_fails_after_the_delivered_bytes() {
+    let runtime = mt_runtime();
+    let asked = Asked::default();
+    let open = scripted_open(&asked, |call, a, b| {
+      let mut reply = whole(TEN, a, b);
+      if call == 1
+        && let Reply::Stream { headers, .. } = &mut reply
+      {
+        *headers = vec![("content-range".to_string(), "bytes 5-7/10".to_string())];
+      }
+      reply
+    });
+    let reader = chunked_fetch(open, 0, 10, 4, runtime.handle()).unwrap();
+    assert_eq!(drain(reader), (b"0123".to_vec(), true));
+  }
+
+  #[test]
+  fn a_missing_content_range_is_accepted_and_a_short_range_moves_the_next_one() {
+    let runtime = mt_runtime();
+    let asked = Asked::default();
+    let open = scripted_open(&asked, |call, a, b| {
+      let keep = if call == 1 { 2 } else { (b - a) as usize };
+      partial(TEN, a, b, keep, false, false)
+    });
+    let reader = chunked_fetch(open, 0, 10, 4, runtime.handle()).unwrap();
+    assert_eq!(read_all(reader), TEN);
+    assert_eq!(*asked.lock().unwrap(), vec![(0, 4), (4, 8), (6, 10)]);
+  }
+
+  #[test]
+  fn two_empty_ranges_in_a_row_fail() {
+    let runtime = mt_runtime();
+    let asked = Asked::default();
+    let open = scripted_open(&asked, |call, a, b| {
+      let keep = if call == 0 { (b - a) as usize } else { 0 };
+      partial(TEN, a, b, keep, false, true)
+    });
+    let reader = chunked_fetch(open, 0, 10, 4, runtime.handle()).unwrap();
+    assert_eq!(drain(reader), (b"0123".to_vec(), true));
+    assert_eq!(asked.lock().unwrap().len(), 3);
+  }
+
+  #[test]
+  fn an_expired_url_on_a_later_range_fails_without_retry() {
+    let runtime = mt_runtime();
+    let asked = Asked::default();
+    let open = scripted_open(&asked, |call, a, b| {
+      if call == 0 {
+        whole(TEN, a, b)
+      } else {
+        refused(502, Some("403"))
+      }
+    });
+    let reader = chunked_fetch(open, 0, 10, 4, runtime.handle()).unwrap();
+    assert_eq!(drain(reader), (b"0123".to_vec(), true));
+    assert_eq!(asked.lock().unwrap().len(), 2);
+  }
+
+  #[test]
+  fn a_416_past_the_start_is_a_clean_end() {
+    let runtime = mt_runtime();
+    let asked = Asked::default();
+    let open = scripted_open(&asked, |call, a, b| {
+      if call == 0 {
+        whole(TEN, a, b)
+      } else {
+        refused(416, None)
+      }
+    });
+    let reader = chunked_fetch(open, 0, 10, 4, runtime.handle()).unwrap();
+    assert_eq!(drain(reader), (b"0123".to_vec(), false));
+  }
+
+  #[test]
+  fn the_first_range_starts_at_the_offset_and_nothing_is_asked_past_the_end() {
+    let runtime = mt_runtime();
+    let asked = Asked::default();
+    let reader = chunked_fetch(plain(&asked), 5, 10, 4, runtime.handle()).unwrap();
+    assert_eq!(read_all(reader), &TEN[5..]);
+    assert_eq!(asked.lock().unwrap()[0], (5, 9));
+    let none = Asked::default();
+    let reader = chunked_fetch(plain(&none), 10, 10, 4, runtime.handle()).unwrap();
+    assert_eq!(read_all(reader), b"");
+    assert!(none.lock().unwrap().is_empty());
+  }
+
+  #[test]
+  fn dropping_the_reader_stops_the_producer() {
+    static BIG: [u8; 100] = [1; 100];
+    let runtime = mt_runtime();
+    let asked = Asked::default();
+    let open = scripted_open(&asked, |_, a, b| whole(&BIG, a, b));
+    let reader = chunked_fetch(Arc::clone(&open), 0, 100, 4, runtime.handle()).unwrap();
+    std::thread::sleep(Duration::from_millis(100));
+    drop(reader);
+    let asked_at_drop = asked.lock().unwrap().len();
+    let deadline = Instant::now() + Duration::from_secs(1);
+    while Arc::strong_count(&open) > 1 && Instant::now() < deadline {
+      std::thread::sleep(Duration::from_millis(10));
+    }
+    assert_eq!(
+      Arc::strong_count(&open),
+      1,
+      "the producer thread is still alive"
+    );
+    assert_eq!(asked.lock().unwrap().len(), asked_at_drop);
+  }
+
+  #[test]
+  fn a_panicking_producer_fails_the_reader_instead_of_hanging_it() {
+    let runtime = mt_runtime();
+    let asked = Asked::default();
+    let open = scripted_open(&asked, |call, a, b| {
+      assert!(call < 1, "simulated panic");
+      whole(TEN, a, b)
+    });
+    let reader = chunked_fetch(open, 0, 10, 4, runtime.handle()).unwrap();
+    let (sender, receiver) = std::sync::mpsc::channel();
+    std::thread::spawn(move || sender.send(drain(reader)));
+    // Keep the runtime alive while waiting.
+    let result = receiver.recv_timeout(Duration::from_secs(5)).unwrap();
+    assert_eq!(result, (b"0123".to_vec(), true));
+    drop(runtime);
+  }
+
+  #[test]
+  fn only_googlevideo_hosts_are_chunked_and_only_with_a_known_size() {
+    assert!(is_googlevideo(
+      "https://rr5---sn-x.googlevideo.com/videoplayback?a=1"
+    ));
+    assert!(is_googlevideo("https://GoogleVideo.com/x"));
+    assert!(!is_googlevideo("https://evilgooglevideo.com/x"));
+    assert!(!is_googlevideo("https://googlevideo.com.evil.net/x"));
+    assert!(!is_googlevideo("not a url"));
+    let url = "https://rr5---sn-x.googlevideo.com/videoplayback";
+    assert_eq!(chunk_for(url, Some(1)), Some(CHUNK_BYTES));
+    assert_eq!(chunk_for(url, None), None);
+    assert_eq!(chunk_for("https://cdn.example.com/a", Some(1)), None);
   }
 
   #[test]
