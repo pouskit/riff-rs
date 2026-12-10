@@ -1,7 +1,7 @@
 //! Settings `#view-settings` of Riff 44.1.1: modal window over the open page (`styles.css:7356-7480`),
 //! category navigation on the left, `.settings-pane` panel that scrolls on the right. See [`tokens::settings`].
 
-use super::chrome::tip;
+use super::chrome::{tip, tips};
 use super::common::{chip, setting_fill, setting_hover};
 use super::home::{self, Roles};
 use crate::app::{App, Message};
@@ -2131,7 +2131,7 @@ fn pane(app: &App, p: Palette, current: Category) -> Element<'_, Message> {
 }
 
 /// `.settings-modal-close-btn`: bordered 36 px circle, "ESC" below.
-fn close_button<'a>(p: Palette) -> Element<'a, Message> {
+fn close_button<'a>(app: &App, p: Palette) -> Element<'a, Message> {
   let circle = container(icons::glyph_px(icons::SET_CLOSE, 18.0))
     .center(metrics::CLOSE_CIRCLE)
     .style(move |_: &Theme| {
@@ -2154,10 +2154,13 @@ fn close_button<'a>(p: Palette) -> Element<'a, Message> {
   .padding(0)
   .on_press(Message::Back)
   .style(|_, _| button::Style::default());
-  focusable(widget)
-    .on_activate(Some(Message::Back))
-    .radius(metrics::CLOSE_CIRCLE / 2.0)
-    .into()
+  tip(
+    focusable(widget)
+      .on_activate(Some(Message::Back))
+      .radius(metrics::CLOSE_CIRCLE / 2.0)
+      .into(),
+    app.i18n.t(tips::CLOSE),
+  )
 }
 
 /// Settings window and its veil, over the page that was open. Opening and closing: `app.overlay_motion`
@@ -2178,7 +2181,7 @@ pub fn modal(app: &App) -> Element<'_, Message> {
         .background(p.low)
         .border(border::rounded(radius))
     });
-  let close = container(close_button(p))
+  let close = container(close_button(app, p))
     .padding(
       Padding::ZERO
         .top(metrics::CLOSE_OFFSET)
