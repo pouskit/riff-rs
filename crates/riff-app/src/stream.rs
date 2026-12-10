@@ -167,13 +167,15 @@ impl Read for StreamReader {
           return Err(io::Error::other(err.to_string()));
         }
         Some(Ok(mut chunk)) => {
-          if !chunk.is_empty() {
-            self.attempts = 0;
-          }
           self.received += chunk.len() as u64;
           let dropped = self.skip.min(chunk.len() as u64);
           self.skip -= dropped;
           self.chunk = chunk.split_off(dropped as usize);
+          // Only bytes past the skipped prefix are progress: a resume answered with 200 from byte 0
+          // that keeps dying before the offset must still run out of attempts.
+          if !self.chunk.is_empty() {
+            self.attempts = 0;
+          }
         }
       }
     }
@@ -752,6 +754,30 @@ mod tests {
     let runtime = runtime();
     let asked = Arc::default();
     let resume = scripted(&asked, |_, offset| served(DATA, offset, Some(0)));
+    let mut reader =
+      resumable_reader(served(DATA, 0, Some(4)), 0, runtime.handle(), Some(resume)).unwrap();
+    assert!(reader.read_to_end(&mut Vec::new()).is_err());
+    assert_eq!(*asked.lock().unwrap(), vec![4, 4]);
+  }
+
+  #[test]
+  fn a_resume_cut_before_the_skipped_bytes_end_still_stops_after_two_failures() {
+    const DATA: &[u8] = b"0123456789";
+    let runtime = runtime();
+    let asked = Arc::default();
+    // The server ignores the range (200 from byte 0) and dies before reaching the offset.
+    // Bounded script: a regression fails on the count instead of looping forever.
+    let resume = scripted(&asked, |call, offset| {
+      if call < 5 {
+        Reply::Stream {
+          status: 200,
+          headers: Vec::new(),
+          body: stream::iter(vec![Ok(Bytes::from_static(&DATA[..2])), Err(cut_error())]).boxed(),
+        }
+      } else {
+        served(DATA, offset, Some(0))
+      }
+    });
     let mut reader =
       resumable_reader(served(DATA, 0, Some(4)), 0, runtime.handle(), Some(resume)).unwrap();
     assert!(reader.read_to_end(&mut Vec::new()).is_err());

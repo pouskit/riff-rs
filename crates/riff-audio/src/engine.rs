@@ -876,7 +876,11 @@ impl DecodeTask {
           }
           Err(err) => {
             eof = true;
-            let _ = self.events.send(Event::Error(err));
+            // An abandoned voice (track changed while its source was reconnecting) reports nothing:
+            // the error would be taken for the current track's.
+            if !producer.is_abandoned() {
+              let _ = self.events.send(Event::Error(err));
+            }
             stage.finish(&mut pending)
           }
         };
