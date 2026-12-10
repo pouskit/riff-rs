@@ -50,8 +50,13 @@ fn total_len(status: u16, headers: &[(String, String)]) -> Option<u64> {
     .filter(|len| *len > 0)
 }
 
-/// Pauses before each reconnection of a body cut by the network.
-const RECONNECT_BACKOFF: [Duration; 2] = [Duration::from_millis(500), Duration::from_secs(2)];
+/// Pauses before each reconnection of a body cut by the network. The first is immediate: the
+/// server closed a connection read at playback pace and a new one answers at once (measured), while
+/// the audio ring only holds 0.25 s.
+const RECONNECT_BACKOFF: [Duration; 2] = [Duration::ZERO, Duration::from_secs(2)];
+/// Useful bytes a reopened body must deliver before the attempts are given back. Without it a server
+/// that sends one byte then cuts would loop requests with no delay.
+const RESUME_PROGRESS_BYTES: u64 = 64 << 10;
 /// Time allowed to reopen a cut body.
 const RECONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 /// Statuses of an expired URL: re-resolving, not reconnecting, fixes them.
@@ -78,8 +83,10 @@ struct StreamReader {
   /// Absolute offset of the next byte handed to the caller.
   offset: u64,
   resume: Option<Resume>,
-  /// Reconnections since the last byte received.
+  /// Reconnections since the last real progress (`RESUME_PROGRESS_BYTES` after a reopening).
   attempts: usize,
+  /// Useful bytes received since the last reopening.
+  since_reopen: u64,
 }
 
 impl StreamReader {
@@ -90,7 +97,9 @@ impl StreamReader {
     };
     while let Some(delay) = resume.backoff.get(self.attempts).copied() {
       self.attempts += 1;
-      std::thread::sleep(delay);
+      if !delay.is_zero() {
+        std::thread::sleep(delay);
+      }
       let reopening = (resume.reopen)(self.offset);
       let opened = self
         .runtime
@@ -112,6 +121,7 @@ impl StreamReader {
           self.expected =
             header_of(&headers, "content-length").and_then(|length| length.trim().parse().ok());
           self.received = 0;
+          self.since_reopen = 0;
           self.body = body;
           return true;
         }
@@ -173,7 +183,8 @@ impl Read for StreamReader {
           self.chunk = chunk.split_off(dropped as usize);
           // Only bytes past the skipped prefix are progress: a resume answered with 200 from byte 0
           // that keeps dying before the offset must still run out of attempts.
-          if !self.chunk.is_empty() {
+          self.since_reopen += self.chunk.len() as u64;
+          if self.since_reopen >= RESUME_PROGRESS_BYTES {
             self.attempts = 0;
           }
         }
@@ -219,6 +230,7 @@ fn resumable_reader(
       offset: start,
       resume,
       attempts: 0,
+      since_reopen: 0,
     })),
     Reply::Bytes { body, .. } => {
       let mut cursor = Cursor::new(body);
@@ -605,6 +617,7 @@ mod tests {
   use super::*;
   use iced::futures::stream;
   use std::io::Write as _;
+  use std::time::Instant;
 
   fn runtime() -> tokio::runtime::Runtime {
     tokio::runtime::Builder::new_current_thread()
@@ -803,6 +816,36 @@ mod tests {
     let reader =
       resumable_reader(served(DATA, 0, Some(5)), 0, runtime.handle(), Some(resume)).unwrap();
     assert_eq!(read_all(reader), DATA);
+    assert_eq!(asked.lock().unwrap().len(), 2);
+  }
+
+  #[test]
+  fn a_cut_stream_resumes_before_the_audio_ring_runs_dry() {
+    const DATA: &[u8] = b"0123456789abcdef";
+    let runtime = runtime();
+    let asked = Arc::default();
+    let mut resume = scripted(&asked, |_, offset| served(DATA, offset, None));
+    resume.backoff = RECONNECT_BACKOFF.to_vec();
+    let reader =
+      resumable_reader(served(DATA, 0, Some(6)), 0, runtime.handle(), Some(resume)).unwrap();
+    let start = Instant::now();
+    assert_eq!(read_all(reader), DATA);
+    // The audio ring (riff-audio engine `BUFFER_SECONDS`) holds 0.25 s.
+    assert!(start.elapsed() < Duration::from_millis(200));
+  }
+
+  #[test]
+  fn a_server_that_cuts_after_a_few_bytes_still_runs_out_of_attempts() {
+    static DATA: [u8; 300_000] = [7; 300_000];
+    let runtime = runtime();
+    let asked = Arc::default();
+    // Bounded script: a regression fails on the count instead of looping forever.
+    let resume = scripted(&asked, |call, offset| {
+      served(&DATA, offset, (call < 10).then_some(1))
+    });
+    let mut reader =
+      resumable_reader(served(&DATA, 0, Some(1)), 0, runtime.handle(), Some(resume)).unwrap();
+    assert!(reader.read_to_end(&mut Vec::new()).is_err());
     assert_eq!(asked.lock().unwrap().len(), 2);
   }
 
