@@ -32,7 +32,6 @@ pub mod search_history;
 pub mod settings;
 pub mod settings_system;
 pub mod sidebar;
-pub mod system;
 pub mod theme_editor;
 pub mod window_frame;
 

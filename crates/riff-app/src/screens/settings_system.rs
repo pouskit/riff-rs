@@ -438,22 +438,6 @@ fn storage_row<'a>(
         manage(ManageMessage::ImportJsonPick),
       )],
     ),
-    ("Export Riff account (.rfacc)", _) => icon_row(
-      p,
-      icon_disc(p, SVG_EXPORT),
-      two_lines(None),
-      vec![outline(
-        "Export",
-        None,
-        manage(ManageMessage::ExportAccount),
-      )],
-    ),
-    ("Import Riff account (.rfacc)", _) => icon_row(
-      p,
-      icon_disc(p, SVG_IMPORT),
-      two_lines(None),
-      vec![outline("Import", None, import_account(app))],
-    ),
     _ => return None,
   };
   Some(row)
@@ -1089,7 +1073,7 @@ fn icon_row_plain<'a>(
 // About
 // ---------------------------------------------------------------------------------------------
 
-/// Text of the "Keyboard shortcuts" dialog: global shortcuts, and those the system rejected.
+/// Text of the "Global shortcuts" row: global shortcuts, and those the system rejected.
 fn shortcuts_text(app: &App) -> String {
   #[cfg(any(windows, target_os = "linux"))]
   {
@@ -1217,22 +1201,6 @@ fn about_row<'a>(app: &'a App, p: Palette, entry: &'static Entry) -> Option<Elem
         }
       }
       Some(icon_row(p, logo.into(), texts, actions))
-    }
-    "Keyboard shortcuts" => {
-      let open = Message::OpenDialog(
-        Dialog {
-          title: app.i18n.t("Keyboard shortcuts"),
-          body: shortcuts_text(app),
-          cancel: app.i18n.t("Close"),
-          confirm: None,
-        },
-        None,
-      );
-      Some(icon_row_plain(
-        p,
-        column![name(p, app.i18n.t("Keyboard shortcuts"))],
-        vec![outline("Keyboard shortcuts", open)],
-      ))
     }
     "Diagnostics" => Some(icon_row_plain(
       p,
@@ -2179,6 +2147,43 @@ pub(super) fn account_nav_button<'a>(
 mod tests {
   use super::*;
 
+  /// `settings::panel` only draws these: every other panel is a row of this file, or is drawn whole by `entry_body`
+  /// (blocked list, order lists, media rows). Anything else it was asked to draw would be dead code.
+  #[test]
+  fn no_panel_is_left_to_the_fallback_but_these() {
+    let app = App::new(
+      crate::window::PersistedWindowState::default(),
+      crate::settings::NativeSettings::default(),
+      crate::i18n::I18n::default(),
+    );
+    let p = Palette::of(&app);
+    let own_body = [
+      Panel::SidebarOrder,
+      Panel::Blocked,
+      Panel::BannerMedia,
+      Panel::BackgroundMedia,
+    ];
+    let drawn = [
+      Panel::NativeThemes,
+      Panel::Plugins,
+      Panel::Spotify,
+      Panel::Lastfm,
+      Panel::YoutubeSignIn,
+      Panel::AudioWindow,
+    ];
+    for entry in crate::prefs::ENTRIES {
+      if let Control::Panel(panel) = entry.control
+        && body(&app, p, entry).is_none()
+      {
+        assert!(
+          own_body.contains(&panel) || drawn.contains(&panel),
+          "{}: {panel:?} reaches the fallback of `panel`",
+          entry.label
+        );
+      }
+    }
+  }
+
   /// Their row is drawn whole by `advanced_row` (title and switch): the `panel` fallback would ask "Enabled" a second time.
   #[test]
   fn the_switch_panels_are_drawn_by_their_own_row_never_by_the_fallback() {
@@ -2245,8 +2250,6 @@ mod tests {
         "Download folder",
         "Export all playlists (JSON)",
         "Import playlists (JSON)",
-        "Export Riff account (.rfacc)",
-        "Import Riff account (.rfacc)",
       ]
     );
   }

@@ -190,17 +190,14 @@ pub enum TextKey {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Panel {
   SidebarOrder,
-  HomeOrder,
   Blocked,
   NativeThemes,
   BannerMedia,
   BackgroundMedia,
-  Mesh,
   Plugins,
   Version,
   AudioWindow,
   Tools,
-  Imports,
   Spotify,
   Lastfm,
   YoutubeSignIn,
@@ -268,8 +265,7 @@ pub const YOUTUBE_HINT: &str =
 pub const TRANSLATION_HINT: &str = "Off by default. When on, lyrics and interface texts are sent to Google, or to DeepL if a key is set.";
 
 /// Text shown for lyrics translation: nothing is sent without the `Translation` setting of the UI.
-pub const LYRICS_TRANSLATION_HINT: &str =
-  "Lyrics are sent to Google, or to DeepL if a key is set. Needs the Translation switch above.";
+pub const LYRICS_TRANSLATION_HINT: &str = "Lyrics are sent to Google, or to DeepL if a key is set. Needs the Translation switch in Interface.";
 
 const THEME_MODES: &[(&str, &str)] = &[
   ("light", "Light"),
@@ -317,6 +313,12 @@ pub const ENTRIES: &[Entry] = &[
     "Interface language",
     "",
     Control::Languages(TextKey::UiLang),
+  ),
+  entry(
+    Category::Interface,
+    "Translation",
+    TRANSLATION_HINT,
+    Control::Toggle(BoolKey::Translation),
   ),
   entry(
     Category::Interface,
@@ -765,12 +767,6 @@ pub const ENTRIES: &[Entry] = &[
   ),
   entry(
     Category::Lyrics,
-    "Translation",
-    TRANSLATION_HINT,
-    Control::Toggle(BoolKey::Translation),
-  ),
-  entry(
-    Category::Lyrics,
     "Lyrics translation",
     LYRICS_TRANSLATION_HINT,
     Control::VisualToggle(VisualBool::TrEnabled),
@@ -937,18 +933,6 @@ pub const ENTRIES: &[Entry] = &[
     "Restore playlists from exported JSON file",
     Control::Panel(Panel::Backups),
   ),
-  entry(
-    Category::Storage,
-    "Export Riff account (.rfacc)",
-    "Backup full library, playlists, settings and history",
-    Control::Panel(Panel::AccountBackup),
-  ),
-  entry(
-    Category::Storage,
-    "Import Riff account (.rfacc)",
-    "Restore entire account from encrypted binary backup",
-    Control::Panel(Panel::AccountBackup),
-  ),
   // Advanced: technical settings only.
   entry(
     Category::Advanced,
@@ -999,12 +983,6 @@ pub const ENTRIES: &[Entry] = &[
     Control::Input(TextKey::JamRendezvous),
   ),
   entry(Category::About, "Riff", "", Control::Panel(Panel::Version)),
-  entry(
-    Category::About,
-    "Keyboard shortcuts",
-    "",
-    Control::Panel(Panel::Shortcuts),
-  ),
   entry(
     Category::About,
     "Diagnostics",
@@ -2137,6 +2115,27 @@ mod tests {
   }
 
   #[test]
+  fn the_translation_switch_lives_in_interface_because_it_also_translates_the_interface() {
+    assert!(labels(Category::Interface).contains(&"Translation"));
+    assert!(!labels(Category::Lyrics).contains(&"Translation"));
+    assert!(LYRICS_TRANSLATION_HINT.contains("Translation switch in Interface"));
+  }
+
+  #[test]
+  fn shortcuts_and_account_files_are_listed_once() {
+    let count = |label: &str| ENTRIES.iter().filter(|entry| entry.label == label).count();
+    assert_eq!(count("Global shortcuts"), 1);
+    assert_eq!(count("Keyboard shortcuts"), 0);
+    for label in [
+      "Export Riff account (.rfacc)",
+      "Import Riff account (.rfacc)",
+    ] {
+      assert_eq!(count(label), 1, "{label}");
+      assert!(labels(Category::Account).contains(&label), "{label}");
+    }
+  }
+
+  #[test]
   fn the_motion_rows_sit_together_in_interface() {
     assert_followed_by(
       Category::Interface,
@@ -2199,7 +2198,7 @@ mod tests {
   fn a_switch_sits_right_above_what_it_conditions() {
     assert_followed_by(Category::Home, "Home layout", "My Wave recommendations");
     assert_followed_by(Category::Lyrics, "Online lyrics lookup", "Lyrics source");
-    assert_followed_by(Category::Lyrics, "Translation", "Lyrics translation");
+    assert_followed_by(Category::Interface, "Interface language", "Translation");
     assert_followed_by(
       Category::Lyrics,
       "Karaoke word highlighting",

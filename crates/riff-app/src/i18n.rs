@@ -343,7 +343,6 @@ pub const UI_KEYS: &[&str] = &[
   "Recently played tracks on the home page",
   "Favorite artists on home page",
   "Spotify: rows of mixes and quick access. Riff: the carousel.",
-  "Keyboard shortcuts",
   "Global shortcuts",
   "Logs",
   "Open logs folder",
@@ -467,7 +466,7 @@ pub const UI_KEYS: &[&str] = &[
   // Lyrics, visualizers and backgrounds.
   "Lyrics translation",
   "Auto-translate",
-  "Lyrics are sent to Google, or to DeepL if a key is set. Needs the Translation switch above.",
+  "Lyrics are sent to Google, or to DeepL if a key is set. Needs the Translation switch in Interface.",
   "Show wave visualizer in bottom bar",
   "Playbar visualizer position",
   "Show visualizer as a small icon on the right or wide behind the playbar",

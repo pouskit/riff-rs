@@ -1503,41 +1503,22 @@ fn mesh_panel(app: &App) -> Element<'_, Message> {
   .into()
 }
 
+/// Panels drawn under the name of their row. The other panels are drawn whole by `entry_body` (blocked list, order lists,
+/// media rows) or by a row of `settings_system::body`; the test `no_panel_is_left_to_the_fallback_but_these` keeps that list exact.
 fn panel<'a>(app: &'a App, panel: Panel) -> Element<'a, Message> {
   match panel {
-    Panel::SidebarOrder | Panel::HomeOrder => customizer_panel(app),
-    Panel::Blocked => blocked_panel(app),
     Panel::NativeThemes => themes_panel(app),
-    // Rendered by `media_row`: the whole row changes shape.
-    Panel::BannerMedia | Panel::BackgroundMedia => space().into(),
-    Panel::Mesh => mesh_panel(app),
     Panel::Plugins => super::plugins::panel(app),
-    Panel::Version => super::system::version_panel(app),
-    Panel::Tools => super::manage::tools_panel(app),
-    Panel::Imports => super::manage::imports_panel(app),
     // These three accounts have buttons with the same label ("Log out", "Log in", "Import library") whose presence depends on the
     // login: without salt, logging into an account shifts the rank of the following ones and the hover jumps to another button.
     Panel::Spotify => crate::motion::keyed("spotify", || super::manage::spotify_panel(app)),
     Panel::Lastfm => crate::motion::keyed("lastfm", || super::manage::lastfm_panel(app)),
     Panel::YoutubeSignIn => crate::motion::keyed("youtube", || super::manage::youtube_panel(app)),
-    Panel::Folders => super::manage::folders_panel(app),
-    Panel::Cache => super::manage::cache_panel(app),
-    Panel::Backups => super::manage::backups_panel(app),
-    Panel::Proxy => super::manage::proxy_panel(app),
-    // Rendered by `settings_system::advanced_row`: the whole row is the title and its switch.
-    Panel::YtDlp | Panel::MultiInstance => space().into(),
-    Panel::Diagnostics => super::manage::diagnostics_panel(app),
-    Panel::AccountBackup => super::manage::account_panel(app),
-    Panel::Shortcuts => super::system::shortcuts_panel(app),
-    Panel::Launcher => super::system::launcher_panel(app),
-    Panel::MiniWindow => text_button(
-      app.i18n.t("Switch to compact window"),
-      Some(Message::ToggleMiniMode),
-    ),
     Panel::AudioWindow => text_button(
       app.i18n.t("Open audio settings"),
       Some(Message::AudioPrefs(crate::audio_prefs::AudioMessage::Open)),
     ),
+    _ => space().into(),
   }
 }
 
@@ -1764,7 +1745,7 @@ fn entry_body<'a>(app: &'a App, p: Palette, entry: &'static Entry) -> Element<'a
     ]
     .spacing(metrics::ROW_GAP)
     .into(),
-    Control::Panel(Panel::SidebarOrder | Panel::HomeOrder) => column![
+    Control::Panel(Panel::SidebarOrder) => column![
       row![
         label_column(app, p, entry),
         pill_button(p, app.i18n.t("Reset"), send(SettingsMessage::OrderResetAll))
