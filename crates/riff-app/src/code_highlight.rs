@@ -206,6 +206,29 @@ fn scan_quoted(b: &[u8], i: usize, quote: u8) -> usize {
   }
 }
 
+/// End of a Rhai character literal opening at `i`: one char or one escape (`\n`, `\xHH`, `\uHHHH`,
+/// `\UHHHHHHHH`) then `'`. `None` for a lone apostrophe, which stays plain text.
+fn scan_char(line: &str, i: usize) -> Option<usize> {
+  let b = line.as_bytes();
+  let body = i + 1;
+  let close = if b.get(body) == Some(&b'\\') {
+    let len = match b.get(body + 1)? {
+      b'x' => 4,
+      b'u' => 6,
+      b'U' => 10,
+      _ => 2,
+    };
+    body + len
+  } else {
+    let c = line.get(body..)?.chars().next()?;
+    if c == '\'' {
+      return None;
+    }
+    body + c.len_utf8()
+  };
+  (b.get(close) == Some(&b'\'')).then_some(close + 1)
+}
+
 /// End of a back-tick string body scanned from `i`; `None` when the line ends inside it.
 fn scan_backtick(b: &[u8], i: usize) -> Option<usize> {
   b.get(i..)?
@@ -288,11 +311,18 @@ fn lex_rhai(line: &str, state: State, out: &mut Spans) -> State {
         }
         i = end;
       }
-      b'"' | b'\'' => {
+      b'"' => {
         let end = scan_quoted(b, i, c);
         push(out, i, end, Token::String);
         i = end;
       }
+      b'\'' => match scan_char(line, i) {
+        Some(end) => {
+          push(out, i, end, Token::String);
+          i = end;
+        }
+        None => i += 1,
+      },
       b'`' => match scan_backtick(b, i + 1) {
         Some(end) => {
           push(out, i, end, Token::String);
@@ -426,6 +456,23 @@ mod tests {
         (r#""x\"y""#, Token::String),
         ("'c'", Token::String),
         (r"'\''", Token::String)
+      ]
+    );
+  }
+
+  #[test]
+  fn rhai_lone_apostrophe_stays_plain() {
+    assert_eq!(
+      one(
+        Lang::Rhai,
+        "x = don't + 'é' + '🎵' + '\\x41' + '\\u00e9' + '' + 'ab' let"
+      ),
+      vec![
+        ("'é'", Token::String),
+        ("'🎵'", Token::String),
+        (r"'\x41'", Token::String),
+        ("'\\u00e9'", Token::String),
+        ("let", Token::Keyword)
       ]
     );
   }
