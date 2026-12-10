@@ -6,6 +6,7 @@ pub mod audio_sub;
 pub mod backend;
 pub mod bench;
 pub mod code_editor;
+pub mod code_highlight;
 pub mod core_sub;
 pub mod download_ui;
 pub mod hls;

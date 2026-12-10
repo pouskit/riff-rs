@@ -8,7 +8,6 @@ use crate::code_editor::{CodeEditor, EditorMessage};
 use crate::widgets::button::{filled, text_button, tonal};
 use crate::widgets::text_field::text_field;
 use iced::alignment::Vertical;
-use iced::highlighter;
 use iced::keyboard::{self, key};
 use iced::widget::text_editor::{Binding, KeyPress, Status};
 use iced::widget::{column, container, opaque, row, space, text, text_editor, toggler};
@@ -80,15 +79,13 @@ fn find_bar<'a>(app: &'a App, editor: &'a CodeEditor) -> Element<'a, Message> {
 #[must_use]
 pub fn view(app: &App) -> Option<Element<'_, Message>> {
   let editor = app.ui.editor.as_ref()?;
-  let theme = if app.theme.dark {
-    highlighter::Theme::Base16Ocean
-  } else {
-    highlighter::Theme::InspiredGitHub
-  };
   let field = text_editor(&editor.content.0)
     .on_action(|action| send(EditorMessage::Action(action)))
     .key_binding(binding)
-    .highlight(editor.target.syntax(), theme)
+    .highlight_with::<crate::code_highlight::Highlighter>(
+      editor.target.syntax(),
+      crate::code_highlight::to_format,
+    )
     .font(Font::MONOSPACE)
     .size(13)
     .height(Fill)
