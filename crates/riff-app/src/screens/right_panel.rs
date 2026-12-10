@@ -31,6 +31,7 @@ use iced::{
 use material_colors::color::Rgb;
 use std::cell::RefCell;
 use std::collections::HashMap;
+use std::hash::Hash;
 
 /// Riff color roles used by the panel (`--md-sys-color-*`).
 #[derive(Clone, Copy)]
@@ -94,24 +95,58 @@ fn lyrics_empty(app: &App) -> bool {
     .is_none_or(|lyrics| lyrics.lines.is_empty())
 }
 
+/// Two-generation memo: `current` fills up to `capacity`, then becomes `previous` and a fresh `current` starts.
+/// A hit in `previous` is promoted, so entries in use survive rotations and the whole stays under `2 * capacity`.
+struct Generations<K, V> {
+  current: HashMap<K, V>,
+  previous: HashMap<K, V>,
+  capacity: usize,
+}
+
+impl<K: Eq + Hash, V: Clone> Generations<K, V> {
+  fn new(capacity: usize) -> Self {
+    Self {
+      current: HashMap::new(),
+      previous: HashMap::new(),
+      capacity,
+    }
+  }
+
+  fn get(&mut self, key: &K) -> Option<V> {
+    if let Some(hit) = self.current.get(key) {
+      return Some(hit.clone());
+    }
+    let (key, value) = self.previous.remove_entry(key)?;
+    self.insert(key, value.clone());
+    Some(value)
+  }
+
+  fn insert(&mut self, key: K, value: V) {
+    if self.current.len() >= self.capacity && !self.current.contains_key(&key) {
+      self.previous = std::mem::take(&mut self.current);
+    }
+    self.current.insert(key, value);
+  }
+
+  #[cfg(test)]
+  fn len(&self) -> usize {
+    self.current.len() + self.previous.len()
+  }
+}
+
 /// Width of a text on one line, memoized like `ellipsize` (`menu::text_width` goes through it too).
 pub(crate) fn text_width(content: &str, size: f32, font: Font) -> f32 {
   const CAPACITY: usize = 512;
   type Key = (String, u32, Font);
   thread_local! {
-    static CACHE: RefCell<HashMap<Key, f32>> = RefCell::new(HashMap::new());
+    static CACHE: RefCell<Generations<Key, f32>> = RefCell::new(Generations::new(CAPACITY));
   }
   let key = (content.to_string(), size.to_bits(), font);
-  if let Some(hit) = CACHE.with_borrow(|cache| cache.get(&key).copied()) {
+  if let Some(hit) = CACHE.with_borrow_mut(|cache| cache.get(&key)) {
     return hit;
   }
   let width = text_width_uncached(content, size, font);
-  CACHE.with_borrow_mut(|cache| {
-    if cache.len() >= CAPACITY {
-      cache.clear();
-    }
-    cache.insert(key, width);
-  });
+  CACHE.with_borrow_mut(|cache| cache.insert(key, width));
   width
 }
 
@@ -135,29 +170,26 @@ fn text_width_uncached(content: &str, size: f32, font: Font) -> f32 {
   .width
 }
 
-/// `text-overflow: ellipsis`: the longest prefix that fits with "…" in `max`.
+/// `text-overflow: ellipsis`: the longest prefix that fits with "…" in `max` (rounded down to the pixel, so the
+/// result is at most `max` and the cache key does not vary with sub-pixel layout noise).
 pub(crate) fn ellipsize(content: &str, size: f32, font: Font, max: f32) -> String {
   const CAPACITY: usize = 512;
   type Key = (String, u32, Font, u32);
   thread_local! {
-    static CACHE: RefCell<HashMap<Key, String>> = RefCell::new(HashMap::new());
+    static CACHE: RefCell<Generations<Key, String>> = RefCell::new(Generations::new(CAPACITY));
   }
+  let max = max.floor();
   let key = (content.to_string(), size.to_bits(), font, max.to_bits());
-  if let Some(hit) = CACHE.with_borrow(|cache| cache.get(&key).cloned()) {
+  if let Some(hit) = CACHE.with_borrow_mut(|cache| cache.get(&key)) {
     return hit;
   }
   let shortened = ellipsize_uncached(content, size, font, max);
-  CACHE.with_borrow_mut(|cache| {
-    if cache.len() >= CAPACITY {
-      cache.clear();
-    }
-    cache.insert(key, shortened.clone());
-  });
+  CACHE.with_borrow_mut(|cache| cache.insert(key, shortened.clone()));
   shortened
 }
 
 fn ellipsize_uncached(content: &str, size: f32, font: Font, max: f32) -> String {
-  if text_width_uncached(content, size, font) <= max {
+  if text_width(content, size, font) <= max {
     return content.to_string();
   }
   let chars: Vec<char> = content.chars().collect();
@@ -691,5 +723,47 @@ mod tests {
     assert!(cut.ends_with('\u{2026}') && cut.len() < long.len());
     assert!(text_width(&cut, 19.0, font) <= max);
     assert_eq!(ellipsize("Court", 19.0, font, max), "Court");
+  }
+
+  #[test]
+  fn ellipsize_ignores_the_fraction_of_the_limit_and_fits_it() {
+    let font = fonts::MEDIUM;
+    let long = "Instant Crush (feat. Julian Casablancas) et encore beaucoup plus de texte";
+    let base = ellipsize(long, 19.0, font, 100.0);
+    assert_eq!(ellipsize(long, 19.0, font, 100.4), base);
+    assert_eq!(ellipsize(long, 19.0, font, 100.9), base);
+    for max in [100.0, 100.4, 100.9] {
+      assert!(text_width(&ellipsize(long, 19.0, font, max), 19.0, font) <= max);
+    }
+  }
+
+  #[test]
+  fn two_generations_keep_the_previous_one_readable_and_stay_bounded() {
+    let mut cache = Generations::<u32, u32>::new(512);
+    for key in 1..=513 {
+      cache.insert(key, key);
+    }
+    assert_eq!(cache.get(&1), Some(1));
+    let mut cache = Generations::<u32, u32>::new(512);
+    for key in 1..=1025 {
+      cache.insert(key, key);
+    }
+    assert_eq!(cache.get(&1), None);
+    assert_eq!(cache.get(&1025), Some(1025));
+    assert!(cache.len() <= 1024);
+  }
+
+  #[test]
+  fn a_promoted_entry_survives_the_next_rotation() {
+    let mut cache = Generations::<u32, u32>::new(2);
+    cache.insert(1, 1);
+    cache.insert(2, 2);
+    cache.insert(3, 3);
+    assert_eq!(cache.get(&1), Some(1));
+    cache.insert(4, 4);
+    cache.insert(5, 5);
+    assert_eq!(cache.get(&1), Some(1));
+    assert_eq!(cache.get(&2), None);
+    assert!(cache.len() <= 4);
   }
 }
