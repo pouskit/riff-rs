@@ -331,6 +331,12 @@ pub struct LyricsState {
   pub tvk_open: bool,
   /// Customization panel of the full-screen view (`#tvk-panel`).
   pub tvk_panel: bool,
+  /// Pointer on the top hover zone / on the panel / dropdown menu of the panel open.
+  pub tvk_zone_hover: bool,
+  pub tvk_panel_hover: bool,
+  pub tvk_dropdown: bool,
+  /// Generation of the pending close delay: an older delayed message is stale.
+  pub tvk_panel_generation: u64,
   /// `.tv-karaoke.tv-idle`: 3 s without mouse movement, view buttons hidden (`app.js:6540-6552`).
   pub tvk_idle: bool,
   /// Last mouse movement in the full-screen view.
@@ -371,6 +377,10 @@ impl Default for LyricsState {
       word_mode: true,
       tvk_open: false,
       tvk_panel: false,
+      tvk_zone_hover: false,
+      tvk_panel_hover: false,
+      tvk_dropdown: false,
+      tvk_panel_generation: 0,
       tvk_idle: false,
       tvk_active: None,
       tvk_motion: crate::motion::TvkMotion::default(),

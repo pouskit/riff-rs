@@ -298,6 +298,8 @@ pub enum Effect {
   SaveResumePosition(crate::resume::ResumePosition),
   /// `ResumeRetry` message of this token after the duration.
   ResumeRetry(u64, Duration),
+  /// `PanelGrace` message of this generation after the duration: closes the karaoke panel the pointer left.
+  TvkPanelGrace(u64, Duration),
   /// `ResolveRetry` message after the duration: new resolution of a track whose resolution failed.
   ResolveRetry {
     token: u64,
@@ -4255,6 +4257,12 @@ fn run(effect: Effect, backend: &Arc<Backend>) -> Task<Message> {
       crate::resume::set_position(position);
       Task::future(tokio::task::spawn_blocking(crate::resume::flush)).discard()
     }
+    Effect::TvkPanelGrace(generation, delay) => Task::future(async move {
+      tokio::time::sleep(delay).await;
+      Message::Lyrics(LyricsMessage::Tvk(
+        crate::lyrics::tvk::TvkMessage::PanelGrace(generation),
+      ))
+    }),
     Effect::ResumeRetry(token, delay) => Task::future(async move {
       tokio::time::sleep(delay).await;
       Message::Player(PlayerMessage::ResumeRetry(token))
