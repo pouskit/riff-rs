@@ -5,6 +5,7 @@
 //! displays (`theme::icons`); the other icons are SVGs.
 
 use iced::Font;
+use iced::advanced::graphics::text::cosmic_text::fontdb::Database;
 use iced::font::{Family, Weight};
 use std::borrow::Cow;
 use std::sync::OnceLock;
@@ -142,11 +143,63 @@ pub fn installed(name: &str) -> bool {
     })
 }
 
-/// Points the generic sans-serif family, used by [`UI`] and its weights, at the chosen font.
+/// Points the generic sans-serif family, used by [`UI`] and its weights, at the chosen font, and gives it the UI
+/// weights it lacks.
 fn apply(choice: UiFont) {
   let family = resolve(choice, installed);
   if let Ok(mut system) = iced::advanced::graphics::text::font_system().write() {
-    system.raw().db_mut().set_sans_serif_family(family);
+    let db = system.raw().db_mut();
+    db.set_sans_serif_family(family);
+    alias_missing_weights(db, family);
+  }
+}
+
+/// Weights the UI asks for: [`UI`], [`MEDIUM`], [`SEMIBOLD`], [`BOLD`].
+const UI_WEIGHTS: [u16; 4] = [400, 500, 600, 700];
+
+/// For each UI weight that `have` lacks, the weight of `have` that stands in for it, CSS style: a weight up to 500
+/// looks below first, a heavier one looks above first. Nothing when `have` is empty.
+fn stand_ins(have: &[u16]) -> Vec<(u16, u16)> {
+  let nearest = |want: u16, lighter_first: bool| {
+    let below = have.iter().copied().filter(|w| *w < want).max();
+    let above = have.iter().copied().filter(|w| *w > want).min();
+    if lighter_first {
+      below.or(above)
+    } else {
+      above.or(below)
+    }
+  };
+  UI_WEIGHTS
+    .into_iter()
+    .filter(|want| !have.contains(want))
+    .filter_map(|want| nearest(want, want <= 500).map(|from| (want, from)))
+    .collect()
+}
+
+/// A family without every UI weight (Arial has no 500 nor 600) must not let the text engine pick another family that
+/// does have it: the missing weights get a copy of the nearest face of the same family, registered under that weight.
+fn alias_missing_weights(db: &mut Database, family: &str) {
+  let faces: Vec<_> = db
+    .faces()
+    .filter(|face| {
+      face.style == Default::default() && face.families.iter().any(|(name, _)| name == family)
+    })
+    .cloned()
+    .collect();
+  let Some(regular) = faces.iter().find(|face| face.weight.0 == 400) else {
+    return;
+  };
+  let same_width: Vec<_> = faces
+    .iter()
+    .filter(|face| face.stretch == regular.stretch)
+    .collect();
+  let have: Vec<u16> = same_width.iter().map(|face| face.weight.0).collect();
+  for (want, from) in stand_ins(&have) {
+    if let Some(face) = same_width.iter().find(|face| face.weight.0 == from) {
+      let mut copy = (*face).clone();
+      copy.weight.0 = want;
+      db.push_face_info(copy);
+    }
   }
 }
 
@@ -194,6 +247,19 @@ mod tests {
     }
     assert_eq!(UiFont::parse("comic-sans"), None);
     assert_eq!(UiFont::default(), UiFont::GoogleSans);
+  }
+
+  #[test]
+  fn a_missing_weight_is_stood_in_by_the_nearest_one_css_style() {
+    // Arial, Verdana: regular and bold only.
+    assert_eq!(stand_ins(&[400, 700]), [(500, 400), (600, 700)]);
+    // Segoe UI: no 500.
+    assert_eq!(stand_ins(&[300, 400, 600, 700]), [(500, 400)]);
+    // A single face: everything falls on it.
+    assert_eq!(stand_ins(&[400]), [(500, 400), (600, 400), (700, 400)]);
+    // Complete family (Google Sans): nothing to add.
+    assert!(stand_ins(&[400, 500, 600, 700]).is_empty());
+    assert!(stand_ins(&[]).is_empty());
   }
 
   /// The UI fonts go through the generic family that `apply` repoints: they must not name a family.
