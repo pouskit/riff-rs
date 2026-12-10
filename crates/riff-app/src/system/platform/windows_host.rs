@@ -7,6 +7,7 @@ use std::io;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver};
+use std::time::{Duration, Instant};
 use tokio::sync::mpsc::UnboundedSender;
 use windows::Win32::Foundation::{HINSTANCE, HWND, LPARAM, LRESULT, WPARAM};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
@@ -24,6 +25,10 @@ use windows::core::w;
 
 /// Set by the sleep window, read by the loop after each message.
 static RESUMED: AtomicBool = AtomicBool::new(false);
+/// Set on wake from sleep only (not on unlock: the network does not change).
+static WOKE: AtomicBool = AtomicBool::new(false);
+/// The two wake notifications often arrive together: a second one within this delay is ignored.
+const WAKE_COALESCE: Duration = Duration::from_secs(5);
 
 unsafe extern "system" fn power_proc(
   window: HWND,
@@ -31,14 +36,15 @@ unsafe extern "system" fn power_proc(
   wparam: WPARAM,
   lparam: LPARAM,
 ) -> LRESULT {
-  let resumed = match message {
-    WM_POWERBROADCAST => matches!(
+  let woke = message == WM_POWERBROADCAST
+    && matches!(
       wparam.0 as u32,
       PBT_APMRESUMEAUTOMATIC | PBT_APMRESUMESUSPEND
-    ),
-    WM_WTSSESSION_CHANGE => wparam.0 as u32 == WTS_SESSION_UNLOCK,
-    _ => false,
-  };
+    );
+  let resumed = woke || (message == WM_WTSSESSION_CHANGE && wparam.0 as u32 == WTS_SESSION_UNLOCK);
+  if woke {
+    WOKE.store(true, Ordering::SeqCst);
+  }
   if resumed {
     RESUMED.store(true, Ordering::SeqCst);
   }
@@ -258,6 +264,7 @@ fn run(
     .inspect_err(|error| tracing::warn!(%error, "session end not monitored"))
     .ok();
   let mut core = Core::new(events.clone(), Arc::clone(report), init.media_session);
+  let mut last_wake: Option<Instant> = None;
 
   'messages: loop {
     // SAFETY: `message` is a valid output; the loop stops on `WM_QUIT` or an error.
@@ -297,6 +304,11 @@ fn run(
         let _ = TranslateMessage(&message);
         DispatchMessageW(&message);
       }
+    }
+    if WOKE.swap(false, Ordering::SeqCst) && last_wake.is_none_or(|at| at.elapsed() > WAKE_COALESCE)
+    {
+      last_wake = Some(Instant::now());
+      let _ = events.send(SystemEvent::Woke);
     }
     if RESUMED.swap(false, Ordering::SeqCst) {
       resume(manager.as_ref(), &mut core, report);

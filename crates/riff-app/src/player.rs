@@ -82,6 +82,10 @@ pub struct PlayerState {
   /// Token of the last requested track: an older response is ignored.
   pub token: u64,
   pub stream_retries: u32,
+  /// Failed resolutions of the current track since the last success.
+  pub resolve_failures: u32,
+  /// Woke from sleep while paused: the loaded source is dead, the next play resolves again.
+  pub stale_source: bool,
   crossfade_triggered: bool,
   prepared: bool,
   rng: u64,
@@ -106,6 +110,8 @@ impl PlayerState {
       crossfade_pending: false,
       token: 0,
       stream_retries: 0,
+      resolve_failures: 0,
+      stale_source: false,
       crossfade_triggered: false,
       prepared: false,
       rng: seed | 1,
@@ -162,6 +168,8 @@ impl PlayerState {
     self.loading = true;
     self.token += 1;
     self.stream_retries = 0;
+    self.resolve_failures = 0;
+    self.stale_source = false;
     self.crossfade_triggered = false;
     self.crossfade_pending = false;
     self.prepared = false;

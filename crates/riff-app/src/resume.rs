@@ -967,6 +967,31 @@ mod tests {
       assert_eq!(start, Duration::from_secs(20));
       token = next;
     }
+    // The resume gave up: the ordinary retries of a failed resolution take over, then the toast.
+    for _ in 0..2 {
+      let effects = app.update(Message::Player(PlayerMessage::Resolved {
+        token,
+        start: Duration::from_secs(20),
+        crossfade: None,
+        result: Err("offline".into()),
+      }));
+      assert!(
+        matches!(effects.as_slice(), [Effect::ResolveRetry { .. }]),
+        "{effects:?}"
+      );
+      let effects = app.update(Message::Player(PlayerMessage::ResolveRetry {
+        token,
+        start: Duration::from_secs(20),
+        crossfade: None,
+      }));
+      token = effects
+        .iter()
+        .find_map(|effect| match effect {
+          Effect::ResolveTrack { token, .. } => Some(*token),
+          _ => None,
+        })
+        .unwrap();
+    }
     let effects = app.update(Message::Player(PlayerMessage::Resolved {
       token,
       start: Duration::from_secs(20),

@@ -4,6 +4,7 @@ use crate::app::{App, Effect, Message, MixJob, SourceEffect, playback_reset};
 use crate::jam::protocol::Op;
 use crate::library::{self, FAVORITES_SCOPE};
 use crate::player::{EndStep, MAX_STREAM_RETRIES, NextStep, PrevStep};
+
 use crate::prefs::Category;
 use crate::screens::Screen;
 use crate::stream::ResolveOptions;
@@ -24,6 +25,11 @@ use std::collections::HashSet;
 use std::time::{Duration, Instant};
 
 /// `initQueuePanel`: displayed upcoming and recent tracks.
+/// Waits before the new resolutions of a failed track: 2 s, then 6 s (last attempt with `yt-dlp`).
+const RESOLVE_RETRY_DELAYS: [Duration; 2] = [Duration::from_secs(2), Duration::from_secs(6)];
+/// Wait after a wake for the network to come back before replacing the stream.
+const WAKE_REFRESH_DELAY: Duration = Duration::from_secs(3);
+
 const QUEUE_PANEL_UPCOMING: usize = 50;
 const QUEUE_PANEL_RECENT: usize = 40;
 const SEARCH_PAGE: usize = 12;
@@ -500,11 +506,99 @@ impl App {
   /// the first retry starts again from a fresh direct resolution; `yt-dlp` remains the last resort.
   fn retry_effect(&self, track: &Track, position: Duration) -> Effect {
     let force_yt_dlp = self.player.stream_retries >= MAX_STREAM_RETRIES;
-    let mut effect = self.resolve_effect(track, position, None, force_yt_dlp);
+    self.fresh_effect(track, position, None, force_yt_dlp)
+  }
+
+  /// Resolution that ignores the caches, unless `yt-dlp` is forced.
+  fn fresh_effect(
+    &self,
+    track: &Track,
+    start: Duration,
+    crossfade: Option<u32>,
+    force_yt_dlp: bool,
+  ) -> Effect {
+    let mut effect = self.resolve_effect(track, start, crossfade, force_yt_dlp);
     if let Effect::ResolveTrack { options, .. } = &mut effect {
       options.fresh = !force_yt_dlp;
     }
     effect
+  }
+
+  /// The computer woke from sleep: covers are asked again, the online stream of the current track is replaced.
+  fn woke(&mut self) -> Vec<Effect> {
+    self.images.clear_failures();
+    let online = self
+      .player
+      .current
+      .as_ref()
+      .is_some_and(|track| !track.is_local());
+    if !online || self.jam_is_guest() || self.player.loading {
+      return Vec::new();
+    }
+    if self.playback.is_playing {
+      // New token at each wake: a second wake makes the first delayed refresh stale.
+      self.player.token += 1;
+      return vec![Effect::WakeRefresh(self.player.token, WAKE_REFRESH_DELAY)];
+    }
+    if self.playback.duration.is_some() {
+      self.player.stale_source = true;
+    }
+    Vec::new()
+  }
+
+  /// Delayed refresh after a wake: still playing, same track, the network had time to come back.
+  fn wake_refresh(&mut self, token: u64) -> Vec<Effect> {
+    if token != self.player.token {
+      return Vec::new();
+    }
+    let Some(track) = self.player.current.clone() else {
+      return Vec::new();
+    };
+    if !self.playback.is_playing {
+      self.player.stale_source = true;
+      return Vec::new();
+    }
+    self.player.token += 1;
+    self.player.loading = true;
+    vec![self.fresh_effect(&track, self.playback.position, None, false)]
+  }
+
+  /// Resolution of an online track failed: retries after a delay, as long as attempts remain.
+  fn resolve_failed_retry(
+    &mut self,
+    start: Duration,
+    crossfade: Option<u32>,
+  ) -> Option<Vec<Effect>> {
+    if self.player.current.as_ref().is_none_or(Track::is_local) {
+      return None;
+    }
+    self.player.resolve_failures += 1;
+    let delay = *RESOLVE_RETRY_DELAYS.get(self.player.resolve_failures as usize - 1)?;
+    tracing::warn!(
+      attempt = self.player.resolve_failures,
+      delay_s = delay.as_secs(),
+      "stream resolution: new attempt later"
+    );
+    self.player.loading = true;
+    self.player.crossfade_pending = crossfade.is_some();
+    Some(vec![Effect::ResolveRetry {
+      token: self.player.token,
+      delay,
+      start,
+      crossfade,
+    }])
+  }
+
+  fn resolve_retry(&mut self, token: u64, start: Duration, crossfade: Option<u32>) -> Vec<Effect> {
+    if token != self.player.token {
+      return Vec::new();
+    }
+    let Some(track) = self.player.current.clone() else {
+      return Vec::new();
+    };
+    self.player.token += 1;
+    let last = self.player.resolve_failures as usize >= RESOLVE_RETRY_DELAYS.len();
+    vec![self.fresh_effect(&track, start, crossfade, last)]
   }
 
   pub(crate) fn state_effect(&self, playing: bool) -> Effect {
@@ -1187,10 +1281,13 @@ impl App {
           return Vec::new();
         }
         match result {
-          Ok(source) => match crossfade {
-            Some(seconds) => vec![Effect::AudioCrossfade(SourceEffect(source), seconds)],
-            None => vec![Effect::AudioLoadSource(SourceEffect(source), start)],
-          },
+          Ok(source) => {
+            self.player.resolve_failures = 0;
+            match crossfade {
+              Some(seconds) => vec![Effect::AudioCrossfade(SourceEffect(source), seconds)],
+              None => vec![Effect::AudioLoadSource(SourceEffect(source), start)],
+            }
+          }
           Err(reason) => {
             let (origin, platform) = self.track_origin();
             tracing::warn!(
@@ -1206,6 +1303,9 @@ impl App {
               return self.jam_resolve_failed();
             }
             if let Some(effects) = self.resume_failed() {
+              return effects;
+            }
+            if let Some(effects) = self.resolve_failed_retry(start, crossfade) {
               return effects;
             }
             let mut effects = vec![toast_effect_kind(&reason, ToastKind::Error)];
@@ -1227,6 +1327,13 @@ impl App {
       // Fallback: same startup as opening the window (proxy and device before any stream).
       PlayerMessage::Resume => self.start_or_hold(),
       PlayerMessage::ResumeRetry(token) => self.resume_retry(token),
+      PlayerMessage::Woke => self.woke(),
+      PlayerMessage::WakeRefresh(token) => self.wake_refresh(token),
+      PlayerMessage::ResolveRetry {
+        token,
+        start,
+        crossfade,
+      } => self.resolve_retry(token, start, crossfade),
     }
   }
 
@@ -1264,6 +1371,14 @@ impl App {
     if self.playback.is_playing {
       self.playback.is_playing = false;
       return vec![Effect::AudioPause, self.state_effect(false)];
+    }
+    // Woke from sleep while paused: the loaded source is dead, resolve again at the same position.
+    if std::mem::take(&mut self.player.stale_source)
+      && let Some(track) = self.player.current.clone()
+    {
+      self.player.token += 1;
+      self.player.loading = true;
+      return vec![self.fresh_effect(&track, self.playback.position, None, false)];
     }
     // After a track ends, no voice is left: reload.
     if self.playback.duration.is_none()

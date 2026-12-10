@@ -298,6 +298,15 @@ pub enum Effect {
   SaveResumePosition(crate::resume::ResumePosition),
   /// `ResumeRetry` message of this token after the duration.
   ResumeRetry(u64, Duration),
+  /// `ResolveRetry` message after the duration: new resolution of a track whose resolution failed.
+  ResolveRetry {
+    token: u64,
+    delay: Duration,
+    start: Duration,
+    crossfade: Option<u32>,
+  },
+  /// `WakeRefresh` message of this token after the duration.
+  WakeRefresh(u64, Duration),
   Toast(String, ToastKind),
   PrepareAutoplay {
     artists: Vec<String>,
@@ -2624,6 +2633,7 @@ impl Program {
       }
       SystemEvent::TrayUnavailable if self.system.main_hidden => self.show_main(),
       SystemEvent::TrayUnavailable => Task::none(),
+      SystemEvent::Woke => self.update(Message::Player(PlayerMessage::Woke)),
       SystemEvent::Quit => {
         self.system.quitting = true;
         self.update(Message::CloseRequested)
@@ -4248,6 +4258,23 @@ fn run(effect: Effect, backend: &Arc<Backend>) -> Task<Message> {
     Effect::ResumeRetry(token, delay) => Task::future(async move {
       tokio::time::sleep(delay).await;
       Message::Player(PlayerMessage::ResumeRetry(token))
+    }),
+    Effect::ResolveRetry {
+      token,
+      delay,
+      start,
+      crossfade,
+    } => Task::future(async move {
+      tokio::time::sleep(delay).await;
+      Message::Player(PlayerMessage::ResolveRetry {
+        token,
+        start,
+        crossfade,
+      })
+    }),
+    Effect::WakeRefresh(token, delay) => Task::future(async move {
+      tokio::time::sleep(delay).await;
+      Message::Player(PlayerMessage::WakeRefresh(token))
     }),
     Effect::Toast(text, kind) => Task::done(Message::ShowToast(text, kind, None)),
     Effect::PrepareAutoplay { artists, payload } => {

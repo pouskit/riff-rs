@@ -169,6 +169,8 @@ fn a_failed_resolution_stops_and_says_why() {
     crossfade: None,
     result: Err("raison".to_string()),
   };
+  // Retries already used up: this failure is the last one.
+  app.player.resolve_failures = 2;
   let effects = player(&mut app, message);
   assert!(!app.player.loading);
   assert!(!app.playback.is_playing);
@@ -5404,4 +5406,177 @@ fn dismissing_all_releases_empties_the_list() {
   app.data.new_releases = vec![NewRelease::default(), NewRelease::default()];
   ui(&mut app, UiMessage::DismissReleases);
   assert!(app.data.new_releases.is_empty());
+}
+
+fn resolve_failed(app: &mut App, token: u64) -> Vec<Effect> {
+  player(
+    app,
+    PlayerMessage::Resolved {
+      token,
+      start: Duration::from_secs(30),
+      crossfade: None,
+      result: Err("offline".into()),
+    },
+  )
+}
+
+fn resolve_retry_of(effects: &[Effect]) -> Option<(u64, Duration)> {
+  effects.iter().find_map(|effect| match effect {
+    Effect::ResolveRetry { token, delay, .. } => Some((*token, *delay)),
+    _ => None,
+  })
+}
+
+fn retry_message(token: u64) -> PlayerMessage {
+  PlayerMessage::ResolveRetry {
+    token,
+    start: Duration::from_secs(30),
+    crossfade: None,
+  }
+}
+
+fn is_toast(effects: &[Effect]) -> bool {
+  matches!(effects, [Effect::Toast(..)])
+}
+
+#[test]
+fn a_failed_resolution_is_retried_twice_then_shown_without_looping() {
+  let mut app = playing_app();
+  let mut token = app.player.token;
+  let mut seen = Vec::new();
+  for (attempt, expected) in [(0, Duration::from_secs(2)), (1, Duration::from_secs(6))] {
+    let effects = resolve_failed(&mut app, token);
+    assert_eq!(
+      resolve_retry_of(&effects),
+      Some((token, expected)),
+      "{effects:?}"
+    );
+    assert!(app.player.loading, "attempt {attempt}");
+    let effects = player(&mut app, retry_message(token));
+    let (next, _, start, force) = resolved(&effects).expect("new resolution");
+    assert!(next > token);
+    assert_eq!(start, Duration::from_secs(30));
+    seen.push((force, modes(&effects).map(|modes| modes.1)));
+    token = next;
+  }
+  // Fresh direct resolution first, `yt-dlp` forced on the last attempt.
+  assert_eq!(seen, vec![(false, Some(true)), (true, Some(false))]);
+  let effects = resolve_failed(&mut app, token);
+  assert!(is_toast(&effects), "{effects:?}");
+  assert!(!app.player.loading);
+  // No loop: a retry message of the final token starts nothing more.
+  assert!(resolved(&player(&mut app, retry_message(token + 1))).is_none());
+}
+
+#[test]
+fn a_track_change_during_the_wait_makes_the_retry_stale() {
+  let mut app = playing_app();
+  let token = app.player.token;
+  let effects = resolve_failed(&mut app, token);
+  assert!(resolve_retry_of(&effects).is_some());
+  ui(&mut app, UiMessage::RowActivated(ListId::Favorites, 1));
+  assert_eq!(current_id(&app), "b");
+  assert_eq!(player(&mut app, retry_message(token)), Vec::new());
+}
+
+#[test]
+fn the_retry_counter_restarts_on_each_new_track() {
+  let mut app = playing_app();
+  let token = app.player.token;
+  resolve_failed(&mut app, token);
+  assert_eq!(app.player.resolve_failures, 1);
+  ui(&mut app, UiMessage::RowActivated(ListId::Favorites, 1));
+  assert_eq!(app.player.resolve_failures, 0);
+  let token = app.player.token;
+  let effects = resolve_failed(&mut app, token);
+  assert_eq!(
+    resolve_retry_of(&effects).map(|retry| retry.1),
+    Some(Duration::from_secs(2))
+  );
+}
+
+#[test]
+fn a_local_track_shows_its_resolution_error_at_once() {
+  let mut app = playing_app();
+  if let Some(track) = app.player.current.as_mut() {
+    track.platform = Some("local".to_string());
+  }
+  let token = app.player.token;
+  let effects = resolve_failed(&mut app, token);
+  assert!(resolve_retry_of(&effects).is_none());
+  assert!(
+    effects
+      .iter()
+      .any(|effect| matches!(effect, Effect::Toast(..)))
+  );
+}
+
+fn wake_refresh_of(effects: &[Effect]) -> Option<u64> {
+  effects.iter().find_map(|effect| match effect {
+    Effect::WakeRefresh(token, _) => Some(*token),
+    _ => None,
+  })
+}
+
+#[test]
+fn a_wake_while_playing_resolves_again_once_at_the_position() {
+  let mut app = playing_app();
+  loaded(&mut app);
+  audio(&mut app, AudioEvent::Position(Duration::from_secs(42)));
+  assert!(app.playback.is_playing);
+  let retries = app.player.stream_retries;
+  let first = player(&mut app, PlayerMessage::Woke);
+  let second = player(&mut app, PlayerMessage::Woke);
+  let stale = wake_refresh_of(&first).expect("first refresh");
+  let current = wake_refresh_of(&second).expect("second refresh");
+  assert!(player_refresh(&mut app, stale).is_empty());
+  let effects = player_refresh(&mut app, current);
+  let (_, _, start, _) = resolved(&effects).expect("resolution");
+  assert_eq!(start, Duration::from_secs(42));
+  assert_eq!(modes(&effects), Some((false, true)));
+  assert_eq!(app.player.stream_retries, retries);
+  assert!(player_refresh(&mut app, current).is_empty());
+}
+
+fn player_refresh(app: &mut App, token: u64) -> Vec<Effect> {
+  player(app, PlayerMessage::WakeRefresh(token))
+}
+
+#[test]
+fn a_wake_while_paused_makes_the_next_play_resolve_at_the_position() {
+  let mut app = playing_app();
+  loaded(&mut app);
+  audio(&mut app, AudioEvent::Position(Duration::from_secs(42)));
+  player(&mut app, PlayerMessage::TogglePlay);
+  assert!(!app.playback.is_playing);
+  assert_eq!(player(&mut app, PlayerMessage::Woke), Vec::new());
+  let token = app.player.token;
+  let effects = player(&mut app, PlayerMessage::TogglePlay);
+  let (next, _, start, _) = resolved(&effects).expect("resolution");
+  assert!(next > token);
+  assert_eq!(start, Duration::from_secs(42));
+  assert_eq!(modes(&effects), Some((false, true)));
+  assert!(app.player.loading);
+  // Played again: the flag is consumed.
+  loaded(&mut app);
+  player(&mut app, PlayerMessage::TogglePlay);
+  let effects = player(&mut app, PlayerMessage::TogglePlay);
+  assert!(resolved(&effects).is_none(), "{effects:?}");
+}
+
+#[test]
+fn a_wake_without_a_track_or_with_a_local_track_does_nothing() {
+  let mut app = app();
+  assert_eq!(player(&mut app, PlayerMessage::Woke), Vec::new());
+  assert!(!app.player.stale_source);
+  let mut app = playing_app();
+  loaded(&mut app);
+  if let Some(track) = app.player.current.as_mut() {
+    track.platform = Some("local".to_string());
+  }
+  let token = app.player.token;
+  let effects = player(&mut app, PlayerMessage::Woke);
+  assert!(wake_refresh_of(&effects).is_none() && resolved(&effects).is_none());
+  assert_eq!(app.player.token, token);
+  assert!(!app.player.stale_source);
 }

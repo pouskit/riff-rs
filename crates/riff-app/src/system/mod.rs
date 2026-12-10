@@ -56,6 +56,8 @@ pub enum SystemEvent {
   ToggleAutostart,
   /// The notification area icon could not be created: a hidden window must reappear.
   TrayUnavailable,
+  /// The computer woke from sleep: the network may have changed, streams and failed covers are stale.
+  Woke,
   /// Notification area menu: quit.
   Quit,
 }
