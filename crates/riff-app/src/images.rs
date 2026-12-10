@@ -7,11 +7,19 @@ use riff_core::net::allowlist::is_cover_host;
 use serde_json::Value;
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 use url::{Url, form_urlencoded};
 
 /// Memory budget of the cache (decision 5).
 pub const BUDGET_BYTES: usize = 64 * 1024 * 1024;
 const MAX_IN_FLIGHT: usize = 6;
+/// Waits before a failed image is asked again: first, second, then every following failure.
+/// The last one matches the core, which keeps a cover host dead for 10 minutes.
+const RETRY_DELAYS: [Duration; 3] = [
+  Duration::from_secs(30),
+  Duration::from_secs(120),
+  Duration::from_secs(600),
+];
 /// Decoding sizes, in pixels: twice the display size to stay sharp on a 200 % screen.
 pub const SIZE_ROW: u32 = 96;
 pub const SIZE_CARD: u32 = 320;
@@ -50,12 +58,25 @@ struct Entry {
   used: u64,
 }
 
+#[derive(Debug, Clone, Copy)]
+struct Failure {
+  at: Instant,
+  attempts: usize,
+}
+
+impl Failure {
+  fn retry_allowed(&self, now: Instant) -> bool {
+    let delay = RETRY_DELAYS[self.attempts.saturating_sub(1).min(RETRY_DELAYS.len() - 1)];
+    now.saturating_duration_since(self.at) >= delay
+  }
+}
+
 /// Cover cache. Eviction removes the least recently requested images.
 #[derive(Debug, Clone, Default)]
 pub struct ImageCache {
   entries: HashMap<ImageKey, Entry>,
   in_flight: HashSet<ImageKey>,
-  failed: HashSet<ImageKey>,
+  failed: HashMap<ImageKey, Failure>,
   wanted_clock: u64,
   total: usize,
   clock: u64,
@@ -91,7 +112,9 @@ impl ImageCache {
 
   /// Marks wanted images as recent and returns those to load, in the requested order.
   /// Only the longest prefix of `wanted` that fits the budget is kept and loaded.
-  pub fn request(&mut self, wanted: &[ImageKey]) -> Vec<ImageKey> {
+  /// A failed image is returned again once its delay has passed: there is no timer, only
+  /// a later request that still wants it.
+  pub fn request(&mut self, wanted: &[ImageKey], now: Instant) -> Vec<ImageKey> {
     self.clock += 1;
     self.wanted_clock = self.clock;
     let budget = self.budget.unwrap_or(BUDGET_BYTES);
@@ -116,7 +139,10 @@ impl ImageCache {
         entry.used = self.clock;
       } else if self.in_flight.len() < MAX_IN_FLIGHT
         && !self.in_flight.contains(key)
-        && !self.failed.contains(key)
+        && self
+          .failed
+          .get(key)
+          .is_none_or(|failure| failure.retry_allowed(now))
       {
         self.in_flight.insert(key.clone());
         starts.push(key.clone());
@@ -128,6 +154,7 @@ impl ImageCache {
   /// Keeps a decoded image, then evicts until the budget is met. The most recent image stays.
   pub fn insert(&mut self, key: ImageKey, decoded: Decoded) {
     self.in_flight.remove(&key);
+    self.failed.remove(&key);
     self.clock += 1;
     let bytes = decoded.rgba.len();
     let size = (decoded.width, decoded.height);
@@ -147,10 +174,22 @@ impl ImageCache {
     self.evict();
   }
 
-  /// An unreadable image is not requested again.
-  pub fn failed(&mut self, key: ImageKey) {
+  /// An unreadable image is asked again after a growing delay, see `request`.
+  pub fn failed(&mut self, key: ImageKey, now: Instant) {
     self.in_flight.remove(&key);
-    self.failed.insert(key);
+    let attempts = self.failed.get(&key).map_or(0, |failure| failure.attempts);
+    self.failed.insert(
+      key,
+      Failure {
+        at: now,
+        attempts: attempts.saturating_add(1),
+      },
+    );
+  }
+
+  /// Forgets every failure: the next request asks for those images again.
+  pub fn clear_failures(&mut self) {
+    self.failed.clear();
   }
 
   fn evict(&mut self) {
@@ -560,7 +599,7 @@ mod tests {
     let prefix = BUDGET_BYTES / estimate;
     let mut started = 0;
     for _ in 0..40 {
-      for key in cache.request(&wanted) {
+      for key in cache.request(&wanted, Instant::now()) {
         started += 1;
         cache.insert(key, decoded(SIZE_CARD, SIZE_CARD));
       }
@@ -575,7 +614,7 @@ mod tests {
   fn the_first_key_is_always_requested_even_above_the_budget() {
     let mut cache = ImageCache::with_budget(10);
     let wanted = [key("a"), key("b")];
-    assert_eq!(cache.request(&wanted), [key("a")]);
+    assert_eq!(cache.request(&wanted, Instant::now()), [key("a")]);
   }
 
   #[test]
@@ -583,7 +622,11 @@ mod tests {
     let mut cache = ImageCache::with_budget(130);
     cache.insert(key("a"), decoded(4, 4));
     cache.insert(key("b"), decoded(4, 4));
-    assert!(cache.request(&[key("a"), key("c"), key("b")]).is_empty());
+    assert!(
+      cache
+        .request(&[key("a"), key("c"), key("b")], Instant::now())
+        .is_empty()
+    );
     cache.insert(key("d"), decoded(4, 4));
     assert!(cache.get(&key("a")).is_some());
     assert!(cache.get(&key("b")).is_none());
@@ -614,7 +657,7 @@ mod tests {
     let mut cache = ImageCache::with_budget(130);
     cache.insert(key("a"), decoded(4, 4));
     cache.insert(key("b"), decoded(4, 4));
-    cache.request(&[key("a")]);
+    cache.request(&[key("a")], Instant::now());
     cache.insert(key("c"), decoded(4, 4));
     assert!(cache.get(&key("a")).is_some());
     assert!(cache.get(&key("b")).is_none());
@@ -640,21 +683,79 @@ mod tests {
   fn requests_are_limited_and_not_repeated() {
     let mut cache = ImageCache::default();
     let wanted: Vec<ImageKey> = (0..10).map(|index| key(&format!("{index}"))).collect();
-    let first = cache.request(&wanted);
+    let first = cache.request(&wanted, Instant::now());
     assert_eq!(first.len(), MAX_IN_FLIGHT);
     assert_eq!(first[0], wanted[0]);
-    assert!(cache.request(&wanted).is_empty());
+    assert!(cache.request(&wanted, Instant::now()).is_empty());
     cache.insert(first[0].clone(), decoded(1, 1));
-    assert_eq!(cache.request(&wanted), [wanted[MAX_IN_FLIGHT].clone()]);
+    assert_eq!(
+      cache.request(&wanted, Instant::now()),
+      [wanted[MAX_IN_FLIGHT].clone()]
+    );
   }
 
   #[test]
-  fn a_failed_image_is_not_asked_again() {
+  fn a_failed_image_waits_30_s_then_2_min_then_10_min() {
     let mut cache = ImageCache::default();
     let wanted = [key("a")];
-    assert_eq!(cache.request(&wanted).len(), 1);
-    cache.failed(key("a"));
-    assert!(cache.request(&wanted).is_empty());
+    let t0 = Instant::now();
+    let at = |seconds| t0 + Duration::from_secs(seconds);
+    assert_eq!(cache.request(&wanted, t0).len(), 1);
+    cache.failed(key("a"), t0);
+    assert!(cache.request(&wanted, at(29)).is_empty());
+    assert_eq!(cache.request(&wanted, at(30)).len(), 1);
+    // Second failure: 2 min.
+    cache.failed(key("a"), at(30));
+    assert!(cache.request(&wanted, at(30 + 119)).is_empty());
+    assert_eq!(cache.request(&wanted, at(30 + 120)).len(), 1);
+    // Third and later failures: 10 min cap.
+    cache.failed(key("a"), at(150));
+    assert!(cache.request(&wanted, at(150 + 599)).is_empty());
+    assert_eq!(cache.request(&wanted, at(150 + 600)).len(), 1);
+    cache.failed(key("a"), at(750));
+    assert!(cache.request(&wanted, at(750 + 599)).is_empty());
+    assert_eq!(cache.request(&wanted, at(750 + 600)).len(), 1);
+  }
+
+  #[test]
+  fn a_retry_never_starts_while_the_image_is_in_flight() {
+    let mut cache = ImageCache::default();
+    let wanted = [key("a")];
+    let t0 = Instant::now();
+    cache.request(&wanted, t0);
+    cache.failed(key("a"), t0);
+    let later = t0 + Duration::from_secs(31);
+    assert_eq!(cache.request(&wanted, later).len(), 1);
+    assert!(cache.request(&wanted, later).is_empty());
+  }
+
+  #[test]
+  fn a_loaded_image_forgets_its_failures() {
+    let mut cache = ImageCache::default();
+    let wanted = [key("a")];
+    let t0 = Instant::now();
+    cache.request(&wanted, t0);
+    cache.failed(key("a"), t0);
+    cache.insert(key("a"), decoded(1, 1));
+    assert!(cache.failed.is_empty());
+  }
+
+  #[test]
+  fn clearing_failures_allows_an_immediate_retry() {
+    let mut cache = ImageCache::default();
+    let wanted = [key("a")];
+    let t0 = Instant::now();
+    cache.request(&wanted, t0);
+    cache.failed(key("a"), t0);
+    assert!(cache.request(&wanted, t0).is_empty());
+    cache.clear_failures();
+    assert_eq!(cache.request(&wanted, t0).len(), 1);
+    // The count restarts: the next failure waits 30 s again.
+    cache.failed(key("a"), t0);
+    assert_eq!(
+      cache.request(&wanted, t0 + Duration::from_secs(30)).len(),
+      1
+    );
   }
 
   #[test]
@@ -960,7 +1061,7 @@ mod tests {
       .collect();
     let mut loads = 0;
     loop {
-      let batch = cache.request(&wanted);
+      let batch = cache.request(&wanted, Instant::now());
       if batch.is_empty() {
         break;
       }
@@ -971,6 +1072,6 @@ mod tests {
       }
     }
     assert_eq!(loads, 10);
-    assert!(cache.request(&wanted).is_empty());
+    assert!(cache.request(&wanted, Instant::now()).is_empty());
   }
 }

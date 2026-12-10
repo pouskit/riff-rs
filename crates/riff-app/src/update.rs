@@ -70,6 +70,18 @@ fn get_json(tag: ReplyTag, path: &'static str, query: Vec<(String, String)>) -> 
   }
 }
 
+/// Asks the core for the cover of an online track by artist and title.
+pub(crate) fn track_cover_request(token: u64, track: &Track) -> Effect {
+  get_json(
+    ReplyTag::TrackCover { token },
+    "/api/track-cover",
+    pairs(&[
+      ("artist", track.artist.as_deref().unwrap_or("")),
+      ("title", track.title.as_deref().unwrap_or("")),
+    ]),
+  )
+}
+
 pub(crate) fn post_json(tag: ReplyTag, path: &'static str, body: &Value) -> Effect {
   Effect::CoreJson {
     tag,
@@ -454,16 +466,7 @@ impl App {
     effects.extend(self.load_lyrics());
     match track.thumb_url() {
       Some(url) if self.follows_cover() => effects.push(Effect::FetchCover(url)),
-      None if !track.is_local() => effects.push(get_json(
-        ReplyTag::TrackCover {
-          token: self.player.token,
-        },
-        "/api/track-cover",
-        pairs(&[
-          ("artist", track.artist.as_deref().unwrap_or("")),
-          ("title", track.title.as_deref().unwrap_or("")),
-        ]),
-      )),
+      None if !track.is_local() => effects.push(track_cover_request(self.player.token, &track)),
       _ => {}
     }
     if self.player.radio_needs_refill() {
@@ -3918,6 +3921,10 @@ Platform: {}
           .map(str::to_string);
         if token == self.player.token
           && let (Some(cover), Some(current)) = (cover, &mut self.player.current)
+          && self
+            .cover_fallback
+            .as_ref()
+            .is_none_or(|(_, failed)| *failed != cover)
         {
           current.thumbnail = Some(cover.clone());
           if self.follows_cover() {

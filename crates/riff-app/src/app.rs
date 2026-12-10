@@ -464,6 +464,8 @@ pub struct App {
   pub normalize: NormalizeState,
   pub ui: Ui,
   pub images: ImageCache,
+  /// Player token and cover url of the last now-playing cover fallback: one request per token.
+  pub cover_fallback: Option<(u64, String)>,
   pub lyrics: LyricsState,
   pub visuals: VisualState,
   /// Animation clock: the views read it instead of `Instant::now()`. Updated by `Message::AnimationFrame`, settable by the render bench.
@@ -554,6 +556,7 @@ impl App {
       normalize: NormalizeState::default(),
       ui: Ui::default(),
       images: ImageCache::default(),
+      cover_fallback: None,
       lyrics: LyricsState::default(),
       visuals: VisualState::default(),
       now,
@@ -899,7 +902,9 @@ impl App {
           Ok(decoded) => self.images.insert(key, Arc::unwrap_or_clone(decoded)),
           Err(reason) => {
             tracing::debug!(%reason, "pochette");
-            self.images.failed(key);
+            let url = key.url.clone();
+            self.images.failed(key, Instant::now());
+            return self.cover_fallback_effects(&url);
           }
         }
         Vec::new()
@@ -1430,6 +1435,29 @@ impl App {
     }
     self.settings.screen = screen;
     vec![Effect::SaveSettings(Box::new(self.settings.clone()))]
+  }
+
+  /// A failed now-playing cover is looked up again by artist and title, once per player token.
+  fn cover_fallback_effects(&mut self, failed_url: &str) -> Vec<Effect> {
+    let token = self.player.token;
+    let Some(track) = self
+      .player
+      .current
+      .as_ref()
+      .filter(|track| !track.is_local() && track.thumb_url().as_deref() == Some(failed_url))
+    else {
+      return Vec::new();
+    };
+    if self
+      .cover_fallback
+      .as_ref()
+      .is_some_and(|(done, _)| *done == token)
+    {
+      return Vec::new();
+    }
+    let effect = crate::update::track_cover_request(token, track);
+    self.cover_fallback = Some((token, failed_url.to_string()));
+    vec![effect]
   }
 
   pub(crate) fn follows_cover(&self) -> bool {
@@ -2479,7 +2507,7 @@ impl Program {
       crate::resume::note_position(at);
     }
     let wanted = self.app.wanted_images();
-    for key in self.app.images.request(&wanted) {
+    for key in self.app.images.request(&wanted, Instant::now()) {
       let backend = Arc::clone(&self.backend);
       tasks.push(Task::future(async move {
         let result = images::load(backend, key.clone()).await;

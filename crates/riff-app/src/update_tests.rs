@@ -3,6 +3,7 @@
 use crate::app::{App, Effect, Message};
 use crate::audio_prefs::{AudioMessage, SleepChoice, SleepTimer};
 use crate::i18n::I18n;
+use crate::images::{self, ImageKey};
 use crate::library::FAVORITES_SCOPE;
 use crate::prefs::{BoolKey, SettingsMessage};
 use crate::resume::ResumePosition;
@@ -753,6 +754,95 @@ fn a_track_without_a_cover_asks_for_one_and_applies_it() {
   assert_eq!(
     app.player.current.as_ref().unwrap().thumbnail.as_deref(),
     Some("c.png")
+  );
+}
+
+fn track_cover_requests(effects: &[Effect]) -> usize {
+  effects
+    .iter()
+    .filter(|effect| {
+      matches!(
+        effect,
+        Effect::CoreJson {
+          path: "/api/track-cover",
+          ..
+        }
+      )
+    })
+    .count()
+}
+
+fn cover_failed(app: &mut App, url: &str) -> Vec<Effect> {
+  app.update(Message::ImageLoaded(
+    ImageKey::new(url, images::SIZE_ROW),
+    Err("boom".to_string()),
+  ))
+}
+
+#[test]
+fn a_failed_now_playing_cover_asks_for_the_fallback_once_per_token() {
+  let mut app = app();
+  app.data.favorites[0].thumbnail = Some("https://x/dead.jpg".to_string());
+  play_first(&mut app);
+  assert_eq!(
+    track_cover_requests(&cover_failed(&mut app, "https://x/other.jpg")),
+    0
+  );
+  assert_eq!(
+    track_cover_requests(&cover_failed(&mut app, "https://x/dead.jpg")),
+    1
+  );
+  assert_eq!(
+    track_cover_requests(&cover_failed(&mut app, "https://x/dead.jpg")),
+    0
+  );
+  // A new track gets its own attempt.
+  ui(&mut app, UiMessage::RowActivated(ListId::Favorites, 1));
+  app.data.favorites[1].thumbnail = None;
+  app.player.current.as_mut().unwrap().thumbnail = Some("https://x/dead2.jpg".to_string());
+  assert_eq!(
+    track_cover_requests(&cover_failed(&mut app, "https://x/dead2.jpg")),
+    1
+  );
+}
+
+#[test]
+fn a_failed_cover_of_a_local_track_has_no_fallback() {
+  let mut app = app();
+  app.data.favorites[0].thumbnail = Some("https://x/dead.jpg".to_string());
+  app.data.favorites[0].platform = Some("local".to_string());
+  play_first(&mut app);
+  assert_eq!(
+    track_cover_requests(&cover_failed(&mut app, "https://x/dead.jpg")),
+    0
+  );
+}
+
+#[test]
+fn the_fallback_reply_ignores_the_url_that_just_failed() {
+  let mut app = app();
+  app.data.favorites[0].cover = Some("https://x/dead.jpg".to_string());
+  play_first(&mut app);
+  cover_failed(&mut app, "https://x/dead.jpg");
+  let token = app.player.token;
+  ui(
+    &mut app,
+    UiMessage::Reply(
+      ReplyTag::TrackCover { token },
+      Ok(json!({ "cover": "https://x/dead.jpg" })),
+    ),
+  );
+  assert_eq!(app.player.current.as_ref().unwrap().thumbnail, None);
+  ui(
+    &mut app,
+    UiMessage::Reply(
+      ReplyTag::TrackCover { token },
+      Ok(json!({ "cover": "https://x/itunes.jpg" })),
+    ),
+  );
+  assert_eq!(
+    app.player.current.as_ref().unwrap().thumbnail.as_deref(),
+    Some("https://x/itunes.jpg")
   );
 }
 
@@ -3997,12 +4087,14 @@ fn the_playlists_page_loads_the_cards_at_the_end_once_scrolled_there() {
   // The cache starts a few images per request: settle each batch until the end of the page is reached.
   let mut reached = false;
   for _ in 0..100 {
-    let started = app.images.request(&app.wanted_images());
+    let started = app.images.request(&app.wanted_images(), Instant::now());
     reached |= started.iter().any(|key| key.url == "p299");
     if started.is_empty() {
       break;
     }
-    started.into_iter().for_each(|key| app.images.failed(key));
+    started
+      .into_iter()
+      .for_each(|key| app.images.failed(key, Instant::now()));
   }
   assert!(reached, "the cache never started the last card");
 }
