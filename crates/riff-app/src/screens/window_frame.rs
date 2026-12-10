@@ -491,16 +491,30 @@ fn top_nav(app: &App, roles: Roles) -> Element<'_, Message> {
   layers.into()
 }
 
-/// Title bar then navigation bar, to the right of the sidebar.
-fn top_bar(app: &App, roles: Roles) -> Element<'_, Message> {
-  let title: Element<'_, Message> = if titlebar_hidden(app) {
+/// The title bar, or the thin strip that reveals it when it is hidden.
+fn title_strip(app: &App, roles: Roles) -> Element<'_, Message> {
+  if titlebar_hidden(app) {
     mouse_area(container(space()).width(Fill).height(TITLEBAR_EDGE))
       .on_enter(ui(UiMessage::TitlebarHover(true)))
       .into()
   } else {
     titlebar(app, roles)
-  };
-  column![title, top_nav(app, roles)].into()
+  }
+}
+
+/// The title bar alone, without background, at its place to the right of the sidebar: what the expanded player draws
+/// over its own background, so that the window buttons stay usable while the pane covers the whole window.
+pub(super) fn title_overlay(app: &App) -> Element<'_, Message> {
+  row![
+    space().width(sidebar_width(app)),
+    title_strip(app, Roles::of(app))
+  ]
+  .into()
+}
+
+/// Title bar then navigation bar, to the right of the sidebar.
+fn top_bar(app: &App, roles: Roles) -> Element<'_, Message> {
+  column![title_strip(app, roles), top_nav(app, roles)].into()
 }
 
 /// Vertical gradient of the page toward transparency: the mask of `#main-content`. The iced angle is read

@@ -1,6 +1,6 @@
-//! Expanded player: a pane that rises from the bottom over the whole window area under the title bar when the
-//! playback bar is clicked. Cover on the left, queue on the right (the list of the floating queue panel, see
-//! [`super::queue_panel`]), and at the bottom the title and the same controls as the bar ([`super::playbar::expanded_bar`]).
+//! Expanded player: a pane that rises from the bottom over the whole window, sidebar included, when the
+//! playback bar is clicked. Only the title bar stays on top of it ([`window_frame::title_overlay`]). Cover on the left,
+//! queue on the right (the list of the floating queue panel, see [`super::queue_panel`]), and at the bottom the title and the same controls as the bar ([`super::playbar::expanded_bar`]).
 //!
 //! Motion: one [`Track`] (250 ms, ease-out) read by `App::now`, drawn by [`view_transition`] as a translation of the
 //! pane inside the window clip. No message per frame: the ticker runs only while the track runs
@@ -78,6 +78,14 @@ impl ExpandedPlayer {
       return None;
     }
     Some(1.0 - self.slide.value(now).clamp(0.0, 1.0))
+  }
+
+  /// The top edge of the pane has reached the bottom of the title bar of height `title` in a window of height
+  /// `window`: the title bar below it is hidden, the one drawn over the pane takes over.
+  fn covers_title(&self, now: Instant, window: f32, title: f32) -> bool {
+    self
+      .hidden(now)
+      .is_none_or(|hidden| hidden * window <= title)
   }
 }
 
@@ -266,38 +274,29 @@ pub fn view(app: &App) -> Option<Element<'_, Message>> {
   .height(Fill);
   let bottom =
     mouse_area(playbar::expanded_bar(app)).on_press(Message::Ui(UiMessage::CollapsePlayer));
+  // The pane starts at the top of the window: its background hides the sidebar, its content starts under the title bar.
+  let title = window_frame::titlebar_height(app);
   let pane = stack![
     background(app),
-    column![top, body, bottom].width(Fill).height(Fill)
+    column![space().height(title), top, body, bottom]
+      .width(Fill)
+      .height(Fill)
   ]
   .width(Fill)
   .height(Fill);
-  // The title bar stays: the pane covers the window below it.
-  let title = window_frame::titlebar_height(app);
   let pose = app.ui.expanded.hidden(app.now).map(|hidden| ViewPose {
     opacity: 1.0,
-    offset_y: hidden * (window.height - title),
+    offset_y: hidden * window.height,
     scale: 1.0,
   });
   let layer = view_transition(opaque(pane), pose, None).interactive(app.ui.expanded.open);
-  // The brand block of the sidebar reaches under the title bar: its corner is painted over, not cut in two.
-  let body_color = app.theme_fade.body.value(app.now);
-  let corner = container(space())
-    .width(window_frame::sidebar_width(app))
-    .height(title)
-    .style(move |_| container::Style::default().background(body_color));
-  Some(
-    stack![
-      container(layer).width(Fill).height(Fill).padding(Padding {
-        top: title,
-        ..Padding::ZERO
-      }),
-      corner
-    ]
-    .width(Fill)
-    .height(Fill)
-    .into(),
-  )
+  // Always a child of the stack (iced matches them by index): empty until the pane reaches the title bar.
+  let bar: Element<'_, Message> = if app.ui.expanded.covers_title(app.now, window.height, title) {
+    window_frame::title_overlay(app)
+  } else {
+    space().into()
+  };
+  Some(stack![layer, bar].width(Fill).height(Fill).into())
 }
 
 #[cfg(test)]
@@ -415,6 +414,33 @@ mod tests {
     assert!(app.ui.queue_panel.open);
     ui(&mut app, UiMessage::ExpandPlayer);
     assert!(app.ui.expanded.open && !app.ui.queue_panel.open);
+  }
+
+  #[test]
+  fn the_title_bar_is_redrawn_over_the_pane_once_the_pane_reaches_it() {
+    let mut app = playing();
+    app.view_motion.enabled = true;
+    let (height, title) = (1080.0, 40.0);
+    ui(&mut app, UiMessage::ExpandPlayer);
+    let t0 = app.now;
+    let covers = |app: &App, at_ms: u64| {
+      app
+        .ui
+        .expanded
+        .covers_title(t0 + Duration::from_millis(at_ms), height, title)
+    };
+    assert!(!covers(&app, 0), "pane still below the window");
+    assert!(!covers(&app, 100), "pane in the middle of the window");
+    assert!(covers(&app, 250), "pane at rest covers the title bar");
+    ui(&mut app, UiMessage::CollapsePlayer);
+    let t1 = app.now;
+    assert!(
+      !app
+        .ui
+        .expanded
+        .covers_title(t1 + Duration::from_millis(250), height, title),
+      "pane fallen out of the window"
+    );
   }
 
   #[test]

@@ -15,6 +15,8 @@
 //! - `RIFF_SNAPSHOT_QHD=1`: also produces each screen at 2560x1440 logical size (`*-2560x1440.png`).
 //! - `RIFF_SNAPSHOT_DIR=<dir>`: output directory (default: `target/ui-snapshots`).
 //! - `RIFF_SNAPSHOT_ONLY=<prefix>`: renders only the scenes whose name starts with this prefix (e.g. `04`).
+//! - `RIFF_SNAPSHOT_FONT=<key>`: renders with this `Interface font` choice (`google-sans`, `system`, `segoe-ui`,
+//!   `bahnschrift`, `arial`, `verdana`); one value per run, the selection is global. Unknown value: the run fails.
 //! - `ICED_TEST_BACKEND=<name>`: backend chosen by `iced_test` (read by the crate).
 //!
 //! Animation scenes (`motion_scenes()`, numbers 41 and up): each instant `t` (in ms after the trigger) gives a `<scene>-tNNN.png`
@@ -2566,6 +2568,9 @@ fn sizes() -> Vec<(Size, &'static str)> {
 #[test]
 #[ignore = "render bench: see the header of the file"]
 fn write_screen_snapshots() {
+  if let Ok(key) = std::env::var("RIFF_SNAPSHOT_FONT") {
+    fonts::select(fonts::UiFont::parse(&key).expect("known RIFF_SNAPSHOT_FONT value"));
+  }
   for (size, suffix) in sizes() {
     for (name, prepare) in scenes() {
       let mut app = base_app();
