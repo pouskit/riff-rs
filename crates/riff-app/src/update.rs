@@ -878,6 +878,7 @@ impl App {
     if self.player.repeat {
       return Some(vec![Effect::AudioSeek(Duration::from_secs_f64(start))]);
     }
+    tracing::info!(position_s = position.as_secs(), "trim end: next");
     Some(self.go_next(true, None))
   }
 
@@ -925,6 +926,7 @@ impl App {
             // the host decides the track change.
             self.player.cancel_crossfade_trigger();
           } else {
+            tracing::info!(position_s = position.as_secs(), "crossfade: next");
             effects.extend(self.go_next(true, Some(seconds)));
           }
         }
@@ -1059,6 +1061,11 @@ impl App {
         vec![self.retry_effect(&track, position)]
       }
       EndStep::Next => {
+        tracing::info!(
+          position_s = self.playback.position.as_secs(),
+          duration_s = duration as u64,
+          "track ended: next"
+        );
         self.playback.is_playing = false;
         self.go_next(true, None)
       }
@@ -3428,6 +3435,20 @@ Platform: {}
       UiMessage::SidebarFeedScrolled(offset) => {
         self.ui.sidebar_scroll = offset;
         Vec::new()
+      }
+      UiMessage::ExpandPlayer => {
+        self.open_expanded();
+        Vec::new()
+      }
+      UiMessage::CollapsePlayer => {
+        self.close_expanded();
+        Vec::new()
+      }
+      UiMessage::ExpandedLyrics => {
+        self.close_expanded();
+        self.update(crate::app::Message::Lyrics(
+          crate::lyrics::update::LyricsMessage::TogglePanel,
+        ))
       }
       UiMessage::QueuePanelPlay(index) => self.play_row(ListId::Queue, index),
       UiMessage::ToggleQueuePanel => {

@@ -1,25 +1,20 @@
 //! Management screen views: tools, imports, accounts, storage.
 
-use super::chrome::tip;
-use super::common::chip;
 use crate::app::{App, Message};
-use crate::manage::{FolderKind, ImportKind, ImportMode, ManageMessage, Progress, human_size};
-use crate::theme::icons;
+use crate::manage::{ImportKind, ImportMode, ManageMessage, Progress};
 use crate::ui::UiMessage;
 use crate::user_data::YtmSyncState;
-use crate::widgets::button::{filled, icon, text_button, tonal};
-use crate::widgets::dialog::Dialog;
+use crate::widgets::button::{filled, text_button, tonal};
 use crate::widgets::focus::focusable;
 use crate::widgets::text_field::{secret_field, text_field};
 use iced::alignment::Vertical;
-use iced::widget::{Column, Row, column, pick_list, progress_bar, row, space, text, toggler};
+use iced::widget::{Column, Row, column, pick_list, progress_bar, row, text, toggler};
 use iced::{Element, Fill};
 
 const IMPORT_URL_ID: &str = "import-url";
 const SPOTIFY_ID: &str = "spotify-client-id";
 const LASTFM_KEY_ID: &str = "lastfm-key";
 const LASTFM_SECRET_ID: &str = "lastfm-secret";
-const PROXY_ID: &str = "proxy-url";
 
 /// Choice of a drop-down list.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -121,29 +116,6 @@ fn switch<'a>(
   row![
     text(label).size(13).width(Fill),
     focusable(toggler(value).on_toggle(on_toggle)).on_activate(Some(activate))
-  ]
-  .align_y(Vertical::Center)
-  .into()
-}
-
-/// "Tools" block of the settings page.
-#[must_use]
-pub fn tools_panel(app: &App) -> Element<'_, Message> {
-  let status = &app.ui.manage.tools.status;
-  let line = format!(
-    "yt-dlp : {} / ffmpeg : {}",
-    app
-      .i18n
-      .t(if status.ytdlp { "Installed" } else { "Missing" }),
-    app.i18n.t(if status.ffmpeg {
-      "Installed"
-    } else {
-      "Missing"
-    })
-  );
-  row![
-    text(line).size(13).width(Fill),
-    tonal(app.i18n.t("Manage"), Some(send(ManageMessage::OpenTools)))
   ]
   .align_y(Vertical::Center)
   .into()
@@ -274,26 +246,6 @@ fn export_pane(app: &App, kind: ImportKind) -> Column<'_, Message> {
     pane = pane.push(text(summary).size(13));
   }
   pane
-}
-
-/// Boutons d'import.
-#[must_use]
-pub fn imports_panel(app: &App) -> Element<'_, Message> {
-  let button = |label: &str, kind: ImportKind| {
-    tonal(
-      app.i18n.t(label),
-      Some(send(ManageMessage::OpenImport(kind))),
-    )
-  };
-  row![
-    button("Spotify", ImportKind::Spotify),
-    button("Apple Music", ImportKind::Apple),
-    button("Deezer, SoundCloud, YouTube", ImportKind::Link),
-    button("Yandex Music", ImportKind::Yandex)
-  ]
-  .spacing(6)
-  .wrap()
-  .into()
 }
 
 /// Compte Spotify.
@@ -480,200 +432,4 @@ pub fn youtube_panel(app: &App) -> Element<'_, Message> {
     None => body,
   };
   body.into()
-}
-
-/// Data and download folders.
-#[must_use]
-pub fn folders_panel(app: &App) -> Element<'_, Message> {
-  let storage = &app.ui.manage.storage;
-  let data = |move_data: bool| send(ManageMessage::ChangeFolder(FolderKind::Data { move_data }));
-  let mut body = column![
-    text(storage.data_dir.clone()).size(13),
-    row![
-      tonal(app.i18n.t("Change and move my data"), Some(data(true))),
-      text_button(app.i18n.t("Change without moving"), Some(data(false)))
-    ]
-    .spacing(8)
-    .wrap(),
-    text(app.i18n.t("Download folder")).size(14),
-    text(storage.download_dir.clone()).size(13),
-    row![
-      tonal(
-        app.i18n.t("Change"),
-        Some(send(ManageMessage::ChangeFolder(FolderKind::Download)))
-      ),
-      text_button(
-        app.i18n.t("Reset"),
-        Some(send(ManageMessage::ResetDownloadFolder))
-      ),
-    ]
-    .spacing(8),
-  ]
-  .spacing(8);
-  if storage.restart_needed {
-    body = body.push(text(app.i18n.t("Restart Riff to use the new folder.")).size(13));
-  }
-  with_progress(app, body, &storage.progress)
-}
-
-/// Cache size and clearing.
-#[must_use]
-pub fn cache_panel(app: &App) -> Element<'_, Message> {
-  let size = app
-    .ui
-    .manage
-    .storage
-    .cache_bytes
-    .map_or_else(String::new, human_size);
-  let clear = Message::OpenDialog(
-    Dialog {
-      title: app.i18n.t("Clear cache"),
-      body: app
-        .i18n
-        .t("Cached audio and thumbnails will be downloaded again when needed."),
-      cancel: app.i18n.t("Cancel"),
-      confirm: Some(app.i18n.t("Clear")),
-    },
-    Some(Box::new(send(ManageMessage::ClearCache))),
-  );
-  row![
-    text(size).size(13).width(Fill),
-    tonal(app.i18n.t("Clear"), Some(clear)),
-  ]
-  .spacing(8)
-  .align_y(Vertical::Center)
-  .into()
-}
-
-/// Export et import de playlists.
-#[must_use]
-pub fn backups_panel(app: &App) -> Element<'_, Message> {
-  row![
-    tonal(
-      app.i18n.t("Export all playlists (JSON)"),
-      Some(send(ManageMessage::ExportPlaylists))
-    ),
-    tonal(
-      app.i18n.t("Import playlists (JSON)"),
-      Some(send(ManageMessage::ImportJsonPick))
-    ),
-  ]
-  .spacing(8)
-  .wrap()
-  .into()
-}
-
-/// Account export and import.
-#[must_use]
-pub fn account_panel(app: &App) -> Element<'_, Message> {
-  let import = Message::OpenDialog(
-    Dialog {
-      title: app.i18n.t("Import Riff account"),
-      body: app
-        .i18n
-        .t("Importing an account will replace your current data."),
-      cancel: app.i18n.t("Cancel"),
-      confirm: Some(app.i18n.t("Import")),
-    },
-    Some(Box::new(send(ManageMessage::ImportAccount))),
-  );
-  row![
-    tonal(
-      app.i18n.t("Export"),
-      Some(send(ManageMessage::ExportAccount))
-    ),
-    tonal(app.i18n.t("Import"), Some(import))
-  ]
-  .spacing(8)
-  .into()
-}
-
-/// Proxy de l'application.
-#[must_use]
-pub fn proxy_panel(app: &App) -> Element<'_, Message> {
-  let storage = &app.ui.manage.storage;
-  let settings = &app.settings;
-  let mut body = column![
-    switch(app.i18n.t("Use a proxy"), settings.proxy_enabled, |value| {
-      send(ManageMessage::ProxyToggle(value))
-    }),
-    row![
-      focusable(text_field(
-        PROXY_ID,
-        "socks5://127.0.0.1:1080",
-        &storage.proxy_input,
-        |value| send(ManageMessage::ProxyInput(value)),
-        Some(send(ManageMessage::ProxyAdd))
-      )),
-      tonal(app.i18n.t("Add"), Some(send(ManageMessage::ProxyAdd))),
-      text_button(
-        app.i18n.t("Test"),
-        settings
-          .proxy_active
-          .is_some()
-          .then_some(send(ManageMessage::ProxyTest))
-      ),
-    ]
-    .spacing(8)
-    .align_y(Vertical::Center),
-  ]
-  .spacing(8);
-  for proxy in &settings.proxy_list {
-    let selected = settings.proxy_active.as_deref() == Some(proxy.as_str());
-    body = body.push(
-      row![
-        chip(
-          proxy.clone(),
-          selected,
-          send(ManageMessage::ProxySelect(proxy.clone()))
-        ),
-        space().width(Fill),
-        tip(
-          icon(
-            icons::CLOSE,
-            Some(send(ManageMessage::ProxyRemove(proxy.clone()))),
-            28,
-            28
-          ),
-          app.i18n.t("Remove")
-        ),
-      ]
-      .align_y(Vertical::Center),
-    );
-  }
-  with_progress(app, body, &storage.proxy_test)
-}
-
-/// Automatic yt-dlp update.
-#[must_use]
-pub fn yt_dlp_panel(app: &App) -> Element<'_, Message> {
-  switch(
-    app.i18n.t("Enabled"),
-    app.ui.manage.storage.yt_dlp_auto_update,
-    |value| send(ManageMessage::YtDlpAutoUpdate(value)),
-  )
-}
-
-/// Multiple instances (`multiInstance` of `startup.json`), applied at the next startup.
-#[must_use]
-pub fn multi_instance_panel(app: &App) -> Element<'_, Message> {
-  switch(
-    app.i18n.t("Enabled"),
-    app.ui.manage.storage.multi_instance,
-    |value| send(ManageMessage::MultiInstance(value)),
-  )
-}
-
-/// Diagnostic et journaux.
-#[must_use]
-pub fn diagnostics_panel(app: &App) -> Element<'_, Message> {
-  row![
-    tonal(
-      app.i18n.t("Copy diagnostics"),
-      Some(send(ManageMessage::CopyDiagnostics))
-    ),
-    text_button(app.i18n.t("Open logs"), Some(send(ManageMessage::OpenLogs))),
-  ]
-  .spacing(8)
-  .into()
 }

@@ -11,6 +11,7 @@ pub mod common;
 pub mod compact;
 pub mod dev;
 pub mod download;
+pub mod expanded_player;
 pub mod history;
 pub mod home;
 pub mod import;
@@ -31,7 +32,6 @@ pub mod search_history;
 pub mod settings;
 pub mod settings_system;
 pub mod sidebar;
-pub mod system;
 pub mod theme_editor;
 pub mod window_frame;
 

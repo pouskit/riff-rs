@@ -19,6 +19,7 @@ use crate::theme::tokens::queue as metrics;
 use crate::theme::tokens::sidebar as tabs;
 use crate::ui::{QueueTab, UiMessage};
 use crate::user_data::Track;
+use crate::widgets::button::outlined;
 use crate::widgets::focus::focusable;
 use crate::widgets::view_transition::view_transition;
 use iced::alignment::{Horizontal, Vertical};
@@ -44,9 +45,9 @@ pub fn queue_panel_empty(app: &App, tab: QueueTab) -> String {
   })
 }
 
-/// Covers of the "Now playing and queue" panel, only when open.
+/// Covers of the "Now playing and queue" panel and of the expanded player, only when one of them is shown.
 pub fn queue_panel_cover_urls(app: &App, out: &mut Vec<String>) {
-  if !app.ui.queue_panel.open {
+  if !app.ui.queue_panel.open && !app.expanded_shown() {
     return;
   }
   match app.ui.queue_panel.tab {
@@ -321,15 +322,19 @@ fn close_button<'a>(app: &App, c: Roles) -> Element<'a, Message> {
     .padding(0)
     .width(metrics::CLOSE_SIZE)
     .height(metrics::CLOSE_SIZE)
-    .style(move |_, status| {
+    .style(move |theme, status| {
       let hovered = matches!(status, button::Status::Hovered | button::Status::Pressed);
-      button::Style {
-        background: hovered
-          .then(|| Background::Color(faded(c.on_surface, metrics::CLOSE_HOVER_SHARE))),
-        text_color: c.on_surface,
-        border: border::rounded(9999),
-        ..button::Style::default()
-      }
+      outlined(
+        theme,
+        status,
+        button::Style {
+          background: hovered
+            .then(|| Background::Color(faded(c.on_surface, metrics::CLOSE_HOVER_SHARE))),
+          text_color: c.on_surface,
+          border: border::rounded(9999),
+          ..button::Style::default()
+        },
+      )
     })
     .on_press(message.clone());
   tip(
@@ -411,6 +416,53 @@ pub(super) fn fade_roles(c: Roles, alpha: f32) -> Roles {
   }
 }
 
+/// Tabs "Queue" and "Recently played" (`.np-queue-tabs`).
+pub(super) fn nav<'a>(app: &App, c: Roles) -> Row<'a, Message> {
+  let current = app.ui.queue_panel.tab;
+  Row::new()
+    .push(tab(
+      c,
+      app.i18n.t("Queue"),
+      current == QueueTab::Queue,
+      ui(UiMessage::QueuePanelTab(QueueTab::Queue)),
+    ))
+    .push(tab(
+      c,
+      app.i18n.t("Recently played"),
+      current == QueueTab::Recent,
+      ui(UiMessage::QueuePanelTab(QueueTab::Recent)),
+    ))
+    .spacing(tabs::TABS_GAP)
+    .padding(Padding {
+      top: tabs::TABS_PADDING_TOP,
+      right: tabs::TABS_PADDING_X,
+      bottom: 0.0,
+      left: tabs::TABS_PADDING_X,
+    })
+}
+
+/// Scrolling track list of the selected tab (`.np-queue-body`), shared by the floating panel and the expanded player.
+pub(super) fn list<'a>(app: &App, c: Roles) -> Element<'a, Message> {
+  scrollable(
+    Column::from_vec(body_rows(app, c))
+      .spacing(metrics::BODY_GAP)
+      .width(Fill)
+      .padding(Padding {
+        top: metrics::BODY_PADDING_TOP,
+        right: metrics::BODY_PADDING_X,
+        bottom: metrics::BODY_PADDING_BOTTOM,
+        left: metrics::BODY_PADDING_X,
+      }),
+  )
+  .direction(Direction::Vertical(
+    Scrollbar::new().width(5).scroller_width(5).margin(0),
+  ))
+  .style(move |_, status| page_scroll_style(c, status))
+  .width(Fill)
+  .height(Fill)
+  .into()
+}
+
 /// Floating "Now playing and queue" panel (`.np-queue-panel`): 368 CSS px, anchored right.
 pub fn queue_panel(app: &App) -> Option<Element<'_, Message>> {
   let panel = &app.ui.queue_panel;
@@ -425,26 +477,7 @@ pub fn queue_panel(app: &App) -> Option<Element<'_, Message>> {
     alpha,
   );
   let c = fade_roles(c, alpha);
-  let nav = Row::new()
-    .push(tab(
-      c,
-      app.i18n.t("Queue"),
-      panel.tab == QueueTab::Queue,
-      ui(UiMessage::QueuePanelTab(QueueTab::Queue)),
-    ))
-    .push(tab(
-      c,
-      app.i18n.t("Recently played"),
-      panel.tab == QueueTab::Recent,
-      ui(UiMessage::QueuePanelTab(QueueTab::Recent)),
-    ))
-    .spacing(tabs::TABS_GAP)
-    .padding(Padding {
-      top: tabs::TABS_PADDING_TOP,
-      right: tabs::TABS_PADDING_X,
-      bottom: 0.0,
-      left: tabs::TABS_PADDING_X,
-    });
+  let nav = nav(app, c);
   let close = container(close_button(app, c)).padding(Padding {
     bottom: metrics::CLOSE_MARGIN_BOTTOM,
     ..Padding::ZERO
@@ -464,23 +497,7 @@ pub fn queue_panel(app: &App) -> Option<Element<'_, Message>> {
   for _ in 0..metrics::RULE_COUNT {
     rules = rules.push(rule(line));
   }
-  let body = scrollable(
-    Column::from_vec(body_rows(app, c))
-      .spacing(metrics::BODY_GAP)
-      .width(Fill)
-      .padding(Padding {
-        top: metrics::BODY_PADDING_TOP,
-        right: metrics::BODY_PADDING_X,
-        bottom: metrics::BODY_PADDING_BOTTOM,
-        left: metrics::BODY_PADDING_X,
-      }),
-  )
-  .direction(Direction::Vertical(
-    Scrollbar::new().width(5).scroller_width(5).margin(0),
-  ))
-  .style(move |_, status| page_scroll_style(c, status))
-  .width(Fill)
-  .height(Fill);
+  let body = list(app, c);
   let card = container(column![head, rules, body])
     .width(metrics::PANEL_WIDTH)
     .height(Fill)

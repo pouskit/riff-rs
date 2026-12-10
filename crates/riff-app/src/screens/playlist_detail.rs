@@ -26,6 +26,7 @@ use crate::theme::tokens::track_row::PITCH;
 use crate::theme::{fonts, icons, tokens};
 use crate::ui::{ListId, UiMessage};
 use crate::user_data::SortMode;
+use crate::widgets::button::outline;
 use crate::widgets::focus::focusable;
 use iced::alignment::Vertical;
 use iced::widget::text::{LineHeight, Wrapping};
@@ -367,7 +368,7 @@ fn delete_button<'a>(app: &App, roles: Roles) -> Element<'a, Message> {
       .padding(0)
       .width(side)
       .height(side)
-      .style(move |_, status| {
+      .style(move |theme, status| {
         let (fill, label, radius) = match status {
           button::Status::Hovered => (
             overlay(container_fill, roles.on_surface, 0.08),
@@ -384,7 +385,7 @@ fn delete_button<'a>(app: &App, roles: Roles) -> Element<'a, Message> {
         button::Style {
           background: Some(Background::Color(fill)),
           text_color: label,
-          border: border::rounded(radius),
+          border: outline(theme, status, radius),
           ..button::Style::default()
         }
       })
@@ -441,16 +442,16 @@ fn sort_trigger<'a>(app: &App, roles: Roles, open: bool, mode: SortMode) -> Elem
     )
     .width(metrics::SORT_WIDTH)
     .height(metrics::SORT_HEIGHT)
-    .style(move |_, status| button::Style {
+    .style(move |theme, status| button::Style {
       background: Some(Background::Color(if status == button::Status::Hovered {
         roles.high
       } else {
         roles.highest
       })),
       text_color: roles.on_surface,
-      border: border::Border {
+      border: Border {
         radius,
-        ..Border::default()
+        ..outline(theme, status, 0.0)
       },
       ..button::Style::default()
     })

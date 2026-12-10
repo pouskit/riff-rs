@@ -16,6 +16,7 @@ use crate::theme::{fonts, icons};
 use crate::ui::{ListId, PlayerMessage, SidebarTab, TrackCommand, UiMessage};
 use crate::update::tab_title;
 use crate::user_data::Track;
+use crate::widgets::button::outlined;
 use crate::widgets::focus::focusable;
 use crate::widgets::view_transition::view_transition;
 use iced::alignment::{Horizontal, Vertical};
@@ -455,14 +456,18 @@ fn action_slot<'a>(
     .padding(0)
     .width(sb::ACTION)
     .height(sb::ACTION)
-    .style(move |_, status| {
+    .style(move |theme, status| {
       let hovered = matches!(status, button::Status::Hovered | button::Status::Pressed);
-      button::Style {
-        background: hovered.then_some(Background::Color(c.highest)),
-        text_color: if hovered { c.on_surface } else { c.variant },
-        border: border::rounded(999.0),
-        ..button::Style::default()
-      }
+      outlined(
+        theme,
+        status,
+        button::Style {
+          background: hovered.then_some(Background::Color(c.highest)),
+          text_color: if hovered { c.on_surface } else { c.variant },
+          border: border::rounded(999.0),
+          ..button::Style::default()
+        },
+      )
     })
     .on_press(message);
   tip(entry.into(), app.i18n.t("Remove"))
@@ -960,22 +965,24 @@ fn bottom_button<'a>(
     .padding(0)
     .width(Fill)
     .height(z(40.0))
-    .style(move |_, status| {
+    .style(move |theme, status| {
       let hovered = matches!(status, button::Status::Hovered | button::Status::Pressed);
-      if active {
-        return button::Style {
+      let style = if active {
+        button::Style {
           background: Some(Background::Color(c.primary)),
           text_color: c.on_primary,
           border: border::rounded(9999.0),
           ..button::Style::default()
-        };
-      }
-      button::Style {
-        background: hovered.then(|| Background::Color(faded(c.on_surface, 0.10))),
-        text_color: if hovered { c.on_surface } else { c.variant },
-        border: border::rounded(z(12.0)),
-        ..button::Style::default()
-      }
+        }
+      } else {
+        button::Style {
+          background: hovered.then(|| Background::Color(faded(c.on_surface, 0.10))),
+          text_color: if hovered { c.on_surface } else { c.variant },
+          border: border::rounded(z(12.0)),
+          ..button::Style::default()
+        }
+      };
+      outlined(theme, status, style)
     })
     .on_press(message.clone());
   tip(

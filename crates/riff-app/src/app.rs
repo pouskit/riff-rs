@@ -657,6 +657,7 @@ impl App {
     self.track_playbar();
     self.track_theme();
     self.track_mesh();
+    self.close_expanded_without_track();
     self.suspend_writes(effects)
   }
 
@@ -1239,6 +1240,9 @@ impl App {
     if let Some(effects) = self.escape_lyrics() {
       return effects;
     }
+    if self.close_expanded() {
+      return Vec::new();
+    }
     if let Some(id) = self.toasts.active.as_ref().map(|toast| toast.id) {
       let effects = toast_timer(self.toasts.dismiss(id));
       self.now = Instant::now();
@@ -1400,6 +1404,7 @@ impl App {
       // Outside animation, `now` dates from the last frame: the view starts from the real instant.
       self.now = Instant::now();
     }
+    self.close_expanded();
     self.view_motion.navigate(self.screen, screen, self.now);
     self.queue_seen = None;
     self.ui.playlist_sort_open = false;
@@ -1496,6 +1501,17 @@ impl App {
     );
     add(self.banner_url(), images::SIZE_CARD);
     if self.lyrics.tvk_open && self.settings.visual.tvk_cover_mode {
+      add(
+        self
+          .player
+          .current
+          .as_ref()
+          .and_then(|track| self.cover_of(track)),
+        images::SIZE_HERO,
+      );
+    }
+    // Large cover of the expanded player: decoded only while it is shown, freed by `expanded_settled`.
+    if self.expanded_shown() {
       add(
         self
           .player
@@ -1750,6 +1766,9 @@ impl App {
     }
     if let Some(visualizer) = backdrop::bar_visualizer(self, screen_chrome::PLAYER_HEIGHT) {
       layers = layers.push(visualizer);
+    }
+    if let Some(expanded) = crate::screens::expanded_player::view(self) {
+      layers = layers.push(expanded);
     }
     if self.tvk_shown() {
       layers = layers.push(lyrics_screen::tvk(self));

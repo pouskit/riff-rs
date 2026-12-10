@@ -89,7 +89,7 @@ fn ui(message: UiMessage) -> Message {
   Message::Ui(message)
 }
 
-fn sidebar_width(app: &App) -> f32 {
+pub(super) fn sidebar_width(app: &App) -> f32 {
   tokens::css(app.data.sidebar_width as f32)
 }
 
@@ -98,7 +98,7 @@ fn titlebar_hidden(app: &App) -> bool {
   app.settings.hide_titlebar && !app.ui.titlebar_hovered
 }
 
-fn titlebar_height(app: &App) -> f32 {
+pub(super) fn titlebar_height(app: &App) -> f32 {
   if titlebar_hidden(app) {
     TITLEBAR_EDGE
   } else {
@@ -298,6 +298,11 @@ fn search_box(app: &App, roles: Roles) -> Element<'_, Message> {
   if has_text {
     icon = icon.on_press(ui(UiMessage::SearchSubmit));
   }
+  let icon: Element<'_, Message> = if has_text {
+    tip(icon.into(), app.i18n.t("Search"))
+  } else {
+    icon.into()
+  };
   let glyph = container(icon)
     .width(Fill)
     .height(Fill)
@@ -310,12 +315,15 @@ fn search_box(app: &App, roles: Roles) -> Element<'_, Message> {
     .width(Fill)
     .height(shell::SEARCH_HEIGHT);
   if has_text {
-    let clear = icon_px(
-      icons::SEARCH_CLEAR,
-      14.0,
-      Some(ui(UiMessage::SearchClear)),
-      clear_size,
-      clear_size,
+    let clear = tip(
+      icon_px(
+        icons::SEARCH_CLEAR,
+        14.0,
+        Some(ui(UiMessage::SearchClear)),
+        clear_size,
+        clear_size,
+      ),
+      app.i18n.t("Clear search"),
     );
     layers = layers.push(
       container(clear)
@@ -483,16 +491,30 @@ fn top_nav(app: &App, roles: Roles) -> Element<'_, Message> {
   layers.into()
 }
 
-/// Title bar then navigation bar, to the right of the sidebar.
-fn top_bar(app: &App, roles: Roles) -> Element<'_, Message> {
-  let title: Element<'_, Message> = if titlebar_hidden(app) {
+/// The title bar, or the thin strip that reveals it when it is hidden.
+fn title_strip(app: &App, roles: Roles) -> Element<'_, Message> {
+  if titlebar_hidden(app) {
     mouse_area(container(space()).width(Fill).height(TITLEBAR_EDGE))
       .on_enter(ui(UiMessage::TitlebarHover(true)))
       .into()
   } else {
     titlebar(app, roles)
-  };
-  column![title, top_nav(app, roles)].into()
+  }
+}
+
+/// The title bar alone, without background, at its place to the right of the sidebar: what the expanded player draws
+/// over its own background, so that the window buttons stay usable while the pane covers the whole window.
+pub(super) fn title_overlay(app: &App) -> Element<'_, Message> {
+  row![
+    space().width(sidebar_width(app)),
+    title_strip(app, Roles::of(app))
+  ]
+  .into()
+}
+
+/// Title bar then navigation bar, to the right of the sidebar.
+fn top_bar(app: &App, roles: Roles) -> Element<'_, Message> {
+  column![title_strip(app, roles), top_nav(app, roles)].into()
 }
 
 /// Vertical gradient of the page toward transparency: the mask of `#main-content`. The iced angle is read

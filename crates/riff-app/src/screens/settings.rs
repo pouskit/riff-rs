@@ -1,7 +1,7 @@
 //! Settings `#view-settings` of Riff 44.1.1: modal window over the open page (`styles.css:7356-7480`),
 //! category navigation on the left, `.settings-pane` panel that scrolls on the right. See [`tokens::settings`].
 
-use super::chrome::tip;
+use super::chrome::{tip, tips};
 use super::common::{chip, setting_fill, setting_hover};
 use super::home::{self, Roles};
 use crate::app::{App, Message};
@@ -16,7 +16,7 @@ use crate::prefs_visual::{self, MediaTarget, VisualChoice, VisualInt, VisualMess
 use crate::system::wallpaper::{OutputMode, TransitionAnchor, TransitionEasing};
 use crate::theme::tokens::settings as metrics;
 use crate::theme::{fonts, icons, tokens};
-use crate::widgets::button::{icon, text_button};
+use crate::widgets::button::{icon, outlined, text_button};
 use crate::widgets::focus::focusable;
 use crate::widgets::inert::inert;
 use crate::widgets::text_field::text_field;
@@ -671,20 +671,26 @@ fn accent_control(app: &App) -> Element<'_, Message> {
   let margin = metrics::SWATCH_RING + metrics::SWATCH_RING_OFFSET;
   let cells = ACCENT_SWATCHES.iter().map(|hex| {
     let fill = hex.parse::<Color>().unwrap_or(Color::BLACK);
-    swatch_cell(
-      p,
-      fill,
-      current == *hex,
-      None,
-      send(SettingsMessage::AccentInput((*hex).to_string())),
+    tip(
+      swatch_cell(
+        p,
+        fill,
+        current == *hex,
+        None,
+        send(SettingsMessage::AccentInput((*hex).to_string())),
+      ),
+      (*hex).to_string(),
     )
   });
-  let plus = swatch_cell(
-    p,
-    p.roles.highest,
-    false,
-    Some(icons::glyph_px(icons::ADD, 14.0)),
-    send(SettingsMessage::AccentToggle),
+  let plus = tip(
+    swatch_cell(
+      p,
+      p.roles.highest,
+      false,
+      Some(icons::glyph_px(icons::ADD, 14.0)),
+      send(SettingsMessage::AccentToggle),
+    ),
+    app.i18n.t("Custom color"),
   );
   // The rings overflow the swatches: the row tightens by their margin to keep Riff's 36 + 10 px step.
   let picker = Row::with_children(cells.chain([plus]))
@@ -863,7 +869,7 @@ fn big_pill<'a>(
   .padding(Padding::from([0.0, padding]))
   .height(metrics::BUTTON_HEIGHT)
   .on_press_maybe(message.clone())
-  .style(move |_, status| {
+  .style(move |theme, status| {
     let hovered = matches!(status, button::Status::Hovered | button::Status::Pressed);
     let (background, color) = if filled {
       (p.roles.primary, p.roles.on_primary)
@@ -872,12 +878,16 @@ fn big_pill<'a>(
     } else {
       (p.roles.high, p.roles.variant)
     };
-    button::Style {
-      background: Some(Background::Color(background)),
-      text_color: color,
-      border: border::rounded(9999),
-      ..button::Style::default()
-    }
+    outlined(
+      theme,
+      status,
+      button::Style {
+        background: Some(Background::Color(background)),
+        text_color: color,
+        border: border::rounded(9999),
+        ..button::Style::default()
+      },
+    )
   });
   focusable(widget)
     .on_activate(message)
@@ -1493,41 +1503,22 @@ fn mesh_panel(app: &App) -> Element<'_, Message> {
   .into()
 }
 
+/// Panels drawn under the name of their row. The other panels are drawn whole by `entry_body` (blocked list, order lists,
+/// media rows) or by a row of `settings_system::body`; the test `no_panel_is_left_to_the_fallback_but_these` keeps that list exact.
 fn panel<'a>(app: &'a App, panel: Panel) -> Element<'a, Message> {
   match panel {
-    Panel::SidebarOrder | Panel::HomeOrder => customizer_panel(app),
-    Panel::Blocked => blocked_panel(app),
     Panel::NativeThemes => themes_panel(app),
-    // Rendered by `media_row`: the whole row changes shape.
-    Panel::BannerMedia | Panel::BackgroundMedia => space().into(),
-    Panel::Mesh => mesh_panel(app),
     Panel::Plugins => super::plugins::panel(app),
-    Panel::Version => super::system::version_panel(app),
-    Panel::Tools => super::manage::tools_panel(app),
-    Panel::Imports => super::manage::imports_panel(app),
     // These three accounts have buttons with the same label ("Log out", "Log in", "Import library") whose presence depends on the
     // login: without salt, logging into an account shifts the rank of the following ones and the hover jumps to another button.
     Panel::Spotify => crate::motion::keyed("spotify", || super::manage::spotify_panel(app)),
     Panel::Lastfm => crate::motion::keyed("lastfm", || super::manage::lastfm_panel(app)),
     Panel::YoutubeSignIn => crate::motion::keyed("youtube", || super::manage::youtube_panel(app)),
-    Panel::Folders => super::manage::folders_panel(app),
-    Panel::Cache => super::manage::cache_panel(app),
-    Panel::Backups => super::manage::backups_panel(app),
-    Panel::Proxy => super::manage::proxy_panel(app),
-    Panel::YtDlp => super::manage::yt_dlp_panel(app),
-    Panel::MultiInstance => super::manage::multi_instance_panel(app),
-    Panel::Diagnostics => super::manage::diagnostics_panel(app),
-    Panel::AccountBackup => super::manage::account_panel(app),
-    Panel::Shortcuts => super::system::shortcuts_panel(app),
-    Panel::Launcher => super::system::launcher_panel(app),
-    Panel::MiniWindow => text_button(
-      app.i18n.t("Switch to compact window"),
-      Some(Message::ToggleMiniMode),
-    ),
     Panel::AudioWindow => text_button(
       app.i18n.t("Open audio settings"),
       Some(Message::AudioPrefs(crate::audio_prefs::AudioMessage::Open)),
     ),
+    _ => space().into(),
   }
 }
 
@@ -1754,7 +1745,7 @@ fn entry_body<'a>(app: &'a App, p: Palette, entry: &'static Entry) -> Element<'a
     ]
     .spacing(metrics::ROW_GAP)
     .into(),
-    Control::Panel(Panel::SidebarOrder | Panel::HomeOrder) => column![
+    Control::Panel(Panel::SidebarOrder) => column![
       row![
         label_column(app, p, entry),
         pill_button(p, app.i18n.t("Reset"), send(SettingsMessage::OrderResetAll))
@@ -1848,7 +1839,10 @@ fn category_icon(category: Category) -> &'static str {
     Category::Interface => icons::SET_INTERFACE,
     Category::Theme | Category::CustomThemes => icons::SET_THEME,
     Category::Banners => icons::SET_BANNERS,
+    Category::Home => icons::SET_HOME,
     Category::Tracks => icons::SET_TRACKS,
+    Category::Playback => icons::SET_PLAYBACK,
+    Category::Lyrics => icons::SET_LYRICS,
     Category::Integrations => icons::SET_INTEGRATIONS,
     Category::Storage => icons::SET_STORAGE,
     Category::Advanced => icons::SET_ADVANCED,
@@ -2118,7 +2112,7 @@ fn pane(app: &App, p: Palette, current: Category) -> Element<'_, Message> {
 }
 
 /// `.settings-modal-close-btn`: bordered 36 px circle, "ESC" below.
-fn close_button<'a>(p: Palette) -> Element<'a, Message> {
+fn close_button<'a>(app: &App, p: Palette) -> Element<'a, Message> {
   let circle = container(icons::glyph_px(icons::SET_CLOSE, 18.0))
     .center(metrics::CLOSE_CIRCLE)
     .style(move |_: &Theme| {
@@ -2141,10 +2135,13 @@ fn close_button<'a>(p: Palette) -> Element<'a, Message> {
   .padding(0)
   .on_press(Message::Back)
   .style(|_, _| button::Style::default());
-  focusable(widget)
-    .on_activate(Some(Message::Back))
-    .radius(metrics::CLOSE_CIRCLE / 2.0)
-    .into()
+  tip(
+    focusable(widget)
+      .on_activate(Some(Message::Back))
+      .radius(metrics::CLOSE_CIRCLE / 2.0)
+      .into(),
+    app.i18n.t(tips::CLOSE),
+  )
 }
 
 /// Settings window and its veil, over the page that was open. Opening and closing: `app.overlay_motion`
@@ -2165,7 +2162,7 @@ pub fn modal(app: &App) -> Element<'_, Message> {
         .background(p.low)
         .border(border::rounded(radius))
     });
-  let close = container(close_button(p))
+  let close = container(close_button(app, p))
     .padding(
       Padding::ZERO
         .top(metrics::CLOSE_OFFSET)
@@ -2303,10 +2300,13 @@ fn replica_row<'a>(
     .order_drag
     .filter(|(dragging, _)| *dragging == list)
     .map(|(_, at)| at);
-  let step = |glyph: &'static str, to: usize| {
-    icon_px_button(
-      glyph,
-      Some(send(SettingsMessage::OrderMove(list, index, to))),
+  let step = |glyph: &'static str, to: usize, label: &str| {
+    tip(
+      icon_px_button(
+        glyph,
+        Some(send(SettingsMessage::OrderMove(list, index, to))),
+      ),
+      app.i18n.t(label),
     )
   };
   let line = container(
@@ -2320,8 +2320,12 @@ fn replica_row<'a>(
         .font(fonts::MEDIUM)
         .color(p.roles.on_surface)
         .width(Fill),
-      step(icons::PL_CHEVRON_UP, index.saturating_sub(1)),
-      step(icons::PL_CHEVRON_DOWN, (index + 1).min(count - 1)),
+      step(icons::PL_CHEVRON_UP, index.saturating_sub(1), "Move up"),
+      step(
+        icons::PL_CHEVRON_DOWN,
+        (index + 1).min(count - 1),
+        "Move down"
+      ),
     ]
     .spacing(metrics::CUSTOMIZER_ROW_GAP)
     .align_y(Vertical::Center),
@@ -2415,18 +2419,22 @@ fn pill_button<'a>(p: Palette, label: String, message: Message) -> Element<'a, M
   .padding(Padding::from([0.0, metrics::CUSTOMIZER_RESET_PADDING_X]))
   .height(metrics::CUSTOMIZER_RESET_HEIGHT)
   .on_press(message.clone())
-  .style(move |_, status| {
+  .style(move |theme, status| {
     let background = if matches!(status, button::Status::Hovered | button::Status::Pressed) {
       p.roles.highest
     } else {
       p.roles.high
     };
-    button::Style {
-      background: Some(Background::Color(background)),
-      text_color: p.roles.variant,
-      border: border::rounded(9999),
-      ..button::Style::default()
-    }
+    outlined(
+      theme,
+      status,
+      button::Style {
+        background: Some(Background::Color(background)),
+        text_color: p.roles.variant,
+        border: border::rounded(9999),
+        ..button::Style::default()
+      },
+    )
   });
   focusable(widget)
     .on_activate(Some(message))
@@ -2551,8 +2559,8 @@ mod tests {
   }
 
   #[test]
-  fn account_is_not_in_the_navigation_of_riff() {
-    assert_eq!(nav_categories().count(), 10);
+  fn account_is_not_in_the_navigation() {
+    assert_eq!(nav_categories().count(), Category::ALL.len() - 1);
     assert!(nav_categories().all(|category| category != Category::Account));
     assert_eq!(category_icon(Category::CustomThemes), icons::SET_THEME);
   }

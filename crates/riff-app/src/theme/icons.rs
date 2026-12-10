@@ -160,6 +160,9 @@ pub const SET_STORAGE: &str = "\u{f0e5}";
 pub const SET_ADVANCED: &str = "\u{f0e6}";
 pub const SET_ABOUT: &str = "\u{f0e7}";
 pub const SET_PLUGINS: &str = "\u{f0e8}";
+pub const SET_HOME: &str = "\u{f0f8}";
+pub const SET_PLAYBACK: &str = "\u{f0f9}";
+pub const SET_LYRICS: &str = "\u{f0fa}";
 pub const SET_SEARCH: &str = "\u{f0e9}";
 pub const SET_CLOSE: &str = "\u{f0ea}";
 pub const SET_ARROW: &str = "\u{f0eb}";
@@ -296,6 +299,9 @@ const SPECS: &[Spec] = &[
   spec!(SET_ADVANCED, "set-advanced", 20.0),
   spec!(SET_ABOUT, "set-about", 20.0),
   spec!(SET_PLUGINS, "set-plugins", 20.0),
+  spec!(SET_HOME, "set-home", 20.0),
+  spec!(SET_PLAYBACK, "set-playback", 20.0),
+  spec!(SET_LYRICS, "set-lyrics", 20.0),
   spec!(SET_SEARCH, "set-search", 18.0),
   spec!(SET_CLOSE, "set-close", 18.0),
   spec!(SET_ARROW, "set-arrow", 18.0),

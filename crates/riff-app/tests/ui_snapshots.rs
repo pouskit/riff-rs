@@ -15,6 +15,9 @@
 //! - `RIFF_SNAPSHOT_QHD=1`: also produces each screen at 2560x1440 logical size (`*-2560x1440.png`).
 //! - `RIFF_SNAPSHOT_DIR=<dir>`: output directory (default: `target/ui-snapshots`).
 //! - `RIFF_SNAPSHOT_ONLY=<prefix>`: renders only the scenes whose name starts with this prefix (e.g. `04`).
+//! - `RIFF_SNAPSHOT_FONT=<key>`: renders with this `Interface font` choice (`google-sans`, `system`, `segoe-ui`,
+//!   `bahnschrift`, `arial`, `verdana`); one value per run, the selection is global. Unknown value: the run fails.
+//!   `cargo test ... write_font_weights -- --ignored` renders one line per UI weight in that font (`font-weights.png`).
 //! - `ICED_TEST_BACKEND=<name>`: backend chosen by `iced_test` (read by the crate).
 //!
 //! Animation scenes (`motion_scenes()`, numbers 41 and up): each instant `t` (in ms after the trigger) gives a `<scene>-tNNN.png`
@@ -2449,6 +2452,22 @@ fn scenes() -> Vec<Scene> {
       audio_open(app, AudioTab::Output);
     }),
     ("12-bar-playback-full", |app| go(app, Screen::Home)),
+    // Expanded player (click on the bar): cover on the left, queue on the right, controls of the bar at the bottom.
+    ("13-volet", |app| {
+      go(app, Screen::Home);
+      app.update(Message::Ui(UiMessage::ExpandPlayer));
+    }),
+    // Expanded player, local track without cover and empty queue.
+    ("13b-volet-sans-pochette", |app| {
+      go(app, Screen::Home);
+      app.player.queue.truncate(1);
+      if let Some(track) = app.player.current.as_mut() {
+        track.platform = Some("local".to_string());
+        track.cover = None;
+        track.thumbnail = None;
+      }
+      app.update(Message::Ui(UiMessage::ExpandPlayer));
+    }),
     // Bar stopped, mix active, hover on the bar: times displayed.
     ("12g-bar-stop-hover", |app| {
       go(app, Screen::Home);
@@ -2547,9 +2566,71 @@ fn sizes() -> Vec<(Size, &'static str)> {
   sizes
 }
 
+/// Applies `RIFF_SNAPSHOT_FONT`, before the first render loads the fonts.
+fn select_font() {
+  if let Ok(key) = std::env::var("RIFF_SNAPSHOT_FONT") {
+    fonts::select(fonts::UiFont::parse(&key).expect("known RIFF_SNAPSHOT_FONT value"));
+  }
+}
+
+/// One line per UI weight (400, 500, 600, 700) in the selected font, with accents, Cyrillic and Greek: shows whether
+/// the weights are distinct and whether a glyph is missing. Written to `font-weights.png`.
+#[test]
+#[ignore = "render bench: see the header of the file"]
+fn write_font_weights() {
+  use iced::widget::{column, container, text};
+  select_font();
+  let sample = "Riff Hamburgefonstiv 0123 \u{e9}\u{e8}\u{e0}\u{e7} \u{41f}\u{440}\u{438}\u{432}\u{435}\u{442} \u{3a9}\u{3bc}\u{3ad}\u{3b3}\u{3b1}";
+  let lines = [
+    ("400", fonts::UI),
+    ("500", fonts::MEDIUM),
+    ("600", fonts::SEMIBOLD),
+    ("700", fonts::BOLD),
+  ]
+  .map(|(weight, font)| {
+    text(format!("{weight}  {sample}"))
+      .font(font)
+      .size(26.0)
+      .into()
+  });
+  let view: iced::Element<'_, (), iced::Theme> =
+    container(column(lines).spacing(8.0).padding(16.0))
+      .style(|_| {
+        container::Style::default()
+          .background(iced::Color::BLACK)
+          .color(iced::Color::WHITE)
+      })
+      .into();
+  let size = Size::new(900.0, 220.0);
+  let settings = Settings {
+    default_font: fonts::UI,
+    fonts: fonts::bytes(),
+    ..Settings::default()
+  };
+  let scratch = temp::TempDir::new("font-weights");
+  let snapshot = Simulator::with_size(settings, size, view)
+    .snapshot(&iced::Theme::Dark)
+    .expect("capture");
+  assert!(
+    snapshot
+      .matches_image(scratch.join("shot.png"))
+      .expect("PNG")
+  );
+  let written = fs::read_dir(&scratch)
+    .expect("reading the temporary directory")
+    .filter_map(Result::ok)
+    .map(|entry| entry.path())
+    .find(|path| path.extension().is_some_and(|ext| ext == "png"))
+    .expect("PNG produit");
+  let target = out_dir().join("font-weights.png");
+  fs::copy(written, &target).expect("writing the PNG");
+  println!("{}", target.display());
+}
+
 #[test]
 #[ignore = "render bench: see the header of the file"]
 fn write_screen_snapshots() {
+  select_font();
   for (size, suffix) in sizes() {
     for (name, prepare) in scenes() {
       let mut app = base_app();
@@ -2638,6 +2719,15 @@ fn write_screen_snapshots() {
       prepare(&mut app);
       resize(&mut app, size);
       render_with(&mut app, &format!("{name}{suffix}"), size, focus);
+    }
+    // Expanded player in the smallest window (800x540).
+    if suffix.is_empty() {
+      let small = Size::new(800.0, 540.0);
+      let mut app = base_app();
+      resize(&mut app, small);
+      go(&mut app, Screen::Home);
+      app.update(Message::Ui(UiMessage::ExpandPlayer));
+      render_scene(&mut app, "13c-volet-petite-fenetre", small);
     }
     if suffix.is_empty() {
       write_motion_snapshots(size);

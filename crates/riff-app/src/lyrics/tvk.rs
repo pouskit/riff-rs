@@ -179,11 +179,21 @@ pub fn weight_of(css: u32) -> Weight {
   }
 }
 
-/// Line font: chosen family (or the default one) and weight.
+/// Family of a choice: the default one is the interface font (generic sans-serif, which follows the `Interface font`
+/// setting), the others a named family.
+#[must_use]
+fn family_of(list: &[(TvkFont, &'static str)], font: TvkFont) -> Family {
+  match family_in(list, font) {
+    DEFAULT_FAMILY => Family::SansSerif,
+    name => Family::Name(name),
+  }
+}
+
+/// Line font: chosen family (or the interface font) and weight.
 #[must_use]
 pub fn face(style: &TvkStyle) -> Font {
   Font {
-    family: Family::Name(family_in(fonts(), TvkFont::from_stored(&style.font))),
+    family: family_of(fonts(), TvkFont::from_stored(&style.font)),
     weight: weight_of(style.weight),
     ..Font::DEFAULT
   }
@@ -1631,6 +1641,21 @@ mod font_system_tests {
       ..TvkStyle::default()
     };
     let expected = family_in(list, TvkFont::Serif);
-    assert_eq!(face(&style).family, Family::Name(expected));
+    let family = face(&style).family;
+    if expected == DEFAULT_FAMILY {
+      assert_eq!(family, Family::SansSerif);
+    } else {
+      assert_eq!(family, Family::Name(expected));
+    }
+  }
+
+  #[test]
+  fn the_default_choice_follows_the_interface_font() {
+    assert_eq!(face(&TvkStyle::default()).family, Family::SansSerif);
+    let style = TvkStyle {
+      font: "unknown".to_string(),
+      ..TvkStyle::default()
+    };
+    assert_eq!(face(&style).family, Family::SansSerif);
   }
 }

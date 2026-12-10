@@ -2,6 +2,7 @@
 //! The frame, the navigation and the common rows are in `settings.rs`; here: icon rows, pill buttons,
 //! headers (`.ct-head`, About hero, account hero), card lists and the collapsible Advanced section.
 
+use super::chrome::tip;
 use super::settings::{
   NICKNAME_ID, Palette, VERSION_TAG, dropdown, options_of, row_radius, send, switch, with_alpha,
 };
@@ -17,6 +18,7 @@ use crate::system::updates::{Outcome, UpdateState};
 use crate::theme::tokens::settings::system as t;
 use crate::theme::{fonts, icons, tokens};
 use crate::user_data::YtmSyncState;
+use crate::widgets::button::outlined;
 use crate::widgets::dialog::Dialog;
 use crate::widgets::focus::focusable;
 use iced::alignment::{Horizontal, Vertical};
@@ -158,7 +160,7 @@ fn pill<'a>(
   let mut widget = button(container(content).height(Fill).align_y(Vertical::Center))
     .padding(Padding::from([0.0, size.padding_x]))
     .height(size.height)
-    .style(move |_, status| {
+    .style(move |theme, status| {
       let hovered = matches!(status, button::Status::Hovered | button::Status::Pressed);
       let (background, color) = match (kind, hovered) {
         (Kind::Primary, false) => (p.roles.primary, p.roles.on_primary),
@@ -171,15 +173,19 @@ fn pill<'a>(
       } else {
         1.0
       };
-      button::Style {
-        background: Some(Background::Color(with_alpha(
-          background,
-          background.a * fade,
-        ))),
-        text_color: with_alpha(color, fade),
-        border: border::rounded(9999),
-        ..button::Style::default()
-      }
+      outlined(
+        theme,
+        status,
+        button::Style {
+          background: Some(Background::Color(with_alpha(
+            background,
+            background.a * fade,
+          ))),
+          text_color: with_alpha(color, fade),
+          border: border::rounded(9999),
+          ..button::Style::default()
+        },
+      )
     });
   if let Some(message) = message.clone() {
     widget = widget.on_press(message);
@@ -432,22 +438,6 @@ fn storage_row<'a>(
         manage(ManageMessage::ImportJsonPick),
       )],
     ),
-    ("Export Riff account (.rfacc)", _) => icon_row(
-      p,
-      icon_disc(p, SVG_EXPORT),
-      two_lines(None),
-      vec![outline(
-        "Export",
-        None,
-        manage(ManageMessage::ExportAccount),
-      )],
-    ),
-    ("Import Riff account (.rfacc)", _) => icon_row(
-      p,
-      icon_disc(p, SVG_IMPORT),
-      two_lines(None),
-      vec![outline("Import", None, import_account(app))],
-    ),
     _ => return None,
   };
   Some(row)
@@ -545,18 +535,24 @@ fn proxy_item<'a>(app: &App, p: Palette, proxy: &str, selected: bool) -> Element
   let remove = button(icons::glyph_px(icons::CLOSE, 14.0))
     .padding(tokens::css(4.0))
     .on_press(manage(ManageMessage::ProxyRemove(proxy.to_string())))
-    .style(move |_, _| button::Style {
-      text_color: color,
-      ..button::Style::default()
+    .style(move |theme, status| {
+      outlined(
+        theme,
+        status,
+        button::Style {
+          text_color: color,
+          border: border::rounded(9999),
+          ..button::Style::default()
+        },
+      )
     });
-  let _ = app;
   let line = container(
     row![
       text(proxy.to_string())
         .size(tokens::settings::NAME_TEXT)
         .color(color)
         .width(Fill),
-      remove
+      tip(remove.into(), app.i18n.t("Remove"))
     ]
     .align_y(Vertical::Center)
     .spacing(tokens::css(10.0)),
@@ -1077,7 +1073,7 @@ fn icon_row_plain<'a>(
 // About
 // ---------------------------------------------------------------------------------------------
 
-/// Text of the "Keyboard shortcuts" dialog: global shortcuts, and those the system rejected.
+/// Text of the "Global shortcuts" row: global shortcuts, and those the system rejected.
 fn shortcuts_text(app: &App) -> String {
   #[cfg(any(windows, target_os = "linux"))]
   {
@@ -1205,22 +1201,6 @@ fn about_row<'a>(app: &'a App, p: Palette, entry: &'static Entry) -> Option<Elem
         }
       }
       Some(icon_row(p, logo.into(), texts, actions))
-    }
-    "Keyboard shortcuts" => {
-      let open = Message::OpenDialog(
-        Dialog {
-          title: app.i18n.t("Keyboard shortcuts"),
-          body: shortcuts_text(app),
-          cancel: app.i18n.t("Close"),
-          confirm: None,
-        },
-        None,
-      );
-      Some(icon_row_plain(
-        p,
-        column![name(p, app.i18n.t("Keyboard shortcuts"))],
-        vec![outline("Keyboard shortcuts", open)],
-      ))
     }
     "Diagnostics" => Some(icon_row_plain(
       p,
@@ -1660,21 +1640,30 @@ fn card<'a>(
   .into()
 }
 
-fn delete_button<'a>(p: Palette, message: Message) -> Element<'a, Message> {
+fn delete_button<'a>(p: Palette, message: Message, label: String) -> Element<'a, Message> {
   let widget =
     button(container(glyph(SVG_TRASH, 22.0, Some(p.roles.variant))).center(t::CARD_DELETE_SIZE))
       .padding(0)
       .on_press(message.clone())
-      .style(move |_, status| button::Style {
-        background: matches!(status, button::Status::Hovered | button::Status::Pressed)
-          .then(|| Background::Color(with_alpha(p.roles.on_surface, 0.08))),
-        border: border::rounded(9999),
-        ..button::Style::default()
+      .style(move |theme, status| {
+        outlined(
+          theme,
+          status,
+          button::Style {
+            background: matches!(status, button::Status::Hovered | button::Status::Pressed)
+              .then(|| Background::Color(with_alpha(p.roles.on_surface, 0.08))),
+            border: border::rounded(9999),
+            ..button::Style::default()
+          },
+        )
       });
-  focusable(widget)
-    .on_activate(Some(message))
-    .radius(t::CARD_DELETE_SIZE / 2.0)
-    .into()
+  tip(
+    focusable(widget)
+      .on_activate(Some(message))
+      .radius(t::CARD_DELETE_SIZE / 2.0)
+      .into(),
+    label,
+  )
 }
 
 /// What each permission allows, shown before activation.
@@ -1691,7 +1680,11 @@ const fn permission_text(permission: riff_plugins::Permission) -> &'static str {
 
 fn plugin_card<'a>(app: &'a App, p: Palette, entry: &'a PluginEntry) -> Element<'a, Message> {
   let file = entry.file.clone();
-  let remove = delete_button(p, send_plugin(PluginMessage::Remove(file.clone())));
+  let remove = delete_button(
+    p,
+    send_plugin(PluginMessage::Remove(file.clone())),
+    app.i18n.t("Delete"),
+  );
   match &entry.kind {
     PluginKind::Native { manifest, consent } => {
       let on = *consent == ConsentState::Granted && app.plugins.names.contains_key(&file);
@@ -1952,6 +1945,23 @@ fn integrations_row<'a>(
   }
 }
 
+fn with_row_padding(row: (Element<'_, Message>, bool)) -> (Element<'_, Message>, Padding) {
+  let (row, hinted) = row;
+  (
+    row,
+    if hinted {
+      hint_padding()
+    } else {
+      plain_padding()
+    },
+  )
+}
+
+/// Rows drawn by [`advanced_row`] whatever their category: the common row does not fit their control.
+fn has_own_row(label: &str) -> bool {
+  matches!(label, "Song quality" | "Home layout" | "Compact window")
+}
+
 /// Body and margins of a row of these categories; `None`: common row.
 pub(super) fn body<'a>(
   app: &'a App,
@@ -1960,16 +1970,9 @@ pub(super) fn body<'a>(
 ) -> Option<(Element<'a, Message>, Padding)> {
   match entry.category {
     Category::Storage => storage_row(app, p, entry).map(|row| (row, plain_padding())),
-    Category::Advanced => advanced_row(app, p, entry).map(|(row, hinted)| {
-      (
-        row,
-        if hinted {
-          hint_padding()
-        } else {
-          plain_padding()
-        },
-      )
-    }),
+    Category::Advanced => advanced_row(app, p, entry).map(with_row_padding),
+    // Rows with their own shape that moved out of Advanced to the category of their feature.
+    _ if has_own_row(entry.label) => advanced_row(app, p, entry).map(with_row_padding),
     Category::About => about_row(app, p, entry).map(|row| (row, plain_padding())),
     Category::Integrations => integrations_row(app, p, entry),
     Category::Account => account_row(app, p, entry),
@@ -2144,6 +2147,67 @@ pub(super) fn account_nav_button<'a>(
 mod tests {
   use super::*;
 
+  /// `settings::panel` only draws these: every other panel is a row of this file, or is drawn whole by `entry_body`
+  /// (blocked list, order lists, media rows). Anything else it was asked to draw would be dead code.
+  #[test]
+  fn no_panel_is_left_to_the_fallback_but_these() {
+    let app = App::new(
+      crate::window::PersistedWindowState::default(),
+      crate::settings::NativeSettings::default(),
+      crate::i18n::I18n::default(),
+    );
+    let p = Palette::of(&app);
+    let own_body = [
+      Panel::SidebarOrder,
+      Panel::Blocked,
+      Panel::BannerMedia,
+      Panel::BackgroundMedia,
+    ];
+    let drawn = [
+      Panel::NativeThemes,
+      Panel::Plugins,
+      Panel::Spotify,
+      Panel::Lastfm,
+      Panel::YoutubeSignIn,
+      Panel::AudioWindow,
+    ];
+    for entry in crate::prefs::ENTRIES {
+      if let Control::Panel(panel) = entry.control
+        && body(&app, p, entry).is_none()
+      {
+        assert!(
+          own_body.contains(&panel) || drawn.contains(&panel),
+          "{}: {panel:?} reaches the fallback of `panel`",
+          entry.label
+        );
+      }
+    }
+  }
+
+  /// Their row is drawn whole by `advanced_row` (title and switch): the `panel` fallback would ask "Enabled" a second time.
+  #[test]
+  fn the_switch_panels_are_drawn_by_their_own_row_never_by_the_fallback() {
+    let app = App::new(
+      crate::window::PersistedWindowState::default(),
+      crate::settings::NativeSettings::default(),
+      crate::i18n::I18n::default(),
+    );
+    let p = Palette::of(&app);
+    let rows: Vec<_> = crate::prefs::ENTRIES
+      .iter()
+      .filter(|entry| {
+        matches!(
+          entry.control,
+          Control::Panel(Panel::MultiInstance | Panel::YtDlp)
+        )
+      })
+      .collect();
+    assert_eq!(rows.len(), 2);
+    for entry in rows {
+      assert!(body(&app, p, entry).is_some(), "{}", entry.label);
+    }
+  }
+
   #[test]
   fn the_discord_activity_rows_without_a_hint_take_the_plain_padding() {
     let app = App::new(
@@ -2186,8 +2250,6 @@ mod tests {
         "Download folder",
         "Export all playlists (JSON)",
         "Import playlists (JSON)",
-        "Export Riff account (.rfacc)",
-        "Import Riff account (.rfacc)",
       ]
     );
   }
@@ -2202,31 +2264,5 @@ mod tests {
     assert!(
       crate::prefs::in_category(Category::Advanced).all(|entry| entry.label != "YouTube Account")
     );
-  }
-
-  #[test]
-  fn the_advanced_rows_of_riff_come_first_in_their_order() {
-    let labels: Vec<&str> = crate::prefs::in_category(Category::Advanced)
-      .map(|entry| entry.label)
-      .collect();
-    let riff = [
-      "Create desktop & app menu shortcut",
-      "In-app proxy (YouTube / SoundCloud bypass)",
-      "Song quality",
-      "Minimize to tray on close",
-      "Legacy media key capture (Windows)",
-      "Allow multiple instances",
-      "Online lyrics lookup",
-      "Karaoke word highlighting",
-      "Auto-scroll synced lyrics",
-      "Mesh follows theme intensity",
-      "Autoplay similar tracks",
-      "Discovery mode",
-      "My Wave recommendations",
-      "Jump back in",
-      "Favorite artists",
-      "Home layout",
-    ];
-    assert_eq!(labels[..riff.len()], riff);
   }
 }
