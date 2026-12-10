@@ -43,12 +43,12 @@ const TRANSLATION_HEIGHT: f32 = 24.0;
 const PADDING_SHARE: f32 = 0.42;
 
 /// Lyrics font: weight 600 of `.lyric-line` (`styles.css:2546`), which has no `font-family` and therefore inherits from
-/// `--font-family` (`styles.css:76`), Google Sans.
+/// `--font-family` (`styles.css:76`): here the interface font, so the lyrics follow the `Interface font` setting.
 #[must_use]
 pub fn lyric_font(bold: bool) -> Font {
   Font {
     weight: if bold { Weight::Bold } else { Weight::Semibold },
-    ..Font::with_name(fonts::UI_FAMILY)
+    ..fonts::UI
   }
 }
 
@@ -591,6 +591,12 @@ mod tests {
     };
     let wrapped = LyricsLayout::compute_with(&lyrics, narrow, None, &mut fake_measure);
     assert_eq!(wrapped.boxes[0].height, 2.0 * 14.5 + 16.0);
+  }
+
+  #[test]
+  fn the_lyric_font_is_the_interface_font() {
+    assert_eq!(lyric_font(false).family, fonts::UI.family);
+    assert_eq!(lyric_font(true).weight, Weight::Bold);
   }
 
   #[test]
