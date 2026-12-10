@@ -456,12 +456,13 @@ fn produce(
         return None;
       }
     }
-    let end = (pos + k).min(total);
+    let chunk_end = (pos + k).min(total);
     let began = Instant::now();
+    let began_at = pos;
     let resume = {
       let open = Arc::clone(open);
       Resume {
-        reopen: Box::new(move |offset| open(offset, end)),
+        reopen: Box::new(move |offset| open(offset, chunk_end)),
         backoff: RECONNECT_BACKOFF.to_vec(),
       }
     };
@@ -490,6 +491,8 @@ fn produce(
         "stream: bounded range answered in full, skipping to the offset"
       );
     }
+    // A full answer carries the rest of the title: read it once to `total` instead of asking again.
+    let end = if status == 206 { chunk_end } else { total };
     let mut reader = StreamReader {
       body,
       chunk: Bytes::new(),
@@ -528,6 +531,8 @@ fn produce(
             break;
           }
         }
+        // The range is complete: the error only hit the closing of its body.
+        Err(_) if remaining == 0 => break,
         Err(err) => {
           failure = Some(err.to_string());
           break;
@@ -546,7 +551,9 @@ fn produce(
     if let Some(message) = failure {
       return Some(PipeState::Failed(message));
     }
-    empties = if got == 0 { empties + 1 } else { 0 };
+    // A range that stops short without an error counts as empty, so a trickle of tiny ones ends.
+    let wanted = (end - began_at).min(PIPE_PIECE as u64);
+    empties = if got < wanted { empties + 1 } else { 0 };
     if empties >= 2 {
       return Some(PipeState::Failed("empty ranges".to_string()));
     }
@@ -1404,9 +1411,19 @@ mod tests {
     let open = scripted_open(&asked, |_, a, b| whole(&BIG, a, b));
     let first = first_of(&open, &runtime, 0, 4, 40);
     let reader = chunked_reader(first, 0, 40, 4, open, runtime.handle().clone()).unwrap();
-    std::thread::sleep(Duration::from_millis(100));
+    // Wait for the condition (two ranges buffered), not for a fixed delay; the deadline only bounds a hang.
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while reader.unread() < 8 {
+      assert!(
+        Instant::now() < deadline,
+        "the producer never buffered two ranges"
+      );
+      std::thread::yield_now();
+    }
+    // A producer that ignored the back-pressure would ask a third range within this grace period.
+    std::thread::sleep(Duration::from_millis(50));
     assert_eq!(asked.lock().unwrap().len(), 2);
-    assert!(reader.unread() <= 8);
+    assert_eq!(reader.unread(), 8);
     assert_eq!(read_all(Box::new(reader)), &BIG[..]);
   }
 
@@ -1483,6 +1500,52 @@ mod tests {
     let reader = chunked_fetch(open, 0, 10, 4, runtime.handle()).unwrap();
     assert_eq!(drain(reader), (b"0123".to_vec(), true));
     assert_eq!(asked.lock().unwrap().len(), 3);
+  }
+
+  #[test]
+  fn a_full_answer_on_a_later_range_is_read_once_to_the_end() {
+    let runtime = mt_runtime();
+    let asked = Asked::default();
+    let open = scripted_open(&asked, |call, a, b| {
+      if call == 0 {
+        whole(TEN, a, b)
+      } else {
+        stream_reply(200, vec![b"0123", b"456789"])
+      }
+    });
+    let reader = chunked_fetch(open, 0, 10, 4, runtime.handle()).unwrap();
+    assert_eq!(read_all(reader), TEN);
+    assert_eq!(asked.lock().unwrap().len(), 2);
+  }
+
+  #[test]
+  fn short_clean_ranges_in_a_row_fail() {
+    let runtime = mt_runtime();
+    let asked = Asked::default();
+    let open = scripted_open(&asked, |call, a, b| {
+      let keep = if call == 0 { (b - a) as usize } else { 1 };
+      partial(TEN, a, b, keep, false, true)
+    });
+    let reader = chunked_fetch(open, 0, 10, 4, runtime.handle()).unwrap();
+    let (out, failed) = drain(reader);
+    assert!(failed);
+    assert_eq!(out, b"012345");
+    assert_eq!(asked.lock().unwrap().len(), 3);
+  }
+
+  #[test]
+  fn an_error_after_a_complete_range_is_not_a_failure() {
+    let runtime = mt_runtime();
+    let asked = Asked::default();
+    let open = scripted_open(&asked, |call, a, b| {
+      if a >= b {
+        refused(416, None)
+      } else {
+        partial(TEN, a, b, (b - a) as usize, call == 1, true)
+      }
+    });
+    let reader = chunked_fetch(open, 0, 10, 4, runtime.handle()).unwrap();
+    assert_eq!(drain(reader), (TEN.to_vec(), false));
   }
 
   #[test]
