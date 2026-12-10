@@ -20,9 +20,10 @@ use iced::alignment::{Horizontal, Vertical};
 use iced::widget::text::LineHeight;
 use iced::widget::text_input::{self, Status as InputStatus};
 use iced::widget::{
-  Column, button, column, container, responsive, row, space, stack, text, text_input as input,
+  Column, button, column, container, responsive, row, sensor, space, stack, text,
+  text_input as input,
 };
-use iced::{Background, Border, Color, Element, Fill, Padding, Theme};
+use iced::{Background, Border, Color, Element, Fill, Padding, Size, Theme};
 use std::collections::HashMap;
 
 const SEARCH_ID: &str = "local-search";
@@ -33,13 +34,13 @@ const PAGE_ID: &str = "list-local";
 #[must_use]
 pub fn local_albums(files: &[Track]) -> Vec<(String, String, Option<String>, usize)> {
   let mut albums: Vec<(String, String, Option<String>, usize)> = Vec::new();
-  let mut index: HashMap<String, usize> = HashMap::new();
+  let mut index: HashMap<&str, usize> = HashMap::new();
   for track in files {
     let name = track.album.as_deref().unwrap_or("").trim();
     if name.is_empty() {
       continue;
     }
-    let at = *index.entry(name.to_string()).or_insert_with(|| {
+    let at = *index.entry(name).or_insert_with(|| {
       albums.push((
         name.to_string(),
         track.artist.clone().unwrap_or_default(),
@@ -242,16 +243,18 @@ fn albums_row<'a>(app: &'a App, roles: Roles) -> Option<Element<'a, Message>> {
     _ => None,
   };
   let count = albums.len();
-  Some(albums_strip(
+  let strip = albums_strip(
     app,
     roles,
     count,
     app.ui.local_albums_scroll,
     |offset| ui(UiMessage::LocalAlbumsScrolled(offset)),
-    move || {
+    move |range| {
       albums
         .iter()
         .enumerate()
+        .skip(range.start)
+        .take(range.len())
         .map(|(index, (name, artist, cover, tracks))| {
           let plural = if *tracks == 1 { "" } else { "s" };
           let sub = if artist.is_empty() {
@@ -277,7 +280,18 @@ fn albums_row<'a>(app: &'a App, roles: Roles) -> Option<Element<'a, Message>> {
         })
         .collect()
     },
-  ))
+  );
+  // The strip reports no size of its own: the sensor gives the width the covers are asked for.
+  Some(
+    sensor(strip)
+      .on_show(strip_resized)
+      .on_resize(strip_resized)
+      .into(),
+  )
+}
+
+fn strip_resized(size: Size) -> Message {
+  ui(UiMessage::LocalAlbumsResized(size.width))
 }
 
 /// `.empty-hint` text only.
@@ -416,6 +430,25 @@ mod tests {
     assert_eq!(names, ["Zebra", "Alpha"]);
     assert_eq!(albums[0].1, "A", "artist of the first track");
     assert_eq!(albums[0].3, 2);
+  }
+
+  #[test]
+  fn six_tracks_give_the_same_albums_counts_and_first_cover() {
+    let albums = local_albums(&[
+      track("B", "X", None),
+      track("A", "Y", Some("a1")),
+      track(" B ", "Z", Some("b1")),
+      track("", "Y", Some("none")),
+      track("A", "W", Some("a2")),
+      track("B", "X", Some("b2")),
+    ]);
+    assert_eq!(
+      albums,
+      [
+        ("B".to_string(), "X".to_string(), Some("b1".to_string()), 3),
+        ("A".to_string(), "Y".to_string(), Some("a1".to_string()), 2),
+      ]
+    );
   }
 
   #[test]

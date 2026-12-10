@@ -26,7 +26,7 @@ use iced::{
   Background, Border, Color, ContentFit, Element, Fill, Length, Point, Theme, border, mouse,
 };
 
-const CARD_WIDTH: f32 = 148.0;
+pub(super) const CARD_WIDTH: f32 = 148.0;
 pub const SIZE_DETAIL: f32 = 200.0;
 
 /// Share of `on-surface` in the `--hl` layer of a setting row at the view instant: `.setting-item:hover { --hl: 4% }`

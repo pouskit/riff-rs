@@ -36,6 +36,7 @@ use iced::{
   Rectangle, Renderer, Shadow, Size, Theme, Vector, border, gradient, mouse,
 };
 use material_colors::color::Rgb;
+use std::cell::Cell;
 
 /// Tooltip above the button: the bar touches the bottom of the window.
 fn tip<'a>(content: Element<'a, Message>, label: String) -> Element<'a, Message> {
@@ -1244,12 +1245,44 @@ impl VolumeSlider {
   }
 }
 
+/// Everything the volume slider drawing depends on, as bit patterns (cursor and drag do not change it).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct VolumeKey {
+  value: u32,
+  colors: [u32; 8],
+  size: [u32; 2],
+}
+
+impl VolumeKey {
+  fn new(value: f32, primary: Color, track: Color, size: Size) -> Self {
+    Self {
+      value: value.to_bits(),
+      colors: [
+        primary.r, primary.g, primary.b, primary.a, track.r, track.g, track.b, track.a,
+      ]
+      .map(f32::to_bits),
+      size: [size.width, size.height].map(f32::to_bits),
+    }
+  }
+}
+
+fn volume_key_changed(previous: Option<VolumeKey>, next: VolumeKey) -> bool {
+  previous != Some(next)
+}
+
+#[derive(Default)]
+struct VolumeState {
+  drag: DragState,
+  cache: canvas::Cache,
+  key: Cell<Option<VolumeKey>>,
+}
+
 impl canvas::Program<Message> for VolumeSlider {
-  type State = DragState;
+  type State = VolumeState;
 
   fn update(
     &self,
-    state: &mut DragState,
+    state: &mut VolumeState,
     event: &Event,
     bounds: Rectangle,
     cursor: mouse::Cursor,
@@ -1257,7 +1290,7 @@ impl canvas::Program<Message> for VolumeSlider {
     match event {
       Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left)) if cursor.is_over(bounds) => {
         let at = cursor.position_in(bounds)?;
-        state.dragging = true;
+        state.drag.dragging = true;
         Some(
           canvas::Action::publish(player(PlayerMessage::Volume(Self::value_at(
             at.x,
@@ -1266,13 +1299,13 @@ impl canvas::Program<Message> for VolumeSlider {
           .and_capture(),
         )
       }
-      Event::Mouse(mouse::Event::CursorMoved { position }) if state.dragging => {
+      Event::Mouse(mouse::Event::CursorMoved { position }) if state.drag.dragging => {
         Some(canvas::Action::publish(player(PlayerMessage::Volume(
           Self::value_at(position.x - bounds.x, bounds.width),
         ))))
       }
-      Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left)) if state.dragging => {
-        state.dragging = false;
+      Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left)) if state.drag.dragging => {
+        state.drag.dragging = false;
         Some(canvas::Action::request_redraw())
       }
       _ => None,
@@ -1281,69 +1314,74 @@ impl canvas::Program<Message> for VolumeSlider {
 
   fn draw(
     &self,
-    _state: &DragState,
+    state: &VolumeState,
     renderer: &Renderer,
     _theme: &Theme,
     bounds: Rectangle,
     _cursor: mouse::Cursor,
   ) -> Vec<Geometry> {
-    let mut frame = Frame::new(renderer, bounds.size());
-    frame.scale(tokens::ZOOM);
-    let width = bounds.width / tokens::ZOOM;
-    let height = bounds.height / tokens::ZOOM;
-    // `sync`: the visual position starts at 6 % so the thumb does not touch the edge.
-    let visual = if self.value > 0.0 {
-      0.06 + self.value.clamp(0.0, 1.0) * 0.94
-    } else {
-      0.0
-    };
-    let center = (width - 6.0) * visual + 3.0;
-    let active = (center - 8.0).max(0.0);
-    let inactive = (width - center - 8.0).max(0.0);
-    let (top, bar_height) = (6.0 * height / 28.0, 16.0 * height / 28.0);
-    let radius = |left: f32, right: f32| border::Radius {
-      top_left: left,
-      top_right: right,
-      bottom_right: right,
-      bottom_left: left,
-    };
-    frame.fill(
-      &Path::rounded_rectangle(
-        Point::new(0.0, top),
-        Size::new(active, bar_height),
-        radius(8.0, 3.0),
-      ),
-      self.primary,
-    );
-    frame.fill(
-      &Path::rounded_rectangle(
-        Point::new(width - inactive, top),
-        Size::new(inactive, bar_height),
-        radius(3.0, 8.0),
-      ),
-      Color {
-        a: 0.16,
-        ..self.track
-      },
-    );
-    frame.fill(
-      &Path::rounded_rectangle(
-        Point::new(center - 3.0, 0.0),
-        Size::new(6.0, height),
-        3.0.into(),
-      ),
-      self.primary,
-    );
-    vec![frame.into_geometry()]
+    let key = VolumeKey::new(self.value, self.primary, self.track, bounds.size());
+    if volume_key_changed(state.key.get(), key) {
+      state.cache.clear();
+      state.key.set(Some(key));
+    }
+    vec![state.cache.draw(renderer, bounds.size(), |frame| {
+      frame.scale(tokens::ZOOM);
+      let width = bounds.width / tokens::ZOOM;
+      let height = bounds.height / tokens::ZOOM;
+      // `sync`: the visual position starts at 6 % so the thumb does not touch the edge.
+      let visual = if self.value > 0.0 {
+        0.06 + self.value.clamp(0.0, 1.0) * 0.94
+      } else {
+        0.0
+      };
+      let center = (width - 6.0) * visual + 3.0;
+      let active = (center - 8.0).max(0.0);
+      let inactive = (width - center - 8.0).max(0.0);
+      let (top, bar_height) = (6.0 * height / 28.0, 16.0 * height / 28.0);
+      let radius = |left: f32, right: f32| border::Radius {
+        top_left: left,
+        top_right: right,
+        bottom_right: right,
+        bottom_left: left,
+      };
+      frame.fill(
+        &Path::rounded_rectangle(
+          Point::new(0.0, top),
+          Size::new(active, bar_height),
+          radius(8.0, 3.0),
+        ),
+        self.primary,
+      );
+      frame.fill(
+        &Path::rounded_rectangle(
+          Point::new(width - inactive, top),
+          Size::new(inactive, bar_height),
+          radius(3.0, 8.0),
+        ),
+        Color {
+          a: 0.16,
+          ..self.track
+        },
+      );
+      frame.fill(
+        &Path::rounded_rectangle(
+          Point::new(center - 3.0, 0.0),
+          Size::new(6.0, height),
+          3.0.into(),
+        ),
+        self.primary,
+      );
+    })]
   }
 
   fn mouse_interaction(
     &self,
-    state: &DragState,
+    state: &VolumeState,
     bounds: Rectangle,
     cursor: mouse::Cursor,
   ) -> mouse::Interaction {
-    if state.dragging {
+    if state.drag.dragging {
       mouse::Interaction::Grabbing
     } else if cursor.is_over(bounds) {
       mouse::Interaction::Pointer
@@ -1438,5 +1476,27 @@ mod tests {
     assert_eq!(VolumeSlider::value_at(0.0, width), 0.0);
     assert_eq!(VolumeSlider::value_at(width, width), 1.0);
     assert_eq!(VolumeSlider::value_at(width / 2.0, width), 0.5);
+  }
+
+  #[test]
+  fn the_volume_slider_is_redrawn_only_when_value_color_or_size_changes() {
+    let primary = Color::from_rgb(0.9, 0.2, 0.2);
+    let track = Color::from_rgb(0.8, 0.8, 0.8);
+    let size = Size::new(120.0, 28.0);
+    let base = VolumeKey::new(0.5, primary, track, size);
+    assert!(volume_key_changed(None, base));
+    assert!(!volume_key_changed(
+      Some(base),
+      VolumeKey::new(0.5, primary, track, size)
+    ));
+    let others = [
+      VolumeKey::new(0.51, primary, track, size),
+      VolumeKey::new(0.5, Color::from_rgb(0.9, 0.2, 0.3), track, size),
+      VolumeKey::new(0.5, primary, Color::from_rgb(0.7, 0.8, 0.8), size),
+      VolumeKey::new(0.5, primary, track, Size::new(121.0, 28.0)),
+    ];
+    for other in others {
+      assert!(volume_key_changed(Some(base), other));
+    }
   }
 }

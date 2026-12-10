@@ -464,6 +464,30 @@ pub enum UiMessage {
   QueueScrolled(f32, f32),
   /// Scrolled album row of "My files" (`updateRowFade`).
   LocalAlbumsScrolled(f32),
+  /// Width of the album row of "My files", reported whether its content scrolls or not.
+  LocalAlbumsResized(f32),
+  /// Scrolled "Playlists" page: vertical offset and size of the viewport.
+  PlaylistsScrolled {
+    offset: f32,
+    width: f32,
+    height: f32,
+  },
+  /// Size of the "Playlists" page, reported whether its content scrolls or not.
+  PlaylistsResized {
+    width: f32,
+    height: f32,
+  },
+  /// Scrolled "Albums" page: vertical offset and size of the viewport.
+  SavedAlbumsScrolled {
+    offset: f32,
+    width: f32,
+    height: f32,
+  },
+  /// Size of the "Albums" page, reported whether its content scrolls or not.
+  SavedAlbumsResized {
+    width: f32,
+    height: f32,
+  },
   /// Button "Copy error & diagnostics" (`#btn-copy-search-err`, `app.js:10004`).
   CopySearchError,
   HistoryOpen(usize),
@@ -612,6 +636,14 @@ pub struct PanelControls {
   pub generation: u64,
 }
 
+/// Viewport of a scrolled page, as reported by its scrollable.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct GridViewport {
+  pub offset: f32,
+  pub width: f32,
+  pub height: f32,
+}
+
 /// Screen state, excluding saved data.
 #[derive(Debug, Clone, Default)]
 pub struct Ui {
@@ -662,6 +694,16 @@ pub struct Ui {
   pub card_hover: Option<(CardGrid, usize)>,
   /// Horizontal scrolling of the album row of "My files".
   pub local_albums_scroll: f32,
+  /// Width of the album row of "My files" as laid out, `None` until the row is shown.
+  pub local_albums_width: Option<f32>,
+  /// Last scroll event of the "Playlists" page; `None` until the page reports one.
+  pub playlists_view: Option<GridViewport>,
+  /// Size of the "Playlists" page as laid out, `None` until the page is shown.
+  pub playlists_size: Option<iced::Size>,
+  /// Last scroll event of the "Albums" page; `None` until the page reports one.
+  pub saved_albums_view: Option<GridViewport>,
+  /// Size of the "Albums" page as laid out, `None` until the page is shown.
+  pub saved_albums_size: Option<iced::Size>,
   pub dropped: Vec<std::path::PathBuf>,
   pub drop_generation: u64,
   /// Ordinal of the widget that had focus before the overlay.
