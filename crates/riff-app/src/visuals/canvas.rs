@@ -7,6 +7,7 @@ use iced::widget::canvas::{
   self, Fill, Frame, Geometry, LineCap, LineJoin, Path, Stroke, Style, fill,
 };
 use iced::{Color, Point, Rectangle, Renderer, Size, Theme, Vector, mouse};
+use std::cell::Cell;
 use std::f32::consts::{PI, TAU};
 
 /// Draws the closed contour of `drawConnectedLiquidWave` (tension 0.18).
@@ -441,19 +442,74 @@ impl PanelEars {
   }
 }
 
+/// Everything the ears drawing depends on, as bit patterns.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct EarsKey {
+  radius: u32,
+  color: [u32; 4],
+  size: [u32; 2],
+}
+
+impl EarsKey {
+  fn new(radius: f32, color: Color, size: Size) -> Self {
+    Self {
+      radius: radius.to_bits(),
+      color: [color.r, color.g, color.b, color.a].map(f32::to_bits),
+      size: [size.width, size.height].map(f32::to_bits),
+    }
+  }
+}
+
+fn ears_key_changed(previous: Option<EarsKey>, next: EarsKey) -> bool {
+  previous != Some(next)
+}
+
+#[derive(Default)]
+pub struct EarsState {
+  cache: canvas::Cache,
+  key: Cell<Option<EarsKey>>,
+}
+
 impl<Message> canvas::Program<Message> for PanelEars {
-  type State = ();
+  type State = EarsState;
 
   fn draw(
     &self,
-    _state: &(),
+    state: &EarsState,
     renderer: &Renderer,
     _theme: &Theme,
     bounds: Rectangle,
     _cursor: mouse::Cursor,
   ) -> Vec<Geometry> {
-    let mut frame = Frame::new(renderer, bounds.size());
-    frame.fill(&self.path(bounds.width), self.color);
-    vec![frame.into_geometry()]
+    let key = EarsKey::new(self.radius, self.color, bounds.size());
+    if ears_key_changed(state.key.get(), key) {
+      state.cache.clear();
+      state.key.set(Some(key));
+    }
+    vec![state.cache.draw(renderer, bounds.size(), |frame| {
+      frame.fill(&self.path(bounds.width), self.color);
+    })]
+  }
+}
+
+#[cfg(test)]
+mod ears_cache_tests {
+  use super::*;
+
+  fn key() -> EarsKey {
+    EarsKey::new(26.0, Color::from_rgb(0.1, 0.2, 0.3), Size::new(300.0, 26.0))
+  }
+
+  #[test]
+  fn ears_are_redrawn_when_the_radius_color_or_size_changes() {
+    let base = key();
+    assert!(ears_key_changed(None, base));
+    assert!(!ears_key_changed(Some(base), key()));
+    let radius = EarsKey::new(27.0, Color::from_rgb(0.1, 0.2, 0.3), Size::new(300.0, 26.0));
+    let color = EarsKey::new(26.0, Color::from_rgb(0.1, 0.2, 0.4), Size::new(300.0, 26.0));
+    let size = EarsKey::new(26.0, Color::from_rgb(0.1, 0.2, 0.3), Size::new(301.0, 26.0));
+    for other in [radius, color, size] {
+      assert!(ears_key_changed(Some(base), other));
+    }
   }
 }
