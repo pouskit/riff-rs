@@ -2438,18 +2438,22 @@ fn pill_button<'a>(p: Palette, label: String, message: Message) -> Element<'a, M
   .padding(Padding::from([0.0, metrics::CUSTOMIZER_RESET_PADDING_X]))
   .height(metrics::CUSTOMIZER_RESET_HEIGHT)
   .on_press(message.clone())
-  .style(move |_, status| {
+  .style(move |theme, status| {
     let background = if matches!(status, button::Status::Hovered | button::Status::Pressed) {
       p.roles.highest
     } else {
       p.roles.high
     };
-    button::Style {
-      background: Some(Background::Color(background)),
-      text_color: p.roles.variant,
-      border: border::rounded(9999),
-      ..button::Style::default()
-    }
+    outlined(
+      theme,
+      status,
+      button::Style {
+        background: Some(Background::Color(background)),
+        text_color: p.roles.variant,
+        border: border::rounded(9999),
+        ..button::Style::default()
+      },
+    )
   });
   focusable(widget)
     .on_activate(Some(message))
