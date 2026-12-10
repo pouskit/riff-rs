@@ -57,7 +57,7 @@ pub fn bytes() -> Vec<Cow<'static, [u8]>> {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum UiFont {
-  /// Segoe UI Variable Text when installed, otherwise Segoe UI.
+  /// Segoe UI Variable when installed (its default optical size is Text), otherwise Segoe UI.
   System,
   SegoeUi,
   Bahnschrift,
@@ -101,7 +101,7 @@ impl UiFont {
   const fn families(self) -> &'static [&'static str] {
     match self {
       Self::GoogleSans => &[UI_FAMILY],
-      Self::System => &["Segoe UI Variable Text", "Segoe UI"],
+      Self::System => &["Segoe UI Variable", "Segoe UI"],
       Self::SegoeUi => &["Segoe UI"],
       Self::Bahnschrift => &["Bahnschrift"],
       Self::Arial => &["Arial"],
@@ -233,7 +233,7 @@ mod tests {
 
   #[test]
   fn the_system_font_prefers_the_variable_segoe_then_plain_segoe() {
-    assert_eq!(resolve(UiFont::System, |_| true), "Segoe UI Variable Text");
+    assert_eq!(resolve(UiFont::System, |_| true), "Segoe UI Variable");
     assert_eq!(
       resolve(UiFont::System, |name| name == "Segoe UI"),
       "Segoe UI"
