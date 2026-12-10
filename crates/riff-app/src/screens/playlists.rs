@@ -1,7 +1,7 @@
 //! "Playlists" screen: list of playlists.
 
 use super::common::{
-  Card, card_with_context, empty_hint, playlist_cover_url, title_line, wrap_cards,
+  CARD_WIDTH, Card, card_with_context, empty_hint, playlist_cover_url, title_line, wrap_cards,
 };
 use crate::app::{App, Message};
 use crate::theme::tokens;
@@ -14,8 +14,7 @@ use std::ops::Range;
 /// Playlists asked for before the page has reported its size.
 pub const INITIAL_WANTED: usize = 48;
 
-/// Width of a card (`common::CARD_WIDTH`) and the gap of the wrapped row.
-const CARD_WIDTH: f32 = 148.0;
+/// Gap of the wrapped row (`common::wrap_cards`).
 const CARD_GAP: f32 = 4.0;
 /// Default line height of iced text, relative to the font size.
 const LINE_HEIGHT: f32 = 1.3;
