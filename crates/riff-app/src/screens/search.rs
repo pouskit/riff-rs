@@ -318,6 +318,18 @@ fn result_card<'a>(
 /// Cards kept on each side of the visible part of an album strip.
 const STRIP_MARGIN: usize = 2;
 
+/// Cards the first built card of a strip is aligned to: it moves by whole blocks only, so the widget
+/// states kept by slot (hover, focus) are reassigned to other cards less often.
+const STRIP_BLOCK: usize = 8;
+
+/// First card of the window of a strip scrolled by `offset`.
+#[must_use]
+pub fn strip_start(offset: f32) -> usize {
+  let pitch = metrics::CARD_WIDTH + metrics::ROW_GAP;
+  let first = (offset.max(0.0) / pitch).floor() as usize;
+  first.saturating_sub(STRIP_MARGIN) / STRIP_BLOCK * STRIP_BLOCK
+}
+
 /// Cards to build for a strip of `count` cards seen through `width` and scrolled by `offset`, with the
 /// widths of the spacers before and after them: the strip keeps its full width, so the scroll bar and
 /// offsets are those of a strip that is built whole. An offset beyond the content is clamped.
@@ -325,9 +337,8 @@ pub fn strip_window(count: usize, offset: f32, width: f32) -> (std::ops::Range<u
   let pitch = metrics::CARD_WIDTH + metrics::ROW_GAP;
   let content = (count as f32 * pitch - metrics::ROW_GAP).max(0.0);
   let offset = offset.max(0.0).min((content - width).max(0.0));
-  let first = (offset / pitch).floor() as usize;
   let last = ((offset + width) / pitch).ceil() as usize;
-  let start = first.saturating_sub(STRIP_MARGIN).min(count);
+  let start = strip_start(offset).min(count);
   let end = last.saturating_add(STRIP_MARGIN).min(count).max(start);
   (
     start..end,

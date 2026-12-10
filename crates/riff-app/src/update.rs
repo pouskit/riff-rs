@@ -2720,7 +2720,14 @@ impl App {
         Vec::new()
       }
       UiMessage::SearchAlbumsScrolled(offset) => {
-        self.ui.search.albums_scroll = offset;
+        let search = &mut self.ui.search;
+        // The cards shift between the slots of the strip: the widget states no longer match the cards.
+        if crate::screens::search::strip_start(offset)
+          != crate::screens::search::strip_start(search.albums_scroll)
+        {
+          search.album_hover = None;
+        }
+        search.albums_scroll = offset;
         Vec::new()
       }
       UiMessage::CardHover(grid, index, entered) => {
@@ -2743,7 +2750,17 @@ impl App {
         });
         Vec::new()
       }
+      UiMessage::SavedAlbumsResized { width, height } => {
+        self.ui.saved_albums_size = Some(iced::Size::new(width, height));
+        Vec::new()
+      }
       UiMessage::LocalAlbumsScrolled(offset) => {
+        if crate::screens::search::strip_start(offset)
+          != crate::screens::search::strip_start(self.ui.local_albums_scroll)
+          && matches!(self.ui.card_hover, Some((crate::ui::CardGrid::Local, _)))
+        {
+          self.ui.card_hover = None;
+        }
         self.ui.local_albums_scroll = offset;
         Vec::new()
       }

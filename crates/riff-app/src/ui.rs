@@ -470,6 +470,11 @@ pub enum UiMessage {
     width: f32,
     height: f32,
   },
+  /// Size of the "Albums" page, reported whether its content scrolls or not.
+  SavedAlbumsResized {
+    width: f32,
+    height: f32,
+  },
   /// Button "Copy error & diagnostics" (`#btn-copy-search-err`, `app.js:10004`).
   CopySearchError,
   HistoryOpen(usize),
@@ -678,6 +683,8 @@ pub struct Ui {
   pub local_albums_scroll: f32,
   /// Last scroll event of the "Albums" page; `None` until the page reports one.
   pub saved_albums_view: Option<GridViewport>,
+  /// Size of the "Albums" page as laid out, `None` until the page is shown.
+  pub saved_albums_size: Option<iced::Size>,
   pub dropped: Vec<std::path::PathBuf>,
   pub drop_generation: u64,
   /// Ordinal of the widget that had focus before the overlay.

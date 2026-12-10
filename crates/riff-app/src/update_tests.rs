@@ -3876,6 +3876,88 @@ fn the_albums_grid_asks_only_for_the_visible_rows_once_scrolled() {
 }
 
 #[test]
+fn the_sidebar_covers_stay_inside_the_budget_prefix_on_a_long_playlists_grid() {
+  let mut app = app();
+  app.data.playlists = (0..300)
+    .map(|index| crate::user_data::Playlist {
+      cover: Some(format!("p{index}")),
+      ..crate::user_data::Playlist::default()
+    })
+    .collect();
+  app.data.sidebar_pinned_tracks = vec![Track {
+    thumbnail: Some("pinned".to_string()),
+    ..track("pin")
+  }];
+  app.update(Message::Navigate(Screen::Playlists));
+  let wanted = app.wanted_images();
+  let position = wanted
+    .iter()
+    .position(|key| key.url == "pinned" && key.size == crate::images::SIZE_ROW)
+    .expect("the pinned cover of the sidebar is wanted");
+  let before: usize = wanted[..position]
+    .iter()
+    .map(|key| key.size as usize * key.size as usize * 4)
+    .sum();
+  assert!(before <= crate::images::BUDGET_BYTES, "{before}");
+}
+
+#[test]
+fn the_albums_grid_asks_for_every_card_once_a_resize_shows_them_all() {
+  let mut app = app();
+  app.data.saved_albums = saved_albums(40);
+  app.update(Message::Navigate(Screen::Albums));
+  ui(
+    &mut app,
+    UiMessage::SavedAlbumsScrolled {
+      offset: 0.0,
+      width: 1280.0,
+      height: 720.0,
+    },
+  );
+  assert!(card_covers(&app).len() < 40);
+  // The page grew until the 40 cards fit: the scrollable stays silent, the sensor reports the size.
+  ui(
+    &mut app,
+    UiMessage::SavedAlbumsResized {
+      width: 2400.0,
+      height: 2000.0,
+    },
+  );
+  assert_eq!(card_covers(&app).len(), 40);
+}
+
+#[test]
+fn the_albums_grid_asks_past_the_initial_cards_when_the_page_fits_them_all() {
+  let mut app = app();
+  app.data.saved_albums = saved_albums(100);
+  app.update(Message::Navigate(Screen::Albums));
+  ui(
+    &mut app,
+    UiMessage::SavedAlbumsResized {
+      width: 3800.0,
+      height: 9000.0,
+    },
+  );
+  assert_eq!(card_covers(&app).len(), 100);
+}
+
+#[test]
+fn a_strip_scroll_that_moves_the_window_clears_the_card_hover() {
+  let mut app = app();
+  let pitch = crate::theme::tokens::search_results::CARD_WIDTH
+    + crate::theme::tokens::search_results::ROW_GAP;
+  app.ui.card_hover = Some((crate::ui::CardGrid::Local, 3));
+  ui(&mut app, UiMessage::LocalAlbumsScrolled(2.0));
+  assert_eq!(app.ui.card_hover, Some((crate::ui::CardGrid::Local, 3)));
+  ui(&mut app, UiMessage::LocalAlbumsScrolled(100.0 * pitch));
+  assert_eq!(app.ui.card_hover, None);
+  app.ui.search.albums_scroll = 100.0 * pitch;
+  app.ui.search.album_hover = Some(3);
+  ui(&mut app, UiMessage::SearchAlbumsScrolled(0.0));
+  assert_eq!(app.ui.search.album_hover, None);
+}
+
+#[test]
 fn the_local_albums_strip_asks_only_for_the_window_around_its_scroll() {
   let mut app = app();
   app.data.local_files = (0..500)

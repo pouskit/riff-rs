@@ -11,7 +11,7 @@ use crate::theme::tokens::home as page;
 use crate::theme::tokens::search_results as card;
 use crate::ui::{CardGrid, UiMessage};
 use iced::alignment::Horizontal;
-use iced::widget::{Column, Row, container, responsive, space, text};
+use iced::widget::{Column, Row, container, keyed_column, responsive, sensor, space, text};
 use iced::{Element, Fill, Padding, Size};
 use std::ops::Range;
 
@@ -141,7 +141,7 @@ fn hint<'a>(app: &App, roles: Roles, side: f32) -> Element<'a, Message> {
 #[must_use]
 pub fn view(app: &App) -> Element<'_, Message> {
   let roles = Roles::of(app);
-  responsive(move |size| {
+  let page = responsive(move |size| {
     let albums = &app.data.saved_albums;
     let offset = app.ui.saved_albums_view.map_or(0.0, |view| view.offset);
     let window = grid_window(size, albums.len(), offset);
@@ -189,15 +189,22 @@ pub fn view(app: &App) -> Element<'_, Message> {
           )
         })
         .collect();
-      let mut rows = Column::new().spacing(metrics::GRID_GAP - card::CARD_LIFT);
+      // Keyed by the absolute row: the widget states (hover, focus) follow their card when the window moves.
       let mut cards = cards.into_iter();
-      loop {
-        let row: Vec<_> = cards.by_ref().take(columns).collect();
-        if row.is_empty() {
+      let mut built = Vec::new();
+      for row in window.rows.clone() {
+        let row_cards: Vec<_> = cards.by_ref().take(columns).collect();
+        if row_cards.is_empty() {
           break;
         }
-        rows = rows.push(Row::with_children(row).spacing(metrics::GRID_GAP));
+        built.push((
+          row,
+          Row::with_children(row_cards)
+            .spacing(metrics::GRID_GAP)
+            .into(),
+        ));
       }
+      let rows = keyed_column(built).spacing(metrics::GRID_GAP - card::CARD_LIFT);
       Column::new()
         .push(space().height(window.top))
         .push(rows)
@@ -225,8 +232,16 @@ pub fn view(app: &App) -> Element<'_, Message> {
       .into()
   })
   .width(Fill)
-  .height(Fill)
-  .into()
+  .height(Fill);
+  // `on_scroll` is silent while the content fits: the sensor reports the size of the page in every case.
+  sensor(page).on_show(resized).on_resize(resized).into()
+}
+
+fn resized(size: Size) -> Message {
+  Message::Ui(UiMessage::SavedAlbumsResized {
+    width: size.width,
+    height: size.height,
+  })
 }
 
 #[cfg(test)]

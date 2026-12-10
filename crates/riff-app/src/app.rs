@@ -1416,6 +1416,7 @@ impl App {
     if matches!(screen, Screen::Albums | Screen::Library) {
       // The scrollables restart at the top: the windows built from the old offsets would be empty.
       self.ui.saved_albums_view = None;
+      self.ui.saved_albums_size = None;
       self.ui.local_albums_scroll = 0.0;
     }
     self.ui.search.history_open = false;
@@ -1489,6 +1490,20 @@ impl App {
       }
     }
     add(self.ui.search.icon_cover.clone(), images::SIZE_ROW);
+    // Bounded interface covers come before the cards of the screen: a long grid must not push them out of the cache budget.
+    let mut feed = Vec::new();
+    screen_chrome::feed_cover_urls(self, &mut feed);
+    screen_chrome::queue_panel_cover_urls(self, &mut feed);
+    feed
+      .into_iter()
+      .for_each(|url| add(Some(url), images::SIZE_ROW));
+    if self.ui.search.history_open {
+      self
+        .data
+        .search_history_matching(&self.ui.search.input)
+        .iter()
+        .for_each(|entry| add(entry.thumb_url(), images::SIZE_ROW));
+    }
     match self.screen {
       Screen::Home => {
         let mut urls = Vec::new();
@@ -1499,11 +1514,16 @@ impl App {
       }
       Screen::Albums => {
         let albums = &self.data.saved_albums;
-        let shown = self.ui.saved_albums_view.map_or(
+        let view = self.ui.saved_albums_view;
+        let size = self
+          .ui
+          .saved_albums_size
+          .or_else(|| view.map(|view| iced::Size::new(view.width, view.height)));
+        let shown = size.map_or(
           0..albums.len().min(crate::screens::albums::INITIAL_WANTED),
-          |view| {
-            let size = iced::Size::new(view.width, view.height);
-            crate::screens::albums::grid_window(size, albums.len(), view.offset).cards(albums.len())
+          |size| {
+            let offset = view.map_or(0.0, |view| view.offset);
+            crate::screens::albums::grid_window(size, albums.len(), offset).cards(albums.len())
           },
         );
         albums
@@ -1581,19 +1601,6 @@ impl App {
         );
       }
       _ => {}
-    }
-    let mut feed = Vec::new();
-    screen_chrome::feed_cover_urls(self, &mut feed);
-    screen_chrome::queue_panel_cover_urls(self, &mut feed);
-    feed
-      .into_iter()
-      .for_each(|url| add(Some(url), images::SIZE_ROW));
-    if self.ui.search.history_open {
-      self
-        .data
-        .search_history_matching(&self.ui.search.input)
-        .iter()
-        .for_each(|entry| add(entry.thumb_url(), images::SIZE_ROW));
     }
     wanted
   }
