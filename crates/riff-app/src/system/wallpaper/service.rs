@@ -36,9 +36,13 @@ const COMMIT_SETTLE_DELAY: Duration = Duration::from_millis(120);
 const SPAM_THRESHOLD: Duration = Duration::from_millis(80);
 const SPAM_SETTLE: Duration = Duration::from_millis(40);
 const SUPERSEDE_GRACE_SECS: f64 = 5.0;
+const STOP_JOIN_TIMEOUT: Duration = Duration::from_secs(2);
+const JOIN_POLL_INTERVAL: Duration = Duration::from_millis(10);
+/// Upper bound for a computed idle wait; only guards `Duration` conversion of absurd deadlines.
+const MAX_WAIT: Duration = Duration::from_secs(3600);
 
 #[derive(Debug)]
-enum WorkerMsg {
+pub(super) enum WorkerMsg {
   State(
     Box<(
       WallpaperSyncConfig,
@@ -63,7 +67,7 @@ struct BuiltWallpaper {
 }
 
 #[derive(Debug)]
-struct BuildDone {
+pub(super) struct BuildDone {
   generation: u64,
   build_id: u64,
   is_prefetch: bool,
@@ -243,7 +247,7 @@ impl WallpaperCommitter {
       cvar.notify_all();
     }
     if let Some(join) = self.join.take() {
-      let _ = join.join();
+      join_bounded(join, STOP_JOIN_TIMEOUT);
     }
   }
 }
@@ -322,6 +326,71 @@ fn should_release_idle_overlay(
   due_in_secs.is_none_or(|due| due > fade_lead + 2.0)
 }
 
+/// Negative-result memory for the look-ahead build: stops the worker from re-spawning a
+/// prefetch for a key that just failed (offline, bad cover) on every wake-up.
+#[derive(Debug, Default)]
+struct PrefetchFailure {
+  key: Option<String>,
+}
+
+impl PrefetchFailure {
+  fn record(&mut self, key: String) {
+    self.key = Some(key);
+  }
+
+  fn blocks(&self, key: &str) -> bool {
+    self.key.as_deref() == Some(key)
+  }
+
+  fn clear(&mut self) {
+    self.key = None;
+  }
+}
+
+/// How long the worker may sleep before the next time-driven action.
+/// `None` means nothing is scheduled: block until a message arrives.
+/// A deadline already passed (not consumed by the `tick` that just ran) yields `TICK_INTERVAL`, never zero.
+fn worker_wait(
+  windows_alive: bool,
+  coalescer_in: Option<Duration>,
+  fade_fire_in: Option<f64>,
+  prefetch_in: Option<f64>,
+) -> Option<Duration> {
+  let secs = |s: f64| {
+    if s > 0.0 {
+      Duration::try_from_secs_f64(s).map_or(MAX_WAIT, |d| d.min(MAX_WAIT))
+    } else {
+      TICK_INTERVAL
+    }
+  };
+  let coalescer = coalescer_in.map(|d| if d.is_zero() { TICK_INTERVAL } else { d });
+  let earliest = [coalescer, fade_fire_in.map(secs), prefetch_in.map(secs)]
+    .into_iter()
+    .flatten()
+    .min();
+  if windows_alive {
+    return Some(earliest.map_or(TICK_INTERVAL, |d| d.min(TICK_INTERVAL)));
+  }
+  earliest
+}
+
+/// Joins `join` within `timeout`; on timeout the handle is dropped (thread detached) and `false` is returned.
+fn join_bounded(join: JoinHandle<()>, timeout: Duration) -> bool {
+  let deadline = Instant::now() + timeout;
+  while !join.is_finished() {
+    if Instant::now() >= deadline {
+      tracing::warn!(
+        timeout_ms = timeout.as_millis() as u64,
+        "wallpaper-sync worker did not stop in time; detaching it"
+      );
+      return false;
+    }
+    std::thread::sleep(JOIN_POLL_INTERVAL);
+  }
+  let _ = join.join();
+  true
+}
+
 pub struct WorkerHandle {
   tx: Sender<WorkerMsg>,
   abort_fade: Arc<AtomicBool>,
@@ -383,6 +452,19 @@ impl WorkerHandle {
       .send(WorkerMsg::State(Box::new((config, current, next, version))));
   }
 
+  /// Handle without a worker thread, for controller tests; the receiver observes sent messages.
+  #[cfg(test)]
+  pub(super) fn for_test() -> (Self, Receiver<WorkerMsg>) {
+    let (tx, rx) = mpsc::channel();
+    let handle = Self {
+      tx,
+      abort_fade: Arc::new(AtomicBool::new(false)),
+      state_version: Arc::new(AtomicU64::new(1)),
+      join: None,
+    };
+    (handle, rx)
+  }
+
   pub fn disable(&self) {
     self.abort_fade.store(true, Ordering::Release);
     self.state_version.fetch_add(1, Ordering::Release);
@@ -398,7 +480,7 @@ impl WorkerHandle {
   pub fn stop(mut self) {
     self.request_stop();
     if let Some(join) = self.join.take() {
-      let _ = join.join();
+      join_bounded(join, STOP_JOIN_TIMEOUT);
     }
   }
 }
@@ -436,6 +518,7 @@ struct WallpaperService {
   active_build: Option<(u64, String)>,
   active_build_has_cover: bool,
   active_prefetch: Option<(u64, String)>,
+  failed_prefetch: PrefetchFailure,
   latest_build_id: Arc<AtomicU64>,
   next_prefetch_id: u64,
   generation: u64,
@@ -517,6 +600,7 @@ impl WallpaperService {
       active_build: None,
       active_build_has_cover: false,
       active_prefetch: None,
+      failed_prefetch: PrefetchFailure::default(),
       latest_build_id: Arc::new(AtomicU64::new(0)),
       next_prefetch_id: 0,
       generation: 1,
@@ -617,6 +701,71 @@ impl WallpaperService {
 
   fn fade_lead(&self) -> f64 {
     f64::from(self.config.transition_arm_lead) + f64::from(self.config.transition_settle)
+  }
+
+  /// Seconds until the prepared fade must be armed and fired (`<= 0` when due); `None` without a scheduled fade.
+  fn fade_fire_in(&self) -> Option<f64> {
+    self.prepared.as_ref()?;
+    self
+      .scheduler
+      .due_in(self.clock())
+      .map(|due| due - self.fade_lead())
+  }
+
+  /// Seconds until the next-track prefetch must start (`<= 0` when due); `None` when it is not eligible.
+  fn prefetch_due_in(&self) -> Option<f64> {
+    if !(self.config.prefetch_enabled
+      && self.current.is_some()
+      && self.prepared.is_none()
+      && self.active_prefetch.is_none()
+      && self.active_build.is_none()
+      && self.coalescer.next_deadline().is_none()
+      && self.armed.is_none())
+    {
+      return None;
+    }
+    let next = self.next_candidate.as_ref()?;
+    let key = self.key_of(next);
+    if self.applied_key.as_deref() == Some(key.as_str()) || self.failed_prefetch.blocks(&key) {
+      return None;
+    }
+    if self.config.prefetch_eager {
+      Some(0.0)
+    } else {
+      self
+        .scheduler
+        .remaining(self.clock())
+        .map(|rem| rem - f64::from(self.config.prefetch_lead_seconds))
+    }
+  }
+
+  /// Idle wait before the next `tick` is needed, computed after `tick` ran.
+  fn idle_wait(&self) -> Option<Duration> {
+    let coalescer_in = self
+      .coalescer
+      .next_deadline()
+      .map(|d| d.saturating_duration_since(Instant::now()));
+    // Eager prefetch depends on events only (messages, `BuildDone`), never on time.
+    let prefetch_in = if self.config.prefetch_eager {
+      None
+    } else {
+      self.prefetch_due_in()
+    };
+    // `plan` refuses to schedule within `MIN_FIRE_INTERVAL` of the last fire: wake when it may.
+    let replan_in = self
+      .prepared
+      .as_ref()
+      .and_then(|_| self.scheduler.replan_in(self.clock()));
+    let fade_in = match (self.fade_fire_in(), replan_in) {
+      (Some(a), Some(b)) => Some(a.min(b)),
+      (a, b) => a.or(b),
+    };
+    worker_wait(
+      self.dual_overlay.is_some() || self.armed.is_some(),
+      coalescer_in,
+      fade_in,
+      prefetch_in,
+    )
   }
 
   fn can_fade_fallback(&self) -> bool {
@@ -1062,6 +1211,7 @@ impl WallpaperService {
       self.applied_style = None;
       self.last_layout_check = None;
       self.generation += 1;
+      self.failed_prefetch.clear();
       self.coalescer.reset();
       if self.current_wallpaper.is_none() {
         self.spawn_load_original();
@@ -1079,6 +1229,7 @@ impl WallpaperService {
     let sig_changed = self.signature() != prev_sig;
     if sig_changed {
       self.generation += 1;
+      self.failed_prefetch.clear();
       self.latest_build_id.fetch_add(1, Ordering::Release);
       self.cancel_schedule(Some("settings changed"));
       self.coalescer.clear();
@@ -1126,6 +1277,7 @@ impl WallpaperService {
     }
     self.enabled = false;
     self.generation += 1;
+    self.failed_prefetch.clear();
     self.latest_build_id.fetch_add(1, Ordering::Release);
     self.cancel_schedule(Some("disabled"));
     self.coalescer.reset();
@@ -1159,11 +1311,18 @@ impl WallpaperService {
         .as_ref()
         .is_some_and(|(id, _)| *id == done.build_id)
       {
-        self.active_prefetch = None;
-        if let Some(built) = done.result
-          && self.applied_key.as_deref() != Some(built.key.as_str())
-        {
-          self.prepared = Some(built);
+        let key = self.active_prefetch.take().map(|(_, key)| key);
+        match done.result {
+          Some(built) => {
+            if self.applied_key.as_deref() != Some(built.key.as_str()) {
+              self.prepared = Some(built);
+            }
+          }
+          None => {
+            if let Some(key) = key {
+              self.failed_prefetch.record(key);
+            }
+          }
         }
       }
       return;
@@ -1206,26 +1365,10 @@ impl WallpaperService {
     }
 
     // 1. Prefetch next track when ready.
-    if self.config.prefetch_enabled
-      && self.current.is_some()
-      && self.prepared.is_none()
-      && self.active_prefetch.is_none()
-      && self.active_build.is_none()
-      && self.coalescer.next_deadline().is_none()
-      && self.armed.is_none()
+    if self.prefetch_due_in().is_some_and(|due| due <= 0.0)
       && let Some(next) = self.next_candidate.clone()
     {
-      let should_prefetch = if self.config.prefetch_eager {
-        true
-      } else {
-        self
-          .scheduler
-          .remaining(self.clock())
-          .is_some_and(|rem| rem <= f64::from(self.config.prefetch_lead_seconds))
-      };
-      if should_prefetch && self.applied_key.as_deref() != Some(self.key_of(&next).as_str()) {
-        self.spawn_build(next, true);
-      }
+      self.spawn_build(next, true);
     }
 
     // 2. Schedule fade if a prepared next track exists.
@@ -1243,8 +1386,7 @@ impl WallpaperService {
     if self.armed.is_none()
       && self.prepared.is_some()
       && desktop_capture_capability() == DesktopCaptureCapability::FullDesktop
-      && let Some(due) = self.scheduler.due_in(self.clock())
-      && due <= self.fade_lead()
+      && self.fade_fire_in().is_some_and(|due| due <= 0.0)
       && self.can_fade_fallback()
     {
       let base_expanded = self
@@ -1255,10 +1397,7 @@ impl WallpaperService {
     }
 
     // 4. Fire fade when deadline enters lead window.
-    if self.prepared.is_some()
-      && let Some(due) = self.scheduler.due_in(self.clock())
-      && due <= self.fade_lead()
-    {
+    if self.fade_fire_in().is_some_and(|due| due <= 0.0) {
       let Some(built) = self.prepared.take() else {
         return;
       };
@@ -1326,14 +1465,16 @@ impl WallpaperService {
   fn run(&mut self, rx: Receiver<WorkerMsg>) {
     loop {
       let first = if self.enabled {
-        let wait = self.coalescer.next_deadline().map_or(TICK_INTERVAL, |d| {
-          d.saturating_duration_since(Instant::now())
-            .min(TICK_INTERVAL)
-        });
-        match rx.recv_timeout(wait) {
-          Ok(m) => Some(m),
-          Err(RecvTimeoutError::Timeout) => None,
-          Err(RecvTimeoutError::Disconnected) => break,
+        match self.idle_wait() {
+          Some(wait) => match rx.recv_timeout(wait) {
+            Ok(m) => Some(m),
+            Err(RecvTimeoutError::Timeout) => None,
+            Err(RecvTimeoutError::Disconnected) => break,
+          },
+          None => match rx.recv() {
+            Ok(m) => Some(m),
+            Err(_) => break,
+          },
         }
       } else {
         match rx.recv() {
@@ -1553,5 +1694,107 @@ mod tests {
     committer.cancel_pending_and_wait_idle(|| pumped.store(true, Ordering::Release));
     assert!(pumped.load(Ordering::Acquire));
     assert!(helper.join().is_ok());
+  }
+
+  #[test]
+  fn worker_wait_idle_without_windows_or_deadline_blocks() {
+    assert_eq!(worker_wait(false, None, None, None), None);
+  }
+
+  #[test]
+  fn worker_wait_ticks_while_thread_windows_are_alive() {
+    assert_eq!(
+      worker_wait(true, None, Some(30.0), Some(20.0)),
+      Some(TICK_INTERVAL)
+    );
+  }
+
+  #[test]
+  fn worker_wait_keeps_a_closer_coalescer_deadline_while_windows_are_alive() {
+    assert_eq!(
+      worker_wait(true, Some(Duration::from_millis(40)), None, None),
+      Some(Duration::from_millis(40))
+    );
+  }
+
+  #[test]
+  fn worker_wait_uses_coalescer_deadline() {
+    assert_eq!(
+      worker_wait(false, Some(Duration::from_millis(30)), None, None),
+      Some(Duration::from_millis(30))
+    );
+  }
+
+  #[test]
+  fn worker_wait_sleeps_until_fade_fire_point() {
+    assert_eq!(
+      worker_wait(false, None, Some(8.5), None),
+      Some(Duration::from_secs_f64(8.5))
+    );
+  }
+
+  #[test]
+  fn worker_wait_takes_the_earliest_deadline() {
+    assert_eq!(
+      worker_wait(false, Some(Duration::from_millis(30)), Some(8.5), Some(2.0)),
+      Some(Duration::from_millis(30))
+    );
+    assert_eq!(
+      worker_wait(false, None, Some(8.5), Some(2.0)),
+      Some(Duration::from_secs(2))
+    );
+  }
+
+  #[test]
+  fn worker_wait_never_returns_zero_for_a_passed_deadline() {
+    assert_eq!(
+      worker_wait(false, None, Some(-0.2), None),
+      Some(TICK_INTERVAL)
+    );
+    assert_eq!(
+      worker_wait(false, None, None, Some(0.0)),
+      Some(TICK_INTERVAL)
+    );
+    assert_eq!(
+      worker_wait(false, Some(Duration::ZERO), None, None),
+      Some(TICK_INTERVAL)
+    );
+    assert_eq!(
+      worker_wait(false, None, Some(f64::NAN), None),
+      Some(TICK_INTERVAL)
+    );
+  }
+
+  #[test]
+  fn worker_wait_caps_absurdly_far_deadlines() {
+    assert_eq!(
+      worker_wait(false, None, Some(1.0e300), None),
+      Some(MAX_WAIT)
+    );
+  }
+
+  #[test]
+  fn prefetch_failure_blocks_same_key_and_clears_on_reset() {
+    let mut failure = PrefetchFailure::default();
+    assert!(!failure.blocks("a"));
+    failure.record("a".into());
+    assert!(failure.blocks("a"));
+    assert!(!failure.blocks("b"));
+    failure.clear();
+    assert!(!failure.blocks("a"));
+  }
+
+  #[test]
+  fn join_bounded_returns_true_when_thread_finishes_in_time() {
+    let join = std::thread::spawn(|| std::thread::sleep(Duration::from_millis(20)));
+    assert!(join_bounded(join, Duration::from_secs(2)));
+  }
+
+  #[test]
+  fn join_bounded_gives_up_on_a_slow_thread() {
+    let join = std::thread::spawn(|| std::thread::sleep(Duration::from_millis(500)));
+    let started = Instant::now();
+    assert!(!join_bounded(join, Duration::from_millis(50)));
+    assert!(started.elapsed() < Duration::from_millis(200));
   }
 }

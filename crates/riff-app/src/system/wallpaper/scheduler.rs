@@ -114,6 +114,17 @@ impl FadeScheduler {
     (Some(target), None)
   }
 
+  /// Seconds until `plan` may place a fade again after the last fire (`MIN_FIRE_INTERVAL`).
+  /// `None` when nothing is pending on that rate limit.
+  #[must_use]
+  pub fn replan_in(&self, now: f64) -> Option<f64> {
+    if self.t_end.is_none() || self.fade_at.is_some() {
+      return None;
+    }
+    let wait = self.last_fire_at + MIN_FIRE_INTERVAL - now;
+    (wait > 0.0).then_some(wait)
+  }
+
   #[must_use]
   pub fn due_in(&self, now: f64) -> Option<f64> {
     self.fade_at.map(|at| at - now)
@@ -147,6 +158,27 @@ mod tests {
     assert_eq!(sched.note_progress(Some(9.97), false, 100.01), None);
     let (deadline2, reason2) = sched.plan(1.5, TransitionAnchor::Center, 100.01);
     assert!(deadline2.is_none() && reason2.is_none());
+  }
+
+  #[test]
+  fn replan_in_reports_when_the_fire_rate_limit_lifts() {
+    let mut sched = FadeScheduler::default();
+    sched.note_progress(Some(30.0), false, 100.0);
+    sched.plan(1.5, TransitionAnchor::Center, 100.0);
+    sched.fire(101.0);
+    sched.note_progress(Some(30.0), false, 102.0);
+    let (deadline, reason) = sched.plan(1.5, TransitionAnchor::Center, 102.0);
+    assert!(deadline.is_none() && reason.is_none());
+    let wait = sched.replan_in(102.0).expect("rate-limited");
+    assert!((wait - (MIN_FIRE_INTERVAL - 1.0)).abs() < 1e-9);
+    sched.note_progress(Some(26.0), false, 102.0 + wait);
+    assert!(
+      sched
+        .plan(1.5, TransitionAnchor::Center, 102.0 + wait)
+        .0
+        .is_some()
+    );
+    assert_eq!(sched.replan_in(102.0 + wait), None);
   }
 
   #[test]
