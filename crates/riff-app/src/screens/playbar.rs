@@ -23,6 +23,7 @@ use crate::user_data::Track;
 use crate::visuals::canvas::{CoverLayer, MiniBarsCanvas, ShapeCover, shape_radii};
 use crate::visuals::playbar::{MorphIcon, scrub_extent};
 use crate::visuals::{shapes, spinner, viz};
+use crate::widgets::button::outlined;
 use crate::widgets::focus::focusable;
 use crate::widgets::touch::Touch;
 use iced::alignment::Vertical;
@@ -172,7 +173,7 @@ fn pill_style(
   lit: bool,
   mix: HoverMix,
 ) -> impl Fn(&Theme, button::Status) -> button::Style {
-  move |_, status| {
+  move |theme, status| {
     let label = if lit { roles.primary } else { roles.variant };
     let hot = if lit { roles.primary } else { roles.on_surface };
     let mut style = hover_style(
@@ -194,7 +195,7 @@ fn pill_style(
         bar::HOVER_LAYER * mix.color,
       )));
     }
-    style
+    outlined(theme, status, style)
   }
 }
 
@@ -205,40 +206,42 @@ fn toggle_style(
   active: bool,
   mix: HoverMix,
 ) -> impl Fn(&Theme, button::Status) -> button::Style {
-  move |_, status| {
-    if active {
-      let tint = |share| {
-        (
-          overlay(roles.primary, roles.on_surface, share),
-          roles.on_primary,
-        )
-      };
-      return hover_style(bar::PILL, status, mix, tint(0.0), tint(0.08), tint(0.12));
-    }
-    let hot = |share| {
+  move |theme, status| outlined(theme, status, toggle_fill(roles, active, mix, status))
+}
+
+fn toggle_fill(roles: Roles, active: bool, mix: HoverMix, status: button::Status) -> button::Style {
+  if active {
+    let tint = |share| {
       (
-        overlay(roles.highest, roles.on_surface, share),
-        roles.on_surface,
+        overlay(roles.primary, roles.on_surface, share),
+        roles.on_primary,
       )
     };
-    hover_style(
-      bar::PILL,
-      status,
-      mix,
-      (
-        blend(roles.high, roles.panel, 0.85),
-        blend(roles.variant, roles.panel, 0.85),
-      ),
-      hot(0.08),
-      hot(0.12),
-    )
+    return hover_style(bar::PILL, status, mix, tint(0.0), tint(0.08), tint(0.12));
   }
+  let hot = |share| {
+    (
+      overlay(roles.highest, roles.on_surface, share),
+      roles.on_surface,
+    )
+  };
+  hover_style(
+    bar::PILL,
+    status,
+    mix,
+    (
+      blend(roles.high, roles.panel, 0.85),
+      blend(roles.variant, roles.panel, 0.85),
+    ),
+    hot(0.08),
+    hot(0.12),
+  )
 }
 
 /// `#btn-prev`, `#btn-next` : `surface-container-high`, texte `on-surface` (`styles.css:3010-3023`).
 fn skip_style(roles: Roles, mix: HoverMix) -> impl Fn(&Theme, button::Status) -> button::Style {
-  move |_, status| {
-    hover_style(
+  move |theme, status| {
+    let style = hover_style(
       bar::SKIP,
       status,
       mix,
@@ -251,7 +254,8 @@ fn skip_style(roles: Roles, mix: HoverMix) -> impl Fn(&Theme, button::Status) ->
         overlay(roles.highest, roles.on_surface, 0.12),
         roles.on_surface,
       ),
-    )
+    );
+    outlined(theme, status, style)
   }
 }
 
@@ -262,7 +266,7 @@ fn play_style(
   filled: bool,
   radius: f32,
 ) -> impl Fn(&Theme, button::Status) -> button::Style {
-  move |_, status| {
+  move |theme, status| {
     let hovered = matches!(status, button::Status::Hovered | button::Status::Pressed);
     let (background, label) = if filled {
       let fill = if hovered {
@@ -279,11 +283,17 @@ fn play_style(
       };
       (fill, roles.on_surface)
     };
-    button::Style {
+    let style = button::Style {
       background: background.map(Background::Color),
       text_color: label,
       border: border::rounded(radius),
       ..button::Style::default()
+    };
+    // A transparent play button (`play-btn-nobg`) stays without a contour.
+    if filled {
+      outlined(theme, status, style)
+    } else {
+      style
     }
   }
 }

@@ -16,7 +16,7 @@ use crate::prefs_visual::{self, MediaTarget, VisualChoice, VisualInt, VisualMess
 use crate::system::wallpaper::{OutputMode, TransitionAnchor, TransitionEasing};
 use crate::theme::tokens::settings as metrics;
 use crate::theme::{fonts, icons, tokens};
-use crate::widgets::button::{icon, text_button};
+use crate::widgets::button::{icon, outlined, text_button};
 use crate::widgets::focus::focusable;
 use crate::widgets::inert::inert;
 use crate::widgets::text_field::text_field;
@@ -869,7 +869,7 @@ fn big_pill<'a>(
   .padding(Padding::from([0.0, padding]))
   .height(metrics::BUTTON_HEIGHT)
   .on_press_maybe(message.clone())
-  .style(move |_, status| {
+  .style(move |theme, status| {
     let hovered = matches!(status, button::Status::Hovered | button::Status::Pressed);
     let (background, color) = if filled {
       (p.roles.primary, p.roles.on_primary)
@@ -878,12 +878,16 @@ fn big_pill<'a>(
     } else {
       (p.roles.high, p.roles.variant)
     };
-    button::Style {
-      background: Some(Background::Color(background)),
-      text_color: color,
-      border: border::rounded(9999),
-      ..button::Style::default()
-    }
+    outlined(
+      theme,
+      status,
+      button::Style {
+        background: Some(Background::Color(background)),
+        text_color: color,
+        border: border::rounded(9999),
+        ..button::Style::default()
+      },
+    )
   });
   focusable(widget)
     .on_activate(message)

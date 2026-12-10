@@ -18,6 +18,7 @@ use crate::system::updates::{Outcome, UpdateState};
 use crate::theme::tokens::settings::system as t;
 use crate::theme::{fonts, icons, tokens};
 use crate::user_data::YtmSyncState;
+use crate::widgets::button::outlined;
 use crate::widgets::dialog::Dialog;
 use crate::widgets::focus::focusable;
 use iced::alignment::{Horizontal, Vertical};
@@ -159,7 +160,7 @@ fn pill<'a>(
   let mut widget = button(container(content).height(Fill).align_y(Vertical::Center))
     .padding(Padding::from([0.0, size.padding_x]))
     .height(size.height)
-    .style(move |_, status| {
+    .style(move |theme, status| {
       let hovered = matches!(status, button::Status::Hovered | button::Status::Pressed);
       let (background, color) = match (kind, hovered) {
         (Kind::Primary, false) => (p.roles.primary, p.roles.on_primary),
@@ -172,15 +173,19 @@ fn pill<'a>(
       } else {
         1.0
       };
-      button::Style {
-        background: Some(Background::Color(with_alpha(
-          background,
-          background.a * fade,
-        ))),
-        text_color: with_alpha(color, fade),
-        border: border::rounded(9999),
-        ..button::Style::default()
-      }
+      outlined(
+        theme,
+        status,
+        button::Style {
+          background: Some(Background::Color(with_alpha(
+            background,
+            background.a * fade,
+          ))),
+          text_color: with_alpha(color, fade),
+          border: border::rounded(9999),
+          ..button::Style::default()
+        },
+      )
     });
   if let Some(message) = message.clone() {
     widget = widget.on_press(message);
@@ -546,9 +551,16 @@ fn proxy_item<'a>(app: &App, p: Palette, proxy: &str, selected: bool) -> Element
   let remove = button(icons::glyph_px(icons::CLOSE, 14.0))
     .padding(tokens::css(4.0))
     .on_press(manage(ManageMessage::ProxyRemove(proxy.to_string())))
-    .style(move |_, _| button::Style {
-      text_color: color,
-      ..button::Style::default()
+    .style(move |theme, status| {
+      outlined(
+        theme,
+        status,
+        button::Style {
+          text_color: color,
+          border: border::rounded(9999),
+          ..button::Style::default()
+        },
+      )
     });
   let line = container(
     row![
@@ -1665,11 +1677,17 @@ fn delete_button<'a>(p: Palette, message: Message, label: String) -> Element<'a,
     button(container(glyph(SVG_TRASH, 22.0, Some(p.roles.variant))).center(t::CARD_DELETE_SIZE))
       .padding(0)
       .on_press(message.clone())
-      .style(move |_, status| button::Style {
-        background: matches!(status, button::Status::Hovered | button::Status::Pressed)
-          .then(|| Background::Color(with_alpha(p.roles.on_surface, 0.08))),
-        border: border::rounded(9999),
-        ..button::Style::default()
+      .style(move |theme, status| {
+        outlined(
+          theme,
+          status,
+          button::Style {
+            background: matches!(status, button::Status::Hovered | button::Status::Pressed)
+              .then(|| Background::Color(with_alpha(p.roles.on_surface, 0.08))),
+            border: border::rounded(9999),
+            ..button::Style::default()
+          },
+        )
       });
   tip(
     focusable(widget)

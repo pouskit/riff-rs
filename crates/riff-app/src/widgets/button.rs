@@ -115,6 +115,20 @@ pub fn outline(theme: &Theme, status: Status, radius: f32) -> Border {
   outline_at(theme, share, radius, opacity)
 }
 
+/// `style` with the shared contour: only the line's color and width are set, the radius of the style (animated or not) is kept.
+#[must_use]
+pub fn outlined(theme: &Theme, status: Status, style: Style) -> Style {
+  let line = outline(theme, status, 0.0);
+  Style {
+    border: Border {
+      color: line.color,
+      width: line.width,
+      radius: style.border.radius,
+    },
+    ..style
+  }
+}
+
 fn style(palette: Palette, status: Status) -> Style {
   let fill = match status {
     Status::Hovered | Status::Pressed => palette.hovered.or(palette.background),
@@ -582,6 +596,24 @@ mod tests {
     assert_eq!(outline(&theme, Status::Hovered, RADIUS), shared);
     assert_eq!(outline(&theme, Status::Pressed, RADIUS), shared);
     assert!(outline(&theme, Status::Active, RADIUS).color.a < shared.color.a);
+  }
+
+  #[test]
+  fn outlining_a_style_keeps_its_fill_and_its_radius() {
+    let theme = Theme::Dark;
+    let style = Style {
+      background: Some(Background::Color(Color::WHITE)),
+      text_color: Color::BLACK,
+      border: border::rounded(7.0),
+      ..Style::default()
+    };
+    let outlined = outlined(&theme, Status::Hovered, style);
+    let line = outline(&theme, Status::Hovered, 0.0);
+    assert_eq!(outlined.background, style.background);
+    assert_eq!(outlined.text_color, style.text_color);
+    assert_eq!(outlined.border.radius, style.border.radius);
+    assert_eq!(outlined.border.width, line.width);
+    assert_eq!(outlined.border.color, line.color);
   }
 
   #[test]

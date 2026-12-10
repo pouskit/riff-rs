@@ -19,6 +19,7 @@ use crate::theme::tokens::queue as metrics;
 use crate::theme::tokens::sidebar as tabs;
 use crate::ui::{QueueTab, UiMessage};
 use crate::user_data::Track;
+use crate::widgets::button::outlined;
 use crate::widgets::focus::focusable;
 use crate::widgets::view_transition::view_transition;
 use iced::alignment::{Horizontal, Vertical};
@@ -321,15 +322,19 @@ fn close_button<'a>(app: &App, c: Roles) -> Element<'a, Message> {
     .padding(0)
     .width(metrics::CLOSE_SIZE)
     .height(metrics::CLOSE_SIZE)
-    .style(move |_, status| {
+    .style(move |theme, status| {
       let hovered = matches!(status, button::Status::Hovered | button::Status::Pressed);
-      button::Style {
-        background: hovered
-          .then(|| Background::Color(faded(c.on_surface, metrics::CLOSE_HOVER_SHARE))),
-        text_color: c.on_surface,
-        border: border::rounded(9999),
-        ..button::Style::default()
-      }
+      outlined(
+        theme,
+        status,
+        button::Style {
+          background: hovered
+            .then(|| Background::Color(faded(c.on_surface, metrics::CLOSE_HOVER_SHARE))),
+          text_color: c.on_surface,
+          border: border::rounded(9999),
+          ..button::Style::default()
+        },
+      )
     })
     .on_press(message.clone());
   tip(
