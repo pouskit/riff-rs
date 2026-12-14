@@ -4,7 +4,7 @@
 
 use super::chrome::tip;
 use super::settings::{
-  NICKNAME_ID, Palette, VERSION_TAG, dropdown, options_of, row_radius, send, switch, with_alpha,
+  NICKNAME_ID, Palette, VERSION, dropdown, options_of, row_radius, send, switch, with_alpha,
 };
 use crate::app::{App, Message};
 use crate::code_editor::{EditorMessage, EditorTarget};
@@ -1162,11 +1162,7 @@ fn about_row<'a>(app: &'a App, p: Palette, entry: &'static Entry) -> Option<Elem
         });
       let mut texts = column![
         name(p, app.i18n.t("Riff")),
-        hint(
-          p,
-          false,
-          format!("{} {}", app.i18n.t("Version"), &VERSION_TAG[1..])
-        )
+        hint(p, false, format!("{} {}", app.i18n.t("Version"), VERSION))
       ];
       for line in update_lines(app, p) {
         texts = texts.push(line);
@@ -1503,25 +1499,17 @@ fn head_line<'a>(p: Palette, line: f32, content: String) -> Element<'a, Message>
 
 fn themes_head<'a>(app: &App, p: Palette) -> Element<'a, Message> {
   use crate::theme_editor::ThemeEditorMessage;
-  let body = column![
-    head_line(p, t::HEAD_LINE_THEMES, app.i18n.t("Add a .css file to restyle Riff.")),
-    head_line(
-      p,
-      t::HEAD_LINE_THEMES,
-      app.i18n.t(
-        "Tip: Riff sets its color variables from JavaScript, so a theme must use !important to override them (for example --md-sys-color-primary: #ff4081 !important)."
-      )
-    ),
-    head_line(
-      p,
-      t::HEAD_LINE_THEMES,
-      app.i18n.t("Ctrl+Shift+R turns every custom theme and CSS off if something breaks.")
-    ),
-  ];
+  let body = head_line(
+    p,
+    t::HEAD_LINE_THEMES,
+    app
+      .i18n
+      .t("Native themes are JSON files. Add opens the theme editor."),
+  );
   ct_head(
     p,
     app.i18n.t("Custom themes"),
-    body.into(),
+    body,
     vec![pill(
       p,
       app.i18n.t("Add"),
@@ -1537,12 +1525,12 @@ fn plugins_head<'a>(app: &App, p: Palette) -> Element<'a, Message> {
   let warning = app.theme.scheme.error;
   let warning = Color::from_rgb8(warning.red, warning.green, warning.blue);
   let body = iced::widget::rich_text::<(), Message, Theme, iced::Renderer>([
-    iced::widget::span(app.i18n.t("Plugins are JavaScript files with full access to Riff."))
+    iced::widget::span(app.i18n.t("Only add plugins you trust."))
       .color(warning),
     iced::widget::span(format!(
       " {}",
       app.i18n.t(
-        "Only add plugins you trust. They live in the plugins folder: delete a file and the plugin is gone. Ctrl+Shift+R turns every plugin off."
+        "Plugins are Rhai scripts in the plugins folder. They only get the permissions you approve; delete a file and the plugin is gone."
       )
     ))
     .color(p.roles.variant),
@@ -2025,7 +2013,7 @@ pub(super) fn custom_group<'a>(
           p,
           app
             .i18n
-            .t("No plugins. Put .js files into the plugins folder or click Add."),
+            .t("No plugins. Put .rhai files into the plugins folder or click Add."),
         )
       } else {
         card_group(p, cards)
@@ -2051,9 +2039,7 @@ pub(super) fn custom_group<'a>(
       if app.ui.prefs.themes.is_empty() {
         return Some(empty_group(
           p,
-          app
-            .i18n
-            .t("No themes yet. Click Add and choose a .css file."),
+          app.i18n.t("No themes yet. Click Add to create one."),
         ));
       }
       Some(card_group(

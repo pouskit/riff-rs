@@ -1237,6 +1237,9 @@ impl App {
     if let Some(effects) = self.dismiss_modal() {
       return effects;
     }
+    if self.ui.editor.is_some() {
+      return self.update_editor(crate::code_editor::EditorMessage::Close);
+    }
     if let Some(effects) = self.escape_lyrics() {
       return effects;
     }
@@ -1773,15 +1776,6 @@ impl App {
     if self.tvk_shown() {
       layers = layers.push(lyrics_screen::tvk(self));
     }
-    if let Some(editor) = lyrics_screen::editor(self) {
-      layers = layers.push(editor);
-    }
-    if let Some(editor) = crate::screens::code_editor::view(self) {
-      layers = layers.push(editor);
-    }
-    if let Some(sync) = lyrics_screen::sync(self) {
-      layers = layers.push(sync);
-    }
     if let Some(queue) = screen_chrome::queue_panel(self) {
       layers = layers.push(queue);
     }
@@ -1794,8 +1788,23 @@ impl App {
     // iced matches the children of a `Stack` by index: the conditional layers below (timer started by a hover,
     // visualizer, backgrounds) would shift the settings window and recreate its state (scrolling, hover, ongoing press).
     let mut layers = Stack::new().width(Fill).height(Fill).push(layers);
-    if self.screen == Screen::Settings || self.overlay_motion.settings_leaving(self.now) {
-      layers = layers.push(crate::screens::settings::modal(self));
+    // Same for the editors above it: an empty slot keeps their index (cursor, scrolling) when the settings close.
+    layers = layers.push(
+      if self.screen == Screen::Settings || self.overlay_motion.settings_leaving(self.now) {
+        crate::screens::settings::modal(self)
+      } else {
+        space().into()
+      },
+    );
+    // Editors open from the settings (plugins, themes) or from the lyrics: always above the settings window.
+    if let Some(editor) = lyrics_screen::editor(self) {
+      layers = layers.push(editor);
+    }
+    if let Some(editor) = crate::screens::code_editor::view(self) {
+      layers = layers.push(editor);
+    }
+    if let Some(sync) = lyrics_screen::sync(self) {
+      layers = layers.push(sync);
     }
     if let Some(modal) = screen_chrome::modal(self) {
       layers = layers.push(modal);
@@ -5164,6 +5173,20 @@ mod tests {
     assert!(app.toasts.active.is_some());
     app.update(Message::Escape);
     assert!(app.toasts.active.is_none());
+  }
+
+  #[test]
+  fn escape_closes_the_code_editor_before_the_settings_under_it() {
+    use crate::code_editor::{CodeEditor, EditorTarget};
+    let mut app = app();
+    app.screen = Screen::Settings;
+    app.ui.editor = Some(CodeEditor::new(
+      EditorTarget::Plugin("a.rhai".into()),
+      "let x = 1;",
+    ));
+    app.update(Message::Escape);
+    assert!(app.ui.editor.is_none());
+    assert_eq!(app.screen, Screen::Settings);
   }
 
   #[test]
