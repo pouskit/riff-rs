@@ -36,8 +36,8 @@ const ACCENT_ID: &str = "settings-accent";
 pub(super) const NICKNAME_ID: &str = "settings-nickname";
 const JAM_RELAY_ID: &str = "settings-jam-relay";
 const JAM_RENDEZVOUS_ID: &str = "settings-jam-rendezvous";
-/// Version shown by `.settings-version-tag`.
-pub(super) const VERSION_TAG: &str = "v44.1.1";
+/// Version shown in About.
+pub(super) const VERSION: &str = env!("CARGO_PKG_VERSION");
 
 pub(super) fn send(message: SettingsMessage) -> Message {
   Message::Settings(message)
@@ -1997,41 +1997,6 @@ fn navigation(app: &App, p: Palette, current: Category) -> Element<'_, Message> 
     .into()
 }
 
-/// `.settings-credits`: credit and version pill, at 50 % opacity (`styles.css:3841-3885`).
-fn credits<'a>(p: Palette) -> Element<'a, Message> {
-  let faded = with_alpha(p.roles.outline, 0.5);
-  let tag = container(
-    text(VERSION_TAG)
-      .size(metrics::SCALE_TEXT)
-      .font(fonts::MEDIUM)
-      .color(faded),
-  )
-  .padding([tokens::css(2.0), tokens::css(8.0)])
-  .style(move |_: &Theme| {
-    container::Style::default()
-      .background(with_alpha(p.roles.high, 0.5))
-      .border(border::rounded(9999))
-  });
-  container(
-    row![
-      text("Riff made by rootless, support me: t.me/riffplayer")
-        .size(metrics::SCALE_TEXT)
-        .color(faded),
-      space().width(Fill),
-      tag
-    ]
-    .align_y(Vertical::Center),
-  )
-  .padding(
-    Padding::ZERO
-      .top(tokens::css(24.0))
-      .right(tokens::css(8.0))
-      .bottom(tokens::css(12.0))
-      .left(tokens::css(8.0)),
-  )
-  .into()
-}
-
 /// `.settings-pane`: group of rows that scrolls, with no visible bar.
 fn pane(app: &App, p: Palette, current: Category) -> Element<'_, Message> {
   let query = &app.ui.prefs.query;
@@ -2097,7 +2062,7 @@ fn pane(app: &App, p: Palette, current: Category) -> Element<'_, Message> {
     .pop(0.0)
     .spill(metrics::SECTION_OFFSET);
   scrollable(
-    container(column![section, credits(p)].spacing(tokens::css(16.0))).padding(
+    container(section).padding(
       Padding::ZERO
         .top(metrics::PANE_PADDING_TOP)
         .right(metrics::PANE_PADDING_RIGHT)
