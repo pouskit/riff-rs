@@ -367,6 +367,11 @@ impl Store {
     lock(&self.state).hard_locked = true;
   }
 
+  /// No write reaches the file: unreadable at the last read, or [`Self::lock_writes`].
+  pub fn is_locked(&self) -> bool {
+    !lock(&self.state).writable()
+  }
+
   /// A new generation, to take when the snapshot is made.
   pub fn generation(&self) -> u64 {
     self.next_gen.fetch_add(1, Ordering::SeqCst) + 1
@@ -520,11 +525,14 @@ mod tests {
       .unwrap();
     let store = Store::for_path(&path);
     assert!(matches!(store.load_object(1), Loaded::Locked));
+    assert!(store.is_locked());
     let generation = store.generation();
     assert_eq!(store.write(generation, b"{}").unwrap(), Written::Skipped);
     drop(held);
     assert_eq!(fs::read(&path).unwrap(), b"{\"keep\":1}");
     assert!(aside_files(&tmp, "data.json").is_empty());
+    assert!(matches!(store.load_object(2), Loaded::Ok(_)));
+    assert!(!store.is_locked(), "lifted by a successful read");
   }
 
   #[cfg(windows)]

@@ -46,6 +46,7 @@ fn set_or_remove(map: &mut Map<String, Value>, key: &str, dir: Option<&str>) {
 
 pub fn set_data_dir_config(dir: Option<&str>) -> std::io::Result<PathBuf> {
   update_config(|map| set_or_remove(map, "dataDir", dir))?;
+  crate::paths::remember_data_dir(dir);
   Ok(resolve_data_dir())
 }
 

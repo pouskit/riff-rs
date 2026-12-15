@@ -5,6 +5,7 @@ use serde_json::Value;
 use std::env;
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::{Mutex, PoisonError};
 
 pub const RIFF_DATA_ENTRIES: &[&str] = &[
   "tracks",
@@ -205,18 +206,35 @@ pub fn session_dir() -> PathBuf {
   }
 }
 
+/// Data folder of `config.json`, read once per process: a `config.json` unreadable later in the session (lock,
+/// offline sync, invalid) must not send the data to the default folder. Changed only by [`remember_data_dir`].
+static CONFIGURED_DATA_DIR: Mutex<Option<PathBuf>> = Mutex::new(None);
+
 pub fn resolve_data_dir() -> PathBuf {
   if let Some(p) = data_dir_override() {
     return fs::canonicalize(&p).unwrap_or(p);
   }
-  let cfg = read_config();
-  if let Some(configured) = cfg.get("dataDir").and_then(Value::as_str) {
-    let trimmed = configured.trim();
-    if !trimmed.is_empty() {
-      return PathBuf::from(trimmed);
-    }
-  }
-  default_data_dir()
+  let mut cached = CONFIGURED_DATA_DIR
+    .lock()
+    .unwrap_or_else(PoisonError::into_inner);
+  cached
+    .get_or_insert_with(|| data_dir_from(read_config().get("dataDir").and_then(Value::as_str)))
+    .clone()
+}
+
+/// Records the `dataDir` just written to `config.json`, for the rest of the session.
+pub(crate) fn remember_data_dir(configured: Option<&str>) {
+  let dir = data_dir_from(configured);
+  *CONFIGURED_DATA_DIR
+    .lock()
+    .unwrap_or_else(PoisonError::into_inner) = Some(dir);
+}
+
+fn data_dir_from(configured: Option<&str>) -> PathBuf {
+  configured
+    .map(str::trim)
+    .filter(|s| !s.is_empty())
+    .map_or_else(default_data_dir, PathBuf::from)
 }
 
 pub fn default_download_dir() -> PathBuf {

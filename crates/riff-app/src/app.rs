@@ -2312,6 +2312,9 @@ impl Program {
         .then(window::raw_id::<Message>)
         .map(Message::MainHandle),
     ];
+    tasks.extend(
+      data_locked_toast(&[settings::settings_path(), user_data::user_data_path()]).map(Task::done),
+    );
     let mut mini_window = None;
     if plan.open_mini {
       let (id, open) = window::open(mini_settings(app.settings.visual.mini_window));
@@ -3201,6 +3204,24 @@ struct BootPlan {
   open_mini: bool,
   /// Play the splash: hidden, it would play for nobody and wake the animation.
   splash: bool,
+}
+
+const DATA_LOCKED: &str =
+  "Riff can't read its data files, changes won't be saved until it restarts";
+const DATA_LOCKED_DURATION: Duration = Duration::from_secs(20);
+
+/// A data file unreadable at startup (lock, offline sync) is never written this session: the user is told once.
+fn data_locked_toast(files: &[PathBuf]) -> Option<Message> {
+  files
+    .iter()
+    .any(|path| riff_core::persist::Store::for_path(path).is_locked())
+    .then(|| {
+      Message::ShowToast(
+        DATA_LOCKED.to_string(),
+        ToastKind::Error,
+        Some(DATA_LOCKED_DURATION),
+      )
+    })
 }
 
 /// Without a choice on the import screen, no mini lyrics: they would come from settings not yet accepted (`mini_wanted`).
@@ -6022,5 +6043,18 @@ mod tests {
     assert!(app.main_ticker(), "an animation is running");
     let mut ui = UserInterface::build(app.view(), DEFAULT_WINDOW, cache, &mut renderer);
     assert_eq!(offsets(&mut ui, &renderer), scrolled);
+  }
+
+  #[test]
+  fn a_data_file_locked_at_startup_shows_a_lasting_error_toast() {
+    let dir = crate::test_temp::TempDir::new("locked-toast");
+    let (free, locked) = (dir.join("free.json"), dir.join("locked.json"));
+    assert!(data_locked_toast(std::slice::from_ref(&free)).is_none());
+    riff_core::persist::Store::for_path(&locked).lock_writes();
+    assert!(matches!(
+      data_locked_toast(&[free, locked]),
+      Some(Message::ShowToast(text, ToastKind::Error, Some(duration)))
+        if text == DATA_LOCKED && duration > crate::widgets::toast::DEFAULT_DURATION
+    ));
   }
 }
