@@ -1532,13 +1532,39 @@ pub fn read_local_info(core: &riff_core::core::Core) -> LocalInfo {
   }
 }
 
-/// Changes the data folder: rejects a nested folder, checks writability, moves the data if requested (`set_data_dir`).
+/// Files of the data folder held in memory: one locked at startup holds a state that must not reach a new folder.
+const DATA_FILES: [&str; 4] = [
+  "native-settings.json",
+  "user-data.json",
+  "library.json",
+  "metadata.json",
+];
+/// Writes that still target the old folder after the switch (`SaveSettings` waits 120 ms) land before the second copy.
+const MOVE_SETTLE: std::time::Duration = std::time::Duration::from_millis(500);
+
+/// Changes the data folder: rejects a nested folder, checks writability. With `move_data`, the data is copied, the
+/// session switches to the new folder, what changed in the old one meanwhile is copied again, then the old one is
+/// emptied. Without it, the new folder is used from the next launch only: its own files are not replaced by the
+/// current session.
 ///
 /// # Errors
-/// Nested folder, not writable, or copy impossible.
+/// Instance with its own folder (`RIFF_DATA_DIR`), nested folder, not writable, data file locked since startup, or
+/// copy impossible.
 pub fn change_data_dir(target: &std::path::Path, move_data: bool) -> Result<String, String> {
+  if riff_core::paths::data_dir_override().is_some() {
+    return Err("This instance has its own data folder".to_string());
+  }
   let current = riff_core::paths::resolve_data_dir();
   if target == current {
+    // Cancels a folder chosen earlier for the next launch. Unreadable `config.json` at startup: its `dataDir` is
+    // unknown, nothing is written.
+    if riff_core::paths::config_unreadable() {
+      return Ok(target.display().to_string());
+    }
+    riff_core::config::set_data_dir_at_next_launch(
+      riff_core::paths::configured_data_dir().as_deref(),
+    )
+    .map_err(|_| "Could not save the new folder".to_string())?;
     return Ok(target.display().to_string());
   }
   if target.starts_with(&current) || current.starts_with(target) {
@@ -1548,13 +1574,35 @@ pub fn change_data_dir(target: &std::path::Path, move_data: bool) -> Result<Stri
   let probe = target.join(".riff_write_test");
   std::fs::write(&probe, b"ok").map_err(|_| "That folder is not writable".to_string())?;
   let _ = std::fs::remove_file(&probe);
+  let target_text = target.to_string_lossy();
   if move_data {
+    if riff_core::paths::config_unreadable()
+      || DATA_FILES
+        .iter()
+        .any(|name| riff_core::persist::Store::for_path(&current.join(name)).is_locked())
+    {
+      return Err("Restart Riff before moving its data".to_string());
+    }
+    let before =
+      riff_core::paths::snapshot_data_entries(&current).map_err(|err| err.to_string())?;
     riff_core::paths::copy_data_entries(&current, target).map_err(|err| err.to_string())?;
-  }
-  riff_core::config::set_data_dir_config(Some(&target.to_string_lossy()))
-    .map_err(|_| "Could not save the new folder".to_string())?;
-  if move_data {
+    let copied = riff_core::paths::snapshot_data_entries(target).map_err(|err| err.to_string())?;
+    riff_core::config::set_data_dir_config(Some(&target_text))
+      .map_err(|_| "Could not save the new folder".to_string())?;
+    std::thread::sleep(MOVE_SETTLE);
+    if let Err(err) =
+      riff_core::paths::copy_changed_data_entries(&current, target, &before, &copied)
+    {
+      tracing::warn!(error = %err, "second copy of the data folder");
+      return Err(format!(
+        "Riff now uses {}, but the old folder was kept: recent changes may only be there",
+        display_path(target)
+      ));
+    }
     riff_core::paths::remove_data_entries(&current);
+  } else {
+    riff_core::config::set_data_dir_at_next_launch(Some(&target_text))
+      .map_err(|_| "Could not save the new folder".to_string())?;
   }
   Ok(display_path(target))
 }

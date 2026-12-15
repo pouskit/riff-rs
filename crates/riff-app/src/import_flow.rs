@@ -97,6 +97,8 @@ pub struct ImportOutcome {
   pub report: Option<ImportReport>,
   /// Riff's Last.fm API key, to take over into the core config if it has none (`with_lastfm_key`).
   pub lastfm_api_key: Option<String>,
+  /// A native file is locked (unreadable when the choice was written): nothing is saved to it this session.
+  pub unsaved: bool,
 }
 
 /// Messages of the import screen.
@@ -147,18 +149,22 @@ fn write_if_absent(path: &Path, name: &str, write: impl FnOnce() -> std::io::Res
   }
 }
 
+/// True if a file is locked: it is never written this session.
 fn write_files(
   settings: &NativeSettings,
   data: &UserData,
   settings_path: &Path,
   user_data_path: &Path,
-) {
+) -> bool {
   write_if_absent(settings_path, "native-settings.json", || {
     settings.save(settings_path)
   });
   write_if_absent(user_data_path, "user-data.json", || {
     data.save(user_data_path)
   });
+  [settings_path, user_data_path]
+    .iter()
+    .any(|path| Store::for_path(path).is_locked())
 }
 
 /// Runs a choice: writes the two native files (and the secrets for the import). Does not touch `storage.json`.
@@ -175,13 +181,14 @@ pub fn run_choice(
     ImportChoice::Fresh => {
       let settings = NativeSettings::fresh();
       let data = UserData::default();
-      write_files(&settings, &data, settings_path, user_data_path);
+      let unsaved = write_files(&settings, &data, settings_path, user_data_path);
       ImportOutcome {
         choice,
         settings,
         data,
         report: None,
         lastfm_api_key: None,
+        unsaved,
       }
     }
     ImportChoice::Riff => {
@@ -190,13 +197,14 @@ pub fn run_choice(
       let mut report = ImportReport::new(storage);
       // Secrets first: a stop before the files are written brings the screen back, without losing a token.
       store_secrets(secrets, &legacy_secrets(storage), &mut report);
-      write_files(&settings, &data, settings_path, user_data_path);
+      let unsaved = write_files(&settings, &data, settings_path, user_data_path);
       ImportOutcome {
         choice,
         settings,
         data,
         report: Some(report),
         lastfm_api_key: legacy_lastfm_api_key(storage),
+        unsaved,
       }
     }
   }
@@ -321,6 +329,13 @@ impl App {
     if !language_sent && self.i18n.lang() != self.settings.ui_lang {
       effects.push(Effect::LoadLanguage(self.settings.ui_lang.clone()));
     }
+    if outcome.unsaved {
+      effects.push(Effect::LastingToast(
+        crate::app::DATA_LOCKED.to_string(),
+        ToastKind::Error,
+        crate::app::DATA_LOCKED_DURATION,
+      ));
+    }
     if let Some(report) = outcome.report {
       effects.extend(self.open_modal(Modal::ImportReport(Box::new(report))));
     }
@@ -436,6 +451,32 @@ mod tests {
       store,
       0,
     )
+  }
+
+  #[test]
+  fn a_native_file_locked_before_the_choice_is_reported_after_it() {
+    let mut app = waiting_app();
+    open(&mut app);
+    choose(&mut app, ImportChoice::Fresh);
+    let dirs = dirs("{}");
+    Store::for_path(&dirs.data).lock_writes();
+    let done = run_choice(
+      ImportChoice::Fresh,
+      &app.import.pending.as_ref().unwrap().storage,
+      &dirs.settings,
+      &dirs.data,
+      &MemoryStore::default(),
+      0,
+    );
+    assert!(done.unsaved);
+    let effects = app.update(Message::Import(ImportMessage::Done(Box::new(done))));
+    assert!(
+      effects.iter().any(|effect| matches!(
+        effect,
+        Effect::LastingToast(text, ToastKind::Error, _) if text == crate::app::DATA_LOCKED
+      )),
+      "{effects:?}"
+    );
   }
 
   // Trigger.
@@ -934,6 +975,7 @@ mod tests {
       panic!("{effects:?}")
     };
     let done = outcome_of(&app, ImportChoice::Fresh, &MemoryStore::default());
+    assert!(!done.unsaved);
     let effects = app.update(Message::Import(ImportMessage::Done(Box::new(done.clone()))));
     assert_eq!(
       effects

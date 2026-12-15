@@ -1,6 +1,7 @@
 //! Data and configuration folders, binary lookup.
 
 use serde_json::Value;
+use std::collections::HashMap;
 use std::env;
 use std::fs;
 use std::io;
@@ -8,7 +9,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, PoisonError};
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, SystemTime};
 
 pub const RIFF_DATA_ENTRIES: &[&str] = &[
   "tracks",
@@ -385,6 +386,104 @@ pub fn copy_data_entries(from_dir: &Path, to_dir: &Path) -> std::io::Result<()> 
   Ok(())
 }
 
+/// State of each file of the data entries of a folder, to tell later which ones changed. Compares each file with its
+/// own earlier state, never with a clock or with the other volume (FAT dates are rounded to 2 s).
+#[derive(Debug, Default)]
+pub struct DataSnapshot(HashMap<PathBuf, Stamp>);
+
+#[derive(Debug, PartialEq, Eq)]
+struct Stamp {
+  len: u64,
+  modified: Option<SystemTime>,
+  /// Content hash of the top-level files (`user-data.json`, `library.json`...): a rewrite of the same size within
+  /// the same date unit is still seen.
+  digest: Option<u64>,
+}
+
+/// # Errors
+/// Unreadable folder or file: a partial state would hide a change.
+pub fn snapshot_data_entries(dir: &Path) -> io::Result<DataSnapshot> {
+  let mut files = HashMap::new();
+  for name in RIFF_DATA_ENTRIES {
+    snapshot_into(dir, Path::new(name), true, &mut files)?;
+  }
+  Ok(DataSnapshot(files))
+}
+
+fn snapshot_into(
+  root: &Path,
+  rel: &Path,
+  top: bool,
+  files: &mut HashMap<PathBuf, Stamp>,
+) -> io::Result<()> {
+  let path = root.join(rel);
+  let meta = match fs::symlink_metadata(&path) {
+    Ok(meta) => meta,
+    Err(err) if err.kind() == io::ErrorKind::NotFound => return Ok(()),
+    Err(err) => return Err(err),
+  };
+  if meta.is_dir() {
+    for entry in fs::read_dir(&path)? {
+      let name = entry?.file_name();
+      if name != "config.json" {
+        snapshot_into(root, &rel.join(name), false, files)?;
+      }
+    }
+  } else if meta.is_file() {
+    files.insert(rel.to_path_buf(), stamp(&path, &meta, top)?);
+  }
+  Ok(())
+}
+
+fn stamp(path: &Path, meta: &fs::Metadata, top: bool) -> io::Result<Stamp> {
+  let digest = if top {
+    let mut hasher = std::hash::DefaultHasher::new();
+    std::hash::Hash::hash(&fs::read(path)?, &mut hasher);
+    Some(std::hash::Hasher::finish(&hasher))
+  } else {
+    None
+  };
+  Ok(Stamp {
+    len: meta.len(),
+    modified: meta.modified().ok(),
+    digest,
+  })
+}
+
+/// Second pass of a move, after the session switched to `to_dir`: copies again each file of `from_dir` changed since
+/// `before` (taken before the first copy), unless its copy changed since `copied` (taken just after it): a file the
+/// session wrote to the new folder after the switch is newer than anything the old one received before it.
+///
+/// # Errors
+/// Unreadable folder or copy impossible.
+pub fn copy_changed_data_entries(
+  from_dir: &Path,
+  to_dir: &Path,
+  before: &DataSnapshot,
+  copied: &DataSnapshot,
+) -> io::Result<()> {
+  let now = snapshot_data_entries(from_dir)?;
+  for (rel, state) in &now.0 {
+    if before.0.get(rel) == Some(state) {
+      continue;
+    }
+    let dest = to_dir.join(rel);
+    let top = rel.components().count() == 1;
+    let dest_state = match fs::symlink_metadata(&dest) {
+      Ok(meta) => Some(stamp(&dest, &meta, top)?),
+      Err(err) if err.kind() == io::ErrorKind::NotFound => None,
+      Err(err) => return Err(err),
+    };
+    if dest_state.as_ref() == copied.0.get(rel) {
+      if let Some(parent) = dest.parent() {
+        fs::create_dir_all(parent)?;
+      }
+      fs::copy(from_dir.join(rel), &dest)?;
+    }
+  }
+  Ok(())
+}
+
 pub fn remove_data_entries(dir: &Path) {
   for name in RIFF_DATA_ENTRIES {
     let target = dir.join(name);
@@ -549,5 +648,52 @@ mod tests {
   #[test]
   fn the_sealed_session_is_not_a_data_entry() {
     assert!(!RIFF_DATA_ENTRIES.contains(&"yt-cookies.txt"));
+  }
+
+  #[test]
+  fn the_second_copy_takes_what_the_old_folder_received_and_keeps_what_the_new_one_did() {
+    let tmp = TempDir::new("copy changed é");
+    let (old, new) = (tmp.join("old"), tmp.join("new"));
+    fs::create_dir_all(&old).unwrap();
+    for (name, body) in [
+      ("user-data.json", "aaaa"),
+      ("library.json", "lib0"),
+      ("metadata.json", "meta"),
+    ] {
+      fs::write(old.join(name), body).unwrap();
+    }
+    fs::write(old.join("config.json"), "{}").unwrap();
+    let before = snapshot_data_entries(&old).unwrap();
+    copy_data_entries(&old, &new).unwrap();
+    let copied = snapshot_data_entries(&new).unwrap();
+    let modified = fs::metadata(old.join("user-data.json"))
+      .unwrap()
+      .modified()
+      .unwrap();
+    // Saved to the old folder during the copy: same size, date put back, content differs.
+    fs::write(old.join("user-data.json"), "bbbb").unwrap();
+    fs::File::options()
+      .write(true)
+      .open(old.join("user-data.json"))
+      .unwrap()
+      .set_modified(modified)
+      .unwrap();
+    // Saved to both: the new folder's write, after the switch, wins.
+    fs::write(old.join("library.json"), "lib1").unwrap();
+    fs::write(new.join("library.json"), "lib2").unwrap();
+    // Created in the old folder during the copy.
+    fs::create_dir_all(old.join("tracks")).unwrap();
+    fs::write(old.join("tracks").join("a é.mp3"), "audio").unwrap();
+
+    copy_changed_data_entries(&old, &new, &before, &copied).unwrap();
+
+    assert_eq!(fs::read(new.join("user-data.json")).unwrap(), b"bbbb");
+    assert_eq!(fs::read(new.join("library.json")).unwrap(), b"lib2");
+    assert_eq!(fs::read(new.join("metadata.json")).unwrap(), b"meta");
+    assert_eq!(
+      fs::read(new.join("tracks").join("a é.mp3")).unwrap(),
+      b"audio"
+    );
+    assert!(!new.join("config.json").exists());
   }
 }

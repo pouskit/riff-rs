@@ -308,6 +308,8 @@ pub enum Effect {
     crossfade: Option<u32>,
   },
   Toast(String, ToastKind),
+  /// Toast that stays longer than the default.
+  LastingToast(String, ToastKind, Duration),
   PrepareAutoplay {
     artists: Vec<String>,
     payload: Value,
@@ -3207,8 +3209,8 @@ struct BootPlan {
   splash: bool,
 }
 
-const DATA_LOCKED: &str = "Riff can't save your changes until it restarts";
-const DATA_LOCKED_DURATION: Duration = Duration::from_secs(20);
+pub(crate) const DATA_LOCKED: &str = "Riff can't save your changes until it restarts";
+pub(crate) const DATA_LOCKED_DURATION: Duration = Duration::from_secs(20);
 
 /// `config.json` unreadable: the configured data folder is unknown, the default one's files are neither read nor
 /// written this session (a later save to the real folder would replace its data with an empty state).
@@ -4338,6 +4340,9 @@ fn run(effect: Effect, backend: &Arc<Backend>) -> Task<Message> {
       })
     }),
     Effect::Toast(text, kind) => Task::done(Message::ShowToast(text, kind, None)),
+    Effect::LastingToast(text, kind, duration) => {
+      Task::done(Message::ShowToast(text, kind, Some(duration)))
+    }
     Effect::PrepareAutoplay { artists, payload } => {
       let backend = Arc::clone(backend);
       Task::future(async move {
