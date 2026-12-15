@@ -57,12 +57,12 @@ impl EditorTarget {
     }
   }
 
-  /// Highlighting token: Rhai has no syntax in the `two-face` set, Rust is the closest.
+  /// Language used to highlight the file.
   #[must_use]
-  pub const fn syntax(&self) -> &'static str {
+  pub const fn syntax(&self) -> crate::code_highlight::Lang {
     match self {
-      Self::Plugin(_) => "rs",
-      Self::Theme(_) => "json",
+      Self::Plugin(_) => crate::code_highlight::Lang::Rhai,
+      Self::Theme(_) => crate::code_highlight::Lang::Json,
     }
   }
 }
