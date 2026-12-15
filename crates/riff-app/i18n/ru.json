@@ -408,6 +408,7 @@
  "Leave empty to use the default server that resolves Jam codes": "Оставьте пустым, чтобы использовать сервер по умолчанию, который разрешает коды джема",
  "Invalid relay URL, using the default relays": "Недопустимый URL ретранслятора, используются ретрансляторы по умолчанию",
  "Invalid rendezvous URL, short codes are unavailable": "Недопустимый URL сервера встречи, короткие коды недоступны",
+ "Riff can't save your changes until it restarts": "Riff не сможет сохранять изменения до перезапуска",
  "Discord status": "Статус в Discord",
  "Discord time": "Время в Discord",
  "Discord cover": "Обложка в Discord",

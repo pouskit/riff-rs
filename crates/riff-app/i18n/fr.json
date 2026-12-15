@@ -78,6 +78,7 @@
  "Leave empty to use the default server that resolves Jam codes": "Laisser vide pour utiliser le serveur par défaut qui résout les codes Jam",
  "Invalid relay URL, using the default relays": "URL de relais invalide, relais par défaut utilisés",
  "Invalid rendezvous URL, short codes are unavailable": "URL de rendez-vous invalide, codes courts indisponibles",
+ "Riff can't save your changes until it restarts": "Riff ne peut pas enregistrer vos changements avant son redémarrage",
  "Always on top": "Toujours au premier plan",
  "Start with Windows": "Démarrer avec Windows",
  "Discord status": "Statut Discord",
