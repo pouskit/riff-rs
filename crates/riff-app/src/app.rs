@@ -308,6 +308,8 @@ pub enum Effect {
     crossfade: Option<u32>,
   },
   Toast(String, ToastKind),
+  /// Toast that stays longer than the default.
+  LastingToast(String, ToastKind, Duration),
   PrepareAutoplay {
     artists: Vec<String>,
     payload: Value,
@@ -3207,8 +3209,8 @@ struct BootPlan {
   splash: bool,
 }
 
-const DATA_LOCKED: &str = "Riff can't save your changes until it restarts";
-const DATA_LOCKED_DURATION: Duration = Duration::from_secs(20);
+pub(crate) const DATA_LOCKED: &str = "Riff can't save your changes until it restarts";
+pub(crate) const DATA_LOCKED_DURATION: Duration = Duration::from_secs(20);
 
 /// `config.json` unreadable: the configured data folder is unknown, the default one's files are neither read nor
 /// written this session (a later save to the real folder would replace its data with an empty state).
@@ -4142,24 +4144,34 @@ fn run(effect: Effect, backend: &Arc<Backend>) -> Task<Message> {
       riff_core::maintenance::clear_cache,
     ))
     .map(|_| Message::Manage(ManageMessage::RefreshLocal)),
-    Effect::PickDataFolder(kind) => pick_dialog().then(move |dialog| {
-      Task::future(async move {
-        let Some(folder) = dialog.pick_folder().await else {
-          return Message::Manage(ManageMessage::FolderChanged(kind, Ok(String::new())));
-        };
-        let path = folder.path().to_path_buf();
-        let result = tokio::task::spawn_blocking(move || match kind {
-          manage::FolderKind::Data { move_data } => manage::change_data_dir(&path, move_data),
-          manage::FolderKind::Download => Ok(
-            riff_core::config::set_download_dir_config(Some(&path.to_string_lossy()))
-              .map_or_else(String::new, |dir| dir.display().to_string()),
-          ),
+    Effect::PickDataFolder(kind) => {
+      let backend = Arc::clone(backend);
+      pick_dialog().then(move |dialog| {
+        let backend = Arc::clone(&backend);
+        Task::future(async move {
+          let Some(folder) = dialog.pick_folder().await else {
+            return Message::Manage(ManageMessage::FolderChanged(kind, Ok(String::new())));
+          };
+          let path = folder.path().to_path_buf();
+          let result = tokio::task::spawn_blocking(move || match kind {
+            manage::FolderKind::Data { move_data } => {
+              let result = manage::change_data_dir(&path, move_data);
+              if move_data && result.is_ok() {
+                backend.core.rewrite_indexes();
+              }
+              result
+            }
+            manage::FolderKind::Download => Ok(
+              riff_core::config::set_download_dir_config(Some(&path.to_string_lossy()))
+                .map_or_else(String::new, |dir| dir.display().to_string()),
+            ),
+          })
+          .await
+          .unwrap_or_else(|err| Err(err.to_string()));
+          Message::Manage(ManageMessage::FolderChanged(kind, result))
         })
-        .await
-        .unwrap_or_else(|err| Err(err.to_string()));
-        Message::Manage(ManageMessage::FolderChanged(kind, result))
       })
-    }),
+    }
     Effect::ResetDownloadFolder => {
       let _ = config::set_download_dir_config(None);
       Task::done(Message::Manage(ManageMessage::RefreshLocal))
@@ -4338,6 +4350,9 @@ fn run(effect: Effect, backend: &Arc<Backend>) -> Task<Message> {
       })
     }),
     Effect::Toast(text, kind) => Task::done(Message::ShowToast(text, kind, None)),
+    Effect::LastingToast(text, kind, duration) => {
+      Task::done(Message::ShowToast(text, kind, Some(duration)))
+    }
     Effect::PrepareAutoplay { artists, payload } => {
       let backend = Arc::clone(backend);
       Task::future(async move {

@@ -53,6 +53,12 @@ fn set_or_remove(map: &mut Map<String, Value>, key: &str, dir: Option<&str>) {
   }
 }
 
+/// Writes `dataDir` for the next launch only: the session keeps writing its current folder, and the files already in
+/// the new one are not replaced before the restart.
+pub fn set_data_dir_at_next_launch(dir: Option<&str>) -> std::io::Result<()> {
+  update_config(|map| set_or_remove(map, "dataDir", dir))
+}
+
 pub fn set_data_dir_config(dir: Option<&str>) -> std::io::Result<PathBuf> {
   update_config(|map| set_or_remove(map, "dataDir", dir))?;
   crate::paths::remember_data_dir(dir);
