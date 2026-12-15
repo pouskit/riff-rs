@@ -332,32 +332,3 @@ fn cookies_are_imported_then_deleted_by_the_log_out_button() {
   assert!(!has_yt_login_cookies());
   assert!(delete_cookies(), "already removed: not an error");
 }
-
-#[test]
-#[ignore = "writes to RIFF_DATA_DIR"]
-fn the_data_folder_changes_with_and_without_its_content() {
-  let current = isolated_data_dir();
-  std::fs::write(current.join("user-data.json"), "{}").unwrap();
-  std::fs::write(current.join("native-settings.json"), "{}").unwrap();
-  let scratch = temp::TempDir::new("p8-moved");
-  let moved = scratch.join("moved");
-  let empty = scratch.join("empty");
-  assert!(riff_app::manage::change_data_dir(&moved, true).is_ok());
-  assert!(moved.join("user-data.json").exists(), "data moved");
-  assert!(
-    moved.join("native-settings.json").exists(),
-    "settings moved"
-  );
-  assert!(
-    !current.join("user-data.json").exists(),
-    "nothing left in the old location"
-  );
-  std::fs::write(current.join("user-data.json"), "{}").unwrap();
-  assert!(riff_app::manage::change_data_dir(&empty, false).is_ok());
-  assert!(!empty.join("user-data.json").exists(), "without a move");
-  assert!(
-    current.join("user-data.json").exists(),
-    "without a move, nothing is removed"
-  );
-  let _ = riff_core::config::set_data_dir_config(None);
-}

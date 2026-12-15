@@ -4144,34 +4144,24 @@ fn run(effect: Effect, backend: &Arc<Backend>) -> Task<Message> {
       riff_core::maintenance::clear_cache,
     ))
     .map(|_| Message::Manage(ManageMessage::RefreshLocal)),
-    Effect::PickDataFolder(kind) => {
-      let backend = Arc::clone(backend);
-      pick_dialog().then(move |dialog| {
-        let backend = Arc::clone(&backend);
-        Task::future(async move {
-          let Some(folder) = dialog.pick_folder().await else {
-            return Message::Manage(ManageMessage::FolderChanged(kind, Ok(String::new())));
-          };
-          let path = folder.path().to_path_buf();
-          let result = tokio::task::spawn_blocking(move || match kind {
-            manage::FolderKind::Data { move_data } => {
-              let result = manage::change_data_dir(&path, move_data);
-              if move_data && result.is_ok() {
-                backend.core.rewrite_indexes();
-              }
-              result
-            }
-            manage::FolderKind::Download => Ok(
-              riff_core::config::set_download_dir_config(Some(&path.to_string_lossy()))
-                .map_or_else(String::new, |dir| dir.display().to_string()),
-            ),
-          })
-          .await
-          .unwrap_or_else(|err| Err(err.to_string()));
-          Message::Manage(ManageMessage::FolderChanged(kind, result))
+    Effect::PickDataFolder(kind) => pick_dialog().then(move |dialog| {
+      Task::future(async move {
+        let Some(folder) = dialog.pick_folder().await else {
+          return Message::Manage(ManageMessage::FolderChanged(kind, Ok(String::new())));
+        };
+        let path = folder.path().to_path_buf();
+        let result = tokio::task::spawn_blocking(move || match kind {
+          manage::FolderKind::Data { move_data } => manage::change_data_dir(&path, move_data),
+          manage::FolderKind::Download => Ok(
+            riff_core::config::set_download_dir_config(Some(&path.to_string_lossy()))
+              .map_or_else(String::new, |dir| dir.display().to_string()),
+          ),
         })
+        .await
+        .unwrap_or_else(|err| Err(err.to_string()));
+        Message::Manage(ManageMessage::FolderChanged(kind, result))
       })
-    }
+    }),
     Effect::ResetDownloadFolder => {
       let _ = config::set_download_dir_config(None);
       Task::done(Message::Manage(ManageMessage::RefreshLocal))

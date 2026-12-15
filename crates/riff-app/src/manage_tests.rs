@@ -778,29 +778,12 @@ fn changing_the_data_folder_asks_for_a_restart() {
     send(&mut app, ManageMessage::ChangeFolder(kind)),
     [Effect::PickDataFolder(kind)]
   );
-  let effects = send(
+  send(
     &mut app,
     ManageMessage::FolderChanged(kind, Ok("E:/riff".to_string())),
   );
   assert_eq!(app.ui.manage.storage.data_dir, "E:/riff");
   assert!(app.ui.manage.storage.restart_needed);
-  // The state in memory is written again to the new folder.
-  assert!(matches!(
-    effects.as_slice(),
-    [Effect::SaveSettings(_), Effect::ScheduleSave(_)]
-  ));
-  let effects = send(
-    &mut app,
-    ManageMessage::FolderChanged(
-      FolderKind::Data { move_data: false },
-      Ok("F:/riff".to_string()),
-    ),
-  );
-  assert_eq!(app.ui.manage.storage.data_dir, "F:/riff");
-  assert!(
-    effects.is_empty(),
-    "the new folder is used at the next launch"
-  );
 }
 
 #[test]

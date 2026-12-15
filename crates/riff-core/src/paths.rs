@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, PoisonError};
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, SystemTime};
 
 pub const RIFF_DATA_ENTRIES: &[&str] = &[
   "tracks",
@@ -385,6 +385,47 @@ pub fn copy_data_entries(from_dir: &Path, to_dir: &Path) -> std::io::Result<()> 
   Ok(())
 }
 
+/// Second pass of a move, after the switch at `switched`: copies again each file of `from_dir` changed since the first
+/// copy or created after it (a save or a download that still targeted the old folder), unless its copy in `to_dir`
+/// was written since the switch.
+///
+/// # Errors
+/// Unreadable folder or copy impossible.
+pub fn copy_newer_data_entries(
+  from_dir: &Path,
+  to_dir: &Path,
+  switched: SystemTime,
+) -> io::Result<()> {
+  for name in RIFF_DATA_ENTRIES {
+    copy_newer(&from_dir.join(name), &to_dir.join(name), switched)?;
+  }
+  Ok(())
+}
+
+fn copy_newer(src: &Path, dest: &Path, switched: SystemTime) -> io::Result<()> {
+  let Ok(meta) = fs::symlink_metadata(src) else {
+    return Ok(());
+  };
+  if meta.is_dir() {
+    fs::create_dir_all(dest)?;
+    for entry in fs::read_dir(src)? {
+      let entry = entry?;
+      if entry.file_name() != "config.json" {
+        copy_newer(&entry.path(), &dest.join(entry.file_name()), switched)?;
+      }
+    }
+  } else if meta.is_file() {
+    let stale = match fs::metadata(dest).and_then(|d| d.modified()) {
+      Ok(copied) => copied < switched && meta.modified().is_ok_and(|changed| changed > copied),
+      Err(err) => err.kind() == io::ErrorKind::NotFound,
+    };
+    if stale {
+      fs::copy(src, dest)?;
+    }
+  }
+  Ok(())
+}
+
 pub fn remove_data_entries(dir: &Path) {
   for name in RIFF_DATA_ENTRIES {
     let target = dir.join(name);
@@ -549,5 +590,59 @@ mod tests {
   #[test]
   fn the_sealed_session_is_not_a_data_entry() {
     assert!(!RIFF_DATA_ENTRIES.contains(&"yt-cookies.txt"));
+  }
+
+  fn write_at(path: &Path, body: &[u8], at: SystemTime) {
+    fs::create_dir_all(path.parent().unwrap()).unwrap();
+    fs::write(path, body).unwrap();
+    fs::File::options()
+      .write(true)
+      .open(path)
+      .unwrap()
+      .set_modified(at)
+      .unwrap();
+  }
+
+  #[test]
+  fn the_second_copy_takes_what_the_old_folder_received_and_keeps_what_the_new_one_did() {
+    let tmp = TempDir::new("copy newer é");
+    let (old, new) = (tmp.join("old"), tmp.join("new"));
+    let copied = SystemTime::now() - Duration::from_secs(60);
+    let switched = copied + Duration::from_secs(30);
+    // Saved to the old folder during the copy.
+    write_at(&new.join("user-data.json"), b"copy", copied);
+    write_at(
+      &old.join("user-data.json"),
+      b"during",
+      copied + Duration::from_secs(10),
+    );
+    // Saved to the new folder after the switch: never replaced.
+    write_at(
+      &new.join("library.json"),
+      b"after",
+      switched + Duration::from_secs(5),
+    );
+    write_at(
+      &old.join("library.json"),
+      b"stale",
+      copied + Duration::from_secs(10),
+    );
+    // Unchanged since the copy.
+    write_at(&new.join("metadata.json"), b"same", copied);
+    write_at(&old.join("metadata.json"), b"same-old", copied);
+    // Downloaded to the old folder during the copy.
+    write_at(&old.join("tracks").join("a é.mp3"), b"audio", copied);
+    write_at(&old.join("config.json"), b"{}", copied);
+
+    copy_newer_data_entries(&old, &new, switched).unwrap();
+
+    assert_eq!(fs::read(new.join("user-data.json")).unwrap(), b"during");
+    assert_eq!(fs::read(new.join("library.json")).unwrap(), b"after");
+    assert_eq!(fs::read(new.join("metadata.json")).unwrap(), b"same");
+    assert_eq!(
+      fs::read(new.join("tracks").join("a é.mp3")).unwrap(),
+      b"audio"
+    );
+    assert!(!new.join("config.json").exists());
   }
 }

@@ -358,20 +358,6 @@ impl Core {
     save_index(&self.library.library_index, &paths::library_path(), map);
   }
 
-  /// Writes the library and metadata indexes held in memory to the current data folder. After a move, a change
-  /// saved to the old folder during the copy is not lost.
-  pub fn rewrite_indexes(&self) {
-    for (index, path) in [
-      (&self.library.library_index, paths::library_path()),
-      (&self.library.track_metadata_index, paths::metadata_path()),
-    ] {
-      let Ok(map) = index.lock().map(|guard| guard.clone()) else {
-        continue;
-      };
-      save_index(index, &path, &map);
-    }
-  }
-
   pub fn sync_metadata_from_disk(&self) -> Map<String, Value> {
     sync_index(&self.library.track_metadata_index, &paths::metadata_path())
   }
