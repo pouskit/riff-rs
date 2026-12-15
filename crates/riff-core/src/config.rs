@@ -1,6 +1,6 @@
 //! Configuration files, startup and tutorial.
 
-use crate::paths::{config_path, home_dir, resolve_data_dir, startup_path};
+use crate::paths::{config_path, configured_data_dir, home_dir, resolve_data_dir, startup_path};
 use crate::persist::update_object;
 use serde_json::{Map, Value, json};
 use std::fs;
@@ -19,7 +19,16 @@ pub fn read_config() -> Value {
 
 /// Read-modify-write of `config.json`, see [`update_object`].
 pub fn update_config(f: impl FnOnce(&mut Map<String, Value>)) -> std::io::Result<()> {
-  update_object(&config_path(), f)
+  let data_dir = configured_data_dir();
+  update_object(&config_path(), |map| {
+    // A `config.json` set aside during the session must not lose the data folder in use at the next launch.
+    if let Some(dir) = data_dir
+      && !map.contains_key("dataDir")
+    {
+      map.insert("dataDir".to_string(), Value::String(dir));
+    }
+    f(map);
+  })
 }
 
 /// Replaces the whole content of `config.json`. Prefer [`update_config`], which keeps the other keys.

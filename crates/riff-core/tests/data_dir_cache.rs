@@ -45,6 +45,15 @@ fn data_dir_survives_an_unreadable_config_and_follows_set_data_dir_config() {
     drop(held);
   }
 
+  // The invalid file is set aside by the next update: the data folder in use is written again.
+  config::update_config(|map| {
+    map.insert("other".to_string(), serde_json::json!(1));
+  })
+  .unwrap();
+  let saved = config::read_config();
+  assert_eq!(saved["dataDir"], music.to_string_lossy().as_ref());
+  assert_eq!(saved["other"], 1);
+
   let moved = root.join("moved");
   assert_eq!(
     config::set_data_dir_config(Some(&moved.to_string_lossy())).unwrap(),
@@ -55,4 +64,6 @@ fn data_dir_survives_an_unreadable_config_and_follows_set_data_dir_config() {
     config::set_data_dir_config(None).unwrap(),
     paths::default_data_dir()
   );
+  assert!(config::read_config().get("dataDir").is_none());
+  assert!(!paths::config_unreadable());
 }

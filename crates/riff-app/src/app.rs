@@ -2265,9 +2265,12 @@ impl Program {
     let window_state = PersistedWindowState::read(&paths::window_state_path()).unwrap_or_default();
     let storage = LegacyStorage::open(&riff_core::adopt::import_storage_path());
     // First launch: the import offer is decided BEFORE any `load_or_import`, which would write the files.
+    let data_files = [settings::settings_path(), user_data::user_data_path()];
+    guard_data_files(riff_core::paths::config_unreadable(), &data_files);
+    let [settings_file, user_data_file] = &data_files;
     let startup = import_flow::startup_state(
-      &settings::settings_path(),
-      &user_data::user_data_path(),
+      settings_file,
+      user_data_file,
       storage,
       riff_core::util::now_millis() as i64,
     );
@@ -2312,9 +2315,7 @@ impl Program {
         .then(window::raw_id::<Message>)
         .map(Message::MainHandle),
     ];
-    tasks.extend(
-      data_locked_toast(&[settings::settings_path(), user_data::user_data_path()]).map(Task::done),
-    );
+    tasks.extend(data_locked_toast(&data_files).map(Task::done));
     let mut mini_window = None;
     if plan.open_mini {
       let (id, open) = window::open(mini_settings(app.settings.visual.mini_window));
@@ -3206,9 +3207,18 @@ struct BootPlan {
   splash: bool,
 }
 
-const DATA_LOCKED: &str =
-  "Riff can't read its data files, changes won't be saved until it restarts";
+const DATA_LOCKED: &str = "Riff can't save your changes until it restarts";
 const DATA_LOCKED_DURATION: Duration = Duration::from_secs(20);
+
+/// `config.json` unreadable: the configured data folder is unknown, the default one's files are neither read nor
+/// written this session (a later save to the real folder would replace its data with an empty state).
+fn guard_data_files(config_unreadable: bool, files: &[PathBuf]) {
+  if config_unreadable {
+    for path in files {
+      riff_core::persist::Store::for_path(path).lock_writes();
+    }
+  }
+}
 
 /// A data file unreadable at startup (lock, offline sync) is never written this session: the user is told once.
 fn data_locked_toast(files: &[PathBuf]) -> Option<Message> {
@@ -6046,11 +6056,13 @@ mod tests {
   }
 
   #[test]
-  fn a_data_file_locked_at_startup_shows_a_lasting_error_toast() {
+  fn an_unreadable_config_locks_the_data_files_and_shows_a_lasting_error_toast() {
     let dir = crate::test_temp::TempDir::new("locked-toast");
     let (free, locked) = (dir.join("free.json"), dir.join("locked.json"));
+    guard_data_files(false, std::slice::from_ref(&locked));
     assert!(data_locked_toast(std::slice::from_ref(&free)).is_none());
-    riff_core::persist::Store::for_path(&locked).lock_writes();
+    assert!(data_locked_toast(std::slice::from_ref(&locked)).is_none());
+    guard_data_files(true, std::slice::from_ref(&locked));
     assert!(matches!(
       data_locked_toast(&[free, locked]),
       Some(Message::ShowToast(text, ToastKind::Error, Some(duration)))

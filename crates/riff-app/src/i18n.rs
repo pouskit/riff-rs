@@ -755,7 +755,7 @@ pub const UI_KEYS: &[&str] = &[
   "Leave empty to use the default server that resolves Jam codes",
   "Invalid relay URL, using the default relays",
   "Invalid rendezvous URL, short codes are unavailable",
-  "Riff can't read its data files, changes won't be saved until it restarts",
+  "Riff can't save your changes until it restarts",
   "Sync Windows wallpaper",
   "Syncs the Windows desktop wallpaper with the album art of the song playing",
   "Monitors",

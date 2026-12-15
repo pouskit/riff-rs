@@ -1,11 +1,14 @@
 //! Data and configuration folders, binary lookup.
 
-use crate::config::read_config;
 use serde_json::Value;
 use std::env;
 use std::fs;
+use std::io;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, PoisonError};
+use std::thread;
+use std::time::Duration;
 
 pub const RIFF_DATA_ENTRIES: &[&str] = &[
   "tracks",
@@ -206,35 +209,73 @@ pub fn session_dir() -> PathBuf {
   }
 }
 
-/// Data folder of `config.json`, read once per process: a `config.json` unreadable later in the session (lock,
+/// `dataDir` of `config.json`, read once per process: a `config.json` unreadable later in the session (lock,
 /// offline sync, invalid) must not send the data to the default folder. Changed only by [`remember_data_dir`].
-static CONFIGURED_DATA_DIR: Mutex<Option<PathBuf>> = Mutex::new(None);
+static CONFIGURED_DATA_DIR: Mutex<Option<Option<String>>> = Mutex::new(None);
+/// `config.json` exists but stayed unreadable at the first read: the configured data folder is unknown.
+static CONFIG_UNREADABLE: AtomicBool = AtomicBool::new(false);
+const CONFIG_READ_TRIES: u32 = 5;
+const CONFIG_READ_RETRY: Duration = Duration::from_millis(100);
 
 pub fn resolve_data_dir() -> PathBuf {
   if let Some(p) = data_dir_override() {
     return fs::canonicalize(&p).unwrap_or(p);
   }
-  let mut cached = CONFIGURED_DATA_DIR
+  data_dir_from(configured_data_dir().as_deref())
+}
+
+/// `dataDir` of `config.json` as read at the first call of the process, or as set since by
+/// [`crate::config::set_data_dir_config`]. `None`: default folder.
+pub fn configured_data_dir() -> Option<String> {
+  CONFIGURED_DATA_DIR
     .lock()
-    .unwrap_or_else(PoisonError::into_inner);
-  cached
-    .get_or_insert_with(|| data_dir_from(read_config().get("dataDir").and_then(Value::as_str)))
+    .unwrap_or_else(PoisonError::into_inner)
+    .get_or_insert_with(read_data_dir_setting)
     .clone()
+}
+
+/// `config.json` existed but could not be read when the data folder was first resolved: the default folder is used
+/// for the session, and its data files must not be written over the real ones' absence.
+pub fn config_unreadable() -> bool {
+  CONFIG_UNREADABLE.load(Ordering::Relaxed)
+}
+
+/// A lock held for a moment (antivirus, sync client at logon) is waited for; an invalid file has no `dataDir`.
+fn read_data_dir_setting() -> Option<String> {
+  let path = config_path();
+  for attempt in 1..=CONFIG_READ_TRIES {
+    match fs::read(&path) {
+      Ok(bytes) => {
+        let config = serde_json::from_slice::<Value>(&bytes).ok()?;
+        return normalized(config.get("dataDir")?.as_str());
+      }
+      Err(err) if err.kind() == io::ErrorKind::NotFound => return None,
+      Err(err) if attempt == CONFIG_READ_TRIES => {
+        tracing::warn!(path = %path.display(), error = %err, "config.json unreadable, default data folder for this session");
+        CONFIG_UNREADABLE.store(true, Ordering::Relaxed);
+      }
+      Err(_) => thread::sleep(CONFIG_READ_RETRY),
+    }
+  }
+  None
 }
 
 /// Records the `dataDir` just written to `config.json`, for the rest of the session.
 pub(crate) fn remember_data_dir(configured: Option<&str>) {
-  let dir = data_dir_from(configured);
   *CONFIGURED_DATA_DIR
     .lock()
-    .unwrap_or_else(PoisonError::into_inner) = Some(dir);
+    .unwrap_or_else(PoisonError::into_inner) = Some(normalized(configured));
 }
 
-fn data_dir_from(configured: Option<&str>) -> PathBuf {
+fn normalized(configured: Option<&str>) -> Option<String> {
   configured
     .map(str::trim)
     .filter(|s| !s.is_empty())
-    .map_or_else(default_data_dir, PathBuf::from)
+    .map(str::to_owned)
+}
+
+fn data_dir_from(configured: Option<&str>) -> PathBuf {
+  configured.map_or_else(default_data_dir, PathBuf::from)
 }
 
 pub fn default_download_dir() -> PathBuf {

@@ -346,7 +346,7 @@
  "Leave empty to use the default server that resolves Jam codes": "Залиште порожнім, щоб використовувати сервер за замовчуванням, який розв'язує коди джему",
  "Invalid relay URL, using the default relays": "Недійсний URL ретранслятора, використовуються ретранслятори за замовчуванням",
  "Invalid rendezvous URL, short codes are unavailable": "Недійсний URL сервера зустрічі, короткі коди недоступні",
- "Riff can't read its data files, changes won't be saved until it restarts": "Riff не може прочитати свої файли даних, зміни не буде збережено до перезапуску",
+ "Riff can't save your changes until it restarts": "Riff не зможе зберігати зміни до перезапуску",
  "Discord status": "Статус у Discord",
  "Discord time": "Час у Discord",
  "Discord cover": "Обкладинка в Discord",
