@@ -1556,7 +1556,11 @@ pub fn change_data_dir(target: &std::path::Path, move_data: bool) -> Result<Stri
   }
   let current = riff_core::paths::resolve_data_dir();
   if target == current {
-    // Cancels a folder chosen earlier for the next launch.
+    // Cancels a folder chosen earlier for the next launch. Unreadable `config.json` at startup: its `dataDir` is
+    // unknown, nothing is written.
+    if riff_core::paths::config_unreadable() {
+      return Ok(target.display().to_string());
+    }
     riff_core::config::set_data_dir_at_next_launch(
       riff_core::paths::configured_data_dir().as_deref(),
     )
@@ -1579,15 +1583,21 @@ pub fn change_data_dir(target: &std::path::Path, move_data: bool) -> Result<Stri
     {
       return Err("Restart Riff before moving its data".to_string());
     }
+    let before =
+      riff_core::paths::snapshot_data_entries(&current).map_err(|err| err.to_string())?;
     riff_core::paths::copy_data_entries(&current, target).map_err(|err| err.to_string())?;
-    let switched = std::time::SystemTime::now();
+    let copied = riff_core::paths::snapshot_data_entries(target).map_err(|err| err.to_string())?;
     riff_core::config::set_data_dir_config(Some(&target_text))
       .map_err(|_| "Could not save the new folder".to_string())?;
     std::thread::sleep(MOVE_SETTLE);
-    if let Err(err) = riff_core::paths::copy_newer_data_entries(&current, target, switched) {
-      // The old folder is kept whole: nothing saved during the copy is lost.
+    if let Err(err) =
+      riff_core::paths::copy_changed_data_entries(&current, target, &before, &copied)
+    {
       tracing::warn!(error = %err, "second copy of the data folder");
-      return Ok(display_path(target));
+      return Err(format!(
+        "Riff now uses {}, but the old folder was kept: recent changes may only be there",
+        display_path(target)
+      ));
     }
     riff_core::paths::remove_data_entries(&current);
   } else {
