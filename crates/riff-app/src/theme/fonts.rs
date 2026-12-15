@@ -8,7 +8,7 @@ use iced::Font;
 use iced::advanced::graphics::text::cosmic_text::fontdb::Database;
 use iced::font::{Family, Weight};
 use std::borrow::Cow;
-use std::sync::OnceLock;
+use std::sync::{Once, OnceLock};
 
 /// Embedded UI family, Riff's `--font-family`; the default of [`UiFont`].
 pub const UI_FAMILY: &str = "Google Sans";
@@ -39,9 +39,12 @@ const fn ui_weight(weight: Weight) -> Font {
 /// Bytes of the fonts to load at startup (`iced::daemon(..).font(..)`, `Settings::fonts`).
 /// Also points the generic sans-serif family at the font chosen with [`select`] (Google Sans if none):
 /// every entry point that loads the fonts, tests included, gets a UI font that resolves.
+/// Applied once per process: run again while another thread loads the fonts one by one, it would see a partial
+/// Google Sans and alias the Regular face under the missing weights.
 #[must_use]
 pub fn bytes() -> Vec<Cow<'static, [u8]>> {
-  apply(SELECTED.get().copied().unwrap_or_default());
+  static APPLIED: Once = Once::new();
+  APPLIED.call_once(|| apply(SELECTED.get().copied().unwrap_or_default()));
   vec![
     Cow::Borrowed(include_bytes!("../../assets/fonts/GoogleSans-Regular.ttf")),
     Cow::Borrowed(include_bytes!("../../assets/fonts/GoogleSans-Medium.ttf")),
