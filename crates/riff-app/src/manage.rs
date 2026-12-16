@@ -1236,13 +1236,16 @@ impl App {
       ManageMessage::FolderChanged(kind, result) => {
         match result {
           Ok(path) if path.is_empty() => {}
-          Ok(path) => match kind {
-            FolderKind::Data { .. } => {
-              self.ui.manage.storage.data_dir = path;
-              self.ui.manage.storage.restart_needed = true;
+          Ok(path) => {
+            self.ui.manage.storage.progress = Progress::Idle;
+            match kind {
+              FolderKind::Data { .. } => {
+                self.ui.manage.storage.data_dir = path;
+                self.ui.manage.storage.restart_needed = true;
+              }
+              FolderKind::Download => self.ui.manage.storage.download_dir = path,
             }
-            FolderKind::Download => self.ui.manage.storage.download_dir = path,
-          },
+          }
           Err(error) => self.ui.manage.storage.progress = Progress::Failed(error),
         }
         Vec::new()
