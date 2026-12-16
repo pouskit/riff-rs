@@ -8,11 +8,12 @@
 
 use iced::{Event, Point, Rectangle, Size, Theme, mouse, window};
 use iced_test::core::theme::Base;
+use iced_test::core::widget::Id;
 use iced_test::core::widget::{Operation, operation};
 use iced_test::core::{clipboard, renderer::Headless, renderer::Style};
 use iced_test::renderer::Renderer;
 use iced_test::runtime::user_interface::{Cache, UserInterface};
-use iced_test::selector::{Bounded, Candidate, Selector};
+use iced_test::selector::{Bounded, Candidate, Selector, id};
 use image::imageops::FilterType;
 use riff_app::app::{App, Effect, Message, Playback};
 use riff_app::i18n::I18n;
@@ -30,20 +31,25 @@ use std::fs;
 use std::io::Write as _;
 use std::path::PathBuf;
 use std::sync::{Mutex, MutexGuard, PoisonError};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 type Ui<'a> = UserInterface<'a, Message, Theme, Renderer>;
 
 /// Logical size of every scenario.
 pub const SIZE: Size = Size::new(1920.0, 1080.0);
-/// The simulator renders at scale 2.
-const SCALE: f32 = 2.0;
+/// Render scale: one physical pixel per logical pixel. The drive does not need the sharpness of a high-DPI screen,
+/// and the render time grows with the pixel count.
+const SCALE: f32 = 1.0;
+/// Size of the PNG of `snap` unless `RIFF_DRIVE_FULL=1` writes it at `SIZE`: a reader pays for every pixel.
+const REDUCED: (u32, u32) = (960, 540);
 /// Maximum redraw passes of a snapshot while the hover messages it produces still change the view.
 const SETTLE_PASSES: usize = 4;
 /// Maximum length of a message or effect in the log.
 const LOG_WIDTH: usize = 200;
 /// Maximum visible texts listed after a snapshot.
 const LOG_TEXTS: usize = 60;
+/// Maximum named widgets listed after a snapshot.
+const LOG_NAMES: usize = 80;
 
 /// One scenario at a time: the renderer, the fonts and `motion` preferences are process-wide.
 static SERIAL: Mutex<()> = Mutex::new(());
@@ -56,6 +62,8 @@ pub struct Driver {
   cache: Option<Cache>,
   renderer: Renderer,
   snaps: usize,
+  /// `RIFF_DRIVE_FULL=1`: PNGs at `SIZE`.
+  full: bool,
   dir: PathBuf,
   log: fs::File,
   _serial: MutexGuard<'static, ()>,
@@ -98,13 +106,16 @@ impl Driver {
       cache: None,
       renderer,
       snaps: 0,
+      full: std::env::var_os("RIFF_DRIVE_FULL").is_some_and(|value| value == "1"),
       dir,
       log,
       _serial: serial,
     };
     driver.note(&format!(
-      "scenario {scenario}, {}x{}",
-      SIZE.width, SIZE.height
+      "scenario {scenario}, {}x{}, PNG {}",
+      SIZE.width,
+      SIZE.height,
+      if driver.full { "full" } else { "reduced" }
     ));
     driver
   }
@@ -142,6 +153,55 @@ impl Driver {
     self.click_point(bounds.center(), &description);
   }
 
+  /// Clicks the center of the widget named `name` (see `riff_app::ui_ids`).
+  pub fn click_id(&mut self, name: &'static str) {
+    self.click(id(name));
+  }
+
+  /// Visible bounds of the widget named `name`. Fails the test if there is none on screen.
+  pub fn bounds(&mut self, name: &'static str) -> Rectangle {
+    let cursor = self.cursor_value();
+    let (found, _) = self.run(cursor, |ui, renderer, _, _| {
+      let mut operation = id(name).find();
+      ui.operate(renderer, &mut operation::black_box(&mut operation));
+      match operation.finish() {
+        operation::Outcome::Some(Some(target)) => target.visible_bounds(),
+        _ => None,
+      }
+    });
+    found.unwrap_or_else(|| {
+      self.note(&format!("bounds of {name:?}: NOT VISIBLE"));
+      panic!("no visible widget named {name:?}");
+    })
+  }
+
+  /// Center of the widget named `name`, to hover it.
+  pub fn center(&mut self, name: &'static str) -> Point {
+    self.bounds(name).center()
+  }
+
+  /// Clicks option `index` (0-based) of the `count` options of the open pick list named `list`.
+  ///
+  /// The options of a pick list are drawn by an overlay (`iced_widget::overlay::menu`) that reports no text to the
+  /// widget operations: their place is computed from the bounds of the named list, as the menu lays itself out. It
+  /// opens below the list when there is more room below than above, otherwise above; every option is
+  /// `line height (1.3 x text size) + 2 x vertical padding` high, which are the settings dropdown metrics.
+  pub fn pick(&mut self, list: &'static str, index: usize, count: usize) {
+    use riff_app::theme::tokens::settings::{DROPDOWN_PADDING_Y, DROPDOWN_TEXT};
+    assert!(index < count, "option {index} of {count}");
+    let bounds = self.bounds(list);
+    let option = DROPDOWN_TEXT * 1.3 + 2.0 * DROPDOWN_PADDING_Y;
+    let (below, above) = (SIZE.height - bounds.y - bounds.height, bounds.y);
+    let height = (option * count as f32).min(below.max(above));
+    let top = if below > above {
+      bounds.y + bounds.height
+    } else {
+      bounds.y - height
+    };
+    let point = Point::new(bounds.center_x(), top + option * (index as f32 + 0.5));
+    self.click_point(point, &format!("option {index} of {list:?}"));
+  }
+
   /// Clicks the last widget showing exactly `label`: the topmost one when a modal or a page repeats a label
   /// (the `Home` of the page and the `Home` of the settings menu). Fails the test if none is visible.
   pub fn click_text(&mut self, label: &str) {
@@ -169,11 +229,6 @@ impl Driver {
       panic!("click_text_nth: no visible text {label:?} #{index}");
     };
     self.click_point(bounds.center(), &format!("text {label:?} #{index}"));
-  }
-
-  /// Clicks at a logical position.
-  pub fn click_at(&mut self, point: Point) {
-    self.click_point(point, &format!("at {point:?}"));
   }
 
   fn click_point(&mut self, point: Point, what: &str) {
@@ -231,9 +286,61 @@ impl Driver {
     self.send_quiet(Message::AnimationFrame(self.app.now));
   }
 
-  /// Draws the current view and writes `<NN>-<name>.png` at the logical size. Returns the path.
+  /// Draws the current view and writes `<NN>-<name>.png`: 960x540 (a reader pays for every pixel), or the logical
+  /// size with `RIFF_DRIVE_FULL=1`. Returns the path.
   /// The pointer is where the last click or hover left it, so a tooltip or hover fade shows.
   pub fn snap(&mut self, name: &str) -> PathBuf {
+    let started = Instant::now();
+    let rgba = self.render();
+    let full = full_image(rgba);
+    let path = self.next_path(name);
+    if self.full {
+      full.save(&path).expect("writing the PNG");
+    } else {
+      image::imageops::resize(&full, REDUCED.0, REDUCED.1, FilterType::Triangle)
+        .save(&path)
+        .expect("writing the PNG");
+    }
+    self.note(&format!(
+      "snap {} ({} ms)",
+      path.display(),
+      started.elapsed().as_millis()
+    ));
+    self.list_screen();
+    println!("{}", path.display());
+    path
+  }
+
+  /// Like `snap`, for one logical area `area` at full resolution: to read small text. Written as `<NN>-<name>.png`.
+  pub fn snap_crop(&mut self, name: &str, area: Rectangle) -> PathBuf {
+    let started = Instant::now();
+    let full = full_image(self.render());
+    let x = ((area.x.max(0.0) * SCALE) as u32).min(full.width().saturating_sub(1));
+    let y = ((area.y.max(0.0) * SCALE) as u32).min(full.height().saturating_sub(1));
+    let width = ((area.width * SCALE) as u32).clamp(1, full.width() - x);
+    let height = ((area.height * SCALE) as u32).clamp(1, full.height() - y);
+    let path = self.next_path(name);
+    image::imageops::crop_imm(&full, x, y, width, height)
+      .to_image()
+      .save(&path)
+      .expect("writing the PNG");
+    self.note(&format!(
+      "snap {} crop ({x}, {y}, {width}x{height}) ({} ms)",
+      path.display(),
+      started.elapsed().as_millis()
+    ));
+    self.list_screen();
+    println!("{}", path.display());
+    path
+  }
+
+  fn next_path(&mut self, name: &str) -> PathBuf {
+    self.snaps += 1;
+    self.dir.join(format!("{:02}-{name}.png", self.snaps))
+  }
+
+  /// Draws the view until the hover messages it produces stop changing it. Returns the RGBA pixels.
+  fn render(&mut self) -> Vec<u8> {
     fill_covers(&mut self.app);
     let theme = self.app.theme.theme.clone();
     let physical = Size::new(
@@ -267,19 +374,11 @@ impl Driver {
         break;
       }
     }
-    self.snaps += 1;
-    let path = self.dir.join(format!("{:02}-{name}.png", self.snaps));
-    let full = image::RgbaImage::from_raw(physical.width, physical.height, rgba)
-      .expect("screenshot size matches its pixels");
-    image::imageops::resize(
-      &full,
-      SIZE.width as u32,
-      SIZE.height as u32,
-      FilterType::Lanczos3,
-    )
-    .save(&path)
-    .expect("writing the PNG");
-    self.note(&format!("snap {}", path.display()));
+    rgba
+  }
+
+  /// Logs the visible texts and the named widgets, with their logical bounds, after a snapshot.
+  fn list_screen(&mut self) {
     let texts = self.visible_texts();
     let mut listing = String::new();
     // Tree order: what is drawn last (modal, menu, toast) comes last. Texts under a modal are listed too.
@@ -298,9 +397,40 @@ impl Driver {
     if hidden > 0 {
       let _ = writeln!(listing, "    ({hidden} earlier texts not listed)");
     }
+    let names = self.visible_names();
+    for (name, bounds) in names.iter().take(LOG_NAMES) {
+      let _ = writeln!(
+        listing,
+        "    id {name:?} at ({:.0}, {:.0}, {:.0}x{:.0})",
+        bounds.x, bounds.y, bounds.width, bounds.height
+      );
+    }
+    if names.len() > LOG_NAMES {
+      let _ = writeln!(
+        listing,
+        "    ({} more ids not listed)",
+        names.len() - LOG_NAMES
+      );
+    }
     self.write_log(&listing);
-    println!("{}", path.display());
-    path
+  }
+
+  /// Named widgets (`riff_app::ui_ids`) currently visible, with their logical bounds, in tree order.
+  pub fn visible_names(&mut self) -> Vec<(String, Rectangle)> {
+    let cursor = self.cursor_value();
+    let (names, _) = self.run(cursor, |ui, renderer, _, _| {
+      let selector = |candidate: Candidate<'_>| {
+        let name = id_name(candidate.id()?)?;
+        Some((name, candidate.visible_bounds()?))
+      };
+      let mut operation = selector.find_all();
+      ui.operate(renderer, &mut operation::black_box(&mut operation));
+      match operation.finish() {
+        operation::Outcome::Some(found) => found,
+        _ => Vec::new(),
+      }
+    });
+    names
   }
 
   /// Rank (in tree order) of the focused control, if any.
@@ -432,6 +562,22 @@ impl Driver {
       .write_all(text.as_bytes())
       .expect("writing steps.txt");
   }
+}
+
+/// Name of a custom `widget::Id` (`Id(Custom("bar-shuffle"))` in `Debug`); `None` for a unique one.
+fn id_name(id: &Id) -> Option<String> {
+  let debug = format!("{id:?}");
+  let name = debug.strip_prefix("Id(Custom(\"")?.strip_suffix("\"))")?;
+  Some(name.to_string())
+}
+
+fn full_image(rgba: Vec<u8>) -> image::RgbaImage {
+  image::RgbaImage::from_raw(
+    (SIZE.width * SCALE).round() as u32,
+    (SIZE.height * SCALE).round() as u32,
+    rgba,
+  )
+  .expect("screenshot size matches its pixels")
 }
 
 /// Truncates a log line to `LOG_WIDTH` characters.

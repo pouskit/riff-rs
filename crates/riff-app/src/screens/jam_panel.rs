@@ -14,6 +14,7 @@ use crate::jam::state::{JamState, Phase};
 use crate::theme::tokens::local as button_metrics;
 use crate::theme::tokens::queue as metrics;
 use crate::theme::{fonts, icons};
+use crate::ui_ids::named;
 use crate::widgets::focus::focusable;
 use crate::widgets::text_field::text_field;
 use iced::alignment::Vertical;
@@ -252,9 +253,13 @@ pub fn jam_panel(app: &App) -> Option<Element<'_, Message>> {
     .font(fonts::BOLD)
     .color(c.on_surface);
   let head = container(
-    row![title, space().width(Fill), close_button(app, c)]
-      .spacing(metrics::HEAD_GAP)
-      .align_y(Vertical::Center),
+    row![
+      title,
+      space().width(Fill),
+      named("jam-close", close_button(app, c))
+    ]
+    .spacing(metrics::HEAD_GAP)
+    .align_y(Vertical::Center),
   )
   .padding(Padding {
     top: metrics::HEAD_PADDING_TOP,

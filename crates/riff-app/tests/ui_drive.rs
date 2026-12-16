@@ -8,15 +8,17 @@
 //! Single command, from the repository root:
 //!
 //! ```text
-//! cargo test -p riff-app --test ui_drive --locked -- --ignored --nocapture
+//! cargo test -p riff-app --features ui-ids --test ui_drive --locked -- --ignored --nocapture
 //! ```
 //!
-//! Output: `target/ui-drive/<scenario>/<NN>-<step>.png` (1920x1080) and `target/ui-drive/<scenario>/steps.txt`
-//! (actions, messages, effects and the visible texts with their bounds after each snapshot).
+//! Output: `target/ui-drive/<scenario>/<NN>-<step>.png` (960x540, or 1920x1080 with
+//! `RIFF_DRIVE_FULL=1`; `Driver::snap_crop` writes a full-resolution area) and `target/ui-drive/<scenario>/steps.txt`
+//! (actions, messages, effects, the visible texts and the named widgets with their bounds after each snapshot).
+//! Icon buttons and pick lists are selected by name: the test only builds with the `ui-ids` feature.
 //! `RIFF_DRIVE_DIR=<dir>` replaces `target/ui-drive`. `ICED_TEST_BACKEND=<name>` picks the renderer.
 //! One scenario only: add its name, e.g. `-- --ignored --nocapture settings_pages`.
 
-use iced::Point;
+use iced::{Point, Rectangle, Size};
 use riff_app::app::{Effect, Message};
 use riff_app::manage::{FolderKind, ManageMessage};
 use riff_app::theme::fonts::UiFont;
@@ -27,35 +29,23 @@ use std::time::Duration;
 #[path = "support/drive.rs"]
 mod drive;
 
-use drive::{Driver, drive_app};
+use drive::{Driver, SIZE, drive_app};
 
 /// Settle time of the slide of the playback panel and of a hover fade.
 const SETTLE: Duration = Duration::from_millis(1000);
 
-// Icon buttons are drawn as SVG, which `iced_selector` cannot match: their centers, read on a snapshot.
-/// Gear of the sidebar, opens the settings.
-const SIDEBAR_SETTINGS: Point = Point::new(55.0, 959.0);
-/// Playback bar: shuffle, queue, lyrics, audio settings, like.
-const BAR_SHUFFLE: Point = Point::new(857.0, 1019.0);
-const BAR_QUEUE: Point = Point::new(1644.0, 1035.0);
-const BAR_LYRICS: Point = Point::new(1689.0, 1035.0);
-const BAR_AUDIO: Point = Point::new(1735.0, 1035.0);
-const BAR_LIKE: Point = Point::new(483.0, 1035.0);
-/// Top bar: compact mini player button.
-const TOP_MINI_PLAYER: Point = Point::new(1743.0, 19.0);
-/// Option `Verdana` of the open `Interface font` list, and the list itself.
-const FONT_LIST: Point = Point::new(1056.0, 471.0);
-const FONT_VERDANA: Point = Point::new(781.0, 707.0);
-/// Half sides of a button and of the ring around it where its tooltip is drawn, and the least number of pixels
-/// a tooltip changes there.
+// Icon buttons are SVG, which `iced_selector` cannot match by text: the driver finds them by the `widget::Id`
+// that the `ui-ids` feature gives them (`riff_app::ui_ids` lists the names).
+/// Half sides of a button and of the ring around it where its tooltip is drawn, in logical pixels, and the least
+/// number of logical pixels a tooltip changes there.
 const BUTTON_HALF: f32 = 24.0;
 const RING_HALF: f32 = 90.0;
-const TOOLTIP_PIXELS: usize = 400;
-/// Out of every button and of the panels.
+const TOOLTIP_PIXELS: f32 = 400.0;
+/// Out of every button and of the panels (a point, not a widget).
 const NEUTRAL: Point = Point::new(960.0, 540.0);
 
 fn open_settings(d: &mut Driver) {
-  d.click_at(SIDEBAR_SETTINGS);
+  d.click_id("sidebar-settings");
   assert_eq!(d.app.screen, riff_app::screens::Screen::Settings);
 }
 
@@ -126,10 +116,20 @@ fn interface_font() {
   d.click("Interface");
   d.leave();
   d.snap("interface-page");
-  d.click_at(FONT_LIST);
+  d.click_id("settings-ui-font");
   d.snap("font-list-open");
+  // The reduced PNG blurs small text: the open list at full resolution.
+  let list = d.bounds("settings-ui-font");
+  d.snap_crop(
+    "font-list-crop",
+    Rectangle::new(
+      Point::new(list.x, list.y),
+      Size::new(list.width, 6.0 * 40.0 + list.height),
+    ),
+  );
   d.take_effects();
-  d.click_at(FONT_VERDANA);
+  // Verdana is the last of the six fonts of the list (`UI_FONTS` of `prefs.rs`).
+  d.pick("settings-ui-font", 5, 6);
   d.leave();
   d.snap("font-verdana-chosen");
   assert_eq!(d.app.settings.ui_font, UiFont::Verdana);
@@ -144,21 +144,21 @@ fn interface_font() {
   assert_eq!(saved.ui_font, UiFont::Verdana);
 }
 
-/// Pixels that differ between two snapshots in the ring around `center`, outside the button itself (`BUTTON_HALF`)
-/// and up to `RING_HALF`: where a tooltip is drawn. The tooltip overlay is not part of the widget tree that
-/// `iced_selector` walks, so its text cannot be asserted.
+/// Pixels that differ between two snapshots in the ring around `center` (logical coordinates), outside the button
+/// itself (`BUTTON_HALF`) and up to `RING_HALF`: where a tooltip is drawn. The tooltip overlay is not part of the
+/// widget tree that `iced_selector` walks, so its text cannot be asserted. The PNGs are reduced: the ring follows.
 fn changed_in_ring(before: &Path, after: &Path, center: Point) -> usize {
   let before = image::open(before).expect("reading the PNG").into_rgba8();
   let after = image::open(after).expect("reading the PNG").into_rgba8();
   assert_eq!(before.dimensions(), after.dimensions());
+  let scale = before.width() as f32 / SIZE.width;
+  let center = Point::new(center.x * scale, center.y * scale);
+  let (button, ring) = (BUTTON_HALF * scale, RING_HALF * scale);
   before
     .enumerate_pixels()
     .filter(|(x, y, pixel)| {
       let (dx, dy) = ((*x as f32 - center.x).abs(), (*y as f32 - center.y).abs());
-      dx <= RING_HALF
-        && dy <= RING_HALF
-        && (dx > BUTTON_HALF || dy > BUTTON_HALF)
-        && after.get_pixel(*x, *y) != *pixel
+      dx <= ring && dy <= ring && (dx > button || dy > button) && after.get_pixel(*x, *y) != *pixel
     })
     .count()
 }
@@ -170,15 +170,16 @@ fn tooltips() {
   d.hover(NEUTRAL);
   let baseline = d.snap("no-hover");
   let targets = [
-    ("shuffle", BAR_SHUFFLE),
-    ("queue", BAR_QUEUE),
-    ("lyrics", BAR_LYRICS),
-    ("audio", BAR_AUDIO),
-    ("like", BAR_LIKE),
-    ("mini-player", TOP_MINI_PLAYER),
-    ("settings", SIDEBAR_SETTINGS),
+    ("shuffle", "bar-shuffle"),
+    ("queue", "bar-queue"),
+    ("lyrics", "bar-lyrics"),
+    ("audio", "bar-audio"),
+    ("like", "bar-like"),
+    ("mini-player", "top-mini-player"),
+    ("settings", "sidebar-settings"),
   ];
-  for (name, point) in targets {
+  for (name, id) in targets {
+    let point = d.center(id);
     // The tooltip of `iced` has no delay: it opens with the first pointer event over the button.
     d.hover(NEUTRAL);
     d.advance(Duration::from_millis(300));
@@ -190,8 +191,10 @@ fn tooltips() {
     let noise = changed_in_ring(&baseline, &control, point);
     let changed = changed_in_ring(&baseline, &shot, point);
     println!("{name}: {changed} pixels changed around the button, {noise} without a tooltip");
+    // The PNGs are reduced, so a ring holds a fraction of the logical pixels.
+    let scale = image::image_dimensions(&baseline).expect("PNG size").0 as f32 / SIZE.width;
     assert!(
-      changed > noise + TOOLTIP_PIXELS,
+      changed as f32 > noise as f32 + TOOLTIP_PIXELS * scale * scale,
       "no tooltip drawn over the {name} button"
     );
   }

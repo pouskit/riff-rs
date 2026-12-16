@@ -17,6 +17,7 @@ use crate::system::update_install::{self, InstallState};
 use crate::system::updates::{Outcome, UpdateState};
 use crate::theme::tokens::settings::system as t;
 use crate::theme::{fonts, icons, tokens};
+use crate::ui_ids::named_key;
 use crate::user_data::YtmSyncState;
 use crate::widgets::button::outlined;
 use crate::widgets::dialog::Dialog;
@@ -952,11 +953,15 @@ fn advanced_row<'a>(
     }
     ("In-app proxy (YouTube / SoundCloud bypass)", _) => hinted(proxy_row(app, p, entry)),
     ("Song quality", Control::Choice(key, options)) => {
-      let select = dropdown(
-        p,
-        options_of(app, options),
-        app.text_pref(key),
-        move |value| send(SettingsMessage::SetText(key, value)),
+      let select = named_key(
+        "settings",
+        &key,
+        dropdown(
+          p,
+          options_of(app, options),
+          app.text_pref(key),
+          move |value| send(SettingsMessage::SetText(key, value)),
+        ),
       );
       hinted(
         row![
@@ -1886,11 +1891,15 @@ fn integrations_row<'a>(
   let key = match entry.control {
     Control::Toggle(key) => key,
     Control::Choice(key @ (TextKey::DiscordStatus | TextKey::DiscordTime), options) => {
-      let select = dropdown(
-        p,
-        options_of(app, options),
-        app.text_pref(key),
-        move |value| send(SettingsMessage::SetText(key, value)),
+      let select = named_key(
+        "settings",
+        &key,
+        dropdown(
+          p,
+          options_of(app, options),
+          app.text_pref(key),
+          move |value| send(SettingsMessage::SetText(key, value)),
+        ),
       );
       let line = row![
         name_column(app, p, entry, hinted),

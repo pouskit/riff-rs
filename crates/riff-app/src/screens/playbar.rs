@@ -19,6 +19,7 @@ use crate::motion::{self, ControlKey, HoverMix};
 use crate::theme::tokens::playbar as bar;
 use crate::theme::{fonts, icons, tokens};
 use crate::ui::{PlayerMessage, TrackCommand, UiMessage};
+use crate::ui_ids::named;
 use crate::user_data::Track;
 use crate::visuals::canvas::{CoverLayer, MiniBarsCanvas, ShapeCover, shape_radii};
 use crate::visuals::playbar::{MorphIcon, scrub_extent};
@@ -596,26 +597,41 @@ fn track_buttons<'a>(app: &App, roles: Roles, track: &Track) -> Vec<Element<'a, 
       };
       match command {
         TrackCommand::ToggleFavorite => tip(
-          button(if favorite {
-            icons::FAVORITE_FILLED
-          } else {
-            icons::FAVORITE
-          }),
+          named(
+            "bar-like",
+            button(if favorite {
+              icons::FAVORITE_FILLED
+            } else {
+              icons::FAVORITE
+            }),
+          ),
           app.i18n.t(tips::favorite(favorite)),
         ),
         TrackCommand::BlockTrack => tip(
-          pill(
-            app,
-            roles,
-            icons::MIX_DISLIKE,
-            ui(UiMessage::CurrentCommand(command.clone())),
-            blocked,
+          named(
+            "bar-block",
+            pill(
+              app,
+              roles,
+              icons::MIX_DISLIKE,
+              ui(UiMessage::CurrentCommand(command.clone())),
+              blocked,
+            ),
           ),
           app.i18n.t(tips::dislike(blocked)),
         ),
-        TrackCommand::Rename => tip(button(icons::EDIT), app.i18n.t(tips::RENAME)),
-        TrackCommand::Download => tip(button(icons::DOWNLOAD), app.i18n.t(tips::DOWNLOAD)),
-        _ => tip(button(icons::SHARE), app.i18n.t(tips::SHARE)),
+        TrackCommand::Rename => tip(
+          named("bar-rename", button(icons::EDIT)),
+          app.i18n.t(tips::RENAME),
+        ),
+        TrackCommand::Download => tip(
+          named("bar-download", button(icons::DOWNLOAD)),
+          app.i18n.t(tips::DOWNLOAD),
+        ),
+        _ => tip(
+          named("bar-share", button(icons::SHARE)),
+          app.i18n.t(tips::SHARE),
+        ),
       }
     })
     .collect()
@@ -779,29 +795,35 @@ fn transport<'a>(app: &App, roles: Roles) -> Element<'a, Message> {
   // `transition: width, border-radius 200ms jelly` and `d` 400 ms from the displayed value (`styles.css:3059`, `3117`).
   let pose = app.playbar_motion.button.pose(playing, app.now);
   let play = container(tip(
-    control_with(
-      play_content(app, roles, play_glyph, pose.morph),
-      play_message,
-      pose.width,
-      bar::PLAY_HEIGHT,
-      pose.radius,
-      None,
-      play_style(roles, app.settings.play_btn_bg, pose.radius),
+    named(
+      "bar-play",
+      control_with(
+        play_content(app, roles, play_glyph, pose.morph),
+        play_message,
+        pose.width,
+        bar::PLAY_HEIGHT,
+        pose.radius,
+        None,
+        play_style(roles, app.settings.play_btn_bg, pose.radius),
+      ),
     ),
     app.i18n.t(tips::play(playing)),
   ))
   .center_x(bar::PLAY_WRAPPER_WIDTH)
   .center_y(bar::PLAY_HEIGHT);
-  let skip = |glyph, message, label: &str| {
+  let skip = |glyph, id, message, label: &str| {
     tip(
-      control(
-        glyph,
-        message,
-        bar::SKIP,
-        bar::SKIP,
-        bar::SKIP / 2.0,
-        roles.on_surface,
-        skip_style(roles, app.ui.controls.mix(glyph, app.now)),
+      named(
+        id,
+        control(
+          glyph,
+          message,
+          bar::SKIP,
+          bar::SKIP,
+          bar::SKIP / 2.0,
+          roles.on_surface,
+          skip_style(roles, app.ui.controls.mix(glyph, app.now)),
+        ),
       ),
       app.i18n.t(label),
     )
@@ -810,29 +832,45 @@ fn transport<'a>(app: &App, roles: Roles) -> Element<'a, Message> {
   let edge = bar::CONTROL_GAP + bar::SKIP_MARGIN - bar::RING;
   row![
     tip(
-      toggle(
-        app,
-        roles,
-        icons::SHUFFLE,
-        app.player.shuffle,
-        player(PlayerMessage::ToggleShuffle)
+      named(
+        "bar-shuffle",
+        toggle(
+          app,
+          roles,
+          icons::SHUFFLE,
+          app.player.shuffle,
+          player(PlayerMessage::ToggleShuffle)
+        )
       ),
       app.i18n.t(tips::shuffle(app.player.shuffle))
     ),
     space().width(edge),
-    skip(icons::PREVIOUS, player(PlayerMessage::Prev), tips::PREVIOUS),
+    skip(
+      icons::PREVIOUS,
+      "bar-previous",
+      player(PlayerMessage::Prev),
+      tips::PREVIOUS
+    ),
     space().width(bar::CONTROL_GAP),
     play,
     space().width(bar::CONTROL_GAP),
-    skip(icons::NEXT, player(PlayerMessage::Next), tips::NEXT),
+    skip(
+      icons::NEXT,
+      "bar-next",
+      player(PlayerMessage::Next),
+      tips::NEXT
+    ),
     space().width(edge),
     tip(
-      toggle(
-        app,
-        roles,
-        icons::REPEAT,
-        app.player.repeat,
-        player(PlayerMessage::ToggleRepeat)
+      named(
+        "bar-repeat",
+        toggle(
+          app,
+          roles,
+          icons::REPEAT,
+          app.player.repeat,
+          player(PlayerMessage::ToggleRepeat)
+        )
       ),
       app.i18n.t(tips::repeat(app.player.repeat))
     ),
@@ -892,12 +930,15 @@ const JAM_BADGE_TEXT: f32 = 10.0;
 /// "Jam" button: lit when the panel is open or a jam is active, participant count badge during a jam.
 fn jam_button<'a>(app: &App, roles: Roles) -> Element<'a, Message> {
   let count = app.jam.as_ref().map_or(0, |jam| jam.participants.len());
-  let base = pill(
-    app,
-    roles,
-    icons::JAM,
-    Message::Jam(JamMessage::TogglePanel),
-    app.ui.jam_panel.open || app.jam.is_some(),
+  let base = named(
+    "bar-jam",
+    pill(
+      app,
+      roles,
+      icons::JAM,
+      Message::Jam(JamMessage::TogglePanel),
+      app.ui.jam_panel.open || app.jam.is_some(),
+    ),
   );
   if count == 0 {
     return tip(base, app.i18n.t(tips::JAM));
@@ -945,12 +986,15 @@ fn right_column<'a>(app: &'a App, roles: Roles, expanded: bool) -> Element<'a, M
   }
   let (queue_label, queue_message) = queue_button_spec();
   let queue = tip(
-    pill(
-      app,
-      roles,
-      icons::QUEUE_LIST,
-      queue_message,
-      app.ui.queue_panel.open,
+    named(
+      "bar-queue",
+      pill(
+        app,
+        roles,
+        icons::QUEUE_LIST,
+        queue_message,
+        app.ui.queue_panel.open,
+      ),
     ),
     app.i18n.t(queue_label),
   );
@@ -960,31 +1004,40 @@ fn right_column<'a>(app: &'a App, roles: Roles, expanded: bool) -> Element<'a, M
     Message::Lyrics(LyricsMessage::TogglePanel)
   };
   let lyrics = tip(
-    pill(app, roles, icons::MUSIC_NOTE, lyrics_message, false),
+    named(
+      "bar-lyrics",
+      pill(app, roles, icons::MUSIC_NOTE, lyrics_message, false),
+    ),
     app.i18n.t(tips::LYRICS),
   );
   let audio = tip(
-    pill(
-      app,
-      roles,
-      icons::TUNE,
-      Message::AudioPrefs(crate::audio_prefs::AudioMessage::Open),
-      false,
+    named(
+      "bar-audio",
+      pill(
+        app,
+        roles,
+        icons::TUNE,
+        Message::AudioPrefs(crate::audio_prefs::AudioMessage::Open),
+        false,
+      ),
     ),
     app.i18n.t(tips::AUDIO),
   );
   let muted = app.data.muted || app.data.volume <= 0.0;
   let mute = tip(
-    pill(
-      app,
-      roles,
-      if muted {
-        icons::VOLUME_OFF
-      } else {
-        icons::VOLUME_UP
-      },
-      player(PlayerMessage::ToggleMute),
-      false,
+    named(
+      "bar-mute",
+      pill(
+        app,
+        roles,
+        if muted {
+          icons::VOLUME_OFF
+        } else {
+          icons::VOLUME_UP
+        },
+        player(PlayerMessage::ToggleMute),
+        false,
+      ),
     ),
     app.i18n.t(tips::mute(muted)),
   );
@@ -1005,12 +1058,15 @@ fn right_column<'a>(app: &'a App, roles: Roles, expanded: bool) -> Element<'a, M
   });
   if !expanded {
     right = right.push(tip(
-      pill(
-        app,
-        roles,
-        icons::PL_CHEVRON_UP,
-        ui(UiMessage::ExpandPlayer),
-        false,
+      named(
+        "bar-expand",
+        pill(
+          app,
+          roles,
+          icons::PL_CHEVRON_UP,
+          ui(UiMessage::ExpandPlayer),
+          false,
+        ),
       ),
       app.i18n.t(tips::EXPAND_PLAYER),
     ));
@@ -1096,12 +1152,15 @@ pub fn player_bar(app: &App) -> Element<'_, Message> {
 /// Chevron that closes the expanded player.
 pub fn collapse_button<'a>(app: &App) -> Element<'a, Message> {
   tip_at(
-    pill(
-      app,
-      Roles::of(app),
-      icons::PL_CHEVRON_DOWN,
-      ui(UiMessage::CollapsePlayer),
-      false,
+    named(
+      "panel-collapse",
+      pill(
+        app,
+        Roles::of(app),
+        icons::PL_CHEVRON_DOWN,
+        ui(UiMessage::CollapsePlayer),
+        false,
+      ),
     ),
     app.i18n.t(tips::COLLAPSE_PLAYER),
     iced::widget::tooltip::Position::Bottom,

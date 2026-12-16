@@ -18,6 +18,7 @@ use crate::theme::icons;
 use crate::theme::tokens::queue as metrics;
 use crate::theme::tokens::sidebar as tabs;
 use crate::ui::{QueueTab, UiMessage};
+use crate::ui_ids::named;
 use crate::user_data::Track;
 use crate::widgets::button::outlined;
 use crate::widgets::focus::focusable;
@@ -478,7 +479,7 @@ pub fn queue_panel(app: &App) -> Option<Element<'_, Message>> {
   );
   let c = fade_roles(c, alpha);
   let nav = nav(app, c);
-  let close = container(close_button(app, c)).padding(Padding {
+  let close = container(named("queue-close", close_button(app, c))).padding(Padding {
     bottom: metrics::CLOSE_MARGIN_BOTTOM,
     ..Padding::ZERO
   });

@@ -16,6 +16,7 @@ use crate::prefs_visual::{self, MediaTarget, VisualChoice, VisualInt, VisualMess
 use crate::system::wallpaper::{OutputMode, TransitionAnchor, TransitionEasing};
 use crate::theme::tokens::settings as metrics;
 use crate::theme::{fonts, icons, tokens};
+use crate::ui_ids::{named, named_key};
 use crate::widgets::button::{icon, outlined, text_button};
 use crate::widgets::focus::focusable;
 use crate::widgets::inert::inert;
@@ -1173,7 +1174,12 @@ fn wallpaper_sync_panel<'a>(app: &'a App, p: Palette) -> Element<'a, Message> {
    -> Element<'a, Message> {
     row![
       text(app.i18n.t(label)).size(13).width(Fill),
-      container(dropdown(p, options, &current, on_select)).width(CONTROL_WIDTH)
+      container(named_key(
+        "settings",
+        &label,
+        dropdown(p, options, &current, on_select),
+      ))
+      .width(CONTROL_WIDTH)
     ]
     .spacing(16)
     .align_y(Vertical::Center)
@@ -1636,11 +1642,15 @@ fn entry_body<'a>(app: &'a App, p: Palette, entry: &'static Entry) -> Element<'a
     }
     Control::Choice(TextKey::PaletteStyle, options) => column![
       label_column(app, p, entry),
-      dropdown(
-        p,
-        options_of(app, options),
-        app.text_pref(TextKey::PaletteStyle),
-        |value| send(SettingsMessage::SetText(TextKey::PaletteStyle, value)),
+      named_key(
+        "settings",
+        &TextKey::PaletteStyle,
+        dropdown(
+          p,
+          options_of(app, options),
+          app.text_pref(TextKey::PaletteStyle),
+          |value| send(SettingsMessage::SetText(TextKey::PaletteStyle, value)),
+        )
       ),
       palette_dots(p)
     ]
@@ -1667,17 +1677,22 @@ fn entry_body<'a>(app: &'a App, p: Palette, entry: &'static Entry) -> Element<'a
     .spacing(metrics::ROW_TOP_GAP)
     .align_y(Vertical::Center)
     .into(),
-    Control::Choice(key, options) => stacked(dropdown(
-      p,
-      options_of(app, options),
-      app.text_pref(key),
-      move |value| send(SettingsMessage::SetText(key, value)),
+    Control::Choice(key, options) => stacked(named_key(
+      "settings",
+      &key,
+      dropdown(
+        p,
+        options_of(app, options),
+        app.text_pref(key),
+        move |value| send(SettingsMessage::SetText(key, value)),
+      ),
     )),
-    Control::Languages(key) => stacked(dropdown(
-      p,
-      languages_options(),
-      app.text_pref(key),
-      move |value| send(SettingsMessage::SetText(key, value)),
+    Control::Languages(key) => stacked(named_key(
+      "settings",
+      &key,
+      dropdown(p, languages_options(), app.text_pref(key), move |value| {
+        send(SettingsMessage::SetText(key, value))
+      }),
     )),
     Control::VisualChoice(key) => {
       let options: Vec<Option_> = key
@@ -1699,7 +1714,11 @@ fn entry_body<'a>(app: &'a App, p: Palette, entry: &'static Entry) -> Element<'a
         .align_y(Vertical::Center)
         .into()
       } else {
-        stacked(dropdown(p, options, app.visual_choice(key), select))
+        stacked(named_key(
+          "settings",
+          &key,
+          dropdown(p, options, app.visual_choice(key), select),
+        ))
       }
     }
     Control::Accent => column![
@@ -2127,7 +2146,7 @@ pub fn modal(app: &App) -> Element<'_, Message> {
         .background(p.low)
         .border(border::rounded(radius))
     });
-  let close = container(close_button(app, p))
+  let close = container(named("settings-close", close_button(app, p)))
     .padding(
       Padding::ZERO
         .top(metrics::CLOSE_OFFSET)

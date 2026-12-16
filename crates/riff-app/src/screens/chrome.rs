@@ -12,6 +12,7 @@ use crate::prefs::SettingsMessage;
 use crate::prefs_visual::{ArtSlider, MediaTarget, VisualMessage};
 use crate::theme::{icons, tokens};
 use crate::ui::{Modal, SidebarTab, UiMessage};
+use crate::ui_ids::{named, named_key};
 use crate::user_data::Track;
 use crate::widgets::OVERLAY_ID;
 use crate::widgets::button::{filled, icon, text_button, text_style, tonal_style};
@@ -357,15 +358,18 @@ fn rail_entry(app: &App, id: String, screen: Screen) -> Element<'_, Message> {
   let label = container(text(counted_label(app, screen)).size(12))
     .padding([4, 8])
     .style(card_style);
-  tooltip(
-    focusable(entry)
-      .on_activate(Some(message))
-      .on_context(move |position| Message::Ui(UiMessage::SidebarMenu(id.clone(), position)))
-      .radius(RAIL_ENTRY / 2.0),
-    label,
-    tooltip::Position::Right,
+  named_key(
+    "rail",
+    &screen,
+    tooltip(
+      focusable(entry)
+        .on_activate(Some(message))
+        .on_context(move |position| Message::Ui(UiMessage::SidebarMenu(id.clone(), position)))
+        .radius(RAIL_ENTRY / 2.0),
+      label,
+      tooltip::Position::Right,
+    ),
   )
-  .into()
 }
 
 /// `btn-sb-presets`: opens the audio window, where the presets are (no drawer).
@@ -375,7 +379,10 @@ pub fn presets_message() -> Message {
 
 fn presets_button(app: &App) -> Element<'_, Message> {
   tip(
-    icon(icons::DISCOVER_TUNE, Some(presets_message()), 32, 32),
+    named(
+      "rail-audio-presets",
+      icon(icons::DISCOVER_TUNE, Some(presets_message()), 32, 32),
+    ),
     app.i18n.t("Audio presets"),
   )
 }
@@ -399,11 +406,14 @@ fn rail(app: &App) -> Element<'_, Message> {
     rail_entry(app, "settings".to_string(), Screen::Settings),
     presets_button(app),
     tip_at(
-      icon(
-        icons::PLAYLIST_ADD,
-        Some(ui(UiMessage::NewPlaylist)),
-        32,
-        32
+      named(
+        "rail-new-playlist",
+        icon(
+          icons::PLAYLIST_ADD,
+          Some(ui(UiMessage::NewPlaylist)),
+          32,
+          32
+        ),
       ),
       app.i18n.t("New playlist"),
       tooltip::Position::Right,
