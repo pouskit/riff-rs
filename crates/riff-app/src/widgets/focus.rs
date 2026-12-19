@@ -548,7 +548,17 @@ mod tests {
     Context(Point),
   }
 
-  type TestFocus = Focus<'static, Msg, ()>;
+  type TestFocus = Focus<'static, Msg, iced::Renderer>;
+
+  fn test_renderer() -> iced::Renderer {
+    use iced::advanced::graphics::core::renderer::Headless;
+    iced::futures::executor::block_on(iced::Renderer::new(
+      iced::Font::DEFAULT,
+      iced::Pixels(16.0),
+      Some("tiny-skia"),
+    ))
+    .expect("software renderer")
+  }
 
   fn widget() -> TestFocus {
     focusable(space().width(100).height(40))
@@ -587,7 +597,7 @@ mod tests {
       event,
       Layout::new(&node),
       cursor,
-      &(),
+      &test_renderer(),
       &mut clipboard::Null,
       &mut shell,
       &viewport,
@@ -767,7 +777,7 @@ mod tests {
       &mut widget,
       &mut tree,
       Layout::new(&node),
-      &(),
+      &test_renderer(),
       &mut operation,
     );
     let iced::advanced::widget::operation::Outcome::Chain(mut next) =
@@ -779,7 +789,7 @@ mod tests {
       &mut widget,
       &mut tree,
       Layout::new(&node),
-      &(),
+      &test_renderer(),
       next.as_mut(),
     );
     assert!(tree.state.downcast_ref::<State>().focused);
@@ -826,7 +836,7 @@ mod tests {
       &mut widget,
       &mut tree,
       Layout::new(&node),
-      &(),
+      &test_renderer(),
       &viewport,
       Vector::new(0.0, -300.0),
     );
