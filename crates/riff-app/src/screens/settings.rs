@@ -2042,12 +2042,6 @@ fn credits<'a>(p: Palette) -> Element<'a, Message> {
 fn pane(app: &App, p: Palette, current: Category) -> Element<'_, Message> {
   let query = &app.ui.prefs.query;
   let searching = !query.trim().is_empty();
-  if !searching && current == Category::Sync {
-    return scrollable(crate::device_sync::ui::view(app))
-      .width(Fill)
-      .height(Fill)
-      .into();
-  }
   let collapsed = !searching && super::settings_system::hides(app, current);
   let entries: Vec<&'static Entry> = if searching {
     prefs::matching(query, |label| app.i18n.t(label))

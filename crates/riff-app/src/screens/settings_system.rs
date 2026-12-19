@@ -7,6 +7,7 @@ use super::settings::{
 };
 use crate::app::{App, Message};
 use crate::code_editor::{EditorMessage, EditorTarget};
+use crate::device_sync::{service::CATEGORIES, ui::Action as SyncAction};
 use crate::manage::{FolderKind, ManageMessage, Progress};
 use crate::plugins::PluginMessage;
 use crate::prefs::{Category, Control, Entry, Panel, SettingsMessage, TextKey};
@@ -2005,13 +2006,156 @@ pub(super) fn head<'a>(
   }
 }
 
-/// Card list in place of rows (Custom themes, Plugins).
+fn sync_group(app: &App, p: Palette) -> Element<'_, Message> {
+  let sync = &app.sync;
+  let action = Message::DeviceSync;
+  let available = !sync.busy;
+  let can_pair = available && !sync.input.trim().is_empty();
+  let input = focusable(
+    text_input("Pairing code or invitation", &sync.input)
+      .on_input(move |code| action(SyncAction::Input(code)))
+      .on_submit_maybe(can_pair.then_some(action(SyncAction::Pair)))
+      .size(t::PROXY_INPUT_TEXT)
+      .padding([t::CARD_PADDING_Y, t::PROXY_INPUT_PADDING_X])
+      .style(move |_, _| text_input::Style {
+        background: Background::Color(p.roles.container),
+        border: border::rounded(t::PROXY_INPUT_RADIUS),
+        icon: p.roles.variant,
+        placeholder: with_alpha(p.roles.variant, 0.7),
+        value: p.roles.on_surface,
+        selection: with_alpha(p.roles.primary, 0.4),
+      }),
+  );
+  let button =
+    |label: &str, kind, message| pill(p, label.to_owned(), kind, Size::ROW, None, message);
+  let spacing = tokens::css(8.0);
+  let mut pairing = column![
+    icon_row(
+      p,
+      icon_disc(p, SVG_TOOL),
+      column![
+        name(p, "Link a device".into()),
+        hint(p, true, "Both apps must be open to sync.".into())
+      ],
+      vec![button(
+        "Create pairing code",
+        Kind::Primary,
+        available.then_some(action(SyncAction::CreateInvite))
+      )],
+    ),
+    row![
+      input,
+      button(
+        "Link device",
+        Kind::Primary,
+        can_pair.then_some(action(SyncAction::Pair))
+      )
+    ]
+    .align_y(Vertical::Center)
+    .spacing(spacing),
+    button(
+      "Open pairing QR image",
+      Kind::Outline,
+      available.then_some(action(SyncAction::OpenQr))
+    ),
+  ]
+  .spacing(spacing);
+  if let Some((_, short)) = &sync.invite {
+    let label = short.as_deref().unwrap_or("Short code unavailable");
+    pairing = pairing.push(icon_row_plain(
+      p,
+      column![name(p, label.into())],
+      vec![button(
+        "Copy invitation",
+        Kind::Outline,
+        Some(action(SyncAction::CopyInvite)),
+      )],
+    ));
+  }
+  if let Some(qr) = &sync.qr {
+    pairing = pairing.push(iced::widget::qr_code(qr).cell_size(3));
+  }
+  if let Some(status) = &sync.status {
+    pairing = pairing.push(hint(p, true, status.clone()));
+  }
+  let enabled = sync
+    .service
+    .as_ref()
+    .map_or([true, true, true, true, true, false], |service| {
+      service.enabled()
+    });
+  let preferences = CATEGORIES
+    .into_iter()
+    .zip(enabled)
+    .enumerate()
+    .map(|(index, (label, on))| {
+      row![
+        container(name(p, label.into())).width(Fill),
+        switch(p, on, action(SyncAction::Toggle(index, !on))),
+      ]
+      .align_y(Vertical::Center)
+      .into()
+    })
+    .collect();
+  let devices = sync
+    .service
+    .as_ref()
+    .map(|service| service.devices())
+    .unwrap_or_default();
+  let mut device_cards = Vec::new();
+  for (id, label, playing) in devices {
+    let mut labels = column![name(p, label.clone())].spacing(tokens::css(2.0));
+    let mut actions = Vec::new();
+    if let Some(playing) = playing {
+      if let Some(title) = playing.track.title {
+        labels = labels.push(hint(p, true, title));
+      }
+      actions.push(button(
+        &format!("Continue from {label}"),
+        Kind::Primary,
+        Some(action(SyncAction::Continue(id))),
+      ));
+    }
+    actions.push(button(
+      "Unlink",
+      Kind::Outline,
+      Some(action(SyncAction::Unlink(id))),
+    ));
+    device_cards.push(icon_row_plain(p, labels, actions));
+  }
+  let devices = if device_cards.is_empty() {
+    empty_group(p, "No linked devices".into())
+  } else {
+    card_group(p, device_cards)
+  };
+  let mut groups = column![
+    card_group(p, vec![pairing.into()]),
+    name(p, "What to sync".into()),
+    card_group(p, preferences),
+    name(p, "Linked devices".into()),
+    devices,
+  ]
+  .spacing(spacing);
+  if enabled[3]
+    && let Some(service) = &sync.service
+  {
+    groups = groups.push(hint(
+      p,
+      true,
+      format!("Recorded plays across devices: {}", service.plays()),
+    ));
+  }
+  groups.into()
+}
+
+/// Card list in place of rows.
 pub(super) fn custom_group<'a>(
   app: &'a App,
   p: Palette,
   category: Category,
 ) -> Option<Element<'a, Message>> {
   match category {
+    Category::Sync => Some(sync_group(app, p)),
     Category::Plugins => {
       let cards: Vec<Element<'a, Message>> = app
         .plugins

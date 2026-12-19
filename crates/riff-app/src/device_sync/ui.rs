@@ -2,8 +2,8 @@ use super::service::{CATEGORIES, NowPlaying, Service};
 use super::{ThemePreferences, portable_playlist, portable_track};
 use crate::app::{App, Effect, Message};
 use crate::user_data::{Playlist, Track};
-use iced::widget::{button, checkbox, column, row, text, text_input};
-use iced::{Element, Fill, Task};
+
+use iced::Task;
 use iroh::EndpointId;
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
@@ -15,12 +15,12 @@ use std::time::Duration;
 #[derive(Debug, Clone, Default)]
 pub struct SyncUi {
   path: Option<PathBuf>,
-  service: Option<Arc<Service>>,
-  input: String,
-  invite: Option<(String, Option<String>)>,
-  qr: Option<Rc<iced::widget::qr_code::Data>>,
-  status: Option<String>,
-  busy: bool,
+  pub(crate) service: Option<Arc<Service>>,
+  pub(crate) input: String,
+  pub(crate) invite: Option<(String, Option<String>)>,
+  pub(crate) qr: Option<Rc<iced::widget::qr_code::Data>>,
+  pub(crate) status: Option<String>,
+  pub(crate) busy: bool,
   exchange: bool,
 }
 
@@ -450,76 +450,4 @@ fn merge_tracks(
       list.push(track);
     }
   }
-}
-
-pub fn view(app: &App) -> Element<'_, Message> {
-  let sync = &app.sync;
-  let action = Message::DeviceSync;
-  let mut content = column![
-    text("Device sync").size(23),
-    text("Link another Corrode music device. Both apps must be open to sync."),
-    button("Create pairing code")
-      .on_press_maybe((!sync.busy).then_some(action(Action::CreateInvite))),
-    row![
-      text_input("Pairing code or invitation", &sync.input)
-        .on_input(move |code| action(Action::Input(code))),
-      button("Link device").on_press_maybe(
-        (!sync.busy && !sync.input.trim().is_empty()).then_some(action(Action::Pair))
-      ),
-    ]
-    .spacing(8),
-    button("Open pairing QR image").on_press_maybe((!sync.busy).then_some(action(Action::OpenQr))),
-  ]
-  .spacing(12);
-  if let Some((_, short)) = &sync.invite {
-    content = content
-      .push(text(short.as_deref().unwrap_or(
-        "Short code unavailable. Copy the invitation to link.",
-      )))
-      .push(button("Copy invitation").on_press(action(Action::CopyInvite)));
-  }
-  if let Some(qr) = &sync.qr {
-    content = content.push(iced::widget::qr_code(qr).cell_size(3));
-  }
-  if let Some(status) = &sync.status {
-    content = content.push(text(status));
-  }
-  let enabled = sync
-    .service
-    .as_ref()
-    .map_or([true, true, true, true, true, false], |s| s.enabled());
-  for (index, label) in CATEGORIES.into_iter().enumerate() {
-    content = content.push(
-      checkbox(enabled[index])
-        .label(label)
-        .on_toggle(move |value| action(Action::Toggle(index, value))),
-    );
-  }
-  if let Some(service) = &sync.service {
-    if enabled[3] {
-      content = content.push(text(format!(
-        "Recorded plays across devices: {}",
-        service.plays()
-      )));
-    }
-    for (id, name, playing) in service.devices() {
-      let mut device = column![text(name.clone())].spacing(6);
-      if let Some(playing) = playing {
-        if let Some(title) = playing.track.title {
-          device = device.push(text(title));
-        }
-        device = device.push(
-          button(text(format!("Continue from {name}"))).on_press(action(Action::Continue(id))),
-        );
-      }
-      content = content.push(
-        row![
-          device.width(Fill),
-          button("Unlink").on_press(action(Action::Unlink(id)))
-        ]
-        .spacing(8),
-      );
-    }
-  }
-  content.padding(20).width(Fill).into()
 }
