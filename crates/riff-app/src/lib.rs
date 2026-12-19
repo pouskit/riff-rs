@@ -7,6 +7,7 @@ pub mod backend;
 pub mod bench;
 pub mod code_editor;
 pub mod core_sub;
+pub mod device_sync;
 pub mod download_ui;
 pub mod hls;
 pub mod i18n;
