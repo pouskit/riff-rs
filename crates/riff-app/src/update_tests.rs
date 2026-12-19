@@ -3345,7 +3345,7 @@ fn exporting_the_favorites_names_the_file_liked_songs() {
     Effect::ExportPlaylist { name, content }
       if name == "Liked Songs.json"
         && content.contains("\"name\": \"Liked Songs\"")
-        && content.contains("\"app\": \"Riff\"")
+        && content.contains("\"app\": \"Corrode music\"")
   ));
 }
 
@@ -3355,7 +3355,7 @@ fn exporting_a_playlist_prepares_its_file() {
   let id = with_playlist(&mut app);
   let effects = ui(&mut app, UiMessage::PlaylistExport(id));
   assert!(
-    matches!(&effects[0], Effect::ExportPlaylist { name, content } if name == "P.json" && content.contains("\"app\": \"Riff\""))
+    matches!(&effects[0], Effect::ExportPlaylist { name, content } if name == "P.json" && content.contains("\"app\": \"Corrode music\""))
   );
 }
 

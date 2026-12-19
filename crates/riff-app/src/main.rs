@@ -39,7 +39,7 @@ impl iced::executor::Executor for Executor {
 fn init_tracing() {
   let dir = paths::log_dir();
   let _ = std::fs::create_dir_all(&dir);
-  let path = dir.join("riff-app.log");
+  let path = dir.join("corrode-music.log");
   let Ok(file) = std::fs::OpenOptions::new()
     .create(true)
     .append(true)
@@ -97,7 +97,7 @@ fn main() -> iced::Result {
     // Clear YouTube session of an earlier version: sealed under the session folder, leftovers swept.
     riff_core::services::ytdlp::migrate_yt_cookies();
   }
-  // Taskbar identity: windows group with the `Riff (natif)` shortcut. Before the first window.
+  // Set the taskbar identity before the first window so it groups with the shortcut.
   #[cfg(windows)]
   riff_app::system::platform::windows_shell::set_process_app_id(riff_app::system::launcher::APP_ID);
   let window_state = PersistedWindowState::read(&paths::window_state_path()).unwrap_or_default();
@@ -107,7 +107,7 @@ fn main() -> iced::Result {
     Program::update,
     Program::view,
   )
-  .title("Riff")
+  .title(riff_core::APP_NAME)
   .subscription(Program::subscription)
   .theme(|program: &Program, _window: iced::window::Id| program.theme())
   .scale_factor(|program: &Program, _window: iced::window::Id| program.scale_factor())

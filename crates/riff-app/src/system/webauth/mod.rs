@@ -102,7 +102,7 @@ pub enum LoginError {
   #[error("Sign-in is disabled: a WebView2 setting on this PC ({0}) could expose the session.")]
   Environment(&'static str),
   /// Another Riff instance serves the local channel: sign-in belongs to it.
-  #[error("Sign-in runs in the main Riff window.")]
+  #[error("Sign-in runs in the main Corrode music window.")]
   SecondaryInstance,
   #[error("A sign-in is already in progress.")]
   Busy,

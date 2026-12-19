@@ -1,12 +1,10 @@
-# Riff
+# Corrode music
 
-[![CI](https://github.com/pouskit/riff-rs/actions/workflows/ci.yml/badge.svg)](https://github.com/pouskit/riff-rs/actions/workflows/ci.yml)
-[![Release](https://img.shields.io/github/v/release/pouskit/riff-rs)](https://github.com/pouskit/riff-rs/releases/latest)
 [![MIT License](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
 
 **Desktop music player, 100% Rust, lightweight, fast, and telemetry-free.**
 
-Riff brings YouTube, YouTube Music, SoundCloud, and your local files together in a single native application: [iced](https://github.com/iced-rs/iced) UI, Rust audio engine, no embedded browser, no JavaScript.
+Corrode music brings YouTube, YouTube Music, SoundCloud, and your local files together in a single native application: [iced](https://github.com/iced-rs/iced) UI, Rust audio engine, no embedded browser, no JavaScript.
 
 ## Highlights
 - **Lightweight.** Around 110 MB of RAM at idle, 350 ms startup, 13.5 MB installer ([benchmarks](docs/BENCHMARKS.md)).
@@ -24,14 +22,14 @@ Riff brings YouTube, YouTube Music, SoundCloud, and your local files together in
 - Customizable Discord Rich Presence, Last.fm scrobbling, system media controls, system tray, global hotkeys, launch with Windows.
 - Plugins in [Rhai](https://rhai.rs), sandboxed with no filesystem or network access ([API](docs/plugins/README.md)).
 - Interface in English, French, Russian, and Ukrainian.
-- `riff-app lyrics` command: outputs the current lyrics line in a terminal.
+- `corrode-music lyrics` command: outputs the current lyrics line in a terminal.
 
 ## Installation
-Download the installer from the [Releases](https://github.com/pouskit/riff-rs/releases/latest) page.
+Published installers are available under Releases on this repository's GitHub page.
 
 | OS | Package | Status |
 |---|---|---|
-| Windows 10/11 x64 | `riff-app_<version>_x64-setup.exe` | Supported |
+| Windows 10/11 x64 | `corrode-music_<version>_x64-setup.exe` | Supported |
 | Linux x64 | AppImage | Experimental (never tested on screen) |
 | macOS | dmg | Experimental (never tested on screen) |
 
@@ -43,7 +41,7 @@ Packages are not signed with a code-signing certificate. Verify the SHA-256 chec
 
 Windows will then display "Windows protected your PC": click "More info", then "Run anyway". On macOS, allow opening in System Settings, Privacy & Security.
 
-**Updates.** Riff only contacts GitHub when you click ("About", can be disabled). On Windows, installing an update verifies its minisign signature and SHA-256 before launching it; an unsigned file is rejected.
+**Updates.** Corrode music only contacts GitHub when you click ("About", can be disabled). On Windows, installing an update verifies its minisign signature and SHA-256 before launching it; an unsigned file is rejected.
 
 ## Building from source
 Prerequisites: Rust 1.97 or newer.
@@ -52,7 +50,7 @@ Prerequisites: Rust 1.97 or newer.
 cargo build --release -p riff-app
 ```
 
-The binary is `target/release/riff-app` (`riff-app.exe` on Windows). On Linux (Debian, Ubuntu): `pkg-config libasound2-dev libdbus-1-dev libwayland-dev libxkbcommon-dev`.
+The binary is `target/release/corrode-music` (`corrode-music.exe` on Windows). On Linux (Debian, Ubuntu): `pkg-config libasound2-dev libdbus-1-dev libwayland-dev libxkbcommon-dev`.
 
 Checks:
 
@@ -66,7 +64,7 @@ cargo deny --workspace --locked check
 Architecture: `riff-app` (iced UI), `riff-audio` (`symphonia` decoding, `cpal` output, DSP effects), `riff-core` (services, library, networking), `riff-plugins` (Rhai engine).
 
 ## Data
-Data directory: `%LOCALAPPDATA%\Riff (natif)` (Windows), `~/Library/Application Support/Riff (natif)` (macOS), `~/.local/share/riff-native` and `~/.config/riff-native` (Linux). The `RIFF_DATA_DIR` environment variable overrides it. On first launch, Riff offers to import data from an existing Riff (Electron) installation, read-only.
+New profiles use `%LOCALAPPDATA%\Corrode music` (Windows), `~/Library/Application Support/Corrode music` (macOS), or `~/.local/share/corrode-music` and `~/.config/corrode-music` (Linux). Corrode music uses a separate profile from native Riff. The `RIFF_DATA_DIR` environment variable overrides the data directory. On first launch, Corrode music offers to import data from an existing Riff (Electron) installation, read-only.
 
 ## Next steps
 - Fix navigation in settings and add direct playback from home cards.
@@ -86,4 +84,4 @@ Detailed tracking: [CHANGELOG](CHANGELOG.md).
 - Kugou and NetEase are queried over plaintext `http://`.
 
 ## License
-MIT. Riff is derived from [Riff](https://github.com/rootscripts/riff) (Electron, MIT): Copyright (c) 2026 rootscripts and Copyright (c) 2026 Pouskit. See [LICENSE](LICENSE) and [NOTICE.md](NOTICE.md). The license covers this code, not the terms of service of third-party services ([docs/SERVICES.md](docs/SERVICES.md)).
+MIT. Corrode music is derived from [Riff](https://github.com/rootscripts/riff) (Electron, MIT): Copyright (c) 2026 rootscripts and Copyright (c) 2026 Pouskit. See [LICENSE](LICENSE) and [NOTICE.md](NOTICE.md). The license covers this code, not the terms of service of third-party services ([docs/SERVICES.md](docs/SERVICES.md)).

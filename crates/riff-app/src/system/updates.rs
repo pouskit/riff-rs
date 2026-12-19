@@ -7,9 +7,8 @@ use serde::Deserialize;
 use std::cmp::Ordering;
 use std::time::Duration;
 
-/// Releases repository. Single constant. A 404 response from the API (without token) is shown by the interface as
-/// "no public release".
-pub const REPOSITORY: &str = "pouskit/riff-rs";
+/// The release workflow sets the repository that publishes this build.
+pub const REPOSITORY: Option<&str> = option_env!("CORRODE_RELEASE_REPOSITORY");
 const TIMEOUT: Duration = Duration::from_secs(10);
 const MAX_BODY: u64 = 1024 * 1024;
 const MAX_NOTES_CHARS: usize = 2000;
@@ -17,8 +16,8 @@ const MAX_NOTES_CHARS: usize = 2000;
 const RELEASE_PAGE_PREFIX: &str = "https://github.com/";
 
 #[must_use]
-pub fn releases_url() -> String {
-  format!("https://api.github.com/repos/{REPOSITORY}/releases/latest")
+fn releases_url(repository: &str) -> String {
+  format!("https://api.github.com/repos/{repository}/releases/latest")
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -137,7 +136,7 @@ pub async fn check(http: &Http, url: &str, current: &str) -> Result<Outcome, Che
     .get(url)
     .header("Accept", "application/vnd.github+json")
     // GitHub rejects a request without an agent. Fixed value: neither version nor identifier.
-    .header("User-Agent", "riff-rs")
+    .header("User-Agent", "corrode-music")
     .timeout(TIMEOUT)
     .max_bytes(MAX_BODY)
     .send()
@@ -153,7 +152,15 @@ pub async fn check(http: &Http, url: &str, current: &str) -> Result<Outcome, Che
 
 /// Checks the latest release of the repository against this program's version.
 pub async fn check_latest() -> Result<Outcome, CheckError> {
-  check(&Http::service(), &releases_url(), env!("CARGO_PKG_VERSION")).await
+  let Some(repository) = REPOSITORY else {
+    return Ok(Outcome::NoRelease);
+  };
+  check(
+    &Http::service(),
+    &releases_url(repository),
+    env!("CARGO_PKG_VERSION"),
+  )
+  .await
 }
 
 #[cfg(test)]
@@ -262,7 +269,7 @@ mod tests {
 
   #[test]
   fn the_request_goes_through_the_service_allowlist_only() {
-    assert!(releases_url().starts_with("https://api.github.com/repos/"));
+    assert!(releases_url("owner/corrode-music").starts_with("https://api.github.com/repos/"));
     assert!(riff_core::net::allowlist::is_allowed("api.github.com"));
     assert!(!riff_core::os::is_allowed_external_url(
       "https://api.github.com/repos/x/y"

@@ -7,7 +7,7 @@ use std::path::Path;
 /// Argument of an automatic launch: the main window stays hidden.
 pub const TRAY_ARG: &str = "--tray";
 /// Stable name of the registry value.
-pub const VALUE_NAME: &str = "Riff";
+pub const VALUE_NAME: &str = riff_core::APP_NAME;
 const DATA_DIR_ENV: &str = "RIFF_DATA_DIR";
 
 /// State of the "Start with Windows" entry.
@@ -350,14 +350,14 @@ mod tests {
   }
 
   fn exe() -> PathBuf {
-    PathBuf::from(r"C:\Program Files\Riff\riff-app.exe")
+    PathBuf::from(r"C:\Program Files\Corrode music\corrode-music.exe")
   }
 
   #[test]
   fn the_command_quotes_the_path_and_adds_the_tray_argument() {
     assert_eq!(
       command_for(&exe()),
-      r#""C:\Program Files\Riff\riff-app.exe" --tray"#
+      r#""C:\Program Files\Corrode music\corrode-music.exe" --tray"#
     );
   }
 

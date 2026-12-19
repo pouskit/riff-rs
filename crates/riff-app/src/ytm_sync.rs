@@ -28,8 +28,7 @@ pub const WEBVIEW2_URL: &str = "https://developer.microsoft.com/en-us/microsoft-
 pub const SIGN_IN_STATUS: &str =
   "Finish signing in, in the window that just opened. Links to other sites open in your browser.";
 pub const SYNCING: &str = "Syncing liked songs...";
-pub const LOGGED_OUT: &str =
-  "Riff forgot this session. To end it at Google too: Google Account, Security, Your devices.";
+pub const LOGGED_OUT: &str = "Corrode music forgot this session. To end it at Google too: Google Account, Security, Your devices.";
 pub const SESSION_ENDED: &str =
   "Your YouTube session has ended. Sign in again in Settings, Integrations, YouTube Account.";
 const SESSION_ENDED_LINE: &str = "Your YouTube session has ended. Sign in again.";
@@ -73,9 +72,13 @@ impl YtmFailure {
         minutes.unsigned_abs()
       ),
       Self::AccountRestricted => "This Google account can't use YouTube Music.".to_string(),
-      Self::Format => "YouTube sync stopped working. An update of Riff is needed.".to_string(),
-      Self::RateLimited => "YouTube is limiting requests. Riff will retry later.".to_string(),
-      Self::Http => "YouTube sync failed. Riff will retry later.".to_string(),
+      Self::Format => {
+        "YouTube sync stopped working. An update of Corrode music is needed.".to_string()
+      }
+      Self::RateLimited => {
+        "YouTube is limiting requests. Corrode music will retry later.".to_string()
+      }
+      Self::Http => "YouTube sync failed. Corrode music will retry later.".to_string(),
       Self::Network => "YouTube sync failed: no connection.".to_string(),
     }
   }
@@ -227,7 +230,7 @@ pub fn sign_in_failure_text(error: &crate::system::webauth::LoginError) -> Strin
     LoginError::Environment(name) => format!(
       "Sign-in is disabled: a WebView2 setting on this PC ({name}) could expose the session."
     ),
-    LoginError::SecondaryInstance => "Sign-in runs in the main Riff window.".to_string(),
+    LoginError::SecondaryInstance => "Sign-in runs in the main Corrode music window.".to_string(),
     LoginError::Busy => "A sign-in is already in progress.".to_string(),
     LoginError::Cancelled => "Sign-in cancelled.".to_string(),
     LoginError::TimedOut | LoginError::Cookies(_) => {

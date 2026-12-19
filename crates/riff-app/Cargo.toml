@@ -13,7 +13,7 @@ name = "riff_app"
 path = "src/lib.rs"
 
 [[bin]]
-name = "riff-app"
+name = "corrode-music"
 path = "src/main.rs"
 
 [dependencies]
@@ -115,10 +115,10 @@ iced = { version = "=0.14.0", default-features = false, features = ["tiny-skia"]
 # Paths relative to `crates/riff-app` (the tool runs from there). Details: docs/decisions/002-packaging.md.
 # `category = "Music"` produces `Categories=AudioVideo;Audio;Music;` (cargo-packager, config/category.rs).
 [package.metadata.packager]
-product-name = "Riff (natif)"
+product-name = "Corrode music"
 identifier = "io.github.rootscripts.riff.native"
 publisher = "Pouskit"
-description = "Riff (native) - music player"
+description = "Corrode music - music player"
 copyright = "Copyright (c) 2026 rootscripts, Pouskit"
 license-file = "../../LICENSE"
 category = "Music"

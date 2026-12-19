@@ -63,7 +63,7 @@ pub fn tools_window(app: &App) -> Element<'_, Message> {
     text(
       app
         .i18n
-        .t("Riff needs yt-dlp and ffmpeg to play and save tracks (~400 MB).")
+        .t("Corrode music needs yt-dlp and ffmpeg to play and save tracks (~400 MB).")
     )
     .size(13),
     tool_row(app, "yt-dlp", status.ytdlp),
@@ -419,7 +419,14 @@ pub fn youtube_panel(app: &App) -> Element<'_, Message> {
         app.settings.ytm_likes_sync,
         |value| send(ManageMessage::YtmSyncToggle(value)),
       ))
-      .push(text(app.i18n.t("Changes made in Riff are not sent to YouTube.")).size(12))
+      .push(
+        text(
+          app
+            .i18n
+            .t("Changes made in Corrode music are not sent to YouTube."),
+        )
+        .size(12),
+      )
       .push(text(app.i18n.t("Syncs the main channel of the account.")).size(12));
     let mut actions = Row::new().spacing(6).push(tonal(
       app.i18n.t("Sync now"),
@@ -511,7 +518,7 @@ pub fn folders_panel(app: &App) -> Element<'_, Message> {
   ]
   .spacing(8);
   if storage.restart_needed {
-    body = body.push(text(app.i18n.t("Restart Riff to use the new folder.")).size(13));
+    body = body.push(text(app.i18n.t("Restart Corrode music to use the new folder.")).size(13));
   }
   with_progress(app, body, &storage.progress)
 }
@@ -568,7 +575,7 @@ pub fn backups_panel(app: &App) -> Element<'_, Message> {
 pub fn account_panel(app: &App) -> Element<'_, Message> {
   let import = Message::OpenDialog(
     Dialog {
-      title: app.i18n.t("Import Riff account"),
+      title: app.i18n.t("Import Corrode music account"),
       body: app
         .i18n
         .t("Importing an account will replace your current data."),

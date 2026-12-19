@@ -14,7 +14,7 @@ const ID_PLAY_PAUSE: &str = "play-pause";
 const ID_ALWAYS_ON_TOP: &str = "always-on-top";
 const ID_AUTOSTART: &str = "start-with-windows";
 const ID_QUIT: &str = "quit";
-const TOOLTIP: &str = "Riff";
+const TOOLTIP: &str = riff_core::APP_NAME;
 
 /// Icon decoded and reduced to 32 px, in RGBA.
 pub fn icon_rgba() -> Result<(Vec<u8>, u32, u32), image::ImageError> {

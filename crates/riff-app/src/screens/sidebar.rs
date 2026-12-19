@@ -142,7 +142,7 @@ fn float_logo<'a>(
     .into()
 }
 
-/// "Riff" card: logo, name and Radio pill. A click opens home, the pill starts the radio.
+/// App card: logo, name and Radio pill. A click opens home, the pill starts the radio.
 fn banner(app: &App) -> Element<'_, Message> {
   let radio = button(
     container(
@@ -175,7 +175,7 @@ fn banner(app: &App) -> Element<'_, Message> {
     ..button::Style::default()
   })
   .on_press(Message::Player(PlayerMessage::PlayMyWave));
-  let title = text(app.i18n.t("Riff"))
+  let title = text(riff_core::APP_NAME)
     .size(sb::BANNER_TITLE_TEXT)
     .font(fonts::BOLD)
     .color(Color::WHITE);

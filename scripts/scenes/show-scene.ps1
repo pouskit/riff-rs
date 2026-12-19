@@ -7,7 +7,7 @@
 param(
   [Parameter(Mandatory = $true)][string]$Scene,
   [int]$Seconds = 90,
-  [string]$Exe = (Join-Path $PSScriptRoot '..\..\target\release\riff-app.exe'),
+  [string]$Exe = (Join-Path $PSScriptRoot '..\..\target\release\corrode-music.exe'),
   [string]$Fixture = (Join-Path $PSScriptRoot '..\..\..\fixture-scenes'),
   # Lyrics file of the fixture folder.
   [string]$Lyrics = 'scene-bench.lrc'

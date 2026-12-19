@@ -581,11 +581,11 @@ impl Resolver<'_> {
             return Some(url);
           }
         }
-        Err(msg) => {
-          if needs_yt_auth(&msg) {
-            self.need_yt_auth.store(true, Ordering::Relaxed);
-          }
+        Err(msg) if needs_yt_auth(&msg) => {
+          self.need_yt_auth.store(true, Ordering::Relaxed);
+          return None;
         }
+        Err(_) => {}
       }
     }
     None
@@ -1000,6 +1000,9 @@ async fn resolve_stream_info(core: &Core, req: StreamReq) -> CoreResult {
     if let Some(s) = &stream {
       return respond(s, Some(&clean_id));
     }
+    if is_yt && !for_share && resolver.need_yt_auth.load(Ordering::Relaxed) {
+      return youtube_sign_in_required();
+    }
     if let Ok(mut f) = resolver.failed_ids.lock() {
       f.insert(clean_id.clone());
     }
@@ -1124,7 +1127,9 @@ async fn resolve_stream_info(core: &Core, req: StreamReq) -> CoreResult {
       &json!({ "success": true, "streamUrl": stream.unwrap_or_default(), "shareWebUrl": share_web_url }),
     );
   }
-  let need_auth = resolver.need_yt_auth.load(Ordering::Relaxed);
+  if resolver.need_yt_auth.load(Ordering::Relaxed) {
+    return youtube_sign_in_required();
+  }
   logging::log_entry(
     "ERROR",
     &format!(
@@ -1136,8 +1141,19 @@ async fn resolve_stream_info(core: &Core, req: StreamReq) -> CoreResult {
     500,
     &json!({
       "success": false,
-      "needAuth": need_auth,
-      "error": if need_auth { "YouTube sign-in required for this track" } else { "could not extract audio stream" }
+      "needAuth": false,
+      "error": "could not extract audio stream"
+    }),
+  )
+}
+
+fn youtube_sign_in_required() -> CoreResult {
+  json_response(
+    500,
+    &json!({
+      "success": false,
+      "needAuth": true,
+      "error": "YouTube sign-in required for this track"
     }),
   )
 }
@@ -1165,6 +1181,20 @@ pub fn spawn_prefetch(core: &Arc<Core>, url: String, id: String, platform: Strin
 #[cfg(test)]
 mod tests {
   use super::*;
+  use crate::reply::Reply;
+
+  #[test]
+  fn an_explicit_youtube_sign_in_challenge_is_distinct_from_a_network_refusal() {
+    assert!(needs_yt_auth("ERROR: Sign in to confirm your age"));
+    assert!(needs_yt_auth("LOGIN_REQUIRED"));
+    assert!(!needs_yt_auth("HTTP Error 403: Forbidden"));
+
+    let Reply::Json { body, .. } = youtube_sign_in_required().unwrap() else {
+      panic!("expected a JSON response");
+    };
+    assert_eq!(body["needAuth"], true);
+    assert_eq!(body["error"], "YouTube sign-in required for this track");
+  }
 
   #[test]
   fn drop_hls_discards_m3u8_and_keeps_progressive_streams() {

@@ -1,11 +1,11 @@
-﻿# Bench of riff-rs against the original Riff (Electron).
+# Bench of riff-rs against the original Riff (Electron).
 # Reuses scripts\measure.ps1 (idle RAM) and scripts\scenes\measure-scene.ps1 (playback RAM and CPU per scene).
 # Writes bench-results.json and bench-table.md in -Out. A failed measure never stops the others: it is written
 # as "not measured" with its reason. Only one of the two programs runs at a time, the window is never minimized.
 # Every launch uses isolated data folders (LOCALAPPDATA, APPDATA, RIFF_DATA_DIR, --user-data-dir, RIFF_IPC_NAME).
 # Compatible with Windows PowerShell 5.1.
 #
-#   .\scripts\bench.ps1 -RsExe .\target\release\riff-app.exe -RiffExe <copy of Riff.exe> -Fixture <dir> -Work <dir> -Out <dir>
+#   .\scripts\bench.ps1 -RsExe .\target\release\corrode-music.exe -RiffExe <copy of Riff.exe> -Fixture <dir> -Work <dir> -Out <dir>
 #   .\scripts\bench.ps1 -RsExe ... -Only size,ram-idle -IdleRuns 1 -IdleWait 10       (short trial)
 #
 # Measures (-Only): size, ram-idle, startup, ram-play, cpu, search, scroll, latency.

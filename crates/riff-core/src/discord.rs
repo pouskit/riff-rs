@@ -606,7 +606,7 @@ impl Params {
         a["assets"]["large_text"] = json!(album);
       }
     }
-    let buttons: Vec<Value> = [("Listen", &self.url), ("Riff", &self.repo_url)]
+    let buttons: Vec<Value> = [("Listen", &self.url), (crate::APP_NAME, &self.repo_url)]
       .into_iter()
       .filter_map(|(label, url)| {
         url
@@ -679,14 +679,14 @@ mod tests {
       both["buttons"],
       json!([
         { "label": "Listen", "url": "https://u" },
-        { "label": "Riff", "url": "https://github.com/o/r" },
+        { "label": "Corrode music", "url": "https://github.com/o/r" },
       ])
     );
     let local = activity_of(json!({ "repoUrl": "https://github.com/o/r" }));
     assert_eq!(
       local["buttons"],
-      json!([{ "label": "Riff", "url": "https://github.com/o/r" }]),
-      "no address: Riff only"
+      json!([{ "label": "Corrode music", "url": "https://github.com/o/r" }]),
+      "no track URL: project button only"
     );
     assert!(activity_of(json!({})).get("buttons").is_none());
   }

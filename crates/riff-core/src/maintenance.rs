@@ -57,7 +57,7 @@ pub fn clear_cache() {
 #[must_use]
 pub fn diagnostics(app_version: &str) -> String {
   let mut lines = vec![
-    format!("Riff {app_version} (native)"),
+    format!("Corrode music {app_version} (native)"),
     format!("OS {} {}", env::consts::OS, env::consts::ARCH),
     format!("Data {}", paths::resolve_data_dir().to_string_lossy()),
   ];
@@ -123,7 +123,7 @@ mod tests {
   #[test]
   fn the_diagnostics_name_the_version_and_the_tools() {
     let text = diagnostics("9.9.9");
-    assert!(text.starts_with("Riff 9.9.9 (native)"));
+    assert!(text.starts_with("Corrode music 9.9.9 (native)"));
     assert!(text.contains("yt-dlp: "));
     assert!(text.contains("ffmpeg: "));
   }

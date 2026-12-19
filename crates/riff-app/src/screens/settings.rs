@@ -2020,7 +2020,7 @@ fn credits<'a>(p: Palette) -> Element<'a, Message> {
   });
   container(
     row![
-      text("Riff made by rootless, support me: t.me/riffplayer")
+      text("Based on Riff by rootless · t.me/riffplayer")
         .size(metrics::SCALE_TEXT)
         .color(faded),
       space().width(Fill),

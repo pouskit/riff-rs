@@ -339,7 +339,7 @@ pub fn tracks_export(name: &str, description: &str, tracks: &[Track], exported_a
     })
     .collect();
   json!({
-    "app": "Riff",
+    "app": riff_core::APP_NAME,
     "appVersion": "44.1.1",
     "exportedAt": exported_at,
     "playlists": [{
@@ -2682,7 +2682,7 @@ mod tests {
       ..Playlist::default()
     };
     let export = playlist_export(&playlist, "2026-11-03T00:00:00Z");
-    assert_eq!(export["app"], "Riff");
+    assert_eq!(export["app"], "Corrode music");
     let first = &export["playlists"][0]["tracks"][0];
     assert_eq!(first["id"], "a.mp3");
     assert_eq!(first["url"], "a.mp3");

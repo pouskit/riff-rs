@@ -96,21 +96,21 @@ pub enum InstallEvent {
 /// Automatic installation exists only on Windows (NSIS). Linux (AppImage) and macOS (dmg): release page.
 #[must_use]
 pub const fn can_install() -> bool {
-  cfg!(windows)
+  cfg!(windows) && REPOSITORY.is_some()
 }
 
 /// Installer name published by `cargo packager --formats nsis` (x64).
 #[must_use]
 pub fn installer_name(version: &str) -> String {
-  format!("riff-app_{version}_x64-setup.exe")
+  format!("corrode-music_{version}_x64-setup.exe")
 }
 
 fn asset_url(base: &str, version: &str, name: &str) -> String {
   format!("{base}/v{version}/{name}")
 }
 
-fn release_base() -> String {
-  format!("https://github.com/{REPOSITORY}/releases/download")
+fn release_base(repository: &str) -> String {
+  format!("https://github.com/{repository}/releases/download")
 }
 
 /// Hexadecimal SHA-256 (lowercase) published for `file_name` in a checksum file (`sha256sum`, `*` binary allowed).
@@ -338,7 +338,7 @@ pub fn launch_installer(_path: &Path) -> Result<(), InstallError> {
 }
 
 fn work_dir() -> PathBuf {
-  std::env::temp_dir().join("riff-rs-update")
+  std::env::temp_dir().join("corrode-music-update")
 }
 
 /// Full flow for the interface: download, verification, launch. The last event is
@@ -348,7 +348,9 @@ pub fn run(release: Release) -> impl iced::futures::Stream<Item = InstallEvent> 
     32,
     async move |mut out: iced::futures::channel::mpsc::Sender<InstallEvent>| {
       use iced::futures::SinkExt;
-      let last = if can_install() {
+      let last = if cfg!(windows)
+        && let Some(repository) = REPOSITORY
+      {
         let (tx, mut rx) = iced::futures::channel::mpsc::unbounded();
         let http = Http::tools(USER_AGENT);
         let version = release.version;
@@ -356,7 +358,7 @@ pub fn run(release: Release) -> impl iced::futures::Stream<Item = InstallEvent> 
           let dir = work_dir();
           let path = fetch_verified(
             &http,
-            &release_base(),
+            &release_base(repository),
             &version,
             &dir,
             UPDATE_PUBLIC_KEY,
@@ -393,14 +395,13 @@ mod tests {
   use tokio::io::{AsyncReadExt, AsyncWriteExt};
   use tokio::net::TcpListener;
 
-  // Fixtures: pair of TEST keys A and B (never the production key), generated once with the crate
-  // `minisign` 0.9.1; the secret keys were discarded. `payload.a.minisig` is the signature of `payload.bin` by A,
-  // commentaire de confiance `timestamp:0 file:riff-app_9.9.9_x64-setup.exe`.
+  // Fixtures are signed by test keys A and B. The disposable private keys were discarded.
+  // Both signatures bind payload.bin to the published installer filename below.
   const PAYLOAD: &[u8] = include_bytes!("../../tests/data/update/payload.bin");
   const SIG_A: &str = include_str!("../../tests/data/update/payload.a.minisig");
   const SIG_B: &str = include_str!("../../tests/data/update/payload.b.minisig");
   const KEY_A: &str = include_str!("../../tests/data/update/key-a.pub");
-  const NAME: &str = "riff-app_9.9.9_x64-setup.exe";
+  const NAME: &str = "corrode-music_9.9.9_x64-setup.exe";
 
   fn key(pub_file: &str) -> String {
     pub_file.lines().nth(1).unwrap().to_string()
@@ -514,7 +515,8 @@ mod tests {
 
   #[test]
   fn a_signature_made_for_another_file_name_is_refused() {
-    let good = sums(PAYLOAD, "riff-app_9.9.8_x64-setup.exe");
+    let other_name = installer_name("9.9.8");
+    let good = sums(PAYLOAD, &other_name);
     let scratch = Scratch::new();
     assert_eq!(
       verify_file(
@@ -522,7 +524,7 @@ mod tests {
         &key(KEY_A),
         Some(SIG_A),
         Some(&good),
-        "riff-app_9.9.8_x64-setup.exe"
+        &other_name
       ),
       Err(VerifyError::SignatureWrongFile)
     );
@@ -561,11 +563,11 @@ mod tests {
   fn the_installer_is_named_like_the_packager_names_it() {
     assert_eq!(
       installer_name("1.0.0-rc.1"),
-      "riff-app_1.0.0-rc.1_x64-setup.exe"
+      "corrode-music_1.0.0-rc.1_x64-setup.exe"
     );
     assert_eq!(
-      asset_url(&release_base(), "1.0.0", "SHA256SUMS"),
-      "https://github.com/pouskit/riff-rs/releases/download/v1.0.0/SHA256SUMS"
+      asset_url(&release_base("owner/corrode-music"), "1.0.0", "SHA256SUMS"),
+      "https://github.com/owner/corrode-music/releases/download/v1.0.0/SHA256SUMS"
     );
   }
 
@@ -584,12 +586,12 @@ mod tests {
         .check(&"https://evil.example/a".parse().unwrap())
         .is_err()
     );
-    assert!(release_base().starts_with("https://github.com/"));
+    assert!(release_base("owner/corrode-music").starts_with("https://github.com/"));
   }
 
   #[test]
   fn installation_is_windows_only() {
-    assert_eq!(can_install(), cfg!(windows));
+    assert_eq!(can_install(), cfg!(windows) && REPOSITORY.is_some());
     #[cfg(not(windows))]
     assert_eq!(
       launch_installer(Path::new("x")),

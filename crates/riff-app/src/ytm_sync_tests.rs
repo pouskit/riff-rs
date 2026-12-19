@@ -366,11 +366,11 @@ fn no_session_signs_out_quietly_and_transient_failures_only_set_the_line() {
   for (name, line) in [
     (
       "Format",
-      "YouTube sync stopped working. An update of Riff is needed.",
+      "YouTube sync stopped working. An update of Corrode music is needed.",
     ),
     (
       "RateLimited",
-      "YouTube is limiting requests. Riff will retry later.",
+      "YouTube is limiting requests. Corrode music will retry later.",
     ),
     ("Network", "YouTube sync failed: no connection."),
   ] {
@@ -714,7 +714,7 @@ fn every_sign_in_failure_has_a_message_and_only_the_missing_runtime_offers_a_dow
   }
   assert_eq!(
     SignInFailure::from_login(&LoginError::SecondaryInstance).text,
-    "Sign-in runs in the main Riff window."
+    "Sign-in runs in the main Corrode music window."
   );
   assert!(
     SignInFailure::from_login(&LoginError::Environment("WEBVIEW2_USER_DATA_FOLDER"))

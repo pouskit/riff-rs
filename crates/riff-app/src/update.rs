@@ -2217,7 +2217,7 @@ impl App {
         TrackCommand::RemoveFromQueue(index),
       )),
       Some((ListId::Local, _)) => Some(command(
-        "Remove from Riff",
+        "Remove from Corrode music",
         icons::CTX_TRASH,
         TrackCommand::RemoveLocal,
       )),

@@ -1,4 +1,7 @@
-//! Riff business logic, without HTTP.
+//! Corrode music business logic, without HTTP.
+
+/// Product name displayed to listeners.
+pub const APP_NAME: &str = "Corrode music";
 
 pub mod adopt;
 pub mod config;

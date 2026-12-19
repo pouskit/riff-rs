@@ -313,7 +313,10 @@ pub async fn callback(core: &Core, params: Params) -> CoreResult {
         "Spotify login failed. Check the Client ID, allowed account and redirect URI.".to_string()
       };
       g.auth.state.clear();
-      return html_response(400, "Spotify login failed. Return to Riff for details.");
+      return html_response(
+        400,
+        "Spotify login failed. Return to Corrode music for details.",
+      );
     }
     (g.session, g.auth.client_id.clone(), g.auth.verifier.clone())
   };
@@ -344,13 +347,16 @@ fn apply_token_result(
     Err(e) => {
       g.auth.state.clear();
       g.error = format!("Could not reach Spotify: {e}");
-      (500, "Spotify login failed. Return to Riff for details.")
+      (
+        500,
+        "Spotify login failed. Return to Corrode music for details.",
+      )
     }
     Ok(reply) => {
       if g.session != session {
         return (
           409,
-          "Spotify login session changed. Return to Riff and try again.",
+          "Spotify login session changed. Return to Corrode music and try again.",
         );
       }
       g.auth.state.clear();
@@ -369,10 +375,14 @@ fn apply_token_result(
           g.error = "Spotify did not provide a refresh token; reconnect when this session expires."
             .to_string();
         } else if !save_auth(core, &g.auth) {
-          g.error = "Spotify login could not be saved securely; reconnect after restarting Riff."
-            .to_string();
+          g.error =
+            "Spotify login could not be saved securely; reconnect after restarting Corrode music."
+              .to_string();
         }
-        (200, "Riff is connected to Spotify. You can close this tab.")
+        (
+          200,
+          "Corrode music is connected to Spotify. You can close this tab.",
+        )
       } else {
         let reason = ["error_description", "error"]
           .iter()
@@ -380,7 +390,10 @@ fn apply_token_result(
           .find(|v| !v.is_empty())
           .unwrap_or_else(|| format!("HTTP {}", reply.status));
         g.error = format!("Spotify token exchange failed: {reason}");
-        (400, "Spotify login failed. Return to Riff for details.")
+        (
+          400,
+          "Spotify login failed. Return to Corrode music for details.",
+        )
       }
     }
   }
@@ -514,7 +527,7 @@ async fn run_login(
     write_http(
       &mut stream,
       400,
-      "Spotify login failed. Return to Riff for details.",
+      "Spotify login failed. Return to Corrode music for details.",
     )
     .await;
     finish_login(core, login.session, Some(message.to_string()));
@@ -783,7 +796,8 @@ async fn get_access_token(core: &Core, force: bool) -> Result<String, String> {
     g.auth.refresh_token = new_refresh;
     if !save_auth(core, &g.auth) {
       g.error =
-        "Spotify login could not be saved securely; reconnect after restarting Riff.".to_string();
+        "Spotify login could not be saved securely; reconnect after restarting Corrode music."
+          .to_string();
     }
   }
   Ok(g.auth.token.clone())

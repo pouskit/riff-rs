@@ -450,11 +450,11 @@ fn a_lastfm_vault_failure_raises_an_error_toast() {
   for (item, text) in [
     (
       LastfmVaultItem::ApiSecret,
-      "Last.fm API secret could not be saved securely; enter it again after restarting Riff.",
+      "Last.fm API secret could not be saved securely; enter it again after restarting Corrode music.",
     ),
     (
       LastfmVaultItem::Session,
-      "Last.fm login could not be saved securely; reconnect after restarting Riff.",
+      "Last.fm login could not be saved securely; reconnect after restarting Corrode music.",
     ),
   ] {
     assert_eq!(
@@ -876,7 +876,7 @@ fn an_account_round_trip_keeps_the_data_and_contains_no_secret() {
     });
   app.settings.lastfm_user = "moi".to_string();
   let payload = app.account_payload();
-  assert_eq!(payload["app"], "Riff");
+  assert_eq!(payload["app"], "Corrode music");
   assert_eq!(payload["version"], "1.0");
   let text = payload.to_string();
   for secret in [

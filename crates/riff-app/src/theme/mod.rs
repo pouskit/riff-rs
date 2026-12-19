@@ -76,7 +76,7 @@ impl ActiveTheme {
     let style = style_of(settings);
     Self::with_highlight(
       ThemeSource::Accent,
-      "Riff".to_string(),
+      "Corrode music".to_string(),
       scheme::styled(accent, dark, style),
       dark,
       style.highlight_buttons,

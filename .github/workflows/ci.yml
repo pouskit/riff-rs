@@ -181,9 +181,9 @@ jobs:
       # Nothing is published: internal artifact retained for 7 days.
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: riff-app-${{ runner.os }}
+          name: corrode-music-${{ runner.os }}
           path: |
-            target/release/riff-app
-            target/release/riff-app.exe
+            target/release/corrode-music
+            target/release/corrode-music.exe
           if-no-files-found: error
           retention-days: 7

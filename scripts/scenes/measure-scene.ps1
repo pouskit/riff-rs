@@ -1,7 +1,7 @@
 # CPU of one scene: sum of the process tree, one sample per second, the audio session stays muted.
 # 100 % = one logical core. Windows PowerShell 5.1. Same fixture and window size for both programs.
 #   .\measure-scene.ps1 -App riff -Scene b -Exe <copy of Riff.exe> -Fixture <dir> -Work <dir>
-#   .\measure-scene.ps1 -App rs -Scene b -Exe target\release\riff-app.exe -Fixture <dir> -Work <dir>
+#   .\measure-scene.ps1 -App rs -Scene b -Exe target\release\corrode-music.exe -Fixture <dir> -Work <dir>
 [CmdletBinding()]
 param(
   [Parameter(Mandatory = $true)][ValidateSet('riff', 'rs')][string]$App,

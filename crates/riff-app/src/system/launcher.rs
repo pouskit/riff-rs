@@ -1,15 +1,15 @@
 //! Start Menu and Desktop shortcuts (`launcher.js`). Windows: `.lnk`. Linux: `.desktop` file. macOS: not supported.
-//! The name differs from the original (`Riff.lnk`) while the real Riff can coexist: `Riff (natif)`.
+//! The shortcuts use the product name so they can coexist with the original Riff shortcuts.
 
 use serde::Serialize;
 use std::path::{Path, PathBuf};
 
 /// Shortcut name, without extension.
-pub const NAME: &str = "Riff (natif)";
+pub const NAME: &str = riff_core::APP_NAME;
 /// Taskbar identity. Different from the real Riff one (`io.github.rootscripts.riff`): the two
 /// applications do not group together.
 pub const APP_ID: &str = "io.github.rootscripts.riff.native";
-const COMMENT: &str = "Riff - music player";
+const COMMENT: &str = "Corrode music - music player";
 #[cfg(target_os = "linux")]
 const ICON_PNG: &[u8] = include_bytes!("../../assets/icon-512.png");
 
@@ -62,7 +62,7 @@ fn menu_entry(dirs: &Dirs) -> PathBuf {
   if cfg!(windows) {
     dirs.menu.join(format!("{NAME}.lnk"))
   } else {
-    dirs.menu.join("riff-native.desktop")
+    dirs.menu.join("corrode-music.desktop")
   }
 }
 
@@ -130,11 +130,11 @@ fn write_entry(path: &Path, exe: &Path, dirs: &Dirs) -> Result<(), String> {
     Some(icons) => {
       let folder = icons.join("hicolor").join("512x512").join("apps");
       std::fs::create_dir_all(&folder).map_err(|error| error.to_string())?;
-      let file = folder.join("riff-native.png");
+      let file = folder.join("corrode-music.png");
       std::fs::write(&file, ICON_PNG).map_err(|error| error.to_string())?;
       file.to_string_lossy().into_owned()
     }
-    None => "riff-native".to_string(),
+    None => "corrode-music".to_string(),
   };
   std::fs::write(path, desktop_entry(exe, &icon)).map_err(|error| error.to_string())
 }
@@ -158,7 +158,7 @@ pub fn desktop_entry(exe: &Path, icon: &str) -> String {
     })
     .collect();
   format!(
-    "[Desktop Entry]\nType=Application\nName={NAME}\nComment={COMMENT}\nExec=\"{quoted}\" %F\nIcon={icon}\nTerminal=false\nCategories=AudioVideo;Audio;Player;\nMimeType=audio/mpeg;audio/flac;audio/x-flac;audio/ogg;audio/mp4;audio/x-wav;\nStartupWMClass=riff-app\n"
+    "[Desktop Entry]\nType=Application\nName={NAME}\nComment={COMMENT}\nExec=\"{quoted}\" %F\nIcon={icon}\nTerminal=false\nCategories=AudioVideo;Audio;Player;\nMimeType=audio/mpeg;audio/flac;audio/x-flac;audio/ogg;audio/mp4;audio/x-wav;\nStartupWMClass=corrode-music\n"
   )
 }
 
@@ -200,7 +200,7 @@ mod tests {
     let entry = desktop_entry(Path::new("/opt/my \"riff\"/riff-app"), "riff-native");
     assert!(entry.starts_with("[Desktop Entry]\n"));
     assert!(entry.contains("Exec=\"/opt/my \\\"riff\\\"/riff-app\" %F\n"));
-    assert!(entry.contains("Name=Riff (natif)\n"));
+    assert!(entry.contains("Name=Corrode music\n"));
     assert!(entry.contains("Categories=AudioVideo;Audio;Player;"));
     assert!(entry.contains("Terminal=false"));
   }
@@ -225,7 +225,7 @@ mod tests {
     let shown = install_into(&dirs, &exe).expect("install");
     assert!(shown.starts_with(root.join("desktop")), "{shown:?}");
     assert!(info_for(Some(&dirs)).installed);
-    for lnk in [dirs.menu.join("Riff (natif).lnk"), shown] {
+    for lnk in [dirs.menu.join("Corrode music.lnk"), shown] {
       let (target, app_id) =
         super::super::platform::windows_shell::read_shortcut(&lnk).expect("read");
       assert_eq!(Path::new(&target), exe.as_path(), "{lnk:?}");
@@ -243,6 +243,6 @@ mod tests {
       icons: None,
     };
     let shown = install_into(&dirs, &std::env::current_exe().unwrap()).expect("install");
-    assert_eq!(shown, dirs.menu.join("Riff (natif).lnk"));
+    assert_eq!(shown, dirs.menu.join("Corrode music.lnk"));
   }
 }

@@ -64,7 +64,7 @@ impl PowerWatcher {
       let window = CreateWindowExW(
         Default::default(),
         class.lpszClassName,
-        w!("Riff"),
+        w!("Corrode music"),
         WS_OVERLAPPED,
         0,
         0,
@@ -133,7 +133,7 @@ impl SessionWatcher {
       let window = CreateWindowExW(
         Default::default(),
         class.lpszClassName,
-        w!("Riff"),
+        w!("Corrode music"),
         WS_OVERLAPPED,
         0,
         0,

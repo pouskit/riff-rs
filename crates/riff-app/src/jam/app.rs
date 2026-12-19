@@ -1188,7 +1188,7 @@ impl App {
       EndCause::CodeStale => Some("Code expired, or check your system clock"),
       EndCause::Refused(Refusal::Room) => Some("Wrong or expired invite code"),
       EndCause::Refused(Refusal::Full) => Some("This Jam is full"),
-      EndCause::Refused(Refusal::Version) => Some("This Jam uses another version of Riff"),
+      EndCause::Refused(Refusal::Version) => Some("This Jam uses another version of Corrode music"),
       EndCause::Transport(_) if jam.is_host() && jam.phase == Phase::Starting => {
         Some("Could not start the Jam")
       }

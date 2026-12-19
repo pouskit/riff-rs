@@ -142,7 +142,7 @@ pub fn acquire(args: &[String]) -> Outcome {
       match runtime().block_on(channel::notify_show(&label, files)) {
         Ok(()) => Outcome::Exit(0),
         Err(error) => {
-          tracing::error!(%error, "another Riff instance answers badly on the local channel");
+          tracing::error!(%error, "another Corrode music instance failed to reply on the local channel");
           Outcome::Exit(1)
         }
       }

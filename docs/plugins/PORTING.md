@@ -1,6 +1,6 @@
 # Porting a JavaScript Riff plugin to Rhai
 
-JavaScript plugins from Riff do not work in this version: Riff no longer embeds a JavaScript engine or web page. In the original, a plugin ran via `new Function('Riff', 'plugin', code)` inside the app window, with full access to the DOM, `localStorage`, `fetch`, and the audio element, without permissions. A Rhai plugin declares its permissions and sees only the API described in [README.md](README.md).
+JavaScript plugins from Riff do not work in Corrode music, which uses Rhai. In the original, a plugin ran via `new Function('Riff', 'plugin', code)` inside the app window, with full access to the DOM, `localStorage`, `fetch`, and the audio element, without permissions. A Rhai plugin declares its permissions and sees only the API described in [README.md](README.md).
 
 ## API mapping
 
@@ -36,7 +36,7 @@ JavaScript plugins from Riff do not work in this version: Riff no longer embeds 
 | Custom CSS `riff_custom_css`, `riff_custom_css_backup` | not ported | replaced by native themes |
 
 ## Writing differences
-- **No registered callbacks**: Rhai closures do not share state the way JavaScript closures do. Riff calls functions by name.
+- **No registered callbacks**: Rhai closures do not share state the way JavaScript closures do. Corrode music calls functions by name.
 - **No async**: `search` and `vibe` block until their response arrives. The plugin's time budget does not count this wait. Fire-and-forget network work in JavaScript is done in a subsequent event (see Better Shuffle).
 - **No mutable globals**: state lives in `this`. A helper function that needs to mutate it is called as `this.helper(...)`.
 - **Values**: `null`/`undefined` become `()`. An array or map passed to a function is copied; to mutate it in place, call the function as a method (`array.swap(i, j)`, where `this` refers to the array).
@@ -46,6 +46,6 @@ JavaScript plugins from Riff do not work in this version: Riff no longer embeds 
 `better-shuffle.js` (317 lines) becomes [`examples/better-shuffle.rhai`](examples/better-shuffle.rhai). Same modes (`classic`, `spotify`, `smart`) and same settings (`artistsToExpand` 4, `perArtist` 10, `maxExpand` 50, `smartEvery` 3, `smartBatch` 10). Differences:
 - the mode is selected in the file's `default_mode()` function (right-clicking the shuffle button required the DOM); editing the file requires re-enabling the plugin;
 - learning from tracks skipped before 30 s (`skipSec`) is not ported: it read the audio element's position; `taste` is still read and saved, and favorites count toward the `smart` mode score;
-- search expansion only triggers if `ctx.context == "search"`, which native Riff does not report yet (`queue_context()` only knows `queue`, `radio`, `wave`);
+- search expansion only triggers if `ctx.context == "search"`, which Corrode music does not report yet (`queue_context()` only knows `queue`, `radio`, `wave`);
 - search and recommendations, launched fire-and-forget in JavaScript, run on the track change following session creation;
 - visual badges on the shuffle button (`addStyle`) are not ported.

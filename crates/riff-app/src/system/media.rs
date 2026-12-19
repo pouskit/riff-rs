@@ -10,7 +10,7 @@ use souvlaki::{
 use std::ffi::c_void;
 use tokio::sync::mpsc::UnboundedSender;
 
-const DISPLAY_NAME: &str = "Riff";
+const DISPLAY_NAME: &str = riff_core::APP_NAME;
 const DBUS_NAME: &str = "io.github.rootscripts.riff";
 
 /// Session event to the application. The session's Next and Previous keys skip the track,

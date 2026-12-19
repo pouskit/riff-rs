@@ -117,7 +117,8 @@ pub fn version_panel(app: &App) -> Element<'_, Message> {
         }
         InstallState::Verifying => content = content.push(text(app.i18n.t("Verifying…")).size(13)),
         InstallState::Launched => {
-          content = content.push(text(app.i18n.t("Installing: Riff closes and restarts.")).size(13))
+          content = content
+            .push(text(app.i18n.t("Installing: Corrode music closes and restarts.")).size(13))
         }
         InstallState::Failed(error) => {
           content = content.push(text(format!("{} {error}", app.i18n.t("Update failed:"))).size(13))

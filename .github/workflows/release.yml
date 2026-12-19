@@ -58,6 +58,7 @@ jobs:
     timeout-minutes: 60
     env:
       VERSION: ${{ needs.check-tag.outputs.version }}
+      CORRODE_RELEASE_REPOSITORY: ${{ github.repository }}
     strategy:
       fail-fast: false
       matrix:
@@ -94,14 +95,14 @@ jobs:
       - name: cargo-packager
         run: cargo install cargo-packager --version 0.11.8 --locked
 
-      # Windows: the tool enforces the name riff-app_<version>_x64-setup.exe, which the application downloads (docs/RELEASING.md).
+      # Windows: the tool enforces the name corrode-music_<version>_x64-setup.exe, which the application downloads (docs/RELEASING.md).
       - name: Windows package (NSIS)
         if: runner.os == 'Windows'
         run: |
           cargo build --release --locked -p riff-app
           cargo packager --release --formats nsis
           mkdir dist
-          cp "target/release/riff-app_${VERSION}_x64-setup.exe" dist/
+          cp "target/release/corrode-music_${VERSION}_x64-setup.exe" dist/
 
       - name: Linux package (AppImage)
         if: runner.os == 'Linux'
@@ -112,7 +113,7 @@ jobs:
           cargo build --release --locked -p riff-app
           cargo packager --release --formats appimage
           mkdir dist
-          cp "target/release/riff-app_${VERSION}_x86_64.AppImage" dist/
+          cp "target/release/corrode-music_${VERSION}_x86_64.AppImage" dist/
 
       # macOS: the tool does not ad-hoc sign (it requires an identity, then adds --options runtime and --timestamp).
       # Like the original (scripts/mac-adhoc-sign.js), the .app is ad-hoc signed before creating the zip and dmg.
@@ -125,14 +126,14 @@ jobs:
         run: |
           cargo build --release --locked -p riff-app --target "$TARGET"
           cargo packager --release --formats app --target "$TARGET"
-          app="target/$TARGET/release/Riff (natif).app"
+          app="target/$TARGET/release/Corrode music.app"
           codesign --force --deep --sign - "$app"
           codesign --verify --deep --strict "$app"
           mkdir dist stage
-          ditto -c -k --keepParent "$app" "dist/riff-app_${VERSION}_macos-${SUFFIX}.zip"
-          ditto "$app" "stage/Riff (natif).app"
+          ditto -c -k --keepParent "$app" "dist/corrode-music_${VERSION}_macos-${SUFFIX}.zip"
+          ditto "$app" "stage/Corrode music.app"
           ln -s /Applications stage/Applications
-          hdiutil create -volname "Riff (natif)" -srcfolder stage -ov -format UDZO "dist/riff-app_${VERSION}_macos-${SUFFIX}.dmg"
+          hdiutil create -volname "Corrode music" -srcfolder stage -ov -format UDZO "dist/corrode-music_${VERSION}_macos-${SUFFIX}.dmg"
 
       - name: List dist contents
         run: ls -l dist
@@ -165,10 +166,10 @@ jobs:
         run: |
           ls -l dist
           for f in \
-            "riff-app_${VERSION}_x64-setup.exe" \
-            "riff-app_${VERSION}_x86_64.AppImage" \
-            "riff-app_${VERSION}_macos-x64.dmg" "riff-app_${VERSION}_macos-x64.zip" \
-            "riff-app_${VERSION}_macos-arm64.dmg" "riff-app_${VERSION}_macos-arm64.zip"; do
+            "corrode-music_${VERSION}_x64-setup.exe" \
+            "corrode-music_${VERSION}_x86_64.AppImage" \
+            "corrode-music_${VERSION}_macos-x64.dmg" "corrode-music_${VERSION}_macos-x64.zip" \
+            "corrode-music_${VERSION}_macos-arm64.dmg" "corrode-music_${VERSION}_macos-arm64.zip"; do
             test -f "dist/$f" || { echo "::error::missing file: $f"; exit 1; }
           done
           test "$(ls dist | wc -l)" -eq 6 || { echo "::error::unexpected files in dist"; exit 1; }
@@ -182,10 +183,10 @@ jobs:
           cat > notes.md <<EOF
           Draft created by the release workflow, not yet published.
 
-          Before publishing: manually generate the minisign signature riff-app_${VERSION}_x64-setup.exe.minisig for the Windows installer on the maintainer's machine, then attach it to this draft (procedure: docs/RELEASING.md). Without it, the application refuses the update.
+          Before publishing: manually generate the minisign signature corrode-music_${VERSION}_x64-setup.exe.minisig for the Windows installer on the maintainer's machine, then attach it to this draft (procedure: docs/RELEASING.md). Without it, the application refuses the update.
 
           The binaries are not signed with a code-signing certificate (SmartScreen, Gatekeeper): verify the SHA-256 hashes against SHA256SUMS.
           EOF
           flags=(--draft --verify-tag)
           if [[ "$VERSION" == *-* ]]; then flags+=(--prerelease); fi
-          gh release create "$TAG" dist/* SHA256SUMS "${flags[@]}" --title "Riff (natif) $VERSION" --notes-file notes.md
+          gh release create "$TAG" dist/* SHA256SUMS "${flags[@]}" --title "Corrode music $VERSION" --notes-file notes.md

@@ -432,7 +432,7 @@ fn storage_row<'a>(
         manage(ManageMessage::ImportJsonPick),
       )],
     ),
-    ("Export Riff account (.rfacc)", _) => icon_row(
+    ("Export Corrode music account (.rfacc)", _) => icon_row(
       p,
       icon_disc(p, SVG_EXPORT),
       two_lines(None),
@@ -442,7 +442,7 @@ fn storage_row<'a>(
         manage(ManageMessage::ExportAccount),
       )],
     ),
-    ("Import Riff account (.rfacc)", _) => icon_row(
+    ("Import Corrode music account (.rfacc)", _) => icon_row(
       p,
       icon_disc(p, SVG_IMPORT),
       two_lines(None),
@@ -457,7 +457,7 @@ fn storage_row<'a>(
 fn import_account(app: &App) -> Message {
   confirm(
     app,
-    "Import Riff account",
+    "Import Corrode music account",
     "Importing an account will replace your current data.",
     "Import",
     manage(ManageMessage::ImportAccount),
@@ -474,7 +474,7 @@ fn storage_tail<'a>(app: &App, p: Palette) -> Option<Element<'a, Message>> {
     lines = lines.push(hint(
       p,
       false,
-      app.i18n.t("Restart Riff to use the new folder."),
+      app.i18n.t("Restart Corrode music to use the new folder."),
     ));
   }
   if let Some((line, failed)) = progress_text(app, &storage.progress) {
@@ -735,7 +735,9 @@ fn youtube_row<'a>(app: &'a App, p: Palette, entry: &'static Entry) -> Element<'
       .push(hint(
         p,
         true,
-        app.i18n.t("Changes made in Riff are not sent to YouTube."),
+        app
+          .i18n
+          .t("Changes made in Corrode music are not sent to YouTube."),
       ))
       .push(hint(
         p,
@@ -910,7 +912,7 @@ fn layout_row<'a>(app: &'a App, p: Palette, entry: &'static Entry) -> Element<'a
   let group = container(
     row![
       choice("spotify", "Spotify", SVG_SPOTIFY, true),
-      choice("riff", "Riff", SVG_RIFF, false)
+      choice("riff", "Corrode music", SVG_RIFF, false)
     ]
     .spacing(tokens::settings::SEGMENT_PADDING),
   )
@@ -1133,7 +1135,7 @@ fn install_line(app: &App) -> Option<String> {
     InstallState::Idle => return None,
     InstallState::Downloading(percent) => format!("{} {percent} %", app.i18n.t("Downloading…")),
     InstallState::Verifying => app.i18n.t("Verifying…"),
-    InstallState::Launched => app.i18n.t("Installing: Riff closes and restarts."),
+    InstallState::Launched => app.i18n.t("Installing: Corrode music closes and restarts."),
     InstallState::Failed(error) => format!("{} {error}", app.i18n.t("Update failed:")),
   })
 }
@@ -1156,7 +1158,7 @@ fn about_row<'a>(app: &'a App, p: Palette, entry: &'static Entry) -> Option<Elem
     )
   };
   match entry.label {
-    "Riff" => {
+    "Corrode music" => {
       let logo = container(glyph(SVG_RIFF, 20.0, None))
         .center(t::ICON_CIRCLE)
         .style(move |_: &Theme| {
@@ -1165,7 +1167,7 @@ fn about_row<'a>(app: &'a App, p: Palette, entry: &'static Entry) -> Option<Elem
             .border(border::rounded(t::ICON_CIRCLE / 2.0))
         });
       let mut texts = column![
-        name(p, app.i18n.t("Riff")),
+        name(p, app.i18n.t("Corrode music")),
         hint(
           p,
           false,
@@ -1281,7 +1283,7 @@ fn about_hero<'a>(p: Palette) -> Element<'a, Message> {
     layers.push(container(cookie).center(Fill)).into()
   })
   .height(t::HERO_HEIGHT);
-  let title = text("Riff")
+  let title = text("Corrode music")
     .size(t::HERO_TITLE_TEXT)
     .font(fonts::BOLD)
     .color(p.roles.on_surface);
@@ -1424,7 +1426,7 @@ fn account_row<'a>(
       ),
       hint_padding(),
     ),
-    "Export Riff account (.rfacc)" => (
+    "Export Corrode music account (.rfacc)" => (
       icon_row_plain(
         p,
         name_column(app, p, entry, true),
@@ -1436,7 +1438,7 @@ fn account_row<'a>(
       ),
       hint_padding(),
     ),
-    "Import Riff account (.rfacc)" => (
+    "Import Corrode music account (.rfacc)" => (
       icon_row_plain(
         p,
         name_column(app, p, entry, true),
@@ -1524,12 +1526,12 @@ fn head_line<'a>(p: Palette, line: f32, content: String) -> Element<'a, Message>
 fn themes_head<'a>(app: &App, p: Palette) -> Element<'a, Message> {
   use crate::theme_editor::ThemeEditorMessage;
   let body = column![
-    head_line(p, t::HEAD_LINE_THEMES, app.i18n.t("Add a .css file to restyle Riff.")),
+    head_line(p, t::HEAD_LINE_THEMES, app.i18n.t("Add a .css file to restyle Corrode music.")),
     head_line(
       p,
       t::HEAD_LINE_THEMES,
       app.i18n.t(
-        "Tip: Riff sets its color variables from JavaScript, so a theme must use !important to override them (for example --md-sys-color-primary: #ff4081 !important)."
+        "Tip: Corrode music sets its color variables from JavaScript, so a theme must use !important to override them (for example --md-sys-color-primary: #ff4081 !important)."
       )
     ),
     head_line(
@@ -1557,7 +1559,7 @@ fn plugins_head<'a>(app: &App, p: Palette) -> Element<'a, Message> {
   let warning = app.theme.scheme.error;
   let warning = Color::from_rgb8(warning.red, warning.green, warning.blue);
   let body = iced::widget::rich_text::<(), Message, Theme, iced::Renderer>([
-    iced::widget::span(app.i18n.t("Plugins are JavaScript files with full access to Riff."))
+    iced::widget::span(app.i18n.t("Plugins are JavaScript files with full access to Corrode music."))
       .color(warning),
     iced::widget::span(format!(
       " {}",
@@ -1683,7 +1685,7 @@ const fn permission_text(permission: riff_plugins::Permission) -> &'static str {
   match permission {
     Permission::Queue => "queue: read and add to the play queue",
     Permission::Library => "library: read favorites and history",
-    Permission::Search => "search: search and get recommendations through Riff",
+    Permission::Search => "search: search and get recommendations through Corrode music",
     Permission::Shuffle => "shuffle: choose the next track in shuffle",
     Permission::Notify => "notify: show notifications",
   }
@@ -2186,8 +2188,8 @@ mod tests {
         "Download folder",
         "Export all playlists (JSON)",
         "Import playlists (JSON)",
-        "Export Riff account (.rfacc)",
-        "Import Riff account (.rfacc)",
+        "Export Corrode music account (.rfacc)",
+        "Import Corrode music account (.rfacc)",
       ]
     );
   }

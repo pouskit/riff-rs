@@ -8,9 +8,9 @@ fn main() {
     let mut resource = winresource::WindowsResource::new();
     resource
       .set_icon("packaging/icons/icon.ico")
-      .set("ProductName", "Riff (natif)")
-      .set("FileDescription", "Riff (natif)")
-      .set("OriginalFilename", "riff-app.exe")
+      .set("ProductName", "Corrode music")
+      .set("FileDescription", "Corrode music")
+      .set("OriginalFilename", "corrode-music.exe")
       .set("CompanyName", "Pouskit")
       .set("LegalCopyright", "Copyright (c) 2026 rootscripts, Pouskit");
     if let Err(error) = resource.compile() {

@@ -33,10 +33,10 @@ pub fn home_dir() -> PathBuf {
   dirs::home_dir().unwrap_or_else(|| PathBuf::from("."))
 }
 
-/// Name of the Riff (natif) folder on Windows and macOS: distinct from `Riff`, which original Riff and Riff Tauri share.
-pub const NATIVE_DIR_NAME: &str = "Riff (natif)";
-/// Name of the Riff (natif) folder on Linux, in `XDG_DATA_HOME` and `XDG_CONFIG_HOME`.
-pub const LINUX_DIR_NAME: &str = "riff-native";
+/// Profile folder on Windows and macOS.
+pub const NATIVE_DIR_NAME: &str = crate::APP_NAME;
+/// Profile folder in `XDG_DATA_HOME` and `XDG_CONFIG_HOME` on Linux.
+pub const LINUX_DIR_NAME: &str = "corrode-music";
 
 /// System whose folders are computed: a parameter to test all three from a single machine.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -101,7 +101,7 @@ impl Roots {
   }
 }
 
-/// Data folder of Riff (natif).
+/// Default data folder for a new profile.
 #[must_use]
 pub fn data_dir_in(platform: Platform, roots: &Roots) -> PathBuf {
   match platform {
@@ -111,7 +111,7 @@ pub fn data_dir_in(platform: Platform, roots: &Roots) -> PathBuf {
   }
 }
 
-/// Configuration folder of Riff (natif): same as the data folder on Windows and macOS.
+/// Default configuration folder for a new profile.
 #[must_use]
 pub fn config_dir_in(platform: Platform, roots: &Roots) -> PathBuf {
   match platform {
@@ -413,22 +413,22 @@ mod tests {
     assert_eq!(
       dirs(Platform::Windows),
       (
-        PathBuf::from("/local/Riff (natif)"),
-        PathBuf::from("/local/Riff (natif)")
+        PathBuf::from("/local/Corrode music"),
+        PathBuf::from("/local/Corrode music")
       )
     );
     assert_eq!(
       dirs(Platform::MacOs),
       (
-        PathBuf::from("/h/Library/Application Support/Riff (natif)"),
-        PathBuf::from("/h/Library/Application Support/Riff (natif)")
+        PathBuf::from("/h/Library/Application Support/Corrode music"),
+        PathBuf::from("/h/Library/Application Support/Corrode music")
       )
     );
     assert_eq!(
       dirs(Platform::Unix),
       (
-        PathBuf::from("/xdg-data/riff-native"),
-        PathBuf::from("/xdg-config/riff-native")
+        PathBuf::from("/xdg-data/corrode-music"),
+        PathBuf::from("/xdg-config/corrode-music")
       )
     );
   }

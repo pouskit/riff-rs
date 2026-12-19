@@ -1,4 +1,4 @@
-//! `riff lyrics`: shows the current lyrics line in the terminal (`cli.js`). Same executable, detected before
+//! `corrode-music lyrics`: shows the current lyrics line in the terminal (`cli.js`). Same executable, detected before
 //! any window. The state comes from the local channel of an instance already running; the connection is retried every 1.5 s.
 //! Rendering: one centered line, bold cyan uppercase for ASCII (fallback of the original when `cfonts` is missing).
 //! Difference from the original: a whole line, not word by word, because the local channel stream carries the current line.
@@ -123,7 +123,7 @@ pub fn frame(state: &LyricsState, cols: usize, rows: usize) -> String {
 }
 
 fn waiting(text: &str) -> String {
-  format!("{CLEAR}{GREY}[Riff CLI] {text}{RESET}\n")
+  format!("{CLEAR}{GREY}[Corrode music CLI] {text}{RESET}\n")
 }
 
 /// Fin de [`follow`].
@@ -154,7 +154,8 @@ async fn session<W: Write>(
         progress.waiting_shown = true;
         let text = match error {
           ClientError::Unreachable(_) => {
-            "No running Riff found on the local channel. Waiting for it to start...".to_string()
+            "No running Corrode music found on the local channel. Waiting for it to start..."
+              .to_string()
           }
           other => format!("{other}. Retrying..."),
         };
@@ -180,7 +181,7 @@ async fn session<W: Write>(
       }
       Ok(None) | Err(_) => {
         progress.waiting_shown = true;
-        out.write_all(waiting("Connection lost. Waiting for Riff...").as_bytes())?;
+        out.write_all(waiting("Connection lost. Waiting for Corrode music...").as_bytes())?;
         return out.flush();
       }
     }
@@ -342,7 +343,7 @@ pub fn run() -> i32 {
   match result {
     Ok(Ended::Connected) => 0,
     Ok(Ended::NeverConnected) => {
-      eprintln!("riff lyrics: no running Riff found on the local channel.");
+      eprintln!("corrode-music lyrics: no running Corrode music found on the local channel.");
       1
     }
     Err(_) => 1,
@@ -461,7 +462,11 @@ mod tests {
     .unwrap();
     assert_eq!(ended, Ended::NeverConnected);
     let text = String::from_utf8(out).unwrap();
-    assert_eq!(text.matches("No running Riff found").count(), 1, "{text:?}");
+    assert_eq!(
+      text.matches("No running Corrode music found").count(),
+      1,
+      "{text:?}"
+    );
   }
 
   #[tokio::test]

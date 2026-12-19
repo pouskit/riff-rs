@@ -27,9 +27,9 @@ const NOW_PLAYING_AFTER: f64 = 1.0;
 const MAX_TICK: f64 = 2.5;
 /// Toast texts, translation dictionary keys.
 const LASTFM_SECRET_NOT_SAVED: &str =
-  "Last.fm API secret could not be saved securely; enter it again after restarting Riff.";
+  "Last.fm API secret could not be saved securely; enter it again after restarting Corrode music.";
 const LASTFM_SESSION_NOT_SAVED: &str =
-  "Last.fm login could not be saved securely; reconnect after restarting Riff.";
+  "Last.fm login could not be saved securely; reconnect after restarting Corrode music.";
 const NEW_TARGET: &str = "__new__";
 const FAVORITES_TARGET: &str = "__favorites__";
 
@@ -891,7 +891,7 @@ impl App {
     let mut entries = self.settings.legacy.clone();
     entries.extend(self.data.to_legacy_entries());
     entries.extend(self.settings.to_legacy_entries());
-    json!({ "app": "Riff", "version": "1.0", "exportedAt": now_millis(), "localStorage": entries })
+    json!({ "app": riff_core::APP_NAME, "version": "1.0", "exportedAt": now_millis(), "localStorage": entries })
   }
 
   fn proxy_effect(&self) -> Effect {
@@ -1042,8 +1042,7 @@ impl App {
       }
       ManageMessage::ImportJsonRead(Err(error)) => vec![Effect::Toast(error, ToastKind::Error)],
       ManageMessage::ExportPlaylists => {
-        let payload =
-          json!({ "playlists": self.data.playlists, "defaultName": "riff-playlists.json" });
+        let payload = json!({ "playlists": self.data.playlists, "defaultName": "corrode-music-playlists.json" });
         let (name, content) = riff_core::local_media::playlists_export(&payload);
         vec![Effect::ExportPlaylist { name, content }]
       }

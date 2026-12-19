@@ -1565,8 +1565,12 @@ pub fn mini(app: &App) -> Element<'_, Message> {
     scale: 1.0,
   };
   let bar = row![
-    mouse_area(container(text("Riff").size(12)).padding([4, 8]).width(Fill))
-      .on_press(Message::Lyrics(LyricsMessage::MiniDrag)),
+    mouse_area(
+      container(text(riff_core::APP_NAME).size(12))
+        .padding([4, 8])
+        .width(Fill)
+    )
+    .on_press(Message::Lyrics(LyricsMessage::MiniDrag)),
     tip(
       icon(
         if app.settings.visual.mini_window.always_on_top {

@@ -248,7 +248,7 @@ const fn entry(
 
 /// YouTube playback connection.
 pub const YOUTUBE_HINT: &str =
-  "Sign in to sync your liked songs into Riff, one way. Also used for playback.";
+  "Sign in to sync your liked songs into Corrode music, one way. Also used for playback.";
 
 /// Text shown for the translation: decision 5 of the spec.
 pub const TRANSLATION_HINT: &str = "Off by default. When on, lyrics and interface texts are sent to Google, or to DeepL if a key is set.";
@@ -270,11 +270,11 @@ const PALETTES: &[(&str, &str)] = &[
 ];
 const SEARCH_POSITIONS: &[(&str, &str)] =
   &[("left", "Left"), ("middle", "Middle"), ("right", "Right")];
-const HOME_LAYOUTS: &[(&str, &str)] = &[("spotify", "Spotify"), ("riff", "Riff")];
+const HOME_LAYOUTS: &[(&str, &str)] = &[("spotify", "Spotify"), ("riff", "Corrode music")];
 const QUALITIES: &[(&str, &str)] = &[("low", "Low"), ("medium", "Medium"), ("high", "High")];
 /// Values of `DiscordStatus::key` et `DiscordTime::key`.
 const DISCORD_STATUSES: &[(&str, &str)] = &[
-  ("riff", "Riff"),
+  ("riff", "Corrode music"),
   ("artist", "Artist"),
   ("track", "Track"),
   ("track-artist", "Track - Artist"),
@@ -829,26 +829,26 @@ pub const ENTRIES: &[Entry] = &[
   ),
   entry(
     Category::Storage,
-    "Export Riff account (.rfacc)",
+    "Export Corrode music account (.rfacc)",
     "Backup full library, playlists, settings and history",
     Control::Panel(Panel::AccountBackup),
   ),
   entry(
     Category::Storage,
-    "Import Riff account (.rfacc)",
+    "Import Corrode music account (.rfacc)",
     "Restore entire account from encrypted binary backup",
     Control::Panel(Panel::AccountBackup),
   ),
   entry(
     Category::Advanced,
     "Create desktop & app menu shortcut",
-    "Add Riff shortcut to your desktop and system applications menu",
+    "Add Corrode music shortcut to your desktop and system applications menu",
     Control::Panel(Panel::Launcher),
   ),
   entry(
     Category::Advanced,
     "In-app proxy (YouTube / SoundCloud bypass)",
-    "Route Riff audio and stream extraction through a proxy without slowing down your whole system",
+    "Route Corrode music audio and stream extraction through a proxy without slowing down your whole system",
     Control::Panel(Panel::Proxy),
   ),
   entry(
@@ -872,7 +872,7 @@ pub const ENTRIES: &[Entry] = &[
   entry(
     Category::Advanced,
     "Allow multiple instances",
-    "For testing: lets you start a second Riff window. Applies after restart. The second window uses its own clean profile.",
+    "For testing: lets you start a second Corrode music window. Applies after restart. The second window uses its own clean profile.",
     Control::Panel(Panel::MultiInstance),
   ),
   entry(
@@ -932,7 +932,7 @@ pub const ENTRIES: &[Entry] = &[
   entry(
     Category::Advanced,
     "Home layout",
-    "Spotify: rows of mixes and quick access. Riff: the carousel.",
+    "Spotify: rows of mixes and quick access. Corrode music: the carousel.",
     Control::Choice(TextKey::HomeLayout, HOME_LAYOUTS),
   ),
   // `index.html:2616-2624`, under `Home layout`.
@@ -979,7 +979,12 @@ pub const ENTRIES: &[Entry] = &[
     "Leave empty to use the default server that resolves Jam codes",
     Control::Input(TextKey::JamRendezvous),
   ),
-  entry(Category::About, "Riff", "", Control::Panel(Panel::Version)),
+  entry(
+    Category::About,
+    "Corrode music",
+    "",
+    Control::Panel(Panel::Version),
+  ),
   entry(
     Category::About,
     "Keyboard shortcuts",
@@ -1030,14 +1035,14 @@ pub const ENTRIES: &[Entry] = &[
   ),
   entry(
     Category::Account,
-    "Export Riff account (.rfacc)",
+    "Export Corrode music account (.rfacc)",
     "Save your profile, playlists, favorites, history, and settings to a file",
     Control::Panel(Panel::AccountBackup),
   ),
   entry(
     Category::Account,
-    "Import Riff account (.rfacc)",
-    "Restore your entire Riff account from a .rfacc backup file",
+    "Import Corrode music account (.rfacc)",
+    "Restore your entire Corrode music account from a .rfacc backup file",
     Control::Panel(Panel::AccountBackup),
   ),
   entry(

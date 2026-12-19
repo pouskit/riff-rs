@@ -716,7 +716,7 @@ pub fn account_export_name(payload: &Value) -> String {
     .get("defaultName")
     .and_then(Value::as_str)
     .filter(|s| !s.trim().is_empty())
-    .unwrap_or("riff-account.rfacc")
+    .unwrap_or("corrode-music-account.rfacc")
     .to_string()
 }
 

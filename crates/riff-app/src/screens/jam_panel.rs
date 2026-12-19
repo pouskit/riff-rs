@@ -102,7 +102,7 @@ fn firewall<'a>(app: &App, c: Roles) -> Element<'a, Message> {
     c,
     app
       .i18n
-      .t("Windows may ask you to allow Riff on the network the first time."),
+      .t("Windows may ask you to allow Corrode music on the network the first time."),
   )
 }
 

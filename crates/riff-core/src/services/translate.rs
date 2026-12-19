@@ -137,7 +137,8 @@ fn clean_translations(arr: Vec<String>) -> Vec<String> {
   arr
     .into_iter()
     .map(|s| {
-      s.replace("__RIFF_BRAND__", "Riff")
+      s.replace("__CORRODE_BRAND__", crate::APP_NAME)
+        .replace("__RIFF_BRAND__", "Riff")
         .replace("__RIFF_APP__", "Riff")
     })
     .filter(|s| {
@@ -159,7 +160,9 @@ async fn call_deepl_translate(
   if text.is_empty() {
     return None;
   }
-  let safe = text.replace("Riff", "__RIFF_BRAND__");
+  let safe = text
+    .replace(crate::APP_NAME, "__CORRODE_BRAND__")
+    .replace("Riff", "__RIFF_BRAND__");
   let results = match deepl_target_code(to) {
     None => query_google_translate(client, &safe, to).await,
     Some(code) => {

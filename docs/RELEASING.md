@@ -4,12 +4,12 @@ Application updates ("Download and install" button in "About", Windows only) rej
 
 ## What the application verifies
 
-For version `X.Y.Z` (tag `vX.Y.Z`), the application downloads from `https://github.com/<REPOSITORY>/releases/download/vX.Y.Z/` (`REPOSITORY`: `crates/riff-app/src/system/updates.rs`):
+For version `X.Y.Z` (tag `vX.Y.Z`), the application downloads from `https://github.com/<REPOSITORY>/releases/download/vX.Y.Z/`. The release workflow sets `CORRODE_RELEASE_REPOSITORY` to the publishing repository at build time. Local builds require that variable to check for releases.
 
 | File | Role |
 |---|---|
-| `riff-app_X.Y.Z_x64-setup.exe` | NSIS installer built by `cargo packager --release --formats nsis` |
-| `riff-app_X.Y.Z_x64-setup.exe.minisig` | minisign signature of the installer |
+| `corrode-music_X.Y.Z_x64-setup.exe` | NSIS installer built by `cargo packager --release --formats nsis` |
+| `corrode-music_X.Y.Z_x64-setup.exe.minisig` | minisign signature of the installer |
 | `SHA256SUMS` | checksums in `sha256sum` format: `<64 hex chars>  <filename>` |
 
 Rejected (file deleted, nothing executed) if: embedded public key is missing, `.minisig` is missing or unreadable, signature is from another key, installer was modified, trusted comment lacks `file:<installer filename>`, entry is missing from `SHA256SUMS`, or SHA-256 differs.
@@ -44,7 +44,7 @@ Production key embedded since 1.0.0 (key ID `4050AF6BFAC3CAB6`), verified by `th
 The `.github/workflows/release.yml` workflow (pushed tag `vX.Y.Z`, matching `v` + `[workspace.package].version`) builds the packages in CI and creates a draft release with the installers and `SHA256SUMS`. It does not sign anything. From an empty directory, download the Windows installer and checksums from the draft:
 
 ```
-gh release download vX.Y.Z --pattern "riff-app_X.Y.Z_x64-setup.exe" --pattern SHA256SUMS
+gh release download vX.Y.Z --pattern "corrode-music_X.Y.Z_x64-setup.exe" --pattern SHA256SUMS
 ```
 
 Check the installer's SHA-256 against `SHA256SUMS` (Git Bash, Linux, or macOS; PowerShell: `Get-FileHash -Algorithm SHA256`, compared to the installer's line):
@@ -56,15 +56,15 @@ sha256sum --ignore-missing -c SHA256SUMS
 Sign:
 
 ```
-minisign -Sm riff-app_X.Y.Z_x64-setup.exe
+minisign -Sm corrode-music_X.Y.Z_x64-setup.exe
 ```
 
-Command from the project documentation: the signature is written to `riff-app_X.Y.Z_x64-setup.exe.minisig` (default `<file>.minisig`, `-x` option to override). The default trusted comment is `timestamp:<epoch>` followed by `file:<filename>` (source: `src/minisign.c` in version 0.12).
+Command from the project documentation: the signature is written to `corrode-music_X.Y.Z_x64-setup.exe.minisig` (default `<file>.minisig`, `-x` option to override). The default trusted comment is `timestamp:<epoch>` followed by `file:<filename>` (source: `src/minisign.c` in version 0.12).
 
 Pre-publication check:
 
 ```
-minisign -Vm riff-app_X.Y.Z_x64-setup.exe -P <base64 public key>
+minisign -Vm corrode-music_X.Y.Z_x64-setup.exe -P <base64 public key>
 ```
 
 `SHA256SUMS` lists all delivered files; only the Windows installer line is read by the application.
@@ -74,7 +74,7 @@ minisign -Vm riff-app_X.Y.Z_x64-setup.exe -P <base64 public key>
 Upload the signature to the draft (the installer and `SHA256SUMS` are already attached):
 
 ```
-gh release upload vX.Y.Z riff-app_X.Y.Z_x64-setup.exe.minisig
+gh release upload vX.Y.Z corrode-music_X.Y.Z_x64-setup.exe.minisig
 ```
 
 The tag must be `vX.Y.Z` (with `v`). Double-check the names of all three files, and only then publish the draft: the workflow never publishes automatically.

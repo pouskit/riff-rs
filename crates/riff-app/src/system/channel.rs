@@ -22,7 +22,7 @@ const MAX_CLIENTS: usize = 16;
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(2);
 const WRITE_TIMEOUT: Duration = Duration::from_secs(5);
 
-/// Channel name: `RIFF_IPC_NAME` if set, otherwise `riff-rs-<user identifier>`.
+/// Channel name: `RIFF_IPC_NAME` if set, otherwise `corrode-music-<user identifier>`.
 #[must_use]
 pub fn channel_name() -> String {
   let overridden = std::env::var(NAME_OVERRIDE_ENV).ok();
@@ -47,7 +47,7 @@ pub fn name_for(user: &str, overridden: Option<&str>) -> String {
   };
   match overridden.map(str::trim).filter(|name| !name.is_empty()) {
     Some(name) => clean(name),
-    None => format!("riff-rs-{}", clean(user)),
+    None => format!("corrode-music-{}", clean(user)),
   }
 }
 
@@ -310,9 +310,9 @@ async fn stream_lyrics<R, W>(
 /// Error of a channel client.
 #[derive(Debug, thiserror::Error)]
 pub enum ClientError {
-  #[error("no running Riff on the local channel: {0}")]
+  #[error("no running Corrode music on the local channel: {0}")]
   Unreachable(io::Error),
-  #[error("refused by Riff: {0}")]
+  #[error("refused by Corrode music: {0}")]
   Refused(String),
   #[error("protocol error: {0}")]
   Protocol(#[from] ProtocolError),
@@ -418,14 +418,14 @@ mod tests {
 
   #[test]
   fn name_keeps_the_user_and_cleans_odd_characters() {
-    assert_eq!(name_for("S-1-5-21-1", None), "riff-rs-S-1-5-21-1");
-    assert_eq!(name_for("a b\\c/é", None), "riff-rs-a_b_c__");
+    assert_eq!(name_for("S-1-5-21-1", None), "corrode-music-S-1-5-21-1");
+    assert_eq!(name_for("a b\\c/é", None), "corrode-music-a_b_c__");
   }
 
   #[test]
   fn name_override_replaces_the_default_and_ignores_blanks() {
     assert_eq!(name_for("u", Some(" test.1 ")), "test_1");
-    assert_eq!(name_for("u", Some("  ")), "riff-rs-u");
+    assert_eq!(name_for("u", Some("  ")), "corrode-music-u");
   }
 
   #[tokio::test]

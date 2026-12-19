@@ -163,7 +163,7 @@ pub fn discord_info(app: &App, unix_ms: i64) -> Option<Value> {
     "timeDisplay": settings.discord_time.key(),
     "paused": paused_label.is_some(),
     "duration": track.duration.unwrap_or(0.0) / discord_rate(app),
-    "repoUrl": format!("https://github.com/{}", super::updates::REPOSITORY),
+    "repoUrl": super::updates::REPOSITORY.map(|repository| format!("https://github.com/{repository}")),
     "thumbnail": discord_cover(track, settings),
     "platform": track.platform.as_deref().unwrap_or(""),
     "startTimestamp": discord_start(app, unix_ms),
@@ -360,7 +360,10 @@ mod tests {
   #[test]
   fn discord_gets_the_repository_url_not_the_profile() {
     let info = discord_info(&playing_app(), 0).unwrap();
-    assert_eq!(info["repoUrl"], "https://github.com/pouskit/riff-rs");
+    assert_eq!(
+      info["repoUrl"],
+      json!(super::super::updates::REPOSITORY.map(|repo| format!("https://github.com/{repo}")))
+    );
   }
 
   #[test]
