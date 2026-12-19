@@ -28,6 +28,7 @@ iced = { version = "=0.14.0", default-features = false, features = [
   "crisp",
   "highlighter",
   "image-without-codecs",
+  "qr_code",
   "svg",
   "tokio",
   "wayland",
@@ -50,6 +51,7 @@ tokio = { version = "1", features = ["rt-multi-thread", "sync", "time", "io-util
 interprocess = { version = "=2.4.8", features = ["tokio"] }
 url = "2"
 rfd = "0.18.0"
+rqrr = "0.11"
 jiff = "1.0.2"
 minisign-verify = "0.3.0"
 iroh = { version = "1.5", default-features = false, features = ["tls-aws-lc-rs", "portmapper"] }

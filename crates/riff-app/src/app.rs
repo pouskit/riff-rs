@@ -194,6 +194,7 @@ pub enum Message {
   NoOp,
   /// Jam: shared listening.
   Jam(crate::jam::JamMessage),
+  DeviceSync(crate::device_sync::ui::Action),
   /// Plugins Rhai.
   Plugin(crate::plugins::PluginMessage),
   /// Code editor.
@@ -435,6 +436,7 @@ pub struct Playback {
 /// Application state, testable without a window.
 #[derive(Debug, Clone)]
 pub struct App {
+  pub sync: crate::device_sync::ui::SyncUi,
   pub window: WindowTracker,
   pub settings: NativeSettings,
   pub theme: ActiveTheme,
@@ -529,6 +531,7 @@ impl App {
     let (body, play) = theme_fade_targets(&theme);
     crate::motion::apply_settings(settings.reduce_motion, settings.perf_mode);
     Self {
+      sync: crate::device_sync::ui::SyncUi::default(),
       window: WindowTracker::new(window_state),
       theme,
       screen: settings.screen,
@@ -703,6 +706,7 @@ impl App {
         effects
       }
       Message::Jam(message) => self.update_jam(message),
+      Message::DeviceSync(_) => Vec::new(),
       Message::Settings(message) => self.update_settings(message),
       Message::Plugin(message) => self.update_plugins(message),
       Message::Editor(message) => self.update_editor(message),
@@ -2149,6 +2153,9 @@ impl Program {
     let mut app = App::new(window_state, startup.settings, i18n)
       .with_data(startup.data)
       .with_import(startup.pending);
+    if !args.dev {
+      app.sync = crate::device_sync::ui::state();
+    }
     app.ui.prefs.translation = config::translation_enabled();
     if args.bench_scroll.is_some() {
       app.screen = Screen::Liked;
@@ -2327,6 +2334,12 @@ impl Program {
   /// Applies a message and starts its effects.
   pub fn update(&mut self, message: Message) -> Task<Message> {
     self.app.forget_gone_controls();
+    if let Message::DeviceSync(action) = message {
+      let (task, effects) = crate::device_sync::ui::update(&mut self.app, action);
+      return Task::batch(
+        std::iter::once(task).chain(effects.into_iter().map(|effect| self.run_effect(effect))),
+      );
+    }
     if matches!(message, Message::ProbeFrame) {
       return self.probe_frame();
     }
@@ -3027,6 +3040,12 @@ impl Program {
     Subscription::batch([
       jam,
       jam_heartbeat,
+      if self.app.sync.active() {
+        iced::time::every(Duration::from_secs(5))
+          .map(|_| Message::DeviceSync(crate::device_sync::ui::Action::Tick))
+      } else {
+        Subscription::none()
+      },
       lastfm_poll,
       release_poll,
       ytm_poll,

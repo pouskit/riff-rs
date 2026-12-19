@@ -1849,7 +1849,7 @@ fn category_icon(category: Category) -> &'static str {
     Category::Theme | Category::CustomThemes => icons::SET_THEME,
     Category::Banners => icons::SET_BANNERS,
     Category::Tracks => icons::SET_TRACKS,
-    Category::Integrations => icons::SET_INTEGRATIONS,
+    Category::Integrations | Category::Sync => icons::SET_INTEGRATIONS,
     Category::Storage => icons::SET_STORAGE,
     Category::Advanced => icons::SET_ADVANCED,
     Category::About | Category::Account => icons::SET_ABOUT,
@@ -2042,6 +2042,12 @@ fn credits<'a>(p: Palette) -> Element<'a, Message> {
 fn pane(app: &App, p: Palette, current: Category) -> Element<'_, Message> {
   let query = &app.ui.prefs.query;
   let searching = !query.trim().is_empty();
+  if !searching && current == Category::Sync {
+    return scrollable(crate::device_sync::ui::view(app))
+      .width(Fill)
+      .height(Fill)
+      .into();
+  }
   let collapsed = !searching && super::settings_system::hides(app, current);
   let entries: Vec<&'static Entry> = if searching {
     prefs::matching(query, |label| app.i18n.t(label))
@@ -2552,7 +2558,8 @@ mod tests {
 
   #[test]
   fn account_is_not_in_the_navigation_of_riff() {
-    assert_eq!(nav_categories().count(), 10);
+    assert_eq!(nav_categories().count(), 11);
+    assert!(nav_categories().any(|category| category == Category::Sync));
     assert!(nav_categories().all(|category| category != Category::Account));
     assert_eq!(category_icon(Category::CustomThemes), icons::SET_THEME);
   }

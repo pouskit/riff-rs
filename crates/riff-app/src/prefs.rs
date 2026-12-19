@@ -25,6 +25,7 @@ pub enum Category {
   Banners,
   Tracks,
   Integrations,
+  Sync,
   Storage,
   Advanced,
   About,
@@ -34,12 +35,13 @@ pub enum Category {
 }
 
 impl Category {
-  pub const ALL: [Self; 11] = [
+  pub const ALL: [Self; 12] = [
     Self::Interface,
     Self::Theme,
     Self::Banners,
     Self::Tracks,
     Self::Integrations,
+    Self::Sync,
     Self::Storage,
     Self::Advanced,
     Self::About,
@@ -57,6 +59,7 @@ impl Category {
       Self::Banners => "banners",
       Self::Tracks => "tracks",
       Self::Integrations => "integrations",
+      Self::Sync => "sync",
       Self::Storage => "storage",
       Self::Advanced => "advanced",
       Self::About => "about",
@@ -74,6 +77,7 @@ impl Category {
       Self::Banners => "Banners",
       Self::Tracks => "Tracks",
       Self::Integrations => "Integrations",
+      Self::Sync => "Sync",
       Self::Storage => "Storage",
       Self::Advanced => "Advanced",
       Self::About => "About",
@@ -1966,7 +1970,10 @@ mod tests {
 
   #[test]
   fn each_category_has_at_least_one_entry() {
-    for category in Category::ALL {
+    for category in Category::ALL
+      .into_iter()
+      .filter(|category| *category != Category::Sync)
+    {
       assert!(in_category(category).next().is_some(), "{category:?}");
     }
   }

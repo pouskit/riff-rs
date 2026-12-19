@@ -257,7 +257,13 @@ impl App {
 
   /// The list becomes the queue. With a scope, the player shuffle takes the scope's value; without, the setting
   /// global.
-  fn replace_queue(&mut self, track: Track, list: Vec<Track>, start: usize, scope: Option<String>) {
+  pub(crate) fn replace_queue(
+    &mut self,
+    track: Track,
+    list: Vec<Track>,
+    start: usize,
+    scope: Option<String>,
+  ) {
     let platform = self.platform();
     self.player.play_list(track, list, start, &platform);
     self.player.shuffle = scope
@@ -436,6 +442,7 @@ impl App {
     // A blocked track played in another's jam does not enter the history.
     if self.jam.is_none() || !self.data.is_blocked(&track) {
       self.data.record_played(&track, now_ms());
+      self.sync.count_play();
     }
     // `playTrack` calls back `renderHistoryView` when the history is shown (`app.js:4572`).
     self.entered_rows(Screen::History);

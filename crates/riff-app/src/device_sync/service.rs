@@ -1,0 +1,632 @@
+//! Persistent devices and the sync listener. Only paired endpoint identities can exchange data.
+
+use super::Records;
+use super::transport::{self, Pairing, Request, Response};
+use crate::jam::transport::Room;
+use crate::user_data::Track;
+use iroh::{Endpoint, EndpointAddr, EndpointId};
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+use std::collections::BTreeMap;
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+use tokio::sync::OnceCell;
+use tokio::task::JoinSet;
+
+pub const CATEGORIES: [&str; 6] = [
+  "Playlists",
+  "Favorites",
+  "History",
+  "Listening stats",
+  "Now playing",
+  "Theme",
+];
+const INVITE_LIFETIME: Duration = Duration::from_secs(90);
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct Peer {
+  pub name: String,
+  pub addr: EndpointAddr,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct NowPlaying {
+  pub track: Track,
+  pub seconds: f64,
+}
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+struct Packet {
+  records: Records<Value>,
+  playing: Option<NowPlaying>,
+}
+
+#[derive(Serialize, Deserialize)]
+struct Save {
+  identity: [u8; 32],
+  peers: Vec<Peer>,
+  enabled: [bool; 6],
+  records: Records<Value>,
+  baseline: BTreeMap<String, Value>,
+}
+
+struct State {
+  save: Save,
+  invite: Option<(Room, Instant)>,
+  playing: Option<NowPlaying>,
+  remote_playing: BTreeMap<EndpointId, NowPlaying>,
+}
+
+pub struct Service {
+  path: PathBuf,
+  state: Mutex<State>,
+  endpoint: OnceCell<Endpoint>,
+}
+
+impl std::fmt::Debug for Service {
+  fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+    formatter.debug_struct("Service").finish_non_exhaustive()
+  }
+}
+
+impl Service {
+  pub fn open(path: PathBuf) -> Result<Arc<Self>, String> {
+    let save = match std::fs::read(&path) {
+      Ok(bytes) => serde_json::from_slice(&bytes).map_err(|error| error.to_string())?,
+      Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+        let mut identity = [0; 32];
+        getrandom::fill(&mut identity).map_err(|error| error.to_string())?;
+        Save {
+          identity,
+          peers: Vec::new(),
+          enabled: [true, true, true, true, true, false],
+          records: Records::default(),
+          baseline: BTreeMap::new(),
+        }
+      }
+      Err(error) => return Err(error.to_string()),
+    };
+    let service = Arc::new(Self {
+      path,
+      state: Mutex::new(State {
+        save,
+        invite: None,
+        playing: None,
+        remote_playing: BTreeMap::new(),
+      }),
+      endpoint: OnceCell::new(),
+    });
+    service.persist(&service.state.lock().unwrap().save)?;
+    Ok(service)
+  }
+
+  fn persist(&self, save: &Save) -> Result<(), String> {
+    #[cfg(unix)]
+    if let Some(parent) = self.path.parent() {
+      use std::os::unix::fs::DirBuilderExt;
+      std::fs::DirBuilder::new()
+        .recursive(true)
+        .mode(0o700)
+        .create(parent)
+        .map_err(|error| error.to_string())?;
+    }
+    let bytes = serde_json::to_vec(save).map_err(|error| error.to_string())?;
+    riff_core::persist::write_atomic(&self.path, &bytes).map_err(|error| error.to_string())
+  }
+
+  async fn endpoint(self: &Arc<Self>) -> Result<&Endpoint, String> {
+    self
+      .endpoint
+      .get_or_try_init(|| async {
+        let identity = self.state.lock().unwrap().save.identity;
+        let endpoint = transport::bind(identity).await?;
+        tokio::spawn(Self::listen(Arc::downgrade(self), endpoint.clone()));
+        Ok(endpoint)
+      })
+      .await
+  }
+
+  async fn listen(service: std::sync::Weak<Self>, endpoint: Endpoint) {
+    let mut connections = JoinSet::new();
+    loop {
+      tokio::select! {
+        incoming = endpoint.accept() => {
+          let Some(incoming) = incoming else { break };
+          if connections.len() >= 8 {
+            incoming.refuse();
+            continue;
+          }
+          let Some(service) = service.upgrade() else { break };
+          connections.spawn(async move {
+            let Ok(Ok(connection)) = tokio::time::timeout(Duration::from_secs(10), incoming).await else { return };
+            let _ = transport::serve(connection, async |peer, request| service.receive(peer, request)).await;
+          });
+        }
+        _ = connections.join_next(), if !connections.is_empty() => {}
+      }
+    }
+  }
+
+  fn receive(&self, peer: EndpointId, request: Request) -> Response {
+    let mut state = self.state.lock().unwrap();
+    match request {
+      Request::Pair { token, name, addr } if addr.id == peer => {
+        let valid = state.invite.is_some_and(|(active, expires)| {
+          expires > Instant::now()
+            && Room::from_hex(&token).is_some_and(|token| active.ct_eq(&token))
+        });
+        if !valid
+          || self
+            .add_peer(
+              &mut state,
+              Peer {
+                name: clean_name(&name),
+                addr,
+              },
+            )
+            .is_err()
+        {
+          return Response::Refused;
+        }
+        state.invite = None;
+        Response::Paired {
+          name: device_name(),
+        }
+      }
+      Request::Sync { data } if state.save.peers.iter().any(|entry| entry.addr.id == peer) => {
+        if self.merge(&mut state, peer, data).is_err() {
+          return Response::Refused;
+        }
+        match serde_json::to_value(state.packet()) {
+          Ok(data) => Response::Sync { data },
+          Err(_) => Response::Refused,
+        }
+      }
+      _ => Response::Refused,
+    }
+  }
+
+  fn add_peer(&self, state: &mut State, peer: Peer) -> Result<(), String> {
+    let old = state.save.peers.clone();
+    state
+      .save
+      .peers
+      .retain(|entry| entry.addr.id != peer.addr.id);
+    state.save.peers.push(peer);
+    if let Err(error) = self.persist(&state.save) {
+      state.save.peers = old;
+      return Err(error);
+    }
+    Ok(())
+  }
+
+  fn merge(&self, state: &mut State, peer: EndpointId, data: Value) -> Result<(), String> {
+    let mut packet: Packet = serde_json::from_value(data).map_err(|e| e.to_string())?;
+    packet.records.records.retain(|key, record| {
+      if !allowed(&state.save.enabled, key) || key.len() > 512 {
+        return false;
+      }
+      let Some(value) = record.value.take() else {
+        return true;
+      };
+      record.value = portable_value(key, value);
+      record.value.is_some()
+    });
+    let mut records = state.save.records.clone();
+    if records.merge(packet.records) {
+      std::mem::swap(&mut records, &mut state.save.records);
+      if let Err(error) = self.persist(&state.save) {
+        state.save.records = records;
+        return Err(error);
+      }
+    }
+    state.remote_playing.remove(&peer);
+    if state.save.enabled[4]
+      && let Some(playing) = packet.playing
+      && playing.seconds.is_finite()
+      && playing.seconds >= 0.0
+      && let Some(track) = super::portable_track(&playing.track)
+    {
+      state
+        .remote_playing
+        .insert(peer, NowPlaying { track, ..playing });
+    }
+    Ok(())
+  }
+
+  pub async fn invite(self: &Arc<Self>) -> Result<(String, Option<String>), String> {
+    let endpoint = self.endpoint().await?;
+    let token = Room::random().map_err(|error| error.to_string())?;
+    self.state.lock().unwrap().invite = Some((token, Instant::now() + INVITE_LIFETIME));
+    let pairing = Pairing {
+      addr: endpoint.addr(),
+      token,
+    };
+    let short = transport::publish(endpoint, &pairing).await.ok();
+    Ok((pairing.encode(), short))
+  }
+
+  pub async fn pair(self: &Arc<Self>, code: &str) -> Result<(), String> {
+    let endpoint = self.endpoint().await?;
+    let pairing = transport::lookup(endpoint, code).await?;
+    if pairing.addr.id == endpoint.id() {
+      return Err("This code belongs to this device".to_string());
+    }
+    let response = transport::exchange(
+      endpoint,
+      pairing.addr.clone(),
+      Request::Pair {
+        token: pairing.token.to_hex(),
+        name: device_name(),
+        addr: endpoint.addr(),
+      },
+    )
+    .await?;
+    let Response::Paired { name } = response else {
+      return Err("The other device refused the pairing request".into());
+    };
+    self.add_peer(
+      &mut self.state.lock().unwrap(),
+      Peer {
+        name: clean_name(&name),
+        addr: pairing.addr,
+      },
+    )
+  }
+
+  pub async fn sync(self: &Arc<Self>) -> Result<usize, String> {
+    let (peers, data) = {
+      let state = self.state.lock().unwrap();
+      if state.save.peers.is_empty() {
+        return Ok(0);
+      }
+      (
+        state.save.peers.clone(),
+        serde_json::to_value(state.packet()).map_err(|e| e.to_string())?,
+      )
+    };
+    let endpoint = self.endpoint().await?;
+    let replies = iced::futures::future::join_all(peers.into_iter().map(|peer| {
+      let request = Request::Sync { data: data.clone() };
+      async move {
+        let id = peer.addr.id;
+        (id, transport::exchange(endpoint, peer.addr, request).await)
+      }
+    }))
+    .await;
+    let mut state = self.state.lock().unwrap();
+    let mut count = 0;
+    for (peer, reply) in replies {
+      if !state.save.peers.iter().any(|entry| entry.addr.id == peer) {
+        continue;
+      }
+      match reply {
+        Ok(Response::Sync { data }) => {
+          self.merge(&mut state, peer, data)?;
+          count += 1;
+        }
+        Err(error) if error == "Sync packet exceeds the size limit" => return Err(error),
+        _ => {}
+      }
+    }
+    Ok(count)
+  }
+
+  pub fn unlink(&self, id: EndpointId) -> Result<(), String> {
+    let mut state = self.state.lock().unwrap();
+    let Some(index) = state.save.peers.iter().position(|peer| peer.addr.id == id) else {
+      return Ok(());
+    };
+    let peer = state.save.peers.remove(index);
+    if let Err(error) = self.persist(&state.save) {
+      state.save.peers.insert(index, peer);
+      return Err(error);
+    }
+    state.remote_playing.remove(&peer.addr.id);
+    Ok(())
+  }
+
+  pub fn configure(&self, index: usize, enabled: bool) -> Result<(), String> {
+    let mut state = self.state.lock().unwrap();
+    let old = state.save.enabled;
+    state.save.enabled[index] = enabled;
+    if let Err(error) = self.persist(&state.save) {
+      state.save.enabled = old;
+      return Err(error);
+    }
+    Ok(())
+  }
+
+  pub fn devices(&self) -> Vec<(EndpointId, String, Option<NowPlaying>)> {
+    let state = self.state.lock().unwrap();
+    state
+      .save
+      .peers
+      .iter()
+      .map(|peer| {
+        (
+          peer.addr.id,
+          peer.name.clone(),
+          state
+            .remote_playing
+            .get(&peer.addr.id)
+            .filter(|_| state.save.enabled[4])
+            .cloned(),
+        )
+      })
+      .collect()
+  }
+
+  pub fn enabled(&self) -> [bool; 6] {
+    self.state.lock().unwrap().save.enabled
+  }
+
+  pub fn invite_is_active(&self) -> bool {
+    self
+      .state
+      .lock()
+      .unwrap()
+      .invite
+      .is_some_and(|(_, expires)| Instant::now() < expires)
+  }
+
+  pub fn plays(&self) -> u64 {
+    self
+      .state
+      .lock()
+      .unwrap()
+      .save
+      .records
+      .items()
+      .filter(|(key, _)| key.starts_with("stats/"))
+      .filter_map(|(_, value)| value.as_u64())
+      .fold(0, u64::saturating_add)
+  }
+
+  pub fn count_play(&self) -> Result<(), String> {
+    let mut state = self.state.lock().unwrap();
+    if !state.save.enabled[3] {
+      return Ok(());
+    }
+    let identity = iroh::SecretKey::from_bytes(&state.save.identity)
+      .public()
+      .to_string();
+    let key = format!("stats/{identity}");
+    let count = state
+      .save
+      .records
+      .items()
+      .find(|(id, _)| *id == key)
+      .and_then(|(_, value)| value.as_u64())
+      .unwrap_or_default();
+    let old = state.save.records.clone();
+    state
+      .save
+      .records
+      .change(&identity, key, Some(Value::from(count.saturating_add(1))));
+    if let Err(error) = self.persist(&state.save) {
+      state.save.records = old;
+      return Err(error);
+    }
+    Ok(())
+  }
+
+  pub fn reconcile(
+    &self,
+    mut local: BTreeMap<String, Value>,
+    playing: Option<NowPlaying>,
+  ) -> Result<BTreeMap<String, Value>, String> {
+    let mut state = self.state.lock().unwrap();
+    state.playing = playing;
+    let enabled = state.save.enabled;
+    local.retain(|key, _| allowed(&enabled, key));
+    let identity = iroh::SecretKey::from_bytes(&state.save.identity)
+      .public()
+      .to_string();
+    let old_records = state.save.records.clone();
+    let old = state.save.baseline.clone();
+    for (key, value) in &local {
+      if old.get(key) != Some(value) {
+        state
+          .save
+          .records
+          .change(&identity, key.clone(), Some(value.clone()));
+      }
+    }
+    for key in old.keys() {
+      if allowed(&enabled, key) && !key.starts_with("stats/") && !local.contains_key(key) {
+        state.save.records.change(&identity, key.clone(), None);
+      }
+    }
+    let merged: BTreeMap<_, _> = state
+      .save
+      .records
+      .items()
+      .filter(|(key, _)| allowed(&enabled, key))
+      .map(|(key, value)| (key.to_owned(), value.clone()))
+      .collect();
+    state.save.baseline.retain(|key, _| !allowed(&enabled, key));
+    state.save.baseline.extend(merged.clone());
+    if (state.save.records != old_records || state.save.baseline != old)
+      && let Err(error) = self.persist(&state.save)
+    {
+      state.save.records = old_records;
+      state.save.baseline = old;
+      return Err(error);
+    }
+    Ok(merged)
+  }
+}
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+  use crate::test_temp::TempDir;
+  use iroh::endpoint::presets;
+
+  async fn attach(service: &Arc<Service>) -> Endpoint {
+    let identity = service.state.lock().unwrap().save.identity;
+    let endpoint = Endpoint::builder(presets::Minimal)
+      .secret_key(iroh::SecretKey::from_bytes(&identity))
+      .clear_ip_transports()
+      .bind_addr("127.0.0.1:0")
+      .unwrap()
+      .alpns(vec![b"corrode-music/device-sync/1".to_vec()])
+      .bind()
+      .await
+      .unwrap();
+    service.endpoint.set(endpoint.clone()).unwrap();
+    tokio::spawn(Service::listen(Arc::downgrade(service), endpoint.clone()));
+    endpoint
+  }
+
+  #[tokio::test]
+  async fn paired_devices_catch_up_and_reject_sync_after_unlinking() {
+    let root = TempDir::new("device-sync-service");
+    let a_path = root.join("a").join("state.json");
+    let a = Service::open(a_path.clone()).unwrap();
+    let b = Service::open(root.join("b").join("state.json")).unwrap();
+    let endpoint_a = attach(&a).await;
+    let endpoint_b = attach(&b).await;
+    let token = Room::random().unwrap();
+    a.state.lock().unwrap().invite = Some((token, Instant::now() + INVITE_LIFETIME));
+    let code = Pairing {
+      addr: endpoint_a.addr(),
+      token,
+    }
+    .encode();
+    let request = Request::Sync {
+      data: json_packet(),
+    };
+    assert!(matches!(
+      transport::exchange(&endpoint_b, endpoint_a.addr(), request.clone())
+        .await
+        .unwrap(),
+      Response::Refused
+    ));
+    b.pair(&code).await.unwrap();
+    assert_eq!(a.devices().len(), 1);
+    assert_eq!(Service::open(a_path).unwrap().devices().len(), 1);
+    let key = "favorite/youtube:dQw4w9WgXcQ".to_string();
+    let track = Track {
+      id: Some("dQw4w9WgXcQ".into()),
+      platform: Some("youtube".into()),
+      ..Default::default()
+    };
+    let value = serde_json::to_value(&track).unwrap();
+    a.reconcile(
+      BTreeMap::from([(key.clone(), value.clone())]),
+      Some(NowPlaying {
+        track,
+        seconds: 37.5,
+      }),
+    )
+    .unwrap();
+    a.count_play().unwrap();
+    a.count_play().unwrap();
+    b.configure(3, false).unwrap();
+    b.sync().await.unwrap();
+    assert_eq!(
+      b.reconcile(BTreeMap::new(), None).unwrap().get(&key),
+      Some(&value)
+    );
+    assert_eq!(b.devices()[0].2.as_ref().unwrap().seconds, 37.5);
+    assert_eq!(b.plays(), 0);
+    b.configure(3, true).unwrap();
+    b.sync().await.unwrap();
+    assert_eq!(b.plays(), 2);
+    a.reconcile(BTreeMap::new(), None).unwrap();
+    b.sync().await.unwrap();
+    assert!(
+      !b.reconcile(BTreeMap::from([(key.clone(), value)]), None)
+        .unwrap()
+        .contains_key(&key)
+    );
+    a.unlink(endpoint_b.id()).unwrap();
+    assert!(matches!(
+      transport::exchange(&endpoint_b, endpoint_a.addr(), request)
+        .await
+        .unwrap(),
+      Response::Refused
+    ));
+    endpoint_a.close().await;
+    endpoint_b.close().await;
+  }
+
+  fn json_packet() -> Value {
+    serde_json::to_value(Packet::default()).unwrap()
+  }
+}
+
+impl State {
+  fn packet(&self) -> Packet {
+    let mut records = self.save.records.clone();
+    records.retain(|key| allowed(&self.save.enabled, key));
+    Packet {
+      records,
+      playing: self.playing.clone().filter(|_| self.save.enabled[4]),
+    }
+  }
+}
+
+fn allowed(enabled: &[bool; 6], key: &str) -> bool {
+  match key.split_once('/') {
+    Some(("playlist", _)) => enabled[0],
+    Some(("favorite", _)) => enabled[1],
+    Some(("history", _)) => enabled[2],
+    Some(("stats", _)) => enabled[3],
+    Some(("theme", _)) => enabled[5],
+    _ => false,
+  }
+}
+
+fn portable_value(key: &str, value: Value) -> Option<Value> {
+  let (category, id) = key.split_once('/')?;
+  match category {
+    "playlist" => {
+      let playlist: crate::user_data::Playlist = serde_json::from_value(value).ok()?;
+      if playlist.id.as_deref() != Some(id) {
+        return None;
+      }
+      serde_json::to_value(super::portable_playlist(&playlist)).ok()
+    }
+    "favorite" | "history" => {
+      let track: Track = serde_json::from_value(value).ok()?;
+      let track = super::portable_track(&track)?;
+      let canonical = track.canonical_id("youtube");
+      let expected = if category == "history" {
+        format!("{canonical}/{}", track.played_at.unwrap_or_default())
+      } else {
+        canonical
+      };
+      (expected == id)
+        .then(|| serde_json::to_value(track).ok())
+        .flatten()
+    }
+    "stats" => value.as_u64().map(Value::from),
+    "theme" if id == "appearance" => {
+      let theme = serde_json::from_value::<super::ThemePreferences>(value).ok()?;
+      if !theme.valid() {
+        return None;
+      }
+      serde_json::to_value(theme).ok()
+    }
+    _ => None,
+  }
+}
+
+fn clean_name(name: &str) -> String {
+  let name: String = name.chars().filter(|c| !c.is_control()).take(64).collect();
+  if name.trim().is_empty() {
+    "Device".into()
+  } else {
+    name
+  }
+}
+
+fn device_name() -> String {
+  std::env::var("COMPUTERNAME")
+    .or_else(|_| std::env::var("HOSTNAME"))
+    .map_or_else(|_| "Corrode music device".into(), |name| clean_name(&name))
+}

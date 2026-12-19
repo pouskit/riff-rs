@@ -43,6 +43,14 @@ Windows will then display "Windows protected your PC": click "More info", then "
 
 **Updates.** Corrode music only contacts GitHub when you click ("About", can be disabled). On Windows, installing an update verifies its minisign signature and SHA-256 before launching it; an unsigned file is rejected.
 
+## Device sync
+
+Open **Settings → Sync** on both devices. Create an invitation on one device, then enter its short code on the other. You can also copy the full invitation or use **Open pairing QR image** with a screenshot of the QR code. The invitation expires after 90 seconds.
+
+Linked devices exchange library changes automatically while both copies of Corrode music are open. You can independently control playlists, favorites, history, listening counts, and now-playing data, and optionally share theme colors and mode. Use **Continue from <device>** in Sync to start that device’s track at its last reported position.
+
+Sync uses direct encrypted connections and a public address discovery service. A firewall or network that prevents a direct connection can stop syncing across networks. Sync copies supported track metadata. Local audio files and custom theme files stay on their original device.
+
 ## Building from source
 Prerequisites: Rust 1.97 or newer.
 
