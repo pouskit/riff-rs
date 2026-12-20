@@ -5,7 +5,7 @@
 //! `storage.json` (DeepL, Last.fm) stay in the file, as in original Riff. A file encrypted with a local key stored next to it would protect
 //! nothing more than a plaintext file.
 
-use crate::config;
+use crate::{config, paths};
 use serde_json::Value;
 use std::collections::HashMap;
 use std::fmt::Debug;
@@ -270,7 +270,12 @@ impl Default for KeyringStore {
       .ok()
       .filter(|s| !s.is_empty());
     Self {
-      service: service.unwrap_or_else(|| "riff-rs".to_string()),
+      service: service.unwrap_or_else(|| {
+        paths::profile_id().map_or_else(
+          || "riff-rs".into(),
+          |id| format!("corrode-music-profile-{id}"),
+        )
+      }),
     }
   }
 }

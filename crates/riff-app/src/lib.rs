@@ -24,6 +24,7 @@ pub mod player;
 pub mod plugins;
 pub mod prefs;
 pub mod prefs_visual;
+pub mod profiles;
 pub mod resume;
 pub mod screens;
 pub mod settings;

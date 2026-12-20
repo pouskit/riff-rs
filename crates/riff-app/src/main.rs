@@ -63,12 +63,19 @@ fn main() -> iced::Result {
     }
   }
   // Before any access to the data folder (log, `riff lyrics`): takes over the old default folder.
-  let adoption = riff_core::adopt::adopt_previous_data();
-  let raw_args: Vec<String> = std::env::args().skip(1).collect();
+  let mut raw_args: Vec<String> = std::env::args().skip(1).collect();
   // `riff lyrics`: never opens a window or takes the channel, detected first.
   if cli::is_lyrics_command(&raw_args) {
     std::process::exit(cli::run());
   }
+  let adoption = match riff_app::profiles::launch(&mut raw_args) {
+    riff_app::profiles::Launch::Ask => return riff_app::profiles::choose(raw_args),
+    riff_app::profiles::Launch::Use(id) if !id.is_empty() => {
+      paths::use_profile_dir(paths::base_config_dir().join("profiles").join(id));
+      riff_core::adopt::Adoption::Skipped
+    }
+    riff_app::profiles::Launch::Use(_) => riff_core::adopt::adopt_previous_data(),
+  };
   init_tracing();
   match &adoption {
     riff_core::adopt::Adoption::Skipped => {}
@@ -114,8 +121,12 @@ fn main() -> iced::Result {
   .antialiasing(true)
   .default_font(fonts::UI)
   .executor::<Executor>();
-  fonts::bytes()
+  let result = fonts::bytes()
     .into_iter()
     .fold(app, |app, font| app.font(font))
-    .run()
+    .run();
+  if let Err(error) = riff_app::profiles::open_after_exit() {
+    tracing::error!(%error, "could not open profile chooser");
+  }
+  result
 }

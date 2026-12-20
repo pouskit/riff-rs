@@ -313,7 +313,7 @@ fn merge_into(from: &Path, to: &Path, top: bool) -> io::Result<()> {
 ///   The most recent is the one the user used last; on equal or unreadable date, original Riff.
 #[must_use]
 pub fn import_storage_path() -> PathBuf {
-  if paths::data_dir_override().is_some() {
+  if paths::data_dir_override().is_some() || paths::config_dir() != paths::base_config_dir() {
     return paths::storage_path();
   }
   let platform = Platform::current();

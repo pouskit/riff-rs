@@ -1999,7 +1999,15 @@ pub(super) fn head<'a>(
   match category {
     Category::Advanced => Some(advanced_header(app, p)),
     Category::About => Some(about_hero(p)),
-    Category::Account => Some(account_hero(app)),
+    Category::Account => Some(
+      column![
+        account_hero(app),
+        iced::widget::button(text(app.i18n.t("Switch or create a profile")))
+        .on_press(Message::SwitchProfile)
+      ]
+      .spacing(8)
+      .into(),
+    ),
     Category::CustomThemes => Some(themes_head(app, p)),
     Category::Plugins => Some(plugins_head(app, p)),
     _ => None,

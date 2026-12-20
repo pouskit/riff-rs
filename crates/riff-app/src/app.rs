@@ -195,6 +195,7 @@ pub enum Message {
   /// Jam: shared listening.
   Jam(crate::jam::JamMessage),
   DeviceSync(crate::device_sync::ui::Action),
+  SwitchProfile,
   /// Plugins Rhai.
   Plugin(crate::plugins::PluginMessage),
   /// Code editor.
@@ -706,7 +707,7 @@ impl App {
         effects
       }
       Message::Jam(message) => self.update_jam(message),
-      Message::DeviceSync(_) => Vec::new(),
+      Message::DeviceSync(_) | Message::SwitchProfile => Vec::new(),
       Message::Settings(message) => self.update_settings(message),
       Message::Plugin(message) => self.update_plugins(message),
       Message::Editor(message) => self.update_editor(message),
@@ -2327,6 +2328,10 @@ impl Program {
   /// Applies a message and starts its effects.
   pub fn update(&mut self, message: Message) -> Task<Message> {
     self.app.forget_gone_controls();
+    if matches!(message, Message::SwitchProfile) {
+      crate::profiles::switch();
+      return self.system_event(SystemEvent::Quit);
+    }
     if let Message::DeviceSync(action) = message {
       let (task, effects) = crate::device_sync::ui::update(&mut self.app, action);
       return Task::batch(

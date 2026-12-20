@@ -151,10 +151,27 @@ pub fn electron_user_data_dir_in(platform: Platform, roots: &Roots) -> PathBuf {
 }
 
 pub fn default_data_dir() -> PathBuf {
+  if let Some(dir) = PROFILE_DIR.get() {
+    return dir.clone();
+  }
   data_dir_in(Platform::current(), &Roots::from_env())
 }
 
+static PROFILE_DIR: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
+
+pub fn use_profile_dir(dir: PathBuf) {
+  let _ = PROFILE_DIR.set(dir);
+}
+
+pub fn profile_id() -> Option<&'static str> {
+  PROFILE_DIR.get()?.file_name()?.to_str()
+}
+
 pub fn config_dir() -> PathBuf {
+  PROFILE_DIR.get().cloned().unwrap_or_else(base_config_dir)
+}
+
+pub fn base_config_dir() -> PathBuf {
   config_dir_in(Platform::current(), &Roots::from_env())
 }
 
