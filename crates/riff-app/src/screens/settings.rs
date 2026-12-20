@@ -1963,10 +1963,6 @@ fn nav_categories() -> impl Iterator<Item = Category> {
     .filter(|category| *category != Category::Account)
 }
 
-/// `.settings-nav { min-height: calc(100vh - 210px) }` (`styles.css:11756`): taller than the window, the navigation scrolls
-/// (bar hidden, `styles.css:7260`) and the account button stays under the edge.
-const NAV_MIN_HEIGHT: f32 = tokens::css(870.0);
-
 /// `#view-settings .settings-nav`: `surface-container-lowest` background, left corners of the window.
 fn navigation(app: &App, p: Palette, current: Category) -> Element<'_, Message> {
   let searching = !app.ui.prefs.query.trim().is_empty();
@@ -1974,15 +1970,7 @@ fn navigation(app: &App, p: Palette, current: Category) -> Element<'_, Message> 
     .map(|category| nav_button(app, p, category, !searching && category == current));
   let account =
     super::settings_system::account_nav_button(app, p, !searching && current == Category::Account);
-  // Spacer `flex: 1 1 auto; min-height: 12px`: the account button sits at the bottom of the navigation.
-  let list = column![
-    Column::with_children(entries).spacing(metrics::NAV_GAP),
-    space().height(Fill),
-    account
-  ]
-  .spacing(metrics::NAV_GAP)
-  .height(NAV_MIN_HEIGHT);
-  let nav = scrollable(list)
+  let nav = scrollable(Column::with_children(entries).spacing(metrics::NAV_GAP))
     .direction(Direction::Vertical(Scrollbar::hidden()))
     .height(Fill);
   let radius = border::Radius {
@@ -1991,7 +1979,7 @@ fn navigation(app: &App, p: Palette, current: Category) -> Element<'_, Message> 
     bottom_right: 0.0,
     bottom_left: metrics::MODAL_RADIUS,
   };
-  container(column![search_box(app, p), nav].spacing(metrics::NAV_GAP))
+  container(column![search_box(app, p), nav, account].spacing(metrics::NAV_GAP))
     .padding([metrics::NAV_PADDING_Y, metrics::NAV_PADDING_X])
     .width(metrics::NAV_WIDTH)
     .height(Fill)
