@@ -1614,7 +1614,9 @@ impl App {
     } else {
       self.screen.view(self)
     };
-    let side = if self.panel_shown() {
+    let side = if self.sync.panel {
+      crate::device_sync::ui::panel(self)
+    } else if self.panel_shown() {
       right_panel::panel(self)
     } else {
       right_panel::hidden()
@@ -1629,6 +1631,9 @@ impl App {
     let mut page = column![body].width(Fill).height(Fill);
     if let Some(selection) = common::selection_bar(self) {
       page = page.push(selection);
+    }
+    if let Some(banner) = crate::device_sync::ui::banner(self) {
+      page = page.push(banner);
     }
     page = page.push(crate::screens::playbar::player_bar(self));
     let has_background = self.settings.visual.has_background();
@@ -2187,6 +2192,13 @@ impl Program {
         .then(window::raw_id::<Message>)
         .map(Message::MainHandle),
     ];
+    if !args.dev
+      && args.scene.is_none()
+      && args.bench_scroll.is_none()
+      && args.startup_probe.is_none()
+    {
+      tasks.push(Task::future(crate::device_sync::lan::announce()).discard());
+    }
     let mut mini_window = None;
     if plan.open_mini {
       let (id, open) = window::open(mini_settings(app.settings.visual.mini_window));
@@ -2331,6 +2343,9 @@ impl Program {
     if matches!(message, Message::SwitchProfile) {
       crate::profiles::switch();
       return self.system_event(SystemEvent::Quit);
+    }
+    if let Some(task) = crate::device_sync::ui::forward_player(&mut self.app, &message) {
+      return task;
     }
     if let Message::DeviceSync(action) = message {
       let (task, effects) = crate::device_sync::ui::update(&mut self.app, action);
@@ -3038,6 +3053,12 @@ impl Program {
     Subscription::batch([
       jam,
       jam_heartbeat,
+      if self.app.sync.pulse_needed() {
+        iced::time::every(Duration::from_millis(750))
+          .map(|_| Message::DeviceSync(crate::device_sync::ui::Action::Pulse))
+      } else {
+        Subscription::none()
+      },
       if self.app.sync.active() {
         iced::time::every(Duration::from_secs(5))
           .map(|_| Message::DeviceSync(crate::device_sync::ui::Action::Tick))

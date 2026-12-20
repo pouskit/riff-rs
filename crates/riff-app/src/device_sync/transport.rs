@@ -1,5 +1,6 @@
 //! Direct, authenticated QUIC for linked devices. Discovery carries addresses only.
 
+use super::service::{NowPlaying, PlaybackCommand, RemoteControl};
 use crate::jam::code::{Invite, JamCode};
 use crate::jam::rendezvous::{self, RelayClient};
 use crate::jam::transport::Room;
@@ -52,13 +53,28 @@ pub enum Request {
   Sync {
     data: Value,
   },
+  Control {
+    command: PlaybackCommand,
+  },
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(tag = "type", rename_all = "camelCase")]
 pub enum Response {
-  Paired { name: String },
-  Sync { data: Value },
+  Paired {
+    name: String,
+    #[serde(default)]
+    profile: Option<String>,
+  },
+  Sync {
+    data: Value,
+  },
+  Controlled {
+    position: Option<NowPlaying>,
+  },
+  ControlState {
+    state: Option<RemoteControl>,
+  },
   Refused,
 }
 

@@ -737,7 +737,10 @@ fn play_icon<'a>(
 fn transport<'a>(app: &App, roles: Roles) -> Element<'a, Message> {
   // `updatePlayPauseButton` (`app.js:14030-14065`): while waiting, the button takes the `.playing` look right away.
   let waiting = app.player.loading || app.playback.buffering;
-  let playing = app.playback.is_playing || waiting;
+  let playing = app
+    .sync
+    .remote_playback()
+    .map_or(app.playback.is_playing || waiting, |remote| remote.playing);
   let play_glyph = if playing { icons::PAUSE } else { icons::PLAY };
   let play_message = player(PlayerMessage::TogglePlay);
   // `transition: width, border-radius 200ms jelly` and `d` 400 ms from the displayed value (`styles.css:3059`, `3117`).
@@ -975,6 +978,11 @@ fn right_column<'a>(app: &'a App, roles: Roles) -> Element<'a, Message> {
       row![mute, volume]
         .spacing(bar::VOLUME_GAP)
         .align_y(Vertical::Center),
+    )
+    .push(
+      iced::widget::button(text(crate::device_sync::ui::devices_label(app))).on_press(
+        Message::DeviceSync(crate::device_sync::ui::Action::TogglePanel),
+      ),
     );
   container(right)
     .padding(Padding {

@@ -73,12 +73,15 @@ pub fn view(app: &App) -> Element<'_, Message> {
   let roles = Roles::of(app);
   let size = app.window.size.unwrap_or(MINI_SIZE);
   let metrics = compact::Metrics::of(size.width, size.height);
-  let page = column![
-    titlebar(app, roles),
-    playbar(app, roles, &metrics, size.height)
-  ]
-  .width(Fill)
-  .height(Fill);
+  let mut page = column![titlebar(app, roles)].width(Fill).height(Fill);
+  if app.sync.panel {
+    page = page.push(crate::device_sync::ui::panel(app));
+  } else {
+    if let Some(banner) = crate::device_sync::ui::banner(app) {
+      page = page.push(banner);
+    }
+    page = page.push(playbar(app, roles, &metrics, size.height));
+  }
   let content = container(page)
     .width(Fill)
     .height(Fill)
@@ -139,6 +142,9 @@ fn titlebar(app: &App, roles: Roles) -> Element<'_, Message> {
     icons::MAXIMIZE
   };
   let controls = row![
+    button(text(crate::device_sync::ui::devices_label(app)).size(12)).on_press(
+      Message::DeviceSync(crate::device_sync::ui::Action::TogglePanel)
+    ),
     tip(
       title_button(
         icons::MINI_LYRICS,

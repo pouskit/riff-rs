@@ -1279,6 +1279,17 @@ impl App {
     vec![Effect::AudioPlay, self.state_effect(true)]
   }
 
+  pub(crate) fn cancel_loading_for_handoff(&mut self) -> Vec<Effect> {
+    self.resume_cancel();
+    self.player.token = self.player.token.wrapping_add(1);
+    self.player.loading = false;
+    self.player.crossfade_pending = false;
+    self.ui.waiting_crossfade = None;
+    self.playback.is_playing = false;
+    self.playback.resume_on_device = false;
+    vec![Effect::AudioPause, self.state_effect(false)]
+  }
+
   fn start_radio(&mut self, start: usize, my_wave: bool) -> Vec<Effect> {
     if let Some(blocked) = self.jam_unavailable() {
       return blocked;

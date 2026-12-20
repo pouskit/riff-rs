@@ -2002,7 +2002,11 @@ pub(super) fn head<'a>(
     Category::Account => Some(
       column![
         account_hero(app),
-        iced::widget::button(text(app.i18n.t("Switch or create a profile")))
+        iced::widget::button(text(crate::device_sync::ui::label(
+          app,
+          "Switch or create a profile",
+          "Changer ou créer un profil",
+        )))
         .on_press(Message::SwitchProfile)
       ]
       .spacing(8)
@@ -2043,7 +2047,11 @@ fn sync_group(app: &App, p: Palette) -> Element<'_, Message> {
       icon_disc(p, SVG_TOOL),
       column![
         name(p, "Link a device".into()),
-        hint(p, true, "Both apps must be open to sync.".into())
+        hint(p, true, crate::device_sync::ui::label(
+          app,
+          "Pairing links the selected profiles. Both apps must be open to sync.",
+          "L’association relie les profils sélectionnés. Les deux applications doivent être ouvertes.",
+        ))
       ],
       vec![button(
         "Create pairing code",
@@ -2140,6 +2148,37 @@ fn sync_group(app: &App, p: Palette) -> Element<'_, Message> {
     card_group(p, vec![pairing.into()]),
     name(p, "What to sync".into()),
     card_group(p, preferences),
+    card_group(
+      p,
+      vec![
+        row![
+          container(name(
+            p,
+            crate::device_sync::ui::label(
+              app,
+              "Allow simultaneous playback",
+              "Autoriser la lecture simultanée",
+            )
+          ))
+          .width(Fill),
+          switch(
+            p,
+            sync
+              .service
+              .as_ref()
+              .is_some_and(|service| service.concurrent()),
+            action(SyncAction::Parallel(
+              !sync
+                .service
+                .as_ref()
+                .is_some_and(|service| service.concurrent())
+            )),
+          )
+        ]
+        .align_y(Vertical::Center)
+        .into()
+      ]
+    ),
     name(p, "Linked devices".into()),
     devices,
   ]

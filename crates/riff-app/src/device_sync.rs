@@ -1,5 +1,6 @@
 //! Durable change records for device-to-device library synchronization.
 
+pub mod lan;
 pub mod service;
 pub mod transport;
 pub mod ui;

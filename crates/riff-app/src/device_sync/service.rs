@@ -7,7 +7,7 @@ use crate::user_data::Track;
 use iroh::{Endpoint, EndpointAddr, EndpointId};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, VecDeque};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -36,10 +36,43 @@ pub struct NowPlaying {
   pub seconds: f64,
 }
 
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub enum PlaybackInput {
+  Toggle,
+  Next,
+  Previous,
+  Seek(f32),
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub enum PlaybackCommand {
+  Start(NowPlaying),
+  Input(PlaybackInput),
+  Stop,
+  Status,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct RemoteControl {
+  pub position: Option<NowPlaying>,
+  pub playing: bool,
+}
+
+#[derive(Debug)]
+pub enum Incoming {
+  Start(NowPlaying),
+  Input(PlaybackInput),
+  Stop,
+}
+
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 struct Packet {
   records: Records<Value>,
   playing: Option<NowPlaying>,
+  #[serde(default)]
+  audible: bool,
+  #[serde(default)]
+  concurrent: bool,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -49,6 +82,8 @@ struct Save {
   enabled: [bool; 6],
   records: Records<Value>,
   baseline: BTreeMap<String, Value>,
+  #[serde(default)]
+  concurrent: bool,
 }
 
 struct State {
@@ -56,6 +91,12 @@ struct State {
   invite: Option<(Room, Instant)>,
   playing: Option<NowPlaying>,
   remote_playing: BTreeMap<EndpointId, NowPlaying>,
+  online: BTreeMap<EndpointId, (Instant, bool, bool)>,
+  controller: Option<EndpointId>,
+  controller_seen: Instant,
+  accepts_control: bool,
+  incoming: VecDeque<Incoming>,
+  audible: bool,
 }
 
 pub struct Service {
@@ -83,6 +124,7 @@ impl Service {
           enabled: [true, true, true, true, true, false],
           records: Records::default(),
           baseline: BTreeMap::new(),
+          concurrent: false,
         }
       }
       Err(error) => return Err(error.to_string()),
@@ -94,6 +136,12 @@ impl Service {
         invite: None,
         playing: None,
         remote_playing: BTreeMap::new(),
+        online: BTreeMap::new(),
+        controller: None,
+        controller_seen: Instant::now(),
+        accepts_control: true,
+        incoming: VecDeque::new(),
+        audible: false,
       }),
       endpoint: OnceCell::new(),
     });
@@ -172,6 +220,57 @@ impl Service {
         state.invite = None;
         Response::Paired {
           name: device_name(),
+          profile: state
+            .save
+            .records
+            .items()
+            .find(|(key, _)| *key == "profile/name")
+            .and_then(|(_, value)| value.as_str())
+            .map(str::to_owned),
+        }
+      }
+      Request::Control { command }
+        if state.save.peers.iter().any(|entry| entry.addr.id == peer) =>
+      {
+        if state.controller == Some(peer) {
+          state.controller_seen = Instant::now();
+        }
+        match command {
+          PlaybackCommand::Start(position)
+            if state.save.enabled[4] && state.accepts_control && state.controller.is_none() =>
+          {
+            let Some(position) = valid_position(position) else {
+              return Response::Refused;
+            };
+            if state.incoming.len() >= 16 {
+              return Response::Refused;
+            }
+            state.controller = Some(peer);
+            state.controller_seen = Instant::now();
+            state.incoming.push_back(Incoming::Start(position));
+            Response::Controlled { position: None }
+          }
+          PlaybackCommand::Input(input)
+            if state.controller == Some(peer) && state.incoming.len() < 16 =>
+          {
+            state.incoming.push_back(Incoming::Input(input));
+            Response::Controlled { position: None }
+          }
+          PlaybackCommand::Stop if state.controller == Some(peer) => {
+            state.controller = None;
+            state.incoming.clear();
+            state.incoming.push_back(Incoming::Stop);
+            Response::Controlled {
+              position: state.playing.clone(),
+            }
+          }
+          PlaybackCommand::Status => Response::ControlState {
+            state: (state.controller == Some(peer)).then(|| RemoteControl {
+              position: state.playing.clone(),
+              playing: state.audible,
+            }),
+          },
+          _ => Response::Refused,
         }
       }
       Request::Sync { data } if state.save.peers.iter().any(|entry| entry.addr.id == peer) => {
@@ -222,6 +321,9 @@ impl Service {
       }
     }
     state.remote_playing.remove(&peer);
+    state
+      .online
+      .insert(peer, (Instant::now(), packet.audible, packet.concurrent));
     if state.save.enabled[4]
       && let Some(playing) = packet.playing
       && playing.seconds.is_finite()
@@ -247,7 +349,7 @@ impl Service {
     Ok((pairing.encode(), short))
   }
 
-  pub async fn pair(self: &Arc<Self>, code: &str) -> Result<(), String> {
+  pub async fn pair(self: &Arc<Self>, code: &str) -> Result<Option<String>, String> {
     let endpoint = self.endpoint().await?;
     let pairing = transport::lookup(endpoint, code).await?;
     if pairing.addr.id == endpoint.id() {
@@ -263,7 +365,7 @@ impl Service {
       },
     )
     .await?;
-    let Response::Paired { name } = response else {
+    let Response::Paired { name, profile } = response else {
       return Err("The other device refused the pairing request".into());
     };
     self.add_peer(
@@ -272,6 +374,11 @@ impl Service {
         name: clean_name(&name),
         addr: pairing.addr,
       },
+    )?;
+    Ok(
+      profile
+        .and_then(|name| portable_value("profile/name", Value::String(name)))
+        .and_then(|name| name.as_str().map(str::to_owned)),
     )
   }
 
@@ -324,6 +431,11 @@ impl Service {
       return Err(error);
     }
     state.remote_playing.remove(&peer.addr.id);
+    state.online.remove(&peer.addr.id);
+    if state.controller == Some(id) {
+      state.controller = None;
+      state.incoming.clear();
+    }
     Ok(())
   }
 
@@ -334,6 +446,10 @@ impl Service {
     if let Err(error) = self.persist(&state.save) {
       state.save.enabled = old;
       return Err(error);
+    }
+    if index == 4 && !enabled {
+      state.controller = None;
+      state.incoming.clear();
     }
     Ok(())
   }
@@ -351,7 +467,13 @@ impl Service {
           state
             .remote_playing
             .get(&peer.addr.id)
-            .filter(|_| state.save.enabled[4])
+            .filter(|_| {
+              state.save.enabled[4]
+                && state
+                  .online
+                  .get(&peer.addr.id)
+                  .is_some_and(|(at, _, _)| at.elapsed() < Duration::from_secs(16))
+            })
             .cloned(),
         )
       })
@@ -360,6 +482,93 @@ impl Service {
 
   pub fn enabled(&self) -> [bool; 6] {
     self.state.lock().unwrap().save.enabled
+  }
+
+  pub fn concurrent(&self) -> bool {
+    self.state.lock().unwrap().save.concurrent
+  }
+
+  pub fn set_concurrent(&self, concurrent: bool) -> Result<(), String> {
+    let mut state = self.state.lock().unwrap();
+    let old = std::mem::replace(&mut state.save.concurrent, concurrent);
+    self
+      .persist(&state.save)
+      .inspect_err(|_| state.save.concurrent = old)
+  }
+
+  pub fn is_online(&self, id: EndpointId) -> bool {
+    self
+      .state
+      .lock()
+      .unwrap()
+      .online
+      .get(&id)
+      .is_some_and(|(at, _, _)| at.elapsed() < Duration::from_secs(16))
+  }
+
+  pub fn controller(&self) -> Option<EndpointId> {
+    self.state.lock().unwrap().controller
+  }
+
+  pub fn reclaim(&self) {
+    let mut state = self.state.lock().unwrap();
+    state.controller = None;
+    state.incoming.clear();
+  }
+
+  pub fn drain_commands(&self) -> Vec<Incoming> {
+    self.state.lock().unwrap().incoming.drain(..).collect()
+  }
+
+  pub fn publish_playback(
+    &self,
+    position: Option<NowPlaying>,
+    audible: bool,
+    allow_control: bool,
+  ) -> bool {
+    let mut state = self.state.lock().unwrap();
+    state.playing = position;
+    state.audible = audible;
+    state.accepts_control = allow_control;
+    if !allow_control
+      || (state.controller.is_some() && state.controller_seen.elapsed() >= Duration::from_secs(30))
+    {
+      state.controller = None;
+      state.incoming.clear();
+    }
+    let id = iroh::SecretKey::from_bytes(&state.save.identity).public();
+    audible
+      && state.save.enabled[4]
+      && !state.save.concurrent
+      && state.controller.is_none()
+      && state
+        .online
+        .iter()
+        .any(|(peer, (at, playing, concurrent))| {
+          *playing && !concurrent && *peer < id && at.elapsed() < Duration::from_secs(16)
+        })
+  }
+
+  pub async fn control(
+    self: &Arc<Self>,
+    id: EndpointId,
+    command: PlaybackCommand,
+  ) -> Result<Response, String> {
+    let peer = self
+      .state
+      .lock()
+      .unwrap()
+      .save
+      .peers
+      .iter()
+      .find(|peer| peer.addr.id == id)
+      .cloned()
+      .ok_or("Device is no longer linked")?;
+    let endpoint = self.endpoint().await?;
+    match transport::exchange(endpoint, peer.addr, Request::Control { command }).await? {
+      Response::Refused => Err("The device refused playback control.".into()),
+      response => Ok(response),
+    }
   }
 
   pub fn invite_is_active(&self) -> bool {
@@ -499,13 +708,30 @@ mod tests {
     let request = Request::Sync {
       data: json_packet(),
     };
+    a.reconcile(
+      BTreeMap::from([("profile/name".into(), Value::from("Alice"))]),
+      None,
+    )
+    .unwrap();
     assert!(matches!(
       transport::exchange(&endpoint_b, endpoint_a.addr(), request.clone())
         .await
         .unwrap(),
       Response::Refused
     ));
-    b.pair(&code).await.unwrap();
+    assert!(matches!(
+      transport::exchange(
+        &endpoint_b,
+        endpoint_a.addr(),
+        Request::Control {
+          command: PlaybackCommand::Status,
+        },
+      )
+      .await
+      .unwrap(),
+      Response::Refused
+    ));
+    assert_eq!(b.pair(&code).await.unwrap().as_deref(), Some("Alice"));
     assert_eq!(a.devices().len(), 1);
     assert_eq!(Service::open(a_path).unwrap().devices().len(), 1);
     let key = "favorite/youtube:dQw4w9WgXcQ".to_string();
@@ -516,7 +742,10 @@ mod tests {
     };
     let value = serde_json::to_value(&track).unwrap();
     a.reconcile(
-      BTreeMap::from([(key.clone(), value.clone())]),
+      BTreeMap::from([
+        (key.clone(), value.clone()),
+        ("profile/name".into(), Value::from("Alice")),
+      ]),
       Some(NowPlaying {
         track,
         seconds: 37.5,
@@ -533,6 +762,58 @@ mod tests {
     );
     assert_eq!(b.devices()[0].2.as_ref().unwrap().seconds, 37.5);
     assert_eq!(b.plays(), 0);
+    let position = b.devices()[0].2.clone().unwrap();
+    assert!(matches!(
+      b.control(endpoint_a.id(), PlaybackCommand::Start(position.clone()))
+        .await,
+      Ok(Response::Controlled { .. })
+    ));
+    assert!(matches!(a.drain_commands().as_slice(), [Incoming::Start(at)] if at == &position));
+    assert_eq!(a.controller(), Some(endpoint_b.id()));
+    assert!(matches!(
+      b.control(
+        endpoint_a.id(),
+        PlaybackCommand::Input(PlaybackInput::Seek(19.0))
+      )
+      .await,
+      Ok(Response::Controlled { .. })
+    ));
+    assert!(
+      matches!(a.drain_commands().as_slice(), [Incoming::Input(PlaybackInput::Seek(seconds))] if *seconds == 19.0)
+    );
+    a.reclaim();
+    assert!(matches!(
+      b.control(endpoint_a.id(), PlaybackCommand::Status).await,
+      Ok(Response::ControlState { state: None })
+    ));
+    b.control(endpoint_a.id(), PlaybackCommand::Start(position))
+      .await
+      .unwrap();
+    assert!(matches!(
+      b.control(endpoint_a.id(), PlaybackCommand::Stop).await,
+      Ok(Response::Controlled { position: Some(_) })
+    ));
+    assert!(matches!(a.drain_commands().as_slice(), [Incoming::Stop]));
+    a.publish_playback(None, true, true);
+    b.publish_playback(None, true, true);
+    b.sync().await.unwrap();
+    assert_eq!(
+      a.publish_playback(None, true, true),
+      endpoint_a.id() > endpoint_b.id()
+    );
+    assert_eq!(
+      b.publish_playback(None, true, true),
+      endpoint_b.id() > endpoint_a.id()
+    );
+    b.set_concurrent(true).unwrap();
+    b.sync().await.unwrap();
+    assert!(!a.publish_playback(None, true, true));
+    assert!(!b.publish_playback(None, true, true));
+    assert!(
+      Service::open(root.join("b").join("state.json"))
+        .unwrap()
+        .concurrent()
+    );
     b.configure(3, true).unwrap();
     b.sync().await.unwrap();
     assert_eq!(b.plays(), 2);
@@ -566,6 +847,8 @@ impl State {
     Packet {
       records,
       playing: self.playing.clone().filter(|_| self.save.enabled[4]),
+      audible: self.audible && self.save.enabled[4],
+      concurrent: self.save.concurrent,
     }
   }
 }
@@ -577,6 +860,7 @@ fn allowed(enabled: &[bool; 6], key: &str) -> bool {
     Some(("history", _)) => enabled[2],
     Some(("stats", _)) => enabled[3],
     Some(("theme", _)) => enabled[5],
+    Some(("profile", "name")) => true,
     _ => false,
   }
 }
@@ -605,6 +889,15 @@ fn portable_value(key: &str, value: Value) -> Option<Value> {
         .flatten()
     }
     "stats" => value.as_u64().map(Value::from),
+    "profile" if id == "name" => {
+      let name: String = value
+        .as_str()?
+        .chars()
+        .filter(|c| !c.is_control())
+        .take(64)
+        .collect();
+      Some(Value::String(name.trim().to_owned()))
+    }
     "theme" if id == "appearance" => {
       let theme = serde_json::from_value::<super::ThemePreferences>(value).ok()?;
       if !theme.valid() {
@@ -625,8 +918,18 @@ fn clean_name(name: &str) -> String {
   }
 }
 
-fn device_name() -> String {
+pub(super) fn device_name() -> String {
   std::env::var("COMPUTERNAME")
     .or_else(|_| std::env::var("HOSTNAME"))
     .map_or_else(|_| "Corrode music device".into(), |name| clean_name(&name))
+}
+
+fn valid_position(position: NowPlaying) -> Option<NowPlaying> {
+  if !position.seconds.is_finite() || !(0.0..=604_800.0).contains(&position.seconds) {
+    return None;
+  }
+  Some(NowPlaying {
+    track: super::portable_track(&position.track)?,
+    ..position
+  })
 }

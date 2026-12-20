@@ -345,6 +345,17 @@ impl BarMotion {
 /// Track duration and displayed position (the preview of a running search, otherwise playback), in seconds.
 #[must_use]
 pub fn scrub_extent(app: &App) -> (f32, f32) {
+  if let Some(remote) = app
+    .sync
+    .remote_playback()
+    .and_then(|state| state.position.as_ref())
+  {
+    let duration = remote.track.duration.unwrap_or_default() as f32;
+    return (
+      duration,
+      app.ui.seek_preview.unwrap_or(remote.seconds as f32),
+    );
+  }
   let duration = app
     .playback
     .duration
@@ -403,6 +414,9 @@ impl App {
   /// Bar progress displayed at `App::now`, tracking of the position included.
   #[must_use]
   pub fn scrub_progress(&self, duration: f32, shown: f32) -> f32 {
+    if self.sync.remote_playback().is_some() {
+      return scrub_target(duration, shown);
+    }
     self
       .playbar_motion
       .scrub
