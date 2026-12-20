@@ -142,9 +142,7 @@ fn titlebar(app: &App, roles: Roles) -> Element<'_, Message> {
     icons::MAXIMIZE
   };
   let controls = row![
-    button(text(crate::device_sync::ui::devices_label(app)).size(12)).on_press(
-      Message::DeviceSync(crate::device_sync::ui::Action::TogglePanel)
-    ),
+    crate::device_sync::ui::devices_button(app),
     tip(
       title_button(
         icons::MINI_LYRICS,

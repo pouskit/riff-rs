@@ -7,9 +7,10 @@ use crate::app::{App, Effect, Message};
 use crate::ui::PlayerMessage;
 use crate::user_data::{Playlist, Track};
 
+use crate::theme::{fonts, icons};
 use iced::Task;
 use iced::widget::{button, column, container, row, scrollable, space, text};
-use iced::{Element, Fill};
+use iced::{Border, Color, Element, Fill, Theme};
 use iroh::EndpointId;
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
@@ -273,23 +274,20 @@ pub fn devices_label(app: &App) -> String {
 
 pub fn panel(app: &App) -> Element<'_, Message> {
   let action = Message::DeviceSync;
-  let background = panel_color(app);
-  let mut list =
-    column![text(label(app, "Linked devices", "Appareils synchronisés")).size(15),].spacing(8);
+  let mut linked = column![].spacing(4);
   let peers = app
     .sync
     .service
     .as_ref()
     .map_or_else(Vec::new, |service| service.devices());
   if peers.is_empty() {
-    list = list.push(
-      text(label(
-        app,
-        "No linked devices",
-        "Aucun appareil synchronisé",
-      ))
-      .size(13),
-    );
+    linked = linked.push(device_row(
+      icons::SET_INTEGRATIONS,
+      label(app, "No linked devices", "Aucun appareil synchronisé"),
+      None,
+      false,
+      None,
+    ));
   }
   for (id, name, _) in peers {
     let online = app
@@ -302,60 +300,103 @@ pub fn panel(app: &App) -> Element<'_, Message> {
     } else {
       label(app, "Offline", "Hors ligne")
     };
-    list = list.push(
-      button(column![text(name), text(availability).size(12)].spacing(3))
-        .width(Fill)
-        .on_press_maybe(
-          (online && !app.sync.control_busy && app.sync.remote.is_none())
-            .then_some(action(Action::Transfer(id))),
-        ),
-    );
+    let active = app
+      .sync
+      .remote
+      .as_ref()
+      .is_some_and(|(remote, _)| *remote == id);
+    linked = linked.push(device_row(
+      icons::MINI_PLAYER,
+      name,
+      Some(availability),
+      active,
+      (online && !app.sync.control_busy && app.sync.remote.is_none())
+        .then_some(action(Action::Transfer(id))),
+    ));
   }
-  list = list.push(
-    text(label(
-      app,
-      "Devices on the local network",
-      "Appareils sur le réseau local",
-    ))
-    .size(15),
-  );
+  let mut nearby = column![].spacing(4);
   if app.sync.nearby.is_empty() {
     let message = if app.sync.scanning {
       label(app, "Looking for devices…", "Recherche d’appareils…")
     } else {
       label(app, "No devices found", "Aucun appareil détecté")
     };
-    list = list.push(text(message).size(13));
+    nearby = nearby.push(device_row(icons::RADIO, message, None, false, None));
   }
   for (name, address) in &app.sync.nearby {
-    list = list.push(column![text(name), text(address.to_string()).size(12)].spacing(3));
+    nearby = nearby.push(device_row(
+      icons::MINI_PLAYER,
+      name.clone(),
+      Some(address.to_string()),
+      false,
+      None,
+    ));
   }
+  let mut list = column![
+    device_section(
+      label(app, "Linked devices", "Appareils synchronisés"),
+      linked
+    ),
+    device_section(
+      label(
+        app,
+        "Devices on the local network",
+        "Appareils sur le réseau local"
+      ),
+      nearby
+    ),
+  ]
+  .spacing(18);
   if let Some(error) = &app.sync.control_error {
-    list = list.push(text(error).size(13));
+    list = list.push(
+      text(error)
+        .size(13)
+        .style(|theme: &Theme| iced::widget::text::Style {
+          color: Some(theme.extended_palette().danger.base.color),
+        }),
+    );
   }
-  list = list.push(
-    button(text(label(
-      app,
-      "Open Sync settings",
-      "Ouvrir les paramètres de synchronisation",
-    )))
-    .on_press(action(Action::OpenSettings)),
-  );
   container(
     column![
       row![
-        text(devices_label(app)).size(20),
+        device_badge(icons::MINI_PLAYER, true),
+        text(devices_label(app)).font(fonts::BOLD).size(22),
         space().width(Fill),
-        button("×").on_press(action(Action::TogglePanel))
-      ],
-      scrollable(list).height(Fill)
+        button(icons::glyph_px(icons::CLOSE, 16.0))
+          .padding(8)
+          .style(|theme, status| device_button_style(theme, status, false))
+          .on_press(action(Action::TogglePanel))
+      ]
+      .spacing(10)
+      .align_y(iced::Alignment::Center),
+      scrollable(list).height(Fill),
+      button(
+        row![
+          icons::glyph_px(icons::SETTINGS, 16.0),
+          text(label(app, "Sync settings", "Paramètres de synchronisation"))
+            .size(13)
+            .font(fonts::MEDIUM),
+          space().width(Fill),
+          icons::glyph_px(icons::SET_ARROW, 14.0),
+        ]
+        .spacing(8)
+        .align_y(iced::Alignment::Center)
+      )
+      .padding([10, 12])
+      .width(Fill)
+      .style(|theme, status| device_button_style(theme, status, false))
+      .on_press(action(Action::OpenSettings)),
     ]
     .spacing(14),
   )
   .padding(16)
   .width(300)
   .height(Fill)
-  .style(move |_| container::Style::default().background(background))
+  .style(|theme: &Theme| {
+    container::Style::default()
+      .background(theme.extended_palette().background.weak.color)
+      .border(Border::default().rounded(18))
+  })
   .into()
 }
 
@@ -377,32 +418,141 @@ pub fn banner(app: &App) -> Option<Element<'_, Message>> {
     let prefix = label(app, "Music controlled by", "Musique contrôlée par");
     (format!("{prefix} {device}"), Action::Reclaim)
   };
-  let background = panel_color(app);
-  Some(
-    container(
-      row![
-        text(message),
-        space().width(Fill),
-        button(text(label(
-          app,
-          "Take back control",
-          "Reprendre le contrôle"
-        )))
-        .on_press_maybe((!app.sync.control_busy).then_some(Message::DeviceSync(action)))
-      ]
-      .spacing(12)
-      .align_y(iced::Alignment::Center),
-    )
-    .padding([6, 14])
-    .width(Fill)
-    .style(move |_| container::Style::default().background(background))
-    .into(),
+  let banner = container(
+    row![
+      device_badge(icons::MINI_PLAYER, true),
+      text(message).font(fonts::MEDIUM).size(14),
+      space().width(Fill),
+      button(text(label(
+        app,
+        "Take back control",
+        "Reprendre le contrôle"
+      )))
+      .padding([7, 12])
+      .style(|theme, status| device_button_style(theme, status, true))
+      .on_press_maybe((!app.sync.control_busy).then_some(Message::DeviceSync(action)))
+    ]
+    .spacing(12)
+    .align_y(iced::Alignment::Center),
   )
+  .padding([5, 10])
+  .width(Fill)
+  .style(|theme: &Theme| {
+    container::Style::default()
+      .background(theme.extended_palette().background.strong.color)
+      .border(Border::default().rounded(14))
+  });
+  Some(container(banner).padding([4, 12]).width(Fill).into())
 }
 
-fn panel_color(app: &App) -> iced::Color {
-  let rgb = app.theme.scheme.surface_container_low;
-  iced::Color::from_rgb8(rgb.red, rgb.green, rgb.blue)
+pub fn devices_button(app: &App) -> Element<'_, Message> {
+  let selected = app.sync.panel;
+  button(
+    row![
+      icons::glyph_px(icons::MINI_PLAYER, 17.0),
+      text(devices_label(app)).font(fonts::MEDIUM).size(12),
+    ]
+    .spacing(6)
+    .align_y(iced::Alignment::Center),
+  )
+  .padding([6, 9])
+  .style(move |theme, status| device_button_style(theme, status, selected))
+  .on_press(Message::DeviceSync(Action::TogglePanel))
+  .into()
+}
+
+fn device_section(title: String, rows: iced::widget::Column<'_, Message>) -> Element<'_, Message> {
+  column![
+    text(title).font(fonts::BOLD).size(14),
+    container(rows)
+      .padding(5)
+      .width(Fill)
+      .style(|theme: &Theme| container::Style::default()
+        .background(theme.extended_palette().background.base.color)
+        .border(Border::default().rounded(14))),
+  ]
+  .spacing(8)
+  .into()
+}
+
+fn device_badge(icon: &'static str, active: bool) -> Element<'static, Message> {
+  container(icons::glyph_px(icon, 17.0))
+    .center(34)
+    .style(move |theme: &Theme| {
+      let palette = theme.extended_palette();
+      let pair = if active {
+        palette.primary.weak
+      } else {
+        palette.background.strong
+      };
+      container::Style::default()
+        .background(pair.color)
+        .color(pair.text)
+        .border(Border::default().rounded(12))
+    })
+    .into()
+}
+
+fn device_row(
+  icon: &'static str,
+  name: String,
+  detail: Option<String>,
+  active: bool,
+  action: Option<Message>,
+) -> Element<'static, Message> {
+  let mut labels = column![text(name).font(fonts::MEDIUM).size(14)]
+    .spacing(3)
+    .width(Fill);
+  if let Some(detail) = detail {
+    labels = labels.push(
+      text(detail)
+        .size(12)
+        .style(|theme: &Theme| iced::widget::text::Style {
+          color: Some(theme.extended_palette().secondary.base.color),
+        }),
+    );
+  }
+  let mut content = row![device_badge(icon, active), labels]
+    .spacing(10)
+    .align_y(iced::Alignment::Center);
+  if action.is_some() {
+    content = content.push(icons::glyph_px(icons::SET_ARROW, 14.0));
+  }
+  if let Some(action) = action {
+    button(content)
+      .padding(7)
+      .width(Fill)
+      .style(move |theme, status| device_button_style(theme, status, active))
+      .on_press(action)
+      .into()
+  } else {
+    container(content).padding(7).width(Fill).into()
+  }
+}
+
+fn device_button_style(theme: &Theme, status: button::Status, selected: bool) -> button::Style {
+  let palette = theme.extended_palette();
+  let hot = matches!(status, button::Status::Hovered | button::Status::Pressed);
+  let pair = if selected {
+    palette.primary.weak
+  } else if hot {
+    palette.background.strong
+  } else {
+    palette.background.weak
+  };
+  button::Style {
+    background: Some(pair.color.into()),
+    text_color: if status == button::Status::Disabled {
+      Color {
+        a: 0.6,
+        ..pair.text
+      }
+    } else {
+      pair.text
+    },
+    border: Border::default().rounded(12),
+    ..Default::default()
+  }
 }
 
 pub fn update(app: &mut App, action: Action) -> (Task<Message>, Vec<Effect>) {

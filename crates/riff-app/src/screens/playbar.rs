@@ -900,8 +900,9 @@ fn jam_button<'a>(app: &App, roles: Roles) -> Element<'a, Message> {
 
 fn right_column<'a>(app: &'a App, roles: Roles) -> Element<'a, Message> {
   let visual = &app.settings.visual;
+  let narrow = app.window.size.unwrap_or(DEFAULT_WINDOW).width <= 1200.0;
   let mut right = Row::new().spacing(bar::RIGHT_GAP).align_y(Vertical::Center);
-  if visual.bar_wave && !visual.bar_viz_behind {
+  if visual.bar_wave && !visual.bar_viz_behind && !narrow {
     let bars = MiniBarsCanvas {
       heights: viz::mini_bars(&app.visuals.freq),
       color: Color::WHITE,
@@ -978,19 +979,14 @@ fn right_column<'a>(app: &'a App, roles: Roles) -> Element<'a, Message> {
       row![mute, volume]
         .spacing(bar::VOLUME_GAP)
         .align_y(Vertical::Center),
-    )
-    .push(
-      iced::widget::button(text(crate::device_sync::ui::devices_label(app))).on_press(
-        Message::DeviceSync(crate::device_sync::ui::Action::TogglePanel),
-      ),
     );
   container(right)
     .padding(Padding {
       right: bar::RIGHT_PADDING,
       ..Padding::ZERO
     })
-    .width(Length::FillPortion(1))
-    .align_right(Fill)
+    .align_right(if narrow { Length::Shrink } else { Fill })
+    .clip(true)
     .into()
 }
 
@@ -1001,6 +997,7 @@ pub fn player_bar(app: &App) -> Element<'_, Message> {
     container(left_column(app, roles)).width(Length::FillPortion(1)),
     center_column(app, roles),
     right_column(app, roles),
+    crate::device_sync::ui::devices_button(app),
   ]
   .spacing(bar::COLUMN_GAP)
   .align_y(Vertical::Center)

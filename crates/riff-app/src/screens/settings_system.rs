@@ -2002,12 +2002,18 @@ pub(super) fn head<'a>(
     Category::Account => Some(
       column![
         account_hero(app),
-        iced::widget::button(text(crate::device_sync::ui::label(
-          app,
-          "Switch or create a profile",
-          "Changer ou créer un profil",
-        )))
-        .on_press(Message::SwitchProfile)
+        pill(
+          p,
+          crate::device_sync::ui::label(
+            app,
+            "Switch or create a profile",
+            "Changer ou créer un profil"
+          ),
+          Kind::Outline,
+          Size::ROW,
+          None,
+          Some(Message::SwitchProfile),
+        )
       ]
       .spacing(8)
       .into(),
