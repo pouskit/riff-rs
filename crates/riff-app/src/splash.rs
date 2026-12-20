@@ -1,6 +1,7 @@
 //! Startup splash: the logo outline is drawn, filled, then the black screen fades out (`runRiffSplash`, `app.js:165-215`).
 //!
-//! The logo is the only `path` of `riff.svg` (`M`, `C`, `Z`). Riff's dashed stroke (`stroke-dasharray` = `stroke-dashoffset` =
+//! The first SVG path is the outer silhouette. The following path draws the vinyl grooves.
+//! The original dashed stroke (`stroke-dasharray` = `stroke-dashoffset` =
 //! length) only shows the start of the path: so the flattened path is drawn, cut at the visible length. `canvas::LineDash` does not
 //! fit: its `offset` is an index into `segments` and its dashes are chords between two pattern positions, not the
 //! followed path.
@@ -14,8 +15,7 @@ use iced::{Color, Element, Fill as FillLength, Point, Rectangle, Renderer, Size,
 use std::sync::LazyLock;
 use std::time::{Duration, Instant};
 
-/// Riff's `riff.svg`, byte-for-byte identical to `assets/icons/riff-logo.svg`.
-const LOGO_SVG: &str = include_str!("../assets/icons/riff-logo.svg");
+const LOGO_SVG: &str = include_str!("../assets/icons/corrode-logo.svg");
 
 /// Target step between two flattened points of a curve, in viewBox units (0.5 screen px at 1920x1080).
 const FLATTEN_STEP: f32 = 3.0;
@@ -127,7 +127,15 @@ impl Outline {
 
 /// Logo path, read once.
 static OUTLINE: LazyLock<Outline> =
-  LazyLock::new(|| Outline::from_svg(LOGO_SVG).expect("riff-logo.svg: M, C, Z commands"));
+  LazyLock::new(|| Outline::from_svg(LOGO_SVG).expect("corrode-logo.svg: M, C, Z commands"));
+static PATH_LENGTH: LazyLock<f32> = LazyLock::new(|| OUTLINE.length());
+static GROOVES: LazyLock<Outline> = LazyLock::new(|| {
+  let (offset, _) = LOGO_SVG
+    .match_indices(" d=\"")
+    .nth(1)
+    .expect("logo groove path");
+  Outline::from_svg(&LOGO_SVG[offset..]).expect("logo groove curves")
+});
 
 fn distance(a: (f32, f32), b: (f32, f32)) -> f32 {
   (b.0 - a.0).hypot(b.1 - a.1)
@@ -308,7 +316,7 @@ pub fn look(elapsed: Option<Duration>) -> Look {
     logo_visible: true,
     logo_scale: lerp(tokens::SCALE_FROM, 1.0, eased),
     logo_opacity: lerp(tokens::OPACITY_FROM, 1.0, eased),
-    visible_length: tokens::PATH_LENGTH * first,
+    visible_length: *PATH_LENGTH * first,
     fill_opacity,
     stroke_opacity: lerp(1.0, tokens::STROKE_END, second),
   }
@@ -341,7 +349,6 @@ impl Placement {
 /// Full-window splash layer.
 struct Layer {
   look: Look,
-  accent: Color,
 }
 
 impl Layer {
@@ -353,7 +360,7 @@ impl Layer {
     let alpha = look.layer_opacity * look.logo_opacity;
     let with_alpha = |a: f32| Color {
       a: a * alpha,
-      ..self.accent
+      ..Color::from_rgb8(241, 108, 40)
     };
     if look.fill_opacity > 0.0 {
       let shape = Path::new(|builder| {
@@ -371,6 +378,24 @@ impl Layer {
           style: canvas::Style::Solid(with_alpha(look.fill_opacity)),
           rule: fill::Rule::NonZero,
         },
+      );
+      let grooves = Path::new(|builder| {
+        for points in &GROOVES.subpaths {
+          builder.move_to(point(points[0]));
+          for &p in &points[1..] {
+            builder.line_to(point(p));
+          }
+        }
+      });
+      frame.stroke(
+        &grooves,
+        Stroke::default()
+          .with_color(Color {
+            a: look.fill_opacity * alpha,
+            ..Color::from_rgb8(255, 183, 120)
+          })
+          .with_width(tokens::STROKE_WIDTH * scale)
+          .with_line_cap(LineCap::Round),
       );
     }
     let visible = OUTLINE.trimmed(look.visible_length);
@@ -472,14 +497,12 @@ impl<Message: Clone> canvas::Program<Message> for Layer {
 pub fn view<'a, Message: Clone + 'a>(
   splash: &Splash,
   now: Instant,
-  accent: Color,
 ) -> Option<Element<'a, Message>> {
   if splash.finished(now) {
     return None;
   }
   let layer = Layer {
     look: look(splash.elapsed(now)),
-    accent,
   };
   Some(
     canvas::Canvas::new(layer)
@@ -511,11 +534,10 @@ mod tests {
   }
 
   #[test]
-  fn the_path_length_matches_riff() {
-    // Riff : `Math.ceil(getTotalLength())` = 3716 (MOTION.md).
-    let length = OUTLINE.length();
-    assert!(length > 3714.0 && length <= 3716.5, "{length}");
+  fn the_logo_has_one_closed_outline_and_three_grooves() {
     assert_eq!(OUTLINE.subpaths.len(), 1);
+    assert_eq!(OUTLINE.subpaths[0].first(), OUTLINE.subpaths[0].last());
+    assert_eq!(GROOVES.subpaths.len(), 3);
   }
 
   #[test]
@@ -588,7 +610,7 @@ mod tests {
   fn the_draw_ends_filled_and_the_stroke_fades() {
     let end = at(920.0);
     assert!((end.logo_scale - 1.0).abs() < 1e-5);
-    assert!((end.visible_length - 3716.0).abs() < 1e-2);
+    assert!((end.visible_length - *PATH_LENGTH).abs() < 1e-2);
     assert!((end.fill_opacity - 1.0).abs() < 1e-5);
     assert!((end.stroke_opacity - 0.25).abs() < 1e-5);
     assert!(at(919.0).blocking);
@@ -600,7 +622,7 @@ mod tests {
   fn the_stroke_is_complete_at_the_middle_keyframe() {
     // The stroke ends at 65% of the eased progress, reached from 174 ms with this curve.
     let drawn = (0..=920)
-      .find(|&ms| at(ms as f32).visible_length >= 3716.0 - 1e-2)
+      .find(|&ms| at(ms as f32).visible_length >= *PATH_LENGTH - 1e-2)
       .expect("stroke finished");
     assert!((170..=180).contains(&drawn), "{drawn}");
   }
@@ -634,7 +656,7 @@ mod tests {
   }
 
   #[test]
-  fn the_outline_winds_twice_only_on_slivers_so_even_odd_punches_almost_all_of_the_fill() {
+  fn the_outline_has_no_overlapping_fill() {
     let points = &OUTLINE.subpaths[0];
     let mut inside = 0;
     let mut counts = std::collections::BTreeMap::new();
@@ -645,10 +667,8 @@ mod tests {
         inside += i32::from(w != 0);
       }
     }
-    // Single orientation; winding 2 (overlap of two lobes) leaves a little black under the fill: less than 1% of its area.
-    assert!(counts.keys().all(|w| [0, -1, -2].contains(w)), "{counts:?}");
-    let twice = counts.get(&-2).copied().unwrap_or(0);
-    assert!(inside > 5000 && twice * 100 < inside, "{counts:?}");
+    assert!(counts.keys().all(|w| w.abs() <= 1), "{counts:?}");
+    assert!(inside > 5000, "{counts:?}");
   }
 
   #[test]

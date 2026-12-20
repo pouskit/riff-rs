@@ -715,7 +715,7 @@ mod tests {
     (VisualBool::Banners, true),
     (VisualBool::TrackBanners, false),
     (VisualBool::CoverBg, false),
-    (VisualBool::MeshGradient, false),
+    (VisualBool::MeshGradient, true),
     (VisualBool::MeshFollowIntensity, true),
     (VisualBool::OnlineLyrics, true),
     (VisualBool::KaraokeWords, true),
@@ -779,7 +779,7 @@ mod tests {
   }
 
   #[test]
-  fn the_defaults_are_the_defaults_of_riff() {
+  fn the_visual_defaults_match_the_preferences() {
     let app = app();
     for (key, expected) in BOOL_DEFAULTS {
       assert_eq!(app.visual_bool(key), expected, "{key:?}");
@@ -1132,6 +1132,7 @@ mod tests {
   fn the_mesh_controls_drive_the_animation_and_the_background() {
     let mut app = playing();
     app.settings.visual.m3_cover = false;
+    app.settings.visual.mesh_gradient = false;
     assert!(!app.settings.visual.has_background());
     send(
       &mut app,

@@ -212,7 +212,7 @@ const SPECS: &[Spec] = &[
   spec!(SETTINGS, "nav-settings", 20.0),
   Spec {
     key: HOME,
-    svg: include_bytes!("../../assets/icons/nav-home.svg"),
+    svg: include_bytes!("../../assets/icons/corrode-logo.svg"),
     px: 48.0,
     tinted: false,
   },
@@ -241,7 +241,12 @@ const SPECS: &[Spec] = &[
   spec!(RADIO, "radio", 14.0),
   spec!(PIN, "sb-pin", 12.0),
   spec!(LIKED_HEART, "sb-liked", 22.0),
-  spec!(BANNER_LOGO, "riff-logo", 28.0),
+  Spec {
+    key: BANNER_LOGO,
+    svg: include_bytes!("../../assets/icons/corrode-logo.svg"),
+    px: 28.0,
+    tinted: false,
+  },
   spec!(PLATFORM_YT, "platform-yt", 16.0),
   spec!(PLATFORM_YTM, "platform-ytm", 16.0),
   spec!(PLATFORM_SC, "platform-sc", 16.0),

@@ -17,7 +17,7 @@ use material_colors::scheme::Scheme;
 /// Origin of the active scheme.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ThemeSource {
-  /// Settings accent colour, `#5247D1` by default.
+  /// Settings accent colour, orange by default.
   Accent,
   /// Dominant colour of the current track's cover.
   Cover(Rgb),

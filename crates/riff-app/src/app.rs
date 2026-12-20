@@ -1027,8 +1027,7 @@ impl App {
 
   fn track_mesh(&mut self) {
     if self.mesh_key_now() != self.visuals.mesh_key {
-      self.now = Instant::now();
-      self.sync_mesh(self.now);
+      self.sync_mesh(Instant::now());
     }
   }
 
@@ -1732,13 +1731,7 @@ impl App {
   /// Startup splash layer, above everything (`z-index: 999999`, `styles.css:9695`). Colour: the settings accent.
   fn splash_layer(&self) -> Option<Element<'_, Message>> {
     let splash = self.splash.as_ref()?;
-    let accent = self
-      .settings
-      .theme_accent
-      .parse()
-      .unwrap_or(crate::theme::scheme::DEFAULT_SOURCE);
-    let accent = iced::Color::from_rgb8(accent.red, accent.green, accent.blue);
-    crate::splash::view(splash, self.now, accent)
+    crate::splash::view(splash, self.now)
   }
 
   /// Splash animation image: the first frame gives it its start, the last one removes it.
@@ -3146,6 +3139,7 @@ fn mini_settings(saved: MiniWindow) -> window::Settings {
     position: window::Position::Specific(Point::new(saved.x, saved.y)),
     min_size: Some(Size::new(240.0, 120.0)),
     decorations: false,
+    icon: crate::window::app_icon(),
     exit_on_close_request: false,
     level: mini_level(saved.always_on_top),
     ..window::Settings::default()
@@ -5397,8 +5391,10 @@ mod tests {
   fn default_theme_comes_from_the_accent() {
     let app = app();
     assert_eq!(app.theme.source, ThemeSource::Accent);
-    // Blank Riff: accent `#5247d1`, `hslToHex(245, 51, 75)` (`app.js:1261`), computed and not measured.
-    assert_eq!(app.theme.scheme.primary, Rgb::new(164, 159, 224));
+    assert_eq!(
+      app.theme.scheme,
+      ActiveTheme::from_accent(&app.settings).scheme
+    );
   }
 
   #[test]

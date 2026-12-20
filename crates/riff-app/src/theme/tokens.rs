@@ -2329,10 +2329,8 @@ pub mod splash {
   pub const OPACITY_FROM: f32 = 0.2;
   /// Stroke width, in viewBox units (`app.js:188`, `strokeWidth = '6px'`).
   pub const STROKE_WIDTH: f32 = 6.0;
-  /// Size of the `riff.svg` viewBox (`assets/riff.svg:1`, `viewBox="0 0 578 555"`).
-  pub const VIEW_BOX: [f32; 2] = [578.0, 555.0];
-  /// Path length kept by Riff (`app.js:186`, `Math.ceil(getTotalLength())`, measured at 3716: `MOTION.md`).
-  pub const PATH_LENGTH: f32 = 3716.0;
+  /// Size of the Corrode logo's square viewBox.
+  pub const VIEW_BOX: [f32; 2] = [600.0, 600.0];
   /// Logo size, as a share of the smaller side of the window (`styles.css:9697`, `26vmin`).
   pub const LOGO_VMIN: f32 = 0.26;
   /// Fade-out duration (`styles.css:9695`, `transition: opacity .45s`).
@@ -2667,6 +2665,7 @@ mod tests {
       "riff_theme_accent": "#7342d7",
       "riff_theme_intensity": "85",
       "riff_theme_brightness": "66",
+      "riff_adv_intensity_bg": "false",
       "riff_theme_mode": "auto",
     });
     NativeSettings::imported_from(&LegacyStorage::from_entries(storage.as_object().unwrap()))
@@ -2752,13 +2751,17 @@ mod tests {
   }
 
   #[test]
-  fn a_fresh_install_has_the_defaults_of_riff() {
+  fn a_fresh_install_has_the_corrode_defaults() {
     let settings = NativeSettings::default();
-    assert_eq!(settings.theme_accent, "#5247D1");
+    assert_eq!(settings.theme_accent, "#F16C28");
     assert_eq!(
       (settings.theme_brightness, settings.theme_intensity),
-      (20, 85)
+      (50, 85)
     );
+    assert!(settings.intensity_bg);
+    assert!(settings.visual.mesh_gradient);
+    assert_eq!(settings.visual.mesh_brightness, 100);
+    assert!(settings.highlight_buttons);
     assert_eq!(settings.theme_mode, ThemeMode::Dark);
     assert_eq!(settings.palette_style, "classic");
   }

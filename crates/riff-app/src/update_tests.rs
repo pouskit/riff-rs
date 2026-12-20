@@ -2067,6 +2067,7 @@ fn load_more_animates_only_the_new_search_rows() {
 #[test]
 fn the_row_veil_choice_is_frozen_when_the_fade_starts() {
   let mut app = launched_on(Screen::Liked);
+  app.settings.visual.mesh_gradient = false;
   let veil = |app: &App| crate::screens::common::fade_veil(app, iced::Color::BLACK);
   app.entry_motion.plain = Some(true);
   assert!(veil(&app).is_some());
@@ -2084,13 +2085,18 @@ fn the_row_veil_choice_is_frozen_when_the_fade_starts() {
 
 #[test]
 fn the_row_veil_follows_the_halo_of_the_screen_being_entered() {
+  let plain = || {
+    let mut app = launched_on(Screen::Home);
+    app.settings.visual.mesh_gradient = false;
+    app
+  };
   let veil = |app: &App| crate::screens::common::fade_veil(app, iced::Color::BLACK);
   let cover = || Track {
     thumbnail: Some("https://exemple.org/c.jpg".to_string()),
     ..track("x")
   };
   // (a) Album with halo towards Liked: the left halo does not remove the fade.
-  let mut app = launched_on(Screen::Home);
+  let mut app = plain();
   ui(&mut app, UiMessage::OpenAlbum(Box::default()));
   app.ui.album.album.cover = Some("https://exemple.org/c.jpg".to_string());
   assert!(app.hero_url().is_some());
@@ -2102,13 +2108,13 @@ fn the_row_veil_follows_the_halo_of_the_screen_being_entered() {
     assert_eq!(app.entry_motion.plain, Some(true), "{screen:?}");
   }
   // (b) Home to a playlist with cover: the halo arrives, no veil on it.
-  let mut app = launched_on(Screen::Home);
+  let mut app = plain();
   let id = app.data.create_playlist("P", vec![cover()], 1, 1).unwrap();
   ui(&mut app, UiMessage::OpenPlaylist(id));
   assert_eq!(app.entry_motion.plain, Some(false), "halo cible");
   assert!(veil(&app).is_none());
   // Album tracks received before the cover: the frozen veil drops when the halo appears.
-  let mut app = launched_on(Screen::Home);
+  let mut app = plain();
   ui(&mut app, UiMessage::OpenAlbum(Box::default()));
   app.entered_rows(Screen::Album);
   assert_eq!(app.entry_motion.plain, Some(true));

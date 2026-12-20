@@ -42,7 +42,7 @@ const SVG_YOUTUBE_TILE: &[u8] = include_bytes!("../../assets/icons/set-yt-logo.s
 const SVG_SPOTIFY: &[u8] = include_bytes!("../../assets/icons/set-spotify.svg");
 const SVG_DISCORD: &[u8] = include_bytes!("../../assets/icons/acc-discord.svg");
 const SVG_CHEVRON: &[u8] = include_bytes!("../../assets/icons/set-arrow.svg");
-const SVG_RIFF: &[u8] = include_bytes!("../../assets/icons/riff-logo.svg");
+const SVG_CORRODE: &[u8] = include_bytes!("../../assets/icons/corrode-logo.svg");
 const SATELLITE_SVG: [&[u8]; 7] = [
   include_bytes!("../../assets/icons/acc-soundcloud.svg"),
   include_bytes!("../../assets/icons/acc-wave.svg"),
@@ -913,7 +913,7 @@ fn layout_row<'a>(app: &'a App, p: Palette, entry: &'static Entry) -> Element<'a
   let group = container(
     row![
       choice("spotify", "Spotify", SVG_SPOTIFY, true),
-      choice("riff", "Corrode music", SVG_RIFF, false)
+      choice("riff", "Corrode music", SVG_CORRODE, false)
     ]
     .spacing(tokens::settings::SEGMENT_PADDING),
   )
@@ -1160,7 +1160,7 @@ fn about_row<'a>(app: &'a App, p: Palette, entry: &'static Entry) -> Option<Elem
   };
   match entry.label {
     "Corrode music" => {
-      let logo = container(glyph(SVG_RIFF, 20.0, None))
+      let logo = container(glyph(SVG_CORRODE, 20.0, None))
         .center(t::ICON_CIRCLE)
         .style(move |_: &Theme| {
           container::Style::default()
@@ -1267,14 +1267,14 @@ fn about_hero<'a>(p: Palette) -> Element<'a, Message> {
     for (px, top, left) in t::FLOATS {
       layers = layers.push(
         container(glyph(
-          SVG_RIFF,
+          SVG_CORRODE,
           px,
           Some(with_alpha(rgb(t::FLOAT_COLOR), t::FLOAT_OPACITY)),
         ))
         .padding(Padding::ZERO.top(size.height * top).left(size.width * left)),
       );
     }
-    let cookie = container(glyph(SVG_RIFF, 46.0, Some(rgb(t::COOKIE_LOGO_COLOR))))
+    let cookie = container(glyph(SVG_CORRODE, 46.0, Some(rgb(t::COOKIE_LOGO_COLOR))))
       .center(t::COOKIE)
       .style(move |_: &Theme| {
         container::Style::default()
@@ -1333,7 +1333,7 @@ fn account_hero<'a>(app: &'a App) -> Element<'a, Message> {
         selection: Color::from_rgba(1.0, 1.0, 1.0, 0.3),
       }
     });
-  let avatar = container(glyph(SVG_RIFF, 56.0, Some(rgb(t::COOKIE_COLOR))))
+  let avatar = container(glyph(SVG_CORRODE, 56.0, Some(rgb(t::COOKIE_COLOR))))
     .center(t::ACCOUNT_AVATAR)
     .style(|_: &Theme| {
       container::Style::default()
@@ -1353,7 +1353,7 @@ fn account_hero<'a>(app: &'a App) -> Element<'a, Message> {
     for (top, left, scale, opacity) in t::PATTERN {
       layers = layers.push(
         container(glyph(
-          SVG_RIFF,
+          SVG_CORRODE,
           t::PATTERN_SIZE * scale,
           Some(Color::from_rgba(0.0, 0.0, 0.0, t::PATTERN_ALPHA * opacity)),
         ))
@@ -1382,7 +1382,7 @@ fn orbital<'a>() -> Element<'a, Message> {
     .height(t::ORBIT);
   let offset = (t::ORBIT - t::ORBIT_CENTER) / 2.0;
   layers = layers.push(
-    container(glyph(SVG_RIFF, 66.0, Some(Color::WHITE)))
+    container(glyph(SVG_CORRODE, 66.0, Some(Color::WHITE)))
       .padding(Padding::ZERO.top(offset).left(offset)),
   );
   for (index, (top, left, color, px)) in t::SATELLITES.into_iter().enumerate() {
@@ -2239,7 +2239,7 @@ pub(super) fn account_nav_button<'a>(
     (p.roles.on_surface, with_alpha(p.roles.variant, 0.72))
   };
   let high = p.roles.highest;
-  let avatar = container(glyph(SVG_RIFF, 20.0, Some(p.roles.primary)))
+  let avatar = container(glyph(SVG_CORRODE, 20.0, Some(p.roles.primary)))
     .center(t::NAV_ACCOUNT_AVATAR)
     .style(move |_: &Theme| {
       container::Style::default()

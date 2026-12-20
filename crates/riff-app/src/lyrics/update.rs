@@ -1498,6 +1498,7 @@ mod tests {
   #[test]
   fn the_mesh_layer_restarts_its_float_each_time_it_appears() {
     let mut app = app();
+    app.settings.visual.mesh_gradient = false;
     let at = Instant::now();
     app.sync_mesh(at);
     assert!(

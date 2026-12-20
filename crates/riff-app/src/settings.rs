@@ -16,11 +16,8 @@ use std::sync::{Mutex, PoisonError};
 
 const FILE_NAME: &str = "native-settings.json";
 const DEFAULT_LANG: &str = "en";
-/// Accent of a fresh Riff: the migration `riff_defaults_v44_hue246` (`app.js:592-597`) sets it, like
-/// the initial value of `state.themeAccent` (`app.js:817`).
-const DEFAULT_ACCENT: &str = "#5247D1";
-/// Brightness of a fresh Riff (`app.js:595` and `:819`).
-const DEFAULT_BRIGHTNESS: u8 = 20;
+const DEFAULT_ACCENT: &str = "#F16C28";
+const DEFAULT_BRIGHTNESS: u8 = 50;
 /// Intensity of a fresh Riff (`app.js:596` and `:818`).
 const DEFAULT_INTENSITY: u8 = 85;
 const DEFAULT_PALETTE_STYLE: &str = "classic";
@@ -256,7 +253,7 @@ impl Default for NativeSettings {
       play_btn_bg: true,
       show_explicit: true,
       home_order: DEFAULT_HOME_ORDER.iter().map(ToString::to_string).collect(),
-      intensity_bg: false,
+      intensity_bg: true,
       highlight_buttons: true,
       search_albums: true,
       classic_track_rows: false,
@@ -356,7 +353,9 @@ impl NativeSettings {
       play_btn_bg: storage.text("riff_play_btn_bg") != Some("false"),
       show_explicit: storage.text("riff_show_explicit") != Some("0"),
       home_order: home_order_from(storage.text("riff_home_order")),
-      intensity_bg: storage.text("riff_adv_intensity_bg") == Some("true"),
+      intensity_bg: storage
+        .text("riff_adv_intensity_bg")
+        .map_or(defaults.intensity_bg, |value| value == "true"),
       highlight_buttons: storage.text("riff_highlight_buttons") != Some("0"),
       search_albums: storage.text("riff_adv_albums") != Some("false"),
       classic_track_rows: storage.text("riff_classic_track_rows") == Some("1"),

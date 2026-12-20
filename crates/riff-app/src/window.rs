@@ -108,6 +108,7 @@ impl PersistedWindowState {
       fullscreen: self.is_full_screen,
       min_size: Some(Size::new(MIN_WIDTH as f32, MIN_HEIGHT as f32)),
       decorations: false,
+      icon: app_icon(),
       exit_on_close_request: false,
       #[cfg(windows)]
       platform_specific: window::settings::PlatformSpecific {
@@ -117,6 +118,15 @@ impl PersistedWindowState {
       ..window::Settings::default()
     }
   }
+}
+
+pub(crate) fn app_icon() -> Option<window::Icon> {
+  let png = include_bytes!("../assets/icon-512.png");
+  let pixels = image::load_from_memory_with_format(png, image::ImageFormat::Png)
+    .ok()?
+    .into_rgba8();
+  let small = image::imageops::resize(&pixels, 64, 64, image::imageops::FilterType::Lanczos3);
+  window::icon::from_rgba(small.into_raw(), 64, 64).ok()
 }
 
 /// States of a window created hidden, applied at its first appearance.

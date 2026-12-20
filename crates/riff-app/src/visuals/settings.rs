@@ -361,7 +361,7 @@ impl Default for VisualSettings {
       bg_url: String::new(),
       bg_blur: 0,
       bg_opacity: 100,
-      mesh_gradient: false,
+      mesh_gradient: true,
       mesh_brightness: 100,
       mesh_follow_intensity: true,
       mesh: MeshConfig::default(),
@@ -464,7 +464,7 @@ impl VisualSettings {
       bg_url: owned("riff_bg_url", ""),
       bg_blur: int("riff_bg_blur", 0, 100),
       bg_opacity: int("riff_bg_opacity", 100, 100),
-      mesh_gradient: adv("mesh_gradient", false),
+      mesh_gradient: adv("mesh_gradient", true),
       mesh_brightness: int("riff_mesh_brightness", 100, 100),
       mesh_follow_intensity: adv("mesh_follow_intensity", true),
       mesh: text("riff_mesh_cfg")
@@ -809,18 +809,22 @@ mod tests {
 
   #[test]
   fn any_background_replaces_the_plain_surface() {
-    assert!(!VisualSettings::default().has_background());
+    let plain = VisualSettings {
+      mesh_gradient: false,
+      ..VisualSettings::default()
+    };
+    assert!(!plain.has_background());
     assert!(
       VisualSettings {
         cover_bg: true,
-        ..VisualSettings::default()
+        ..plain.clone()
       }
       .has_background()
     );
     assert!(
       VisualSettings {
         bg_url: "a.png".into(),
-        ..VisualSettings::default()
+        ..plain
       }
       .has_background()
     );

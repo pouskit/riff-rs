@@ -11,11 +11,6 @@ use serde_json::{Value, json};
 use std::path::PathBuf;
 use std::time::Duration;
 
-/// Public icon of Riff's Discord application (`1520100510877749358`), for a track without a public cover.
-/// Discord loads it from its CDN, riff-rs never requests it (outside `riff_core::net::allowlist`).
-/// The app has no asset; the address breaks if Riff's authors change the icon.
-const DISCORD_FALLBACK_COVER: &str = "https://cdn.discordapp.com/app-icons/1520100510877749358/b1a6475151bda2cd50daec6650febffa.png?size=512";
-
 /// No volume for a global shortcut: `PlayerMessage::VolumeBy` only reads the sign.
 const VOLUME_SIGN: f32 = 1.0;
 
@@ -125,7 +120,7 @@ pub fn discord_paused_label(app: &App) -> Option<String> {
 }
 
 /// Image of the Discord activity. Only an `http(s)` cover is passed (Discord loads it on its side, as in
-/// the original); without it, Riff's icon on Discord's CDN. "Discord cover" off: no image.
+/// the original). Without an eligible cover or when "Discord cover" is off, no image is sent.
 #[must_use]
 pub fn discord_cover<'a>(track: &'a Track, settings: &NativeSettings) -> &'a str {
   if !settings.discord_cover {
@@ -137,7 +132,7 @@ pub fn discord_cover<'a>(track: &'a Track, settings: &NativeSettings) -> &'a str
     .find(|url| {
       (url.starts_with("http://") || url.starts_with("https://")) && !url.contains("127.0.0.1")
     })
-    .unwrap_or(DISCORD_FALLBACK_COVER)
+    .unwrap_or_default()
 }
 
 /// Discord activity, or `None` to clear it: a track playing, as `sendDiscordRpcUpdate`, or paused if
@@ -424,7 +419,7 @@ mod tests {
   }
 
   #[test]
-  fn discord_never_gets_a_local_or_file_cover_but_the_riff_icon() {
+  fn discord_never_gets_a_local_or_file_cover() {
     let mut app = playing_app();
     for url in [
       "http://127.0.0.1:1/x.jpg",
@@ -433,11 +428,7 @@ mod tests {
       "",
     ] {
       app.player.current.as_mut().unwrap().thumbnail = Some(url.into());
-      assert_eq!(
-        discord_info(&app, 0).unwrap()["thumbnail"],
-        DISCORD_FALLBACK_COVER,
-        "{url}"
-      );
+      assert_eq!(discord_info(&app, 0).unwrap()["thumbnail"], "", "{url}");
     }
   }
 

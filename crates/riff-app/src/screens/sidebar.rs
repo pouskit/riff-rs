@@ -92,13 +92,11 @@ fn css_angle(degrees: f32) -> Radians {
   Radians(degrees.to_radians())
 }
 
-/// Colors of the `#nav-discover` banner. Riff computes them from the app icon
-/// (`updateHomeBannerColorsFromIcon`, `app.js:16601`); these are the hues measured on the capture
-/// `01-accueil.png` for the default icon `02-editor.svg`, dark `::after` background included.
+/// Dark orange surfaces behind the Corrode logo and white title.
 const BANNER_STOPS: [(f32, Color); 3] = [
-  (0.0, Color::from_rgb8(82, 52, 53)),
-  (0.5, Color::from_rgb8(83, 57, 61)),
-  (1.0, Color::from_rgb8(118, 64, 64)),
+  (0.0, Color::from_rgb8(56, 32, 24)),
+  (0.5, Color::from_rgb8(72, 39, 25)),
+  (1.0, Color::from_rgb8(102, 47, 24)),
 ];
 
 fn banner_style(_: &Theme, _: button::Status) -> button::Style {
@@ -126,8 +124,12 @@ fn float_logo<'a>(
     Vertical::Bottom => (0.0, edge),
     _ => (edge, 0.0),
   };
-  let logo = container(icons::glyph_px(icons::BANNER_LOGO, size))
-    .style(move |_| container::Style::default().color(faded(Color::WHITE, 0.22 * opacity)));
+  let logo = iced::widget::svg(iced::widget::svg::Handle::from_memory(
+    include_bytes!("../../assets/icons/corrode-logo.svg").as_slice(),
+  ))
+  .width(z(size))
+  .height(z(size))
+  .opacity(0.22 * opacity);
   container(logo)
     .width(Fill)
     .height(Fill)

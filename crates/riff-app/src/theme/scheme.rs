@@ -14,7 +14,7 @@ use material_colors::theme::ThemeBuilder;
 
 /// Source color of a fresh Riff (`app.js:594`, `:183`, `:817`). The lavender `rgb(180, 159, 224)` of the captures comes
 /// from the `#7342D7` accent of the user's profile, not from this default.
-pub const DEFAULT_SOURCE: Rgb = Rgb::new(0x52, 0x47, 0xD1);
+pub const DEFAULT_SOURCE: Rgb = Rgb::new(0xF1, 0x6C, 0x28);
 /// Riff's dark background (`--page-solid`).
 pub const DARK_SURFACE: Rgb = Rgb::new(0x12, 0x12, 0x12);
 
