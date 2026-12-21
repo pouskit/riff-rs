@@ -18,6 +18,8 @@ const HISTORY_MAX: usize = 100;
 const SEARCH_HISTORY_MAX: usize = 25;
 const SIDEBAR_PINS_MAX: usize = 50;
 const WAVE_SKIPS_MAX: usize = 200;
+/// How long a `For you` skip or a mix dislike keeps its tracks (and, after three skips, the artist) away.
+const PENALTY_MS: i64 = 30 * DAY_MS;
 const SEEN_RELEASES_MAX: usize = 500;
 const NEW_RELEASES_MAX: usize = 50;
 const RELEASE_RESOLVE_MAX: u32 = 10;
@@ -391,6 +393,14 @@ fn trim_front<T>(list: &mut Vec<T>, max: usize) {
 
 fn value_text<'a>(value: &'a Value, key: &str) -> &'a str {
   value.get(key).and_then(Value::as_str).unwrap_or("")
+}
+
+/// A skip or a mix dislike dated `t` still counts at `now_ms`. Without a date it no longer counts.
+fn penalty_active(entry: &Value, now_ms: i64) -> bool {
+  entry
+    .get("t")
+    .and_then(Value::as_i64)
+    .is_some_and(|t| now_ms.saturating_sub(t) < PENALTY_MS)
 }
 
 fn track_key(track: &Track) -> String {
@@ -1382,8 +1392,16 @@ impl UserData {
     self.mix_feedback.get("ratingsByMix")?.get(mix_id)?.as_str()
   }
 
-  /// `handleDailyMixRating`.
-  pub fn rate_mix(&mut self, mix_id: &str, artist: Option<&str>, tracks: &[Track], like: bool) {
+  /// `handleDailyMixRating`. A like records the tracks and artists of the mix as seeds. A dislike keeps the
+  /// tracks of the mix away for [`PENALTY_MS`] (dated `t`), never their artists.
+  pub fn rate_mix(
+    &mut self,
+    mix_id: &str,
+    artist: Option<&str>,
+    tracks: &[Track],
+    like: bool,
+    now_ms: i64,
+  ) {
     let rating = if like { "like" } else { "dislike" };
     let ratings = self
       .mix_feedback
@@ -1393,16 +1411,20 @@ impl UserData {
       *ratings = json!({});
     }
     ratings[mix_id] = json!(rating);
-    let (tracks_key, artists_key) = if like {
-      ("likedTracks", "likedArtists")
+    let tracks_key = if like {
+      "likedTracks"
     } else {
-      ("dislikedTracks", "dislikedArtists")
+      "dislikedTracks"
     };
     let mut known_tracks = self.feedback_list(tracks_key);
-    let mut known_artists = self.feedback_list(artists_key);
+    if !like {
+      known_tracks.retain(|known| penalty_active(known, now_ms));
+    }
+    let mut known_artists = self.feedback_list("likedArtists");
     let mut add_artist = |name: &str| {
       let name = name.trim();
-      if !name.is_empty()
+      if like
+        && !name.is_empty()
         && !known_artists
           .iter()
           .any(|known| known.as_str() == Some(name))
@@ -1427,30 +1449,43 @@ impl UserData {
         (!id.is_empty() && value_text(known, "id") == id)
           || (!key.is_empty() && value_text(known, "key") == key)
       };
-      if !known_tracks.iter().any(same) {
-        known_tracks.push(json!({
-          "id": id,
-          "title": track.title.as_deref().unwrap_or(""),
-          "artist": track.artist.as_deref().unwrap_or(""),
-          "key": key,
-        }));
+      if !like {
+        known_tracks.retain(|known| !same(known));
+      } else if known_tracks.iter().any(same) {
+        continue;
       }
+      let mut entry = json!({
+        "id": id,
+        "title": track.title.as_deref().unwrap_or(""),
+        "artist": track.artist.as_deref().unwrap_or(""),
+        "key": key,
+      });
+      if !like {
+        entry["t"] = json!(now_ms);
+      }
+      known_tracks.push(entry);
     }
     self
       .mix_feedback
       .insert(tracks_key.to_string(), Value::Array(known_tracks));
-    self
-      .mix_feedback
-      .insert(artists_key.to_string(), Value::Array(known_artists));
+    if like {
+      self
+        .mix_feedback
+        .insert("likedArtists".to_string(), Value::Array(known_artists));
+    }
   }
 
-  /// `getWaveAvoid`.
+  /// `getWaveAvoid`. Skips and mix dislikes count for [`PENALTY_MS`]; blocks count for good.
   #[must_use]
-  pub fn wave_avoid(&self) -> Value {
+  pub fn wave_avoid(&self, now_ms: i64) -> Value {
     let mut keys: Vec<String> = Vec::new();
     let mut counts: HashMap<String, (u32, String)> = HashMap::new();
     let mut order: Vec<String> = Vec::new();
-    for skip in &self.wave_skips {
+    for skip in self
+      .wave_skips
+      .iter()
+      .filter(|skip| penalty_active(skip, now_ms))
+    {
       let key = value_text(skip, "key");
       if !key.is_empty() {
         keys.push(key.to_string());
@@ -1480,11 +1515,11 @@ impl UserData {
         artists.push(name.to_string());
       }
     };
-    for disliked in self.feedback_list("dislikedTracks") {
-      if let Some(text) = disliked.as_str() {
-        keys.push(text.to_string());
-        continue;
-      }
+    for disliked in self
+      .feedback_list("dislikedTracks")
+      .into_iter()
+      .filter(|disliked| penalty_active(disliked, now_ms))
+    {
       for field in ["key", "id"] {
         let value = value_text(&disliked, field);
         if !value.is_empty() {
@@ -1497,11 +1532,6 @@ impl UserData {
       );
       if !artist.is_empty() && !title.is_empty() {
         keys.push(get_track_normalized_key(artist, title));
-      }
-    }
-    for artist in self.feedback_list("dislikedArtists") {
-      if let Some(name) = artist.as_str() {
-        add_artist(name);
       }
     }
     self
@@ -1534,7 +1564,7 @@ impl UserData {
       favorite: bool,
     }
 
-    let avoid = self.wave_avoid();
+    let avoid = self.wave_avoid(now_ms);
     let disliked_artists: HashSet<String> = avoid["artists"]
       .as_array()
       .into_iter()
@@ -1750,7 +1780,7 @@ impl UserData {
       "limit": limit,
       "seeds": profile["seeds"],
       "clientProfile": profile,
-      "avoid": self.wave_avoid(),
+      "avoid": self.wave_avoid(now_ms),
     });
     if refresh {
       payload["refresh"] = json!(true);
@@ -2730,7 +2760,7 @@ mod tests {
     data.record_wave_skip(&track("b", "Once", "Other"), NOW);
     data.toggle_block_artist("Blocked");
     data.toggle_block_track(&track("bt", "Who", "What"));
-    let avoid = data.wave_avoid();
+    let avoid = data.wave_avoid(NOW);
     let artists = avoid["artists"].as_array().unwrap();
     assert!(artists.contains(&json!("Skipped")));
     assert!(artists.contains(&json!("Blocked")));
@@ -2743,6 +2773,41 @@ mod tests {
         .filter(|key| **key == json!(get_track_normalized_key("Skipped", "Song")))
         .count(),
       1
+    );
+  }
+
+  #[test]
+  fn skips_and_mix_dislikes_expire_but_blocks_stay() {
+    let mut data = data();
+    for _ in 0..3 {
+      data.record_wave_skip(&track("a", "Skipped", "Song"), NOW);
+    }
+    data.rate_mix(
+      "daily-mix-1",
+      None,
+      &[track("d", "Disliked", "Mix")],
+      false,
+      NOW,
+    );
+    data.toggle_block_artist("Blocked");
+    data.toggle_block_track(&track("bt", "Who", "What"));
+    let later = NOW + PENALTY_MS - 1;
+    let avoid = data.wave_avoid(later);
+    assert_eq!(avoid["artists"], json!(["Skipped", "Blocked"]));
+    assert!(avoid["keys"].as_array().unwrap().contains(&json!("d")));
+    let expired = data.wave_avoid(NOW + PENALTY_MS);
+    assert_eq!(expired["artists"], json!(["Blocked"]));
+    let keys = expired["keys"].as_array().unwrap();
+    assert!(keys.contains(&json!("bt")));
+    assert!(!keys.contains(&json!("d")));
+    assert!(!keys.contains(&json!(get_track_normalized_key("Skipped", "Song"))));
+    let undated = json!({ "dislikedTracks": [ "raw", { "id": "old", "key": "old" } ] });
+    data.mix_feedback = undated.as_object().unwrap().clone().into_iter().collect();
+    assert!(
+      !data.wave_avoid(NOW)["keys"]
+        .as_array()
+        .unwrap()
+        .contains(&json!("old"))
     );
   }
 
@@ -2806,20 +2871,24 @@ mod tests {
   fn rating_a_mix_records_its_tracks_and_artists() {
     let mut data = data();
     let tracks = [track("a", "Art", "T")];
-    data.rate_mix("daily-mix-1", Some("X, Y"), &tracks, false);
+    data.rate_mix("daily-mix-1", Some("X, Y"), &tracks, true, NOW);
+    assert_eq!(data.mix_rating("daily-mix-1"), Some("like"));
+    assert_eq!(data.mix_feedback["likedArtists"], json!(["X", "Y", "Art"]));
+    assert_eq!(data.mix_feedback["likedTracks"][0]["id"], "a");
+    data.rate_mix("daily-mix-1", Some("X, Y"), &tracks, false, NOW);
     assert_eq!(data.mix_rating("daily-mix-1"), Some("dislike"));
-    assert_eq!(
-      data.mix_feedback["dislikedArtists"],
-      json!(["X", "Y", "Art"])
-    );
+    assert!(!data.mix_feedback.contains_key("dislikedArtists"));
     assert_eq!(data.mix_feedback["dislikedTracks"][0]["id"], "a");
-    data.rate_mix("daily-mix-1", Some("X"), &tracks, false);
+    assert_eq!(data.mix_feedback["dislikedTracks"][0]["t"], NOW);
+    // A second dislike refreshes the date, and drops the entries already expired.
+    data.mix_feedback["dislikedTracks"]
+      .as_array_mut()
+      .unwrap()
+      .push(json!({ "id": "gone", "key": "gone", "t": NOW - PENALTY_MS }));
+    data.rate_mix("daily-mix-1", Some("X"), &tracks, false, NOW + 5);
     assert_eq!(
-      data.mix_feedback["dislikedTracks"]
-        .as_array()
-        .unwrap()
-        .len(),
-      1
+      data.mix_feedback["dislikedTracks"],
+      json!([ { "id": "a", "title": "T", "artist": "Art", "key": get_track_normalized_key("Art", "T"), "t": NOW + 5 } ])
     );
   }
 
