@@ -1633,7 +1633,7 @@ mod tests {
     assert_eq!(data.blocked_artists, ["Blocked"]);
     assert!(data.track_renames.contains_key("ytmusic:a"));
     assert!(data.track_trims.contains_key("ytmusic:a"));
-    assert_eq!(data.wave_skips.len(), 1);
+    assert!(data.wave_skips.is_empty(), "inherited bans are purged");
     assert!(data.mix_feedback.contains_key("ratingsByMix"));
     assert_eq!(data.platform, "soundcloud");
     assert!(data.shuffle && data.repeat && data.muted && data.normalize);
@@ -1912,7 +1912,7 @@ mod tests {
     assert_eq!(fs::read_to_string(&backup).unwrap(), original);
   }
 
-  /// Two likes of one video, one per platform, and a rename under the old key.
+  /// Two likes of one video, one per platform, a rename under the old key and inherited bans.
   fn version_1_body() -> Map<String, Value> {
     let Value::Object(body) = json!({
       "favorites": [
@@ -1920,6 +1920,8 @@ mod tests {
         { "id": VIDEO, "platform": "ytmusic", "addedAt": 1, "riff_rs_like_source": "youtube" },
       ],
       "trackRenames": { format!("youtube:{VIDEO}"): { "title": "Renamed" } },
+      "waveSkips": [ { "key": "skipped", "artist": "Skipped", "t": 1 } ],
+      "mixFeedback": { "dislikedArtists": ["Mix artist"], "dislikedTracks": [ { "key": "chosen" } ] },
       "muted": true,
     }) else {
       unreachable!()
@@ -1944,6 +1946,9 @@ mod tests {
     assert_eq!(data.favorites[0].like_source, None);
     assert_eq!(data.favorites[0].added_at, Some(1));
     assert!(data.track_renames.contains_key(&format!("ytmusic:{VIDEO}")));
+    assert!(data.wave_skips.is_empty());
+    assert!(!data.mix_feedback.contains_key("dislikedArtists"));
+    assert!(data.mix_feedback.contains_key("dislikedTracks"));
     let backup = dir.join("user-data.json.v1.bak");
     assert_eq!(fs::read_to_string(&backup).unwrap(), original);
     data.save(&path).unwrap();
@@ -1952,8 +1957,16 @@ mod tests {
     // Once: a duplicate written after the migration is no longer merged.
     let mut again = load(&path);
     again.favorites.push(on(Some("youtube"), VIDEO));
+    let skipped = Track {
+      artist: Some("A".into()),
+      title: Some("T".into()),
+      ..on(Some("ytmusic"), VIDEO)
+    };
+    again.record_wave_skip(&skipped, NOW);
     again.save(&path).unwrap();
-    assert_eq!(load(&path).favorites.len(), 2);
+    let reloaded = load(&path);
+    assert_eq!(reloaded.favorites.len(), 2);
+    assert_eq!(reloaded.wave_skips.len(), 1);
     assert_eq!(fs::read_to_string(&backup).unwrap(), original);
     assert!(corrupt_copies(&path).is_empty());
   }
@@ -1994,6 +2007,8 @@ mod tests {
     fs::write(&path, Value::Object(body).to_string()).unwrap();
     let data = load(&path);
     assert_eq!(data.favorites.len(), 2);
+    assert_eq!(data.wave_skips.len(), 1);
+    assert!(data.mix_feedback.contains_key("dislikedArtists"));
     assert!(data.track_renames.contains_key(&format!("youtube:{VIDEO}")));
     assert!(dir.join("user-data.json.v99.bak").exists());
     assert!(!dir.join("user-data.json.v1.bak").exists());

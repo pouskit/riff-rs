@@ -1,7 +1,8 @@
 //! One-time migrations of the persisted data, run when a file older than the current format is read.
 //!
 //! Format 2: a YouTube video has one identity on both platforms (`youtube:<id>` becomes `ytmusic:<id>`), the
-//! duplicates this left in the lists are merged.
+//! duplicates this left in the lists are merged, and the bans inherited from mix dislikes and `For you` skips are
+//! dropped once.
 
 use crate::user_data::{SearchEntry, Track, UserData, normalize_key};
 use serde_json::{Map, Value};
@@ -28,7 +29,17 @@ pub fn user_data_v2(data: &mut UserData) -> bool {
   changed |= normalize_pins(&mut data.pinned_tracks);
   changed |= rekey(&mut data.track_renames, newest);
   changed |= rekey(&mut data.track_trims, newest);
+  changed |= purge_inherited_bans(data);
   changed
+}
+
+/// Drops the artists banned by a mix dislike (every artist of the mix) and the `For you` skips (a banned track per
+/// skip, an artist after three). Bans chosen one by one stay: disliked and blocked tracks, blocked artists.
+fn purge_inherited_bans(data: &mut UserData) -> bool {
+  let artists = data.mix_feedback.shift_remove("dislikedArtists").is_some();
+  let skips = !data.wave_skips.is_empty();
+  data.wave_skips.clear();
+  artists || skips
 }
 
 /// Moves `visual.trackArt` of `native-settings.json` to format 2. Returns `true` if anything changed.
@@ -523,10 +534,94 @@ mod tests {
       "pinnedTracks": { "favorites": [key("youtube", A), key("ytmusic", A)] },
       "trackRenames": { key("youtube", A): { "title": "R" }, key("ytmusic", A): { "title": "S" } },
       "trackTrims": { key("youtube", B): { "start": 1 } },
+      "waveSkips": [ { "key": "k", "artist": "S", "t": 1 } ],
+      "mixFeedback": { "dislikedArtists": ["M"] },
     }));
     assert!(user_data_v2(&mut data));
     let once = data.clone();
     assert!(!user_data_v2(&mut data));
     assert_eq!(data, once);
+  }
+
+  #[test]
+  fn the_purge_drops_only_mix_artists_and_wave_skips() {
+    let skip = |n: u8| json!({ "key": "skipped", "artist": "Skipped", "t": n });
+    let mut data = data_of(&json!({
+      "waveSkips": [skip(1), skip(2), skip(3)],
+      "mixFeedback": {
+        "dislikedArtists": ["Mix artist"],
+        "dislikedTracks": [ { "id": "d1", "key": "chosen" } ],
+        "likedTracks": [ { "key": "liked" } ],
+        "likedArtists": ["Liked"],
+        "ratingsByMix": { "daily-mix-1": "dislike" },
+      },
+      "blockedTracks": [ { "id": "b1", "key": "blocked" } ],
+      "blockedArtists": ["Blocked"],
+    }));
+    let avoid = data.wave_avoid();
+    assert!(
+      avoid["artists"]
+        .as_array()
+        .unwrap()
+        .contains(&json!("Skipped"))
+    );
+    assert!(user_data_v2(&mut data));
+    assert!(data.wave_skips.is_empty());
+    assert_eq!(
+      data.mix_feedback.keys().collect::<Vec<_>>(),
+      [
+        "dislikedTracks",
+        "likedTracks",
+        "likedArtists",
+        "ratingsByMix"
+      ]
+    );
+    assert_eq!(data.blocked_artists, ["Blocked"]);
+    assert_eq!(data.blocked_tracks.len(), 1);
+    let avoid = data.wave_avoid();
+    assert_eq!(avoid["artists"], json!(["Blocked"]));
+    let keys = avoid["keys"].as_array().unwrap();
+    for kept in ["chosen", "d1", "blocked", "b1"] {
+      assert!(keys.contains(&json!(kept)), "{kept}");
+    }
+    assert!(!keys.contains(&json!("skipped")));
+  }
+
+  #[test]
+  fn hostile_shapes_do_not_panic() {
+    let mut data = data_of(&json!({
+      "mixFeedback": { "dislikedArtists": "not a list", "dislikedTracks": 3 },
+      "pinnedTracks": { "favorites": { "a": key("youtube", A) }, "pl:1": null, "pl:2": [null, [key("youtube", A)]] },
+      "trackRenames": { key("youtube", A): "not an object", key("ytmusic", A): 3, key("youtube", B): null },
+      "trackTrims": { key("youtube", A): [1, 2] },
+      "favorites": [ { "id": A, "platform": "youtube", "duration": "bad", "addedAt": "x" }, { "id": A } ],
+    }));
+    assert!(user_data_v2(&mut data));
+    assert!(!data.mix_feedback.contains_key("dislikedArtists"));
+    assert_eq!(data.mix_feedback["dislikedTracks"], json!(3));
+    assert_eq!(
+      Value::Object(data.pinned_tracks.clone()),
+      json!({ "favorites": { "a": key("youtube", A) }, "pl:1": null, "pl:2": [null, [key("youtube", A)]] })
+    );
+    assert_eq!(
+      Value::Object(data.track_renames.clone()),
+      json!({ key("ytmusic", A): 3, key("ytmusic", B): null })
+    );
+    assert_eq!(
+      Value::Object(data.track_trims.clone()),
+      json!({ key("ytmusic", A): [1, 2] })
+    );
+    assert_eq!(data.favorites.len(), 1);
+    assert!(!user_data_v2(&mut data));
+    for mut art in [
+      json!([key("youtube", A)]),
+      json!(null),
+      json!("x"),
+      json!(4),
+    ] {
+      let before = art.clone();
+      assert!(!track_art_v2(&mut art));
+      assert_eq!(art, before);
+    }
   }
 }
