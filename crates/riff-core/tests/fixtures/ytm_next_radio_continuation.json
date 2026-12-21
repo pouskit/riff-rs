@@ -1,0 +1,1575 @@
+{
+ "responseContext": {
+  "visitorData": "CgtxZ1NVbWU0Rlhrcyjog6bZBjIsCgJGUhImEiISIAsMDg8QERITFBUWFxgZGhscHR4fICEiIyQlJicoKSosICI%3D",
+  "serviceTrackingParams": [
+   {
+    "service": "CSI",
+    "params": [
+     {
+      "key": "c",
+      "value": "WEB_REMIX"
+     },
+     {
+      "key": "cver",
+      "value": "1.20250101.01.00"
+     },
+     {
+      "key": "yt_li",
+      "value": "0"
+     },
+     {
+      "key": "GetWatchPage_rid",
+      "value": "0xdba353eacb08ca83"
+     }
+    ]
+   },
+   {
+    "service": "GFEEDBACK",
+    "params": [
+     {
+      "key": "logged_in",
+      "value": "0"
+     }
+    ]
+   },
+   {
+    "service": "ECATCHER",
+    "params": [
+     {
+      "key": "client.version",
+      "value": "1.20000101"
+     },
+     {
+      "key": "client.name",
+      "value": "WEB_REMIX"
+     }
+    ]
+   }
+  ],
+  "responseId": "IhMIvrLD06HlmAMVpc8RCB3XYjvi"
+ },
+ "contents": {
+  "singleColumnMusicWatchNextResultsRenderer": {
+   "tabbedRenderer": {
+    "watchNextTabbedResultsRenderer": {
+     "tabs": [
+      {
+       "tabRenderer": {
+        "title": "Up next",
+        "content": {
+         "musicQueueRenderer": {
+          "hack": true
+         }
+        },
+        "trackingParams": "CKQHEJ-0BRgAIhMIvrLD06HlmAMVpc8RCB3XYjvi"
+       }
+      }
+     ]
+    }
+   }
+  }
+ },
+ "continuationContents": {
+  "playlistPanelContinuation": {
+   "contents": [
+    {
+     "playlistPanelVideoRenderer": {
+      "title": {
+       "runs": [
+        {
+         "text": "Formidable"
+        }
+       ]
+      },
+      "longBylineText": {
+       "runs": [
+        {
+         "text": "Stromae",
+         "navigationEndpoint": {
+          "clickTrackingParams": "CJAHEMggGAAiEwi-ssPToeWYAxWlzxEIHddiO-LKAQRhtK0k",
+          "browseEndpoint": {
+           "browseId": "UC0Jtyp9fC2lW9LaW-sDpCkw",
+           "browseEndpointContextSupportedConfigs": {
+            "browseEndpointContextMusicConfig": {
+             "pageType": "MUSIC_PAGE_TYPE_ARTIST"
+            }
+           }
+          }
+         }
+        },
+        {
+         "text": " • "
+        },
+        {
+         "text": "racine carrée",
+         "navigationEndpoint": {
+          "clickTrackingParams": "CJAHEMggGAAiEwi-ssPToeWYAxWlzxEIHddiO-LKAQRhtK0k",
+          "browseEndpoint": {
+           "browseId": "MPREb_8P2AGgBtjka",
+           "browseEndpointContextSupportedConfigs": {
+            "browseEndpointContextMusicConfig": {
+             "pageType": "MUSIC_PAGE_TYPE_ALBUM"
+            }
+           }
+          }
+         }
+        },
+        {
+         "text": " • "
+        },
+        {
+         "text": "2013"
+        }
+       ]
+      },
+      "thumbnail": {
+       "thumbnails": [
+        {
+         "url": "https://yt3.googleusercontent.com/te8xskFX0HJIvGLahiYmjh5JvzLtGwScFeQd93RyQs0ar7XCDODMSkeeINu74qdAbG9mlI7L7FT_svw=w60-h60-l90-rj",
+         "width": 60,
+         "height": 60
+        },
+        {
+         "url": "https://yt3.googleusercontent.com/te8xskFX0HJIvGLahiYmjh5JvzLtGwScFeQd93RyQs0ar7XCDODMSkeeINu74qdAbG9mlI7L7FT_svw=w120-h120-l90-rj",
+         "width": 120,
+         "height": 120
+        },
+        {
+         "url": "https://yt3.googleusercontent.com/te8xskFX0HJIvGLahiYmjh5JvzLtGwScFeQd93RyQs0ar7XCDODMSkeeINu74qdAbG9mlI7L7FT_svw=w180-h180-l90-rj",
+         "width": 180,
+         "height": 180
+        },
+        {
+         "url": "https://yt3.googleusercontent.com/te8xskFX0HJIvGLahiYmjh5JvzLtGwScFeQd93RyQs0ar7XCDODMSkeeINu74qdAbG9mlI7L7FT_svw=w226-h226-l90-rj",
+         "width": 226,
+         "height": 226
+        },
+        {
+         "url": "https://yt3.googleusercontent.com/te8xskFX0HJIvGLahiYmjh5JvzLtGwScFeQd93RyQs0ar7XCDODMSkeeINu74qdAbG9mlI7L7FT_svw=w302-h302-l90-rj",
+         "width": 302,
+         "height": 302
+        },
+        {
+         "url": "https://yt3.googleusercontent.com/te8xskFX0HJIvGLahiYmjh5JvzLtGwScFeQd93RyQs0ar7XCDODMSkeeINu74qdAbG9mlI7L7FT_svw=w544-h544-l90-rj",
+         "width": 544,
+         "height": 544
+        }
+       ]
+      },
+      "lengthText": {
+       "runs": [
+        {
+         "text": "3:34"
+        }
+       ],
+       "accessibility": {
+        "accessibilityData": {
+         "label": "3 minutes, 34 seconds"
+        }
+       }
+      },
+      "selected": false,
+      "navigationEndpoint": {
+       "clickTrackingParams": "CJAHEMggGAAiEwi-ssPToeWYAxWlzxEIHddiO-IyA0JGYUix2PTSts2WvsQBmgEFCAwQ-B3KAQRhtK0k",
+       "watchEndpoint": {
+        "videoId": "xHxaa2pdLDE",
+        "playlistId": "RDAMVMSXoQHp2cQQc",
+        "index": 1,
+        "params": "OAHyAQIIAQ%3D%3D",
+        "playerParams": "8AUBygYQMjg5RjRBNDZERjBBMzBEMrAIAg%3D%3D",
+        "playlistSetVideoId": "289F4A46DF0A30D2",
+        "loggingContext": {
+         "vssLoggingContext": {
+          "serializedContextData": "GhFSREFNVk1TWG9RSHAyY1FRYw%3D%3D"
+         }
+        },
+        "watchEndpointMusicSupportedConfigs": {
+         "watchEndpointMusicConfig": {
+          "hasPersistentPlaylistPanel": true,
+          "musicVideoType": "MUSIC_VIDEO_TYPE_ATV"
+         }
+        }
+       }
+      },
+      "videoId": "xHxaa2pdLDE",
+      "shortBylineText": {
+       "runs": [
+        {
+         "text": "Stromae"
+        }
+       ]
+      },
+      "badges": [
+       {
+        "musicInlineBadgeRenderer": {
+         "trackingParams": "CKMHEKHtAhgAIhMIvrLD06HlmAMVpc8RCB3XYjvi",
+         "icon": {
+          "iconType": "MUSIC_EXPLICIT_BADGE"
+         },
+         "accessibilityData": {
+          "accessibilityData": {
+           "label": "Explicit"
+          }
+         }
+        }
+       }
+      ],
+      "trackingParams": "CJAHEMggGAAiEwi-ssPToeWYAxWlzxEIHddiO-I=",
+      "playlistSetVideoId": "289F4A46DF0A30D2",
+      "canReorder": true,
+      "queueNavigationEndpoint": {
+       "clickTrackingParams": "CJAHEMggGAAiEwi-ssPToeWYAxWlzxEIHddiO-LKAQRhtK0k",
+       "queueAddEndpoint": {
+        "queueTarget": {
+         "videoId": "xHxaa2pdLDE"
+        },
+        "queueInsertPosition": "INSERT_AT_END",
+        "params": "Q0FJJTNE"
+       }
+      }
+     }
+    },
+    {
+     "playlistPanelVideoRenderer": {
+      "title": {
+       "runs": [
+        {
+         "text": "Est-ce que tu m'aimes ? (Pilule bleue)"
+        }
+       ]
+      },
+      "longBylineText": {
+       "runs": [
+        {
+         "text": "GIMS",
+         "navigationEndpoint": {
+          "clickTrackingParams": "CP0GEMggGAEiEwi-ssPToeWYAxWlzxEIHddiO-LKAQRhtK0k",
+          "browseEndpoint": {
+           "browseId": "UCanUjmTDohFr8OMpfk5xWBQ",
+           "browseEndpointContextSupportedConfigs": {
+            "browseEndpointContextMusicConfig": {
+             "pageType": "MUSIC_PAGE_TYPE_ARTIST"
+            }
+           }
+          }
+         }
+        },
+        {
+         "text": " • "
+        },
+        {
+         "text": "Mon coeur avait raison",
+         "navigationEndpoint": {
+          "clickTrackingParams": "CP0GEMggGAEiEwi-ssPToeWYAxWlzxEIHddiO-LKAQRhtK0k",
+          "browseEndpoint": {
+           "browseId": "MPREb_tmNukmPDlEo",
+           "browseEndpointContextSupportedConfigs": {
+            "browseEndpointContextMusicConfig": {
+             "pageType": "MUSIC_PAGE_TYPE_ALBUM"
+            }
+           }
+          }
+         }
+        },
+        {
+         "text": " • "
+        },
+        {
+         "text": "2015"
+        }
+       ]
+      },
+      "thumbnail": {
+       "thumbnails": [
+        {
+         "url": "https://yt3.googleusercontent.com/YelrBrJpfKiN7zbSgfmP4zN3UcQV-TWvyzOvQ9DVdjincxPqW7J0tmRD-XrBLu3OU1PtiTT3YEoNJ7k=w60-h60-l90-rj",
+         "width": 60,
+         "height": 60
+        },
+        {
+         "url": "https://yt3.googleusercontent.com/YelrBrJpfKiN7zbSgfmP4zN3UcQV-TWvyzOvQ9DVdjincxPqW7J0tmRD-XrBLu3OU1PtiTT3YEoNJ7k=w120-h120-l90-rj",
+         "width": 120,
+         "height": 120
+        },
+        {
+         "url": "https://yt3.googleusercontent.com/YelrBrJpfKiN7zbSgfmP4zN3UcQV-TWvyzOvQ9DVdjincxPqW7J0tmRD-XrBLu3OU1PtiTT3YEoNJ7k=w180-h180-l90-rj",
+         "width": 180,
+         "height": 180
+        },
+        {
+         "url": "https://yt3.googleusercontent.com/YelrBrJpfKiN7zbSgfmP4zN3UcQV-TWvyzOvQ9DVdjincxPqW7J0tmRD-XrBLu3OU1PtiTT3YEoNJ7k=w226-h226-l90-rj",
+         "width": 226,
+         "height": 226
+        },
+        {
+         "url": "https://yt3.googleusercontent.com/YelrBrJpfKiN7zbSgfmP4zN3UcQV-TWvyzOvQ9DVdjincxPqW7J0tmRD-XrBLu3OU1PtiTT3YEoNJ7k=w302-h302-l90-rj",
+         "width": 302,
+         "height": 302
+        },
+        {
+         "url": "https://yt3.googleusercontent.com/YelrBrJpfKiN7zbSgfmP4zN3UcQV-TWvyzOvQ9DVdjincxPqW7J0tmRD-XrBLu3OU1PtiTT3YEoNJ7k=w544-h544-l90-rj",
+         "width": 544,
+         "height": 544
+        }
+       ]
+      },
+      "lengthText": {
+       "runs": [
+        {
+         "text": "3:58"
+        }
+       ],
+       "accessibility": {
+        "accessibilityData": {
+         "label": "3 minutes, 58 seconds"
+        }
+       }
+      },
+      "selected": false,
+      "navigationEndpoint": {
+       "clickTrackingParams": "CP0GEMggGAEiEwi-ssPToeWYAxWlzxEIHddiO-IyA0JGYUiVzbL8js_c2BKaAQUIDBD4HcoBBGG0rSQ=",
+       "watchEndpoint": {
+        "videoId": "ErFyeO-MppU",
+        "playlistId": "RDAMVMSXoQHp2cQQc",
+        "index": 2,
+        "params": "OAHyAQIIAQ%3D%3D",
+        "playerParams": "8AUBygYQMDE3MjA4RkFBODUyMzNGObAIAg%3D%3D",
+        "playlistSetVideoId": "017208FAA85233F9",
+        "loggingContext": {
+         "vssLoggingContext": {
+          "serializedContextData": "GhFSREFNVk1TWG9RSHAyY1FRYw%3D%3D"
+         }
+        },
+        "watchEndpointMusicSupportedConfigs": {
+         "watchEndpointMusicConfig": {
+          "hasPersistentPlaylistPanel": true,
+          "musicVideoType": "MUSIC_VIDEO_TYPE_ATV"
+         }
+        }
+       }
+      },
+      "videoId": "ErFyeO-MppU",
+      "shortBylineText": {
+       "runs": [
+        {
+         "text": "GIMS"
+        }
+       ]
+      },
+      "trackingParams": "CP0GEMggGAEiEwi-ssPToeWYAxWlzxEIHddiO-I=",
+      "playlistSetVideoId": "017208FAA85233F9",
+      "canReorder": true,
+      "queueNavigationEndpoint": {
+       "clickTrackingParams": "CP0GEMggGAEiEwi-ssPToeWYAxWlzxEIHddiO-LKAQRhtK0k",
+       "queueAddEndpoint": {
+        "queueTarget": {
+         "videoId": "ErFyeO-MppU"
+        },
+        "queueInsertPosition": "INSERT_AT_END",
+        "params": "Q0FJJTNE"
+       }
+      }
+     }
+    },
+    {
+     "playlistPanelVideoRenderer": {
+      "title": {
+       "runs": [
+        {
+         "text": "Toca toca (Radio Edit)"
+        }
+       ]
+      },
+      "longBylineText": {
+       "runs": [
+        {
+         "text": "Fly Project",
+         "navigationEndpoint": {
+          "clickTrackingParams": "COoGEMggGAIiEwi-ssPToeWYAxWlzxEIHddiO-LKAQRhtK0k",
+          "browseEndpoint": {
+           "browseId": "UCZ0M0L65s1bWVe879J5fqQQ",
+           "browseEndpointContextSupportedConfigs": {
+            "browseEndpointContextMusicConfig": {
+             "pageType": "MUSIC_PAGE_TYPE_ARTIST"
+            }
+           }
+          }
+         }
+        },
+        {
+         "text": " • "
+        },
+        {
+         "text": "La Zumbera a Tutto Fitness",
+         "navigationEndpoint": {
+          "clickTrackingParams": "COoGEMggGAIiEwi-ssPToeWYAxWlzxEIHddiO-LKAQRhtK0k",
+          "browseEndpoint": {
+           "browseId": "MPREb_TO02urcAhzf",
+           "browseEndpointContextSupportedConfigs": {
+            "browseEndpointContextMusicConfig": {
+             "pageType": "MUSIC_PAGE_TYPE_ALBUM"
+            }
+           }
+          }
+         }
+        },
+        {
+         "text": " • "
+        },
+        {
+         "text": "2014"
+        }
+       ]
+      },
+      "thumbnail": {
+       "thumbnails": [
+        {
+         "url": "https://yt3.googleusercontent.com/mYm4KKUtwh6EwpEZNp4Hu8eUTPBJ6zZ06lKvJmbzGLhITUQrrW6wRQC-jdS5-RELiFlYua5W59_U2vFgqQ=w60-h60-l90-rj",
+         "width": 60,
+         "height": 60
+        },
+        {
+         "url": "https://yt3.googleusercontent.com/mYm4KKUtwh6EwpEZNp4Hu8eUTPBJ6zZ06lKvJmbzGLhITUQrrW6wRQC-jdS5-RELiFlYua5W59_U2vFgqQ=w120-h120-l90-rj",
+         "width": 120,
+         "height": 120
+        },
+        {
+         "url": "https://yt3.googleusercontent.com/mYm4KKUtwh6EwpEZNp4Hu8eUTPBJ6zZ06lKvJmbzGLhITUQrrW6wRQC-jdS5-RELiFlYua5W59_U2vFgqQ=w180-h180-l90-rj",
+         "width": 180,
+         "height": 180
+        },
+        {
+         "url": "https://yt3.googleusercontent.com/mYm4KKUtwh6EwpEZNp4Hu8eUTPBJ6zZ06lKvJmbzGLhITUQrrW6wRQC-jdS5-RELiFlYua5W59_U2vFgqQ=w226-h226-l90-rj",
+         "width": 226,
+         "height": 226
+        },
+        {
+         "url": "https://yt3.googleusercontent.com/mYm4KKUtwh6EwpEZNp4Hu8eUTPBJ6zZ06lKvJmbzGLhITUQrrW6wRQC-jdS5-RELiFlYua5W59_U2vFgqQ=w302-h302-l90-rj",
+         "width": 302,
+         "height": 302
+        },
+        {
+         "url": "https://yt3.googleusercontent.com/mYm4KKUtwh6EwpEZNp4Hu8eUTPBJ6zZ06lKvJmbzGLhITUQrrW6wRQC-jdS5-RELiFlYua5W59_U2vFgqQ=w544-h544-l90-rj",
+         "width": 544,
+         "height": 544
+        }
+       ]
+      },
+      "lengthText": {
+       "runs": [
+        {
+         "text": "2:46"
+        }
+       ],
+       "accessibility": {
+        "accessibilityData": {
+         "label": "2 minutes, 46 seconds"
+        }
+       }
+      },
+      "selected": false,
+      "navigationEndpoint": {
+       "clickTrackingParams": "COoGEMggGAIiEwi-ssPToeWYAxWlzxEIHddiO-IyA0JGYUj40cu9nrHT_iqaAQUIDBD4HcoBBGG0rSQ=",
+       "watchEndpoint": {
+        "videoId": "Kv1Nieey6Pg",
+        "playlistId": "RDAMVMSXoQHp2cQQc",
+        "index": 3,
+        "params": "OAHyAQIIAQ%3D%3D",
+        "playerParams": "8AUBygYQNTIxNTJCNDk0NkMyRjczRrAIAg%3D%3D",
+        "playlistSetVideoId": "52152B4946C2F73F",
+        "loggingContext": {
+         "vssLoggingContext": {
+          "serializedContextData": "GhFSREFNVk1TWG9RSHAyY1FRYw%3D%3D"
+         }
+        },
+        "watchEndpointMusicSupportedConfigs": {
+         "watchEndpointMusicConfig": {
+          "hasPersistentPlaylistPanel": true,
+          "musicVideoType": "MUSIC_VIDEO_TYPE_ATV"
+         }
+        }
+       }
+      },
+      "videoId": "Kv1Nieey6Pg",
+      "shortBylineText": {
+       "runs": [
+        {
+         "text": "Fly Project"
+        }
+       ]
+      },
+      "trackingParams": "COoGEMggGAIiEwi-ssPToeWYAxWlzxEIHddiO-I=",
+      "playlistSetVideoId": "52152B4946C2F73F",
+      "canReorder": true,
+      "queueNavigationEndpoint": {
+       "clickTrackingParams": "COoGEMggGAIiEwi-ssPToeWYAxWlzxEIHddiO-LKAQRhtK0k",
+       "queueAddEndpoint": {
+        "queueTarget": {
+         "videoId": "Kv1Nieey6Pg"
+        },
+        "queueInsertPosition": "INSERT_AT_END",
+        "params": "Q0FJJTNE"
+       }
+      }
+     }
+    },
+    {
+     "playlistPanelVideoRenderer": {
+      "title": {
+       "runs": [
+        {
+         "text": "Tourner Dans Le Vide"
+        }
+       ]
+      },
+      "longBylineText": {
+       "runs": [
+        {
+         "text": "Indila",
+         "navigationEndpoint": {
+          "clickTrackingParams": "CNcGEMggGAMiEwi-ssPToeWYAxWlzxEIHddiO-LKAQRhtK0k",
+          "browseEndpoint": {
+           "browseId": "UCWR_-sd1qBK7HtJTgw0Djkw",
+           "browseEndpointContextSupportedConfigs": {
+            "browseEndpointContextMusicConfig": {
+             "pageType": "MUSIC_PAGE_TYPE_ARTIST"
+            }
+           }
+          }
+         }
+        },
+        {
+         "text": " • "
+        },
+        {
+         "text": "Mini World",
+         "navigationEndpoint": {
+          "clickTrackingParams": "CNcGEMggGAMiEwi-ssPToeWYAxWlzxEIHddiO-LKAQRhtK0k",
+          "browseEndpoint": {
+           "browseId": "MPREb_t5mSkuCCUjr",
+           "browseEndpointContextSupportedConfigs": {
+            "browseEndpointContextMusicConfig": {
+             "pageType": "MUSIC_PAGE_TYPE_ALBUM"
+            }
+           }
+          }
+         }
+        },
+        {
+         "text": " • "
+        },
+        {
+         "text": "2014"
+        }
+       ]
+      },
+      "thumbnail": {
+       "thumbnails": [
+        {
+         "url": "https://yt3.googleusercontent.com/INC0XU8rpjTpxKuzQyYJVoZPa8400mB09CjTKQApcrTyMkH3X1a-ne37mUxDgj8pC8FKYHx5WUJOPg0=w60-h60-l90-rj",
+         "width": 60,
+         "height": 60
+        },
+        {
+         "url": "https://yt3.googleusercontent.com/INC0XU8rpjTpxKuzQyYJVoZPa8400mB09CjTKQApcrTyMkH3X1a-ne37mUxDgj8pC8FKYHx5WUJOPg0=w120-h120-l90-rj",
+         "width": 120,
+         "height": 120
+        },
+        {
+         "url": "https://yt3.googleusercontent.com/INC0XU8rpjTpxKuzQyYJVoZPa8400mB09CjTKQApcrTyMkH3X1a-ne37mUxDgj8pC8FKYHx5WUJOPg0=w180-h180-l90-rj",
+         "width": 180,
+         "height": 180
+        },
+        {
+         "url": "https://yt3.googleusercontent.com/INC0XU8rpjTpxKuzQyYJVoZPa8400mB09CjTKQApcrTyMkH3X1a-ne37mUxDgj8pC8FKYHx5WUJOPg0=w226-h226-l90-rj",
+         "width": 226,
+         "height": 226
+        },
+        {
+         "url": "https://yt3.googleusercontent.com/INC0XU8rpjTpxKuzQyYJVoZPa8400mB09CjTKQApcrTyMkH3X1a-ne37mUxDgj8pC8FKYHx5WUJOPg0=w302-h302-l90-rj",
+         "width": 302,
+         "height": 302
+        },
+        {
+         "url": "https://yt3.googleusercontent.com/INC0XU8rpjTpxKuzQyYJVoZPa8400mB09CjTKQApcrTyMkH3X1a-ne37mUxDgj8pC8FKYHx5WUJOPg0=w544-h544-l90-rj",
+         "width": 544,
+         "height": 544
+        }
+       ]
+      },
+      "lengthText": {
+       "runs": [
+        {
+         "text": "4:07"
+        }
+       ],
+       "accessibility": {
+        "accessibilityData": {
+         "label": "4 minutes, 7 seconds"
+        }
+       }
+      },
+      "selected": false,
+      "navigationEndpoint": {
+       "clickTrackingParams": "CNcGEMggGAMiEwi-ssPToeWYAxWlzxEIHddiO-IyA0JGYUiBtpnQ9oDT7DiaAQUIDBD4HcoBBGG0rSQ=",
+       "watchEndpoint": {
+        "videoId": "ONlMB2oGWwE",
+        "playlistId": "RDAMVMSXoQHp2cQQc",
+        "index": 4,
+        "params": "OAHyAQIIAQ%3D%3D",
+        "playerParams": "8AUBygYQMDkwNzk2QTc1RDE1MzkzMrAIAg%3D%3D",
+        "playlistSetVideoId": "090796A75D153932",
+        "loggingContext": {
+         "vssLoggingContext": {
+          "serializedContextData": "GhFSREFNVk1TWG9RSHAyY1FRYw%3D%3D"
+         }
+        },
+        "watchEndpointMusicSupportedConfigs": {
+         "watchEndpointMusicConfig": {
+          "hasPersistentPlaylistPanel": true,
+          "musicVideoType": "MUSIC_VIDEO_TYPE_ATV"
+         }
+        }
+       }
+      },
+      "videoId": "ONlMB2oGWwE",
+      "shortBylineText": {
+       "runs": [
+        {
+         "text": "Indila"
+        }
+       ]
+      },
+      "trackingParams": "CNcGEMggGAMiEwi-ssPToeWYAxWlzxEIHddiO-I=",
+      "playlistSetVideoId": "090796A75D153932",
+      "canReorder": true,
+      "queueNavigationEndpoint": {
+       "clickTrackingParams": "CNcGEMggGAMiEwi-ssPToeWYAxWlzxEIHddiO-LKAQRhtK0k",
+       "queueAddEndpoint": {
+        "queueTarget": {
+         "videoId": "ONlMB2oGWwE"
+        },
+        "queueInsertPosition": "INSERT_AT_END",
+        "params": "Q0FJJTNE"
+       }
+      }
+     }
+    },
+    {
+     "playlistPanelVideoRenderer": {
+      "title": {
+       "runs": [
+        {
+         "text": "Tous les mêmes"
+        }
+       ]
+      },
+      "longBylineText": {
+       "runs": [
+        {
+         "text": "Stromae",
+         "navigationEndpoint": {
+          "clickTrackingParams": "CMQGEMggGAQiEwi-ssPToeWYAxWlzxEIHddiO-LKAQRhtK0k",
+          "browseEndpoint": {
+           "browseId": "UC0Jtyp9fC2lW9LaW-sDpCkw",
+           "browseEndpointContextSupportedConfigs": {
+            "browseEndpointContextMusicConfig": {
+             "pageType": "MUSIC_PAGE_TYPE_ARTIST"
+            }
+           }
+          }
+         }
+        },
+        {
+         "text": " • "
+        },
+        {
+         "text": "racine carrée",
+         "navigationEndpoint": {
+          "clickTrackingParams": "CMQGEMggGAQiEwi-ssPToeWYAxWlzxEIHddiO-LKAQRhtK0k",
+          "browseEndpoint": {
+           "browseId": "MPREb_8P2AGgBtjka",
+           "browseEndpointContextSupportedConfigs": {
+            "browseEndpointContextMusicConfig": {
+             "pageType": "MUSIC_PAGE_TYPE_ALBUM"
+            }
+           }
+          }
+         }
+        },
+        {
+         "text": " • "
+        },
+        {
+         "text": "2013"
+        }
+       ]
+      },
+      "thumbnail": {
+       "thumbnails": [
+        {
+         "url": "https://yt3.googleusercontent.com/te8xskFX0HJIvGLahiYmjh5JvzLtGwScFeQd93RyQs0ar7XCDODMSkeeINu74qdAbG9mlI7L7FT_svw=w60-h60-l90-rj",
+         "width": 60,
+         "height": 60
+        },
+        {
+         "url": "https://yt3.googleusercontent.com/te8xskFX0HJIvGLahiYmjh5JvzLtGwScFeQd93RyQs0ar7XCDODMSkeeINu74qdAbG9mlI7L7FT_svw=w120-h120-l90-rj",
+         "width": 120,
+         "height": 120
+        },
+        {
+         "url": "https://yt3.googleusercontent.com/te8xskFX0HJIvGLahiYmjh5JvzLtGwScFeQd93RyQs0ar7XCDODMSkeeINu74qdAbG9mlI7L7FT_svw=w180-h180-l90-rj",
+         "width": 180,
+         "height": 180
+        },
+        {
+         "url": "https://yt3.googleusercontent.com/te8xskFX0HJIvGLahiYmjh5JvzLtGwScFeQd93RyQs0ar7XCDODMSkeeINu74qdAbG9mlI7L7FT_svw=w226-h226-l90-rj",
+         "width": 226,
+         "height": 226
+        },
+        {
+         "url": "https://yt3.googleusercontent.com/te8xskFX0HJIvGLahiYmjh5JvzLtGwScFeQd93RyQs0ar7XCDODMSkeeINu74qdAbG9mlI7L7FT_svw=w302-h302-l90-rj",
+         "width": 302,
+         "height": 302
+        },
+        {
+         "url": "https://yt3.googleusercontent.com/te8xskFX0HJIvGLahiYmjh5JvzLtGwScFeQd93RyQs0ar7XCDODMSkeeINu74qdAbG9mlI7L7FT_svw=w544-h544-l90-rj",
+         "width": 544,
+         "height": 544
+        }
+       ]
+      },
+      "lengthText": {
+       "runs": [
+        {
+         "text": "3:31"
+        }
+       ],
+       "accessibility": {
+        "accessibilityData": {
+         "label": "3 minutes, 31 seconds"
+        }
+       }
+      },
+      "selected": false,
+      "navigationEndpoint": {
+       "clickTrackingParams": "CMQGEMggGAQiEwi-ssPToeWYAxWlzxEIHddiO-IyA0JGYUjXoqqc8qGlt5sBmgEFCAwQ-B3KAQRhtK0k",
+       "watchEndpoint": {
+        "videoId": "m26VDyOKkVc",
+        "playlistId": "RDAMVMSXoQHp2cQQc",
+        "index": 5,
+        "params": "OAHyAQIIAQ%3D%3D",
+        "playerParams": "8AUBygYQMTJFRkIzQjFDNTdERTRFMbAIAg%3D%3D",
+        "playlistSetVideoId": "12EFB3B1C57DE4E1",
+        "loggingContext": {
+         "vssLoggingContext": {
+          "serializedContextData": "GhFSREFNVk1TWG9RSHAyY1FRYw%3D%3D"
+         }
+        },
+        "watchEndpointMusicSupportedConfigs": {
+         "watchEndpointMusicConfig": {
+          "hasPersistentPlaylistPanel": true,
+          "musicVideoType": "MUSIC_VIDEO_TYPE_ATV"
+         }
+        }
+       }
+      },
+      "videoId": "m26VDyOKkVc",
+      "shortBylineText": {
+       "runs": [
+        {
+         "text": "Stromae"
+        }
+       ]
+      },
+      "trackingParams": "CMQGEMggGAQiEwi-ssPToeWYAxWlzxEIHddiO-I=",
+      "playlistSetVideoId": "12EFB3B1C57DE4E1",
+      "canReorder": true,
+      "queueNavigationEndpoint": {
+       "clickTrackingParams": "CMQGEMggGAQiEwi-ssPToeWYAxWlzxEIHddiO-LKAQRhtK0k",
+       "queueAddEndpoint": {
+        "queueTarget": {
+         "videoId": "m26VDyOKkVc"
+        },
+        "queueInsertPosition": "INSERT_AT_END",
+        "params": "Q0FJJTNE"
+       }
+      }
+     }
+    },
+    {
+     "playlistPanelVideoRenderer": {
+      "title": {
+       "runs": [
+        {
+         "text": "Dancin (Krono Remix) (feat. Luvli)"
+        }
+       ]
+      },
+      "longBylineText": {
+       "runs": [
+        {
+         "text": "Aaron Smith",
+         "navigationEndpoint": {
+          "clickTrackingParams": "CLEGEMggGAUiEwi-ssPToeWYAxWlzxEIHddiO-LKAQRhtK0k",
+          "browseEndpoint": {
+           "browseId": "UCHawCX0CQ3HopRIJgNQjVZg",
+           "browseEndpointContextSupportedConfigs": {
+            "browseEndpointContextMusicConfig": {
+             "pageType": "MUSIC_PAGE_TYPE_ARTIST"
+            }
+           }
+          }
+         }
+        },
+        {
+         "text": " & "
+        },
+        {
+         "text": "Krono",
+         "navigationEndpoint": {
+          "clickTrackingParams": "CLEGEMggGAUiEwi-ssPToeWYAxWlzxEIHddiO-LKAQRhtK0k",
+          "browseEndpoint": {
+           "browseId": "UCZzeCKaUyQLGV49Mu2WFYOw",
+           "browseEndpointContextSupportedConfigs": {
+            "browseEndpointContextMusicConfig": {
+             "pageType": "MUSIC_PAGE_TYPE_ARTIST"
+            }
+           }
+          }
+         }
+        },
+        {
+         "text": " • "
+        },
+        {
+         "text": "Dancin (Krono Remix)",
+         "navigationEndpoint": {
+          "clickTrackingParams": "CLEGEMggGAUiEwi-ssPToeWYAxWlzxEIHddiO-LKAQRhtK0k",
+          "browseEndpoint": {
+           "browseId": "MPREb_rCzGVT3V6q2",
+           "browseEndpointContextSupportedConfigs": {
+            "browseEndpointContextMusicConfig": {
+             "pageType": "MUSIC_PAGE_TYPE_ALBUM"
+            }
+           }
+          }
+         }
+        },
+        {
+         "text": " • "
+        },
+        {
+         "text": "2014"
+        }
+       ]
+      },
+      "thumbnail": {
+       "thumbnails": [
+        {
+         "url": "https://yt3.googleusercontent.com/K-eoMpZZV7vOS1FfVmzmrdaICFA3KcexVOUGhMwoCXd8qrZf_7sOOOT81UWHgSKYJwme2iSJJMruxGQ=w60-h60-l90-rj",
+         "width": 60,
+         "height": 60
+        },
+        {
+         "url": "https://yt3.googleusercontent.com/K-eoMpZZV7vOS1FfVmzmrdaICFA3KcexVOUGhMwoCXd8qrZf_7sOOOT81UWHgSKYJwme2iSJJMruxGQ=w120-h120-l90-rj",
+         "width": 120,
+         "height": 120
+        },
+        {
+         "url": "https://yt3.googleusercontent.com/K-eoMpZZV7vOS1FfVmzmrdaICFA3KcexVOUGhMwoCXd8qrZf_7sOOOT81UWHgSKYJwme2iSJJMruxGQ=w180-h180-l90-rj",
+         "width": 180,
+         "height": 180
+        },
+        {
+         "url": "https://yt3.googleusercontent.com/K-eoMpZZV7vOS1FfVmzmrdaICFA3KcexVOUGhMwoCXd8qrZf_7sOOOT81UWHgSKYJwme2iSJJMruxGQ=w226-h226-l90-rj",
+         "width": 226,
+         "height": 226
+        },
+        {
+         "url": "https://yt3.googleusercontent.com/K-eoMpZZV7vOS1FfVmzmrdaICFA3KcexVOUGhMwoCXd8qrZf_7sOOOT81UWHgSKYJwme2iSJJMruxGQ=w302-h302-l90-rj",
+         "width": 302,
+         "height": 302
+        },
+        {
+         "url": "https://yt3.googleusercontent.com/K-eoMpZZV7vOS1FfVmzmrdaICFA3KcexVOUGhMwoCXd8qrZf_7sOOOT81UWHgSKYJwme2iSJJMruxGQ=w544-h544-l90-rj",
+         "width": 544,
+         "height": 544
+        }
+       ]
+      },
+      "lengthText": {
+       "runs": [
+        {
+         "text": "3:19"
+        }
+       ],
+       "accessibility": {
+        "accessibilityData": {
+         "label": "3 minutes, 19 seconds"
+        }
+       }
+      },
+      "selected": false,
+      "navigationEndpoint": {
+       "clickTrackingParams": "CLEGEMggGAUiEwi-ssPToeWYAxWlzxEIHddiO-IyA0JGYUjyk5e8pr_uvTKaAQUIDBD4HcoBBGG0rSQ=",
+       "watchEndpoint": {
+        "videoId": "Mnu5-meFyfI",
+        "playlistId": "RDAMVMSXoQHp2cQQc",
+        "index": 6,
+        "params": "OAHyAQIIAQ%3D%3D",
+        "playerParams": "8AUBygYQNTMyQkIwQjQyMkZCQzdFQ7AIAg%3D%3D",
+        "playlistSetVideoId": "532BB0B422FBC7EC",
+        "loggingContext": {
+         "vssLoggingContext": {
+          "serializedContextData": "GhFSREFNVk1TWG9RSHAyY1FRYw%3D%3D"
+         }
+        },
+        "watchEndpointMusicSupportedConfigs": {
+         "watchEndpointMusicConfig": {
+          "hasPersistentPlaylistPanel": true,
+          "musicVideoType": "MUSIC_VIDEO_TYPE_ATV"
+         }
+        }
+       }
+      },
+      "videoId": "Mnu5-meFyfI",
+      "shortBylineText": {
+       "runs": [
+        {
+         "text": "Aaron Smith"
+        },
+        {
+         "text": " & "
+        },
+        {
+         "text": "Krono"
+        }
+       ]
+      },
+      "trackingParams": "CLEGEMggGAUiEwi-ssPToeWYAxWlzxEIHddiO-I=",
+      "playlistSetVideoId": "532BB0B422FBC7EC",
+      "canReorder": true,
+      "queueNavigationEndpoint": {
+       "clickTrackingParams": "CLEGEMggGAUiEwi-ssPToeWYAxWlzxEIHddiO-LKAQRhtK0k",
+       "queueAddEndpoint": {
+        "queueTarget": {
+         "videoId": "Mnu5-meFyfI"
+        },
+        "queueInsertPosition": "INSERT_AT_END",
+        "params": "Q0FJJTNE"
+       }
+      }
+     }
+    },
+    {
+     "playlistPanelVideoRenderer": {
+      "title": {
+       "runs": [
+        {
+         "text": "Stereo Love (Radio Edit) (feat. Vika Jigulina)"
+        }
+       ]
+      },
+      "longBylineText": {
+       "runs": [
+        {
+         "text": "Edward Maya",
+         "navigationEndpoint": {
+          "clickTrackingParams": "CJ8GEMggGAYiEwi-ssPToeWYAxWlzxEIHddiO-LKAQRhtK0k",
+          "browseEndpoint": {
+           "browseId": "UCBiwHPL8FP4nD5F3GSh06Ng",
+           "browseEndpointContextSupportedConfigs": {
+            "browseEndpointContextMusicConfig": {
+             "pageType": "MUSIC_PAGE_TYPE_ARTIST"
+            }
+           }
+          }
+         }
+        },
+        {
+         "text": " • "
+        },
+        {
+         "text": "Stereo Love",
+         "navigationEndpoint": {
+          "clickTrackingParams": "CJ8GEMggGAYiEwi-ssPToeWYAxWlzxEIHddiO-LKAQRhtK0k",
+          "browseEndpoint": {
+           "browseId": "MPREb_mDrIEgl7bws",
+           "browseEndpointContextSupportedConfigs": {
+            "browseEndpointContextMusicConfig": {
+             "pageType": "MUSIC_PAGE_TYPE_ALBUM"
+            }
+           }
+          }
+         }
+        },
+        {
+         "text": " • "
+        },
+        {
+         "text": "2009"
+        }
+       ]
+      },
+      "thumbnail": {
+       "thumbnails": [
+        {
+         "url": "https://yt3.googleusercontent.com/Nf4A5fszTILdnudb_h_tdtzz3jCrHJmuh1iBOalpAn0NYSGcD7ikvJq_C7YcohRPvqo2GPB6742JMzI=w60-h60-l90-rj",
+         "width": 60,
+         "height": 60
+        },
+        {
+         "url": "https://yt3.googleusercontent.com/Nf4A5fszTILdnudb_h_tdtzz3jCrHJmuh1iBOalpAn0NYSGcD7ikvJq_C7YcohRPvqo2GPB6742JMzI=w120-h120-l90-rj",
+         "width": 120,
+         "height": 120
+        },
+        {
+         "url": "https://yt3.googleusercontent.com/Nf4A5fszTILdnudb_h_tdtzz3jCrHJmuh1iBOalpAn0NYSGcD7ikvJq_C7YcohRPvqo2GPB6742JMzI=w180-h180-l90-rj",
+         "width": 180,
+         "height": 180
+        },
+        {
+         "url": "https://yt3.googleusercontent.com/Nf4A5fszTILdnudb_h_tdtzz3jCrHJmuh1iBOalpAn0NYSGcD7ikvJq_C7YcohRPvqo2GPB6742JMzI=w226-h226-l90-rj",
+         "width": 226,
+         "height": 226
+        },
+        {
+         "url": "https://yt3.googleusercontent.com/Nf4A5fszTILdnudb_h_tdtzz3jCrHJmuh1iBOalpAn0NYSGcD7ikvJq_C7YcohRPvqo2GPB6742JMzI=w302-h302-l90-rj",
+         "width": 302,
+         "height": 302
+        },
+        {
+         "url": "https://yt3.googleusercontent.com/Nf4A5fszTILdnudb_h_tdtzz3jCrHJmuh1iBOalpAn0NYSGcD7ikvJq_C7YcohRPvqo2GPB6742JMzI=w544-h544-l90-rj",
+         "width": 544,
+         "height": 544
+        }
+       ]
+      },
+      "lengthText": {
+       "runs": [
+        {
+         "text": "3:05"
+        }
+       ],
+       "accessibility": {
+        "accessibilityData": {
+         "label": "3 minutes, 5 seconds"
+        }
+       }
+      },
+      "selected": false,
+      "navigationEndpoint": {
+       "clickTrackingParams": "CJ8GEMggGAYiEwi-ssPToeWYAxWlzxEIHddiO-IyA0JGYUjv-bOJh5fRhTqaAQUIDBD4HcoBBGG0rSQ=",
+       "watchEndpoint": {
+        "videoId": "OgtEuHEs_O8",
+        "playlistId": "RDAMVMSXoQHp2cQQc",
+        "index": 7,
+        "params": "OAHyAQIIAQ%3D%3D",
+        "playerParams": "8AUBygYQQ0FDREQ0NjZCM0VEMTU2NdIHCQlXARCCnT_ysLAIAg%3D%3D",
+        "playlistSetVideoId": "CACDD466B3ED1565",
+        "loggingContext": {
+         "vssLoggingContext": {
+          "serializedContextData": "GhFSREFNVk1TWG9RSHAyY1FRYw%3D%3D"
+         }
+        },
+        "watchEndpointMusicSupportedConfigs": {
+         "watchEndpointMusicConfig": {
+          "hasPersistentPlaylistPanel": true,
+          "musicVideoType": "MUSIC_VIDEO_TYPE_ATV"
+         }
+        }
+       }
+      },
+      "videoId": "OgtEuHEs_O8",
+      "shortBylineText": {
+       "runs": [
+        {
+         "text": "Edward Maya"
+        }
+       ]
+      },
+      "trackingParams": "CJ8GEMggGAYiEwi-ssPToeWYAxWlzxEIHddiO-I=",
+      "playlistSetVideoId": "CACDD466B3ED1565",
+      "canReorder": true,
+      "queueNavigationEndpoint": {
+       "clickTrackingParams": "CJ8GEMggGAYiEwi-ssPToeWYAxWlzxEIHddiO-LKAQRhtK0k",
+       "queueAddEndpoint": {
+        "queueTarget": {
+         "videoId": "OgtEuHEs_O8"
+        },
+        "queueInsertPosition": "INSERT_AT_END",
+        "params": "Q0FJJTNE"
+       }
+      }
+     }
+    },
+    {
+     "playlistPanelVideoRenderer": {
+      "title": {
+       "runs": [
+        {
+         "text": "Memories (feat. Kid Cudi)"
+        }
+       ]
+      },
+      "longBylineText": {
+       "runs": [
+        {
+         "text": "David Guetta",
+         "navigationEndpoint": {
+          "clickTrackingParams": "CIwGEMggGAciEwi-ssPToeWYAxWlzxEIHddiO-LKAQRhtK0k",
+          "browseEndpoint": {
+           "browseId": "UCh-4c1ZoBPNP1C8c-7iVvUQ",
+           "browseEndpointContextSupportedConfigs": {
+            "browseEndpointContextMusicConfig": {
+             "pageType": "MUSIC_PAGE_TYPE_ARTIST"
+            }
+           }
+          }
+         }
+        },
+        {
+         "text": " • "
+        },
+        {
+         "text": "Memories",
+         "navigationEndpoint": {
+          "clickTrackingParams": "CIwGEMggGAciEwi-ssPToeWYAxWlzxEIHddiO-LKAQRhtK0k",
+          "browseEndpoint": {
+           "browseId": "MPREb_iUDhqG4sAvA",
+           "browseEndpointContextSupportedConfigs": {
+            "browseEndpointContextMusicConfig": {
+             "pageType": "MUSIC_PAGE_TYPE_ALBUM"
+            }
+           }
+          }
+         }
+        },
+        {
+         "text": " • "
+        },
+        {
+         "text": "2010"
+        }
+       ]
+      },
+      "thumbnail": {
+       "thumbnails": [
+        {
+         "url": "https://yt3.googleusercontent.com/8qU-GuY_ClBBPYt_pYnPFVHNvb_ti3DEYII1FV-nz1BQTd0ACpw_zRhJ5y-jP7EyKvkA_jJfLXp17tlw=w60-h60-l90-rj",
+         "width": 60,
+         "height": 60
+        },
+        {
+         "url": "https://yt3.googleusercontent.com/8qU-GuY_ClBBPYt_pYnPFVHNvb_ti3DEYII1FV-nz1BQTd0ACpw_zRhJ5y-jP7EyKvkA_jJfLXp17tlw=w120-h120-l90-rj",
+         "width": 120,
+         "height": 120
+        },
+        {
+         "url": "https://yt3.googleusercontent.com/8qU-GuY_ClBBPYt_pYnPFVHNvb_ti3DEYII1FV-nz1BQTd0ACpw_zRhJ5y-jP7EyKvkA_jJfLXp17tlw=w180-h180-l90-rj",
+         "width": 180,
+         "height": 180
+        },
+        {
+         "url": "https://yt3.googleusercontent.com/8qU-GuY_ClBBPYt_pYnPFVHNvb_ti3DEYII1FV-nz1BQTd0ACpw_zRhJ5y-jP7EyKvkA_jJfLXp17tlw=w226-h226-l90-rj",
+         "width": 226,
+         "height": 226
+        },
+        {
+         "url": "https://yt3.googleusercontent.com/8qU-GuY_ClBBPYt_pYnPFVHNvb_ti3DEYII1FV-nz1BQTd0ACpw_zRhJ5y-jP7EyKvkA_jJfLXp17tlw=w302-h302-l90-rj",
+         "width": 302,
+         "height": 302
+        },
+        {
+         "url": "https://yt3.googleusercontent.com/8qU-GuY_ClBBPYt_pYnPFVHNvb_ti3DEYII1FV-nz1BQTd0ACpw_zRhJ5y-jP7EyKvkA_jJfLXp17tlw=w544-h544-l90-rj",
+         "width": 544,
+         "height": 544
+        }
+       ]
+      },
+      "lengthText": {
+       "runs": [
+        {
+         "text": "3:31"
+        }
+       ],
+       "accessibility": {
+        "accessibilityData": {
+         "label": "3 minutes, 31 seconds"
+        }
+       }
+      },
+      "selected": false,
+      "navigationEndpoint": {
+       "clickTrackingParams": "CIwGEMggGAciEwi-ssPToeWYAxWlzxEIHddiO-IyA0JGYUj9xu-q1-Hd-zuaAQUIDBD4HcoBBGG0rSQ=",
+       "watchEndpoint": {
+        "videoId": "O_d3DXVb430",
+        "playlistId": "RDAMVMSXoQHp2cQQc",
+        "index": 8,
+        "params": "OAHyAQIIAQ%3D%3D",
+        "playerParams": "8AUBygYQOTQ5NURGRDc4RDM1OTA0M7AIAg%3D%3D",
+        "playlistSetVideoId": "9495DFD78D359043",
+        "loggingContext": {
+         "vssLoggingContext": {
+          "serializedContextData": "GhFSREFNVk1TWG9RSHAyY1FRYw%3D%3D"
+         }
+        },
+        "watchEndpointMusicSupportedConfigs": {
+         "watchEndpointMusicConfig": {
+          "hasPersistentPlaylistPanel": true,
+          "musicVideoType": "MUSIC_VIDEO_TYPE_ATV"
+         }
+        }
+       }
+      },
+      "videoId": "O_d3DXVb430",
+      "shortBylineText": {
+       "runs": [
+        {
+         "text": "David Guetta"
+        }
+       ]
+      },
+      "trackingParams": "CIwGEMggGAciEwi-ssPToeWYAxWlzxEIHddiO-I=",
+      "playlistSetVideoId": "9495DFD78D359043",
+      "canReorder": true,
+      "queueNavigationEndpoint": {
+       "clickTrackingParams": "CIwGEMggGAciEwi-ssPToeWYAxWlzxEIHddiO-LKAQRhtK0k",
+       "queueAddEndpoint": {
+        "queueTarget": {
+         "videoId": "O_d3DXVb430"
+        },
+        "queueInsertPosition": "INSERT_AT_END",
+        "params": "Q0FJJTNE"
+       }
+      }
+     }
+    },
+    {
+     "playlistPanelVideoRenderer": {
+      "title": {
+       "runs": [
+        {
+         "text": "bâtard"
+        }
+       ]
+      },
+      "longBylineText": {
+       "runs": [
+        {
+         "text": "Stromae",
+         "navigationEndpoint": {
+          "clickTrackingParams": "CPkFEMggGAgiEwi-ssPToeWYAxWlzxEIHddiO-LKAQRhtK0k",
+          "browseEndpoint": {
+           "browseId": "UC0Jtyp9fC2lW9LaW-sDpCkw",
+           "browseEndpointContextSupportedConfigs": {
+            "browseEndpointContextMusicConfig": {
+             "pageType": "MUSIC_PAGE_TYPE_ARTIST"
+            }
+           }
+          }
+         }
+        },
+        {
+         "text": " • "
+        },
+        {
+         "text": "racine carrée",
+         "navigationEndpoint": {
+          "clickTrackingParams": "CPkFEMggGAgiEwi-ssPToeWYAxWlzxEIHddiO-LKAQRhtK0k",
+          "browseEndpoint": {
+           "browseId": "MPREb_8P2AGgBtjka",
+           "browseEndpointContextSupportedConfigs": {
+            "browseEndpointContextMusicConfig": {
+             "pageType": "MUSIC_PAGE_TYPE_ALBUM"
+            }
+           }
+          }
+         }
+        },
+        {
+         "text": " • "
+        },
+        {
+         "text": "2013"
+        }
+       ]
+      },
+      "thumbnail": {
+       "thumbnails": [
+        {
+         "url": "https://yt3.googleusercontent.com/te8xskFX0HJIvGLahiYmjh5JvzLtGwScFeQd93RyQs0ar7XCDODMSkeeINu74qdAbG9mlI7L7FT_svw=w60-h60-l90-rj",
+         "width": 60,
+         "height": 60
+        },
+        {
+         "url": "https://yt3.googleusercontent.com/te8xskFX0HJIvGLahiYmjh5JvzLtGwScFeQd93RyQs0ar7XCDODMSkeeINu74qdAbG9mlI7L7FT_svw=w120-h120-l90-rj",
+         "width": 120,
+         "height": 120
+        },
+        {
+         "url": "https://yt3.googleusercontent.com/te8xskFX0HJIvGLahiYmjh5JvzLtGwScFeQd93RyQs0ar7XCDODMSkeeINu74qdAbG9mlI7L7FT_svw=w180-h180-l90-rj",
+         "width": 180,
+         "height": 180
+        },
+        {
+         "url": "https://yt3.googleusercontent.com/te8xskFX0HJIvGLahiYmjh5JvzLtGwScFeQd93RyQs0ar7XCDODMSkeeINu74qdAbG9mlI7L7FT_svw=w226-h226-l90-rj",
+         "width": 226,
+         "height": 226
+        },
+        {
+         "url": "https://yt3.googleusercontent.com/te8xskFX0HJIvGLahiYmjh5JvzLtGwScFeQd93RyQs0ar7XCDODMSkeeINu74qdAbG9mlI7L7FT_svw=w302-h302-l90-rj",
+         "width": 302,
+         "height": 302
+        },
+        {
+         "url": "https://yt3.googleusercontent.com/te8xskFX0HJIvGLahiYmjh5JvzLtGwScFeQd93RyQs0ar7XCDODMSkeeINu74qdAbG9mlI7L7FT_svw=w544-h544-l90-rj",
+         "width": 544,
+         "height": 544
+        }
+       ]
+      },
+      "lengthText": {
+       "runs": [
+        {
+         "text": "3:29"
+        }
+       ],
+       "accessibility": {
+        "accessibilityData": {
+         "label": "3 minutes, 29 seconds"
+        }
+       }
+      },
+      "selected": false,
+      "navigationEndpoint": {
+       "clickTrackingParams": "CPkFEMggGAgiEwi-ssPToeWYAxWlzxEIHddiO-IyA0JGYUiZpv_Px7e6jwaaAQUIDBD4HcoBBGG0rSQ=",
+       "watchEndpoint": {
+        "videoId": "Bh7pvHn_0xk",
+        "playlistId": "RDAMVMSXoQHp2cQQc",
+        "index": 9,
+        "params": "OAHyAQIIAQ%3D%3D",
+        "playerParams": "8AUBygYQRjYzQ0Q0RDA0MTk4QjA0NrAIAg%3D%3D",
+        "playlistSetVideoId": "F63CD4D04198B046",
+        "loggingContext": {
+         "vssLoggingContext": {
+          "serializedContextData": "GhFSREFNVk1TWG9RSHAyY1FRYw%3D%3D"
+         }
+        },
+        "watchEndpointMusicSupportedConfigs": {
+         "watchEndpointMusicConfig": {
+          "hasPersistentPlaylistPanel": true,
+          "musicVideoType": "MUSIC_VIDEO_TYPE_ATV"
+         }
+        }
+       }
+      },
+      "videoId": "Bh7pvHn_0xk",
+      "shortBylineText": {
+       "runs": [
+        {
+         "text": "Stromae"
+        }
+       ]
+      },
+      "trackingParams": "CPkFEMggGAgiEwi-ssPToeWYAxWlzxEIHddiO-I=",
+      "playlistSetVideoId": "F63CD4D04198B046",
+      "canReorder": true,
+      "queueNavigationEndpoint": {
+       "clickTrackingParams": "CPkFEMggGAgiEwi-ssPToeWYAxWlzxEIHddiO-LKAQRhtK0k",
+       "queueAddEndpoint": {
+        "queueTarget": {
+         "videoId": "Bh7pvHn_0xk"
+        },
+        "queueInsertPosition": "INSERT_AT_END",
+        "params": "Q0FJJTNE"
+       }
+      }
+     }
+    },
+    {
+     "playlistPanelVideoRenderer": {
+      "title": {
+       "runs": [
+        {
+         "text": "'I'm An Albatraoz"
+        }
+       ]
+      },
+      "longBylineText": {
+       "runs": [
+        {
+         "text": "AronChupa",
+         "navigationEndpoint": {
+          "clickTrackingParams": "COYFEMggGAkiEwi-ssPToeWYAxWlzxEIHddiO-LKAQRhtK0k",
+          "browseEndpoint": {
+           "browseId": "UCHW9w44XJV_TEgKCga1TB6Q",
+           "browseEndpointContextSupportedConfigs": {
+            "browseEndpointContextMusicConfig": {
+             "pageType": "MUSIC_PAGE_TYPE_ARTIST"
+            }
+           }
+          }
+         }
+        },
+        {
+         "text": " • "
+        },
+        {
+         "text": "'I'm An Albatraoz",
+         "navigationEndpoint": {
+          "clickTrackingParams": "COYFEMggGAkiEwi-ssPToeWYAxWlzxEIHddiO-LKAQRhtK0k",
+          "browseEndpoint": {
+           "browseId": "MPREb_VZpFiB0Fr0K",
+           "browseEndpointContextSupportedConfigs": {
+            "browseEndpointContextMusicConfig": {
+             "pageType": "MUSIC_PAGE_TYPE_ALBUM"
+            }
+           }
+          }
+         }
+        },
+        {
+         "text": " • "
+        },
+        {
+         "text": "2017"
+        }
+       ]
+      },
+      "thumbnail": {
+       "thumbnails": [
+        {
+         "url": "https://yt3.googleusercontent.com/27GkMQozQXJgXB462vDYofBLR0txB1Cs-KneXYK1ignJ15n16S0ktQnP-SA6KCjkp3jNeP87Ew10Vfedbw=w60-h60-l90-rj",
+         "width": 60,
+         "height": 60
+        },
+        {
+         "url": "https://yt3.googleusercontent.com/27GkMQozQXJgXB462vDYofBLR0txB1Cs-KneXYK1ignJ15n16S0ktQnP-SA6KCjkp3jNeP87Ew10Vfedbw=w120-h120-l90-rj",
+         "width": 120,
+         "height": 120
+        },
+        {
+         "url": "https://yt3.googleusercontent.com/27GkMQozQXJgXB462vDYofBLR0txB1Cs-KneXYK1ignJ15n16S0ktQnP-SA6KCjkp3jNeP87Ew10Vfedbw=w180-h180-l90-rj",
+         "width": 180,
+         "height": 180
+        },
+        {
+         "url": "https://yt3.googleusercontent.com/27GkMQozQXJgXB462vDYofBLR0txB1Cs-KneXYK1ignJ15n16S0ktQnP-SA6KCjkp3jNeP87Ew10Vfedbw=w226-h226-l90-rj",
+         "width": 226,
+         "height": 226
+        },
+        {
+         "url": "https://yt3.googleusercontent.com/27GkMQozQXJgXB462vDYofBLR0txB1Cs-KneXYK1ignJ15n16S0ktQnP-SA6KCjkp3jNeP87Ew10Vfedbw=w302-h302-l90-rj",
+         "width": 302,
+         "height": 302
+        },
+        {
+         "url": "https://yt3.googleusercontent.com/27GkMQozQXJgXB462vDYofBLR0txB1Cs-KneXYK1ignJ15n16S0ktQnP-SA6KCjkp3jNeP87Ew10Vfedbw=w544-h544-l90-rj",
+         "width": 544,
+         "height": 544
+        }
+       ]
+      },
+      "lengthText": {
+       "runs": [
+        {
+         "text": "2:29"
+        }
+       ],
+       "accessibility": {
+        "accessibilityData": {
+         "label": "2 minutes, 29 seconds"
+        }
+       }
+      },
+      "selected": false,
+      "navigationEndpoint": {
+       "clickTrackingParams": "COYFEMggGAkiEwi-ssPToeWYAxWlzxEIHddiO-IyA0JGYUim59jjzJr72HGaAQUIDBD4HcoBBGG0rSQ=",
+       "watchEndpoint": {
+        "videoId": "cbHs1Mx2M6Y",
+        "playlistId": "RDAMVMSXoQHp2cQQc",
+        "index": 10,
+        "params": "OAHyAQIIAQ%3D%3D",
+        "playerParams": "8AUBygYQNDc2QjBEQzI1RDdERUU4QbAIAg%3D%3D",
+        "playlistSetVideoId": "476B0DC25D7DEE8A",
+        "loggingContext": {
+         "vssLoggingContext": {
+          "serializedContextData": "GhFSREFNVk1TWG9RSHAyY1FRYw%3D%3D"
+         }
+        },
+        "watchEndpointMusicSupportedConfigs": {
+         "watchEndpointMusicConfig": {
+          "hasPersistentPlaylistPanel": true,
+          "musicVideoType": "MUSIC_VIDEO_TYPE_ATV"
+         }
+        }
+       }
+      },
+      "videoId": "cbHs1Mx2M6Y",
+      "shortBylineText": {
+       "runs": [
+        {
+         "text": "AronChupa"
+        }
+       ]
+      },
+      "trackingParams": "COYFEMggGAkiEwi-ssPToeWYAxWlzxEIHddiO-I=",
+      "playlistSetVideoId": "476B0DC25D7DEE8A",
+      "canReorder": true,
+      "queueNavigationEndpoint": {
+       "clickTrackingParams": "COYFEMggGAkiEwi-ssPToeWYAxWlzxEIHddiO-LKAQRhtK0k",
+       "queueAddEndpoint": {
+        "queueTarget": {
+         "videoId": "cbHs1Mx2M6Y"
+        },
+        "queueInsertPosition": "INSERT_AT_END",
+        "params": "Q0FJJTNE"
+       }
+      }
+     }
+    }
+   ],
+   "playlistId": "RDAMVMSXoQHp2cQQc",
+   "isInfinite": true,
+   "continuations": [
+    {
+     "nextRadioContinuationData": {
+      "continuation": "CDISOBILREd6UFVLbFQzMDgiEVJEQU1WTVNYb1FIcDJjUVFjODHQAQH6ARBENjI1QUI0MDI5NEQzODFEGAo%3D",
+      "clickTrackingParams": "CAEQxyAiEwi-ssPToeWYAxWlzxEIHddiO-LKAQRhtK0k"
+     }
+    }
+   ],
+   "trackingParams": "CAEQxyAiEwi-ssPToeWYAxWlzxEIHddiO-I=",
+   "numItemsToShow": 25,
+   "shuffleToggleButton": {
+    "toggleButtonRenderer": {
+     "defaultIcon": {
+      "iconType": "MUSIC_SHUFFLE"
+     },
+     "defaultServiceEndpoint": {
+      "clickTrackingParams": "CAIQmE0iEwi-ssPToeWYAxWlzxEIHddiO-LKAQRhtK0k",
+      "watchPlaylistEndpoint": {
+       "playlistId": "RDAMVMSXoQHp2cQQc",
+       "params": "wAEB8gECGAE%3D"
+      }
+     },
+     "toggledIcon": {
+      "iconType": "MUSIC_SHUFFLE"
+     },
+     "toggledServiceEndpoint": {
+      "clickTrackingParams": "CAIQmE0iEwi-ssPToeWYAxWlzxEIHddiO-LKAQRhtK0k",
+      "watchPlaylistEndpoint": {
+       "playlistId": "RDAMVMSXoQHp2cQQc",
+       "params": "wAEB"
+      }
+     },
+     "trackingParams": "CAIQmE0iEwi-ssPToeWYAxWlzxEIHddiO-I="
+    }
+   }
+  }
+ },
+ "trackingParams": "CAAQg2ciEwi-ssPToeWYAxWlzxEIHddiO-LKAQRhtK0k",
+ "queueContextParams": "CAAaEVJEQU1WTVNYb1FIcDJjUVFjIABQAVoECAAQAGIAcAF4AQ=="
+}
