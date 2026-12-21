@@ -1,0 +1,283 @@
+//! UI drive bench: plays scenarios on the real `App` UI and writes one PNG per step plus a text log.
+//!
+//! No window, no audio, no network, no user file. The view is drawn off-screen by a headless wgpu renderer
+//! (the same one as `iced_test::Simulator`, see `support/drive.rs`), the messages the widgets publish are given to
+//! `App::update`, and the effects it returns are logged but never executed (except focus moves, which act on the
+//! widget tree). Replies the real effects would produce are injected by hand with `Driver::send`.
+//!
+//! Single command, from the repository root:
+//!
+//! ```text
+//! cargo test -p riff-app --features ui-ids --test ui_drive --locked -- --ignored --nocapture
+//! ```
+//!
+//! Output: `target/ui-drive/<scenario>/<NN>-<step>.png` (960x540, or 1920x1080 with
+//! `RIFF_DRIVE_FULL=1`; `Driver::snap_crop` writes a full-resolution area) and `target/ui-drive/<scenario>/steps.txt`
+//! (actions, messages, effects, the visible texts and the named widgets with their bounds after each snapshot).
+//! Icon buttons and pick lists are selected by name: the test only builds with the `ui-ids` feature.
+//! `RIFF_DRIVE_DIR=<dir>` replaces `target/ui-drive`. `ICED_TEST_BACKEND=<name>` picks the renderer.
+//! One scenario only: add its name, e.g. `-- --ignored --nocapture settings_pages`.
+
+use iced::{Point, Rectangle, Size};
+use riff_app::app::{Effect, Message};
+use riff_app::manage::{FolderKind, ManageMessage};
+use riff_app::theme::fonts::UiFont;
+use riff_app::ui::UiMessage;
+use std::path::Path;
+use std::time::Duration;
+
+#[path = "support/drive.rs"]
+mod drive;
+
+use drive::{Driver, SIZE, drive_app};
+
+/// Settle time of the slide of the playback panel and of a hover fade.
+const SETTLE: Duration = Duration::from_millis(1000);
+
+// Icon buttons are SVG, which `iced_selector` cannot match by text: the driver finds them by the `widget::Id`
+// that the `ui-ids` feature gives them (`riff_app::ui_ids` lists the names).
+/// Half sides of a button and of the ring around it where its tooltip is drawn, in logical pixels, and the least
+/// number of logical pixels a tooltip changes there.
+const BUTTON_HALF: f32 = 24.0;
+const RING_HALF: f32 = 90.0;
+const TOOLTIP_PIXELS: f32 = 400.0;
+/// Out of every button and of the panels (a point, not a widget).
+const NEUTRAL: Point = Point::new(960.0, 540.0);
+
+fn open_settings(d: &mut Driver) {
+  d.click_id("sidebar-settings");
+  assert_eq!(d.app.screen, riff_app::screens::Screen::Settings);
+}
+
+#[test]
+#[ignore]
+fn playback_panel() {
+  let mut d = Driver::new("playback_panel", drive_app());
+  assert!(!d.app.ui.expanded.open);
+  // The bar background, cover and title expand the panel.
+  d.click_text("Midnight City 1");
+  assert!(
+    d.app.ui.expanded.open,
+    "a press on the bar title opens the panel"
+  );
+  d.advance(SETTLE);
+  d.hover(NEUTRAL);
+  d.snap("panel-open");
+
+  d.escape();
+  assert!(!d.app.ui.expanded.open, "Escape closes the panel");
+  d.advance(SETTLE);
+  d.snap("panel-closed-by-escape");
+
+  d.click_text("Midnight City 1");
+  assert!(d.app.ui.expanded.open);
+  d.advance(SETTLE);
+  let queued = d.app.player.queue.len();
+  assert!(queued > 1, "the fixture queue has several tracks");
+  d.send(Message::Ui(UiMessage::ClearQueue));
+  d.advance(SETTLE);
+  d.hover(NEUTRAL);
+  d.snap("panel-after-clear-queue");
+  assert!(d.app.player.queue.len() < queued, "the queue was emptied");
+  assert!(
+    d.app.player.current.is_some(),
+    "clearing the queue keeps the playing track"
+  );
+  assert!(
+    d.app.ui.expanded.open,
+    "the panel stays open while a track is playing"
+  );
+}
+
+#[test]
+#[ignore]
+fn settings_pages() {
+  let mut d = Driver::new("settings_pages", drive_app());
+  open_settings(&mut d);
+  d.leave();
+  d.snap("settings-opened");
+  for page in ["Home", "Playback", "Lyrics"] {
+    d.click_text(page);
+    d.leave();
+    d.snap(&format!("settings-{}", page.to_lowercase()));
+  }
+  let category = format!("{:?}", d.app.settings.settings_cat);
+  assert!(
+    category.to_lowercase().contains("lyrics"),
+    "last page opened: {category}"
+  );
+}
+
+#[test]
+#[ignore]
+fn interface_font() {
+  let mut d = Driver::new("interface_font", drive_app());
+  open_settings(&mut d);
+  d.click("Interface");
+  d.leave();
+  d.snap("interface-page");
+  d.click_id("settings-ui-font");
+  d.snap("font-list-open");
+  // The reduced PNG blurs small text: the open list at full resolution.
+  let list = d.bounds("settings-ui-font");
+  d.snap_crop(
+    "font-list-crop",
+    Rectangle::new(
+      Point::new(list.x, list.y),
+      Size::new(list.width, 6.0 * 40.0 + list.height),
+    ),
+  );
+  d.take_effects();
+  // Verdana is the last of the six fonts of the list (`UI_FONTS` of `prefs.rs`).
+  d.pick("settings-ui-font", 5, 6);
+  d.leave();
+  d.snap("font-verdana-chosen");
+  assert_eq!(d.app.settings.ui_font, UiFont::Verdana);
+  let saved = d
+    .take_effects()
+    .into_iter()
+    .find_map(|effect| match effect {
+      Effect::SaveSettings(settings) => Some(settings),
+      _ => None,
+    });
+  let saved = saved.expect("choosing a font emits SaveSettings");
+  assert_eq!(saved.ui_font, UiFont::Verdana);
+}
+
+/// Pixels that differ between two snapshots in the ring around `center` (logical coordinates), outside the button
+/// itself (`BUTTON_HALF`) and up to `RING_HALF`: where a tooltip is drawn. The tooltip overlay is not part of the
+/// widget tree that `iced_selector` walks, so its text cannot be asserted. The PNGs are reduced: the ring follows.
+fn changed_in_ring(before: &Path, after: &Path, center: Point) -> usize {
+  let before = image::open(before).expect("reading the PNG").into_rgba8();
+  let after = image::open(after).expect("reading the PNG").into_rgba8();
+  assert_eq!(before.dimensions(), after.dimensions());
+  let scale = before.width() as f32 / SIZE.width;
+  let center = Point::new(center.x * scale, center.y * scale);
+  let (button, ring) = (BUTTON_HALF * scale, RING_HALF * scale);
+  before
+    .enumerate_pixels()
+    .filter(|(x, y, pixel)| {
+      let (dx, dy) = ((*x as f32 - center.x).abs(), (*y as f32 - center.y).abs());
+      dx <= ring && dy <= ring && (dx > button || dy > button) && after.get_pixel(*x, *y) != *pixel
+    })
+    .count()
+}
+
+#[test]
+#[ignore]
+fn tooltips() {
+  let mut d = Driver::new("tooltips", drive_app());
+  d.hover(NEUTRAL);
+  let baseline = d.snap("no-hover");
+  let targets = [
+    ("shuffle", "bar-shuffle"),
+    ("queue", "bar-queue"),
+    ("lyrics", "bar-lyrics"),
+    ("audio", "bar-audio"),
+    ("like", "bar-like"),
+    ("mini-player", "top-mini-player"),
+    ("settings", "sidebar-settings"),
+  ];
+  for (name, id) in targets {
+    let point = d.center(id);
+    // The tooltip of `iced` has no delay: it opens with the first pointer event over the button.
+    d.hover(NEUTRAL);
+    d.advance(Duration::from_millis(300));
+    let control = d.snap(&format!("control-{name}"));
+    d.hover(point);
+    d.advance(Duration::from_millis(300));
+    let shot = d.snap(&format!("tooltip-{name}"));
+    // Animations (wave, progress) change pixels between any two snapshots: the pointer-free one sets the noise.
+    let noise = changed_in_ring(&baseline, &control, point);
+    let changed = changed_in_ring(&baseline, &shot, point);
+    println!("{name}: {changed} pixels changed around the button, {noise} without a tooltip");
+    // The PNGs are reduced, so a ring holds a fraction of the logical pixels.
+    let scale = image::image_dimensions(&baseline).expect("PNG size").0 as f32 / SIZE.width;
+    assert!(
+      changed as f32 > noise as f32 + TOOLTIP_PIXELS * scale * scale,
+      "no tooltip drawn over the {name} button"
+    );
+  }
+}
+
+#[test]
+#[ignore]
+fn focus_outlines() {
+  let mut d = Driver::new("focus_outlines", drive_app());
+  d.leave();
+  d.snap("no-focus");
+  assert_eq!(d.focused_ordinal(), None);
+  for step in 1..=4 {
+    d.tab(false);
+    assert!(
+      d.take_effects()
+        .iter()
+        .any(|effect| matches!(effect, Effect::FocusNext { .. })),
+      "Tab asks for the next focus"
+    );
+    d.snap(&format!("tab-{step}"));
+    assert_eq!(
+      d.focused_ordinal(),
+      Some(step - 1),
+      "Tab {step} focuses the next control"
+    );
+  }
+  d.tab(true);
+  d.snap("shift-tab");
+  assert_eq!(
+    d.focused_ordinal(),
+    Some(2),
+    "Shift+Tab goes back one control"
+  );
+}
+
+#[test]
+#[ignore]
+fn data_folder() {
+  let mut d = Driver::new("data_folder", drive_app());
+  open_settings(&mut d);
+  d.click("Storage");
+  d.leave();
+  d.snap("storage-page");
+  d.take_effects();
+  // "Change" of the music folder is the first one of the page (the download folder comes after).
+  d.click_text_nth("Change", 0);
+  let picks: Vec<_> = d
+    .take_effects()
+    .into_iter()
+    .filter(|effect| {
+      matches!(
+        effect,
+        Effect::PickDataFolder(FolderKind::Data { move_data: true })
+      )
+    })
+    .collect();
+  assert_eq!(picks.len(), 1, "Change asks for a folder with the move");
+
+  let kind = FolderKind::Data { move_data: true };
+  // (a) A data file is locked since startup.
+  d.send(Message::Manage(ManageMessage::FolderChanged(
+    kind,
+    Err("Restart Riff before moving its data".to_string()),
+  )));
+  d.leave();
+  d.snap("refused-locked-file");
+  assert!(!d.app.ui.manage.storage.restart_needed);
+
+  // (b) `RIFF_DATA_DIR` is set.
+  d.send(Message::Manage(ManageMessage::FolderChanged(
+    kind,
+    Err("This instance has its own data folder".to_string()),
+  )));
+  d.snap("refused-own-data-folder");
+  assert!(!d.app.ui.manage.storage.restart_needed);
+
+  // (c) The move succeeded.
+  d.send(Message::Manage(ManageMessage::FolderChanged(
+    kind,
+    Ok(r"D:\Music\Riff moved".to_string()),
+  )));
+  d.snap("moved");
+  assert_eq!(d.app.ui.manage.storage.data_dir, r"D:\Music\Riff moved");
+  assert!(d.app.ui.manage.storage.restart_needed);
+}

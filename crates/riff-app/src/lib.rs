@@ -34,6 +34,7 @@ pub mod theme;
 pub mod theme_editor;
 pub mod track_sort;
 pub mod ui;
+pub mod ui_ids;
 pub mod update;
 pub mod user_data;
 pub mod visuals;

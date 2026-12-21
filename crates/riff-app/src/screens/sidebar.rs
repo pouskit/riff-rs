@@ -14,6 +14,7 @@ use crate::images::{ImageKey, SIZE_ROW};
 use crate::theme::tokens::{self, css as z, sidebar as sb};
 use crate::theme::{fonts, icons};
 use crate::ui::{ListId, PlayerMessage, SidebarTab, TrackCommand, UiMessage};
+use crate::ui_ids::named;
 use crate::update::tab_title;
 use crate::user_data::Track;
 use crate::widgets::button::outlined;
@@ -957,6 +958,7 @@ fn bottom_button<'a>(
   app: &App,
   c: Roles,
   glyph: &'static str,
+  id: &'static str,
   label: &str,
   message: Message,
   active: bool,
@@ -986,10 +988,10 @@ fn bottom_button<'a>(
     })
     .on_press(message.clone());
   tip(
-    focusable(entry)
-      .on_activate(Some(message))
-      .radius(z(12.0))
-      .into(),
+    named(
+      id,
+      focusable(entry).on_activate(Some(message)).radius(z(12.0)),
+    ),
     app.i18n.t(label),
   )
 }
@@ -1001,6 +1003,7 @@ fn bottom_bar(app: &App, c: Roles) -> Element<'_, Message> {
       app,
       c,
       icons::SETTINGS,
+      "sidebar-settings",
       "Settings",
       Message::Navigate(Screen::Settings),
       app.screen == Screen::Settings,
@@ -1009,6 +1012,7 @@ fn bottom_bar(app: &App, c: Roles) -> Element<'_, Message> {
       app,
       c,
       icons::DISCOVER_TUNE,
+      "sidebar-audio-presets",
       "Audio presets",
       super::chrome::presets_message(),
       false,
@@ -1017,6 +1021,7 @@ fn bottom_bar(app: &App, c: Roles) -> Element<'_, Message> {
       app,
       c,
       icons::PLAYLIST_ADD,
+      "sidebar-new-playlist",
       "Create playlist",
       ui(UiMessage::NewPlaylist),
       false,

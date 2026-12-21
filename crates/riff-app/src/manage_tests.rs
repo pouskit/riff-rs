@@ -805,6 +805,32 @@ fn cancelling_a_folder_changes_nothing_and_an_error_is_shown() {
 }
 
 #[test]
+fn a_successful_folder_change_clears_the_previous_error() {
+  let mut app = app();
+  let kind = FolderKind::Data { move_data: true };
+  send(
+    &mut app,
+    ManageMessage::FolderChanged(
+      kind,
+      Err("This instance has its own data folder".to_string()),
+    ),
+  );
+  send(
+    &mut app,
+    ManageMessage::FolderChanged(kind, Ok(String::new())),
+  );
+  assert!(matches!(
+    app.ui.manage.storage.progress,
+    Progress::Failed(_)
+  ));
+  send(
+    &mut app,
+    ManageMessage::FolderChanged(kind, Ok("E:/riff".to_string())),
+  );
+  assert_eq!(app.ui.manage.storage.progress, Progress::Idle);
+}
+
+#[test]
 fn a_windows_extended_path_is_shown_without_its_prefix() {
   assert_eq!(
     display_path(std::path::Path::new(r"\\?\C:\Riff\data")),

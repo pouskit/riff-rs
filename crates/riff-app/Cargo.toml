@@ -8,6 +8,10 @@ version.workspace = true
 [lints]
 workspace = true
 
+[features]
+# Names the icon buttons and pick lists with a `widget::Id` for the headless UI driver (`src/ui_ids.rs`). Off: no effect.
+ui-ids = []
+
 [lib]
 name = "riff_app"
 path = "src/lib.rs"
@@ -15,6 +19,10 @@ path = "src/lib.rs"
 [[bin]]
 name = "riff-app"
 path = "src/main.rs"
+
+[[test]]
+name = "ui_drive"
+required-features = ["ui-ids"]
 
 [dependencies]
 riff-audio = { path = "../riff-audio" }

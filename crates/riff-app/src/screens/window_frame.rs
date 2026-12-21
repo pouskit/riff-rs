@@ -14,6 +14,7 @@ use crate::images::{ImageKey, SIZE_ROW};
 use crate::theme::tokens::shell;
 use crate::theme::{fonts, icons, tokens};
 use crate::ui::UiMessage;
+use crate::ui_ids::{named, named_key};
 use crate::widgets::button::icon_px;
 use crate::widgets::focus::focusable;
 use crate::widgets::view_transition::view_transition;
@@ -180,19 +181,31 @@ fn titlebar(app: &App, roles: Roles) -> Element<'_, Message> {
   // `#btn-mini-lyrics` only exists on screen in compact mode (`styles.css:7163`).
   let controls = row![
     tip(
-      window_button(icons::MINI_PLAYER, mini.2, roles, false),
+      named(
+        "top-mini-player",
+        window_button(icons::MINI_PLAYER, mini.2, roles, false)
+      ),
       app.i18n.t(mini.1)
     ),
     tip(
-      window_button(icons::MINIMIZE, chrome(Action::Minimize), roles, false),
+      named(
+        "window-minimize",
+        window_button(icons::MINIMIZE, chrome(Action::Minimize), roles, false)
+      ),
       app.i18n.t(tips::MINIMIZE)
     ),
     tip(
-      window_button(maximize, chrome(Action::ToggleMaximize), roles, false),
+      named(
+        "window-maximize",
+        window_button(maximize, chrome(Action::ToggleMaximize), roles, false)
+      ),
       app.i18n.t(tips::maximize(app.window.is_maximized))
     ),
     tip(
-      window_button(icons::WIN_CLOSE, chrome(Action::Close), roles, true),
+      named(
+        "window-close",
+        window_button(icons::WIN_CLOSE, chrome(Action::Close), roles, true)
+      ),
       app.i18n.t(tips::CLOSE)
     ),
   ]
@@ -316,12 +329,15 @@ fn search_box(app: &App, roles: Roles) -> Element<'_, Message> {
     .height(shell::SEARCH_HEIGHT);
   if has_text {
     let clear = tip(
-      icon_px(
-        icons::SEARCH_CLEAR,
-        14.0,
-        Some(ui(UiMessage::SearchClear)),
-        clear_size,
-        clear_size,
+      named(
+        "top-search-clear",
+        icon_px(
+          icons::SEARCH_CLEAR,
+          14.0,
+          Some(ui(UiMessage::SearchClear)),
+          clear_size,
+          clear_size,
+        ),
       ),
       app.i18n.t("Clear search"),
     );
@@ -385,10 +401,11 @@ fn platform_button<'a>(
     })
     .on_press(ui(UiMessage::SetPlatform(id.to_string())));
   // Without visible text (compact buttons), the platform name becomes a tooltip.
+  let entry = named_key("top-platform", &id, entry);
   if compact {
-    tip(entry.into(), label.to_string())
+    tip(entry, label.to_string())
   } else {
-    entry.into()
+    entry
   }
 }
 

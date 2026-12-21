@@ -17,6 +17,7 @@ use crate::lyrics::update::LyricsMessage;
 use crate::theme::tokens::right_panel as rp;
 use crate::theme::{fonts, icons, tokens};
 use crate::ui::UiMessage;
+use crate::ui_ids::named;
 use crate::user_data::Track;
 use crate::widgets::focus::focusable;
 use iced::advanced::graphics::text::Paragraph;
@@ -540,41 +541,53 @@ fn header<'a>(app: &'a App, roles: Roles) -> Element<'a, Message> {
   let mut actions = Row::new()
     .spacing(rp::HEADER_GAP)
     .align_y(Vertical::Center)
-    .push(action_button(
-      app,
-      roles,
-      icons::LYRICS_EDIT,
-      "Edit lyrics",
-      lyric(LyricsMessage::OpenEditor),
+    .push(named(
+      "lyrics-edit",
+      action_button(
+        app,
+        roles,
+        icons::LYRICS_EDIT,
+        "Edit lyrics",
+        lyric(LyricsMessage::OpenEditor),
+      ),
     ))
-    .push(action_button(
-      app,
-      roles,
-      icons::LYRICS_SYNC,
-      "Sync lyrics",
-      lyric(LyricsMessage::OpenSync),
+    .push(named(
+      "lyrics-sync",
+      action_button(
+        app,
+        roles,
+        icons::LYRICS_SYNC,
+        "Sync lyrics",
+        lyric(LyricsMessage::OpenSync),
+      ),
     ));
   if app.translation_available() {
-    actions = actions.push(action_button(
-      app,
-      roles,
-      icons::LYRICS_TRANSLATE,
-      "Translate lyrics",
-      lyric(LyricsMessage::ToggleTranslate),
+    actions = actions.push(named(
+      "lyrics-translate",
+      action_button(
+        app,
+        roles,
+        icons::LYRICS_TRANSLATE,
+        "Translate lyrics",
+        lyric(LyricsMessage::ToggleTranslate),
+      ),
     ));
   }
   if app.lyrics.is_synced() {
     actions = actions
-      .push(action_button(
-        app,
-        roles,
-        icons::LYRICS_FULLSCREEN,
-        "Fullscreen karaoke",
-        lyric(LyricsMessage::OpenTvk),
+      .push(named(
+        "lyrics-fullscreen",
+        action_button(
+          app,
+          roles,
+          icons::LYRICS_FULLSCREEN,
+          "Fullscreen karaoke",
+          lyric(LyricsMessage::OpenTvk),
+        ),
       ))
       .push(mode_button(app, roles));
   }
-  let actions = actions.push(close_button(app, roles));
+  let actions = actions.push(named("lyrics-close", close_button(app, roles)));
   let pill = container(actions)
     .padding([rp::HEADER_PADDING_Y, rp::HEADER_PADDING_X])
     .style(move |_| {
