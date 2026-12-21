@@ -33,13 +33,14 @@ pub fn user_data_v2(data: &mut UserData) -> bool {
   changed
 }
 
-/// Drops the artists banned by a mix dislike (every artist of the mix) and the `For you` skips (a banned track per
-/// skip, an artist after three). Bans chosen one by one stay: disliked and blocked tracks, blocked artists.
+/// Drops what a mix dislike banned for good (every track and every artist of the mix) and the `For you` skips (a
+/// banned track per skip, an artist after three). Bans chosen one by one stay: blocked tracks and artists.
 fn purge_inherited_bans(data: &mut UserData) -> bool {
   let artists = data.mix_feedback.shift_remove("dislikedArtists").is_some();
+  let tracks = data.mix_feedback.shift_remove("dislikedTracks").is_some();
   let skips = !data.wave_skips.is_empty();
   data.wave_skips.clear();
-  artists || skips
+  artists || tracks || skips
 }
 
 /// Moves `visual.trackArt` of `native-settings.json` to format 2. Returns `true` if anything changed.
@@ -544,7 +545,7 @@ mod tests {
   }
 
   #[test]
-  fn the_purge_drops_only_mix_artists_and_wave_skips() {
+  fn the_purge_drops_only_mix_dislikes_and_wave_skips() {
     let skip = |n: u8| json!({ "key": "skipped", "artist": "Skipped", "t": n });
     let mut data = data_of(&json!({
       "waveSkips": [skip(1), skip(2), skip(3)],
@@ -558,7 +559,7 @@ mod tests {
       "blockedTracks": [ { "id": "b1", "key": "blocked" } ],
       "blockedArtists": ["Blocked"],
     }));
-    let avoid = data.wave_avoid();
+    let avoid = data.wave_avoid(3);
     assert!(
       avoid["artists"]
         .as_array()
@@ -569,22 +570,19 @@ mod tests {
     assert!(data.wave_skips.is_empty());
     assert_eq!(
       data.mix_feedback.keys().collect::<Vec<_>>(),
-      [
-        "dislikedTracks",
-        "likedTracks",
-        "likedArtists",
-        "ratingsByMix"
-      ]
+      ["likedTracks", "likedArtists", "ratingsByMix"]
     );
     assert_eq!(data.blocked_artists, ["Blocked"]);
     assert_eq!(data.blocked_tracks.len(), 1);
-    let avoid = data.wave_avoid();
+    let avoid = data.wave_avoid(3);
     assert_eq!(avoid["artists"], json!(["Blocked"]));
     let keys = avoid["keys"].as_array().unwrap();
-    for kept in ["chosen", "d1", "blocked", "b1"] {
+    for kept in ["blocked", "b1"] {
       assert!(keys.contains(&json!(kept)), "{kept}");
     }
-    assert!(!keys.contains(&json!("skipped")));
+    for dropped in ["skipped", "chosen", "d1"] {
+      assert!(!keys.contains(&json!(dropped)), "{dropped}");
+    }
   }
 
   #[test]
@@ -598,7 +596,7 @@ mod tests {
     }));
     assert!(user_data_v2(&mut data));
     assert!(!data.mix_feedback.contains_key("dislikedArtists"));
-    assert_eq!(data.mix_feedback["dislikedTracks"], json!(3));
+    assert!(!data.mix_feedback.contains_key("dislikedTracks"));
     assert_eq!(
       Value::Object(data.pinned_tracks.clone()),
       json!({ "favorites": { "a": key("youtube", A) }, "pl:1": null, "pl:2": [null, [key("youtube", A)]] })

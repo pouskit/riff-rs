@@ -1965,7 +1965,7 @@ mod tests {
     assert!(data.track_renames.contains_key(&format!("ytmusic:{VIDEO}")));
     assert!(data.wave_skips.is_empty());
     assert!(!data.mix_feedback.contains_key("dislikedArtists"));
-    assert!(data.mix_feedback.contains_key("dislikedTracks"));
+    assert!(!data.mix_feedback.contains_key("dislikedTracks"));
     let backup = dir.join("user-data.json.v1.bak");
     assert_eq!(fs::read_to_string(&backup).unwrap(), original);
     data.save(&path).unwrap();

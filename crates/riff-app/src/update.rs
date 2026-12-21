@@ -680,7 +680,7 @@ impl App {
       "limit": 12,
       "clientProfile": profile,
       "seeds": profile["seeds"],
-      "avoid": self.data.wave_avoid(),
+      "avoid": self.data.wave_avoid(now_ms()),
     });
     vec![Effect::PrepareAutoplay { artists, payload }]
   }
@@ -1559,7 +1559,7 @@ impl App {
           "limit": MIX_LIMIT,
           "clientProfile": profile,
           "seeds": bucket.seeds,
-          "avoid": self.data.wave_avoid(),
+          "avoid": self.data.wave_avoid(now_ms()),
         })
         .to_string(),
       })
@@ -3761,6 +3761,7 @@ Platform: {}
       album.artist.as_deref(),
       &tracks,
       like,
+      now_ms(),
     );
     let (text, kind) = if like {
       ("Glad you like this mix!", ToastKind::Success)
