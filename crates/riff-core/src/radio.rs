@@ -65,7 +65,12 @@ impl Request {
       artist: text("artist"),
       title: text("title"),
       duration: number("duration").map_or(0, |d| i64::try_from(d).unwrap_or(0)),
-      continuation: Some(text("continuation")).filter(|t| is_continuation_token(t)),
+      continuation: payload
+        .get("continuation")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|t| is_continuation_token(t))
+        .map(str::to_string),
       limit: number("limit")
         .map_or(DEFAULT_LIMIT, |n| usize::try_from(n).unwrap_or(50))
         .clamp(5, 50),

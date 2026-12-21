@@ -181,8 +181,10 @@ fn length_of(renderer: &Value) -> i64 {
 fn largest_thumbnail(renderer: &Value) -> Option<String> {
   let thumbs = path(renderer, &["thumbnail", "thumbnails"])?.as_array()?;
   let area = |t: &Value| {
-    t.get("width").and_then(Value::as_u64).unwrap_or(0)
-      * t.get("height").and_then(Value::as_u64).unwrap_or(0)
+    t.get("width")
+      .and_then(Value::as_u64)
+      .unwrap_or(0)
+      .saturating_mul(t.get("height").and_then(Value::as_u64).unwrap_or(0))
   };
   let best = thumbs
     .iter()

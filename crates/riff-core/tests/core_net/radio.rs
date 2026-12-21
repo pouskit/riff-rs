@@ -226,6 +226,21 @@ fn parse_rejects_invalid_items() {
 }
 
 #[test]
+fn parse_survives_huge_thumbnail_sizes() {
+  let mut item = renderer("aaaaaaaaaaa", "Song", "3:00", "MUSIC_VIDEO_TYPE_ATV");
+  item["playlistPanelVideoRenderer"]["thumbnail"] = json!({ "thumbnails": [
+    { "url": "https://i.ytimg.com/vi/aaaaaaaaaaa/huge.jpg", "width": u64::MAX, "height": u64::MAX },
+    { "url": "https://i.ytimg.com/vi/aaaaaaaaaaa/small.jpg", "width": 10, "height": 10 }
+  ] });
+  let (tracks, _) = parse_ytm_radio(&panel_doc(json!([item]), None));
+  assert_eq!(tracks.len(), 1);
+  assert_eq!(
+    tracks[0]["thumbnail"],
+    "https://i.ytimg.com/vi/aaaaaaaaaaa/huge.jpg"
+  );
+}
+
+#[test]
 fn parse_validates_the_continuation_token() {
   let item = || {
     json!([renderer(
