@@ -11,6 +11,7 @@ This document describes what Riff stores on your machine and what leaves it. The
 | Action | Data sent | Recipient |
 |---|---|---|
 | Search, playing a track, cover art, biography | Search query, track title or artist, track ID; an image host sees your IP address | YouTube, Deezer, iTunes, SoundCloud, Last.fm, Wikipedia |
+| Track radio ("Start radio", autoplay at the end of a list) | Video ID of the playing track, or "artist title" for a local file or a Deezer track; a continuation token; a fixed client context, no cookies. If YouTube Music fails or does not know the track: the artist name, sent to Deezer | `music.youtube.com`, Deezer |
 | Online lyrics | Track title and artist (plus duration for Kugou) | lrclib, Genius, Kugou, NetEase, Musixmatch |
 | Playlist import | The playlist URL | Spotify, Apple Music, Yandex Music, Deezer, SoundCloud, YouTube |
 | Connected account, if you sign in | Account token; library (Spotify), scrobbles (Last.fm, if enabled), your YouTube session cookies with each request for your liked songs (YouTube Music, if "Sync liked songs" is on: at launch unless one succeeded less than 30 minutes ago, when you sign in, when you turn the setting on, on "Sync now", and every 6 hours while Riff runs) and for playback | Spotify, Last.fm, `www.youtube.com` |

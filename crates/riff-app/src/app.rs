@@ -33,7 +33,7 @@ use crate::system::side::{SystemSide, tray_labels};
 use crate::system::{SystemEvent, autostart, update_install, updates};
 use crate::theme::file::{self, LoadedTheme};
 use crate::theme::{ActiveTheme, cover};
-use crate::ui::{ListId, PlayerMessage, ReplyTag, Ui, UiMessage};
+use crate::ui::{AutoplayFound, ListId, PlayerMessage, ReplyTag, Ui, UiMessage};
 use crate::user_data::{self, Track, UserData};
 use crate::visuals::blur::{self, BlurKey};
 use crate::visuals::settings::{MiniWindow, WordStyle};
@@ -87,9 +87,9 @@ const YTM_POLL: Duration = Duration::from_secs(6 * 3600);
 const NORMALIZE_TICK: Duration = Duration::from_millis(100);
 const SAVE_DELAY: Duration = Duration::from_millis(500);
 const DROP_DELAY: Duration = Duration::from_millis(150);
-const AUTOPLAY_ARTIST_TIMEOUT: Duration = Duration::from_secs(8);
-const AUTOPLAY_VIBE_TIMEOUT: Duration = Duration::from_secs(9);
-const AUTOPLAY_PER_ARTIST: usize = 3;
+const AUTOPLAY_RADIO_TIMEOUT: Duration = Duration::from_secs(25);
+/// Above the core's own limit for `/api/radio`: a stuck request frees the radio.
+const RADIO_REFILL_TIMEOUT: Duration = Duration::from_secs(30);
 pub(crate) const DEFAULT_WINDOW: Size = Size::new(1280.0, 800.0);
 
 impl From<UiMessage> for Message {
@@ -311,8 +311,8 @@ pub enum Effect {
   /// Toast that stays longer than the default.
   LastingToast(String, ToastKind, Duration),
   PrepareAutoplay {
-    artists: Vec<String>,
-    payload: Value,
+    seed: Box<Track>,
+    body: Value,
   },
   GenerateMixes {
     day: String,
@@ -3520,64 +3520,36 @@ fn core_json(
   body: Option<String>,
 ) -> Task<Message> {
   Task::future(async move {
-    let result = match backend
-      .call(path, query.into_iter().collect(), body.map(Into::into))
-      .await
-    {
-      Ok(Reply::Json { body, .. }) => Ok(body),
-      Ok(other) => Err(format!("HTTP {}", other.status())),
-      Err(err) => Err(err.to_string()),
+    let call = backend.call(path, query.into_iter().collect(), body.map(Into::into));
+    let reply = if matches!(tag, ReplyTag::RadioRefill | ReplyTag::TrackRadio(_)) {
+      tokio::time::timeout(RADIO_REFILL_TIMEOUT, call).await
+    } else {
+      Ok(call.await)
+    };
+    let result = match reply {
+      Ok(Ok(Reply::Json { body, .. })) => Ok(body),
+      Ok(Ok(other)) => Err(format!("HTTP {}", other.status())),
+      Ok(Err(err)) => Err(err.to_string()),
+      Err(_) => Err("timeout".to_string()),
     };
     Message::Ui(UiMessage::Reply(tag, result))
   })
 }
 
-/// `buildAutoplayCandidates`: tracks by the artists of the queue, then recommendations.
-async fn autoplay_candidates(
-  backend: Arc<Backend>,
-  artists: Vec<String>,
-  payload: Value,
-) -> Vec<Track> {
-  let artist_calls = artists.into_iter().map(|name| {
-    let backend = Arc::clone(&backend);
-    async move {
-      let query = HashMap::from([("name".to_string(), name)]);
-      match tokio::time::timeout(
-        AUTOPLAY_ARTIST_TIMEOUT,
-        backend.call("/api/artist", query, None),
-      )
-      .await
-      {
-        Ok(Ok(Reply::Json { body, .. })) => tracks_from(&body["artist"]["tracks"]),
-        _ => Vec::new(),
-      }
-    }
-  });
-  let by_artist = iced::futures::future::join_all(artist_calls).await;
-  let same_artist: Vec<Track> = by_artist
-    .into_iter()
-    .flat_map(|tracks| tracks.into_iter().take(AUTOPLAY_PER_ARTIST))
-    .collect();
-  let wave = match tokio::time::timeout(
-    AUTOPLAY_VIBE_TIMEOUT,
-    backend.call(
-      "/api/vibe",
-      HashMap::new(),
-      Some(payload.to_string().into()),
-    ),
-  )
-  .await
-  {
-    Ok(Ok(Reply::Json { body, .. })) => tracks_from(&body["tracks"]),
-    _ => Vec::new(),
-  };
-  let split = same_artist.len().min(2);
-  same_artist[..split]
-    .iter()
-    .cloned()
-    .chain(wave)
-    .chain(same_artist[split..].iter().cloned())
-    .collect()
+/// Autoplay: the radio of the seed, from the core. A failure or a timeout finds nothing.
+async fn autoplay_candidates(backend: Arc<Backend>, seed: Track, body: Value) -> AutoplayFound {
+  let call = backend.call("/api/radio", HashMap::new(), Some(body.to_string().into()));
+  match tokio::time::timeout(AUTOPLAY_RADIO_TIMEOUT, call).await {
+    Ok(Ok(Reply::Json { body, .. })) => AutoplayFound {
+      tracks: tracks_from(&body["tracks"]),
+      continuation: body["continuation"].as_str().map(str::to_string),
+      seed: Some(seed),
+    },
+    _ => AutoplayFound {
+      seed: Some(seed),
+      ..AutoplayFound::default()
+    },
+  }
 }
 
 const AUDIO_FILTER: &[&str] = &["mp3", "m4a", "flac", "wav", "ogg", "opus", "aac", "webm"];
@@ -4343,12 +4315,12 @@ fn run(effect: Effect, backend: &Arc<Backend>) -> Task<Message> {
     Effect::LastingToast(text, kind, duration) => {
       Task::done(Message::ShowToast(text, kind, Some(duration)))
     }
-    Effect::PrepareAutoplay { artists, payload } => {
+    Effect::PrepareAutoplay { seed, body } => {
       let backend = Arc::clone(backend);
       Task::future(async move {
-        Message::Player(PlayerMessage::AutoplayReady(
-          autoplay_candidates(backend, artists, payload).await,
-        ))
+        Message::Player(PlayerMessage::AutoplayReady(Box::new(
+          autoplay_candidates(backend, *seed, body).await,
+        )))
       })
     }
     Effect::GenerateMixes { day, jobs } => {

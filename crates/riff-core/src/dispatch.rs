@@ -6,15 +6,16 @@ use crate::services::{
   download, imports, lastfm, lyrics, playback, playlist, search, spotify, stream, tools, translate,
   ytm_likes,
 };
-use crate::{covers, discovery, events, library, releases};
+use crate::{covers, discovery, events, library, radio, releases};
 use std::sync::Arc;
 
 /// Routes reserved to one method: with another, the response is a 404.
 const GET_ONLY: [&str; 1] = ["/api/audio-output-info"];
-const POST_ONLY: [&str; 13] = [
+const POST_ONLY: [&str; 14] = [
   "/api/state",
   "/api/proxy-config",
   "/api/vibe",
+  "/api/radio",
   "/api/library-add",
   "/api/library-update",
   "/api/library-remove",
@@ -51,6 +52,7 @@ pub async fn call(
     }
     "/api/hot" => discovery::hot_picks(core, params).await,
     "/api/vibe" => discovery::vibe_recommendations(core, params).await,
+    "/api/radio" => radio::radio_tracks(core, params).await,
     "/api/trending" => discovery::trending(core).await,
     "/api/artist" => discovery::artist(core, params).await,
     "/api/check-cache" => library::check_cache(core, params).await,

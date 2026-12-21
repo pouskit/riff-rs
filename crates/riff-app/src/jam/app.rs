@@ -953,7 +953,7 @@ impl App {
       return Vec::new();
     }
     let name = self.jam_pick_name();
-    self.player.radio = false;
+    self.player.stop_radio();
     self.player.my_wave = false;
     self.jam_reset_auto();
     let mut effects = Vec::new();
@@ -1233,7 +1233,7 @@ impl App {
     let host = jam.host_name();
     let mut effects = self.jam_capture_sound();
     if first {
-      self.player.radio = false;
+      self.player.stop_radio();
       self.player.my_wave = false;
       self.jam_reset_auto();
       effects.push(self.jam_toast("You joined {name}'s Jam", &[("name", &host)]));

@@ -310,6 +310,7 @@ pub enum TrackCommand {
   AddToQueue,
   /// Only in a jam: right after the current track.
   PlayNext,
+  StartRadio,
   PinToSidebar,
   PinToTop(String),
   Share,
@@ -322,6 +323,31 @@ pub enum TrackCommand {
   BlockTrack,
   BlockArtist,
   OpenArtist(String),
+}
+
+/// Result of the autoplay preparation: the radio of the last track of the queue.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct AutoplayFound {
+  pub tracks: Vec<Track>,
+  /// Next page of the radio, if the core gave one.
+  pub continuation: Option<String>,
+  /// Track the radio started from.
+  pub seed: Option<Track>,
+}
+
+impl From<Vec<Track>> for AutoplayFound {
+  fn from(tracks: Vec<Track>) -> Self {
+    Self {
+      tracks,
+      ..Self::default()
+    }
+  }
+}
+
+impl From<Vec<Track>> for Box<AutoplayFound> {
+  fn from(tracks: Vec<Track>) -> Self {
+    Box::new(tracks.into())
+  }
 }
 
 /// Player messages.
@@ -346,7 +372,7 @@ pub enum PlayerMessage {
   },
   NormalizeTick,
   Level(f32),
-  AutoplayReady(Vec<Track>),
+  AutoplayReady(Box<AutoplayFound>),
   PlayMyWave,
   /// Launch resume, when the window has not started it yet.
   Resume,
@@ -397,6 +423,8 @@ pub enum ReplyTag {
   },
   Manage(crate::manage::ManageReply),
   RadioRefill,
+  /// Page of the radio of a track, from the radio of this generation.
+  TrackRadio(u64),
   /// New releases of followed artists.
   Releases,
   /// Liked songs of YouTube Music.
@@ -697,7 +725,7 @@ pub struct Ui {
   pub sidebar_drag: Option<SidebarDrag>,
   pub sidebar_edge_hovered: bool,
   pub seek_preview: Option<f32>,
-  pub autoplay_found: Option<Vec<Track>>,
+  pub autoplay_found: Option<AutoplayFound>,
   pub autoplay_waiting: bool,
   pub autoplay_loading: bool,
   pub radio_loading: bool,

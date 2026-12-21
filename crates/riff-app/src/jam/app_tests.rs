@@ -1760,7 +1760,7 @@ fn starting_a_jam_clears_pending_radio_and_autoplay() {
   let mut app = base_app(vec![track("a")]);
   app.ui.autoplay_waiting = true;
   app.ui.autoplay_loading = true;
-  app.ui.autoplay_found = Some(vec![track("z")]);
+  app.ui.autoplay_found = Some(vec![track("z")].into());
   app.ui.radio_waiting = true;
   app.ui.radio_loading = true;
   jam(&mut app, JamMessage::Start);
@@ -1779,7 +1779,10 @@ fn late_radio_and_autoplay_replies_do_not_extend_the_jam_queue() {
     Ok(reply),
   )));
   app.ui.autoplay_waiting = true;
-  player(&mut app, PlayerMessage::AutoplayReady(vec![track("z")]));
+  player(
+    &mut app,
+    PlayerMessage::AutoplayReady(vec![track("z")].into()),
+  );
   assert_eq!(queue_ids(&app).len(), before);
   assert!(!app.ui.radio_waiting && !app.ui.autoplay_waiting);
   assert!(app.ui.autoplay_found.is_none());
@@ -2110,4 +2113,24 @@ fn a_blocked_track_played_in_a_jam_is_never_saved_for_resume() {
       .and_then(|track| track.id.as_deref()),
     Some("c")
   );
+}
+
+#[test]
+fn start_radio_is_unavailable_in_a_jam() {
+  let (mut app, _) = host();
+  app.update(Message::Ui(UiMessage::RowMenu(
+    ListId::Favorites,
+    0,
+    iced::Point::ORIGIN,
+  )));
+  let menu = app.menu.take().expect("row menu");
+  assert!(menu.items.iter().all(|item| item.label != "Start radio"));
+  let before = queue_ids(&app).len();
+  let effects = app.update(Message::Ui(UiMessage::Track(
+    Box::new(track("z")),
+    TrackCommand::StartRadio,
+  )));
+  assert!(has_toast(&effects, "Not available during a Jam"));
+  assert_eq!(queue_ids(&app).len(), before);
+  assert!(!app.player.radio && app.player.radio_seed.is_none());
 }

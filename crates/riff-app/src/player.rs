@@ -73,6 +73,12 @@ pub struct PlayerState {
   pub radio: bool,
   /// `myWaveActive`.
   pub my_wave: bool,
+  /// Track the radio started from; `None` with `radio`: the "For you" radio. Session only.
+  pub radio_seed: Option<Track>,
+  /// Token of the next page of the track radio. Session only.
+  pub radio_continuation: Option<String>,
+  /// Generation of the radio: a reply of an older one is dropped. Session only.
+  pub radio_gen: u64,
   /// Scope (`favorites`, `pl:<id>`) of the list that produced the queue; `None`: other origin.
   pub scope: Option<String>,
   /// Crossfade duration in seconds, 0: disabled.
@@ -108,6 +114,9 @@ impl PlayerState {
       repeat: false,
       radio: false,
       my_wave: false,
+      radio_seed: None,
+      radio_continuation: None,
+      radio_gen: 0,
       scope: None,
       crossfade: 0,
       loading: false,
@@ -228,6 +237,14 @@ impl PlayerState {
     self.index = Some(index);
     self.record_played(index);
     Some(track)
+  }
+
+  /// Ends the radio, whatever its kind.
+  pub fn stop_radio(&mut self) {
+    self.radio = false;
+    self.radio_seed = None;
+    self.radio_continuation = None;
+    self.radio_gen = self.radio_gen.wrapping_add(1);
   }
 
   /// Should the radio be filled after a track starts?
@@ -581,7 +598,7 @@ impl PlayerState {
 
   /// `Clear queue`.
   pub fn clear_queue(&mut self) {
-    self.radio = false;
+    self.stop_radio();
     self.queue.clear();
     self.index = None;
     self.queue_history.clear();

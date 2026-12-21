@@ -27,6 +27,9 @@ pub struct LyricsCacheEntry {
 
 pub type SearchCacheEntry = (String, (u64, Vec<Value>));
 
+/// First page of a YouTube Music radio: expiry, raw tracks and next continuation token.
+pub type RadioCacheEntry = (String, (u64, Vec<Value>, Option<String>));
+
 pub type DownloadOutcome = Option<(u16, Value)>;
 
 /// Configuration de [`Core::new`].
@@ -109,6 +112,7 @@ pub struct CacheState {
   pub artist_cache: Mutex<Vec<(String, Value)>>,
   pub vibe_cache: Mutex<HashMap<String, (u64, Vec<Value>)>>,
   pub search_cache: Mutex<Vec<SearchCacheEntry>>,
+  pub radio_cache: Mutex<Vec<RadioCacheEntry>>,
   pub dz_artist_id_cache: Mutex<HashMap<String, (u64, Option<String>)>>,
   pub yt_mix_cache: Mutex<HashMap<String, (u64, Vec<Value>)>>,
   pub stream_url_cache: Mutex<Vec<(String, (u64, Value))>>,
@@ -177,6 +181,7 @@ impl Core {
         artist_cache: Mutex::new(Vec::new()),
         vibe_cache: Mutex::new(HashMap::new()),
         search_cache: Mutex::new(Vec::new()),
+        radio_cache: Mutex::new(Vec::new()),
         dz_artist_id_cache: Mutex::new(HashMap::new()),
         yt_mix_cache: Mutex::new(HashMap::new()),
         stream_url_cache: Mutex::new(Vec::new()),
