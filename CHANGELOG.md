@@ -5,10 +5,14 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versioning: [S
 ## [Unreleased]
 
 ### Added
+- Local profiles with a startup chooser, an optional remembered profile, and separate libraries and linked devices.
+- Device sync for playlists, favorites, history, listening counts, now playing, and optional appearance settings.
+- Playback handoff, shared sound effects, and local-network control requests that require consent. Sync, linked-device control, and Jam can use an Internet relay when a direct connection is unavailable.
 - **Release notifications:** optional (Settings, Advanced, off by default). Checks MusicBrainz for new releases of followed artists at launch then every 6 hours, shows them in a "New releases" section on the home page, with a toast. Sends the followed artist names and your IP address to `musicbrainz.org`; details in `docs/PRIVACY.md` and `docs/SERVICES.md`.
 
 ### Changed
 - The app is now called **Corrode music**. The executable and release downloads use `corrode-music`.
+- Corrode uses an orange logo and theme, and the settings sidebar keeps the profile visible while scrolling.
 - **Plugin API:** error messages returned to Rhai scripts and plugin lifecycle reasons are now in English, for example `permission denied: <permission> (<function>)` (was `permission refusée : …`), `timed out` (was `délai dépassé`), `HTTP <status>` (was `réponse <status>`), `<n> consecutive failures, last: <message>`. Plugins that match the old French texts must be updated. Reasons already saved for disabled plugins stay in French until the plugin is re-enabled.
 - Error messages shown as is in the interface (audio output, decoding, file import, theme files, plugin files, code editor) are now in English in every interface language.
 - Code comments, logs, and internal messages are now in English. `docs/plugins/PORTAGE.md` is renamed `docs/plugins/PORTING.md`.
