@@ -1,0 +1,283 @@
+//! Track radio: anonymous YouTube Music radio of a song, Deezer as an internal fallback.
+
+use crate::core::{Core, MAX_BODY_BYTES};
+use crate::discovery::{
+  base_track_key, find_song_on_ytm, is_candidate_avoided, normalize_artist_name,
+  recommend_vibe_tracks,
+};
+use crate::reply::{CoreResult, Params, json_response};
+use crate::services::ytm_radio::{
+  is_continuation_token, is_video_id, next_continuation_body, next_initial_body, parse_ytm_radio,
+  ytm_next_request,
+};
+use crate::util::now_millis;
+use serde_json::{Value, json};
+use std::collections::HashSet;
+
+const YTM_TIMEOUT_MS: u64 = 10_000;
+const YTM_RETRIES: u32 = 1;
+const CACHE_TTL_MS: u64 = 20 * 60 * 1000;
+const CACHE_MAX_ENTRIES: usize = 32;
+const DEFAULT_LIMIT: usize = 25;
+/// Longest text field read from the request.
+const MAX_FIELD_CHARS: usize = 300;
+const MAX_AVOID_ENTRIES: usize = 500;
+
+/// Request fields, validated.
+struct Request {
+  video_id: Option<String>,
+  artist: String,
+  title: String,
+  duration: i64,
+  continuation: Option<String>,
+  limit: usize,
+  avoid: Value,
+}
+
+impl Request {
+  fn parse(payload: &Value) -> Self {
+    let text = |key: &str| -> String {
+      payload
+        .get(key)
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .trim()
+        .chars()
+        .take(MAX_FIELD_CHARS)
+        .collect()
+    };
+    let number = |key: &str| -> Option<u64> {
+      payload.get(key).and_then(|v| {
+        v.as_u64()
+          .or_else(|| {
+            v.as_f64()
+              .filter(|f| f.is_finite() && *f >= 0.0)
+              .map(|f| f as u64)
+          })
+          .or_else(|| v.as_str().and_then(|s| s.trim().parse().ok()))
+      })
+    };
+    Self {
+      video_id: Some(text("videoId")).filter(|id| is_video_id(id)),
+      artist: text("artist"),
+      title: text("title"),
+      duration: number("duration").map_or(0, |d| i64::try_from(d).unwrap_or(0)),
+      continuation: Some(text("continuation")).filter(|t| is_continuation_token(t)),
+      limit: number("limit")
+        .map_or(DEFAULT_LIMIT, |n| usize::try_from(n).unwrap_or(50))
+        .clamp(5, 50),
+      avoid: payload.get("avoid").cloned().unwrap_or(Value::Null),
+    }
+  }
+
+  fn has_known_artist(&self) -> bool {
+    !self.artist.is_empty() && !self.artist.eq_ignore_ascii_case("unknown artist")
+  }
+}
+
+/// Seed removal, duplicate removal and user "avoid" lists, applied to every source.
+struct Filter {
+  seed_key: Option<String>,
+  avoid_keys: HashSet<String>,
+  avoid_artists: HashSet<String>,
+  limit: usize,
+}
+
+impl Filter {
+  fn new(req: &Request) -> Self {
+    let strings = |key: &str| -> Vec<&str> {
+      req
+        .avoid
+        .get(key)
+        .and_then(Value::as_array)
+        .map(|a| {
+          a.iter()
+            .filter_map(Value::as_str)
+            .take(MAX_AVOID_ENTRIES)
+            .collect()
+        })
+        .unwrap_or_default()
+    };
+    Self {
+      seed_key: (!req.artist.is_empty() && !req.title.is_empty())
+        .then(|| base_track_key(&req.artist, &req.title)),
+      avoid_keys: strings("keys").into_iter().map(str::to_string).collect(),
+      avoid_artists: strings("artists")
+        .into_iter()
+        .map(normalize_artist_name)
+        .filter(|name| !name.is_empty())
+        .collect(),
+      limit: req.limit,
+    }
+  }
+
+  fn apply(&self, tracks: Vec<Value>, seed_id: Option<&str>) -> Vec<Value> {
+    let key_of = |t: &Value| {
+      base_track_key(
+        t.get("artist").and_then(Value::as_str).unwrap_or(""),
+        t.get("title").and_then(Value::as_str).unwrap_or(""),
+      )
+    };
+    let id_of = |t: &Value| {
+      t.get("id")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .to_string()
+    };
+    let mut seen_keys: HashSet<String> = self.seed_key.iter().cloned().collect();
+    let mut seen_ids: HashSet<String> = HashSet::new();
+    if let Some(id) = seed_id {
+      seen_ids.insert(id.to_string());
+      if let Some(seed) = tracks.iter().find(|t| id_of(t) == id) {
+        seen_keys.insert(key_of(seed));
+      }
+    }
+    let mut out = Vec::new();
+    for track in tracks {
+      let id = id_of(&track);
+      let key = key_of(&track);
+      if id.is_empty()
+        || seen_ids.contains(&id)
+        || seen_keys.contains(&key)
+        || is_candidate_avoided(&track, &self.avoid_keys, &self.avoid_artists)
+      {
+        continue;
+      }
+      seen_ids.insert(id);
+      seen_keys.insert(key);
+      out.push(track);
+      if out.len() >= self.limit {
+        break;
+      }
+    }
+    out
+  }
+}
+
+fn reply(
+  source: &str,
+  seed_id: Option<&str>,
+  continuation: Option<String>,
+  tracks: Vec<Value>,
+) -> CoreResult {
+  json_response(
+    200,
+    &json!({
+      "success": true,
+      "source": source,
+      "seedId": seed_id,
+      "continuation": continuation,
+      "tracks": tracks
+    }),
+  )
+}
+
+fn cached_page(core: &Core, video_id: &str) -> Option<(Vec<Value>, Option<String>)> {
+  let guard = core.caches.radio_cache.lock().ok()?;
+  guard
+    .iter()
+    .find(|(key, (expires, _, _))| key == video_id && now_millis() < *expires)
+    .map(|(_, (_, tracks, next))| (tracks.clone(), next.clone()))
+}
+
+fn cache_page(core: &Core, video_id: &str, tracks: &[Value], next: &Option<String>) {
+  let Ok(mut guard) = core.caches.radio_cache.lock() else {
+    return;
+  };
+  let now = now_millis();
+  guard.retain(|(key, (expires, _, _))| key != video_id && now < *expires);
+  while guard.len() >= CACHE_MAX_ENTRIES {
+    guard.remove(0);
+  }
+  guard.push((
+    video_id.to_string(),
+    (now + CACHE_TTL_MS, tracks.to_vec(), next.clone()),
+  ));
+}
+
+/// First page of the radio of a song: cache, then YouTube Music. Empty page: `None`.
+async fn initial_page(core: &Core, video_id: &str) -> Option<(Vec<Value>, Option<String>)> {
+  if let Some(page) = cached_page(core, video_id) {
+    return Some(page);
+  }
+  let doc = ytm_next_request(
+    &core.net.http_client,
+    &next_initial_body(video_id),
+    YTM_TIMEOUT_MS,
+    YTM_RETRIES,
+  )
+  .await?;
+  let (tracks, next) = parse_ytm_radio(&doc);
+  if tracks.is_empty() {
+    return None;
+  }
+  cache_page(core, video_id, &tracks, &next);
+  Some((tracks, next))
+}
+
+/// Radio of a song, from `POST /api/radio`.
+pub async fn radio_tracks(core: &Core, params: Params) -> CoreResult {
+  if params.body.len() > MAX_BODY_BYTES {
+    return json_response(
+      413,
+      &json!({ "success": false, "error": "payload too large" }),
+    );
+  }
+  let text = std::str::from_utf8(&params.body).unwrap_or("");
+  let payload = serde_json::from_str::<Value>(text).unwrap_or_else(|_| json!({}));
+  let req = Request::parse(&payload);
+  let filter = Filter::new(&req);
+
+  // (a) Next page of a radio already started; an expired token falls through to the initial call.
+  if let Some(token) = &req.continuation
+    && let Some(doc) = ytm_next_request(
+      &core.net.http_client,
+      &next_continuation_body(token),
+      YTM_TIMEOUT_MS,
+      YTM_RETRIES,
+    )
+    .await
+  {
+    let (tracks, next) = parse_ytm_radio(&doc);
+    let tracks = filter.apply(tracks, req.video_id.as_deref());
+    if !tracks.is_empty() {
+      return reply("youtube", req.video_id.as_deref(), next, tracks);
+    }
+  }
+
+  // (c) No video id (local file, Deezer track): find the song on YouTube Music first.
+  let mut seed_id = req.video_id.clone();
+  if seed_id.is_none() && req.has_known_artist() && !req.title.is_empty() {
+    seed_id = find_song_on_ytm(core, &req.artist, &req.title, req.duration, 5)
+      .await
+      .and_then(|found| found.get("id").and_then(Value::as_str).map(str::to_string))
+      .filter(|id| is_video_id(id));
+  }
+
+  // (b) First page of the radio.
+  if let Some(id) = &seed_id
+    && let Some((tracks, next)) = initial_page(core, id).await
+  {
+    let tracks = filter.apply(tracks, Some(id));
+    if !tracks.is_empty() {
+      return reply("youtube", Some(id), next, tracks);
+    }
+  }
+
+  // (d) Deezer, from the artist name only.
+  let mut tracks = Vec::new();
+  if req.has_known_artist() && !req.title.is_empty() {
+    let extra = json!({
+      "seeds": [{ "artist": req.artist, "title": req.title, "id": seed_id.clone().unwrap_or_default(), "weight": 3 }],
+      "avoid": req.avoid
+    });
+    let found = recommend_vibe_tracks(core, &[], &[], req.limit, None, &extra).await;
+    let raw = found
+      .get("tracks")
+      .and_then(Value::as_array)
+      .cloned()
+      .unwrap_or_default();
+    tracks = filter.apply(raw, seed_id.as_deref());
+  }
+  reply("deezer", seed_id.as_deref(), None, tracks)
+}

@@ -21,6 +21,7 @@ pub mod os;
 pub mod paths;
 pub mod persist;
 pub mod privacy;
+pub mod radio;
 pub mod releases;
 pub mod reply;
 pub mod secrets;

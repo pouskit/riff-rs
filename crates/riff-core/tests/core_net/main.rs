@@ -14,6 +14,7 @@ mod lyrics;
 mod others;
 mod playback;
 mod playlist;
+mod radio;
 mod search;
 mod soundcloud;
 mod translate;
