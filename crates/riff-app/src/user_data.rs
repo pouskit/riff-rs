@@ -5,6 +5,7 @@ use crate::track_sort;
 use riff_core::persist::{CURRENT_VERSION, Loaded, Store, lenient};
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use serde_json::{Map, Value};
+use std::borrow::Cow;
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -209,13 +210,36 @@ pub fn is_youtube_id(id: &str) -> bool {
     .any(|prefix| id.len() >= prefix.len() && id[..prefix.len()].eq_ignore_ascii_case(prefix))
 }
 
+/// Platform of the identity shared by `youtube` and `ytmusic` for a video ID. `ytmusic`: the keys written by the
+/// likes sync and by the default platform stay valid. The `platform` field of a track never changes.
+pub const YOUTUBE_IDENTITY: &str = DEFAULT_PLATFORM;
+
+/// Platform used in the canonical ID: a YouTube video is the same track on `youtube` and `ytmusic`.
+fn identity_platform<'a>(platform: &'a str, id: &str) -> &'a str {
+  if matches!(platform, "youtube" | "ytmusic") && is_youtube_id(id) {
+    YOUTUBE_IDENTITY
+  } else {
+    platform
+  }
+}
+
+/// A stored canonical ID under the current identity rule: `youtube:<video id>` becomes `ytmusic:<video id>`.
+/// Any other key is returned as is.
+#[must_use]
+pub fn normalize_key(key: &str) -> Cow<'_, str> {
+  match key.split_once(':') {
+    Some(("youtube", id)) if is_youtube_id(id) => Cow::Owned(format!("{YOUTUBE_IDENTITY}:{id}")),
+    _ => Cow::Borrowed(key),
+  }
+}
+
 impl Track {
   /// `getTrackCanonicalId`: identifies a track across lists.
   #[must_use]
   pub fn canonical_id(&self, default_platform: &str) -> String {
     let platform = non_empty(self.platform.as_ref()).unwrap_or(default_platform);
     if let Some(id) = non_empty(self.id.as_ref()) {
-      return format!("{platform}:{id}");
+      return format!("{}:{id}", identity_platform(platform, id));
     }
     if let Some(url) = non_empty(self.url.as_ref()) {
       return format!("{platform}:{url}");
@@ -960,7 +984,7 @@ impl UserData {
         .filter(Value::is_object)
         .and_then(|value| serde_json::from_value(value).ok())
     };
-    Self {
+    let mut data = Self {
       version: CURRENT_VERSION,
       extra: Map::new(),
       wave_cache: track_cache("riff_my_wave_cache"),
@@ -1023,7 +1047,10 @@ impl UserData {
       like_album_tracks: stored_text(storage, "riff_like_album_tracks") == Some("true"),
       audio_quality: stored_text(storage, "riff_audio_quality")
         .map_or(defaults.audio_quality, str::to_string),
-    }
+    };
+    // Riff's data predates the shared YouTube identity.
+    crate::migrate::user_data_v2(&mut data);
+    data
   }
 
   /// Riff keys, for the account export. No token: they stay in the vault.
@@ -1154,6 +1181,10 @@ impl UserData {
     if !dropped.is_empty() || !damaged.is_empty() {
       keep_copy_or_lock(path, ms);
     }
+    if crate::migrate::is_before_identity(file_version) && crate::migrate::user_data_v2(&mut data) {
+      // Copy of the original before the migrated data can be written over it.
+      keep_version_backup(path, file_version.unwrap_or(1));
+    }
     if let Some(version) = file_version.filter(|v| *v > CURRENT_VERSION) {
       keep_version_backup(path, version);
     }
@@ -1243,19 +1274,36 @@ pub(crate) fn keep_copy_or_lock(path: &Path, ms: u64) {
   }
 }
 
-/// Copies a file written by a newer version to `<name>.v<N>.bak`, once. If the copy cannot be made, the file is
-/// never written this session.
+/// Copies a file of another version to `<name>.v<N>.bak`. When that backup already holds different bytes (a
+/// downgrade then upgrade), the copy goes to the first free `<name>.v<N>.<k>.bak`. If the copy cannot be made, the
+/// file is never written this session.
 pub(crate) fn keep_version_backup(path: &Path, version: u64) {
+  const MAX_BACKUPS: u32 = 20;
   let Some(name) = path.file_name() else {
     return;
   };
-  let mut backup = name.to_os_string();
-  backup.push(format!(".v{version}.bak"));
-  let backup = path.with_file_name(backup);
-  if backup.exists() {
-    return;
-  }
-  let copied = fs::read(path).and_then(|bytes| riff_core::persist::write_atomic(&backup, &bytes));
+  let backup_at = |suffix: String| {
+    let mut backup = name.to_os_string();
+    backup.push(suffix);
+    path.with_file_name(backup)
+  };
+  let copied = fs::read(path).and_then(|bytes| {
+    let first = backup_at(format!(".v{version}.bak"));
+    let candidates = std::iter::once(first)
+      .chain((1..=MAX_BACKUPS).map(|k| backup_at(format!(".v{version}.{k}.bak"))));
+    for backup in candidates {
+      match fs::read(&backup) {
+        Ok(existing) if existing == bytes => return Ok(()),
+        Ok(_) => continue,
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
+          return riff_core::persist::write_atomic(&backup, &bytes);
+        }
+        Err(err) => return Err(err),
+      }
+    }
+    // Every slot holds other bytes: refresh the last one rather than lock the file for good.
+    riff_core::persist::write_atomic(&backup_at(format!(".v{version}.{MAX_BACKUPS}.bak")), &bytes)
+  });
   if let Err(err) = copied {
     tracing::warn!(path = %path.display(), error = %err, "keeping a copy of a newer file failed, file locked for this session");
     Store::for_path(path).lock_writes();
@@ -1387,6 +1435,111 @@ mod tests {
     assert!(!by_id.is_same(&by_url, "ytmusic"));
   }
 
+  const VIDEO: &str = "dQw4w9WgXcQ";
+
+  fn on(platform: Option<&str>, id: &str) -> Track {
+    Track {
+      id: Some(id.into()),
+      platform: platform.map(str::to_string),
+      ..Track::default()
+    }
+  }
+
+  #[test]
+  fn youtube_and_ytmusic_share_one_identity_for_a_video_id() {
+    let youtube = on(Some("youtube"), VIDEO);
+    let ytmusic = on(Some("ytmusic"), VIDEO);
+    assert!(youtube.is_same(&ytmusic, DEFAULT_PLATFORM));
+    assert!(youtube.is_same(&ytmusic, "soundcloud"));
+    assert_eq!(
+      youtube.canonical_id("soundcloud"),
+      format!("ytmusic:{VIDEO}")
+    );
+    assert_eq!(
+      ytmusic.canonical_id(DEFAULT_PLATFORM),
+      format!("ytmusic:{VIDEO}")
+    );
+    assert_eq!(youtube.platform.as_deref(), Some("youtube"));
+  }
+
+  #[test]
+  fn a_track_without_platform_follows_the_default_platform() {
+    let bare = on(None, VIDEO);
+    assert_eq!(bare.canonical_id("youtube"), format!("ytmusic:{VIDEO}"));
+    assert_eq!(bare.canonical_id("ytmusic"), format!("ytmusic:{VIDEO}"));
+    assert_eq!(
+      on(Some(""), VIDEO).canonical_id("youtube"),
+      format!("ytmusic:{VIDEO}")
+    );
+    assert_eq!(
+      bare.canonical_id("soundcloud"),
+      format!("soundcloud:{VIDEO}")
+    );
+  }
+
+  #[test]
+  fn non_video_ids_keep_their_platform() {
+    for id in ["cand_abc1234", "abcdefghij", "abcdefghijkl", "dQw4w9WgXc!"] {
+      assert_eq!(
+        on(Some("youtube"), id).canonical_id(DEFAULT_PLATFORM),
+        format!("youtube:{id}")
+      );
+    }
+    let by_url = Track {
+      url: Some("https://youtu.be/x".into()),
+      platform: Some("youtube".into()),
+      ..Track::default()
+    };
+    assert_eq!(
+      by_url.canonical_id(DEFAULT_PLATFORM),
+      "youtube:https://youtu.be/x"
+    );
+    let by_text = Track {
+      title: Some("T".into()),
+      artist: Some("A".into()),
+      duration: Some(10.0),
+      platform: Some("youtube".into()),
+      ..Track::default()
+    };
+    assert_eq!(by_text.canonical_id(DEFAULT_PLATFORM), "youtube:t|a|10");
+  }
+
+  #[test]
+  fn local_and_soundcloud_identities_are_unchanged() {
+    for platform in ["local", "soundcloud"] {
+      let track = on(Some(platform), VIDEO);
+      assert_eq!(
+        track.canonical_id(DEFAULT_PLATFORM),
+        format!("{platform}:{VIDEO}")
+      );
+      assert!(!track.is_same(&on(Some("ytmusic"), VIDEO), DEFAULT_PLATFORM));
+    }
+  }
+
+  #[test]
+  fn normalize_key_rewrites_only_youtube_video_keys() {
+    use std::borrow::Cow;
+    assert_eq!(
+      normalize_key(&format!("youtube:{VIDEO}")),
+      format!("ytmusic:{VIDEO}")
+    );
+    let kept = [
+      format!("ytmusic:{VIDEO}"),
+      "youtube:https://youtu.be/x".to_string(),
+      "youtube:".to_string(),
+      String::new(),
+      format!("soundcloud:{VIDEO}"),
+      "youtube:t|a|10".to_string(),
+      VIDEO.to_string(),
+    ];
+    for key in &kept {
+      assert!(
+        matches!(normalize_key(key), Cow::Borrowed(same) if same == key),
+        "{key}"
+      );
+    }
+  }
+
   #[test]
   fn the_thumbnail_falls_back_on_the_youtube_id() {
     let track = Track {
@@ -1497,7 +1650,7 @@ mod tests {
     assert_eq!(data.blocked_artists, ["Blocked"]);
     assert!(data.track_renames.contains_key("ytmusic:a"));
     assert!(data.track_trims.contains_key("ytmusic:a"));
-    assert_eq!(data.wave_skips.len(), 1);
+    assert!(data.wave_skips.is_empty(), "inherited bans are purged");
     assert!(data.mix_feedback.contains_key("ratingsByMix"));
     assert_eq!(data.platform, "soundcloud");
     assert!(data.shuffle && data.repeat && data.muted && data.normalize);
@@ -1756,7 +1909,7 @@ mod tests {
     let raw: Value = serde_json::from_str(&fs::read_to_string(&path).unwrap()).unwrap();
     assert_eq!(raw["futureKey"], json!({ "a": [1, 2] }));
     assert_eq!(raw["muted"], json!(true));
-    assert_eq!(raw["version"], json!(1));
+    assert_eq!(raw["version"], json!(CURRENT_VERSION));
   }
 
   #[test]
@@ -1770,10 +1923,184 @@ mod tests {
     assert_eq!(fs::read_to_string(&backup).unwrap(), original);
     assert!(data.muted);
     assert_eq!(data.extra["futureKey"], json!(3));
-    assert_eq!(data.version, 1);
+    assert_eq!(data.version, CURRENT_VERSION);
     data.save(&path).unwrap();
     let _ = UserData::load_or_import(&path, &LegacyStorage::default(), NOW);
     assert_eq!(fs::read_to_string(&backup).unwrap(), original);
+  }
+
+  /// Two likes of one video, one per platform, a rename under the old key and inherited bans.
+  fn version_1_body() -> Map<String, Value> {
+    let Value::Object(body) = json!({
+      "favorites": [
+        { "id": VIDEO, "platform": "youtube", "title": "Liked in search", "addedAt": 2 },
+        { "id": VIDEO, "platform": "ytmusic", "addedAt": 1, "riff_rs_like_source": "youtube" },
+      ],
+      "trackRenames": { format!("youtube:{VIDEO}"): { "title": "Renamed" } },
+      "waveSkips": [ { "key": "skipped", "artist": "Skipped", "t": 1 } ],
+      "mixFeedback": { "dislikedArtists": ["Mix artist"], "dislikedTracks": [ { "key": "chosen" } ] },
+      "muted": true,
+    }) else {
+      unreachable!()
+    };
+    body
+  }
+
+  fn load(path: &Path) -> UserData {
+    UserData::load_or_import(path, &LegacyStorage::default(), NOW)
+  }
+
+  #[test]
+  fn a_version_1_file_is_migrated_once_with_a_backup() {
+    let dir = temp_dir();
+    let path = dir.join(FILE_NAME);
+    let mut body = version_1_body();
+    body.insert("version".into(), json!(1));
+    let original = Value::Object(body).to_string();
+    fs::write(&path, &original).unwrap();
+    let data = load(&path);
+    assert_eq!(data.favorites.len(), 1);
+    assert_eq!(data.favorites[0].like_source, None);
+    assert_eq!(data.favorites[0].added_at, Some(1));
+    assert!(data.track_renames.contains_key(&format!("ytmusic:{VIDEO}")));
+    assert!(data.wave_skips.is_empty());
+    assert!(!data.mix_feedback.contains_key("dislikedArtists"));
+    assert!(data.mix_feedback.contains_key("dislikedTracks"));
+    let backup = dir.join("user-data.json.v1.bak");
+    assert_eq!(fs::read_to_string(&backup).unwrap(), original);
+    data.save(&path).unwrap();
+    let raw: Value = serde_json::from_str(&fs::read_to_string(&path).unwrap()).unwrap();
+    assert_eq!(raw["version"], json!(CURRENT_VERSION));
+    // Once: a duplicate written after the migration is no longer merged.
+    let mut again = load(&path);
+    again.favorites.push(on(Some("youtube"), VIDEO));
+    let skipped = Track {
+      artist: Some("A".into()),
+      title: Some("T".into()),
+      ..on(Some("ytmusic"), VIDEO)
+    };
+    again.record_wave_skip(&skipped, NOW);
+    again.save(&path).unwrap();
+    let reloaded = load(&path);
+    assert_eq!(reloaded.favorites.len(), 2);
+    assert_eq!(reloaded.wave_skips.len(), 1);
+    assert_eq!(fs::read_to_string(&backup).unwrap(), original);
+    assert!(corrupt_copies(&path).is_empty());
+  }
+
+  #[test]
+  fn a_file_without_version_is_migrated_like_version_1() {
+    let dir = temp_dir();
+    let path = dir.join(FILE_NAME);
+    let original = Value::Object(version_1_body()).to_string();
+    fs::write(&path, &original).unwrap();
+    let data = load(&path);
+    assert_eq!(data.favorites.len(), 1);
+    assert_eq!(
+      fs::read_to_string(dir.join("user-data.json.v1.bak")).unwrap(),
+      original
+    );
+  }
+
+  #[test]
+  fn a_downgrade_then_upgrade_keeps_a_second_backup() {
+    let dir = temp_dir();
+    let path = dir.join(FILE_NAME);
+    let first = Value::Object(version_1_body()).to_string();
+    fs::write(&path, &first).unwrap();
+    load(&path).save(&path).unwrap();
+    let mut body = version_1_body();
+    body.insert("version".into(), json!(1));
+    body.insert("volume".into(), json!(0.25));
+    let second = Value::Object(body).to_string();
+    fs::write(&path, &second).unwrap();
+    assert_eq!(load(&path).favorites.len(), 1);
+    assert_eq!(
+      fs::read_to_string(dir.join("user-data.json.v1.bak")).unwrap(),
+      first
+    );
+    assert_eq!(
+      fs::read_to_string(dir.join("user-data.json.v1.1.bak")).unwrap(),
+      second
+    );
+    // Same bytes again: no third copy.
+    fs::write(&path, &second).unwrap();
+    load(&path);
+    assert!(!dir.join("user-data.json.v1.2.bak").exists());
+  }
+
+  #[test]
+  fn a_version_1_file_without_youtube_keys_keeps_no_backup() {
+    let dir = temp_dir();
+    let path = dir.join(FILE_NAME);
+    fs::write(
+      &path,
+      json!({ "version": 1, "favorites": [ { "id": VIDEO, "platform": "ytmusic" } ] }).to_string(),
+    )
+    .unwrap();
+    assert_eq!(load(&path).favorites.len(), 1);
+    assert!(!dir.join("user-data.json.v1.bak").exists());
+  }
+
+  #[test]
+  fn a_future_file_is_neither_migrated_nor_purged() {
+    let dir = temp_dir();
+    let path = dir.join(FILE_NAME);
+    let mut body = version_1_body();
+    body.insert("version".into(), json!(99));
+    fs::write(&path, Value::Object(body).to_string()).unwrap();
+    let data = load(&path);
+    assert_eq!(data.favorites.len(), 2);
+    assert_eq!(data.wave_skips.len(), 1);
+    assert!(data.mix_feedback.contains_key("dislikedArtists"));
+    assert!(data.track_renames.contains_key(&format!("youtube:{VIDEO}")));
+    assert!(dir.join("user-data.json.v99.bak").exists());
+    assert!(!dir.join("user-data.json.v1.bak").exists());
+  }
+
+  #[test]
+  fn a_damaged_version_1_file_migrates_without_losing_other_keys() {
+    let dir = temp_dir();
+    let path = dir.join(FILE_NAME);
+    let mut body = version_1_body();
+    body.insert("version".into(), json!(1));
+    body.insert("volume".into(), json!("loud"));
+    body.insert("futureKey".into(), json!({ "a": [1] }));
+    if let Some(Value::Array(favorites)) = body.get_mut("favorites") {
+      favorites.insert(1, json!(42));
+    }
+    let original = Value::Object(body).to_string();
+    fs::write(&path, &original).unwrap();
+    let data = load(&path);
+    assert_eq!(data.favorites.len(), 1);
+    assert!(data.muted);
+    assert_eq!(data.volume, DEFAULT_VOLUME);
+    assert_eq!(data.extra["futureKey"], json!({ "a": [1] }));
+    let copies = corrupt_copies(&path);
+    assert_eq!(copies.len(), 1);
+    assert_eq!(fs::read_to_string(&copies[0]).unwrap(), original);
+    assert_eq!(
+      fs::read_to_string(dir.join("user-data.json.v1.bak")).unwrap(),
+      original
+    );
+  }
+
+  #[test]
+  fn a_riff_import_merges_the_youtube_duplicates() {
+    let (_, storage) = storage_of(&json!({
+      "devsize_favorites": json!([
+        { "id": VIDEO, "platform": "youtube", "addedAt": 5 },
+        { "id": VIDEO, "platform": "ytmusic", "addedAt": 3 },
+      ]).to_string(),
+      "riff_pinned_tracks": json!({ "favorites": [format!("youtube:{VIDEO}")] }).to_string(),
+    }));
+    let data = UserData::imported_from(&storage, NOW);
+    assert_eq!(data.favorites.len(), 1);
+    assert_eq!(data.favorites[0].added_at, Some(3));
+    assert_eq!(
+      data.pinned_tracks["favorites"],
+      json!([format!("ytmusic:{VIDEO}")])
+    );
   }
 
   #[test]

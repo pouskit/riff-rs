@@ -474,6 +474,11 @@ impl NativeSettings {
           tracing::warn!(keys = ?dropped, "native-settings.json: invalid keys dropped");
           crate::user_data::keep_copy_or_lock(settings_path, ms);
         }
+        if crate::migrate::is_before_identity(file_version)
+          && crate::migrate::track_art_v2(&mut settings.visual.track_art)
+        {
+          crate::user_data::keep_version_backup(settings_path, file_version.unwrap_or(1));
+        }
         if let Some(version) = file_version.filter(|v| *v > CURRENT_VERSION) {
           crate::user_data::keep_version_backup(settings_path, version);
         }
@@ -1221,7 +1226,7 @@ mod tests {
     assert_eq!(settings.ui_lang, "uk");
     assert_eq!(settings.ui_scale, NativeSettings::default().ui_scale);
     assert_eq!(settings.extra["futureKey"], json!(1));
-    assert_eq!(settings.version, 1);
+    assert_eq!(settings.version, CURRENT_VERSION);
     let copies = corrupt_copies(&path);
     assert_eq!(copies.len(), 1);
     assert_eq!(fs::read_to_string(&copies[0]).unwrap(), original);
@@ -1230,6 +1235,71 @@ mod tests {
       original
     );
     assert_eq!(fs::read_to_string(&path).unwrap(), original);
+  }
+
+  const VIDEO: &str = "dQw4w9WgXcQ";
+
+  fn track_art_file(version: u64) -> String {
+    json!({
+      "version": version,
+      "uiLang": "uk",
+      "visual": { "trackArt": {
+        format!("youtube:{VIDEO}"): { "banner": "https://i.ytimg.com/a.jpg", "cover": "c.png" },
+        format!("ytmusic:{VIDEO}"): { "banner": "kept.png" },
+      } },
+    })
+    .to_string()
+  }
+
+  #[test]
+  fn track_art_of_a_version_1_settings_file_is_migrated_with_a_backup() {
+    let dir = temp_dir();
+    let path = dir.join(FILE_NAME);
+    let original = track_art_file(1);
+    fs::write(&path, &original).unwrap();
+    let settings = NativeSettings::load_or_import(&path, &LegacyStorage::default());
+    assert_eq!(settings.ui_lang, "uk");
+    assert_eq!(
+      settings.visual.track_art,
+      json!({ format!("ytmusic:{VIDEO}"): { "banner": "kept.png", "cover": "c.png" } })
+    );
+    assert_eq!(
+      fs::read_to_string(dir.join("native-settings.json.v1.bak")).unwrap(),
+      original
+    );
+    settings.save(&path).unwrap();
+    let again = NativeSettings::load_or_import(&path, &LegacyStorage::default());
+    assert_eq!(again.visual.track_art, settings.visual.track_art);
+    assert_eq!(again.version, CURRENT_VERSION);
+  }
+
+  #[test]
+  fn a_future_settings_file_keeps_its_track_art() {
+    let dir = temp_dir();
+    let path = dir.join(FILE_NAME);
+    fs::write(&path, track_art_file(99)).unwrap();
+    let settings = NativeSettings::load_or_import(&path, &LegacyStorage::default());
+    assert!(
+      settings
+        .visual
+        .track_art
+        .get(format!("youtube:{VIDEO}"))
+        .is_some()
+    );
+    assert!(!dir.join("native-settings.json.v1.bak").exists());
+  }
+
+  #[test]
+  fn a_riff_import_moves_the_youtube_track_art() {
+    let (_, storage) = storage_with(
+      &json!({ "riff_track_art": json!({ format!("youtube:{VIDEO}"): { "banner": "b.png" } }).to_string() })
+        .to_string(),
+    );
+    let settings = NativeSettings::imported_from(&storage);
+    assert_eq!(
+      settings.visual.track_art,
+      json!({ format!("ytmusic:{VIDEO}"): { "banner": "b.png" } })
+    );
   }
 
   #[test]

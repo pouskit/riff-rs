@@ -234,7 +234,8 @@ pub fn load(dir: &Path, platform: &str) -> Option<Restore> {
     .as_ref()
     .and_then(|current| {
       let saved: ResumePosition = read_versioned(&dir.join(POSITION_FILE))?;
-      (saved.track == current.canonical_id(platform))
+      // A position written before the shared YouTube identity carries a `youtube:` key.
+      (crate::user_data::normalize_key(&saved.track) == current.canonical_id(platform))
         .then(|| Duration::from_millis(saved.position_ms))
     })
     .unwrap_or_default();
@@ -749,6 +750,30 @@ mod tests {
     ));
     keeper.write().unwrap();
     assert_eq!(load(&dir, "ytmusic").unwrap().position, Duration::ZERO);
+  }
+
+  #[test]
+  fn a_position_saved_under_a_youtube_key_still_applies() {
+    const VIDEO: &str = "dQw4w9WgXcQ";
+    for platform in ["ytmusic", "youtube"] {
+      let dir = TempDir::new("resume-youtube-key");
+      let keeper = Keeper::new(Some(dir.to_path_buf()));
+      let mut saved = state(&[VIDEO], 0);
+      for track in saved.queue.iter_mut().chain(saved.current.iter_mut()) {
+        track.platform = Some(platform.to_string());
+      }
+      keeper.set_state(saved);
+      keeper.set_position(ResumePosition::new(
+        format!("youtube:{VIDEO}"),
+        Duration::from_secs(30),
+      ));
+      keeper.write().unwrap();
+      assert_eq!(
+        load(&dir, "ytmusic").unwrap().position,
+        Duration::from_secs(30),
+        "{platform}"
+      );
+    }
   }
 
   #[test]

@@ -19,6 +19,7 @@ pub mod languages;
 pub mod library;
 pub mod lyrics;
 pub mod manage;
+pub mod migrate;
 pub mod motion;
 pub mod player;
 pub mod plugins;

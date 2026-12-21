@@ -16,7 +16,8 @@ use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
 use std::time::Duration;
 
 /// Version written at the root of the native files (`user-data.json`, `native-settings.json`).
-pub const CURRENT_VERSION: u64 = 1;
+/// 2: one identity for a YouTube video on `youtube` and `ytmusic` (riff-app `migrate`).
+pub const CURRENT_VERSION: u64 = 2;
 
 /// Largest JSON file loaded in memory.
 pub const MAX_FILE_BYTES: u64 = 64 * 1024 * 1024;

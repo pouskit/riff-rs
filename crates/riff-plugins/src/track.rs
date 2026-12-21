@@ -61,7 +61,25 @@ pub fn incoming(value: &Value) -> Option<Value> {
   (has_title && has_key).then_some(track)
 }
 
-/// `getTrackCanonicalId`: platform, then identifier, URL, or title, artist and duration.
+/// Platform of the identity shared by `youtube` and `ytmusic` for a video ID.
+const YOUTUBE_IDENTITY: &str = "ytmusic";
+
+/// 11-character YouTube ID. Copy of `riff_app::user_data::is_youtube_id` (this crate depends on neither riff-app
+/// nor riff-core); a riff-app test checks that both identities agree.
+fn is_youtube_id(id: &str) -> bool {
+  id.len() == 11
+    && id
+      .bytes()
+      .all(|byte| byte.is_ascii_alphanumeric() || byte == b'_' || byte == b'-')
+    && ![
+      "cand_", "dz_", "it_", "sp_", "ym_", "alb_", "local_", "track_",
+    ]
+    .iter()
+    .any(|prefix| id.len() >= prefix.len() && id[..prefix.len()].eq_ignore_ascii_case(prefix))
+}
+
+/// `getTrackCanonicalId`: platform, then identifier, URL, or title, artist and duration. A YouTube video has one
+/// identity on `youtube` and `ytmusic`.
 #[must_use]
 pub fn canonical_id(track: &Value) -> String {
   let field = |key: &str| {
@@ -76,6 +94,11 @@ pub fn canonical_id(track: &Value) -> String {
     Value::Number(number) => Some(number.to_string()),
     _ => None,
   }) {
+    let platform = if matches!(platform, "youtube" | "ytmusic") && is_youtube_id(&id) {
+      YOUTUBE_IDENTITY
+    } else {
+      platform
+    };
     return format!("{platform}:{id}");
   }
   if let Some(url) = field("url") {
@@ -159,5 +182,24 @@ mod tests {
     let e = json!({ "title": "song", "artist": "x", "duration": 119.9 });
     assert!(same_track(&d, &e));
     assert!(!same_track(&json!(null), &json!(null)));
+  }
+
+  #[test]
+  fn youtube_and_ytmusic_are_the_same_track() {
+    let youtube = json!({ "platform": "youtube", "id": "dQw4w9WgXcQ" });
+    let ytmusic = json!({ "platform": "ytmusic", "id": "dQw4w9WgXcQ" });
+    assert!(same_track(&youtube, &ytmusic));
+    assert_eq!(canonical_id(&youtube), "ytmusic:dQw4w9WgXcQ");
+    let soundcloud = json!({ "platform": "soundcloud", "id": "dQw4w9WgXcQ" });
+    assert_eq!(canonical_id(&soundcloud), "soundcloud:dQw4w9WgXcQ");
+    assert!(!same_track(&youtube, &soundcloud));
+    assert_eq!(
+      canonical_id(&json!({ "id": "dQw4w9WgXcQ" })),
+      ":dQw4w9WgXcQ"
+    );
+    assert_eq!(
+      canonical_id(&json!({ "platform": "youtube", "id": "cand_abc1234" })),
+      "youtube:cand_abc1234"
+    );
   }
 }
