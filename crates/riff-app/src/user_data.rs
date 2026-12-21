@@ -1274,19 +1274,36 @@ pub(crate) fn keep_copy_or_lock(path: &Path, ms: u64) {
   }
 }
 
-/// Copies a file written by a newer version to `<name>.v<N>.bak`, once. If the copy cannot be made, the file is
-/// never written this session.
+/// Copies a file of another version to `<name>.v<N>.bak`. When that backup already holds different bytes (a
+/// downgrade then upgrade), the copy goes to the first free `<name>.v<N>.<k>.bak`. If the copy cannot be made, the
+/// file is never written this session.
 pub(crate) fn keep_version_backup(path: &Path, version: u64) {
+  const MAX_BACKUPS: u32 = 20;
   let Some(name) = path.file_name() else {
     return;
   };
-  let mut backup = name.to_os_string();
-  backup.push(format!(".v{version}.bak"));
-  let backup = path.with_file_name(backup);
-  if backup.exists() {
-    return;
-  }
-  let copied = fs::read(path).and_then(|bytes| riff_core::persist::write_atomic(&backup, &bytes));
+  let backup_at = |suffix: String| {
+    let mut backup = name.to_os_string();
+    backup.push(suffix);
+    path.with_file_name(backup)
+  };
+  let copied = fs::read(path).and_then(|bytes| {
+    let first = backup_at(format!(".v{version}.bak"));
+    let candidates = std::iter::once(first)
+      .chain((1..=MAX_BACKUPS).map(|k| backup_at(format!(".v{version}.{k}.bak"))));
+    for backup in candidates {
+      match fs::read(&backup) {
+        Ok(existing) if existing == bytes => return Ok(()),
+        Ok(_) => continue,
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
+          return riff_core::persist::write_atomic(&backup, &bytes);
+        }
+        Err(err) => return Err(err),
+      }
+    }
+    // Every slot holds other bytes: refresh the last one rather than lock the file for good.
+    riff_core::persist::write_atomic(&backup_at(format!(".v{version}.{MAX_BACKUPS}.bak")), &bytes)
+  });
   if let Err(err) = copied {
     tracing::warn!(path = %path.display(), error = %err, "keeping a copy of a newer file failed, file locked for this session");
     Store::for_path(path).lock_writes();
@@ -1983,6 +2000,33 @@ mod tests {
       fs::read_to_string(dir.join("user-data.json.v1.bak")).unwrap(),
       original
     );
+  }
+
+  #[test]
+  fn a_downgrade_then_upgrade_keeps_a_second_backup() {
+    let dir = temp_dir();
+    let path = dir.join(FILE_NAME);
+    let first = Value::Object(version_1_body()).to_string();
+    fs::write(&path, &first).unwrap();
+    load(&path).save(&path).unwrap();
+    let mut body = version_1_body();
+    body.insert("version".into(), json!(1));
+    body.insert("volume".into(), json!(0.25));
+    let second = Value::Object(body).to_string();
+    fs::write(&path, &second).unwrap();
+    assert_eq!(load(&path).favorites.len(), 1);
+    assert_eq!(
+      fs::read_to_string(dir.join("user-data.json.v1.bak")).unwrap(),
+      first
+    );
+    assert_eq!(
+      fs::read_to_string(dir.join("user-data.json.v1.1.bak")).unwrap(),
+      second
+    );
+    // Same bytes again: no third copy.
+    fs::write(&path, &second).unwrap();
+    load(&path);
+    assert!(!dir.join("user-data.json.v1.2.bak").exists());
   }
 
   #[test]
