@@ -274,7 +274,10 @@ fn the_end_of_the_queue_with_autoplay_appends_tracks() {
     "preparation already running: wait for it"
   );
   assert_eq!(current_id(&app), "c");
-  let effects = player(&mut app, PlayerMessage::AutoplayReady(tracks(&["a", "x"])));
+  let effects = player(
+    &mut app,
+    PlayerMessage::AutoplayReady(tracks(&["a", "x"]).into()),
+  );
   assert_eq!(
     current_id(&app),
     "x",
@@ -296,7 +299,7 @@ fn autoplay_proposes_neither_liked_nor_blocked_tracks() {
   app.data.toggle_block_track(&track("x"));
   player(
     &mut app,
-    PlayerMessage::AutoplayReady(tracks(&["l", "x", "new"])),
+    PlayerMessage::AutoplayReady(tracks(&["l", "x", "new"]).into()),
   );
   assert_eq!(current_id(&app), "new");
 }
@@ -315,7 +318,7 @@ fn autoplay_skips_another_version_of_a_liked_track() {
   app.data.favorites.push(track("l"));
   player(
     &mut app,
-    PlayerMessage::AutoplayReady(vec![live, track("new")]),
+    PlayerMessage::AutoplayReady(vec![live, track("new")].into()),
   );
   assert_eq!(current_id(&app), "new");
 }
@@ -328,7 +331,7 @@ fn autoplay_without_a_result_loops_like_riff() {
   loaded(&mut app);
   audio(&mut app, AudioEvent::Position(Duration::from_secs(199)));
   audio(&mut app, AudioEvent::Ended);
-  player(&mut app, PlayerMessage::AutoplayReady(Vec::new()));
+  player(&mut app, PlayerMessage::AutoplayReady(Vec::new().into()));
   assert_eq!(current_id(&app), "a");
 }
 
@@ -339,7 +342,10 @@ fn autoplay_prepared_in_advance_starts_at_once_at_the_end() {
   ui(&mut app, UiMessage::RowActivated(ListId::Favorites, 2));
   loaded(&mut app);
   audio(&mut app, AudioEvent::Position(Duration::from_secs(6)));
-  player(&mut app, PlayerMessage::AutoplayReady(tracks(&["x"])));
+  player(
+    &mut app,
+    PlayerMessage::AutoplayReady(tracks(&["x"]).into()),
+  );
   assert_eq!(current_id(&app), "c", "not yet the end of the track");
   audio(&mut app, AudioEvent::Position(Duration::from_secs(199)));
   let effects = audio(&mut app, AudioEvent::Ended);
@@ -486,7 +492,10 @@ fn the_crossfade_also_applies_to_autoplay_prepared_in_advance() {
   ui(&mut app, UiMessage::RowActivated(ListId::Favorites, 2));
   loaded(&mut app);
   audio(&mut app, AudioEvent::Position(Duration::from_secs(6)));
-  player(&mut app, PlayerMessage::AutoplayReady(tracks(&["x"])));
+  player(
+    &mut app,
+    PlayerMessage::AutoplayReady(tracks(&["x"]).into()),
+  );
   let effects = audio(&mut app, AudioEvent::Position(Duration::from_secs(194)));
   assert_eq!(current_id(&app), "x");
   assert_eq!(resolved(&effects).unwrap().1, Some(6));
@@ -507,7 +516,10 @@ fn the_crossfade_waits_for_autoplay_results() {
     "the track continues during the search"
   );
   audio(&mut app, AudioEvent::Ended);
-  let effects = player(&mut app, PlayerMessage::AutoplayReady(tracks(&["x"])));
+  let effects = player(
+    &mut app,
+    PlayerMessage::AutoplayReady(tracks(&["x"]).into()),
+  );
   assert_eq!(current_id(&app), "x");
   assert_eq!(resolved(&effects).unwrap().1, Some(6));
   assert!(!effects.contains(&Effect::AudioPause));
@@ -540,7 +552,10 @@ fn a_manual_choice_cancels_the_crossfade_in_waiting() {
   let effects = play_first(&mut app);
   assert_eq!(resolved(&effects).unwrap().1, None);
   loaded(&mut app);
-  player(&mut app, PlayerMessage::AutoplayReady(tracks(&["x"])));
+  player(
+    &mut app,
+    PlayerMessage::AutoplayReady(tracks(&["x"]).into()),
+  );
   assert_eq!(
     current_id(&app),
     "a",
@@ -1154,7 +1169,11 @@ fn playing_a_result_records_it_in_the_search_history() {
   ui(&mut app, UiMessage::RowActivated(ListId::Search, 1));
   assert_eq!(current_id(&app), "b");
   assert_eq!(app.data.search_history[0].kind.as_deref(), Some("track"));
-  assert_eq!(app.player.queue.len(), 2);
+  assert_eq!(
+    app.player.queue.len(),
+    1,
+    "the sound alone: its radio follows"
+  );
 }
 
 #[test]
@@ -2653,7 +2672,7 @@ fn the_artist_page_filters_albums_and_shows_five_tracks_first() {
 }
 
 #[test]
-fn playing_from_the_artist_page_queues_all_its_tracks() {
+fn playing_from_the_artist_page_starts_the_radio_of_the_track() {
   let mut app = app();
   ui(&mut app, UiMessage::OpenArtist("Muse".to_string()));
   let run = app.ui.artist.run;
@@ -2662,8 +2681,9 @@ fn playing_from_the_artist_page_queues_all_its_tracks() {
     UiMessage::Reply(ReplyTag::Artist { run }, Ok(artist_reply())),
   );
   ui(&mut app, UiMessage::RowActivated(ListId::Artist, 1));
-  assert_eq!(app.player.queue.len(), 6);
-  assert_eq!(app.player.index, Some(1));
+  assert_eq!(ids(&app.player.queue), ["2"]);
+  assert_eq!(app.player.index, Some(0));
+  assert!(app.player.radio && app.player.radio_seed.is_some());
 }
 
 #[test]
@@ -2926,6 +2946,7 @@ fn the_row_menu_has_the_entries_of_riff_for_its_list() {
       "Remove from Favorites",
       "Add to playlist",
       "Add to queue",
+      "Start radio",
       "Pin to sidebar",
       "Share link",
       "Download",
@@ -4778,7 +4799,7 @@ fn a_click_on_an_upcoming_title_plays_that_index_of_the_queue() {
 }
 
 #[test]
-fn a_click_on_a_recent_title_plays_it_in_the_list_of_the_recent_titles() {
+fn a_click_on_a_recent_title_plays_it_alone_and_starts_its_radio() {
   let mut app = app_with(UserData {
     history: numbered(100),
     favorites: numbered(3),
@@ -4789,12 +4810,13 @@ fn a_click_on_a_recent_title_plays_it_in_the_list_of_the_recent_titles() {
   assert_eq!(current_id(&app), "t5");
   assert_eq!(
     app.player.queue.len(),
-    40,
-    "the queue becomes the 40 recents"
+    1,
+    "the sound alone: its radio follows"
   );
-  assert_eq!(app.player.index, Some(5));
+  assert!(app.player.radio_seed.is_some());
+  assert_eq!(app.player.index, Some(0));
   assert!(resolved(&effects).is_some());
-  assert!(!app.player.radio && !app.player.my_wave);
+  assert!(app.player.radio && !app.player.my_wave);
 }
 
 #[test]
@@ -5556,4 +5578,315 @@ fn a_wake_leaves_the_stream_alone() {
   assert_eq!(player(&mut app, PlayerMessage::Woke), Vec::new());
   assert_eq!(app.player.token, token);
   assert!(app.playback.is_playing && !app.player.loading);
+}
+
+/// `(path, body)` of the radio request among the effects.
+fn radio_request(effects: &[Effect]) -> Option<(&'static str, Value)> {
+  effects.iter().find_map(|effect| match effect {
+    Effect::CoreJson {
+      tag: ReplyTag::RadioRefill,
+      path,
+      body: Some(body),
+      ..
+    } => serde_json::from_str(body).ok().map(|body| (*path, body)),
+    _ => None,
+  })
+}
+
+fn youtube_track(id: &str) -> Track {
+  Track {
+    id: Some(id.to_string()),
+    title: Some("Alors on danse".to_string()),
+    artist: Some("Stromae".to_string()),
+    duration: Some(206.0),
+    platform: Some("ytmusic".to_string()),
+    ..Track::default()
+  }
+}
+
+fn start_radio(app: &mut App, track: Track) -> Vec<Effect> {
+  ui(
+    app,
+    UiMessage::Track(Box::new(track), TrackCommand::StartRadio),
+  )
+}
+
+#[test]
+fn the_track_menu_offers_start_radio_for_rows_and_the_current_track() {
+  let mut app = app();
+  ui(
+    &mut app,
+    UiMessage::RowMenu(ListId::Favorites, 0, Point::ORIGIN),
+  );
+  let menu = app.menu.take().expect("row menu");
+  let item = menu
+    .items
+    .iter()
+    .find(|item| item.label == "Start radio")
+    .expect("Start radio");
+  assert!(item.icon.is_some());
+  play_first(&mut app);
+  ui(&mut app, UiMessage::CurrentMenu(Point::ORIGIN));
+  assert!(
+    app
+      .menu
+      .as_ref()
+      .is_some_and(|menu| menu.items.iter().any(|item| item.label == "Start radio"))
+  );
+}
+
+#[test]
+fn start_radio_queues_the_track_alone_and_asks_the_core_for_its_radio() {
+  let mut app = app();
+  let effects = start_radio(&mut app, youtube_track("SXoQHp2cQQc"));
+  assert_eq!(ids(&app.player.queue), ["SXoQHp2cQQc"]);
+  assert!(app.player.radio && !app.player.my_wave);
+  assert_eq!(
+    app
+      .player
+      .radio_seed
+      .as_ref()
+      .and_then(|seed| seed.id.as_deref()),
+    Some("SXoQHp2cQQc")
+  );
+  assert_eq!(app.player.radio_continuation, None);
+  assert!(resolved(&effects).is_some());
+  let (path, body) = radio_request(&effects).expect("radio request");
+  assert_eq!(path, "/api/radio");
+  assert_eq!(body["videoId"], "SXoQHp2cQQc");
+  assert_eq!(body["artist"], "Stromae");
+  assert_eq!(body["title"], "Alors on danse");
+  assert_eq!(body["duration"], 206.0);
+  assert_eq!(body["limit"], 25);
+  assert!(body.get("continuation").is_none());
+  assert!(
+    effects
+      .iter()
+      .any(|effect| matches!(effect, Effect::Toast(text, _) if text == "Radio: Alors on danse"))
+  );
+}
+
+#[test]
+fn a_local_track_radio_has_no_video_id() {
+  let mut app = app();
+  let mut local = youtube_track("local_1a2b3c");
+  local.platform = Some("local".to_string());
+  local.url = Some("C:/Music/song.mp3".to_string());
+  let effects = start_radio(&mut app, local);
+  let (path, body) = radio_request(&effects).expect("radio request");
+  assert_eq!(path, "/api/radio");
+  assert!(body.get("videoId").is_none());
+  assert_eq!(body["artist"], "Stromae");
+  assert_eq!(body["title"], "Alors on danse");
+}
+
+#[test]
+fn a_radio_refill_sends_the_continuation_received_before() {
+  let mut app = app();
+  start_radio(&mut app, youtube_track("SXoQHp2cQQc"));
+  loaded(&mut app);
+  let reply =
+    json!({ "success": true, "continuation": "TOKEN_1", "tracks": tracks(&["n1", "n2"]) });
+  ui(&mut app, UiMessage::Reply(ReplyTag::RadioRefill, Ok(reply)));
+  assert_eq!(app.player.radio_continuation.as_deref(), Some("TOKEN_1"));
+  assert_eq!(ids(&app.player.queue), ["SXoQHp2cQQc", "n1", "n2"]);
+  let effects = player(&mut app, PlayerMessage::Next);
+  let (path, body) = radio_request(&effects).expect("refill after the next track");
+  assert_eq!(path, "/api/radio");
+  assert_eq!(body["continuation"], "TOKEN_1");
+  assert_eq!(body["videoId"], "SXoQHp2cQQc");
+  let reply = json!({ "success": true, "continuation": null, "tracks": tracks(&["n3"]) });
+  ui(&mut app, UiMessage::Reply(ReplyTag::RadioRefill, Ok(reply)));
+  assert_eq!(app.player.radio_continuation, None);
+}
+
+#[test]
+fn an_empty_radio_reply_at_the_end_of_the_queue_says_so() {
+  let mut app = app();
+  start_radio(&mut app, youtube_track("SXoQHp2cQQc"));
+  loaded(&mut app);
+  audio(&mut app, AudioEvent::Position(Duration::from_secs(199)));
+  audio(&mut app, AudioEvent::Ended);
+  assert!(app.ui.radio_waiting);
+  let reply = json!({ "success": true, "source": "deezer", "tracks": [], "continuation": null });
+  let effects = ui(&mut app, UiMessage::Reply(ReplyTag::RadioRefill, Ok(reply)));
+  assert!(
+    effects
+      .iter()
+      .any(|effect| matches!(effect, Effect::Toast(text, _) if text == "Radio unavailable"))
+  );
+  assert!(!app.ui.radio_waiting);
+}
+
+#[test]
+fn clicking_a_result_or_an_artist_track_starts_its_radio() {
+  let mut app = app();
+  searching(&mut app, "daft");
+  let token = app.ui.search.token;
+  ui(
+    &mut app,
+    UiMessage::Reply(ReplyTag::Search { token }, Ok(results(&["a", "b"]))),
+  );
+  let effects = ui(&mut app, UiMessage::RowActivated(ListId::Search, 1));
+  assert_eq!(ids(&app.player.queue), ["b"]);
+  assert!(app.player.radio);
+  assert_eq!(radio_request(&effects).expect("radio").0, "/api/radio");
+  ui(
+    &mut app,
+    UiMessage::Reply(ReplyTag::RadioRefill, Ok(json!({}))),
+  );
+  ui(&mut app, UiMessage::OpenArtist("Muse".to_string()));
+  let run = app.ui.artist.run;
+  ui(
+    &mut app,
+    UiMessage::Reply(ReplyTag::Artist { run }, Ok(artist_reply())),
+  );
+  let effects = ui(&mut app, UiMessage::RowActivated(ListId::Artist, 0));
+  assert_eq!(ids(&app.player.queue), ["1"]);
+  assert_eq!(
+    app
+      .player
+      .radio_seed
+      .as_ref()
+      .and_then(|seed| seed.id.as_deref()),
+    Some("1")
+  );
+  assert_eq!(radio_request(&effects).expect("radio").0, "/api/radio");
+}
+
+#[test]
+fn clicking_a_favorite_keeps_the_list_as_the_queue_without_radio() {
+  let mut app = app();
+  let effects = ui(&mut app, UiMessage::RowActivated(ListId::Favorites, 1));
+  assert_eq!(ids(&app.player.queue), ["a", "b", "c"]);
+  assert!(!app.player.radio && app.player.radio_seed.is_none());
+  assert!(radio_request(&effects).is_none());
+}
+
+#[test]
+fn the_sidebar_and_recent_tracks_start_their_radio() {
+  let mut app = app();
+  let effects = ui(
+    &mut app,
+    UiMessage::SidebarPlayTrack(Box::new(youtube_track("SXoQHp2cQQc"))),
+  );
+  assert!(app.player.radio_seed.is_some());
+  assert_eq!(radio_request(&effects).expect("radio").0, "/api/radio");
+  ui(
+    &mut app,
+    UiMessage::Reply(ReplyTag::RadioRefill, Ok(json!({}))),
+  );
+  app.data.history = vec![youtube_track("dQw4w9WgXcQ")];
+  let effects = ui(&mut app, UiMessage::QueuePanelPlayRecent(0));
+  assert_eq!(ids(&app.player.queue), ["dQw4w9WgXcQ"]);
+  assert_eq!(
+    radio_request(&effects).expect("radio").1["videoId"],
+    "dQw4w9WgXcQ"
+  );
+}
+
+#[test]
+fn playing_a_list_ends_the_track_radio() {
+  let mut app = app();
+  start_radio(&mut app, youtube_track("SXoQHp2cQQc"));
+  ui(
+    &mut app,
+    UiMessage::Reply(
+      ReplyTag::RadioRefill,
+      Ok(json!({ "continuation": "TOKEN_1", "tracks": tracks(&["n1"]) })),
+    ),
+  );
+  ui(&mut app, UiMessage::FavoritesPlay);
+  assert!(!app.player.radio);
+  assert!(app.player.radio_seed.is_none() && app.player.radio_continuation.is_none());
+}
+
+#[test]
+fn for_you_keeps_the_vibe_route_and_no_seed() {
+  let mut app = app();
+  app.ui.home.wave = tracks(&["w"]);
+  let effects = player(&mut app, PlayerMessage::PlayMyWave);
+  assert!(app.player.radio && app.player.radio_seed.is_none());
+  assert_eq!(radio_request(&effects).expect("refill").0, "/api/vibe");
+}
+
+#[test]
+fn autoplay_at_the_end_of_a_list_uses_the_last_track_as_seed_not_the_profile() {
+  let mut app = app();
+  app.data.autoplay = true;
+  ui(&mut app, UiMessage::RowActivated(ListId::Favorites, 2));
+  loaded(&mut app);
+  let effects = audio(&mut app, AudioEvent::Position(Duration::from_secs(6)));
+  let (seed, body) = effects
+    .iter()
+    .find_map(|effect| match effect {
+      Effect::PrepareAutoplay { seed, body } => Some((seed, body)),
+      _ => None,
+    })
+    .expect("autoplay preparation");
+  assert_eq!(seed.id.as_deref(), Some("c"));
+  assert_eq!(body["title"], "Track c");
+  assert_eq!(body["artist"], "Artiste c");
+  assert_eq!(body["limit"], 25);
+  assert!(body.get("clientProfile").is_none() && body.get("seeds").is_none());
+  assert!(body.get("favorites").is_none() && body.get("history").is_none());
+}
+
+#[test]
+fn autoplay_found_makes_a_radio_that_keeps_its_seed_and_continuation() {
+  let mut app = app();
+  app.data.autoplay = true;
+  ui(&mut app, UiMessage::RowActivated(ListId::Favorites, 2));
+  loaded(&mut app);
+  audio(&mut app, AudioEvent::Position(Duration::from_secs(6)));
+  let found = crate::ui::AutoplayFound {
+    tracks: tracks(&["x", "y"]),
+    continuation: Some("TOKEN_A".to_string()),
+    seed: Some(track("c")),
+  };
+  audio(&mut app, AudioEvent::Position(Duration::from_secs(199)));
+  audio(&mut app, AudioEvent::Ended);
+  let effects = player(&mut app, PlayerMessage::AutoplayReady(Box::new(found)));
+  assert_eq!(current_id(&app), "x");
+  assert!(app.player.radio);
+  assert_eq!(
+    app
+      .player
+      .radio_seed
+      .as_ref()
+      .and_then(|seed| seed.id.as_deref()),
+    Some("c")
+  );
+  assert_eq!(app.player.radio_continuation.as_deref(), Some("TOKEN_A"));
+  assert!(
+    effects
+      .iter()
+      .any(|effect| matches!(effect, Effect::Toast(text, _) if text == "Radio: Track c"))
+  );
+}
+
+#[test]
+fn the_queue_keys_stay_in_the_avoid_list_with_two_hundred_wave_skips() {
+  let mut app = app();
+  let now = riff_core::util::now_millis() as i64;
+  for n in 0..200 {
+    app.data.record_wave_skip(&track(&format!("s{n}")), now);
+  }
+  let effects = start_radio(&mut app, youtube_track("SXoQHp2cQQc"));
+  let (_, body) = radio_request(&effects).expect("radio request");
+  let keys = body["avoid"]["keys"].as_array().expect("keys");
+  assert_eq!(keys[0], "stromae::alors on danse");
+  assert_eq!(keys.len(), 120);
+  let ids = body["avoid"]["ids"].as_array().expect("ids");
+  assert_eq!(ids[0], "SXoQHp2cQQc");
+  ui(
+    &mut app,
+    UiMessage::Reply(ReplyTag::RadioRefill, Ok(json!({ "tracks": [] }))),
+  );
+  app.ui.home.wave = tracks(&["w"]);
+  let effects = player(&mut app, PlayerMessage::PlayMyWave);
+  let (path, body) = radio_request(&effects).expect("vibe request");
+  assert_eq!(path, "/api/vibe");
+  assert_eq!(body["avoid"]["keys"][0], "artiste w::track w");
+  assert_eq!(body["avoid"]["keys"].as_array().expect("keys").len(), 120);
 }

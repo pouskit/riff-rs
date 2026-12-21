@@ -93,7 +93,6 @@ pub const UI_KEYS: &[&str] = &[
   "Artist",
   "Auto (album)",
   "Autoplay similar tracks",
-  "Autoplay: similar tracks",
   "Banners",
   "Based on your taste",
   "Bio",
@@ -781,6 +780,9 @@ pub const UI_KEYS: &[&str] = &[
   "Discovery mode",
   "For you and the radio skip your liked tracks and favorite artists, only similar ones",
   "Your YouTube session can't be read on this PC. Sign in again.",
+  "Start radio",
+  "Radio: {title}",
+  "Radio unavailable",
 ];
 
 const ENGLISH: &str = "en";
@@ -1043,6 +1045,25 @@ mod tests {
         );
       }
     }
+  }
+
+  #[test]
+  fn radio_labels_are_translated() {
+    let keys = ["Start radio", "Radio: {title}", "Radio unavailable"];
+    for lang in ["fr", "ru", "uk"] {
+      let i18n = I18n::load(lang, &empty_cache());
+      for key in keys {
+        assert!(UI_KEYS.contains(&key), "{key} missing from UI_KEYS");
+        assert!(
+          i18n.translated(key).is_some(),
+          "{key} untranslated in {lang}"
+        );
+      }
+    }
+    assert_eq!(
+      I18n::load("fr", &empty_cache()).t("Radio: {title}"),
+      "Radio : {title}"
+    );
   }
 
   #[test]

@@ -123,5 +123,8 @@
  "Cache renders on disk": "Mettre les rendus en cache sur le disque",
  "Force the Windows wallpaper style": "Forcer le style de fond d'écran Windows",
  "Restore the previous wallpaper when disabled": "Restaurer le fond d'écran précédent à la désactivation",
- "Reset": "Réinitialiser"
+ "Reset": "Réinitialiser",
+ "Start radio": "Lancer la radio",
+ "Radio: {title}": "Radio : {title}",
+ "Radio unavailable": "Radio indisponible"
 }

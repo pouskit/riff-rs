@@ -11,10 +11,12 @@ use crate::stream::ResolveOptions;
 use crate::theme::{icons, tokens};
 use crate::track_sort;
 use crate::ui::{
-  ArtistCard, ArtistTab, ListId, Modal, PlayerMessage, ReplyTag, RowPress, SearchFilter,
-  SidebarDrag, SidebarTab, TrackCommand, UiMessage,
+  ArtistCard, ArtistTab, AutoplayFound, ListId, Modal, PlayerMessage, ReplyTag, RowPress,
+  SearchFilter, SidebarDrag, SidebarTab, TrackCommand, UiMessage,
 };
-use crate::user_data::{DailyMix, DailyMixes, SavedAlbum, SortMode, Track, TrackCache, UserData};
+use crate::user_data::{
+  DailyMix, DailyMixes, SavedAlbum, SortMode, Track, TrackCache, UserData, is_youtube_id,
+};
 use crate::widgets::menu::{Menu, MenuItem};
 use crate::widgets::toast::ToastKind;
 use riff_audio::{AudioError, Event as AudioEvent};
@@ -39,6 +41,8 @@ const WAVE_MIN_TRACKS: usize = 5;
 const WAVE_SKIP_BEFORE: Duration = Duration::from_secs(12);
 const VOLUME_STEP: f32 = 0.05;
 const MIX_LIMIT: u32 = 20;
+const RADIO_LIMIT: u32 = 25;
+const RADIO_AVOID_MAX: usize = 120;
 const MIX_MIN_TRACKS: usize = 8;
 const QUICK_RECENT: usize = 5;
 /// Name of the playlist and of the file when exporting liked tracks.
@@ -298,7 +302,7 @@ impl App {
     let Some(start) = list.iter().position(|track| !data.is_blocked(track)) else {
       return vec![toast_effect("All these tracks are blocked")];
     };
-    self.player.radio = false;
+    self.player.stop_radio();
     self.player.my_wave = false;
     let first = list[start].clone();
     self.replace_queue(first, list, start, Some(scope));
@@ -340,30 +344,29 @@ impl App {
     if list == ListId::Search {
       self.data.record_search_track(&track, now_ms());
     }
-    if list != ListId::Queue {
-      self.player.radio = false;
-      self.player.my_wave = false;
-    }
     self.ui.search.history_open = false;
-    let platform = self.platform();
-    if list == ListId::Pinned {
-      self.replace_queue(track.clone(), vec![track], 0, None);
-    } else {
+    if list == ListId::Queue {
+      // The queue keeps its origin: context, radio and shuffle stay the current ones.
+      let platform = self.platform();
       let queue = self.list_as_queue(list);
-      let start = queue
-        .iter()
-        .position(|at| at.is_same(&track, &platform))
-        .unwrap_or(index);
-      if list == ListId::Queue {
-        // The queue keeps its origin: context and shuffle stay the current ones.
-        let scope = self.player.scope.clone();
-        self.player.play_list(track, queue, index, &platform);
-        self.player.scope = scope;
-      } else {
-        let scope = self.list_scope(list);
-        self.replace_queue(track, queue, start, scope);
-      }
+      let scope = self.player.scope.clone();
+      self.player.play_list(track, queue, index, &platform);
+      self.player.scope = scope;
+      return self.start_current(None);
     }
+    self.player.my_wave = false;
+    if starts_radio(list) {
+      return self.start_track_radio(track);
+    }
+    self.player.stop_radio();
+    let platform = self.platform();
+    let queue = self.list_as_queue(list);
+    let start = queue
+      .iter()
+      .position(|at| at.is_same(&track, &platform))
+      .unwrap_or(index);
+    let scope = self.list_scope(list);
+    self.replace_queue(track, queue, start, scope);
     self.start_current(None)
   }
 
@@ -398,11 +401,8 @@ impl App {
     if self.jam.is_some() {
       return self.jam_play_now(vec![full]);
     }
-    self.player.radio = false;
-    self.player.my_wave = false;
     self.ui.search.history_open = false;
-    self.replace_queue(full.clone(), vec![full], 0, None);
-    self.start_current(None)
+    self.start_track_radio(full)
   }
 
   /// `playTrack(tr, recent, recent.indexOf(tr))`: the displayed recents become the queue.
@@ -414,10 +414,32 @@ impl App {
     if self.jam.is_some() {
       return self.jam_play_now(vec![track]);
     }
-    self.player.radio = false;
+    self.start_track_radio(track)
+  }
+
+  fn radio_toast(&self, seed: &Track) -> Effect {
+    toast_effect(
+      &self
+        .i18n
+        .t("Radio: {title}")
+        .replace("{title}", seed.title_text()),
+    )
+  }
+
+  /// The track alone in the queue, then its radio: the core finds the similar tracks from the track itself.
+  fn start_track_radio(&mut self, track: Track) -> Vec<Effect> {
+    if let Some(blocked) = self.jam_unavailable() {
+      return blocked;
+    }
+    let toast = self.radio_toast(&track);
+    self.replace_queue(track.clone(), vec![track.clone()], 0, None);
+    self.player.radio = true;
     self.player.my_wave = false;
-    self.replace_queue(track, recent, index, None);
-    self.start_current(None)
+    self.player.radio_seed = Some(track);
+    self.player.radio_continuation = None;
+    let mut effects = self.start_current(None);
+    effects.push(toast);
+    effects
   }
 
   /// Starts the current track at a given position.
@@ -642,47 +664,21 @@ impl App {
     }
   }
 
+  /// Autoplay at the end of a list: the radio of the last track, never the global profile.
   fn prepare_autoplay(&mut self) -> Vec<Effect> {
     if self.ui.autoplay_loading {
       return Vec::new();
     }
+    let Some(seed) = self.player.current.clone() else {
+      return Vec::new();
+    };
     self.ui.autoplay_loading = true;
-    let current = self.player.current.as_ref();
-    let mut artists: Vec<String> = current
-      .and_then(|track| track.artist.as_deref())
-      .map(library::autoplay_artists)
-      .unwrap_or_default();
-    let mut counts: Vec<(String, u32)> = Vec::new();
-    for artist in self
-      .player
-      .queue
-      .iter()
-      .flat_map(|track| library::autoplay_artists(track.artist.as_deref().unwrap_or("")))
-    {
-      match counts.iter_mut().find(|(name, _)| *name == artist) {
-        Some(entry) => entry.1 += 1,
-        None => counts.push((artist, 1)),
-      }
-    }
-    counts.sort_by_key(|(_, count)| std::cmp::Reverse(*count));
-    for (name, _) in counts {
-      if !artists
-        .iter()
-        .any(|known| known.eq_ignore_ascii_case(&name))
-      {
-        artists.push(name);
-      }
-    }
-    artists.truncate(4);
-    let profile = self.data.taste_profile(8, now_ms());
-    let payload = json!({
-      "platform": "youtube",
-      "limit": 12,
-      "clientProfile": profile,
-      "seeds": profile["seeds"],
-      "avoid": self.data.wave_avoid(now_ms()),
-    });
-    vec![Effect::PrepareAutoplay { artists, payload }]
+    let avoid = self.data.wave_avoid(now_ms());
+    let body = self.radio_body(&seed, None, &avoid);
+    vec![Effect::PrepareAutoplay {
+      seed: Box::new(seed),
+      body,
+    }]
   }
 
   /// `buildAutoplayCandidates`: autoplay never proposes the queue, the recent history, a blocked track, a liked
@@ -729,20 +725,23 @@ impl App {
       .collect()
   }
 
-  fn autoplay_ready(&mut self, found: Vec<Track>) -> Vec<Effect> {
+  fn autoplay_ready(&mut self, found: AutoplayFound) -> Vec<Effect> {
     self.ui.autoplay_loading = false;
     if self.jam.is_some() {
       // The queue belongs to the jam: a late response does not extend it.
       self.ui.autoplay_waiting = false;
       return Vec::new();
     }
-    let usable = self.usable_autoplay(found);
+    let found = AutoplayFound {
+      tracks: self.usable_autoplay(found.tracks),
+      ..found
+    };
     if !self.ui.autoplay_waiting {
-      self.ui.autoplay_found = Some(usable);
+      self.ui.autoplay_found = Some(found);
       return Vec::new();
     }
     self.ui.autoplay_waiting = false;
-    if usable.is_empty() {
+    if found.tracks.is_empty() {
       let data = &self.data;
       let in_jam = self.jam.is_some();
       let step = self
@@ -750,22 +749,22 @@ impl App {
         .advance(&|track| !in_jam && data.is_blocked(track));
       return self.apply_next(step, None);
     }
-    let step = self.player.append_autoplay(usable);
-    let mut effects = vec![toast_effect("Autoplay: similar tracks")];
+    let step = self.player.append_autoplay(found.tracks);
+    let mut effects = Vec::new();
+    if let Some(seed) = found.seed {
+      effects.push(self.radio_toast(&seed));
+      self.player.radio_seed = Some(seed);
+      self.player.radio_continuation = found.continuation;
+    }
     effects.extend(self.apply_next(step, None));
     effects
   }
 
-  fn request_radio_refill(&mut self) -> Vec<Effect> {
-    if self.ui.radio_loading {
-      return Vec::new();
-    }
-    self.ui.radio_loading = true;
-    // Same body as the home: without liked tracks or profile, the engine suggests the liked tracks and their artists again.
-    let mut body = self.data.vibe_payload(12, false, now_ms());
-    let avoid = body["avoid"].take();
-    let tail = self.player.queue.len().saturating_sub(60);
-    let queue = &self.player.queue[tail..];
+  /// Keys and ids of the end of the queue (most recent first), then those already to avoid, without duplicates,
+  /// 120 at most: the end of the queue is never cut by a long list of skips.
+  fn radio_avoid(&self, avoid: &Value) -> Value {
+    let queue = &self.player.queue;
+    let tail = queue.len().saturating_sub(60);
     let radio_key = |track: &Track| {
       format!(
         "{}::{}",
@@ -773,17 +772,35 @@ impl App {
         track.title.as_deref().unwrap_or("").trim().to_lowercase()
       )
     };
-    let mut ids: Vec<Value> = avoid["ids"].as_array().cloned().unwrap_or_default();
-    ids.extend(
-      queue
+    let merged = |recent: Vec<String>, known: &Value| {
+      let mut seen = HashSet::new();
+      recent
+        .into_iter()
+        .chain(
+          known
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(Value::as_str)
+            .map(str::to_string),
+        )
+        .filter(|entry| seen.insert(entry.clone()))
+        .take(RADIO_AVOID_MAX)
+        .map(Value::from)
+        .collect::<Vec<Value>>()
+    };
+    let ids = merged(
+      queue[tail..]
         .iter()
+        .rev()
         .filter_map(|track| track.id.clone())
-        .map(Value::from),
+        .collect(),
+      &avoid["ids"],
     );
-    ids.truncate(120);
-    let mut keys: Vec<Value> = avoid["keys"].as_array().cloned().unwrap_or_default();
-    keys.extend(queue.iter().map(radio_key).map(Value::from));
-    keys.truncate(120);
+    let keys = merged(
+      queue[tail..].iter().rev().map(radio_key).collect(),
+      &avoid["keys"],
+    );
     let artists: Vec<Value> = avoid["artists"]
       .as_array()
       .cloned()
@@ -791,8 +808,42 @@ impl App {
       .into_iter()
       .take(40)
       .collect();
+    json!({ "ids": ids, "keys": keys, "artists": artists })
+  }
+
+  /// Body of `/api/radio`: the seed itself (never the profile), the page to continue and what to avoid.
+  fn radio_body(&self, seed: &Track, continuation: Option<&str>, avoid: &Value) -> Value {
+    let mut body = json!({
+      "artist": seed.artist.as_deref().unwrap_or(""),
+      "title": seed.title.as_deref().unwrap_or(""),
+      "duration": seed.duration.unwrap_or(0.0),
+      "limit": RADIO_LIMIT,
+      "avoid": self.radio_avoid(avoid),
+    });
+    if let Some(id) = seed.id.as_deref().filter(|id| is_youtube_id(id)) {
+      body["videoId"] = json!(id);
+    }
+    if let Some(token) = continuation {
+      body["continuation"] = json!(token);
+    }
+    body
+  }
+
+  fn request_radio_refill(&mut self) -> Vec<Effect> {
+    if self.ui.radio_loading {
+      return Vec::new();
+    }
+    self.ui.radio_loading = true;
+    if let Some(seed) = &self.player.radio_seed {
+      let avoid = self.data.wave_avoid(now_ms());
+      let body = self.radio_body(seed, self.player.radio_continuation.as_deref(), &avoid);
+      return vec![post_json(ReplyTag::RadioRefill, "/api/radio", &body)];
+    }
+    // Same body as the home: without liked tracks or profile, the engine suggests the liked tracks and their artists again.
+    let mut body = self.data.vibe_payload(12, false, now_ms());
+    let avoid = body["avoid"].take();
     body["platform"] = json!(self.data.platform);
-    body["avoid"] = json!({ "ids": ids, "keys": keys, "artists": artists });
+    body["avoid"] = self.radio_avoid(&avoid);
     vec![post_json(ReplyTag::RadioRefill, "/api/vibe", &body)]
   }
 
@@ -801,6 +852,13 @@ impl App {
     if self.jam.is_some() {
       self.ui.radio_waiting = false;
       return Vec::new();
+    }
+    if self.player.radio_seed.is_some() {
+      self.player.radio_continuation = result
+        .as_ref()
+        .ok()
+        .and_then(|value| value["continuation"].as_str())
+        .map(str::to_string);
     }
     let incoming = result
       .map(|value| tracks_of(&value["tracks"]))
@@ -862,7 +920,12 @@ impl App {
         .player
         .advance(&|track| !in_jam && data.is_blocked(track))
     };
-    self.apply_next(step, None)
+    let mut effects = Vec::new();
+    if !added && self.player.radio_seed.is_some() {
+      effects.push(toast_effect("Radio unavailable"));
+    }
+    effects.extend(self.apply_next(step, None));
+    effects
   }
 
   /// End of the track cut: loop back in repeat mode, otherwise move to the next one (`app.js:8808`).
@@ -1296,7 +1359,7 @@ impl App {
         riff_audio::normalize::next_gain_db(&mut self.normalize, level)
           .map_or_else(Vec::new, |gain| vec![Effect::NormalizeGain(gain)])
       }
-      PlayerMessage::AutoplayReady(found) => self.autoplay_ready(found),
+      PlayerMessage::AutoplayReady(found) => self.autoplay_ready(*found),
       PlayerMessage::PlayMyWave => self.play_my_wave(),
       // Fallback: same startup as opening the window (proxy and device before any stream).
       PlayerMessage::Resume => self.start_or_hold(),
@@ -1378,6 +1441,8 @@ impl App {
     self.replace_queue(track, queue, at, None);
     self.player.radio = true;
     self.player.my_wave = my_wave;
+    self.player.radio_seed = None;
+    self.player.radio_continuation = None;
     self.start_current(None)
   }
 
@@ -2008,6 +2073,7 @@ impl App {
         tracks: vec![track],
       }),
       TrackCommand::AddToQueue if self.jam.is_some() => self.jam_add(vec![track], false),
+      TrackCommand::StartRadio => self.start_track_radio(track),
       TrackCommand::PlayNext => {
         if self.jam.is_some() {
           self.jam_add(vec![track], true)
@@ -2251,12 +2317,14 @@ impl App {
       )
       .active(pinned_to_sidebar),
     ];
-    if self.jam.is_some() {
-      items.insert(
-        3,
-        command("Play next", icons::CTX_QUEUE, TrackCommand::PlayNext),
-      );
-    }
+    items.insert(
+      3,
+      if self.jam.is_some() {
+        command("Play next", icons::CTX_QUEUE, TrackCommand::PlayNext)
+      } else {
+        command("Start radio", icons::RADIO, TrackCommand::StartRadio)
+      },
+    );
     if let Some(scope) = self.pin_scope() {
       let pinned = self.data.is_pinned(&scope, track);
       items.push(
@@ -3654,8 +3722,7 @@ Platform: {}
         if self.jam.is_some() {
           return self.jam_play_now(vec![track]);
         }
-        self.replace_queue(track.clone(), vec![track], 0, None);
-        self.start_current(None)
+        self.start_track_radio(track)
       }
       Some("artist") => {
         let name = entry.title.unwrap_or_default();
@@ -4099,6 +4166,19 @@ fn audio_error_text(err: &AudioError) -> String {
     AudioError::Source(_) => "source: cannot open (detail omitted)".to_string(),
     other => riff_core::logging::redact_urls(&other.to_string()),
   }
+}
+
+/// Rows whose click plays the sound alone, followed by its radio.
+fn starts_radio(list: ListId) -> bool {
+  matches!(
+    list,
+    ListId::Search
+      | ListId::Artist
+      | ListId::Trending
+      | ListId::Recent
+      | ListId::History
+      | ListId::Pinned
+  )
 }
 
 pub(crate) fn toast_effect(text: &str) -> Effect {

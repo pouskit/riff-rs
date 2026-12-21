@@ -14,7 +14,7 @@ use crate::util::{
   random_cand_id, random_f64, shuffle_slice, strip_youtube_topic, upgrade_artwork_url,
   value_to_string,
 };
-use futures_util::{StreamExt, stream};
+use futures_util::future;
 use regex::Regex;
 use serde_json::{Map, Value, json};
 use std::collections::{HashMap, HashSet};
@@ -1266,32 +1266,39 @@ pub async fn dz_related_tracks_of(core: &Core, id: &str) -> Vec<Value> {
     return Vec::new();
   }
 
-  let mut tops: Vec<(usize, Vec<Value>)> = stream::iter(related_list.iter().enumerate())
-    .map(|(related_index, rel_artist)| async move {
-      let rel_id = value_to_string(rel_artist.get("id"));
-      if rel_id.is_empty() {
-        return (related_index, Vec::new());
-      }
-      let top_url = format!(
-        "https://api.deezer.com/artist/{}/top?limit=15",
-        encode_uri_component(&rel_id)
-      );
-      let Some(top_data) = http_get_json(&core.net.http_client, &top_url, 6000, "Riff").await
-      else {
-        return (related_index, Vec::new());
-      };
-      let mut top_tracks = top_data
-        .get("data")
-        .and_then(Value::as_array)
-        .cloned()
-        .unwrap_or_default();
-      shuffle_slice(&mut top_tracks);
-      top_tracks.truncate(4);
-      (related_index, top_tracks)
-    })
-    .buffer_unordered(3)
-    .collect()
+  let mut tops: Vec<(usize, Vec<Value>)> = Vec::new();
+  for (chunk_index, chunk) in related_list.chunks(3).enumerate() {
+    let found = future::join_all(
+      chunk
+        .iter()
+        .enumerate()
+        .map(|(offset, rel_artist)| async move {
+          let related_index = chunk_index * 3 + offset;
+          let rel_id = value_to_string(rel_artist.get("id"));
+          if rel_id.is_empty() {
+            return (related_index, Vec::new());
+          }
+          let top_url = format!(
+            "https://api.deezer.com/artist/{}/top?limit=15",
+            encode_uri_component(&rel_id)
+          );
+          let Some(top_data) = http_get_json(&core.net.http_client, &top_url, 6000, "Riff").await
+          else {
+            return (related_index, Vec::new());
+          };
+          let mut top_tracks = top_data
+            .get("data")
+            .and_then(Value::as_array)
+            .cloned()
+            .unwrap_or_default();
+          shuffle_slice(&mut top_tracks);
+          top_tracks.truncate(4);
+          (related_index, top_tracks)
+        }),
+    )
     .await;
+    tops.extend(found);
+  }
   tops.sort_by_key(|(related_index, _)| *related_index);
 
   let mut out = Vec::new();
@@ -1457,11 +1464,14 @@ pub async fn yt_mix_tracks(core: &Core, seed: &Value) -> Vec<Value> {
 
 pub async fn gather_candidates(core: &Core, seeds: &[Value]) -> Vec<Value> {
   // Two seeds at a time: each one fires up to four requests. Results are put back in seed order.
-  let mut per_seed: Vec<(usize, Vec<Value>)> = stream::iter(seeds.iter().take(4).enumerate())
-    .map(|(index, seed)| async move { (index, seed_candidates(core, seed).await) })
-    .buffer_unordered(2)
-    .collect()
+  let mut per_seed: Vec<(usize, Vec<Value>)> = Vec::new();
+  for (chunk_index, chunk) in seeds.get(..4).unwrap_or(seeds).chunks(2).enumerate() {
+    let found = future::join_all(chunk.iter().enumerate().map(|(offset, seed)| async move {
+      (chunk_index * 2 + offset, seed_candidates(core, seed).await)
+    }))
     .await;
+    per_seed.extend(found);
+  }
   per_seed.sort_by_key(|(index, _)| *index);
   per_seed.into_iter().flat_map(|(_, found)| found).collect()
 }
@@ -2081,11 +2091,13 @@ pub async fn recommend_vibe_tracks(
   // Candidates without a YouTube id (Deezer) are matched on YouTube Music four at a time, in ranking order,
   // and only as far as needed to fill `limit`.
   'ranked: for chunk in ranked.chunks(4) {
-    let mut playable: Vec<(usize, Option<Value>)> = stream::iter(chunk.iter().enumerate())
-      .map(|(index, c)| async move { (index, make_playable(core, c).await) })
-      .buffer_unordered(4)
-      .collect()
-      .await;
+    let mut playable: Vec<(usize, Option<Value>)> = future::join_all(
+      chunk
+        .iter()
+        .enumerate()
+        .map(|(index, c)| async move { (index, make_playable(core, c).await) }),
+    )
+    .await;
     playable.sort_by_key(|(index, _)| *index);
     for c in playable.into_iter().filter_map(|(_, c)| c) {
       if final_tracks.len() >= limit {
