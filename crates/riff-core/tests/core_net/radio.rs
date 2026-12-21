@@ -395,6 +395,23 @@ async fn radio_filters_avoided_keys_and_artists() {
 }
 
 #[tokio::test]
+async fn radio_filters_avoided_ids() {
+  let core = core_hand_written(|dir| write_next(dir, &initial_body(SEED_ID), 200, SONG));
+  let (_, out) = radio_of(
+    &core,
+    json!({ "videoId": SEED_ID, "limit": 50, "avoid": { "ids": ["O_d3DXVb430", "m26VDyOKkVc"] } }),
+  )
+  .await;
+  let found = ids(&out);
+  assert!(!found.is_empty());
+  assert!(
+    !found
+      .iter()
+      .any(|id| id == "m26VDyOKkVc" || id == "O_d3DXVb430")
+  );
+}
+
+#[tokio::test]
 async fn radio_is_cached_by_video_id() {
   let core = core_hand_written(|dir| write_next(dir, &initial_body(SEED_ID), 200, SONG));
   let (_, first) = radio_of(&core, json!({ "videoId": SEED_ID })).await;

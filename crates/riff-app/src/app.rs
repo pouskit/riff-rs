@@ -88,6 +88,8 @@ const NORMALIZE_TICK: Duration = Duration::from_millis(100);
 const SAVE_DELAY: Duration = Duration::from_millis(500);
 const DROP_DELAY: Duration = Duration::from_millis(150);
 const AUTOPLAY_RADIO_TIMEOUT: Duration = Duration::from_secs(25);
+/// Above the core's own limit for `/api/radio`: a stuck request frees the radio.
+const RADIO_REFILL_TIMEOUT: Duration = Duration::from_secs(30);
 pub(crate) const DEFAULT_WINDOW: Size = Size::new(1280.0, 800.0);
 
 impl From<UiMessage> for Message {
@@ -3518,13 +3520,17 @@ fn core_json(
   body: Option<String>,
 ) -> Task<Message> {
   Task::future(async move {
-    let result = match backend
-      .call(path, query.into_iter().collect(), body.map(Into::into))
-      .await
-    {
-      Ok(Reply::Json { body, .. }) => Ok(body),
-      Ok(other) => Err(format!("HTTP {}", other.status())),
-      Err(err) => Err(err.to_string()),
+    let call = backend.call(path, query.into_iter().collect(), body.map(Into::into));
+    let reply = if matches!(tag, ReplyTag::RadioRefill | ReplyTag::TrackRadio(_)) {
+      tokio::time::timeout(RADIO_REFILL_TIMEOUT, call).await
+    } else {
+      Ok(call.await)
+    };
+    let result = match reply {
+      Ok(Ok(Reply::Json { body, .. })) => Ok(body),
+      Ok(Ok(other)) => Err(format!("HTTP {}", other.status())),
+      Ok(Err(err)) => Err(err.to_string()),
+      Err(_) => Err("timeout".to_string()),
     };
     Message::Ui(UiMessage::Reply(tag, result))
   })

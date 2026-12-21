@@ -437,6 +437,8 @@ impl App {
     self.player.my_wave = false;
     self.player.radio_seed = Some(track);
     self.player.radio_continuation = None;
+    self.player.radio_gen = self.player.radio_gen.wrapping_add(1);
+    self.ui.radio_loading = false;
     let mut effects = self.start_current(None);
     effects.push(toast);
     effects
@@ -742,6 +744,11 @@ impl App {
     }
     self.ui.autoplay_waiting = false;
     if found.tracks.is_empty() {
+      if found.seed.is_some() {
+        // The radio of the last track found nothing: playback stops at the end of the queue.
+        let effects = vec![toast_effect("Radio unavailable")];
+        return [effects, self.apply_next(NextStep::Nothing, None)].concat();
+      }
       let data = &self.data;
       let in_jam = self.jam.is_some();
       let step = self
@@ -837,7 +844,8 @@ impl App {
     if let Some(seed) = &self.player.radio_seed {
       let avoid = self.data.wave_avoid(now_ms());
       let body = self.radio_body(seed, self.player.radio_continuation.as_deref(), &avoid);
-      return vec![post_json(ReplyTag::RadioRefill, "/api/radio", &body)];
+      let tag = ReplyTag::TrackRadio(self.player.radio_gen);
+      return vec![post_json(tag, "/api/radio", &body)];
     }
     // Same body as the home: without liked tracks or profile, the engine suggests the liked tracks and their artists again.
     let mut body = self.data.vibe_payload(12, false, now_ms());
@@ -847,7 +855,15 @@ impl App {
     vec![post_json(ReplyTag::RadioRefill, "/api/vibe", &body)]
   }
 
-  fn radio_reply(&mut self, result: Result<Value, String>) -> Vec<Effect> {
+  /// `generation`: the radio the request was sent for (`None`: "For you").
+  fn radio_reply(&mut self, result: Result<Value, String>, generation: Option<u64>) -> Vec<Effect> {
+    if generation.is_some_and(|sent| sent != self.player.radio_gen || !self.player.radio) {
+      // Another radio started since: its own request is in flight and its own reply clears the flag.
+      if !self.player.radio {
+        self.ui.radio_loading = false;
+      }
+      return Vec::new();
+    }
     self.ui.radio_loading = false;
     if self.jam.is_some() {
       self.ui.radio_waiting = false;
@@ -911,19 +927,21 @@ impl App {
     self.ui.radio_waiting = false;
     let data = &self.data;
     let in_jam = self.jam.is_some();
+    let mut effects = Vec::new();
     let step = if added {
       self
         .player
         .play_after_refill(&|track| !in_jam && data.is_blocked(track))
+    } else if self.player.radio_seed.is_some() {
+      // Nothing to add to the radio of a track: it ends with the queue instead of looping on it.
+      effects.push(toast_effect("Radio unavailable"));
+      self.player.stop_radio();
+      NextStep::Nothing
     } else {
       self
         .player
         .advance(&|track| !in_jam && data.is_blocked(track))
     };
-    let mut effects = Vec::new();
-    if !added && self.player.radio_seed.is_some() {
-      effects.push(toast_effect("Radio unavailable"));
-    }
     effects.extend(self.apply_next(step, None));
     effects
   }
@@ -1443,6 +1461,8 @@ impl App {
     self.player.my_wave = my_wave;
     self.player.radio_seed = None;
     self.player.radio_continuation = None;
+    self.player.radio_gen = self.player.radio_gen.wrapping_add(1);
+    self.ui.radio_loading = false;
     self.start_current(None)
   }
 
@@ -4095,7 +4115,8 @@ Platform: {}
         }
         Vec::new()
       }
-      ReplyTag::RadioRefill => self.radio_reply(result),
+      ReplyTag::RadioRefill => self.radio_reply(result, None),
+      ReplyTag::TrackRadio(generation) => self.radio_reply(result, Some(generation)),
       ReplyTag::Releases => self.releases_reply(result),
       ReplyTag::YtmLikes => self.ytm_reply(result),
       ReplyTag::Manage(reply) => self.manage_reply(reply, result),

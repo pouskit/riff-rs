@@ -733,6 +733,9 @@ fn is_top_artist(artist: &str, top: &[String]) -> bool {
       .any(|a| !a.is_empty() && (*a == name || name.contains(a.as_str()) || a.contains(&name)))
 }
 
+/// Candidates matched on YouTube Music beyond `limit` before giving up.
+const MAX_EXTRA_LOOKUPS: usize = 8;
+
 /// Artist names that contain a separator without being several artists.
 pub const MULTI_ARTIST_EXCEPTIONS: [&str; 26] = [
   "simon & garfunkel",
@@ -2000,15 +2003,18 @@ pub async fn recommend_vibe_tracks(
     .and_then(|a| a.get("artists"))
     .and_then(Value::as_array);
 
+  let avoid_ids_arr = extra
+    .get("avoid")
+    .and_then(|a| a.get("ids"))
+    .and_then(Value::as_array);
+  // Ids join the keys: `is_candidate_avoided` tests both.
   let avoid_keys: HashSet<String> = avoid_keys_arr
-    .map(|arr| {
-      arr
-        .iter()
-        .filter_map(Value::as_str)
-        .map(str::to_string)
-        .collect()
-    })
-    .unwrap_or_default();
+    .into_iter()
+    .chain(avoid_ids_arr)
+    .flatten()
+    .filter_map(Value::as_str)
+    .map(str::to_string)
+    .collect();
   let avoid_artists: HashSet<String> = avoid_artists_arr
     .map(|arr| {
       arr
@@ -2020,7 +2026,7 @@ pub async fn recommend_vibe_tracks(
     })
     .unwrap_or_default();
 
-  let avoid_keys_len = avoid_keys_arr.map(Vec::len).unwrap_or(avoid_keys.len());
+  let avoid_keys_len = avoid_keys.len();
   let avoid_artists_len = avoid_artists_arr
     .map(Vec::len)
     .unwrap_or(avoid_artists.len());
@@ -2090,7 +2096,20 @@ pub async fn recommend_vibe_tracks(
 
   // Candidates without a YouTube id (Deezer) are matched on YouTube Music four at a time, in ranking order,
   // and only as far as needed to fill `limit`.
+  // A blocked YouTube Music would fail every match: the lookups are bounded.
+  let mut lookups = 0usize;
   'ranked: for chunk in ranked.chunks(4) {
+    if lookups >= limit + MAX_EXTRA_LOOKUPS {
+      break;
+    }
+    lookups += chunk
+      .iter()
+      .filter(|c| {
+        c.get("id")
+          .and_then(Value::as_str)
+          .is_none_or(str::is_empty)
+      })
+      .count();
     let mut playable: Vec<(usize, Option<Value>)> = future::join_all(
       chunk
         .iter()

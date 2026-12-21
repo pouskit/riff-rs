@@ -5584,7 +5584,7 @@ fn a_wake_leaves_the_stream_alone() {
 fn radio_request(effects: &[Effect]) -> Option<(&'static str, Value)> {
   effects.iter().find_map(|effect| match effect {
     Effect::CoreJson {
-      tag: ReplyTag::RadioRefill,
+      tag: ReplyTag::RadioRefill | ReplyTag::TrackRadio(_),
       path,
       body: Some(body),
       ..
@@ -5716,6 +5716,80 @@ fn an_empty_radio_reply_at_the_end_of_the_queue_says_so() {
       .any(|effect| matches!(effect, Effect::Toast(text, _) if text == "Radio unavailable"))
   );
   assert!(!app.ui.radio_waiting);
+  assert!(!app.playback.is_playing);
+  assert!(!app.player.radio && app.player.radio_seed.is_none());
+  assert!(radio_request(&effects).is_none());
+  assert_eq!(ids(&app.player.queue), ["SXoQHp2cQQc"]);
+}
+
+#[test]
+fn the_reply_of_a_replaced_radio_leaves_the_new_one_alone() {
+  let mut app = app();
+  start_radio(&mut app, youtube_track("SXoQHp2cQQc"));
+  let old = app.player.radio_gen;
+  assert!(app.ui.radio_loading);
+  let effects = start_radio(&mut app, youtube_track("dQw4w9WgXcQ"));
+  assert!(app.player.radio_gen != old);
+  assert!(
+    radio_request(&effects).is_some(),
+    "the new radio sends its own request"
+  );
+  let reply = json!({ "success": true, "continuation": "OLD", "tracks": tracks(&["o1", "o2"]) });
+  ui(
+    &mut app,
+    UiMessage::Reply(ReplyTag::TrackRadio(old), Ok(reply)),
+  );
+  assert_eq!(ids(&app.player.queue), ["dQw4w9WgXcQ"]);
+  assert_eq!(app.player.radio_continuation, None);
+  assert!(app.ui.radio_loading, "the new request is still in flight");
+  let reply = json!({ "success": true, "continuation": "NEW", "tracks": tracks(&["n1"]) });
+  let generation = app.player.radio_gen;
+  ui(
+    &mut app,
+    UiMessage::Reply(ReplyTag::TrackRadio(generation), Ok(reply)),
+  );
+  assert_eq!(ids(&app.player.queue), ["dQw4w9WgXcQ", "n1"]);
+  assert_eq!(app.player.radio_continuation.as_deref(), Some("NEW"));
+  assert!(!app.ui.radio_loading);
+}
+
+#[test]
+fn the_reply_of_a_stopped_radio_is_dropped() {
+  let mut app = app();
+  start_radio(&mut app, youtube_track("SXoQHp2cQQc"));
+  let old = app.player.radio_gen;
+  ui(&mut app, UiMessage::FavoritesPlay);
+  let reply = json!({ "success": true, "tracks": tracks(&["o1"]) });
+  ui(
+    &mut app,
+    UiMessage::Reply(ReplyTag::TrackRadio(old), Ok(reply)),
+  );
+  assert!(!ids(&app.player.queue).contains(&"o1"));
+  assert!(!app.ui.radio_loading);
+}
+
+#[test]
+fn an_empty_autoplay_radio_says_so_and_stops() {
+  let mut app = app();
+  app.data.autoplay = true;
+  ui(&mut app, UiMessage::RowActivated(ListId::Favorites, 2));
+  loaded(&mut app);
+  audio(&mut app, AudioEvent::Position(Duration::from_secs(6)));
+  audio(&mut app, AudioEvent::Position(Duration::from_secs(199)));
+  audio(&mut app, AudioEvent::Ended);
+  let found = crate::ui::AutoplayFound {
+    tracks: Vec::new(),
+    continuation: None,
+    seed: Some(track("c")),
+  };
+  let effects = player(&mut app, PlayerMessage::AutoplayReady(Box::new(found)));
+  assert!(
+    effects
+      .iter()
+      .any(|effect| matches!(effect, Effect::Toast(text, _) if text == "Radio unavailable"))
+  );
+  assert!(!app.playback.is_playing);
+  assert_eq!(current_id(&app), "c");
 }
 
 #[test]

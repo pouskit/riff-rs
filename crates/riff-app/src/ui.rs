@@ -423,6 +423,8 @@ pub enum ReplyTag {
   },
   Manage(crate::manage::ManageReply),
   RadioRefill,
+  /// Page of the radio of a track, from the radio of this generation.
+  TrackRadio(u64),
   /// New releases of followed artists.
   Releases,
   /// Liked songs of YouTube Music.

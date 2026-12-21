@@ -13,6 +13,7 @@ use crate::services::ytm_radio::{
 use crate::util::now_millis;
 use serde_json::{Value, json};
 use std::collections::HashSet;
+use std::time::Duration;
 
 const YTM_TIMEOUT_MS: u64 = 10_000;
 const YTM_RETRIES: u32 = 1;
@@ -22,6 +23,8 @@ const DEFAULT_LIMIT: usize = 25;
 /// Longest text field read from the request.
 const MAX_FIELD_CHARS: usize = 300;
 const MAX_AVOID_ENTRIES: usize = 500;
+/// Whole request: a blocked YouTube Music must not hold the radio for minutes.
+const RADIO_DEADLINE: Duration = Duration::from_secs(25);
 
 /// Request fields, validated.
 struct Request {
@@ -101,7 +104,12 @@ impl Filter {
     Self {
       seed_key: (!req.artist.is_empty() && !req.title.is_empty())
         .then(|| base_track_key(&req.artist, &req.title)),
-      avoid_keys: strings("keys").into_iter().map(str::to_string).collect(),
+      // Ids are tested with the keys (`is_candidate_avoided`).
+      avoid_keys: strings("keys")
+        .into_iter()
+        .chain(strings("ids"))
+        .map(str::to_string)
+        .collect(),
       avoid_artists: strings("artists")
         .into_iter()
         .map(normalize_artist_name)
@@ -227,7 +235,13 @@ pub async fn radio_tracks(core: &Core, params: Params) -> CoreResult {
   let payload = serde_json::from_str::<Value>(text).unwrap_or_else(|_| json!({}));
   let req = Request::parse(&payload);
   let filter = Filter::new(&req);
+  match tokio::time::timeout(RADIO_DEADLINE, radio_search(core, &req, &filter)).await {
+    Ok(result) => result,
+    Err(_) => reply("deezer", req.video_id.as_deref(), None, Vec::new()),
+  }
+}
 
+async fn radio_search(core: &Core, req: &Request, filter: &Filter) -> CoreResult {
   // (a) Next page of a radio already started; an expired token falls through to the initial call.
   if let Some(token) = &req.continuation
     && let Some(doc) = ytm_next_request(

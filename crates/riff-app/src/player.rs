@@ -77,6 +77,8 @@ pub struct PlayerState {
   pub radio_seed: Option<Track>,
   /// Token of the next page of the track radio. Session only.
   pub radio_continuation: Option<String>,
+  /// Generation of the radio: a reply of an older one is dropped. Session only.
+  pub radio_gen: u64,
   /// Scope (`favorites`, `pl:<id>`) of the list that produced the queue; `None`: other origin.
   pub scope: Option<String>,
   /// Crossfade duration in seconds, 0: disabled.
@@ -114,6 +116,7 @@ impl PlayerState {
       my_wave: false,
       radio_seed: None,
       radio_continuation: None,
+      radio_gen: 0,
       scope: None,
       crossfade: 0,
       loading: false,
@@ -241,6 +244,7 @@ impl PlayerState {
     self.radio = false;
     self.radio_seed = None;
     self.radio_continuation = None;
+    self.radio_gen = self.radio_gen.wrapping_add(1);
   }
 
   /// Should the radio be filled after a track starts?
