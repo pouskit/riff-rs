@@ -1,4 +1,4 @@
-//! Direct, authenticated QUIC for linked devices. Discovery carries addresses only.
+//! Authenticated QUIC for linked devices, with a relay when direct paths fail.
 
 use super::service::{NowPlaying, PlaybackCommand, RemoteControl};
 use crate::jam::code::{Invite, JamCode};
@@ -87,7 +87,9 @@ pub enum Response {
 
 pub async fn bind(identity: [u8; 32]) -> Result<Endpoint, String> {
   let builder = || {
-    Endpoint::builder(presets::N0DisableRelay)
+    Endpoint::builder(presets::N0)
+      .addr_filter(iroh::address_lookup::AddrFilter::relay_only())
+      .portmapper_config(iroh::endpoint::PortmapperConfig::Disabled)
       .secret_key(SecretKey::from_bytes(&identity))
       .alpns(vec![ALPN.to_vec()])
   };
@@ -124,6 +126,50 @@ fn discovery(endpoint: &Endpoint) -> Result<RelayClient, String> {
 #[cfg(test)]
 mod tests {
   use super::*;
+
+  #[tokio::test]
+  #[ignore = "requires access to the public Iroh relay"]
+  async fn sync_exchanges_an_authenticated_packet_over_the_public_relay() {
+    let bind = || {
+      Endpoint::builder(presets::N0)
+        .clear_ip_transports()
+        .clear_address_lookup()
+        .alpns(vec![ALPN.to_vec()])
+        .bind()
+    };
+    let (host, guest) = tokio::join!(bind(), bind());
+    let (host, guest) = (host.unwrap(), guest.unwrap());
+    tokio::time::timeout(Duration::from_secs(15), host.online())
+      .await
+      .expect("public relay unavailable");
+    let address = host.addr();
+    assert!(address.ip_addrs().next().is_none());
+    assert!(address.relay_urls().next().is_some());
+    let expected = guest.id();
+    let server = tokio::spawn(async move {
+      let connection = host.accept().await.unwrap().await.unwrap();
+      serve(connection, async |peer, request| {
+        assert_eq!(peer, expected);
+        assert!(matches!(request, Request::Sync { .. }));
+        Response::Sync {
+          data: Value::Bool(true),
+        }
+      })
+      .await
+      .unwrap();
+    });
+    let response = exchange(&guest, address, Request::Sync { data: Value::Null })
+      .await
+      .unwrap();
+    assert!(matches!(
+      response,
+      Response::Sync {
+        data: Value::Bool(true)
+      }
+    ));
+    server.await.unwrap();
+    guest.close().await;
+  }
 
   #[tokio::test]
   async fn a_direct_connection_authenticates_the_remote_device() {
@@ -201,8 +247,7 @@ pub async fn exchange(
   request: Request,
 ) -> Result<Response, String> {
   tokio::time::timeout(TIMEOUT, async {
-    let connection = endpoint
-      .connect(peer, ALPN)
+    let connection = crate::jam::iroh::connect_with_discovery(endpoint, peer, ALPN)
       .await
       .map_err(|e| e.to_string())?;
     let (mut send, mut receive) = connection.open_bi().await.map_err(|e| e.to_string())?;

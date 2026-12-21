@@ -144,7 +144,7 @@ impl IrohConfig {
   }
 
   /// Endpoint ready to accept; the boolean says whether a relay is expected.
-  async fn bind(&self) -> Result<(Endpoint, bool), TransportError> {
+  async fn bind(&self, host: bool) -> Result<(Endpoint, bool), TransportError> {
     #[cfg(test)]
     if self.loopback {
       use iroh::endpoint::{NetReportConfig, PortmapperConfig};
@@ -162,13 +162,53 @@ impl IrohConfig {
     }
     // The iroh portmapper (UPnP, NAT-PMP, PCP) stays active: it improves the direct connection. Documented in PRIVACY.md and SERVICES.md.
     let mut builder = Endpoint::builder(presets::N0)
-      .clear_address_lookup()
+      .addr_filter(iroh::address_lookup::AddrFilter::relay_only())
       .alpns(vec![ALPN.to_vec()]);
     if let Some(relay) = self.relay.as_ref() {
-      builder = builder.relay_mode(RelayMode::custom([relay.clone()]));
+      builder = builder
+        .clear_address_lookup()
+        .relay_mode(RelayMode::custom([relay.clone()]));
+    } else if !host {
+      builder = builder
+        .clear_address_lookup()
+        .address_lookup(iroh::address_lookup::PkarrResolver::n0_dns())
+        .address_lookup(iroh::address_lookup::DnsAddressLookup::n0_dns());
     }
     let endpoint = builder.bind().await.map_err(|_| bind_failed())?;
     Ok((endpoint, true))
+  }
+}
+
+/// Retry by authenticated identity when the relay advertised in a saved address
+/// or invitation is stale. The original connection can still find a direct path.
+pub(crate) async fn connect_with_discovery(
+  endpoint: &Endpoint,
+  addr: EndpointAddr,
+  alpn: &[u8],
+) -> Result<Connection, iroh::endpoint::ConnectError> {
+  let can_refresh = addr.relay_urls().next().is_some()
+    && endpoint
+      .address_lookup()
+      .is_ok_and(|services| !services.is_empty());
+  if !can_refresh {
+    return endpoint.connect(addr, alpn).await;
+  }
+  let id = addr.id;
+  let original = endpoint.connect(addr, alpn);
+  let refreshed = async {
+    tokio::time::sleep(Duration::from_secs(2)).await;
+    endpoint.connect(id, alpn).await
+  };
+  tokio::pin!(original, refreshed);
+  tokio::select! {
+    result = &mut original => match result {
+      Ok(connection) => Ok(connection),
+      Err(_) => refreshed.await,
+    },
+    result = &mut refreshed => match result {
+      Ok(connection) => Ok(connection),
+      Err(_) => original.await,
+    },
   }
 }
 
@@ -287,7 +327,7 @@ impl Publisher {
 
 impl IrohListener {
   pub(super) async fn bind(config: &IrohConfig, room: Room) -> Result<Self, TransportError> {
-    let (endpoint, relay_expected) = config.bind().await?;
+    let (endpoint, relay_expected) = config.bind(true).await?;
     let relay_reached = !relay_expected
       || tokio::time::timeout(RELAY_WAIT, endpoint.online())
         .await
@@ -456,7 +496,7 @@ pub(super) struct IrohDialer {
 
 impl IrohDialer {
   pub(super) async fn bind(config: &IrohConfig) -> Result<Self, TransportError> {
-    let (endpoint, _) = config.bind().await?;
+    let (endpoint, _) = config.bind(false).await?;
     let rendezvous = config.relay_client(&endpoint);
     Ok(Self {
       endpoint,
@@ -500,7 +540,9 @@ impl IrohDialer {
       return Err(TransportError::Unreachable);
     }
     let open = async {
-      let connection = self.endpoint.connect(addr.clone(), ALPN).await.ok()?;
+      let connection = connect_with_discovery(&self.endpoint, addr.clone(), ALPN)
+        .await
+        .ok()?;
       let (send, recv) = connection.open_bi().await.ok()?;
       Some((connection, send, recv))
     };
@@ -659,7 +701,7 @@ mod tests {
 
   #[tokio::test]
   async fn an_invalid_rendezvous_url_never_falls_back_to_the_default_server() {
-    let (endpoint, _) = IrohConfig::loopback().bind().await.expect("endpoint");
+    let (endpoint, _) = IrohConfig::loopback().bind(true).await.expect("endpoint");
     let real = |no_rendezvous: bool| IrohConfig {
       loopback: false,
       no_rendezvous,
@@ -780,6 +822,44 @@ mod tests {
     let mut reply = [0u8; 7];
     guest.reader.read_exact(&mut reply).await.expect("read");
     assert_eq!(&reply, b"welcome");
+    drop((guest, host));
+    dialer.close().await;
+    listener.close().await;
+  }
+
+  #[tokio::test]
+  #[ignore = "requires access to the public Iroh relay"]
+  async fn jam_invite_opens_a_stream_when_only_the_public_relay_is_available() {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let mut config = IrohConfig::new(None, None);
+    config.no_rendezvous = true;
+    let room = Room::random().unwrap();
+    let mut listener = IrohListener::bind(&config, room).await.unwrap();
+    let (invited_room, addr) = parse_ticket(listener.ticket()).unwrap();
+    assert_eq!(invited_room, room);
+    assert!(listener.relay_reached());
+    let endpoint = Endpoint::builder(presets::N0)
+      .clear_ip_transports()
+      .clear_address_lookup()
+      .bind()
+      .await
+      .unwrap();
+    let dialer = IrohDialer {
+      endpoint,
+      rendezvous: None,
+      connect_timeout: CONNECT_TIMEOUT,
+      connect_failures: Arc::default(),
+    };
+    let mut guest = dialer.connect(&addr).await.unwrap();
+    guest.writer.write_all(b"jam").await.unwrap();
+    let mut host = tokio::time::timeout(HANDSHAKE_TIMEOUT, listener.accept())
+      .await
+      .unwrap()
+      .unwrap()
+      .unwrap();
+    let mut bytes = [0; 3];
+    host.reader.read_exact(&mut bytes).await.unwrap();
+    assert_eq!(&bytes, b"jam");
     drop((guest, host));
     dialer.close().await;
     listener.close().await;

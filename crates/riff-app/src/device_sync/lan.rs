@@ -21,8 +21,15 @@ pub(super) fn instance() -> &'static str {
   })
 }
 
-fn local(address: std::net::IpAddr) -> bool {
-  matches!(address, std::net::IpAddr::V4(ip) if ip.is_private() || ip.is_link_local() || ip.is_loopback())
+pub(super) fn local(address: std::net::IpAddr) -> bool {
+  let ip = match address {
+    std::net::IpAddr::V4(ip) => ip,
+    std::net::IpAddr::V6(ip) => match ip.to_ipv4_mapped() {
+      Some(ip) => ip,
+      None => return false,
+    },
+  };
+  ip.is_private() || ip.is_link_local() || ip.is_loopback()
 }
 
 pub async fn announce(service: Arc<Service>) {

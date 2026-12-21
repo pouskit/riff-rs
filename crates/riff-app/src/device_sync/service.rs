@@ -5,6 +5,7 @@ use super::transport::{self, Pairing, Request, Response};
 use crate::audio_prefs::Sound;
 use crate::jam::transport::Room;
 use crate::user_data::Track;
+use iroh::endpoint::IncomingAddr;
 use iroh::{Endpoint, EndpointAddr, EndpointId};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -24,6 +25,7 @@ pub const CATEGORIES: [&str; 6] = [
   "Theme",
 ];
 const INVITE_LIFETIME: Duration = Duration::from_secs(90);
+const RELAY_WAIT: Duration = Duration::from_secs(3);
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Peer {
@@ -53,6 +55,10 @@ pub enum PlaybackCommand {
   Input(PlaybackInput),
   Stop,
   Status,
+  Update {
+    track: Option<NowPlaying>,
+    sound: Option<Sound>,
+  },
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -208,8 +214,9 @@ impl Service {
           }
           let Some(service) = service.upgrade() else { break };
           connections.spawn(async move {
+            let on_lan = matches!(incoming.remote_addr(), IncomingAddr::Ip(address) if super::lan::local(address.ip()));
             let Ok(Ok(connection)) = tokio::time::timeout(Duration::from_secs(10), incoming).await else { return };
-            let _ = transport::serve(connection, async |peer, request| service.receive(peer, request)).await;
+            let _ = transport::serve(connection, async |peer, request| service.receive(peer, request, on_lan)).await;
           });
         }
         _ = connections.join_next(), if !connections.is_empty() => {}
@@ -217,7 +224,7 @@ impl Service {
     }
   }
 
-  fn receive(&self, peer: EndpointId, request: Request) -> Response {
+  fn receive(&self, peer: EndpointId, request: Request, on_lan: bool) -> Response {
     let mut state = self.state.lock().unwrap();
     match request {
       Request::Pair { token, name, addr } if addr.id == peer => {
@@ -254,7 +261,8 @@ impl Service {
         name,
         token,
         position,
-      } if state.accepts_control
+      } if on_lan
+        && state.accepts_control
         && state.controller.is_none()
         && token == super::lan::instance() =>
       {
@@ -283,7 +291,7 @@ impl Service {
         });
         Response::Pending
       }
-      Request::LanDecision => {
+      Request::LanDecision if on_lan => {
         let Some(offer) = state
           .offer
           .as_ref()
@@ -308,10 +316,11 @@ impl Service {
       }
       Request::Control { command }
         if state.save.peers.iter().any(|entry| entry.addr.id == peer)
-          || state
-            .lan_controller
-            .as_ref()
-            .is_some_and(|(id, _)| *id == peer) =>
+          || on_lan
+            && state
+              .lan_controller
+              .as_ref()
+              .is_some_and(|(id, _)| *id == peer) =>
       {
         if state.controller == Some(peer) {
           state.controller_seen = Instant::now();
@@ -356,13 +365,25 @@ impl Service {
               position: state.playing.clone(),
             }
           }
-          PlaybackCommand::Status => Response::ControlState {
-            state: (state.controller == Some(peer)).then(|| RemoteControl {
-              position: state.playing.clone(),
-              playing: state.audible,
-              sound: state.sound,
-            }),
-          },
+          PlaybackCommand::Status => state.control_state(peer, true),
+          PlaybackCommand::Update { track, sound }
+            if state.controller == Some(peer) && state.incoming.len() <= 14 =>
+          {
+            if let Some(position) = track {
+              let Some(position) = valid_position(position) else {
+                return Response::Refused;
+              };
+              state
+                .incoming
+                .push_back(Incoming::Input(PlaybackInput::Track(position)));
+            }
+            if let Some(sound) = sound {
+              state
+                .incoming
+                .push_back(Incoming::Input(PlaybackInput::Sound(shared_sound(sound))));
+            }
+            state.control_state(peer, sound.is_none())
+          }
           _ => Response::Refused,
         }
       }
@@ -432,6 +453,7 @@ impl Service {
 
   pub async fn invite(self: &Arc<Self>) -> Result<(String, Option<String>), String> {
     let endpoint = self.endpoint().await?;
+    let _ = tokio::time::timeout(RELAY_WAIT, endpoint.online()).await;
     let token = Room::random().map_err(|error| error.to_string())?;
     self.state.lock().unwrap().invite = Some((token, Instant::now() + INVITE_LIFETIME));
     let pairing = Pairing {
@@ -447,6 +469,9 @@ impl Service {
     let pairing = transport::lookup(endpoint, code).await?;
     if pairing.addr.id == endpoint.id() {
       return Err("This code belongs to this device".to_string());
+    }
+    if pairing.addr.relay_urls().next().is_some() {
+      let _ = tokio::time::timeout(RELAY_WAIT, endpoint.online()).await;
     }
     let response = transport::exchange(
       endpoint,
@@ -899,6 +924,14 @@ mod tests {
       position: None,
     };
     assert!(matches!(
+      host.receive(
+        guest_id,
+        offer(crate::device_sync::lan::instance().into()),
+        false
+      ),
+      Response::Refused
+    ));
+    assert!(matches!(
       exchange(offer("invalid".into())).await.unwrap(),
       Response::Refused
     ));
@@ -922,6 +955,10 @@ mod tests {
       Response::Refused
     ));
     host.answer_offer(guest_id, true);
+    assert!(matches!(
+      host.receive(guest_id, Request::LanDecision, false),
+      Response::Refused
+    ));
     assert!(matches!(
       exchange(Request::LanDecision).await.unwrap(),
       Response::Controlled { .. }
@@ -1043,6 +1080,27 @@ mod tests {
     assert!(matches!(a.drain_commands().as_slice(), [Incoming::Start(at)] if at == &position));
     assert_eq!(a.controller(), Some(endpoint_b.id()));
     assert!(matches!(
+      a.receive(
+        endpoint_b.id(),
+        Request::Control {
+          command: PlaybackCommand::Update {
+            track: Some(position.clone()),
+            sound: Some(Sound {
+              pitch: 2.0,
+              ..Default::default()
+            })
+          }
+        },
+        false
+      ),
+      Response::ControlState {
+        state: Some(RemoteControl { sound: None, .. })
+      }
+    ));
+    assert!(matches!(a.drain_commands().as_slice(),
+      [Incoming::Input(PlaybackInput::Track(track)), Incoming::Input(PlaybackInput::Sound(sound))]
+      if track == &position && sound.pitch == 2.0));
+    assert!(matches!(
       b.control(
         endpoint_a.id(),
         PlaybackCommand::Input(PlaybackInput::Seek(19.0))
@@ -1113,6 +1171,16 @@ mod tests {
 }
 
 impl State {
+  fn control_state(&self, peer: EndpointId, include_sound: bool) -> Response {
+    Response::ControlState {
+      state: (self.controller == Some(peer)).then(|| RemoteControl {
+        position: self.playing.clone(),
+        playing: self.audible,
+        sound: self.sound.filter(|_| include_sound),
+      }),
+    }
+  }
+
   fn packet(&self) -> Packet {
     let mut records = self.save.records.clone();
     records.retain(|key| allowed(&self.save.enabled, key));

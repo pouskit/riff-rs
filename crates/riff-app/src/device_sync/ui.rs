@@ -219,30 +219,16 @@ fn pulse(app: &mut App) -> (Task<Message>, Vec<Effect>) {
       let track = app.sync.pending_track.take();
       let changed_sound = (app.sync.last_sound != Some(sound)).then_some(sound);
       app.sync.last_sound = Some(sound);
+      let command = if track.is_some() || changed_sound.is_some() {
+        PlaybackCommand::Update {
+          track,
+          sound: changed_sound,
+        }
+      } else {
+        PlaybackCommand::Status
+      };
       tasks.push(Task::perform(
-        async move {
-          if let Some(track) = track {
-            service
-              .control(id, PlaybackCommand::Input(PlaybackInput::Track(track)))
-              .await?;
-          }
-          if let Some(sound) = changed_sound {
-            service
-              .control(id, PlaybackCommand::Input(PlaybackInput::Sound(sound)))
-              .await?;
-          }
-          service
-            .control(id, PlaybackCommand::Status)
-            .await
-            .map(|mut response| {
-              if changed_sound.is_some()
-                && let Response::ControlState { state: Some(state) } = &mut response
-              {
-                state.sound = None;
-              }
-              response
-            })
-        },
+        async move { service.control(id, command).await },
         move |result| Message::DeviceSync(Action::Polled(id, result)),
       ));
     }
