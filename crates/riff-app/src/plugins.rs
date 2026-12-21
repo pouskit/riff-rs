@@ -690,6 +690,30 @@ mod tests {
   }
 
   #[test]
+  fn plugin_and_app_identities_agree() {
+    let cases = [
+      json!({ "platform": "youtube", "id": "dQw4w9WgXcQ" }),
+      json!({ "platform": "ytmusic", "id": "dQw4w9WgXcQ" }),
+      json!({ "platform": "soundcloud", "id": "dQw4w9WgXcQ" }),
+      json!({ "platform": "local", "id": "dQw4w9WgXcQ" }),
+      json!({ "platform": "youtube", "id": "cand_abc1234" }),
+      json!({ "platform": "youtube", "id": "ALB_abc1234" }),
+      json!({ "platform": "youtube", "id": "abcdefghij" }),
+      json!({ "platform": "ytmusic", "id": 12_345_678_901_u64 }),
+      json!({ "platform": "youtube", "url": "https://youtu.be/x" }),
+      json!({ "platform": "youtube", "title": " T ", "artist": "A", "duration": 9.6 }),
+    ];
+    for case in &cases {
+      let track: Track = serde_json::from_value(case.clone()).unwrap();
+      assert_eq!(
+        riff_plugins::track::canonical_id(case),
+        track.canonical_id(""),
+        "{case}"
+      );
+    }
+  }
+
+  #[test]
   fn queue_append_skips_tracks_already_queued() {
     let mut app = app();
     let answer = app.answer_plugin(

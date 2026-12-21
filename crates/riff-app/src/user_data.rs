@@ -5,6 +5,7 @@ use crate::track_sort;
 use riff_core::persist::{CURRENT_VERSION, Loaded, Store, lenient};
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use serde_json::{Map, Value};
+use std::borrow::Cow;
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -209,13 +210,36 @@ pub fn is_youtube_id(id: &str) -> bool {
     .any(|prefix| id.len() >= prefix.len() && id[..prefix.len()].eq_ignore_ascii_case(prefix))
 }
 
+/// Platform of the identity shared by `youtube` and `ytmusic` for a video ID. `ytmusic`: the keys written by the
+/// likes sync and by the default platform stay valid. The `platform` field of a track never changes.
+pub const YOUTUBE_IDENTITY: &str = DEFAULT_PLATFORM;
+
+/// Platform used in the canonical ID: a YouTube video is the same track on `youtube` and `ytmusic`.
+fn identity_platform<'a>(platform: &'a str, id: &str) -> &'a str {
+  if matches!(platform, "youtube" | "ytmusic") && is_youtube_id(id) {
+    YOUTUBE_IDENTITY
+  } else {
+    platform
+  }
+}
+
+/// A stored canonical ID under the current identity rule: `youtube:<video id>` becomes `ytmusic:<video id>`.
+/// Any other key is returned as is.
+#[must_use]
+pub fn normalize_key(key: &str) -> Cow<'_, str> {
+  match key.split_once(':') {
+    Some(("youtube", id)) if is_youtube_id(id) => Cow::Owned(format!("{YOUTUBE_IDENTITY}:{id}")),
+    _ => Cow::Borrowed(key),
+  }
+}
+
 impl Track {
   /// `getTrackCanonicalId`: identifies a track across lists.
   #[must_use]
   pub fn canonical_id(&self, default_platform: &str) -> String {
     let platform = non_empty(self.platform.as_ref()).unwrap_or(default_platform);
     if let Some(id) = non_empty(self.id.as_ref()) {
-      return format!("{platform}:{id}");
+      return format!("{}:{id}", identity_platform(platform, id));
     }
     if let Some(url) = non_empty(self.url.as_ref()) {
       return format!("{platform}:{url}");
@@ -1385,6 +1409,111 @@ mod tests {
     assert_eq!(by_text.canonical_id("ytmusic"), "ytmusic:t|a|10");
     assert!(by_id.is_same(&by_id.clone(), "ytmusic"));
     assert!(!by_id.is_same(&by_url, "ytmusic"));
+  }
+
+  const VIDEO: &str = "dQw4w9WgXcQ";
+
+  fn on(platform: Option<&str>, id: &str) -> Track {
+    Track {
+      id: Some(id.into()),
+      platform: platform.map(str::to_string),
+      ..Track::default()
+    }
+  }
+
+  #[test]
+  fn youtube_and_ytmusic_share_one_identity_for_a_video_id() {
+    let youtube = on(Some("youtube"), VIDEO);
+    let ytmusic = on(Some("ytmusic"), VIDEO);
+    assert!(youtube.is_same(&ytmusic, DEFAULT_PLATFORM));
+    assert!(youtube.is_same(&ytmusic, "soundcloud"));
+    assert_eq!(
+      youtube.canonical_id("soundcloud"),
+      format!("ytmusic:{VIDEO}")
+    );
+    assert_eq!(
+      ytmusic.canonical_id(DEFAULT_PLATFORM),
+      format!("ytmusic:{VIDEO}")
+    );
+    assert_eq!(youtube.platform.as_deref(), Some("youtube"));
+  }
+
+  #[test]
+  fn a_track_without_platform_follows_the_default_platform() {
+    let bare = on(None, VIDEO);
+    assert_eq!(bare.canonical_id("youtube"), format!("ytmusic:{VIDEO}"));
+    assert_eq!(bare.canonical_id("ytmusic"), format!("ytmusic:{VIDEO}"));
+    assert_eq!(
+      on(Some(""), VIDEO).canonical_id("youtube"),
+      format!("ytmusic:{VIDEO}")
+    );
+    assert_eq!(
+      bare.canonical_id("soundcloud"),
+      format!("soundcloud:{VIDEO}")
+    );
+  }
+
+  #[test]
+  fn non_video_ids_keep_their_platform() {
+    for id in ["cand_abc1234", "abcdefghij", "abcdefghijkl", "dQw4w9WgXc!"] {
+      assert_eq!(
+        on(Some("youtube"), id).canonical_id(DEFAULT_PLATFORM),
+        format!("youtube:{id}")
+      );
+    }
+    let by_url = Track {
+      url: Some("https://youtu.be/x".into()),
+      platform: Some("youtube".into()),
+      ..Track::default()
+    };
+    assert_eq!(
+      by_url.canonical_id(DEFAULT_PLATFORM),
+      "youtube:https://youtu.be/x"
+    );
+    let by_text = Track {
+      title: Some("T".into()),
+      artist: Some("A".into()),
+      duration: Some(10.0),
+      platform: Some("youtube".into()),
+      ..Track::default()
+    };
+    assert_eq!(by_text.canonical_id(DEFAULT_PLATFORM), "youtube:t|a|10");
+  }
+
+  #[test]
+  fn local_and_soundcloud_identities_are_unchanged() {
+    for platform in ["local", "soundcloud"] {
+      let track = on(Some(platform), VIDEO);
+      assert_eq!(
+        track.canonical_id(DEFAULT_PLATFORM),
+        format!("{platform}:{VIDEO}")
+      );
+      assert!(!track.is_same(&on(Some("ytmusic"), VIDEO), DEFAULT_PLATFORM));
+    }
+  }
+
+  #[test]
+  fn normalize_key_rewrites_only_youtube_video_keys() {
+    use std::borrow::Cow;
+    assert_eq!(
+      normalize_key(&format!("youtube:{VIDEO}")),
+      format!("ytmusic:{VIDEO}")
+    );
+    let kept = [
+      format!("ytmusic:{VIDEO}"),
+      "youtube:https://youtu.be/x".to_string(),
+      "youtube:".to_string(),
+      String::new(),
+      format!("soundcloud:{VIDEO}"),
+      "youtube:t|a|10".to_string(),
+      VIDEO.to_string(),
+    ];
+    for key in &kept {
+      assert!(
+        matches!(normalize_key(key), Cow::Borrowed(same) if same == key),
+        "{key}"
+      );
+    }
   }
 
   #[test]

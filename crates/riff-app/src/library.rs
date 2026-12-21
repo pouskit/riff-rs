@@ -2138,6 +2138,20 @@ mod tests {
   }
 
   #[test]
+  fn history_keeps_one_entry_for_both_platforms() {
+    let mut data = data();
+    let on = |platform: &str| Track {
+      platform: Some(platform.into()),
+      ..track("dQw4w9WgXcQ", "A", "T")
+    };
+    data.record_played(&on("ytmusic"), NOW);
+    data.record_played(&on("youtube"), NOW + 1);
+    assert_eq!(data.history.len(), 1);
+    assert_eq!(data.history[0].platform.as_deref(), Some("youtube"));
+    assert_eq!(data.history[0].played_at, Some(NOW + 1));
+  }
+
+  #[test]
   fn a_rename_applies_everywhere_and_to_future_tracks() {
     let mut data = data();
     let original = track("a", "Old artist", "Old title");
@@ -3390,6 +3404,21 @@ mod tests {
       };
       let applied = data.apply_ytm_likes(&list(&["soundcloud-id"], true), NOW);
       assert_eq!(applied.added, 1);
+    }
+
+    #[test]
+    fn a_synced_like_is_liked_from_search() {
+      const VIDEO: &str = "dQw4w9WgXcQ";
+      let mut data = UserData::default();
+      data.apply_ytm_likes(&list(&[VIDEO], true), NOW);
+      let from_search = Track {
+        platform: Some("youtube".into()),
+        ..song(VIDEO)
+      };
+      assert!(data.is_favorite(&from_search));
+      assert!(!data.toggle_favorite(&from_search, NOW));
+      assert!(data.favorites.is_empty());
+      assert_eq!(data.ytm_sync.suppressed, [VIDEO]);
     }
 
     #[test]
