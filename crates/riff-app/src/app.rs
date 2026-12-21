@@ -1614,10 +1614,18 @@ impl App {
     } else {
       self.screen.view(self)
     };
-    let side = if self.sync.panel {
+    let side = if self.sync.panel_motion.visible(self.sync.panel, self.now) {
       crate::device_sync::ui::panel(self)
-    } else if self.panel_shown() {
-      right_panel::panel(self)
+    } else if self
+      .lyrics
+      .right_panel_motion
+      .visible(self.panel_shown(), self.now)
+    {
+      crate::screens::queue_panel::sliding_card(
+        right_panel::panel(self),
+        self.lyrics.right_panel_motion.pose(self.now),
+        self.panel_shown(),
+      )
     } else {
       right_panel::hidden()
     };
@@ -1701,6 +1709,9 @@ impl App {
         Message::CloseDialog,
         Message::ConfirmDialog,
       ));
+    }
+    if let Some(consent) = crate::device_sync::ui::consent(self) {
+      layers = layers.push(consent);
     }
     let window = self.window.size.unwrap_or(DEFAULT_WINDOW);
     let menu_colors = menu::Colors::of(&self.theme.scheme);
@@ -2197,7 +2208,9 @@ impl Program {
       && args.bench_scroll.is_none()
       && args.startup_probe.is_none()
     {
-      tasks.push(Task::future(crate::device_sync::lan::announce()).discard());
+      if let Some(service) = app.sync.service.clone() {
+        tasks.push(Task::future(crate::device_sync::lan::announce(service)).discard());
+      }
     }
     let mut mini_window = None;
     if plan.open_mini {
@@ -2419,7 +2432,8 @@ impl Program {
       Message::Audio(AudioEvent::Position(at)) => Some(*at),
       _ => None,
     };
-    let effects = self.app.update(message);
+    let mut effects = self.app.update(message);
+    crate::device_sync::ui::redirect_tracks(&mut self.app, &mut effects);
     if language_changed {
       self.system.set_labels(tray_labels(&self.app));
     }

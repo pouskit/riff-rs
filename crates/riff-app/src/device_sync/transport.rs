@@ -56,6 +56,12 @@ pub enum Request {
   Control {
     command: PlaybackCommand,
   },
+  LanOffer {
+    name: String,
+    token: String,
+    position: Option<NowPlaying>,
+  },
+  LanDecision,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
@@ -76,6 +82,7 @@ pub enum Response {
     state: Option<RemoteControl>,
   },
   Refused,
+  Pending,
 }
 
 pub async fn bind(identity: [u8; 32]) -> Result<Endpoint, String> {

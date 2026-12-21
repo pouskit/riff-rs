@@ -458,6 +458,8 @@ impl App {
       || self.bars_animating()
       || self.overlay_motion.animating(self.now)
       || self.ui.queue_panel.motion.running(self.now)
+      || self.lyrics.right_panel_motion.running(self.now)
+      || self.sync.panel_motion.running(self.now)
       || self.ui.jam_panel.motion.running(self.now)
       || self.audio_animating()
       || self.lyrics.tvk_motion.running(self.now)
@@ -609,6 +611,12 @@ impl App {
   pub(crate) fn update_lyrics(&mut self, message: LyricsMessage) -> Vec<Effect> {
     match message {
       LyricsMessage::TogglePanel => {
+        self.now = Instant::now();
+        self.lyrics.right_panel_motion.set_open(
+          self.lyrics.panel_open,
+          !self.lyrics.panel_open,
+          self.now,
+        );
         self.lyrics.panel_open = !self.lyrics.panel_open;
         if self.lyrics.panel_open {
           self.relayout();

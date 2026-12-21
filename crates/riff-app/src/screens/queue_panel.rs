@@ -499,18 +499,7 @@ pub(super) fn layer<'a>(
   pose: Option<crate::motion::PanelPose>,
   open: bool,
 ) -> Element<'a, Message> {
-  let card = view_transition(
-    opaque(card),
-    pose.map(|pose| ViewPose {
-      opacity: pose.opacity,
-      offset_y: 0.0,
-      scale: pose.scale,
-    }),
-    None,
-  )
-  .centered()
-  .shift_x(pose.map_or(0.0, |pose| pose.offset_x))
-  .interactive(open);
+  let card = sliding_card(card.into(), pose, open);
   container(card)
     .width(Fill)
     .height(Fill)
@@ -522,6 +511,26 @@ pub(super) fn layer<'a>(
       left: 0.0,
     })
     .into()
+}
+
+pub(crate) fn sliding_card<'a>(
+  card: Element<'a, Message>,
+  pose: Option<crate::motion::PanelPose>,
+  open: bool,
+) -> Element<'a, Message> {
+  view_transition(
+    opaque(card),
+    pose.map(|pose| ViewPose {
+      opacity: pose.opacity,
+      offset_y: 0.0,
+      scale: pose.scale,
+    }),
+    None,
+  )
+  .centered()
+  .shift_x(pose.map_or(0.0, |pose| pose.offset_x))
+  .interactive(open)
+  .into()
 }
 
 #[cfg(test)]

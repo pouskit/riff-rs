@@ -326,6 +326,7 @@ pub struct LyricsState {
   /// The current track when the request was sent: a late response is ignored.
   pub token: u64,
   pub panel_open: bool,
+  pub right_panel_motion: crate::motion::PanelMotion,
   /// `state.lyricsMode === 'word'`.
   pub word_mode: bool,
   pub tvk_open: bool,
@@ -368,6 +369,7 @@ impl Default for LyricsState {
       loading: false,
       token: 0,
       panel_open: true,
+      right_panel_motion: Default::default(),
       word_mode: true,
       tvk_open: false,
       tvk_panel: false,

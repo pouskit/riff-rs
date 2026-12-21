@@ -4,6 +4,7 @@ use super::service::{
 use super::transport::Response;
 use super::{ThemePreferences, portable_playlist, portable_track};
 use crate::app::{App, Effect, Message};
+use crate::audio_prefs::Sound;
 use crate::ui::PlayerMessage;
 use crate::user_data::{Playlist, Track};
 
@@ -30,13 +31,17 @@ pub struct SyncUi {
   pub(crate) busy: bool,
   exchange: bool,
   pub panel: bool,
-  nearby: Vec<(String, std::net::IpAddr)>,
+  pub panel_motion: crate::motion::PanelMotion,
+  nearby: Vec<super::lan::Nearby>,
   scanning: bool,
   scan_at: Option<std::time::Instant>,
   remote: Option<(EndpointId, RemoteControl)>,
   poll: Option<EndpointId>,
   control_busy: bool,
   control_error: Option<String>,
+  pending_track: Option<NowPlaying>,
+  last_sound: Option<Sound>,
+  lan_wait: Option<EndpointId>,
 }
 
 #[derive(Debug, Clone)]
@@ -57,9 +62,11 @@ pub enum Action {
   TogglePanel,
   OpenSettings,
   Pulse,
-  Nearby(Result<Vec<(String, std::net::IpAddr)>, String>),
+  Nearby(Result<Vec<super::lan::Nearby>, String>),
+  LanTransfer(EndpointId),
+  AnswerOffer(EndpointId, bool),
   Transfer(EndpointId),
-  Transferred(EndpointId, NowPlaying, Result<Response, String>),
+  Transferred(EndpointId, Option<NowPlaying>, Result<Response, String>),
   Release,
   Released(Result<Response, String>),
   Reclaim,
@@ -76,16 +83,18 @@ pub fn state() -> SyncUi {
     path: Some(path.clone()),
     ..Default::default()
   };
-  if path.is_file() {
-    match Service::open(path) {
-      Ok(service) => ui.service = Some(service),
-      Err(error) => ui.status = Some(error),
-    }
+  match Service::open(path) {
+    Ok(service) => ui.service = Some(service),
+    Err(error) => ui.status = Some(error),
   }
   ui
 }
 
 impl SyncUi {
+  fn set_panel(&mut self, open: bool, now: std::time::Instant) {
+    self.panel_motion.set_open(self.panel, open, now);
+    self.panel = open;
+  }
   pub fn count_play(&mut self) {
     if let Some(service) = &self.service
       && let Err(error) = service.count_play()
@@ -166,6 +175,8 @@ fn pulse(app: &mut App) -> (Task<Message>, Vec<Effect>) {
   }
   if let Some(service) = app.sync.service.clone() {
     let audible = app.playback.is_playing && !app.player.loading;
+    let sound = super::service::shared_sound(app.ui.audio.live);
+    service.publish_sound(sound);
     let yield_playback = service.publish_playback(
       current(app),
       audible,
@@ -192,6 +203,10 @@ fn pulse(app: &mut App) -> (Task<Message>, Vec<Effect>) {
             effects.extend(app.update(Message::Player(PlayerMessage::SeekRelease)));
           }
           PlaybackInput::Seek(_) => {}
+          PlaybackInput::Track(position) => effects.extend(begin(app, position)),
+          PlaybackInput::Sound(sound) => {
+            effects.extend(app.move_sound_to(local_volume(app, sound), false));
+          }
         },
       }
     }
@@ -201,8 +216,33 @@ fn pulse(app: &mut App) -> (Task<Message>, Vec<Effect>) {
     {
       let id = *id;
       app.sync.poll = Some(id);
+      let track = app.sync.pending_track.take();
+      let changed_sound = (app.sync.last_sound != Some(sound)).then_some(sound);
+      app.sync.last_sound = Some(sound);
       tasks.push(Task::perform(
-        async move { service.control(id, PlaybackCommand::Status).await },
+        async move {
+          if let Some(track) = track {
+            service
+              .control(id, PlaybackCommand::Input(PlaybackInput::Track(track)))
+              .await?;
+          }
+          if let Some(sound) = changed_sound {
+            service
+              .control(id, PlaybackCommand::Input(PlaybackInput::Sound(sound)))
+              .await?;
+          }
+          service
+            .control(id, PlaybackCommand::Status)
+            .await
+            .map(|mut response| {
+              if changed_sound.is_some()
+                && let Response::ControlState { state: Some(state) } = &mut response
+              {
+                state.sound = None;
+              }
+              response
+            })
+        },
         move |result| Message::DeviceSync(Action::Polled(id, result)),
       ));
     }
@@ -211,32 +251,26 @@ fn pulse(app: &mut App) -> (Task<Message>, Vec<Effect>) {
 }
 
 pub fn forward_player(app: &mut App, message: &Message) -> Option<Task<Message>> {
-  if app
-    .sync
-    .service
-    .as_ref()
-    .and_then(|service| service.controller())
-    .is_some()
-    && matches!(
-      message,
-      Message::Player(
-        PlayerMessage::TogglePlay
-          | PlayerMessage::Next
-          | PlayerMessage::Prev
-          | PlayerMessage::SeekPreview(_)
-          | PlayerMessage::SeekRelease
-          | PlayerMessage::SeekBy(_)
-      )
-    )
-  {
-    return Some(Task::none());
-  }
   let id = app.sync.remote.as_ref()?.0;
   let service = app.sync.service.clone()?;
+  let different_track = app
+    .sync
+    .remote_playback()
+    .and_then(|state| state.position.as_ref())
+    .zip(app.player.current.as_ref())
+    .is_some_and(|(remote, local)| !remote.track.is_same(local, &app.data.platform));
   let input = match message {
     Message::Player(PlayerMessage::TogglePlay) => PlaybackInput::Toggle,
-    Message::Player(PlayerMessage::Next) => PlaybackInput::Next,
-    Message::Player(PlayerMessage::Prev) => PlaybackInput::Previous,
+    Message::Player(PlayerMessage::Next) if different_track => PlaybackInput::Next,
+    Message::Player(PlayerMessage::Prev) if different_track => PlaybackInput::Previous,
+    Message::Player(PlayerMessage::Prev) => {
+      let position = app.sync.remote.as_ref()?.1.position.as_ref()?.seconds;
+      if position <= crate::player::PREVIOUS_RESTART_AFTER.as_secs_f64() {
+        app.playback.position = Duration::ZERO;
+        return None;
+      }
+      PlaybackInput::Seek(0.0)
+    }
     Message::Player(PlayerMessage::SeekRelease) => PlaybackInput::Seek(app.ui.seek_preview.take()?),
     Message::Player(PlayerMessage::SeekBy(delta)) => {
       let position = app.sync.remote.as_ref()?.1.position.as_ref()?.seconds as f32;
@@ -250,6 +284,28 @@ pub fn forward_player(app: &mut App, message: &Message) -> Option<Task<Message>>
   ))
 }
 
+pub fn redirect_tracks(app: &mut App, effects: &mut Vec<Effect>) {
+  if app.sync.remote.is_none() {
+    return;
+  }
+  effects.retain(|effect| {
+    let Effect::ResolveTrack { track, start, .. } = effect else {
+      return true;
+    };
+    if let Some(track) = portable_track(track) {
+      app.sync.pending_track = Some(NowPlaying {
+        track,
+        seconds: start.as_secs_f64(),
+      });
+    } else {
+      app.sync.control_error = Some("This track cannot be played on the remote device.".into());
+    }
+    app.player.loading = false;
+    app.player.crossfade_pending = false;
+    false
+  });
+}
+
 fn set_nickname(app: &mut App, name: String) -> Vec<Effect> {
   if app.settings.nickname == name {
     return Vec::new();
@@ -258,6 +314,14 @@ fn set_nickname(app: &mut App, name: String) -> Vec<Effect> {
     crate::prefs::TextKey::Nickname,
     name,
   )))
+}
+
+fn local_volume(app: &App, sound: Sound) -> Sound {
+  Sound {
+    volume: app.ui.audio.live.volume,
+    ..sound
+  }
+  .clamped()
 }
 
 pub(crate) fn label(app: &App, english: &'static str, french: &'static str) -> String {
@@ -295,16 +359,18 @@ pub fn panel(app: &App) -> Element<'_, Message> {
       .service
       .as_ref()
       .is_some_and(|service| service.is_online(id));
-    let availability = if online {
-      label(app, "Online", "En ligne")
-    } else {
-      label(app, "Offline", "Hors ligne")
-    };
     let active = app
       .sync
       .remote
       .as_ref()
       .is_some_and(|(remote, _)| *remote == id);
+    let availability = if active {
+      label(app, "Controlling", "En train de contrôler")
+    } else if online {
+      label(app, "Online", "En ligne")
+    } else {
+      label(app, "Offline", "Hors ligne")
+    };
     linked = linked.push(device_row(
       icons::MINI_PLAYER,
       name,
@@ -323,13 +389,36 @@ pub fn panel(app: &App) -> Element<'_, Message> {
     };
     nearby = nearby.push(device_row(icons::RADIO, message, None, false, None));
   }
-  for (name, address) in &app.sync.nearby {
+  for device in &app.sync.nearby {
+    let id = device.peer.addr.id;
+    let active = app
+      .sync
+      .remote
+      .as_ref()
+      .is_some_and(|(remote, _)| *remote == id);
+    let detail = if active {
+      Some(label(app, "Controlling", "En train de contrôler"))
+    } else if app.sync.lan_wait == Some(id) {
+      Some(label(
+        app,
+        "Waiting for permission…",
+        "En attente d’autorisation…",
+      ))
+    } else {
+      device
+        .peer
+        .addr
+        .ip_addrs()
+        .next()
+        .map(|addr| addr.ip().to_string())
+    };
     nearby = nearby.push(device_row(
       icons::MINI_PLAYER,
-      name.clone(),
-      Some(address.to_string()),
-      false,
-      None,
+      device.peer.name.clone(),
+      detail,
+      active,
+      (!app.sync.control_busy && app.sync.remote.is_none())
+        .then_some(action(Action::LanTransfer(id))),
     ));
   }
   let mut list = column![
@@ -356,7 +445,7 @@ pub fn panel(app: &App) -> Element<'_, Message> {
         }),
     );
   }
-  container(
+  let card = container(
     column![
       row![
         device_badge(icons::MINI_PLAYER, true),
@@ -397,24 +486,22 @@ pub fn panel(app: &App) -> Element<'_, Message> {
       .background(theme.extended_palette().background.weak.color)
       .border(Border::default().rounded(18))
   })
-  .into()
+  .into();
+  crate::screens::queue_panel::sliding_card(
+    card,
+    app.sync.panel_motion.pose(app.now),
+    app.sync.panel,
+  )
 }
 
 pub fn banner(app: &App) -> Option<Element<'_, Message>> {
   let service = app.sync.service.as_ref()?;
-  let peers = service.devices();
-  let name = |id| {
-    peers
-      .iter()
-      .find(|peer| peer.0 == id)
-      .map(|peer| peer.1.as_str())
-  };
   let (message, action) = if let Some((id, _)) = &app.sync.remote {
-    let device = name(*id)?;
+    let device = service.control_name(*id)?;
     let prefix = label(app, "Playing on", "En train de jouer sur");
     (format!("{prefix} {device}"), Action::Release)
   } else {
-    let device = name(service.controller()?)?;
+    let device = service.control_name(service.controller()?)?;
     let prefix = label(app, "Music controlled by", "Musique contrôlée par");
     (format!("{prefix} {device}"), Action::Reclaim)
   };
@@ -443,6 +530,56 @@ pub fn banner(app: &App) -> Option<Element<'_, Message>> {
       .border(Border::default().rounded(14))
   });
   Some(container(banner).padding([4, 12]).width(Fill).into())
+}
+
+pub fn consent(app: &App) -> Option<Element<'_, Message>> {
+  let (id, name) = app.sync.service.as_ref()?.offer()?;
+  let prompt = label(
+    app,
+    "Allow playback control from",
+    "Autoriser le contrôle de la lecture par",
+  );
+  let action = |allow| Message::DeviceSync(Action::AnswerOffer(id, allow));
+  let card = container(
+    column![
+      text(format!("{prompt} {name} ?"))
+        .font(fonts::BOLD)
+        .size(20),
+      text(label(
+        app,
+        "Playback only. Your library stays private.",
+        "Lecture uniquement. Ta bibliothèque reste privée."
+      ))
+      .size(14),
+      row![
+        button(text(label(app, "Decline", "Refuser")))
+          .padding([8, 14])
+          .style(|theme, status| device_button_style(theme, status, false))
+          .on_press(action(false)),
+        button(text(label(app, "Allow", "Autoriser")))
+          .padding([8, 14])
+          .style(|theme, status| device_button_style(theme, status, true))
+          .on_press(action(true)),
+      ]
+      .spacing(10)
+    ]
+    .spacing(14),
+  )
+  .padding(24)
+  .max_width(420)
+  .style(|theme: &Theme| {
+    container::Style::default()
+      .background(theme.extended_palette().background.strong.color)
+      .border(Border::default().rounded(18))
+  });
+  Some(
+    iced::widget::opaque(
+      container(card)
+        .center(Fill)
+        .style(|_| container::Style::default().background(Color::from_rgba(0.0, 0.0, 0.0, 0.48))),
+    )
+    .into(),
+  )
 }
 
 pub fn devices_button(app: &App) -> Element<'_, Message> {
@@ -557,8 +694,39 @@ fn device_button_style(theme: &Theme, status: button::Status, selected: bool) ->
 
 pub fn update(app: &mut App, action: Action) -> (Task<Message>, Vec<Effect>) {
   let task = match action {
+    Action::AnswerOffer(id, allow) => {
+      if let Some(service) = &app.sync.service {
+        service.answer_offer(id, allow);
+      }
+      Task::none()
+    }
+    Action::LanTransfer(id)
+      if !app.sync.control_busy && app.sync.remote.is_none() && app.jam.is_none() =>
+    {
+      let Some(device) = app
+        .sync
+        .nearby
+        .iter()
+        .find(|device| device.peer.addr.id == id)
+        .cloned()
+      else {
+        return (Task::none(), Vec::new());
+      };
+      let position = current(app);
+      let Some(service) = app.sync.service() else {
+        return (Task::none(), Vec::new());
+      };
+      app.sync.control_busy = true;
+      app.sync.control_error = None;
+      app.sync.lan_wait = Some(id);
+      let offered = position.clone();
+      Task::perform(
+        async move { service.request_lan(device, offered).await },
+        move |result| Message::DeviceSync(Action::Transferred(id, position.clone(), result)),
+      )
+    }
     Action::OpenSettings => {
-      app.sync.panel = false;
+      app.sync.set_panel(false, app.now);
       return (
         Task::none(),
         app.update(Message::Settings(
@@ -567,7 +735,8 @@ pub fn update(app: &mut App, action: Action) -> (Task<Message>, Vec<Effect>) {
       );
     }
     Action::TogglePanel => {
-      app.sync.panel = !app.sync.panel;
+      app.now = std::time::Instant::now();
+      app.sync.set_panel(!app.sync.panel, app.now);
       if app.sync.panel {
         app.sync.scan_at = None;
         return update(app, Action::Pulse);
@@ -609,18 +778,22 @@ pub fn update(app: &mut App, action: Action) -> (Task<Message>, Vec<Effect>) {
       let command = PlaybackCommand::Start(position.clone());
       Task::perform(
         async move { service.control(id, command).await },
-        move |result| Message::DeviceSync(Action::Transferred(id, position.clone(), result)),
+        move |result| Message::DeviceSync(Action::Transferred(id, Some(position.clone()), result)),
       )
     }
     Action::Transferred(id, position, result) => {
       app.sync.control_busy = false;
+      app.sync.lan_wait = None;
       match result {
         Ok(Response::Controlled { .. }) => {
+          app.sync.last_sound = None;
+          app.sync.pending_track = None;
           app.sync.remote = Some((
             id,
             RemoteControl {
-              position: Some(position),
-              playing: true,
+              playing: position.is_some(),
+              position,
+              sound: None,
             },
           ));
           return (Task::none(), pause_local(app));
@@ -669,7 +842,18 @@ pub fn update(app: &mut App, action: Action) -> (Task<Message>, Vec<Effect>) {
         && *remote == id
       {
         match result {
-          Ok(Response::ControlState { state: Some(next) }) => *state = next,
+          Ok(Response::ControlState { state: Some(next) }) => {
+            let sound = next.sound;
+            *state = next;
+            if let Some(sound) = sound
+              && app.sync.last_sound == Some(super::service::shared_sound(app.ui.audio.live))
+            {
+              let sound = super::service::shared_sound(sound);
+              app.sync.last_sound = Some(sound);
+              let target = local_volume(app, sound);
+              return (Task::none(), app.move_sound_to(target, false));
+            }
+          }
           Ok(Response::ControlState { state: None }) => {
             app.sync.remote = None;
           }

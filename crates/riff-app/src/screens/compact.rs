@@ -74,7 +74,7 @@ pub fn view(app: &App) -> Element<'_, Message> {
   let size = app.window.size.unwrap_or(MINI_SIZE);
   let metrics = compact::Metrics::of(size.width, size.height);
   let mut page = column![titlebar(app, roles)].width(Fill).height(Fill);
-  if app.sync.panel {
+  if app.sync.panel_motion.visible(app.sync.panel, app.now) {
     page = page.push(crate::device_sync::ui::panel(app));
   } else {
     if let Some(banner) = crate::device_sync::ui::banner(app) {
@@ -86,7 +86,14 @@ pub fn view(app: &App) -> Element<'_, Message> {
     .width(Fill)
     .height(Fill)
     .style(move |_| container::Style::default().background(roles.page));
-  crate::window::frame(content.into(), app.window.is_maximized, Message::Chrome)
+  let mut layers = iced::widget::Stack::new().push(content);
+  if app.main_ticker() {
+    layers = layers.push(crate::app::ticker());
+  }
+  if let Some(consent) = crate::device_sync::ui::consent(app) {
+    layers = layers.push(consent);
+  }
+  crate::window::frame(layers.into(), app.window.is_maximized, Message::Chrome)
 }
 
 /// Title bar button (`.titlebar-btn.win-btn`): background on hover only, red for close.

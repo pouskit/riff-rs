@@ -567,7 +567,13 @@ fn fade_right<'a>(color: Color) -> Element<'a, Message> {
 }
 
 fn left_column<'a>(app: &'a App, roles: Roles) -> Element<'a, Message> {
-  let Some(track) = app.player.current.as_ref() else {
+  let track = app
+    .sync
+    .remote_playback()
+    .and_then(|state| state.position.as_ref())
+    .map(|playing| &playing.track)
+    .or(app.player.current.as_ref());
+  let Some(track) = track else {
     return space().into();
   };
   let favorite = app.data.is_favorite(track);
