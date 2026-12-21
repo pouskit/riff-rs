@@ -479,6 +479,11 @@ impl VisualSettings {
       banner_fit: owned("riff_banner_fit", &defaults.banner_fit),
       track_art: text("riff_track_art")
         .and_then(|raw| serde_json::from_str(raw).ok())
+        .map(|mut art| {
+          // Riff's keys predate the shared YouTube identity.
+          crate::migrate::track_art_v2(&mut art);
+          art
+        })
         .unwrap_or(defaults.track_art),
       extra: serde_json::Map::new(),
     }

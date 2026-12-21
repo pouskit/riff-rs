@@ -984,7 +984,7 @@ impl UserData {
         .filter(Value::is_object)
         .and_then(|value| serde_json::from_value(value).ok())
     };
-    Self {
+    let mut data = Self {
       version: CURRENT_VERSION,
       extra: Map::new(),
       wave_cache: track_cache("riff_my_wave_cache"),
@@ -1047,7 +1047,10 @@ impl UserData {
       like_album_tracks: stored_text(storage, "riff_like_album_tracks") == Some("true"),
       audio_quality: stored_text(storage, "riff_audio_quality")
         .map_or(defaults.audio_quality, str::to_string),
-    }
+    };
+    // Riff's data predates the shared YouTube identity.
+    crate::migrate::user_data_v2(&mut data);
+    data
   }
 
   /// Riff keys, for the account export. No token: they stay in the vault.
@@ -1177,6 +1180,10 @@ impl UserData {
     }
     if !dropped.is_empty() || !damaged.is_empty() {
       keep_copy_or_lock(path, ms);
+    }
+    if crate::migrate::is_before_identity(file_version) && crate::migrate::user_data_v2(&mut data) {
+      // Copy of the original before the migrated data can be written over it.
+      keep_version_backup(path, file_version.unwrap_or(1));
     }
     if let Some(version) = file_version.filter(|v| *v > CURRENT_VERSION) {
       keep_version_backup(path, version);
@@ -1885,7 +1892,7 @@ mod tests {
     let raw: Value = serde_json::from_str(&fs::read_to_string(&path).unwrap()).unwrap();
     assert_eq!(raw["futureKey"], json!({ "a": [1, 2] }));
     assert_eq!(raw["muted"], json!(true));
-    assert_eq!(raw["version"], json!(1));
+    assert_eq!(raw["version"], json!(CURRENT_VERSION));
   }
 
   #[test]
@@ -1899,10 +1906,142 @@ mod tests {
     assert_eq!(fs::read_to_string(&backup).unwrap(), original);
     assert!(data.muted);
     assert_eq!(data.extra["futureKey"], json!(3));
-    assert_eq!(data.version, 1);
+    assert_eq!(data.version, CURRENT_VERSION);
     data.save(&path).unwrap();
     let _ = UserData::load_or_import(&path, &LegacyStorage::default(), NOW);
     assert_eq!(fs::read_to_string(&backup).unwrap(), original);
+  }
+
+  /// Two likes of one video, one per platform, and a rename under the old key.
+  fn version_1_body() -> Map<String, Value> {
+    let Value::Object(body) = json!({
+      "favorites": [
+        { "id": VIDEO, "platform": "youtube", "title": "Liked in search", "addedAt": 2 },
+        { "id": VIDEO, "platform": "ytmusic", "addedAt": 1, "riff_rs_like_source": "youtube" },
+      ],
+      "trackRenames": { format!("youtube:{VIDEO}"): { "title": "Renamed" } },
+      "muted": true,
+    }) else {
+      unreachable!()
+    };
+    body
+  }
+
+  fn load(path: &Path) -> UserData {
+    UserData::load_or_import(path, &LegacyStorage::default(), NOW)
+  }
+
+  #[test]
+  fn a_version_1_file_is_migrated_once_with_a_backup() {
+    let dir = temp_dir();
+    let path = dir.join(FILE_NAME);
+    let mut body = version_1_body();
+    body.insert("version".into(), json!(1));
+    let original = Value::Object(body).to_string();
+    fs::write(&path, &original).unwrap();
+    let data = load(&path);
+    assert_eq!(data.favorites.len(), 1);
+    assert_eq!(data.favorites[0].like_source, None);
+    assert_eq!(data.favorites[0].added_at, Some(1));
+    assert!(data.track_renames.contains_key(&format!("ytmusic:{VIDEO}")));
+    let backup = dir.join("user-data.json.v1.bak");
+    assert_eq!(fs::read_to_string(&backup).unwrap(), original);
+    data.save(&path).unwrap();
+    let raw: Value = serde_json::from_str(&fs::read_to_string(&path).unwrap()).unwrap();
+    assert_eq!(raw["version"], json!(CURRENT_VERSION));
+    // Once: a duplicate written after the migration is no longer merged.
+    let mut again = load(&path);
+    again.favorites.push(on(Some("youtube"), VIDEO));
+    again.save(&path).unwrap();
+    assert_eq!(load(&path).favorites.len(), 2);
+    assert_eq!(fs::read_to_string(&backup).unwrap(), original);
+    assert!(corrupt_copies(&path).is_empty());
+  }
+
+  #[test]
+  fn a_file_without_version_is_migrated_like_version_1() {
+    let dir = temp_dir();
+    let path = dir.join(FILE_NAME);
+    let original = Value::Object(version_1_body()).to_string();
+    fs::write(&path, &original).unwrap();
+    let data = load(&path);
+    assert_eq!(data.favorites.len(), 1);
+    assert_eq!(
+      fs::read_to_string(dir.join("user-data.json.v1.bak")).unwrap(),
+      original
+    );
+  }
+
+  #[test]
+  fn a_version_1_file_without_youtube_keys_keeps_no_backup() {
+    let dir = temp_dir();
+    let path = dir.join(FILE_NAME);
+    fs::write(
+      &path,
+      json!({ "version": 1, "favorites": [ { "id": VIDEO, "platform": "ytmusic" } ] }).to_string(),
+    )
+    .unwrap();
+    assert_eq!(load(&path).favorites.len(), 1);
+    assert!(!dir.join("user-data.json.v1.bak").exists());
+  }
+
+  #[test]
+  fn a_future_file_is_neither_migrated_nor_purged() {
+    let dir = temp_dir();
+    let path = dir.join(FILE_NAME);
+    let mut body = version_1_body();
+    body.insert("version".into(), json!(99));
+    fs::write(&path, Value::Object(body).to_string()).unwrap();
+    let data = load(&path);
+    assert_eq!(data.favorites.len(), 2);
+    assert!(data.track_renames.contains_key(&format!("youtube:{VIDEO}")));
+    assert!(dir.join("user-data.json.v99.bak").exists());
+    assert!(!dir.join("user-data.json.v1.bak").exists());
+  }
+
+  #[test]
+  fn a_damaged_version_1_file_migrates_without_losing_other_keys() {
+    let dir = temp_dir();
+    let path = dir.join(FILE_NAME);
+    let mut body = version_1_body();
+    body.insert("version".into(), json!(1));
+    body.insert("volume".into(), json!("loud"));
+    body.insert("futureKey".into(), json!({ "a": [1] }));
+    if let Some(Value::Array(favorites)) = body.get_mut("favorites") {
+      favorites.insert(1, json!(42));
+    }
+    let original = Value::Object(body).to_string();
+    fs::write(&path, &original).unwrap();
+    let data = load(&path);
+    assert_eq!(data.favorites.len(), 1);
+    assert!(data.muted);
+    assert_eq!(data.volume, DEFAULT_VOLUME);
+    assert_eq!(data.extra["futureKey"], json!({ "a": [1] }));
+    let copies = corrupt_copies(&path);
+    assert_eq!(copies.len(), 1);
+    assert_eq!(fs::read_to_string(&copies[0]).unwrap(), original);
+    assert_eq!(
+      fs::read_to_string(dir.join("user-data.json.v1.bak")).unwrap(),
+      original
+    );
+  }
+
+  #[test]
+  fn a_riff_import_merges_the_youtube_duplicates() {
+    let (_, storage) = storage_of(&json!({
+      "devsize_favorites": json!([
+        { "id": VIDEO, "platform": "youtube", "addedAt": 5 },
+        { "id": VIDEO, "platform": "ytmusic", "addedAt": 3 },
+      ]).to_string(),
+      "riff_pinned_tracks": json!({ "favorites": [format!("youtube:{VIDEO}")] }).to_string(),
+    }));
+    let data = UserData::imported_from(&storage, NOW);
+    assert_eq!(data.favorites.len(), 1);
+    assert_eq!(data.favorites[0].added_at, Some(3));
+    assert_eq!(
+      data.pinned_tracks["favorites"],
+      json!([format!("ytmusic:{VIDEO}")])
+    );
   }
 
   #[test]
