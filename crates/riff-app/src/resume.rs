@@ -74,6 +74,9 @@ pub struct ResumeState {
   pub radio: bool,
   #[serde(default)]
   pub my_wave: bool,
+  /// [`PlayerState::radio_seed`]. The continuation is not saved: it expires.
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub radio_seed: Option<Track>,
 }
 
 /// Content of `playback-position.json`: the position only applies to this track (canonical ID).
@@ -149,6 +152,10 @@ pub fn capture(player: &PlayerState) -> ResumeState {
     scope: player.scope.clone(),
     radio: player.radio,
     my_wave: player.my_wave,
+    radio_seed: player
+      .radio
+      .then(|| player.radio_seed.as_ref().map(slim))
+      .flatten(),
   }
 }
 
@@ -173,6 +180,9 @@ fn signature(player: &PlayerState) -> u64 {
   player.scope.hash(&mut hasher);
   player.radio.hash(&mut hasher);
   player.my_wave.hash(&mut hasher);
+  if let Some(seed) = player.radio_seed.as_ref().filter(|_| player.radio) {
+    hash_track(seed, &mut hasher);
+  }
   player.current.is_some().hash(&mut hasher);
   if let Some(current) = &player.current {
     hash_track(current, &mut hasher);
@@ -456,6 +466,8 @@ impl App {
     self.player.scope = state.scope;
     self.player.radio = state.radio;
     self.player.my_wave = state.my_wave;
+    self.player.radio_seed = state.radio_seed.filter(|_| state.radio);
+    self.player.radio_continuation = None;
     self.resume.saved = Some(signature(&self.player));
     self.resume.token = self.player.token;
     self.resume.missing = missing;
@@ -656,6 +668,7 @@ mod tests {
       scope: Some("pl:abc".to_string()),
       radio: false,
       my_wave: false,
+      radio_seed: None,
     }
   }
 
@@ -793,6 +806,68 @@ mod tests {
     let loaded = load(&dir, "ytmusic").unwrap();
     assert_eq!(loaded.state.index, None);
     assert_eq!(loaded.position, Duration::ZERO);
+  }
+
+  #[test]
+  fn the_radio_seed_survives_the_files_and_old_files_without_it_load() {
+    let dir = TempDir::new("resume-radio-seed");
+    let keeper = Keeper::new(Some(dir.to_path_buf()));
+    let mut saved = state(&["a", "b"], 0);
+    saved.radio = true;
+    saved.radio_seed = Some(slim(&track("seed")));
+    keeper.set_state(saved.clone());
+    keeper.write().unwrap();
+    assert_eq!(load(&dir, "ytmusic").unwrap().state, saved);
+    fs::write(
+      dir.join(STATE_FILE),
+      r#"{"version":1,"queue":[],"radio":true}"#,
+    )
+    .unwrap();
+    let old = load(&dir, "ytmusic").unwrap().state;
+    assert!(old.radio && old.radio_seed.is_none());
+  }
+
+  #[test]
+  fn a_restored_track_radio_refills_through_the_radio_route_from_its_seed() {
+    let mut app = app();
+    let mut saved = state(&["a", "b", "c"], 1);
+    saved.radio = true;
+    saved.radio_seed = Some(track("seed"));
+    app.restore_playback(restore(saved, Duration::ZERO), false);
+    assert_eq!(app.player.radio_seed, Some(track("seed")));
+    assert_eq!(app.player.radio_continuation, None);
+    let effects = app.update(Message::Player(PlayerMessage::Next));
+    let request = effects.iter().find_map(|effect| match effect {
+      Effect::CoreJson { path, body, .. } if path.contains("radio") || path.contains("vibe") => {
+        Some((*path, body.clone().unwrap_or_default()))
+      }
+      _ => None,
+    });
+    let (path, body) = request.expect("refill request");
+    assert_eq!(path, "/api/radio");
+    let body: Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(body["videoId"], "seed");
+    assert!(body.get("continuation").is_none());
+  }
+
+  #[test]
+  fn a_radio_seed_without_a_radio_is_not_restored_and_not_saved() {
+    let mut app = app();
+    let mut saved = state(&["a", "b"], 0);
+    saved.radio_seed = Some(track("seed"));
+    app.restore_playback(restore(saved, Duration::ZERO), false);
+    assert_eq!(app.player.radio_seed, None);
+    app.player.radio_seed = Some(track("seed"));
+    assert_eq!(capture(&app.player).radio_seed, None);
+  }
+
+  #[test]
+  fn a_new_radio_seed_changes_the_saved_fingerprint() {
+    let mut app = playing(&["a", "b"], 0);
+    app.player.radio = true;
+    let before = signature(&app.player);
+    app.player.radio_seed = Some(track("seed"));
+    assert_ne!(signature(&app.player), before);
   }
 
   #[test]
