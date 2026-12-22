@@ -53,7 +53,7 @@ serde_json = { version = "1", features = ["preserve_order"] }
 thiserror = "2"
 tracing = "0.1"
 tracing-subscriber = { version = "0.3.23", default-features = false, features = ["fmt", "std"] }
-tokio = { version = "1", features = ["rt-multi-thread", "sync", "time", "io-util", "signal"] }
+tokio = { version = "1", features = ["rt-multi-thread", "sync", "time", "io-util", "signal", "net"] }
 interprocess = { version = "=2.4.8", features = ["tokio"] }
 url = "2"
 rfd = "0.18.0"

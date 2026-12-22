@@ -192,6 +192,35 @@ fn guest_op(app: &mut App, op: Op) -> Vec<Effect> {
   event(app, JamEvent::GuestOp { from: 1, id: 7, op })
 }
 
+#[test]
+fn a_removal_of_more_entries_than_a_queue_holds_is_refused_whole() {
+  let (mut app, _) = host();
+  let mut uids: Vec<u64> = (1_000_000..1_000_000 + super::MAX_QUEUE as u64).collect();
+  uids.push(uid_of(&app, "b"));
+  let effects = guest_op(&mut app, Op::Remove { uids });
+  assert!(effects.iter().any(|effect| matches!(
+    effect,
+    Effect::JamSend(JamOut::Reject {
+      reason: super::protocol::RejectReason::TooMany,
+      ..
+    })
+  )));
+  assert_eq!(queue_ids(&app), ["a", "b", "c"]);
+}
+
+#[test]
+fn a_removal_ignores_repeated_and_unknown_entries() {
+  let (mut app, _) = host();
+  let b = uid_of(&app, "b");
+  guest_op(
+    &mut app,
+    Op::Remove {
+      uids: vec![b, 9_999, b],
+    },
+  );
+  assert_eq!(queue_ids(&app), ["a", "c"]);
+}
+
 fn uid_of(app: &App, id: &str) -> u64 {
   let index = queue_ids(app)
     .iter()

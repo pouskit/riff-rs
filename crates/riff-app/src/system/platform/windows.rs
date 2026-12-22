@@ -3,7 +3,7 @@
 use std::io;
 use windows::Win32::Foundation::{CloseHandle, HANDLE, HLOCAL, LocalFree};
 use windows::Win32::Security::Authorization::ConvertSidToStringSidW;
-use windows::Win32::Security::{GetTokenInformation, TOKEN_QUERY, TOKEN_USER, TokenUser};
+use windows::Win32::Security::{GetTokenInformation, PSID, TOKEN_QUERY, TOKEN_USER, TokenUser};
 use windows::Win32::System::Threading::{GetCurrentProcess, OpenProcessToken};
 
 /// SID of the process user, in the `S-1-5-21-...` format.
@@ -40,9 +40,15 @@ fn sid_of_token(token: HANDLE) -> io::Result<String> {
   .map_err(io::Error::other)?;
   // SAFETY: the buffer was just filled with a `TOKEN_USER`, aligned by construction.
   let user = unsafe { &*buffer.as_ptr().cast::<TOKEN_USER>() };
-  let mut text = windows::core::PWSTR::null();
   // SAFETY: the SID points into `buffer`, living until the end of the function.
-  unsafe { ConvertSidToStringSidW(user.User.Sid, &mut text) }.map_err(io::Error::other)?;
+  unsafe { sid_text(user.User.Sid) }
+}
+
+/// SAFETY: `sid` must be a valid SID, living during the call.
+unsafe fn sid_text(sid: PSID) -> io::Result<String> {
+  let mut text = windows::core::PWSTR::null();
+  // SAFETY: `sid` is valid (contract), `text` is a valid output.
+  unsafe { ConvertSidToStringSidW(sid, &mut text) }.map_err(io::Error::other)?;
   // SAFETY: `text` is a nul-terminated string allocated by the system.
   let sid = unsafe { text.to_string() }.map_err(io::Error::other);
   // SAFETY: the string was allocated by `ConvertSidToStringSidW`, which requires `LocalFree`.
@@ -50,10 +56,74 @@ fn sid_of_token(token: HANDLE) -> io::Result<String> {
   sid
 }
 
-/// SDDL of a non-inherited descriptor that grants all rights to the `sid` user only.
+/// SDDL of a non-inherited descriptor, owned by the `sid` user, that grants all rights to that user only.
+/// Explicit owner: by default, an elevated process creates objects owned by the Administrators group.
 #[must_use]
 pub fn owner_only_sddl(sid: &str) -> String {
-  format!("D:P(A;;GA;;;{sid})")
+  format!("O:{sid}D:P(A;;GA;;;{sid})")
+}
+
+/// SID of the owner of an open pipe. Only its creator chooses it, among the identities of its own token.
+pub fn pipe_owner(pipe: &impl std::os::windows::io::AsRawHandle) -> io::Result<String> {
+  use windows::Win32::Foundation::ERROR_SUCCESS;
+  use windows::Win32::Security::Authorization::{GetSecurityInfo, SE_KERNEL_OBJECT};
+  use windows::Win32::Security::{OWNER_SECURITY_INFORMATION, PSECURITY_DESCRIPTOR};
+
+  let mut owner = PSID::default();
+  let mut descriptor = PSECURITY_DESCRIPTOR::default();
+  // SAFETY: the handle is open for the whole call (borrowed from `pipe`), the outputs are local variables.
+  let status = unsafe {
+    GetSecurityInfo(
+      HANDLE(pipe.as_raw_handle()),
+      SE_KERNEL_OBJECT,
+      OWNER_SECURITY_INFORMATION,
+      Some(&mut owner),
+      None,
+      None,
+      None,
+      Some(&mut descriptor),
+    )
+  };
+  if status != ERROR_SUCCESS {
+    return Err(io::Error::from_raw_os_error(status.0 as i32));
+  }
+  let sid = if owner.is_invalid() {
+    Err(io::Error::other("pipe without an owner"))
+  } else {
+    // SAFETY: `owner` points into `descriptor`, freed only below.
+    unsafe { sid_text(owner) }
+  };
+  // SAFETY: `descriptor` was allocated by `GetSecurityInfo`, which requires `LocalFree`.
+  let _ = unsafe { LocalFree(Some(HLOCAL(descriptor.0))) };
+  sid
+}
+
+/// Impersonation level of the current thread.
+#[cfg(test)]
+pub fn thread_impersonation_level()
+-> io::Result<windows::Win32::Security::SECURITY_IMPERSONATION_LEVEL> {
+  use windows::Win32::Security::{SECURITY_IMPERSONATION_LEVEL, TokenImpersonationLevel};
+  use windows::Win32::System::Threading::{GetCurrentThread, OpenThreadToken};
+
+  let mut token = HANDLE::default();
+  // SAFETY: `token` is a valid output, closed below.
+  unsafe { OpenThreadToken(GetCurrentThread(), TOKEN_QUERY, true, &mut token) }
+    .map_err(io::Error::other)?;
+  let mut level = SECURITY_IMPERSONATION_LEVEL::default();
+  let mut needed = 0u32;
+  // SAFETY: `level` has the announced size.
+  let read = unsafe {
+    GetTokenInformation(
+      token,
+      TokenImpersonationLevel,
+      Some(std::ptr::from_mut(&mut level).cast()),
+      size_of::<SECURITY_IMPERSONATION_LEVEL>() as u32,
+      &mut needed,
+    )
+  };
+  // SAFETY: `token` was just opened above.
+  let _ = unsafe { CloseHandle(token) };
+  read.map(|()| level).map_err(io::Error::other)
 }
 
 /// Content of a pipe DACL, read as binary: independent of SDDL aliases (`LA`, `BA`, ...).
@@ -272,6 +342,9 @@ mod tests {
 
   #[test]
   fn sddl_names_one_trustee_and_blocks_inheritance() {
-    assert_eq!(owner_only_sddl("S-1-5-21-1"), "D:P(A;;GA;;;S-1-5-21-1)");
+    assert_eq!(
+      owner_only_sddl("S-1-5-21-1"),
+      "O:S-1-5-21-1D:P(A;;GA;;;S-1-5-21-1)"
+    );
   }
 }

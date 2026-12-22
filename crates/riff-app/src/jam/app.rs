@@ -472,7 +472,17 @@ impl App {
         if uids.is_empty() {
           return Ok(Vec::new());
         }
-        let indices: Vec<usize> = uids.iter().filter_map(|&uid| jam.index_of(uid)).collect();
+        if uids.len() > MAX_QUEUE {
+          return Err(RejectReason::TooMany);
+        }
+        let uids: HashSet<u64> = uids.into_iter().collect();
+        let indices: Vec<usize> = jam
+          .entries
+          .iter()
+          .enumerate()
+          .filter(|(_, entry)| uids.contains(&entry.uid))
+          .map(|(index, _)| index)
+          .collect();
         if indices.is_empty() {
           return Err(RejectReason::UnknownEntry);
         }

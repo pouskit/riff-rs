@@ -255,7 +255,7 @@ impl App {
       .unwrap_or(0.0)
       .max(0.0);
     let end = trim.get("end").and_then(serde_json::Value::as_f64)?;
-    (end > start + 1.5).then_some((start, end))
+    (end > start + 1.5 && end <= crate::user_data::MAX_TRACK_SECS).then_some((start, end))
   }
 
   fn open_download(&mut self, track: Box<Track>) -> Vec<Effect> {
@@ -988,6 +988,17 @@ mod tests {
     send(&mut app, DownloadMessage::Open(track));
     let range = app.ui.download.trim.unwrap();
     assert_eq!((range.start, range.end), (5.0, 50.0));
+  }
+
+  #[test]
+  fn a_trim_with_an_absurd_start_is_ignored() {
+    let mut app = app();
+    let track = track();
+    app.data.track_trims.insert(
+      track.canonical_id(&app.data.platform),
+      serde_json::json!({ "start": 1e299, "end": 1e300 }),
+    );
+    assert_eq!(app.saved_trim(&track), None);
   }
 
   #[test]

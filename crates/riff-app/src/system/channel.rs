@@ -11,7 +11,7 @@ use std::io;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
-use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
+use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader, ReadHalf, WriteHalf};
 use tokio::sync::{Semaphore, mpsc, watch};
 use tokio::task::JoinHandle;
 
@@ -63,6 +63,13 @@ fn local_name(label: &str) -> io::Result<Name<'static>> {
     platform::unix::socket_path(label)?.to_fs_name::<GenericFilePath>()
   }
 }
+
+/// Client end of the channel. On Windows, the tokio client: it opens the pipe at the identification level, so
+/// the process that serves it can never act as this user.
+#[cfg(windows)]
+type ClientStream = tokio::net::windows::named_pipe::NamedPipeClient;
+#[cfg(not(windows))]
+type ClientStream = Stream;
 
 /// Half of a shared stream: `&Stream` reads and writes, which replaces the deprecated `split`.
 pub struct Half(Arc<Stream>);
@@ -140,7 +147,44 @@ async fn claim_with(
   }
 }
 
-async fn connect(label: &str) -> io::Result<Stream> {
+/// Connects to the channel of this user. Pipe names are first come, first served: another account can hold the
+/// name before Riff, so a pipe it owns is refused before anything is sent.
+#[cfg(windows)]
+async fn connect(label: &str) -> io::Result<ClientStream> {
+  connect_to_owner(label, &platform::windows::user_id()?).await
+}
+
+#[cfg(windows)]
+async fn connect_to_owner(label: &str, owner: &str) -> io::Result<ClientStream> {
+  use tokio::net::windows::named_pipe::ClientOptions;
+  use windows::Win32::Foundation::ERROR_PIPE_BUSY;
+  const BUSY_RETRY: Duration = Duration::from_millis(20);
+
+  let path = format!(r"\\.\pipe\{label}");
+  let open = async {
+    loop {
+      match ClientOptions::new().open(&path) {
+        Err(error) if error.raw_os_error() == Some(ERROR_PIPE_BUSY.0 as i32) => {
+          tokio::time::sleep(BUSY_RETRY).await;
+        }
+        opened => return opened,
+      }
+    }
+  };
+  let stream = tokio::time::timeout(CONNECT_TIMEOUT, open)
+    .await
+    .map_err(|_| io::Error::new(io::ErrorKind::TimedOut, "channel connection timed out"))??;
+  if platform::windows::pipe_owner(&stream)? != owner {
+    return Err(io::Error::new(
+      io::ErrorKind::PermissionDenied,
+      "the local channel belongs to another account",
+    ));
+  }
+  Ok(stream)
+}
+
+#[cfg(not(windows))]
+async fn connect(label: &str) -> io::Result<ClientStream> {
   let name = local_name(label)?;
   tokio::time::timeout(CONNECT_TIMEOUT, Stream::connect(name))
     .await
@@ -323,7 +367,7 @@ pub enum ClientError {
 /// Second instance: asks the first one to show itself and open the given files.
 pub async fn notify_show(label: &str, paths: Vec<String>) -> Result<(), ClientError> {
   let stream = connect(label).await.map_err(ClientError::Unreachable)?;
-  let (reader, mut writer) = halves(stream);
+  let (reader, mut writer) = tokio::io::split(stream);
   if !write_line(&mut writer, &Request::Show { paths }).await {
     return Err(ClientError::Io(io::Error::other("write failed")));
   }
@@ -344,15 +388,15 @@ pub async fn notify_show(label: &str, paths: Vec<String>) -> Result<(), ClientEr
 
 /// Subscriber to the lyrics stream (`riff lyrics`).
 pub struct LyricsClient {
-  lines: BufReader<Half>,
-  _writer: Half,
+  lines: BufReader<ReadHalf<ClientStream>>,
+  _writer: WriteHalf<ClientStream>,
 }
 
 impl LyricsClient {
   /// Connects and subscribes. The first state arrives right away.
   pub async fn connect(label: &str) -> Result<Self, ClientError> {
     let stream = connect(label).await.map_err(ClientError::Unreachable)?;
-    let (reader, mut writer) = halves(stream);
+    let (reader, mut writer) = tokio::io::split(stream);
     if !write_line(&mut writer, &Request::Lyrics).await {
       return Err(ClientError::Io(io::Error::other("write failed")));
     }
@@ -467,7 +511,7 @@ mod tests {
 
   async fn raw_exchange(label: &str, bytes: &[u8]) -> Option<Reply> {
     let stream = connect(label).await.expect("connect");
-    let (reader, mut writer) = halves(stream);
+    let (reader, mut writer) = tokio::io::split(stream);
     let _ = writer.write_all(bytes).await;
     let _ = writer.flush().await;
     let mut lines = BufReader::new(reader);
@@ -510,7 +554,7 @@ mod tests {
     let label = unique();
     let (_server, _rx) = primary(&label, SHORT).await;
     let stream = connect(&label).await.expect("connect");
-    let (reader, _writer) = halves(stream);
+    let (reader, _writer) = tokio::io::split(stream);
     let mut lines = BufReader::new(reader);
     let mut reply = String::new();
     let started = std::time::Instant::now();
@@ -553,6 +597,43 @@ mod tests {
       .await
       .expect_err("nobody listens");
     assert!(matches!(error, ClientError::Unreachable(_)), "{error}");
+  }
+
+  #[cfg(windows)]
+  #[tokio::test]
+  async fn a_pipe_owned_by_another_account_is_refused() {
+    let label = unique();
+    let (_server, _rx) = primary(&label, SHORT).await;
+    let refused = connect_to_owner(&label, "S-1-5-18")
+      .await
+      .expect_err("owned by the test user");
+    assert_eq!(refused.kind(), io::ErrorKind::PermissionDenied);
+    connect(&label).await.expect("own pipe");
+  }
+
+  /// A server can only identify the client, not act in its name.
+  #[cfg(windows)]
+  #[tokio::test]
+  async fn the_server_cannot_impersonate_the_client() {
+    use interprocess::os::windows::named_pipe::{PipeListenerOptions, pipe_mode};
+    use std::io::Read;
+
+    let label = unique();
+    let listener = PipeListenerOptions::new()
+      .path(format!(r"\\.\pipe\{label}"))
+      .create_duplex::<pipe_mode::Bytes>()
+      .expect("pipe");
+    let server = std::thread::spawn(move || {
+      let mut stream = listener.accept().expect("accept");
+      // Windows refuses to impersonate before the first read.
+      stream.read_exact(&mut [0]).expect("read");
+      let _as_client = stream.impersonate_client().expect("impersonate");
+      platform::windows::thread_impersonation_level().expect("level")
+    });
+    let mut client = connect(&label).await.expect("connect");
+    client.write_all(b"x").await.expect("write");
+    let level = server.join().expect("server");
+    assert_eq!(level, windows::Win32::Security::SecurityIdentification);
   }
 
   #[cfg(windows)]

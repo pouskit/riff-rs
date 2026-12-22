@@ -29,6 +29,14 @@ fn de_f64<'de, D: Deserializer<'de>>(de: D) -> Result<Option<f64>, D::Error> {
   })
 }
 
+/// Longest track kept. Durations go through `Duration::from_secs_f64`, which panics on the absurd values that an
+/// edited or shared file can hold.
+pub const MAX_TRACK_SECS: f64 = 366.0 * 86_400.0;
+
+fn de_seconds<'de, D: Deserializer<'de>>(de: D) -> Result<Option<f64>, D::Error> {
+  Ok(de_f64(de)?.filter(|seconds| seconds.abs() <= MAX_TRACK_SECS))
+}
+
 fn de_i64<'de, D: Deserializer<'de>>(de: D) -> Result<Option<i64>, D::Error> {
   Ok(
     de_f64(de)?
@@ -120,7 +128,7 @@ pub struct Track {
   pub album: Option<String>,
   #[serde(
     default,
-    deserialize_with = "de_f64",
+    deserialize_with = "de_seconds",
     serialize_with = "ser_f64",
     skip_serializing_if = "Option::is_none"
   )]
