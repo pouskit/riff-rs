@@ -10,7 +10,9 @@ use serde_json::Value;
 use std::collections::HashMap;
 use std::fmt::Debug;
 use std::sync::Mutex;
-use zeroize::{Zeroize, Zeroizing};
+#[cfg(windows)]
+use zeroize::Zeroize;
+use zeroize::Zeroizing;
 
 /// Last.fm API key of the application, read-only and without `api_secret`: it identifies the client but opens
 /// no account. Every distributed client contains it anyway: it therefore stays in the binary, and the data stays

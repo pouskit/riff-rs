@@ -78,10 +78,10 @@ fn encode_store(jar: &CookieJar) -> Result<Vec<u8>, String> {
 /// Jar of a stored file, YouTube cookies only, holding a login.
 fn decode_store(bytes: &[u8]) -> Result<CookieJar, StoreError> {
   #[cfg(windows)]
-  let plain = crate::secrets::unseal(SEAL_PURPOSE, bytes).map_err(|_| StoreError)?;
-  #[cfg(not(windows))]
-  let plain = bytes;
-  let text = std::str::from_utf8(&plain).map_err(|_| StoreError)?;
+  let sealed = crate::secrets::unseal(SEAL_PURPOSE, bytes).map_err(|_| StoreError)?;
+  #[cfg(windows)]
+  let bytes = sealed.as_slice();
+  let text = std::str::from_utf8(bytes).map_err(|_| StoreError)?;
   let jar = CookieJar::parse_domain(text, "youtube.com");
   if jar.has_yt_login() {
     Ok(jar)
