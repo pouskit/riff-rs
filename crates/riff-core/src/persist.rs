@@ -44,7 +44,7 @@ fn sibling_name(path: &Path, suffix: &str) -> io::Result<PathBuf> {
   Ok(path.with_file_name(full))
 }
 
-fn rename_retry(from: &Path, to: &Path) -> io::Result<()> {
+pub(crate) fn rename_retry(from: &Path, to: &Path) -> io::Result<()> {
   let mut delays = RENAME_RETRY_MS.iter();
   loop {
     match fs::rename(from, to) {

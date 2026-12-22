@@ -259,6 +259,7 @@ fn encode_request(
 ) -> EncodeFile {
   EncodeFile {
     input,
+    original: None,
     title: "Titre".to_string(),
     artist: "Artiste".to_string(),
     format: format.to_string(),
@@ -424,4 +425,55 @@ async fn cutting_an_opus_source_to_mp3_encodes_it() {
     "duration {}",
     duration(&probe)
   );
+}
+
+/// Exporting a file of the download folder to its own name: ffmpeg refuses to write over its input, and the clean up
+/// of the failed output used to delete the original.
+#[tokio::test]
+async fn exporting_a_file_over_itself_keeps_the_original() {
+  let Some(fixture) = Fixture::new("encode-self") else {
+    return;
+  };
+  let folder = fixture.path("sortie");
+  fs::create_dir_all(&folder).unwrap();
+  let original = folder.join("Artiste - Titre.mp3");
+  fs::rename(fixture.sine("source.mp3", &["-b:a", "128k"]), &original).unwrap();
+  let before = fixture.audio_md5(&original);
+  let core = Core::new(crate::core::CoreConfig::default());
+  let mut request = encode_request(&fixture, original.clone(), "mp3", "0", String::new());
+  request.end = Some(2.0);
+  for expected in ["Artiste - Titre (2).mp3", "Artiste - Titre (3).mp3"] {
+    let done = encode_file(&core, &request).await.unwrap();
+    assert_eq!(done.filename, expected);
+    let length = duration(&fixture.probe(&done.directory.join(&done.filename)));
+    assert!((length - 2.0).abs() < 0.1, "{length}");
+  }
+  assert_eq!(fixture.audio_md5(&original), before);
+  // With effects, ffmpeg reads a temporary render: the original has to be named.
+  let render = fixture.sine("render.wav", &[]);
+  let rendered = EncodeFile {
+    original: Some(original.clone()),
+    ..encode_request(&fixture, render, "mp3", "0", String::new())
+  };
+  let done = encode_file(&core, &rendered).await.unwrap();
+  assert_eq!(done.filename, "Artiste - Titre (4).mp3");
+  assert_eq!(fixture.audio_md5(&original), before);
+}
+
+#[tokio::test]
+async fn a_failed_encoding_leaves_the_file_that_was_there() {
+  let Some(fixture) = Fixture::new("encode-failed") else {
+    return;
+  };
+  let folder = fixture.path("sortie");
+  fs::create_dir_all(&folder).unwrap();
+  let previous = folder.join("Artiste - Titre.mp3");
+  fs::write(&previous, b"previous export").unwrap();
+  let broken = fixture.path("broken.wav");
+  fs::write(&broken, b"not audio").unwrap();
+  let core = Core::new(crate::core::CoreConfig::default());
+  let request = encode_request(&fixture, broken, "mp3", "0", String::new());
+  assert!(encode_file(&core, &request).await.is_err());
+  assert_eq!(fs::read(&previous).unwrap(), b"previous export");
+  assert_eq!(fs::read_dir(folder.join(".tmp")).unwrap().count(), 0);
 }

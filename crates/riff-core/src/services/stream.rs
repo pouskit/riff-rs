@@ -213,13 +213,25 @@ pub async fn prefetch_track(core: &Core, track_url: &str, track_id: &str, platfo
 // Local files: metadata and downloads folder
 // ---------------------------------------------------------------------------
 
+/// Artist or title part of a file name, in UTF-16 units: `artist - title.flac` stays under the 255 of Windows.
+const MAX_NAME_UNITS: usize = 120;
+
 pub fn sanitize_filename(s: &str) -> String {
   let base = if s.is_empty() { "track" } else { s };
   let cleaned: String = base
     .chars()
-    .filter(|c| !"<>:\"/\\|?*".contains(*c))
+    .filter(|c| !"<>:\"/\\|?*".contains(*c) && (c.is_whitespace() || !c.is_control()))
     .collect();
-  cleaned.split_whitespace().collect::<Vec<_>>().join(" ")
+  let name = cleaned.split_whitespace().collect::<Vec<_>>().join(" ");
+  let mut units = 0;
+  let cut: String = name
+    .chars()
+    .take_while(|c| {
+      units += c.len_utf16();
+      units <= MAX_NAME_UNITS
+    })
+    .collect();
+  cut.trim_end().to_string()
 }
 
 fn find_cached_file_by_meta(core: &Core, title: &str, artist: &str) -> Option<PathBuf> {
@@ -614,9 +626,7 @@ impl Resolver<'_> {
     if let Some(s) = soundcloud::fetch_direct_sc_stream(self.core, src, "").await {
       return Some(s);
     }
-    if !ytdlp::is_allowed_target(&self.core.net.http_client, cand_url) {
-      return None;
-    }
+    let target = ytdlp::allowed_target(&self.core.net.http_client, cand_url)?;
     let args = args_of(&[
       "--no-config",
       "-g",
@@ -629,7 +639,7 @@ impl Resolver<'_> {
       "-f",
       self.audio_format,
       "--",
-      cand_url,
+      &target,
     ]);
     let raw = ytdlp::execute_yt_dlp(self.core, &args, 10_000, false)
       .await
