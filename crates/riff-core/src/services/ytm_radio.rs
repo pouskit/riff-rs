@@ -14,7 +14,7 @@ const MAX_TRACK_SECONDS: i64 = 900;
 const MAX_TOKEN_LEN: usize = 512;
 /// Items read per page: a hostile response cannot make the parse unbounded.
 const MAX_ITEMS: usize = 100;
-const SEPARATOR: &str = "\u{2022}";
+pub(super) const SEPARATOR: &str = "\u{2022}";
 
 fn client_context() -> Value {
   json!({
@@ -90,7 +90,7 @@ pub async fn ytm_next_request(
   None
 }
 
-fn path<'a>(root: &'a Value, keys: &[&str]) -> Option<&'a Value> {
+pub(super) fn path<'a>(root: &'a Value, keys: &[&str]) -> Option<&'a Value> {
   keys.iter().try_fold(root, |node, key| node.get(key))
 }
 
@@ -132,7 +132,7 @@ fn continuation_of(panel: &Value) -> Option<String> {
     .map(str::to_string)
 }
 
-fn runs(node: Option<&Value>) -> Vec<&str> {
+pub(super) fn runs(node: Option<&Value>) -> Vec<&str> {
   node
     .and_then(|n| n.get("runs"))
     .and_then(Value::as_array)
@@ -146,7 +146,7 @@ fn runs(node: Option<&Value>) -> Vec<&str> {
 }
 
 /// `m:ss` or `h:mm:ss`; 0 for anything else.
-fn parse_length(text: &str) -> i64 {
+pub(super) fn parse_length(text: &str) -> i64 {
   let parts: Option<Vec<i64>> = text
     .trim()
     .split(':')
@@ -178,7 +178,7 @@ fn length_of(renderer: &Value) -> i64 {
   parse_length(&text)
 }
 
-fn largest_thumbnail(renderer: &Value) -> Option<String> {
+pub(super) fn largest_thumbnail(renderer: &Value) -> Option<String> {
   let thumbs = path(renderer, &["thumbnail", "thumbnails"])?.as_array()?;
   let area = |t: &Value| {
     t.get("width")
