@@ -160,6 +160,16 @@ fn data_dir_follows_the_environment_variable() {
   assert_eq!(paths::log_path(), expected.join("logs").join("riff.log"));
 }
 
+/// Chromium never creates its cookie file under a verbatim path (`\\?\`): the session would be lost on close.
+#[test]
+fn session_dir_is_a_plain_path_to_the_same_folder() {
+  let expected = std::fs::canonicalize(root().join("dàta é ü")).unwrap();
+  let dir = paths::session_dir();
+  assert!(dir.is_absolute());
+  assert!(!dir.to_string_lossy().starts_with(r"\\?\"), "{dir:?}");
+  assert_eq!(std::fs::canonicalize(&dir).unwrap(), expected);
+}
+
 #[test]
 fn download_dir_config_round_trips() {
   root();

@@ -204,9 +204,10 @@ pub fn config_path() -> PathBuf {
 /// Folder of the web sessions (browser profile of the YouTube Music page): `RIFF_DATA_DIR` if set, else the default data folder.
 /// Never the `dataDir` of `config.json`: the browser encrypts per user and machine, and that folder may sit on a
 /// shared disk or a synchronized one (OneDrive), where a session would be unreadable elsewhere or leave the machine.
+/// Not canonicalized: Chromium never creates its cookie file under a `\\?\` path, and the session is lost on close.
 pub fn session_dir() -> PathBuf {
   match data_dir_override() {
-    Some(p) => fs::canonicalize(&p).unwrap_or(p),
+    Some(p) => std::path::absolute(&p).unwrap_or(p),
     None => default_data_dir(),
   }
 }
