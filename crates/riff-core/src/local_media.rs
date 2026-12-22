@@ -1088,9 +1088,10 @@ mod tests {
   #[test]
   fn an_account_made_of_millions_of_tiny_values_is_refused() {
     let bomb = format!("[{}0]", "0,".repeat(8_000_000));
-    let error = decrypt_account(&seal_account(&bomb).unwrap())
-      .err()
-      .expect("refused");
+    // Not `unwrap_err`: a failure would print the millions of values.
+    let Err(error) = decrypt_account(&seal_account(&bomb).unwrap()) else {
+      panic!("accepted");
+    };
     assert!(error.contains("too large"), "{error}");
     let dir = scratch_dir("account-values");
     let path = dir.join("old.json");
