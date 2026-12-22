@@ -323,7 +323,7 @@ pub enum Effect {
   CloseListenStats(Box<ListenStats>),
   GenerateMixes {
     day: String,
-    jobs: Vec<MixJob>,
+    job: Box<crate::daily_mixes::Job>,
   },
   FocusId(&'static str),
   CopyText(String),
@@ -3568,6 +3568,17 @@ fn run_download(backend: Arc<Backend>, job: download_ui::DownloadJob) -> Task<Me
   })
 }
 
+/// Tracks of `/api/radio`, none on failure.
+async fn radio_tracks(backend: Arc<Backend>, body: String) -> Vec<Track> {
+  match backend
+    .call("/api/radio", HashMap::new(), Some(body.into()))
+    .await
+  {
+    Ok(Reply::Json { body, .. }) => tracks_from(&body["tracks"]),
+    _ => Vec::new(),
+  }
+}
+
 fn tracks_from(value: &Value) -> Vec<Track> {
   value
     .as_array()
@@ -4436,18 +4447,7 @@ fn run(effect: Effect, backend: &Arc<Backend>) -> Task<Message> {
       Task::future(async move {
         let token = job.token;
         let mixes = job
-          .run(|body| {
-            let backend = Arc::clone(&backend);
-            async move {
-              match backend
-                .call("/api/radio", HashMap::new(), Some(body.into()))
-                .await
-              {
-                Ok(Reply::Json { body, .. }) => tracks_from(&body["tracks"]),
-                _ => Vec::new(),
-              }
-            }
-          })
+          .run(|body| radio_tracks(Arc::clone(&backend), body))
           .await;
         Message::Ui(UiMessage::SongMixesReady {
           token,
@@ -4475,9 +4475,16 @@ fn run(effect: Effect, backend: &Arc<Backend>) -> Task<Message> {
       }
       Task::none()
     }
-    Effect::GenerateMixes { day, jobs } => {
+    Effect::GenerateMixes { day, job } => {
       let backend = Arc::clone(backend);
-      let ready = iced::futures::stream::iter(jobs).then(move |job| {
+      let radios = Arc::clone(&backend);
+      let jobs = async move {
+        job
+          .plan(|body| radio_tracks(Arc::clone(&radios), body))
+          .await
+      };
+      let jobs = iced::futures::stream::once(jobs).flat_map(iced::futures::stream::iter);
+      let ready = jobs.then(move |job| {
         let (backend, day) = (Arc::clone(&backend), day.clone());
         async move {
           let tracks = match backend

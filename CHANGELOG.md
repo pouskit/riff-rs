@@ -8,11 +8,14 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versioning: [S
 - **YouTube Music account (Windows, off by default):** likes and dislikes made in Riff are sent to the account, one click at a time; "Sync now" reads the liked songs; refreshing the home page shows the "Song mixes" of the account. YouTube Music runs out of sight in WebView2, only when needed. YouTube's terms forbid this kind of access and Google could suspend the account: Riff says so before the sign-in.
 - **Google Takeout import:** listening history (`watch-history.json`) and playlist CSV files, without any account (Settings, Integrations, "YouTube Account").
 - **Song mixes:** a home row of 24 songs without any account, built once a day from songs you know and their YouTube Music radios (anonymous requests sent at launch, see `docs/PRIVACY.md`), with "Play all". Listens and early skips are counted locally in `listen-stats.json`.
+- Right click on a song of "Song mixes" opens the track menu, with "Block track" and "Block artist".
 - Without any network connection, the online home rows are hidden; a failed refresh keeps the mixes on screen.
 - "For you" no longer mixes liked songs back in, and no longer falls back on a chart or on generic searches.
 - **Release notifications:** optional (Settings, Advanced, off by default). Checks MusicBrainz for new releases of followed artists at launch then every 6 hours, shows them in a "New releases" section on the home page, with a toast. Sends the followed artist names and your IP address to `musicbrainz.org`; details in `docs/PRIVACY.md` and `docs/SERVICES.md`.
 
 ### Changed
+- **Shuffle:** every track of the queue plays once before any of them comes back.
+- **Daily Mix:** each mix groups artists that go together, found in their YouTube Music radios (anonymous requests, see `docs/PRIVACY.md`), instead of artists dealt by listening time.
 - **Plugin API:** error messages returned to Rhai scripts and plugin lifecycle reasons are now in English, for example `permission denied: <permission> (<function>)` (was `permission refusée : …`), `timed out` (was `délai dépassé`), `HTTP <status>` (was `réponse <status>`), `<n> consecutive failures, last: <message>`. Plugins that match the old French texts must be updated. Reasons already saved for disabled plugins stay in French until the plugin is re-enabled.
 - Error messages shown as is in the interface (audio output, decoding, file import, theme files, plugin files, code editor) are now in English in every interface language.
 - Code comments, logs, and internal messages are now in English. `docs/plugins/PORTAGE.md` is renamed `docs/plugins/PORTING.md`.
