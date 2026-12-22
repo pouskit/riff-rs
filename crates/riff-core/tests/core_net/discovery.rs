@@ -189,45 +189,6 @@ fn resolve_candidate_obj_rejects_non_objects() {
   assert!(discovery::resolve_candidate_obj(&json!([1])).is_none());
 }
 
-// -------------------------------------------------------------------- hot_picks
-
-#[tokio::test]
-async fn hot_picks_returns_the_recorded_chart() {
-  let core = core_recorded();
-  let (status, body) = json_of(discovery::hot_picks(&core, query(&[("limit", "5")])).await);
-  no_misses();
-  assert_eq!(status, 200);
-  assert_eq!(body["success"], true);
-  assert!(
-    body["title"]
-      .as_str()
-      .unwrap_or("")
-      .starts_with("Hot picks ")
-  );
-  let tracks = tracks_of(&body);
-  assert!(!tracks.is_empty() && tracks.len() <= 12);
-  assert!(tracks.iter().any(|t| t["title"] == "Dai Dai"));
-  // The `limit` cap applies to the cached response.
-  let (_, cached) = json_of(discovery::hot_picks(&core, query(&[("limit", "2")])).await);
-  assert_eq!(tracks_of(&cached).len(), 2);
-}
-
-#[tokio::test]
-async fn hot_picks_without_network_is_not_a_success() {
-  let core = core_offline();
-  let (status, body) = json_of(discovery::hot_picks(&core, query(&[])).await);
-  assert_eq!((status, body), (200, json!({ "success": false })));
-  assert_eq!(misses().len(), 1);
-}
-
-#[tokio::test]
-async fn hot_picks_http_500_is_not_a_success() {
-  let core = core_http_500(&[("GET", "https://api.deezer.com/chart/0/tracks?limit=40")]);
-  let (_, body) = json_of(discovery::hot_picks(&core, query(&[])).await);
-  no_misses();
-  assert_eq!(body, json!({ "success": false }));
-}
-
 // ------------------------------------------------ pure text functions
 
 #[test]
@@ -816,10 +777,9 @@ async fn recommend_vibe_tracks_fallback_never_returns_a_liked_track_or_a_version
   assert_eq!(ids, ["newsong0001"]);
 }
 
-/// Discovery mode fallback: searching a favorite artist only finds tracks the mode discards, so it runs the
-/// generic queries instead.
+/// Discovery mode without any candidate: no generic search ("Top Hits") fills the gap, even when it would answer.
 #[tokio::test]
-async fn recommend_vibe_tracks_discovery_fallback_does_not_search_the_favorite_artists() {
+async fn recommend_vibe_tracks_without_candidates_runs_no_generic_search() {
   let core = core_hand_written(|dir| {
     write_ytm_songs(
       dir,
@@ -836,11 +796,7 @@ async fn recommend_vibe_tracks_discovery_fallback_does_not_search_the_favorite_a
   let extra = json!({ "discovery": true });
   let result =
     discovery::recommend_vibe_tracks(&core, &[], &liked_tracks(), 5, Some(&profile), &extra).await;
-  let ids: Vec<&str> = tracks_of(&result)
-    .iter()
-    .filter_map(|t| t["id"].as_str())
-    .collect();
-  assert_eq!(ids, ["hitsong0001"]);
+  assert_eq!(result["tracks"], json!([]));
 }
 
 #[tokio::test]

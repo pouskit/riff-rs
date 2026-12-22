@@ -577,122 +577,6 @@ pub fn resolve_candidate_obj(c: &Value) -> Option<Value> {
   Some(Value::Object(clean))
 }
 
-pub async fn hot_picks(core: &Core, params: Params) -> CoreResult {
-  let query = &params.query;
-  let limit = query
-    .get("limit")
-    .and_then(|s| s.parse::<usize>().ok())
-    .unwrap_or(12)
-    .clamp(1, 25);
-
-  let now = now_millis();
-  if let Ok(guard) = core.caches.hot_picks_cache.lock()
-    && let Some((expires, ref data)) = *guard
-    && now < expires
-  {
-    let title = data.get("title").and_then(Value::as_str).unwrap_or("");
-    let tracks: Vec<Value> = data
-      .get("tracks")
-      .and_then(Value::as_array)
-      .map(|arr| arr.iter().take(limit).cloned().collect())
-      .unwrap_or_default();
-    return json_response(
-      200,
-      &json!({
-        "success": true,
-        "title": title,
-        "tracks": tracks
-      }),
-    );
-  }
-
-  let Some(data) = fetch_itunes_json(
-    &core.net.http_client,
-    "https://api.deezer.com/chart/0/tracks?limit=40",
-  )
-  .await
-  else {
-    return json_response(200, &json!({ "success": false }));
-  };
-
-  let raw_items = data
-    .get("data")
-    .and_then(Value::as_array)
-    .cloned()
-    .unwrap_or_default();
-
-  let mut resolved_tracks: Vec<Value> = Vec::new();
-  let mut seen_ids: HashSet<String> = HashSet::new();
-
-  for item in &raw_items {
-    if resolved_tracks.len() >= 12 {
-      break;
-    }
-    let Some(t_title) = item
-      .get("title")
-      .and_then(Value::as_str)
-      .filter(|s| !s.is_empty())
-    else {
-      continue;
-    };
-    let Some(t_artist) = item
-      .get("artist")
-      .and_then(|a| a.get("name"))
-      .and_then(Value::as_str)
-      .filter(|s| !s.is_empty())
-    else {
-      continue;
-    };
-    let duration = normalize_number_value(item.get("duration"));
-    let is_exp = is_truthy(item.get("explicit_lyrics"))
-      || item.get("explicit_content_lyrics").and_then(Value::as_i64) == Some(1)
-      || is_text_explicit(t_title);
-
-    let cand = json!({
-      "artist": t_artist,
-      "title": t_title,
-      "duration": duration,
-      "isExplicit": is_exp
-    });
-    if let Some(mut track) = resolve_candidate_obj(&cand) {
-      let tid = track
-        .get("id")
-        .and_then(Value::as_str)
-        .unwrap_or("")
-        .to_string();
-      if !tid.is_empty() && seen_ids.insert(tid) {
-        if is_exp && let Some(obj) = track.as_object_mut() {
-          obj.insert("isExplicit".to_string(), Value::Bool(true));
-        }
-        resolved_tracks.push(track);
-      }
-    }
-  }
-
-  if resolved_tracks.is_empty() {
-    return json_response(200, &json!({ "success": false }));
-  }
-
-  let year = jiff::ZonedDateTime::now().year();
-  let title = format!("Hot picks {year}");
-  let cache_val = json!({
-    "title": title,
-    "tracks": resolved_tracks
-  });
-  if let Ok(mut guard) = core.caches.hot_picks_cache.lock() {
-    *guard = Some((now_millis() + 60 * 60 * 1000, cache_val));
-  }
-
-  json_response(
-    200,
-    &json!({
-      "success": true,
-      "title": title,
-      "tracks": resolved_tracks
-    }),
-  )
-}
-
 pub fn normalize_artist_name(name: &str) -> String {
   static RE_WORDS: OnceLock<Regex> = OnceLock::new();
   let re = RE_WORDS
@@ -2228,7 +2112,7 @@ pub async fn recommend_vibe_tracks(
   }
 
   // Discovery mode: a search for a favorite artist only finds tracks the mode discards.
-  let mut queries = if !discovery
+  let queries = if !discovery
     && profile
       .get("topArtists")
       .and_then(Value::as_array)
@@ -2238,13 +2122,6 @@ pub async fn recommend_vibe_tracks(
   } else {
     Vec::new()
   };
-  if queries.is_empty() {
-    queries = vec![
-      "Top Hits".to_string(),
-      "Trending Music".to_string(),
-      "Pop Hits".to_string(),
-    ];
-  }
 
   let mut candidate_map: Vec<(String, f64, Value)> = Vec::new();
   let mut all_found: Vec<Value> = Vec::new();

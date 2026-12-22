@@ -9,7 +9,7 @@
 //! - 69 exact cases: identical status and body, in script order (state shared between cases);
 //! - 2 `None` cases: `05` and `06`, the 501 "pas encore porté" and the 404 "Not found" are produced by the server;
 //! - 1 non-network shape case: `67-spotify-auth-start`;
-//! - 13 network cases `79` to `91`, replayed from `tests/fixtures/http` (shape compared, zero missing fixtures required);
+//! - 12 network cases `80` to `91`, replayed from `tests/fixtures/http` (shape compared, zero missing fixtures required);
 //! - 6 not-applicable cases: `01` to `04` (OPTIONS, forbidden origin and host: HTTP layer that will not be shipped),
 //!   `09-devsize-memes` (route removed with the old interface) and `12-lyrics-stream` (SSE framing of the server; the core part, `subscribe` and `current_app_state`, is tested
 //!   in `core_env.rs`).
@@ -477,7 +477,6 @@ fn cases() -> Vec<Case> {
     c(76, "album-tracks-vide", "GET", "/api/albums/tracks", Exact),
     c(77, "lyrics-words-vide", "GET", "/api/lyrics-words", Exact),
     c(78, "track-cover-vide", "GET", "/api/track-cover", Exact),
-    c(79, "net-hot", "GET", "/api/hot", Network),
     c(80, "net-trending", "GET", "/api/trending", Network),
     c(
       81,
@@ -901,7 +900,6 @@ macro_rules! network_tests {
 }
 
 network_tests! {
-  net_hot => 79,
   net_trending => 80,
   net_albums_search => 81,
   net_album_tracks => 82,
@@ -924,7 +922,7 @@ fn golden_files_are_all_accounted_for() {
   assert_eq!(count(Exact), 69);
   assert_eq!(count(Absent), 2);
   assert_eq!(count(Shape), 1);
-  assert_eq!(count(Network), 13);
+  assert_eq!(count(Network), 12);
   assert_eq!(count(NotApplicable), 6);
 
   let mut on_disk: Vec<String> = fs::read_dir(golden_dir())
