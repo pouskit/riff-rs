@@ -1412,6 +1412,7 @@ fn song_tile<'a>(app: &App, roles: Roles, index: usize, track: &Track) -> Elemen
   mouse_area(
     focusable(widget)
       .on_activate(Some(message))
+      .on_context(move |position| ui(UiMessage::RowMenu(ListId::SongMixes, index, position)))
       .radius(metrics::TILE_RADIUS),
   )
   .on_enter(ui(UiMessage::HomeHover(HomeRow::Songs, index, true)))

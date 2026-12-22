@@ -352,6 +352,16 @@ fn song_mixes() {
   );
   d.scroll_row(HomeRow::Songs, 0.0);
 
+  d.right_click_text("Paper Planes 2");
+  d.snap("song-menu");
+  d.click_text("Block track");
+  d.leave();
+  assert_eq!(d.app.song_tracks().len(), 23);
+  assert!(!shows(&mut d, "Paper Planes 2"));
+  d.app.data.song_mixes = Some(song_row());
+  d.app.data.blocked_tracks.clear();
+  d.leave();
+
   d.take_effects();
   d.click_id("songs-play-all");
   assert_eq!(d.app.player.queue.len(), 24);
