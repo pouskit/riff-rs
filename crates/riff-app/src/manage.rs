@@ -8,7 +8,7 @@ use crate::ui::{Modal, ReplyTag};
 use crate::user_data::{Playlist, Track, UserData};
 use crate::widgets::toast::ToastKind;
 use riff_core::import_files::{ExportSource, FilesRead, ImportError, Library};
-use riff_core::util::now_millis;
+use riff_core::util::{nested_over, now_millis, too_many_values};
 use serde_json::{Value, json};
 use std::path::PathBuf;
 use std::time::Duration;
@@ -560,10 +560,34 @@ const ACCOUNT_LOCAL_KEYS: [&str; 7] = [
   "riff_user_avatar",
 ];
 
+/// Levels of arrays and objects accepted in an imported file. What Riff does not know is kept as is: written too
+/// deep, the whole library could not be read again.
+const MAX_IMPORT_LEVELS: usize = 32;
+const TOO_NESTED: &str = "This file is nested too deep";
+/// Largest playlists file read.
+const MAX_PLAYLISTS_BYTES: u64 = 64 * 1024 * 1024;
+
+/// Text of a playlists file chosen by the user.
+///
+/// # Errors
+/// Read failed, not UTF-8, or file too large.
+pub fn read_playlists_file(path: &std::path::Path) -> Result<String, String> {
+  let bytes =
+    crate::images::read_capped(path, MAX_PLAYLISTS_BYTES).map_err(|err| err.to_string())?;
+  let text = String::from_utf8(bytes).map_err(|err| err.to_string())?;
+  if too_many_values(&text) {
+    return Err("file over the size limit".to_string());
+  }
+  Ok(text)
+}
+
 /// Data of an account file without foreign covers or local files outside a local disk.
 fn confined_account_data(data: UserData) -> Result<UserData, String> {
   let invalid = |err: serde_json::Error| format!("Failed to read account file: {err}");
   let mut value = serde_json::to_value(&data).map_err(invalid)?;
+  if nested_over(&value, MAX_IMPORT_LEVELS) {
+    return Err(TOO_NESTED.to_string());
+  }
   crate::images::confine_media(&mut value, crate::images::imported_cover);
   crate::images::confine_tracks(&mut value);
   serde_json::from_value(value).map_err(invalid)
@@ -575,6 +599,9 @@ pub fn playlists_from_json(raw: &str) -> Vec<Playlist> {
   let Ok(value) = serde_json::from_str::<Value>(raw) else {
     return Vec::new();
   };
+  if nested_over(&value, MAX_IMPORT_LEVELS) {
+    return Vec::new();
+  }
   let items = value.get("playlists").cloned().unwrap_or(value);
   items
     .as_array()

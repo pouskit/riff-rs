@@ -224,6 +224,15 @@ pub const HQ_ENGINES: [(&str, &str); 3] = [
 ];
 
 impl Hq {
+  /// Values clamped to the slider bounds. A non-finite value falls back to the default.
+  #[must_use]
+  pub fn clamped(mut self) -> Self {
+    for value in [&mut self.vocal, &mut self.air, &mut self.bass] {
+      *value = bounded(*value, HQ_RANGE, 0.0);
+    }
+    self
+  }
+
   /// Engine settings.
   #[must_use]
   pub fn to_engine(&self) -> HqSettings {
@@ -392,7 +401,7 @@ impl SoundPrefs {
       persist: text("riff_persist_sound_settings") == Some("1"),
       smooth_presets: text("riff_smooth_presets") != Some("false"),
       audio: json("riff_audio_settings").map_or(defaults.audio, |value| Sound::from_legacy(&value)),
-      hq: hq.unwrap_or(defaults.hq),
+      hq: hq.map_or(defaults.hq, Hq::clamped),
       hq_enabled: text("riff_hq_enabled") == Some("1"),
       active_preset: text("riff_active_preset").map_or(defaults.active_preset, str::to_string),
       custom_presets: presets.unwrap_or_default(),
@@ -1113,6 +1122,18 @@ mod tests {
 
   fn send(app: &mut App, message: AudioMessage) -> Vec<Effect> {
     app.update(Message::AudioPrefs(message))
+  }
+
+  /// Infinity is written `null`, that the next launch refuses along with the whole section.
+  #[test]
+  fn imported_hq_values_can_be_written_and_read_again() {
+    let prefs = SoundPrefs::imported_from(&storage(
+      r#"{"riff_hq_settings":"{\"vocal\":1e39,\"air\":-1e39,\"bass\":900}"}"#,
+    ));
+    let text = serde_json::to_string(&prefs).unwrap();
+    let back: SoundPrefs = serde_json::from_str(&text).unwrap();
+    assert_eq!(back, prefs);
+    assert_close(prefs.hq.bass, 50.0);
   }
 
   fn storage(content: &str) -> LegacyStorage {

@@ -57,6 +57,42 @@ pub(crate) fn rename_retry(from: &Path, to: &Path) -> io::Result<()> {
   }
 }
 
+/// Levels of arrays and objects accepted in a written file: `serde_json` refuses to read 128.
+const MAX_NESTING: usize = 120;
+
+/// Deepest level of arrays and objects of a JSON text.
+fn nesting(json: &[u8]) -> usize {
+  let (mut depth, mut deepest) = (0_usize, 0);
+  let (mut in_text, mut escaped) = (false, false);
+  for byte in json {
+    match byte {
+      _ if escaped => escaped = false,
+      b'\\' if in_text => escaped = true,
+      b'"' => in_text = !in_text,
+      _ if in_text => {}
+      b'[' | b'{' => {
+        depth += 1;
+        deepest = deepest.max(depth);
+      }
+      b']' | b'}' => depth = depth.saturating_sub(1),
+      _ => {}
+    }
+  }
+  deepest
+}
+
+/// [`write_atomic`] of a file that the next launch can read again: a good file is never replaced by one that would be
+/// set aside as invalid.
+fn write_readable(path: &Path, bytes: &[u8]) -> io::Result<()> {
+  if nesting(bytes) > MAX_NESTING {
+    return Err(io::Error::new(
+      io::ErrorKind::InvalidData,
+      format!("{} not written: nested too deep", path.display()),
+    ));
+  }
+  write_atomic(path, bytes)
+}
+
 fn write_tmp(tmp: &Path, bytes: &[u8]) -> io::Result<()> {
   let mut file = fs::File::create(tmp)?;
   file.write_all(bytes)?;
@@ -384,7 +420,7 @@ impl Store {
     if !state.writable() || state.sealed || generation <= state.written_gen {
       return Ok(Written::Skipped);
     }
-    write_atomic(&self.path, bytes)?;
+    write_readable(&self.path, bytes)?;
     state.written_gen = generation;
     Ok(Written::Written)
   }
@@ -396,7 +432,7 @@ impl Store {
       return Ok(Written::Skipped);
     }
     let generation = self.generation();
-    let result = write_atomic(&self.path, bytes);
+    let result = write_readable(&self.path, bytes);
     state.sealed = true;
     if result.is_ok() {
       state.written_gen = generation;
@@ -442,6 +478,25 @@ pub fn update_object(path: &Path, f: impl FnOnce(&mut Map<String, Value>)) -> io
 mod tests {
   use super::*;
   use crate::test_temp::TempDir;
+
+  /// `serde_json` stops at 128 levels: the file would be written, then set aside as invalid at the next launch.
+  #[test]
+  fn a_content_too_nested_to_be_read_again_is_not_written() {
+    let dir = dir("nested");
+    let path = dir.join("data.json");
+    let store = Store::for_path(&path);
+    let nested = |levels: usize| format!("{}{}", "[".repeat(levels), "]".repeat(levels));
+    let fine = format!(r#"{{"a":{},"b":"{}\"[["}}"#, nested(100), "[".repeat(500));
+    store
+      .write(store.generation(), fine.as_bytes())
+      .expect("brackets in a text do not count");
+    assert!(parse_object(fine.as_bytes()).is_some());
+    let deep = format!(r#"{{"a":{}}}"#, nested(130));
+    assert!(parse_object(deep.as_bytes()).is_none());
+    assert!(store.write(store.generation(), deep.as_bytes()).is_err());
+    assert!(store.write_final(deep.as_bytes()).is_err());
+    assert_eq!(fs::read(&path).unwrap(), fine.as_bytes());
+  }
 
   /// Folder with a space and non ASCII characters, like a profile on an unknown PC.
   fn dir(tag: &str) -> TempDir {

@@ -1,4 +1,5 @@
 use crate::paths;
+use crate::util::too_many_values;
 use aes_gcm::aead::{Aead, KeyInit};
 use aes_gcm::{Aes256Gcm, Nonce};
 use flate2::Compression;
@@ -673,9 +674,6 @@ pub fn write_playlists_export(file_path: &Path, content: &str) -> Value {
 /// Largest account, as a file and once inflated. The `.rfacc` key is public (it only encodes the file):
 /// anyone can craft one.
 const MAX_ACCOUNT_BYTES: u64 = 64 * 1024 * 1024;
-/// Values of an account, counted by their commas: each takes up to a hundred bytes once parsed, for two in the
-/// text. A library of 100 000 tracks has fewer than 1.5 million.
-const MAX_ACCOUNT_COMMAS: usize = 4_000_000;
 const ACCOUNT_TOO_LARGE: &str = "Account file too large (64 MB max)";
 
 fn rfacc_key() -> [u8; 32] {
@@ -761,10 +759,6 @@ fn decrypt_account(buffer: &[u8]) -> Result<Value, String> {
     return Err(ACCOUNT_TOO_LARGE.to_string());
   }
   parse_account(&decompressed)
-}
-
-fn too_many_values(text: &str) -> bool {
-  text.bytes().filter(|byte| *byte == b',').count() > MAX_ACCOUNT_COMMAS
 }
 
 fn parse_account(text: &str) -> Result<Value, String> {

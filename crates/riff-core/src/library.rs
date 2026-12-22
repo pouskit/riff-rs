@@ -102,18 +102,20 @@ pub fn strip_leading_track_number(raw: &str) -> &str {
   &raw[i..]
 }
 
+/// Name of a cached track without its extension. `None`: not a cached track.
+fn audio_stem(file_name: &str) -> Option<&str> {
+  [".opus", ".webm", ".m4a", ".mp3"].iter().find_map(|ext| {
+    let at = file_name.len().checked_sub(ext.len())?;
+    let (stem, tail) = file_name.split_at_checked(at)?;
+    tail.eq_ignore_ascii_case(ext).then_some(stem)
+  })
+}
+
 pub fn is_offline_audio_file(file_name: &str) -> Option<&str> {
   if file_name.contains(".temp.") {
     return None;
   }
-  for ext in [".opus", ".webm", ".m4a", ".mp3"] {
-    if file_name.len() > ext.len()
-      && file_name[file_name.len() - ext.len()..].eq_ignore_ascii_case(ext)
-    {
-      return Some(&file_name[..file_name.len() - ext.len()]);
-    }
-  }
-  None
+  audio_stem(file_name).filter(|stem| !stem.is_empty())
 }
 
 pub async fn check_cache(core: &Core, params: Params) -> CoreResult {
@@ -561,10 +563,7 @@ pub async fn clear_offline_library(core: &Core) -> CoreResult {
   if let Ok(entries) = fs::read_dir(&tracks_dir) {
     for entry in entries.filter_map(|e| e.ok()) {
       let name = entry.file_name().to_string_lossy().to_string();
-      let is_audio = [".opus", ".webm", ".m4a", ".mp3"].iter().any(|ext| {
-        name.len() >= ext.len() && name[name.len() - ext.len()..].eq_ignore_ascii_case(ext)
-      });
-      if is_audio {
+      if audio_stem(&name).is_some() {
         let _ = fs::remove_file(entry.path());
       }
     }
@@ -674,4 +673,24 @@ pub async fn track_analysis(core: &Core, method: Method, params: Params) -> Core
       "analysis": analysis
     }),
   )
+}
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+
+  #[test]
+  fn an_audio_file_name_is_split_whatever_its_letters() {
+    for (name, stem) in [
+      ("abc.MP3", Some("abc")),
+      ("é.mp3", Some("é")),
+      ("日.opus", Some("日")),
+      ("é", None),
+      (".mp3", None),
+      ("a.temp.mp3", None),
+      ("a.txt", None),
+    ] {
+      assert_eq!(is_offline_audio_file(name), stem, "{name}");
+    }
+  }
 }

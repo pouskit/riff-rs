@@ -28,6 +28,7 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versioning: [S
 - A download or an export never replaces a file of the download folder any more, its own original included: it is named "Artist - Title (2)". A failed export no longer deletes an earlier file of the same name, and a failed download no longer removes the one of a longer title that starts the same. What an interrupted download left in `.tmp` is removed.
 - Downloads with a `%` in the title or in the folder, or with a very long title or artist, no longer fail or get another name.
 - Files from someone else can no longer crash Riff or fill the memory: account files, Apple Music CSV, lyrics, track and trim times, WAV without a sample rate.
+- An imported file can no longer make the library unreadable at the next launch (values nested too deep), open a network share, fill the memory, or give settings that cannot be read again. An audio of more than 3 hours is refused by the effects of a download instead of closing Riff.
 - A plugin can no longer crash Riff with deeply nested values, hold the interface with endless requests, grow the queue without end or forge log lines. Limits: `docs/plugins/README.md`.
 - Plugins: one that was just disabled no longer starts again, a file replaced on disk stops the old code, and only the permissions shown at the time of the click can be accepted. Two Riff open at the same time no longer undo each other's choices.
 - Jam: a refused peer that does not read no longer keeps a place, and a reconnection never moves to another host.

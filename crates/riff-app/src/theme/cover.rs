@@ -11,7 +11,7 @@ const SAMPLE_SIZE: u32 = 128;
 /// # Errors
 /// Image illisible.
 pub fn source_from_image(bytes: &[u8]) -> Result<Rgb, image::ImageError> {
-  let small = image::load_from_memory(bytes)?
+  let small = crate::images::read_image(bytes)?
     .resize(SAMPLE_SIZE, SAMPLE_SIZE, FilterType::Triangle)
     .into_rgb8();
   let pixels: Vec<Rgb> = small.pixels().map(|p| Rgb::new(p[0], p[1], p[2])).collect();
@@ -23,6 +23,20 @@ mod tests {
   use super::*;
   use crate::theme::{contrast, scheme};
   use std::path::Path;
+
+  /// A tiny file may announce a huge image.
+  #[test]
+  fn an_oversized_image_is_refused() {
+    let png = |width: u32| {
+      let mut bytes = std::io::Cursor::new(Vec::new());
+      image::RgbImage::new(width, 1)
+        .write_to(&mut bytes, image::ImageFormat::Png)
+        .unwrap();
+      bytes.into_inner()
+    };
+    assert!(source_from_image(&png(4096)).is_ok());
+    assert!(source_from_image(&png(4097)).is_err());
+  }
 
   fn cover(index: u32) -> Vec<u8> {
     let path = Path::new(env!("CARGO_MANIFEST_DIR")).join(format!("tests/data/cover{index}.png"));
