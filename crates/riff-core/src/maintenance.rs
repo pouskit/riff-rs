@@ -53,7 +53,31 @@ pub fn clear_cache() {
   clear_in(&paths::tracks_dir(), &paths::thumbnails_dir());
 }
 
-/// Diagnostics to copy: version, system, folders, tools, masked end of the log.
+/// Replaces the home folder, whose name is often that of the person, whatever its case and separators.
+fn hide_home(text: &str, home: &Path) -> String {
+  let parts: Vec<String> = home
+    .to_string_lossy()
+    .split(['/', '\\'])
+    .map(regex::escape)
+    .collect();
+  if parts.iter().filter(|part| !part.is_empty()).count() < 2 {
+    return text.to_string();
+  }
+  let label = if cfg!(windows) { "%USERPROFILE%" } else { "~" };
+  let home = format!(r"(?i){}($|[^\w])", parts.join(r"[/\\]+"));
+  regex::Regex::new(&home).map_or_else(
+    |_| text.to_string(),
+    |home| {
+      home
+        .replace_all(text, |found: &regex::Captures| {
+          format!("{label}{}", &found[1])
+        })
+        .into_owned()
+    },
+  )
+}
+
+/// Diagnostics to copy, often into a public ticket: version, system, folders, tools, masked end of the log.
 #[must_use]
 pub fn diagnostics(app_version: &str) -> String {
   let mut lines = vec![
@@ -72,9 +96,10 @@ pub fn diagnostics(app_version: &str) -> String {
   lines.extend(
     logging::tail_log(60)
       .iter()
-      .map(|line| logging::redact(line)),
+      .map(|line| logging::redact(&logging::redact_urls(line))),
   );
-  lines.join("\n")
+  let text = lines.join("\n");
+  dirs::home_dir().map_or(text.clone(), |home| hide_home(&text, &home))
 }
 
 #[cfg(test)]
@@ -126,5 +151,20 @@ mod tests {
     assert!(text.starts_with("Riff 9.9.9 (native)"));
     assert!(text.contains("yt-dlp: "));
     assert!(text.contains("ffmpeg: "));
+  }
+
+  #[test]
+  fn the_home_folder_is_hidden_whatever_its_spelling() {
+    let home = Path::new(r"C:\Users\Jane (Doe)");
+    let label = if cfg!(windows) { "%USERPROFILE%" } else { "~" };
+    let text = r#"Data C:\Users\Jane (Doe)\AppData c:/users/jane (doe)/x "C:\\Users\\Jane (Doe)\\y" D:\Music"#;
+    let out = hide_home(text, home);
+    assert!(!out.to_lowercase().contains("jane"), "{out}");
+    assert_eq!(out.matches(label).count(), 3, "{out}");
+    assert!(out.contains(r"D:\Music"));
+    assert_eq!(hide_home("a / b", Path::new("/")), "a / b");
+    let other = r"C:\Users\Jane (Doe)2\x";
+    assert_eq!(hide_home(other, home), other);
+    assert_eq!(hide_home("/home/jane", Path::new("/home/jane")), label);
   }
 }

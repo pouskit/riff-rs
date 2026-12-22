@@ -24,6 +24,20 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versioning: [S
 - **YouTube cookies:** Riff no longer reads, stores or sends any, for playback and `yt-dlp` included. The `cookies.txt` and Firefox imports are gone, and the `yt-cookies.txt` of an earlier version is deleted at launch. Tracks that YouTube keeps for signed-in users (age limit, private, members only) no longer play.
 - **Google sign-in:** the YouTube Data API connection (Settings, Integrations, "Google and YouTube") and its library import are gone, along with the hosts `accounts.google.com`, `www.googleapis.com` and `oauth2.googleapis.com`. The `googleClientId` config key and `RIFF_GOOGLE_CLIENT_ID` are no longer read. At launch, Riff deletes the leftover `google-auth` keyring entry. Nothing is sent to Google for this: if you had connected it, remove Riff from your Google Account third-party access.
 
+### Fixed
+- Files from someone else can no longer crash Riff or fill the memory: account files, Apple Music CSV, lyrics, track and trim times, WAV without a sample rate.
+- A plugin can no longer crash Riff with deeply nested values, hold the interface with endless requests, grow the queue without end or forge log lines. Limits: `docs/plugins/README.md`.
+- Interface languages translated online: a text with a URL no longer shifts the translations of the next ones; dictionaries already shifted are fetched again.
+- An update installer stays locked between its verification and its launch.
+
+### Security and privacy
+- The exported account (`.rfacc`) no longer contains the proxy address, which may hold a password, nor the paths of the background, banner and avatar.
+- With a DeepL key, lyrics and interface texts are never sent to Google, even when DeepL fails or the system vault cannot be read; the failure is said, unless translation is automatic.
+- Logs reduce every URL to its host, and the diagnostics to copy hide the home folder. `riff-app.log` is limited to 1 MB, plus the previous one.
+- Jam: names lose invisible characters, a guest no longer trusts the texts sent by the host, a rendezvous packet dated in the future is refused.
+- Windows: another account of the PC can no longer take the place of the running Riff to receive the names of the files you open.
+- `docs/PRIVACY.md` lists the requests of the home page at launch and those of an update.
+
 ## [1.0.0] - 2026-11-26
 
 First public release.

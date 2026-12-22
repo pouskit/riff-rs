@@ -210,11 +210,15 @@ impl App {
               error = %riff_core::logging::redact_urls(error),
               "lyrics translation rejected"
             );
+            return self.translation_failed();
           }
-          Err(error) => tracing::warn!(
-            error = %riff_core::logging::redact_urls(&error),
-            "lyrics translation failed"
-          ),
+          Err(error) => {
+            tracing::warn!(
+              error = %riff_core::logging::redact_urls(&error),
+              "lyrics translation failed"
+            );
+            return self.translation_failed();
+          }
         }
         Vec::new()
       }
@@ -820,6 +824,17 @@ impl App {
       return Vec::new();
     }
     self.start_translation()
+  }
+
+  /// Said once per click. Automatic translation stays silent: the message would come back at every track.
+  fn translation_failed(&self) -> Vec<Effect> {
+    if self.settings.visual.tr_auto {
+      return Vec::new();
+    }
+    vec![Effect::Toast(
+      "Lyrics translation failed".to_string(),
+      ToastKind::Error,
+    )]
   }
 
   /// Hides the translated lines (`state.trActive = false`).
@@ -1627,6 +1642,26 @@ mod tests {
     assert!(app.lyrics.layout.boxes[0].height > height);
     app.update_lyrics(LyricsMessage::ToggleTranslate);
     assert_eq!(app.lyrics.translations, None);
+  }
+
+  #[test]
+  fn a_failed_translation_is_said_unless_it_is_automatic() {
+    for auto in [false, true] {
+      let mut app = with_lyrics("[00:01.00]one");
+      app.lyrics.translation_enabled = true;
+      app.settings.visual.tr_enabled = true;
+      app.settings.visual.tr_auto = auto;
+      app.lyrics.translate_on = true;
+      let tag = ReplyTag::LyricsTranslated {
+        token: app.lyrics.token,
+      };
+      let effects = app.lyrics_reply(
+        &tag,
+        Ok(json!({ "success": false, "error": "DeepL API HTTP 456", "translations": [] })),
+      );
+      assert_eq!(effects.is_empty(), auto, "{effects:?}");
+      assert!(app.lyrics_reply(&tag, Err("x".into())).is_empty() == auto);
+    }
   }
 
   #[test]

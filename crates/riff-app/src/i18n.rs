@@ -714,6 +714,7 @@ pub const UI_KEYS: &[&str] = &[
   "Invite code",
   "Copy",
   "Code copied",
+  "Lyrics translation failed",
   "Share this code with your friends. The connection is direct when possible, otherwise through an encrypted relay.",
   "Windows may ask you to allow Riff on the network the first time.",
   "Participants",
@@ -1038,7 +1039,7 @@ mod tests {
 
   #[test]
   fn blocking_labels_are_translated() {
-    let keys = ["All these tracks are blocked"];
+    let keys = ["All these tracks are blocked", "Lyrics translation failed"];
     for lang in ["fr", "ru", "uk"] {
       let i18n = I18n::load(lang, &empty_cache());
       for key in keys {
