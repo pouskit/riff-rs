@@ -3,7 +3,8 @@
 use crate::paths::{log_dir, log_path};
 use regex::Regex;
 use std::fs::{self, OpenOptions};
-use std::io::Write;
+use std::io::{self, Write};
+use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
 const TS_FORMAT: &str = "%Y-%m-%dT%H:%M:%S%.3fZ";
@@ -16,6 +17,7 @@ pub fn redact(message: &str) -> String {
   static HEADERS: OnceLock<Regex> = OnceLock::new();
   static FIELDS: OnceLock<Regex> = OnceLock::new();
   static NETSCAPE: OnceLock<Regex> = OnceLock::new();
+  static SHARE: OnceLock<Regex> = OnceLock::new();
   // A header value runs to the end of the line or JSON string: `Bearer x`, `SID=a; HSID=b`.
   let headers = HEADERS.get_or_init(|| {
     Regex::new(r#"(?i)\b(authorization|cookie)(["']?\s*(?:[:=]|%3D)\s*["']?)[^"\r\n]+"#)
@@ -34,17 +36,21 @@ pub fn redact(message: &str) -> String {
     )
     .expect("regex")
   });
+  let share =
+    SHARE.get_or_init(|| Regex::new(r"(?i)(soundcloud\.[^\s]*/s-)[\w-]+").expect("regex"));
   let masked = netscape.replace_all(message, "$1***");
   let masked = headers.replace_all(&masked, "$1$2***");
+  // Share token of a private SoundCloud link, which may be typed without a scheme.
+  let masked = share.replace_all(&masked, "$1***");
   fields.replace_all(&masked, "$1$2$3***").into_owned()
 }
 
-/// Reduces any `http(s)://` URL in the text to `scheme://host/…`: no credentials, path or parameters.
+/// Reduces any URL in the text (`https://`, `socks5://`...) to `scheme://host/…`: no credentials, path or parameters.
 #[must_use]
 pub fn redact_urls(message: &str) -> String {
   static URLS: OnceLock<Regex> = OnceLock::new();
   let urls = URLS.get_or_init(|| {
-    Regex::new(r#"(?i)\b(https?)://([^/?#\s"'<>)\]]*)[^\s"'<>)\]]*"#).expect("regex")
+    Regex::new(r#"(?i)\b([a-z][a-z0-9+.-]*)://([^/?#\s"'<>)\]]*)[^\s"'<>)\]]*"#).expect("regex")
   });
   urls
     .replace_all(message, |caps: &regex::Captures| {
@@ -69,10 +75,70 @@ pub fn log_entry(level: &str, message: &str) {
     let _ = fs::rename(&path, rotated);
   }
   let ts = jiff::Timestamp::now().strftime(TS_FORMAT);
-  let clean = redact(message);
+  let clean = redact(&redact_urls(message));
   let clipped: String = clean.chars().take(800).collect();
   if let Ok(mut file) = OpenOptions::new().create(true).append(true).open(&path) {
     let _ = writeln!(file, "{ts} [{level}] {clipped}");
+  }
+}
+
+/// Log file of the application (`tracing`): past [`LOG_MAX_BYTES`], it becomes `<name>.1` and starts again.
+#[derive(Debug)]
+pub struct RotatingLog {
+  path: PathBuf,
+  file: fs::File,
+  written: u64,
+  max: u64,
+}
+
+impl RotatingLog {
+  /// # Errors
+  /// The file cannot be opened.
+  pub fn open(path: &Path) -> io::Result<Self> {
+    Self::with_limit(path, LOG_MAX_BYTES)
+  }
+
+  fn with_limit(path: &Path, max: u64) -> io::Result<Self> {
+    let file = OpenOptions::new().create(true).append(true).open(path)?;
+    let written = file.metadata()?.len();
+    Ok(Self {
+      path: path.to_path_buf(),
+      file,
+      written,
+      max,
+    })
+  }
+
+  /// A failed rename (file held by another process) keeps the current file for another round.
+  fn rotate(&mut self) {
+    self.written = 0;
+    let mut old = self.path.clone().into_os_string();
+    old.push(".1");
+    if fs::rename(&self.path, old).is_ok()
+      && let Ok(file) = OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(&self.path)
+    {
+      self.file = file;
+    }
+  }
+}
+
+impl Write for RotatingLog {
+  fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+    if self.written >= self.max {
+      self.rotate();
+    }
+    // `tracing` writes one event at a time. Masked here: no call and no dependency can forget it.
+    let line = redact(&redact_urls(&String::from_utf8_lossy(bytes)));
+    self.file.write_all(line.as_bytes())?;
+    self.written += line.len() as u64;
+    Ok(bytes.len())
+  }
+
+  fn flush(&mut self) -> io::Result<()> {
+    self.file.flush()
   }
 }
 
@@ -205,5 +271,54 @@ mod tests {
       redact("https://h.example/p?a=1&token=abc&b=2"),
       "https://h.example/p?a=1&token=***&b=2"
     );
+  }
+
+  #[test]
+  fn a_private_soundcloud_link_loses_its_token_with_or_without_a_scheme() {
+    for link in [
+      "https://soundcloud.com/a/sets/b/s-AbC123?x=1",
+      "soundcloud.com/a/b/s-AbC123",
+      "on.soundcloud.com/s-AbC123",
+    ] {
+      let out = redact(&format!("import failed: {link}: gone"));
+      assert!(!out.contains("AbC123"), "{out}");
+    }
+    assert_eq!(redact("soundcloud.com/a/news-b"), "soundcloud.com/a/news-b");
+  }
+
+  #[test]
+  fn the_credentials_of_any_proxy_are_hidden() {
+    assert_eq!(
+      redact_urls("proxy socks5h://user:pw@h.example:1080 refused"),
+      "proxy socks5h://h.example:1080/… refused"
+    );
+  }
+
+  #[test]
+  fn the_application_log_is_masked_whatever_the_call() {
+    let dir = crate::test_temp::TempDir::new("masked-log");
+    let path = dir.join("app.log");
+    let mut log = RotatingLog::open(&path).unwrap();
+    let line = format!("INFO relay https://u:{SECRET}@h.example/{SECRET}?a=1 token={SECRET}\n");
+    log.write_all(line.as_bytes()).unwrap();
+    drop(log);
+    let text = fs::read_to_string(&path).unwrap();
+    assert!(!text.contains(SECRET), "{text}");
+    assert!(text.starts_with("INFO relay https://h.example/…") && text.ends_with('\n'));
+  }
+
+  #[test]
+  fn the_application_log_rotates_during_a_session() {
+    let dir = crate::test_temp::TempDir::new("rotating-log");
+    let path = dir.join("app.log");
+    fs::write(&path, vec![b'o'; 100]).unwrap();
+    let mut log = RotatingLog::with_limit(&path, 100).unwrap();
+    for _ in 0..25 {
+      log.write_all(&[b'n'; 10]).unwrap();
+    }
+    drop(log);
+    assert_eq!(fs::read(&path).unwrap(), vec![b'n'; 50]);
+    assert_eq!(fs::read(dir.join("app.log.1")).unwrap(), vec![b'n'; 100]);
+    assert_eq!(fs::read_dir(&*dir).unwrap().count(), 2);
   }
 }

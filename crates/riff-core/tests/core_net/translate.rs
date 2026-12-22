@@ -4,11 +4,13 @@
 //! `translation_setting`.
 
 use crate::common::{
-  body, core_hand_written, core_offline, core_recorded, json_of, misses, translation_setting,
-  write_fixture_with_body,
+  body, core_hand_written, core_offline, core_offline_with_store, core_recorded, json_of, misses,
+  translation_setting, write_fixture_with_body,
 };
+use riff_core::secrets::{SecretError, SecretName, SecretStore};
 use riff_core::services::translate;
 use serde_json::json;
+use std::sync::Arc;
 
 fn no_misses() {
   let m = misses();
@@ -70,6 +72,46 @@ async fn translate_http_500_returns_the_original_lines() {
     json_of(translate::translate(&core, body(r#"{"texts":["hello"],"targetLang":"xx"}"#)).await);
   assert_eq!(out["translations"], json!(["hello"]));
   no_misses();
+}
+
+/// Whoever gives a DeepL key did not choose Google: a failure is said, the text goes nowhere else.
+#[tokio::test]
+async fn a_deepl_failure_never_sends_the_text_to_google() {
+  let _on = translation_setting(true).await;
+  let core = core_offline();
+  for lang in ["fr", "tlh"] {
+    let request = format!(r#"{{"texts":["hello"],"targetLang":"{lang}","apiKey":"k:fx"}}"#);
+    let (_, out) = json_of(translate::translate(&core, body(&request)).await);
+    assert_eq!(out["success"], false, "{lang}: {out}");
+    let sent = misses().join("\n");
+    assert!(!sent.contains("googleapis"), "{lang}: {sent}");
+  }
+}
+
+/// The vault may hold a DeepL key that cannot be read: nothing is sent until it can.
+#[tokio::test]
+async fn an_unreadable_vault_sends_nothing_to_google() {
+  #[derive(Debug)]
+  struct Locked;
+  impl SecretStore for Locked {
+    fn get(&self, _name: SecretName) -> Result<Option<String>, SecretError> {
+      Err(SecretError("no access".to_string()))
+    }
+    fn set(&self, _name: SecretName, _value: &str) -> Result<(), SecretError> {
+      Err(SecretError("no access".to_string()))
+    }
+    fn delete(&self, _name: SecretName) -> Result<(), SecretError> {
+      Err(SecretError("no access".to_string()))
+    }
+  }
+  let _on = translation_setting(true).await;
+  let core = core_offline_with_store(Arc::new(Locked));
+  let (_, out) = json_of(translate::translate(&core, body(HELLO_FR)).await);
+  assert_eq!(out["success"], false);
+  let text = r#"{"texts":["never translated"],"target":"de"}"#;
+  let (_, out) = json_of(translate::i18n_batch(&core, body(text)).await);
+  assert_eq!(out["translations"], json!(["never translated"]));
+  assert!(misses().is_empty(), "{:?}", misses());
 }
 
 #[tokio::test]

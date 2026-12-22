@@ -976,7 +976,15 @@ fn collect_tracks(data: &Value, out: &mut Vec<Value>, cap: usize) {
   }
 }
 
-fn next_url(data: &Value) -> Option<String> {
+/// Pages read for one list, 50 items each: twice the longest playlist Spotify allows.
+const MAX_PAGES: u32 = 400;
+
+/// Next page, `None` at the end or past [`MAX_PAGES`]: a `next` that never ends must not loop forever.
+fn next_url(data: &Value, pages: &mut u32) -> Option<String> {
+  *pages += 1;
+  if *pages >= MAX_PAGES {
+    return None;
+  }
   data
     .get("next")
     .and_then(Value::as_str)
@@ -994,6 +1002,7 @@ async fn fetch_library(
   let mut skipped: Vec<Value> = Vec::new();
 
   if want_likes {
+    let mut pages = 0;
     let mut next = Some("https://api.spotify.com/v1/me/tracks?limit=50".to_string());
     while let Some(url) = next {
       if likes.len() >= 5000 {
@@ -1005,12 +1014,13 @@ async fn fetch_library(
       }
       let data = parse_items(&reply, "saved tracks")?;
       collect_tracks(&data, &mut likes, 5000);
-      next = next_url(&data);
+      next = next_url(&data, &mut pages);
     }
   }
 
   if want_playlists {
     let mut user_playlists: Vec<(String, String)> = Vec::new();
+    let mut pages = 0;
     let mut next = Some("https://api.spotify.com/v1/me/playlists?limit=50".to_string());
     while let Some(url) = next {
       let reply = get_with_retry(core, &url).await?;
@@ -1024,10 +1034,11 @@ async fn fetch_library(
           user_playlists.push((id, name));
         }
       }
-      next = next_url(&data);
+      next = next_url(&data, &mut pages);
     }
 
     'playlists: for (id, name) in user_playlists {
+      let mut pages = 0;
       let mut tracks: Vec<Value> = Vec::new();
       let endpoint = format!("playlist items ({name})");
       let enc_id = encode_uri_component(&id);
@@ -1052,7 +1063,7 @@ async fn fetch_library(
       }
       let mut data = parse_items(&reply, &endpoint)?;
       collect_tracks(&data, &mut tracks, usize::MAX);
-      while let Some(url) = next_url(&data) {
+      while let Some(url) = next_url(&data, &mut pages) {
         let reply = get_with_retry(core, &url).await?;
         if reply.status == 403 {
           skipped.push(json!({ "name": name, "error": api_failure(&reply, &endpoint).msg }));
@@ -1414,5 +1425,16 @@ mod tests {
     );
     assert_eq!(start.elapsed().as_secs(), 120);
     assert!(Client::connect((Ipv4Addr::LOCALHOST, port)).await.is_err());
+  }
+
+  #[test]
+  fn a_list_whose_next_page_never_ends_is_cut() {
+    let data = json!({ "next": "https://api.spotify.com/v1/me/tracks?offset=0" });
+    let mut pages = 0;
+    let read = std::iter::from_fn(|| next_url(&data, &mut pages))
+      .take(10_000)
+      .count();
+    assert_eq!(read as u32, MAX_PAGES - 1);
+    assert_eq!(next_url(&json!({ "next": null }), &mut 0), None);
   }
 }

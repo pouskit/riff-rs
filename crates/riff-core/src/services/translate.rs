@@ -1,5 +1,7 @@
 use super::*;
 use crate::secrets::SecretName;
+use futures_util::FutureExt;
+use futures_util::future::BoxFuture;
 
 fn deepl_target_code(lang: &str) -> Option<&'static str> {
   Some(match lang {
@@ -150,44 +152,122 @@ fn clean_translations(arr: Vec<String>) -> Vec<String> {
     .collect()
 }
 
-async fn call_deepl_translate(
+#[derive(Debug, PartialEq, Eq)]
+enum Provider<'a> {
+  DeepL { target: &'static str, key: &'a str },
+  Google,
+}
+
+/// With a DeepL key, the text goes to DeepL or nowhere: whoever gives one did not choose Google.
+fn provider<'a>(to: &str, api_key: &'a str) -> Result<Provider<'a>, String> {
+  if api_key.is_empty() {
+    return Ok(Provider::Google);
+  }
+  deepl_target_code(to)
+    .map(|target| Provider::DeepL {
+      target,
+      key: api_key,
+    })
+    .ok_or_else(|| format!("DeepL does not translate to {to}"))
+}
+
+async fn call_translate(
   client: &Http,
   text: &str,
   to: &str,
   api_key: &str,
-) -> Option<Vec<String>> {
-  if text.is_empty() {
-    return None;
-  }
+) -> Result<Vec<String>, String> {
   let safe = text.replace("Riff", "__RIFF_BRAND__");
-  let results = match deepl_target_code(to) {
-    None => query_google_translate(client, &safe, to).await,
-    Some(code) => {
-      let mut res = if api_key.is_empty() {
-        query_google_translate(client, &safe, to).await
-      } else {
-        match query_official_deepl(client, &safe, code, api_key).await {
-          Ok(r) => Some(r),
-          Err(_) => query_google_translate(client, &safe, to).await,
-        }
-      };
-      if res.is_none() {
-        res = query_google_translate(client, &safe, to).await;
-      }
-      res
-    }
-  };
-  results.map(clean_translations)
+  match provider(to, api_key)? {
+    Provider::DeepL { target, key } => query_official_deepl(client, &safe, target, key).await,
+    Provider::Google => query_google_translate(client, &safe, to)
+      .await
+      .ok_or_else(|| "translation service unavailable".to_string()),
+  }
+  .map(clean_translations)
 }
 
-fn stored_deepl_key(core: &Core) -> String {
-  core
-    .auth
-    .secrets
-    .get(SecretName::DeeplKey)
-    .ok()
-    .flatten()
-    .unwrap_or_default()
+/// Requests made line by line in one call, when a service answers with another number of lines.
+const MAX_SINGLE_LINES: usize = 40;
+
+/// Translates the lines by blocks. Blank lines are not sent; a line without translation stays as it is.
+///
+/// # Errors
+/// That of the service, if it never answered.
+async fn translate_lines<'a>(
+  lines: &[String],
+  // Boxed: with `AsyncFn`, the future is not `Send` enough for the caller (riff-app).
+  call: impl Fn(String) -> BoxFuture<'a, Result<Vec<String>, String>>,
+) -> Result<Vec<String>, String> {
+  let mut out: Vec<String> = lines
+    .iter()
+    .map(|line| {
+      if line.trim().is_empty() {
+        String::new()
+      } else {
+        line.clone()
+      }
+    })
+    .collect();
+  let mut chunks: Vec<Vec<usize>> = Vec::new();
+  let mut length = 0;
+  for (index, line) in out.iter().enumerate().filter(|(_, line)| !line.is_empty()) {
+    let units = utf16_len(line) + 1;
+    match chunks.last_mut() {
+      Some(chunk) if length + units <= 1800 => {
+        chunk.push(index);
+        length += units;
+      }
+      _ => {
+        chunks.push(vec![index]);
+        length = units;
+      }
+    }
+  }
+  let mut singles = MAX_SINGLE_LINES;
+  let mut answered = chunks.is_empty();
+  let mut failure = String::new();
+  for chunk in chunks {
+    let block = chunk
+      .iter()
+      .map(|&index| lines[index].as_str())
+      .collect::<Vec<_>>()
+      .join("\n");
+    match call(block).await {
+      Ok(translated) if translated.len() == chunk.len() => {
+        answered = true;
+        for (index, text) in chunk.into_iter().zip(translated) {
+          out[index] = text;
+        }
+      }
+      Ok(_) => {
+        answered = true;
+        for index in chunk {
+          if singles == 0 {
+            break;
+          }
+          singles -= 1;
+          if let Ok(translated) = call(lines[index].clone()).await
+            && let Some(text) = translated.into_iter().next()
+          {
+            out[index] = text;
+          }
+        }
+      }
+      Err(error) => failure = error,
+    }
+  }
+  if answered { Ok(out) } else { Err(failure) }
+}
+
+/// Empty without a saved key. A vault that cannot be read may hold one: an error, or the text would go to Google.
+/// A system without any vault cannot have saved a key.
+fn stored_deepl_key(core: &Core) -> Result<String, String> {
+  match core.auth.secrets.get(SecretName::DeeplKey) {
+    Ok(key) => Ok(key.unwrap_or_default()),
+    Err(error) if error.0 == "no store" => Ok(String::new()),
+    Err(error) => Err(error.to_string()),
+  }
 }
 
 fn utf16_len(s: &str) -> usize {
@@ -243,51 +323,49 @@ pub async fn translate(core: &Core, params: Params) -> CoreResult {
     );
   }
   let api_key = if api_key.is_empty() {
-    stored_deepl_key(core)
+    match stored_deepl_key(core) {
+      Ok(key) => key,
+      Err(error) => {
+        return json_response(
+          200,
+          &json!({ "success": false, "error": error, "translations": [] }),
+        );
+      }
+    }
   } else {
     api_key
   };
 
-  let mut chunks: Vec<Vec<String>> = Vec::new();
-  let mut cur: Vec<String> = Vec::new();
-  let mut cur_len = 0usize;
-  for line in lines {
-    let l = utf16_len(&line);
-    if !cur.is_empty() && cur_len + l + 1 > 1800 {
-      chunks.push(std::mem::take(&mut cur));
-      cur_len = 0;
-    }
-    cur_len += l + 1;
-    cur.push(line);
-  }
-  if !cur.is_empty() {
-    chunks.push(cur);
-  }
-
   let client = &core.net.http_client;
-  let mut all: Vec<String> = Vec::new();
-  for chunk in chunks {
-    let joined = chunk.join("\n");
-    let mut trans = call_deepl_translate(client, &joined, &to, &api_key).await;
-    if trans.as_ref().is_none_or(|t| t.len() != chunk.len()) {
-      let mut per_line = Vec::with_capacity(chunk.len());
-      for line in &chunk {
-        if line.trim().is_empty() {
-          per_line.push(String::new());
-          continue;
-        }
-        let single = call_deepl_translate(client, line, &to, &api_key).await;
-        per_line.push(
-          single
-            .and_then(|s| s.into_iter().next())
-            .unwrap_or_else(|| line.clone()),
-        );
-      }
-      trans = Some(per_line);
+  let (target, key) = (to.as_str(), api_key.as_str());
+  let translated = translate_lines(&lines, |text| {
+    async move { call_translate(client, &text, target, key).await }.boxed()
+  })
+  .await;
+  match translated {
+    Ok(all) => json_response(200, &json!({ "success": true, "translations": all })),
+    // As in Riff: without a translation, the lines come back as they are.
+    Err(_) if api_key.is_empty() => {
+      json_response(200, &json!({ "success": true, "translations": lines }))
     }
-    all.extend(trans.unwrap_or_default());
+    Err(error) => json_response(
+      200,
+      &json!({ "success": false, "error": error, "translations": [] }),
+    ),
   }
-  json_response(200, &json!({ "success": true, "translations": all }))
+}
+
+/// Dictionary written by an earlier version whose lines slid by one: a text with a URL never gets a translation
+/// of its own, so the one it has here belongs to another text, like those that follow.
+fn is_shifted(content: &str) -> bool {
+  serde_json::from_str::<Map<String, Value>>(content).is_ok_and(|dict| {
+    dict.iter().any(|(text, translation)| {
+      text.contains("http://")
+        && translation
+          .as_str()
+          .is_some_and(|translation| !translation.contains("http"))
+    })
+  })
 }
 
 pub fn cleanup_i18n_dir() {
@@ -296,7 +374,7 @@ pub fn cleanup_i18n_dir() {
   if let Ok(entries) = fs::read_dir(&dir) {
     for entry in entries.flatten() {
       if let Ok(content) = fs::read_to_string(entry.path())
-        && content.contains("linux.do")
+        && (content.contains("linux.do") || is_shifted(&content))
       {
         let _ = fs::remove_file(entry.path());
       }
@@ -378,16 +456,20 @@ pub async fn i18n_batch(core: &Core, params: Params) -> CoreResult {
       let api_key = if api_key.is_empty() {
         stored_deepl_key(core)
       } else {
-        api_key
+        Ok(api_key)
       };
-      for batch in missing.chunks(25) {
-        let joined = batch.join("\n");
-        if let Some(res) =
-          call_deepl_translate(&core.net.http_client, &joined, &safe_lang, &api_key).await
-        {
-          for (src, tr) in batch.iter().zip(res.iter()) {
+      if let Ok(api_key) = api_key {
+        let client = &core.net.http_client;
+        let (target, key) = (safe_lang.as_str(), api_key.as_str());
+        for batch in missing.chunks(25) {
+          let translated = translate_lines(batch, |text| {
+            async move { call_translate(client, &text, target, key).await }.boxed()
+          })
+          .await;
+          for (src, tr) in batch.iter().zip(translated.unwrap_or_default()) {
             let tr = tr.trim();
-            if !tr.is_empty() && !i18n_value_broken(Some(&json!(tr))) {
+            // An unchanged text was not translated: asked again next time.
+            if !tr.is_empty() && tr != src && !i18n_value_broken(Some(&json!(tr))) {
               dict.insert(src.clone(), json!(tr));
               changed = true;
             }
@@ -418,4 +500,82 @@ pub async fn i18n_batch(core: &Core, params: Params) -> CoreResult {
     200,
     &json!({ "success": true, "translations": translations }),
   )
+}
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+  use std::cell::RefCell;
+  use std::future::ready;
+
+  fn lines(texts: &[&str]) -> Vec<String> {
+    texts.iter().map(ToString::to_string).collect()
+  }
+
+  #[test]
+  fn a_deepl_key_never_falls_back_to_google() {
+    assert_eq!(provider("fr", ""), Ok(Provider::Google));
+    assert_eq!(
+      provider("fr", "k"),
+      Ok(Provider::DeepL {
+        target: "FR",
+        key: "k"
+      })
+    );
+    assert!(provider("tlh", "k").is_err());
+  }
+
+  #[tokio::test]
+  async fn a_service_that_fails_is_asked_once_per_block_and_reported() {
+    let calls = RefCell::new(0);
+    let result = translate_lines(&lines(&["a", "b", "c"]), |_| {
+      *calls.borrow_mut() += 1;
+      ready(Err("DeepL API HTTP 456".to_string())).boxed()
+    })
+    .await;
+    assert_eq!(result, Err("DeepL API HTTP 456".to_string()));
+    assert_eq!(*calls.borrow(), 1);
+  }
+
+  #[tokio::test]
+  async fn blank_lines_are_not_sent_and_keep_their_place() {
+    let sent = RefCell::new(Vec::new());
+    let result = translate_lines(&lines(&["a", " ", "b"]), |text| {
+      sent.borrow_mut().push(text.clone());
+      ready(Ok(text.split('\n').map(str::to_uppercase).collect())).boxed()
+    })
+    .await;
+    assert_eq!(result, Ok(lines(&["A", "", "B"])));
+    assert_eq!(*sent.borrow(), lines(&["a\nb"]));
+  }
+
+  #[tokio::test]
+  async fn the_line_by_line_fallback_is_bounded() {
+    let many: Vec<String> = (0..500).map(|n| format!("line {n}")).collect();
+    let calls = RefCell::new(0);
+    let result = translate_lines(&many, |text| {
+      *calls.borrow_mut() += 1;
+      ready(Ok(vec![format!("t:{}", text.lines().next().unwrap_or(""))])).boxed()
+    })
+    .await
+    .unwrap();
+    assert!(
+      *calls.borrow() <= MAX_SINGLE_LINES + 5,
+      "{}",
+      calls.borrow()
+    );
+    assert_eq!(result[0], "t:line 0");
+    assert_eq!(result[499], "line 499");
+  }
+
+  #[test]
+  fn a_dictionary_whose_lines_slid_is_recognized() {
+    assert!(is_shifted(
+      r#"{"Open http://127.0.0.1/x":"Verbunden","Connected":"Konto"}"#
+    ));
+    assert!(!is_shifted(
+      r#"{"Open http://127.0.0.1/x":"Open http://127.0.0.1/x"}"#
+    ));
+    assert!(!is_shifted(r#"{"Connected":"Verbunden"}"#));
+  }
 }

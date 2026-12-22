@@ -364,6 +364,7 @@
  "Invite code": "Код приглашения",
  "Copy": "Копировать",
  "Code copied": "Код скопирован",
+ "Lyrics translation failed": "Не удалось перевести текст песни",
  "Share this code with your friends. The connection is direct when possible, otherwise through an encrypted relay.": "Отправьте этот код друзьям. Соединение прямое, если возможно, иначе через зашифрованный ретранслятор.",
  "Windows may ask you to allow Riff on the network the first time.": "При первом запуске Windows может попросить разрешить Riff доступ к сети.",
  "Participants": "Участники",

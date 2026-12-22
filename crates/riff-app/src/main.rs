@@ -40,11 +40,7 @@ fn init_tracing() {
   let dir = paths::log_dir();
   let _ = std::fs::create_dir_all(&dir);
   let path = dir.join("riff-app.log");
-  let Ok(file) = std::fs::OpenOptions::new()
-    .create(true)
-    .append(true)
-    .open(path)
-  else {
+  let Ok(file) = riff_core::logging::RotatingLog::open(&path) else {
     return;
   };
   let _ = tracing_subscriber::fmt()
