@@ -3,10 +3,12 @@
 use crate::app::{App, Effect, Message, MixJob, SourceEffect, playback_reset};
 use crate::jam::protocol::Op;
 use crate::library::{self, FAVORITES_SCOPE};
+use crate::listen_stats::{self, Listen, ListenStats};
 use crate::player::{EndStep, MAX_STREAM_RETRIES, NextStep, PrevStep};
 
 use crate::prefs::Category;
 use crate::screens::Screen;
+use crate::song_mixes::{self, SONG_MIX_MIN};
 use crate::stream::ResolveOptions;
 use crate::theme::{icons, tokens};
 use crate::track_sort;
@@ -15,7 +17,7 @@ use crate::ui::{
   SearchFilter, SidebarDrag, SidebarTab, TrackCommand, UiMessage,
 };
 use crate::user_data::{
-  DailyMix, DailyMixes, SavedAlbum, SortMode, Track, TrackCache, UserData, is_youtube_id,
+  DailyMix, DailyMixes, SavedAlbum, SongMixes, SortMode, Track, TrackCache, UserData, is_youtube_id,
 };
 use crate::widgets::menu::{Menu, MenuItem};
 use crate::widgets::toast::ToastKind;
@@ -188,6 +190,7 @@ impl App {
       ListId::Trending => self.ui.home.trending.len(),
       ListId::Recent => self.recent_tracks().len(),
       ListId::Pinned => self.data.sidebar_pinned_tracks.len(),
+      ListId::SongMixes => self.song_tracks().len(),
     }
   }
 
@@ -212,7 +215,18 @@ impl App {
       ListId::Trending => self.ui.home.trending.get(index),
       ListId::Recent => self.recent_tracks().get(index).copied(),
       ListId::Pinned => self.data.sidebar_pinned_tracks.get(index),
+      ListId::SongMixes => self.song_tracks().get(index),
     }
+  }
+
+  /// Tracks of the "Song mixes" row.
+  #[must_use]
+  pub fn song_tracks(&self) -> &[Track] {
+    self
+      .data
+      .song_mixes
+      .as_ref()
+      .map_or(&[], |mixes| mixes.tracks.as_slice())
   }
 
   /// Recent tracks of the quick access, without duplicates.
@@ -479,6 +493,13 @@ impl App {
     }
     // `playTrack` calls back `renderHistoryView` when the history is shown (`app.js:4572`).
     self.entered_rows(Screen::History);
+    if self
+      .listen
+      .as_ref()
+      .is_none_or(|listen| listen.generation != self.player.track_gen)
+    {
+      self.listen = Some(Listen::new(self.player.track_gen));
+    }
     let mut effects = vec![
       self.data_changed(),
       Effect::NormalizeGain(0.0),
@@ -549,6 +570,9 @@ impl App {
   /// The computer woke from sleep: covers are asked again. A dead stream is recovered by the read error.
   fn woke(&mut self) -> Vec<Effect> {
     self.images.clear_failures();
+    if self.ui.home.started {
+      return vec![Effect::CheckNetwork];
+    }
     Vec::new()
   }
 
@@ -616,6 +640,61 @@ impl App {
           .and_then(|track| track.duration)
       })
       .unwrap_or(0.0)
+  }
+
+  /// Write of `listen-stats.json`, off the UI thread.
+  fn stats_write(&mut self) -> Effect {
+    self.stats_touched = true;
+    let path = listen_stats::path();
+    let generation = riff_core::persist::Store::for_path(&path).generation();
+    Effect::WriteListenStats(Box::new(self.stats.clone()), path, generation)
+  }
+
+  /// A blocked track played in another's jam leaves no trace.
+  fn counted_track(&self) -> Option<Track> {
+    self
+      .player
+      .current
+      .clone()
+      .filter(|track| self.jam.is_none() || !self.data.is_blocked(track))
+  }
+
+  /// Time actually heard: the listen counts once it passes the threshold.
+  fn listen_tick(&mut self, position: f64, duration: f64) -> Option<Effect> {
+    let track = self.counted_track()?;
+    let generation = self.player.track_gen;
+    if self
+      .listen
+      .as_ref()
+      .is_none_or(|listen| listen.generation != generation)
+    {
+      self.listen = Some(Listen::new(generation));
+    }
+    if !self.listen.as_mut()?.tick(position, duration) {
+      return None;
+    }
+    let platform = self.platform();
+    self.stats.record_play(&track, &platform, now_ms());
+    Some(self.stats_write())
+  }
+
+  /// "Next" asked by the user before the listen counted. Not in a jam, not on a playback error, and not on a track
+  /// that never sounded.
+  fn listen_skipped(&mut self) -> Option<Effect> {
+    if self.jam.is_some()
+      || self.playback.error.is_some()
+      || (self.player.loading && self.player.resolve_failures > 0)
+    {
+      return None;
+    }
+    let track = self.counted_track()?;
+    let listen = self.listen.as_mut().filter(|listen| {
+      listen.generation == self.player.track_gen && listen.started() && !listen.done
+    })?;
+    listen.done = true;
+    let platform = self.platform();
+    self.stats.record_skip(&track, &platform, now_ms());
+    Some(self.stats_write())
   }
 
   pub(crate) fn go_next(&mut self, natural: bool, crossfade: Option<u32>) -> Vec<Effect> {
@@ -985,6 +1064,7 @@ impl App {
         let duration = self.duration_secs();
         let live = self.playback.duration.is_none();
         let mut scrobbles = self.lastfm_tick(position.as_secs_f64(), duration);
+        scrobbles.extend(self.listen_tick(position.as_secs_f64(), duration));
         if self.preview_reached(position.as_secs_f64()) {
           return vec![Effect::AudioPause];
         }
@@ -1245,9 +1325,11 @@ impl App {
           self.toggle_play()
         }
       }
-      PlayerMessage::Next => self
-        .jam_step(false)
-        .unwrap_or_else(|| self.go_next(false, None)),
+      PlayerMessage::Next => self.jam_step(false).unwrap_or_else(|| {
+        let mut effects: Vec<Effect> = self.listen_skipped().into_iter().collect();
+        effects.extend(self.go_next(false, None));
+        effects
+      }),
       PlayerMessage::Prev => self.jam_step(true).unwrap_or_else(|| self.go_prev()),
       PlayerMessage::ToggleShuffle => {
         if self.jam.is_some() {
@@ -1441,6 +1523,7 @@ impl App {
     if self.playback.duration.is_none()
       || self.duration_secs() - self.playback.position.as_secs_f64() < 0.5
     {
+      self.listen = None;
       return self.start_current(None);
     }
     self.playback.is_playing = true;
@@ -1483,6 +1566,9 @@ impl App {
       return blocked;
     }
     if self.ui.home.wave.is_empty() {
+      if self.ui.home.wave_loading {
+        return Vec::new();
+      }
       if self.data.taste_profile(8, now_ms())["trackCount"]
         .as_u64()
         .unwrap_or(0)
@@ -1503,7 +1589,6 @@ impl App {
       return Vec::new();
     }
     self.ui.home.started = true;
-    let now = now_ms();
     let mut effects = Vec::new();
     let usable = |cache: &Option<TrackCache>| {
       cache
@@ -1518,20 +1603,8 @@ impl App {
       .into_iter()
       .filter(|track| !self.data.is_blocked(track))
       .collect();
-    let fresh = |cache: &Option<TrackCache>, age: i64| {
-      cache
-        .as_ref()
-        .and_then(|cache| cache.ts)
-        .is_some_and(|ts| now - ts < age)
-    };
-    if !fresh(&self.data.wave_cache, WAVE_FRESH_MS) || self.ui.home.wave.is_empty() {
-      effects.extend(self.load_home(false));
-    }
-    if !fresh(&self.data.trending_cache, TRENDING_FRESH_MS) || self.ui.home.trending.is_empty() {
-      self.ui.home.trending_loading = true;
-      effects.push(get_json(ReplyTag::Trending, "/api/trending", Vec::new()));
-    }
-    effects.extend(self.generate_mixes());
+    effects.push(Effect::CheckNetwork);
+    effects.extend(self.home_loads());
     // Favorite artists without image (`renderFavArtistsHome`).
     let missing: Vec<String> = self
       .data
@@ -1544,6 +1617,35 @@ impl App {
       let query = pairs(&[("name", &name)]);
       get_json(ReplyTag::ArtistMeta { name }, "/api/artist", query)
     }));
+    effects
+  }
+
+  /// What the home fetches and does not have yet, or has too old: at launch and when the network comes back.
+  pub(crate) fn home_loads(&mut self) -> Vec<Effect> {
+    if !self.settings.home_wave {
+      return Vec::new();
+    }
+    let now = now_ms();
+    let fresh = |cache: &Option<TrackCache>, age: i64| {
+      cache
+        .as_ref()
+        .and_then(|cache| cache.ts)
+        .is_some_and(|ts| now - ts < age)
+    };
+    let mut effects = Vec::new();
+    if !self.ui.home.wave_loading
+      && (!fresh(&self.data.wave_cache, WAVE_FRESH_MS) || self.ui.home.wave.is_empty())
+    {
+      effects.extend(self.load_home(false));
+    }
+    if !self.ui.home.trending_loading
+      && (!fresh(&self.data.trending_cache, TRENDING_FRESH_MS) || self.ui.home.trending.is_empty())
+    {
+      self.ui.home.trending_loading = true;
+      effects.push(get_json(ReplyTag::Trending, "/api/trending", Vec::new()));
+    }
+    effects.extend(self.generate_mixes(false));
+    effects.extend(self.generate_song_mixes(false));
     effects
   }
 
@@ -1617,7 +1719,8 @@ impl App {
   }
 
   /// `generateDailyMixes`.
-  fn generate_mixes(&mut self) -> Vec<Effect> {
+  /// A refresh, or a new day, with mixes on screen prepares the new ones aside.
+  fn generate_mixes(&mut self, refresh: bool) -> Vec<Effect> {
     if !self.wants_daily_mixes() {
       return Vec::new();
     }
@@ -1626,7 +1729,7 @@ impl App {
       self.data.daily_mixes.as_ref().is_some_and(|mixes| {
         mixes.day.as_deref() == Some(today.as_str()) && !mixes.mixes.is_empty()
       });
-    if cached || self.ui.home.mixes_busy {
+    if (cached && !refresh) || self.ui.home.mixes_busy {
       return Vec::new();
     }
     let profile = self.data.taste_profile(40, now_ms());
@@ -1635,13 +1738,23 @@ impl App {
       return Vec::new();
     }
     self.ui.home.mixes_busy = true;
-    self.ui.home.mixes_planned = buckets.len();
-    // `renderMadeForYou` after `planMixes` (`app.js:25330`): the reserved cards are recreated.
-    self.recreate_made_spinners();
-    self.data.daily_mixes = Some(DailyMixes {
+    let empty = DailyMixes {
       day: Some(today.clone()),
       mixes: Vec::new(),
-    });
+    };
+    if self
+      .data
+      .daily_mixes
+      .as_ref()
+      .is_some_and(|mixes| !mixes.mixes.is_empty())
+    {
+      self.ui.home.mixes_next = Some(empty);
+    } else {
+      self.ui.home.mixes_planned = buckets.len();
+      // `renderMadeForYou` after `planMixes` (`app.js:25330`): the reserved cards are recreated.
+      self.recreate_made_spinners();
+      self.data.daily_mixes = Some(empty);
+    }
     let jobs = buckets
       .into_iter()
       .map(|bucket| MixJob {
@@ -2221,6 +2334,78 @@ impl App {
       .is_some_and(|current| blocked(&self.data, current))
   }
 
+  /// The "Song mixes" row, once a day and on refresh: background radios of six known songs.
+  fn generate_song_mixes(&mut self, refresh: bool) -> Vec<Effect> {
+    if !self.settings.home_wave || self.ui.home.songs_busy || self.ui.home.offline {
+      return Vec::new();
+    }
+    let today = self.today();
+    let current = self.data.song_mixes.as_ref().filter(|mixes| {
+      mixes.day.as_deref() == Some(today.as_str()) && mixes.tracks.len() >= SONG_MIX_MIN
+    });
+    if current.is_some() && !refresh {
+      return Vec::new();
+    }
+    let count = current.map_or(0, |mixes| mixes.refresh.saturating_add(1));
+    let now = now_ms();
+    let avoid = self.data.wave_avoid(now);
+    let rules = song_mixes::Rules::new(&self.data, &self.stats, &avoid);
+    let seeds = song_mixes::choose_seeds(&self.data, &self.stats, &rules, &today, count, now);
+    if seeds.is_empty() {
+      return Vec::new();
+    }
+    self.ui.home.songs_busy = true;
+    self.ui.home.songs_token += 1;
+    vec![Effect::GenerateSongMixes(Box::new(song_mixes::Job {
+      token: self.ui.home.songs_token,
+      day: today,
+      refresh: count,
+      seeds,
+      avoid,
+      rules,
+    }))]
+  }
+
+  /// A reply for an older request, another day, or too few songs changes nothing.
+  fn song_mixes_ready(&mut self, token: u64, mut mixes: SongMixes) -> Vec<Effect> {
+    if token != self.ui.home.songs_token {
+      return Vec::new();
+    }
+    self.ui.home.songs_busy = false;
+    mixes.tracks.retain(|track| !self.data.is_blocked(track));
+    if mixes.day.as_deref() != Some(self.today().as_str()) || mixes.tracks.len() < SONG_MIX_MIN {
+      return Vec::new();
+    }
+    self.data.song_mixes = Some(mixes);
+    vec![self.data_changed()]
+  }
+
+  /// The data was replaced (import): what is being fetched for the old one is dropped.
+  pub(crate) fn drop_pending_mixes(&mut self) {
+    self.ui.home.songs_busy = false;
+    self.ui.home.songs_token += 1;
+    self.ui.home.mixes_next = None;
+    self.ui.home.mixes_stale = self.ui.home.mixes_busy;
+  }
+
+  /// End of a home request. After a network return, the last one asks again for what is still missing.
+  fn home_settled(&mut self) -> Vec<Effect> {
+    let home = &mut self.ui.home;
+    if !home.reload
+      || home.wave_loading
+      || home.trending_loading
+      || home.mixes_busy
+      || home.songs_busy
+    {
+      return Vec::new();
+    }
+    home.reload = false;
+    if home.offline {
+      return Vec::new();
+    }
+    self.home_loads()
+  }
+
   /// Dislike = skip the current track, except in a jam (the queue is shared).
   fn skip_current_if_newly_blocked(
     &mut self,
@@ -2249,6 +2434,10 @@ impl App {
       .home
       .trending
       .retain(|track| !data.is_blocked(track));
+    if let Some(mut songs) = self.data.song_mixes.take() {
+      songs.tracks.retain(|track| !self.data.is_blocked(track));
+      self.data.song_mixes = Some(songs);
+    }
     if let Some(mut mixes) = self.data.daily_mixes.take() {
       for mix in &mut mixes.mixes {
         mix.tracks.retain(|track| !self.data.is_blocked(track));
@@ -2602,6 +2791,7 @@ impl App {
   pub(crate) fn on_show(&mut self, screen: Screen) -> Vec<Effect> {
     self.ui.card_hover = None;
     match screen {
+      Screen::Home if self.ui.home.started => vec![Effect::CheckNetwork],
       Screen::Library => {
         self.data.drop_removed_local_files();
         self.refresh_orders();
@@ -2634,7 +2824,14 @@ impl App {
   /// Screen messages.
   pub fn update_ui(&mut self, message: UiMessage) -> Vec<Effect> {
     match message {
-      UiMessage::Reply(tag, result) => self.reply(tag, result),
+      UiMessage::Reply(tag, result) => {
+        let home = matches!(tag, ReplyTag::Vibe { .. } | ReplyTag::Trending);
+        let mut effects = self.reply(tag, result);
+        if home {
+          effects.extend(self.home_settled());
+        }
+        effects
+      }
       UiMessage::SaveDue(generation) => {
         if generation == self.data_generation {
           let path = crate::user_data::user_data_path();
@@ -3067,16 +3264,43 @@ Platform: {}
       }
       // `#btn-regen-mixes`: new wave, then new mixes if none is running.
       UiMessage::HomeRefresh => {
-        let mut effects = if self.ui.home.wave_loading {
-          Vec::new()
-        } else {
-          self.load_home(true)
-        };
-        if !self.ui.home.mixes_busy {
-          self.data.daily_mixes = None;
-          effects.extend(self.generate_mixes());
+        let mut effects = vec![Effect::CheckNetwork];
+        if self.ui.home.offline {
+          return effects;
         }
+        if !self.ui.home.wave_loading {
+          effects.extend(self.load_home(true));
+        }
+        effects.extend(self.generate_mixes(true));
+        effects.extend(self.generate_song_mixes(true));
         effects
+      }
+      UiMessage::SongMixesReady { token, mixes } => {
+        let mut effects = self.song_mixes_ready(token, *mixes);
+        effects.extend(self.home_settled());
+        effects
+      }
+      UiMessage::PlaySongMixes => {
+        let tracks = self
+          .song_tracks()
+          .iter()
+          .filter(|track| !self.data.is_blocked(track))
+          .cloned()
+          .collect();
+        self.play_all(tracks, "mix:songs".to_string())
+      }
+      UiMessage::CheckNetwork => vec![Effect::CheckNetwork],
+      UiMessage::NetworkStatus(online) => {
+        let returned = online && self.ui.home.offline;
+        self.ui.home.offline = !online;
+        if returned && self.ui.home.started {
+          let home = &mut self.ui.home;
+          home.reload =
+            home.wave_loading || home.trending_loading || home.mixes_busy || home.songs_busy;
+          self.home_loads()
+        } else {
+          Vec::new()
+        }
       }
       UiMessage::HomeHover(row, index, entered) => {
         self.now = std::time::Instant::now();
@@ -3122,7 +3346,20 @@ Platform: {}
           .into_iter()
           .filter(|track| !self.data.is_blocked(track))
           .collect();
-        if tracks.len() < MIX_MIN_TRACKS {
+        if self.ui.home.mixes_stale || tracks.len() < MIX_MIN_TRACKS {
+          return Vec::new();
+        }
+        let mix = DailyMix {
+          id: Some(id),
+          title: Some(title),
+          artists,
+          tracks,
+          ..DailyMix::default()
+        };
+        if let Some(next) = &mut self.ui.home.mixes_next {
+          if next.day.as_deref() == Some(day.as_str()) {
+            next.mixes.push(mix);
+          }
           return Vec::new();
         }
         let mixes = self
@@ -3135,13 +3372,7 @@ Platform: {}
             mixes: Vec::new(),
           };
         }
-        mixes.mixes.push(DailyMix {
-          id: Some(id),
-          title: Some(title),
-          artists,
-          tracks,
-          ..DailyMix::default()
-        });
+        mixes.mixes.push(mix);
         // `renderMadeForYou` on each mix received (`app.js:25368`): all reserved cards are recreated.
         self.recreate_made_spinners();
         vec![self.data_changed()]
@@ -3149,9 +3380,25 @@ Platform: {}
       UiMessage::MixesDone => {
         self.ui.home.mixes_busy = false;
         self.ui.home.mixes_planned = 0;
+        let mut effects = Vec::new();
+        if let Some(mut next) = self.ui.home.mixes_next.take() {
+          // A block may have arrived since a mix was received.
+          for mix in &mut next.mixes {
+            mix.tracks.retain(|track| !self.data.is_blocked(track));
+          }
+          next.mixes.retain(|mix| mix.tracks.len() >= MIX_MIN_TRACKS);
+          if !next.mixes.is_empty() {
+            self.data.daily_mixes = Some(next);
+            effects.push(self.data_changed());
+          }
+        }
         // `renderMadeForYou` in the `finally` of `generateDailyMixes` (`app.js:25386`).
         self.recreate_made_spinners();
-        Vec::new()
+        if std::mem::take(&mut self.ui.home.mixes_stale) {
+          effects.extend(self.generate_mixes(false));
+        }
+        effects.extend(self.home_settled());
+        effects
       }
       UiMessage::OpenAlbum(album) => self.open_album(*album, None, Vec::new()),
       UiMessage::OpenSavedAlbum(index) => self
@@ -3300,8 +3547,9 @@ Platform: {}
       }
       UiMessage::ClearHistory => {
         self.data.history.clear();
+        self.stats = ListenStats::default();
         self.entered_rows(Screen::History);
-        vec![self.data_changed()]
+        vec![self.data_changed(), self.stats_write()]
       }
       UiMessage::ClearQueue => {
         if self.jam.is_some() {
@@ -4025,21 +4273,7 @@ Platform: {}
       | ReplyTag::LyricsWords { .. }
       | ReplyTag::LyricsTranslated { .. }
       | ReplyTag::LyricsSaved { .. } => self.lyrics_reply(&tag, result),
-      ReplyTag::Vibe { refresh } => self.vibe_reply(refresh, result),
-      ReplyTag::Hot => {
-        self.ui.home.wave_loading = false;
-        let tracks: Vec<Track> = result
-          .map(|value| tracks_of(&value["tracks"]))
-          .unwrap_or_default()
-          .into_iter()
-          .filter(|track| !self.data.is_blocked(track))
-          .collect();
-        self.ui.home.wave_failed = tracks.is_empty() && self.ui.home.wave.is_empty();
-        if !tracks.is_empty() {
-          self.ui.home.wave = tracks;
-        }
-        Vec::new()
-      }
+      ReplyTag::Vibe { .. } => self.vibe_reply(result),
       ReplyTag::Trending => {
         self.ui.home.trending_loading = false;
         let tracks = result
@@ -4134,7 +4368,7 @@ Platform: {}
     }
   }
 
-  fn vibe_reply(&mut self, refresh: bool, result: Result<Value, String>) -> Vec<Effect> {
+  fn vibe_reply(&mut self, result: Result<Value, String>) -> Vec<Effect> {
     let platform = self.platform();
     let mut seen_ids = HashSet::new();
     let mut seen_keys = HashSet::new();
@@ -4144,12 +4378,8 @@ Platform: {}
         track.title.as_deref().unwrap_or(""),
       )
     };
-    // Discovery mode: the engine sees only 25 liked tracks, the others are discarded here.
-    let liked_works: HashSet<String> = if self.data.discovery {
-      self.data.favorites.iter().map(work_of).collect()
-    } else {
-      HashSet::new()
-    };
+    // The engine sees only 25 liked tracks, the others are discarded here.
+    let liked_works: HashSet<String> = self.data.favorites.iter().map(work_of).collect();
     let unique: Vec<Track> = result
       .ok()
       .filter(success)
@@ -4166,27 +4396,18 @@ Platform: {}
           ))
       })
       .collect();
-    if unique.len() < WAVE_MIN_TRACKS {
-      if !refresh && !unique.is_empty() {
-        self.ui.home.wave.clone_from(&unique);
-      }
-      return vec![get_json(
-        ReplyTag::Hot,
-        "/api/hot",
-        pairs(&[("limit", "12")]),
-      )];
-    }
     self.ui.home.wave_loading = false;
+    // Too few: the last valid wave stays, otherwise there is no card. No chart fills the gap.
+    if unique.len() < WAVE_MIN_TRACKS {
+      self.ui.home.wave_failed = self.ui.home.wave.is_empty();
+      return Vec::new();
+    }
     self.ui.home.wave_failed = false;
     self.data.wave_cache = Some(TrackCache {
       ts: Some(now_ms()),
       tracks: unique.clone(),
     });
-    self.ui.home.wave = if self.data.discovery {
-      unique
-    } else {
-      blend_favorites(&self.data, unique, now_millis())
-    };
+    self.ui.home.wave = unique;
     vec![self.data_changed()]
   }
 }
@@ -4209,6 +4430,7 @@ fn starts_radio(list: ListId) -> bool {
       | ListId::Recent
       | ListId::History
       | ListId::Pinned
+      | ListId::SongMixes
   )
 }
 
@@ -4260,68 +4482,6 @@ fn artist_lookup(query: &str, first: Option<&Track>) -> (String, bool) {
     }
   }
   (query.to_string(), false)
-}
-
-/// `blendFavoritesIntoWave`: a few favorite artists from recent ones, one every 3 tracks.
-fn blend_favorites(data: &crate::user_data::UserData, wave: Vec<Track>, seed: u64) -> Vec<Track> {
-  let platform = &data.platform;
-  let recent: Vec<&Track> = data.history.iter().take(20).collect();
-  if recent.is_empty() || data.favorites.is_empty() {
-    return wave;
-  }
-  let artist_keys = |track: &Track| -> Vec<String> {
-    library::autoplay_artists(track.artist.as_deref().unwrap_or(""))
-      .iter()
-      .map(|name| library::normalize_artist_name(name))
-      .collect()
-  };
-  let recent_artists: HashSet<String> =
-    recent.iter().flat_map(|track| artist_keys(track)).collect();
-  let just_played: HashSet<String> = recent
-    .iter()
-    .take(5)
-    .map(|track| track.canonical_id(platform))
-    .collect();
-  let in_wave: HashSet<String> = wave
-    .iter()
-    .map(|track| track.canonical_id(platform))
-    .collect();
-  let mut pool: Vec<&Track> = data
-    .favorites
-    .iter()
-    .filter(|track| {
-      let id = track.canonical_id(platform);
-      !in_wave.contains(&id)
-        && !just_played.contains(&id)
-        && !data.is_blocked(track)
-        && artist_keys(track)
-          .iter()
-          .any(|artist| recent_artists.contains(artist))
-    })
-    .collect();
-  if pool.is_empty() {
-    return wave;
-  }
-  let mut state = seed | 1;
-  for index in (1..pool.len()).rev() {
-    state ^= state << 13;
-    state ^= state >> 7;
-    state ^= state << 17;
-    pool.swap(index, (state % (index as u64 + 1)) as usize);
-  }
-  let count = (wave.len() / 4).max(2).min(pool.len());
-  let mut picks = pool.into_iter().take(count);
-  let mut out = Vec::with_capacity(wave.len() + count);
-  for (index, track) in wave.into_iter().enumerate() {
-    out.push(track);
-    if (index + 1) % 3 == 0
-      && let Some(pick) = picks.next()
-    {
-      out.push(pick.clone());
-    }
-  }
-  out.extend(picks.cloned());
-  out
 }
 
 #[must_use]

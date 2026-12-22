@@ -8,6 +8,7 @@ use crate::app::{App, Effect};
 use crate::import_report::{
   ImportOffer, ImportReport, LegacySecret, import_offer, legacy_lastfm_api_key, legacy_secrets,
 };
+use crate::listen_stats::{self, ListenStats};
 use crate::settings::{ImportSource, LegacyStorage, NativeSettings};
 use crate::ui::Modal;
 use crate::user_data::UserData;
@@ -93,6 +94,7 @@ pub struct ImportOutcome {
   pub choice: ImportChoice,
   pub settings: NativeSettings,
   pub data: UserData,
+  pub stats: ListenStats,
   /// Import report (never for `Start fresh`).
   pub report: Option<ImportReport>,
   /// Riff's Last.fm API key, to take over into the core config if it has none (`with_lastfm_key`).
@@ -167,6 +169,16 @@ fn write_files(
     .any(|path| Store::for_path(path).is_locked())
 }
 
+/// `listen-stats.json` may outlive the two native files: it is read, never written over blindly.
+fn stats_beside(user_data_path: &Path, data: &UserData, now_ms: i64) -> ListenStats {
+  ListenStats::load(
+    &user_data_path.with_file_name(listen_stats::FILE_NAME),
+    &data.history,
+    &data.platform,
+    now_ms,
+  )
+}
+
 /// Runs a choice: writes the two native files (and the secrets for the import). Does not touch `storage.json`.
 #[must_use]
 pub fn run_choice(
@@ -185,6 +197,7 @@ pub fn run_choice(
       ImportOutcome {
         choice,
         settings,
+        stats: stats_beside(user_data_path, &data, now_ms),
         data,
         report: None,
         lastfm_api_key: None,
@@ -201,6 +214,7 @@ pub fn run_choice(
       ImportOutcome {
         choice,
         settings,
+        stats: stats_beside(user_data_path, &data, now_ms),
         data,
         report: Some(report),
         lastfm_api_key: legacy_lastfm_api_key(storage),
@@ -236,6 +250,8 @@ impl App {
         Effect::SaveSettings(_)
         | Effect::ScheduleSave(_)
         | Effect::WriteUserData(..)
+        | Effect::WriteListenStats(..)
+        | Effect::CloseListenStats(_)
         | Effect::SaveResume(_)
         | Effect::SaveResumePosition(_) => None,
         Effect::SaveWindowAndExit(state, _) => Some(Effect::SaveWindowAndExit(state, None)),
@@ -311,6 +327,8 @@ impl App {
     self.settings.screen = keep_window;
     crate::motion::apply_settings(self.settings.reduce_motion, self.settings.perf_mode);
     self.data = outcome.data;
+    self.drop_pending_mixes();
+    self.stats = outcome.stats;
     self.player.shuffle = self.data.shuffle;
     self.player.scope = None;
     self.player.repeat = self.data.repeat;
@@ -863,6 +881,30 @@ mod tests {
     assert!(app.data.muted, "the in-memory state still changes");
     let effects = app.update(Message::Ui(UiMessage::SaveDue(app.data_generation)));
     assert_eq!(writes_of(&effects), 0, "{effects:?}");
+  }
+
+  #[test]
+  fn newer_listening_statistics_survive_the_choice() {
+    for choice in [ImportChoice::Fresh, ImportChoice::Riff] {
+      let dirs = dirs("{}");
+      let file = dirs.data.with_file_name(listen_stats::FILE_NAME);
+      let newer = r#"{"version":2,"tracks":{}}"#;
+      fs::write(&file, newer).unwrap();
+      let outcome = run_choice(
+        choice,
+        &LegacyStorage::open(&dirs.storage),
+        &dirs.settings,
+        &dirs.data,
+        &MemoryStore::default(),
+        0,
+      );
+      let store = Store::for_path(&file);
+      store
+        .write(store.generation(), &outcome.stats.to_json())
+        .unwrap();
+      store.write_final(&outcome.stats.to_json()).unwrap();
+      assert_eq!(fs::read_to_string(&file).unwrap(), newer);
+    }
   }
 
   #[test]

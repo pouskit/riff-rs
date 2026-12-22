@@ -485,6 +485,53 @@ async fn radio_falls_back_to_deezer_when_youtube_music_fails() {
 }
 
 #[tokio::test]
+async fn radio_youtube_only_never_asks_deezer() {
+  let core = core_hand_written(|dir| write_next(dir, &initial_body(SEED_ID), 500, "oops"));
+  let (_, out) = radio_of(
+    &core,
+    json!({ "videoId": SEED_ID, "artist": "Seed Artist", "title": "Seed Song", "youtubeOnly": true }),
+  )
+  .await;
+  assert_eq!(out["source"], "youtube");
+  assert_eq!(out["tracks"], json!([]));
+  let missed = misses();
+  assert!(
+    missed.iter().all(|line| line.contains("/v1/next")),
+    "{missed:?}"
+  );
+}
+
+#[tokio::test]
+async fn radio_youtube_only_sends_one_request_when_the_whole_page_is_known() {
+  let core = core_hand_written(|dir| write_next(dir, &initial_body(SEED_ID), 200, SONG));
+  let known: Vec<String> = parse_ytm_radio(&json_of_str(SONG))
+    .0
+    .iter()
+    .map(|track| track["id"].as_str().expect("id").to_string())
+    .collect();
+  let (_, out) = radio_of(
+    &core,
+    json!({ "videoId": SEED_ID, "youtubeOnly": true, "avoid": { "ids": known } }),
+  )
+  .await;
+  assert_eq!(out["tracks"], json!([]));
+  assert!(misses().is_empty(), "{:?}", misses());
+}
+
+#[tokio::test]
+async fn radio_youtube_only_does_not_search_a_seed_without_video_id() {
+  let core = core_offline();
+  let (_, out) = radio_of(
+    &core,
+    json!({ "artist": "Seed Artist", "title": "Seed Song", "youtubeOnly": true }),
+  )
+  .await;
+  assert_eq!(out["source"], "youtube");
+  assert_eq!(out["tracks"], json!([]));
+  assert!(misses().is_empty(), "{:?}", misses());
+}
+
+#[tokio::test]
 async fn radio_for_a_local_file_searches_the_song_then_follows_the_radio() {
   let core = core_hand_written(|dir| {
     write_search(

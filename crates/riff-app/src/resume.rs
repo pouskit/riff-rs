@@ -522,6 +522,13 @@ impl App {
     self.player.restart_current();
     // Normal stream resolution (never a saved stream URL), then playback at the saved position.
     effects.extend(self.start_current_at(at));
+    // Resumed past the threshold: this listen was counted by the session that started it.
+    let threshold = crate::listen_stats::Listen::threshold(self.duration_secs());
+    if at.as_secs_f64() >= threshold
+      && let Some(listen) = &mut self.listen
+    {
+      listen.done = true;
+    }
     if !track.is_local() {
       self.resume.pending = Some(Pending { at, attempts: 0 });
     }
@@ -1045,6 +1052,24 @@ mod tests {
     assert!(resolve_of(&effects).is_none());
     assert!(!alone.player.loading);
     assert!(!alone.playback.is_playing);
+  }
+
+  #[test]
+  fn a_listen_counted_before_closing_is_not_counted_again_after_the_resume() {
+    let mut app = app();
+    app.restore_playback(restore(state(&["a"], 0), Duration::from_secs(50)), true);
+    app.update(Message::Player(PlayerMessage::Resume));
+    app.update(Message::Audio(AudioEvent::Loaded {
+      duration: Some(Duration::from_secs(200)),
+      sample_rate: 48_000,
+    }));
+    for second in 50..=120 {
+      app.update(Message::Audio(AudioEvent::Position(Duration::from_secs(
+        second,
+      ))));
+    }
+    app.update(Message::Player(PlayerMessage::Next));
+    assert!(app.stats.is_empty());
   }
 
   #[test]

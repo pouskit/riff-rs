@@ -50,7 +50,6 @@ pub async fn call(
     "/api/albums/tracks" | "/api/album" | "/api/album-tracks" => {
       discovery::album_tracks(core, params).await
     }
-    "/api/hot" => discovery::hot_picks(core, params).await,
     "/api/vibe" => discovery::vibe_recommendations(core, params).await,
     "/api/radio" => radio::radio_tracks(core, params).await,
     "/api/trending" => discovery::trending(core).await,

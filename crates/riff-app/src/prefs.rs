@@ -1337,7 +1337,14 @@ impl App {
         settings.reduce_motion = Some(value);
         crate::motion::set_reduced(value);
       }
-      BoolKey::HomeWave => settings.home_wave = value,
+      BoolKey::HomeWave => {
+        settings.home_wave = value;
+        let mut effects = self.save_settings();
+        if self.ui.home.started {
+          effects.extend(self.home_loads());
+        }
+        return effects;
+      }
       BoolKey::HomeRecent => settings.home_recent = value,
       BoolKey::HomeArtists => settings.home_artists = value,
       BoolKey::ShowYtPlatform => {
@@ -1676,7 +1683,7 @@ impl App {
       .iter()
       .map(String::as_str)
       .filter(|id| match *id {
-        "sp-made-sec" | "sp-trend-sec" => self.settings.home_wave,
+        "sp-made-sec" | "sp-songs-sec" | "sp-trend-sec" => self.settings.home_wave,
         "sp-quick-sec" => self.settings.home_recent,
         "sp-artists-sec" => self.settings.home_artists,
         _ => true,
@@ -1709,6 +1716,7 @@ pub fn sidebar_entry_label(id: &str) -> &'static str {
 pub fn home_section_label(id: &str) -> &'static str {
   match id {
     "sp-made-sec" => "Made for you",
+    "sp-songs-sec" => "Song mixes",
     "sp-quick-sec" => "Home / Quick picks",
     "sp-trend-sec" => "Trending now",
     _ => "Favorite artists",
@@ -2407,7 +2415,7 @@ mod tests {
   #[test]
   fn dragging_reorders_the_home_sections_and_saves() {
     let mut app = app();
-    send(&mut app, SettingsMessage::OrderPress(OrderList::Home, 3));
+    send(&mut app, SettingsMessage::OrderPress(OrderList::Home, 4));
     let effects = send(&mut app, SettingsMessage::OrderEnter(OrderList::Home, 0));
     assert_eq!(app.settings.home_order[0], "sp-artists-sec");
     assert!(saved(&effects));
@@ -2419,7 +2427,7 @@ mod tests {
   #[test]
   fn a_section_can_be_turned_off() {
     let mut app = app();
-    assert_eq!(app.home_sections().len(), 4);
+    assert_eq!(app.home_sections().len(), 5);
     send(
       &mut app,
       SettingsMessage::SetBool(BoolKey::HomeRecent, false),

@@ -107,7 +107,6 @@ pub struct NetState {
 /// In-memory caches.
 pub struct CacheState {
   pub album_cache: Mutex<Vec<(String, (u64, Value))>>,
-  pub hot_picks_cache: Mutex<Option<(u64, Value)>>,
   pub trending_cache: Mutex<(u64, Vec<Value>)>,
   pub artist_cache: Mutex<Vec<(String, Value)>>,
   pub vibe_cache: Mutex<HashMap<String, (u64, Vec<Value>)>>,
@@ -176,7 +175,6 @@ impl Core {
       },
       caches: CacheState {
         album_cache: Mutex::new(Vec::new()),
-        hot_picks_cache: Mutex::new(None),
         trending_cache: Mutex::new((0, Vec::new())),
         artist_cache: Mutex::new(Vec::new()),
         vibe_cache: Mutex::new(HashMap::new()),

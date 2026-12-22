@@ -1,0 +1,291 @@
+//! Local listening statistics (`listen-stats.json`): qualified plays and early skips per track.
+
+use crate::user_data::Track;
+use riff_core::persist::{Loaded, Store};
+use serde::Serialize;
+use serde_json::{Map, Value};
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
+
+pub const FILE_NAME: &str = "listen-stats.json";
+const VERSION: u64 = 1;
+pub const MAX_TRACKS: usize = 2000;
+const MAX_TEXT: usize = 300;
+const MAX_KEY: usize = 600;
+/// A listen counts after this many seconds actually heard, or half of a shorter track.
+const QUALIFY_SECS: f64 = 30.0;
+/// A larger step between two positions is a seek.
+const MAX_TICK: f64 = 2.5;
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Stat {
+  pub title: String,
+  pub artist: String,
+  pub id: String,
+  pub platform: String,
+  pub duration: u64,
+  pub plays: u64,
+  pub skips: u64,
+  pub first: i64,
+  pub last: i64,
+  pub last_skip: i64,
+}
+
+impl Stat {
+  /// Skipped at least twice and more often than heard: never a seed nor a suggestion.
+  #[must_use]
+  pub const fn disliked(&self) -> bool {
+    self.skips >= 2 && self.skips > self.plays
+  }
+
+  #[must_use]
+  pub fn track(&self) -> Track {
+    let text = |value: &str| Some(value.to_string()).filter(|value| !value.is_empty());
+    Track {
+      id: text(&self.id),
+      title: text(&self.title),
+      artist: text(&self.artist),
+      platform: text(&self.platform),
+      duration: (self.duration > 0).then_some(self.duration as f64),
+      ..Track::default()
+    }
+  }
+
+  fn from_value(value: &Value) -> Option<Self> {
+    let entry = value.as_object()?;
+    let text = |key: &str| {
+      cut(
+        entry.get(key).and_then(Value::as_str).unwrap_or(""),
+        MAX_TEXT,
+      )
+    };
+    let number = |key: &str| -> u64 {
+      entry.get(key).map_or(0, |value| {
+        value.as_u64().unwrap_or_else(|| {
+          value
+            .as_f64()
+            .filter(|number| number.is_finite() && *number > 0.0)
+            .map_or(0, |number| number as u64)
+        })
+      })
+    };
+    let date = |key: &str| i64::try_from(number(key)).unwrap_or(i64::MAX);
+    Some(Self {
+      title: text("title"),
+      artist: text("artist"),
+      id: text("id"),
+      platform: text("platform"),
+      duration: number("duration"),
+      plays: number("plays"),
+      skips: number("skips"),
+      first: date("first"),
+      last: date("last"),
+      last_skip: date("lastSkip"),
+    })
+  }
+
+  fn describe(&mut self, track: &Track) {
+    let text = |value: &Option<String>| cut(value.as_deref().unwrap_or(""), MAX_TEXT);
+    self.title = text(&track.title);
+    self.artist = text(&track.artist);
+    self.id = text(&track.id);
+    self.platform = text(&track.platform);
+    if let Some(duration) = track.duration.filter(|d| d.is_finite() && *d > 0.0) {
+      self.duration = duration as u64;
+    }
+  }
+
+  /// Oldest first when the file is full. A track only ever skipped is dated by its last skip.
+  pub(crate) fn age(&self) -> i64 {
+    self.last.max(self.last_skip)
+  }
+}
+
+fn cut(text: &str, max: usize) -> String {
+  text.chars().take(max).collect()
+}
+
+/// Statistics by canonical id.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct ListenStats {
+  pub tracks: BTreeMap<String, Stat>,
+}
+
+impl ListenStats {
+  #[must_use]
+  pub fn is_empty(&self) -> bool {
+    self.tracks.is_empty()
+  }
+
+  fn entry(&mut self, track: &Track, platform: &str) -> Option<&mut Stat> {
+    let key = track.canonical_id(platform);
+    if key.chars().count() > MAX_KEY {
+      return None;
+    }
+    let stat = self.tracks.entry(key).or_default();
+    stat.describe(track);
+    Some(stat)
+  }
+
+  pub fn record_play(&mut self, track: &Track, platform: &str, now_ms: i64) {
+    if let Some(stat) = self.entry(track, platform) {
+      stat.plays = stat.plays.saturating_add(1);
+      if stat.first == 0 {
+        stat.first = now_ms;
+      }
+      stat.last = now_ms;
+      self.trim();
+    }
+  }
+
+  pub fn record_skip(&mut self, track: &Track, platform: &str, now_ms: i64) {
+    if let Some(stat) = self.entry(track, platform) {
+      stat.skips = stat.skips.saturating_add(1);
+      stat.last_skip = now_ms;
+      self.trim();
+    }
+  }
+
+  fn trim(&mut self) {
+    let excess = self.tracks.len().saturating_sub(MAX_TRACKS);
+    if excess == 0 {
+      return;
+    }
+    let mut ages: Vec<(i64, String)> = self
+      .tracks
+      .iter()
+      .map(|(key, stat)| (stat.age(), key.clone()))
+      .collect();
+    ages.sort();
+    for (_, key) in ages.into_iter().take(excess) {
+      self.tracks.remove(&key);
+    }
+  }
+
+  /// Starting point without a file: the history dates launches, not listens, so `plays` stays at 0.
+  #[must_use]
+  pub fn from_history(history: &[Track], platform: &str) -> Self {
+    let mut stats = Self::default();
+    for track in history {
+      if let Some(stat) = stats.entry(track, platform) {
+        stat.last = stat.last.max(track.played_at.unwrap_or(0));
+        stat.first = stat.last;
+      }
+    }
+    stats.trim();
+    stats
+  }
+
+  #[must_use]
+  pub fn to_json(&self) -> Vec<u8> {
+    #[derive(Serialize)]
+    struct File<'a> {
+      version: u64,
+      tracks: &'a BTreeMap<String, Stat>,
+    }
+    serde_json::to_vec(&File {
+      version: VERSION,
+      tracks: &self.tracks,
+    })
+    .unwrap_or_default()
+  }
+
+  fn from_map(map: &Map<String, Value>) -> Self {
+    let mut stats = Self {
+      tracks: map
+        .get("tracks")
+        .and_then(Value::as_object)
+        .into_iter()
+        .flatten()
+        .filter(|(key, _)| !key.is_empty() && key.chars().count() <= MAX_KEY)
+        .filter_map(|(key, value)| Some((key.clone(), Stat::from_value(value)?)))
+        .collect(),
+    };
+    stats.trim();
+    stats
+  }
+
+  /// Reads the file. Missing or damaged (set aside): seeded from the history. Unreadable: same, and the store
+  /// stays locked. Newer version: left untouched for the whole session.
+  #[must_use]
+  pub fn load(path: &Path, history: &[Track], platform: &str, now_ms: i64) -> Self {
+    let store = Store::for_path(path);
+    match store.load_object(u64::try_from(now_ms).unwrap_or(0)) {
+      Loaded::Ok(map) => {
+        if map
+          .get("version")
+          .and_then(Value::as_u64)
+          .is_some_and(|version| version > VERSION)
+        {
+          store.lock_writes();
+        } else {
+          return Self::from_map(&map);
+        }
+      }
+      Loaded::Missing | Loaded::SetAside(_) | Loaded::Locked => {}
+    }
+    Self::from_history(history, platform)
+  }
+}
+
+#[must_use]
+pub fn path() -> PathBuf {
+  riff_core::paths::resolve_data_dir().join(FILE_NAME)
+}
+
+/// The playback being measured. One per `Player::track_gen`: resolving the stream again keeps it, a repeat of the
+/// same track starts a new one.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Listen {
+  pub generation: u64,
+  /// Already counted as a play or a skip.
+  pub done: bool,
+  heard: f64,
+  position: Option<f64>,
+}
+
+impl Listen {
+  #[must_use]
+  pub fn new(generation: u64) -> Self {
+    Self {
+      generation,
+      ..Self::default()
+    }
+  }
+
+  /// The engine reported a position: the track was heard.
+  #[must_use]
+  pub const fn started(&self) -> bool {
+    self.position.is_some()
+  }
+
+  /// Seconds to hear before a listen counts. `duration` at 0: unknown.
+  #[must_use]
+  pub fn threshold(duration: f64) -> f64 {
+    if duration > 0.0 {
+      QUALIFY_SECS.min(duration / 2.0)
+    } else {
+      QUALIFY_SECS
+    }
+  }
+
+  /// Advances with a playback position. `true` once, when the listen qualifies.
+  pub fn tick(&mut self, position: f64, duration: f64) -> bool {
+    if let Some(previous) = self.position.replace(position) {
+      let step = position - previous;
+      if step > 0.0 && step < MAX_TICK {
+        self.heard += step;
+      }
+    }
+    if self.done || self.heard < Self::threshold(duration) {
+      return false;
+    }
+    self.done = true;
+    true
+  }
+}
+
+#[cfg(test)]
+#[path = "listen_stats_tests.rs"]
+mod tests;

@@ -872,6 +872,7 @@ impl App {
     self.settings.screen = keep_window;
     crate::motion::apply_settings(self.settings.reduce_motion, self.settings.perf_mode);
     self.data = data;
+    self.drop_pending_mixes();
     self.player.shuffle = self.data.shuffle;
     self.player.scope = None;
     self.player.repeat = self.data.repeat;
@@ -1536,7 +1537,8 @@ pub fn read_local_info(core: &riff_core::core::Core) -> LocalInfo {
 }
 
 /// Files of the data folder held in memory: one locked at startup holds a state that must not reach a new folder.
-const DATA_FILES: [&str; 4] = [
+const DATA_FILES: [&str; 5] = [
+  crate::listen_stats::FILE_NAME,
   "native-settings.json",
   "user-data.json",
   "library.json",

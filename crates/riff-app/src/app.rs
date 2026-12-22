@@ -14,6 +14,7 @@ use crate::i18n::{self, I18n};
 use crate::images::{self, ImageCache, ImageKey};
 use crate::import_flow::{self, ImportChoice, ImportMessage, ImportState};
 use crate::jam::JamMessage;
+use crate::listen_stats::{self, Listen, ListenStats};
 use crate::lyrics::state::{LyricsState, SCROLL_ID};
 use crate::lyrics::update::{LyricsMessage, MIN_TICK, PERF_TICK};
 use crate::manage::{self, LastfmVaultItem, ManageMessage};
@@ -84,6 +85,7 @@ const RELEASE_POLL: Duration = Duration::from_secs(6 * 3600);
 /// YouTube Music likes sync: delay after launch, then period.
 const YTM_LAUNCH_DELAY: Duration = Duration::from_secs(30);
 const YTM_POLL: Duration = Duration::from_secs(6 * 3600);
+const NETWORK_POLL: Duration = Duration::from_secs(30);
 const NORMALIZE_TICK: Duration = Duration::from_millis(100);
 const SAVE_DELAY: Duration = Duration::from_millis(500);
 const DROP_DELAY: Duration = Duration::from_millis(150);
@@ -314,6 +316,13 @@ pub enum Effect {
     seed: Box<Track>,
     body: Value,
   },
+  /// Background radios of the "Song mixes" row.
+  GenerateSongMixes(Box<crate::song_mixes::Job>),
+  /// Asks the system whether any network is connected: no request is sent.
+  CheckNetwork,
+  WriteListenStats(Box<ListenStats>, PathBuf, u64),
+  /// Closing write of `listen-stats.json`, before the window goes.
+  CloseListenStats(Box<ListenStats>),
   GenerateMixes {
     day: String,
     jobs: Vec<MixJob>,
@@ -470,6 +479,12 @@ pub struct App {
   pub dev: Option<DevState>,
   /// User data, saved in `user-data.json`.
   pub data: UserData,
+  /// Plays and skips, saved in `listen-stats.json`.
+  pub stats: ListenStats,
+  /// `stats` changed in this session: written again at close, even emptied.
+  pub(crate) stats_touched: bool,
+  /// Playback being measured; `None` until a track starts in this session.
+  pub(crate) listen: Option<Listen>,
   pub data_generation: u64,
   pub player: PlayerState,
   pub normalize: NormalizeState,
@@ -588,6 +603,9 @@ impl App {
       utc_offset_minutes: 0,
       update: updates::UpdateState::default(),
       releases_checking: false,
+      stats: ListenStats::default(),
+      stats_touched: false,
+      listen: None,
       ytm_announce: false,
       install: update_install::InstallState::default(),
       plugins: crate::plugins::PluginsState::default(),
@@ -713,6 +731,9 @@ impl App {
         // Best effort: the process may end before sending, guests then leave after three attempts.
         if self.jam.is_some() {
           effects.push(Effect::JamSend(crate::jam::JamOut::Stop));
+        }
+        if self.stats_touched || !self.stats.is_empty() {
+          effects.push(Effect::CloseListenStats(Box::new(self.stats.clone())));
         }
         effects.push(Effect::SaveWindowAndExit(
           self.window.closing_state(is_maximized, is_full_screen),
@@ -1570,6 +1591,10 @@ impl App {
     match self.screen {
       Screen::Home => {
         let mut urls = Vec::new();
+        home_screen::song_cover_urls(self, &mut urls);
+        urls
+          .drain(..)
+          .for_each(|url| add(Some(url), images::SIZE_ROW));
         home_screen::cover_urls(self, &mut urls);
         urls
           .into_iter()
@@ -2276,10 +2301,24 @@ impl Program {
       storage,
       riff_core::util::now_millis() as i64,
     );
+    let stats_file = listen_stats::path();
+    guard_data_files(
+      riff_core::paths::config_unreadable(),
+      std::slice::from_ref(&stats_file),
+    );
     let i18n = I18n::load(&startup.settings.ui_lang, &i18n_cache_dir());
     let mut app = App::new(window_state, startup.settings, i18n)
       .with_data(startup.data)
       .with_import(startup.pending);
+    // Import choice pending: nothing is read nor written before it (`import_done` seeds then).
+    if !app.import_waiting() {
+      app.stats = ListenStats::load(
+        &stats_file,
+        &app.data.history,
+        &app.data.platform,
+        riff_core::util::now_millis() as i64,
+      );
+    }
     app.ui.prefs.translation = config::translation_enabled();
     if args.bench_scroll.is_some() {
       app.screen = Screen::Liked;
@@ -3157,7 +3196,14 @@ impl Program {
     } else {
       Subscription::none()
     };
+    // Only while the home is shown without network: nothing else polls.
+    let network_poll = if self.app.ui.home.offline && self.app.screen == Screen::Home {
+      iced::time::every(NETWORK_POLL).map(|_| Message::Ui(UiMessage::CheckNetwork))
+    } else {
+      Subscription::none()
+    };
     Subscription::batch([
+      network_poll,
       jam,
       jam_heartbeat,
       lastfm_poll,
@@ -4322,6 +4368,50 @@ fn run(effect: Effect, backend: &Arc<Backend>) -> Task<Message> {
           autoplay_candidates(backend, *seed, body).await,
         )))
       })
+    }
+    Effect::GenerateSongMixes(job) => {
+      let backend = Arc::clone(backend);
+      Task::future(async move {
+        let token = job.token;
+        let mixes = job
+          .run(|body| {
+            let backend = Arc::clone(&backend);
+            async move {
+              match backend
+                .call("/api/radio", HashMap::new(), Some(body.into()))
+                .await
+              {
+                Ok(Reply::Json { body, .. }) => tracks_from(&body["tracks"]),
+                _ => Vec::new(),
+              }
+            }
+          })
+          .await;
+        Message::Ui(UiMessage::SongMixesReady {
+          token,
+          mixes: Box::new(mixes),
+        })
+      })
+    }
+    Effect::CheckNetwork => Task::future(tokio::task::spawn_blocking(
+      crate::system::network::is_online,
+    ))
+    .map(|online| Message::Ui(UiMessage::NetworkStatus(online.unwrap_or(true)))),
+    Effect::WriteListenStats(stats, path, generation) => {
+      Task::future(tokio::task::spawn_blocking(move || {
+        let store = riff_core::persist::Store::for_path(&path);
+        if let Err(err) = store.write(generation, &stats.to_json()) {
+          tracing::warn!(error = %err, "writing listen-stats.json");
+        }
+      }))
+      .discard()
+    }
+    Effect::CloseListenStats(stats) => {
+      let store = riff_core::persist::Store::for_path(&listen_stats::path());
+      if let Err(err) = store.write_final(&stats.to_json()) {
+        tracing::warn!(error = %err, "writing listen-stats.json");
+      }
+      Task::none()
     }
     Effect::GenerateMixes { day, jobs } => {
       let backend = Arc::clone(backend);

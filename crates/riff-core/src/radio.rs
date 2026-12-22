@@ -37,6 +37,8 @@ struct Request {
   continuation: Option<String>,
   limit: usize,
   avoid: Value,
+  /// Background requests (home mixes): no search and no Deezer, the radio of the id or nothing.
+  youtube_only: bool,
 }
 
 impl Request {
@@ -77,6 +79,7 @@ impl Request {
         .map_or(DEFAULT_LIMIT, |n| usize::try_from(n).unwrap_or(50))
         .clamp(5, 50),
       avoid: payload.get("avoid").cloned().unwrap_or(Value::Null),
+      youtube_only: payload.get("youtubeOnly").and_then(Value::as_bool) == Some(true),
     }
   }
 
@@ -282,6 +285,7 @@ async fn first_new_tracks(
   filter: &Filter,
   seed_id: Option<&str>,
   mut page: (Vec<Value>, Option<String>),
+  max_known_pages: usize,
 ) -> Option<(Vec<Value>, Option<String>)> {
   let mut known_pages = 0;
   loop {
@@ -290,7 +294,7 @@ async fn first_new_tracks(
     if !tracks.is_empty() {
       return Some((tracks, next));
     }
-    if known_pages == MAX_KNOWN_PAGES {
+    if known_pages == max_known_pages {
       return None;
     }
     known_pages += 1;
@@ -308,13 +312,17 @@ async fn radio_search(
   if let Some(token) = &req.continuation
     && let Some(page) = next_page(core, token).await
     && let Some((tracks, next)) =
-      first_new_tracks(core, filter, req.video_id.as_deref(), page).await
+      first_new_tracks(core, filter, req.video_id.as_deref(), page, MAX_KNOWN_PAGES).await
   {
     return reply("youtube", req.video_id.as_deref(), next, tracks);
   }
 
   // (c) No video id (local file, Deezer track): find the song on YouTube Music first.
-  if progress.seed_id.is_none() && req.has_known_artist() && !req.title.is_empty() {
+  if progress.seed_id.is_none()
+    && !req.youtube_only
+    && req.has_known_artist()
+    && !req.title.is_empty()
+  {
     progress.seed_id = find_song_on_ytm(core, &req.artist, &req.title, req.duration, 5)
       .await
       .ok()
@@ -326,9 +334,21 @@ async fn radio_search(
   // (b) First page of the radio.
   if let Some(id) = &progress.seed_id
     && let Some(page) = initial_page(core, id).await
-    && let Some((tracks, next)) = first_new_tracks(core, filter, Some(id), page).await
+    // One request per background radio: a page of known tracks is not followed.
+    && let Some((tracks, next)) = first_new_tracks(
+      core,
+      filter,
+      Some(id),
+      page,
+      if req.youtube_only { 0 } else { MAX_KNOWN_PAGES },
+    )
+    .await
   {
     return reply("youtube", Some(id), next, tracks);
+  }
+
+  if req.youtube_only {
+    return reply("youtube", progress.seed_id.as_deref(), None, Vec::new());
   }
 
   // (d) Deezer, from the artist name only.
