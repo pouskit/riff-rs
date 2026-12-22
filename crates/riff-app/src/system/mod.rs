@@ -24,6 +24,8 @@ pub mod updates;
 pub mod wallpaper;
 #[cfg(windows)]
 pub mod webauth;
+#[cfg(windows)]
+pub mod ytm_page;
 
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
