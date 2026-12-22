@@ -110,13 +110,29 @@ fn from_stereo(left: &[f32], right: &[f32], channels: usize) -> Vec<f32> {
   out
 }
 
+/// The render of `samples` stereo samples fits in memory: it holds about five copies of them, more when slowed down.
+/// Asked before: an allocation refused inside the render closes the app.
+#[must_use]
+pub fn fits_in_memory(samples: usize, settings: &AudioSettings) -> bool {
+  let slowed = f64::from((settings.speed * settings.speed_pitch).clamp(0.05, 1.0));
+  let needed = (samples as f64 * 5.0 / slowed) as usize;
+  Vec::<f32>::new().try_reserve_exact(needed).is_ok()
+}
+
+/// Sizes of the header for `data` bytes of audio: the file, then the audio. Over 4 GB, the largest value: ffmpeg then
+/// reads to the end.
+fn wav_sizes(data: usize) -> (u32, u32) {
+  let data = u32::try_from(data).unwrap_or(u32::MAX);
+  (data.saturating_add(36), data)
+}
+
 /// 16-bit PCM WAV, 44-byte header written by hand (`audioBufferToWav`).
 pub fn encode_wav_16(samples: &[f32], channels: u16, rate: u32) -> Vec<u8> {
   let block_align = channels * 2;
-  let data_size = (samples.len() * 2) as u32;
+  let (file_size, data_size) = wav_sizes(samples.len() * 2);
   let mut bytes = Vec::with_capacity(44 + samples.len() * 2);
   bytes.extend_from_slice(b"RIFF");
-  bytes.extend_from_slice(&(36 + data_size).to_le_bytes());
+  bytes.extend_from_slice(&file_size.to_le_bytes());
   bytes.extend_from_slice(b"WAVEfmt ");
   bytes.extend_from_slice(&16u32.to_le_bytes());
   bytes.extend_from_slice(&1u16.to_le_bytes());
@@ -148,6 +164,21 @@ mod tests {
   use std::f64::consts::TAU;
 
   const RATE: u32 = 48_000;
+
+  #[test]
+  fn a_render_too_large_for_the_memory_is_known_before() {
+    let settings = AudioSettings::default();
+    assert!(fits_in_memory(1_000, &settings));
+    assert!(!fits_in_memory(usize::MAX / 64, &settings));
+  }
+
+  /// Past 4 GB, the largest value tells ffmpeg to read to the end; a truncated size cut the audio.
+  #[test]
+  fn a_wav_over_the_size_field_says_unknown() {
+    assert_eq!(wav_sizes(1_000), (1_036, 1_000));
+    assert_eq!(wav_sizes(5_000_000_000), (u32::MAX, u32::MAX));
+    assert_eq!(wav_sizes(u32::MAX as usize - 10), (u32::MAX, u32::MAX - 10));
+  }
 
   fn stereo_sine(freq: f64, amplitude: f64, frames: usize) -> Vec<f32> {
     let mut out = Vec::with_capacity(frames * 2);

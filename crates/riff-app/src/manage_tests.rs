@@ -1626,3 +1626,21 @@ fn an_exported_account_leaves_out_what_belongs_to_this_machine() {
   }
   assert!(!payload.to_string().contains("SENTINEL"));
 }
+
+/// What an unknown key holds is kept in `extra`: written too deep, the whole library was unreadable at the next launch.
+#[test]
+fn an_import_too_nested_changes_nothing() {
+  let nested = |levels: usize| (0..levels).fold(json!("x"), |inner, _| json!({ "a": inner }));
+  let playlists = |levels: usize| json!([{ "id": "p", "name": "P", "tracks": [{ "id": "t", "title": "T", "x": nested(levels) }] }]);
+  assert_eq!(playlists_from_json(&playlists(10).to_string()).len(), 1);
+  assert!(playlists_from_json(&playlists(60).to_string()).is_empty());
+  let account = json!({ "localStorage": { "devsize_playlists": playlists(60).to_string() } });
+  let mut app = app();
+  app.data.favorites = vec![crate::user_data::Track {
+    id: Some("mine".into()),
+    ..Default::default()
+  }];
+  let effects = send(&mut app, ManageMessage::AccountRead(Ok(Some(account))));
+  assert_eq!(app.data.favorites.len(), 1, "{effects:?}");
+  assert!(app.data.playlists.is_empty());
+}

@@ -17,6 +17,9 @@ fn decode_error(err: impl std::fmt::Display) -> AudioError {
   AudioError::Decode(err.to_string())
 }
 
+/// Sample rates of real files. The one a file announces sizes the resampler and the buffers.
+const SAMPLE_RATES: std::ops::RangeInclusive<u32> = 1_000..=768_000;
+
 /// Track reader: produces interleaved stereo `f32` blocks.
 pub struct Decoder {
   format: Box<dyn FormatReader>,
@@ -66,8 +69,12 @@ impl Decoder {
       .ok_or_else(|| AudioError::Decode("missing audio parameters".into()))?;
     let sample_rate = params
       .sample_rate
-      .filter(|rate| *rate > 0)
       .ok_or_else(|| AudioError::Decode("unknown sample rate".into()))?;
+    if !SAMPLE_RATES.contains(&sample_rate) {
+      return Err(AudioError::Decode(format!(
+        "unsupported sample rate: {sample_rate} Hz"
+      )));
+    }
     let decoder = symphonia::default::get_codecs()
       .make_audio_decoder(params, &AudioDecoderOptions::default())
       .map_err(decode_error)?;
@@ -297,7 +304,7 @@ pub(crate) mod test_support {
     bytes.extend_from_slice(&1u16.to_le_bytes());
     bytes.extend_from_slice(&channels.to_le_bytes());
     bytes.extend_from_slice(&rate.to_le_bytes());
-    bytes.extend_from_slice(&(rate * u32::from(channels) * 2).to_le_bytes());
+    bytes.extend_from_slice(&rate.wrapping_mul(u32::from(channels) * 2).to_le_bytes());
     bytes.extend_from_slice(&(channels * 2).to_le_bytes());
     bytes.extend_from_slice(&16u16.to_le_bytes());
     bytes.extend_from_slice(b"data");
@@ -408,6 +415,18 @@ mod tests {
     assert_eq!(out.len(), 9600);
     assert_eq!(out[200], out[201]);
     assert_eq!(sample_index(out[200]), 100);
+  }
+
+  /// The rate sizes the resampler and every buffer after it.
+  #[test]
+  fn an_absurd_sample_rate_is_refused() {
+    let open = |rate: u32| Decoder::open(&Source::from(ramp_wav(rate, 1, 100)));
+    for rate in [1, 999, 768_001, 2_000_000_000] {
+      assert!(open(rate).is_err(), "{rate}");
+    }
+    for rate in [1_000, 8_000, 192_000, 768_000] {
+      assert!(open(rate).is_ok(), "{rate}");
+    }
   }
 
   #[test]

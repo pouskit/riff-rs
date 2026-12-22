@@ -11,6 +11,26 @@ use std::sync::OnceLock;
 use std::time::Duration;
 use std::time::{SystemTime, UNIX_EPOCH};
 
+/// Values accepted in a JSON file of someone else, counted by their commas: each takes up to a hundred bytes once
+/// parsed, for two in the text. A library of 100 000 tracks has fewer than 1.5 million.
+const MAX_JSON_COMMAS: usize = 4_000_000;
+
+#[must_use]
+pub fn too_many_values(json: &str) -> bool {
+  json.bytes().filter(|byte| *byte == b',').count() > MAX_JSON_COMMAS
+}
+
+/// `value` holds more than `levels` levels of arrays and objects.
+#[must_use]
+pub fn nested_over(value: &Value, levels: usize) -> bool {
+  let inside = |item: &Value| levels == 0 || nested_over(item, levels - 1);
+  match value {
+    Value::Array(items) => levels == 0 || items.iter().any(inside),
+    Value::Object(map) => levels == 0 || map.values().any(inside),
+    _ => false,
+  }
+}
+
 pub fn clean_track_id(id: &str) -> String {
   id.chars()
     .map(|c| {

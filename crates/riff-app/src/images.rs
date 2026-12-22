@@ -230,13 +230,7 @@ impl ImageCache {
 /// # Errors
 /// Image illisible.
 pub fn decode(bytes: &[u8], size: u32) -> Result<Decoded, image::ImageError> {
-  let mut reader = image::ImageReader::new(std::io::Cursor::new(bytes)).with_guessed_format()?;
-  let mut limits = image::Limits::default();
-  limits.max_image_width = Some(4096);
-  limits.max_image_height = Some(4096);
-  limits.max_alloc = Some(64 * 1024 * 1024);
-  reader.limits(limits);
-  let image = reader.decode()?;
+  let image = read_image(bytes)?;
   let image = if image.width() > size || image.height() > size {
     image.resize(size, size, FilterType::Triangle)
   } else {
@@ -248,6 +242,20 @@ pub fn decode(bytes: &[u8], size: u32) -> Result<Decoded, image::ImageError> {
     height: rgba.height(),
     rgba: rgba.into_raw(),
   })
+}
+
+/// Decodes a cover: its size and memory are bounded, a tiny file may announce a huge image.
+///
+/// # Errors
+/// Unreadable or oversized image.
+pub fn read_image(bytes: &[u8]) -> Result<image::DynamicImage, image::ImageError> {
+  let mut reader = image::ImageReader::new(std::io::Cursor::new(bytes)).with_guessed_format()?;
+  let mut limits = image::Limits::default();
+  limits.max_image_width = Some(4096);
+  limits.max_image_height = Some(4096);
+  limits.max_alloc = Some(64 * 1024 * 1024);
+  reader.limits(limits);
+  reader.decode()
 }
 
 fn proxied(url: &str) -> String {
@@ -452,6 +460,17 @@ pub fn confine_media(value: &mut Value, keep: fn(&str) -> Option<String>) {
   }
 }
 
+/// Starts with a scheme of at least two letters: `C://a` is a drive, and `\\\\host\\share\\x://a` a network share.
+fn has_scheme(raw: &str) -> bool {
+  raw.split_once("://").is_some_and(|(scheme, _)| {
+    scheme.len() >= 2
+      && scheme.starts_with(|first: char| first.is_ascii_alphabetic())
+      && scheme
+        .bytes()
+        .all(|byte| byte.is_ascii_alphanumeric() || b"+-.".contains(&byte))
+  })
+}
+
 /// Source of a track that Riff would open as a file: `path`, `filePath` or a `file:` URL. True if
 /// it is not a local disk file (network share, device, malformed `file:` URL).
 fn refused_source(raw: &str, plain_is_path: bool) -> bool {
@@ -465,7 +484,7 @@ fn refused_source(raw: &str, plain_is_path: bool) -> bool {
       .and_then(|parsed| parsed.to_file_path().ok())
       .is_none_or(|path| !local_image_path(&path));
   }
-  if raw.contains("://") {
+  if has_scheme(raw) {
     return false;
   }
   let path = std::path::Path::new(raw);
@@ -1051,6 +1070,8 @@ mod tests {
       serde_json::json!({ "id": "7", "url": "/\\hote\\s\\a.mp3" }),
       serde_json::json!({ "id": "8", "url": "\\/hote/s/a.mp3" }),
       serde_json::json!({ "id": "9", "url": "\\??\\UNC\\hote\\s\\a.mp3" }),
+      serde_json::json!({ "id": "10", "path": "\\\\hote\\s\\x://../a.mp3" }),
+      serde_json::json!({ "id": "11", "url": "\\\\hote\\s\\x://../a.mp3" }),
     ];
     if !cfg!(windows) {
       hostile.truncate(3);
@@ -1074,7 +1095,8 @@ mod tests {
     }
     let mut services = serde_json::json!([
       { "id": "s", "url": "https://soundcloud.com/a/b" },
-      { "id": "t", "url": "soundcloud.com/a/b" }
+      { "id": "t", "url": "soundcloud.com/a/b" },
+      { "id": "u", "url": "youtu.be/x?next=https://youtu.be/y" }
     ]);
     let before = services.clone();
     confine_tracks(&mut services);

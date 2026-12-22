@@ -85,6 +85,9 @@ fn music_video_id(entry: &Value) -> Option<String> {
 }
 
 fn history(text: &str) -> Result<Takeout, TakeoutError> {
+  if crate::util::too_many_values(text) {
+    return Err(TakeoutError::Unknown);
+  }
   let entries = serde_json::from_str::<Vec<Value>>(text).map_err(|_| TakeoutError::Unknown)?;
   if !entries.is_empty() && entries.iter().all(|entry| entry.get("time").is_none()) {
     return Err(TakeoutError::Unknown);
@@ -319,6 +322,14 @@ mod tests {
     let short: Vec<(&str, u64)> = songs.iter().map(|s| (s.id.as_str(), s.plays)).collect();
     assert_eq!(short, [("aaaaaaaaaaa", 2), ("bbbbbbbbbbb", 1)]);
     assert!(songs[0].first < songs[1].last && songs[1].last < songs[0].last);
+  }
+
+  #[test]
+  fn a_history_of_too_many_values_is_refused() {
+    let entry = r#"{"header":"YouTube Music","titleUrl":"https://www.youtube.com/watch?v=dQw4w9WgXcQ","time":"2026-01-01T00:00:00Z"}"#;
+    assert!(parse(format!("[{entry}]").as_bytes()).is_ok());
+    let bomb = format!("[{entry}{}]", ",0".repeat(4_000_001));
+    assert!(parse(bomb.as_bytes()).is_err());
   }
 
   #[test]

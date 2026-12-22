@@ -3454,8 +3454,11 @@ async fn raw_source(
 /// Waveform of a track for the cut, computed off the UI thread.
 async fn load_wave(backend: Arc<Backend>, track: Track) -> Result<download_ui::WaveData, String> {
   let (path, temporary) = raw_source(&backend, &track, None).await?;
-  let decoded = tokio::task::spawn_blocking(move || {
-    let result = waveform::decode_all(&riff_audio::Source::File(path.clone()));
+  let (peaks, duration) = tokio::task::spawn_blocking(move || {
+    let result = waveform::wave(
+      &riff_audio::Source::File(path.clone()),
+      download_ui::WAVE_COLUMNS,
+    );
     if temporary {
       let _ = std::fs::remove_file(&path);
     }
@@ -3464,10 +3467,7 @@ async fn load_wave(backend: Arc<Backend>, track: Track) -> Result<download_ui::W
   .await
   .map_err(|err| err.to_string())?
   .map_err(|err| err.to_string())?;
-  Ok(download_ui::WaveData {
-    peaks: waveform::peaks(&decoded.samples, download_ui::WAVE_COLUMNS),
-    duration: decoded.duration_secs(),
-  })
+  Ok(download_ui::WaveData { peaks, duration })
 }
 
 /// Offline audio render with effects, written to a temporary WAV.
@@ -3478,17 +3478,21 @@ fn render_to_wav(
   settings: riff_audio::AudioSettings,
   hq: Option<riff_audio::HqSettings>,
 ) -> Result<PathBuf, String> {
-  let decoded =
-    waveform::decode_all(&riff_audio::Source::File(source.clone())).map_err(|err| err.to_string());
+  let file = riff_audio::Source::File(source.clone());
+  let decoded = match trim {
+    Some(part) => waveform::decode_part(&file, part),
+    None => waveform::decode_all(&file),
+  }
+  .map_err(|err| err.to_string());
   if temporary {
     let _ = std::fs::remove_file(&source);
   }
   let decoded = decoded?;
-  let slice = match trim {
-    Some((start, end)) => decoded.slice(start, end),
-    None => decoded.samples.as_slice(),
-  };
-  let rendered = riff_audio::offline::render(slice, 2, decoded.rate, &settings, hq.as_ref());
+  if !riff_audio::offline::fits_in_memory(decoded.samples.len(), &settings) {
+    return Err("not enough memory for this audio".to_string());
+  }
+  let rendered =
+    riff_audio::offline::render(&decoded.samples, 2, decoded.rate, &settings, hq.as_ref());
   let wav = riff_audio::offline::encode_wav_16(&rendered, 2, decoded.rate);
   let out = riff_core::services::playback::downloads_dir().join(".tmp");
   std::fs::create_dir_all(&out).map_err(|err| err.to_string())?;
@@ -4210,9 +4214,7 @@ fn run(effect: Effect, backend: &Arc<Backend>) -> Task<Message> {
           return Message::Manage(ManageMessage::ImportJsonRead(Ok(None)));
         };
         Message::Manage(ManageMessage::ImportJsonRead(
-          std::fs::read_to_string(file.path())
-            .map(Some)
-            .map_err(|err| err.to_string()),
+          manage::read_playlists_file(file.path()).map(Some),
         ))
       })
     }),

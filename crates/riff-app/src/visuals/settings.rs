@@ -405,6 +405,9 @@ impl TrackFx {
     fade: 100,
   };
 }
+/// Width accepted for an imported right panel, in CSS pixels.
+const PANEL_WIDTH_RANGE: (f32, f32) = (240.0, 800.0);
+
 impl VisualSettings {
   /// Takes Riff's values back. A missing or invalid value keeps Riff's default.
   #[must_use]
@@ -443,7 +446,9 @@ impl VisualSettings {
       tr_auto: text("riff_tr_auto") == Some("true"),
       right_panel_width: text("riff_right_panel_width")
         .and_then(parse_int)
-        .map_or(defaults.right_panel_width, |width| width as f32),
+        .map_or(defaults.right_panel_width, |width| {
+          (width as f32).clamp(PANEL_WIDTH_RANGE.0, PANEL_WIDTH_RANGE.1)
+        }),
       mini_lyrics: text("riff_mini_lyrics") == Some("1"),
       mini_window: MiniWindow::default(),
       tvk_visualizer: text("riff_tvk_visualizer") != Some("false"),
@@ -554,6 +559,21 @@ mod tests {
     let defaults = VisualSettings::default();
     assert_eq!(defaults.lyrics_word_style, WordStyle::Gradient);
     assert!(!defaults.bar_wave && !defaults.cover_bg && defaults.m3_cover);
+  }
+
+  #[test]
+  fn an_imported_panel_width_stays_usable() {
+    for (raw, expected) in [
+      ("400px", 400.0),
+      ("99999999", 800.0),
+      ("-5", 340.0),
+      ("0", 240.0),
+    ] {
+      let settings = VisualSettings::imported_from(&storage(&format!(
+        r#"{{"riff_right_panel_width":"{raw}"}}"#
+      )));
+      assert_eq!(settings.right_panel_width, expected, "{raw}");
+    }
   }
 
   #[test]
