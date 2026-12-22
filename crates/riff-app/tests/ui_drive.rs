@@ -19,8 +19,10 @@
 //! One scenario only: add its name, e.g. `-- --ignored --nocapture settings_pages`.
 
 use iced::{Point, Rectangle, Size};
+use riff_app::account_worker::{AccountLikes, PageError, Verb};
 use riff_app::app::{Effect, Message};
 use riff_app::manage::{FolderKind, ManageMessage};
+use riff_app::prefs::SettingsMessage;
 use riff_app::theme::fonts::UiFont;
 use riff_app::ui::{HomeRow, UiMessage};
 use riff_app::user_data::{SongMixes, Track};
@@ -398,4 +400,115 @@ fn song_mixes() {
       .iter()
       .any(|(text, _)| text == "Song mixes")
   );
+}
+
+/// Effects for the account since the last call.
+fn account_effects(d: &mut Driver) -> Vec<Effect> {
+  let mut effects = d.take_effects();
+  effects.retain(|effect| {
+    matches!(
+      effect,
+      Effect::YtmSignIn
+        | Effect::YtmForget
+        | Effect::YtmRate(..)
+        | Effect::YtmLikes
+        | Effect::YtmSongMixes(_)
+    )
+  });
+  effects
+}
+
+fn shows(d: &mut Driver, wanted: &str) -> bool {
+  d.visible_texts()
+    .iter()
+    .any(|(text, _)| text.contains(wanted))
+}
+
+/// The whole life of the YouTube Music account, the page being simulated: its answers are injected.
+#[cfg(windows)]
+#[test]
+#[ignore]
+fn youtube_account() {
+  let mut app = drive_app();
+  let video = "aaaaaaaaaaa";
+  app.player.current.as_mut().expect("a track plays").id = Some(video.to_string());
+  app.player.current.as_mut().expect("a track plays").platform = Some("ytmusic".to_string());
+  let mut d = Driver::new("youtube_account", app);
+
+  // Not connected: a click on the heart stays here.
+  d.click_id("bar-like");
+  d.click_id("bar-like");
+  assert_eq!(account_effects(&mut d), []);
+
+  open_settings(&mut d);
+  // The row is below the fold of its category: found by its name.
+  let search = SettingsMessage::Search("YouTube Account".to_string());
+  d.send(Message::Settings(search));
+  d.advance(SETTLE);
+  d.snap("not-connected");
+  assert!(shows(&mut d, "Without an account"));
+
+  // The risk first, "Cancel" opens nothing.
+  d.click_text("Sign in to YouTube");
+  d.advance(SETTLE);
+  d.snap("risk");
+  assert!(shows(&mut d, "suspend your whole Google account"));
+  d.click_text("Cancel");
+  d.advance(SETTLE);
+  assert_eq!(account_effects(&mut d), []);
+
+  d.click_text("Sign in to YouTube");
+  d.advance(SETTLE);
+  d.click_text("I understand, sign in");
+  assert_eq!(account_effects(&mut d), [Effect::YtmSignIn]);
+  d.send(Message::Manage(ManageMessage::YtmSignInEnded(Err(
+    PageError::SignInRefused,
+  ))));
+  d.advance(SETTLE);
+  d.snap("refused-by-google");
+  assert!(shows(&mut d, "Google refused this sign-in"));
+
+  d.click_text("Sign in to YouTube");
+  d.advance(SETTLE);
+  d.click_text("I understand, sign in");
+  d.send(Message::Manage(ManageMessage::YtmSignInEnded(Ok(()))));
+  assert_eq!(
+    account_effects(&mut d),
+    [Effect::YtmSignIn, Effect::YtmLikes]
+  );
+  d.send(Message::Manage(ManageMessage::YtmLikesRead(Ok(Box::new(
+    AccountLikes::default(),
+  )))));
+  d.advance(SETTLE);
+  d.snap("connected");
+  assert!(shows(&mut d, "No liked songs on YouTube Music yet."));
+
+  // One click, one rating.
+  d.click_id("settings-close");
+  d.advance(SETTLE);
+  d.click_id("bar-like");
+  assert_eq!(
+    account_effects(&mut d),
+    [Effect::YtmRate(video.to_string(), Verb::Like)]
+  );
+
+  d.send(Message::Manage(ManageMessage::YtmRated(
+    video.to_string(),
+    Verb::Like,
+    Err(PageError::SignedOut),
+  )));
+  open_settings(&mut d);
+  let search = SettingsMessage::Search("YouTube Account".to_string());
+  d.send(Message::Settings(search));
+  d.advance(SETTLE);
+  d.snap("session-ended");
+  assert!(shows(&mut d, "Your YouTube session has ended"));
+  d.click_text("Sync now");
+  assert_eq!(account_effects(&mut d), [], "disabled until a new sign-in");
+
+  d.click_text("Log out");
+  assert_eq!(account_effects(&mut d), [Effect::YtmForget]);
+  assert!(!d.app.settings.ytm_account);
+  d.advance(SETTLE);
+  d.snap("signed-out");
 }

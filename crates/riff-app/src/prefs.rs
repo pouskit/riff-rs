@@ -259,7 +259,7 @@ const fn entry(
 
 /// YouTube playback connection.
 pub const YOUTUBE_HINT: &str =
-  "Sign in to sync your liked songs into Riff, one way. Also used for playback.";
+  "Send your ratings to YouTube Music, read your likes and Song mixes. Off by default.";
 
 /// Text shown for the translation: decision 5 of the spec.
 pub const TRANSLATION_HINT: &str = "Off by default. When on, lyrics and interface texts are sent to Google, or to DeepL if a key is set.";
