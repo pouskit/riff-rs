@@ -1329,6 +1329,13 @@ impl App {
       return Vec::new();
     }
     state.sound = state.sound.sanitized();
+    // Kept and copied at every state: never raw.
+    state.current = state.current.and_then(|current| {
+      Some(Current {
+        track: current.track.sanitized()?,
+        ..current
+      })
+    });
     let mut effects = self.jam_guest_sound(&state.sound);
     effects.extend(self.jam_guest_mirror(state, anchor));
     effects

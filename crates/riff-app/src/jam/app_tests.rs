@@ -2226,3 +2226,23 @@ fn a_huge_clipboard_does_not_fill_the_code_field() {
     assert!(app.ui.jam_panel.code.len() <= 2_048);
   }
 }
+
+#[test]
+fn the_state_of_a_hostile_host_is_kept_bounded() {
+  let (mut app, _, anchor) = guest(&[("a", "ytmusic")], 0, 0, true, Vec::new());
+  let mut state = app
+    .jam
+    .as_ref()
+    .unwrap()
+    .host
+    .as_ref()
+    .unwrap()
+    .state
+    .clone();
+  state.pv += 1;
+  state.current.as_mut().unwrap().track.title = Some("t".repeat(900_000));
+  event(&mut app, JamEvent::Playback { state, anchor });
+  let kept = &app.jam.as_ref().unwrap().host.as_ref().unwrap().state;
+  let title = kept.current.as_ref().unwrap().track.title.as_ref().unwrap();
+  assert_eq!(title.len(), super::MAX_TEXT_CHARS);
+}

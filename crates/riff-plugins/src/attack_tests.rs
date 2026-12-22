@@ -411,3 +411,22 @@ fn an_error_thrown_by_a_plugin_is_one_short_line() {
     assert!(!text.contains(char::is_control), "{text:?}");
   }
 }
+
+/// The array and map limits do not count what closures capture: kept in `this`, a chain would grow at every event.
+#[test]
+fn a_chain_of_closures_cannot_be_kept_between_calls() {
+  let mut fake = FakeHost::new("chain");
+  fake.start(
+    "chain.rhai",
+    "// @name Chain\n\
+     fn on_play() { let f = this.f; for i in 0..100 { let p = f; f = || p; } this.f = f; }\n\
+     fn on_pause() { this.list = [#{ f: Fn(\"x\") }]; }\n",
+  );
+  fake.host.dispatch(&PluginEvent::Play);
+  fake.host.dispatch(&PluginEvent::Pause);
+  let errors = wait_errors(&fake, 2);
+  assert_eq!(errors.len(), 2, "{errors:?}");
+  for error in errors {
+    assert!(error.contains("cannot hold a function"), "{error}");
+  }
+}

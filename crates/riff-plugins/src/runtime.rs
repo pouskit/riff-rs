@@ -25,8 +25,9 @@ use std::time::{Duration, Instant};
 /// Maximum size of a plugin's saved state.
 pub const STATE_MAX_BYTES: usize = 256 * 1024;
 /// Stack of a plugin thread. Rhai copies, prints and drops nested values recursively, and its limits allow
-/// 20 000 levels: measured, that takes up to 64 MiB in release. Only address space is reserved.
-const STACK_SIZE: usize = 256 * 1024 * 1024;
+/// 20 000 levels: measured, that takes up to 64 MiB in release. Closures that capture each other escape these
+/// limits: about 500 000 levels within an event, measured above 200 MiB. Only address space is reserved.
+const STACK_SIZE: usize = 1024 * 1024 * 1024;
 /// Nesting of a value that leaves the plugin: the application handles it on threads with a small stack.
 const MAX_DEPTH: usize = 32;
 /// Requests to the application in one call: waiting for them does not count toward the budget.
@@ -211,6 +212,18 @@ fn deeper_than(value: &Dynamic, left: usize) -> bool {
     left == 0 || items.iter().any(|item| deeper_than(item, left - 1))
   } else {
     false
+  }
+}
+
+/// Holds a function, at a depth already checked by [`deeper_than`]. A function cannot be saved, and a chain of
+/// closures kept from one call to the next would grow until its removal overflows the stack.
+fn holds_function(value: &Dynamic) -> bool {
+  if let Some(map) = value.read_lock::<Map>() {
+    map.values().any(holds_function)
+  } else if let Some(items) = value.read_lock::<Array>() {
+    items.iter().any(holds_function)
+  } else {
+    value.is_fnptr()
   }
 }
 
@@ -502,6 +515,10 @@ impl Plugin {
     if deeper_than(&self.state, MAX_DEPTH) {
       self.state = Dynamic::from_map(Map::new());
       return Err("state (this) nested too deeply".to_string());
+    }
+    if holds_function(&self.state) {
+      self.state = Dynamic::from_map(Map::new());
+      return Err("state (this) cannot hold a function".to_string());
     }
     let mut value = from_dynamic(&self.state);
     if let Some(map) = value.as_object_mut() {
