@@ -2,6 +2,7 @@
 
 use std::io;
 use std::os::unix::fs::MetadataExt;
+use std::path::Path;
 
 /// User number, read from the home folder (avoids a dependency on `libc`).
 pub fn user_id() -> io::Result<String> {
@@ -20,8 +21,46 @@ pub fn socket_path(label: &str) -> io::Result<std::path::PathBuf> {
         .recursive(true)
         .mode(0o700)
         .create(&dir)?;
+      check_private(&dir, &user_id()?)?;
       dir
     }
   };
   Ok(dir.join(format!("{label}.sock")))
+}
+
+/// The temporary folder is shared: another account can create `dir` first, and `create` accepts an existing one.
+/// Refused unless it is a real folder (not a link), owned by `uid` and closed to everyone else.
+fn check_private(dir: &Path, uid: &str) -> io::Result<()> {
+  let meta = std::fs::symlink_metadata(dir)?;
+  if meta.is_dir() && meta.uid().to_string() == uid && meta.mode() & 0o077 == 0 {
+    Ok(())
+  } else {
+    Err(io::Error::new(
+      io::ErrorKind::PermissionDenied,
+      "the folder of the local channel is not private",
+    ))
+  }
+}
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+  use std::os::unix::fs::{PermissionsExt, symlink};
+
+  #[test]
+  fn only_a_private_folder_of_the_user_holds_the_socket() {
+    let root = crate::test_temp::TempDir::new("unix-channel");
+    let dir = root.join("private");
+    std::fs::create_dir(&dir).unwrap();
+    let uid = std::fs::metadata(&dir).unwrap().uid().to_string();
+    let set = |mode| std::fs::set_permissions(&dir, PermissionsExt::from_mode(mode)).unwrap();
+    set(0o700);
+    assert!(check_private(&dir, &uid).is_ok());
+    assert!(check_private(&dir, "4294967294").is_err());
+    let link = root.join("link");
+    symlink(&dir, &link).unwrap();
+    assert!(check_private(&link, &uid).is_err());
+    set(0o777);
+    assert!(check_private(&dir, &uid).is_err());
+  }
 }

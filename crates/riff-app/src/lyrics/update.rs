@@ -638,10 +638,9 @@ impl App {
           .lyrics
           .as_ref()
           .map_or(-1.0, |lyrics| lyrics.line_start(index));
-        if start < 0.0 {
+        let Ok(position) = Duration::try_from_secs_f64(start) else {
           return Vec::new();
-        }
-        let position = Duration::from_secs_f64(start);
+        };
         if let Some(effects) = self.jam_seek(position) {
           return effects;
         }
@@ -1250,6 +1249,13 @@ mod tests {
   fn clicking_a_line_without_time_does_nothing() {
     let mut app = with_lyrics("one\ntwo");
     assert!(app.update_lyrics(LyricsMessage::LineClicked(0)).is_empty());
+  }
+
+  #[test]
+  fn clicking_a_line_with_an_absurd_time_does_nothing() {
+    let mut app = with_lyrics(SYNCED);
+    app.lyrics.lyrics.as_mut().unwrap().lines[1].time = 1e300;
+    assert!(app.update_lyrics(LyricsMessage::LineClicked(1)).is_empty());
   }
 
   #[test]

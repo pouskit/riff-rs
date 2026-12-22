@@ -1366,7 +1366,9 @@ impl App {
       BoolKey::Discovery => {
         self.data.discovery = value;
         let mut effects = vec![self.data_changed()];
-        effects.extend(self.load_home(true));
+        if self.settings.home_wave {
+          effects.extend(self.load_home(true));
+        }
         return effects;
       }
       BoolKey::Normalize => {
@@ -2489,5 +2491,26 @@ mod tests {
     for category in Category::ALL {
       assert!(UI_KEYS.contains(&category.label()), "{}", category.label());
     }
+  }
+
+  #[test]
+  fn discovery_mode_asks_for_nothing_with_the_recommendations_off() {
+    let asks = |on: bool| {
+      let mut app = app();
+      app.settings.home_wave = on;
+      send(&mut app, SettingsMessage::SetBool(BoolKey::Discovery, true))
+        .iter()
+        .any(|effect| {
+          matches!(
+            effect,
+            Effect::CoreJson {
+              path: "/api/vibe",
+              ..
+            }
+          )
+        })
+    };
+    assert!(asks(true));
+    assert!(!asks(false));
   }
 }

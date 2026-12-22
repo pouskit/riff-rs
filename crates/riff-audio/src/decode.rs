@@ -66,6 +66,7 @@ impl Decoder {
       .ok_or_else(|| AudioError::Decode("missing audio parameters".into()))?;
     let sample_rate = params
       .sample_rate
+      .filter(|rate| *rate > 0)
       .ok_or_else(|| AudioError::Decode("unknown sample rate".into()))?;
     let decoder = symphonia::default::get_codecs()
       .make_audio_decoder(params, &AudioDecoderOptions::default())
@@ -78,9 +79,9 @@ impl Decoder {
     };
     let duration = match (time_base, track.duration, track.num_frames) {
       (Some(base), Some(ticks), _) => base.calc_duration(ticks).map(time_to_duration),
-      (_, _, Some(frames)) => Some(Duration::from_secs_f64(
-        frames as f64 / f64::from(sample_rate),
-      )),
+      (_, _, Some(frames)) => {
+        Duration::try_from_secs_f64(frames as f64 / f64::from(sample_rate)).ok()
+      }
       _ => None,
     };
     let duration = segmented
@@ -214,7 +215,8 @@ impl Decoder {
   fn position_of(&self, pts: Timestamp, rate: u32) -> Duration {
     let local = match self.time_base {
       Some(base) => base.calc_time(pts).map_or(Duration::ZERO, time_to_duration),
-      None => Duration::from_secs_f64(pts.get().max(0) as f64 / f64::from(rate)),
+      None => Duration::try_from_secs_f64(pts.get().max(0) as f64 / f64::from(rate))
+        .unwrap_or(Duration::ZERO),
     };
     self.offset + local
   }
@@ -692,5 +694,10 @@ mod tests {
   fn invalid_data_returns_an_error_instead_of_panicking() {
     assert!(Decoder::open(&Source::from(vec![0u8; 2048])).is_err());
     assert!(Decoder::open(&Source::File(PathBuf::from("absent.flac"))).is_err());
+  }
+
+  #[test]
+  fn a_wav_without_sample_rate_is_an_error_instead_of_a_panic() {
+    assert!(Decoder::open(&Source::from(ramp_wav(0, 2, 64))).is_err());
   }
 }

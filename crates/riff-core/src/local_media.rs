@@ -670,6 +670,14 @@ pub fn write_playlists_export(file_path: &Path, content: &str) -> Value {
   }
 }
 
+/// Largest account, as a file and once inflated. The `.rfacc` key is public (it only encodes the file):
+/// anyone can craft one.
+const MAX_ACCOUNT_BYTES: u64 = 64 * 1024 * 1024;
+/// Values of an account, counted by their commas: each takes up to a hundred bytes once parsed, for two in the
+/// text. A library of 100 000 tracks has fewer than 1.5 million.
+const MAX_ACCOUNT_COMMAS: usize = 4_000_000;
+const ACCOUNT_TOO_LARGE: &str = "Account file too large (64 MB max)";
+
 fn rfacc_key() -> [u8; 32] {
   let mut hasher = Sha256::new();
   hasher.update(b"riff-account-key-v1");
@@ -686,9 +694,16 @@ fn encrypt_account(data_obj: &Value) -> Result<Vec<u8>, String> {
     serde_json::to_string(data_obj).map_err(|e| e.to_string())?
   };
 
+  if json_str.len() as u64 > MAX_ACCOUNT_BYTES || too_many_values(&json_str) {
+    return Err("Account too large to be exported".to_string());
+  }
+  seal_account(&json_str)
+}
+
+fn seal_account(text: &str) -> Result<Vec<u8>, String> {
   let mut encoder = DeflateEncoder::new(Vec::new(), Compression::default());
   encoder
-    .write_all(json_str.as_bytes())
+    .write_all(text.as_bytes())
     .map_err(|e| e.to_string())?;
   let compressed = encoder.finish().map_err(|e| e.to_string())?;
 
@@ -737,12 +752,26 @@ fn decrypt_account(buffer: &[u8]) -> Result<Value, String> {
     .decrypt(&nonce, ct_with_tag.as_slice())
     .map_err(|_| "Invalid or corrupted account file".to_string())?;
 
-  let mut decoder = DeflateDecoder::new(decrypted.as_slice());
   let mut decompressed = String::new();
-  decoder
+  DeflateDecoder::new(decrypted.as_slice())
+    .take(MAX_ACCOUNT_BYTES + 1)
     .read_to_string(&mut decompressed)
     .map_err(|e| e.to_string())?;
-  serde_json::from_str::<Value>(&decompressed).map_err(|e| e.to_string())
+  if decompressed.len() as u64 > MAX_ACCOUNT_BYTES {
+    return Err(ACCOUNT_TOO_LARGE.to_string());
+  }
+  parse_account(&decompressed)
+}
+
+fn too_many_values(text: &str) -> bool {
+  text.bytes().filter(|byte| *byte == b',').count() > MAX_ACCOUNT_COMMAS
+}
+
+fn parse_account(text: &str) -> Result<Value, String> {
+  if too_many_values(text) {
+    return Err(ACCOUNT_TOO_LARGE.to_string());
+  }
+  serde_json::from_str(text).map_err(|e| e.to_string())
 }
 
 /// Proposed file name for the account export.
@@ -775,16 +804,29 @@ pub fn write_account_export(file_path: &Path, payload: &Value) -> Value {
   }
 }
 
+fn read_account_bytes(file_path: &Path) -> Result<Vec<u8>, String> {
+  let file = File::open(file_path).map_err(|e| e.to_string())?;
+  let mut raw = Vec::new();
+  file
+    .take(MAX_ACCOUNT_BYTES + 1)
+    .read_to_end(&mut raw)
+    .map_err(|e| e.to_string())?;
+  if raw.len() as u64 > MAX_ACCOUNT_BYTES {
+    return Err(ACCOUNT_TOO_LARGE.to_string());
+  }
+  Ok(raw)
+}
+
 /// Reads an account file (encrypted `.rfacc` or old JSON).
 #[must_use]
 pub fn read_account_file(file_path: &Path) -> Value {
-  let raw = match fs::read(file_path) {
+  let raw = match read_account_bytes(file_path) {
     Ok(b) => b,
     Err(err) => {
       return json!({
         "success": false,
         "canceled": false,
-        "error": err.to_string()
+        "error": err
       });
     }
   };
@@ -794,7 +836,7 @@ pub fn read_account_file(file_path: &Path) -> Value {
   } else {
     String::from_utf8(raw)
       .map_err(|e| e.to_string())
-      .and_then(|s| serde_json::from_str::<Value>(&s).map_err(|e| e.to_string()))
+      .and_then(|s| parse_account(&s))
   };
 
   match parsed {
@@ -1003,6 +1045,58 @@ mod tests {
   fn storing_a_cover_in_a_missing_folder_fails_without_panic() {
     let dir = scratch_dir("missing");
     assert!(store_cover(&dir.join("absent"), "png", &image(9)).is_none());
+    let _ = fs::remove_dir_all(&dir);
+  }
+
+  #[test]
+  fn an_account_file_that_inflates_past_the_limit_is_refused() {
+    let bomb = " ".repeat(64 * 1024 * 1024) + "1";
+    let sealed = seal_account(&bomb).unwrap();
+    assert!(sealed.len() < 1024 * 1024, "{}", sealed.len());
+    let error = decrypt_account(&sealed).unwrap_err();
+    assert!(error.contains("too large"), "{error}");
+  }
+
+  #[test]
+  fn an_account_file_over_the_limit_is_not_read_in_memory() {
+    let dir = scratch_dir("account-size");
+    let path = dir.join("huge.rfacc");
+    File::create(&path)
+      .unwrap()
+      .set_len(64 * 1024 * 1024 + 1)
+      .unwrap();
+    let read = read_account_file(&path);
+    assert_eq!(read["success"], false);
+    assert!(
+      read["error"].as_str().unwrap().contains("too large"),
+      "{read}"
+    );
+    let _ = fs::remove_dir_all(&dir);
+  }
+
+  #[test]
+  fn an_account_too_large_to_be_read_back_is_not_exported() {
+    let dir = scratch_dir("account-export");
+    let path = dir.join("a.rfacc");
+    let written = write_account_export(&path, &Value::String(" ".repeat(64 * 1024 * 1024 + 1)));
+    assert_eq!(written["success"], false);
+    assert!(!path.exists());
+    let _ = fs::remove_dir_all(&dir);
+  }
+
+  /// A few kilobytes of `[0,0,…]` inflate to a text under the limit, then to gigabytes of values.
+  #[test]
+  fn an_account_made_of_millions_of_tiny_values_is_refused() {
+    let bomb = format!("[{}0]", "0,".repeat(8_000_000));
+    // Not `unwrap_err`: a failure would print the millions of values.
+    let Err(error) = decrypt_account(&seal_account(&bomb).unwrap()) else {
+      panic!("accepted");
+    };
+    assert!(error.contains("too large"), "{error}");
+    let dir = scratch_dir("account-values");
+    let path = dir.join("old.json");
+    fs::write(&path, &bomb).unwrap();
+    assert_eq!(read_account_file(&path)["success"], false);
     let _ = fs::remove_dir_all(&dir);
   }
 }

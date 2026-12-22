@@ -14,6 +14,12 @@ use std::sync::OnceLock;
 /// Maximum size of an export file.
 pub const MAX_FILE_BYTES: u64 = 20 * 1024 * 1024;
 
+/// Columns read in a CSV header. An Apple Music export has fewer than 100.
+const MAX_CSV_COLUMNS: usize = 1_024;
+
+/// Lines read in a CSV file.
+const MAX_CSV_ROWS: usize = 500_000;
+
 /// Maximum depth when walking an Apple JSON.
 const MAX_DEPTH: usize = 256;
 
@@ -24,6 +30,8 @@ pub enum ImportError {
   Empty,
   #[error("file larger than 20 MB")]
   TooLarge,
+  #[error("more than 500 000 lines")]
+  TooManyRows,
   #[error("invalid JSON: {0}")]
   InvalidJson(String),
   #[error("unreadable file: {0}")]
@@ -291,41 +299,18 @@ pub(crate) fn apple_duration(value: &str) -> Option<f64> {
 
 /// `parseAppleCSV`: tab, `;` or `,` separator based on the first line, doubled quotes.
 /// As in Riff, a line is a record: a line break between quotes splits it.
-fn parse_csv(text: &str) -> (Vec<String>, Vec<HashMap<String, String>>) {
-  let mut lines = text.lines().map(str::trim).filter(|line| !line.is_empty());
-  let Some(first) = lines.next() else {
-    return (Vec::new(), Vec::new());
-  };
-  let delimiter = if first.contains('\t') {
+fn csv_delimiter(first: &str) -> char {
+  if first.contains('\t') {
     '\t'
   } else if first.contains(';') && !first.contains(',') {
     ';'
   } else {
     ','
-  };
-  let headers: Vec<String> = split_row(first, delimiter)
-    .iter()
-    .map(|header| header.to_lowercase().replace(['\'', '"'], ""))
-    .collect();
-  let rows = lines
-    .map(|line| {
-      let columns = split_row(line, delimiter);
-      headers
-        .iter()
-        .enumerate()
-        .map(|(index, header)| {
-          (
-            header.clone(),
-            columns.get(index).cloned().unwrap_or_default(),
-          )
-        })
-        .collect()
-    })
-    .collect();
-  (headers, rows)
+  }
 }
 
-fn split_row(row: &str, delimiter: char) -> Vec<String> {
+/// First `max` fields of a line.
+fn split_row(row: &str, delimiter: char, max: usize) -> Vec<String> {
   let mut fields = Vec::new();
   let mut current = String::new();
   let mut quoted = false;
@@ -341,6 +326,9 @@ fn split_row(row: &str, delimiter: char) -> Vec<String> {
     } else if c == delimiter && !quoted {
       fields.push(current.trim().to_string());
       current.clear();
+      if fields.len() == max {
+        return fields;
+      }
     } else {
       current.push(c);
     }
@@ -373,16 +361,29 @@ fn columns() -> &'static Columns {
   })
 }
 
-fn find_column<'a>(headers: &'a [String], pattern: &Regex) -> Option<&'a String> {
-  headers.iter().find(|header| pattern.is_match(header))
+/// Column of the first header that matches. Homonyms: the last one holds the value, as in Riff.
+fn find_column(headers: &[String], pattern: &Regex) -> Option<usize> {
+  let found = headers.iter().find(|header| pattern.is_match(header))?;
+  headers.iter().rposition(|header| header == found)
 }
 
 /// `parseAppleExportCSV`: a line without a playlist is a favorite.
 ///
 /// # Errors
-/// Empty file or over 20 MB.
+/// Empty file, over 20 MB or over [`MAX_CSV_ROWS`] lines.
 pub fn apple_export_csv(text: &str) -> Result<Library, ImportError> {
-  let (headers, rows) = parse_csv(checked(text)?);
+  let mut lines = checked(text)?
+    .lines()
+    .map(str::trim)
+    .filter(|line| !line.is_empty());
+  let Some(first) = lines.next() else {
+    return Ok(Library::default());
+  };
+  let delimiter = csv_delimiter(first);
+  let headers: Vec<String> = split_row(first, delimiter, MAX_CSV_COLUMNS)
+    .iter()
+    .map(|header| header.to_lowercase().replace(['\'', '"'], ""))
+    .collect();
   let c = columns();
   let title_column =
     find_column(&headers, &c.title).or_else(|| find_column(&headers, &c.title_loose));
@@ -390,26 +391,30 @@ pub fn apple_export_csv(text: &str) -> Result<Library, ImportError> {
     find_column(&headers, &c.artist).or_else(|| find_column(&headers, &c.artist_loose));
   let duration_column = find_column(&headers, &c.duration);
   let playlist_column = find_column(&headers, &c.playlist);
-  let cell = |row: &HashMap<String, String>, column: Option<&String>| {
-    column
-      .and_then(|column| row.get(column))
-      .cloned()
-      .unwrap_or_default()
-  };
   let mut likes = Vec::new();
   let mut groups = Groups::default();
-  for row in &rows {
-    let title = cell(row, title_column);
-    let artist = cell(row, artist_column);
+  for (index, line) in lines.enumerate() {
+    if index >= MAX_CSV_ROWS {
+      return Err(ImportError::TooManyRows);
+    }
+    let row = split_row(line, delimiter, headers.len());
+    let cell = |column: Option<usize>| {
+      column
+        .and_then(|column| row.get(column))
+        .cloned()
+        .unwrap_or_default()
+    };
+    let title = cell(title_column);
+    let artist = cell(artist_column);
     if title.is_empty() || artist.is_empty() {
       continue;
     }
     let track = ImportedTrack {
       title,
       artist,
-      duration: apple_duration(&cell(row, duration_column)),
+      duration: apple_duration(&cell(duration_column)),
     };
-    let playlist = cell(row, playlist_column);
+    let playlist = cell(playlist_column);
     if playlist.is_empty() {
       likes.push(track);
     } else {
@@ -940,6 +945,25 @@ mod tests {
   }
 
   // Library
+
+  #[test]
+  fn a_csv_with_too_many_lines_is_refused() {
+    let text = format!("Title,Artist\n{}", "a,b\n".repeat(MAX_CSV_ROWS + 1));
+    assert_eq!(apple_export_csv(&text), Err(ImportError::TooManyRows));
+  }
+
+  /// Every row used to copy every header: 1 000 columns times 20 000 rows took several gigabytes.
+  #[test]
+  fn a_csv_with_many_columns_reads_only_the_useful_ones() {
+    let mut header = vec!["Title", "Artist", "Playlist Name"];
+    header.resize(1_000, "x");
+    let text = format!("{}\n{}", header.join(","), "a,b\n".repeat(20_000));
+    let library = apple_export_csv(&text).unwrap();
+    assert_eq!(library.likes.len(), 20_000);
+    assert_eq!(library.likes[0], song("a", "b", None));
+    let late = format!("{}Title,Artist\n", "x,".repeat(MAX_CSV_COLUMNS));
+    assert!(apple_export_csv(&late).unwrap().is_empty());
+  }
 
   #[test]
   fn the_library_value_has_the_shape_read_by_the_app() {

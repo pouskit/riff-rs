@@ -14,6 +14,8 @@ const CUSTOM_LOOK_AHEAD: f64 = 0.25;
 const CUSTOM_SHIFT_LEAD: f64 = 4.0;
 const DEFAULT_LINE_SECONDS: f64 = 4.0;
 const GAP_MIN_SECONDS: f64 = 6.0;
+/// A time past a day comes from a damaged or hostile file: `Duration` would panic on the largest ones.
+const MAX_TIME: f64 = 86_400.0;
 
 static LRC_LINE: LazyLock<Regex> =
   LazyLock::new(|| Regex::new(r"\[(\d+):(\d+(?:\.\d+)?)\](.*)").expect("valid pattern"));
@@ -98,6 +100,12 @@ fn remove_headers(text: &str) -> String {
     .into_owned()
 }
 
+/// Seconds of an `mm:ss.xx` tag, `None` past [`MAX_TIME`].
+fn tag_seconds(minutes: &str, seconds: &str) -> Option<f64> {
+  let time = minutes.parse::<f64>().ok()? * 60.0 + seconds.parse::<f64>().ok()?;
+  (time <= MAX_TIME).then_some(time)
+}
+
 fn is_gap_text(text: &str) -> bool {
   GAP_SYMBOLS.is_match(text) || GAP_WORD.is_match(text)
 }
@@ -109,9 +117,7 @@ pub fn parse_enhanced_words(line: &str, line_end: f64) -> Vec<Word> {
     .captures_iter(line)
     .filter_map(|caps| {
       let whole = caps.get(0)?;
-      let minutes: f64 = caps[1].parse().ok()?;
-      let seconds: f64 = caps[2].parse().ok()?;
-      Some((minutes * 60.0 + seconds, whole.start(), whole.end()))
+      Some((tag_seconds(&caps[1], &caps[2])?, whole.start(), whole.end()))
     })
     .collect();
   let mut words = Vec::with_capacity(tags.len());
@@ -142,9 +148,7 @@ fn parse_raw_lines(raw: &str) -> Vec<Line> {
   let mut parsed = Vec::new();
   for source in raw.split('\n') {
     if let Some(caps) = LRC_LINE.captures(source) {
-      let minutes: f64 = caps[1].parse().unwrap_or(0.0);
-      let seconds: f64 = caps[2].parse().unwrap_or(0.0);
-      let time = minutes * 60.0 + seconds;
+      let time = tag_seconds(&caps[1], &caps[2]).unwrap_or(NO_TIME);
       let without_headers = remove_headers(&caps[3]);
       let text = without_headers.trim();
       if text.is_empty() || is_gap_text(text) {
@@ -528,7 +532,8 @@ fn word_lines(reply: &Value) -> Option<Vec<WordLine>> {
   if reply.get("success").and_then(Value::as_bool) != Some(true) {
     return None;
   }
-  let lines: Vec<WordLine> = serde_json::from_value(reply.get("lines")?.clone()).ok()?;
+  let mut lines: Vec<WordLine> = serde_json::from_value(reply.get("lines")?.clone()).ok()?;
+  lines.retain(|line| line.start <= MAX_TIME);
   (!lines.is_empty()).then_some(lines)
 }
 
@@ -1011,5 +1016,31 @@ mod tests {
     let before = lyrics.clone();
     assert!(!lyrics.merge_words(&json!({ "success": false, "lines": [] })));
     assert_eq!(lyrics, before);
+  }
+
+  #[test]
+  fn a_time_past_a_day_is_no_time_at_all() {
+    let huge = "9".repeat(400);
+    let raw = format!("[99999999999999999999:00]far\n[{huge}:00]infinite\n[00:01.00]one");
+    let lyrics = Lyrics::parse(&raw, false);
+    let of = |text: &str| lyrics.lines.iter().find(|line| line.text == text).unwrap();
+    assert_eq!(of("far").time, NO_TIME);
+    assert_eq!(of("infinite").time, NO_TIME);
+    assert_eq!(of("one").time, 1.0);
+    assert!(parse_enhanced_words("<99999999999999999999:00>x", 1.0).is_empty());
+  }
+
+  #[test]
+  fn word_lines_with_an_absurd_time_are_dropped() {
+    let mut lyrics = Lyrics::parse("hello", false);
+    let reply = json!({ "success": true, "lines": [
+      { "start": 1e300, "text": "far", "words": [] },
+      { "start": 3.0, "text": "hello", "words": [
+        { "text": "hello", "start": 3.0, "end": 4.0 }
+      ] }
+    ] });
+    assert!(lyrics.merge_words(&reply));
+    assert_eq!(lyrics.lines.len(), 1);
+    assert_eq!(lyrics.lines[0].time, 3.0);
   }
 }

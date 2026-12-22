@@ -460,4 +460,24 @@ mod tests {
     assert_eq!(info["statusDisplay"], "track-artist");
     assert_eq!(info["timeDisplay"], "elapsed");
   }
+
+  #[test]
+  fn an_absurd_track_duration_from_a_file_is_ignored() {
+    for duration in [
+      json!(1e300),
+      json!("1e300"),
+      json!("inf"),
+      json!("NaN"),
+      json!(-1e300),
+    ] {
+      let mut app = app();
+      app.player.current = Some(
+        serde_json::from_value(json!({ "id": "x", "title": "T", "duration": duration })).unwrap(),
+      );
+      assert_eq!(now_playing(&app, None).duration, None, "{duration}");
+      app.update(crate::app::Message::Player(
+        crate::ui::PlayerMessage::SeekBy(5.0),
+      ));
+    }
+  }
 }
