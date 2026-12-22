@@ -145,13 +145,19 @@ impl RateLimit {
 
   /// Counts a frame; `false` if the limit is exceeded.
   pub fn allow(&mut self, now: Instant) -> bool {
+    self.spend(1, now)
+  }
+
+  /// Counts `amount` (bytes); `false` if the limit is exceeded.
+  pub fn spend(&mut self, amount: usize, now: Instant) -> bool {
+    let amount = u32::try_from(amount).unwrap_or(u32::MAX);
     match self.window_start {
       Some(start) if now.saturating_duration_since(start) < Duration::from_secs(1) => {
-        self.count = self.count.saturating_add(1);
+        self.count = self.count.saturating_add(amount);
       }
       _ => {
         self.window_start = Some(now);
-        self.count = 1;
+        self.count = amount;
       }
     }
     self.count <= self.max
@@ -646,6 +652,17 @@ pub enum Op {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     preset: Option<String>,
   },
+}
+
+impl Op {
+  /// Starts another track.
+  #[must_use]
+  pub const fn starts_track(&self) -> bool {
+    matches!(
+      self,
+      Self::Next { .. } | Self::Prev { .. } | Self::PlayNow { .. } | Self::PlayEntry { .. }
+    )
+  }
 }
 
 /// Messages from the guest to the host.

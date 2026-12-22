@@ -442,6 +442,27 @@ SectionEnd
 {{/if}}
 
 !macro CheckIfAppIsRunning
+  ; Only the copy installed here matters: the one of another Windows account, or another folder, cannot be closed from
+  ; here and holds none of these files. A running executable cannot be opened for writing.
+  ${IfNot} ${FileExists} "$INSTDIR\${MAINBINARYNAME}.exe"
+    Goto app_check_done
+  ${EndIf}
+  StrCpy $R2 0
+  app_check_free:
+  ClearErrors
+  FileOpen $R1 "$INSTDIR\${MAINBINARYNAME}.exe" a
+  ${IfNot} ${Errors}
+    FileClose $R1
+    Goto app_check_done
+  ${EndIf}
+  ClearErrors
+  ; An update starts while the application closes: it has five seconds to save and finish before it is stopped.
+  ${If} ${Silent}
+  ${AndIf} $R2 < 10
+    IntOp $R2 $R2 + 1
+    Sleep 500
+    Goto app_check_free
+  ${EndIf}
   nsis_tauri_utils::FindProcess "${MAINBINARYNAME}.exe"
   Pop $R0
   ${If} $R0 = 0
@@ -555,7 +576,16 @@ Section Install
   ${IfThen} $PassiveMode == 1 ${|} SetAutoClose true ${|}
 SectionEnd
 
+; The application closed itself for the update: it comes back even if the installation gave up.
+Function .onInstFailed
+  Call RunIfAsked
+FunctionEnd
+
 Function .onInstSuccess
+  Call RunIfAsked
+FunctionEnd
+
+Function RunIfAsked
   ; Check for `/R` flag only in silent and passive installers because
   ; GUI installer has a toggle for the user to (re)start the app
   IfSilent check_r_flag 0
@@ -636,6 +666,17 @@ Section Uninstall
   !endif
 
   DeleteRegValue HKCU "${MANUPRODUCTKEY}" "Installer Language"
+
+  ; Start with Windows (`system/autostart.rs`). Kept with `/P`: another version is about to be installed.
+  ClearErrors
+  ${GetOptions} $CMDLINE "/P" $R0
+  ${If} ${Errors}
+    ReadRegStr $R0 HKCU "Software\Microsoft\Windows\CurrentVersion\Run" "Riff"
+    ${If} $R0 == '"$INSTDIR\${MAINBINARYNAME}.exe" --tray'
+      DeleteRegValue HKCU "Software\Microsoft\Windows\CurrentVersion\Run" "Riff"
+      DeleteRegValue HKCU "Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run" "Riff"
+    ${EndIf}
+  ${EndIf}
 
   ; Delete app data
   {{#if appdata_paths}}

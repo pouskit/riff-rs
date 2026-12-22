@@ -97,6 +97,12 @@ pub const MAX_URL_CHARS: usize = 1024;
 pub const MAX_ID_CHARS: usize = 256;
 /// Frames per second accepted from a guest.
 pub const MAX_FRAMES_PER_SEC: u32 = 50;
+/// Bytes per second accepted from a guest: two of the largest frames.
+pub const MAX_BYTES_PER_SEC: u32 = 2 << 20;
+/// Commands per second of a guest that start another track: each one asks the services for a stream.
+pub const MAX_STARTS_PER_SEC: u32 = 5;
+/// The queue is broadcast at most at this rate to each guest: a long one waits more than [`QUEUE_WINDOW`].
+pub const QUEUE_BYTES_PER_SEC: usize = 512 * 1024;
 /// Frames per second accepted from the host: above the maximum rate it produces (batched states,
 /// bounded notices, pongs), so that a host that runs away does not cut off the guests.
 pub const MAX_HOST_FRAMES_PER_SEC: u32 = 200;

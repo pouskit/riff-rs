@@ -31,6 +31,13 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versioning: [S
 - An imported file can no longer make the library unreadable at the next launch (values nested too deep), open a network share, fill the memory, or give settings that cannot be read again. An audio of more than 3 hours is refused by the effects of a download instead of closing Riff.
 - A plugin can no longer crash Riff with deeply nested values, hold the interface with endless requests, grow the queue without end or forge log lines. Limits: `docs/plugins/README.md`.
 - Plugins: one that was just disabled no longer starts again, a file replaced on disk stops the old code, and only the permissions shown at the time of the click can be accepted. Two Riff open at the same time no longer undo each other's choices.
+- Opening an album of an artist page could show an album of another artist that has the same number at iTunes.
+- A network failure is no longer remembered as "no album", "no such artist" or an empty artist page.
+- Spotify import: up to 20,000 liked tracks instead of 5,000, and what was left out is said.
+- Lyrics translation: lines without an answer and a click that fails are said, also with automatic translation.
+- Windows installer: an update no longer stops because Riff runs in another Windows account, Riff comes back if the installation gives up, and uninstalling removes "Start with Windows".
+- Jam: a guest can no longer make the host change tracks or resend the queue without end.
+- Diagnostics also hide the short form of the home folder (`C:\Users\JANEDO~1`). Two Riff no longer lose the log of each other.
 - Jam: a refused peer that does not read no longer keeps a place, and a reconnection never moves to another host.
 - Interface languages translated online: a text with a URL no longer shifts the translations of the next ones; dictionaries already shifted are fetched again.
 - An update installer stays locked between its verification and its launch.

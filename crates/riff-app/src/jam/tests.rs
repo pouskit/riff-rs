@@ -1356,6 +1356,76 @@ async fn a_guest_over_the_frame_rate_is_cut() {
 }
 
 #[tokio::test]
+async fn a_guest_cannot_start_tracks_without_end() {
+  let hub = Hub::new();
+  let (mut host, ticket) = host(&hub).await;
+  let mut raw = Raw::joined(&hub, &ticket).await;
+  let next = Op::Next { from: None };
+  for id in 0..u64::from(MAX_STARTS_PER_SEC) + 1 {
+    raw
+      .write(&ClientMsg::Cmd {
+        id,
+        op: next.clone(),
+      })
+      .await;
+  }
+  raw
+    .write(&ClientMsg::Cmd {
+      id: 90,
+      op: Op::Pause,
+    })
+    .await;
+  let mut seen = Vec::new();
+  while seen.last() != Some(&90) {
+    seen.push(
+      host
+        .until(|event| match event {
+          JamEvent::GuestOp { id, .. } => Some(*id),
+          _ => None,
+        })
+        .await,
+    );
+  }
+  assert_eq!(seen, [0, 1, 2, 3, 4, 90], "the others still pass");
+  let refused = loop {
+    match raw.read().await {
+      Some(HostMsg::Rejected { id, reason }) => break (id, reason),
+      Some(_) => {}
+      None => panic!("the link stays open"),
+    }
+  };
+  assert_eq!(refused, (5, RejectReason::Rate));
+}
+
+#[tokio::test]
+async fn a_guest_over_the_byte_rate_is_cut() {
+  let hub = Hub::new();
+  let (_host, ticket) = host(&hub).await;
+  let mut raw = Raw::joined(&hub, &ticket).await;
+  let big = format!(
+    r#"{{"v":{PROTOCOL_VERSION},"t":"unknown","x":"{}"}}"#,
+    "a".repeat(900_000)
+  );
+  let sent = async {
+    for _ in 0..3 {
+      if protocol::write_frame(&mut raw.link.writer, big.as_bytes())
+        .await
+        .is_err()
+      {
+        break;
+      }
+    }
+    while protocol::read_frame(&mut raw.link.reader, MAX_FRAME)
+      .await
+      .is_ok_and(|frame| frame.is_some())
+    {}
+  };
+  tokio::time::timeout(WAIT, sent)
+    .await
+    .expect("the link closes");
+}
+
+#[tokio::test]
 async fn ping_is_answered_by_pong_and_pong_makes_no_event() {
   let hub = Hub::new();
   let (_host, ticket) = host(&hub).await;

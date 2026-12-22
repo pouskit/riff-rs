@@ -100,6 +100,8 @@ jobs:
         run: |
           cargo build --release --locked -p riff-app
           cargo packager --release --formats nsis
+          # cargo-packager checks NSIS and its utilities, but not this plugin, which runs on the user's machine.
+          echo "f6851dcbf0a39edecd8a46564bc455e5273736c3dbcb02b954c201c79ccdf117 *$(cygpath -u "$LOCALAPPDATA")/.cargo-packager/NSIS/Plugins/x86-unicode/ApplicationID.dll" | sha256sum --check
           mkdir dist
           cp "target/release/riff-app_${VERSION}_x64-setup.exe" dist/
 

@@ -109,10 +109,12 @@ pub async fn album_search(core: &Core, params: Params) -> CoreResult {
   }
 
   let mut results: Vec<Value> = Vec::new();
+  let mut answers = 0;
   for u in &urls {
     if let Some(data) = fetch_itunes_json(&core.net.http_client, u).await
       && let Some(arr) = data.get("results").and_then(Value::as_array)
     {
+      answers += 1;
       results.extend(arr.iter().cloned());
     }
   }
@@ -224,7 +226,10 @@ pub async fn album_search(core: &Core, params: Params) -> CoreResult {
     "success": true,
     "albums": albums
   });
-  core.set_album_cache(&cache_key, response_data.clone());
+  // What a network failure left out must not outlive it.
+  if answers == urls.len() {
+    core.set_album_cache(&cache_key, response_data.clone());
+  }
   json_response(200, &response_data)
 }
 
@@ -288,6 +293,32 @@ pub fn map_itunes_song_tracks(results: &[Value], fallback_artist: &str) -> Vec<V
   tracks.into_iter().map(|(_, _, v)| v).collect()
 }
 
+/// The album found under an id is the one asked for. Deezer and iTunes ids overlap: Deezer 186080352 is an album of
+/// Queen, iTunes 186080352 one of Blue Öyster Cult.
+fn is_wanted_album(wanted: &str, found: &str) -> bool {
+  let plain = |title: &str| -> String {
+    title
+      .to_lowercase()
+      .chars()
+      .filter(|c| c.is_alphanumeric())
+      .collect()
+  };
+  let (wanted, found) = (plain(wanted), plain(found));
+  wanted.is_empty() || (!found.is_empty() && (wanted.contains(&found) || found.contains(&wanted)))
+}
+
+/// Deezer knows `id` as the album `title`: an id of iTunes may be there under another album.
+async fn is_deezer_album(core: &Core, id: &str, title: &str) -> bool {
+  if title.is_empty() {
+    return true;
+  }
+  let url = format!("https://api.deezer.com/album/{}", encode_uri_component(id));
+  http_get_json(&core.net.http_client, &url, 4500, "Mozilla/5.0")
+    .await
+    .and_then(|album| album.get("title")?.as_str().map(str::to_string))
+    .is_some_and(|found| is_wanted_album(title, &found))
+}
+
 pub async fn album_tracks(core: &Core, params: Params) -> CoreResult {
   let query = &params.query;
   let id = query.get("id").map(|s| s.trim()).unwrap_or("");
@@ -326,8 +357,12 @@ pub async fn album_tracks(core: &Core, params: Params) -> CoreResult {
         r.get("wrapperType").and_then(Value::as_str) == Some("collection")
           || r.get("collectionType").and_then(Value::as_str) == Some("Album")
       });
+      let found_title = album_item
+        .and_then(|a| a.get("collectionName"))
+        .and_then(Value::as_str)
+        .unwrap_or("");
       let song_tracks = map_itunes_song_tracks(results, artist);
-      if !song_tracks.is_empty() {
+      if !song_tracks.is_empty() && is_wanted_album(title, found_title) {
         let alb_id = album_item
           .and_then(|a| a.get("collectionId"))
           .map(|v| value_to_string(Some(v)))
@@ -372,7 +407,7 @@ pub async fn album_tracks(core: &Core, params: Params) -> CoreResult {
     }
   }
 
-  if tracks.is_empty() && !id.is_empty() {
+  if tracks.is_empty() && !id.is_empty() && is_deezer_album(core, id, title).await {
     let dz_url = format!(
       "https://api.deezer.com/album/{}/tracks?limit=50",
       encode_uri_component(id)
@@ -1134,6 +1169,20 @@ pub fn pick_weighted_seeds(seeds: &[Value], count: usize) -> Vec<Value> {
   picked
 }
 
+/// Id of the first result of a Deezer search. `None`: no answer (network, or quota, which comes with the status 200);
+/// `Some(None)`: no such artist.
+#[expect(clippy::option_option, reason = "no answer is not an empty answer")]
+fn first_result_id(data: Option<&Value>) -> Option<Option<String>> {
+  let results = data?.get("data")?.as_array()?;
+  Some(
+    results
+      .first()
+      .and_then(|first| first.get("id"))
+      .map(|id| value_to_string(Some(id)))
+      .filter(|id| !id.is_empty()),
+  )
+}
+
 pub async fn dz_artist_id(core: &Core, name: &str) -> Option<String> {
   let clean = normalize_artist_name(name);
   if clean.is_empty() {
@@ -1152,17 +1201,11 @@ pub async fn dz_artist_id(core: &Core, name: &str) -> Option<String> {
     encode_uri_component(name.trim())
   );
   let data = http_get_json(&core.net.http_client, &url, 6000, "Riff").await;
-  let id = data
-    .and_then(|d| {
-      d.get("data")
-        .and_then(Value::as_array)
-        .and_then(|arr| arr.first())
-        .and_then(|first| first.get("id"))
-        .map(|v| value_to_string(Some(v)))
-    })
-    .filter(|s| !s.is_empty());
+  let found = first_result_id(data.as_ref());
+  let answered = found.is_some();
+  let id = found.flatten();
 
-  if let Ok(mut guard) = core.caches.dz_artist_id_cache.lock() {
+  if answered && let Ok(mut guard) = core.caches.dz_artist_id_cache.lock() {
     guard.insert(clean, (now_millis() + 24 * 3600 * 1000, id.clone()));
   }
   id
@@ -2851,6 +2894,7 @@ pub async fn fetch_artist_info(core: &Core, artist_name: &str, hint_track: &str)
     .and_then(|t| t.get("thumbnail"))
     .and_then(Value::as_str)
     .unwrap_or("");
+  let avatar_found = avatar.clone();
   let final_avatar = if !avatar.is_empty() {
     avatar.clone()
   } else {
@@ -2865,6 +2909,8 @@ pub async fn fetch_artist_info(core: &Core, artist_name: &str, hint_track: &str)
   };
   tracks.truncate(100);
 
+  // An empty page is most often a network failure: asked again next time.
+  let known = !tracks.is_empty() && (!albums.is_empty() || !avatar_found.is_empty());
   let result = json!({
     "name": resolved_name,
     "bio": bio.trim(),
@@ -2878,7 +2924,7 @@ pub async fn fetch_artist_info(core: &Core, artist_name: &str, hint_track: &str)
     "tracks": tracks
   });
 
-  if let Ok(mut guard) = core.caches.artist_cache.lock() {
+  if known && let Ok(mut guard) = core.caches.artist_cache.lock() {
     if let Some(pos) = guard.iter().position(|(k, _)| k == &cache_key) {
       guard.remove(pos);
     } else if guard.len() >= 35 {
@@ -2912,7 +2958,29 @@ pub async fn artist(core: &Core, params: Params) -> CoreResult {
 
 #[cfg(test)]
 mod tests {
-  use super::{artist_parts, is_artist_avoided, is_candidate_avoided};
+  use super::{
+    artist_parts, first_result_id, is_artist_avoided, is_candidate_avoided, is_wanted_album,
+  };
+
+  #[test]
+  fn an_album_of_another_service_under_the_same_id_is_refused() {
+    let queen = "Live At Fire Fight Australia";
+    assert!(!is_wanted_album(queen, "Extraterrestrial Live"));
+    assert!(!is_wanted_album(queen, ""));
+    assert!(is_wanted_album(queen, "Live at Fire Fight Australia - EP"));
+    assert!(is_wanted_album("Discovery (Remastered)", "Discovery"));
+    assert!(is_wanted_album("", "Anything"));
+  }
+
+  #[test]
+  fn a_failure_is_not_the_absence_of_an_artist() {
+    assert_eq!(first_result_id(None), None);
+    let quota = json!({ "error": { "type": "Exception", "code": 4 } });
+    assert_eq!(first_result_id(Some(&quota)), None);
+    assert_eq!(first_result_id(Some(&json!({ "data": [] }))), Some(None));
+    let found = json!({ "data": [{ "id": 27 }] });
+    assert_eq!(first_result_id(Some(&found)), Some(Some("27".to_string())));
+  }
   use crate::util::get_track_normalized_key;
   use serde_json::json;
   use std::collections::HashSet;
