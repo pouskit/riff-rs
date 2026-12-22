@@ -1,7 +1,7 @@
 use super::playback::downloads_dir;
 use super::soundcloud::normalize_soundcloud_url;
 use super::stream::{YT_EXTRACTOR_ARGS, invalidate_downloads_index, sanitize_filename};
-use super::ytdlp::execute_yt_dlp;
+use super::ytdlp::{allowed_target, execute_yt_dlp};
 use super::*;
 use crate::core::DownloadOutcome;
 use crate::reply::Reply;
@@ -16,10 +16,6 @@ use tokio::sync::watch;
 const VALID_FORMATS: [&str; 6] = ["mp3", "m4a", "flac", "opus", "wav", "ogg"];
 const MAX_ENCODE_BYTES: u64 = 500 * 1024 * 1024;
 const YT_DLP_DOWNLOAD_TIMEOUT_MS: u64 = 60_000;
-const TRASH_EXTS: [&str; 13] = [
-  ".webp", ".webm", ".part", ".ytdl", ".temp", ".jpg", ".jpeg", ".png", ".json", ".vtt", ".m4a",
-  ".opus", ".mp4",
-];
 
 static SEQ: AtomicU64 = AtomicU64::new(0);
 
@@ -43,95 +39,116 @@ impl TempFile {
   }
 }
 
+/// Deletes a temporary file. On Windows, a process that was just killed may hold it for a moment more.
+fn remove_temp(path: PathBuf) {
+  let gone = |path: &Path| match fs::remove_file(path) {
+    Ok(()) => true,
+    Err(err) => err.kind() == std::io::ErrorKind::NotFound,
+  };
+  if gone(&path) {
+    return;
+  }
+  std::thread::spawn(move || {
+    for _ in 0..20 {
+      std::thread::sleep(Duration::from_millis(100));
+      if gone(&path) {
+        return;
+      }
+    }
+  });
+}
+
 impl Drop for TempFile {
   fn drop(&mut self) {
     if let Some(p) = self.0.take() {
-      let _ = fs::remove_file(p);
+      remove_temp(p);
     }
   }
 }
 
-fn list_names(dir: &Path) -> HashSet<String> {
-  fs::read_dir(dir)
-    .map(|rd| {
-      rd.flatten()
-        .map(|e| e.file_name().to_string_lossy().into_owned())
-        .collect()
-    })
-    .unwrap_or_default()
-}
-
-fn ext_with_dot(name: &str) -> String {
-  Path::new(name)
-    .extension()
-    .map(|e| format!(".{}", e.to_string_lossy().to_lowercase()))
-    .unwrap_or_default()
-}
-
-// Equivalent of cleanupDownloadArtifacts: `keep` keeps the final file and removes yt-dlp leftovers.
-fn cleanup_artifacts(
-  dir: &Path,
-  before: &HashSet<String>,
-  base_name: &str,
-  video_id: &str,
-  ext: &str,
-  keep: bool,
-) {
-  let chosen = format!(".{}", ext.to_lowercase());
-  for f in list_names(dir) {
-    if before.contains(&f) {
-      continue;
-    }
-    if !(f.starts_with(base_name) || (!video_id.is_empty() && f.contains(video_id))) {
-      continue;
-    }
-    if keep && f == format!("{base_name}{chosen}") {
-      continue;
-    }
-    let file_ext = ext_with_dot(&f);
-    if (TRASH_EXTS.contains(&file_ext.as_str()) || !keep) && !(keep && file_ext == chosen) {
-      let _ = fs::remove_file(dir.join(&f));
-    }
-  }
-}
-
-fn cleanup_raw_partials(dir: &Path, before: &HashSet<String>, prefix: &str) {
-  for f in list_names(dir) {
-    if !before.contains(&f) && f.starts_with(prefix) {
-      let _ = fs::remove_file(dir.join(&f));
-    }
-  }
-}
-
-// Removes the leftovers of an interrupted or failed download, unless it was disarmed (success).
-struct DownloadCleanup {
+/// Files of one run of yt-dlp, all named `<stem>.<something>`: removed at the end, except `keep`.
+struct PartialFiles {
   dir: PathBuf,
-  before: HashSet<String>,
-  base_name: String,
-  video_id: String,
-  ext: String,
-  raw: bool,
-  armed: bool,
+  prefix: String,
+  keep: Option<String>,
 }
 
-impl Drop for DownloadCleanup {
-  fn drop(&mut self) {
-    if !self.armed {
-      return;
-    }
-    if self.raw {
-      cleanup_raw_partials(&self.dir, &self.before, &self.base_name);
-    } else {
-      cleanup_artifacts(
-        &self.dir,
-        &self.before,
-        &self.base_name,
-        &self.video_id,
-        &self.ext,
-        false,
-      );
+impl PartialFiles {
+  fn new(dir: &Path, stem: &str) -> Self {
+    Self {
+      dir: dir.to_path_buf(),
+      prefix: format!("{stem}."),
+      keep: None,
     }
   }
+}
+
+impl Drop for PartialFiles {
+  fn drop(&mut self) {
+    for entry in fs::read_dir(&self.dir).into_iter().flatten().flatten() {
+      let name = entry.file_name().to_string_lossy().into_owned();
+      if name.starts_with(&self.prefix) && self.keep.as_deref() != Some(name.as_str()) {
+        remove_temp(entry.path());
+      }
+    }
+  }
+}
+
+/// Age from which a file of `.tmp` belongs to a run that a crash or a power cut stopped.
+const STALE_TMP: Duration = Duration::from_secs(24 * 3_600);
+
+/// Removes what interrupted runs left in `.tmp`. Only names made here: the folder may hold something else.
+fn sweep_tmp(dir: &Path) {
+  static OURS: OnceLock<Regex> = OnceLock::new();
+  let ours =
+    OURS.get_or_init(|| Regex::new(r"^(?:raw|dl|encode|render|cover)_\d+[_.]").expect("regex"));
+  for entry in fs::read_dir(dir).into_iter().flatten().flatten() {
+    let stale = entry.metadata().is_ok_and(|meta| {
+      meta.is_file()
+        && meta
+          .modified()
+          .is_ok_and(|at| at.elapsed().is_ok_and(|age| age > STALE_TMP))
+    });
+    if stale && ours.is_match(&entry.file_name().to_string_lossy()) {
+      let _ = fs::remove_file(entry.path());
+    }
+  }
+}
+
+/// Moves a finished file to `wanted`, or to the first free `name (2).ext`, `name (3).ext`... The folder is by default
+/// the one of the browser: what is already there may be anything, so nothing is ever replaced.
+fn publish(finished: TempFile, wanted: &Path) -> Result<PathBuf, String> {
+  let error = |e: std::io::Error| format!("could not write the file: {e}");
+  let stem = wanted.file_stem().unwrap_or_default().to_string_lossy();
+  let ext = wanted.extension().unwrap_or_default().to_string_lossy();
+  for n in 1..1_000 {
+    let to = match n {
+      1 => wanted.to_path_buf(),
+      _ => wanted.with_file_name(format!("{stem} ({n}).{ext}")),
+    };
+    // Takes the name first: two downloads that end together never share it.
+    match File::create_new(&to) {
+      Ok(_) => {}
+      Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
+      Err(e) => return Err(error(e)),
+    }
+    if let Some(from) = finished.path()
+      && let Err(e) = crate::persist::rename_retry(from, &to)
+    {
+      let _ = fs::remove_file(&to);
+      return Err(error(e));
+    }
+    finished.keep();
+    return Ok(to);
+  }
+  Err("no free file name".to_string())
+}
+
+fn name_of(path: &Path) -> String {
+  path
+    .file_name()
+    .map(|name| name.to_string_lossy().into_owned())
+    .unwrap_or_default()
 }
 
 // One download per key: identical calls wait for the result of the first.
@@ -246,6 +263,7 @@ fn resolve_dirs(custom_dir: &str) -> (PathBuf, PathBuf) {
   if !tmp.exists() {
     let _ = fs::create_dir_all(&tmp);
   }
+  sweep_tmp(&tmp);
   (dir, tmp)
 }
 
@@ -467,7 +485,9 @@ struct DownloadReq {
   custom_dir: String,
 }
 
-fn yt_dlp_args(r: &DownloadReq, template: &str, target: &str) -> Vec<String> {
+/// The output is `<stem>.<ext>` in `dir`. The folder goes through `--paths`: in the template, yt-dlp would read the
+/// `%` of its name as a field.
+fn yt_dlp_args(r: &DownloadReq, dir: &Path, stem: &str, target: &str) -> Vec<String> {
   let s = |v: &str| v.to_string();
   let mut a = vec![
     s("--no-playlist"),
@@ -478,8 +498,10 @@ fn yt_dlp_args(r: &DownloadReq, template: &str, target: &str) -> Vec<String> {
     s("--audio-quality"),
     r.quality.clone(),
     s("--embed-metadata"),
+    s("--paths"),
+    dir.to_string_lossy().into_owned(),
     s("-o"),
-    s(template),
+    format!("{stem}.%(ext)s"),
     s("--extractor-args"),
     s(YT_EXTRACTOR_ARGS),
   ];
@@ -520,30 +542,23 @@ async fn perform_download(core: &Core, r: &DownloadReq) -> (u16, Value) {
   } else {
     &r.artist
   });
-  let temp_name = format!("raw_{}.wav", unique_suffix());
-  let out_filename = if r.raw {
-    temp_name.clone()
-  } else {
-    format!("{clean_artist} - {clean_title}.{}", r.ext)
+  // Everything is made in `.tmp` under a neutral name, then moved: the title only ever names the final file.
+  let stem = format!("{}_{}", if r.raw { "raw" } else { "dl" }, unique_suffix());
+  let temp_name = format!("{stem}.{}", r.ext);
+  let produced = tmp_dir.join(&temp_name);
+  let out_path = downloads.join(format!("{clean_artist} - {clean_title}.{}", r.ext));
+  // A raw file stays in `.tmp`: the caller asks for it by name.
+  let finish = |file: TempFile| {
+    let filename = if r.raw {
+      file.keep();
+      String::new()
+    } else {
+      let filename = name_of(&publish(file, &out_path)?);
+      invalidate_downloads_index();
+      filename
+    };
+    Ok(success_body(r.raw, &temp_name, &filename, &downloads))
   };
-  let out_path = if r.raw {
-    tmp_dir.join(&temp_name)
-  } else {
-    downloads.join(&out_filename)
-  };
-  let base_name = if r.raw {
-    temp_name.trim_end_matches(".wav").to_string()
-  } else {
-    format!("{clean_artist} - {clean_title}")
-  };
-  let template = if r.raw {
-    tmp_dir.join(format!("{base_name}.%(ext)s"))
-  } else {
-    downloads.join(format!("{clean_artist} - {clean_title}.%(ext)s"))
-  }
-  .to_string_lossy()
-  .into_owned();
-  let ok_body = || success_body(r.raw, &temp_name, &out_filename, &downloads);
   let meta_title = if r.title.is_empty() {
     clean_title.as_str()
   } else {
@@ -561,7 +576,7 @@ async fn perform_download(core: &Core, r: &DownloadReq) -> (u16, Value) {
     && let Some(cached) = find_cached_file(&r.clean_id)
     && let Some(ffmpeg) = paths::resolve_binary("ffmpeg")
   {
-    let out_guard = TempFile(Some(out_path.clone()));
+    let made = TempFile(Some(produced.clone()));
     let args = ffmpeg_args(&FfmpegJob {
       input: &cached,
       cover: cover.path(),
@@ -572,31 +587,18 @@ async fn perform_download(core: &Core, r: &DownloadReq) -> (u16, Value) {
       start: r.start,
       end: r.end,
       copy_audio: same_format(&cached, &r.ext),
-      out: &out_path,
+      out: &produced,
     });
-    if run_ffmpeg(&ffmpeg, &args).await.is_ok() {
-      out_guard.keep();
-      invalidate_downloads_index();
-      return (200, ok_body());
+    if run_ffmpeg(&ffmpeg, &args).await.is_ok()
+      && let Ok(body) = finish(made)
+    {
+      return (200, body);
     }
   }
 
-  let target_dir = if r.raw {
-    tmp_dir.clone()
-  } else {
-    downloads.clone()
-  };
-  let mut cleanup = DownloadCleanup {
-    before: list_names(&target_dir),
-    dir: target_dir,
-    base_name: base_name.clone(),
-    video_id: r.clean_id.clone(),
-    ext: r.ext.clone(),
-    raw: r.raw,
-    armed: true,
-  };
+  let mut partial = PartialFiles::new(&tmp_dir, &stem);
 
-  let primary = yt_dlp_args(r, &template, &r.target_url);
+  let primary = yt_dlp_args(r, &tmp_dir, &stem, &r.target_url);
   let mut result = execute_yt_dlp(core, &primary, YT_DLP_DOWNLOAD_TIMEOUT_MS, false).await;
   let mut first_err = String::new();
 
@@ -634,7 +636,7 @@ async fn perform_download(core: &Core, r: &DownloadReq) -> (u16, Value) {
       };
       result = execute_yt_dlp(
         core,
-        &yt_dlp_args(r, &template, &fallback),
+        &yt_dlp_args(r, &tmp_dir, &stem, &fallback),
         YT_DLP_DOWNLOAD_TIMEOUT_MS,
         false,
       )
@@ -651,65 +653,57 @@ async fn perform_download(core: &Core, r: &DownloadReq) -> (u16, Value) {
     }
   }
 
+  let failed = |msg: String| {
+    let what = if r.title.is_empty() {
+      &r.target_url
+    } else {
+      &r.title
+    };
+    logging::log_entry("ERROR", &format!("Download failure: {what} ({msg})"));
+    (500, json!({ "success": false, "error": msg }))
+  };
   if let Err(e) = result {
-    let msg = if e.is_empty() { first_err } else { e };
-    logging::log_entry(
-      "ERROR",
-      &format!(
-        "Download failure: {} ({msg})",
-        if r.title.is_empty() {
-          &r.target_url
-        } else {
-          &r.title
-        }
-      ),
-    );
-    return (500, json!({ "success": false, "error": msg }));
+    return failed(if e.is_empty() { first_err } else { e });
   }
+  if !produced.is_file() {
+    return failed("yt-dlp produced no file".to_string());
+  }
+  let made = TempFile(Some(produced.clone()));
 
-  // Success: keep the final file, remove the leftovers, then re-embed the cover if needed.
-  cleanup.armed = false;
-  if !r.raw {
-    cleanup_artifacts(
-      &cleanup.dir,
-      &cleanup.before,
-      &base_name,
-      &r.clean_id,
+  // Re-embeds the cover if needed.
+  if !r.raw
+    && let Some(cover_path) = cover.path()
+    && matches!(r.ext.as_str(), "mp3" | "m4a" | "flac")
+    && let Some(ffmpeg) = paths::resolve_binary("ffmpeg")
+  {
+    let with_cover = tmp_dir.join(format!("{stem}.cover.{}", r.ext));
+    let args = cover_embed_args(
+      &produced,
+      cover_path,
       &r.ext,
-      true,
+      bitrate,
+      meta_title,
+      meta_artist,
+      &with_cover,
     );
-    invalidate_downloads_index();
-    if let Some(cover_path) = cover.path()
-      && matches!(r.ext.as_str(), "mp3" | "m4a" | "flac")
-      && out_path.exists()
-      && let Some(ffmpeg) = paths::resolve_binary("ffmpeg")
-    {
-      let embed_tmp = PathBuf::from(format!("{}.cover.{}", out_path.display(), r.ext));
-      let embed_guard = TempFile(Some(embed_tmp.clone()));
-      let args = cover_embed_args(
-        &out_path,
-        cover_path,
-        &r.ext,
-        bitrate,
-        meta_title,
-        meta_artist,
-        &embed_tmp,
-      );
-      if run_ffmpeg(&ffmpeg, &args).await.is_ok() && fs::rename(&embed_tmp, &out_path).is_ok() {
-        embed_guard.keep();
-      }
+    if run_ffmpeg(&ffmpeg, &args).await.is_ok() {
+      let _ = fs::rename(&with_cover, &produced);
     }
   }
-  (200, ok_body())
+  match finish(made) {
+    Ok(body) => {
+      partial.keep = r.raw.then(|| temp_name.clone());
+      (200, body)
+    }
+    Err(msg) => failed(msg),
+  }
 }
 
 // A URL the `Service` profile would refuse never reaches yt-dlp: the title is searched instead.
 fn download_target(client: &Http, track_url: &str, artist: &str, title: &str) -> String {
-  if !ytdlp::is_allowed_target(client, track_url) || track_url.contains("deezer.com") {
-    format!("ytsearch1:{artist} {title} official audio")
-  } else {
-    track_url.to_string()
-  }
+  allowed_target(client, track_url)
+    .filter(|url| !url.contains("deezer.com"))
+    .unwrap_or_else(|| format!("ytsearch1:{artist} {title} official audio"))
 }
 
 pub async fn download(core: &Core, params: Params) -> CoreResult {
@@ -951,16 +945,16 @@ pub async fn encode_file(core: &Core, request: &EncodeFile) -> Result<Encoded, S
   } else {
     download_cover_temp(core, &request.thumbnail, &tmp_dir).await
   };
-  let filename = format!(
+  let out_path = downloads.join(format!(
     "{} - {}.{ext}",
     sanitize_filename(&artist),
     sanitize_filename(&title)
-  );
-  let out_path = downloads.join(&filename);
+  ));
+  let produced = tmp_dir.join(format!("encode_{}.{ext}", unique_suffix()));
   let Some(ffmpeg) = paths::resolve_binary("ffmpeg") else {
     return Err("ffmpeg not found".to_string());
   };
-  let out_guard = TempFile(Some(out_path.clone()));
+  let made = TempFile(Some(produced.clone()));
   let trimmed = request.start.is_some() || request.end.is_some();
   let args = ffmpeg_args(&FfmpegJob {
     input: &request.input,
@@ -974,14 +968,16 @@ pub async fn encode_file(core: &Core, request: &EncodeFile) -> Result<Encoded, S
     // A lossless format is cut to the sample by rewriting it, losing nothing.
     copy_audio: same_format(&request.input, &ext)
       && !(trimmed && matches!(ext.as_str(), "wav" | "flac")),
-    out: &out_path,
+    out: &produced,
   });
-  match run_ffmpeg(&ffmpeg, &args).await {
-    Ok(()) => {
-      out_guard.keep();
+  let done = run_ffmpeg(&ffmpeg, &args)
+    .await
+    .and_then(|()| publish(made, &out_path));
+  match done {
+    Ok(written) => {
       invalidate_downloads_index();
       Ok(Encoded {
-        filename,
+        filename: name_of(&written),
         directory: downloads,
       })
     }
@@ -1085,7 +1081,7 @@ mod tests {
       thumb: String::new(),
       custom_dir: String::new(),
     };
-    let a = yt_dlp_args(&r, "tpl", "https://x");
+    let a = yt_dlp_args(&r, Path::new("tmp"), "dl_1", "https://x");
     assert_eq!(a[0], "--no-playlist");
     assert!(
       a.windows(2)
@@ -1093,6 +1089,94 @@ mod tests {
     );
     assert!(a.contains(&"--embed-thumbnail".to_string()));
     assert_eq!(a[a.len() - 2..], ["--", "https://x"]);
+  }
+}
+
+#[cfg(test)]
+mod partial_tests {
+  use super::*;
+  use crate::test_temp::TempDir;
+
+  fn names(dir: &Path) -> Vec<String> {
+    let mut names: Vec<String> = fs::read_dir(dir)
+      .unwrap()
+      .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+      .collect();
+    names.sort();
+    names
+  }
+
+  /// "X - Song" used to take the finished "X - Song (Live)" of another download with it.
+  #[test]
+  fn a_download_removes_only_its_own_leftovers() {
+    let dir = TempDir::new("partial-files");
+    for name in [
+      "dl_1.webm.part",
+      "dl_1.jpg",
+      "dl_1.mp3",
+      "dl_10.mp3",
+      "other.mp3",
+    ] {
+      fs::write(dir.join(name), "x").unwrap();
+    }
+    let mut partial = PartialFiles::new(&dir, "dl_1");
+    partial.keep = Some("dl_1.mp3".to_string());
+    drop(partial);
+    assert_eq!(names(&dir), ["dl_1.mp3", "dl_10.mp3", "other.mp3"]);
+    drop(PartialFiles::new(&dir, "dl_1"));
+    assert_eq!(names(&dir), ["dl_10.mp3", "other.mp3"]);
+  }
+
+  /// A crash or a power cut in the middle of a download: nothing else would ever remove these files.
+  #[test]
+  fn old_leftovers_go_but_not_the_files_of_the_user() {
+    let dir = TempDir::new("tmp-sweep");
+    let old = std::time::SystemTime::now() - Duration::from_secs(25 * 3_600);
+    for name in [
+      "dl_1766_0.webm.part",
+      "raw_1766_1.wav",
+      "render_1766.wav",
+      "encode_1766_2.mp3",
+      "cover_1766_3.jpg",
+      "cover_art.jpg",
+      "notes.txt",
+    ] {
+      let file = File::create(dir.join(name)).unwrap();
+      file.set_modified(old).unwrap();
+    }
+    fs::write(dir.join("dl_1767_0.mp3"), "running").unwrap();
+    sweep_tmp(&dir);
+    assert_eq!(names(&dir), ["cover_art.jpg", "dl_1767_0.mp3", "notes.txt"]);
+  }
+
+  /// yt-dlp expands `%(uploader)s` or a lone `%` of a template: neither the title nor the folder is part of it.
+  #[test]
+  fn the_output_template_holds_neither_the_title_nor_the_folder() {
+    let r = DownloadReq {
+      title: "%(uploader)s 100%".into(),
+      artist: "$USERNAME".into(),
+      ext: "mp3".into(),
+      quality: "0".into(),
+      start: None,
+      end: None,
+      raw: false,
+      clean_id: String::new(),
+      target_url: "https://x".into(),
+      thumb: String::new(),
+      custom_dir: String::new(),
+    };
+    let args = yt_dlp_args(&r, Path::new("D:/100% hits/.tmp"), "dl_1", "https://x");
+    let after = |flag: &str| {
+      let at = args.iter().position(|arg| arg == flag).unwrap();
+      args[at + 1].clone()
+    };
+    assert_eq!(after("-o"), "dl_1.%(ext)s");
+    assert_eq!(after("--paths"), "D:/100% hits/.tmp");
+    assert!(
+      !args
+        .iter()
+        .any(|arg| arg.contains("uploader") || arg.contains("USERNAME"))
+    );
   }
 }
 
@@ -1112,8 +1196,14 @@ mod target_tests {
       target("https://www.youtube.com/watch?v=abc"),
       "https://www.youtube.com/watch?v=abc"
     );
+    // What yt-dlp receives is what was checked, not another reading of the same text.
+    assert_eq!(
+      target("https://www.youtube.com\\@192.168.1.1/x"),
+      "https://www.youtube.com/@192.168.1.1/x"
+    );
     let search = "ytsearch1:Artist Song official audio";
     for url in [
+      "https://user:pw@www.youtube.com/watch?v=abc",
       "http://192.168.1.1/x",
       "https://evil.example/x",
       "--exec=calc",

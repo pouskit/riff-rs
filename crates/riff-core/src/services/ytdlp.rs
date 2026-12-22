@@ -187,10 +187,12 @@ pub async fn execute_yt_dlp(
   }
 }
 
-/// True if `url` may be given to yt-dlp: it does its own traffic, outside the network client, so only URLs the
-/// `Service` profile would accept reach it.
-pub fn is_allowed_target(client: &Http, url: &str) -> bool {
-  Url::parse(url).is_ok_and(|parsed| client.check(&parsed).is_ok())
+/// `url` as it may be given to yt-dlp: it does its own traffic, outside the network client, so only URLs the
+/// `Service` profile would accept reach it, written the way they were understood here. No credentials.
+pub fn allowed_target(client: &Http, url: &str) -> Option<String> {
+  let parsed = Url::parse(url).ok()?;
+  let plain = parsed.username().is_empty() && parsed.password().is_none();
+  (plain && client.check(&parsed).is_ok()).then(|| parsed.into())
 }
 
 #[cfg(test)]
@@ -200,21 +202,23 @@ mod target_tests {
   #[test]
   fn only_service_urls_reach_yt_dlp() {
     let client = Http::service();
-    assert!(is_allowed_target(
-      &client,
-      "https://www.youtube.com/watch?v=abc"
-    ));
-    assert!(is_allowed_target(&client, "https://soundcloud.com/a/b"));
+    for url in [
+      "https://www.youtube.com/watch?v=abc",
+      "https://soundcloud.com/a/b",
+    ] {
+      assert_eq!(allowed_target(&client, url).as_deref(), Some(url));
+    }
     for url in [
       "http://192.168.1.1/",
       "http://127.0.0.1:9/x",
       "https://evil.example/a",
+      "https://user:pw@soundcloud.com/a/b",
       "file:///C:/a",
       "--exec=calc",
       "",
       "not a url",
     ] {
-      assert!(!is_allowed_target(&client, url), "{url}");
+      assert_eq!(allowed_target(&client, url), None, "{url}");
     }
   }
 }

@@ -884,7 +884,7 @@ pub async fn playlist_import(core: &Core, params: Params) -> CoreResult {
       encode_uri_component(&list_id)
     )
   } else {
-    input_url.clone()
+    parsed.to_string()
   };
   let mut args: Vec<String> = [
     "--dump-single-json",

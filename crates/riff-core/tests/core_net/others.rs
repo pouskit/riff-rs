@@ -373,6 +373,22 @@ fn sanitize_filename_strips_reserved_characters() {
 }
 
 #[test]
+fn sanitize_filename_fits_in_what_windows_accepts() {
+  for text in [
+    "é".repeat(400),
+    "🎵".repeat(400),
+    format!("{}...  ", "a".repeat(400)),
+  ] {
+    let name = stream::sanitize_filename(&text);
+    // "artist - title.flac" in at most 255 UTF-16 units.
+    assert!(name.encode_utf16().count() <= 120, "{name}");
+    assert!(name.encode_utf16().count() >= 100, "{name}");
+  }
+  assert_eq!(stream::sanitize_filename("a\u{1}b\u{7f}c"), "abc");
+  assert_eq!(stream::sanitize_filename("Mr. Mister"), "Mr. Mister");
+}
+
+#[test]
 fn sanitize_filename_of_nothing_is_a_default_name() {
   assert_eq!(stream::sanitize_filename(""), "track");
   assert_eq!(stream::sanitize_filename("???"), "");
