@@ -477,7 +477,7 @@ impl App {
         if self.plugins.names.remove(file).is_some() {
           effects.push(Effect::DeactivatePlugin(file.clone()));
         }
-        effects.push(Effect::ScanPlugins);
+        effects.push(self.scan_plugins());
       }
       EditorTarget::Theme(id) => {
         effects.push(Effect::ListSettingsThemes);

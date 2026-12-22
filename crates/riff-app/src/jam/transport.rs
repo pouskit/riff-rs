@@ -204,6 +204,20 @@ pub struct Target {
   address: Address,
 }
 
+impl Target {
+  /// Same host key: only the addresses may differ.
+  #[must_use]
+  pub fn same_host(&self, other: &Self) -> bool {
+    match (&self.address, &other.address) {
+      (Address::Iroh(a), Address::Iroh(b)) => a.id == b.id,
+      #[cfg(test)]
+      (Address::Memory(a), Address::Memory(b)) => a == b,
+      #[cfg(test)]
+      _ => false,
+    }
+  }
+}
+
 /// Guest input recognized, before any resolution.
 #[derive(Debug, Clone)]
 pub enum Lookup {

@@ -413,8 +413,8 @@ pub enum Effect {
     id: u64,
     ctx: Value,
   },
-  SavePluginConsent(Box<riff_plugins::Consent>),
-  ScanPlugins,
+  SavePluginConsent(riff_plugins::ConsentChange),
+  ScanPlugins(u64),
   /// Reads the source again before enabling it: the consent covers what will run.
   LoadPlugin(String),
   ActivatePlugin(Box<riff_plugins::PluginSource>),
@@ -3753,10 +3753,13 @@ fn run(effect: Effect, backend: &Arc<Backend>) -> Task<Message> {
     | Effect::PluginPick { .. }
     | Effect::ActivatePlugin(_)
     | Effect::DeactivatePlugin(_) => Task::none(),
-    Effect::ScanPlugins => Task::future(tokio::task::spawn_blocking(|| {
+    Effect::ScanPlugins(id) => Task::future(tokio::task::spawn_blocking(|| {
       riff_plugins::store::scan(&crate::plugins::plugins_dir())
     }))
-    .map(|scan| Message::Plugin(PluginMessage::Scanned(Box::new(scan.unwrap_or_default())))),
+    .then(move |scan| match scan {
+      Ok(scan) => Task::done(Message::Plugin(PluginMessage::Scanned(id, Box::new(scan)))),
+      Err(err) => Task::done(Message::ShowToast(err.to_string(), ToastKind::Error, None)),
+    }),
     Effect::LoadPlugin(file) => Task::future(tokio::task::spawn_blocking(move || {
       riff_plugins::manifest::load(&crate::plugins::plugins_dir(), &file)
         .map(Box::new)
@@ -4320,18 +4323,21 @@ fn run(effect: Effect, backend: &Arc<Backend>) -> Task<Message> {
       backend.core.set_translation_enabled(enabled);
       Task::none()
     }
-    Effect::SavePluginConsent(consent) => Task::future(tokio::task::spawn_blocking(move || {
-      consent.save(&crate::plugins::consent_path())
-    }))
-    .then(|result| match result {
-      Ok(Ok(())) => Task::none(),
-      Ok(Err(err)) => Task::done(Message::ShowToast(
-        format!("Plugins: {err}"),
-        ToastKind::Error,
-        None,
-      )),
-      Err(err) => Task::done(Message::ShowToast(err.to_string(), ToastKind::Error, None)),
-    }),
+    Effect::SavePluginConsent(change) => {
+      crate::plugins::CONSENT.push(change);
+      Task::future(tokio::task::spawn_blocking(|| {
+        crate::plugins::CONSENT.flush(&crate::plugins::consent_path())
+      }))
+      .then(|result| match result {
+        Ok(Ok(())) => Task::none(),
+        Ok(Err(err)) => Task::done(Message::ShowToast(
+          format!("Plugins: {err}"),
+          ToastKind::Error,
+          None,
+        )),
+        Err(err) => Task::done(Message::ShowToast(err.to_string(), ToastKind::Error, None)),
+      })
+    }
     Effect::ListSettingsThemes => Task::future(tokio::task::spawn_blocking(|| {
       let css: Vec<String> = riff_core::themes::list_themes()
         .iter()

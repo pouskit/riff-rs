@@ -2375,6 +2375,7 @@ fn scenes() -> Vec<Scene> {
             permissions: Vec::new(),
           },
           consent: riff_plugins::ConsentState::Off,
+          hash: String::new(),
         },
       }];
     }),

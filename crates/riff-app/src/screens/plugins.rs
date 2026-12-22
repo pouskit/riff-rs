@@ -114,7 +114,9 @@ fn native_row<'a>(
 
 fn entry_view<'a>(app: &'a App, entry: &'a PluginEntry) -> Element<'a, Message> {
   match &entry.kind {
-    PluginKind::Native { manifest, consent } => native_row(app, entry, manifest, *consent),
+    PluginKind::Native {
+      manifest, consent, ..
+    } => native_row(app, entry, manifest, *consent),
     PluginKind::Invalid(reason) => row![
       text(format!("{} : {reason}", entry.file)).size(12).width(Fill),
       edit_button(app, &entry.file),

@@ -29,6 +29,8 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versioning: [S
 - Downloads with a `%` in the title or in the folder, or with a very long title or artist, no longer fail or get another name.
 - Files from someone else can no longer crash Riff or fill the memory: account files, Apple Music CSV, lyrics, track and trim times, WAV without a sample rate.
 - A plugin can no longer crash Riff with deeply nested values, hold the interface with endless requests, grow the queue without end or forge log lines. Limits: `docs/plugins/README.md`.
+- Plugins: one that was just disabled no longer starts again, a file replaced on disk stops the old code, and only the permissions shown at the time of the click can be accepted. Two Riff open at the same time no longer undo each other's choices.
+- Jam: a refused peer that does not read no longer keeps a place, and a reconnection never moves to another host.
 - Interface languages translated online: a text with a URL no longer shifts the translations of the next ones; dictionaries already shifted are fetched again.
 - An update installer stays locked between its verification and its launch.
 

@@ -1536,7 +1536,7 @@ impl App {
           effects.push(Effect::ListSettingsThemes);
         }
         if category == Category::Plugins {
-          effects.push(Effect::ScanPlugins);
+          effects.push(self.scan_plugins());
         }
         if matches!(
           category,

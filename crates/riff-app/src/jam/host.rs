@@ -259,13 +259,25 @@ async fn handshake(link: Link, room: Room, cfg: HostConfig, inner: mpsc::Unbound
     Ok(ClientMsg::Hello { room, name, .. }) => (room, name),
     Err(DecodeError::Version(version)) => {
       let version = u32::try_from(version).unwrap_or(PROTOCOL_VERSION);
-      return refuse(&mut writer, Refusal::Version, version).await;
+      return refuse(
+        &mut writer,
+        Refusal::Version,
+        version,
+        cfg.handshake_timeout,
+      )
+      .await;
     }
     _ => return,
   };
   let valid = Room::from_hex(&hello.0).is_some_and(|given| given.ct_eq(&room));
   if !valid {
-    refuse(&mut writer, Refusal::Room, PROTOCOL_VERSION).await;
+    refuse(
+      &mut writer,
+      Refusal::Room,
+      PROTOCOL_VERSION,
+      cfg.handshake_timeout,
+    )
+    .await;
     tokio::time::sleep(cfg.refuse_delay).await;
     return;
   }
@@ -280,11 +292,17 @@ async fn handshake(link: Link, room: Room, cfg: HostConfig, inner: mpsc::Unbound
 }
 
 /// `version` is that of the envelope: for `Refusal::Version`, that of the `hello`, which the peer can decode.
-async fn refuse(writer: &mut Writer, reason: Refusal, version: u32) {
-  if let Ok(body) = protocol::encode_versioned(&HostMsg::Refused { reason }, version) {
-    let _ = protocol::write_frame(writer, &body).await;
+/// A peer that does not read is given up after `timeout`.
+async fn refuse(writer: &mut Writer, reason: Refusal, version: u32, timeout: Duration) {
+  let farewell = async {
+    if let Ok(body) = protocol::encode_versioned(&HostMsg::Refused { reason }, version) {
+      let _ = protocol::write_frame(writer, &body).await;
+    }
+    let _ = writer.shutdown().await;
+  };
+  if tokio::time::timeout(timeout, farewell).await.is_err() {
+    tracing::debug!("jam: the refused peer does not read");
   }
-  let _ = writer.shutdown().await;
 }
 
 /// Writes the frames of the queue until it closes, then closes the write direction.
@@ -402,16 +420,15 @@ impl Host {
       peer,
       name,
     } = admission;
-    let (outbox, receiver) = mpsc::channel(self.cfg.guest_channel);
-    let writer = tokio::spawn(write_loop(writer, receiver));
     if self.guests.len() + 1 >= self.cfg.max_participants {
-      if let Ok(body) = protocol::encode(&HostMsg::Refused {
-        reason: Refusal::Full,
-      }) {
-        let _ = outbox.try_send(body);
-      }
+      let (mut writer, timeout) = (writer, self.cfg.handshake_timeout);
+      tokio::spawn(async move {
+        refuse(&mut writer, Refusal::Full, PROTOCOL_VERSION, timeout).await;
+      });
       return;
     }
+    let (outbox, receiver) = mpsc::channel(self.cfg.guest_channel);
+    let writer = tokio::spawn(write_loop(writer, receiver));
     let id = self.next_id;
     self.next_id += 1;
     let name = protocol::unique_name(
@@ -633,5 +650,26 @@ impl Host {
     {
       tracing::debug!("jam: guest writers did not drain in time");
     }
+  }
+}
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+
+  /// A peer that never reads: without a delay, it kept one of the `MAX_PENDING` places, or the task of a refused guest.
+  #[tokio::test]
+  async fn a_refused_peer_that_never_reads_is_dropped() {
+    let (host, _peer) = tokio::io::duplex(8);
+    let mut writer: Writer = Box::new(host);
+    let refusal = refuse(
+      &mut writer,
+      Refusal::Full,
+      PROTOCOL_VERSION,
+      Duration::from_millis(50),
+    );
+    tokio::time::timeout(Duration::from_secs(2), refusal)
+      .await
+      .expect("the refusal gives up");
   }
 }
