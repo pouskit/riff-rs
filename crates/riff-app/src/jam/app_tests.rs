@@ -2168,3 +2168,81 @@ fn start_radio_is_unavailable_in_a_jam() {
   assert_eq!(queue_ids(&app).len(), before);
   assert!(!app.player.radio && app.player.radio_seed.is_none());
 }
+
+#[test]
+fn a_hostile_host_cannot_flood_the_guest_with_names() {
+  let (mut app, _, _) = guest(&[("a", "ytmusic")], 0, 0, true, Vec::new());
+  let list = (0..50_000)
+    .map(|id| Participant {
+      id,
+      name: format!("{}\n\u{202E}{id}", "n".repeat(100)),
+      host: id == 0,
+    })
+    .collect();
+  event(&mut app, JamEvent::Participants(list));
+  let shown = &app.jam.as_ref().unwrap().participants;
+  assert_eq!(shown.len(), super::MAX_PARTICIPANTS);
+  assert!(
+    shown
+      .iter()
+      .all(|one| one.name == "n".repeat(super::MAX_NAME_CHARS))
+  );
+}
+
+#[test]
+fn a_hostile_notice_is_shortened_to_one_clean_line() {
+  let (mut app, _, _) = guest(&[("a", "ytmusic")], 0, 0, true, Vec::new());
+  let effects = event(
+    &mut app,
+    JamEvent::Notice(Notice {
+      kind: NoticeKind::Added,
+      by: 9,
+      name: format!("Eve\n{}", "x".repeat(100_000)),
+      title: Some(format!("\u{202E}T\r\n{}", "y".repeat(100_000))),
+      count: None,
+    }),
+  );
+  let text = effects
+    .iter()
+    .find_map(|effect| match effect {
+      Effect::Toast(text, _) => Some(text.clone()),
+      _ => None,
+    })
+    .expect("toast");
+  assert!(text.chars().count() < 300, "{}", text.len());
+  assert!(!text.contains(|c: char| c.is_control() || c == '\u{202E}'));
+}
+
+#[test]
+fn a_huge_clipboard_does_not_fill_the_code_field() {
+  let mut app = base_app(Vec::new());
+  for huge in [
+    "a".repeat(5_000_000),
+    format!("riffjam{}", "b".repeat(5_000_000)),
+  ] {
+    jam(&mut app, JamMessage::Pasted(Some(huge.clone())));
+    assert!(app.ui.jam_panel.code.len() <= 2_048);
+    jam(&mut app, JamMessage::CodeInput(huge));
+    assert!(app.ui.jam_panel.code.len() <= 2_048);
+  }
+}
+
+#[test]
+fn the_state_of_a_hostile_host_is_kept_bounded() {
+  let (mut app, _, anchor) = guest(&[("a", "ytmusic")], 0, 0, true, Vec::new());
+  let mut state = app
+    .jam
+    .as_ref()
+    .unwrap()
+    .host
+    .as_ref()
+    .unwrap()
+    .state
+    .clone();
+  state.pv += 1;
+  state.current.as_mut().unwrap().track.title = Some("t".repeat(900_000));
+  event(&mut app, JamEvent::Playback { state, anchor });
+  let kept = &app.jam.as_ref().unwrap().host.as_ref().unwrap().state;
+  let title = kept.current.as_ref().unwrap().track.title.as_ref().unwrap();
+  assert_eq!(title.len(), super::MAX_TEXT_CHARS);
+}

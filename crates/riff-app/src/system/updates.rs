@@ -70,9 +70,17 @@ struct RawRelease {
   prerelease: bool,
 }
 
-/// Numeric parts of a version `v1.2.3-rc1+meta` and presence of a pre-release suffix.
+const MAX_VERSION_CHARS: usize = 64;
+
+/// Numeric parts of a version `v1.2.3-rc1+meta` and presence of a pre-release suffix. The version ends up in a path
+/// and a URL: `None` for any character that a version does not have.
 fn parse_version(text: &str) -> Option<(Vec<u64>, bool)> {
   let text = text.trim().trim_start_matches(['v', 'V']);
+  let suffixes = text.split(['-', '+']).skip(1).all(|part| !part.is_empty());
+  let plain = |c: char| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '+');
+  if !suffixes || text.len() > MAX_VERSION_CHARS || !text.chars().all(plain) {
+    return None;
+  }
   let without_build = text.split('+').next()?;
   let (core, pre) = match without_build.split_once('-') {
     Some((core, _)) => (core, true),
@@ -266,6 +274,29 @@ mod tests {
     assert!(riff_core::net::allowlist::is_allowed("api.github.com"));
     assert!(!riff_core::os::is_allowed_external_url(
       "https://api.github.com/repos/x/y"
+    ));
+  }
+
+  #[test]
+  fn a_tag_that_is_not_a_plain_version_is_malformed() {
+    for tag in [
+      "v9.9.9-../../evil",
+      "v9.9.9-rc1/x",
+      "9.9.9-a b",
+      "9.9.9+x\\\\y",
+      "9.9.9-",
+      "9.9.9-\u{e9}",
+      &format!("9.9.9-{}", "a".repeat(100)),
+    ] {
+      assert_eq!(
+        interpret(200, release(tag).as_bytes(), "0.1.0"),
+        Err(CheckError::Malformed),
+        "{tag}"
+      );
+    }
+    assert!(matches!(
+      interpret(200, release("v9.9.9-rc.1+build-5").as_bytes(), "0.1.0"),
+      Ok(Outcome::Available(_))
     ));
   }
 }

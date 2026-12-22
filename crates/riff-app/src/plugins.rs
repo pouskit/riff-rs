@@ -10,7 +10,7 @@ use riff_plugins::{
   PluginEvent, PluginSource, Scan, track as plugin_track,
 };
 use serde_json::{Value, json};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::hash::{Hash, Hasher};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -18,6 +18,9 @@ use tokio::sync::mpsc;
 
 /// Wait for a plugin pick before falling back to Riff's shuffle.
 pub const PICK_WAIT: Duration = PICK_BUDGET.saturating_add(Duration::from_millis(500));
+
+/// Queue length from which a plugin no longer adds to it: the queue is copied and saved at every change.
+const MAX_APPENDED_QUEUE: usize = 5_000;
 
 /// Pick requested from a plugin, waiting for its reply.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -220,16 +223,22 @@ impl App {
     }
     let platform = self.data.platform.clone();
     let mut added = Vec::new();
+    if self.player.queue.len() >= MAX_APPENDED_QUEUE {
+      return Value::Array(added);
+    }
+    let mut queued: HashSet<String> = self
+      .player
+      .queue
+      .iter()
+      .map(|track| track.canonical_id(&platform))
+      .collect();
     for value in tracks {
       let Ok(mut track) = serde_json::from_value::<Track>(value.clone()) else {
         continue;
       };
       confine_plugin_track(&mut track);
-      if self
-        .player
-        .queue
-        .iter()
-        .any(|queued| queued.is_same(&track, &platform))
+      if self.player.queue.len() >= MAX_APPENDED_QUEUE
+        || !queued.insert(track.canonical_id(&platform))
       {
         continue;
       }
@@ -904,5 +913,25 @@ mod tests {
       matches!(&effects[0], Effect::SavePluginConsent(consent) if consent.enabled.is_empty())
     );
     assert_eq!(app.plugins.errors["p.rhai"], "3 failures");
+  }
+
+  #[test]
+  fn a_plugin_cannot_grow_the_queue_without_end() {
+    let mut app = app();
+    let answer = |app: &mut App, from: usize| {
+      let tracks = (from..from + 50)
+        .map(|id| json!({ "id": format!("n{id}"), "title": "T", "platform": "youtube" }))
+        .collect();
+      match app.answer_plugin("p.rhai", &HostRequest::QueueAppend(tracks)) {
+        PluginAnswer::Now(HostResponse::Value(Value::Array(added)), _) => added.len(),
+        other => panic!("{other:?}"),
+      }
+    };
+    app.player.queue = (0..MAX_APPENDED_QUEUE - 20)
+      .map(|id| track(&format!("q{id}"), "A"))
+      .collect();
+    assert_eq!(answer(&mut app, 0), 20);
+    assert_eq!(answer(&mut app, 100), 0);
+    assert_eq!(app.player.queue.len(), MAX_APPENDED_QUEUE);
   }
 }

@@ -24,10 +24,14 @@ const BLOCKED: &str = "Not available during a Jam";
 const RECONNECTING: &str = "Reconnecting to the Jam…";
 const LOCAL_REFUSED: &str = "Local files can't be played in a Jam";
 
+/// Longest text kept in the code field: an old invite code has a few hundred characters.
+const MAX_CODE_INPUT: usize = 1_024;
+
 /// Code field while typing: uppercase, except for an old invite code, which stays as is.
 fn typed_code(input: &str) -> String {
-  if is_legacy(input) {
-    input.to_string()
+  let input: String = input.chars().take(MAX_CODE_INPUT).collect();
+  if is_legacy(&input) {
+    input
   } else {
     input.to_uppercase()
   }
@@ -1087,7 +1091,7 @@ impl App {
       } => self.jam_joined(you, participants, queue, playback, anchor),
       JamEvent::Participants(participants) => {
         if let Some(jam) = self.jam.as_mut() {
-          jam.participants = participants;
+          jam.participants = protocol::sanitized_participants(participants);
         }
         Vec::new()
       }
@@ -1113,7 +1117,7 @@ impl App {
         if notice.by == me {
           Vec::new()
         } else {
-          vec![toast_effect(&self.jam_notice_text(&notice))]
+          vec![toast_effect(&self.jam_notice_text(&notice.sanitized()))]
         }
       }
       JamEvent::Rejected { id, reason } => {
@@ -1223,7 +1227,7 @@ impl App {
     };
     let first = jam.phase == Phase::Starting;
     jam.me = you;
-    jam.participants = participants;
+    jam.participants = protocol::sanitized_participants(participants);
     jam.phase = Phase::Live;
     // A new admission starts from the host's state: no pending command, effects reapplied.
     jam.sound_pending = None;
@@ -1325,6 +1329,13 @@ impl App {
       return Vec::new();
     }
     state.sound = state.sound.sanitized();
+    // Kept and copied at every state: never raw.
+    state.current = state.current.and_then(|current| {
+      Some(Current {
+        track: current.track.sanitized()?,
+        ..current
+      })
+    });
     let mut effects = self.jam_guest_sound(&state.sound);
     effects.extend(self.jam_guest_mirror(state, anchor));
     effects

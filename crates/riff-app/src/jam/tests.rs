@@ -775,6 +775,9 @@ fn names_are_cleaned_and_made_unique() {
     MAX_NAME_CHARS
   );
   assert_eq!(sanitize_name(" Bob\n"), "Bob");
+  // Two names that look the same are the same: the second one gets its suffix.
+  assert_eq!(sanitize_name("A\u{200B}n\u{202E}a\u{2060}"), "Ana");
+  assert_eq!(sanitize_name("\u{200B}\u{3164}"), "Guest");
   let taken = ["Bob", "Bob (2)"];
   assert_eq!(unique_name("Alice", taken.iter().copied()), "Alice");
   assert_eq!(unique_name("Bob", taken.iter().copied()), "Bob (3)");
