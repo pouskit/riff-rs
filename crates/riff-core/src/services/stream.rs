@@ -216,13 +216,18 @@ pub async fn prefetch_track(core: &Core, track_url: &str, track_id: &str, platfo
 /// Artist or title part of a file name, in UTF-16 units: `artist - title.flac` stays under the 255 of Windows.
 const MAX_NAME_UNITS: usize = 120;
 
-pub fn sanitize_filename(s: &str) -> String {
+/// `s` without what Windows refuses in a file name, at full length.
+fn clean_filename(s: &str) -> String {
   let base = if s.is_empty() { "track" } else { s };
   let cleaned: String = base
     .chars()
     .filter(|c| !"<>:\"/\\|?*".contains(*c) && (c.is_whitespace() || !c.is_control()))
     .collect();
-  let name = cleaned.split_whitespace().collect::<Vec<_>>().join(" ");
+  cleaned.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+pub fn sanitize_filename(s: &str) -> String {
+  let name = clean_filename(s);
   let mut units = 0;
   let cut: String = name
     .chars()
@@ -307,17 +312,23 @@ fn find_downloaded_file(title: &str, artist: &str) -> Option<String> {
     }
     *guard = (now_millis(), Some(map));
   }
-  let key = format!(
-    "{} - {}",
-    sanitize_filename(if artist.is_empty() {
-      "unknown artist"
-    } else {
-      artist
-    }),
-    sanitize_filename(if title.is_empty() { "untitled" } else { title })
-  )
-  .to_lowercase();
-  guard.1.as_ref()?.get(&key).cloned()
+  downloaded_name(guard.1.as_ref()?, title, artist)
+}
+
+fn downloaded_name(index: &HashMap<String, String>, title: &str, artist: &str) -> Option<String> {
+  let artist = if artist.is_empty() {
+    "unknown artist"
+  } else {
+    artist
+  };
+  let title = if title.is_empty() { "untitled" } else { title };
+  let key =
+    |clean: fn(&str) -> String| format!("{} - {}", clean(artist), clean(title)).to_lowercase();
+  // Names were not cut before 1.1.
+  index
+    .get(&key(sanitize_filename))
+    .or_else(|| index.get(&key(clean_filename)))
+    .cloned()
 }
 
 // ---------------------------------------------------------------------------
@@ -1175,6 +1186,23 @@ pub fn spawn_prefetch(core: &Arc<Core>, url: String, id: String, platform: Strin
 #[cfg(test)]
 mod tests {
   use super::*;
+
+  /// Names were not cut before 1.1: a file downloaded then is still the one of its track.
+  #[test]
+  fn a_download_with_an_old_long_name_is_still_found() {
+    let title = "Symphony ".repeat(16);
+    let title = title.trim();
+    let of = |stem: String| HashMap::from([(stem.to_lowercase(), "file.mp3".to_string())]);
+    let old = of(format!("Artist - {title}"));
+    let new = of(format!("Artist - {}", sanitize_filename(title)));
+    for index in [&old, &new] {
+      assert_eq!(
+        downloaded_name(index, title, "Artist").as_deref(),
+        Some("file.mp3")
+      );
+    }
+    assert_eq!(downloaded_name(&old, "Symphony", "Artist"), None);
+  }
 
   #[test]
   fn drop_hls_discards_m3u8_and_keeps_progressive_streams() {

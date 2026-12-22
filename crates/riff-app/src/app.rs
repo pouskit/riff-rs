@@ -3504,12 +3504,6 @@ async fn perform_download(
   let encode =
     |input: PathBuf, trim: Option<(f64, f64)>| riff_core::services::download::EncodeFile {
       input,
-      original: job
-        .track
-        .path
-        .as_deref()
-        .filter(|_| job.track.is_local())
-        .map(PathBuf::from),
       title: job.track.title.clone().unwrap_or_default(),
       artist: job.track.artist.clone().unwrap_or_default(),
       format: job.format.clone(),

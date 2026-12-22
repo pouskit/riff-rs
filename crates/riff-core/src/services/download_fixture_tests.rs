@@ -259,7 +259,6 @@ fn encode_request(
 ) -> EncodeFile {
   EncodeFile {
     input,
-    original: None,
     title: "Titre".to_string(),
     artist: "Artiste".to_string(),
     format: format.to_string(),
@@ -279,11 +278,11 @@ async fn encode_file_gives_the_requested_bitrate_tags_and_cover() {
   let wav = fixture.sine("render.wav", &[]);
   let cover = fixture.cover().to_string_lossy().into_owned();
   let core = Core::new(crate::core::CoreConfig::default());
-  for (quality, expected) in [
-    ("0", 320_000.0),
-    ("2", 256_000.0),
-    ("4", 192_000.0),
-    ("5", 128_000.0),
+  for (quality, expected, name) in [
+    ("0", 320_000.0, "Artiste - Titre.mp3"),
+    ("2", 256_000.0, "Artiste - Titre (2).mp3"),
+    ("4", 192_000.0, "Artiste - Titre (3).mp3"),
+    ("5", 128_000.0, "Artiste - Titre (4).mp3"),
   ] {
     let done = encode_file(
       &core,
@@ -291,7 +290,7 @@ async fn encode_file_gives_the_requested_bitrate_tags_and_cover() {
     )
     .await
     .unwrap();
-    assert_eq!(done.filename, "Artiste - Titre.mp3");
+    assert_eq!(done.filename, name);
     let probe = fixture.probe(&done.directory.join(&done.filename));
     assert_eq!(stream(&probe, "audio")["codec_name"], "mp3");
     let rate = bitrate(&probe) as f64;
@@ -449,15 +448,55 @@ async fn exporting_a_file_over_itself_keeps_the_original() {
     assert!((length - 2.0).abs() < 0.1, "{length}");
   }
   assert_eq!(fixture.audio_md5(&original), before);
-  // With effects, ffmpeg reads a temporary render: the original has to be named.
-  let render = fixture.sine("render.wav", &[]);
-  let rendered = EncodeFile {
-    original: Some(original.clone()),
-    ..encode_request(&fixture, render, "mp3", "0", String::new())
+}
+
+/// The download folder is by default the one of the browser: a file of the same name may be anything.
+#[tokio::test]
+async fn an_export_never_replaces_another_file() {
+  let Some(fixture) = Fixture::new("encode-taken") else {
+    return;
   };
-  let done = encode_file(&core, &rendered).await.unwrap();
-  assert_eq!(done.filename, "Artiste - Titre (4).mp3");
-  assert_eq!(fixture.audio_md5(&original), before);
+  let folder = fixture.path("sortie");
+  fs::create_dir_all(&folder).unwrap();
+  let taken = folder.join("Artiste - Titre.mp3");
+  fs::write(&taken, b"own rip").unwrap();
+  let source = fixture.sine("source.wav", &[]);
+  let core = Core::new(crate::core::CoreConfig::default());
+  let request = encode_request(&fixture, source, "mp3", "0", String::new());
+  let done = encode_file(&core, &request).await.unwrap();
+  assert_eq!(done.filename, "Artiste - Titre (2).mp3");
+  assert_eq!(fs::read(&taken).unwrap(), b"own rip");
+}
+
+/// Dropped while ffmpeg writes: Windows keeps the file open until the process is really gone.
+#[tokio::test]
+async fn a_cancelled_encoding_leaves_nothing() {
+  let Some(fixture) = Fixture::new("encode-cancelled") else {
+    return;
+  };
+  let source = fixture.path("long.wav");
+  let out = source.to_string_lossy().into_owned();
+  fixture.run(&["-f", "lavfi", "-i", "sine=duration=1800", &out]);
+  let core = Core::new(crate::core::CoreConfig::default());
+  let request = encode_request(&fixture, source, "mp3", "0", String::new());
+  let tmp = fixture.path("sortie").join(".tmp");
+  let files = || fs::read_dir(&tmp).map_or(0, Iterator::count);
+  tokio::select! {
+    done = encode_file(&core, &request) => panic!("not cancelled: {done:?}"),
+    () = async {
+      while files() == 0 {
+        tokio::time::sleep(Duration::from_millis(5)).await;
+      }
+      tokio::time::sleep(Duration::from_millis(50)).await;
+    } => {}
+  }
+  for _ in 0..100 {
+    if files() == 0 {
+      return;
+    }
+    tokio::time::sleep(Duration::from_millis(20)).await;
+  }
+  panic!("left in .tmp: {}", files());
 }
 
 #[tokio::test]

@@ -39,10 +39,29 @@ impl TempFile {
   }
 }
 
+/// Deletes a temporary file. On Windows, a process that was just killed may hold it for a moment more.
+fn remove_temp(path: PathBuf) {
+  let gone = |path: &Path| match fs::remove_file(path) {
+    Ok(()) => true,
+    Err(err) => err.kind() == std::io::ErrorKind::NotFound,
+  };
+  if gone(&path) {
+    return;
+  }
+  std::thread::spawn(move || {
+    for _ in 0..20 {
+      std::thread::sleep(Duration::from_millis(100));
+      if gone(&path) {
+        return;
+      }
+    }
+  });
+}
+
 impl Drop for TempFile {
   fn drop(&mut self) {
     if let Some(p) = self.0.take() {
-      let _ = fs::remove_file(p);
+      remove_temp(p);
     }
   }
 }
@@ -69,34 +88,67 @@ impl Drop for PartialFiles {
     for entry in fs::read_dir(&self.dir).into_iter().flatten().flatten() {
       let name = entry.file_name().to_string_lossy().into_owned();
       if name.starts_with(&self.prefix) && self.keep.as_deref() != Some(name.as_str()) {
-        let _ = fs::remove_file(entry.path());
+        remove_temp(entry.path());
       }
     }
   }
 }
 
-/// Moves a finished file to its place. What was there is replaced only now: a failed or interrupted run never
-/// touches it.
-fn publish(finished: TempFile, to: &Path) -> Result<(), String> {
-  if let Some(from) = finished.path() {
-    crate::persist::rename_retry(from, to).map_err(|e| format!("could not write the file: {e}"))?;
+/// Age from which a file of `.tmp` belongs to a run that a crash or a power cut stopped.
+const STALE_TMP: Duration = Duration::from_secs(24 * 3_600);
+
+/// Removes what interrupted runs left in `.tmp`. Only names made here: the folder may hold something else.
+fn sweep_tmp(dir: &Path) {
+  static OURS: OnceLock<Regex> = OnceLock::new();
+  let ours =
+    OURS.get_or_init(|| Regex::new(r"^(?:raw|dl|encode|render|cover)_\d+[_.]").expect("regex"));
+  for entry in fs::read_dir(dir).into_iter().flatten().flatten() {
+    let stale = entry.metadata().is_ok_and(|meta| {
+      meta.is_file()
+        && meta
+          .modified()
+          .is_ok_and(|at| at.elapsed().is_ok_and(|age| age > STALE_TMP))
+    });
+    if stale && ours.is_match(&entry.file_name().to_string_lossy()) {
+      let _ = fs::remove_file(entry.path());
+    }
   }
-  finished.keep();
-  Ok(())
 }
 
-/// Both paths lead to the same existing file.
-fn same_file(a: &Path, b: &Path) -> bool {
-  matches!((fs::canonicalize(a), fs::canonicalize(b)), (Ok(a), Ok(b)) if a == b)
+/// Moves a finished file to `wanted`, or to the first free `name (2).ext`, `name (3).ext`... The folder is by default
+/// the one of the browser: what is already there may be anything, so nothing is ever replaced.
+fn publish(finished: TempFile, wanted: &Path) -> Result<PathBuf, String> {
+  let error = |e: std::io::Error| format!("could not write the file: {e}");
+  let stem = wanted.file_stem().unwrap_or_default().to_string_lossy();
+  let ext = wanted.extension().unwrap_or_default().to_string_lossy();
+  for n in 1..1_000 {
+    let to = match n {
+      1 => wanted.to_path_buf(),
+      _ => wanted.with_file_name(format!("{stem} ({n}).{ext}")),
+    };
+    // Takes the name first: two downloads that end together never share it.
+    match File::create_new(&to) {
+      Ok(_) => {}
+      Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
+      Err(e) => return Err(error(e)),
+    }
+    if let Some(from) = finished.path()
+      && let Err(e) = crate::persist::rename_retry(from, &to)
+    {
+      let _ = fs::remove_file(&to);
+      return Err(error(e));
+    }
+    finished.keep();
+    return Ok(to);
+  }
+  Err("no free file name".to_string())
 }
 
-/// First free name among `name (2).ext`, `name (3).ext`...
-fn free_sibling(path: &Path) -> Option<PathBuf> {
-  let stem = path.file_stem()?.to_string_lossy();
-  let ext = path.extension()?.to_string_lossy();
-  (2..1_000)
-    .map(|n| path.with_file_name(format!("{stem} ({n}).{ext}")))
-    .find(|candidate| !candidate.exists())
+fn name_of(path: &Path) -> String {
+  path
+    .file_name()
+    .map(|name| name.to_string_lossy().into_owned())
+    .unwrap_or_default()
 }
 
 // One download per key: identical calls wait for the result of the first.
@@ -211,6 +263,7 @@ fn resolve_dirs(custom_dir: &str) -> (PathBuf, PathBuf) {
   if !tmp.exists() {
     let _ = fs::create_dir_all(&tmp);
   }
+  sweep_tmp(&tmp);
   (dir, tmp)
 }
 
@@ -493,19 +546,19 @@ async fn perform_download(core: &Core, r: &DownloadReq) -> (u16, Value) {
   let stem = format!("{}_{}", if r.raw { "raw" } else { "dl" }, unique_suffix());
   let temp_name = format!("{stem}.{}", r.ext);
   let produced = tmp_dir.join(&temp_name);
-  let out_filename = format!("{clean_artist} - {clean_title}.{}", r.ext);
-  let out_path = downloads.join(&out_filename);
+  let out_path = downloads.join(format!("{clean_artist} - {clean_title}.{}", r.ext));
   // A raw file stays in `.tmp`: the caller asks for it by name.
   let finish = |file: TempFile| {
-    if r.raw {
+    let filename = if r.raw {
       file.keep();
-      return Ok(());
-    }
-    publish(file, &out_path)?;
-    invalidate_downloads_index();
-    Ok(())
+      String::new()
+    } else {
+      let filename = name_of(&publish(file, &out_path)?);
+      invalidate_downloads_index();
+      filename
+    };
+    Ok(success_body(r.raw, &temp_name, &filename, &downloads))
   };
-  let ok_body = || success_body(r.raw, &temp_name, &out_filename, &downloads);
   let meta_title = if r.title.is_empty() {
     clean_title.as_str()
   } else {
@@ -536,8 +589,10 @@ async fn perform_download(core: &Core, r: &DownloadReq) -> (u16, Value) {
       copy_audio: same_format(&cached, &r.ext),
       out: &produced,
     });
-    if run_ffmpeg(&ffmpeg, &args).await.is_ok() && finish(made).is_ok() {
-      return (200, ok_body());
+    if run_ffmpeg(&ffmpeg, &args).await.is_ok()
+      && let Ok(body) = finish(made)
+    {
+      return (200, body);
     }
   }
 
@@ -636,9 +691,9 @@ async fn perform_download(core: &Core, r: &DownloadReq) -> (u16, Value) {
     }
   }
   match finish(made) {
-    Ok(()) => {
+    Ok(body) => {
       partial.keep = r.raw.then(|| temp_name.clone());
-      (200, ok_body())
+      (200, body)
     }
     Err(msg) => failed(msg),
   }
@@ -830,7 +885,6 @@ pub async fn encode(
   );
   let request = EncodeFile {
     input: render_path.clone(),
-    original: None,
     title: get("title"),
     artist: get("artist"),
     format: get("format"),
@@ -854,8 +908,6 @@ pub async fn encode(
 #[derive(Debug, Clone, Default)]
 pub struct EncodeFile {
   pub input: PathBuf,
-  /// File of the user that `input` was made from, if it is not `input` itself: never replaced by the output.
-  pub original: Option<PathBuf>,
   pub title: String,
   pub artist: String,
   /// Requested format. Empty or unknown: `mp3`.
@@ -893,18 +945,11 @@ pub async fn encode_file(core: &Core, request: &EncodeFile) -> Result<Encoded, S
   } else {
     download_cover_temp(core, &request.thumbnail, &tmp_dir).await
   };
-  let mut out_path = downloads.join(format!(
+  let out_path = downloads.join(format!(
     "{} - {}.{ext}",
     sanitize_filename(&artist),
     sanitize_filename(&title)
   ));
-  // A file of this folder exported under its own name: the original is never replaced.
-  if std::iter::once(&request.input)
-    .chain(&request.original)
-    .any(|source| same_file(source, &out_path))
-  {
-    out_path = free_sibling(&out_path).ok_or("no free file name")?;
-  }
   let produced = tmp_dir.join(format!("encode_{}.{ext}", unique_suffix()));
   let Some(ffmpeg) = paths::resolve_binary("ffmpeg") else {
     return Err("ffmpeg not found".to_string());
@@ -929,13 +974,10 @@ pub async fn encode_file(core: &Core, request: &EncodeFile) -> Result<Encoded, S
     .await
     .and_then(|()| publish(made, &out_path));
   match done {
-    Ok(()) => {
+    Ok(written) => {
       invalidate_downloads_index();
       Ok(Encoded {
-        filename: out_path
-          .file_name()
-          .map(|name| name.to_string_lossy().into_owned())
-          .unwrap_or_default(),
+        filename: name_of(&written),
         directory: downloads,
       })
     }
@@ -1083,6 +1125,28 @@ mod partial_tests {
     assert_eq!(names(&dir), ["dl_1.mp3", "dl_10.mp3", "other.mp3"]);
     drop(PartialFiles::new(&dir, "dl_1"));
     assert_eq!(names(&dir), ["dl_10.mp3", "other.mp3"]);
+  }
+
+  /// A crash or a power cut in the middle of a download: nothing else would ever remove these files.
+  #[test]
+  fn old_leftovers_go_but_not_the_files_of_the_user() {
+    let dir = TempDir::new("tmp-sweep");
+    let old = std::time::SystemTime::now() - Duration::from_secs(25 * 3_600);
+    for name in [
+      "dl_1766_0.webm.part",
+      "raw_1766_1.wav",
+      "render_1766.wav",
+      "encode_1766_2.mp3",
+      "cover_1766_3.jpg",
+      "cover_art.jpg",
+      "notes.txt",
+    ] {
+      let file = File::create(dir.join(name)).unwrap();
+      file.set_modified(old).unwrap();
+    }
+    fs::write(dir.join("dl_1767_0.mp3"), "running").unwrap();
+    sweep_tmp(&dir);
+    assert_eq!(names(&dir), ["cover_art.jpg", "dl_1767_0.mp3", "notes.txt"]);
   }
 
   /// yt-dlp expands `%(uploader)s` or a lone `%` of a template: neither the title nor the folder is part of it.

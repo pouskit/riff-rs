@@ -25,7 +25,7 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versioning: [S
 - **Google sign-in:** the YouTube Data API connection (Settings, Integrations, "Google and YouTube") and its library import are gone, along with the hosts `accounts.google.com`, `www.googleapis.com` and `oauth2.googleapis.com`. The `googleClientId` config key and `RIFF_GOOGLE_CLIENT_ID` are no longer read. At launch, Riff deletes the leftover `google-auth` keyring entry. Nothing is sent to Google for this: if you had connected it, remove Riff from your Google Account third-party access.
 
 ### Fixed
-- Exporting a local file of the download folder under its own name no longer deletes or replaces the original: the export is named "Artist - Title (2)". A failed export no longer deletes an earlier file of the same name, and a failed download no longer removes the one of a longer title that starts the same.
+- A download or an export never replaces a file of the download folder any more, its own original included: it is named "Artist - Title (2)". A failed export no longer deletes an earlier file of the same name, and a failed download no longer removes the one of a longer title that starts the same. What an interrupted download left in `.tmp` is removed.
 - Downloads with a `%` in the title or in the folder, or with a very long title or artist, no longer fail or get another name.
 - Files from someone else can no longer crash Riff or fill the memory: account files, Apple Music CSV, lyrics, track and trim times, WAV without a sample rate.
 - A plugin can no longer crash Riff with deeply nested values, hold the interface with endless requests, grow the queue without end or forge log lines. Limits: `docs/plugins/README.md`.
