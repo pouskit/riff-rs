@@ -976,8 +976,33 @@ fn collect_tracks(data: &Value, out: &mut Vec<Value>, cap: usize) {
   }
 }
 
-/// Pages read for one list, 50 items each: twice the longest playlist Spotify allows.
+/// Pages read for one list, 50 items each: twice the longest playlist Spotify allows, and 20 000 liked tracks.
 const MAX_PAGES: u32 = 400;
+
+fn has_next(data: &Value) -> bool {
+  data
+    .get("next")
+    .and_then(Value::as_str)
+    .is_some_and(|next| !next.is_empty())
+}
+
+/// What the import left out, shown in place of the usual count. Empty: nothing.
+fn partial_warning(likes: usize, playlists: usize, skipped: usize, cut: bool) -> String {
+  let mut left = Vec::new();
+  if skipped > 0 {
+    left.push(format!("{skipped} playlists refused by Spotify"));
+  }
+  if cut {
+    left.push("the end of a very long list".to_string());
+  }
+  if left.is_empty() {
+    return String::new();
+  }
+  format!(
+    "{likes} liked tracks, {playlists} playlists. Not imported: {}",
+    left.join(", ")
+  )
+}
 
 /// Next page, `None` at the end or past [`MAX_PAGES`]: a `next` that never ends must not loop forever.
 fn next_url(data: &Value, pages: &mut u32) -> Option<String> {
@@ -1000,21 +1025,21 @@ async fn fetch_library(
   let mut likes: Vec<Value> = Vec::new();
   let mut playlists: Vec<Value> = Vec::new();
   let mut skipped: Vec<Value> = Vec::new();
+  // A list longer than what is read.
+  let mut cut = false;
 
   if want_likes {
     let mut pages = 0;
     let mut next = Some("https://api.spotify.com/v1/me/tracks?limit=50".to_string());
     while let Some(url) = next {
-      if likes.len() >= 5000 {
-        break;
-      }
       let reply = get_with_retry(core, &url).await?;
       if !is_ok(&reply) {
         return Err(api_failure(&reply, "saved tracks"));
       }
       let data = parse_items(&reply, "saved tracks")?;
-      collect_tracks(&data, &mut likes, 5000);
+      collect_tracks(&data, &mut likes, usize::MAX);
       next = next_url(&data, &mut pages);
+      cut |= next.is_none() && has_next(&data);
     }
   }
 
@@ -1035,6 +1060,7 @@ async fn fetch_library(
         }
       }
       next = next_url(&data, &mut pages);
+      cut |= next.is_none() && has_next(&data);
     }
 
     'playlists: for (id, name) in user_playlists {
@@ -1075,13 +1101,15 @@ async fn fetch_library(
         data = parse_items(&reply, &endpoint)?;
         collect_tracks(&data, &mut tracks, usize::MAX);
       }
+      cut |= has_next(&data);
       playlists.push(json!({ "name": name, "tracks": tracks }));
     }
   }
 
   Ok(json!({
     "success": true,
-    "partial": !skipped.is_empty(),
+    "partial": cut || !skipped.is_empty(),
+    "warning": partial_warning(likes.len(), playlists.len(), skipped.len(), cut),
     "likes": likes,
     "playlists": playlists,
     "skippedPlaylists": skipped
@@ -1425,6 +1453,15 @@ mod tests {
     );
     assert_eq!(start.elapsed().as_secs(), 120);
     assert!(Client::connect((Ipv4Addr::LOCALHOST, port)).await.is_err());
+  }
+
+  #[test]
+  fn what_the_import_left_out_is_said() {
+    assert_eq!(partial_warning(10, 2, 0, false), "");
+    assert_eq!(
+      partial_warning(20_000, 2, 1, true),
+      "20000 liked tracks, 2 playlists. Not imported: 1 playlists refused by Spotify, the end of a very long list"
+    );
   }
 
   #[test]

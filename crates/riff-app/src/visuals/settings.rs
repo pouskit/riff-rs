@@ -494,6 +494,14 @@ impl VisualSettings {
     }
   }
 
+  /// Values read from a file, brought back to what the interface can show.
+  pub fn bound(&mut self) {
+    self.right_panel_width = self
+      .right_panel_width
+      .clamp(PANEL_WIDTH_RANGE.0, PANEL_WIDTH_RANGE.1);
+    self.bg_blur = self.bg_blur.min(100);
+  }
+
   /// The track has a custom banner or cover in `riff_track_art`.
   #[must_use]
   pub fn track_banner(&self, canonical_id: &str) -> Option<&str> {

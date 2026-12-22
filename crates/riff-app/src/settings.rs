@@ -486,6 +486,10 @@ impl NativeSettings {
         }
         settings.version = CURRENT_VERSION;
         settings.home_order = completed_home_order(settings.home_order);
+        if !(UI_SCALE_RANGE.0..=UI_SCALE_RANGE.1).contains(&settings.ui_scale) {
+          settings.ui_scale = DEFAULT_UI_SCALE;
+        }
+        settings.visual.bound();
         return settings;
       }
       Loaded::Locked => return imported,

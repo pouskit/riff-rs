@@ -362,6 +362,8 @@ pub struct LyricsState {
   pub clock_at: Option<std::time::Instant>,
   pub translation_enabled: bool,
   pub translate_on: bool,
+  /// The translation on its way was asked by a click: its failure is said.
+  pub translate_asked: bool,
   pub translations: Option<Vec<String>>,
   pub editor: Option<EditorContent>,
   pub sync: Option<SyncState>,
@@ -399,6 +401,7 @@ impl Default for LyricsState {
       clock_at: None,
       translation_enabled: false,
       translate_on: false,
+      translate_asked: false,
       translations: None,
       editor: None,
       sync: None,

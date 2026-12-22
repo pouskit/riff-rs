@@ -64,7 +64,12 @@ fn hide_home(text: &str, home: &Path) -> String {
     return text.to_string();
   }
   let label = if cfg!(windows) { "%USERPROFILE%" } else { "~" };
-  let home = format!(r"(?i){}($|[^\w])", parts.join(r"[/\\]+"));
+  // Also its short form (`C:\Users\JANEDO~1`), which `%TEMP%` often holds.
+  let (name, parent) = parts
+    .split_last()
+    .map_or(("", &parts[..]), |(name, parent)| (name, parent));
+  let parent = parent.join(r"[/\\]+");
+  let home = format!(r"(?i){parent}[/\\]+(?:{name}|[^/\\\s~]{{1,6}}~\d+)($|[^\w])");
   regex::Regex::new(&home).map_or_else(
     |_| text.to_string(),
     |home| {
@@ -163,6 +168,8 @@ mod tests {
     assert_eq!(out.matches(label).count(), 3, "{out}");
     assert!(out.contains(r"D:\Music"));
     assert_eq!(hide_home("a / b", Path::new("/")), "a / b");
+    let short = hide_home(r"TEMP C:\Users\JANE(D~1\AppData\Local\Temp", home);
+    assert_eq!(short, format!(r"TEMP {label}\AppData\Local\Temp"));
     let other = r"C:\Users\Jane (Doe)2\x";
     assert_eq!(hide_home(other, home), other);
     assert_eq!(hide_home("/home/jane", Path::new("/home/jane")), label);

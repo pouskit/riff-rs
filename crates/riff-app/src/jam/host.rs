@@ -2,13 +2,14 @@
 
 use super::protocol::{
   self, ClientMsg, DecodeError, EndReason, HostMsg, MAX_FRAME, MAX_HELLO_FRAME, Notice, NoticeKind,
-  PROTOCOL_VERSION, Participant, PlaybackState, QueueState, RateLimit, Refusal,
+  PROTOCOL_VERSION, Participant, PlaybackState, QueueState, RateLimit, Refusal, RejectReason,
 };
 use super::transport::{Link, Listener, Room, Transport};
 use super::{
   ALONE_GRACE, AbortOnDrop, CLOSE_TIMEOUT, EndCause, GUEST_CHANNEL, HANDSHAKE_TIMEOUT, JamEvent,
-  JamOut, MAX_FRAMES_PER_SEC, MAX_NOTICES_PER_SEC, MAX_PARTICIPANTS, MAX_PENDING, PEER_SILENCE,
-  PLAYBACK_WINDOW, QUEUE_WINDOW, REFUSE_DELAY, millis_since,
+  JamOut, MAX_BYTES_PER_SEC, MAX_FRAMES_PER_SEC, MAX_NOTICES_PER_SEC, MAX_PARTICIPANTS,
+  MAX_PENDING, MAX_STARTS_PER_SEC, PEER_SILENCE, PLAYBACK_WINDOW, QUEUE_BYTES_PER_SEC,
+  QUEUE_WINDOW, REFUSE_DELAY, millis_since,
 };
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -100,6 +101,15 @@ struct Pending {
   playback: Option<PlaybackState>,
   queue_sent: Option<Instant>,
   playback_sent: Option<Instant>,
+  /// Size of the last queue sent.
+  queue_bytes: usize,
+}
+
+/// Wait after a queue of `bytes`.
+fn queue_window(bytes: usize) -> Duration {
+  QUEUE_WINDOW.max(Duration::from_secs_f64(
+    bytes as f64 / QUEUE_BYTES_PER_SEC as f64,
+  ))
 }
 
 impl Pending {
@@ -108,7 +118,7 @@ impl Pending {
     let queue = self.queue.as_ref().map(|_| {
       self
         .queue_sent
-        .map_or_else(Instant::now, |at| at + QUEUE_WINDOW)
+        .map_or_else(Instant::now, |at| at + queue_window(self.queue_bytes))
     });
     let playback = self.playback.as_ref().map(|_| {
       self
@@ -325,6 +335,8 @@ async fn guest_reader(
   epoch: Instant,
 ) {
   let mut limit = RateLimit::new(cfg.max_frames_per_sec);
+  let mut bytes = RateLimit::new(MAX_BYTES_PER_SEC);
+  let mut starts = RateLimit::new(MAX_STARTS_PER_SEC);
   loop {
     let frame = tokio::time::timeout(
       cfg.peer_silence,
@@ -334,7 +346,8 @@ async fn guest_reader(
     let Ok(Ok(Some(body))) = frame else {
       break;
     };
-    if !limit.allow(Instant::now()) {
+    let now = Instant::now();
+    if !limit.allow(now) || !bytes.spend(body.len(), now) {
       tracing::debug!(id, "jam: guest over the frame rate limit");
       break;
     }
@@ -350,6 +363,15 @@ async fn guest_reader(
         }
       }
       Ok(ClientMsg::Unknown) => tracing::debug!(id, "jam: unknown message ignored"),
+      Ok(ClientMsg::Cmd { id: command, op }) if op.starts_track() && !starts.allow(now) => {
+        let rejected = HostMsg::Rejected {
+          id: command,
+          reason: RejectReason::Rate,
+        };
+        if !protocol::encode(&rejected).is_ok_and(|body| outbox.try_send(body).is_ok()) {
+          break;
+        }
+      }
       Ok(message) => {
         if inner.send(Inner::Msg(id, message)).is_err() {
           return;
@@ -559,11 +581,14 @@ impl Host {
     if self
       .pending
       .queue_sent
-      .is_none_or(|at| now >= at + QUEUE_WINDOW)
+      .is_none_or(|at| now >= at + queue_window(self.pending.queue_bytes))
       && let Some(queue) = self.pending.queue.take()
     {
       self.pending.queue_sent = Some(now);
-      self.broadcast(&HostMsg::Queue(queue));
+      if let Some(body) = self.encode(&HostMsg::Queue(queue)) {
+        self.pending.queue_bytes = body.len();
+        self.broadcast_body(None, &body);
+      }
     }
     if self
       .pending
@@ -582,14 +607,17 @@ impl Host {
   }
 
   fn broadcast_except(&mut self, except: Option<u32>, message: &HostMsg) {
-    let Some(body) = self.encode(message) else {
-      return;
-    };
+    if let Some(body) = self.encode(message) {
+      self.broadcast_body(except, &body);
+    }
+  }
+
+  fn broadcast_body(&mut self, except: Option<u32>, body: &Arc<[u8]>) {
     let dead: Vec<u32> = self
       .guests
       .iter()
       .filter(|(id, _)| Some(**id) != except)
-      .filter(|(_, guest)| guest.outbox.try_send(body.clone()).is_err())
+      .filter(|(_, guest)| guest.outbox.try_send(Arc::clone(body)).is_err())
       .map(|(id, _)| *id)
       .collect();
     for id in dead {
@@ -656,6 +684,13 @@ impl Host {
 #[cfg(test)]
 mod tests {
   use super::*;
+
+  #[test]
+  fn a_long_queue_is_broadcast_less_often() {
+    assert_eq!(queue_window(0), QUEUE_WINDOW);
+    assert_eq!(queue_window(100_000), QUEUE_WINDOW);
+    assert_eq!(queue_window(MAX_FRAME), Duration::from_secs(2));
+  }
 
   /// A peer that never reads: without a delay, it kept one of the `MAX_PENDING` places, or the task of a refused guest.
   #[tokio::test]

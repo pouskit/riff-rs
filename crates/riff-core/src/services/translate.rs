@@ -190,6 +190,13 @@ async fn call_translate(
 /// Requests made line by line in one call, when a service answers with another number of lines.
 const MAX_SINGLE_LINES: usize = 40;
 
+/// Lines after translation. `partial`: some stayed as they were, the service did not answer for them.
+#[derive(Debug, PartialEq, Eq)]
+struct Translated {
+  lines: Vec<String>,
+  partial: bool,
+}
+
 /// Translates the lines by blocks. Blank lines are not sent; a line without translation stays as it is.
 ///
 /// # Errors
@@ -198,7 +205,8 @@ async fn translate_lines<'a>(
   lines: &[String],
   // Boxed: with `AsyncFn`, the future is not `Send` enough for the caller (riff-app).
   call: impl Fn(String) -> BoxFuture<'a, Result<Vec<String>, String>>,
-) -> Result<Vec<String>, String> {
+) -> Result<Translated, String> {
+  let mut partial = false;
   let mut out: Vec<String> = lines
     .iter()
     .map(|line| {
@@ -244,6 +252,7 @@ async fn translate_lines<'a>(
         answered = true;
         for index in chunk {
           if singles == 0 {
+            partial = true;
             break;
           }
           singles -= 1;
@@ -251,13 +260,25 @@ async fn translate_lines<'a>(
             && let Some(text) = translated.into_iter().next()
           {
             out[index] = text;
+          } else {
+            partial = true;
           }
         }
       }
-      Err(error) => failure = error,
+      Err(error) => {
+        partial = true;
+        failure = error;
+      }
     }
   }
-  if answered { Ok(out) } else { Err(failure) }
+  if answered {
+    Ok(Translated {
+      lines: out,
+      partial,
+    })
+  } else {
+    Err(failure)
+  }
 }
 
 /// Empty without a saved key. A vault that cannot be read may hold one: an error, or the text would go to Google.
@@ -343,11 +364,19 @@ pub async fn translate(core: &Core, params: Params) -> CoreResult {
   })
   .await;
   match translated {
-    Ok(all) => json_response(200, &json!({ "success": true, "translations": all })),
+    Ok(Translated {
+      lines,
+      partial: false,
+    }) => json_response(200, &json!({ "success": true, "translations": lines })),
+    Ok(Translated { lines, .. }) => json_response(
+      200,
+      &json!({ "success": true, "partial": true, "translations": lines }),
+    ),
     // As in Riff: without a translation, the lines come back as they are.
-    Err(_) if api_key.is_empty() => {
-      json_response(200, &json!({ "success": true, "translations": lines }))
-    }
+    Err(_) if api_key.is_empty() => json_response(
+      200,
+      &json!({ "success": true, "partial": true, "translations": lines }),
+    ),
     Err(error) => json_response(
       200,
       &json!({ "success": false, "error": error, "translations": [] }),
@@ -466,7 +495,10 @@ pub async fn i18n_batch(core: &Core, params: Params) -> CoreResult {
             async move { call_translate(client, &text, target, key).await }.boxed()
           })
           .await;
-          for (src, tr) in batch.iter().zip(translated.unwrap_or_default()) {
+          for (src, tr) in batch
+            .iter()
+            .zip(translated.map(|done| done.lines).unwrap_or_default())
+          {
             let tr = tr.trim();
             // An unchanged text was not translated: asked again next time.
             if !tr.is_empty() && tr != src && !i18n_value_broken(Some(&json!(tr))) {
@@ -545,7 +577,11 @@ mod tests {
       ready(Ok(text.split('\n').map(str::to_uppercase).collect())).boxed()
     })
     .await;
-    assert_eq!(result, Ok(lines(&["A", "", "B"])));
+    let whole = Translated {
+      lines: lines(&["A", "", "B"]),
+      partial: false,
+    };
+    assert_eq!(result, Ok(whole));
     assert_eq!(*sent.borrow(), lines(&["a\nb"]));
   }
 
@@ -564,8 +600,28 @@ mod tests {
       "{}",
       calls.borrow()
     );
-    assert_eq!(result[0], "t:line 0");
-    assert_eq!(result[499], "line 499");
+    assert_eq!(result.lines[0], "t:line 0");
+    assert_eq!(result.lines[499], "line 499");
+    assert!(result.partial, "the lines over the limit are said");
+  }
+
+  #[tokio::test]
+  async fn a_block_without_answer_among_others_is_said() {
+    let many: Vec<String> = (0..500).map(|n| format!("line {n}")).collect();
+    let calls = RefCell::new(0);
+    let result = translate_lines(&many, |text| {
+      *calls.borrow_mut() += 1;
+      let answer = if *calls.borrow() == 2 {
+        Err("HTTP 429".to_string())
+      } else {
+        Ok(text.split('\n').map(str::to_uppercase).collect())
+      };
+      ready(answer).boxed()
+    })
+    .await
+    .unwrap();
+    assert!(result.partial);
+    assert_eq!(result.lines[0], "LINE 0");
   }
 
   #[test]

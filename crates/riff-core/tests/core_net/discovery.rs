@@ -132,7 +132,7 @@ async fn album_tracks_without_network_is_a_404() {
 async fn album_tracks_http_500_from_every_provider_is_a_404() {
   let core = core_http_500(&[
     ("GET", "https://itunes.apple.com/lookup?id=42&entity=song"),
-    ("GET", "https://api.deezer.com/album/42/tracks?limit=50"),
+    ("GET", "https://api.deezer.com/album/42"),
     (
       "GET",
       "https://itunes.apple.com/search?term=Z%20Y&entity=song&limit=25",
@@ -142,6 +142,39 @@ async fn album_tracks_http_500_from_every_provider_is_a_404() {
   let (status, _) = json_of(discovery::album_tracks(&core, params).await);
   no_misses();
   assert_eq!(status, 404);
+}
+
+/// Real numbers: 186080352 is an album of Blue Öyster Cult at iTunes, one of Queen at Deezer.
+#[tokio::test]
+async fn an_album_id_shared_by_two_services_opens_the_right_album() {
+  let title = "Live At Fire Fight Australia";
+  let core = core_hand_written(|dir| {
+    let answer = |url: &str, body: &str| {
+      write_fixture(dir, "GET", url, 200, body, "application/json");
+    };
+    answer(
+      "https://itunes.apple.com/lookup?id=186080352&entity=song",
+      r#"{"results":[
+        {"wrapperType":"collection","collectionId":186080352,"collectionName":"Extraterrestrial Live"},
+        {"wrapperType":"track","kind":"song","trackId":1,"trackNumber":1,"trackName":"Wrong","artistName":"Blue Öyster Cult"}
+      ]}"#,
+    );
+    answer(
+      "https://api.deezer.com/album/186080352",
+      r#"{"id":186080352,"title":"Live At Fire Fight Australia"}"#,
+    );
+    answer(
+      "https://api.deezer.com/album/186080352/tracks?limit=50",
+      r#"{"data":[{"id":7,"title":"Radio Ga Ga","duration":300,"artist":{"name":"Queen"}}]}"#,
+    );
+  });
+  let params = query(&[("id", "186080352"), ("title", title), ("artist", "Queen")]);
+  let (status, out) = json_of(discovery::album_tracks(&core, params).await);
+  no_misses();
+  assert_eq!(status, 200);
+  assert_eq!(out["album"]["title"], title);
+  assert_eq!(out["tracks"].as_array().unwrap().len(), 1);
+  assert_eq!(out["tracks"][0]["title"], "Radio Ga Ga");
 }
 
 // ---------------------------------------------------- map_itunes_song_tracks

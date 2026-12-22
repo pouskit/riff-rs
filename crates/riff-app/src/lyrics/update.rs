@@ -76,6 +76,7 @@ impl App {
     state.clock_base = 0.0;
     state.translations = None;
     state.translate_on = false;
+    state.translate_asked = false;
     state.loading = true;
     state.token = token;
     let Some(track) = self.player.current.as_ref() else {
@@ -203,6 +204,10 @@ impl App {
               );
               self.relayout();
             }
+            if reply.get("partial").and_then(Value::as_bool) == Some(true) {
+              return self.translation_failed("Some lines could not be translated");
+            }
+            self.lyrics.translate_asked = false;
           }
           Ok(reply) => {
             let error = reply.get("error").and_then(Value::as_str).unwrap_or("");
@@ -210,14 +215,14 @@ impl App {
               error = %riff_core::logging::redact_urls(error),
               "lyrics translation rejected"
             );
-            return self.translation_failed();
+            return self.translation_failed("Lyrics translation failed");
           }
           Err(error) => {
             tracing::warn!(
               error = %riff_core::logging::redact_urls(&error),
               "lyrics translation failed"
             );
-            return self.translation_failed();
+            return self.translation_failed("Lyrics translation failed");
           }
         }
         Vec::new()
@@ -823,23 +828,23 @@ impl App {
       self.stop_translation();
       return Vec::new();
     }
+    self.lyrics.translate_asked = true;
     self.start_translation()
   }
 
   /// Said once per click. Automatic translation stays silent: the message would come back at every track.
-  fn translation_failed(&self) -> Vec<Effect> {
-    if self.settings.visual.tr_auto {
+  fn translation_failed(&mut self, text: &str) -> Vec<Effect> {
+    let asked = std::mem::take(&mut self.lyrics.translate_asked);
+    if !asked && self.settings.visual.tr_auto {
       return Vec::new();
     }
-    vec![Effect::Toast(
-      "Lyrics translation failed".to_string(),
-      ToastKind::Error,
-    )]
+    vec![Effect::Toast(text.to_string(), ToastKind::Error)]
   }
 
   /// Hides the translated lines (`state.trActive = false`).
   pub(crate) fn stop_translation(&mut self) {
     self.lyrics.translate_on = false;
+    self.lyrics.translate_asked = false;
     self.lyrics.translations = None;
     self.relayout();
   }
@@ -1661,6 +1666,22 @@ mod tests {
       );
       assert_eq!(effects.is_empty(), auto, "{effects:?}");
       assert!(app.lyrics_reply(&tag, Err("x".into())).is_empty() == auto);
+      // A click is always answered, once.
+      app.stop_translation();
+      app.update_lyrics(LyricsMessage::ToggleTranslate);
+      let partial = Ok(json!({ "success": true, "partial": true, "translations": ["one"] }));
+      assert_eq!(app.lyrics_reply(&tag, partial.clone()).len(), 1);
+      assert_eq!(
+        app.lyrics.translations.as_deref(),
+        Some(&["one".to_string()][..])
+      );
+      assert_eq!(app.lyrics_reply(&tag, partial).is_empty(), auto);
+      app.lyrics.translate_asked = true;
+      app.load_lyrics();
+      assert!(
+        !app.lyrics.translate_asked,
+        "the click was for the last track"
+      );
     }
   }
 

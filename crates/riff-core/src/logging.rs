@@ -109,17 +109,20 @@ impl RotatingLog {
     })
   }
 
-  /// A failed rename (file held by another process) keeps the current file for another round.
+  /// A failed rename (file held by another process) keeps the current file for another round. Another Riff may have
+  /// rotated already: its new file is joined, not pushed over the old one.
   fn rotate(&mut self) {
     self.written = 0;
+    let full = fs::metadata(&self.path).is_ok_and(|meta| meta.len() >= self.max);
     let mut old = self.path.clone().into_os_string();
     old.push(".1");
-    if fs::rename(&self.path, old).is_ok()
+    if (!full || fs::rename(&self.path, old).is_ok())
       && let Ok(file) = OpenOptions::new()
         .create(true)
         .append(true)
         .open(&self.path)
     {
+      self.written = file.metadata().map_or(0, |meta| meta.len());
       self.file = file;
     }
   }
@@ -305,6 +308,22 @@ mod tests {
     let text = fs::read_to_string(&path).unwrap();
     assert!(!text.contains(SECRET), "{text}");
     assert!(text.starts_with("INFO relay https://h.example/…") && text.ends_with('\n'));
+  }
+
+  #[test]
+  fn two_processes_do_not_push_out_the_log_of_each_other() {
+    let dir = crate::test_temp::TempDir::new("rotating-two");
+    let path = dir.join("app.log");
+    let mut first = RotatingLog::with_limit(&path, 100).unwrap();
+    let mut second = RotatingLog::with_limit(&path, 100).unwrap();
+    first.write_all(&[b'a'; 60]).unwrap();
+    second.write_all(&[b'b'; 100]).unwrap();
+    first.write_all(&[b'a'; 60]).unwrap();
+    // `first` rotates and starts a new file, then `second`, whose own count is full too, joins it.
+    first.write_all(b"new1").unwrap();
+    second.write_all(b"new2").unwrap();
+    assert_eq!(fs::read(&path).unwrap(), b"new1new2");
+    assert_eq!(fs::read(dir.join("app.log.1")).unwrap().len(), 220);
   }
 
   #[test]

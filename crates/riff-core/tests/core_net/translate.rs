@@ -49,7 +49,7 @@ async fn translate_without_network_returns_the_original_lines() {
   assert_eq!(status, 200);
   assert_eq!(
     out,
-    json!({"success": true, "translations": ["hello", "world"]})
+    json!({"success": true, "partial": true, "translations": ["hello", "world"]})
   );
   assert!(!misses().is_empty());
 }
