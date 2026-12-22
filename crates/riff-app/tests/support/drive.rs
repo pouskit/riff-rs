@@ -232,13 +232,32 @@ impl Driver {
     self.click_point(bounds.center(), &format!("text {label:?} #{index}"));
   }
 
+  /// Right click on the last widget showing exactly `label`: opens its context menu.
+  pub fn right_click_text(&mut self, label: &str) {
+    let found = self
+      .visible_texts()
+      .into_iter()
+      .rev()
+      .find(|(content, _)| content == label);
+    let Some((_, bounds)) = found else {
+      self.note(&format!("right click text {label:?}: NOT FOUND"));
+      panic!("right_click_text: no visible text {label:?}");
+    };
+    let what = format!("right, text {label:?}");
+    self.press_point(bounds.center(), mouse::Button::Right, &what);
+  }
+
   fn click_point(&mut self, point: Point, what: &str) {
+    self.press_point(point, mouse::Button::Left, what);
+  }
+
+  fn press_point(&mut self, point: Point, button: mouse::Button, what: &str) {
     self.note(&format!("click {what} -> ({:.0}, {:.0})", point.x, point.y));
     self.cursor = Some(point);
     let events = [
       Event::Mouse(mouse::Event::CursorMoved { position: point }),
-      Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left)),
-      Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left)),
+      Event::Mouse(mouse::Event::ButtonPressed(button)),
+      Event::Mouse(mouse::Event::ButtonReleased(button)),
     ];
     self.feed(&events);
   }

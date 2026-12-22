@@ -5,7 +5,7 @@ This document describes what Riff stores on your machine and what leaves it. The
 ## Principles
 - **Zero telemetry.** No usage statistics, no crash reports, and no installation IDs are sent. Common telemetry crates are banned in `deny.toml`, and a test (`no_telemetry`) fails if the banlist is weakened or if any of them appears in `Cargo.lock`.
 - **No startup connection to a Riff server**: there isn't one. Network requests originate from your actions (search, playback, import, lyrics) and the settings you enable.
-- A few requests are sent without a click: the `yt-dlp` update check (see "Tools and updates"), loading brand icons, the home recommendations and the "Song mixes" radios (table below, off with Settings, Home, recommendations), and, only if you enable "Release notifications", the release check of the artists you follow.
+- A few requests are sent without a click: the `yt-dlp` update check (see "Tools and updates"), loading brand icons, the home recommendations, the "Song mixes" and "Daily Mix" radios (table below, off with Settings, Home, recommendations), and, only if you enable "Release notifications", the release check of the artists you follow.
 
 ## What is sent, to whom, and when
 | Action | Data sent | Recipient |
@@ -13,6 +13,7 @@ This document describes what Riff stores on your machine and what leaves it. The
 | Search, playing a track, cover art, biography | Search query, track title or artist, track ID; an image host sees your IP address | YouTube, Deezer, iTunes, SoundCloud, Last.fm, Wikipedia |
 | Track radio ("Start radio", autoplay at the end of a list) | Video ID of the playing track, or "artist title" for a local file or a Deezer track; a continuation token; a fixed client context, no cookies. If YouTube Music fails or does not know the track: the artist name, sent to Deezer | `music.youtube.com`, Deezer |
 | "Song mixes" on the home page, at launch once a day, and on refresh without a connected account | Video ID, title and artist of six songs you know (liked, recently played, or not played for a month), the keys and artists you blocked or skipped, a fixed client context, no cookies. No Deezer fallback. Nothing is sent without any song in your library, with home recommendations off, or without network | `music.youtube.com` |
+| "Daily Mix" cards on the home page, once a day and on refresh, to group artists that go together | Video ID, title and artist of one song for each of your 12 favorite artists at most, a fixed client context, no cookies. Nothing is sent with home recommendations off or without network | `music.youtube.com` |
 | Online lyrics | Track title and artist (plus duration for Kugou) | lrclib, Genius, Kugou, NetEase, Musixmatch |
 | Playlist import | The playlist URL | Spotify, Apple Music, Yandex Music, Deezer, SoundCloud, YouTube |
 | Connected account, if you sign in (Spotify, Last.fm) | Account token; library (Spotify), scrobbles (Last.fm, if enabled) | Spotify, Last.fm |

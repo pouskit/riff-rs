@@ -9,6 +9,7 @@ pub mod bench;
 pub mod code_editor;
 pub mod code_highlight;
 pub mod core_sub;
+pub mod daily_mixes;
 pub mod download_ui;
 pub mod hls;
 pub mod i18n;

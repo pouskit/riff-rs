@@ -1,12 +1,13 @@
 //! Updates of the screens and the player, without I/O: everything goes through [`Effect`].
 
 use crate::account_worker::Verb;
-use crate::app::{App, Effect, Message, MixJob, SourceEffect, playback_reset};
+use crate::app::{App, Effect, Message, SourceEffect, playback_reset};
 use crate::jam::protocol::Op;
 use crate::library::{self, FAVORITES_SCOPE};
 use crate::listen_stats::{self, Listen, ListenStats};
 use crate::player::{EndStep, MAX_STREAM_RETRIES, NextStep, PrevStep};
 
+use crate::daily_mixes;
 use crate::prefs::Category;
 use crate::screens::Screen;
 use crate::song_mixes::{self, SONG_MIX_MIN};
@@ -1734,10 +1735,21 @@ impl App {
       return Vec::new();
     }
     let profile = self.data.taste_profile(40, now_ms());
-    let buckets = library::plan_mixes(&profile);
-    if buckets.is_empty() {
+    let artists = daily_mixes::rank_artists(&profile);
+    if artists.is_empty() {
       return Vec::new();
     }
+    let job = daily_mixes::Job {
+      artists,
+      body: json!({
+        "history": self.data.history.iter().take(30).collect::<Vec<_>>(),
+        "favorites": self.data.favorites.iter().take(25).collect::<Vec<_>>(),
+        "platform": "youtube",
+        "limit": MIX_LIMIT,
+        "clientProfile": profile,
+        "avoid": self.data.wave_avoid(now_ms()),
+      }),
+    };
     self.ui.home.mixes_busy = true;
     let empty = DailyMixes {
       day: Some(today.clone()),
@@ -1751,30 +1763,15 @@ impl App {
     {
       self.ui.home.mixes_next = Some(empty);
     } else {
-      self.ui.home.mixes_planned = buckets.len();
+      self.ui.home.mixes_planned = job.planned();
       // `renderMadeForYou` after `planMixes` (`app.js:25330`): the reserved cards are recreated.
       self.recreate_made_spinners();
       self.data.daily_mixes = Some(empty);
     }
-    let jobs = buckets
-      .into_iter()
-      .map(|bucket| MixJob {
-        id: bucket.id,
-        title: bucket.title,
-        artists: bucket.artists,
-        body: json!({
-          "history": self.data.history.iter().take(30).collect::<Vec<_>>(),
-          "favorites": self.data.favorites.iter().take(25).collect::<Vec<_>>(),
-          "platform": "youtube",
-          "limit": MIX_LIMIT,
-          "clientProfile": profile,
-          "seeds": bucket.seeds,
-          "avoid": self.data.wave_avoid(now_ms()),
-        })
-        .to_string(),
-      })
-      .collect();
-    vec![Effect::GenerateMixes { day: today, jobs }]
+    vec![Effect::GenerateMixes {
+      day: today,
+      job: Box::new(job),
+    }]
   }
 
   fn open_search(&mut self, query: String) -> Vec<Effect> {

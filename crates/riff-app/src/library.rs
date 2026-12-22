@@ -396,7 +396,7 @@ fn trim_front<T>(list: &mut Vec<T>, max: usize) {
   list.drain(..excess);
 }
 
-fn value_text<'a>(value: &'a Value, key: &str) -> &'a str {
+pub(crate) fn value_text<'a>(value: &'a Value, key: &str) -> &'a str {
   value.get(key).and_then(Value::as_str).unwrap_or("")
 }
 
@@ -1899,81 +1899,6 @@ impl UserData {
   }
 }
 
-/// Group of artists of a daily mix (`planMixes`).
-#[derive(Debug, Clone, PartialEq)]
-pub struct MixBucket {
-  pub id: String,
-  pub title: String,
-  pub artists: Vec<String>,
-  pub seeds: Vec<Value>,
-}
-
-/// `planMixes`, without the random draw: the weight ranking decides.
-#[must_use]
-pub fn plan_mixes(profile: &Value) -> Vec<MixBucket> {
-  struct Artist {
-    name: String,
-    tracks: Vec<Value>,
-    weight: f64,
-  }
-  let mut artists: Vec<Artist> = Vec::new();
-  let mut positions: HashMap<String, usize> = HashMap::new();
-  for seed in profile["seeds"].as_array().into_iter().flatten() {
-    let name = value_text(seed, "artist");
-    let normalized = normalize_artist_name(name);
-    if normalized.is_empty() {
-      continue;
-    }
-    let at = *positions.entry(normalized).or_insert_with(|| {
-      artists.push(Artist {
-        name: name.to_string(),
-        tracks: Vec::new(),
-        weight: 0.0,
-      });
-      artists.len() - 1
-    });
-    if artists[at].tracks.len() < 2 {
-      artists[at].weight += seed["weight"].as_f64().unwrap_or(0.0);
-      artists[at].tracks.push(seed.clone());
-    }
-  }
-  artists.sort_by(|a, b| b.weight.total_cmp(&a.weight));
-  artists.truncate(28);
-  if artists.len() < 4 {
-    return Vec::new();
-  }
-  let count = (artists.len() / 2).min(5);
-  let mut buckets: Vec<MixBucket> = (0..count)
-    .map(|_| MixBucket {
-      id: String::new(),
-      title: String::new(),
-      artists: Vec::new(),
-      seeds: Vec::new(),
-    })
-    .collect();
-  for (rank, artist) in artists.into_iter().enumerate() {
-    let bucket = &mut buckets[rank % count];
-    bucket.artists.push(artist.name);
-    bucket.seeds.extend(artist.tracks);
-  }
-  for bucket in &mut buckets {
-    bucket.seeds.truncate(6);
-  }
-  let first = buckets[0].clone();
-  let mut valid: Vec<MixBucket> = buckets
-    .into_iter()
-    .filter(|bucket| bucket.artists.len() >= 2)
-    .collect();
-  if valid.is_empty() {
-    valid.push(first);
-  }
-  for (index, bucket) in valid.iter_mut().enumerate() {
-    bucket.id = format!("daily-mix-{}", index + 1);
-    bucket.title = format!("Daily Mix {}", index + 1);
-  }
-  valid
-}
-
 /// Liked songs read from YouTube Music, as the sync applies them.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct YtmSnapshot {
@@ -3019,27 +2944,6 @@ mod tests {
       data.mix_feedback["dislikedTracks"],
       json!([ { "id": "a", "title": "T", "artist": "Art", "key": get_track_normalized_key("Art", "T"), "t": NOW + 5 } ])
     );
-  }
-
-  #[test]
-  fn mixes_group_artists_by_weight() {
-    let seed =
-      |artist: &str, weight: f64| json!({ "artist": artist, "title": "T", "weight": weight });
-    let profile = json!({ "seeds": [seed("A", 8.0), seed("B", 7.0), seed("C", 6.0), seed("D", 5.0), seed("E", 4.0), seed("A", 1.0), seed("A", 1.0)] });
-    let buckets = plan_mixes(&profile);
-    assert_eq!(buckets.len(), 2);
-    assert_eq!(buckets[0].id, "daily-mix-1");
-    assert_eq!(buckets[0].title, "Daily Mix 1");
-    assert_eq!(buckets[0].artists, ["A", "C", "E"]);
-    assert_eq!(buckets[1].artists, ["B", "D"]);
-    assert_eq!(buckets[0].seeds.len(), 4);
-  }
-
-  #[test]
-  fn too_few_artists_give_no_mix() {
-    let profile =
-      json!({ "seeds": [{ "artist": "A", "weight": 1 }, { "artist": "B", "weight": 1 }] });
-    assert!(plan_mixes(&profile).is_empty());
   }
 
   mod releases {
