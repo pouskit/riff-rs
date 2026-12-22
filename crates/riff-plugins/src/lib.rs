@@ -14,7 +14,7 @@ pub mod track;
 pub use api::{
   HostCall, HostRequest, HostResponse, Lifecycle, NotifyKind, Outgoing, PickResult, PluginEvent,
 };
-pub use consent::{Consent, ConsentState};
+pub use consent::{Consent, ConsentChange, ConsentState};
 pub use host::PluginHost;
 pub use manifest::{Manifest, ManifestError, Permission, PluginSource};
 pub use runtime::threads_spawned;

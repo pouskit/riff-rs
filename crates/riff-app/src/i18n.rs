@@ -657,6 +657,7 @@ pub const UI_KEYS: &[&str] = &[
   "No permission",
   "Error",
   "Changed since you enabled it. Check its permissions, then enable it again.",
+  "This plugin has just changed. Check its permissions, then enable it again.",
   "JavaScript plugin from Riff, incompatible. See docs/plugins/PORTING.md to port it to Rhai.",
   "queue: read and add to the play queue",
   "library: read favorites and history",

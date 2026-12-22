@@ -16,6 +16,8 @@ pub enum PluginKind {
   Native {
     manifest: Manifest,
     consent: ConsentState,
+    /// Hash of the source these permissions were read from: the only one the user can enable.
+    hash: String,
   },
   /// `.rhai` rejected: name, size, encoding or header.
   Invalid(String),
@@ -33,9 +35,10 @@ pub struct PluginEntry {
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Scan {
   pub entries: Vec<PluginEntry>,
-  pub consent: Consent,
-  /// Plugins consented with their current source: to activate.
-  pub granted: Vec<PluginSource>,
+  /// Content of the consent file. `None`: it exists but cannot be read for now.
+  pub consent: Option<Consent>,
+  /// Every valid plugin, consented or not.
+  pub sources: Vec<PluginSource>,
 }
 
 /// First launch (no consent file): writes the `hello.rhai` example, disabled.
@@ -56,7 +59,8 @@ fn first_launch(dir: &Path) {
 #[must_use]
 pub fn scan(dir: &Path) -> Scan {
   first_launch(dir);
-  let consent = Consent::load(&dir.join(CONSENT_FILE));
+  let consent = Consent::load(&dir.join(CONSENT_FILE)).ok();
+  let accepted = consent.clone().unwrap_or_default();
   let mut names: Vec<String> = fs::read_dir(dir)
     .map(|entries| {
       entries
@@ -85,15 +89,13 @@ pub fn scan(dir: &Path) -> Scan {
     }
     let kind = match manifest::load(dir, &file) {
       Ok(source) => {
-        let state = scan.consent.state(&source);
-        let manifest = source.manifest.clone();
-        if state == ConsentState::Granted {
-          scan.granted.push(source);
-        }
-        PluginKind::Native {
-          manifest,
-          consent: state,
-        }
+        let kind = PluginKind::Native {
+          manifest: source.manifest.clone(),
+          consent: accepted.state(&source),
+          hash: source.hash.clone(),
+        };
+        scan.sources.push(source);
+        kind
       }
       Err(err) => PluginKind::Invalid(err.to_string()),
     };
@@ -162,9 +164,8 @@ mod tests {
     assert_eq!(scan.entries[0].file, HELLO_FILE);
     assert!(matches!(
       &scan.entries[0].kind,
-      PluginKind::Native { consent: ConsentState::Off, manifest } if manifest.name == "Hello"
+      PluginKind::Native { consent: ConsentState::Off, manifest, .. } if manifest.name == "Hello"
     ));
-    assert!(scan.granted.is_empty());
     fs::remove_file(dir.join(HELLO_FILE)).unwrap();
     assert!(super::scan(&dir).entries.is_empty(), "not rewritten");
   }
@@ -202,15 +203,16 @@ mod tests {
     consent.save(&dir.join(CONSENT_FILE)).unwrap();
     fs::write(dir.join("b.rhai"), "// @name B\n// @permissions search\n").unwrap();
     let scan = scan(&dir);
-    let granted: Vec<&str> = scan.granted.iter().map(|s| s.file.as_str()).collect();
-    assert_eq!(granted, ["a.rhai"]);
-    assert!(matches!(
-      scan.entries[1].kind,
-      PluginKind::Native {
-        consent: ConsentState::Changed,
-        ..
-      }
-    ));
+    let states: Vec<_> = scan
+      .entries
+      .iter()
+      .zip(&scan.sources)
+      .map(|(entry, source)| match &entry.kind {
+        PluginKind::Native { consent, hash, .. } if *hash == source.hash => *consent,
+        other => panic!("{other:?}"),
+      })
+      .collect();
+    assert_eq!(states, [ConsentState::Granted, ConsentState::Changed]);
   }
 
   #[test]

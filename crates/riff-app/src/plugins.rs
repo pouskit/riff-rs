@@ -4,15 +4,16 @@ use crate::app::{App, Effect};
 use crate::user_data::Track;
 use crate::widgets::toast::ToastKind;
 use iced::futures::stream::{self, BoxStream, StreamExt};
+use riff_core::persist::update_with;
 use riff_plugins::api::PICK_BUDGET;
 use riff_plugins::{
-  Consent, HostRequest, HostResponse, Lifecycle, NotifyKind, Outgoing, PickResult, PluginEntry,
-  PluginEvent, PluginSource, Scan, track as plugin_track,
+  Consent, ConsentChange, ConsentState, HostRequest, HostResponse, Lifecycle, NotifyKind, Outgoing,
+  PickResult, PluginEntry, PluginEvent, PluginKind, PluginSource, Scan, track as plugin_track,
 };
 use serde_json::{Value, json};
 use std::collections::{HashMap, HashSet};
 use std::hash::{Hash, Hasher};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 use tokio::sync::mpsc;
 
@@ -41,9 +42,15 @@ pub struct PluginsState {
   pub names: HashMap<String, String>,
   /// Last error of each plugin.
   pub errors: HashMap<String, String>,
+  /// Read from the file once, then authoritative: a scan started before a click never undoes it.
   pub consent: Consent,
+  consent_read: bool,
   /// Contents of the plugins folder, read when the category opens.
   pub entries: Vec<PluginEntry>,
+  /// Last scan asked for: the answers of the earlier ones are ignored.
+  scan: u64,
+  /// Plugins being enabled, with the hash shown when the user clicked.
+  enabling: HashMap<String, String>,
   last_track_gen: u64,
   last_playing: bool,
 }
@@ -57,7 +64,7 @@ pub enum PluginMessage {
   Picked(u64, PickResult),
   /// Rereads the plugins folder.
   Scan,
-  Scanned(Box<Scan>),
+  Scanned(u64, Box<Scan>),
   /// Activation (after reading the displayed permissions) or deactivation.
   Toggle(String, bool),
   Loaded(Result<Box<PluginSource>, String>),
@@ -309,10 +316,8 @@ impl App {
         self.plugins.errors.remove(file);
         Vec::new()
       }
-      Lifecycle::Stopped { file } => {
-        self.plugins.names.remove(file);
-        Vec::new()
-      }
+      // Every stop is asked for here, which already forgot the name: this one may be that of a restarted plugin.
+      Lifecycle::Stopped { .. } => Vec::new(),
       Lifecycle::Error { file, message } => {
         tracing::warn!(plugin = %file, "{}", riff_core::logging::redact(message));
         self.plugins.errors.insert(file.clone(), message.clone());
@@ -328,10 +333,10 @@ impl App {
         let text = format!("{} disabled: {reason}", self.plugin_name(file));
         self.plugins.errors.insert(file.clone(), reason.clone());
         self.plugins.names.remove(file);
-        self.plugins.consent.disable(file, reason);
-        let mut effects = vec![Effect::SavePluginConsent(Box::new(
-          self.plugins.consent.clone(),
-        ))];
+        let mut effects = vec![self.change_consent(ConsentChange::Disable {
+          file: file.clone(),
+          reason: reason.clone(),
+        })];
         effects.extend(self.update(crate::app::Message::ShowToast(
           text,
           ToastKind::Warning,
@@ -342,12 +347,73 @@ impl App {
     }
   }
 
-  fn save_consent(&self) -> Effect {
-    Effect::SavePluginConsent(Box::new(self.plugins.consent.clone()))
+  fn change_consent(&mut self, change: ConsentChange) -> Effect {
+    self.plugins.consent.apply(&change);
+    Effect::SavePluginConsent(change)
+  }
+
+  /// Rereads the plugins folder. Only the answer of the last scan counts.
+  pub(crate) const fn scan_plugins(&mut self) -> Effect {
+    self.plugins.scan = self.next_unique();
+    Effect::ScanPlugins(self.plugins.scan)
   }
 
   fn plugin_toast(&mut self, text: String, kind: ToastKind) -> Vec<Effect> {
     self.update(crate::app::Message::ShowToast(text, kind, None))
+  }
+
+  /// Hash of the source whose permissions are shown.
+  fn shown_hash(&self, file: &str) -> Option<String> {
+    self
+      .plugins
+      .entries
+      .iter()
+      .find_map(|entry| match &entry.kind {
+        PluginKind::Native { hash, .. } if entry.file == file => Some(hash.clone()),
+        _ => None,
+      })
+  }
+
+  /// Contents of the folder: the states follow the consent in memory, an active plugin whose file is gone or no longer
+  /// the accepted one stops.
+  fn plugins_scanned(&mut self, id: u64, scan: Scan) -> Vec<Effect> {
+    if id != self.plugins.scan {
+      return Vec::new();
+    }
+    let Scan {
+      mut entries,
+      consent,
+      mut sources,
+    } = scan;
+    let state = &mut self.plugins;
+    if !state.consent_read
+      && let Some(read) = consent
+    {
+      state.consent_read = true;
+      // Enabled while the file could not be read: kept.
+      let since = std::mem::replace(&mut state.consent, read);
+      state.consent.enabled.extend(since.enabled);
+    }
+    for entry in &mut entries {
+      if let PluginKind::Native { consent, hash, .. } = &mut entry.kind {
+        *consent = state.consent.state_of(&entry.file, hash);
+      }
+    }
+    state.entries = entries;
+    sources.retain(|source| state.consent.state(source) == ConsentState::Granted);
+    let mut stopped: Vec<String> = state
+      .names
+      .keys()
+      .filter(|file| !sources.iter().any(|source| source.file == **file))
+      .cloned()
+      .collect();
+    stopped.sort();
+    for file in &stopped {
+      state.names.remove(file);
+    }
+    let mut effects: Vec<Effect> = stopped.into_iter().map(Effect::DeactivatePlugin).collect();
+    effects.extend(self.activate_granted(sources));
+    effects
   }
 
   /// Consented plugins not yet active: activated (launch, or after a reread).
@@ -369,48 +435,61 @@ impl App {
   pub fn update_plugins(&mut self, message: PluginMessage) -> Vec<Effect> {
     match message {
       PluginMessage::Picked(id, result) => self.plugin_picked(id, result),
-      PluginMessage::Scan => vec![Effect::ScanPlugins],
-      PluginMessage::Scanned(scan) => {
-        let Scan {
-          entries,
-          consent,
-          granted,
-        } = *scan;
-        self.plugins.entries = entries;
-        self.plugins.consent = consent;
-        self.activate_granted(granted)
+      PluginMessage::Scan => vec![self.scan_plugins()],
+      PluginMessage::Scanned(id, scan) => self.plugins_scanned(id, *scan),
+      PluginMessage::Toggle(file, true) => {
+        let Some(hash) = self.shown_hash(&file) else {
+          return vec![self.scan_plugins()];
+        };
+        self.plugins.enabling.insert(file.clone(), hash);
+        vec![Effect::LoadPlugin(file)]
       }
-      PluginMessage::Toggle(file, true) => vec![Effect::LoadPlugin(file)],
       PluginMessage::Toggle(file, false) => {
-        self.plugins.consent.revoke(&file);
+        self.plugins.enabling.remove(&file);
         self.plugins.names.remove(&file);
         vec![
-          Effect::DeactivatePlugin(file),
-          self.save_consent(),
-          Effect::ScanPlugins,
+          Effect::DeactivatePlugin(file.clone()),
+          self.change_consent(ConsentChange::Revoke(file)),
+          self.scan_plugins(),
         ]
       }
       PluginMessage::Loaded(Ok(source)) => {
-        // Consent applies to the source read now: the one that will be executed.
-        self.plugins.consent.grant(&source);
+        // Disabled or removed since the click.
+        let Some(shown) = self.plugins.enabling.remove(&source.file) else {
+          return Vec::new();
+        };
+        // Consent applies to the source read now, the one that will be executed: it must be the one shown.
+        if shown != source.hash {
+          let text = self
+            .i18n
+            .t("This plugin has just changed. Check its permissions, then enable it again.");
+          let mut effects = vec![self.scan_plugins()];
+          effects.extend(self.plugin_toast(text, ToastKind::Warning));
+          return effects;
+        }
         self.plugins.errors.remove(&source.file);
-        let mut effects = vec![self.save_consent()];
+        let mut effects = vec![self.change_consent(ConsentChange::Grant {
+          file: source.file.clone(),
+          hash: source.hash.clone(),
+        })];
+        // An older version may still run: the host replaces it.
+        self.plugins.names.remove(&source.file);
         effects.extend(self.activate_granted(vec![*source]));
-        effects.push(Effect::ScanPlugins);
+        effects.push(self.scan_plugins());
         effects
       }
       PluginMessage::Loaded(Err(reason)) => self.plugin_toast(reason, ToastKind::Error),
       PluginMessage::Remove(file) => {
+        self.plugins.enabling.remove(&file);
         self.plugins.names.remove(&file);
-        self.plugins.consent.forget(&file);
         vec![
           Effect::DeactivatePlugin(file.clone()),
-          self.save_consent(),
+          self.change_consent(ConsentChange::Forget(file.clone())),
           Effect::RemovePlugin(file),
         ]
       }
       PluginMessage::Removed(file, result) => {
-        let mut effects = vec![Effect::ScanPlugins];
+        let mut effects = vec![self.scan_plugins()];
         if let Err(reason) = result {
           effects.extend(self.plugin_toast(format!("{file} : {reason}"), ToastKind::Error));
         }
@@ -418,7 +497,7 @@ impl App {
       }
       PluginMessage::Import => vec![Effect::PickPlugins],
       PluginMessage::Imported(results) => {
-        let mut effects = vec![Effect::ScanPlugins];
+        let mut effects = vec![self.scan_plugins()];
         for result in results {
           let (text, kind) = match result {
             Ok(file) => (format!("Plugin imported: {file}"), ToastKind::Success),
@@ -463,6 +542,53 @@ pub fn state_dir() -> std::path::PathBuf {
 #[must_use]
 pub fn consent_path() -> std::path::PathBuf {
   plugins_dir().join(riff_plugins::consent::CONSENT_FILE)
+}
+
+/// Decisions waiting for the consent file, in the order of the clicks: the writes run on parallel threads.
+#[derive(Debug)]
+pub struct ConsentWriter {
+  pending: Mutex<Vec<ConsentChange>>,
+  writing: Mutex<()>,
+}
+
+pub static CONSENT: ConsentWriter = ConsentWriter::new();
+
+impl ConsentWriter {
+  const fn new() -> Self {
+    Self {
+      pending: Mutex::new(Vec::new()),
+      writing: Mutex::new(()),
+    }
+  }
+
+  fn pending(&self) -> MutexGuard<'_, Vec<ConsentChange>> {
+    self.pending.lock().unwrap_or_else(PoisonError::into_inner)
+  }
+
+  pub fn push(&self, change: ConsentChange) {
+    self.pending().push(change);
+  }
+
+  /// Applies the waiting decisions to the file as it is now.
+  ///
+  /// # Errors
+  /// File unreadable or not writable: the decisions stay for the next write.
+  pub fn flush(&self, path: &std::path::Path) -> std::io::Result<()> {
+    let _turn = self.writing.lock().unwrap_or_else(PoisonError::into_inner);
+    let changes = std::mem::take(&mut *self.pending());
+    if changes.is_empty() {
+      return Ok(());
+    }
+    let written = update_with(path, Consent::parse, |consent| {
+      for change in &changes {
+        consent.apply(change);
+      }
+    });
+    if written.is_err() {
+      self.pending().splice(0..0, changes);
+    }
+    written
+  }
 }
 
 /// Plugin thread messages, consumed once by the subscription. No relay thread:
@@ -827,20 +953,239 @@ mod tests {
     app.update(Message::Plugin(message))
   }
 
+  /// The folder as a scan reads it, with what the consent file says.
+  fn folder(sources: &[&PluginSource], consent: &Consent) -> Box<Scan> {
+    folder_read(sources, Some(consent))
+  }
+
+  fn folder_read(sources: &[&PluginSource], read: Option<&Consent>) -> Box<Scan> {
+    let consent = read.cloned().unwrap_or_default();
+    Box::new(Scan {
+      entries: sources
+        .iter()
+        .map(|source| PluginEntry {
+          file: source.file.clone(),
+          kind: PluginKind::Native {
+            manifest: source.manifest.clone(),
+            consent: consent.state(source),
+            hash: source.hash.clone(),
+          },
+        })
+        .collect(),
+      consent: read.cloned(),
+      sources: sources.iter().map(|source| (*source).clone()).collect(),
+    })
+  }
+
+  /// Asks for a scan and answers it.
+  fn scanned(app: &mut App, sources: &[&PluginSource], consent: &Consent) -> Vec<Effect> {
+    let effects = plugin(app, PluginMessage::Scan);
+    let [Effect::ScanPlugins(id)] = effects[..] else {
+      panic!("{effects:?}");
+    };
+    plugin(app, PluginMessage::Scanned(id, folder(sources, consent)))
+  }
+
+  /// Shows `source`, then enables it.
+  fn enable(app: &mut App, source: &PluginSource) -> Vec<Effect> {
+    scanned(app, &[source], &Consent::default());
+    plugin(app, PluginMessage::Toggle(source.file.clone(), true));
+    plugin(app, PluginMessage::Loaded(Ok(Box::new(source.clone()))))
+  }
+
+  fn shown_state(app: &App) -> ConsentState {
+    match &app.plugins.entries[0].kind {
+      PluginKind::Native { consent, .. } => *consent,
+      other => panic!("{other:?}"),
+    }
+  }
+
+  #[test]
+  fn a_scan_that_read_the_old_consent_does_not_restart_a_disabled_plugin() {
+    let mut app = app();
+    let a = source("a.rhai", "// @name A\n");
+    enable(&mut app, &a);
+    let mut old = Consent::default();
+    old.grant(&a);
+    let effects = plugin(&mut app, PluginMessage::Toggle("a.rhai".into(), false));
+    let Some(Effect::ScanPlugins(id)) = effects.last() else {
+      panic!("{effects:?}");
+    };
+    // The consent file is not written yet: this scan still reads "enabled".
+    let effects = plugin(&mut app, PluginMessage::Scanned(*id, folder(&[&a], &old)));
+    assert!(effects.is_empty(), "{effects:?}");
+    assert_eq!(shown_state(&app), ConsentState::Off);
+    assert!(app.plugins.consent.enabled.is_empty());
+  }
+
+  #[test]
+  fn only_the_last_scan_counts() {
+    let mut app = app();
+    let (old, new) = (
+      source("a.rhai", "// @name A\n"),
+      source("a.rhai", "// @name A2\n"),
+    );
+    enable(&mut app, &old);
+    let late = plugin(&mut app, PluginMessage::Scan);
+    let [Effect::ScanPlugins(late)] = late[..] else {
+      panic!("{late:?}");
+    };
+    enable(&mut app, &new);
+    // Started before the new version was enabled: it must not stop it.
+    let consent = app.plugins.consent.clone();
+    let effects = plugin(
+      &mut app,
+      PluginMessage::Scanned(late, folder(&[&old], &consent)),
+    );
+    assert!(effects.is_empty(), "{effects:?}");
+    assert!(app.plugins.names.contains_key("a.rhai"));
+  }
+
+  #[test]
+  fn a_plugin_replaced_or_missing_on_disk_stops() {
+    for replaced in [true, false] {
+      let mut app = app();
+      let old = source("a.rhai", "// @name A\n");
+      enable(&mut app, &old);
+      let new = source("a.rhai", "// @name A\n// @permissions library\n");
+      let consent = app.plugins.consent.clone();
+      let sources: &[&PluginSource] = if replaced { &[&new] } else { &[] };
+      let effects = scanned(&mut app, sources, &consent);
+      assert_eq!(effects, [Effect::DeactivatePlugin("a.rhai".into())]);
+      assert!(app.plugins.names.is_empty());
+      if replaced {
+        assert_eq!(shown_state(&app), ConsentState::Changed);
+        // Enabling it again runs the new code.
+        let effects = enable(&mut app, &new);
+        assert!(effects.contains(&Effect::ActivatePlugin(Box::new(new))));
+      }
+    }
+  }
+
+  #[test]
+  fn a_file_that_changed_after_it_was_shown_is_not_enabled() {
+    let mut app = app();
+    let shown = source("a.rhai", "// @name A\n");
+    let swapped = source("a.rhai", "// @name A\n// @permissions library\n");
+    scanned(&mut app, &[&shown], &Consent::default());
+    plugin(&mut app, PluginMessage::Toggle("a.rhai".into(), true));
+    // A scan may even show the new permissions before the file is loaded: the click was on the old ones.
+    scanned(&mut app, &[&swapped], &Consent::default());
+    let effects = plugin(&mut app, PluginMessage::Loaded(Ok(Box::new(swapped))));
+    assert!(app.plugins.consent.enabled.is_empty());
+    assert!(app.plugins.names.is_empty());
+    assert!(!effects.iter().any(|effect| matches!(
+      effect,
+      Effect::ActivatePlugin(_) | Effect::SavePluginConsent(_)
+    )));
+    assert!(
+      effects
+        .iter()
+        .any(|effect| matches!(effect, Effect::ScanPlugins(_)))
+    );
+    assert!(app.toasts.active.is_some(), "the refusal is said");
+  }
+
+  #[test]
+  fn a_plugin_removed_while_it_loads_is_not_enabled() {
+    let mut app = app();
+    let a = source("a.rhai", "// @name A\n");
+    scanned(&mut app, &[&a], &Consent::default());
+    plugin(&mut app, PluginMessage::Toggle("a.rhai".into(), true));
+    plugin(&mut app, PluginMessage::Remove("a.rhai".into()));
+    assert!(plugin(&mut app, PluginMessage::Loaded(Ok(Box::new(a)))).is_empty());
+    assert!(app.plugins.consent.enabled.is_empty());
+  }
+
+  #[test]
+  fn the_late_end_of_the_old_thread_does_not_forget_the_restarted_plugin() {
+    let mut app = app();
+    let a = source("a.rhai", "// @name A\n");
+    enable(&mut app, &a);
+    plugin(&mut app, PluginMessage::Toggle("a.rhai".into(), false));
+    enable(&mut app, &a);
+    app.plugin_lifecycle(&Lifecycle::Stopped {
+      file: "a.rhai".into(),
+    });
+    assert_eq!(app.plugins.names["a.rhai"], "A");
+  }
+
+  #[test]
+  fn a_decision_is_written_without_undoing_those_of_another_riff() {
+    let dir = crate::test_temp::TempDir::new("consent-writes");
+    let path = dir.join("riff-plugins.json");
+    let writer = ConsentWriter::new();
+    let grant = |file: &str| ConsentChange::Grant {
+      file: file.into(),
+      hash: "h".into(),
+    };
+    writer.push(grant("a.rhai"));
+    writer.push(grant("b.rhai"));
+    writer.push(ConsentChange::Revoke("b.rhai".into()));
+    writer.flush(&path).unwrap();
+    writer.flush(&path).unwrap();
+    let enabled = || -> Vec<String> {
+      let consent = Consent::load(&path).unwrap();
+      consent.enabled.into_keys().collect()
+    };
+    assert_eq!(enabled(), ["a.rhai"], "in the order of the clicks");
+    // Another Riff disables `a`, then this one enables `c`.
+    Consent::default().save(&path).unwrap();
+    writer.push(grant("c.rhai"));
+    writer.flush(&path).unwrap();
+    assert_eq!(enabled(), ["c.rhai"]);
+  }
+
+  #[test]
+  fn a_decision_that_could_not_be_written_waits_for_the_next_write() {
+    let dir = crate::test_temp::TempDir::new("consent-locked");
+    let path = dir.join("riff-plugins.json");
+    let writer = ConsentWriter::new();
+    writer.push(ConsentChange::Revoke("a.rhai".into()));
+    // A folder in place of the file cannot be read.
+    std::fs::create_dir(&path).unwrap();
+    assert!(writer.flush(&path).is_err());
+    assert_eq!(writer.pending().len(), 1);
+  }
+
+  #[test]
+  fn a_consent_that_cannot_be_read_is_read_again_later() {
+    let mut app = app();
+    let (a, b) = (
+      source("a.rhai", "// @name A\n"),
+      source("b.rhai", "// @name B\n"),
+    );
+    plugin(&mut app, PluginMessage::Scan);
+    let id = app.plugins.scan;
+    let effects = plugin(
+      &mut app,
+      PluginMessage::Scanned(id, folder_read(&[&a, &b], None)),
+    );
+    assert!(effects.is_empty(), "nothing runs without a known consent");
+    plugin(&mut app, PluginMessage::Toggle("b.rhai".into(), true));
+    plugin(&mut app, PluginMessage::Loaded(Ok(Box::new(b.clone()))));
+    let mut disk = Consent::default();
+    disk.grant(&a);
+    let effects = scanned(&mut app, &[&a, &b], &disk);
+    assert_eq!(effects, [Effect::ActivatePlugin(Box::new(a))]);
+    assert_eq!(app.plugins.names.len(), 2);
+  }
+
   #[test]
   fn enabling_reads_the_file_again_then_grants_the_consent_and_activates() {
     let mut app = app();
+    let loaded = source("a.rhai", "// @name A\n// @permissions notify\n");
+    scanned(&mut app, &[&loaded], &Consent::default());
     assert_eq!(
       plugin(&mut app, PluginMessage::Toggle("a.rhai".into(), true)),
       vec![Effect::LoadPlugin("a.rhai".into())]
     );
-    let loaded = source("a.rhai", "// @name A\n// @permissions notify\n");
     let effects = plugin(
       &mut app,
       PluginMessage::Loaded(Ok(Box::new(loaded.clone()))),
     );
     assert!(
-      matches!(&effects[0], Effect::SavePluginConsent(consent) if consent.enabled["a.rhai"] == loaded.hash)
+      matches!(&effects[0], Effect::SavePluginConsent(ConsentChange::Grant { hash, .. }) if *hash == loaded.hash)
     );
     assert!(effects.contains(&Effect::ActivatePlugin(Box::new(loaded))));
     assert_eq!(app.plugins.names["a.rhai"], "A");
@@ -849,13 +1194,10 @@ mod tests {
   #[test]
   fn disabling_revokes_the_consent_and_stops_the_plugin() {
     let mut app = app();
-    let loaded = source("a.rhai", "// @name A\n");
-    plugin(&mut app, PluginMessage::Loaded(Ok(Box::new(loaded))));
+    enable(&mut app, &source("a.rhai", "// @name A\n"));
     let effects = plugin(&mut app, PluginMessage::Toggle("a.rhai".into(), false));
     assert_eq!(effects[0], Effect::DeactivatePlugin("a.rhai".into()));
-    assert!(
-      matches!(&effects[1], Effect::SavePluginConsent(consent) if consent.enabled.is_empty())
-    );
+    assert!(effects[1] == Effect::SavePluginConsent(ConsentChange::Revoke("a.rhai".into())));
     assert!(!app.plugins.names.contains_key("a.rhai"));
   }
 
@@ -863,22 +1205,20 @@ mod tests {
   fn a_scan_activates_granted_plugins_once() {
     let mut app = app();
     let granted = source("a.rhai", "// @name A\n");
-    let scan = Scan {
-      granted: vec![granted.clone()],
-      ..Scan::default()
-    };
-    let effects = plugin(&mut app, PluginMessage::Scanned(Box::new(scan.clone())));
-    assert_eq!(effects, vec![Effect::ActivatePlugin(Box::new(granted))]);
-    assert!(plugin(&mut app, PluginMessage::Scanned(Box::new(scan))).is_empty());
+    let mut consent = Consent::default();
+    consent.grant(&granted);
+    let effects = scanned(&mut app, &[&granted], &consent);
+    assert_eq!(
+      effects,
+      vec![Effect::ActivatePlugin(Box::new(granted.clone()))]
+    );
+    assert!(scanned(&mut app, &[&granted], &consent).is_empty());
   }
 
   #[test]
   fn removing_stops_forgets_and_deletes() {
     let mut app = app();
-    plugin(
-      &mut app,
-      PluginMessage::Loaded(Ok(Box::new(source("a.rhai", "// @name A\n")))),
-    );
+    enable(&mut app, &source("a.rhai", "// @name A\n"));
     let effects = plugin(&mut app, PluginMessage::Remove("a.rhai".into()));
     assert_eq!(effects[0], Effect::DeactivatePlugin("a.rhai".into()));
     assert_eq!(effects[2], Effect::RemovePlugin("a.rhai".into()));
@@ -895,7 +1235,7 @@ mod tests {
         Err("invalid file name: évil.rhai".into()),
       ]),
     );
-    assert_eq!(effects[0], Effect::ScanPlugins);
+    assert!(matches!(effects[0], Effect::ScanPlugins(_)));
     assert!(app.plugins.consent.enabled.is_empty());
     assert!(app.plugins.names.is_empty());
   }
@@ -910,7 +1250,7 @@ mod tests {
       reason: "3 failures".into(),
     });
     assert!(
-      matches!(&effects[0], Effect::SavePluginConsent(consent) if consent.enabled.is_empty())
+      matches!(&effects[0], Effect::SavePluginConsent(ConsentChange::Disable { file, .. }) if file == "p.rhai")
     );
     assert_eq!(app.plugins.errors["p.rhai"], "3 failures");
   }

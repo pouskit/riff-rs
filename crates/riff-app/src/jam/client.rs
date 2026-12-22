@@ -132,6 +132,20 @@ fn resolve_cause(err: TransportError) -> EndCause {
   }
 }
 
+/// Reads a code again during a reconnection. Returns why the code leads nowhere, if it does.
+/// The host keeps its key for the whole jam: another one is someone else, who published under the same code.
+fn retarget(target: &mut Target, resolved: Result<Target, TransportError>) -> Option<EndCause> {
+  match resolved {
+    Ok(found) if found.same_host(target) => {
+      *target = found;
+      None
+    }
+    Ok(_) => Some(EndCause::CodeNotFound),
+    Err(err @ (TransportError::NotFound | TransportError::Stale)) => Some(resolve_cause(err)),
+    Err(_) => None,
+  }
+}
+
 struct Guest {
   dialer: Dialer,
   /// Guest input: a short code is resolved again after a reconnection failure.
@@ -342,14 +356,7 @@ impl Guest {
       if index > 0 {
         match interruptible(commands, self.dialer.resolve(&self.lookup)).await {
           None => return Err(EndCause::Stopped),
-          Some(Ok(target)) => {
-            self.target = target;
-            unresolved = None;
-          }
-          Some(Err(err @ (TransportError::NotFound | TransportError::Stale))) => {
-            unresolved = Some(resolve_cause(err));
-          }
-          Some(Err(_)) => unresolved = None,
+          Some(resolved) => unresolved = retarget(&mut self.target, resolved),
         }
       }
       match interruptible(commands, self.establish()).await {
@@ -443,5 +450,36 @@ impl Failure {
       Self::Transport(err) => EndCause::Transport(err),
       Self::Lost => EndCause::Lost,
     }
+  }
+}
+
+#[cfg(test)]
+mod tests {
+  use super::super::memory::Hub;
+  use super::*;
+
+  /// The rendezvous key comes from a short code, that others may guess: only the host of this jam is trusted again.
+  #[test]
+  fn a_reconnection_never_moves_to_another_host() {
+    let transport = Transport::Memory(Hub::new());
+    let room = |digit: &str| digit.repeat(32);
+    let parse = |ticket: String| transport.parse(&ticket).unwrap();
+    let mut target = parse(format!("riffmem1-{}", room("a")));
+    let foreign = parse(format!("riffmem2-{}", room("b")));
+    assert_eq!(
+      retarget(&mut target, Ok(foreign)),
+      Some(EndCause::CodeNotFound)
+    );
+    assert_eq!(target.room.to_hex(), room("a"), "the known host stays");
+    let same = parse(format!("riffmem1-{}", room("a")));
+    assert_eq!(retarget(&mut target, Ok(same)), None);
+    assert_eq!(
+      retarget(&mut target, Err(TransportError::Stale)),
+      Some(EndCause::CodeStale)
+    );
+    assert_eq!(
+      retarget(&mut target, Err(TransportError::Unreachable)),
+      None
+    );
   }
 }

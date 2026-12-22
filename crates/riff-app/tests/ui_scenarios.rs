@@ -19,7 +19,7 @@ use riff_app::user_data::{Playlist, Track, UserData};
 use riff_app::window::PersistedWindowState;
 use riff_audio::{AudioError, Event as AudioEvent, Source};
 use riff_core::secrets::MemoryStore;
-use riff_plugins::{HostRequest, NotifyKind};
+use riff_plugins::{ConsentChange, HostRequest, NotifyKind};
 use std::fs;
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -521,6 +521,24 @@ fn enabling_a_plugin_then_playing_notifying_and_disabling_it() {
 
   let code = "// @name Bonjour\n// @permissions notify\n";
   let source = riff_plugins::manifest::from_bytes("hello.rhai", code.as_bytes()).unwrap();
+  let [Effect::ScanPlugins(scan)] = app.update(Message::Plugin(PluginMessage::Scan))[..] else {
+    panic!("one scan");
+  };
+  app.update(Message::Plugin(PluginMessage::Scanned(
+    scan,
+    Box::new(riff_plugins::Scan {
+      entries: vec![riff_plugins::PluginEntry {
+        file: source.file.clone(),
+        kind: riff_plugins::PluginKind::Native {
+          manifest: source.manifest.clone(),
+          consent: riff_plugins::ConsentState::Off,
+          hash: source.hash.clone(),
+        },
+      }],
+      sources: vec![source.clone()],
+      ..riff_plugins::Scan::default()
+    }),
+  )));
   assert_eq!(
     app.update(Message::Plugin(PluginMessage::Toggle(
       "hello.rhai".into(),
@@ -532,10 +550,14 @@ fn enabling_a_plugin_then_playing_notifying_and_disabling_it() {
     source.clone(),
   )))));
   assert!(
-    matches!(&effects[0], Effect::SavePluginConsent(consent) if consent.enabled["hello.rhai"] == source.hash)
+    matches!(&effects[0], Effect::SavePluginConsent(ConsentChange::Grant { hash, .. }) if *hash == source.hash)
   );
   assert!(effects.contains(&Effect::ActivatePlugin(Box::new(source.clone()))));
-  assert!(effects.contains(&Effect::ScanPlugins));
+  assert!(
+    effects
+      .iter()
+      .any(|effect| matches!(effect, Effect::ScanPlugins(_)))
+  );
   assert_eq!(app.plugins.names["hello.rhai"], "Bonjour");
 
   // `Program` copies the host state into the application; here by hand.
@@ -567,7 +589,10 @@ fn enabling_a_plugin_then_playing_notifying_and_disabling_it() {
     false,
   )));
   assert_eq!(effects[0], Effect::DeactivatePlugin("hello.rhai".into()));
-  assert!(matches!(&effects[1], Effect::SavePluginConsent(consent) if consent.enabled.is_empty()));
+  assert_eq!(
+    effects[1],
+    Effect::SavePluginConsent(ConsentChange::Revoke("hello.rhai".into()))
+  );
   assert!(!app.plugins.names.contains_key("hello.rhai"));
   app.plugins.active = false;
   assert!(app.plugin_events().is_empty());

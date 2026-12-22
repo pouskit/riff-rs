@@ -1607,7 +1607,9 @@ fn plugin_card<'a>(app: &'a App, p: Palette, entry: &'a PluginEntry) -> Element<
     app.i18n.t("Delete"),
   );
   match &entry.kind {
-    PluginKind::Native { manifest, consent } => {
+    PluginKind::Native {
+      manifest, consent, ..
+    } => {
       let on = *consent == ConsentState::Granted && app.plugins.names.contains_key(&file);
       let mut title = manifest.name.clone();
       if !manifest.version.is_empty() {
