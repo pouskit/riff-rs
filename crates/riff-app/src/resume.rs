@@ -832,9 +832,9 @@ mod tests {
     let mut app = app();
     let mut saved = state(&["a", "b", "c"], 1);
     saved.radio = true;
-    saved.radio_seed = Some(track("seed"));
+    saved.radio_seed = Some(track("SXoQHp2cQQc"));
     app.restore_playback(restore(saved, Duration::ZERO), false);
-    assert_eq!(app.player.radio_seed, Some(track("seed")));
+    assert_eq!(app.player.radio_seed, Some(track("SXoQHp2cQQc")));
     assert_eq!(app.player.radio_continuation, None);
     let effects = app.update(Message::Player(PlayerMessage::Next));
     let request = effects.iter().find_map(|effect| match effect {
@@ -846,7 +846,7 @@ mod tests {
     let (path, body) = request.expect("refill request");
     assert_eq!(path, "/api/radio");
     let body: Value = serde_json::from_str(&body).unwrap();
-    assert_eq!(body["videoId"], "seed");
+    assert_eq!(body["videoId"], "SXoQHp2cQQc");
     assert!(body.get("continuation").is_none());
   }
 

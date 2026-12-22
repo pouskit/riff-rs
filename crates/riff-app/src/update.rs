@@ -21,7 +21,7 @@ use crate::widgets::menu::{Menu, MenuItem};
 use crate::widgets::toast::ToastKind;
 use riff_audio::{AudioError, Event as AudioEvent};
 use riff_core::discovery::base_track_key;
-use riff_core::util::{get_track_normalized_key, now_millis};
+use riff_core::util::{get_track_normalized_key, now_millis, strip_youtube_topic};
 use serde_json::{Value, json};
 use std::collections::HashSet;
 use std::time::{Duration, Instant};
@@ -757,6 +757,8 @@ impl App {
       return self.apply_next(step, None);
     }
     let step = self.player.append_autoplay(found.tracks);
+    // A request of an older radio may still be in flight: its reply is dropped and does not clear the flag.
+    self.ui.radio_loading = false;
     let mut effects = Vec::new();
     if let Some(seed) = found.seed {
       effects.push(self.radio_toast(&seed));
@@ -772,11 +774,11 @@ impl App {
   fn radio_avoid(&self, avoid: &Value) -> Value {
     let queue = &self.player.queue;
     let tail = queue.len().saturating_sub(60);
+    // Same key as the core (`is_candidate_avoided`): any other form never matches.
     let radio_key = |track: &Track| {
-      format!(
-        "{}::{}",
-        track.artist.as_deref().unwrap_or("").trim().to_lowercase(),
-        track.title.as_deref().unwrap_or("").trim().to_lowercase()
+      get_track_normalized_key(
+        &strip_youtube_topic(track.artist.as_deref().unwrap_or("")),
+        track.title.as_deref().unwrap_or(""),
       )
     };
     let merged = |recent: Vec<String>, known: &Value| {
@@ -841,10 +843,10 @@ impl App {
       return Vec::new();
     }
     self.ui.radio_loading = true;
+    let tag = ReplyTag::RadioRefill(self.player.radio_gen);
     if let Some(seed) = &self.player.radio_seed {
       let avoid = self.data.wave_avoid(now_ms());
       let body = self.radio_body(seed, self.player.radio_continuation.as_deref(), &avoid);
-      let tag = ReplyTag::TrackRadio(self.player.radio_gen);
       return vec![post_json(tag, "/api/radio", &body)];
     }
     // Same body as the home: without liked tracks or profile, the engine suggests the liked tracks and their artists again.
@@ -852,15 +854,16 @@ impl App {
     let avoid = body["avoid"].take();
     body["platform"] = json!(self.data.platform);
     body["avoid"] = self.radio_avoid(&avoid);
-    vec![post_json(ReplyTag::RadioRefill, "/api/vibe", &body)]
+    vec![post_json(tag, "/api/vibe", &body)]
   }
 
-  /// `generation`: the radio the request was sent for (`None`: "For you").
-  fn radio_reply(&mut self, result: Result<Value, String>, generation: Option<u64>) -> Vec<Effect> {
-    if generation.is_some_and(|sent| sent != self.player.radio_gen || !self.player.radio) {
+  /// `generation`: the radio the request was sent for.
+  fn radio_reply(&mut self, result: Result<Value, String>, generation: u64) -> Vec<Effect> {
+    if generation != self.player.radio_gen || !self.player.radio {
       // Another radio started since: its own request is in flight and its own reply clears the flag.
       if !self.player.radio {
         self.ui.radio_loading = false;
+        self.ui.radio_waiting = false;
       }
       return Vec::new();
     }
@@ -4115,8 +4118,7 @@ Platform: {}
         }
         Vec::new()
       }
-      ReplyTag::RadioRefill => self.radio_reply(result, None),
-      ReplyTag::TrackRadio(generation) => self.radio_reply(result, Some(generation)),
+      ReplyTag::RadioRefill(generation) => self.radio_reply(result, generation),
       ReplyTag::Releases => self.releases_reply(result),
       ReplyTag::YtmLikes => self.ytm_reply(result),
       ReplyTag::Manage(reply) => self.manage_reply(reply, result),

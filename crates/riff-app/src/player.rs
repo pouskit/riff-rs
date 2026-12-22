@@ -391,6 +391,7 @@ impl PlayerState {
     let start = self.queue.len();
     self.queue.extend(found);
     self.radio = true;
+    self.radio_gen = self.radio_gen.wrapping_add(1);
     self
       .play_index(start)
       .map_or(NextStep::Nothing, |track| NextStep::Play(Box::new(track)))

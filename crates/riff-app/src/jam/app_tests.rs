@@ -1775,7 +1775,7 @@ fn late_radio_and_autoplay_replies_do_not_extend_the_jam_queue() {
   app.ui.radio_waiting = true;
   let reply = serde_json::json!({ "tracks": [{ "id": "r", "title": "Radio", "url": "https://exemple.org/r" }] });
   app.update(Message::Ui(UiMessage::Reply(
-    crate::ui::ReplyTag::RadioRefill,
+    crate::ui::ReplyTag::RadioRefill(app.player.radio_gen),
     Ok(reply),
   )));
   app.ui.autoplay_waiting = true;

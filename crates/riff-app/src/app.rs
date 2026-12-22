@@ -3521,7 +3521,7 @@ fn core_json(
 ) -> Task<Message> {
   Task::future(async move {
     let call = backend.call(path, query.into_iter().collect(), body.map(Into::into));
-    let reply = if matches!(tag, ReplyTag::RadioRefill | ReplyTag::TrackRadio(_)) {
+    let reply = if matches!(tag, ReplyTag::RadioRefill(_)) {
       tokio::time::timeout(RADIO_REFILL_TIMEOUT, call).await
     } else {
       Ok(call.await)
