@@ -10,6 +10,7 @@ use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Once};
+use std::time::Duration;
 use url::Url;
 
 use crate::temp::SharedDir;
@@ -77,12 +78,16 @@ pub fn core_with(dir: &Path) -> Arc<Core> {
 
 /// Like [`core_with`], with the given secrets vault.
 pub fn core_with_store(dir: &Path, store: Arc<dyn SecretStore>) -> Arc<Core> {
+  core_with_transport(store, Replay::new(dir))
+}
+
+fn core_with_transport(store: Arc<dyn SecretStore>, transport: Replay) -> Arc<Core> {
   root();
   let mut core = Core::new(CoreConfig {
     local_base_url: "http://127.0.0.1:1234".to_string(),
     secret_store: Some(store),
   });
-  let replay = || Replay::new(dir).recording(false);
+  let replay = || transport.clone().recording(false);
   let state = &mut Arc::get_mut(&mut core).expect("Core not shared").net;
   state.http_client = state.http_client.with_replay(replay());
   state.yt_client = state.yt_client.with_replay(replay());
@@ -179,6 +184,16 @@ pub fn core_hand_written(build: impl FnOnce(&Path)) -> Arc<Core> {
   let dir = temp_dir();
   build(&dir);
   core_with(&dir)
+}
+
+/// Like [`core_hand_written`], with every answer coming after `latency` (use a paused clock).
+pub fn core_slow(latency: Duration, build: impl FnOnce(&Path)) -> Arc<Core> {
+  let dir = temp_dir();
+  build(&dir);
+  core_with_transport(
+    Arc::new(MemoryStore::default()),
+    Replay::new(&dir).latency(latency),
+  )
 }
 
 /// Missing fixtures seen by this thread since the last read.

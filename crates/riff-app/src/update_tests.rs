@@ -535,7 +535,7 @@ fn the_crossfade_also_applies_to_the_radio_refill() {
   audio(&mut app, AudioEvent::Position(Duration::from_secs(194)));
   assert!(app.ui.radio_waiting);
   let reply = json!({ "tracks": tracks(&["w", "new"]) });
-  let effects = ui(&mut app, UiMessage::Reply(ReplyTag::RadioRefill, Ok(reply)));
+  let effects = radio_reply(&mut app, reply);
   assert_eq!(current_id(&app), "new");
   assert_eq!(resolved(&effects).unwrap().1, Some(6));
   assert!(!effects.contains(&Effect::AudioPause));
@@ -2357,7 +2357,7 @@ fn the_radio_is_refilled_and_continues() {
   assert!(effects.iter().any(|effect| matches!(
     effect,
     Effect::CoreJson {
-      tag: ReplyTag::RadioRefill,
+      tag: ReplyTag::RadioRefill(_),
       ..
     }
   )));
@@ -2366,7 +2366,7 @@ fn the_radio_is_refilled_and_continues() {
   audio(&mut app, AudioEvent::Ended);
   assert!(app.ui.radio_waiting);
   let reply = json!({ "tracks": tracks(&["w", "new"]) });
-  ui(&mut app, UiMessage::Reply(ReplyTag::RadioRefill, Ok(reply)));
+  radio_reply(&mut app, reply);
   assert_eq!(current_id(&app), "new");
   assert_eq!(app.player.queue.len(), 2);
 }
@@ -2379,7 +2379,7 @@ fn the_radio_refill_adds_neither_blocked_nor_liked_tracks() {
   app.data.toggle_block_track(&track("x"));
   app.data.toggle_block_artist("Artiste y");
   let reply = json!({ "tracks": tracks(&["a", "x", "y", "new"]) });
-  ui(&mut app, UiMessage::Reply(ReplyTag::RadioRefill, Ok(reply)));
+  radio_reply(&mut app, reply);
   assert_eq!(ids(&app.player.queue), ["w", "new"]);
 }
 
@@ -2393,7 +2393,7 @@ fn the_radio_refill_tells_the_core_which_tracks_are_liked() {
     .iter()
     .find_map(|effect| match effect {
       Effect::CoreJson {
-        tag: ReplyTag::RadioRefill,
+        tag: ReplyTag::RadioRefill(_),
         body: Some(body),
         ..
       } => serde_json::from_str(body).ok(),
@@ -2420,7 +2420,7 @@ fn the_radio_refill_skips_another_version_of_a_liked_track() {
   edit.title = Some("Track a (Radio Edit)".to_string());
   edit.artist = Some("Artiste a".to_string());
   let reply = json!({ "tracks": [edit, track("new")] });
-  ui(&mut app, UiMessage::Reply(ReplyTag::RadioRefill, Ok(reply)));
+  radio_reply(&mut app, reply);
   assert_eq!(ids(&app.player.queue), ["w", "new"]);
 }
 
@@ -5584,13 +5584,19 @@ fn a_wake_leaves_the_stream_alone() {
 fn radio_request(effects: &[Effect]) -> Option<(&'static str, Value)> {
   effects.iter().find_map(|effect| match effect {
     Effect::CoreJson {
-      tag: ReplyTag::RadioRefill | ReplyTag::TrackRadio(_),
+      tag: ReplyTag::RadioRefill(_),
       path,
       body: Some(body),
       ..
     } => serde_json::from_str(body).ok().map(|body| (*path, body)),
     _ => None,
   })
+}
+
+/// Reply to the request of the current radio.
+fn radio_reply(app: &mut App, reply: Value) -> Vec<Effect> {
+  let tag = ReplyTag::RadioRefill(app.player.radio_gen);
+  ui(app, UiMessage::Reply(tag, Ok(reply)))
 }
 
 fn youtube_track(id: &str) -> Track {
@@ -5687,7 +5693,7 @@ fn a_radio_refill_sends_the_continuation_received_before() {
   loaded(&mut app);
   let reply =
     json!({ "success": true, "continuation": "TOKEN_1", "tracks": tracks(&["n1", "n2"]) });
-  ui(&mut app, UiMessage::Reply(ReplyTag::RadioRefill, Ok(reply)));
+  radio_reply(&mut app, reply);
   assert_eq!(app.player.radio_continuation.as_deref(), Some("TOKEN_1"));
   assert_eq!(ids(&app.player.queue), ["SXoQHp2cQQc", "n1", "n2"]);
   let effects = player(&mut app, PlayerMessage::Next);
@@ -5696,7 +5702,7 @@ fn a_radio_refill_sends_the_continuation_received_before() {
   assert_eq!(body["continuation"], "TOKEN_1");
   assert_eq!(body["videoId"], "SXoQHp2cQQc");
   let reply = json!({ "success": true, "continuation": null, "tracks": tracks(&["n3"]) });
-  ui(&mut app, UiMessage::Reply(ReplyTag::RadioRefill, Ok(reply)));
+  radio_reply(&mut app, reply);
   assert_eq!(app.player.radio_continuation, None);
 }
 
@@ -5709,7 +5715,7 @@ fn an_empty_radio_reply_at_the_end_of_the_queue_says_so() {
   audio(&mut app, AudioEvent::Ended);
   assert!(app.ui.radio_waiting);
   let reply = json!({ "success": true, "source": "deezer", "tracks": [], "continuation": null });
-  let effects = ui(&mut app, UiMessage::Reply(ReplyTag::RadioRefill, Ok(reply)));
+  let effects = radio_reply(&mut app, reply);
   assert!(
     effects
       .iter()
@@ -5737,7 +5743,7 @@ fn the_reply_of_a_replaced_radio_leaves_the_new_one_alone() {
   let reply = json!({ "success": true, "continuation": "OLD", "tracks": tracks(&["o1", "o2"]) });
   ui(
     &mut app,
-    UiMessage::Reply(ReplyTag::TrackRadio(old), Ok(reply)),
+    UiMessage::Reply(ReplyTag::RadioRefill(old), Ok(reply)),
   );
   assert_eq!(ids(&app.player.queue), ["dQw4w9WgXcQ"]);
   assert_eq!(app.player.radio_continuation, None);
@@ -5746,7 +5752,7 @@ fn the_reply_of_a_replaced_radio_leaves_the_new_one_alone() {
   let generation = app.player.radio_gen;
   ui(
     &mut app,
-    UiMessage::Reply(ReplyTag::TrackRadio(generation), Ok(reply)),
+    UiMessage::Reply(ReplyTag::RadioRefill(generation), Ok(reply)),
   );
   assert_eq!(ids(&app.player.queue), ["dQw4w9WgXcQ", "n1"]);
   assert_eq!(app.player.radio_continuation.as_deref(), Some("NEW"));
@@ -5762,7 +5768,7 @@ fn the_reply_of_a_stopped_radio_is_dropped() {
   let reply = json!({ "success": true, "tracks": tracks(&["o1"]) });
   ui(
     &mut app,
-    UiMessage::Reply(ReplyTag::TrackRadio(old), Ok(reply)),
+    UiMessage::Reply(ReplyTag::RadioRefill(old), Ok(reply)),
   );
   assert!(!ids(&app.player.queue).contains(&"o1"));
   assert!(!app.ui.radio_loading);
@@ -5805,10 +5811,7 @@ fn clicking_a_result_or_an_artist_track_starts_its_radio() {
   assert_eq!(ids(&app.player.queue), ["b"]);
   assert!(app.player.radio);
   assert_eq!(radio_request(&effects).expect("radio").0, "/api/radio");
-  ui(
-    &mut app,
-    UiMessage::Reply(ReplyTag::RadioRefill, Ok(json!({}))),
-  );
+  radio_reply(&mut app, json!({}));
   ui(&mut app, UiMessage::OpenArtist("Muse".to_string()));
   let run = app.ui.artist.run;
   ui(
@@ -5846,10 +5849,7 @@ fn the_sidebar_and_recent_tracks_start_their_radio() {
   );
   assert!(app.player.radio_seed.is_some());
   assert_eq!(radio_request(&effects).expect("radio").0, "/api/radio");
-  ui(
-    &mut app,
-    UiMessage::Reply(ReplyTag::RadioRefill, Ok(json!({}))),
-  );
+  radio_reply(&mut app, json!({}));
   app.data.history = vec![youtube_track("dQw4w9WgXcQ")];
   let effects = ui(&mut app, UiMessage::QueuePanelPlayRecent(0));
   assert_eq!(ids(&app.player.queue), ["dQw4w9WgXcQ"]);
@@ -5863,12 +5863,9 @@ fn the_sidebar_and_recent_tracks_start_their_radio() {
 fn playing_a_list_ends_the_track_radio() {
   let mut app = app();
   start_radio(&mut app, youtube_track("SXoQHp2cQQc"));
-  ui(
+  radio_reply(
     &mut app,
-    UiMessage::Reply(
-      ReplyTag::RadioRefill,
-      Ok(json!({ "continuation": "TOKEN_1", "tracks": tracks(&["n1"]) })),
-    ),
+    json!({ "continuation": "TOKEN_1", "tracks": tracks(&["n1"]) }),
   );
   ui(&mut app, UiMessage::FavoritesPlay);
   assert!(!app.player.radio);
@@ -5953,14 +5950,95 @@ fn the_queue_keys_stay_in_the_avoid_list_with_two_hundred_wave_skips() {
   assert_eq!(keys.len(), 120);
   let ids = body["avoid"]["ids"].as_array().expect("ids");
   assert_eq!(ids[0], "SXoQHp2cQQc");
-  ui(
-    &mut app,
-    UiMessage::Reply(ReplyTag::RadioRefill, Ok(json!({ "tracks": [] }))),
-  );
+  radio_reply(&mut app, json!({ "tracks": [] }));
   app.ui.home.wave = tracks(&["w"]);
   let effects = player(&mut app, PlayerMessage::PlayMyWave);
   let (path, body) = radio_request(&effects).expect("vibe request");
   assert_eq!(path, "/api/vibe");
   assert_eq!(body["avoid"]["keys"][0], "artiste w::track w");
   assert_eq!(body["avoid"]["keys"].as_array().expect("keys").len(), 120);
+}
+
+#[test]
+fn the_avoid_keys_are_the_ones_the_core_compares() {
+  let mut app = app();
+  let mut seed = youtube_track("SXoQHp2cQQc");
+  seed.artist = Some("Stromae - Topic".to_string());
+  seed.title = Some("Alors on danse (Official Video) [HD]".to_string());
+  let effects = start_radio(&mut app, seed);
+  let (_, body) = radio_request(&effects).expect("radio request");
+  assert_eq!(
+    body["avoid"]["keys"][0],
+    riff_core::util::get_track_normalized_key("Stromae", "Alors on danse")
+  );
+}
+
+#[test]
+fn the_late_reply_of_for_you_does_not_reach_the_radio_of_a_track() {
+  let mut app = app();
+  app.ui.home.wave = tracks(&["w"]);
+  player(&mut app, PlayerMessage::PlayMyWave);
+  let old = app.player.radio_gen;
+  start_radio(&mut app, youtube_track("SXoQHp2cQQc"));
+  let reply = json!({ "tracks": tracks(&["o1"]) });
+  ui(
+    &mut app,
+    UiMessage::Reply(ReplyTag::RadioRefill(old), Ok(reply)),
+  );
+  assert_eq!(ids(&app.player.queue), ["SXoQHp2cQQc"]);
+  assert!(app.ui.radio_loading, "the new request is still in flight");
+  radio_reply(&mut app, json!({ "tracks": tracks(&["n1"]) }));
+  assert_eq!(ids(&app.player.queue), ["SXoQHp2cQQc", "n1"]);
+}
+
+#[test]
+fn an_autoplay_radio_refills_while_the_request_of_an_older_radio_is_in_flight() {
+  let mut app = app();
+  app.data.autoplay = true;
+  start_radio(&mut app, youtube_track("SXoQHp2cQQc"));
+  let old = app.player.radio_gen;
+  ui(&mut app, UiMessage::RowActivated(ListId::Favorites, 2));
+  loaded(&mut app);
+  audio(&mut app, AudioEvent::Position(Duration::from_secs(6)));
+  audio(&mut app, AudioEvent::Position(Duration::from_secs(199)));
+  audio(&mut app, AudioEvent::Ended);
+  let found = crate::ui::AutoplayFound {
+    tracks: tracks(&["x"]),
+    continuation: None,
+    seed: Some(track("c")),
+  };
+  let effects = player(&mut app, PlayerMessage::AutoplayReady(Box::new(found)));
+  assert!(radio_request(&effects).is_some(), "the new radio refills");
+  ui(
+    &mut app,
+    UiMessage::Reply(
+      ReplyTag::RadioRefill(old),
+      Ok(json!({ "tracks": tracks(&["o1"]) })),
+    ),
+  );
+  assert!(!ids(&app.player.queue).contains(&"o1"));
+  radio_reply(&mut app, json!({ "tracks": tracks(&["n1"]) }));
+  assert!(ids(&app.player.queue).contains(&"n1"));
+}
+
+#[test]
+fn an_autoplay_radio_prepared_for_another_track_is_dropped() {
+  let mut app = app();
+  app.data.autoplay = true;
+  ui(&mut app, UiMessage::RowActivated(ListId::Favorites, 2));
+  loaded(&mut app);
+  audio(&mut app, AudioEvent::Position(Duration::from_secs(6)));
+  audio(&mut app, AudioEvent::Position(Duration::from_secs(199)));
+  audio(&mut app, AudioEvent::Ended);
+  let found = |seed: &str, id: &str| {
+    PlayerMessage::AutoplayReady(Box::new(crate::ui::AutoplayFound {
+      tracks: tracks(&[id]),
+      continuation: None,
+      seed: Some(track(seed)),
+    }))
+  };
+  assert!(player(&mut app, found("a", "late")).is_empty());
+  assert!(app.ui.autoplay_waiting && app.ui.autoplay_loading);
+  player(&mut app, found("c", "x"));
+  assert_eq!(current_id(&app), "x");
 }

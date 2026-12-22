@@ -826,8 +826,8 @@ mod tests {
       Some(ImageOrigin::File(file_path.into()))
     );
     assert_eq!(
-      origin_of("D:\\a.png"),
-      Some(ImageOrigin::File("D:\\a.png".into()))
+      origin_of(file_path),
+      Some(ImageOrigin::File(file_path.into()))
     );
     assert_eq!(origin_of("data:image/png;base64,AAAA"), None);
     assert_eq!(origin_of(""), None);

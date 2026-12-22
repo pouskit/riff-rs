@@ -1152,9 +1152,11 @@ impl App {
     }
     if let Some(saved) = jam.saved.take() {
       let token = self.player.token.max(saved.player.token) + 1;
+      let radio_gen = self.player.radio_gen.max(saved.player.radio_gen) + 1;
       let crossfade = self.player.crossfade;
       self.player = saved.player;
       self.player.token = token;
+      self.player.radio_gen = radio_gen;
       self.player.loading = false;
       self.player.crossfade = crossfade;
       self.playback = playback_reset(&self.playback);
