@@ -74,7 +74,7 @@ A track is a map with only the fields `id`, `title`, `artist`, `album`, `duratio
 
 `ctx` for `shuffle_pick`: `#{ queue, queue_index, context, current }`. The function returns a track from the queue, or `()` to let Riff pick randomly. Riff waits at most 3.5 s, then picks randomly; it also does so if the returned track is not in the queue.
 
-`search` and `vibe` go through Riff (same servers and checks as the app's search), at most 30 calls per minute; beyond that, they return an empty list. Waiting for a response (at most 10 s) does not count against the plugin's time budget.
+`search` and `vibe` go through Riff (same servers and checks as the app's search), at most 30 calls per minute; beyond that, they return an empty list. Waiting for a response (at most 10 s) does not count against the plugin's time budget. One call of a plugin function can ask Riff at most 64 things (`track`, `queue`, `search`...); the next one is an error. A value nested more than 32 levels deep is not passed to Riff nor saved in the state. `queue_append` adds nothing to a queue of 5,000 tracks or more.
 
 Available language features: Rhai operators, strings, arrays, maps, loops, functions, and closures, math functions. Unavailable: `eval`, file `import`, `sleep`, `exit`, time, I/O. `print` and `debug` produce no output: use `log`.
 

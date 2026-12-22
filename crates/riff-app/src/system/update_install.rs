@@ -123,7 +123,28 @@ fn published_hash(sums: &str, file_name: &str) -> Option<String> {
   })
 }
 
+/// Opens the installer so that no other process can write, replace or delete it while the handle lives.
+fn open_locked(path: &Path) -> std::io::Result<fs::File> {
+  let mut options = fs::OpenOptions::new();
+  options.read(true);
+  #[cfg(windows)]
+  {
+    use std::os::windows::fs::OpenOptionsExt;
+    const FILE_SHARE_READ: u32 = 1;
+    options.share_mode(FILE_SHARE_READ);
+  }
+  options.open(path)
+}
+
+/// Installer that passed the verification, locked until this value is dropped: what runs is what was verified.
+#[derive(Debug)]
+pub struct VerifiedInstaller {
+  path: PathBuf,
+  _lock: fs::File,
+}
+
 /// Checks `path`: minisign signature by `public_key` (base64 line) AND published SHA-256. Both are required.
+/// Returns the locked file that was read.
 ///
 /// # Errors
 /// [`VerifyError`] on the first refusal: key missing or invalid, signature missing, unreadable, from another key or
@@ -134,7 +155,7 @@ pub fn verify_file(
   signature: Option<&str>,
   sums: Option<&str>,
   file_name: &str,
-) -> Result<(), VerifyError> {
+) -> Result<fs::File, VerifyError> {
   let key = PublicKey::from_base64(public_key.trim()).map_err(|_| VerifyError::KeyNotConfigured)?;
   let signature = Signature::decode(signature.ok_or(VerifyError::SignatureMissing)?)
     .map_err(|_| VerifyError::SignatureMalformed)?;
@@ -154,7 +175,7 @@ pub fn verify_file(
   let mut stream = key
     .verify_stream(&signature)
     .map_err(|_| VerifyError::SignatureRejected)?;
-  let mut file = fs::File::open(path).map_err(|e| VerifyError::Io(e.to_string()))?;
+  let mut file = open_locked(path).map_err(|e| VerifyError::Io(e.to_string()))?;
   let mut sha = Sha256::new();
   let mut buffer = vec![0u8; 64 * 1024];
   loop {
@@ -174,7 +195,7 @@ pub fn verify_file(
   if got != want {
     return Err(VerifyError::ChecksumMismatch);
   }
-  Ok(())
+  Ok(file)
 }
 
 /// Small file (checksum, signature): `None` if the host answers 404.
@@ -258,7 +279,7 @@ pub async fn fetch_verified(
   dir: &Path,
   public_key: &str,
   mut event: impl FnMut(InstallEvent),
-) -> Result<PathBuf, InstallError> {
+) -> Result<VerifiedInstaller, InstallError> {
   let name = installer_name(version);
   let result = async {
     let _ = fs::remove_dir_all(dir);
@@ -295,7 +316,7 @@ pub async fn fetch_verified(
     event(InstallEvent::Verifying);
     let (check_path, key) = (path.clone(), public_key.to_owned());
     let check_name = name.clone();
-    tokio::task::spawn_blocking(move || {
+    let lock = tokio::task::spawn_blocking(move || {
       verify_file(
         &check_path,
         &key,
@@ -306,7 +327,7 @@ pub async fn fetch_verified(
     })
     .await
     .map_err(|e| InstallError::Io(e.to_string()))??;
-    Ok(path)
+    Ok(VerifiedInstaller { path, _lock: lock })
   }
   .await;
   if result.is_err() {
@@ -321,10 +342,10 @@ pub async fn fetch_verified(
 /// # Errors
 /// [`InstallError::Launch`] if the process does not start, [`InstallError::Unsupported`] outside Windows.
 #[cfg(windows)]
-pub fn launch_installer(path: &Path) -> Result<(), InstallError> {
+pub fn launch_installer(installer: &VerifiedInstaller) -> Result<(), InstallError> {
   use std::os::windows::process::CommandExt;
   const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-  std::process::Command::new(path)
+  std::process::Command::new(&installer.path)
     .args(INSTALLER_ARGS)
     .creation_flags(CREATE_NO_WINDOW)
     .spawn()
@@ -333,7 +354,7 @@ pub fn launch_installer(path: &Path) -> Result<(), InstallError> {
 }
 
 #[cfg(not(windows))]
-pub fn launch_installer(_path: &Path) -> Result<(), InstallError> {
+pub fn launch_installer(_installer: &VerifiedInstaller) -> Result<(), InstallError> {
   Err(InstallError::Unsupported)
 }
 
@@ -354,7 +375,7 @@ pub fn run(release: Release) -> impl iced::futures::Stream<Item = InstallEvent> 
         let version = release.version;
         let work = tokio::spawn(async move {
           let dir = work_dir();
-          let path = fetch_verified(
+          let installer = fetch_verified(
             &http,
             &release_base(),
             &version,
@@ -365,7 +386,9 @@ pub fn run(release: Release) -> impl iced::futures::Stream<Item = InstallEvent> 
             },
           )
           .await?;
-          launch_installer(&path).inspect_err(|_| {
+          let launched = launch_installer(&installer);
+          drop(installer);
+          launched.inspect_err(|_| {
             let _ = fs::remove_dir_all(&dir);
           })
         });
@@ -448,7 +471,7 @@ mod tests {
     public_key: &str,
   ) -> Result<(), VerifyError> {
     let scratch = Scratch::new();
-    verify_file(&scratch.file(bytes), public_key, signature, sums_text, NAME)
+    verify_file(&scratch.file(bytes), public_key, signature, sums_text, NAME).map(drop)
   }
 
   #[test]
@@ -523,7 +546,8 @@ mod tests {
         Some(SIG_A),
         Some(&good),
         "riff-app_9.9.8_x64-setup.exe"
-      ),
+      )
+      .map(drop),
       Err(VerifyError::SignatureWrongFile)
     );
   }
@@ -590,11 +614,6 @@ mod tests {
   #[test]
   fn installation_is_windows_only() {
     assert_eq!(can_install(), cfg!(windows));
-    #[cfg(not(windows))]
-    assert_eq!(
-      launch_installer(Path::new("x")),
-      Err(InstallError::Unsupported)
-    );
   }
 
   /// Minimal local HTTP server: `path -> body`, 404 otherwise.
@@ -666,12 +685,12 @@ mod tests {
     ))
     .await;
     let mut events = Vec::new();
-    let path = fetch_verified(&Http::local(), &base, version, &dir, &key(KEY_A), |e| {
+    let installer = fetch_verified(&Http::local(), &base, version, &dir, &key(KEY_A), |e| {
       events.push(e)
     })
     .await
     .unwrap();
-    assert_eq!(fs::read(&path).unwrap(), PAYLOAD);
+    assert_eq!(fs::read(&installer.path).unwrap(), PAYLOAD);
     assert_eq!(events.first(), Some(&InstallEvent::Progress(0)));
     assert!(events.contains(&InstallEvent::Progress(100)));
     assert_eq!(events.last(), Some(&InstallEvent::Verifying));
@@ -694,7 +713,9 @@ mod tests {
       &sums(&changed, NAME),
     ))
     .await;
-    let result = fetch_verified(&Http::local(), &base, version, &dir, &key(KEY_A), |_| {}).await;
+    let result = fetch_verified(&Http::local(), &base, version, &dir, &key(KEY_A), |_| {})
+      .await
+      .map(drop);
     assert_eq!(result, Err(VerifyError::SignatureRejected.into()));
     assert!(!dir.exists(), "unverified file removed");
 
@@ -706,13 +727,17 @@ mod tests {
       &sums(b"autre", NAME),
     ))
     .await;
-    let result = fetch_verified(&Http::local(), &base, version, &dir, &key(KEY_A), |_| {}).await;
+    let result = fetch_verified(&Http::local(), &base, version, &dir, &key(KEY_A), |_| {})
+      .await
+      .map(drop);
     assert_eq!(result, Err(VerifyError::ChecksumMismatch.into()));
     assert!(!dir.exists());
 
     // Signature from another key.
     let base = serve(release_files(version, PAYLOAD, Some(SIG_B), &good_sums)).await;
-    let result = fetch_verified(&Http::local(), &base, version, &dir, &key(KEY_A), |_| {}).await;
+    let result = fetch_verified(&Http::local(), &base, version, &dir, &key(KEY_A), |_| {})
+      .await
+      .map(drop);
     assert_eq!(result, Err(VerifyError::SignatureRejected.into()));
     assert!(!dir.exists());
 
@@ -722,7 +747,8 @@ mod tests {
     let result = fetch_verified(&Http::local(), &base, version, &dir, &key(KEY_A), |e| {
       events.push(e)
     })
-    .await;
+    .await
+    .map(drop);
     assert_eq!(result, Err(VerifyError::SignatureMissing.into()));
     assert!(
       events.is_empty(),
@@ -734,12 +760,16 @@ mod tests {
     let mut files = release_files(version, PAYLOAD, Some(SIG_A), &good_sums);
     files.remove(&format!("/v{version}/{CHECKSUMS_NAME}"));
     let base = serve(files).await;
-    let result = fetch_verified(&Http::local(), &base, version, &dir, &key(KEY_A), |_| {}).await;
+    let result = fetch_verified(&Http::local(), &base, version, &dir, &key(KEY_A), |_| {})
+      .await
+      .map(drop);
     assert_eq!(result, Err(VerifyError::ChecksumMissing.into()));
 
     // Empty key: everything is rejected, even a perfect release.
     let base = serve(release_files(version, PAYLOAD, Some(SIG_A), &good_sums)).await;
-    let result = fetch_verified(&Http::local(), &base, version, &dir, "", |_| {}).await;
+    let result = fetch_verified(&Http::local(), &base, version, &dir, "", |_| {})
+      .await
+      .map(drop);
     assert_eq!(result, Err(VerifyError::KeyNotConfigured.into()));
     assert!(!dir.exists());
 
@@ -753,7 +783,8 @@ mod tests {
       UPDATE_PUBLIC_KEY,
       |_| {},
     )
-    .await;
+    .await
+    .map(drop);
     assert_eq!(result, Err(VerifyError::SignatureRejected.into()));
     assert!(!dir.exists());
   }
@@ -767,7 +798,9 @@ mod tests {
     let mut files = release_files(version, PAYLOAD, Some(SIG_A), &sums(PAYLOAD, &name));
     files.remove(&format!("/v{version}/{name}"));
     let base = serve(files).await;
-    let result = fetch_verified(&Http::local(), &base, version, &dir, &key(KEY_A), |_| {}).await;
+    let result = fetch_verified(&Http::local(), &base, version, &dir, &key(KEY_A), |_| {})
+      .await
+      .map(drop);
     assert_eq!(result, Err(InstallError::MissingAsset(name)));
     assert!(!dir.exists());
   }
@@ -777,5 +810,27 @@ mod tests {
     assert_eq!(InstallState::default(), InstallState::Idle);
     let refused = InstallError::from(VerifyError::SignatureMissing).to_string();
     assert!(refused.starts_with("update refused, nothing was run"));
+  }
+
+  /// Between the verification and the launch, another process must not be able to swap the file.
+  #[cfg(windows)]
+  #[test]
+  fn a_verified_installer_cannot_be_replaced_and_still_runs() {
+    let scratch = Scratch::new();
+    let system = PathBuf::from(std::env::var_os("SystemRoot").unwrap()).join("System32");
+    let path = scratch.0.join("where.exe");
+    fs::copy(system.join("where.exe"), &path).unwrap();
+    let held = open_locked(&path).unwrap();
+    assert!(fs::write(&path, b"swapped").is_err());
+    assert!(fs::remove_file(&path).is_err());
+    assert!(fs::rename(&path, scratch.0.join("moved.exe")).is_err());
+    let ran = std::process::Command::new(&path)
+      .arg("/?")
+      .stdout(std::process::Stdio::null())
+      .status()
+      .unwrap();
+    assert!(ran.success());
+    drop(held);
+    fs::remove_file(&path).unwrap();
   }
 }

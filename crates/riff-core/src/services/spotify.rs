@@ -61,16 +61,21 @@ fn dpapi_unprotect(data: &[u8]) -> Option<Vec<u8>> {
   use windows::Win32::Foundation::{HLOCAL, LocalFree};
   use windows::Win32::Security::Cryptography::{CRYPT_INTEGER_BLOB, CryptUnprotectData};
   let input = CRYPT_INTEGER_BLOB {
-    cbData: data.len() as u32,
+    cbData: u32::try_from(data.len()).ok()?,
     pbData: data.as_ptr() as *mut u8,
   };
   let mut out = CRYPT_INTEGER_BLOB::default();
-  unsafe {
-    CryptUnprotectData(&input, None, None, None, None, 0, &mut out).ok()?;
-    let bytes = std::slice::from_raw_parts(out.pbData, out.cbData as usize).to_vec();
-    let _ = LocalFree(Some(HLOCAL(out.pbData as *mut _)));
-    Some(bytes)
+  // SAFETY: `input` points to `data`, alive and unmodified during the call; `out` is a valid destination.
+  unsafe { CryptUnprotectData(&input, None, None, None, None, 0, &mut out) }.ok()?;
+  if out.pbData.is_null() {
+    return None;
   }
+  // SAFETY: on success, a non-null `out.pbData` points to `out.cbData` bytes allocated by the API, owned here until
+  // the `LocalFree` below.
+  let bytes = unsafe { std::slice::from_raw_parts(out.pbData, out.cbData as usize) }.to_vec();
+  // SAFETY: allocated by the API with LocalAlloc, not used afterwards.
+  let _ = unsafe { LocalFree(Some(HLOCAL(out.pbData.cast()))) };
+  Some(bytes)
 }
 
 #[cfg(not(windows))]

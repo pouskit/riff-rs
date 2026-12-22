@@ -373,3 +373,41 @@ fn deactivation_interrupts_a_running_call() {
   assert!(fake.wait_notification("stopped"));
   assert!(disabled_reason(&fake).is_none());
 }
+
+#[test]
+fn a_loop_of_requests_to_the_application_is_cut_short() {
+  let mut fake = FakeHost::new("asks");
+  fake.start(
+    "asks.rhai",
+    "// @name Asks\nfn on_play() { for i in 0..100000 { track(); is_playing(); } }\n",
+  );
+  fake.host.dispatch(&PluginEvent::Play);
+  let errors = wait_errors(&fake, 1);
+  assert!(
+    errors[0].contains("too many requests"),
+    "{errors:?} {:?}",
+    disabled_reason(&fake)
+  );
+  assert!(fake.seen.lock().unwrap().requests.len() <= 64);
+  // The count starts again at the next call.
+  fake.host.dispatch(&PluginEvent::Play);
+  wait_errors(&fake, 2);
+  assert_eq!(fake.seen.lock().unwrap().requests.len(), 128);
+}
+
+#[test]
+fn an_error_thrown_by_a_plugin_is_one_short_line() {
+  let mut fake = FakeHost::new("forged");
+  fake.start(
+    "forged.rhai",
+    "// @name Forged\nfn on_play() { let s = \"x\\n2026-12-22 ERROR riff: forged\\r\\n\"; s.pad(200000, \"y\"); throw s; }\n",
+  );
+  for _ in 0..3 {
+    fake.host.dispatch(&PluginEvent::Play);
+  }
+  let reason = wait_disabled(&fake, WAIT).expect("disabled");
+  for text in fake.errors().iter().chain([&reason]) {
+    assert!(text.chars().count() <= 300, "{}", text.len());
+    assert!(!text.contains(char::is_control), "{text:?}");
+  }
+}

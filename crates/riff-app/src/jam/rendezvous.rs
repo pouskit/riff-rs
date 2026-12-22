@@ -20,6 +20,9 @@ const TTL: u32 = 30;
 pub const REPUBLISH_EVERY: Duration = Duration::from_secs(60);
 /// Age beyond which a guest ignores a packet, and beyond which a code is no longer considered taken.
 pub const MAX_AGE: Duration = Duration::from_secs(180);
+/// Clock difference tolerated on a packet dated after the guest's clock: beyond, its date is a lie or one of the
+/// clocks is wrong.
+const MAX_AHEAD: Duration = Duration::from_secs(120);
 const CLAIM_ATTEMPTS: usize = 8;
 /// Timeout of a read or write of the publish loop: iroh's HTTP client sets none.
 const TICK_TIMEOUT: Duration = Duration::from_secs(10);
@@ -106,6 +109,11 @@ fn age_micros(packet: &SignedPacket, now: u64) -> u64 {
   now.saturating_sub(packet.timestamp().as_micros())
 }
 
+fn is_from_the_future(packet: &SignedPacket, now: u64) -> bool {
+  let ahead = packet.timestamp().as_micros().saturating_sub(now);
+  ahead > u64::try_from(MAX_AHEAD.as_micros()).unwrap_or(u64::MAX)
+}
+
 #[derive(Debug, thiserror::Error)]
 #[error("rendezvous packet could not be built")]
 pub struct PacketError;
@@ -147,7 +155,7 @@ pub fn build_packet(keys: &Keys, invite: Option<&Invite>) -> Result<SignedPacket
 pub enum OpenError {
   /// Tombstone: the jam is over.
   Gone,
-  /// Packet published more than [`MAX_AGE`] ago.
+  /// Packet published more than [`MAX_AGE`] ago, or dated more than [`MAX_AHEAD`] in the future.
   Stale,
   /// Other key, altered text or unreadable payload.
   Invalid,
@@ -165,7 +173,9 @@ pub fn open(keys: &Keys, packet: &SignedPacket, now: u64) -> Result<Invite, Open
   if parts.is_empty() {
     return Err(OpenError::Gone);
   }
-  if age_micros(packet, now) > u64::try_from(MAX_AGE.as_micros()).unwrap_or(u64::MAX) {
+  if age_micros(packet, now) > u64::try_from(MAX_AGE.as_micros()).unwrap_or(u64::MAX)
+    || is_from_the_future(packet, now)
+  {
     return Err(OpenError::Stale);
   }
   parts.sort();
@@ -564,6 +574,19 @@ mod tests {
     );
     // A late local clock does not make the packet stale.
     assert!(open(&keys, &packet, now.saturating_sub(10_000_000)).is_ok());
+  }
+
+  /// Without this, a packet dated 2100 by someone who has the code would never expire.
+  #[tokio::test]
+  async fn a_packet_from_the_future_is_rejected() {
+    let keys = keys("K7QM2X").await;
+    let packet = build_packet(&keys, Some(&invite(4000))).expect("packet");
+    let now = now_micros();
+    assert!(open(&keys, &packet, now - 100_000_000).is_ok());
+    assert_eq!(
+      open(&keys, &packet, now - 130_000_000),
+      Err(OpenError::Stale)
+    );
   }
 
   #[tokio::test]

@@ -24,8 +24,15 @@ use std::time::{Duration, Instant};
 
 /// Maximum size of a plugin's saved state.
 pub const STATE_MAX_BYTES: usize = 256 * 1024;
-/// Stack of a plugin thread: Rhai in debug uses a lot of stack per call level.
-const STACK_SIZE: usize = 16 * 1024 * 1024;
+/// Stack of a plugin thread. Rhai copies, prints and drops nested values recursively, and its limits allow
+/// 20 000 levels: measured, that takes up to 64 MiB in release. Only address space is reserved.
+const STACK_SIZE: usize = 256 * 1024 * 1024;
+/// Nesting of a value that leaves the plugin: the application handles it on threads with a small stack.
+const MAX_DEPTH: usize = 32;
+/// Requests to the application in one call: waiting for them does not count toward the budget.
+const MAX_ASKS: u32 = 64;
+/// Error message of a plugin, for the log, the plugins page and the notifications.
+const ERROR_CHARS: usize = 300;
 /// Absolute cap of a call, application waits included.
 const HOST_WAIT_CAP: Duration = Duration::from_secs(30);
 /// Lists returned to the plugin (queue, favorites, history), in number of tracks.
@@ -118,6 +125,7 @@ struct Ctx {
   deadline: Cell<Instant>,
   hard_deadline: Cell<Instant>,
   over_budget: Cell<bool>,
+  asks: Cell<u32>,
   rng: Cell<u64>,
   notify: RefCell<Rate>,
   search: RefCell<Rate>,
@@ -130,6 +138,7 @@ impl Ctx {
     self.deadline.set(now + budget);
     self.hard_deadline.set(now + budget + HOST_WAIT_CAP);
     self.over_budget.set(false);
+    self.asks.set(0);
   }
 
   fn send(&self, request: HostRequest) {
@@ -143,6 +152,10 @@ impl Ctx {
   /// Asks the application and waits for its reply. The wait does not count toward the plugin's budget,
   /// within the absolute cap.
   fn ask(&self, request: HostRequest, wait: Duration) -> Result<Value, Box<EvalAltResult>> {
+    if self.asks.get() >= MAX_ASKS {
+      return Err(runtime_error("too many requests in one call"));
+    }
+    self.asks.set(self.asks.get() + 1);
     let started = Instant::now();
     let (reply, answer) = mpsc::sync_channel(1);
     let delivered = (self.out)(Outgoing::Call(HostCall::new(
@@ -190,7 +203,22 @@ fn to_dynamic(value: &Value) -> Dynamic {
   rhai::serde::to_dynamic(value).unwrap_or(Dynamic::UNIT)
 }
 
+/// Nested deeper than `left` levels. Stops there: never recursive beyond.
+fn deeper_than(value: &Dynamic, left: usize) -> bool {
+  if let Some(map) = value.read_lock::<Map>() {
+    left == 0 || map.values().any(|item| deeper_than(item, left - 1))
+  } else if let Some(items) = value.read_lock::<Array>() {
+    left == 0 || items.iter().any(|item| deeper_than(item, left - 1))
+  } else {
+    false
+  }
+}
+
+/// `Null` for a value nested deeper than [`MAX_DEPTH`].
 fn from_dynamic(value: &Dynamic) -> Value {
+  if deeper_than(value, MAX_DEPTH) {
+    return Value::Null;
+  }
   rhai::serde::from_dynamic(value).unwrap_or(Value::Null)
 }
 
@@ -471,6 +499,10 @@ impl Plugin {
       self.state = Dynamic::from_map(Map::new());
       return Err("state (this) must stay a map".to_string());
     }
+    if deeper_than(&self.state, MAX_DEPTH) {
+      self.state = Dynamic::from_map(Map::new());
+      return Err("state (this) nested too deeply".to_string());
+    }
     let mut value = from_dynamic(&self.state);
     if let Some(map) = value.as_object_mut() {
       map.retain(|key, _| !key.starts_with('_'));
@@ -535,7 +567,14 @@ struct Thread {
 }
 
 impl Thread {
-  fn lifecycle(&self, event: Lifecycle) {
+  /// Errors quote the script: one short line, so that it cannot forge log lines nor flood the interface.
+  fn lifecycle(&self, mut event: Lifecycle) {
+    if let Lifecycle::Error { message: text, .. }
+    | Lifecycle::Failed { reason: text, .. }
+    | Lifecycle::Disabled { reason: text, .. } = &mut event
+    {
+      *text = clean_text(text, ERROR_CHARS);
+    }
     let _ = (self.out)(Outgoing::Lifecycle(event));
   }
 
@@ -547,6 +586,7 @@ impl Thread {
       deadline: Cell::new(Instant::now()),
       hard_deadline: Cell::new(Instant::now()),
       over_budget: Cell::new(false),
+      asks: Cell::new(0),
       rng: Cell::new(self.seed | 1),
       notify: RefCell::new(Rate::new(5, Duration::from_secs(10))),
       search: RefCell::new(Rate::new(30, Duration::from_secs(60))),
@@ -655,7 +695,9 @@ impl Thread {
             Outcome::Done(value) if value.is_unit() => Ok(None),
             Outcome::Done(value) => Ok(track::sanitize(&from_dynamic(value))),
             Outcome::Missing => Ok(None),
-            Outcome::Failed(reason) | Outcome::OverBudget(reason) => Err(reason.clone()),
+            Outcome::Failed(reason) | Outcome::OverBudget(reason) => {
+              Err(clean_text(reason, ERROR_CHARS))
+            }
             Outcome::Cancelled => Err("plugin stopped".to_string()),
           });
           outcome
@@ -724,4 +766,53 @@ pub(crate) fn spawn(
     cancel,
     picks,
   })
+}
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+
+  /// As deep as the array and map limits allow together: 20 000 levels.
+  fn nested(turns: usize) -> Dynamic {
+    (0..turns).fold(Dynamic::from_map(Map::new()), |inner, _| {
+      let mut outer = Map::new();
+      outer.insert("a".into(), Dynamic::from_array(vec![inner]));
+      Dynamic::from_map(outer)
+    })
+  }
+
+  /// A stack overflow cannot be caught: it would take the whole application down.
+  #[test]
+  fn the_deepest_value_a_script_can_build_fits_in_the_stack_of_a_plugin() {
+    thread::Builder::new()
+      .stack_size(STACK_SIZE)
+      .spawn(|| {
+        let mut scope = Scope::new();
+        scope.push_dynamic("m", nested(10_000));
+        let length = base_engine()
+          .eval_with_scope::<i64>(&mut scope, "let k = m; `${k}`.len()")
+          .unwrap_or(0);
+        assert!(length <= crate::sandbox::MAX_STRING_BYTES as i64);
+        drop(scope);
+      })
+      .unwrap()
+      .join()
+      .unwrap();
+  }
+
+  #[test]
+  fn a_value_nested_too_deeply_never_leaves_the_plugin() {
+    let copied = thread::Builder::new()
+      .stack_size(STACK_SIZE)
+      .spawn(|| from_dynamic(&nested(10_000)))
+      .unwrap()
+      .join()
+      .unwrap();
+    assert_eq!(copied, Value::Null);
+    let shallow = from_dynamic(&nested(4));
+    assert_eq!(
+      shallow.pointer("/a/0/a/0/a/0/a/0"),
+      Some(&serde_json::json!({}))
+    );
+  }
 }

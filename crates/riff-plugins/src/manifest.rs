@@ -130,12 +130,49 @@ pub fn validate_file_name(name: &str) -> Result<(), ManifestError> {
   Ok(())
 }
 
+/// Characters that break or reorder the line around them: a title could rewrite the sentence that quotes it.
+#[must_use]
+pub const fn is_layout_control(c: char) -> bool {
+  matches!(
+    c,
+    '\u{061C}'
+      | '\u{200E}'
+      | '\u{200F}'
+      | '\u{2028}'..='\u{202E}'
+      | '\u{2066}'..='\u{2069}'
+  )
+}
+
+/// Characters that show nothing or reorder the text: two names that differ only by them look the same.
+/// The joiners (U+200C, U+200D) are among them: use only for names, some scripts and emoji need them.
+#[must_use]
+pub const fn is_invisible(c: char) -> bool {
+  is_layout_control(c)
+    || matches!(
+      c,
+      '\u{00AD}'
+        | '\u{034F}'
+        | '\u{115F}'
+        | '\u{1160}'
+        | '\u{180B}'..='\u{180F}'
+        | '\u{200B}'..='\u{200D}'
+        | '\u{2060}'..='\u{206F}'
+        | '\u{2800}'
+        | '\u{3164}'
+        | '\u{FE00}'..='\u{FE0F}'
+        | '\u{FEFF}'
+        | '\u{FFA0}'
+        | '\u{FFF9}'..='\u{FFFB}'
+        | '\u{E0000}'..='\u{E0FFF}'
+    )
+}
+
 /// Displayable text: control characters removed, length bounded.
 #[must_use]
 pub fn clean_text(value: &str, max_chars: usize) -> String {
   value
     .chars()
-    .filter(|c| !c.is_control())
+    .filter(|c| !c.is_control() && !is_layout_control(*c))
     .take(max_chars)
     .collect::<String>()
     .trim()
@@ -160,7 +197,7 @@ pub fn parse_header(code: &str) -> Result<Manifest, ManifestError> {
       continue;
     };
     let (key, value) = tag.split_once(char::is_whitespace).unwrap_or((tag, ""));
-    let value = clean_text(value, MAX_FIELD_CHARS);
+    let value = clean_text(&value.replace(is_invisible, ""), MAX_FIELD_CHARS);
     match key.to_ascii_lowercase().as_str() {
       "name" => manifest.name = value,
       "author" => manifest.author = value,
@@ -427,5 +464,27 @@ mod tests {
         Err(ManifestError::Symlink(_))
       ));
     }
+  }
+
+  #[test]
+  fn invisible_and_direction_characters_are_removed_from_names() {
+    let manifest =
+      parse_header("// @name A\u{200B}n\u{202E}a\u{2066}\u{3164}\n// @author \u{FEFF}Bo\n")
+        .unwrap();
+    assert_eq!(manifest.name, "Ana");
+    assert_eq!(manifest.author, "Bo");
+    assert_eq!(
+      parse_header("// @name \u{200B}\u{2800}\n"),
+      Err(ManifestError::Missing("name"))
+    );
+  }
+
+  #[test]
+  fn a_title_keeps_its_joiners_but_not_the_direction_overrides() {
+    assert_eq!(
+      clean_text("می\u{200C}خواهم 👨\u{200D}👩", 50),
+      "می\u{200C}خواهم 👨\u{200D}👩"
+    );
+    assert_eq!(clean_text("a\u{202E}b\u{2067}c", 50), "abc");
   }
 }

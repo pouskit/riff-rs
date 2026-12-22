@@ -4,6 +4,7 @@ use super::{MAX_ID_CHARS, MAX_NAME_CHARS, MAX_PARTICIPANTS, MAX_TEXT_CHARS, MAX_
 use crate::audio_prefs::{Sound, is_default_preset};
 use crate::stream::effective_platform;
 use crate::user_data::Track;
+use riff_plugins::manifest::{is_invisible, is_layout_control};
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
@@ -242,7 +243,35 @@ pub struct WireTrack {
 }
 
 fn strip_controls(text: &str) -> String {
-  text.chars().filter(|c| !c.is_control()).collect()
+  text
+    .chars()
+    .filter(|c| !c.is_control() && !is_layout_control(*c))
+    .collect()
+}
+
+/// Participants announced by the host, bounded and cleaned: a guest trusts nothing it receives.
+#[must_use]
+pub fn sanitized_participants(list: Vec<Participant>) -> Vec<Participant> {
+  list
+    .into_iter()
+    .take(MAX_PARTICIPANTS)
+    .map(|one| Participant {
+      name: sanitize_name(&one.name),
+      ..one
+    })
+    .collect()
+}
+
+impl Notice {
+  /// Notice from the host, with bounded and cleaned texts.
+  #[must_use]
+  pub fn sanitized(self) -> Self {
+    Self {
+      name: sanitize_name(&self.name),
+      title: clean_text(self.title, MAX_TEXT_CHARS),
+      ..self
+    }
+  }
 }
 
 fn clean_text(text: Option<String>, max_chars: usize) -> Option<String> {
@@ -373,10 +402,11 @@ impl WireTrack {
   }
 }
 
-/// Displayed name: no control character, `MAX_NAME_CHARS` at most, `Guest` if empty.
+/// Displayed name: no control nor invisible character, `MAX_NAME_CHARS` at most, `Guest` if empty.
 #[must_use]
 pub fn sanitize_name(name: &str) -> String {
   let name: String = strip_controls(name.trim())
+    .replace(is_invisible, "")
     .chars()
     .take(MAX_NAME_CHARS)
     .collect();
