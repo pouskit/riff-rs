@@ -23,6 +23,8 @@ const DEFAULT_LIMIT: usize = 25;
 /// Longest text field read from the request.
 const MAX_FIELD_CHARS: usize = 300;
 const MAX_AVOID_ENTRIES: usize = 500;
+/// Pages followed when every track of a page is already known (radio restored without its continuation).
+const MAX_KNOWN_PAGES: usize = 2;
 /// Whole request: a blocked YouTube Music must not hold the radio for minutes.
 const RADIO_DEADLINE: Duration = Duration::from_secs(25);
 
@@ -262,6 +264,40 @@ pub async fn radio_tracks(core: &Core, params: Params) -> CoreResult {
   )
 }
 
+/// One page of the radio.
+async fn next_page(core: &Core, token: &str) -> Option<(Vec<Value>, Option<String>)> {
+  let doc = ytm_next_request(
+    &core.net.http_client,
+    &next_continuation_body(token),
+    YTM_TIMEOUT_MS,
+    YTM_RETRIES,
+  )
+  .await?;
+  Some(parse_ytm_radio(&doc))
+}
+
+/// New tracks of this page or, if it only has known ones, of the pages after it.
+async fn first_new_tracks(
+  core: &Core,
+  filter: &Filter,
+  seed_id: Option<&str>,
+  mut page: (Vec<Value>, Option<String>),
+) -> Option<(Vec<Value>, Option<String>)> {
+  let mut known_pages = 0;
+  loop {
+    let (tracks, next) = page;
+    let tracks = filter.apply(tracks, seed_id);
+    if !tracks.is_empty() {
+      return Some((tracks, next));
+    }
+    if known_pages == MAX_KNOWN_PAGES {
+      return None;
+    }
+    known_pages += 1;
+    page = next_page(core, &next?).await?;
+  }
+}
+
 async fn radio_search(
   core: &Core,
   req: &Request,
@@ -270,19 +306,11 @@ async fn radio_search(
 ) -> CoreResult {
   // (a) Next page of a radio already started; an expired token falls through to the initial call.
   if let Some(token) = &req.continuation
-    && let Some(doc) = ytm_next_request(
-      &core.net.http_client,
-      &next_continuation_body(token),
-      YTM_TIMEOUT_MS,
-      YTM_RETRIES,
-    )
-    .await
+    && let Some(page) = next_page(core, token).await
+    && let Some((tracks, next)) =
+      first_new_tracks(core, filter, req.video_id.as_deref(), page).await
   {
-    let (tracks, next) = parse_ytm_radio(&doc);
-    let tracks = filter.apply(tracks, req.video_id.as_deref());
-    if !tracks.is_empty() {
-      return reply("youtube", req.video_id.as_deref(), next, tracks);
-    }
+    return reply("youtube", req.video_id.as_deref(), next, tracks);
   }
 
   // (c) No video id (local file, Deezer track): find the song on YouTube Music first.
@@ -297,12 +325,10 @@ async fn radio_search(
 
   // (b) First page of the radio.
   if let Some(id) = &progress.seed_id
-    && let Some((tracks, next)) = initial_page(core, id).await
+    && let Some(page) = initial_page(core, id).await
+    && let Some((tracks, next)) = first_new_tracks(core, filter, Some(id), page).await
   {
-    let tracks = filter.apply(tracks, Some(id));
-    if !tracks.is_empty() {
-      return reply("youtube", Some(id), next, tracks);
-    }
+    return reply("youtube", Some(id), next, tracks);
   }
 
   // (d) Deezer, from the artist name only.

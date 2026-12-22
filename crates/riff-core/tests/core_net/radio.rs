@@ -641,7 +641,7 @@ async fn a_slow_deezer_fallback_stops_at_the_deadline_and_says_deezer() {
 
 // ------------------------------------------------------------------ Deezer candidates matched on YouTube Music
 
-/// Deezer chain with one related artist and these titles in its radio.
+/// Deezer chain with only these titles in the artist radio, three times each: they rank above any mix track.
 fn write_deezer_radio(dir: &Path, titles: &[String]) {
   write_deezer(dir, "Seed Artist");
   let get = |url: &str, text: &str| write_fixture(dir, "GET", url, 200, text, "application/json");
@@ -653,6 +653,7 @@ fn write_deezer_radio(dir: &Path, titles: &[String]) {
     .iter()
     .enumerate()
     .map(|(n, title)| json!({ "title": title, "artist": { "name": format!("Artist {n}") } }))
+    .flat_map(|item| [item.clone(), item.clone(), item])
     .collect();
   get(
     "https://api.deezer.com/artist/27/radio?limit=40",
@@ -726,4 +727,72 @@ async fn an_unreachable_youtube_music_stops_the_matching_after_a_few_songs() {
     .count();
   // The mix of the seed, four dead lookups, and at most three already started behind them.
   assert!((4..=8).contains(&searches), "{searches} searches");
+}
+
+/// The mix answers, then every match fails: its tracks already have an id and are all kept.
+#[tokio::test]
+async fn an_unreachable_youtube_music_keeps_the_candidates_that_have_an_id() {
+  let titles: Vec<String> = (0..5).map(|n| format!("Song {n}")).collect();
+  let mix: Vec<[String; 3]> = (0..14)
+    .map(|n| {
+      [
+        format!("mixmixmix{n:02}"),
+        format!("Mix song {n}"),
+        format!("Mix artist {n}"),
+      ]
+    })
+    .collect();
+  let core = core_hand_written(|dir| {
+    write_next(dir, &initial_body(SEED_ID), 500, "oops");
+    write_deezer_radio(dir, &titles);
+    let songs: Vec<(&str, &str, &str, &str)> = mix
+      .iter()
+      .map(|[id, title, artist]| (id.as_str(), title.as_str(), artist.as_str(), "3:00"))
+      .collect();
+    write_search(dir, "Seed Artist Seed Song mix", &songs);
+  });
+  let (_, out) = radio_of(
+    &core,
+    json!({ "videoId": SEED_ID, "artist": "Seed Artist", "title": "Seed Song", "limit": 50 }),
+  )
+  .await;
+  let mut found = ids(&out);
+  found.sort();
+  let expected: Vec<&String> = mix.iter().map(|[id, _, _]| id).collect();
+  assert_eq!(found.iter().collect::<Vec<_>>(), expected);
+}
+
+#[tokio::test]
+async fn an_unreachable_youtube_music_does_not_cache_an_empty_mix() {
+  let core = core_offline();
+  let seed = json!({ "artist": "Seed Artist", "title": "Seed Song" });
+  assert!(
+    riff_core::discovery::yt_mix_tracks(&core, &seed)
+      .await
+      .is_empty()
+  );
+  assert!(core.caches.yt_mix_cache.lock().expect("cache").is_empty());
+}
+
+#[tokio::test]
+async fn a_first_page_already_known_gives_the_page_after_it() {
+  let token = song_token();
+  let core = core_hand_written(|dir| {
+    write_next(dir, &initial_body(SEED_ID), 200, SONG);
+    write_next(dir, &continuation_body(&token), 200, CONTINUATION);
+  });
+  let known: Vec<Value> = parse_ytm_radio(&json_of_str(SONG))
+    .0
+    .iter()
+    .map(|t| t["id"].clone())
+    .collect();
+  let (_, out) = radio_of(
+    &core,
+    json!({ "videoId": SEED_ID, "artist": "Stromae", "title": "Alors on danse", "avoid": { "ids": known } }),
+  )
+  .await;
+  assert_eq!(out["source"], "youtube");
+  assert!(ids(&out).iter().any(|id| id == "xHxaa2pdLDE"));
+  assert!(out["continuation"].is_string());
+  assert_ne!(out["continuation"], json!(token));
 }

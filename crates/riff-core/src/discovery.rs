@@ -1449,7 +1449,10 @@ pub async fn yt_mix_tracks(core: &Core, seed: &Value) -> Vec<Value> {
   // The search "artist title mix" mostly returns the track itself: versions, covers, karaoke.
   let seed_base = base_title(&clean_title);
   let seed_prefix = format!("{seed_base} ");
-  let songs = search_ytm_tracks(core, &q, 14).await;
+  // An unreachable service is not an empty mix: nothing is cached.
+  let Ok(songs) = try_search_ytm_tracks(core, &q, 14).await else {
+    return Vec::new();
+  };
   let mut results = Vec::new();
   for (index, entry) in songs.iter().enumerate() {
     let entry_id = entry.get("id").and_then(Value::as_str).unwrap_or("");
@@ -2134,6 +2137,30 @@ pub async fn recommend_vibe_tracks(
       .and_then(Value::as_str)
       .is_some_and(|id| !id.is_empty())
   };
+  let keep = |c: &Value, final_tracks: &mut Vec<Value>| {
+    let Some(track) = resolve_candidate_obj(c) else {
+      return;
+    };
+    let tid = track.get("id").and_then(Value::as_str).unwrap_or("");
+    if final_tracks
+      .iter()
+      .any(|t| t.get("id").and_then(Value::as_str) == Some(tid))
+    {
+      return;
+    }
+    let a = track.get("artist").and_then(Value::as_str).unwrap_or("");
+    let ti = track.get("title").and_then(Value::as_str).unwrap_or("");
+    let k = get_track_normalized_key(a, ti);
+    if !heard_ids.contains(tid)
+      && (k.is_empty() || !heard_keys.contains(&k))
+      && !heard_bases.contains(&base_track_key(a, ti))
+      && !is_top_artist(a, &top_names)
+      && !core.is_recently_recommended(tid, &k)
+    {
+      final_tracks.push(track);
+    }
+  };
+  let mut seen = 0usize;
   let mut lookups = 0usize;
   let mut dead_lookups = 0usize;
   let requests = ranked
@@ -2148,6 +2175,7 @@ pub async fn recommend_vibe_tracks(
     let Some((had_id, playable)) = matches.next().await else {
       break;
     };
+    seen += 1;
     if !had_id {
       lookups += 1;
       dead_lookups = if playable.is_err() {
@@ -2156,33 +2184,18 @@ pub async fn recommend_vibe_tracks(
         0
       };
     }
-    let Some(track) = playable
-      .ok()
-      .flatten()
-      .and_then(|c| resolve_candidate_obj(&c))
-    else {
-      continue;
-    };
-    let tid = track.get("id").and_then(Value::as_str).unwrap_or("");
-    if final_tracks
-      .iter()
-      .any(|t| t.get("id").and_then(Value::as_str) == Some(tid))
-    {
-      continue;
-    }
-    let a = track.get("artist").and_then(Value::as_str).unwrap_or("");
-    let ti = track.get("title").and_then(Value::as_str).unwrap_or("");
-    let k = get_track_normalized_key(a, ti);
-    if !heard_ids.contains(tid)
-      && (k.is_empty() || !heard_keys.contains(&k))
-      && !heard_bases.contains(&base_track_key(a, ti))
-      && !is_top_artist(a, &top_names)
-      && !core.is_recently_recommended(tid, &k)
-    {
-      final_tracks.push(track);
+    if let Ok(Some(c)) = playable {
+      keep(&c, &mut final_tracks);
     }
   }
   drop(matches);
+  // The matching gave up: the candidates that already have an id need no lookup.
+  for c in ranked.iter().skip(seen).filter(|c| has_id(c)) {
+    if final_tracks.len() >= limit {
+      break;
+    }
+    keep(c, &mut final_tracks);
+  }
 
   if !final_tracks.is_empty() {
     for track in &final_tracks {

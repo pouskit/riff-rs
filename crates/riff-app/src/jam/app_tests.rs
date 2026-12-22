@@ -609,6 +609,7 @@ fn the_end_of_the_jam_gives_the_guest_back_the_previous_queue() {
   );
   assert_eq!(queue_ids(&app), ["a"]);
   let jam_token = app.player.token;
+  let jam_radio = app.player.radio_gen;
   assert!(jam_token > saved_token);
   let effects = event(&mut app, JamEvent::Ended(EndCause::HostEnded));
   assert!(app.jam.is_none());
@@ -617,6 +618,10 @@ fn the_end_of_the_jam_gives_the_guest_back_the_previous_queue() {
   assert_eq!(current_id(&app), "y");
   assert!(app.player.shuffle);
   assert!(app.player.token > jam_token);
+  assert!(
+    app.player.radio_gen > jam_radio,
+    "a refill sent before the jam is stale"
+  );
   assert!(effects.contains(&Effect::AudioPause));
   assert!(!app.playback.is_playing);
   assert!(has_toast(&effects, "The host ended the Jam"));

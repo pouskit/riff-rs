@@ -6020,3 +6020,25 @@ fn an_autoplay_radio_refills_while_the_request_of_an_older_radio_is_in_flight() 
   radio_reply(&mut app, json!({ "tracks": tracks(&["n1"]) }));
   assert!(ids(&app.player.queue).contains(&"n1"));
 }
+
+#[test]
+fn an_autoplay_radio_prepared_for_another_track_is_dropped() {
+  let mut app = app();
+  app.data.autoplay = true;
+  ui(&mut app, UiMessage::RowActivated(ListId::Favorites, 2));
+  loaded(&mut app);
+  audio(&mut app, AudioEvent::Position(Duration::from_secs(6)));
+  audio(&mut app, AudioEvent::Position(Duration::from_secs(199)));
+  audio(&mut app, AudioEvent::Ended);
+  let found = |seed: &str, id: &str| {
+    PlayerMessage::AutoplayReady(Box::new(crate::ui::AutoplayFound {
+      tracks: tracks(&[id]),
+      continuation: None,
+      seed: Some(track(seed)),
+    }))
+  };
+  assert!(player(&mut app, found("a", "late")).is_empty());
+  assert!(app.ui.autoplay_waiting && app.ui.autoplay_loading);
+  player(&mut app, found("c", "x"));
+  assert_eq!(current_id(&app), "x");
+}

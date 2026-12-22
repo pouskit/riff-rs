@@ -728,12 +728,20 @@ impl App {
   }
 
   fn autoplay_ready(&mut self, found: AutoplayFound) -> Vec<Effect> {
-    self.ui.autoplay_loading = false;
     if self.jam.is_some() {
       // The queue belongs to the jam: a late response does not extend it.
+      self.ui.autoplay_loading = false;
       self.ui.autoplay_waiting = false;
       return Vec::new();
     }
+    let current = self.player.current.as_ref();
+    if let Some(seed) = &found.seed
+      && !current.is_some_and(|track| track.is_same(seed, &self.data.platform))
+    {
+      // Prepared for a track that no longer plays: the flags belong to the request of the current one.
+      return Vec::new();
+    }
+    self.ui.autoplay_loading = false;
     let found = AutoplayFound {
       tracks: self.usable_autoplay(found.tracks),
       ..found
