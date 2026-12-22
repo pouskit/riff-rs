@@ -578,6 +578,32 @@ pub struct DailyMixes {
   pub mixes: Vec<DailyMix>,
 }
 
+/// Songs a mix row holds at most.
+pub const SONG_MIX_MAX: usize = 24;
+
+/// The "Song mixes" row of `day`. riff-rs-specific key, omitted while absent.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct SongMixes {
+  #[serde(
+    default,
+    deserialize_with = "de_string",
+    skip_serializing_if = "Option::is_none"
+  )]
+  pub day: Option<String>,
+  /// Who built the row: `local`.
+  #[serde(
+    default,
+    deserialize_with = "de_string",
+    skip_serializing_if = "Option::is_none"
+  )]
+  pub source: Option<String>,
+  /// Refreshes of the day: the draw changes with it.
+  #[serde(default, deserialize_with = "de_ms", skip_serializing_if = "is_zero")]
+  pub refresh: i64,
+  #[serde(default, deserialize_with = "de_vec_lenient")]
+  pub tracks: Vec<Track>,
+}
+
 /// Search history line.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct SearchEntry {
@@ -783,6 +809,8 @@ pub struct UserData {
   #[serde(deserialize_with = "de_vec_lenient")]
   pub search_history: Vec<SearchEntry>,
   pub daily_mixes: Option<DailyMixes>,
+  #[serde(skip_serializing_if = "Option::is_none")]
+  pub song_mixes: Option<SongMixes>,
   /// Pinned canonical IDs, per scope (`favorites`, `pl:<id>`).
   pub pinned_tracks: Map<String, Value>,
   #[serde(deserialize_with = "de_vec_lenient")]
@@ -876,6 +904,7 @@ impl Default for UserData {
       new_releases: Vec::new(),
       search_history: Vec::new(),
       daily_mixes: None,
+      song_mixes: None,
       pinned_tracks: Map::new(),
       sidebar_pinned_tracks: Vec::new(),
       sidebar_order: Vec::new(),
@@ -1005,6 +1034,7 @@ impl UserData {
       daily_mixes: stored_json(storage, "riff_daily_mixes")
         .filter(Value::is_object)
         .and_then(|value| serde_json::from_value(value).ok()),
+      song_mixes: None,
       pinned_tracks: stored_map(storage, "riff_pinned_tracks"),
       sidebar_pinned_tracks: stored_items(storage, "riff_sidebar_pinned_tracks"),
       sidebar_order: stored_items(storage, "riff_sidebar_order"),
@@ -1189,6 +1219,9 @@ impl UserData {
       keep_version_backup(path, version);
     }
     data.version = CURRENT_VERSION;
+    if let Some(mixes) = &mut data.song_mixes {
+      mixes.tracks.truncate(SONG_MIX_MAX);
+    }
     data
   }
 

@@ -1,0 +1,295 @@
+//! "Song mixes" home row without an account: six known songs (the seeds), each followed by the start of its radio.
+
+use crate::library::{autoplay_artists, normalize_artist_name};
+use crate::listen_stats::ListenStats;
+use crate::user_data::{SONG_MIX_MAX, SongMixes, Track, UserData, is_youtube_id};
+use riff_core::discovery::base_track_key;
+use riff_core::util::{get_track_normalized_key, strip_youtube_topic};
+use serde_json::{Value, json};
+use std::collections::{HashMap, HashSet};
+
+/// Below this, the row is not shown.
+pub const SONG_MIX_MIN: usize = 8;
+const SEEDS: usize = 6;
+const SEEDS_PER_BUCKET: usize = 2;
+const DISCOVERIES_PER_SEED: usize = 3;
+const PER_ARTIST: usize = 2;
+/// Radios failing in a row before the others are not asked.
+const MAX_FAILURES: usize = 2;
+const RECENT: usize = 30;
+const FORGOTTEN_MS: i64 = 30 * 86_400_000;
+const RADIO_LIMIT: u32 = 25;
+
+fn work_of(track: &Track) -> String {
+  base_track_key(
+    track.artist.as_deref().unwrap_or(""),
+    track.title.as_deref().unwrap_or(""),
+  )
+}
+
+/// First artist of the track, the unit of "one seed per artist".
+fn artist_of(track: &Track) -> String {
+  let artist = strip_youtube_topic(track.artist.as_deref().unwrap_or(""));
+  autoplay_artists(&artist)
+    .first()
+    .map_or_else(String::new, |name| normalize_artist_name(name))
+}
+
+/// What the row never holds, taken when the request starts.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Rules {
+  platform: String,
+  liked_ids: HashSet<String>,
+  liked_works: HashSet<String>,
+  avoid_keys: HashSet<String>,
+  avoid_artists: HashSet<String>,
+  disliked: HashSet<String>,
+}
+
+impl Rules {
+  #[must_use]
+  pub fn new(data: &UserData, stats: &ListenStats, avoid: &Value) -> Self {
+    let strings = |key: &str| {
+      avoid[key]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+    };
+    Self {
+      platform: data.platform.clone(),
+      liked_ids: data
+        .favorites
+        .iter()
+        .map(|track| track.canonical_id(&data.platform))
+        .collect(),
+      liked_works: data.favorites.iter().map(work_of).collect(),
+      avoid_keys: strings("keys").map(str::to_string).collect(),
+      avoid_artists: strings("artists").map(normalize_artist_name).collect(),
+      disliked: stats
+        .tracks
+        .iter()
+        .filter(|(_, stat)| stat.disliked())
+        .map(|(key, _)| key.clone())
+        .collect(),
+    }
+  }
+
+  fn refused(&self, track: &Track) -> bool {
+    let artist = strip_youtube_topic(track.artist.as_deref().unwrap_or(""));
+    let key = get_track_normalized_key(&artist, track.title.as_deref().unwrap_or(""));
+    self.avoid_keys.contains(&key)
+      || track
+        .id
+        .as_deref()
+        .is_some_and(|id| self.avoid_keys.contains(id))
+      || self.avoid_artists.contains(&normalize_artist_name(&artist))
+      || autoplay_artists(&artist)
+        .iter()
+        .any(|name| self.avoid_artists.contains(&normalize_artist_name(name)))
+      || self.disliked.contains(&track.canonical_id(&self.platform))
+  }
+}
+
+/// A YouTube video with a title and an artist: without id, the seed would cost a search.
+fn can_seed(track: &Track, platform: &str) -> bool {
+  let platform = track
+    .platform
+    .as_deref()
+    .filter(|name| !name.is_empty())
+    .unwrap_or(platform);
+  matches!(platform, "youtube" | "ytmusic")
+    && track.id.as_deref().is_some_and(is_youtube_id)
+    && !track.title.as_deref().unwrap_or("").is_empty()
+    && !artist_of(track).is_empty()
+}
+
+/// FNV-1a: the same draw all day long, across restarts.
+fn draw(day: &str, refresh: i64, key: &str) -> u64 {
+  day
+    .bytes()
+    .chain(refresh.to_le_bytes())
+    .chain(key.bytes())
+    .fold(0xcbf2_9ce4_8422_2325, |hash, byte| {
+      (hash ^ u64::from(byte)).wrapping_mul(0x0100_0000_01b3)
+    })
+}
+
+/// Six seeds at most, one per artist: two songs not heard for a month, two recent ones, two likes, then any of them
+/// for the places left.
+#[must_use]
+pub fn choose_seeds(
+  data: &UserData,
+  stats: &ListenStats,
+  rules: &Rules,
+  day: &str,
+  refresh: i64,
+  now_ms: i64,
+) -> Vec<Track> {
+  let platform = data.platform.as_str();
+  let old = |at: i64| now_ms.saturating_sub(at) > FORGOTTEN_MS;
+  let history: HashSet<String> = data
+    .history
+    .iter()
+    .map(|track| track.canonical_id(platform))
+    .collect();
+  let forgotten_likes = data.favorites.iter().filter(|track| {
+    let id = track.canonical_id(platform);
+    !history.contains(&id)
+      && track.added_at.is_some_and(old)
+      && stats
+        .tracks
+        .get(&id)
+        .is_none_or(|stat| stat.last == 0 || old(stat.last))
+  });
+  let forgotten_stats: Vec<Track> = stats
+    .tracks
+    .values()
+    .filter(|stat| stat.last > 0 && old(stat.last))
+    .map(crate::listen_stats::Stat::track)
+    .collect();
+  let forgotten: Vec<&Track> = forgotten_likes.chain(&forgotten_stats).collect();
+  let recent: Vec<&Track> = data
+    .history
+    .iter()
+    .take(RECENT)
+    .filter(|track| !track.played_at.is_some_and(old))
+    .collect();
+  let likes: Vec<&Track> = data.favorites.iter().collect();
+  let mut buckets = [forgotten, recent, likes];
+  for bucket in &mut buckets {
+    bucket.retain(|track| {
+      can_seed(track, platform) && !data.is_blocked(track) && !rules.refused(track)
+    });
+    bucket.sort_by_cached_key(|track| draw(day, refresh, &track.canonical_id(platform)));
+  }
+  let mut rest: Vec<&Track> = buckets.concat();
+  rest.sort_by_cached_key(|track| draw(day, refresh, &track.canonical_id(platform)));
+
+  let mut seeds: Vec<Track> = Vec::new();
+  let mut used: HashSet<String> = HashSet::new();
+  let mut take = |from: &[&Track], count: usize, seeds: &mut Vec<Track>| {
+    let mut taken = 0;
+    for track in from {
+      if taken == count || seeds.len() == SEEDS {
+        break;
+      }
+      let artist = format!("a:{}", artist_of(track));
+      let id = track.canonical_id(platform);
+      let work = format!("w:{}", work_of(track));
+      if used.contains(&artist) || used.contains(&id) || used.contains(&work) {
+        continue;
+      }
+      used.extend([artist, id, work]);
+      seeds.push((*track).clone());
+      taken += 1;
+    }
+  };
+  for bucket in &buckets {
+    take(bucket, SEEDS_PER_BUCKET, &mut seeds);
+  }
+  take(&rest, SEEDS, &mut seeds);
+  seeds
+}
+
+/// One request per seed, everything the answers are filtered with, and the request this answers.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Job {
+  pub token: u64,
+  pub day: String,
+  pub refresh: i64,
+  pub seeds: Vec<Track>,
+  pub avoid: Value,
+  pub rules: Rules,
+}
+
+impl Job {
+  /// Body of `/api/radio` for a seed: YouTube Music only, this row never falls back to Deezer.
+  #[must_use]
+  pub fn body(&self, seed: &Track) -> Value {
+    json!({
+      "videoId": seed.id,
+      "artist": seed.artist,
+      "title": seed.title,
+      "limit": RADIO_LIMIT,
+      "youtubeOnly": true,
+      "avoid": self.avoid,
+    })
+  }
+
+  /// Asks the radios one after the other, and stops after two failures in a row. `call` returns no track on
+  /// failure. No answer at all: an empty row, which replaces nothing.
+  pub async fn run<F>(self, call: impl Fn(String) -> F) -> SongMixes
+  where
+    F: Future<Output = Vec<Track>>,
+  {
+    let mut pages = Vec::new();
+    let mut failures = 0;
+    for seed in &self.seeds {
+      let page = call(self.body(seed).to_string()).await;
+      failures = if page.is_empty() { failures + 1 } else { 0 };
+      pages.push(page);
+      if failures == MAX_FAILURES {
+        break;
+      }
+    }
+    let tracks = if pages.iter().all(Vec::is_empty) {
+      Vec::new()
+    } else {
+      assemble(&self.seeds, pages, &self.rules)
+    };
+    SongMixes {
+      day: Some(self.day),
+      source: Some("local".to_string()),
+      refresh: self.refresh,
+      tracks,
+    }
+  }
+}
+
+/// Each seed followed by three songs of its radio that are neither liked, nor already there, two per artist.
+fn assemble(seeds: &[Track], pages: Vec<Vec<Track>>, rules: &Rules) -> Vec<Track> {
+  let mut ids: HashSet<String> = HashSet::new();
+  let mut works: HashSet<String> = HashSet::new();
+  let mut artists: HashMap<String, usize> = HashMap::new();
+  for seed in seeds {
+    ids.insert(seed.canonical_id(&rules.platform));
+    works.insert(work_of(seed));
+    *artists.entry(artist_of(seed)).or_default() += 1;
+  }
+  let mut pages = pages.into_iter();
+  let mut out = Vec::new();
+  for seed in seeds {
+    out.push(seed.clone());
+    let mut found = 0;
+    for track in pages.next().unwrap_or_default() {
+      if found == DISCOVERIES_PER_SEED {
+        break;
+      }
+      let id = track.canonical_id(&rules.platform);
+      let work = work_of(&track);
+      let artist = artist_of(&track);
+      if track.id.as_deref().unwrap_or("").is_empty()
+        || ids.contains(&id)
+        || works.contains(&work)
+        || rules.liked_ids.contains(&id)
+        || rules.liked_works.contains(&work)
+        || artists.get(&artist).copied().unwrap_or(0) >= PER_ARTIST
+        || rules.refused(&track)
+      {
+        continue;
+      }
+      ids.insert(id);
+      works.insert(work);
+      *artists.entry(artist).or_default() += 1;
+      out.push(track);
+      found += 1;
+    }
+  }
+  out.truncate(SONG_MIX_MAX);
+  out
+}
+
+#[cfg(test)]
+#[path = "song_mixes_tests.rs"]
+mod tests;
