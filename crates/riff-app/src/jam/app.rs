@@ -360,16 +360,7 @@ impl App {
       .player
       .queue
       .splice(at..at, tracks.into_iter().map(WireTrack::into_track));
-    for index in &mut self.player.queue_history {
-      if *index >= at {
-        *index += count;
-      }
-    }
-    if let Some(index) = self.player.index.as_mut()
-      && *index >= at
-    {
-      *index += count;
-    }
+    self.player.shift_places(at, count);
     at
   }
 
@@ -1265,8 +1256,7 @@ impl App {
     jam.entries = entries;
     let index = current_uid.and_then(|uid| jam.index_of(uid));
     self.player.queue = tracks;
-    self.player.index = index;
-    self.player.queue_history = index.into_iter().collect();
+    self.player.reset_places(index);
   }
 
   fn jam_expected(&self, state: &PlaybackState, anchor: Instant, now: Instant) -> Duration {
