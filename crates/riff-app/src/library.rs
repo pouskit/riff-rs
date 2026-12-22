@@ -2,8 +2,8 @@
 
 use crate::track_sort;
 use crate::user_data::{
-  BlockedTrack, FavoriteArtist, MbidState, NewRelease, Playlist, SavedAlbum, SearchEntry, Track,
-  UserData, YTM_SUPPRESSED_MAX, YtmSyncState,
+  BlockedTrack, FavoriteArtist, MbidState, NewRelease, Playlist, RecentRating, SavedAlbum,
+  SearchEntry, Track, UserData, YTM_RECENT_MAX, YTM_SUPPRESSED_MAX, YtmSyncState, is_youtube_id,
 };
 use regex::Regex;
 use riff_core::discovery::{MULTI_ARTIST_EXCEPTIONS, artist_parts};
@@ -29,6 +29,8 @@ const RELEASE_RETRY_MS: i64 = 3_600_000;
 const RELEASE_OVERLAP_MS: i64 = 7 * DAY_MS;
 const RELEASE_WINDOW_MS: i64 = 60 * DAY_MS;
 pub const FAVORITES_SCOPE: &str = "favorites";
+/// Time during which a click wins over the state given by YouTube.
+const YTM_RECENT_MS: i64 = 10 * 60_000;
 /// Value of `Track::like_source` for a like imported by the YouTube Music sync.
 pub const YTM_LIKE_SOURCE: &str = "youtube";
 /// Platform given to the tracks the sync adds.
@@ -403,6 +405,10 @@ fn penalty_active(entry: &Value, now_ms: i64) -> bool {
     .is_some_and(|t| now_ms.saturating_sub(t) < PENALTY_MS)
 }
 
+fn is_recent(entry: &RecentRating, now_ms: i64) -> bool {
+  (0..YTM_RECENT_MS).contains(&now_ms.saturating_sub(entry.at))
+}
+
 fn track_key(track: &Track) -> String {
   get_track_normalized_key(
     track.artist.as_deref().unwrap_or(""),
@@ -465,6 +471,64 @@ impl UserData {
       && !self.ytm_sync.suppressed.is_empty()
     {
       self.ytm_sync.suppressed.retain(|entry| entry != id);
+    }
+  }
+
+  /// Video a rating of `track` applies to on YouTube; `None` for a local file, SoundCloud or Deezer.
+  #[must_use]
+  pub fn rated_video(&self, track: &Track) -> Option<String> {
+    let platform = track
+      .platform
+      .as_deref()
+      .filter(|platform| !platform.is_empty())
+      .unwrap_or(&self.platform);
+    track
+      .id
+      .as_deref()
+      .filter(|id| matches!(platform, "youtube" | "ytmusic") && is_youtube_id(id))
+      .map(str::to_string)
+  }
+
+  /// A click about to be sent to YouTube: until [`YTM_RECENT_MS`], it wins over what YouTube says.
+  pub fn ytm_rating_sent(&mut self, id: &str, liked: bool, now_ms: i64) {
+    let recent = &mut self.ytm_sync.recent;
+    recent.retain(|entry| entry.id != id && is_recent(entry, now_ms));
+    if recent.len() >= YTM_RECENT_MAX {
+      recent.remove(0);
+    }
+    recent.push(RecentRating {
+      id: id.to_string(),
+      liked,
+      at: now_ms,
+    });
+  }
+
+  /// YouTube has the like: from now on, an unlike made there applies here too.
+  pub fn ytm_like_confirmed(&mut self, id: &str) {
+    let platform = self.platform.clone();
+    for favorite in &mut self.favorites {
+      let on_youtube = matches!(
+        favorite
+          .platform
+          .as_deref()
+          .filter(|name| !name.is_empty())
+          .unwrap_or(&platform),
+        "youtube" | "ytmusic"
+      );
+      if on_youtube && favorite.id.as_deref() == Some(id) {
+        favorite.like_source = Some(YTM_LIKE_SOURCE.to_string());
+      }
+    }
+  }
+
+  /// YouTube did not get the click. A like stays a like of Riff alone; a song unliked here is not brought back.
+  pub fn ytm_rating_failed(&mut self, id: &str) {
+    let recent = &mut self.ytm_sync.recent;
+    let Some(index) = recent.iter().position(|entry| entry.id == id) else {
+      return;
+    };
+    if !recent.remove(index).liked {
+      self.suppress_ytm_like(id.to_string());
     }
   }
 
@@ -1916,6 +1980,18 @@ impl UserData {
     if !snapshot.account.is_empty() {
       self.ytm_sync.account.clone_from(&snapshot.account);
     }
+    self
+      .ytm_sync
+      .recent
+      .retain(|entry| is_recent(entry, now_ms));
+    let clicked = |liked: bool| {
+      self
+        .ytm_sync
+        .recent
+        .iter()
+        .filter(move |entry| entry.liked == liked)
+        .map(|entry| entry.id.as_str())
+    };
     let live: HashSet<&str> = snapshot
       .items
       .iter()
@@ -1927,7 +2003,9 @@ impl UserData {
         .suppressed
         .iter()
         .map(String::as_str)
+        .chain(clicked(false))
         .collect();
+      let just_liked: HashSet<&str> = clicked(true).collect();
       let default_platform = self.platform.as_str();
       let mut known: HashSet<&str> =
         HashSet::with_capacity(self.favorites.len() + snapshot.items.len());
@@ -1949,6 +2027,7 @@ impl UserData {
           imported += 1;
           if let Some(id) = id
             && !live.contains(id)
+            && !just_liked.contains(id)
           {
             stale.push(id.to_owned());
           }
@@ -3208,8 +3287,8 @@ mod tests {
   }
 
   mod ytm {
-    use crate::library::{YTM_LIKE_SOURCE, YtmSnapshot};
-    use crate::user_data::{Track, UserData, YTM_SUPPRESSED_MAX, YtmSyncState};
+    use crate::library::{YTM_LIKE_SOURCE, YTM_RECENT_MS, YtmSnapshot};
+    use crate::user_data::{Track, UserData, YTM_RECENT_MAX, YTM_SUPPRESSED_MAX, YtmSyncState};
 
     const NOW: i64 = 1_800_000_000_000;
 
@@ -3408,6 +3487,86 @@ mod tests {
       assert!(data.ytm_sync.suppressed.is_empty());
       data.apply_ytm_likes(&list(&["a", "b"], true), NOW);
       assert_eq!(ids(&data), ["a", "b"], "liked again on YouTube later");
+    }
+
+    #[test]
+    fn a_click_wins_over_a_late_answer_of_youtube_for_ten_minutes() {
+      let mut data = UserData::default();
+      data.apply_ytm_likes(&list(&["gone", "kept"], true), NOW);
+      data.toggle_favorite(&song("gone"), NOW);
+      data.ytm_sync.suppressed.clear();
+      data.ytm_rating_sent("gone", false, NOW);
+      data.toggle_favorite(&song("new"), NOW);
+      data.ytm_rating_sent("new", true, NOW);
+      data.ytm_like_confirmed("new");
+
+      let late = list(&["gone", "kept"], true);
+      let applied = data.apply_ytm_likes(&late, NOW + 60_000);
+      assert_eq!((applied.added, applied.removed), (0, 0));
+      assert_eq!(ids(&data), ["new", "kept"]);
+
+      // Ten minutes later YouTube is right: unliked, or liked again, over there.
+      let applied = data.apply_ytm_likes(&late, NOW + YTM_RECENT_MS);
+      assert_eq!((applied.added, applied.removed), (1, 1));
+      assert_eq!(ids(&data), ["gone", "kept"]);
+      assert!(data.ytm_sync.recent.is_empty());
+    }
+
+    #[test]
+    fn a_click_that_did_not_reach_youtube_is_not_undone_by_it() {
+      let mut data = UserData::default();
+      data.toggle_favorite(&song("liked"), NOW);
+      data.ytm_rating_sent("liked", true, NOW);
+      data.ytm_rating_failed("liked");
+      data.ytm_rating_sent("unliked", false, NOW);
+      data.ytm_rating_failed("unliked");
+      data.ytm_rating_failed("never sent");
+      let later = NOW + YTM_RECENT_MS * 2;
+      data.apply_ytm_likes(&list(&["unliked", "x"], true), later);
+      assert_eq!(ids(&data), ["x", "liked"]);
+      assert_eq!(data.ytm_sync.suppressed, ["unliked"]);
+    }
+
+    #[test]
+    fn only_a_youtube_video_is_rated() {
+      let data = UserData::default();
+      let track = |platform: Option<&str>, id: &str| Track {
+        id: Some(id.into()),
+        platform: platform.map(Into::into),
+        ..Track::default()
+      };
+      let video = "dQw4w9WgXcQ";
+      for platform in [None, Some(""), Some("youtube"), Some("ytmusic")] {
+        assert_eq!(
+          data.rated_video(&track(platform, video)).as_deref(),
+          Some(video)
+        );
+      }
+      for (platform, id) in [
+        ("local", video),
+        ("soundcloud", video),
+        ("deezer", video),
+        ("ytmusic", "12"),
+        ("youtube", ""),
+      ] {
+        assert_eq!(
+          data.rated_video(&track(Some(platform), id)),
+          None,
+          "{platform} {id}"
+        );
+      }
+    }
+
+    #[test]
+    fn the_recent_clicks_stay_bounded() {
+      let mut data = UserData::default();
+      for n in 0..YTM_RECENT_MAX + 5 {
+        data.ytm_rating_sent(&n.to_string(), true, NOW);
+      }
+      data.ytm_rating_sent("7", false, NOW);
+      assert_eq!(data.ytm_sync.recent.len(), YTM_RECENT_MAX);
+      data.ytm_rating_sent("last", true, NOW + YTM_RECENT_MS);
+      assert_eq!(data.ytm_sync.recent.len(), 1);
     }
 
     #[test]
