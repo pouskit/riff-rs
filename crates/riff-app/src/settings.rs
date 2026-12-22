@@ -34,8 +34,9 @@ const DEFAULT_CATEGORY: &str = "interface";
 const DEFAULT_HOME_LAYOUT: &str = "spotify";
 const DEFAULT_DOWNLOAD_FORMAT: &str = "mp3";
 /// Home sections, in the order of `DEFAULT_HOME_ORDER`.
-pub const DEFAULT_HOME_ORDER: [&str; 4] = [
+pub const DEFAULT_HOME_ORDER: [&str; 5] = [
   "sp-made-sec",
+  "sp-songs-sec",
   "sp-quick-sec",
   "sp-trend-sec",
   "sp-artists-sec",
@@ -483,6 +484,7 @@ impl NativeSettings {
           crate::user_data::keep_version_backup(settings_path, version);
         }
         settings.version = CURRENT_VERSION;
+        settings.home_order = completed_home_order(settings.home_order);
         return settings;
       }
       Loaded::Locked => return imported,
@@ -659,13 +661,27 @@ fn migrate_discord_status(saved: &mut Map<String, Value>) {
 
 /// `getHomeSectionsOrder`: unknown sections are removed, missing ones added at the end.
 fn home_order_from(raw: Option<&str>) -> Vec<String> {
-  let parsed: Vec<String> = raw
-    .and_then(|raw| serde_json::from_str(raw).ok())
-    .unwrap_or_default();
-  let mut order: Vec<String> = parsed
-    .into_iter()
-    .filter(|id| DEFAULT_HOME_ORDER.contains(&id.as_str()))
-    .collect();
+  completed_home_order(
+    raw
+      .and_then(|raw| serde_json::from_str(raw).ok())
+      .unwrap_or_default(),
+  )
+}
+
+/// Known sections once each, the missing ones at the end. An order left at the former default follows the new one,
+/// where "Song mixes" comes after "For you".
+fn completed_home_order(saved: Vec<String>) -> Vec<String> {
+  let former = DEFAULT_HOME_ORDER
+    .iter()
+    .filter(|id| **id != "sp-songs-sec");
+  let mut order: Vec<String> = Vec::new();
+  if !saved.iter().map(String::as_str).eq(former.copied()) {
+    for id in saved {
+      if DEFAULT_HOME_ORDER.contains(&id.as_str()) && !order.contains(&id) {
+        order.push(id);
+      }
+    }
+  }
   for id in DEFAULT_HOME_ORDER {
     if !order.iter().any(|known| known == id) {
       order.push(id.to_string());
@@ -1063,6 +1079,14 @@ mod tests {
   }
 
   #[test]
+  fn song_mixes_joins_the_former_default_order_after_for_you_and_a_custom_one_at_the_end() {
+    let former = r#"["sp-made-sec","sp-quick-sec","sp-trend-sec","sp-artists-sec"]"#;
+    assert_eq!(home_order_from(Some(former)), DEFAULT_HOME_ORDER);
+    let custom = r#"["sp-artists-sec","sp-made-sec","sp-quick-sec","sp-trend-sec"]"#;
+    assert_eq!(home_order_from(Some(custom))[4], "sp-songs-sec");
+  }
+
+  #[test]
   fn each_page_setting_is_imported_from_its_key() {
     let (_, storage) = storage_with(
       r#"{
@@ -1099,6 +1123,7 @@ mod tests {
       [
         "sp-trend-sec",
         "sp-made-sec",
+        "sp-songs-sec",
         "sp-quick-sec",
         "sp-artists-sec"
       ]

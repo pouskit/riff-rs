@@ -9,6 +9,7 @@
 use iced::{Event, Point, Rectangle, Size, Theme, mouse, window};
 use iced_test::core::theme::Base;
 use iced_test::core::widget::Id;
+use iced_test::core::widget::operation::scrollable::{self, AbsoluteOffset};
 use iced_test::core::widget::{Operation, operation};
 use iced_test::core::{clipboard, renderer::Headless, renderer::Style};
 use iced_test::renderer::Renderer;
@@ -21,7 +22,7 @@ use riff_app::images::{Decoded, ImageKey, SIZE_CARD, SIZE_HERO, SIZE_ROW};
 use riff_app::motion;
 use riff_app::settings::NativeSettings;
 use riff_app::theme::fonts;
-use riff_app::ui::{ReplyTag, UiMessage};
+use riff_app::ui::{HomeRow, ReplyTag, UiMessage};
 use riff_app::user_data::{Playlist, Track, UserData};
 use riff_app::widgets::focus;
 use riff_app::window::PersistedWindowState;
@@ -550,6 +551,19 @@ impl Driver {
         }
       }
     });
+  }
+
+  /// Scrolls a horizontal row, as a sideways wheel would.
+  pub fn scroll_row(&mut self, row: HomeRow, x: f32) {
+    self.note(&format!("scroll {} to {x}", row.scroll_id()));
+    self.operate(scrollable::scroll_to(
+      iced::widget::Id::new(row.scroll_id()),
+      AbsoluteOffset {
+        x: Some(x),
+        y: None,
+      },
+    ));
+    self.send_quiet(Message::Ui(UiMessage::HomeRowScrolled(row, x)));
   }
 
   fn note(&mut self, text: &str) {

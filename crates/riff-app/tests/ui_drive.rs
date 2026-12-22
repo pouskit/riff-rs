@@ -22,7 +22,8 @@ use iced::{Point, Rectangle, Size};
 use riff_app::app::{Effect, Message};
 use riff_app::manage::{FolderKind, ManageMessage};
 use riff_app::theme::fonts::UiFont;
-use riff_app::ui::UiMessage;
+use riff_app::ui::{HomeRow, UiMessage};
+use riff_app::user_data::{SongMixes, Track};
 use std::path::Path;
 use std::time::Duration;
 
@@ -280,4 +281,121 @@ fn data_folder() {
   d.snap("moved");
   assert_eq!(d.app.ui.manage.storage.data_dir, r"D:\Music\Riff moved");
   assert!(d.app.ui.manage.storage.restart_needed);
+}
+
+/// 24 songs for the "Song mixes" row, one cover each out of eight.
+fn song_row() -> SongMixes {
+  let names = [
+    "Night Drive",
+    "Paper Planes",
+    "Slow Motion",
+    "Golden Hour",
+    "A very long song title that cannot fit its column",
+    "Static",
+    "Coastline",
+    "Afterglow",
+  ];
+  let tracks = (0..24)
+    .map(|n| Track {
+      id: Some(format!("song{n:07}")),
+      title: Some(format!("{} {}", names[n % names.len()], n + 1)),
+      artist: Some(format!("Artist {}", n % 7 + 1)),
+      thumbnail: Some(format!("https://covers.invalid/{}.jpg", n % 8)),
+      platform: Some("youtube".to_string()),
+      ..Track::default()
+    })
+    .collect();
+  SongMixes {
+    day: Some("2026-12-22".to_string()),
+    source: Some("local".to_string()),
+    refresh: 0,
+    tracks,
+  }
+}
+
+#[test]
+#[ignore]
+fn song_mixes() {
+  let mut app = drive_app();
+  app.data.song_mixes = Some(song_row());
+  // A liked song with a video id: a seed for the refresh.
+  app.data.favorites[0].id = Some("aaaaaaaaaaa".to_string());
+  let mut d = Driver::new("song_mixes", app);
+  d.snap("home");
+  // Four songs per column.
+  let texts = d.visible_texts();
+  let left = |title: &str| {
+    texts
+      .iter()
+      .find(|(text, _)| text == title)
+      .unwrap_or_else(|| panic!("{title} is visible"))
+      .1
+  };
+  let (first, fourth, fifth) = (
+    left("Night Drive 1"),
+    left("Golden Hour 4"),
+    left("A very long song title that cannot fit its column 5"),
+  );
+  assert_eq!(first.x, fourth.x);
+  assert!(fourth.y > first.y);
+  assert!(fifth.x > first.x);
+  assert_eq!(fifth.y, first.y);
+
+  d.scroll_row(HomeRow::Songs, 10_000.0);
+  d.snap("scrolled-to-the-end");
+  assert!(
+    d.visible_texts()
+      .iter()
+      .any(|(text, _)| text == "Afterglow 24")
+  );
+  d.scroll_row(HomeRow::Songs, 0.0);
+
+  d.take_effects();
+  d.click_id("songs-play-all");
+  assert_eq!(d.app.player.queue.len(), 24);
+  assert_eq!(d.app.player.scope.as_deref(), Some("mix:songs"));
+  assert!(!d.app.player.radio);
+
+  d.click_text("Paper Planes 2");
+  assert!(d.app.player.radio);
+  assert_eq!(d.app.player.queue.len(), 1);
+  d.leave();
+  d.snap("radio-of-a-song");
+
+  d.take_effects();
+  d.send(Message::Ui(UiMessage::HomeRefresh));
+  let job = d
+    .take_effects()
+    .into_iter()
+    .find_map(|effect| match effect {
+      Effect::GenerateSongMixes(job) => Some(job),
+      _ => None,
+    })
+    .expect("refresh asks new mixes");
+  d.snap("refreshing");
+  assert_eq!(d.app.song_tracks().len(), 24, "the old row stays");
+  d.send(Message::Ui(UiMessage::SongMixesReady {
+    token: job.token,
+    mixes: Box::new(SongMixes {
+      day: Some(job.day.clone()),
+      tracks: Vec::new(),
+      ..song_row()
+    }),
+  }));
+  assert_eq!(d.app.song_tracks().len(), 24, "a failed refresh keeps it");
+
+  d.send(Message::Ui(UiMessage::NetworkStatus(false)));
+  d.leave();
+  d.snap("without-network");
+  let texts = d.visible_texts();
+  for hidden in ["For you", "Song mixes", "Trending now"] {
+    assert!(!texts.iter().any(|(text, _)| text == hidden), "{hidden}");
+  }
+  d.send(Message::Ui(UiMessage::NetworkStatus(true)));
+  d.snap("network-back");
+  assert!(
+    d.visible_texts()
+      .iter()
+      .any(|(text, _)| text == "Song mixes")
+  );
 }

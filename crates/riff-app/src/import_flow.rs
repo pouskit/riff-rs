@@ -236,6 +236,8 @@ impl App {
         Effect::SaveSettings(_)
         | Effect::ScheduleSave(_)
         | Effect::WriteUserData(..)
+        | Effect::WriteListenStats(..)
+        | Effect::CloseListenStats(_)
         | Effect::SaveResume(_)
         | Effect::SaveResumePosition(_) => None,
         Effect::SaveWindowAndExit(state, _) => Some(Effect::SaveWindowAndExit(state, None)),
@@ -311,6 +313,11 @@ impl App {
     self.settings.screen = keep_window;
     crate::motion::apply_settings(self.settings.reduce_motion, self.settings.perf_mode);
     self.data = outcome.data;
+    self.drop_pending_mixes();
+    if self.stats.is_empty() {
+      self.stats =
+        crate::listen_stats::ListenStats::from_history(&self.data.history, &self.data.platform);
+    }
     self.player.shuffle = self.data.shuffle;
     self.player.scope = None;
     self.player.repeat = self.data.repeat;

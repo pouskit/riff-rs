@@ -9,11 +9,13 @@
 use super::chrome::{tip, tips};
 use super::window_frame::overlay;
 use crate::app::{App, Message};
-use crate::images::{ImageKey, SIZE_CARD};
+use crate::images::{ImageKey, SIZE_CARD, SIZE_ROW};
 use crate::prefs::{BoolKey, SettingsMessage};
+use crate::song_mixes::SONG_MIX_MIN;
 use crate::theme::tokens::home as metrics;
 use crate::theme::{fonts, icons, tokens};
 use crate::ui::{HomeRow, ListId, PlayerMessage, UiMessage};
+use crate::ui_ids::named;
 use crate::user_data::{DailyMix, Track};
 use crate::visuals::state::bezier_ease;
 use crate::widgets::button::outline;
@@ -41,6 +43,12 @@ const CANDIDATE_TRACKS: usize = 8;
 const DEFAULT_PLANNED_MIXES: usize = 5;
 /// Quick access tiles other than "Liked songs" (`app.js:24941`).
 const QUICK_TILES: usize = 5;
+/// "Song mixes" grid: songs per column, column width, row height, row spacing and thumbnail side.
+const SONG_ROWS: usize = 4;
+const SONG_COLUMN: f32 = tokens::css(280.0);
+const SONG_HEIGHT: f32 = tokens::css(56.0);
+const SONG_SPACING: f32 = tokens::css(4.0);
+const SONG_COVER: f32 = tokens::css(44.0);
 
 /// Riff color roles used by the home (`--md-sys-color-*`).
 #[derive(Clone, Copy)]
@@ -128,6 +136,22 @@ fn mix_card_cover(mix: &DailyMix) -> Cover {
   }
 }
 
+/// Tracks of the "Song mixes" row, when it is shown.
+fn shown_songs(app: &App) -> &[Track] {
+  let songs = app.song_tracks();
+  if app.ui.home.offline || songs.len() < SONG_MIX_MIN {
+    return &[];
+  }
+  songs
+}
+
+/// Covers of the "Song mixes" thumbnails, shown small: decoded at row size, not card size.
+pub fn song_cover_urls(app: &App, out: &mut Vec<String>) {
+  if app.home_sections().contains(&"sp-songs-sec") {
+    out.extend(shown_songs(app).iter().filter_map(Track::thumb_url));
+  }
+}
+
 /// Pochettes de l'accueil.
 pub fn cover_urls(app: &App, out: &mut Vec<String>) {
   let home = &app.ui.home;
@@ -191,6 +215,7 @@ pub fn view(app: &App) -> Element<'_, Message> {
   for section in app.home_sections() {
     let element = match section {
       "sp-made-sec" => made_section(app, roles),
+      "sp-songs-sec" => songs_section(app, roles),
       "sp-quick-sec" => Some(quick_section(app, roles)),
       "sp-trend-sec" => trending_section(app, roles),
       _ => {
@@ -914,10 +939,10 @@ fn section<'a>(
 /// A `.m3-circular-progress` of the reserved cards is on screen: "For you" card without wave, or "Daily Mix" waiting.
 #[must_use]
 pub fn made_spinner_shown(app: &App) -> bool {
-  if app.screen != super::Screen::Home {
+  let home = &app.ui.home;
+  if app.screen != super::Screen::Home || home.offline {
     return false;
   }
-  let home = &app.ui.home;
   let mixes = app
     .data
     .daily_mixes
@@ -925,8 +950,9 @@ pub fn made_spinner_shown(app: &App) -> bool {
     .map_or(0, |mixes| mixes.mixes.len());
   let has_wave = !home.wave.is_empty();
   (has_wave || mixes > 0 || home.mixes_busy)
-    && (!has_wave
+    && ((!has_wave && home.wave_loading)
       || (home.mixes_busy
+        && home.mixes_next.is_none()
         && mixes
           < if home.mixes_planned > 0 {
             home.mixes_planned
@@ -951,10 +977,12 @@ fn made_section<'a>(app: &'a App, roles: Roles) -> Option<Element<'a, Message>> 
     .as_ref()
     .map_or(&[], |mixes| mixes.mixes.as_slice());
   let has_wave = !home.wave.is_empty();
-  if !has_wave && mixes.is_empty() && !home.mixes_busy {
+  if home.offline || (!has_wave && mixes.is_empty() && !home.mixes_busy) {
     return None;
   }
-  let planned = if home.mixes_busy {
+  // Without a wave nor one on the way, there is no "For you" card.
+  let first = usize::from(has_wave || home.wave_loading);
+  let planned = if home.mixes_busy && home.mixes_next.is_none() {
     mixes.len().max(if home.mixes_planned > 0 {
       home.mixes_planned
     } else {
@@ -963,14 +991,17 @@ fn made_section<'a>(app: &'a App, roles: Roles) -> Option<Element<'a, Message>> 
   } else {
     mixes.len()
   };
-  let count = 1 + planned;
+  let count = first + planned;
+  if count == 0 {
+    return None;
+  }
   let row_element = card_row(
     app,
     roles,
     HomeRow::Made,
     count,
     move |index| {
-      let spec = if index == 0 {
+      let spec = if index < first {
         Card {
           row: HomeRow::Made,
           index,
@@ -991,7 +1022,7 @@ fn made_section<'a>(app: &'a App, roles: Roles) -> Option<Element<'a, Message>> 
           message: Some(Message::Player(PlayerMessage::PlayMyWave)),
           play: None,
         }
-      } else if let Some(mix) = mixes.get(index - 1) {
+      } else if let Some(mix) = mixes.get(index - first) {
         Card {
           row: HomeRow::Made,
           index,
@@ -999,18 +1030,18 @@ fn made_section<'a>(app: &'a App, roles: Roles) -> Option<Element<'a, Message>> 
           title: mix
             .title
             .clone()
-            .unwrap_or_else(|| format!("Daily Mix {index}")),
+            .unwrap_or_else(|| format!("Daily Mix {}", index - first + 1)),
           sub: mix.artists.join(", "),
           explicit: false,
-          message: Some(ui(UiMessage::OpenMix(index - 1))),
-          play: Some(ui(UiMessage::PlayMix(index - 1))),
+          message: Some(ui(UiMessage::OpenMix(index - first))),
+          play: Some(ui(UiMessage::PlayMix(index - first))),
         }
       } else {
         Card {
           row: HomeRow::Made,
           index,
           cover: Cover::Spinner,
-          title: format!("Daily Mix {index}"),
+          title: format!("Daily Mix {}", index - first + 1),
           sub: String::new(),
           explicit: false,
           message: None,
@@ -1250,6 +1281,9 @@ fn quick_section<'a>(app: &'a App, roles: Roles) -> Element<'a, Message> {
 
 fn trending_section<'a>(app: &'a App, roles: Roles) -> Option<Element<'a, Message>> {
   let home = &app.ui.home;
+  if home.offline {
+    return None;
+  }
   let body = if home.trending.is_empty() {
     if !home.trending_loading {
       return None;
@@ -1304,6 +1338,147 @@ fn trending_section<'a>(app: &'a App, roles: Roles) -> Option<Element<'a, Messag
     None,
     body,
     !home.trending.is_empty(),
+  ))
+}
+
+/// One song of the grid: small cover, title and artist.
+fn song_tile<'a>(app: &App, roles: Roles, index: usize, track: &Track) -> Element<'a, Message> {
+  let key = (HomeRow::Songs, index);
+  let hovered = app.ui.home.hover == Some(key);
+  let radius = border::Radius::from(metrics::GRID_RADIUS);
+  let cover: Element<'a, Message> = track
+    .thumb_url()
+    .and_then(|url| app.images.get(&ImageKey::new(&url, SIZE_ROW)))
+    .map_or_else(
+      || flat(SONG_COVER, SONG_COVER, roles.high, radius, None),
+      |handle| {
+        image(handle.clone())
+          .width(SONG_COVER)
+          .height(SONG_COVER)
+          .content_fit(ContentFit::Cover)
+          .border_radius(radius)
+          .into()
+      },
+    );
+  let fade = text_fade(app, roles).map(|page| if hovered { roles.high } else { page });
+  let title_height = tokens::text::CARD_TITLE * metrics::TEXT_LINE;
+  let sub_height = tokens::text::SUBTITLE * metrics::TEXT_LINE;
+  let sub = line(
+    track.artist_text(),
+    tokens::text::SUBTITLE,
+    fonts::UI,
+    roles.variant,
+  );
+  let sub = if app.settings.show_explicit && track.is_explicit() {
+    row![explicit_badge(roles), space().width(tokens::css(6.0)), sub]
+      .align_y(Vertical::Center)
+      .into()
+  } else {
+    sub
+  };
+  let lines = column![
+    faded(
+      line(
+        track.title_text().to_string(),
+        tokens::text::CARD_TITLE,
+        fonts::SEMIBOLD,
+        roles.on_surface
+      ),
+      title_height,
+      fade
+    ),
+    faded(sub, sub_height, fade),
+  ];
+  let side = (SONG_HEIGHT - SONG_COVER) / 2.0;
+  let body = row![cover, container(lines).width(Fill)]
+    .spacing(metrics::TILE_GAP)
+    .padding(Padding::from([side, side]))
+    .align_y(Vertical::Center);
+  let message = ui(UiMessage::RowActivated(ListId::SongMixes, index));
+  let widget = button(body)
+    .padding(0)
+    .width(SONG_COLUMN)
+    .height(SONG_HEIGHT)
+    .style(move |_, status| {
+      let hot = hovered || matches!(status, button::Status::Hovered | button::Status::Pressed);
+      button::Style {
+        background: hot.then_some(Background::Color(roles.high)),
+        text_color: roles.on_surface,
+        border: border::rounded(metrics::TILE_RADIUS),
+        ..button::Style::default()
+      }
+    })
+    .on_press(message.clone());
+  mouse_area(
+    focusable(widget)
+      .on_activate(Some(message))
+      .radius(metrics::TILE_RADIUS),
+  )
+  .on_enter(ui(UiMessage::HomeHover(HomeRow::Songs, index, true)))
+  .on_exit(ui(UiMessage::HomeHover(HomeRow::Songs, index, false)))
+  .into()
+}
+
+/// "Play all" text button of a section header.
+fn play_all_button<'a>(app: &App, roles: Roles) -> Element<'a, Message> {
+  let message = ui(UiMessage::PlaySongMixes);
+  let height = metrics::REFRESH;
+  let label = text(app.i18n.t("Play all"))
+    .size(tokens::text::SUBTITLE)
+    .font(fonts::SEMIBOLD)
+    .wrapping(Wrapping::None);
+  let widget = button(container(label).center_y(Fill))
+    .padding(Padding::from([0.0, tokens::css(14.0)]))
+    .height(height)
+    .style(pill_style(roles, height))
+    .on_press(message.clone());
+  named(
+    "songs-play-all",
+    focusable(widget)
+      .on_activate(Some(message))
+      .radius(height / 2.0),
+  )
+}
+
+/// Columns of four songs that scroll sideways.
+fn songs_section<'a>(app: &'a App, roles: Roles) -> Option<Element<'a, Message>> {
+  let songs = shown_songs(app);
+  if songs.is_empty() {
+    return None;
+  }
+  let rows = SONG_ROWS as f32;
+  let grid = card_row(
+    app,
+    roles,
+    HomeRow::Songs,
+    songs.len().div_ceil(SONG_ROWS),
+    move |column_index| {
+      let first = column_index * SONG_ROWS;
+      Column::with_children(
+        songs
+          .iter()
+          .enumerate()
+          .skip(first)
+          .take(SONG_ROWS)
+          .map(|(index, track)| song_tile(app, roles, index, track)),
+      )
+      .spacing(SONG_SPACING)
+      .width(SONG_COLUMN)
+      .into()
+    },
+    RowSize {
+      item_width: SONG_COLUMN,
+      gap: metrics::CARD_GAP,
+      height: rows * SONG_HEIGHT + (rows - 1.0) * SONG_SPACING,
+    },
+  );
+  Some(section(
+    roles,
+    icons::MUSIC_NOTE,
+    app.i18n.t("Song mixes"),
+    Some(play_all_button(app, roles)),
+    grid,
+    false,
   ))
 }
 

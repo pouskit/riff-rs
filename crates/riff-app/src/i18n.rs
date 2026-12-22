@@ -172,6 +172,8 @@ pub const UI_KEYS: &[&str] = &[
   "Off by default. When on, lyrics and interface texts are sent to Google, or to DeepL if a key is set.",
   "Palette style",
   "Play",
+  "Play all",
+  "Song mixes",
   "Play/Pause button background",
   "Playback queue",
   "Playing For you",

@@ -1,6 +1,6 @@
 //! Screen state and interface messages. The logic lives in `update.rs`, the views in `screens/`.
 
-use crate::user_data::{SavedAlbum, SortMode, Track};
+use crate::user_data::{DailyMixes, SavedAlbum, SongMixes, SortMode, Track};
 use crate::widgets::list::VirtualList;
 use iced::Point;
 use iced::keyboard::Modifiers;
@@ -34,6 +34,7 @@ pub enum ListId {
   Trending,
   Recent,
   Pinned,
+  SongMixes,
 }
 
 impl ListId {
@@ -52,6 +53,7 @@ impl ListId {
       Self::Trending => "list-trending",
       Self::Recent => "list-recent",
       Self::Pinned => "list-pinned",
+      Self::SongMixes => "list-song-mixes",
     }
   }
 
@@ -114,6 +116,7 @@ pub enum HomeRow {
   Trending,
   Artists,
   Releases,
+  Songs,
 }
 
 impl HomeRow {
@@ -126,6 +129,7 @@ impl HomeRow {
       Self::Trending => "home-trending",
       Self::Artists => "home-artists",
       Self::Releases => "home-releases",
+      Self::Songs => "home-songs",
     }
   }
 
@@ -138,6 +142,7 @@ impl HomeRow {
       Self::Trending => Some(1),
       Self::Artists => Some(2),
       Self::Releases => Some(3),
+      Self::Songs => Some(4),
     }
   }
 }
@@ -160,7 +165,14 @@ pub struct HomeState {
   /// Cover lift on hover: `transform 180ms ease` of `.sp-card-cover`, one track per card.
   pub lift: crate::motion::Tracks<(HomeRow, usize)>,
   /// Horizontal offset of the rows `#sp-made`, `#sp-trend`, `#sp-artists`: edge fades (`updateRowFade`).
-  pub scroll: [f32; 4],
+  pub scroll: [f32; 5],
+  /// No network at all: the online rows are hidden, their data kept.
+  pub offline: bool,
+  /// Song mixes being fetched; only the reply carrying `songs_token` is taken.
+  pub songs_busy: bool,
+  pub songs_token: u64,
+  /// Daily mixes of a refresh, prepared aside: they replace the shown ones at the end, if any is valid.
+  pub mixes_next: Option<DailyMixes>,
 }
 
 /// Album page.
@@ -394,7 +406,6 @@ pub enum ReplyTag {
   Vibe {
     refresh: bool,
   },
-  Hot,
   Trending,
   Search {
     token: u64,
@@ -551,6 +562,13 @@ pub enum UiMessage {
     tracks: Vec<Track>,
   },
   MixesDone,
+  SongMixesReady {
+    token: u64,
+    mixes: Box<SongMixes>,
+  },
+  PlaySongMixes,
+  CheckNetwork,
+  NetworkStatus(bool),
   // Pages.
   OpenAlbum(Box<SavedAlbum>),
   OpenSavedAlbum(usize),

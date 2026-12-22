@@ -1355,8 +1355,10 @@ fn the_home_loads_after_the_first_screen_only_once() {
 }
 
 #[test]
-fn few_recommendations_fall_back_on_hot_picks() {
+fn too_few_recommendations_keep_the_last_wave_without_asking_a_chart() {
   let mut app = app();
+  app.ui.home.wave = tracks(&["w1", "w2"]);
+  app.ui.home.wave_loading = true;
   let effects = ui(
     &mut app,
     UiMessage::Reply(
@@ -1364,22 +1366,24 @@ fn few_recommendations_fall_back_on_hot_picks() {
       Ok(json!({ "success": true, "tracks": tracks(&["a"]) })),
     ),
   );
-  assert!(effects.iter().any(|effect| matches!(
-    effect,
-    Effect::CoreJson {
-      path: "/api/hot",
-      ..
-    }
-  )));
+  assert!(effects.is_empty());
+  assert_eq!(ids(&app.ui.home.wave), ["w1", "w2"]);
+  assert!(!app.ui.home.wave_loading && !app.ui.home.wave_failed);
+}
+
+#[test]
+fn the_wave_never_holds_a_liked_song() {
+  let mut app = app();
+  app.data.favorites = tracks(&["1"]);
+  let list = tracks(&["1", "2", "3", "4", "5", "6"]);
   ui(
     &mut app,
     UiMessage::Reply(
-      ReplyTag::Hot,
-      Ok(json!({ "success": true, "tracks": tracks(&["h1", "h2"]) })),
+      ReplyTag::Vibe { refresh: false },
+      Ok(json!({ "success": true, "tracks": list })),
     ),
   );
-  assert_eq!(app.ui.home.wave.len(), 2);
-  assert!(!app.ui.home.wave_loading);
+  assert_eq!(ids(&app.ui.home.wave), ["2", "3", "4", "5", "6"]);
 }
 
 #[test]
@@ -1514,10 +1518,6 @@ fn nothing_at_all_shows_the_retry_message() {
     &mut app,
     UiMessage::Reply(ReplyTag::Vibe { refresh: false }, Err("panne".to_string())),
   );
-  ui(
-    &mut app,
-    UiMessage::Reply(ReplyTag::Hot, Err("panne".to_string())),
-  );
   assert!(app.ui.home.wave_failed);
 }
 
@@ -1537,24 +1537,47 @@ fn refreshing_the_home_asks_again() {
 }
 
 #[test]
-fn refreshing_the_home_drops_the_mixes_unless_they_are_being_generated() {
-  let mut app = app();
-  app.data.daily_mixes = Some(DailyMixes {
-    day: Some("2026-11-17".to_string()),
-    mixes: vec![DailyMix::default()],
+fn a_failed_refresh_keeps_the_daily_mixes_and_a_good_one_replaces_them() {
+  let mut app = app_with(UserData {
+    favorites: tracks(&["1", "2", "3", "4", "5", "6"]),
+    ..UserData::default()
   });
-  app.ui.home.mixes_busy = true;
+  let old = DailyMixes {
+    day: Some("2026-11-17".to_string()),
+    mixes: vec![DailyMix {
+      id: Some("old".to_string()),
+      tracks: tracks(&["m1", "m2", "m3", "m4", "m5", "m6", "m7", "m8"]),
+      ..DailyMix::default()
+    }],
+  };
+  app.data.daily_mixes = Some(old.clone());
+  let day = |effects: &[Effect]| {
+    effects.iter().find_map(|effect| match effect {
+      Effect::GenerateMixes { day, .. } => Some(day.clone()),
+      _ => None,
+    })
+  };
+  let ready = |day: &str, tracks: Vec<Track>| UiMessage::MixReady {
+    day: day.to_string(),
+    id: "new".to_string(),
+    title: "Daily Mix 1".to_string(),
+    artists: Vec::new(),
+    tracks,
+  };
+  let today = day(&ui(&mut app, UiMessage::HomeRefresh)).expect("mixes asked");
+  ui(&mut app, ready(&today, Vec::new()));
+  ui(&mut app, UiMessage::MixesDone);
+  assert_eq!(app.data.daily_mixes, Some(old.clone()));
+  assert!(!app.ui.home.mixes_busy && app.ui.home.mixes_next.is_none());
+
   ui(&mut app, UiMessage::HomeRefresh);
-  assert_eq!(app.data.daily_mixes.as_ref().unwrap().mixes.len(), 1);
-  app.ui.home.mixes_busy = false;
-  ui(&mut app, UiMessage::HomeRefresh);
-  assert!(
-    app
-      .data
-      .daily_mixes
-      .as_ref()
-      .is_none_or(|mixes| mixes.mixes.is_empty())
-  );
+  let eight = tracks(&["n1", "n2", "n3", "n4", "n5", "n6", "n7", "n8"]);
+  ui(&mut app, ready(&today, eight));
+  assert_eq!(app.data.daily_mixes, Some(old), "shown until the end");
+  ui(&mut app, UiMessage::MixesDone);
+  let mixes = app.data.daily_mixes.as_ref().unwrap();
+  assert_eq!(mixes.mixes.len(), 1);
+  assert_eq!(mixes.mixes[0].id.as_deref(), Some("new"));
 }
 
 #[test]
@@ -1618,7 +1641,8 @@ fn each_home_spinner_restarts_when_riff_recreates_its_node() {
   app.update(Message::Navigate(Screen::Home));
   assert_eq!(app.home_spinner.start, Some(second));
   assert_eq!(app.trending_spinner.start, Some(first));
-  // The end of the generation renders the cards one last time: the "For you" card without wave restarts.
+  // The end of the generation renders the cards one last time: the "For you" card waiting for its wave restarts.
+  app.ui.home.wave_loading = true;
   pause();
   ui(&mut app, UiMessage::MixesDone);
   let third = app.home_spinner.start.expect("\"For you\" card");
@@ -2425,7 +2449,7 @@ fn the_radio_refill_skips_another_version_of_a_liked_track() {
 }
 
 #[test]
-fn discovery_mode_keeps_liked_tracks_out_of_for_you() {
+fn for_you_keeps_liked_tracks_out_with_or_without_discovery() {
   let mut app = app();
   let mut heard = track("h");
   heard.artist = Some("Artiste b".to_string());
@@ -2439,10 +2463,7 @@ fn discovery_mode_keeps_liked_tracks_out_of_for_you() {
     );
   };
   reply(&mut app);
-  assert!(
-    ids(&app.ui.home.wave).contains(&"b"),
-    "favorites shuffled outside discovery"
-  );
+  assert_eq!(ids(&app.ui.home.wave), ["1", "2", "3", "4", "5"]);
   app.data.discovery = true;
   reply(&mut app);
   assert_eq!(ids(&app.ui.home.wave), ["1", "2", "3", "4", "5"]);
@@ -6041,4 +6062,181 @@ fn an_autoplay_radio_prepared_for_another_track_is_dropped() {
   assert!(app.ui.autoplay_waiting && app.ui.autoplay_loading);
   player(&mut app, found("c", "x"));
   assert_eq!(current_id(&app), "x");
+}
+
+/// Liked songs with real video ids, one artist each.
+fn song_library() -> App {
+  app_with(UserData {
+    favorites: tracks(&["aaaaaaaaaaa", "bbbbbbbbbbb", "ccccccccccc", "ddddddddddd"]),
+    ..UserData::default()
+  })
+}
+
+fn song_job(effects: &[Effect]) -> Option<crate::song_mixes::Job> {
+  effects.iter().find_map(|effect| match effect {
+    Effect::GenerateSongMixes(job) => Some((**job).clone()),
+    _ => None,
+  })
+}
+
+fn song_reply(token: u64, day: &str, count: usize) -> UiMessage {
+  let names: Vec<String> = (0..count).map(|index| format!("s{index}")).collect();
+  let names: Vec<&str> = names.iter().map(String::as_str).collect();
+  UiMessage::SongMixesReady {
+    token,
+    mixes: Box::new(crate::user_data::SongMixes {
+      day: Some(day.to_string()),
+      source: Some("local".to_string()),
+      refresh: 0,
+      tracks: tracks(&names),
+    }),
+  }
+}
+
+#[test]
+fn song_mixes_take_only_the_current_reply_of_the_day() {
+  let mut app = song_library();
+  let job = song_job(&ui(&mut app, UiMessage::HomeRefresh)).expect("songs asked");
+  assert_eq!(job.seeds.len(), 4);
+  assert!(
+    song_job(&ui(&mut app, UiMessage::HomeRefresh)).is_none(),
+    "one at a time"
+  );
+  ui(&mut app, song_reply(job.token + 1, &job.day, 10));
+  assert!(app.data.song_mixes.is_none() && app.ui.home.songs_busy);
+  ui(&mut app, song_reply(job.token, "2001-01-01", 10));
+  assert!(app.data.song_mixes.is_none() && !app.ui.home.songs_busy);
+
+  let job = song_job(&ui(&mut app, UiMessage::HomeRefresh)).expect("asked again");
+  app.data.toggle_block_track(&track("s0"));
+  ui(&mut app, song_reply(job.token, &job.day, 10));
+  assert_eq!(app.song_tracks().len(), 9);
+  ui(
+    &mut app,
+    UiMessage::Track(Box::new(track("s1")), TrackCommand::BlockTrack),
+  );
+  assert_eq!(app.song_tracks().len(), 8, "a block applies at once");
+
+  let next = song_job(&ui(&mut app, UiMessage::HomeRefresh)).expect("refresh");
+  assert_eq!(next.refresh, 1);
+  ui(&mut app, song_reply(next.token, &next.day, 7));
+  assert_eq!(app.song_tracks().len(), 8, "too few keeps the row");
+}
+
+#[test]
+fn song_mixes_ask_nothing_without_songs_or_with_recommendations_off() {
+  let mut app = app_with(UserData::default());
+  assert!(song_job(&ui(&mut app, UiMessage::HomeRefresh)).is_none());
+  let mut app = song_library();
+  app.settings.home_wave = false;
+  assert!(song_job(&ui(&mut app, UiMessage::HomeRefresh)).is_none());
+}
+
+#[test]
+fn a_click_on_a_song_starts_its_radio_and_play_all_queues_the_row() {
+  let mut app = song_library();
+  let job = song_job(&ui(&mut app, UiMessage::HomeRefresh)).expect("songs asked");
+  ui(&mut app, song_reply(job.token, &job.day, 10));
+  ui(&mut app, UiMessage::PlaySongMixes);
+  assert_eq!(app.player.queue.len(), 10);
+  assert_eq!(app.player.scope.as_deref(), Some("mix:songs"));
+  assert!(!app.player.radio);
+  ui(&mut app, UiMessage::RowActivated(ListId::SongMixes, 3));
+  assert_eq!(current_id(&app), "s3");
+  assert!(app.player.radio);
+}
+
+#[test]
+fn without_network_nothing_is_asked_and_its_return_loads_the_home() {
+  let mut app = song_library();
+  app.ui.home.started = true;
+  ui(&mut app, UiMessage::NetworkStatus(false));
+  assert_eq!(ui(&mut app, UiMessage::HomeRefresh), [Effect::CheckNetwork]);
+  let effects = ui(&mut app, UiMessage::NetworkStatus(true));
+  assert!(song_job(&effects).is_some());
+  assert!(effects.iter().any(|effect| matches!(
+    effect,
+    Effect::CoreJson {
+      path: "/api/trending",
+      ..
+    }
+  )));
+  assert!(ui(&mut app, UiMessage::NetworkStatus(true)).is_empty());
+}
+
+fn listen(app: &mut App, seconds: std::ops::RangeInclusive<u64>) {
+  for second in seconds {
+    audio(app, AudioEvent::Position(Duration::from_secs(second)));
+  }
+}
+
+fn counts(app: &App, id: &str) -> (u64, u64) {
+  app
+    .stats
+    .tracks
+    .values()
+    .find(|stat| stat.id == id)
+    .map_or((0, 0), |stat| (stat.plays, stat.skips))
+}
+
+#[test]
+fn a_listen_counts_once_and_next_before_it_is_a_skip() {
+  let mut app = app();
+  play_first(&mut app);
+  let first = current_id(&app).to_string();
+  loaded(&mut app);
+  listen(&mut app, 0..=120);
+  assert_eq!(counts(&app, &first), (1, 0));
+  player(&mut app, PlayerMessage::Next);
+  assert_eq!(counts(&app, &first), (1, 0));
+
+  let second = current_id(&app).to_string();
+  loaded(&mut app);
+  listen(&mut app, 0..=5);
+  let effects = player(&mut app, PlayerMessage::Next);
+  assert_eq!(counts(&app, &second), (0, 1));
+  assert!(
+    effects
+      .iter()
+      .any(|effect| matches!(effect, Effect::WriteListenStats(..)))
+  );
+}
+
+#[test]
+fn an_error_an_end_or_another_choice_is_not_a_skip() {
+  let mut app = app();
+  play_first(&mut app);
+  loaded(&mut app);
+  app.playback.error = Some("broken".to_string());
+  player(&mut app, PlayerMessage::Next);
+  loaded(&mut app);
+  audio(&mut app, AudioEvent::Ended);
+  play_first(&mut app);
+  assert!(app.stats.tracks.values().all(|stat| stat.skips == 0));
+}
+
+#[test]
+fn clear_history_empties_the_statistics_and_closing_saves_them() {
+  let mut app = app();
+  app.stats.record_play(&track("a"), "ytmusic", 1);
+  let close = app.update(Message::CloseStateKnown {
+    is_maximized: false,
+    is_full_screen: false,
+  });
+  assert!(matches!(close[0], Effect::CloseListenStats(_)));
+  let effects = ui(&mut app, UiMessage::ClearHistory);
+  assert!(app.stats.is_empty());
+  let close = app.update(Message::CloseStateKnown {
+    is_maximized: false,
+    is_full_screen: false,
+  });
+  assert!(
+    matches!(close[0], Effect::CloseListenStats(_)),
+    "the emptied file is written even if the quit comes first"
+  );
+  assert!(
+    effects
+      .iter()
+      .any(|effect| matches!(effect, Effect::WriteListenStats(..)))
+  );
 }

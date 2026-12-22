@@ -5,13 +5,14 @@ This document describes what Riff stores on your machine and what leaves it. The
 ## Principles
 - **Zero telemetry.** No usage statistics, no crash reports, and no installation IDs are sent. Common telemetry crates are banned in `deny.toml`, and a test (`no_telemetry`) fails if the banlist is weakened or if any of them appears in `Cargo.lock`.
 - **No startup connection to a Riff server**: there isn't one. Network requests originate from your actions (search, playback, import, lyrics) and the settings you enable.
-- Up to three requests are sent without a click: the `yt-dlp` update check (see "Tools and updates"), loading brand icons (table below), and, only if you enable "Release notifications", the release check of the artists you follow.
+- A few requests are sent without a click: the `yt-dlp` update check (see "Tools and updates"), loading brand icons, the home recommendations and the "Song mixes" radios (table below, off with Settings, Home, recommendations), and, only if you enable "Release notifications", the release check of the artists you follow.
 
 ## What is sent, to whom, and when
 | Action | Data sent | Recipient |
 |---|---|---|
 | Search, playing a track, cover art, biography | Search query, track title or artist, track ID; an image host sees your IP address | YouTube, Deezer, iTunes, SoundCloud, Last.fm, Wikipedia |
 | Track radio ("Start radio", autoplay at the end of a list) | Video ID of the playing track, or "artist title" for a local file or a Deezer track; a continuation token; a fixed client context, no cookies. If YouTube Music fails or does not know the track: the artist name, sent to Deezer | `music.youtube.com`, Deezer |
+| "Song mixes" on the home page, at launch once a day and on refresh | Video ID, title and artist of six songs you know (liked, recently played, or not played for a month), the keys and artists you blocked or skipped, a fixed client context, no cookies. No Deezer fallback. Nothing is sent without any song in your library, with home recommendations off, or without network | `music.youtube.com` |
 | Online lyrics | Track title and artist (plus duration for Kugou) | lrclib, Genius, Kugou, NetEase, Musixmatch |
 | Playlist import | The playlist URL | Spotify, Apple Music, Yandex Music, Deezer, SoundCloud, YouTube |
 | Connected account, if you sign in | Account token; library (Spotify), scrobbles (Last.fm, if enabled), your YouTube session cookies with each request for your liked songs (YouTube Music, if "Sync liked songs" is on: at launch unless one succeeded less than 30 minutes ago, when you sign in, when you turn the setting on, on "Sync now", and every 6 hours while Riff runs) and for playback | Spotify, Last.fm, `www.youtube.com` |
@@ -46,6 +47,7 @@ In Riff (native)'s data directory (`%LOCALAPPDATA%\Riff (natif)` on Windows, `~/
 - The Last.fm API key (without its secret) in `config.json`.
 - The proxy address in `native-settings.json`, including any password if it contains one.
 - Your library, favorites, history, and settings (JSON files in the data directory), and downloaded tracks.
+- `listen-stats.json`: for up to 2000 tracks, title, artist, ID, platform, duration, number of listens and early skips, and their dates. It is built from what you actually hear, never sent anywhere, and not included in the account export. "Clear history" empties it; deleting the file while Riff is closed only makes it start again from the history.
 
 ## Tools and updates
 - `yt-dlp -U`: enabled by default (`ytdlpAutoUpdate`), at most one check every 24 h against GitHub, only if `yt-dlp` is the binary Riff installed in its `bin` directory. Can be disabled in Settings, Advanced.

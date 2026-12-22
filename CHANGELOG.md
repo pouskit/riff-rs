@@ -5,6 +5,9 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versioning: [S
 ## [Unreleased]
 
 ### Added
+- **Song mixes:** a home row of 24 songs without any account, built once a day from songs you know and their YouTube Music radios (anonymous requests sent at launch, see `docs/PRIVACY.md`), with "Play all". Listens and early skips are counted locally in `listen-stats.json`.
+- Without any network connection, the online home rows are hidden; a failed refresh keeps the mixes on screen.
+- "For you" no longer mixes liked songs back in, and no longer falls back on a chart or on generic searches.
 - **Release notifications:** optional (Settings, Advanced, off by default). Checks MusicBrainz for new releases of followed artists at launch then every 6 hours, shows them in a "New releases" section on the home page, with a toast. Sends the followed artist names and your IP address to `musicbrainz.org`; details in `docs/PRIVACY.md` and `docs/SERVICES.md`.
 
 ### Changed

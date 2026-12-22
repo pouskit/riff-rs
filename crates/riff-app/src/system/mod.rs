@@ -11,6 +11,7 @@ pub mod hotkeys;
 pub mod launcher;
 #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
 pub mod media;
+pub mod network;
 pub mod now_playing;
 pub mod platform;
 pub mod protocol;
