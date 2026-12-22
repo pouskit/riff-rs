@@ -700,7 +700,7 @@ fn youtube_row<'a>(app: &'a App, p: Palette, entry: &'static Entry) -> Element<'
     |texts, line| texts.push(hint(p, true, app.i18n.t(line))),
   );
   let gap = Padding::ZERO.top(tokens::css(6.0));
-  let busy = youtube.signing_in || youtube.syncing;
+  let busy = youtube.busy();
   let action = |label: &str, kind, message: Option<ManageMessage>| {
     pill(
       p,

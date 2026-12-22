@@ -2442,6 +2442,17 @@ impl Program {
         Message::ReleaseCheck
       }));
     }
+    // Session left by a sign-out that could not finish (exit, files held by another program).
+    #[cfg(windows)]
+    if !app.settings.ytm_account
+      && args.scene.is_none()
+      && args.bench_scroll.is_none()
+      && args.startup_probe.is_none()
+      && !crate::system::startup::secondary()
+    {
+      app.ui.manage.youtube.forgetting = true;
+      tasks.push(forget_account(None));
+    }
     if crate::ytm_sync::FORMER_SESSION_REMOVED.swap(false, Ordering::Relaxed) {
       tasks.push(Task::done(Message::Manage(ManageMessage::YtmFormerSession)));
     }
@@ -2952,22 +2963,6 @@ impl Program {
     }))
   }
 
-  /// Closes the hidden page, then deletes the session.
-  #[cfg(windows)]
-  fn forget_account(&mut self) -> Task<Message> {
-    let worker = self.account.take();
-    Task::future(async move {
-      if let Some(worker) = worker {
-        worker.stop().await;
-      }
-      let deleted = tokio::task::spawn_blocking(crate::system::ytm_page::delete_profile).await;
-      if let Ok(Err(error)) = deleted {
-        tracing::warn!(%error, "cannot delete the YouTube Music session");
-      }
-      Message::NoOp
-    })
-  }
-
   /// Effects that touch `Program` state, then the others.
   fn run_effect(&mut self, effect: Effect) -> Task<Message> {
     match effect {
@@ -3090,7 +3085,7 @@ impl Program {
       #[cfg(windows)]
       Effect::YtmSignIn => self.start_sign_in(),
       #[cfg(windows)]
-      Effect::YtmForget => self.forget_account(),
+      Effect::YtmForget => forget_account(self.account.take()),
       #[cfg(not(windows))]
       Effect::YtmSignIn | Effect::YtmForget => Task::none(),
       effect @ (Effect::YtmRate(..) | Effect::YtmLikes | Effect::YtmSongMixes(_)) => {
@@ -3662,6 +3657,26 @@ fn scoped_focus(focus: impl Operation<()> + 'static) -> Task<Message> {
 }
 
 /// Log out: the browser data of the sign-in window goes too (best effort, a closing window may still hold files).
+/// Closes the hidden page, then deletes the session.
+#[cfg(windows)]
+fn forget_account(worker: Option<AccountWorker>) -> Task<Message> {
+  Task::future(async move {
+    if let Some(worker) = worker {
+      worker.stop().await;
+    }
+    let deleted = tokio::task::spawn_blocking(crate::system::ytm_page::delete_profile).await;
+    let deleted = match deleted {
+      Ok(Ok(())) => true,
+      Ok(Err(error)) => {
+        tracing::warn!(%error, "cannot delete the YouTube Music session");
+        false
+      }
+      Err(_) => false,
+    };
+    Message::Manage(ManageMessage::YtmForgotten(deleted))
+  })
+}
+
 /// Reads a Google Takeout file, then asks the names of its songs.
 async fn read_takeout(
   path: std::path::PathBuf,

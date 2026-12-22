@@ -2299,6 +2299,7 @@ impl App {
       TrackCommand::BlockTrack => {
         let was_current_blocked = self.is_current_blocked(UserData::is_track_blocked);
         let was_favorite = self.data.is_favorite(&track);
+        let blocking = self.data.blocking_id(&track);
         let blocked = self.data.toggle_block_track(&track);
         // Blocking removes the track from favorites: same refresh as a normal removal.
         if blocked && was_favorite {
@@ -2312,7 +2313,12 @@ impl App {
             "Unblocked track"
           }),
         ];
-        effects.extend(self.ytm_rate(&track, if blocked { Verb::Dislike } else { Verb::Clear }));
+        if blocked {
+          effects.extend(self.ytm_rate(&track, Verb::Dislike));
+        } else if blocking == track.id {
+          // Another video of the same song can be the blocked one: the rating of this one is not touched.
+          effects.extend(self.ytm_rate(&track, Verb::Clear));
+        }
         if blocked {
           self.purge_blocked_from_home();
           effects.extend(

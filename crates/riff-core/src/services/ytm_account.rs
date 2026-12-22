@@ -14,6 +14,8 @@ const MAX_MIX_SONGS: usize = 50;
 const MIN_MIX_SONGS: usize = 8;
 const MAX_HISTORY: usize = 500;
 const MAX_LIKED: usize = 5_000;
+/// From this many songs on, YouTube itself may cut the list: never complete.
+const COMPLETE_LIMIT: usize = 4_900;
 const MAX_LIKED_PAGES: usize = 60;
 /// Rows looked at in one shelf.
 const MAX_ROWS: usize = 1_000;
@@ -283,7 +285,7 @@ impl LikedReader {
       self.doubt = true;
     }
     LikedList {
-      complete: ended && !self.doubt && !self.items.is_empty(),
+      complete: ended && !self.doubt && (1..COMPLETE_LIMIT).contains(&self.items.len()),
       items: self.items,
     }
   }

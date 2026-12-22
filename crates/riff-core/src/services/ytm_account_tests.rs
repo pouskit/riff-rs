@@ -168,6 +168,31 @@ fn repeated_tokens_and_endless_lists_stop() {
 }
 
 #[test]
+fn a_list_that_youtube_may_have_cut_is_not_complete() {
+  let read = |count: usize| {
+    let mut reader = LikedReader::default();
+    let pages = count.div_ceil(100);
+    for page in 0..pages {
+      let mut items = rows(page * 100..count.min((page + 1) * 100), LIKED);
+      if page + 1 < pages {
+        items.push(more(&format!("t{page}")));
+      }
+      let doc = if page == 0 {
+        first(json!({ "contents": items }))
+      } else {
+        following(items)
+      };
+      reader.page(&doc).unwrap();
+    }
+    reader.finish(true)
+  };
+  assert!(read(COMPLETE_LIMIT - 1).complete);
+  let cut = read(COMPLETE_LIMIT);
+  assert!(!cut.complete);
+  assert_eq!(cut.items.len(), COMPLETE_LIMIT);
+}
+
+#[test]
 fn another_page_is_refused() {
   let mut deep = json!(1);
   for _ in 0..100 {

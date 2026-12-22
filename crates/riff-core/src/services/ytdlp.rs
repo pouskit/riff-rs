@@ -14,7 +14,7 @@ fn is_cookie_file(name: &str) -> bool {
         .any(|prefix| name.starts_with(prefix))
 }
 
-/// Exact names, regular files only, no recursion. True if the session file itself was there.
+/// Exact names, regular files only, no recursion. True if the session file itself was deleted.
 fn remove_cookies_in(dir: &Path) -> bool {
   let Ok(entries) = fs::read_dir(dir) else {
     return false;
@@ -28,12 +28,12 @@ fn remove_cookies_in(dir: &Path) -> bool {
     if !fs::symlink_metadata(entry.path()).is_ok_and(|meta| meta.is_file()) {
       continue;
     }
-    session |= name == COOKIE_FILE;
-    if let Err(error) = fs::remove_file(entry.path()) {
-      logging::log_entry(
+    match fs::remove_file(entry.path()) {
+      Ok(()) => session |= name == COOKIE_FILE,
+      Err(error) => logging::log_entry(
         "WARN",
         &format!("former YouTube session not deleted: {error}"),
-      );
+      ),
     }
   }
   session
@@ -46,7 +46,7 @@ fn remove_former_session_in(session: &Path, data: &Path) -> bool {
   found.contains(&true)
 }
 
-/// Deletes the YouTube cookies kept by an earlier version: Riff no longer sends any. True if there was a session.
+/// Deletes the YouTube cookies kept by an earlier version: Riff no longer sends any. True if a session was deleted.
 /// The file the user picked for the import is not touched.
 pub fn remove_former_session() -> bool {
   remove_former_session_in(&paths::session_dir(), &paths::resolve_data_dir())

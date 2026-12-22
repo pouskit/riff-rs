@@ -183,7 +183,7 @@ fn a_confirmed_like_follows_youtube_and_a_lost_one_stays_here() {
   send(&mut app, rated(Ok(())));
   assert_eq!(
     app.data.favorites[0].like_source.as_deref(),
-    Some("youtube")
+    Some("youtube-sent")
   );
 
   let mut app = connected();
@@ -201,7 +201,9 @@ fn without_a_network_a_click_stays_local_and_is_not_undone() {
   let mut app = connected();
   app.ui.home.offline = true;
   app.data.add_favorites(&[song(VIDEO)], 1);
-  assert!(account(&click(&mut app, &song(VIDEO), TrackCommand::ToggleFavorite)).is_empty());
+  let effects = click(&mut app, &song(VIDEO), TrackCommand::ToggleFavorite);
+  assert!(account(&effects).is_empty());
+  assert_eq!(toasts(&effects), [RATING_NOT_SENT]);
   assert_eq!(app.data.ytm_sync.suppressed, [VIDEO]);
 }
 
@@ -286,6 +288,54 @@ fn signing_out_closes_forgets_and_drops_late_answers() {
     [Effect::YtmForget]
   );
   assert!(!app.settings.ytm_account);
+}
+
+#[test]
+fn no_sign_in_while_the_former_session_is_deleted() {
+  let mut app = connected();
+  send(&mut app, ManageMessage::YtmSignOut);
+  assert!(send(&mut app, ManageMessage::YtmSignIn).is_empty());
+  assert!(send(&mut app, ManageMessage::YtmRiskAccepted).is_empty());
+  send(&mut app, ManageMessage::YtmForgotten(false));
+  assert_eq!(
+    app.ui.manage.youtube.progress,
+    Progress::Failed(NOT_DELETED.to_string()),
+    "never says forgotten while the files are there"
+  );
+  assert_eq!(
+    account(&send(&mut app, ManageMessage::YtmRiskAccepted)),
+    [&Effect::YtmSignIn]
+  );
+
+  let mut app = connected();
+  send(&mut app, ManageMessage::YtmSignOut);
+  send(&mut app, ManageMessage::YtmForgotten(true));
+  assert_eq!(
+    app.ui.manage.youtube.progress,
+    Progress::Done(LOGGED_OUT.to_string())
+  );
+}
+
+#[test]
+fn unblocking_through_another_video_of_the_song_rates_nothing() {
+  let mut app = connected();
+  let blocked = song("aaaaaaaaaaa");
+  let twin = Track {
+    id: Some("bbbbbbbbbbb".into()),
+    ..blocked.clone()
+  };
+  click(&mut app, &blocked, TrackCommand::BlockTrack);
+  assert!(account(&click(&mut app, &twin, TrackCommand::BlockTrack)).is_empty());
+  assert!(app.data.blocked_tracks.is_empty());
+
+  click(&mut app, &blocked, TrackCommand::BlockTrack);
+  let effects = app.update(Message::Settings(
+    crate::prefs::SettingsMessage::UnblockTrack(0),
+  ));
+  assert_eq!(
+    account(&effects),
+    [&Effect::YtmRate("aaaaaaaaaaa".into(), Verb::Clear)]
+  );
 }
 
 #[test]

@@ -1661,10 +1661,17 @@ impl App {
         vec![self.data_changed()]
       }
       SettingsMessage::UnblockTrack(index) => {
+        let mut effects = Vec::new();
         if index < self.data.blocked_tracks.len() {
-          self.data.blocked_tracks.remove(index);
+          let blocked = self.data.blocked_tracks.remove(index);
+          let track = crate::user_data::Track {
+            id: blocked.id.filter(|_| blocked.path.is_none()),
+            ..crate::user_data::Track::default()
+          };
+          effects = self.ytm_rate(&track, crate::account_worker::Verb::Clear);
         }
-        vec![self.data_changed()]
+        effects.push(self.data_changed());
+        effects
       }
       SettingsMessage::ThemesListed(themes) => {
         self.ui.prefs.themes = themes;

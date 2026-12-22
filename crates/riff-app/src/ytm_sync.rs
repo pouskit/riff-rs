@@ -38,6 +38,9 @@ pub const TAKEOUT_HINT: &str =
   "Without an account: import the history or a playlist file of Google Takeout.";
 pub const SYNCING: &str = "Reading your liked songs...";
 pub const TAKEOUT_READING: &str = "Reading the file and looking up its songs...";
+const SIGNING_OUT: &str = "Deleting the session...";
+const NOT_DELETED: &str =
+  "The YouTube session could not be deleted from this PC. Riff will try again at the next launch.";
 pub const LOGGED_OUT: &str =
   "Riff forgot this session. To end it at Google too: Google Account, Security, Your devices.";
 pub const FORMER_SESSION: &str = "Riff no longer uses YouTube cookies: the saved session was deleted. Connect again in Settings, Integrations, YouTube Account.";
@@ -46,6 +49,8 @@ pub static FORMER_SESSION_REMOVED: AtomicBool = AtomicBool::new(false);
 const SESSION_ENDED: &str =
   "Your YouTube session has ended. Sign in again in Settings, Integrations, YouTube Account.";
 const SESSION_ENDED_LINE: &str = "Your YouTube session has ended. Sign in again.";
+/// Least time between two messages about ratings that did not leave.
+const RATING_TOAST_MS: i64 = 60_000;
 const RATING_NOT_SENT: &str = "YouTube did not get your last rating. It is kept in Riff only.";
 
 /// Status line of a failure.
@@ -177,8 +182,7 @@ impl App {
 
   /// "Sign in": the risk first, nothing opens before it is accepted.
   pub(crate) fn ytm_ask_sign_in(&mut self) -> Vec<Effect> {
-    let youtube = &self.ui.manage.youtube;
-    if !cfg!(windows) || youtube.signing_in || youtube.sign_in_pending || youtube.syncing {
+    if !cfg!(windows) || self.ui.manage.youtube.busy() {
       return Vec::new();
     }
     let dialog = Dialog {
@@ -193,7 +197,7 @@ impl App {
 
   pub(crate) fn ytm_risk_accepted(&mut self) -> Vec<Effect> {
     let youtube = &mut self.ui.manage.youtube;
-    if youtube.signing_in || youtube.sign_in_pending || youtube.syncing {
+    if youtube.busy() {
       return Vec::new();
     }
     youtube.signing_in = true;
@@ -210,6 +214,7 @@ impl App {
     // Signed out meanwhile: the window may have stored the session after its deletion.
     if !std::mem::take(&mut youtube.signing_in) {
       return if result.is_ok() {
+        youtube.forgetting = true;
         vec![Effect::YtmForget]
       } else {
         Vec::new()
@@ -245,15 +250,27 @@ impl App {
     youtube.syncing = false;
     youtube.webview_missing = false;
     youtube.pending = 0;
+    youtube.forgetting = true;
     youtube.set_line(String::new(), false);
-    youtube.progress = Progress::Done(LOGGED_OUT.to_string());
+    youtube.progress = Progress::Done(SIGNING_OUT.to_string());
     self.settings.ytm_account = false;
     self.data.ytm_sync.pending_removal.clear();
-    self.data.ytm_sync.recent.clear();
     let mut effects = vec![Effect::YtmSignInCancel, Effect::YtmForget];
     effects.extend(self.save_settings());
     effects.push(self.data_changed());
     effects
+  }
+
+  /// The session is deleted, or its files are held by another program: tried again at the next launch.
+  pub(crate) fn ytm_forgotten(&mut self, deleted: bool) -> Vec<Effect> {
+    let youtube = &mut self.ui.manage.youtube;
+    youtube.forgetting = false;
+    if !deleted {
+      youtube.progress = Progress::Failed(NOT_DELETED.to_string());
+    } else if matches!(&youtube.progress, Progress::Done(text) if text == SIGNING_OUT) {
+      youtube.progress = Progress::Done(LOGGED_OUT.to_string());
+    }
+    Vec::new()
   }
 
   /// A click on the heart or the thumb of one song: the only thing Riff writes on YouTube.
@@ -267,11 +284,26 @@ impl App {
     self
       .data
       .ytm_rating_sent(&video, verb == Verb::Like, now_ms());
+    self.ui.manage.youtube.pending = self.data.ytm_sync.pending_removal.len();
     if self.ui.home.offline {
       self.data.ytm_rating_failed(&video);
-      return Vec::new();
+      return self.rating_toast().into_iter().collect();
     }
     vec![Effect::YtmRate(video, verb)]
+  }
+
+  /// One message for the clicks that failed together.
+  fn rating_toast(&mut self) -> Option<Effect> {
+    let now = now_ms();
+    let last = std::mem::replace(&mut self.ui.manage.youtube.rating_toast_ms, now);
+    if (0..RATING_TOAST_MS).contains(&(now - last)) {
+      self.ui.manage.youtube.rating_toast_ms = last;
+      return None;
+    }
+    Some(Effect::Toast(
+      self.i18n.t(RATING_NOT_SENT),
+      ToastKind::Error,
+    ))
   }
 
   pub(crate) fn ytm_rated(
@@ -282,24 +314,16 @@ impl App {
   ) -> Vec<Effect> {
     match result {
       Ok(()) => {
-        self.ui.manage.youtube.rating_failed = false;
-        if verb == Verb::Like {
-          self.data.ytm_like_confirmed(video);
-        }
+        self.data.ytm_rating_confirmed(video, verb == Verb::Like);
         vec![self.data_changed()]
       }
       // The click that replaced this one has its own answer.
       Err(PageError::Superseded) => Vec::new(),
       Err(error) => {
         self.data.ytm_rating_failed(video);
-        // One message for the clicks that failed together.
-        let told = std::mem::replace(&mut self.ui.manage.youtube.rating_failed, true);
         let mut effects = self.ytm_failed(&error);
-        if !told && error != PageError::Closed && effects.is_empty() {
-          effects.push(Effect::Toast(
-            self.i18n.t(RATING_NOT_SENT),
-            ToastKind::Error,
-          ));
+        if error != PageError::Closed && effects.is_empty() {
+          effects.extend(self.rating_toast());
         }
         effects.push(self.data_changed());
         effects

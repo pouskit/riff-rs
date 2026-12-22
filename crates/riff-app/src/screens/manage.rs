@@ -347,7 +347,7 @@ pub fn youtube_panel(app: &App) -> Element<'_, Message> {
   let youtube = &app.ui.manage.youtube;
   let connected = app.settings.ytm_account;
   let ended = app.data.ytm_sync.state != YtmSyncState::Ok;
-  let busy = youtube.signing_in || youtube.syncing;
+  let busy = youtube.busy();
   let mut body = Column::new().spacing(8);
   let mut actions = Row::new().spacing(6);
   if cfg!(windows) && (!connected || ended) {

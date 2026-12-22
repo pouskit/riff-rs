@@ -252,8 +252,10 @@ pub struct YoutubeUi {
   pub sign_in_pending: bool,
   /// The liked songs are being read.
   pub syncing: bool,
-  /// The last rating did not reach YouTube, and it was said.
-  pub rating_failed: bool,
+  /// The session is being deleted: no sign-in meanwhile, it would use the same folder.
+  pub forgetting: bool,
+  /// Last message about a rating that did not reach YouTube, in ms.
+  pub rating_toast_ms: i64,
   /// Status of the last sync, worked out when its answer arrives (never in `view`).
   pub line: String,
   pub line_failed: bool,
@@ -268,6 +270,12 @@ pub struct YoutubeUi {
 }
 
 impl YoutubeUi {
+  /// No sign-in can start.
+  #[must_use]
+  pub const fn busy(&self) -> bool {
+    self.signing_in || self.sign_in_pending || self.syncing || self.forgetting
+  }
+
   pub fn set_line(&mut self, line: String, failed: bool) {
     self.line = line;
     self.line_failed = failed;
@@ -387,6 +395,8 @@ pub enum ManageMessage {
   YtmRiskAccepted,
   YtmSignInEnded(Result<(), PageError>),
   YtmSignOut,
+  /// The session was deleted from the disk, or could not be.
+  YtmForgotten(bool),
   YtmGetWebView2,
   YtmSyncNow,
   YtmLikesRead(Result<Box<AccountLikes>, PageError>),
@@ -872,8 +882,11 @@ impl App {
     let storage = LegacyStorage::from_entries(&entries);
     let data = confined_account_data(UserData::imported_from(&storage, now_millis() as i64))?;
     let keep_window = self.settings.screen;
+    // The session belongs to this PC, not to the file.
+    let keep_ytm = self.settings.ytm_account;
     self.settings = NativeSettings::imported_from(&storage);
     self.settings.screen = keep_window;
+    self.settings.ytm_account = keep_ytm;
     crate::motion::apply_settings(self.settings.reduce_motion, self.settings.perf_mode);
     self.data = data;
     self.drop_pending_mixes();
@@ -1151,6 +1164,7 @@ impl App {
       ManageMessage::YtmRiskAccepted => self.ytm_risk_accepted(),
       ManageMessage::YtmSignInEnded(result) => self.ytm_sign_in_ended(result),
       ManageMessage::YtmSignOut => self.ytm_sign_out(),
+      ManageMessage::YtmForgotten(deleted) => self.ytm_forgotten(deleted),
       ManageMessage::YtmGetWebView2 => vec![Effect::OpenBrowser(
         crate::ytm_sync::WEBVIEW2_URL.to_string(),
       )],
