@@ -6240,3 +6240,137 @@ fn clear_history_empties_the_statistics_and_closing_saves_them() {
       .any(|effect| matches!(effect, Effect::WriteListenStats(..)))
   );
 }
+
+#[test]
+fn next_on_a_track_that_never_sounded_is_not_a_skip() {
+  let mut app = app();
+  play_first(&mut app);
+  player(&mut app, PlayerMessage::Next);
+  // The last attempt to resolve the stream failed: nothing loads and no error is left on the player.
+  app.player.loading = false;
+  player(&mut app, PlayerMessage::Next);
+  assert!(app.stats.tracks.values().all(|stat| stat.skips == 0));
+}
+
+#[test]
+fn a_listen_joined_in_the_middle_of_a_track_counts() {
+  let mut app = app();
+  play_first(&mut app);
+  app.start_current_at(Duration::from_secs(45));
+  loaded(&mut app);
+  listen(&mut app, 45..=75);
+  assert_eq!(counts(&app, "a"), (1, 0));
+}
+
+#[test]
+fn playing_a_finished_track_again_is_another_listen() {
+  let mut app = app();
+  play_first(&mut app);
+  loaded(&mut app);
+  listen(&mut app, 0..=200);
+  app.playback.is_playing = false;
+  player(&mut app, PlayerMessage::TogglePlay);
+  loaded(&mut app);
+  listen(&mut app, 0..=30);
+  assert_eq!(counts(&app, "a"), (2, 0));
+}
+
+fn asks(effects: &[Effect], wanted: &str) -> bool {
+  effects
+    .iter()
+    .any(|effect| matches!(effect, Effect::CoreJson { path, .. } if *path == wanted))
+}
+
+#[test]
+fn daily_mixes_of_replaced_data_are_dropped_and_asked_again() {
+  let mut app = app_with(UserData {
+    favorites: tracks(&["1", "2", "3", "4", "5", "6"]),
+    ..UserData::default()
+  });
+  let generated = |effects: &[Effect]| {
+    effects.iter().find_map(|effect| match effect {
+      Effect::GenerateMixes { day, .. } => Some(day.clone()),
+      _ => None,
+    })
+  };
+  let day = generated(&ui(&mut app, UiMessage::HomeRefresh)).expect("mixes asked");
+  app.data.daily_mixes = None;
+  app.drop_pending_mixes();
+  ui(
+    &mut app,
+    UiMessage::MixReady {
+      day,
+      id: "old".to_string(),
+      title: "Daily Mix 1".to_string(),
+      artists: Vec::new(),
+      tracks: tracks(&["n1", "n2", "n3", "n4", "n5", "n6", "n7", "n8"]),
+    },
+  );
+  assert!(
+    app.data.daily_mixes.is_none(),
+    "a mix of the previous library"
+  );
+  assert!(generated(&ui(&mut app, UiMessage::MixesDone)).is_some());
+}
+
+#[test]
+fn a_block_that_empties_the_song_row_lets_it_be_asked_again() {
+  let mut app = song_library();
+  let job = song_job(&ui(&mut app, UiMessage::HomeRefresh)).expect("songs asked");
+  ui(&mut app, song_reply(job.token, &job.day, 8));
+  assert!(song_job(&app.home_loads()).is_none(), "row of the day");
+  ui(
+    &mut app,
+    UiMessage::Track(Box::new(track("s1")), TrackCommand::BlockTrack),
+  );
+  assert!(song_job(&app.home_loads()).is_some());
+}
+
+#[test]
+fn a_network_return_during_a_failing_request_asks_once_more() {
+  let mut app = song_library();
+  app.ui.home.started = true;
+  let job = song_job(&app.home_loads()).expect("songs asked");
+  ui(&mut app, UiMessage::NetworkStatus(false));
+  ui(&mut app, UiMessage::NetworkStatus(true));
+  for tag in [ReplyTag::Vibe { refresh: false }, ReplyTag::Trending] {
+    let effects = ui(&mut app, UiMessage::Reply(tag, Err("offline".to_string())));
+    assert!(effects.is_empty(), "songs are still being asked");
+  }
+  let mut effects = ui(&mut app, UiMessage::MixesDone);
+  effects.extend(ui(&mut app, song_reply(job.token, &job.day, 0)));
+  let job = song_job(&effects).expect("asked again");
+  assert!(asks(&effects, "/api/trending"));
+  for tag in [ReplyTag::Vibe { refresh: false }, ReplyTag::Trending] {
+    ui(&mut app, UiMessage::Reply(tag, Err("offline".to_string())));
+  }
+  ui(&mut app, UiMessage::MixesDone);
+  let effects = ui(&mut app, song_reply(job.token, &job.day, 0));
+  assert!(effects.is_empty(), "only once per return");
+}
+
+#[test]
+fn clicking_an_empty_for_you_card_asks_once() {
+  let mut app = app_with(UserData {
+    favorites: tracks(&["1", "2", "3", "4", "5", "6"]),
+    ..UserData::default()
+  });
+  assert!(asks(
+    &player(&mut app, PlayerMessage::PlayMyWave),
+    "/api/vibe"
+  ));
+  assert!(player(&mut app, PlayerMessage::PlayMyWave).is_empty());
+}
+
+#[test]
+fn recommendations_off_ask_nothing_until_they_are_turned_on() {
+  let mut app = song_library();
+  app.settings.home_wave = false;
+  let effects = app.start_home();
+  assert!(!asks(&effects, "/api/vibe") && !asks(&effects, "/api/trending"));
+  let effects = app.update(Message::Settings(SettingsMessage::SetBool(
+    BoolKey::HomeWave,
+    true,
+  )));
+  assert!(asks(&effects, "/api/vibe") && asks(&effects, "/api/trending"));
+}

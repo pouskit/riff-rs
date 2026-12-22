@@ -469,13 +469,6 @@ impl App {
         *position = start;
       }
     }
-    // Resumed past the threshold: this listen was counted by the session that started it.
-    let threshold = Listen::threshold(self.duration_secs());
-    if start.as_secs_f64() >= threshold
-      && let Some(listen) = &mut self.listen
-    {
-      listen.done = true;
-    }
     effects
   }
 
@@ -686,7 +679,7 @@ impl App {
   }
 
   /// "Next" asked by the user before the listen counted. Not in a jam, not on a playback error, and not on a track
-  /// restored at launch and never started.
+  /// that never sounded.
   fn listen_skipped(&mut self) -> Option<Effect> {
     if self.jam.is_some()
       || self.playback.error.is_some()
@@ -695,10 +688,9 @@ impl App {
       return None;
     }
     let track = self.counted_track()?;
-    let listen = self
-      .listen
-      .as_mut()
-      .filter(|listen| listen.generation == self.player.track_gen && !listen.done)?;
+    let listen = self.listen.as_mut().filter(|listen| {
+      listen.generation == self.player.track_gen && listen.started() && !listen.done
+    })?;
     listen.done = true;
     let platform = self.platform();
     self.stats.record_skip(&track, &platform, now_ms());
@@ -1531,6 +1523,7 @@ impl App {
     if self.playback.duration.is_none()
       || self.duration_secs() - self.playback.position.as_secs_f64() < 0.5
     {
+      self.listen = None;
       return self.start_current(None);
     }
     self.playback.is_playing = true;
@@ -1573,6 +1566,9 @@ impl App {
       return blocked;
     }
     if self.ui.home.wave.is_empty() {
+      if self.ui.home.wave_loading {
+        return Vec::new();
+      }
       if self.data.taste_profile(8, now_ms())["trackCount"]
         .as_u64()
         .unwrap_or(0)
@@ -1625,7 +1621,10 @@ impl App {
   }
 
   /// What the home fetches and does not have yet, or has too old: at launch and when the network comes back.
-  fn home_loads(&mut self) -> Vec<Effect> {
+  pub(crate) fn home_loads(&mut self) -> Vec<Effect> {
+    if !self.settings.home_wave {
+      return Vec::new();
+    }
     let now = now_ms();
     let fresh = |cache: &Option<TrackCache>, age: i64| {
       cache
@@ -2335,18 +2334,15 @@ impl App {
       .is_some_and(|current| blocked(&self.data, current))
   }
 
-  /// Dislike = skip the current track, except in a jam (the queue is shared).
   /// The "Song mixes" row, once a day and on refresh: background radios of six known songs.
   fn generate_song_mixes(&mut self, refresh: bool) -> Vec<Effect> {
     if !self.settings.home_wave || self.ui.home.songs_busy || self.ui.home.offline {
       return Vec::new();
     }
     let today = self.today();
-    let current = self
-      .data
-      .song_mixes
-      .as_ref()
-      .filter(|mixes| mixes.day.as_deref() == Some(today.as_str()) && !mixes.tracks.is_empty());
+    let current = self.data.song_mixes.as_ref().filter(|mixes| {
+      mixes.day.as_deref() == Some(today.as_str()) && mixes.tracks.len() >= SONG_MIX_MIN
+    });
     if current.is_some() && !refresh {
       return Vec::new();
     }
@@ -2389,8 +2385,28 @@ impl App {
     self.ui.home.songs_busy = false;
     self.ui.home.songs_token += 1;
     self.ui.home.mixes_next = None;
+    self.ui.home.mixes_stale = self.ui.home.mixes_busy;
   }
 
+  /// End of a home request. After a network return, the last one asks again for what is still missing.
+  fn home_settled(&mut self) -> Vec<Effect> {
+    let home = &mut self.ui.home;
+    if !home.reload
+      || home.wave_loading
+      || home.trending_loading
+      || home.mixes_busy
+      || home.songs_busy
+    {
+      return Vec::new();
+    }
+    home.reload = false;
+    if home.offline {
+      return Vec::new();
+    }
+    self.home_loads()
+  }
+
+  /// Dislike = skip the current track, except in a jam (the queue is shared).
   fn skip_current_if_newly_blocked(
     &mut self,
     was_current_blocked: bool,
@@ -2808,7 +2824,14 @@ impl App {
   /// Screen messages.
   pub fn update_ui(&mut self, message: UiMessage) -> Vec<Effect> {
     match message {
-      UiMessage::Reply(tag, result) => self.reply(tag, result),
+      UiMessage::Reply(tag, result) => {
+        let home = matches!(tag, ReplyTag::Vibe { .. } | ReplyTag::Trending);
+        let mut effects = self.reply(tag, result);
+        if home {
+          effects.extend(self.home_settled());
+        }
+        effects
+      }
       UiMessage::SaveDue(generation) => {
         if generation == self.data_generation {
           let path = crate::user_data::user_data_path();
@@ -3252,7 +3275,11 @@ Platform: {}
         effects.extend(self.generate_song_mixes(true));
         effects
       }
-      UiMessage::SongMixesReady { token, mixes } => self.song_mixes_ready(token, *mixes),
+      UiMessage::SongMixesReady { token, mixes } => {
+        let mut effects = self.song_mixes_ready(token, *mixes);
+        effects.extend(self.home_settled());
+        effects
+      }
       UiMessage::PlaySongMixes => {
         let tracks = self
           .song_tracks()
@@ -3267,6 +3294,9 @@ Platform: {}
         let returned = online && self.ui.home.offline;
         self.ui.home.offline = !online;
         if returned && self.ui.home.started {
+          let home = &mut self.ui.home;
+          home.reload =
+            home.wave_loading || home.trending_loading || home.mixes_busy || home.songs_busy;
           self.home_loads()
         } else {
           Vec::new()
@@ -3316,7 +3346,7 @@ Platform: {}
           .into_iter()
           .filter(|track| !self.data.is_blocked(track))
           .collect();
-        if tracks.len() < MIX_MIN_TRACKS {
+        if self.ui.home.mixes_stale || tracks.len() < MIX_MIN_TRACKS {
           return Vec::new();
         }
         let mix = DailyMix {
@@ -3364,6 +3394,10 @@ Platform: {}
         }
         // `renderMadeForYou` in the `finally` of `generateDailyMixes` (`app.js:25386`).
         self.recreate_made_spinners();
+        if std::mem::take(&mut self.ui.home.mixes_stale) {
+          effects.extend(self.generate_mixes(false));
+        }
+        effects.extend(self.home_settled());
         effects
       }
       UiMessage::OpenAlbum(album) => self.open_album(*album, None, Vec::new()),

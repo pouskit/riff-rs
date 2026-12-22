@@ -193,3 +193,25 @@ fn two_failures_in_a_row_stop_the_requests() {
   assert_eq!(calls.get(), 2);
   assert!(mixes.tracks.is_empty());
 }
+
+#[test]
+fn a_song_left_early_since_its_last_listen_is_not_a_recent_seed() {
+  let data = library();
+  let mut stats = ListenStats::default();
+  assert!(starting(&seeds(&data, &stats, "2026-12-22", 0), "heard") > 0);
+  for track in &data.history {
+    stats.record_skip(track, &data.platform, NOW);
+  }
+  assert_eq!(starting(&seeds(&data, &stats, "2026-12-22", 0), "heard"), 0);
+}
+
+#[test]
+fn a_song_skipped_lately_is_not_forgotten() {
+  let data = UserData::default();
+  let song = track("old", "someone");
+  let mut stats = ListenStats::default();
+  stats.record_play(&song, &data.platform, NOW - 40 * DAY_MS);
+  assert_eq!(seeds(&data, &stats, "2026-12-22", 0).len(), 1);
+  stats.record_skip(&song, &data.platform, NOW - DAY_MS);
+  assert!(seeds(&data, &stats, "2026-12-22", 0).is_empty());
+}

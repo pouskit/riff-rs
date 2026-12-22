@@ -137,15 +137,12 @@ pub fn choose_seeds(
     let id = track.canonical_id(platform);
     !history.contains(&id)
       && track.added_at.is_some_and(old)
-      && stats
-        .tracks
-        .get(&id)
-        .is_none_or(|stat| stat.last == 0 || old(stat.last))
+      && stats.tracks.get(&id).is_none_or(|stat| old(stat.age()))
   });
   let forgotten_stats: Vec<Track> = stats
     .tracks
     .values()
-    .filter(|stat| stat.last > 0 && old(stat.last))
+    .filter(|stat| stat.last > 0 && old(stat.age()))
     .map(crate::listen_stats::Stat::track)
     .collect();
   let forgotten: Vec<&Track> = forgotten_likes.chain(&forgotten_stats).collect();
@@ -154,6 +151,13 @@ pub fn choose_seeds(
     .iter()
     .take(RECENT)
     .filter(|track| !track.played_at.is_some_and(old))
+    // The history dates launches: a song left early since its last listen is no taste signal.
+    .filter(|track| {
+      stats
+        .tracks
+        .get(&track.canonical_id(platform))
+        .is_none_or(|stat| stat.last_skip <= stat.last)
+    })
     .collect();
   let likes: Vec<&Track> = data.favorites.iter().collect();
   let mut buckets = [forgotten, recent, likes];

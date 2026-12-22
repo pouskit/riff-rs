@@ -173,6 +173,10 @@ pub struct HomeState {
   pub songs_token: u64,
   /// Daily mixes of a refresh, prepared aside: they replace the shown ones at the end, if any is valid.
   pub mixes_next: Option<DailyMixes>,
+  /// The data was replaced while daily mixes were being fetched: their replies are dropped.
+  pub mixes_stale: bool,
+  /// The network came back while requests were in flight: what they did not bring is asked once more.
+  pub reload: bool,
 }
 
 /// Album page.

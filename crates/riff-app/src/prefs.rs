@@ -1337,7 +1337,14 @@ impl App {
         settings.reduce_motion = Some(value);
         crate::motion::set_reduced(value);
       }
-      BoolKey::HomeWave => settings.home_wave = value,
+      BoolKey::HomeWave => {
+        settings.home_wave = value;
+        let mut effects = self.save_settings();
+        if self.ui.home.started {
+          effects.extend(self.home_loads());
+        }
+        return effects;
+      }
       BoolKey::HomeRecent => settings.home_recent = value,
       BoolKey::HomeArtists => settings.home_artists = value,
       BoolKey::ShowYtPlatform => {

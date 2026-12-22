@@ -97,7 +97,7 @@ impl Stat {
   }
 
   /// Oldest first when the file is full. A track only ever skipped is dated by its last skip.
-  fn age(&self) -> i64 {
+  pub(crate) fn age(&self) -> i64 {
     self.last.max(self.last_skip)
   }
 }
@@ -252,6 +252,12 @@ impl Listen {
       generation,
       ..Self::default()
     }
+  }
+
+  /// The engine reported a position: the track was heard.
+  #[must_use]
+  pub const fn started(&self) -> bool {
+    self.position.is_some()
   }
 
   /// Seconds to hear before a listen counts. `duration` at 0: unknown.
