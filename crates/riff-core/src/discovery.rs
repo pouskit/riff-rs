@@ -14,7 +14,8 @@ use crate::util::{
   random_cand_id, random_f64, shuffle_slice, strip_youtube_topic, upgrade_artwork_url,
   value_to_string,
 };
-use futures_util::future;
+use futures_util::future::BoxFuture;
+use futures_util::{FutureExt, StreamExt, stream};
 use regex::Regex;
 use serde_json::{Map, Value, json};
 use std::collections::{HashMap, HashSet};
@@ -733,8 +734,21 @@ fn is_top_artist(artist: &str, top: &[String]) -> bool {
       .any(|a| !a.is_empty() && (*a == name || name.contains(a.as_str()) || a.contains(&name)))
 }
 
+/// Runs at most `parallel` futures at a time and yields their results in order. They are boxed before the stream:
+/// a closure over borrowed items inside it is not `Send` for the calling crate.
+fn in_order<'a, T: Send + 'a>(
+  futures: Vec<BoxFuture<'a, T>>,
+  parallel: usize,
+) -> impl StreamExt<Item = T> + Send + Unpin + 'a {
+  stream::iter(futures).buffered(parallel)
+}
+
 /// Candidates matched on YouTube Music beyond `limit` before giving up.
 const MAX_EXTRA_LOOKUPS: usize = 8;
+/// Candidates matched on YouTube Music at the same time.
+const PARALLEL_LOOKUPS: usize = 4;
+/// Lookups in a row without any answer before YouTube Music counts as unreachable.
+const MAX_DEAD_LOOKUPS: usize = 4;
 
 /// Artist names that contain a separator without being several artists.
 pub const MULTI_ARTIST_EXCEPTIONS: [&str; 26] = [
@@ -855,6 +869,20 @@ pub fn clean_title_for_matching(t: &str) -> String {
 }
 
 pub async fn search_ytm_tracks(core: &Core, query: &str, limit: usize) -> Vec<Value> {
+  try_search_ytm_tracks(core, query, limit)
+    .await
+    .unwrap_or_default()
+}
+
+/// YouTube Music did not answer, nor did the YouTube search behind it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct YtmUnreachable;
+
+async fn try_search_ytm_tracks(
+  core: &Core,
+  query: &str,
+  limit: usize,
+) -> Result<Vec<Value>, YtmUnreachable> {
   let cache_key = format!("ytm_vibe:{limit}:{}", query.trim().to_lowercase());
   let now = now_millis();
   if let Ok(mut guard) = core.caches.search_cache.lock()
@@ -862,20 +890,21 @@ pub async fn search_ytm_tracks(core: &Core, query: &str, limit: usize) -> Vec<Va
   {
     let (_, (expires, ref tracks)) = guard[pos];
     if now < expires {
-      return tracks.clone();
+      return Ok(tracks.clone());
     }
     guard.remove(pos);
   }
 
-  if let Some(json_val) = ytm_search_request(
+  let answer = ytm_search_request(
     &core.net.http_client,
     query,
     Some(YTM_SONGS_PARAMS),
     10_000,
     1,
   )
-  .await
-  {
+  .await;
+  let reachable = answer.is_some();
+  if let Some(json_val) = answer {
     let songs = parse_ytm_songs(&json_val);
     let tracks: Vec<Value> = songs
       .into_iter()
@@ -915,12 +944,16 @@ pub async fn search_ytm_tracks(core: &Core, query: &str, limit: usize) -> Vec<Va
         }
         guard.push((cache_key, (now_millis() + 300_000, tracks.clone())));
       }
-      return tracks;
+      return Ok(tracks);
     }
   }
 
-  let dy = direct_youtube_search(&core.net.http_client, query, true, limit).await;
-  dy.into_iter().take(limit).collect()
+  let mut dy = direct_youtube_search(&core.net.http_client, query, true, limit).await;
+  if dy.is_empty() && !reachable {
+    return Err(YtmUnreachable);
+  }
+  dy.truncate(limit);
+  Ok(dy)
 }
 
 /// A search result is the wanted song: same work key (artist and base title), and durations within
@@ -937,39 +970,48 @@ pub fn is_same_song(artist: &str, title: &str, duration: i64, found: &Value) -> 
 }
 
 /// The YouTube Music result for "{artist} {title}" that is the same song, if any.
+///
+/// # Errors
+/// [`YtmUnreachable`] if no search answered: the song may exist.
 pub async fn find_song_on_ytm(
   core: &Core,
   artist: &str,
   title: &str,
   duration: i64,
   limit: usize,
-) -> Option<Value> {
+) -> Result<Option<Value>, YtmUnreachable> {
   let artist = artist.trim();
   let title = title.trim();
   if artist.is_empty() || title.is_empty() {
-    return None;
+    return Ok(None);
   }
-  search_ytm_tracks(core, &format!("{artist} {title}"), limit)
-    .await
-    .into_iter()
-    .find(|found| is_same_song(artist, title, duration, found))
+  let found = try_search_ytm_tracks(core, &format!("{artist} {title}"), limit).await?;
+  Ok(
+    found
+      .into_iter()
+      .find(|found| is_same_song(artist, title, duration, found)),
+  )
 }
 
 /// Candidate with a YouTube id: itself, or a Deezer candidate completed from its YouTube Music match.
-/// `None` if the song is not on YouTube Music.
-async fn make_playable(core: &Core, cand: &Value) -> Option<Value> {
+/// `Ok(None)` if the song is not on YouTube Music.
+async fn make_playable(core: &Core, cand: &Value) -> Result<Option<Value>, YtmUnreachable> {
   if cand
     .get("id")
     .and_then(Value::as_str)
     .is_some_and(|id| !id.is_empty())
   {
-    return Some(cand.clone());
+    return Ok(Some(cand.clone()));
   }
   let artist = cand.get("artist").and_then(Value::as_str).unwrap_or("");
   let title = cand.get("title").and_then(Value::as_str).unwrap_or("");
-  let found = find_song_on_ytm(core, artist, title, 0, 3).await?;
+  let Some(found) = find_song_on_ytm(core, artist, title, 0, 3).await? else {
+    return Ok(None);
+  };
   let mut playable = cand.clone();
-  let obj = playable.as_object_mut()?;
+  let Some(obj) = playable.as_object_mut() else {
+    return Ok(None);
+  };
   for key in [
     "id",
     "thumbnail",
@@ -982,7 +1024,7 @@ async fn make_playable(core: &Core, cand: &Value) -> Option<Value> {
       obj.insert(key.to_string(), value.clone());
     }
   }
-  Some(playable)
+  Ok(Some(playable))
 }
 
 pub async fn fetch_itunes_top_songs(client: &Http, limit: usize) -> Vec<Value> {
@@ -1269,43 +1311,38 @@ pub async fn dz_related_tracks_of(core: &Core, id: &str) -> Vec<Value> {
     return Vec::new();
   }
 
-  let mut tops: Vec<(usize, Vec<Value>)> = Vec::new();
-  for (chunk_index, chunk) in related_list.chunks(3).enumerate() {
-    let found = future::join_all(
-      chunk
-        .iter()
-        .enumerate()
-        .map(|(offset, rel_artist)| async move {
-          let related_index = chunk_index * 3 + offset;
-          let rel_id = value_to_string(rel_artist.get("id"));
-          if rel_id.is_empty() {
-            return (related_index, Vec::new());
-          }
-          let top_url = format!(
-            "https://api.deezer.com/artist/{}/top?limit=15",
-            encode_uri_component(&rel_id)
-          );
-          let Some(top_data) = http_get_json(&core.net.http_client, &top_url, 6000, "Riff").await
-          else {
-            return (related_index, Vec::new());
-          };
-          let mut top_tracks = top_data
-            .get("data")
-            .and_then(Value::as_array)
-            .cloned()
-            .unwrap_or_default();
-          shuffle_slice(&mut top_tracks);
-          top_tracks.truncate(4);
-          (related_index, top_tracks)
-        }),
-    )
-    .await;
-    tops.extend(found);
-  }
-  tops.sort_by_key(|(related_index, _)| *related_index);
+  let requests = related_list
+    .iter()
+    .map(|rel_artist| {
+      async move {
+        let rel_id = value_to_string(rel_artist.get("id"));
+        if rel_id.is_empty() {
+          return Vec::new();
+        }
+        let top_url = format!(
+          "https://api.deezer.com/artist/{}/top?limit=15",
+          encode_uri_component(&rel_id)
+        );
+        let Some(top_data) = http_get_json(&core.net.http_client, &top_url, 6000, "Riff").await
+        else {
+          return Vec::new();
+        };
+        let mut top_tracks = top_data
+          .get("data")
+          .and_then(Value::as_array)
+          .cloned()
+          .unwrap_or_default();
+        shuffle_slice(&mut top_tracks);
+        top_tracks.truncate(4);
+        top_tracks
+      }
+      .boxed()
+    })
+    .collect();
+  let tops: Vec<Vec<Value>> = in_order(requests, 3).collect().await;
 
   let mut out = Vec::new();
-  for (related_index, top_tracks) in tops {
+  for (related_index, top_tracks) in tops.into_iter().enumerate() {
     let match_val = 1.0 - ((related_index as f64) / 12.0) * 0.6;
     let rel_name = related_list
       .get(related_index)
@@ -1466,17 +1503,13 @@ pub async fn yt_mix_tracks(core: &Core, seed: &Value) -> Vec<Value> {
 }
 
 pub async fn gather_candidates(core: &Core, seeds: &[Value]) -> Vec<Value> {
-  // Two seeds at a time: each one fires up to four requests. Results are put back in seed order.
-  let mut per_seed: Vec<(usize, Vec<Value>)> = Vec::new();
-  for (chunk_index, chunk) in seeds.get(..4).unwrap_or(seeds).chunks(2).enumerate() {
-    let found = future::join_all(chunk.iter().enumerate().map(|(offset, seed)| async move {
-      (chunk_index * 2 + offset, seed_candidates(core, seed).await)
-    }))
-    .await;
-    per_seed.extend(found);
-  }
-  per_seed.sort_by_key(|(index, _)| *index);
-  per_seed.into_iter().flat_map(|(_, found)| found).collect()
+  // Two seeds at a time: each one fires up to four requests. The results keep the seed order.
+  let requests = seeds
+    .iter()
+    .take(4)
+    .map(|seed| seed_candidates(core, seed).boxed())
+    .collect();
+  in_order(requests, 2).concat().await
 }
 
 /// Candidates of one seed: YouTube Music mix, Deezer related artists and Deezer radio.
@@ -2094,56 +2127,62 @@ pub async fn recommend_vibe_tracks(
     limit,
   );
 
-  // Candidates without a YouTube id (Deezer) are matched on YouTube Music four at a time, in ranking order,
+  // Candidates without a YouTube id (Deezer) are matched on YouTube Music a few at a time, in ranking order,
   // and only as far as needed to fill `limit`.
-  // A blocked YouTube Music would fail every match: the lookups are bounded.
+  let has_id = |c: &Value| {
+    c.get("id")
+      .and_then(Value::as_str)
+      .is_some_and(|id| !id.is_empty())
+  };
   let mut lookups = 0usize;
-  'ranked: for chunk in ranked.chunks(4) {
-    if lookups >= limit + MAX_EXTRA_LOOKUPS {
+  let mut dead_lookups = 0usize;
+  let requests = ranked
+    .iter()
+    .map(|c| async move { (has_id(c), make_playable(core, c).await) }.boxed())
+    .collect();
+  let mut matches = in_order(requests, PARALLEL_LOOKUPS);
+  while final_tracks.len() < limit
+    && lookups < limit + MAX_EXTRA_LOOKUPS
+    && dead_lookups < MAX_DEAD_LOOKUPS
+  {
+    let Some((had_id, playable)) = matches.next().await else {
       break;
+    };
+    if !had_id {
+      lookups += 1;
+      dead_lookups = if playable.is_err() {
+        dead_lookups + 1
+      } else {
+        0
+      };
     }
-    lookups += chunk
+    let Some(track) = playable
+      .ok()
+      .flatten()
+      .and_then(|c| resolve_candidate_obj(&c))
+    else {
+      continue;
+    };
+    let tid = track.get("id").and_then(Value::as_str).unwrap_or("");
+    if final_tracks
       .iter()
-      .filter(|c| {
-        c.get("id")
-          .and_then(Value::as_str)
-          .is_none_or(str::is_empty)
-      })
-      .count();
-    let mut playable: Vec<(usize, Option<Value>)> = future::join_all(
-      chunk
-        .iter()
-        .enumerate()
-        .map(|(index, c)| async move { (index, make_playable(core, c).await) }),
-    )
-    .await;
-    playable.sort_by_key(|(index, _)| *index);
-    for c in playable.into_iter().filter_map(|(_, c)| c) {
-      if final_tracks.len() >= limit {
-        break 'ranked;
-      }
-      if let Some(track) = resolve_candidate_obj(&c) {
-        let tid = track.get("id").and_then(Value::as_str).unwrap_or("");
-        if final_tracks
-          .iter()
-          .any(|t| t.get("id").and_then(Value::as_str) == Some(tid))
-        {
-          continue;
-        }
-        let a = track.get("artist").and_then(Value::as_str).unwrap_or("");
-        let ti = track.get("title").and_then(Value::as_str).unwrap_or("");
-        let k = get_track_normalized_key(a, ti);
-        if !heard_ids.contains(tid)
-          && (k.is_empty() || !heard_keys.contains(&k))
-          && !heard_bases.contains(&base_track_key(a, ti))
-          && !is_top_artist(a, &top_names)
-          && !core.is_recently_recommended(tid, &k)
-        {
-          final_tracks.push(track);
-        }
-      }
+      .any(|t| t.get("id").and_then(Value::as_str) == Some(tid))
+    {
+      continue;
+    }
+    let a = track.get("artist").and_then(Value::as_str).unwrap_or("");
+    let ti = track.get("title").and_then(Value::as_str).unwrap_or("");
+    let k = get_track_normalized_key(a, ti);
+    if !heard_ids.contains(tid)
+      && (k.is_empty() || !heard_keys.contains(&k))
+      && !heard_bases.contains(&base_track_key(a, ti))
+      && !is_top_artist(a, &top_names)
+      && !core.is_recently_recommended(tid, &k)
+    {
+      final_tracks.push(track);
     }
   }
+  drop(matches);
 
   if !final_tracks.is_empty() {
     for track in &final_tracks {
@@ -2164,6 +2203,14 @@ pub async fn recommend_vibe_tracks(
     return json!({
       "profile": profile,
       "tracks": final_tracks
+    });
+  }
+
+  // The searches below need the service that just failed.
+  if dead_lookups >= MAX_DEAD_LOOKUPS {
+    return json!({
+      "profile": profile,
+      "tracks": []
     });
   }
 

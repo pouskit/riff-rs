@@ -25,6 +25,7 @@ use std::fmt::Write as _;
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
+use std::time::Duration;
 use url::Url;
 
 /// Cap on a recorded body.
@@ -215,6 +216,7 @@ pub fn take_misses() -> Vec<String> {
 pub struct Replay {
   dir: PathBuf,
   record: bool,
+  latency: Duration,
 }
 
 impl Replay {
@@ -224,6 +226,7 @@ impl Replay {
     Self {
       dir: dir.into(),
       record: std::env::var("RIFF_HTTP_RECORD").is_ok_and(|v| v == "1"),
+      latency: Duration::ZERO,
     }
   }
 
@@ -239,6 +242,13 @@ impl Replay {
   #[must_use]
   pub fn recording(mut self, on: bool) -> Self {
     self.record = on;
+    self
+  }
+
+  /// Every answer, missing fixtures included, comes after this delay. The request timeouts do not apply to it.
+  #[must_use]
+  pub fn latency(mut self, latency: Duration) -> Self {
+    self.latency = latency;
     self
   }
 
@@ -258,6 +268,9 @@ impl Replay {
   ) -> Result<reqwest::Response, Error> {
     let id = Id::from_request(&request)?;
     let path = self.path(&id);
+    if !self.latency.is_zero() {
+      tokio::time::sleep(self.latency).await;
+    }
     match std::fs::read(&path) {
       Ok(bytes) => {
         let fixture: Fixture = serde_json::from_slice(&bytes)

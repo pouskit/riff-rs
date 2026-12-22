@@ -167,6 +167,12 @@ impl Filter {
   }
 }
 
+/// What the search has settled so far: it outlives a search cut by [`RADIO_DEADLINE`].
+struct Progress {
+  source: &'static str,
+  seed_id: Option<String>,
+}
+
 fn reply(
   source: &str,
   seed_id: Option<&str>,
@@ -240,13 +246,28 @@ pub async fn radio_tracks(core: &Core, params: Params) -> CoreResult {
   let payload = serde_json::from_str::<Value>(text).unwrap_or_else(|_| json!({}));
   let req = Request::parse(&payload);
   let filter = Filter::new(&req);
-  match tokio::time::timeout(RADIO_DEADLINE, radio_search(core, &req, &filter)).await {
-    Ok(result) => result,
-    Err(_) => reply("deezer", req.video_id.as_deref(), None, Vec::new()),
+  let mut progress = Progress {
+    source: "youtube",
+    seed_id: req.video_id.clone(),
+  };
+  let search = radio_search(core, &req, &filter, &mut progress);
+  if let Ok(result) = tokio::time::timeout(RADIO_DEADLINE, search).await {
+    return result;
   }
+  reply(
+    progress.source,
+    progress.seed_id.as_deref(),
+    None,
+    Vec::new(),
+  )
 }
 
-async fn radio_search(core: &Core, req: &Request, filter: &Filter) -> CoreResult {
+async fn radio_search(
+  core: &Core,
+  req: &Request,
+  filter: &Filter,
+  progress: &mut Progress,
+) -> CoreResult {
   // (a) Next page of a radio already started; an expired token falls through to the initial call.
   if let Some(token) = &req.continuation
     && let Some(doc) = ytm_next_request(
@@ -265,16 +286,17 @@ async fn radio_search(core: &Core, req: &Request, filter: &Filter) -> CoreResult
   }
 
   // (c) No video id (local file, Deezer track): find the song on YouTube Music first.
-  let mut seed_id = req.video_id.clone();
-  if seed_id.is_none() && req.has_known_artist() && !req.title.is_empty() {
-    seed_id = find_song_on_ytm(core, &req.artist, &req.title, req.duration, 5)
+  if progress.seed_id.is_none() && req.has_known_artist() && !req.title.is_empty() {
+    progress.seed_id = find_song_on_ytm(core, &req.artist, &req.title, req.duration, 5)
       .await
+      .ok()
+      .flatten()
       .and_then(|found| found.get("id").and_then(Value::as_str).map(str::to_string))
       .filter(|id| is_video_id(id));
   }
 
   // (b) First page of the radio.
-  if let Some(id) = &seed_id
+  if let Some(id) = &progress.seed_id
     && let Some((tracks, next)) = initial_page(core, id).await
   {
     let tracks = filter.apply(tracks, Some(id));
@@ -284,10 +306,12 @@ async fn radio_search(core: &Core, req: &Request, filter: &Filter) -> CoreResult
   }
 
   // (d) Deezer, from the artist name only.
+  progress.source = "deezer";
+  let seed_id = progress.seed_id.as_deref();
   let mut tracks = Vec::new();
   if req.has_known_artist() && !req.title.is_empty() {
     let extra = json!({
-      "seeds": [{ "artist": req.artist, "title": req.title, "id": seed_id.clone().unwrap_or_default(), "weight": 3 }],
+      "seeds": [{ "artist": req.artist, "title": req.title, "id": seed_id.unwrap_or_default(), "weight": 3 }],
       "avoid": req.avoid
     });
     let found = recommend_vibe_tracks(core, &[], &[], req.limit, None, &extra).await;
@@ -296,7 +320,7 @@ async fn radio_search(core: &Core, req: &Request, filter: &Filter) -> CoreResult
       .and_then(Value::as_array)
       .cloned()
       .unwrap_or_default();
-    tracks = filter.apply(raw, seed_id.as_deref());
+    tracks = filter.apply(raw, seed_id);
   }
-  reply("deezer", seed_id.as_deref(), None, tracks)
+  reply("deezer", seed_id, None, tracks)
 }

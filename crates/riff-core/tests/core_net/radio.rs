@@ -3,7 +3,8 @@
 //! Fixtures are keyed by the exact request body: the helpers below rebuild the bytes the code sends.
 
 use crate::common::{
-  body, core_hand_written, core_offline, json_of, misses, write_fixture, write_fixture_with_body,
+  body, core_hand_written, core_offline, core_slow, json_of, misses, write_fixture,
+  write_fixture_with_body,
 };
 use riff_core::core::{Core, MAX_BODY_BYTES};
 use riff_core::radio;
@@ -12,6 +13,7 @@ use riff_core::services::ytm_radio::{parse_ytm_radio, ytm_next_request};
 use serde_json::{Value, json};
 use std::path::Path;
 use std::sync::Arc;
+use std::time::Duration;
 
 const NEXT_URL: &str = "https://music.youtube.com/youtubei/v1/next?prettyPrint=false";
 const SEARCH_URL: &str = "https://music.youtube.com/youtubei/v1/search?prettyPrint=false";
@@ -585,4 +587,143 @@ async fn radio_without_tags_does_not_search_youtube_music() {
     m.iter().all(|line| !line.contains("youtubei/v1/search")),
     "{m:?}"
   );
+}
+
+// ------------------------------------------------------------------ deadline
+
+/// Time spent by a request on the paused clock.
+async fn timed(core: &Arc<Core>, request: Value) -> (Duration, Value) {
+  let start = tokio::time::Instant::now();
+  let (status, out) = radio_of(core, request).await;
+  assert_eq!(status, 200);
+  assert_eq!(out["success"], true);
+  (start.elapsed(), out)
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_slow_youtube_music_stops_at_the_deadline_and_keeps_the_seed_it_found() {
+  let core = core_slow(Duration::from_secs(9), |dir| {
+    write_search(
+      dir,
+      "Stromae Alors on danse",
+      &[(SEED_ID, "Alors On Danse", "Stromae", "3:28")],
+    );
+    write_next(dir, &initial_body(SEED_ID), 500, "oops");
+  });
+  let (elapsed, out) = timed(
+    &core,
+    json!({ "artist": "Stromae", "title": "Alors on danse" }),
+  )
+  .await;
+  assert_eq!(elapsed.as_secs(), 25);
+  assert_eq!(out["source"], "youtube");
+  assert_eq!(out["seedId"], SEED_ID);
+  assert_eq!(out["continuation"], Value::Null);
+  assert_eq!(out["tracks"], json!([]));
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_slow_deezer_fallback_stops_at_the_deadline_and_says_deezer() {
+  let core = core_slow(Duration::from_secs(9), |dir| {
+    write_next(dir, &initial_body(SEED_ID), 500, "oops");
+    write_deezer(dir, "Seed Artist");
+  });
+  let (elapsed, out) = timed(
+    &core,
+    json!({ "videoId": SEED_ID, "artist": "Seed Artist", "title": "Seed Song" }),
+  )
+  .await;
+  assert_eq!(elapsed.as_secs(), 25);
+  assert_eq!(out["source"], "deezer");
+  assert_eq!(out["seedId"], SEED_ID);
+  assert_eq!(out["tracks"], json!([]));
+}
+
+// ------------------------------------------------------------------ Deezer candidates matched on YouTube Music
+
+/// Deezer chain with one related artist and these titles in its radio.
+fn write_deezer_radio(dir: &Path, titles: &[String]) {
+  write_deezer(dir, "Seed Artist");
+  let get = |url: &str, text: &str| write_fixture(dir, "GET", url, 200, text, "application/json");
+  get(
+    "https://api.deezer.com/artist/27/related?limit=25",
+    r#"{"data":[]}"#,
+  );
+  let items: Vec<Value> = titles
+    .iter()
+    .enumerate()
+    .map(|(n, title)| json!({ "title": title, "artist": { "name": format!("Artist {n}") } }))
+    .collect();
+  get(
+    "https://api.deezer.com/artist/27/radio?limit=40",
+    &json!({ "data": items }).to_string(),
+  );
+}
+
+#[tokio::test]
+async fn deezer_candidates_take_the_id_of_the_same_song_only() {
+  let titles: Vec<String> = ["Right", "Cover", "Missing", "Remaster"]
+    .map(String::from)
+    .to_vec();
+  let core = core_hand_written(|dir| {
+    write_next(dir, &initial_body(SEED_ID), 500, "oops");
+    write_deezer_radio(dir, &titles);
+    write_search(
+      dir,
+      "Artist 0 Right",
+      &[
+        ("wrongwrong0", "Wrong", "Artist 0", "3:00"),
+        ("rightright0", "Right", "Artist 0", "3:10"),
+      ],
+    );
+    write_search(
+      dir,
+      "Artist 1 Cover",
+      &[("covercover1", "Cover", "Somebody Else", "3:00")],
+    );
+    write_search(dir, "Artist 2 Missing", &[]);
+    write_search(
+      dir,
+      "Artist 3 Remaster",
+      &[("remasterrr3", "Remaster (2011)", "Artist 3", "4:00")],
+    );
+  });
+  let (_, out) = radio_of(
+    &core,
+    json!({ "videoId": SEED_ID, "artist": "Seed Artist", "title": "Seed Song" }),
+  )
+  .await;
+  let mut found = ids(&out);
+  found.sort();
+  assert_eq!(found, ["remasterrr3", "rightright0"]);
+  let right = out["tracks"]
+    .as_array()
+    .and_then(|tracks| tracks.iter().find(|t| t["id"] == "rightright0"))
+    .expect("match");
+  assert_eq!(right["title"], "Right");
+  assert_eq!(right["artist"], "Artist 0");
+  assert_eq!(right["duration"], 190);
+  assert_eq!(right["platform"], "youtube");
+}
+
+#[tokio::test]
+async fn an_unreachable_youtube_music_stops_the_matching_after_a_few_songs() {
+  let titles: Vec<String> = (0..20).map(|n| format!("Song {n}")).collect();
+  let core = core_hand_written(|dir| {
+    write_next(dir, &initial_body(SEED_ID), 500, "oops");
+    write_deezer_radio(dir, &titles);
+  });
+  let (_, out) = radio_of(
+    &core,
+    json!({ "videoId": SEED_ID, "artist": "Seed Artist", "title": "Seed Song", "limit": 25 }),
+  )
+  .await;
+  assert_eq!(out["source"], "deezer");
+  assert_eq!(out["tracks"], json!([]));
+  let searches = misses()
+    .iter()
+    .filter(|line| line.contains("www.youtube.com/youtubei/v1/search"))
+    .count();
+  // The mix of the seed, four dead lookups, and at most three already started behind them.
+  assert!((4..=8).contains(&searches), "{searches} searches");
 }
