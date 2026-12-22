@@ -2,6 +2,9 @@
 //!
 //! [`App::update`] performs no I/O: it changes the state and returns [`Effect`]s, which [`Program`] turns into tasks.
 
+#[cfg(windows)]
+use crate::account_worker::AccountWorker;
+use crate::account_worker::Verb;
 use crate::audio_prefs::{self, AudioMessage};
 use crate::audio_sub::{self, AudioEvents};
 use crate::backend::Backend;
@@ -48,6 +51,7 @@ use crate::widgets::toast::{self, ToastKind, Toasts};
 use crate::window::{
   self as chrome, MIN_HEIGHT, MIN_WIDTH, MINI_MIN, MINI_SIZE, PersistedWindowState, WindowTracker,
 };
+use crate::ytm_sync::TakeoutSongs;
 use iced::advanced::widget::operation::{self, focusable};
 use iced::advanced::widget::{Operation, operate};
 use iced::alignment::{Horizontal, Vertical};
@@ -83,8 +87,6 @@ const STRIP_WANTED_WIDTH: f32 = 3840.0;
 const RELEASE_LAUNCH_DELAY: Duration = Duration::from_secs(30);
 const RELEASE_POLL: Duration = Duration::from_secs(6 * 3600);
 /// YouTube Music likes sync: delay after launch, then period.
-const YTM_LAUNCH_DELAY: Duration = Duration::from_secs(30);
-const YTM_POLL: Duration = Duration::from_secs(6 * 3600);
 const NETWORK_POLL: Duration = Duration::from_secs(30);
 const NORMALIZE_TICK: Duration = Duration::from_millis(100);
 const SAVE_DELAY: Duration = Duration::from_millis(500);
@@ -178,10 +180,6 @@ pub enum Message {
   /// "Check for updates": one request, on click only.
   /// Release check of followed artists (launch and 6 h timer): runs only if one is due.
   ReleaseCheck,
-  /// YouTube Music likes sync, launch task: the session was read off the UI thread.
-  YtmLaunch(riff_core::services::ytdlp::YtSession),
-  /// YouTube Music likes sync, 6 h timer: silent.
-  YtmSyncTick,
   UpdateCheck,
   UpdateChecked(Result<updates::Outcome, updates::CheckError>),
   /// "Download and install": explicit consent, on click only.
@@ -356,9 +354,15 @@ pub enum Effect {
     secret: String,
   },
   SaveLastfmSession(Option<String>),
-  PickCookies,
-  BrowserCookies(String),
-  DeleteCookies,
+  /// Google Takeout file, read and named.
+  PickTakeout,
+  /// Closes the account page and deletes its session.
+  YtmForget,
+  /// Rating of one video, from one click.
+  YtmRate(String, Verb),
+  YtmLikes,
+  /// Token of the `Song mixes` request.
+  YtmSongMixes(u64),
   /// Opens the YouTube sign-in window (Windows).
   YtmSignIn,
   /// Closes the sign-in window, if one is open.
@@ -532,7 +536,6 @@ pub struct App {
   /// A release check is in flight.
   pub releases_checking: bool,
   /// The sync in flight, or the next one, ends with a toast about the songs it added.
-  pub ytm_announce: bool,
   /// Rhai plugins: state seen by the application.
   pub plugins: crate::plugins::PluginsState,
   /// Import screen of the first launch.
@@ -606,7 +609,6 @@ impl App {
       stats: ListenStats::default(),
       stats_touched: false,
       listen: None,
-      ytm_announce: false,
       install: update_install::InstallState::default(),
       plugins: crate::plugins::PluginsState::default(),
       import: ImportState::default(),
@@ -952,8 +954,6 @@ impl App {
       Message::Shortcut(message) => self.update(*message),
       Message::ScenePause => self.update(Message::Player(PlayerMessage::TogglePlay)),
       Message::ReleaseCheck => self.release_check_tick(),
-      Message::YtmLaunch(session) => self.ytm_launch(session),
-      Message::YtmSyncTick => self.ytm_tick(),
       Message::UpdateCheck
         if self.settings.update_check && self.update != updates::UpdateState::Checking =>
       {
@@ -2176,7 +2176,10 @@ pub struct Program {
   jam_generation: u64,
   /// Closes the YouTube sign-in window: kept from its start to the next one, to Log out or to the exit.
   #[cfg(windows)]
-  login_cancel: Option<crate::system::webauth::LoginCancel>,
+  login_cancel: Option<crate::system::ytm_page::SignInCancel>,
+  /// Requests to the YouTube Music account: started by the first one, no page and no process at rest.
+  #[cfg(windows)]
+  account: Option<AccountWorker>,
 }
 
 /// Jam network session: commands, inbox, task handle.
@@ -2439,20 +2442,8 @@ impl Program {
         Message::ReleaseCheck
       }));
     }
-    if app.settings.ytm_likes_sync
-      && app.data.ytm_sync.state == user_data::YtmSyncState::Ok
-      && args.scene.is_none()
-      && args.bench_scroll.is_none()
-      && args.startup_probe.is_none()
-      && !crate::system::startup::secondary()
-    {
-      tasks.push(Task::future(async {
-        tokio::time::sleep(YTM_LAUNCH_DELAY).await;
-        let session = tokio::task::spawn_blocking(riff_core::services::ytdlp::yt_session_state)
-          .await
-          .unwrap_or(riff_core::services::ytdlp::YtSession::Missing);
-        Message::YtmLaunch(session)
-      }));
+    if crate::ytm_sync::FORMER_SESSION_REMOVED.swap(false, Ordering::Relaxed) {
+      tasks.push(Task::done(Message::Manage(ManageMessage::YtmFormerSession)));
     }
     let (plugin_sink, plugin_inbox) = crate::plugins::PluginInbox::new();
     let plugin_host = riff_plugins::PluginHost::with_sink(crate::plugins::state_dir(), plugin_sink);
@@ -2490,6 +2481,8 @@ impl Program {
         jam_generation: 0,
         #[cfg(windows)]
         login_cancel: None,
+        #[cfg(windows)]
+        account: None,
       },
       Task::batch(tasks),
     )
@@ -2905,38 +2898,74 @@ impl Program {
     Task::batch(std::iter::once(task).chain(toasts))
   }
 
-  /// Opens the YouTube sign-in window near the main window. The result comes back as one message, after the
-  /// sealed session was stored off the UI thread.
+  /// Opens the YouTube sign-in window near the main window, once the hidden page is closed: both use the same profile.
   #[cfg(windows)]
   fn start_sign_in(&mut self) -> Task<Message> {
-    use crate::system::webauth::{self, youtube::YOUTUBE};
-    use crate::ytm_sync::SignInFailure;
-    let request = webauth::LoginRequest {
-      near: self.system.hwnd(),
-      ..YOUTUBE
-    };
     let ended = |result| Message::Manage(ManageMessage::YtmSignInEnded(result));
-    match webauth::start(request) {
+    self.account = None;
+    match crate::system::ytm_page::sign_in(self.system.hwnd()) {
       Ok((cancel, login)) => {
         self.login_cancel = Some(cancel);
+        Task::future(async move { ended(login.await.map(|_| ())) })
+      }
+      Err(error) => Task::done(ended(Err(error))),
+    }
+  }
+
+  /// Sends a request to the YouTube Music account.
+  #[cfg(windows)]
+  fn account_request(&mut self, effect: Effect) -> Task<Message> {
+    let worker = self
+      .account
+      .get_or_insert_with(|| AccountWorker::start(crate::system::ytm_page::HiddenPages));
+    match effect {
+      Effect::YtmRate(video, verb) => {
+        let sent = worker.rate(video.clone(), verb);
+        Task::future(
+          async move { Message::Manage(ManageMessage::YtmRated(video, verb, sent.await)) },
+        )
+      }
+      Effect::YtmLikes => {
+        let read = worker.likes();
         Task::future(async move {
-          let sealed = match login.await {
-            Ok(sealed) => sealed,
-            Err(error) => return ended(Err(SignInFailure::from_login(&error))),
-          };
-          let blob = sealed.bytes().to_vec();
-          let stored = tokio::task::spawn_blocking(move || {
-            riff_core::services::ytdlp::store_sealed_cookies(&blob)
-          })
-          .await;
-          ended(match stored {
-            Ok(Ok(())) => Ok(()),
-            _ => Err(SignInFailure::save_failed()),
-          })
+          Message::Manage(ManageMessage::YtmLikesRead(read.await.map(Box::new)))
         })
       }
-      Err(error) => Task::done(ended(Err(SignInFailure::from_login(&error)))),
+      Effect::YtmSongMixes(token) => {
+        let read = worker.song_mixes();
+        Task::future(async move { Message::Manage(ManageMessage::YtmMixesRead(token, read.await)) })
+      }
+      _ => Task::none(),
     }
+  }
+
+  /// Not available outside Windows: every request is answered, so that nothing waits for it.
+  #[cfg(not(windows))]
+  #[expect(clippy::unused_self, reason = "same signature as on Windows")]
+  fn account_request(&mut self, effect: Effect) -> Task<Message> {
+    let closed = crate::account_worker::PageError::Closed;
+    Task::done(Message::Manage(match effect {
+      Effect::YtmRate(video, verb) => ManageMessage::YtmRated(video, verb, Err(closed)),
+      Effect::YtmLikes => ManageMessage::YtmLikesRead(Err(closed)),
+      Effect::YtmSongMixes(token) => ManageMessage::YtmMixesRead(token, Err(closed)),
+      _ => return Task::none(),
+    }))
+  }
+
+  /// Closes the hidden page, then deletes the session.
+  #[cfg(windows)]
+  fn forget_account(&mut self) -> Task<Message> {
+    let worker = self.account.take();
+    Task::future(async move {
+      if let Some(worker) = worker {
+        worker.stop().await;
+      }
+      let deleted = tokio::task::spawn_blocking(crate::system::ytm_page::delete_profile).await;
+      if let Ok(Err(error)) = deleted {
+        tracing::warn!(%error, "cannot delete the YouTube Music session");
+      }
+      Message::NoOp
+    })
   }
 
   /// Effects that touch `Program` state, then the others.
@@ -3060,8 +3089,13 @@ impl Program {
       )),
       #[cfg(windows)]
       Effect::YtmSignIn => self.start_sign_in(),
+      #[cfg(windows)]
+      Effect::YtmForget => self.forget_account(),
       #[cfg(not(windows))]
-      Effect::YtmSignIn => Task::none(),
+      Effect::YtmSignIn | Effect::YtmForget => Task::none(),
+      effect @ (Effect::YtmRate(..) | Effect::YtmLikes | Effect::YtmSongMixes(_)) => {
+        self.account_request(effect)
+      }
       Effect::YtmSignInCancel => {
         #[cfg(windows)]
         if let Some(cancel) = self.login_cancel.take() {
@@ -3150,11 +3184,6 @@ impl Program {
     } else {
       Subscription::none()
     };
-    let ytm_poll = if self.app.ytm_sync_wanted() {
-      iced::time::every(YTM_POLL).map(|_| Message::YtmSyncTick)
-    } else {
-      Subscription::none()
-    };
     let tools_poll = if self.app.ui.manage.tools.installing {
       iced::time::every(manage::TOOLS_POLL).map(|_| Message::Manage(ManageMessage::PollTools))
     } else {
@@ -3208,7 +3237,6 @@ impl Program {
       jam_heartbeat,
       lastfm_poll,
       release_poll,
-      ytm_poll,
       tvk_idle,
       tools_poll,
       preset_tween,
@@ -3634,22 +3662,38 @@ fn scoped_focus(focus: impl Operation<()> + 'static) -> Task<Message> {
 }
 
 /// Log out: the browser data of the sign-in window goes too (best effort, a closing window may still hold files).
-fn delete_sign_in_data() -> Task<Message> {
-  #[cfg(windows)]
+/// Reads a Google Takeout file, then asks the names of its songs.
+async fn read_takeout(
+  path: std::path::PathBuf,
+  backend: Arc<Backend>,
+) -> Result<TakeoutSongs, String> {
+  use riff_core::services::takeout::{self, Takeout};
+  let read = tokio::task::spawn_blocking(move || {
+    let size = std::fs::metadata(&path)
+      .map_err(|err| err.to_string())?
+      .len();
+    if size > takeout::MAX_FILE_BYTES {
+      return Err("This file is too large (64 MB at most).".to_string());
+    }
+    let bytes = std::fs::read(&path).map_err(|err| err.to_string())?;
+    takeout::parse(&bytes).map_err(|err| err.to_string())
+  });
+  let file = read.await.map_err(|err| err.to_string())??;
+  let (ids, listened) = match file {
+    Takeout::Playlist(ids) => (ids, Vec::new()),
+    Takeout::History(songs) => (songs.iter().map(|song| song.id.clone()).collect(), songs),
+  };
+  let body = serde_json::json!({ "ids": ids }).to_string();
+  match backend
+    .call("/api/ytm-songs", HashMap::new(), Some(body.into()))
+    .await
   {
-    Task::future(tokio::task::spawn_blocking(|| {
-      let dir = crate::system::webauth::data_dir();
-      match std::fs::remove_dir_all(&dir) {
-        Ok(()) => {}
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-        Err(error) => tracing::warn!(%error, "cannot delete the sign-in browser data"),
-      }
-    }))
-    .map(|_| Message::NoOp)
-  }
-  #[cfg(not(windows))]
-  {
-    Task::none()
+    Ok(Reply::Json { body, .. }) => Ok(TakeoutSongs {
+      tracks: tracks_from(&body["tracks"]),
+      listened,
+      complete: body["complete"] == true,
+    }),
+    _ => Err("YouTube Music did not answer. Try again later.".to_string()),
   }
 }
 
@@ -4099,26 +4143,24 @@ fn run(effect: Effect, backend: &Arc<Backend>) -> Task<Message> {
       }
       Task::none()
     }
-    Effect::PickCookies => pick_dialog().then(|dialog| {
-      Task::future(async move {
-        let Some(file) = dialog.add_filter("cookies.txt", &["txt"]).pick_file().await else {
-          return Message::NoOp;
-        };
-        Message::Manage(ManageMessage::CookiesPicked(
-          riff_core::services::ytdlp::import_cookies(file.path()),
-        ))
+    Effect::PickTakeout => {
+      let backend = Arc::clone(backend);
+      pick_dialog().then(move |dialog| {
+        let backend = Arc::clone(&backend);
+        Task::future(async move {
+          let picked = dialog
+            .add_filter("Google Takeout", &["json", "csv"])
+            .pick_file()
+            .await;
+          let read = match picked {
+            Some(file) => Some(read_takeout(file.path().to_path_buf(), backend).await),
+            None => None,
+          };
+          Message::Manage(ManageMessage::TakeoutRead(
+            read.map(|read| read.map(Box::new)),
+          ))
+        })
       })
-    }),
-    Effect::BrowserCookies(browser) => Task::future(async move {
-      Message::Manage(ManageMessage::CookiesPicked(
-        riff_core::services::ytdlp::import_browser_cookies(&browser).await,
-      ))
-    }),
-    Effect::DeleteCookies => {
-      if !riff_core::services::ytdlp::delete_cookies() {
-        tracing::warn!("cannot delete yt-cookies.txt");
-      }
-      delete_sign_in_data()
     }
     Effect::OpenBrowser(url) => {
       if !riff_core::os::open_https_in_browser(&url) {
@@ -4127,7 +4169,12 @@ fn run(effect: Effect, backend: &Arc<Backend>) -> Task<Message> {
       Task::none()
     }
     // Handled by `Program::run_effect`, which owns the window handle.
-    Effect::YtmSignIn | Effect::YtmSignInCancel => Task::none(),
+    Effect::YtmSignIn
+    | Effect::YtmSignInCancel
+    | Effect::YtmForget
+    | Effect::YtmRate(..)
+    | Effect::YtmLikes
+    | Effect::YtmSongMixes(_) => Task::none(),
     Effect::PickPlaylistsJson => pick_dialog().then(|dialog| {
       Task::future(async move {
         let Some(file) = dialog.add_filter("JSON", &["json"]).pick_file().await else {

@@ -442,7 +442,6 @@ pub enum ReplyTag {
   /// New releases of followed artists.
   Releases,
   /// Liked songs of YouTube Music.
-  YtmLikes,
   Lyrics {
     token: u64,
   },

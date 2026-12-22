@@ -37,7 +37,7 @@ const CONFIG_ENTRIES: [(&str, Mode); 3] = [
 /// `tracks/`, `thumbnails/`, `metadata.json` (cache that "Clear cache" empties, re-downloaded on playback),
 /// `logs/`, `storage.json`, `cache.json` (Riff state), `google-oauth.enc` and `spotify-auth.enc` (encrypted by Electron,
 /// unreadable here: tokens go through the system vault).
-const DATA_ENTRIES: [(&str, Mode); 15] = [
+const DATA_ENTRIES: [(&str, Mode); 14] = [
   ("native-settings.json", Mode::Copy),
   ("user-data.json", Mode::Copy),
   // `library/` is read by file name relative to the data folder, with `library.json`: the two go together.
@@ -48,7 +48,6 @@ const DATA_ENTRIES: [(&str, Mode); 15] = [
   ("plugins", Mode::Copy),
   ("themes", Mode::Copy),
   ("startup.json", Mode::Copy),
-  ("yt-cookies.txt", Mode::Copy),
   // Spotify DPAPI token, tied to the Windows account and not to the folder: the copy stays readable (`services/spotify.rs:83`).
   ("spotify-auth.dpapi", Mode::Copy),
   (".yt-logged-out", Mode::Copy),

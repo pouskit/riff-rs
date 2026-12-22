@@ -7,6 +7,7 @@ use crate::user_data::{
 };
 use regex::Regex;
 use riff_core::discovery::{MULTI_ARTIST_EXCEPTIONS, artist_parts};
+use riff_core::services::takeout::Listened;
 use riff_core::util::{get_track_normalized_key, strip_youtube_topic};
 use serde_json::{Map, Value, json};
 use std::cell::RefCell;
@@ -567,6 +568,31 @@ impl UserData {
         ..track.clone()
       },
     );
+    self.history.truncate(HISTORY_MAX);
+  }
+
+  /// Adds the songs of a Takeout history, at the date they were last heard. A song already there keeps its place.
+  pub fn import_history(&mut self, tracks: &[Track], listened: &[Listened]) {
+    let platform = self.platform.clone();
+    for track in tracks {
+      let heard = listened
+        .iter()
+        .find(|song| track.id.as_deref() == Some(song.id.as_str()));
+      if let Some(heard) = heard
+        && !self
+          .history
+          .iter()
+          .any(|entry| entry.is_same(track, &platform))
+      {
+        self.history.push(Track {
+          played_at: Some(heard.last),
+          ..track.clone()
+        });
+      }
+    }
+    self
+      .history
+      .sort_by_key(|entry| std::cmp::Reverse(entry.played_at.unwrap_or(0)));
     self.history.truncate(HISTORY_MAX);
   }
 

@@ -9,8 +9,8 @@ use crate::reply::{CoreResult, Method, Params, json_response, text_response};
 use crate::util::{
   clean_track_id, encode_uri_component, fetch_itunes_json, get_track_normalized_key,
   http_get_json_reached, is_spam_or_unofficial, is_text_explicit, is_truthy, lyrics_key,
-  normalize_number_value, now_millis, parse_duration_seconds, read_json_map, sha1_hex,
-  strip_youtube_topic, upgrade_artwork_url, value_to_string, write_json_map,
+  normalize_number_value, now_millis, parse_duration_seconds, read_json_map, strip_youtube_topic,
+  upgrade_artwork_url, value_to_string, write_json_map,
 };
 use crate::{config, logging, paths};
 use regex::Regex;
@@ -21,7 +21,7 @@ use std::collections::{HashMap, HashSet};
 use std::fs::{self, File};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock};
-use std::time::{Duration, SystemTime};
+use std::time::Duration;
 use url::Url;
 
 pub mod download;
@@ -40,5 +40,4 @@ pub mod translate;
 pub mod youtube;
 pub mod ytdlp;
 pub mod ytm_account;
-pub mod ytm_likes;
 pub mod ytm_radio;

@@ -1137,7 +1137,7 @@ async fn resolve_stream_info(core: &Core, req: StreamReq) -> CoreResult {
     &json!({
       "success": false,
       "needAuth": need_auth,
-      "error": if need_auth { "YouTube sign-in required for this track" } else { "could not extract audio stream" }
+      "error": if need_auth { "YouTube plays this track to signed-in users only, and Riff plays without an account" } else { "could not extract audio stream" }
     }),
   )
 }

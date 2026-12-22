@@ -4,14 +4,14 @@ use crate::core::Core;
 use crate::reply::{CoreResult, Method, Params, text_response};
 use crate::services::{
   download, imports, lastfm, lyrics, playback, playlist, search, spotify, stream, takeout, tools,
-  translate, ytm_likes,
+  translate,
 };
 use crate::{covers, discovery, events, library, radio, releases};
 use std::sync::Arc;
 
 /// Routes reserved to one method: with another, the response is a 404.
 const GET_ONLY: [&str; 1] = ["/api/audio-output-info"];
-const POST_ONLY: [&str; 15] = [
+const POST_ONLY: [&str; 14] = [
   "/api/state",
   "/api/proxy-config",
   "/api/vibe",
@@ -25,7 +25,6 @@ const POST_ONLY: [&str; 15] = [
   "/api/i18n-batch",
   "/api/save-custom-lyrics",
   "/api/releases",
-  "/api/ytm-likes",
   "/api/ytm-songs",
 ];
 
@@ -58,7 +57,6 @@ pub async fn call(
     "/api/check-cache" => library::check_cache(core, params).await,
     "/api/download" => download::download(core, params).await,
     "/api/playlist-import" => playlist::playlist_import(core, params).await,
-    "/api/ytm-likes" => ytm_likes::ytm_likes(core, params).await,
     "/api/ytm-songs" => takeout::ytm_songs(core, params).await,
     "/api/tools-status" | "/api/tools/status" => tools::tools_status(core).await,
     "/api/tools-install" | "/api/tools/install" => tools::tools_install(core).await,

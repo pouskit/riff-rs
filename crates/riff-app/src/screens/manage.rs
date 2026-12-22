@@ -341,46 +341,36 @@ pub fn lastfm_panel(app: &App) -> Element<'_, Message> {
   with_progress(app, body, &lastfm.progress)
 }
 
-/// YouTube connection: sign-in, sync of the liked songs, sign-out.
+/// YouTube connection: sign-in, sync of the liked songs, sign-out, Google Takeout.
 #[must_use]
 pub fn youtube_panel(app: &App) -> Element<'_, Message> {
   let youtube = &app.ui.manage.youtube;
+  let connected = app.settings.ytm_account;
+  let ended = app.data.ytm_sync.state != YtmSyncState::Ok;
+  let busy = youtube.signing_in || youtube.syncing;
   let mut body = Column::new().spacing(8);
-  let windows = cfg!(windows);
-  let sign_in = || {
-    filled(
+  let mut actions = Row::new().spacing(6);
+  if cfg!(windows) && (!connected || ended) {
+    actions = actions.push(filled(
       app.i18n.t("Sign in to YouTube"),
-      (!(youtube.signing_in || youtube.syncing)).then_some(send(ManageMessage::YtmSignIn)),
-    )
-  };
-  if youtube.signed_in {
-    let busy = youtube.signing_in || youtube.syncing;
+      (!busy).then_some(send(ManageMessage::YtmSignIn)),
+    ));
+  }
+  if connected {
     body = body
       .push(
         row![
           text(app.i18n.t("Signed in")).size(13).width(Fill),
-          text_button(
-            app.i18n.t("Log out"),
-            Some(send(ManageMessage::CookiesDelete))
-          ),
+          text_button(app.i18n.t("Log out"), Some(send(ManageMessage::YtmSignOut))),
         ]
         .align_y(Vertical::Center),
       )
-      .push(switch(
-        app.i18n.t("Sync liked songs"),
-        app.settings.ytm_likes_sync,
-        |value| send(ManageMessage::YtmSyncToggle(value)),
-      ))
-      .push(text(app.i18n.t("Changes made in Riff are not sent to YouTube.")).size(12))
-      .push(text(app.i18n.t("Syncs the main channel of the account.")).size(12));
-    let mut actions = Row::new().spacing(6).push(tonal(
+      .push(text(app.i18n.t(crate::ytm_sync::SENT)).size(12))
+      .push(text(app.i18n.t(crate::ytm_sync::READ)).size(12));
+    actions = actions.push(tonal(
       app.i18n.t("Sync now"),
-      (!busy).then_some(send(ManageMessage::YtmSyncNow)),
+      (!busy && !ended).then_some(send(ManageMessage::YtmSyncNow)),
     ));
-    if windows && app.data.ytm_sync.state != YtmSyncState::Ok {
-      actions = actions.push(sign_in());
-    }
-    body = body.push(actions.wrap());
     if youtube.pending > 0 {
       body = body
         .push(text(crate::ytm_sync::pending_line(youtube.pending)).size(13))
@@ -390,35 +380,19 @@ pub fn youtube_panel(app: &App) -> Element<'_, Message> {
         ));
     }
   } else {
-    if windows {
-      body = body.push(sign_in());
-      let mut links = Row::new().spacing(6).push(text_button(
-        app.i18n.t("Other ways to sign in"),
-        Some(send(ManageMessage::YtmOtherWays)),
-      ));
-      if youtube.webview_missing {
-        links = links.push(tonal(
-          app.i18n.t("Get WebView2"),
-          Some(send(ManageMessage::YtmGetWebView2)),
-        ));
-      }
-      body = body.push(links.wrap());
-    }
-    if youtube.others_open || !windows {
-      let mut actions = Row::new().spacing(6).push(tonal(
-        app.i18n.t("Import cookies.txt"),
-        Some(send(ManageMessage::CookiesPick)),
-      ));
-      for browser in riff_core::services::ytdlp::cookie_browsers() {
-        actions = actions.push(tonal(
-          format!("{} {browser}", app.i18n.t("Read from")),
-          (youtube.progress != Progress::Running)
-            .then_some(send(ManageMessage::CookiesBrowser((*browser).to_string()))),
-        ));
-      }
-      body = body.push(actions.wrap());
-    }
+    body = body.push(text(app.i18n.t(crate::ytm_sync::TAKEOUT_HINT)).size(12));
   }
+  actions = actions.push(tonal(
+    app.i18n.t("Import from Google Takeout"),
+    (!youtube.takeout_busy).then_some(send(ManageMessage::TakeoutPick)),
+  ));
+  if youtube.webview_missing {
+    actions = actions.push(tonal(
+      app.i18n.t("Get WebView2"),
+      Some(send(ManageMessage::YtmGetWebView2)),
+    ));
+  }
+  body = body.push(actions.wrap());
   let body = match progress_line(app, &youtube.progress) {
     Some(line) => body.push(line),
     None if !youtube.line.is_empty() => {

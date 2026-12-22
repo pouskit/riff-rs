@@ -2,6 +2,7 @@
 
 use crate::user_data::Track;
 use riff_core::persist::{Loaded, Store};
+use riff_core::services::takeout::Listened;
 use serde::Serialize;
 use serde_json::{Map, Value};
 use std::collections::BTreeMap;
@@ -145,6 +146,26 @@ impl ListenStats {
       stat.last_skip = now_ms;
       self.trim();
     }
+  }
+
+  /// Listens of a Takeout history. Only for songs without any listen here: importing twice counts once.
+  pub fn import_listens(&mut self, tracks: &[Track], listened: &[Listened], platform: &str) {
+    for track in tracks {
+      let Some(heard) = listened
+        .iter()
+        .find(|song| track.id.as_deref() == Some(song.id.as_str()))
+      else {
+        continue;
+      };
+      if let Some(stat) = self.entry(track, platform)
+        && stat.plays == 0
+      {
+        stat.plays = heard.plays;
+        stat.first = heard.first;
+        stat.last = stat.last.max(heard.last);
+      }
+    }
+    self.trim();
   }
 
   fn trim(&mut self) {

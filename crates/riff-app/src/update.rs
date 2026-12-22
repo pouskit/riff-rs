@@ -1,5 +1,6 @@
 //! Updates of the screens and the player, without I/O: everything goes through [`Effect`].
 
+use crate::account_worker::Verb;
 use crate::app::{App, Effect, Message, MixJob, SourceEffect, playback_reset};
 use crate::jam::protocol::Op;
 use crate::library::{self, FAVORITES_SCOPE};
@@ -643,7 +644,7 @@ impl App {
   }
 
   /// Write of `listen-stats.json`, off the UI thread.
-  fn stats_write(&mut self) -> Effect {
+  pub(crate) fn stats_write(&mut self) -> Effect {
     self.stats_touched = true;
     let path = listen_stats::path();
     let generation = riff_core::persist::Store::for_path(&path).generation();
@@ -1714,7 +1715,7 @@ impl App {
     effects
   }
 
-  fn today(&self) -> String {
+  pub(crate) fn today(&self) -> String {
     library::local_day(now_ms(), self.utc_offset_minutes)
   }
 
@@ -2209,9 +2210,11 @@ impl App {
     let now = now_ms();
     match command {
       TrackCommand::ToggleFavorite => {
-        self.data.toggle_favorite(&track, now);
+        let liked = self.data.toggle_favorite(&track, now);
         self.entered_rows(Screen::Liked);
-        vec![self.data_changed()]
+        let mut effects = self.ytm_rate(&track, if liked { Verb::Like } else { Verb::Clear });
+        effects.push(self.data_changed());
+        effects
       }
       TrackCommand::AddToPlaylist => self.open_modal(Modal::AddToPlaylist {
         tracks: vec![track],
@@ -2309,6 +2312,7 @@ impl App {
             "Unblocked track"
           }),
         ];
+        effects.extend(self.ytm_rate(&track, if blocked { Verb::Dislike } else { Verb::Clear }));
         if blocked {
           self.purge_blocked_from_home();
           effects.extend(
@@ -2335,7 +2339,7 @@ impl App {
   }
 
   /// The "Song mixes" row, once a day and on refresh: background radios of six known songs.
-  fn generate_song_mixes(&mut self, refresh: bool) -> Vec<Effect> {
+  pub(crate) fn generate_song_mixes(&mut self, refresh: bool) -> Vec<Effect> {
     if !self.settings.home_wave || self.ui.home.songs_busy || self.ui.home.offline {
       return Vec::new();
     }
@@ -3272,7 +3276,10 @@ Platform: {}
           effects.extend(self.load_home(true));
         }
         effects.extend(self.generate_mixes(true));
-        effects.extend(self.generate_song_mixes(true));
+        match self.ytm_song_mixes() {
+          Some(effect) => effects.push(effect),
+          None => effects.extend(self.generate_song_mixes(true)),
+        }
         effects
       }
       UiMessage::SongMixesReady { token, mixes } => {
@@ -4362,7 +4369,6 @@ Platform: {}
       }
       ReplyTag::RadioRefill(generation) => self.radio_reply(result, generation),
       ReplyTag::Releases => self.releases_reply(result),
-      ReplyTag::YtmLikes => self.ytm_reply(result),
       ReplyTag::Manage(reply) => self.manage_reply(reply, result),
       ReplyTag::Ignored => Vec::new(),
     }

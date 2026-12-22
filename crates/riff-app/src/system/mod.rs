@@ -23,8 +23,6 @@ pub mod update_install;
 pub mod updates;
 pub mod wallpaper;
 #[cfg(windows)]
-pub mod webauth;
-#[cfg(windows)]
 pub mod ytm_page;
 
 use std::path::PathBuf;
