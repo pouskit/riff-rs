@@ -1,0 +1,369 @@
+//! Google Takeout files (listening history, playlist CSV), the way in without a connected account, and the names of
+//! their songs: the files give video ids only, or names mixed with translated words.
+
+use super::ytm_radio::{USER_AGENT, client_context, is_video_id, panel_video, song_of};
+use crate::core::Core;
+use crate::net::Http;
+use crate::reply::{CoreResult, Params, json_response};
+use reqwest::header;
+use serde_json::{Value, json};
+use std::collections::{HashMap, HashSet};
+use std::time::Duration;
+use tokio::time::Instant;
+
+/// Largest file read.
+pub const MAX_FILE_BYTES: u64 = 64 * 1024 * 1024;
+/// Most songs kept from a file, and named in one request of the app.
+pub const MAX_SONGS: usize = 2_000;
+/// Most cells looked at in a CSV line.
+const MAX_CELLS: usize = 64;
+
+const QUEUE_URL: &str = "https://music.youtube.com/youtubei/v1/music/get_queue?prettyPrint=false";
+const BATCH: usize = 50;
+const REQUEST_GAP: Duration = Duration::from_millis(300);
+const REQUEST_TIMEOUT: Duration = Duration::from_secs(15);
+const TOTAL_TIMEOUT: Duration = Duration::from_secs(180);
+/// One dead id fails its whole batch, which is then split: bounds the extra requests.
+const MAX_REQUESTS: usize = 400;
+/// This many dead ids and not one song: the service itself no longer answers.
+const MAX_DEAD_FIRST: usize = 10;
+const MAX_RESPONSE_BYTES: u64 = 8 * 1024 * 1024;
+const MAX_BODY_BYTES: usize = 64 * 1024;
+
+/// Song of the listening history.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Listened {
+  pub id: String,
+  /// Number of listens in the file.
+  pub plays: u64,
+  /// First and last listen, in ms.
+  pub first: i64,
+  pub last: i64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Takeout {
+  /// `watch-history.json`: YouTube Music songs, last heard first.
+  History(Vec<Listened>),
+  /// Playlist CSV: video ids in the order of the file.
+  Playlist(Vec<String>),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+pub enum TakeoutError {
+  #[error("This file is not a YouTube Music history or playlist from Google Takeout.")]
+  Unknown,
+  #[error("This file has no YouTube Music song.")]
+  Empty,
+}
+
+/// Reads a file chosen by the user.
+///
+/// # Errors
+/// See [`TakeoutError`].
+pub fn parse(bytes: &[u8]) -> Result<Takeout, TakeoutError> {
+  let text = std::str::from_utf8(bytes).map_err(|_| TakeoutError::Unknown)?;
+  let text = text.trim_start_matches('\u{feff}').trim_start();
+  if text.starts_with(['[', '{']) {
+    history(text)
+  } else {
+    playlist(text)
+  }
+}
+
+fn music_video_id(entry: &Value) -> Option<String> {
+  let url = url::Url::parse(entry.get("titleUrl")?.as_str()?).ok()?;
+  // The service name is a brand, not translated. Older entries only have the host.
+  let music = entry.get("header").and_then(Value::as_str) == Some("YouTube Music")
+    || url.host_str() == Some("music.youtube.com");
+  let id = url
+    .query_pairs()
+    .find(|(key, _)| key == "v")?
+    .1
+    .into_owned();
+  (music && is_video_id(&id)).then_some(id)
+}
+
+fn history(text: &str) -> Result<Takeout, TakeoutError> {
+  let entries = serde_json::from_str::<Vec<Value>>(text).map_err(|_| TakeoutError::Unknown)?;
+  if !entries.is_empty() && entries.iter().all(|entry| entry.get("time").is_none()) {
+    return Err(TakeoutError::Unknown);
+  }
+  let mut songs: HashMap<String, Listened> = HashMap::new();
+  for entry in &entries {
+    let Some(id) = music_video_id(entry) else {
+      continue;
+    };
+    let Some(at) = entry
+      .get("time")
+      .and_then(Value::as_str)
+      .and_then(|time| time.parse::<jiff::Timestamp>().ok())
+      .map(jiff::Timestamp::as_millisecond)
+      .filter(|at| *at > 0)
+    else {
+      continue;
+    };
+    let song = songs.entry(id.clone()).or_insert(Listened {
+      id,
+      plays: 0,
+      first: at,
+      last: at,
+    });
+    song.plays += 1;
+    song.first = song.first.min(at);
+    song.last = song.last.max(at);
+  }
+  let mut songs: Vec<Listened> = songs.into_values().collect();
+  songs.sort_by(|a, b| b.last.cmp(&a.last).then_with(|| a.id.cmp(&b.id)));
+  songs.truncate(MAX_SONGS);
+  if songs.is_empty() {
+    return Err(TakeoutError::Empty);
+  }
+  Ok(Takeout::History(songs))
+}
+
+/// The column with the most video ids is the right one: names of columns and files are translated. A column name
+/// can look like an id (`Identifiant`), so once a line with an id has a date, lines without one are left out.
+fn playlist(text: &str) -> Result<Takeout, TakeoutError> {
+  let cells = |line: &str| -> Vec<String> {
+    line
+      .split(',')
+      .take(MAX_CELLS)
+      .map(|cell| cell.trim().trim_matches('"').to_string())
+      .collect()
+  };
+  let mut lines: Vec<Vec<String>> = text
+    .lines()
+    .map(cells)
+    .filter(|line| line.iter().any(|cell| is_video_id(cell)))
+    .collect();
+  if lines
+    .iter()
+    .any(|line| line.iter().any(|cell| is_date(cell)))
+  {
+    lines.retain(|line| line.iter().any(|cell| is_date(cell)));
+  }
+  let column = (0..MAX_CELLS)
+    .rev()
+    .max_by_key(|&column| {
+      lines
+        .iter()
+        .filter(|line| line.get(column).is_some_and(|cell| is_video_id(cell)))
+        .count()
+    })
+    .filter(|_| !lines.is_empty())
+    .ok_or(TakeoutError::Unknown)?;
+  let mut seen = HashSet::new();
+  let ids: Vec<String> = lines
+    .into_iter()
+    .filter_map(|line| line.into_iter().nth(column))
+    .filter(|cell| is_video_id(cell) && seen.insert(cell.clone()))
+    .take(MAX_SONGS)
+    .collect();
+  Ok(Takeout::Playlist(ids))
+}
+
+/// Starts like `2026-12-01`.
+fn is_date(cell: &str) -> bool {
+  cell.len() >= 10
+    && cell.bytes().take(10).enumerate().all(|(index, byte)| {
+      if matches!(index, 4 | 7) {
+        byte == b'-'
+      } else {
+        byte.is_ascii_digit()
+      }
+    })
+}
+
+/// Body of the request that names songs.
+#[must_use]
+pub fn queue_body(ids: &[String]) -> Value {
+  json!({ "context": client_context(), "videoIds": ids })
+}
+
+enum Batch {
+  Songs(Vec<Value>),
+  /// At least one id no longer exists.
+  Missing,
+  Failed,
+}
+
+async fn ask(client: &Http, ids: &[String]) -> Batch {
+  let sent = client
+    .post(QUEUE_URL)
+    .header(header::CONTENT_TYPE, "application/json")
+    .header(header::ORIGIN, "https://music.youtube.com")
+    .header(header::USER_AGENT, USER_AGENT)
+    .timeout(REQUEST_TIMEOUT)
+    .max_bytes(MAX_RESPONSE_BYTES)
+    .json(&queue_body(ids))
+    .send()
+    .await;
+  let Ok(response) = sent else {
+    return Batch::Failed;
+  };
+  match response.status().as_u16() {
+    200..=299 => {}
+    400 | 404 => return Batch::Missing,
+    _ => return Batch::Failed,
+  }
+  let Ok(doc) = response.json::<Value>().await else {
+    return Batch::Failed;
+  };
+  doc
+    .get("queueDatas")
+    .and_then(Value::as_array)
+    .map_or(Batch::Failed, |rows| {
+      Batch::Songs(
+        rows
+          .iter()
+          .take(BATCH)
+          .filter_map(|row| song_of(panel_video(row.get("content")?)?))
+          .collect(),
+      )
+    })
+}
+
+/// Songs of these ids, in their order, without an account. The flag is false if a failure or a bound left ids out.
+pub async fn name_songs(core: &Core, ids: &[String]) -> (Vec<Value>, bool) {
+  let started = Instant::now();
+  let mut waiting: Vec<&[String]> = ids.chunks(BATCH).rev().collect();
+  let mut songs = Vec::new();
+  let mut requests = 0;
+  let mut dead = 0;
+  while let Some(batch) = waiting.pop() {
+    if requests >= MAX_REQUESTS || started.elapsed() >= TOTAL_TIMEOUT {
+      return (songs, false);
+    }
+    if requests > 0 {
+      tokio::time::sleep(REQUEST_GAP).await;
+    }
+    requests += 1;
+    match ask(&core.net.http_client, batch).await {
+      Batch::Songs(found) => songs.extend(found),
+      Batch::Missing if batch.len() > 1 => {
+        let (left, right) = batch.split_at(batch.len() / 2);
+        waiting.push(right);
+        waiting.push(left);
+      }
+      Batch::Missing => {
+        dead += 1;
+        if songs.is_empty() && dead >= MAX_DEAD_FIRST {
+          return (songs, false);
+        }
+      }
+      Batch::Failed => return (songs, false),
+    }
+  }
+  (songs, true)
+}
+
+/// Route `/api/ytm-songs`: `{ "ids": [...] }`.
+pub async fn ytm_songs(core: &Core, params: Params) -> CoreResult {
+  let ids: Vec<String> = Some(&params.body)
+    .filter(|body| body.len() <= MAX_BODY_BYTES)
+    .and_then(|body| serde_json::from_slice::<Value>(body).ok())
+    .and_then(|body| {
+      let ids = body.get("ids")?.as_array()?;
+      Some(
+        ids
+          .iter()
+          .filter_map(Value::as_str)
+          .filter(|id| is_video_id(id))
+          .take(MAX_SONGS)
+          .map(str::to_string)
+          .collect(),
+      )
+    })
+    .unwrap_or_default();
+  if ids.is_empty() {
+    return json_response(400, &json!({ "success": false, "error": "no video id" }));
+  }
+  let (tracks, complete) = name_songs(core, &ids).await;
+  json_response(
+    200,
+    &json!({ "success": true, "tracks": tracks, "complete": complete }),
+  )
+}
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+
+  fn entry(header: &str, url: &str, time: &str) -> Value {
+    json!({ "header": header, "title": "Vous avez regardé X", "titleUrl": url, "time": time })
+  }
+
+  #[test]
+  fn the_history_keeps_music_and_counts_listens() {
+    let music = |id: &str, time: &str| {
+      entry(
+        "YouTube Music",
+        &format!("https://music.youtube.com/watch?v={id}"),
+        time,
+      )
+    };
+    let file = json!([
+      music("aaaaaaaaaaa", "2026-12-03T10:00:00.000Z"),
+      music("bbbbbbbbbbb", "2026-12-02T10:00:00Z"),
+      music("aaaaaaaaaaa", "2026-12-01T10:00:00.5Z"),
+      entry("YouTube", "https://www.youtube.com/watch?v=ccccccccccc", "2026-12-04T10:00:00Z"),
+      entry("YouTube Music", "https://music.youtube.com/watch?v=short", "2026-12-04T10:00:00Z"),
+      music("ddddddddddd", "yesterday"),
+      { "header": "YouTube Music", "title": "deleted", "time": "2026-12-04T10:00:00Z" },
+      null, 3
+    ]);
+    let Ok(Takeout::History(songs)) = parse(file.to_string().as_bytes()) else {
+      panic!("history")
+    };
+    let short: Vec<(&str, u64)> = songs.iter().map(|s| (s.id.as_str(), s.plays)).collect();
+    assert_eq!(short, [("aaaaaaaaaaa", 2), ("bbbbbbbbbbb", 1)]);
+    assert!(songs[0].first < songs[1].last && songs[1].last < songs[0].last);
+  }
+
+  #[test]
+  fn a_playlist_is_read_whatever_the_language_and_the_preamble() {
+    let old = "Identifiant,Titre\r\nPLx,\"Titres, aimés\"\r\n\r\nID vidéo,Heure\r\ndQw4w9WgXcQ,2026-12-01\r\n9bZkp7q19f0,2026-12-02\r\ndQw4w9WgXcQ,2026-12-03\r\n";
+    assert_eq!(
+      parse(old.as_bytes()),
+      Ok(Takeout::Playlist(vec![
+        "dQw4w9WgXcQ".into(),
+        "9bZkp7q19f0".into()
+      ]))
+    );
+    let new = "\u{feff}Date,\"Video ID\"\n2026-12-01,\"dQw4w9WgXcQ\"\n";
+    assert_eq!(
+      parse(new.as_bytes()),
+      Ok(Takeout::Playlist(vec!["dQw4w9WgXcQ".into()]))
+    );
+  }
+
+  #[test]
+  fn other_files_are_refused() {
+    let many = ",".repeat(200_000);
+    for bytes in [
+      &b""[..],
+      b"[",
+      b"{\"a\":1}",
+      b"[1,2]",
+      b"[{\"title\":\"x\"}]",
+      b"\xff\xfe\x00",
+      b"hello, world",
+      many.as_bytes(),
+    ] {
+      assert_eq!(parse(bytes), Err(TakeoutError::Unknown));
+    }
+    assert_eq!(parse(b"[]"), Err(TakeoutError::Empty));
+    let deep = "[".repeat(100_000);
+    assert_eq!(parse(deep.as_bytes()), Err(TakeoutError::Unknown));
+  }
+
+  #[test]
+  fn a_huge_playlist_is_cut() {
+    let file: String = (0..MAX_SONGS + 10).map(|n| format!("{n:011}\n")).collect();
+    let Ok(Takeout::Playlist(ids)) = parse(file.as_bytes()) else {
+      panic!("playlist")
+    };
+    assert_eq!(ids.len(), MAX_SONGS);
+  }
+}

@@ -14,9 +14,10 @@ const MAX_TRACK_SECONDS: i64 = 900;
 const MAX_TOKEN_LEN: usize = 512;
 /// Items read per page: a hostile response cannot make the parse unbounded.
 const MAX_ITEMS: usize = 100;
+pub(super) const USER_AGENT: &str = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Safari/537.36";
 pub(super) const SEPARATOR: &str = "\u{2022}";
 
-fn client_context() -> Value {
+pub(super) fn client_context() -> Value {
   json!({
     "client": {
       "clientName": "WEB_REMIX",
@@ -72,10 +73,7 @@ pub async fn ytm_next_request(
       .header(header::CONTENT_TYPE, "application/json")
       .header(header::ORIGIN, "https://music.youtube.com")
       .header(header::REFERER, "https://music.youtube.com/")
-      .header(
-        header::USER_AGENT,
-        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Safari/537.36",
-      )
+      .header(header::USER_AGENT, USER_AGENT)
       .timeout(Duration::from_millis(timeout_ms))
       .max_bytes(MAX_RESPONSE_BYTES)
       .json(body)
@@ -226,8 +224,17 @@ fn video_id(renderer: &Value) -> Option<&str> {
     .filter(|id| is_video_id(id))
 }
 
+/// Item kept in a radio: no user upload, no long mix.
 fn parse_item(entry: &Value) -> Option<Value> {
-  let renderer = entry.get("playlistPanelVideoRenderer").or_else(|| {
+  let renderer = panel_video(entry)?;
+  if video_type(renderer) == "MUSIC_VIDEO_TYPE_UGC" || length_of(renderer) > MAX_TRACK_SECONDS {
+    return None;
+  }
+  song_of(renderer)
+}
+
+pub(super) fn panel_video(entry: &Value) -> Option<&Value> {
+  entry.get("playlistPanelVideoRenderer").or_else(|| {
     path(
       entry,
       &[
@@ -236,19 +243,16 @@ fn parse_item(entry: &Value) -> Option<Value> {
         "playlistPanelVideoRenderer",
       ],
     )
-  })?;
+  })
+}
+
+pub(super) fn song_of(renderer: &Value) -> Option<Value> {
   let id = video_id(renderer)?;
-  if video_type(renderer) == "MUSIC_VIDEO_TYPE_UGC" {
-    return None;
-  }
   let title = runs(renderer.get("title")).concat().trim().to_string();
   if title.is_empty() {
     return None;
   }
   let duration = length_of(renderer);
-  if duration > MAX_TRACK_SECONDS {
-    return None;
-  }
 
   let byline = renderer
     .get("longBylineText")

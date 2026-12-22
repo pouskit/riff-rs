@@ -40,7 +40,7 @@ pub struct RatedTrack {
 #[error("unexpected YouTube Music page")]
 pub struct UnexpectedPage;
 
-fn column<'a>(row: &'a Value, index: usize) -> Option<&'a Value> {
+fn column(row: &Value, index: usize) -> Option<&Value> {
   row
     .get("flexColumns")?
     .get(index)?

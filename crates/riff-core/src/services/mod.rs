@@ -34,6 +34,7 @@ pub mod search;
 pub mod soundcloud;
 pub mod spotify;
 pub mod stream;
+pub mod takeout;
 pub mod tools;
 pub mod translate;
 pub mod youtube;

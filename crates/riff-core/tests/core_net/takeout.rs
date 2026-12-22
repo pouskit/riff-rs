@@ -1,0 +1,104 @@
+//! `riff_core::services::takeout`: naming the songs of a Takeout file, from handwritten answers.
+
+use crate::common::{
+  body, core_hand_written, core_offline, json_of, misses, write_fixture_with_body,
+};
+use riff_core::dispatch;
+use riff_core::reply::Method;
+use riff_core::services::takeout::{name_songs, queue_body};
+use serde_json::{Value, json};
+use std::path::Path;
+
+const URL: &str = "https://music.youtube.com/youtubei/v1/music/get_queue?prettyPrint=false";
+
+fn ids(list: &[&str]) -> Vec<String> {
+  list.iter().map(|id| (*id).to_string()).collect()
+}
+
+fn answer(dir: &Path, asked: &[&str], status: u16) {
+  let rows: Vec<Value> = asked
+    .iter()
+    .map(|id| {
+      json!({ "content": { "playlistPanelVideoRenderer": {
+        "videoId": id,
+        "title": { "runs": [{ "text": format!("Title {id}") }] },
+        "longBylineText": { "runs": [{ "text": "Artist" }, { "text": " \u{2022} " }, { "text": "1.8B views" }] },
+        "lengthText": { "runs": [{ "text": "3:34" }] }
+      } } })
+    })
+    .collect();
+  let text = if status == 200 {
+    json!({ "queueDatas": rows })
+  } else {
+    json!({ "error": { "code": status } })
+  };
+  write_fixture_with_body(
+    dir,
+    "POST",
+    URL,
+    &serde_json::to_vec(&queue_body(&ids(asked))).expect("body"),
+    status,
+    &text.to_string(),
+    "application/json",
+  );
+}
+
+fn found(songs: &[Value]) -> Vec<&str> {
+  songs
+    .iter()
+    .filter_map(|song| song["id"].as_str())
+    .collect()
+}
+
+const A: &str = "aaaaaaaaaaa";
+const B: &str = "bbbbbbbbbbb";
+const C: &str = "ccccccccccc";
+
+#[tokio::test]
+async fn a_dead_id_does_not_hide_the_others() {
+  let core = core_hand_written(|dir| {
+    answer(dir, &[A, B, C], 404);
+    answer(dir, &[A], 200);
+    answer(dir, &[B, C], 404);
+    answer(dir, &[B], 404);
+    answer(dir, &[C], 200);
+  });
+  let (songs, complete) = name_songs(&core, &ids(&[A, B, C])).await;
+  assert_eq!(found(&songs), [A, C], "missing fixtures: {:?}", misses());
+  assert!(complete);
+  assert_eq!(songs[0]["artist"], "Artist");
+  assert_eq!(songs[0]["duration"], 214);
+}
+
+#[tokio::test]
+async fn a_refusal_keeps_what_was_read_and_says_so() {
+  let core = core_hand_written(|dir| {
+    answer(dir, &[A, B], 404);
+    answer(dir, &[A], 200);
+    answer(dir, &[B], 429);
+  });
+  let (songs, complete) = name_songs(&core, &ids(&[A, B])).await;
+  assert_eq!((found(&songs), complete), (vec![A], false));
+  assert_eq!(
+    name_songs(&core_offline(), &ids(&[A])).await,
+    (Vec::new(), false)
+  );
+}
+
+#[tokio::test]
+async fn the_route_drops_what_is_not_a_video_id() {
+  let core = core_hand_written(|dir| answer(dir, &[A], 200));
+  let ask = |text: &str| {
+    let (core, params) = (core.clone(), body(text));
+    async move {
+      let reply = dispatch::call(&core, Method::Post, "/api/ytm-songs", params).await;
+      json_of(reply.expect("route"))
+    }
+  };
+  let (status, reply) = ask(&json!({ "ids": [A, "no", 3, null] }).to_string()).await;
+  assert_eq!((status, &reply["complete"]), (200, &json!(true)));
+  assert_eq!(reply["tracks"][0]["id"], A);
+  for bad in ["", "[]", r#"{"ids":["x"]}"#, r#"{"ids":3}"#] {
+    assert_eq!(ask(bad).await.0, 400, "{bad}");
+  }
+}
