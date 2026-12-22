@@ -174,7 +174,7 @@ async fn connect_to_owner(label: &str, owner: &str) -> io::Result<ClientStream> 
   let stream = tokio::time::timeout(CONNECT_TIMEOUT, open)
     .await
     .map_err(|_| io::Error::new(io::ErrorKind::TimedOut, "channel connection timed out"))??;
-  if platform::windows::pipe_owner(&stream)? != owner {
+  if !platform::windows::is_trusted_owner(&platform::windows::pipe_owner(&stream)?, owner) {
     return Err(io::Error::new(
       io::ErrorKind::PermissionDenied,
       "the local channel belongs to another account",

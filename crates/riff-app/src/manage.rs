@@ -548,8 +548,8 @@ impl ScrobbleState {
 }
 
 /// Keys of an account file that hold a proxy, a path or a media location of the machine that
-/// exported it. They are never applied: a crafted file could route traffic through a proxy or point
-/// Riff at a network path. The unit test lists every key read that looks like one of them.
+/// exported it. They are never exported (a proxy address may hold a password) nor applied: a crafted
+/// file could route traffic through a proxy or point Riff at a network path. The unit test lists every key read that looks like one of them.
 const ACCOUNT_LOCAL_KEYS: [&str; 7] = [
   "riff_proxy_list",
   "riff_proxy_enabled",
@@ -909,6 +909,7 @@ impl App {
     let mut entries = self.settings.legacy.clone();
     entries.extend(self.data.to_legacy_entries());
     entries.extend(self.settings.to_legacy_entries());
+    entries.retain(|key, _| !ACCOUNT_LOCAL_KEYS.contains(&key.as_str()));
     json!({ "app": "Riff", "version": "1.0", "exportedAt": now_millis(), "localStorage": entries })
   }
 

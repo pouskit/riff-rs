@@ -63,6 +63,14 @@ pub fn owner_only_sddl(sid: &str) -> String {
   format!("O:{sid}D:P(A;;GA;;;{sid})")
 }
 
+/// A pipe owned by `user`, or by the Administrators group: Riff 1.0.0 started as administrator creates its pipe
+/// that way, and an administrator needs no trap to act on this account.
+#[must_use]
+pub fn is_trusted_owner(owner: &str, user: &str) -> bool {
+  const ADMINISTRATORS: &str = "S-1-5-32-544";
+  owner == user || owner == ADMINISTRATORS
+}
+
 /// SID of the owner of an open pipe. Only its creator chooses it, among the identities of its own token.
 pub fn pipe_owner(pipe: &impl std::os::windows::io::AsRawHandle) -> io::Result<String> {
   use windows::Win32::Foundation::ERROR_SUCCESS;
@@ -338,6 +346,16 @@ mod tests {
       sid.chars().all(|c| c.is_ascii_alphanumeric() || c == '-'),
       "{sid}"
     );
+  }
+
+  #[test]
+  fn only_the_user_and_the_administrators_own_a_trusted_pipe() {
+    let user = "S-1-5-21-1-2-3-1001";
+    assert!(is_trusted_owner(user, user));
+    assert!(is_trusted_owner("S-1-5-32-544", user));
+    for other in ["S-1-5-21-1-2-3-1002", "S-1-5-32-545", "S-1-1-0", ""] {
+      assert!(!is_trusted_owner(other, user), "{other}");
+    }
   }
 
   #[test]

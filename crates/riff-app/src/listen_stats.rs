@@ -48,7 +48,8 @@ impl Stat {
       title: text(&self.title),
       artist: text(&self.artist),
       platform: text(&self.platform),
-      duration: (self.duration > 0).then_some(self.duration as f64),
+      duration: Some(self.duration as f64)
+        .filter(|seconds| *seconds > 0.0 && *seconds <= crate::user_data::MAX_TRACK_SECS),
       ..Track::default()
     }
   }

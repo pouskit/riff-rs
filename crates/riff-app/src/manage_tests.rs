@@ -1608,3 +1608,21 @@ fn the_apple_summary_has_the_texts_of_riff() {
     Some("No tracks found in selected files")
   );
 }
+
+/// The proxy address may hold a password, the others a path of this PC: none is read back by an import.
+#[test]
+fn an_exported_account_leaves_out_what_belongs_to_this_machine() {
+  let mut app = app();
+  let proxy = "http://user:SENTINEL@proxy.example:8080";
+  app.settings.proxy_enabled = true;
+  app.settings.proxy_active = Some(proxy.to_string());
+  app
+    .settings
+    .legacy
+    .insert("riff_bg_url".to_string(), json!("C:/Users/SENTINEL/a.jpg"));
+  let payload = app.account_payload();
+  for key in ACCOUNT_LOCAL_KEYS {
+    assert!(payload["localStorage"].get(key).is_none(), "{key}");
+  }
+  assert!(!payload.to_string().contains("SENTINEL"));
+}

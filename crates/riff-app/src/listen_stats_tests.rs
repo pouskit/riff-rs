@@ -160,3 +160,16 @@ fn an_unreadable_file_is_never_written() {
   store.write(store.generation(), &stats.to_json()).unwrap();
   assert_eq!(fs::read(&path).unwrap(), b"{}");
 }
+
+#[test]
+fn an_absurd_duration_in_the_file_is_no_duration() {
+  let of = |duration: Value| {
+    Stat::from_value(&json!({ "title": "T", "id": "x", "duration": duration }))
+      .unwrap()
+      .track()
+      .duration
+  };
+  assert_eq!(of(json!(1e300)), None);
+  assert_eq!(of(json!(u64::MAX)), None);
+  assert_eq!(of(json!(200)), Some(200.0));
+}

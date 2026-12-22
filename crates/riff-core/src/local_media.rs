@@ -673,6 +673,9 @@ pub fn write_playlists_export(file_path: &Path, content: &str) -> Value {
 /// Largest account, as a file and once inflated. The `.rfacc` key is public (it only encodes the file):
 /// anyone can craft one.
 const MAX_ACCOUNT_BYTES: u64 = 64 * 1024 * 1024;
+/// Values of an account, counted by their commas: each takes up to a hundred bytes once parsed, for two in the
+/// text. A library of 100 000 tracks has fewer than 1.5 million.
+const MAX_ACCOUNT_COMMAS: usize = 4_000_000;
 const ACCOUNT_TOO_LARGE: &str = "Account file too large (64 MB max)";
 
 fn rfacc_key() -> [u8; 32] {
@@ -691,7 +694,7 @@ fn encrypt_account(data_obj: &Value) -> Result<Vec<u8>, String> {
     serde_json::to_string(data_obj).map_err(|e| e.to_string())?
   };
 
-  if json_str.len() as u64 > MAX_ACCOUNT_BYTES {
+  if json_str.len() as u64 > MAX_ACCOUNT_BYTES || too_many_values(&json_str) {
     return Err("Account too large to be exported".to_string());
   }
   seal_account(&json_str)
@@ -757,7 +760,18 @@ fn decrypt_account(buffer: &[u8]) -> Result<Value, String> {
   if decompressed.len() as u64 > MAX_ACCOUNT_BYTES {
     return Err(ACCOUNT_TOO_LARGE.to_string());
   }
-  serde_json::from_str::<Value>(&decompressed).map_err(|e| e.to_string())
+  parse_account(&decompressed)
+}
+
+fn too_many_values(text: &str) -> bool {
+  text.bytes().filter(|byte| *byte == b',').count() > MAX_ACCOUNT_COMMAS
+}
+
+fn parse_account(text: &str) -> Result<Value, String> {
+  if too_many_values(text) {
+    return Err(ACCOUNT_TOO_LARGE.to_string());
+  }
+  serde_json::from_str(text).map_err(|e| e.to_string())
 }
 
 /// Proposed file name for the account export.
@@ -822,7 +836,7 @@ pub fn read_account_file(file_path: &Path) -> Value {
   } else {
     String::from_utf8(raw)
       .map_err(|e| e.to_string())
-      .and_then(|s| serde_json::from_str::<Value>(&s).map_err(|e| e.to_string()))
+      .and_then(|s| parse_account(&s))
   };
 
   match parsed {
@@ -1067,6 +1081,21 @@ mod tests {
     let written = write_account_export(&path, &Value::String(" ".repeat(64 * 1024 * 1024 + 1)));
     assert_eq!(written["success"], false);
     assert!(!path.exists());
+    let _ = fs::remove_dir_all(&dir);
+  }
+
+  /// A few kilobytes of `[0,0,…]` inflate to a text under the limit, then to gigabytes of values.
+  #[test]
+  fn an_account_made_of_millions_of_tiny_values_is_refused() {
+    let bomb = format!("[{}0]", "0,".repeat(8_000_000));
+    let error = decrypt_account(&seal_account(&bomb).unwrap())
+      .err()
+      .expect("refused");
+    assert!(error.contains("too large"), "{error}");
+    let dir = scratch_dir("account-values");
+    let path = dir.join("old.json");
+    fs::write(&path, &bomb).unwrap();
+    assert_eq!(read_account_file(&path)["success"], false);
     let _ = fs::remove_dir_all(&dir);
   }
 }
