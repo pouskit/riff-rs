@@ -5,6 +5,8 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versioning: [S
 ## [Unreleased]
 
 ### Added
+- **YouTube Music account (Windows, off by default):** likes and dislikes made in Riff are sent to the account, one click at a time; "Sync now" reads the liked songs; refreshing the home page shows the "Song mixes" of the account. YouTube Music runs out of sight in WebView2, only when needed. YouTube's terms forbid this kind of access and Google could suspend the account: Riff says so before the sign-in.
+- **Google Takeout import:** listening history (`watch-history.json`) and playlist CSV files, without any account (Settings, Integrations, "YouTube Account").
 - **Song mixes:** a home row of 24 songs without any account, built once a day from songs you know and their YouTube Music radios (anonymous requests sent at launch, see `docs/PRIVACY.md`), with "Play all". Listens and early skips are counted locally in `listen-stats.json`.
 - Without any network connection, the online home rows are hidden; a failed refresh keeps the mixes on screen.
 - "For you" no longer mixes liked songs back in, and no longer falls back on a chart or on generic searches.
@@ -16,7 +18,8 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versioning: [S
 - Code comments, logs, and internal messages are now in English. `docs/plugins/PORTAGE.md` is renamed `docs/plugins/PORTING.md`.
 
 ### Removed
-- **Google sign-in:** the YouTube Data API connection (Settings, Integrations, "Google and YouTube") and its library import are gone, along with the hosts `accounts.google.com`, `www.googleapis.com` and `oauth2.googleapis.com`. The `googleClientId` config key and `RIFF_GOOGLE_CLIENT_ID` are no longer read. At launch, Riff deletes the leftover `google-auth` keyring entry. Nothing is sent to Google for this: if you had connected it, remove Riff from your Google Account third-party access. YouTube cookies, playback and translation are unchanged.
+- **YouTube cookies:** Riff no longer reads, stores or sends any, for playback and `yt-dlp` included. The `cookies.txt` and Firefox imports are gone, and the `yt-cookies.txt` of an earlier version is deleted at launch. Tracks that YouTube keeps for signed-in users (age limit, private, members only) no longer play.
+- **Google sign-in:** the YouTube Data API connection (Settings, Integrations, "Google and YouTube") and its library import are gone, along with the hosts `accounts.google.com`, `www.googleapis.com` and `oauth2.googleapis.com`. The `googleClientId` config key and `RIFF_GOOGLE_CLIENT_ID` are no longer read. At launch, Riff deletes the leftover `google-auth` keyring entry. Nothing is sent to Google for this: if you had connected it, remove Riff from your Google Account third-party access.
 
 ## [1.0.0] - 2026-11-26
 

@@ -2,11 +2,12 @@
 
 use crate::track_sort;
 use crate::user_data::{
-  BlockedTrack, FavoriteArtist, MbidState, NewRelease, Playlist, SavedAlbum, SearchEntry, Track,
-  UserData, YTM_SUPPRESSED_MAX, YtmSyncState,
+  BlockedTrack, FavoriteArtist, MbidState, NewRelease, Playlist, RecentRating, SavedAlbum,
+  SearchEntry, Track, UserData, YTM_RECENT_MAX, YTM_SUPPRESSED_MAX, YtmSyncState, is_youtube_id,
 };
 use regex::Regex;
 use riff_core::discovery::{MULTI_ARTIST_EXCEPTIONS, artist_parts};
+use riff_core::services::takeout::Listened;
 use riff_core::util::{get_track_normalized_key, strip_youtube_topic};
 use serde_json::{Map, Value, json};
 use std::cell::RefCell;
@@ -29,6 +30,10 @@ const RELEASE_RETRY_MS: i64 = 3_600_000;
 const RELEASE_OVERLAP_MS: i64 = 7 * DAY_MS;
 const RELEASE_WINDOW_MS: i64 = 60 * DAY_MS;
 pub const FAVORITES_SCOPE: &str = "favorites";
+/// Value of `Track::like_source` for a like sent to YouTube and not seen in its list yet: never removed by a read.
+const YTM_SENT_SOURCE: &str = "youtube-sent";
+/// Time during which a click wins over the state given by YouTube.
+const YTM_RECENT_MS: i64 = 10 * 60_000;
 /// Value of `Track::like_source` for a like imported by the YouTube Music sync.
 pub const YTM_LIKE_SOURCE: &str = "youtube";
 /// Platform given to the tracks the sync adds.
@@ -403,6 +408,10 @@ fn penalty_active(entry: &Value, now_ms: i64) -> bool {
     .is_some_and(|t| now_ms.saturating_sub(t) < PENALTY_MS)
 }
 
+fn is_recent(entry: &RecentRating, now_ms: i64) -> bool {
+  (0..YTM_RECENT_MS).contains(&now_ms.saturating_sub(entry.at))
+}
+
 fn track_key(track: &Track) -> String {
   get_track_normalized_key(
     track.artist.as_deref().unwrap_or(""),
@@ -468,6 +477,71 @@ impl UserData {
     }
   }
 
+  /// Video a rating of `track` applies to on YouTube; `None` for a local file, SoundCloud or Deezer.
+  #[must_use]
+  pub fn rated_video(&self, track: &Track) -> Option<String> {
+    let platform = track
+      .platform
+      .as_deref()
+      .filter(|platform| !platform.is_empty())
+      .unwrap_or(&self.platform);
+    track
+      .id
+      .as_deref()
+      .filter(|id| matches!(platform, "youtube" | "ytmusic") && is_youtube_id(id))
+      .map(str::to_string)
+  }
+
+  /// A click about to be sent to YouTube: until [`YTM_RECENT_MS`], it wins over what YouTube says.
+  pub fn ytm_rating_sent(&mut self, id: &str, liked: bool, now_ms: i64) {
+    let recent = &mut self.ytm_sync.recent;
+    recent.retain(|entry| entry.id != id && is_recent(entry, now_ms));
+    if recent.len() >= YTM_RECENT_MAX {
+      recent.remove(0);
+    }
+    recent.push(RecentRating {
+      id: id.to_string(),
+      liked,
+      at: now_ms,
+    });
+    // A new click settles a removal that was waiting. An unlike is remembered until YouTube has it, so that it is
+    // not undone if the click never gets there (failure, exit).
+    self.ytm_sync.pending_removal.retain(|entry| entry != id);
+    if liked {
+      self.ytm_sync.suppressed.retain(|entry| entry != id);
+    } else {
+      self.suppress_ytm_like(id.to_string());
+    }
+  }
+
+  /// YouTube got the click. A like still has to be seen in the list of the account before an unlike made there can
+  /// apply here: the list leaves out some videos.
+  pub fn ytm_rating_confirmed(&mut self, id: &str, liked: bool) {
+    if !liked {
+      self.ytm_sync.suppressed.retain(|entry| entry != id);
+      return;
+    }
+    let platform = self.platform.clone();
+    for favorite in &mut self.favorites {
+      let on_youtube = matches!(
+        favorite
+          .platform
+          .as_deref()
+          .filter(|name| !name.is_empty())
+          .unwrap_or(&platform),
+        "youtube" | "ytmusic"
+      );
+      if on_youtube && favorite.id.as_deref() == Some(id) {
+        favorite.like_source = Some(YTM_SENT_SOURCE.to_string());
+      }
+    }
+  }
+
+  /// YouTube did not get the click. A like stays a like of Riff alone; a song unliked here is not brought back.
+  pub fn ytm_rating_failed(&mut self, id: &str) {
+    self.ytm_sync.recent.retain(|entry| entry.id != id);
+  }
+
   /// Adds the missing ones (selection). Returns the number added. A liked track is no longer blocked.
   pub fn add_favorites(&mut self, tracks: &[Track], now_ms: i64) -> usize {
     let mut added = 0;
@@ -503,6 +577,31 @@ impl UserData {
         ..track.clone()
       },
     );
+    self.history.truncate(HISTORY_MAX);
+  }
+
+  /// Adds the songs of a Takeout history, at the date they were last heard. A song already there keeps its place.
+  pub fn import_history(&mut self, tracks: &[Track], listened: &[Listened]) {
+    let platform = self.platform.clone();
+    for track in tracks {
+      let heard = listened
+        .iter()
+        .find(|song| track.id.as_deref() == Some(song.id.as_str()));
+      if let Some(heard) = heard
+        && !self
+          .history
+          .iter()
+          .any(|entry| entry.is_same(track, &platform))
+      {
+        self.history.push(Track {
+          played_at: Some(heard.last),
+          ..track.clone()
+        });
+      }
+    }
+    self
+      .history
+      .sort_by_key(|entry| std::cmp::Reverse(entry.played_at.unwrap_or(0)));
     self.history.truncate(HISTORY_MAX);
   }
 
@@ -662,6 +761,14 @@ impl UserData {
       .filter(|favorite| !self.is_track_blocked(favorite))
       .collect();
     true
+  }
+
+  /// Id of the block that covers the track. Not always its own: another video of the same song can be the blocked one.
+  #[must_use]
+  pub fn blocking_id(&self, track: &Track) -> Option<String> {
+    self
+      .blocked_entry(track)
+      .and_then(|index| self.blocked_tracks.get(index)?.id.clone())
   }
 
   /// Removes the direct block on the track (not the one on its artist).
@@ -1899,35 +2006,56 @@ impl UserData {
   /// - A like made in Riff is never touched.
   /// - Removals only for imported likes, only if the list is `complete`, at most `max(20, 10 %)` of them: above,
   ///   nothing goes and the ids wait in `pending_removal`.
-  /// - Another account than last time: markers are dropped (the likes become manual), no removal.
+  /// - Another account than last time, or an unknown one: markers are dropped (the likes become manual), no removal.
   pub fn apply_ytm_likes(&mut self, snapshot: &YtmSnapshot, now_ms: i64) -> YtmApplied {
-    let account_changed = !snapshot.account.is_empty()
-      && !self.ytm_sync.account.is_empty()
-      && self.ytm_sync.account != snapshot.account;
+    let same_account = !snapshot.account.is_empty() && self.ytm_sync.account == snapshot.account;
+    let account_changed = !same_account && !snapshot.account.is_empty();
     if account_changed {
       for favorite in &mut self.favorites {
-        if favorite.like_source.as_deref() == Some(YTM_LIKE_SOURCE) {
-          favorite.like_source = None;
-        }
+        favorite.like_source = None;
       }
-      self.ytm_sync.suppressed.clear();
       self.ytm_sync.pending_removal.clear();
+      if !self.ytm_sync.account.is_empty() {
+        self.ytm_sync.suppressed.clear();
+        self.ytm_sync.recent.clear();
+      }
     }
     if !snapshot.account.is_empty() {
       self.ytm_sync.account.clone_from(&snapshot.account);
     }
+    self
+      .ytm_sync
+      .recent
+      .retain(|entry| is_recent(entry, now_ms));
+    let clicked = |liked: bool| {
+      self
+        .ytm_sync
+        .recent
+        .iter()
+        .filter(move |entry| entry.liked == liked)
+        .map(|entry| entry.id.as_str())
+    };
     let live: HashSet<&str> = snapshot
       .items
       .iter()
       .filter_map(|track| track.id.as_deref())
       .collect();
+    for favorite in &mut self.favorites {
+      if favorite.like_source.as_deref() == Some(YTM_SENT_SOURCE)
+        && favorite.id.as_deref().is_some_and(|id| live.contains(id))
+      {
+        favorite.like_source = Some(YTM_LIKE_SOURCE.to_string());
+      }
+    }
     let (fresh, stale, imported) = {
       let suppressed: HashSet<&str> = self
         .ytm_sync
         .suppressed
         .iter()
         .map(String::as_str)
+        .chain(clicked(false))
         .collect();
+      let just_liked: HashSet<&str> = clicked(true).collect();
       let default_platform = self.platform.as_str();
       let mut known: HashSet<&str> =
         HashSet::with_capacity(self.favorites.len() + snapshot.items.len());
@@ -1949,6 +2077,7 @@ impl UserData {
           imported += 1;
           if let Some(id) = id
             && !live.contains(id)
+            && !just_liked.contains(id)
           {
             stale.push(id.to_owned());
           }
@@ -1976,7 +2105,7 @@ impl UserData {
     let mut removed = 0;
     let mut pending = 0;
     if snapshot.complete {
-      if !account_changed {
+      if same_account {
         if stale.len() <= YTM_REMOVAL_FLOOR.max(imported / 10) {
           let gone: HashSet<&str> = stale.iter().map(String::as_str).collect();
           let before = self.favorites.len();
@@ -3208,8 +3337,8 @@ mod tests {
   }
 
   mod ytm {
-    use crate::library::{YTM_LIKE_SOURCE, YtmSnapshot};
-    use crate::user_data::{Track, UserData, YTM_SUPPRESSED_MAX, YtmSyncState};
+    use crate::library::{YTM_LIKE_SOURCE, YTM_RECENT_MS, YtmSnapshot};
+    use crate::user_data::{Track, UserData, YTM_RECENT_MAX, YTM_SUPPRESSED_MAX, YtmSyncState};
 
     const NOW: i64 = 1_800_000_000_000;
 
@@ -3228,6 +3357,13 @@ mod tests {
         like_source: Some(YTM_LIKE_SOURCE.into()),
         ..song(id)
       }
+    }
+
+    /// Data already read from the account of [`list`].
+    fn of_the_same_account() -> UserData {
+      let mut data = UserData::default();
+      data.ytm_sync.account = "acct-a".into();
+      data
     }
 
     fn list(ids: &[&str], complete: bool) -> YtmSnapshot {
@@ -3278,7 +3414,7 @@ mod tests {
     fn only_imported_likes_missing_from_a_complete_list_are_removed() {
       let mut data = UserData {
         favorites: vec![imported("gone"), imported("kept"), song("manual")],
-        ..UserData::default()
+        ..of_the_same_account()
       };
       let incomplete = data.apply_ytm_likes(&list(&["kept"], false), NOW);
       assert_eq!(incomplete.removed, 0);
@@ -3290,7 +3426,7 @@ mod tests {
 
     #[test]
     fn above_the_threshold_nothing_is_removed_and_the_ids_wait() {
-      let mut data = UserData::default();
+      let mut data = of_the_same_account();
       let all: Vec<String> = (0..100).map(|i| format!("id{i:03}")).collect();
       data.favorites = all.iter().map(|id| imported(id)).collect();
       // 100 imported likes: the limit is max(20, 10) = 20.
@@ -3320,7 +3456,7 @@ mod tests {
 
     #[test]
     fn the_threshold_is_ten_percent_of_a_large_library() {
-      let mut data = UserData::default();
+      let mut data = of_the_same_account();
       let all: Vec<String> = (0..1000).map(|i| format!("id{i:04}")).collect();
       data.favorites = all.iter().map(|id| imported(id)).collect();
       let keep: Vec<&str> = all.iter().skip(100).map(String::as_str).collect();
@@ -3363,7 +3499,7 @@ mod tests {
     }
 
     #[test]
-    fn an_unknown_fingerprint_does_not_count_as_another_account() {
+    fn an_unknown_fingerprint_is_neither_another_account_nor_the_same() {
       let mut data = UserData {
         favorites: vec![imported("x")],
         ..UserData::default()
@@ -3374,7 +3510,11 @@ mod tests {
       let applied = data.apply_ytm_likes(&snapshot, NOW);
       assert!(!applied.account_changed);
       assert_eq!(data.ytm_sync.account, "acct-old");
-      assert_eq!(applied.removed, 1);
+      assert_eq!(applied.removed, 0);
+      assert_eq!(
+        data.favorites[0].like_source.as_deref(),
+        Some(YTM_LIKE_SOURCE)
+      );
     }
 
     #[test]
@@ -3408,6 +3548,134 @@ mod tests {
       assert!(data.ytm_sync.suppressed.is_empty());
       data.apply_ytm_likes(&list(&["a", "b"], true), NOW);
       assert_eq!(ids(&data), ["a", "b"], "liked again on YouTube later");
+    }
+
+    #[test]
+    fn a_click_wins_over_a_late_answer_of_youtube_for_ten_minutes() {
+      let mut data = UserData::default();
+      data.apply_ytm_likes(&list(&["gone", "kept"], true), NOW);
+      data.toggle_favorite(&song("gone"), NOW);
+      data.ytm_rating_sent("gone", false, NOW);
+      data.toggle_favorite(&song("new"), NOW);
+      data.ytm_rating_sent("new", true, NOW);
+      data.ytm_rating_confirmed("gone", false);
+      data.ytm_rating_confirmed("new", true);
+
+      let late = list(&["gone", "kept"], true);
+      let applied = data.apply_ytm_likes(&late, NOW + 60_000);
+      assert_eq!((applied.added, applied.removed), (0, 0));
+      assert_eq!(ids(&data), ["new", "kept"]);
+
+      // Ten minutes later YouTube is right. The sent like was never in its list: it stays.
+      let applied = data.apply_ytm_likes(&late, NOW + YTM_RECENT_MS);
+      assert_eq!((applied.added, applied.removed), (1, 0));
+      assert_eq!(ids(&data), ["gone", "new", "kept"]);
+      assert!(data.ytm_sync.recent.is_empty());
+
+      // Seen in the list, then gone from it: unliked over there.
+      data.apply_ytm_likes(&list(&["gone", "new", "kept"], true), NOW + YTM_RECENT_MS);
+      assert_eq!(data.apply_ytm_likes(&late, NOW + YTM_RECENT_MS).removed, 1);
+      assert_eq!(ids(&data), ["gone", "kept"]);
+    }
+
+    #[test]
+    fn an_unlike_lost_at_exit_is_not_undone() {
+      let mut data = UserData::default();
+      data.toggle_favorite(&song("a"), NOW);
+      data.toggle_favorite(&song("a"), NOW);
+      data.ytm_rating_sent("a", false, NOW);
+      data.apply_ytm_likes(&list(&["a", "b"], true), NOW + YTM_RECENT_MS * 2);
+      assert_eq!(ids(&data), ["b"]);
+    }
+
+    #[test]
+    fn an_unknown_account_never_removes() {
+      let mut data = UserData {
+        favorites: vec![imported("a"), imported("b")],
+        ..UserData::default()
+      };
+      let mut nameless = list(&["b"], true);
+      nameless.account.clear();
+      assert_eq!(data.apply_ytm_likes(&nameless, NOW).removed, 0);
+      assert_eq!(
+        data.favorites[0].like_source.as_deref(),
+        Some(YTM_LIKE_SOURCE)
+      );
+      // Markers of an unknown account, as after the import of an account file.
+      assert_eq!(data.apply_ytm_likes(&list(&["b"], true), NOW).removed, 0);
+      assert_eq!(data.favorites[0].like_source, None);
+      assert_eq!(data.apply_ytm_likes(&list(&["b"], true), NOW).removed, 0);
+    }
+
+    #[test]
+    fn a_song_liked_again_leaves_the_waiting_removals() {
+      let mut data = UserData {
+        favorites: vec![imported("x"), imported("y")],
+        ..UserData::default()
+      };
+      data.ytm_sync.pending_removal = vec!["x".into(), "y".into()];
+      data.toggle_favorite(&song("x"), NOW);
+      data.toggle_favorite(&song("x"), NOW);
+      data.ytm_rating_sent("x", true, NOW);
+      assert_eq!(data.remove_pending_ytm_likes(), 1);
+      assert_eq!(ids(&data), ["x"]);
+    }
+
+    #[test]
+    fn a_click_that_did_not_reach_youtube_is_not_undone_by_it() {
+      let mut data = UserData::default();
+      data.toggle_favorite(&song("liked"), NOW);
+      data.ytm_rating_sent("liked", true, NOW);
+      data.ytm_rating_failed("liked");
+      data.ytm_rating_sent("unliked", false, NOW);
+      data.ytm_rating_failed("unliked");
+      data.ytm_rating_failed("never sent");
+      let later = NOW + YTM_RECENT_MS * 2;
+      data.apply_ytm_likes(&list(&["unliked", "x"], true), later);
+      assert_eq!(ids(&data), ["x", "liked"]);
+      assert_eq!(data.ytm_sync.suppressed, ["unliked"]);
+    }
+
+    #[test]
+    fn only_a_youtube_video_is_rated() {
+      let data = UserData::default();
+      let track = |platform: Option<&str>, id: &str| Track {
+        id: Some(id.into()),
+        platform: platform.map(Into::into),
+        ..Track::default()
+      };
+      let video = "dQw4w9WgXcQ";
+      for platform in [None, Some(""), Some("youtube"), Some("ytmusic")] {
+        assert_eq!(
+          data.rated_video(&track(platform, video)).as_deref(),
+          Some(video)
+        );
+      }
+      for (platform, id) in [
+        ("local", video),
+        ("soundcloud", video),
+        ("deezer", video),
+        ("ytmusic", "12"),
+        ("youtube", ""),
+      ] {
+        assert_eq!(
+          data.rated_video(&track(Some(platform), id)),
+          None,
+          "{platform} {id}"
+        );
+      }
+    }
+
+    #[test]
+    fn the_recent_clicks_stay_bounded() {
+      let mut data = UserData::default();
+      for n in 0..YTM_RECENT_MAX + 5 {
+        data.ytm_rating_sent(&n.to_string(), true, NOW);
+      }
+      data.ytm_rating_sent("7", false, NOW);
+      assert_eq!(data.ytm_sync.recent.len(), YTM_RECENT_MAX);
+      data.ytm_rating_sent("last", true, NOW + YTM_RECENT_MS);
+      assert_eq!(data.ytm_sync.recent.len(), 1);
     }
 
     #[test]
@@ -3503,7 +3771,7 @@ mod tests {
         favorites: (0..10_000)
           .map(|i| imported(&format!("old{i:05}")))
           .collect(),
-        ..UserData::default()
+        ..of_the_same_account()
       };
       let fresh: Vec<String> = (0..10_000).map(|i| format!("new{i:05}")).collect();
       let snapshot = list(&fresh.iter().map(String::as_str).collect::<Vec<_>>(), true);

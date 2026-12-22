@@ -259,7 +259,7 @@ const fn entry(
 
 /// YouTube playback connection.
 pub const YOUTUBE_HINT: &str =
-  "Sign in to sync your liked songs into Riff, one way. Also used for playback.";
+  "Send your ratings to YouTube Music, read your likes and Song mixes. Off by default.";
 
 /// Text shown for the translation: decision 5 of the spec.
 pub const TRANSLATION_HINT: &str = "Off by default. When on, lyrics and interface texts are sent to Google, or to DeepL if a key is set.";
@@ -1661,10 +1661,17 @@ impl App {
         vec![self.data_changed()]
       }
       SettingsMessage::UnblockTrack(index) => {
+        let mut effects = Vec::new();
         if index < self.data.blocked_tracks.len() {
-          self.data.blocked_tracks.remove(index);
+          let blocked = self.data.blocked_tracks.remove(index);
+          let track = crate::user_data::Track {
+            id: blocked.id.filter(|_| blocked.path.is_none()),
+            ..crate::user_data::Track::default()
+          };
+          effects = self.ytm_rate(&track, crate::account_worker::Verb::Clear);
         }
-        vec![self.data_changed()]
+        effects.push(self.data_changed());
+        effects
       }
       SettingsMessage::ThemesListed(themes) => {
         self.ui.prefs.themes = themes;

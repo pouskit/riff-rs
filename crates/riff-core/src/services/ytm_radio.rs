@@ -14,9 +14,10 @@ const MAX_TRACK_SECONDS: i64 = 900;
 const MAX_TOKEN_LEN: usize = 512;
 /// Items read per page: a hostile response cannot make the parse unbounded.
 const MAX_ITEMS: usize = 100;
-const SEPARATOR: &str = "\u{2022}";
+pub(super) const USER_AGENT: &str = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Safari/537.36";
+pub(super) const SEPARATOR: &str = "\u{2022}";
 
-fn client_context() -> Value {
+pub(super) fn client_context() -> Value {
   json!({
     "client": {
       "clientName": "WEB_REMIX",
@@ -72,10 +73,7 @@ pub async fn ytm_next_request(
       .header(header::CONTENT_TYPE, "application/json")
       .header(header::ORIGIN, "https://music.youtube.com")
       .header(header::REFERER, "https://music.youtube.com/")
-      .header(
-        header::USER_AGENT,
-        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Safari/537.36",
-      )
+      .header(header::USER_AGENT, USER_AGENT)
       .timeout(Duration::from_millis(timeout_ms))
       .max_bytes(MAX_RESPONSE_BYTES)
       .json(body)
@@ -90,7 +88,7 @@ pub async fn ytm_next_request(
   None
 }
 
-fn path<'a>(root: &'a Value, keys: &[&str]) -> Option<&'a Value> {
+pub(super) fn path<'a>(root: &'a Value, keys: &[&str]) -> Option<&'a Value> {
   keys.iter().try_fold(root, |node, key| node.get(key))
 }
 
@@ -132,7 +130,7 @@ fn continuation_of(panel: &Value) -> Option<String> {
     .map(str::to_string)
 }
 
-fn runs(node: Option<&Value>) -> Vec<&str> {
+pub(super) fn runs(node: Option<&Value>) -> Vec<&str> {
   node
     .and_then(|n| n.get("runs"))
     .and_then(Value::as_array)
@@ -146,7 +144,7 @@ fn runs(node: Option<&Value>) -> Vec<&str> {
 }
 
 /// `m:ss` or `h:mm:ss`; 0 for anything else.
-fn parse_length(text: &str) -> i64 {
+pub(super) fn parse_length(text: &str) -> i64 {
   let parts: Option<Vec<i64>> = text
     .trim()
     .split(':')
@@ -178,7 +176,7 @@ fn length_of(renderer: &Value) -> i64 {
   parse_length(&text)
 }
 
-fn largest_thumbnail(renderer: &Value) -> Option<String> {
+pub(super) fn largest_thumbnail(renderer: &Value) -> Option<String> {
   let thumbs = path(renderer, &["thumbnail", "thumbnails"])?.as_array()?;
   let area = |t: &Value| {
     t.get("width")
@@ -226,8 +224,17 @@ fn video_id(renderer: &Value) -> Option<&str> {
     .filter(|id| is_video_id(id))
 }
 
+/// Item kept in a radio: no user upload, no long mix.
 fn parse_item(entry: &Value) -> Option<Value> {
-  let renderer = entry.get("playlistPanelVideoRenderer").or_else(|| {
+  let renderer = panel_video(entry)?;
+  if video_type(renderer) == "MUSIC_VIDEO_TYPE_UGC" || length_of(renderer) > MAX_TRACK_SECONDS {
+    return None;
+  }
+  song_of(renderer)
+}
+
+pub(super) fn panel_video(entry: &Value) -> Option<&Value> {
+  entry.get("playlistPanelVideoRenderer").or_else(|| {
     path(
       entry,
       &[
@@ -236,19 +243,16 @@ fn parse_item(entry: &Value) -> Option<Value> {
         "playlistPanelVideoRenderer",
       ],
     )
-  })?;
+  })
+}
+
+pub(super) fn song_of(renderer: &Value) -> Option<Value> {
   let id = video_id(renderer)?;
-  if video_type(renderer) == "MUSIC_VIDEO_TYPE_UGC" {
-    return None;
-  }
   let title = runs(renderer.get("title")).concat().trim().to_string();
   if title.is_empty() {
     return None;
   }
   let duration = length_of(renderer);
-  if duration > MAX_TRACK_SECONDS {
-    return None;
-  }
 
   let byline = renderer
     .get("longBylineText")

@@ -1,5 +1,6 @@
 //! Management screens: tools, imports, accounts, storage. The views are in `screens/manage.rs`.
 
+use crate::account_worker::{AccountLikes, PageError, Verb};
 use crate::app::{App, Effect};
 use crate::import_report::ImportReport;
 use crate::settings::{LegacyStorage, NativeSettings};
@@ -244,18 +245,17 @@ pub struct LastfmUi {
 /// YouTube playback session.
 #[derive(Debug, Clone, Default)]
 pub struct YoutubeUi {
-  pub signed_in: bool,
   pub progress: Progress,
   /// A sign-in window is open.
   pub signing_in: bool,
   /// A sign-in task has not reported yet, even if Log out closed its window: it may still be storing the session.
   pub sign_in_pending: bool,
-  /// A sync request is in flight.
+  /// The liked songs are being read.
   pub syncing: bool,
-  /// Bumped by Log out: an answer of an older request belongs to no one.
-  pub generation: u64,
-  /// `generation` when the request in flight was launched.
-  pub sync_generation: u64,
+  /// The session is being deleted: no sign-in meanwhile, it would use the same folder.
+  pub forgetting: bool,
+  /// Last message about a rating that did not reach YouTube, in ms.
+  pub rating_toast_ms: i64,
   /// Status of the last sync, worked out when its answer arrives (never in `view`).
   pub line: String,
   pub line_failed: bool,
@@ -263,11 +263,19 @@ pub struct YoutubeUi {
   pub pending: usize,
   /// The WebView2 Runtime is absent: "Get WebView2" is offered.
   pub webview_missing: bool,
-  /// "Other ways to sign in" is unfolded.
-  pub others_open: bool,
+  /// A Takeout file is being chosen or read.
+  pub takeout_busy: bool,
+  /// Songs of the Takeout file, until the user confirms.
+  pub takeout: Option<Box<crate::ytm_sync::TakeoutSongs>>,
 }
 
 impl YoutubeUi {
+  /// No sign-in can start.
+  #[must_use]
+  pub const fn busy(&self) -> bool {
+    self.signing_in || self.sign_in_pending || self.syncing || self.forgetting
+  }
+
   pub fn set_line(&mut self, line: String, failed: bool) {
     self.line = line;
     self.line_failed = failed;
@@ -322,7 +330,6 @@ pub struct LocalInfo {
   pub cache_bytes: u64,
   pub data_dir: String,
   pub download_dir: String,
-  pub yt_signed_in: bool,
   pub yt_dlp_auto_update: bool,
   pub multi_instance: bool,
   pub lastfm_connected: bool,
@@ -382,20 +389,27 @@ pub enum ManageMessage {
   /// The vault rejected a Last.fm value.
   LastfmVaultFailed(LastfmVaultItem),
   // YouTube.
-  CookiesPick,
-  CookiesPicked(Result<(), String>),
-  CookiesBrowser(String),
-  CookiesDelete,
-  /// "Sign in to YouTube": the WebView2 window (Windows).
+  /// "Sign in to YouTube": shows the risk first.
   YtmSignIn,
-  /// The window ended: session stored, or why not.
-  YtmSignInEnded(Result<(), crate::ytm_sync::SignInFailure>),
-  /// "Other ways to sign in".
-  YtmOtherWays,
+  /// Risk accepted: the sign-in window opens (Windows).
+  YtmRiskAccepted,
+  YtmSignInEnded(Result<(), PageError>),
+  YtmSignOut,
+  /// The session was deleted from the disk, or could not be.
+  YtmForgotten(bool),
   YtmGetWebView2,
-  YtmSyncToggle(bool),
   YtmSyncNow,
+  YtmLikesRead(Result<Box<AccountLikes>, PageError>),
   YtmRemovePending,
+  YtmRated(String, Verb, Result<(), PageError>),
+  /// Token of the request, songs of the row.
+  YtmMixesRead(u64, Result<Vec<Value>, PageError>),
+  /// The cookies of an earlier version were deleted.
+  YtmFormerSession,
+  TakeoutPick,
+  /// `None`: no file chosen.
+  TakeoutRead(Option<Result<Box<crate::ytm_sync::TakeoutSongs>, String>>),
+  TakeoutApply,
   // Stockage.
   RefreshLocal,
   LocalLoaded(Box<LocalInfo>),
@@ -868,8 +882,11 @@ impl App {
     let storage = LegacyStorage::from_entries(&entries);
     let data = confined_account_data(UserData::imported_from(&storage, now_millis() as i64))?;
     let keep_window = self.settings.screen;
+    // The session belongs to this PC, not to the file.
+    let keep_ytm = self.settings.ytm_account;
     self.settings = NativeSettings::imported_from(&storage);
     self.settings.screen = keep_window;
+    self.settings.ytm_account = keep_ytm;
     crate::motion::apply_settings(self.settings.reduce_motion, self.settings.perf_mode);
     self.data = data;
     self.drop_pending_mixes();
@@ -1143,81 +1160,28 @@ impl App {
         }),
         ToastKind::Error,
       )],
-      ManageMessage::CookiesPick => {
-        if self.ui.manage.youtube.sign_in_pending {
-          return Vec::new();
-        }
-        vec![Effect::PickCookies]
-      }
-      ManageMessage::CookiesPicked(result) => {
-        match result {
-          Ok(()) => {
-            self.ui.manage.youtube.signed_in = true;
-            self.ui.manage.youtube.progress = Progress::Done("Signed in".to_string());
-            self.ui.manage.youtube.set_line(String::new(), false);
-            self.data.ytm_signed_in();
-          }
-          Err(error) => self.ui.manage.youtube.progress = Progress::Failed(error),
-        }
-        Vec::new()
-      }
-      ManageMessage::CookiesBrowser(browser) => {
-        if self.ui.manage.youtube.sign_in_pending {
-          return Vec::new();
-        }
-        self.ui.manage.youtube.progress = Progress::Running;
-        vec![Effect::BrowserCookies(browser)]
-      }
-      // The window is closed first, then the session files go. Likes and their markers stay.
-      ManageMessage::CookiesDelete => {
-        let youtube = &mut self.ui.manage.youtube;
-        youtube.signed_in = false;
-        youtube.signing_in = false;
-        youtube.webview_missing = false;
-        youtube.pending = 0;
-        youtube.generation += 1;
-        youtube.set_line(String::new(), false);
-        youtube.progress = Progress::Done(crate::ytm_sync::LOGGED_OUT.to_string());
-        self.data.ytm_sync.pending_removal.clear();
-        vec![
-          Effect::YtmSignInCancel,
-          Effect::DeleteCookies,
-          self.data_changed(),
-        ]
-      }
-      ManageMessage::YtmSignIn => {
-        let youtube = &mut self.ui.manage.youtube;
-        if !cfg!(windows) || youtube.signing_in || youtube.sign_in_pending || youtube.syncing {
-          return Vec::new();
-        }
-        youtube.signing_in = true;
-        youtube.sign_in_pending = true;
-        youtube.webview_missing = false;
-        youtube.progress = Progress::Done(crate::ytm_sync::SIGN_IN_STATUS.to_string());
-        vec![Effect::YtmSignIn]
-      }
-      ManageMessage::YtmSignInEnded(result) => {
-        self.ui.manage.youtube.sign_in_pending = false;
-        self.ytm_sign_in_ended(result)
-      }
-      ManageMessage::YtmOtherWays => {
-        let youtube = &mut self.ui.manage.youtube;
-        youtube.others_open = !youtube.others_open;
-        Vec::new()
-      }
+      ManageMessage::YtmSignIn => self.ytm_ask_sign_in(),
+      ManageMessage::YtmRiskAccepted => self.ytm_risk_accepted(),
+      ManageMessage::YtmSignInEnded(result) => self.ytm_sign_in_ended(result),
+      ManageMessage::YtmSignOut => self.ytm_sign_out(),
+      ManageMessage::YtmForgotten(deleted) => self.ytm_forgotten(deleted),
       ManageMessage::YtmGetWebView2 => vec![Effect::OpenBrowser(
         crate::ytm_sync::WEBVIEW2_URL.to_string(),
       )],
-      ManageMessage::YtmSyncToggle(enabled) => {
-        self.settings.ytm_likes_sync = enabled;
-        let mut effects = self.save_settings();
-        if enabled {
-          effects.extend(self.start_ytm_sync(false));
-        }
-        effects
-      }
-      ManageMessage::YtmSyncNow => self.start_ytm_sync(true),
+      ManageMessage::YtmSyncNow => self.start_ytm_sync(),
+      ManageMessage::YtmLikesRead(result) => self.ytm_likes_read(result.map(|likes| *likes)),
       ManageMessage::YtmRemovePending => self.ytm_remove_pending(),
+      ManageMessage::YtmRated(video, verb, result) => self.ytm_rated(&video, verb, result),
+      ManageMessage::YtmMixesRead(token, result) => self.ytm_mixes_read(token, result),
+      ManageMessage::YtmFormerSession => vec![Effect::Toast(
+        self.i18n.t(crate::ytm_sync::FORMER_SESSION),
+        ToastKind::Info,
+      )],
+      ManageMessage::TakeoutPick => self.takeout_pick(),
+      ManageMessage::TakeoutRead(result) => {
+        self.takeout_read(result.map(|read| read.map(|songs| *songs)))
+      }
+      ManageMessage::TakeoutApply => self.takeout_apply(),
       ManageMessage::RefreshLocal => vec![Effect::LoadLocalInfo],
       ManageMessage::LocalLoaded(info) => {
         let storage = &mut self.ui.manage.storage;
@@ -1226,7 +1190,6 @@ impl App {
         storage.download_dir = info.download_dir;
         storage.yt_dlp_auto_update = info.yt_dlp_auto_update;
         storage.multi_instance = info.multi_instance;
-        self.ui.manage.youtube.signed_in = info.yt_signed_in;
         self.ytm_refresh_line();
         self.ui.manage.lastfm.connected = info.lastfm_connected;
         Vec::new()
@@ -1516,7 +1479,6 @@ pub fn read_local_info(core: &riff_core::core::Core) -> LocalInfo {
     cache_bytes: riff_core::maintenance::cache_size(),
     data_dir: display_path(&riff_core::paths::resolve_data_dir()),
     download_dir: display_path(&riff_core::services::playback::downloads_dir()),
-    yt_signed_in: riff_core::services::ytdlp::has_yt_login_cookies(),
     yt_dlp_auto_update: riff_core::config::yt_dlp_auto_update(),
     multi_instance: multi_instance_enabled(),
     lastfm_connected: core

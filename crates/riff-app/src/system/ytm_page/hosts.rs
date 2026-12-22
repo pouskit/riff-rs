@@ -1,35 +1,26 @@
-//! YouTube preset: the `youtube.com` session cookies, after a Google sign-in started from YouTube Music.
+//! Hosts the account page may show: YouTube Music and the Google sign-in, nothing else.
 
-use super::{Extraction, LoginRequest};
-use std::time::Duration;
+/// Measured on a password sign-in from France, plus the 2FA, recovery and consent pages (not measured).
+/// Never `*.google.com`: `sites.google.com` serves third-party content in a window without an address bar.
+const ALLOWED: [&str; 8] = [
+  "music.youtube.com",
+  "www.youtube.com",
+  "accounts.youtube.com",
+  "consent.youtube.com",
+  "accounts.google.com",
+  "consent.google.com",
+  "myaccount.google.com",
+  "gds.google.com",
+];
 
-/// `SetSID` precedes the redirect that sets `LOGIN_INFO`: both groups are needed. `purpose` is the entropy of
-/// `yt-cookies.txt` (`services/ytdlp.rs`, `SEAL_PURPOSE`). Only `youtube.com` cookies are sealed: none of
-/// `google.com`.
-pub const YOUTUBE: LoginRequest = LoginRequest {
-  purpose: "youtube",
-  title: "Sign in to YouTube",
-  start_url: "https://music.youtube.com/",
-  cookie_urls: &["https://music.youtube.com", "https://www.youtube.com"],
-  required: &[&["SAPISID", "__Secure-3PAPISID"], &["LOGIN_INFO"]],
-  keep_domains: &["youtube.com"],
-  // Measured on a password sign-in from France, plus the 2FA, recovery and consent pages (not measured).
-  // Never `*.google.com`: `sites.google.com` serves third-party content in a window without an address bar.
-  allowed_hosts: &[
-    "music.youtube.com",
-    "www.youtube.com",
-    "accounts.youtube.com",
-    "consent.youtube.com",
-    "accounts.google.com",
-    "consent.google.com",
-    "myaccount.google.com",
-    "gds.google.com",
-  ],
-  allowed_extra: Some(accounts_google_cctld),
-  extraction: Extraction::Cookies,
-  timeout: Duration::from_secs(15 * 60),
-  near: None,
-};
+/// `host` is in lowercase ASCII.
+pub(super) fn allowed(host: &str) -> bool {
+  ALLOWED.contains(&host) || accounts_google_cctld(host)
+}
+
+pub(super) fn consent(host: &str) -> bool {
+  matches!(host, "consent.youtube.com" | "consent.google.com")
+}
 
 /// `accounts.google.<suffix>` for a country domain of Google: where its cookies are set after sign-in (`SetSID`).
 /// Nothing else under `google.*`.

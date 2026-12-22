@@ -17,5 +17,5 @@ mod playlist;
 mod radio;
 mod search;
 mod soundcloud;
+mod takeout;
 mod translate;
-mod ytm_likes;

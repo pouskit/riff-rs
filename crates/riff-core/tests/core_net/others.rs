@@ -789,47 +789,6 @@ async fn yandex_import_without_network_is_an_error() {
 
 // --------------------------------------------------------------------- ytdlp
 
-/// Cookie file lifecycle (shared disk state: a single test, steps in order).
-#[test]
-fn cookies_file_lifecycle() {
-  let _session = crate::common::SESSION.blocking_lock();
-  let core_root = root();
-  let path = ytdlp::yt_cookies_path();
-  assert_eq!(
-    path.file_name().and_then(|n| n.to_str()),
-    Some("yt-cookies.txt")
-  );
-  assert_eq!(
-    path.parent(),
-    Some(riff_core::paths::session_dir().as_path())
-  );
-  // Error: no file.
-  let _ = std::fs::remove_file(&path);
-  assert!(!ytdlp::has_yt_login_cookies());
-  assert!(ytdlp::yt_auth_headers("https://www.youtube.com").is_none());
-  assert!(
-    ytdlp::delete_cookies(),
-    "deleting a missing file is not an error"
-  );
-  // Success: a file with a valid session.
-  let jar = core_root.join("jar.txt");
-  std::fs::write(
-    &jar,
-    "# Netscape HTTP Cookie File\n.youtube.com\tTRUE\t/\tTRUE\t0\tLOGIN_INFO\tabc\n.youtube.com\tTRUE\t/\tTRUE\t0\tSAPISID\tsapval\n",
-  )
-  .expect("jar");
-  ytdlp::import_cookies(&jar).expect("import");
-  assert!(ytdlp::has_yt_login_cookies());
-  let headers = ytdlp::yt_auth_headers("https://www.youtube.com").expect("headers");
-  assert!(
-    headers
-      .iter()
-      .any(|(k, v)| *k == "Authorization" && v.starts_with("SAPISIDHASH "))
-  );
-  assert!(ytdlp::delete_cookies());
-  assert!(!ytdlp::has_yt_login_cookies());
-}
-
 #[tokio::test]
 async fn execute_yt_dlp_reports_a_binary_that_cannot_run() {
   let core = core_offline();

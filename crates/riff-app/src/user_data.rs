@@ -746,6 +746,18 @@ pub enum YtmSyncState {
 /// Most ids kept in [`YtmSync::suppressed`].
 pub const YTM_SUPPRESSED_MAX: usize = 10_000;
 
+/// Most entries kept in [`YtmSync::recent`].
+pub const YTM_RECENT_MAX: usize = 200;
+
+/// Rating asked by a click, kept a few minutes: YouTube can still give the old state after a write.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RecentRating {
+  pub id: String,
+  pub liked: bool,
+  /// Time of the click, in ms.
+  pub at: i64,
+}
+
 /// Persistent state of the YouTube Music liked songs sync. riff-rs-specific key, omitted while default.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
@@ -765,6 +777,12 @@ pub struct YtmSync {
   /// Video ids unliked on YouTube that Riff did not remove by itself (over the threshold), awaiting a click.
   #[serde(deserialize_with = "de_vec_lenient")]
   pub pending_removal: Vec<String>,
+  /// Last clicks sent to YouTube.
+  #[serde(
+    deserialize_with = "de_vec_lenient",
+    skip_serializing_if = "Vec::is_empty"
+  )]
+  pub recent: Vec<RecentRating>,
 }
 
 /// Contenu de `user-data.json`.
@@ -2272,6 +2290,11 @@ mod tests {
       account: "0123456789abcdef".into(),
       suppressed: vec!["s".into()],
       pending_removal: vec!["p".into()],
+      recent: vec![RecentRating {
+        id: "r".into(),
+        liked: true,
+        at: 5,
+      }],
     };
     data.save(&path).unwrap();
     let raw: Value = serde_json::from_str(&fs::read_to_string(&path).unwrap()).unwrap();

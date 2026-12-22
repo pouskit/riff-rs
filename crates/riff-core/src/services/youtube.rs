@@ -239,7 +239,7 @@ pub async fn fetch_direct_yt_stream(core: &Core, video_id: &str, quality: &str) 
   } else {
     logging::log_entry("WARN", "youtube VISIONOS: visitorData unavailable");
   }
-  let mut clients = vec![
+  let clients = vec![
     InnertubeClient {
       name: "IOS",
       version: "20.10.4",
@@ -262,19 +262,6 @@ pub async fn fetch_direct_yt_stream(core: &Core, video_id: &str, quality: &str) 
       context: json!({ "androidSdkVersion": 34 }),
     },
   ];
-  if let Some(auth) = ytdlp::yt_auth_headers("https://www.youtube.com") {
-    clients.insert(
-      0,
-      InnertubeClient {
-        name: "TVHTML5",
-        version: "7.20250312.16.00",
-        user_agent: "Mozilla/5.0 (SMART-TV; LINUX; Tizen 6.5) AppleWebKit/537.36 (KHTML, like Gecko) 85.0.4183.93/6.5 TV Safari/537.36",
-        host: "www.youtube.com",
-        extra: auth,
-        context: json!({}),
-      },
-    );
-  }
   let futures = clients
     .into_iter()
     .map(|c| Box::pin(resolve_client(core, c, &vid, quality)))

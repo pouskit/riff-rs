@@ -681,7 +681,7 @@ fn proxy_row<'a>(app: &'a App, p: Palette, entry: &'static Entry) -> Element<'a,
 /// `#setting-yt-account`: YouTube tile, connection state, sign-in, sync of the liked songs and sign-out.
 fn youtube_row<'a>(app: &'a App, p: Palette, entry: &'static Entry) -> Element<'a, Message> {
   let youtube = &app.ui.manage.youtube;
-  let signed_in = youtube.signed_in;
+  let connected = app.settings.ytm_account;
   let ended = app.data.ytm_sync.state != YtmSyncState::Ok;
   let tile = container(glyph(SVG_YOUTUBE_TILE, 20.0, None))
     .center(t::YT_TILE)
@@ -690,55 +690,36 @@ fn youtube_row<'a>(app: &'a App, p: Palette, entry: &'static Entry) -> Element<'
         .background(Color::WHITE)
         .border(border::rounded(t::YT_TILE_RADIUS))
     });
-  let status = if signed_in {
-    app.i18n.t("Signed in")
+  let lines: &[&str] = if connected {
+    &["Signed in", crate::ytm_sync::SENT, crate::ytm_sync::READ]
   } else {
-    app.i18n.t("Sign in to import your YouTube library")
+    &["Not connected", crate::ytm_sync::TAKEOUT_HINT]
   };
-  let mut texts = column![name(p, app.i18n.t(entry.label)), hint(p, true, status)]
-    .spacing(tokens::css(2.0))
-    .push(hint(p, true, app.i18n.t(entry.hint)));
+  let mut texts = lines.iter().fold(
+    column![name(p, app.i18n.t(entry.label))].spacing(tokens::css(2.0)),
+    |texts, line| texts.push(hint(p, true, app.i18n.t(line))),
+  );
   let gap = Padding::ZERO.top(tokens::css(6.0));
-  let mut actions = Vec::new();
-  let busy = youtube.signing_in || youtube.syncing;
-  let sign_in = |kind| {
+  let busy = youtube.busy();
+  let action = |label: &str, kind, message: Option<ManageMessage>| {
     pill(
       p,
-      app.i18n.t("Sign in to YouTube"),
+      app.i18n.t(label),
       kind,
       Size::SIGN,
       None,
-      (!busy).then(|| manage(ManageMessage::YtmSignIn)),
+      message.map(manage),
     )
   };
-  if signed_in {
-    texts = texts
-      .push(
-        container(
-          row![
-            text(app.i18n.t("Sync liked songs"))
-              .size(tokens::settings::HINT_TEXT)
-              .width(Fill),
-            switch(
-              p,
-              app.settings.ytm_likes_sync,
-              manage(ManageMessage::YtmSyncToggle(!app.settings.ytm_likes_sync)),
-            ),
-          ]
-          .align_y(Vertical::Center),
-        )
-        .padding(gap),
-      )
-      .push(hint(
-        p,
-        true,
-        app.i18n.t("Changes made in Riff are not sent to YouTube."),
-      ))
-      .push(hint(
-        p,
-        true,
-        app.i18n.t("Syncs the main channel of the account."),
-      ));
+  let mut actions = Vec::new();
+  if cfg!(windows) && (!connected || ended) {
+    actions.push(action(
+      "Sign in to YouTube",
+      Kind::Primary,
+      (!busy).then_some(ManageMessage::YtmSignIn),
+    ));
+  }
+  if connected {
     if youtube.pending > 0 {
       texts = texts.push(
         container(
@@ -759,88 +740,35 @@ fn youtube_row<'a>(app: &'a App, p: Palette, entry: &'static Entry) -> Element<'
         .padding(gap),
       );
     }
-    if cfg!(windows) && ended {
-      actions.push(sign_in(Kind::Primary));
-    }
-    actions.push(pill(
-      p,
-      app.i18n.t("Sync now"),
+    actions.push(action(
+      "Sync now",
       Kind::Outline,
-      Size::SIGN,
-      None,
-      (!busy).then(|| manage(ManageMessage::YtmSyncNow)),
+      (!busy && !ended).then_some(ManageMessage::YtmSyncNow),
     ));
-    actions.push(pill(
-      p,
-      app.i18n.t("Sign out"),
+    actions.push(action(
+      "Sign out",
       Kind::Outline,
-      Size::SIGN,
-      None,
-      Some(manage(ManageMessage::CookiesDelete)),
-    ));
-  } else if cfg!(windows) {
-    actions.push(sign_in(Kind::Primary));
-  } else {
-    actions.push(pill(
-      p,
-      app.i18n.t("Import cookies.txt"),
-      Kind::Primary,
-      Size::SIGN,
-      None,
-      Some(manage(ManageMessage::CookiesPick)),
+      Some(ManageMessage::YtmSignOut),
     ));
   }
-  // "Read from <browser>" does not exist in Riff: browser sign-in of riff-rs, kept under the texts.
-  if !signed_in {
-    let reading = youtube.progress != Progress::Running;
-    let mut others = Row::new().spacing(tokens::css(6.0));
-    if cfg!(windows) {
-      others = others.push(pill(
-        p,
-        app.i18n.t("Other ways to sign in"),
-        Kind::Outline,
-        Size::SMALL,
-        None,
-        Some(manage(ManageMessage::YtmOtherWays)),
-      ));
-      if youtube.webview_missing {
-        others = others.push(pill(
-          p,
-          app.i18n.t("Get WebView2"),
-          Kind::Outline,
-          Size::SMALL,
-          None,
-          Some(manage(ManageMessage::YtmGetWebView2)),
-        ));
-      }
-    }
-    if youtube.others_open || !cfg!(windows) {
-      if cfg!(windows) {
-        others = others.push(pill(
-          p,
-          app.i18n.t("Import cookies.txt"),
-          Kind::Outline,
-          Size::SMALL,
-          None,
-          Some(manage(ManageMessage::CookiesPick)),
-        ));
-      }
-      others =
-        riff_core::services::ytdlp::cookie_browsers()
-          .iter()
-          .fold(others, |others, browser| {
-            others.push(pill(
-              p,
-              format!("{} {browser}", app.i18n.t("Read from")),
-              Kind::Outline,
-              Size::SMALL,
-              None,
-              reading.then(|| manage(ManageMessage::CookiesBrowser((*browser).to_string()))),
-            ))
-          });
-    }
-    texts = texts.push(container(others.wrap()).padding(gap));
+  let small = |label: &str, message: Option<ManageMessage>| {
+    pill(
+      p,
+      app.i18n.t(label),
+      Kind::Outline,
+      Size::SMALL,
+      None,
+      message.map(manage),
+    )
+  };
+  let mut others = Row::new().spacing(tokens::css(6.0)).push(small(
+    "Import from Google Takeout",
+    (!youtube.takeout_busy).then_some(ManageMessage::TakeoutPick),
+  ));
+  if youtube.webview_missing {
+    others = others.push(small("Get WebView2", Some(ManageMessage::YtmGetWebView2)));
   }
+  texts = texts.push(container(others.wrap()).padding(gap));
   if let Some((line, failed)) = youtube_status(app) {
     let color = if failed {
       error_color(app)

@@ -111,7 +111,7 @@ souvlaki = { version = "=0.9.3", default-features = false, features = ["use_zbus
 souvlaki = "=0.9.3"
 
 [dev-dependencies]
-tokio = { version = "1", features = ["macros", "net"] }
+tokio = { version = "1", features = ["macros", "net", "test-util"] }
 iced_test = "=0.14.0"
 # Software renderer for render tests (iced_test) on headless machines (CI). Dev only: the binary keeps wgpu only.
 # Selected by `ICED_TEST_BACKEND=tiny-skia` (see .github/workflows/ci.yml); without it, wgpu keeps priority.

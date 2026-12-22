@@ -692,54 +692,6 @@ fn the_scrobble_sends_the_start_time_of_the_track() {
 }
 
 #[test]
-fn deleting_the_cookies_signs_out() {
-  let mut app = app();
-  app.ui.manage.youtube.signed_in = true;
-  assert!(matches!(
-    send(&mut app, ManageMessage::CookiesDelete).as_slice(),
-    [
-      Effect::YtmSignInCancel,
-      Effect::DeleteCookies,
-      Effect::ScheduleSave(_)
-    ]
-  ));
-  assert!(!app.ui.manage.youtube.signed_in);
-}
-
-#[test]
-fn importing_cookies_reports_the_result() {
-  let mut app = app();
-  assert_eq!(
-    send(&mut app, ManageMessage::CookiesPick),
-    [Effect::PickCookies]
-  );
-  send(
-    &mut app,
-    ManageMessage::CookiesPicked(Err("no session".to_string())),
-  );
-  assert!(!app.ui.manage.youtube.signed_in);
-  assert_eq!(
-    app.ui.manage.youtube.progress,
-    Progress::Failed("no session".to_string())
-  );
-  send(&mut app, ManageMessage::CookiesPicked(Ok(())));
-  assert!(app.ui.manage.youtube.signed_in);
-}
-
-#[test]
-fn the_browser_cookies_are_asked_outside_of_update() {
-  let mut app = app();
-  assert_eq!(
-    send(
-      &mut app,
-      ManageMessage::CookiesBrowser("firefox".to_string())
-    ),
-    [Effect::BrowserCookies("firefox".to_string())]
-  );
-  assert_eq!(app.ui.manage.youtube.progress, Progress::Running);
-}
-
-#[test]
 fn the_local_information_is_shown() {
   let mut app = app();
   send(
@@ -748,7 +700,6 @@ fn the_local_information_is_shown() {
       cache_bytes: 5,
       data_dir: "D".to_string(),
       download_dir: "T".to_string(),
-      yt_signed_in: true,
       yt_dlp_auto_update: true,
       multi_instance: true,
       lastfm_connected: true,
@@ -757,7 +708,6 @@ fn the_local_information_is_shown() {
   );
   assert_eq!(app.ui.manage.storage.cache_bytes, Some(5));
   assert_eq!(app.ui.manage.storage.data_dir, "D");
-  assert!(app.ui.manage.youtube.signed_in);
   assert!(app.ui.manage.lastfm.connected);
   assert!(app.ui.manage.storage.yt_dlp_auto_update);
   assert!(app.ui.manage.storage.multi_instance);

@@ -1,14 +1,15 @@
-//! Tests of the YouTube Music sync, app side: reply parsing, planning, failures, sign-in and sign-out.
+//! Tests of the YouTube Music account, app side: consent, ratings, liked songs, Song mixes, Takeout, sign-out.
 
 use super::*;
-use crate::app::Message;
 use crate::i18n::I18n;
-use crate::manage::ManageMessage;
 use crate::settings::NativeSettings;
+use crate::ui::{TrackCommand, UiMessage};
 use crate::user_data::UserData;
 use crate::window::PersistedWindowState;
-use riff_core::services::ytdlp::YtSession;
+use riff_core::services::ytm_account::LikedList;
 use serde_json::json;
+
+const VIDEO: &str = "dQw4w9WgXcQ";
 
 fn app() -> App {
   App::new(
@@ -21,21 +22,36 @@ fn app() -> App {
 
 fn connected() -> App {
   let mut app = app();
-  app.settings.ytm_likes_sync = true;
-  app.ui.manage.youtube.signed_in = true;
+  app.settings.ytm_account = true;
   app
 }
 
-fn success(ids: &[&str], complete: bool) -> Value {
-  let items: Vec<Value> = ids
-    .iter()
-    .map(|id| json!({ "id": id, "title": format!("T {id}"), "artist": "A", "duration": 200 }))
-    .collect();
-  json!({ "success": true, "complete": complete, "account": "0123456789abcdef", "items": items })
+fn send(app: &mut App, message: ManageMessage) -> Vec<Effect> {
+  app.update(Message::Manage(message))
 }
 
-fn failure(name: &str) -> Value {
-  json!({ "success": false, "error": name })
+fn song(id: &str) -> Track {
+  Track {
+    id: Some(id.into()),
+    title: Some(format!("Title {id}")),
+    artist: Some(format!("Artist {id}")),
+    platform: Some("ytmusic".into()),
+    ..Track::default()
+  }
+}
+
+fn item(id: &str) -> Value {
+  json!({ "id": id, "title": format!("Title {id}"), "artist": format!("Artist {id}"), "duration": 200, "platform": "ytmusic" })
+}
+
+fn likes(ids: &[&str], complete: bool) -> ManageMessage {
+  ManageMessage::YtmLikesRead(Ok(Box::new(AccountLikes {
+    list: LikedList {
+      items: ids.iter().map(|id| item(id)).collect(),
+      complete,
+    },
+    account: "0123456789abcdef".into(),
+  })))
 }
 
 fn toasts(effects: &[Effect]) -> Vec<&str> {
@@ -48,598 +64,404 @@ fn toasts(effects: &[Effect]) -> Vec<&str> {
     .collect()
 }
 
-fn reply(app: &mut App, result: Result<Value, String>) -> Vec<Effect> {
-  app.update(Message::Ui(crate::ui::UiMessage::Reply(
-    ReplyTag::YtmLikes,
-    result,
+/// What leaves for the account.
+fn account(effects: &[Effect]) -> Vec<&Effect> {
+  effects
+    .iter()
+    .filter(|effect| {
+      matches!(
+        effect,
+        Effect::YtmSignIn | Effect::YtmRate(..) | Effect::YtmLikes | Effect::YtmSongMixes(_)
+      )
+    })
+    .collect()
+}
+
+fn click(app: &mut App, track: &Track, command: TrackCommand) -> Vec<Effect> {
+  app.update(Message::Ui(UiMessage::Track(
+    Box::new(track.clone()),
+    command,
   )))
 }
 
-fn is_sync_request(effects: &[Effect]) -> bool {
-  matches!(
-    effects,
-    [Effect::CoreJson {
-      tag: ReplyTag::YtmLikes,
-      path: "/api/ytm-likes",
-      ..
-    }]
-  )
+#[test]
+fn nothing_goes_to_youtube_by_default() {
+  let mut app = app();
+  assert!(!app.settings.ytm_account);
+  for command in [TrackCommand::ToggleFavorite, TrackCommand::BlockTrack] {
+    assert!(account(&click(&mut app, &song(VIDEO), command)).is_empty());
+  }
+  assert!(account(&send(&mut app, ManageMessage::YtmSyncNow)).is_empty());
+  assert!(account(&app.update(Message::Ui(UiMessage::HomeRefresh))).is_empty());
+  assert!(app.data.ytm_sync.recent.is_empty());
+}
+
+#[cfg(windows)]
+#[test]
+fn the_risk_is_shown_before_any_window() {
+  let mut app = app();
+  assert!(account(&send(&mut app, ManageMessage::YtmSignIn)).is_empty());
+  let dialog = app.dialog.clone().expect("risk");
+  assert!(dialog.body.contains("suspend your whole Google account"));
+  assert!(dialog.body.contains("are sent to this account"));
+  app.update(Message::CloseDialog);
+  assert!(!app.ui.manage.youtube.signing_in && !app.settings.ytm_account);
+
+  send(&mut app, ManageMessage::YtmSignIn);
+  let effects = app.update(Message::ConfirmDialog);
+  assert_eq!(account(&effects), [&Effect::YtmSignIn]);
+  assert!(!app.settings.ytm_account, "connected only once signed in");
+  // One window at a time.
+  assert!(send(&mut app, ManageMessage::YtmSignIn).is_empty());
+  assert!(send(&mut app, ManageMessage::YtmRiskAccepted).is_empty());
+
+  let effects = send(&mut app, ManageMessage::YtmSignInEnded(Ok(())));
+  assert!(app.settings.ytm_account);
+  assert_eq!(account(&effects), [&Effect::YtmLikes]);
 }
 
 #[test]
-fn a_good_reply_gives_the_songs_the_verdict_and_the_account() {
-  let snapshot = parse_reply(Ok(success(&["a", "b"], true))).unwrap();
-  assert_eq!(snapshot.items.len(), 2);
-  assert_eq!(snapshot.items[0].id.as_deref(), Some("a"));
-  assert!(snapshot.complete);
-  assert_eq!(snapshot.account, "0123456789abcdef");
-}
-
-#[test]
-fn a_reply_cannot_set_the_like_marker() {
-  let body = json!({ "success": true, "complete": true, "account": "x", "items": [
-    { "id": "a", "riff_rs_like_source": "youtube" }
-  ] });
-  let snapshot = parse_reply(Ok(body)).unwrap();
-  assert_eq!(snapshot.items[0].like_source, None);
-}
-
-#[test]
-fn the_route_error_names_map_to_failures() {
-  for (name, expected) in [
-    ("NoSession", YtmFailure::NoSession),
-    ("SessionExpired", YtmFailure::SessionExpired),
-    ("AccountRestricted", YtmFailure::AccountRestricted),
-    ("Format", YtmFailure::Format),
-    ("RateLimited", YtmFailure::RateLimited),
-    ("Http", YtmFailure::Http),
-    ("Network", YtmFailure::Network),
+fn a_failed_sign_in_says_why_and_connects_nothing() {
+  for (error, text, missing) in [
+    (PageError::Closed, "cancelled", false),
+    (PageError::SignInRefused, "Takeout", false),
+    (PageError::RuntimeMissing, "Takeout", true),
+    (PageError::TimedOut, "did not answer", false),
   ] {
-    assert_eq!(parse_reply(Ok(failure(name))), Err(expected), "{name}");
-  }
-  let skew = json!({ "success": false, "error": "ClockSkew", "clockSkewMinutes": -7 });
-  assert_eq!(parse_reply(Ok(skew)), Err(YtmFailure::ClockSkew(-7)));
-}
-
-#[test]
-fn a_hostile_or_partial_reply_is_a_network_failure() {
-  let bad = [
-    Err("HTTP 502".to_string()),
-    Ok(json!(null)),
-    Ok(json!([])),
-    Ok(json!("success")),
-    Ok(json!({})),
-    Ok(json!({ "success": "true" })),
-    Ok(json!({ "success": true })),
-    Ok(json!({ "success": true, "items": [] })),
-    Ok(json!({ "success": true, "complete": true })),
-    Ok(json!({ "success": true, "complete": "yes", "items": [] })),
-    Ok(json!({ "success": true, "complete": true, "items": {} })),
-    Ok(json!({ "success": false })),
-    Ok(json!({ "success": false, "error": 7 })),
-    Ok(json!({ "success": false, "error": "Unheard" })),
-    Ok(json!({ "success": false, "error": "ClockSkew" })),
-    Ok(json!({ "success": false, "error": "ClockSkew", "clockSkewMinutes": "5" })),
-  ];
-  for result in bad {
-    assert_eq!(
-      parse_reply(result.clone()),
-      Err(YtmFailure::Network),
-      "{result:?}"
-    );
+    let mut app = app();
+    send(&mut app, ManageMessage::YtmRiskAccepted);
+    send(&mut app, ManageMessage::YtmSignInEnded(Err(error)));
+    let youtube = &app.ui.manage.youtube;
+    let (Progress::Done(line) | Progress::Failed(line)) = &youtube.progress else {
+      panic!("no line")
+    };
+    assert!(line.contains(text), "{line}");
+    assert_eq!(youtube.webview_missing, missing);
+    assert!(!app.settings.ytm_account && !youtube.signing_in);
   }
 }
 
 #[test]
-fn unusable_items_are_skipped_and_an_odd_account_is_ignored() {
-  let long = "x".repeat(200);
-  let body = json!({ "success": true, "complete": true, "account": "../../evil account", "items": [
-    null, 3, "text", [], { "title": "no id" }, { "id": "" }, { "id": long }, { "id": 5 }, { "id": "ok" }
-  ] });
-  let snapshot = parse_reply(Ok(body)).unwrap();
-  assert_eq!(snapshot.account, "");
-  let ids: Vec<_> = snapshot
-    .items
-    .iter()
-    .filter_map(|t| t.id.as_deref())
-    .collect();
-  assert_eq!(
-    ids,
-    ["5", "ok"],
-    "a numeric id reads as text, like everywhere else"
-  );
-}
-
-#[test]
-fn a_hostile_reply_modifies_nothing() {
+fn each_click_sends_one_absolute_rating() {
   let mut app = connected();
-  app.data.favorites.push(Track {
-    id: Some("m".into()),
-    ..Track::default()
-  });
-  let before = app.data.clone();
-  for body in [
-    json!(null),
-    json!({ "success": true }),
-    json!({ "success": 1 }),
+  let track = song(VIDEO);
+  for (command, verb) in [
+    (TrackCommand::ToggleFavorite, Verb::Like),
+    (TrackCommand::ToggleFavorite, Verb::Clear),
+    (TrackCommand::BlockTrack, Verb::Dislike),
+    (TrackCommand::BlockTrack, Verb::Clear),
   ] {
-    reply(&mut app, Ok(body));
-    assert_eq!(app.data.favorites, before.favorites);
-    assert_eq!(app.data.ytm_sync.state, YtmSyncState::Ok);
-    assert_eq!(app.data.ytm_sync.last_ok_ms, 0);
-    assert!(app.ui.manage.youtube.line_failed);
-    assert_eq!(
-      app.ui.manage.youtube.line,
-      "YouTube sync failed: no connection."
-    );
+    let effects = click(&mut app, &track, command);
+    assert_eq!(account(&effects), [&Effect::YtmRate(VIDEO.into(), verb)]);
   }
 }
 
 #[test]
-fn the_sync_wants_a_setting_a_session_a_live_state_and_the_main_instance() {
-  let app = connected();
-  assert!(app.ytm_sync_wanted_in(false));
-  assert!(!app.ytm_sync_wanted_in(true), "secondary instance");
-  let mut signed_out = connected();
-  signed_out.ui.manage.youtube.signed_in = false;
-  assert!(!signed_out.ytm_sync_wanted_in(false));
-  let mut off = connected();
-  off.settings.ytm_likes_sync = false;
-  assert!(!off.ytm_sync_wanted_in(false));
-  for state in [YtmSyncState::Expired, YtmSyncState::Restricted] {
-    let mut dead = connected();
-    dead.data.ytm_sync.state = state;
-    assert!(!dead.ytm_sync_wanted_in(false), "{state:?}");
+fn bulk_actions_artists_and_other_sites_send_nothing() {
+  let mut app = connected();
+  app.data.add_favorites(&[song(VIDEO)], 1);
+  assert!(account(&click(&mut app, &song(VIDEO), TrackCommand::BlockArtist)).is_empty());
+  let mut local = song(VIDEO);
+  local.platform = Some("local".into());
+  let mut soundcloud = song("123");
+  soundcloud.platform = Some("soundcloud".into());
+  for track in [local, soundcloud] {
+    assert!(account(&click(&mut app, &track, TrackCommand::ToggleFavorite)).is_empty());
+  }
+  app.ui.manage.youtube.takeout = Some(Box::new(TakeoutSongs {
+    tracks: vec![song("aaaaaaaaaaa"), song("bbbbbbbbbbb")],
+    ..TakeoutSongs::default()
+  }));
+  assert!(account(&send(&mut app, ManageMessage::TakeoutApply)).is_empty());
+}
+
+#[test]
+fn a_confirmed_like_follows_youtube_and_a_lost_one_stays_here() {
+  let rated = |result| ManageMessage::YtmRated(VIDEO.into(), Verb::Like, result);
+  let mut app = connected();
+  click(&mut app, &song(VIDEO), TrackCommand::ToggleFavorite);
+  send(&mut app, rated(Ok(())));
+  assert_eq!(
+    app.data.favorites[0].like_source.as_deref(),
+    Some("youtube-sent")
+  );
+
+  let mut app = connected();
+  click(&mut app, &song(VIDEO), TrackCommand::ToggleFavorite);
+  let effects = send(&mut app, rated(Err(PageError::TimedOut)));
+  assert_eq!(toasts(&effects), [RATING_NOT_SENT]);
+  let effects = send(&mut app, rated(Err(PageError::TimedOut)));
+  assert!(toasts(&effects).is_empty(), "said once");
+  assert_eq!(app.data.favorites[0].like_source, None);
+  assert!(send(&mut app, rated(Err(PageError::Superseded))).is_empty());
+}
+
+#[test]
+fn without_a_network_a_click_stays_local_and_is_not_undone() {
+  let mut app = connected();
+  app.ui.home.offline = true;
+  app.data.add_favorites(&[song(VIDEO)], 1);
+  let effects = click(&mut app, &song(VIDEO), TrackCommand::ToggleFavorite);
+  assert!(account(&effects).is_empty());
+  assert_eq!(toasts(&effects), [RATING_NOT_SENT]);
+  assert_eq!(app.data.ytm_sync.suppressed, [VIDEO]);
+}
+
+#[test]
+fn an_ended_session_is_said_once_and_stops_everything() {
+  for error in [PageError::SignedOut, PageError::Consent] {
+    let mut app = connected();
+    send(&mut app, ManageMessage::YtmSyncNow);
+    let effects = send(&mut app, ManageMessage::YtmLikesRead(Err(error.clone())));
+    assert_eq!(toasts(&effects), [SESSION_ENDED]);
+    assert_eq!(app.data.ytm_sync.state, YtmSyncState::Expired);
+    let rated = ManageMessage::YtmRated(VIDEO.into(), Verb::Like, Err(error));
+    assert!(!toasts(&send(&mut app, rated)).contains(&SESSION_ENDED));
+    assert!(account(&send(&mut app, ManageMessage::YtmSyncNow)).is_empty());
+    assert!(account(&click(&mut app, &song(VIDEO), TrackCommand::ToggleFavorite)).is_empty());
   }
 }
 
 #[test]
-fn the_timer_syncs_only_when_wanted_and_one_at_a_time() {
-  let mut off = app();
-  assert!(off.update(Message::YtmSyncTick).is_empty());
+fn sync_now_reads_once_and_merges() {
   let mut app = connected();
-  assert!(is_sync_request(&app.update(Message::YtmSyncTick)));
-  assert!(app.ui.manage.youtube.syncing);
-  assert!(
-    app.update(Message::YtmSyncTick).is_empty(),
-    "a sync is running"
-  );
   assert_eq!(
-    app.ui.manage.youtube.progress,
-    Progress::Idle,
-    "the timer is silent"
+    account(&send(&mut app, ManageMessage::YtmSyncNow)),
+    [&Effect::YtmLikes]
   );
-}
-
-#[test]
-fn a_launch_skips_a_recent_success_and_syncs_otherwise() {
-  let mut app = connected();
-  app.data.ytm_sync.last_ok_ms = now_ms() - 60_000;
   assert!(
-    app
-      .update(Message::YtmLaunch(YtSession::SignedIn))
-      .is_empty()
+    send(&mut app, ManageMessage::YtmSyncNow).is_empty(),
+    "one read at a time"
   );
-  assert!(app.ui.manage.youtube.signed_in);
-  let mut app = connected();
-  app.data.ytm_sync.last_ok_ms = now_ms() - 3_600_000;
-  assert!(is_sync_request(
-    &app.update(Message::YtmLaunch(YtSession::SignedIn))
-  ));
-  let mut gone = connected();
-  assert!(
-    gone
-      .update(Message::YtmLaunch(YtSession::Missing))
-      .is_empty()
-  );
-  assert!(!gone.ui.manage.youtube.signed_in);
-  assert!(gone.ui.manage.youtube.line.is_empty());
-}
-
-#[test]
-fn an_unreadable_session_signs_out_with_a_line_and_asks_nothing() {
-  let mut app = connected();
-  let effects = app.update(Message::YtmLaunch(YtSession::Unreadable));
-  assert!(effects.is_empty());
-  let youtube = &app.ui.manage.youtube;
-  assert!(!youtube.signed_in && !youtube.syncing);
-  assert_eq!(
-    youtube.line,
-    "Your YouTube session can't be read on this PC. Sign in again."
-  );
-  assert!(youtube.line_failed);
-  assert!(crate::i18n::UI_KEYS.contains(&SESSION_UNREADABLE_LINE));
-}
-
-#[test]
-fn imported_cookies_clear_the_unreadable_session_line() {
-  let mut app = connected();
-  app.update(Message::YtmLaunch(YtSession::Unreadable));
-  app.update(Message::Manage(ManageMessage::CookiesPicked(Ok(()))));
-  let youtube = &app.ui.manage.youtube;
-  assert!(youtube.signed_in);
-  assert!(youtube.line.is_empty() && !youtube.line_failed);
-}
-
-#[test]
-fn a_secondary_instance_starts_no_sync() {
-  let mut app = connected();
-  assert!(app.start_ytm_sync_in(true, true).is_empty());
-  assert!(!app.ui.manage.youtube.syncing);
-  assert!(is_sync_request(&app.start_ytm_sync_in(true, false)));
-}
-
-#[test]
-fn a_sync_is_refused_while_a_sign_in_runs() {
-  let mut app = connected();
-  app.ui.manage.youtube.signing_in = true;
-  assert!(app.update(Message::YtmSyncTick).is_empty());
-  assert!(
-    app
-      .update(Message::Manage(ManageMessage::YtmSyncNow))
-      .is_empty()
-  );
-}
-
-#[test]
-fn sync_now_announces_and_the_toast_counts_the_added_songs() {
-  let mut app = connected();
-  let effects = app.update(Message::Manage(ManageMessage::YtmSyncNow));
-  assert!(is_sync_request(&effects));
-  assert_eq!(
-    app.ui.manage.youtube.progress,
-    Progress::Done(SYNCING.to_string())
-  );
-  let effects = reply(&mut app, Ok(success(&["a", "b"], true)));
+  let effects = send(&mut app, likes(&["a", "b"], true));
   assert_eq!(
     toasts(&effects),
     ["Added 2 songs from YouTube Music to your liked songs."]
   );
-  assert_eq!(app.ui.manage.youtube.progress, Progress::Idle);
   assert_eq!(app.data.favorites.len(), 2);
-  assert!(app.ui.manage.youtube.line.starts_with("Last synced "));
-  assert!(app.ui.manage.youtube.line.ends_with("· 2 songs"));
-  // Nothing new: no toast.
-  app.update(Message::Manage(ManageMessage::YtmSyncNow));
-  let effects = reply(&mut app, Ok(success(&["a", "b"], true)));
-  assert!(toasts(&effects).is_empty());
-}
-
-#[test]
-fn the_periodic_sync_is_silent() {
-  let mut app = connected();
-  app.update(Message::YtmSyncTick);
-  let effects = reply(&mut app, Ok(success(&["a"], true)));
-  assert!(toasts(&effects).is_empty());
-  assert_eq!(app.data.favorites.len(), 1);
-}
-
-#[test]
-fn an_ended_session_toasts_once_and_stops_the_sync() {
-  let mut app = connected();
-  app.update(Message::YtmSyncTick);
-  let first = reply(&mut app, Ok(failure("SessionExpired")));
-  assert_eq!(toasts(&first), [SESSION_ENDED]);
-  assert_eq!(app.data.ytm_sync.state, YtmSyncState::Expired);
+  assert_eq!(app.ui.manage.youtube.progress, Progress::Idle);
+  assert!(app.ui.manage.youtube.line.contains("2 songs"));
   assert!(
-    !app.ytm_sync_wanted_in(false),
-    "no timer until the next sign-in"
-  );
-  // A manual retry that fails the same way does not toast again.
-  app.update(Message::Manage(ManageMessage::YtmSyncNow));
-  let second = reply(&mut app, Ok(failure("SessionExpired")));
-  assert!(toasts(&second).is_empty());
-  assert_eq!(app.data.ytm_sync.state, YtmSyncState::Expired);
-}
-
-#[test]
-fn the_clock_message_does_not_end_the_session() {
-  let mut app = connected();
-  app.update(Message::YtmSyncTick);
-  let body = json!({ "success": false, "error": "ClockSkew", "clockSkewMinutes": -12 });
-  let effects = reply(&mut app, Ok(body));
-  assert!(toasts(&effects).is_empty());
-  assert_eq!(app.data.ytm_sync.state, YtmSyncState::Ok);
-  assert_eq!(
-    app.ui.manage.youtube.line,
-    "Your PC clock is off by 12 minutes. Fix it in Windows settings, then sync again."
+    send(&mut app, likes(&["c"], true)).is_empty(),
+    "nobody asked"
   );
 }
 
 #[test]
-fn a_restricted_account_suspends_the_sync_without_a_toast() {
+fn hostile_items_are_skipped_and_an_empty_read_removes_nothing() {
   let mut app = connected();
-  app.update(Message::YtmSyncTick);
-  let effects = reply(&mut app, Ok(failure("AccountRestricted")));
-  assert!(toasts(&effects).is_empty());
-  assert_eq!(app.data.ytm_sync.state, YtmSyncState::Restricted);
-  assert!(!app.ytm_sync_wanted_in(false));
-}
-
-#[test]
-fn no_session_signs_out_quietly_and_transient_failures_only_set_the_line() {
-  let mut app = connected();
-  app.update(Message::YtmSyncTick);
-  let effects = reply(&mut app, Ok(failure("NoSession")));
-  assert!(effects.is_empty());
-  assert!(!app.ui.manage.youtube.signed_in);
-  for (name, line) in [
-    (
-      "Format",
-      "YouTube sync stopped working. An update of Riff is needed.",
-    ),
-    (
-      "RateLimited",
-      "YouTube is limiting requests. Riff will retry later.",
-    ),
-    ("Network", "YouTube sync failed: no connection."),
-  ] {
-    let mut app = connected();
-    app.update(Message::YtmSyncTick);
-    let effects = reply(&mut app, Ok(failure(name)));
-    assert!(toasts(&effects).is_empty(), "{name}");
-    assert_eq!(app.ui.manage.youtube.line, line);
-    assert_eq!(app.data.ytm_sync.state, YtmSyncState::Ok, "{name}");
-    assert!(
-      app.ytm_sync_wanted_in(false),
-      "{name}: retried at the next tick"
-    );
+  send(&mut app, ManageMessage::YtmSyncNow);
+  send(&mut app, likes(&["a"], true));
+  let long = "x".repeat(MAX_ID_BYTES + 1);
+  let mut marked = item("m");
+  marked["riff_rs_like_source"] = json!("youtube");
+  for bad in [json!(null), json!({}), item(""), item(&long)] {
+    assert_eq!(track_of(&bad), None);
   }
-}
-
-#[test]
-fn an_answer_after_log_out_is_dropped() {
-  let mut app = connected();
-  app.update(Message::YtmSyncTick);
-  app.update(Message::Manage(ManageMessage::CookiesDelete));
-  reply(&mut app, Ok(success(&["a"], true)));
-  assert!(app.data.favorites.is_empty());
-  assert!(!app.ui.manage.youtube.syncing);
-}
-
-#[test]
-fn an_answer_of_a_request_older_than_a_log_out_is_dropped_even_after_signing_in_again() {
-  let mut app = connected();
-  app.update(Message::YtmSyncTick);
-  app.update(Message::Manage(ManageMessage::CookiesDelete));
-  app.update(Message::Manage(ManageMessage::CookiesPicked(Ok(()))));
-  assert!(app.ui.manage.youtube.signed_in);
-  let effects = reply(&mut app, Ok(success(&["a"], true)));
-  assert!(effects.is_empty());
-  assert!(app.data.favorites.is_empty());
-  assert!(!app.ui.manage.youtube.syncing);
-  // The next request belongs to the new session.
-  assert!(is_sync_request(&app.update(Message::YtmSyncTick)));
-  reply(&mut app, Ok(success(&["a"], true)));
+  assert_eq!(track_of(&marked).unwrap().like_source, None);
+  send(&mut app, ManageMessage::YtmSyncNow);
+  send(&mut app, likes(&[], false));
   assert_eq!(app.data.favorites.len(), 1);
 }
 
 #[test]
-fn a_silent_answer_is_dropped_when_the_setting_went_off_but_sync_now_still_applies() {
+fn signing_out_closes_forgets_and_drops_late_answers() {
   let mut app = connected();
-  app.update(Message::YtmSyncTick);
-  app.settings.ytm_likes_sync = false;
-  assert!(reply(&mut app, Ok(success(&["a"], true))).is_empty());
-  assert!(app.data.favorites.is_empty());
-  assert!(!app.ui.manage.youtube.syncing);
-  app.update(Message::Manage(ManageMessage::YtmSyncNow));
-  reply(&mut app, Ok(success(&["a"], true)));
-  assert_eq!(app.data.favorites.len(), 1);
-}
-
-#[test]
-fn log_out_forgets_the_waiting_removals() {
-  let mut app = connected();
-  app.data.favorites = (0..30)
-    .map(|i| Track {
-      id: Some(format!("old{i}")),
-      like_source: Some("youtube".into()),
-      ..Track::default()
-    })
-    .collect();
-  app.update(Message::YtmSyncTick);
-  reply(&mut app, Ok(success(&[], true)));
-  assert_eq!(app.data.ytm_sync.pending_removal.len(), 30);
-  app.update(Message::Manage(ManageMessage::CookiesDelete));
-  assert!(app.data.ytm_sync.pending_removal.is_empty());
-  app.update(Message::Manage(ManageMessage::YtmRemovePending));
-  assert_eq!(app.data.favorites.len(), 30);
-  assert_eq!(app.ui.manage.youtube.pending, 0);
-}
-
-#[test]
-fn a_late_stored_session_after_log_out_is_deleted_again() {
-  let mut app = connected();
-  app.settings.ytm_likes_sync = false;
-  app.ui.manage.youtube.signing_in = true;
-  app.ui.manage.youtube.sign_in_pending = true;
-  app.update(Message::Manage(ManageMessage::CookiesDelete));
-  let effects = app.update(Message::Manage(ManageMessage::YtmSignInEnded(Ok(()))));
-  assert_eq!(effects, [Effect::DeleteCookies]);
-  assert!(!app.ui.manage.youtube.signed_in);
-  assert!(!app.settings.ytm_likes_sync, "the setting is not turned on");
-  assert_eq!(
-    app.ui.manage.youtube.progress,
-    Progress::Done(LOGGED_OUT.to_string())
-  );
-}
-
-#[cfg(windows)]
-#[test]
-fn no_new_session_starts_before_the_old_sign_in_task_reports() {
-  let mut app = app();
-  app.update(Message::Manage(ManageMessage::YtmSignIn));
-  app.update(Message::Manage(ManageMessage::CookiesDelete));
-  assert!(app.ui.manage.youtube.sign_in_pending, "Log out keeps it");
-  for message in [
-    ManageMessage::YtmSignIn,
-    ManageMessage::CookiesPick,
-    ManageMessage::CookiesBrowser(String::new()),
-  ] {
-    assert!(app.update(Message::Manage(message)).is_empty());
-  }
-  app.update(Message::Manage(ManageMessage::YtmSignInEnded(Ok(()))));
-  assert!(!app.ui.manage.youtube.sign_in_pending);
-  assert_eq!(
-    app.update(Message::Manage(ManageMessage::YtmSignIn)),
-    [Effect::YtmSignIn]
-  );
-}
-
-#[test]
-fn a_waiting_removal_shows_up_and_the_click_applies_it() {
-  let mut app = connected();
-  app.data.favorites = (0..30)
-    .map(|i| Track {
-      id: Some(format!("old{i}")),
-      like_source: Some("youtube".into()),
-      ..Track::default()
-    })
-    .collect();
-  app.update(Message::YtmSyncTick);
-  reply(&mut app, Ok(success(&[], true)));
-  assert_eq!(app.ui.manage.youtube.pending, 30);
-  assert_eq!(app.data.favorites.len(), 30, "nothing goes without a click");
-  let effects = app.update(Message::Manage(ManageMessage::YtmRemovePending));
-  assert!(app.data.favorites.is_empty());
-  assert_eq!(app.ui.manage.youtube.pending, 0);
-  assert_eq!(
-    toasts(&effects),
-    ["Removed 30 songs from your liked songs."]
-  );
-}
-
-#[test]
-fn log_out_closes_the_window_first_then_deletes_and_keeps_the_likes() {
-  let mut app = connected();
-  app.data.favorites.push(Track {
-    id: Some("a".into()),
-    like_source: Some("youtube".into()),
-    ..Track::default()
-  });
-  app.ui.manage.youtube.signing_in = true;
-  let effects = app.update(Message::Manage(ManageMessage::CookiesDelete));
+  send(&mut app, ManageMessage::YtmSyncNow);
+  app.data.ytm_sync.pending_removal = vec!["x".into()];
+  let effects = send(&mut app, ManageMessage::YtmSignOut);
   assert!(matches!(
     effects.as_slice(),
-    [
-      Effect::YtmSignInCancel,
-      Effect::DeleteCookies,
-      Effect::ScheduleSave(_)
-    ]
+    [Effect::YtmSignInCancel, Effect::YtmForget, ..]
   ));
-  assert!(!app.ui.manage.youtube.signed_in);
-  assert!(!app.ui.manage.youtube.signing_in);
+  assert!(!app.settings.ytm_account);
+  assert!(app.data.ytm_sync.pending_removal.is_empty());
+  assert!(send(&mut app, likes(&["a"], true)).is_empty());
+  assert!(app.data.favorites.is_empty());
+
+  // Signed out while the window was open: a session stored too late is deleted again.
+  let mut app = self::app();
+  send(&mut app, ManageMessage::YtmRiskAccepted);
+  send(&mut app, ManageMessage::YtmSignOut);
+  assert_eq!(
+    send(&mut app, ManageMessage::YtmSignInEnded(Ok(()))),
+    [Effect::YtmForget]
+  );
+  assert!(!app.settings.ytm_account);
+}
+
+#[test]
+fn no_sign_in_while_the_former_session_is_deleted() {
+  let mut app = connected();
+  send(&mut app, ManageMessage::YtmSignOut);
+  assert!(send(&mut app, ManageMessage::YtmSignIn).is_empty());
+  assert!(send(&mut app, ManageMessage::YtmRiskAccepted).is_empty());
+  send(&mut app, ManageMessage::YtmForgotten(false));
+  assert_eq!(
+    app.ui.manage.youtube.progress,
+    Progress::Failed(NOT_DELETED.to_string()),
+    "never says forgotten while the files are there"
+  );
+  assert_eq!(
+    account(&send(&mut app, ManageMessage::YtmRiskAccepted)),
+    [&Effect::YtmSignIn]
+  );
+
+  let mut app = connected();
+  send(&mut app, ManageMessage::YtmSignOut);
+  send(&mut app, ManageMessage::YtmForgotten(true));
   assert_eq!(
     app.ui.manage.youtube.progress,
     Progress::Done(LOGGED_OUT.to_string())
   );
-  assert_eq!(app.data.favorites.len(), 1);
-  assert_eq!(
-    app.data.favorites[0].like_source.as_deref(),
-    Some("youtube")
-  );
-  assert!(!app.ytm_sync_wanted_in(false));
 }
 
-#[cfg(windows)]
 #[test]
-fn signing_in_opens_one_window_and_a_second_click_does_nothing() {
-  let mut app = app();
-  let effects = app.update(Message::Manage(ManageMessage::YtmSignIn));
-  assert_eq!(effects, [Effect::YtmSignIn]);
-  assert_eq!(
-    app.ui.manage.youtube.progress,
-    Progress::Done(SIGN_IN_STATUS.to_string())
-  );
-  assert!(
-    app
-      .update(Message::Manage(ManageMessage::YtmSignIn))
-      .is_empty()
-  );
-}
-
-#[cfg(windows)]
-#[test]
-fn signing_in_is_refused_while_a_sync_runs() {
+fn unblocking_through_another_video_of_the_song_rates_nothing() {
   let mut app = connected();
-  app.update(Message::YtmSyncTick);
-  assert!(
-    app
-      .update(Message::Manage(ManageMessage::YtmSignIn))
-      .is_empty()
+  let blocked = song("aaaaaaaaaaa");
+  let twin = Track {
+    id: Some("bbbbbbbbbbb".into()),
+    ..blocked.clone()
+  };
+  click(&mut app, &blocked, TrackCommand::BlockTrack);
+  assert!(account(&click(&mut app, &twin, TrackCommand::BlockTrack)).is_empty());
+  assert!(app.data.blocked_tracks.is_empty());
+
+  click(&mut app, &blocked, TrackCommand::BlockTrack);
+  let effects = app.update(Message::Settings(
+    crate::prefs::SettingsMessage::UnblockTrack(0),
+  ));
+  assert_eq!(
+    account(&effects),
+    [&Effect::YtmRate("aaaaaaaaaaa".into(), Verb::Clear)]
   );
-  assert!(!app.ui.manage.youtube.signing_in);
 }
 
 #[test]
-fn a_finished_sign_in_turns_the_sync_on_and_starts_it_at_once() {
-  let mut app = app();
-  app.data.ytm_sync.state = YtmSyncState::Expired;
-  app.ui.manage.youtube.signing_in = true;
-  let effects = app.update(Message::Manage(ManageMessage::YtmSignInEnded(Ok(()))));
-  assert!(app.ui.manage.youtube.signed_in);
-  assert!(app.settings.ytm_likes_sync);
-  assert_eq!(app.data.ytm_sync.state, YtmSyncState::Ok);
-  assert!(effects.iter().any(|effect| matches!(
-    effect,
-    Effect::CoreJson {
-      tag: ReplyTag::YtmLikes,
-      ..
+fn refresh_reads_the_account_row_and_falls_back_on_the_local_one() {
+  let mut app = connected();
+  let refresh = |app: &mut App| {
+    let effects = app.update(Message::Ui(UiMessage::HomeRefresh));
+    match account(&effects).as_slice() {
+      [Effect::YtmSongMixes(token)] => *token,
+      other => panic!("{other:?}"),
     }
-  )));
-  let effects = reply(&mut app, Ok(success(&["a"], true)));
-  assert_eq!(
-    toasts(&effects),
-    ["Added 1 song from YouTube Music to your liked songs."]
+  };
+  let token = refresh(&mut app);
+  let ids: Vec<String> = (0..20).map(|n| format!("vid{n:08}")).collect();
+  app.data.toggle_block_track(&song(&ids[0]));
+  let row: Vec<Value> = ids.iter().map(|id| item(id)).collect();
+  assert!(
+    send(
+      &mut app,
+      ManageMessage::YtmMixesRead(token + 1, Ok(row.clone()))
+    )
+    .is_empty()
   );
-}
+  send(&mut app, ManageMessage::YtmMixesRead(token, Ok(row)));
+  let mixes = app.data.song_mixes.clone().expect("row");
+  assert_eq!(mixes.source.as_deref(), Some("account"));
+  assert_eq!(mixes.tracks.len(), 19, "a blocked song is left out");
+  assert!(!app.ui.home.songs_busy);
+  assert!(app.generate_song_mixes(false).is_empty(), "kept all day");
 
-#[test]
-fn a_failed_sign_in_shows_why_and_offers_webview2_when_it_is_missing() {
-  let mut app = app();
-  app.ui.manage.youtube.signing_in = true;
-  let effects = app.update(Message::Manage(ManageMessage::YtmSignInEnded(Err(
-    SignInFailure {
-      text: "Microsoft Edge WebView2 Runtime is missing.".into(),
-      runtime_missing: true,
-    },
-  ))));
-  assert!(effects.is_empty());
-  let youtube = &app.ui.manage.youtube;
-  assert!(!youtube.signing_in && !youtube.signed_in);
-  assert!(youtube.webview_missing && youtube.others_open);
-  assert_eq!(
-    youtube.progress,
-    Progress::Failed("Microsoft Edge WebView2 Runtime is missing.".into())
+  app.data.add_favorites(&[song(VIDEO)], 1);
+  let token = refresh(&mut app);
+  let effects = send(
+    &mut app,
+    ManageMessage::YtmMixesRead(token, Err(PageError::TimedOut)),
   );
-  assert!(!app.settings.ytm_likes_sync);
-  let effects = app.update(Message::Manage(ManageMessage::YtmGetWebView2));
-  assert_eq!(effects, [Effect::OpenBrowser(WEBVIEW2_URL.to_string())]);
-}
-
-#[test]
-fn the_toggle_saves_the_setting_and_syncs_when_turned_on() {
-  let mut app = app();
-  app.ui.manage.youtube.signed_in = true;
-  let effects = app.update(Message::Manage(ManageMessage::YtmSyncToggle(true)));
-  assert!(app.settings.ytm_likes_sync);
-  assert!(effects.iter().any(|e| matches!(e, Effect::SaveSettings(_))));
-  assert!(effects.iter().any(|e| matches!(e, Effect::CoreJson { .. })));
-  let effects = app.update(Message::Manage(ManageMessage::YtmSyncToggle(false)));
-  assert!(!app.settings.ytm_likes_sync);
   assert!(
     effects
       .iter()
-      .all(|e| !matches!(e, Effect::CoreJson { .. }))
+      .any(|effect| matches!(effect, Effect::GenerateSongMixes(_)))
   );
 }
 
 #[test]
-fn importing_a_cookie_file_revives_an_ended_session() {
+fn a_takeout_playlist_is_added_in_order_after_a_confirmation() {
   let mut app = app();
-  app.data.ytm_sync.state = YtmSyncState::Expired;
-  app.update(Message::Manage(ManageMessage::CookiesPicked(Ok(()))));
-  assert_eq!(app.data.ytm_sync.state, YtmSyncState::Ok);
+  assert_eq!(
+    send(&mut app, ManageMessage::TakeoutPick),
+    [Effect::PickTakeout]
+  );
+  assert!(
+    send(&mut app, ManageMessage::TakeoutPick).is_empty(),
+    "one file at a time"
+  );
+  let songs = TakeoutSongs {
+    tracks: vec![song("aaaaaaaaaaa"), song("bbbbbbbbbbb")],
+    complete: false,
+    ..TakeoutSongs::default()
+  };
+  send(
+    &mut app,
+    ManageMessage::TakeoutRead(Some(Ok(Box::new(songs)))),
+  );
+  let body = app.dialog.clone().expect("confirmation").body;
+  assert!(body.contains("2 songs to your liked songs") && body.contains("could not be looked up"));
+  assert!(app.data.favorites.is_empty());
+  app.update(Message::ConfirmDialog);
+  let ids: Vec<_> = app
+    .data
+    .favorites
+    .iter()
+    .filter_map(|t| t.id.as_deref())
+    .collect();
+  assert_eq!(ids, ["aaaaaaaaaaa", "bbbbbbbbbbb"]);
+  assert!(send(&mut app, ManageMessage::TakeoutApply).is_empty());
+
+  for end in [
+    None,
+    Some(Err("bad file".to_string())),
+    Some(Ok(Box::default())),
+  ] {
+    let failed = end.is_some();
+    send(&mut app, ManageMessage::TakeoutPick);
+    send(&mut app, ManageMessage::TakeoutRead(end));
+    let youtube = &app.ui.manage.youtube;
+    assert!(!youtube.takeout_busy);
+    assert_eq!(matches!(youtube.progress, Progress::Failed(_)), failed);
+  }
+}
+
+#[test]
+fn a_takeout_history_counts_once() {
+  let mut app = app();
+  let mut recent = song("bbbbbbbbbbb");
+  recent.played_at = Some(5_000);
+  app.data.history = vec![recent];
+  let heard = |id: &str, plays, last| Listened {
+    id: id.into(),
+    plays,
+    first: 1_000,
+    last,
+  };
+  for _ in 0..2 {
+    app.ui.manage.youtube.takeout = Some(Box::new(TakeoutSongs {
+      tracks: vec![song("aaaaaaaaaaa"), song("bbbbbbbbbbb")],
+      listened: vec![
+        heard("aaaaaaaaaaa", 7, 9_000),
+        heard("bbbbbbbbbbb", 2, 2_000),
+      ],
+      complete: true,
+    }));
+    send(&mut app, ManageMessage::TakeoutApply);
+  }
+  let history: Vec<_> = app
+    .data
+    .history
+    .iter()
+    .map(|t| (t.id.as_deref().unwrap(), t.played_at))
+    .collect();
+  assert_eq!(
+    history,
+    [("aaaaaaaaaaa", Some(9_000)), ("bbbbbbbbbbb", Some(5_000))]
+  );
+  assert!(app.data.favorites.is_empty());
+  let plays: Vec<u64> = app.stats.tracks.values().map(|stat| stat.plays).collect();
+  assert_eq!(plays, [7, 2]);
 }
 
 #[test]
@@ -663,80 +485,4 @@ fn the_status_line_names_the_time_the_date_and_the_count() {
   assert_eq!(grouped(999), "999");
   assert_eq!(grouped(1000), "1,000");
   assert_eq!(grouped(1_234_567), "1,234,567");
-}
-
-#[test]
-fn a_very_large_or_empty_incomplete_list_has_its_own_line() {
-  let mut app = connected();
-  app.update(Message::YtmSyncTick);
-  let ids: Vec<String> = (0..LARGE_LIST).map(|i| format!("id{i}")).collect();
-  let refs: Vec<&str> = ids.iter().map(String::as_str).collect();
-  reply(&mut app, Ok(success(&refs, false)));
-  assert_eq!(
-    app.ui.manage.youtube.line,
-    "Synced 4,900 liked songs. Very large libraries are only added to, never trimmed."
-  );
-  let mut app = connected();
-  app.update(Message::YtmSyncTick);
-  reply(&mut app, Ok(success(&[], false)));
-  assert_eq!(
-    app.ui.manage.youtube.line,
-    "No liked songs on YouTube Music yet."
-  );
-}
-
-#[cfg(windows)]
-#[test]
-fn every_sign_in_failure_has_a_message_and_only_the_missing_runtime_offers_a_download() {
-  use crate::system::webauth::LoginError;
-  let errors = [
-    LoginError::RuntimeMissing,
-    LoginError::RuntimeTooOld { found: "1".into() },
-    LoginError::Environment("WEBVIEW2_USER_DATA_FOLDER"),
-    LoginError::SecondaryInstance,
-    LoginError::Busy,
-    LoginError::Cancelled,
-    LoginError::TimedOut,
-    LoginError::Window(5),
-    LoginError::WebView("x".into()),
-    LoginError::Cookies("x".into()),
-    LoginError::Unsupported,
-    LoginError::InvalidRequest("x"),
-  ];
-  for error in &errors {
-    let failure = SignInFailure::from_login(error);
-    assert!(!failure.text.is_empty(), "{error:?}");
-    assert_eq!(
-      failure.runtime_missing,
-      matches!(error, LoginError::RuntimeMissing),
-      "{error:?}"
-    );
-  }
-  assert_eq!(
-    SignInFailure::from_login(&LoginError::SecondaryInstance).text,
-    "Sign-in runs in the main Riff window."
-  );
-  assert!(
-    SignInFailure::from_login(&LoginError::Environment("WEBVIEW2_USER_DATA_FOLDER"))
-      .text
-      .contains("WEBVIEW2_USER_DATA_FOLDER")
-  );
-}
-
-#[test]
-fn a_late_answer_of_a_closed_sign_in_changes_nothing() {
-  let mut app = connected();
-  app.ui.manage.youtube.signing_in = true;
-  app.update(Message::Manage(ManageMessage::CookiesDelete));
-  let effects = app.update(Message::Manage(ManageMessage::YtmSignInEnded(Err(
-    SignInFailure {
-      text: "Sign-in cancelled.".into(),
-      runtime_missing: false,
-    },
-  ))));
-  assert!(effects.is_empty());
-  assert_eq!(
-    app.ui.manage.youtube.progress,
-    Progress::Done(LOGGED_OUT.to_string())
-  );
 }

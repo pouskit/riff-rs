@@ -94,8 +94,10 @@ fn main() -> iced::Result {
     autostart::refresh_at_launch();
     // Leftovers of the removed Google sign-in: vault entry only, best effort.
     riff_core::secrets::remove_legacy_google();
-    // Clear YouTube session of an earlier version: sealed under the session folder, leftovers swept.
-    riff_core::services::ytdlp::migrate_yt_cookies();
+    // Cookies of the YouTube session of an earlier version: no longer used.
+    if riff_core::services::ytdlp::remove_former_session() {
+      riff_app::ytm_sync::FORMER_SESSION_REMOVED.store(true, std::sync::atomic::Ordering::Relaxed);
+    }
   }
   // Taskbar identity: windows group with the `Riff (natif)` shortcut. Before the first window.
   #[cfg(windows)]
