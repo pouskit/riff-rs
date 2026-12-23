@@ -641,6 +641,13 @@ fn a_guest_is_told_the_name_of_a_track_not_found_and_waits_for_the_host() {
 fn a_host_skips_a_track_not_found_by_the_normal_path() {
   let (mut app, _) = host();
   let first = current_id(&app).to_string();
+  let name = app
+    .player
+    .current
+    .as_ref()
+    .unwrap()
+    .title_text()
+    .to_string();
   let token = app.player.token;
   let effects = player(
     &mut app,
@@ -653,6 +660,13 @@ fn a_host_skips_a_track_not_found_by_the_normal_path() {
   );
   assert_ne!(current_id(&app), first);
   assert!(resolved(&effects).is_some());
+  // The path of the player, which names the track and counts it, not the retries of `jam_resolve_failed`.
+  assert!(has_toast(
+    &effects,
+    &format!("Not found on YouTube Music: {name}")
+  ));
+  assert_eq!(app.player.not_found, 1);
+  assert_eq!(app.jam.as_ref().unwrap().failures, 0);
 }
 
 #[test]

@@ -5,6 +5,9 @@ use iced::futures::StreamExt;
 use riff_app::app::Message;
 use riff_app::backend::{Backend, BackendError, MAX_REPLY_BYTES};
 use riff_app::core_sub;
+use riff_app::stream::{ResolveOptions, resolve_source};
+use riff_app::user_data::Track;
+use riff_audio::Source;
 use riff_core::core::CoreConfig;
 use riff_core::events::CoreEvent;
 use riff_core::reply::Reply;
@@ -289,4 +292,32 @@ async fn the_stream_survives_a_slow_consumer() {
     matches!(received, Some(Message::Core(CoreEvent::AppState(_)))),
     "{received:?}"
   );
+}
+
+#[tokio::test]
+async fn offline_a_cached_track_is_played_before_its_chosen_version_is_asked() {
+  let backend = Arc::new(backend());
+  let tracks = riff_core::paths::tracks_dir();
+  std::fs::create_dir_all(&tracks).expect("tracks directory");
+  // The core ignores a cached file under 60 kB.
+  std::fs::write(tracks.join("offlineSong.m4a"), vec![0; 70_000]).expect("cached file");
+  let mut track = Track {
+    id: Some("offlineSong".to_string()),
+    title: Some("Song".to_string()),
+    platform: Some("ytmusic".to_string()),
+    is_cached: true,
+    ..Track::default()
+  };
+  track.set_chosen_video(Some("ccccccccccc"));
+  let options = ResolveOptions {
+    platform: "ytmusic".to_string(),
+    quality: "medium".to_string(),
+    force_yt_dlp: false,
+    fresh: false,
+    offline: true,
+  };
+  let source = resolve_source(backend, track, options)
+    .await
+    .expect("source");
+  assert!(matches!(source, Source::File(path) if path.ends_with("offlineSong.m4a")));
 }

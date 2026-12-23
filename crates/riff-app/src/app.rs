@@ -489,6 +489,8 @@ pub struct App {
   pub(crate) stats_touched: bool,
   /// Playback being measured; `None` until a track starts in this session.
   pub(crate) listen: Option<Listen>,
+  /// History entry written by the last start: the track generation, and the listen it replaced.
+  pub(crate) history_added: Option<(u64, Option<(usize, Track)>)>,
   pub data_generation: u64,
   pub player: PlayerState,
   pub normalize: NormalizeState,
@@ -609,6 +611,7 @@ impl App {
       stats: ListenStats::default(),
       stats_touched: false,
       listen: None,
+      history_added: None,
       install: update_install::InstallState::default(),
       plugins: crate::plugins::PluginsState::default(),
       import: ImportState::default(),

@@ -6625,12 +6625,121 @@ fn only_an_online_track_outside_soundcloud_offers_another_version() {
 
 #[test]
 fn a_fresh_copy_of_the_track_plays_the_chosen_version() {
+  let chosen = || {
+    let mut track = track("z");
+    track.set_chosen_video(Some("bbbbbbbbbbb"));
+    track
+  };
+  for place in ["favorites", "history", "playlist"] {
+    let mut app = app();
+    match place {
+      "favorites" => app.data.favorites.push(chosen()),
+      "history" => app.data.history.push(chosen()),
+      _ => app.data.playlists.push(Playlist {
+        tracks: vec![chosen()],
+        ..Playlist::default()
+      }),
+    }
+    // A search result or a home card: the same track, without the choice.
+    let effects = ui(
+      &mut app,
+      UiMessage::Track(Box::new(track("z")), TrackCommand::StartRadio),
+    );
+    assert!(effects.iter().any(|effect| matches!(effect, Effect::ResolveTrack { track, .. } if track.chosen_video() == Some("bbbbbbbbbbb"))), "{place}: {effects:?}");
+    // The new history entry and the queue keep it for the next launch.
+    for copy in [
+      &app.data.history[0],
+      &app.player.queue[0],
+      app.player.current.as_ref().unwrap(),
+    ] {
+      assert_eq!(copy.chosen_video(), Some("bbbbbbbbbbb"), "{place}");
+    }
+  }
+}
+
+#[test]
+fn a_choice_held_only_by_the_queue_is_found_again() {
   let mut app = app();
-  app.data.favorites[1].set_chosen_video(Some("bbbbbbbbbbb"));
-  // A search result or a home card: the same track, without the choice.
+  let mut queued = track("z");
+  queued.set_chosen_video(Some("bbbbbbbbbbb"));
+  app.player.queue.push(queued);
   let effects = ui(
     &mut app,
-    UiMessage::Track(Box::new(track("b")), TrackCommand::StartRadio),
+    UiMessage::Track(Box::new(track("z")), TrackCommand::Share),
   );
-  assert!(effects.iter().any(|effect| matches!(effect, Effect::ResolveTrack { track, .. } if track.chosen_video() == Some("bbbbbbbbbbb"))), "{effects:?}");
+  assert!(effects.contains(&Effect::CopyText(
+    "https://www.youtube.com/watch?v=bbbbbbbbbbb".to_string()
+  )));
+}
+
+#[test]
+fn share_and_download_use_the_version_chosen_elsewhere() {
+  let mut app = app();
+  app.data.favorites[1].set_chosen_video(Some("bbbbbbbbbbb"));
+  let effects = ui(
+    &mut app,
+    UiMessage::Track(Box::new(track("b")), TrackCommand::Share),
+  );
+  assert!(effects.contains(&Effect::CopyText(
+    "https://www.youtube.com/watch?v=bbbbbbbbbbb".to_string()
+  )));
+  ui(
+    &mut app,
+    UiMessage::Track(Box::new(track("b")), TrackCommand::Download),
+  );
+  let opened = app.ui.download.track.as_ref().unwrap();
+  assert_eq!(opened.chosen_video(), Some("bbbbbbbbbbb"));
+}
+
+#[test]
+fn a_batch_download_uses_the_version_chosen_elsewhere() {
+  let mut app = app();
+  let mut heard = track("b");
+  heard.set_chosen_video(Some("bbbbbbbbbbb"));
+  app.data.history.push(heard);
+  app.update(Message::Download(
+    crate::download_ui::DownloadMessage::OpenAllFavorites,
+  ));
+  let batch = app.ui.download.batch.as_ref().expect("batch");
+  let copy = batch
+    .tracks
+    .iter()
+    .find(|track| track.id.as_deref() == Some("b"))
+    .unwrap();
+  assert_eq!(copy.chosen_video(), Some("bbbbbbbbbbb"));
+}
+
+fn history_ids(app: &App) -> Vec<&str> {
+  ids(&app.data.history)
+}
+
+#[test]
+fn previous_never_comes_back_to_a_track_not_found() {
+  let mut app = playing_app();
+  loaded(&mut app);
+  player(&mut app, PlayerMessage::Next);
+  not_found(&mut app, None);
+  assert_eq!(current_id(&app), "c");
+  loaded(&mut app);
+  assert_eq!(history_ids(&app), ["c", "a"]);
+  player(&mut app, PlayerMessage::Prev);
+  assert_eq!(current_id(&app), "a");
+  loaded(&mut app);
+  player(&mut app, PlayerMessage::Prev);
+  assert_ne!(current_id(&app), "b");
+}
+
+#[test]
+fn a_track_not_found_keeps_its_older_listen_in_the_history() {
+  let mut app = playing_app();
+  loaded(&mut app);
+  let older = Track {
+    played_at: Some(5),
+    ..track("b")
+  };
+  app.data.history.push(older);
+  player(&mut app, PlayerMessage::Next);
+  not_found(&mut app, None);
+  assert_eq!(history_ids(&app), ["c", "a", "b"]);
+  assert_eq!(app.data.history[2].played_at, Some(5));
 }

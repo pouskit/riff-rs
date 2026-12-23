@@ -563,9 +563,14 @@ impl UserData {
     added
   }
 
-  /// The track moves to the top of the history (`playTrack`).
-  pub fn record_played(&mut self, track: &Track, now_ms: i64) {
+  /// The track moves to the top of the history (`playTrack`). Returns the listen it replaces, with its place.
+  pub fn record_played(&mut self, track: &Track, now_ms: i64) -> Option<(usize, Track)> {
     let platform = self.platform.clone();
+    let older = self
+      .history
+      .iter()
+      .position(|entry| entry.is_same(track, &platform))
+      .map(|at| (at, self.history[at].clone()));
     self
       .history
       .retain(|entry| !entry.is_same(track, &platform));
@@ -577,6 +582,18 @@ impl UserData {
       },
     );
     self.history.truncate(HISTORY_MAX);
+    older
+  }
+
+  /// Takes back the listen written by [`Self::record_played`]: the track never sounded.
+  pub fn forget_played(&mut self, track: &Track, older: Option<(usize, Track)>) {
+    let platform = self.platform.clone();
+    self
+      .history
+      .retain(|entry| !entry.is_same(track, &platform));
+    if let Some((at, entry)) = older {
+      self.history.insert(at.min(self.history.len()), entry);
+    }
   }
 
   /// Adds the songs of a Takeout history, at the date they were last heard. A song already there keeps its place.
