@@ -1,11 +1,12 @@
 //! "Playlists" screen: list of playlists.
 
 use super::common::{
-  CARD_WIDTH, Card, card_with_context, empty_hint, playlist_cover_url, title_line, wrap_cards,
+  CARD_WIDTH, Card, card_with_context, empty_hint, list_context, playlist_cover_url, title_line,
+  wrap_cards,
 };
 use crate::app::{App, Message};
 use crate::theme::tokens;
-use crate::ui::UiMessage;
+use crate::ui::{ListRef, UiMessage};
 use crate::widgets::button::filled;
 use iced::widget::{column, row, scrollable, sensor};
 use iced::{Element, Fill, Size};
@@ -74,7 +75,7 @@ pub fn view(app: &App) -> Element<'_, Message> {
     let cards = lists.iter().filter_map(|playlist| {
       let id = playlist.id.clone()?;
       let count = playlist.tracks.len();
-      let menu_id = id.clone();
+      let list = ListRef::Playlist(id.clone());
       Some(card_with_context(
         app,
         Card {
@@ -87,7 +88,7 @@ pub fn view(app: &App) -> Element<'_, Message> {
           round: false,
           message: Message::Ui(UiMessage::OpenPlaylist(id)),
         },
-        move |position| Message::Ui(UiMessage::PlaylistMenu(menu_id.clone(), position)),
+        list_context(list),
       ))
     });
     let page = scrollable(wrap_cards(cards.collect()))

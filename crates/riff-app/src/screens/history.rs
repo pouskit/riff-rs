@@ -4,7 +4,7 @@
 //! tracks. The page scrolls as one block. See [`tokens::history_view`].
 
 use super::Screen;
-use super::common::{main_page, track_row};
+use super::common::{list_actions, main_page, track_row};
 use super::home::Roles;
 use super::library::{hint, outline_style};
 use crate::app::{App, Message};
@@ -13,7 +13,7 @@ use crate::theme::tokens::home as page;
 use crate::theme::tokens::local as button_metrics;
 use crate::theme::tokens::track_row::PITCH;
 use crate::theme::{fonts, tokens};
-use crate::ui::{ListId, UiMessage};
+use crate::ui::{ListId, ListRef, UiMessage};
 use crate::widgets::focus::focusable;
 use iced::alignment::Vertical;
 use iced::widget::{Column, button, container, responsive, row, space, text};
@@ -62,7 +62,9 @@ pub fn view(app: &App) -> Element<'_, Message> {
   let roles = Roles::of(app);
   responsive(move |size| {
     let shown = app.data.history.len();
+    let actions = list_actions(app, roles, ListRef::History, shown > 0, Vec::new());
     let header = row![
+      actions.spacing(button_metrics::LIST_BUTTONS_GAP),
       space().width(Fill),
       outline_button(
         app,

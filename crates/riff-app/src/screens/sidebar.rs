@@ -7,13 +7,13 @@
 
 use super::Screen;
 use super::chrome::tip;
-use super::common::playlist_cover_url;
+use super::common::{list_context, playlist_cover_url};
 use super::right_panel::{ellipsize, text_width};
 use crate::app::{App, Message};
 use crate::images::{ImageKey, SIZE_ROW};
 use crate::theme::tokens::{self, css as z, sidebar as sb};
 use crate::theme::{fonts, icons};
-use crate::ui::{ListId, PlayerMessage, SidebarTab, TrackCommand, UiMessage};
+use crate::ui::{ListId, ListRef, PlayerMessage, SidebarTab, TrackCommand, UiMessage};
 use crate::ui_ids::named;
 use crate::update::tab_title;
 use crate::user_data::Track;
@@ -734,7 +734,7 @@ fn playlists_feed<'a>(app: &'a App, c: Roles, rows: &mut Vec<Element<'a, Message
       playing: false,
       open: Message::Navigate(Screen::Liked),
       action: None,
-      context: None,
+      context: Some(Box::new(list_context(ListRef::Liked))),
     },
   ));
   for (at, track) in app.data.sidebar_pinned_tracks.iter().enumerate() {
@@ -787,9 +787,7 @@ fn playlists_feed<'a>(app: &'a App, c: Roles, rows: &mut Vec<Element<'a, Message
         playing: false,
         open: ui(UiMessage::OpenPlaylist(id.clone())),
         action: None,
-        context: Some(Box::new(move |position| {
-          ui(UiMessage::PlaylistMenu(id.clone(), position))
-        })),
+        context: Some(Box::new(list_context(ListRef::Playlist(id)))),
       },
     ));
   }
@@ -852,7 +850,9 @@ fn albums_feed<'a>(app: &'a App, c: Roles, rows: &mut Vec<Element<'a, Message>>)
         playing: false,
         open: ui(UiMessage::OpenSavedAlbum(at)),
         action: None,
-        context: None,
+        context: Some(Box::new(list_context(ListRef::Album(Box::new(
+          album.clone(),
+        ))))),
       },
     ));
   }
@@ -1132,21 +1132,6 @@ mod tests {
   use crate::settings::NativeSettings;
   use crate::user_data::Playlist;
   use crate::window::PersistedWindowState;
-  use std::sync::Once;
-
-  /// The embedded fonts, loaded before any measurement: a load by another test would change them midway.
-  fn load_fonts() {
-    static LOADED: Once = Once::new();
-    LOADED.call_once(|| {
-      let bytes = fonts::bytes();
-      let mut system = iced::advanced::graphics::text::font_system()
-        .write()
-        .expect("font system");
-      for font in bytes {
-        system.load_font(font);
-      }
-    });
-  }
 
   /// Width taken by the three tabs, and the width the bar of width `width` leaves them.
   fn tabs_and_room(labels: &[String; 3], padding: f32, width: f32) -> (f32, f32) {
@@ -1162,7 +1147,7 @@ mod tests {
 
   #[test]
   fn very_long_labels_are_cut_so_that_the_three_tabs_fit() {
-    load_fonts();
+    fonts::load_for_tests();
     let labels = [
       "Wiedergabelistensammlung der Woche",
       "Albumsammlungen und Zusammenstellungen",
@@ -1183,7 +1168,7 @@ mod tests {
 
   #[test]
   fn the_longest_tab_label_is_cut_first() {
-    load_fonts();
+    fonts::load_for_tests();
     let labels = ["The longest label a tab has ever had", "Albums", "Queue"].map(String::from);
     let width = z(256.0);
     let (cut, padding) = fit_tabs(labels.clone(), width);

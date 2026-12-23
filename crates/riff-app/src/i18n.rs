@@ -560,7 +560,6 @@ pub const UI_KEYS: &[&str] = &[
   "Per-track blur, opacity and fade",
   "Download",
   "Download all",
-  "Download all songs",
   "Download playlist",
   "Downloading",
   "Downloaded",
@@ -858,6 +857,13 @@ pub const UI_KEYS: &[&str] = &[
   "Missing",
   "Removed",
   "Does not start",
+  "Add to queue",
+  "Block artist",
+  "More options",
+  "Playing {count} tracks next",
+  "{count} tracks added to queue",
+  "No tracks to show",
+  "Failed to load album tracks",
 ];
 
 const ENGLISH: &str = "en";
@@ -1196,6 +1202,39 @@ mod tests {
       I18n::load("fr", &empty_cache()).t("Radio: {title}"),
       "Radio : {title}"
     );
+  }
+
+  #[test]
+  fn list_action_labels_are_translated() {
+    let keys = [
+      "Play",
+      "Shuffle",
+      "Radio",
+      "Play next",
+      "Add to queue",
+      "Start radio",
+      "Save album",
+      "Remove album",
+      "Download all",
+      "Export as JSON",
+      "Block artist",
+      "Unblock artist",
+      "More options",
+      "Playing {count} tracks next",
+      "{count} tracks added to queue",
+      "No tracks to show",
+      "Failed to load album tracks",
+    ];
+    for lang in ["fr", "ru", "uk"] {
+      let i18n = I18n::load(lang, &empty_cache());
+      for key in keys {
+        assert!(UI_KEYS.contains(&key), "{key} missing from UI_KEYS");
+        assert!(
+          i18n.translated(key).is_some(),
+          "{key} untranslated in {lang}"
+        );
+      }
+    }
   }
 
   #[test]

@@ -12,8 +12,8 @@ use crate::screens::Screen;
 use crate::settings::NativeSettings;
 use crate::stream::ResolveError;
 use crate::ui::{
-  ListId, Modal, PlayerMessage, QueueTab, ReplyTag, SidebarTab, TrackCommand, UiMessage,
-  VersionList,
+  ListCommand, ListId, ListRef, Modal, PlayerMessage, QueueTab, ReplyTag, SidebarTab, TrackCommand,
+  UiMessage, VersionList,
 };
 use crate::user_data::{
   DailyMix, DailyMixes, NewRelease, Playlist, SavedAlbum, SortMode, Track, UserData,
@@ -3080,6 +3080,8 @@ fn the_row_menu_has_the_entries_of_riff_for_its_list() {
       "Block artist"
     ]
   );
+  let items = &app.menu.as_ref().unwrap().items;
+  assert_ne!(items[2].icon, items[3].icon, "play next and add to queue");
   app.update(Message::CloseMenu);
   play_first(&mut app);
   ui(
@@ -3372,11 +3374,22 @@ fn deleting_a_playlist_asks_first() {
   assert_eq!(app.screen, Screen::Home);
 }
 
+/// A button of the open playlist page.
+fn playlist_button(app: &mut App, command: ListCommand) -> Vec<Effect> {
+  let list = ListRef::Playlist(app.ui.playlist_id.clone().unwrap());
+  ui(app, UiMessage::List(Box::new(list), command))
+}
+
+/// A button of the "Liked songs" page.
+fn liked_button(app: &mut App, command: ListCommand) -> Vec<Effect> {
+  ui(app, UiMessage::List(Box::new(ListRef::Liked), command))
+}
+
 #[test]
 fn playing_a_playlist_keeps_its_order_while_its_shuffle_is_off() {
   let mut app = app();
   let id = with_playlist(&mut app);
-  ui(&mut app, UiMessage::PlaylistPlay);
+  playlist_button(&mut app, ListCommand::Play);
   assert!(!app.player.shuffle && !app.data.shuffle);
   assert_eq!(ids(&app.player.queue), ["x", "y", "z"]);
   assert_eq!(app.player.scope, Some(format!("pl:{id}")));
@@ -3386,9 +3399,8 @@ fn playing_a_playlist_keeps_its_order_while_its_shuffle_is_off() {
 fn playing_a_playlist_with_shuffle_on_mixes_it_and_leaves_the_global_setting() {
   let mut app = app();
   let id = with_playlist(&mut app);
-  ui(&mut app, UiMessage::ListShuffleToggle);
+  playlist_button(&mut app, ListCommand::Shuffle);
   assert!(app.data.shuffle_on(&format!("pl:{id}")));
-  ui(&mut app, UiMessage::PlaylistPlay);
   assert!(app.player.shuffle && !app.data.shuffle);
   let mut queue = ids(&app.player.queue);
   queue.sort_unstable();
@@ -3400,11 +3412,10 @@ fn playing_a_shuffled_list_starts_on_an_unblocked_track_after_the_mix() {
   for _ in 0..20 {
     let mut app = app();
     let id = with_playlist(&mut app);
-    ui(&mut app, UiMessage::ListShuffleToggle);
-    assert!(app.data.shuffle_on(&format!("pl:{id}")));
     app.data.toggle_block_track(&track("x"));
     app.data.toggle_block_track(&track("y"));
-    ui(&mut app, UiMessage::PlaylistPlay);
+    playlist_button(&mut app, ListCommand::Shuffle);
+    assert!(app.data.shuffle_on(&format!("pl:{id}")));
     assert_eq!(current_id(&app), "z");
     assert_eq!(
       app.player.queue[app.player.index.unwrap()].id.as_deref(),
@@ -3418,7 +3429,7 @@ fn playing_a_list_starts_on_its_first_unblocked_track() {
   let mut app = app();
   with_playlist(&mut app);
   app.data.toggle_block_track(&track("x"));
-  ui(&mut app, UiMessage::PlaylistPlay);
+  playlist_button(&mut app, ListCommand::Play);
   assert_eq!(current_id(&app), "y");
   assert_eq!(app.player.index, Some(1));
 }
@@ -3430,7 +3441,7 @@ fn playing_a_fully_blocked_list_tells_it_and_starts_nothing() {
   for id in ["x", "y", "z"] {
     app.data.toggle_block_track(&track(id));
   }
-  let effects = ui(&mut app, UiMessage::PlaylistPlay);
+  let effects = playlist_button(&mut app, ListCommand::Play);
   assert!(app.player.current.is_none());
   assert!(app.player.queue.is_empty());
   assert!(matches!(
@@ -3448,37 +3459,30 @@ fn the_shuffle_of_a_list_does_not_touch_the_others() {
     .create_playlist("Q", tracks(&["u", "v"]), 2, 2)
     .unwrap();
   app.data.favorites = tracks(&["a", "b"]);
-  ui(&mut app, UiMessage::ListShuffleToggle);
+  playlist_button(&mut app, ListCommand::Shuffle);
   assert_eq!(app.data.shuffle_lists, [format!("pl:{first}")]);
   ui(&mut app, UiMessage::OpenPlaylist(second.clone()));
   assert!(!app.data.shuffle_on(&format!("pl:{second}")));
-  ui(&mut app, UiMessage::PlaylistPlay);
+  playlist_button(&mut app, ListCommand::Play);
   assert!(!app.player.shuffle);
-  app.update(Message::Navigate(Screen::Liked));
-  ui(&mut app, UiMessage::ListShuffleToggle);
+  liked_button(&mut app, ListCommand::Shuffle);
   assert!(app.data.shuffle_on(FAVORITES_SCOPE));
   assert_eq!(app.data.shuffle_lists.len(), 2);
-  ui(&mut app, UiMessage::ListShuffleToggle);
+  liked_button(&mut app, ListCommand::Play);
   assert!(!app.data.shuffle_on(FAVORITES_SCOPE) && app.data.shuffle_on(&format!("pl:{first}")));
 }
 
 #[test]
-fn the_list_shuffle_button_updates_the_player_only_for_the_playing_list() {
+fn a_row_clicked_after_the_buttons_follows_the_last_one() {
   let mut app = app();
-  let first = with_playlist(&mut app);
-  ui(&mut app, UiMessage::PlaylistPlay);
-  assert!(!app.player.shuffle);
-  let effects = ui(&mut app, UiMessage::ListShuffleToggle);
-  assert!(matches!(
-    effects.as_slice(),
-    [Effect::ScheduleSave(_), Effect::SaveResume(_)]
-  ));
+  with_playlist(&mut app);
+  playlist_button(&mut app, ListCommand::Shuffle);
+  ui(&mut app, UiMessage::RowActivated(ListId::Playlist, 1));
   assert!(app.player.shuffle);
-  let second = app.data.create_playlist("Q", tracks(&["u"]), 2, 2).unwrap();
-  ui(&mut app, UiMessage::OpenPlaylist(second));
-  ui(&mut app, UiMessage::ListShuffleToggle);
-  assert_eq!(app.player.scope, Some(format!("pl:{first}")));
-  assert!(app.player.shuffle, "the current queue is not this one");
+  playlist_button(&mut app, ListCommand::Play);
+  ui(&mut app, UiMessage::RowActivated(ListId::Playlist, 1));
+  assert!(!app.player.shuffle);
+  assert_eq!(ids(&app.player.queue), ["x", "y", "z"]);
 }
 
 #[test]
@@ -3503,7 +3507,7 @@ fn a_row_of_a_list_applies_the_flag_of_that_list() {
 fn the_playbar_toggle_follows_the_list_of_the_queue() {
   let mut app = app();
   app.data.favorites = tracks(&["a", "b"]);
-  ui(&mut app, UiMessage::FavoritesPlay);
+  liked_button(&mut app, ListCommand::Play);
   player(&mut app, PlayerMessage::ToggleShuffle);
   assert!(app.player.shuffle && app.data.shuffle_on(FAVORITES_SCOPE));
   assert!(!app.data.shuffle, "the global setting stays intact");
@@ -3517,7 +3521,7 @@ fn outside_a_list_the_global_shuffle_applies_again() {
   app.data.favorites = tracks(&["a", "b"]);
   app.data.shuffle_lists = vec![FAVORITES_SCOPE.to_string()];
   app.data.shuffle = false;
-  ui(&mut app, UiMessage::FavoritesPlay);
+  liked_button(&mut app, ListCommand::Shuffle);
   assert!(app.player.shuffle);
   let single = tracks(&["s"]).remove(0);
   ui(&mut app, UiMessage::SidebarPlayTrack(Box::new(single)));
@@ -3530,7 +3534,7 @@ fn outside_a_list_the_global_shuffle_applies_again() {
 fn deleting_a_playlist_forgets_its_shuffle() {
   let mut app = app();
   let id = with_playlist(&mut app);
-  ui(&mut app, UiMessage::ListShuffleToggle);
+  playlist_button(&mut app, ListCommand::Shuffle);
   app.data.shuffle_lists.push(FAVORITES_SCOPE.to_string());
   ui(&mut app, UiMessage::PlaylistDeleted(id));
   assert_eq!(app.data.shuffle_lists, [FAVORITES_SCOPE]);
@@ -3552,7 +3556,7 @@ fn playing_the_favorites_follows_the_displayed_order_while_shuffle_is_off() {
   let mut app = app();
   app.data.favorites = tracks(&["a", "b", "c"]);
   app.data.shuffle = true;
-  ui(&mut app, UiMessage::FavoritesPlay);
+  liked_button(&mut app, ListCommand::Play);
   assert!(
     !app.player.shuffle && app.data.shuffle,
     "global setting intact"
@@ -3568,8 +3572,7 @@ fn playing_the_favorites_follows_the_displayed_order_while_shuffle_is_off() {
 fn playing_the_favorites_with_shuffle_on_keeps_every_title() {
   let mut app = app();
   app.data.favorites = tracks(&["a", "b", "c", "d", "e"]);
-  app.data.shuffle_lists = vec![FAVORITES_SCOPE.to_string()];
-  ui(&mut app, UiMessage::FavoritesPlay);
+  liked_button(&mut app, ListCommand::Shuffle);
   assert!(app.player.shuffle);
   let mut queue: Vec<&str> = ids(&app.player.queue);
   assert_eq!(
@@ -3584,7 +3587,7 @@ fn playing_the_favorites_with_shuffle_on_keeps_every_title() {
 fn the_favorites_play_button_does_nothing_when_there_are_none() {
   let mut app = app();
   app.data.favorites.clear();
-  let effects = ui(&mut app, UiMessage::FavoritesPlay);
+  let effects = liked_button(&mut app, ListCommand::Play);
   assert!(
     !effects
       .iter()
@@ -3598,7 +3601,7 @@ fn the_favorites_play_button_does_nothing_when_there_are_none() {
 fn exporting_the_favorites_names_the_file_liked_songs() {
   let mut app = app();
   app.data.favorites = tracks(&["a", "b"]);
-  let effects = ui(&mut app, UiMessage::FavoritesExport);
+  let effects = liked_button(&mut app, ListCommand::Export);
   assert!(matches!(
     &effects[0],
     Effect::ExportPlaylist { name, content }
@@ -3612,7 +3615,8 @@ fn exporting_the_favorites_names_the_file_liked_songs() {
 fn exporting_a_playlist_prepares_its_file() {
   let mut app = app();
   let id = with_playlist(&mut app);
-  let effects = ui(&mut app, UiMessage::PlaylistExport(id));
+  assert_eq!(app.ui.playlist_id.as_deref(), Some(id.as_str()));
+  let effects = playlist_button(&mut app, ListCommand::Export);
   assert!(
     matches!(&effects[0], Effect::ExportPlaylist { name, content } if name == "P.json" && content.contains("\"app\": \"Riff\""))
   );
@@ -3696,7 +3700,7 @@ fn the_custom_liked_name_and_description_are_used_for_the_export() {
     &mut app,
     UiMessage::FavoritesDescription("Texte".to_string()),
   );
-  let effects = ui(&mut app, UiMessage::FavoritesExport);
+  let effects = liked_button(&mut app, ListCommand::Export);
   assert!(matches!(
     &effects[0],
     Effect::ExportPlaylist { name, content }
@@ -5973,7 +5977,7 @@ fn the_reply_of_a_stopped_radio_is_dropped() {
   let mut app = app();
   start_radio(&mut app, youtube_track("SXoQHp2cQQc"));
   let old = app.player.radio_gen;
-  ui(&mut app, UiMessage::FavoritesPlay);
+  liked_button(&mut app, ListCommand::Play);
   let reply = json!({ "success": true, "tracks": tracks(&["o1"]) });
   ui(
     &mut app,
@@ -6076,7 +6080,7 @@ fn playing_a_list_ends_the_track_radio() {
     &mut app,
     json!({ "continuation": "TOKEN_1", "tracks": tracks(&["n1"]) }),
   );
-  ui(&mut app, UiMessage::FavoritesPlay);
+  liked_button(&mut app, ListCommand::Play);
   assert!(!app.player.radio);
   assert!(app.player.radio_seed.is_none() && app.player.radio_continuation.is_none());
 }
@@ -6990,9 +6994,7 @@ fn a_batch_download_uses_the_version_chosen_elsewhere() {
   let mut heard = track("b");
   heard.set_chosen_video(Some("bbbbbbbbbbb"));
   app.data.history.push(heard);
-  app.update(Message::Download(
-    crate::download_ui::DownloadMessage::OpenAllFavorites,
-  ));
+  liked_button(&mut app, ListCommand::DownloadAll);
   let batch = app.ui.download.batch.as_ref().expect("batch");
   let copy = batch
     .tracks

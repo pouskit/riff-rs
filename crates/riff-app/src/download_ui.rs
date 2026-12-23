@@ -2,7 +2,7 @@
 
 use crate::app::{App, Effect, Message};
 use crate::manage::{ToolsWhy, tools_status_read};
-use crate::ui::{ListId, Modal};
+use crate::ui::Modal;
 use crate::user_data::Track;
 use riff_audio::{AudioSettings, HqSettings};
 use riff_core::services::tools::Tool;
@@ -241,10 +241,6 @@ pub struct DownloadUi {
 #[derive(Debug, Clone)]
 pub enum DownloadMessage {
   Open(Box<Track>),
-  /// `Download all` of the open playlist.
-  OpenAll,
-  /// `Download all` of the liked tracks.
-  OpenAllFavorites,
   Tab(DownloadTab),
   Format(String),
   Quality(String),
@@ -320,35 +316,7 @@ impl App {
   }
 
   /// `openDownloadAllModal`: local tracks excluded, toast if none remain.
-  fn open_download_all(&mut self) -> Vec<Effect> {
-    let Some(playlist) = self
-      .ui
-      .playlist_id
-      .as_deref()
-      .and_then(|id| self.data.playlist(id))
-    else {
-      return Vec::new();
-    };
-    let tracks = playlist.tracks.clone();
-    let name = playlist
-      .name
-      .clone()
-      .unwrap_or_else(|| self.i18n.t("Playlist"));
-    self.open_download_batch(
-      name,
-      tracks,
-      "No remote tracks to download in this playlist",
-    )
-  }
-
-  /// Same window for the liked tracks, in displayed order.
-  fn open_download_favorites(&mut self) -> Vec<Effect> {
-    let tracks = self.list_as_queue(ListId::Favorites);
-    let name = self.liked_title();
-    self.open_download_batch(name, tracks, "No remote tracks to download in liked songs")
-  }
-
-  fn open_download_batch(
+  pub(crate) fn open_download_batch(
     &mut self,
     name: String,
     tracks: Vec<Track>,
@@ -550,8 +518,6 @@ impl App {
   pub fn update_download(&mut self, message: DownloadMessage) -> Vec<Effect> {
     match message {
       DownloadMessage::Open(track) => self.open_download(track),
-      DownloadMessage::OpenAll => self.open_download_all(),
-      DownloadMessage::OpenAllFavorites => self.open_download_favorites(),
       DownloadMessage::Tab(_) | DownloadMessage::ToggleEffects(_)
         if self.ui.download.batch.is_some() =>
       {
@@ -727,6 +693,7 @@ mod tests {
   use crate::app::Message;
   use crate::i18n::I18n;
   use crate::settings::NativeSettings;
+  use crate::ui::{ListCommand, ListRef, UiMessage};
   use crate::window::PersistedWindowState;
 
   /// With its tools installed: nothing to ask before a download.
@@ -1131,13 +1098,20 @@ mod tests {
     }
   }
 
+  fn download_all(app: &mut App, list: ListRef) -> Vec<Effect> {
+    app.update(Message::Ui(UiMessage::List(
+      Box::new(list),
+      ListCommand::DownloadAll,
+    )))
+  }
+
   /// Playlist opened in detail, then `Download all`.
   fn open_all(app: &mut App, tracks: Vec<Track>) -> Vec<Effect> {
     static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
     let unique = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     let id = app.data.create_playlist("P", tracks, 1, unique).unwrap();
-    app.ui.playlist_id = Some(id);
-    send(app, DownloadMessage::OpenAll)
+    app.ui.playlist_id = Some(id.clone());
+    download_all(app, ListRef::Playlist(id))
   }
 
   fn remote(ids: &[&str]) -> Vec<Track> {
@@ -1185,7 +1159,7 @@ mod tests {
     let mut tracks = remote(&["a", "b"]);
     tracks.insert(1, named("c", Some("local")));
     app.data.favorites = tracks;
-    send(&mut app, DownloadMessage::OpenAllFavorites);
+    download_all(&mut app, ListRef::Liked);
     let batch = app.ui.download.batch.as_ref().unwrap();
     let ids: Vec<_> = batch.tracks.iter().map(|t| t.id.as_deref()).collect();
     assert_eq!(ids, [Some("a"), Some("b")]);
@@ -1197,7 +1171,7 @@ mod tests {
   fn download_all_of_local_only_favorites_shows_a_toast() {
     let mut app = app();
     app.data.favorites = vec![named("c", Some("local"))];
-    let effects = send(&mut app, DownloadMessage::OpenAllFavorites);
+    let effects = download_all(&mut app, ListRef::Liked);
     assert_eq!(
       toast_of(&effects).map(|(text, _)| text),
       Some("No remote tracks to download in liked songs")

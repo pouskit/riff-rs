@@ -208,5 +208,20 @@
  "Downloading...": "Téléchargement...",
  "Download failed": "Échec du téléchargement",
  "Download": "Télécharger",
- "yt-dlp and ffmpeg": "yt-dlp et ffmpeg"
+ "yt-dlp and ffmpeg": "yt-dlp et ffmpeg",
+ "Play": "Lecture",
+ "Shuffle": "Aléatoire",
+ "Radio": "Radio",
+ "Add to queue": "Ajouter à la file d'attente",
+ "Save album": "Enregistrer l'album",
+ "Remove album": "Retirer l'album",
+ "Download all": "Tout télécharger",
+ "Export as JSON": "Exporter en JSON",
+ "Block artist": "Bloquer l'artiste",
+ "Unblock artist": "Débloquer l'artiste",
+ "More options": "Plus d'options",
+ "Playing {count} tracks next": "{count} titres seront lus ensuite",
+ "{count} tracks added to queue": "{count} titres ajoutés à la file d'attente",
+ "No tracks to show": "Aucun titre à afficher",
+ "Failed to load album tracks": "Impossible de charger les titres de l'album"
 }

@@ -2,7 +2,7 @@ use super::*;
 use crate::app::Message;
 use crate::download_ui::DownloadMessage;
 use crate::i18n::I18n;
-use crate::ui::UiMessage;
+use crate::ui::{ListCommand, ListRef, UiMessage};
 use crate::user_data::Playlist;
 use crate::window::PersistedWindowState;
 use riff_core::events::CoreEvent;
@@ -1845,7 +1845,10 @@ fn a_whole_list_asks_once() {
   let mut app = app();
   tools_read(&mut app, false, false);
   app.data.favorites = vec![(*online_track()).clone(), (*online_track()).clone()];
-  download(&mut app, DownloadMessage::OpenAllFavorites);
+  app.update(Message::Ui(UiMessage::List(
+    Box::new(ListRef::Liked),
+    ListCommand::DownloadAll,
+  )));
   assert_eq!(downloads(&download(&mut app, DownloadMessage::Start)), 0);
   tools_read(&mut app, false, false);
   assert_eq!(app.ui.modal, Some(Modal::Tools));

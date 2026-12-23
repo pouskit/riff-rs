@@ -206,7 +206,6 @@
  "Default art": "Стандартная картинка",
  "Custom banner effects": "Свои эффекты баннера",
  "Per-track blur, opacity and fade": "Размытие, прозрачность и затухание для этого трека",
- "Download all songs": "Скачать все треки",
  "Download playlist": "Скачать плейлист",
  "Downloading": "Скачивание",
  "Downloaded": "Скачано",
@@ -526,5 +525,10 @@
  "Does not start": "Не запускается",
  "Downloading...": "Скачивание...",
  "Download failed": "Ошибка скачивания",
- "yt-dlp and ffmpeg": "yt-dlp и ffmpeg"
+ "yt-dlp and ffmpeg": "yt-dlp и ffmpeg",
+ "More options": "Ещё",
+ "Playing {count} tracks next": "Треков будет воспроизведено следующими: {count}",
+ "{count} tracks added to queue": "Треков добавлено в очередь: {count}",
+ "No tracks to show": "Нет треков",
+ "Failed to load album tracks": "Не удалось загрузить треки альбома"
 }

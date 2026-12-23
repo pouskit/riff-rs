@@ -144,7 +144,6 @@
  "Custom banner effects": "Власні ефекти банера",
  "Per-track blur, opacity and fade": "Розмиття, прозорість і згасання для цього треку",
  "Download": "Завантажити",
- "Download all songs": "Завантажити всі треки",
  "Download playlist": "Завантажити плейлист",
  "Downloading": "Завантаження",
  "Downloaded": "Завантажено",
@@ -466,5 +465,12 @@
  "Does not start": "Не запускається",
  "Downloading...": "Завантаження...",
  "Download failed": "Помилка завантаження",
- "yt-dlp and ffmpeg": "yt-dlp і ffmpeg"
+ "yt-dlp and ffmpeg": "yt-dlp і ffmpeg",
+ "More options": "Ще",
+ "Playing {count} tracks next": "Треків буде відтворено наступними: {count}",
+ "{count} tracks added to queue": "Треків додано в чергу: {count}",
+ "No tracks to show": "Немає треків",
+ "Failed to load album tracks": "Не вдалося завантажити треки альбому",
+ "Add to queue": "Додати в чергу",
+ "Block artist": "Заблокувати виконавця"
 }

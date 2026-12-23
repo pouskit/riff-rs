@@ -29,8 +29,8 @@ use riff_app::manage::{FolderKind, ManageMessage};
 use riff_app::prefs::SettingsMessage;
 use riff_app::screens::Screen;
 use riff_app::theme::fonts::UiFont;
-use riff_app::ui::{HomeRow, TrackCommand, UiMessage};
-use riff_app::user_data::{SongMixes, Track};
+use riff_app::ui::{HomeRow, ReplyTag, TrackCommand, UiMessage};
+use riff_app::user_data::{SavedAlbum, SongMixes, Track};
 use std::path::Path;
 use std::time::Duration;
 
@@ -921,4 +921,198 @@ fn first_launch_tools() {
   d.send(tools_reply("broken", "installed", "idle", 0));
   d.hover(NEUTRAL);
   d.snap("settings-storage");
+}
+
+/// `drive_app` with a saved album, local files and history, the albums and local files shown.
+fn library_app() -> riff_app::app::App {
+  let mut app = drive_app();
+  app.settings.show_albums = true;
+  app.settings.show_local = true;
+  app.data.saved_albums = vec![saved_album()];
+  app.data.local_files = app.data.favorites[..8].to_vec();
+  for track in &mut app.data.local_files {
+    track.album = Some("Home recordings".to_string());
+    track.platform = Some("local".to_string());
+  }
+  app
+}
+
+fn saved_album() -> SavedAlbum {
+  SavedAlbum {
+    id: Some("alb-1".to_string()),
+    title: Some("Discovery".to_string()),
+    artist: Some("Daft Punk".to_string()),
+    year: Some("2013".to_string()),
+    ..SavedAlbum::default()
+  }
+}
+
+fn menu_labels(d: &Driver) -> Vec<String> {
+  let menu = d.app.menu.as_ref().expect("an open menu");
+  menu.items.iter().map(|item| item.label.clone()).collect()
+}
+
+#[test]
+#[ignore]
+fn list_actions() {
+  let mut d = Driver::new("list_actions", library_app());
+  let small = Size::new(1280.0, 720.0);
+  let both = |d: &mut Driver, page: &str| {
+    d.advance(SETTLE);
+    d.leave();
+    d.snap_crop(page, Rectangle::with_size(SIZE));
+    d.resize(small);
+    d.advance(SETTLE);
+    let names = d.visible_names();
+    let more = names.iter().find(|(name, _)| name == "list-more");
+    let (_, more) = more.expect("the \"...\" button at 1280 x 720");
+    assert!(
+      more.x + more.width <= small.width && more.y + more.height <= small.height,
+      "{page}: {more:?}"
+    );
+    d.snap_crop(&format!("{page}-720"), Rectangle::with_size(small));
+    d.resize(SIZE);
+    d.advance(SETTLE);
+  };
+
+  // The sidebar row of a saved album: right click, then "Play next" waits for the tracks.
+  d.click_text("Albums");
+  d.advance(SETTLE);
+  d.right_click_text("Discovery");
+  d.advance(SETTLE);
+  d.snap_crop("menu-sidebar-album", Rectangle::with_size(SIZE));
+  assert!(menu_labels(&d).contains(&"Remove album".to_string()));
+  d.take_effects();
+  d.click_text("Play next");
+  assert!(d.take_effects().iter().any(
+    |effect| matches!(effect, Effect::CoreJson { path, .. } if *path == "/api/albums/tracks")
+  ));
+
+  d.send(Message::Ui(UiMessage::OpenAlbum(Box::new(saved_album()))));
+  d.advance(SETTLE);
+  d.snap("album-loading");
+  let run = d.app.ui.album.run;
+  let tracks: Vec<serde_json::Value> = (1..=13)
+    .map(|rank| {
+      serde_json::json!({
+        "id": format!("ram-{rank}"),
+        "title": format!("Memory {rank}"),
+        "url": format!("https://exemple.invalid/ram-{rank}"),
+        "duration": 200,
+      })
+    })
+    .collect();
+  d.send(Message::Ui(UiMessage::Reply(
+    ReplyTag::AlbumTracks { run },
+    Ok(serde_json::json!({ "success": true, "tracks": tracks })),
+  )));
+  d.advance(SETTLE);
+  d.click_text("Play");
+  assert_eq!(d.app.player.queue.len(), 13);
+  assert_eq!(d.app.player.scope.as_deref(), Some("album:alb-1"));
+  d.click_text("Shuffle");
+  assert!(d.app.player.shuffle && d.app.data.shuffle_lists.is_empty());
+
+  // "..." opens at the pointer.
+  let more = d.center("list-more");
+  d.click_id("list-more");
+  let menu = d.app.menu.as_ref().expect("the menu of the album");
+  assert!((menu.position.x - more.x).abs() < 1.0 && (menu.position.y - more.y).abs() < 1.0);
+  d.advance(SETTLE);
+  d.snap_crop("menu", Rectangle::with_size(SIZE));
+  d.escape();
+  assert!(d.app.menu.is_none());
+
+  both(&mut d, "album");
+
+  let artist = d.app.data.favorites[0].artist_text();
+  d.send(Message::Ui(UiMessage::OpenArtist(artist.clone())));
+  d.advance(SETTLE);
+  d.snap("artist-loading");
+  d.app.ui.artist.tracks = d.app.data.favorites[..8].to_vec();
+  d.app.ui.artist.loading = false;
+  d.app.ui.artist.bio = "A band.".to_string();
+  both(&mut d, "artist");
+  d.click_id("list-more");
+  assert!(menu_labels(&d).contains(&"Block artist".to_string()));
+  d.click_text("Block artist");
+  assert!(d.app.data.is_artist_blocked(&artist));
+  d.click_id("list-more");
+  assert!(menu_labels(&d).contains(&"Unblock artist".to_string()));
+  d.click_text("Unblock artist");
+  assert!(!d.app.data.is_artist_blocked(&artist));
+
+  for (page, screen, scope) in [
+    ("liked", Screen::Liked, "favorites"),
+    ("local", Screen::Library, "local"),
+    ("history", Screen::History, "history"),
+  ] {
+    d.send(Message::Navigate(screen));
+    d.advance(SETTLE);
+    d.click_text("Play");
+    assert_eq!(d.app.player.scope.as_deref(), Some(scope), "{page}");
+    both(&mut d, page);
+  }
+
+  d.send(Message::Ui(UiMessage::OpenPlaylist("pl-1".to_string())));
+  d.advance(SETTLE);
+  d.click_text("Shuffle");
+  assert!(d.app.data.shuffle_on("pl:pl-1"));
+  d.click_text("Play");
+  assert!(!d.app.data.shuffle_on("pl:pl-1"));
+  both(&mut d, "playlist");
+
+  // Cards: home tile, playlists page, saved albums page, local albums.
+  d.send(Message::Navigate(Screen::Home));
+  d.advance(SETTLE);
+  d.right_click_text("Liked songs");
+  assert!(menu_labels(&d).contains(&"Export as JSON".to_string()));
+  d.advance(SETTLE);
+  d.snap("menu-home-tile");
+  d.escape();
+  d.click_text("Playlists");
+  d.advance(SETTLE);
+  d.right_click_text("Concentration");
+  assert!(menu_labels(&d).contains(&"Download all".to_string()));
+  d.escape();
+  for (screen, card) in [
+    (Screen::Playlists, "Night road"),
+    (Screen::Albums, "Discovery"),
+    (Screen::Library, "Home recordings"),
+  ] {
+    d.send(Message::Navigate(screen));
+    d.advance(SETTLE);
+    d.right_click_text(card);
+    assert!(
+      menu_labels(&d).contains(&"Start radio".to_string()),
+      "{card}"
+    );
+    d.escape();
+  }
+
+  // French labels, the longest ones.
+  d.app.i18n = I18n::load("fr", Path::new("absent")).into();
+  d.send(Message::Ui(UiMessage::OpenAlbum(Box::new(saved_album()))));
+  let run = d.app.ui.album.run;
+  d.send(Message::Ui(UiMessage::Reply(
+    ReplyTag::AlbumTracks { run },
+    Ok(serde_json::json!({ "success": true, "tracks": tracks })),
+  )));
+  both(&mut d, "album-fr");
+  d.send(Message::Ui(UiMessage::OpenArtist(artist)));
+  d.app.ui.artist.tracks = d.app.data.favorites[..8].to_vec();
+  d.app.ui.artist.loading = false;
+  d.app.ui.artist.bio = "A band.".to_string();
+  both(&mut d, "artist-fr");
+  d.send(Message::Navigate(Screen::Liked));
+  both(&mut d, "liked-fr");
+  d.send(Message::Ui(UiMessage::OpenPlaylist("pl-1".to_string())));
+  both(&mut d, "playlist-fr");
+  d.send(Message::Navigate(Screen::Library));
+  both(&mut d, "local-fr");
+  d.send(Message::Navigate(Screen::History));
+  both(&mut d, "history-fr");
+  d.click_id("list-more");
+  d.advance(SETTLE);
+  d.snap_crop("menu-fr", Rectangle::with_size(SIZE));
 }

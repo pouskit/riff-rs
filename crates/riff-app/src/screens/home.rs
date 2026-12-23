@@ -7,6 +7,7 @@
 //! Riff: here, a gradient of the page color placed over it.
 
 use super::chrome::{tip, tips};
+use super::common::list_context;
 use super::window_frame::overlay;
 use crate::app::{App, Message};
 use crate::images::{ImageKey, SIZE_CARD, SIZE_ROW};
@@ -14,9 +15,10 @@ use crate::prefs::{BoolKey, SettingsMessage};
 use crate::song_mixes::SONG_MIX_MIN;
 use crate::theme::tokens::home as metrics;
 use crate::theme::{fonts, icons, tokens};
-use crate::ui::{HomeRow, ListId, PlayerMessage, UiMessage};
+use crate::ui::{HomeRow, ListId, ListRef, PlayerMessage, UiMessage};
 use crate::ui_ids::named;
-use crate::user_data::{DailyMix, Track};
+use crate::update::mix_summary;
+use crate::user_data::{DailyMix, SavedAlbum, Track};
 use crate::visuals::state::bezier_ease;
 use crate::widgets::button::outline;
 use crate::widgets::focus::focusable;
@@ -588,6 +590,8 @@ struct Card {
   message: Option<Message>,
   /// "Play" button placed on the cover, shown on hover only.
   play: Option<Message>,
+  /// Album of the context menu.
+  menu: Option<ListRef>,
 }
 
 /// `.explicit-badge`: 14 px square, 9 px "E" (`styles.css:9434`).
@@ -674,14 +678,16 @@ fn card<'a>(app: &App, roles: Roles, spec: Card) -> Element<'a, Message> {
     .style(|_, _| button::Style::default())
     .on_press(message.clone());
   let (row_id, index) = (spec.row, spec.index);
-  mouse_area(
-    focusable(widget)
-      .on_activate(Some(message))
-      .radius(metrics::COVER_RADIUS),
-  )
-  .on_enter(ui(UiMessage::HomeHover(row_id, index, true)))
-  .on_exit(ui(UiMessage::HomeHover(row_id, index, false)))
-  .into()
+  let mut entry = focusable(widget)
+    .on_activate(Some(message))
+    .radius(metrics::COVER_RADIUS);
+  if let Some(list) = spec.menu {
+    entry = entry.on_context(list_context(list));
+  }
+  mouse_area(entry)
+    .on_enter(ui(UiMessage::HomeHover(row_id, index, true)))
+    .on_exit(ui(UiMessage::HomeHover(row_id, index, false)))
+    .into()
 }
 
 /// Round "Play" button of a card: `primary`, `on-primary` layer at 8 % on hover and 12 % on press, no transition.
@@ -1021,6 +1027,7 @@ fn made_section<'a>(app: &'a App, roles: Roles) -> Option<Element<'a, Message>> 
           explicit: false,
           message: Some(Message::Player(PlayerMessage::PlayMyWave)),
           play: None,
+          menu: None,
         }
       } else if let Some(mix) = mixes.get(index - first) {
         Card {
@@ -1035,6 +1042,7 @@ fn made_section<'a>(app: &'a App, roles: Roles) -> Option<Element<'a, Message>> 
           explicit: false,
           message: Some(ui(UiMessage::OpenMix(index - first))),
           play: Some(ui(UiMessage::PlayMix(index - first))),
+          menu: Some(ListRef::Album(Box::new(mix_summary(mix, index - first)))),
         }
       } else {
         Card {
@@ -1046,6 +1054,7 @@ fn made_section<'a>(app: &'a App, roles: Roles) -> Option<Element<'a, Message>> 
           explicit: false,
           message: None,
           play: None,
+          menu: None,
         }
       };
       card(app, roles, spec)
@@ -1098,6 +1107,8 @@ struct Tile {
   title: String,
   sub: Option<String>,
   message: Message,
+  /// Playlist of the context menu.
+  menu: Option<ListRef>,
 }
 
 fn tile<'a>(app: &App, roles: Roles, spec: Tile) -> Element<'a, Message> {
@@ -1188,14 +1199,16 @@ fn tile<'a>(app: &App, roles: Roles, spec: Tile) -> Element<'a, Message> {
     })
     .on_press(spec.message.clone());
   let index = spec.index;
-  mouse_area(
-    focusable(widget)
-      .on_activate(Some(spec.message))
-      .radius(metrics::TILE_RADIUS),
-  )
-  .on_enter(ui(UiMessage::HomeHover(HomeRow::Quick, index, true)))
-  .on_exit(ui(UiMessage::HomeHover(HomeRow::Quick, index, false)))
-  .into()
+  let mut entry = focusable(widget)
+    .on_activate(Some(spec.message))
+    .radius(metrics::TILE_RADIUS);
+  if let Some(list) = spec.menu {
+    entry = entry.on_context(list_context(list));
+  }
+  mouse_area(entry)
+    .on_enter(ui(UiMessage::HomeHover(HomeRow::Quick, index, true)))
+    .on_exit(ui(UiMessage::HomeHover(HomeRow::Quick, index, false)))
+    .into()
 }
 
 /// `renderQuickAccess`: "Liked songs", up to five recent tracks, then playlists to
@@ -1213,6 +1226,7 @@ fn quick_tiles(app: &App) -> Vec<Tile> {
     title: app.liked_title(),
     sub: (favorites > 0).then(|| format!("{favorites} songs")),
     message: Message::Navigate(crate::screens::Screen::Liked),
+    menu: Some(ListRef::Liked),
   }];
   let recent = app.recent_tracks();
   for (index, track) in recent.iter().enumerate() {
@@ -1222,6 +1236,7 @@ fn quick_tiles(app: &App) -> Vec<Tile> {
       title: track.title_text().to_string(),
       sub: Some(track.artist_text()),
       message: ui(UiMessage::RowActivated(ListId::Recent, index)),
+      menu: None,
     });
   }
   if recent.len() < QUICK_TILES {
@@ -1237,6 +1252,7 @@ fn quick_tiles(app: &App) -> Vec<Tile> {
         message: ui(UiMessage::OpenPlaylist(
           playlist.id.clone().unwrap_or_default(),
         )),
+        menu: playlist.id.clone().map(ListRef::Playlist),
       });
     }
   }
@@ -1325,6 +1341,7 @@ fn trending_section<'a>(app: &'a App, roles: Roles) -> Option<Element<'a, Messag
             explicit: show_explicit && track.is_explicit(),
             message: Some(ui(UiMessage::RowActivated(ListId::Trending, index))),
             play: None,
+            menu: None,
           },
         )
       },
@@ -1651,6 +1668,12 @@ fn releases_section<'a>(app: &'a App, roles: Roles) -> Option<Element<'a, Messag
           explicit: false,
           message: Some(ui(UiMessage::OpenRelease(release.rgid.clone()))),
           play: None,
+          menu: Some(ListRef::Album(Box::new(SavedAlbum {
+            title: Some(release.title.clone()),
+            artist: Some(release.artist.clone()),
+            kind: Some(release.primary_type.clone()).filter(|kind| !kind.is_empty()),
+            ..SavedAlbum::default()
+          }))),
         },
       )
     },

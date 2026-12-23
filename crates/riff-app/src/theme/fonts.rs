@@ -206,6 +206,21 @@ fn alias_missing_weights(db: &mut Database, family: &str) {
   }
 }
 
+/// The embedded fonts, loaded before a test measures a text: a load by another test would change it midway.
+#[cfg(test)]
+pub(crate) fn load_for_tests() {
+  static LOADED: Once = Once::new();
+  LOADED.call_once(|| {
+    let bytes = bytes();
+    let mut system = iced::advanced::graphics::text::font_system()
+      .write()
+      .expect("font system");
+    for font in bytes {
+      system.load_font(font);
+    }
+  });
+}
+
 #[cfg(test)]
 mod tests {
   use super::*;
