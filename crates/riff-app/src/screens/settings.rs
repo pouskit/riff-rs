@@ -2242,7 +2242,7 @@ fn replica_icon(list: OrderList, id: &str) -> &'static str {
     (OrderList::Sidebar, _) => icons::SECTION_HOME,
     (OrderList::Home, "sp-made-sec") => icons::SECTION_FOR_YOU,
     (OrderList::Home, "sp-songs-sec") => icons::MUSIC_NOTE,
-    (OrderList::Home, "sp-quick-sec") => icons::SECTION_HOME,
+    (OrderList::Home, "sp-quick-sec") => icons::HISTORY,
     (OrderList::Home, "sp-trend-sec") => icons::SECTION_TRENDING,
     (OrderList::Home, _) => icons::SECTION_ARTISTS,
   }

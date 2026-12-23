@@ -137,7 +137,6 @@ pub const UI_KEYS: &[&str] = &[
   "Hide top titlebar",
   "High",
   "Highlight buttons",
-  "Home / Quick picks",
   "Home sections",
   "Home layout",
   "Hue",

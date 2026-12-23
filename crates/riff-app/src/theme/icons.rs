@@ -118,6 +118,7 @@ pub const SEARCH_ERROR: &str = "\u{f043}";
 pub const SB_FOLDER: &str = "\u{f044}";
 /// Folder with "+" of the "Add folder" button of "My files" (`index.html:673`, `app.js:12799`).
 pub const LOCAL_ADD_FOLDER: &str = "\u{f045}";
+pub const SP_DISCOVER: &str = "\u{f046}";
 /// Arrow of `#btn-back-album` (`index.html:772`).
 pub const ALBUM_BACK: &str = "\u{f080}";
 /// Thumbs of `#btn-dm-like` and `#btn-dm-dislike` (`index.html:779`).
@@ -254,6 +255,7 @@ const SPECS: &[Spec] = &[
   spec!(LYRICS_FULLSCREEN, "rp-fullscreen", 16.0),
   spec!(COVER_FALLBACK, "rp-cover-fallback", 36.0),
   spec!(SP_REFRESH, "sp-refresh", 16.0),
+  spec!(SP_DISCOVER, "sp-discover", 16.0),
   spec!(SP_COVER_EMPTY, "sp-cover-empty", 24.0),
   spec!(SP_PLAYS, "sp-plays", 10.0),
   spec!(SH_REMOVE, "sh-remove", 14.0),

@@ -22,7 +22,7 @@ use crate::widgets::focus::focusable;
 use crate::widgets::view_transition::view_transition;
 use iced::alignment::{Horizontal, Vertical};
 use iced::widget::scrollable::{Direction, Scrollbar};
-use iced::widget::text::{LineHeight, Wrapping};
+use iced::widget::text::{LineHeight, Shaping, Wrapping};
 use iced::widget::{
   Column, Row, button, column, container, image, mouse_area, responsive, row, scrollable, space,
   stack, text,
@@ -219,10 +219,17 @@ fn banner(app: &App) -> Element<'_, Message> {
 pub const FEED_ID: &str = "sidebar-library-feed";
 
 /// `.sb-horiz-tab` tab: background on hover and when active, 32 x 3 px underline under the active one.
-fn tab(app: &App, c: Roles, value: SidebarTab, padding_x: f32) -> Element<'_, Message> {
+fn tab<'a>(
+  app: &App,
+  c: Roles,
+  value: SidebarTab,
+  label: String,
+  padding_x: f32,
+) -> Element<'a, Message> {
   let active = app.ui.sidebar_tab == value;
-  let label = text(app.i18n.t(tab_title(value)))
+  let label = text(label)
     .size(sb::TAB_TEXT)
+    .shaping(Shaping::Advanced)
     .font(if active {
       fonts::SEMIBOLD
     } else {
@@ -285,11 +292,39 @@ fn tab(app: &App, c: Roles, value: SidebarTab, padding_x: f32) -> Element<'_, Me
 
 const TABS: [SidebarTab; 3] = [SidebarTab::Playlists, SidebarTab::Albums, SidebarTab::Queue];
 
+/// Room left to the three labels and their padding in the bar of width `width`.
+fn tabs_room(width: f32) -> f32 {
+  width - 2.0 * z(12.0) - 2.0 * sb::TABS_PADDING_X - 2.0 * sb::TABS_GAP
+}
+
 /// Horizontal padding of the tabs: `TAB_PADDING_X`, reduced when the labels (`texts`: sum of the
 /// widths in the active weight) leave less room in the bar of width `width`.
 fn tabs_padding_x(texts: f32, width: f32) -> f32 {
-  let available = width - 2.0 * z(12.0) - 2.0 * sb::TABS_PADDING_X - 2.0 * sb::TABS_GAP;
-  ((available - texts) / (2.0 * TABS.len() as f32)).clamp(0.0, sb::TAB_PADDING_X)
+  ((tabs_room(width) - texts) / (2.0 * TABS.len() as f32)).clamp(0.0, sb::TAB_PADDING_X)
+}
+
+/// Width above which a label is cut so that labels of widths `widths` hold in `room`: the longest
+/// is cut first, down to the next one, then both together. Infinite when they all hold.
+fn label_cap(mut widths: [f32; 3], mut room: f32) -> f32 {
+  widths.sort_by(f32::total_cmp);
+  for (at, width) in widths.into_iter().enumerate() {
+    let share = room / (widths.len() - at) as f32;
+    if width > share {
+      return share;
+    }
+    room -= width;
+  }
+  f32::INFINITY
+}
+
+/// Labels and horizontal padding of the tabs: once the padding is gone, the labels are cut with "…".
+fn fit_tabs(labels: [String; 3], width: f32) -> ([String; 3], f32) {
+  let measure = |label: &String| text_width(label, sb::TAB_TEXT, fonts::SEMIBOLD);
+  let widths = labels.each_ref().map(measure);
+  let cap = label_cap(widths, tabs_room(width));
+  let labels = labels.map(|label| ellipsize(&label, sb::TAB_TEXT, fonts::SEMIBOLD, cap));
+  let texts = labels.iter().map(measure).sum();
+  (labels, tabs_padding_x(texts, width))
 }
 
 fn rule<'a>(color: Color) -> Element<'a, Message> {
@@ -717,6 +752,7 @@ fn playlists_feed<'a>(app: &'a App, c: Roles, rows: &mut Vec<Element<'a, Message
       Some(unpin),
     ));
   }
+  rows.push(screen_link(app, c, Screen::Playlists));
   for playlist in &app.data.playlists {
     let Some(id) = playlist.id.clone() else {
       continue;
@@ -728,7 +764,7 @@ fn playlists_feed<'a>(app: &'a App, c: Roles, rows: &mut Vec<Element<'a, Message
       c,
       Dim::NORMAL,
       rows.len(),
-      rows.len(),
+      rows.len() - 1,
       Entry {
         cover: art(
           app,
@@ -757,7 +793,6 @@ fn playlists_feed<'a>(app: &'a App, c: Roles, rows: &mut Vec<Element<'a, Message
       },
     ));
   }
-  rows.push(screen_link(app, c, Screen::Playlists));
   if app.dev.is_some() {
     rows.push(screen_link(app, c, Screen::Dev));
   }
@@ -1042,20 +1077,21 @@ fn bottom_bar(app: &App, c: Roles) -> Element<'_, Message> {
 /// Expanded sidebar, `width` in screen pixels.
 pub fn expanded(app: &App, width: f32) -> Element<'_, Message> {
   let c = Roles::of(app);
-  let texts: f32 = TABS
-    .iter()
-    .map(|&value| text_width(&app.i18n.t(tab_title(value)), sb::TAB_TEXT, fonts::SEMIBOLD))
-    .sum();
-  let padding_x = tabs_padding_x(texts, width);
+  let (labels, padding_x) = fit_tabs(TABS.map(|value| app.i18n.t(tab_title(value))), width);
   let tabs = column![
-    row(TABS.iter().map(|&value| tab(app, c, value, padding_x)))
-      .spacing(sb::TABS_GAP)
-      .padding(Padding {
-        top: sb::TABS_PADDING_TOP,
-        right: sb::TABS_PADDING_X,
-        bottom: 0.0,
-        left: sb::TABS_PADDING_X,
-      }),
+    row(
+      TABS
+        .into_iter()
+        .zip(labels)
+        .map(|(value, label)| tab(app, c, value, label, padding_x))
+    )
+    .spacing(sb::TABS_GAP)
+    .padding(Padding {
+      top: sb::TABS_PADDING_TOP,
+      right: sb::TABS_PADDING_X,
+      bottom: 0.0,
+      left: sb::TABS_PADDING_X,
+    }),
     rule(faded(c.outline_variant, sb::TABS_RULE_SHARE))
   ];
   let library = column![tabs, feed(app, c), bottom_bar(app, c)]
@@ -1092,6 +1128,104 @@ pub fn expanded(app: &App, width: f32) -> Element<'_, Message> {
 #[cfg(test)]
 mod tests {
   use super::*;
+  use crate::i18n::I18n;
+  use crate::settings::NativeSettings;
+  use crate::user_data::Playlist;
+  use crate::window::PersistedWindowState;
+  use std::sync::Once;
+
+  /// The embedded fonts, loaded before any measurement: a load by another test would change them midway.
+  fn load_fonts() {
+    static LOADED: Once = Once::new();
+    LOADED.call_once(|| {
+      let bytes = fonts::bytes();
+      let mut system = iced::advanced::graphics::text::font_system()
+        .write()
+        .expect("font system");
+      for font in bytes {
+        system.load_font(font);
+      }
+    });
+  }
+
+  /// Width taken by the three tabs, and the width the bar of width `width` leaves them.
+  fn tabs_and_room(labels: &[String; 3], padding: f32, width: f32) -> (f32, f32) {
+    let texts: f32 = labels
+      .iter()
+      .map(|label| text_width(label, sb::TAB_TEXT, fonts::SEMIBOLD))
+      .sum();
+    (
+      texts + 2.0 * TABS.len() as f32 * padding + 2.0 * sb::TABS_GAP,
+      width - 2.0 * z(12.0) - 2.0 * sb::TABS_PADDING_X,
+    )
+  }
+
+  #[test]
+  fn very_long_labels_are_cut_so_that_the_three_tabs_fit() {
+    load_fonts();
+    let labels = [
+      "Wiedergabelistensammlung der Woche",
+      "Albumsammlungen und Zusammenstellungen",
+      "Warteschlange der kommenden Titel",
+    ]
+    .map(String::from);
+    let width = z(256.0);
+    let (cut, padding) = fit_tabs(labels.clone(), width);
+    let (total, room) = tabs_and_room(&cut, padding, width);
+    assert!(total <= room + 0.01, "{cut:?}: {total} px for {room} px");
+    // Only what the cut to a whole character leaves over.
+    assert!(padding < sb::TAB_PADDING_X / 2.0, "{padding}");
+    assert!(
+      cut.iter().all(|label| label.ends_with('\u{2026}')),
+      "{cut:?}"
+    );
+  }
+
+  #[test]
+  fn the_longest_tab_label_is_cut_first() {
+    load_fonts();
+    let labels = ["The longest label a tab has ever had", "Albums", "Queue"].map(String::from);
+    let width = z(256.0);
+    let (cut, padding) = fit_tabs(labels.clone(), width);
+    let (total, room) = tabs_and_room(&cut, padding, width);
+    assert!(total <= room + 0.01, "{cut:?}: {total} px for {room} px");
+    assert!(cut[0].ends_with('\u{2026}'), "{cut:?}");
+    assert_eq!(cut[1..], labels[1..]);
+  }
+
+  #[test]
+  fn the_playlists_link_sits_between_the_pinned_titles_and_the_first_playlist() {
+    let mut app = App::new(
+      PersistedWindowState::default(),
+      NativeSettings::default(),
+      I18n::default(),
+    );
+    app.data.sidebar_pinned_tracks = vec![Track {
+      title: Some("Pinned song".into()),
+      ..Track::default()
+    }];
+    app.data.playlists = vec![Playlist {
+      id: Some("pl".into()),
+      name: Some("Night road".into()),
+      ..Playlist::default()
+    }];
+    let settings = iced::Settings {
+      default_font: fonts::UI,
+      fonts: fonts::bytes(),
+      ..iced::Settings::default()
+    };
+    let mut sim = iced_test::Simulator::with_size(
+      settings,
+      iced::Size::new(390.0, 900.0),
+      expanded(&app, 390.0),
+    );
+    let mut top = |label: &str| {
+      let text = sim.find(label).expect("text of a row");
+      iced_test::selector::Bounded::bounds(&text).y
+    };
+    let rows = ["Liked songs", "Pinned song", "PLAYLISTS", "Night road"].map(&mut top);
+    assert!(rows.is_sorted_by(|above, below| above < below), "{rows:?}");
+  }
 
   #[test]
   fn the_top_fade_starts_after_six_css_pixels() {
@@ -1102,9 +1236,8 @@ mod tests {
 
   #[test]
   fn the_three_tabs_fit_the_narrowest_sidebar_in_every_language() {
-    use crate::i18n::I18n;
     let dir = std::path::Path::new("");
-    for lang in ["en", "ru", "uk"] {
+    for lang in ["en", "fr", "ru", "uk"] {
       let i18n = I18n::load(lang, dir);
       let texts: f32 = TABS
         .iter()

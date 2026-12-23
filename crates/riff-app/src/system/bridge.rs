@@ -6,10 +6,12 @@ use super::protocol::LyricsState;
 use crate::app::{App, Message};
 use crate::settings::NativeSettings;
 use crate::ui::PlayerMessage;
-use crate::user_data::Track;
+use crate::user_data::{Track, is_youtube_id};
+use riff_core::services::youtube::extract_yt_id_from_any;
 use serde_json::{Value, json};
 use std::path::PathBuf;
 use std::time::Duration;
+use url::Url;
 
 /// Public icon of Riff's Discord application (`1520100510877749358`), for a track without a public cover.
 /// Discord loads it from its CDN, riff-rs never requests it (outside `riff_core::net::allowlist`).
@@ -140,6 +142,39 @@ pub fn discord_cover<'a>(track: &'a Track, settings: &NativeSettings) -> &'a str
     .unwrap_or(DISCORD_FALLBACK_COVER)
 }
 
+/// Public page of the track, for the "Listen" button of Discord. Built here, never passed through: a
+/// track may come from a plugin, a Jam or an imported file.
+fn listen_url(track: &Track) -> Option<String> {
+  if track.is_local() {
+    return None;
+  }
+  let (id, url) = crate::stream::online_address(track);
+  let page = url
+    .and_then(|url| Url::parse(&url).ok())
+    .filter(|page| matches!(page.scheme(), "http" | "https"));
+  let host = page.as_ref().and_then(Url::host_str);
+  if matches!(
+    host,
+    Some("soundcloud.com" | "www.soundcloud.com" | "m.soundcloud.com")
+  ) {
+    // Without the query, and not for a private link (`/s-…`), whose path is a share token.
+    let path = page.as_ref()?.path();
+    return (path != "/" && !path.contains("/s-")).then(|| format!("https://soundcloud.com{path}"));
+  }
+  if track.platform.as_deref() == Some("soundcloud") && track.chosen_video().is_none() {
+    return None;
+  }
+  let video = id.filter(|id| is_youtube_id(id)).or_else(|| {
+    let youtube = matches!(
+      host,
+      Some("youtube.com" | "www.youtube.com" | "m.youtube.com" | "music.youtube.com" | "youtu.be")
+    );
+    let found = extract_yt_id_from_any(page.as_ref()?.as_str());
+    (youtube && is_youtube_id(&found)).then_some(found)
+  })?;
+  Some(format!("https://music.youtube.com/watch?v={video}"))
+}
+
 /// Discord activity, or `None` to clear it: a track playing, as `sendDiscordRpcUpdate`, or paused if
 /// "Show when paused" is on. `unix_ms`: Unix time in milliseconds.
 #[must_use]
@@ -170,6 +205,9 @@ pub fn discord_info(app: &App, unix_ms: i64) -> Option<Value> {
   });
   if let Some(label) = paused_label {
     info["pausedLabel"] = json!(label);
+  }
+  if let Some(url) = listen_url(track) {
+    info["url"] = json!(url);
   }
   Some(info)
 }
@@ -405,6 +443,93 @@ mod tests {
     assert!(info.get("pausedLabel").is_none());
     app.settings.discord_paused = false;
     assert!(discord_info(&app, 1_000_000_000).is_some());
+  }
+
+  fn listen_url(track: Track) -> Option<String> {
+    let mut app = playing_app();
+    app.player.current = Some(track);
+    let info = discord_info(&app, 1_000_000).unwrap();
+    info.get("url").map(|url| url.as_str().unwrap().to_string())
+  }
+
+  fn addressed(platform: &str, id: &str, url: &str) -> Track {
+    Track {
+      id: (!id.is_empty()).then(|| id.to_string()),
+      url: (!url.is_empty()).then(|| url.to_string()),
+      platform: (!platform.is_empty()).then(|| platform.to_string()),
+      ..track()
+    }
+  }
+
+  #[test]
+  fn discord_listen_opens_the_youtube_music_page_of_a_youtube_track() {
+    let page = Some("https://music.youtube.com/watch?v=dQw4w9WgXcQ".to_string());
+    for track in [
+      addressed("youtube", "dQw4w9WgXcQ", ""),
+      addressed("", "dQw4w9WgXcQ", "https://evil.example/a"),
+      addressed("youtube", "", "https://youtu.be/dQw4w9WgXcQ?si=abc"),
+      addressed(
+        "ytmusic",
+        "",
+        "https://www.youtube.com/watch?v=dQw4w9WgXcQ&si=abc",
+      ),
+    ] {
+      assert_eq!(listen_url(track.clone()), page, "{track:?}");
+    }
+    let mut chosen = addressed("soundcloud", "123456", "https://soundcloud.com/a/b");
+    chosen.set_chosen_video(Some("dQw4w9WgXcQ"));
+    assert_eq!(listen_url(chosen), page);
+  }
+
+  #[test]
+  fn discord_listen_opens_the_soundcloud_page_without_its_query() {
+    for url in [
+      "https://soundcloud.com/a/b",
+      "https://soundcloud.com/a/b?si=x&utm_source=y#t=1",
+      "http://m.soundcloud.com/a/b",
+      "https://www.soundcloud.com/a/b",
+    ] {
+      assert_eq!(
+        listen_url(addressed("soundcloud", "123456", url)).as_deref(),
+        Some("https://soundcloud.com/a/b"),
+        "{url}"
+      );
+    }
+  }
+
+  #[test]
+  fn discord_listen_never_gets_a_local_stream_private_or_foreign_address() {
+    for track in [
+      addressed("local", "local_abc", "file:///music/a.mp3"),
+      addressed("local", "dQw4w9WgXcQ", "https://youtu.be/dQw4w9WgXcQ"),
+      addressed("", "/home/me/v/dQw4w9WgXcQ.mp3", ""),
+      addressed("", "", "file:///music/v=dQw4w9WgXcQ"),
+      addressed("youtube", "", "http://127.0.0.1:5000/stream?v=dQw4w9WgXcQ"),
+      addressed("youtube", "", "https://evil.example/watch?v=dQw4w9WgXcQ"),
+      addressed(
+        "youtube",
+        "",
+        "https://youtube.com.evil.example/watch?v=dQw4w9WgXcQ",
+      ),
+      addressed("soundcloud", "12345678901", ""),
+      addressed("soundcloud", "1", "http://127.0.0.1:5000/a/b"),
+      addressed(
+        "soundcloud",
+        "1",
+        "https://cf-media.sndcdn.com/a.mp3?Policy=x",
+      ),
+      addressed(
+        "soundcloud",
+        "1",
+        "https://api.soundcloud.com/tracks/1/stream",
+      ),
+      addressed("soundcloud", "1", "https://soundcloud.com.evil.example/a/b"),
+      addressed("soundcloud", "1", "https://soundcloud.com/a/b/s-AbC123"),
+      addressed("soundcloud", "1", "https://soundcloud.com/"),
+      addressed("", "", ""),
+    ] {
+      assert_eq!(listen_url(track.clone()), None, "{track:?}");
+    }
   }
 
   #[test]

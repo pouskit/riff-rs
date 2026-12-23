@@ -1065,7 +1065,7 @@ fn made_section<'a>(app: &'a App, roles: Roles) -> Option<Element<'a, Message>> 
   let discovery = tip(
     icon_toggle_pill(
       roles,
-      icons::RADIO,
+      icons::SP_DISCOVER,
       metrics::REFRESH_ICON,
       metrics::REFRESH,
       app.data.discovery,
@@ -1271,8 +1271,8 @@ fn quick_section<'a>(app: &'a App, roles: Roles) -> Element<'a, Message> {
   }
   section(
     roles,
-    icons::SECTION_HOME,
-    app.i18n.t("Home"),
+    icons::HISTORY,
+    app.i18n.t("Jump back in"),
     None,
     grid.into(),
     false,
