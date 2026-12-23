@@ -9,10 +9,11 @@ use crate::languages::LANGUAGES;
 use crate::manage::{ImportKind, ManageMessage};
 use crate::motion::ControlKey;
 use crate::prefs::{
-  self, BoolKey, Category, Control, Entry, IntKey, OrderList, Panel, SettingsMessage, TextKey,
-  WallpaperSyncMessage,
+  self, BoolKey, Category, Control, Entry, ImmersiveMessage, IntKey, OrderList, Panel,
+  SettingsMessage, TextKey, WallpaperSyncMessage,
 };
 use crate::prefs_visual::{self, MediaTarget, VisualChoice, VisualInt, VisualMessage};
+use crate::settings::ThemeMode;
 use crate::system::wallpaper::{OutputMode, TransitionAnchor, TransitionEasing};
 use crate::theme::tokens::settings as metrics;
 use crate::theme::{fonts, icons, tokens};
@@ -766,7 +767,7 @@ fn hue_color(degrees: f32) -> Color {
 }
 
 /// `.sl.hue-seg`: twelve gradient segments, a gap on each side of the thumb, which stays a 6 px line.
-fn hue_slider<'a>(p: Palette, value: i32) -> Element<'a, Message> {
+fn hue_slider<'a>(p: Palette, value: i32, immersive: bool) -> Element<'a, Message> {
   let (low, high) = IntKey::Hue.range();
   let share = (value - low) as f32 / (high - low) as f32;
   responsive(move |size| {
@@ -834,10 +835,14 @@ fn hue_slider<'a>(p: Palette, value: i32) -> Element<'a, Message> {
         border_color: Color::TRANSPARENT,
       },
     });
-    stack![band, hole, input]
-      .width(Fill)
-      .height(metrics::HUE_HEIGHT)
-      .into()
+    if immersive {
+      stack![band, input]
+    } else {
+      stack![band, hole, input]
+    }
+    .width(Fill)
+    .height(metrics::HUE_HEIGHT)
+    .into()
   })
   .height(metrics::HUE_HEIGHT)
   .into()
@@ -1124,6 +1129,111 @@ fn mesh_preview(app: &App) -> Element<'_, Message> {
   container(card).center_x(Fill).into()
 }
 
+fn theme_mode_row<'a>(
+  app: &'a App,
+  p: Palette,
+  entry: &'static Entry,
+  options: &[(&str, &str)],
+) -> Element<'a, Message> {
+  let is_immersive = app.settings.theme_mode == ThemeMode::Immersive;
+  let mut header = row![label_column(app, p, entry)]
+    .spacing(metrics::ROW_TOP_GAP)
+    .align_y(Vertical::Center);
+  if is_immersive {
+    header = header.push(pill_button(
+      p,
+      app.i18n.t("Configure"),
+      send(SettingsMessage::ImmersiveTogglePanel),
+    ));
+  }
+  let mut body = column![
+    header,
+    segmented(
+      p,
+      options_of(app, options),
+      app.text_pref(TextKey::ThemeMode),
+      |value| send(SettingsMessage::SetText(TextKey::ThemeMode, value)),
+      false,
+    ),
+  ]
+  .spacing(metrics::ROW_GAP);
+  if is_immersive && app.ui.prefs.immersive_open {
+    body = body.push(immersive_panel(app, p));
+  }
+  body.into()
+}
+
+fn subpanel_slider_row<'a>(
+  p: Palette,
+  label: String,
+  bounds: (i32, i32, i32),
+  value: i32,
+  shown: String,
+  on_change: impl Fn(i32) -> Message + 'a,
+) -> Element<'a, Message> {
+  let (min, max, step) = bounds;
+  column![
+    row![
+      text(label).size(13).width(Fill),
+      text(shown)
+        .size(13)
+        .font(fonts::MEDIUM)
+        .color(p.roles.on_surface),
+    ]
+    .spacing(16)
+    .align_y(Vertical::Center)
+    .width(Fill),
+    m3_slider(p, (min, max), step, value, on_change),
+  ]
+  .spacing(4)
+  .width(Fill)
+  .into()
+}
+
+fn immersive_panel<'a>(app: &'a App, p: Palette) -> Element<'a, Message> {
+  let im = app.settings.immersive;
+  let im_msg = |msg: ImmersiveMessage| send(SettingsMessage::Immersive(msg));
+
+  column![
+    subpanel_slider_row(
+      p,
+      app.i18n.t("Background brightness"),
+      (20, 100, 5),
+      i32::from(im.brightness),
+      format!("{}%", im.brightness),
+      move |v| im_msg(ImmersiveMessage::Brightness(v.clamp(20, 100) as u8)),
+    ),
+    subpanel_slider_row(
+      p,
+      app.i18n.t("Blur"),
+      (30, 200, 10),
+      i32::from(im.blur),
+      format!("{} px", im.blur),
+      move |v| im_msg(ImmersiveMessage::Blur(v.clamp(30, 200) as u16)),
+    ),
+    subpanel_slider_row(
+      p,
+      app.i18n.t("Album colour mix"),
+      (0, 100, 5),
+      i32::from(im.color_mix),
+      format!("{}%", im.color_mix),
+      move |v| im_msg(ImmersiveMessage::ColorMix(v.clamp(0, 100) as u8)),
+    ),
+    subpanel_slider_row(
+      p,
+      app.i18n.t("Panel opacity"),
+      (0, 90, 5),
+      i32::from(im.panel_opacity),
+      format!("{}%", im.panel_opacity),
+      move |v| im_msg(ImmersiveMessage::PanelOpacity(v.clamp(0, 90) as u8)),
+    ),
+    text_button(app.i18n.t("Reset"), Some(im_msg(ImmersiveMessage::Reset))),
+  ]
+  .spacing(8)
+  .width(Fill)
+  .into()
+}
+
 fn wallpaper_sync_row<'a>(app: &'a App, p: Palette, entry: &'static Entry) -> Element<'a, Message> {
   let on = app.bool_pref(BoolKey::WallpaperSync);
   let top = row![
@@ -1193,22 +1303,14 @@ fn wallpaper_sync_panel<'a>(app: &'a App, p: Palette) -> Element<'a, Message> {
                     shown: String,
                     on_change: Box<dyn Fn(i32) -> Message + 'a>|
    -> Element<'a, Message> {
-    column![
-      row![
-        text(app.i18n.t(label)).size(13).width(Fill),
-        text(shown)
-          .size(13)
-          .font(fonts::MEDIUM)
-          .color(p.roles.on_surface),
-      ]
-      .spacing(16)
-      .align_y(Vertical::Center)
-      .width(Fill),
-      m3_slider(p, range, step, value, on_change),
-    ]
-    .spacing(4)
-    .width(Fill)
-    .into()
+    subpanel_slider_row(
+      p,
+      app.i18n.t(label),
+      (range.0, range.1, step),
+      value,
+      shown,
+      on_change,
+    )
   };
 
   let monitor_options = vec![
@@ -1283,32 +1385,34 @@ fn wallpaper_sync_panel<'a>(app: &'a App, p: Palette) -> Element<'a, Message> {
     .align_y(Vertical::Center)
     .width(Fill)
     .into(),
-    dropdown_row(
-      "Blur reference width",
-      blur_options,
-      ws.blur_ref_width.to_string(),
-      Box::new(move |v| ws_msg(WallpaperSyncMessage::BlurRefWidth(v.parse().unwrap_or(544)))),
-    ),
-    slider_row(
-      "Album colour mix",
-      (0, 100),
-      10,
-      i32::from(ws.color_mix_ratio),
-      format!("{}%", ws.color_mix_ratio),
-      Box::new(move |v| ws_msg(WallpaperSyncMessage::ColorMixRatio(v.clamp(0, 100) as u8))),
-    ),
     slider_row(
       "Brightness",
       (20, 100),
-      10,
+      5,
       brightness_pct,
       format!("{brightness_pct}%"),
       Box::new(move |v| ws_msg(WallpaperSyncMessage::Brightness(v.clamp(20, 100) as u8))),
     ),
     slider_row(
+      "Blur",
+      (30, 200),
+      10,
+      ws.blur_px as i32,
+      format!("{} px", ws.blur_px),
+      Box::new(move |v| ws_msg(WallpaperSyncMessage::BlurPx(v.clamp(30, 200) as u32))),
+    ),
+    slider_row(
+      "Album colour mix",
+      (0, 100),
+      5,
+      i32::from(ws.color_mix_ratio),
+      format!("{}%", ws.color_mix_ratio),
+      Box::new(move |v| ws_msg(WallpaperSyncMessage::ColorMixRatio(v.clamp(0, 100) as u8))),
+    ),
+    slider_row(
       "Glow size",
       (40, 100),
-      15,
+      5,
       ws.glow_size_percent as i32,
       format!("{}%", ws.glow_size_percent),
       Box::new(move |v| {
@@ -1316,6 +1420,12 @@ fn wallpaper_sync_panel<'a>(app: &'a App, p: Palette) -> Element<'a, Message> {
           v.clamp(40, 100) as u32
         ))
       }),
+    ),
+    dropdown_row(
+      "Blur reference width",
+      blur_options,
+      ws.blur_ref_width.to_string(),
+      Box::new(move |v| ws_msg(WallpaperSyncMessage::BlurRefWidth(v.parse().unwrap_or(544)))),
     ),
     dropdown_row(
       "Dithering",
@@ -1471,10 +1581,20 @@ fn wallpaper_sync_panel<'a>(app: &'a App, p: Palette) -> Element<'a, Message> {
       ws.restore_on_stop,
       WallpaperSyncMessage::RestoreOnStop(!ws.restore_on_stop),
     ),
-    text_button(
-      app.i18n.t("Reset"),
-      Some(ws_msg(WallpaperSyncMessage::Reset)),
-    ),
+    row![
+      pill_button(
+        p,
+        app.i18n.t("Match app background"),
+        ws_msg(WallpaperSyncMessage::MatchImmersive),
+      ),
+      text_button(
+        app.i18n.t("Reset"),
+        Some(ws_msg(WallpaperSyncMessage::Reset)),
+      ),
+    ]
+    .spacing(12)
+    .align_y(Vertical::Center)
+    .into(),
   ]);
 
   Column::with_children(items).spacing(8).width(Fill).into()
@@ -1575,7 +1695,7 @@ fn entry_body<'a>(app: &'a App, p: Palette, entry: &'static Entry) -> Element<'a
       let value = app.int_pref(IntKey::Hue);
       column![
         slider_head(app, p, entry, int_text(IntKey::Hue, value), None),
-        hue_slider(p, value)
+        hue_slider(p, value, app.immersive_active())
       ]
       .spacing(metrics::ROW_GAP)
       .into()
@@ -1656,6 +1776,7 @@ fn entry_body<'a>(app: &'a App, p: Palette, entry: &'static Entry) -> Element<'a
     ]
     .spacing(metrics::ROW_GAP)
     .into(),
+    Control::Segmented(TextKey::ThemeMode, options) => theme_mode_row(app, p, entry, options),
     Control::Segmented(key, options) => stacked(segmented(
       p,
       options_of(app, options),
@@ -1799,9 +1920,9 @@ pub(super) fn row_radius(index: usize, count: usize) -> border::Radius {
   }
 }
 
-/// `.setting-item.is-disabled`: "Intensity" and "Brightness" in automatic theme mode (`app.js:1819-1827`).
+/// `.setting-item.is-disabled`: "Intensity" and "Brightness" in automatic or immersive theme mode (`app.js:1819-1827`).
 fn is_disabled(label: &str, theme_mode: &str) -> bool {
-  (theme_mode == "auto" && matches!(label, "Intensity" | "Brightness"))
+  (matches!(theme_mode, "auto" | "immersive") && matches!(label, "Intensity" | "Brightness"))
     || (!cfg!(windows) && label == "Sync Windows wallpaper")
 }
 
@@ -1820,6 +1941,11 @@ fn entry_view<'a>(
     p.faded(metrics::DISABLED_OPACITY).roles.container
   } else {
     setting_fill(p.roles.on_surface, p.roles.container, key)
+  };
+  let background = if app.immersive_active() {
+    with_alpha(background, (app.immersive_panel_alpha() + 0.25).min(0.92))
+  } else {
+    background
   };
   // Storage, Advanced, About and Account: their own rows, see `settings_system.rs`.
   let (body, padding) = super::settings_system::body(app, p, entry).unwrap_or_else(|| {
@@ -2004,13 +2130,18 @@ fn navigation(app: &App, p: Palette, current: Category) -> Element<'_, Message> 
     bottom_right: 0.0,
     bottom_left: metrics::MODAL_RADIUS,
   };
+  let nav_bg = if app.immersive_active() {
+    with_alpha(p.lowest, (app.immersive_panel_alpha() + 0.15).min(0.88))
+  } else {
+    p.lowest
+  };
   container(column![search_box(app, p), nav].spacing(metrics::NAV_GAP))
     .padding([metrics::NAV_PADDING_Y, metrics::NAV_PADDING_X])
     .width(metrics::NAV_WIDTH)
     .height(Fill)
     .style(move |_: &Theme| {
       container::Style::default()
-        .background(p.lowest)
+        .background(nav_bg)
         .border(Border::default().rounded(radius))
     })
     .into()
@@ -2077,7 +2208,8 @@ fn pane(app: &App, p: Palette, current: Category) -> Element<'_, Message> {
     section = section.push(tail);
   }
   // `settingsIn`: opacity and `translateY(6px)` of the section that just appeared (`styles.css:7349-7351`), card veil under it.
-  let section = view_transition(section, app.entry_motion.section_pose(app.now), Some(p.low))
+  let veil = (!app.has_backdrop()).then_some(p.low);
+  let section = view_transition(section, app.entry_motion.section_pose(app.now), veil)
     .pop(0.0)
     .spill(metrics::SECTION_OFFSET);
   scrollable(
@@ -2137,13 +2269,18 @@ pub fn modal(app: &App) -> Element<'_, Message> {
   let p = Palette::of(app);
   let current = Category::parse(&app.settings.settings_cat);
   let radius = metrics::MODAL_RADIUS;
+  let card_bg = if app.immersive_active() {
+    with_alpha(p.low, (app.immersive_panel_alpha() + 0.25).min(0.92))
+  } else {
+    p.low
+  };
   let card = container(row![navigation(app, p, current), pane(app, p, current)])
     .width(metrics::MODAL_WIDTH)
     .height(metrics::MODAL_HEIGHT)
     .clip(true)
     .style(move |_: &Theme| {
       container::Style::default()
-        .background(p.low)
+        .background(card_bg)
         .border(border::rounded(radius))
     });
   let close = container(named("settings-close", close_button(app, p)))
@@ -2172,7 +2309,7 @@ pub fn modal(app: &App) -> Element<'_, Message> {
   )
   .on_press(Message::Back);
   // Under the card: the page darkened by the veil at its opacity at the moment.
-  let veil = (!app.settings.visual.has_background()).then(|| {
+  let veil = (!app.has_backdrop()).then(|| {
     let dark = 1.0 - scrim_alpha;
     Color::from_rgb(
       p.roles.page.r * dark,
@@ -2471,6 +2608,8 @@ mod tests {
     // `app.js:1819-1827`: `isAuto` disables these two sliders.
     assert!(is_disabled("Intensity", "auto"));
     assert!(is_disabled("Brightness", "auto"));
+    assert!(is_disabled("Intensity", "immersive"));
+    assert!(is_disabled("Brightness", "immersive"));
     assert!(!is_disabled("Intensity", "dark"));
     assert!(!is_disabled("Hue", "auto"));
     assert!(!is_disabled("Apply intensity to background", "auto"));

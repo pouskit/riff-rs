@@ -240,5 +240,11 @@
  "EP": "EP",
  "Playlist": "Playlist",
  "Retry": "Réessayer",
- "{n} listeners": "{n} auditeurs"
+ "{n} listeners": "{n} auditeurs",
+ "Match app background": "Copier le fond de l'app",
+ "Immersive": "Immersif",
+ "Configure": "Configurer",
+ "Blur": "Flou",
+ "Background brightness": "Luminosité du fond",
+ "Panel opacity": "Opacité des panneaux"
 }

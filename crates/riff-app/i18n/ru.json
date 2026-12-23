@@ -542,5 +542,11 @@
  "EP": "EP",
  "Playlist": "Плейлист",
  "Retry": "Повторить",
- "{n} listeners": "Слушателей: {n}"
+ "{n} listeners": "Слушателей: {n}",
+ "Match app background": "Как фон приложения",
+ "Immersive": "Иммерсивный",
+ "Configure": "Настроить",
+ "Blur": "Размытие",
+ "Background brightness": "Яркость фона",
+ "Panel opacity": "Непрозрачность панелей"
 }
