@@ -898,20 +898,13 @@ impl PlayerState {
     if !self.prepared {
       return None;
     }
-    let key = |track: &Track| {
-      (
-        track.id.clone(),
-        track.url.clone(),
-        track.path.clone(),
-        track.platform.clone(),
-      )
-    };
     let next = self.upcoming(blocked)?;
-    if self
-      .preloaded
-      .as_ref()
-      .is_some_and(|done| key(done) == key(next))
-    {
+    if self.preloaded.as_ref().is_some_and(|done| {
+      done.id == next.id
+        && done.url == next.url
+        && done.path == next.path
+        && done.platform == next.platform
+    }) {
       return None;
     }
     let next = next.clone();
