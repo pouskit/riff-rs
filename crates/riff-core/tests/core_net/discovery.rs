@@ -39,58 +39,6 @@ fn daft_seed() -> Value {
   json!({ "artist": "Daft Punk", "title": "One More Time", "id": "seed-id" })
 }
 
-// ---------------------------------------------------------------- album_search
-
-#[tokio::test]
-async fn album_search_returns_the_recorded_albums() {
-  let core = core_recorded();
-  let (status, body) = json_of(discovery::album_search(&core, query(&[("q", "daft punk")])).await);
-  no_misses();
-  assert_eq!(status, 200);
-  let albums = body["albums"].as_array().expect("albums");
-  assert!(albums.len() <= 12 && !albums.is_empty());
-  assert!(
-    albums
-      .iter()
-      .any(|a| a["title"] == "Discovery" && a["artist"] == "Daft Punk")
-  );
-}
-
-#[tokio::test]
-async fn album_search_without_network_returns_an_empty_list() {
-  let core = core_offline();
-  let (status, body) = json_of(discovery::album_search(&core, query(&[("q", "daft punk")])).await);
-  assert_eq!(status, 200);
-  assert_eq!(body, json!({ "success": true, "albums": [] }));
-  assert_eq!(misses().len(), 2, "both iTunes searches went out");
-}
-
-#[tokio::test]
-async fn album_search_survives_http_500() {
-  let core = core_http_500(&[
-    (
-      "GET",
-      "https://itunes.apple.com/search?term=daft%20punk&entity=album&media=music&limit=25",
-    ),
-    (
-      "GET",
-      "https://itunes.apple.com/search?term=daft%20punk&media=music&limit=25",
-    ),
-  ]);
-  let (status, body) = json_of(discovery::album_search(&core, query(&[("q", "daft punk")])).await);
-  no_misses();
-  assert_eq!(status, 200);
-  assert_eq!(body["albums"], json!([]));
-}
-
-#[tokio::test]
-async fn album_search_blank_query_returns_nothing_without_a_request() {
-  let core = core_offline();
-  let (status, body) = json_of(discovery::album_search(&core, query(&[("q", "  ")])).await);
-  assert_eq!((status, &body["albums"]), (200, &json!([])));
-  no_misses();
-}
-
 // ---------------------------------------------------------------- album_tracks
 
 #[tokio::test]

@@ -46,7 +46,6 @@ pub async fn call(
     "/api/proxy-config" => tools::proxy_config(core, params).await,
     "/api/tmp-file" => download::tmp_file(params).await,
     "/api/brand-icon" => covers::brand_icon(core, params).await,
-    "/api/albums/search" => discovery::album_search(core, params).await,
     "/api/albums/tracks" | "/api/album" | "/api/album-tracks" => {
       discovery::album_tracks(core, params).await
     }
