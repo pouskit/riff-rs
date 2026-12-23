@@ -83,7 +83,15 @@ fn ytm_page(value: &Value, filter: SearchFilter) -> SearchPage {
       continue;
     }
     match item["kind"].as_str() {
-      Some("song" | "video") => page.tracks.extend(track_of(item)),
+      Some(kind @ ("song" | "video")) => {
+        let Some(track) = track_of(item) else {
+          continue;
+        };
+        if kind == "video" && filter == SearchFilter::All {
+          page.videos.extend(track.id.clone());
+        }
+        page.tracks.push(track);
+      }
       Some("artist") => page.artists.extend(artist_of(item)),
       Some("album") => page.albums.extend(list_of(item)),
       Some("playlist") => page.playlists.extend(list_of(item)),

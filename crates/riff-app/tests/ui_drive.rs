@@ -1121,6 +1121,11 @@ fn search_results() {
     d.snap(&format!("{lang}-loading"));
     search_reply(&mut d, SearchFilter::All, all.clone());
     both(&mut d, &format!("{lang}-all"));
+    let video = if lang == "fr" { "Vidéo" } else { "Video" };
+    assert!(
+      shows(&mut d, &format!("{video} \u{2022} ")),
+      "a video says so"
+    );
 
     // A page tall enough for every row: its end asks for the songs by itself.
     d.take_effects();

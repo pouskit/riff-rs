@@ -588,3 +588,26 @@ fn leaving_the_search_leaves_no_page_waiting() {
   assert!(app.ui.search.pages.iter().all(|page| !page.loading));
   assert!(ui(&mut app, UiMessage::SearchEnd).is_empty());
 }
+
+#[test]
+fn a_song_and_its_video_are_told_apart_on_the_all_tab_only() {
+  let mut app = app();
+  let mut video = track("v1", 200, "");
+  video["kind"] = json!("video");
+  let items = vec![track("s1", 0, ""), video];
+  searching(&mut app, "one more time");
+  reply(
+    &mut app,
+    SearchFilter::All,
+    found(Value::Null, items.clone(), None),
+  );
+  let videos: Vec<_> = app.ui.search.page().videos.iter().collect();
+  assert_eq!(videos, ["v1"]);
+  ui(&mut app, UiMessage::SetSearchFilter(SearchFilter::Videos));
+  reply(
+    &mut app,
+    SearchFilter::Videos,
+    found(Value::Null, items, None),
+  );
+  assert!(app.ui.search.page().videos.is_empty());
+}

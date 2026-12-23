@@ -150,6 +150,8 @@ pub struct SearchPage {
   /// Tracks above "More songs" on the All tab, the one of the big card included; 0 for a plain list.
   pub head: usize,
   pub top: Option<SearchTop>,
+  /// Ids of the tracks of the All tab that are videos: a song and its video have the same title.
+  pub videos: HashSet<String>,
   pub albums: Vec<SavedAlbum>,
   pub artists: Vec<ArtistHit>,
   pub playlists: Vec<SavedAlbum>,
