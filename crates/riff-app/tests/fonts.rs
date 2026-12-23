@@ -1,7 +1,7 @@
 //! Real rendering of the embedded fonts: each Google Sans weight must leave more ink than the previous one,
 //! and the icons (tinted SVG, Material glyph) must draw (no empty box, no fallback to another font).
 
-use iced::widget::{container, text};
+use iced::widget::{column, container, row, space, text};
 use iced::{Color, Element, Fill, Font, Settings, Size, Theme};
 use iced_test::Simulator;
 use riff_app::theme::{fonts, icons};
@@ -12,14 +12,14 @@ mod temp;
 
 const SAMPLE: &str = "Riff Hamburgefonstiv 0123";
 
-/// Renders `view` off-screen and returns the image.
-fn render(view: Element<'_, (), Theme>) -> image::RgbaImage {
+/// Renders `view` off-screen in a window of `size` and returns the image.
+fn render(view: Element<'_, (), Theme>, size: Size) -> image::RgbaImage {
   let settings = Settings {
     default_font: fonts::UI,
     fonts: fonts::bytes(),
     ..Settings::default()
   };
-  let mut simulator = Simulator::with_size(settings, Size::new(420.0, 60.0), view);
+  let mut simulator = Simulator::with_size(settings, size, view);
   let snapshot = simulator.snapshot(&Theme::Dark).expect("capture");
   let scratch = temp::TempDir::new("fonts-test");
   assert!(
@@ -38,6 +38,10 @@ fn render(view: Element<'_, (), Theme>) -> image::RgbaImage {
 
 /// Image of a view on a black background whose text is `color`.
 fn shot(view: Element<'_, (), Theme>, color: Color) -> image::RgbaImage {
+  shot_sized(view, color, Size::new(420.0, 60.0))
+}
+
+fn shot_sized(view: Element<'_, (), Theme>, color: Color, size: Size) -> image::RgbaImage {
   let view = container(view)
     .width(Fill)
     .height(Fill)
@@ -47,7 +51,7 @@ fn shot(view: Element<'_, (), Theme>, color: Color) -> image::RgbaImage {
         .color(color)
     })
     .into();
-  render(view)
+  render(view, size)
 }
 
 /// Sum of a channel (0 red, 1 green) of a view on a black background whose text is `color`.
@@ -95,12 +99,41 @@ fn the_material_symbols_subset_draws_discover_tune() {
   assert!(channel(view, Color::WHITE, 0) > 0);
 }
 
+/// One render for all the icons: a render each took 31 s. The last cell stays empty on purpose, it proves that a
+/// missing icon would be seen.
 #[test]
 fn every_svg_icon_draws() {
-  for key in icons::all() {
-    let view: Element<'_, (), Theme> = icons::glyph_px(key, 24.0);
-    assert!(channel(view, Color::WHITE, 0) > 0, "empty icon: {key:?}");
-  }
+  const CELL: u32 = 32;
+  const COLUMNS: usize = 16;
+  let cells: Vec<Option<&str>> = icons::all().map(Some).chain([None]).collect();
+  let grid = column(cells.chunks(COLUMNS).map(|line| {
+    row(line.iter().map(|key| {
+      let icon: Element<'_, (), Theme> =
+        key.map_or_else(|| space().into(), |key| icons::glyph_px(key, 24.0));
+      container(icon).center(CELL as f32).into()
+    }))
+    .into()
+  }));
+  let lines = cells.len().div_ceil(COLUMNS) as u32;
+  let size = Size::new((COLUMNS as u32 * CELL) as f32, (lines * CELL) as f32);
+  let image = shot_sized(grid.into(), Color::WHITE, size);
+  // The capture may be larger than the window (scale factor).
+  let side = image.width() / COLUMNS as u32;
+  assert_eq!(image.height(), side * lines, "square cells");
+  let ink = |index: usize| -> u64 {
+    let (x, y) = ((index % COLUMNS) as u32, (index / COLUMNS) as u32);
+    image::imageops::crop_imm(&image, x * side, y * side, side, side)
+      .to_image()
+      .pixels()
+      .map(|pixel| u64::from(pixel[0]))
+      .sum()
+  };
+  let empty: Vec<Option<&str>> = (0..cells.len())
+    .filter(|&index| ink(index) == 0)
+    .map(|index| cells[index])
+    .collect();
+  println!("{} icons checked", cells.len() - 1);
+  assert_eq!(empty, [None], "only the last cell must be empty");
 }
 
 #[test]
