@@ -492,7 +492,7 @@ pub fn modal(app: &App) -> Option<Element<'_, Message>> {
       super::import::REPORT_WIDTH,
     ),
     Modal::Tools => modal_frame(
-      app.i18n.t("Required tools"),
+      app.i18n.t("Install tools"),
       super::manage::tools_window(app),
     ),
     Modal::Audio => super::audio_window::overlay(app),

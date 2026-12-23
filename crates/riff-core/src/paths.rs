@@ -550,6 +550,14 @@ pub fn resolve_binary(name: &str) -> Option<PathBuf> {
       }
     }
   }
+  // An app opened from the Finder does not get the shell's PATH, where Homebrew puts its programs.
+  #[cfg(target_os = "macos")]
+  for dir in ["/opt/homebrew/bin", "/usr/local/bin"] {
+    let candidate = Path::new(dir).join(name);
+    if candidate.is_file() {
+      return Some(candidate);
+    }
+  }
   None
 }
 

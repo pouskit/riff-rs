@@ -1132,21 +1132,6 @@ mod tests {
   use crate::settings::NativeSettings;
   use crate::user_data::Playlist;
   use crate::window::PersistedWindowState;
-  use std::sync::Once;
-
-  /// The embedded fonts, loaded before any measurement: a load by another test would change them midway.
-  fn load_fonts() {
-    static LOADED: Once = Once::new();
-    LOADED.call_once(|| {
-      let bytes = fonts::bytes();
-      let mut system = iced::advanced::graphics::text::font_system()
-        .write()
-        .expect("font system");
-      for font in bytes {
-        system.load_font(font);
-      }
-    });
-  }
 
   /// Width taken by the three tabs, and the width the bar of width `width` leaves them.
   fn tabs_and_room(labels: &[String; 3], padding: f32, width: f32) -> (f32, f32) {
@@ -1162,7 +1147,7 @@ mod tests {
 
   #[test]
   fn very_long_labels_are_cut_so_that_the_three_tabs_fit() {
-    load_fonts();
+    fonts::load_for_tests();
     let labels = [
       "Wiedergabelistensammlung der Woche",
       "Albumsammlungen und Zusammenstellungen",
@@ -1183,7 +1168,7 @@ mod tests {
 
   #[test]
   fn the_longest_tab_label_is_cut_first() {
-    load_fonts();
+    fonts::load_for_tests();
     let labels = ["The longest label a tab has ever had", "Albums", "Queue"].map(String::from);
     let width = z(256.0);
     let (cut, padding) = fit_tabs(labels.clone(), width);

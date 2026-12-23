@@ -800,6 +800,22 @@ async fn deezer_playlist(core: &Core, playlist_id: &str) -> Result<Value, String
 // Route
 // ---------------------------------------------------------------------------
 
+/// `true` for the links [`playlist_import`] reads with yt-dlp; SoundCloud likes and sets have their own path.
+#[must_use]
+pub fn link_needs_yt_dlp(link: &str) -> bool {
+  let Ok(url) = Url::parse(&clean_url(link)) else {
+    return false;
+  };
+  let host = url.host_str().unwrap_or("").to_lowercase();
+  if host == "youtube.com" || host == "youtu.be" || host.ends_with(".youtube.com") {
+    return true;
+  }
+  let path = url.path().trim_end_matches('/');
+  (host == "soundcloud.com" || host.ends_with(".soundcloud.com"))
+    && !path.ends_with("/likes")
+    && !path.contains("/sets/")
+}
+
 pub async fn playlist_import(core: &Core, params: Params) -> CoreResult {
   let query = &params.query;
   let mut input_url = clean_url(query.get("url").map_or("", String::as_str));
@@ -1082,6 +1098,28 @@ mod tests {
     };
     walker.walk(data);
     walker.tracks
+  }
+
+  #[test]
+  fn only_youtube_and_soundcloud_tracks_need_yt_dlp() {
+    for link in [
+      "https://www.youtube.com/playlist?list=PL1",
+      " https://music.youtube.com/playlist?list=PL1 ",
+      "https://youtu.be/abc",
+      "https://soundcloud.com/a/track",
+    ] {
+      assert!(link_needs_yt_dlp(link), "{link}");
+    }
+    for link in [
+      "https://soundcloud.com/a/likes",
+      "https://soundcloud.com/a/sets/b",
+      "https://www.deezer.com/playlist/1",
+      "https://open.spotify.com/playlist/1",
+      "not a link",
+      "",
+    ] {
+      assert!(!link_needs_yt_dlp(link), "{link}");
+    }
   }
 
   #[test]

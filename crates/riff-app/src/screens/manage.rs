@@ -1,7 +1,7 @@
 //! Management screen views: tools, imports, accounts, storage.
 
 use crate::app::{App, Message};
-use crate::manage::{ImportKind, ImportMode, ManageMessage, Progress};
+use crate::manage::{BREW_FFMPEG, ImportKind, ImportMode, ManageMessage, Progress, ToolsWhy};
 use crate::ui::UiMessage;
 use crate::user_data::YtmSyncState;
 use crate::widgets::button::{filled, text_button, tonal};
@@ -9,7 +9,8 @@ use crate::widgets::focus::focusable;
 use crate::widgets::text_field::{secret_field, text_field};
 use iced::alignment::Vertical;
 use iced::widget::{Column, Row, column, pick_list, progress_bar, row, text, toggler};
-use iced::{Element, Fill};
+use iced::{Element, Fill, Font};
+use riff_core::services::tools::{Tool, ToolState};
 
 const IMPORT_URL_ID: &str = "import-url";
 const SPOTIFY_ID: &str = "spotify-client-id";
@@ -33,20 +34,36 @@ fn send(message: ManageMessage) -> Message {
   Message::Manage(message)
 }
 
-fn tool_row<'a>(app: &App, name: &'static str, installed: bool) -> Element<'a, Message> {
+/// "ffmpeg (92 MB)"; no size where Riff does not download it.
+fn tool_label(app: &App, tool: Tool) -> String {
+  let downloadable = app.ui.manage.tools.status.downloadable(tool);
+  match tool
+    .download_size_mb(std::env::consts::OS, std::env::consts::ARCH)
+    .filter(|_| downloadable)
+  {
+    Some(size) => format!("{} ({size} {})", tool.name(), app.i18n.t("MB")),
+    None => tool.name().to_string(),
+  }
+}
+
+fn tool_row<'a>(app: &App, tool: Tool, label: String) -> Element<'a, Message> {
   let status = &app.ui.manage.tools.status;
-  let percent = status.progress_of(name, installed);
+  let installed = status.installed(tool);
+  let percent = status.progress_of(tool.name(), installed);
   let state = if installed {
     app.i18n.t("Installed")
-  } else {
+  } else if status.downloadable(tool) {
     format!("{percent} %")
+  } else {
+    app.i18n.t("Missing")
   };
-  column![
-    row![text(name).size(14).width(Fill), text(state).size(12)].align_y(Vertical::Center),
-    progress_bar(0.0..=100.0, percent as f32).girth(6),
-  ]
-  .spacing(4)
-  .into()
+  let mut body =
+    column![row![text(label).size(14).width(Fill), text(state).size(12)].align_y(Vertical::Center)]
+      .spacing(4);
+  if status.downloadable(tool) {
+    body = body.push(progress_bar(0.0..=100.0, percent as f32).girth(6));
+  }
+  body.into()
 }
 
 /// yt-dlp and ffmpeg installation window.
@@ -54,34 +71,95 @@ fn tool_row<'a>(app: &App, name: &'static str, installed: bool) -> Element<'a, M
 pub fn tools_window(app: &App) -> Element<'_, Message> {
   let tools = &app.ui.manage.tools;
   let status = &tools.status;
-  let mut body = column![
-    text(
-      app
-        .i18n
-        .t("Riff needs yt-dlp and ffmpeg to play and save tracks (~400 MB).")
-    )
-    .size(13),
-    tool_row(app, "yt-dlp", status.ytdlp),
-    tool_row(app, "ffmpeg", status.ffmpeg),
-  ]
-  .spacing(12);
-  if let Some(failure) = status.failure() {
-    body = body.push(text(failure.to_string()).size(13).style(text::danger));
-  }
-  let label = if status.failure().is_some() {
-    "Retry"
-  } else {
-    "Install"
+  let (why, needed) = tools.ask.as_ref().map_or_else(
+    || {
+      let missing = Tool::ALL
+        .into_iter()
+        .filter(|tool| !status.installed(*tool));
+      (ToolsWhy::Download, missing.collect())
+    },
+    |ask| (ask.why, ask.tools.clone()),
+  );
+  let single = match needed.as_slice() {
+    [tool] => Some(*tool),
+    _ => None,
   };
+  let sentence = match single {
+    Some(tool) => app
+      .i18n
+      .t(match why {
+        ToolsWhy::Download => "To download, Riff needs {tool}",
+        ToolsWhy::Playback => "This track needs {tool}",
+        ToolsWhy::Import => "To import this playlist, Riff needs {tool}",
+        ToolsWhy::ProxyTest => "To test the proxy, Riff needs {tool}",
+      })
+      .replace("{tool}", &tool_label(app, tool)),
+    None => app.i18n.t("To download, Riff needs:"),
+  };
+  let mut body = column![text(sentence).size(13)].spacing(12);
+  let mut troubled = false;
+  for &tool in &needed {
+    let problem = match status.state_of(tool) {
+      ToolState::Gone => "Riff installed {tool}, but it is no longer there",
+      ToolState::Broken => "{tool} does not start",
+      ToolState::Installed | ToolState::Missing => continue,
+    };
+    troubled = true;
+    body = body.push(text(app.i18n.t(problem).replace("{tool}", tool.name())).size(13));
+  }
+  if troubled {
+    body = body.push(text(app.i18n.t("An antivirus may have removed or blocked it")).size(13));
+  }
+  for &tool in &needed {
+    let label = match single {
+      Some(_) => tool.name().to_string(),
+      None => tool_label(app, tool),
+    };
+    body = body.push(tool_row(app, tool, label));
+  }
+  if needed
+    .iter()
+    .any(|tool| !status.installed(*tool) && !status.downloadable(*tool))
+  {
+    body = body
+      .push(text(app.i18n.t("Install ffmpeg with Homebrew, in a terminal:")).size(13))
+      .push(
+        row![
+          text(BREW_FFMPEG).size(13).font(Font::MONOSPACE).width(Fill),
+          tonal(app.i18n.t("Copy"), Some(send(ManageMessage::CopyBrew)))
+        ]
+        .align_y(Vertical::Center),
+      );
+  }
+  let failure = status.failure();
+  if let Some(failure) = failure {
+    body = body.push(text(app.i18n.t(failure)).size(13).style(text::danger));
+  }
   let mut actions = row![text_button(
     app.i18n.t("Close"),
     Some(Message::Ui(UiMessage::ModalClose))
   )]
   .spacing(8);
-  if !status.is_ready() {
+  if troubled {
+    actions = actions.push(tonal(
+      app.i18n.t("Open folder"),
+      Some(send(ManageMessage::OpenToolsFolder)),
+    ));
+  }
+  if needed
+    .iter()
+    .any(|tool| !status.installed(*tool) && status.downloadable(*tool))
+  {
+    let label = if failure.is_some() {
+      "Retry"
+    } else {
+      "Install"
+    };
     actions = actions.push(filled(
       app.i18n.t(label),
-      (!tools.installing).then_some(send(ManageMessage::InstallTools)),
+      app
+        .tools_to_request()
+        .then_some(send(ManageMessage::InstallTools)),
     ));
   }
   body.push(actions).into()

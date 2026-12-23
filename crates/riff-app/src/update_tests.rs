@@ -5,6 +5,7 @@ use crate::audio_prefs::{AudioMessage, SleepChoice, SleepTimer};
 use crate::i18n::I18n;
 use crate::images::{self, ImageKey};
 use crate::library::FAVORITES_SCOPE;
+use crate::manage::ManageReply;
 use crate::prefs::{BoolKey, SettingsMessage};
 use crate::resume::ResumePosition;
 use crate::screens::Screen;
@@ -5697,6 +5698,87 @@ fn the_failure_counter_restarts_after_the_final_toast() {
   assert_eq!(app.player.resolve_failures, 0);
   let effects = resolve_failed(&mut app, token);
   assert!(resolve_retry_of(&effects).is_some(), "{effects:?}");
+}
+
+fn tools_read(app: &mut App, ytdlp: bool) -> Vec<Effect> {
+  ui(
+    app,
+    UiMessage::Reply(
+      ReplyTag::Manage(ManageReply::ToolsStatus),
+      Ok(json!({ "ytdlp": ytdlp, "ffmpeg": false, "progress": { "status": "idle" } })),
+    ),
+  )
+}
+
+/// Fails the current track until no retry is left, with the given reason.
+fn fail_for_good(app: &mut App, reason: &ResolveError) -> Vec<Effect> {
+  let mut token = app.player.token;
+  loop {
+    let effects = player(
+      app,
+      PlayerMessage::Resolved {
+        token,
+        start: Duration::from_secs(30),
+        crossfade: None,
+        result: Err(reason.clone()),
+      },
+    );
+    if resolve_retry_of(&effects).is_none() {
+      return effects;
+    }
+    token = resolved(&player(app, retry_message(token)))
+      .expect("new resolution")
+      .0;
+  }
+}
+
+#[test]
+fn a_track_that_fails_without_yt_dlp_asks_for_it_once_per_session() {
+  let mut app = playing_app();
+  tools_read(&mut app, false);
+  let failed = ResolveError::Failed("no stream".to_string());
+  let effects = fail_for_good(&mut app, &failed);
+  assert_eq!(effects, [Effect::CheckNetwork]);
+  ui(&mut app, UiMessage::NetworkStatus(true));
+  tools_read(&mut app, false);
+  assert_eq!(app.ui.modal, Some(Modal::Tools));
+  let effects = tools_read(&mut app, true);
+  assert!(
+    resolved(&effects).is_some(),
+    "the track starts again: {effects:?}"
+  );
+  assert_eq!(app.ui.modal, None);
+
+  tools_read(&mut app, false);
+  assert!(is_toast(&fail_for_good(&mut app, &failed)));
+  assert_eq!(app.ui.modal, None);
+}
+
+#[test]
+fn no_network_shows_the_error_and_no_tools_window() {
+  let mut app = playing_app();
+  tools_read(&mut app, false);
+  fail_for_good(&mut app, &ResolveError::Failed("no stream".to_string()));
+  let effects = ui(&mut app, UiMessage::NetworkStatus(false));
+  assert!(is_toast(&effects), "{effects:?}");
+  assert!(tools_read(&mut app, false).is_empty());
+  assert_eq!(app.ui.modal, None);
+}
+
+#[test]
+fn a_refusal_never_asks_for_yt_dlp() {
+  for reason in [
+    ResolveError::Refused,
+    ResolveError::SignedIn,
+    ResolveError::Gone,
+    ResolveError::NotFound,
+  ] {
+    let mut app = playing_app();
+    tools_read(&mut app, false);
+    let effects = fail_for_good(&mut app, &reason);
+    assert!(!effects.contains(&Effect::CheckNetwork), "{reason:?}");
+    assert!(app.ui.manage.tools.ask.is_none(), "{reason:?}");
+  }
 }
 
 #[test]

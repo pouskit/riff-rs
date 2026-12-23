@@ -1,3 +1,4 @@
+use super::tools::{Tool, note_launch};
 use super::*;
 use crate::net::{Family, Yt};
 use std::future::Future;
@@ -226,12 +227,13 @@ pub async fn execute_yt_dlp(
       run_args.push("--geo-bypass".into());
     }
     run_args.extend(args.iter().cloned());
-    run_once(&bin, run_args, args, proxied, timeout_ms, quiet)
+    run_once(core, &bin, run_args, args, proxied, timeout_ms, quiet)
   })
   .await
 }
 
 async fn run_once(
+  core: &Core,
   bin: &Path,
   final_args: Vec<String>,
   args: &[String],
@@ -264,7 +266,9 @@ async fn run_once(
   cmd
     .stdout(std::process::Stdio::piped())
     .stderr(std::process::Stdio::piped());
-  let child = cmd.spawn().map_err(|e| {
+  let spawned = cmd.spawn();
+  note_launch(core, Tool::YtDlp, spawned.is_ok());
+  let child = spawned.map_err(|e| {
     logging::log_entry("ERROR", &format!("yt-dlp spawn error: {e}"));
     e.to_string()
   })?;
