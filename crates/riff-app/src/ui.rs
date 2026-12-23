@@ -36,6 +36,8 @@ pub enum ListId {
   Recent,
   Pinned,
   SongMixes,
+  /// Top tracks of the "Your listening" page.
+  Listening,
 }
 
 impl ListId {
@@ -55,6 +57,7 @@ impl ListId {
       Self::Recent => "list-recent",
       Self::Pinned => "list-pinned",
       Self::SongMixes => "list-song-mixes",
+      Self::Listening => "list-listening",
     }
   }
 
@@ -205,6 +208,18 @@ pub enum ArtistTab {
   #[default]
   Tracks,
   Albums,
+}
+
+/// "Your listening" page: computed when it opens, on a period change and on each counted listen, never in `view`.
+#[derive(Debug, Clone, Default)]
+pub struct ListeningView {
+  pub period: crate::listen_months::Period,
+  pub minutes: u64,
+  pub plays: u64,
+  /// Top tracks, the rows of `ListId::Listening`, and the listens of each.
+  pub tracks: Vec<Track>,
+  pub track_plays: Vec<u64>,
+  pub artists: Vec<(String, u64)>,
 }
 
 /// Artist page.
@@ -624,6 +639,9 @@ pub enum UiMessage {
   LocalFound(Vec<Track>),
   LocalRescanned(Vec<Track>),
   ClearHistory,
+  ListeningPeriod(crate::listen_months::Period),
+  /// "Clear" of the "Your listening" page, once confirmed.
+  ClearListening,
   ClearQueue,
   // Playlists.
   OpenPlaylist(String),
@@ -747,6 +765,7 @@ pub struct Ui {
   pub home: HomeState,
   pub album: AlbumView,
   pub artist: ArtistView,
+  pub listening: ListeningView,
   pub playlist_id: Option<String>,
   /// Token of the last version window.
   pub versions_token: u64,

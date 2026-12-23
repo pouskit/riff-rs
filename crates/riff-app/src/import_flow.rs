@@ -8,6 +8,7 @@ use crate::app::{App, Effect};
 use crate::import_report::{
   ImportOffer, ImportReport, LegacySecret, import_offer, legacy_lastfm_api_key, legacy_secrets,
 };
+use crate::listen_months::{self, ListenMonths};
 use crate::listen_stats::{self, ListenStats};
 use crate::settings::{ImportSource, LegacyStorage, NativeSettings};
 use crate::ui::Modal;
@@ -95,6 +96,7 @@ pub struct ImportOutcome {
   pub settings: NativeSettings,
   pub data: UserData,
   pub stats: ListenStats,
+  pub months: ListenMonths,
   /// Import report (never for `Start fresh`).
   pub report: Option<ImportReport>,
   /// Riff's Last.fm API key, to take over into the core config if it has none (`with_lastfm_key`).
@@ -179,6 +181,13 @@ fn stats_beside(user_data_path: &Path, data: &UserData, now_ms: i64) -> ListenSt
   )
 }
 
+fn months_beside(user_data_path: &Path, now_ms: i64) -> ListenMonths {
+  ListenMonths::load(
+    &user_data_path.with_file_name(listen_months::FILE_NAME),
+    now_ms,
+  )
+}
+
 /// Runs a choice: writes the two native files (and the secrets for the import). Does not touch `storage.json`.
 #[must_use]
 pub fn run_choice(
@@ -198,6 +207,7 @@ pub fn run_choice(
         choice,
         settings,
         stats: stats_beside(user_data_path, &data, now_ms),
+        months: months_beside(user_data_path, now_ms),
         data,
         report: None,
         lastfm_api_key: None,
@@ -215,6 +225,7 @@ pub fn run_choice(
         choice,
         settings,
         stats: stats_beside(user_data_path, &data, now_ms),
+        months: months_beside(user_data_path, now_ms),
         data,
         report: Some(report),
         lastfm_api_key: legacy_lastfm_api_key(storage),
@@ -252,6 +263,8 @@ impl App {
         | Effect::WriteUserData(..)
         | Effect::WriteListenStats(..)
         | Effect::CloseListenStats(_)
+        | Effect::WriteListenMonths(..)
+        | Effect::CloseListenMonths(_)
         | Effect::SaveResume(_)
         | Effect::SaveResumePosition(_) => None,
         Effect::SaveWindowAndExit(state, _) => Some(Effect::SaveWindowAndExit(state, None)),
@@ -329,6 +342,7 @@ impl App {
     self.data = outcome.data;
     self.drop_pending_mixes();
     self.stats = outcome.stats;
+    self.months = outcome.months;
     self.set_player_shuffle(self.data.shuffle);
     self.player.scope = None;
     self.player.repeat = self.data.repeat;
@@ -881,6 +895,25 @@ mod tests {
     assert!(app.data.muted, "the in-memory state still changes");
     let effects = app.update(Message::Ui(UiMessage::SaveDue(app.data_generation)));
     assert_eq!(writes_of(&effects), 0, "{effects:?}");
+  }
+
+  #[test]
+  fn newer_month_figures_survive_the_choice() {
+    let dirs = dirs("{}");
+    let file = dirs.data.with_file_name(listen_months::FILE_NAME);
+    let newer = r#"{"version":2,"months":{}}"#;
+    fs::write(&file, newer).unwrap();
+    let outcome = run_choice(
+      ImportChoice::Fresh,
+      &LegacyStorage::open(&dirs.storage),
+      &dirs.settings,
+      &dirs.data,
+      &MemoryStore::default(),
+      0,
+    );
+    let store = Store::for_path(&file);
+    store.write_final(&outcome.months.to_json()).unwrap();
+    assert_eq!(fs::read_to_string(&file).unwrap(), newer);
   }
 
   #[test]

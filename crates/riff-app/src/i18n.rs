@@ -822,6 +822,24 @@ pub const UI_KEYS: &[&str] = &[
   "This backup can't be read",
   "This backup was made by a newer version of Riff",
   "Couldn't restore this backup",
+  "Your listening",
+  "This month",
+  "Last month",
+  "This year",
+  "All time",
+  "Minutes",
+  "Plays",
+  "About {n}",
+  "Top tracks",
+  "Top artists",
+  "1 play",
+  "{count} plays",
+  "Nothing yet this month. Play something and it shows up here.",
+  "Nothing was counted last month.",
+  "Nothing yet this year. Play something and it shows up here.",
+  "Nothing yet. Play something and it shows up here.",
+  "Clear your listening?",
+  "Monthly and all-time listening figures are erased. Your history stays.",
 ];
 
 const ENGLISH: &str = "en";
@@ -1095,6 +1113,41 @@ mod tests {
       "Open last crash report",
       "Crash report not found",
       "Sound stopped working. Restart Riff.",
+    ];
+    for lang in ["fr", "ru", "uk"] {
+      let i18n = I18n::load(lang, &empty_cache());
+      for key in keys {
+        assert!(UI_KEYS.contains(&key), "{key} missing from UI_KEYS");
+        assert!(
+          i18n.translated(key).is_some(),
+          "{key} untranslated in {lang}"
+        );
+      }
+    }
+  }
+
+  #[test]
+  fn listening_labels_are_translated() {
+    let keys = [
+      "Your listening",
+      "This month",
+      "Last month",
+      "This year",
+      "All time",
+      "Plays",
+      "About {n}",
+      "Top tracks",
+      "Top artists",
+      "1 play",
+      "{count} plays",
+      "Nothing yet this month. Play something and it shows up here.",
+      "Nothing was counted last month.",
+      "Nothing yet this year. Play something and it shows up here.",
+      "Nothing yet. Play something and it shows up here.",
+      "Clear your listening?",
+      "Monthly and all-time listening figures are erased. Your history stays.",
+      "Clear",
+      "Cancel",
     ];
     for lang in ["fr", "ru", "uk"] {
       let i18n = I18n::load(lang, &empty_cache());

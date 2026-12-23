@@ -3,6 +3,7 @@
 
 use crate::app::{App, Effect};
 use crate::i18n::I18n;
+use crate::listen_months::{self, ListenMonths};
 use crate::listen_stats::{self, ListenStats};
 use crate::settings::NativeSettings;
 use crate::user_data::UserData;
@@ -10,7 +11,7 @@ use crate::widgets::toast::ToastKind;
 use jiff::ZonedDateTime;
 use jiff::civil::{Date, DateTime};
 use riff_core::backup::{self, Daily, Entry, Files, ReadError, Reason};
-use riff_core::persist::{self, CURRENT_VERSION, MAX_FILE_BYTES, Read, Store, parse_object};
+use riff_core::persist::{CURRENT_VERSION, Store, parse_object};
 use serde_json::{Map, Value};
 use std::io;
 use std::path::{Path, PathBuf};
@@ -31,12 +32,13 @@ pub struct Snapshot {
   pub data: UserData,
   pub settings: NativeSettings,
   pub stats: ListenStats,
+  pub months: ListenMonths,
 }
 
 impl Snapshot {
-  /// The files of a copy, as the app writes them. `listen-months.json` is not held here: taken from `dir`.
+  /// The files of a copy, as the app writes them.
   #[must_use]
-  pub fn files(&self, dir: &Path) -> Files {
+  pub fn files(&self) -> Files {
     let mut files = Files::new();
     if let Ok(data) = serde_json::to_vec(&self.data) {
       files.push((backup::USER_DATA, data));
@@ -45,9 +47,7 @@ impl Snapshot {
       files.push((backup::SETTINGS, settings.into_bytes()));
     }
     files.push((backup::STATS, self.stats.to_json()));
-    if let Read::Bytes(months) = persist::read(&dir.join(backup::MONTHS), MAX_FILE_BYTES) {
-      files.push((backup::MONTHS, months));
-    }
+    files.push((backup::MONTHS, self.months.to_json()));
     files
   }
 }
@@ -65,7 +65,7 @@ pub struct Restored {
   pub data: UserData,
   pub settings: Option<NativeSettings>,
   pub stats: Option<ListenStats>,
-  pub months: Option<Vec<u8>>,
+  pub months: Option<ListenMonths>,
 }
 
 pub const UNREADABLE: &str = "This backup can't be read";
@@ -102,7 +102,7 @@ pub fn copy_before_import(dir: &Path, current: &Snapshot) -> bool {
   made(backup::create(
     dir,
     Reason::Import,
-    current.files(dir),
+    current.files(),
     &ZonedDateTime::now(),
   ))
 }
@@ -132,10 +132,8 @@ impl Restored {
       settings: object(files, backup::SETTINGS, CURRENT_VERSION)?.map(NativeSettings::from_backup),
       stats: object(files, backup::STATS, listen_stats::VERSION)?
         .map(|map| ListenStats::from_map(&map)),
-      months: files
-        .iter()
-        .find(|(name, _)| *name == backup::MONTHS)
-        .map(|(_, bytes)| bytes.clone()),
+      months: object(files, backup::MONTHS, listen_months::VERSION)?
+        .map(|map| ListenMonths::from_map(&map)),
     })
   }
 }
@@ -165,27 +163,22 @@ pub fn restore(job: &RestoreJob) -> Result<Restored, &'static str> {
   };
   let current = &job.current;
   let stats = Store::for_path(&job.dir.join(backup::STATS));
+  let months = Store::for_path(&job.dir.join(backup::MONTHS));
   current
     .data
     .save(&data)
     .and_then(|()| current.settings.save(&settings))
     .and_then(|()| stats.write(stats.generation(), &current.stats.to_json()))
+    .and_then(|_| months.write(months.generation(), &current.months.to_json()))
     .map_err(failed)?;
   backup::create(
     &job.dir,
     Reason::Restore,
-    current.files(&job.dir),
+    current.files(),
     &ZonedDateTime::now(),
   )
   .map_err(failed)?;
   Ok(restored)
-}
-
-pub fn write_months(dir: &Path, bytes: &[u8]) {
-  let store = Store::for_path(&dir.join(backup::MONTHS));
-  if let Err(err) = store.write(store.generation(), bytes) {
-    tracing::warn!(error = %err, "writing listen-months.json");
-  }
 }
 
 /// "Today, 20:15", "Yesterday, 20:15", otherwise the date as the app writes it.
@@ -222,6 +215,7 @@ impl App {
       data: self.data.clone(),
       settings: self.settings.clone(),
       stats: self.stats.clone(),
+      months: self.months.clone(),
     }
   }
 
@@ -272,6 +266,8 @@ impl App {
       settings.proxy_list.clone_from(&kept.proxy_list);
       settings.proxy_enabled = kept.proxy_enabled;
       settings.proxy_active.clone_from(&kept.proxy_active);
+      let device = &mut settings.sound.output_device;
+      device.clone_from(&kept.sound.output_device);
       // A relay address with a password is in no copy.
       if kept.jam_relay.contains('@') {
         settings.jam_relay.clone_from(&kept.jam_relay);
@@ -288,6 +284,9 @@ impl App {
     if let Some(stats) = restored.stats {
       self.stats = stats;
     }
+    if let Some(months) = restored.months {
+      self.months = months;
+    }
     // It points into the history that was replaced.
     self.history_added = None;
     self.data_replaced();
@@ -295,12 +294,13 @@ impl App {
       self.data_changed(),
       Effect::SaveSettings(Box::new(self.settings.clone())),
       self.stats_write(),
+      self.months_write(),
       self.main_level_effect(),
     ]);
+    effects.extend(self.replaced_sound());
     if self.i18n.lang() != self.settings.ui_lang {
       effects.push(Effect::LoadLanguage(self.settings.ui_lang.clone()));
     }
-    effects.extend(restored.months.map(Effect::RestoreMonths));
     effects.push(Effect::Toast(RESTORED.to_string(), ToastKind::Success));
     effects
   }

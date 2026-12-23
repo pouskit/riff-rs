@@ -27,6 +27,7 @@ pub const RIFF_DATA_ENTRIES: &[&str] = &[
   "startup.json",
   "user-data.json",
   "listen-stats.json",
+  "listen-months.json",
   "native-settings.json",
   crate::backup::DIR_NAME,
   "playback-state.json",

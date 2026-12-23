@@ -22,9 +22,12 @@ use iced::{Point, Rectangle, Size};
 #[cfg(windows)]
 use riff_app::account_worker::{AccountLikes, PageError, Verb};
 use riff_app::app::{Effect, Message};
+use riff_app::i18n::I18n;
+use riff_app::listen_months::{MonthKey, Period};
 use riff_app::manage::{FolderKind, ManageMessage};
 #[cfg(windows)]
 use riff_app::prefs::SettingsMessage;
+use riff_app::screens::Screen;
 use riff_app::theme::fonts::UiFont;
 use riff_app::ui::{HomeRow, TrackCommand, UiMessage};
 use riff_app::user_data::{SongMixes, Track};
@@ -754,4 +757,88 @@ fn backups() {
   d.advance(SETTLE);
   d.snap("french");
   assert!(shows(&mut d, "Sauvegardes"));
+}
+
+/// `drive_app` with a month of listens: 14 tracks, the first heard the most, one with very long names.
+fn listened_app() -> riff_app::app::App {
+  let mut app = drive_app();
+  let now = MonthKey::now().expect("clock between 2000 and 2100");
+  let mut tracks: Vec<Track> = app.data.favorites.iter().take(14).cloned().collect();
+  tracks[1].title =
+    Some("A very long title that goes on and on until it cannot fit anywhere".into());
+  tracks[1].artist = Some("The Orchestra With The Longest Name Anyone Ever Registered".into());
+  tracks[1].id = Some("long".to_string());
+  for (rank, track) in tracks.iter().enumerate() {
+    for _ in rank..tracks.len() + 2 {
+      app.months.record_play(track, "ytmusic", 190.0, now);
+      app.stats.record_play(track, "ytmusic", 1);
+    }
+  }
+  app
+}
+
+#[test]
+#[ignore]
+fn listening_page() {
+  let mut d = Driver::new("listening_page", listened_app());
+  d.send(Message::Navigate(Screen::History));
+  d.snap("history");
+
+  d.click_text("Your listening");
+  assert_eq!(d.app.screen, Screen::Listening);
+  assert_eq!(d.app.ui.listening.period, Period::ThisMonth);
+  assert_eq!(d.app.ui.listening.tracks.len(), 10);
+  d.hover(NEUTRAL);
+  d.snap_crop("this-month-1080", Rectangle::with_size(SIZE));
+
+  d.click_text("Last month");
+  assert_eq!(d.app.ui.listening.period, Period::LastMonth);
+  assert!(d.app.ui.listening.tracks.is_empty());
+  d.snap("last-month-empty");
+
+  d.click_text("All time");
+  assert_eq!(d.app.ui.listening.period, Period::AllTime);
+  assert!(
+    d.visible_texts()
+      .iter()
+      .any(|(text, _)| text.starts_with("About "))
+  );
+  d.snap("all-time");
+
+  d.click_text("This month");
+  let (artist, _) = d.app.ui.listening.artists[0].clone();
+  // The rows of the tracks link the same name: the artist list comes after them.
+  let shown = d
+    .visible_texts()
+    .iter()
+    .filter(|(text, _)| *text == artist)
+    .count();
+  d.click_text_nth(&artist, shown - 1);
+  assert_eq!(d.app.screen, Screen::Artist);
+  assert_eq!(d.app.ui.artist.name, artist);
+  d.escape();
+  assert_eq!(d.app.screen, Screen::Listening);
+
+  d.click_text("Clear");
+  assert!(d.app.dialog.is_some());
+  d.snap("confirm-clear");
+  d.click_text("Cancel");
+  assert!(d.app.dialog.is_none() && !d.app.months.is_empty());
+
+  let small = Size::new(1280.0, 720.0);
+  d.resize(small);
+  d.hover(Point::new(640.0, 360.0));
+  d.snap_crop("this-month-720", Rectangle::with_size(small));
+
+  d.resize(SIZE);
+  d.app.i18n = I18n::load("fr", Path::new("absent")).into();
+  d.click_text("Depuis le début");
+  d.hover(NEUTRAL);
+  d.snap("all-time-fr");
+  d.resize(small);
+  d.snap_crop("all-time-fr-720", Rectangle::with_size(small));
+  d.resize(SIZE);
+
+  d.click_id("listening-back");
+  assert_eq!(d.app.screen, Screen::History);
 }

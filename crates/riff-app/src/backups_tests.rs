@@ -1,5 +1,6 @@
 use super::*;
 use crate::app::Message;
+use crate::listen_months::MonthKey;
 use crate::manage::{ManageMessage, ManageReply};
 use crate::settings::LegacyStorage;
 use crate::test_temp::TempDir;
@@ -53,7 +54,7 @@ fn latest(dir: &Path, reason: Reason) -> String {
 
 fn copy_of(app: &App, dir: &Path, reason: Reason) -> String {
   let now = jiff::ZonedDateTime::now();
-  backup::create(dir, reason, app.snapshot().files(dir), &now)
+  backup::create(dir, reason, app.snapshot().files(), &now)
     .unwrap()
     .expect("a new copy")
 }
@@ -119,8 +120,18 @@ fn restoring_then_restoring_the_safety_copy_gives_back_the_same_bytes() {
   let mut app = app(&["old"]);
   app.settings.nickname = "Old".to_string();
   app.stats.record_play(&track("old"), "youtube", 1);
+  let month = MonthKey::new(2026, 12).unwrap();
+  app
+    .months
+    .record_play(&track("old"), "youtube", 40.0, month);
+  app.data.volume = 0.25;
   let old = copy_of(&app, &dir, Reason::Daily);
 
+  app.data.volume = 0.75;
+  app.settings.sound.output_device = Some("headphones".to_string());
+  app
+    .months
+    .record_play(&track("new"), "youtube", 50.0, month);
   app.data.favorites = vec![track("new"), track("newer")];
   app.settings.nickname = "New".to_string();
   app.settings.ui_lang = "fr".to_string();
@@ -143,6 +154,19 @@ fn restoring_then_restoring_the_safety_copy_gives_back_the_same_bytes() {
   assert!(app.settings.proxy_enabled && app.settings.proxy_active.is_some());
   assert!(app.settings.ytm_account);
   assert_eq!(app.stats.tracks.len(), 1);
+  assert_eq!(app.months.months[&month].tracks.len(), 1);
+  assert_eq!(
+    app.settings.sound.output_device.as_deref(),
+    Some("headphones"),
+    "the output belongs to this PC"
+  );
+  assert!(effects.contains(&Effect::AudioMix(0.25, app.data.muted)));
+  assert!(effects.iter().any(|e| matches!(e, Effect::AudioSound(_))));
+  assert!(
+    effects
+      .iter()
+      .any(|e| matches!(e, Effect::WriteListenMonths(..)))
+  );
   assert!(effects.iter().any(|e| matches!(e, Effect::ScheduleSave(_))));
   assert!(effects.iter().any(|e| matches!(e, Effect::SaveSettings(_))));
   assert!(
@@ -157,6 +181,7 @@ fn restoring_then_restoring_the_safety_copy_gives_back_the_same_bytes() {
   assert_eq!(serde_json::to_vec(&app.data).unwrap(), state);
   assert_eq!(app.settings.nickname, "New");
   assert_eq!(app.stats.tracks.len(), 2);
+  assert_eq!(app.months.months[&month].tracks.len(), 2);
   app.data.save(&path).unwrap();
   assert_eq!(fs::read(&path).unwrap(), state);
 }

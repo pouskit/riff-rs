@@ -65,6 +65,8 @@ pub struct Driver {
   snaps: usize,
   /// `RIFF_DRIVE_FULL=1`: PNGs at `SIZE`.
   full: bool,
+  /// Logical size of the window.
+  size: Size,
   dir: PathBuf,
   log: fs::File,
   _serial: MutexGuard<'static, ()>,
@@ -108,6 +110,7 @@ impl Driver {
       renderer,
       snaps: 0,
       full: std::env::var_os("RIFF_DRIVE_FULL").is_some_and(|value| value == "1"),
+      size: SIZE,
       dir,
       log,
       _serial: serial,
@@ -119,6 +122,12 @@ impl Driver {
       if driver.full { "full" } else { "reduced" }
     ));
     driver
+  }
+
+  /// Changes the size of the window, `SIZE` until then. `snap` keeps writing 960x540: use `snap_crop` afterwards.
+  pub fn resize(&mut self, size: Size) {
+    self.size = size;
+    self.send(Message::WindowResized(size));
   }
 
   /// Effects returned by the app since the last call.
@@ -192,7 +201,7 @@ impl Driver {
     assert!(index < count, "option {index} of {count}");
     let bounds = self.bounds(list);
     let option = DROPDOWN_TEXT * 1.3 + 2.0 * DROPDOWN_PADDING_Y;
-    let (below, above) = (SIZE.height - bounds.y - bounds.height, bounds.y);
+    let (below, above) = (self.size.height - bounds.y - bounds.height, bounds.y);
     let height = (option * count as f32).min(below.max(above));
     let top = if below > above {
       bounds.y + bounds.height
@@ -312,7 +321,7 @@ impl Driver {
   pub fn snap(&mut self, name: &str) -> PathBuf {
     let started = Instant::now();
     let rgba = self.render();
-    let full = full_image(rgba);
+    let full = full_image(rgba, self.size);
     let path = self.next_path(name);
     if self.full {
       full.save(&path).expect("writing the PNG");
@@ -334,7 +343,8 @@ impl Driver {
   /// Like `snap`, for one logical area `area` at full resolution: to read small text. Written as `<NN>-<name>.png`.
   pub fn snap_crop(&mut self, name: &str, area: Rectangle) -> PathBuf {
     let started = Instant::now();
-    let full = full_image(self.render());
+    let rgba = self.render();
+    let full = full_image(rgba, self.size);
     let x = ((area.x.max(0.0) * SCALE) as u32).min(full.width().saturating_sub(1));
     let y = ((area.y.max(0.0) * SCALE) as u32).min(full.height().saturating_sub(1));
     let width = ((area.width * SCALE) as u32).clamp(1, full.width() - x);
@@ -364,8 +374,8 @@ impl Driver {
     fill_covers(&mut self.app);
     let theme = self.app.theme.theme.clone();
     let physical = Size::new(
-      (SIZE.width * SCALE).round() as u32,
-      (SIZE.height * SCALE).round() as u32,
+      (self.size.width * SCALE).round() as u32,
+      (self.size.height * SCALE).round() as u32,
     );
     let mut rgba = Vec::new();
     for _ in 0..SETTLE_PASSES {
@@ -495,7 +505,7 @@ impl Driver {
     body: impl FnOnce(&mut Ui<'_>, &mut Renderer, mouse::Cursor, &mut Vec<Message>) -> R,
   ) -> (R, Vec<Message>) {
     let cache = self.cache.take().unwrap_or_default();
-    let mut ui = UserInterface::build(self.app.view(), SIZE, cache, &mut self.renderer);
+    let mut ui = UserInterface::build(self.app.view(), self.size, cache, &mut self.renderer);
     let mut messages = Vec::new();
     let output = body(&mut ui, &mut self.renderer, cursor, &mut messages);
     self.cache = Some(ui.into_cache());
@@ -604,10 +614,10 @@ fn id_name(id: &Id) -> Option<String> {
   Some(name.to_string())
 }
 
-fn full_image(rgba: Vec<u8>) -> image::RgbaImage {
+fn full_image(rgba: Vec<u8>, size: Size) -> image::RgbaImage {
   image::RgbaImage::from_raw(
-    (SIZE.width * SCALE).round() as u32,
-    (SIZE.height * SCALE).round() as u32,
+    (size.width * SCALE).round() as u32,
+    (size.height * SCALE).round() as u32,
     rgba,
   )
   .expect("screenshot size matches its pixels")

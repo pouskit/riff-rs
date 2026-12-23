@@ -1,8 +1,9 @@
 //! "History" view `#view-history` of Riff 44.1.1 (`index.html:696-704`, `app.js:12462-12465`,
 //! `styles.css:1483-1493`, `3323-3340`): the title and subtitle are hidden (`styles.css:1483-1488`),
-//! the header only keeps the right-aligned "Clear history" button, then the list of listened tracks.
-//! The page scrolls as one block. See [`tokens::history_view`].
+//! the header only keeps the right-aligned buttons ("Your listening", "Clear history"), then the list of listened
+//! tracks. The page scrolls as one block. See [`tokens::history_view`].
 
+use super::Screen;
 use super::common::{main_page, track_row};
 use super::home::Roles;
 use super::library::{hint, outline_style};
@@ -26,12 +27,16 @@ pub fn list_top() -> f32 {
   page::MAIN_TOP + metrics::HEADER_HEIGHT + metrics::HEADER_MARGIN
 }
 
-/// `#btn-clear-history`: `.btn-outline-pill` without icon.
-fn clear_button<'a>(app: &App, roles: Roles) -> Element<'a, Message> {
-  let message = Message::Ui(UiMessage::ClearHistory);
+/// `.btn-outline-pill` without icon, as tall as the header (`#btn-clear-history`).
+pub(super) fn outline_button<'a>(
+  app: &App,
+  roles: Roles,
+  label: &str,
+  message: Message,
+) -> Element<'a, Message> {
   let widget = button(
     container(
-      text(app.i18n.t("Clear history"))
+      text(app.i18n.t(label))
         .size(button_metrics::BUTTON_TEXT)
         .font(fonts::MEDIUM),
     )
@@ -57,7 +62,23 @@ pub fn view(app: &App) -> Element<'_, Message> {
   let roles = Roles::of(app);
   responsive(move |size| {
     let shown = app.data.history.len();
-    let header = row![space().width(Fill), clear_button(app, roles)].align_y(Vertical::Center);
+    let header = row![
+      space().width(Fill),
+      outline_button(
+        app,
+        roles,
+        "Your listening",
+        Message::Navigate(Screen::Listening)
+      ),
+      outline_button(
+        app,
+        roles,
+        "Clear history",
+        Message::Ui(UiMessage::ClearHistory)
+      )
+    ]
+    .spacing(button_metrics::BUTTON_GAP)
+    .align_y(Vertical::Center);
     let mut page = Column::new()
       .width(Fill)
       .push(header)

@@ -6359,6 +6359,23 @@ fn next_on_a_track_that_never_sounded_is_not_a_skip() {
 }
 
 #[test]
+fn a_listen_that_counts_as_the_preview_ends_is_written() {
+  let mut app = app();
+  play_first(&mut app);
+  loaded(&mut app);
+  listen(&mut app, 0..=29);
+  app.ui.download.preview_end = Some(30.0);
+  let effects = audio(&mut app, AudioEvent::Position(Duration::from_secs(30)));
+  assert_eq!(counts(&app, "a"), (1, 0));
+  assert!(
+    effects
+      .iter()
+      .any(|effect| matches!(effect, Effect::WriteListenStats(..)))
+  );
+  assert!(effects.contains(&Effect::AudioPause));
+}
+
+#[test]
 fn a_listen_joined_in_the_middle_of_a_track_counts() {
   let mut app = app();
   play_first(&mut app);

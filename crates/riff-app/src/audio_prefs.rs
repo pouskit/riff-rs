@@ -658,6 +658,16 @@ impl App {
     effects
   }
 
+  /// Settings replaced as a whole while the engine runs: it no longer holds the defaults, everything is sent.
+  pub(crate) fn replaced_sound(&mut self) -> Vec<Effect> {
+    let _ = self.startup_sound();
+    vec![
+      Effect::AudioMix(self.data.volume, self.data.muted),
+      Effect::AudioSound(Box::new(self.ui.audio.live.to_engine())),
+      self.hq_effect(),
+    ]
+  }
+
   fn hq_effect(&self) -> Effect {
     Effect::AudioHq(
       self.settings.sound.hq_enabled,
