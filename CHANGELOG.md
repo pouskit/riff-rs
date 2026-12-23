@@ -26,7 +26,9 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versioning: [S
 
 ### Fixed
 - Opus and WebM files play: a track downloaded in Opus, or kept by the old Riff in its cache, could not be read, and the online version was not tried either. Opus files can also be added to the library.
+- Title, artist, album and cover of imported M4A, Ogg and Opus files are read, instead of the file name only.
 - M4A files: jumping back once the end of the track was already read no longer leaves silence.
+- A file that crashes the decoder is reported like an unreadable one, instead of a silent track.
 - A download or an export never replaces a file of the download folder any more, its own original included: it is named "Artist - Title (2)". A failed export no longer deletes an earlier file of the same name, and a failed download no longer removes the one of a longer title that starts the same. What an interrupted download left in `.tmp` is removed.
 - Downloads with a `%` in the title or in the folder, or with a very long title or artist, no longer fail or get another name.
 - Files from someone else can no longer crash Riff or fill the memory: account files, Apple Music CSV, lyrics, track and trim times, WAV without a sample rate.

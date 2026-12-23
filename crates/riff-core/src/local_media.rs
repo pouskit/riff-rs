@@ -16,6 +16,10 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::UNIX_EPOCH;
 use url::Url;
 
+mod tags;
+
+const MAX_TAG_CHARS: usize = 500;
+
 pub const AUDIO_EXT_FILTER: &str = "*.mp3;*.m4a;*.flac;*.wav;*.ogg;*.opus;*.aac";
 pub const MEDIA_EXT_FILTER: &str = "*.jpg;*.jpeg;*.png;*.gif;*.webp;*.svg;*.mp4;*.webm;*.mov";
 const AUDIO_EXTS: &[&str] = &["mp3", "m4a", "flac", "wav", "ogg", "opus", "aac"];
@@ -286,6 +290,90 @@ fn parse_id3v2(buf: &[u8]) -> Option<ParsedAudioTags> {
   Some(out)
 }
 
+/// Comments of FLAC, Vorbis and Opus files. Returns the picture Ogg files keep there, in base64.
+fn read_vorbis_comments(block: &[u8], out: &mut ParsedAudioTags) -> Option<String> {
+  let mut picture = None;
+  if block.len() < 8 {
+    return picture;
+  }
+  let vendor_len = u32::from_le_bytes([block[0], block[1], block[2], block[3]]) as usize;
+  let mut p = 4 + vendor_len;
+  if p + 4 <= block.len() {
+    let count = u32::from_le_bytes([block[p], block[p + 1], block[p + 2], block[p + 3]]) as usize;
+    p += 4;
+    for _ in 0..count {
+      if p + 4 > block.len() {
+        break;
+      }
+      let clen = u32::from_le_bytes([block[p], block[p + 1], block[p + 2], block[p + 3]]) as usize;
+      p += 4;
+      if p + clen > block.len() {
+        break;
+      }
+      let entry = String::from_utf8_lossy(&block[p..p + clen]);
+      p += clen;
+      if let Some((k, v)) = entry.split_once('=') {
+        let key = k.trim().to_ascii_uppercase();
+        let val = v.trim().to_string();
+        match key.as_str() {
+          "TITLE" if out.title.is_empty() => out.title = val,
+          "ARTIST" if out.artist.is_empty() => out.artist = val,
+          "ALBUMARTIST" if out.artist.is_empty() => out.artist = val,
+          "ALBUM" if out.album.is_empty() => out.album = val,
+          "DATE" | "YEAR" if out.year.is_empty() => {
+            out.year = val.chars().take(4).collect();
+          }
+          "TRACKNUMBER" if out.track_num == 0 => {
+            if let Some(first) = val.split('/').next()
+              && let Ok(n) = first.trim().parse::<u32>()
+            {
+              out.track_num = n;
+            }
+          }
+          "METADATA_BLOCK_PICTURE" if picture.is_none() => picture = Some(val),
+          _ => {}
+        }
+      }
+    }
+  }
+  picture
+}
+
+fn read_flac_picture(block: &[u8]) -> Option<(&'static str, Vec<u8>)> {
+  if block.len() <= 32 {
+    return None;
+  }
+  let mut p = 4usize;
+  if p + 4 <= block.len() {
+    let mime_len =
+      u32::from_be_bytes([block[p], block[p + 1], block[p + 2], block[p + 3]]) as usize;
+    p += 4;
+    if p + mime_len + 4 <= block.len() {
+      let mime = String::from_utf8_lossy(&block[p..p + mime_len]).to_ascii_lowercase();
+      p += mime_len;
+      let desc_len =
+        u32::from_be_bytes([block[p], block[p + 1], block[p + 2], block[p + 3]]) as usize;
+      p += 4 + desc_len + 16;
+      if p + 4 <= block.len() {
+        let data_len =
+          u32::from_be_bytes([block[p], block[p + 1], block[p + 2], block[p + 3]]) as usize;
+        p += 4;
+        if data_len > 32 && p + data_len <= block.len() {
+          let ext = if mime.contains("png") {
+            "png"
+          } else if mime.contains("webp") {
+            "webp"
+          } else {
+            "jpg"
+          };
+          return Some((ext, block[p..p + data_len].to_vec()));
+        }
+      }
+    }
+  }
+  None
+}
+
 fn parse_flac(buf: &[u8]) -> Option<ParsedAudioTags> {
   if buf.len() < 8 || &buf[0..4] != b"fLaC" {
     return None;
@@ -306,77 +394,10 @@ fn parse_flac(buf: &[u8]) -> Option<ParsedAudioTags> {
     let block = &buf[offset..offset + block_len];
     offset += block_len;
 
-    if block_type == 4 && block.len() >= 8 {
-      let vendor_len = u32::from_le_bytes([block[0], block[1], block[2], block[3]]) as usize;
-      let mut p = 4 + vendor_len;
-      if p + 4 <= block.len() {
-        let count =
-          u32::from_le_bytes([block[p], block[p + 1], block[p + 2], block[p + 3]]) as usize;
-        p += 4;
-        for _ in 0..count {
-          if p + 4 > block.len() {
-            break;
-          }
-          let clen =
-            u32::from_le_bytes([block[p], block[p + 1], block[p + 2], block[p + 3]]) as usize;
-          p += 4;
-          if p + clen > block.len() {
-            break;
-          }
-          let entry = String::from_utf8_lossy(&block[p..p + clen]);
-          p += clen;
-          if let Some((k, v)) = entry.split_once('=') {
-            let key = k.trim().to_ascii_uppercase();
-            let val = v.trim().to_string();
-            match key.as_str() {
-              "TITLE" if out.title.is_empty() => out.title = val,
-              "ARTIST" if out.artist.is_empty() => out.artist = val,
-              "ALBUMARTIST" if out.artist.is_empty() => out.artist = val,
-              "ALBUM" if out.album.is_empty() => out.album = val,
-              "DATE" | "YEAR" if out.year.is_empty() => {
-                out.year = val.chars().take(4).collect();
-              }
-              "TRACKNUMBER" if out.track_num == 0 => {
-                if let Some(first) = val.split('/').next()
-                  && let Ok(n) = first.trim().parse::<u32>()
-                {
-                  out.track_num = n;
-                }
-              }
-              _ => {}
-            }
-          }
-        }
-      }
-    } else if block_type == 6 && out.cover.is_none() && block.len() > 32 {
-      let mut p = 4usize;
-      if p + 4 <= block.len() {
-        let mime_len =
-          u32::from_be_bytes([block[p], block[p + 1], block[p + 2], block[p + 3]]) as usize;
-        p += 4;
-        if p + mime_len + 4 <= block.len() {
-          let mime = String::from_utf8_lossy(&block[p..p + mime_len]).to_ascii_lowercase();
-          p += mime_len;
-          let desc_len =
-            u32::from_be_bytes([block[p], block[p + 1], block[p + 2], block[p + 3]]) as usize;
-          p += 4 + desc_len + 16;
-          if p + 4 <= block.len() {
-            let data_len =
-              u32::from_be_bytes([block[p], block[p + 1], block[p + 2], block[p + 3]]) as usize;
-            p += 4;
-            if data_len > 32 && p + data_len <= block.len() {
-              let ext = if mime.contains("png") {
-                "png"
-              } else if mime.contains("webp") {
-                "webp"
-              } else {
-                "jpg"
-              };
-              out.cover = Some((ext, block[p..p + data_len].to_vec()));
-            }
-          }
-        }
-      }
+    if block_type == 4 {
+      read_vorbis_comments(block, &mut out);
+    } else if block_type == 6 && out.cover.is_none() {
+      out.cover = read_flac_picture(block);
     }
 
     if is_last {
@@ -488,11 +509,15 @@ fn extract_local_track_metadata_in(file_path: &Path, covers_dir: &Path) -> Optio
 
   let tags = parse_id3v2(&buf)
     .or_else(|| parse_flac(&buf))
+    .or_else(|| tags::parse_ogg(&buf))
+    .or_else(|| tags::parse_mp4(file_path))
     .unwrap_or_default();
 
-  let mut title = tags.title;
-  let mut artist = tags.artist;
-  let album = tags.album;
+  // The library is one file rewritten as a whole: a tag of several megabytes must not get into it.
+  let short = |text: String| text.chars().take(MAX_TAG_CHARS).collect::<String>();
+  let mut title = short(tags.title);
+  let mut artist = short(tags.artist);
+  let album = short(tags.album);
   let year = tags.year;
   let track_num = tags.track_num;
 
@@ -913,6 +938,23 @@ mod tests {
     ]);
     file.extend_from_slice(&frame);
     fs::write(path, file).unwrap();
+  }
+
+  #[test]
+  fn a_huge_tag_is_cut() {
+    let dir = scratch_dir("huge");
+    let path = dir.join("a.mp3");
+    let text = [&[0], "x".repeat(20_000).as_bytes()].concat();
+    let mut frame = b"TIT2".to_vec();
+    frame.extend_from_slice(&(text.len() as u32).to_be_bytes());
+    frame.extend_from_slice(&[0, 0]);
+    frame.extend_from_slice(&text);
+    let mut file = b"ID3\x03\x00\x00\x00\x01\x7f\x7f".to_vec();
+    file.extend_from_slice(&frame);
+    fs::write(&path, file).unwrap();
+    let title = extract_local_track_metadata_in(&path, &dir).unwrap()["title"].clone();
+    assert_eq!(title.as_str().unwrap().len(), MAX_TAG_CHARS);
+    let _ = fs::remove_dir_all(&dir);
   }
 
   fn cover_url_of(path: &Path, covers: &Path) -> String {

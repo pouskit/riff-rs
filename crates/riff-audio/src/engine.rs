@@ -1,5 +1,7 @@
 //! Engine: control thread, decoding threads, events.
 
+use std::cell::Cell;
+use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
 use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle};
@@ -485,7 +487,7 @@ impl Controller {
   /// Reopens the output and resumes at the last known position.
   fn reopen_output(&mut self) {
     self.output = None;
-    self.voice = None;
+    self.set_voice(None);
     let was_playing = self.playing;
     if !self.ensure_output() {
       return;
@@ -514,10 +516,11 @@ impl Controller {
       tempo,
       events,
       shared: thread_shared,
+      opened: Cell::new(false),
     };
     let spawned = thread::Builder::new()
       .name("riff-audio-decode".into())
-      .spawn(move || task.run(producer, &command_rx));
+      .spawn(move || task.run_guarded(producer, &command_rx));
     if let Err(err) = spawned {
       self.emit(Event::Error(AudioError::Decode(err.to_string())));
     }
@@ -531,13 +534,19 @@ impl Controller {
     )
   }
 
+  fn set_voice(&mut self, voice: Option<ActiveVoice>) {
+    if let Some(old) = std::mem::replace(&mut self.voice, voice) {
+      old.shared.mark_replaced();
+    }
+  }
+
   fn start_voice(&mut self, start: Duration, autoplay: bool) {
     let (Some(source), Some(output)) = (self.source.clone(), &self.output) else {
       return;
     };
     let rate = output.sample_rate;
     let (voice, active) = self.spawn_voice(source, start, rate);
-    self.voice = Some(active);
+    self.set_voice(Some(active));
     self.ended = false;
     self.buffering = false;
     self.position = start;
@@ -568,7 +577,7 @@ impl Controller {
     self.source = Some(source);
     self.position = start;
     self.playing = autoplay;
-    self.voice = None;
+    self.set_voice(None);
     if self.ensure_output() {
       self.start_voice(start, autoplay);
     }
@@ -629,7 +638,7 @@ impl Controller {
     self.resume_playing = false;
     self.retry_at = None;
     self.source = None;
-    self.voice = None;
+    self.set_voice(None);
     self.position = Duration::ZERO;
     self.pause_at = None;
     self.send_mixer(MixerCommand::ClearVoice);
@@ -681,7 +690,7 @@ impl Controller {
     self.resume_stream();
     let (voice, active) = self.spawn_voice(next, Duration::ZERO, rate);
     // The old decoding thread continues for the tail: it stops when its voice is freed.
-    self.voice = Some(active);
+    self.set_voice(Some(active));
     self.position = Duration::ZERO;
     self.ended = false;
     self.buffering = false;
@@ -736,7 +745,7 @@ impl Controller {
       return;
     };
     if voice.shared.has_failed() {
-      self.voice = None;
+      self.set_voice(None);
       self.playing = false;
       self.send_mixer(MixerCommand::ClearVoice);
       return;
@@ -782,20 +791,45 @@ struct DecodeTask {
   tempo: TempoParams,
   events: Sender<Event>,
   shared: Arc<VoiceShared>,
+  opened: Cell<bool>,
 }
 
 impl DecodeTask {
-  fn fail(&self, err: AudioError) {
-    self.shared.mark_failed();
-    let _ = self.events.send(Event::Error(err));
+  /// Nothing from a replaced voice: it would be taken for the current track's.
+  fn emit(&self, event: Event) {
+    if !self.shared.is_replaced() {
+      let _ = self.events.send(event);
+    }
   }
 
-  fn run(self, mut producer: Producer<f32>, commands: &Receiver<DecodeCommand>) {
+  fn fail(&self, err: AudioError) {
+    self.shared.mark_failed();
+    self.emit(Event::Error(err));
+  }
+
+  /// A file that makes a decoder panic is reported like an unreadable one, instead of staying silent.
+  fn run_guarded(self, mut producer: Producer<f32>, commands: &Receiver<DecodeCommand>) {
+    let run = AssertUnwindSafe(|| self.run(&mut producer, commands));
+    if catch_unwind(run).is_ok() || producer.is_abandoned() {
+      return;
+    }
+    let err = AudioError::Decode("the decoder crashed on this file".into());
+    if self.opened.get() && !self.shared.seek_is_waiting() {
+      // Like a read error: what is decoded is played, then the track ends.
+      self.emit(Event::Error(err));
+      self.shared.mark_finished();
+    } else {
+      self.fail(err);
+    }
+  }
+
+  fn run(&self, producer: &mut Producer<f32>, commands: &Receiver<DecodeCommand>) {
     let mut decoder = match Decoder::open(&self.source) {
       Ok(decoder) => decoder,
       Err(err) => return self.fail(err),
     };
-    let _ = self.events.send(Event::Loaded {
+    self.opened.set(true);
+    self.emit(Event::Loaded {
       duration: decoder.duration(),
       sample_rate: decoder.sample_rate(),
     });
@@ -809,7 +843,7 @@ impl DecodeTask {
     if !self.start.is_zero()
       && let Err(err) = decoder.seek(self.start)
     {
-      let _ = self.events.send(Event::Error(err));
+      self.emit(Event::Error(err));
     }
     let mut speed = self.tempo.speed_factor();
     let (mut block, mut pending) = (Vec::new(), Vec::new());
@@ -826,24 +860,24 @@ impl DecodeTask {
           DecodeCommand::Tempo(params) => {
             speed = params.speed_factor();
             if let Err(err) = stage.set_params(params) {
-              let _ = self.events.send(Event::Error(err));
+              self.emit(Event::Error(err));
             }
           }
           DecodeCommand::Seek { to, generation } => {
             if let Err(err) = decoder.seek(to) {
-              let _ = self.events.send(Event::Error(err));
+              self.emit(Event::Error(err));
             }
             stage.reset();
             pending.clear();
             offset = 0;
             eof = false;
-            self.wait_for_flush(generation, &producer);
+            self.wait_for_flush(generation, producer);
             written = self.shared.consumed_frames();
           }
         }
       }
       if offset < pending.len() {
-        let pushed = push_samples(&mut producer, &pending[offset..]);
+        let pushed = push_samples(producer, &pending[offset..]);
         offset += pushed;
         written += (pushed / 2) as u64;
         if pushed == 0 {
@@ -879,13 +913,13 @@ impl DecodeTask {
             // An abandoned voice (track changed while its source was reconnecting) reports nothing:
             // the error would be taken for the current track's.
             if !producer.is_abandoned() {
-              let _ = self.events.send(Event::Error(err));
+              self.emit(Event::Error(err));
             }
             stage.finish(&mut pending)
           }
         };
         if let Err(err) = result {
-          let _ = self.events.send(Event::Error(err));
+          self.emit(Event::Error(err));
         }
       }
     }
@@ -1394,6 +1428,7 @@ mod tests {
       tempo: TempoParams::default(),
       events,
       shared: shared.clone(),
+      opened: Cell::new(false),
     };
     let g1 = shared.request_seek();
     // Delay much longer than `TIMEOUT`: only a more recent seek can free the thread.
@@ -1481,6 +1516,82 @@ mod tests {
       events.recv_timeout(Duration::from_millis(500)).is_ok(),
       "new attempt reported"
     );
+  }
+
+  /// Panics when reading past the first `good` bytes.
+  struct PanickingFetcher {
+    bytes: Vec<u8>,
+    good: usize,
+  }
+
+  impl PanickingFetcher {
+    fn source(seconds: u32, good_seconds: f64) -> Source {
+      let bytes = ramp_wav(RATE, 2, RATE * seconds);
+      let good = (good_seconds * f64::from(RATE) * 4.0) as usize;
+      Source::Http(Arc::new(Self { bytes, good }))
+    }
+  }
+
+  impl crate::source::RangeFetcher for PanickingFetcher {
+    fn fetch(&self, start: u64, _: Option<u64>) -> std::io::Result<Box<dyn std::io::Read + Send>> {
+      struct Bomb;
+      impl std::io::Read for Bomb {
+        fn read(&mut self, _: &mut [u8]) -> std::io::Result<usize> {
+          panic!("panic of the test");
+        }
+      }
+      let start = start as usize;
+      // The end of the file is read when opening it.
+      if start > self.good {
+        return Ok(Box::new(std::io::Cursor::new(self.bytes[start..].to_vec())));
+      }
+      let good = std::io::Cursor::new(self.bytes[start..self.good].to_vec());
+      Ok(Box::new(std::io::Read::chain(good, Bomb)))
+    }
+
+    fn len(&self) -> Option<u64> {
+      Some(self.bytes.len() as u64)
+    }
+  }
+
+  #[test]
+  fn a_panic_while_decoding_reports_an_error() {
+    let output = FakeOutput::new(5);
+    let (engine, events) = engine(&output);
+    engine.load(PanickingFetcher::source(2, 0.0), Duration::ZERO, true);
+    wait_for(&events, "Error", |e| {
+      matches!(e, Event::Error(AudioError::Decode(_)))
+    });
+    engine.load(tone(2), Duration::ZERO, true);
+    wait_for(&events, "Position", |e| matches!(e, Event::Position(_)));
+  }
+
+  /// The queue goes on, as after a read error.
+  #[test]
+  fn a_panic_in_the_middle_of_a_track_ends_it() {
+    let output = FakeOutput::new(5);
+    let (engine, events) = engine(&output);
+    engine.load(PanickingFetcher::source(4, 1.0), Duration::ZERO, true);
+    wait_for(&events, "Error", |e| {
+      matches!(e, Event::Error(AudioError::Decode(_)))
+    });
+    wait_for(&events, "Ended", |e| matches!(e, Event::Ended));
+  }
+
+  /// Its error would stop the track that has just started.
+  #[test]
+  fn a_crossfade_tail_reports_no_error() {
+    let output = FakeOutput::new(1);
+    let (engine, events) = engine(&output);
+    engine.load(PanickingFetcher::source(20, 1.5), Duration::ZERO, true);
+    wait_for(&events, "Position", |e| matches!(e, Event::Position(_)));
+    engine.crossfade_to(tone(20), 5.0);
+    let until = Instant::now() + Duration::from_secs(3);
+    while let Some(left) = until.checked_duration_since(Instant::now()) {
+      if let Ok(event) = events.recv_timeout(left) {
+        assert!(!matches!(event, Event::Error(_)), "{event:?}");
+      }
+    }
   }
 
   #[test]
