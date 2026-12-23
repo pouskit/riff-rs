@@ -331,9 +331,6 @@ fn pick_search_track<'a>(
     .into_iter()
     .flat_map(|t| sc_match_forms(t).into_iter().map(move |form| (t, form)))
     .collect();
-  if !forms.is_empty() {
-    verdict.answer();
-  }
   let candidates: Vec<Value> = forms.iter().map(|(_, form)| form.clone()).collect();
   let best = best_match(wanted.title, wanted.artist, wanted.duration, &candidates);
   // An extract of the track still means the track exists.

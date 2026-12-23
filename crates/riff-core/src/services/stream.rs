@@ -1,6 +1,6 @@
 use super::matching::{
-  MIN_MATCH_SCORE, Verdict, Wanted, best_match, first_artist_part, score_imported_candidate,
-  strip_symbols,
+  MIN_MATCH_SCORE, Verdict, Wanted, best_match, first_artist_part, is_readable,
+  score_imported_candidate, strip_symbols,
 };
 use super::playback::{downloads_dir, is_playable};
 use super::search::direct_youtube_search;
@@ -551,7 +551,7 @@ pub(super) async fn find_video(
   )
   .await;
   let candidates: Vec<Value> = ytm.into_iter().chain(yt).collect();
-  if candidates.is_empty() {
+  if !candidates.iter().any(is_readable) {
     let target = format!(
       "ytsearch1:{} {} official audio",
       wanted.artist, wanted.title
@@ -576,6 +576,16 @@ fn needs_yt_auth(msg: &str) -> bool {
   re.is_match(msg)
 }
 
+/// yt-dlp message for a video that will not come back: removed, private, blocked in this country.
+fn is_gone(msg: &str) -> bool {
+  static RE: OnceLock<Regex> = OnceLock::new();
+  let re = RE.get_or_init(|| {
+    Regex::new(r"(?i)video (?:is )?(?:unavailable|not available)|has been removed|private video|video is private|account .*terminated")
+      .expect("regex")
+  });
+  re.is_match(msg)
+}
+
 fn args_of(list: &[&str]) -> Vec<String> {
   list.iter().map(|s| s.to_string()).collect()
 }
@@ -591,6 +601,8 @@ struct Resolver<'a> {
   wanted: Wanted<'a>,
   verdict: Verdict,
   need_yt_auth: AtomicBool,
+  /// YouTube no longer has the requested video.
+  gone: AtomicBool,
   failed_ids: Mutex<HashSet<String>>,
 }
 
@@ -640,6 +652,9 @@ impl Resolver<'_> {
         Err(msg) => {
           if needs_yt_auth(&msg) {
             self.need_yt_auth.store(true, Ordering::Relaxed);
+          } else if is_gone(&msg) {
+            self.gone.store(true, Ordering::Relaxed);
+            break;
           }
         }
       }
@@ -736,11 +751,7 @@ impl Resolver<'_> {
         candidates.push(cand);
       }
     }
-    if candidates.iter().any(|c| {
-      c.get("title")
-        .and_then(Value::as_str)
-        .is_some_and(|t| !t.is_empty())
-    }) {
+    if candidates.iter().any(is_readable) {
       self.verdict.answer();
     }
     let target_title = if title.is_empty() {
@@ -941,7 +952,8 @@ async fn resolve_stream_info(core: &Core, req: StreamReq) -> CoreResult {
 
   let clean_artist = artist.to_lowercase().trim().to_string();
   let clean_title = title.to_lowercase().trim().to_string();
-  let meta_key = (!clean_artist.is_empty() && !clean_title.is_empty())
+  // Not for a given video: two versions of a song have the same names.
+  let meta_key = (!is_real_yt_id && !clean_artist.is_empty() && !clean_title.is_empty())
     .then(|| format!("{clean_artist}::{clean_title}_{quality}"));
   let key_src = [clean_id.as_str(), track_url.as_str(), query_q.as_str()]
     .into_iter()
@@ -1035,6 +1047,7 @@ async fn resolve_stream_info(core: &Core, req: StreamReq) -> CoreResult {
     },
     verdict: Verdict::default(),
     need_yt_auth: AtomicBool::new(false),
+    gone: AtomicBool::new(false),
     failed_ids: Mutex::new(HashSet::new()),
   };
 
@@ -1074,10 +1087,13 @@ async fn resolve_stream_info(core: &Core, req: StreamReq) -> CoreResult {
       return respond(s, None);
     }
   } else if is_real_yt_id && !clean_id.is_empty() {
-    resolver.verdict.accept();
     stream = resolver.yt_candidate_stream(&clean_id).await;
     if let Some(s) = &stream {
       return respond(s, Some(&clean_id));
+    }
+    // A video that is gone is not a track that exists.
+    if !resolver.gone.load(Ordering::Relaxed) {
+      resolver.verdict.accept();
     }
     if let Ok(mut f) = resolver.failed_ids.lock() {
       f.insert(clean_id.clone());
@@ -1424,6 +1440,24 @@ mod tests {
       make_clean_search_query("Artist VEVO", "Song (HD)"),
       "Artist Song"
     );
+  }
+
+  #[test]
+  fn a_removed_video_is_told_from_a_passing_failure() {
+    for msg in [
+      "ERROR: [youtube] abc: Video unavailable. This video has been removed by the uploader",
+      "ERROR: [youtube] abc: Private video. Sign in if you've been granted access",
+      "ERROR: [youtube] abc: This video is not available",
+    ] {
+      assert!(is_gone(msg), "{msg}");
+    }
+    for msg in [
+      "ERROR: [youtube] abc: Sign in to confirm you’re not a bot",
+      "ERROR: unable to download webpage: HTTP Error 429: Too Many Requests",
+      "timeout",
+    ] {
+      assert!(!is_gone(msg), "{msg}");
+    }
   }
 
   #[test]

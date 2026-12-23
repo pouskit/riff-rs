@@ -134,9 +134,26 @@ async fn without_a_title_the_first_search_result_is_played() {
 
 #[tokio::test]
 async fn another_track_from_the_soundcloud_search_is_not_played() {
-  let core = core_hand_written(|dir| write_sc_result(dir, "Something Else", "Nobody"));
+  let core = core_hand_written(|dir| {
+    write_yt_search(dir, "Fake Artist Fake Title", "Something Else", "Nobody");
+    write_sc_result(dir, "Something Else", "Nobody");
+  });
   let (status, out) = json_of(stream_info(&core, by_name()).await);
   assert_not_found(status, &out);
+}
+
+/// YouTube down, or its answer no longer understood: the track may exist.
+#[tokio::test]
+async fn soundcloud_alone_never_reports_a_track_as_not_found() {
+  let core = core_hand_written(|dir| write_sc_result(dir, "Something Else", "Nobody"));
+  let (status, out) = json_of(stream_info(&core, by_name()).await);
+  assert_usual_error(status, &out);
+  let core = core_hand_written(|dir| {
+    write_yt_search(dir, "Fake Artist Fake Title", "untitled", "Unknown Artist");
+    write_sc_result(dir, "Something Else", "Nobody");
+  });
+  let (status, out) = json_of(stream_info(&core, by_name()).await);
+  assert_usual_error(status, &out);
 }
 
 #[tokio::test]

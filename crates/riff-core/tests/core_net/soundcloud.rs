@@ -262,6 +262,8 @@ async fn search_fallback(tracks: serde_json::Value, title: &str) -> (Option<Stri
     duration: 200.0,
   };
   let verdict = Verdict::default();
+  // YouTube answered without the track: SoundCloud has the last word.
+  verdict.answer();
   let url = fetch_direct_sc_stream(&core, "", "lofi", wanted, &verdict).await;
   (url, verdict.not_found())
 }
@@ -341,7 +343,7 @@ async fn hostile_search_results_are_ignored() {
     { "title": 3, "user": [], "duration": "NA" },
     { "title": "", "publisher_metadata": null }
   ]);
-  assert_eq!(search_fallback(tracks, "Fake Title").await, (None, false));
+  assert_eq!(search_fallback(tracks, "Fake Title").await, (None, true));
 }
 
 // ------------------------------------------------- HLS SoundCloud and stream_info
