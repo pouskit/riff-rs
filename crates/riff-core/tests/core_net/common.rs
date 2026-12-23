@@ -3,7 +3,7 @@
 use bytes::Bytes;
 use riff_core::core::{Core, CoreConfig};
 use riff_core::net::replay::{self, Fixture, Replay};
-use riff_core::net::{Family, Http, Yt};
+use riff_core::net::{Family, Http, Yt, YtSearch};
 use riff_core::reply::{CoreResult, Params, Reply};
 use riff_core::secrets::{MemoryStore, SecretStore};
 use serde_json::Value;
@@ -94,6 +94,10 @@ fn core_with_transport(store: Arc<dyn SecretStore>, transport: Replay) -> Arc<Co
   state.yt = Yt::with_clients(
     Http::stream(Family::V4).with_replay(replay()),
     Http::stream(Family::V6).with_replay(replay()),
+  );
+  state.yt_search = YtSearch::with_clients(
+    Http::service_on(Family::V4).with_replay(replay()),
+    Http::service_on(Family::V6).with_replay(replay()),
   );
   state.image_client = state.image_client.with_replay(replay());
   let _ = replay::take_misses();
@@ -204,6 +208,27 @@ pub fn core_by_family(build: impl FnOnce(&Path, &Path)) -> Arc<Core> {
   Arc::get_mut(&mut core).expect("Core not shared").net.yt = Yt::with_clients(
     Http::stream(Family::V4).with_replay(replay(&v4)),
     Http::stream(Family::V6).with_replay(replay(&v6)),
+  );
+  core
+}
+
+/// Like [`core_hand_written`], with separate folders for the clients that retry a refused YouTube Music search:
+/// `build` receives the usual one, then the IPv4 one (`v4`) and the IPv6 one (`v6`).
+pub fn core_search_families(build: impl FnOnce(&Path, &Path, &Path)) -> Arc<Core> {
+  let dir = temp_dir();
+  let (main, v4, v6) = (dir.join("main"), dir.join("v4"), dir.join("v6"));
+  for folder in [&main, &v4, &v6] {
+    std::fs::create_dir_all(folder).expect("folder");
+  }
+  build(&main, &v4, &v6);
+  let mut core = core_with(&main);
+  let replay = |dir: &Path| Replay::new(dir).recording(false);
+  Arc::get_mut(&mut core)
+    .expect("Core not shared")
+    .net
+    .yt_search = YtSearch::with_clients(
+    Http::service_on(Family::V4).with_replay(replay(&v4)),
+    Http::service_on(Family::V6).with_replay(replay(&v6)),
   );
   core
 }

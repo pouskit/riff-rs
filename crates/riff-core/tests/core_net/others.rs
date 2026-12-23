@@ -845,6 +845,8 @@ async fn a_core_without_explicit_replay_fails_closed() {
     &core.net.http_client,
     core.net.yt.get(Family::V4),
     core.net.yt.get(Family::V6),
+    core.net.yt_search.get(Family::V4),
+    core.net.yt_search.get(Family::V6),
     &core.net.image_client,
   ] {
     let Err(err) = client
@@ -856,5 +858,5 @@ async fn a_core_without_explicit_replay_fails_closed() {
     };
     assert!(err.to_string().contains("no fixture"), "{err}");
   }
-  assert_eq!(misses().len(), 4);
+  assert_eq!(misses().len(), 6);
 }

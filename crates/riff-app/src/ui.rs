@@ -7,7 +7,7 @@ use iced::Point;
 use iced::keyboard::Modifiers;
 use riff_audio::Source;
 use serde_json::Value;
-use std::collections::{HashMap, HashSet};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::time::{Duration, Instant};
 
 /// Drag from the edge of the sidebar. `start_x` is known on the first move.
@@ -486,6 +486,8 @@ pub enum UiMessage {
   RowPressed(ListId, usize),
   RowEntered(ListId, usize),
   RowLeft(ListId, usize),
+  /// The delay of [`HoverRest`] rang, at this instant.
+  RowRested(Instant),
   RowReleased,
   MouseReleased,
   PressedElsewhere,
@@ -727,6 +729,17 @@ pub struct GridViewport {
   pub height: f32,
 }
 
+/// Stream preparation on hover: only for a row the pointer rests on, and not too many.
+#[derive(Debug, Clone, Default)]
+pub struct HoverRest {
+  /// When the pointer entered the last row.
+  pub since: Option<Instant>,
+  /// One delay at most is pending: a message per crossed row would rebuild the view.
+  pub pending: bool,
+  /// Preparations of the last minute.
+  pub prepared: VecDeque<Instant>,
+}
+
 /// Screen state, excluding saved data.
 #[derive(Debug, Clone, Default)]
 pub struct Ui {
@@ -749,6 +762,7 @@ pub struct Ui {
   pub lists: HashMap<ListId, VirtualList>,
   /// Track row under the pointer (`.track-row:hover`).
   pub row_hover: Option<(ListId, usize)>,
+  pub hover_rest: HoverRest,
   /// Animated hover background of track rows: one track per row, 0 at rest and 1 when hovered.
   pub row_fade: crate::motion::Tracks<(ListId, usize)>,
   pub press: Option<RowPress>,

@@ -2898,16 +2898,95 @@ fn a_release_outside_any_row_cancels_the_drag() {
 }
 
 #[test]
-fn hovering_a_row_prefetches_its_stream() {
+fn resting_on_a_row_prefetches_its_stream() {
   let mut app = app();
   let effects = ui(&mut app, UiMessage::RowEntered(ListId::Favorites, 1));
-  assert!(effects.iter().any(|effect| matches!(
-    effect,
-    Effect::CoreJson {
-      path: "/api/prefetch",
-      ..
+  assert_eq!(prefetches(&effects), 0);
+  assert_eq!(rest_timer(&effects), Some(Duration::from_millis(300)));
+  let effects = rest(&mut app, Duration::from_millis(300));
+  assert_eq!(prefetches(&effects), 1);
+  assert_eq!(rest_timer(&effects), None, "nothing left pending");
+}
+
+fn prefetches(effects: &[Effect]) -> usize {
+  effects
+    .iter()
+    .filter(|effect| {
+      matches!(
+        effect,
+        Effect::CoreJson {
+          path: "/api/prefetch",
+          ..
+        }
+      )
+    })
+    .count()
+}
+
+fn rest_timer(effects: &[Effect]) -> Option<Duration> {
+  effects.iter().find_map(|effect| match effect {
+    Effect::HoverRest(delay) => Some(*delay),
+    _ => None,
+  })
+}
+
+/// The pending delay rings, `after` the pointer entered the last row.
+fn rest(app: &mut App, after: Duration) -> Vec<Effect> {
+  let at = app.now + after;
+  ui(app, UiMessage::RowRested(at))
+}
+
+fn many_rows(count: usize) -> App {
+  let favorites = (0..count).map(|i| track(&format!("t{i}"))).collect();
+  app_with(UserData {
+    favorites,
+    autoplay: false,
+    ..UserData::default()
+  })
+}
+
+#[test]
+fn rows_crossed_quickly_prepare_nothing_and_keep_a_single_delay() {
+  let mut app = many_rows(50);
+  let mut timers = 0;
+  for row in 0..50 {
+    let effects = ui(&mut app, UiMessage::RowEntered(ListId::Favorites, row));
+    assert_eq!(prefetches(&effects), 0);
+    timers += usize::from(rest_timer(&effects).is_some());
+    if row % 8 == 7 {
+      let effects = rest(&mut app, Duration::from_millis(40));
+      assert_eq!(prefetches(&effects), 0);
+      let left = rest_timer(&effects).expect("armed again");
+      assert_eq!(left, Duration::from_millis(260));
     }
-  )));
+    if row > 0 {
+      ui(&mut app, UiMessage::RowLeft(ListId::Favorites, row - 1));
+    }
+  }
+  assert_eq!(timers, 1);
+  ui(&mut app, UiMessage::RowLeft(ListId::Favorites, 49));
+  let effects = rest(&mut app, Duration::from_millis(300));
+  assert_eq!(prefetches(&effects), 0);
+  assert_eq!(rest_timer(&effects), None, "off the rows, the delay stops");
+  let effects = ui(&mut app, UiMessage::RowEntered(ListId::Favorites, 3));
+  assert!(rest_timer(&effects).is_some());
+}
+
+#[test]
+fn twenty_streams_a_minute_at_most_are_prepared_by_hovering() {
+  let mut app = many_rows(30);
+  for row in 0..20 {
+    ui(&mut app, UiMessage::RowEntered(ListId::Favorites, row));
+    let effects = rest(&mut app, Duration::from_millis(300));
+    assert_eq!(prefetches(&effects), 1, "row {row}");
+  }
+  ui(&mut app, UiMessage::RowEntered(ListId::Favorites, 20));
+  let effects = rest(&mut app, Duration::from_millis(300));
+  assert_eq!(prefetches(&effects), 0);
+  assert_eq!(rest_timer(&effects), None);
+  ui(&mut app, UiMessage::RowEntered(ListId::Favorites, 21));
+  let effects = rest(&mut app, Duration::from_secs(61));
+  assert_eq!(prefetches(&effects), 1, "the window slides");
 }
 
 fn with_modifier(app: &mut App, modifiers: Modifiers) {

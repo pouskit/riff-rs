@@ -467,6 +467,16 @@ impl Http {
     })
   }
 
+  /// Like [`Http::service`], proxy included, from one address family only.
+  #[must_use]
+  pub fn service_on(family: Family) -> Self {
+    Self::build(Config {
+      use_proxy: true,
+      family: Some(family),
+      ..Config::new(Profile::Service)
+    })
+  }
+
   /// `PublicImage` profile. No proxy: a proxy would resolve the name itself, outside the address filter.
   #[must_use]
   pub fn public_image() -> Self {
@@ -644,6 +654,49 @@ impl Yt {
   }
 }
 
+/// YouTube Music search after a refusal: clients that impose a family, and the one that then answered, separate
+/// from the playback one since YouTube refuses per service.
+pub struct YtSearch {
+  clients: PerFamily,
+  answered: Mutex<Option<Family>>,
+}
+
+impl Default for YtSearch {
+  fn default() -> Self {
+    Self {
+      clients: PerFamily::new(Http::service_on),
+      answered: Mutex::new(None),
+    }
+  }
+}
+
+impl YtSearch {
+  /// With the given clients, for tests.
+  #[must_use]
+  pub fn with_clients(v4: Http, v6: Http) -> Self {
+    Self {
+      clients: PerFamily::with_clients(Http::service_on, v4, v6),
+      answered: Mutex::new(None),
+    }
+  }
+
+  #[must_use]
+  pub fn get(&self, family: Family) -> &Http {
+    self.clients.get(family)
+  }
+
+  #[must_use]
+  pub fn answered(&self) -> Option<Family> {
+    self.answered.lock().ok().and_then(|family| *family)
+  }
+
+  pub fn set_answered(&self, family: Option<Family>) {
+    if let Ok(mut answered) = self.answered.lock() {
+      *answered = family;
+    }
+  }
+}
+
 /// Request under construction. The policy applies on send.
 pub struct RequestBuilder {
   http: Http,
@@ -798,6 +851,12 @@ impl Response {
   #[must_use]
   pub fn headers(&self) -> &HeaderMap {
     self.inner.headers()
+  }
+
+  /// Address the response came from: the proxy if there is one.
+  #[must_use]
+  pub fn remote_addr(&self) -> Option<SocketAddr> {
+    self.inner.remote_addr()
   }
 
   /// Final URL, after redirects.

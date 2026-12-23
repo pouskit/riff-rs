@@ -34,6 +34,10 @@ use std::time::{Duration, Instant};
 const RESOLVE_RETRY_DELAYS: [Duration; 2] = [Duration::from_secs(2), Duration::from_secs(6)];
 /// Tracks not found in a row before playback stops.
 const MAX_NOT_FOUND: u32 = 3;
+/// Time the pointer rests on a row before its stream is prepared.
+const HOVER_REST: Duration = Duration::from_millis(300);
+/// Streams prepared by hovering, over one minute.
+const HOVER_PREPARED_PER_MINUTE: usize = 20;
 /// Results offered by the version window.
 const VERSIONS: usize = 10;
 
@@ -3099,6 +3103,43 @@ impl App {
     );
   }
 
+  /// The track of a row, if its stream can be prepared ahead.
+  fn preparable(&self, list: ListId, index: usize) -> Option<&Track> {
+    self
+      .list_track(list, index)
+      .filter(|track| track.url.is_some() && !track.is_local())
+  }
+
+  /// Prepares the stream of the row the pointer rests on. A row entered since the delay started gets the time it
+  /// has left; off the rows, the delay stops.
+  fn row_rested(&mut self, now: Instant) -> Vec<Effect> {
+    self.ui.hover_rest.pending = false;
+    let (Some((list, index)), Some(since)) = (self.ui.row_hover, self.ui.hover_rest.since) else {
+      return Vec::new();
+    };
+    let left = HOVER_REST.saturating_sub(now.saturating_duration_since(since));
+    if !left.is_zero() {
+      self.ui.hover_rest.pending = true;
+      return vec![Effect::HoverRest(left)];
+    }
+    if self.ui.press.is_some() {
+      return Vec::new();
+    }
+    let Some(effect) = self
+      .preparable(list, index)
+      .map(|track| prefetch_effect(track, &self.data.platform))
+    else {
+      return Vec::new();
+    };
+    let prepared = &mut self.ui.hover_rest.prepared;
+    prepared.retain(|at| now.saturating_duration_since(*at) < Duration::from_secs(60));
+    if prepared.len() >= HOVER_PREPARED_PER_MINUTE {
+      return Vec::new();
+    }
+    prepared.push_back(now);
+    vec![effect]
+  }
+
   /// Screen messages.
   pub fn update_ui(&mut self, message: UiMessage) -> Vec<Effect> {
     match message {
@@ -3140,13 +3181,14 @@ impl App {
           press.over = index;
           return Vec::new();
         }
-        self
-          .list_track(list, index)
-          .filter(|track| track.url.is_some() && !track.is_local())
-          .map_or_else(Vec::new, |track| {
-            vec![prefetch_effect(track, &self.data.platform)]
-          })
+        self.ui.hover_rest.since = Some(self.now);
+        if self.ui.hover_rest.pending || self.preparable(list, index).is_none() {
+          return Vec::new();
+        }
+        self.ui.hover_rest.pending = true;
+        vec![Effect::HoverRest(HOVER_REST)]
       }
+      UiMessage::RowRested(now) => self.row_rested(now),
       UiMessage::RowLeft(list, index) => {
         // A row earlier in the tree may have received the entry before this exit.
         if self.ui.row_hover == Some((list, index)) {
