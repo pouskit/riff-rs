@@ -1649,10 +1649,11 @@ mod tests {
     assert_eq!(output.peak(), 0.0);
   }
 
-  /// A voice's buffer lasts 250 ms: the tail of a fade must keep being decoded.
+  /// A voice's buffer lasts 250 ms: the tail of a fade must keep being decoded. Real speed: faster, the buffer would
+  /// run dry during one `RING_FULL_WAIT`.
   #[test]
   fn crossfade_tail_keeps_decoding_past_its_buffer() {
-    let output = FakeOutput::new(10);
+    let output = FakeOutput::new(1);
     let (engine, events) = engine(&output);
     engine.load(tone(30), Duration::ZERO, true);
     wait_for(&events, "first Loaded", |e| {
