@@ -7,7 +7,8 @@
 //! (`App::layers_need_frames`), and "Reduce motion" makes the change instant ([`Gate::BOTH`]).
 //!
 //! Background: the page color, plus the already decoded blurred cover when "cover background" is on. No second mesh
-//! shader, pipeline or canvas is created for the pane.
+//! shader, pipeline or canvas is created for the pane. In immersive mode the pane draws the window backdrop (the same
+//! canvas, through the same pipeline) under the page veil, and its queue card is translucent.
 //!
 //! Cover memory: the large cover (`SIZE_HERO`, 560 px, about 1.2 MB of RGBA) is requested only while the pane is shown
 //! (`App::wanted_images`) and freed by [`App::expanded_settled`] once it is hidden. The 320 px handle of the bar
@@ -169,6 +170,20 @@ pub fn cover_side(window: Size) -> f32 {
 }
 
 fn background(app: &App) -> Element<'_, Message> {
+  if app.immersive_active() {
+    let veil = Color {
+      a: app.immersive_panel_alpha() * 0.35,
+      ..Roles::of(app).page
+    };
+    let veil = container(space())
+      .width(Fill)
+      .height(Fill)
+      .style(move |_| container::Style::default().background(veil));
+    return stack![backdrop::immersive_layer(app), veil]
+      .width(Fill)
+      .height(Fill)
+      .into();
+  }
   let body = app.theme_fade.body.value(app.now);
   let flat = container(space())
     .width(Fill)
@@ -233,14 +248,33 @@ fn cover<'a>(app: &App, c: Roles, side: f32) -> Element<'a, Message> {
 }
 
 fn queue<'a>(app: &App, c: Roles, width: f32) -> Element<'a, Message> {
+  let immersive = app.immersive_active();
+  let panel_alpha = app.immersive_panel_alpha();
   container(column![queue_panel::nav(app, c), queue_panel::list(app, c)])
     .width(width)
     .height(Fill)
     .clip(true)
     .style(move |_| {
-      container::Style::default()
-        .background(Background::Color(c.high))
-        .border(border::rounded(tokens::radius::XL))
+      let style = container::Style::default();
+      if immersive {
+        style
+          .background(Color {
+            a: panel_alpha,
+            ..c.high
+          })
+          .border(border::Border {
+            color: Color {
+              a: 0.08,
+              ..c.on_surface
+            },
+            width: 1.0,
+            radius: tokens::radius::XL.into(),
+          })
+      } else {
+        style
+          .background(Background::Color(c.high))
+          .border(border::rounded(tokens::radius::XL))
+      }
     })
     .into()
 }

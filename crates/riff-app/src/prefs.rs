@@ -271,6 +271,7 @@ const THEME_MODES: &[(&str, &str)] = &[
   ("light", "Light"),
   ("dark", "Dark"),
   ("auto", "Auto (album)"),
+  ("immersive", "Immersive"),
 ];
 const PALETTES: &[(&str, &str)] = &[
   ("classic", "Classic"),
@@ -1087,6 +1088,8 @@ pub struct SettingsUi {
   pub mesh_opened: Option<std::time::Instant>,
   /// Sub-panel toggled by "Configure" on the "Sync Windows wallpaper" row.
   pub wallpaper_sync_open: bool,
+  /// Sub-panel toggled by "Configure" on the "Theme mode" row when Immersive is selected.
+  pub immersive_open: bool,
   pub order_drag: Option<(OrderList, usize)>,
   /// `translationEnabled` de `config.json`, lu au lancement.
   pub translation: bool,
@@ -1097,6 +1100,7 @@ pub struct SettingsUi {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WallpaperSyncMessage {
   OutputMode(OutputMode),
+  BlurPx(u32),
   BlurRefWidth(u32),
   ColorMixRatio(u8),
   Brightness(u8),
@@ -1114,6 +1118,17 @@ pub enum WallpaperSyncMessage {
   CacheEnabled(bool),
   ForceFillStyle(bool),
   RestoreOnStop(bool),
+  MatchImmersive,
+  Reset,
+}
+
+/// Configuration updates for the immersive album background mode.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ImmersiveMessage {
+  Brightness(u8),
+  Blur(u16),
+  ColorMix(u8),
+  PanelOpacity(u8),
   Reset,
 }
 
@@ -1136,6 +1151,9 @@ pub enum SettingsMessage {
   /// `Configure` button of `Sync Windows wallpaper`.
   WallpaperSyncTogglePanel,
   WallpaperSync(WallpaperSyncMessage),
+  /// "Configure" button of the immersive mode on the "Theme mode" row.
+  ImmersiveTogglePanel,
+  Immersive(ImmersiveMessage),
   OrderPress(OrderList, usize),
   OrderEnter(OrderList, usize),
   OrderRelease,
@@ -1251,6 +1269,7 @@ impl App {
         ThemeMode::Dark => "dark",
         ThemeMode::Light => "light",
         ThemeMode::Auto => "auto",
+        ThemeMode::Immersive => "immersive",
       },
       TextKey::PaletteStyle => &self.settings.palette_style,
       TextKey::SearchPos => &self.data.search_pos,
@@ -1456,6 +1475,7 @@ impl App {
         let mode = match value.as_str() {
           "light" => ThemeMode::Light,
           "auto" => ThemeMode::Auto,
+          "immersive" => ThemeMode::Immersive,
           _ => ThemeMode::Dark,
         };
         return self.update(Message::SetThemeMode(mode));
@@ -1587,9 +1607,11 @@ impl App {
         Vec::new()
       }
       SettingsMessage::WallpaperSync(msg) => {
+        let im = self.settings.immersive;
         let ws = &mut self.settings.wallpaper_sync;
         match msg {
           WallpaperSyncMessage::OutputMode(mode) => ws.output_mode = mode,
+          WallpaperSyncMessage::BlurPx(px) => ws.blur_px = px.clamp(30, 200),
           WallpaperSyncMessage::BlurRefWidth(px) => ws.blur_ref_width = px.max(1),
           WallpaperSyncMessage::ColorMixRatio(pct) => ws.color_mix_ratio = pct.min(100),
           WallpaperSyncMessage::Brightness(pct) => {
@@ -1611,7 +1633,30 @@ impl App {
           WallpaperSyncMessage::CacheEnabled(v) => ws.cache_enabled = v,
           WallpaperSyncMessage::ForceFillStyle(v) => ws.force_fill_style = v,
           WallpaperSyncMessage::RestoreOnStop(v) => ws.restore_on_stop = v,
+          WallpaperSyncMessage::MatchImmersive => {
+            ws.brightness = f32::from(im.brightness.clamp(20, 100)) / 100.0;
+            ws.blur_px = u32::from(im.blur.clamp(30, 200));
+            ws.blur_ref_width = 1920;
+            ws.color_mix_ratio = im.color_mix.min(100);
+            ws.glow_size_percent = 100;
+            ws.gradient_height = 0;
+          }
           WallpaperSyncMessage::Reset => ws.reset_options(),
+        }
+        self.save_settings()
+      }
+      SettingsMessage::ImmersiveTogglePanel => {
+        self.ui.prefs.immersive_open = !self.ui.prefs.immersive_open;
+        Vec::new()
+      }
+      SettingsMessage::Immersive(msg) => {
+        let im = &mut self.settings.immersive;
+        match msg {
+          ImmersiveMessage::Brightness(pct) => im.brightness = pct.clamp(20, 100),
+          ImmersiveMessage::Blur(px) => im.blur = px.clamp(30, 200),
+          ImmersiveMessage::ColorMix(pct) => im.color_mix = pct.min(100),
+          ImmersiveMessage::PanelOpacity(pct) => im.panel_opacity = pct.min(90),
+          ImmersiveMessage::Reset => im.reset(),
         }
         self.save_settings()
       }
@@ -2037,9 +2082,50 @@ mod tests {
 
     send(
       &mut app,
-      SettingsMessage::WallpaperSync(WallpaperSyncMessage::Brightness(80)),
+      SettingsMessage::WallpaperSync(WallpaperSyncMessage::Brightness(55)),
     );
-    assert!((app.settings.wallpaper_sync.brightness - 0.8).abs() < 1e-6);
+    assert!((app.settings.wallpaper_sync.brightness - 0.55).abs() < 1e-6);
+
+    send(
+      &mut app,
+      SettingsMessage::WallpaperSync(WallpaperSyncMessage::BlurPx(140)),
+    );
+    assert_eq!(app.settings.wallpaper_sync.blur_px, 140);
+    send(
+      &mut app,
+      SettingsMessage::WallpaperSync(WallpaperSyncMessage::BlurPx(5)),
+    );
+    assert_eq!(app.settings.wallpaper_sync.blur_px, 30);
+
+    app.settings.immersive = crate::settings::ImmersiveConfig {
+      brightness: 65,
+      blur: 130,
+      color_mix: 35,
+      panel_opacity: 40,
+    };
+    send(
+      &mut app,
+      SettingsMessage::WallpaperSync(WallpaperSyncMessage::BlurRefWidth(544)),
+    );
+    send(
+      &mut app,
+      SettingsMessage::WallpaperSync(WallpaperSyncMessage::GlowSizePercent(70)),
+    );
+    send(
+      &mut app,
+      SettingsMessage::WallpaperSync(WallpaperSyncMessage::GradientHeight(180)),
+    );
+    let effects = send(
+      &mut app,
+      SettingsMessage::WallpaperSync(WallpaperSyncMessage::MatchImmersive),
+    );
+    assert!(saved(&effects));
+    assert!((app.settings.wallpaper_sync.brightness - 0.65).abs() < 1e-6);
+    assert_eq!(app.settings.wallpaper_sync.blur_px, 130);
+    assert_eq!(app.settings.wallpaper_sync.blur_ref_width, 1920);
+    assert_eq!(app.settings.wallpaper_sync.color_mix_ratio, 35);
+    assert_eq!(app.settings.wallpaper_sync.glow_size_percent, 100);
+    assert_eq!(app.settings.wallpaper_sync.gradient_height, 0);
 
     send(
       &mut app,
@@ -2048,6 +2134,57 @@ mod tests {
     assert!(app.settings.wallpaper_sync.enabled);
     assert_eq!(app.settings.wallpaper_sync.output_mode, OutputMode::Span);
     assert!((app.settings.wallpaper_sync.brightness - 0.6).abs() < 1e-6);
+  }
+
+  #[test]
+  fn immersive_panel_toggles_and_options_update_clamp_and_reset() {
+    let mut app = app();
+    assert!(!app.ui.prefs.immersive_open);
+    send(&mut app, SettingsMessage::ImmersiveTogglePanel);
+    assert!(app.ui.prefs.immersive_open);
+    send(&mut app, SettingsMessage::ImmersiveTogglePanel);
+    assert!(!app.ui.prefs.immersive_open);
+
+    send(
+      &mut app,
+      SettingsMessage::SetText(TextKey::ThemeMode, "immersive".into()),
+    );
+    assert_eq!(app.settings.theme_mode, ThemeMode::Immersive);
+    assert_eq!(app.text_pref(TextKey::ThemeMode), "immersive");
+
+    let effects = send(
+      &mut app,
+      SettingsMessage::Immersive(ImmersiveMessage::Brightness(10)),
+    );
+    assert!(saved(&effects));
+    assert_eq!(app.settings.immersive.brightness, 20);
+
+    send(
+      &mut app,
+      SettingsMessage::Immersive(ImmersiveMessage::Blur(250)),
+    );
+    assert_eq!(app.settings.immersive.blur, 200);
+
+    send(
+      &mut app,
+      SettingsMessage::Immersive(ImmersiveMessage::ColorMix(120)),
+    );
+    assert_eq!(app.settings.immersive.color_mix, 100);
+
+    send(
+      &mut app,
+      SettingsMessage::Immersive(ImmersiveMessage::PanelOpacity(99)),
+    );
+    assert_eq!(app.settings.immersive.panel_opacity, 90);
+
+    send(
+      &mut app,
+      SettingsMessage::Immersive(ImmersiveMessage::Reset),
+    );
+    assert_eq!(
+      app.settings.immersive,
+      crate::settings::ImmersiveConfig::default()
+    );
   }
 
   #[test]
