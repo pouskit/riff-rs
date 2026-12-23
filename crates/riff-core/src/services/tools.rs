@@ -1174,6 +1174,9 @@ mod tests {
     fs::create_dir_all(&bin).unwrap();
     #[cfg(unix)]
     std::os::unix::fs::symlink(source.join("ffplay.exe"), source.join("link.dll")).unwrap();
+    // Creating one takes a privilege under Windows.
+    #[cfg(not(unix))]
+    drop(source);
     let copied = install_bundle(&work, &bin, "windows").unwrap();
     assert_eq!(
       copied.last().map(String::as_str),
