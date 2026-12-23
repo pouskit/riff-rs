@@ -9,7 +9,10 @@
 //! delete button is hidden.
 
 use super::chrome::{tip, tips};
-use super::common::{empty_hint, list_actions, main_page, playlist_cover_url, track_row};
+use super::common::{
+  empty_hint, kept_actions_width, list_actions_fit, list_actions_shown, main_page,
+  playlist_cover_url, track_row,
+};
 use super::home::{Roles, icon_pill};
 use super::library::{hint, search_box};
 use super::right_panel::text_width;
@@ -365,7 +368,13 @@ fn delete_button<'a>(app: &App, roles: Roles) -> Element<'a, Message> {
 }
 
 /// `#playlist-sort-trigger`: `surface-container-highest`, label in weight 500 and arrow; open, the bottom corners go to 6 px.
-fn sort_trigger<'a>(app: &App, roles: Roles, open: bool, mode: SortMode) -> Element<'a, Message> {
+fn sort_trigger<'a>(
+  app: &App,
+  roles: Roles,
+  open: bool,
+  mode: SortMode,
+  width: f32,
+) -> Element<'a, Message> {
   let message = ui(UiMessage::PlaylistSortOpen(!open));
   let radius = border::Radius {
     top_left: metrics::SORT_RADIUS,
@@ -405,7 +414,7 @@ fn sort_trigger<'a>(app: &App, roles: Roles, open: bool, mode: SortMode) -> Elem
         .left(metrics::SORT_PADDING_X)
         .right(metrics::SORT_PADDING_X),
     )
-    .width(metrics::SORT_WIDTH)
+    .width(width)
     .height(metrics::SORT_HEIGHT)
     .style(move |theme, status| button::Style {
       background: Some(Background::Color(if status == button::Status::Hovered {
@@ -624,13 +633,36 @@ fn page(app: &App, subject: Subject) -> Element<'_, Message> {
     .size(metrics::COUNT_TEXT)
     .color(roles.variant)
     .wrapping(Wrapping::None);
-    let sort = sort_trigger(app, roles, app.ui.playlist_sort_open, kind.sort_mode(app));
+    let delete = match kind {
+      Kind::Playlist => metrics::DELETE_SIZE + metrics::ACTIONS_GAP,
+      Kind::Liked => 0.0,
+    };
+    // "Radio", then "Shuffle" leave a narrow header; then the sort trigger narrows.
+    let room = text_max - metrics::EDIT_PADDING_X;
+    let gap = metrics::ACTIONS_GAP;
+    let shown_actions = list_actions_fit(app, room, gap, metrics::SORT_WIDTH + delete);
+    let sort_width = (room - kept_actions_width(app, gap) - delete)
+      .clamp(metrics::SORT_MIN_WIDTH, metrics::SORT_WIDTH);
+    let sort = sort_trigger(
+      app,
+      roles,
+      app.ui.playlist_sort_open,
+      kind.sort_mode(app),
+      sort_width,
+    );
     let actions_of = match kind {
       Kind::Playlist => ListRef::Playlist(subject.id.clone()),
       Kind::Liked => ListRef::Liked,
     };
-    let buttons = list_actions(app, roles, actions_of, subject.total > 0, Vec::new())
-      .spacing(metrics::ACTIONS_GAP);
+    let buttons = list_actions_shown(
+      app,
+      roles,
+      actions_of,
+      subject.total > 0,
+      Vec::new(),
+      shown_actions,
+    )
+    .spacing(metrics::ACTIONS_GAP);
     let actions = match kind {
       Kind::Playlist => row![sort, buttons, delete_button(app, roles)],
       // No delete button: liked tracks are not deleted.

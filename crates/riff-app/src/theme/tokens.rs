@@ -145,8 +145,9 @@ pub mod playbar {
   pub const SHAPE_COVER: f32 = css(70.0);
   /// `.playbar-left` : `gap: 14px`.
   pub const LEFT_GAP: f32 = css(14.0);
-  /// Title block of the current track: the track buttons leave before it gets narrower.
-  pub const TITLE_ROOM: f32 = 160.0;
+  /// Title block of the current track: the track buttons leave before it gets narrower. Twenty characters, and the
+  /// like button still there at 1280 px.
+  pub const TITLE_ROOM: f32 = 156.0;
   /// `.track-meta` : `gap: 4px; padding-right: 6px`.
   pub const META_GAP: f32 = css(4.0);
   pub const META_PADDING_RIGHT: f32 = css(6.0);
@@ -944,6 +945,8 @@ pub mod playlist_detail {
   /// `#playlist-sort-dropdown` : 210 px (`index.html:722`) ; `.m3-dropdown-trigger` : `padding: 10px 14px; gap: 8px;
   /// border-radius: 12px; 14px x --font-scale`, weight 500; measured height 39.7 CSS px (`styles.css:4810-4851`).
   pub const SORT_WIDTH: f32 = css(210.0);
+  /// Least width of the trigger, once the buttons that can leave a narrow header are gone.
+  pub const SORT_MIN_WIDTH: f32 = css(140.0);
   pub const SORT_HEIGHT: f32 = css(40.0);
   pub const SORT_PADDING_X: f32 = css(14.0);
   pub const SORT_GAP: f32 = css(8.0);

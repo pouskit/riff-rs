@@ -3,7 +3,7 @@
 use super::chrome::{tip, tips};
 use super::home::{Roles, blend, explicit_badge, primary_pill_style, row_icon_pill};
 use super::library::outline_style;
-use super::right_panel::ellipsize;
+use super::right_panel::{ellipsize, text_width};
 use crate::app::{App, Message};
 use crate::images::{ImageKey, SIZE_CARD, SIZE_HERO, SIZE_ROW};
 use crate::library::{ArtistToken, format_duration, split_artist_tokens, split_artists};
@@ -300,6 +300,43 @@ pub(super) fn list_actions<'a>(
   ready: bool,
   more: Vec<Element<'a, Message>>,
 ) -> Row<'a, Message> {
+  list_actions_shown(app, roles, list, ready, more, (true, true))
+}
+
+/// Width of an [`action_pill`].
+pub(super) fn action_width(app: &App, label: &str, primary: bool) -> f32 {
+  let side = if primary {
+    pills::PRIMARY_PADDING_X
+  } else {
+    pills::OUTLINE_PADDING_X
+  };
+  let label = text_width(&app.i18n.t(label), pills::BUTTON_TEXT, fonts::MEDIUM);
+  2.0 * side + pills::BUTTON_ICON + pills::BUTTON_GAP + label
+}
+
+/// Width of "Play" and "...", which stay in every list header, each with its gap.
+pub(super) fn kept_actions_width(app: &App, gap: f32) -> f32 {
+  action_width(app, "Play", true) + pills::BUTTON_HEIGHT + 2.0 * gap
+}
+
+/// Whether "Shuffle" and "Radio" fit in a list header `room` wide, beside `others`: its own buttons and their gaps.
+/// "Radio" leaves first.
+pub(super) fn list_actions_fit(app: &App, room: f32, gap: f32, others: f32) -> (bool, bool) {
+  let free = room - others - kept_actions_width(app, gap);
+  let shuffle = action_width(app, "Shuffle", false) + gap;
+  let radio = action_width(app, "Radio", false) + gap;
+  (free >= shuffle, free >= shuffle + radio)
+}
+
+/// [`list_actions`] without "Shuffle" or "Radio" where they do not fit: the "..." menu has both.
+pub(super) fn list_actions_shown<'a>(
+  app: &App,
+  roles: Roles,
+  list: ListRef,
+  ready: bool,
+  more: Vec<Element<'a, Message>>,
+  (shuffle, radio): (bool, bool),
+) -> Row<'a, Message> {
   let action = |label: &str, glyph, primary, command| {
     let message = ready.then(|| Message::Ui(UiMessage::List(Box::new(list.clone()), command)));
     action_pill(app, roles, app.i18n.t(label), glyph, primary, message)
@@ -307,13 +344,8 @@ pub(super) fn list_actions<'a>(
   let mut buttons = Row::new()
     .align_y(Vertical::Center)
     .push(action("Play", icons::PL_PLAY, true, ListCommand::Play))
-    .push(action(
-      "Shuffle",
-      icons::SHUFFLE,
-      false,
-      ListCommand::Shuffle,
-    ))
-    .push(action("Radio", icons::RADIO, false, ListCommand::Radio))
+    .push(shuffle.then(|| action("Shuffle", icons::SHUFFLE, false, ListCommand::Shuffle)))
+    .push(radio.then(|| action("Radio", icons::RADIO, false, ListCommand::Radio)))
     .extend(more);
   let menu = list_context(list);
   let side = pills::BUTTON_HEIGHT;
@@ -1026,6 +1058,26 @@ pub fn plain_column<'a>(items: Vec<Element<'a, Message>>) -> Element<'a, Message
 mod tests {
   use super::*;
   use RowAction::*;
+
+  #[test]
+  fn a_narrow_list_header_loses_radio_then_shuffle() {
+    let app = App::new(
+      crate::window::PersistedWindowState::default(),
+      crate::settings::NativeSettings::default(),
+      crate::i18n::I18n::default(),
+    );
+    let gap = 8.0;
+    let (shuffle, radio) = (
+      action_width(&app, "Shuffle", false) + gap,
+      action_width(&app, "Radio", false) + gap,
+    );
+    let kept = kept_actions_width(&app, gap) + 200.0;
+    let fit = |free: f32| list_actions_fit(&app, kept + free, gap, 200.0);
+    assert_eq!(fit(shuffle + radio + 1.0), (true, true));
+    assert_eq!(fit(shuffle + radio - 1.0), (true, false));
+    assert_eq!(fit(shuffle - 1.0), (false, false));
+    assert_eq!(fit(-500.0), (false, false));
+  }
 
   fn remote() -> Track {
     Track {

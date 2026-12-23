@@ -1825,6 +1825,14 @@ fn small_screens_pages() {
     every_size(&mut d, &format!("{lang}-home"));
     d.send(Message::Ui(UiMessage::OpenPlaylist("pl-1".to_string())));
     every_size(&mut d, &format!("{lang}-playlist"));
+    for (screen, page) in [
+      (Screen::Liked, "liked"),
+      (Screen::Library, "files"),
+      (Screen::History, "history"),
+    ] {
+      d.send(Message::Navigate(screen));
+      every_size(&mut d, &format!("{lang}-{page}"));
+    }
     open_saved_album(&mut d);
     every_size(&mut d, &format!("{lang}-album"));
     search_for(&mut d, "daft punk");
@@ -1918,6 +1926,51 @@ fn small_screens() {
       );
       d.escape();
       d.advance(SETTLE);
+    }
+  }
+  // The header of a playlist keeps whole buttons: what does not fit is in its "..." menu.
+  d.send(Message::Ui(UiMessage::OpenPlaylist("pl-1".to_string())));
+  for size in SMALL_SIZES {
+    d.resize(size);
+    d.advance(SETTLE);
+    d.leave();
+    let at = format!("{}x{}", size.width, size.height);
+    let names = d.visible_names();
+    let dots = names.iter().find(|(name, _)| name == "list-more");
+    let (_, dots) = dots.unwrap_or_else(|| panic!("{at}: no list-more"));
+    // Not squeezed. Its height can be cut by the bottom of the page.
+    assert!(dots.width >= 36.0, "{at}: {dots:?}");
+    d.click_id("list-more");
+    let labels = menu_labels(&d);
+    for label in ["Shuffle", "Start radio"] {
+      assert!(labels.contains(&d.app.i18n.t(label)), "{at}: {labels:?}");
+    }
+    d.escape();
+  }
+  // Same for the headers with long French buttons: each keeps the width it has on a large screen.
+  for (screen, label) in [
+    (Screen::Library, "Add folder"),
+    (Screen::Library, "Add files"),
+    (Screen::History, "Clear history"),
+  ] {
+    let label = d.app.i18n.t(label);
+    let width = |d: &mut Driver, size: Size| {
+      d.resize(size);
+      d.advance(SETTLE);
+      let texts = d.visible_texts();
+      let found = texts.iter().find(|(text, _)| *text == label);
+      found.map_or(0.0, |(_, bounds)| bounds.width)
+    };
+    d.send(Message::Navigate(screen));
+    let whole = width(&mut d, SIZE);
+    assert!(whole > 40.0, "{label}: {whole}");
+    for size in SMALL_SIZES {
+      let shown = width(&mut d, size);
+      assert!(
+        (shown - whole).abs() < 0.5,
+        "{label}, {}: {shown}",
+        size.width
+      );
     }
   }
   // Under 1200 px the lyrics panel is closed; its button opens it over the page.

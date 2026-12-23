@@ -4,7 +4,7 @@
 //! tracks. The page scrolls as one block. See [`tokens::history_view`].
 
 use super::Screen;
-use super::common::{list_actions, main_page, track_row};
+use super::common::{action_width, list_actions_fit, list_actions_shown, main_page, track_row};
 use super::home::Roles;
 use super::library::{hint, outline_style};
 use crate::app::{App, Message};
@@ -62,7 +62,24 @@ pub fn view(app: &App) -> Element<'_, Message> {
   let roles = Roles::of(app);
   responsive(move |size| {
     let shown = app.data.history.len();
-    let actions = list_actions(app, roles, ListRef::History, shown > 0, Vec::new());
+    // These two buttons have no icon.
+    let icon = button_metrics::BUTTON_ICON + button_metrics::BUTTON_GAP;
+    let shown_actions = list_actions_fit(
+      app,
+      size.width - page::MAIN_LEFT - page::MAIN_RIGHT - page::SCROLLBAR,
+      button_metrics::LIST_BUTTONS_GAP,
+      action_width(app, "Your listening", false) + action_width(app, "Clear history", false)
+        - 2.0 * icon
+        + 3.0 * button_metrics::BUTTON_GAP,
+    );
+    let actions = list_actions_shown(
+      app,
+      roles,
+      ListRef::History,
+      shown > 0,
+      Vec::new(),
+      shown_actions,
+    );
     let header = row![
       actions.spacing(button_metrics::LIST_BUTTONS_GAP),
       space().width(Fill),
