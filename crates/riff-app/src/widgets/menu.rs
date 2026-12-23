@@ -8,7 +8,7 @@ use crate::theme::tokens::context_menu as metrics;
 use crate::theme::{fonts, icons};
 use iced::alignment::Vertical;
 use iced::widget::button::{self, Status};
-use iced::widget::text::Wrapping;
+use iced::widget::text::{Shaping, Wrapping};
 use iced::widget::{
   Column, Row, button as button_widget, container, hover, mouse_area, opaque, pin, space, stack,
   text as text_widget,
@@ -192,6 +192,8 @@ fn content<'a, Message: 'a>(
       text_widget(item.label.as_str())
         .size(metrics::ITEM_TEXT)
         .font(fonts::MEDIUM)
+        // As `text_width` measures it: the default basic shaping of ASCII text is wider.
+        .shaping(Shaping::Advanced)
         .wrapping(Wrapping::None)
         .color(label),
     )
@@ -384,6 +386,69 @@ mod tests {
       + metrics::DIVIDER_HEIGHT
       + 2.0 * metrics::DIVIDER_MARGIN_Y;
     assert!((size(&items).height - expected).abs() < 1e-3);
+  }
+
+  /// Labels of the track menu (`App::track_menu`).
+  const TRACK_LABELS: [&str; 22] = [
+    "Favorite",
+    "Remove from Favorites",
+    "Add to playlist",
+    "Add to queue",
+    "Pin to sidebar",
+    "Unpin from sidebar",
+    "Start radio",
+    "Play next",
+    "Pin to top",
+    "Unpin",
+    "Choose another version",
+    "Share link",
+    "Download",
+    "Change banner",
+    "Rename track",
+    "Remove from playlist",
+    "Remove from queue",
+    "Remove from Riff",
+    "Block track",
+    "Unblock track",
+    "Block artist",
+    "Unblock artist",
+  ];
+
+  /// Width of an entry's content as drawn, with no limit on its width.
+  fn drawn_width(item: &MenuItem<()>) -> f32 {
+    let settings = iced::Settings {
+      fonts: fonts::bytes(),
+      ..iced::Settings::default()
+    };
+    let mut sim = iced_test::Simulator::with_size(
+      settings,
+      Size::new(2000.0, 100.0),
+      content(item, Color::WHITE, Color::WHITE),
+    );
+    let text = sim.find(item.label.as_str()).expect("label");
+    let bounds = iced_test::selector::Bounded::bounds(&text);
+    bounds.x + bounds.width
+  }
+
+  #[test]
+  fn every_entry_keeps_its_right_margin_in_every_language() {
+    use crate::i18n::I18n;
+    let dir = std::path::Path::new("");
+    let mut short = Vec::new();
+    for lang in ["en", "fr", "ru", "uk"] {
+      let i18n = I18n::load(lang, dir);
+      for key in TRACK_LABELS {
+        let item = MenuItem::new(i18n.t(key), ()).icon(icons::CTX_SHARE);
+        let drawn = drawn_width(&item);
+        let room = size(std::slice::from_ref(&item)).width
+          - 2.0 * metrics::PADDING
+          - 2.0 * metrics::ITEM_PADDING_X;
+        if drawn > room + 0.01 {
+          short.push(format!("{lang} {}: {drawn} px in {room} px", item.label));
+        }
+      }
+    }
+    assert!(short.is_empty(), "{short:#?}");
   }
 
   #[test]
