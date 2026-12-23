@@ -5,9 +5,15 @@ use crate::reply::{Reply, serve_file_with_range};
 use bytes::Bytes;
 use futures_util::StreamExt;
 
-pub const AUDIO_EXTENSIONS: [&str; 10] = [
-  "mp3", "m4a", "flac", "opus", "wav", "ogg", "oga", "aac", "webm", "weba",
-];
+/// Extensions the audio engine decodes: a file outside this list is never offered for playback.
+pub const PLAYABLE: [&str; 7] = ["mp3", "m4a", "flac", "wav", "ogg", "oga", "aac"];
+
+pub(crate) fn is_playable(path: &Path) -> bool {
+  path
+    .extension()
+    .and_then(|ext| ext.to_str())
+    .is_some_and(|ext| PLAYABLE.contains(&ext.to_ascii_lowercase().as_str()))
+}
 
 pub fn downloads_dir() -> PathBuf {
   let dir = config::resolve_download_dir().unwrap_or_else(paths::default_download_dir);
@@ -26,7 +32,7 @@ pub async fn downloaded_track(params: Params) -> CoreResult {
     .and_then(|e| e.to_str())
     .map(str::to_lowercase)
     .unwrap_or_default();
-  if safe_name.is_empty() || !AUDIO_EXTENSIONS.contains(&ext.as_str()) {
+  if safe_name.is_empty() || !PLAYABLE.contains(&ext.as_str()) {
     return text_response(404, "File not found in downloads");
   }
   let file_path = downloads_dir().join(safe_name);

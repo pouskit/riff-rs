@@ -1,7 +1,7 @@
 //! Services: search, streams, lyrics, imports and external tools.
 
 use crate::core::{Core, MAX_BODY_BYTES};
-use crate::library::find_cached_file;
+use crate::library::{find_cached_file, find_playable_file};
 use crate::models::normalize_track_obj;
 use crate::net::{self, Http};
 use crate::privacy::clean_url;

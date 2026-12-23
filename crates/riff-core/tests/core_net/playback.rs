@@ -5,8 +5,7 @@ use crate::common::{
 };
 use riff_core::reply::{HeaderLite, Method, Params, Reply};
 use riff_core::services::playback::{
-  AUDIO_EXTENSIONS, audio_output_info, audio_proxy, downloaded_track, downloads_dir,
-  evict_stream_cache,
+  PLAYABLE, audio_output_info, audio_proxy, downloaded_track, downloads_dir, evict_stream_cache,
 };
 use serde_json::json;
 
@@ -78,7 +77,7 @@ async fn downloaded_track_ignores_path_components() {
 
 #[test]
 fn audio_extensions_cover_the_supported_containers() {
-  assert!(AUDIO_EXTENSIONS.contains(&"mp3") && AUDIO_EXTENSIONS.contains(&"flac"));
+  assert!(PLAYABLE.contains(&"mp3") && PLAYABLE.contains(&"flac"));
 }
 
 #[tokio::test]

@@ -3636,8 +3636,6 @@ async fn autoplay_candidates(backend: Arc<Backend>, seed: Track, body: Value) ->
   }
 }
 
-const AUDIO_FILTER: &[&str] = &["mp3", "m4a", "flac", "wav", "ogg", "opus", "aac", "webm"];
-
 /// Native picker attached to the window.
 fn pick_dialog() -> Task<rfd::AsyncFileDialog> {
   window::oldest()
@@ -4520,7 +4518,7 @@ fn run(effect: Effect, backend: &Arc<Backend>) -> Task<Message> {
     Effect::PickFiles => pick_dialog().then(|dialog| {
       Task::future(async move {
         let files = dialog
-          .add_filter("Audio", AUDIO_FILTER)
+          .add_filter("Audio", &riff_core::services::playback::PLAYABLE)
           .pick_files()
           .await
           .unwrap_or_default();

@@ -1,4 +1,4 @@
-use super::playback::{AUDIO_EXTENSIONS, downloads_dir};
+use super::playback::{downloads_dir, is_playable};
 use super::search::direct_youtube_search;
 use super::*;
 use futures_util::future::{join, join_all, select_ok};
@@ -260,7 +260,7 @@ fn find_cached_file_by_meta(core: &Core, title: &str, artist: &str) -> Option<Pa
     {
       for ext in [".opus", ".webm", ".m4a", ".mp3"] {
         let fp = paths::tracks_dir().join(format!("{cid}{ext}"));
-        if fp.exists() {
+        if is_playable(&fp) && fp.exists() {
           return Some(fp);
         }
       }
@@ -284,35 +284,32 @@ fn find_downloaded_file(title: &str, artist: &str) -> Option<String> {
   }
   let mut guard = DOWNLOADS_INDEX.lock().ok()?;
   if guard.1.is_none() || now_millis().saturating_sub(guard.0) > 15_000 {
-    let mut map = HashMap::new();
-    if let Ok(entries) = fs::read_dir(downloads_dir()) {
-      for entry in entries.flatten() {
-        if !entry.file_type().is_ok_and(|t| t.is_file()) {
-          continue;
-        }
-        let name = entry.file_name().to_string_lossy().into_owned();
-        let p = Path::new(&name);
-        let ext = p
-          .extension()
-          .and_then(|e| e.to_str())
-          .unwrap_or("")
-          .to_lowercase();
-        if !AUDIO_EXTENSIONS.contains(&ext.as_str()) {
-          continue;
-        }
-        let stem = p
-          .file_stem()
-          .and_then(|s| s.to_str())
-          .unwrap_or("")
-          .to_lowercase();
-        if !stem.is_empty() {
-          map.insert(stem, name);
-        }
-      }
-    }
-    *guard = (now_millis(), Some(map));
+    *guard = (now_millis(), Some(index_downloads(&downloads_dir())));
   }
   downloaded_name(guard.1.as_ref()?, title, artist)
+}
+
+fn index_downloads(dir: &Path) -> HashMap<String, String> {
+  let mut map = HashMap::new();
+  for entry in fs::read_dir(dir).into_iter().flatten().flatten() {
+    if !entry.file_type().is_ok_and(|t| t.is_file()) {
+      continue;
+    }
+    let name = entry.file_name().to_string_lossy().into_owned();
+    let p = Path::new(&name);
+    if !is_playable(p) {
+      continue;
+    }
+    let stem = p
+      .file_stem()
+      .and_then(|s| s.to_str())
+      .unwrap_or("")
+      .to_lowercase();
+    if !stem.is_empty() {
+      map.insert(stem, name);
+    }
+  }
+  map
 }
 
 fn downloaded_name(index: &HashMap<String, String>, title: &str, artist: &str) -> Option<String> {
@@ -838,7 +835,7 @@ async fn resolve_stream_info(core: &Core, req: StreamReq) -> CoreResult {
   let mut cached_file = if clean_id.is_empty() {
     None
   } else {
-    find_cached_file(&clean_id)
+    find_playable_file(&clean_id)
   };
   if cached_file.is_none()
     && (!title.is_empty() || !artist.is_empty())
@@ -1202,6 +1199,22 @@ mod tests {
       );
     }
     assert_eq!(downloaded_name(&old, "Symphony", "Artist"), None);
+  }
+
+  /// A file the engine cannot read must not hide the online stream, nor a readable file of the same name.
+  #[test]
+  fn only_playable_downloads_are_indexed() {
+    let tmp = crate::test_temp::TempDir::new("downloads é");
+    for name in ["A - One.opus", "A - Two.opus", "A - Two.MP3", "notes.txt"] {
+      fs::write(tmp.join(name), "x").expect("write");
+    }
+    let index = index_downloads(&tmp);
+    assert_eq!(downloaded_name(&index, "One", "A"), None);
+    assert_eq!(
+      downloaded_name(&index, "Two", "A").as_deref(),
+      Some("A - Two.MP3")
+    );
+    assert_eq!(index.len(), 1);
   }
 
   #[test]

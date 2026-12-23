@@ -329,7 +329,7 @@ pub async fn search(core: &Arc<Core>, params: Params) -> CoreResult {
         .and_then(Value::as_str)
         .filter(|s| !s.is_empty())
     {
-      let cached = find_cached_file(id).is_some();
+      let cached = find_playable_file(id).is_some();
       if let Some(obj) = t.as_object_mut() {
         obj.insert("isCached".to_string(), Value::Bool(cached));
       }
@@ -702,7 +702,7 @@ pub async fn direct_youtube_search(
         continue;
       }
 
-      let is_cached = find_cached_file(vid_id).is_some();
+      let is_cached = find_playable_file(vid_id).is_some();
       let badge_exp = v
         .get("badges")
         .and_then(Value::as_array)
