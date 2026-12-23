@@ -51,8 +51,7 @@ use crate::widgets::menu::{self, Menu};
 use crate::widgets::ticker::Ticker;
 use crate::widgets::toast::{self, ToastKind, Toasts};
 use crate::window::{
-  self as chrome, MIN_HEIGHT, MIN_WIDTH, MINI_MIN, MINI_SIZE, MaximizedQuery, PersistedWindowState,
-  WindowTracker,
+  self as chrome, MINI_MIN, MINI_SIZE, MaximizedQuery, PersistedWindowState, WindowTracker,
 };
 use crate::ytm_sync::TakeoutSongs;
 use iced::advanced::widget::operation::{self, focusable};
@@ -237,6 +236,8 @@ pub enum Effect {
   QueryMaximized,
   CheckMaximizedLater(Duration),
   QueryMonitorSize,
+  /// Minimum size of the main window, lowered on a small screen.
+  SetMinSize(Size),
   ApplyBounds(Point, Size),
   QueryCloseState,
   /// Data is written only if present: an import screen without a choice holds it back.
@@ -408,7 +409,7 @@ pub enum Effect {
   EnterMiniWindow,
   /// Minimum size then compact window size when the lyrics open or close.
   ResizeMini(Size, Size),
-  LeaveMiniWindow(Point, Size, bool),
+  LeaveMiniWindow(Point, Size, bool, Size),
   AbortDownload,
   LoadWave {
     token: u64,
@@ -745,6 +746,7 @@ impl App {
       }
       Message::WindowResized(size) => {
         self.window.resized(size);
+        self.lyrics.panel_over &= self.panel_floats();
         self.lyrics.reported_viewport = None;
         self.relayout();
         self.maximized_query()
@@ -758,14 +760,26 @@ impl App {
         if self.window.first_launch {
           return vec![Effect::QueryMonitorSize];
         }
-        match restored {
+        let mut effects = match restored {
           Some((position, size)) => vec![Effect::ApplyBounds(position, size)],
           None => self.maximized_query(),
-        }
+        };
+        effects.push(Effect::QueryMonitorSize);
+        effects
       }
       Message::MonitorSizeKnown(screen) => {
-        let (position, size) = self.window.first_launch_bounds(screen);
-        vec![Effect::ApplyBounds(position, size)]
+        let mut restored = self.window.screen_known(screen);
+        if self.window.first_launch {
+          restored = Some(self.window.first_launch_bounds(screen));
+        }
+        // Compact mode has its own minimum: leaving it applies this one.
+        let minimum = self
+          .window
+          .mini
+          .is_none()
+          .then(|| Effect::SetMinSize(self.window.minimum()));
+        let bounds = restored.map(|(position, size)| Effect::ApplyBounds(position, size));
+        minimum.into_iter().chain(bounds).collect()
       }
       Message::MaximizedCheckDue => {
         if self.window.maximized_check(Instant::now()) {
@@ -1075,7 +1089,8 @@ impl App {
             .window
             .leave_mini()
             .map_or_else(Vec::new, |(position, size, maximized)| {
-              vec![Effect::LeaveMiniWindow(position, size, maximized)]
+              let minimum = self.window.minimum();
+              vec![Effect::LeaveMiniWindow(position, size, maximized, minimum)]
             })
         }
       }
@@ -1334,7 +1349,7 @@ impl App {
     if let Some(effects) = self.escape_lyrics() {
       return effects;
     }
-    if self.close_expanded() {
+    if self.close_expanded() || std::mem::take(&mut self.lyrics.panel_over) {
       return Vec::new();
     }
     if let Some(id) = self.toasts.active.as_ref().map(|toast| toast.id) {
@@ -1853,17 +1868,20 @@ impl App {
     } else {
       self.screen.view(self)
     };
-    let side = if self.panel_shown() {
+    let floats = self.panel_floats();
+    let side = if self.panel_shown() && !floats {
       right_panel::panel(self)
     } else {
       right_panel::hidden()
     };
+    let over = (floats && self.panel_shown()).then(|| right_panel::panel(self));
     let body = window_frame::main_area(
       self,
       screen_chrome::sidebar(self),
       screen_chrome::sidebar_edge(self),
       screen,
       Some(side),
+      over,
     );
     let mut page = column![body].width(Fill).height(Fill);
     if let Some(selection) = common::selection_bar(self) {
@@ -4025,6 +4043,7 @@ fn run(effect: Effect, backend: &Arc<Backend>) -> Task<Message> {
     Effect::QueryMonitorSize => latest
       .and_then(window::monitor_size)
       .map(Message::MonitorSizeKnown),
+    Effect::SetMinSize(size) => latest.and_then(move |id| window::set_min_size(id, Some(size))),
     Effect::ApplyBounds(position, size) => latest
       .and_then(move |id| Task::batch([window::resize(id, size), window::move_to(id, position)])),
     Effect::QueryCloseState => latest.and_then(|id| {
@@ -4854,10 +4873,10 @@ fn run(effect: Effect, backend: &Arc<Backend>) -> Task<Message> {
         window::resize(id, size),
       ])
     }),
-    Effect::LeaveMiniWindow(position, size, maximized) => latest.and_then(move |id| {
+    Effect::LeaveMiniWindow(position, size, maximized, minimum) => latest.and_then(move |id| {
       Task::batch([
         window::set_level(id, window::Level::Normal),
-        window::set_min_size(id, Some(Size::new(MIN_WIDTH as f32, MIN_HEIGHT as f32))),
+        window::set_min_size(id, Some(minimum)),
         window::resize(id, size),
         window::move_to(id, position),
         window::maximize(id, maximized),
@@ -6104,7 +6123,10 @@ mod tests {
     );
     let effects = app.update(Message::ToggleMiniMode);
     assert!(
-      matches!(effects.as_slice(), [Effect::LeaveMiniWindow(_, _, false)]),
+      matches!(
+        effects.as_slice(),
+        [Effect::LeaveMiniWindow(_, _, false, _)]
+      ),
       "{effects:?}"
     );
     assert_eq!(
@@ -6311,10 +6333,10 @@ mod tests {
     let effects = app.update(Message::ScaleKnown(2.0));
     assert_eq!(
       effects,
-      vec![Effect::ApplyBounds(
-        Point::new(50.0, 40.0),
-        Size::new(800.0, 540.0)
-      )]
+      vec![
+        Effect::ApplyBounds(Point::new(50.0, 40.0), Size::new(800.0, 540.0)),
+        Effect::QueryMonitorSize
+      ]
     );
   }
 
@@ -6337,20 +6359,26 @@ mod tests {
       );
       app.update(Message::MonitorSizeKnown(screen))
     };
-    let to = |x, y, width, height| {
-      vec![Effect::ApplyBounds(
-        Point::new(x, y),
-        Size::new(width, height),
-      )]
+    let to = |minimum_height, x, y, width, height| {
+      vec![
+        Effect::SetMinSize(Size::new(800.0, minimum_height)),
+        Effect::ApplyBounds(Point::new(x, y), Size::new(width, height)),
+      ]
     };
     let screen = |width, height| Some(Size::new(width, height));
-    assert_eq!(apply(None), to(100.0, 80.0, 1280.0, 800.0));
+    assert_eq!(apply(None), to(540.0, 100.0, 80.0, 1280.0, 800.0));
     assert_eq!(
       apply(screen(2560.0, 1440.0)),
-      to(640.0, 320.0, 1280.0, 800.0)
+      to(540.0, 640.0, 320.0, 1280.0, 800.0)
     );
-    assert_eq!(apply(screen(1280.0, 720.0)), to(64.0, 36.0, 1152.0, 648.0));
-    assert_eq!(apply(screen(800.0, 480.0)), to(0.0, 0.0, 800.0, 540.0));
+    assert_eq!(
+      apply(screen(1280.0, 720.0)),
+      to(540.0, 64.0, 36.0, 1152.0, 648.0)
+    );
+    assert_eq!(
+      apply(screen(800.0, 480.0)),
+      to(432.0, 0.0, 24.0, 800.0, 432.0)
+    );
   }
 
   /// Vertical offset of each scrolling list of the view, in tree order.

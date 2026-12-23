@@ -13,6 +13,7 @@
 //!
 //! Variables d'environnement facultatives :
 //! - `RIFF_SNAPSHOT_QHD=1`: also produces each screen at 2560x1440 logical size (`*-2560x1440.png`).
+//! - `RIFF_SNAPSHOT_SIZE=<width>x<height>`: also produces each screen at this logical size (`*-<width>x<height>.png`).
 //! - `RIFF_SNAPSHOT_DIR=<dir>`: output directory (default: `target/ui-snapshots`).
 //! - `RIFF_SNAPSHOT_ONLY=<prefix>`: renders only the scenes whose name starts with this prefix (e.g. `04`).
 //! - `RIFF_SNAPSHOT_FONT=<key>`: renders with this `Interface font` choice (`google-sans`, `system`, `segoe-ui`,
@@ -2576,6 +2577,13 @@ fn sizes() -> Vec<(Size, &'static str)> {
   let mut sizes = vec![(Size::new(1920.0, 1080.0), "")];
   if std::env::var_os("RIFF_SNAPSHOT_QHD").is_some_and(|v| v == "1") {
     sizes.push((Size::new(2560.0, 1440.0), "-2560x1440"));
+  }
+  if let Ok(size) = std::env::var("RIFF_SNAPSHOT_SIZE") {
+    let parsed = size
+      .split_once('x')
+      .and_then(|(w, h)| Some((w.parse().ok()?, h.parse().ok()?)));
+    let (width, height) = parsed.expect("RIFF_SNAPSHOT_SIZE as <width>x<height>");
+    sizes.push((Size::new(width, height), format!("-{size}").leak()));
   }
   sizes
 }

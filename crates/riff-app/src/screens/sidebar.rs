@@ -9,7 +9,7 @@ use super::Screen;
 use super::chrome::tip;
 use super::common::{list_context, playlist_cover_url};
 use super::right_panel::{ellipsize, text_width};
-use crate::app::{App, Message};
+use crate::app::{App, DEFAULT_WINDOW, Message};
 use crate::images::{ImageKey, SIZE_ROW};
 use crate::theme::tokens::{self, css as z, sidebar as sb};
 use crate::theme::{fonts, icons};
@@ -181,32 +181,48 @@ fn banner(app: &App) -> Element<'_, Message> {
     .size(sb::BANNER_TITLE_TEXT)
     .font(fonts::BOLD)
     .color(Color::WHITE);
-  let content = row![
-    icons::glyph_px(icons::HOME, 58.0),
-    column![title, radio].spacing(z(6.0)).padding(Padding {
-      left: z(14.0),
+  // A low window keeps one row, without the patterns.
+  let window = app.window.layout_size().unwrap_or(DEFAULT_WINDOW);
+  let (layers, height): (Element<'_, Message>, f32) = if window.height < sb::BANNER_SHORT_WINDOW {
+    let content = row![
+      icons::glyph_px(icons::HOME, 28.0),
+      title.width(Fill).wrapping(Wrapping::None),
+      radio
+    ]
+    .spacing(z(10.0))
+    .align_y(Vertical::Center)
+    .height(Fill)
+    .padding([0.0, z(12.0)]);
+    (content.into(), z(48.0))
+  } else {
+    let content = row![
+      icons::glyph_px(icons::HOME, 58.0),
+      column![title, radio].spacing(z(6.0)).padding(Padding {
+        left: z(14.0),
+        ..Padding::ZERO
+      })
+    ]
+    .align_y(Vertical::Center)
+    .height(Fill)
+    .padding(Padding {
+      left: z(18.0),
       ..Padding::ZERO
-    })
-  ]
-  .align_y(Vertical::Center)
-  .height(Fill)
-  .padding(Padding {
-    left: z(18.0),
-    ..Padding::ZERO
-  });
-  let layers = stack![
-    float_logo(28.0, 0.26, Vertical::Top, 14.0, 22.0),
-    float_logo(19.0, 0.18, Vertical::Bottom, 14.0, 64.0),
-    float_logo(34.0, 0.15, Vertical::Bottom, 0.0, 102.0),
-    float_logo(16.0, 0.2, Vertical::Top, 20.0, 138.0),
-    content,
-  ];
+    });
+    let layers = stack![
+      float_logo(28.0, 0.26, Vertical::Top, 14.0, 22.0),
+      float_logo(19.0, 0.18, Vertical::Bottom, 14.0, 64.0),
+      float_logo(34.0, 0.15, Vertical::Bottom, 0.0, 102.0),
+      float_logo(16.0, 0.2, Vertical::Top, 20.0, 138.0),
+      content,
+    ];
+    (layers.into(), z(96.0))
+  };
   let message = Message::Navigate(Screen::Home);
   focusable(
     button(layers)
       .padding(0)
       .width(Fill)
-      .height(z(96.0))
+      .height(height)
       .style(banner_style)
       .on_press(message.clone()),
   )

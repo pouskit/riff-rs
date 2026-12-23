@@ -328,10 +328,23 @@ impl App {
     self.lyrics.translation_enabled && self.settings.visual.tr_enabled
   }
 
-  /// `#right-panel` takes its place: Riff opens it at launch, with or without a current track. It stays shown under `.tv-karaoke`.
+  /// The window is too narrow for the panel to take a column: it opens over the page instead.
   #[must_use]
-  pub const fn panel_shown(&self) -> bool {
-    self.lyrics.panel_open
+  pub fn panel_floats(&self) -> bool {
+    self
+      .window
+      .layout_size()
+      .is_some_and(|size| size.width < tokens::right_panel::DOCK_MIN_WINDOW)
+  }
+
+  /// `#right-panel` is on screen: Riff opens it at launch, with or without a current track. It stays shown under `.tv-karaoke`.
+  #[must_use]
+  pub fn panel_shown(&self) -> bool {
+    if self.panel_floats() {
+      self.lyrics.panel_over
+    } else {
+      self.lyrics.panel_open
+    }
   }
 
   /// `showRpControls`: shows the panel controls, then hides them 1.8 s after the last movement.
@@ -349,7 +362,7 @@ impl App {
   /// The lyrics panel is shown.
   #[must_use]
   pub fn panel_visible(&self) -> bool {
-    self.lyrics.panel_open && self.player.current.is_some()
+    self.panel_shown() && self.player.current.is_some()
   }
 
   /// Main window minimized or hidden in the notification area.
@@ -611,8 +624,14 @@ impl App {
   pub(crate) fn update_lyrics(&mut self, message: LyricsMessage) -> Vec<Effect> {
     match message {
       LyricsMessage::TogglePanel => {
-        self.lyrics.panel_open = !self.lyrics.panel_open;
-        if self.lyrics.panel_open {
+        let floats = self.panel_floats();
+        let open = if floats {
+          &mut self.lyrics.panel_over
+        } else {
+          &mut self.lyrics.panel_open
+        };
+        *open = !*open;
+        if *open {
           self.relayout();
           return self.show_panel_controls();
         }
@@ -1973,6 +1992,39 @@ mod tests {
     assert!(app.panel_shown());
     app.lyrics.tvk_open = true;
     assert!(app.panel_shown(), "the panel stays shown under full screen");
+  }
+
+  #[test]
+  fn under_1200_px_the_panel_is_closed_and_opens_over_the_page() {
+    let mut app = app();
+    let resize = |app: &mut App, width| {
+      app.update(Message::WindowResized(Size::new(width, 720.0)));
+    };
+    resize(&mut app, 1920.0);
+    assert!(app.panel_shown() && !app.panel_floats());
+    resize(&mut app, 1199.0);
+    assert!(!app.panel_shown() && app.lyrics.panel_open);
+    app.update_lyrics(LyricsMessage::TogglePanel);
+    assert!(app.panel_shown() && app.lyrics.panel_open);
+    app.update(Message::Escape);
+    assert!(!app.panel_shown() && app.lyrics.panel_open);
+    // A second press closes it too.
+    app.update_lyrics(LyricsMessage::TogglePanel);
+    app.update_lyrics(LyricsMessage::TogglePanel);
+    assert!(!app.panel_shown());
+    app.update_lyrics(LyricsMessage::TogglePanel);
+    resize(&mut app, 1300.0);
+    assert!(app.panel_shown(), "the column is back as it was");
+    resize(&mut app, 1000.0);
+    assert!(!app.panel_shown(), "the panel over the page is forgotten");
+    // A closed column stays closed, whatever was opened over the page.
+    resize(&mut app, 1300.0);
+    app.update_lyrics(LyricsMessage::TogglePanel);
+    resize(&mut app, 1000.0);
+    app.update_lyrics(LyricsMessage::TogglePanel);
+    assert!(app.panel_shown() && !app.lyrics.panel_open);
+    resize(&mut app, 1300.0);
+    assert!(!app.panel_shown() && !app.lyrics.panel_open);
   }
 
   #[test]

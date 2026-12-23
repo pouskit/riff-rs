@@ -145,6 +145,8 @@ pub mod playbar {
   pub const SHAPE_COVER: f32 = css(70.0);
   /// `.playbar-left` : `gap: 14px`.
   pub const LEFT_GAP: f32 = css(14.0);
+  /// Title block of the current track: the track buttons leave before it gets narrower.
+  pub const TITLE_ROOM: f32 = 160.0;
   /// `.track-meta` : `gap: 4px; padding-right: 6px`.
   pub const META_GAP: f32 = css(4.0);
   pub const META_PADDING_RIGHT: f32 = css(6.0);
@@ -194,6 +196,10 @@ pub mod playbar {
   /// `.volume-slider-wrapper`: 80 px; `.sl`: 28 px high.
   pub const VOLUME_WIDTH: f32 = css(80.0);
   pub const VOLUME_HEIGHT: f32 = css(28.0);
+  /// Least width of the volume slider, on a narrow window.
+  pub const VOLUME_MIN: f32 = 60.0;
+  /// Animated bars left of the right column.
+  pub const MINI_BARS_WIDTH: f32 = 60.0;
 
   /// `.btn-play-pause` : `transition: width 200ms, border-radius 200ms cubic-bezier(0.34, 1.56, 0.64, 1)` (`styles.css:3059`) ;
   /// the curve exceeds 1 (`--transition-jelly`, `styles.css:77-83`).
@@ -221,6 +227,13 @@ pub mod right_panel {
 
   /// Default `--right-panel-width`, in CSS px (`styles.css:2139`, `app.js:14413`).
   pub const DEFAULT_WIDTH: f32 = 340.0;
+  /// Window width under which the panel takes no column: it is closed, and opens over the page.
+  pub const DOCK_MIN_WINDOW: f32 = 1200.0;
+  /// Least opacity of the panel background over the page, in immersive mode: its text would show through.
+  pub const OVER_PAGE_ALPHA: f32 = 0.92;
+  /// Least height left to the lyrics before the cover shrinks, and least side worth a cover, on a low window.
+  const LYRICS_MIN_HEIGHT: f32 = 96.0;
+  const COVER_MIN_SIDE: f32 = 96.0;
   /// `border-radius: 24px` (`styles.css:10762`).
   pub const RADIUS: f32 = css(24.0);
   /// `padding: 56px 24px 24px` (`styles.css:2140`, `2451`).
@@ -298,6 +311,17 @@ pub mod right_panel {
       (TITLE_TEXT * TEXT_LINE, ARTIST_TEXT * TEXT_LINE)
     };
     cover_side(width_css, empty) + ARTWORK_GAP + title + META_GAP + artist
+  }
+
+  /// Cover side in a window `window` high: [`cover_side`], less when the title and, with lyrics, a few lines would not
+  /// fit under it. `None`: no room for a cover.
+  #[must_use]
+  pub fn fitted_cover_side(width_css: f32, empty: bool, window: f32) -> Option<f32> {
+    let side = cover_side(width_css, empty);
+    let lyrics = if empty { -GAP } else { LYRICS_MIN_HEIGHT };
+    let meta = artwork_height(width_css, empty) - side;
+    let room = window - chrome_height(width_css) + artwork_height(width_css, false) - meta - lyrics;
+    (room >= COVER_MIN_SIDE).then(|| side.min(room))
   }
 
   /// Fixed height around the lyrics area in the window: bars, margins, cover, title.
@@ -429,6 +453,8 @@ pub mod home {
   pub const PLAYS_GAP: f32 = css(5.0);
   pub const PLAYS_TEXT: f32 = css(12.0);
 
+  /// Width under which the import card takes two rows instead of one squeezed line.
+  pub const PROMO_STACK_WIDTH: f32 = 900.0;
   /// `.spotify-promo` : `gap: 20px; margin: 0 0 24px; padding: 16px 20px; border-radius: 24px`.
   pub const PROMO_GAP: f32 = css(20.0);
   pub const PROMO_MARGIN: f32 = css(24.0);
@@ -745,6 +771,8 @@ pub mod sidebar {
 
   /// `.sb-home-banner-title`: `20px x --font-scale`, weight 800 (rendered as 700: Google Sans only declares 400, 500 and 700) (`styles.css:11334-11335`).
   pub const BANNER_TITLE_TEXT: f32 = css(20.0 * FONT_SCALE);
+  /// Window height under which the "Riff" card is a single row.
+  pub const BANNER_SHORT_WINDOW: f32 = 620.0;
   /// `.sb-home-banner-Action` : `12px x --font-scale`, graisse 600 (`styles.css:11348`).
   pub const BANNER_ACTION_TEXT: f32 = css(12.0 * FONT_SCALE);
 

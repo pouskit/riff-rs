@@ -74,7 +74,9 @@ pub struct Driver {
 
 impl Driver {
   /// Starts scenario `scenario` on `app`. Output: `$RIFF_DRIVE_DIR/<scenario>` or `target/ui-drive/<scenario>`.
-  pub fn new(scenario: &str, app: App) -> Self {
+  pub fn new(scenario: &str, mut app: App) -> Self {
+    // A real window always tells its size: without it the layout assumes the default one.
+    app.window.resized(SIZE);
     let serial = SERIAL.lock().unwrap_or_else(PoisonError::into_inner);
     let root = std::env::var_os("RIFF_DRIVE_DIR").map_or_else(
       || PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../target/ui-drive"),

@@ -18,6 +18,7 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versioning: [S
 - **Choose another version** (track menu): lists the results found for an online track; the chosen one is kept for this track, for playback, download and sharing. "Automatic" goes back to the usual search.
 
 ### Changed
+- **Laptop screens:** the track title and the volume stay in the playback bar, and the buttons that no longer fit move into a "..." menu. Under 1200 px wide, the right panel is closed and its button opens it over the page. The window can be shorter on a small screen, the import and "Riff" cards adapt, and a menu taller than the window scrolls. In immersive mode, the import card is translucent.
 - **Shuffle:** every track of the queue plays once before any of them comes back.
 - **Daily Mix:** each mix groups artists that go together, found in their YouTube Music radios (anonymous requests, see `docs/PRIVACY.md`), instead of artists dealt by listening time.
 - **Plugin API:** error messages returned to Rhai scripts and plugin lifecycle reasons are now in English, for example `permission denied: <permission> (<function>)` (was `permission refusée : …`), `timed out` (was `délai dépassé`), `HTTP <status>` (was `réponse <status>`), `<n> consecutive failures, last: <message>`. Plugins that match the old French texts must be updated. Reasons already saved for disabled plugins stay in French until the plugin is re-enabled.
