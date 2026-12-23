@@ -5,6 +5,7 @@ use riff_core::core::{Core, CoreConfig};
 use riff_core::events::{self, CoreEvent};
 use riff_core::reply::{Method, Params, Reply};
 use riff_core::secrets::MemoryStore;
+use riff_core::services::playback::PLAYABLE;
 use riff_core::services::spotify;
 use riff_core::{config, dispatch, library, paths, storage};
 use serde_json::{Map, Value, json};
@@ -151,23 +152,19 @@ async fn cached_track_url_uses_the_local_base() {
   );
 }
 
-/// The old Riff cached WebM and Opus files, which the engine does not decode.
-#[tokio::test]
-async fn an_unplayable_cached_file_is_not_offered_but_can_be_deleted() {
-  let core = new_core();
-  std::fs::create_dir_all(paths::tracks_dir()).unwrap();
-  let webm = paths::tracks_dir().join("cachedtrack2.webm");
-  std::fs::write(&webm, vec![0u8; 70_000]).unwrap();
-  let cached = async || {
-    let reply = library::check_cache(&core, with_query(&[("id", "cachedtrack2")])).await;
-    json_body(reply.unwrap())["cached"].clone()
-  };
-  assert_eq!(cached().await, json!(false));
-  let m4a = paths::tracks_dir().join("cachedtrack2.m4a");
-  std::fs::write(&m4a, vec![0u8; 70_000]).unwrap();
-  assert_eq!(cached().await, json!(true));
-  assert_eq!(library::find_playable_file("cachedtrack2"), Some(m4a));
-  assert_eq!(library::find_cached_file("cachedtrack2"), Some(webm));
+/// The old Riff cached WebM and Opus files.
+#[test]
+fn every_cached_format_is_playable() {
+  std::fs::create_dir_all(root().join("dàta é ü/tracks")).unwrap();
+  for ext in ["opus", "webm", "m4a", "mp3"] {
+    let file = paths::tracks_dir().join(format!("cached_{ext}.{ext}"));
+    std::fs::write(&file, vec![0u8; 70_000]).unwrap();
+    assert_eq!(
+      library::find_cached_file(&format!("cached_{ext}")),
+      Some(file)
+    );
+    assert!(PLAYABLE.contains(&ext), "{ext}");
+  }
 }
 
 #[test]

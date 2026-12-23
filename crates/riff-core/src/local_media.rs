@@ -16,9 +16,9 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::UNIX_EPOCH;
 use url::Url;
 
-pub const AUDIO_EXT_FILTER: &str = "*.mp3;*.m4a;*.flac;*.wav;*.ogg;*.aac";
+pub const AUDIO_EXT_FILTER: &str = "*.mp3;*.m4a;*.flac;*.wav;*.ogg;*.opus;*.aac";
 pub const MEDIA_EXT_FILTER: &str = "*.jpg;*.jpeg;*.png;*.gif;*.webp;*.svg;*.mp4;*.webm;*.mov";
-const AUDIO_EXTS: &[&str] = &["mp3", "m4a", "flac", "wav", "ogg", "aac"];
+const AUDIO_EXTS: &[&str] = &["mp3", "m4a", "flac", "wav", "ogg", "opus", "aac"];
 
 pub fn path_to_file_url(p: &Path) -> String {
   Url::from_file_path(p)
@@ -854,10 +854,12 @@ mod tests {
 
   #[test]
   fn unsupported_containers_are_rejected() {
-    for name in ["a.opus", "b.webm", "c.wma"] {
+    for name in ["b.webm", "c.wma"] {
       assert!(!is_audio_file(Path::new(name)), "{name}");
     }
-    for name in ["a.mp3", "b.m4a", "c.flac", "d.wav", "e.ogg", "f.aac"] {
+    for name in [
+      "a.mp3", "b.m4a", "c.flac", "d.wav", "e.ogg", "f.aac", "g.opus",
+    ] {
       assert!(is_audio_file(Path::new(name)), "{name}");
     }
   }

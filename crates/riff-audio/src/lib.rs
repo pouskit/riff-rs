@@ -7,6 +7,7 @@ pub mod engine;
 pub mod mixer;
 pub mod normalize;
 pub mod offline;
+mod opus;
 pub mod output;
 pub mod source;
 pub mod tempo;

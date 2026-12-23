@@ -713,6 +713,16 @@ mod tests {
   }
 
   #[test]
+  fn every_download_format_can_be_played() {
+    for (format, _) in FORMATS {
+      assert!(
+        riff_core::services::playback::PLAYABLE.contains(&format),
+        "{format}"
+      );
+    }
+  }
+
+  #[test]
   fn a_handle_never_leaves_the_track() {
     let range = TrimRange::whole(100.0);
     assert_eq!(range.moved(Handle::Start, -5.0).start, 0.0);

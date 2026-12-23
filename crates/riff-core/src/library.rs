@@ -5,7 +5,6 @@ use crate::paths;
 use crate::reply::{
   CoreResult, Method, Params, json_response, serve_file_with_range, text_response,
 };
-use crate::services::playback::is_playable;
 use crate::util::{
   clean_track_id, is_truthy, lyrics_key, normalize_number_value, now_millis, value_to_string,
 };
@@ -14,23 +13,19 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::UNIX_EPOCH;
 
-/// Cached file, playable or not: to delete it or convert it.
 pub fn find_cached_file(track_id: &str) -> Option<PathBuf> {
-  cached_files(track_id).next()
-}
-
-/// Cached file the engine can play.
-pub fn find_playable_file(track_id: &str) -> Option<PathBuf> {
-  cached_files(track_id).find(|path| is_playable(path))
-}
-
-fn cached_files(track_id: &str) -> impl Iterator<Item = PathBuf> {
   let clean_id = clean_track_id(track_id);
   let tracks_dir = paths::tracks_dir();
-  [".opus", ".webm", ".m4a", ".mp3"]
-    .into_iter()
-    .map(move |ext| tracks_dir.join(format!("{clean_id}{ext}")))
-    .filter(|path| fs::metadata(path).is_ok_and(|meta| meta.is_file() && meta.len() > 60_000))
+  for ext in [".opus", ".webm", ".m4a", ".mp3"] {
+    let file_path = tracks_dir.join(format!("{clean_id}{ext}"));
+    if let Ok(meta) = fs::metadata(&file_path)
+      && meta.is_file()
+      && meta.len() > 60_000
+    {
+      return Some(file_path);
+    }
+  }
+  None
 }
 
 pub fn library_mime_type(ext: &str) -> &'static str {
@@ -127,7 +122,7 @@ pub async fn check_cache(core: &Core, params: Params) -> CoreResult {
   let query = &params.query;
   let track_id = query.get("id").map(String::as_str).unwrap_or("");
   let clean_id = clean_track_id(track_id);
-  let cached_file = find_playable_file(&clean_id);
+  let cached_file = find_cached_file(&clean_id);
   let stream_url = cached_file.map(|_| core.local_url(&format!("/api/local-track?id={clean_id}")));
   json_response(
     200,
@@ -142,7 +137,7 @@ pub async fn local_track(core: &Core, params: Params) -> CoreResult {
   let (query, headers) = (&params.query, &params.headers);
   let track_id = query.get("id").map(String::as_str).unwrap_or("");
   let clean_id = clean_track_id(track_id);
-  let mut file_path = find_playable_file(&clean_id);
+  let mut file_path = find_cached_file(&clean_id);
 
   if file_path.is_none() {
     let meta_map = core.sync_metadata_from_disk();
@@ -156,7 +151,7 @@ pub async fn local_track(core: &Core, params: Params) -> CoreResult {
       if cid == &clean_id || title_matches {
         for ext in [".opus", ".webm", ".m4a", ".mp3"] {
           let fp = tracks_dir.join(format!("{cid}{ext}"));
-          if is_playable(&fp) && fp.is_file() {
+          if fp.is_file() {
             file_path = Some(fp);
             break;
           }

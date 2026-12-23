@@ -260,7 +260,7 @@ fn find_cached_file_by_meta(core: &Core, title: &str, artist: &str) -> Option<Pa
     {
       for ext in [".opus", ".webm", ".m4a", ".mp3"] {
         let fp = paths::tracks_dir().join(format!("{cid}{ext}"));
-        if is_playable(&fp) && fp.exists() {
+        if fp.exists() {
           return Some(fp);
         }
       }
@@ -835,7 +835,7 @@ async fn resolve_stream_info(core: &Core, req: StreamReq) -> CoreResult {
   let mut cached_file = if clean_id.is_empty() {
     None
   } else {
-    find_playable_file(&clean_id)
+    find_cached_file(&clean_id)
   };
   if cached_file.is_none()
     && (!title.is_empty() || !artist.is_empty())
@@ -1205,14 +1205,14 @@ mod tests {
   #[test]
   fn only_playable_downloads_are_indexed() {
     let tmp = crate::test_temp::TempDir::new("downloads é");
-    for name in ["A - One.opus", "A - Two.opus", "A - Two.MP3", "notes.txt"] {
+    for name in ["A - One.wma", "A - Two.OPUS", "A - Two.wma", "notes.txt"] {
       fs::write(tmp.join(name), "x").expect("write");
     }
     let index = index_downloads(&tmp);
     assert_eq!(downloaded_name(&index, "One", "A"), None);
     assert_eq!(
       downloaded_name(&index, "Two", "A").as_deref(),
-      Some("A - Two.MP3")
+      Some("A - Two.OPUS")
     );
     assert_eq!(index.len(), 1);
   }
