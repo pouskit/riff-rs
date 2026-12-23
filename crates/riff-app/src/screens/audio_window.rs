@@ -877,9 +877,9 @@ fn equalizer(roles: Roles, app: &App) -> Element<'static, Message> {
   ];
   panel(
     vec![
-      eq_row(roles, app, "Low", SoundField::Low),
-      eq_row(roles, app, "Mid", SoundField::Mid),
-      eq_row(roles, app, "High", SoundField::High),
+      eq_row(roles, app, "Lows", SoundField::Low),
+      eq_row(roles, app, "Mids", SoundField::Mid),
+      eq_row(roles, app, "Highs", SoundField::High),
       container(section)
         .padding(Padding::new(0.0).top(t::EQ_SECTION_MARGIN))
         .into(),
