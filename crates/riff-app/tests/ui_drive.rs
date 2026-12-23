@@ -19,9 +19,11 @@
 //! One scenario only: add its name, e.g. `-- --ignored --nocapture settings_pages`.
 
 use iced::{Point, Rectangle, Size};
+#[cfg(windows)]
 use riff_app::account_worker::{AccountLikes, PageError, Verb};
 use riff_app::app::{Effect, Message};
 use riff_app::manage::{FolderKind, ManageMessage};
+#[cfg(windows)]
 use riff_app::prefs::SettingsMessage;
 use riff_app::theme::fonts::UiFont;
 use riff_app::ui::{HomeRow, UiMessage};
@@ -413,6 +415,7 @@ fn song_mixes() {
 }
 
 /// Effects for the account since the last call.
+#[cfg(windows)]
 fn account_effects(d: &mut Driver) -> Vec<Effect> {
   let mut effects = d.take_effects();
   effects.retain(|effect| {

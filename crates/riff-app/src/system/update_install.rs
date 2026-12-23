@@ -143,6 +143,12 @@ pub struct VerifiedInstaller {
   _lock: fs::File,
 }
 
+impl VerifiedInstaller {
+  pub fn path(&self) -> &Path {
+    &self.path
+  }
+}
+
 /// Checks `path`: minisign signature by `public_key` (base64 line) AND published SHA-256. Both are required.
 /// Returns the locked file that was read.
 ///
@@ -345,7 +351,7 @@ pub async fn fetch_verified(
 pub fn launch_installer(installer: &VerifiedInstaller) -> Result<(), InstallError> {
   use std::os::windows::process::CommandExt;
   const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-  std::process::Command::new(&installer.path)
+  std::process::Command::new(installer.path())
     .args(INSTALLER_ARGS)
     .creation_flags(CREATE_NO_WINDOW)
     .spawn()
@@ -690,7 +696,7 @@ mod tests {
     })
     .await
     .unwrap();
-    assert_eq!(fs::read(&installer.path).unwrap(), PAYLOAD);
+    assert_eq!(fs::read(installer.path()).unwrap(), PAYLOAD);
     assert_eq!(events.first(), Some(&InstallEvent::Progress(0)));
     assert!(events.contains(&InstallEvent::Progress(100)));
     assert_eq!(events.last(), Some(&InstallEvent::Verifying));
