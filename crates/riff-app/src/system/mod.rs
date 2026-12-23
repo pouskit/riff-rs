@@ -28,6 +28,9 @@ pub mod ytm_page;
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
+/// Name of the account page thread ([`ytm_page`], Windows), whose panics are caught.
+pub const YTM_PAGE_THREAD: &str = "riff-ytm-page";
+
 /// Command from the system: media key, system session, notification area menu, global shortcut.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Command {

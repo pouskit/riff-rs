@@ -54,7 +54,8 @@ pub fn clear_cache() {
 }
 
 /// Replaces the home folder, whose name is often that of the person, whatever its case and separators.
-fn hide_home(text: &str, home: &Path) -> String {
+#[must_use]
+pub fn hide_home(text: &str, home: &Path) -> String {
   let parts: Vec<String> = home
     .to_string_lossy()
     .split(['/', '\\'])

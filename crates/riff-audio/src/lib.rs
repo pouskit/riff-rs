@@ -15,7 +15,7 @@ pub mod waveform;
 
 pub use dsp::eq::EqGains;
 pub use dsp::hq::{HqEngine, HqSettings};
-pub use engine::{Engine, EngineConfig, Event};
+pub use engine::{DECODE_THREAD, Engine, EngineConfig, Event};
 pub use output::DeviceInfo;
 pub use source::{RangeFetcher, SegmentFetcher, Segmented, Source};
 use tempo::TempoParams;

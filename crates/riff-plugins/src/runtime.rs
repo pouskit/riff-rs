@@ -48,6 +48,9 @@ const OPS_PER_MS: u64 = 4_000_000;
 /// Pending commands per plugin: beyond that, an event is dropped.
 pub(crate) const COMMAND_QUEUE: usize = 32;
 
+/// Start of the name of every plugin thread.
+pub const THREAD_PREFIX: &str = "plugin ";
+
 static THREADS_SPAWNED: AtomicUsize = AtomicUsize::new(0);
 
 /// Number of plugin threads created since launch: no plugin, no thread.
@@ -763,7 +766,7 @@ pub(crate) fn spawn(
     picks: Arc::clone(&picks),
     seed,
   };
-  let name = format!("plugin {}", thread.source.file);
+  let name = format!("{THREAD_PREFIX}{}", thread.source.file);
   let panic_out = thread.out.clone();
   let panic_file = thread.source.file.clone();
   thread::Builder::new()

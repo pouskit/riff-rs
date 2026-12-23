@@ -117,6 +117,9 @@ struct OpenOutput {
   suspended: bool,
 }
 
+/// Name of the decoding threads, whose panics are caught.
+pub const DECODE_THREAD: &str = "riff-audio-decode";
+
 /// Audio player.
 pub struct Engine {
   control: Sender<Control>,
@@ -519,7 +522,7 @@ impl Controller {
       opened: Cell::new(false),
     };
     let spawned = thread::Builder::new()
-      .name("riff-audio-decode".into())
+      .name(DECODE_THREAD.into())
       .spawn(move || task.run_guarded(producer, &command_rx));
     if let Err(err) = spawned {
       self.emit(Event::Error(AudioError::Decode(err.to_string())));

@@ -66,6 +66,7 @@ fn main() -> iced::Result {
     std::process::exit(cli::run());
   }
   init_tracing();
+  riff_app::crash::install(paths::log_dir());
   match &adoption {
     riff_core::adopt::Adoption::Skipped => {}
     riff_core::adopt::Adoption::Done {
