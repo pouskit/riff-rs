@@ -59,8 +59,6 @@ const RADIO_LIMIT: u32 = 25;
 const RADIO_AVOID_MAX: usize = 120;
 const MIX_MIN_TRACKS: usize = 8;
 const QUICK_RECENT: usize = 5;
-/// Name of the playlist and of the file when exporting liked tracks.
-const FAVORITES_EXPORT_NAME: &str = "Liked Songs";
 const ARTIST_META_MAX: usize = 8;
 pub const DEFAULT_SIDEBAR_ORDER: [&str; 6] = [
   "discover",
@@ -71,7 +69,7 @@ pub const DEFAULT_SIDEBAR_ORDER: [&str; 6] = [
   "queue",
 ];
 
-fn now_ms() -> i64 {
+pub(crate) fn now_ms() -> i64 {
   now_millis() as i64
 }
 
@@ -276,22 +274,26 @@ impl App {
         .ui
         .playlist_id
         .as_deref()
-        .and_then(|id| self.data.playlist(id))
-        .map_or_else(Vec::new, |playlist| {
-          let scope = format!("pl:{}", playlist.id.as_deref().unwrap_or(""));
-          let order = self
-            .data
-            .display_order(&playlist.tracks, self.data.playlist_sort, &scope);
-          order
-            .into_iter()
-            .map(|index| playlist.tracks[index].clone())
-            .collect()
-        }),
+        .map_or_else(Vec::new, |id| self.playlist_queue(id)),
       ListId::Artist => self.ui.artist.tracks.clone(),
       _ => (0..self.list_len(list))
         .filter_map(|index| self.list_track(list, index).cloned())
         .collect(),
     }
+  }
+
+  /// Tracks of a playlist, open or not, in its displayed order.
+  pub(crate) fn playlist_queue(&self, id: &str) -> Vec<Track> {
+    self.data.playlist(id).map_or_else(Vec::new, |playlist| {
+      let scope = format!("pl:{}", playlist.id.as_deref().unwrap_or(""));
+      let order = self
+        .data
+        .display_order(&playlist.tracks, self.data.playlist_sort, &scope);
+      order
+        .into_iter()
+        .map(|index| playlist.tracks[index].clone())
+        .collect()
+    })
   }
 
   /// Shuffle scope of a list: `favorites` or `pl:<id>`; `None` for the others.
@@ -306,22 +308,37 @@ impl App {
   /// The list becomes the queue. With a scope, the player shuffle takes the scope's value; without, the setting
   /// global.
   fn replace_queue(&mut self, track: Track, list: Vec<Track>, start: usize, scope: Option<String>) {
-    let platform = self.platform();
     let shuffle = scope
       .as_deref()
       .map_or(self.data.shuffle, |scope| self.data.shuffle_on(scope));
+    self.replace_queue_shuffled(track, list, start, scope, shuffle);
+  }
+
+  fn replace_queue_shuffled(
+    &mut self,
+    track: Track,
+    list: Vec<Track>,
+    start: usize,
+    scope: Option<String>,
+    shuffle: bool,
+  ) {
+    let platform = self.platform();
     self.set_player_shuffle(shuffle);
     self.player.play_list(track, list, start, &platform);
     self.player.scope = scope;
   }
 
-  /// "Play" button of a playlist or liked tracks: the list becomes the queue. With the shuffle of its scope
-  /// on, it starts on a track drawn at random.
-  fn play_all(&mut self, mut list: Vec<Track>, scope: String) -> Vec<Effect> {
+  /// "Play" and "Shuffle" of a whole list: it becomes the queue. In shuffle, it starts on a track drawn at
+  /// random.
+  pub(crate) fn play_all(
+    &mut self,
+    mut list: Vec<Track>,
+    scope: String,
+    shuffle: bool,
+  ) -> Vec<Effect> {
     if list.is_empty() {
       return Vec::new();
     }
-    let shuffle = self.data.shuffle_on(&scope);
     if self.jam.is_some() {
       if shuffle {
         self.player.shuffle_list(&mut list);
@@ -345,7 +362,7 @@ impl App {
     self.player.stop_radio();
     self.player.my_wave = false;
     let first = list[start].clone();
-    self.replace_queue(first, list, start, Some(scope));
+    self.replace_queue_shuffled(first, list, start, Some(scope), shuffle);
     self.start_current(None)
   }
 
@@ -463,7 +480,7 @@ impl App {
   }
 
   /// The track alone in the queue, then its radio: the core finds the similar tracks from the track itself.
-  fn start_track_radio(&mut self, track: Track) -> Vec<Effect> {
+  pub(crate) fn start_track_radio(&mut self, track: Track) -> Vec<Effect> {
     if let Some(blocked) = self.jam_unavailable() {
       return blocked;
     }
@@ -494,24 +511,34 @@ impl App {
     effects
   }
 
-  /// `Play next` and `Add to queue` outside a jam. With nothing playing, the track starts.
-  fn queue_by_hand(&mut self, track: Track, next: bool) -> Vec<Effect> {
-    let done = if next {
-      "Playing next"
-    } else {
-      "Added to queue"
+  /// `Play next` and `Add to queue` outside a jam. With nothing playing, the first track starts.
+  pub(crate) fn queue_by_hand(&mut self, tracks: Vec<Track>, next: bool) -> Vec<Effect> {
+    let Some(first) = tracks.first().cloned() else {
+      return Vec::new();
     };
-    let done = toast_effect_kind(done, ToastKind::Success);
+    let done = match (tracks.len(), next) {
+      (1, true) => "Playing next".to_string(),
+      (1, false) => "Added to queue".to_string(),
+      (count, _) => self
+        .i18n
+        .t(if next {
+          "Playing {count} tracks next"
+        } else {
+          "{count} tracks added to queue"
+        })
+        .replace("{count}", &count.to_string()),
+    };
+    let done = toast_effect_kind(&done, ToastKind::Success);
     if self.player.current.is_none() || self.player.queue.is_empty() {
-      self.replace_queue(track.clone(), vec![track], 0, None);
+      self.replace_queue(first, tracks, 0, None);
       let mut effects = self.start_current(None);
       effects.push(done);
       return effects;
     }
     if next {
-      self.player.insert_next(vec![track]);
+      self.player.insert_next(tracks);
     } else {
-      self.player.enqueue(vec![track]);
+      self.player.enqueue(tracks);
     }
     vec![done]
   }
@@ -2267,11 +2294,7 @@ impl App {
     self.ui.album.error = None;
     self.ui.search.history_open = false;
     let mut effects = self.update(crate::app::Message::Navigate(Screen::Album));
-    let (id, title, artist) = (
-      album.id.clone().unwrap_or_default(),
-      album.title.clone().unwrap_or_default(),
-      album.artist.clone().unwrap_or_default(),
-    );
+    let request = album_tracks_request(ReplyTag::AlbumTracks { run }, &album);
     self.ui.album.album = album;
     match tracks {
       Some(tracks) => {
@@ -2282,11 +2305,7 @@ impl App {
       None => {
         self.ui.album.tracks = Vec::new();
         self.ui.album.loading = true;
-        effects.push(get_json(
-          ReplyTag::AlbumTracks { run },
-          "/api/albums/tracks",
-          pairs(&[("id", &id), ("title", &title), ("artist", &artist)]),
-        ));
+        effects.push(request);
       }
     }
     effects
@@ -2297,42 +2316,33 @@ impl App {
       return;
     }
     self.ui.album.loading = false;
-    let value = match result {
-      Ok(value)
-        if success(&value)
-          && value["tracks"]
-            .as_array()
-            .is_some_and(|tracks| !tracks.is_empty()) =>
-      {
-        value
-      }
-      Ok(value) => {
-        self.ui.album.error = Some(
-          value["error"]
-            .as_str()
-            .unwrap_or("Failed to load album tracks")
-            .to_string(),
-        );
-        return;
-      }
+    let value = match album_payload(result) {
+      Ok(value) => value,
       Err(reason) => {
         self.ui.album.error = Some(reason);
         return;
       }
     };
+    let mut album = self.ui.album.album.clone();
+    self.ui.album.tracks = self.album_tracks_from(&value, &mut album);
+    self.ui.album.album = album;
+    self.entered_rows(Screen::Album);
+  }
+
+  /// Tracks of an `/api/albums/tracks` reply, completed from `album`, which takes the artist and year of the reply.
+  pub(crate) fn album_tracks_from(&self, value: &Value, album: &mut SavedAlbum) -> Vec<Track> {
     if let Some(artist) = value["album"]["artist"]
       .as_str()
       .filter(|artist| !artist.is_empty())
     {
-      self.ui.album.album.artist = Some(artist.to_string());
+      album.artist = Some(artist.to_string());
     }
     if let Some(year) = value["album"]["year"]
       .as_str()
       .filter(|year| !year.is_empty())
     {
-      self.ui.album.album.year = Some(year.to_string());
+      album.year = Some(year.to_string());
     }
-    let album = self.ui.album.album.clone();
     let album_id = album.id.clone().unwrap_or_default();
     let album_artist = album.artist.clone().unwrap_or_default();
     let mut tracks = tracks_of(&value["tracks"]);
@@ -2374,8 +2384,7 @@ impl App {
       track.search_query = Some(format!("{main} {title}").trim().to_string());
       self.data.apply_rename(track);
     }
-    self.ui.album.tracks = tracks;
-    self.entered_rows(Screen::Album);
+    tracks
   }
 
   /// `openArtistProfile`.
@@ -2522,8 +2531,8 @@ impl App {
       TrackCommand::AddToQueue if self.jam.is_some() => self.jam_add(vec![track], false),
       TrackCommand::PlayNext if self.jam.is_some() => self.jam_add(vec![track], true),
       TrackCommand::StartRadio => self.start_track_radio(track),
-      TrackCommand::PlayNext => self.queue_by_hand(track, true),
-      TrackCommand::AddToQueue => self.queue_by_hand(track, false),
+      TrackCommand::PlayNext => self.queue_by_hand(vec![track], true),
+      TrackCommand::AddToQueue => self.queue_by_hand(vec![track], false),
       TrackCommand::PinToSidebar => {
         let pinned = self.data.toggle_sidebar_pin(&track);
         vec![
@@ -2941,16 +2950,13 @@ impl App {
     items.insert(
       3,
       if self.jam.is_some() {
-        command("Play next", icons::CTX_QUEUE, TrackCommand::PlayNext)
+        command("Play next", icons::NEXT, TrackCommand::PlayNext)
       } else {
         command("Start radio", icons::RADIO, TrackCommand::StartRadio)
       },
     );
     if self.jam.is_none() {
-      items.insert(
-        2,
-        command("Play next", icons::CTX_QUEUE, TrackCommand::PlayNext),
-      );
+      items.insert(2, command("Play next", icons::NEXT, TrackCommand::PlayNext));
     }
     if let Some(scope) = self.pin_scope() {
       let pinned = self.data.is_pinned(&scope, track);
@@ -3746,7 +3752,7 @@ Platform: {}
           .filter(|track| !self.data.is_blocked(track))
           .cloned()
           .collect();
-        self.play_all(tracks, "mix:songs".to_string())
+        self.play_all(tracks, "mix:songs".to_string(), false)
       }
       UiMessage::CheckNetwork => vec![Effect::CheckNetwork],
       UiMessage::NetworkStatus(online) => {
@@ -4070,45 +4076,8 @@ Platform: {}
         }
         Vec::new()
       }
-      UiMessage::PlaylistPlay => {
-        let Some(scope) = self.list_scope(ListId::Playlist) else {
-          return Vec::new();
-        };
-        let list = self.list_as_queue(ListId::Playlist);
-        self.play_all(list, scope)
-      }
-      UiMessage::FavoritesPlay => {
-        let list = self.list_as_queue(ListId::Favorites);
-        self.play_all(list, FAVORITES_SCOPE.to_string())
-      }
-      UiMessage::ListShuffleToggle => {
-        let Some(scope) = self.pin_scope() else {
-          return Vec::new();
-        };
-        let on = self.data.toggle_shuffle_scope(&scope);
-        if self.player.scope.as_deref() == Some(scope.as_str()) {
-          self.set_player_shuffle(on);
-        }
-        vec![self.data_changed()]
-      }
-      UiMessage::FavoritesExport => {
-        let exported_at = jiff::Timestamp::now()
-          .strftime("%Y-%m-%dT%H:%M:%S%.3fZ")
-          .to_string();
-        let name = self
-          .data
-          .liked_custom_name()
-          .unwrap_or(FAVORITES_EXPORT_NAME);
-        let content = serde_json::to_string_pretty(&library::tracks_export(
-          name,
-          self.data.liked_description.as_deref().unwrap_or(""),
-          &self.data.favorites,
-          &exported_at,
-        ))
-        .unwrap_or_default();
-        let name = format!("{}.json", library::safe_file_name(name));
-        vec![Effect::ExportPlaylist { name, content }]
-      }
+      UiMessage::List(list, command) => self.list_command(*list, command),
+      UiMessage::ListMenu(list, position) => self.list_menu(*list, position),
       UiMessage::FavoritesRename(name) => {
         self.data.liked_name = Some(name);
         vec![self.data_changed()]
@@ -4198,36 +4167,10 @@ Platform: {}
         }
         Vec::new()
       }
-      UiMessage::PlaylistExport(id) => {
-        let Some(playlist) = self.data.playlist(&id) else {
-          return Vec::new();
-        };
-        let exported_at = jiff::Timestamp::now()
-          .strftime("%Y-%m-%dT%H:%M:%S%.3fZ")
-          .to_string();
-        let content =
-          serde_json::to_string_pretty(&library::playlist_export(playlist, &exported_at))
-            .unwrap_or_default();
-        let name = format!(
-          "{}.json",
-          library::safe_file_name(playlist.name.as_deref().unwrap_or("playlist"))
-        );
-        vec![Effect::ExportPlaylist { name, content }]
-      }
       UiMessage::PlaylistExported(result) => match result {
         Ok(_) => vec![toast_effect_kind("Exported 1 playlist", ToastKind::Success)],
         Err(reason) => vec![toast_effect_kind(&reason, ToastKind::Error)],
       },
-      UiMessage::PlaylistMenu(id, position) => {
-        let item = |label: &str, message: UiMessage| {
-          MenuItem::new(self.i18n.t(label), crate::app::Message::Ui(message))
-        };
-        let items = vec![item("Export as JSON", UiMessage::PlaylistExport(id))];
-        self.update(crate::app::Message::OpenMenu(Box::new(Menu {
-          position,
-          items,
-        })))
-      }
       UiMessage::SidebarTab(tab) => {
         self.entered_sidebar();
         self.ui.sidebar_tab = tab;
@@ -4495,21 +4438,23 @@ Platform: {}
   }
 
   fn open_mix(&mut self, index: usize) -> Vec<Effect> {
-    let Some(mut mix) = self
+    let Some((album, tracks, grid)) = self.mix_album(index) else {
+      return Vec::new();
+    };
+    let grid = if grid.len() >= 4 { grid } else { Vec::new() };
+    self.open_album(album, Some(tracks), grid)
+  }
+
+  /// A daily mix as an album, with its playable tracks and the covers of its mosaic.
+  pub(crate) fn mix_album(&self, index: usize) -> Option<(SavedAlbum, Vec<Track>, Vec<String>)> {
+    let mut mix = self
       .data
       .daily_mixes
       .as_ref()
       .and_then(|mixes| mixes.mixes.get(index))
-      .cloned()
-    else {
-      return Vec::new();
-    };
+      .cloned()?;
     // A mix kept for the day may contain a track blocked since.
     mix.tracks.retain(|track| !self.data.is_blocked(track));
-    let title = mix
-      .title
-      .clone()
-      .unwrap_or_else(|| format!("Daily Mix {}", index + 1));
     let mut seen = HashSet::new();
     let grid: Vec<String> = mix
       .tracks
@@ -4519,25 +4464,11 @@ Platform: {}
       .take(4)
       .collect();
     let album = SavedAlbum {
-      id: Some(
-        mix
-          .id
-          .clone()
-          .unwrap_or_else(|| format!("daily-mix-{}", index + 1)),
-      ),
-      title: Some(title),
-      kind: Some("Daily Mix".to_string()),
-      artist: Some(if mix.artists.is_empty() {
-        "Daily Mix".to_string()
-      } else {
-        mix.artists.join(", ")
-      }),
       track_count: Some(mix.tracks.len() as f64),
       cover: grid.first().cloned(),
-      ..SavedAlbum::default()
+      ..mix_summary(&mix, index)
     };
-    let grid = if grid.len() >= 4 { grid } else { Vec::new() };
-    self.open_album(album, Some(mix.tracks), grid)
+    Some((album, mix.tracks, grid))
   }
 
   /// Playing a mix from its card. Scope `mix:<id>`: never in `shuffle_lists` (the playbar toggle
@@ -4564,7 +4495,7 @@ Platform: {}
       .filter(|track| !self.data.is_blocked(track))
       .cloned()
       .collect();
-    self.play_all(tracks, scope)
+    self.play_all(tracks, scope, false)
   }
 
   fn rate_mix(&mut self, like: bool) -> Vec<Effect> {
@@ -4586,6 +4517,12 @@ Platform: {}
   }
 
   fn open_local_album(&mut self, name: &str) -> Vec<Effect> {
+    let (album, tracks) = self.local_album(name);
+    self.open_album(album, Some(tracks), Vec::new())
+  }
+
+  /// The local files of this album name, in track order.
+  pub(crate) fn local_album(&self, name: &str) -> (SavedAlbum, Vec<Track>) {
     let mut tracks: Vec<Track> = self
       .data
       .local_files
@@ -4610,7 +4547,7 @@ Platform: {}
       track_count: Some(tracks.len() as f64),
       ..SavedAlbum::default()
     };
-    self.open_album(album, Some(tracks), Vec::new())
+    (album, tracks)
   }
 
   fn open_playlist(&mut self, id: String) -> Vec<Effect> {
@@ -4801,6 +4738,11 @@ Platform: {}
         Vec::new()
       }
       ReplyTag::Artist { run } => self.artist_reply(run, result),
+      ReplyTag::ListTracks {
+        list,
+        command,
+        ticket,
+      } => self.list_reply(*list, command, ticket, result),
       ReplyTag::ArtistMeta { name } => {
         let value = result.unwrap_or_default();
         let artist = &value["artist"];
@@ -4880,6 +4822,63 @@ Platform: {}
     self.ui.home.wave = unique;
     vec![self.data_changed()]
   }
+}
+
+/// What names a daily mix as an album: the card at `index` and its page.
+pub(crate) fn mix_summary(mix: &DailyMix, index: usize) -> SavedAlbum {
+  SavedAlbum {
+    id: Some(
+      mix
+        .id
+        .clone()
+        .unwrap_or_else(|| format!("daily-mix-{}", index + 1)),
+    ),
+    title: Some(
+      mix
+        .title
+        .clone()
+        .unwrap_or_else(|| format!("Daily Mix {}", index + 1)),
+    ),
+    kind: Some("Daily Mix".to_string()),
+    artist: Some(if mix.artists.is_empty() {
+      "Daily Mix".to_string()
+    } else {
+      mix.artists.join(", ")
+    }),
+    ..SavedAlbum::default()
+  }
+}
+
+/// Tracks of an album, asked from the core by id, or by title and artist.
+pub(crate) fn album_tracks_request(tag: ReplyTag, album: &SavedAlbum) -> Effect {
+  let part = |value: &Option<String>| value.clone().unwrap_or_default();
+  get_json(
+    tag,
+    "/api/albums/tracks",
+    pairs(&[
+      ("id", &part(&album.id)),
+      ("title", &part(&album.title)),
+      ("artist", &part(&album.artist)),
+    ]),
+  )
+}
+
+/// The reply to [`album_tracks_request`] if it holds tracks, otherwise why it does not.
+pub(crate) fn album_payload(result: Result<Value, String>) -> Result<Value, String> {
+  let value = result?;
+  let found = success(&value)
+    && value["tracks"]
+      .as_array()
+      .is_some_and(|tracks| !tracks.is_empty());
+  if found {
+    return Ok(value);
+  }
+  Err(
+    value["error"]
+      .as_str()
+      .unwrap_or("Failed to load album tracks")
+      .to_string(),
+  )
 }
 
 /// Audio error text for the log: URLs reduced to the host, local file path omitted.

@@ -129,7 +129,6 @@ pub const PL_BACK: &str = "\u{f070}";
 pub const PL_CHEVRON_DOWN: &str = "\u{f071}";
 pub const PL_CHEVRON_UP: &str = "\u{f072}";
 pub const PL_PLAY: &str = "\u{f073}";
-pub const PL_DOWNLOAD: &str = "\u{f074}";
 pub const PL_EXPORT: &str = "\u{f075}";
 pub const PL_DELETE: &str = "\u{f076}";
 /// Back button arrow of the artist page (`#btn-back-artist`, `index.html:793`).
@@ -273,7 +272,6 @@ const SPECS: &[Spec] = &[
   spec!(PL_CHEVRON_DOWN, "pl-chevron-down", 18.0),
   spec!(PL_CHEVRON_UP, "pl-chevron-up", 18.0),
   spec!(PL_PLAY, "pl-play", 16.0),
-  spec!(PL_DOWNLOAD, "pl-download", 18.0),
   spec!(PL_EXPORT, "pl-export", 18.0),
   spec!(PL_DELETE, "pl-delete", 18.0),
   spec!(ARTIST_BACK, "artist-back", 18.0),

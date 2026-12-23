@@ -7,8 +7,8 @@
 //! the first is a 55 % black background, the second is approximated by `opacity(0,8)` of the image and the `::after` gradient, opaque at the bottom.
 
 use super::chrome::{tip, tips};
-use super::common::{fade_veil, track_row};
-use super::home::{Roles, primary_pill_style};
+use super::common::{fade_veil, list_actions, track_row};
+use super::home::Roles;
 use super::library::hint;
 use super::playbar::PROFILES;
 use super::search::{AlbumCard, album_card};
@@ -19,7 +19,7 @@ use crate::motion;
 use crate::theme::tokens::artist as metrics;
 use crate::theme::tokens::search_results as card;
 use crate::theme::{fonts, icons, tokens};
-use crate::ui::{ArtistTab, CardGrid, ListId, UiMessage};
+use crate::ui::{ArtistTab, CardGrid, ListId, ListRef, UiMessage};
 use crate::visuals::shapes::SAMPLE_COUNT;
 use crate::widgets::button::outline;
 use crate::widgets::focus::focusable;
@@ -47,11 +47,6 @@ fn ui(message: UiMessage) -> Message {
 
 fn rgb(color: Rgb) -> Color {
   Color::from_rgb8(color.red, color.green, color.blue)
-}
-
-fn red() -> Color {
-  let [r, g, b] = metrics::BLOCK_RED;
-  Color::from_rgb8(r, g, b)
 }
 
 /// Vertical gradient, top to bottom: CSS angle 180deg, `Radians::PI` for iced (`iced_core-0.14.0/src/angle.rs:87`).
@@ -158,53 +153,35 @@ fn outline_style(
   }
 }
 
-/// Follow, Block and Bio (`index.html:799-803`). `.following` forces `primary`; without `riff_highlight_buttons`,
-/// Follow otherwise takes the style of the other buttons (`styles.css:7564`, `9662`).
+/// Play, Shuffle, Radio, Follow, Bio and "..." (Block is in the menu). Play alone is filled; "Following" takes the
+/// `primary` color.
 fn actions<'a>(app: &App, roles: Roles) -> Element<'a, Message> {
   let artist = &app.ui.artist;
   let followed = app.data.is_followed(&artist.name);
-  let blocked = app.data.is_artist_blocked(&artist.name);
   let follow = pill(
     app.i18n.t(if followed { "Following" } else { "Follow" }),
     fonts::SEMIBOLD,
-    {
-      let primary = primary_pill_style(roles);
-      let other = outline_style(roles, None, None);
-      let highlighted = followed || app.settings.highlight_buttons;
-      move |theme: &Theme, status| {
-        if highlighted {
-          primary(theme, status)
-        } else {
-          other(theme, status)
-        }
-      }
-    },
+    outline_style(roles, followed.then_some(roles.primary), None),
     ui(UiMessage::ArtistFollow),
   );
-  let block_fill = blocked.then_some(Color {
-    a: metrics::BLOCKED_SHARE,
-    ..red()
-  });
-  let block = pill(
-    app.i18n.t(if blocked { "Blocked" } else { "Block" }),
-    fonts::MEDIUM,
-    outline_style(roles, Some(red()), block_fill),
-    ui(UiMessage::ArtistBlock),
-  );
-  let mut buttons = Row::new()
-    .spacing(metrics::ACTIONS_GAP)
-    .align_y(Vertical::Center)
-    .push(follow)
-    .push(block);
+  let mut more = vec![follow];
   if !artist.bio.is_empty() {
-    buttons = buttons.push(pill(
+    more.push(pill(
       app.i18n.t("Bio"),
       fonts::MEDIUM,
       outline_style(roles, None, None),
       ui(UiMessage::ArtistBio),
     ));
   }
-  buttons.into()
+  list_actions(
+    app,
+    roles,
+    ListRef::Artist(artist.name.clone()),
+    !artist.loading && !artist.tracks.is_empty(),
+    more,
+  )
+  .spacing(metrics::ACTIONS_GAP)
+  .into()
 }
 
 /// `.artist-m3-cookie-badge`: `m3-cookie-8` shape turning in 14 s, check in `on-primary` color. `turns`: angle in turns,
@@ -726,6 +703,7 @@ fn albums_pane<'a>(app: &'a App, roles: Roles, width: f32) -> Element<'a, Messag
         hovered: hovered == Some(index),
         inset: (card::CARD_LIFT, 0.0),
         open: ui(UiMessage::OpenArtistAlbum(index)),
+        list: ListRef::Album(Box::new(album.clone())),
         enter: ui(UiMessage::CardHover(CardGrid::Artist, index, true)),
         exit: ui(UiMessage::CardHover(CardGrid::Artist, index, false)),
       },
