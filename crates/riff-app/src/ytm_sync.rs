@@ -6,6 +6,7 @@
 
 use crate::account_worker::{AccountLikes, PageError, Verb};
 use crate::app::{App, Effect, Message};
+use crate::i18n::I18n;
 use crate::library::{self, YtmSnapshot};
 use crate::manage::{ManageMessage, Progress};
 use crate::song_mixes::SONG_MIX_MIN;
@@ -110,40 +111,32 @@ pub struct TakeoutSongs {
 
 /// "N songs were unliked on YouTube." above the removal button.
 #[must_use]
-pub fn pending_line(count: usize) -> String {
-  if count == 1 {
-    "1 song was unliked on YouTube.".to_string()
-  } else {
-    format!("{} songs were unliked on YouTube.", grouped(count))
-  }
+pub fn pending_line(i18n: &I18n, count: usize) -> String {
+  songs(
+    i18n,
+    count,
+    "1 song was unliked on YouTube.",
+    "{count} songs were unliked on YouTube.",
+  )
 }
 
 /// Label of the removal button.
 #[must_use]
-pub fn remove_label(count: usize) -> String {
-  if count == 1 {
-    "Remove 1 song".to_string()
-  } else {
-    format!("Remove {} songs", grouped(count))
-  }
+pub fn remove_label(i18n: &I18n, count: usize) -> String {
+  songs(i18n, count, "Remove 1 song", "Remove {count} songs")
 }
 
-/// `1234` gives `1,234`.
-fn grouped(count: usize) -> String {
-  let digits = count.to_string();
-  let mut out = String::with_capacity(digits.len() + digits.len() / 3);
-  for (index, digit) in digits.chars().enumerate() {
-    if index > 0 && (digits.len() - index).is_multiple_of(3) {
-      out.push(',');
-    }
-    out.push(digit);
-  }
-  out
+/// Like [`I18n::count`], with the thousands grouped: `1,234`.
+fn songs(i18n: &I18n, count: usize, one: &str, many: &str) -> String {
+  i18n
+    .t(if count == 1 { one } else { many })
+    .replace("{count}", &i18n.number(count as u64))
 }
 
 /// `Last synced HH:MM · N songs`, with the date if it is not today. `songs` is unknown after a restart.
 #[must_use]
 pub fn last_synced_line(
+  i18n: &I18n,
   at_ms: i64,
   now_ms: i64,
   offset_minutes: i64,
@@ -159,11 +152,16 @@ pub fn last_synced_line(
   } else {
     format!("{day} {clock}")
   };
-  match songs {
-    Some(1) => format!("Last synced {when} · 1 song"),
-    Some(count) => format!("Last synced {when} · {} songs", grouped(count)),
-    None => format!("Last synced {when}"),
-  }
+  let line = match songs {
+    Some(count) => self::songs(
+      i18n,
+      count,
+      "Last synced {when} · 1 song",
+      "Last synced {when} · {count} songs",
+    ),
+    None => i18n.t("Last synced {when}"),
+  };
+  line.replace("{when}", &when)
 }
 
 impl App {
@@ -396,12 +394,18 @@ impl App {
     let line = if snapshot.items.is_empty() {
       "No liked songs on YouTube Music yet.".to_string()
     } else if !snapshot.complete && applied.total >= LARGE_LIST {
-      format!(
-        "Read {} liked songs. Very large libraries are only added to, never trimmed.",
-        grouped(applied.total)
-      )
+      self
+        .i18n
+        .t("Read {count} liked songs. Very large libraries are only added to, never trimmed.")
+        .replace("{count}", &self.i18n.number(applied.total as u64))
     } else {
-      last_synced_line(now, now, self.utc_offset_minutes, Some(applied.total))
+      last_synced_line(
+        &self.i18n,
+        now,
+        now,
+        self.utc_offset_minutes,
+        Some(applied.total),
+      )
     };
     let youtube = &mut self.ui.manage.youtube;
     youtube.set_line(line, false);
@@ -412,14 +416,12 @@ impl App {
       effects.insert(0, before);
     }
     if applied.added > 0 {
-      let text = if applied.added == 1 {
-        "Added 1 song from YouTube Music to your liked songs.".to_string()
-      } else {
-        format!(
-          "Added {} songs from YouTube Music to your liked songs.",
-          grouped(applied.added)
-        )
-      };
+      let text = songs(
+        &self.i18n,
+        applied.added,
+        "Added 1 song from YouTube Music to your liked songs.",
+        "Added {count} songs from YouTube Music to your liked songs.",
+      );
       effects.push(Effect::Toast(text, ToastKind::Success));
     }
     effects
@@ -488,7 +490,13 @@ impl App {
     let (line, failed) = match sync.state {
       YtmSyncState::Expired | YtmSyncState::Restricted => (SESSION_ENDED_LINE.to_string(), true),
       YtmSyncState::Ok if sync.last_ok_ms > 0 => (
-        last_synced_line(sync.last_ok_ms, now_ms(), self.utc_offset_minutes, None),
+        last_synced_line(
+          &self.i18n,
+          sync.last_ok_ms,
+          now_ms(),
+          self.utc_offset_minutes,
+          None,
+        ),
         false,
       ),
       YtmSyncState::Ok => return,
@@ -501,11 +509,11 @@ impl App {
   pub(crate) fn ytm_remove_pending(&mut self) -> Vec<Effect> {
     let removed = self.data.remove_pending_ytm_likes();
     self.ui.manage.youtube.pending = 0;
-    let text = if removed == 1 {
-      "Removed 1 song from your liked songs.".to_string()
-    } else {
-      format!("Removed {removed} songs from your liked songs.")
-    };
+    let text = self.i18n.count(
+      removed,
+      "Removed 1 song from your liked songs.",
+      "Removed {count} songs from your liked songs.",
+    );
     vec![self.data_changed(), Effect::Toast(text, ToastKind::Info)]
   }
 
@@ -540,18 +548,23 @@ impl App {
       Some(Ok(songs)) => songs,
     };
     let count = songs.tracks.len();
-    let target = if songs.listened.is_empty() {
-      "your liked songs"
-    } else {
-      "your history"
+    let key = match (songs.listened.is_empty(), count == 1) {
+      (true, true) => "Riff adds 1 song to your liked songs. Nothing is sent to YouTube.",
+      (true, false) => "Riff adds {count} songs to your liked songs. Nothing is sent to YouTube.",
+      (false, true) => "Riff adds 1 song to your history. Nothing is sent to YouTube.",
+      (false, false) => "Riff adds {count} songs to your history. Nothing is sent to YouTube.",
     };
-    let noun = if count == 1 { "song" } else { "songs" };
-    let mut body = format!(
-      "Riff adds {} {noun} to {target}. Nothing is sent to YouTube.",
-      grouped(count)
-    );
+    let mut body = self
+      .i18n
+      .t(key)
+      .replace("{count}", &self.i18n.number(count as u64));
     if !songs.complete {
-      body.push_str(" Some songs of the file could not be looked up.");
+      body.push(' ');
+      body.push_str(
+        &self
+          .i18n
+          .t("Some songs of the file could not be looked up."),
+      );
     }
     youtube.takeout = Some(Box::new(songs));
     let dialog = Dialog {
@@ -581,13 +594,11 @@ impl App {
         .import_listens(&songs.tracks, &songs.listened, &platform);
       songs.tracks.len()
     };
-    let text = format!(
-      "Imported {} from Google Takeout.",
-      if count == 1 {
-        "1 song".to_string()
-      } else {
-        format!("{} songs", grouped(count))
-      }
+    let text = self::songs(
+      &self.i18n,
+      count,
+      "Imported 1 song from Google Takeout.",
+      "Imported {count} songs from Google Takeout.",
     );
     let mut effects = vec![
       before,

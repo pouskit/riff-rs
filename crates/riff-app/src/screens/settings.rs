@@ -1843,7 +1843,7 @@ fn entry_body<'a>(app: &'a App, p: Palette, entry: &'static Entry) -> Element<'a
       }
     }
     Control::Accent => column![
-      slider_head(app, p, entry, "Custom".to_string(), None),
+      slider_head(app, p, entry, app.i18n.t("Custom"), None),
       accent_control(app)
     ]
     .spacing(metrics::ROW_GAP)

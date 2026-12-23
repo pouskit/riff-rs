@@ -1657,7 +1657,8 @@ impl App {
     let name = value["name"].as_str().unwrap_or("Playlist").to_string();
     let before = self.backup_before_import();
     let count = self.add_imported(&name, value["cover"].as_str(), tracks, &target);
-    self.ui.manage.import.progress = Progress::Done(format!("{count} tracks"));
+    self.ui.manage.import.progress =
+      Progress::Done(self.i18n.count(count, "1 track", "{count} tracks"));
     vec![before, self.data_changed(), toast("Playlist imported")]
   }
 
@@ -1765,7 +1766,13 @@ impl App {
           .as_str()
           .filter(|warning| !warning.is_empty())
           .map(str::to_string);
-        let text = warning.unwrap_or_else(|| format!("{likes} liked tracks, {lists} playlists"));
+        let text = warning.unwrap_or_else(|| {
+          self
+            .i18n
+            .t("{likes} liked tracks, {lists} playlists")
+            .replace("{likes}", &likes.to_string())
+            .replace("{lists}", &lists.to_string())
+        });
         (Progress::Done(text), vec![self.data_changed()])
       }
       Ok(value) => (

@@ -494,16 +494,20 @@ fn setting_panel(
 }
 
 /// `.beta-badge`.
-fn badge<'a>(roles: Roles) -> Element<'a, Message> {
-  container(text("BETA").size(t::BADGE_SIZE).font(fonts::BOLD))
-    .padding(Padding::from([t::BADGE_PADDING_Y, t::BADGE_PADDING_X]))
-    .style(move |_: &Theme| {
-      container::Style::default()
-        .background(roles.primary_container)
-        .color(roles.on_primary_container)
-        .border(border::rounded(t::BADGE_RADIUS))
-    })
-    .into()
+fn badge<'a>(app: &App, roles: Roles) -> Element<'a, Message> {
+  container(
+    text(app.i18n.t("BETA"))
+      .size(t::BADGE_SIZE)
+      .font(fonts::BOLD),
+  )
+  .padding(Padding::from([t::BADGE_PADDING_Y, t::BADGE_PADDING_X]))
+  .style(move |_: &Theme| {
+    container::Style::default()
+      .background(roles.primary_container)
+      .color(roles.on_primary_container)
+      .border(border::rounded(t::BADGE_RADIUS))
+  })
+  .into()
 }
 
 fn hq_label<'a>(roles: Roles, label: String) -> Element<'a, Message> {
@@ -594,7 +598,7 @@ fn enhance(roles: Roles, app: &App) -> Element<'static, Message> {
   let title = row![
     row![
       name(roles, app.i18n.t("High Quality")),
-      container(badge(roles)).padding(Padding::new(0.0).left(t::BADGE_MARGIN)),
+      container(badge(app, roles)).padding(Padding::new(0.0).left(t::BADGE_MARGIN)),
     ]
     .align_y(Vertical::Center),
     space().width(Length::Fill),
@@ -873,9 +877,9 @@ fn equalizer(roles: Roles, app: &App) -> Element<'static, Message> {
   ];
   panel(
     vec![
-      eq_row(roles, app, "Low", SoundField::Low),
-      eq_row(roles, app, "Mid", SoundField::Mid),
-      eq_row(roles, app, "High", SoundField::High),
+      eq_row(roles, app, "Lows", SoundField::Low),
+      eq_row(roles, app, "Mids", SoundField::Mid),
+      eq_row(roles, app, "Highs", SoundField::High),
       container(section)
         .padding(Padding::new(0.0).top(t::EQ_SECTION_MARGIN))
         .into(),

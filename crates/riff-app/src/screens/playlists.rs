@@ -62,7 +62,9 @@ pub fn view(app: &App) -> Element<'_, Message> {
   let header = row![
     title_line(
       app.i18n.t("Playlists"),
-      format!("{} playlists", lists.len())
+      app
+        .i18n
+        .count(lists.len(), "1 playlist", "{count} playlists")
     ),
     filled(
       app.i18n.t("Create playlist"),
@@ -83,8 +85,8 @@ pub fn view(app: &App) -> Element<'_, Message> {
           title: playlist
             .name
             .clone()
-            .unwrap_or_else(|| "untitled".to_string()),
-          sub: format!("{count} track{}", if count == 1 { "" } else { "s" }),
+            .unwrap_or_else(|| app.i18n.t("untitled")),
+          sub: app.i18n.count(count, "1 track", "{count} tracks"),
           round: false,
           message: Message::Ui(UiMessage::OpenPlaylist(id)),
         },

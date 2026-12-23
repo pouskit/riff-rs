@@ -1,5 +1,6 @@
 //! Operations on user data, without I/O.
 
+use crate::i18n::I18n;
 use crate::track_sort;
 use crate::user_data::{
   BlockedTrack, FavoriteArtist, MbidState, NewRelease, Playlist, RecentRating, SavedAlbum,
@@ -251,18 +252,19 @@ pub fn format_duration(seconds: f64) -> String {
 /// Total duration of a list, readable: `28 hr 7 min`, `4 min 5 sec`, `59 sec`. Trailing zero units are omitted.
 /// Empty if the duration is not finite or zero.
 #[must_use]
-pub fn format_total_duration(seconds: f64) -> String {
+pub fn format_total_duration(i18n: &I18n, seconds: f64) -> String {
   if !seconds.is_finite() || seconds < 1.0 {
     return String::new();
   }
   let total = seconds as u64;
   let (hours, minutes, secs) = (total / 3600, total % 3600 / 60, total % 60);
+  let part = |value: u64, key: &str| i18n.t(key).replace("{count}", &value.to_string());
   match (hours, minutes, secs) {
-    (0, 0, s) => format!("{s} sec"),
-    (0, m, 0) => format!("{m} min"),
-    (0, m, s) => format!("{m} min {s} sec"),
-    (h, 0, _) => format!("{h} hr"),
-    (h, m, _) => format!("{h} hr {m} min"),
+    (0, 0, s) => part(s, "{count} sec"),
+    (0, m, 0) => part(m, "{count} min"),
+    (0, m, s) => format!("{} {}", part(m, "{count} min"), part(s, "{count} sec")),
+    (h, 0, _) => part(h, "{count} hr"),
+    (h, m, _) => format!("{} {}", part(h, "{count} hr"), part(m, "{count} min")),
   }
 }
 
@@ -2780,7 +2782,12 @@ mod tests {
       (0.0, ""),
       (f64::NAN, ""),
     ] {
-      assert_eq!(format_total_duration(seconds), expected, "{seconds}");
+      let english = I18n::load("en", std::path::Path::new(""));
+      assert_eq!(
+        format_total_duration(&english, seconds),
+        expected,
+        "{seconds}"
+      );
     }
   }
 
