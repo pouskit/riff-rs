@@ -1065,7 +1065,7 @@ fn made_section<'a>(app: &'a App, roles: Roles) -> Option<Element<'a, Message>> 
   let discovery = tip(
     icon_toggle_pill(
       roles,
-      icons::RADIO,
+      icons::SECTION_TRENDING,
       metrics::REFRESH_ICON,
       metrics::REFRESH,
       app.data.discovery,
