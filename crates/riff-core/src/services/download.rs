@@ -1,7 +1,7 @@
 use super::playback::downloads_dir;
 use super::soundcloud::normalize_soundcloud_url;
 use super::stream::{YT_EXTRACTOR_ARGS, invalidate_downloads_index, sanitize_filename};
-use super::ytdlp::{allowed_target, execute_yt_dlp};
+use super::ytdlp::{TreeKill, allowed_target, execute_yt_dlp};
 use super::*;
 use crate::core::DownloadOutcome;
 use crate::reply::Reply;
@@ -435,12 +435,17 @@ async fn run_ffmpeg(bin: &Path, args: &[String]) -> Result<(), String> {
     .args(args)
     .stdin(std::process::Stdio::null())
     .stdout(std::process::Stdio::null())
-    .stderr(std::process::Stdio::piped())
-    .kill_on_drop(true);
+    .stderr(std::process::Stdio::piped());
+  // On Windows TreeKill kills the whole tree (parent first = orphaned child).
+  #[cfg(not(windows))]
+  cmd.kill_on_drop(true);
   #[cfg(windows)]
   cmd.creation_flags(0x0800_0000);
   let child = cmd.spawn().map_err(|e| e.to_string())?;
-  let out = child.wait_with_output().await.map_err(|e| e.to_string())?;
+  let mut tree_kill = TreeKill(child.id());
+  let out = child.wait_with_output().await;
+  tree_kill.disarm();
+  let out = out.map_err(|e| e.to_string())?;
   if out.status.success() {
     return Ok(());
   }

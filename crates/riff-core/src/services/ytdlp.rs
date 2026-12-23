@@ -52,12 +52,13 @@ pub fn remove_former_session() -> bool {
   remove_former_session_in(&paths::session_dir(), &paths::resolve_data_dir())
 }
 
-// yt-dlp.exe (PyInstaller) launches a child process: killing the parent is not enough, the tree is killed
-// synchronously (the parent must still exist for /T to find the child).
-struct TreeKill(Option<u32>);
+// yt-dlp.exe (PyInstaller) launches a child process, and so does an ffmpeg.exe that is a package manager shim
+// (Chocolatey, Scoop): killing the parent is not enough, the tree is killed synchronously (the parent must still
+// exist for /T to find the child).
+pub(super) struct TreeKill(pub(super) Option<u32>);
 
 impl TreeKill {
-  fn disarm(&mut self) {
+  pub(super) fn disarm(&mut self) {
     self.0 = None;
   }
 }
