@@ -17,6 +17,7 @@
 //!   `bar-mute`.
 //! - Playback panel: `panel-collapse`, `lyrics-edit`, `lyrics-sync`, `lyrics-translate`, `lyrics-fullscreen`,
 //!   `lyrics-close`, `queue-close`, `jam-close`.
+//! - "Your listening" page: `listening-back`.
 //! - Version window: `version-<rank>`, from 0.
 //! - Settings: `settings-close`, and one pick list per setting, `settings-<key>` (`settings-ui-font`,
 //!   `settings-ui-lang`, `settings-audio-quality`, `settings-blur-reference-width`...).

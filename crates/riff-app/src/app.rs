@@ -17,6 +17,7 @@ use crate::i18n::{self, I18n};
 use crate::images::{self, ImageCache, ImageKey};
 use crate::import_flow::{self, ImportChoice, ImportMessage, ImportState};
 use crate::jam::JamMessage;
+use crate::listen_months::{self, ListenMonths};
 use crate::listen_stats::{self, Listen, ListenStats};
 use crate::lyrics::state::{LyricsState, SCROLL_ID};
 use crate::lyrics::update::{LyricsMessage, MIN_TICK, PERF_TICK};
@@ -329,6 +330,9 @@ pub enum Effect {
   WriteListenStats(Box<ListenStats>, PathBuf, u64),
   /// Closing write of `listen-stats.json`, before the window goes.
   CloseListenStats(Box<ListenStats>),
+  WriteListenMonths(Box<ListenMonths>, PathBuf, u64),
+  /// Closing write of `listen-months.json`.
+  CloseListenMonths(Box<ListenMonths>),
   GenerateMixes {
     day: String,
     job: Box<crate::daily_mixes::Job>,
@@ -497,6 +501,9 @@ pub struct App {
   pub stats: ListenStats,
   /// `stats` changed in this session: written again at close, even emptied.
   pub(crate) stats_touched: bool,
+  /// Listens by month, saved in `listen-months.json`.
+  pub months: ListenMonths,
+  pub(crate) months_touched: bool,
   /// Playback being measured; `None` until a track starts in this session.
   pub(crate) listen: Option<Listen>,
   /// History entry written by the last start: the track generation, and the listen it replaced.
@@ -620,6 +627,8 @@ impl App {
       releases_checking: false,
       stats: ListenStats::default(),
       stats_touched: false,
+      months: ListenMonths::default(),
+      months_touched: false,
       listen: None,
       history_added: None,
       install: update_install::InstallState::default(),
@@ -775,6 +784,9 @@ impl App {
         }
         if self.stats_touched || !self.stats.is_empty() {
           effects.push(Effect::CloseListenStats(Box::new(self.stats.clone())));
+        }
+        if self.months_touched || !self.months.is_empty() {
+          effects.push(Effect::CloseListenMonths(Box::new(self.months.clone())));
         }
         effects.push(Effect::SaveWindowAndExit(
           self.window.closing_state(is_maximized, is_full_screen),
@@ -1205,6 +1217,7 @@ impl App {
       Screen::Artist => Some(ListId::Artist),
       Screen::History => Some(ListId::History),
       Screen::Library => Some(ListId::Local),
+      Screen::Listening => Some(ListId::Listening),
       Screen::Liked => Some(ListId::Favorites),
       Screen::PlaylistDetail => Some(ListId::Playlist),
       Screen::Queue => Some(ListId::Queue),
@@ -1322,7 +1335,7 @@ impl App {
     }
     if matches!(
       self.screen,
-      Screen::Album | Screen::Artist | Screen::Settings
+      Screen::Album | Screen::Artist | Screen::Listening | Screen::Settings
     ) {
       return self.update(Message::Back);
     }
@@ -1479,7 +1492,12 @@ impl App {
     if self.entry_motion.enabled
       && matches!(
         screen,
-        Screen::Liked | Screen::Library | Screen::History | Screen::Queue | Screen::PlaylistDetail
+        Screen::Liked
+          | Screen::Library
+          | Screen::History
+          | Screen::Queue
+          | Screen::PlaylistDetail
+          | Screen::Listening
       )
     {
       self.entry_motion.plain = Some(self.entry_plain(screen));
@@ -1601,6 +1619,7 @@ impl App {
       Screen::Search => Some(ListId::Search),
       Screen::Album => Some(ListId::Album),
       Screen::Artist => Some(ListId::Artist),
+      Screen::Listening => Some(ListId::Listening),
       _ => None,
     };
     if let Some(list) = list {
@@ -2345,9 +2364,10 @@ impl Program {
       riff_core::util::now_millis() as i64,
     );
     let stats_file = listen_stats::path();
+    let months_file = listen_months::path();
     guard_data_files(
       riff_core::paths::config_unreadable(),
-      std::slice::from_ref(&stats_file),
+      &[stats_file.clone(), months_file.clone()],
     );
     let i18n = I18n::load(&startup.settings.ui_lang, &i18n_cache_dir());
     let mut app = App::new(saved_window.unwrap_or_default(), startup.settings, i18n)
@@ -2362,6 +2382,7 @@ impl Program {
         &app.data.platform,
         riff_core::util::now_millis() as i64,
       );
+      app.months = ListenMonths::load(&months_file, riff_core::util::now_millis() as i64);
     }
     app.ui.prefs.translation = config::translation_enabled();
     if args.bench_scroll.is_some() {
@@ -4554,6 +4575,22 @@ fn run(effect: Effect, backend: &Arc<Backend>) -> Task<Message> {
       let store = riff_core::persist::Store::for_path(&listen_stats::path());
       if let Err(err) = store.write_final(&stats.to_json()) {
         tracing::warn!(error = %err, "writing listen-stats.json");
+      }
+      Task::none()
+    }
+    Effect::WriteListenMonths(months, path, generation) => {
+      Task::future(tokio::task::spawn_blocking(move || {
+        let store = riff_core::persist::Store::for_path(&path);
+        if let Err(err) = store.write(generation, &months.to_json()) {
+          tracing::warn!(error = %err, "writing listen-months.json");
+        }
+      }))
+      .discard()
+    }
+    Effect::CloseListenMonths(months) => {
+      let store = riff_core::persist::Store::for_path(&listen_months::path());
+      if let Err(err) = store.write_final(&months.to_json()) {
+        tracing::warn!(error = %err, "writing listen-months.json");
       }
       Task::none()
     }
