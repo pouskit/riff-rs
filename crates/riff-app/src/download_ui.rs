@@ -263,7 +263,8 @@ impl App {
     (end > start + 1.5 && end <= crate::user_data::MAX_TRACK_SECS).then_some((start, end))
   }
 
-  fn open_download(&mut self, track: Box<Track>) -> Vec<Effect> {
+  fn open_download(&mut self, mut track: Box<Track>) -> Vec<Effect> {
+    self.adopt_chosen_video(&mut track);
     if self.batch_running() {
       return Vec::new();
     }
@@ -346,6 +347,10 @@ impl App {
     let tracks: Vec<Track> = tracks
       .into_iter()
       .filter(|track| !track.is_local())
+      .map(|mut track| {
+        self.adopt_chosen_video(&mut track);
+        track
+      })
       .collect();
     if tracks.is_empty() {
       return vec![Effect::Toast(

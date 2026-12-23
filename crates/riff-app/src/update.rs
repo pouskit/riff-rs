@@ -480,9 +480,24 @@ impl App {
 
   /// Starts the player's current track: history, source, broadcast state.
   pub(crate) fn start_current(&mut self, crossfade: Option<u32>) -> Vec<Effect> {
-    let Some(track) = self.player.current.clone() else {
+    let Some(mut track) = self.player.current.clone() else {
       return Vec::new();
     };
+    // Before the history entry is written: it replaces the one that may be the only copy holding the choice.
+    self.adopt_chosen_video(&mut track);
+    let video = track.chosen_video();
+    let queued = self
+      .player
+      .index
+      .and_then(|index| self.player.queue.get_mut(index));
+    let platform = &self.data.platform;
+    for copy in queued
+      .into_iter()
+      .filter(|copy| copy.is_same(&track, platform))
+      .chain(&mut self.player.current)
+    {
+      copy.set_chosen_video(video);
+    }
     self.resume_cancel();
     self.normalize = riff_audio::normalize::NormalizeState::default();
     self.playback = playback_reset(&self.playback);
@@ -495,7 +510,8 @@ impl App {
     self.ui.radio_waiting = false;
     // A blocked track played in another's jam does not enter the history.
     if self.jam.is_none() || !self.data.is_blocked(&track) {
-      self.data.record_played(&track, now_ms());
+      let older = self.data.record_played(&track, now_ms());
+      self.history_added = Some((self.player.track_gen, older));
     }
     // `playTrack` calls back `renderHistoryView` when the history is shown (`app.js:4572`).
     self.entered_rows(Screen::History);
@@ -538,7 +554,7 @@ impl App {
     force_yt_dlp: bool,
   ) -> Effect {
     let mut track = track.clone();
-    self.data.adopt_chosen_video(&mut track);
+    self.adopt_chosen_video(&mut track);
     Effect::ResolveTrack {
       token: self.player.token,
       track: Box::new(track),
@@ -547,10 +563,47 @@ impl App {
         quality: self.data.audio_quality.clone(),
         force_yt_dlp,
         fresh: false,
+        offline: self.ui.home.offline,
       },
       start,
       crossfade,
     }
+  }
+
+  /// A copy from a search result or a home card takes the choice of a saved copy, else of a queued one.
+  pub(crate) fn adopt_chosen_video(&self, track: &mut Track) {
+    self.data.adopt_chosen_video(track);
+    if track.chosen_video().is_none() {
+      let queued = self
+        .player
+        .queue
+        .iter()
+        .filter(|entry| entry.is_same(track, &self.data.platform))
+        .find_map(Track::chosen_video);
+      if queued.is_some() {
+        track.set_chosen_video(queued);
+      }
+    }
+  }
+
+  /// The current track never sounded: it leaves both histories.
+  fn forget_unplayed(&mut self, track: &Track) -> Option<Effect> {
+    let generation = self.player.track_gen;
+    let heard = self
+      .listen
+      .as_ref()
+      .is_some_and(|listen| listen.generation == generation && listen.started());
+    if heard {
+      return None;
+    }
+    self.player.forget_current();
+    let (_, older) = self
+      .history_added
+      .take()
+      .filter(|(added, _)| *added == generation)?;
+    self.data.forget_played(track, older);
+    self.entered_rows(Screen::History);
+    Some(self.data_changed())
   }
 
   /// Retry of an interrupted stream. Deliberate difference from Riff (which forces `yt-dlp` from the first retry):
@@ -622,9 +675,11 @@ impl App {
       .t("Not found on YouTube Music: {title}")
       .replace("{title}", track.title_text());
     let toast = toast_effect_kind(&message, ToastKind::Error);
+    let forgotten = self.forget_unplayed(&track);
     if self.jam_is_guest() {
       // The host decides what comes next. Its toast comes last: it names the track.
       let mut effects = self.jam_resolve_failed();
+      effects.extend(forgotten);
       effects.push(toast);
       return effects;
     }
@@ -649,6 +704,7 @@ impl App {
     if effects.is_empty() && crossfade.is_some() {
       effects.push(Effect::AudioPause);
     }
+    effects.extend(forgotten);
     effects.insert(0, toast);
     effects
   }
@@ -2257,7 +2313,10 @@ impl App {
     Vec::new()
   }
 
-  fn track_command(&mut self, track: Track, command: TrackCommand) -> Vec<Effect> {
+  fn track_command(&mut self, mut track: Track, command: TrackCommand) -> Vec<Effect> {
+    if matches!(command, TrackCommand::Share) {
+      self.adopt_chosen_video(&mut track);
+    }
     let now = now_ms();
     match command {
       TrackCommand::ToggleFavorite => {
@@ -2388,7 +2447,7 @@ impl App {
   }
 
   fn open_versions(&mut self, mut track: Track) -> Vec<Effect> {
-    self.data.adopt_chosen_video(&mut track);
+    self.adopt_chosen_video(&mut track);
     self.ui.versions_token += 1;
     let token = self.ui.versions_token;
     let query = stream::search_text(&track);

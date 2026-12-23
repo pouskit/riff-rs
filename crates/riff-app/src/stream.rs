@@ -29,6 +29,8 @@ use url::Url;
 const PROXY_PATH: &str = "/api/audio-proxy";
 /// Stream resolution timeout (`playTrack`).
 pub const RESOLVE_TIMEOUT: Duration = Duration::from_secs(22);
+/// Share of [`RESOLVE_TIMEOUT`] given to the chosen video.
+const CHOSEN_TIMEOUT: Duration = Duration::from_secs(8);
 
 fn header_of<'a>(headers: &'a [(String, String)], name: &str) -> Option<&'a str> {
   headers
@@ -795,6 +797,8 @@ pub struct ResolveOptions {
   pub force_yt_dlp: bool,
   /// Ignores the cache and any ongoing resolution, without dropping the direct resolution (`fresh=1`).
   pub fresh: bool,
+  /// The last network check failed: a cached file goes before the chosen video.
+  pub offline: bool,
 }
 
 /// Platform used to resolve a track. The track's platform takes precedence: a playlist mixes YouTube and
@@ -1025,22 +1029,19 @@ pub async fn resolve_source(
       .map(Source::File)
       .ok_or_else(|| "File missing from library".into());
   }
-  if let Some(chosen) = chosen_lookup(&track) {
-    match resolve_online(&backend, &chosen, options.clone()).await {
-      Ok(source) => return Ok(source),
-      // Video removed, or no network: the track is resolved as if nothing was chosen, downloads included.
-      Err(error) => {
-        tracing::warn!(error = %redact_urls(&error.to_string()), "chosen version unavailable")
-      }
-    }
-  }
-  if track.is_cached
-    && let Some(id) = track.id.as_deref().filter(|id| !id.is_empty())
+  if options.offline
+    && let Some(source) = cached_source(&backend, &track).await
   {
-    let query = HashMap::from([("id".to_string(), clean_track_id(id))]);
-    if let Ok(Reply::File { path, .. }) = backend.call("/api/local-track", query, None).await {
-      return Ok(Source::File(path));
-    }
+    return Ok(source);
+  }
+  // Video removed, or no network: the track is resolved as if nothing was chosen, downloads included.
+  if let Some(chosen) = chosen_lookup(&track)
+    && let Some(source) = try_chosen(resolve_online(&backend, &chosen, options.clone())).await
+  {
+    return Ok(source);
+  }
+  if let Some(source) = cached_source(&backend, &track).await {
+    return Ok(source);
   }
   let mut lookup = track.clone();
   if !options.force_yt_dlp
@@ -1051,6 +1052,29 @@ pub async fn resolve_source(
     lookup.id = Some(id);
   }
   resolve_online(&backend, &lookup, options).await
+}
+
+async fn cached_source(backend: &Backend, track: &Track) -> Option<Source> {
+  let id = track
+    .id
+    .as_deref()
+    .filter(|id| track.is_cached && !id.is_empty())?;
+  let query = HashMap::from([("id".to_string(), clean_track_id(id))]);
+  match backend.call("/api/local-track", query, None).await {
+    Ok(Reply::File { path, .. }) => Some(Source::File(path)),
+    _ => None,
+  }
+}
+
+/// `None`: the chosen video failed, or did not answer within [`CHOSEN_TIMEOUT`].
+async fn try_chosen<T>(attempt: impl Future<Output = Result<T, ResolveError>>) -> Option<T> {
+  let reason = match tokio::time::timeout(CHOSEN_TIMEOUT, attempt).await {
+    Ok(Ok(found)) => return Some(found),
+    Ok(Err(error)) => redact_urls(&error.to_string()).to_string(),
+    Err(_) => "timed out".to_string(),
+  };
+  tracing::warn!(reason, "chosen version unavailable");
+  None
 }
 
 async fn resolve_online(
@@ -1198,6 +1222,7 @@ mod tests {
       quality: "high".to_string(),
       force_yt_dlp: false,
       fresh: false,
+      offline: false,
     };
     let query = stream_info_query(&lookup, &options);
     assert_eq!(query["id"], "ccccccccccc");
@@ -1206,6 +1231,15 @@ mod tests {
     for key in ["title", "artist", "q"] {
       assert_eq!(query[key], "", "{key}");
     }
+  }
+
+  #[tokio::test(start_paused = true)]
+  async fn a_chosen_video_that_does_not_answer_leaves_time_to_the_usual_search() {
+    let started = tokio::time::Instant::now();
+    let found: Option<()> = try_chosen(std::future::pending()).await;
+    assert_eq!(found, None);
+    assert_eq!(started.elapsed(), Duration::from_secs(8));
+    assert!(RESOLVE_TIMEOUT - started.elapsed() >= Duration::from_secs(14));
   }
 
   #[test]
@@ -1951,6 +1985,7 @@ mod tests {
       quality: "medium".to_string(),
       force_yt_dlp: force,
       fresh: false,
+      offline: false,
     }
   }
 

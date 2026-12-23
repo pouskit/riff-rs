@@ -101,6 +101,8 @@ pub struct PlayerState {
   pub resolve_failures: u32,
   /// Tracks not found in a row, since the last one that played.
   pub not_found: u32,
+  /// The current track never sounded: it does not join the play history.
+  unplayable: bool,
   crossfade_triggered: bool,
   prepared: bool,
   rng: u64,
@@ -133,6 +135,7 @@ impl PlayerState {
       retry_anchor: None,
       resolve_failures: 0,
       not_found: 0,
+      unplayable: false,
       crossfade_triggered: false,
       prepared: false,
       rng: seed | 1,
@@ -197,9 +200,11 @@ impl PlayerState {
   }
 
   fn start(&mut self, track: Track, going_back: bool) {
+    let unplayable = std::mem::take(&mut self.unplayable);
     if let Some(current) = self.current.take()
       && current.id != track.id
       && !going_back
+      && !unplayable
     {
       self.push_play_history(current);
     }
@@ -261,6 +266,14 @@ impl PlayerState {
     self.index = Some(index);
     self.record_played(index);
     Some(track)
+  }
+
+  /// "Previous" must not come back to the current track.
+  pub fn forget_current(&mut self) {
+    self.unplayable = true;
+    if self.index.is_some() && self.queue_history.last() == self.index.as_ref() {
+      self.queue_history.pop();
+    }
   }
 
   /// Ends the radio, whatever its kind.
