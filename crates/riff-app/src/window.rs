@@ -279,14 +279,18 @@ impl WindowTracker {
     true
   }
 
-  /// Logical position and size of the first launch: the default size, reduced to fit a smaller screen.
+  /// Logical position and size of the first launch: the default size, reduced to fit a smaller screen and centered.
   pub fn first_launch_bounds(&mut self, screen: Option<Size>) -> (Point, Size) {
-    let (position, mut size) = WindowBounds::default().to_logical(1.0);
+    let (mut position, mut size) = WindowBounds::default().to_logical(1.0);
     if let Some(screen) = screen {
       size.width = size.width.min(screen.width * FIRST_LAUNCH_SCREEN_SHARE);
       size.height = size.height.min(screen.height * FIRST_LAUNCH_SCREEN_SHARE);
+      size = at_least_minimum(size);
+      position = Point::new(
+        ((screen.width - size.width) / 2.0).max(0.0),
+        ((screen.height - size.height) / 2.0).max(0.0),
+      );
     }
-    let size = at_least_minimum(size);
     self.saved.bounds = WindowBounds::from_logical(position, size, self.scale.unwrap_or(1.0));
     (position, size)
   }
@@ -612,8 +616,8 @@ mod tests {
     assert_eq!(
       tracker.saved.bounds,
       WindowBounds {
-        x: 200,
-        y: 160,
+        x: 128,
+        y: 72,
         width: 2304,
         height: 1296
       }

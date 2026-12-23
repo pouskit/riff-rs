@@ -6214,16 +6214,20 @@ mod tests {
       );
       app.update(Message::MonitorSizeKnown(screen))
     };
-    let to = |width, height| {
+    let to = |x, y, width, height| {
       vec![Effect::ApplyBounds(
-        Point::new(100.0, 80.0),
+        Point::new(x, y),
         Size::new(width, height),
       )]
     };
-    assert_eq!(apply(None), to(1280.0, 800.0));
-    assert_eq!(apply(Some(Size::new(2560.0, 1440.0))), to(1280.0, 800.0));
-    assert_eq!(apply(Some(Size::new(1280.0, 720.0))), to(1152.0, 648.0));
-    assert_eq!(apply(Some(Size::new(800.0, 480.0))), to(800.0, 540.0));
+    let screen = |width, height| Some(Size::new(width, height));
+    assert_eq!(apply(None), to(100.0, 80.0, 1280.0, 800.0));
+    assert_eq!(
+      apply(screen(2560.0, 1440.0)),
+      to(640.0, 320.0, 1280.0, 800.0)
+    );
+    assert_eq!(apply(screen(1280.0, 720.0)), to(64.0, 36.0, 1152.0, 648.0));
+    assert_eq!(apply(screen(800.0, 480.0)), to(0.0, 0.0, 800.0, 540.0));
   }
 
   /// Vertical offset of each scrolling list of the view, in tree order.
