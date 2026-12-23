@@ -128,6 +128,34 @@ impl App {
       .map(|_| vec![self.jam_toast(BLOCKED, &[])])
   }
 
+  /// Turns the player's shuffle on or off. A jam guest only shows it: the order is the host's.
+  pub(crate) fn set_player_shuffle(&mut self, on: bool) {
+    if self.jam_is_guest() {
+      self.player.mirror_shuffle(on);
+    } else {
+      self.player.set_shuffle(on);
+      self.jam_follow_queue();
+    }
+  }
+
+  /// Carries a reorder of the player's queue over to the jam entries, which run parallel to it. To call
+  /// right after whatever may reorder; outside a jam, the reorder is dropped.
+  pub(crate) fn jam_follow_queue(&mut self) {
+    let Some(order) = self.player.take_reorder() else {
+      return;
+    };
+    let Some(jam) = self.jam.as_mut() else {
+      return;
+    };
+    let entries: Vec<EntryMeta> = order
+      .iter()
+      .filter_map(|&old| jam.entries.get(old).cloned())
+      .collect();
+    if entries.len() == jam.entries.len() {
+      jam.entries = entries;
+    }
+  }
+
   /// `uid` of the known current track: that of the entry played on the host, that of the state received on the guest.
   pub(crate) fn jam_known_uid(&self) -> Option<u64> {
     let jam = self.jam.as_ref()?;
@@ -346,8 +374,16 @@ impl App {
     Ok(valid)
   }
 
-  /// Inserts at `at` into the queue and the metadata, keeping the index and history consistent.
-  fn jam_insert(&mut self, at: usize, by: u32, name: &str, tracks: Vec<WireTrack>) -> usize {
+  /// Inserts at `at` into the queue and the metadata, keeping the index and history consistent. `next`:
+  /// asked to play next, right after the current track, where `at` is.
+  fn jam_insert(
+    &mut self,
+    at: usize,
+    by: u32,
+    name: &str,
+    tracks: Vec<WireTrack>,
+    next: bool,
+  ) -> usize {
     let at = at.min(self.player.queue.len());
     let count = tracks.len();
     if let Some(jam) = self.jam.as_mut() {
@@ -360,12 +396,12 @@ impl App {
         .collect();
       jam.entries.splice(at..at, metas);
     }
-    self
-      .player
-      .queue
-      .splice(at..at, tracks.into_iter().map(WireTrack::into_track));
-    self.player.shift_places(at, count);
-    at
+    let tracks = tracks.into_iter().map(WireTrack::into_track).collect();
+    if next {
+      self.player.insert_next(tracks)
+    } else {
+      self.player.insert_at(at, tracks)
+    }
   }
 
   fn jam_remove(&mut self, indices: &[usize]) {
@@ -454,7 +490,7 @@ impl App {
           self.player.queue.len()
         };
         let mut effects = self.jam_added(by, &name, &tracks);
-        let at = self.jam_insert(at, by, &name, tracks);
+        let at = self.jam_insert(at, by, &name, tracks, next);
         if self.player.current.is_none() {
           effects.extend(self.jam_play_at(at));
         }
@@ -464,7 +500,7 @@ impl App {
         let tracks = self.jam_validate(tracks)?;
         let at = self.player.index.map_or(0, |index| index + 1);
         let mut effects = self.jam_added(by, &name, &tracks);
-        let at = self.jam_insert(at, by, &name, tracks);
+        let at = self.jam_insert(at, by, &name, tracks, false);
         effects.extend(self.jam_play_at(at));
         Ok(effects)
       }
@@ -513,7 +549,7 @@ impl App {
         Ok(Vec::new())
       }
       Op::Shuffle { on } => {
-        self.player.shuffle = on;
+        self.set_player_shuffle(on);
         Ok(Vec::new())
       }
       Op::Repeat { on } => {
@@ -765,6 +801,7 @@ impl App {
       return effects;
     }
     debug_assert_eq!(jam.entries.len(), self.player.queue.len());
+    debug_assert!(!self.player.has_reorder());
     self.jam_repair_entries();
     let now = Instant::now();
     let seeks = effects
@@ -1004,6 +1041,8 @@ impl App {
       }
     }
     effects.extend(self.jam_capture_sound());
+    // The entries are built from the queue as it is now: an earlier reorder does not concern them.
+    self.player.take_reorder();
     let mut jam = JamState::new(Role::Host, &name);
     jam.personal = Some(self.ui.audio.live);
     jam.shared = Some(self.jam_initial_sound());
@@ -1171,9 +1210,10 @@ impl App {
     // Host: shuffle and repeat of the jam go back to those of its settings.
     if !jam.is_guest() {
       let scope = self.player.scope.clone();
-      self.player.shuffle = scope
+      let shuffle = scope
         .as_deref()
         .map_or(self.data.shuffle, |scope| self.data.shuffle_on(scope));
+      self.set_player_shuffle(shuffle);
       self.player.repeat = self.data.repeat;
     }
     // Host: the current track, played despite its block during the jam, gives way to the next one.
@@ -1269,8 +1309,7 @@ impl App {
     };
     jam.entries = entries;
     let index = current_uid.and_then(|uid| jam.index_of(uid));
-    self.player.queue = tracks;
-    self.player.reset_places(index);
+    self.player.mirror_queue(tracks, index);
   }
 
   fn jam_expected(&self, state: &PlaybackState, anchor: Instant, now: Instant) -> Duration {
@@ -1354,7 +1393,7 @@ impl App {
       state: state.clone(),
       anchor,
     });
-    self.player.shuffle = state.shuffle;
+    self.player.mirror_shuffle(state.shuffle);
     self.player.repeat = state.repeat;
     let uid = |state: &PlaybackState| state.current.as_ref().and_then(|current| current.uid);
     let Some(prev) = prev.filter(|prev| prev.start == state.start && uid(prev) == uid(&state))

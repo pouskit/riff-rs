@@ -632,7 +632,7 @@ impl App {
   /// Gives the saved data to the application.
   #[must_use]
   pub fn with_data(mut self, data: UserData) -> Self {
-    self.player.shuffle = data.shuffle;
+    self.set_player_shuffle(data.shuffle);
     self.player.repeat = data.repeat;
     self.player.crossfade = data.crossfade;
     self.data = data;

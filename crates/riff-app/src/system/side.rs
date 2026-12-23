@@ -385,28 +385,26 @@ impl SystemSide {
       })
     });
 
-    let next = if !app.player.shuffle && !app.player.repeat {
-      app.player.index.and_then(|idx| {
-        app
-          .player
-          .queue
-          .iter()
-          .skip(idx + 1)
-          .find(|track| !app.data.is_blocked(track))
-          .and_then(|track| {
-            let cover_url = app.cover_of(track).filter(|u| !u.is_empty())?;
-            let in_memory_cover = in_memory_cover(app, &cover_url, min_px);
-            Some(WallpaperTrack {
-              id: track.id.clone().unwrap_or_else(|| cover_url.clone()),
-              title: track.title.clone().unwrap_or_default(),
-              artist: track.artist.clone().unwrap_or_default(),
-              cover_url,
-              remaining_secs: None,
-              paused: false,
-              in_memory_cover,
-            })
+    // In shuffle, a plugin that picks leaves the next track unknown.
+    let picked_later = app.plugins.picks && app.player.shuffle;
+    let next = if !picked_later && !app.player.repeat {
+      let in_jam = app.jam.is_some();
+      app
+        .player
+        .upcoming(&|track| !in_jam && app.data.is_blocked(track))
+        .and_then(|track| {
+          let cover_url = app.cover_of(track).filter(|u| !u.is_empty())?;
+          let in_memory_cover = in_memory_cover(app, &cover_url, min_px);
+          Some(WallpaperTrack {
+            id: track.id.clone().unwrap_or_else(|| cover_url.clone()),
+            title: track.title.clone().unwrap_or_default(),
+            artist: track.artist.clone().unwrap_or_default(),
+            cover_url,
+            remaining_secs: None,
+            paused: false,
+            in_memory_cover,
           })
-      })
+        })
     } else {
       None
     };
