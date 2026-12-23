@@ -6,12 +6,12 @@ pub use super::jam_panel::jam_panel;
 pub use super::queue_panel::{queue_panel, queue_panel_cover_urls, queue_panel_empty};
 use crate::app::{App, Message};
 use crate::images::{ImageKey, SIZE_ROW};
-use crate::library::SIDEBAR_COLLAPSED_WIDTH;
+use crate::library::{SIDEBAR_COLLAPSED_WIDTH, format_duration};
 use crate::lyrics::update::LyricsMessage;
 use crate::prefs::SettingsMessage;
 use crate::prefs_visual::{ArtSlider, MediaTarget, VisualMessage};
 use crate::theme::{icons, tokens};
-use crate::ui::{Modal, SidebarTab, UiMessage};
+use crate::ui::{Modal, SidebarTab, UiMessage, VersionList};
 use crate::ui_ids::{named, named_key};
 use crate::user_data::Track;
 use crate::widgets::OVERLAY_ID;
@@ -610,6 +610,15 @@ pub fn modal(app: &App) -> Option<Element<'_, Message>> {
       .spacing(12)
       .into(),
     ),
+    Modal::Versions { track, found, .. } => modal_frame(
+      app.i18n.t("Choose another version"),
+      column![
+        versions(app, track, found),
+        row![space().width(Fill), cancel()]
+      ]
+      .spacing(12)
+      .into(),
+    ),
     Modal::Biography { title, body } => modal_frame(
       title.clone(),
       column![
@@ -623,6 +632,64 @@ pub fn modal(app: &App) -> Option<Element<'_, Message>> {
       .into(),
     ),
   })
+}
+
+/// "Automatic", then the results of the search; the current choice is marked.
+fn versions<'a>(app: &'a App, track: &'a Track, found: &'a VersionList) -> Element<'a, Message> {
+  let chosen = track.chosen_video();
+  let entry = |name: String, detail: String, video: Option<&str>| {
+    let current = video == chosen;
+    let detail = if current {
+      let mark = app.i18n.t("Current choice");
+      if detail.is_empty() {
+        mark
+      } else {
+        format!("{detail} • {mark}")
+      }
+    } else {
+      detail
+    };
+    let choose = ui(UiMessage::ChooseVersion(video.map(str::to_string)));
+    let line = column![
+      text(name).size(14).wrapping(text::Wrapping::None),
+      text(detail).size(12).wrapping(text::Wrapping::None),
+    ]
+    .spacing(2)
+    .width(Fill)
+    .clip(true);
+    focusable(
+      button(line)
+        .padding([4, 8])
+        .width(Fill)
+        .style(if current { tonal_style } else { text_style })
+        .on_press(choose.clone()),
+    )
+    .on_activate(Some(choose))
+  };
+  let automatic = entry(app.i18n.t("Automatic"), String::new(), None);
+  let status = |message: String| -> Element<'a, Message> { text(message).size(13).into() };
+  let results = match found {
+    VersionList::Loading => status(app.i18n.t("Loading...")),
+    VersionList::Failed(reason) => status(app.i18n.t(reason)),
+    VersionList::Found(tracks) if tracks.is_empty() => status(app.i18n.t("No versions found")),
+    VersionList::Found(tracks) => scrollable(plain_column(
+      tracks
+        .iter()
+        .enumerate()
+        .map(|(rank, version)| {
+          let mut detail = version.artist_text();
+          if let Some(seconds) = version.duration.filter(|seconds| *seconds > 0.0) {
+            detail = format!("{detail} • {}", format_duration(seconds));
+          }
+          let name = version.title_text().to_string();
+          named_key("version", &rank, entry(name, detail, version.id.as_deref()))
+        })
+        .collect(),
+    ))
+    .height(Length::Fixed(320.0))
+    .into(),
+  };
+  column![automatic, results].spacing(8).into()
 }
 
 /// Message of a visual control.

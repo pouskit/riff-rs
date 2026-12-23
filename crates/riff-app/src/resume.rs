@@ -40,7 +40,8 @@ pub const RETRY_DELAYS: [Duration; 6] = [
 /// Launch without a window: if opening the window has not started the resume after this delay, it starts on its own.
 pub const START_FALLBACK: Duration = Duration::from_secs(3);
 /// Free keys of [`Track`] useful for re-reading and display; the others are not kept.
-const KEPT_EXTRA: [&str; 11] = [
+const KEPT_EXTRA: [&str; 12] = [
+  crate::user_data::CHOSEN_VIDEO,
   "filePath",
   "localThumbnail",
   "image",
@@ -1070,6 +1071,40 @@ mod tests {
     }
     app.update(Message::Player(PlayerMessage::Next));
     assert!(app.stats.is_empty());
+  }
+
+  #[test]
+  fn a_resumed_track_not_found_is_skipped_without_a_retry() {
+    let mut app = app();
+    app.restore_playback(
+      restore(state(&["a", "b"], 0), Duration::from_secs(20)),
+      true,
+    );
+    let effects = app.update(Message::Player(PlayerMessage::Resume));
+    let (token, ..) = resolve_of(&effects).unwrap();
+    let effects = app.update(Message::Player(PlayerMessage::Resolved {
+      token,
+      start: Duration::from_secs(20),
+      crossfade: None,
+      result: Err(crate::stream::ResolveError::NotFound),
+    }));
+    assert!(
+      !effects
+        .iter()
+        .any(|effect| matches!(effect, Effect::ResumeRetry(..)))
+    );
+    let (_, start, _) = resolve_of(&effects).unwrap();
+    assert_eq!(start, Duration::ZERO);
+    assert_eq!(app.player.index, Some(1));
+  }
+
+  #[test]
+  fn the_chosen_version_is_kept_for_the_next_launch() {
+    let mut track = Track::default();
+    track
+      .extra
+      .insert("chosenVideoId".to_string(), "ccccccccccc".into());
+    assert_eq!(slim(&track).chosen_video(), Some("ccccccccccc"));
   }
 
   #[test]

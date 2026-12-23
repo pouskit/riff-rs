@@ -204,6 +204,9 @@ fn non_empty(value: Option<&String>) -> Option<&str> {
   value.map(String::as_str).filter(|text| !text.is_empty())
 }
 
+/// Key of [`Track::extra`] holding the chosen video.
+pub const CHOSEN_VIDEO: &str = "chosenVideoId";
+
 /// 11-character YouTube ID, without Riff's internal prefix.
 #[must_use]
 pub fn is_youtube_id(id: &str) -> bool {
@@ -270,6 +273,24 @@ impl Track {
   #[must_use]
   pub fn is_local(&self) -> bool {
     self.platform.as_deref() == Some("local")
+  }
+
+  /// Video the user chose for this track ("Choose another version").
+  #[must_use]
+  pub fn chosen_video(&self) -> Option<&str> {
+    self
+      .extra
+      .get(CHOSEN_VIDEO)
+      .and_then(Value::as_str)
+      .filter(|id| is_youtube_id(id))
+  }
+
+  /// `None`: automatic resolution.
+  pub fn set_chosen_video(&mut self, video: Option<&str>) {
+    match video {
+      Some(id) => self.extra.insert(CHOSEN_VIDEO.to_string(), id.into()),
+      None => self.extra.remove(CHOSEN_VIDEO),
+    };
   }
 
   #[must_use]

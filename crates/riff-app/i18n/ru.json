@@ -1,4 +1,9 @@
 {
+ "Choose another version": "Выбрать другую версию",
+ "Automatic": "Автоматически",
+ "Current choice": "Текущий выбор",
+ "No versions found": "Версии не найдены",
+ "Not found on YouTube Music: {title}": "Не найдено на YouTube Music: {title}",
  "All these tracks are blocked": "Все эти треки заблокированы",
  "Search tracks, artists, or albums...": "Поиск треков, артистов или альбомов...",
  "Search settings...": "Поиск настроек...",
