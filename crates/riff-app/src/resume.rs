@@ -529,6 +529,7 @@ impl App {
       && let Some(listen) = &mut self.listen
     {
       listen.done = true;
+      listen.counted = true;
     }
     if !track.is_local() {
       self.resume.pending = Some(Pending { at, attempts: 0 });

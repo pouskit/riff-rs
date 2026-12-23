@@ -20,6 +20,7 @@ pub mod import_report;
 pub mod jam;
 pub mod languages;
 pub mod library;
+pub mod listen_months;
 pub mod listen_stats;
 pub mod lyrics;
 pub mod manage;

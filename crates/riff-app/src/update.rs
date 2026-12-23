@@ -4,6 +4,7 @@ use crate::account_worker::Verb;
 use crate::app::{App, Effect, Message, SourceEffect, playback_reset};
 use crate::jam::protocol::Op;
 use crate::library::{self, FAVORITES_SCOPE};
+use crate::listen_months::{self, ListenMonths, MonthKey, Period};
 use crate::listen_stats::{self, Listen, ListenStats};
 use crate::player::{EndStep, MAX_STREAM_RETRIES, NextStep, PrevStep};
 
@@ -19,7 +20,8 @@ use crate::ui::{
   SearchFilter, SidebarDrag, SidebarTab, TrackCommand, UiMessage, VersionList,
 };
 use crate::user_data::{
-  DailyMix, DailyMixes, SavedAlbum, SongMixes, SortMode, Track, TrackCache, UserData, is_youtube_id,
+  DailyMix, DailyMixes, MAX_TRACK_SECS, SavedAlbum, SongMixes, SortMode, Track, TrackCache,
+  UserData, is_youtube_id,
 };
 use crate::widgets::menu::{Menu, MenuItem};
 use crate::widgets::toast::ToastKind;
@@ -27,7 +29,7 @@ use riff_audio::{AudioError, Event as AudioEvent};
 use riff_core::discovery::base_track_key;
 use riff_core::util::{get_track_normalized_key, now_millis, strip_youtube_topic};
 use serde_json::{Value, json};
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::time::{Duration, Instant};
 
 /// Waits before the new resolutions of a failed track: 2 s, then 6 s (last attempt with `yt-dlp`).
@@ -197,6 +199,7 @@ impl App {
       ListId::Recent => self.recent_tracks().len(),
       ListId::Pinned => self.data.sidebar_pinned_tracks.len(),
       ListId::SongMixes => self.song_tracks().len(),
+      ListId::Listening => self.ui.listening.tracks.len(),
     }
   }
 
@@ -222,6 +225,7 @@ impl App {
       ListId::Recent => self.recent_tracks().get(index).copied(),
       ListId::Pinned => self.data.sidebar_pinned_tracks.get(index),
       ListId::SongMixes => self.song_tracks().get(index),
+      ListId::Listening => self.ui.listening.tracks.get(index),
     }
   }
 
@@ -757,6 +761,78 @@ impl App {
     Effect::WriteListenStats(Box::new(self.stats.clone()), path, generation)
   }
 
+  /// Write of `listen-months.json`, off the UI thread.
+  pub(crate) fn months_write(&mut self) -> Effect {
+    self.months_touched = true;
+    let path = listen_months::path();
+    let generation = riff_core::persist::Store::for_path(&path).generation();
+    Effect::WriteListenMonths(Box::new(self.months.clone()), path, generation)
+  }
+
+  /// Totals and month figures, and what the listen being heard would still add to them.
+  fn clear_listening(&mut self) -> Vec<Effect> {
+    self.stats = ListenStats::default();
+    self.months = ListenMonths::default();
+    if let Some(listen) = &mut self.listen {
+      listen.counted = false;
+    }
+    if self.screen == Screen::Listening {
+      self.refresh_listening();
+    }
+    vec![self.stats_write(), self.months_write()]
+  }
+
+  /// Figures of the "Your listening" page. Each row takes the saved copy of its track when there is one, for its
+  /// cover, duration and file.
+  pub(crate) fn refresh_listening(&mut self) {
+    let summary = match self.ui.listening.period {
+      Period::AllTime => listen_months::all_time(&self.stats),
+      period => self.months.summary(period, MonthKey::now()),
+    };
+    let platform = self.platform();
+    let mut saved: HashMap<String, Option<&Track>> = summary
+      .tracks
+      .iter()
+      .map(|top| (top.key.clone(), None))
+      .collect();
+    let data = &self.data;
+    for track in data
+      .history
+      .iter()
+      .chain(&data.favorites)
+      .chain(data.playlists.iter().flat_map(|playlist| &playlist.tracks))
+      .chain(&data.local_files)
+    {
+      if let Some(found) = saved.get_mut(&track.canonical_id(&platform)) {
+        found.get_or_insert(track);
+      }
+    }
+    let tracks = summary
+      .tracks
+      .iter()
+      .map(|top| {
+        saved.get(&top.key).copied().flatten().map_or_else(
+          || Track {
+            duration: self
+              .stats
+              .tracks
+              .get(&top.key)
+              .map(|stat| stat.duration as f64)
+              .filter(|seconds| *seconds > 0.0 && *seconds <= MAX_TRACK_SECS),
+            ..top.track.clone()
+          },
+          Track::clone,
+        )
+      })
+      .collect();
+    let view = &mut self.ui.listening;
+    view.minutes = (summary.seconds / 60.0) as u64;
+    view.plays = summary.plays;
+    view.tracks = tracks;
+    view.track_plays = summary.tracks.iter().map(|top| top.plays).collect();
+    view.artists = summary.artists;
+  }
+
   /// A blocked track played in another's jam leaves no trace.
   fn counted_track(&self) -> Option<Track> {
     self
@@ -767,8 +843,10 @@ impl App {
   }
 
   /// Time actually heard: the listen counts once it passes the threshold.
-  fn listen_tick(&mut self, position: f64, duration: f64) -> Option<Effect> {
-    let track = self.counted_track()?;
+  fn listen_tick(&mut self, position: f64, duration: f64) -> Vec<Effect> {
+    let Some(track) = self.counted_track() else {
+      return Vec::new();
+    };
     let generation = self.player.track_gen;
     if self
       .listen
@@ -777,12 +855,36 @@ impl App {
     {
       self.listen = Some(Listen::new(generation));
     }
-    if !self.listen.as_mut()?.tick(position, duration) {
-      return None;
+    let Some(listen) = self.listen.as_mut() else {
+      return Vec::new();
+    };
+    let before = listen.heard();
+    let qualified = listen.tick(position, duration);
+    let (heard, counted) = (listen.heard(), listen.counted);
+    if qualified {
+      let platform = self.platform();
+      self.stats.record_play(&track, &platform, now_ms());
+      let mut effects = vec![self.stats_write()];
+      if let Some(month) = MonthKey::now() {
+        self.months.record_play(&track, &platform, heard, month);
+        effects.push(self.months_write());
+      }
+      if self.screen == Screen::Listening {
+        self.refresh_listening();
+      }
+      return effects;
     }
-    let platform = self.platform();
-    self.stats.record_play(&track, &platform, now_ms());
-    Some(self.stats_write())
+    // Written with the next counted listen or at close, never at each position.
+    if counted
+      && heard > before
+      && let Some(month) = MonthKey::now()
+    {
+      let platform = self.platform();
+      self
+        .months
+        .add_seconds(&track, &platform, heard - before, month);
+    }
+    Vec::new()
   }
 
   /// "Next" asked by the user before the listen counted. Not in a jam, not on a playback error, and not on a track
@@ -3052,6 +3154,10 @@ impl App {
           vec![Effect::RescanLocal(paths)]
         }
       }
+      Screen::Listening => {
+        self.refresh_listening();
+        Vec::new()
+      }
       _ => Vec::new(),
     }
   }
@@ -3796,10 +3902,18 @@ Platform: {}
       }
       UiMessage::ClearHistory => {
         self.data.history.clear();
-        self.stats = ListenStats::default();
         self.entered_rows(Screen::History);
-        vec![self.data_changed(), self.stats_write()]
+        let mut effects = vec![self.data_changed()];
+        effects.extend(self.clear_listening());
+        effects
       }
+      UiMessage::ListeningPeriod(period) => {
+        self.ui.listening.period = period;
+        self.refresh_listening();
+        self.entered_rows(Screen::Listening);
+        Vec::new()
+      }
+      UiMessage::ClearListening => self.clear_listening(),
       UiMessage::ClearQueue => {
         if self.jam.is_some() {
           return self.jam_divert(Op::Clear).unwrap_or_default();
@@ -4452,6 +4566,7 @@ Platform: {}
         self.ui.search.tracks.iter_mut().for_each(&apply);
         self.ui.album.tracks.iter_mut().for_each(&apply);
         self.ui.artist.tracks.iter_mut().for_each(&apply);
+        self.ui.listening.tracks.iter_mut().for_each(&apply);
         if let Some(current) = &mut self.player.current {
           apply(current);
         }

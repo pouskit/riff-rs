@@ -1553,7 +1553,8 @@ pub fn read_local_info(core: &riff_core::core::Core) -> LocalInfo {
 }
 
 /// Files of the data folder held in memory: one locked at startup holds a state that must not reach a new folder.
-const DATA_FILES: [&str; 5] = [
+const DATA_FILES: [&str; 6] = [
+  crate::listen_months::FILE_NAME,
   crate::listen_stats::FILE_NAME,
   "native-settings.json",
   "user-data.json",
