@@ -2,6 +2,8 @@ use crate::paths;
 use crate::util::too_many_values;
 use aes_gcm::aead::{Aead, KeyInit};
 use aes_gcm::{Aes256Gcm, Nonce};
+use base64::Engine as _;
+use base64::engine::general_purpose::STANDARD as BASE64;
 use flate2::Compression;
 use flate2::read::DeflateDecoder;
 use flate2::write::DeflateEncoder;
@@ -15,6 +17,8 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::UNIX_EPOCH;
 use url::Url;
+
+mod tags;
 
 pub const AUDIO_EXT_FILTER: &str = "*.mp3;*.m4a;*.flac;*.wav;*.ogg;*.opus;*.aac";
 pub const MEDIA_EXT_FILTER: &str = "*.jpg;*.jpeg;*.png;*.gif;*.webp;*.svg;*.mp4;*.webm;*.mov";
@@ -286,6 +290,93 @@ fn parse_id3v2(buf: &[u8]) -> Option<ParsedAudioTags> {
   Some(out)
 }
 
+/// Comments of FLAC, Vorbis and Opus files.
+fn read_vorbis_comments(block: &[u8], out: &mut ParsedAudioTags) {
+  if block.len() < 8 {
+    return;
+  }
+  let vendor_len = u32::from_le_bytes([block[0], block[1], block[2], block[3]]) as usize;
+  let mut p = 4 + vendor_len;
+  if p + 4 <= block.len() {
+    let count = u32::from_le_bytes([block[p], block[p + 1], block[p + 2], block[p + 3]]) as usize;
+    p += 4;
+    for _ in 0..count {
+      if p + 4 > block.len() {
+        break;
+      }
+      let clen = u32::from_le_bytes([block[p], block[p + 1], block[p + 2], block[p + 3]]) as usize;
+      p += 4;
+      if p + clen > block.len() {
+        break;
+      }
+      let entry = String::from_utf8_lossy(&block[p..p + clen]);
+      p += clen;
+      if let Some((k, v)) = entry.split_once('=') {
+        let key = k.trim().to_ascii_uppercase();
+        let val = v.trim().to_string();
+        match key.as_str() {
+          "TITLE" if out.title.is_empty() => out.title = val,
+          "ARTIST" if out.artist.is_empty() => out.artist = val,
+          "ALBUMARTIST" if out.artist.is_empty() => out.artist = val,
+          "ALBUM" if out.album.is_empty() => out.album = val,
+          "DATE" | "YEAR" if out.year.is_empty() => {
+            out.year = val.chars().take(4).collect();
+          }
+          "TRACKNUMBER" if out.track_num == 0 => {
+            if let Some(first) = val.split('/').next()
+              && let Ok(n) = first.trim().parse::<u32>()
+            {
+              out.track_num = n;
+            }
+          }
+          "METADATA_BLOCK_PICTURE" if out.cover.is_none() => {
+            out.cover = BASE64
+              .decode(val)
+              .ok()
+              .and_then(|block| read_flac_picture(&block));
+          }
+          _ => {}
+        }
+      }
+    }
+  }
+}
+
+fn read_flac_picture(block: &[u8]) -> Option<(&'static str, Vec<u8>)> {
+  if block.len() <= 32 {
+    return None;
+  }
+  let mut p = 4usize;
+  if p + 4 <= block.len() {
+    let mime_len =
+      u32::from_be_bytes([block[p], block[p + 1], block[p + 2], block[p + 3]]) as usize;
+    p += 4;
+    if p + mime_len + 4 <= block.len() {
+      let mime = String::from_utf8_lossy(&block[p..p + mime_len]).to_ascii_lowercase();
+      p += mime_len;
+      let desc_len =
+        u32::from_be_bytes([block[p], block[p + 1], block[p + 2], block[p + 3]]) as usize;
+      p += 4 + desc_len + 16;
+      if p + 4 <= block.len() {
+        let data_len =
+          u32::from_be_bytes([block[p], block[p + 1], block[p + 2], block[p + 3]]) as usize;
+        p += 4;
+        if data_len > 32 && p + data_len <= block.len() {
+          let ext = if mime.contains("png") {
+            "png"
+          } else if mime.contains("webp") {
+            "webp"
+          } else {
+            "jpg"
+          };
+          return Some((ext, block[p..p + data_len].to_vec()));
+        }
+      }
+    }
+  }
+  None
+}
+
 fn parse_flac(buf: &[u8]) -> Option<ParsedAudioTags> {
   if buf.len() < 8 || &buf[0..4] != b"fLaC" {
     return None;
@@ -306,77 +397,10 @@ fn parse_flac(buf: &[u8]) -> Option<ParsedAudioTags> {
     let block = &buf[offset..offset + block_len];
     offset += block_len;
 
-    if block_type == 4 && block.len() >= 8 {
-      let vendor_len = u32::from_le_bytes([block[0], block[1], block[2], block[3]]) as usize;
-      let mut p = 4 + vendor_len;
-      if p + 4 <= block.len() {
-        let count =
-          u32::from_le_bytes([block[p], block[p + 1], block[p + 2], block[p + 3]]) as usize;
-        p += 4;
-        for _ in 0..count {
-          if p + 4 > block.len() {
-            break;
-          }
-          let clen =
-            u32::from_le_bytes([block[p], block[p + 1], block[p + 2], block[p + 3]]) as usize;
-          p += 4;
-          if p + clen > block.len() {
-            break;
-          }
-          let entry = String::from_utf8_lossy(&block[p..p + clen]);
-          p += clen;
-          if let Some((k, v)) = entry.split_once('=') {
-            let key = k.trim().to_ascii_uppercase();
-            let val = v.trim().to_string();
-            match key.as_str() {
-              "TITLE" if out.title.is_empty() => out.title = val,
-              "ARTIST" if out.artist.is_empty() => out.artist = val,
-              "ALBUMARTIST" if out.artist.is_empty() => out.artist = val,
-              "ALBUM" if out.album.is_empty() => out.album = val,
-              "DATE" | "YEAR" if out.year.is_empty() => {
-                out.year = val.chars().take(4).collect();
-              }
-              "TRACKNUMBER" if out.track_num == 0 => {
-                if let Some(first) = val.split('/').next()
-                  && let Ok(n) = first.trim().parse::<u32>()
-                {
-                  out.track_num = n;
-                }
-              }
-              _ => {}
-            }
-          }
-        }
-      }
-    } else if block_type == 6 && out.cover.is_none() && block.len() > 32 {
-      let mut p = 4usize;
-      if p + 4 <= block.len() {
-        let mime_len =
-          u32::from_be_bytes([block[p], block[p + 1], block[p + 2], block[p + 3]]) as usize;
-        p += 4;
-        if p + mime_len + 4 <= block.len() {
-          let mime = String::from_utf8_lossy(&block[p..p + mime_len]).to_ascii_lowercase();
-          p += mime_len;
-          let desc_len =
-            u32::from_be_bytes([block[p], block[p + 1], block[p + 2], block[p + 3]]) as usize;
-          p += 4 + desc_len + 16;
-          if p + 4 <= block.len() {
-            let data_len =
-              u32::from_be_bytes([block[p], block[p + 1], block[p + 2], block[p + 3]]) as usize;
-            p += 4;
-            if data_len > 32 && p + data_len <= block.len() {
-              let ext = if mime.contains("png") {
-                "png"
-              } else if mime.contains("webp") {
-                "webp"
-              } else {
-                "jpg"
-              };
-              out.cover = Some((ext, block[p..p + data_len].to_vec()));
-            }
-          }
-        }
-      }
+    if block_type == 4 {
+      read_vorbis_comments(block, &mut out);
+    } else if block_type == 6 && out.cover.is_none() {
+      out.cover = read_flac_picture(block);
     }
 
     if is_last {
@@ -488,6 +512,8 @@ fn extract_local_track_metadata_in(file_path: &Path, covers_dir: &Path) -> Optio
 
   let tags = parse_id3v2(&buf)
     .or_else(|| parse_flac(&buf))
+    .or_else(|| tags::parse_ogg(&buf))
+    .or_else(|| tags::parse_mp4(file_path))
     .unwrap_or_default();
 
   let mut title = tags.title;
