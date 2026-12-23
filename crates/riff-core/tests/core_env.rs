@@ -5,6 +5,7 @@ use riff_core::core::{Core, CoreConfig};
 use riff_core::events::{self, CoreEvent};
 use riff_core::reply::{Method, Params, Reply};
 use riff_core::secrets::MemoryStore;
+use riff_core::services::playback::PLAYABLE;
 use riff_core::services::spotify;
 use riff_core::{config, dispatch, library, paths, storage};
 use serde_json::{Map, Value, json};
@@ -149,6 +150,21 @@ async fn cached_track_url_uses_the_local_base() {
     body["streamUrl"],
     json!(format!("{BASE}/api/local-track?id=cachedtrack1"))
   );
+}
+
+/// The old Riff cached WebM and Opus files.
+#[test]
+fn every_cached_format_is_playable() {
+  std::fs::create_dir_all(root().join("dàta é ü/tracks")).unwrap();
+  for ext in ["opus", "webm", "m4a", "mp3"] {
+    let file = paths::tracks_dir().join(format!("cached_{ext}.{ext}"));
+    std::fs::write(&file, vec![0u8; 70_000]).unwrap();
+    assert_eq!(
+      library::find_cached_file(&format!("cached_{ext}")),
+      Some(file)
+    );
+    assert!(PLAYABLE.contains(&ext), "{ext}");
+  }
 }
 
 #[test]

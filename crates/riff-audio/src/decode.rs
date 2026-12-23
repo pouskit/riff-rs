@@ -2,15 +2,18 @@
 
 use std::time::Duration;
 
+use symphonia::core::codecs::audio::well_known::CODEC_ID_OPUS;
 use symphonia::core::codecs::audio::{AudioDecoder, AudioDecoderOptions};
 use symphonia::core::errors::Error as SymphoniaError;
 use symphonia::core::formats::probe::Hint;
+use symphonia::core::formats::well_known::{FORMAT_ID_MKV, FORMAT_ID_OGG};
 use symphonia::core::formats::{FormatOptions, FormatReader, SeekMode, SeekTo, TrackType};
 use symphonia::core::io::{MediaSource, MediaSourceStream};
 use symphonia::core::meta::MetadataOptions;
 use symphonia::core::units::{Time, TimeBase, Timestamp};
 
 use crate::AudioError;
+use crate::opus::{self, OpusDecoder};
 use crate::source::{self, SegmentReader, Segmented, Source};
 
 fn decode_error(err: impl std::fmt::Display) -> AudioError {
@@ -22,12 +25,22 @@ const SAMPLE_RATES: std::ops::RangeInclusive<u32> = 1_000..=768_000;
 
 /// Track reader: produces interleaved stereo `f32` blocks.
 pub struct Decoder {
+  source: Source,
   format: Box<dyn FormatReader>,
   decoder: Box<dyn AudioDecoder>,
   track_id: u32,
   time_base: Option<TimeBase>,
   sample_rate: u32,
   duration: Option<Duration>,
+  /// Timestamp of the first audible sample.
+  origin: Timestamp,
+  /// Position of the first packet: a reader refuses to seek before it.
+  start: Duration,
+  /// Audio to decode before a seek target.
+  preroll: Duration,
+  /// Seek by reading from the start of the file: the WebM reader of `symphonia` misses its target,
+  /// its Ogg reader never returns when several streams are interleaved.
+  linear: bool,
   /// After a seek: timestamp from which to keep samples.
   keep_from: Option<Timestamp>,
   scratch: Vec<f32>,
@@ -37,7 +50,7 @@ pub struct Decoder {
   offset: Duration,
   /// Lazy rebuild of the reader at this instant, before the next read.
   reopen_at: Option<Duration>,
-  /// Seek landed past the last sample of a segmented track: nothing left to read.
+  /// Nothing left to read before the next seek.
   ended: bool,
 }
 
@@ -75,34 +88,64 @@ impl Decoder {
         "unsupported sample rate: {sample_rate} Hz"
       )));
     }
-    let decoder = symphonia::default::get_codecs()
-      .make_audio_decoder(params, &AudioDecoderOptions::default())
-      .map_err(decode_error)?;
+    let is_opus = params.codec == CODEC_ID_OPUS;
+    let decoder = if is_opus {
+      Box::new(OpusDecoder::new(params).map_err(decode_error)?)
+    } else {
+      symphonia::default::get_codecs()
+        .make_audio_decoder(params, &AudioDecoderOptions::default())
+        .map_err(decode_error)?
+    };
     let time_base = track.time_base;
+    // In Ogg, the timestamps of Opus count the encoder delay, and so does its duration.
+    let delay = track.delay.filter(|_| is_opus).unwrap_or(0);
     // A segment's duration says nothing about the track: `symphonia` only reads the first `sidx`.
     let segmented = match source {
       Source::Segmented(segmented) => Some(segmented.clone()),
       _ => None,
     };
     let duration = match (time_base, track.duration, track.num_frames) {
-      (Some(base), Some(ticks), _) => base.calc_duration(ticks).map(time_to_duration),
+      (Some(base), Some(ticks), _) => base
+        .calc_duration(ticks.saturating_sub(u64::from(delay).into()))
+        .map(time_to_duration),
       (_, _, Some(frames)) => {
         Duration::try_from_secs_f64(frames as f64 / f64::from(sample_rate)).ok()
       }
-      _ => None,
+      // WebM only gives the duration of the whole file.
+      _ => {
+        let info = format.media_info();
+        let duration = info.time_base.zip(info.duration);
+        duration.and_then(|(base, ticks)| base.calc_duration(ticks).map(time_to_duration))
+      }
     };
     let duration = segmented
       .as_ref()
       .map_or(duration, |seg| Some(seg.duration));
     let track_id = track.id;
+    let container = format.format_info().format;
+    let linear =
+      container == FORMAT_ID_MKV || (container == FORMAT_ID_OGG && format.tracks().len() > 1);
+    // The quarter of a tick keeps the conversion back to a timestamp from landing just before.
+    let start = (track.start_ts.get().max(0) as f64 + 0.25)
+      / (f64::from(sample_rate) * ticks_per_frame(time_base, sample_rate));
+    let start = Duration::try_from_secs_f64(start).unwrap_or(Duration::ZERO);
     Ok(Self {
+      source: source.clone(),
       format,
       decoder,
       track_id,
       time_base,
       sample_rate,
       duration,
-      keep_from: None,
+      origin: Timestamp::new(i64::from(delay)),
+      start,
+      linear,
+      preroll: if is_opus || linear {
+        opus::PREROLL
+      } else {
+        Duration::ZERO
+      },
+      keep_from: is_opus.then(|| Timestamp::new(i64::from(delay))),
       scratch: Vec::new(),
       reopen_at: segmented.as_ref().map(|_| Duration::ZERO),
       segmented,
@@ -163,11 +206,16 @@ impl Decoder {
     loop {
       let packet = match self.format.next_packet() {
         Ok(Some(packet)) => packet,
-        Ok(None) => return Ok(None),
-        Err(SymphoniaError::ResetRequired) => return Ok(None),
-        Err(err) => return Err(decode_error(err)),
+        Ok(None) | Err(SymphoniaError::ResetRequired) => {
+          self.ended = true;
+          return Ok(None);
+        }
+        Err(err) => {
+          self.ended = true;
+          return Err(decode_error(err));
+        }
       };
-      if packet.track_id != self.track_id {
+      if packet.track_id != self.track_id || self.is_before_target(packet.pts) {
         continue;
       }
       let buffer = match self.decoder.decode(&packet) {
@@ -185,9 +233,11 @@ impl Decoder {
       let rate = buffer.spec().rate();
       let ticks_per_frame = ticks_per_frame(self.time_base, rate);
       // Useful packet duration: the AAC decoder does not strip the encoder end padding.
-      let valid = (packet.dur.get() as f64 / ticks_per_frame).round() as usize;
-      let frames = if valid > 0 {
-        buffer.frames().min(valid)
+      let valid = packet.dur.get() as f64 / ticks_per_frame;
+      // Less than one tick short is only rounding: WebM counts in milliseconds.
+      let padded = buffer.frames() as f64 - valid >= 1.0 / ticks_per_frame;
+      let frames = if valid > 0.0 && padded {
+        valid.round() as usize
       } else {
         buffer.frames()
       };
@@ -219,7 +269,26 @@ impl Decoder {
     }
   }
 
+  /// Packet to skip without decoding it, on the way to the target of a linear seek.
+  fn is_before_target(&self, pts: Timestamp) -> bool {
+    let preroll = self.ticks(self.preroll.as_secs_f64());
+    self.linear
+      && self
+        .keep_from
+        .is_some_and(|keep_from| pts.get() < keep_from.get().saturating_sub(preroll))
+  }
+
+  fn shifted(&self, from: Timestamp, secs: f64) -> Timestamp {
+    Timestamp::new(from.get().saturating_add(self.ticks(secs)))
+  }
+
+  fn ticks(&self, secs: f64) -> i64 {
+    let rate = f64::from(self.sample_rate);
+    (secs * rate * ticks_per_frame(self.time_base, self.sample_rate)).round() as i64
+  }
+
   fn position_of(&self, pts: Timestamp, rate: u32) -> Duration {
+    let pts = pts.saturating_sub_delta(self.origin.saturating_delta(Timestamp::ZERO));
     let local = match self.time_base {
       Some(base) => base.calc_time(pts).map_or(Duration::ZERO, time_to_duration),
       None => Duration::try_from_secs_f64(pts.get().max(0) as f64 / f64::from(rate))
@@ -239,11 +308,26 @@ impl Decoder {
       self.ended = false;
       return Ok(());
     }
-    self.seek_format(to)
+    if self.linear && self.duration.is_some_and(|duration| to > duration) {
+      return Err(AudioError::Decode("position outside the track".into()));
+    }
+    let ended = self.ended;
+    // Once at the end, the MP4 and WebM readers no longer read after a seek.
+    if ended || self.linear {
+      *self = Self::open(&self.source)?;
+    }
+    let result = self.seek_format(to);
+    self.ended = ended && result.is_err();
+    result
   }
 
   fn seek_format(&mut self, to: Duration) -> Result<(), AudioError> {
-    let time = Time::try_from_secs_f64(to.as_secs_f64())
+    if self.linear {
+      self.keep_from = Some(self.shifted(self.origin, to.as_secs_f64()));
+      return Ok(());
+    }
+    let from = to.saturating_sub(self.preroll).max(self.start);
+    let time = Time::try_from_secs_f64(from.as_secs_f64())
       .ok_or_else(|| AudioError::Decode("invalid position".into()))?;
     let seeked = self
       .format
@@ -256,7 +340,10 @@ impl Decoder {
       )
       .map_err(decode_error)?;
     self.decoder.reset();
-    self.keep_from = Some(seeked.required_ts);
+    let ahead = to.as_secs_f64() - from.as_secs_f64();
+    let target = self.shifted(seeked.required_ts, ahead);
+    let origin = self.origin.saturating_delta(Timestamp::ZERO);
+    self.keep_from = Some(target.saturating_add_delta(origin));
     Ok(())
   }
 }
@@ -707,6 +794,165 @@ mod tests {
     let (source, _) = hls_fixture();
     let mut decoder = Decoder::open(&source).expect("open");
     assert!(decoder.seek(Duration::from_secs(4)).is_err());
+  }
+
+  /// Strength of `freq` in one channel of interleaved stereo, 1.0 for a pure sine starting at phase 0.
+  fn sine_match(stereo: &[f32], channel: usize, freq: f64) -> f64 {
+    let (mut dot, mut energy, mut reference) = (0.0, 0.0, 0.0);
+    for (i, frame) in stereo.as_chunks::<2>().0.iter().enumerate() {
+      let want = (std::f64::consts::TAU * freq * i as f64 / 48_000.0).sin();
+      let got = f64::from(frame[channel]);
+      dot += want * got;
+      energy += got * got;
+      reference += want * want;
+    }
+    dot / (energy * reference).sqrt()
+  }
+
+  /// The encoder delay is 6.5 periods of the tone: kept, it would flip the sign of the match.
+  #[test]
+  fn opus_in_ogg_is_exact_to_the_sample() {
+    let mut decoder = Decoder::open(&data("tone.opus")).expect("open");
+    assert_eq!(decoder.sample_rate(), 48_000);
+    assert_eq!(decoder.duration(), Some(Duration::from_secs(1)));
+    let out = decode_all(&mut decoder);
+    assert_eq!(out.len(), 96_000);
+    let score = sine_match(&out, 0, 1000.0);
+    assert!(score > 0.995, "{score}");
+  }
+
+  /// WebM counts in milliseconds.
+  #[test]
+  fn opus_in_webm_is_exact_to_the_millisecond() {
+    for (name, frames) in [("tone.webm", 48_000), ("short_frames.webm", 14_400)] {
+      let mut decoder = Decoder::open(&data(name)).expect("open");
+      let duration = decoder.duration().expect("duration").as_secs_f64();
+      assert!((duration - f64::from(frames) / 48_000.0).abs() < 0.01);
+      let got = decode_all(&mut decoder).len() as i64 / 2;
+      assert!((got - i64::from(frames)).abs() <= 48, "{name}: {got}");
+    }
+  }
+
+  #[test]
+  fn opus_keeps_the_front_left_and_right_channels() {
+    for name in ["stereo.opus", "surround.opus"] {
+      let mut decoder = Decoder::open(&data(name)).expect("open");
+      let out = decode_all(&mut decoder);
+      for (channel, freq) in [(0, 1000.0), (1, 500.0)] {
+        let score = sine_match(&out, channel, freq);
+        assert!(score > 0.97, "{name}, channel {channel}: {score}");
+      }
+    }
+  }
+
+  #[test]
+  fn opus_seek_lands_on_the_requested_frame_with_a_settled_decoder() {
+    let reference = decode_all(&mut Decoder::open(&data("tone.opus")).expect("open"));
+    let mut decoder = Decoder::open(&data("tone.opus")).expect("open");
+    for ms in [500, 123, 900, 0, 40] {
+      decoder.seek(Duration::from_millis(ms)).expect("seek");
+      let mut out = Vec::new();
+      let position = decoder.next_block(&mut out).expect("decode");
+      assert_eq!(position, Some(Duration::from_millis(ms)));
+      out.extend(decode_all(&mut decoder));
+      let tail = &reference[ms as usize * 96..];
+      assert_eq!(out.len(), tail.len(), "at {ms} ms");
+      let gap = tail.iter().zip(&out).map(|(a, b)| (a - b).abs());
+      let gap = gap.fold(0f32, f32::max);
+      assert!(gap < 0.01, "at {ms} ms: {gap}");
+    }
+  }
+
+  /// `tone.webm` has several clusters, `copied.opus` starts at a timestamp above 0, `two_streams.opus`
+  /// interleaves two tracks: the readers of `symphonia` miss these seeks or never return.
+  #[test]
+  fn seek_works_where_the_container_reader_fails() {
+    for name in ["tone.webm", "copied.opus", "two_streams.opus"] {
+      let reference = decode_all(&mut Decoder::open(&data(name)).expect("open"));
+      let mut decoder = Decoder::open(&data(name)).expect("open");
+      for ms in [700, 0, 40, 950, 300] {
+        decoder.seek(Duration::from_millis(ms)).expect("seek");
+        let mut out = Vec::new();
+        let position = decoder.next_block(&mut out).expect("decode");
+        let gap = position.expect("block").as_secs_f64() - ms as f64 / 1000.0;
+        assert!(gap.abs() < 0.0015, "{name} at {ms} ms: {gap}");
+        let rest = (out.len() + decode_all(&mut decoder).len()) as i64;
+        let want = reference.len() as i64 - ms as i64 * 96;
+        assert!((rest - want).abs() <= 96, "{name} at {ms} ms: {rest}");
+      }
+    }
+  }
+
+  #[test]
+  fn a_finished_track_can_be_seeked_again() {
+    for name in ["tone.opus", "tone.webm", "tone.flac", "tone.m4a"] {
+      let mut decoder = Decoder::open(&data(name)).expect("open");
+      decode_all(&mut decoder);
+      assert!(decoder.seek(Duration::from_secs(9)).is_err(), "{name}");
+      let mut out = Vec::new();
+      assert_eq!(decoder.next_block(&mut out).expect("end"), None, "{name}");
+      decoder.seek(Duration::from_millis(500)).expect("seek");
+      let position = decoder.next_block(&mut out).expect("decode");
+      let position = position.expect("block").as_secs_f64();
+      assert!((position - 0.5).abs() < 0.001, "{name}: {position}");
+    }
+  }
+
+  /// Without it, the reader drops the damaged pages before the decoder sees them.
+  fn fix_ogg_checksums(bytes: &mut [u8]) {
+    let mut at = 0;
+    while let Some(page) = bytes.get_mut(at..).filter(|page| page.starts_with(b"OggS")) {
+      let Some(&segments) = page.get(26) else {
+        return;
+      };
+      let header = 27 + usize::from(segments);
+      let Some(table) = page.get(27..header) else {
+        return;
+      };
+      let len = header + table.iter().map(|&size| usize::from(size)).sum::<usize>();
+      let Some(page) = page.get_mut(..len) else {
+        return;
+      };
+      page[22..26].fill(0);
+      let crc = page.iter().fold(0u32, |crc, &byte| {
+        (0..8).fold(crc ^ (u32::from(byte) << 24), |crc, _| {
+          (crc << 1) ^ if crc >> 31 == 1 { 0x04C1_1DB7 } else { 0 }
+        })
+      });
+      page[22..26].copy_from_slice(&crc.to_le_bytes());
+      at += len;
+    }
+  }
+
+  #[test]
+  fn damaged_opus_files_never_panic() {
+    let mut state = 0x2545_F491u32;
+    let mut random = |below: usize| {
+      state ^= state << 13;
+      state ^= state >> 17;
+      state ^= state << 5;
+      state as usize % below
+    };
+    for name in ["tone.opus", "tone.webm", "surround.opus"] {
+      let intact = data_bytes(name);
+      for _ in 0..60 {
+        let mut bytes = intact.clone();
+        bytes.truncate(1 + random(intact.len()));
+        for _ in 0..random(8) {
+          let at = random(bytes.len());
+          bytes[at] = random(256) as u8;
+        }
+        fix_ogg_checksums(&mut bytes);
+        let Ok(mut decoder) = Decoder::open(&Source::from(bytes)) else {
+          continue;
+        };
+        let mut out = Vec::new();
+        while let Ok(Some(_)) = decoder.next_block(&mut out) {}
+        let _ = decoder.seek(Duration::from_millis(300));
+        while let Ok(Some(_)) = decoder.next_block(&mut out) {}
+        assert!(out.iter().all(|v| v.is_finite()), "{name}");
+      }
+    }
   }
 
   #[test]

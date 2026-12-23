@@ -9,6 +9,18 @@
 | `tone.ogg` | `ffmpeg -f lavfi -i "sine=frequency=1000:sample_rate=44100:duration=1" -c:a libvorbis -q:a 1 tone.ogg` |
 | `tone.m4a` | `ffmpeg -f lavfi -i "sine=frequency=1000:sample_rate=44100:duration=1" -c:a aac -b:a 64k tone.m4a` |
 
+Opus, generated the same way on 2026-12-23 with FFmpeg and libopus, 48 kHz, same license:
+
+| File | Content | Command |
+|---|---|---|
+| `tone.opus` | 1 s, mono | `ffmpeg -f lavfi -i "sine=frequency=1000:sample_rate=48000:duration=1" -c:a libopus -b:a 64k -bitexact tone.opus` |
+| `tone.webm` | same, several clusters | same with `-cluster_time_limit 200` |
+| `copied.opus` | first timestamp above 0 | `ffmpeg -i tone.webm -c copy -bitexact copied.opus` |
+| `two_streams.opus` | two interleaved tracks | `ffmpeg -i tone.opus -i stereo.opus -map 0:a -map 1:a -c copy -page_duration 200000 -bitexact two_streams.opus` |
+| `stereo.opus` | 1 s, 1 kHz left, 500 Hz right | `ffmpeg -f lavfi -i "aevalsrc=0.2*sin(2*PI*1000*t)\|0.2*sin(2*PI*500*t):s=48000:d=1" -c:a libopus -b:a 64k -bitexact stereo.opus` |
+| `surround.opus` | 1 s, 5.1: same front left and right, 3 kHz center, the rest silent | `ffmpeg -f lavfi -i "aevalsrc=0.2*sin(2*PI*1000*t)\|0.2*sin(2*PI*500*t)\|0.2*sin(2*PI*3000*t)\|0*t\|0*t\|0*t:s=48000:d=1:c=5.1" -c:a libopus -b:a 128k -bitexact surround.opus` |
+| `short_frames.webm` | 0.3 s, mono, 2.5 ms frames | `ffmpeg -f lavfi -i "sine=frequency=1000:sample_rate=48000:duration=0.3" -c:a libopus -b:a 64k -frame_duration 2.5 -application lowdelay -bitexact short_frames.webm` |
+
 `tone_video.mp4`: non-fragmented two-track mp4 (static gray 64x64 H.264 video and 1 kHz stereo AAC audio), 6 s, 41,640 bytes, moov at start, interleaved tracks. Same origin and license as above.
 
 `ffmpeg -f lavfi -i "color=c=gray:s=64x64:r=10" -f lavfi -i "sine=frequency=1000:sample_rate=44100" -t 6 -c:v libx264 -tune stillimage -preset veryslow -crf 40 -pix_fmt yuv420p -c:a aac -b:a 48k -ac 2 -movflags +faststart tone_video.mp4`
