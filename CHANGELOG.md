@@ -6,7 +6,7 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versioning: [S
 
 ### Added
 - **Local crash report:** when Riff panics, a report is written in the `logs` folder (version, system, thread, message, stack, last lines of the log, secrets and home folder masked). The 5 most recent are kept. The next launch says Riff closed unexpectedly and offers to open it, as does Settings, About. Nothing is sent.
-- A crash of the audio engine is now told ("Sound stopped working. Restart Riff.") instead of leaving Riff silent; a crash of the audio renderer reopens the output.
+- A crash of the audio engine is now told ("Sound stopped working. Restart Riff.") instead of leaving Riff silent; a crash of the audio renderer reopens the output, five times in a row at most.
 - **YouTube Music account (Windows, off by default):** likes and dislikes made in Riff are sent to the account, one click at a time; "Sync now" reads the liked songs; refreshing the home page shows the "Song mixes" of the account. YouTube Music runs out of sight in WebView2, only when needed. YouTube's terms forbid this kind of access and Google could suspend the account: Riff says so before the sign-in.
 - **Google Takeout import:** listening history (`watch-history.json`) and playlist CSV files, without any account (Settings, Integrations, "YouTube Account").
 - **Song mixes:** a home row of 24 songs without any account, built once a day from songs you know and their YouTube Music radios (anonymous requests sent at launch, see `docs/PRIVACY.md`), with "Play all". Listens and early skips are counted locally in `listen-stats.json`.

@@ -175,13 +175,21 @@ where
   let mut broken = false;
   let on_render = Arc::clone(&notifier);
   let data = move |output: &mut [T], _: &cpal::OutputCallbackInfo| {
-    render_guarded(output, &mut broken, &on_render, |output| {
-      for frames in output.chunks_mut(BUFFER_FRAMES * channels) {
-        let count = frames.len() / channels;
-        mixer.render(&mut left[..count], &mut right[..count]);
-        interleave(frames, channels, &left[..count], &right[..count]);
-      }
-    });
+    render_guarded(
+      output,
+      &mut broken,
+      |output| {
+        for frames in output.chunks_mut(BUFFER_FRAMES * channels) {
+          let count = frames.len() / channels;
+          mixer.render(&mut left[..count], &mut right[..count]);
+          interleave(frames, channels, &left[..count], &right[..count]);
+        }
+      },
+      // Allocates: once, on a path where the stream is lost anyway.
+      || {
+        on_render(OutputNotice::Lost("the audio renderer crashed".to_string()));
+      },
+    );
   };
   let error = move |err: cpal::Error| match err.kind() {
     ErrorKind::DeviceChanged => notifier(OutputNotice::Rerouted),
@@ -196,20 +204,20 @@ where
 }
 
 /// Runs the renderer of one callback. A panic, which must not reach the system's audio thread, gives silence, retires
-/// the renderer for good and reports the stream lost, once.
-fn render_guarded<T: Sample>(
+/// the renderer for good and calls `on_crash`, once. Public for the allocation test only.
+#[doc(hidden)]
+pub fn render_guarded<T: Sample>(
   output: &mut [T],
   broken: &mut bool,
-  notifier: &OutputNotifier,
   render: impl FnOnce(&mut [T]),
+  on_crash: impl FnOnce(),
 ) {
   if !*broken {
     if catch_unwind(AssertUnwindSafe(|| render(&mut *output))).is_ok() {
       return;
     }
     *broken = true;
-    // Allocates: once, on a path where the stream is lost anyway.
-    notifier(OutputNotice::Lost("the audio renderer crashed".to_string()));
+    on_crash();
   }
   output.fill(T::EQUILIBRIUM);
 }
@@ -272,27 +280,22 @@ mod tests {
 
   #[test]
   fn a_renderer_panic_gives_silence_and_one_notice() {
-    let lost = Arc::new(std::sync::atomic::AtomicUsize::new(0));
-    let count = Arc::clone(&lost);
-    let notifier: OutputNotifier = Arc::new(move |notice| {
-      assert!(matches!(notice, OutputNotice::Lost(_)));
-      count.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-    });
+    let mut lost = 0;
     let mut broken = false;
     let mut out = [0.0f32; 4];
-    render_guarded(&mut out, &mut broken, &notifier, |out| out.fill(0.5));
+    render_guarded(&mut out, &mut broken, |out| out.fill(0.5), || lost += 1);
     assert_eq!(out, [0.5; 4]);
-    render_guarded(&mut out, &mut broken, &notifier, |out| {
+    let crash = |out: &mut [f32]| {
       out.fill(0.7);
       panic!("renderer bug");
-    });
+    };
+    render_guarded(&mut out, &mut broken, crash, || lost += 1);
     assert_eq!(out, [0.0; 4]);
     out.fill(9.0);
-    render_guarded(&mut out, &mut broken, &notifier, |_| {
-      unreachable!("a broken renderer is never called again")
-    });
+    let dead = |_: &mut [f32]| unreachable!("a broken renderer is never called again");
+    render_guarded(&mut out, &mut broken, dead, || lost += 1);
     assert_eq!(out, [0.0; 4]);
-    assert_eq!(lost.load(std::sync::atomic::Ordering::Relaxed), 1);
+    assert_eq!(lost, 1);
   }
 
   #[test]

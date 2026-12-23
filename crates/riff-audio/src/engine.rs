@@ -27,6 +27,8 @@ const PAUSE_FADE: Duration = Duration::from_millis(170);
 /// `suspendAudioContextDebounced(5000)`.
 const SUSPEND_DELAY: Duration = Duration::from_secs(5);
 /// Delay between two attempts to reopen the output.
+/// Streams lost in a row as soon as they opened before the engine stops trying.
+const MAX_SHORT_LOSSES: u32 = 5;
 const OUTPUT_RETRY: Duration = Duration::from_millis(500);
 /// How often to check the default device.
 const DEVICE_POLL: Duration = Duration::from_millis(500);
@@ -179,7 +181,8 @@ impl Engine {
           retry_at: None,
           reopen_at: None,
           opened_at: None,
-          short_lived: false,
+          short_losses: 0,
+          gave_up: false,
           next_device_poll: Instant::now() + DEVICE_POLL,
           resume_playing: false,
         };
@@ -350,8 +353,10 @@ struct Controller {
   /// Output lost over and over: when to open it again.
   reopen_at: Option<Instant>,
   opened_at: Option<Instant>,
-  /// The last lost stream had only just been opened.
-  short_lived: bool,
+  /// Streams lost in a row as soon as they opened.
+  short_losses: u32,
+  /// Too many of them: the output stays closed until sound is asked for again.
+  gave_up: bool,
   next_device_poll: Instant,
   /// Playback will resume when the output returns.
   resume_playing: bool,
@@ -422,6 +427,7 @@ impl Controller {
       Control::FadeIn(seconds) => self.send_mixer(MixerCommand::FadeIn(seconds)),
       Control::Crossfade { next, seconds } => self.crossfade(next, seconds),
       Control::SetDevice(id) => {
+        self.try_afresh();
         self.device = id;
         self.reopen_output();
       }
@@ -470,6 +476,7 @@ impl Controller {
       Err(err) => {
         self.resume_playing |= self.playing;
         self.playing = false;
+        self.reopen_at = None;
         if self.retry_at.is_none() {
           self.emit(Event::Error(err));
         } else {
@@ -520,11 +527,18 @@ impl Controller {
     })
   }
 
-  /// Reopens at once, except when streams die as soon as they open, twice in a row (a renderer that panics on every
-  /// block): the next opening then waits, so that opening and loss do not chase each other.
+  /// Reopens at once, except when streams die as soon as they open (a renderer that panics on every block): from the
+  /// second in a row the next opening waits, and after [`MAX_SHORT_LOSSES`] the engine gives up.
   fn output_lost(&mut self) {
+    // A stream may report its loss more than once.
+    if self.gave_up {
+      return;
+    }
     let short = self.opened_at.is_some_and(|at| at.elapsed() < OUTPUT_RETRY);
-    if std::mem::replace(&mut self.short_lived, short) && short {
+    self.short_losses = if short { self.short_losses + 1 } else { 0 };
+    if self.short_losses >= MAX_SHORT_LOSSES {
+      self.give_up();
+    } else if self.short_losses > 1 {
       self.output = None;
       self.set_voice(None);
       self.reopen_at = Some(Instant::now() + OUTPUT_RETRY);
@@ -533,8 +547,40 @@ impl Controller {
     }
   }
 
+  fn give_up(&mut self) {
+    self.gave_up = true;
+    self.output = None;
+    self.set_voice(None);
+    self.playing = false;
+    self.resume_playing = false;
+    self.retry_at = None;
+    self.reopen_at = None;
+    self.pause_at = None;
+    self.suspend_at = None;
+    self.emit(Event::Error(AudioError::Stopped));
+  }
+
+  /// Sound is asked for again: the output gets a new series of attempts.
+  fn try_afresh(&mut self) {
+    if std::mem::take(&mut self.gave_up) {
+      self.short_losses = 0;
+    }
+  }
+
+  /// A stream that held ends the series of losses.
+  fn settle(&mut self) {
+    if self.output.is_some()
+      && self
+        .opened_at
+        .is_some_and(|at| at.elapsed() >= OUTPUT_RETRY)
+    {
+      self.short_losses = 0;
+    }
+  }
+
   /// Reopens the output and resumes at the last known position.
   fn reopen_output(&mut self) {
+    self.settle();
     self.reopen_at = None;
     self.output = None;
     self.set_voice(None);
@@ -623,6 +669,7 @@ impl Controller {
   }
 
   fn load(&mut self, source: Source, start: Duration, autoplay: bool) {
+    self.try_afresh();
     self.resume_playing = false;
     self.source = Some(source);
     self.position = start;
@@ -649,6 +696,7 @@ impl Controller {
   }
 
   fn play(&mut self) {
+    self.try_afresh();
     if self.output.is_none() {
       self.playing = true;
       if !self.ensure_output() {
@@ -687,6 +735,7 @@ impl Controller {
     self.playing = false;
     self.resume_playing = false;
     self.retry_at = None;
+    self.reopen_at = None;
     self.source = None;
     self.set_voice(None);
     self.position = Duration::ZERO;
@@ -730,6 +779,7 @@ impl Controller {
   }
 
   fn crossfade(&mut self, next: Source, seconds: f32) {
+    self.try_afresh();
     self.source = Some(next.clone());
     if !self.ensure_output() {
       return;
@@ -757,6 +807,7 @@ impl Controller {
 
   fn tick(&mut self) {
     let now = Instant::now();
+    self.settle();
     if self.retry_at.is_some_and(|at| now >= at) {
       self.retry_output();
     }
@@ -1242,7 +1293,8 @@ mod tests {
       retry_at: None,
       reopen_at: None,
       opened_at: None,
-      short_lived: false,
+      short_losses: 0,
+      gave_up: false,
       next_device_poll: Instant::now() + DEVICE_POLL,
       resume_playing: false,
     }
@@ -2152,16 +2204,74 @@ mod tests {
   fn an_output_that_dies_on_every_open_is_reopened_at_a_slow_pace() {
     let output = FakeOutput::new(1);
     output.state.lose_on_open.store(true, Ordering::Release);
-    let (engine, _events) = engine(&output);
+    let (engine, events) = engine(&output);
     engine.load(tone(20), Duration::ZERO, true);
-    thread::sleep(Duration::from_millis(1800));
+    // Two openings at once, then one every `OUTPUT_RETRY`: four losses, short of giving up.
+    thread::sleep(Duration::from_millis(1200));
     let opens = output.state.opens.load(Ordering::Relaxed);
-    assert!((3..=8).contains(&opens), "{opens} opens");
+    assert!((3..=4).contains(&opens), "{opens} opens");
     // The stream holds again: playback resumes by itself.
     output.state.lose_on_open.store(false, Ordering::Release);
-    thread::sleep(Duration::from_millis(1200));
-    let frames = output.state.frames.load(Ordering::Relaxed);
-    thread::sleep(Duration::from_millis(100));
-    assert!(output.state.frames.load(Ordering::Relaxed) > frames);
+    thread::sleep(Duration::from_millis(800));
+    while events.try_recv().is_ok() {}
+    wait_for(&events, "Position", |e| matches!(e, Event::Position(_)));
+  }
+
+  #[test]
+  fn an_output_that_never_holds_is_given_up_until_asked_again() {
+    let output = FakeOutput::new(1);
+    output.state.lose_on_open.store(true, Ordering::Release);
+    let (engine, events) = engine(&output);
+    let stopped = |e: &Event| matches!(e, Event::Error(AudioError::Stopped));
+    engine.load(tone(20), Duration::ZERO, true);
+    for round in 1..=2 {
+      wait_for(&events, "Stopped", stopped);
+      thread::sleep(Duration::from_millis(1200));
+      // A count of its own each time.
+      assert_eq!(output.state.opens.load(Ordering::Relaxed), 5 * round);
+      assert!(!events.try_iter().any(|e| stopped(&e)), "told once");
+      if round == 1 {
+        engine.play();
+      }
+    }
+    output.state.lose_on_open.store(false, Ordering::Release);
+    engine.play();
+    wait_for(&events, "Position", |e| matches!(e, Event::Position(_)));
+  }
+
+  #[test]
+  fn a_stream_that_holds_forgets_the_earlier_losses() {
+    let output = FakeOutput::new(1);
+    let mut controller = controller(&output);
+    assert!(controller.ensure_output());
+    controller.short_losses = 4;
+    thread::sleep(OUTPUT_RETRY + Duration::from_millis(50));
+    controller.tick();
+    assert_eq!(controller.short_losses, 0);
+  }
+
+  #[test]
+  fn a_failed_opening_cancels_the_delayed_one_and_keeps_the_resume() {
+    let output = FakeOutput::new(1);
+    let mut controller = controller(&output);
+    controller.source = Some(tone(20));
+    controller.reopen_at = Some(Instant::now());
+    output.state.available.store(false, Ordering::Release);
+    controller.play();
+    assert_eq!(controller.reopen_at, None);
+    // The headset is back before either deadline.
+    output.state.available.store(true, Ordering::Release);
+    controller.tick();
+    thread::sleep(OUTPUT_RETRY + Duration::from_millis(50));
+    controller.tick();
+    assert!(controller.playing, "playback resumes");
+  }
+
+  #[test]
+  fn stop_cancels_the_delayed_opening() {
+    let mut controller = controller(&FakeOutput::new(1));
+    controller.reopen_at = Some(Instant::now() + OUTPUT_RETRY);
+    controller.stop();
+    assert_eq!(controller.reopen_at, None);
   }
 }
