@@ -1,9 +1,11 @@
 //! Track download and trimming. The view is in `screens/download.rs`.
 
-use crate::app::{App, Effect};
+use crate::app::{App, Effect, Message};
+use crate::manage::{ToolsWhy, tools_status_read};
 use crate::ui::{ListId, Modal};
 use crate::user_data::Track;
 use riff_audio::{AudioSettings, HqSettings};
+use riff_core::services::tools::Tool;
 use std::path::PathBuf;
 use std::time::Duration;
 
@@ -121,6 +123,17 @@ pub enum DownloadPlan {
     settings: Box<AudioSettings>,
     hq: Option<HqSettings>,
   },
+}
+
+impl DownloadPlan {
+  /// yt-dlp needs ffmpeg to extract the audio it fetches.
+  #[must_use]
+  pub const fn tools(&self) -> &'static [Tool] {
+    match self {
+      Self::Local(_) | Self::Rendered { local: Some(_), .. } => &[Tool::Ffmpeg],
+      Self::Remote | Self::Rendered { local: None, .. } => &Tool::ALL,
+    }
+  }
 }
 
 /// Requested download.
@@ -496,6 +509,15 @@ impl App {
     ) {
       return Vec::new();
     }
+    if !(track.is_local() && track.path.is_some())
+      && let Some(effects) = self.require_tools(
+        &Tool::ALL,
+        ToolsWhy::Download,
+        Message::Download(DownloadMessage::Tab(DownloadTab::Trim)),
+      )
+    {
+      return effects;
+    }
     self.ui.download.wave = WaveState::Loading;
     self.ui.download.wave_token += 1;
     vec![Effect::LoadWave {
@@ -559,6 +581,20 @@ impl App {
         if self.ui.download.state == DownloadState::Running {
           return Vec::new();
         }
+        let tools = if self.ui.download.batch.is_some() {
+          Some(DownloadPlan::Remote.tools())
+        } else {
+          self.download_job().map(|job| job.plan.tools())
+        };
+        if let Some(effects) = tools.and_then(|tools| {
+          self.require_tools(
+            tools,
+            ToolsWhy::Download,
+            Message::Download(DownloadMessage::Start),
+          )
+        }) {
+          return effects;
+        }
         if self.ui.download.batch.is_some() {
           return self.run_batch_track();
         }
@@ -588,8 +624,12 @@ impl App {
         if token != self.ui.download.token {
           return Vec::new();
         }
+        // A tool may have vanished or stopped starting: the next request must know.
+        let refresh = result.is_err().then(tools_status_read);
         if self.ui.download.batch.is_some() {
-          return self.batch_finished(result.is_ok());
+          let mut effects = self.batch_finished(result.is_ok());
+          effects.extend(refresh);
+          return effects;
         }
         match result {
           Ok(name) => {
@@ -601,7 +641,7 @@ impl App {
           }
           Err(error) => {
             self.ui.download.state = DownloadState::Failed(error);
-            Vec::new()
+            refresh.into_iter().collect()
           }
         }
       }
@@ -689,12 +729,20 @@ mod tests {
   use crate::settings::NativeSettings;
   use crate::window::PersistedWindowState;
 
+  /// With its tools installed: nothing to ask before a download.
   fn app() -> App {
-    App::new(
+    let mut app = App::new(
       PersistedWindowState::default(),
       NativeSettings::default(),
       I18n::default(),
-    )
+    );
+    app.ui.manage.tools.status = crate::manage::ToolsStatus {
+      read: true,
+      ytdlp: true,
+      ffmpeg: true,
+      ..Default::default()
+    };
+    app
   }
 
   fn track() -> Box<Track> {

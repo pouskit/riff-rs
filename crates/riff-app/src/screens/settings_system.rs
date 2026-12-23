@@ -9,7 +9,7 @@ use super::settings::{
 use crate::app::{App, Message};
 use crate::backups::{self, counts_label, date_label};
 use crate::code_editor::{EditorMessage, EditorTarget};
-use crate::manage::{FolderKind, ManageMessage, Progress};
+use crate::manage::{BREW_FFMPEG, FolderKind, ManageMessage, Progress};
 use crate::plugins::PluginMessage;
 use crate::prefs::{Category, Control, Entry, Panel, SettingsMessage, TextKey};
 use crate::prefs_visual::VisualMessage;
@@ -33,6 +33,7 @@ use iced::{
   Background, Border, Color, Element, Fill, Font, Padding, Radians, Shrink, Theme, border,
 };
 use riff_core::backup::Reason;
+use riff_core::services::tools::{Tool, ToolState};
 use riff_plugins::{ConsentState, PluginEntry, PluginKind};
 
 const PROXY_ID: &str = "settings-proxy";
@@ -306,21 +307,31 @@ fn progress_text(app: &App, progress: &Progress) -> Option<(String, bool)> {
 // Stockage
 // ---------------------------------------------------------------------------------------------
 
-fn tools_status(app: &App) -> String {
+fn tool_state_text(app: &App, tool: Tool) -> String {
   let tools = &app.ui.manage.tools;
   let status = &tools.status;
-  if status.is_ready() {
+  if status.installed(tool) {
     app.i18n.t("Installed")
+  } else if !status.downloadable(tool) {
+    format!("{} ({BREW_FFMPEG})", app.i18n.t("Missing"))
+  } else if tools.installing && tools.requested.contains(&tool) {
+    let percent = status.progress_of(tool.name(), false);
+    format!("{} {percent}%", app.i18n.t("Downloading..."))
   } else if status.failure().is_some() {
     app.i18n.t("Download failed")
-  } else if tools.installing {
-    let percent = (status.progress_of("yt-dlp", status.ytdlp)
-      + status.progress_of("ffmpeg", status.ffmpeg))
-      / 2;
-    format!("{} {percent}%", app.i18n.t("Downloading..."))
   } else {
-    app.i18n.t("Missing")
+    app.i18n.t(match status.state_of(tool) {
+      ToolState::Gone => "Removed",
+      ToolState::Broken => "Does not start",
+      ToolState::Installed | ToolState::Missing => "Missing",
+    })
   }
+}
+
+fn tools_status(app: &App) -> String {
+  Tool::ALL
+    .map(|tool| format!("{}: {}", tool.name(), tool_state_text(app, tool)))
+    .join("  ·  ")
 }
 
 fn storage_row<'a>(
@@ -364,10 +375,13 @@ fn storage_row<'a>(
       );
       return Some(mouse_area(line).on_press(clear).into());
     }
-    ("Required tools", _) => {
-      let ready = app.ui.manage.tools.status.is_ready();
+    ("Tools for downloads", _) => {
+      let status = &app.ui.manage.tools.status;
+      let missing = Tool::ALL
+        .iter()
+        .any(|tool| !status.installed(*tool) && status.downloadable(*tool));
       let installing = app.ui.manage.tools.installing;
-      let actions = if ready {
+      let actions = if !missing {
         Vec::new()
       } else {
         vec![pill(
@@ -2246,7 +2260,7 @@ mod tests {
       labels,
       [
         "Clear cache",
-        "Required tools",
+        "Tools for downloads",
         "Music folder",
         "Download folder",
         "Export all playlists (JSON)",

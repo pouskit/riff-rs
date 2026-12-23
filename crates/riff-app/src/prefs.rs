@@ -905,7 +905,7 @@ pub const ENTRIES: &[Entry] = &[
   ),
   entry(
     Category::Storage,
-    "Required tools",
+    "Tools for downloads",
     "yt-dlp and ffmpeg",
     Control::Panel(Panel::Tools),
   ),

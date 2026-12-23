@@ -5,11 +5,12 @@ use crate::app::{App, Effect, Message};
 use crate::import_report::ImportReport;
 use crate::screens::Screen;
 use crate::settings::{LegacyStorage, NativeSettings};
-use crate::ui::{Modal, ReplyTag};
+use crate::ui::{Modal, PlayerMessage, ReplyTag};
 use crate::user_data::{Playlist, Track, UserData};
 use crate::widgets::dialog::Dialog;
 use crate::widgets::toast::ToastKind;
 use riff_core::import_files::{ExportSource, FilesRead, ImportError, Library};
+use riff_core::services::tools::{Tool, ToolState};
 use riff_core::util::{nested_over, now_millis, too_many_values};
 use serde_json::{Value, json};
 use std::path::PathBuf;
@@ -17,6 +18,8 @@ use std::time::Duration;
 
 /// Interval for reading the installation state.
 pub const TOOLS_POLL: Duration = Duration::from_millis(500);
+/// Where ffmpeg has no download (macOS).
+pub const BREW_FFMPEG: &str = "brew install ffmpeg";
 /// Interval for reading the Last.fm session during authorization.
 pub const LASTFM_POLL: Duration = Duration::from_secs(3);
 /// Session read attempts: 2 minutes.
@@ -49,6 +52,10 @@ pub struct ToolsStatus {
   pub percent: u32,
   pub error: String,
   pub ffmpeg_error: String,
+  /// The core answered at least once.
+  pub read: bool,
+  /// In the order of [`Tool::ALL`].
+  pub states: [ToolState; 2],
 }
 
 impl ToolsStatus {
@@ -63,12 +70,23 @@ impl ToolsStatus {
         .to_string()
     };
     let progress = value.get("progress").cloned().unwrap_or(Value::Null);
+    let installed = |key: &str| value.get(key).and_then(Value::as_bool).unwrap_or(false);
+    let state = |tool: Tool, installed: bool| {
+      value["states"][tool.name()]
+        .as_str()
+        .and_then(ToolState::from_name)
+        .unwrap_or(if installed {
+          ToolState::Installed
+        } else {
+          ToolState::Missing
+        })
+    };
+    let (ytdlp, ffmpeg) = (installed("ytdlp"), installed("ffmpeg"));
     Self {
-      ytdlp: value.get("ytdlp").and_then(Value::as_bool).unwrap_or(false),
-      ffmpeg: value
-        .get("ffmpeg")
-        .and_then(Value::as_bool)
-        .unwrap_or(false),
+      read: true,
+      states: [state(Tool::YtDlp, ytdlp), state(Tool::Ffmpeg, ffmpeg)],
+      ytdlp,
+      ffmpeg,
       ffmpeg_optional: value
         .get("ffmpegOptional")
         .and_then(Value::as_bool)
@@ -89,6 +107,30 @@ impl ToolsStatus {
   #[must_use]
   pub const fn is_ready(&self) -> bool {
     self.ytdlp && (self.ffmpeg || self.ffmpeg_optional)
+  }
+
+  #[must_use]
+  pub const fn installed(&self, tool: Tool) -> bool {
+    match tool {
+      Tool::YtDlp => self.ytdlp,
+      Tool::Ffmpeg => self.ffmpeg,
+    }
+  }
+
+  #[must_use]
+  pub const fn state_of(&self, tool: Tool) -> ToolState {
+    self.states[tool as usize]
+  }
+
+  /// Riff can download it here.
+  #[must_use]
+  pub fn downloadable(&self, tool: Tool) -> bool {
+    tool != Tool::Ffmpeg || !self.ffmpeg_optional
+  }
+
+  /// No install is running any more.
+  fn settled(&self) -> bool {
+    matches!(self.status.as_str(), "done" | "error") || (self.status == "idle" && self.is_ready())
   }
 
   /// Error message to display.
@@ -118,6 +160,35 @@ pub struct ToolsUi {
   pub status: ToolsStatus,
   /// Installation is running: the state is read until it ends.
   pub installing: bool,
+  /// Action waiting for tools.
+  pub ask: Option<ToolsAsk>,
+  /// Tools sent to the running installation.
+  pub requested: Vec<Tool>,
+  /// The window for a track that did not play opens once per session.
+  pub asked_for_playback: bool,
+}
+
+/// What the tools are needed for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ToolsWhy {
+  Download,
+  Playback,
+  Import,
+  ProxyTest,
+}
+
+/// An action that goes on once its tools are there.
+#[derive(Debug, Clone)]
+pub struct ToolsAsk {
+  /// Needed tools; once the window shows, those that were missing.
+  pub tools: Vec<Tool>,
+  pub why: ToolsWhy,
+  pub then: Box<Message>,
+  /// Window replaced by the tools window.
+  pub back: Option<Modal>,
+  pub shown: bool,
+  /// Why the track did not play, until the network is known to be there.
+  pub failure: Option<String>,
 }
 
 /// Source d'un import de playlist.
@@ -363,6 +434,8 @@ pub enum LastfmVaultItem {
 pub enum ManageMessage {
   OpenTools,
   InstallTools,
+  CopyBrew,
+  OpenToolsFolder,
   PollTools,
   // Imports.
   OpenImport(ImportKind),
@@ -448,6 +521,10 @@ pub enum ManageMessage {
   ProxySelect(String),
   ProxyToggle(bool),
   ProxyTest,
+}
+
+pub(crate) fn tools_status_read() -> Effect {
+  get(ManageReply::ToolsStatus, "/api/tools-status", Vec::new())
 }
 
 fn get(reply: ManageReply, path: &'static str, query: Vec<(String, String)>) -> Effect {
@@ -646,7 +723,7 @@ pub fn human_size(bytes: u64) -> String {
 }
 
 impl App {
-  /// At launch: the window opens if a tool is missing. Local read, no network.
+  /// At launch: the state of the tools is read, nothing is asked. Local read, no network.
   pub(crate) fn startup_tools(&self) -> Vec<Effect> {
     let mut effects = vec![
       get(ManageReply::ToolsStatus, "/api/tools-status", Vec::new()),
@@ -664,12 +741,159 @@ impl App {
     vec![
       Effect::LoadLocalInfo,
       Effect::ListBackups,
+      tools_status_read(),
       get(
         ManageReply::SpotifyStatus,
         "/api/spotify-status",
         Vec::new(),
       ),
     ]
+  }
+
+  /// `None`: the tools are there and the action goes on. Otherwise it waits: the state is read again, then the
+  /// window opens or `then` is sent.
+  pub(crate) fn require_tools(
+    &mut self,
+    tools: &[Tool],
+    why: ToolsWhy,
+    then: Message,
+  ) -> Option<Vec<Effect>> {
+    let status = &self.ui.manage.tools.status;
+    if status.read && tools.iter().all(|tool| status.installed(*tool)) {
+      return None;
+    }
+    let shown = self.ui.modal == Some(Modal::Tools);
+    let former = self.ui.manage.tools.ask.take();
+    self.ui.manage.tools.ask = Some(ToolsAsk {
+      tools: tools.to_vec(),
+      why,
+      then: Box::new(then),
+      back: former.and_then(|ask| ask.back),
+      shown,
+      failure: None,
+    });
+    Some(vec![tools_status_read()])
+  }
+
+  /// A track failed for no known reason and yt-dlp is not there: the network is checked before the window opens.
+  /// `None`: the usual error message is shown.
+  pub(crate) fn ask_yt_dlp_to_play(
+    &mut self,
+    failure: &str,
+    start: Duration,
+  ) -> Option<Vec<Effect>> {
+    let tools = &self.ui.manage.tools;
+    let online_track = self
+      .player
+      .current
+      .as_ref()
+      .is_some_and(|track| !track.is_local());
+    if !online_track
+      || !tools.status.read
+      || tools.status.ytdlp
+      || tools.asked_for_playback
+      || tools.ask.is_some()
+      || self.ui.modal.is_some()
+      || self.ui.home.offline
+    {
+      return None;
+    }
+    self.ui.manage.tools.ask = Some(ToolsAsk {
+      tools: vec![Tool::YtDlp],
+      why: ToolsWhy::Playback,
+      then: Box::new(Message::Player(PlayerMessage::ResolveRetry {
+        token: self.player.token,
+        start,
+        crossfade: None,
+      })),
+      back: None,
+      shown: false,
+      failure: Some(failure.to_string()),
+    });
+    Some(vec![Effect::CheckNetwork])
+  }
+
+  pub(crate) fn tools_network_known(&mut self, online: bool) -> Vec<Effect> {
+    let tools = &mut self.ui.manage.tools;
+    let Some(failure) = tools.ask.as_mut().and_then(|ask| ask.failure.take()) else {
+      return Vec::new();
+    };
+    if online {
+      return vec![tools_status_read()];
+    }
+    tools.ask = None;
+    vec![Effect::Toast(failure, ToastKind::Error)]
+  }
+
+  /// The window has a tool that "Install" has not asked for yet.
+  pub(crate) fn tools_to_request(&self) -> bool {
+    let tools = &self.ui.manage.tools;
+    self
+      .tools_wanted()
+      .iter()
+      .any(|tool| !tools.installing || !tools.requested.contains(tool))
+  }
+
+  /// Tools "Install" downloads: those of the window, or every missing one from the settings.
+  fn tools_wanted(&self) -> Vec<Tool> {
+    let tools = &self.ui.manage.tools;
+    let asked = (self.ui.modal == Some(Modal::Tools))
+      .then_some(tools.ask.as_ref())
+      .flatten();
+    asked
+      .map_or(Tool::ALL.as_slice(), |ask| ask.tools.as_slice())
+      .iter()
+      .copied()
+      .filter(|tool| !tools.status.installed(*tool) && tools.status.downloadable(*tool))
+      .collect()
+  }
+
+  /// After a new state: opens the window, or closes it and sends the waiting action, once.
+  fn tools_settled(&mut self) -> Vec<Effect> {
+    let in_window = self.ui.modal == Some(Modal::Tools);
+    let tools = &mut self.ui.manage.tools;
+    let Some(ask) = &mut tools.ask else {
+      return Vec::new();
+    };
+    if ask.failure.is_some() {
+      return Vec::new();
+    }
+    if ask.shown && !in_window {
+      // Another window took its place.
+      tools.ask = None;
+      return Vec::new();
+    }
+    let status = &tools.status;
+    if ask.tools.iter().all(|tool| status.installed(*tool)) {
+      let Some(ask) = tools.ask.take() else {
+        return Vec::new();
+      };
+      let mut effects = if ask.shown {
+        self.leave_tools_window(ask.back)
+      } else {
+        Vec::new()
+      };
+      effects.extend(self.dispatch(*ask.then));
+      return effects;
+    }
+    if ask.shown {
+      return Vec::new();
+    }
+    ask.shown = true;
+    ask.tools.retain(|tool| !status.installed(*tool));
+    ask.back = self.ui.modal.take();
+    tools.asked_for_playback |= ask.why == ToolsWhy::Playback;
+    self.open_modal(Modal::Tools)
+  }
+
+  pub(crate) fn leave_tools_window(&mut self, back: Option<Modal>) -> Vec<Effect> {
+    match back {
+      Some(modal) => self.open_modal(modal),
+      None => {
+        self.ui.modal = None;
+        self.restore_focus_effects()
+      }
+    }
   }
 
   fn add_imported(
@@ -1010,28 +1234,26 @@ impl App {
     match message {
       ManageMessage::OpenTools => {
         let mut effects = self.open_modal(Modal::Tools);
-        effects.push(get(
-          ManageReply::ToolsStatus,
-          "/api/tools-status",
-          Vec::new(),
-        ));
+        effects.push(tools_status_read());
         effects
       }
       ManageMessage::InstallTools => {
-        self.ui.manage.tools.installing = true;
-        self.ui.manage.tools.status.error.clear();
-        self.ui.manage.tools.status.ffmpeg_error.clear();
+        let wanted = self.tools_wanted();
+        let names: Vec<&str> = wanted.iter().map(|tool| tool.name()).collect();
+        let tools = &mut self.ui.manage.tools;
+        tools.installing = true;
+        tools.requested.extend(wanted);
+        tools.status.error.clear();
+        tools.status.ffmpeg_error.clear();
         vec![get(
           ManageReply::ToolsStarted,
           "/api/tools-install",
-          Vec::new(),
+          vec![("tools".to_string(), names.join(","))],
         )]
       }
-      ManageMessage::PollTools => vec![get(
-        ManageReply::ToolsStatus,
-        "/api/tools-status",
-        Vec::new(),
-      )],
+      ManageMessage::CopyBrew => vec![Effect::CopyText(BREW_FFMPEG.to_string())],
+      ManageMessage::OpenToolsFolder => vec![Effect::OpenToolsFolder],
+      ManageMessage::PollTools => vec![tools_status_read()],
       ManageMessage::OpenImport(kind) => {
         self.ui.manage.import = ImportUi {
           target: NEW_TARGET.to_string(),
@@ -1100,6 +1322,16 @@ impl App {
         let url = self.ui.manage.import.url.trim().to_string();
         if url.is_empty() || self.ui.manage.import.progress == Progress::Running {
           return Vec::new();
+        }
+        if kind == ImportKind::Link
+          && riff_core::services::playlist::link_needs_yt_dlp(&url)
+          && let Some(effects) = self.require_tools(
+            &[Tool::YtDlp],
+            ToolsWhy::Import,
+            Message::Manage(ManageMessage::ImportStart(kind)),
+          )
+        {
+          return effects;
         }
         self.ui.manage.import.progress = Progress::Running;
         vec![get(
@@ -1389,6 +1621,13 @@ impl App {
         vec![self.save(), self.proxy_effect()]
       }
       ManageMessage::ProxyTest => {
+        if let Some(effects) = self.require_tools(
+          &[Tool::YtDlp],
+          ToolsWhy::ProxyTest,
+          Message::Manage(ManageMessage::ProxyTest),
+        ) {
+          return effects;
+        }
         self.ui.manage.storage.proxy_test = Progress::Running;
         let url = self.settings.proxy_active.clone().unwrap_or_default();
         vec![post(
@@ -1429,29 +1668,29 @@ impl App {
     result: Result<Value, String>,
   ) -> Vec<Effect> {
     match reply {
-      ManageReply::ToolsStatus => match result {
-        Ok(value) => {
-          let status = ToolsStatus::parse(&value);
-          let tools = &mut self.ui.manage.tools;
-          if tools.installing && (status.is_ready() || status.failure().is_some()) {
+      ManageReply::ToolsStatus => {
+        let tools = &mut self.ui.manage.tools;
+        match result {
+          Ok(value) => {
+            tools.status = ToolsStatus::parse(&value);
+            // The core knows best: a late answer read before "Install" must not stop the polling for good.
+            tools.installing =
+              tools.status.status == "downloading" || (tools.installing && !tools.status.settled());
+          }
+          Err(err) => {
             tools.installing = false;
+            tools.status.error = err;
           }
-          let missing = !status.is_ready();
-          tools.status = status;
-          if missing && self.ui.modal.is_none() && !self.ui.manage.tools.installing {
-            return self.open_modal(Modal::Tools);
-          }
-          Vec::new()
         }
-        Err(err) => {
-          self.ui.manage.tools.installing = false;
-          self.ui.manage.tools.status.error = err;
-          Vec::new()
+        if !tools.installing {
+          tools.requested.clear();
         }
-      },
+        self.tools_settled()
+      }
       ManageReply::ToolsStarted => {
         if let Err(err) = result {
           self.ui.manage.tools.installing = false;
+          self.ui.manage.tools.requested.clear();
           self.ui.manage.tools.status.error = err;
         }
         Vec::new()

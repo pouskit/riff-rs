@@ -1,11 +1,13 @@
 use super::*;
 use crate::app::Message;
+use crate::download_ui::DownloadMessage;
 use crate::i18n::I18n;
 use crate::ui::UiMessage;
 use crate::user_data::Playlist;
 use crate::window::PersistedWindowState;
 use riff_core::events::CoreEvent;
 use riff_core::import_files::{ImportError, ImportedPlaylist, ImportedTrack};
+use riff_core::services::tools::{Tool, ToolState};
 
 fn app() -> App {
   App::new(
@@ -80,15 +82,20 @@ fn ffmpeg_is_optional_when_the_core_says_so() {
 }
 
 #[test]
-fn a_missing_tool_opens_the_window_at_startup() {
+fn an_empty_profile_opens_no_window_and_installs_nothing_at_startup() {
   let mut app = app();
-  assert_eq!(core_path(&app.startup_tools()), Some("/api/tools-status"));
-  reply(
-    &mut app,
-    ManageReply::ToolsStatus,
-    status(false, true, "idle", "", 0, ""),
-  );
-  assert_eq!(app.ui.modal, Some(Modal::Tools));
+  let startup = app.startup_tools();
+  assert_eq!(core_path(&startup), Some("/api/tools-status"));
+  assert!(!startup.iter().any(|effect| matches!(
+    effect,
+    Effect::CoreJson {
+      path: "/api/tools-install",
+      ..
+    }
+  )));
+  let effects = tools_read(&mut app, false, false);
+  assert_eq!(app.ui.modal, None);
+  assert!(effects.is_empty(), "{effects:?}");
 }
 
 #[test]
@@ -1179,6 +1186,7 @@ fn a_proxy_can_be_added_chosen_tested_and_removed() {
   let effects = send(&mut app, ManageMessage::ProxyToggle(true));
   assert!(effects.iter().any(|effect| matches!(effect, Effect::CoreJson { path: "/api/proxy-config", body: Some(body), .. } if body.contains("http://p:1") && body.contains("\"enabled\":true"))));
   assert_eq!(app.startup_proxy().len(), 1);
+  tools_read(&mut app, true, true);
 
   assert_eq!(
     core_path(&send(&mut app, ManageMessage::ProxyTest)),
@@ -1678,5 +1686,225 @@ fn the_latest_report_is_looked_up_again_on_click() {
   assert_eq!(
     send(&mut app, ManageMessage::OpenCrashReport(None)),
     [Effect::OpenCrashReport(None)]
+  );
+}
+
+fn tools_read(app: &mut App, ytdlp: bool, ffmpeg: bool) -> Vec<Effect> {
+  reply(
+    app,
+    ManageReply::ToolsStatus,
+    status(ytdlp, ffmpeg, "idle", "", 0, ""),
+  )
+}
+
+fn online_track() -> Box<Track> {
+  Box::new(Track {
+    id: Some("abc".to_string()),
+    title: Some("T".to_string()),
+    artist: Some("A".to_string()),
+    duration: Some(100.0),
+    url: Some("https://www.youtube.com/watch?v=abc".to_string()),
+    ..Track::default()
+  })
+}
+
+fn download(app: &mut App, message: DownloadMessage) -> Vec<Effect> {
+  app.update(Message::Download(message))
+}
+
+fn downloads(effects: &[Effect]) -> usize {
+  effects
+    .iter()
+    .filter(|effect| matches!(effect, Effect::RunDownload(_)))
+    .count()
+}
+
+fn install_query(effects: &[Effect]) -> Option<String> {
+  effects.iter().find_map(|effect| match effect {
+    Effect::CoreJson {
+      path: "/api/tools-install",
+      query,
+      ..
+    } => Some(format!("{query:?}")),
+    _ => None,
+  })
+}
+
+/// A download window on a track, then "Download" with ffmpeg missing: the tools window is open.
+fn asking_for_ffmpeg() -> App {
+  let mut app = app();
+  tools_read(&mut app, true, false);
+  download(&mut app, DownloadMessage::Open(online_track()));
+  let effects = download(&mut app, DownloadMessage::Start);
+  assert_eq!(downloads(&effects), 0);
+  assert_eq!(core_path(&effects), Some("/api/tools-status"));
+  tools_read(&mut app, true, false);
+  assert_eq!(app.ui.modal, Some(Modal::Tools));
+  app
+}
+
+#[test]
+fn a_download_without_ffmpeg_installs_it_then_starts_once() {
+  let mut app = asking_for_ffmpeg();
+  let effects = send(&mut app, ManageMessage::InstallTools);
+  let query = install_query(&effects).expect("install call");
+  assert!(
+    query.contains("ffmpeg") && !query.contains("yt-dlp"),
+    "{query}"
+  );
+  reply(
+    &mut app,
+    ManageReply::ToolsStatus,
+    status(true, false, "downloading", "ffmpeg", 30, ""),
+  );
+  assert_eq!(app.ui.modal, Some(Modal::Tools));
+  let done = status(true, true, "done", "ffmpeg", 100, "");
+  let effects = reply(&mut app, ManageReply::ToolsStatus, done.clone());
+  assert_eq!(downloads(&effects), 1);
+  assert_eq!(app.ui.modal, Some(Modal::Download));
+  assert!(!app.ui.manage.tools.installing);
+  assert_eq!(
+    downloads(&reply(&mut app, ManageReply::ToolsStatus, done)),
+    0
+  );
+}
+
+#[test]
+fn closing_the_tools_window_drops_the_action_but_not_the_install() {
+  let mut app = asking_for_ffmpeg();
+  send(&mut app, ManageMessage::InstallTools);
+  app.update(Message::Ui(UiMessage::ModalClose));
+  assert_eq!(app.ui.modal, Some(Modal::Download));
+  assert!(app.ui.manage.tools.installing);
+  let effects = tools_read(&mut app, true, true);
+  assert_eq!(downloads(&effects), 0);
+}
+
+#[test]
+fn a_tool_that_appeared_meanwhile_lets_the_download_go_without_a_window() {
+  let mut app = app();
+  tools_read(&mut app, true, false);
+  download(&mut app, DownloadMessage::Open(online_track()));
+  download(&mut app, DownloadMessage::Start);
+  let effects = tools_read(&mut app, true, true);
+  assert_eq!(downloads(&effects), 1);
+  assert_eq!(app.ui.modal, Some(Modal::Download));
+}
+
+#[test]
+fn the_state_is_read_before_asking_when_it_never_was() {
+  let mut app = app();
+  download(&mut app, DownloadMessage::Open(online_track()));
+  let effects = download(&mut app, DownloadMessage::Start);
+  assert_eq!(core_path(&effects), Some("/api/tools-status"));
+  assert_eq!(app.ui.modal, Some(Modal::Download));
+  assert_eq!(downloads(&tools_read(&mut app, true, true)), 1);
+}
+
+#[test]
+fn an_install_that_leaves_the_tool_absent_shows_it_and_does_not_loop() {
+  let mut app = asking_for_ffmpeg();
+  send(&mut app, ManageMessage::InstallTools);
+  let mut gone = status(true, false, "done", "ffmpeg", 100, "");
+  gone["states"] = json!({ "yt-dlp": "installed", "ffmpeg": "gone" });
+  let effects = reply(&mut app, ManageReply::ToolsStatus, gone);
+  assert!(effects.is_empty(), "{effects:?}");
+  assert_eq!(app.ui.modal, Some(Modal::Tools));
+  assert!(!app.ui.manage.tools.installing);
+  assert_eq!(
+    app.ui.manage.tools.status.state_of(Tool::Ffmpeg),
+    ToolState::Gone
+  );
+}
+
+#[test]
+fn a_second_request_during_an_install_can_add_its_tool() {
+  let mut app = app();
+  tools_read(&mut app, false, false);
+  app.ui.manage.storage.proxy_test = Progress::Idle;
+  send(&mut app, ManageMessage::ProxyTest);
+  tools_read(&mut app, false, false);
+  send(&mut app, ManageMessage::InstallTools);
+  app.update(Message::Ui(UiMessage::ModalClose));
+  download(&mut app, DownloadMessage::Open(online_track()));
+  download(&mut app, DownloadMessage::Start);
+  reply(
+    &mut app,
+    ManageReply::ToolsStatus,
+    status(false, false, "downloading", "yt-dlp", 10, ""),
+  );
+  assert!(app.tools_to_request(), "ffmpeg is not requested yet");
+  let query = install_query(&send(&mut app, ManageMessage::InstallTools)).expect("install call");
+  assert!(query.contains("ffmpeg"), "{query}");
+  assert!(!app.tools_to_request());
+  assert_eq!(downloads(&tools_read(&mut app, true, true)), 1);
+}
+
+#[test]
+fn a_whole_list_asks_once() {
+  let mut app = app();
+  tools_read(&mut app, false, false);
+  app.data.favorites = vec![(*online_track()).clone(), (*online_track()).clone()];
+  download(&mut app, DownloadMessage::OpenAllFavorites);
+  assert_eq!(downloads(&download(&mut app, DownloadMessage::Start)), 0);
+  tools_read(&mut app, false, false);
+  assert_eq!(app.ui.modal, Some(Modal::Tools));
+  let effects = tools_read(&mut app, true, true);
+  assert_eq!(downloads(&effects), 1);
+  let token = app.ui.download.token;
+  let next = download(
+    &mut app,
+    DownloadMessage::Finished(token, Ok("a.mp3".to_string())),
+  );
+  assert_eq!(downloads(&next), 1, "the next track starts without asking");
+}
+
+#[test]
+fn a_link_import_asks_for_yt_dlp_and_an_export_does_not() {
+  let mut app = app();
+  tools_read(&mut app, false, false);
+  send(&mut app, ManageMessage::OpenImport(ImportKind::Spotify));
+  send(
+    &mut app,
+    ManageMessage::ImportUrl("https://open.spotify.com/playlist/1".to_string()),
+  );
+  assert_eq!(
+    core_path(&send(
+      &mut app,
+      ManageMessage::ImportStart(ImportKind::Spotify)
+    )),
+    Some("/api/spotify-import")
+  );
+
+  send(&mut app, ManageMessage::OpenImport(ImportKind::Link));
+  send(
+    &mut app,
+    ManageMessage::ImportUrl("https://www.youtube.com/playlist?list=PL1".to_string()),
+  );
+  let effects = send(&mut app, ManageMessage::ImportStart(ImportKind::Link));
+  assert_eq!(core_path(&effects), Some("/api/tools-status"));
+  tools_read(&mut app, false, false);
+  assert_eq!(app.ui.modal, Some(Modal::Tools));
+  let query = install_query(&send(&mut app, ManageMessage::InstallTools)).expect("install call");
+  assert!(!query.contains("ffmpeg"), "{query}");
+  let effects = tools_read(&mut app, true, false);
+  assert_eq!(core_path(&effects), Some("/api/playlist-import"));
+  assert_eq!(app.ui.modal, Some(Modal::Import(ImportKind::Link)));
+}
+
+#[test]
+fn ffmpeg_is_not_downloaded_where_there_is_no_build() {
+  let mut app = app();
+  let mut value = status(false, false, "idle", "", 0, "");
+  value["ffmpegOptional"] = json!(true);
+  reply(&mut app, ManageReply::ToolsStatus, value);
+  let query = install_query(&send(&mut app, ManageMessage::InstallTools)).expect("install call");
+  assert!(
+    query.contains("yt-dlp") && !query.contains("ffmpeg"),
+    "{query}"
+  );
+  assert_eq!(
+    send(&mut app, ManageMessage::CopyBrew),
+    [Effect::CopyText("brew install ffmpeg".to_string())]
   );
 }
