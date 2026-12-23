@@ -393,6 +393,7 @@ async fn a_refused_search_falls_back_to_youtube_videos_where_it_can() {
     let (status, body) = call(&core, &[("q", "fake song"), ("filter", filter)]).await;
     assert_eq!((status, &body["success"]), (200, &json!(true)), "{filter}");
     assert_eq!(body["top"], Value::Null);
+    assert_eq!(body["fallback"], true);
     assert_eq!(body["continuation"], Value::Null);
     assert_eq!(list(&body, "items").len(), 1);
     let track = &list(&body, "items")[0];

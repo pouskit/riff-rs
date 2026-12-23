@@ -227,8 +227,8 @@ fn card_body<'a>(app: &App, card: Card) -> (iced::widget::Button<'a, Message>, M
 /// Opacity of a list button with nothing to act on.
 const DIMMED: f32 = 0.38;
 
-/// A button of [`list_actions`]; without message, dimmed.
-fn action_pill<'a>(
+/// A button of [`list_actions`] and of the best search result; without message, dimmed.
+pub(super) fn action_pill<'a>(
   app: &App,
   roles: Roles,
   label: String,
@@ -741,8 +741,14 @@ pub fn track_row(app: &App, list: ListId, index: usize) -> Element<'_, Message> 
   .spacing(metrics::INFO_GAP)
   .width(Fill)
   .clip(true);
+  // A search result may come without its duration: an empty cell, not "0:00".
+  let seconds = track.duration.unwrap_or(0.0);
   let duration = row_line(
-    format_duration(track.duration.unwrap_or(0.0)),
+    if list == ListId::Search && seconds <= 0.0 {
+      String::new()
+    } else {
+      format_duration(seconds)
+    },
     duration_size,
     fonts::UI,
     if in_artist {

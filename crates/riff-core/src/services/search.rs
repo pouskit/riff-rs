@@ -385,7 +385,10 @@ async fn ytm_fallback(core: &Core, query: &str, filter: &str, failure: YtmFailur
         track["kind"] = json!("video");
         track["album"] = json!("");
       }
-      return ytm_page(Value::Null, tracks, None);
+      let mut page = ytm_page(Value::Null, tracks, None);
+      // No songs of YouTube Music follow these.
+      page["fallback"] = json!(true);
+      return page;
     }
   }
   if offline {

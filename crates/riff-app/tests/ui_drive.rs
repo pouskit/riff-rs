@@ -29,7 +29,7 @@ use riff_app::manage::{FolderKind, ManageMessage};
 use riff_app::prefs::SettingsMessage;
 use riff_app::screens::Screen;
 use riff_app::theme::fonts::UiFont;
-use riff_app::ui::{HomeRow, ReplyTag, TrackCommand, UiMessage};
+use riff_app::ui::{HomeRow, ReplyTag, SearchFilter, TrackCommand, UiMessage};
 use riff_app::user_data::{SavedAlbum, SongMixes, Track};
 use std::path::Path;
 use std::time::Duration;
@@ -1035,4 +1035,231 @@ fn list_actions() {
   d.click_id("list-more");
   d.advance(SETTLE);
   d.snap_crop("menu-fr", Rectangle::with_size(SIZE));
+}
+
+/// The reply `/api/ytm/search` gives for a recorded response of YouTube Music.
+fn recorded(response: &str) -> serde_json::Value {
+  let doc = serde_json::from_str(response).expect("fixture");
+  let page = riff_core::services::ytm_items::parse_search(&doc);
+  serde_json::json!({
+    "success": true,
+    "top": page.top.map(|top| top.to_json()),
+    "items": page.items.iter().map(|item| item.to_json()).collect::<Vec<_>>(),
+    "continuation": page.continuation,
+  })
+}
+
+fn search_reply(d: &mut Driver, filter: SearchFilter, value: serde_json::Value) {
+  let token = d.app.ui.search.token;
+  d.send(Message::Ui(UiMessage::Reply(
+    ReplyTag::Search { token, filter },
+    Ok(value),
+  )));
+  d.advance(SETTLE);
+}
+
+fn search_for(d: &mut Driver, query: &str) {
+  d.send(Message::Ui(UiMessage::SearchInput(query.to_string())));
+  d.send(Message::Ui(UiMessage::SearchSubmit));
+  d.send(Message::Ui(UiMessage::PressedElsewhere));
+  d.take_effects();
+}
+
+fn asked(d: &mut Driver, filter: &str) -> bool {
+  let pair = ("filter".to_string(), filter.to_string());
+  d.take_effects().iter().any(
+    |effect| matches!(effect, Effect::CoreJson { path: "/api/ytm/search", query, .. } if query.contains(&pair)),
+  )
+}
+
+#[test]
+#[ignore]
+fn search_results() {
+  use riff_app::theme::tokens::search_results as metrics;
+  macro_rules! fixture {
+    ($name:literal) => {
+      include_str!(concat!(
+        "../../riff-core/tests/fixtures/ytm_search_",
+        $name,
+        ".json"
+      ))
+    };
+  }
+  let all = recorded(fixture!("all-artist"));
+  let of_kind = |kind: &str| {
+    let mut page = all.clone();
+    let items: Vec<_> = page["items"]
+      .as_array()
+      .expect("items")
+      .iter()
+      .filter(|item| item["kind"] == kind)
+      .cloned()
+      .collect();
+    page["top"] = serde_json::Value::Null;
+    page["items"] = items.into();
+    page
+  };
+  let mut d = Driver::new("search_results", drive_app());
+  let small = Size::new(1280.0, 720.0);
+  let tall = Size::new(1920.0, 2300.0);
+  let both = |d: &mut Driver, name: &str| {
+    d.leave();
+    d.advance(SETTLE);
+    d.snap_crop(name, Rectangle::with_size(SIZE));
+    d.resize(small);
+    d.advance(SETTLE);
+    d.snap_crop(&format!("{name}-720"), Rectangle::with_size(small));
+    d.resize(SIZE);
+    d.advance(SETTLE);
+  };
+
+  for lang in ["en", "fr"] {
+    d.app.i18n = std::sync::Arc::new(I18n::load(lang, Path::new("/nonexistent")));
+    search_for(&mut d, "daft punk");
+    d.send(Message::Ui(UiMessage::SetSearchFilter(SearchFilter::All)));
+    d.advance(SETTLE);
+    d.snap(&format!("{lang}-loading"));
+    search_reply(&mut d, SearchFilter::All, all.clone());
+    both(&mut d, &format!("{lang}-all"));
+
+    // A page tall enough for every row: its end asks for the songs by itself.
+    d.take_effects();
+    d.resize(tall);
+    d.advance(SETTLE);
+    d.snap_crop(&format!("{lang}-all-whole"), Rectangle::with_size(tall));
+    assert!(asked(&mut d, "songs"), "the sensor at the end of the page");
+    let token = d.app.ui.search.token;
+    let more = |value| {
+      Message::Ui(UiMessage::Reply(
+        ReplyTag::SearchMore {
+          token,
+          filter: SearchFilter::All,
+        },
+        value,
+      ))
+    };
+    d.send(more(Err("cut off".to_string())));
+    d.advance(SETTLE);
+    d.snap_crop(&format!("{lang}-all-retry"), Rectangle::with_size(tall));
+    d.click_text(if lang == "fr" { "Réessayer" } else { "Retry" });
+    assert!(asked(&mut d, "songs"));
+    d.send(more(Ok(recorded(fixture!("songs1")))));
+    d.advance(SETTLE);
+    // The scroll position of the virtual list counts from `list_top`: check it against what is drawn.
+    let y = |d: &mut Driver, wanted: &str| {
+      let texts = d.visible_texts();
+      let found = texts.iter().find(|(text, _)| text == wanted);
+      found.unwrap_or_else(|| panic!("{wanted} on screen")).1.y
+    };
+    let drawn = y(&mut d, "Digital Love") - y(&mut d, "Veridis Quo");
+    let under_card = riff_app::theme::tokens::home::MAIN_TOP
+      + metrics::CHIP_HEIGHT
+      + metrics::CHIPS_MARGIN
+      + metrics::TITLE_HEIGHT
+      + 4.0 * riff_app::ui::ROW_HEIGHT;
+    let counted = riff_app::screens::search::list_top(&d.app) - under_card;
+    assert!((drawn - counted).abs() < 1.5, "{drawn} != {counted}");
+    d.snap_crop(&format!("{lang}-all-more"), Rectangle::with_size(tall));
+    d.resize(SIZE);
+    d.advance(SETTLE);
+
+    for (filter, label, value) in [
+      (
+        SearchFilter::Videos,
+        ["Videos", "Vidéos"],
+        recorded(fixture!("videos")),
+      ),
+      (
+        SearchFilter::Albums,
+        ["Albums", "Albums"],
+        recorded(fixture!("albums")),
+      ),
+      (
+        SearchFilter::Artists,
+        ["Artists", "Artistes"],
+        of_kind("artist"),
+      ),
+      (
+        SearchFilter::Playlists,
+        ["Playlists", "Playlists"],
+        of_kind("playlist"),
+      ),
+      (
+        SearchFilter::Songs,
+        ["Songs", "Titres"],
+        recorded(fixture!("songs1")),
+      ),
+    ] {
+      // The chip is the last widget with that label: the sidebar has its own "Albums" and "Playlists".
+      d.send(Message::Ui(UiMessage::SetSearchFilter(filter)));
+      assert!(asked(&mut d, filter.query()));
+      search_reply(&mut d, filter, value);
+      assert!(
+        d.visible_texts()
+          .iter()
+          .any(|(text, _)| text == label[usize::from(lang == "fr")]),
+        "{filter:?}"
+      );
+      both(&mut d, &format!("{lang}-{}", filter.query()));
+    }
+
+    search_for(&mut d, "get lucky daft punk");
+    d.send(Message::Ui(UiMessage::SetSearchFilter(SearchFilter::All)));
+    search_reply(&mut d, SearchFilter::All, recorded(fixture!("all-song")));
+    both(&mut d, &format!("{lang}-song"));
+
+    search_for(&mut d, "zzzz");
+    search_reply(
+      &mut d,
+      SearchFilter::All,
+      serde_json::json!({ "success": true, "top": null, "items": [], "continuation": null }),
+    );
+    d.snap(&format!("{lang}-none"));
+    search_for(&mut d, "offline");
+    search_reply(
+      &mut d,
+      SearchFilter::All,
+      serde_json::json!({ "success": false, "error": "Offline: no internet connection", "offline": true }),
+    );
+    d.advance(SETTLE);
+    d.snap(&format!("{lang}-error"));
+    d.click_text(if lang == "fr" { "Réessayer" } else { "Retry" });
+    assert!(asked(&mut d, "all"));
+  }
+
+  // The card: its Play button starts the first song of the artist, itself opens the artist.
+  d.app.i18n = std::sync::Arc::new(I18n::default());
+  search_for(&mut d, "daft punk");
+  search_reply(&mut d, SearchFilter::All, all.clone());
+  d.click_id("search-top-play");
+  let playing = d.app.player.current.as_ref().and_then(|t| t.id.clone());
+  assert_eq!(playing.as_deref(), Some("khnokW3Mw24"));
+  assert_eq!(d.app.screen, Screen::Search);
+  // The card rows are under the fold.
+  d.resize(tall);
+  d.advance(SETTLE);
+  d.app.settings.show_albums = true;
+  d.right_click_text("Discovery");
+  d.click_text("Save album");
+  assert_eq!(
+    d.app.data.saved_albums[0].id.as_deref(),
+    Some("MPREb_7ltM34kr0mH")
+  );
+  d.app.settings.show_albums = false;
+  d.advance(SETTLE);
+  d.click_text("Discovery");
+  assert_eq!(d.app.screen, Screen::Album);
+  assert_eq!(
+    d.app.ui.album.album.id.as_deref(),
+    Some("MPREb_7ltM34kr0mH")
+  );
+  d.resize(SIZE);
+  d.send(Message::Navigate(Screen::Search));
+  d.advance(SETTLE);
+  let card = d.bounds("search-top");
+  d.hover(Point::new(card.x + card.width - 8.0, card.y + 8.0));
+  d.advance(SETTLE);
+  d.snap("card-hover");
+  d.click_id("search-top");
+  assert_eq!(d.app.screen, Screen::Artist);
 }

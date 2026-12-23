@@ -505,5 +505,18 @@
  "Playing {count} tracks next": "Треков будет воспроизведено следующими: {count}",
  "{count} tracks added to queue": "Треков добавлено в очередь: {count}",
  "No tracks to show": "Нет треков",
- "Failed to load album tracks": "Не удалось загрузить треки альбома"
+ "Failed to load album tracks": "Не удалось загрузить треки альбома",
+ "Videos": "Видео",
+ "Top result": "Лучший результат",
+ "More songs": "Ещё треки",
+ "No results for “{query}”": "По запросу «{query}» ничего не найдено",
+ "Song": "Трек",
+ "Video": "Видео",
+ "Artist": "Артист",
+ "Album": "Альбом",
+ "Single": "Сингл",
+ "EP": "EP",
+ "Playlist": "Плейлист",
+ "Retry": "Повторить",
+ "{n} listeners": "Слушателей: {n}"
 }

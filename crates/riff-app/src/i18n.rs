@@ -160,7 +160,6 @@ pub const UI_KEYS: &[&str] = &[
   "Nickname",
   "No favourites yet. Use the heart on a track to save it",
   "No local tracks in library yet.",
-  "No matching tracks. Try a different search",
   "No native theme found.",
   "No playlists yet",
   "No recently played tracks.",
@@ -845,6 +844,17 @@ pub const UI_KEYS: &[&str] = &[
   "{count} tracks added to queue",
   "No tracks to show",
   "Failed to load album tracks",
+  "Videos",
+  "Top result",
+  "More songs",
+  "No results for “{query}”",
+  "Song",
+  "Video",
+  "Album",
+  "Single",
+  "EP",
+  "Retry",
+  "{n} listeners",
 ];
 
 const ENGLISH: &str = "en";
@@ -1161,6 +1171,45 @@ mod tests {
         assert!(
           i18n.translated(key).is_some(),
           "{key} untranslated in {lang}"
+        );
+      }
+    }
+  }
+
+  #[test]
+  fn search_labels_are_translated() {
+    let keys = [
+      "All",
+      "Songs",
+      "Videos",
+      "Albums",
+      "Artists",
+      "Playlists",
+      "Top result",
+      "More songs",
+      "No results for “{query}”",
+      "Song",
+      "Video",
+      "Artist",
+      "Album",
+      "Single",
+      "EP",
+      "Playlist",
+      "Retry",
+      "{n} listeners",
+    ];
+    for lang in ["fr", "ru", "uk"] {
+      let i18n = I18n::load(lang, &empty_cache());
+      for key in keys {
+        assert!(UI_KEYS.contains(&key), "{key} missing from UI_KEYS");
+        assert!(
+          i18n.translated(key).is_some(),
+          "{key} untranslated in {lang}"
+        );
+        assert_eq!(
+          key.contains("{query}"),
+          i18n.t(key).contains("{query}"),
+          "{key} in {lang}"
         );
       }
     }

@@ -446,5 +446,18 @@
  "No tracks to show": "Немає треків",
  "Failed to load album tracks": "Не вдалося завантажити треки альбому",
  "Add to queue": "Додати в чергу",
- "Block artist": "Заблокувати виконавця"
+ "Block artist": "Заблокувати виконавця",
+ "Videos": "Відео",
+ "Top result": "Найкращий результат",
+ "More songs": "Більше треків",
+ "No results for “{query}”": "За запитом «{query}» нічого не знайдено",
+ "Song": "Трек",
+ "Video": "Відео",
+ "Artist": "Артист",
+ "Album": "Альбом",
+ "Single": "Сингл",
+ "EP": "EP",
+ "Playlist": "Плейлист",
+ "Retry": "Повторити",
+ "{n} listeners": "Слухачів: {n}"
 }

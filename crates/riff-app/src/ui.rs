@@ -68,23 +68,97 @@ impl ListId {
   }
 }
 
-/// Search results filter.
+/// Tab of the search results.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum SearchFilter {
   #[default]
   All,
   Songs,
-  Artists,
+  Videos,
   Albums,
+  Artists,
+  Playlists,
 }
 
-/// Artist card at the top of the results.
-#[derive(Debug, Clone, Default, PartialEq)]
-pub struct ArtistCard {
+impl SearchFilter {
+  /// The `filter` of `/api/ytm/search`.
+  #[must_use]
+  pub const fn query(self) -> &'static str {
+    match self {
+      Self::All => "all",
+      Self::Songs => "songs",
+      Self::Videos => "videos",
+      Self::Albums => "albums",
+      Self::Artists => "artists",
+      Self::Playlists => "playlists",
+    }
+  }
+
+  /// Rank among the card rows of the All tab, if the tab has cards.
+  #[must_use]
+  pub const fn strip(self) -> Option<usize> {
+    match self {
+      Self::Albums => Some(0),
+      Self::Artists => Some(1),
+      Self::Playlists => Some(2),
+      Self::All | Self::Songs | Self::Videos => None,
+    }
+  }
+}
+
+/// What follows the rows of a results page.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub enum SearchNext {
+  #[default]
+  End,
+  /// The first page of the songs, after the All results.
+  Songs,
+  /// Continuation token of `/api/ytm/search`.
+  Token(String),
+  /// `/api/search` by offset (SoundCloud, YouTube).
+  Offset,
+}
+
+/// An artist among the results.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ArtistHit {
+  pub id: String,
   pub name: String,
   pub avatar: Option<String>,
-  pub fans: f64,
-  pub verified: bool,
+  /// Monthly audience, 0 when unknown.
+  pub fans: u64,
+}
+
+/// The best result, shown big on the All tab.
+#[derive(Debug, Clone, PartialEq)]
+pub enum SearchTop {
+  /// The first track of the page.
+  Track {
+    video: bool,
+  },
+  Artist(ArtistHit),
+  /// An album or a playlist, told apart by its `kind`.
+  List(Box<SavedAlbum>),
+}
+
+/// Results of one tab.
+#[derive(Debug, Clone, Default)]
+pub struct SearchPage {
+  /// Requested for the current query.
+  pub asked: bool,
+  pub tracks: Vec<Track>,
+  /// Tracks above "More songs" on the All tab, the one of the big card included; 0 for a plain list.
+  pub head: usize,
+  pub top: Option<SearchTop>,
+  pub albums: Vec<SavedAlbum>,
+  pub artists: Vec<ArtistHit>,
+  pub playlists: Vec<SavedAlbum>,
+  pub next: SearchNext,
+  pub loading: bool,
+  pub loading_more: bool,
+  pub error: Option<String>,
+  /// The following page failed: it waits for "Retry".
+  pub more_failed: bool,
 }
 
 /// Search results.
@@ -93,23 +167,51 @@ pub struct SearchState {
   pub input: String,
   pub query: String,
   pub token: u64,
-  pub tracks: Vec<Track>,
-  pub albums: Vec<SavedAlbum>,
-  pub artist: Option<ArtistCard>,
   pub filter: SearchFilter,
-  pub has_more: bool,
-  pub loading: bool,
-  pub loading_more: bool,
-  pub error: Option<String>,
+  /// One page per tab for `query`, in the order of [`SearchFilter`].
+  pub pages: [SearchPage; 6],
+  /// A list of `/api/search` (SoundCloud, YouTube), without tabs.
+  pub plain: bool,
+  /// `query` is in the history.
+  pub recorded: bool,
   pub history_open: bool,
   /// History row under the pointer (`.sh-row:hover`).
   pub hover: Option<usize>,
   /// Cover of the first result in place of the magnifier (`.search-icon-cover`, `setSearchIconCover`).
   pub icon_cover: Option<String>,
-  /// Album card under the pointer (`.search-album-card:hover`).
-  pub album_hover: Option<usize>,
-  /// Horizontal scrolling of the album row (`updateRowFade`).
-  pub albums_scroll: f32,
+  /// Result card under the pointer (`.search-album-card:hover`): the tab of its kind and its rank.
+  pub card_hover: Option<(SearchFilter, usize)>,
+  /// Horizontal scrolling of the card rows (`updateRowFade`), see [`SearchFilter::strip`].
+  pub strips: [f32; 3],
+}
+
+impl SearchState {
+  /// The tab on screen: a plain list has only the first one.
+  #[must_use]
+  pub const fn shown(&self) -> SearchFilter {
+    if self.plain {
+      SearchFilter::All
+    } else {
+      self.filter
+    }
+  }
+
+  #[must_use]
+  pub const fn page(&self) -> &SearchPage {
+    &self.pages[self.shown() as usize]
+  }
+
+  pub const fn page_mut(&mut self, filter: SearchFilter) -> &mut SearchPage {
+    &mut self.pages[filter as usize]
+  }
+
+  /// Every track held, whatever the tab: an edit of a track reaches all of them.
+  pub fn tracks_mut(&mut self) -> impl Iterator<Item = &mut Track> {
+    self
+      .pages
+      .iter_mut()
+      .flat_map(|page| page.tracks.iter_mut())
+  }
 }
 
 /// Home rows (`#sp-made`, `#sp-quick`, `#sp-trend`, `#sp-artists`).
@@ -479,16 +581,12 @@ pub enum ReplyTag {
   Trending,
   Search {
     token: u64,
+    filter: SearchFilter,
   },
+  /// The rows following those of a tab.
   SearchMore {
     token: u64,
-  },
-  SearchAlbums {
-    token: u64,
-  },
-  SearchArtist {
-    token: u64,
-    via_track: bool,
+    filter: SearchFilter,
   },
   AlbumTracks {
     run: u64,
@@ -571,9 +669,13 @@ pub enum UiMessage {
   SetSearchFilter(SearchFilter),
   /// Scrolled results page: offset and visible height (`#main-content` scroll, `app.js:10417`).
   SearchScrolled(f32, f32),
-  /// Pointer entered (`true`) or left (`false`) an album card.
-  SearchAlbumHover(usize, bool),
-  SearchAlbumsScrolled(f32),
+  /// The end of the results page came near the screen.
+  SearchEnd,
+  SearchRetry,
+  /// Pointer entered (`true`) or left (`false`) a result card.
+  SearchCardHover(SearchFilter, usize, bool),
+  /// Scrolled card row of the All tab.
+  SearchStripScrolled(SearchFilter, f32),
   /// Pointer entered (`true`) or left (`false`) a card of the "Albums" and "My files" views.
   CardHover(CardGrid, usize, bool),
   /// Scrolled "My files" page: offset and visible height.
@@ -621,7 +723,7 @@ pub enum UiMessage {
   HistoryOpen(usize),
   HistoryRemove(usize),
   HistoryClear,
-  OpenSearchArtist,
+  OpenSearchArtist(Box<ArtistHit>),
   FocusSearch,
   // Accueil.
   HomeRefresh,
@@ -654,7 +756,6 @@ pub enum UiMessage {
   // Pages.
   OpenAlbum(Box<SavedAlbum>),
   OpenSavedAlbum(usize),
-  OpenSearchAlbum(usize),
   OpenArtistAlbum(usize),
   OpenLocalAlbum(String),
   ToggleSaveAlbum,

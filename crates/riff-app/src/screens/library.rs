@@ -271,14 +271,15 @@ fn albums_row<'a>(app: &'a App, roles: Roles) -> Option<Element<'a, Message>> {
               hovered: hovered == Some(index),
               inset: (card::ROW_PADDING_TOP, card::ROW_PADDING_BOTTOM),
               open: ui(UiMessage::OpenLocalAlbum(name.clone())),
-              list: ListRef::Album(Box::new(SavedAlbum {
+              list: Some(ListRef::Album(Box::new(SavedAlbum {
                 id: Some(format!("local_alb_{name}")),
                 title: Some(name.clone()),
                 artist: Some(artist.clone()).filter(|artist| !artist.is_empty()),
                 cover: cover.clone(),
                 kind: Some("Local Album".to_string()),
                 ..SavedAlbum::default()
-              })),
+              }))),
+              round: false,
               enter: ui(UiMessage::CardHover(CardGrid::Local, index, true)),
               exit: ui(UiMessage::CardHover(CardGrid::Local, index, false)),
             },
