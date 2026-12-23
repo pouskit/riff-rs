@@ -1644,3 +1644,39 @@ fn an_import_too_nested_changes_nothing() {
   assert_eq!(app.data.favorites.len(), 1, "{effects:?}");
   assert!(app.data.playlists.is_empty());
 }
+
+#[test]
+fn a_crash_found_at_launch_offers_its_report() {
+  let mut app = app();
+  let report = std::path::PathBuf::from("crash-20260101-000000-000.txt");
+  send(&mut app, ManageMessage::CrashReportFound(report.clone()));
+  let dialog = app.dialog.clone().expect("dialog shown");
+  assert_eq!(dialog.title, "Riff closed unexpectedly last time");
+  assert_eq!(dialog.confirm.as_deref(), Some("Open report"));
+  assert_eq!(dialog.cancel, "Close");
+  let effects = app.update(Message::ConfirmDialog);
+  assert!(
+    effects.contains(&Effect::OpenCrashReport(Some(report))),
+    "{effects:?}"
+  );
+  assert!(app.dialog.is_none());
+}
+
+#[test]
+fn the_crash_notice_does_not_replace_an_open_dialog() {
+  let mut app = app();
+  send(&mut app, ManageMessage::CrashReportFound("a.txt".into()));
+  let first = format!("{:?}", app.dialog_action);
+  send(&mut app, ManageMessage::CrashReportFound("b.txt".into()));
+  assert!(first.contains("a.txt"), "{first}");
+  assert_eq!(format!("{:?}", app.dialog_action), first);
+}
+
+#[test]
+fn the_latest_report_is_looked_up_again_on_click() {
+  let mut app = app();
+  assert_eq!(
+    send(&mut app, ManageMessage::OpenCrashReport(None)),
+    [Effect::OpenCrashReport(None)]
+  );
+}

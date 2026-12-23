@@ -576,3 +576,39 @@ fn choose_version() {
   d.escape();
   assert!(d.app.ui.modal.is_none(), "Escape closes the window");
 }
+
+#[test]
+#[ignore]
+fn crash_notice() {
+  let mut d = Driver::new("crash_notice", drive_app());
+  let report = std::path::PathBuf::from("crash-20260101-000000-000.txt");
+  let notice = ManageMessage::CrashReportFound(report.clone());
+  d.send(Message::Manage(notice.clone()));
+  d.advance(SETTLE);
+  d.snap("notice");
+  d.take_effects();
+  d.click_text("Open report");
+  assert!(
+    d.take_effects()
+      .contains(&Effect::OpenCrashReport(Some(report)))
+  );
+  assert!(d.app.dialog.is_none());
+
+  d.send(Message::Manage(notice));
+  d.click_text("Close");
+  assert!(d.app.dialog.is_none(), "Close dismisses the notice");
+
+  open_settings(&mut d);
+  d.click_text("About");
+  d.advance(SETTLE);
+  assert!(
+    !shows(&mut d, "Open last crash report"),
+    "no report, no button"
+  );
+  d.app.ui.manage.storage.crash_report = true;
+  d.advance(SETTLE);
+  d.snap("about-with-report");
+  d.take_effects();
+  d.click_text("Open last crash report");
+  assert!(d.take_effects().contains(&Effect::OpenCrashReport(None)));
+}

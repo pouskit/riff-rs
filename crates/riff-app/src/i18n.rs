@@ -351,6 +351,11 @@ pub const UI_KEYS: &[&str] = &[
   "Global shortcuts",
   "Logs",
   "Open logs folder",
+  "Riff closed unexpectedly last time",
+  "The crash report stays on this PC. Nothing is sent.",
+  "Open report",
+  "Open last crash report",
+  "Crash report not found",
   "Version",
   "Profile avatar",
   "Click your avatar above to pick a custom photo or reset to default",
@@ -1053,6 +1058,27 @@ mod tests {
         assert!(
           i18n.translated(key).is_some(),
           "{key} non traduit en {lang}"
+        );
+      }
+    }
+  }
+
+  #[test]
+  fn crash_labels_are_translated() {
+    let keys = [
+      "Riff closed unexpectedly last time",
+      "The crash report stays on this PC. Nothing is sent.",
+      "Open report",
+      "Open last crash report",
+      "Crash report not found",
+    ];
+    for lang in ["fr", "ru", "uk"] {
+      let i18n = I18n::load(lang, &empty_cache());
+      for key in keys {
+        assert!(UI_KEYS.contains(&key), "{key} missing from UI_KEYS");
+        assert!(
+          i18n.translated(key).is_some(),
+          "{key} untranslated in {lang}"
         );
       }
     }

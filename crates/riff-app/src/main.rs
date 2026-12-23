@@ -87,6 +87,12 @@ fn main() -> iced::Result {
     if let Outcome::Exit(code) = startup::acquire(&raw_args) {
       std::process::exit(code);
     }
+    // Not for a second instance: the crash notice belongs to the main one.
+    if !riff_app::system::startup::secondary()
+      && let Some(report) = riff_app::crash::take_pending(&paths::log_dir())
+    {
+      riff_app::crash::set_pending(report);
+    }
     // Main instance only: a moved executable takes its place again in session startup.
     autostart::refresh_at_launch();
     // Leftovers of the removed Google sign-in: vault entry only, best effort.

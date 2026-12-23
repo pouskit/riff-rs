@@ -1,11 +1,12 @@
 //! Management screens: tools, imports, accounts, storage. The views are in `screens/manage.rs`.
 
 use crate::account_worker::{AccountLikes, PageError, Verb};
-use crate::app::{App, Effect};
+use crate::app::{App, Effect, Message};
 use crate::import_report::ImportReport;
 use crate::settings::{LegacyStorage, NativeSettings};
 use crate::ui::{Modal, ReplyTag};
 use crate::user_data::{Playlist, Track, UserData};
+use crate::widgets::dialog::Dialog;
 use crate::widgets::toast::ToastKind;
 use riff_core::import_files::{ExportSource, FilesRead, ImportError, Library};
 use riff_core::util::{nested_over, now_millis, too_many_values};
@@ -295,6 +296,8 @@ pub struct StorageUi {
   pub multi_instance: bool,
   /// The data folder changed: the app must be restarted.
   pub restart_needed: bool,
+  /// A crash report existed at launch: About offers to open the latest one.
+  pub crash_report: bool,
 }
 
 /// State of the management screens.
@@ -418,6 +421,10 @@ pub enum ManageMessage {
   ResetDownloadFolder,
   FolderChanged(FolderKind, Result<String, String>),
   OpenLogs,
+  /// The previous session ended with this crash report.
+  CrashReportFound(PathBuf),
+  /// `None`: the most recent report.
+  OpenCrashReport(Option<PathBuf>),
   CopyDiagnostics,
   ExportAccount,
   ExportedAccount(Result<String, String>),
@@ -772,6 +779,23 @@ impl App {
     import.files.clear();
     import.progress = Progress::Done(message);
     vec![self.data_changed()]
+  }
+
+  /// Told once, at the launch after a crash. A dialog already open is left in place.
+  fn crash_notice(&mut self, report: PathBuf) -> Vec<Effect> {
+    if self.dialog.is_some() {
+      return Vec::new();
+    }
+    let dialog = Dialog {
+      title: self.i18n.t("Riff closed unexpectedly last time"),
+      body: self
+        .i18n
+        .t("The crash report stays on this PC. Nothing is sent."),
+      cancel: self.i18n.t("Close"),
+      confirm: Some(self.i18n.t("Open report")),
+    };
+    let open = Message::Manage(ManageMessage::OpenCrashReport(Some(report)));
+    self.update(Message::OpenDialog(dialog, Some(Box::new(open))))
   }
 
   /// `apple-file-summary`: what the chosen files contain.
@@ -1243,6 +1267,8 @@ impl App {
         Vec::new()
       }
       ManageMessage::OpenLogs => vec![Effect::OpenLogs],
+      ManageMessage::CrashReportFound(report) => self.crash_notice(report),
+      ManageMessage::OpenCrashReport(report) => vec![Effect::OpenCrashReport(report)],
       ManageMessage::CopyDiagnostics => vec![Effect::CopyDiagnostics, toast("Diagnostics copied")],
       ManageMessage::ExportAccount => vec![Effect::ExportAccount(Box::new(self.account_payload()))],
       ManageMessage::ExportedAccount(Ok(path)) => {

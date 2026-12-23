@@ -376,6 +376,8 @@ pub enum Effect {
   PickDataFolder(manage::FolderKind),
   ResetDownloadFolder,
   OpenLogs,
+  /// Opens a crash report with the system; `None`: the most recent one.
+  OpenCrashReport(Option<PathBuf>),
   CopyDiagnostics,
   ExportAccount(Box<Value>),
   PickAccount,
@@ -2456,6 +2458,13 @@ impl Program {
       app.ui.manage.youtube.forgetting = true;
       tasks.push(forget_account(None));
     }
+    app.ui.manage.storage.crash_report =
+      crate::crash::latest_report(&crate::manage::logs_dir()).is_some();
+    if let Some(report) = crate::crash::claim_pending() {
+      tasks.push(Task::done(Message::Manage(
+        ManageMessage::CrashReportFound(report),
+      )));
+    }
     if crate::ytm_sync::FORMER_SESSION_REMOVED.swap(false, Ordering::Relaxed) {
       tasks.push(Task::done(Message::Manage(ManageMessage::YtmFormerSession)));
     }
@@ -4267,6 +4276,18 @@ fn run(effect: Effect, backend: &Arc<Backend>) -> Task<Message> {
     Effect::ResetDownloadFolder => {
       let _ = config::set_download_dir_config(None);
       Task::done(Message::Manage(ManageMessage::RefreshLocal))
+    }
+    Effect::OpenCrashReport(report) => {
+      let report = report.or_else(|| crate::crash::latest_report(&manage::logs_dir()));
+      if report.is_some_and(|report| riff_core::os::open_text_file(&report)) {
+        Task::none()
+      } else {
+        Task::done(Message::ShowToast(
+          "Crash report not found".to_string(),
+          ToastKind::Error,
+          None,
+        ))
+      }
     }
     Effect::OpenLogs => {
       riff_core::os::open_folder(&manage::logs_dir());

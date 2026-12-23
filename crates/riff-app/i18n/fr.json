@@ -1,4 +1,9 @@
 {
+ "Riff closed unexpectedly last time": "Riff s'est fermé de façon inattendue la dernière fois",
+ "The crash report stays on this PC. Nothing is sent.": "Le rapport de plantage reste sur ce PC. Rien n'est envoyé.",
+ "Open report": "Ouvrir le rapport",
+ "Open last crash report": "Ouvrir le dernier rapport de plantage",
+ "Crash report not found": "Rapport de plantage introuvable",
  "All these tracks are blocked": "Tous ces titres sont bloqués",
  "Choose another version": "Choisir une autre version",
  "Automatic": "Automatique",
