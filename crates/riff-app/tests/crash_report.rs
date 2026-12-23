@@ -77,6 +77,7 @@ fn the_installed_hook_reports_panics() {
     .with_writer(Mutex::new(writer))
     .init();
   crash::install(dir.to_path_buf());
+  crash::arm();
 
   crash_thread("riff-worker");
   let first = reports(&dir);
@@ -119,4 +120,77 @@ fn the_installed_hook_reports_panics() {
   crash_thread("riff-worker");
   assert_eq!(fs::read(&blocked).unwrap(), b"x");
   drop(std::panic::take_hook());
+}
+
+const CHILD: &str = "RIFF_CRASH_CHILD";
+
+struct PanicsOnDrop;
+
+impl Drop for PanicsOnDrop {
+  fn drop(&mut self) {
+    panic!("while cleaning up");
+  }
+}
+
+extern "C" fn cannot_unwind() {
+  panic!("the cause in a callback");
+}
+
+/// Run by the test below in its own process: it aborts. Does nothing otherwise.
+#[test]
+fn child_that_aborts() {
+  let Ok(job) = std::env::var(CHILD) else {
+    return;
+  };
+  let (kind, dir) = job.split_once('=').unwrap();
+  crash::install(dir.into());
+  crash::arm();
+  let (thread, kind) = kind.split_once(':').unwrap();
+  let kind = kind.to_string();
+  let _ = thread::Builder::new()
+    .name(thread.to_string())
+    .spawn(move || {
+      std::panic::catch_unwind(move || {
+        if kind == "cleanup" {
+          let _guard = PanicsOnDrop;
+          panic!("the cause before cleanup");
+        }
+        cannot_unwind();
+      })
+    })
+    .unwrap()
+    .join();
+}
+
+#[test]
+fn a_panic_that_aborts_marks_the_report_of_its_cause() {
+  // Thread, way of aborting, what the marked report holds.
+  for (thread, kind, told) in [
+    ("riff-worker", "cleanup", "the cause before cleanup"),
+    ("riff-worker", "callback", "the cause in a callback"),
+    (
+      "riff-audio-decode",
+      "cleanup",
+      "panic in a destructor during cleanup",
+    ),
+    (
+      "riff-audio-decode",
+      "callback",
+      "panic in a function that cannot unwind",
+    ),
+  ] {
+    let dir = test_temp::TempDir::new("crash-abort");
+    let out = std::process::Command::new(std::env::current_exe().unwrap())
+      .args(["--exact", "child_that_aborts", "--nocapture"])
+      .env(CHILD, format!("{thread}:{kind}={}", dir.display()))
+      .output()
+      .unwrap();
+    assert!(!out.status.success(), "{thread} {kind}");
+    let report = crash::take_pending(&dir).unwrap_or_else(|| panic!("{thread} {kind}: no marker"));
+    let text = fs::read_to_string(report).unwrap();
+    assert!(
+      text.contains(&format!("Message: {told}")),
+      "{thread} {kind}: {text}"
+    );
+  }
 }

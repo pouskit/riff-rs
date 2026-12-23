@@ -11,8 +11,8 @@ use std::io::{self, Read, Seek, SeekFrom, Write};
 use std::panic;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
-use std::sync::atomic::{AtomicUsize, Ordering};
-use std::thread;
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::thread::{self, ThreadId};
 use std::time::SystemTime;
 
 const MARKER: &str = "crash-pending";
@@ -29,6 +29,10 @@ const REPORTS_PER_LAUNCH: usize = 3;
 const LINES_PER_LAUNCH: usize = 20;
 const KEPT_REPORTS: usize = 5;
 
+const CANNOT_UNWIND: &str = "panic in a function that cannot unwind";
+const IN_CLEANUP: &str = "panic in a destructor during cleanup";
+
+static ARMED: AtomicBool = AtomicBool::new(false);
 static PENDING: Mutex<Option<PathBuf>> = Mutex::new(None);
 
 struct Facts<'a> {
@@ -78,6 +82,7 @@ fn render(facts: &Facts, home: Option<&Path>) -> String {
 }
 
 struct Panic<'a> {
+  id: ThreadId,
   thread: &'a str,
   main: bool,
   location: &'a str,
@@ -186,23 +191,46 @@ struct Recorder {
   home: Option<PathBuf>,
   reports: AtomicUsize,
   lines: AtomicUsize,
+  /// Reports written by each thread. Only ever `try_lock`ed.
+  by_thread: Mutex<Vec<(ThreadId, String)>>,
+  /// The first cause keeps the marker.
+  marked: AtomicBool,
+  armed: &'static AtomicBool,
 }
 
 impl Recorder {
-  fn new(dir: PathBuf, home: Option<PathBuf>) -> Self {
+  fn new(dir: PathBuf, home: Option<PathBuf>, armed: &'static AtomicBool) -> Self {
     Self {
       dir,
       home,
       reports: AtomicUsize::new(0),
       lines: AtomicUsize::new(0),
+      by_thread: Mutex::new(Vec::new()),
+      marked: AtomicBool::new(false),
+      armed,
     }
   }
 
   /// Every I/O error is ignored.
   fn record(&self, panic: &Panic) {
     let now = jiff::Timestamp::try_from(SystemTime::now()).unwrap_or_default();
-    let report =
-      !is_caught(panic.thread) && self.reports.fetch_add(1, Ordering::Relaxed) < REPORTS_PER_LAUNCH;
+    // The process stops after these, whatever the thread.
+    let fatal = panic.message == CANNOT_UNWIND || panic.message == IN_CLEANUP;
+    let caught = !fatal && is_caught(panic.thread);
+    // A report already written by the thread that stops the process holds the cause.
+    let known = if fatal {
+      self.by_thread.try_lock().ok().and_then(|written| {
+        written
+          .iter()
+          .find(|(id, _)| *id == panic.id)
+          .map(|(_, name)| name.clone())
+      })
+    } else {
+      None
+    };
+    let report = known.is_none()
+      && !caught
+      && (self.reports.fetch_add(1, Ordering::Relaxed) < REPORTS_PER_LAUNCH || fatal);
     // Read before the `ERROR` line, which would repeat the report's own facts.
     let log = self.dir.join(APP_LOG);
     let log_lines = if report { log_tail(&log) } else { Vec::new() };
@@ -230,12 +258,19 @@ impl Recorder {
         Some(name)
       })
       .flatten();
-    // Only the main thread closes the application.
-    if panic.main && !is_caught(panic.thread) {
+    if let Some(name) = &written
+      && let Ok(mut by_thread) = self.by_thread.try_lock()
+    {
+      by_thread.push((panic.id, name.clone()));
+    }
+    // Only the main thread and an abort close the application.
+    if (panic.main || fatal)
+      && self.armed.load(Ordering::Relaxed)
       // Reports used up: the latest one is still worth offering.
-      if let Some(name) = written.or_else(|| report_names(&self.dir).pop()) {
-        let _ = fs::write(self.dir.join(MARKER), name);
-      }
+      && let Some(name) = known.or(written).or_else(|| report_names(&self.dir).pop())
+      && !self.marked.swap(true, Ordering::Relaxed)
+    {
+      let _ = fs::write(self.dir.join(MARKER), name);
     }
   }
 
@@ -260,13 +295,14 @@ impl Recorder {
 
 /// Chains a panic hook writing the report in `dir`, the log folder. The calling thread is the main one.
 pub fn install(dir: PathBuf) {
-  let recorder = Recorder::new(dir, dirs::home_dir());
+  let recorder = Recorder::new(dir, dirs::home_dir(), &ARMED);
   let main = thread::current().id();
   let previous = panic::take_hook();
   panic::set_hook(Box::new(move |info| {
     let current = thread::current();
     let payload = info.payload();
     recorder.record(&Panic {
+      id: current.id(),
       thread: current.name().unwrap_or("<unnamed>"),
       main: current.id() == main,
       location: &info.location().map(ToString::to_string).unwrap_or_default(),
@@ -278,6 +314,11 @@ pub fn install(dir: PathBuf) {
     });
     previous(info);
   }));
+}
+
+/// Confirms this is the main instance: from then on, a crash is told at the next launch.
+pub fn arm() {
+  ARMED.store(true, Ordering::Relaxed);
 }
 
 /// Report of the crash that closed the previous session, once. The marker is data: only the name of an existing
@@ -326,8 +367,15 @@ mod tests {
     PathBuf::from("/home/janedoe")
   }
 
+  static ARMED_FOR_TESTS: AtomicBool = AtomicBool::new(true);
+
+  fn recorder(dir: &Path) -> Recorder {
+    Recorder::new(dir.to_path_buf(), None, &ARMED_FOR_TESTS)
+  }
+
   fn panic_on(thread: &'static str, main: bool) -> Panic<'static> {
     Panic {
+      id: thread::current().id(),
       thread,
       main,
       location: "src/x.rs:1:2",
@@ -410,7 +458,7 @@ mod tests {
     let dir = TempDir::new("crash-unwritable");
     let file = dir.join("logs");
     fs::write(&file, b"a file").unwrap();
-    Recorder::new(file.clone(), None).record(&panic_on("main", true));
+    recorder(&file).record(&panic_on("main", true));
     assert_eq!(fs::read(&file).unwrap(), b"a file");
   }
 
@@ -424,7 +472,7 @@ mod tests {
     }
     log.extend_from_slice(b"INFO bad \xff byte\n");
     fs::write(dir.join(APP_LOG), &log).unwrap();
-    Recorder::new(dir.to_path_buf(), None).record(&Panic {
+    recorder(&dir).record(&Panic {
       message: "first\ntoken=abcdef",
       ..panic_on("worker", false)
     });
@@ -455,7 +503,7 @@ mod tests {
     for name in old.iter().map(String::as_str).chain(others) {
       fs::write(dir.join(name), b"x").unwrap();
     }
-    Recorder::new(dir.to_path_buf(), None).record(&panic_on("worker", false));
+    recorder(&dir).record(&panic_on("worker", false));
     let kept = reports(&dir);
     assert_eq!(kept.len(), 5);
     assert_eq!(kept[..4], old[1..]);
@@ -471,7 +519,7 @@ mod tests {
     for day in 1..=5 {
       fs::write(dir.join(format!("crash-2999010{day}-000000-000.txt")), b"x").unwrap();
     }
-    Recorder::new(dir.to_path_buf(), None).record(&panic_on("main", true));
+    recorder(&dir).record(&panic_on("main", true));
     let report = take_pending(&dir).expect("the new report is still there");
     assert!(fs::read_to_string(report).unwrap().contains("boom"));
     assert_eq!(reports(&dir).len(), 5);
@@ -480,7 +528,7 @@ mod tests {
   #[test]
   fn a_panic_loop_keeps_the_first_report_and_bounds_the_log() {
     let dir = TempDir::new("crash-loop");
-    let recorder = Recorder::new(dir.to_path_buf(), None);
+    let recorder = recorder(&dir);
     recorder.record(&Panic {
       message: "the first",
       ..panic_on("worker", false)
@@ -503,10 +551,84 @@ mod tests {
     assert_eq!(take_pending(&dir), Some(dir.join(&kept[2])));
   }
 
+  fn marked(dir: &Path) -> String {
+    fs::read_to_string(take_pending(dir).expect("marker")).unwrap()
+  }
+
+  #[test]
+  fn the_first_report_of_the_main_thread_keeps_the_marker() {
+    let dir = TempDir::new("crash-first");
+    let recorder = recorder(&dir);
+    recorder.record(&Panic {
+      message: "the cause",
+      ..panic_on("main", true)
+    });
+    recorder.record(&Panic {
+      message: "a later one",
+      ..panic_on("main", true)
+    });
+    assert!(marked(&dir).contains("Message: the cause"));
+  }
+
+  #[test]
+  fn a_panic_that_aborts_on_a_thread_with_a_report_marks_that_report() {
+    let dir = TempDir::new("crash-abort-known");
+    let recorder = recorder(&dir);
+    recorder.record(&Panic {
+      message: "the cause",
+      ..panic_on("worker", false)
+    });
+    assert!(!dir.join(MARKER).exists());
+    recorder.record(&Panic {
+      message: CANNOT_UNWIND,
+      ..panic_on("worker", false)
+    });
+    assert_eq!(reports(&dir).len(), 1);
+    assert!(marked(&dir).contains("Message: the cause"));
+  }
+
+  #[test]
+  fn a_panic_that_aborts_is_reported_whatever_the_thread_and_the_budget() {
+    for message in [CANNOT_UNWIND, IN_CLEANUP] {
+      let dir = TempDir::new("crash-abort-caught");
+      let recorder = recorder(&dir);
+      recorder.record(&panic_on("riff-audio-decode", false));
+      assert!(reports(&dir).is_empty());
+      recorder.record(&Panic {
+        message,
+        ..panic_on("riff-audio-decode", false)
+      });
+      assert!(marked(&dir).contains(&format!("Message: {message}")));
+    }
+  }
+
+  #[test]
+  fn an_instance_not_confirmed_as_the_main_one_reports_without_marker() {
+    static NOT_ARMED: AtomicBool = AtomicBool::new(false);
+    let dir = TempDir::new("crash-unarmed");
+    Recorder::new(dir.to_path_buf(), None, &NOT_ARMED).record(&panic_on("main", true));
+    assert_eq!(reports(&dir).len(), 1);
+    assert!(!dir.join(MARKER).exists());
+  }
+
+  #[test]
+  fn the_line_cut_at_the_start_of_the_tail_is_left_out() {
+    let dir = TempDir::new("crash-cut");
+    let mut log = vec![b'x'; 70_000];
+    log.push(b'\n');
+    for n in 0..10 {
+      log.extend_from_slice(format!("INFO line {n}\n").as_bytes());
+    }
+    fs::write(dir.join(APP_LOG), &log).unwrap();
+    let lines = log_tail(&dir.join(APP_LOG));
+    assert_eq!(lines.len(), 10, "{:.80}", lines[0]);
+    assert_eq!(lines[0], "INFO line 0");
+  }
+
   #[test]
   fn caught_panics_only_leave_a_log_line() {
     let dir = TempDir::new("crash-caught");
-    let recorder = Recorder::new(dir.to_path_buf(), None);
+    let recorder = recorder(&dir);
     for thread in ["plugin a.rhai", "riff-audio-decode", "riff-ytm-page"] {
       recorder.record(&panic_on(thread, false));
     }
@@ -523,7 +645,7 @@ mod tests {
   #[test]
   fn the_pending_report_is_given_once() {
     let dir = TempDir::new("crash-pending");
-    Recorder::new(dir.to_path_buf(), None).record(&panic_on("main", true));
+    recorder(&dir).record(&panic_on("main", true));
     let name = reports(&dir).remove(0);
     assert_eq!(take_pending(&dir), Some(dir.join(name)));
     assert_eq!(take_pending(&dir), None);

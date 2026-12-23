@@ -22,6 +22,17 @@ pub fn open_folder(path: &Path) {
   }
 }
 
+/// `\\?\C:\…` to `C:\…`: `explorer` may refuse the verbatim form, which `RIFF_DATA_DIR` can carry. Other verbatim
+/// paths (`UNC`, volumes) have no such short form.
+#[cfg(any(windows, test))]
+fn without_verbatim_prefix(path: &Path) -> &Path {
+  path
+    .to_str()
+    .and_then(|text| text.strip_prefix(r"\\?\"))
+    .filter(|rest| matches!(rest.as_bytes(), [drive, b':', ..] if drive.is_ascii_alphabetic()))
+    .map_or(path, Path::new)
+}
+
 /// An existing regular `.txt` file: nothing else is handed to the system.
 fn is_text_file(path: &Path) -> bool {
   path
@@ -41,7 +52,7 @@ pub fn open_text_file(path: &Path) -> bool {
     use std::os::windows::process::CommandExt;
     // Always quoted: `explorer` splits an unquoted path at its commas. A Windows path holds no quote.
     let mut quoted = std::ffi::OsString::from("\"");
-    quoted.push(path);
+    quoted.push(without_verbatim_prefix(path));
     quoted.push("\"");
     Command::new("explorer").raw_arg(quoted).spawn()
   };
@@ -182,6 +193,24 @@ mod tests {
 #[cfg(test)]
 mod text_file_tests {
   use super::*;
+
+  #[test]
+  fn the_verbatim_prefix_is_removed_before_a_drive_letter_only() {
+    for (path, expected) in [
+      (r"\\?\C:\Users\a\crash.txt", r"C:\Users\a\crash.txt"),
+      (r"\\?\d:\x.txt", r"d:\x.txt"),
+      (r"\\?\UNC\server\share\x.txt", r"\\?\UNC\server\share\x.txt"),
+      (r"\\?\Volume{0}\x.txt", r"\\?\Volume{0}\x.txt"),
+      (r"C:\x.txt", r"C:\x.txt"),
+      (r"\\?\", r"\\?\"),
+    ] {
+      assert_eq!(
+        without_verbatim_prefix(Path::new(path)),
+        Path::new(expected),
+        "{path}"
+      );
+    }
+  }
 
   #[test]
   fn only_an_existing_text_file_is_opened() {
