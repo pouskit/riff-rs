@@ -11,6 +11,7 @@ use riff_audio::dsp::hq::{HqEngine, HqSettings};
 use riff_audio::dsp::waveshaper::Oversample;
 use riff_audio::dsp::{Chain, ChainConfig};
 use riff_audio::mixer::{Mixer, MixerCommand, MixerControls, voice_channel};
+use riff_audio::output::render_guarded;
 
 // Thread-local flag and counter: the tests run in parallel in the same process,
 // a global counter would mix the allocations (and the reset) of one with those of another.
@@ -281,4 +282,22 @@ fn mixer_render_through_every_command_seek_underrun_and_end_does_not_allocate() 
   let count = count_allocations(|| mixer.render(&mut left, &mut right));
   assert_eq!(count, 0, "allocations on voice removal");
   assert!(trash.pop().is_ok());
+}
+
+#[test]
+fn the_panic_guard_of_the_callback_does_not_allocate() {
+  let mut output = vec![0.0f32; 960];
+  let mut broken = false;
+  let count = count_allocations(|| {
+    for _ in 0..64 {
+      render_guarded(
+        &mut output,
+        &mut broken,
+        |output| output.fill(0.25),
+        || unreachable!("no panic"),
+      );
+    }
+  });
+  assert_eq!(count, 0, "allocations in the guard");
+  assert!(!broken);
 }

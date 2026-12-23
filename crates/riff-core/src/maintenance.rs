@@ -54,9 +54,12 @@ pub fn clear_cache() {
 }
 
 /// Replaces the home folder, whose name is often that of the person, whatever its case and separators.
-fn hide_home(text: &str, home: &Path) -> String {
+#[must_use]
+pub fn hide_home(text: &str, home: &Path) -> String {
   let parts: Vec<String> = home
     .to_string_lossy()
+    // A final separator would make the folder name empty.
+    .trim_end_matches(['/', '\\'])
     .split(['/', '\\'])
     .map(regex::escape)
     .collect();
@@ -173,5 +176,12 @@ mod tests {
     let other = r"C:\Users\Jane (Doe)2\x";
     assert_eq!(hide_home(other, home), other);
     assert_eq!(hide_home("/home/jane", Path::new("/home/jane")), label);
+    for trailing in ["/home/jane/", r"/home/jane\\"] {
+      assert_eq!(
+        hide_home("in /home/jane/a", Path::new(trailing)),
+        format!("in {label}/a"),
+        "{trailing}"
+      );
+    }
   }
 }

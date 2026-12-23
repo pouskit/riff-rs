@@ -151,7 +151,7 @@ fn open(place: Place) -> Result<Open, PageError> {
   let (sender, events) = tokio::sync::mpsc::unbounded_channel();
   let thread_shared = Arc::clone(&shared);
   std::thread::Builder::new()
-    .name("riff-ytm-page".into())
+    .name(super::YTM_PAGE_THREAD.into())
     .spawn(move || {
       let result = catch_unwind(AssertUnwindSafe(|| {
         win32::run(place, profile_dir(), &thread_shared, &inbox, &sender)

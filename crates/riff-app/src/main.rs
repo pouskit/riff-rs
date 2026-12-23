@@ -66,6 +66,7 @@ fn main() -> iced::Result {
     std::process::exit(cli::run());
   }
   init_tracing();
+  riff_app::crash::install(paths::log_dir());
   match &adoption {
     riff_core::adopt::Adoption::Skipped => {}
     riff_core::adopt::Adoption::Done {
@@ -85,6 +86,14 @@ fn main() -> iced::Result {
   }) {
     if let Outcome::Exit(code) = startup::acquire(&raw_args) {
       std::process::exit(code);
+    }
+    // Not for a second instance: the crash notice belongs to the main one.
+    if !riff_app::system::startup::secondary() {
+      if let Some(report) = riff_app::crash::take_pending(&paths::log_dir()) {
+        riff_app::crash::set_pending(report);
+      }
+      // After the previous marker is read: from here, a crash of this run is told at the next one.
+      riff_app::crash::arm();
     }
     // Main instance only: a moved executable takes its place again in session startup.
     autostart::refresh_at_launch();

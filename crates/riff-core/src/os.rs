@@ -22,6 +22,47 @@ pub fn open_folder(path: &Path) {
   }
 }
 
+/// `\\?\C:\…` to `C:\…`: `explorer` may refuse the verbatim form, which `RIFF_DATA_DIR` can carry. Other verbatim
+/// paths (`UNC`, volumes) have no such short form.
+#[cfg(any(windows, test))]
+fn without_verbatim_prefix(path: &Path) -> &Path {
+  path
+    .to_str()
+    .and_then(|text| text.strip_prefix(r"\\?\"))
+    .filter(|rest| matches!(rest.as_bytes(), [drive, b':', ..] if drive.is_ascii_alphabetic()))
+    .map_or(path, Path::new)
+}
+
+/// An existing regular `.txt` file: nothing else is handed to the system.
+fn is_text_file(path: &Path) -> bool {
+  path
+    .extension()
+    .is_some_and(|extension| extension.eq_ignore_ascii_case("txt"))
+    && fs::metadata(path).is_ok_and(|meta| meta.is_file())
+}
+
+/// Opens an existing text file with the system's editor. `false`: refused or not started.
+#[must_use]
+pub fn open_text_file(path: &Path) -> bool {
+  if !is_text_file(path) {
+    return false;
+  }
+  #[cfg(target_os = "windows")]
+  let spawned = {
+    use std::os::windows::process::CommandExt;
+    // Always quoted: `explorer` splits an unquoted path at its commas. A Windows path holds no quote.
+    let mut quoted = std::ffi::OsString::from("\"");
+    quoted.push(without_verbatim_prefix(path));
+    quoted.push("\"");
+    Command::new("explorer").raw_arg(quoted).spawn()
+  };
+  #[cfg(target_os = "macos")]
+  let spawned = Command::new("open").arg("-t").arg(path).spawn();
+  #[cfg(all(not(target_os = "windows"), not(target_os = "macos")))]
+  let spawned = Command::new("xdg-open").arg(path).spawn();
+  spawned.is_ok()
+}
+
 pub fn is_allowed_external_url(u: &str) -> bool {
   let lower = u.trim().to_ascii_lowercase();
   lower.starts_with("https://accounts.spotify.com/")
@@ -146,5 +187,42 @@ mod tests {
     }
     let long = format!("https://support.google.com/{}", "a".repeat(2048));
     assert_eq!(openable_https(&long), None);
+  }
+}
+
+#[cfg(test)]
+mod text_file_tests {
+  use super::*;
+
+  #[test]
+  fn the_verbatim_prefix_is_removed_before_a_drive_letter_only() {
+    for (path, expected) in [
+      (r"\\?\C:\Users\a\crash.txt", r"C:\Users\a\crash.txt"),
+      (r"\\?\d:\x.txt", r"d:\x.txt"),
+      (r"\\?\UNC\server\share\x.txt", r"\\?\UNC\server\share\x.txt"),
+      (r"\\?\Volume{0}\x.txt", r"\\?\Volume{0}\x.txt"),
+      (r"C:\x.txt", r"C:\x.txt"),
+      (r"\\?\", r"\\?\"),
+    ] {
+      assert_eq!(
+        without_verbatim_prefix(Path::new(path)),
+        Path::new(expected),
+        "{path}"
+      );
+    }
+  }
+
+  #[test]
+  fn only_an_existing_text_file_is_opened() {
+    let dir = crate::test_temp::TempDir::new("open-text");
+    let text = dir.join("report.txt");
+    fs::write(&text, b"x").unwrap();
+    fs::write(dir.join("tool.exe"), b"x").unwrap();
+    fs::create_dir(dir.join("folder.txt")).unwrap();
+    assert!(is_text_file(&text));
+    for refused in ["tool.exe", "folder.txt", "missing.txt"] {
+      assert!(!is_text_file(&dir.join(refused)), "{refused}");
+      assert!(!open_text_file(&dir.join(refused)), "{refused}");
+    }
   }
 }

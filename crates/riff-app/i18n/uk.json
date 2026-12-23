@@ -1,4 +1,10 @@
 {
+ "Sound stopped working. Restart Riff.": "Звук перестав працювати. Перезапустіть Riff.",
+ "Riff closed unexpectedly last time": "Минулого разу Riff несподівано закрився",
+ "The crash report stays on this PC. Nothing is sent.": "Звіт про збій залишається на цьому ПК. Нічого не надсилається.",
+ "Open report": "Відкрити звіт",
+ "Open last crash report": "Відкрити останній звіт про збій",
+ "Crash report not found": "Звіт про збій не знайдено",
  "Choose another version": "Вибрати іншу версію",
  "Automatic": "Автоматично",
  "Current choice": "Поточний вибір",

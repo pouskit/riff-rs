@@ -15,7 +15,7 @@ pub mod waveform;
 
 pub use dsp::eq::EqGains;
 pub use dsp::hq::{HqEngine, HqSettings};
-pub use engine::{Engine, EngineConfig, Event};
+pub use engine::{DECODE_THREAD, Engine, EngineConfig, Event};
 pub use output::DeviceInfo;
 pub use source::{RangeFetcher, SegmentFetcher, Segmented, Source};
 use tempo::TempoParams;
@@ -66,6 +66,9 @@ impl AudioSettings {
 pub enum AudioError {
   #[error("no audio output device")]
   NoDevice,
+  /// The control thread is gone, or the output kept dying as soon as it opened.
+  #[error("the audio engine stopped")]
+  Stopped,
   #[error("output stream: {0}")]
   Stream(String),
   #[error("source: {0}")]

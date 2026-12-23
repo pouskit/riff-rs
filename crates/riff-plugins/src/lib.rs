@@ -17,7 +17,7 @@ pub use api::{
 pub use consent::{Consent, ConsentChange, ConsentState};
 pub use host::PluginHost;
 pub use manifest::{Manifest, ManifestError, Permission, PluginSource};
-pub use runtime::threads_spawned;
+pub use runtime::{THREAD_PREFIX, threads_spawned};
 pub use sandbox::{CompileError, compile};
 pub use store::{PluginEntry, PluginKind, Scan};
 

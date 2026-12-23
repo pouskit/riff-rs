@@ -1139,11 +1139,20 @@ fn about_row<'a>(app: &'a App, p: Palette, entry: &'static Entry) -> Option<Elem
         manage(ManageMessage::CopyDiagnostics),
       )],
     )),
-    "Logs" => Some(icon_row_plain(
-      p,
-      column![name(p, app.i18n.t("Logs"))],
-      vec![outline("Open logs folder", manage(ManageMessage::OpenLogs))],
-    )),
+    "Logs" => {
+      let mut actions = vec![outline("Open logs folder", manage(ManageMessage::OpenLogs))];
+      if app.ui.manage.storage.crash_report {
+        actions.push(outline(
+          "Open last crash report",
+          manage(ManageMessage::OpenCrashReport(None)),
+        ));
+      }
+      Some(icon_row_plain(
+        p,
+        column![name(p, app.i18n.t("Logs"))],
+        actions,
+      ))
+    }
     _ => None,
   }
 }

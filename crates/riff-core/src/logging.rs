@@ -19,27 +19,29 @@ pub fn redact(message: &str) -> String {
   static NETSCAPE: OnceLock<Regex> = OnceLock::new();
   static SHARE: OnceLock<Regex> = OnceLock::new();
   // A header value runs to the end of the line or JSON string: `Bearer x`, `SID=a; HSID=b`.
+  // `Debug` output is covered too: escaped quotes (`\"`), `Some("x")`, `String("x")`, a literal `\n` before the name.
   let headers = HEADERS.get_or_init(|| {
-    Regex::new(r#"(?i)\b(authorization|cookie)(["']?\s*(?:[:=]|%3D)\s*["']?)[^"\r\n]+"#)
+    Regex::new(r#"(?i)(\b|\\[rnt])(authorization|cookie)((?:\\*["'])?\s*(?:[:=]|%3D)\s*(?:(?:Some|String)\(\s*)*(?:\\*["'])?)[^"\r\n]+"#)
       .expect("regex")
   });
   // Any name ending in token, secret or API key, plus `code`, `sk`, `password`, `api_sig`, `deeplKey`.
   // `%3F`, `%26`, `%3D`: encoded `?`, `&`, `=`, when a URL is itself passed as a parameter.
   let fields = FIELDS.get_or_init(|| {
-    Regex::new(r#"(?i)(\b|%3F|%26)([\w-]*(?:token|secret|api_?key)|deepl_?key|code|sk|password|api_sig)(["']?\s*(?:[:=]|%3D)\s*["']?)[^&\s"',;})]+"#)
+    Regex::new(r#"(?i)(\b|%3F|%26|\\[rnt])([\w-]*(?:token|secret|api_?key)|deepl_?key|code|sk|password|api_sig)((?:\\*["'])?\s*(?:[:=]|%3D)\s*(?:(?:Some|String)\(\s*)*(?:\\*["'])?)[^&\s"',;})]+"#)
       .expect("regex")
   });
   // A `cookies.txt` line (domain, flag, path, secure, expiry, name, then the value): the value is masked.
+  // The separator is a tab, or the `\t` that `Debug` writes for it.
   let netscape = NETSCAPE.get_or_init(|| {
     Regex::new(
-      r"(?i)((?:#HttpOnly_)?[^\s]*\t(?:TRUE|FALSE)\t[^\t\r\n]*\t(?:TRUE|FALSE)\t-?\d+\t[^\t\r\n]*\t)[^\r\n]+",
+      r"(?i)((?:#HttpOnly_)?[^\s]*?(?:\t|\\+t)(?:TRUE|FALSE)(?:\t|\\+t)[^\t\r\n]*?(?:\t|\\+t)(?:TRUE|FALSE)(?:\t|\\+t)-?\d+(?:\t|\\+t)[^\t\r\n]*?(?:\t|\\+t))[^\r\n]+",
     )
     .expect("regex")
   });
   let share =
     SHARE.get_or_init(|| Regex::new(r"(?i)(soundcloud\.[^\s]*/s-)[\w-]+").expect("regex"));
   let masked = netscape.replace_all(message, "$1***");
-  let masked = headers.replace_all(&masked, "$1$2***");
+  let masked = headers.replace_all(&masked, "$1$2$3***");
   // Share token of a private SoundCloud link, which may be typed without a scheme.
   let masked = share.replace_all(&masked, "$1***");
   fields.replace_all(&masked, "$1$2$3***").into_owned()
@@ -49,17 +51,44 @@ pub fn redact(message: &str) -> String {
 #[must_use]
 pub fn redact_urls(message: &str) -> String {
   static URLS: OnceLock<Regex> = OnceLock::new();
-  let urls = URLS.get_or_init(|| {
-    Regex::new(r#"(?i)\b([a-z][a-z0-9+.-]*)://([^/?#\s"'<>)\]]*)[^\s"'<>)\]]*"#).expect("regex")
-  });
+  let urls =
+    URLS.get_or_init(|| Regex::new(r#"(?i)\b([a-z][a-z0-9+.-]*)://([^\s"<>]*)"#).expect("regex"));
   urls
     .replace_all(message, |caps: &regex::Captures| {
+      let (url, closing) = split_closing_punctuation(&caps[2]);
+      let authority = url.split(['/', '?', '#']).next().unwrap_or(url);
       // What precedes `@` is a credential: never written.
-      let authority = &caps[2];
       let host = authority.rsplit('@').next().unwrap_or(authority);
-      format!("{}://{host}/…", caps[1].to_ascii_lowercase())
+      format!("{}://{host}/…{closing}", caps[1].to_ascii_lowercase())
     })
     .into_owned()
+}
+
+/// Splits off the punctuation that closes the sentence around a URL. A bracket opened inside the URL stays in it.
+fn split_closing_punctuation(url: &str) -> (&str, &str) {
+  // Counted once: a hostile URL may end with thousands of brackets.
+  let unmatched = |close: char, open: char| {
+    let opened = url.matches(open).count();
+    url.matches(close).count().saturating_sub(opened)
+  };
+  let (mut round, mut square) = (unmatched(')', '('), unmatched(']', '['));
+  let end = url
+    .char_indices()
+    .rev()
+    .find(|&(_, last)| match last {
+      ')' if round > 0 => {
+        round -= 1;
+        false
+      }
+      ']' if square > 0 => {
+        square -= 1;
+        false
+      }
+      '\'' | '.' | ',' | ';' | ':' | '!' | '}' => false,
+      _ => true,
+    })
+    .map_or(0, |(at, last)| at + last.len_utf8());
+  url.split_at(end)
 }
 
 pub fn log_entry(level: &str, message: &str) {
@@ -239,6 +268,52 @@ mod tests {
       redact("music.youtube.com\tFALSE\t/\tFALSE\t0\tPREF\tv\r\nnext"),
       "music.youtube.com\tFALSE\t/\tFALSE\t0\tPREF\t***\r\nnext"
     );
+  }
+
+  #[test]
+  fn secrets_formatted_with_debug_are_masked() {
+    for message in [
+      format!(r#""{{\"access_token\":\"{SECRET}\"}}""#),
+      format!(r#"{{\\\"refresh_token\\\":\\\"{SECRET}\\\"}}"#),
+      format!(r#"{{\"Authorization\":\"Bearer {SECRET}\"}}"#),
+      format!(r#"access_token: Some("{SECRET}")"#),
+      format!(r#""token": String("{SECRET}")"#),
+      format!(r#"authorization: Some("Bearer {SECRET}")"#),
+      format!(r#"password: Some(String(\"{SECRET}\"))"#),
+      format!(r#"body: "a\r\nCookie: SID={SECRET}\r\n""#),
+      format!(r#"body: "a\npassword={SECRET}""#),
+      format!(r#""bad jar: .youtube.com\tTRUE\t/\tTRUE\t1893456000\tSID\t{SECRET}""#),
+      format!(r#"#HttpOnly_.youtube.com\\tTRUE\\t/\\tTRUE\\t0\\tSID\\t{SECRET}"#),
+    ] {
+      let out = redact(&message);
+      assert!(!out.contains(SECRET), "leak: {message} -> {out}");
+      assert!(out.contains("***"), "{out}");
+    }
+  }
+
+  /// A server can answer with such a URL: the time must stay proportional to its length.
+  #[test]
+  fn a_url_ending_with_many_brackets_is_reduced_quickly() {
+    let closing = ")".repeat(20_000);
+    let started = std::time::Instant::now();
+    let out = redact_urls(&format!("https://h/p?sig=X{closing}"));
+    assert!(started.elapsed() < std::time::Duration::from_secs(2));
+    assert_eq!(out, format!("https://h/…{closing}"));
+  }
+
+  #[test]
+  fn a_url_with_punctuation_is_reduced_whole() {
+    for (message, expected) in [
+      ("https://h/it's?sig=X", "https://h/…"),
+      ("GET https://h/a(b)c?sig=X failed", "GET https://h/… failed"),
+      ("'https://h/a[0]?sig=X'.", "'https://h/…'."),
+      ("(see https://h/p?sig=X), then", "(see https://h/…), then"),
+      ("http://[::1]:80/p?sig=X", "http://[::1]:80/…"),
+      ("[http://[::1]]", "[http://[::1]/…]"),
+      ("https://u:p'w)@h/x", "https://h/…"),
+    ] {
+      assert_eq!(redact_urls(message), expected, "{message}");
+    }
   }
 
   #[test]

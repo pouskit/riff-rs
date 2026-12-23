@@ -1239,6 +1239,7 @@ impl App {
       }
       AudioEvent::Ended => self.track_ended(),
       AudioEvent::Error(AudioError::NoDevice) => self.device_lost(),
+      AudioEvent::Error(AudioError::Stopped) => self.sound_stopped(),
       AudioEvent::DeviceChanged(device) => {
         self.playback.apply(AudioEvent::DeviceChanged(device));
         self.device_back()
@@ -1361,6 +1362,19 @@ impl App {
     self.playback.is_playing = false;
     vec![
       toast_effect_kind("No audio output device", ToastKind::Error),
+      self.state_effect(false),
+    ]
+  }
+
+  /// The audio engine is gone: nothing is retried nor skipped, which would loop through the queue.
+  fn sound_stopped(&mut self) -> Vec<Effect> {
+    self.playback.apply(AudioEvent::Error(AudioError::Stopped));
+    self.playback.resume_on_device = false;
+    self.playback.is_playing = false;
+    self.playback.buffering = false;
+    self.player.loading = false;
+    vec![
+      toast_effect_kind("Sound stopped working. Restart Riff.", ToastKind::Error),
       self.state_effect(false),
     ]
   }

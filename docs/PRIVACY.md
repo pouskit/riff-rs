@@ -57,6 +57,9 @@ In Riff (native)'s data directory (`%LOCALAPPDATA%\Riff (natif)` on Windows, `~/
 - Your library, favorites, history, and settings (JSON files in the data directory), and downloaded tracks.
 - `listen-stats.json`: for up to 2000 tracks, title, artist, ID, platform, duration, number of listens and early skips, and their dates. It is built from what you actually hear, never sent anywhere, and not included in the account export. "Clear history" empties it; deleting the file while Riff is closed only makes it start again from the history.
 
+## Crash reports
+If Riff crashes (a Rust panic), it writes `crash-<date>.txt` in the `logs` folder of its data directory: app version, system, thread, error message, stack trace and the last 60 lines of the application log. URLs are reduced to their host, secrets are masked and your home folder is replaced, as in the logs; a file or playlist name quoted by an error can remain, so read the report before sharing it. Reports are never sent anywhere. Only the 5 most recent are kept; delete them from that folder (Settings, About, "Open logs folder"). A stack overflow, a fault inside a graphics driver or a forced close writes no report.
+
 ## Tools and updates
 - `yt-dlp -U`: enabled by default (`ytdlpAutoUpdate`), at most one check every 24 h against GitHub, only if `yt-dlp` is the binary Riff installed in its `bin` directory. Can be disabled in Settings, Advanced.
 - `yt-dlp` and ffmpeg are only downloaded if you click "Download" (Settings, "Required tools").
