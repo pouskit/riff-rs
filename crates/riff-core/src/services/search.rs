@@ -650,7 +650,7 @@ const YTM_SEARCH_BUDGET: Duration = Duration::from_secs(8);
 /// Cap on a `search` or `browse` response body: a page of 100 tracks with their menus.
 const MAX_RESPONSE_BYTES: u64 = 4 * 1024 * 1024;
 
-enum YtmFailure {
+pub(super) enum YtmFailure {
   /// An HTTP response arrived, none of them usable.
   Refused,
   Offline,
@@ -691,7 +691,7 @@ pub(crate) async fn ytm_browse_request(core: &Core, id: &str) -> Option<Value> {
 }
 
 // YouTube refuses per address family: on 403 or 429, one retry from the other one, proxy still in the way.
-async fn ytm_post(
+pub(super) async fn ytm_post(
   core: &Core,
   url: &str,
   payload: &Value,

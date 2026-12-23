@@ -268,7 +268,6 @@
  "Blocked items are hidden from recommendations and auto-skipped": "Les éléments bloqués sont masqués des recommandations et passés automatiquement",
  "Automatically save High Quality, effects and the active preset": "Enregistrer automatiquement la haute qualité, les effets et le préréglage actif",
  "How the active line moves": "Façon dont la ligne active se déplace",
- "Preferred lyrics provider with automatic fallback": "Fournisseur de paroles préféré, avec repli automatique",
  "Source for karaoke word timings": "Source du minutage des mots en karaoké",
  "How the active line is highlighted in Word mode": "Façon dont la ligne active est mise en évidence en mode mot",
  "Shows albums in search results": "Affiche les albums dans les résultats de recherche",
@@ -681,7 +680,6 @@
  "Reset to track art": "Revenir à la pochette du titre",
  "Lyrics animation": "Animation des paroles",
  "Lyrics animation speed": "Vitesse d'animation des paroles",
- "Lyrics source": "Source des paroles",
  "Word-by-word source": "Source mot à mot",
  "Word mode style": "Style du mode mot",
  "Gradient tightness": "Netteté du dégradé",
@@ -1055,5 +1053,10 @@
  "Imported 1 song from Google Takeout.": "1 titre importé depuis Google Takeout.",
  "Imported {count} songs from Google Takeout.": "{count} titres importés depuis Google Takeout.",
  "socks5://127.0.0.1:10808 or http://user:pass@ip:port": "socks5://127.0.0.1:10808 ou http://utilisateur:motdepasse@ip:port",
- "{n} monthly listeners": "{n} auditeurs mensuels"
+ "{n} monthly listeners": "{n} auditeurs mensuels",
+ "Lyrics: {name}": "Paroles : {name}",
+ "Match app background": "Copier le fond de l'app",
+ "Immersive": "Immersif",
+ "Background brightness": "Luminosité du fond",
+ "Panel opacity": "Opacité des panneaux"
 }

@@ -151,7 +151,7 @@
  "Translation language": "Язык перевода",
  "Auto-translate": "Автоперевод",
  "Lyrics animation": "Анимация текста песен",
- "Lyrics source": "Источник текста песен",
+ "Lyrics: {name}": "Текст: {name}",
  "Clear cache": "Очистить кэш",
  "Music folder": "Папка с музыкой",
  "Download folder": "Папка загрузок",
@@ -542,5 +542,11 @@
  "EP": "EP",
  "Playlist": "Плейлист",
  "Retry": "Повторить",
- "{n} listeners": "Слушателей: {n}"
+ "{n} listeners": "Слушателей: {n}",
+ "Match app background": "Как фон приложения",
+ "Immersive": "Иммерсивный",
+ "Configure": "Настроить",
+ "Blur": "Размытие",
+ "Background brightness": "Яркость фона",
+ "Panel opacity": "Непрозрачность панелей"
 }

@@ -30,11 +30,15 @@ use riff_app::lyrics::update::LyricsMessage;
 use riff_app::manage::{FolderKind, ImportKind, ImportMode, ManageMessage};
 use riff_app::prefs::{Category, SettingsMessage};
 use riff_app::screens::Screen;
+use riff_app::settings::ThemeMode;
+use riff_app::theme::cover::source_from_image;
 use riff_app::theme::fonts::UiFont;
 use riff_app::ui::{HomeRow, ReplyTag, SearchFilter, TrackCommand, UiMessage};
 use riff_app::user_data::{SavedAlbum, SongMixes, Track};
+use riff_app::visuals::blur;
 use std::collections::BTreeSet;
 use std::path::Path;
+use std::sync::Arc;
 use std::time::Duration;
 
 #[path = "support/drive.rs"]
@@ -1613,4 +1617,140 @@ fn french() {
   f.driver.escape();
 
   assert!(f.english.is_empty(), "still in English: {:#?}", f.english);
+}
+
+/// Cover in two vertical halves, `side` pixels wide.
+fn two_tone(side: u32, left: [u8; 3], right: [u8; 3]) -> Vec<u8> {
+  let mut rgba = Vec::with_capacity((side * side * 4) as usize);
+  for _ in 0..side {
+    for x in 0..side {
+      let [r, g, b] = if x < side / 2 { left } else { right };
+      rgba.extend_from_slice(&[r, g, b, 255]);
+    }
+  }
+  rgba
+}
+
+/// Gives the current track the immersive canvas of this cover, as the blur worker would, and waits for the fade.
+fn immersive_backdrop(d: &mut Driver, left: [u8; 3], right: [u8; 3]) {
+  const SIDE: u32 = 320;
+  let key = d.app.immersive_bg_key().expect("immersive key");
+  let canvas = blur::compute(SIDE, SIDE, &two_tone(SIDE, left, right), &key).expect("canvas");
+  d.send(Message::BlurReady(key, Some(Arc::new(canvas))));
+  // In the app, the layers follow every message: here the crossfade is started, then ended, by hand.
+  d.app.sync_layers(d.app.now);
+  d.advance(SETTLE);
+  d.app.sync_layers(d.app.now);
+}
+
+/// Full-resolution pixels of the whole window.
+fn pixels(d: &mut Driver, name: &str) -> image::RgbaImage {
+  let path = d.snap_crop(name, Rectangle::with_size(SIZE));
+  image::open(path).expect("snapshot").to_rgba8()
+}
+
+/// Fails on each point whose colour does not follow the backdrop: an opaque fill covers it there. The theme stays the
+/// same, only the canvas changes.
+fn assert_see_through(d: &mut Driver, name: &str, points: &[(f32, f32)]) {
+  immersive_backdrop(d, [220, 30, 30], [220, 30, 30]);
+  let red = pixels(d, &format!("{name}-over-red"));
+  immersive_backdrop(d, [30, 60, 220], [30, 60, 220]);
+  let blue = pixels(d, &format!("{name}-over-blue"));
+  let opaque: Vec<_> = points
+    .iter()
+    .filter(|(x, y)| red.get_pixel(*x as u32, *y as u32) == blue.get_pixel(*x as u32, *y as u32))
+    .collect();
+  assert!(opaque.is_empty(), "{name}: opaque at {opaque:?}");
+}
+
+#[test]
+#[ignore]
+fn immersive_surfaces() {
+  let mut d = Driver::new("immersive_surfaces", drive_app());
+  d.send(Message::SetThemeMode(ThemeMode::Immersive));
+  d.leave();
+  // Page, sidebar, playback bar.
+  assert_see_through(
+    &mut d,
+    "home",
+    &[(800.0, 930.0), (135.0, 700.0), (320.0, 1070.0)],
+  );
+  d.click_id("bar-expand");
+  d.advance(SETTLE);
+  d.hover(NEUTRAL);
+  // Expanded player: its margin, its queue card, its bar.
+  assert_see_through(
+    &mut d,
+    "expanded",
+    &[(20.0, 500.0), (1240.0, 870.0), (400.0, 960.0)],
+  );
+}
+
+/// Theme and canvas of a two-tone cover, as playing it would set them.
+fn immersive_cover(d: &mut Driver, left: [u8; 3], right: [u8; 3]) {
+  const SIDE: u32 = 128;
+  let mut png = std::io::Cursor::new(Vec::new());
+  image::RgbaImage::from_raw(SIDE, SIDE, two_tone(SIDE, left, right))
+    .expect("cover")
+    .write_to(&mut png, image::ImageFormat::Png)
+    .expect("png");
+  let source = source_from_image(&png.into_inner()).expect("colour");
+  d.send(Message::CoverColor(source));
+  immersive_backdrop(d, left, right);
+}
+
+#[test]
+#[ignore]
+fn immersive() {
+  let small = Size::new(1280.0, 720.0);
+  let answer = recorded(include_str!(
+    "../../riff-core/tests/fixtures/ytm_search_all-artist.json"
+  ));
+  let mut d = Driver::new("immersive", drive_app());
+  d.send(Message::SetThemeMode(ThemeMode::Immersive));
+  for (cover, left, right) in [
+    ("light", [255, 255, 255], [255, 230, 0]),
+    ("dark", [26, 16, 48], [10, 42, 48]),
+  ] {
+    let full = |d: &mut Driver, name: &str| {
+      d.leave();
+      d.advance(SETTLE);
+      d.snap_crop(&format!("{cover}-{name}"), Rectangle::with_size(SIZE));
+    };
+    let both = |d: &mut Driver, name: &str| {
+      full(d, name);
+      d.resize(small);
+      d.advance(SETTLE);
+      d.snap_crop(&format!("{cover}-{name}-720"), Rectangle::with_size(small));
+      d.resize(SIZE);
+      d.advance(SETTLE);
+    };
+    d.send(Message::Navigate(Screen::Home));
+    immersive_cover(&mut d, left, right);
+    both(&mut d, "home");
+
+    d.send(Message::Ui(UiMessage::OpenPlaylist("pl-1".to_string())));
+    d.advance(SETTLE);
+    both(&mut d, "playlist");
+
+    search_for(&mut d, "daft punk");
+    search_reply(&mut d, SearchFilter::All, answer.clone());
+    full(&mut d, "search");
+
+    d.send(Message::Navigate(Screen::Home));
+    d.advance(SETTLE);
+    open_settings(&mut d);
+    d.advance(SETTLE);
+    d.click_text("Theme");
+    d.advance(SETTLE);
+    full(&mut d, "settings-theme");
+    // The first "Configure" is the one of the theme mode row; the wallpaper row has its own below.
+    d.click_text_nth("Configure", 0);
+    assert!(d.app.ui.prefs.immersive_open);
+    d.advance(SETTLE);
+    full(&mut d, "settings-configure");
+    d.click_text_nth("Configure", 0);
+    d.click_id("settings-close");
+    d.advance(SETTLE);
+  }
 }
