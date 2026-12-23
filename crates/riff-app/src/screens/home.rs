@@ -1271,8 +1271,8 @@ fn quick_section<'a>(app: &'a App, roles: Roles) -> Element<'a, Message> {
   }
   section(
     roles,
-    icons::SECTION_HOME,
-    app.i18n.t("Home"),
+    icons::HISTORY,
+    app.i18n.t("Jump back in"),
     None,
     grid.into(),
     false,
