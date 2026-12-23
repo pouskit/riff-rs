@@ -23,7 +23,7 @@ use crate::window::{Action, MINI_SIZE};
 use iced::alignment::{Horizontal, Vertical};
 use iced::widget::text::{LineHeight, Span};
 use iced::widget::{
-  button, canvas, column, container, image, mouse_area, rich_text, row, space, stack, text,
+  Stack, button, canvas, column, container, image, mouse_area, rich_text, row, space, stack, text,
 };
 use iced::{Background, Color, Element, Fill, Font, Padding, Theme, border};
 
@@ -73,17 +73,35 @@ pub fn view(app: &App) -> Element<'_, Message> {
   let roles = Roles::of(app);
   let size = app.window.size.unwrap_or(MINI_SIZE);
   let metrics = compact::Metrics::of(size.width, size.height);
+  let immersive = app.immersive_active();
   let page = column![
     titlebar(app, roles),
     playbar(app, roles, &metrics, size.height)
   ]
   .width(Fill)
   .height(Fill);
-  let content = container(page)
-    .width(Fill)
-    .height(Fill)
-    .style(move |_| container::Style::default().background(roles.page));
-  crate::window::frame(content.into(), app.window.is_maximized, Message::Chrome)
+  let content = container(page).width(Fill).height(Fill).style(move |_| {
+    if immersive {
+      container::Style::default()
+    } else {
+      container::Style::default().background(roles.page)
+    }
+  });
+  let ticker_on = app.main_ticker();
+  let root: Element<'_, Message> = if immersive || ticker_on {
+    let mut layers = Stack::new().width(Fill).height(Fill);
+    if immersive {
+      layers = layers.push(super::backdrop::immersive_layer(app));
+    }
+    layers = layers.push(content);
+    if ticker_on {
+      layers = layers.push(crate::app::ticker());
+    }
+    layers.into()
+  } else {
+    content.into()
+  };
+  crate::window::frame(root, app.window.is_maximized, Message::Chrome)
 }
 
 /// Title bar button (`.titlebar-btn.win-btn`): background on hover only, red for close.
@@ -358,6 +376,7 @@ fn cover<'a>(app: &App, roles: Roles, track: &Track, side: f32) -> Element<'a, M
     0.0
   };
   let hover = app.visuals.shape.hover_progress;
+  let immersive = app.immersive_active();
   let program = ShapeCover {
     radii: shape_radii(&app.visuals.shape, &PROFILES),
     rotation: app.visuals.shape.rotation,
@@ -372,6 +391,7 @@ fn cover<'a>(app: &App, roles: Roles, track: &Track, side: f32) -> Element<'a, M
     unit: side / crate::visuals::canvas::CANVAS_CSS,
     center: None,
     layer: CoverLayer::Both,
+    mask_exterior: !immersive,
   };
   let shape = canvas(program).width(side).height(side);
   // `#playbar-artwork-wrapper` is the cover square (`styles.css:7016`): it does not move during hover.
@@ -381,22 +401,26 @@ fn cover<'a>(app: &App, roles: Roles, track: &Track, side: f32) -> Element<'a, M
   match picture {
     Some(handle) => {
       // `imgSize = Math.ceil(currentCover * 1.06)` (`app.js:16910`) for a 70 px cover out of 120, lifted 4 px out of 120.
-      let under = (side
-        * compact::SHAPE_SHARE
-        * (1.0 + tokens::halo::HOVER_SCALE * hover)
-        * tokens::halo::IMAGE_SCALE)
-        .ceil();
-      let under = container(
-        image(handle)
-          .width(under)
-          .height(under)
-          .content_fit(iced::ContentFit::Cover),
-      )
-      .padding(Padding {
-        bottom: 2.0 * tokens::halo::HOVER_LIFT * side / 120.0 * hover,
-        ..Padding::ZERO
-      })
-      .center(side);
+      let scale = if immersive {
+        1.0
+      } else {
+        tokens::halo::IMAGE_SCALE
+      };
+      let under =
+        (side * compact::SHAPE_SHARE * (1.0 + tokens::halo::HOVER_SCALE * hover) * scale).ceil();
+      let mut picture = image(handle)
+        .width(under)
+        .height(under)
+        .content_fit(iced::ContentFit::Cover);
+      if immersive {
+        picture = picture.border_radius(under / 2.0);
+      }
+      let under = container(picture)
+        .padding(Padding {
+          bottom: 2.0 * tokens::halo::HOVER_LIFT * side / 120.0 * hover,
+          ..Padding::ZERO
+        })
+        .center(side);
       stack![under, shape, hitbox].into()
     }
     None => stack![shape, hitbox].into(),
@@ -515,6 +539,8 @@ fn playbar<'a>(
   } else {
     grid = grid.push(top.height(Fill)).push(scrubber(app, roles));
   }
+  let immersive = app.immersive_active();
+  let panel_alpha = app.immersive_panel_alpha();
   container(grid)
     .padding(Padding {
       top: metrics.pad_top,
@@ -524,7 +550,17 @@ fn playbar<'a>(
     })
     .width(Fill)
     .height(Fill)
-    .style(move |_| container::Style::default().background(roles.panel))
+    .style(move |_| {
+      let bg = if immersive {
+        Color {
+          a: (panel_alpha * 0.75).min(0.85),
+          ..roles.panel
+        }
+      } else {
+        roles.panel
+      };
+      container::Style::default().background(bg)
+    })
     .into()
 }
 

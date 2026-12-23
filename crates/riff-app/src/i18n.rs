@@ -793,6 +793,7 @@ pub const UI_KEYS: &[&str] = &[
   "Cache renders on disk",
   "Force the Windows wallpaper style",
   "Restore the previous wallpaper when disabled",
+  "Match app background",
   "Discovery mode",
   "For you and the radio skip your liked tracks and favorite artists, only similar ones",
   "Your YouTube session can't be read on this PC. Sign in again.",
@@ -873,6 +874,9 @@ pub const UI_KEYS: &[&str] = &[
   "Single",
   "EP",
   "{n} listeners",
+  "Immersive",
+  "Background brightness",
+  "Panel opacity",
 ];
 
 const ENGLISH: &str = "en";
@@ -1409,6 +1413,7 @@ mod tests {
       "Monitors",
       "Primary monitor only",
       "One render per monitor (span)",
+      "Blur",
       "Blur reference width",
       "Album colour mix",
       "Brightness",
@@ -1433,12 +1438,36 @@ mod tests {
       "Cache renders on disk",
       "Force the Windows wallpaper style",
       "Restore the previous wallpaper when disabled",
+      "Match app background",
       "Reset",
     ];
     for lang in ["fr", "ru", "uk"] {
       let i18n = I18n::load(lang, &empty_cache());
       for key in keys {
         assert!(UI_KEYS.contains(&key), "{key} missing from UI_KEYS");
+        assert!(
+          i18n.translated(key).is_some(),
+          "{key} non traduit en {lang}"
+        );
+      }
+    }
+  }
+
+  #[test]
+  fn immersive_labels_are_translated() {
+    let keys = [
+      "Immersive",
+      "Configure",
+      "Background brightness",
+      "Blur",
+      "Album colour mix",
+      "Panel opacity",
+      "Reset",
+    ];
+    for lang in ["fr", "ru", "uk"] {
+      let i18n = I18n::load(lang, &empty_cache());
+      for key in keys {
+        assert!(UI_KEYS.contains(&key), "{key} absent de UI_KEYS");
         assert!(
           i18n.translated(key).is_some(),
           "{key} non traduit en {lang}"
