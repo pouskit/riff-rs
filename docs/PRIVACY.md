@@ -10,7 +10,7 @@ This document describes what Riff stores on your machine and what leaves it. The
 ## What is sent, to whom, and when
 | Action | Data sent | Recipient |
 |---|---|---|
-| Search, playing a track, cover art, biography | Search query, track title or artist, track ID; an image host sees your IP address | YouTube, Deezer, iTunes, SoundCloud, Last.fm, Wikipedia |
+| Search, playing a track, cover art, biography | Search query, track title or artist, track ID; an image host sees your IP address. YouTube sees your IPv4 or IPv6 address: when it refuses one, Riff (and `yt-dlp`) asks again from the other | YouTube, Deezer, iTunes, SoundCloud, Last.fm, Wikipedia |
 | Track radio ("Start radio", autoplay at the end of a list) | Video ID of the playing track, or "artist title" for a local file or a Deezer track; a continuation token; a fixed client context, no cookies. If YouTube Music fails or does not know the track: the artist name, sent to Deezer | `music.youtube.com`, Deezer |
 | "For you" on the home page, at launch when the last result is over 4 hours old, and on refresh | Artists and titles picked from your recent history and favorites, to find similar songs and a playable version of each. Nothing is sent with home recommendations off | Deezer, `music.youtube.com`, YouTube |
 | "Trending" on the home page, at launch when the last result is over 12 hours old | Nothing about you: a request for the public chart. Off with home recommendations | iTunes, else Deezer |

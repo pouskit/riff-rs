@@ -88,6 +88,7 @@ pub const UI_KEYS: &[&str] = &[
   "Add to favorites",
   "Add to playlist",
   "Added to queue",
+  "Playing next",
   "Advanced",
   "Apply intensity to background",
   "Artist",
@@ -197,6 +198,9 @@ pub const UI_KEYS: &[&str] = &[
   "Current choice",
   "No versions found",
   "Not found on YouTube Music: {title}",
+  "YouTube plays this track to signed-in users only: {title}",
+  "No longer available on YouTube: {title}",
+  "YouTube refuses this connection for now. Try again later or on another network.",
   "Reset order",
   "Riff",
   "Right",
@@ -1156,6 +1160,25 @@ mod tests {
       I18n::load("fr", &empty_cache()).t("Radio: {title}"),
       "Radio : {title}"
     );
+  }
+
+  #[test]
+  fn youtube_refusal_labels_are_translated() {
+    let keys = [
+      "YouTube plays this track to signed-in users only: {title}",
+      "No longer available on YouTube: {title}",
+      "YouTube refuses this connection for now. Try again later or on another network.",
+    ];
+    for lang in ["fr", "ru", "uk"] {
+      let i18n = I18n::load(lang, &empty_cache());
+      for key in keys {
+        assert!(UI_KEYS.contains(&key), "{key} missing from UI_KEYS");
+        assert!(
+          i18n.translated(key).is_some(),
+          "{key} untranslated in {lang}"
+        );
+      }
+    }
   }
 
   #[test]

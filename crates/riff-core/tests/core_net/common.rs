@@ -3,6 +3,7 @@
 use bytes::Bytes;
 use riff_core::core::{Core, CoreConfig};
 use riff_core::net::replay::{self, Fixture, Replay};
+use riff_core::net::{Family, Http, Yt, YtSearch};
 use riff_core::reply::{CoreResult, Params, Reply};
 use riff_core::secrets::{MemoryStore, SecretStore};
 use serde_json::Value;
@@ -90,9 +91,17 @@ fn core_with_transport(store: Arc<dyn SecretStore>, transport: Replay) -> Arc<Co
   let replay = || transport.clone().recording(false);
   let state = &mut Arc::get_mut(&mut core).expect("Core not shared").net;
   state.http_client = state.http_client.with_replay(replay());
-  state.yt_client = state.yt_client.with_replay(replay());
+  state.yt = Yt::with_clients(
+    Http::stream(Family::V4).with_replay(replay()),
+    Http::stream(Family::V6).with_replay(replay()),
+  );
+  state.yt_search = YtSearch::with_clients(
+    Http::service_on(Family::V4).with_replay(replay()),
+    Http::service_on(Family::V6).with_replay(replay()),
+  );
   state.image_client = state.image_client.with_replay(replay());
   let _ = replay::take_misses();
+  let _ = replay::take_requests();
   core
 }
 
@@ -184,6 +193,49 @@ pub fn core_hand_written(build: impl FnOnce(&Path)) -> Arc<Core> {
   let dir = temp_dir();
   build(&dir);
   core_with(&dir)
+}
+
+/// Like [`core_hand_written`], with one folder of YouTube stream answers per address family: `build` receives the
+/// IPv4 one (read by the other clients too) then the IPv6 one.
+pub fn core_by_family(build: impl FnOnce(&Path, &Path)) -> Arc<Core> {
+  let dir = temp_dir();
+  let (v4, v6) = (dir.join("v4"), dir.join("v6"));
+  std::fs::create_dir_all(&v4).expect("folder");
+  std::fs::create_dir_all(&v6).expect("folder");
+  build(&v4, &v6);
+  let mut core = core_with(&v4);
+  let replay = |dir: &Path| Replay::new(dir).recording(false);
+  Arc::get_mut(&mut core).expect("Core not shared").net.yt = Yt::with_clients(
+    Http::stream(Family::V4).with_replay(replay(&v4)),
+    Http::stream(Family::V6).with_replay(replay(&v6)),
+  );
+  core
+}
+
+/// Like [`core_hand_written`], with separate folders for the clients that retry a refused YouTube Music search:
+/// `build` receives the usual one, then the IPv4 one (`v4`) and the IPv6 one (`v6`).
+pub fn core_search_families(build: impl FnOnce(&Path, &Path, &Path)) -> Arc<Core> {
+  let dir = temp_dir();
+  let (main, v4, v6) = (dir.join("main"), dir.join("v4"), dir.join("v6"));
+  for folder in [&main, &v4, &v6] {
+    std::fs::create_dir_all(folder).expect("folder");
+  }
+  build(&main, &v4, &v6);
+  let mut core = core_with(&main);
+  let replay = |dir: &Path| Replay::new(dir).recording(false);
+  Arc::get_mut(&mut core)
+    .expect("Core not shared")
+    .net
+    .yt_search = YtSearch::with_clients(
+    Http::service_on(Family::V4).with_replay(replay(&v4)),
+    Http::service_on(Family::V6).with_replay(replay(&v6)),
+  );
+  core
+}
+
+/// Requests replayed by this thread since the last read, as `folder METHOD url`.
+pub fn requests() -> Vec<String> {
+  replay::take_requests()
 }
 
 /// Like [`core_hand_written`], with every answer coming after `latency` (use a paused clock).

@@ -649,13 +649,24 @@ async fn timed(core: &Arc<Core>, request: Value) -> (Duration, Value) {
 
 #[tokio::test(start_paused = true)]
 async fn a_slow_youtube_music_stops_at_the_deadline_and_keeps_the_seed_it_found() {
-  let core = core_slow(Duration::from_secs(9), |dir| {
+  // Each answer under the 8 s budget of a search, four of them over the deadline.
+  let core = core_slow(Duration::from_secs(7), |dir| {
     write_search(
       dir,
       "Stromae Alors on danse",
       &[(SEED_ID, "Alors On Danse", "Stromae", "3:28")],
     );
-    write_next(dir, &initial_body(SEED_ID), 500, "oops");
+    let seed_only = panel_doc(
+      json!([renderer(
+        SEED_ID,
+        "Alors On Danse",
+        "3:28",
+        "MUSIC_VIDEO_TYPE_ATV"
+      )]),
+      Some(&song_token()),
+    );
+    write_next(dir, &initial_body(SEED_ID), 200, &seed_only.to_string());
+    write_next(dir, &continuation_body(&song_token()), 500, "oops");
   });
   let (elapsed, out) = timed(
     &core,

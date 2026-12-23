@@ -1,4 +1,5 @@
 use super::*;
+use crate::net::Family;
 
 const POOL_TTL_MS: u64 = 300_000;
 const POOL_MAX_ENTRIES: usize = 35;
@@ -203,14 +204,8 @@ pub async fn ytmusic_search(
   use_fallback: bool,
 ) -> Vec<Value> {
   let client = &core.net.http_client;
-  let Some(json_val) = ytm_search_request(
-    client,
-    query,
-    Some(YTM_SONGS_PARAMS),
-    timeout_ms,
-    max_retries,
-  )
-  .await
+  let Some(json_val) =
+    ytm_search_request(core, query, Some(YTM_SONGS_PARAMS), timeout_ms, max_retries).await
   else {
     if use_fallback {
       return direct_youtube_search(client, query, true, 40).await;
@@ -546,8 +541,12 @@ pub fn parse_ytm_songs(json_val: &Value) -> Vec<Value> {
   out
 }
 
+/// Whole budget of a search, retries included.
+const YTM_SEARCH_BUDGET: Duration = Duration::from_secs(8);
+
+// YouTube refuses per address family: on 403 or 429, one retry from the other one, proxy still in the way.
 pub async fn ytm_search_request(
-  client: &Http,
+  core: &Core,
   query: &str,
   params: Option<&str>,
   timeout_ms: u64,
@@ -570,27 +569,66 @@ pub async fn ytm_search_request(
     obj.insert("params".to_string(), Value::String(p.to_string()));
   }
 
-  for _ in 0..=max_retries {
-    if let Ok(resp) = client
-      .post("https://music.youtube.com/youtubei/v1/search?prettyPrint=false")
-      .header(header::CONTENT_TYPE, "application/json")
-      .header(header::ORIGIN, "https://music.youtube.com")
-      .header(header::REFERER, "https://music.youtube.com/")
-      .header(
-        header::USER_AGENT,
-        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Safari/537.36",
-      )
-      .timeout(Duration::from_millis(timeout_ms))
-      .json(&payload)
-      .send()
-      .await
-      && resp.status().is_success()
-      && let Ok(val) = resp.json::<Value>().await
-    {
-      return Some(val);
+  let search = &core.net.yt_search;
+  let work = async {
+    for _ in 0..=max_retries {
+      let answered = search.answered();
+      let client = answered.map_or(&core.net.http_client, |family| search.get(family));
+      let Ok(resp) = send_ytm_search(client, &payload, timeout_ms).await else {
+        // The network may have changed: back to either family.
+        search.set_answered(None);
+        continue;
+      };
+      if matches!(resp.status().as_u16(), 403 | 429) {
+        let other = resp
+          .remote_addr()
+          .map(|addr| Family::of(addr.ip()))
+          .or(answered)
+          .map_or(Family::V4, Family::other);
+        let retry = send_ytm_search(search.get(other), &payload, timeout_ms)
+          .await
+          .ok()?;
+        let value = ytm_json(retry).await?;
+        search.set_answered(Some(other));
+        return Some(value);
+      }
+      if let Some(value) = ytm_json(resp).await {
+        return Some(value);
+      }
     }
+    None
+  };
+  tokio::time::timeout(YTM_SEARCH_BUDGET, work)
+    .await
+    .ok()
+    .flatten()
+}
+
+async fn send_ytm_search(
+  client: &Http,
+  payload: &Value,
+  timeout_ms: u64,
+) -> Result<net::Response, net::Error> {
+  client
+    .post("https://music.youtube.com/youtubei/v1/search?prettyPrint=false")
+    .header(header::CONTENT_TYPE, "application/json")
+    .header(header::ORIGIN, "https://music.youtube.com")
+    .header(header::REFERER, "https://music.youtube.com/")
+    .header(
+      header::USER_AGENT,
+      "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Safari/537.36",
+    )
+    .timeout(Duration::from_millis(timeout_ms))
+    .json(payload)
+    .send()
+    .await
+}
+
+async fn ytm_json(resp: net::Response) -> Option<Value> {
+  if !resp.status().is_success() {
+    return None;
   }
-  None
+  resp.json().await.ok()
 }
 
 pub async fn direct_youtube_search(

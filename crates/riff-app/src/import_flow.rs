@@ -343,7 +343,7 @@ impl App {
     self.drop_pending_mixes();
     self.stats = outcome.stats;
     self.months = outcome.months;
-    self.player.shuffle = self.data.shuffle;
+    self.set_player_shuffle(self.data.shuffle);
     self.player.scope = None;
     self.player.repeat = self.data.repeat;
     self.player.crossfade = self.data.crossfade;

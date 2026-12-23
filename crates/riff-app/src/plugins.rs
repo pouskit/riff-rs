@@ -211,7 +211,7 @@ impl App {
         })
       });
     let step = match index {
-      Some(index) => self.player.play_at(index),
+      Some(index) => self.player.play_picked(index),
       None => {
         let data = &self.data;
         self
@@ -250,7 +250,7 @@ impl App {
         continue;
       }
       added.push(self.plugin_track(&track));
-      self.player.queue.push(track);
+      self.player.append(vec![track]);
     }
     Value::Array(added)
   }
@@ -682,7 +682,7 @@ mod tests {
       track("d", "D"),
     ];
     app.player.play_list(queue[0].clone(), queue, 0, "youtube");
-    app.player.shuffle = true;
+    app.player.set_shuffle(true);
     app.plugins.active = true;
     app.plugins.picks = true;
     app.mark_resume_saved();
@@ -721,7 +721,11 @@ mod tests {
       )),
     )));
     assert_eq!(current(&app), "c");
-    assert_eq!(app.player.index, Some(2));
+    assert_eq!(
+      app.player.index,
+      Some(1),
+      "right after the track that played"
+    );
     assert!(
       effects
         .iter()

@@ -36,6 +36,10 @@ use std::time::{Duration, Instant};
 const RESOLVE_RETRY_DELAYS: [Duration; 2] = [Duration::from_secs(2), Duration::from_secs(6)];
 /// Tracks not found in a row before playback stops.
 const MAX_NOT_FOUND: u32 = 3;
+/// Time the pointer rests on a row before its stream is prepared.
+const HOVER_REST: Duration = Duration::from_millis(300);
+/// Streams prepared by hovering, over one minute.
+const HOVER_PREPARED_PER_MINUTE: usize = 20;
 /// Results offered by the version window.
 const VERSIONS: usize = 10;
 
@@ -303,27 +307,39 @@ impl App {
   /// global.
   fn replace_queue(&mut self, track: Track, list: Vec<Track>, start: usize, scope: Option<String>) {
     let platform = self.platform();
-    self.player.play_list(track, list, start, &platform);
-    self.player.shuffle = scope
+    let shuffle = scope
       .as_deref()
       .map_or(self.data.shuffle, |scope| self.data.shuffle_on(scope));
+    self.set_player_shuffle(shuffle);
+    self.player.play_list(track, list, start, &platform);
     self.player.scope = scope;
   }
 
-  /// "Play" button of a playlist or liked tracks: the list becomes the queue, shuffled if the shuffle of its
-  /// scope is on.
+  /// "Play" button of a playlist or liked tracks: the list becomes the queue. With the shuffle of its scope
+  /// on, it starts on a track drawn at random.
   fn play_all(&mut self, mut list: Vec<Track>, scope: String) -> Vec<Effect> {
     if list.is_empty() {
       return Vec::new();
     }
-    if self.data.shuffle_on(&scope) {
-      self.player.shuffle_list(&mut list);
-    }
+    let shuffle = self.data.shuffle_on(&scope);
     if self.jam.is_some() {
+      if shuffle {
+        self.player.shuffle_list(&mut list);
+      }
       return self.jam_play_now(list);
     }
-    let data = &self.data;
-    let Some(start) = list.iter().position(|track| !data.is_blocked(track)) else {
+    let playable: Vec<usize> = list
+      .iter()
+      .enumerate()
+      .filter(|(_, track)| !self.data.is_blocked(track))
+      .map(|(at, _)| at)
+      .collect();
+    let drawn = if shuffle {
+      self.player.random_below(playable.len())
+    } else {
+      0
+    };
+    let Some(&start) = playable.get(drawn) else {
       return vec![toast_effect("All these tracks are blocked")];
     };
     self.player.stop_radio();
@@ -370,12 +386,8 @@ impl App {
     }
     self.ui.search.history_open = false;
     if list == ListId::Queue {
-      // The queue keeps its origin: context, radio and shuffle stay the current ones.
-      let platform = self.platform();
-      let queue = self.list_as_queue(list);
-      let scope = self.player.scope.clone();
-      self.player.play_list(track, queue, index, &platform);
-      self.player.scope = scope;
+      // A jump: the queue keeps its order and origin, context, radio and shuffle stay the current ones.
+      self.player.play_at(index);
       return self.start_current(None);
     }
     self.player.my_wave = false;
@@ -480,6 +492,28 @@ impl App {
       }
     }
     effects
+  }
+
+  /// `Play next` and `Add to queue` outside a jam. With nothing playing, the track starts.
+  fn queue_by_hand(&mut self, track: Track, next: bool) -> Vec<Effect> {
+    let done = if next {
+      "Playing next"
+    } else {
+      "Added to queue"
+    };
+    let done = toast_effect_kind(done, ToastKind::Success);
+    if self.player.current.is_none() || self.player.queue.is_empty() {
+      self.replace_queue(track.clone(), vec![track], 0, None);
+      let mut effects = self.start_current(None);
+      effects.push(done);
+      return effects;
+    }
+    if next {
+      self.player.insert_next(vec![track]);
+    } else {
+      self.player.enqueue(vec![track]);
+    }
+    vec![done]
   }
 
   /// Starts the player's current track: history, source, broadcast state.
@@ -667,8 +701,9 @@ impl App {
     }])
   }
 
-  /// No source holds the track: no new attempt, the next one, up to [`MAX_NOT_FOUND`] in a row.
-  fn track_not_found(&mut self, crossfade: Option<u32>) -> Vec<Effect> {
+  /// The track cannot be played (no source holds it, account only, removed): no new attempt, the next one, up to
+  /// [`MAX_NOT_FOUND`] in a row.
+  fn track_not_found(&mut self, reason: &ResolveError, crossfade: Option<u32>) -> Vec<Effect> {
     self.resume_cancel();
     self.player.resolve_failures = 0;
     let Some(track) = self.player.current.clone() else {
@@ -676,7 +711,11 @@ impl App {
     };
     let message = self
       .i18n
-      .t("Not found on YouTube Music: {title}")
+      .t(match reason {
+        ResolveError::SignedIn => "YouTube plays this track to signed-in users only: {title}",
+        ResolveError::Gone => "No longer available on YouTube: {title}",
+        _ => "Not found on YouTube Music: {title}",
+      })
       .replace("{title}", track.title_text());
     let toast = toast_effect_kind(&message, ToastKind::Error);
     let forgotten = self.forget_unplayed(&track);
@@ -710,6 +749,29 @@ impl App {
     }
     effects.extend(forgotten);
     effects.insert(0, toast);
+    effects
+  }
+
+  /// The connection is refused, not the track: queue and place stay, nothing is retried, play asks again.
+  fn connection_refused(&mut self, crossfade: Option<u32>) -> Vec<Effect> {
+    self.resume_cancel();
+    self.player.resolve_failures = 0;
+    // No voice is left to resume: without a duration, the play button resolves again.
+    self.playback.duration = None;
+    let message = self
+      .i18n
+      .t("YouTube refuses this connection for now. Try again later or on another network.");
+    let toast = toast_effect_kind(&message, ToastKind::Error);
+    if self.jam_is_guest() {
+      let mut effects = self.jam_resolve_failed();
+      effects.push(toast);
+      return effects;
+    }
+    let mut effects = vec![toast];
+    // With a fade, the previous track still plays.
+    if crossfade.is_some() {
+      effects.push(Effect::AudioPause);
+    }
     effects
   }
 
@@ -928,6 +990,8 @@ impl App {
   }
 
   pub(crate) fn apply_next(&mut self, step: NextStep, crossfade: Option<u32>) -> Vec<Effect> {
+    // The step may have reordered the queue: the jam entries follow before anything reads them.
+    self.jam_follow_queue();
     if crossfade.is_some() {
       self.ui.waiting_crossfade = crossfade;
     }
@@ -1219,7 +1283,7 @@ impl App {
       })
       .collect();
     let added = !fresh.is_empty();
-    self.player.queue.extend(fresh);
+    self.player.append_page(fresh);
     if !self.ui.radio_waiting {
       return Vec::new();
     }
@@ -1272,34 +1336,39 @@ impl App {
         self.playback.apply(AudioEvent::Position(position));
         let duration = self.duration_secs();
         let live = self.playback.duration.is_none();
-        let mut scrobbles = self.lastfm_tick(position.as_secs_f64(), duration);
-        scrobbles.extend(self.listen_tick(position.as_secs_f64(), duration));
+        let mut effects = self.lastfm_tick(position.as_secs_f64(), duration);
+        effects.extend(self.listen_tick(position.as_secs_f64(), duration));
         if self.preview_reached(position.as_secs_f64()) {
-          return vec![Effect::AudioPause];
+          effects.push(Effect::AudioPause);
+          return effects;
         }
         if !self.jam_is_guest()
-          && let Some(effects) = self.trim_end_reached(position)
+          && let Some(next) = self.trim_end_reached(position)
         {
+          effects.extend(next);
           return effects;
         }
         self.jam_on_position();
         let triggers = self.player.position_changed(position, duration, live);
-        let mut effects = std::mem::take(&mut scrobbles);
         effects.extend(self.jam_guest_position(position));
-        if triggers.prepare_next {
+        // In shuffle, a plugin that picks leaves the next track unknown.
+        if !(self.plugins.picks && self.player.shuffle) {
+          let data = &self.data;
+          let in_jam = self.jam.is_some();
           if let Some(next) = self
             .player
-            .upcoming()
+            .preload(&|track| !in_jam && data.is_blocked(track))
             .filter(|next| !next.is_local() && !next.is_cached)
           {
-            effects.push(prefetch_effect(next, &self.data.platform));
+            effects.push(prefetch_effect(&next, &self.data.platform));
           }
-          if self
+        }
+        if triggers.prepare_next
+          && self
             .player
             .should_prepare_autoplay(self.data.autoplay && self.jam.is_none())
-          {
-            effects.extend(self.prepare_autoplay());
-          }
+        {
+          effects.extend(self.prepare_autoplay());
         }
         if let Some(seconds) = triggers.crossfade {
           if self.sleep_at_end() || self.jam_is_guest() {
@@ -1560,7 +1629,8 @@ impl App {
           let on = !self.player.shuffle;
           return self.jam_divert(Op::Shuffle { on }).unwrap_or_default();
         }
-        self.player.shuffle = !self.player.shuffle;
+        let on = !self.player.shuffle;
+        self.set_player_shuffle(on);
         // A queue coming from a list carries that list's shuffle; otherwise the global setting.
         let known = self.player.scope.clone().filter(|scope| {
           scope == FAVORITES_SCOPE
@@ -1671,8 +1741,12 @@ impl App {
             self.player.loading = false;
             self.player.crossfade_pending = false;
             self.playback.is_playing = false;
-            if error == ResolveError::NotFound {
-              return self.track_not_found(crossfade);
+            match error {
+              ResolveError::NotFound | ResolveError::SignedIn | ResolveError::Gone => {
+                return self.track_not_found(&error, crossfade);
+              }
+              ResolveError::Refused => return self.connection_refused(crossfade),
+              ResolveError::Failed(_) => {}
             }
             if self.jam_is_guest() {
               return self.jam_resolve_failed();
@@ -2446,24 +2520,10 @@ impl App {
         tracks: vec![track],
       }),
       TrackCommand::AddToQueue if self.jam.is_some() => self.jam_add(vec![track], false),
+      TrackCommand::PlayNext if self.jam.is_some() => self.jam_add(vec![track], true),
       TrackCommand::StartRadio => self.start_track_radio(track),
-      TrackCommand::PlayNext => {
-        if self.jam.is_some() {
-          self.jam_add(vec![track], true)
-        } else {
-          Vec::new()
-        }
-      }
-      TrackCommand::AddToQueue => {
-        if self.player.current.is_none() || self.player.queue.is_empty() {
-          self.replace_queue(track.clone(), vec![track], 0, None);
-          let mut effects = self.start_current(None);
-          effects.push(toast_effect_kind("Added to queue", ToastKind::Success));
-          return effects;
-        }
-        self.player.queue.push(track);
-        vec![toast_effect_kind("Added to queue", ToastKind::Success)]
-      }
+      TrackCommand::PlayNext => self.queue_by_hand(track, true),
+      TrackCommand::AddToQueue => self.queue_by_hand(track, false),
       TrackCommand::PinToSidebar => {
         let pinned = self.data.toggle_sidebar_pin(&track);
         vec![
@@ -2886,6 +2946,12 @@ impl App {
         command("Start radio", icons::RADIO, TrackCommand::StartRadio)
       },
     );
+    if self.jam.is_none() {
+      items.insert(
+        2,
+        command("Play next", icons::CTX_QUEUE, TrackCommand::PlayNext),
+      );
+    }
     if let Some(scope) = self.pin_scope() {
       let pinned = self.data.is_pinned(&scope, track);
       items.push(
@@ -3173,6 +3239,43 @@ impl App {
     );
   }
 
+  /// The track of a row, if its stream can be prepared ahead.
+  fn preparable(&self, list: ListId, index: usize) -> Option<&Track> {
+    self
+      .list_track(list, index)
+      .filter(|track| track.url.is_some() && !track.is_local())
+  }
+
+  /// Prepares the stream of the row the pointer rests on. A row entered since the delay started gets the time it
+  /// has left; off the rows, the delay stops.
+  fn row_rested(&mut self, now: Instant) -> Vec<Effect> {
+    self.ui.hover_rest.pending = false;
+    let (Some((list, index)), Some(since)) = (self.ui.row_hover, self.ui.hover_rest.since) else {
+      return Vec::new();
+    };
+    let left = HOVER_REST.saturating_sub(now.saturating_duration_since(since));
+    if !left.is_zero() {
+      self.ui.hover_rest.pending = true;
+      return vec![Effect::HoverRest(left)];
+    }
+    if self.ui.press.is_some() {
+      return Vec::new();
+    }
+    let Some(effect) = self
+      .preparable(list, index)
+      .map(|track| prefetch_effect(track, &self.data.platform))
+    else {
+      return Vec::new();
+    };
+    let prepared = &mut self.ui.hover_rest.prepared;
+    prepared.retain(|at| now.saturating_duration_since(*at) < Duration::from_secs(60));
+    if prepared.len() >= HOVER_PREPARED_PER_MINUTE {
+      return Vec::new();
+    }
+    prepared.push_back(now);
+    vec![effect]
+  }
+
   /// Screen messages.
   pub fn update_ui(&mut self, message: UiMessage) -> Vec<Effect> {
     match message {
@@ -3214,13 +3317,14 @@ impl App {
           press.over = index;
           return Vec::new();
         }
-        self
-          .list_track(list, index)
-          .filter(|track| track.url.is_some() && !track.is_local())
-          .map_or_else(Vec::new, |track| {
-            vec![prefetch_effect(track, &self.data.platform)]
-          })
+        self.ui.hover_rest.since = Some(self.now);
+        if self.ui.hover_rest.pending || self.preparable(list, index).is_none() {
+          return Vec::new();
+        }
+        self.ui.hover_rest.pending = true;
+        vec![Effect::HoverRest(HOVER_REST)]
       }
+      UiMessage::RowRested(now) => self.row_rested(now),
       UiMessage::RowLeft(list, index) => {
         // A row earlier in the tree may have received the entry before this exit.
         if self.ui.row_hover == Some((list, index)) {
@@ -3983,7 +4087,7 @@ Platform: {}
         };
         let on = self.data.toggle_shuffle_scope(&scope);
         if self.player.scope.as_deref() == Some(scope.as_str()) {
-          self.player.shuffle = on;
+          self.set_player_shuffle(on);
         }
         vec![self.data_changed()]
       }

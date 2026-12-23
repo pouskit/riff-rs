@@ -29,7 +29,7 @@ use riff_app::manage::{FolderKind, ManageMessage};
 use riff_app::prefs::SettingsMessage;
 use riff_app::screens::Screen;
 use riff_app::theme::fonts::UiFont;
-use riff_app::ui::{HomeRow, UiMessage};
+use riff_app::ui::{HomeRow, TrackCommand, UiMessage};
 use riff_app::user_data::{SongMixes, Track};
 use std::path::Path;
 use std::time::Duration;
@@ -578,6 +578,72 @@ fn choose_version() {
   d.snap("versions-marked");
   d.escape();
   assert!(d.app.ui.modal.is_none(), "Escape closes the window");
+}
+
+/// Titles of "Next up" in the panel, top to bottom.
+fn next_up(d: &Driver) -> Vec<String> {
+  let upcoming = d.app.queue_panel_upcoming();
+  upcoming
+    .iter()
+    .map(|(_, track)| track.title_text().to_string())
+    .collect()
+}
+
+#[test]
+#[ignore]
+fn queue_order() {
+  let mut d = Driver::new("queue_order", drive_app());
+  d.click_id("bar-queue");
+  d.advance(SETTLE);
+  let original = next_up(&d);
+  d.snap("in-order");
+
+  d.click_id("bar-shuffle");
+  let mixed = next_up(&d);
+  assert_ne!(mixed, original);
+  let first = mixed[0].clone();
+  assert!(
+    d.visible_texts().iter().any(|(text, _)| *text == first),
+    "the first track of the mix is on screen"
+  );
+  d.snap("shuffled");
+  d.click_id("bar-next");
+  assert_eq!(
+    d.app.player.current.as_ref().map(Track::title_text),
+    Some(first.as_str()),
+    "the first track shown is the one that plays"
+  );
+
+  let added = d.app.data.favorites[20].title_text().to_string();
+  d.send(Message::Navigate(riff_app::screens::Screen::Liked));
+  d.advance(SETTLE);
+  let track = Box::new(d.app.data.favorites[20].clone());
+  d.send(Message::Ui(UiMessage::Track(track, TrackCommand::PlayNext)));
+  assert_eq!(next_up(&d)[0], added);
+  // Closed, the panel does not repeat the titles of the page.
+  d.click_id("queue-close");
+  d.advance(SETTLE);
+  let playing = d.app.player.current.as_ref().and_then(|t| t.id.clone());
+  let row = d.app.data.favorites[1..3]
+    .iter()
+    .find(|track| track.id != playing)
+    .map(|track| track.title_text().to_string())
+    .expect("a row that is not playing");
+  d.right_click_text(&row);
+  d.snap("menu-play-next");
+  d.click_text("Add to queue");
+  d.click_id("bar-queue");
+  d.advance(SETTLE);
+  assert_eq!(next_up(&d)[..2], [added.clone(), row.clone()]);
+  d.snap("added-by-hand");
+
+  d.click_id("bar-shuffle");
+  assert_eq!(
+    next_up(&d)[..2],
+    [added, row],
+    "additions stay next once the shuffle is off"
+  );
+  d.snap("back-in-order");
 }
 
 #[test]
