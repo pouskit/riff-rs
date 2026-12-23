@@ -68,6 +68,16 @@ pub struct ResumeState {
   pub current: Option<Track>,
   #[serde(default)]
   pub shuffle: bool,
+  /// In shuffle, the original order of `queue`, numbered from 0.
+  #[serde(
+    default,
+    skip_serializing_if = "Vec::is_empty",
+    deserialize_with = "or_default"
+  )]
+  pub ranks: Vec<u32>,
+  /// Tracks added by hand still waiting after the current one.
+  #[serde(default, deserialize_with = "or_default")]
+  pub manual: usize,
   /// [`PlayerState::scope`].
   #[serde(default, skip_serializing_if = "Option::is_none")]
   pub scope: Option<String>,
@@ -78,6 +88,16 @@ pub struct ResumeState {
   /// [`PlayerState::radio_seed`]. The continuation is not saved: it expires.
   #[serde(default, skip_serializing_if = "Option::is_none")]
   pub radio_seed: Option<Track>,
+}
+
+/// A value that does not fit its field costs only that field, not the whole file.
+fn or_default<'de, D, T>(deserializer: D) -> Result<T, D::Error>
+where
+  D: serde::Deserializer<'de>,
+  T: DeserializeOwned + Default,
+{
+  let value = Value::deserialize(deserializer)?;
+  Ok(serde_json::from_value(value).unwrap_or_default())
 }
 
 /// Content of `playback-position.json`: the position only applies to this track (canonical ID).
@@ -150,6 +170,14 @@ pub fn capture(player: &PlayerState) -> ResumeState {
       .map(|index| index - start),
     current: player.current.as_ref().map(slim),
     shuffle: player.shuffle,
+    ranks: if player.shuffle {
+      player.saved_ranks(start, end)
+    } else {
+      Vec::new()
+    },
+    manual: player
+      .pending_manual()
+      .min(end.saturating_sub(player.index.map_or(0, |index| index + 1))),
     scope: player.scope.clone(),
     radio: player.radio,
     my_wave: player.my_wave,
@@ -194,6 +222,12 @@ fn signature(player: &PlayerState) -> u64 {
   for track in &player.queue[start..end] {
     hash_track(track, &mut hasher);
   }
+  if player.shuffle {
+    for rank in player.ranks(start, end) {
+      rank.hash(&mut hasher);
+    }
+  }
+  player.pending_manual().hash(&mut hasher);
   hasher.finish()
 }
 
@@ -463,13 +497,16 @@ impl App {
       missing,
     } = saved;
     self.player.restore(state.queue, state.index, state.current);
-    self.player.shuffle = state.shuffle;
+    let mixed = self
+      .player
+      .restore_order(state.shuffle, &state.ranks, state.manual);
     self.player.scope = state.scope;
     self.player.radio = state.radio;
     self.player.my_wave = state.my_wave;
     self.player.radio_seed = state.radio_seed.filter(|_| state.radio);
     self.player.radio_continuation = None;
-    self.resume.saved = Some(signature(&self.player));
+    // Mixed again: to be written, or the next launch would mix it differently.
+    self.resume.saved = (!mixed).then(|| signature(&self.player));
     self.resume.token = self.player.token;
     self.resume.missing = missing;
     self.resume.armed = (start && self.player.current.is_some()).then_some(position);
@@ -673,6 +710,8 @@ mod tests {
       queue,
       index: Some(index),
       shuffle: true,
+      ranks: Vec::new(),
+      manual: 0,
       scope: Some("pl:abc".to_string()),
       radio: false,
       my_wave: false,
@@ -758,6 +797,116 @@ mod tests {
     assert_eq!(raw["version"], 1);
     assert_eq!(raw["scope"], "pl:abc");
     assert!(!dir.join(format!("{STATE_FILE}.0.tmp")).exists());
+  }
+
+  const EIGHT: [&str; 8] = ["a", "b", "c", "d", "e", "f", "g", "h"];
+
+  fn ids(app: &App) -> Vec<String> {
+    app
+      .player
+      .queue
+      .iter()
+      .filter_map(|track| track.id.clone())
+      .collect()
+  }
+
+  fn reload(dir: &Path, json: &Value) -> App {
+    fs::write(dir.join(STATE_FILE), serde_json::to_vec(json).unwrap()).unwrap();
+    let mut app = app();
+    app.restore_playback(load(dir, "ytmusic").expect("readable"), false);
+    app
+  }
+
+  #[test]
+  fn a_mixed_queue_resumes_in_the_same_order_and_unshuffles_to_the_original_one() {
+    let dir = TempDir::new("resume-shuffled");
+    let mut before = playing(&EIGHT, 2);
+    before.player.set_shuffle(true);
+    before.player.enqueue(tracks(&["q", "r"]));
+    let saved = serde_json::to_value(capture(&before.player)).unwrap();
+    let mut after = reload(&dir, &saved);
+    assert_eq!(ids(&after), ids(&before));
+    assert_eq!(after.player.index, before.player.index);
+    assert_eq!(after.player.pending_manual(), 2);
+    assert_eq!(signature(&after.player), signature(&before.player));
+    after.player.set_shuffle(false);
+    assert_eq!(
+      ids(&after),
+      ["a", "b", "c", "q", "r", "d", "e", "f", "g", "h"]
+    );
+  }
+
+  #[test]
+  fn an_old_file_reads_and_its_shuffled_queue_is_mixed_after_the_current_track() {
+    let dir = TempDir::new("resume-old-file");
+    let old = json!({
+      "version": 1,
+      "queue": tracks(&EIGHT),
+      "index": 2,
+      "current": track("c"),
+      "shuffle": true,
+    });
+    let mut app = reload(&dir, &old);
+    assert_eq!(ids(&app)[..3], ["a", "b", "c"]);
+    assert_ne!(ids(&app)[3..], ["d", "e", "f", "g", "h"]);
+    assert_eq!(app.player.index, Some(2));
+    assert_eq!(app.resume.saved, None, "the mix is still to be written");
+    app.player.set_shuffle(false);
+    assert_eq!(ids(&app), EIGHT);
+  }
+
+  #[test]
+  fn additions_beyond_the_saved_window_are_counted_up_to_its_end() {
+    let dir = TempDir::new("resume-many-additions");
+    let mut player = PlayerState::new(1);
+    let list = tracks(&["a", "b"]);
+    player.play_list(list[0].clone(), list, 0, "ytmusic");
+    player.enqueue(vec![track("q"); MAX_QUEUE + 5]);
+    let saved = serde_json::to_value(capture(&player)).unwrap();
+    assert_eq!(reload(&dir, &saved).player.pending_manual(), MAX_QUEUE - 1);
+  }
+
+  #[test]
+  fn a_plain_queue_saves_no_rank() {
+    let saved = serde_json::to_value(capture(&playing(&["a", "b"], 0).player)).unwrap();
+    assert!(saved.get("ranks").is_none());
+    assert_eq!(saved["manual"], 0);
+  }
+
+  #[test]
+  fn hostile_ranks_and_counts_are_ignored_and_the_queue_is_kept() {
+    let dir = TempDir::new("resume-hostile");
+    for (ranks, manual) in [
+      (json!([0, 1]), json!(9)),
+      (json!([0, 0, 1, 2]), json!(u64::MAX)),
+      (json!([0, 1, 2, 4_000_000_000_u64]), json!(-1)),
+      (json!([0, 1, 2, u64::MAX]), json!("two")),
+      (json!([-1, 1, 2, 3]), json!(1.5)),
+      (json!("ranks"), json!(null)),
+      (json!({ "a": 1 }), json!([1])),
+      (json!([0, 1, 2, 3, 4, 5]), json!(4)),
+    ] {
+      let file = json!({
+        "version": 1,
+        "queue": tracks(&["a", "b", "c", "d"]),
+        "index": 0,
+        "current": track("a"),
+        "shuffle": true,
+        "ranks": ranks,
+        "manual": manual,
+      });
+      let mut app = reload(&dir, &file);
+      assert_eq!(app.player.pending_manual(), 0, "{file}");
+      let mut all = ids(&app);
+      all.sort();
+      assert_eq!(all, ["a", "b", "c", "d"], "{file}");
+      app.player.set_shuffle(false);
+      assert_eq!(
+        ids(&app),
+        ["a", "b", "c", "d"],
+        "the order of the file: {file}"
+      );
+    }
   }
 
   #[test]

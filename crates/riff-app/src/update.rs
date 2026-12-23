@@ -303,27 +303,39 @@ impl App {
   /// global.
   fn replace_queue(&mut self, track: Track, list: Vec<Track>, start: usize, scope: Option<String>) {
     let platform = self.platform();
-    self.player.play_list(track, list, start, &platform);
-    self.player.shuffle = scope
+    let shuffle = scope
       .as_deref()
       .map_or(self.data.shuffle, |scope| self.data.shuffle_on(scope));
+    self.set_player_shuffle(shuffle);
+    self.player.play_list(track, list, start, &platform);
     self.player.scope = scope;
   }
 
-  /// "Play" button of a playlist or liked tracks: the list becomes the queue, shuffled if the shuffle of its
-  /// scope is on.
+  /// "Play" button of a playlist or liked tracks: the list becomes the queue. With the shuffle of its scope
+  /// on, it starts on a track drawn at random.
   fn play_all(&mut self, mut list: Vec<Track>, scope: String) -> Vec<Effect> {
     if list.is_empty() {
       return Vec::new();
     }
-    if self.data.shuffle_on(&scope) {
-      self.player.shuffle_list(&mut list);
-    }
+    let shuffle = self.data.shuffle_on(&scope);
     if self.jam.is_some() {
+      if shuffle {
+        self.player.shuffle_list(&mut list);
+      }
       return self.jam_play_now(list);
     }
-    let data = &self.data;
-    let Some(start) = list.iter().position(|track| !data.is_blocked(track)) else {
+    let playable: Vec<usize> = list
+      .iter()
+      .enumerate()
+      .filter(|(_, track)| !self.data.is_blocked(track))
+      .map(|(at, _)| at)
+      .collect();
+    let drawn = if shuffle {
+      self.player.random_below(playable.len())
+    } else {
+      0
+    };
+    let Some(&start) = playable.get(drawn) else {
       return vec![toast_effect("All these tracks are blocked")];
     };
     self.player.stop_radio();
@@ -370,12 +382,8 @@ impl App {
     }
     self.ui.search.history_open = false;
     if list == ListId::Queue {
-      // The queue keeps its origin: context, radio and shuffle stay the current ones.
-      let platform = self.platform();
-      let queue = self.list_as_queue(list);
-      let scope = self.player.scope.clone();
-      self.player.play_list(track, queue, index, &platform);
-      self.player.scope = scope;
+      // A jump: the queue keeps its order and origin, context, radio and shuffle stay the current ones.
+      self.player.play_at(index);
       return self.start_current(None);
     }
     self.player.my_wave = false;
@@ -480,6 +488,28 @@ impl App {
       }
     }
     effects
+  }
+
+  /// `Play next` and `Add to queue` outside a jam. With nothing playing, the track starts.
+  fn queue_by_hand(&mut self, track: Track, next: bool) -> Vec<Effect> {
+    let done = if next {
+      "Playing next"
+    } else {
+      "Added to queue"
+    };
+    let done = toast_effect_kind(done, ToastKind::Success);
+    if self.player.current.is_none() || self.player.queue.is_empty() {
+      self.replace_queue(track.clone(), vec![track], 0, None);
+      let mut effects = self.start_current(None);
+      effects.push(done);
+      return effects;
+    }
+    if next {
+      self.player.insert_next(vec![track]);
+    } else {
+      self.player.enqueue(vec![track]);
+    }
+    vec![done]
   }
 
   /// Starts the player's current track: history, source, broadcast state.
@@ -858,6 +888,8 @@ impl App {
   }
 
   pub(crate) fn apply_next(&mut self, step: NextStep, crossfade: Option<u32>) -> Vec<Effect> {
+    // The step may have reordered the queue: the jam entries follow before anything reads them.
+    self.jam_follow_queue();
     if crossfade.is_some() {
       self.ui.waiting_crossfade = crossfade;
     }
@@ -1149,7 +1181,7 @@ impl App {
       })
       .collect();
     let added = !fresh.is_empty();
-    self.player.queue.extend(fresh);
+    self.player.append_page(fresh);
     if !self.ui.radio_waiting {
       return Vec::new();
     }
@@ -1216,20 +1248,24 @@ impl App {
         let triggers = self.player.position_changed(position, duration, live);
         let mut effects = std::mem::take(&mut scrobbles);
         effects.extend(self.jam_guest_position(position));
-        if triggers.prepare_next {
+        // In shuffle, a plugin that picks leaves the next track unknown.
+        if !(self.plugins.picks && self.player.shuffle) {
+          let data = &self.data;
+          let in_jam = self.jam.is_some();
           if let Some(next) = self
             .player
-            .upcoming()
+            .preload(&|track| !in_jam && data.is_blocked(track))
             .filter(|next| !next.is_local() && !next.is_cached)
           {
-            effects.push(prefetch_effect(next, &self.data.platform));
+            effects.push(prefetch_effect(&next, &self.data.platform));
           }
-          if self
+        }
+        if triggers.prepare_next
+          && self
             .player
             .should_prepare_autoplay(self.data.autoplay && self.jam.is_none())
-          {
-            effects.extend(self.prepare_autoplay());
-          }
+        {
+          effects.extend(self.prepare_autoplay());
         }
         if let Some(seconds) = triggers.crossfade {
           if self.sleep_at_end() || self.jam_is_guest() {
@@ -1490,7 +1526,8 @@ impl App {
           let on = !self.player.shuffle;
           return self.jam_divert(Op::Shuffle { on }).unwrap_or_default();
         }
-        self.player.shuffle = !self.player.shuffle;
+        let on = !self.player.shuffle;
+        self.set_player_shuffle(on);
         // A queue coming from a list carries that list's shuffle; otherwise the global setting.
         let known = self.player.scope.clone().filter(|scope| {
           scope == FAVORITES_SCOPE
@@ -2380,24 +2417,10 @@ impl App {
         tracks: vec![track],
       }),
       TrackCommand::AddToQueue if self.jam.is_some() => self.jam_add(vec![track], false),
+      TrackCommand::PlayNext if self.jam.is_some() => self.jam_add(vec![track], true),
       TrackCommand::StartRadio => self.start_track_radio(track),
-      TrackCommand::PlayNext => {
-        if self.jam.is_some() {
-          self.jam_add(vec![track], true)
-        } else {
-          Vec::new()
-        }
-      }
-      TrackCommand::AddToQueue => {
-        if self.player.current.is_none() || self.player.queue.is_empty() {
-          self.replace_queue(track.clone(), vec![track], 0, None);
-          let mut effects = self.start_current(None);
-          effects.push(toast_effect_kind("Added to queue", ToastKind::Success));
-          return effects;
-        }
-        self.player.queue.push(track);
-        vec![toast_effect_kind("Added to queue", ToastKind::Success)]
-      }
+      TrackCommand::PlayNext => self.queue_by_hand(track, true),
+      TrackCommand::AddToQueue => self.queue_by_hand(track, false),
       TrackCommand::PinToSidebar => {
         let pinned = self.data.toggle_sidebar_pin(&track);
         vec![
@@ -2820,6 +2843,12 @@ impl App {
         command("Start radio", icons::RADIO, TrackCommand::StartRadio)
       },
     );
+    if self.jam.is_none() {
+      items.insert(
+        2,
+        command("Play next", icons::CTX_QUEUE, TrackCommand::PlayNext),
+      );
+    }
     if let Some(scope) = self.pin_scope() {
       let pinned = self.data.is_pinned(&scope, track);
       items.push(
@@ -3943,7 +3972,7 @@ Platform: {}
         };
         let on = self.data.toggle_shuffle_scope(&scope);
         if self.player.scope.as_deref() == Some(scope.as_str()) {
-          self.player.shuffle = on;
+          self.set_player_shuffle(on);
         }
         vec![self.data_changed()]
       }

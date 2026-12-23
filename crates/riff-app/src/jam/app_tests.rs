@@ -2342,3 +2342,107 @@ fn the_state_of_a_hostile_host_is_kept_bounded() {
   let title = kept.current.as_ref().unwrap().track.title.as_ref().unwrap();
   assert_eq!(title.len(), super::MAX_TEXT_CHARS);
 }
+
+/// Who each place of the queue is for the jam: every `uid` must keep designating the same track.
+fn entries_by_uid(app: &App) -> std::collections::BTreeMap<u64, String> {
+  let jam = app.jam.as_ref().unwrap();
+  assert_eq!(jam.entries.len(), app.player.queue.len());
+  jam
+    .entries
+    .iter()
+    .zip(queue_ids(app))
+    .map(|(entry, id)| (entry.uid, id.to_string()))
+    .collect()
+}
+
+#[test]
+fn the_entries_of_a_jam_follow_every_reorder_of_the_shuffle() {
+  let (mut app, _) = host();
+  guest_op(
+    &mut app,
+    Op::Add {
+      tracks: ["d", "e", "f", "g", "h"]
+        .map(|id| wire(id, "ytmusic"))
+        .to_vec(),
+      next: false,
+    },
+  );
+  let entries = entries_by_uid(&app);
+  let listed = |queue: &QueueState| {
+    queue
+      .entries
+      .iter()
+      .map(|entry| (entry.uid, entry.track.id.clone().unwrap()))
+      .collect::<std::collections::BTreeMap<_, _>>()
+  };
+  for on in [true, false, true] {
+    let effects = guest_op(&mut app, Op::Shuffle { on });
+    assert_eq!(entries_by_uid(&app), entries, "shuffle {on}");
+    let order: Vec<String> = queues(&effects)
+      .first()
+      .expect("the new order is sent")
+      .entries
+      .iter()
+      .map(|entry| entry.track.id.clone().unwrap())
+      .collect();
+    assert_eq!(order, queue_ids(&app));
+  }
+  // A full round, past the new mix at the end of the queue.
+  let mut mixed_again = false;
+  for _ in 0..10 {
+    let from = app.jam_known_uid().unwrap();
+    let effects = guest_op(&mut app, Op::Next { from: Some(from) });
+    loaded(&mut app);
+    assert_eq!(entries_by_uid(&app), entries);
+    assert_eq!(entries[&app.jam_known_uid().unwrap()], current_id(&app));
+    if let Some(queue) = queues(&effects).first() {
+      mixed_again = true;
+      assert_eq!(listed(queue), entries);
+    }
+  }
+  assert!(mixed_again);
+}
+
+#[test]
+fn a_plugin_pick_moves_the_entry_with_its_track() {
+  let (mut app, _) = host();
+  guest_op(&mut app, Op::Shuffle { on: true });
+  app.plugins.active = true;
+  app.plugins.picks = true;
+  let entries = entries_by_uid(&app);
+  let pick = queue_ids(&app)[2].to_string();
+  let effects = player(&mut app, PlayerMessage::Next);
+  let Some(Effect::PluginPick { id, .. }) = effects
+    .iter()
+    .find(|effect| matches!(effect, Effect::PluginPick { .. }))
+  else {
+    panic!("expected: plugin pick");
+  };
+  let id = *id;
+  app.update(Message::Plugin(crate::plugins::PluginMessage::Picked(
+    id,
+    Ok(Some(
+      serde_json::json!({ "id": pick, "platform": "ytmusic" }),
+    )),
+  )));
+  assert_eq!(app.player.index, Some(1));
+  assert_eq!(current_id(&app), pick);
+  assert_eq!(entries_by_uid(&app), entries);
+}
+
+#[test]
+fn play_next_in_a_jam_is_an_addition_that_stays_after_the_current_track_without_shuffle() {
+  let (mut app, _) = host();
+  guest_op(&mut app, Op::Shuffle { on: true });
+  guest_op(
+    &mut app,
+    Op::Add {
+      tracks: vec![wire("n", "ytmusic")],
+      next: true,
+    },
+  );
+  assert_eq!(queue_ids(&app)[1], "n");
+  guest_op(&mut app, Op::Shuffle { on: false });
+  assert_eq!(queue_ids(&app), ["a", "n", "b", "c"]);
+  entries_by_uid(&app);
+}

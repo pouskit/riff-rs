@@ -3066,6 +3066,7 @@ fn the_row_menu_has_the_entries_of_riff_for_its_list() {
     [
       "Remove from Favorites",
       "Add to playlist",
+      "Play next",
       "Add to queue",
       "Start radio",
       "Pin to sidebar",
@@ -3487,7 +3488,11 @@ fn a_row_of_a_list_applies_the_flag_of_that_list() {
   ui(&mut app, UiMessage::RowActivated(ListId::Favorites, 1));
   assert!(app.player.shuffle && !app.data.shuffle);
   assert_eq!(app.player.scope.as_deref(), Some(FAVORITES_SCOPE));
-  assert_eq!(ids(&app.player.queue), ["a", "b", "c"]);
+  assert_eq!(app.player.index, Some(0), "the clicked track first");
+  assert_eq!(current_id(&app), "b");
+  let mut all = ids(&app.player.queue);
+  all.sort_unstable();
+  assert_eq!(all, ["a", "b", "c"]);
   app.data.shuffle_lists.clear();
   ui(&mut app, UiMessage::RowActivated(ListId::Favorites, 1));
   assert!(!app.player.shuffle);
@@ -6931,4 +6936,148 @@ fn a_track_not_found_keeps_its_older_listen_in_the_history() {
   not_found(&mut app, None);
   assert_eq!(history_ids(&app), ["c", "a", "b"]);
   assert_eq!(app.data.history[2].played_at, Some(5));
+}
+
+fn queue_app(ids: &[&str]) -> App {
+  let mut app = app_with(UserData {
+    favorites: tracks(ids),
+    autoplay: false,
+    ..UserData::default()
+  });
+  ui(&mut app, UiMessage::RowActivated(ListId::Favorites, 0));
+  loaded(&mut app);
+  app
+}
+
+fn add(app: &mut App, id: &str, command: TrackCommand) -> Vec<Effect> {
+  ui(app, UiMessage::Track(Box::new(track(id)), command))
+}
+
+fn step(app: &mut App) -> String {
+  player(app, PlayerMessage::Next);
+  current_id(app).to_string()
+}
+
+fn next_up(app: &App) -> Vec<String> {
+  app
+    .queue_panel_upcoming()
+    .iter()
+    .map(|(_, track)| track.id.clone().unwrap())
+    .collect()
+}
+
+fn prefetched(effects: &[Effect]) -> Option<String> {
+  effects.iter().find_map(|effect| match effect {
+    Effect::CoreJson {
+      path: "/api/prefetch",
+      query,
+      ..
+    } => query
+      .iter()
+      .find(|(key, _)| key == "id")
+      .map(|(_, id)| id.clone()),
+    _ => None,
+  })
+}
+
+const EIGHT: [&str; 8] = ["a", "b", "c", "d", "e", "f", "g", "h"];
+
+#[test]
+fn in_shuffle_next_up_says_what_plays_over_several_rounds() {
+  let mut app = queue_app(&EIGHT);
+  app.data.toggle_block_track(&track("c"));
+  player(&mut app, PlayerMessage::ToggleShuffle);
+  for _ in 0..30 {
+    let expected = next_up(&app).into_iter().find(|id| id != "c");
+    let played = step(&mut app);
+    if let Some(expected) = expected {
+      assert_eq!(played, expected);
+    }
+  }
+}
+
+#[test]
+fn in_shuffle_the_next_track_is_prefetched_and_again_when_it_changes() {
+  let mut app = queue_app(&EIGHT);
+  player(&mut app, PlayerMessage::ToggleShuffle);
+  let at = |app: &mut App, secs: u64| {
+    prefetched(&audio(app, AudioEvent::Position(Duration::from_secs(secs))))
+  };
+  assert_eq!(at(&mut app, 4), None);
+  let first = next_up(&app)[0].clone();
+  assert_eq!(at(&mut app, 6), Some(first));
+  assert_eq!(at(&mut app, 7), None);
+  add(&mut app, "q", TrackCommand::PlayNext);
+  assert_eq!(at(&mut app, 8).as_deref(), Some("q"));
+  add(&mut app, "r", TrackCommand::AddToQueue);
+  assert_eq!(at(&mut app, 9), None);
+}
+
+#[test]
+fn added_tracks_play_right_after_the_current_one_in_their_order() {
+  for shuffle in [false, true] {
+    let mut app = queue_app(&EIGHT);
+    if shuffle {
+      player(&mut app, PlayerMessage::ToggleShuffle);
+    }
+    for id in ["q", "r", "s"] {
+      add(&mut app, id, TrackCommand::AddToQueue);
+    }
+    add(&mut app, "n", TrackCommand::PlayNext);
+    let played: Vec<String> = (0..4).map(|_| step(&mut app)).collect();
+    assert_eq!(played, ["n", "q", "r", "s"], "shuffle {shuffle}");
+  }
+}
+
+#[test]
+fn shuffle_on_then_off_gives_back_the_order_and_keeps_the_current_track() {
+  let mut app = queue_app(&EIGHT);
+  step(&mut app);
+  step(&mut app);
+  player(&mut app, PlayerMessage::ToggleShuffle);
+  assert_eq!(current_id(&app), "c");
+  assert_eq!(
+    app.player.queue[app.player.index.unwrap()].id.as_deref(),
+    Some("c")
+  );
+  player(&mut app, PlayerMessage::ToggleShuffle);
+  assert_eq!(ids(&app.player.queue), EIGHT);
+  assert_eq!(app.player.index, Some(2));
+}
+
+#[test]
+fn shuffle_turned_on_midway_brings_no_heard_track_back_before_the_round_ends() {
+  let mut app = queue_app(&EIGHT);
+  step(&mut app);
+  step(&mut app);
+  player(&mut app, PlayerMessage::ToggleShuffle);
+  let mut rest: Vec<String> = (0..5).map(|_| step(&mut app)).collect();
+  rest.sort();
+  assert_eq!(rest, ["d", "e", "f", "g", "h"]);
+}
+
+#[test]
+fn clicking_a_queue_row_keeps_the_order_of_the_queue() {
+  let mut app = queue_app(&EIGHT);
+  player(&mut app, PlayerMessage::ToggleShuffle);
+  let before: Vec<String> = ids(&app.player.queue)
+    .iter()
+    .map(ToString::to_string)
+    .collect();
+  ui(&mut app, UiMessage::RowActivated(ListId::Queue, 5));
+  assert_eq!(ids(&app.player.queue), before);
+  assert_eq!(app.player.index, Some(5));
+  assert_eq!(current_id(&app), before[5]);
+}
+
+#[test]
+fn a_shuffled_list_starts_on_the_clicked_track_and_keeps_every_track() {
+  let mut app = queue_app(&EIGHT);
+  player(&mut app, PlayerMessage::ToggleShuffle);
+  ui(&mut app, UiMessage::RowActivated(ListId::Favorites, 4));
+  assert_eq!(app.player.index, Some(0));
+  assert_eq!(current_id(&app), "e");
+  let mut all = ids(&app.player.queue);
+  all.sort_unstable();
+  assert_eq!(all, EIGHT);
 }

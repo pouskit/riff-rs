@@ -49,7 +49,8 @@ use crate::widgets::menu::{self, Menu};
 use crate::widgets::ticker::Ticker;
 use crate::widgets::toast::{self, ToastKind, Toasts};
 use crate::window::{
-  self as chrome, MIN_HEIGHT, MIN_WIDTH, MINI_MIN, MINI_SIZE, PersistedWindowState, WindowTracker,
+  self as chrome, MIN_HEIGHT, MIN_WIDTH, MINI_MIN, MINI_SIZE, MaximizedQuery, PersistedWindowState,
+  WindowTracker,
 };
 use crate::ytm_sync::TakeoutSongs;
 use iced::advanced::widget::operation::{self, focusable};
@@ -114,6 +115,9 @@ pub enum Message {
   WindowRescaled(f32),
   ScaleKnown(f32),
   MaximizedState(bool),
+  /// End of the delay of [`Effect::CheckMaximizedLater`].
+  MaximizedCheckDue,
+  MonitorSizeKnown(Option<Size>),
   CloseRequested,
   CloseStateKnown {
     is_maximized: bool,
@@ -229,6 +233,8 @@ pub struct MixJob {
 pub enum Effect {
   QueryScale,
   QueryMaximized,
+  CheckMaximizedLater(Duration),
+  QueryMonitorSize,
   ApplyBounds(Point, Size),
   QueryCloseState,
   /// Data is written only if present: an import screen without a choice holds it back.
@@ -628,7 +634,7 @@ impl App {
   /// Gives the saved data to the application.
   #[must_use]
   pub fn with_data(mut self, data: UserData) -> Self {
-    self.player.shuffle = data.shuffle;
+    self.set_player_shuffle(data.shuffle);
     self.player.repeat = data.repeat;
     self.player.crossfade = data.crossfade;
     self.data = data;
@@ -690,6 +696,15 @@ impl App {
     self.suspend_writes(effects)
   }
 
+  /// After a move or a resize, see [`WindowTracker::maximized_query`].
+  fn maximized_query(&mut self) -> Vec<Effect> {
+    match self.window.maximized_query(Instant::now()) {
+      MaximizedQuery::Ask => vec![Effect::QueryMaximized],
+      MaximizedQuery::CheckAfter(delay) => vec![Effect::CheckMaximizedLater(delay)],
+      MaximizedQuery::Skip => Vec::new(),
+    }
+  }
+
   fn dispatch(&mut self, message: Message) -> Vec<Effect> {
     match message {
       Message::WindowOpened { position, size } => {
@@ -709,22 +724,39 @@ impl App {
       }
       Message::WindowMoved(position) => {
         self.window.moved(position);
-        vec![Effect::QueryMaximized]
+        self.maximized_query()
       }
       Message::WindowResized(size) => {
         self.window.resized(size);
         self.lyrics.reported_viewport = None;
         self.relayout();
-        vec![Effect::QueryMaximized]
+        self.maximized_query()
       }
       Message::WindowRescaled(scale) => {
         self.window.scale = Some(scale);
         Vec::new()
       }
-      Message::ScaleKnown(scale) => match self.window.rescale_for_restore(scale) {
-        Some((position, size)) => vec![Effect::ApplyBounds(position, size)],
-        None => vec![Effect::QueryMaximized],
-      },
+      Message::ScaleKnown(scale) => {
+        let restored = self.window.rescale_for_restore(scale);
+        if self.window.first_launch {
+          return vec![Effect::QueryMonitorSize];
+        }
+        match restored {
+          Some((position, size)) => vec![Effect::ApplyBounds(position, size)],
+          None => self.maximized_query(),
+        }
+      }
+      Message::MonitorSizeKnown(screen) => {
+        let (position, size) = self.window.first_launch_bounds(screen);
+        vec![Effect::ApplyBounds(position, size)]
+      }
+      Message::MaximizedCheckDue => {
+        if self.window.maximized_check(Instant::now()) {
+          vec![Effect::QueryMaximized]
+        } else {
+          Vec::new()
+        }
+      }
       Message::MaximizedState(is_maximized) => {
         self.window.maximized_state(is_maximized);
         Vec::new()
@@ -2300,7 +2332,7 @@ impl Program {
   /// # Panics
   /// The audio engine control thread did not start.
   pub fn boot(args: &StartArgs, mut main_settings: window::Settings) -> (Self, Task<Message>) {
-    let window_state = PersistedWindowState::read(&paths::window_state_path()).unwrap_or_default();
+    let saved_window = PersistedWindowState::read(&paths::window_state_path());
     let storage = LegacyStorage::open(&riff_core::adopt::import_storage_path());
     // First launch: the import offer is decided BEFORE any `load_or_import`, which would write the files.
     let data_files = [settings::settings_path(), user_data::user_data_path()];
@@ -2318,9 +2350,10 @@ impl Program {
       std::slice::from_ref(&stats_file),
     );
     let i18n = I18n::load(&startup.settings.ui_lang, &i18n_cache_dir());
-    let mut app = App::new(window_state, startup.settings, i18n)
+    let mut app = App::new(saved_window.unwrap_or_default(), startup.settings, i18n)
       .with_data(startup.data)
       .with_import(startup.pending);
+    app.window.first_launch = saved_window.is_none();
     // Import choice pending: nothing is read nor written before it (`import_done` seeds then).
     if !app.import_waiting() {
       app.stats = ListenStats::load(
@@ -3899,6 +3932,13 @@ fn run(effect: Effect, backend: &Arc<Backend>) -> Task<Message> {
     Effect::QueryMaximized => latest
       .and_then(window::is_maximized)
       .map(Message::MaximizedState),
+    Effect::CheckMaximizedLater(delay) => Task::future(async move {
+      tokio::time::sleep(delay).await;
+      Message::MaximizedCheckDue
+    }),
+    Effect::QueryMonitorSize => latest
+      .and_then(window::monitor_size)
+      .map(Message::MonitorSizeKnown),
     Effect::ApplyBounds(position, size) => latest
       .and_then(move |id| Task::batch([window::resize(id, size), window::move_to(id, position)])),
     Effect::QueryCloseState => latest.and_then(|id| {
@@ -6157,9 +6197,44 @@ mod tests {
       effects,
       vec![Effect::ApplyBounds(
         Point::new(50.0, 40.0),
-        Size::new(640.0, 400.0)
+        Size::new(800.0, 540.0)
       )]
     );
+  }
+
+  #[test]
+  fn the_same_size_twice_asks_about_maximizing_once() {
+    let mut app = app();
+    let resized = Message::WindowResized(Size::new(1000.0, 700.0));
+    assert_eq!(app.update(resized.clone()), vec![Effect::QueryMaximized]);
+    assert!(app.update(resized).is_empty());
+  }
+
+  #[test]
+  fn a_first_launch_fits_the_logical_default_size_to_the_screen() {
+    let apply = |screen| {
+      let mut app = app();
+      app.window.first_launch = true;
+      assert_eq!(
+        app.update(Message::ScaleKnown(2.0)),
+        vec![Effect::QueryMonitorSize]
+      );
+      app.update(Message::MonitorSizeKnown(screen))
+    };
+    let to = |x, y, width, height| {
+      vec![Effect::ApplyBounds(
+        Point::new(x, y),
+        Size::new(width, height),
+      )]
+    };
+    let screen = |width, height| Some(Size::new(width, height));
+    assert_eq!(apply(None), to(100.0, 80.0, 1280.0, 800.0));
+    assert_eq!(
+      apply(screen(2560.0, 1440.0)),
+      to(640.0, 320.0, 1280.0, 800.0)
+    );
+    assert_eq!(apply(screen(1280.0, 720.0)), to(64.0, 36.0, 1152.0, 648.0));
+    assert_eq!(apply(screen(800.0, 480.0)), to(0.0, 0.0, 800.0, 540.0));
   }
 
   /// Vertical offset of each scrolling list of the view, in tree order.
