@@ -440,5 +440,9 @@
  "Nothing yet. Play something and it shows up here.": "Поки нічого немає. Увімкніть щось, і воно з’явиться тут.",
  "Clear your listening?": "Очистити статистику прослуховування?",
  "Monthly and all-time listening figures are erased. Your history stays.": "Статистику за місяцями й за весь час буде видалено. Історія залишиться.",
- "Clear": "Очистити"
+ "Clear": "Очистити",
+ "The download failed. Check your connection.": "Не вдалося завантажити. Перевірте з’єднання.",
+ "The downloaded file is damaged (checksum mismatch).": "Завантажений файл пошкоджений (контрольна сума не збігається).",
+ "Riff could not write in its tools folder. An antivirus may be blocking it.": "Riff не зміг записати в теку інструментів. Можливо, її блокує антивірус.",
+ "The archive could not be unpacked.": "Не вдалося розпакувати архів."
 }

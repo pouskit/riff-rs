@@ -839,6 +839,10 @@ pub const UI_KEYS: &[&str] = &[
   "Nothing yet. Play something and it shows up here.",
   "Clear your listening?",
   "Monthly and all-time listening figures are erased. Your history stays.",
+  "The download failed. Check your connection.",
+  "The downloaded file is damaged (checksum mismatch).",
+  "Riff could not write in its tools folder. An antivirus may be blocking it.",
+  "The archive could not be unpacked.",
 ];
 
 const ENGLISH: &str = "en";

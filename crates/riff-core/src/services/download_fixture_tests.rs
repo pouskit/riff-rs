@@ -211,7 +211,7 @@ async fn embedding_a_cover_in_an_mp3_keeps_the_audio_untouched() {
   let out = fixture.path("out.mp3");
 
   let args = cover_embed_args(&source, &cover, "mp3", "320k", "Titre é", "Artiste ü", &out);
-  run_ffmpeg(&fixture.ffmpeg, &args).await.unwrap();
+  run_ffmpeg(None, &fixture.ffmpeg, &args).await.unwrap();
 
   let probe = fixture.probe(&out);
   assert_eq!(stream(&probe, "audio")["codec_name"], "mp3");
@@ -240,7 +240,7 @@ async fn embedding_a_cover_in_a_flac_keeps_the_audio_untouched() {
   let out = fixture.path("out.flac");
 
   let args = cover_embed_args(&source, &cover, "flac", "320k", "Titre", "Artiste", &out);
-  run_ffmpeg(&fixture.ffmpeg, &args).await.unwrap();
+  run_ffmpeg(None, &fixture.ffmpeg, &args).await.unwrap();
 
   let probe = fixture.probe(&out);
   assert_eq!(stream(&probe, "audio")["codec_name"], "flac");

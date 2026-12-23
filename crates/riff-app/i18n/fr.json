@@ -181,5 +181,9 @@
  "Clear your listening?": "Effacer vos écoutes ?",
  "Monthly and all-time listening figures are erased. Your history stays.": "Les chiffres d'écoute par mois et depuis le début sont effacés. Votre historique est conservé.",
  "Clear": "Effacer",
- "Cancel": "Annuler"
+ "Cancel": "Annuler",
+ "The download failed. Check your connection.": "Le téléchargement a échoué. Vérifiez votre connexion.",
+ "The downloaded file is damaged (checksum mismatch).": "Le fichier téléchargé est abîmé (somme de contrôle différente).",
+ "Riff could not write in its tools folder. An antivirus may be blocking it.": "Riff n'a pas pu écrire dans son dossier d'outils. Un antivirus le bloque peut-être.",
+ "The archive could not be unpacked.": "L'archive n'a pas pu être décompressée."
 }

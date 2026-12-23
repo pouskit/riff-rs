@@ -12,6 +12,10 @@
       "status": "idle",
       "tool": ""
     },
+    "states": {
+      "ffmpeg": "installed",
+      "yt-dlp": "installed"
+    },
     "step": "",
     "ytDlp": true,
     "ytdlp": true
