@@ -717,6 +717,7 @@ fn playlists_feed<'a>(app: &'a App, c: Roles, rows: &mut Vec<Element<'a, Message
       Some(unpin),
     ));
   }
+  rows.push(screen_link(app, c, Screen::Playlists));
   for playlist in &app.data.playlists {
     let Some(id) = playlist.id.clone() else {
       continue;
@@ -728,7 +729,7 @@ fn playlists_feed<'a>(app: &'a App, c: Roles, rows: &mut Vec<Element<'a, Message
       c,
       Dim::NORMAL,
       rows.len(),
-      rows.len(),
+      rows.len() - 1,
       Entry {
         cover: art(
           app,
@@ -757,7 +758,6 @@ fn playlists_feed<'a>(app: &'a App, c: Roles, rows: &mut Vec<Element<'a, Message
       },
     ));
   }
-  rows.push(screen_link(app, c, Screen::Playlists));
   if app.dev.is_some() {
     rows.push(screen_link(app, c, Screen::Dev));
   }
@@ -1092,6 +1092,43 @@ pub fn expanded(app: &App, width: f32) -> Element<'_, Message> {
 #[cfg(test)]
 mod tests {
   use super::*;
+  use crate::settings::NativeSettings;
+  use crate::user_data::Playlist;
+  use crate::window::PersistedWindowState;
+
+  #[test]
+  fn the_playlists_link_sits_between_the_pinned_titles_and_the_first_playlist() {
+    let mut app = App::new(
+      PersistedWindowState::default(),
+      NativeSettings::default(),
+      crate::i18n::I18n::default(),
+    );
+    app.data.sidebar_pinned_tracks = vec![Track {
+      title: Some("Pinned song".into()),
+      ..Track::default()
+    }];
+    app.data.playlists = vec![Playlist {
+      id: Some("pl".into()),
+      name: Some("Night road".into()),
+      ..Playlist::default()
+    }];
+    let settings = iced::Settings {
+      default_font: fonts::UI,
+      fonts: fonts::bytes(),
+      ..iced::Settings::default()
+    };
+    let mut sim = iced_test::Simulator::with_size(
+      settings,
+      iced::Size::new(390.0, 900.0),
+      expanded(&app, 390.0),
+    );
+    let mut top = |label: &str| {
+      let text = sim.find(label).expect("text of a row");
+      iced_test::selector::Bounded::bounds(&text).y
+    };
+    let rows = ["Liked songs", "Pinned song", "PLAYLISTS", "Night road"].map(&mut top);
+    assert!(rows.is_sorted_by(|above, below| above < below), "{rows:?}");
+  }
 
   #[test]
   fn the_top_fade_starts_after_six_css_pixels() {
