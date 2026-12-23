@@ -32,7 +32,7 @@ fn ytm_payload(query: &str) -> Vec<u8> {
 }
 
 /// Exact body sent by `direct_youtube_search`.
-fn yt_payload(query: &str) -> Vec<u8> {
+pub(crate) fn yt_payload(query: &str) -> Vec<u8> {
   let payload = json!({
     "context": { "client": { "clientName": "WEB", "clientVersion": "2.20250101.00.00", "hl": "en", "gl": "US" } },
     "query": query

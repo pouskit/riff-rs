@@ -1,5 +1,6 @@
 //! Screen state and interface messages. The logic lives in `update.rs`, the views in `screens/`.
 
+use crate::stream::ResolveError;
 use crate::user_data::{DailyMixes, SavedAlbum, SongMixes, SortMode, Track};
 use crate::widgets::list::VirtualList;
 use iced::Point;
@@ -308,6 +309,20 @@ pub enum Modal {
   Import(crate::manage::ImportKind),
   /// Report of an import from Riff or from a `.rfacc` account: key names only, never values.
   ImportReport(Box<crate::import_report::ImportReport>),
+  /// "Choose another version". `token`: the search of another opening is ignored.
+  Versions {
+    track: Box<Track>,
+    token: u64,
+    found: VersionList,
+  },
+}
+
+/// Results offered by the version window.
+#[derive(Debug, Clone, PartialEq)]
+pub enum VersionList {
+  Loading,
+  Failed(String),
+  Found(Vec<Track>),
 }
 
 /// Press on a row, waiting for its release.
@@ -339,6 +354,7 @@ pub enum TrackCommand {
   BlockTrack,
   BlockArtist,
   OpenArtist(String),
+  ChooseVersion,
 }
 
 /// Result of the autoplay preparation: the radio of the last track of the queue.
@@ -384,7 +400,7 @@ pub enum PlayerMessage {
     token: u64,
     start: Duration,
     crossfade: Option<u32>,
-    result: Result<Source, String>,
+    result: Result<Source, ResolveError>,
   },
   NormalizeTick,
   Level(f32),
@@ -437,6 +453,10 @@ pub enum ReplyTag {
     token: u64,
   },
   Manage(crate::manage::ManageReply),
+  /// Search of the version window opened with this token.
+  Versions {
+    token: u64,
+  },
   /// Next tracks of the radio (of a track or "For you") of this generation.
   RadioRefill(u64),
   /// New releases of followed artists.
@@ -612,6 +632,8 @@ pub enum UiMessage {
   ModalConfirm,
   ModalChoose(String),
   ModalClose,
+  /// Version window: video to play for the track, `None` for the automatic resolution.
+  ChooseVersion(Option<String>),
   PlaylistRename(String),
   PlaylistDescription(String),
   PlaylistPlay,
@@ -713,6 +735,8 @@ pub struct Ui {
   pub album: AlbumView,
   pub artist: ArtistView,
   pub playlist_id: Option<String>,
+  /// Token of the last version window.
+  pub versions_token: u64,
   pub favorites_query: String,
   pub local_query: String,
   pub playlist_query: String,

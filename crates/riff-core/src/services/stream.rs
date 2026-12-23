@@ -1,3 +1,7 @@
+use super::matching::{
+  MIN_MATCH_SCORE, Verdict, Wanted, best_match, first_artist_part, is_readable,
+  score_imported_candidate, strip_symbols,
+};
 use super::playback::{downloads_dir, is_playable};
 use super::search::direct_youtube_search;
 use super::*;
@@ -122,13 +126,6 @@ fn drop_hls(url: Option<String>) -> Option<String> {
   url.filter(|u| !u.contains(".m3u8"))
 }
 
-/// `keep_hls`: the requested track is SoundCloud, whose stream is now only HLS; otherwise an HLS found
-/// by search is discarded.
-async fn fetch_sc_stream_by_query(core: &Core, query: &str, keep_hls: bool) -> Option<String> {
-  let url = soundcloud::fetch_direct_sc_stream(core, "", query).await;
-  if keep_hls { url } else { drop_hls(url) }
-}
-
 fn proxied_url(base: &str, raw: &str) -> String {
   format!("{base}/api/audio-proxy?url={}", encode_uri_component(raw))
 }
@@ -189,7 +186,7 @@ pub async fn prefetch_track(core: &Core, track_url: &str, track_id: &str, platfo
   let guard = register_inflight(core, &cache_key);
   let stream = if platform == "soundcloud" || track_url.contains("soundcloud.com") {
     let src = soundcloud::sc_stream_source(&track_url, &clean_id);
-    soundcloud::fetch_direct_sc_stream(core, src, "").await
+    soundcloud::fetch_direct_sc_stream(core, src, "", Wanted::default(), &Verdict::default()).await
   } else if !clean_id.is_empty() && !youtube::extract_yt_id_from_any(&clean_id).is_empty() {
     youtube::fetch_direct_yt_stream(core, &clean_id, "medium").await
   } else {
@@ -328,31 +325,6 @@ fn downloaded_name(index: &HashMap<String, String>, title: &str, artist: &str) -
     .cloned()
 }
 
-// ---------------------------------------------------------------------------
-// Candidate ranking and search queries
-// ---------------------------------------------------------------------------
-
-fn strip_symbols(s: &str) -> String {
-  static RE: OnceLock<Regex> = OnceLock::new();
-  let re = RE.get_or_init(|| Regex::new(r"[^\p{L}\p{N}\s]").expect("regex"));
-  re.replace_all(s, " ")
-    .split_whitespace()
-    .collect::<Vec<_>>()
-    .join(" ")
-}
-
-fn norm_text(s: &str) -> String {
-  strip_symbols(&s.to_lowercase())
-}
-
-// First artist of a list. Deliberate difference from Riff: feat/ft only split as whole words
-// (Riff split "Daft Punk" into "Da" and "Taylor Swift" into "Taylor Swi").
-fn first_artist_part(artist: &str) -> String {
-  static RE: OnceLock<Regex> = OnceLock::new();
-  let re = RE.get_or_init(|| Regex::new(r"(?i)[,;&/]|\bfeat\b\.?|\bft\b\.?").expect("regex"));
-  re.split(artist).next().unwrap_or(artist).to_string()
-}
-
 fn make_clean_search_query(artist: &str, title: &str) -> String {
   static RE_TOPIC: OnceLock<Regex> = OnceLock::new();
   static RE_VEVO: OnceLock<Regex> = OnceLock::new();
@@ -374,108 +346,6 @@ fn make_clean_search_query(artist: &str, title: &str) -> String {
   let t = re_noise.replace_all(&t, "");
   let clean_t = strip_symbols(&t);
   format!("{clean_a} {clean_t}").trim().to_string()
-}
-
-fn score_imported_candidate(
-  target_title: &str,
-  target_artist: &str,
-  target_dur: f64,
-  cand: &Value,
-) -> f64 {
-  let cand_title = cand.get("title").and_then(Value::as_str).unwrap_or("");
-  if cand_title.is_empty() {
-    return -999.0;
-  }
-  let t_title = norm_text(target_title);
-  let c_title = norm_text(cand_title);
-  let mut t_artist = norm_text(&first_artist_part(target_artist));
-  if t_artist.is_empty() {
-    t_artist = norm_text(target_artist);
-  }
-  let c_artist = norm_text(cand.get("artist").and_then(Value::as_str).unwrap_or(""));
-  let c_full = format!("{c_artist} {c_title}");
-  if t_title.is_empty() || c_title.is_empty() {
-    return -999.0;
-  }
-
-  let mut score = 0.0;
-  if c_title == t_title {
-    score += 55.0;
-  } else if c_title.contains(&t_title) || t_title.contains(&c_title) {
-    score += 35.0;
-  } else {
-    let words: Vec<&str> = t_title
-      .split(' ')
-      .filter(|w| w.chars().count() > 1)
-      .collect();
-    if !words.is_empty() {
-      let hits = words.iter().filter(|w| c_title.contains(*w)).count();
-      let ratio = hits as f64 / words.len() as f64;
-      if ratio < 0.45 {
-        return -500.0;
-      }
-      score += ratio * 28.0;
-    }
-  }
-
-  if !t_artist.is_empty() && t_artist != "unknown artist" {
-    if c_artist == t_artist || c_artist.contains(&t_artist) || t_artist.contains(&c_artist) {
-      score += 45.0;
-    } else if c_full.contains(&t_artist) {
-      score += 32.0;
-    } else {
-      score -= 35.0;
-    }
-  }
-
-  const MODIFIERS: [&str; 18] = [
-    "slowed",
-    "reverb",
-    "sped up",
-    "speed up",
-    "nightcore",
-    "hardstyle",
-    "remix",
-    "bootleg",
-    "mashup",
-    "8d",
-    "karaoke",
-    "instrumental",
-    "cover",
-    "live",
-    "tribute",
-    "bass boosted",
-    "phonk remix",
-    "edit",
-  ];
-  let norm_target_artist = norm_text(target_artist);
-  for m in MODIFIERS {
-    let in_target = t_title.contains(m) || norm_target_artist.contains(m);
-    let in_cand = c_full.contains(m);
-    if in_cand && !in_target {
-      score -= 95.0;
-    } else if in_cand && in_target {
-      score += 22.0;
-    }
-  }
-
-  let c_dur = cand.get("duration").and_then(Value::as_f64).unwrap_or(0.0);
-  if target_dur > 30.0 && c_dur > 30.0 {
-    let diff = (target_dur - c_dur).abs();
-    if diff <= 3.0 {
-      score += 35.0;
-    } else if diff <= 8.0 {
-      score += 20.0;
-    } else if diff <= 15.0 {
-      score += 8.0;
-    } else if diff > 45.0 {
-      score -= 35.0;
-    }
-  }
-  if target_dur > 45.0 && c_dur > 0.0 && c_dur < 35.0 {
-    return -500.0;
-  }
-  score
 }
 
 // ---------------------------------------------------------------------------
@@ -547,10 +417,170 @@ fn yt_dlp_stream_attempts(v_url: &str) -> Vec<Vec<String>> {
     .collect()
 }
 
+// Title, channel and duration of a yt-dlp search result, as one JSON line: a title cannot add lines to the output.
+const YT_DLP_META_PRINT: &str = "%(.{title,channel,uploader,duration})j";
+
+// The metadata line apart from the other lines; `NA` is what yt-dlp prints for a missing field.
+fn split_search_output(raw: &str) -> (Option<Value>, Vec<&str>) {
+  let mut meta = None;
+  let mut lines = Vec::new();
+  for line in raw.lines().map(str::trim) {
+    if line.starts_with('{') {
+      meta = meta.or_else(|| serde_json::from_str::<Value>(line).ok());
+    } else if !line.is_empty() && line != "NA" {
+      lines.push(line);
+    }
+  }
+  (meta, lines)
+}
+
+// A result whose title is unknown cannot be checked: refused when a title is wanted.
+fn accept_search_result(meta: Option<&Value>, wanted: Wanted, verdict: &Verdict) -> bool {
+  if !wanted.is_known() {
+    verdict.accept();
+    return true;
+  }
+  let field = |k: &str| {
+    meta
+      .and_then(|m| m.get(k))
+      .and_then(Value::as_str)
+      .filter(|s| !s.is_empty() && *s != "NA")
+  };
+  let Some(title) = field("title") else {
+    return false;
+  };
+  verdict.answer();
+  let candidate = json!({
+    "title": title,
+    // Not empty: an empty artist would match every artist.
+    "artist": strip_youtube_topic(
+      field("channel").or_else(|| field("uploader")).unwrap_or("unknown artist"),
+    ),
+    "duration": meta.and_then(|m| m.get("duration")),
+  });
+  let ok = wanted.accepts(std::slice::from_ref(&candidate));
+  if ok {
+    verdict.accept();
+  }
+  ok
+}
+
+fn yt_dlp_search_args(target: &str) -> Vec<String> {
+  args_of(&[
+    "--no-config",
+    "-g",
+    "--print",
+    YT_DLP_META_PRINT,
+    "--no-warnings",
+    "--no-playlist",
+    "--socket-timeout",
+    "8",
+    "--retries",
+    "1",
+    "--extractor-args",
+    "youtube:player_client=default,android_vr",
+    "-f",
+    YT_DLP_AUDIO_FORMAT,
+    "--",
+    target,
+  ])
+}
+
+fn yt_dlp_share_args(target: &str) -> Vec<String> {
+  args_of(&[
+    "--no-config",
+    "--no-warnings",
+    "--no-playlist",
+    "--extractor-args",
+    YT_EXTRACTOR_ARGS,
+    "--print",
+    YT_DLP_META_PRINT,
+    "--print",
+    "%(webpage_url)s\n%(url)s",
+    "-f",
+    "bestaudio[ext=m4a]/bestaudio",
+    "--",
+    target,
+  ])
+}
+
+fn yt_dlp_page_args(target: &str) -> Vec<String> {
+  args_of(&[
+    "--no-config",
+    "--no-warnings",
+    "--no-playlist",
+    "--extractor-args",
+    YT_EXTRACTOR_ARGS,
+    "--print",
+    YT_DLP_META_PRINT,
+    "--print",
+    "%(webpage_url)s",
+    "--",
+    target,
+  ])
+}
+
+/// Page of the first result of a yt-dlp search (`ytsearch1:`, `scsearch1:`), if it is the wanted track.
+pub(super) async fn search_page(
+  core: &Core,
+  target: &str,
+  wanted: Wanted<'_>,
+  verdict: &Verdict,
+) -> Option<String> {
+  let raw = ytdlp::execute_yt_dlp(core, &yt_dlp_page_args(target), 20_000, false)
+    .await
+    .ok()?;
+  let (meta, lines) = split_search_output(&raw);
+  let page = lines.into_iter().find(|line| line.starts_with("http"))?;
+  accept_search_result(meta.as_ref(), wanted, verdict).then(|| page.to_string())
+}
+
+/// YouTube page of a track known by its name only.
+pub(super) async fn find_video(
+  core: &Core,
+  wanted: Wanted<'_>,
+  verdict: &Verdict,
+) -> Option<String> {
+  if !wanted.is_known() {
+    return None;
+  }
+  let query = make_clean_search_query(wanted.artist, wanted.title);
+  let (ytm, yt) = join(
+    search::ytmusic_search(core, &query, 3500, 0, false),
+    direct_youtube_search(&core.net.http_client, &query, false, 12),
+  )
+  .await;
+  let candidates: Vec<Value> = ytm.into_iter().chain(yt).collect();
+  if !candidates.iter().any(is_readable) {
+    let target = format!(
+      "ytsearch1:{} {} official audio",
+      wanted.artist, wanted.title
+    );
+    return search_page(core, &target, wanted, verdict).await;
+  }
+  verdict.answer();
+  let id = best_match(wanted.title, wanted.artist, wanted.duration, &candidates)?
+    .get("id")
+    .and_then(Value::as_str)
+    .filter(|id| !id.is_empty())?;
+  verdict.accept();
+  Some(format!("https://www.youtube.com/watch?v={id}"))
+}
+
 fn needs_yt_auth(msg: &str) -> bool {
   static RE: OnceLock<Regex> = OnceLock::new();
   let re = RE.get_or_init(|| {
     Regex::new(r"(?i)confirm your age|not a bot|Sign in to confirm|age-restricted|LOGIN_REQUIRED")
+      .expect("regex")
+  });
+  re.is_match(msg)
+}
+
+/// yt-dlp message for a video that will not come back: removed, private, blocked in this country.
+fn is_gone(msg: &str) -> bool {
+  static RE: OnceLock<Regex> = OnceLock::new();
+  let re = RE.get_or_init(|| {
+    Regex::new(r"(?i)video (?:is )?(?:unavailable|not available)|has been removed|private video|video is private|account .*terminated")
       .expect("regex")
   });
   re.is_match(msg)
@@ -568,7 +598,11 @@ struct Resolver<'a> {
   audio_format: &'a str,
   q: &'a str,
   search_q: &'a str,
+  wanted: Wanted<'a>,
+  verdict: Verdict,
   need_yt_auth: AtomicBool,
+  /// YouTube no longer has the requested video.
+  gone: AtomicBool,
   failed_ids: Mutex<HashSet<String>>,
 }
 
@@ -579,6 +613,20 @@ impl Resolver<'_> {
     } else {
       self.q
     }
+  }
+
+  /// `keep_hls`: the requested track is SoundCloud, whose stream is now only HLS; otherwise an HLS found
+  /// by search is discarded.
+  async fn sc_search_stream(&self, keep_hls: bool) -> Option<String> {
+    let url = soundcloud::fetch_direct_sc_stream(
+      self.core,
+      "",
+      self.sc_query(),
+      self.wanted,
+      &self.verdict,
+    )
+    .await;
+    if keep_hls { url } else { drop_hls(url) }
   }
 
   async fn yt_dlp_stream(&self, cand_id: &str) -> Option<String> {
@@ -604,6 +652,9 @@ impl Resolver<'_> {
         Err(msg) => {
           if needs_yt_auth(&msg) {
             self.need_yt_auth.store(true, Ordering::Relaxed);
+          } else if is_gone(&msg) {
+            self.gone.store(true, Ordering::Relaxed);
+            break;
           }
         }
       }
@@ -622,7 +673,7 @@ impl Resolver<'_> {
       return Some(s);
     }
     if !self.sc_query().is_empty()
-      && let Some(s) = fetch_sc_stream_by_query(self.core, self.sc_query(), false).await
+      && let Some(s) = self.sc_search_stream(false).await
     {
       return Some(s);
     }
@@ -631,7 +682,12 @@ impl Resolver<'_> {
 
   async fn sc_candidate_stream(&self, cand_url: &str, cand_id: &str) -> Option<String> {
     let src = soundcloud::sc_stream_source(cand_url, cand_id);
-    if let Some(s) = soundcloud::fetch_direct_sc_stream(self.core, src, "").await {
+    if !src.is_empty() {
+      self.verdict.accept();
+    }
+    let direct =
+      soundcloud::fetch_direct_sc_stream(self.core, src, "", Wanted::default(), &self.verdict);
+    if let Some(s) = direct.await {
       return Some(s);
     }
     let target = ytdlp::allowed_target(&self.core.net.http_client, cand_url)?;
@@ -695,6 +751,9 @@ impl Resolver<'_> {
         candidates.push(cand);
       }
     }
+    if candidates.iter().any(is_readable) {
+      self.verdict.answer();
+    }
     let target_title = if title.is_empty() {
       self.search_q
     } else {
@@ -709,11 +768,15 @@ impl Resolver<'_> {
         )
       })
       .collect();
+    if self.wanted.is_known() {
+      ranked.retain(|(score, _)| *score >= MIN_MATCH_SCORE);
+    }
     ranked.sort_by(|a, b| b.0.partial_cmp(&a.0).unwrap_or(std::cmp::Ordering::Equal));
     ranked.truncate(max_cand);
     if ranked.is_empty() {
       return Err(());
     }
+    self.verdict.accept();
     let ids: Vec<String> = ranked
       .iter()
       .map(|(_, c)| {
@@ -803,6 +866,8 @@ async fn resolve_stream_info(core: &Core, req: StreamReq) -> CoreResult {
     query_q,
   } = req;
   let artist = strip_youtube_topic(&artist);
+  // Before a title is guessed from the address: a guess is not a title to check results against.
+  let wanted_title = title.clone();
   track_url = soundcloud::normalize_soundcloud_url(&track_url);
 
   let mut clean_id = clean_track_id(&track_id);
@@ -887,7 +952,8 @@ async fn resolve_stream_info(core: &Core, req: StreamReq) -> CoreResult {
 
   let clean_artist = artist.to_lowercase().trim().to_string();
   let clean_title = title.to_lowercase().trim().to_string();
-  let meta_key = (!clean_artist.is_empty() && !clean_title.is_empty())
+  // Not for a given video: two versions of a song have the same names.
+  let meta_key = (!is_real_yt_id && !clean_artist.is_empty() && !clean_title.is_empty())
     .then(|| format!("{clean_artist}::{clean_title}_{quality}"));
   let key_src = [clean_id.as_str(), track_url.as_str(), query_q.as_str()]
     .into_iter()
@@ -974,7 +1040,14 @@ async fn resolve_stream_info(core: &Core, req: StreamReq) -> CoreResult {
     audio_format,
     q: &q,
     search_q: &search_q,
+    wanted: Wanted {
+      title: &wanted_title,
+      artist: &artist,
+      duration,
+    },
+    verdict: Verdict::default(),
     need_yt_auth: AtomicBool::new(false),
+    gone: AtomicBool::new(false),
     failed_ids: Mutex::new(HashSet::new()),
   };
 
@@ -1018,6 +1091,10 @@ async fn resolve_stream_info(core: &Core, req: StreamReq) -> CoreResult {
     if let Some(s) = &stream {
       return respond(s, Some(&clean_id));
     }
+    // A video that is gone is not a track that exists.
+    if !resolver.gone.load(Ordering::Relaxed) {
+      resolver.verdict.accept();
+    }
     if let Ok(mut f) = resolver.failed_ids.lock() {
       f.insert(clean_id.clone());
     }
@@ -1033,7 +1110,8 @@ async fn resolve_stream_info(core: &Core, req: StreamReq) -> CoreResult {
     let yt_fut = Box::pin(resolver.search_candidates_stream(&title, &artist, duration));
     let best = if sc_raced {
       let sc_fut = Box::pin(async {
-        fetch_sc_stream_by_query(core, resolver.sc_query(), is_sc)
+        resolver
+          .sc_search_stream(is_sc)
           .await
           .map(|u| (u, None))
           .ok_or(())
@@ -1057,30 +1135,22 @@ async fn resolve_stream_info(core: &Core, req: StreamReq) -> CoreResult {
 
     if !sc_raced
       && !resolver.sc_query().is_empty()
-      && let Some(u) = fetch_sc_stream_by_query(core, resolver.sc_query(), is_sc).await
+      && let Some(u) = resolver.sc_search_stream(is_sc).await
     {
       return respond(&u, None);
     }
 
     if !resolver.need_yt_auth.load(Ordering::Relaxed) {
       let target = format!("ytsearch1:{} audio", resolver.sc_query());
-      let args = args_of(&[
-        "--no-config",
-        "-g",
-        "--no-warnings",
-        "--no-playlist",
-        "--socket-timeout",
-        "8",
-        "--retries",
-        "1",
-        "--extractor-args",
-        "youtube:player_client=default,android_vr",
-        "-f",
-        YT_DLP_AUDIO_FORMAT,
-        &target,
-      ]);
+      let args = yt_dlp_search_args(&target);
       if let Ok(raw) = ytdlp::execute_yt_dlp(core, &args, 10_000, false).await {
-        for url in non_hls_http_lines(&raw) {
+        let (meta, _) = split_search_output(&raw);
+        let urls = if accept_search_result(meta.as_ref(), resolver.wanted, &resolver.verdict) {
+          non_hls_http_lines(&raw)
+        } else {
+          Vec::new()
+        };
+        for url in urls {
           if youtube::verify_stream_playable(core, &url).await {
             return respond(&url, None);
           }
@@ -1092,25 +1162,12 @@ async fn resolve_stream_info(core: &Core, req: StreamReq) -> CoreResult {
   let mut share_web_url = String::new();
   if for_share && (!title.is_empty() || !artist.is_empty()) {
     let target = format!("ytsearch1:{artist_prefix}{title} audio");
-    let args = args_of(&[
-      "--no-config",
-      "--no-warnings",
-      "--no-playlist",
-      "--extractor-args",
-      YT_EXTRACTOR_ARGS,
-      "--print",
-      "%(webpage_url)s\n%(url)s",
-      "-f",
-      "bestaudio[ext=m4a]/bestaudio",
-      &target,
-    ]);
+    let args = yt_dlp_share_args(&target);
     if let Ok(raw) = ytdlp::execute_yt_dlp(core, &args, 10_000, false).await {
-      let lines: Vec<&str> = raw
-        .trim()
-        .lines()
-        .map(str::trim)
-        .filter(|l| !l.is_empty())
-        .collect();
+      let (meta, mut lines) = split_search_output(&raw);
+      if !accept_search_result(meta.as_ref(), resolver.wanted, &resolver.verdict) {
+        lines.clear();
+      }
       match lines.as_slice() {
         [web, direct, ..] => {
           share_web_url = web.to_string();
@@ -1150,6 +1207,12 @@ async fn resolve_stream_info(core: &Core, req: StreamReq) -> CoreResult {
       if title.is_empty() { &track_url } else { &title }
     ),
   );
+  if !need_auth && resolver.verdict.not_found() {
+    return json_response(
+      500,
+      &json!({ "success": false, "needAuth": false, "notFound": true, "error": "Not found on YouTube Music" }),
+    );
+  }
   json_response(
     500,
     &json!({
@@ -1274,6 +1337,66 @@ mod tests {
     assert_eq!(attempts[2], yt_dlp_stream_args(url, None));
   }
 
+  const WANTED: Wanted = Wanted {
+    title: "Fake Title",
+    artist: "Fake Artist",
+    duration: 200.0,
+  };
+
+  fn judged(raw: &str, wanted: Wanted) -> (bool, bool) {
+    let verdict = Verdict::default();
+    let ok = accept_search_result(split_search_output(raw).0.as_ref(), wanted, &verdict);
+    (ok, verdict.not_found())
+  }
+
+  #[test]
+  fn a_yt_dlp_search_result_is_checked_against_the_wanted_track() {
+    let right = r#"{"title": "Fake Title", "channel": "Fake Artist - Topic", "duration": 201}"#;
+    let other = r#"{"title": "Something Else", "channel": "Nobody", "duration": 201}"#;
+    assert_eq!(judged(right, WANTED), (true, false));
+    assert_eq!(judged(other, WANTED), (false, true));
+    assert_eq!(judged(other, Wanted::default()), (true, false));
+  }
+
+  #[test]
+  fn an_incomplete_or_hostile_yt_dlp_output_is_refused_without_panic() {
+    for raw in [
+      "",
+      "https://rr.example/a.m4a",
+      "NA\nNA",
+      "{not json",
+      "{}",
+      r#"{"title": "NA", "channel": "NA", "duration": "NA"}"#,
+      r#"{"title": 3, "channel": [], "duration": {}}"#,
+    ] {
+      assert_eq!(judged(raw, WANTED), (false, false), "{raw}");
+    }
+    let no_channel = r#"{"title": "Fake Title"}"#;
+    assert_eq!(judged(no_channel, WANTED), (false, true));
+  }
+
+  #[test]
+  fn the_metadata_line_is_kept_apart_from_the_addresses() {
+    let raw = "{\"title\": \"a\\nhttps://evil.example\"}\nhttps://rr.example/a.m4a\nNA\n";
+    let (meta, lines) = split_search_output(raw);
+    assert_eq!(lines, ["https://rr.example/a.m4a"]);
+    assert!(meta.is_some());
+    assert_eq!(non_hls_http_lines(raw), ["https://rr.example/a.m4a"]);
+  }
+
+  #[test]
+  fn yt_dlp_searches_ask_for_the_title_channel_and_duration() {
+    for args in [
+      yt_dlp_search_args("ytsearch1:x"),
+      yt_dlp_share_args("ytsearch1:x"),
+      yt_dlp_page_args("ytsearch1:x"),
+    ] {
+      let at = args.iter().position(|a| a == "--print").expect("--print");
+      assert_eq!(args[at + 1], YT_DLP_META_PRINT);
+      assert_eq!(&args[args.len() - 2..], ["--", "ytsearch1:x"]);
+    }
+  }
+
   #[test]
   fn expires_soon_reads_the_signed_url_expiry() {
     let data = |url: &str| json!({ "rawStreamUrl": url });
@@ -1320,22 +1443,21 @@ mod tests {
   }
 
   #[test]
-  fn candidate_score_prefers_exact_match_and_penalizes_remix() {
-    let exact = json!({ "title": "Get Lucky", "artist": "Daft Punk", "duration": 369 });
-    let remix =
-      json!({ "title": "Get Lucky (Nightcore remix)", "artist": "Some Channel", "duration": 200 });
-    let a = score_imported_candidate("Get Lucky", "Daft Punk", 369.0, &exact);
-    let b = score_imported_candidate("Get Lucky", "Daft Punk", 369.0, &remix);
-    assert!(a > 100.0 && b < a);
-    assert_eq!(
-      score_imported_candidate(
-        "Get Lucky",
-        "Daft Punk",
-        369.0,
-        &json!({ "title": "Unrelated words here", "artist": "x" })
-      ),
-      -500.0
-    );
+  fn a_removed_video_is_told_from_a_passing_failure() {
+    for msg in [
+      "ERROR: [youtube] abc: Video unavailable. This video has been removed by the uploader",
+      "ERROR: [youtube] abc: Private video. Sign in if you've been granted access",
+      "ERROR: [youtube] abc: This video is not available",
+    ] {
+      assert!(is_gone(msg), "{msg}");
+    }
+    for msg in [
+      "ERROR: [youtube] abc: Sign in to confirm you’re not a bot",
+      "ERROR: unable to download webpage: HTTP Error 429: Too Many Requests",
+      "timeout",
+    ] {
+      assert!(!is_gone(msg), "{msg}");
+    }
   }
 
   #[test]

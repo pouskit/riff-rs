@@ -1,6 +1,9 @@
+use super::matching::{Verdict, Wanted};
 use super::playback::downloads_dir;
 use super::soundcloud::normalize_soundcloud_url;
-use super::stream::{YT_EXTRACTOR_ARGS, invalidate_downloads_index, sanitize_filename};
+use super::stream::{
+  YT_EXTRACTOR_ARGS, find_video, invalidate_downloads_index, sanitize_filename, search_page,
+};
 use super::ytdlp::{TreeKill, allowed_target, execute_yt_dlp};
 use super::*;
 use crate::core::DownloadOutcome;
@@ -485,7 +488,10 @@ struct DownloadReq {
   end: Option<f64>,
   raw: bool,
   clean_id: String,
+  /// Empty: the track is searched by its name.
   target_url: String,
+  /// Seconds, 0 if unknown.
+  duration: f64,
   thumb: String,
   custom_dir: String,
 }
@@ -562,7 +568,7 @@ async fn perform_download(core: &Core, r: &DownloadReq) -> (u16, Value) {
       invalidate_downloads_index();
       filename
     };
-    Ok(success_body(r.raw, &temp_name, &filename, &downloads))
+    Ok::<_, String>(success_body(r.raw, &temp_name, &filename, &downloads))
   };
   let meta_title = if r.title.is_empty() {
     clean_title.as_str()
@@ -601,9 +607,36 @@ async fn perform_download(core: &Core, r: &DownloadReq) -> (u16, Value) {
     }
   }
 
+  let wanted = Wanted {
+    title: &r.title,
+    artist: &r.artist,
+    duration: r.duration,
+  };
+  let failed = |msg: &str| {
+    let what = if r.title.is_empty() {
+      &r.target_url
+    } else {
+      &r.title
+    };
+    logging::log_entry("ERROR", &format!("Download failure: {what} ({msg})"));
+    (500, json!({ "success": false, "error": msg }))
+  };
+  let verdict = Verdict::default();
+  let target_url = if !r.target_url.is_empty() {
+    r.target_url.clone()
+  } else if let Some(url) = find_video(core, wanted, &verdict).await {
+    url
+  } else if verdict.not_found() {
+    let (status, mut body) = failed("Not found on YouTube Music");
+    body["notFound"] = Value::Bool(true);
+    return (status, body);
+  } else {
+    return failed("could not search for the track");
+  };
+
   let mut partial = PartialFiles::new(&tmp_dir, &stem);
 
-  let primary = yt_dlp_args(r, &tmp_dir, &stem, &r.target_url);
+  let primary = yt_dlp_args(r, &tmp_dir, &stem, &target_url);
   let mut result = execute_yt_dlp(core, &primary, YT_DLP_DOWNLOAD_TIMEOUT_MS, false).await;
   let mut first_err = String::new();
 
@@ -614,7 +647,7 @@ async fn perform_download(core: &Core, r: &DownloadReq) -> (u16, Value) {
       &format!(
         "Download primary failed: {}: {err}",
         if r.title.is_empty() {
-          &r.target_url
+          &target_url
         } else {
           &r.title
         }
@@ -634,23 +667,25 @@ async fn perform_download(core: &Core, r: &DownloadReq) -> (u16, Value) {
       } else {
         r.title.clone()
       };
-      let fallback = if re_sc.is_match(&r.target_url) {
+      let fallback = if re_sc.is_match(&target_url) {
         format!("ytsearch1:{q} audio")
       } else {
         format!("scsearch1:{q}")
       };
-      result = execute_yt_dlp(
-        core,
-        &yt_dlp_args(r, &tmp_dir, &stem, &fallback),
-        YT_DLP_DOWNLOAD_TIMEOUT_MS,
-        false,
-      )
-      .await;
-      if let Err(e) = &result {
-        logging::log_entry(
-          "ERROR",
-          &format!("Download fallback retry failed: {fallback}: {e}"),
-        );
+      if let Some(page) = search_page(core, &fallback, wanted, &verdict).await {
+        result = execute_yt_dlp(
+          core,
+          &yt_dlp_args(r, &tmp_dir, &stem, &page),
+          YT_DLP_DOWNLOAD_TIMEOUT_MS,
+          false,
+        )
+        .await;
+        if let Err(e) = &result {
+          logging::log_entry(
+            "ERROR",
+            &format!("Download fallback retry failed: {fallback}: {e}"),
+          );
+        }
       }
     }
     if result.is_err() {
@@ -658,20 +693,11 @@ async fn perform_download(core: &Core, r: &DownloadReq) -> (u16, Value) {
     }
   }
 
-  let failed = |msg: String| {
-    let what = if r.title.is_empty() {
-      &r.target_url
-    } else {
-      &r.title
-    };
-    logging::log_entry("ERROR", &format!("Download failure: {what} ({msg})"));
-    (500, json!({ "success": false, "error": msg }))
-  };
   if let Err(e) = result {
-    return failed(if e.is_empty() { first_err } else { e });
+    return failed(if e.is_empty() { &first_err } else { &e });
   }
   if !produced.is_file() {
-    return failed("yt-dlp produced no file".to_string());
+    return failed("yt-dlp produced no file");
   }
   let made = TempFile(Some(produced.clone()));
 
@@ -700,15 +726,15 @@ async fn perform_download(core: &Core, r: &DownloadReq) -> (u16, Value) {
       partial.keep = r.raw.then(|| temp_name.clone());
       (200, body)
     }
-    Err(msg) => failed(msg),
+    Err(msg) => failed(&msg),
   }
 }
 
-// A URL the `Service` profile would refuse never reaches yt-dlp: the title is searched instead.
-fn download_target(client: &Http, track_url: &str, artist: &str, title: &str) -> String {
+// A URL the `Service` profile would refuse never reaches yt-dlp: empty, the title is searched instead.
+fn download_target(client: &Http, track_url: &str) -> String {
   allowed_target(client, track_url)
     .filter(|url| !url.contains("deezer.com"))
-    .unwrap_or_else(|| format!("ytsearch1:{artist} {title} official audio"))
+    .unwrap_or_default()
 }
 
 pub async fn download(core: &Core, params: Params) -> CoreResult {
@@ -746,12 +772,7 @@ pub async fn download(core: &Core, params: Params) -> CoreResult {
   } else {
     &artist
   });
-  let target_url = download_target(
-    &core.net.http_client,
-    &track_url,
-    &clean_artist,
-    &clean_title,
-  );
+  let target_url = download_target(&core.net.http_client, &track_url);
 
   let mut clean_id = clean_track_id(&get("id"));
   if clean_id.is_empty() && !target_url.is_empty() {
@@ -774,6 +795,11 @@ pub async fn download(core: &Core, params: Params) -> CoreResult {
     raw,
     clean_id,
     target_url,
+    duration: get("duration")
+      .parse::<f64>()
+      .ok()
+      .filter(|secs| secs.is_finite())
+      .unwrap_or(0.0),
     thumb: get("thumbnail"),
     custom_dir: get("customDir"),
   };
@@ -1083,6 +1109,7 @@ mod tests {
       raw: false,
       clean_id: String::new(),
       target_url: "https://x".into(),
+      duration: 0.0,
       thumb: String::new(),
       custom_dir: String::new(),
     };
@@ -1167,6 +1194,7 @@ mod partial_tests {
       raw: false,
       clean_id: String::new(),
       target_url: "https://x".into(),
+      duration: 0.0,
       thumb: String::new(),
       custom_dir: String::new(),
     };
@@ -1196,7 +1224,7 @@ mod target_tests {
   #[test]
   fn an_unlisted_url_falls_back_to_a_search() {
     let client = Http::service();
-    let target = |url: &str| download_target(&client, url, "Artist", "Song");
+    let target = |url: &str| download_target(&client, url);
     assert_eq!(
       target("https://www.youtube.com/watch?v=abc"),
       "https://www.youtube.com/watch?v=abc"
@@ -1206,7 +1234,6 @@ mod target_tests {
       target("https://www.youtube.com\\@192.168.1.1/x"),
       "https://www.youtube.com/@192.168.1.1/x"
     );
-    let search = "ytsearch1:Artist Song official audio";
     for url in [
       "https://user:pw@www.youtube.com/watch?v=abc",
       "http://192.168.1.1/x",
@@ -1215,7 +1242,7 @@ mod target_tests {
       "",
       "https://www.deezer.com/track/1",
     ] {
-      assert_eq!(target(url), search, "{url}");
+      assert_eq!(target(url), "", "{url}");
     }
   }
 }

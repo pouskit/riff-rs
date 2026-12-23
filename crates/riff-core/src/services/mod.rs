@@ -28,6 +28,7 @@ pub mod download;
 pub mod imports;
 pub mod lastfm;
 pub mod lyrics;
+pub mod matching;
 pub mod playback;
 pub mod playlist;
 pub mod search;

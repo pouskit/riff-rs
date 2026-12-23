@@ -273,10 +273,9 @@ pub fn share_url(track: &Track) -> Option<String> {
   let is_http = |url: &str| {
     (url.starts_with("http://") || url.starts_with("https://")) && !url.contains("127.0.0.1")
   };
-  track.url.clone().filter(|url| is_http(url)).or_else(|| {
-    track
-      .id
-      .as_deref()
+  let (id, url) = crate::stream::online_address(track);
+  url.filter(|url| is_http(url)).or_else(|| {
+    id.as_deref()
       .filter(|id| {
         !id.is_empty() && !matches!(track.platform.as_deref(), Some("soundcloud" | "local"))
       })
@@ -564,9 +563,14 @@ impl UserData {
     added
   }
 
-  /// The track moves to the top of the history (`playTrack`).
-  pub fn record_played(&mut self, track: &Track, now_ms: i64) {
+  /// The track moves to the top of the history (`playTrack`). Returns the listen it replaces, with its place.
+  pub fn record_played(&mut self, track: &Track, now_ms: i64) -> Option<(usize, Track)> {
     let platform = self.platform.clone();
+    let older = self
+      .history
+      .iter()
+      .position(|entry| entry.is_same(track, &platform))
+      .map(|at| (at, self.history[at].clone()));
     self
       .history
       .retain(|entry| !entry.is_same(track, &platform));
@@ -578,6 +582,18 @@ impl UserData {
       },
     );
     self.history.truncate(HISTORY_MAX);
+    older
+  }
+
+  /// Takes back the listen written by [`Self::record_played`]: the track never sounded.
+  pub fn forget_played(&mut self, track: &Track, older: Option<(usize, Track)>) {
+    let platform = self.platform.clone();
+    self
+      .history
+      .retain(|entry| !entry.is_same(track, &platform));
+    if let Some((at, entry)) = older {
+      self.history.insert(at.min(self.history.len()), entry);
+    }
   }
 
   /// Adds the songs of a Takeout history, at the date they were last heard. A song already there keeps its place.
@@ -654,6 +670,45 @@ impl UserData {
       {
         entry.title = Some(title.to_string());
         entry.artist = Some(artist.to_string());
+      }
+    }
+  }
+
+  /// A copy made from a search result or a home card does not carry the choice: it takes the one of a saved copy.
+  pub fn adopt_chosen_video(&self, track: &mut Track) {
+    if track.chosen_video().is_some() {
+      return;
+    }
+    let chosen = self
+      .favorites
+      .iter()
+      .chain(self.playlists.iter().flat_map(|list| &list.tracks))
+      .chain(&self.sidebar_pinned_tracks)
+      .chain(&self.history)
+      .filter(|entry| entry.chosen_video().is_some())
+      .find(|entry| entry.is_same(track, &self.platform))
+      .and_then(Track::chosen_video);
+    if chosen.is_some() {
+      track.set_chosen_video(chosen);
+    }
+  }
+
+  /// Writes the chosen video in every saved copy of the track.
+  pub fn set_chosen_video(&mut self, track: &Track, video: Option<&str>) {
+    let platform = self.platform.clone();
+    let lists = [
+      &mut self.history,
+      &mut self.favorites,
+      &mut self.sidebar_pinned_tracks,
+    ]
+    .into_iter()
+    .chain(self.playlists.iter_mut().map(|list| &mut list.tracks));
+    for list in lists {
+      for entry in list
+        .iter_mut()
+        .filter(|entry| entry.is_same(track, &platform))
+      {
+        entry.set_chosen_video(video);
       }
     }
   }
@@ -2748,6 +2803,16 @@ mod tests {
     assert_eq!(
       share_url(&stream).as_deref(),
       Some("https://www.youtube.com/watch?v=dQw4w9WgXcQ")
+    );
+  }
+
+  #[test]
+  fn the_chosen_version_is_the_one_shared() {
+    let mut song = track("dQw4w9WgXcQ", "Title", "Artist");
+    song.set_chosen_video(Some("ccccccccccc"));
+    assert_eq!(
+      share_url(&song).as_deref(),
+      Some("https://www.youtube.com/watch?v=ccccccccccc")
     );
   }
 

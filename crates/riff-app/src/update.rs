@@ -11,12 +11,12 @@ use crate::daily_mixes;
 use crate::prefs::Category;
 use crate::screens::Screen;
 use crate::song_mixes::{self, SONG_MIX_MIN};
-use crate::stream::ResolveOptions;
+use crate::stream::{self, ResolveError, ResolveOptions};
 use crate::theme::{icons, tokens};
 use crate::track_sort;
 use crate::ui::{
   ArtistCard, ArtistTab, AutoplayFound, ListId, Modal, PlayerMessage, ReplyTag, RowPress,
-  SearchFilter, SidebarDrag, SidebarTab, TrackCommand, UiMessage,
+  SearchFilter, SidebarDrag, SidebarTab, TrackCommand, UiMessage, VersionList,
 };
 use crate::user_data::{
   DailyMix, DailyMixes, SavedAlbum, SongMixes, SortMode, Track, TrackCache, UserData, is_youtube_id,
@@ -32,6 +32,10 @@ use std::time::{Duration, Instant};
 
 /// Waits before the new resolutions of a failed track: 2 s, then 6 s (last attempt with `yt-dlp`).
 const RESOLVE_RETRY_DELAYS: [Duration; 2] = [Duration::from_secs(2), Duration::from_secs(6)];
+/// Tracks not found in a row before playback stops.
+const MAX_NOT_FOUND: u32 = 3;
+/// Results offered by the version window.
+const VERSIONS: usize = 10;
 
 /// `initQueuePanel`: displayed upcoming and recent tracks.
 const QUEUE_PANEL_UPCOMING: usize = 50;
@@ -476,9 +480,24 @@ impl App {
 
   /// Starts the player's current track: history, source, broadcast state.
   pub(crate) fn start_current(&mut self, crossfade: Option<u32>) -> Vec<Effect> {
-    let Some(track) = self.player.current.clone() else {
+    let Some(mut track) = self.player.current.clone() else {
       return Vec::new();
     };
+    // Before the history entry is written: it replaces the one that may be the only copy holding the choice.
+    self.adopt_chosen_video(&mut track);
+    let video = track.chosen_video();
+    let queued = self
+      .player
+      .index
+      .and_then(|index| self.player.queue.get_mut(index));
+    let platform = &self.data.platform;
+    for copy in queued
+      .into_iter()
+      .filter(|copy| copy.is_same(&track, platform))
+      .chain(&mut self.player.current)
+    {
+      copy.set_chosen_video(video);
+    }
     self.resume_cancel();
     self.normalize = riff_audio::normalize::NormalizeState::default();
     self.playback = playback_reset(&self.playback);
@@ -491,7 +510,8 @@ impl App {
     self.ui.radio_waiting = false;
     // A blocked track played in another's jam does not enter the history.
     if self.jam.is_none() || !self.data.is_blocked(&track) {
-      self.data.record_played(&track, now_ms());
+      let older = self.data.record_played(&track, now_ms());
+      self.history_added = Some((self.player.track_gen, older));
     }
     // `playTrack` calls back `renderHistoryView` when the history is shown (`app.js:4572`).
     self.entered_rows(Screen::History);
@@ -533,18 +553,57 @@ impl App {
     crossfade: Option<u32>,
     force_yt_dlp: bool,
   ) -> Effect {
+    let mut track = track.clone();
+    self.adopt_chosen_video(&mut track);
     Effect::ResolveTrack {
       token: self.player.token,
-      track: Box::new(track.clone()),
+      track: Box::new(track),
       options: ResolveOptions {
         platform: self.data.platform.clone(),
         quality: self.data.audio_quality.clone(),
         force_yt_dlp,
         fresh: false,
+        offline: self.ui.home.offline,
       },
       start,
       crossfade,
     }
+  }
+
+  /// A copy from a search result or a home card takes the choice of a saved copy, else of a queued one.
+  pub(crate) fn adopt_chosen_video(&self, track: &mut Track) {
+    self.data.adopt_chosen_video(track);
+    if track.chosen_video().is_none() {
+      let queued = self
+        .player
+        .queue
+        .iter()
+        .filter(|entry| entry.is_same(track, &self.data.platform))
+        .find_map(Track::chosen_video);
+      if queued.is_some() {
+        track.set_chosen_video(queued);
+      }
+    }
+  }
+
+  /// The current track never sounded: it leaves both histories.
+  fn forget_unplayed(&mut self, track: &Track) -> Option<Effect> {
+    let generation = self.player.track_gen;
+    let heard = self
+      .listen
+      .as_ref()
+      .is_some_and(|listen| listen.generation == generation && listen.started());
+    if heard {
+      return None;
+    }
+    self.player.forget_current();
+    let (_, older) = self
+      .history_added
+      .take()
+      .filter(|(added, _)| *added == generation)?;
+    self.data.forget_played(track, older);
+    self.entered_rows(Screen::History);
+    Some(self.data_changed())
   }
 
   /// Retry of an interrupted stream. Deliberate difference from Riff (which forces `yt-dlp` from the first retry):
@@ -602,6 +661,52 @@ impl App {
       start,
       crossfade,
     }])
+  }
+
+  /// No source holds the track: no new attempt, the next one, up to [`MAX_NOT_FOUND`] in a row.
+  fn track_not_found(&mut self, crossfade: Option<u32>) -> Vec<Effect> {
+    self.resume_cancel();
+    self.player.resolve_failures = 0;
+    let Some(track) = self.player.current.clone() else {
+      return Vec::new();
+    };
+    let message = self
+      .i18n
+      .t("Not found on YouTube Music: {title}")
+      .replace("{title}", track.title_text());
+    let toast = toast_effect_kind(&message, ToastKind::Error);
+    let forgotten = self.forget_unplayed(&track);
+    if self.jam_is_guest() {
+      // The host decides what comes next. Its toast comes last: it names the track.
+      let mut effects = self.jam_resolve_failed();
+      effects.extend(forgotten);
+      effects.push(toast);
+      return effects;
+    }
+    self.player.not_found += 1;
+    let platform = self.platform();
+    let in_jam = self.jam.is_some();
+    let other = self
+      .player
+      .queue
+      .iter()
+      .any(|next| !next.is_same(&track, &platform) && (in_jam || !self.data.is_blocked(next)));
+    // Alone in its queue, the track would only come back: a radio or the autoplay still bring others.
+    let more = self.player.radio || (self.data.autoplay && !in_jam);
+    let mut effects = if self.player.not_found < MAX_NOT_FOUND && (other || more) {
+      // `natural`: the user skipped nothing.
+      self.go_next(true, crossfade)
+    } else {
+      self.player.not_found = 0;
+      Vec::new()
+    };
+    // With a fade, the previous track still plays: it stops with the queue.
+    if effects.is_empty() && crossfade.is_some() {
+      effects.push(Effect::AudioPause);
+    }
+    effects.extend(forgotten);
+    effects.insert(0, toast);
+    effects
   }
 
   fn resolve_retry(&mut self, token: u64, start: Duration, crossfade: Option<u32>) -> Vec<Effect> {
@@ -1120,6 +1225,7 @@ impl App {
         self.player.loading = false;
         self.player.crossfade_pending = false;
         self.playback.is_playing = true;
+        self.player.not_found = 0;
         self.resume_loaded();
         self.jam_on_loaded();
         let mut effects = vec![self.state_effect(true)];
@@ -1437,7 +1543,8 @@ impl App {
               None => vec![Effect::AudioLoadSource(SourceEffect(source), start)],
             }
           }
-          Err(reason) => {
+          Err(error) => {
+            let reason = error.to_string();
             let (origin, platform) = self.track_origin();
             tracing::warn!(
               reason = %riff_core::logging::redact_urls(&reason),
@@ -1448,6 +1555,9 @@ impl App {
             self.player.loading = false;
             self.player.crossfade_pending = false;
             self.playback.is_playing = false;
+            if error == ResolveError::NotFound {
+              return self.track_not_found(crossfade);
+            }
             if self.jam_is_guest() {
               return self.jam_resolve_failed();
             }
@@ -2203,7 +2313,10 @@ impl App {
     Vec::new()
   }
 
-  fn track_command(&mut self, track: Track, command: TrackCommand) -> Vec<Effect> {
+  fn track_command(&mut self, mut track: Track, command: TrackCommand) -> Vec<Effect> {
+    if matches!(command, TrackCommand::Share) {
+      self.adopt_chosen_video(&mut track);
+    }
     let now = now_ms();
     match command {
       TrackCommand::ToggleFavorite => {
@@ -2329,7 +2442,112 @@ impl App {
         self.block_artist(&name)
       }
       TrackCommand::OpenArtist(name) => self.open_artist(&name),
+      TrackCommand::ChooseVersion => self.open_versions(track),
     }
+  }
+
+  fn open_versions(&mut self, mut track: Track) -> Vec<Effect> {
+    self.adopt_chosen_video(&mut track);
+    self.ui.versions_token += 1;
+    let token = self.ui.versions_token;
+    let query = stream::search_text(&track);
+    let mut effects = self.open_modal(Modal::Versions {
+      track: Box::new(track),
+      token,
+      found: VersionList::Loading,
+    });
+    effects.push(Effect::CoreJson {
+      tag: ReplyTag::Versions { token },
+      path: "/api/search",
+      query: pairs(&[
+        ("q", &query),
+        ("platform", "ytmusic"),
+        ("limit", &VERSIONS.to_string()),
+        ("offset", "0"),
+      ]),
+      body: None,
+      search: false,
+    });
+    effects
+  }
+
+  fn versions_reply(&mut self, token: u64, result: Result<Value, String>) -> Vec<Effect> {
+    let Some(Modal::Versions {
+      token: open, found, ..
+    }) = &mut self.ui.modal
+    else {
+      return Vec::new();
+    };
+    if *open != token {
+      return Vec::new();
+    }
+    *found = match result {
+      Ok(value) if success(&value) && value["tracks"].is_array() => VersionList::Found(
+        tracks_of(&value["tracks"])
+          .into_iter()
+          .filter(|track| track.id.as_deref().is_some_and(is_youtube_id))
+          .take(VERSIONS)
+          .collect(),
+      ),
+      Ok(value) => VersionList::Failed(
+        value["error"]
+          .as_str()
+          .unwrap_or("Failed to load search results")
+          .to_string(),
+      ),
+      Err(reason) => VersionList::Failed(reason),
+    };
+    Vec::new()
+  }
+
+  /// Writes the choice in every copy of the track, then restarts it if it is the current one.
+  fn choose_version(&mut self, video: Option<&str>) -> Vec<Effect> {
+    let Some(Modal::Versions { track, .. }) = &self.ui.modal else {
+      return Vec::new();
+    };
+    let track = track.clone();
+    let mut effects = self.close_modal();
+    if track.chosen_video() == video {
+      return effects;
+    }
+    let platform = self.platform();
+    self.data.set_chosen_video(&track, video);
+    let apply = |entry: &mut Track| {
+      if entry.is_same(&track, &platform) {
+        entry.set_chosen_video(video);
+      }
+    };
+    let ui = &mut self.ui;
+    self
+      .player
+      .queue
+      .iter_mut()
+      .chain(&mut self.player.play_history)
+      .chain(&mut self.player.current)
+      .chain(&mut ui.search.tracks)
+      .chain(&mut ui.album.tracks)
+      .chain(&mut ui.artist.tracks)
+      .for_each(apply);
+    effects.push(self.data_changed());
+    let current = self
+      .player
+      .current
+      .clone()
+      .filter(|current| current.is_same(&track, &platform));
+    let Some(current) = current else {
+      return effects;
+    };
+    if self.jam_is_guest() {
+      // The host owns the position and the order: only the stream changes here.
+      self.player.token += 1;
+      self.player.loading = true;
+      effects.push(Effect::AudioPause);
+      effects.push(self.resolve_effect(&current, self.playback.position, None, false));
+    } else {
+      self.player.restart_current();
+      effects.extend(self.start_current(None));
+    }
+    effects
   }
 
   /// The current track is blocked according to `blocked`: `is_track_blocked` for a dislike, `is_blocked` for an artist.
@@ -2566,6 +2784,13 @@ impl App {
         )
         .active(pinned),
       );
+    }
+    if stream::has_versions(track, &self.data.platform) {
+      items.push(command(
+        "Choose another version",
+        icons::CTX_QUEUE,
+        TrackCommand::ChooseVersion,
+      ));
     }
     items.push(command("Share link", icons::CTX_SHARE, TrackCommand::Share));
     items.push(command(
@@ -3594,6 +3819,7 @@ Platform: {}
       UiMessage::ModalConfirm => self.modal_confirm(),
       UiMessage::ModalChoose(id) => self.modal_choose(&id),
       UiMessage::ModalClose => self.close_modal(),
+      UiMessage::ChooseVersion(video) => self.choose_version(video.as_deref()),
       UiMessage::PlaylistRename(name) => {
         if let Some(id) = self.ui.playlist_id.clone()
           && let Some(playlist) = self.data.playlist_mut(&id)
@@ -4228,7 +4454,8 @@ Platform: {}
       | Modal::Download
       | Modal::TrackArt(_)
       | Modal::Import(_)
-      | Modal::ImportReport(_) => self.close_modal(),
+      | Modal::ImportReport(_)
+      | Modal::Versions { .. } => self.close_modal(),
     }
   }
 
@@ -4303,6 +4530,7 @@ Platform: {}
         vec![self.data_changed()]
       }
       ReplyTag::Search { token } => self.search_reply(token, result),
+      ReplyTag::Versions { token } => self.versions_reply(token, result),
       ReplyTag::SearchMore { token } => {
         if token != self.ui.search.token {
           return Vec::new();
@@ -4452,6 +4680,8 @@ pub(crate) fn toast_effect_kind(text: &str, kind: ToastKind) -> Effect {
 }
 
 fn prefetch_effect(track: &Track, platform: &str) -> Effect {
+  let chosen = stream::chosen_lookup(track);
+  let track = chosen.as_ref().unwrap_or(track);
   get_json(
     ReplyTag::Ignored,
     "/api/prefetch",

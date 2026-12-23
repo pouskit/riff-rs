@@ -13,7 +13,8 @@ use riff_core::dispatch;
 use riff_core::error::CoreError;
 use riff_core::logging::redact_urls;
 use riff_core::reply::{HeaderLite, Method, Params, Reply};
-use riff_core::util::clean_track_id;
+use riff_core::services::matching::best_match;
+use riff_core::util::{clean_track_id, strip_youtube_topic};
 use serde_json::Value;
 use std::collections::HashMap;
 use std::collections::VecDeque;
@@ -28,6 +29,8 @@ use url::Url;
 const PROXY_PATH: &str = "/api/audio-proxy";
 /// Stream resolution timeout (`playTrack`).
 pub const RESOLVE_TIMEOUT: Duration = Duration::from_secs(22);
+/// Share of [`RESOLVE_TIMEOUT`] given to the chosen video.
+const CHOSEN_TIMEOUT: Duration = Duration::from_secs(8);
 
 fn header_of<'a>(headers: &'a [(String, String)], name: &str) -> Option<&'a str> {
   headers
@@ -794,6 +797,8 @@ pub struct ResolveOptions {
   pub force_yt_dlp: bool,
   /// Ignores the cache and any ongoing resolution, without dropping the direct resolution (`fresh=1`).
   pub fresh: bool,
+  /// The last network check failed: a cached file goes before the chosen video.
+  pub offline: bool,
 }
 
 /// Platform used to resolve a track. The track's platform takes precedence: a playlist mixes YouTube and
@@ -870,21 +875,35 @@ async fn source_of_local_url(backend: &Backend, url: &str) -> Result<Source, Str
   }
 }
 
+/// Versions can be chosen for an online track that is not from SoundCloud.
+#[must_use]
+pub fn has_versions(track: &Track, platform: &str) -> bool {
+  !track.is_local()
+    && !is_soundcloud(track, platform)
+    && track
+      .title
+      .as_deref()
+      .is_some_and(|title| !title.is_empty())
+}
+
+fn is_soundcloud(track: &Track, platform: &str) -> bool {
+  track.platform.as_deref().unwrap_or(platform) == "soundcloud"
+    || track
+      .url
+      .as_deref()
+      .is_some_and(|url| url.contains("soundcloud.com"))
+}
+
 /// Track without a YouTube ID (album, mix, trending): the core would race with SoundCloud and
 /// could return a SoundCloud stream for a YouTube track. The YouTube ID is searched for first.
 #[must_use]
 pub fn needs_youtube_lookup(track: &Track, platform: &str) -> bool {
-  let soundcloud = track.platform.as_deref().unwrap_or(platform) == "soundcloud"
-    || track
-      .url
-      .as_deref()
-      .is_some_and(|url| url.contains("soundcloud.com"));
   let known = track.id.as_deref().is_some_and(is_youtube_id)
     || track
       .url
       .as_deref()
       .is_some_and(|url| url.contains("youtube.com/watch"));
-  !soundcloud
+  !is_soundcloud(track, platform)
     && !known
     && track
       .title
@@ -892,24 +911,90 @@ pub fn needs_youtube_lookup(track: &Track, platform: &str) -> bool {
       .is_some_and(|title| !title.is_empty())
 }
 
-/// First YouTube Music result for the track (`preloadNextTrackStream`).
-async fn youtube_id_of(backend: &Backend, track: &Track) -> Option<String> {
-  let query = match track.artist.as_deref().filter(|artist| !artist.is_empty()) {
+/// Search of the track on YouTube Music: "artist - title".
+#[must_use]
+pub fn search_text(track: &Track) -> String {
+  match track.artist.as_deref().filter(|artist| !artist.is_empty()) {
     Some(artist) => format!("{artist} - {}", track.title.as_deref().unwrap_or("")),
     None => track.title.clone().unwrap_or_default(),
-  };
+  }
+}
+
+/// ID of the result of `/api/search` that is this track, if any.
+fn matching_video(track: &Track, body: &Value) -> Option<String> {
+  let found = best_match(
+    track.title.as_deref().unwrap_or(""),
+    &strip_youtube_topic(track.artist.as_deref().unwrap_or("")),
+    track.duration.unwrap_or(0.0),
+    body["tracks"].as_array()?,
+  )?;
+  found["id"]
+    .as_str()
+    .filter(|id| is_youtube_id(id))
+    .map(str::to_string)
+}
+
+/// YouTube Music video of the track (`preloadNextTrackStream`).
+async fn youtube_id_of(backend: &Backend, track: &Track) -> Option<String> {
   let params = HashMap::from([
-    ("q".to_string(), query),
+    ("q".to_string(), search_text(track)),
     ("platform".to_string(), "ytmusic".to_string()),
-    ("limit".to_string(), "1".to_string()),
+    ("limit".to_string(), "10".to_string()),
   ]);
   let Reply::Json { body, .. } = backend.call("/api/search", params, None).await.ok()? else {
     return None;
   };
-  body["tracks"][0]["id"]
-    .as_str()
-    .filter(|id| is_youtube_id(id))
-    .map(str::to_string)
+  matching_video(track, &body)
+}
+
+/// Track to resolve when the user chose a video: that video alone. No name: the core would serve a cached or
+/// downloaded file of the song, or search for another video.
+#[must_use]
+pub fn chosen_lookup(track: &Track) -> Option<Track> {
+  let id = track.chosen_video()?;
+  Some(Track {
+    id: Some(id.to_string()),
+    url: Some(format!("https://www.youtube.com/watch?v={id}")),
+    title: None,
+    artist: None,
+    search_query: None,
+    ..track.clone()
+  })
+}
+
+/// ID and address to download or share: those of the chosen video, if any.
+#[must_use]
+pub fn online_address(track: &Track) -> (Option<String>, Option<String>) {
+  let chosen = chosen_lookup(track);
+  let track = chosen.as_ref().unwrap_or(track);
+  (track.id.clone(), track.url.clone())
+}
+
+/// Why a track has no source.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum ResolveError {
+  /// Sources answered, none of their results is this track: trying again changes nothing.
+  #[error("Not found on YouTube Music")]
+  NotFound,
+  /// Message shown to the user.
+  #[error("{0}")]
+  Failed(String),
+}
+
+impl From<String> for ResolveError {
+  fn from(message: String) -> Self {
+    Self::Failed(message)
+  }
+}
+
+impl From<&str> for ResolveError {
+  fn from(message: &str) -> Self {
+    Self::Failed(message.to_string())
+  }
+}
+
+fn not_found_of(body: &Value) -> Option<ResolveError> {
+  (body["notFound"].as_bool() == Some(true)).then_some(ResolveError::NotFound)
 }
 
 async fn stream_info(
@@ -933,24 +1018,30 @@ async fn stream_info(
 /// Resolves the source of a track (`playTrack`).
 ///
 /// # Errors
-/// Message shown to the user.
+/// [`ResolveError::NotFound`], or the message shown to the user.
 pub async fn resolve_source(
   backend: Arc<Backend>,
   track: Track,
   options: ResolveOptions,
-) -> Result<Source, String> {
+) -> Result<Source, ResolveError> {
   if track.is_local() {
     return local_path(&track)
       .map(Source::File)
-      .ok_or_else(|| "File missing from library".to_string());
+      .ok_or_else(|| "File missing from library".into());
   }
-  if track.is_cached
-    && let Some(id) = track.id.as_deref().filter(|id| !id.is_empty())
+  if options.offline
+    && let Some(source) = cached_source(&backend, &track).await
   {
-    let query = HashMap::from([("id".to_string(), clean_track_id(id))]);
-    if let Ok(Reply::File { path, .. }) = backend.call("/api/local-track", query, None).await {
-      return Ok(Source::File(path));
-    }
+    return Ok(source);
+  }
+  // Video removed, or no network: the track is resolved as if nothing was chosen, downloads included.
+  if let Some(chosen) = chosen_lookup(&track)
+    && let Some(source) = try_chosen(resolve_online(&backend, &chosen, options.clone())).await
+  {
+    return Ok(source);
+  }
+  if let Some(source) = cached_source(&backend, &track).await {
+    return Ok(source);
   }
   let mut lookup = track.clone();
   if !options.force_yt_dlp
@@ -960,14 +1051,47 @@ pub async fn resolve_source(
     lookup.url = Some(format!("https://www.youtube.com/watch?v={id}"));
     lookup.id = Some(id);
   }
-  let mut options = options;
+  resolve_online(&backend, &lookup, options).await
+}
+
+async fn cached_source(backend: &Backend, track: &Track) -> Option<Source> {
+  let id = track
+    .id
+    .as_deref()
+    .filter(|id| track.is_cached && !id.is_empty())?;
+  let query = HashMap::from([("id".to_string(), clean_track_id(id))]);
+  match backend.call("/api/local-track", query, None).await {
+    Ok(Reply::File { path, .. }) => Some(Source::File(path)),
+    _ => None,
+  }
+}
+
+/// `None`: the chosen video failed, or did not answer within [`CHOSEN_TIMEOUT`].
+async fn try_chosen<T>(attempt: impl Future<Output = Result<T, ResolveError>>) -> Option<T> {
+  let reason = match tokio::time::timeout(CHOSEN_TIMEOUT, attempt).await {
+    Ok(Ok(found)) => return Some(found),
+    Ok(Err(error)) => redact_urls(&error.to_string()).to_string(),
+    Err(_) => "timed out".to_string(),
+  };
+  tracing::warn!(reason, "chosen version unavailable");
+  None
+}
+
+async fn resolve_online(
+  backend: &Arc<Backend>,
+  lookup: &Track,
+  mut options: ResolveOptions,
+) -> Result<Source, ResolveError> {
   loop {
-    let body = stream_info(&backend, &lookup, &options).await?;
-    match source_of_body(&backend, &body, options.fresh).await {
+    let body = stream_info(backend, lookup, &options).await?;
+    if let Some(error) = not_found_of(&body) {
+      return Err(error);
+    }
+    match source_of_body(backend, &body, options.fresh).await {
       // The cached signed URL has expired: a single fresh resolution.
       Err(Failure::Expired) if !options.fresh => options.fresh = true,
-      Err(Failure::Expired) => return Err("Could not load audio stream".to_string()),
-      Err(Failure::Message(message)) => return Err(message),
+      Err(Failure::Expired) => return Err("Could not load audio stream".into()),
+      Err(Failure::Message(message)) => return Err(message.into()),
       Ok(source) => return Ok(source),
     }
   }
@@ -1056,6 +1180,76 @@ mod tests {
       )
       .boxed(),
     }
+  }
+
+  fn imported() -> Track {
+    Track {
+      id: Some("dz_42".to_string()),
+      title: Some("Midnight City".to_string()),
+      artist: Some("M83 - Topic".to_string()),
+      duration: Some(244.0),
+      platform: Some("deezer".to_string()),
+      is_cached: true,
+      ..Track::default()
+    }
+  }
+
+  #[test]
+  fn a_wrong_first_result_is_refused() {
+    let wrong = serde_json::json!({ "id": "aaaaaaaaaaa", "title": "Midnight City (nightcore)", "artist": "Someone", "duration": 180 });
+    let right = serde_json::json!({ "id": "bbbbbbbbbbb", "title": "Midnight City", "artist": "M83", "duration": 243 });
+    let found =
+      |tracks: Vec<&Value>| matching_video(&imported(), &serde_json::json!({ "tracks": tracks }));
+    assert_eq!(found(vec![&wrong, &right]).as_deref(), Some("bbbbbbbbbbb"));
+    assert_eq!(found(vec![&wrong]), None);
+    assert_eq!(found(vec![]), None);
+  }
+
+  #[test]
+  fn a_chosen_version_is_asked_alone() {
+    let mut track = imported();
+    assert!(chosen_lookup(&track).is_none());
+    track
+      .extra
+      .insert("chosenVideoId".to_string(), "not an id".into());
+    assert!(chosen_lookup(&track).is_none());
+    track
+      .extra
+      .insert("chosenVideoId".to_string(), "ccccccccccc".into());
+    let lookup = chosen_lookup(&track).unwrap();
+    let options = ResolveOptions {
+      platform: "ytmusic".to_string(),
+      quality: "high".to_string(),
+      force_yt_dlp: false,
+      fresh: false,
+      offline: false,
+    };
+    let query = stream_info_query(&lookup, &options);
+    assert_eq!(query["id"], "ccccccccccc");
+    assert_eq!(query["url"], "https://www.youtube.com/watch?v=ccccccccccc");
+    // Without a name, the core cannot serve a cached or downloaded file of the song, nor search another one.
+    for key in ["title", "artist", "q"] {
+      assert_eq!(query[key], "", "{key}");
+    }
+  }
+
+  #[tokio::test(start_paused = true)]
+  async fn a_chosen_video_that_does_not_answer_leaves_time_to_the_usual_search() {
+    let started = tokio::time::Instant::now();
+    let found: Option<()> = try_chosen(std::future::pending()).await;
+    assert_eq!(found, None);
+    assert_eq!(started.elapsed(), Duration::from_secs(8));
+    assert!(RESOLVE_TIMEOUT - started.elapsed() >= Duration::from_secs(14));
+  }
+
+  #[test]
+  fn a_not_found_answer_is_its_own_error() {
+    let body = serde_json::json!({ "success": false, "notFound": true, "error": "Not found on YouTube Music" });
+    assert_eq!(not_found_of(&body), Some(ResolveError::NotFound));
+    assert_eq!(
+      not_found_of(&serde_json::json!({ "success": false, "error": "x" })),
+      None
+    );
   }
 
   #[test]
@@ -1791,6 +1985,7 @@ mod tests {
       quality: "medium".to_string(),
       force_yt_dlp: force,
       fresh: false,
+      offline: false,
     }
   }
 

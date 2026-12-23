@@ -138,14 +138,19 @@ pub struct DownloadJob {
 #[must_use]
 pub fn download_query(job: &DownloadJob, raw: bool) -> Vec<(String, String)> {
   let track = &job.track;
+  let (id, url) = crate::stream::online_address(track);
   let mut query = vec![
     ("title".to_string(), track.title.clone().unwrap_or_default()),
     (
       "artist".to_string(),
       track.artist.clone().unwrap_or_default(),
     ),
-    ("id".to_string(), track.id.clone().unwrap_or_default()),
-    ("url".to_string(), track.url.clone().unwrap_or_default()),
+    ("id".to_string(), id.unwrap_or_default()),
+    ("url".to_string(), url.unwrap_or_default()),
+    (
+      "duration".to_string(),
+      track.duration.unwrap_or(0.0).to_string(),
+    ),
     (
       "thumbnail".to_string(),
       crate::images::download_thumbnail(&track.thumb_url().unwrap_or_default()),
@@ -258,7 +263,8 @@ impl App {
     (end > start + 1.5 && end <= crate::user_data::MAX_TRACK_SECS).then_some((start, end))
   }
 
-  fn open_download(&mut self, track: Box<Track>) -> Vec<Effect> {
+  fn open_download(&mut self, mut track: Box<Track>) -> Vec<Effect> {
+    self.adopt_chosen_video(&mut track);
     if self.batch_running() {
       return Vec::new();
     }
@@ -341,6 +347,10 @@ impl App {
     let tracks: Vec<Track> = tracks
       .into_iter()
       .filter(|track| !track.is_local())
+      .map(|mut track| {
+        self.adopt_chosen_video(&mut track);
+        track
+      })
       .collect();
     if tracks.is_empty() {
       return vec![Effect::Toast(
@@ -817,6 +827,25 @@ mod tests {
     assert_eq!(value("start"), None);
     assert_eq!(value("raw"), None);
     assert_eq!(app.ui.download.state, DownloadState::Running);
+  }
+
+  #[test]
+  fn the_chosen_version_is_the_one_downloaded() {
+    let mut app = app();
+    let mut chosen = track();
+    chosen.set_chosen_video(Some("ccccccccccc"));
+    send(&mut app, DownloadMessage::Open(chosen));
+    let effects = send(&mut app, DownloadMessage::Start);
+    let query = download_query(job_of(&effects), false);
+    for (key, want) in [
+      ("id", "ccccccccccc"),
+      ("url", "https://www.youtube.com/watch?v=ccccccccccc"),
+      ("title", "T"),
+      ("duration", "100"),
+    ] {
+      let found = query.iter().find(|(name, _)| name == key);
+      assert_eq!(found.map(|(_, value)| value.as_str()), Some(want), "{key}");
+    }
   }
 
   #[test]

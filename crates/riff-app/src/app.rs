@@ -489,6 +489,8 @@ pub struct App {
   pub(crate) stats_touched: bool,
   /// Playback being measured; `None` until a track starts in this session.
   pub(crate) listen: Option<Listen>,
+  /// History entry written by the last start: the track generation, and the listen it replaced.
+  pub(crate) history_added: Option<(u64, Option<(usize, Track)>)>,
   pub data_generation: u64,
   pub player: PlayerState,
   pub normalize: NormalizeState,
@@ -609,6 +611,7 @@ impl App {
       stats: ListenStats::default(),
       stats_touched: false,
       listen: None,
+      history_added: None,
       install: update_install::InstallState::default(),
       plugins: crate::plugins::PluginsState::default(),
       import: ImportState::default(),
@@ -3414,6 +3417,7 @@ async fn raw_source(
   if let (true, Some(path)) = (track.is_local(), track.path.as_deref()) {
     return Ok((PathBuf::from(path), false));
   }
+  let (id, url) = stream::online_address(track);
   let query = match job {
     Some(job) => download_ui::download_query(job, true),
     None => vec![
@@ -3422,8 +3426,12 @@ async fn raw_source(
         "artist".to_string(),
         track.artist.clone().unwrap_or_default(),
       ),
-      ("id".to_string(), track.id.clone().unwrap_or_default()),
-      ("url".to_string(), track.url.clone().unwrap_or_default()),
+      ("id".to_string(), id.unwrap_or_default()),
+      ("url".to_string(), url.unwrap_or_default()),
+      (
+        "duration".to_string(),
+        track.duration.unwrap_or(0.0).to_string(),
+      ),
       ("raw".to_string(), "1".to_string()),
     ],
   };
@@ -4377,7 +4385,7 @@ fn run(effect: Effect, backend: &Arc<Backend>) -> Task<Message> {
           stream::resolve_source(backend, *track, options),
         )
         .await
-        .unwrap_or_else(|_| Err("Stream request timed out".to_string()));
+        .unwrap_or_else(|_| Err("Stream request timed out".into()));
         Message::Player(PlayerMessage::Resolved {
           token,
           start,

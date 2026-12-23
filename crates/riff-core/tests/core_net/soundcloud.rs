@@ -6,6 +6,8 @@
 //! contains `client_id:"<32 characters>"`. The data is dummy.
 
 use crate::common::{core_hand_written, core_offline, json_of, misses, query, write_fixture};
+use riff_core::core::Core;
+use riff_core::services::matching::{Verdict, Wanted};
 use riff_core::services::search;
 use riff_core::services::soundcloud::{
   fetch_direct_sc_stream, fetch_sc_search, normalize_soundcloud_url, sc_client_id,
@@ -14,8 +16,13 @@ use riff_core::services::stream::{prefetch_track, stream_info};
 use serde_json::json;
 use std::path::Path;
 
-const CID: &str = "abcdefghij0123456789ABCDEFGHIJ01";
+pub(crate) const CID: &str = "abcdefghij0123456789ABCDEFGHIJ01";
 const BUNDLE: &str = "https://a-v2.sndcdn.com/assets/app-fake.js";
+
+async fn direct(core: &Core, url_or_id: &str, fallback: &str) -> Option<String> {
+  let (wanted, verdict) = (Wanted::default(), Verdict::default());
+  fetch_direct_sc_stream(core, url_or_id, fallback, wanted, &verdict).await
+}
 
 fn no_misses() {
   let m = misses();
@@ -23,7 +30,7 @@ fn no_misses() {
 }
 
 /// Dummy home page and dummy bundle that give `CID`.
-fn write_scrape(dir: &Path) {
+pub(crate) fn write_scrape(dir: &Path) {
   write_fixture(
     dir,
     "GET",
@@ -183,7 +190,7 @@ async fn fetch_direct_sc_stream_resolves_a_progressive_transcoding() {
       "application/json",
     );
   });
-  let url = fetch_direct_sc_stream(&core, "123456789", "").await;
+  let url = direct(&core, "123456789", "").await;
   no_misses();
   assert_eq!(url.as_deref(), Some("https://cf-media.sndcdn.com/fake.mp3"));
 }
@@ -191,10 +198,7 @@ async fn fetch_direct_sc_stream_resolves_a_progressive_transcoding() {
 #[tokio::test]
 async fn fetch_direct_sc_stream_without_network_is_none() {
   let core = core_offline();
-  assert_eq!(
-    fetch_direct_sc_stream(&core, "123456789", "lofi").await,
-    None
-  );
+  assert_eq!(direct(&core, "123456789", "lofi").await, None);
   assert!(!misses().is_empty());
 }
 
@@ -223,8 +227,123 @@ async fn fetch_direct_sc_stream_rejects_preview_urls() {
       "application/json",
     );
   });
-  assert_eq!(fetch_direct_sc_stream(&core, "222222222", "").await, None);
+  assert_eq!(direct(&core, "222222222", "").await, None);
   no_misses();
+}
+
+// --------------------------------------------- search fallback: only the wanted track
+
+/// Searches "lofi" for "Fake Title" by "Fake Artist" (200 s) among `tracks`; each track of id `n` has a stream `n.mp3`.
+async fn search_fallback(tracks: serde_json::Value, title: &str) -> (Option<String>, bool) {
+  let core = core_hand_written(|dir| {
+    write_scrape(dir);
+    write_fixture(
+      dir,
+      "GET",
+      &format!("https://api-v2.soundcloud.com/search/tracks?q=lofi&limit=5&client_id={CID}"),
+      200,
+      &json!({ "collection": tracks }).to_string(),
+      "application/json",
+    );
+    for n in 1..=3 {
+      write_fixture(
+        dir,
+        "GET",
+        &format!("https://api-v2.soundcloud.com/media/{n}?client_id={CID}"),
+        200,
+        &format!(r#"{{"url":"https://cf-media.sndcdn.com/{n}.mp3"}}"#),
+        "application/json",
+      );
+    }
+  });
+  let wanted = Wanted {
+    title,
+    artist: "Fake Artist",
+    duration: 200.0,
+  };
+  let verdict = Verdict::default();
+  // YouTube answered without the track: SoundCloud has the last word.
+  verdict.answer();
+  let url = fetch_direct_sc_stream(&core, "", "lofi", wanted, &verdict).await;
+  (url, verdict.not_found())
+}
+
+fn track(n: u8, title: &str, user: &str) -> serde_json::Value {
+  json!({
+    "title": title, "user": { "username": user }, "duration": 200_000,
+    "media": { "transcodings": [{
+      "url": format!("https://api-v2.soundcloud.com/media/{n}"),
+      "format": { "protocol": "progressive" }
+    }] }
+  })
+}
+
+fn stream_of_track(n: u8) -> Option<String> {
+  Some(format!("https://cf-media.sndcdn.com/{n}.mp3"))
+}
+
+#[tokio::test]
+async fn the_search_fallback_picks_the_wanted_track_not_the_first_one() {
+  let tracks = json!([
+    track(1, "Something Else", "Nobody"),
+    track(2, "Fake Title", "Fake Artist")
+  ]);
+  assert_eq!(
+    search_fallback(tracks.clone(), "Fake Title").await,
+    (stream_of_track(2), false)
+  );
+  assert_eq!(
+    search_fallback(tracks, "").await,
+    (stream_of_track(1), false)
+  );
+}
+
+#[tokio::test]
+async fn the_search_fallback_reads_the_artist_a_label_declares() {
+  let mut upload = track(1, "Fake Title", "Some Label");
+  upload["publisher_metadata"] = json!({ "artist": "Fake Artist" });
+  assert_eq!(
+    search_fallback(json!([upload]), "Fake Title").await,
+    (stream_of_track(1), false)
+  );
+}
+
+#[tokio::test]
+async fn the_search_fallback_refuses_other_tracks() {
+  let tracks = json!([track(1, "Something Else", "Nobody")]);
+  assert_eq!(search_fallback(tracks, "Fake Title").await, (None, true));
+}
+
+#[tokio::test]
+async fn the_search_fallback_refuses_the_same_title_by_another_uploader() {
+  let mut other = track(1, "Fake Title", "Nobody");
+  other["duration"] = json!(90_000);
+  let mut anonymous = track(2, "Fake Title", "");
+  anonymous["duration"] = json!(90_000);
+  assert_eq!(
+    search_fallback(json!([other, anonymous]), "Fake Title").await,
+    (None, true)
+  );
+}
+
+#[tokio::test]
+async fn an_extract_of_the_wanted_track_is_neither_played_nor_not_found() {
+  let mut extract = track(1, "Fake Title", "Fake Artist");
+  extract["policy"] = json!("SNIP");
+  let tracks = json!([extract, track(2, "Something Else", "Nobody")]);
+  assert_eq!(search_fallback(tracks, "Fake Title").await, (None, false));
+}
+
+#[tokio::test]
+async fn hostile_search_results_are_ignored() {
+  let tracks = json!([
+    null,
+    7,
+    "x",
+    { "title": 3, "user": [], "duration": "NA" },
+    { "title": "", "publisher_metadata": null }
+  ]);
+  assert_eq!(search_fallback(tracks, "Fake Title").await, (None, true));
 }
 
 // ------------------------------------------------- HLS SoundCloud and stream_info
@@ -242,7 +361,7 @@ fn write_sc_search_with_transcoding(dir: &Path, protocol: &str, final_url: &str)
     &format!("{FAKE_ARTIST_TITLE_URL}&client_id={CID}"),
     200,
     &format!(
-      r#"{{"collection":[{{"id":123456789,"duration":200000,"media":{{"transcodings":[
+      r#"{{"collection":[{{"id":123456789,"title":"Fake Title","user":{{"username":"Fake Artist"}},"duration":200000,"media":{{"transcodings":[
         {{"url":"{media}","format":{{"protocol":"{protocol}","mime_type":"audio/mpeg"}}}}]}}}}]}}"#
     ),
     "application/json",
