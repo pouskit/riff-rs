@@ -1511,4 +1511,98 @@ mod tests {
       }
     }
   }
+
+  #[test]
+  fn immersive_is_at_rest_once_the_fade_is_over_playing_or_paused() {
+    for playing in [true, false] {
+      let mut app = app();
+      app.settings.theme_mode = crate::settings::ThemeMode::Immersive;
+      app.playback.is_playing = playing;
+      load(&mut app, "https://exemple.org/p.jpg");
+      compute_blurs(&mut app);
+      let t0 = Instant::now();
+      app.sync_layers(t0);
+      app.sync_layers(t0 + ms(999));
+      assert!(app.visuals.layers_active(), "still fading");
+      app.sync_layers(t0 + ms(1000));
+      app.now = t0 + ms(1000);
+      assert!(app.take_blur_jobs().is_empty(), "nothing left to compute");
+      assert!(!app.visuals.layers_active(), "playing: {playing}");
+      if !playing {
+        assert!(!app.animation_needed(), "no frame requested while paused");
+      }
+    }
+  }
+
+  #[test]
+  fn dark_mode_computes_nothing_for_the_immersive_backdrop() {
+    let mut app = app();
+    assert_eq!(app.settings.theme_mode, crate::settings::ThemeMode::Dark);
+    let next = Track {
+      id: Some("id2".into()),
+      thumbnail: Some("https://exemple.org/q.jpg".into()),
+      platform: Some("ytmusic".into()),
+      ..Track::default()
+    };
+    app.player.queue = vec![track(), next];
+    app.player.index = Some(0);
+    load(&mut app, "https://exemple.org/p.jpg");
+    load(&mut app, "https://exemple.org/q.jpg");
+    assert!(app.immersive_bg_key().is_none());
+    assert!(app.immersive_next_bg_key().is_none());
+    assert!(app.wanted_blurs().is_empty());
+    assert!(!app.wanted_images().contains(&ImageKey::new(
+      "https://exemple.org/q.jpg",
+      images::SIZE_CARD
+    )));
+    assert!(app.take_blur_jobs().is_empty());
+    assert!(app.visuals.immersive_bg.current.is_none());
+  }
+
+  /// Immersive app showing the canvas of the first track, at rest at `t0`.
+  fn immersive_at_rest(t0: Instant) -> App {
+    let mut app = app();
+    app.settings.theme_mode = crate::settings::ThemeMode::Immersive;
+    load(&mut app, "https://exemple.org/p.jpg");
+    compute_blurs(&mut app);
+    app.sync_layers(t0);
+    app.sync_layers(t0 + ms(1000));
+    assert!(app.visuals.immersive_bg.current.is_some());
+    app
+  }
+
+  #[test]
+  fn a_track_without_cover_fades_to_the_plain_theme_background() {
+    let t0 = Instant::now();
+    let mut app = immersive_at_rest(t0);
+    next_title(&mut app, None);
+    app.sync_layers(t0 + ms(2000));
+    let fade = app.visuals.immersive_bg.fade.as_ref().expect("fade out");
+    assert!(fade.from.is_some());
+    assert!(app.visuals.immersive_bg.current.is_none());
+    app.sync_layers(t0 + ms(3000));
+    assert!(!app.visuals.layers_active());
+    assert!(app.take_blur_jobs().is_empty());
+  }
+
+  #[test]
+  fn a_cover_that_never_arrives_ends_on_the_plain_background() {
+    // The download failed: the image is never inserted.
+    let t0 = Instant::now();
+    let mut app = immersive_at_rest(t0);
+    next_title(&mut app, Some("https://exemple.org/lost.jpg"));
+    app.sync_layers(t0 + ms(2000));
+    assert!(app.visuals.immersive_bg.current.is_some(), "bounded wait");
+    let limit = t0 + ms(2000) + PENDING_LIMIT;
+    app.sync_layers(limit);
+    assert!(app.visuals.immersive_bg.current.is_none());
+    app.sync_layers(limit + ms(1000));
+    assert!(!app.visuals.layers_active(), "no endless wait");
+    // First title of the session: nothing to wait for at all.
+    let mut app = self::app();
+    app.settings.theme_mode = crate::settings::ThemeMode::Immersive;
+    app.sync_layers(t0);
+    assert!(app.visuals.immersive_bg.current.is_none());
+    assert!(!app.visuals.layers_active());
+  }
 }
