@@ -184,12 +184,19 @@ pub fn mesh_program(
 /// Full-screen immersive mode layer (1-pass WGSL shader: cover blur, 1000 ms crossfade, brightness, and dithering).
 #[must_use]
 pub fn immersive_layer(app: &App) -> Element<'_, Message> {
-  let program = ImmersiveProgram::from_layer(
+  shader(immersive_program(app))
+    .width(Fill)
+    .height(Fill)
+    .into()
+}
+
+/// What the immersive shader draws now.
+pub(crate) fn immersive_program(app: &App) -> ImmersiveProgram {
+  ImmersiveProgram::from_layer(
     &app.visuals.immersive_bg,
     f32::from(app.settings.immersive.brightness) / 100.0,
     app.theme_fade.body.value(app.now),
-  );
-  shader(program).width(Fill).height(Fill).into()
+  )
 }
 
 /// Background layers, from lowest to highest. `#cover-bg` hides `#custom-bg` and the mesh, as in Riff.

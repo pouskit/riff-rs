@@ -762,6 +762,7 @@ mod tests {
   use crate::user_data::UserData;
   use crate::window::PersistedWindowState;
   use iced::Size;
+  use material_colors::color::Rgb;
 
   fn track() -> Track {
     Track {
@@ -1407,5 +1408,107 @@ mod tests {
     app.player.shuffle = false;
     app.player.repeat = true;
     assert!(app.immersive_next_bg_key().is_none());
+  }
+
+  /// Immersive app whose current track has this flat cover: real canvas, real theme, fade over.
+  fn immersive_app(cover: [u8; 3]) -> App {
+    const SIDE: u32 = 320;
+    let mut app = app();
+    app.settings.theme_mode = crate::settings::ThemeMode::Immersive;
+    let rgba = [cover[0], cover[1], cover[2], 255].repeat((SIDE * SIDE) as usize);
+    let mut png = std::io::Cursor::new(Vec::new());
+    image::RgbaImage::from_raw(SIDE, SIDE, rgba.clone())
+      .expect("cover")
+      .write_to(&mut png, image::ImageFormat::Png)
+      .expect("png");
+    let source = crate::theme::cover::source_from_image(&png.into_inner()).expect("colour");
+    app.update(crate::app::Message::CoverColor(source));
+    app.images.insert(
+      ImageKey::new("https://exemple.org/p.jpg", images::SIZE_CARD),
+      Decoded {
+        width: SIDE,
+        height: SIDE,
+        rgba,
+      },
+    );
+    for job in app.take_blur_jobs() {
+      let canvas = crate::visuals::blur::compute(job.width, job.height, &job.pixels, &job.key);
+      app.blur_ready(&job.key, canvas);
+    }
+    let t0 = Instant::now();
+    app.sync_layers(t0);
+    app.sync_layers(t0 + ms(1050));
+    app
+  }
+
+  /// Lightest point of the canvas on screen, at the brightness the shader applies to it (sRGB, 0 to 1).
+  fn lightest_backdrop(app: &App) -> [f32; 3] {
+    let program = crate::screens::backdrop::immersive_program(app);
+    let Some(Handle::Rgba { pixels, .. }) = &program.to else {
+      panic!("no canvas on screen");
+    };
+    let weight = |pixel: &&[u8; 4]| {
+      let [r, g, b, _] = **pixel;
+      crate::theme::contrast::ratio(Rgb::new(r, g, b), Rgb::new(0, 0, 0))
+    };
+    let lightest = pixels
+      .as_chunks::<4>()
+      .0
+      .iter()
+      .max_by(|a, b| weight(a).total_cmp(&weight(b)))
+      .expect("pixels");
+    std::array::from_fn(|i| f32::from(lightest[i]) / 255.0 * program.brightness)
+  }
+
+  /// `color` at `alpha` over `below`, blended in sRGB (iced `web-colors`).
+  fn over(color: iced::Color, alpha: f32, below: [f32; 3]) -> [f32; 3] {
+    let top = [color.r, color.g, color.b];
+    std::array::from_fn(|i| top[i] * alpha + below[i] * (1.0 - alpha))
+  }
+
+  #[test]
+  fn bright_covers_keep_page_and_panel_text_readable() {
+    let byte = |value: f32| (value * 255.0).round() as u8;
+    let colour = |c: Rgb| iced::Color::from_rgb8(c.red, c.green, c.blue);
+    // Pure green: the lightest canvas the engine's perceived-luminance cap lets through.
+    for cover in [[255, 255, 255], [0xff, 0xe6, 0x00], [0, 255, 0]] {
+      let app = immersive_app(cover);
+      let scheme = &app.theme.scheme;
+      let alpha = app.immersive_panel_alpha();
+      let backdrop = lightest_backdrop(&app);
+      let page = over(colour(scheme.surface_dim), alpha * 0.35, backdrop);
+      let rail = app.theme.theme.extended_palette().background.weaker.color;
+      let bar = colour(scheme.surface_container_low);
+      // `right_panel::background`: 2 % of white in the page colour.
+      let dim = colour(scheme.surface_dim);
+      let side = iced::Color::from_rgb(
+        dim.r * 0.98 + 0.02,
+        dim.g * 0.98 + 0.02,
+        dim.b * 0.98 + 0.02,
+      );
+      for (name, surface) in [
+        ("page", page),
+        ("sidebar", over(rail, alpha, backdrop)),
+        ("playbar", over(bar, (alpha * 1.15).min(0.92), backdrop)),
+        (
+          "compact playbar",
+          over(bar, (alpha * 0.75).min(0.85), backdrop),
+        ),
+        ("right panel", over(side, alpha, page)),
+      ] {
+        let surface = Rgb::new(byte(surface[0]), byte(surface[1]), byte(surface[2]));
+        for (text, colour, required) in [
+          ("on_surface", scheme.on_surface, 4.5),
+          ("on_surface_variant", scheme.on_surface_variant, 3.0),
+        ] {
+          let ratio = crate::theme::contrast::ratio(colour, surface);
+          println!("{cover:?} {name} {text} {ratio:.2}");
+          assert!(
+            ratio >= required,
+            "cover {cover:?}: {text} on {name} is {ratio:.2}:1, {required}:1 required"
+          );
+        }
+      }
+    }
   }
 }
