@@ -1023,8 +1023,8 @@ fn made_section<'a>(app: &'a App, roles: Roles) -> Option<Element<'a, Message>> 
           } else {
             Cover::Spinner
           },
-          title: "For you".to_string(),
-          sub: "Based on your taste".to_string(),
+          title: app.i18n.t("For you"),
+          sub: app.i18n.t("Based on your taste"),
           explicit: false,
           message: Some(Message::Player(PlayerMessage::PlayMyWave)),
           play: None,

@@ -669,7 +669,9 @@ fn proxy_row<'a>(app: &'a App, p: Palette, entry: &'static Entry) -> Element<'a,
   );
   let input = container(focusable(
     text_input(
-      "socks5://127.0.0.1:10808 or http://user:pass@ip:port",
+      &app
+        .i18n
+        .t("socks5://127.0.0.1:10808 or http://user:pass@ip:port"),
       &storage.proxy_input,
     )
     .id(PROXY_ID)

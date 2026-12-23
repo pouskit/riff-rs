@@ -1065,6 +1065,7 @@ pub const UI_KEYS: &[&str] = &[
   "Some songs of the file could not be looked up.",
   "Imported 1 song from Google Takeout.",
   "Imported {count} songs from Google Takeout.",
+  "socks5://127.0.0.1:10808 or http://user:pass@ip:port",
 ];
 
 const ENGLISH: &str = "en";
