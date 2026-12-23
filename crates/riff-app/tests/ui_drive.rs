@@ -29,6 +29,7 @@ use riff_app::manage::{FolderKind, ManageMessage};
 use riff_app::prefs::SettingsMessage;
 use riff_app::screens::Screen;
 use riff_app::settings::ThemeMode;
+use riff_app::theme::cover::source_from_image;
 use riff_app::theme::fonts::UiFont;
 use riff_app::ui::{HomeRow, ReplyTag, SearchFilter, TrackCommand, UiMessage};
 use riff_app::user_data::{SavedAlbum, SongMixes, Track};
@@ -1417,4 +1418,73 @@ fn immersive_surfaces() {
     "expanded",
     &[(20.0, 500.0), (1240.0, 870.0), (400.0, 960.0)],
   );
+}
+
+/// Theme and canvas of a two-tone cover, as playing it would set them.
+fn immersive_cover(d: &mut Driver, left: [u8; 3], right: [u8; 3]) {
+  const SIDE: u32 = 128;
+  let mut png = std::io::Cursor::new(Vec::new());
+  image::RgbaImage::from_raw(SIDE, SIDE, two_tone(SIDE, left, right))
+    .expect("cover")
+    .write_to(&mut png, image::ImageFormat::Png)
+    .expect("png");
+  let source = source_from_image(&png.into_inner()).expect("colour");
+  d.send(Message::CoverColor(source));
+  immersive_backdrop(d, left, right);
+}
+
+#[test]
+#[ignore]
+fn immersive() {
+  let small = Size::new(1280.0, 720.0);
+  let answer = recorded(include_str!(
+    "../../riff-core/tests/fixtures/ytm_search_all-artist.json"
+  ));
+  let mut d = Driver::new("immersive", drive_app());
+  d.send(Message::SetThemeMode(ThemeMode::Immersive));
+  for (cover, left, right) in [
+    ("light", [255, 255, 255], [255, 230, 0]),
+    ("dark", [26, 16, 48], [10, 42, 48]),
+  ] {
+    let full = |d: &mut Driver, name: &str| {
+      d.leave();
+      d.advance(SETTLE);
+      d.snap_crop(&format!("{cover}-{name}"), Rectangle::with_size(SIZE));
+    };
+    let both = |d: &mut Driver, name: &str| {
+      full(d, name);
+      d.resize(small);
+      d.advance(SETTLE);
+      d.snap_crop(&format!("{cover}-{name}-720"), Rectangle::with_size(small));
+      d.resize(SIZE);
+      d.advance(SETTLE);
+    };
+    d.send(Message::Navigate(Screen::Home));
+    immersive_cover(&mut d, left, right);
+    both(&mut d, "home");
+
+    d.send(Message::Ui(UiMessage::OpenPlaylist("pl-1".to_string())));
+    d.advance(SETTLE);
+    both(&mut d, "playlist");
+
+    search_for(&mut d, "daft punk");
+    search_reply(&mut d, SearchFilter::All, answer.clone());
+    full(&mut d, "search");
+
+    d.send(Message::Navigate(Screen::Home));
+    d.advance(SETTLE);
+    open_settings(&mut d);
+    d.advance(SETTLE);
+    d.click_text("Theme");
+    d.advance(SETTLE);
+    full(&mut d, "settings-theme");
+    // The first "Configure" is the one of the theme mode row; the wallpaper row has its own below.
+    d.click_text_nth("Configure", 0);
+    assert!(d.app.ui.prefs.immersive_open);
+    d.advance(SETTLE);
+    full(&mut d, "settings-configure");
+    d.click_text_nth("Configure", 0);
+    d.click_id("settings-close");
+    d.advance(SETTLE);
+  }
 }
