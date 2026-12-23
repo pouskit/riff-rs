@@ -872,7 +872,6 @@ pub const UI_KEYS: &[&str] = &[
   "Album",
   "Single",
   "EP",
-  "Retry",
   "{n} listeners",
 ];
 

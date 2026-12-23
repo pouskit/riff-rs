@@ -517,7 +517,6 @@
  "An antivirus may have removed or blocked it": "Возможно, его удалил или заблокировал антивирус",
  "Install ffmpeg with Homebrew, in a terminal:": "Установите ffmpeg через Homebrew в терминале:",
  "Install": "Установить",
- "Retry": "Повторить",
  "Open folder": "Открыть папку",
  "Installed": "Установлено",
  "Missing": "Отсутствует",
