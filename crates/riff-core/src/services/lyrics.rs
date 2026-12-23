@@ -115,6 +115,22 @@ fn sanitize_for_lyrics(title: &str, artist: &str) -> (String, String) {
   )
 }
 
+/// Title and artist to look for, best guess first. A video uploaded by someone else is often named "Artist - Title",
+/// and its artist is then the channel.
+fn readings(title: &str, artist: &str) -> Vec<(String, String)> {
+  let (title, artist) = sanitize_for_lyrics(title, artist);
+  let split = [" - ", " \u{2013} ", " \u{2014} "]
+    .iter()
+    .find_map(|dash| title.split_once(dash))
+    .map(|(left, right)| (right.trim().to_string(), left.trim().to_string()))
+    .filter(|(right, left)| !right.is_empty() && !left.is_empty());
+  match split {
+    None => vec![(title, artist)],
+    Some(split) if norm_text(&split.1) == norm_text(&artist) => vec![split],
+    Some(split) => vec![(title, artist), split],
+  }
+}
+
 fn is_synced(text: &str) -> bool {
   RE_SYNCED.is_match(text)
 }
@@ -221,7 +237,11 @@ impl Verdict {
 
 #[derive(Debug, Clone, PartialEq)]
 enum Outcome {
-  Text(Found),
+  /// `settled`: asking again would not give better. Otherwise a source that did not answer may still have synced lyrics.
+  Text {
+    found: Found,
+    settled: bool,
+  },
   Instrumental,
   /// `answered`: every source asked has answered, so there are no lyrics to find.
   Nothing {
@@ -287,17 +307,21 @@ fn choose_lrclib(list: &[Value], title: &str, artist: &str, duration: f64) -> Op
 }
 
 async fn fetch_lrclib(client: &Http, title: &str, artist: &str, duration: f64) -> Verdict {
-  let (clean_title, clean_artist) = sanitize_for_lyrics(title, artist);
-  let by_fields = format!(
-    "{LRCLIB_SEARCH}?track_name={}&artist_name={}",
-    encode_uri_component(&clean_title),
-    encode_uri_component(&clean_artist)
-  );
-  let by_words = format!(
-    "{LRCLIB_SEARCH}?q={}",
-    encode_uri_component(format!("{clean_artist} {clean_title}").trim())
-  );
-  for url in [by_fields, by_words] {
+  let readings = readings(title, artist);
+  let by_fields = readings.iter().map(|(title, artist)| {
+    let url = format!(
+      "{LRCLIB_SEARCH}?track_name={}&artist_name={}",
+      encode_uri_component(title),
+      encode_uri_component(artist)
+    );
+    (url, title, artist)
+  });
+  let by_words = readings.last().map(|(title, artist)| {
+    let words = format!("{artist} {title}");
+    let url = format!("{LRCLIB_SEARCH}?q={}", encode_uri_component(words.trim()));
+    (url, title, artist)
+  });
+  for (url, title, artist) in by_fields.chain(by_words) {
     let answer = get_json_2xx(client, &url, UA_LRCLIB, None, LRCLIB_TIMEOUT_MS).await;
     let Some(list) = answer.as_ref().and_then(Value::as_array) else {
       return Verdict::Unreachable;
@@ -357,7 +381,12 @@ async fn race(
       () = &mut budget => break,
     };
     match verdict {
-      Verdict::Sure(found) => return Outcome::Text(found),
+      Verdict::Sure(found) => {
+        return Outcome::Text {
+          found,
+          settled: true,
+        };
+      }
       Verdict::Instrumental => return Outcome::Instrumental,
       verdict => *slot = Some(verdict),
     }
@@ -371,10 +400,14 @@ async fn race(
   let (near, first_plain) = reserves(first);
   let (_, second_plain) = reserves(second);
   // Untimed text of YouTube Music comes before the other one: it was found by the exact video.
+  let settled = answered || near.is_some();
   near
     .or(second_plain)
     .or(first_plain)
-    .map_or(Outcome::Nothing { answered }, Outcome::Text)
+    .map_or(Outcome::Nothing { answered }, |found| Outcome::Text {
+      found,
+      settled,
+    })
 }
 
 fn netease_duration_secs(song: &Value) -> f64 {
@@ -646,25 +679,31 @@ fn extract_genius_lyrics(html: &str) -> String {
 }
 
 /// First hit with the same title and artist.
-fn genius_song_url<'a>(hits: &'a [Value], title: &str, artist: &str) -> Option<&'a str> {
+fn genius_song_url<'a>(hits: &'a [Value], readings: &[(String, String)]) -> Option<&'a str> {
   hits
     .iter()
     .take(MAX_RESULTS)
     .filter_map(|hit| hit.get("result"))
     .filter(|result| {
-      names_match(
-        title,
-        artist,
-        s(result.get("title")),
-        s(result.get("artist_names")),
-      )
+      readings.iter().any(|(title, artist)| {
+        names_match(
+          title,
+          artist,
+          s(result.get("title")),
+          s(result.get("artist_names")),
+        )
+      })
     })
     .map(|result| s(result.get("url")))
     .find(|url| !url.is_empty())
 }
 
 async fn fetch_genius(client: &Http, title: &str, artist: &str) -> Verdict {
-  let query = clean_query(title, artist);
+  let readings = readings(title, artist);
+  let query = match readings.as_slice() {
+    [_, (title, artist)] => clean_query(title, artist),
+    _ => clean_query(title, artist),
+  };
   let search = format!(
     "https://genius.com/api/search/song?q={}",
     encode_uri_component(&query)
@@ -677,7 +716,7 @@ async fn fetch_genius(client: &Http, title: &str, artist: &str) -> Verdict {
   else {
     return Verdict::Unreachable;
   };
-  let Some(song_url) = genius_song_url(hits, title, artist) else {
+  let Some(song_url) = genius_song_url(hits, &readings) else {
     return Verdict::NOTHING;
   };
   let Some((200, html)) = get_text(client, song_url, UA_MOZ, None, 8000).await else {
@@ -891,7 +930,10 @@ pub async fn lyrics(core: &Core, params: Params) -> CoreResult {
     outcome = match timeout(GENIUS_BUDGET, fetch_genius(client, title, artist)).await {
       Ok(Verdict::Unsure {
         plain: Some(found), ..
-      }) => Outcome::Text(found),
+      }) => Outcome::Text {
+        found,
+        settled: answered,
+      },
       Ok(Verdict::Unsure { .. }) => Outcome::Nothing { answered },
       _ => Outcome::Nothing { answered: false },
     };
@@ -902,10 +944,14 @@ pub async fn lyrics(core: &Core, params: Params) -> CoreResult {
       cache_lyrics(core, &cache_key, instrumental_entry());
       instrumental_json()
     }
-    Outcome::Text(found) => {
+    Outcome::Text {
+      found,
+      settled: true,
+    } => {
       write_fetched(&fetched_path, &found);
       reply(&found)
     }
+    Outcome::Text { found, .. } => lyrics_json(&found.text, false, found.source.as_deref()),
     Outcome::Nothing { answered } => {
       let text = old_file().unwrap_or_default();
       // A network failure is not "no lyrics": the next play asks again.
@@ -973,6 +1019,26 @@ mod tests {
     }
     assert_eq!(sanitize_for_lyrics("(Intro)", "Official").0, "(Intro)");
     assert_eq!(sanitize_for_lyrics("(Intro)", "Official").1, "Official");
+  }
+
+  #[test]
+  fn a_video_named_artist_then_title_is_read_both_ways() {
+    let read = |title: &str, artist: &str| readings(title, artist);
+    let pair = |title: &str, artist: &str| (title.to_string(), artist.to_string());
+    assert_eq!(
+      read("Daft Punk - Get Lucky (slowed + reverb)", "Music_SSL"),
+      [
+        pair("Daft Punk - Get Lucky", "Music_SSL"),
+        pair("Get Lucky", "Daft Punk")
+      ]
+    );
+    assert_eq!(
+      read("PNL \u{2013} Au DD [Clip Officiel]", "PNL"),
+      [pair("Au DD", "PNL")]
+    );
+    assert_eq!(read("Au DD", "PNL"), [pair("Au DD", "PNL")]);
+    assert_eq!(read("Anti-Hero", "X"), [pair("Anti-Hero", "X")]);
+    assert_eq!(read(" - ", "X").len(), 1);
   }
 
   fn item(duration: f64, synced: &str, plain: &str) -> Value {
@@ -1123,7 +1189,17 @@ mod tests {
   }
 
   fn text(value: &str) -> Outcome {
-    Outcome::Text(found(value))
+    Outcome::Text {
+      found: found(value),
+      settled: true,
+    }
+  }
+
+  fn unsettled(value: &str) -> Outcome {
+    Outcome::Text {
+      found: found(value),
+      settled: false,
+    }
   }
 
   #[tokio::test(start_paused = true)]
@@ -1167,7 +1243,7 @@ mod tests {
     let (outcome, ..) = run((100, plain("a")), Some((100, plain("b")))).await;
     assert_eq!(outcome, text("b"));
     let (outcome, ..) = run((100, plain("a")), Some((100, Verdict::Unreachable))).await;
-    assert_eq!(outcome, text("a"));
+    assert_eq!(outcome, unsettled("a"));
   }
 
   #[tokio::test(start_paused = true)]
@@ -1179,7 +1255,7 @@ mod tests {
       (Outcome::Nothing { answered: false }, Some(700), 4000)
     );
     let (outcome, ..) = run((100, plain("a")), Some((60_000, late()))).await;
-    assert_eq!(outcome, text("a"));
+    assert_eq!(outcome, unsettled("a"));
   }
 
   #[tokio::test(start_paused = true)]

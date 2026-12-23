@@ -348,6 +348,54 @@ async fn another_version_on_lrclib_comes_without_its_times() {
 }
 
 #[tokio::test]
+async fn a_remix_posted_by_a_channel_gets_the_lyrics_of_its_song() {
+  let (title, artist) = ("Split Artist - Split Song (slowed)", "Some Channel");
+  let core = core_hand_written(|dir| {
+    fixture(
+      dir,
+      &lrclib_by_fields("Split Artist - Split Song", artist),
+      "[]",
+    );
+    let list = json!([lrclib_item(
+      "Split Song",
+      "Split Artist",
+      200.0,
+      "[00:10.00] one",
+      ""
+    )]);
+    fixture(
+      dir,
+      &lrclib_by_fields("Split Song", "Split Artist"),
+      &list.to_string(),
+    );
+  });
+  let body = ask(
+    &core,
+    &[("title", title), ("artist", artist), ("duration", "260")],
+  )
+  .await;
+  no_misses();
+  assert_eq!(body["lyrics"], "one", "slowed: the times would be wrong");
+}
+
+#[tokio::test]
+async fn a_plain_text_is_asked_again_when_a_source_did_not_answer() {
+  let (title, artist) = ("Half Answered", "Half Artist");
+  let core = core_hand_written(|dir| {
+    let list = json!([lrclib_item(title, artist, 0.0, "", "from lrclib")]);
+    fixture(dir, &lrclib_by_fields(title, artist), &list.to_string());
+  });
+  let pairs = [("title", title), ("artist", artist), ("id", VIDEO)];
+  for _ in 0..2 {
+    let _ = requests();
+    let body = ask(&core, &pairs).await;
+    assert_eq!(body["lyrics"], "from lrclib");
+    assert!(misses().iter().any(|m| m.contains("music.youtube.com")));
+  }
+  assert!(!fetched_path(title, artist, VIDEO).exists());
+}
+
+#[tokio::test]
 async fn an_instrumental_answer_of_lrclib_is_reported() {
   let (title, artist) = ("Quiet Piece", "Quiet Artist");
   let core = core_hand_written(|dir| {
