@@ -2045,9 +2045,12 @@ impl App {
     let mut effects = vec![self.data_changed()];
     if found > 0 {
       let text = if found == 1 {
-        "1 new release from artists you follow".to_string()
+        self.i18n.t("1 new release from artists you follow")
       } else {
-        format!("{found} new releases from artists you follow")
+        self
+          .i18n
+          .t("{count} new releases from artists you follow")
+          .replace("{count}", &found.to_string())
       };
       effects.push(toast_effect_kind(&text, ToastKind::Info));
     }
@@ -2282,14 +2285,28 @@ impl App {
       .unwrap_or(0.0);
     view.fans_line = artist["monthlyListeners"]
       .as_str()
-      .map(str::to_string)
       .filter(|line| !line.is_empty())
+      .map(|line| {
+        // riff-core writes "1,234 monthly listeners" in English: only the number is kept.
+        line
+          .strip_suffix(" monthly listeners")
+          .and_then(|count| count.replace(',', "").parse().ok())
+          .map_or_else(
+            || line.to_string(),
+            |count| {
+              self
+                .i18n
+                .t("{n} monthly listeners")
+                .replace("{n}", &self.i18n.number(count))
+            },
+          )
+      })
       .unwrap_or_else(|| {
         if view.fans > 0.0 {
-          format!(
-            "{} listeners",
-            riff_core::discovery::format_thousands(view.fans as u64)
-          )
+          self
+            .i18n
+            .t("{n} listeners")
+            .replace("{n}", &self.i18n.number(view.fans as u64))
         } else {
           String::new()
         }
@@ -2702,11 +2719,14 @@ impl App {
     let was_current_blocked = self.is_current_blocked(UserData::is_blocked);
     let favorites = self.data.favorites.len();
     let blocked = self.data.toggle_block_artist(name);
-    let text = if blocked {
-      format!("Blocked artist \"{}\"", name.trim())
-    } else {
-      format!("Unblocked artist \"{}\"", name.trim())
-    };
+    let text = self
+      .i18n
+      .t(if blocked {
+        "Blocked artist \"{name}\""
+      } else {
+        "Unblocked artist \"{name}\""
+      })
+      .replace("{name}", name.trim());
     let mut effects = vec![self.data_changed(), toast_effect(&text)];
     if blocked {
       if self.data.favorites.len() != favorites {
@@ -3337,7 +3357,11 @@ impl App {
         self.clear_selection();
         vec![
           self.data_changed(),
-          toast_effect(&format!("Added {added} tracks to favorites")),
+          toast_effect(&self.i18n.count(
+            added,
+            "Added 1 track to favorites",
+            "Added {count} tracks to favorites",
+          )),
         ]
       }
       UiMessage::SelectionRemove => self.selection_remove(),
@@ -3743,14 +3767,15 @@ Platform: {}
           view.avatar.as_deref(),
           Some(view.fans).filter(|fans| *fans > 0.0),
         );
-        vec![
-          self.data_changed(),
-          toast_effect(&format!(
-            "{} {}",
-            if followed { "Following" } else { "Unfollowed" },
-            view.name
-          )),
-        ]
+        let text = self
+          .i18n
+          .t(if followed {
+            "Following {name}"
+          } else {
+            "Unfollowed {name}"
+          })
+          .replace("{name}", &view.name);
+        vec![self.data_changed(), toast_effect(&text)]
       }
       UiMessage::ArtistBlock => {
         let name = self.ui.artist.name.clone();
@@ -3824,9 +3849,10 @@ Platform: {}
         let added = self.data.merge_local_files(tracks);
         let mut effects = vec![self.data_changed()];
         if added > 0 {
-          effects.push(toast_effect(&format!(
-            "Added {added} track{}",
-            if added == 1 { "" } else { "s" }
+          effects.push(toast_effect(&self.i18n.count(
+            added,
+            "Added 1 track",
+            "Added {count} tracks",
           )));
         }
         effects
@@ -4177,7 +4203,11 @@ Platform: {}
         }
         vec![
           self.data_changed(),
-          toast_effect(&format!("Removed {} tracks", tracks.len())),
+          toast_effect(
+            &self
+              .i18n
+              .count(tracks.len(), "Removed 1 track", "Removed {count} tracks"),
+          ),
         ]
       }
       Some(ListId::Queue) => {
@@ -4474,11 +4504,14 @@ Platform: {}
     self.clear_selection();
     let mut effects = self.close_modal();
     effects.push(self.data_changed());
-    let text = if tracks.len() == 1 {
-      format!("Added to \"{name}\"")
-    } else {
-      format!("Added {} tracks to \"{name}\"", tracks.len())
-    };
+    let text = self
+      .i18n
+      .count(
+        tracks.len(),
+        "Added to \"{name}\"",
+        "Added {count} tracks to \"{name}\"",
+      )
+      .replace("{name}", &name);
     effects.push(toast_effect_kind(&text, ToastKind::Success));
     effects
   }
@@ -4494,7 +4527,10 @@ Platform: {}
       .unwrap_or_default();
     let dialog = crate::widgets::dialog::Dialog {
       title: self.i18n.t("Delete playlist"),
-      body: format!("Delete playlist \"{name}\"? This action cannot be undone."),
+      body: self
+        .i18n
+        .t("Delete playlist \"{name}\"? This action cannot be undone.")
+        .replace("{name}", &name),
       cancel: self.i18n.t("Cancel"),
       confirm: Some(self.i18n.t("Delete")),
     };

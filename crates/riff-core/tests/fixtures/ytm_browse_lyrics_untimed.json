@@ -1,0 +1,39 @@
+{
+ "contents": {
+  "elementRenderer": {
+   "newElement": {
+    "type": {
+     "componentType": {
+      "model": {
+       "timedLyricsModel": {
+        "lyricsData": {
+         "timedLyricsData": [
+          {
+           "lyricLine": "Dummy line 1"
+          },
+          {
+           "lyricLine": "Dummy line 2"
+          },
+          {
+           "lyricLine": "Dummy line 3"
+          },
+          {
+           "lyricLine": "Dummy line 4"
+          },
+          {
+           "lyricLine": "Dummy line 5"
+          },
+          {
+           "lyricLine": "Dummy line 6"
+          }
+         ],
+         "sourceMessage": "Source: Musixmatch"
+        }
+       }
+      }
+     }
+    }
+   }
+  }
+ }
+}

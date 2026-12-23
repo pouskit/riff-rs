@@ -254,11 +254,11 @@ fn albums_row<'a>(app: &'a App, roles: Roles) -> Option<Element<'a, Message>> {
         .skip(range.start)
         .take(range.len())
         .map(|(index, (name, artist, cover, tracks))| {
-          let plural = if *tracks == 1 { "" } else { "s" };
+          let count = app.i18n.count(*tracks, "1 track", "{count} tracks");
           let sub = if artist.is_empty() {
-            format!("{tracks} track{plural}")
+            count
           } else {
-            format!("{artist} \u{b7} {tracks} track{plural}")
+            format!("{artist} \u{b7} {count}")
           };
           album_card(
             app,

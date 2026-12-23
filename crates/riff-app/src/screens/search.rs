@@ -572,7 +572,7 @@ fn top_content(app: &App, page: &SearchPage) -> Option<Top> {
         app
           .i18n
           .t("{n} listeners")
-          .replace("{n}", &riff_core::discovery::format_thousands(artist.fans))
+          .replace("{n}", &app.i18n.number(artist.fans))
       });
       Top {
         cover: artist.avatar.clone(),

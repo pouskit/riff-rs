@@ -543,7 +543,9 @@ pub fn modal(app: &App) -> Option<Element<'_, Message>> {
     Modal::AddToPlaylist { tracks } => {
       let subtitle = match tracks.as_slice() {
         [one] => format!("{} • {}", one.title_text(), one.artist_text()),
-        many => format!("{} tracks selected", many.len()),
+        many => app
+          .i18n
+          .count(many.len(), "1 track selected", "{count} tracks selected"),
       };
       let card_color = app.theme.theme.extended_palette().background.neutral.color;
       let lists = app
@@ -559,7 +561,7 @@ pub fn modal(app: &App) -> Option<Element<'_, Message>> {
             app,
             playlist_cover_url(playlist),
             playlist.name.clone().unwrap_or_default(),
-            format!("{count} tracks"),
+            app.i18n.count(count, "1 track", "{count} tracks"),
             false,
             choose.clone(),
           );

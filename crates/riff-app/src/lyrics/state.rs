@@ -39,6 +39,8 @@ pub const PAREN_SCALE: f32 = 0.72;
 const GAP_HEIGHT: f32 = 38.0;
 const TVK_GAP_HEIGHT: f32 = 62.0;
 const TRANSLATION_HEIGHT: f32 = 24.0;
+/// Line naming the source, under the last line.
+pub const SOURCE_HEIGHT: f32 = 32.0;
 /// `updateLyricsPadding`: top and bottom margin, as a share of the area.
 const PADDING_SHARE: f32 = 0.42;
 
@@ -229,9 +231,13 @@ impl LyricsLayout {
     }
     let padding = (params.viewport * PADDING_SHARE).round();
     let boxes = layout::stack_lines(&heights, padding, params.spacing);
-    let content_height = boxes
-      .last()
-      .map_or(padding * 2.0, |line| line.top + line.height + padding);
+    let source_height = lyrics
+      .source
+      .as_ref()
+      .map_or(0.0, |_| SOURCE_HEIGHT * params.scale);
+    let content_height = boxes.last().map_or(padding * 2.0, |line| {
+      line.top + line.height + source_height + padding
+    });
     Self {
       params: Some(params),
       lines,
@@ -569,6 +575,17 @@ mod tests {
       translated.boxes[0].height,
       plain.boxes[0].height + TRANSLATION_HEIGHT
     );
+  }
+
+  #[test]
+  fn the_source_line_adds_its_height_below_the_last_line() {
+    let mut lyrics = Lyrics::parse("[00:01.00]aaaa", false);
+    let params = params(WordStyle::Words, true);
+    let without = LyricsLayout::compute_with(&lyrics, params, None, &mut fake_measure);
+    lyrics.source = Some("LRCLIB".to_string());
+    let with = LyricsLayout::compute_with(&lyrics, params, None, &mut fake_measure);
+    assert_eq!(with.boxes, without.boxes);
+    assert_eq!(with.content_height, without.content_height + SOURCE_HEIGHT);
   }
 
   #[test]

@@ -8,6 +8,7 @@ use super::chrome::{tip, tips};
 use super::common::{list_actions, main_page, track_row};
 use super::home::{Roles, g_spinner, icon_pill, loaded};
 use crate::app::{App, Message};
+use crate::i18n::I18n;
 use crate::images::{ImageKey, SIZE_HERO};
 use crate::library::{ArtistToken, split_artist_tokens};
 use crate::theme::tokens;
@@ -28,12 +29,11 @@ const PAGE_ID: &str = "view-album";
 const UNKNOWN_ARTIST: &str = "unknown artist";
 
 /// Details line `#album-detail-count`: type, year, track count (`app.js:9640-9645`).
-fn meta_line(album: &SavedAlbum, count: usize) -> String {
-  let plural = if count == 1 { "" } else { "s" };
+fn meta_line(i18n: &I18n, album: &SavedAlbum, count: usize) -> String {
   [
-    Some(album.kind.clone().unwrap_or_else(|| "Album".to_string())),
+    Some(i18n.t(album.kind.as_deref().unwrap_or("Album"))),
     album.year.clone().filter(|year| !year.is_empty()),
-    (count > 0).then(|| format!("{count} track{plural}")),
+    (count > 0).then(|| i18n.count(count, "1 track", "{count} tracks")),
   ]
   .into_iter()
   .flatten()
@@ -247,7 +247,7 @@ fn side<'a>(
   .color(roles.on_surface)
   .line_height(LineHeight::Relative(metrics::TITLE_LINE))
   .width(Fill);
-  let meta = text(meta_line(album, count))
+  let meta = text(meta_line(&app.i18n, album, count))
     .size(metrics::META_TEXT)
     .color(roles.variant)
     .line_height(LineHeight::Relative(metrics::META_LINE));
@@ -326,9 +326,14 @@ fn tracks<'a>(app: &'a App, roles: Roles) -> Element<'a, Message> {
     let scheme = app.theme.scheme.error;
     let color = Color::from_rgb8(scheme.red, scheme.green, scheme.blue);
     return container(
-      text(format!("Failed to load album: {error}"))
-        .size(metrics::HINT_TEXT)
-        .color(color),
+      text(
+        app
+          .i18n
+          .t("Failed to load album: {error}")
+          .replace("{error}", error),
+      )
+      .size(metrics::HINT_TEXT)
+      .color(color),
     )
     .padding([metrics::HINT_PADDING_Y, 0.0])
     .width(Fill)
@@ -435,6 +440,10 @@ mod tests {
   use super::*;
   use crate::theme::tokens;
 
+  fn english() -> I18n {
+    I18n::load("en", std::path::Path::new(""))
+  }
+
   fn album(kind: Option<&str>, year: Option<&str>) -> SavedAlbum {
     SavedAlbum {
       kind: kind.map(str::to_string),
@@ -447,11 +456,11 @@ mod tests {
   #[test]
   fn the_meta_line_lists_type_year_and_count() {
     assert_eq!(
-      meta_line(&album(None, Some("2013")), 13),
+      meta_line(&english(), &album(None, Some("2013")), 13),
       "Album · 2013 · 13 tracks"
     );
     assert_eq!(
-      meta_line(&album(None, Some("2013")), 1),
+      meta_line(&english(), &album(None, Some("2013")), 1),
       "Album · 2013 · 1 track"
     );
   }
@@ -459,9 +468,9 @@ mod tests {
   /// `[type, year, count].filter(Boolean)`: an empty year or no track are omitted.
   #[test]
   fn the_meta_line_skips_what_is_missing() {
-    assert_eq!(meta_line(&album(None, Some("")), 0), "Album");
+    assert_eq!(meta_line(&english(), &album(None, Some("")), 0), "Album");
     assert_eq!(
-      meta_line(&album(Some("Single"), None), 2),
+      meta_line(&english(), &album(Some("Single"), None), 2),
       "Single · 2 tracks"
     );
   }

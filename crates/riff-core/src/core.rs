@@ -23,6 +23,7 @@ pub struct LyricsCacheEntry {
   pub text: String,
   pub is_custom: bool,
   pub instrumental: bool,
+  pub source: Option<String>,
 }
 
 pub type SearchCacheEntry = (String, (u64, Vec<Value>));
@@ -139,7 +140,6 @@ pub struct AuthState {
   pub secrets: Arc<dyn SecretStore>,
   pub spotify: Mutex<spotify::SpotifyShared>,
   pub spotify_refresh: AsyncMutex<()>,
-  pub musixmatch_token: Mutex<(String, u64)>,
   pub sc_client_id: Mutex<(String, u64)>,
   pub sc_refresh: AsyncMutex<()>,
 }
@@ -204,7 +204,6 @@ impl Core {
           .unwrap_or_else(|| Arc::new(KeyringStore::default())),
         spotify: Mutex::new(spotify::SpotifyShared::default()),
         spotify_refresh: AsyncMutex::new(()),
-        musixmatch_token: Mutex::new((String::new(), 0)),
         sc_client_id: Mutex::new((String::new(), 0)),
         sc_refresh: AsyncMutex::new(()),
       },

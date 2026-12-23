@@ -269,7 +269,6 @@ impl Default for MiniWindow {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct VisualSettings {
-  pub lyrics_source: String,
   pub word_source: String,
   pub online_lyrics: bool,
   pub karaoke_words: bool,
@@ -329,7 +328,6 @@ pub struct VisualSettings {
 impl Default for VisualSettings {
   fn default() -> Self {
     Self {
-      lyrics_source: "lrclib".to_string(),
       word_source: "auto".to_string(),
       online_lyrics: true,
       karaoke_words: true,
@@ -425,7 +423,6 @@ impl VisualSettings {
       .and_then(parse_int)
       .filter(|value| *value <= 40);
     Self {
-      lyrics_source: owned("riff_lyrics_source", &defaults.lyrics_source),
       word_source: owned("riff_word_source", &defaults.word_source),
       online_lyrics: adv("online_lyrics", true),
       karaoke_words: adv("karaoke_words", true),
@@ -585,6 +582,21 @@ mod tests {
   }
 
   #[test]
+  fn a_former_lyrics_source_is_ignored_without_losing_the_rest() {
+    let settings: VisualSettings =
+      serde_json::from_str(r#"{ "lyricsSource": "kugou", "bgBlur": 9, "wordSource": "netease" }"#)
+        .unwrap();
+    assert_eq!(
+      (settings.bg_blur, settings.word_source.as_str()),
+      (9, "netease")
+    );
+    let written = serde_json::to_value(&settings).unwrap();
+    assert_eq!(written["lyricsSource"], "kugou", "kept as any unknown key");
+    let imported = VisualSettings::imported_from(&storage(r#"{ "riff_lyrics_source": "kugou" }"#));
+    assert_eq!(imported, VisualSettings::default());
+  }
+
+  #[test]
   fn present_keys_are_imported() {
     let settings = VisualSettings::imported_from(&storage(
       r#"{
@@ -600,7 +612,6 @@ mod tests {
         "riff_track_art": "{\"id1\":{\"banner\":\"x.png\"}}"
       }"#,
     ));
-    assert_eq!(settings.lyrics_source, "kugou");
     assert_eq!(settings.lyrics_speed, 1.5);
     assert_eq!(settings.lyrics_ease, "sine");
     assert_eq!(settings.lyrics_word_style, WordStyle::Words);

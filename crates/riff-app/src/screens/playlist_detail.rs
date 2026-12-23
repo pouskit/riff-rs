@@ -16,6 +16,7 @@ use super::right_panel::text_width;
 use super::sidebar::liked_background;
 use super::window_frame::overlay;
 use crate::app::{App, Message};
+use crate::i18n::I18n;
 use crate::images::{ImageKey, SIZE_HERO};
 use crate::library::format_total_duration;
 use crate::theme::tokens::home as page;
@@ -131,16 +132,26 @@ const fn sort_label(mode: SortMode) -> &'static str {
 }
 
 /// Total duration shown (`28 hr 7 min`) only if it is not zero (`app.js:13392-13395`).
-pub(super) fn count_text(total: usize, shown: usize, query: bool, seconds: f64) -> String {
-  let duration = match format_total_duration(seconds) {
+pub(super) fn count_text(
+  i18n: &I18n,
+  total: usize,
+  shown: usize,
+  query: bool,
+  seconds: f64,
+) -> String {
+  let duration = match format_total_duration(i18n, seconds) {
     text if text.is_empty() => text,
     text => format!(" \u{2022} {text}"),
   };
-  if query {
-    format!("{shown} of {total} tracks{duration}")
+  let count = if query {
+    i18n
+      .t("{shown} of {total} tracks")
+      .replace("{shown}", &shown.to_string())
+      .replace("{total}", &total.to_string())
   } else {
-    format!("{total} tracks{duration}")
-  }
+    i18n.count(total, "1 track", "{count} tracks")
+  };
+  format!("{count}{duration}")
 }
 
 /// `#playlist-detail-title` and `#playlist-detail-desc`: editable in place, transparent 1.5 px border;
@@ -603,10 +614,16 @@ fn page(app: &App, subject: Subject) -> Element<'_, Message> {
         })
       },
     );
-    let count = text(count_text(subject.total, shown, filtered, subject.seconds))
-      .size(metrics::COUNT_TEXT)
-      .color(roles.variant)
-      .wrapping(Wrapping::None);
+    let count = text(count_text(
+      &app.i18n,
+      subject.total,
+      shown,
+      filtered,
+      subject.seconds,
+    ))
+    .size(metrics::COUNT_TEXT)
+    .color(roles.variant)
+    .wrapping(Wrapping::None);
     let sort = sort_trigger(app, roles, app.ui.playlist_sort_open, kind.sort_mode(app));
     let actions_of = match kind {
       Kind::Playlist => ListRef::Playlist(subject.id.clone()),
@@ -743,6 +760,10 @@ fn page(app: &App, subject: Subject) -> Element<'_, Message> {
 mod tests {
   use super::*;
 
+  fn english() -> I18n {
+    I18n::load("en", std::path::Path::new(""))
+  }
+
   /// 07, 1920 x 1080: the search field covers 432 to 466 px, the first row starts around 480 px, the page at 97 px.
   #[test]
   fn the_list_starts_under_the_search_box() {
@@ -752,11 +773,14 @@ mod tests {
   #[test]
   fn the_count_shows_the_duration_only_when_known() {
     assert_eq!(
-      count_text(567, 567, false, 100_994.0),
+      count_text(&english(), 567, 567, false, 100_994.0),
       "567 tracks \u{2022} 28 hr 3 min"
     );
-    assert_eq!(count_text(0, 0, false, 0.0), "0 tracks");
-    assert_eq!(count_text(5, 2, true, 60.0), "2 of 5 tracks \u{2022} 1 min");
+    assert_eq!(count_text(&english(), 0, 0, false, 0.0), "0 tracks");
+    assert_eq!(
+      count_text(&english(), 5, 2, true, 60.0),
+      "2 of 5 tracks \u{2022} 1 min"
+    );
   }
 
   #[test]

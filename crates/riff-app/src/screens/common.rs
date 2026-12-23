@@ -946,9 +946,13 @@ pub fn selection_bar(app: &App) -> Option<Element<'_, Message>> {
   }
   let ui = |message: UiMessage| Some(Message::Ui(message));
   let mut bar = row![
-    text(format!("{} selected", app.ui.selection.len()))
-      .size(13)
-      .width(Fill),
+    text(
+      app
+        .i18n
+        .count(app.ui.selection.len(), "1 selected", "{count} selected")
+    )
+    .size(13)
+    .width(Fill),
     crate::widgets::button::text_button(app.i18n.t("Select all"), ui(UiMessage::SelectAll)),
     crate::widgets::button::text_button(
       app.i18n.t("Add to playlist"),

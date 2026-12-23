@@ -13,7 +13,7 @@ Riff brings YouTube, YouTube Music, SoundCloud, and your local files together in
 - **One player for everything.** Search and play from YouTube, YouTube Music, SoundCloud, and local files, freely mixed in the same playlist.
 - **Jam.** Shared listening over the Internet with up to 7 friends: shared queue, synchronized play, pause, and seek, end-to-end encrypted direct connection (`iroh`), copyable invite code.
 - **Audio.** 10-band equalizer, reverb, distortion, compressor, normalization, crossfade.
-- **Lyrics.** Synchronized (lrclib, Genius, Kugou, NetEase, Musixmatch), karaoke mode, right-to-left text, optional translation.
+- **Lyrics.** Synchronized (lrclib, YouTube Music; plain text from Genius), karaoke mode, right-to-left text, optional translation.
 - **Privacy-respecting.** Zero telemetry, tracking parameters stripped from URLs, secrets stored in the system keyring ([details](docs/PRIVACY.md)).
 
 ## Features
@@ -83,7 +83,6 @@ Detailed tracking: [CHANGELOG](CHANGELOG.md).
 - Encrypted SoundCloud streams (FairPlay) cannot be played.
 - Riff (Electron) JavaScript plugins are incompatible: they must be rewritten in Rhai ([guide](docs/plugins/PORTING.md)).
 - Russian and Ukrainian translations have not been reviewed by a native speaker.
-- Kugou and NetEase are queried over plaintext `http://`.
 
 ## License
 MIT. Riff is derived from [Riff](https://github.com/rootscripts/riff) (Electron, MIT): Copyright (c) 2026 rootscripts and Copyright (c) 2026 Pouskit. See [LICENSE](LICENSE) and [NOTICE.md](NOTICE.md). The license covers this code, not the terms of service of third-party services ([docs/SERVICES.md](docs/SERVICES.md)).

@@ -1,5 +1,6 @@
 //! Translations: built-in dictionary, core cache, then the English string.
 
+use riff_core::discovery::format_thousands;
 use serde_json::Value;
 use std::collections::HashMap;
 use std::fs;
@@ -38,7 +39,6 @@ pub const UI_KEYS: &[&str] = &[
   "All these tracks are blocked",
   "Automatically save High Quality, effects and the active preset",
   "How the active line moves",
-  "Preferred lyrics provider with automatic fallback",
   "Source for karaoke word timings",
   "How the active line is highlighted in Word mode",
   "Shows albums in search results",
@@ -99,7 +99,6 @@ pub const UI_KEYS: &[&str] = &[
   "Bio",
   "Blocked artists & tracks",
   "Brightness",
-  "Cancel",
   "Classic",
   "Classic rounded track cards",
   "Clear",
@@ -149,7 +148,6 @@ pub const UI_KEYS: &[&str] = &[
   "Light",
   "Like",
   "Like all album tracks when saving album",
-  "Loading...",
   "Low",
   "Made for you",
   "Medium",
@@ -202,7 +200,6 @@ pub const UI_KEYS: &[&str] = &[
   "Reset order",
   "Riff",
   "Right",
-  "Save",
   "Save at least 5 tracks to tune For you",
   "Search favorites...",
   "Search history",
@@ -270,7 +267,9 @@ pub const UI_KEYS: &[&str] = &[
   "High-End Air",
   "hqmusic-3 (Harmonic Restorer)",
   "Keeps loudness similar between tracks (adjusts live, up to 9 dB)",
-  "Mid",
+  "Lows",
+  "Mids",
+  "Highs",
   "Muffled",
   "Normalize volume",
   "Party bathroom",
@@ -517,7 +516,7 @@ pub const UI_KEYS: &[&str] = &[
   "Reset to track art",
   "Lyrics animation",
   "Lyrics animation speed",
-  "Lyrics source",
+  "Lyrics: {name}",
   "Word-by-word source",
   "Word mode style",
   "Gradient tightness",
@@ -874,6 +873,202 @@ pub const UI_KEYS: &[&str] = &[
   "Single",
   "EP",
   "{n} listeners",
+  "Add override",
+  "Close panel",
+  "Close without saving",
+  "Column",
+  "Contrast OK: all 13 text pairs reach 4.5:1.",
+  "Default output",
+  "Edit as text",
+  "Find",
+  "Keep editing",
+  "Match case",
+  "Name",
+  "New theme",
+  "Next up",
+  "No track playing",
+  "Now playing",
+  "Overrides",
+  "Queue is empty",
+  "Recently played",
+  "Replace",
+  "Replace all",
+  "Replace with",
+  "Role",
+  "Select a track to listen",
+  "Source color",
+  "Toggle line mode",
+  "Unsaved changes. Close anyway?",
+  "Untitled",
+  "lines",
+  "Follow",
+  "Following",
+  "Show all",
+  "Show less",
+  "Manual order",
+  "Date added (newest)",
+  "Date added (oldest)",
+  "Favorite",
+  "Unpin from sidebar",
+  "Pin to sidebar",
+  "Unpin",
+  "Pin to top",
+  "Remove from playlist",
+  "Remove from Riff",
+  "Block track",
+  "Edit lyrics",
+  "Sync lyrics",
+  "Translate lyrics",
+  "Fullscreen karaoke",
+  "Import from Spotify",
+  "Import from Apple Music",
+  "Import from a link",
+  "Import from Yandex Music",
+  "Spotify playlist link",
+  "Apple Music playlist or album link",
+  "Deezer, SoundCloud, YouTube or YouTube Music link",
+  "Yandex Music playlist or album link",
+  "Studio",
+  "High quality",
+  "Standard",
+  "Gray",
+  "Soft",
+  "Vivid",
+  "Bright",
+  "Subtle",
+  "Full",
+  "Large",
+  "Top",
+  "Deep",
+  "0.5x (Slow)",
+  "1.0x (Normal)",
+  "2.5x (Fast)",
+  "2% (Sharp)",
+  "24% (Soft)",
+  "Speed up (orig pitch)",
+  "Speed up",
+  "Slowed + reverb",
+  "Custom",
+  "BETA",
+  "User",
+  "Client ID",
+  "API key",
+  "API secret",
+  "Local Album",
+  "Untitled album",
+  "untitled",
+  "Failed to load album: {error}",
+  "{label}: {value}",
+  "1 track",
+  "{count} tracks",
+  "1 song",
+  "{count} songs",
+  "1 file",
+  "{count} files",
+  "1 selected",
+  "{count} selected",
+  "1 track selected",
+  "{count} tracks selected",
+  "{shown} of {total} tracks",
+  "{count} hr",
+  "{count} min",
+  "{count} sec",
+  "{likes} liked tracks, {lists} playlists",
+  "{count} new releases from artists you follow",
+  "Following {name}",
+  "Unfollowed {name}",
+  "Blocked artist \"{name}\"",
+  "Unblocked artist \"{name}\"",
+  "Added 1 track to favorites",
+  "Added {count} tracks to favorites",
+  "Added 1 track",
+  "Added {count} tracks",
+  "Removed 1 track",
+  "Removed {count} tracks",
+  "Added to \"{name}\"",
+  "Added {count} tracks to \"{name}\"",
+  "Delete playlist \"{name}\"? This action cannot be undone.",
+  "No audio output device",
+  "Pinned to sidebar",
+  "Unpinned from sidebar",
+  "Track pinned",
+  "Track unpinned",
+  "Blocked track",
+  "Unblocked track",
+  "Copied error & diagnostics to clipboard",
+  "Glad you like this mix!",
+  "Thanks, we will play this less",
+  "Track trim saved",
+  "Download complete",
+  "Playlists imported",
+  "Playlist imported",
+  "Diagnostics copied",
+  "Account exported successfully",
+  "Account imported",
+  "Account export failed",
+  "Export failed",
+  "This file is too large (64 MB at most).",
+  "Some lines could not be translated",
+  "Not found",
+  "Saved",
+  "This file is nested too deep",
+  "No playlists found in this file",
+  "Failed to read account file",
+  "Failed to import playlist",
+  "Failed to get auth token",
+  "Last.fm authorization timed out",
+  "Proxy works",
+  "Proxy test failed",
+  "Import failed",
+  "This instance has its own data folder",
+  "Could not save the new folder",
+  "Choose a folder outside the current music folder",
+  "That folder is not writable",
+  "Restart Riff before moving its data",
+  "Finish signing in, in the window that just opened. Links to other sites open in your browser.",
+  "Sign-in cancelled.",
+  "Reading your liked songs...",
+  "Reading the file and looking up its songs...",
+  "Deleting the session...",
+  "The YouTube session could not be deleted from this PC. Riff will try again at the next launch.",
+  "Riff forgot this session. To end it at Google too: Google Account, Security, Your devices.",
+  "Riff no longer uses YouTube cookies: the saved session was deleted. Connect again in Settings, Integrations, YouTube Account.",
+  "Your YouTube session has ended. Sign in again in Settings, Integrations, YouTube Account.",
+  "Your YouTube session has ended. Sign in again.",
+  "YouTube did not get your last rating. It is kept in Riff only.",
+  "No liked songs on YouTube Music yet.",
+  "No song of this file could be found on YouTube Music.",
+  "Microsoft Edge WebView2 Runtime is missing. Install it from Microsoft, or import a Google Takeout file.",
+  "Update Microsoft Edge WebView2 Runtime, then try again.",
+  "The account is used by the main Riff window.",
+  "YouTube Music could not open. Your antivirus may be blocking Microsoft Edge WebView2.",
+  "YouTube asks you a question first. Sign in again to answer it.",
+  "Google refused this sign-in. You can import a Google Takeout file instead.",
+  "YouTube refused the request. Riff waits an hour before the next one.",
+  "YouTube Music did not answer. Try again later.",
+  "YouTube Music changed. An update of Riff is needed.",
+  "Too many requests are waiting.",
+  "1 song was unliked on YouTube.",
+  "{count} songs were unliked on YouTube.",
+  "Remove 1 song",
+  "Remove {count} songs",
+  "Last synced {when}",
+  "Last synced {when} · 1 song",
+  "Last synced {when} · {count} songs",
+  "Read {count} liked songs. Very large libraries are only added to, never trimmed.",
+  "Added 1 song from YouTube Music to your liked songs.",
+  "Added {count} songs from YouTube Music to your liked songs.",
+  "Removed 1 song from your liked songs.",
+  "Removed {count} songs from your liked songs.",
+  "Riff adds 1 song to your liked songs. Nothing is sent to YouTube.",
+  "Riff adds {count} songs to your liked songs. Nothing is sent to YouTube.",
+  "Riff adds 1 song to your history. Nothing is sent to YouTube.",
+  "Riff adds {count} songs to your history. Nothing is sent to YouTube.",
+  "Some songs of the file could not be looked up.",
+  "Imported 1 song from Google Takeout.",
+  "Imported {count} songs from Google Takeout.",
+  "socks5://127.0.0.1:10808 or http://user:pass@ip:port",
+  "{n} monthly listeners",
   "Immersive",
   "Background brightness",
   "Panel opacity",
@@ -927,6 +1122,54 @@ impl I18n {
       .get(key)
       .or_else(|| self.cache.get(key))
       .map(String::as_str)
+  }
+
+  /// `one` or `many` according to `count`, which fills `{count}`.
+  #[must_use]
+  pub fn count(&self, count: usize, one: &str, many: &str) -> String {
+    self
+      .t(if count == 1 { one } else { many })
+      .replace("{count}", &count.to_string())
+  }
+
+  /// Digits grouped by thousands: no-break space in French, Russian and Ukrainian, comma otherwise.
+  #[must_use]
+  pub fn number(&self, value: u64) -> String {
+    let grouped = format_thousands(value);
+    if matches!(self.lang.as_str(), "fr" | "ru" | "uk") {
+      grouped.replace(',', "\u{a0}")
+    } else {
+      grouped
+    }
+  }
+
+  /// Short number with one decimal at most: `12K`, `1.2M`; in French `12 k`, `1,2 M`.
+  #[must_use]
+  pub fn compact(&self, value: f64) -> String {
+    let french = self.lang == "fr";
+    let (scaled, suffix) = if value >= 1e12 {
+      (value / 1e12, if french { "\u{a0}Bn" } else { "T" })
+    } else if value >= 1e9 {
+      (value / 1e9, if french { "\u{a0}Md" } else { "B" })
+    } else if value >= 1e6 {
+      (value / 1e6, if french { "\u{a0}M" } else { "M" })
+    } else if value >= 1e3 {
+      (value / 1e3, if french { "\u{a0}k" } else { "K" })
+    } else {
+      (value, "")
+    };
+    let rounded = (scaled * 10.0).round() / 10.0;
+    let digits = if rounded.fract() == 0.0 {
+      format!("{rounded:.0}")
+    } else {
+      format!("{rounded:.1}")
+    };
+    let digits = if french {
+      digits.replace('.', ",")
+    } else {
+      digits
+    };
+    format!("{digits}{suffix}")
   }
 
   /// Keys without translation in the active language.
@@ -1047,7 +1290,7 @@ mod tests {
   #[test]
   fn a_corrupt_cache_is_ignored() {
     let i18n = I18n::load("fr", &cache_with("fr", "{ pas du json"));
-    assert_eq!(i18n.t("Settings"), "Settings");
+    assert_eq!(i18n.t("Absente"), "Absente");
   }
 
   #[test]
@@ -1341,6 +1584,38 @@ mod tests {
       "Leave empty to use the default encrypted relays",
       "Jam rendezvous URL",
       "Leave empty to use the default server that resolves Jam codes",
+      "Listen to the same music with friends. Everyone can add tracks, pause and skip.",
+      "Your name",
+      "Paste",
+      "Join",
+      "Starting the Jam…",
+      "Connecting…",
+      "Reconnecting ({n}/3)…",
+      "Reconnecting to the Jam…",
+      "Copy",
+      "Code copied",
+      "Share this code with your friends. The connection is direct when possible, otherwise through an encrypted relay.",
+      "Windows may ask you to allow Riff on the network the first time.",
+      "(host)",
+      "Jam hosted by {name}",
+      "Playing next",
+      "{name} left the Jam",
+      "{name} paused",
+      "{name} resumed playback",
+      "{name} added {title}",
+      "{name} couldn't play this track",
+      "Couldn't play this track, waiting for the next one",
+      "The host ended the Jam",
+      "Connection to the Jam was lost",
+      "Invalid invite code",
+      "This Jam is full",
+      "This Jam uses another version of Riff",
+      "Could not start the Jam",
+      "Relay unreachable: only direct connections will work",
+      "{count} local files skipped",
+      "{count} tracks over the limit were skipped",
+      "The Jam queue is full",
+      "Not available during a Jam",
     ];
     for lang in ["fr", "ru", "uk"] {
       let i18n = I18n::load(lang, &empty_cache());
@@ -1382,27 +1657,174 @@ mod tests {
   }
 
   #[test]
-  fn every_jam_key_is_in_every_builtin_dictionary_with_its_placeholders() {
+  fn numbers_follow_the_language() {
     let english = I18n::load(ENGLISH, &empty_cache());
+    assert_eq!(english.number(75_800_000), "75,800,000");
+    assert_eq!(
+      [950.0, 12_000.0, 1_200_000.0].map(|value| english.compact(value)),
+      ["950", "12K", "1.2M"]
+    );
+    for lang in ["fr", "ru", "uk"] {
+      let i18n = I18n::load(lang, &empty_cache());
+      assert_eq!(i18n.number(1_234_567), "1\u{a0}234\u{a0}567", "{lang}");
+    }
+    let french = I18n::load("fr", &empty_cache());
+    assert_eq!(
+      [950.0, 12_000.0, 1_200_000.0].map(|value| french.compact(value)),
+      ["950", "12\u{a0}k", "1,2\u{a0}M"]
+    );
+  }
+
+  #[test]
+  fn counted_labels_have_a_singular_and_a_plural() {
+    let french = I18n::load("fr", &empty_cache());
+    assert_eq!(french.count(1, "1 track", "{count} tracks"), "1 titre");
+    assert_eq!(french.count(2, "1 track", "{count} tracks"), "2 titres");
+  }
+
+  #[test]
+  fn every_ui_key_is_translated_in_french() {
     let fr = I18n::load("fr", &empty_cache());
-    let ru = I18n::load("ru", &empty_cache());
-    let uk = I18n::load("uk", &empty_cache());
-    for key in fr.builtin.keys() {
-      for (lang, dict) in [("ru", &ru), ("uk", &uk)] {
-        assert!(dict.builtin.contains_key(key), "{key} missing from {lang}");
+    let missing: Vec<&str> = UI_KEYS
+      .iter()
+      .copied()
+      .filter(|key| !fr.builtin.contains_key(*key))
+      .collect();
+    assert!(missing.is_empty(), "missing from fr.json: {missing:#?}");
+  }
+
+  fn placeholders(text: &str) -> Vec<&str> {
+    let mut names: Vec<&str> = text
+      .split('{')
+      .skip(1)
+      .filter_map(|part| part.split_once('}').map(|(name, _)| name))
+      .collect();
+    names.sort_unstable();
+    names
+  }
+
+  #[test]
+  fn translations_keep_their_placeholders() {
+    for lang in ["fr", "ru", "uk"] {
+      for (key, value) in I18n::load(lang, &empty_cache()).builtin {
+        assert_eq!(placeholders(&key), placeholders(&value), "{key} in {lang}");
       }
-      for placeholder in ["{name}", "{title}", "{count}", "{n}"] {
-        for (lang, dict) in [("fr", &fr), ("ru", &ru), ("uk", &uk)] {
-          assert_eq!(
-            key.contains(placeholder),
-            dict.t(key).contains(placeholder),
-            "{placeholder} of {key} in {lang}"
-          );
+    }
+  }
+
+  #[test]
+  fn ui_keys_have_no_duplicate() {
+    let mut seen = std::collections::HashSet::new();
+    let duplicates: Vec<&str> = UI_KEYS
+      .iter()
+      .copied()
+      .filter(|key| !seen.insert(*key))
+      .collect();
+    assert!(
+      duplicates.is_empty(),
+      "duplicated in UI_KEYS: {duplicates:?}"
+    );
+  }
+
+  fn rust_sources(dir: &Path, found: &mut Vec<std::path::PathBuf>) {
+    for entry in fs::read_dir(dir).unwrap() {
+      let path = entry.unwrap().path();
+      let name = path.to_string_lossy();
+      if path.is_dir() {
+        rust_sources(&path, found);
+      } else if name.ends_with(".rs") && !name.ends_with("_tests.rs") {
+        found.push(path);
+      }
+    }
+  }
+
+  /// Source without its `#[cfg(test)]` items, relying on rustfmt indentation.
+  fn without_test_items(source: &str) -> String {
+    let mut kept = String::new();
+    let mut lines = source.lines();
+    while let Some(line) = lines.next() {
+      let code = line.trim_start();
+      if !code.starts_with("#[cfg(test)]") && !code.starts_with("#[cfg(all(test") {
+        kept.push_str(line);
+        kept.push('\n');
+        continue;
+      }
+      let end = format!("{}}}", &line[..line.len() - code.len()]);
+      let mut opened = false;
+      for line in lines.by_ref() {
+        if opened {
+          if line == end {
+            break;
+          }
+        } else if line.ends_with('{') {
+          opened = true;
+        } else if line.ends_with([';', ',', '}']) {
+          break;
         }
       }
-      assert_eq!(english.t(key), *key);
     }
-    assert_eq!(fr.t("Copy"), "Copier");
+    kept
+  }
+
+  /// Value of a string literal, read from just after its opening quote.
+  fn unescape(literal: &str) -> String {
+    let mut text = String::new();
+    let mut chars = literal.chars().peekable();
+    while let Some(c) = chars.next() {
+      match c {
+        '"' => break,
+        '\\' => match chars.next() {
+          Some('n') => text.push('\n'),
+          Some('u') => {
+            let hex: String = chars.by_ref().skip(1).take_while(|c| *c != '}').collect();
+            text.extend(u32::from_str_radix(&hex, 16).ok().and_then(char::from_u32));
+          }
+          Some('\n') => while chars.next_if(|c| c.is_whitespace()).is_some() {},
+          Some(escaped) => text.push(escaped),
+          None => break,
+        },
+        c => text.push(c),
+      }
+    }
+    text
+  }
+
+  /// Literals given directly to `t(...)` or to its local alias `t_(...)`.
+  fn translated_literals(source: &str) -> Vec<String> {
+    ["t(", "t_("]
+      .iter()
+      .flat_map(|call| {
+        source
+          .match_indices(call)
+          .filter(|(at, _)| !source[..*at].ends_with(|c: char| c.is_alphanumeric() || c == '_'))
+          .filter_map(|(at, _)| source[at + call.len()..].trim_start().strip_prefix('"'))
+          .map(unescape)
+      })
+      .collect()
+  }
+
+  #[test]
+  fn every_translated_literal_is_a_ui_key() {
+    assert_eq!(
+      translated_literals("i18n.t(\n  \"a \\\"b\\\" \\u{2026}\\\n   c\"); format(\"d\")"),
+      ["a \"b\" \u{2026}c"]
+    );
+    let mut files = Vec::new();
+    rust_sources(
+      &Path::new(env!("CARGO_MANIFEST_DIR")).join("src"),
+      &mut files,
+    );
+    let mut unknown: Vec<String> = files
+      .iter()
+      .flat_map(|path| {
+        let source = without_test_items(&fs::read_to_string(path).unwrap());
+        translated_literals(&source)
+      })
+      .filter(|key| !UI_KEYS.contains(&key.as_str()))
+      .collect();
+    unknown.sort_unstable();
+    unknown.dedup();
+    assert!(unknown.is_empty(), "missing from UI_KEYS: {unknown:#?}");
   }
 
   #[test]

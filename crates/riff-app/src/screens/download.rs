@@ -286,7 +286,7 @@ fn status_line(app: &App) -> Option<Element<'_, Message>> {
 /// Batch mode: name and track count, format and quality, without cut or effects.
 fn batch_view<'a>(app: &'a App, batch: &'a DownloadBatch) -> Element<'a, Message> {
   let total = batch.tracks.len();
-  let count = format!("{total} track{}", if total == 1 { "" } else { "s" });
+  let count = app.i18n.count(total, "1 track", "{count} tracks");
   let head = column![text(batch.name.as_str()).size(15), text(count).size(12)]
     .spacing(2)
     .clip(true);

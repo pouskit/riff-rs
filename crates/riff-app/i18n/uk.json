@@ -315,6 +315,7 @@
  "Invite code": "Код запрошення",
  "Copy": "Копіювати",
  "Code copied": "Код скопійовано",
+ "Lyrics: {name}": "Текст: {name}",
  "Lyrics translation failed": "Не вдалося перекласти текст пісні",
  "Share this code with your friends. The connection is direct when possible, otherwise through an encrypted relay.": "Надішліть цей код друзям. З'єднання пряме, якщо можливо, інакше через зашифрований ретранслятор.",
  "Windows may ask you to allow Riff on the network the first time.": "Під час першого запуску Windows може попросити дозволити Riff доступ до мережі.",

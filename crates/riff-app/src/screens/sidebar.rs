@@ -726,10 +726,6 @@ fn track_row<'a>(
   )
 }
 
-fn plural(count: usize, one: &str, many: &str) -> String {
-  format!("{count} {}", if count == 1 { one } else { many })
-}
-
 fn playlists_feed<'a>(app: &'a App, c: Roles, rows: &mut Vec<Element<'a, Message>>) {
   rows.push(lib_row(
     app,
@@ -743,7 +739,9 @@ fn playlists_feed<'a>(app: &'a App, c: Roles, rows: &mut Vec<Element<'a, Message
       detail: sub(
         c,
         Dim::NORMAL,
-        plural(app.data.favorites.len(), "song", "songs"),
+        app
+          .i18n
+          .count(app.data.favorites.len(), "1 song", "{count} songs"),
         true,
       ),
       active: app.screen == Screen::Liked,
@@ -796,7 +794,9 @@ fn playlists_feed<'a>(app: &'a App, c: Roles, rows: &mut Vec<Element<'a, Message
         detail: sub(
           c,
           Dim::NORMAL,
-          plural(playlist.tracks.len(), "track", "tracks"),
+          app
+            .i18n
+            .count(playlist.tracks.len(), "1 track", "{count} tracks"),
           false,
         ),
         active,
@@ -826,7 +826,9 @@ fn albums_feed<'a>(app: &'a App, c: Roles, rows: &mut Vec<Element<'a, Message>>)
         detail: sub(
           c,
           Dim::NORMAL,
-          plural(app.data.local_files.len(), "file", "files"),
+          app
+            .i18n
+            .count(app.data.local_files.len(), "1 file", "{count} files"),
           false,
         ),
         active: app.screen == Screen::Library,

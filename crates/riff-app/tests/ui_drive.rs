@@ -22,11 +22,13 @@ use iced::{Point, Rectangle, Size};
 #[cfg(windows)]
 use riff_app::account_worker::{AccountLikes, PageError, Verb};
 use riff_app::app::{Effect, Message};
-use riff_app::i18n::I18n;
+use riff_app::audio_prefs::{AudioMessage, AudioTab};
+use riff_app::i18n::{I18n, UI_KEYS};
 use riff_app::listen_months::{MonthKey, Period};
-use riff_app::manage::{FolderKind, ManageMessage};
-#[cfg(windows)]
-use riff_app::prefs::SettingsMessage;
+use riff_app::lyrics::tvk::TvkMessage;
+use riff_app::lyrics::update::LyricsMessage;
+use riff_app::manage::{FolderKind, ImportKind, ImportMode, ManageMessage};
+use riff_app::prefs::{Category, SettingsMessage};
 use riff_app::screens::Screen;
 use riff_app::settings::ThemeMode;
 use riff_app::theme::cover::source_from_image;
@@ -35,6 +37,7 @@ use riff_app::theme::tokens::playbar;
 use riff_app::ui::{HomeRow, ReplyTag, SearchFilter, TrackCommand, UiMessage};
 use riff_app::user_data::{SavedAlbum, SongMixes, Track};
 use riff_app::visuals::blur;
+use std::collections::BTreeSet;
 use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
@@ -1352,6 +1355,269 @@ fn search_results() {
   d.snap("card-hover");
   d.click_id("search-top");
   assert_eq!(d.app.screen, Screen::Artist);
+}
+
+/// Walks the screens in French: no text may still be an English key that French translates otherwise.
+/// The other texts left in `steps.txt` are read by hand, to spot the English written outside the keys.
+struct French {
+  driver: Driver,
+  dictionary: I18n,
+  english: BTreeSet<String>,
+}
+
+impl French {
+  /// Checks the whole page, on a window tall enough to show it.
+  fn check(&mut self, step: &str) {
+    let d = &mut self.driver;
+    d.resize(Size::new(SIZE.width, 3000.0));
+    d.advance(SETTLE);
+    d.leave();
+    d.snap(step);
+    for (text, _) in d.visible_texts() {
+      if UI_KEYS.contains(&text.as_str()) && self.dictionary.t(&text) != text {
+        self.english.insert(format!("{step}: {text}"));
+      }
+    }
+    d.resize(SIZE);
+    d.advance(SETTLE);
+  }
+
+  /// Full resolution captures at both sizes, for the layout.
+  fn capture(&mut self, name: &str) {
+    let d = &mut self.driver;
+    d.leave();
+    for (size, suffix) in [(SIZE, "1080"), (Size::new(1280.0, 720.0), "720")] {
+      d.resize(size);
+      d.advance(SETTLE);
+      d.snap_crop(&format!("{name}-{suffix}"), Rectangle::with_size(size));
+    }
+    d.resize(SIZE);
+    d.advance(SETTLE);
+  }
+
+  fn send(&mut self, message: Message) {
+    self.driver.send(message);
+    self.driver.advance(SETTLE);
+  }
+
+  fn ui(&mut self, message: UiMessage) {
+    self.send(Message::Ui(message));
+  }
+
+  fn go(&mut self, screen: Screen) {
+    self.send(Message::Navigate(screen));
+  }
+}
+
+fn french_app() -> riff_app::app::App {
+  let mut app = listened_app();
+  let library = library_app();
+  app.settings.show_albums = true;
+  app.settings.show_local = true;
+  app.data.saved_albums = library.data.saved_albums;
+  app.data.local_files = library.data.local_files;
+  app.data.song_mixes = Some(song_row());
+  app.i18n = std::sync::Arc::new(I18n::load("fr", Path::new("absent")));
+  app
+}
+
+#[test]
+#[ignore]
+fn french() {
+  let mut f = French {
+    driver: Driver::new("french", french_app()),
+    dictionary: I18n::load("fr", Path::new("absent")),
+    english: BTreeSet::new(),
+  };
+
+  f.capture("home");
+  f.check("home");
+
+  f.go(Screen::Search);
+  f.check("search-start");
+  let page = recorded(include_str!(
+    "../../riff-core/tests/fixtures/ytm_search_all-artist.json"
+  ));
+  search_for(&mut f.driver, "daft punk");
+  search_reply(&mut f.driver, SearchFilter::All, page.clone());
+  f.capture("search");
+  f.check("search-results");
+  for filter in [
+    SearchFilter::Songs,
+    SearchFilter::Videos,
+    SearchFilter::Albums,
+    SearchFilter::Artists,
+    SearchFilter::Playlists,
+  ] {
+    f.ui(UiMessage::SetSearchFilter(filter));
+    search_reply(&mut f.driver, filter, page.clone());
+    f.check(&format!("search-{filter:?}"));
+  }
+  f.ui(UiMessage::SetSearchFilter(SearchFilter::All));
+  search_for(&mut f.driver, "zzzz");
+  search_reply(
+    &mut f.driver,
+    SearchFilter::All,
+    serde_json::json!({ "success": true, "top": null, "items": [] }),
+  );
+  f.check("search-empty");
+  search_for(&mut f.driver, "offline");
+  let token = f.driver.app.ui.search.token;
+  f.ui(UiMessage::Reply(
+    ReplyTag::Search {
+      token,
+      filter: SearchFilter::All,
+    },
+    Err("cut off".to_string()),
+  ));
+  f.check("search-error");
+
+  for screen in [
+    Screen::Liked,
+    Screen::Albums,
+    Screen::Library,
+    Screen::History,
+    Screen::Listening,
+    Screen::Queue,
+    Screen::Playlists,
+  ] {
+    f.go(screen);
+    f.check(&format!("{screen:?}"));
+  }
+
+  f.ui(UiMessage::OpenPlaylist("pl-1".to_string()));
+  f.check("playlist");
+  f.driver.right_click_text("Midnight City 2");
+  f.driver.advance(SETTLE);
+  f.check("menu-track");
+  f.driver.escape();
+
+  f.ui(UiMessage::OpenAlbum(Box::new(saved_album())));
+  let run = f.driver.app.ui.album.run;
+  let tracks: Vec<serde_json::Value> = (1..=13)
+    .map(
+      |rank| serde_json::json!({ "id": format!("ram-{rank}"), "title": format!("Memory {rank}") }),
+    )
+    .collect();
+  f.ui(UiMessage::Reply(
+    ReplyTag::AlbumTracks { run },
+    Ok(serde_json::json!({ "success": true, "tracks": tracks })),
+  ));
+  f.capture("album");
+  f.check("album");
+
+  f.ui(UiMessage::OpenArtist("Muse".to_string()));
+  let run = f.driver.app.ui.artist.run;
+  let songs: Vec<serde_json::Value> = (1..=6)
+    .map(
+      |rank| serde_json::json!({ "id": format!("muse-{rank}"), "title": format!("Song {rank}") }),
+    )
+    .collect();
+  f.ui(UiMessage::Reply(
+    ReplyTag::Artist { run },
+    Ok(serde_json::json!({ "success": true, "artist": {
+      "name": "Muse", "isVerified": true, "fans": 75_800_000, "bio": "Bio", "tracks": songs,
+      "albums": [{ "title": "Absolution", "artist": "Muse", "trackCount": 14 }]
+    } })),
+  ));
+  f.check("artist");
+
+  // The playback panel, then the side panels of the bar.
+  f.go(Screen::Home);
+  f.driver.click_text("Midnight City 1");
+  f.driver.advance(SETTLE);
+  f.capture("player");
+  f.check("player");
+  f.driver.escape();
+  f.driver.advance(SETTLE);
+  for (button, close) in [("bar-lyrics", "lyrics-close"), ("bar-queue", "queue-close")] {
+    f.driver.click_id(button);
+    f.driver.advance(SETTLE);
+    f.check(button);
+    f.driver.click_id(close);
+    f.driver.advance(SETTLE);
+  }
+  f.driver.click_id("bar-jam");
+  f.driver.advance(SETTLE);
+  f.check("jam");
+  f.driver.click_id("jam-close");
+  f.driver.advance(SETTLE);
+  f.send(Message::Lyrics(LyricsMessage::OpenEditor));
+  f.check("lyrics-editor");
+  f.driver.escape();
+  f.send(Message::Lyrics(LyricsMessage::OpenSync));
+  f.check("lyrics-sync");
+  f.send(Message::Lyrics(LyricsMessage::SyncClose));
+  f.send(Message::Lyrics(LyricsMessage::OpenTvk));
+  f.check("karaoke");
+  f.send(Message::Lyrics(LyricsMessage::Tvk(TvkMessage::SetPanel(
+    true,
+  ))));
+  f.check("karaoke-panel");
+  f.driver.escape();
+  f.driver.escape();
+
+  f.go(Screen::Settings);
+  f.capture("settings");
+  for category in Category::ALL {
+    f.send(Message::Settings(SettingsMessage::OpenCategory(category)));
+    f.check(&format!("settings-{}", category.key()));
+    if category == Category::Advanced {
+      f.send(Message::Settings(SettingsMessage::ToggleAdvanced));
+      f.check("settings-advanced-open");
+    }
+    if category == Category::Theme {
+      f.send(Message::Settings(SettingsMessage::MeshToggle));
+      f.send(Message::Settings(SettingsMessage::WallpaperSyncTogglePanel));
+      f.check("settings-theme-panels");
+    }
+  }
+
+  f.go(Screen::Home);
+  f.send(Message::AudioPrefs(AudioMessage::Open));
+  for tab in [
+    AudioTab::Enhance,
+    AudioTab::Tempo,
+    AudioTab::Effects,
+    AudioTab::Equalizer,
+    AudioTab::Sleep,
+    AudioTab::Output,
+  ] {
+    f.send(Message::AudioPrefs(AudioMessage::Tab(tab)));
+    f.check(&format!("audio-{tab:?}"));
+  }
+  f.driver.escape();
+
+  for kind in [
+    ImportKind::Spotify,
+    ImportKind::Apple,
+    ImportKind::Link,
+    ImportKind::Yandex,
+  ] {
+    f.send(Message::Manage(ManageMessage::OpenImport(kind)));
+    f.check(&format!("import-{kind:?}"));
+    f.send(Message::Manage(ManageMessage::ImportMode(ImportMode::File)));
+    f.check(&format!("import-{kind:?}-file"));
+    f.driver.escape();
+  }
+
+  let track = f.driver.app.data.favorites[0].clone();
+  for (name, command) in [
+    ("add-to-playlist", TrackCommand::AddToPlaylist),
+    ("rename", TrackCommand::Rename),
+    ("art", TrackCommand::Art),
+    ("download", TrackCommand::Download),
+  ] {
+    f.ui(UiMessage::Track(Box::new(track.clone()), command));
+    f.check(name);
+    f.driver.escape();
+    f.driver.advance(SETTLE);
+  }
+  f.ui(UiMessage::NewPlaylist);
+  f.check("new-playlist");
+  f.driver.escape();
+
+  assert!(f.english.is_empty(), "still in English: {:#?}", f.english);
 }
 
 /// Cover in two vertical halves, `side` pixels wide.

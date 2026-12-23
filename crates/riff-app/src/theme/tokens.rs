@@ -2234,8 +2234,9 @@ pub mod audio {
   /// `#hq-engine-trigger` : `min-height: 44px; padding: 8px 12px; border-radius: 12px` (`styles.css:7763`).
   pub const HQ_ENGINE_HEIGHT: f32 = css(44.0);
 
-  /// `.eq-row` : `grid-template-columns: 44px 1fr 56px; gap: 12px; padding: 12px 16px` (`styles.css:7769`).
-  pub const EQ_NAME_WIDTH: f32 = css(44.0);
+  /// `.eq-row` : `grid-template-columns: 44px 1fr 56px; gap: 12px; padding: 12px 16px` (`styles.css:7769`),
+  /// except the name, 60 px instead of 44: "Médiums" does not fit.
+  pub const EQ_NAME_WIDTH: f32 = css(60.0);
   pub const EQ_VALUE_WIDTH: f32 = css(56.0);
   pub const EQ_ROW_GAP: f32 = css(12.0);
   pub const EQ_ROW_PADDING_Y: f32 = css(12.0);

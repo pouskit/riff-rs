@@ -469,20 +469,21 @@ fn the_status_line_names_the_time_the_date_and_the_count() {
   const HOUR: i64 = 3_600_000;
   let at = 1_800_000_000_000;
   let offset = 120;
-  let line = last_synced_line(at, at + HOUR, offset, Some(1234));
+  let english = crate::i18n::I18n::load("en", std::path::Path::new(""));
+  let line = last_synced_line(&english, at, at + HOUR, offset, Some(1234));
   assert!(
     line.starts_with("Last synced ") && line.ends_with(" · 1,234 songs"),
     "{line}"
   );
   assert!(!line.contains('-'), "same day: no date: {line}");
-  let other = last_synced_line(at, at + 48 * HOUR, offset, Some(1));
+  let other = last_synced_line(&english, at, at + 48 * HOUR, offset, Some(1));
   assert!(
     other.contains('-') && other.ends_with(" · 1 song"),
     "{other}"
   );
-  assert!(last_synced_line(at, at, offset, None).starts_with("Last synced "));
-  assert_eq!(grouped(0), "0");
-  assert_eq!(grouped(999), "999");
-  assert_eq!(grouped(1000), "1,000");
-  assert_eq!(grouped(1_234_567), "1,234,567");
+  assert!(last_synced_line(&english, at, at, offset, None).starts_with("Last synced "));
+  assert_eq!(english.number(0), "0");
+  assert_eq!(english.number(999), "999");
+  assert_eq!(english.number(1000), "1,000");
+  assert_eq!(english.number(1_234_567), "1,234,567");
 }

@@ -101,7 +101,7 @@ pub(super) fn strip_symbols(s: &str) -> String {
 }
 
 /// Lowercase words without symbols nor Latin accents: tags and imports often leave them out.
-fn norm_text(s: &str) -> String {
+pub(super) fn norm_text(s: &str) -> String {
   let mut plain = String::with_capacity(s.len());
   let mut chars = s.chars().flat_map(char::to_lowercase).peekable();
   while let Some(c) = chars.next() {
