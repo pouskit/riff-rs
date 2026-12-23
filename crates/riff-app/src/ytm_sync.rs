@@ -382,6 +382,7 @@ impl App {
       account: likes.account,
     };
     let now = now_ms();
+    let before = self.backup_before_import();
     let applied = self.data.apply_ytm_likes(&snapshot, now);
     tracing::info!(
       added = applied.added,
@@ -406,6 +407,10 @@ impl App {
     youtube.set_line(line, false);
     youtube.pending = self.data.ytm_sync.pending_removal.len();
     let mut effects = vec![self.data_changed()];
+    // A sync that only dates itself must not push out the other forced copies.
+    if applied.added > 0 || applied.removed > 0 {
+      effects.insert(0, before);
+    }
     if applied.added > 0 {
       let text = if applied.added == 1 {
         "Added 1 song from YouTube Music to your liked songs.".to_string()
@@ -563,6 +568,7 @@ impl App {
     let Some(songs) = self.ui.manage.youtube.takeout.take() else {
       return Vec::new();
     };
+    let before = self.backup_before_import();
     let count = if songs.listened.is_empty() {
       // Each one goes on top: the last first, to keep the order of the file. Never sent to YouTube.
       let tracks: Vec<Track> = songs.tracks.into_iter().rev().collect();
@@ -583,7 +589,11 @@ impl App {
         format!("{} songs", grouped(count))
       }
     );
-    let mut effects = vec![self.data_changed(), Effect::Toast(text, ToastKind::Success)];
+    let mut effects = vec![
+      before,
+      self.data_changed(),
+      Effect::Toast(text, ToastKind::Success),
+    ];
     effects.push(self.stats_write());
     effects
   }

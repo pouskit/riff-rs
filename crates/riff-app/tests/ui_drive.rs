@@ -682,6 +682,83 @@ fn crash_notice() {
   assert!(d.take_effects().contains(&Effect::OpenCrashReport(None)));
 }
 
+#[test]
+#[ignore]
+fn backups() {
+  use riff_app::backups::Restored;
+  use riff_core::backup::{Entry, Reason};
+
+  let now = jiff::ZonedDateTime::now().datetime();
+  let copy = |at: jiff::civil::DateTime, reason, likes| Entry {
+    name: format!("copy-{likes}"),
+    at,
+    reason: Some(reason),
+    likes,
+    playlists: 12,
+    restorable: true,
+  };
+  let copies = vec![
+    copy(now, Reason::Import, 568),
+    copy(now.yesterday().unwrap(), Reason::Daily, 540),
+    copy(
+      jiff::civil::date(2026, 3, 1).at(8, 5, 0, 0),
+      Reason::Upgrade,
+      1,
+    ),
+  ];
+  let mut d = Driver::new("backups", drive_app());
+  open_settings(&mut d);
+  d.take_effects();
+  d.click("Storage");
+  assert!(d.take_effects().contains(&Effect::ListBackups));
+  d.send(Message::Manage(ManageMessage::BackupsListed(Vec::new())));
+  d.leave();
+  d.snap("no-backup");
+  assert!(shows(&mut d, "No backup yet"));
+
+  d.send(Message::Manage(ManageMessage::BackupsListed(copies)));
+  d.snap("storage-page");
+  assert!(shows(&mut d, "568 likes, 12 playlists · Before an import"));
+  assert!(shows(&mut d, "1 like, 12 playlists · Before an update"));
+  assert!(shows(&mut d, "2026-03-01, 08:05"));
+  d.take_effects();
+  d.click_text_nth("Restore", 1);
+  assert!(d.app.dialog.is_some(), "a restore is confirmed first");
+  d.advance(SETTLE);
+  d.snap("confirm");
+  d.click_text("Restore");
+  let jobs: Vec<String> = d
+    .take_effects()
+    .into_iter()
+    .filter_map(|effect| match effect {
+      Effect::RestoreBackup(job) => Some(job.name.clone()),
+      _ => None,
+    })
+    .collect();
+  assert_eq!(jobs, ["copy-540"]);
+  assert!(d.app.ui.manage.backups.restoring);
+
+  let mut data = d.app.data.clone();
+  data.favorites.truncate(5);
+  d.send(Message::Manage(ManageMessage::BackupRestored(Ok(
+    Box::new(Restored {
+      data,
+      settings: None,
+      stats: None,
+      months: None,
+    }),
+  ))));
+  d.advance(SETTLE);
+  d.snap("restored");
+  assert_eq!(d.app.data.favorites.len(), 5);
+  assert!(!d.app.ui.manage.backups.restoring);
+
+  d.app.i18n = std::sync::Arc::new(riff_app::i18n::I18n::load("fr", Path::new("no-cache")));
+  d.advance(SETTLE);
+  d.snap("french");
+  assert!(shows(&mut d, "Sauvegardes"));
+}
+
 /// `drive_app` with a month of listens: 14 tracks, the first heard the most, one with very long names.
 fn listened_app() -> riff_app::app::App {
   let mut app = drive_app();

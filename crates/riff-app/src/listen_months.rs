@@ -13,7 +13,7 @@ use std::ops::RangeInclusive;
 use std::path::{Path, PathBuf};
 
 pub const FILE_NAME: &str = "listen-months.json";
-const VERSION: u64 = 1;
+pub(crate) const VERSION: u64 = 1;
 pub const MAX_MONTHS: usize = 240;
 /// Bounds of the month being written.
 pub const MAX_TRACKS: usize = 2000;
@@ -555,7 +555,7 @@ impl ListenMonths {
     .unwrap_or_default()
   }
 
-  fn from_map(map: &Map<String, Value>) -> Self {
+  pub(crate) fn from_map(map: &Map<String, Value>) -> Self {
     let mut read = Self {
       months: map
         .get("months")

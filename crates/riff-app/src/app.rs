@@ -8,6 +8,7 @@ use crate::account_worker::Verb;
 use crate::audio_prefs::{self, AudioMessage};
 use crate::audio_sub::{self, AudioEvents};
 use crate::backend::Backend;
+use crate::backups;
 use crate::bench::{
   BLUR_MAX_MICROS, LatencyLog, SceneArgs, SceneFrames, ScrollBench, VIEW_COUNT, finish_scene_after,
 };
@@ -244,6 +245,10 @@ pub enum Effect {
   ImportChoice(ImportChoice, Box<LegacyStorage>),
   Chrome(chrome::Action),
   SaveSettings(Box<NativeSettings>),
+  ListBackups,
+  /// Forced copy of the library, before an import.
+  BackupLibrary(Box<crate::backups::Snapshot>),
+  RestoreBackup(Box<crate::backups::RestoreJob>),
   ExtractCover(Arc<[u8]>),
   LoadThemeFile(String),
   LoadLanguage(String),
@@ -3799,6 +3804,14 @@ async fn read_takeout(
   }
 }
 
+/// Runs off the UI thread a write that may make a backup copy; the list is then read again.
+fn after_copy(copy: impl FnOnce() -> bool + Send + 'static) -> Task<Message> {
+  Task::future(tokio::task::spawn_blocking(copy)).then(|made| match made {
+    Ok(true) => Task::done(Message::Manage(ManageMessage::RefreshBackups)),
+    _ => Task::none(),
+  })
+}
+
 fn run(effect: Effect, backend: &Arc<Backend>) -> Task<Message> {
   // The main window is always the oldest: the mini lyrics do not receive these actions.
   let latest = window::oldest();
@@ -4037,6 +4050,25 @@ fn run(effect: Effect, backend: &Arc<Backend>) -> Task<Message> {
         .await;
       })
       .discard()
+    }
+    Effect::ListBackups => Task::future(tokio::task::spawn_blocking(|| {
+      riff_core::backup::list(&backups::data_dir())
+    }))
+    .then(|list| match list {
+      Ok(list) => Task::done(Message::Manage(ManageMessage::BackupsListed(list))),
+      Err(_) => Task::none(),
+    }),
+    Effect::BackupLibrary(current) => {
+      after_copy(move || backups::copy_before_import(&backups::data_dir(), &current))
+    }
+    Effect::RestoreBackup(job) => {
+      Task::future(tokio::task::spawn_blocking(move || backups::restore(&job))).map(|result| {
+        let result = result.unwrap_or_else(|err| {
+          tracing::warn!(error = %err, "restoring a backup");
+          Err(backups::FAILED)
+        });
+        Message::Manage(ManageMessage::BackupRestored(result.map(Box::new)))
+      })
     }
     Effect::ExtractCover(bytes) => Task::future(tokio::task::spawn_blocking(move || {
       cover::source_from_image(&bytes)
@@ -4488,12 +4520,7 @@ fn run(effect: Effect, backend: &Arc<Backend>) -> Task<Message> {
       Message::Ui(UiMessage::SaveDue(generation))
     }),
     Effect::WriteUserData(data, path, generation) => {
-      Task::future(tokio::task::spawn_blocking(move || {
-        if let Err(err) = data.save_with_generation(&path, generation) {
-          tracing::warn!(error = %err, "writing user-data.json");
-        }
-      }))
-      .discard()
+      after_copy(move || backups::write_user_data(&data, &path, generation, &backups::DAILY))
     }
     Effect::SaveResume(_) | Effect::SaveResumePosition(_) if !crate::resume::installed() => {
       Task::none()

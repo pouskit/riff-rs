@@ -3,6 +3,7 @@
 use crate::account_worker::{AccountLikes, PageError, Verb};
 use crate::app::{App, Effect, Message};
 use crate::import_report::ImportReport;
+use crate::screens::Screen;
 use crate::settings::{LegacyStorage, NativeSettings};
 use crate::ui::{Modal, ReplyTag};
 use crate::user_data::{Playlist, Track, UserData};
@@ -33,7 +34,7 @@ const LASTFM_SECRET_NOT_SAVED: &str =
 const LASTFM_SESSION_NOT_SAVED: &str =
   "Last.fm login could not be saved securely; reconnect after restarting Riff.";
 const NEW_TARGET: &str = "__new__";
-const FAVORITES_TARGET: &str = "__favorites__";
+pub(crate) const FAVORITES_TARGET: &str = "__favorites__";
 
 /// State read from `/api/tools-status`.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -303,6 +304,7 @@ pub struct StorageUi {
 /// State of the management screens.
 #[derive(Debug, Clone, Default)]
 pub struct ManageUi {
+  pub backups: crate::backups::BackupsUi,
   pub tools: ToolsUi,
   pub import: ImportUi,
   pub spotify: SpotifyUi,
@@ -414,6 +416,11 @@ pub enum ManageMessage {
   TakeoutRead(Option<Result<Box<crate::ytm_sync::TakeoutSongs>, String>>),
   TakeoutApply,
   // Stockage.
+  /// A copy was made: the list is read again if it was shown.
+  RefreshBackups,
+  BackupsListed(Vec<riff_core::backup::Entry>),
+  RestoreBackup(String),
+  BackupRestored(Result<Box<crate::backups::Restored>, &'static str>),
   RefreshLocal,
   LocalLoaded(Box<LocalInfo>),
   ClearCache,
@@ -641,16 +648,22 @@ pub fn human_size(bytes: u64) -> String {
 impl App {
   /// At launch: the window opens if a tool is missing. Local read, no network.
   pub(crate) fn startup_tools(&self) -> Vec<Effect> {
-    vec![
+    let mut effects = vec![
       get(ManageReply::ToolsStatus, "/api/tools-status", Vec::new()),
       Effect::LoadLocalInfo,
-    ]
+    ];
+    // Opened on the settings page: its list is read like when the page opens.
+    if self.screen == Screen::Settings {
+      effects.push(Effect::ListBackups);
+    }
+    effects
   }
 
   /// Local reads when the settings page opens. `spotify-status` may refresh a token: only here.
   pub(crate) fn settings_opened(&self) -> Vec<Effect> {
     vec![
       Effect::LoadLocalInfo,
+      Effect::ListBackups,
       get(
         ManageReply::SpotifyStatus,
         "/api/spotify-status",
@@ -768,6 +781,7 @@ impl App {
       return Vec::new();
     }
     let value = export.to_value(likes, playlists);
+    let before = self.backup_before_import();
     let (liked, lists) = self.apply_library(&value);
     let message = format!(
       "{liked} {}, {lists} {}",
@@ -778,7 +792,7 @@ impl App {
     import.export = Library::default();
     import.files.clear();
     import.progress = Progress::Done(message);
-    vec![self.data_changed()]
+    vec![before, self.data_changed()]
   }
 
   /// Told once, at the launch after a crash. A dialog already open is left in place.
@@ -940,6 +954,15 @@ impl App {
     self.settings.ytm_account = keep_ytm;
     crate::motion::apply_settings(self.settings.reduce_motion, self.settings.perf_mode);
     self.data = data;
+    self.data_replaced();
+    // An account brings no token: what `storage` holds is written nowhere.
+    let mut report = ImportReport::new(&storage);
+    report.mark_secrets_to_reenter();
+    Ok(report)
+  }
+
+  /// The player, the theme and the lists follow data that was replaced as a whole.
+  pub(crate) fn data_replaced(&mut self) {
     self.drop_pending_mixes();
     self.set_player_shuffle(self.data.shuffle);
     self.player.scope = None;
@@ -947,10 +970,6 @@ impl App {
     self.player.crossfade = self.data.crossfade;
     self.refresh_theme();
     self.refresh_orders();
-    // An account brings no token: what `storage` holds is written nowhere.
-    let mut report = ImportReport::new(&storage);
-    report.mark_secrets_to_reenter();
-    Ok(report)
   }
 
   /// Account file: `app`, `version`, `exportedAt`, `localStorage`, like Riff. No token.
@@ -1099,6 +1118,7 @@ impl App {
             ToastKind::Error,
           )];
         }
+        let before = self.backup_before_import();
         for playlist in &playlists {
           let name = playlist.name.as_deref().unwrap_or("Playlist");
           self.add_imported(
@@ -1108,7 +1128,7 @@ impl App {
             NEW_TARGET,
           );
         }
-        vec![self.data_changed(), toast("Playlists imported")]
+        vec![before, self.data_changed(), toast("Playlists imported")]
       }
       ManageMessage::ImportJsonRead(Err(error)) => vec![Effect::Toast(error, ToastKind::Error)],
       ManageMessage::ExportPlaylists => {
@@ -1234,6 +1254,21 @@ impl App {
         self.takeout_read(result.map(|read| read.map(|songs| *songs)))
       }
       ManageMessage::TakeoutApply => self.takeout_apply(),
+      ManageMessage::RefreshBackups => self
+        .ui
+        .manage
+        .backups
+        .list
+        .is_some()
+        .then_some(Effect::ListBackups)
+        .into_iter()
+        .collect(),
+      ManageMessage::BackupsListed(list) => {
+        self.ui.manage.backups.list = Some(list);
+        Vec::new()
+      }
+      ManageMessage::RestoreBackup(name) => self.restore_backup(name),
+      ManageMessage::BackupRestored(result) => self.backup_restored(result),
       ManageMessage::RefreshLocal => vec![Effect::LoadLocalInfo],
       ManageMessage::LocalLoaded(info) => {
         let storage = &mut self.ui.manage.storage;
@@ -1286,19 +1321,24 @@ impl App {
       ManageMessage::AccountRead(Ok(Some(_))) if self.jam.is_some() => {
         self.jam_unavailable().unwrap_or_default()
       }
-      ManageMessage::AccountRead(Ok(Some(value))) => match self.apply_account(&value) {
-        Ok(report) => {
-          let mut effects = vec![
-            self.data_changed(),
-            self.save(),
-            self.main_level_effect(),
-            toast("Account imported"),
-          ];
-          effects.extend(self.open_modal(Modal::ImportReport(Box::new(report))));
-          effects
+      ManageMessage::AccountRead(Ok(Some(value))) => {
+        let before = self.backup_before_import();
+        match self.apply_account(&value) {
+          Ok(report) => {
+            let mut effects = vec![
+              before,
+              self.data_changed(),
+              self.save(),
+              self.main_level_effect(),
+              toast("Account imported"),
+            ];
+            effects.extend(self.replaced_sound());
+            effects.extend(self.open_modal(Modal::ImportReport(Box::new(report))));
+            effects
+          }
+          Err(error) => vec![Effect::Toast(error, ToastKind::Error)],
         }
-        Err(error) => vec![Effect::Toast(error, ToastKind::Error)],
-      },
+      }
       ManageMessage::AccountRead(Err(error)) => vec![Effect::Toast(error, ToastKind::Error)],
       ManageMessage::YtDlpAutoUpdate(enabled) => {
         self.ui.manage.storage.yt_dlp_auto_update = enabled;
@@ -1376,9 +1416,10 @@ impl App {
     }
     let target = self.ui.manage.import.target.clone();
     let name = value["name"].as_str().unwrap_or("Playlist").to_string();
+    let before = self.backup_before_import();
     let count = self.add_imported(&name, value["cover"].as_str(), tracks, &target);
     self.ui.manage.import.progress = Progress::Done(format!("{count} tracks"));
-    vec![self.data_changed(), toast("Playlist imported")]
+    vec![before, self.data_changed(), toast("Playlist imported")]
   }
 
   /// Core responses for these screens.

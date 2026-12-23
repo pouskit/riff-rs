@@ -933,6 +933,12 @@ pub const ENTRIES: &[Entry] = &[
     "Restore playlists from exported JSON file",
     Control::Panel(Panel::Backups),
   ),
+  entry(
+    Category::Storage,
+    "Backups",
+    "Riff keeps a copy of your library every day",
+    Control::Panel(Panel::Backups),
+  ),
   // Advanced: technical settings only.
   entry(
     Category::Advanced,
