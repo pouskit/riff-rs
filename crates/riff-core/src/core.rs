@@ -2,7 +2,7 @@
 
 use crate::config;
 use crate::events::CoreEvent;
-use crate::net::Http;
+use crate::net::{Http, Yt};
 use crate::paths;
 use crate::persist::{Loaded, Store};
 use crate::privacy::clean_url;
@@ -99,7 +99,7 @@ fn save_index(index: &Mutex<Map<String, Value>>, path: &Path, map: &Map<String, 
 /// HTTP clients and active proxy.
 pub struct NetState {
   pub http_client: Http,
-  pub yt_client: Http,
+  pub yt: Yt,
   pub image_client: Http,
   pub server_active_proxy: Mutex<String>,
 }
@@ -169,7 +169,7 @@ impl Core {
     Arc::new(Self {
       net: NetState {
         http_client: Http::service(),
-        yt_client: Http::stream(),
+        yt: Yt::default(),
         image_client: Http::public_image(),
         server_active_proxy: Mutex::new(String::new()),
       },

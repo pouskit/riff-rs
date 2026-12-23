@@ -663,8 +663,9 @@ impl App {
     }])
   }
 
-  /// No source holds the track: no new attempt, the next one, up to [`MAX_NOT_FOUND`] in a row.
-  fn track_not_found(&mut self, crossfade: Option<u32>) -> Vec<Effect> {
+  /// The track cannot be played (no source holds it, account only, removed): no new attempt, the next one, up to
+  /// [`MAX_NOT_FOUND`] in a row.
+  fn track_not_found(&mut self, reason: &ResolveError, crossfade: Option<u32>) -> Vec<Effect> {
     self.resume_cancel();
     self.player.resolve_failures = 0;
     let Some(track) = self.player.current.clone() else {
@@ -672,7 +673,11 @@ impl App {
     };
     let message = self
       .i18n
-      .t("Not found on YouTube Music: {title}")
+      .t(match reason {
+        ResolveError::SignedIn => "YouTube plays this track to signed-in users only: {title}",
+        ResolveError::Gone => "No longer available on YouTube: {title}",
+        _ => "Not found on YouTube Music: {title}",
+      })
       .replace("{title}", track.title_text());
     let toast = toast_effect_kind(&message, ToastKind::Error);
     let forgotten = self.forget_unplayed(&track);
@@ -706,6 +711,29 @@ impl App {
     }
     effects.extend(forgotten);
     effects.insert(0, toast);
+    effects
+  }
+
+  /// The connection is refused, not the track: queue and place stay, nothing is retried, play asks again.
+  fn connection_refused(&mut self, crossfade: Option<u32>) -> Vec<Effect> {
+    self.resume_cancel();
+    self.player.resolve_failures = 0;
+    // No voice is left to resume: without a duration, the play button resolves again.
+    self.playback.duration = None;
+    let message = self
+      .i18n
+      .t("YouTube refuses this connection for now. Try again later or on another network.");
+    let toast = toast_effect_kind(&message, ToastKind::Error);
+    if self.jam_is_guest() {
+      let mut effects = self.jam_resolve_failed();
+      effects.push(toast);
+      return effects;
+    }
+    let mut effects = vec![toast];
+    // With a fade, the previous track still plays.
+    if crossfade.is_some() {
+      effects.push(Effect::AudioPause);
+    }
     effects
   }
 
@@ -1569,8 +1597,12 @@ impl App {
             self.player.loading = false;
             self.player.crossfade_pending = false;
             self.playback.is_playing = false;
-            if error == ResolveError::NotFound {
-              return self.track_not_found(crossfade);
+            match error {
+              ResolveError::NotFound | ResolveError::SignedIn | ResolveError::Gone => {
+                return self.track_not_found(&error, crossfade);
+              }
+              ResolveError::Refused => return self.connection_refused(crossfade),
+              ResolveError::Failed(_) => {}
             }
             if self.jam_is_guest() {
               return self.jam_resolve_failed();

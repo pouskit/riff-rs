@@ -976,6 +976,15 @@ pub enum ResolveError {
   /// Sources answered, none of their results is this track: trying again changes nothing.
   #[error("Not found on YouTube Music")]
   NotFound,
+  /// Age or account: trying again changes nothing.
+  #[error("YouTube plays this track to signed-in users only")]
+  SignedIn,
+  /// Removed or private.
+  #[error("No longer available on YouTube")]
+  Gone,
+  /// The connection is refused, not the track: any other request to YouTube would be too.
+  #[error("YouTube refuses this connection")]
+  Refused,
   /// Message shown to the user.
   #[error("{0}")]
   Failed(String),
@@ -993,8 +1002,15 @@ impl From<&str> for ResolveError {
   }
 }
 
-fn not_found_of(body: &Value) -> Option<ResolveError> {
-  (body["notFound"].as_bool() == Some(true)).then_some(ResolveError::NotFound)
+/// Failure a new attempt would not change, from the `kind` of the response.
+fn refusal_of(body: &Value) -> Option<ResolveError> {
+  match body["kind"].as_str()? {
+    "notFound" => Some(ResolveError::NotFound),
+    "signedIn" => Some(ResolveError::SignedIn),
+    "gone" => Some(ResolveError::Gone),
+    "refused" => Some(ResolveError::Refused),
+    _ => None,
+  }
 }
 
 async fn stream_info(
@@ -1018,7 +1034,7 @@ async fn stream_info(
 /// Resolves the source of a track (`playTrack`).
 ///
 /// # Errors
-/// [`ResolveError::NotFound`], or the message shown to the user.
+/// Why the track cannot be played ([`ResolveError`]), or the message shown to the user.
 pub async fn resolve_source(
   backend: Arc<Backend>,
   track: Track,
@@ -1035,10 +1051,12 @@ pub async fn resolve_source(
     return Ok(source);
   }
   // Video removed, or no network: the track is resolved as if nothing was chosen, downloads included.
-  if let Some(chosen) = chosen_lookup(&track)
-    && let Some(source) = try_chosen(resolve_online(&backend, &chosen, options.clone())).await
-  {
-    return Ok(source);
+  if let Some(chosen) = chosen_lookup(&track) {
+    match try_chosen(resolve_online(&backend, &chosen, options.clone())).await {
+      Some(Ok(source)) => return Ok(source),
+      Some(Err(refused)) => return cached_source(&backend, &track).await.ok_or(refused),
+      None => {}
+    }
   }
   if let Some(source) = cached_source(&backend, &track).await {
     return Ok(source);
@@ -1066,10 +1084,14 @@ async fn cached_source(backend: &Backend, track: &Track) -> Option<Source> {
   }
 }
 
-/// `None`: the chosen video failed, or did not answer within [`CHOSEN_TIMEOUT`].
-async fn try_chosen<T>(attempt: impl Future<Output = Result<T, ResolveError>>) -> Option<T> {
+/// `None`: the chosen video failed, or did not answer within [`CHOSEN_TIMEOUT`]. A refused connection is returned as
+/// such: the next resolution would get the same answer.
+async fn try_chosen<T>(
+  attempt: impl Future<Output = Result<T, ResolveError>>,
+) -> Option<Result<T, ResolveError>> {
   let reason = match tokio::time::timeout(CHOSEN_TIMEOUT, attempt).await {
-    Ok(Ok(found)) => return Some(found),
+    Ok(Ok(found)) => return Some(Ok(found)),
+    Ok(Err(ResolveError::Refused)) => return Some(Err(ResolveError::Refused)),
     Ok(Err(error)) => redact_urls(&error.to_string()).to_string(),
     Err(_) => "timed out".to_string(),
   };
@@ -1084,7 +1106,7 @@ async fn resolve_online(
 ) -> Result<Source, ResolveError> {
   loop {
     let body = stream_info(backend, lookup, &options).await?;
-    if let Some(error) = not_found_of(&body) {
+    if let Some(error) = refusal_of(&body) {
       return Err(error);
     }
     match source_of_body(backend, &body, options.fresh).await {
@@ -1236,20 +1258,30 @@ mod tests {
   #[tokio::test(start_paused = true)]
   async fn a_chosen_video_that_does_not_answer_leaves_time_to_the_usual_search() {
     let started = tokio::time::Instant::now();
-    let found: Option<()> = try_chosen(std::future::pending()).await;
+    let found: Option<Result<(), ResolveError>> = try_chosen(std::future::pending()).await;
     assert_eq!(found, None);
     assert_eq!(started.elapsed(), Duration::from_secs(8));
     assert!(RESOLVE_TIMEOUT - started.elapsed() >= Duration::from_secs(14));
   }
 
   #[test]
-  fn a_not_found_answer_is_its_own_error() {
-    let body = serde_json::json!({ "success": false, "notFound": true, "error": "Not found on YouTube Music" });
-    assert_eq!(not_found_of(&body), Some(ResolveError::NotFound));
-    assert_eq!(
-      not_found_of(&serde_json::json!({ "success": false, "error": "x" })),
-      None
-    );
+  fn each_kind_of_refusal_is_its_own_error() {
+    let of = |kind: Value| refusal_of(&serde_json::json!({ "success": false, "kind": kind }));
+    assert_eq!(of("notFound".into()), Some(ResolveError::NotFound));
+    assert_eq!(of("signedIn".into()), Some(ResolveError::SignedIn));
+    assert_eq!(of("gone".into()), Some(ResolveError::Gone));
+    assert_eq!(of("refused".into()), Some(ResolveError::Refused));
+    for other in ["network".into(), "other".into(), Value::Null, 3.into()] {
+      assert_eq!(of(other), None);
+    }
+  }
+
+  #[tokio::test]
+  async fn a_refused_chosen_video_is_not_resolved_a_second_time() {
+    let refused = std::future::ready(Err::<(), _>(ResolveError::Refused));
+    assert_eq!(try_chosen(refused).await, Some(Err(ResolveError::Refused)));
+    let gone = std::future::ready(Err::<(), _>(ResolveError::Gone));
+    assert_eq!(try_chosen(gone).await, None);
   }
 
   #[test]

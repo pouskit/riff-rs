@@ -1,5 +1,5 @@
 use super::*;
-use futures_util::future::select_ok;
+use crate::net::{Family, Yt};
 
 pub fn extract_yt_id_from_any(url_or_id: &str) -> String {
   static RE_SKIP: OnceLock<Regex> = OnceLock::new();
@@ -29,17 +29,54 @@ struct InnertubeClient {
   name: &'static str,
   version: &'static str,
   user_agent: &'static str,
-  host: &'static str,
   extra: Vec<(&'static str, String)>,
   context: Value,
 }
+
+/// Why a video has no direct stream.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Refusal {
+  /// YouTube refuses this connection, whatever the video.
+  Refused,
+  /// Played to signed-in users only.
+  SignedIn,
+  /// Removed or private.
+  Gone,
+  /// Nothing answered.
+  Network,
+  Other,
+}
+
+/// Why an address family gives nothing at all.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum FamilyMiss {
+  NotABot,
+  /// HTTP 403 or 429, or a home page without identifier.
+  Blocked,
+  Offline,
+}
+
+/// What a client answered instead of a stream.
+#[derive(Debug)]
+enum Answer {
+  Family(FamilyMiss),
+  /// About the video, the other client may play it. `error`: status `ERROR`.
+  Client {
+    error: bool,
+  },
+  /// About the video, whatever the client.
+  Final(Refusal),
+}
+
+/// An answer with its cause for the log.
+type Miss = (Answer, String);
 
 async fn query_innertube(
   client: &Http,
   c: InnertubeClient,
   vid: &str,
   quality: &str,
-) -> Result<String, String> {
+) -> Result<String, Miss> {
   let mut ctx_client =
     json!({ "clientName": c.name, "clientVersion": c.version, "hl": "en", "gl": "US" });
   if let (Some(dst), Some(src)) = (ctx_client.as_object_mut(), c.context.as_object()) {
@@ -54,10 +91,7 @@ async fn query_innertube(
     "racyCheckOk": true
   });
   let mut req = client
-    .post(format!(
-      "https://{}/youtubei/v1/player?prettyPrint=false",
-      c.host
-    ))
+    .post("https://www.youtube.com/youtubei/v1/player?prettyPrint=false")
     .header(header::CONTENT_TYPE, "application/json")
     .header(header::USER_AGENT, c.user_agent)
     .timeout(Duration::from_millis(2200))
@@ -68,25 +102,62 @@ async fn query_innertube(
   for (k, v) in c.extra {
     req = req.header(k, v);
   }
-  let transport = |e: net::Error| {
-    if e.is_timeout() {
-      "timed out".to_string()
-    } else {
-      "network error or unreadable response".to_string()
+  let transport = |e: net::Error| -> Miss {
+    if matches!(e, net::Error::Decode(_) | net::Error::TooLarge { .. }) {
+      return (
+        Answer::Client { error: false },
+        "unreadable response".to_string(),
+      );
     }
+    let cause = if e.is_timeout() {
+      "timed out"
+    } else {
+      "network error"
+    };
+    (Answer::Family(FamilyMiss::Offline), cause.to_string())
   };
   let resp = req.send().await.map_err(transport)?;
-  if resp.status().as_u16() != 200 {
-    return Err(format!("HTTP {}", resp.status().as_u16()));
+  let status = resp.status().as_u16();
+  if status != 200 {
+    let answer = if matches!(status, 403 | 429) {
+      Answer::Family(FamilyMiss::Blocked)
+    } else {
+      Answer::Client { error: false }
+    };
+    return Err((answer, format!("HTTP {status}")));
   }
   let data: Value = resp.json().await.map_err(transport)?;
   select_player_stream(&data, quality)
 }
 
+// The `reason` text of YouTube is only read here, never written anywhere.
+fn playability_answer(status: &str, reason: &str) -> Answer {
+  let reason = reason.to_lowercase();
+  match status {
+    "LOGIN_REQUIRED" if reason.contains("not a bot") => Answer::Family(FamilyMiss::NotABot),
+    s if s == "LOGIN_REQUIRED" || s.starts_with("AGE_") => {
+      Answer::Final(if reason.contains("private") {
+        Refusal::Gone
+      } else {
+        Refusal::SignedIn
+      })
+    }
+    "ERROR" => Answer::Client { error: true },
+    _ => Answer::Client { error: false },
+  }
+}
+
 // Failure causes go to the log: never the `reason` text from YouTube, only `playabilityStatus.status`
 // (an enumeration: `LOGIN_REQUIRED`, `UNPLAYABLE`...), filtered as a precaution.
-fn select_player_stream(data: &Value, quality: &str) -> Result<String, String> {
-  if let Some(status) = data.get("playabilityStatus").and_then(|p| p.get("status"))
+fn select_player_stream(data: &Value, quality: &str) -> Result<String, Miss> {
+  let unusable = || {
+    (
+      Answer::Client { error: false },
+      "no usable audio format".to_string(),
+    )
+  };
+  if let Some(playability) = data.get("playabilityStatus")
+    && let Some(status) = playability.get("status")
     && status.as_str() != Some("OK")
   {
     let label: String = status
@@ -96,7 +167,11 @@ fn select_player_stream(data: &Value, quality: &str) -> Result<String, String> {
       .filter(|c| c.is_ascii_alphanumeric() || *c == '_')
       .take(32)
       .collect();
-    return Err(format!("playabilityStatus {label}"));
+    let reason = playability.get("reason").and_then(Value::as_str);
+    return Err((
+      playability_answer(&label, reason.unwrap_or("")),
+      format!("playabilityStatus {label}"),
+    ));
   }
   let streaming = data.get("streamingData");
   let list = |key: &str| -> Vec<Value> {
@@ -161,7 +236,7 @@ fn select_player_stream(data: &Value, quality: &str) -> Result<String, String> {
       .and_then(|f| f.get("url"))
       .and_then(Value::as_str)
       .map(str::to_string)
-      .ok_or_else(|| "no usable audio format".to_string());
+      .ok_or_else(unusable);
   }
   muxed
     .iter()
@@ -169,126 +244,170 @@ fn select_player_stream(data: &Value, quality: &str) -> Result<String, String> {
     .and_then(|f| f.get("url"))
     .and_then(Value::as_str)
     .map(str::to_string)
-    .ok_or_else(|| "no usable audio format".to_string())
+    .ok_or_else(unusable)
 }
 
 const UA_CHROME: &str = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/146.0.0.0 Safari/537.36";
 const UA_VISIONOS: &str = "Mozilla/5.0 (Macintosh; Intel Mac OS X 15_7_3) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.0 Safari/605.1.15";
 
 // Anonymous visitor identifier read from the home page (reused 6 h). Without it, innertube answers "Sign in to confirm you're not a bot".
-async fn visitor_data(client: &Http) -> Option<String> {
-  static CACHE: Mutex<Option<(std::time::Instant, String)>> = Mutex::new(None);
-  if let Ok(guard) = CACHE.lock()
-    && let Some((at, vd)) = guard.as_ref()
-    && at.elapsed() < Duration::from_secs(6 * 3600)
-  {
-    return Some(vd.clone());
+async fn visitor_data(yt: &Yt, family: Family) -> Result<String, FamilyMiss> {
+  if let Some(data) = yt.visitor_data(family) {
+    return Ok(data);
   }
-  let html = client
+  let offline = |_: net::Error| FamilyMiss::Offline;
+  let html = yt
+    .get(family)
     .get("https://www.youtube.com/")
     .header(header::USER_AGENT, UA_CHROME)
     .header(header::ACCEPT_LANGUAGE, "en-US,en;q=0.9")
     .timeout(Duration::from_secs(4))
     .send()
     .await
-    .ok()?
+    .map_err(offline)?
     .text()
     .await
-    .ok()?;
+    .map_err(offline)?;
   static RE: OnceLock<Regex> = OnceLock::new();
   let re = RE.get_or_init(|| Regex::new(r#""visitorData":"([^"]+)""#).expect("regex"));
-  let vd = re.captures(&html)?[1].to_string();
-  if let Ok(mut guard) = CACHE.lock() {
-    *guard = Some((std::time::Instant::now(), vd.clone()));
-  }
-  Some(vd)
+  let data = re
+    .captures(&html)
+    .and_then(|found| found.get(1))
+    .ok_or(FamilyMiss::Blocked)?
+    .as_str()
+    .to_string();
+  yt.set_visitor_data(family, Some(data.clone()));
+  Ok(data)
 }
 
-// Direct resolution via the public innertube clients. VISIONOS first (like yt-dlp): IOS client URLs are
-// refused (403) beyond the first MB without a PO token. Fallback: IOS and ANDROID_MUSIC in parallel (first success wins).
-pub async fn fetch_direct_yt_stream(core: &Core, video_id: &str, quality: &str) -> Option<String> {
+fn visionos(visitor: String) -> InnertubeClient {
+  InnertubeClient {
+    name: "VISIONOS",
+    version: "1.02",
+    user_agent: UA_VISIONOS,
+    extra: vec![
+      ("X-Youtube-Client-Name", "101".to_string()),
+      ("X-Youtube-Client-Version", "1.02".to_string()),
+      ("Origin", "https://www.youtube.com".to_string()),
+      ("X-Goog-Visitor-Id", visitor),
+    ],
+    context: json!({
+      "deviceMake": "Apple",
+      "deviceModel": "RealityDevice17,1",
+      "userAgent": UA_VISIONOS,
+      "osName": "visionOS",
+      "osVersion": "26.5.23O471",
+      "timeZone": "UTC",
+      "utcOffsetMinutes": 0
+    }),
+  }
+}
+
+// Plays the videos "made for kids", which VISIONOS answers `UNPLAYABLE`.
+fn ios_producer(visitor: String) -> InnertubeClient {
+  InnertubeClient {
+    name: "IOS_PRODUCER",
+    version: "0.147.945",
+    user_agent: playback::UA_IOS_PRODUCER,
+    extra: vec![
+      ("X-Youtube-Client-Name", "92".to_string()),
+      ("X-Youtube-Client-Version", "0.147.945".to_string()),
+      ("X-Goog-Visitor-Id", visitor),
+    ],
+    context: json!({
+      "deviceMake": "Apple",
+      "deviceModel": "iPhone16,2",
+      "osName": "iPhone",
+      "osVersion": "18.3.2.22D82"
+    }),
+  }
+}
+
+enum InFamily {
+  /// The other family is tried.
+  Miss(FamilyMiss),
+  Final(Refusal),
+}
+
+// Direct resolution via the public innertube clients, on the preferred address family then on the other one:
+// YouTube refuses a connection per family.
+pub async fn fetch_direct_yt_stream(
+  core: &Core,
+  video_id: &str,
+  quality: &str,
+) -> Result<String, Refusal> {
   let vid = extract_yt_id_from_any(video_id);
   if vid.is_empty() {
-    return None;
+    return Err(Refusal::Other);
   }
-  if let Some(vd) = visitor_data(&core.net.yt_client).await {
-    let visionos = InnertubeClient {
-      name: "VISIONOS",
-      version: "1.02",
-      user_agent: UA_VISIONOS,
-      host: "www.youtube.com",
-      extra: vec![
-        ("X-Youtube-Client-Name", "101".to_string()),
-        ("X-Youtube-Client-Version", "1.02".to_string()),
-        ("Origin", "https://www.youtube.com".to_string()),
-        ("X-Goog-Visitor-Id", vd),
-      ],
-      context: json!({
-        "deviceMake": "Apple",
-        "deviceModel": "RealityDevice17,1",
-        "userAgent": UA_VISIONOS,
-        "osName": "visionOS",
-        "osVersion": "26.5.23O471",
-        "timeZone": "UTC",
-        "utcOffsetMinutes": 0
-      }),
-    };
-    if let Ok(url) = resolve_client(core, visionos, &vid, quality).await {
-      return Some(url);
+  let first = core.net.yt.preferred();
+  let mut misses = [FamilyMiss::Offline; 2];
+  for (family, miss) in [first, first.other()].into_iter().zip(&mut misses) {
+    match resolve_in_family(core, family, &vid, quality).await {
+      Ok(url) => {
+        core.net.yt.prefer(family);
+        return Ok(url);
+      }
+      Err(InFamily::Final(refusal)) => return Err(refusal),
+      Err(InFamily::Miss(why)) => *miss = why,
     }
-  } else {
-    logging::log_entry("WARN", "youtube VISIONOS: visitorData unavailable");
   }
-  let clients = vec![
-    InnertubeClient {
-      name: "IOS",
-      version: "20.10.4",
-      user_agent: UA_IOS_APP,
-      host: "www.youtube.com",
-      extra: Vec::new(),
-      context: json!({
-        "deviceMake": "Apple",
-        "deviceModel": "iPhone16,2",
-        "osName": "iOS",
-        "osVersion": "18.3.2.22D60"
-      }),
-    },
-    InnertubeClient {
-      name: "ANDROID_MUSIC",
-      version: "7.27.52",
-      user_agent: "com.google.android.apps.youtube.music/7.27.52 (Linux; U; Android 14; en_US; Quest 3) gzip",
-      host: "music.youtube.com",
-      extra: Vec::new(),
-      context: json!({ "androidSdkVersion": 34 }),
-    },
-  ];
-  let futures = clients
-    .into_iter()
-    .map(|c| Box::pin(resolve_client(core, c, &vid, quality)))
-    .collect::<Vec<_>>();
-  select_ok(futures).await.ok().map(|(url, _)| url)
+  use FamilyMiss::{NotABot, Offline};
+  Err(match misses {
+    [NotABot, NotABot | Offline] | [Offline, NotABot] => Refusal::Refused,
+    [Offline, Offline] => Refusal::Network,
+    _ => Refusal::Other,
+  })
 }
 
-// Innertube request, then probe of the returned URL: a client whose URL is refused counts as a failure.
-async fn resolve_client(
+// VISIONOS then IOS_PRODUCER, each URL probed: a client whose URL is refused counts as a failure.
+async fn resolve_in_family(
   core: &Core,
-  c: InnertubeClient,
+  family: Family,
   vid: &str,
   quality: &str,
-) -> Result<String, ()> {
-  let name = c.name;
-  let url = match query_innertube(&core.net.yt_client, c, vid, quality).await {
-    Ok(url) => url,
-    Err(cause) => {
-      logging::log_entry("WARN", &format!("youtube {name}: failed ({cause})"));
-      return Err(());
+) -> Result<String, InFamily> {
+  let label = family.label();
+  let visitor = visitor_data(&core.net.yt, family).await.map_err(|miss| {
+    logging::log_entry(
+      "WARN",
+      &format!("youtube: visitorData unavailable ({label})"),
+    );
+    InFamily::Miss(miss)
+  })?;
+  let mut gone = true;
+  for c in [visionos(visitor.clone()), ios_producer(visitor)] {
+    let name = c.name;
+    let (answer, cause) = match query_innertube(core.net.yt.get(family), c, vid, quality).await {
+      Ok(url) => {
+        if accept_stream_url(core, &url, "innertube").await {
+          return Ok(url);
+        }
+        gone = false;
+        continue;
+      }
+      Err(miss) => miss,
+    };
+    logging::log_entry(
+      "WARN",
+      &format!("youtube {name}: failed ({cause}), {label}"),
+    );
+    match answer {
+      Answer::Client { error } => gone &= error,
+      Answer::Final(refusal) => return Err(InFamily::Final(refusal)),
+      Answer::Family(miss) => {
+        if miss == FamilyMiss::NotABot {
+          core.net.yt.set_visitor_data(family, None);
+        }
+        return Err(InFamily::Miss(miss));
+      }
     }
-  };
-  if accept_stream_url(core, &url, "innertube").await {
-    Ok(url)
-  } else {
-    Err(())
   }
+  Err(InFamily::Final(if gone {
+    Refusal::Gone
+  } else {
+    Refusal::Other
+  }))
 }
 
 // Realistic probe of a googlevideo URL: GET `Range: <range>` with the User-Agent that `audio_proxy` will apply, redirects
@@ -306,7 +425,8 @@ async fn probe_range(core: &Core, url: &Url, range: &str) -> Result<(), Option<u
     for _ in 0..=3 {
       let resp = core
         .net
-        .yt_client
+        .yt
+        .for_url(&current)
         .get(current.as_str())
         .header(header::RANGE, range)
         .header(
@@ -347,11 +467,12 @@ pub async fn accept_stream_url(core: &Core, stream_url: &str, source: &str) -> b
     return false;
   };
   let client = playback::client_label(&url);
+  let family = core.net.yt.family_of(&url).label();
   match probe_range(core, &url, "bytes=0-").await {
     Ok(()) => {
       logging::log_entry(
         "INFO",
-        &format!("youtube stream kept: source {source}, client {client}"),
+        &format!("youtube stream kept: source {source}, client {client}, {family}"),
       );
       true
     }
@@ -359,7 +480,9 @@ pub async fn accept_stream_url(core: &Core, stream_url: &str, source: &str) -> b
       let got = status.map_or("no response".to_string(), |s| format!("status {s}"));
       logging::log_entry(
         "WARN",
-        &format!("youtube stream discarded by the probe: source {source}, client {client}, {got}"),
+        &format!(
+          "youtube stream discarded by the probe: source {source}, client {client}, {family}, {got}"
+        ),
       );
       false
     }
@@ -400,6 +523,7 @@ pub async fn verify_stream_playable(core: &Core, stream_url: &str) -> bool {
         .unwrap_or_default();
       let ua = match c_param.as_str() {
         "IOS" => UA_IOS_APP,
+        "IOS_PRODUCER" => playback::UA_IOS_PRODUCER,
         "ANDROID_VR" => {
           "com.google.android.apps.youtube.vr.oculus/1.61.48 (Linux; U; Android 12L; eureka-user Build/SQ3A.220605.009.A1) gzip"
         }
@@ -409,7 +533,8 @@ pub async fn verify_stream_playable(core: &Core, stream_url: &str) -> bool {
       };
       let mut req = core
         .net
-        .yt_client
+        .yt
+        .for_url(&current)
         .get(current.as_str())
         .header(header::RANGE, "bytes=0-")
         .header(header::USER_AGENT, ua)

@@ -1099,6 +1099,31 @@ mod tests {
   }
 
   #[test]
+  fn a_resumed_track_refused_by_youtube_is_not_retried_but_can_be_played() {
+    let mut app = app();
+    app.restore_playback(
+      restore(state(&["a", "b"], 0), Duration::from_secs(20)),
+      true,
+    );
+    let effects = app.update(Message::Player(PlayerMessage::Resume));
+    let (token, ..) = resolve_of(&effects).unwrap();
+    let effects = app.update(Message::Player(PlayerMessage::Resolved {
+      token,
+      start: Duration::from_secs(20),
+      crossfade: None,
+      result: Err(crate::stream::ResolveError::Refused),
+    }));
+    assert!(
+      matches!(effects.as_slice(), [Effect::Toast(..)]),
+      "{effects:?}"
+    );
+    assert!(app.resume.pending.is_none());
+    assert_eq!(app.player.index, Some(0));
+    let effects = app.update(Message::Player(PlayerMessage::TogglePlay));
+    assert!(resolve_of(&effects).is_some(), "{effects:?}");
+  }
+
+  #[test]
   fn the_chosen_version_is_kept_for_the_next_launch() {
     let mut track = Track::default();
     track

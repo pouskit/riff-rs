@@ -9,6 +9,7 @@ mod temp;
 
 mod common;
 mod discovery;
+mod family;
 mod lastfm;
 mod lyrics;
 mod others;

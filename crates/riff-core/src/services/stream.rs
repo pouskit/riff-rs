@@ -4,10 +4,11 @@ use super::matching::{
 };
 use super::playback::{downloads_dir, is_playable};
 use super::search::direct_youtube_search;
+use super::youtube::Refusal;
 use super::*;
 use futures_util::future::{join, join_all, select_ok};
 use std::sync::atomic::{AtomicBool, Ordering};
-use tokio::sync::watch;
+use tokio::sync::{OnceCell, watch};
 
 pub type InflightValue = Option<Option<String>>;
 
@@ -17,7 +18,7 @@ const SC_AUDIO_FORMAT: &str = "http_mp3_128/bestaudio[ext=mp3][protocol^=http][p
 // Deliberate deviation from Riff (server.js:3021, `bestaudio/best`): the engine does not decode Opus, yet `bestaudio` picks
 // format 251 (WebM, Opus) for YouTube. We prefer progressive m4a (AAC), without HLS or DASH, the rest last.
 const YT_DLP_AUDIO_FORMAT: &str = "bestaudio[ext=m4a][protocol^=http][protocol!=http_dash_segments]/bestaudio[ext=m4a]/18/bestaudio/best";
-pub const YT_EXTRACTOR_ARGS: &str = "youtube:player_client=default,android_vr";
+pub const YT_EXTRACTOR_ARGS: &str = "youtube:player_client=default,ios_producer";
 
 // ---------------------------------------------------------------------------
 // Stream URL cache, ongoing resolutions, preloading
@@ -188,7 +189,9 @@ pub async fn prefetch_track(core: &Core, track_url: &str, track_id: &str, platfo
     let src = soundcloud::sc_stream_source(&track_url, &clean_id);
     soundcloud::fetch_direct_sc_stream(core, src, "", Wanted::default(), &Verdict::default()).await
   } else if !clean_id.is_empty() && !youtube::extract_yt_id_from_any(&clean_id).is_empty() {
-    youtube::fetch_direct_yt_stream(core, &clean_id, "medium").await
+    youtube::fetch_direct_yt_stream(core, &clean_id, "medium")
+      .await
+      .ok()
   } else {
     None
   };
@@ -382,10 +385,16 @@ fn non_hls_http_lines(raw: &str) -> Vec<String> {
   lines
 }
 
-// yt-dlp clients tried in order for the `forceYtDlp` retry. Measured on 2026-11-16: `tv_simply` returns a URL
-// that answers 206 to open ranges, `web_embedded` too but not always; the default client (`TVHTML5`) answers
-// 403. Volatile: the `youtube::accept_stream_url` probe decides, this order only sets the attempts.
-const YT_DLP_PLAYER_CLIENTS: [Option<&str>; 3] = [Some("tv_simply"), Some("web_embedded"), None];
+// yt-dlp clients tried in order for the `forceYtDlp` retry. `ios_producer` plays the videos "made for kids" too
+// (measured on 2026-12-23). Measured on 2026-11-16: `tv_simply` returns a URL that answers 206 to open ranges,
+// `web_embedded` too but not always; the default client (`TVHTML5`) answers 403. Volatile: the
+// `youtube::accept_stream_url` probe decides, this order only sets the attempts.
+const YT_DLP_PLAYER_CLIENTS: [Option<&str>; 4] = [
+  Some("ios_producer"),
+  Some("tv_simply"),
+  Some("web_embedded"),
+  None,
+];
 // Total budget of the attempts, under the 20 s timeout of `stream_info`. A yt-dlp attempt lasts about 4 s.
 const YT_DLP_BUDGET_MS: u64 = 17_000;
 const YT_DLP_ATTEMPT_MAX_MS: u64 = 15_000;
@@ -478,7 +487,7 @@ fn yt_dlp_search_args(target: &str) -> Vec<String> {
     "--retries",
     "1",
     "--extractor-args",
-    "youtube:player_client=default,android_vr",
+    YT_EXTRACTOR_ARGS,
     "-f",
     YT_DLP_AUDIO_FORMAT,
     "--",
@@ -567,13 +576,28 @@ pub(super) async fn find_video(
   Some(format!("https://www.youtube.com/watch?v={id}"))
 }
 
+/// yt-dlp message for a video kept for signed-in users: age, account.
 fn needs_yt_auth(msg: &str) -> bool {
   static RE: OnceLock<Regex> = OnceLock::new();
   let re = RE.get_or_init(|| {
-    Regex::new(r"(?i)confirm your age|not a bot|Sign in to confirm|age-restricted|LOGIN_REQUIRED")
+    Regex::new(r"(?i)confirm your age|Sign in to confirm|age-restricted|LOGIN_REQUIRED")
       .expect("regex")
   });
   re.is_match(msg)
+}
+
+/// What a yt-dlp message says of the refusal, if it is one.
+pub(super) fn yt_dlp_refusal(msg: &str) -> Option<Refusal> {
+  // First: "Sign in to confirm you're not a bot" is not about an account.
+  if ytdlp::is_bot_refusal(msg) {
+    Some(Refusal::Refused)
+  } else if needs_yt_auth(msg) {
+    Some(Refusal::SignedIn)
+  } else if is_gone(msg) {
+    Some(Refusal::Gone)
+  } else {
+    None
+  }
 }
 
 /// yt-dlp message for a video that will not come back: removed, private, blocked in this country.
@@ -600,9 +624,16 @@ struct Resolver<'a> {
   search_q: &'a str,
   wanted: Wanted<'a>,
   verdict: Verdict,
-  need_yt_auth: AtomicBool,
+  /// Requested YouTube video, empty when the track is known by its name.
+  video_id: &'a str,
+  /// YouTube refuses this connection: nothing else is asked to it.
+  refused: AtomicBool,
+  signed_in: AtomicBool,
   /// YouTube no longer has the requested video.
   gone: AtomicBool,
+  network: AtomicBool,
+  /// The one SoundCloud search by name.
+  sc_found: OnceCell<Option<String>>,
   failed_ids: Mutex<HashSet<String>>,
 }
 
@@ -618,15 +649,44 @@ impl Resolver<'_> {
   /// `keep_hls`: the requested track is SoundCloud, whose stream is now only HLS; otherwise an HLS found
   /// by search is discarded.
   async fn sc_search_stream(&self, keep_hls: bool) -> Option<String> {
-    let url = soundcloud::fetch_direct_sc_stream(
-      self.core,
-      "",
-      self.sc_query(),
-      self.wanted,
-      &self.verdict,
-    )
-    .await;
+    let search = || {
+      soundcloud::fetch_direct_sc_stream(self.core, "", self.sc_query(), self.wanted, &self.verdict)
+    };
+    let url = self.sc_found.get_or_init(search).await.clone();
     if keep_hls { url } else { drop_hls(url) }
+  }
+
+  fn refused(&self) -> bool {
+    self.refused.load(Ordering::Relaxed)
+  }
+
+  /// Keeps why `vid` could not be played. A candidate of the search says nothing of the requested video.
+  fn note(&self, vid: &str, refusal: Refusal) {
+    let requested = self.video_id.is_empty() || self.video_id == vid;
+    let flag = match refusal {
+      Refusal::Refused => &self.refused,
+      Refusal::SignedIn if requested => &self.signed_in,
+      Refusal::Gone if requested => &self.gone,
+      Refusal::Network => &self.network,
+      _ => return,
+    };
+    flag.store(true, Ordering::Relaxed);
+  }
+
+  /// `kind` of the failed response.
+  fn failure_kind(&self) -> Option<&'static str> {
+    let set = |flag: &AtomicBool| flag.load(Ordering::Relaxed);
+    if self.refused() {
+      Some("refused")
+    } else if set(&self.signed_in) {
+      Some("signedIn")
+    } else if set(&self.gone) {
+      Some("gone")
+    } else if self.verdict.not_found() {
+      Some("notFound")
+    } else {
+      set(&self.network).then_some("network")
+    }
   }
 
   async fn yt_dlp_stream(&self, cand_id: &str) -> Option<String> {
@@ -650,10 +710,8 @@ impl Resolver<'_> {
           }
         }
         Err(msg) => {
-          if needs_yt_auth(&msg) {
-            self.need_yt_auth.store(true, Ordering::Relaxed);
-          } else if is_gone(&msg) {
-            self.gone.store(true, Ordering::Relaxed);
+          if let Some(refusal) = yt_dlp_refusal(&msg) {
+            self.note(&vid, refusal);
             break;
           }
         }
@@ -667,15 +725,24 @@ impl Resolver<'_> {
     if vid.is_empty() {
       return None;
     }
-    if !self.force_yt_dlp
-      && let Some(s) = youtube::fetch_direct_yt_stream(self.core, &vid, self.quality).await
-    {
-      return Some(s);
+    // yt-dlp would get the same answer about this video.
+    let mut hopeless = false;
+    if !self.force_yt_dlp && !self.refused() {
+      match youtube::fetch_direct_yt_stream(self.core, &vid, self.quality).await {
+        Ok(s) => return Some(s),
+        Err(refusal) => {
+          self.note(&vid, refusal);
+          hopeless = matches!(refusal, Refusal::SignedIn | Refusal::Gone);
+        }
+      }
     }
     if !self.sc_query().is_empty()
       && let Some(s) = self.sc_search_stream(false).await
     {
       return Some(s);
+    }
+    if hopeless || self.refused() {
+      return None;
     }
     self.yt_dlp_stream(cand_id).await
   }
@@ -721,11 +788,6 @@ impl Resolver<'_> {
     artist: &str,
     duration: f64,
   ) -> Result<(String, Option<String>), ()> {
-    let max_cand = if self.need_yt_auth.load(Ordering::Relaxed) {
-      1
-    } else {
-      3
-    };
     let (ytm, yt) = join(
       search::ytmusic_search(self.core, self.search_q, 3500, 0, false),
       direct_youtube_search(&self.core.net.http_client, self.search_q, false, 12),
@@ -772,7 +834,7 @@ impl Resolver<'_> {
       ranked.retain(|(score, _)| *score >= MIN_MATCH_SCORE);
     }
     ranked.sort_by(|a, b| b.0.partial_cmp(&a.0).unwrap_or(std::cmp::Ordering::Equal));
-    ranked.truncate(max_cand);
+    ranked.truncate(3);
     if ranked.is_empty() {
       return Err(());
     }
@@ -1046,8 +1108,12 @@ async fn resolve_stream_info(core: &Core, req: StreamReq) -> CoreResult {
       duration,
     },
     verdict: Verdict::default(),
-    need_yt_auth: AtomicBool::new(false),
+    video_id: if is_real_yt_id { &clean_id } else { "" },
+    refused: AtomicBool::new(false),
+    signed_in: AtomicBool::new(false),
     gone: AtomicBool::new(false),
+    network: AtomicBool::new(false),
+    sc_found: OnceCell::new(),
     failed_ids: Mutex::new(HashSet::new()),
   };
 
@@ -1100,7 +1166,8 @@ async fn resolve_stream_info(core: &Core, req: StreamReq) -> CoreResult {
     }
   }
 
-  if !search_q.is_empty() {
+  // Refused: SoundCloud has been tried, every YouTube candidate would be refused too.
+  if !search_q.is_empty() && !resolver.refused() {
     let failed_any = resolver
       .failed_ids
       .lock()
@@ -1140,7 +1207,7 @@ async fn resolve_stream_info(core: &Core, req: StreamReq) -> CoreResult {
       return respond(&u, None);
     }
 
-    if !resolver.need_yt_auth.load(Ordering::Relaxed) {
+    if !resolver.refused() {
       let target = format!("ytsearch1:{} audio", resolver.sc_query());
       let args = yt_dlp_search_args(&target);
       if let Ok(raw) = ytdlp::execute_yt_dlp(core, &args, 10_000, false).await {
@@ -1160,7 +1227,7 @@ async fn resolve_stream_info(core: &Core, req: StreamReq) -> CoreResult {
   }
 
   let mut share_web_url = String::new();
-  if for_share && (!title.is_empty() || !artist.is_empty()) {
+  if for_share && !resolver.refused() && (!title.is_empty() || !artist.is_empty()) {
     let target = format!("ytsearch1:{artist_prefix}{title} audio");
     let args = yt_dlp_share_args(&target);
     if let Ok(raw) = ytdlp::execute_yt_dlp(core, &args, 10_000, false).await {
@@ -1199,7 +1266,6 @@ async fn resolve_stream_info(core: &Core, req: StreamReq) -> CoreResult {
       &json!({ "success": true, "streamUrl": stream.unwrap_or_default(), "shareWebUrl": share_web_url }),
     );
   }
-  let need_auth = resolver.need_yt_auth.load(Ordering::Relaxed);
   logging::log_entry(
     "ERROR",
     &format!(
@@ -1207,20 +1273,21 @@ async fn resolve_stream_info(core: &Core, req: StreamReq) -> CoreResult {
       if title.is_empty() { &track_url } else { &title }
     ),
   );
-  if !need_auth && resolver.verdict.not_found() {
-    return json_response(
-      500,
-      &json!({ "success": false, "needAuth": false, "notFound": true, "error": "Not found on YouTube Music" }),
-    );
+  let kind = resolver.failure_kind();
+  let error = match kind {
+    Some("refused") => "YouTube refuses this connection for now",
+    Some("signedIn") => {
+      "YouTube plays this track to signed-in users only, and Riff plays without an account"
+    }
+    Some("gone") => "No longer available on YouTube",
+    Some("notFound") => "Not found on YouTube Music",
+    _ => "could not extract audio stream",
+  };
+  let mut body = json!({ "success": false, "error": error });
+  if let (Some(kind), Some(body)) = (kind, body.as_object_mut()) {
+    body.insert("kind".to_string(), json!(kind));
   }
-  json_response(
-    500,
-    &json!({
-      "success": false,
-      "needAuth": need_auth,
-      "error": if need_auth { "YouTube plays this track to signed-in users only, and Riff plays without an account" } else { "could not extract audio stream" }
-    }),
-  )
+  json_response(500, &body)
 }
 
 pub async fn prefetch(core: &Arc<Core>, params: Params) -> CoreResult {
@@ -1324,6 +1391,7 @@ mod tests {
     assert_eq!(
       clients,
       [
+        Some("youtube:player_client=ios_producer".to_string()),
         Some("youtube:player_client=tv_simply".to_string()),
         Some("youtube:player_client=web_embedded".to_string()),
         None,
@@ -1334,7 +1402,26 @@ mod tests {
       assert_eq!(args[at + 1], YT_DLP_AUDIO_FORMAT);
       assert_eq!(&args[args.len() - 2..], ["--", url]);
     }
-    assert_eq!(attempts[2], yt_dlp_stream_args(url, None));
+    assert_eq!(attempts[3], yt_dlp_stream_args(url, None));
+  }
+
+  #[test]
+  fn a_robot_refusal_is_told_apart_from_an_account_and_a_removal() {
+    for (message, refusal) in [
+      (
+        "Sign in to confirm you\u{2019}re not a bot",
+        Some(Refusal::Refused),
+      ),
+      ("Sign in to confirm your age", Some(Refusal::SignedIn)),
+      (
+        "Private video. Sign in if you've been granted access",
+        Some(Refusal::Gone),
+      ),
+      ("Video unavailable", Some(Refusal::Gone)),
+      ("Unable to download webpage", None),
+    ] {
+      assert_eq!(yt_dlp_refusal(message), refusal, "{message}");
+    }
   }
 
   const WANTED: Wanted = Wanted {

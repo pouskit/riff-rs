@@ -202,6 +202,7 @@ pub fn fixture_path(dir: &Path, method: &str, url: &Url, body: &[u8]) -> PathBuf
 
 thread_local! {
   static MISSES: std::cell::RefCell<Vec<String>> = const { std::cell::RefCell::new(Vec::new()) };
+  static REQUESTS: std::cell::RefCell<Vec<String>> = const { std::cell::RefCell::new(Vec::new()) };
 }
 
 /// Missing fixtures seen by the current thread since the last call (the calling code may swallow the error: a
@@ -209,6 +210,12 @@ thread_local! {
 #[must_use]
 pub fn take_misses() -> Vec<String> {
   MISSES.with(|m| std::mem::take(&mut *m.borrow_mut()))
+}
+
+/// Requests replayed by the current thread since the last call, as `folder METHOD url`.
+#[must_use]
+pub fn take_requests() -> Vec<String> {
+  REQUESTS.with(|r| std::mem::take(&mut *r.borrow_mut()))
 }
 
 /// Replay transport: reads (and, on request, records) fixtures.
@@ -267,6 +274,11 @@ impl Replay {
     max_bytes: u64,
   ) -> Result<reqwest::Response, Error> {
     let id = Id::from_request(&request)?;
+    let folder = self.dir.file_name().and_then(|name| name.to_str());
+    REQUESTS.with(|r| {
+      r.borrow_mut()
+        .push(format!("{} {} {}", folder.unwrap_or(""), id.method, id.url));
+    });
     let path = self.path(&id);
     if !self.latency.is_zero() {
       tokio::time::sleep(self.latency).await;

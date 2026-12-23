@@ -17,8 +17,9 @@ use reqwest::{Method, StatusCode, redirect};
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
-use std::sync::Arc;
-use std::time::Duration;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, OnceLock};
+use std::time::{Duration, Instant};
 use url::{Host, Url};
 
 const MAX_REDIRECTS: usize = 5;
@@ -30,6 +31,54 @@ const SERVICE_MAX_BYTES: u64 = 64 * 1024 * 1024;
 const IMAGE_MAX_BYTES: u64 = 10 * 1024 * 1024;
 const LOCAL_MAX_BYTES: u64 = 16 * 1024 * 1024;
 const STREAM_MAX_BYTES: u64 = 8 * 1024 * 1024 * 1024;
+const VISITOR_TTL: Duration = Duration::from_secs(6 * 3600);
+
+/// Address family of a connection. YouTube refuses per family, and a stream URL only answers the one that asked.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Family {
+  V4,
+  V6,
+}
+
+impl Family {
+  #[must_use]
+  pub fn of(ip: IpAddr) -> Self {
+    if ip.is_ipv4() { Self::V4 } else { Self::V6 }
+  }
+
+  #[must_use]
+  pub fn other(self) -> Self {
+    match self {
+      Self::V4 => Self::V6,
+      Self::V6 => Self::V4,
+    }
+  }
+
+  #[must_use]
+  pub fn label(self) -> &'static str {
+    match self {
+      Self::V4 => "ipv4",
+      Self::V6 => "ipv6",
+    }
+  }
+
+  fn unspecified(self) -> IpAddr {
+    match self {
+      Self::V4 => IpAddr::V4(Ipv4Addr::UNSPECIFIED),
+      Self::V6 => IpAddr::V6(Ipv6Addr::UNSPECIFIED),
+    }
+  }
+}
+
+/// Family a stream URL was issued to (`ip` parameter of googlevideo).
+#[must_use]
+pub fn family_of(url: &Url) -> Option<Family> {
+  url
+    .query_pairs()
+    .find(|(key, _)| key == "ip")
+    .and_then(|(_, value)| value.parse().ok())
+    .map(Family::of)
+}
 
 /// What a client is allowed to contact.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -271,7 +320,9 @@ struct Config {
   max_bytes: u64,
   follow_redirects: bool,
   use_proxy: bool,
-  ipv4_http1: bool,
+  /// Connections from this family only.
+  family: Option<Family>,
+  http1_only: bool,
   connect_timeout: Duration,
   idle_timeout: Option<Duration>,
   user_agent: Option<&'static str>,
@@ -288,7 +339,8 @@ impl Config {
       max_bytes: SERVICE_MAX_BYTES,
       follow_redirects: true,
       use_proxy: false,
-      ipv4_http1: false,
+      family: None,
+      http1_only: false,
       connect_timeout: CONNECT_TIMEOUT,
       idle_timeout: Some(IDLE_TIMEOUT),
       user_agent: None,
@@ -317,7 +369,8 @@ impl Http {
       max_bytes,
       follow_redirects,
       use_proxy,
-      ipv4_http1,
+      family,
+      http1_only,
       connect_timeout,
       idle_timeout,
       user_agent,
@@ -350,10 +403,11 @@ impl Http {
     if !use_proxy {
       builder = builder.no_proxy();
     }
-    if ipv4_http1 {
-      builder = builder
-        .local_address(IpAddr::V4(Ipv4Addr::UNSPECIFIED))
-        .http1_only();
+    if let Some(family) = family {
+      builder = builder.local_address(family.unspecified());
+    }
+    if http1_only {
+      builder = builder.http1_only();
     }
     if let Some(idle) = idle_timeout {
       builder = builder.read_timeout(idle);
@@ -401,13 +455,14 @@ impl Http {
     })
   }
 
-  /// `Service` profile for YouTube streams: IPv4 only (googlevideo URLs are bound to the IP that requested
-  /// them), no system proxy, no automatic redirect (the caller revalidates each hop).
+  /// `Service` profile for YouTube streams: one address family (googlevideo URLs are bound to the IP that
+  /// requested them), no system proxy, no automatic redirect (the caller revalidates each hop).
   #[must_use]
-  pub fn stream() -> Self {
+  pub fn stream(family: Family) -> Self {
     Self::build(Config {
       follow_redirects: false,
-      ipv4_http1: true,
+      family: Some(family),
+      http1_only: true,
       ..Config::new(Profile::Service)
     })
   }
@@ -476,6 +531,115 @@ impl Http {
       explicit_timeout: false,
       streaming: false,
       max_bytes: self.inner.max_bytes,
+    }
+  }
+}
+
+/// One client per address family, built on first use: a family that is never needed costs no memory.
+struct PerFamily {
+  clients: [OnceLock<Http>; 2],
+  build: fn(Family) -> Http,
+}
+
+impl PerFamily {
+  fn new(build: fn(Family) -> Http) -> Self {
+    Self {
+      clients: [OnceLock::new(), OnceLock::new()],
+      build,
+    }
+  }
+
+  fn with_clients(build: fn(Family) -> Http, v4: Http, v6: Http) -> Self {
+    Self {
+      clients: [OnceLock::from(v4), OnceLock::from(v6)],
+      build,
+    }
+  }
+
+  fn get(&self, family: Family) -> &Http {
+    self.clients[family as usize].get_or_init(|| (self.build)(family))
+  }
+}
+
+/// YouTube streams: clients, the family that last worked (in memory only) and the anonymous identifier of each.
+pub struct Yt {
+  clients: PerFamily,
+  v6_preferred: AtomicBool,
+  visitors: [Mutex<Option<(Instant, String)>>; 2],
+}
+
+impl Default for Yt {
+  fn default() -> Self {
+    Self::from_clients(PerFamily::new(Http::stream))
+  }
+}
+
+impl Yt {
+  fn from_clients(clients: PerFamily) -> Self {
+    Self {
+      clients,
+      v6_preferred: AtomicBool::new(false),
+      visitors: [Mutex::new(None), Mutex::new(None)],
+    }
+  }
+
+  /// With the given clients, for tests.
+  #[must_use]
+  pub fn with_clients(v4: Http, v6: Http) -> Self {
+    Self::from_clients(PerFamily::with_clients(Http::stream, v4, v6))
+  }
+
+  #[must_use]
+  pub fn get(&self, family: Family) -> &Http {
+    self.clients.get(family)
+  }
+
+  /// Client of a URL to read: a googlevideo one answers the family it was issued to, anything else goes over IPv4.
+  #[must_use]
+  pub fn for_url(&self, url: &Url) -> &Http {
+    let googlevideo = url
+      .host_str()
+      .is_some_and(|host| host.ends_with("googlevideo.com"));
+    self.get(if googlevideo {
+      self.family_of(url)
+    } else {
+      Family::V4
+    })
+  }
+
+  /// Family of a stream URL: the one it names, else the preferred one.
+  #[must_use]
+  pub fn family_of(&self, url: &Url) -> Family {
+    family_of(url).unwrap_or_else(|| self.preferred())
+  }
+
+  #[must_use]
+  pub fn preferred(&self) -> Family {
+    if self.v6_preferred.load(Ordering::Relaxed) {
+      Family::V6
+    } else {
+      Family::V4
+    }
+  }
+
+  pub fn prefer(&self, family: Family) {
+    self
+      .v6_preferred
+      .store(family == Family::V6, Ordering::Relaxed);
+  }
+
+  #[must_use]
+  pub fn visitor_data(&self, family: Family) -> Option<String> {
+    let cached = self.visitors[family as usize].lock().ok()?;
+    cached
+      .as_ref()
+      .filter(|(at, _)| at.elapsed() < VISITOR_TTL)
+      .map(|(_, data)| data.clone())
+  }
+
+  pub fn set_visitor_data(&self, family: Family, data: Option<String>) {
+    if let Ok(mut cached) = self.visitors[family as usize].lock() {
+      *cached = data.map(|data| (Instant::now(), data));
     }
   }
 }
@@ -1188,5 +1352,26 @@ mod tests {
       .err()
       .unwrap();
     assert!(!err.to_string().contains(secret), "{err}");
+  }
+
+  #[test]
+  fn the_family_of_a_stream_url_is_read_from_its_address() {
+    let of = |query: &str| {
+      family_of(&url(&format!(
+        "https://rr1---sn-test.googlevideo.com/videoplayback?{query}"
+      )))
+    };
+    assert_eq!(of("c=X&ip=192.0.2.7"), Some(Family::V4));
+    assert_eq!(of("ip=2001:db8::7&c=X"), Some(Family::V6));
+    assert_eq!(of("ip=2001%3Adb8%3A%3A7"), Some(Family::V6));
+    for wild in [
+      "c=X",
+      "ip=",
+      "ip=999.1.1.1",
+      "ip=localhost",
+      "ipbits=192.0.2.7",
+    ] {
+      assert_eq!(of(wild), None, "{wild}");
+    }
   }
 }
