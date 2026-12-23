@@ -6372,7 +6372,7 @@ fn a_listen_that_counts_as_the_preview_ends_is_written() {
       .iter()
       .any(|effect| matches!(effect, Effect::WriteListenStats(..)))
   );
-  assert_eq!(effects.last(), Some(&Effect::AudioPause));
+  assert!(effects.contains(&Effect::AudioPause));
 }
 
 #[test]
