@@ -5,6 +5,7 @@ pub mod app;
 pub mod audio_prefs;
 pub mod audio_sub;
 pub mod backend;
+pub mod backups;
 pub mod bench;
 pub mod code_editor;
 pub mod code_highlight;

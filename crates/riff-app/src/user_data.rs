@@ -2,6 +2,7 @@
 
 use crate::settings::LegacyStorage;
 use crate::track_sort;
+use riff_core::backup::Reason;
 use riff_core::persist::{CURRENT_VERSION, Loaded, Store, lenient};
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use serde_json::{Map, Value};
@@ -1246,6 +1247,13 @@ impl UserData {
 
   fn from_map(map: Map<String, Value>, path: &Path, ms: u64) -> Self {
     let file_version = map.get("version").and_then(Value::as_u64);
+    // Copy of the library as it is, before this version rewrites it.
+    if file_version != Some(CURRENT_VERSION)
+      && let Some(dir) = path.parent()
+      && let Err(err) = riff_core::backup::create_from_disk(dir, Reason::Upgrade)
+    {
+      tracing::warn!(error = %err, "writing a backup");
+    }
     let shapes = list_shapes(&map);
     let (mut data, dropped): (Self, Vec<String>) = lenient(map);
     if !dropped.is_empty() {
@@ -1264,6 +1272,20 @@ impl UserData {
     }
     if let Some(version) = file_version.filter(|v| *v > CURRENT_VERSION) {
       keep_version_backup(path, version);
+    }
+    data.version = CURRENT_VERSION;
+    if let Some(mixes) = &mut data.song_mixes {
+      mixes.tracks.truncate(SONG_MIX_MAX);
+    }
+    data
+  }
+
+  /// A file of a backup, migrated like a loaded one. Invalid keys are dropped: the copy stays.
+  pub(crate) fn from_backup(map: Map<String, Value>) -> Self {
+    let file_version = map.get("version").and_then(Value::as_u64);
+    let (mut data, _): (Self, _) = lenient(map);
+    if crate::migrate::is_before_identity(file_version) {
+      crate::migrate::user_data_v2(&mut data);
     }
     data.version = CURRENT_VERSION;
     if let Some(mixes) = &mut data.song_mixes {

@@ -9,7 +9,7 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 pub const FILE_NAME: &str = "listen-stats.json";
-const VERSION: u64 = 1;
+pub(crate) const VERSION: u64 = 1;
 pub const MAX_TRACKS: usize = 2000;
 const MAX_TEXT: usize = 300;
 const MAX_KEY: usize = 600;
@@ -213,7 +213,7 @@ impl ListenStats {
     .unwrap_or_default()
   }
 
-  fn from_map(map: &Map<String, Value>) -> Self {
+  pub(crate) fn from_map(map: &Map<String, Value>) -> Self {
     let mut stats = Self {
       tracks: map
         .get("tracks")
