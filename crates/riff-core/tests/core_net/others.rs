@@ -156,7 +156,7 @@ fn player_json(url: &str) -> String {
   .to_string()
 }
 
-fn gv(client: &str, id: &str) -> String {
+pub(crate) fn gv(client: &str, id: &str) -> String {
   format!(
     "https://rr1---sn-test.googlevideo.com/videoplayback?c={client}&itag=140&clen=5000000&id={id}"
   )
@@ -302,7 +302,7 @@ fn relaunch_params(vid: &str, extra: Option<(&str, &str)>) -> Params {
 }
 
 /// Rewrites the VISIONOS innertube response of the folder: the returned URL changes, as after a wake from sleep.
-fn write_visionos(dir: &std::path::Path, vid: &str, url: &str) {
+pub(crate) fn write_visionos(dir: &std::path::Path, vid: &str, url: &str) {
   write_home(dir);
   write_post(dir, INNERTUBE, &visionos_body(vid), 200, &player_json(url));
   write_fixture(dir, "GET", url, 206, "xx", "audio/mp4");

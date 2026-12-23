@@ -3,6 +3,7 @@
 use regex::Regex;
 use serde_json::Value;
 use std::sync::OnceLock;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 /// Below this score, a result is another track and must not be played.
 pub const MIN_MATCH_SCORE: f64 = 60.0;
@@ -27,6 +28,53 @@ pub fn best_match<'a>(
     .filter(|(score, _)| *score >= MIN_MATCH_SCORE)
     .reduce(|best, next| if next.0 > best.0 { next } else { best })
     .map(|(_, candidate)| candidate)
+}
+
+/// The track a caller asked for. Without a title (only a query or an address), any result is accepted.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Wanted<'a> {
+  pub title: &'a str,
+  pub artist: &'a str,
+  /// Seconds, 0 if unknown.
+  pub duration: f64,
+}
+
+impl Wanted<'_> {
+  #[must_use]
+  pub fn is_known(&self) -> bool {
+    !self.title.trim().is_empty()
+  }
+
+  /// `candidates`: the forms one result can be read as, in the format of [`best_match`].
+  #[must_use]
+  pub fn accepts(&self, candidates: &[Value]) -> bool {
+    !self.is_known() || best_match(self.title, self.artist, self.duration, candidates).is_some()
+  }
+}
+
+/// What the sources said while resolving one track.
+#[derive(Debug, Default)]
+pub struct Verdict {
+  answered: AtomicBool,
+  accepted: AtomicBool,
+}
+
+impl Verdict {
+  /// A source answered with results.
+  pub fn answer(&self) {
+    self.answered.store(true, Ordering::Relaxed);
+  }
+
+  /// The requested track, or a result that matches it, is being resolved.
+  pub fn accept(&self) {
+    self.accepted.store(true, Ordering::Relaxed);
+  }
+
+  /// Sources answered, and none of their results is the track.
+  #[must_use]
+  pub fn not_found(&self) -> bool {
+    self.answered.load(Ordering::Relaxed) && !self.accepted.load(Ordering::Relaxed)
+  }
 }
 
 pub(super) fn strip_symbols(s: &str) -> String {

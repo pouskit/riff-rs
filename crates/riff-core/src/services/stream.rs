@@ -1,4 +1,6 @@
-use super::matching::{first_artist_part, score_imported_candidate, strip_symbols};
+use super::matching::{
+  MIN_MATCH_SCORE, Verdict, Wanted, first_artist_part, score_imported_candidate, strip_symbols,
+};
 use super::playback::{downloads_dir, is_playable};
 use super::search::direct_youtube_search;
 use super::*;
@@ -123,13 +125,6 @@ fn drop_hls(url: Option<String>) -> Option<String> {
   url.filter(|u| !u.contains(".m3u8"))
 }
 
-/// `keep_hls`: the requested track is SoundCloud, whose stream is now only HLS; otherwise an HLS found
-/// by search is discarded.
-async fn fetch_sc_stream_by_query(core: &Core, query: &str, keep_hls: bool) -> Option<String> {
-  let url = soundcloud::fetch_direct_sc_stream(core, "", query).await;
-  if keep_hls { url } else { drop_hls(url) }
-}
-
 fn proxied_url(base: &str, raw: &str) -> String {
   format!("{base}/api/audio-proxy?url={}", encode_uri_component(raw))
 }
@@ -190,7 +185,7 @@ pub async fn prefetch_track(core: &Core, track_url: &str, track_id: &str, platfo
   let guard = register_inflight(core, &cache_key);
   let stream = if platform == "soundcloud" || track_url.contains("soundcloud.com") {
     let src = soundcloud::sc_stream_source(&track_url, &clean_id);
-    soundcloud::fetch_direct_sc_stream(core, src, "").await
+    soundcloud::fetch_direct_sc_stream(core, src, "", Wanted::default(), &Verdict::default()).await
   } else if !clean_id.is_empty() && !youtube::extract_yt_id_from_any(&clean_id).is_empty() {
     youtube::fetch_direct_yt_stream(core, &clean_id, "medium").await
   } else {
@@ -421,6 +416,91 @@ fn yt_dlp_stream_attempts(v_url: &str) -> Vec<Vec<String>> {
     .collect()
 }
 
+// Title, channel and duration of a yt-dlp search result, as one JSON line: a title cannot add lines to the output.
+const YT_DLP_META_PRINT: &str = "%(.{title,channel,duration})j";
+
+// The metadata line apart from the other lines; `NA` is what yt-dlp prints for a missing field.
+fn split_search_output(raw: &str) -> (Option<Value>, Vec<&str>) {
+  let mut meta = None;
+  let mut lines = Vec::new();
+  for line in raw.lines().map(str::trim) {
+    if line.starts_with('{') {
+      meta = meta.or_else(|| serde_json::from_str::<Value>(line).ok());
+    } else if !line.is_empty() && line != "NA" {
+      lines.push(line);
+    }
+  }
+  (meta, lines)
+}
+
+// A result whose title is unknown cannot be checked: refused when a title is wanted.
+fn accept_search_result(meta: Option<&Value>, wanted: Wanted, verdict: &Verdict) -> bool {
+  if !wanted.is_known() {
+    verdict.accept();
+    return true;
+  }
+  let field = |k: &str| {
+    meta
+      .and_then(|m| m.get(k))
+      .and_then(Value::as_str)
+      .filter(|s| !s.is_empty() && *s != "NA")
+  };
+  let Some(title) = field("title") else {
+    return false;
+  };
+  verdict.answer();
+  let candidate = json!({
+    "title": title,
+    // Not empty: an empty artist would match every artist.
+    "artist": strip_youtube_topic(field("channel").unwrap_or("unknown artist")),
+    "duration": meta.and_then(|m| m.get("duration")),
+  });
+  let ok = wanted.accepts(std::slice::from_ref(&candidate));
+  if ok {
+    verdict.accept();
+  }
+  ok
+}
+
+fn yt_dlp_search_args(target: &str) -> Vec<String> {
+  args_of(&[
+    "--no-config",
+    "-g",
+    "--print",
+    YT_DLP_META_PRINT,
+    "--no-warnings",
+    "--no-playlist",
+    "--socket-timeout",
+    "8",
+    "--retries",
+    "1",
+    "--extractor-args",
+    "youtube:player_client=default,android_vr",
+    "-f",
+    YT_DLP_AUDIO_FORMAT,
+    "--",
+    target,
+  ])
+}
+
+fn yt_dlp_share_args(target: &str) -> Vec<String> {
+  args_of(&[
+    "--no-config",
+    "--no-warnings",
+    "--no-playlist",
+    "--extractor-args",
+    YT_EXTRACTOR_ARGS,
+    "--print",
+    YT_DLP_META_PRINT,
+    "--print",
+    "%(webpage_url)s\n%(url)s",
+    "-f",
+    "bestaudio[ext=m4a]/bestaudio",
+    "--",
+    target,
+  ])
+}
+
 fn needs_yt_auth(msg: &str) -> bool {
   static RE: OnceLock<Regex> = OnceLock::new();
   let re = RE.get_or_init(|| {
@@ -442,6 +522,8 @@ struct Resolver<'a> {
   audio_format: &'a str,
   q: &'a str,
   search_q: &'a str,
+  wanted: Wanted<'a>,
+  verdict: Verdict,
   need_yt_auth: AtomicBool,
   failed_ids: Mutex<HashSet<String>>,
 }
@@ -453,6 +535,20 @@ impl Resolver<'_> {
     } else {
       self.q
     }
+  }
+
+  /// `keep_hls`: the requested track is SoundCloud, whose stream is now only HLS; otherwise an HLS found
+  /// by search is discarded.
+  async fn sc_search_stream(&self, keep_hls: bool) -> Option<String> {
+    let url = soundcloud::fetch_direct_sc_stream(
+      self.core,
+      "",
+      self.sc_query(),
+      self.wanted,
+      &self.verdict,
+    )
+    .await;
+    if keep_hls { url } else { drop_hls(url) }
   }
 
   async fn yt_dlp_stream(&self, cand_id: &str) -> Option<String> {
@@ -496,7 +592,7 @@ impl Resolver<'_> {
       return Some(s);
     }
     if !self.sc_query().is_empty()
-      && let Some(s) = fetch_sc_stream_by_query(self.core, self.sc_query(), false).await
+      && let Some(s) = self.sc_search_stream(false).await
     {
       return Some(s);
     }
@@ -505,7 +601,12 @@ impl Resolver<'_> {
 
   async fn sc_candidate_stream(&self, cand_url: &str, cand_id: &str) -> Option<String> {
     let src = soundcloud::sc_stream_source(cand_url, cand_id);
-    if let Some(s) = soundcloud::fetch_direct_sc_stream(self.core, src, "").await {
+    if !src.is_empty() {
+      self.verdict.accept();
+    }
+    let direct =
+      soundcloud::fetch_direct_sc_stream(self.core, src, "", Wanted::default(), &self.verdict);
+    if let Some(s) = direct.await {
       return Some(s);
     }
     let target = ytdlp::allowed_target(&self.core.net.http_client, cand_url)?;
@@ -569,6 +670,13 @@ impl Resolver<'_> {
         candidates.push(cand);
       }
     }
+    if candidates.iter().any(|c| {
+      c.get("title")
+        .and_then(Value::as_str)
+        .is_some_and(|t| !t.is_empty())
+    }) {
+      self.verdict.answer();
+    }
     let target_title = if title.is_empty() {
       self.search_q
     } else {
@@ -583,11 +691,15 @@ impl Resolver<'_> {
         )
       })
       .collect();
+    if self.wanted.is_known() {
+      ranked.retain(|(score, _)| *score >= MIN_MATCH_SCORE);
+    }
     ranked.sort_by(|a, b| b.0.partial_cmp(&a.0).unwrap_or(std::cmp::Ordering::Equal));
     ranked.truncate(max_cand);
     if ranked.is_empty() {
       return Err(());
     }
+    self.verdict.accept();
     let ids: Vec<String> = ranked
       .iter()
       .map(|(_, c)| {
@@ -677,6 +789,8 @@ async fn resolve_stream_info(core: &Core, req: StreamReq) -> CoreResult {
     query_q,
   } = req;
   let artist = strip_youtube_topic(&artist);
+  // Before a title is guessed from the address: a guess is not a title to check results against.
+  let wanted_title = title.clone();
   track_url = soundcloud::normalize_soundcloud_url(&track_url);
 
   let mut clean_id = clean_track_id(&track_id);
@@ -848,6 +962,12 @@ async fn resolve_stream_info(core: &Core, req: StreamReq) -> CoreResult {
     audio_format,
     q: &q,
     search_q: &search_q,
+    wanted: Wanted {
+      title: &wanted_title,
+      artist: &artist,
+      duration,
+    },
+    verdict: Verdict::default(),
     need_yt_auth: AtomicBool::new(false),
     failed_ids: Mutex::new(HashSet::new()),
   };
@@ -888,6 +1008,7 @@ async fn resolve_stream_info(core: &Core, req: StreamReq) -> CoreResult {
       return respond(s, None);
     }
   } else if is_real_yt_id && !clean_id.is_empty() {
+    resolver.verdict.accept();
     stream = resolver.yt_candidate_stream(&clean_id).await;
     if let Some(s) = &stream {
       return respond(s, Some(&clean_id));
@@ -907,7 +1028,8 @@ async fn resolve_stream_info(core: &Core, req: StreamReq) -> CoreResult {
     let yt_fut = Box::pin(resolver.search_candidates_stream(&title, &artist, duration));
     let best = if sc_raced {
       let sc_fut = Box::pin(async {
-        fetch_sc_stream_by_query(core, resolver.sc_query(), is_sc)
+        resolver
+          .sc_search_stream(is_sc)
           .await
           .map(|u| (u, None))
           .ok_or(())
@@ -931,30 +1053,22 @@ async fn resolve_stream_info(core: &Core, req: StreamReq) -> CoreResult {
 
     if !sc_raced
       && !resolver.sc_query().is_empty()
-      && let Some(u) = fetch_sc_stream_by_query(core, resolver.sc_query(), is_sc).await
+      && let Some(u) = resolver.sc_search_stream(is_sc).await
     {
       return respond(&u, None);
     }
 
     if !resolver.need_yt_auth.load(Ordering::Relaxed) {
       let target = format!("ytsearch1:{} audio", resolver.sc_query());
-      let args = args_of(&[
-        "--no-config",
-        "-g",
-        "--no-warnings",
-        "--no-playlist",
-        "--socket-timeout",
-        "8",
-        "--retries",
-        "1",
-        "--extractor-args",
-        "youtube:player_client=default,android_vr",
-        "-f",
-        YT_DLP_AUDIO_FORMAT,
-        &target,
-      ]);
+      let args = yt_dlp_search_args(&target);
       if let Ok(raw) = ytdlp::execute_yt_dlp(core, &args, 10_000, false).await {
-        for url in non_hls_http_lines(&raw) {
+        let (meta, _) = split_search_output(&raw);
+        let urls = if accept_search_result(meta.as_ref(), resolver.wanted, &resolver.verdict) {
+          non_hls_http_lines(&raw)
+        } else {
+          Vec::new()
+        };
+        for url in urls {
           if youtube::verify_stream_playable(core, &url).await {
             return respond(&url, None);
           }
@@ -966,25 +1080,12 @@ async fn resolve_stream_info(core: &Core, req: StreamReq) -> CoreResult {
   let mut share_web_url = String::new();
   if for_share && (!title.is_empty() || !artist.is_empty()) {
     let target = format!("ytsearch1:{artist_prefix}{title} audio");
-    let args = args_of(&[
-      "--no-config",
-      "--no-warnings",
-      "--no-playlist",
-      "--extractor-args",
-      YT_EXTRACTOR_ARGS,
-      "--print",
-      "%(webpage_url)s\n%(url)s",
-      "-f",
-      "bestaudio[ext=m4a]/bestaudio",
-      &target,
-    ]);
+    let args = yt_dlp_share_args(&target);
     if let Ok(raw) = ytdlp::execute_yt_dlp(core, &args, 10_000, false).await {
-      let lines: Vec<&str> = raw
-        .trim()
-        .lines()
-        .map(str::trim)
-        .filter(|l| !l.is_empty())
-        .collect();
+      let (meta, mut lines) = split_search_output(&raw);
+      if !accept_search_result(meta.as_ref(), resolver.wanted, &resolver.verdict) {
+        lines.clear();
+      }
       match lines.as_slice() {
         [web, direct, ..] => {
           share_web_url = web.to_string();
@@ -1024,6 +1125,12 @@ async fn resolve_stream_info(core: &Core, req: StreamReq) -> CoreResult {
       if title.is_empty() { &track_url } else { &title }
     ),
   );
+  if !need_auth && resolver.verdict.not_found() {
+    return json_response(
+      500,
+      &json!({ "success": false, "needAuth": false, "notFound": true, "error": "Not found on YouTube Music" }),
+    );
+  }
   json_response(
     500,
     &json!({
@@ -1146,6 +1253,65 @@ mod tests {
       assert_eq!(&args[args.len() - 2..], ["--", url]);
     }
     assert_eq!(attempts[2], yt_dlp_stream_args(url, None));
+  }
+
+  const WANTED: Wanted = Wanted {
+    title: "Fake Title",
+    artist: "Fake Artist",
+    duration: 200.0,
+  };
+
+  fn judged(raw: &str, wanted: Wanted) -> (bool, bool) {
+    let verdict = Verdict::default();
+    let ok = accept_search_result(split_search_output(raw).0.as_ref(), wanted, &verdict);
+    (ok, verdict.not_found())
+  }
+
+  #[test]
+  fn a_yt_dlp_search_result_is_checked_against_the_wanted_track() {
+    let right = r#"{"title": "Fake Title", "channel": "Fake Artist - Topic", "duration": 201}"#;
+    let other = r#"{"title": "Something Else", "channel": "Nobody", "duration": 201}"#;
+    assert_eq!(judged(right, WANTED), (true, false));
+    assert_eq!(judged(other, WANTED), (false, true));
+    assert_eq!(judged(other, Wanted::default()), (true, false));
+  }
+
+  #[test]
+  fn an_incomplete_or_hostile_yt_dlp_output_is_refused_without_panic() {
+    for raw in [
+      "",
+      "https://rr.example/a.m4a",
+      "NA\nNA",
+      "{not json",
+      "{}",
+      r#"{"title": "NA", "channel": "NA", "duration": "NA"}"#,
+      r#"{"title": 3, "channel": [], "duration": {}}"#,
+    ] {
+      assert_eq!(judged(raw, WANTED), (false, false), "{raw}");
+    }
+    let no_channel = r#"{"title": "Fake Title"}"#;
+    assert_eq!(judged(no_channel, WANTED), (false, true));
+  }
+
+  #[test]
+  fn the_metadata_line_is_kept_apart_from_the_addresses() {
+    let raw = "{\"title\": \"a\\nhttps://evil.example\"}\nhttps://rr.example/a.m4a\nNA\n";
+    let (meta, lines) = split_search_output(raw);
+    assert_eq!(lines, ["https://rr.example/a.m4a"]);
+    assert!(meta.is_some());
+    assert_eq!(non_hls_http_lines(raw), ["https://rr.example/a.m4a"]);
+  }
+
+  #[test]
+  fn yt_dlp_searches_ask_for_the_title_channel_and_duration() {
+    for args in [
+      yt_dlp_search_args("ytsearch1:x"),
+      yt_dlp_share_args("ytsearch1:x"),
+    ] {
+      let at = args.iter().position(|a| a == "--print").expect("--print");
+      assert_eq!(args[at + 1], YT_DLP_META_PRINT);
+      assert_eq!(&args[args.len() - 2..], ["--", "ytsearch1:x"]);
+    }
   }
 
   #[test]

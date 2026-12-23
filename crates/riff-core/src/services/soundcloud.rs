@@ -1,3 +1,4 @@
+use super::matching::{Verdict, Wanted, best_match};
 use super::*;
 
 const SC_UA: &str = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/131.0.0.0 Safari/537.36";
@@ -275,11 +276,85 @@ async fn resolve_sc_transcoding(client: &Http, track: &Value, cid: &str) -> Opti
   (!is_preview_url(url)).then(|| url.to_string())
 }
 
+// The names a search result can be matched under: the uploader, and the artist a label declares.
+fn sc_match_forms(t: &Value) -> Vec<Value> {
+  let Some(title) = t
+    .get("title")
+    .and_then(Value::as_str)
+    .filter(|s| !s.is_empty())
+  else {
+    return Vec::new();
+  };
+  let duration = t.get("duration").and_then(Value::as_f64).unwrap_or(0.0) / 1000.0;
+  let mut artists: Vec<&str> = [("user", "username"), ("publisher_metadata", "artist")]
+    .into_iter()
+    .filter_map(|(object, field)| t.get(object)?.get(field)?.as_str())
+    .filter(|s| !s.is_empty())
+    .collect();
+  // An empty artist would match every artist.
+  if artists.is_empty() {
+    artists.push("unknown artist");
+  }
+  artists
+    .into_iter()
+    .map(|artist| json!({ "title": title, "artist": artist, "duration": duration }))
+    .collect()
+}
+
+fn is_full_track(t: &Value) -> bool {
+  t.get("policy").and_then(Value::as_str) != Some("SNIP")
+    && t.get("duration").and_then(Value::as_f64).unwrap_or(0.0) > 30000.0
+    && !is_truthy(t.get("snipped"))
+}
+
+// Search result to play: a full track rather than an extract, and only one that is the wanted track.
+fn pick_search_track<'a>(
+  results: &'a [Value],
+  wanted: Wanted,
+  verdict: &Verdict,
+) -> Option<&'a Value> {
+  if !wanted.is_known() {
+    let pick = results
+      .iter()
+      .find(|t| is_full_track(t))
+      .or(results.first());
+    if pick.is_some() {
+      verdict.accept();
+    }
+    return pick;
+  }
+  let mut full: Vec<&Value> = results.iter().filter(|t| is_full_track(t)).collect();
+  if full.is_empty() {
+    full = results.iter().collect();
+  }
+  let forms: Vec<(&Value, Value)> = full
+    .into_iter()
+    .flat_map(|t| sc_match_forms(t).into_iter().map(move |form| (t, form)))
+    .collect();
+  if !forms.is_empty() {
+    verdict.answer();
+  }
+  let candidates: Vec<Value> = forms.iter().map(|(_, form)| form.clone()).collect();
+  let best = best_match(wanted.title, wanted.artist, wanted.duration, &candidates);
+  // An extract of the track still means the track exists.
+  if best.is_some() || results.iter().any(|t| wanted.accepts(&sc_match_forms(t))) {
+    verdict.accept();
+  }
+  let best = best?;
+  candidates
+    .iter()
+    .position(|c| std::ptr::eq(c, best))
+    .and_then(|i| forms.get(i))
+    .map(|(t, _)| *t)
+}
+
 // Direct SoundCloud stream: by track id if present in the URL, otherwise by search (`query_fallback`).
 pub async fn fetch_direct_sc_stream(
   core: &Core,
   url_or_id: &str,
   query_fallback: &str,
+  wanted: Wanted<'_>,
+  verdict: &Verdict,
 ) -> Option<String> {
   static RE_ID: OnceLock<Regex> = OnceLock::new();
   let re_id = RE_ID.get_or_init(|| Regex::new(r"(?i)(?:tracks/|^)(\d{6,})").expect("regex"));
@@ -330,20 +405,10 @@ pub async fn fetch_direct_sc_stream(
       if r.status().is_success()
         && let Ok(data) = r.json::<Value>().await
         && let Some(col) = data.get("collection").and_then(Value::as_array)
+        && let Some(t) = pick_search_track(col, wanted, verdict)
+        && let Some(u) = resolve_sc_transcoding(client, t, &cid).await
       {
-        let pick = col
-          .iter()
-          .find(|t| {
-            t.get("policy").and_then(Value::as_str) != Some("SNIP")
-              && t.get("duration").and_then(Value::as_f64).unwrap_or(0.0) > 30000.0
-              && !is_truthy(t.get("snipped"))
-          })
-          .or(col.first());
-        if let Some(t) = pick
-          && let Some(u) = resolve_sc_transcoding(client, t, &cid).await
-        {
-          return Some(u);
-        }
+        return Some(u);
       }
     }
     break;
