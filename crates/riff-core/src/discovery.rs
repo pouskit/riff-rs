@@ -6,8 +6,9 @@ use crate::net::Http;
 use crate::reply::{CoreResult, Params, json_response};
 use crate::secrets;
 use crate::services::search::{
-  YTM_SONGS_PARAMS, direct_youtube_search, parse_ytm_songs, ytm_search_request,
+  YTM_SONGS_PARAMS, direct_youtube_search, parse_ytm_songs, ytm_browse_request, ytm_search_request,
 };
+use crate::services::ytm_items;
 use crate::util::{
   base_title, encode_uri_component, fetch_itunes_json, get_track_normalized_key, http_get_json,
   is_spam_or_unofficial, is_text_explicit, is_truthy, normalize_number_value, now_millis,
@@ -319,6 +320,63 @@ async fn is_deezer_album(core: &Core, id: &str, title: &str) -> bool {
     .is_some_and(|found| is_wanted_album(title, &found))
 }
 
+/// An album or playlist of the YouTube Music search, in the shape of `album_tracks`. `title` and `artist` are the
+/// ones asked for, for a header that lacks them.
+async fn ytm_album(core: &Core, id: &str, title: &str, artist: &str) -> Option<Value> {
+  if !ytm_items::is_collection_id(id) {
+    return None;
+  }
+  let page = ytm_items::parse_browse(&ytm_browse_request(core, id).await?);
+  if page.tracks.is_empty() {
+    return None;
+  }
+  let is_album = id.starts_with("MPRE");
+  let or = |found: String, asked: &str| {
+    if found.is_empty() {
+      asked.to_string()
+    } else {
+      found
+    }
+  };
+  let title = or(page.title, title);
+  let artist = or(page.artist, artist);
+  let cover = page.cover;
+  let tracks: Vec<Value> = page
+    .tracks
+    .into_iter()
+    .map(|(no, mut track)| {
+      if track.thumbnail.is_empty() {
+        track.thumbnail.clone_from(&cover);
+      }
+      // The author of a playlist is not the artist of its tracks.
+      if is_album {
+        track.album.clone_from(&title);
+        if track.artist.is_empty() {
+          track.artist.clone_from(&artist);
+        }
+      }
+      let mut value = track.to_json();
+      value["no"] = json!(no);
+      value["disc"] = json!(1);
+      value["durationMs"] = json!(track.duration * 1000);
+      value["isCached"] = json!(crate::library::find_cached_file(&track.id).is_some());
+      value
+    })
+    .collect();
+  Some(json!({
+    "success": true,
+    "album": {
+      "id": id,
+      "title": title,
+      "artist": artist,
+      "year": page.year,
+      "cover": cover,
+      "trackCount": tracks.len()
+    },
+    "tracks": tracks
+  }))
+}
+
 pub async fn album_tracks(core: &Core, params: Params) -> CoreResult {
   let query = &params.query;
   let id = query.get("id").map(|s| s.trim()).unwrap_or("");
@@ -342,10 +400,25 @@ pub async fn album_tracks(core: &Core, params: Params) -> CoreResult {
     return json_response(200, &cached);
   }
 
+  // A YouTube Music id means nothing to iTunes and Deezer: only the names may be sent to them.
+  let is_ytm = id.starts_with("MPRE") || id.starts_with("VL");
+  if is_ytm {
+    if let Some(response_data) = ytm_album(core, id, title, artist).await {
+      core.set_album_cache(&cache_key, response_data.clone());
+      return json_response(200, &response_data);
+    }
+    if id.starts_with("VL") {
+      return json_response(
+        404,
+        &json!({ "success": false, "error": "Failed to load album" }),
+      );
+    }
+  }
+
   let mut album: Option<Value> = None;
   let mut tracks: Vec<Value> = Vec::new();
 
-  if !id.is_empty() {
+  if !id.is_empty() && !is_ytm {
     let url = format!(
       "https://itunes.apple.com/lookup?id={}&entity=song",
       encode_uri_component(id)
@@ -407,7 +480,7 @@ pub async fn album_tracks(core: &Core, params: Params) -> CoreResult {
     }
   }
 
-  if tracks.is_empty() && !id.is_empty() && is_deezer_album(core, id, title).await {
+  if tracks.is_empty() && !id.is_empty() && !is_ytm && is_deezer_album(core, id, title).await {
     let dz_url = format!(
       "https://api.deezer.com/album/{}/tracks?limit=50",
       encode_uri_component(id)

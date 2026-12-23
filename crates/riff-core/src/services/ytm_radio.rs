@@ -55,7 +55,11 @@ pub fn is_video_id(id: &str) -> bool {
 
 #[must_use]
 pub fn is_continuation_token(token: &str) -> bool {
-  (1..=MAX_TOKEN_LEN).contains(&token.len())
+  is_token(token, MAX_TOKEN_LEN)
+}
+
+pub(super) fn is_token(token: &str, max_len: usize) -> bool {
+  (1..=max_len).contains(&token.len())
     && token
       .bytes()
       .all(|c| c.is_ascii_alphanumeric() || matches!(c, b'_' | b'%' | b'=' | b'-'))
