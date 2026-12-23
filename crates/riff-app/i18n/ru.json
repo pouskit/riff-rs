@@ -207,7 +207,6 @@
  "Default art": "Стандартная картинка",
  "Custom banner effects": "Свои эффекты баннера",
  "Per-track blur, opacity and fade": "Размытие, прозрачность и затухание для этого трека",
- "Download all songs": "Скачать все треки",
  "Download playlist": "Скачать плейлист",
  "Downloading": "Скачивание",
  "Downloaded": "Скачано",
@@ -501,5 +500,10 @@
  "Nothing yet. Play something and it shows up here.": "Пока ничего нет. Включите что-нибудь, и оно появится здесь.",
  "Clear your listening?": "Очистить статистику прослушивания?",
  "Monthly and all-time listening figures are erased. Your history stays.": "Статистика по месяцам и за всё время будет удалена. История останется.",
- "Clear": "Очистить"
+ "Clear": "Очистить",
+ "More options": "Ещё",
+ "Playing {count} tracks next": "Треков будет воспроизведено следующими: {count}",
+ "{count} tracks added to queue": "Треков добавлено в очередь: {count}",
+ "No tracks to show": "Нет треков",
+ "Failed to load album tracks": "Не удалось загрузить треки альбома"
 }

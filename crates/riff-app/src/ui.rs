@@ -435,6 +435,41 @@ pub enum PlayerMessage {
   },
 }
 
+/// A whole list of tracks, as named by the buttons and menus that play or queue it.
+#[derive(Debug, Clone, PartialEq)]
+pub enum ListRef {
+  Album(Box<SavedAlbum>),
+  /// Playlist id.
+  Playlist(String),
+  Liked,
+  Local,
+  History,
+  /// Name of the open artist page.
+  Artist(String),
+}
+
+/// What a button or a menu entry does with a whole list.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ListCommand {
+  Play,
+  Shuffle,
+  PlayNext,
+  AddToQueue,
+  Radio,
+  /// Albums only: saves or removes.
+  Save,
+  DownloadAll,
+  Export,
+}
+
+impl ListCommand {
+  /// Starts something: only the latest of these waiting for its tracks is honored.
+  #[must_use]
+  pub const fn starts(self) -> bool {
+    matches!(self, Self::Play | Self::Shuffle | Self::Radio)
+  }
+}
+
 /// JSON responses from the core, per request.
 #[derive(Debug, Clone, PartialEq)]
 pub enum ReplyTag {
@@ -460,6 +495,13 @@ pub enum ReplyTag {
   },
   Artist {
     run: u64,
+  },
+  /// Tracks of an album that is not open, then `command`. `ticket`: the request number and the
+  /// [`crate::player::PlayerState::track_gen`] of a command that starts something.
+  ListTracks {
+    list: Box<ListRef>,
+    command: ListCommand,
+    ticket: Option<(u64, u64)>,
   },
   ArtistMeta {
     name: String,
@@ -656,12 +698,9 @@ pub enum UiMessage {
   ChooseVersion(Option<String>),
   PlaylistRename(String),
   PlaylistDescription(String),
-  PlaylistPlay,
-  /// "Play" of "Liked tracks": in displayed order.
-  FavoritesPlay,
-  /// Shuffle toggle of the open list (liked tracks or playlist), remembered for that list only.
-  ListShuffleToggle,
-  FavoritesExport,
+  List(Box<ListRef>, ListCommand),
+  /// Context menu of a list, at this position.
+  ListMenu(Box<ListRef>, Point),
   /// Name, description and poster of liked tracks, editable like those of a playlist.
   FavoritesRename(String),
   FavoritesDescription(String),
@@ -675,9 +714,7 @@ pub enum UiMessage {
   CoverMenu(Point),
   /// Goes back to the default poster of the displayed page.
   CoverReset,
-  PlaylistExport(String),
   PlaylistExported(Result<String, String>),
-  PlaylistMenu(String, Point),
   // Sidebar.
   SidebarTab(SidebarTab),
   /// Library track played alone (`playTrack(track, [track], 0, 'sidebar-pinned')`, `app.js:27309`).
@@ -769,6 +806,8 @@ pub struct Ui {
   pub playlist_id: Option<String>,
   /// Token of the last version window.
   pub versions_token: u64,
+  /// Number of the last list command that starts something.
+  pub list_ticket: u64,
   pub favorites_query: String,
   pub local_query: String,
   pub playlist_query: String,

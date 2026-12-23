@@ -322,6 +322,22 @@ where
     shell: &mut Shell<'_, Message>,
     viewport: &Rectangle,
   ) {
+    // A button that opens a menu needs the pointer position: taken before the content, which captures the press.
+    if let Some(on_left_press) = &self.on_left_press
+      && matches!(
+        event,
+        Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left))
+      )
+      && let Some(position) = cursor.position_over(layout.bounds())
+    {
+      let state = tree.state.downcast_mut::<State>();
+      state.focused = false;
+      let position = position + state.translation;
+      self.touch_event(state, event, layout.bounds(), cursor, shell);
+      shell.publish(on_left_press(position));
+      shell.capture_event();
+      return;
+    }
     self.content.as_widget_mut().update(
       &mut tree.children[0],
       event,
@@ -356,13 +372,11 @@ where
           state.focused = false;
           shell.request_redraw();
         }
-        let on_position = match *button {
-          mouse::Button::Right => self.on_context.as_ref(),
-          mouse::Button::Left => self.on_left_press.as_ref(),
-          _ => None,
-        };
-        if let (Some(on_position), Some(position)) = (on_position, cursor.position_over(bounds)) {
-          shell.publish(on_position(position + state.translation));
+        if *button == mouse::Button::Right
+          && let (Some(on_context), Some(position)) =
+            (&self.on_context, cursor.position_over(bounds))
+        {
+          shell.publish(on_context(position + state.translation));
           shell.capture_event();
         }
       }
@@ -375,6 +389,9 @@ where
         keyboard::Key::Named(key::Named::Enter | key::Named::Space) => {
           if let Some(message) = &self.on_activate {
             shell.publish(message.clone());
+            shell.capture_event();
+          } else if let Some(on_left_press) = &self.on_left_press {
+            shell.publish(on_left_press((bounds + state.translation).center()));
             shell.capture_event();
           }
         }
@@ -648,6 +665,31 @@ mod tests {
           mouse::Cursor::Unavailable
         ),
         vec![Msg::Activate]
+      );
+    }
+  }
+
+  /// A button that opens a menu: at the pointer on a click, at its middle from the keyboard.
+  #[test]
+  fn a_left_press_widget_gives_the_pointer_or_its_middle() {
+    let mut widget = focusable(space().width(100).height(40)).on_left_press(Msg::Context);
+    let mut tree = tree_of(&widget, false);
+    let at = Point::new(10.0, 5.0);
+    let press = Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left));
+    assert_eq!(
+      send(&mut widget, &mut tree, &press, mouse::Cursor::Available(at)),
+      vec![Msg::Context(at)]
+    );
+    let mut tree = tree_of(&widget, true);
+    for name in [key::Named::Enter, key::Named::Space] {
+      assert_eq!(
+        send(
+          &mut widget,
+          &mut tree,
+          &named(name),
+          mouse::Cursor::Unavailable
+        ),
+        vec![Msg::Context(Point::new(50.0, 20.0))]
       );
     }
   }

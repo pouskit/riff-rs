@@ -144,7 +144,6 @@
  "Custom banner effects": "Власні ефекти банера",
  "Per-track blur, opacity and fade": "Розмиття, прозорість і згасання для цього треку",
  "Download": "Завантажити",
- "Download all songs": "Завантажити всі треки",
  "Download playlist": "Завантажити плейлист",
  "Downloading": "Завантаження",
  "Downloaded": "Завантажено",
@@ -440,5 +439,12 @@
  "Nothing yet. Play something and it shows up here.": "Поки нічого немає. Увімкніть щось, і воно з’явиться тут.",
  "Clear your listening?": "Очистити статистику прослуховування?",
  "Monthly and all-time listening figures are erased. Your history stays.": "Статистику за місяцями й за весь час буде видалено. Історія залишиться.",
- "Clear": "Очистити"
+ "Clear": "Очистити",
+ "More options": "Ще",
+ "Playing {count} tracks next": "Треків буде відтворено наступними: {count}",
+ "{count} tracks added to queue": "Треків додано в чергу: {count}",
+ "No tracks to show": "Немає треків",
+ "Failed to load album tracks": "Не вдалося завантажити треки альбому",
+ "Add to queue": "Додати в чергу",
+ "Block artist": "Заблокувати виконавця"
 }

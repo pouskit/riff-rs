@@ -3,7 +3,7 @@
 //! album row and track list, which scroll as one block with the page. The dimensions are in
 //! pixels CSS convertis par [`tokens::css`] ; voir [`tokens::search_results`].
 
-use super::common::{fade_veil, track_row};
+use super::common::{fade_veil, list_context, track_row};
 use super::home::{
   Roles, fade_strip, flat, loaded, page_scroll_style, primary_pill_style, text_fade,
 };
@@ -14,7 +14,7 @@ use crate::motion::ViewPose;
 use crate::theme::tokens::home as home_metrics;
 use crate::theme::tokens::search_results as metrics;
 use crate::theme::{fonts, icons, tokens};
-use crate::ui::{ListId, SearchFilter, SearchState, UiMessage};
+use crate::ui::{ListId, ListRef, SearchFilter, SearchState, UiMessage};
 use crate::update::search_filter_shows;
 use crate::user_data::SavedAlbum;
 use crate::visuals::spinner;
@@ -232,6 +232,8 @@ pub(super) struct AlbumCard<'a> {
   /// Top and bottom margins of the card, which leave room for the lift on hover.
   pub inset: (f32, f32),
   pub open: Message,
+  /// The album of the context menu.
+  pub list: ListRef,
   /// Pointer enter and exit messages.
   pub enter: Message,
   pub exit: Message,
@@ -247,6 +249,7 @@ pub(super) fn album_card<'a>(app: &App, roles: Roles, card: AlbumCard<'_>) -> El
     hovered,
     inset,
     open,
+    list,
     enter,
     exit,
   } = card;
@@ -289,6 +292,7 @@ pub(super) fn album_card<'a>(app: &App, roles: Roles, card: AlbumCard<'_>) -> El
   mouse_area(
     focusable(entry)
       .on_activate(Some(open))
+      .on_context(list_context(list))
       .radius(metrics::COVER_RADIUS),
   )
   .on_enter(enter)
@@ -319,6 +323,7 @@ fn result_card<'a>(
       hovered: app.ui.search.album_hover == Some(index),
       inset: (metrics::ROW_PADDING_TOP, metrics::ROW_PADDING_BOTTOM),
       open: ui(UiMessage::OpenSearchAlbum(index)),
+      list: ListRef::Album(Box::new(album.clone())),
       enter: ui(UiMessage::SearchAlbumHover(index, true)),
       exit: ui(UiMessage::SearchAlbumHover(index, false)),
     },

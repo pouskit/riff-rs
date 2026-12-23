@@ -9,22 +9,20 @@
 //! delete button is hidden.
 
 use super::chrome::{tip, tips};
-use super::common::{empty_hint, main_page, playlist_cover_url, track_row};
-use super::home::{Roles, icon_pill, icon_toggle_pill, primary_pill_style};
-use super::library::{hint, outline_style, search_box};
+use super::common::{empty_hint, list_actions, main_page, playlist_cover_url, track_row};
+use super::home::{Roles, icon_pill};
+use super::library::{hint, search_box};
 use super::right_panel::text_width;
 use super::sidebar::liked_background;
 use super::window_frame::overlay;
 use crate::app::{App, Message};
-use crate::download_ui::DownloadMessage;
 use crate::images::{ImageKey, SIZE_HERO};
 use crate::library::format_total_duration;
 use crate::theme::tokens::home as page;
-use crate::theme::tokens::local as pills;
 use crate::theme::tokens::playlist_detail as metrics;
 use crate::theme::tokens::track_row::PITCH;
 use crate::theme::{fonts, icons, tokens};
-use crate::ui::{ListId, UiMessage};
+use crate::ui::{ListId, ListRef, UiMessage};
 use crate::user_data::SortMode;
 use crate::widgets::button::outline;
 use crate::widgets::focus::focusable;
@@ -298,50 +296,6 @@ fn cover<'a>(app: &App, roles: Roles, subject: &Subject) -> Element<'a, Message>
   .on_context(|position| ui(UiMessage::CoverMenu(position)))
   .radius(metrics::COVER_RADIUS)
   .into()
-}
-
-/// `.btn-pill-primary` (Play) or `.btn-outline-pill`: icon, label in weight 500. Without `riff_highlight_buttons`, the
-/// primary button takes the style of the other (`styles.css:7564`).
-pub(super) fn pill<'a>(
-  app: &App,
-  roles: Roles,
-  label: String,
-  glyph: &'a str,
-  icon: f32,
-  primary: bool,
-  message: Message,
-) -> Element<'a, Message> {
-  let highlighted = primary && app.settings.highlight_buttons;
-  let key_label = label.clone();
-  let content = row![
-    icons::glyph_px(glyph, icon),
-    text(label).size(pills::BUTTON_TEXT).font(fonts::MEDIUM),
-  ]
-  .spacing(pills::BUTTON_GAP)
-  .align_y(Vertical::Center);
-  let side = if primary {
-    metrics::PLAY_PADDING_X
-  } else {
-    pills::OUTLINE_PADDING_X
-  };
-  let widget = button(container(content).height(Fill).align_y(Vertical::Center))
-    .padding(Padding::ZERO.left(side).right(side))
-    .height(pills::BUTTON_HEIGHT)
-    .on_press(message.clone());
-  let radius = tokens::css(18.0);
-  if highlighted {
-    focusable(widget.style(primary_pill_style(roles)))
-      .ripple(&key_label, roles.on_primary, tokens::css(18.0))
-      .on_activate(Some(message))
-      .radius(radius)
-      .into()
-  } else {
-    focusable(widget.style(outline_style(roles)))
-      .ripple(&key_label, roles.variant, tokens::css(18.0))
-      .on_activate(Some(message))
-      .radius(radius)
-      .into()
-  }
 }
 
 /// `#btn-delete-playlist` : rond de 44 px, `error` sur `surface-container-high` ; survol `error-container`, calque de 8 %
@@ -654,74 +608,16 @@ fn page(app: &App, subject: Subject) -> Element<'_, Message> {
       .color(roles.variant)
       .wrapping(Wrapping::None);
     let sort = sort_trigger(app, roles, app.ui.playlist_sort_open, kind.sort_mode(app));
-    let play = |message: UiMessage| {
-      pill(
-        app,
-        roles,
-        app.i18n.t("Play"),
-        icons::PL_PLAY,
-        metrics::PLAY_ICON,
-        true,
-        ui(message),
-      )
+    let actions_of = match kind {
+      Kind::Playlist => ListRef::Playlist(subject.id.clone()),
+      Kind::Liked => ListRef::Liked,
     };
-    let download = |message: DownloadMessage| {
-      tip(
-        pill(
-          app,
-          roles,
-          app.i18n.t("Download all"),
-          icons::PL_DOWNLOAD,
-          metrics::PILL_ICON,
-          false,
-          Message::Download(message),
-        ),
-        app.i18n.t("Download all songs"),
-      )
-    };
-    let export = |message: UiMessage| {
-      pill(
-        app,
-        roles,
-        app.i18n.t("Export as JSON"),
-        icons::PL_EXPORT,
-        metrics::PILL_ICON,
-        false,
-        ui(message),
-      )
-    };
-    // Shuffle toggle of this list, remembered for it alone. Icon button of the trash bin's footprint.
-    let shuffle_on = app
-      .pin_scope()
-      .is_some_and(|scope| app.data.shuffle_on(&scope));
-    let shuffle = tip(
-      icon_toggle_pill(
-        roles,
-        icons::SHUFFLE,
-        metrics::DELETE_ICON,
-        metrics::DELETE_SIZE,
-        shuffle_on,
-        ui(UiMessage::ListShuffleToggle),
-      ),
-      app.i18n.t(tips::shuffle(shuffle_on)),
-    );
+    let buttons = list_actions(app, roles, actions_of, subject.total > 0, Vec::new())
+      .spacing(metrics::ACTIONS_GAP);
     let actions = match kind {
-      Kind::Playlist => row![
-        sort,
-        play(UiMessage::PlaylistPlay),
-        shuffle,
-        download(DownloadMessage::OpenAll),
-        export(UiMessage::PlaylistExport(subject.id.clone())),
-        delete_button(app, roles),
-      ],
+      Kind::Playlist => row![sort, buttons, delete_button(app, roles)],
       // No delete button: liked tracks are not deleted.
-      Kind::Liked => row![
-        sort,
-        play(UiMessage::FavoritesPlay),
-        shuffle,
-        download(DownloadMessage::OpenAllFavorites),
-        export(UiMessage::FavoritesExport),
-      ],
+      Kind::Liked => row![sort, buttons],
     }
     .spacing(metrics::ACTIONS_GAP)
     .align_y(Vertical::Center);

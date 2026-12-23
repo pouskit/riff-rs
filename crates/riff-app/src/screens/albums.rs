@@ -9,7 +9,7 @@ use crate::app::{App, Message};
 use crate::theme::tokens::albums as metrics;
 use crate::theme::tokens::home as page;
 use crate::theme::tokens::search_results as card;
-use crate::ui::{CardGrid, UiMessage};
+use crate::ui::{CardGrid, ListRef, UiMessage};
 use iced::alignment::Horizontal;
 use iced::widget::{Column, Row, container, keyed_column, responsive, sensor, space, text};
 use iced::{Element, Fill, Padding, Size};
@@ -192,6 +192,7 @@ pub fn view(app: &App) -> Element<'_, Message> {
               hovered: hovered == Some(index),
               inset: (card::CARD_LIFT, 0.0),
               open: Message::Ui(UiMessage::OpenSavedAlbum(index)),
+              list: ListRef::Album(Box::new(album.clone())),
               enter: Message::Ui(UiMessage::CardHover(CardGrid::Saved, index, true)),
               exit: Message::Ui(UiMessage::CardHover(CardGrid::Saved, index, false)),
             },

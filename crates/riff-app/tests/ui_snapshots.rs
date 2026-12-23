@@ -2182,7 +2182,7 @@ fn scenes() -> Vec<Scene> {
       artist_capture(app);
       app.ui.artist.expanded = true;
     }),
-    // Followed and blocked artist: "Following" in `primary`, "Blocked" on a red 15% background.
+    // Followed and blocked artist: "Following" in `primary`; the block shows in the "..." menu.
     ("09j-artist-followed-blocked", |app| {
       artist_capture(app);
       let name = app.ui.artist.name.clone();
