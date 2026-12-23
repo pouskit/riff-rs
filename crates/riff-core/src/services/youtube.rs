@@ -353,10 +353,12 @@ pub async fn fetch_direct_yt_stream(
     }
   }
   use FamilyMiss::{NotABot, Offline};
-  Err(match misses {
-    [NotABot, NotABot | Offline] | [Offline, NotABot] => Refusal::Refused,
-    [Offline, Offline] => Refusal::Network,
-    _ => Refusal::Other,
+  Err(if misses.contains(&NotABot) {
+    Refusal::Refused
+  } else if misses == [Offline, Offline] {
+    Refusal::Network
+  } else {
+    Refusal::Other
   })
 }
 

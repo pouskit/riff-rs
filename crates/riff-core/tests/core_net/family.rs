@@ -364,3 +364,29 @@ async fn yt_dlp_is_run_with_the_preferred_family_except_behind_a_proxy() {
   *core.net.server_active_proxy.lock().expect("lock") = "socks5://127.0.0.1:9".to_string();
   assert_eq!(run().await, ["--force-ipv4"]);
 }
+
+#[tokio::test]
+async fn a_robot_refusal_and_a_blocked_family_are_a_refused_connection() {
+  let vid = "mix0000test";
+  let core = core_by_family(|v4, v6| {
+    write_visionos_answer(v4, vid, &status("LOGIN_REQUIRED", BOT));
+    write_home(v6);
+    write_post(v6, INNERTUBE, &visionos_body(vid), 403, "no");
+  });
+  assert_eq!(resolve(&core, vid).await, Err(Refusal::Refused));
+}
+
+#[tokio::test]
+async fn behind_a_proxy_a_refused_connection_still_leaves_yt_dlp() {
+  let vid = "prx0000test";
+  let core = core_by_family(|v4, v6| {
+    write_visionos_answer(v4, vid, &status("LOGIN_REQUIRED", BOT));
+    write_visionos_answer(v6, vid, &status("LOGIN_REQUIRED", BOT));
+    write_sc_result(v4, "Something Else", "Nobody");
+  });
+  *core.net.server_active_proxy.lock().expect("lock") = "socks5://127.0.0.1:9".to_string();
+  let _ = ytdlp::take_runs();
+  let out = failure_of(&core, track(vid)).await;
+  assert_ne!(out["kind"], "refused", "{out}");
+  assert!(yt_dlp_asked_for(vid));
+}

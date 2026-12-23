@@ -730,6 +730,8 @@ impl Resolver<'_> {
     if !self.force_yt_dlp && !self.refused() {
       match youtube::fetch_direct_yt_stream(self.core, &vid, self.quality).await {
         Ok(s) => return Some(s),
+        // yt-dlp goes through the proxy: YouTube sees another address.
+        Err(Refusal::Refused) if !ytdlp::active_proxy(self.core).is_empty() => {}
         Err(refusal) => {
           self.note(&vid, refusal);
           hopeless = matches!(refusal, Refusal::SignedIn | Refusal::Gone);
