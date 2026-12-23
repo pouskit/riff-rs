@@ -2,13 +2,13 @@
 
 Riff has no servers of its own. It contacts the services below only in the cases described in [PRIVACY.md](PRIVACY.md). Allowed hosts are hardcoded (`crates/riff-core/src/net/allowlist.rs`): requests to any other host are rejected. Exceptions: cover images (`/api/image-proxy`) may come from any public host, private addresses refused, 10 MB max, for covers returned by these services or chosen by you; covers from jam participants, plugins and imported files are limited to the image CDNs of `COVER_HOSTS`. Jam connections (QUIC to other participants and to the relay, HTTPS to the rendezvous server) also bypass this filter; they are handled by the `iroh` crate, only during a jam.
 
-**The MIT license covers the code in this repository, not the terms of service of these services: users remain responsible for their own usage.** Service and brand names belong to their respective owners; Riff is not affiliated with any of them. Several services (YouTube, SoundCloud, Spotify, Kugou, NetEase, Musixmatch) are queried via undocumented public interfaces or web-page endpoints: they may change or stop working without notice.
+**The MIT license covers the code in this repository, not the terms of service of these services: users remain responsible for their own usage.** Service and brand names belong to their respective owners; Riff is not affiliated with any of them. Several services (YouTube, SoundCloud, Spotify, NetEase) are queried via undocumented public interfaces or web-page endpoints: they may change or stop working without notice.
 
 ## List
 
 | Service | Usage in Riff | Hosts |
 |---|---|---|
-| YouTube, YouTube Music | Search, albums and playlists found by a search (anonymous requests to `music.youtube.com`, no cookies), playback, playlists, thumbnails; track radio (anonymous request to `music.youtube.com`, no cookies), including, once a day and without a click, up to six radios for the "Song mixes" home row and up to twelve to group the artists of the "Daily Mix" cards (twice that with retries); names of the songs of a Google Takeout file (anonymous too). Riff itself never sends a cookie of your account. Reached over IPv4 or IPv6: YouTube may refuse one of the two, Riff then asks from the other | `www.youtube.com`, `youtube.com`, `m.youtube.com`, `music.youtube.com`, `youtu.be`, `*.googlevideo.com`, `*.ytimg.com` |
+| YouTube, YouTube Music | Search, albums and playlists found by a search (anonymous requests to `music.youtube.com`, no cookies), playback, playlists, thumbnails; track radio (anonymous request to `music.youtube.com`, no cookies), including, once a day and without a click, up to six radios for the "Song mixes" home row and up to twelve to group the artists of the "Daily Mix" cards (twice that with retries); names of the songs of a Google Takeout file (anonymous too); lyrics of the playing track when lrclib has no synced ones (anonymous too, by video ID). Riff itself never sends a cookie of your account. Reached over IPv4 or IPv6: YouTube may refuse one of the two, Riff then asks from the other | `www.youtube.com`, `youtube.com`, `m.youtube.com`, `music.youtube.com`, `youtu.be`, `*.googlevideo.com`, `*.ytimg.com` |
 | YouTube Music account, through Microsoft Edge WebView2 | Windows only, off by default. Ratings on click, liked songs on "Sync now", "Song mixes" on refresh, all sent by the YouTube Music page itself. **YouTube's terms forbid automated access: Google could suspend the whole Google account.** Riff says so before the sign-in. The page and the runtime make their own requests, not through Riff's host filter | `music.youtube.com` and what it loads, Google sign-in pages, `config.edge.skype.com`, `ecs.nel.measure.office.net` |
 | Deezer | Artists, albums of an artist page or saved earlier, recommendations, charts fallback, cover art, playlist import, track radio fallback (artist name only). Search by name only when YouTube returns nothing (YouTube engine, finding a track to play or download, plugins): the YouTube Music and SoundCloud search screens do not ask it | `api.deezer.com`, `deezer.com`, `www.deezer.com`, `link.deezer.com`, `*.dzcdn.net` |
 | iTunes, Apple Music | Charts, cover art, artists, tracks of an album, playlist import. Search by name only when YouTube and Deezer return nothing, as above: the YouTube Music and SoundCloud search screens do not ask it | `itunes.apple.com`, `music.apple.com`, `*.mzstatic.com` |
@@ -19,9 +19,7 @@ Riff has no servers of its own. It contacts the services below only in the cases
 | Wikipedia | Fallback artist biography | `en.wikipedia.org`, `ru.wikipedia.org` |
 | lrclib | Lyrics | `lrclib.net` |
 | Genius | Lyrics | `genius.com` |
-| Kugou | Lyrics, over plaintext `http://` | `lyrics.kugou.com` |
-| NetEase Cloud Music | Lyrics, over plaintext `http://` | `music.163.com` |
-| Musixmatch | Lyrics | `apic-desktop.musixmatch.com` |
+| NetEase Cloud Music | Word-by-word lyrics timing only | `music.163.com` |
 | Google | Translation (off by default) | `translate.googleapis.com` |
 | DeepL | Translation, if you provide an API key (off by default) | `api.deepl.com`, `api-free.deepl.com` |
 | MusicBrainz | New releases of followed artists, only if "Release notifications" is enabled (off by default); artist names and MusicBrainz IDs | `musicbrainz.org` |

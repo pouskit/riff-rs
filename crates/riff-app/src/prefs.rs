@@ -707,12 +707,6 @@ pub const ENTRIES: &[Entry] = &[
   ),
   entry(
     Category::Lyrics,
-    "Lyrics source",
-    "Preferred lyrics provider with automatic fallback",
-    Control::VisualChoice(VisualChoice::LyricsSource),
-  ),
-  entry(
-    Category::Lyrics,
     "Auto-scroll synced lyrics",
     "Smoothly follow the active lyric line during playback",
     Control::VisualToggle(VisualBool::LyricsAutoscroll),
@@ -2220,7 +2214,6 @@ mod tests {
   #[test]
   fn a_switch_sits_right_above_what_it_conditions() {
     assert_followed_by(Category::Home, "Home layout", "My Wave recommendations");
-    assert_followed_by(Category::Lyrics, "Online lyrics lookup", "Lyrics source");
     assert_followed_by(Category::Interface, "Interface language", "Translation");
     assert_followed_by(
       Category::Lyrics,

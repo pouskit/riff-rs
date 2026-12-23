@@ -12,6 +12,7 @@ use crate::app::{App, Effect};
 use crate::jam::protocol::Op;
 use crate::theme::tokens;
 use crate::ui::ReplyTag;
+use crate::user_data::is_youtube_id;
 use crate::visuals::settings::WordStyle;
 use crate::visuals::viz::{self, FREQ_BINS};
 use crate::widgets::toast::ToastKind;
@@ -98,11 +99,13 @@ impl App {
         }
         .to_string(),
       ),
-      (
-        "source".to_string(),
-        self.settings.visual.lyrics_source.clone(),
-      ),
     ];
+    let video = track
+      .chosen_video()
+      .or_else(|| track.id.as_deref().filter(|id| is_youtube_id(id)));
+    if let Some(video) = video {
+      query.push(("id".to_string(), video.to_string()));
+    }
     if let Some(duration) = track.duration {
       query.push(("duration".to_string(), duration.to_string()));
     }
@@ -116,7 +119,7 @@ impl App {
   }
 
   fn lyrics_words_request(&self, token: u64) -> Vec<Effect> {
-    if self.settings.visual.word_source == "estimate" {
+    if !self.settings.visual.online_lyrics || self.settings.visual.word_source == "estimate" {
       return Vec::new();
     }
     let Some(track) = self.player.current.as_ref() else {
@@ -1100,20 +1103,49 @@ mod tests {
     assert_eq!(path, "/api/lyrics");
     assert_eq!(query_value(query, "title"), Some("Track"));
     assert_eq!(query_value(query, "artist"), Some("Artiste"));
-    assert_eq!(query_value(query, "source"), Some("lrclib"));
+    assert_eq!(query_value(query, "source"), None);
+    assert_eq!(query_value(query, "id"), None, "not a YouTube id");
     assert_eq!(query_value(query, "online"), Some("1"));
     assert_eq!(query_value(query, "duration"), Some("200"));
   }
 
   #[test]
-  fn the_source_and_online_settings_reach_the_request() {
+  fn the_online_setting_reaches_the_request() {
     let mut app = playing(app());
-    app.settings.visual.lyrics_source = "kugou".to_string();
     app.settings.visual.online_lyrics = false;
     let effects = app.load_lyrics();
     let (_, _, query) = lyric_request(&effects).unwrap();
-    assert_eq!(query_value(query, "source"), Some("kugou"));
     assert_eq!(query_value(query, "online"), Some("0"));
+  }
+
+  #[test]
+  fn the_video_of_the_track_goes_with_the_request() {
+    let mut app = app();
+    app.player.current = Some(track("aaaaaaaaaaa"));
+    let effects = app.load_lyrics();
+    let (_, _, query) = lyric_request(&effects).unwrap();
+    assert_eq!(query_value(query, "id"), Some("aaaaaaaaaaa"));
+    if let Some(current) = app.player.current.as_mut() {
+      current.set_chosen_video(Some("ccccccccccc"));
+    }
+    let effects = app.load_lyrics();
+    let (_, _, query) = lyric_request(&effects).unwrap();
+    assert_eq!(query_value(query, "id"), Some("ccccccccccc"));
+  }
+
+  #[test]
+  fn without_online_lyrics_the_words_are_not_asked() {
+    let mut app = playing(app());
+    app.settings.visual.online_lyrics = false;
+    app.load_lyrics();
+    let tag = ReplyTag::Lyrics {
+      token: app.lyrics.token,
+    };
+    let effects = app.lyrics_reply(
+      &tag,
+      Ok(json!({ "success": true, "lyrics": "[00:01.00]a" })),
+    );
+    assert!(lyric_request(&effects).is_none());
   }
 
   #[test]

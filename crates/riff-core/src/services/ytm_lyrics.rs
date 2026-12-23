@@ -123,10 +123,7 @@ pub fn parse_lyrics(doc: &Value) -> Option<YtmLyrics> {
       (clean_text(text, MAX_LINE_CHARS), start_millis(line))
     })
     .collect();
-  if lines
-    .iter()
-    .all(|(text, _)| text.is_empty() || text.contains('\u{FFFD}'))
-  {
+  if lines.iter().all(|(text, _)| text.is_empty()) {
     return None;
   }
   let synced = lines.iter().all(|(_, time)| time.is_some());

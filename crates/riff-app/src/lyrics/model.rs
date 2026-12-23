@@ -13,6 +13,7 @@ const NO_TIME: f64 = -1.0;
 const CUSTOM_LOOK_AHEAD: f64 = 0.25;
 const CUSTOM_SHIFT_LEAD: f64 = 4.0;
 const DEFAULT_LINE_SECONDS: f64 = 4.0;
+const MAX_SOURCE_CHARS: usize = 40;
 const GAP_MIN_SECONDS: f64 = 6.0;
 /// A time past a day comes from a damaged or hostile file: `Duration` would panic on the largest ones.
 const MAX_TIME: f64 = 86_400.0;
@@ -84,6 +85,8 @@ pub enum WordState {
 pub struct Lyrics {
   pub lines: Vec<Line>,
   pub is_custom: bool,
+  /// Provider shown under the last line.
+  pub source: Option<String>,
 }
 
 fn remove_headers(text: &str) -> String {
@@ -227,7 +230,11 @@ impl Lyrics {
     } else {
       parsed
     };
-    Self { lines, is_custom }
+    Self {
+      lines,
+      is_custom,
+      source: None,
+    }
   }
 
   /// Parses the JSON response of `/api/lyrics`. `None`: no lyrics (failure, instrumental or empty text).
@@ -244,7 +251,12 @@ impl Lyrics {
       .get("isCustom")
       .and_then(Value::as_bool)
       .unwrap_or(false);
-    let lyrics = Self::parse(raw, is_custom);
+    let mut lyrics = Self::parse(raw, is_custom);
+    lyrics.source = reply
+      .get("source")
+      .and_then(Value::as_str)
+      .filter(|name| !name.is_empty())
+      .map(|name| name.chars().take(MAX_SOURCE_CHARS).collect());
     (!lyrics.lines.is_empty()).then_some(lyrics)
   }
 
@@ -1042,5 +1054,17 @@ mod tests {
     assert!(lyrics.merge_words(&reply));
     assert_eq!(lyrics.lines.len(), 1);
     assert_eq!(lyrics.lines[0].time, 3.0);
+  }
+
+  #[test]
+  fn the_source_of_the_reply_is_kept_short() {
+    let reply = |source: Value| {
+      Lyrics::from_reply(&serde_json::json!({ "success": true, "lyrics": "a", "source": source }))
+        .and_then(|lyrics| lyrics.source)
+    };
+    assert_eq!(reply("LRCLIB".into()).as_deref(), Some("LRCLIB"));
+    assert_eq!(reply("x".repeat(500).into()).map(|s| s.len()), Some(40));
+    assert_eq!(reply("".into()), None);
+    assert_eq!(reply(12.into()), None);
   }
 }

@@ -44,6 +44,7 @@ const SCRIM: Color = Color::from_rgba(0.0, 0.0, 0.0, 0.5);
 const CARD_WIDTH: f32 = 560.0;
 const CARD_HEIGHT: f32 = 520.0;
 const TRANSLATION_SIZE: f32 = 14.0;
+const SOURCE_SIZE: f32 = 12.0;
 /// Opacities of `.lyric-line`, `.lyric-word`, `.lyric-paren`.
 const LINE_ALPHA: f32 = tokens::lyrics::LINE_OPACITY;
 const WORD_ALPHA: f32 = 0.85;
@@ -370,6 +371,26 @@ fn line_view<'a>(
   }
 }
 
+fn source_line<'a>(app: &'a App, source: &str, style: LineStyle) -> Element<'a, Message> {
+  let color = if style.tvk {
+    rgb(app.theme.scheme.on_surface)
+  } else {
+    app.theme.theme.palette().text
+  };
+  container(
+    text(app.i18n.t("Lyrics: {name}").replace("{name}", source))
+      .size(SOURCE_SIZE * style.scale)
+      .shaping(Shaping::Advanced)
+      .color(alpha(color, 0.5 * style.fade)),
+  )
+  .padding([0.0, state::LINE_PADDING_X * style.scale])
+  .width(Fill)
+  .height(state::SOURCE_HEIGHT * style.scale)
+  .align_x(style.align)
+  .align_y(iced::alignment::Vertical::Bottom)
+  .into()
+}
+
 /// Lyrics lines: only those near the visible area are built.
 fn lyric_list<'a>(app: &'a App, style: LineStyle) -> Element<'a, Message> {
   let state = &app.lyrics;
@@ -393,7 +414,8 @@ fn lyric_list<'a>(app: &'a App, style: LineStyle) -> Element<'a, Message> {
     .checked_sub(1)
     .and_then(|last| boxes.get(last))
     .map_or(top, |line| line.top + line.height);
-  let mut lines = Vec::with_capacity(range.len() * 2 + 2);
+  let reaches_end = range.end == boxes.len() && !range.is_empty();
+  let mut lines = Vec::with_capacity(range.len() * 2 + 3);
   lines.push(space().height(top).into());
   for index in range {
     if index > 0 && !lines.is_empty() && lines.len() > 1 {
@@ -401,11 +423,12 @@ fn lyric_list<'a>(app: &'a App, style: LineStyle) -> Element<'a, Message> {
     }
     lines.push(line_view(app, index, boxes[index], style));
   }
-  lines.push(
-    space()
-      .height((state.layout.content_height - bottom).max(0.0))
-      .into(),
-  );
+  let mut below = state.layout.content_height - bottom;
+  if reaches_end && let Some(source) = state.lyrics.as_ref().and_then(|l| l.source.as_deref()) {
+    lines.push(source_line(app, source, style));
+    below -= state::SOURCE_HEIGHT * style.scale;
+  }
+  lines.push(space().height(below.max(0.0)).into());
   let list = scrollable(Column::from_vec(lines).width(Fill))
     .id(SCROLL_ID)
     .direction(Direction::Vertical(Scrollbar::hidden()))
