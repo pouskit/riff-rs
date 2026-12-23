@@ -99,6 +99,8 @@ pub struct PlayerState {
   retry_anchor: Option<Duration>,
   /// Failed resolutions of the current track since the last success.
   pub resolve_failures: u32,
+  /// Tracks not found in a row, since the last one that played.
+  pub not_found: u32,
   crossfade_triggered: bool,
   prepared: bool,
   rng: u64,
@@ -130,6 +132,7 @@ impl PlayerState {
       stream_retries: 0,
       retry_anchor: None,
       resolve_failures: 0,
+      not_found: 0,
       crossfade_triggered: false,
       prepared: false,
       rng: seed | 1,

@@ -658,6 +658,45 @@ impl UserData {
     }
   }
 
+  /// A copy made from a search result or a home card does not carry the choice: it takes the one of a saved copy.
+  pub fn adopt_chosen_video(&self, track: &mut Track) {
+    if track.chosen_video().is_some() {
+      return;
+    }
+    let chosen = self
+      .favorites
+      .iter()
+      .chain(self.playlists.iter().flat_map(|list| &list.tracks))
+      .chain(&self.sidebar_pinned_tracks)
+      .chain(&self.history)
+      .filter(|entry| entry.chosen_video().is_some())
+      .find(|entry| entry.is_same(track, &self.platform))
+      .and_then(Track::chosen_video);
+    if chosen.is_some() {
+      track.set_chosen_video(chosen);
+    }
+  }
+
+  /// Writes the chosen video in every saved copy of the track.
+  pub fn set_chosen_video(&mut self, track: &Track, video: Option<&str>) {
+    let platform = self.platform.clone();
+    let lists = [
+      &mut self.history,
+      &mut self.favorites,
+      &mut self.sidebar_pinned_tracks,
+    ]
+    .into_iter()
+    .chain(self.playlists.iter_mut().map(|list| &mut list.tracks));
+    for list in lists {
+      for entry in list
+        .iter_mut()
+        .filter(|entry| entry.is_same(track, &platform))
+      {
+        entry.set_chosen_video(video);
+      }
+    }
+  }
+
   /// `isArtistBlocked`.
   #[must_use]
   pub fn is_artist_blocked(&self, name: &str) -> bool {

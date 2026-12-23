@@ -9,10 +9,14 @@ use crate::prefs::{BoolKey, SettingsMessage};
 use crate::resume::ResumePosition;
 use crate::screens::Screen;
 use crate::settings::NativeSettings;
+use crate::stream::ResolveError;
 use crate::ui::{
   ListId, Modal, PlayerMessage, QueueTab, ReplyTag, SidebarTab, TrackCommand, UiMessage,
+  VersionList,
 };
-use crate::user_data::{DailyMix, DailyMixes, NewRelease, SavedAlbum, SortMode, Track, UserData};
+use crate::user_data::{
+  DailyMix, DailyMixes, NewRelease, Playlist, SavedAlbum, SortMode, Track, UserData,
+};
 use crate::window::PersistedWindowState;
 use iced::Point;
 use iced::keyboard::Modifiers;
@@ -167,7 +171,7 @@ fn a_failed_resolution_stops_and_says_why() {
     token: app.player.token,
     start: Duration::ZERO,
     crossfade: None,
-    result: Err("raison".to_string()),
+    result: Err("raison".into()),
   };
   // Retries already used up: this failure is the last one.
   app.player.resolve_failures = 2;
@@ -2969,6 +2973,7 @@ fn the_row_menu_has_the_entries_of_riff_for_its_list() {
       "Add to queue",
       "Start radio",
       "Pin to sidebar",
+      "Choose another version",
       "Share link",
       "Download",
       "Change banner",
@@ -6373,4 +6378,259 @@ fn recommendations_off_ask_nothing_until_they_are_turned_on() {
     true,
   )));
   assert!(asks(&effects, "/api/vibe") && asks(&effects, "/api/trending"));
+}
+
+fn not_found(app: &mut App, crossfade: Option<u32>) -> Vec<Effect> {
+  let token = app.player.token;
+  player(
+    app,
+    PlayerMessage::Resolved {
+      token,
+      start: Duration::ZERO,
+      crossfade,
+      result: Err(ResolveError::NotFound),
+    },
+  )
+}
+
+fn toasts(effects: &[Effect]) -> Vec<&str> {
+  effects
+    .iter()
+    .filter_map(|effect| match effect {
+      Effect::Toast(text, _) => Some(text.as_str()),
+      _ => None,
+    })
+    .collect()
+}
+
+#[test]
+fn a_track_not_found_is_named_and_skipped_without_a_retry() {
+  let mut app = playing_app();
+  let effects = not_found(&mut app, None);
+  assert_eq!(toasts(&effects), ["Not found on YouTube Music: Track a"]);
+  assert!(resolve_retry_of(&effects).is_none());
+  assert_eq!(current_id(&app), "b");
+  assert!(resolved(&effects).is_some());
+}
+
+#[test]
+fn the_third_track_not_found_in_a_row_stops() {
+  let mut app = playing_app();
+  not_found(&mut app, None);
+  not_found(&mut app, None);
+  assert_eq!(current_id(&app), "c");
+  let effects = not_found(&mut app, None);
+  assert_eq!(toasts(&effects), ["Not found on YouTube Music: Track c"]);
+  assert!(resolved(&effects).is_none(), "{effects:?}");
+  assert_eq!(current_id(&app), "c");
+  assert!(!app.player.loading);
+  assert!(!app.playback.is_playing);
+}
+
+#[test]
+fn a_track_that_plays_restarts_the_count_of_tracks_not_found() {
+  let mut app = playing_app();
+  not_found(&mut app, None);
+  not_found(&mut app, None);
+  loaded(&mut app);
+  player(&mut app, PlayerMessage::Next);
+  for _ in 0..2 {
+    assert!(resolved(&not_found(&mut app, None)).is_some());
+  }
+}
+
+#[test]
+fn a_queue_of_one_track_not_found_does_not_loop() {
+  let mut app = app_with(UserData {
+    favorites: tracks(&["a"]),
+    autoplay: false,
+    ..UserData::default()
+  });
+  play_first(&mut app);
+  let effects = not_found(&mut app, None);
+  assert!(resolved(&effects).is_none(), "{effects:?}");
+  assert_eq!(toasts(&effects).len(), 1);
+  assert!(!app.player.loading);
+}
+
+#[test]
+fn the_last_track_not_found_follows_the_queue() {
+  let mut app = app();
+  ui(&mut app, UiMessage::RowActivated(ListId::Favorites, 2));
+  let effects = not_found(&mut app, None);
+  assert_eq!(current_id(&app), "a");
+  assert!(resolved(&effects).is_some());
+}
+
+#[test]
+fn a_crossfade_keeps_its_fade_over_a_track_not_found_and_stops_the_old_one_at_the_end() {
+  let mut app = playing_app();
+  let effects = not_found(&mut app, Some(5));
+  assert_eq!(resolved(&effects).map(|found| found.1), Some(Some(5)));
+  assert!(!effects.contains(&Effect::AudioPause));
+  not_found(&mut app, Some(5));
+  let effects = not_found(&mut app, Some(5));
+  assert!(effects.contains(&Effect::AudioPause), "{effects:?}");
+}
+
+fn versions_token(effects: &[Effect]) -> u64 {
+  effects
+    .iter()
+    .find_map(|effect| match effect {
+      Effect::CoreJson {
+        tag: ReplyTag::Versions { token },
+        ..
+      } => Some(*token),
+      _ => None,
+    })
+    .expect("search of the versions")
+}
+
+fn open_versions(app: &mut App, id: &str) -> u64 {
+  let effects = ui(
+    app,
+    UiMessage::Track(Box::new(track(id)), TrackCommand::ChooseVersion),
+  );
+  versions_token(&effects)
+}
+
+fn version_reply(app: &mut App, token: u64, ids: &[&str]) {
+  let found: Vec<Value> = ids
+    .iter()
+    .map(|id| json!({ "id": id, "title": format!("Found {id}"), "platform": "youtube" }))
+    .collect();
+  ui(
+    app,
+    UiMessage::Reply(
+      ReplyTag::Versions { token },
+      Ok(json!({ "success": true, "tracks": found })),
+    ),
+  );
+}
+
+fn version_list(app: &App) -> &VersionList {
+  match &app.ui.modal {
+    Some(Modal::Versions { found, .. }) => found,
+    other => panic!("no version window: {other:?}"),
+  }
+}
+
+#[test]
+fn the_versions_window_searches_ten_results_and_drops_a_stale_reply() {
+  let mut app = app();
+  let effects = ui(
+    &mut app,
+    UiMessage::Track(Box::new(track("a")), TrackCommand::ChooseVersion),
+  );
+  assert!(effects.iter().any(|effect| matches!(effect, Effect::CoreJson { path: "/api/search", query, .. } if query.contains(&("limit".to_string(), "10".to_string())) && query.contains(&("q".to_string(), "Artiste a - Track a".to_string())))));
+  let old = versions_token(&effects);
+  assert_eq!(version_list(&app), &VersionList::Loading);
+  ui(&mut app, UiMessage::ModalClose);
+  version_reply(&mut app, old, &["aaaaaaaaaaa"]);
+  assert_eq!(app.ui.modal, None, "a reply after closing opens nothing");
+  let new = open_versions(&mut app, "b");
+  version_reply(&mut app, old, &["aaaaaaaaaaa"]);
+  assert_eq!(version_list(&app), &VersionList::Loading);
+  version_reply(&mut app, new, &["bbbbbbbbbbb", "not a video"]);
+  let VersionList::Found(found) = version_list(&app) else {
+    panic!("not found")
+  };
+  assert_eq!(found.len(), 1);
+}
+
+#[test]
+fn a_failed_search_of_versions_says_why() {
+  let mut app = app();
+  let token = open_versions(&mut app, "a");
+  ui(
+    &mut app,
+    UiMessage::Reply(ReplyTag::Versions { token }, Err("offline".into())),
+  );
+  assert_eq!(version_list(&app), &VersionList::Failed("offline".into()));
+}
+
+#[test]
+fn the_chosen_version_is_written_in_every_copy_and_survives_a_save() {
+  let mut app = playing_app();
+  app.data.playlists = vec![Playlist {
+    id: Some("p".to_string()),
+    tracks: tracks(&["a", "b"]),
+    ..Playlist::default()
+  }];
+  app.data.sidebar_pinned_tracks = tracks(&["a"]);
+  open_versions(&mut app, "a");
+  let effects = ui(
+    &mut app,
+    UiMessage::ChooseVersion(Some("bbbbbbbbbbb".to_string())),
+  );
+  assert_eq!(app.ui.modal, None);
+  assert!(effects.iter().any(|effect| matches!(effect, Effect::ResolveTrack { track, .. } if track.chosen_video() == Some("bbbbbbbbbbb"))), "{effects:?}");
+  let saved: UserData = serde_json::from_str(&serde_json::to_string(&app.data).unwrap()).unwrap();
+  for copy in [
+    &saved.favorites[0],
+    &saved.playlists[0].tracks[0],
+    &saved.history[0],
+    &saved.sidebar_pinned_tracks[0],
+    &app.player.queue[0],
+    app.player.current.as_ref().unwrap(),
+  ] {
+    assert_eq!(copy.chosen_video(), Some("bbbbbbbbbbb"));
+  }
+  assert_eq!(saved.favorites[1].chosen_video(), None);
+
+  // "Automatic" clears it everywhere.
+  let favorite = app.data.favorites[0].clone();
+  ui(
+    &mut app,
+    UiMessage::Track(Box::new(favorite), TrackCommand::ChooseVersion),
+  );
+  ui(&mut app, UiMessage::ChooseVersion(None));
+  assert_eq!(app.data.favorites[0].chosen_video(), None);
+  assert_eq!(app.player.queue[0].chosen_video(), None);
+}
+
+#[test]
+fn choosing_for_another_track_leaves_the_playback_alone() {
+  let mut app = playing_app();
+  let token = app.player.token;
+  open_versions(&mut app, "b");
+  let effects = ui(
+    &mut app,
+    UiMessage::ChooseVersion(Some("bbbbbbbbbbb".to_string())),
+  );
+  assert_eq!(app.player.token, token);
+  assert!(resolved(&effects).is_none());
+  assert_eq!(app.player.queue[1].chosen_video(), Some("bbbbbbbbbbb"));
+}
+
+#[test]
+fn only_an_online_track_outside_soundcloud_offers_another_version() {
+  let mut app = app();
+  app.data.favorites[1].platform = Some("local".to_string());
+  app.data.favorites[2].platform = Some("soundcloud".to_string());
+  app.refresh_orders();
+  for (row, expected) in [(0, true), (1, false), (2, false)] {
+    ui(
+      &mut app,
+      UiMessage::RowMenu(ListId::Favorites, row, Point::ORIGIN),
+    );
+    let menu = app.menu.take().expect("row menu");
+    let offered = menu
+      .items
+      .iter()
+      .any(|item| item.label == "Choose another version");
+    assert_eq!(offered, expected, "row {row}");
+  }
+}
+
+#[test]
+fn a_fresh_copy_of_the_track_plays_the_chosen_version() {
+  let mut app = app();
+  app.data.favorites[1].set_chosen_video(Some("bbbbbbbbbbb"));
+  // A search result or a home card: the same track, without the choice.
+  let effects = ui(
+    &mut app,
+    UiMessage::Track(Box::new(track("b")), TrackCommand::StartRadio),
+  );
+  assert!(effects.iter().any(|effect| matches!(effect, Effect::ResolveTrack { track, .. } if track.chosen_video() == Some("bbbbbbbbbbb"))), "{effects:?}");
 }

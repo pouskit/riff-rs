@@ -4377,7 +4377,7 @@ fn run(effect: Effect, backend: &Arc<Backend>) -> Task<Message> {
           stream::resolve_source(backend, *track, options),
         )
         .await
-        .unwrap_or_else(|_| Err("Stream request timed out".to_string()));
+        .unwrap_or_else(|_| Err("Stream request timed out".into()));
         Message::Player(PlayerMessage::Resolved {
           token,
           start,

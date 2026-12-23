@@ -599,7 +599,7 @@ fn a_failed_resolution_reports_the_entry_to_the_host() {
       token,
       start: Duration::ZERO,
       crossfade: None,
-      result: Err("boom".to_string()),
+      result: Err("boom".into()),
     },
   );
   assert!(has_toast(
@@ -607,6 +607,52 @@ fn a_failed_resolution_reports_the_entry_to_the_host() {
     "Couldn't play this track, waiting for the next one"
   ));
   assert!(effects.contains(&Effect::JamSend(JamOut::Report { uid: 1 })));
+}
+
+#[test]
+fn a_guest_is_told_the_name_of_a_track_not_found_and_waits_for_the_host() {
+  let (mut app, _, _) = guest(&AB, 0, 0, true, Vec::new());
+  let token = app.player.token;
+  let effects = player(
+    &mut app,
+    PlayerMessage::Resolved {
+      token,
+      start: Duration::ZERO,
+      crossfade: None,
+      result: Err(crate::stream::ResolveError::NotFound),
+    },
+  );
+  let name = app
+    .player
+    .current
+    .as_ref()
+    .unwrap()
+    .title_text()
+    .to_string();
+  assert!(has_toast(
+    &effects,
+    &format!("Not found on YouTube Music: {name}")
+  ));
+  assert!(effects.contains(&Effect::JamSend(JamOut::Report { uid: 1 })));
+  assert_eq!(current_id(&app), "a");
+}
+
+#[test]
+fn a_host_skips_a_track_not_found_by_the_normal_path() {
+  let (mut app, _) = host();
+  let first = current_id(&app).to_string();
+  let token = app.player.token;
+  let effects = player(
+    &mut app,
+    PlayerMessage::Resolved {
+      token,
+      start: Duration::ZERO,
+      crossfade: None,
+      result: Err(crate::stream::ResolveError::NotFound),
+    },
+  );
+  assert_ne!(current_id(&app), first);
+  assert!(resolved(&effects).is_some());
 }
 
 #[test]

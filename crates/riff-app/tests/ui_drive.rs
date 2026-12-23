@@ -525,3 +525,54 @@ fn youtube_account() {
   d.advance(SETTLE);
   d.snap("signed-out");
 }
+
+#[test]
+#[ignore]
+fn choose_version() {
+  let mut d = Driver::new("choose_version", drive_app());
+  let title = d.app.data.favorites[1].title_text().to_string();
+  d.click_id("sidebar-settings");
+  d.send(Message::Navigate(riff_app::screens::Screen::Liked));
+  d.advance(SETTLE);
+  d.right_click_text(&title);
+  d.click_text("Choose another version");
+  assert!(
+    d.visible_texts()
+      .iter()
+      .any(|(text, _)| text == "Automatic")
+  );
+  d.snap("versions-loading");
+
+  let reply = |d: &mut Driver| {
+    let found: Vec<serde_json::Value> = ["aaaaaaaaaaa", "bbbbbbbbbbb"]
+      .iter()
+      .enumerate()
+      .map(|(rank, id)| serde_json::json!({ "id": id, "title": format!("Version {rank}"), "artist": "M83", "duration": 243 }))
+      .collect();
+    d.send(Message::Ui(UiMessage::Reply(
+      riff_app::ui::ReplyTag::Versions {
+        token: d.app.ui.versions_token,
+      },
+      Ok(serde_json::json!({ "success": true, "tracks": found })),
+    )));
+  };
+  reply(&mut d);
+  d.snap("versions-found");
+  d.click_id("version-1");
+  assert!(d.app.ui.modal.is_none());
+  assert_eq!(d.app.data.favorites[1].chosen_video(), Some("bbbbbbbbbbb"));
+
+  d.advance(SETTLE);
+  d.right_click_text(&title);
+  d.click_text("Choose another version");
+  reply(&mut d);
+  assert!(
+    d.visible_texts()
+      .iter()
+      .any(|(text, _)| text == "M83 • 4:03 • Current choice"),
+    "the chosen version is marked"
+  );
+  d.snap("versions-marked");
+  d.escape();
+  assert!(d.app.ui.modal.is_none(), "Escape closes the window");
+}
