@@ -1123,25 +1123,7 @@ pub fn player_bar(app: &App) -> Element<'_, Message> {
     })
     .width(Fill)
     .height(bar::HEIGHT)
-    .style(move |_| {
-      if immersive {
-        container::Style::default()
-          .background(Color {
-            a: (panel_alpha * 1.15).min(0.92),
-            ..roles.panel
-          })
-          .border(border::Border {
-            color: Color {
-              a: 0.08,
-              ..roles.on_surface
-            },
-            width: 1.0,
-            ..border::Border::default()
-          })
-      } else {
-        container::Style::default().background(roles.panel)
-      }
-    });
+    .style(move |_| bar_surface(roles, immersive, panel_alpha));
   // Cover center: 36 CSS px from the left line, in the middle of the grid line.
   let center = Point::new(
     bar::PADDING_X + bar::LEFT_PADDING + bar::COVER / 2.0,
@@ -1177,6 +1159,27 @@ pub fn player_bar(app: &App) -> Element<'_, Message> {
     mouse_area(bar).on_press(ui(UiMessage::ExpandPlayer)).into()
   } else {
     bar.into()
+  }
+}
+
+/// Background of the playback bar and of the expanded one: translucent with a thin border in immersive mode.
+fn bar_surface(roles: Roles, immersive: bool, panel_alpha: f32) -> container::Style {
+  if immersive {
+    container::Style::default()
+      .background(Color {
+        a: (panel_alpha * 1.15).min(0.92),
+        ..roles.panel
+      })
+      .border(border::Border {
+        color: Color {
+          a: 0.08,
+          ..roles.on_surface
+        },
+        width: 1.0,
+        ..border::Border::default()
+      })
+  } else {
+    container::Style::default().background(roles.panel)
   }
 }
 
@@ -1270,6 +1273,8 @@ pub fn expanded_bar(app: &App) -> Element<'_, Message> {
     .height(bar::ROW_HEIGHT)
     .into()
   };
+  let immersive = app.immersive_active();
+  let panel_alpha = app.immersive_panel_alpha();
   container(column![meta, lines])
     .padding(Padding {
       right: bar::PADDING_X,
@@ -1277,7 +1282,7 @@ pub fn expanded_bar(app: &App) -> Element<'_, Message> {
       ..Padding::ZERO
     })
     .width(Fill)
-    .style(move |_| container::Style::default().background(roles.panel))
+    .style(move |_| bar_surface(roles, immersive, panel_alpha))
     .into()
 }
 

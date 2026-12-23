@@ -28,10 +28,13 @@ use riff_app::manage::{FolderKind, ManageMessage};
 #[cfg(windows)]
 use riff_app::prefs::SettingsMessage;
 use riff_app::screens::Screen;
+use riff_app::settings::ThemeMode;
 use riff_app::theme::fonts::UiFont;
 use riff_app::ui::{HomeRow, ReplyTag, SearchFilter, TrackCommand, UiMessage};
 use riff_app::user_data::{SavedAlbum, SongMixes, Track};
+use riff_app::visuals::blur;
 use std::path::Path;
+use std::sync::Arc;
 use std::time::Duration;
 
 #[path = "support/drive.rs"]
@@ -1347,4 +1350,71 @@ fn search_results() {
   d.snap("card-hover");
   d.click_id("search-top");
   assert_eq!(d.app.screen, Screen::Artist);
+}
+
+/// Cover in two vertical halves, `side` pixels wide.
+fn two_tone(side: u32, left: [u8; 3], right: [u8; 3]) -> Vec<u8> {
+  let mut rgba = Vec::with_capacity((side * side * 4) as usize);
+  for _ in 0..side {
+    for x in 0..side {
+      let [r, g, b] = if x < side / 2 { left } else { right };
+      rgba.extend_from_slice(&[r, g, b, 255]);
+    }
+  }
+  rgba
+}
+
+/// Gives the current track the immersive canvas of this cover, as the blur worker would, and waits for the fade.
+fn immersive_backdrop(d: &mut Driver, left: [u8; 3], right: [u8; 3]) {
+  const SIDE: u32 = 320;
+  let key = d.app.immersive_bg_key().expect("immersive key");
+  let canvas = blur::compute(SIDE, SIDE, &two_tone(SIDE, left, right), &key).expect("canvas");
+  d.send(Message::BlurReady(key, Some(Arc::new(canvas))));
+  // In the app, the layers follow every message: here the crossfade is started, then ended, by hand.
+  d.app.sync_layers(d.app.now);
+  d.advance(SETTLE);
+  d.app.sync_layers(d.app.now);
+}
+
+/// Full-resolution pixels of the whole window.
+fn pixels(d: &mut Driver, name: &str) -> image::RgbaImage {
+  let path = d.snap_crop(name, Rectangle::with_size(SIZE));
+  image::open(path).expect("snapshot").to_rgba8()
+}
+
+/// Fails on each point whose colour does not follow the backdrop: an opaque fill covers it there. The theme stays the
+/// same, only the canvas changes.
+fn assert_see_through(d: &mut Driver, name: &str, points: &[(f32, f32)]) {
+  immersive_backdrop(d, [220, 30, 30], [220, 30, 30]);
+  let red = pixels(d, &format!("{name}-over-red"));
+  immersive_backdrop(d, [30, 60, 220], [30, 60, 220]);
+  let blue = pixels(d, &format!("{name}-over-blue"));
+  let opaque: Vec<_> = points
+    .iter()
+    .filter(|(x, y)| red.get_pixel(*x as u32, *y as u32) == blue.get_pixel(*x as u32, *y as u32))
+    .collect();
+  assert!(opaque.is_empty(), "{name}: opaque at {opaque:?}");
+}
+
+#[test]
+#[ignore]
+fn immersive_surfaces() {
+  let mut d = Driver::new("immersive_surfaces", drive_app());
+  d.send(Message::SetThemeMode(ThemeMode::Immersive));
+  d.leave();
+  // Page, sidebar, playback bar.
+  assert_see_through(
+    &mut d,
+    "home",
+    &[(800.0, 930.0), (135.0, 700.0), (320.0, 1070.0)],
+  );
+  d.click_id("bar-expand");
+  d.advance(SETTLE);
+  d.hover(NEUTRAL);
+  // Expanded player: its margin, its queue card, its bar.
+  assert_see_through(
+    &mut d,
+    "expanded",
+    &[(20.0, 500.0), (1240.0, 870.0), (400.0, 960.0)],
+  );
 }
