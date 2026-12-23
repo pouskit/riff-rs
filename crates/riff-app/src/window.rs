@@ -10,6 +10,7 @@ use iced::{Element, Fill, Length, Point, Size, mouse};
 use serde::{Deserialize, Serialize};
 use std::fs;
 use std::path::Path;
+use std::time::{Duration, Instant};
 
 pub const MIN_WIDTH: u32 = 800;
 pub const MIN_HEIGHT: u32 = 540;
@@ -27,12 +28,24 @@ pub const MINI_LYRICS_HEIGHT: f32 = 360.0;
 /// Lyrics removed: minimum from `main.js:1291` and fallback height when the previous one is unknown.
 pub const MINI_PLAIN_MIN: Size = Size::new(320.0, 140.0);
 pub const MINI_PLAIN_HEIGHT: f32 = 160.0;
+/// Span after a `maximized?` question during which further changes are gathered into one check.
+/// On macOS the question itself resizes an undecorated window: asking on every change never ends.
+pub const MAXIMIZED_QUERY_DELAY: Duration = Duration::from_millis(300);
+/// Largest share of the screen the window takes at first launch.
+const FIRST_LAUNCH_SCREEN_SHARE: f32 = 0.9;
 const _: () = assert!(
   MINI_SIZE.width >= MINI_MIN.width
     && MINI_SIZE.height >= MINI_MIN.height
     && MINI_MIN.width < MIN_WIDTH as f32
     && MINI_MIN.height < MIN_HEIGHT as f32
 );
+
+fn at_least_minimum(size: Size) -> Size {
+  Size::new(
+    size.width.max(MIN_WIDTH as f32),
+    size.height.max(MIN_HEIGHT as f32),
+  )
+}
 
 /// Window bounds in physical pixels, the unit of the file written by Riff (Tauri).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -57,11 +70,12 @@ impl Default for WindowBounds {
 impl WindowBounds {
   #[must_use]
   pub fn from_logical(position: Point, size: Size, scale: f32) -> Self {
+    let size = at_least_minimum(size);
     Self {
       x: (position.x * scale).round() as i32,
       y: (position.y * scale).round() as i32,
-      width: ((size.width * scale).round() as u32).max(MIN_WIDTH),
-      height: ((size.height * scale).round() as u32).max(MIN_HEIGHT),
+      width: (size.width * scale).round() as u32,
+      height: (size.height * scale).round() as u32,
     }
   }
 
@@ -71,6 +85,13 @@ impl WindowBounds {
       Point::new(self.x as f32 / scale, self.y as f32 / scale),
       Size::new(self.width as f32 / scale, self.height as f32 / scale),
     )
+  }
+
+  /// Logical position and size to give back to the main window, never under its minimum:
+  /// macOS does not apply `min_size` to a requested size.
+  fn restored(self, scale: f32) -> (Point, Size) {
+    let (position, size) = self.to_logical(scale);
+    (position, at_least_minimum(size))
   }
 }
 
@@ -102,7 +123,7 @@ impl PersistedWindowState {
   /// Opening settings. The scale is known only once the window is created: see [`WindowTracker::rescale_for_restore`].
   #[must_use]
   pub fn settings(&self) -> window::Settings {
-    let (position, size) = self.bounds.to_logical(1.0);
+    let (position, size) = self.bounds.restored(1.0);
     window::Settings {
       size,
       position: window::Position::Specific(position),
@@ -141,6 +162,17 @@ pub fn hide_at_creation(settings: &mut window::Settings) -> DeferredMode {
   }
 }
 
+/// What to do with the question `is the window maximized?` after a move or a resize.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MaximizedQuery {
+  Ask,
+  CheckAfter(Duration),
+  Skip,
+}
+
+/// Position, size and scale the question was asked for.
+type Placement = (Option<Point>, Option<Size>, Option<f32>);
+
 /// Tracks the window: keeps the last bounds of the window that is neither maximized nor minimized.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct WindowTracker {
@@ -158,6 +190,11 @@ pub struct WindowTracker {
   pub mini_lyrics: bool,
   /// `preMiniLyricsH`: height from before the lyrics opened.
   pub mini_lyrics_restore: Option<f32>,
+  /// No readable `window-state.json`: the default size is a logical one, fitted to the screen.
+  pub first_launch: bool,
+  /// Last `maximized?` question: what it was asked for, and when.
+  asked: Option<(Placement, Instant)>,
+  check_pending: bool,
 }
 
 /// What compact mode must restore.
@@ -201,6 +238,57 @@ impl WindowTracker {
     let (position, size, scale) = (self.position?, self.size?, self.scale?);
     let visible = position.x > MINIMIZED_POSITION && size.width > 0.0 && size.height > 0.0;
     visible.then(|| WindowBounds::from_logical(position, size, scale))
+  }
+
+  fn placement(&self) -> Placement {
+    (self.position, self.size, self.scale)
+  }
+
+  /// To call after a move or a resize. A placement already asked about is not asked again, and the changes
+  /// that follow a question within [`MAXIMIZED_QUERY_DELAY`] share one check at its end.
+  pub fn maximized_query(&mut self, now: Instant) -> MaximizedQuery {
+    let placement = self.placement();
+    if self.check_pending || self.asked.is_some_and(|(asked, _)| asked == placement) {
+      return MaximizedQuery::Skip;
+    }
+    let wait = self
+      .asked
+      .and_then(|(_, at)| MAXIMIZED_QUERY_DELAY.checked_sub(now.saturating_duration_since(at)));
+    match wait {
+      Some(wait) if !wait.is_zero() => {
+        self.check_pending = true;
+        MaximizedQuery::CheckAfter(wait)
+      }
+      _ => {
+        self.asked = Some((placement, now));
+        MaximizedQuery::Ask
+      }
+    }
+  }
+
+  /// End of the delay. True if the question is to be asked: the window did not come back where it was.
+  pub fn maximized_check(&mut self, now: Instant) -> bool {
+    self.check_pending = false;
+    let placement = self.placement();
+    if self.asked.is_some_and(|(asked, _)| asked == placement) {
+      // The answer may have landed on a passing size: the saved bounds follow the one that stayed.
+      self.maximized_state(self.is_maximized);
+      return false;
+    }
+    self.asked = Some((placement, now));
+    true
+  }
+
+  /// Logical position and size of the first launch: the default size, reduced to fit a smaller screen.
+  pub fn first_launch_bounds(&mut self, screen: Option<Size>) -> (Point, Size) {
+    let (position, mut size) = WindowBounds::default().to_logical(1.0);
+    if let Some(screen) = screen {
+      size.width = size.width.min(screen.width * FIRST_LAUNCH_SCREEN_SHARE);
+      size.height = size.height.min(screen.height * FIRST_LAUNCH_SCREEN_SHARE);
+    }
+    let size = at_least_minimum(size);
+    self.saved.bounds = WindowBounds::from_logical(position, size, self.scale.unwrap_or(1.0));
+    (position, size)
   }
 
   /// Answer to the question `is the window maximized?` asked after a move or a resize.
@@ -258,7 +346,7 @@ impl WindowTracker {
   pub fn leave_mini(&mut self) -> Option<(Point, Size, bool)> {
     let before = self.mini.take()?;
     self.mini_lyrics_restore = None;
-    let (position, size) = before.bounds.to_logical(self.scale.unwrap_or(1.0));
+    let (position, size) = before.bounds.restored(self.scale.unwrap_or(1.0));
     self.saved.bounds = before.bounds;
     self.is_maximized = before.is_maximized;
     Some((position, size, before.is_maximized))
@@ -289,7 +377,7 @@ impl WindowTracker {
   pub fn rescale_for_restore(&mut self, scale: f32) -> Option<(Point, Size)> {
     self.scale = Some(scale);
     let restored = !self.saved.is_maximized && !self.saved.is_full_screen;
-    (restored && (scale - 1.0).abs() > 0.001).then(|| self.saved.bounds.to_logical(scale))
+    (restored && (scale - 1.0).abs() > 0.001).then(|| self.saved.bounds.restored(scale))
   }
 }
 
@@ -453,11 +541,12 @@ mod tests {
 
   #[test]
   fn bounds_round_trip_through_logical_pixels() {
+    // Above the logical minimum at every scale.
     let bounds = WindowBounds {
       x: -1913,
       y: 37,
-      width: 1537,
-      height: 863,
+      width: 2437,
+      height: 1663,
     };
     for scale in [1.0, 1.25, 1.5, 1.75, 2.0, 3.0] {
       let (position, size) = bounds.to_logical(scale);
@@ -486,6 +575,126 @@ mod tests {
   fn from_logical_applies_the_minimum_size_like_riff() {
     let bounds = WindowBounds::from_logical(Point::new(0.0, 0.0), Size::new(100.0, 100.0), 1.0);
     assert_eq!((bounds.width, bounds.height), (MIN_WIDTH, MIN_HEIGHT));
+  }
+
+  #[test]
+  fn the_minimum_size_is_a_logical_one_at_any_scale() {
+    let bounds = WindowBounds::from_logical(Point::new(0.0, 0.0), Size::new(640.0, 400.0), 2.0);
+    assert_eq!((bounds.width, bounds.height), (1600, 1080));
+  }
+
+  #[test]
+  fn a_saved_size_under_the_minimum_is_never_given_back_to_the_window() {
+    let minimum = Size::new(MIN_WIDTH as f32, MIN_HEIGHT as f32);
+    let saved = PersistedWindowState {
+      bounds: WindowBounds {
+        x: 0,
+        y: 0,
+        width: 640,
+        height: 400,
+      },
+      ..Default::default()
+    };
+    assert_eq!(saved.settings().size, minimum);
+    let mut tracker = WindowTracker::new(saved);
+    let (_, size) = tracker.rescale_for_restore(2.0).expect("restore");
+    assert_eq!(size, minimum);
+    tracker.enter_mini();
+    let (_, size, _) = tracker.leave_mini().expect("mode compact");
+    assert_eq!(size, minimum);
+  }
+
+  #[test]
+  fn a_first_launch_keeps_the_fitted_size_as_the_saved_one() {
+    let mut tracker = WindowTracker::new(PersistedWindowState::default());
+    tracker.rescale_for_restore(2.0);
+    tracker.first_launch_bounds(Some(Size::new(1280.0, 720.0)));
+    assert_eq!(
+      tracker.saved.bounds,
+      WindowBounds {
+        x: 200,
+        y: 160,
+        width: 2304,
+        height: 1296
+      }
+    );
+  }
+
+  /// Placement the question is asked for, `ms` after `start`.
+  fn query(tracker: &mut WindowTracker, start: Instant, ms: u64, height: f32) -> MaximizedQuery {
+    tracker.resized(Size::new(1000.0, height));
+    tracker.maximized_query(start + Duration::from_millis(ms))
+  }
+
+  #[test]
+  fn the_resizes_caused_by_the_question_start_nothing() {
+    let start = Instant::now();
+    let mut tracker = tracker();
+    tracker.moved(Point::new(50.0, 60.0));
+    assert_eq!(query(&mut tracker, start, 0, 700.0), MaximizedQuery::Ask);
+    assert_eq!(query(&mut tracker, start, 1, 700.0), MaximizedQuery::Skip);
+    // macOS: the question changes the window style, which resizes it, then puts it back.
+    assert_eq!(
+      query(&mut tracker, start, 10, 672.0),
+      MaximizedQuery::CheckAfter(Duration::from_millis(290))
+    );
+    // The answer lands on the passing size.
+    tracker.maximized_state(false);
+    assert_eq!(query(&mut tracker, start, 11, 700.0), MaximizedQuery::Skip);
+    assert!(!tracker.maximized_check(start + MAXIMIZED_QUERY_DELAY));
+    assert_eq!(tracker.saved.bounds.height, 700);
+    assert_eq!(query(&mut tracker, start, 400, 700.0), MaximizedQuery::Skip);
+  }
+
+  #[test]
+  fn changes_during_the_delay_are_asked_about_once_at_its_end() {
+    let start = Instant::now();
+    let mut tracker = tracker();
+    tracker.moved(Point::new(50.0, 60.0));
+    assert_eq!(query(&mut tracker, start, 0, 700.0), MaximizedQuery::Ask);
+    assert_eq!(
+      query(&mut tracker, start, 100, 750.0),
+      MaximizedQuery::CheckAfter(Duration::from_millis(200))
+    );
+    assert_eq!(query(&mut tracker, start, 200, 800.0), MaximizedQuery::Skip);
+    // Late timer: still a single check.
+    assert_eq!(query(&mut tracker, start, 310, 820.0), MaximizedQuery::Skip);
+    assert!(tracker.maximized_check(start + Duration::from_millis(320)));
+    tracker.maximized_state(false);
+    assert_eq!(tracker.saved.bounds.height, 820);
+    // The check is a question too: it opens its own delay.
+    assert_eq!(
+      query(&mut tracker, start, 330, 792.0),
+      MaximizedQuery::CheckAfter(Duration::from_millis(290))
+    );
+    assert!(tracker.maximized_check(start + Duration::from_millis(620)));
+  }
+
+  #[test]
+  fn a_change_after_the_delay_is_asked_about_at_once() {
+    let start = Instant::now();
+    let mut tracker = tracker();
+    assert_eq!(query(&mut tracker, start, 0, 700.0), MaximizedQuery::Ask);
+    assert_eq!(query(&mut tracker, start, 300, 750.0), MaximizedQuery::Ask);
+    tracker.moved(Point::new(0.0, 0.0));
+    assert_eq!(
+      tracker.maximized_query(start + Duration::from_millis(600)),
+      MaximizedQuery::Ask
+    );
+  }
+
+  #[test]
+  fn a_known_scale_is_asked_about_even_if_nothing_else_changed() {
+    let start = Instant::now();
+    let mut tracker = WindowTracker::new(PersistedWindowState::default());
+    tracker.moved(Point::new(50.0, 60.0));
+    assert_eq!(query(&mut tracker, start, 0, 700.0), MaximizedQuery::Ask);
+    tracker.maximized_state(false);
+    tracker.rescale_for_restore(1.0);
+    assert_eq!(
+      tracker.maximized_query(start + MAXIMIZED_QUERY_DELAY),
+      MaximizedQuery::Ask
+    );
   }
 
   #[test]
