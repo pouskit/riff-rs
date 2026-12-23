@@ -941,7 +941,7 @@ impl App {
     crate::motion::apply_settings(self.settings.reduce_motion, self.settings.perf_mode);
     self.data = data;
     self.drop_pending_mixes();
-    self.player.shuffle = self.data.shuffle;
+    self.set_player_shuffle(self.data.shuffle);
     self.player.scope = None;
     self.player.repeat = self.data.repeat;
     self.player.crossfade = self.data.crossfade;

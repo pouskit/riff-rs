@@ -1,5 +1,6 @@
 //! Playback queue and transport, no I/O (`playTrack`, `playNext`, `playPrev`, audio element events).
 
+use crate::track_sort;
 use crate::user_data::Track;
 use std::collections::HashSet;
 use std::time::Duration;
@@ -59,17 +60,30 @@ pub struct PositionTriggers {
   pub prepare_next: bool,
 }
 
+/// What goes with each place of the queue.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Place {
+  /// Place in the order before the shuffle; only meaningful in shuffle.
+  rank: u32,
+  /// Added by hand.
+  manual: bool,
+}
+
 /// Queue and transport state.
 #[derive(Debug, Clone, PartialEq)]
 pub struct PlayerState {
+  /// Always in the order it plays.
   pub queue: Vec<Track>,
   /// `queueIndex`: `None` if no queue track is playing.
   pub index: Option<usize>,
   pub queue_history: Vec<usize>,
-  /// Places of the queue already heard in the current shuffle round. Session only.
-  round: HashSet<usize>,
+  /// Parallel to `queue`.
+  places: Vec<Place>,
+  /// Reorder of the queue not yet taken by [`PlayerState::take_reorder`]: `reordered[new] = old`.
+  reordered: Option<Vec<usize>>,
   pub play_history: Vec<Track>,
   pub current: Option<Track>,
+  /// Read only outside this type: see [`PlayerState::set_shuffle`].
   pub shuffle: bool,
   pub repeat: bool,
   /// `isRadioQueue`.
@@ -105,6 +119,8 @@ pub struct PlayerState {
   unplayable: bool,
   crossfade_triggered: bool,
   prepared: bool,
+  /// Track preloaded for the current one.
+  preloaded: Option<Track>,
   rng: u64,
 }
 
@@ -115,7 +131,8 @@ impl PlayerState {
       queue: Vec::new(),
       index: None,
       queue_history: Vec::new(),
-      round: HashSet::new(),
+      places: Vec::new(),
+      reordered: None,
       play_history: Vec::new(),
       current: None,
       shuffle: false,
@@ -138,12 +155,13 @@ impl PlayerState {
       unplayable: false,
       crossfade_triggered: false,
       prepared: false,
+      preloaded: None,
       rng: seed | 1,
     }
   }
 
   /// xorshift generator: `update` stays pure and tests reproducible.
-  fn random_below(&mut self, bound: usize) -> usize {
+  pub(crate) fn random_below(&mut self, bound: usize) -> usize {
     self.rng ^= self.rng << 13;
     self.rng ^= self.rng >> 7;
     self.rng ^= self.rng << 17;
@@ -159,7 +177,6 @@ impl PlayerState {
   }
 
   fn record_played(&mut self, index: usize) {
-    self.round.insert(index);
     if self.queue_history.last() != Some(&index) {
       self.queue_history.push(index);
     }
@@ -168,21 +185,234 @@ impl PlayerState {
     }
   }
 
-  /// The queue was replaced: `index` is all that was heard of it.
-  pub fn reset_places(&mut self, index: Option<usize>) {
+  /// `index` is all that was heard of the queue.
+  fn reset_places(&mut self, index: Option<usize>) {
     self.index = index;
     self.queue_history = index.into_iter().collect();
-    self.round = index.into_iter().collect();
   }
 
-  /// `count` tracks were inserted at `at`.
-  pub fn shift_places(&mut self, at: usize, count: usize) {
+  /// A queue whose length was changed without these methods gets its missing places back.
+  fn repair(&mut self) {
+    let len = self.queue.len();
+    if self.places.len() == len {
+      return;
+    }
+    self.places.truncate(len);
+    let mut rank = self.rank_after_all();
+    self.places.resize_with(len, || {
+      let place = Place {
+        rank,
+        manual: false,
+      };
+      rank = rank.saturating_add(1);
+      place
+    });
+  }
+
+  fn rank_after_all(&self) -> u32 {
+    self
+      .places
+      .iter()
+      .map(|place| place.rank)
+      .max()
+      .map_or(0, |max| max.saturating_add(1))
+  }
+
+  /// A new queue: its order is the original one, nothing in it was added by hand.
+  fn reset_order(&mut self) {
+    self.places.clear();
+    self.reordered = None;
+    self.repair();
+  }
+
+  /// First place after the current track.
+  fn after_current(&self) -> usize {
+    self
+      .index
+      .map_or(0, |index| index.saturating_add(1))
+      .min(self.queue.len())
+  }
+
+  /// Tracks added by hand still waiting: the run that follows the current track.
+  #[must_use]
+  pub fn pending_manual(&self) -> usize {
+    self
+      .places
+      .iter()
+      .skip(self.after_current())
+      .take_while(|place| place.manual)
+      .count()
+  }
+
+  /// Rearranges the queue: `order[new] = old`, a permutation. Index and history follow.
+  fn reorder(&mut self, order: Vec<usize>) {
+    if order.iter().copied().eq(0..self.queue.len()) {
+      return;
+    }
+    let mut new_of = vec![0; self.queue.len()];
+    for (new, &old) in order.iter().enumerate() {
+      if let Some(slot) = new_of.get_mut(old) {
+        *slot = new;
+      }
+    }
+    let mut tracks: Vec<Option<Track>> = std::mem::take(&mut self.queue)
+      .into_iter()
+      .map(Some)
+      .collect();
+    self.queue = order
+      .iter()
+      .filter_map(|&old| tracks.get_mut(old)?.take())
+      .collect();
+    self.places = order
+      .iter()
+      .filter_map(|&old| self.places.get(old).copied())
+      .collect();
+    self.index = self.index.and_then(|old| new_of.get(old).copied());
+    self.queue_history = self
+      .queue_history
+      .iter()
+      .filter_map(|&old| new_of.get(old).copied())
+      .collect();
+    self.reordered = Some(match self.reordered.take() {
+      Some(before) if before.len() == order.len() => order
+        .iter()
+        .filter_map(|&old| before.get(old).copied())
+        .collect(),
+      _ => order,
+    });
+  }
+
+  /// The reorder of the queue since the last call, for what runs parallel to it: `order[new] = old`.
+  pub fn take_reorder(&mut self) -> Option<Vec<usize>> {
+    self.reordered.take()
+  }
+
+  #[must_use]
+  pub const fn has_reorder(&self) -> bool {
+    self.reordered.is_some()
+  }
+
+  /// On: what was heard stays in front, then the current track, the tracks added by hand, and the rest
+  /// mixed. Off: back to the original order.
+  pub fn set_shuffle(&mut self, on: bool) {
+    if self.shuffle == on {
+      return;
+    }
+    self.shuffle = on;
+    self.repair();
+    let len = self.queue.len();
+    if !on {
+      let mut order: Vec<usize> = (0..len).collect();
+      order.sort_by_key(|&at| self.places.get(at).map(|place| place.rank));
+      self.reorder(order);
+      return;
+    }
+    for (rank, place) in (0..).zip(&mut self.places) {
+      place.rank = rank;
+    }
+    let current = self.index.filter(|&index| index < len);
+    let heard: HashSet<usize> = self.queue_history.iter().copied().collect();
+    let start = self.after_current();
+    let waiting = start..start + self.pending_manual();
+    let mut order: Vec<usize> = (0..len)
+      .filter(|at| heard.contains(at) && current != Some(*at))
+      .collect();
+    order.extend(current);
+    order.extend(waiting.clone().filter(|at| !heard.contains(at)));
+    let mut rest: Vec<usize> = (0..len)
+      .filter(|at| !heard.contains(at) && current != Some(*at) && !waiting.contains(at))
+      .collect();
+    self.shuffle_list(&mut rest);
+    order.extend(rest);
+    self.reorder(order);
+  }
+
+  /// Jam guest: shows the host's shuffle, the order comes with the host's queue.
+  pub fn mirror_shuffle(&mut self, on: bool) {
+    self.shuffle = on;
+  }
+
+  /// Jam guest: the host's queue replaces this one.
+  pub fn mirror_queue(&mut self, queue: Vec<Track>, index: Option<usize>) {
+    self.queue = queue;
+    self.reset_order();
+    self.reset_places(index);
+  }
+
+  fn insert(&mut self, at: usize, tracks: Vec<Track>, manual: bool) -> usize {
+    self.repair();
+    let len = self.queue.len();
+    let at = at.min(len);
+    let count = tracks.len();
+    // At the end, a track of the list is also last in the original order; an insertion, or an addition by
+    // hand, follows the track before it, so that it stays there when the shuffle is turned off.
+    let first = if at == len && !manual {
+      self.rank_after_all()
+    } else {
+      at.checked_sub(1)
+        .and_then(|before| self.places.get(before))
+        .map_or(0, |place| place.rank.saturating_add(1))
+    };
+    let added = u32::try_from(count).unwrap_or(u32::MAX);
+    for place in &mut self.places {
+      if place.rank >= first {
+        place.rank = place.rank.saturating_add(added);
+      }
+    }
+    self.places.splice(
+      at..at,
+      (0..added).map(|offset| Place {
+        rank: first.saturating_add(offset),
+        manual,
+      }),
+    );
+    self.queue.splice(at..at, tracks);
     let shift = |index: usize| if index >= at { index + count } else { index };
     self.index = self.index.map(shift);
     for index in &mut self.queue_history {
       *index = shift(*index);
     }
-    self.round = self.round.iter().copied().map(shift).collect();
+    at
+  }
+
+  /// Tracks inserted at `at`. Returns where they went.
+  pub fn insert_at(&mut self, at: usize, tracks: Vec<Track>) -> usize {
+    self.insert(at, tracks, false)
+  }
+
+  /// `Play next`: right after the current track.
+  pub fn insert_next(&mut self, tracks: Vec<Track>) -> usize {
+    self.insert(self.after_current(), tracks, true)
+  }
+
+  /// `Add to queue`: after the tracks already added by hand and still waiting.
+  pub fn enqueue(&mut self, tracks: Vec<Track>) -> usize {
+    self.repair();
+    self.insert(self.after_current() + self.pending_manual(), tracks, true)
+  }
+
+  /// Tracks added at the end, as they are.
+  pub fn append(&mut self, tracks: Vec<Track>) {
+    self.insert(self.queue.len(), tracks, false);
+  }
+
+  /// A page of radio or autoplay, added at the end: in shuffle, mixed within itself.
+  pub fn append_page(&mut self, tracks: Vec<Track>) {
+    let start = self.queue.len();
+    self.append(tracks);
+    if self.shuffle {
+      self.mix_from(start);
+    }
+  }
+
+  /// Mixes the places from `start` on, which neither the index nor the history point to.
+  fn mix_from(&mut self, start: usize) {
+    self.repair();
+    for index in (start.saturating_add(1)..self.queue.len()).rev() {
+      let other = start + self.random_below(index - start + 1);
+      self.queue.swap(index, other);
+      self.places.swap(index, other);
+    }
   }
 
   fn push_play_history(&mut self, track: Track) {
@@ -218,6 +448,7 @@ impl PlayerState {
     self.crossfade_triggered = false;
     self.crossfade_pending = false;
     self.prepared = false;
+    self.preloaded = None;
   }
 
   /// `playTrack` with a list: the list becomes the queue.
@@ -241,7 +472,15 @@ impl PlayerState {
       self.queue.insert(0, track);
       0
     });
+    self.reset_order();
     self.reset_places(Some(index));
+    if self.shuffle {
+      let mut order: Vec<usize> = (0..self.queue.len()).filter(|&at| at != index).collect();
+      self.shuffle_list(&mut order);
+      order.insert(0, index);
+      self.reorder(order);
+      self.reordered = None;
+    }
   }
 
   /// `playTrack` without a list: the track joins the queue if it is not there.
@@ -252,8 +491,13 @@ impl PlayerState {
       .iter()
       .position(|at| at.is_same(&track, platform))
       .unwrap_or_else(|| {
-        self.queue.push(track);
-        self.queue.len() - 1
+        // In shuffle, right after the current track: what is left to hear stays ahead.
+        let at = if self.shuffle {
+          self.after_current()
+        } else {
+          self.queue.len()
+        };
+        self.insert_at(at, vec![track])
       });
     self.index = Some(index);
     self.record_played(index);
@@ -314,65 +558,52 @@ impl PlayerState {
     self.advance(blocked)
   }
 
-  /// Continuation of `playNext` without filling the queue: shuffle (every track once per round), else the next track, else back to the start.
+  /// Continuation of `playNext` without filling the queue: the next track that is not blocked, else back to
+  /// the start, mixed again in shuffle.
   pub fn advance(&mut self, blocked: &dyn Fn(&Track) -> bool) -> NextStep {
-    if self.queue.is_empty() {
-      return NextStep::Nothing;
-    }
-    if self.shuffle {
-      let eligible: Vec<usize> = (0..self.queue.len())
-        .filter(|&index| !blocked(&self.queue[index]))
-        .collect();
-      if eligible.is_empty() {
-        return NextStep::Nothing;
-      }
-      let keep = (eligible.len() / 2).max(1);
-      let mut left = eligible.clone();
-      left.retain(|index| !self.round.contains(index));
-      if left.is_empty() {
-        self.round.clear();
-        left = eligible;
-      }
-      // Over two rounds, the end of the first does not come back at the start of the second.
-      let recent = &self.queue_history[self.queue_history.len().saturating_sub(keep)..];
-      let pool: Vec<usize> = left
-        .iter()
-        .copied()
-        .filter(|index| !recent.contains(index))
-        .collect();
-      let candidates = if pool.is_empty() { &left } else { &pool };
-      let pick = candidates[self.random_below(candidates.len())];
-      return self
-        .play_index(pick)
-        .map_or(NextStep::Nothing, |track| NextStep::Play(Box::new(track)));
-    }
-    let len = self.queue.len();
-    let mut next = self.index.map_or(0, |index| index + 1);
-    let mut attempts = 0;
-    while attempts < len {
-      if next >= len {
-        if self.my_wave {
-          return NextStep::Nothing;
-        }
-        next = 0;
-      }
-      if !blocked(&self.queue[next]) {
-        break;
-      }
-      next += 1;
-      attempts += 1;
+    self.repair();
+    if let Some(next) = self.playable_from(self.after_current(), blocked) {
+      return self.play_at(next);
     }
     // Everything is blocked: a blocked track is not restarted.
-    if len > 0 && attempts >= len {
+    if self.my_wave || self.playable_from(0, blocked).is_none() {
       return NextStep::Nothing;
     }
-    let next = if next >= len { 0 } else { next };
+    self.new_round();
     self
-      .play_index(next)
-      .map_or(NextStep::Nothing, |track| NextStep::Play(Box::new(track)))
+      .playable_from(0, blocked)
+      .map_or(NextStep::Nothing, |first| self.play_at(first))
   }
 
-  /// The next `next` will be a shuffle draw (not a radio top-up).
+  fn playable_from(&self, start: usize, blocked: &dyn Fn(&Track) -> bool) -> Option<usize> {
+    self
+      .queue
+      .iter()
+      .enumerate()
+      .skip(start)
+      .find(|(_, track)| !blocked(track))
+      .map(|(index, _)| index)
+  }
+
+  /// The queue starts over. In shuffle, mixed again with the recent half staying in the last half, so no
+  /// track comes back before half of the queue.
+  fn new_round(&mut self) {
+    self.queue_history.clear();
+    for place in &mut self.places {
+      place.manual = false;
+    }
+    if !self.shuffle {
+      return;
+    }
+    let len = self.queue.len();
+    let mut order: Vec<usize> = (0..len).collect();
+    let (older, recent) = order.split_at_mut(len - len / 2);
+    self.shuffle_list(older);
+    self.shuffle_list(recent);
+    self.reorder(order);
+  }
+
+  /// The next `next` goes through the shuffled queue (not a radio top-up).
   #[must_use]
   pub fn shuffle_applies(&self) -> bool {
     self.shuffle && !self.queue.is_empty() && !(self.radio && self.at_end())
@@ -385,6 +616,27 @@ impl PlayerState {
       .map_or(NextStep::Nothing, |track| NextStep::Play(Box::new(track)))
   }
 
+  /// Plays track `index`, chosen by a shuffle plugin: in shuffle it moves right after the current track,
+  /// so that what was heard stays in front.
+  pub fn play_picked(&mut self, index: usize) -> NextStep {
+    self.repair();
+    let len = self.queue.len();
+    let to = self.index.map_or(0, |current| {
+      if index > current {
+        current + 1
+      } else {
+        current
+      }
+    });
+    if !self.shuffle || index == to || index >= len || to >= len {
+      return self.play_at(index);
+    }
+    let mut order: Vec<usize> = (0..len).collect();
+    track_sort::move_item(&mut order, index, to);
+    self.reorder(order);
+    self.play_at(to)
+  }
+
   /// Track imposed by the jam host: the queue does not change, `index` is its place in the queue.
   pub fn play_external(&mut self, track: Track, index: Option<usize>) {
     self.start(track, false);
@@ -395,11 +647,70 @@ impl PlayerState {
   pub fn restore(&mut self, queue: Vec<Track>, index: Option<usize>, current: Option<Track>) {
     self.reset_places(index.filter(|&index| index < queue.len()));
     self.queue = queue;
+    self.reset_order();
     self.play_history.clear();
     self.current = current;
     self.loading = false;
     self.token += 1;
     self.track_gen += 1;
+  }
+
+  /// What was saved of the restored queue beside its tracks. `ranks` and `manual` come from a file: what
+  /// does not fit the queue is ignored. `true`: without ranks to trust, what follows was mixed again.
+  pub fn restore_order(&mut self, shuffle: bool, ranks: &[u32], manual: usize) -> bool {
+    self.repair();
+    self.shuffle = shuffle;
+    let len = self.queue.len();
+    let start = self.after_current();
+    if manual <= len - start {
+      for place in self.places.iter_mut().skip(start).take(manual) {
+        place.manual = true;
+      }
+    }
+    if !shuffle {
+      return false;
+    }
+    let mut seen = vec![false; len];
+    let trusted = ranks.len() == len
+      && ranks.iter().all(|&rank| {
+        usize::try_from(rank)
+          .ok()
+          .and_then(|rank| seen.get_mut(rank))
+          .is_some_and(|taken| !std::mem::replace(taken, true))
+      });
+    if trusted {
+      for (place, &rank) in self.places.iter_mut().zip(ranks) {
+        place.rank = rank;
+      }
+      return false;
+    }
+    let rest = start + self.pending_manual();
+    self.mix_from(rest);
+    rest + 1 < len
+  }
+
+  /// Ranks of the places `start..end`, for [`PlayerState::saved_ranks`] and change detection.
+  pub fn ranks(&self, start: usize, end: usize) -> impl Iterator<Item = u32> {
+    self
+      .places
+      .iter()
+      .take(end)
+      .skip(start)
+      .map(|place| place.rank)
+  }
+
+  /// Original order of the places `start..end`, numbered from 0.
+  #[must_use]
+  pub fn saved_ranks(&self, start: usize, end: usize) -> Vec<u32> {
+    let mut by_rank: Vec<(u32, usize)> = self.ranks(start, end).zip(0..).collect();
+    by_rank.sort_unstable();
+    let mut saved = vec![0; by_rank.len()];
+    for (rank, (_, at)) in (0..).zip(by_rank) {
+      if let Some(slot) = saved.get_mut(at) {
+        *slot = rank;
+      }
+    }
+    saved
   }
 
   /// Restarts the current track under a new token. `false` without a track.
@@ -431,12 +742,10 @@ impl PlayerState {
       return NextStep::Nothing;
     }
     let start = self.queue.len();
-    self.queue.extend(found);
+    self.append_page(found);
     self.radio = true;
     self.radio_gen = self.radio_gen.wrapping_add(1);
-    self
-      .play_index(start)
-      .map_or(NextStep::Nothing, |track| NextStep::Play(Box::new(track)))
+    self.play_at(start)
   }
 
   /// `playPrev`.
@@ -498,7 +807,6 @@ impl PlayerState {
     self.start(track.clone(), false);
     self.index = Some(previous);
     self.queue_history = vec![previous];
-    self.round.insert(previous);
     PrevStep::Play(Box::new(track))
   }
 
@@ -574,13 +882,41 @@ impl PlayerState {
     triggers
   }
 
-  /// The track that follows, for preloading. `None` in shuffle: the draw is not done yet.
+  /// The track [`PlayerState::advance`] will play; `None` at the end of the queue, where it is not known.
   #[must_use]
-  pub fn upcoming(&self) -> Option<&Track> {
-    if self.shuffle {
+  pub fn upcoming(&self, blocked: &dyn Fn(&Track) -> bool) -> Option<&Track> {
+    self
+      .queue
+      .iter()
+      .skip(self.after_current())
+      .find(|track| !blocked(track))
+  }
+
+  /// The track to preload now: the upcoming one once the preparation point is passed, then again each time
+  /// another one takes its place.
+  pub fn preload(&mut self, blocked: &dyn Fn(&Track) -> bool) -> Option<Track> {
+    if !self.prepared {
       return None;
     }
-    self.queue.get(self.index? + 1)
+    let key = |track: &Track| {
+      (
+        track.id.clone(),
+        track.url.clone(),
+        track.path.clone(),
+        track.platform.clone(),
+      )
+    };
+    let next = self.upcoming(blocked)?;
+    if self
+      .preloaded
+      .as_ref()
+      .is_some_and(|done| key(done) == key(next))
+    {
+      return None;
+    }
+    let next = next.clone();
+    self.preloaded = Some(next.clone());
+    Some(next)
   }
 
   /// Should autoplay be prepared (`maybePrepareAutoplay`)?
@@ -597,6 +933,7 @@ impl PlayerState {
 
   /// `removeQueueTracks`.
   pub fn remove_from_queue(&mut self, indices: &[usize]) {
+    self.repair();
     let mut removed: Vec<usize> = indices
       .iter()
       .copied()
@@ -621,28 +958,51 @@ impl PlayerState {
       .iter()
       .filter_map(|&index| remap(index))
       .collect();
-    self.round = self
-      .round
-      .iter()
-      .filter_map(|&index| remap(index))
-      .collect();
     let mut position = 0;
     self.queue.retain(|_| {
       let keep = !removed.contains(&position);
       position += 1;
       keep
     });
+    let mut position = 0;
+    self.places.retain(|_| {
+      let keep = !removed.contains(&position);
+      position += 1;
+      keep
+    });
   }
 
-  /// Drag and drop in the queue (`renderQueueView`).
+  /// Drag and drop in the queue (`renderQueueView`). A track dropped among those added by hand and still
+  /// waiting becomes one of them, a track taken out of them no longer is.
   pub fn move_in_queue(&mut self, from: usize, to: usize) {
-    if crate::track_sort::move_item(&mut self.queue, from, to) {
-      let remap = |index: usize| crate::track_sort::remap_after_move(index, from, to);
-      self.index = self.index.map(remap);
-      for index in &mut self.queue_history {
-        *index = remap(*index);
-      }
-      self.round = self.round.iter().copied().map(remap).collect();
+    self.repair();
+    let start = self.after_current();
+    let was_waiting = (start..start + self.pending_manual()).contains(&from);
+    if !track_sort::move_item(&mut self.queue, from, to) {
+      return;
+    }
+    track_sort::move_item(&mut self.places, from, to);
+    let remap = |index: usize| track_sort::remap_after_move(index, from, to);
+    self.index = self.index.map(remap);
+    for index in &mut self.queue_history {
+      *index = remap(*index);
+    }
+    if self.index == Some(to) {
+      return;
+    }
+    let start = self.after_current();
+    let others = self
+      .places
+      .iter()
+      .enumerate()
+      .skip(start)
+      .filter(|&(at, _)| at != to)
+      .take_while(|(_, place)| place.manual)
+      .count();
+    // Right after the last of them, only one that already was among them stays.
+    let end = start + others + usize::from(was_waiting);
+    if let Some(place) = self.places.get_mut(to) {
+      place.manual = (start..end).contains(&to);
     }
   }
 
@@ -650,6 +1010,7 @@ impl PlayerState {
   pub fn clear_queue(&mut self) {
     self.stop_radio();
     self.queue.clear();
+    self.reset_order();
     self.reset_places(None);
   }
 }
@@ -775,66 +1136,61 @@ mod tests {
   #[test]
   fn shuffle_never_repeats_immediately() {
     let mut player = playing(&["a", "b", "c", "d", "e", "f"], 0);
-    player.shuffle = true;
-    let mut last = 0;
-    for _ in 0..500 {
-      player.next(&none, true);
-      let index = player.index.unwrap();
-      assert_ne!(index, last);
-      last = index;
+    player.set_shuffle(true);
+    let mut last = "a".to_string();
+    for id in drawn(&mut player, 500) {
+      assert_ne!(id, last);
+      last = id;
     }
   }
 
   #[test]
   fn shuffle_avoids_the_recent_half_of_the_queue() {
     let mut player = playing(&["a", "b", "c", "d"], 0);
-    player.shuffle = true;
+    player.set_shuffle(true);
+    let mut heard = vec!["a".to_string()];
     for _ in 0..200 {
-      let recent: Vec<usize> = player.queue_history.iter().rev().take(2).copied().collect();
-      player.next(&none, true);
-      assert!(
-        !recent.contains(&player.index.unwrap()),
-        "{recent:?} {:?}",
-        player.index
-      );
+      let next = played(&player.next(&none, true)).to_string();
+      let recent: Vec<&String> = heard.iter().rev().take(2).collect();
+      assert!(!recent.contains(&&next), "{recent:?} {next}");
+      heard.push(next);
     }
   }
 
-  /// Places played by `count` calls to `next`.
-  fn drawn(player: &mut PlayerState, count: usize) -> Vec<usize> {
+  /// Tracks played by `count` calls to `next`.
+  fn drawn(player: &mut PlayerState, count: usize) -> Vec<String> {
     (0..count)
-      .map(|_| {
-        player.next(&none, true);
-        player.index.unwrap()
-      })
+      .map(|_| played(&player.next(&none, true)).to_string())
       .collect()
+  }
+
+  fn numbered(count: usize) -> Vec<String> {
+    (0..count).map(|n| format!("{n:02}")).collect()
   }
 
   #[test]
   fn shuffle_plays_every_track_once_before_any_again() {
-    let ids: Vec<String> = (0..30).map(|n| n.to_string()).collect();
-    let ids: Vec<&str> = ids.iter().map(String::as_str).collect();
-    let mut player = playing(&ids, 7);
-    player.shuffle = true;
+    let ids = numbered(30);
+    let names: Vec<&str> = ids.iter().map(String::as_str).collect();
+    let mut player = playing(&names, 7);
+    player.set_shuffle(true);
     let mut round = drawn(&mut player, 29);
-    round.push(7);
-    round.sort_unstable();
-    assert_eq!(round, (0..30).collect::<Vec<_>>());
+    round.push("07".to_string());
+    round.sort();
+    assert_eq!(round, ids);
     for _ in 0..5 {
       let mut round = drawn(&mut player, 30);
-      round.sort_unstable();
-      assert_eq!(round, (0..30).collect::<Vec<_>>());
+      round.sort();
+      assert_eq!(round, ids);
     }
   }
 
   #[test]
   fn a_shuffle_round_follows_the_changes_of_the_queue() {
     let mut player = playing(&["a", "b", "c", "d", "e", "f"], 0);
-    player.shuffle = true;
+    player.set_shuffle(true);
     let mut heard = vec!["a".to_string()];
-    for _ in 0..2 {
-      heard.push(played(&player.next(&none, true)).to_string());
-    }
+    heard.extend(drawn(&mut player, 2));
     player.move_in_queue(0, 5);
     let gone = player
       .queue
@@ -842,9 +1198,7 @@ mod tests {
       .position(|t| t.id.as_deref() == Some("a"));
     player.remove_from_queue(&[gone.unwrap()]);
     player.queue.push(track("g"));
-    for _ in 0..4 {
-      heard.push(played(&player.next(&none, true)).to_string());
-    }
+    heard.extend(drawn(&mut player, 4));
     heard.sort();
     assert_eq!(heard, ["a", "b", "c", "d", "e", "f", "g"]);
   }
@@ -852,18 +1206,18 @@ mod tests {
   #[test]
   fn a_new_list_starts_a_new_shuffle_round() {
     let mut player = playing(&["a", "b", "c"], 0);
-    player.shuffle = true;
+    player.set_shuffle(true);
     drawn(&mut player, 2);
     player.play_list(track("d"), tracks(&["d", "e", "f"]), 0, "youtube");
     let mut round = drawn(&mut player, 2);
-    round.sort_unstable();
-    assert_eq!(round, [1, 2]);
+    round.sort();
+    assert_eq!(round, ["e", "f"]);
   }
 
   #[test]
   fn shuffle_does_not_ask_for_autoplay_and_skips_blocked_tracks() {
     let mut player = playing(&["a", "b", "c"], 2);
-    player.shuffle = true;
+    player.set_shuffle(true);
     let blocked = |t: &Track| t.id.as_deref() == Some("a");
     assert_eq!(played(&player.next(&blocked, true)), "b");
   }
@@ -871,14 +1225,14 @@ mod tests {
   #[test]
   fn shuffle_with_only_blocked_tracks_does_nothing() {
     let mut player = playing(&["a"], 0);
-    player.shuffle = true;
+    player.set_shuffle(true);
     assert_eq!(player.next(&|_| true, true), NextStep::Nothing);
   }
 
   #[test]
   fn shuffle_with_a_single_track_plays_it_again() {
     let mut player = playing(&["a"], 0);
-    player.shuffle = true;
+    player.set_shuffle(true);
     assert_eq!(played(&player.next(&none, true)), "a");
   }
 
@@ -1099,7 +1453,7 @@ mod tests {
     assert!(!at(&mut player, 5));
     assert!(at(&mut player, 6));
     assert!(!at(&mut player, 7));
-    assert_eq!(player.upcoming().unwrap().id.as_deref(), Some("b"));
+    assert_eq!(player.upcoming(&none).unwrap().id.as_deref(), Some("b"));
   }
 
   #[test]
@@ -1185,5 +1539,225 @@ mod tests {
     assert_eq!(player.index, None);
     assert!(!player.radio);
     assert!(player.current.is_some());
+  }
+
+  fn queue_ids(player: &PlayerState) -> Vec<&str> {
+    player
+      .queue
+      .iter()
+      .map(|track| track.id.as_deref().unwrap())
+      .collect()
+  }
+
+  const EIGHT: [&str; 8] = ["a", "b", "c", "d", "e", "f", "g", "h"];
+
+  #[test]
+  fn upcoming_is_always_what_plays_next_over_several_rounds_with_blocked_tracks() {
+    let blocked = |t: &Track| matches!(t.id.as_deref(), Some("b" | "f"));
+    for shuffle in [false, true] {
+      let mut player = playing(&EIGHT, 0);
+      player.set_shuffle(shuffle);
+      let mut unknown = 0;
+      for _ in 0..60 {
+        let expected = player.upcoming(&blocked).map(|t| t.id.clone().unwrap());
+        let next = played(&player.next(&blocked, false)).to_string();
+        match expected {
+          Some(expected) => assert_eq!(next, expected),
+          None => unknown += 1,
+        }
+      }
+      assert!(
+        (8..=10).contains(&unknown),
+        "only the ends of rounds: {unknown}"
+      );
+    }
+  }
+
+  #[test]
+  fn shuffle_on_then_off_gives_back_the_order_around_the_same_track() {
+    let mut player = playing(&EIGHT, 3);
+    player.set_shuffle(true);
+    assert_eq!(player.index, Some(0));
+    assert_eq!(player.queue[0].id.as_deref(), Some("d"));
+    assert_ne!(queue_ids(&player)[1..], ["a", "b", "c", "e", "f", "g", "h"]);
+    player.set_shuffle(false);
+    assert_eq!(queue_ids(&player), EIGHT);
+    assert_eq!(player.index, Some(3));
+    assert_eq!(player.queue_history, [3]);
+  }
+
+  #[test]
+  fn shuffle_turned_on_midway_keeps_the_heard_tracks_behind() {
+    let mut player = playing(&EIGHT, 2);
+    drawn(&mut player, 2);
+    player.set_shuffle(true);
+    assert_eq!(queue_ids(&player)[..3], ["c", "d", "e"]);
+    assert_eq!(player.index, Some(2));
+    let mut rest = drawn(&mut player, 5);
+    rest.sort();
+    assert_eq!(rest, ["a", "b", "f", "g", "h"]);
+  }
+
+  #[test]
+  fn added_tracks_play_in_their_order_before_the_rest_and_play_next_goes_first() {
+    for shuffle in [false, true] {
+      let mut player = playing(&EIGHT, 0);
+      player.set_shuffle(shuffle);
+      player.enqueue(tracks(&["q"]));
+      player.enqueue(tracks(&["r", "s"]));
+      player.insert_next(tracks(&["n"]));
+      assert_eq!(player.pending_manual(), 4);
+      assert_eq!(drawn(&mut player, 4), ["n", "q", "r", "s"]);
+      assert_eq!(player.pending_manual(), 0);
+      player.enqueue(tracks(&["t"]));
+      assert_eq!(drawn(&mut player, 1), ["t"]);
+    }
+  }
+
+  #[test]
+  fn additions_waiting_when_the_shuffle_changes_still_come_first() {
+    let mut player = playing(&EIGHT, 1);
+    player.enqueue(tracks(&["q", "r"]));
+    player.set_shuffle(true);
+    assert_eq!(queue_ids(&player)[..3], ["b", "q", "r"]);
+    player.insert_next(tracks(&["n"]));
+    player.enqueue(tracks(&["s"]));
+    player.set_shuffle(false);
+    assert_eq!(
+      queue_ids(&player),
+      ["a", "b", "n", "q", "r", "s", "c", "d", "e", "f", "g", "h"]
+    );
+    assert_eq!(player.index, Some(1));
+  }
+
+  #[test]
+  fn an_added_track_can_be_removed_or_moved_in_and_out_of_the_additions() {
+    let mut player = playing(&["a", "b", "c", "d"], 0);
+    player.enqueue(tracks(&["q", "r", "s"]));
+    player.remove_from_queue(&[2]);
+    assert_eq!(player.pending_manual(), 2);
+    // Reordered among themselves: both stay additions.
+    player.move_in_queue(1, 2);
+    assert_eq!(player.pending_manual(), 2);
+    // A track of the list dropped among them joins them.
+    player.move_in_queue(3, 2);
+    assert_eq!(queue_ids(&player), ["a", "s", "b", "q", "c", "d"]);
+    assert_eq!(player.pending_manual(), 3);
+    // Taken out, it is no longer one of them, even when brought back after them.
+    player.move_in_queue(1, 5);
+    assert_eq!(player.pending_manual(), 2);
+    player.enqueue(tracks(&["t"]));
+    assert_eq!(queue_ids(&player), ["a", "b", "q", "t", "c", "d", "s"]);
+  }
+
+  #[test]
+  fn a_shuffled_list_starts_on_the_chosen_track_and_keeps_them_all() {
+    let mut player = playing(&["z"], 0);
+    player.set_shuffle(true);
+    let list = tracks(&EIGHT);
+    player.play_list(list[5].clone(), list, 5, P);
+    assert_eq!(player.index, Some(0));
+    assert_eq!(player.queue[0].id.as_deref(), Some("f"));
+    assert_ne!(queue_ids(&player)[1..], ["a", "b", "c", "d", "e", "g", "h"]);
+    assert_eq!(player.take_reorder(), None);
+    player.set_shuffle(false);
+    assert_eq!(queue_ids(&player), EIGHT);
+  }
+
+  #[test]
+  fn jumping_to_a_place_leaves_the_order() {
+    let mut player = playing(&EIGHT, 0);
+    player.set_shuffle(true);
+    let before = player.queue.clone();
+    player.play_at(5);
+    assert_eq!(player.queue, before);
+    assert_eq!(player.index, Some(5));
+  }
+
+  #[test]
+  fn radio_pages_are_mixed_among_themselves_in_shuffle() {
+    let mut player = playing(&["a", "b", "c"], 0);
+    player.radio = true;
+    player.set_shuffle(true);
+    let before: Vec<Track> = player.queue.clone();
+    let page = numbered(20);
+    let names: Vec<&str> = page.iter().map(String::as_str).collect();
+    player.append_page(tracks(&names));
+    assert_eq!(player.queue[..3], before[..]);
+    let mut added: Vec<&str> = queue_ids(&player)[3..].to_vec();
+    assert_ne!(added, names);
+    added.sort_unstable();
+    assert_eq!(added, names);
+    player.set_shuffle(false);
+    assert_eq!(queue_ids(&player)[..3], ["a", "b", "c"]);
+    assert_eq!(queue_ids(&player)[3..], names);
+  }
+
+  #[test]
+  fn a_single_track_in_shuffle_goes_right_after_the_current_one() {
+    let mut player = playing(&EIGHT, 0);
+    player.set_shuffle(true);
+    player.play_single(track("x"), P);
+    assert_eq!(player.index, Some(1));
+    assert_eq!(player.queue.len(), 9);
+  }
+
+  #[test]
+  fn a_picked_track_moves_after_the_current_one_and_the_reorder_is_told() {
+    let mut player = playing(&EIGHT, 0);
+    player.set_shuffle(true);
+    drawn(&mut player, 3);
+    player.take_reorder();
+    for index in [0, 6] {
+      let before = player.queue.clone();
+      let picked = before[index].clone();
+      let current = player.index.unwrap();
+      assert_eq!(played(&player.play_picked(index)), picked.id.unwrap());
+      let order = player.take_reorder().unwrap();
+      let followed: Vec<Track> = order.iter().map(|&old| before[old].clone()).collect();
+      assert_eq!(player.queue, followed);
+      assert_eq!(player.index, Some(current + usize::from(index > current)));
+    }
+  }
+
+  #[test]
+  fn several_reorders_are_told_as_one() {
+    let mut player = playing(&EIGHT, 4);
+    let before = player.queue.clone();
+    player.set_shuffle(true);
+    player.play_picked(7);
+    let order = player.take_reorder().unwrap();
+    let followed: Vec<Track> = order.iter().map(|&old| before[old].clone()).collect();
+    assert_eq!(player.queue, followed);
+    assert_eq!(player.take_reorder(), None);
+  }
+
+  #[test]
+  fn the_next_track_is_preloaded_again_only_when_another_one_follows() {
+    let mut player = playing(&["a", "b", "c"], 0);
+    let id = |track: Option<Track>| track.map(|track| track.id.unwrap());
+    assert_eq!(player.preload(&none), None);
+    player.position_changed(Duration::from_secs(6), 200.0, false);
+    assert_eq!(id(player.preload(&none)).as_deref(), Some("b"));
+    assert_eq!(player.preload(&none), None);
+    player.enqueue(tracks(&["q"]));
+    assert_eq!(id(player.preload(&none)).as_deref(), Some("q"));
+    player.enqueue(tracks(&["r"]));
+    assert_eq!(player.preload(&none), None);
+    player.next(&none, false);
+    assert_eq!(player.preload(&none), None);
+  }
+
+  #[test]
+  fn a_queue_changed_behind_the_back_of_the_state_does_not_panic() {
+    let mut player = playing(&EIGHT, 7);
+    player.queue.truncate(2);
+    player.set_shuffle(true);
+    player.move_in_queue(0, 9);
+    player.enqueue(tracks(&["q"]));
+    player.queue.extend(tracks(&["r"]));
+    player.set_shuffle(false);
+    player.next(&none, false);
+    assert_eq!(player.queue.len(), 4);
   }
 }

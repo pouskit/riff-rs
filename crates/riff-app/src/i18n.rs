@@ -88,6 +88,7 @@ pub const UI_KEYS: &[&str] = &[
   "Add to favorites",
   "Add to playlist",
   "Added to queue",
+  "Playing next",
   "Advanced",
   "Apply intensity to background",
   "Artist",
