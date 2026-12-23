@@ -1,4 +1,6 @@
 use super::*;
+use crate::net::{Family, Yt};
+use std::future::Future;
 use std::path::Path;
 use tokio::process::Command;
 
@@ -83,6 +85,100 @@ fn has_flag(args: &[String], flag: &str) -> bool {
   args.iter().any(|a| a == flag)
 }
 
+#[cfg(feature = "replay")]
+thread_local! {
+  static RUNS: std::cell::RefCell<Vec<Vec<String>>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
+/// Arguments of the runs started by this thread since the last call, for tests.
+#[cfg(feature = "replay")]
+#[must_use]
+pub fn take_runs() -> Vec<Vec<String>> {
+  RUNS.with(|runs| std::mem::take(&mut *runs.borrow_mut()))
+}
+
+/// YouTube took the connection for a robot's.
+pub(super) fn is_bot_refusal(message: &str) -> bool {
+  message.to_ascii_lowercase().contains("not a bot")
+}
+
+/// The network of that address family is gone, YouTube said nothing.
+fn is_unreachable(message: &str) -> bool {
+  let message = message.to_ascii_lowercase();
+  [
+    "unreachable",
+    "no route to host",
+    "getaddrinfo",
+    "failed to resolve",
+    "timed out",
+  ]
+  .iter()
+  .any(|cause| message.contains(cause))
+}
+
+/// The target, last argument, is on YouTube: the other services do not refuse per family, and may lack IPv6.
+fn asks_youtube(args: &[String]) -> bool {
+  args.last().is_some_and(|target| {
+    target.starts_with("ytsearch")
+      || Url::parse(target).is_ok_and(|url| {
+        url.host_str().is_some_and(|host| {
+          host == "youtu.be" || host == "youtube.com" || host.ends_with(".youtube.com")
+        })
+      })
+  })
+}
+
+/// Proxy given to yt-dlp, empty without one.
+pub(super) fn active_proxy(core: &Core) -> String {
+  core
+    .net
+    .server_active_proxy
+    .lock()
+    .map(|proxy| proxy.trim().to_string())
+    .unwrap_or_default()
+}
+
+// Runs on the preferred address family, then once on the other one, in the time left, if YouTube took the first for a
+// robot's or if IPv6 is gone. `ipv4_only`: behind a proxy the family changes nothing for YouTube.
+async fn across_families<F, Fut>(
+  yt: &Yt,
+  ipv4_only: bool,
+  timeout_ms: u64,
+  mut run: F,
+) -> Result<String, String>
+where
+  F: FnMut(Family, u64) -> Fut,
+  Fut: Future<Output = Result<String, String>>,
+{
+  if ipv4_only {
+    return run(Family::V4, timeout_ms).await;
+  }
+  let first = yt.preferred();
+  let started = tokio::time::Instant::now();
+  let refusal = match run(first, timeout_ms).await {
+    Err(message)
+      if is_bot_refusal(&message) || (first == Family::V6 && is_unreachable(&message)) =>
+    {
+      message
+    }
+    done => return done,
+  };
+  // 0 means no timeout: nothing left is not the same.
+  let left = timeout_ms.saturating_sub(started.elapsed().as_millis() as u64);
+  if timeout_ms > 0 && left == 0 {
+    return Err(refusal);
+  }
+  match run(first.other(), left).await {
+    Ok(output) => {
+      yt.prefer(first.other());
+      Ok(output)
+    }
+    // Said about the video: it tells more than the refusal. Anything else (no such network) does not.
+    Err(message) if stream::yt_dlp_refusal(&message).is_some() => Err(message),
+    Err(_) => Err(refusal),
+  }
+}
+
 // Runs yt-dlp with the same options as Riff. The process is killed on timeout
 // expiry or if the future is dropped (kill_on_drop).
 pub async fn execute_yt_dlp(
@@ -101,15 +197,11 @@ pub async fn execute_yt_dlp(
   } else {
     vec!["--no-config".into()]
   };
-  let proxy = core
-    .net
-    .server_active_proxy
-    .lock()
-    .map(|g| g.trim().to_string())
-    .unwrap_or_default();
+  let proxy = active_proxy(core);
   let has_proxy = args
     .iter()
     .any(|a| a == "--proxy" || a.starts_with("--proxy="));
+  let proxied = has_proxy || !proxy.is_empty();
   if !has_proxy && !proxy.is_empty() {
     final_args.push("--proxy".into());
     final_args.push(proxy);
@@ -121,20 +213,40 @@ pub async fn execute_yt_dlp(
     final_args.push("--ffmpeg-location".into());
     final_args.push(dir.to_string_lossy().into_owned());
   }
-  if !has_flag(args, "--force-ipv4") {
-    final_args.push("--force-ipv4".into());
-  }
-  if !has_flag(args, "--geo-bypass") {
-    final_args.push("--geo-bypass".into());
-  }
-  final_args.extend(args.iter().cloned());
+  let ipv4_only = proxied || !asks_youtube(args);
+  across_families(&core.net.yt, ipv4_only, timeout_ms, |family, timeout_ms| {
+    let mut run_args = final_args.clone();
+    if !has_flag(args, "--force-ipv4") && !has_flag(args, "--force-ipv6") {
+      run_args.push(match family {
+        Family::V4 => "--force-ipv4".into(),
+        Family::V6 => "--force-ipv6".into(),
+      });
+    }
+    if !has_flag(args, "--geo-bypass") {
+      run_args.push("--geo-bypass".into());
+    }
+    run_args.extend(args.iter().cloned());
+    run_once(&bin, run_args, args, proxied, timeout_ms, quiet)
+  })
+  .await
+}
 
-  let mut cmd = Command::new(&bin);
+async fn run_once(
+  bin: &Path,
+  final_args: Vec<String>,
+  args: &[String],
+  proxied: bool,
+  timeout_ms: u64,
+  quiet: bool,
+) -> Result<String, String> {
+  #[cfg(feature = "replay")]
+  RUNS.with(|runs| runs.borrow_mut().push(final_args.clone()));
+  let mut cmd = Command::new(bin);
   cmd.args(&final_args).stdin(std::process::Stdio::null());
   // On Windows TreeKill kills the whole tree (parent first = orphaned child).
   #[cfg(not(windows))]
   cmd.kill_on_drop(true);
-  if !has_proxy && final_args.iter().all(|a| a != "--proxy") {
+  if !proxied {
     for k in [
       "HTTP_PROXY",
       "HTTPS_PROXY",
@@ -256,5 +368,113 @@ mod former_session_tests {
     assert!(!remove_former_session_in(&session, &data), "said once");
     fs::remove_dir_all(&root).unwrap();
     assert!(!remove_former_session_in(&session, &data), "no folder");
+  }
+}
+
+#[cfg(test)]
+mod family_tests {
+  use super::*;
+
+  const BOT: &str = "ERROR: [youtube] x: Sign in to confirm you\u{2019}re not a bot.";
+
+  /// Families asked, in order, and the result, when each run answers in turn.
+  async fn runs(
+    yt: &Yt,
+    ipv4_only: bool,
+    answers: &[Result<&str, &str>],
+  ) -> (Vec<Family>, Result<String, String>) {
+    let mut asked = Vec::new();
+    let result = across_families(yt, ipv4_only, 10_000, |family, left| {
+      assert!(left <= 10_000);
+      let answer = answers
+        .get(asked.len())
+        .copied()
+        .unwrap_or(Err("too many runs"));
+      asked.push(family);
+      std::future::ready(answer.map(str::to_string).map_err(str::to_string))
+    })
+    .await;
+    (asked, result)
+  }
+
+  #[tokio::test]
+  async fn a_robot_refusal_is_retried_once_on_the_other_family_then_preferred() {
+    let yt = Yt::default();
+    let (asked, result) = runs(&yt, false, &[Err(BOT), Ok("url")]).await;
+    assert_eq!(asked, [Family::V4, Family::V6]);
+    assert_eq!(result.as_deref(), Ok("url"));
+    assert_eq!(yt.preferred(), Family::V6);
+    let (asked, _) = runs(&yt, false, &[Err(BOT), Err(BOT)]).await;
+    assert_eq!(asked, [Family::V6, Family::V4]);
+    assert_eq!(yt.preferred(), Family::V6, "a failure changes nothing");
+  }
+
+  #[tokio::test]
+  async fn a_failed_retry_keeps_the_refusal_unless_it_speaks_of_the_video() {
+    let yt = Yt::default();
+    let (_, result) = runs(&yt, false, &[Err(BOT), Err("Network is unreachable")]).await;
+    assert_eq!(result, Err(BOT.to_string()));
+    let (_, result) = runs(&yt, false, &[Err(BOT), Err("Private video")]).await;
+    assert_eq!(result, Err("Private video".to_string()));
+  }
+
+  #[tokio::test]
+  async fn other_failures_and_proxies_run_once() {
+    let yt = Yt::default();
+    let (asked, _) = runs(&yt, false, &[Err("Video unavailable")]).await;
+    assert_eq!(asked, [Family::V4]);
+    yt.prefer(Family::V6);
+    let (asked, _) = runs(&yt, true, &[Err(BOT)]).await;
+    assert_eq!(asked, [Family::V4]);
+  }
+
+  #[tokio::test]
+  async fn a_lost_ipv6_falls_back_to_ipv4_then_keeps_it() {
+    let yt = Yt::default();
+    let lost = "Failed to establish a new connection: [Errno 65] No route to host";
+    let (asked, _) = runs(&yt, false, &[Err(lost)]).await;
+    assert_eq!(asked, [Family::V4], "a dead network is not a lost IPv6");
+    yt.prefer(Family::V6);
+    let (asked, result) = runs(&yt, false, &[Err(lost), Ok("url")]).await;
+    assert_eq!(asked, [Family::V6, Family::V4]);
+    assert_eq!(result.as_deref(), Ok("url"));
+    assert_eq!(yt.preferred(), Family::V4);
+  }
+
+  #[test]
+  fn only_youtube_targets_follow_the_family() {
+    let asks = |target: &str| asks_youtube(&["--".to_string(), target.to_string()]);
+    for target in [
+      "https://www.youtube.com/watch?v=abc",
+      "https://music.youtube.com/playlist?list=x",
+      "https://youtu.be/abc",
+      "ytsearch1:a b",
+    ] {
+      assert!(asks(target), "{target}");
+    }
+    for target in [
+      "https://soundcloud.com/a/b",
+      "scsearch1:a b",
+      "https://notyoutube.com/x",
+      "--version",
+    ] {
+      assert!(!asks(target), "{target}");
+    }
+    assert!(!asks_youtube(&[]));
+  }
+
+  #[tokio::test(start_paused = true)]
+  async fn no_retry_without_time_left() {
+    let yt = Yt::default();
+    let mut count = 0;
+    let result = across_families(&yt, false, 1_000, |_, _| {
+      count += 1;
+      async {
+        tokio::time::sleep(Duration::from_millis(1_000)).await;
+        Err(BOT.to_string())
+      }
+    })
+    .await;
+    assert_eq!((count, result), (1, Err(BOT.to_string())));
   }
 }

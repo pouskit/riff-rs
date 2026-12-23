@@ -2898,16 +2898,95 @@ fn a_release_outside_any_row_cancels_the_drag() {
 }
 
 #[test]
-fn hovering_a_row_prefetches_its_stream() {
+fn resting_on_a_row_prefetches_its_stream() {
   let mut app = app();
   let effects = ui(&mut app, UiMessage::RowEntered(ListId::Favorites, 1));
-  assert!(effects.iter().any(|effect| matches!(
-    effect,
-    Effect::CoreJson {
-      path: "/api/prefetch",
-      ..
+  assert_eq!(prefetches(&effects), 0);
+  assert_eq!(rest_timer(&effects), Some(Duration::from_millis(300)));
+  let effects = rest(&mut app, Duration::from_millis(300));
+  assert_eq!(prefetches(&effects), 1);
+  assert_eq!(rest_timer(&effects), None, "nothing left pending");
+}
+
+fn prefetches(effects: &[Effect]) -> usize {
+  effects
+    .iter()
+    .filter(|effect| {
+      matches!(
+        effect,
+        Effect::CoreJson {
+          path: "/api/prefetch",
+          ..
+        }
+      )
+    })
+    .count()
+}
+
+fn rest_timer(effects: &[Effect]) -> Option<Duration> {
+  effects.iter().find_map(|effect| match effect {
+    Effect::HoverRest(delay) => Some(*delay),
+    _ => None,
+  })
+}
+
+/// The pending delay rings, `after` the pointer entered the last row.
+fn rest(app: &mut App, after: Duration) -> Vec<Effect> {
+  let at = app.now + after;
+  ui(app, UiMessage::RowRested(at))
+}
+
+fn many_rows(count: usize) -> App {
+  let favorites = (0..count).map(|i| track(&format!("t{i}"))).collect();
+  app_with(UserData {
+    favorites,
+    autoplay: false,
+    ..UserData::default()
+  })
+}
+
+#[test]
+fn rows_crossed_quickly_prepare_nothing_and_keep_a_single_delay() {
+  let mut app = many_rows(50);
+  let mut timers = 0;
+  for row in 0..50 {
+    let effects = ui(&mut app, UiMessage::RowEntered(ListId::Favorites, row));
+    assert_eq!(prefetches(&effects), 0);
+    timers += usize::from(rest_timer(&effects).is_some());
+    if row % 8 == 7 {
+      let effects = rest(&mut app, Duration::from_millis(40));
+      assert_eq!(prefetches(&effects), 0);
+      let left = rest_timer(&effects).expect("armed again");
+      assert_eq!(left, Duration::from_millis(260));
     }
-  )));
+    if row > 0 {
+      ui(&mut app, UiMessage::RowLeft(ListId::Favorites, row - 1));
+    }
+  }
+  assert_eq!(timers, 1);
+  ui(&mut app, UiMessage::RowLeft(ListId::Favorites, 49));
+  let effects = rest(&mut app, Duration::from_millis(300));
+  assert_eq!(prefetches(&effects), 0);
+  assert_eq!(rest_timer(&effects), None, "off the rows, the delay stops");
+  let effects = ui(&mut app, UiMessage::RowEntered(ListId::Favorites, 3));
+  assert!(rest_timer(&effects).is_some());
+}
+
+#[test]
+fn twenty_streams_a_minute_at_most_are_prepared_by_hovering() {
+  let mut app = many_rows(30);
+  for row in 0..20 {
+    ui(&mut app, UiMessage::RowEntered(ListId::Favorites, row));
+    let effects = rest(&mut app, Duration::from_millis(300));
+    assert_eq!(prefetches(&effects), 1, "row {row}");
+  }
+  ui(&mut app, UiMessage::RowEntered(ListId::Favorites, 20));
+  let effects = rest(&mut app, Duration::from_millis(300));
+  assert_eq!(prefetches(&effects), 0);
+  assert_eq!(rest_timer(&effects), None);
+  ui(&mut app, UiMessage::RowEntered(ListId::Favorites, 21));
+  let effects = rest(&mut app, Duration::from_secs(61));
+  assert_eq!(prefetches(&effects), 1, "the window slides");
 }
 
 fn with_modifier(app: &mut App, modifiers: Modifiers) {
@@ -6402,7 +6481,7 @@ fn recommendations_off_ask_nothing_until_they_are_turned_on() {
   assert!(asks(&effects, "/api/vibe") && asks(&effects, "/api/trending"));
 }
 
-fn not_found(app: &mut App, crossfade: Option<u32>) -> Vec<Effect> {
+fn failed(app: &mut App, crossfade: Option<u32>, error: ResolveError) -> Vec<Effect> {
   let token = app.player.token;
   player(
     app,
@@ -6410,9 +6489,102 @@ fn not_found(app: &mut App, crossfade: Option<u32>) -> Vec<Effect> {
       token,
       start: Duration::ZERO,
       crossfade,
-      result: Err(ResolveError::NotFound),
+      result: Err(error),
     },
   )
+}
+
+fn not_found(app: &mut App, crossfade: Option<u32>) -> Vec<Effect> {
+  failed(app, crossfade, ResolveError::NotFound)
+}
+
+const REFUSED: &str =
+  "YouTube refuses this connection for now. Try again later or on another network.";
+
+#[test]
+fn a_track_for_signed_in_users_or_gone_is_named_and_skipped_without_a_retry() {
+  for (error, message) in [
+    (
+      ResolveError::SignedIn,
+      "YouTube plays this track to signed-in users only: Track a",
+    ),
+    (
+      ResolveError::Gone,
+      "No longer available on YouTube: Track a",
+    ),
+  ] {
+    let mut app = playing_app();
+    let effects = failed(&mut app, None, error);
+    assert_eq!(toasts(&effects), [message]);
+    assert!(resolve_retry_of(&effects).is_none());
+    assert_eq!(current_id(&app), "b");
+    assert!(resolved(&effects).is_some());
+  }
+}
+
+#[test]
+fn an_age_limited_track_in_the_middle_of_a_list_leads_to_the_third_one() {
+  let mut app = playing_app();
+  loaded(&mut app);
+  player(&mut app, PlayerMessage::Next);
+  assert_eq!(current_id(&app), "b");
+  let effects = failed(&mut app, None, ResolveError::SignedIn);
+  assert_eq!(current_id(&app), "c");
+  assert!(resolve_retry_of(&effects).is_none());
+  assert!(resolved(&effects).is_some());
+}
+
+#[test]
+fn the_third_unplayable_track_in_a_row_stops_whatever_the_reasons() {
+  let mut app = playing_app();
+  failed(&mut app, None, ResolveError::SignedIn);
+  failed(&mut app, None, ResolveError::Gone);
+  let effects = not_found(&mut app, None);
+  assert!(resolved(&effects).is_none(), "{effects:?}");
+  assert_eq!(current_id(&app), "c");
+  assert!(!app.player.loading);
+}
+
+#[test]
+fn a_refused_connection_stops_without_a_retry_and_play_asks_again() {
+  let mut app = playing_app();
+  let queue: Vec<_> = app.player.queue.iter().map(|t| t.id.clone()).collect();
+  let effects = failed(&mut app, None, ResolveError::Refused);
+  assert_eq!(toasts(&effects), [REFUSED]);
+  assert!(resolve_retry_of(&effects).is_none());
+  assert!(resolved(&effects).is_none(), "{effects:?}");
+  assert_eq!(current_id(&app), "a");
+  assert_eq!(app.player.index, Some(0));
+  let kept: Vec<_> = app.player.queue.iter().map(|t| t.id.clone()).collect();
+  assert_eq!(kept, queue);
+  assert!(!app.player.loading);
+  assert!(!app.playback.is_playing);
+  let effects = player(&mut app, PlayerMessage::TogglePlay);
+  assert!(resolved(&effects).is_some(), "{effects:?}");
+  assert_eq!(current_id(&app), "a");
+}
+
+#[test]
+fn a_connection_refused_during_a_fade_stops_the_old_track() {
+  let mut app = playing_app();
+  let effects = failed(&mut app, Some(5), ResolveError::Refused);
+  assert!(effects.contains(&Effect::AudioPause), "{effects:?}");
+  assert!(resolved(&effects).is_none());
+}
+
+#[test]
+fn a_connection_refused_on_the_retry_of_a_cut_stream_leaves_play_usable() {
+  let mut app = playing_app();
+  loaded(&mut app);
+  audio(&mut app, AudioEvent::Position(Duration::from_secs(60)));
+  let effects = audio(
+    &mut app,
+    AudioEvent::Error(AudioError::Source("x".to_string())),
+  );
+  assert!(resolved(&effects).is_some());
+  failed(&mut app, None, ResolveError::Refused);
+  let effects = player(&mut app, PlayerMessage::TogglePlay);
+  assert!(resolved(&effects).is_some(), "{effects:?}");
 }
 
 fn toasts(effects: &[Effect]) -> Vec<&str> {

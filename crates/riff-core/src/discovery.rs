@@ -814,14 +814,7 @@ async fn try_search_ytm_tracks(
     guard.remove(pos);
   }
 
-  let answer = ytm_search_request(
-    &core.net.http_client,
-    query,
-    Some(YTM_SONGS_PARAMS),
-    10_000,
-    1,
-  )
-  .await;
+  let answer = ytm_search_request(core, query, Some(YTM_SONGS_PARAMS), 10_000, 1).await;
   let reachable = answer.is_some();
   if let Some(json_val) = answer {
     let songs = parse_ytm_songs(&json_val);

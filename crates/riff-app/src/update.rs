@@ -34,6 +34,10 @@ use std::time::{Duration, Instant};
 const RESOLVE_RETRY_DELAYS: [Duration; 2] = [Duration::from_secs(2), Duration::from_secs(6)];
 /// Tracks not found in a row before playback stops.
 const MAX_NOT_FOUND: u32 = 3;
+/// Time the pointer rests on a row before its stream is prepared.
+const HOVER_REST: Duration = Duration::from_millis(300);
+/// Streams prepared by hovering, over one minute.
+const HOVER_PREPARED_PER_MINUTE: usize = 20;
 /// Results offered by the version window.
 const VERSIONS: usize = 10;
 
@@ -693,8 +697,9 @@ impl App {
     }])
   }
 
-  /// No source holds the track: no new attempt, the next one, up to [`MAX_NOT_FOUND`] in a row.
-  fn track_not_found(&mut self, crossfade: Option<u32>) -> Vec<Effect> {
+  /// The track cannot be played (no source holds it, account only, removed): no new attempt, the next one, up to
+  /// [`MAX_NOT_FOUND`] in a row.
+  fn track_not_found(&mut self, reason: &ResolveError, crossfade: Option<u32>) -> Vec<Effect> {
     self.resume_cancel();
     self.player.resolve_failures = 0;
     let Some(track) = self.player.current.clone() else {
@@ -702,7 +707,11 @@ impl App {
     };
     let message = self
       .i18n
-      .t("Not found on YouTube Music: {title}")
+      .t(match reason {
+        ResolveError::SignedIn => "YouTube plays this track to signed-in users only: {title}",
+        ResolveError::Gone => "No longer available on YouTube: {title}",
+        _ => "Not found on YouTube Music: {title}",
+      })
       .replace("{title}", track.title_text());
     let toast = toast_effect_kind(&message, ToastKind::Error);
     let forgotten = self.forget_unplayed(&track);
@@ -736,6 +745,29 @@ impl App {
     }
     effects.extend(forgotten);
     effects.insert(0, toast);
+    effects
+  }
+
+  /// The connection is refused, not the track: queue and place stay, nothing is retried, play asks again.
+  fn connection_refused(&mut self, crossfade: Option<u32>) -> Vec<Effect> {
+    self.resume_cancel();
+    self.player.resolve_failures = 0;
+    // No voice is left to resume: without a duration, the play button resolves again.
+    self.playback.duration = None;
+    let message = self
+      .i18n
+      .t("YouTube refuses this connection for now. Try again later or on another network.");
+    let toast = toast_effect_kind(&message, ToastKind::Error);
+    if self.jam_is_guest() {
+      let mut effects = self.jam_resolve_failed();
+      effects.push(toast);
+      return effects;
+    }
+    let mut effects = vec![toast];
+    // With a fade, the previous track still plays.
+    if crossfade.is_some() {
+      effects.push(Effect::AudioPause);
+    }
     effects
   }
 
@@ -1606,8 +1638,12 @@ impl App {
             self.player.loading = false;
             self.player.crossfade_pending = false;
             self.playback.is_playing = false;
-            if error == ResolveError::NotFound {
-              return self.track_not_found(crossfade);
+            match error {
+              ResolveError::NotFound | ResolveError::SignedIn | ResolveError::Gone => {
+                return self.track_not_found(&error, crossfade);
+              }
+              ResolveError::Refused => return self.connection_refused(crossfade),
+              ResolveError::Failed(_) => {}
             }
             if self.jam_is_guest() {
               return self.jam_resolve_failed();
@@ -3096,6 +3132,43 @@ impl App {
     );
   }
 
+  /// The track of a row, if its stream can be prepared ahead.
+  fn preparable(&self, list: ListId, index: usize) -> Option<&Track> {
+    self
+      .list_track(list, index)
+      .filter(|track| track.url.is_some() && !track.is_local())
+  }
+
+  /// Prepares the stream of the row the pointer rests on. A row entered since the delay started gets the time it
+  /// has left; off the rows, the delay stops.
+  fn row_rested(&mut self, now: Instant) -> Vec<Effect> {
+    self.ui.hover_rest.pending = false;
+    let (Some((list, index)), Some(since)) = (self.ui.row_hover, self.ui.hover_rest.since) else {
+      return Vec::new();
+    };
+    let left = HOVER_REST.saturating_sub(now.saturating_duration_since(since));
+    if !left.is_zero() {
+      self.ui.hover_rest.pending = true;
+      return vec![Effect::HoverRest(left)];
+    }
+    if self.ui.press.is_some() {
+      return Vec::new();
+    }
+    let Some(effect) = self
+      .preparable(list, index)
+      .map(|track| prefetch_effect(track, &self.data.platform))
+    else {
+      return Vec::new();
+    };
+    let prepared = &mut self.ui.hover_rest.prepared;
+    prepared.retain(|at| now.saturating_duration_since(*at) < Duration::from_secs(60));
+    if prepared.len() >= HOVER_PREPARED_PER_MINUTE {
+      return Vec::new();
+    }
+    prepared.push_back(now);
+    vec![effect]
+  }
+
   /// Screen messages.
   pub fn update_ui(&mut self, message: UiMessage) -> Vec<Effect> {
     match message {
@@ -3137,13 +3210,14 @@ impl App {
           press.over = index;
           return Vec::new();
         }
-        self
-          .list_track(list, index)
-          .filter(|track| track.url.is_some() && !track.is_local())
-          .map_or_else(Vec::new, |track| {
-            vec![prefetch_effect(track, &self.data.platform)]
-          })
+        self.ui.hover_rest.since = Some(self.now);
+        if self.ui.hover_rest.pending || self.preparable(list, index).is_none() {
+          return Vec::new();
+        }
+        self.ui.hover_rest.pending = true;
+        vec![Effect::HoverRest(HOVER_REST)]
       }
+      UiMessage::RowRested(now) => self.row_rested(now),
       UiMessage::RowLeft(list, index) => {
         // A row earlier in the tree may have received the entry before this exit.
         if self.ui.row_hover == Some((list, index)) {

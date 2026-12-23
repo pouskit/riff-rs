@@ -4,9 +4,10 @@
 //! the same payload as the code (same key order), otherwise the fixture key does not match.
 
 use crate::common::{
-  core_hand_written, core_offline, core_recorded, json_of, misses, query, write_fixture,
-  write_fixture_with_body,
+  core_hand_written, core_offline, core_recorded, core_search_families, core_slow, json_of, misses,
+  query, requests, write_fixture, write_fixture_with_body,
 };
+use riff_core::net::Family;
 use riff_core::services::search::{
   self, YTM_CLIENT_VERSION, YTM_SONGS_PARAMS, direct_youtube_search, parse_ytm_songs,
   ytm_search_request, ytmusic_search,
@@ -93,15 +94,9 @@ async fn search_without_network_reports_offline_and_tries_every_source() {
 async fn parse_ytm_songs_reads_the_recorded_response() {
   // Recorded response read back via the replay transport.
   let core = core_recorded();
-  let json_val = ytm_search_request(
-    &core.net.http_client,
-    "daft punk",
-    Some(YTM_SONGS_PARAMS),
-    10_000,
-    0,
-  )
-  .await
-  .expect("recorded response");
+  let json_val = ytm_search_request(&core, "daft punk", Some(YTM_SONGS_PARAMS), 10_000, 0)
+    .await
+    .expect("recorded response");
   no_misses();
   let songs = parse_ytm_songs(&json_val);
   assert!(!songs.is_empty());
@@ -156,14 +151,7 @@ async fn ytmusic_search_without_network_is_empty_with_and_without_fallback() {
 #[tokio::test]
 async fn ytm_search_request_returns_the_recorded_document() {
   let core = core_recorded();
-  let value = ytm_search_request(
-    &core.net.http_client,
-    "daft punk",
-    Some(YTM_SONGS_PARAMS),
-    10_000,
-    0,
-  )
-  .await;
+  let value = ytm_search_request(&core, "daft punk", Some(YTM_SONGS_PARAMS), 10_000, 0).await;
   no_misses();
   assert!(value.is_some_and(|v| v.is_object()));
 }
@@ -181,16 +169,112 @@ async fn ytm_search_request_http_500_retries_then_gives_up() {
       "text/plain",
     );
   });
-  let value = ytm_search_request(
-    &core.net.http_client,
-    "err500",
-    Some(YTM_SONGS_PARAMS),
-    1000,
-    2,
-  )
-  .await;
+  let value = ytm_search_request(&core, "err500", Some(YTM_SONGS_PARAMS), 1000, 2).await;
   no_misses();
   assert!(value.is_none());
+}
+
+fn write_ytm(dir: &std::path::Path, q: &str, status: u16, body: &str) {
+  write_fixture_with_body(
+    dir,
+    "POST",
+    YTM_URL,
+    &ytm_payload(q),
+    status,
+    body,
+    "application/json",
+  );
+}
+
+/// Folder and host of each request.
+fn hosts() -> Vec<String> {
+  requests()
+    .iter()
+    .map(|line| {
+      let folder = line.split(' ').next().unwrap_or("");
+      let host = line.split('/').nth(2).unwrap_or("");
+      format!("{folder} {host}")
+    })
+    .collect()
+}
+
+const MAIN_YTM: &str = "main music.youtube.com";
+const V4_YTM: &str = "v4 music.youtube.com";
+const V6_YTM: &str = "v6 music.youtube.com";
+
+async fn ask(core: &riff_core::core::Core, q: &str, retries: u32) -> Option<Value> {
+  ytm_search_request(core, q, Some(YTM_SONGS_PARAMS), 1000, retries).await
+}
+
+#[tokio::test]
+async fn a_search_refused_twice_stops_at_two_requests_then_falls_back() {
+  for code in [403, 429] {
+    let core = core_search_families(|main, v4, _| {
+      write_ytm(main, "fake song", code, "Sorry");
+      write_ytm(v4, "fake song", code, "Sorry");
+      write_fixture_with_body(
+        main,
+        "POST",
+        YT_URL,
+        &yt_payload("fake song"),
+        200,
+        YT_RESULT,
+        "application/json",
+      );
+    });
+    let tracks = ytmusic_search(&core, "fake song", 1000, 2, true).await;
+    assert_eq!(tracks.len(), 1, "{code}");
+    assert_eq!(
+      hosts(),
+      [MAIN_YTM, V4_YTM, "main www.youtube.com"],
+      "{code}"
+    );
+  }
+}
+
+#[tokio::test]
+async fn the_family_that_answered_after_a_refusal_is_asked_first() {
+  let core = core_search_families(|main, v4, v6| {
+    write_ytm(main, "one", 403, "Sorry");
+    write_ytm(v4, "one", 200, "{}");
+    write_ytm(v4, "two", 403, "Sorry");
+    write_ytm(v6, "two", 200, "{}");
+    write_ytm(v6, "three", 200, "{}");
+  });
+  assert!(ask(&core, "one", 0).await.is_some());
+  assert_eq!(hosts(), [MAIN_YTM, V4_YTM]);
+  assert!(ask(&core, "two", 0).await.is_some());
+  assert_eq!(hosts(), [V4_YTM, V6_YTM]);
+  assert!(ask(&core, "three", 0).await.is_some());
+  assert_eq!(hosts(), [V6_YTM]);
+  assert_eq!(
+    core.net.yt.preferred(),
+    Family::V4,
+    "playback keeps its own"
+  );
+}
+
+#[tokio::test]
+async fn a_remembered_family_that_stops_answering_is_forgotten() {
+  let core = core_search_families(|main, v4, _| {
+    write_ytm(main, "one", 403, "Sorry");
+    write_ytm(v4, "one", 200, "{}");
+    write_ytm(main, "two", 200, "{}");
+  });
+  assert!(ask(&core, "one", 0).await.is_some());
+  let _ = requests();
+  assert!(ask(&core, "two", 1).await.is_some());
+  assert_eq!(hosts(), [V4_YTM, MAIN_YTM]);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_slow_search_is_given_up_after_8_seconds() {
+  let core = core_slow(std::time::Duration::from_secs(3), |dir| {
+    write_ytm(dir, "slow", 500, "{}");
+  });
+  let started = tokio::time::Instant::now();
+  assert!(ask(&core, "slow", 5).await.is_none());
+  assert_eq!(started.elapsed().as_secs(), 8);
 }
 
 #[tokio::test]

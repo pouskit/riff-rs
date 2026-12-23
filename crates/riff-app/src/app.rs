@@ -306,6 +306,8 @@ pub enum Effect {
   ResumeRetry(u64, Duration),
   /// `PanelGrace` message of this generation after the duration: closes the karaoke panel the pointer left.
   TvkPanelGrace(u64, Duration),
+  /// `RowRested` message after the duration.
+  HoverRest(Duration),
   /// `ResolveRetry` message after the duration: new resolution of a track whose resolution failed.
   ResolveRetry {
     token: u64,
@@ -1389,6 +1391,7 @@ impl App {
             | UiMessage::SearchScrolled(..)
             | UiMessage::HomeRowScrolled(..)
             | UiMessage::RowEntered(..)
+            | UiMessage::RowRested(_)
             | UiMessage::RowLeft(..)
             | UiMessage::HistoryHover(_)
             | UiMessage::ListScrolled(..)
@@ -4491,6 +4494,10 @@ fn run(effect: Effect, backend: &Arc<Backend>) -> Task<Message> {
     Effect::ResumeRetry(token, delay) => Task::future(async move {
       tokio::time::sleep(delay).await;
       Message::Player(PlayerMessage::ResumeRetry(token))
+    }),
+    Effect::HoverRest(delay) => Task::future(async move {
+      tokio::time::sleep(delay).await;
+      Message::Ui(UiMessage::RowRested(Instant::now()))
     }),
     Effect::ResolveRetry {
       token,

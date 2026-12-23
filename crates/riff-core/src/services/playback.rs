@@ -50,7 +50,8 @@ pub async fn downloaded_track(params: Params) -> CoreResult {
 
 const UA_IOS: &str =
   "com.google.ios.youtube/20.10.4 (iPhone16,2; U; CPU iOS 18_3_2 like Mac OS X;)";
-const UA_ANDROID_MUSIC: &str = "com.google.android.apps.youtube.music/7.27.52 (Linux; U; Android 14; en_US; sdk_gphone64_x86_64 Build/UE1A.230829.036) gzip";
+pub(super) const UA_IOS_PRODUCER: &str =
+  "com.google.ios.youtubeproducer/0.147.945 (iPhone16,2; U; CPU iOS 18_3_2 like Mac OS X;)";
 const UA_VISIONOS: &str = "Mozilla/5.0 (Macintosh; Intel Mac OS X 15_7_3) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.0 Safari/605.1.15";
 const UA_WEB: &str = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
 
@@ -64,8 +65,8 @@ fn query_param(url: &Url, name: &str) -> String {
 
 pub(crate) fn google_video_user_agent(url: &Url) -> &'static str {
   let client = query_param(url, "c");
-  if client.eq_ignore_ascii_case("ANDROID_MUSIC") {
-    UA_ANDROID_MUSIC
+  if client.eq_ignore_ascii_case("IOS_PRODUCER") {
+    UA_IOS_PRODUCER
   } else if client.eq_ignore_ascii_case("VISIONOS") {
     UA_VISIONOS
   } else {
@@ -132,7 +133,8 @@ pub async fn audio_proxy(core: &Arc<Core>, method: Method, params: Params) -> Co
     if current.scheme() != "http" && current.scheme() != "https" {
       return text_response(400, "Unsupported protocol");
     }
-    if core.net.yt_client.check(&current).is_err() {
+    let client = core.net.yt.for_url(&current);
+    if client.check(&current).is_err() {
       return text_response(403, "Blocked target");
     }
 
@@ -143,9 +145,7 @@ pub async fn audio_proxy(core: &Arc<Core>, method: Method, params: Params) -> Co
     } else {
       reqwest::Method::GET
     };
-    let mut req = core
-      .net
-      .yt_client
+    let mut req = client
       .request(upstream_method, current.as_str())
       .streaming();
     for name in [header::RANGE, header::ACCEPT, header::ACCEPT_LANGUAGE] {

@@ -669,6 +669,42 @@ fn a_host_skips_a_track_not_found_by_the_normal_path() {
   assert_eq!(app.jam.as_ref().unwrap().failures, 0);
 }
 
+const REFUSED: &str = "YouTube refuses this connection for now.";
+
+fn refused(app: &mut App) -> Vec<Effect> {
+  let token = app.player.token;
+  player(
+    app,
+    PlayerMessage::Resolved {
+      token,
+      start: Duration::ZERO,
+      crossfade: None,
+      result: Err(crate::stream::ResolveError::Refused),
+    },
+  )
+}
+
+#[test]
+fn a_guest_refused_by_youtube_reports_it_and_says_why() {
+  let (mut app, _, _) = guest(&AB, 0, 0, true, Vec::new());
+  let effects = refused(&mut app);
+  assert!(has_toast(&effects, REFUSED));
+  assert!(effects.contains(&Effect::JamSend(JamOut::Report { uid: 1 })));
+  assert_eq!(current_id(&app), "a");
+}
+
+#[test]
+fn a_host_refused_by_youtube_keeps_its_place() {
+  let (mut app, _) = host();
+  let first = current_id(&app).to_string();
+  let effects = refused(&mut app);
+  assert!(has_toast(&effects, REFUSED));
+  assert_eq!(current_id(&app), first);
+  assert!(resolved(&effects).is_none());
+  assert_eq!(app.jam.as_ref().unwrap().failures, 0);
+  assert!(!app.playback.is_playing);
+}
+
 #[test]
 fn the_end_of_the_jam_gives_the_guest_back_the_previous_queue() {
   let before = vec![track("x"), track("y")];
