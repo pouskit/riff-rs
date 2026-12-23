@@ -1,6 +1,8 @@
 //! Tags of Ogg (Vorbis, Opus) and MP4 files. Every size read from the file is checked against what it holds.
 
-use super::{ParsedAudioTags, read_vorbis_comments};
+use super::{ParsedAudioTags, read_flac_picture, read_vorbis_comments};
+use base64::Engine as _;
+use base64::engine::general_purpose::STANDARD as BASE64;
 use std::fs::File;
 use std::io::{Read, Seek, SeekFrom};
 use std::ops::Range;
@@ -8,8 +10,8 @@ use std::path::Path;
 
 /// Covers included. A bigger tag list is left out.
 const MAX_ILST: u64 = 32 * 1024 * 1024;
-/// Boxes examined at one level of an MP4 file.
-const MAX_BOXES: usize = 10_000;
+/// Boxes examined in an MP4 file.
+const MAX_BOXES: usize = 2_000;
 
 /// `buf`: start of the file.
 pub(super) fn parse_ogg(buf: &[u8]) -> Option<ParsedAudioTags> {
@@ -20,7 +22,10 @@ pub(super) fn parse_ogg(buf: &[u8]) -> Option<ParsedAudioTags> {
   let packet = ogg_comments(buf);
   for signature in [b"OpusTags".as_slice(), b"\x03vorbis"] {
     if let Some(comments) = packet.strip_prefix(signature) {
-      read_vorbis_comments(comments, &mut out);
+      let picture = read_vorbis_comments(comments, &mut out);
+      out.cover = picture
+        .and_then(|text| BASE64.decode(text).ok())
+        .and_then(|block| read_flac_picture(&block));
     }
   }
   Some(out)
@@ -71,12 +76,19 @@ pub(super) fn parse_mp4(path: &Path) -> Option<ParsedAudioTags> {
 }
 
 fn read_ilst(file: &mut File, end: u64) -> Option<Vec<u8>> {
-  let moov = find_box(file, 0..end, b"moov")?;
-  let udta = find_box(file, moov, b"udta")?;
-  let mut meta = find_box(file, udta, b"meta")?;
-  // Version and flags.
-  meta.start += 4;
-  let ilst = find_box(file, meta, b"ilst")?;
+  let mut boxes = FileBoxes {
+    file,
+    left: MAX_BOXES,
+  };
+  let moov = boxes.find(0..end, b"moov")?;
+  let mut rest = moov.clone();
+  let ilst = loop {
+    let udta = boxes.find(rest.clone(), b"udta")?;
+    rest.start = udta.end;
+    if let Some(ilst) = boxes.find_ilst(udta) {
+      break ilst;
+    }
+  };
   let len = ilst.end - ilst.start;
   if len > MAX_ILST {
     return None;
@@ -87,32 +99,51 @@ fn read_ilst(file: &mut File, end: u64) -> Option<Vec<u8>> {
   Some(content)
 }
 
-/// Content of the first box of this kind in `within`.
-fn find_box(file: &mut File, within: Range<u64>, kind: &[u8; 4]) -> Option<Range<u64>> {
-  let mut at = within.start;
-  for _ in 0..MAX_BOXES {
-    file.seek(SeekFrom::Start(at)).ok()?;
-    let mut head = [0; 8];
-    file.read_exact(&mut head).ok()?;
-    let [s0, s1, s2, s3, found @ ..] = head;
-    let (mut header, mut size) = (8, u64::from(u32::from_be_bytes([s0, s1, s2, s3])));
-    if size == 1 {
-      let mut long = [0; 8];
-      file.read_exact(&mut long).ok()?;
-      (header, size) = (16, u64::from_be_bytes(long));
-    } else if size == 0 {
-      size = within.end.saturating_sub(at);
-    }
-    let end = at.checked_add(size).filter(|&end| end <= within.end)?;
-    if size < header {
-      return None;
-    }
-    if &found == kind {
-      return Some(at + header..end);
-    }
-    at = end;
+struct FileBoxes<'a> {
+  file: &'a mut File,
+  /// Boxes that can still be examined.
+  left: usize,
+}
+
+impl FileBoxes<'_> {
+  fn read<const N: usize>(&mut self, at: u64) -> Option<[u8; N]> {
+    let mut bytes = [0; N];
+    self.file.seek(SeekFrom::Start(at)).ok()?;
+    self.file.read_exact(&mut bytes).ok()?;
+    Some(bytes)
   }
-  None
+
+  fn find_ilst(&mut self, udta: Range<u64>) -> Option<Range<u64>> {
+    let mut meta = self.find(udta, b"meta")?;
+    // Version and flags, which QuickTime leaves out.
+    if &self.read::<4>(meta.start + 4)? != b"hdlr" {
+      meta.start += 4;
+    }
+    self.find(meta, b"ilst")
+  }
+
+  /// Content of the first box of this kind in `within`.
+  fn find(&mut self, within: Range<u64>, kind: &[u8; 4]) -> Option<Range<u64>> {
+    let mut at = within.start;
+    while at < within.end {
+      self.left = self.left.checked_sub(1)?;
+      let [s0, s1, s2, s3, found @ ..] = self.read::<8>(at)?;
+      let (header, size) = match u32::from_be_bytes([s0, s1, s2, s3]) {
+        0 => (8, within.end - at),
+        1 => (16, u64::from_be_bytes(self.read(at + 8)?)),
+        size => (8, u64::from(size)),
+      };
+      let end = at.checked_add(size).filter(|&end| end <= within.end)?;
+      if size < header {
+        return None;
+      }
+      if &found == kind {
+        return Some(at + header..end);
+      }
+      at = end;
+    }
+    None
+  }
 }
 
 fn parse_ilst(ilst: &[u8]) -> ParsedAudioTags {
@@ -126,9 +157,12 @@ fn parse_ilst(ilst: &[u8]) -> ParsedAudioTags {
       continue;
     };
     let text = || String::from_utf8_lossy(value).trim().to_string();
+    if value.is_empty() {
+      continue;
+    }
     match kind {
       b"\xa9nam" if out.title.is_empty() => out.title = text(),
-      b"\xa9ART" => out.artist = text(),
+      b"\xa9ART" if !text().is_empty() => out.artist = text(),
       b"aART" if out.artist.is_empty() => out.artist = text(),
       b"\xa9alb" if out.album.is_empty() => out.album = text(),
       b"\xa9day" if out.year.is_empty() => out.year = text().chars().take(4).collect(),
@@ -162,8 +196,6 @@ fn boxes(mut data: &[u8]) -> impl Iterator<Item = (&[u8; 4], &[u8])> {
 mod tests {
   use super::*;
   use crate::test_temp::TempDir;
-  use base64::Engine as _;
-  use base64::engine::general_purpose::STANDARD as BASE64;
 
   const IMAGE: [u8; 700] = [7; 700];
 
@@ -230,7 +262,8 @@ mod tests {
     out
   }
 
-  fn mp4() -> Vec<u8> {
+  /// `versioned`: false for the `meta` box of QuickTime.
+  fn mp4(versioned: bool) -> Vec<u8> {
     let item = |kind: &[u8; 4], format: u8, value: &[u8]| {
       let data = [&[0, 0, 0, format, 0, 0, 0, 0], value].concat();
       mp4_box(kind, &mp4_box(b"data", &data))
@@ -239,14 +272,16 @@ mod tests {
       item(b"\xa9nam", 1, "Été".as_bytes()),
       item(b"aART", 1, b"Others"),
       item(b"\xa9ART", 1, "Zoé".as_bytes()),
+      item(b"\xa9ART", 1, b""),
       item(b"\xa9alb", 1, b"Album"),
       item(b"\xa9day", 1, b"2024-05-01"),
       item(b"trkn", 0, &[0, 0, 0, 3, 0, 12, 0, 0]),
       item(b"covr", 14, &IMAGE),
     ]
     .concat();
+    let version: &[u8] = if versioned { &[0; 4] } else { &[] };
     let meta = [
-      &[0; 4],
+      version,
       &*mp4_box(b"hdlr", &[0; 25]),
       &mp4_box(b"ilst", &ilst),
     ]
@@ -260,7 +295,10 @@ mod tests {
       &[0; 300],
     ]
     .concat();
-    let moov = mp4_box(b"moov", &[mp4_box(b"trak", &[0; 50]), udta].concat());
+    let moov = mp4_box(
+      b"moov",
+      &[mp4_box(b"trak", &[0; 50]), mp4_box(b"udta", b""), udta].concat(),
+    );
     [mp4_box(b"ftyp", b"M4A "), audio, moov].concat()
   }
 
@@ -293,8 +331,10 @@ mod tests {
   fn mp4_tags_are_read_after_the_audio() {
     let dir = TempDir::new("mp4 é");
     let path = dir.join("a.m4a");
-    std::fs::write(&path, mp4()).expect("write");
-    assert_all_read(&parse_mp4(&path).expect("mp4"));
+    for versioned in [true, false] {
+      std::fs::write(&path, mp4(versioned)).expect("write");
+      assert_all_read(&parse_mp4(&path).expect("mp4"));
+    }
   }
 
   #[test]
@@ -308,7 +348,7 @@ mod tests {
       state ^= state << 5;
       state as usize % below
     };
-    for intact in [ogg(b"OpusTags"), mp4()] {
+    for intact in [ogg(b"OpusTags"), mp4(true)] {
       for _ in 0..500 {
         let mut bytes = intact.clone();
         bytes.truncate(1 + random(intact.len()));

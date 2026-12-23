@@ -2,8 +2,6 @@ use crate::paths;
 use crate::util::too_many_values;
 use aes_gcm::aead::{Aead, KeyInit};
 use aes_gcm::{Aes256Gcm, Nonce};
-use base64::Engine as _;
-use base64::engine::general_purpose::STANDARD as BASE64;
 use flate2::Compression;
 use flate2::read::DeflateDecoder;
 use flate2::write::DeflateEncoder;
@@ -19,6 +17,8 @@ use std::time::UNIX_EPOCH;
 use url::Url;
 
 mod tags;
+
+const MAX_TAG_CHARS: usize = 500;
 
 pub const AUDIO_EXT_FILTER: &str = "*.mp3;*.m4a;*.flac;*.wav;*.ogg;*.opus;*.aac";
 pub const MEDIA_EXT_FILTER: &str = "*.jpg;*.jpeg;*.png;*.gif;*.webp;*.svg;*.mp4;*.webm;*.mov";
@@ -290,10 +290,11 @@ fn parse_id3v2(buf: &[u8]) -> Option<ParsedAudioTags> {
   Some(out)
 }
 
-/// Comments of FLAC, Vorbis and Opus files.
-fn read_vorbis_comments(block: &[u8], out: &mut ParsedAudioTags) {
+/// Comments of FLAC, Vorbis and Opus files. Returns the picture Ogg files keep there, in base64.
+fn read_vorbis_comments(block: &[u8], out: &mut ParsedAudioTags) -> Option<String> {
+  let mut picture = None;
   if block.len() < 8 {
-    return;
+    return picture;
   }
   let vendor_len = u32::from_le_bytes([block[0], block[1], block[2], block[3]]) as usize;
   let mut p = 4 + vendor_len;
@@ -329,17 +330,13 @@ fn read_vorbis_comments(block: &[u8], out: &mut ParsedAudioTags) {
               out.track_num = n;
             }
           }
-          "METADATA_BLOCK_PICTURE" if out.cover.is_none() => {
-            out.cover = BASE64
-              .decode(val)
-              .ok()
-              .and_then(|block| read_flac_picture(&block));
-          }
+          "METADATA_BLOCK_PICTURE" if picture.is_none() => picture = Some(val),
           _ => {}
         }
       }
     }
   }
+  picture
 }
 
 fn read_flac_picture(block: &[u8]) -> Option<(&'static str, Vec<u8>)> {
@@ -516,9 +513,11 @@ fn extract_local_track_metadata_in(file_path: &Path, covers_dir: &Path) -> Optio
     .or_else(|| tags::parse_mp4(file_path))
     .unwrap_or_default();
 
-  let mut title = tags.title;
-  let mut artist = tags.artist;
-  let album = tags.album;
+  // The library is one file rewritten as a whole: a tag of several megabytes must not get into it.
+  let short = |text: String| text.chars().take(MAX_TAG_CHARS).collect::<String>();
+  let mut title = short(tags.title);
+  let mut artist = short(tags.artist);
+  let album = short(tags.album);
   let year = tags.year;
   let track_num = tags.track_num;
 
@@ -939,6 +938,23 @@ mod tests {
     ]);
     file.extend_from_slice(&frame);
     fs::write(path, file).unwrap();
+  }
+
+  #[test]
+  fn a_huge_tag_is_cut() {
+    let dir = scratch_dir("huge");
+    let path = dir.join("a.mp3");
+    let text = [&[0], "x".repeat(20_000).as_bytes()].concat();
+    let mut frame = b"TIT2".to_vec();
+    frame.extend_from_slice(&(text.len() as u32).to_be_bytes());
+    frame.extend_from_slice(&[0, 0]);
+    frame.extend_from_slice(&text);
+    let mut file = b"ID3\x03\x00\x00\x00\x01\x7f\x7f".to_vec();
+    file.extend_from_slice(&frame);
+    fs::write(&path, file).unwrap();
+    let title = extract_local_track_metadata_in(&path, &dir).unwrap()["title"].clone();
+    assert_eq!(title.as_str().unwrap().len(), MAX_TAG_CHARS);
+    let _ = fs::remove_dir_all(&dir);
   }
 
   fn cover_url_of(path: &Path, covers: &Path) -> String {

@@ -41,6 +41,7 @@ pub struct VoiceShared {
   drained: AtomicBool,
   starved: AtomicBool,
   failed: AtomicBool,
+  replaced: AtomicBool,
   /// Never touched by the callback.
   segments: Mutex<VecDeque<Segment>>,
 }
@@ -57,6 +58,7 @@ impl VoiceShared {
       drained: AtomicBool::new(false),
       starved: AtomicBool::new(false),
       failed: AtomicBool::new(false),
+      replaced: AtomicBool::new(false),
       segments: Mutex::new(VecDeque::new()),
     }
   }
@@ -128,6 +130,20 @@ impl VoiceShared {
   /// The track could not be opened.
   pub fn mark_failed(&self) {
     self.failed.store(true, Ordering::Release);
+  }
+
+  /// Another track took over, even if this voice still plays as a crossfade tail.
+  pub fn mark_replaced(&self) {
+    self.replaced.store(true, Ordering::Release);
+  }
+
+  pub fn is_replaced(&self) -> bool {
+    self.replaced.load(Ordering::Acquire)
+  }
+
+  /// The last requested seek is still to be done by the decoding thread.
+  pub fn seek_is_waiting(&self) -> bool {
+    self.seek_request_now() != self.seek_decoded.load(Ordering::Acquire)
   }
 
   pub fn has_failed(&self) -> bool {
