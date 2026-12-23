@@ -1732,7 +1732,7 @@ pub fn home_section_label(id: &str) -> &'static str {
   match id {
     "sp-made-sec" => "Made for you",
     "sp-songs-sec" => "Song mixes",
-    "sp-quick-sec" => "Home / Quick picks",
+    "sp-quick-sec" => "Jump back in",
     "sp-trend-sec" => "Trending now",
     _ => "Favorite artists",
   }
