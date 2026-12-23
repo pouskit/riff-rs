@@ -45,8 +45,8 @@ use riff_app::prefs::{BoolKey, Category, SettingsMessage, TextKey};
 use riff_app::screens::Screen;
 use riff_app::settings::{NativeSettings, ThemeMode};
 use riff_app::ui::{
-  ArtistCard, ArtistTab, ArtistView, CardGrid, HomeRow, ListId, Modal, ReplyTag, SearchFilter,
-  SidebarTab, TrackCommand, UiMessage,
+  ArtistHit, ArtistTab, ArtistView, CardGrid, HomeRow, ListId, Modal, ReplyTag, SearchFilter,
+  SearchPage, SearchTop, SidebarTab, TrackCommand, UiMessage,
 };
 use riff_app::user_data::{
   DailyMix, DailyMixes, Playlist, SavedAlbum, SearchEntry, Track, TrackCache, UserData,
@@ -408,12 +408,30 @@ fn search_results(app: &mut App, filter: SearchFilter) {
   app.i18n = std::sync::Arc::new(french_chips());
   app.ui.search.input = "daft punk".to_string();
   app.ui.search.query = "daft punk".to_string();
-  app.ui.search.tracks = result_tracks();
-  app.ui.search.albums = result_albums();
-  app.ui.search.has_more = true;
+  app.ui.search.filter = filter;
+  *app.ui.search.page_mut(filter) = SearchPage {
+    asked: true,
+    tracks: result_tracks(),
+    albums: result_albums(),
+    ..SearchPage::default()
+  };
   app.ui.search.icon_cover = Some(cover_url(60));
-  app.update(Message::Ui(UiMessage::SetSearchFilter(filter)));
   go(app, Screen::Search);
+}
+
+/// The page of the All tab.
+fn all_page(app: &mut App) -> &mut SearchPage {
+  app.ui.search.page_mut(SearchFilter::All)
+}
+
+/// An artist as the best result.
+fn artist_on_top(app: &mut App) {
+  all_page(app).top = Some(SearchTop::Artist(ArtistHit {
+    id: "UC1".to_string(),
+    name: "Daft Punk".to_string(),
+    avatar: Some(cover_url(70)),
+    fans: 4_300_000,
+  }));
 }
 
 /// Search results scenes: captures 03 of `ui-reference`, then variants not captured.
@@ -434,12 +452,7 @@ fn result_scenes() -> Vec<Scene> {
     // Setting `riff_search_artists` on, artist found: artist card verified. Not captured.
     ("03d-results-card-artist", |app| {
       search_results(app, SearchFilter::All);
-      app.ui.search.artist = Some(ArtistCard {
-        name: "Daft Punk".to_string(),
-        avatar: Some(cover_url(70)),
-        fans: 4_300_000.0,
-        verified: true,
-      });
+      artist_on_top(app);
     }),
     // Pointer on the second track: `surface-container` background and favorite button. Not captured.
     ("03e-results-hover-track", |app| {
@@ -449,26 +462,26 @@ fn result_scenes() -> Vec<Scene> {
     // Pointer on the second album card: 2 px lift. Not captured.
     ("03f-results-hover-album", |app| {
       search_results(app, SearchFilter::All);
-      app.ui.search.album_hover = Some(1);
+      app.ui.search.card_hover = Some((SearchFilter::Albums, 1));
     }),
     // Search in progress: albums already there, shape spinning in place of the tracks. Not captured.
     ("03g-results-loading", |app| {
       search_results(app, SearchFilter::All);
-      app.ui.search.tracks.clear();
-      app.ui.search.loading = true;
+      all_page(app).tracks.clear();
+      all_page(app).loading = true;
     }),
     // No track, no album: `.empty-hint`. Not captured.
     ("03h-results-none", |app| {
       search_results(app, SearchFilter::All);
-      app.ui.search.tracks.clear();
-      app.ui.search.albums.clear();
+      all_page(app).tracks.clear();
+      all_page(app).albums.clear();
     }),
     // Search error: `stopM3SearchLoaderWithError`. Not captured.
     ("03i-results-error", |app| {
       search_results(app, SearchFilter::All);
-      app.ui.search.tracks.clear();
-      app.ui.search.albums.clear();
-      app.ui.search.error = Some("Offline: no internet connection".to_string());
+      all_page(app).tracks.clear();
+      all_page(app).albums.clear();
+      all_page(app).error = Some("Offline: no internet connection".to_string());
     }),
     // A result being played: bars in place of the number, `primary` title. Not captured.
     ("03j-results-playback", |app| {
@@ -3162,8 +3175,8 @@ fn motion_scenes() -> Vec<MotionScene> {
       setup: |app, t0| {
         app.view_motion.enabled = true;
         search_results(app, SearchFilter::All);
-        app.ui.search.tracks.clear();
-        app.ui.search.loading = true;
+        all_page(app).tracks.clear();
+        all_page(app).loading = true;
         app.shape_loop.show(t0 + Duration::from_millis(80));
         app.epoch = t0 + Duration::from_millis(80) - Duration::from_millis(2608);
         app.spinner_seed = seed_for_shapes(&[COOKIE12, HEXAGON]);
@@ -3528,8 +3541,8 @@ fn motion_scenes() -> Vec<MotionScene> {
       times_ms: &[80, 150, 250, 350, 450, 500, 1300, 2500],
       setup: |app, t0| {
         search_results(app, SearchFilter::All);
-        app.ui.search.tracks.clear();
-        app.ui.search.loading = true;
+        all_page(app).tracks.clear();
+        all_page(app).loading = true;
         app.shape_loop.show(t0 + Duration::from_millis(80));
         app.epoch = t0 + Duration::from_millis(80) - Duration::from_millis(2608);
         app.spinner_seed = seed_for_shapes(&[COOKIE12, HEXAGON]);
@@ -3547,12 +3560,7 @@ fn motion_scenes() -> Vec<MotionScene> {
       times_ms: &[0, 65, 130, 195, 259, 260, 600],
       setup: |app, t0| {
         search_results(app, SearchFilter::All);
-        app.ui.search.artist = Some(ArtistCard {
-          name: "Daft Punk".to_string(),
-          avatar: Some(cover_url(70)),
-          fans: 4_300_000.0,
-          verified: true,
-        });
+        artist_on_top(app);
         app.entry_motion.artist = Some(t0);
       },
     },
@@ -3954,9 +3962,9 @@ fn motion_scenes() -> Vec<MotionScene> {
       times_ms: &[0, 219, 220, 300, 380, 460, 540, 800],
       setup: |app, t0| {
         search_results(app, SearchFilter::All);
-        app.ui.search.tracks.clear();
-        app.ui.search.albums.clear();
-        app.ui.search.error = Some("Offline: no internet connection".to_string());
+        all_page(app).tracks.clear();
+        all_page(app).albums.clear();
+        all_page(app).error = Some("Offline: no internet connection".to_string());
         app.entry_motion.error = Some(t0);
       },
     },
@@ -4176,9 +4184,9 @@ fn motion_scenes() -> Vec<MotionScene> {
       times_ms: &[0, 180, 260, 340, 420, 500, 600],
       setup: |app, t0| {
         search_results(app, SearchFilter::All);
-        app.ui.search.tracks.clear();
-        app.ui.search.albums.clear();
-        app.ui.search.error = Some("Offline: no internet connection".to_string());
+        all_page(app).tracks.clear();
+        all_page(app).albums.clear();
+        all_page(app).error = Some("Offline: no internet connection".to_string());
         app.entry_motion.error = Some(t0);
       },
     },
@@ -4679,8 +4687,8 @@ fn motion_scenes() -> Vec<MotionScene> {
           app.shape_loop.show(t0 + Duration::from_millis(4500));
         }
         if !(3000..4500).contains(&t) {
-          app.ui.search.tracks.clear();
-          app.ui.search.loading = true;
+          all_page(app).tracks.clear();
+          all_page(app).loading = true;
         }
       },
     },
@@ -4694,8 +4702,8 @@ fn motion_scenes() -> Vec<MotionScene> {
       times_ms: &[0, 600, 800, 1200, 1800, 2400, 3000],
       setup: |app, t0| {
         search_results(app, SearchFilter::All);
-        app.ui.search.tracks.clear();
-        app.ui.search.loading = true;
+        all_page(app).tracks.clear();
+        all_page(app).loading = true;
         waiting_play(app);
         app.play_wait.since = Some(t0 + Duration::from_millis(300));
         app.epoch = t0;
@@ -4725,8 +4733,8 @@ fn motion_scenes() -> Vec<MotionScene> {
           app.shape_loop.show(t0 + Duration::from_millis(3500));
         }
         if !(3000..3500).contains(&t) {
-          app.ui.search.tracks.clear();
-          app.ui.search.loading = true;
+          all_page(app).tracks.clear();
+          all_page(app).loading = true;
         }
       },
     },

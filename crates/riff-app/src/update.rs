@@ -16,8 +16,8 @@ use crate::stream::{self, ResolveError, ResolveOptions};
 use crate::theme::{icons, tokens};
 use crate::track_sort;
 use crate::ui::{
-  ArtistCard, ArtistTab, AutoplayFound, ListId, Modal, PlayerMessage, ReplyTag, RowPress,
-  SearchFilter, SidebarDrag, SidebarTab, TrackCommand, UiMessage, VersionList,
+  ArtistTab, AutoplayFound, ListId, Modal, PlayerMessage, ReplyTag, RowPress, SearchNext,
+  SidebarDrag, SidebarTab, TrackCommand, UiMessage, VersionList,
 };
 use crate::user_data::{
   DailyMix, DailyMixes, MAX_TRACK_SECS, SavedAlbum, SongMixes, SortMode, Track, TrackCache,
@@ -46,9 +46,6 @@ const VERSIONS: usize = 10;
 /// `initQueuePanel`: displayed upcoming and recent tracks.
 const QUEUE_PANEL_UPCOMING: usize = 50;
 const QUEUE_PANEL_RECENT: usize = 40;
-const SEARCH_PAGE: usize = 12;
-const SEARCH_MIN_FETCH: usize = 3;
-const INFINITE_SCROLL_MARGIN: f32 = 280.0;
 const WAVE_FRESH_MS: i64 = 4 * 3600 * 1000;
 const TRENDING_FRESH_MS: i64 = 12 * 3600 * 1000;
 const WAVE_MIN_TRACKS: usize = 5;
@@ -112,7 +109,7 @@ pub(crate) fn post_json(tag: ReplyTag, path: &'static str, body: &Value) -> Effe
   }
 }
 
-fn tracks_of(value: &Value) -> Vec<Track> {
+pub(crate) fn tracks_of(value: &Value) -> Vec<Track> {
   value
     .as_array()
     .map(|items| {
@@ -194,7 +191,7 @@ impl App {
       ListId::Queue => self.player.queue.len(),
       ListId::Local => self.ui.local_order.len(),
       ListId::Playlist => self.ui.playlist_order.len(),
-      ListId::Search => self.ui.search.tracks.len(),
+      ListId::Search => self.ui.search.page().tracks.len(),
       ListId::Album => self.ui.album.tracks.len(),
       ListId::Artist => self.ui.artist.visible_tracks(),
       ListId::Trending => self.ui.home.trending.len(),
@@ -203,6 +200,17 @@ impl App {
       ListId::SongMixes => self.song_tracks().len(),
       ListId::Listening => self.ui.listening.tracks.len(),
     }
+  }
+
+  /// Rows of a virtual list that are built. The search list starts with rows that always are.
+  pub(crate) fn visible_rows(&self, list: ListId) -> impl Iterator<Item = usize> + use<> {
+    let len = self.list_len(list);
+    let head = match list {
+      ListId::Search => self.ui.search.page().head.min(len),
+      _ => 0,
+    };
+    let window = self.ui.list(list).visible(len - head);
+    (0..head).chain(window.start + head..window.end + head)
   }
 
   /// Displayed row of a list.
@@ -220,7 +228,7 @@ impl App {
         let playlist = self.data.playlist(self.ui.playlist_id.as_deref()?)?;
         playlist.tracks.get(*self.ui.playlist_order.get(index)?)
       }
-      ListId::Search => self.ui.search.tracks.get(index),
+      ListId::Search => self.ui.search.page().tracks.get(index),
       ListId::Album => self.ui.album.tracks.get(index),
       ListId::Artist => self.ui.artist.tracks.get(index),
       ListId::Trending => self.ui.home.trending.get(index),
@@ -2104,185 +2112,6 @@ impl App {
     }]
   }
 
-  fn open_search(&mut self, query: String) -> Vec<Effect> {
-    let query = query.trim().to_string();
-    if query.is_empty() {
-      return Vec::new();
-    }
-    let search = &mut self.ui.search;
-    search.token += 1;
-    let token = search.token;
-    search.query.clone_from(&query);
-    search.tracks.clear();
-    search.albums.clear();
-    search.artist = None;
-    search.has_more = false;
-    // `renderM3SearchLoader` recreates the node, but `startButtonShapeSpinners` (`app.js:9944-9980`) keeps `fromIdx`, `toIdx` and
-    // `stepStart` while a `.m3-btn-shape-spinner` stays shown: `App::track_shape_spinners` dates the appearance and the disappearance.
-    search.loading = true;
-    search.loading_more = false;
-    search.error = None;
-    search.album_hover = None;
-    search.albums_scroll = 0.0;
-    search.history_open = false;
-    self.ui.lists.remove(&ListId::Search);
-    let mut effects = vec![Effect::AbortSearch];
-    effects.extend(self.update(crate::app::Message::Navigate(Screen::Search)));
-    let platform = self.platform();
-    effects.push(Effect::CoreJson {
-      tag: ReplyTag::Search { token },
-      path: "/api/search",
-      query: vec![
-        ("q".to_string(), query.clone()),
-        ("platform".to_string(), platform),
-        ("limit".to_string(), SEARCH_PAGE.to_string()),
-        ("offset".to_string(), "0".to_string()),
-      ],
-      body: None,
-      search: true,
-    });
-    if self.settings.search_albums && query.chars().count() >= SEARCH_MIN_FETCH {
-      effects.push(Effect::CoreJson {
-        tag: ReplyTag::SearchAlbums { token },
-        path: "/api/albums/search",
-        query: vec![("q".to_string(), query)],
-        body: None,
-        search: true,
-      });
-    }
-    effects
-  }
-
-  fn search_reply(&mut self, token: u64, result: Result<Value, String>) -> Vec<Effect> {
-    if token != self.ui.search.token {
-      return Vec::new();
-    }
-    self.ui.search.loading = false;
-    let value = match result {
-      Ok(value) if success(&value) && value["tracks"].is_array() => value,
-      Ok(value) => {
-        self.ui.search.error = Some(
-          value["error"]
-            .as_str()
-            .unwrap_or("Failed to load search results")
-            .to_string(),
-        );
-        self.entered_error();
-        let offline = value["offline"].as_bool() == Some(true);
-        return if self.data.platform == "ytmusic" && !offline {
-          vec![toast_effect("YouTube Music is unavailable")]
-        } else {
-          Vec::new()
-        };
-      }
-      Err(reason) => {
-        self.ui.search.error = Some(reason);
-        self.entered_error();
-        return Vec::new();
-      }
-    };
-    let query = self.ui.search.query.clone();
-    let mut tracks = library::rank_search_tracks(&query, tracks_of(&value["tracks"]));
-    for track in &mut tracks {
-      self.data.apply_rename(track);
-    }
-    self.ui.search.has_more = value["hasMore"].as_bool().unwrap_or(false);
-    let first_thumb = tracks.first().and_then(Track::thumb_url);
-    // `setSearchIconCover(firstThumb)` (`app.js:10377`): only a successful search changes the thumbnail.
-    self.ui.search.icon_cover.clone_from(&first_thumb);
-    self.data.record_search_query(&query, first_thumb, now_ms());
-    let mut effects = vec![self.data_changed()];
-    if self.data.search_artists && query.chars().count() >= SEARCH_MIN_FETCH {
-      let (name, via_track) = artist_lookup(&query, tracks.first());
-      effects.push(Effect::CoreJson {
-        tag: ReplyTag::SearchArtist { token, via_track },
-        path: "/api/artist",
-        query: vec![("name".to_string(), name)],
-        body: None,
-        search: true,
-      });
-    }
-    self.ui.search.tracks = tracks;
-    self.entered_rows(Screen::Search);
-    effects
-  }
-
-  fn search_artist_reply(&mut self, token: u64, via_track: bool, value: &Value) {
-    if token != self.ui.search.token || !success(value) {
-      return;
-    }
-    let artist = &value["artist"];
-    let Some(name) = artist["name"].as_str().filter(|name| !name.is_empty()) else {
-      return;
-    };
-    if artist["isKnownArtist"].as_bool() != Some(true) {
-      return;
-    }
-    let wanted = library::normalize_match_text(&self.ui.search.query);
-    let found = library::normalize_match_text(name);
-    if !via_track {
-      let exact = found == wanted;
-      let close = (found.starts_with(&wanted) || wanted.starts_with(&found))
-        && found.chars().count().abs_diff(wanted.chars().count()) <= 3;
-      if !exact && !close {
-        return;
-      }
-      let top = self
-        .ui
-        .search
-        .tracks
-        .first()
-        .map(|track| library::normalize_match_text(track.title.as_deref().unwrap_or("")));
-      if top.as_deref() == Some(wanted.as_str()) && found != wanted {
-        return;
-      }
-    }
-    let avatar = artist["avatar"]
-      .as_str()
-      .filter(|avatar| !avatar.is_empty())
-      .map(str::to_string)
-      .or_else(|| {
-        self
-          .ui
-          .search
-          .tracks
-          .first()
-          .and_then(|track| track.thumbnail.clone())
-      });
-    self.ui.search.artist = Some(ArtistCard {
-      name: name.to_string(),
-      avatar,
-      fans: artist["fans"]
-        .as_f64()
-        .or_else(|| artist["nb_fan"].as_f64())
-        .unwrap_or(0.0),
-      verified: artist["isVerified"].as_bool().unwrap_or(false),
-    });
-    self.entered_artist();
-  }
-
-  fn search_more(&mut self) -> Vec<Effect> {
-    let search = &mut self.ui.search;
-    if !search.has_more || search.loading_more || search.query.is_empty() {
-      return Vec::new();
-    }
-    search.loading_more = true;
-    let (token, offset, query) = (search.token, search.tracks.len(), search.query.clone());
-    let platform = self.data.platform.clone();
-    vec![Effect::CoreJson {
-      tag: ReplyTag::SearchMore { token },
-      path: "/api/search",
-      query: vec![
-        ("q".to_string(), query),
-        ("platform".to_string(), platform),
-        ("limit".to_string(), SEARCH_PAGE.to_string()),
-        ("offset".to_string(), offset.to_string()),
-      ],
-      body: None,
-      search: true,
-    }]
-  }
-
   /// Opens an album: tracks provided (local files, mix), otherwise requested from the core.
   pub(crate) fn open_album(
     &mut self,
@@ -2360,7 +2189,10 @@ impl App {
           album_artist.clone()
         });
       }
-      track.album.clone_from(&album.title);
+      // A playlist is not the album of its tracks.
+      if album.kind.as_deref() != Some("Playlist") {
+        track.album.clone_from(&album.title);
+      }
       let ms = track
         .extra
         .get("durationMs")
@@ -2712,7 +2544,7 @@ impl App {
       .iter_mut()
       .chain(&mut self.player.play_history)
       .chain(&mut self.player.current)
-      .chain(&mut ui.search.tracks)
+      .chain(ui.search.tracks_mut())
       .chain(&mut ui.album.tracks)
       .chain(&mut ui.artist.tracks)
       .for_each(apply);
@@ -3470,10 +3302,6 @@ impl App {
         let mut state = self.ui.list(list);
         state.scrolled(offset, height);
         self.ui.lists.insert(list, state);
-        let total = self.list_len(list) as f32 * crate::ui::ROW_HEIGHT;
-        if list == ListId::Search && offset + height >= total - INFINITE_SCROLL_MARGIN {
-          return self.search_more();
-        }
         Vec::new()
       }
       UiMessage::ClearSelection => {
@@ -3544,39 +3372,37 @@ impl App {
         }
         effects
       }
-      UiMessage::SetSearchFilter(filter) => {
-        self.ui.search.filter = filter;
-        Vec::new()
-      }
+      UiMessage::SetSearchFilter(filter) => self.set_search_filter(filter),
+      UiMessage::SearchEnd => self.search_more(),
+      UiMessage::SearchRetry => self.retry_search(),
       UiMessage::SearchScrolled(offset, height) => {
-        let top = crate::screens::search::list_top(&self.ui.search);
+        let top = crate::screens::search::list_top(self);
         let mut state = self.ui.list(ListId::Search);
         state.scrolled((offset - top).max(0.0), height);
         self.ui.lists.insert(ListId::Search, state);
-        let total = top + self.list_len(ListId::Search) as f32 * crate::ui::ROW_HEIGHT;
-        if offset + height >= total - INFINITE_SCROLL_MARGIN {
-          return self.search_more();
-        }
         Vec::new()
       }
-      UiMessage::SearchAlbumHover(index, entered) => {
+      UiMessage::SearchCardHover(filter, index, entered) => {
         let search = &mut self.ui.search;
         if entered {
-          search.album_hover = Some(index);
-        } else if search.album_hover == Some(index) {
-          search.album_hover = None;
+          search.card_hover = Some((filter, index));
+        } else if search.card_hover == Some((filter, index)) {
+          search.card_hover = None;
         }
         Vec::new()
       }
-      UiMessage::SearchAlbumsScrolled(offset) => {
+      UiMessage::SearchStripScrolled(filter, offset) => {
         let search = &mut self.ui.search;
-        // The cards shift between the slots of the strip: the widget states no longer match the cards.
+        let Some(strip) = filter.strip() else {
+          return Vec::new();
+        };
+        // The cards shift between the slots of the row: the widget states no longer match the cards.
         if crate::screens::search::strip_start(offset)
-          != crate::screens::search::strip_start(search.albums_scroll)
+          != crate::screens::search::strip_start(search.strips[strip])
         {
-          search.album_hover = None;
+          search.card_hover = None;
         }
-        search.albums_scroll = offset;
+        search.strips[strip] = offset;
         Vec::new()
       }
       UiMessage::CardHover(grid, index, entered) => {
@@ -3688,7 +3514,7 @@ Query: {}
 Platform: {}
 
 {}",
-          search.error.as_deref().unwrap_or_default(),
+          search.page().error.as_deref().unwrap_or_default(),
           search.query,
           self.data.platform,
           riff_core::maintenance::diagnostics(env!("CARGO_PKG_VERSION")),
@@ -3716,15 +3542,12 @@ Platform: {}
         self.ui.search.history_open = false;
         vec![self.data_changed()]
       }
-      UiMessage::OpenSearchArtist => {
-        let Some(card) = self.ui.search.artist.clone() else {
-          return Vec::new();
-        };
+      UiMessage::OpenSearchArtist(hit) => {
         self
           .data
-          .record_search_artist(&card.name, card.avatar, card.verified, now_ms());
+          .record_search_artist(&hit.name, hit.avatar, false, now_ms());
         let mut effects = vec![self.data_changed()];
-        effects.extend(self.open_artist(&card.name));
+        effects.extend(self.open_artist(&hit.name));
         effects
       }
       UiMessage::FocusSearch => {
@@ -3877,13 +3700,6 @@ Platform: {}
       UiMessage::OpenSavedAlbum(index) => self
         .data
         .saved_albums
-        .get(index)
-        .cloned()
-        .map_or_else(Vec::new, |album| self.open_album(album, None, Vec::new())),
-      UiMessage::OpenSearchAlbum(index) => self
-        .ui
-        .search
-        .albums
         .get(index)
         .cloned()
         .map_or_else(Vec::new, |album| self.open_album(album, None, Vec::new())),
@@ -4379,8 +4195,15 @@ Platform: {}
 
   fn leave_search(&mut self) -> Vec<Effect> {
     self.ui.search.query.clear();
-    self.ui.search.has_more = false;
     self.ui.search.token += 1;
+    // No reply of this query is awaited any more.
+    for page in &mut self.ui.search.pages {
+      // Nothing came: not an empty result.
+      page.asked &= !page.loading;
+      page.loading = false;
+      page.loading_more = false;
+      page.next = SearchNext::End;
+    }
     let mut effects = vec![Effect::AbortSearch];
     if self.screen == Screen::Search {
       effects.extend(self.update(crate::app::Message::Navigate(Screen::Home)));
@@ -4612,7 +4435,7 @@ Platform: {}
           }
         };
         self.player.queue.iter_mut().for_each(&apply);
-        self.ui.search.tracks.iter_mut().for_each(&apply);
+        self.ui.search.tracks_mut().for_each(&apply);
         self.ui.album.tracks.iter_mut().for_each(&apply);
         self.ui.artist.tracks.iter_mut().for_each(&apply);
         self.ui.listening.tracks.iter_mut().for_each(&apply);
@@ -4707,38 +4530,10 @@ Platform: {}
           .collect();
         vec![self.data_changed()]
       }
-      ReplyTag::Search { token } => self.search_reply(token, result),
+      ReplyTag::Search { token, filter } => self.search_reply(token, filter, result),
       ReplyTag::Versions { token } => self.versions_reply(token, result),
-      ReplyTag::SearchMore { token } => {
-        if token != self.ui.search.token {
-          return Vec::new();
-        }
-        self.ui.search.loading_more = false;
-        let value = result.unwrap_or_default();
-        let more = tracks_of(&value["tracks"]);
-        self.ui.search.has_more = !more.is_empty() && value["hasMore"].as_bool().unwrap_or(false);
-        let first = self.ui.search.tracks.len();
-        self.ui.search.tracks.extend(more);
-        self.entered_more_rows(Screen::Search, first);
-        Vec::new()
-      }
-      ReplyTag::SearchAlbums { token } => {
-        if token == self.ui.search.token {
-          let value = result.unwrap_or_default();
-          self.ui.search.albums = value["albums"]
-            .as_array()
-            .map(|albums| {
-              albums
-                .iter()
-                .filter_map(|album| serde_json::from_value(album.clone()).ok())
-                .collect()
-            })
-            .unwrap_or_default();
-        }
-        Vec::new()
-      }
-      ReplyTag::SearchArtist { token, via_track } => {
-        self.search_artist_reply(token, via_track, &result.unwrap_or_default());
+      ReplyTag::SearchMore { token, filter } => {
+        self.search_more_reply(token, filter, result);
         Vec::new()
       }
       ReplyTag::AlbumTracks { run } => {
@@ -4945,27 +4740,6 @@ fn strip_tags(html: &str) -> String {
     }
   }
   out
-}
-
-/// `fetchArtistCardForSearch`: if the query contains the artist of the first track, that artist is searched.
-fn artist_lookup(query: &str, first: Option<&Track>) -> (String, bool) {
-  let wanted = library::normalize_match_text(query);
-  let top = first
-    .and_then(|track| track.artist.as_deref())
-    .and_then(|artist| library::autoplay_artists(artist).into_iter().next());
-  if let Some(top) = top {
-    let normalized = library::normalize_match_text(&top);
-    let contained = format!(" {wanted} ").contains(&format!(" {normalized} "));
-    if normalized.chars().count() >= 2 && normalized != wanted && contained {
-      return (top, true);
-    }
-  }
-  (query.to_string(), false)
-}
-
-#[must_use]
-pub(crate) fn search_filter_shows(filter: SearchFilter, section: SearchFilter) -> bool {
-  filter == SearchFilter::All || filter == section
 }
 
 #[must_use]

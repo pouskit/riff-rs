@@ -457,7 +457,6 @@
  "An antivirus may have removed or blocked it": "Можливо, його видалив або заблокував антивірус",
  "Install ffmpeg with Homebrew, in a terminal:": "Встановіть ffmpeg через Homebrew у терміналі:",
  "Install": "Встановити",
- "Retry": "Повторити",
  "Open folder": "Відкрити теку",
  "Installed": "Встановлено",
  "Missing": "Відсутній",
@@ -472,5 +471,18 @@
  "No tracks to show": "Немає треків",
  "Failed to load album tracks": "Не вдалося завантажити треки альбому",
  "Add to queue": "Додати в чергу",
- "Block artist": "Заблокувати виконавця"
+ "Block artist": "Заблокувати виконавця",
+ "Videos": "Відео",
+ "Top result": "Найкращий результат",
+ "More songs": "Більше треків",
+ "No results for “{query}”": "За запитом «{query}» нічого не знайдено",
+ "Song": "Трек",
+ "Video": "Відео",
+ "Artist": "Артист",
+ "Album": "Альбом",
+ "Single": "Сингл",
+ "EP": "EP",
+ "Playlist": "Плейлист",
+ "Retry": "Повторити",
+ "{n} listeners": "Слухачів: {n}"
 }

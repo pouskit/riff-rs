@@ -6,8 +6,9 @@ use crate::net::Http;
 use crate::reply::{CoreResult, Params, json_response};
 use crate::secrets;
 use crate::services::search::{
-  YTM_SONGS_PARAMS, direct_youtube_search, parse_ytm_songs, ytm_search_request,
+  YTM_SONGS_PARAMS, direct_youtube_search, parse_ytm_songs, ytm_browse_request, ytm_search_request,
 };
+use crate::services::ytm_items;
 use crate::util::{
   base_title, encode_uri_component, fetch_itunes_json, get_track_normalized_key, http_get_json,
   is_spam_or_unofficial, is_text_explicit, is_truthy, normalize_number_value, now_millis,
@@ -20,218 +21,6 @@ use regex::Regex;
 use serde_json::{Map, Value, json};
 use std::collections::{HashMap, HashSet};
 use std::sync::OnceLock;
-
-pub async fn album_search(core: &Core, params: Params) -> CoreResult {
-  let query = &params.query;
-  let q = query.get("q").map(|s| s.trim()).unwrap_or("");
-  if q.is_empty() {
-    return json_response(200, &json!({ "success": true, "albums": [] }));
-  }
-
-  let cache_key = format!("search:{}", q.to_lowercase());
-  if let Some(cached) = core.get_album_cache(&cache_key) {
-    return json_response(200, &cached);
-  }
-
-  static RE_APPLE_URL: OnceLock<Regex> = OnceLock::new();
-  let re_apple = RE_APPLE_URL.get_or_init(|| {
-    Regex::new(r"(?i)music\.apple\.com/(?:[a-z]{2}/)?album/(?:[^/]+/)?(\d+)").expect("valid regex")
-  });
-
-  if let Some(caps) = re_apple.captures(q)
-    && let Some(id_match) = caps.get(1)
-  {
-    let lookup_url = format!(
-      "https://itunes.apple.com/lookup?id={}&entity=album",
-      id_match.as_str()
-    );
-    if let Some(data) = fetch_itunes_json(&core.net.http_client, &lookup_url).await
-      && let Some(results) = data.get("results").and_then(Value::as_array)
-      && let Some(item) = results
-        .iter()
-        .find(|r| r.get("wrapperType").and_then(Value::as_str) == Some("collection"))
-    {
-      let col_id = value_to_string(item.get("collectionId"));
-      let title = item
-        .get("collectionName")
-        .and_then(Value::as_str)
-        .unwrap_or("");
-      let artist = item.get("artistName").and_then(Value::as_str).unwrap_or("");
-      let year: String = item
-        .get("releaseDate")
-        .and_then(Value::as_str)
-        .map(|s| s.chars().take(4).collect())
-        .unwrap_or_default();
-      let track_count = item.get("trackCount").and_then(Value::as_i64).unwrap_or(0);
-      let cover = item
-        .get("artworkUrl100")
-        .and_then(Value::as_str)
-        .unwrap_or("")
-        .replace("100x100", "600x600");
-
-      let response_data = json!({
-        "success": true,
-        "albums": [{
-          "id": col_id,
-          "title": title,
-          "artist": artist,
-          "year": year,
-          "trackCount": track_count,
-          "cover": cover
-        }]
-      });
-      core.set_album_cache(&cache_key, response_data.clone());
-      return json_response(200, &response_data);
-    }
-  }
-
-  static RE_DASH: OnceLock<Regex> = OnceLock::new();
-  static RE_BY: OnceLock<Regex> = OnceLock::new();
-  let re_dash = RE_DASH.get_or_init(|| Regex::new(r"\s+-\s+").expect("valid regex"));
-  let re_by = RE_BY.get_or_init(|| Regex::new(r"(?i)\bby\b").expect("valid regex"));
-  let step1 = re_dash.replace_all(q, " ");
-  let step2 = re_by.replace_all(&step1, " ");
-  let clean_q = step2.split_whitespace().collect::<Vec<_>>().join(" ");
-
-  let enc_q = encode_uri_component(q);
-  let mut urls = vec![
-    format!("https://itunes.apple.com/search?term={enc_q}&entity=album&media=music&limit=25"),
-    format!("https://itunes.apple.com/search?term={enc_q}&media=music&limit=25"),
-  ];
-  if !clean_q.is_empty() && clean_q.to_lowercase() != q.to_lowercase() {
-    let enc_clean = encode_uri_component(&clean_q);
-    urls.push(format!(
-      "https://itunes.apple.com/search?term={enc_clean}&entity=album&media=music&limit=25"
-    ));
-    urls.push(format!(
-      "https://itunes.apple.com/search?term={enc_clean}&media=music&limit=25"
-    ));
-  }
-
-  let mut results: Vec<Value> = Vec::new();
-  let mut answers = 0;
-  for u in &urls {
-    if let Some(data) = fetch_itunes_json(&core.net.http_client, u).await
-      && let Some(arr) = data.get("results").and_then(Value::as_array)
-    {
-      answers += 1;
-      results.extend(arr.iter().cloned());
-    }
-  }
-
-  static RE_SINGLE: OnceLock<Regex> = OnceLock::new();
-  static RE_EP: OnceLock<Regex> = OnceLock::new();
-  let re_single = RE_SINGLE.get_or_init(|| Regex::new(r"(?i)\s-\s*Single$").expect("valid regex"));
-  let re_ep = RE_EP.get_or_init(|| Regex::new(r"(?i)\s-\s*EP$").expect("valid regex"));
-
-  let normalize = |s: &str| -> String {
-    s.to_lowercase()
-      .chars()
-      .filter(|c| c.is_alphanumeric())
-      .collect()
-  };
-
-  let mut albums: Vec<Value> = Vec::new();
-  let mut seen: HashSet<String> = HashSet::new();
-
-  for item in &results {
-    let Some(col_id_val) = item.get("collectionId").filter(|v| !v.is_null()) else {
-      continue;
-    };
-    let name = item
-      .get("collectionName")
-      .and_then(Value::as_str)
-      .unwrap_or("");
-    if re_single.is_match(name) {
-      continue;
-    }
-    let track_count = item.get("trackCount").and_then(Value::as_i64).unwrap_or(0);
-    if track_count < 4 && !re_ep.is_match(name) {
-      continue;
-    }
-    let artist_name = item.get("artistName").and_then(Value::as_str).unwrap_or("");
-    let norm_key = format!("{}:{}", normalize(name), normalize(artist_name));
-    if !seen.insert(norm_key) {
-      continue;
-    }
-    let year: String = item
-      .get("releaseDate")
-      .and_then(Value::as_str)
-      .map(|s| s.chars().take(4).collect())
-      .unwrap_or_default();
-    let cover = item
-      .get("artworkUrl100")
-      .and_then(Value::as_str)
-      .unwrap_or("")
-      .replace("100x100", "600x600");
-
-    albums.push(json!({
-      "id": value_to_string(Some(col_id_val)),
-      "title": name,
-      "artist": artist_name,
-      "year": year,
-      "trackCount": track_count,
-      "cover": cover
-    }));
-  }
-
-  let clean_q_lower = clean_q.to_lowercase();
-  let words: Vec<String> = clean_q_lower
-    .chars()
-    .map(|c| {
-      if c.is_alphanumeric() || c.is_whitespace() {
-        c
-      } else {
-        ' '
-      }
-    })
-    .collect::<String>()
-    .split_whitespace()
-    .filter(|w| w.encode_utf16().count() > 1)
-    .map(str::to_string)
-    .collect();
-
-  let score_album = |album: &Value| -> i64 {
-    let title = album
-      .get("title")
-      .and_then(Value::as_str)
-      .unwrap_or("")
-      .to_lowercase();
-    let artist = album
-      .get("artist")
-      .and_then(Value::as_str)
-      .unwrap_or("")
-      .to_lowercase();
-    let full = format!("{title} {artist}");
-    let mut score: i64 = 0;
-    for w in &words {
-      if title.contains(w) {
-        score += 15;
-      } else if artist.contains(w) {
-        score += 10;
-      }
-    }
-    if title == clean_q_lower || full == clean_q_lower {
-      score += 50;
-    } else if full.contains(&clean_q_lower) || clean_q_lower.contains(&title) {
-      score += 25;
-    }
-    score
-  };
-
-  albums.sort_by_key(|a| std::cmp::Reverse(score_album(a)));
-  albums.truncate(12);
-
-  let response_data = json!({
-    "success": true,
-    "albums": albums
-  });
-  // What a network failure left out must not outlive it.
-  if answers == urls.len() {
-    core.set_album_cache(&cache_key, response_data.clone());
-  }
-  json_response(200, &response_data)
-}
 
 pub fn map_itunes_song_tracks(results: &[Value], fallback_artist: &str) -> Vec<Value> {
   let mut tracks: Vec<(i64, i64, Value)> = results
@@ -319,6 +108,63 @@ async fn is_deezer_album(core: &Core, id: &str, title: &str) -> bool {
     .is_some_and(|found| is_wanted_album(title, &found))
 }
 
+/// An album or playlist of the YouTube Music search, in the shape of `album_tracks`. `title` and `artist` are the
+/// ones asked for, for a header that lacks them.
+async fn ytm_album(core: &Core, id: &str, title: &str, artist: &str) -> Option<Value> {
+  if !ytm_items::is_collection_id(id) {
+    return None;
+  }
+  let page = ytm_items::parse_browse(&ytm_browse_request(core, id).await?);
+  if page.tracks.is_empty() {
+    return None;
+  }
+  let is_album = id.starts_with("MPRE");
+  let or = |found: String, asked: &str| {
+    if found.is_empty() {
+      asked.to_string()
+    } else {
+      found
+    }
+  };
+  let title = or(page.title, title);
+  let artist = or(page.artist, artist);
+  let cover = page.cover;
+  let tracks: Vec<Value> = page
+    .tracks
+    .into_iter()
+    .map(|(no, mut track)| {
+      if track.thumbnail.is_empty() {
+        track.thumbnail.clone_from(&cover);
+      }
+      // The author of a playlist is not the artist of its tracks.
+      if is_album {
+        track.album.clone_from(&title);
+        if track.artist.is_empty() {
+          track.artist.clone_from(&artist);
+        }
+      }
+      let mut value = track.to_json();
+      value["no"] = json!(no);
+      value["disc"] = json!(1);
+      value["durationMs"] = json!(track.duration * 1000);
+      value["isCached"] = json!(crate::library::find_cached_file(&track.id).is_some());
+      value
+    })
+    .collect();
+  Some(json!({
+    "success": true,
+    "album": {
+      "id": id,
+      "title": title,
+      "artist": artist,
+      "year": page.year,
+      "cover": cover,
+      "trackCount": tracks.len()
+    },
+    "tracks": tracks
+  }))
+}
+
 pub async fn album_tracks(core: &Core, params: Params) -> CoreResult {
   let query = &params.query;
   let id = query.get("id").map(|s| s.trim()).unwrap_or("");
@@ -342,10 +188,25 @@ pub async fn album_tracks(core: &Core, params: Params) -> CoreResult {
     return json_response(200, &cached);
   }
 
+  // A YouTube Music id means nothing to iTunes and Deezer: only the names may be sent to them.
+  let is_ytm = id.starts_with("MPRE") || id.starts_with("VL");
+  if is_ytm {
+    if let Some(response_data) = ytm_album(core, id, title, artist).await {
+      core.set_album_cache(&cache_key, response_data.clone());
+      return json_response(200, &response_data);
+    }
+    if id.starts_with("VL") {
+      return json_response(
+        404,
+        &json!({ "success": false, "error": "Failed to load album" }),
+      );
+    }
+  }
+
   let mut album: Option<Value> = None;
   let mut tracks: Vec<Value> = Vec::new();
 
-  if !id.is_empty() {
+  if !id.is_empty() && !is_ytm {
     let url = format!(
       "https://itunes.apple.com/lookup?id={}&entity=song",
       encode_uri_component(id)
@@ -407,7 +268,7 @@ pub async fn album_tracks(core: &Core, params: Params) -> CoreResult {
     }
   }
 
-  if tracks.is_empty() && !id.is_empty() && is_deezer_album(core, id, title).await {
+  if tracks.is_empty() && !id.is_empty() && !is_ytm && is_deezer_album(core, id, title).await {
     let dz_url = format!(
       "https://api.deezer.com/album/{}/tracks?limit=50",
       encode_uri_component(id)

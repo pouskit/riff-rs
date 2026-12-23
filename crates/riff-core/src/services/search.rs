@@ -1,5 +1,8 @@
+use super::ytm_items::{self, has_explicit_badge, upgrade_thumbnail};
+use super::ytm_radio::{client_context, next_continuation_body};
 use super::*;
 use crate::net::Family;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 const POOL_TTL_MS: u64 = 300_000;
 const POOL_MAX_ENTRIES: usize = 35;
@@ -351,6 +354,131 @@ pub async fn search(core: &Arc<Core>, params: Params) -> CoreResult {
   )
 }
 
+/// Filters of `/api/ytm/search` with their `params`, read from a response of YouTube Music.
+const YTM_FILTERS: [(&str, Option<&str>); 6] = [
+  ("all", None),
+  ("songs", Some("EgWKAQIIAWoSEAUQCRAEEAMQChAOEBAQFRAR")),
+  ("videos", Some("EgWKAQIQAWoSEAUQCRAEEAMQChAOEBAQFRAR")),
+  ("albums", Some("EgWKAQIYAWoSEAUQCRAEEAMQChAOEBAQFRAR")),
+  ("artists", Some("EgWKAQIgAWoSEAUQCRAEEAMQChAOEBAQFRAR")),
+  (
+    "playlists",
+    Some("EgeKAQQoAEABahIQBRAJEAQQAxAKEA4QEBAVEBE%3D"),
+  ),
+];
+
+fn ytm_page(top: Value, items: Vec<Value>, continuation: Option<String>) -> Value {
+  json!({ "success": true, "top": top, "items": items, "continuation": continuation })
+}
+
+/// YouTube videos in place of a first page of songs or videos that YouTube Music did not give.
+async fn ytm_fallback(core: &Core, query: &str, filter: &str, failure: YtmFailure) -> Value {
+  let mut offline = matches!(failure, YtmFailure::Offline);
+  if matches!(filter, "all" | "songs" | "videos") {
+    let is_music = filter != "videos";
+    let (tracks, reached) =
+      direct_youtube_search_reached(&core.net.http_client, query, is_music, 40).await;
+    offline &= !reached;
+    let mut tracks = clean_search_results(tracks);
+    if !tracks.is_empty() {
+      for track in &mut tracks {
+        track["kind"] = json!("video");
+        track["album"] = json!("");
+      }
+      let mut page = ytm_page(Value::Null, tracks, None);
+      // No songs of YouTube Music follow these.
+      page["fallback"] = json!(true);
+      return page;
+    }
+  }
+  if offline {
+    json!({ "success": false, "error": "Offline: no internet connection", "offline": true })
+  } else {
+    json!({ "success": false, "error": "YouTube Music search failed" })
+  }
+}
+
+fn is_playable(item: &Value) -> bool {
+  matches!(item["kind"].as_str(), Some("song" | "video"))
+}
+
+pub async fn ytm_search(core: &Arc<Core>, params: Params) -> CoreResult {
+  let get = |key: &str| params.query.get(key).map_or("", |s| s.trim());
+  let refused = |error: &str| json_response(400, &json!({ "success": false, "error": error }));
+  let wanted = Some(get("filter"))
+    .filter(|f| !f.is_empty())
+    .unwrap_or("all");
+  let Some(&(filter, filter_params)) = YTM_FILTERS.iter().find(|(name, _)| *name == wanted) else {
+    return refused("Unknown filter");
+  };
+  let token = get("continuation");
+  if !token.is_empty() && !ytm_items::is_search_token(token) {
+    return refused("Invalid continuation token");
+  }
+  let q = get("q");
+  let first = token.is_empty();
+  if first && q.is_empty() {
+    return json_response(200, &ytm_page(Value::Null, Vec::new(), None));
+  }
+
+  let key = format!("ytm_search:{filter}:{}", q.to_lowercase());
+  let cached = first.then(|| pool_get(core, &key)).flatten();
+  let mut page = match cached.and_then(|mut pool| pool.pop()) {
+    Some(page) => page,
+    None => {
+      let body = if first {
+        ytm_search_body(q, filter_params)
+      } else {
+        next_continuation_body(token)
+      };
+      match ytm_post(core, YTM_SEARCH_URL, &body, 10_000, 0).await {
+        Ok(doc) => {
+          let found = ytm_items::parse_search(&doc);
+          let kept = first && (found.top.is_some() || !found.items.is_empty());
+          let page = ytm_page(
+            found.top.map_or(Value::Null, |top| top.to_json()),
+            found.items.iter().map(|item| item.to_json()).collect(),
+            found.continuation,
+          );
+          if kept {
+            pool_put(core, key, std::slice::from_ref(&page));
+          }
+          page
+        }
+        // A following page has no fallback.
+        Err(failure) => ytm_fallback(core, q, if first { filter } else { "" }, failure).await,
+      }
+    }
+  };
+
+  // Not kept with the page: a download may finish meanwhile.
+  let mark_cached = |item: &mut Value| {
+    if is_playable(item) {
+      let cached = item["id"]
+        .as_str()
+        .is_some_and(|id| find_cached_file(id).is_some());
+      item["isCached"] = Value::Bool(cached);
+    }
+  };
+  if let Some(top) = page.get_mut("top") {
+    mark_cached(top);
+  }
+  if let Some(items) = page.get_mut("items").and_then(Value::as_array_mut) {
+    items.iter_mut().for_each(mark_cached);
+  }
+
+  if first
+    && let Some(track) = std::iter::once(&page["top"])
+      .chain(page["items"].as_array().into_iter().flatten())
+      .find(|item| is_playable(item))
+    && let Some(url) = track["url"].as_str()
+  {
+    let id = value_to_string(track.get("id"));
+    stream::spawn_prefetch(core, url.to_string(), id, "youtube".to_string());
+  }
+  json_response(200, &page)
+}
+
 pub const YTM_SONGS_PARAMS: &str = "EgWKAQIIAWoMEA4QChADEAQQCRAF";
 
 pub const YTM_CLIENT_VERSION: &str = "1.20250101.01.00";
@@ -377,9 +505,7 @@ pub fn parse_ytm_songs(json_val: &Value) -> Vec<Value> {
   };
 
   static RE_DUR: OnceLock<Regex> = OnceLock::new();
-  static RE_THUMB_SIZE: OnceLock<Regex> = OnceLock::new();
   let re_dur = RE_DUR.get_or_init(|| Regex::new(r"^\d+(:\d{1,2}){1,2}$").expect("regex"));
-  let re_thumb = RE_THUMB_SIZE.get_or_init(|| Regex::new(r"=w\d+-h\d+[^&]*$").expect("regex"));
 
   for section in sections {
     let mut items: Vec<&Value> = Vec::new();
@@ -492,35 +618,9 @@ pub fn parse_ytm_songs(json_val: &Value) -> Vec<Value> {
         .filter(|s| !s.is_empty())
         .map(str::to_string)
         .unwrap_or_else(|| format!("https://i.ytimg.com/vi/{video_id}/hqdefault.jpg"));
-      let thumbnail = re_thumb.replace(&raw_thumb, "=w544-h544").into_owned();
+      let thumbnail = upgrade_thumbnail(&raw_thumb);
 
-      let badge_explicit = r
-        .get("badges")
-        .and_then(Value::as_array)
-        .map(|badges| {
-          badges.iter().any(|b| {
-            let Some(badge) = b.get("musicInlineBadgeRenderer") else {
-              return false;
-            };
-            let icon_exp = badge
-              .get("icon")
-              .and_then(|i| i.get("iconType"))
-              .and_then(Value::as_str)
-              == Some("MUSIC_EXPLICIT_BADGE");
-            let label = badge
-              .get("accessibilityData")
-              .and_then(|a| a.get("accessibilityData"))
-              .and_then(|a| a.get("label"))
-              .and_then(Value::as_str)
-              .unwrap_or("")
-              .to_lowercase();
-            icon_exp
-              || label.contains("explicit")
-              || label.contains("нецензурн")
-              || label.contains("18+")
-          })
-        })
-        .unwrap_or(false);
+      let badge_explicit = has_explicit_badge(r.get("badges"));
       let is_exp = badge_explicit || is_text_explicit(&title) || is_text_explicit(&album);
 
       if title.is_empty() || (duration != 0 && duration < 30) {
@@ -541,26 +641,24 @@ pub fn parse_ytm_songs(json_val: &Value) -> Vec<Value> {
   out
 }
 
+const YTM_SEARCH_URL: &str = "https://music.youtube.com/youtubei/v1/search?prettyPrint=false";
+const YTM_BROWSE_URL: &str = "https://music.youtube.com/youtubei/v1/browse?prettyPrint=false";
+
 /// Whole budget of a search, retries included.
 const YTM_SEARCH_BUDGET: Duration = Duration::from_secs(8);
 
-// YouTube refuses per address family: on 403 or 429, one retry from the other one, proxy still in the way.
-pub async fn ytm_search_request(
-  core: &Core,
-  query: &str,
-  params: Option<&str>,
-  timeout_ms: u64,
-  max_retries: u32,
-) -> Option<Value> {
+/// Cap on a `search` or `browse` response body: a page of 100 tracks with their menus.
+const MAX_RESPONSE_BYTES: u64 = 4 * 1024 * 1024;
+
+enum YtmFailure {
+  /// An HTTP response arrived, none of them usable.
+  Refused,
+  Offline,
+}
+
+fn ytm_search_body(query: &str, params: Option<&str>) -> Value {
   let mut payload = json!({
-    "context": {
-      "client": {
-        "clientName": "WEB_REMIX",
-        "clientVersion": YTM_CLIENT_VERSION,
-        "hl": "en",
-        "gl": "US"
-      }
-    },
+    "context": client_context(),
     "query": query
   });
   if let Some(p) = params
@@ -568,24 +666,57 @@ pub async fn ytm_search_request(
   {
     obj.insert("params".to_string(), Value::String(p.to_string()));
   }
+  payload
+}
 
+pub async fn ytm_search_request(
+  core: &Core,
+  query: &str,
+  params: Option<&str>,
+  timeout_ms: u64,
+  max_retries: u32,
+) -> Option<Value> {
+  let payload = ytm_search_body(query, params);
+  ytm_post(core, YTM_SEARCH_URL, &payload, timeout_ms, max_retries)
+    .await
+    .ok()
+}
+
+/// The page of an album (`MPRE…`) or a playlist (`VL…`).
+pub(crate) async fn ytm_browse_request(core: &Core, id: &str) -> Option<Value> {
+  let payload = json!({ "context": client_context(), "browseId": id });
+  ytm_post(core, YTM_BROWSE_URL, &payload, 10_000, 0)
+    .await
+    .ok()
+}
+
+// YouTube refuses per address family: on 403 or 429, one retry from the other one, proxy still in the way.
+async fn ytm_post(
+  core: &Core,
+  url: &str,
+  payload: &Value,
+  timeout_ms: u64,
+  max_retries: u32,
+) -> Result<Value, YtmFailure> {
   let search = &core.net.yt_search;
+  let reached = AtomicBool::new(false);
   let work = async {
     for _ in 0..=max_retries {
       let answered = search.answered();
       let client = answered.map_or(&core.net.http_client, |family| search.get(family));
-      let Ok(resp) = send_ytm_search(client, &payload, timeout_ms).await else {
+      let Ok(resp) = send_ytm(client, url, payload, timeout_ms).await else {
         // The network may have changed: back to either family.
         search.set_answered(None);
         continue;
       };
+      reached.store(true, Ordering::Relaxed);
       if matches!(resp.status().as_u16(), 403 | 429) {
         let other = resp
           .remote_addr()
           .map(|addr| Family::of(addr.ip()))
           .or(answered)
           .map_or(Family::V4, Family::other);
-        let retry = send_ytm_search(search.get(other), &payload, timeout_ms)
+        let retry = send_ytm(search.get(other), url, payload, timeout_ms)
           .await
           .ok()?;
         let value = ytm_json(retry).await?;
@@ -602,15 +733,23 @@ pub async fn ytm_search_request(
     .await
     .ok()
     .flatten()
+    .ok_or_else(|| {
+      if reached.load(Ordering::Relaxed) {
+        YtmFailure::Refused
+      } else {
+        YtmFailure::Offline
+      }
+    })
 }
 
-async fn send_ytm_search(
+async fn send_ytm(
   client: &Http,
+  url: &str,
   payload: &Value,
   timeout_ms: u64,
 ) -> Result<net::Response, net::Error> {
   client
-    .post("https://music.youtube.com/youtubei/v1/search?prettyPrint=false")
+    .post(url)
     .header(header::CONTENT_TYPE, "application/json")
     .header(header::ORIGIN, "https://music.youtube.com")
     .header(header::REFERER, "https://music.youtube.com/")
@@ -619,6 +758,7 @@ async fn send_ytm_search(
       "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Safari/537.36",
     )
     .timeout(Duration::from_millis(timeout_ms))
+    .max_bytes(MAX_RESPONSE_BYTES)
     .json(payload)
     .send()
     .await
@@ -637,6 +777,18 @@ pub async fn direct_youtube_search(
   is_music: bool,
   limit: usize,
 ) -> Vec<Value> {
+  direct_youtube_search_reached(client, query, is_music, limit)
+    .await
+    .0
+}
+
+// Like `direct_youtube_search`, plus "an HTTP response arrived" (false = transport failure).
+async fn direct_youtube_search_reached(
+  client: &Http,
+  query: &str,
+  is_music: bool,
+  limit: usize,
+) -> (Vec<Value>, bool) {
   let payload = json!({
     "context": {
       "client": {
@@ -661,10 +813,10 @@ pub async fn direct_youtube_search(
     .send()
     .await
   else {
-    return Vec::new();
+    return (Vec::new(), false);
   };
   let Ok(json_val) = resp.json::<Value>().await else {
-    return Vec::new();
+    return (Vec::new(), true);
   };
 
   let contents = json_val
@@ -678,7 +830,7 @@ pub async fn direct_youtube_search(
     })
     .and_then(Value::as_array);
   let Some(sections) = contents else {
-    return Vec::new();
+    return (Vec::new(), true);
   };
 
   let mut tracks = Vec::new();
@@ -787,5 +939,5 @@ pub async fn direct_youtube_search(
       }));
     }
   }
-  tracks
+  (tracks, true)
 }

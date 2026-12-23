@@ -10,7 +10,7 @@ use crate::{covers, discovery, events, library, radio, releases};
 use std::sync::Arc;
 
 /// Routes reserved to one method: with another, the response is a 404.
-const GET_ONLY: [&str; 1] = ["/api/audio-output-info"];
+const GET_ONLY: [&str; 2] = ["/api/audio-output-info", "/api/ytm/search"];
 const POST_ONLY: [&str; 14] = [
   "/api/state",
   "/api/proxy-config",
@@ -46,7 +46,6 @@ pub async fn call(
     "/api/proxy-config" => tools::proxy_config(core, params).await,
     "/api/tmp-file" => download::tmp_file(params).await,
     "/api/brand-icon" => covers::brand_icon(core, params).await,
-    "/api/albums/search" => discovery::album_search(core, params).await,
     "/api/albums/tracks" | "/api/album" | "/api/album-tracks" => {
       discovery::album_tracks(core, params).await
     }
@@ -87,6 +86,7 @@ pub async fn call(
     "/api/lyrics-words" => lyrics::lyrics_words(core, params).await,
     "/api/track-cover" => covers::track_cover(core, params).await,
     "/api/search" => search::search(core, params).await,
+    "/api/ytm/search" => search::ytm_search(core, params).await,
     "/api/downloaded-track" => playback::downloaded_track(params).await,
     "/api/stream-info" => stream::stream_info(core, params).await,
     "/api/prefetch" => stream::prefetch(core, params).await,

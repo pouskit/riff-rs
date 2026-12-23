@@ -436,7 +436,7 @@ impl App {
     let spinners = self.toasts.animating(self.now)
       || self.play_wait.animating(self.now)
       || (self.screen == crate::screens::Screen::Search
-        && (self.ui.search.loading || self.ui.search.error.is_some()))
+        && (self.ui.search.page().loading || self.ui.search.page().error.is_some()))
       || (self.screen == crate::screens::Screen::Album && self.ui.album.loading)
       || self.home_spinner.animating()
       || self.trending_spinner.animating();

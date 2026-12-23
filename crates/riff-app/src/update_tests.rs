@@ -12,8 +12,8 @@ use crate::screens::Screen;
 use crate::settings::NativeSettings;
 use crate::stream::ResolveError;
 use crate::ui::{
-  ListCommand, ListId, ListRef, Modal, PlayerMessage, QueueTab, ReplyTag, SidebarTab, TrackCommand,
-  UiMessage, VersionList,
+  ArtistHit, ListCommand, ListId, ListRef, Modal, PlayerMessage, QueueTab, ReplyTag, SearchFilter,
+  SearchNext, SidebarTab, TrackCommand, UiMessage, VersionList,
 };
 use crate::user_data::{
   DailyMix, DailyMixes, NewRelease, Playlist, SavedAlbum, SortMode, Track, UserData,
@@ -971,25 +971,35 @@ fn a_search_cancels_the_previous_one_and_opens_the_results() {
       _ => None,
     })
     .collect();
-  assert_eq!(calls, ["/api/search", "/api/albums/search"]);
-  assert!(effects.iter().any(|effect| matches!(effect, Effect::CoreJson { query, .. } if query.contains(&("platform".to_string(), "ytmusic".to_string())))));
+  assert_eq!(calls, ["/api/ytm/search"]);
+  assert!(effects.iter().any(|effect| matches!(effect, Effect::CoreJson { query, .. } if query.contains(&("filter".to_string(), "all".to_string())))));
 }
 
-#[test]
-fn a_short_query_does_not_ask_for_albums() {
-  let mut app = app();
-  let effects = searching(&mut app, "ab");
-  assert!(!effects.iter().any(|effect| matches!(
-    effect,
-    Effect::CoreJson {
-      path: "/api/albums/search",
-      ..
-    }
-  )));
-}
-
+/// The first page of the All tab, without a top result.
 fn results(ids: &[&str]) -> Value {
-  json!({ "success": true, "hasMore": true, "tracks": tracks(ids) })
+  let items: Vec<Value> = tracks(ids)
+    .into_iter()
+    .map(|track| {
+      let mut item = serde_json::to_value(track).expect("JSON");
+      item["kind"] = json!("song");
+      item
+    })
+    .collect();
+  json!({ "success": true, "top": null, "items": items, "continuation": null })
+}
+
+fn search_tag(token: u64) -> ReplyTag {
+  ReplyTag::Search {
+    token,
+    filter: SearchFilter::All,
+  }
+}
+
+fn more_tag(token: u64) -> ReplyTag {
+  ReplyTag::SearchMore {
+    token,
+    filter: SearchFilter::All,
+  }
 }
 
 #[test]
@@ -1000,17 +1010,17 @@ fn a_late_answer_of_an_old_search_is_ignored() {
   searching(&mut app, "second");
   ui(
     &mut app,
-    UiMessage::Reply(ReplyTag::Search { token: old }, Ok(results(&["x"]))),
+    UiMessage::Reply(search_tag(old), Ok(results(&["x"]))),
   );
-  assert!(app.ui.search.tracks.is_empty());
-  assert!(app.ui.search.loading);
+  assert!(app.ui.search.page().tracks.is_empty());
+  assert!(app.ui.search.page().loading);
   let token = app.ui.search.token;
   ui(
     &mut app,
-    UiMessage::Reply(ReplyTag::Search { token }, Ok(results(&["y"]))),
+    UiMessage::Reply(search_tag(token), Ok(results(&["y"]))),
   );
-  assert_eq!(app.ui.search.tracks[0].id.as_deref(), Some("y"));
-  assert!(!app.ui.search.loading);
+  assert_eq!(app.ui.search.page().tracks[0].id.as_deref(), Some("y"));
+  assert!(!app.ui.search.page().loading);
   assert_eq!(app.data.search_history[0].title.as_deref(), Some("second"));
 }
 
@@ -1025,7 +1035,7 @@ fn a_search_starts_the_shared_spinner_loop_and_asks_for_frames_until_the_answer(
   let token = app.ui.search.token;
   ui(
     &mut app,
-    UiMessage::Reply(ReplyTag::Search { token }, Err("coupure".into())),
+    UiMessage::Reply(search_tag(token), Err("coupure".into())),
   );
   // The error keeps the spinning shape: the loop keeps running and the frames continue.
   assert!(app.shape_loop.shown());
@@ -1034,7 +1044,7 @@ fn a_search_starts_the_shared_spinner_loop_and_asks_for_frames_until_the_answer(
   let token = app.ui.search.token;
   ui(
     &mut app,
-    UiMessage::Reply(ReplyTag::Search { token }, Ok(results(&["y"]))),
+    UiMessage::Reply(search_tag(token), Ok(results(&["y"]))),
   );
   assert!(!app.shape_loop.shown());
 }
@@ -1053,7 +1063,7 @@ fn a_new_search_keeps_the_loop_steps_while_a_spinner_is_still_shown() {
   let token = app.ui.search.token;
   ui(
     &mut app,
-    UiMessage::Reply(ReplyTag::Search { token }, Err("coupure".into())),
+    UiMessage::Reply(search_tag(token), Err("coupure".into())),
   );
   searching(&mut app, "troisième");
   assert_eq!(app.shape_loop, first);
@@ -1061,7 +1071,7 @@ fn a_new_search_keeps_the_loop_steps_while_a_spinner_is_still_shown() {
   let token = app.ui.search.token;
   ui(
     &mut app,
-    UiMessage::Reply(ReplyTag::Search { token }, Ok(results(&["y"]))),
+    UiMessage::Reply(search_tag(token), Ok(results(&["y"]))),
   );
   assert!(!app.shape_loop.shown());
   searching(&mut app, "quatrième");
@@ -1080,49 +1090,42 @@ fn the_play_spinner_and_the_search_loader_share_one_loop() {
   assert!(app.shape_loop.shown());
   // The loader appears while the playback spinner runs: same loop, no new step.
   let running = app.shape_loop;
-  app.ui.search.loading = true;
+  app.ui.search.page_mut(SearchFilter::All).loading = true;
   app.sync_shape_loop(t0 + Duration::from_millis(900));
   assert_eq!(app.shape_loop, running);
   // The loop stops only with the last of the two.
   app.play_wait.track(false, t0 + Duration::from_millis(1000));
   app.sync_shape_loop(t0 + Duration::from_millis(1000));
   assert!(app.shape_loop.shown());
-  app.ui.search.loading = false;
+  app.ui.search.page_mut(SearchFilter::All).loading = false;
   app.sync_shape_loop(t0 + Duration::from_millis(1100));
   assert!(!app.shape_loop.shown());
 }
 
 #[test]
-fn search_results_page_when_scrolling_near_the_end() {
+fn search_results_page_when_their_end_comes_near() {
   let mut app = app();
+  app.data.platform = "soundcloud".to_string();
   searching(&mut app, "daft");
   let token = app.ui.search.token;
-  ui(
-    &mut app,
-    UiMessage::Reply(ReplyTag::Search { token }, Ok(results(&["a", "b"]))),
-  );
-  let effects = ui(
-    &mut app,
-    UiMessage::ListScrolled(ListId::Search, 0.0, 500.0),
-  );
+  let first = json!({ "success": true, "hasMore": true, "tracks": tracks(&["a", "b"]) });
+  ui(&mut app, UiMessage::Reply(search_tag(token), Ok(first)));
+  let effects = ui(&mut app, UiMessage::SearchEnd);
   assert!(effects.iter().any(|effect| matches!(effect, Effect::CoreJson { query, .. } if query.contains(&("offset".to_string(), "2".to_string())))));
   assert_eq!(
-    ui(
-      &mut app,
-      UiMessage::ListScrolled(ListId::Search, 0.0, 500.0)
-    ),
+    ui(&mut app, UiMessage::SearchEnd),
     Vec::new(),
     "one page at a time"
   );
   ui(
     &mut app,
     UiMessage::Reply(
-      ReplyTag::SearchMore { token },
+      more_tag(token),
       Ok(json!({ "tracks": tracks(&["c"]), "hasMore": false })),
     ),
   );
-  assert_eq!(app.ui.search.tracks.len(), 3);
-  assert!(!app.ui.search.has_more);
+  assert_eq!(app.ui.search.page().tracks.len(), 3);
+  assert_eq!(app.ui.search.page().next, SearchNext::End);
 }
 
 #[test]
@@ -1133,11 +1136,11 @@ fn a_failed_search_shows_its_error() {
   let effects = ui(
     &mut app,
     UiMessage::Reply(
-      ReplyTag::Search { token },
+      search_tag(token),
       Ok(json!({ "success": false, "error": "panne" })),
     ),
   );
-  assert_eq!(app.ui.search.error.as_deref(), Some("panne"));
+  assert_eq!(app.ui.search.page().error.as_deref(), Some("panne"));
   assert!(
     matches!(effects.as_slice(), [Effect::Toast(text, _)] if text == "YouTube Music is unavailable")
   );
@@ -1151,12 +1154,12 @@ fn an_offline_search_shows_the_message_without_the_unavailable_toast() {
   let effects = ui(
     &mut app,
     UiMessage::Reply(
-      ReplyTag::Search { token },
+      search_tag(token),
       Ok(json!({ "success": false, "error": "Offline: no internet connection", "offline": true })),
     ),
   );
   assert_eq!(
-    app.ui.search.error.as_deref(),
+    app.ui.search.page().error.as_deref(),
     Some("Offline: no internet connection")
   );
   assert!(effects.is_empty());
@@ -1186,7 +1189,7 @@ fn playing_a_result_records_it_in_the_search_history() {
   let token = app.ui.search.token;
   ui(
     &mut app,
-    UiMessage::Reply(ReplyTag::Search { token }, Ok(results(&["a", "b"]))),
+    UiMessage::Reply(search_tag(token), Ok(results(&["a", "b"]))),
   );
   ui(&mut app, UiMessage::RowActivated(ListId::Search, 1));
   assert_eq!(current_id(&app), "b");
@@ -1266,48 +1269,19 @@ fn a_history_entry_reopens_its_query_track_or_artist() {
 }
 
 #[test]
-fn the_artist_card_needs_a_known_and_matching_artist() {
+fn an_artist_result_opens_its_page_and_joins_the_history() {
   let mut app = app();
   searching(&mut app, "justice");
-  let token = app.ui.search.token;
-  let reply = |name: &str, known: bool| {
-    Ok(json!({ "success": true, "artist": { "name": name, "isKnownArtist": known, "fans": 12 } }))
+  let hit = ArtistHit {
+    id: "UC1".to_string(),
+    name: "Justice".to_string(),
+    avatar: None,
+    fans: 12,
   };
-  ui(
-    &mut app,
-    UiMessage::Reply(
-      ReplyTag::SearchArtist {
-        token,
-        via_track: false,
-      },
-      reply("Justice", false),
-    ),
-  );
-  assert!(app.ui.search.artist.is_none());
-  ui(
-    &mut app,
-    UiMessage::Reply(
-      ReplyTag::SearchArtist {
-        token,
-        via_track: false,
-      },
-      reply("Quelqu'un d'autre", true),
-    ),
-  );
-  assert!(app.ui.search.artist.is_none());
-  ui(
-    &mut app,
-    UiMessage::Reply(
-      ReplyTag::SearchArtist {
-        token,
-        via_track: false,
-      },
-      reply("Justice", true),
-    ),
-  );
-  assert_eq!(app.ui.search.artist.as_ref().unwrap().fans, 12.0);
-  let effects = ui(&mut app, UiMessage::OpenSearchArtist);
+  let effects = ui(&mut app, UiMessage::OpenSearchArtist(Box::new(hit)));
   assert_eq!(app.screen, Screen::Artist);
+  assert_eq!(app.ui.artist.name, "Justice");
+  assert_eq!(app.data.search_history[0].kind.as_deref(), Some("artist"));
   assert!(effects.iter().any(|effect| matches!(
     effect,
     Effect::CoreJson {
@@ -1968,7 +1942,7 @@ fn a_failed_search_starts_the_error_box_fade_on_the_search_screen_only() {
   ui(
     &mut app,
     UiMessage::Reply(
-      ReplyTag::Search { token },
+      search_tag(token),
       Ok(json!({ "success": false, "error": "panne" })),
     ),
   );
@@ -1993,7 +1967,7 @@ fn a_failed_search_starts_the_error_box_fade_on_the_search_screen_only() {
   app.entry_motion.error = None;
   ui(
     &mut app,
-    UiMessage::Reply(ReplyTag::Search { token }, Err("cut off".to_string())),
+    UiMessage::Reply(search_tag(token), Err("cut off".to_string())),
   );
   assert!(app.entry_motion.error.is_some());
   // Late response received on another page: nothing starts.
@@ -2003,7 +1977,7 @@ fn a_failed_search_starts_the_error_box_fade_on_the_search_screen_only() {
   app.entry_motion.error = None;
   ui(
     &mut app,
-    UiMessage::Reply(ReplyTag::Search { token }, Err("cut off".to_string())),
+    UiMessage::Reply(search_tag(token), Err("cut off".to_string())),
   );
   assert_eq!(app.entry_motion.error, None);
 }
@@ -2018,29 +1992,30 @@ fn search_data_starts_the_fade_up_only_on_the_search_screen() {
   assert!(liked.is_some());
   ui(
     &mut app,
-    UiMessage::Reply(ReplyTag::Search { token }, Ok(results(&["a", "b"]))),
+    UiMessage::Reply(search_tag(token), Ok(results(&["a", "b"]))),
   );
   assert_eq!(app.entry_motion.rows, liked, "response received on Liked");
-  let known =
-    Ok(json!({ "success": true, "artist": { "name": "daft", "isKnownArtist": true, "fans": 1 } }));
-  let artist_reply = || {
-    UiMessage::Reply(
-      ReplyTag::SearchArtist {
-        token,
-        via_track: false,
-      },
-      known.clone(),
-    )
-  };
-  ui(&mut app, artist_reply());
+  let artist_on_top = json!({
+    "success": true,
+    "top": { "kind": "artist", "id": "UC1", "name": "daft", "avatar": "", "fans": 1 },
+    "items": [],
+    "continuation": null
+  });
+  ui(
+    &mut app,
+    UiMessage::Reply(search_tag(token), Ok(artist_on_top.clone())),
+  );
   assert_eq!(app.entry_motion.artist, None, "card received on Liked");
   app.update(Message::Back);
   assert_eq!(app.screen, Screen::Search);
-  ui(&mut app, artist_reply());
+  ui(
+    &mut app,
+    UiMessage::Reply(search_tag(token), Ok(artist_on_top)),
+  );
   assert!(app.entry_motion.artist.is_some());
   ui(
     &mut app,
-    UiMessage::Reply(ReplyTag::Search { token }, Ok(results(&["a", "b"]))),
+    UiMessage::Reply(search_tag(token), Ok(results(&["a", "b"]))),
   );
   assert_ne!(app.entry_motion.rows, liked);
   assert!(
@@ -2209,21 +2184,16 @@ fn load_more_animates_only_the_new_search_rows() {
   let token = app.ui.search.token;
   ui(
     &mut app,
-    UiMessage::Reply(ReplyTag::Search { token }, Ok(results(&["a", "b"]))),
+    UiMessage::Reply(search_tag(token), Ok(results(&["a", "b"]))),
   );
   let rows = app.entry_motion.rows;
   app.update(Message::Navigate(Screen::Liked));
   app.entry_motion.rows = rows;
-  let more = || {
-    UiMessage::Reply(
-      ReplyTag::SearchMore { token },
-      Ok(json!({ "tracks": tracks(&["c", "d"]), "hasMore": true })),
-    )
-  };
+  let more = || UiMessage::Reply(more_tag(token), Ok(results(&["c", "d"])));
   ui(&mut app, more());
   assert_eq!(app.entry_motion.more, None, "response received on Liked");
   app.update(Message::Back);
-  let before = app.ui.search.tracks.len();
+  let before = app.ui.search.page().tracks.len();
   ui(&mut app, more());
   let (start, first) = app.entry_motion.more.expect("own start for the new rows");
   assert_eq!(first, before);
@@ -4325,10 +4295,13 @@ fn a_strip_scroll_that_moves_the_window_clears_the_card_hover() {
   assert_eq!(app.ui.card_hover, Some((crate::ui::CardGrid::Local, 3)));
   ui(&mut app, UiMessage::LocalAlbumsScrolled(100.0 * pitch));
   assert_eq!(app.ui.card_hover, None);
-  app.ui.search.albums_scroll = 100.0 * pitch;
-  app.ui.search.album_hover = Some(3);
-  ui(&mut app, UiMessage::SearchAlbumsScrolled(0.0));
-  assert_eq!(app.ui.search.album_hover, None);
+  app.ui.search.strips[0] = 100.0 * pitch;
+  app.ui.search.card_hover = Some((SearchFilter::Albums, 3));
+  ui(
+    &mut app,
+    UiMessage::SearchStripScrolled(SearchFilter::Albums, 0.0),
+  );
+  assert_eq!(app.ui.search.card_hover, None);
 }
 
 #[test]
@@ -5062,23 +5035,20 @@ fn the_results_page_scrolls_the_list_from_its_own_top() {
   let mut app = app();
   searching(&mut app, "daft");
   let token = app.ui.search.token;
+  ui(&mut app, UiMessage::SetSearchFilter(SearchFilter::Songs));
   let many: Vec<String> = (0..60).map(|n| format!("t{n}")).collect();
   let ids: Vec<&str> = many.iter().map(String::as_str).collect();
-  ui(
-    &mut app,
-    UiMessage::Reply(ReplyTag::Search { token }, Ok(results(&ids))),
-  );
-  let top = crate::screens::search::list_top(&app.ui.search);
+  let songs = ReplyTag::Search {
+    token,
+    filter: SearchFilter::Songs,
+  };
+  ui(&mut app, UiMessage::Reply(songs, Ok(results(&ids))));
+  let top = crate::screens::search::list_top(&app);
   ui(&mut app, UiMessage::SearchScrolled(top - 10.0, 600.0));
   assert_eq!(app.ui.list(ListId::Search).offset, 0.0, "above the list");
   ui(&mut app, UiMessage::SearchScrolled(top + 500.0, 600.0));
   assert_eq!(app.ui.list(ListId::Search).offset, 500.0);
   assert_eq!(app.ui.list(ListId::Search).viewport_height, 600.0);
-  assert!(!app.ui.search.loading_more, "far from the end of the page");
-  let end = top + 60.0 * crate::ui::ROW_HEIGHT - 600.0;
-  let effects = ui(&mut app, UiMessage::SearchScrolled(end - 100.0, 600.0));
-  assert!(app.ui.search.loading_more);
-  assert!(effects.iter().any(|effect| matches!(effect, Effect::CoreJson { query, .. } if query.contains(&("offset".to_string(), "60".to_string())))));
 }
 
 #[test]
@@ -5201,25 +5171,26 @@ fn recreated_rows_restart_the_bars_from_zero() {
 #[test]
 fn an_album_card_is_lifted_while_hovered_and_the_row_scroll_is_kept() {
   let mut app = app();
-  ui(&mut app, UiMessage::SearchAlbumHover(3, true));
-  ui(&mut app, UiMessage::SearchAlbumHover(4, true));
-  ui(&mut app, UiMessage::SearchAlbumHover(3, false));
-  assert_eq!(app.ui.search.album_hover, Some(4));
-  ui(&mut app, UiMessage::SearchAlbumsScrolled(120.0));
-  assert_eq!(app.ui.search.albums_scroll, 120.0);
+  let albums = SearchFilter::Albums;
+  ui(&mut app, UiMessage::SearchCardHover(albums, 3, true));
+  ui(&mut app, UiMessage::SearchCardHover(albums, 4, true));
+  ui(&mut app, UiMessage::SearchCardHover(albums, 3, false));
+  assert_eq!(app.ui.search.card_hover, Some((albums, 4)));
+  ui(&mut app, UiMessage::SearchStripScrolled(albums, 120.0));
+  assert_eq!(app.ui.search.strips, [120.0, 0.0, 0.0]);
   searching(&mut app, "autre");
   assert_eq!(
-    app.ui.search.albums_scroll, 0.0,
+    app.ui.search.strips, [0.0; 3],
     "new search, row at the start"
   );
-  assert_eq!(app.ui.search.album_hover, None);
+  assert_eq!(app.ui.search.card_hover, None);
 }
 
 #[test]
 fn the_error_report_has_the_query_the_platform_and_the_diagnostics() {
   let mut app = app();
   searching(&mut app, "daft punk");
-  app.ui.search.error = Some("panne".to_string());
+  app.ui.search.page_mut(SearchFilter::All).error = Some("panne".to_string());
   let effects = ui(&mut app, UiMessage::CopySearchError);
   let Some(Effect::CopyText(report)) = effects.first() else {
     panic!("rapport attendu : {effects:?}");
@@ -5238,13 +5209,9 @@ fn a_successful_search_puts_the_first_cover_in_the_search_field() {
   assert_eq!(app.ui.search.icon_cover, None);
   let mut first = tracks(&["a"]);
   first[0].thumbnail = Some("https://c.invalid/a.jpg".to_string());
-  ui(
-    &mut app,
-    UiMessage::Reply(
-      ReplyTag::Search { token },
-      Ok(json!({ "success": true, "tracks": first })),
-    ),
-  );
+  let mut found = results(&["a"]);
+  found["items"][0]["thumbnail"] = json!(first[0].thumbnail);
+  ui(&mut app, UiMessage::Reply(search_tag(token), Ok(found)));
   assert_eq!(
     app.ui.search.icon_cover.as_deref(),
     Some("https://c.invalid/a.jpg")
@@ -5258,10 +5225,7 @@ fn a_successful_search_puts_the_first_cover_in_the_search_field() {
   let token = app.ui.search.token;
   ui(
     &mut app,
-    UiMessage::Reply(
-      ReplyTag::Search { token },
-      Ok(json!({ "success": true, "tracks": [] })),
-    ),
+    UiMessage::Reply(search_tag(token), Ok(results(&[]))),
   );
   assert_eq!(
     app.ui.search.icon_cover, None,
@@ -6018,7 +5982,7 @@ fn clicking_a_result_or_an_artist_track_starts_its_radio() {
   let token = app.ui.search.token;
   ui(
     &mut app,
-    UiMessage::Reply(ReplyTag::Search { token }, Ok(results(&["a", "b"]))),
+    UiMessage::Reply(search_tag(token), Ok(results(&["a", "b"]))),
   );
   let effects = ui(&mut app, UiMessage::RowActivated(ListId::Search, 1));
   assert_eq!(ids(&app.player.queue), ["b"]);

@@ -34,6 +34,7 @@ pub mod prefs;
 pub mod prefs_visual;
 pub mod resume;
 pub mod screens;
+pub mod search_results;
 pub mod settings;
 pub mod song_mixes;
 pub mod splash;

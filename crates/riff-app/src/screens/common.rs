@@ -227,8 +227,8 @@ fn card_body<'a>(app: &App, card: Card) -> (iced::widget::Button<'a, Message>, M
 /// Opacity of a list button with nothing to act on.
 const DIMMED: f32 = 0.38;
 
-/// A button of [`list_actions`]; without message, dimmed.
-fn action_pill<'a>(
+/// A button of [`list_actions`] and of the best search result; without message, dimmed.
+pub(super) fn action_pill<'a>(
   app: &App,
   roles: Roles,
   label: String,
@@ -574,11 +574,12 @@ fn row_thumb<'a>(
 }
 
 /// `.track-row-artist-wrap`: explicit badge then one link per artist (`renderClickableArtists`),
-/// separated by `, ` at 75 % opacity (`.artist-sep`, `styles.css:1743`).
+/// separated by `, ` at 75 % opacity (`.artist-sep`, `styles.css:1743`). `what`: a word said before the artists.
 fn row_artist<'a>(
   roles: Roles,
   track: &Track,
   explicit: bool,
+  what: Option<String>,
   list: ListId,
   index: usize,
   size: f32,
@@ -588,6 +589,14 @@ fn row_artist<'a>(
     wrap = wrap
       .push(explicit_badge(roles))
       .push(space().width(metrics::BADGE_GAP));
+  }
+  if let Some(what) = what {
+    wrap = wrap.push(row_line(
+      format!("{what} \u{2022} "),
+      size,
+      fonts::UI,
+      roles.variant,
+    ));
   }
   for token in split_artist_tokens(&track.artist_text()) {
     match token {
@@ -734,15 +743,27 @@ pub fn track_row(app: &App, list: ListId, index: usize) -> Element<'_, Message> 
   .width(Fill)
   .height(title_height);
   let explicit = track.is_explicit() && app.settings.show_explicit;
+  let is_video = list == ListId::Search
+    && track
+      .id
+      .as_ref()
+      .is_some_and(|id| app.ui.search.page().videos.contains(id));
+  let what = is_video.then(|| app.i18n.t("Video"));
   let info = column![
     title,
-    row_artist(roles, track, explicit, list, index, artist_size)
+    row_artist(roles, track, explicit, what, list, index, artist_size)
   ]
   .spacing(metrics::INFO_GAP)
   .width(Fill)
   .clip(true);
+  // A search result may come without its duration: an empty cell, not "0:00".
+  let seconds = track.duration.unwrap_or(0.0);
   let duration = row_line(
-    format_duration(track.duration.unwrap_or(0.0)),
+    if list == ListId::Search && seconds <= 0.0 {
+      String::new()
+    } else {
+      format_duration(seconds)
+    },
     duration_size,
     fonts::UI,
     if in_artist {

@@ -421,6 +421,8 @@ pub enum Effect {
   LyricsScroll(f32),
   /// Scrolls the sidebar library feed back to the top (tab change).
   SidebarFeedTop,
+  /// The search results scroll back to the top.
+  SearchTop,
   OpenMini(MiniWindow),
   CloseMini,
   MiniLevel(bool),
@@ -1150,7 +1152,8 @@ impl App {
   /// "Checking..." and "Signing in...", of the `#tvk-play-spinner` and of the download spinner do not exist in riff-rs.
   #[must_use]
   pub fn shape_spinners_shown(&self, now: Instant) -> bool {
-    self.ui.search.loading || self.ui.search.error.is_some() || self.play_wait.spinner_shown(now)
+    let page = self.ui.search.page();
+    page.loading || page.loading_more || page.error.is_some() || self.play_wait.spinner_shown(now)
   }
 
   /// Dates the appearance and disappearance of the shaped spinner loop, on the `App` clock.
@@ -1237,12 +1240,13 @@ impl App {
     let (Some(current), Some(list)) = (self.player.current.as_ref(), self.track_list_of()) else {
       return false;
     };
-    let len = self.list_len(list);
-    let mut rows = if list == ListId::Artist {
-      0..len
-    } else {
-      self.ui.list(list).visible(len)
-    };
+    // The artist page is not virtual: all its rows are built.
+    let all = (list == ListId::Artist).then(|| 0..self.list_len(list));
+    let windowed = all.is_none().then(|| self.visible_rows(list));
+    let mut rows = all
+      .into_iter()
+      .flatten()
+      .chain(windowed.into_iter().flatten());
     rows.any(|index| {
       self
         .list_track(list, index)
@@ -1629,7 +1633,7 @@ impl App {
       _ => None,
     };
     if let Some(list) = list {
-      for index in self.ui.list(list).visible(self.list_len(list)) {
+      for index in self.visible_rows(list) {
         add(
           self
             .list_track(list, index)
@@ -1712,21 +1716,9 @@ impl App {
           .for_each(|playlist| add(common::playlist_cover_url(playlist), images::SIZE_CARD));
       }
       Screen::Search => {
-        self
-          .ui
-          .search
-          .albums
-          .iter()
-          .for_each(|album| add(album.cover.clone(), images::SIZE_CARD));
-        add(
-          self
-            .ui
-            .search
-            .artist
-            .as_ref()
-            .and_then(|artist| artist.avatar.clone()),
-          images::SIZE_CARD,
-        );
+        crate::screens::search::card_covers(self)
+          .into_iter()
+          .for_each(|url| add(Some(url), images::SIZE_CARD));
       }
       Screen::Library => {
         let albums = crate::screens::library::local_albums(&self.data.local_files);
@@ -3825,6 +3817,13 @@ fn run(effect: Effect, backend: &Arc<Backend>) -> Task<Message> {
       scrollable::AbsoluteOffset {
         x: None,
         y: Some(y),
+      },
+    ),
+    Effect::SearchTop => iced::widget::operation::scroll_to(
+      ListId::Search.scroll_id(),
+      scrollable::AbsoluteOffset {
+        x: None,
+        y: Some(0.0),
       },
     ),
     Effect::SidebarFeedTop => iced::widget::operation::scroll_to(

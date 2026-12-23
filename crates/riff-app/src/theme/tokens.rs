@@ -606,24 +606,24 @@ pub mod search_results {
   pub const ALBUMS_HEIGHT: f32 =
     H3_TEXT * home::H2_LINE + ROW_PADDING_TOP + CARD_HEIGHT + ROW_PADDING_BOTTOM + SECTION_MARGIN;
 
-  /// `.search-artist-card` : `gap: 16px; padding: 12px 20px; margin-bottom: 16px; border-radius: 28px` (`styles.css:1496`).
-  pub const ARTIST_GAP: f32 = css(16.0);
-  pub const ARTIST_PADDING_Y: f32 = css(12.0);
-  pub const ARTIST_PADDING_X: f32 = css(20.0);
-  pub const ARTIST_MARGIN: f32 = css(16.0);
-  pub const ARTIST_RADIUS: f32 = css(28.0);
-  /// `.search-artist-avatar-wrap` : 64 px, disque (`styles.css:1514`).
-  pub const AVATAR: f32 = css(64.0);
-  /// `.search-artist-info`: `gap: 2px`. Name `16px x --font-scale` (700, `line-height: 1.3`), label `12px x --font-scale` (500).
-  pub const ARTIST_INFO_GAP: f32 = css(2.0);
-  pub const ARTIST_NAME_TEXT: f32 = css(16.0 * FONT_SCALE);
-  pub const ARTIST_NAME_LINE: f32 = 1.3;
-  pub const ARTIST_LABEL_TEXT: f32 = css(12.0 * FONT_SCALE);
+  /// `h3` of a section with its space below.
+  pub const TITLE_GAP: f32 = css(8.0);
+  pub const TITLE_HEIGHT: f32 = H3_TEXT * home::H2_LINE + TITLE_GAP;
+  /// Card of the best result, as high as four track rows.
+  pub const TOP_PADDING: f32 = css(20.0);
+  pub const TOP_RADIUS: f32 = css(24.0);
+  pub const TOP_COVER: f32 = css(96.0);
+  pub const TOP_GAP: f32 = css(12.0);
+  pub const TOP_COLUMN_GAP: f32 = css(16.0);
+  pub const TOP_TEXT: f32 = css(22.0 * FONT_SCALE);
+  pub const TOP_SUB_TEXT: f32 = css(13.0 * FONT_SCALE);
+  /// Distance below the screen at which the following rows are asked for.
+  pub const ANTICIPATE: f32 = 280.0;
+  /// Spinner and "Retry" under the rows.
+  pub const MORE_STAGE: f32 = css(40.0);
   /// `.verified-check` : 14 px, `margin-left: 6px` (`styles.css:11080`).
   pub const VERIFIED: f32 = 14.0;
   pub const VERIFIED_MARGIN: f32 = css(6.0);
-  /// Card height and its bottom margin.
-  pub const ARTIST_HEIGHT: f32 = AVATAR + 2.0 * ARTIST_PADDING_Y + ARTIST_MARGIN;
 
   /// `.search-icon-cover`: 22 px, `border-radius: 6px`, `margin-right: 12px` (`styles.css:408`); 18 px magnifier.
   pub const ICON_COVER: f32 = css(22.0);
