@@ -1088,13 +1088,13 @@ pub mod artist {
   pub const INFO_LEFT: f32 = css(32.0);
   pub const INFO_BOTTOM: f32 = css(32.0);
 
-  /// `.artist-action-buttons`: `gap: 8px; margin-bottom: 12px`; `padding: 0 16px`, `13px` (`index.html:799`). The
-  /// buttons are 40 px, the height of the list buttons beside them.
+  /// `.artist-action-buttons`: `gap: 8px; margin-bottom: 12px` (`index.html:799`). The buttons have the metrics of
+  /// the list buttons beside them.
   pub const ACTIONS_GAP: f32 = css(8.0);
   pub const ACTIONS_MARGIN: f32 = css(12.0);
-  pub const ACTION_HEIGHT: f32 = css(40.0);
-  pub const ACTION_PADDING_X: f32 = css(16.0);
-  pub const ACTION_TEXT: f32 = css(13.0);
+  pub const ACTION_HEIGHT: f32 = super::local::BUTTON_HEIGHT;
+  pub const ACTION_PADDING_X: f32 = super::local::OUTLINE_PADDING_X;
+  pub const ACTION_TEXT: f32 = super::local::BUTTON_TEXT;
 
   /// `.artist-title`: `clamp(48px, 6vw, 72px)`, weight 800 (Google Sans 800 is not embedded: 700), `line-height: 1`.
   pub const TITLE_MIN: f32 = css(48.0);

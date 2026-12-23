@@ -8,7 +8,7 @@
 
 use super::chrome::{tip, tips};
 use super::common::{fade_veil, list_actions, track_row};
-use super::home::{Roles, primary_pill_style};
+use super::home::Roles;
 use super::library::hint;
 use super::playbar::PROFILES;
 use super::search::{AlbumCard, album_card};
@@ -153,27 +153,15 @@ fn outline_style(
   }
 }
 
-/// Play, Shuffle, Radio, Follow, Bio and "..." (`index.html:799-803`; Block is in the menu). `.following` forces
-/// `primary`; without `riff_highlight_buttons`, Follow otherwise takes the style of the other buttons
-/// (`styles.css:7564`, `9662`).
+/// Play, Shuffle, Radio, Follow, Bio and "..." (Block is in the menu). Play alone is filled; "Following" takes the
+/// `primary` color.
 fn actions<'a>(app: &App, roles: Roles) -> Element<'a, Message> {
   let artist = &app.ui.artist;
   let followed = app.data.is_followed(&artist.name);
   let follow = pill(
     app.i18n.t(if followed { "Following" } else { "Follow" }),
     fonts::SEMIBOLD,
-    {
-      let primary = primary_pill_style(roles);
-      let other = outline_style(roles, None, None);
-      let highlighted = followed || app.settings.highlight_buttons;
-      move |theme: &Theme, status| {
-        if highlighted {
-          primary(theme, status)
-        } else {
-          other(theme, status)
-        }
-      }
-    },
+    outline_style(roles, followed.then_some(roles.primary), None),
     ui(UiMessage::ArtistFollow),
   );
   let mut more = vec![follow];
