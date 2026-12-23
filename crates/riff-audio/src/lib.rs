@@ -66,6 +66,9 @@ impl AudioSettings {
 pub enum AudioError {
   #[error("no audio output device")]
   NoDevice,
+  /// The control thread is gone: nothing will play until a restart.
+  #[error("the audio engine stopped")]
+  Stopped,
   #[error("output stream: {0}")]
   Stream(String),
   #[error("source: {0}")]

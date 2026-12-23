@@ -1,5 +1,6 @@
 //! Audio output via `cpal`, behind a trait so the engine can be tested without a device.
 
+use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::Arc;
 
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
@@ -171,12 +172,16 @@ where
   let channels = usize::from(config.channels).max(1);
   let mut left = vec![0.0f32; BUFFER_FRAMES];
   let mut right = vec![0.0f32; BUFFER_FRAMES];
+  let mut broken = false;
+  let on_render = Arc::clone(&notifier);
   let data = move |output: &mut [T], _: &cpal::OutputCallbackInfo| {
-    for frames in output.chunks_mut(BUFFER_FRAMES * channels) {
-      let count = frames.len() / channels;
-      mixer.render(&mut left[..count], &mut right[..count]);
-      interleave(frames, channels, &left[..count], &right[..count]);
-    }
+    render_guarded(output, &mut broken, &on_render, |output| {
+      for frames in output.chunks_mut(BUFFER_FRAMES * channels) {
+        let count = frames.len() / channels;
+        mixer.render(&mut left[..count], &mut right[..count]);
+        interleave(frames, channels, &left[..count], &right[..count]);
+      }
+    });
   };
   let error = move |err: cpal::Error| match err.kind() {
     ErrorKind::DeviceChanged => notifier(OutputNotice::Rerouted),
@@ -188,6 +193,25 @@ where
   device
     .build_output_stream::<T, _, _>(config, data, error, None)
     .map_err(stream_error)
+}
+
+/// Runs the renderer of one callback. A panic, which must not reach the system's audio thread, gives silence, retires
+/// the renderer for good and reports the stream lost, once.
+fn render_guarded<T: Sample>(
+  output: &mut [T],
+  broken: &mut bool,
+  notifier: &OutputNotifier,
+  render: impl FnOnce(&mut [T]),
+) {
+  if !*broken {
+    if catch_unwind(AssertUnwindSafe(|| render(&mut *output))).is_ok() {
+      return;
+    }
+    *broken = true;
+    // Allocates: once, on a path where the stream is lost anyway.
+    notifier(OutputNotice::Lost("the audio renderer crashed".to_string()));
+  }
+  output.fill(T::EQUILIBRIUM);
 }
 
 /// Writes the output: stereo on the first two channels, mono average, silence beyond.
@@ -244,6 +268,31 @@ mod tests {
     let mut out = [9.0f32; 2];
     interleave(&mut out, 1, &[1.0, 0.5], &[0.0, 0.5]);
     assert_eq!(out, [0.5, 0.5]);
+  }
+
+  #[test]
+  fn a_renderer_panic_gives_silence_and_one_notice() {
+    let lost = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let count = Arc::clone(&lost);
+    let notifier: OutputNotifier = Arc::new(move |notice| {
+      assert!(matches!(notice, OutputNotice::Lost(_)));
+      count.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    });
+    let mut broken = false;
+    let mut out = [0.0f32; 4];
+    render_guarded(&mut out, &mut broken, &notifier, |out| out.fill(0.5));
+    assert_eq!(out, [0.5; 4]);
+    render_guarded(&mut out, &mut broken, &notifier, |out| {
+      out.fill(0.7);
+      panic!("renderer bug");
+    });
+    assert_eq!(out, [0.0; 4]);
+    out.fill(9.0);
+    render_guarded(&mut out, &mut broken, &notifier, |_| {
+      unreachable!("a broken renderer is never called again")
+    });
+    assert_eq!(out, [0.0; 4]);
+    assert_eq!(lost.load(std::sync::atomic::Ordering::Relaxed), 1);
   }
 
   #[test]

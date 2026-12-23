@@ -421,6 +421,23 @@ fn an_engine_error_retries_twice_then_tells_the_user() {
 }
 
 #[test]
+fn a_dead_audio_engine_stops_playback_and_retries_nothing() {
+  let mut app = app();
+  play_first(&mut app);
+  loaded(&mut app);
+  for _ in 0..3 {
+    let effects = audio(&mut app, AudioEvent::Error(AudioError::Stopped));
+    assert_eq!(modes(&effects), None, "{effects:?}");
+    assert!(
+      matches!(&effects[0], Effect::Toast(text, _) if text == "Sound stopped working. Restart Riff."),
+      "{effects:?}"
+    );
+    assert!(!app.playback.is_playing && !app.player.loading);
+    assert!(!app.playback.resume_on_device);
+  }
+}
+
+#[test]
 fn thirty_seconds_of_playback_after_a_retry_restores_the_retries() {
   let mut app = app();
   play_first(&mut app);

@@ -123,6 +123,7 @@ pub const DECODE_THREAD: &str = "riff-audio-decode";
 /// Audio player.
 pub struct Engine {
   control: Sender<Control>,
+  events: Sender<Event>,
   controls: Arc<MixerControls>,
   analyser: Mutex<Analyser>,
   thread: Option<JoinHandle<()>>,
@@ -151,6 +152,7 @@ impl Engine {
     // The output (`cpal::Stream`) is not necessarily `Send`: the controller is born in its thread.
     let device = cfg.output_device;
     let (thread_control, thread_controls) = (control.clone(), controls.clone());
+    let (thread_events, stopped_events) = (events.clone(), events.clone());
     let thread = thread::Builder::new()
       .name("riff-audio-control".into())
       .spawn(move || {
@@ -158,7 +160,7 @@ impl Engine {
           backend,
           device,
           control: thread_control,
-          events,
+          events: thread_events,
           controls: thread_controls,
           analyser_ring,
           level_ring,
@@ -175,15 +177,24 @@ impl Engine {
           pause_at: None,
           suspend_at: None,
           retry_at: None,
+          reopen_at: None,
+          opened_at: None,
+          short_lived: false,
           next_device_poll: Instant::now() + DEVICE_POLL,
           resume_playing: false,
         };
-        controller.run(&control_rx);
+        let run = catch_unwind(AssertUnwindSafe(|| controller.run(&control_rx)));
+        // Closed before the event: from then on, a command fails to send.
+        drop(control_rx);
+        if run.is_err() {
+          let _ = stopped_events.send(Event::Error(AudioError::Stopped));
+        }
       })
       .map_err(|err| AudioError::Stream(err.to_string()))?;
     Ok((
       Self {
         control,
+        events,
         controls,
         analyser,
         thread: Some(thread),
@@ -192,14 +203,24 @@ impl Engine {
     ))
   }
 
-  fn send(&self, command: Control) {
-    if self.control.send(command).is_err() {
+  fn send(&self, command: Control) -> bool {
+    let sent = self.control.send(command).is_ok();
+    if !sent {
       tracing::error!("audio control thread stopped");
+    }
+    sent
+  }
+
+  /// For the commands that ask for sound: a dead engine says so. Not for the others, a volume slider would pile up
+  /// messages.
+  fn send_audible(&self, command: Control) {
+    if !self.send(command) {
+      let _ = self.events.send(Event::Error(AudioError::Stopped));
     }
   }
 
   pub fn load(&self, src: Source, start: Duration, autoplay: bool) {
-    self.send(Control::Load {
+    self.send_audible(Control::Load {
       source: src,
       start,
       autoplay,
@@ -207,7 +228,7 @@ impl Engine {
   }
 
   pub fn play(&self) {
-    self.send(Control::Play);
+    self.send_audible(Control::Play);
   }
 
   pub fn pause(&self) {
@@ -326,6 +347,11 @@ struct Controller {
   suspend_at: Option<Instant>,
   /// Output unavailable: next attempt to reopen.
   retry_at: Option<Instant>,
+  /// Output lost over and over: when to open it again.
+  reopen_at: Option<Instant>,
+  opened_at: Option<Instant>,
+  /// The last lost stream had only just been opened.
+  short_lived: bool,
   next_device_poll: Instant,
   /// Playback will resume when the output returns.
   resume_playing: bool,
@@ -362,7 +388,12 @@ impl Controller {
           .voice
           .as_ref()
           .is_some_and(|voice| voice.seek_pending.is_some()),
-      [self.retry_at, self.pause_at, self.suspend_at, poll],
+      [
+        self.retry_at.into_iter().chain(self.reopen_at).min(),
+        self.pause_at,
+        self.suspend_at,
+        poll,
+      ],
     )
   }
 
@@ -396,7 +427,7 @@ impl Controller {
       }
       Control::OutputLost(reason) => {
         tracing::warn!(%reason, "audio output lost");
-        self.reopen_output();
+        self.output_lost();
       }
       Control::OutputRerouted => {
         if let Some(output) = &self.output {
@@ -425,6 +456,8 @@ impl Controller {
       Ok(output) => {
         self.output = Some(output);
         self.retry_at = None;
+        self.reopen_at = None;
+        self.opened_at = Some(Instant::now());
         let settings = self.settings;
         let (enabled, hq) = self.hq;
         self.send_mixer(MixerCommand::Settings(settings));
@@ -487,8 +520,22 @@ impl Controller {
     })
   }
 
+  /// Reopens at once, except when streams die as soon as they open, twice in a row (a renderer that panics on every
+  /// block): the next opening then waits, so that opening and loss do not chase each other.
+  fn output_lost(&mut self) {
+    let short = self.opened_at.is_some_and(|at| at.elapsed() < OUTPUT_RETRY);
+    if std::mem::replace(&mut self.short_lived, short) && short {
+      self.output = None;
+      self.set_voice(None);
+      self.reopen_at = Some(Instant::now() + OUTPUT_RETRY);
+    } else {
+      self.reopen_output();
+    }
+  }
+
   /// Reopens the output and resumes at the last known position.
   fn reopen_output(&mut self) {
+    self.reopen_at = None;
     self.output = None;
     self.set_voice(None);
     let was_playing = self.playing;
@@ -712,6 +759,9 @@ impl Controller {
     let now = Instant::now();
     if self.retry_at.is_some_and(|at| now >= at) {
       self.retry_output();
+    }
+    if self.reopen_at.is_some_and(|at| now >= at) {
+      self.reopen_output();
     }
     // A suspended output is not probed: the first tick after the resume probes at once.
     if now >= self.next_device_poll
@@ -1011,6 +1061,10 @@ mod tests {
     peak_bits: AtomicU64,
     captured: Mutex<Vec<f32>>,
     default_changed: AtomicBool,
+    /// The backend panics on opening, taking the control thread down.
+    panic_on_open: AtomicBool,
+    /// Every stream is lost as soon as it opens.
+    lose_on_open: AtomicBool,
     device_polls: AtomicU64,
     notifier: Mutex<Option<OutputNotifier>>,
   }
@@ -1026,6 +1080,8 @@ mod tests {
           peak_bits: AtomicU64::new(0),
           captured: Mutex::new(Vec::new()),
           default_changed: AtomicBool::new(false),
+          panic_on_open: AtomicBool::new(false),
+          lose_on_open: AtomicBool::new(false),
           device_polls: AtomicU64::new(0),
           notifier: Mutex::new(None),
         }),
@@ -1103,7 +1159,14 @@ mod tests {
       if !self.state.available.load(Ordering::Acquire) {
         return Err(AudioError::NoDevice);
       }
+      assert!(
+        !self.state.panic_on_open.load(Ordering::Acquire),
+        "simulated backend panic"
+      );
       self.state.opens.fetch_add(1, Ordering::Relaxed);
+      if self.state.lose_on_open.load(Ordering::Acquire) {
+        notifier(OutputNotice::Lost("renderer crashed".to_string()));
+      }
       *self.state.notifier.lock().expect("lock") = Some(notifier);
       let mut mixer = build(RATE);
       let stop = Arc::new(AtomicBool::new(false));
@@ -1177,6 +1240,9 @@ mod tests {
       pause_at: None,
       suspend_at: None,
       retry_at: None,
+      reopen_at: None,
+      opened_at: None,
+      short_lived: false,
       next_device_poll: Instant::now() + DEVICE_POLL,
       resume_playing: false,
     }
@@ -2063,5 +2129,39 @@ mod tests {
       .iter()
       .fold(0f32, |m, v| m.max(*v));
     assert!(max_before < 0.6, "content before the seek: {max_before}");
+  }
+
+  #[test]
+  fn a_control_thread_panic_is_told_and_so_are_later_loads() {
+    let output = FakeOutput::new(1);
+    output.state.panic_on_open.store(true, Ordering::Release);
+    let (engine, events) = engine(&output);
+    let stopped = |e: &Event| matches!(e, Event::Error(AudioError::Stopped));
+    engine.load(tone(1), Duration::ZERO, true);
+    wait_for(&events, "Stopped", stopped);
+    engine.load(tone(1), Duration::ZERO, true);
+    wait_for(&events, "Stopped after load", stopped);
+    engine.play();
+    wait_for(&events, "Stopped after play", stopped);
+    engine.pause();
+    engine.stop();
+    assert!(events.try_recv().is_err(), "only load and play tell it");
+  }
+
+  #[test]
+  fn an_output_that_dies_on_every_open_is_reopened_at_a_slow_pace() {
+    let output = FakeOutput::new(1);
+    output.state.lose_on_open.store(true, Ordering::Release);
+    let (engine, _events) = engine(&output);
+    engine.load(tone(20), Duration::ZERO, true);
+    thread::sleep(Duration::from_millis(1800));
+    let opens = output.state.opens.load(Ordering::Relaxed);
+    assert!((3..=8).contains(&opens), "{opens} opens");
+    // The stream holds again: playback resumes by itself.
+    output.state.lose_on_open.store(false, Ordering::Release);
+    thread::sleep(Duration::from_millis(1200));
+    let frames = output.state.frames.load(Ordering::Relaxed);
+    thread::sleep(Duration::from_millis(100));
+    assert!(output.state.frames.load(Ordering::Relaxed) > frames);
   }
 }

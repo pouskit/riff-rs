@@ -356,6 +356,7 @@ pub const UI_KEYS: &[&str] = &[
   "Open report",
   "Open last crash report",
   "Crash report not found",
+  "Sound stopped working. Restart Riff.",
   "Version",
   "Profile avatar",
   "Click your avatar above to pick a custom photo or reset to default",
@@ -1071,6 +1072,7 @@ mod tests {
       "Open report",
       "Open last crash report",
       "Crash report not found",
+      "Sound stopped working. Restart Riff.",
     ];
     for lang in ["fr", "ru", "uk"] {
       let i18n = I18n::load(lang, &empty_cache());
