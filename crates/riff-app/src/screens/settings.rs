@@ -2270,7 +2270,8 @@ pub fn modal(app: &App) -> Element<'_, Message> {
   let current = Category::parse(&app.settings.settings_cat);
   let radius = metrics::MODAL_RADIUS;
   let card_bg = if app.immersive_active() {
-    with_alpha(p.low, (app.immersive_panel_alpha() + 0.25).min(0.92))
+    // The card covers page text: any lower and that text reads through it.
+    with_alpha(p.low, 0.95)
   } else {
     p.low
   };
