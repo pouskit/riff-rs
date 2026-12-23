@@ -12,6 +12,7 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versioning: [S
 - Without any network connection, the online home rows are hidden; a failed refresh keeps the mixes on screen.
 - "For you" no longer mixes liked songs back in, and no longer falls back on a chart or on generic searches.
 - **Release notifications:** optional (Settings, Advanced, off by default). Checks MusicBrainz for new releases of followed artists at launch then every 6 hours, shows them in a "New releases" section on the home page, with a toast. Sends the followed artist names and your IP address to `musicbrainz.org`; details in `docs/PRIVACY.md` and `docs/SERVICES.md`.
+- **Choose another version** (track menu): lists the results found for an online track; the chosen one is kept for this track, for playback, download and sharing. "Automatic" goes back to the usual search.
 
 ### Changed
 - **Shuffle:** every track of the queue plays once before any of them comes back.
@@ -25,6 +26,7 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versioning: [S
 - **Google sign-in:** the YouTube Data API connection (Settings, Integrations, "Google and YouTube") and its library import are gone, along with the hosts `accounts.google.com`, `www.googleapis.com` and `oauth2.googleapis.com`. The `googleClientId` config key and `RIFF_GOOGLE_CLIENT_ID` are no longer read. At launch, Riff deletes the leftover `google-auth` keyring entry. Nothing is sent to Google for this: if you had connected it, remove Riff from your Google Account third-party access.
 
 ### Fixed
+- A track that cannot be found no longer plays, nor downloads, another song instead: search results of YouTube, SoundCloud and `yt-dlp` are checked against the title, the artist and the length. Not found: Riff says so and goes on to the next track, three in a row at most.
 - Opus and WebM files play: a track downloaded in Opus, or kept by the old Riff in its cache, could not be read, and the online version was not tried either. Opus files can also be added to the library.
 - Title, artist, album and cover of imported M4A, Ogg and Opus files are read, instead of the file name only.
 - M4A files: jumping back once the end of the track was already read no longer leaves silence.

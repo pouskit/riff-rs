@@ -1,5 +1,6 @@
 use super::matching::{
-  MIN_MATCH_SCORE, Verdict, Wanted, first_artist_part, score_imported_candidate, strip_symbols,
+  MIN_MATCH_SCORE, Verdict, Wanted, best_match, first_artist_part, score_imported_candidate,
+  strip_symbols,
 };
 use super::playback::{downloads_dir, is_playable};
 use super::search::direct_youtube_search;
@@ -417,7 +418,7 @@ fn yt_dlp_stream_attempts(v_url: &str) -> Vec<Vec<String>> {
 }
 
 // Title, channel and duration of a yt-dlp search result, as one JSON line: a title cannot add lines to the output.
-const YT_DLP_META_PRINT: &str = "%(.{title,channel,duration})j";
+const YT_DLP_META_PRINT: &str = "%(.{title,channel,uploader,duration})j";
 
 // The metadata line apart from the other lines; `NA` is what yt-dlp prints for a missing field.
 fn split_search_output(raw: &str) -> (Option<Value>, Vec<&str>) {
@@ -452,7 +453,9 @@ fn accept_search_result(meta: Option<&Value>, wanted: Wanted, verdict: &Verdict)
   let candidate = json!({
     "title": title,
     // Not empty: an empty artist would match every artist.
-    "artist": strip_youtube_topic(field("channel").unwrap_or("unknown artist")),
+    "artist": strip_youtube_topic(
+      field("channel").or_else(|| field("uploader")).unwrap_or("unknown artist"),
+    ),
     "duration": meta.and_then(|m| m.get("duration")),
   });
   let ok = wanted.accepts(std::slice::from_ref(&candidate));
@@ -499,6 +502,69 @@ fn yt_dlp_share_args(target: &str) -> Vec<String> {
     "--",
     target,
   ])
+}
+
+fn yt_dlp_page_args(target: &str) -> Vec<String> {
+  args_of(&[
+    "--no-config",
+    "--no-warnings",
+    "--no-playlist",
+    "--extractor-args",
+    YT_EXTRACTOR_ARGS,
+    "--print",
+    YT_DLP_META_PRINT,
+    "--print",
+    "%(webpage_url)s",
+    "--",
+    target,
+  ])
+}
+
+/// Page of the first result of a yt-dlp search (`ytsearch1:`, `scsearch1:`), if it is the wanted track.
+pub(super) async fn search_page(
+  core: &Core,
+  target: &str,
+  wanted: Wanted<'_>,
+  verdict: &Verdict,
+) -> Option<String> {
+  let raw = ytdlp::execute_yt_dlp(core, &yt_dlp_page_args(target), 20_000, false)
+    .await
+    .ok()?;
+  let (meta, lines) = split_search_output(&raw);
+  let page = lines.into_iter().find(|line| line.starts_with("http"))?;
+  accept_search_result(meta.as_ref(), wanted, verdict).then(|| page.to_string())
+}
+
+/// YouTube page of a track known by its name only.
+pub(super) async fn find_video(
+  core: &Core,
+  wanted: Wanted<'_>,
+  verdict: &Verdict,
+) -> Option<String> {
+  if !wanted.is_known() {
+    return None;
+  }
+  let query = make_clean_search_query(wanted.artist, wanted.title);
+  let (ytm, yt) = join(
+    search::ytmusic_search(core, &query, 3500, 0, false),
+    direct_youtube_search(&core.net.http_client, &query, false, 12),
+  )
+  .await;
+  let candidates: Vec<Value> = ytm.into_iter().chain(yt).collect();
+  if candidates.is_empty() {
+    let target = format!(
+      "ytsearch1:{} {} official audio",
+      wanted.artist, wanted.title
+    );
+    return search_page(core, &target, wanted, verdict).await;
+  }
+  verdict.answer();
+  let id = best_match(wanted.title, wanted.artist, wanted.duration, &candidates)?
+    .get("id")
+    .and_then(Value::as_str)
+    .filter(|id| !id.is_empty())?;
+  verdict.accept();
+  Some(format!("https://www.youtube.com/watch?v={id}"))
 }
 
 fn needs_yt_auth(msg: &str) -> bool {
@@ -1307,6 +1373,7 @@ mod tests {
     for args in [
       yt_dlp_search_args("ytsearch1:x"),
       yt_dlp_share_args("ytsearch1:x"),
+      yt_dlp_page_args("ytsearch1:x"),
     ] {
       let at = args.iter().position(|a| a == "--print").expect("--print");
       assert_eq!(args[at + 1], YT_DLP_META_PRINT);

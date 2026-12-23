@@ -958,6 +958,14 @@ pub fn chosen_lookup(track: &Track) -> Option<Track> {
   })
 }
 
+/// ID and address to download or share: those of the chosen video, if any.
+#[must_use]
+pub fn online_address(track: &Track) -> (Option<String>, Option<String>) {
+  let chosen = chosen_lookup(track);
+  let track = chosen.as_ref().unwrap_or(track);
+  (track.id.clone(), track.url.clone())
+}
+
 /// Why a track has no source.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum ResolveError {
@@ -1017,9 +1025,16 @@ pub async fn resolve_source(
       .map(Source::File)
       .ok_or_else(|| "File missing from library".into());
   }
-  let chosen = chosen_lookup(&track);
-  if chosen.is_none()
-    && track.is_cached
+  if let Some(chosen) = chosen_lookup(&track) {
+    match resolve_online(&backend, &chosen, options.clone()).await {
+      Ok(source) => return Ok(source),
+      // Video removed, or no network: the track is resolved as if nothing was chosen, downloads included.
+      Err(error) => {
+        tracing::warn!(error = %redact_urls(&error.to_string()), "chosen version unavailable")
+      }
+    }
+  }
+  if track.is_cached
     && let Some(id) = track.id.as_deref().filter(|id| !id.is_empty())
   {
     let query = HashMap::from([("id".to_string(), clean_track_id(id))]);
@@ -1027,22 +1042,28 @@ pub async fn resolve_source(
       return Ok(Source::File(path));
     }
   }
-  let search = chosen.is_none() && !options.force_yt_dlp;
-  let mut lookup = chosen.unwrap_or_else(|| track.clone());
-  if search
+  let mut lookup = track.clone();
+  if !options.force_yt_dlp
     && needs_youtube_lookup(&track, &options.platform)
     && let Some(id) = youtube_id_of(&backend, &track).await
   {
     lookup.url = Some(format!("https://www.youtube.com/watch?v={id}"));
     lookup.id = Some(id);
   }
-  let mut options = options;
+  resolve_online(&backend, &lookup, options).await
+}
+
+async fn resolve_online(
+  backend: &Arc<Backend>,
+  lookup: &Track,
+  mut options: ResolveOptions,
+) -> Result<Source, ResolveError> {
   loop {
-    let body = stream_info(&backend, &lookup, &options).await?;
+    let body = stream_info(backend, lookup, &options).await?;
     if let Some(error) = not_found_of(&body) {
       return Err(error);
     }
-    match source_of_body(&backend, &body, options.fresh).await {
+    match source_of_body(backend, &body, options.fresh).await {
       // The cached signed URL has expired: a single fresh resolution.
       Err(Failure::Expired) if !options.fresh => options.fresh = true,
       Err(Failure::Expired) => return Err("Could not load audio stream".into()),

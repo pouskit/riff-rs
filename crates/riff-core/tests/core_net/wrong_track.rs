@@ -7,6 +7,7 @@ use crate::others::{gv, write_visionos};
 use crate::search::yt_payload;
 use crate::soundcloud::{CID, write_scrape};
 use riff_core::reply::Params;
+use riff_core::services::download::download;
 use riff_core::services::stream::stream_info;
 use serde_json::{Value, json};
 use std::path::Path;
@@ -168,4 +169,21 @@ async fn a_failed_track_id_is_not_reported_as_not_found() {
   ]);
   let (status, out) = json_of(stream_info(&core, params).await);
   assert_usual_error(status, &out);
+}
+
+#[tokio::test]
+async fn another_track_is_not_downloaded() {
+  let core = core_hand_written(|dir| {
+    write_yt_search(dir, "Fake Artist Fake Title", "Something Else", "Nobody");
+  });
+  let params = query(&[
+    ("id", "dz_42"),
+    ("url", "https://www.deezer.com/track/42"),
+    ("title", "Fake Title"),
+    ("artist", "Fake Artist"),
+  ]);
+  let (status, out) = json_of(download(&core, params).await);
+  assert_eq!(status, 500, "{out}");
+  assert_eq!(out["notFound"], true, "{out}");
+  assert_eq!(out["error"], NOT_FOUND);
 }

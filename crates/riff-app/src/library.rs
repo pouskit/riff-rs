@@ -273,10 +273,9 @@ pub fn share_url(track: &Track) -> Option<String> {
   let is_http = |url: &str| {
     (url.starts_with("http://") || url.starts_with("https://")) && !url.contains("127.0.0.1")
   };
-  track.url.clone().filter(|url| is_http(url)).or_else(|| {
-    track
-      .id
-      .as_deref()
+  let (id, url) = crate::stream::online_address(track);
+  url.filter(|url| is_http(url)).or_else(|| {
+    id.as_deref()
       .filter(|id| {
         !id.is_empty() && !matches!(track.platform.as_deref(), Some("soundcloud" | "local"))
       })
@@ -2787,6 +2786,16 @@ mod tests {
     assert_eq!(
       share_url(&stream).as_deref(),
       Some("https://www.youtube.com/watch?v=dQw4w9WgXcQ")
+    );
+  }
+
+  #[test]
+  fn the_chosen_version_is_the_one_shared() {
+    let mut song = track("dQw4w9WgXcQ", "Title", "Artist");
+    song.set_chosen_video(Some("ccccccccccc"));
+    assert_eq!(
+      share_url(&song).as_deref(),
+      Some("https://www.youtube.com/watch?v=ccccccccccc")
     );
   }
 

@@ -3414,6 +3414,7 @@ async fn raw_source(
   if let (true, Some(path)) = (track.is_local(), track.path.as_deref()) {
     return Ok((PathBuf::from(path), false));
   }
+  let (id, url) = stream::online_address(track);
   let query = match job {
     Some(job) => download_ui::download_query(job, true),
     None => vec![
@@ -3422,8 +3423,12 @@ async fn raw_source(
         "artist".to_string(),
         track.artist.clone().unwrap_or_default(),
       ),
-      ("id".to_string(), track.id.clone().unwrap_or_default()),
-      ("url".to_string(), track.url.clone().unwrap_or_default()),
+      ("id".to_string(), id.unwrap_or_default()),
+      ("url".to_string(), url.unwrap_or_default()),
+      (
+        "duration".to_string(),
+        track.duration.unwrap_or(0.0).to_string(),
+      ),
       ("raw".to_string(), "1".to_string()),
     ],
   };
