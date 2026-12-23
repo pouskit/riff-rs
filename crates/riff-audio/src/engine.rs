@@ -1,5 +1,6 @@
 //! Engine: control thread, decoding threads, events.
 
+use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
 use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle};
@@ -517,7 +518,7 @@ impl Controller {
     };
     let spawned = thread::Builder::new()
       .name("riff-audio-decode".into())
-      .spawn(move || task.run(producer, &command_rx));
+      .spawn(move || task.run_guarded(producer, &command_rx));
     if let Err(err) = spawned {
       self.emit(Event::Error(AudioError::Decode(err.to_string())));
     }
@@ -790,7 +791,17 @@ impl DecodeTask {
     let _ = self.events.send(Event::Error(err));
   }
 
-  fn run(self, mut producer: Producer<f32>, commands: &Receiver<DecodeCommand>) {
+  /// A file that makes a decoder panic is reported like an unreadable one, instead of staying silent.
+  fn run_guarded(self, mut producer: Producer<f32>, commands: &Receiver<DecodeCommand>) {
+    let run = AssertUnwindSafe(|| self.run(&mut producer, commands));
+    if catch_unwind(run).is_err() && !producer.is_abandoned() {
+      self.fail(AudioError::Decode(
+        "the decoder crashed on this file".into(),
+      ));
+    }
+  }
+
+  fn run(&self, producer: &mut Producer<f32>, commands: &Receiver<DecodeCommand>) {
     let mut decoder = match Decoder::open(&self.source) {
       Ok(decoder) => decoder,
       Err(err) => return self.fail(err),
@@ -837,13 +848,13 @@ impl DecodeTask {
             pending.clear();
             offset = 0;
             eof = false;
-            self.wait_for_flush(generation, &producer);
+            self.wait_for_flush(generation, producer);
             written = self.shared.consumed_frames();
           }
         }
       }
       if offset < pending.len() {
-        let pushed = push_samples(&mut producer, &pending[offset..]);
+        let pushed = push_samples(producer, &pending[offset..]);
         offset += pushed;
         written += (pushed / 2) as u64;
         if pushed == 0 {
@@ -1481,6 +1492,34 @@ mod tests {
       events.recv_timeout(Duration::from_millis(500)).is_ok(),
       "new attempt reported"
     );
+  }
+
+  struct PanickingFetcher;
+
+  impl crate::source::RangeFetcher for PanickingFetcher {
+    fn fetch(&self, _: u64, _: Option<u64>) -> std::io::Result<Box<dyn std::io::Read + Send>> {
+      panic!("panic of the test");
+    }
+
+    fn len(&self) -> Option<u64> {
+      Some(1000)
+    }
+  }
+
+  #[test]
+  fn a_panic_while_decoding_reports_an_error() {
+    let output = FakeOutput::new(5);
+    let (engine, events) = engine(&output);
+    engine.load(
+      Source::Http(Arc::new(PanickingFetcher)),
+      Duration::ZERO,
+      true,
+    );
+    wait_for(&events, "Error", |e| {
+      matches!(e, Event::Error(AudioError::Decode(_)))
+    });
+    engine.load(tone(2), Duration::ZERO, true);
+    wait_for(&events, "Position", |e| matches!(e, Event::Position(_)));
   }
 
   #[test]
