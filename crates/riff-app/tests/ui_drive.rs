@@ -842,3 +842,83 @@ fn listening_page() {
   d.click_id("listening-back");
   assert_eq!(d.app.screen, Screen::History);
 }
+
+/// Reply of `/api/tools-status` with the two states, on the system running the bench.
+fn tools_reply(yt_dlp: &str, ffmpeg: &str, install: &str, percent: u32) -> Message {
+  Message::Ui(UiMessage::Reply(
+    riff_app::ui::ReplyTag::Manage(riff_app::manage::ManageReply::ToolsStatus),
+    Ok(serde_json::json!({
+      "ytdlp": yt_dlp == "installed",
+      "ffmpeg": ffmpeg == "installed",
+      "ffmpegOptional": cfg!(target_os = "macos"),
+      "states": { "yt-dlp": yt_dlp, "ffmpeg": ffmpeg },
+      "progress": { "status": install, "tool": "yt-dlp", "percent": percent, "error": "" }
+    })),
+  ))
+}
+
+#[test]
+#[ignore]
+fn first_launch_tools() {
+  use riff_app::download_ui::DownloadMessage;
+  let app = riff_app::app::App::new(
+    riff_app::window::PersistedWindowState::default(),
+    riff_app::settings::NativeSettings::default(),
+    I18n::default(),
+  );
+  let mut d = Driver::new("first_launch_tools", app);
+  d.send(tools_reply("missing", "missing", "idle", 0));
+  assert_eq!(d.app.ui.modal, None, "nothing is asked at first launch");
+  d.snap("start");
+
+  let track = Track {
+    id: Some("abc".to_string()),
+    title: Some("Midnight City".to_string()),
+    artist: Some("M83".to_string()),
+    url: Some("https://www.youtube.com/watch?v=abc".to_string()),
+    duration: Some(243.0),
+    ..Track::default()
+  };
+  d.send(Message::Download(DownloadMessage::Open(Box::new(track))));
+  d.send(Message::Download(DownloadMessage::Start));
+  d.send(tools_reply("missing", "missing", "idle", 0));
+  d.hover(NEUTRAL);
+  d.snap("download");
+  d.app.i18n = I18n::load("fr", Path::new("absent")).into();
+  d.snap("download-fr");
+  d.app.i18n = I18n::default().into();
+
+  d.take_effects();
+  d.click_text("Install");
+  assert!(d.app.ui.manage.tools.installing);
+  d.send(tools_reply("missing", "missing", "downloading", 40));
+  d.hover(NEUTRAL);
+  d.snap("installing");
+  d.click_text("Close");
+  assert!(d.app.ui.manage.tools.ask.is_none());
+
+  d.send(tools_reply("gone", "missing", "done", 0));
+  d.send(Message::Download(DownloadMessage::Start));
+  d.send(tools_reply("gone", "missing", "done", 0));
+  d.hover(NEUTRAL);
+  d.snap("gone");
+  d.take_effects();
+  d.click_text("Open folder");
+  assert!(d.take_effects().contains(&Effect::OpenToolsFolder));
+  d.click_text("Install");
+  d.send(tools_reply("installed", "installed", "done", 100));
+  assert_eq!(d.app.ui.modal, Some(riff_app::ui::Modal::Download));
+  assert!(
+    d.take_effects()
+      .iter()
+      .any(|effect| matches!(effect, Effect::RunDownload(_))),
+    "the download goes on by itself"
+  );
+
+  d.escape();
+  open_settings(&mut d);
+  d.click_text("Storage");
+  d.send(tools_reply("broken", "installed", "idle", 0));
+  d.hover(NEUTRAL);
+  d.snap("settings-storage");
+}

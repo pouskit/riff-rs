@@ -25,7 +25,7 @@ This document describes what Riff stores on your machine and what leaves it. The
 | Google Takeout file, if you import one | The video IDs of the file, in groups of 50, to look up titles and artists; no account, no cookies. The file itself stays on your PC | `music.youtube.com` |
 | Translation, if you enable it | Lyrics and UI text | Google, or DeepL if an API key is provided |
 | UI brand icons | Brand name only (result cached on disk) | `cdn.simpleicons.org` |
-| Downloading `yt-dlp` and ffmpeg, on your click | No personal data, one download request | GitHub |
+| Downloading `yt-dlp` and ffmpeg (file names in [SERVICES.md](SERVICES.md)), on your click | No personal data, one download request | GitHub |
 | Release notifications, if you enable them (off by default) | Names of the artists you follow (to find them), then their MusicBrainz IDs; your IP address and a `riff-rs/<version> ( https://github.com/pouskit/riff-rs )` User-Agent. No account, cookie, or token. MusicBrainz can infer the list of artists you follow | `musicbrainz.org` (MetaBrainz Foundation) |
 | Update check, on your click | A GET request with no body, no token, no version, and no identifier | `api.github.com` |
 | Installing an update (Windows), on your click | Download requests for the installer, its signature and its checksum; GitHub sees your IP address. Goes through the system proxy if there is one | `github.com`, `release-assets.githubusercontent.com` |
@@ -64,7 +64,7 @@ If Riff crashes (a Rust panic), it writes `crash-<date>.txt` in the `logs` folde
 
 ## Tools and updates
 - `yt-dlp -U`: enabled by default (`ytdlpAutoUpdate`), at most one check every 24 h against GitHub, only if `yt-dlp` is the binary Riff installed in its `bin` directory. Can be disabled in Settings, Advanced.
-- `yt-dlp` and ffmpeg are only downloaded if you click "Download" (Settings, "Required tools").
+- `yt-dlp` and ffmpeg are only downloaded if you click "Install" in the window shown when an action needs them (never at launch), or "Download" (Settings, "Tools for downloads").
 - Release notifications: disabled by default (Settings, Advanced, "Release notifications"). Once enabled, one check shortly after launch, then every 6 hours while Riff runs, only if you follow at least one artist. Enabling the setting starts a check immediately. A failed check is not retried for 1 hour.
 - Application updates: checked on click only, never automatic, with no background download. The button can be hidden via the "Update check" setting.
 - Plugins: a Rhai plugin has no network or filesystem access; its searches go through the same servers and checks as the application itself. Thumbnails of tracks a plugin adds are kept only on the listed image CDNs, and track links only on allowed service hosts.
