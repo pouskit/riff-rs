@@ -2663,6 +2663,24 @@ fn artist_reply() -> Value {
 }
 
 #[test]
+fn the_monthly_listeners_line_of_the_core_is_translated() {
+  let mut app = app();
+  app.i18n = std::sync::Arc::new(I18n::load("fr", std::path::Path::new("")));
+  ui(&mut app, UiMessage::OpenArtist("Muse".to_string()));
+  let run = app.ui.artist.run;
+  let mut reply = artist_reply();
+  reply["artist"]["monthlyListeners"] = "75,800,000 monthly listeners".into();
+  ui(
+    &mut app,
+    UiMessage::Reply(ReplyTag::Artist { run }, Ok(reply)),
+  );
+  assert_eq!(
+    app.ui.artist.fans_line,
+    "75\u{a0}800\u{a0}000 auditeurs mensuels"
+  );
+}
+
+#[test]
 fn the_artist_page_filters_albums_and_shows_five_tracks_first() {
   let mut app = app();
   ui(&mut app, UiMessage::OpenArtist("Muse - Topic".to_string()));

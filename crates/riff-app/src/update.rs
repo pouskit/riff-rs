@@ -2285,8 +2285,22 @@ impl App {
       .unwrap_or(0.0);
     view.fans_line = artist["monthlyListeners"]
       .as_str()
-      .map(str::to_string)
       .filter(|line| !line.is_empty())
+      .map(|line| {
+        // riff-core writes "1,234 monthly listeners" in English: only the number is kept.
+        line
+          .strip_suffix(" monthly listeners")
+          .and_then(|count| count.replace(',', "").parse().ok())
+          .map_or_else(
+            || line.to_string(),
+            |count| {
+              self
+                .i18n
+                .t("{n} monthly listeners")
+                .replace("{n}", &self.i18n.number(count))
+            },
+          )
+      })
       .unwrap_or_else(|| {
         if view.fans > 0.0 {
           self

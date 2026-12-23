@@ -1052,5 +1052,6 @@
  "Some songs of the file could not be looked up.": "Certains titres du fichier n'ont pas pu être recherchés.",
  "Imported 1 song from Google Takeout.": "1 titre importé depuis Google Takeout.",
  "Imported {count} songs from Google Takeout.": "{count} titres importés depuis Google Takeout.",
- "socks5://127.0.0.1:10808 or http://user:pass@ip:port": "socks5://127.0.0.1:10808 ou http://utilisateur:motdepasse@ip:port"
+ "socks5://127.0.0.1:10808 or http://user:pass@ip:port": "socks5://127.0.0.1:10808 ou http://utilisateur:motdepasse@ip:port",
+ "{n} monthly listeners": "{n} auditeurs mensuels"
 }
