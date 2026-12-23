@@ -18,6 +18,7 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versioning: [S
 - **Choose another version** (track menu): lists the results found for an online track; the chosen one is kept for this track, for playback, download and sharing. "Automatic" goes back to the usual search.
 
 ### Changed
+- **Lyrics:** faster and more accurate. lrclib is asked first and the version with the closest duration is picked; YouTube Music answers, by video, when lrclib has no synced lyrics or is slow; Genius only for the same title and artist. The source is named under the last line. Word-by-word timing from NetEase now goes over `https://` and only with online lyrics on.
 - **Shuffle:** every track of the queue plays once before any of them comes back.
 - **Daily Mix:** each mix groups artists that go together, found in their YouTube Music radios (anonymous requests, see `docs/PRIVACY.md`), instead of artists dealt by listening time.
 - **Plugin API:** error messages returned to Rhai scripts and plugin lifecycle reasons are now in English, for example `permission denied: <permission> (<function>)` (was `permission refusée : …`), `timed out` (was `délai dépassé`), `HTTP <status>` (was `réponse <status>`), `<n> consecutive failures, last: <message>`. Plugins that match the old French texts must be updated. Reasons already saved for disabled plugins stay in French until the plugin is re-enabled.
@@ -25,10 +26,13 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versioning: [S
 - Code comments, logs, and internal messages are now in English. `docs/plugins/PORTAGE.md` is renamed `docs/plugins/PORTING.md`.
 
 ### Removed
+- **Lyrics sources:** Musixmatch, Kugou and NetEase line lyrics, and the "Lyrics source" setting.
 - **YouTube cookies:** Riff no longer reads, stores or sends any, for playback and `yt-dlp` included. The `cookies.txt` and Firefox imports are gone, and the `yt-cookies.txt` of an earlier version is deleted at launch. Tracks that YouTube keeps for signed-in users (age limit, private, members only) no longer play.
 - **Google sign-in:** the YouTube Data API connection (Settings, Integrations, "Google and YouTube") and its library import are gone, along with the hosts `accounts.google.com`, `www.googleapis.com` and `oauth2.googleapis.com`. The `googleClientId` config key and `RIFF_GOOGLE_CLIENT_ID` are no longer read. At launch, Riff deletes the leftover `google-auth` keyring entry. Nothing is sent to Google for this: if you had connected it, remove Riff from your Google Account third-party access.
 
 ### Fixed
+- Lyrics search no longer damages names: accented and Japanese letters stay, and "feat", "hd" or "4k" are only removed as whole words. Lyrics of a longer or shorter version no longer come with shifted times.
+- A network cut no longer leaves a track without lyrics until the next launch.
 - A track that cannot be found no longer plays, nor downloads, another song instead: search results of YouTube, SoundCloud and `yt-dlp` are checked against the title, the artist and the length. Not found: Riff says so and goes on to the next track, three in a row at most.
 - Opus and WebM files play: a track downloaded in Opus, or kept by the old Riff in its cache, could not be read, and the online version was not tried either. Opus files can also be added to the library.
 - Title, artist, album and cover of imported M4A, Ogg and Opus files are read, instead of the file name only.

@@ -59,9 +59,7 @@ const SERVICE_HOSTS: &[&str] = &[
   // Paroles.
   "lrclib.net",
   "genius.com",
-  "lyrics.kugou.com",
   "music.163.com",
-  "apic-desktop.musixmatch.com",
   // Yandex Music: playlist import.
   "api.music.yandex.net",
   // Translation, only if the user enables it. Receives the lyrics and texts to translate.

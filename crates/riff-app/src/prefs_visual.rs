@@ -153,7 +153,6 @@ impl VisualInt {
 /// Settings with choices.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum VisualChoice {
-  LyricsSource,
   WordSource,
   LyricsEase,
   WordStyle,
@@ -162,8 +161,7 @@ pub enum VisualChoice {
 }
 
 impl VisualChoice {
-  pub const ALL: [Self; 6] = [
-    Self::LyricsSource,
+  pub const ALL: [Self; 5] = [
     Self::WordSource,
     Self::LyricsEase,
     Self::WordStyle,
@@ -175,18 +173,7 @@ impl VisualChoice {
   #[must_use]
   pub const fn options(self) -> &'static [(&'static str, &'static str)] {
     match self {
-      Self::LyricsSource => &[
-        ("lrclib", "LRCLIB"),
-        ("musixmatch", "Musixmatch"),
-        ("kugou", "Kugou LRC"),
-        ("netease", "NetEase"),
-        ("genius", "Genius"),
-      ],
-      Self::WordSource => &[
-        ("auto", "Auto"),
-        ("netease", "NetEase"),
-        ("estimate", "Estimate only (current)"),
-      ],
+      Self::WordSource => &[("auto", "Auto"), ("estimate", "Estimate only (current)")],
       Self::LyricsEase => &[
         ("inout", "Ease in-out (Cubic)"),
         ("quad", "Smooth (Quad)"),
@@ -379,8 +366,9 @@ impl App {
   pub fn visual_choice(&self, key: VisualChoice) -> &str {
     let visual = &self.settings.visual;
     match key {
-      VisualChoice::LyricsSource => &visual.lyrics_source,
-      VisualChoice::WordSource => &visual.word_source,
+      // A saved `netease` behaves as `auto`.
+      VisualChoice::WordSource if visual.word_source == "estimate" => "estimate",
+      VisualChoice::WordSource => "auto",
       VisualChoice::LyricsEase => &visual.lyrics_ease,
       VisualChoice::WordStyle => match visual.lyrics_word_style {
         WordStyle::Gradient => "gradient",
@@ -492,7 +480,6 @@ impl App {
     }
     let visual = &mut self.settings.visual;
     match key {
-      VisualChoice::LyricsSource => visual.lyrics_source = value.to_string(),
       VisualChoice::WordSource => visual.word_source = value.to_string(),
       VisualChoice::LyricsEase => visual.lyrics_ease = value.to_string(),
       VisualChoice::WordStyle => {
@@ -749,8 +736,7 @@ mod tests {
     (VisualInt::LyricsTightness, 2, 24, 2, 2),
   ];
 
-  const CHOICE_DEFAULTS: [(VisualChoice, &str); 6] = [
-    (VisualChoice::LyricsSource, "lrclib"),
+  const CHOICE_DEFAULTS: [(VisualChoice, &str); 5] = [
     (VisualChoice::WordSource, "auto"),
     (VisualChoice::LyricsEase, "inout"),
     (VisualChoice::WordStyle, "gradient"),
@@ -877,14 +863,7 @@ mod tests {
         .map(|(value, _)| *value)
         .collect::<Vec<_>>()
     };
-    assert_eq!(
-      values(VisualChoice::LyricsSource),
-      ["lrclib", "musixmatch", "kugou", "netease", "genius"]
-    );
-    assert_eq!(
-      values(VisualChoice::WordSource),
-      ["auto", "netease", "estimate"]
-    );
+    assert_eq!(values(VisualChoice::WordSource), ["auto", "estimate"]);
     assert_eq!(
       values(VisualChoice::LyricsEase),
       ["inout", "quad", "sine", "out", "outsine", "expo", "linear"]
@@ -980,12 +959,15 @@ mod tests {
   }
 
   #[test]
-  fn the_next_lyrics_request_follows_the_source_and_the_online_switch() {
+  fn a_saved_netease_word_source_reads_as_auto() {
     let mut app = playing();
-    send(
-      &mut app,
-      VisualMessage::Choice(VisualChoice::LyricsSource, "kugou".into()),
-    );
+    app.settings.visual.word_source = "netease".to_string();
+    assert_eq!(app.visual_choice(VisualChoice::WordSource), "auto");
+  }
+
+  #[test]
+  fn the_next_lyrics_request_follows_the_online_switch() {
+    let mut app = playing();
     send(
       &mut app,
       VisualMessage::Bool(VisualBool::OnlineLyrics, false),
@@ -1000,10 +982,7 @@ mod tests {
         .find(|(key, _)| key == name)
         .map(|(_, value)| value.as_str())
     };
-    assert_eq!(
-      (value("source"), value("online")),
-      (Some("kugou"), Some("0"))
-    );
+    assert_eq!(value("online"), Some("0"));
   }
 
   fn first_scroll(app: &mut App) -> Option<crate::lyrics::scroll::ScrollAnimation> {

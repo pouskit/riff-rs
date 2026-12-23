@@ -1,0 +1,141 @@
+{
+ "contents": {
+  "elementRenderer": {
+   "newElement": {
+    "type": {
+     "componentType": {
+      "model": {
+       "timedLyricsModel": {
+        "lyricsData": {
+         "timedLyricsData": [
+          {
+           "lyricLine": "♪",
+           "cueRange": {
+            "startTimeMilliseconds": "0",
+            "endTimeMilliseconds": "26520",
+            "metadata": {
+             "id": "0"
+            }
+           }
+          },
+          {
+           "lyricLine": "Dummy line 2",
+           "cueRange": {
+            "startTimeMilliseconds": "26520",
+            "endTimeMilliseconds": "30920",
+            "metadata": {
+             "id": "1"
+            }
+           }
+          },
+          {
+           "lyricLine": "Dummy line 3",
+           "cueRange": {
+            "startTimeMilliseconds": "30920",
+            "endTimeMilliseconds": "35340",
+            "metadata": {
+             "id": "2"
+            }
+           }
+          },
+          {
+           "lyricLine": "Dummy line 4",
+           "cueRange": {
+            "startTimeMilliseconds": "35340",
+            "endTimeMilliseconds": "39680",
+            "metadata": {
+             "id": "3"
+            }
+           }
+          },
+          {
+           "lyricLine": "Dummy line 5",
+           "cueRange": {
+            "startTimeMilliseconds": "39680",
+            "endTimeMilliseconds": "44040",
+            "metadata": {
+             "id": "4"
+            }
+           }
+          },
+          {
+           "lyricLine": "Dummy line 6",
+           "cueRange": {
+            "startTimeMilliseconds": "44040",
+            "endTimeMilliseconds": "48380",
+            "metadata": {
+             "id": "5"
+            }
+           }
+          },
+          {
+           "lyricLine": "Dummy line 7",
+           "cueRange": {
+            "startTimeMilliseconds": "48380",
+            "endTimeMilliseconds": "52740",
+            "metadata": {
+             "id": "6"
+            }
+           }
+          },
+          {
+           "lyricLine": "Dummy line 8",
+           "cueRange": {
+            "startTimeMilliseconds": "52740",
+            "endTimeMilliseconds": "57040",
+            "metadata": {
+             "id": "7"
+            }
+           }
+          },
+          {
+           "lyricLine": "Dummy line 9",
+           "cueRange": {
+            "startTimeMilliseconds": "57040",
+            "endTimeMilliseconds": "61590",
+            "metadata": {
+             "id": "8"
+            }
+           }
+          },
+          {
+           "lyricLine": "Dummy line 10",
+           "cueRange": {
+            "startTimeMilliseconds": "61590",
+            "endTimeMilliseconds": "65890",
+            "metadata": {
+             "id": "9"
+            }
+           }
+          },
+          {
+           "lyricLine": "Dummy line 11",
+           "cueRange": {
+            "startTimeMilliseconds": "65890",
+            "endTimeMilliseconds": "70250",
+            "metadata": {
+             "id": "10"
+            }
+           }
+          },
+          {
+           "lyricLine": "Dummy line 12",
+           "cueRange": {
+            "startTimeMilliseconds": "70250",
+            "endTimeMilliseconds": "74640",
+            "metadata": {
+             "id": "11"
+            }
+           }
+          }
+         ],
+         "sourceMessage": "Source: Musixmatch"
+        }
+       }
+      }
+     }
+    }
+   }
+  }
+ }
+}

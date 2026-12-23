@@ -352,6 +352,7 @@ mod tests {
         },
       ],
       is_custom: false,
+      source: None,
     });
     app.lyrics.active = Some(1);
     let state = lyrics_state(&app);

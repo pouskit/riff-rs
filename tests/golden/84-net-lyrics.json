@@ -3,6 +3,7 @@
     "isCustom": "*",
     "isExplicit": "*",
     "lyrics": "*",
+    "source": "*",
     "success": "*"
   },
   "headers": {
