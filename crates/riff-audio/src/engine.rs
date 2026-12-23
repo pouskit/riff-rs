@@ -26,9 +26,9 @@ const POSITION_PERIOD: Duration = Duration::from_millis(250);
 const PAUSE_FADE: Duration = Duration::from_millis(170);
 /// `suspendAudioContextDebounced(5000)`.
 const SUSPEND_DELAY: Duration = Duration::from_secs(5);
-/// Delay between two attempts to reopen the output.
 /// Streams lost in a row as soon as they opened before the engine stops trying.
 const MAX_SHORT_LOSSES: u32 = 5;
+/// Delay between two attempts to reopen the output.
 const OUTPUT_RETRY: Duration = Duration::from_millis(500);
 /// How often to check the default device.
 const DEVICE_POLL: Duration = Duration::from_millis(500);

@@ -66,20 +66,28 @@ pub fn redact_urls(message: &str) -> String {
 
 /// Splits off the punctuation that closes the sentence around a URL. A bracket opened inside the URL stays in it.
 fn split_closing_punctuation(url: &str) -> (&str, &str) {
-  let mut end = url.len();
-  while let Some(last) = url[..end].chars().next_back() {
-    let unmatched = |open| url[..end].matches(last).count() > url[..end].matches(open).count();
-    let closes = match last {
-      ')' => unmatched('('),
-      ']' => unmatched('['),
-      '\'' | '.' | ',' | ';' | ':' | '!' | '}' => true,
-      _ => false,
-    };
-    if !closes {
-      break;
-    }
-    end -= last.len_utf8();
-  }
+  // Counted once: a hostile URL may end with thousands of brackets.
+  let unmatched = |close: char, open: char| {
+    let opened = url.matches(open).count();
+    url.matches(close).count().saturating_sub(opened)
+  };
+  let (mut round, mut square) = (unmatched(')', '('), unmatched(']', '['));
+  let end = url
+    .char_indices()
+    .rev()
+    .find(|&(_, last)| match last {
+      ')' if round > 0 => {
+        round -= 1;
+        false
+      }
+      ']' if square > 0 => {
+        square -= 1;
+        false
+      }
+      '\'' | '.' | ',' | ';' | ':' | '!' | '}' => false,
+      _ => true,
+    })
+    .map_or(0, |(at, last)| at + last.len_utf8());
   url.split_at(end)
 }
 
@@ -281,6 +289,16 @@ mod tests {
       assert!(!out.contains(SECRET), "leak: {message} -> {out}");
       assert!(out.contains("***"), "{out}");
     }
+  }
+
+  /// A server can answer with such a URL: the time must stay proportional to its length.
+  #[test]
+  fn a_url_ending_with_many_brackets_is_reduced_quickly() {
+    let closing = ")".repeat(20_000);
+    let started = std::time::Instant::now();
+    let out = redact_urls(&format!("https://h/p?sig=X{closing}"));
+    assert!(started.elapsed() < std::time::Duration::from_secs(2));
+    assert_eq!(out, format!("https://h/…{closing}"));
   }
 
   #[test]
