@@ -1,6 +1,7 @@
 //! Riff business logic, without HTTP.
 
 pub mod adopt;
+pub mod backup;
 pub mod config;
 pub mod core;
 pub mod covers;

@@ -70,13 +70,23 @@ pub fn list_top(search: &SearchState) -> f32 {
 fn chip<'a>(app: &App, roles: Roles, label: &str, filter: SearchFilter) -> Element<'a, Message> {
   let active = app.ui.search.filter == filter;
   let message = ui(UiMessage::SetSearchFilter(filter));
+  filter_chip(roles, app.i18n.t(label), active, message)
+}
+
+/// The pill of a filter, `label` already translated.
+pub(super) fn filter_chip<'a>(
+  roles: Roles,
+  label: String,
+  active: bool,
+  message: Message,
+) -> Element<'a, Message> {
   let font = if active {
     fonts::SEMIBOLD
   } else {
     fonts::MEDIUM
   };
   let content = container(
-    text(app.i18n.t(label))
+    text(label)
       .size(metrics::CHIP_TEXT)
       .font(font)
       .line_height(LineHeight::Relative(tokens::home::H2_LINE)),

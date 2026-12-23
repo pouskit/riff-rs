@@ -6,7 +6,9 @@ use crate::common::{
   body, core_broken_vault, core_hand_written, core_offline, json_of, misses, query, root, text_of,
   write_fixture, write_fixture_with_body,
 };
+use riff_core::net::Family;
 use riff_core::reply::{Method, Params, Reply};
+use riff_core::services::youtube::Refusal;
 use riff_core::services::{download, imports, spotify, stream, tools, youtube, ytdlp};
 use serde_json::json;
 use std::time::Duration;
@@ -46,17 +48,17 @@ async fn fetch_direct_yt_stream_with_an_invalid_id_makes_no_request() {
   let core = core_offline();
   assert_eq!(
     youtube::fetch_direct_yt_stream(&core, "dz_123", "medium").await,
-    None
+    Err(Refusal::Other)
   );
   assert!(misses().is_empty());
 }
 
 #[tokio::test]
-async fn fetch_direct_yt_stream_without_network_is_none() {
+async fn fetch_direct_yt_stream_without_network_says_so() {
   let core = core_offline();
   assert_eq!(
     youtube::fetch_direct_yt_stream(&core, "dQw4w9WgXcQ", "medium").await,
-    None
+    Err(Refusal::Network)
   );
   assert!(
     !misses().is_empty(),
@@ -89,10 +91,14 @@ async fn verify_stream_playable_rejects_invalid_and_unreachable_urls() {
 // Handwritten fixtures for `fetch_direct_yt_stream`. Replay ignores headers (including `Range`): a googlevideo URL
 // therefore has a single response, whatever the range. POST bodies must be those of the code, byte for byte.
 const UA_VISIONOS: &str = "Mozilla/5.0 (Macintosh; Intel Mac OS X 15_7_3) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.0 Safari/605.1.15";
-const INNERTUBE: &str = "https://www.youtube.com/youtubei/v1/player?prettyPrint=false";
-const INNERTUBE_MUSIC: &str = "https://music.youtube.com/youtubei/v1/player?prettyPrint=false";
+pub(crate) const INNERTUBE: &str = "https://www.youtube.com/youtubei/v1/player?prettyPrint=false";
 
-fn innertube_body(vid: &str, name: &str, version: &str, context: serde_json::Value) -> Vec<u8> {
+pub(crate) fn innertube_body(
+  vid: &str,
+  name: &str,
+  version: &str,
+  context: serde_json::Value,
+) -> Vec<u8> {
   let mut client = json!({ "clientName": name, "clientVersion": version, "hl": "en", "gl": "US" });
   for (k, v) in context.as_object().expect("objet") {
     client[k] = v.clone();
@@ -106,7 +112,7 @@ fn innertube_body(vid: &str, name: &str, version: &str, context: serde_json::Val
   serde_json::to_vec(&body).expect("JSON")
 }
 
-fn visionos_body(vid: &str) -> Vec<u8> {
+pub(crate) fn visionos_body(vid: &str) -> Vec<u8> {
   innertube_body(
     vid,
     "VISIONOS",
@@ -123,30 +129,21 @@ fn visionos_body(vid: &str) -> Vec<u8> {
   )
 }
 
-fn ios_body(vid: &str) -> Vec<u8> {
+pub(crate) fn producer_body(vid: &str) -> Vec<u8> {
   innertube_body(
     vid,
-    "IOS",
-    "20.10.4",
+    "IOS_PRODUCER",
+    "0.147.945",
     json!({
       "deviceMake": "Apple",
       "deviceModel": "iPhone16,2",
-      "osName": "iOS",
-      "osVersion": "18.3.2.22D60"
+      "osName": "iPhone",
+      "osVersion": "18.3.2.22D82"
     }),
   )
 }
 
-fn android_music_body(vid: &str) -> Vec<u8> {
-  innertube_body(
-    vid,
-    "ANDROID_MUSIC",
-    "7.27.52",
-    json!({ "androidSdkVersion": 34 }),
-  )
-}
-
-fn player_json(url: &str) -> String {
+pub(crate) fn player_json(url: &str) -> String {
   json!({
     "playabilityStatus": { "status": "OK" },
     "streamingData": { "adaptiveFormats": [
@@ -162,11 +159,11 @@ pub(crate) fn gv(client: &str, id: &str) -> String {
   )
 }
 
-fn write_post(dir: &std::path::Path, url: &str, body: &[u8], status: u16, text: &str) {
+pub(crate) fn write_post(dir: &std::path::Path, url: &str, body: &[u8], status: u16, text: &str) {
   write_fixture_with_body(dir, "POST", url, body, status, text, "application/json");
 }
 
-fn write_home(dir: &std::path::Path) {
+pub(crate) fn write_home(dir: &std::path::Path) {
   write_fixture(
     dir,
     "GET",
@@ -188,24 +185,24 @@ async fn fetch_direct_yt_stream_returns_the_visionos_url_when_the_probe_passes()
   });
   assert_eq!(
     youtube::fetch_direct_yt_stream(&core, vid, "medium").await,
-    Some(ok)
+    Ok(ok)
   );
 }
 
 #[tokio::test]
-async fn fetch_direct_yt_stream_rejects_an_ios_url_that_answers_403_to_the_open_range() {
+async fn fetch_direct_yt_stream_rejects_a_producer_url_that_answers_403_to_the_open_range() {
   let vid = "ios00000tes";
-  let bad = gv("IOS", "b");
+  let bad = gv("IOS_PRODUCER", "b");
   let core = core_hand_written(|dir| {
     write_home(dir);
-    // VISIONOS fails (HTTP 500), IOS returns a refused URL, ANDROID_MUSIC has no response.
+    // VISIONOS fails (HTTP 500), IOS_PRODUCER returns a refused URL.
     write_post(dir, INNERTUBE, &visionos_body(vid), 500, "error");
-    write_post(dir, INNERTUBE, &ios_body(vid), 200, &player_json(&bad));
+    write_post(dir, INNERTUBE, &producer_body(vid), 200, &player_json(&bad));
     write_fixture(dir, "GET", &bad, 403, "denied", "text/plain");
   });
   assert_eq!(
     youtube::fetch_direct_yt_stream(&core, vid, "medium").await,
-    None
+    Err(Refusal::Other)
   );
 }
 
@@ -218,25 +215,26 @@ async fn fetch_direct_yt_stream_rejects_a_visionos_url_refused_by_the_probe() {
     write_post(dir, INNERTUBE, &visionos_body(vid), 200, &player_json(&bad));
     write_fixture(dir, "GET", &bad, 403, "denied", "text/plain");
   });
-  assert_eq!(
-    youtube::fetch_direct_yt_stream(&core, vid, "medium").await,
-    None
+  // IOS_PRODUCER has no response: the network failed for this family, the other one has nothing either.
+  assert!(
+    youtube::fetch_direct_yt_stream(&core, vid, "medium")
+      .await
+      .is_err()
   );
 }
 
 #[tokio::test]
 async fn fetch_direct_yt_stream_falls_back_to_the_first_client_whose_url_passes_the_probe() {
   let vid = "fall0000tes";
-  let bad = gv("IOS", "d");
-  let good = gv("ANDROID_MUSIC", "e");
+  let bad = gv("VISIONOS", "d");
+  let good = gv("IOS_PRODUCER", "e");
   let core = core_hand_written(|dir| {
     write_home(dir);
-    write_post(dir, INNERTUBE, &visionos_body(vid), 500, "error");
-    write_post(dir, INNERTUBE, &ios_body(vid), 200, &player_json(&bad));
+    write_post(dir, INNERTUBE, &visionos_body(vid), 200, &player_json(&bad));
     write_post(
       dir,
-      INNERTUBE_MUSIC,
-      &android_music_body(vid),
+      INNERTUBE,
+      &producer_body(vid),
       200,
       &player_json(&good),
     );
@@ -245,7 +243,7 @@ async fn fetch_direct_yt_stream_falls_back_to_the_first_client_whose_url_passes_
   });
   assert_eq!(
     youtube::fetch_direct_yt_stream(&core, vid, "medium").await,
-    Some(good)
+    Ok(good)
   );
 }
 
@@ -845,7 +843,10 @@ async fn a_core_without_explicit_replay_fails_closed() {
   let core = riff_core::core::Core::new(riff_core::core::CoreConfig::default());
   for client in [
     &core.net.http_client,
-    &core.net.yt_client,
+    core.net.yt.get(Family::V4),
+    core.net.yt.get(Family::V6),
+    core.net.yt_search.get(Family::V4),
+    core.net.yt_search.get(Family::V6),
     &core.net.image_client,
   ] {
     let Err(err) = client
@@ -857,5 +858,5 @@ async fn a_core_without_explicit_replay_fails_closed() {
     };
     assert!(err.to_string().contains("no fixture"), "{err}");
   }
-  assert_eq!(misses().len(), 3);
+  assert_eq!(misses().len(), 6);
 }

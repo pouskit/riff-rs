@@ -22,11 +22,14 @@ use iced::{Point, Rectangle, Size};
 #[cfg(windows)]
 use riff_app::account_worker::{AccountLikes, PageError, Verb};
 use riff_app::app::{Effect, Message};
+use riff_app::i18n::I18n;
+use riff_app::listen_months::{MonthKey, Period};
 use riff_app::manage::{FolderKind, ManageMessage};
 #[cfg(windows)]
 use riff_app::prefs::SettingsMessage;
+use riff_app::screens::Screen;
 use riff_app::theme::fonts::UiFont;
-use riff_app::ui::{HomeRow, UiMessage};
+use riff_app::ui::{HomeRow, TrackCommand, UiMessage};
 use riff_app::user_data::{SongMixes, Track};
 use std::path::Path;
 use std::time::Duration;
@@ -577,6 +580,72 @@ fn choose_version() {
   assert!(d.app.ui.modal.is_none(), "Escape closes the window");
 }
 
+/// Titles of "Next up" in the panel, top to bottom.
+fn next_up(d: &Driver) -> Vec<String> {
+  let upcoming = d.app.queue_panel_upcoming();
+  upcoming
+    .iter()
+    .map(|(_, track)| track.title_text().to_string())
+    .collect()
+}
+
+#[test]
+#[ignore]
+fn queue_order() {
+  let mut d = Driver::new("queue_order", drive_app());
+  d.click_id("bar-queue");
+  d.advance(SETTLE);
+  let original = next_up(&d);
+  d.snap("in-order");
+
+  d.click_id("bar-shuffle");
+  let mixed = next_up(&d);
+  assert_ne!(mixed, original);
+  let first = mixed[0].clone();
+  assert!(
+    d.visible_texts().iter().any(|(text, _)| *text == first),
+    "the first track of the mix is on screen"
+  );
+  d.snap("shuffled");
+  d.click_id("bar-next");
+  assert_eq!(
+    d.app.player.current.as_ref().map(Track::title_text),
+    Some(first.as_str()),
+    "the first track shown is the one that plays"
+  );
+
+  let added = d.app.data.favorites[20].title_text().to_string();
+  d.send(Message::Navigate(riff_app::screens::Screen::Liked));
+  d.advance(SETTLE);
+  let track = Box::new(d.app.data.favorites[20].clone());
+  d.send(Message::Ui(UiMessage::Track(track, TrackCommand::PlayNext)));
+  assert_eq!(next_up(&d)[0], added);
+  // Closed, the panel does not repeat the titles of the page.
+  d.click_id("queue-close");
+  d.advance(SETTLE);
+  let playing = d.app.player.current.as_ref().and_then(|t| t.id.clone());
+  let row = d.app.data.favorites[1..3]
+    .iter()
+    .find(|track| track.id != playing)
+    .map(|track| track.title_text().to_string())
+    .expect("a row that is not playing");
+  d.right_click_text(&row);
+  d.snap("menu-play-next");
+  d.click_text("Add to queue");
+  d.click_id("bar-queue");
+  d.advance(SETTLE);
+  assert_eq!(next_up(&d)[..2], [added.clone(), row.clone()]);
+  d.snap("added-by-hand");
+
+  d.click_id("bar-shuffle");
+  assert_eq!(
+    next_up(&d)[..2],
+    [added, row],
+    "additions stay next once the shuffle is off"
+  );
+  d.snap("back-in-order");
+}
+
 #[test]
 #[ignore]
 fn crash_notice() {
@@ -611,4 +680,165 @@ fn crash_notice() {
   d.take_effects();
   d.click_text("Open last crash report");
   assert!(d.take_effects().contains(&Effect::OpenCrashReport(None)));
+}
+
+#[test]
+#[ignore]
+fn backups() {
+  use riff_app::backups::Restored;
+  use riff_core::backup::{Entry, Reason};
+
+  let now = jiff::ZonedDateTime::now().datetime();
+  let copy = |at: jiff::civil::DateTime, reason, likes| Entry {
+    name: format!("copy-{likes}"),
+    at,
+    reason: Some(reason),
+    likes,
+    playlists: 12,
+    restorable: true,
+  };
+  let copies = vec![
+    copy(now, Reason::Import, 568),
+    copy(now.yesterday().unwrap(), Reason::Daily, 540),
+    copy(
+      jiff::civil::date(2026, 3, 1).at(8, 5, 0, 0),
+      Reason::Upgrade,
+      1,
+    ),
+  ];
+  let mut d = Driver::new("backups", drive_app());
+  open_settings(&mut d);
+  d.take_effects();
+  d.click("Storage");
+  assert!(d.take_effects().contains(&Effect::ListBackups));
+  d.send(Message::Manage(ManageMessage::BackupsListed(Vec::new())));
+  d.leave();
+  d.snap("no-backup");
+  assert!(shows(&mut d, "No backup yet"));
+
+  d.send(Message::Manage(ManageMessage::BackupsListed(copies)));
+  d.snap("storage-page");
+  assert!(shows(&mut d, "568 likes, 12 playlists · Before an import"));
+  assert!(shows(&mut d, "1 like, 12 playlists · Before an update"));
+  assert!(shows(&mut d, "2026-03-01, 08:05"));
+  d.take_effects();
+  d.click_text_nth("Restore", 1);
+  assert!(d.app.dialog.is_some(), "a restore is confirmed first");
+  d.advance(SETTLE);
+  d.snap("confirm");
+  d.click_text("Restore");
+  let jobs: Vec<String> = d
+    .take_effects()
+    .into_iter()
+    .filter_map(|effect| match effect {
+      Effect::RestoreBackup(job) => Some(job.name.clone()),
+      _ => None,
+    })
+    .collect();
+  assert_eq!(jobs, ["copy-540"]);
+  assert!(d.app.ui.manage.backups.restoring);
+
+  let mut data = d.app.data.clone();
+  data.favorites.truncate(5);
+  d.send(Message::Manage(ManageMessage::BackupRestored(Ok(
+    Box::new(Restored {
+      data,
+      settings: None,
+      stats: None,
+      months: None,
+    }),
+  ))));
+  d.advance(SETTLE);
+  d.snap("restored");
+  assert_eq!(d.app.data.favorites.len(), 5);
+  assert!(!d.app.ui.manage.backups.restoring);
+
+  d.app.i18n = std::sync::Arc::new(riff_app::i18n::I18n::load("fr", Path::new("no-cache")));
+  d.advance(SETTLE);
+  d.snap("french");
+  assert!(shows(&mut d, "Sauvegardes"));
+}
+
+/// `drive_app` with a month of listens: 14 tracks, the first heard the most, one with very long names.
+fn listened_app() -> riff_app::app::App {
+  let mut app = drive_app();
+  let now = MonthKey::now().expect("clock between 2000 and 2100");
+  let mut tracks: Vec<Track> = app.data.favorites.iter().take(14).cloned().collect();
+  tracks[1].title =
+    Some("A very long title that goes on and on until it cannot fit anywhere".into());
+  tracks[1].artist = Some("The Orchestra With The Longest Name Anyone Ever Registered".into());
+  tracks[1].id = Some("long".to_string());
+  for (rank, track) in tracks.iter().enumerate() {
+    for _ in rank..tracks.len() + 2 {
+      app.months.record_play(track, "ytmusic", 190.0, now);
+      app.stats.record_play(track, "ytmusic", 1);
+    }
+  }
+  app
+}
+
+#[test]
+#[ignore]
+fn listening_page() {
+  let mut d = Driver::new("listening_page", listened_app());
+  d.send(Message::Navigate(Screen::History));
+  d.snap("history");
+
+  d.click_text("Your listening");
+  assert_eq!(d.app.screen, Screen::Listening);
+  assert_eq!(d.app.ui.listening.period, Period::ThisMonth);
+  assert_eq!(d.app.ui.listening.tracks.len(), 10);
+  d.hover(NEUTRAL);
+  d.snap_crop("this-month-1080", Rectangle::with_size(SIZE));
+
+  d.click_text("Last month");
+  assert_eq!(d.app.ui.listening.period, Period::LastMonth);
+  assert!(d.app.ui.listening.tracks.is_empty());
+  d.snap("last-month-empty");
+
+  d.click_text("All time");
+  assert_eq!(d.app.ui.listening.period, Period::AllTime);
+  assert!(
+    d.visible_texts()
+      .iter()
+      .any(|(text, _)| text.starts_with("About "))
+  );
+  d.snap("all-time");
+
+  d.click_text("This month");
+  let (artist, _) = d.app.ui.listening.artists[0].clone();
+  // The rows of the tracks link the same name: the artist list comes after them.
+  let shown = d
+    .visible_texts()
+    .iter()
+    .filter(|(text, _)| *text == artist)
+    .count();
+  d.click_text_nth(&artist, shown - 1);
+  assert_eq!(d.app.screen, Screen::Artist);
+  assert_eq!(d.app.ui.artist.name, artist);
+  d.escape();
+  assert_eq!(d.app.screen, Screen::Listening);
+
+  d.click_text("Clear");
+  assert!(d.app.dialog.is_some());
+  d.snap("confirm-clear");
+  d.click_text("Cancel");
+  assert!(d.app.dialog.is_none() && !d.app.months.is_empty());
+
+  let small = Size::new(1280.0, 720.0);
+  d.resize(small);
+  d.hover(Point::new(640.0, 360.0));
+  d.snap_crop("this-month-720", Rectangle::with_size(small));
+
+  d.resize(SIZE);
+  d.app.i18n = I18n::load("fr", Path::new("absent")).into();
+  d.click_text("Depuis le début");
+  d.hover(NEUTRAL);
+  d.snap("all-time-fr");
+  d.resize(small);
+  d.snap_crop("all-time-fr-720", Rectangle::with_size(small));
+  d.resize(SIZE);
+
+  d.click_id("listening-back");
+  assert_eq!(d.app.screen, Screen::History);
 }

@@ -8,6 +8,7 @@ use crate::account_worker::Verb;
 use crate::audio_prefs::{self, AudioMessage};
 use crate::audio_sub::{self, AudioEvents};
 use crate::backend::Backend;
+use crate::backups;
 use crate::bench::{
   BLUR_MAX_MICROS, LatencyLog, SceneArgs, SceneFrames, ScrollBench, VIEW_COUNT, finish_scene_after,
 };
@@ -17,6 +18,7 @@ use crate::i18n::{self, I18n};
 use crate::images::{self, ImageCache, ImageKey};
 use crate::import_flow::{self, ImportChoice, ImportMessage, ImportState};
 use crate::jam::JamMessage;
+use crate::listen_months::{self, ListenMonths};
 use crate::listen_stats::{self, Listen, ListenStats};
 use crate::lyrics::state::{LyricsState, SCROLL_ID};
 use crate::lyrics::update::{LyricsMessage, MIN_TICK, PERF_TICK};
@@ -243,6 +245,10 @@ pub enum Effect {
   ImportChoice(ImportChoice, Box<LegacyStorage>),
   Chrome(chrome::Action),
   SaveSettings(Box<NativeSettings>),
+  ListBackups,
+  /// Forced copy of the library, before an import.
+  BackupLibrary(Box<crate::backups::Snapshot>),
+  RestoreBackup(Box<crate::backups::RestoreJob>),
   ExtractCover(Arc<[u8]>),
   LoadThemeFile(String),
   LoadLanguage(String),
@@ -306,6 +312,8 @@ pub enum Effect {
   ResumeRetry(u64, Duration),
   /// `PanelGrace` message of this generation after the duration: closes the karaoke panel the pointer left.
   TvkPanelGrace(u64, Duration),
+  /// `RowRested` message after the duration.
+  HoverRest(Duration),
   /// `ResolveRetry` message after the duration: new resolution of a track whose resolution failed.
   ResolveRetry {
     token: u64,
@@ -327,6 +335,9 @@ pub enum Effect {
   WriteListenStats(Box<ListenStats>, PathBuf, u64),
   /// Closing write of `listen-stats.json`, before the window goes.
   CloseListenStats(Box<ListenStats>),
+  WriteListenMonths(Box<ListenMonths>, PathBuf, u64),
+  /// Closing write of `listen-months.json`.
+  CloseListenMonths(Box<ListenMonths>),
   GenerateMixes {
     day: String,
     job: Box<crate::daily_mixes::Job>,
@@ -495,6 +506,9 @@ pub struct App {
   pub stats: ListenStats,
   /// `stats` changed in this session: written again at close, even emptied.
   pub(crate) stats_touched: bool,
+  /// Listens by month, saved in `listen-months.json`.
+  pub months: ListenMonths,
+  pub(crate) months_touched: bool,
   /// Playback being measured; `None` until a track starts in this session.
   pub(crate) listen: Option<Listen>,
   /// History entry written by the last start: the track generation, and the listen it replaced.
@@ -618,6 +632,8 @@ impl App {
       releases_checking: false,
       stats: ListenStats::default(),
       stats_touched: false,
+      months: ListenMonths::default(),
+      months_touched: false,
       listen: None,
       history_added: None,
       install: update_install::InstallState::default(),
@@ -632,7 +648,7 @@ impl App {
   /// Gives the saved data to the application.
   #[must_use]
   pub fn with_data(mut self, data: UserData) -> Self {
-    self.player.shuffle = data.shuffle;
+    self.set_player_shuffle(data.shuffle);
     self.player.repeat = data.repeat;
     self.player.crossfade = data.crossfade;
     self.data = data;
@@ -773,6 +789,9 @@ impl App {
         }
         if self.stats_touched || !self.stats.is_empty() {
           effects.push(Effect::CloseListenStats(Box::new(self.stats.clone())));
+        }
+        if self.months_touched || !self.months.is_empty() {
+          effects.push(Effect::CloseListenMonths(Box::new(self.months.clone())));
         }
         effects.push(Effect::SaveWindowAndExit(
           self.window.closing_state(is_maximized, is_full_screen),
@@ -1203,6 +1222,7 @@ impl App {
       Screen::Artist => Some(ListId::Artist),
       Screen::History => Some(ListId::History),
       Screen::Library => Some(ListId::Local),
+      Screen::Listening => Some(ListId::Listening),
       Screen::Liked => Some(ListId::Favorites),
       Screen::PlaylistDetail => Some(ListId::Playlist),
       Screen::Queue => Some(ListId::Queue),
@@ -1320,7 +1340,7 @@ impl App {
     }
     if matches!(
       self.screen,
-      Screen::Album | Screen::Artist | Screen::Settings
+      Screen::Album | Screen::Artist | Screen::Listening | Screen::Settings
     ) {
       return self.update(Message::Back);
     }
@@ -1389,6 +1409,7 @@ impl App {
             | UiMessage::SearchScrolled(..)
             | UiMessage::HomeRowScrolled(..)
             | UiMessage::RowEntered(..)
+            | UiMessage::RowRested(_)
             | UiMessage::RowLeft(..)
             | UiMessage::HistoryHover(_)
             | UiMessage::ListScrolled(..)
@@ -1476,7 +1497,12 @@ impl App {
     if self.entry_motion.enabled
       && matches!(
         screen,
-        Screen::Liked | Screen::Library | Screen::History | Screen::Queue | Screen::PlaylistDetail
+        Screen::Liked
+          | Screen::Library
+          | Screen::History
+          | Screen::Queue
+          | Screen::PlaylistDetail
+          | Screen::Listening
       )
     {
       self.entry_motion.plain = Some(self.entry_plain(screen));
@@ -1598,6 +1624,7 @@ impl App {
       Screen::Search => Some(ListId::Search),
       Screen::Album => Some(ListId::Album),
       Screen::Artist => Some(ListId::Artist),
+      Screen::Listening => Some(ListId::Listening),
       _ => None,
     };
     if let Some(list) = list {
@@ -2342,9 +2369,10 @@ impl Program {
       riff_core::util::now_millis() as i64,
     );
     let stats_file = listen_stats::path();
+    let months_file = listen_months::path();
     guard_data_files(
       riff_core::paths::config_unreadable(),
-      std::slice::from_ref(&stats_file),
+      &[stats_file.clone(), months_file.clone()],
     );
     let i18n = I18n::load(&startup.settings.ui_lang, &i18n_cache_dir());
     let mut app = App::new(saved_window.unwrap_or_default(), startup.settings, i18n)
@@ -2359,6 +2387,7 @@ impl Program {
         &app.data.platform,
         riff_core::util::now_millis() as i64,
       );
+      app.months = ListenMonths::load(&months_file, riff_core::util::now_millis() as i64);
     }
     app.ui.prefs.translation = config::translation_enabled();
     if args.bench_scroll.is_some() {
@@ -3775,6 +3804,14 @@ async fn read_takeout(
   }
 }
 
+/// Runs off the UI thread a write that may make a backup copy; the list is then read again.
+fn after_copy(copy: impl FnOnce() -> bool + Send + 'static) -> Task<Message> {
+  Task::future(tokio::task::spawn_blocking(copy)).then(|made| match made {
+    Ok(true) => Task::done(Message::Manage(ManageMessage::RefreshBackups)),
+    _ => Task::none(),
+  })
+}
+
 fn run(effect: Effect, backend: &Arc<Backend>) -> Task<Message> {
   // The main window is always the oldest: the mini lyrics do not receive these actions.
   let latest = window::oldest();
@@ -4013,6 +4050,25 @@ fn run(effect: Effect, backend: &Arc<Backend>) -> Task<Message> {
         .await;
       })
       .discard()
+    }
+    Effect::ListBackups => Task::future(tokio::task::spawn_blocking(|| {
+      riff_core::backup::list(&backups::data_dir())
+    }))
+    .then(|list| match list {
+      Ok(list) => Task::done(Message::Manage(ManageMessage::BackupsListed(list))),
+      Err(_) => Task::none(),
+    }),
+    Effect::BackupLibrary(current) => {
+      after_copy(move || backups::copy_before_import(&backups::data_dir(), &current))
+    }
+    Effect::RestoreBackup(job) => {
+      Task::future(tokio::task::spawn_blocking(move || backups::restore(&job))).map(|result| {
+        let result = result.unwrap_or_else(|err| {
+          tracing::warn!(error = %err, "restoring a backup");
+          Err(backups::FAILED)
+        });
+        Message::Manage(ManageMessage::BackupRestored(result.map(Box::new)))
+      })
     }
     Effect::ExtractCover(bytes) => Task::future(tokio::task::spawn_blocking(move || {
       cover::source_from_image(&bytes)
@@ -4464,12 +4520,7 @@ fn run(effect: Effect, backend: &Arc<Backend>) -> Task<Message> {
       Message::Ui(UiMessage::SaveDue(generation))
     }),
     Effect::WriteUserData(data, path, generation) => {
-      Task::future(tokio::task::spawn_blocking(move || {
-        if let Err(err) = data.save_with_generation(&path, generation) {
-          tracing::warn!(error = %err, "writing user-data.json");
-        }
-      }))
-      .discard()
+      after_copy(move || backups::write_user_data(&data, &path, generation, &backups::DAILY))
     }
     Effect::SaveResume(_) | Effect::SaveResumePosition(_) if !crate::resume::installed() => {
       Task::none()
@@ -4491,6 +4542,10 @@ fn run(effect: Effect, backend: &Arc<Backend>) -> Task<Message> {
     Effect::ResumeRetry(token, delay) => Task::future(async move {
       tokio::time::sleep(delay).await;
       Message::Player(PlayerMessage::ResumeRetry(token))
+    }),
+    Effect::HoverRest(delay) => Task::future(async move {
+      tokio::time::sleep(delay).await;
+      Message::Ui(UiMessage::RowRested(Instant::now()))
     }),
     Effect::ResolveRetry {
       token,
@@ -4547,6 +4602,22 @@ fn run(effect: Effect, backend: &Arc<Backend>) -> Task<Message> {
       let store = riff_core::persist::Store::for_path(&listen_stats::path());
       if let Err(err) = store.write_final(&stats.to_json()) {
         tracing::warn!(error = %err, "writing listen-stats.json");
+      }
+      Task::none()
+    }
+    Effect::WriteListenMonths(months, path, generation) => {
+      Task::future(tokio::task::spawn_blocking(move || {
+        let store = riff_core::persist::Store::for_path(&path);
+        if let Err(err) = store.write(generation, &months.to_json()) {
+          tracing::warn!(error = %err, "writing listen-months.json");
+        }
+      }))
+      .discard()
+    }
+    Effect::CloseListenMonths(months) => {
+      let store = riff_core::persist::Store::for_path(&listen_months::path());
+      if let Err(err) = store.write_final(&months.to_json()) {
+        tracing::warn!(error = %err, "writing listen-months.json");
       }
       Task::none()
     }

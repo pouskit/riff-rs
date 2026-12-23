@@ -18,6 +18,7 @@ pub mod import;
 pub mod jam_panel;
 pub mod library;
 pub mod liked;
+pub mod listening;
 pub mod lyrics;
 pub mod manage;
 pub mod playbar;
@@ -61,6 +62,8 @@ pub enum Screen {
   Album,
   /// Artist page, never remembered.
   Artist,
+  /// "Your listening", reached from the history. Never remembered.
+  Listening,
   /// Development screen, behind `--dev`. Never remembered.
   Dev,
 }
@@ -96,6 +99,7 @@ impl Screen {
       Self::PlaylistDetail => "Playlist",
       Self::Album => "Album",
       Self::Artist => "Artist",
+      Self::Listening => "Your listening",
       Self::Dev => "Dev",
     }
   }
@@ -105,7 +109,7 @@ impl Screen {
   pub const fn is_remembered(self) -> bool {
     !matches!(
       self,
-      Self::Dev | Self::PlaylistDetail | Self::Album | Self::Artist
+      Self::Dev | Self::PlaylistDetail | Self::Album | Self::Artist | Self::Listening
     )
   }
 
@@ -126,6 +130,7 @@ impl Screen {
       Self::PlaylistDetail => playlist_detail::view(app),
       Self::Album => album::view(app),
       Self::Artist => artist::view(app),
+      Self::Listening => listening::view(app),
     }
   }
 }

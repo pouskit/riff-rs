@@ -88,6 +88,7 @@ pub const UI_KEYS: &[&str] = &[
   "Add to favorites",
   "Add to playlist",
   "Added to queue",
+  "Playing next",
   "Advanced",
   "Apply intensity to background",
   "Artist",
@@ -197,6 +198,9 @@ pub const UI_KEYS: &[&str] = &[
   "Current choice",
   "No versions found",
   "Not found on YouTube Music: {title}",
+  "YouTube plays this track to signed-in users only: {title}",
+  "No longer available on YouTube: {title}",
+  "YouTube refuses this connection for now. Try again later or on another network.",
   "Reset order",
   "Riff",
   "Right",
@@ -800,6 +804,42 @@ pub const UI_KEYS: &[&str] = &[
   "Start radio",
   "Radio: {title}",
   "Radio unavailable",
+  "Backups",
+  "Riff keeps a copy of your library every day",
+  "No backup yet",
+  "Today, {time}",
+  "Yesterday, {time}",
+  "1 like",
+  "{count} likes",
+  "1 playlist",
+  "{count} playlists",
+  "Before an import",
+  "Before a restore",
+  "Before an update",
+  "Restore this backup?",
+  "Your library and settings are replaced with this copy. A copy of the current state is kept first.",
+  "Backup restored",
+  "This backup can't be read",
+  "This backup was made by a newer version of Riff",
+  "Couldn't restore this backup",
+  "Your listening",
+  "This month",
+  "Last month",
+  "This year",
+  "All time",
+  "Minutes",
+  "Plays",
+  "About {n}",
+  "Top tracks",
+  "Top artists",
+  "1 play",
+  "{count} plays",
+  "Nothing yet this month. Play something and it shows up here.",
+  "Nothing was counted last month.",
+  "Nothing yet this year. Play something and it shows up here.",
+  "Nothing yet. Play something and it shows up here.",
+  "Clear your listening?",
+  "Monthly and all-time listening figures are erased. Your history stays.",
 ];
 
 const ENGLISH: &str = "en";
@@ -1087,6 +1127,41 @@ mod tests {
   }
 
   #[test]
+  fn listening_labels_are_translated() {
+    let keys = [
+      "Your listening",
+      "This month",
+      "Last month",
+      "This year",
+      "All time",
+      "Plays",
+      "About {n}",
+      "Top tracks",
+      "Top artists",
+      "1 play",
+      "{count} plays",
+      "Nothing yet this month. Play something and it shows up here.",
+      "Nothing was counted last month.",
+      "Nothing yet this year. Play something and it shows up here.",
+      "Nothing yet. Play something and it shows up here.",
+      "Clear your listening?",
+      "Monthly and all-time listening figures are erased. Your history stays.",
+      "Clear",
+      "Cancel",
+    ];
+    for lang in ["fr", "ru", "uk"] {
+      let i18n = I18n::load(lang, &empty_cache());
+      for key in keys {
+        assert!(UI_KEYS.contains(&key), "{key} missing from UI_KEYS");
+        assert!(
+          i18n.translated(key).is_some(),
+          "{key} untranslated in {lang}"
+        );
+      }
+    }
+  }
+
+  #[test]
   fn radio_labels_are_translated() {
     let keys = ["Start radio", "Radio: {title}", "Radio unavailable"];
     for lang in ["fr", "ru", "uk"] {
@@ -1103,6 +1178,25 @@ mod tests {
       I18n::load("fr", &empty_cache()).t("Radio: {title}"),
       "Radio : {title}"
     );
+  }
+
+  #[test]
+  fn youtube_refusal_labels_are_translated() {
+    let keys = [
+      "YouTube plays this track to signed-in users only: {title}",
+      "No longer available on YouTube: {title}",
+      "YouTube refuses this connection for now. Try again later or on another network.",
+    ];
+    for lang in ["fr", "ru", "uk"] {
+      let i18n = I18n::load(lang, &empty_cache());
+      for key in keys {
+        assert!(UI_KEYS.contains(&key), "{key} missing from UI_KEYS");
+        assert!(
+          i18n.translated(key).is_some(),
+          "{key} untranslated in {lang}"
+        );
+      }
+    }
   }
 
   #[test]

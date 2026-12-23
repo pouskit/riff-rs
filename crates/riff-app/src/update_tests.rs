@@ -2898,16 +2898,95 @@ fn a_release_outside_any_row_cancels_the_drag() {
 }
 
 #[test]
-fn hovering_a_row_prefetches_its_stream() {
+fn resting_on_a_row_prefetches_its_stream() {
   let mut app = app();
   let effects = ui(&mut app, UiMessage::RowEntered(ListId::Favorites, 1));
-  assert!(effects.iter().any(|effect| matches!(
-    effect,
-    Effect::CoreJson {
-      path: "/api/prefetch",
-      ..
+  assert_eq!(prefetches(&effects), 0);
+  assert_eq!(rest_timer(&effects), Some(Duration::from_millis(300)));
+  let effects = rest(&mut app, Duration::from_millis(300));
+  assert_eq!(prefetches(&effects), 1);
+  assert_eq!(rest_timer(&effects), None, "nothing left pending");
+}
+
+fn prefetches(effects: &[Effect]) -> usize {
+  effects
+    .iter()
+    .filter(|effect| {
+      matches!(
+        effect,
+        Effect::CoreJson {
+          path: "/api/prefetch",
+          ..
+        }
+      )
+    })
+    .count()
+}
+
+fn rest_timer(effects: &[Effect]) -> Option<Duration> {
+  effects.iter().find_map(|effect| match effect {
+    Effect::HoverRest(delay) => Some(*delay),
+    _ => None,
+  })
+}
+
+/// The pending delay rings, `after` the pointer entered the last row.
+fn rest(app: &mut App, after: Duration) -> Vec<Effect> {
+  let at = app.now + after;
+  ui(app, UiMessage::RowRested(at))
+}
+
+fn many_rows(count: usize) -> App {
+  let favorites = (0..count).map(|i| track(&format!("t{i}"))).collect();
+  app_with(UserData {
+    favorites,
+    autoplay: false,
+    ..UserData::default()
+  })
+}
+
+#[test]
+fn rows_crossed_quickly_prepare_nothing_and_keep_a_single_delay() {
+  let mut app = many_rows(50);
+  let mut timers = 0;
+  for row in 0..50 {
+    let effects = ui(&mut app, UiMessage::RowEntered(ListId::Favorites, row));
+    assert_eq!(prefetches(&effects), 0);
+    timers += usize::from(rest_timer(&effects).is_some());
+    if row % 8 == 7 {
+      let effects = rest(&mut app, Duration::from_millis(40));
+      assert_eq!(prefetches(&effects), 0);
+      let left = rest_timer(&effects).expect("armed again");
+      assert_eq!(left, Duration::from_millis(260));
     }
-  )));
+    if row > 0 {
+      ui(&mut app, UiMessage::RowLeft(ListId::Favorites, row - 1));
+    }
+  }
+  assert_eq!(timers, 1);
+  ui(&mut app, UiMessage::RowLeft(ListId::Favorites, 49));
+  let effects = rest(&mut app, Duration::from_millis(300));
+  assert_eq!(prefetches(&effects), 0);
+  assert_eq!(rest_timer(&effects), None, "off the rows, the delay stops");
+  let effects = ui(&mut app, UiMessage::RowEntered(ListId::Favorites, 3));
+  assert!(rest_timer(&effects).is_some());
+}
+
+#[test]
+fn twenty_streams_a_minute_at_most_are_prepared_by_hovering() {
+  let mut app = many_rows(30);
+  for row in 0..20 {
+    ui(&mut app, UiMessage::RowEntered(ListId::Favorites, row));
+    let effects = rest(&mut app, Duration::from_millis(300));
+    assert_eq!(prefetches(&effects), 1, "row {row}");
+  }
+  ui(&mut app, UiMessage::RowEntered(ListId::Favorites, 20));
+  let effects = rest(&mut app, Duration::from_millis(300));
+  assert_eq!(prefetches(&effects), 0);
+  assert_eq!(rest_timer(&effects), None);
+  ui(&mut app, UiMessage::RowEntered(ListId::Favorites, 21));
+  let effects = rest(&mut app, Duration::from_secs(61));
+  assert_eq!(prefetches(&effects), 1, "the window slides");
 }
 
 fn with_modifier(app: &mut App, modifiers: Modifiers) {
@@ -2987,6 +3066,7 @@ fn the_row_menu_has_the_entries_of_riff_for_its_list() {
     [
       "Remove from Favorites",
       "Add to playlist",
+      "Play next",
       "Add to queue",
       "Start radio",
       "Pin to sidebar",
@@ -3408,7 +3488,11 @@ fn a_row_of_a_list_applies_the_flag_of_that_list() {
   ui(&mut app, UiMessage::RowActivated(ListId::Favorites, 1));
   assert!(app.player.shuffle && !app.data.shuffle);
   assert_eq!(app.player.scope.as_deref(), Some(FAVORITES_SCOPE));
-  assert_eq!(ids(&app.player.queue), ["a", "b", "c"]);
+  assert_eq!(app.player.index, Some(0), "the clicked track first");
+  assert_eq!(current_id(&app), "b");
+  let mut all = ids(&app.player.queue);
+  all.sort_unstable();
+  assert_eq!(all, ["a", "b", "c"]);
   app.data.shuffle_lists.clear();
   ui(&mut app, UiMessage::RowActivated(ListId::Favorites, 1));
   assert!(!app.player.shuffle);
@@ -6275,6 +6359,23 @@ fn next_on_a_track_that_never_sounded_is_not_a_skip() {
 }
 
 #[test]
+fn a_listen_that_counts_as_the_preview_ends_is_written() {
+  let mut app = app();
+  play_first(&mut app);
+  loaded(&mut app);
+  listen(&mut app, 0..=29);
+  app.ui.download.preview_end = Some(30.0);
+  let effects = audio(&mut app, AudioEvent::Position(Duration::from_secs(30)));
+  assert_eq!(counts(&app, "a"), (1, 0));
+  assert!(
+    effects
+      .iter()
+      .any(|effect| matches!(effect, Effect::WriteListenStats(..)))
+  );
+  assert!(effects.contains(&Effect::AudioPause));
+}
+
+#[test]
 fn a_listen_joined_in_the_middle_of_a_track_counts() {
   let mut app = app();
   play_first(&mut app);
@@ -6397,7 +6498,7 @@ fn recommendations_off_ask_nothing_until_they_are_turned_on() {
   assert!(asks(&effects, "/api/vibe") && asks(&effects, "/api/trending"));
 }
 
-fn not_found(app: &mut App, crossfade: Option<u32>) -> Vec<Effect> {
+fn failed(app: &mut App, crossfade: Option<u32>, error: ResolveError) -> Vec<Effect> {
   let token = app.player.token;
   player(
     app,
@@ -6405,9 +6506,102 @@ fn not_found(app: &mut App, crossfade: Option<u32>) -> Vec<Effect> {
       token,
       start: Duration::ZERO,
       crossfade,
-      result: Err(ResolveError::NotFound),
+      result: Err(error),
     },
   )
+}
+
+fn not_found(app: &mut App, crossfade: Option<u32>) -> Vec<Effect> {
+  failed(app, crossfade, ResolveError::NotFound)
+}
+
+const REFUSED: &str =
+  "YouTube refuses this connection for now. Try again later or on another network.";
+
+#[test]
+fn a_track_for_signed_in_users_or_gone_is_named_and_skipped_without_a_retry() {
+  for (error, message) in [
+    (
+      ResolveError::SignedIn,
+      "YouTube plays this track to signed-in users only: Track a",
+    ),
+    (
+      ResolveError::Gone,
+      "No longer available on YouTube: Track a",
+    ),
+  ] {
+    let mut app = playing_app();
+    let effects = failed(&mut app, None, error);
+    assert_eq!(toasts(&effects), [message]);
+    assert!(resolve_retry_of(&effects).is_none());
+    assert_eq!(current_id(&app), "b");
+    assert!(resolved(&effects).is_some());
+  }
+}
+
+#[test]
+fn an_age_limited_track_in_the_middle_of_a_list_leads_to_the_third_one() {
+  let mut app = playing_app();
+  loaded(&mut app);
+  player(&mut app, PlayerMessage::Next);
+  assert_eq!(current_id(&app), "b");
+  let effects = failed(&mut app, None, ResolveError::SignedIn);
+  assert_eq!(current_id(&app), "c");
+  assert!(resolve_retry_of(&effects).is_none());
+  assert!(resolved(&effects).is_some());
+}
+
+#[test]
+fn the_third_unplayable_track_in_a_row_stops_whatever_the_reasons() {
+  let mut app = playing_app();
+  failed(&mut app, None, ResolveError::SignedIn);
+  failed(&mut app, None, ResolveError::Gone);
+  let effects = not_found(&mut app, None);
+  assert!(resolved(&effects).is_none(), "{effects:?}");
+  assert_eq!(current_id(&app), "c");
+  assert!(!app.player.loading);
+}
+
+#[test]
+fn a_refused_connection_stops_without_a_retry_and_play_asks_again() {
+  let mut app = playing_app();
+  let queue: Vec<_> = app.player.queue.iter().map(|t| t.id.clone()).collect();
+  let effects = failed(&mut app, None, ResolveError::Refused);
+  assert_eq!(toasts(&effects), [REFUSED]);
+  assert!(resolve_retry_of(&effects).is_none());
+  assert!(resolved(&effects).is_none(), "{effects:?}");
+  assert_eq!(current_id(&app), "a");
+  assert_eq!(app.player.index, Some(0));
+  let kept: Vec<_> = app.player.queue.iter().map(|t| t.id.clone()).collect();
+  assert_eq!(kept, queue);
+  assert!(!app.player.loading);
+  assert!(!app.playback.is_playing);
+  let effects = player(&mut app, PlayerMessage::TogglePlay);
+  assert!(resolved(&effects).is_some(), "{effects:?}");
+  assert_eq!(current_id(&app), "a");
+}
+
+#[test]
+fn a_connection_refused_during_a_fade_stops_the_old_track() {
+  let mut app = playing_app();
+  let effects = failed(&mut app, Some(5), ResolveError::Refused);
+  assert!(effects.contains(&Effect::AudioPause), "{effects:?}");
+  assert!(resolved(&effects).is_none());
+}
+
+#[test]
+fn a_connection_refused_on_the_retry_of_a_cut_stream_leaves_play_usable() {
+  let mut app = playing_app();
+  loaded(&mut app);
+  audio(&mut app, AudioEvent::Position(Duration::from_secs(60)));
+  let effects = audio(
+    &mut app,
+    AudioEvent::Error(AudioError::Source("x".to_string())),
+  );
+  assert!(resolved(&effects).is_some());
+  failed(&mut app, None, ResolveError::Refused);
+  let effects = player(&mut app, PlayerMessage::TogglePlay);
+  assert!(resolved(&effects).is_some(), "{effects:?}");
 }
 
 fn toasts(effects: &[Effect]) -> Vec<&str> {
@@ -6759,4 +6953,148 @@ fn a_track_not_found_keeps_its_older_listen_in_the_history() {
   not_found(&mut app, None);
   assert_eq!(history_ids(&app), ["c", "a", "b"]);
   assert_eq!(app.data.history[2].played_at, Some(5));
+}
+
+fn queue_app(ids: &[&str]) -> App {
+  let mut app = app_with(UserData {
+    favorites: tracks(ids),
+    autoplay: false,
+    ..UserData::default()
+  });
+  ui(&mut app, UiMessage::RowActivated(ListId::Favorites, 0));
+  loaded(&mut app);
+  app
+}
+
+fn add(app: &mut App, id: &str, command: TrackCommand) -> Vec<Effect> {
+  ui(app, UiMessage::Track(Box::new(track(id)), command))
+}
+
+fn step(app: &mut App) -> String {
+  player(app, PlayerMessage::Next);
+  current_id(app).to_string()
+}
+
+fn next_up(app: &App) -> Vec<String> {
+  app
+    .queue_panel_upcoming()
+    .iter()
+    .map(|(_, track)| track.id.clone().unwrap())
+    .collect()
+}
+
+fn prefetched(effects: &[Effect]) -> Option<String> {
+  effects.iter().find_map(|effect| match effect {
+    Effect::CoreJson {
+      path: "/api/prefetch",
+      query,
+      ..
+    } => query
+      .iter()
+      .find(|(key, _)| key == "id")
+      .map(|(_, id)| id.clone()),
+    _ => None,
+  })
+}
+
+const EIGHT: [&str; 8] = ["a", "b", "c", "d", "e", "f", "g", "h"];
+
+#[test]
+fn in_shuffle_next_up_says_what_plays_over_several_rounds() {
+  let mut app = queue_app(&EIGHT);
+  app.data.toggle_block_track(&track("c"));
+  player(&mut app, PlayerMessage::ToggleShuffle);
+  for _ in 0..30 {
+    let expected = next_up(&app).into_iter().find(|id| id != "c");
+    let played = step(&mut app);
+    if let Some(expected) = expected {
+      assert_eq!(played, expected);
+    }
+  }
+}
+
+#[test]
+fn in_shuffle_the_next_track_is_prefetched_and_again_when_it_changes() {
+  let mut app = queue_app(&EIGHT);
+  player(&mut app, PlayerMessage::ToggleShuffle);
+  let at = |app: &mut App, secs: u64| {
+    prefetched(&audio(app, AudioEvent::Position(Duration::from_secs(secs))))
+  };
+  assert_eq!(at(&mut app, 4), None);
+  let first = next_up(&app)[0].clone();
+  assert_eq!(at(&mut app, 6), Some(first));
+  assert_eq!(at(&mut app, 7), None);
+  add(&mut app, "q", TrackCommand::PlayNext);
+  assert_eq!(at(&mut app, 8).as_deref(), Some("q"));
+  add(&mut app, "r", TrackCommand::AddToQueue);
+  assert_eq!(at(&mut app, 9), None);
+}
+
+#[test]
+fn added_tracks_play_right_after_the_current_one_in_their_order() {
+  for shuffle in [false, true] {
+    let mut app = queue_app(&EIGHT);
+    if shuffle {
+      player(&mut app, PlayerMessage::ToggleShuffle);
+    }
+    for id in ["q", "r", "s"] {
+      add(&mut app, id, TrackCommand::AddToQueue);
+    }
+    add(&mut app, "n", TrackCommand::PlayNext);
+    let played: Vec<String> = (0..4).map(|_| step(&mut app)).collect();
+    assert_eq!(played, ["n", "q", "r", "s"], "shuffle {shuffle}");
+  }
+}
+
+#[test]
+fn shuffle_on_then_off_gives_back_the_order_and_keeps_the_current_track() {
+  let mut app = queue_app(&EIGHT);
+  step(&mut app);
+  step(&mut app);
+  player(&mut app, PlayerMessage::ToggleShuffle);
+  assert_eq!(current_id(&app), "c");
+  assert_eq!(
+    app.player.queue[app.player.index.unwrap()].id.as_deref(),
+    Some("c")
+  );
+  player(&mut app, PlayerMessage::ToggleShuffle);
+  assert_eq!(ids(&app.player.queue), EIGHT);
+  assert_eq!(app.player.index, Some(2));
+}
+
+#[test]
+fn shuffle_turned_on_midway_brings_no_heard_track_back_before_the_round_ends() {
+  let mut app = queue_app(&EIGHT);
+  step(&mut app);
+  step(&mut app);
+  player(&mut app, PlayerMessage::ToggleShuffle);
+  let mut rest: Vec<String> = (0..5).map(|_| step(&mut app)).collect();
+  rest.sort();
+  assert_eq!(rest, ["d", "e", "f", "g", "h"]);
+}
+
+#[test]
+fn clicking_a_queue_row_keeps_the_order_of_the_queue() {
+  let mut app = queue_app(&EIGHT);
+  player(&mut app, PlayerMessage::ToggleShuffle);
+  let before: Vec<String> = ids(&app.player.queue)
+    .iter()
+    .map(ToString::to_string)
+    .collect();
+  ui(&mut app, UiMessage::RowActivated(ListId::Queue, 5));
+  assert_eq!(ids(&app.player.queue), before);
+  assert_eq!(app.player.index, Some(5));
+  assert_eq!(current_id(&app), before[5]);
+}
+
+#[test]
+fn a_shuffled_list_starts_on_the_clicked_track_and_keeps_every_track() {
+  let mut app = queue_app(&EIGHT);
+  player(&mut app, PlayerMessage::ToggleShuffle);
+  ui(&mut app, UiMessage::RowActivated(ListId::Favorites, 4));
+  assert_eq!(app.player.index, Some(0));
+  assert_eq!(current_id(&app), "e");
+  let mut all = ids(&app.player.queue);
+  all.sort_unstable();
+  assert_eq!(all, EIGHT);
 }

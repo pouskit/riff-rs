@@ -7,6 +7,7 @@ use super::settings::{
   NICKNAME_ID, Palette, VERSION, dropdown, options_of, row_radius, send, switch, with_alpha,
 };
 use crate::app::{App, Message};
+use crate::backups::{self, counts_label, date_label};
 use crate::code_editor::{EditorMessage, EditorTarget};
 use crate::manage::{FolderKind, ManageMessage, Progress};
 use crate::plugins::PluginMessage;
@@ -31,6 +32,7 @@ use iced::widget::{
 use iced::{
   Background, Border, Color, Element, Fill, Font, Padding, Radians, Shrink, Theme, border,
 };
+use riff_core::backup::Reason;
 use riff_plugins::{ConsentState, PluginEntry, PluginKind};
 
 const PROXY_ID: &str = "settings-proxy";
@@ -439,9 +441,74 @@ fn storage_row<'a>(
         manage(ManageMessage::ImportJsonPick),
       )],
     ),
+    ("Backups", _) => backups_row(app, p, entry),
     _ => return None,
   };
   Some(row)
+}
+
+/// The "Backups" line, then one row per copy with its "Restore".
+fn backups_row<'a>(app: &'a App, p: Palette, entry: &'static Entry) -> Element<'a, Message> {
+  let head = icon_row(
+    p,
+    icon_disc(p, SVG_CACHE),
+    name_column(app, p, entry, false),
+    Vec::new(),
+  );
+  let backups = &app.ui.manage.backups;
+  let Some(copies) = &backups.list else {
+    return head;
+  };
+  let mut list = Column::new()
+    .spacing(tokens::css(10.0))
+    .padding(Padding::ZERO.left(t::ICON_CIRCLE + t::ICON_GAP));
+  if copies.is_empty() {
+    list = list.push(hint(p, false, app.i18n.t("No backup yet")));
+  }
+  let today = jiff::ZonedDateTime::now().date();
+  for copy in copies {
+    let reason = match copy.reason {
+      Some(Reason::Import) => Some("Before an import"),
+      Some(Reason::Restore) => Some("Before a restore"),
+      Some(Reason::Upgrade) => Some("Before an update"),
+      Some(Reason::Daily) | None => None,
+    };
+    let mut detail = counts_label(&app.i18n, copy.likes, copy.playlists);
+    if let Some(reason) = reason {
+      detail = format!("{detail} · {}", app.i18n.t(reason));
+    }
+    let mut texts = column![
+      name(p, date_label(&app.i18n, copy.at, today)),
+      hint(p, false, detail),
+    ]
+    .width(Fill);
+    if !copy.restorable {
+      texts = texts.push(hint(p, false, app.i18n.t(backups::NEWER)));
+    }
+    let restore = (copy.restorable && !backups.restoring).then(|| {
+      confirm(
+        app,
+        "Restore this backup?",
+        "Your library and settings are replaced with this copy. A copy of the current state is kept first.",
+        "Restore",
+        manage(ManageMessage::RestoreBackup(copy.name.clone())),
+      )
+    });
+    let restore = pill(
+      p,
+      app.i18n.t("Restore"),
+      Kind::Outline,
+      Size::ROW,
+      None,
+      restore,
+    );
+    list = list.push(
+      row![texts, restore]
+        .spacing(t::ICON_GAP)
+        .align_y(Vertical::Center),
+    );
+  }
+  column![head, list].spacing(tokens::css(10.0)).into()
 }
 
 /// Account replacement: confirmation before reading the file.
@@ -2184,6 +2251,7 @@ mod tests {
         "Download folder",
         "Export all playlists (JSON)",
         "Import playlists (JSON)",
+        "Backups",
       ]
     );
   }

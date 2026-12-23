@@ -9,7 +9,7 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 pub const FILE_NAME: &str = "listen-stats.json";
-const VERSION: u64 = 1;
+pub(crate) const VERSION: u64 = 1;
 pub const MAX_TRACKS: usize = 2000;
 const MAX_TEXT: usize = 300;
 const MAX_KEY: usize = 600;
@@ -213,7 +213,7 @@ impl ListenStats {
     .unwrap_or_default()
   }
 
-  fn from_map(map: &Map<String, Value>) -> Self {
+  pub(crate) fn from_map(map: &Map<String, Value>) -> Self {
     let mut stats = Self {
       tracks: map
         .get("tracks")
@@ -263,6 +263,8 @@ pub struct Listen {
   pub generation: u64,
   /// Already counted as a play or a skip.
   pub done: bool,
+  /// Counted as a play: every further second heard goes to the month figures.
+  pub counted: bool,
   heard: f64,
   position: Option<f64>,
 }
@@ -280,6 +282,12 @@ impl Listen {
   #[must_use]
   pub const fn started(&self) -> bool {
     self.position.is_some()
+  }
+
+  /// Seconds actually heard so far.
+  #[must_use]
+  pub const fn heard(&self) -> f64 {
+    self.heard
   }
 
   /// Seconds to hear before a listen counts. `duration` at 0: unknown.
@@ -304,6 +312,7 @@ impl Listen {
       return false;
     }
     self.done = true;
+    self.counted = true;
     true
   }
 }

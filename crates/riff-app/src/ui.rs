@@ -7,7 +7,7 @@ use iced::Point;
 use iced::keyboard::Modifiers;
 use riff_audio::Source;
 use serde_json::Value;
-use std::collections::{HashMap, HashSet};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::time::{Duration, Instant};
 
 /// Drag from the edge of the sidebar. `start_x` is known on the first move.
@@ -36,6 +36,8 @@ pub enum ListId {
   Recent,
   Pinned,
   SongMixes,
+  /// Top tracks of the "Your listening" page.
+  Listening,
 }
 
 impl ListId {
@@ -55,6 +57,7 @@ impl ListId {
       Self::Recent => "list-recent",
       Self::Pinned => "list-pinned",
       Self::SongMixes => "list-song-mixes",
+      Self::Listening => "list-listening",
     }
   }
 
@@ -205,6 +208,18 @@ pub enum ArtistTab {
   #[default]
   Tracks,
   Albums,
+}
+
+/// "Your listening" page: computed when it opens, on a period change and on each counted listen, never in `view`.
+#[derive(Debug, Clone, Default)]
+pub struct ListeningView {
+  pub period: crate::listen_months::Period,
+  pub minutes: u64,
+  pub plays: u64,
+  /// Top tracks, the rows of `ListId::Listening`, and the listens of each.
+  pub tracks: Vec<Track>,
+  pub track_plays: Vec<u64>,
+  pub artists: Vec<(String, u64)>,
 }
 
 /// Artist page.
@@ -486,6 +501,8 @@ pub enum UiMessage {
   RowPressed(ListId, usize),
   RowEntered(ListId, usize),
   RowLeft(ListId, usize),
+  /// The delay of [`HoverRest`] rang, at this instant.
+  RowRested(Instant),
   RowReleased,
   MouseReleased,
   PressedElsewhere,
@@ -622,6 +639,9 @@ pub enum UiMessage {
   LocalFound(Vec<Track>),
   LocalRescanned(Vec<Track>),
   ClearHistory,
+  ListeningPeriod(crate::listen_months::Period),
+  /// "Clear" of the "Your listening" page, once confirmed.
+  ClearListening,
   ClearQueue,
   // Playlists.
   OpenPlaylist(String),
@@ -727,6 +747,17 @@ pub struct GridViewport {
   pub height: f32,
 }
 
+/// Stream preparation on hover: only for a row the pointer rests on, and not too many.
+#[derive(Debug, Clone, Default)]
+pub struct HoverRest {
+  /// When the pointer entered the last row.
+  pub since: Option<Instant>,
+  /// One delay at most is pending: a message per crossed row would rebuild the view.
+  pub pending: bool,
+  /// Preparations of the last minute.
+  pub prepared: VecDeque<Instant>,
+}
+
 /// Screen state, excluding saved data.
 #[derive(Debug, Clone, Default)]
 pub struct Ui {
@@ -734,6 +765,7 @@ pub struct Ui {
   pub home: HomeState,
   pub album: AlbumView,
   pub artist: ArtistView,
+  pub listening: ListeningView,
   pub playlist_id: Option<String>,
   /// Token of the last version window.
   pub versions_token: u64,
@@ -749,6 +781,7 @@ pub struct Ui {
   pub lists: HashMap<ListId, VirtualList>,
   /// Track row under the pointer (`.track-row:hover`).
   pub row_hover: Option<(ListId, usize)>,
+  pub hover_rest: HoverRest,
   /// Animated hover background of track rows: one track per row, 0 at rest and 1 when hovered.
   pub row_fade: crate::motion::Tracks<(ListId, usize)>,
   pub press: Option<RowPress>,

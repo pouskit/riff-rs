@@ -708,6 +708,16 @@ pub fn track_row(app: &App, list: ListId, index: usize) -> Element<'_, Message> 
       roles.outline,
     ));
   }
+  if list == ListId::Listening
+    && let Some(plays) = app.ui.listening.track_plays.get(index)
+  {
+    line = line.push(row_line(
+      super::listening::plays_label(app, *plays),
+      duration_size,
+      fonts::UI,
+      roles.outline,
+    ));
+  }
   line = line.push(duration).push(actions);
   // `#album-tracks-list .track-row` : toujours 20 px, survol `surface-container-high` (`styles.css:8650-8655`).
   let in_album = list == ListId::Album;

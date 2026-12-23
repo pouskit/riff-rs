@@ -484,12 +484,7 @@ impl NativeSettings {
         if let Some(version) = file_version.filter(|v| *v > CURRENT_VERSION) {
           crate::user_data::keep_version_backup(settings_path, version);
         }
-        settings.version = CURRENT_VERSION;
-        settings.home_order = completed_home_order(settings.home_order);
-        if !(UI_SCALE_RANGE.0..=UI_SCALE_RANGE.1).contains(&settings.ui_scale) {
-          settings.ui_scale = DEFAULT_UI_SCALE;
-        }
-        settings.visual.bound();
+        settings.bound();
         return settings;
       }
       Loaded::Locked => return imported,
@@ -499,6 +494,33 @@ impl NativeSettings {
       tracing::warn!(error = %err, "writing native-settings.json");
     }
     imported
+  }
+
+  /// A file of a backup: missing fields take the defaults, invalid ones are dropped.
+  pub(crate) fn from_backup(mut saved: Map<String, Value>) -> Self {
+    let file_version = saved.get("version").and_then(Value::as_u64);
+    migrate_discord_status(&mut saved);
+    let mut merged = match serde_json::to_value(Self::imported_from(&LegacyStorage::default())) {
+      Ok(Value::Object(merged)) => merged,
+      _ => Map::new(),
+    };
+    merged.extend(saved);
+    let (mut settings, _): (Self, _) = lenient(merged);
+    if crate::migrate::is_before_identity(file_version) {
+      crate::migrate::track_art_v2(&mut settings.visual.track_art);
+    }
+    settings.bound();
+    settings
+  }
+
+  /// Current version and values within their limits.
+  fn bound(&mut self) {
+    self.version = CURRENT_VERSION;
+    self.home_order = completed_home_order(std::mem::take(&mut self.home_order));
+    if !(UI_SCALE_RANGE.0..=UI_SCALE_RANGE.1).contains(&self.ui_scale) {
+      self.ui_scale = DEFAULT_UI_SCALE;
+    }
+    self.visual.bound();
   }
 
   /// Riff keys, for the account export.

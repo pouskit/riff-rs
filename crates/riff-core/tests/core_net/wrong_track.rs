@@ -17,7 +17,7 @@ const VID: &str = "cand000test";
 const NOT_FOUND: &str = "Not found on YouTube Music";
 
 /// YouTube search whose only result is `title` by `artist`.
-fn write_yt_search(dir: &Path, search_q: &str, title: &str, artist: &str) {
+pub(crate) fn write_yt_search(dir: &Path, search_q: &str, title: &str, artist: &str) {
   let video = json!({ "videoRenderer": {
     "videoId": VID,
     "title": { "runs": [{ "text": title }] },
@@ -39,7 +39,7 @@ fn write_yt_search(dir: &Path, search_q: &str, title: &str, artist: &str) {
 }
 
 /// SoundCloud search whose only result is `title` by `artist`, with a playable stream.
-fn write_sc_result(dir: &Path, title: &str, artist: &str) {
+pub(crate) fn write_sc_result(dir: &Path, title: &str, artist: &str) {
   let media = "https://api-v2.soundcloud.com/media/soundcloud:tracks:333333333/fake/stream/p";
   let search = format!(
     "https://api-v2.soundcloud.com/search/tracks?q=Fake%20Artist%20-%20Fake%20Title&limit=5&client_id={CID}"
@@ -79,7 +79,7 @@ fn by_name() -> Params {
 fn assert_not_found(status: u16, out: &Value) {
   assert_eq!(status, 500, "{out}");
   assert_eq!(out["success"], false);
-  assert_eq!(out["notFound"], true, "{out}");
+  assert_eq!(out["kind"], "notFound", "{out}");
   assert_eq!(out["error"], NOT_FOUND);
 }
 
@@ -87,7 +87,16 @@ fn assert_usual_error(status: u16, out: &Value) {
   assert_eq!(status, 500, "{out}");
   assert_eq!(
     out,
-    &json!({ "success": false, "needAuth": false, "error": "could not extract audio stream" })
+    &json!({ "success": false, "error": "could not extract audio stream" })
+  );
+}
+
+/// The same failure, after YouTube was asked and nothing answered.
+fn assert_network_error(status: u16, out: &Value) {
+  assert_eq!(status, 500, "{out}");
+  assert_eq!(
+    out,
+    &json!({ "success": false, "error": "could not extract audio stream", "kind": "network" })
   );
 }
 
@@ -169,7 +178,7 @@ async fn a_matching_result_that_cannot_be_resolved_is_not_reported_as_not_found(
     write_sc_result(dir, "Something Else", "Nobody");
   });
   let (status, out) = json_of(stream_info(&core, by_name()).await);
-  assert_usual_error(status, &out);
+  assert_network_error(status, &out);
 }
 
 #[tokio::test]
@@ -185,7 +194,7 @@ async fn a_failed_track_id_is_not_reported_as_not_found() {
     ("timeout", "5"),
   ]);
   let (status, out) = json_of(stream_info(&core, params).await);
-  assert_usual_error(status, &out);
+  assert_network_error(status, &out);
 }
 
 #[tokio::test]
