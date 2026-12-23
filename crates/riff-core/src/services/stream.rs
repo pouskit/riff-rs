@@ -1,3 +1,4 @@
+use super::matching::{first_artist_part, score_imported_candidate, strip_symbols};
 use super::playback::{downloads_dir, is_playable};
 use super::search::direct_youtube_search;
 use super::*;
@@ -328,31 +329,6 @@ fn downloaded_name(index: &HashMap<String, String>, title: &str, artist: &str) -
     .cloned()
 }
 
-// ---------------------------------------------------------------------------
-// Candidate ranking and search queries
-// ---------------------------------------------------------------------------
-
-fn strip_symbols(s: &str) -> String {
-  static RE: OnceLock<Regex> = OnceLock::new();
-  let re = RE.get_or_init(|| Regex::new(r"[^\p{L}\p{N}\s]").expect("regex"));
-  re.replace_all(s, " ")
-    .split_whitespace()
-    .collect::<Vec<_>>()
-    .join(" ")
-}
-
-fn norm_text(s: &str) -> String {
-  strip_symbols(&s.to_lowercase())
-}
-
-// First artist of a list. Deliberate difference from Riff: feat/ft only split as whole words
-// (Riff split "Daft Punk" into "Da" and "Taylor Swift" into "Taylor Swi").
-fn first_artist_part(artist: &str) -> String {
-  static RE: OnceLock<Regex> = OnceLock::new();
-  let re = RE.get_or_init(|| Regex::new(r"(?i)[,;&/]|\bfeat\b\.?|\bft\b\.?").expect("regex"));
-  re.split(artist).next().unwrap_or(artist).to_string()
-}
-
 fn make_clean_search_query(artist: &str, title: &str) -> String {
   static RE_TOPIC: OnceLock<Regex> = OnceLock::new();
   static RE_VEVO: OnceLock<Regex> = OnceLock::new();
@@ -374,108 +350,6 @@ fn make_clean_search_query(artist: &str, title: &str) -> String {
   let t = re_noise.replace_all(&t, "");
   let clean_t = strip_symbols(&t);
   format!("{clean_a} {clean_t}").trim().to_string()
-}
-
-fn score_imported_candidate(
-  target_title: &str,
-  target_artist: &str,
-  target_dur: f64,
-  cand: &Value,
-) -> f64 {
-  let cand_title = cand.get("title").and_then(Value::as_str).unwrap_or("");
-  if cand_title.is_empty() {
-    return -999.0;
-  }
-  let t_title = norm_text(target_title);
-  let c_title = norm_text(cand_title);
-  let mut t_artist = norm_text(&first_artist_part(target_artist));
-  if t_artist.is_empty() {
-    t_artist = norm_text(target_artist);
-  }
-  let c_artist = norm_text(cand.get("artist").and_then(Value::as_str).unwrap_or(""));
-  let c_full = format!("{c_artist} {c_title}");
-  if t_title.is_empty() || c_title.is_empty() {
-    return -999.0;
-  }
-
-  let mut score = 0.0;
-  if c_title == t_title {
-    score += 55.0;
-  } else if c_title.contains(&t_title) || t_title.contains(&c_title) {
-    score += 35.0;
-  } else {
-    let words: Vec<&str> = t_title
-      .split(' ')
-      .filter(|w| w.chars().count() > 1)
-      .collect();
-    if !words.is_empty() {
-      let hits = words.iter().filter(|w| c_title.contains(*w)).count();
-      let ratio = hits as f64 / words.len() as f64;
-      if ratio < 0.45 {
-        return -500.0;
-      }
-      score += ratio * 28.0;
-    }
-  }
-
-  if !t_artist.is_empty() && t_artist != "unknown artist" {
-    if c_artist == t_artist || c_artist.contains(&t_artist) || t_artist.contains(&c_artist) {
-      score += 45.0;
-    } else if c_full.contains(&t_artist) {
-      score += 32.0;
-    } else {
-      score -= 35.0;
-    }
-  }
-
-  const MODIFIERS: [&str; 18] = [
-    "slowed",
-    "reverb",
-    "sped up",
-    "speed up",
-    "nightcore",
-    "hardstyle",
-    "remix",
-    "bootleg",
-    "mashup",
-    "8d",
-    "karaoke",
-    "instrumental",
-    "cover",
-    "live",
-    "tribute",
-    "bass boosted",
-    "phonk remix",
-    "edit",
-  ];
-  let norm_target_artist = norm_text(target_artist);
-  for m in MODIFIERS {
-    let in_target = t_title.contains(m) || norm_target_artist.contains(m);
-    let in_cand = c_full.contains(m);
-    if in_cand && !in_target {
-      score -= 95.0;
-    } else if in_cand && in_target {
-      score += 22.0;
-    }
-  }
-
-  let c_dur = cand.get("duration").and_then(Value::as_f64).unwrap_or(0.0);
-  if target_dur > 30.0 && c_dur > 30.0 {
-    let diff = (target_dur - c_dur).abs();
-    if diff <= 3.0 {
-      score += 35.0;
-    } else if diff <= 8.0 {
-      score += 20.0;
-    } else if diff <= 15.0 {
-      score += 8.0;
-    } else if diff > 45.0 {
-      score -= 35.0;
-    }
-  }
-  if target_dur > 45.0 && c_dur > 0.0 && c_dur < 35.0 {
-    return -500.0;
-  }
-  score
 }
 
 // ---------------------------------------------------------------------------
@@ -1316,25 +1190,6 @@ mod tests {
     assert_eq!(
       make_clean_search_query("Artist VEVO", "Song (HD)"),
       "Artist Song"
-    );
-  }
-
-  #[test]
-  fn candidate_score_prefers_exact_match_and_penalizes_remix() {
-    let exact = json!({ "title": "Get Lucky", "artist": "Daft Punk", "duration": 369 });
-    let remix =
-      json!({ "title": "Get Lucky (Nightcore remix)", "artist": "Some Channel", "duration": 200 });
-    let a = score_imported_candidate("Get Lucky", "Daft Punk", 369.0, &exact);
-    let b = score_imported_candidate("Get Lucky", "Daft Punk", 369.0, &remix);
-    assert!(a > 100.0 && b < a);
-    assert_eq!(
-      score_imported_candidate(
-        "Get Lucky",
-        "Daft Punk",
-        369.0,
-        &json!({ "title": "Unrelated words here", "artist": "x" })
-      ),
-      -500.0
     );
   }
 
