@@ -107,7 +107,16 @@ fn native_row<'a>(
     .get(&file)
     .or_else(|| app.plugins.consent.disabled.get(&file));
   if let Some(problem) = problem {
-    details = details.push(text(format!("{}: {problem}", app.i18n.t("Error"))).size(12));
+    details = details.push(
+      text(
+        app
+          .i18n
+          .t("{label}: {value}")
+          .replace("{label}", &app.i18n.t("Error"))
+          .replace("{value}", problem),
+      )
+      .size(12),
+    );
   }
   details.into()
 }

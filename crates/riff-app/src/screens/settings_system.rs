@@ -298,8 +298,8 @@ fn progress_text(app: &App, progress: &Progress) -> Option<(String, bool)> {
   match progress {
     Progress::Idle => None,
     Progress::Running => Some((app.i18n.t("Please wait..."), false)),
-    Progress::Done(message) => Some((message.clone(), false)),
-    Progress::Failed(message) => Some((message.clone(), true)),
+    Progress::Done(message) => Some((app.i18n.t(message), false)),
+    Progress::Failed(message) => Some((app.i18n.t(message), true)),
   }
 }
 
@@ -805,10 +805,14 @@ fn youtube_row<'a>(app: &'a App, p: Palette, entry: &'static Entry) -> Element<'
       texts = texts.push(
         container(
           row![
-            hint(p, true, crate::ytm_sync::pending_line(youtube.pending)),
+            hint(
+              p,
+              true,
+              crate::ytm_sync::pending_line(&app.i18n, youtube.pending)
+            ),
             pill(
               p,
-              crate::ytm_sync::remove_label(youtube.pending),
+              crate::ytm_sync::remove_label(&app.i18n, youtube.pending),
               Kind::Outline,
               Size::SMALL,
               None,
@@ -865,8 +869,9 @@ fn youtube_row<'a>(app: &'a App, p: Palette, entry: &'static Entry) -> Element<'
 /// Line under the YouTube tile: what is happening now, else the outcome of the last sync.
 fn youtube_status(app: &App) -> Option<(String, bool)> {
   let youtube = &app.ui.manage.youtube;
-  progress_text(app, &youtube.progress)
-    .or_else(|| (!youtube.line.is_empty()).then(|| (youtube.line.clone(), youtube.line_failed)))
+  progress_text(app, &youtube.progress).or_else(|| {
+    (!youtube.line.is_empty()).then(|| (app.i18n.t(&youtube.line), youtube.line_failed))
+  })
 }
 
 /// `#setting-home-layout`: name, two choices with icon, explanation below.
@@ -1303,7 +1308,7 @@ fn account_hero<'a>(app: &'a App) -> Element<'a, Message> {
     .add_stop(1.0, rgb(t::ACCOUNT_C2));
   let radius = t::ACCOUNT_RADIUS;
   let nickname = app.text_pref(TextKey::Nickname).to_string();
-  let input = text_input("User", &nickname)
+  let input = text_input(&app.i18n.t("User"), &nickname)
     .id(NICKNAME_ID)
     .on_input(|value| send(SettingsMessage::SetText(TextKey::Nickname, value)))
     .size(t::ACCOUNT_NAME_TEXT)
@@ -2101,7 +2106,7 @@ pub(super) fn account_nav_button<'a>(
 ) -> Element<'a, Message> {
   let nickname = app.text_pref(TextKey::Nickname).trim().to_string();
   let name = if nickname.is_empty() {
-    "User".to_string()
+    app.i18n.t("User")
   } else {
     nickname
   };

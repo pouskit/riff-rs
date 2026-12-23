@@ -23,7 +23,6 @@ use iced::alignment::{Horizontal, Vertical};
 use iced::widget::text::{LineHeight, Wrapping};
 use iced::widget::{Column, Row, button, column, container, responsive, row, space, text};
 use iced::{Background, Color, Element, Fill, FillPortion, border};
-use riff_core::discovery::format_thousands;
 
 const PAGE_ID: &str = "view-listening";
 /// Narrower than this, the artists go under the tracks.
@@ -38,16 +37,6 @@ const PERIODS: [(&str, Period); 4] = [
   ("All time", Period::AllTime),
 ];
 
-/// Thousands separated by a comma in English, by a no-break space otherwise.
-fn number(app: &App, value: u64) -> String {
-  let grouped = format_thousands(value);
-  if app.i18n.lang() == "en" {
-    grouped
-  } else {
-    grouped.replace(',', "\u{a0}")
-  }
-}
-
 pub(super) fn plays_label(app: &App, plays: u64) -> String {
   if plays == 1 {
     app.i18n.t("1 play")
@@ -55,7 +44,7 @@ pub(super) fn plays_label(app: &App, plays: u64) -> String {
     app
       .i18n
       .t("{count} plays")
-      .replace("{count}", &number(app, plays))
+      .replace("{count}", &app.i18n.number(plays))
   }
 }
 
@@ -152,7 +141,7 @@ fn figure<'a>(roles: Roles, value: String, label: String, size: f32) -> Element<
 
 fn figures<'a>(app: &App, roles: Roles) -> Element<'a, Message> {
   let view = &app.ui.listening;
-  let mut minutes = number(app, view.minutes);
+  let mut minutes = app.i18n.number(view.minutes);
   // All time: listens times duration, not measured time.
   if view.period == Period::AllTime && view.minutes > 0 {
     minutes = app.i18n.t("About {n}").replace("{n}", &minutes);
@@ -161,7 +150,12 @@ fn figures<'a>(app: &App, roles: Roles) -> Element<'a, Message> {
   let size = detail::title_size(window_width);
   row![
     figure(roles, minutes, app.i18n.t("Minutes"), size),
-    figure(roles, number(app, view.plays), app.i18n.t("Plays"), size),
+    figure(
+      roles,
+      app.i18n.number(view.plays),
+      app.i18n.t("Plays"),
+      size
+    ),
   ]
   .spacing(page::CARD_GAP)
   .into()

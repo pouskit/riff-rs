@@ -169,8 +169,13 @@ fn progress_line<'a>(app: &App, progress: &Progress) -> Option<Element<'a, Messa
   match progress {
     Progress::Idle => None,
     Progress::Running => Some(text(app.i18n.t("Please wait...")).size(13).into()),
-    Progress::Done(message) => Some(text(message.clone()).size(13).into()),
-    Progress::Failed(message) => Some(text(message.clone()).size(13).style(text::danger).into()),
+    Progress::Done(message) => Some(text(app.i18n.t(message)).size(13).into()),
+    Progress::Failed(message) => Some(
+      text(app.i18n.t(message))
+        .size(13)
+        .style(text::danger)
+        .into(),
+    ),
   }
 }
 
@@ -353,7 +358,7 @@ pub fn spotify_panel(app: &App) -> Element<'_, Message> {
     body = body
       .push(text(app.i18n.t("Client ID of your Spotify application. Allowed address: http://127.0.0.1/api/spotify-callback")).size(12))
       .push(row![
-        focusable(text_field(SPOTIFY_ID, "Client ID", id, |value| send(ManageMessage::SpotifyClientId(value)), None)),
+        focusable(text_field(SPOTIFY_ID, &app.i18n.t("Client ID"), id, |value| send(ManageMessage::SpotifyClientId(value)), None)),
         filled(app.i18n.t("Log in"), (!id.trim().is_empty() && spotify.progress != Progress::Running).then_some(send(ManageMessage::SpotifyConnect))),
       ].spacing(8).align_y(Vertical::Center));
   }
@@ -400,14 +405,14 @@ pub fn lastfm_panel(app: &App) -> Element<'_, Message> {
       )
       .push(focusable(text_field(
         LASTFM_KEY_ID,
-        "API key",
+        &app.i18n.t("API key"),
         &lastfm.api_key,
         |value| send(ManageMessage::LastfmKey(value)),
         None,
       )))
       .push(focusable(secret_field(
         LASTFM_SECRET_ID,
-        "API secret",
+        &app.i18n.t("API secret"),
         &lastfm.api_secret,
         |value| send(ManageMessage::LastfmSecret(value)),
       )))
@@ -451,9 +456,9 @@ pub fn youtube_panel(app: &App) -> Element<'_, Message> {
     ));
     if youtube.pending > 0 {
       body = body
-        .push(text(crate::ytm_sync::pending_line(youtube.pending)).size(13))
+        .push(text(crate::ytm_sync::pending_line(&app.i18n, youtube.pending)).size(13))
         .push(tonal(
-          crate::ytm_sync::remove_label(youtube.pending),
+          crate::ytm_sync::remove_label(&app.i18n, youtube.pending),
           Some(send(ManageMessage::YtmRemovePending)),
         ));
     }
@@ -474,7 +479,7 @@ pub fn youtube_panel(app: &App) -> Element<'_, Message> {
   let body = match progress_line(app, &youtube.progress) {
     Some(line) => body.push(line),
     None if !youtube.line.is_empty() => {
-      let line = text(youtube.line.clone()).size(13);
+      let line = text(app.i18n.t(&youtube.line)).size(13);
       body.push(if youtube.line_failed {
         line.style(text::danger)
       } else {

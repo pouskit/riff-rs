@@ -10,6 +10,7 @@ use super::chrome::{tip, tips};
 use super::common::list_context;
 use super::window_frame::overlay;
 use crate::app::{App, Message};
+use crate::i18n::I18n;
 use crate::images::{ImageKey, SIZE_CARD, SIZE_ROW};
 use crate::prefs::{BoolKey, SettingsMessage};
 use crate::song_mixes::SONG_MIX_MIN;
@@ -1224,7 +1225,7 @@ fn quick_tiles(app: &App) -> Vec<Tile> {
         TileCover::Url(Some(url.to_string()))
       }),
     title: app.liked_title(),
-    sub: (favorites > 0).then(|| format!("{favorites} songs")),
+    sub: (favorites > 0).then(|| app.i18n.count(favorites, "1 song", "{count} songs")),
     message: Message::Navigate(crate::screens::Screen::Liked),
     menu: Some(ListRef::Liked),
   }];
@@ -1247,8 +1248,12 @@ fn quick_tiles(app: &App) -> Vec<Tile> {
         title: playlist
           .name
           .clone()
-          .unwrap_or_else(|| "Untitled".to_string()),
-        sub: Some(format!("{} tracks", playlist.tracks.len())),
+          .unwrap_or_else(|| app.i18n.t("Untitled")),
+        sub: Some(
+          app
+            .i18n
+            .count(playlist.tracks.len(), "1 track", "{count} tracks"),
+        ),
         message: ui(UiMessage::OpenPlaylist(
           playlist.id.clone().unwrap_or_default(),
         )),
@@ -1500,40 +1505,19 @@ fn songs_section<'a>(app: &'a App, roles: Roles) -> Option<Element<'a, Message>>
   ))
 }
 
-/// `formatCount` en anglais : `Intl.NumberFormat('en', { notation: 'compact', maximumFractionDigits: 1 })`.
-fn compact_count(count: f64) -> String {
-  let (scaled, suffix) = if count >= 1e12 {
-    (count / 1e12, "T")
-  } else if count >= 1e9 {
-    (count / 1e9, "B")
-  } else if count >= 1e6 {
-    (count / 1e6, "M")
-  } else if count >= 1e3 {
-    (count / 1e3, "K")
-  } else {
-    (count, "")
-  };
-  let rounded = (scaled * 10.0).round() / 10.0;
-  if rounded.fract() == 0.0 {
-    format!("{rounded:.0}{suffix}")
-  } else {
-    format!("{rounded:.1}{suffix}")
-  }
-}
-
 /// Texte de `.fav-artist-plays` (`app.js:11767`).
-fn plays_text(plays: f64, fans: f64) -> String {
+fn plays_text(i18n: &I18n, plays: f64, fans: f64) -> String {
   if plays > 0.0 {
-    let unit = if (plays - 1.0).abs() < f64::EPSILON {
-      ""
+    let key = if (plays - 1.0).abs() < f64::EPSILON {
+      "1 play"
     } else {
-      "s"
+      "{count} plays"
     };
-    format!("{} play{unit}", compact_count(plays))
+    i18n.t(key).replace("{count}", &i18n.compact(plays))
   } else if fans > 0.0 {
-    format!("{} listeners", compact_count(fans))
+    i18n.t("{n} listeners").replace("{n}", &i18n.compact(fans))
   } else {
-    "0 plays".to_string()
+    i18n.t("{count} plays").replace("{count}", "0")
   }
 }
 
@@ -1560,7 +1544,7 @@ fn artist_card<'a>(
   let pill = container(
     row![
       icons::glyph_px(icons::SP_PLAYS, 10.0),
-      text(plays_text(plays, artist.fans.unwrap_or(0.0)))
+      text(plays_text(&app.i18n, plays, artist.fans.unwrap_or(0.0)))
         .size(metrics::PLAYS_TEXT)
         .font(fonts::SEMIBOLD)
         .wrapping(Wrapping::None),
@@ -1908,18 +1892,20 @@ mod tests {
 
   #[test]
   fn counts_are_compacted_like_intl() {
-    assert_eq!(compact_count(950.0), "950");
-    assert_eq!(compact_count(1_000.0), "1K");
-    assert_eq!(compact_count(1_250.0), "1.3K");
-    assert_eq!(compact_count(3_400_000.0), "3.4M");
+    let english = I18n::load("en", std::path::Path::new(""));
+    assert_eq!(english.compact(950.0), "950");
+    assert_eq!(english.compact(1_000.0), "1K");
+    assert_eq!(english.compact(1_250.0), "1.3K");
+    assert_eq!(english.compact(3_400_000.0), "3.4M");
   }
 
   #[test]
   fn the_artist_pill_prefers_plays_then_listeners() {
-    assert_eq!(plays_text(1.0, 9.0), "1 play");
-    assert_eq!(plays_text(2_500.0, 9.0), "2.5K plays");
-    assert_eq!(plays_text(0.0, 12_000.0), "12K listeners");
-    assert_eq!(plays_text(0.0, 0.0), "0 plays");
+    let english = I18n::load("en", std::path::Path::new(""));
+    assert_eq!(plays_text(&english, 1.0, 9.0), "1 play");
+    assert_eq!(plays_text(&english, 2_500.0, 9.0), "2.5K plays");
+    assert_eq!(plays_text(&english, 0.0, 12_000.0), "12K listeners");
+    assert_eq!(plays_text(&english, 0.0, 0.0), "0 plays");
   }
 
   #[test]
