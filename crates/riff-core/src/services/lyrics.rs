@@ -1,10 +1,28 @@
+use super::matching::norm_text;
+use super::ytm_lyrics;
+use super::ytm_radio::is_video_id;
 use super::*;
-use crate::core::LyricsCacheEntry;
-use base64::Engine;
+use crate::core::{LyricsCacheEntry, MAX_BODY_BYTES};
+use crate::persist;
+use std::future::Future;
+use std::pin::pin;
 use std::sync::LazyLock;
+use tokio::time::{sleep, timeout};
 
 const UA_MOZ: &str = "Mozilla/5.0 (Windows NT 10.0; Win64; x64)";
-const MM_BASE: &str = "https://apic-desktop.musixmatch.com/ws/1.1";
+const UA_LRCLIB: &str = "devsize/2.0";
+const LRCLIB_SEARCH: &str = "https://lrclib.net/api/search";
+/// Cap on a lyrics source response body: a Genius page is the largest.
+const MAX_RESPONSE_BYTES: u64 = 2 * MAX_BODY_BYTES as u64;
+const LRCLIB_TIMEOUT_MS: u64 = 4_000;
+/// lrclib alone until then: YouTube refuses the connection after too many requests.
+const YTM_HEAD_START: Duration = Duration::from_millis(700);
+const RACE_BUDGET: Duration = Duration::from_secs(4);
+const GENIUS_BUDGET: Duration = Duration::from_secs(6);
+/// Duration gap up to which synced lyrics belong to this version, then to a close one.
+const SURE_GAP_SECONDS: f64 = 3.0;
+const NEAR_GAP_SECONDS: f64 = 8.0;
+const MAX_RESULTS: usize = 100;
 
 macro_rules! re {
   ($name:ident, $pat:expr) => {
@@ -15,26 +33,18 @@ macro_rules! re {
 re!(RE_BRACKETS, r"\[.*?\]|\(.*?\)");
 re!(
   RE_TITLE_NOISE,
-  r"(?i)official\s*(?:music)?\s*video|official\s*audio|lyrics|hd|4k|remastered|visualizer|clip\s*officiel|video\s*clip"
+  r"(?i)\b(?:official\s*(?:music\s*)?video|official\s*audio|lyrics|hd|4k|remastered|visualizer|clip\s*officiel|video\s*clip)\b"
 );
-re!(RE_FEAT, r"(?i)ft\.?|feat\.?");
-re!(RE_SYMBOLS, r"[^A-Za-z0-9_\s\x{0400}-\x{04FF}]");
+re!(RE_FEAT, r"(?i)\s+(?:feat\.|ft\.|featuring\s).*$");
 re!(RE_SPACES, r"\s+");
-re!(RE_ARTIST_NOISE, r"(?i)- topic|vevo|records|official");
+re!(
+  RE_ARTIST_NOISE,
+  r"(?i)\s*-\s*topic\b|vevo\b|\b(?:records|official)\b"
+);
 re!(RE_SYNCED, r"\[\d{2}:\d{2}");
 re!(
-  RE_META_BRACKET,
-  r"(?i)\s*[\(\[][^)\]]*(?:official|audio|video|lyrics?|prod|feat|ft|remaster|version|edit)[^)\]]*[\)\]]"
-);
-re!(RE_NON_ALNUM, r"[^\p{L}\p{N}]+");
-re!(
-  RE_MM_TITLE,
-  r"(?i)\s*[\(\[][^\)\]]*(?:feat|ft|remix|official|audio)[^\)\]]*[\)\]]"
-);
-re!(RE_MM_ARTIST, r"(?i) - Topic|VEVO");
-re!(
-  RE_KUGOU_TAGS,
-  r"(?im)^\[(?:id|ti|ar|al|by|hash|sign|qq|total|offset):[^\]]*\]\r?\n?"
+  RE_TIME_TAG,
+  r"(?:\[\d+:\d+(?:[.:]\d+)?\]|<\d+:\d+(?:\.\d+)?>)[ \t]*"
 );
 re!(RE_FEAT_PAREN, r"(?i)\s*\(feat\.[^)]*\)");
 re!(RE_FEAT_BRACKET, r"(?i)\s*\[feat\.[^\]]*\]");
@@ -67,15 +77,6 @@ fn s(v: Option<&Value>) -> &str {
   v.and_then(Value::as_str).unwrap_or("")
 }
 
-fn first_text(a: Option<&Value>, b: Option<&Value>) -> String {
-  let a = s(a);
-  if a.is_empty() {
-    s(b).to_string()
-  } else {
-    a.to_string()
-  }
-}
-
 fn clean_query(title: &str, artist: &str) -> String {
   let mut q = format!("{title} {artist}");
   for re in [
@@ -92,18 +93,26 @@ fn clean_query(title: &str, artist: &str) -> String {
   RE_SPACES.replace_all(&q, " ").trim().to_string()
 }
 
-fn sanitize_for_lyrics(title: &str, artist: &str) -> (String, String) {
-  let mut t = RE_BRACKETS.replace_all(title, "").into_owned();
-  t = RE_TITLE_NOISE.replace_all(&t, "").into_owned();
-  t = RE_FEAT.replace_all(&t, "").into_owned();
-  t = RE_SYMBOLS.replace_all(&t, " ").into_owned();
-  t = RE_SPACES.replace_all(&t, " ").trim().to_string();
+/// Name sent to a source: the noise goes, every letter stays.
+fn clean_name(name: &str, noise: &[&Regex]) -> String {
+  let mut text = RE_BRACKETS.replace_all(name, "").into_owned();
+  for re in noise {
+    text = re.replace_all(&text, "").into_owned();
+  }
+  let text = RE_SPACES.replace_all(&text, " ");
+  let text = text.trim().trim_end_matches(['-', '|']).trim_end();
+  if text.is_empty() {
+    name.trim().to_string()
+  } else {
+    text.to_string()
+  }
+}
 
-  let mut a = RE_BRACKETS.replace_all(artist, "").into_owned();
-  a = RE_ARTIST_NOISE.replace_all(&a, "").into_owned();
-  a = RE_SYMBOLS.replace_all(&a, " ").into_owned();
-  a = RE_SPACES.replace_all(&a, " ").trim().to_string();
-  (t, a)
+fn sanitize_for_lyrics(title: &str, artist: &str) -> (String, String) {
+  (
+    clean_name(title, &[&RE_REMASTER, &RE_TITLE_NOISE, &RE_FEAT]),
+    clean_name(artist, &[&RE_ARTIST_NOISE]),
+  )
 }
 
 fn is_synced(text: &str) -> bool {
@@ -114,27 +123,28 @@ pub fn is_lyrics_explicit(lyrics: &str) -> bool {
   !lyrics.is_empty() && RE_EXPLICIT.is_match(lyrics)
 }
 
-fn normalize_meta(text: &str) -> String {
-  let low = text.to_lowercase();
-  let no_brackets = RE_META_BRACKET.replace_all(&low, "");
-  RE_NON_ALNUM
-    .replace_all(&no_brackets, " ")
-    .trim()
-    .to_string()
-}
-
-fn is_strict_match(req_title: &str, req_artist: &str, cand_title: &str, cand_artist: &str) -> bool {
-  let t1 = normalize_meta(req_title);
-  let t2 = normalize_meta(cand_title);
-  if t1.is_empty() || t2.is_empty() || t1 != t2 {
+/// Same title, and the same artist or one that includes the other: case, accents and punctuation aside.
+fn names_match(title: &str, artist: &str, found_title: &str, found_artist: &str) -> bool {
+  let (title, artist) = sanitize_for_lyrics(title, artist);
+  let (found_title, found_artist) = sanitize_for_lyrics(found_title, found_artist);
+  let words = |name: &str| {
+    let words = norm_text(name);
+    if words.is_empty() {
+      name.trim().to_lowercase()
+    } else {
+      words
+    }
+  };
+  let joined = |name: &str| words(name).replace(' ', "");
+  if title.is_empty() || joined(&title) != joined(&found_title) {
     return false;
   }
-  let a1 = normalize_meta(req_artist);
-  let a2 = normalize_meta(cand_artist);
-  if a1.is_empty() || a2.is_empty() {
+  if artist.is_empty() || found_artist.is_empty() {
     return false;
   }
-  a1 == a2
+  let padded = |name: &str| format!(" {} ", words(name));
+  let (wanted, found) = (padded(&artist), padded(&found_artist));
+  joined(&artist) == joined(&found_artist) || wanted.contains(&found) || found.contains(&wanted)
 }
 
 async fn get_text(
@@ -147,6 +157,7 @@ async fn get_text(
   let mut req = client
     .get(url)
     .header(header::USER_AGENT, ua)
+    .max_bytes(MAX_RESPONSE_BYTES)
     .timeout(Duration::from_millis(timeout_ms));
   if let Some(r) = referer {
     req = req.header(header::REFERER, r);
@@ -171,225 +182,199 @@ async fn get_json_2xx(
   serde_json::from_str(&body).ok()
 }
 
-enum Lrc {
-  Instrumental,
-  Text(String),
+#[derive(Debug, Clone, PartialEq)]
+struct Found {
+  text: String,
+  source: Option<String>,
 }
 
-struct Lyr {
-  synced: String,
-  plain: String,
-}
-
-async fn fetch_lrclib(client: &Http, title: &str, artist: &str) -> Option<Lrc> {
-  let (ct, ca) = sanitize_for_lyrics(title, artist);
-  let url = format!(
-    "https://lrclib.net/api/get?track_name={}&artist_name={}",
-    encode_uri_component(&ct),
-    encode_uri_component(&ca)
-  );
-  if let Some((200, body)) = get_text(client, &url, "devsize/2.0", None, 8000).await
-    && let Ok(p) = serde_json::from_str::<Value>(&body)
-  {
-    if is_truthy(p.get("instrumental")) {
-      return Some(Lrc::Instrumental);
-    }
-    let t = first_text(p.get("syncedLyrics"), p.get("plainLyrics"));
-    if !t.is_empty() {
-      return Some(Lrc::Text(t));
-    }
-  }
-  let query = format!("{ca} {ct}");
-  let search = format!(
-    "https://lrclib.net/api/search?q={}",
-    encode_uri_component(query.trim())
-  );
-  let (_, body) = get_text(client, &search, "devsize/2.0", None, 8000).await?;
-  let list = serde_json::from_str::<Value>(&body).ok()?;
-  let list = list.as_array()?;
-  let first = list.first()?;
-  if is_truthy(first.get("instrumental")) {
-    return Some(Lrc::Instrumental);
-  }
-  if let Some(item) = list.iter().find(|i| is_truthy(i.get("syncedLyrics"))) {
-    return Some(Lrc::Text(s(item.get("syncedLyrics")).to_string()));
-  }
-  let t = first_text(first.get("syncedLyrics"), first.get("plainLyrics"));
-  if t.is_empty() {
-    None
-  } else {
-    Some(Lrc::Text(t))
-  }
-}
-
-async fn musixmatch_token(core: &Core) -> String {
-  if let Ok(g) = core.auth.musixmatch_token.lock()
-    && !g.0.is_empty()
-    && now_millis() < g.1
-  {
-    return g.0.clone();
-  }
-  let url = format!("{MM_BASE}/token.get?app_id=web-desktop-app-v1.0");
-  if let Some(data) = get_json_2xx(&core.net.http_client, &url, UA_MOZ, None, 15_000).await {
-    let token = s(data.pointer("/message/body/user_token")).to_string();
-    if !token.is_empty() {
-      if let Ok(mut g) = core.auth.musixmatch_token.lock() {
-        *g = (token.clone(), now_millis() + 24 * 3600 * 1000);
-      }
-      return token;
-    }
-  }
-  core
-    .auth
-    .musixmatch_token
-    .lock()
-    .map(|g| g.0.clone())
-    .unwrap_or_default()
-}
-
-async fn fetch_musixmatch(core: &Core, title: &str, artist: &str) -> Option<Lyr> {
-  let client = &core.net.http_client;
-  let token = musixmatch_token(core).await;
-  let clean_title = RE_MM_TITLE.replace_all(title, "").trim().to_string();
-  let clean_artist = RE_MM_ARTIST.replace_all(artist, "").trim().to_string();
-  let q_track = encode_uri_component(if clean_title.is_empty() {
-    title
-  } else {
-    &clean_title
-  });
-  let q_artist = encode_uri_component(if clean_artist.is_empty() {
-    artist
-  } else {
-    &clean_artist
-  });
-  let tok = if token.is_empty() {
-    String::new()
-  } else {
-    format!("&usertoken={}", encode_uri_component(&token))
-  };
-  let call = |name: &str| {
-    format!(
-      "{MM_BASE}/{name}?app_id=web-desktop-app-v1.0{tok}&q_track={q_track}&q_artist={q_artist}"
-    )
-  };
-
-  if let Some(data) = get_json_2xx(client, &call("macro.subtitles.get"), UA_MOZ, None, 15_000).await
-    && let Some(macro_calls) = data.pointer("/message/body/macro_calls")
-    && is_truthy(Some(macro_calls))
-  {
-    let track = macro_calls
-      .pointer("/matcher.track.get/message/body/track")
-      .or_else(|| macro_calls.pointer("/track.get/message/body/track"))?;
-    if !is_strict_match(
-      title,
-      artist,
-      s(track.get("track_name")),
-      s(track.get("artist_name")),
-    ) {
-      return None;
-    }
-    let sub = s(macro_calls
-      .pointer("/track.subtitles.get/message/body/subtitle_list/0/subtitle/subtitle_body"));
-    let lyr = s(macro_calls.pointer("/track.lyrics.get/message/body/lyrics/lyrics_body"));
-    if !sub.is_empty() || !lyr.is_empty() {
-      return Some(Lyr {
-        synced: sub.to_string(),
-        plain: lyr.to_string(),
-      });
-    }
-  }
-
-  let track_data = get_json_2xx(client, &call("matcher.track.get"), UA_MOZ, None, 15_000).await?;
-  let track = track_data.pointer("/message/body/track")?;
-  if !is_strict_match(
-    title,
-    artist,
-    s(track.get("track_name")),
-    s(track.get("artist_name")),
-  ) {
-    return None;
-  }
-  let synced = get_json_2xx(client, &call("matcher.subtitle.get"), UA_MOZ, None, 15_000)
-    .await
-    .map(|d| s(d.pointer("/message/body/subtitle/subtitle_body")).to_string())
-    .unwrap_or_default();
-  let plain = get_json_2xx(client, &call("matcher.lyrics.get"), UA_MOZ, None, 15_000)
-    .await
-    .map(|d| s(d.pointer("/message/body/lyrics/lyrics_body")).to_string())
-    .unwrap_or_default();
-  if synced.is_empty() && plain.is_empty() {
-    None
-  } else {
-    Some(Lyr { synced, plain })
-  }
-}
-
-async fn fetch_kugou(client: &Http, title: &str, artist: &str, duration: f64) -> Option<Lyr> {
-  let dur_ms = (duration * 1000.0).round() as i64;
-  let search = format!(
-    "http://lyrics.kugou.com/search?ver=1&man=yes&client=pc&keyword={}&duration={}&hash=",
-    encode_uri_component(&format!("{artist} - {title}")),
-    dur_ms
-  );
-  let json = get_json_2xx(client, &search, UA_MOZ, None, 15_000).await?;
-  let candidates = json.get("candidates").and_then(Value::as_array)?;
-  let cand = candidates.iter().find(|c| {
-    if !c.is_object() {
-      return false;
-    }
-    let filename = s(c.get("filename"));
-    let mut parts = filename.split('-');
-    let f_artist = parts.next().unwrap_or("");
-    let f_title = parts.next().unwrap_or("");
-    let song = if s(c.get("songname")).is_empty() {
-      f_title
-    } else {
-      s(c.get("songname"))
-    };
-    let singer = if s(c.get("singername")).is_empty() {
-      f_artist
-    } else {
-      s(c.get("singername"))
-    };
-    is_strict_match(title, artist, song, singer)
-  })?;
-  let id = value_to_string(cand.get("id"));
-  let access = value_to_string(cand.get("accesskey"));
-  if id.is_empty() || id == "0" || access.is_empty() {
-    return None;
-  }
-  let dl = format!(
-    "http://lyrics.kugou.com/download?ver=1&client=pc&id={id}&accesskey={access}&fmt=lrc&charset=utf8"
-  );
-  let dl_json = get_json_2xx(client, &dl, UA_MOZ, None, 15_000).await?;
-  let content = s(dl_json.get("content"));
-  if content.is_empty() {
-    return None;
-  }
-  let decoded = base64::engine::general_purpose::STANDARD
-    .decode(content)
-    .ok()?;
-  let lrc = String::from_utf8_lossy(&decoded).into_owned();
-  let lrc = RE_KUGOU_TAGS.replace_all(&lrc, "").trim().to_string();
-  if lrc.is_empty() {
-    None
-  } else {
-    Some(Lyr {
-      synced: lrc,
-      plain: String::new(),
+impl Found {
+  /// `None` for a text that is empty or badly decoded.
+  fn new(text: &str, source: Option<&str>) -> Option<Self> {
+    (!text.trim().is_empty() && !text.contains('\u{FFFD}')).then(|| Self {
+      text: text.to_string(),
+      source: source.map(str::to_string),
     })
   }
 }
 
-fn netease_artist_names(song: &Value) -> Vec<String> {
-  let list = song
-    .get("artists")
-    .filter(|v| is_truthy(Some(v)))
-    .or_else(|| song.get("ar"))
-    .and_then(Value::as_array);
-  list
-    .map(|arr| arr.iter().map(|a| s(a.get("name")).to_string()).collect())
-    .unwrap_or_default()
+/// Answer of one source.
+#[derive(Debug, Clone, PartialEq)]
+enum Verdict {
+  /// Synced lyrics of this version: no need to wait for anything else.
+  Sure(Found),
+  Instrumental,
+  Unsure {
+    near: Option<Found>,
+    plain: Option<Found>,
+  },
+  /// No usable answer: says nothing about the song.
+  Unreachable,
+}
+
+impl Verdict {
+  const NOTHING: Self = Self::Unsure {
+    near: None,
+    plain: None,
+  };
+}
+
+#[derive(Debug, Clone, PartialEq)]
+enum Outcome {
+  Text(Found),
+  Instrumental,
+  /// `answered`: every source asked has answered, so there are no lyrics to find.
+  Nothing {
+    answered: bool,
+  },
+}
+
+fn strip_times(lrc: &str) -> String {
+  RE_TIME_TAG.replace_all(lrc, "").trim().to_string()
+}
+
+/// Verdict of a lrclib result list. `None`: nothing usable for this title and artist.
+fn choose_lrclib(list: &[Value], title: &str, artist: &str, duration: f64) -> Option<Verdict> {
+  let matches: Vec<&Value> = list
+    .iter()
+    .take(MAX_RESULTS)
+    .filter(|item| {
+      names_match(
+        title,
+        artist,
+        s(item.get("trackName")),
+        s(item.get("artistName")),
+      )
+    })
+    .collect();
+  let gap = |item: &Value| {
+    if duration <= 0.0 {
+      return 0.0;
+    }
+    item
+      .get("duration")
+      .and_then(Value::as_f64)
+      .map_or(f64::INFINITY, |found| (found - duration).abs())
+  };
+  // The closest duration among the results that have this field; the first one on a tie.
+  let closest = |field: &str, wanted: fn(&str) -> bool| {
+    matches
+      .iter()
+      .filter(|item| wanted(s(item.get(field))))
+      .filter_map(|item| Some((gap(item), Found::new(s(item.get(field)), Some("LRCLIB"))?)))
+      .min_by(|a, b| a.0.total_cmp(&b.0))
+  };
+  let synced = closest("syncedLyrics", is_synced);
+  let plain = closest("plainLyrics", |_| true).map(|(_, found)| found);
+  match synced {
+    Some((gap, found)) if gap <= SURE_GAP_SECONDS => Some(Verdict::Sure(found)),
+    Some((gap, found)) if gap <= NEAR_GAP_SECONDS => Some(Verdict::Unsure {
+      near: Some(found),
+      plain,
+    }),
+    // Another version: its times would be shifted.
+    Some((_, found)) => Some(Verdict::Unsure {
+      near: None,
+      plain: plain.or_else(|| Found::new(&strip_times(&found.text), Some("LRCLIB"))),
+    }),
+    None if plain.is_some() => Some(Verdict::Unsure { near: None, plain }),
+    None => matches
+      .iter()
+      .min_by(|a, b| gap(a).total_cmp(&gap(b)))
+      .filter(|item| is_truthy(item.get("instrumental")))
+      .map(|_| Verdict::Instrumental),
+  }
+}
+
+async fn fetch_lrclib(client: &Http, title: &str, artist: &str, duration: f64) -> Verdict {
+  let (clean_title, clean_artist) = sanitize_for_lyrics(title, artist);
+  let by_fields = format!(
+    "{LRCLIB_SEARCH}?track_name={}&artist_name={}",
+    encode_uri_component(&clean_title),
+    encode_uri_component(&clean_artist)
+  );
+  let by_words = format!(
+    "{LRCLIB_SEARCH}?q={}",
+    encode_uri_component(format!("{clean_artist} {clean_title}").trim())
+  );
+  for url in [by_fields, by_words] {
+    let answer = get_json_2xx(client, &url, UA_LRCLIB, None, LRCLIB_TIMEOUT_MS).await;
+    let Some(list) = answer.as_ref().and_then(Value::as_array) else {
+      return Verdict::Unreachable;
+    };
+    if let Some(verdict) = choose_lrclib(list, title, artist, duration) {
+      return verdict;
+    }
+  }
+  Verdict::NOTHING
+}
+
+async fn fetch_youtube_music(core: &Core, video_id: &str) -> Verdict {
+  let Ok(lyrics) = ytm_lyrics::fetch(core, video_id).await else {
+    return Verdict::Unreachable;
+  };
+  match lyrics {
+    Some(lyrics) if lyrics.synced => {
+      Found::new(&lyrics.text, lyrics.source.as_deref()).map_or(Verdict::NOTHING, Verdict::Sure)
+    }
+    lyrics => Verdict::Unsure {
+      near: None,
+      plain: lyrics.and_then(|l| Found::new(&l.text, l.source.as_deref())),
+    },
+  }
+}
+
+/// `primary` starts alone; `secondary` after [`YTM_HEAD_START`], or as soon as `primary` ends without sure lyrics.
+/// The first sure answer wins and drops the other. Otherwise the best of what arrived within [`RACE_BUDGET`].
+async fn race(
+  primary: impl Future<Output = Verdict>,
+  secondary: Option<impl Future<Output = Verdict>>,
+) -> Outcome {
+  let has_secondary = secondary.is_some();
+  let mut primary = pin!(primary);
+  let mut secondary = pin!(async move {
+    match secondary {
+      Some(future) => future.await,
+      None => Verdict::NOTHING,
+    }
+  });
+  let mut head_start = pin!(sleep(YTM_HEAD_START));
+  let mut budget = pin!(sleep(RACE_BUDGET));
+  let (mut first, mut second) = (None, None);
+  let mut started = false;
+  while first.is_none() || (has_secondary && second.is_none()) {
+    let (verdict, slot) = tokio::select! {
+      biased;
+      verdict = &mut primary, if first.is_none() => {
+        started = true;
+        (verdict, &mut first)
+      }
+      verdict = &mut secondary, if started && has_secondary && second.is_none() => (verdict, &mut second),
+      () = &mut head_start, if !started => {
+        started = true;
+        continue;
+      }
+      () = &mut budget => break,
+    };
+    match verdict {
+      Verdict::Sure(found) => return Outcome::Text(found),
+      Verdict::Instrumental => return Outcome::Instrumental,
+      verdict => *slot = Some(verdict),
+    }
+  }
+  let answered = matches!(first, Some(Verdict::Unsure { .. }))
+    && (!has_secondary || matches!(second, Some(Verdict::Unsure { .. })));
+  let reserves = |verdict| match verdict {
+    Some(Verdict::Unsure { near, plain }) => (near, plain),
+    _ => (None, None),
+  };
+  let (near, first_plain) = reserves(first);
+  let (_, second_plain) = reserves(second);
+  // Untimed text of YouTube Music comes before the other one: it was found by the exact video.
+  near
+    .or(second_plain)
+    .or(first_plain)
+    .map_or(Outcome::Nothing { answered }, Outcome::Text)
 }
 
 fn netease_duration_secs(song: &Value) -> f64 {
@@ -406,52 +391,6 @@ async fn netease_get(client: &Http, url: &str) -> Option<Value> {
     return None;
   }
   serde_json::from_str(&body).ok()
-}
-
-async fn fetch_netease(client: &Http, title: &str, artist: &str, target: f64) -> Option<Lyr> {
-  let q = clean_query(title, artist);
-  let url = format!(
-    "http://music.163.com/api/search/get/web?s={}&type=1&limit=5",
-    encode_uri_component(&q)
-  );
-  let j = netease_get(client, &url).await?;
-  let songs = j.pointer("/result/songs").and_then(Value::as_array)?;
-  let valid: Vec<&Value> = songs
-    .iter()
-    .filter(|song| {
-      song.is_object()
-        && is_strict_match(
-          title,
-          artist,
-          s(song.get("name")),
-          &netease_artist_names(song).join(" "),
-        )
-    })
-    .collect();
-  let matched = valid
-    .iter()
-    .find(|song| !(target > 0.0 && (netease_duration_secs(song) - target).abs() > 4.0))
-    .or_else(|| valid.first())?;
-  let id = value_to_string(matched.get("id"));
-  if id.is_empty() || id == "0" {
-    return None;
-  }
-  let lyric_url = format!("http://music.163.com/api/song/lyric?id={id}&lv=1&kv=1&tv=-1");
-  let lj = netease_get(client, &lyric_url).await?;
-  let lrc = s(lj.pointer("/lrc/lyric"));
-  if lrc.is_empty() {
-    None
-  } else if is_synced(lrc) {
-    Some(Lyr {
-      synced: lrc.to_string(),
-      plain: String::new(),
-    })
-  } else {
-    Some(Lyr {
-      synced: String::new(),
-      plain: lrc.to_string(),
-    })
-  }
 }
 
 fn norm_simple_cjk(text: &str) -> String {
@@ -552,61 +491,49 @@ async fn fetch_netease_words(
   target: f64,
 ) -> Option<Vec<Value>> {
   let q = encode_uri_component(&clean_query(title, artist));
-  let urls = [
-    format!("http://music.163.com/api/search/get/web?s={q}&type=1&limit=5"),
-    format!("http://music.163.com/api/search/get?s={q}&type=1&limit=5"),
-  ];
+  let url = format!("https://music.163.com/api/search/get?s={q}&type=1&limit=5");
   let target_artists: Vec<String> = artist
     .split([',', '&', '/', '+'])
     .map(norm_simple_cjk)
     .filter(|a| !a.is_empty())
     .collect();
   let norm_title = norm_simple_cjk(title);
-  for url in &urls {
-    let Some(j) = netease_get(client, url).await else {
-      continue;
-    };
-    let Some(songs) = j.pointer("/result/songs").and_then(Value::as_array) else {
-      continue;
-    };
-    let matched = songs.iter().find(|song| {
-      if target > 0.0 && (netease_duration_secs(song) - target).abs() > 3.0 {
-        return false;
-      }
-      let cand_title = norm_simple_cjk(s(song.get("name")));
-      if norm_title.is_empty()
-        || cand_title.is_empty()
-        || (!norm_title.contains(&cand_title) && !cand_title.contains(&norm_title))
-      {
-        return false;
-      }
-      let cand_artists: Vec<String> = song
-        .get("artists")
-        .and_then(Value::as_array)
-        .map(|arr| {
-          arr
-            .iter()
-            .map(|a| norm_simple_cjk(s(a.get("name"))))
-            .filter(|a| !a.is_empty())
-            .collect()
-        })
-        .unwrap_or_default();
-      target_artists.is_empty()
-        || cand_artists.iter().any(|ca| {
-          target_artists
-            .iter()
-            .any(|ta| ca.contains(ta.as_str()) || ta.contains(ca.as_str()))
-        })
-    });
-    if let Some(song) = matched {
-      let id = value_to_string(song.get("id"));
-      let lyric_url = format!("http://music.163.com/api/song/lyric?id={id}&lv=1&kv=1&tv=-1&yv=1");
-      let lj = netease_get(client, &lyric_url).await?;
-      let lines = parse_yrc(s(lj.pointer("/yrc/lyric")));
-      return if lines.is_empty() { None } else { Some(lines) };
+  let j = netease_get(client, &url).await?;
+  let songs = j.pointer("/result/songs").and_then(Value::as_array)?;
+  let matched = songs.iter().find(|song| {
+    if target > 0.0 && (netease_duration_secs(song) - target).abs() > 3.0 {
+      return false;
     }
-  }
-  None
+    let cand_title = norm_simple_cjk(s(song.get("name")));
+    if norm_title.is_empty()
+      || cand_title.is_empty()
+      || (!norm_title.contains(&cand_title) && !cand_title.contains(&norm_title))
+    {
+      return false;
+    }
+    let cand_artists: Vec<String> = song
+      .get("artists")
+      .and_then(Value::as_array)
+      .map(|arr| {
+        arr
+          .iter()
+          .map(|a| norm_simple_cjk(s(a.get("name"))))
+          .filter(|a| !a.is_empty())
+          .collect()
+      })
+      .unwrap_or_default();
+    target_artists.is_empty()
+      || cand_artists.iter().any(|ca| {
+        target_artists
+          .iter()
+          .any(|ta| ca.contains(ta.as_str()) || ta.contains(ca.as_str()))
+      })
+  })?;
+  let id = value_to_string(matched.get("id"));
+  let lyric_url = format!("https://music.163.com/api/song/lyric?id={id}&lv=1&kv=1&tv=-1&yv=1");
+  let lj = netease_get(client, &lyric_url).await?;
+  let lines = parse_yrc(s(lj.pointer("/yrc/lyric")));
+  (!lines.is_empty()).then_some(lines)
 }
 
 fn decode_entities(text: &str) -> String {
@@ -718,63 +645,47 @@ fn extract_genius_lyrics(html: &str) -> String {
   kept.join("\n").trim().to_string()
 }
 
-fn norm_simple_ascii(text: &str) -> String {
-  text
-    .to_lowercase()
-    .chars()
-    .filter(|c| c.is_ascii_lowercase() || c.is_ascii_digit())
-    .collect()
+/// First hit with the same title and artist.
+fn genius_song_url<'a>(hits: &'a [Value], title: &str, artist: &str) -> Option<&'a str> {
+  hits
+    .iter()
+    .take(MAX_RESULTS)
+    .filter_map(|hit| hit.get("result"))
+    .filter(|result| {
+      names_match(
+        title,
+        artist,
+        s(result.get("title")),
+        s(result.get("artist_names")),
+      )
+    })
+    .map(|result| s(result.get("url")))
+    .find(|url| !url.is_empty())
 }
 
-async fn fetch_genius(client: &Http, title: &str, artist: &str) -> Option<String> {
+async fn fetch_genius(client: &Http, title: &str, artist: &str) -> Verdict {
   let query = clean_query(title, artist);
   let search = format!(
     "https://genius.com/api/search/song?q={}",
     encode_uri_component(&query)
   );
-  let (status, body) = get_text(client, &search, UA_MOZ, None, 8000).await?;
-  if status != 200 {
-    return None;
-  }
-  let json: Value = serde_json::from_str(&body).ok()?;
-  let hits = json
-    .pointer("/response/sections/0/hits")
-    .and_then(Value::as_array)?;
-  let n_title = norm_simple_ascii(title);
-  let n_artist = norm_simple_ascii(artist);
-  let overlaps =
-    |a: &str, b: &str| !a.is_empty() && !b.is_empty() && (a == b || a.contains(b) || b.contains(a));
-  let mut best = hits.first()?;
-  let mut best_score = -1;
-  for h in hits {
-    let Some(result) = h.get("result").filter(|r| is_truthy(r.get("url"))) else {
-      continue;
-    };
-    let mut score = 0;
-    if overlaps(&norm_simple_ascii(s(result.get("title"))), &n_title) {
-      score += 2;
-    }
-    if overlaps(&norm_simple_ascii(s(result.get("artist_names"))), &n_artist) {
-      score += 1;
-    }
-    if score > best_score {
-      best_score = score;
-      best = h;
-    }
-  }
-  let song_url = s(best.pointer("/result/url"));
-  if song_url.is_empty() {
-    return None;
-  }
-  let (page_status, html) = get_text(client, song_url, UA_MOZ, None, 8000).await?;
-  if page_status != 200 {
-    return None;
-  }
-  let lyrics = extract_genius_lyrics(&html);
-  if lyrics.is_empty() {
-    None
-  } else {
-    Some(lyrics)
+  let answer = get_json_2xx(client, &search, UA_MOZ, None, 8000).await;
+  let Some(hits) = answer
+    .as_ref()
+    .and_then(|json| json.pointer("/response/sections/0/hits"))
+    .and_then(Value::as_array)
+  else {
+    return Verdict::Unreachable;
+  };
+  let Some(song_url) = genius_song_url(hits, title, artist) else {
+    return Verdict::NOTHING;
+  };
+  let Some((200, html)) = get_text(client, song_url, UA_MOZ, None, 8000).await else {
+    return Verdict::Unreachable;
+  };
+  Verdict::Unsure {
+    near: None,
+    plain: Found::new(&extract_genius_lyrics(&html), Some("Genius")),
   }
 }
 
@@ -820,16 +731,17 @@ fn legacy_fetched_path(title: &str, artist: &str) -> PathBuf {
     .join(format!("{}___{}.lrc", clean(artist), clean(title)))
 }
 
-fn lyrics_json(lyrics: &str, is_custom: bool) -> CoreResult {
-  json_response(
-    200,
-    &json!({
-      "success": true,
-      "lyrics": lyrics,
-      "isCustom": is_custom,
-      "isExplicit": is_lyrics_explicit(lyrics)
-    }),
-  )
+fn lyrics_json(lyrics: &str, is_custom: bool, source: Option<&str>) -> CoreResult {
+  let mut body = json!({
+    "success": true,
+    "lyrics": lyrics,
+    "isCustom": is_custom,
+    "isExplicit": is_lyrics_explicit(lyrics)
+  });
+  if let (Some(source), Some(fields)) = (source, body.as_object_mut()) {
+    fields.insert("source".to_string(), Value::from(source));
+  }
+  json_response(200, &body)
 }
 
 fn instrumental_json() -> CoreResult {
@@ -845,22 +757,66 @@ fn cache_lyrics(core: &Core, key: &str, entry: LyricsCacheEntry) {
   }
 }
 
+fn text_entry(text: &str, is_custom: bool, source: Option<&str>) -> LyricsCacheEntry {
+  LyricsCacheEntry {
+    text: text.to_string(),
+    is_custom,
+    instrumental: false,
+    source: source.map(str::to_string),
+  }
+}
+
+fn instrumental_entry() -> LyricsCacheEntry {
+  LyricsCacheEntry {
+    text: String::new(),
+    is_custom: false,
+    instrumental: true,
+    source: None,
+  }
+}
+
+/// A file of the disk cache, unless it is missing, too large or badly decoded.
+fn read_cached(path: &Path) -> Option<String> {
+  fs::metadata(path)
+    .ok()
+    .filter(|meta| meta.len() <= MAX_RESPONSE_BYTES)?;
+  let text = fs::read_to_string(path).ok()?;
+  (!text.contains('\u{FFFD}')).then_some(text)
+}
+
+/// Lyrics written with their source on the first line: `[src:LRCLIB]`.
+fn read_fetched(path: &Path) -> Option<Found> {
+  let disk = read_cached(path)?;
+  let (head, text) = disk.split_once('\n')?;
+  let source = head.strip_prefix("[src:")?.strip_suffix(']')?;
+  Found::new(text, Some(source).filter(|name| !name.is_empty()))
+}
+
+fn write_fetched(path: &Path, found: &Found) {
+  let source = found.source.as_deref().unwrap_or("");
+  let disk = format!("[src:{source}]\n{}", found.text);
+  if let Err(err) = persist::write_atomic(path, disk.as_bytes()) {
+    tracing::warn!(path = %path.display(), error = %err, "writing lyrics cache");
+  }
+}
+
 pub async fn lyrics(core: &Core, params: Params) -> CoreResult {
   let query = &params.query;
   let title = query.get("title").map(String::as_str).unwrap_or("");
   let artist = query.get("artist").map(String::as_str).unwrap_or("");
   let allow_online = query.get("online").map(String::as_str) != Some("0");
-  let source = query
-    .get("source")
-    .filter(|v| !v.is_empty())
+  let video_id = query
+    .get("id")
     .map(String::as_str)
-    .unwrap_or("lrclib");
+    .filter(|id| is_video_id(id));
   let duration = query
     .get("duration")
     .and_then(|d| d.trim().parse::<f64>().ok())
+    .filter(|d| (0.0..86_400.0).contains(d))
     .unwrap_or(0.0);
-  let client = &core.net.http_client;
-  let cache_key = format!("{artist}:{title}:{source}").to_lowercase();
+  // The version asked for: the video, otherwise its duration.
+  let version = video_id.map_or_else(|| format!("{duration:.0}"), str::to_string);
+  let cache_key = format!("{}:{version}", format!("{artist}:{title}").to_lowercase());
 
   let cached = core
     .caches
@@ -873,7 +829,7 @@ pub async fn lyrics(core: &Core, params: Params) -> CoreResult {
       return instrumental_json();
     }
     if !c.text.contains('\u{FFFD}') {
-      return lyrics_json(&c.text, c.is_custom);
+      return lyrics_json(&c.text, c.is_custom, c.source.as_deref());
     }
     if let Ok(mut g) = core.caches.lyrics_cache.lock() {
       g.remove(&cache_key);
@@ -893,190 +849,72 @@ pub async fn lyrics(core: &Core, params: Params) -> CoreResult {
   if custom_path.exists()
     && let Ok(text) = fs::read_to_string(&custom_path)
   {
-    cache_lyrics(
-      core,
-      &cache_key,
-      LyricsCacheEntry {
-        text: text.clone(),
-        is_custom: true,
-        instrumental: false,
-      },
-    );
-    return lyrics_json(&text, true);
+    cache_lyrics(core, &cache_key, text_entry(&text, true, None));
+    return lyrics_json(&text, true, None);
   }
 
   if RE_INSTRUMENTAL_TITLE.is_match(title) {
-    cache_lyrics(
-      core,
-      &cache_key,
-      LyricsCacheEntry {
-        text: String::new(),
-        is_custom: false,
-        instrumental: true,
-      },
-    );
+    cache_lyrics(core, &cache_key, instrumental_entry());
     return instrumental_json();
   }
 
   let lyrics_dir = paths::resolve_data_dir().join("lyrics");
-  let suffix = if source == "genius" { "_genius" } else { "" };
-  let mut fetched_path = lyrics_dir.join(format!("{key}{suffix}.lrc"));
-  if !fetched_path.exists() && ascii_only {
-    let legacy = legacy_fetched_path(title, artist);
-    if legacy.exists() {
-      fetched_path = legacy;
-    }
+  let fetched_path = lyrics_dir.join(format!("{key}-{version}.lrc"));
+  let reply = |found: &Found| {
+    let source = found.source.as_deref();
+    cache_lyrics(core, &cache_key, text_entry(&found.text, false, source));
+    lyrics_json(&found.text, false, source)
+  };
+  if let Some(found) = read_fetched(&fetched_path) {
+    return reply(&found);
   }
-  if source != "genius"
-    && fetched_path.exists()
-    && let Ok(disk) = fs::read_to_string(&fetched_path)
-  {
-    if disk.contains('\u{FFFD}') {
-      let _ = fs::remove_file(&fetched_path);
-    } else {
-      cache_lyrics(
-        core,
-        &cache_key,
-        LyricsCacheEntry {
-          text: disk.clone(),
-          is_custom: false,
-          instrumental: false,
-        },
-      );
-      return lyrics_json(&disk, false);
+  // A file of the former chain, sometimes of another version: the last resort, never removed.
+  let old_file = || {
+    let mut path = lyrics_dir.join(format!("{key}.lrc"));
+    if !path.exists() && ascii_only {
+      path = legacy_fetched_path(title, artist);
     }
-  }
+    read_cached(&path)
+  };
 
   if !allow_online {
-    return lyrics_json("", false);
+    return lyrics_json(&old_file().unwrap_or_default(), false, None);
   }
 
-  let pick = |l: Option<Lyr>| {
-    l.map(|l| {
-      if l.synced.is_empty() {
-        l.plain
-      } else {
-        l.synced
-      }
-    })
-    .unwrap_or_default()
-  };
-  let mut raw = String::new();
-  let mut backend = "";
-  match source {
-    "musixmatch" => {
-      raw = pick(fetch_musixmatch(core, title, artist).await);
-      backend = "musixmatch";
-    }
-    "kugou" => {
-      raw = pick(fetch_kugou(client, title, artist, duration).await);
-      backend = "kugou";
-    }
-    "netease" => {
-      raw = pick(fetch_netease(client, title, artist, duration).await);
-      backend = "netease";
-    }
-    "genius" => {
-      raw = fetch_genius(client, title, artist)
-        .await
-        .unwrap_or_default();
-      backend = "genius";
-    }
-    _ => {
-      let mut plain_fallback = String::new();
-      match fetch_lrclib(client, title, artist).await {
-        Some(Lrc::Instrumental) => {
-          cache_lyrics(
-            core,
-            &cache_key,
-            LyricsCacheEntry {
-              text: String::new(),
-              is_custom: false,
-              instrumental: true,
-            },
-          );
-          return instrumental_json();
-        }
-        Some(Lrc::Text(t)) => {
-          if is_synced(&t) {
-            raw = t;
-            backend = "lrclib";
-          } else {
-            plain_fallback = t;
-          }
-        }
-        None => {}
-      }
-      if raw.is_empty()
-        && let Some(mm) = fetch_musixmatch(core, title, artist).await
-      {
-        if is_synced(&mm.synced) {
-          raw = mm.synced;
-          backend = "musixmatch";
-        } else if plain_fallback.is_empty() {
-          plain_fallback = mm.plain;
-        }
-      }
-      if raw.is_empty()
-        && let Some(kg) = fetch_kugou(client, title, artist, duration).await
-      {
-        if is_synced(&kg.synced) {
-          raw = kg.synced;
-          backend = "kugou";
-        } else if plain_fallback.is_empty() {
-          plain_fallback = kg.plain;
-        }
-      }
-      if raw.is_empty()
-        && let Some(ne) = fetch_netease(client, title, artist, duration).await
-      {
-        if is_synced(&ne.synced) {
-          raw = ne.synced;
-          backend = "netease";
-        } else if plain_fallback.is_empty() {
-          plain_fallback = ne.plain;
-        }
-      }
-      if raw.is_empty() {
-        if !plain_fallback.is_empty() {
-          raw = plain_fallback;
-        } else if let Some(gn) = fetch_genius(client, title, artist).await {
-          raw = gn;
-          backend = "genius";
-        }
-      }
-    }
+  let client = &core.net.http_client;
+  let mut outcome = race(
+    fetch_lrclib(client, title, artist, duration),
+    video_id.map(|id| fetch_youtube_music(core, id)),
+  )
+  .await;
+  if let Outcome::Nothing { answered } = outcome {
+    outcome = match timeout(GENIUS_BUDGET, fetch_genius(client, title, artist)).await {
+      Ok(Verdict::Unsure {
+        plain: Some(found), ..
+      }) => Outcome::Text(found),
+      Ok(Verdict::Unsure { .. }) => Outcome::Nothing { answered },
+      _ => Outcome::Nothing { answered: false },
+    };
   }
 
-  if raw.contains('\u{FFFD}') {
-    raw.clear();
-  }
-  if !raw.trim().is_empty() {
-    if !backend.is_empty() && backend != "genius" {
-      let _ = fs::create_dir_all(&lyrics_dir);
-      let _ = fs::write(&fetched_path, raw.as_bytes());
+  match outcome {
+    Outcome::Instrumental => {
+      cache_lyrics(core, &cache_key, instrumental_entry());
+      instrumental_json()
     }
-    cache_lyrics(
-      core,
-      &cache_key,
-      LyricsCacheEntry {
-        text: raw.clone(),
-        is_custom: false,
-        instrumental: false,
-      },
-    );
-    return lyrics_json(&raw, false);
+    Outcome::Text(found) => {
+      write_fetched(&fetched_path, &found);
+      reply(&found)
+    }
+    Outcome::Nothing { answered } => {
+      let text = old_file().unwrap_or_default();
+      // A network failure is not "no lyrics": the next play asks again.
+      if answered {
+        cache_lyrics(core, &cache_key, text_entry(&text, false, None));
+      }
+      lyrics_json(&text, false, None)
+    }
   }
-  cache_lyrics(
-    core,
-    &cache_key,
-    LyricsCacheEntry {
-      text: String::new(),
-      is_custom: false,
-      instrumental: false,
-    },
-  );
-  lyrics_json("", false)
 }
 
 pub async fn lyrics_words(core: &Core, params: Params) -> CoreResult {
@@ -1092,5 +930,269 @@ pub async fn lyrics_words(core: &Core, params: Params) -> CoreResult {
       json_response(200, &json!({ "success": true, "lines": lines }))
     }
     _ => json_response(200, &json!({ "success": false, "lines": [] })),
+  }
+}
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+
+  #[test]
+  fn cleaning_keeps_letters_of_every_script() {
+    for (title, artist) in [
+      ("On brûlera", "Pomme"),
+      ("Innerbloom", "RÜFÜS DU SOL"),
+      ("BIRDS OF A FEATHER", "Billie Eilish"),
+      ("L'odeur de l'essence", "Orelsan"),
+      ("Группа крови", "Кино"),
+      ("打上花火", "米津玄師"),
+      ("Defeat the 4kids shd", "Lyricsmith"),
+    ] {
+      assert_eq!(
+        sanitize_for_lyrics(title, artist),
+        (title.to_string(), artist.to_string())
+      );
+    }
+  }
+
+  #[test]
+  fn cleaning_removes_the_noise_around_the_names() {
+    for (title, artist, clean) in [
+      ("Song (feat. X) [Official Video]", "Band - Topic", "Song"),
+      ("Song feat. Someone", "BandVEVO", "Song"),
+      ("Song ft. Someone Else", "Band Official", "Song"),
+      ("Song - Remastered 2011", "Band", "Song"),
+      ("Song - Official Video", "Band", "Song"),
+      ("Song 4K", "Band Records", "Song"),
+    ] {
+      assert_eq!(
+        sanitize_for_lyrics(title, artist),
+        (clean.to_string(), "Band".to_string()),
+        "{title}"
+      );
+    }
+    assert_eq!(sanitize_for_lyrics("(Intro)", "Official").0, "(Intro)");
+    assert_eq!(sanitize_for_lyrics("(Intro)", "Official").1, "Official");
+  }
+
+  fn item(duration: f64, synced: &str, plain: &str) -> Value {
+    json!({
+      "trackName": "L'aventurier", "artistName": "Indochine", "duration": duration,
+      "instrumental": false, "syncedLyrics": synced, "plainLyrics": plain
+    })
+  }
+
+  fn choose(list: &[Value], duration: f64) -> Option<Verdict> {
+    choose_lrclib(list, "L'aventurier", "Indochine", duration)
+  }
+
+  fn found(text: &str) -> Found {
+    Found::new(text, Some("LRCLIB")).expect("text")
+  }
+
+  fn plain(text: &str) -> Verdict {
+    Verdict::Unsure {
+      near: None,
+      plain: Some(found(text)),
+    }
+  }
+
+  #[test]
+  fn the_closest_duration_wins_over_the_first_result() {
+    let list = [
+      item(393.0, "[00:01.00] long", ""),
+      item(231.0, "[00:02.00] short", ""),
+    ];
+    assert_eq!(
+      choose(&list, 232.0),
+      Some(Verdict::Sure(found("[00:02.00] short")))
+    );
+  }
+
+  #[test]
+  fn the_duration_gap_decides_how_far_the_times_are_trusted() {
+    let lrc = "[00:01.00] a\n[00:02.00] <00:02.10> b";
+    for (gap, expected) in [
+      (2.0, Verdict::Sure(found(lrc))),
+      (
+        6.0,
+        Verdict::Unsure {
+          near: Some(found(lrc)),
+          plain: None,
+        },
+      ),
+      (40.0, plain("a\nb")),
+    ] {
+      assert_eq!(
+        choose(&[item(232.0 + gap, lrc, "")], 232.0),
+        Some(expected),
+        "{gap}"
+      );
+    }
+    assert_eq!(
+      choose(&[item(272.0, lrc, "written")], 232.0),
+      Some(plain("written"))
+    );
+  }
+
+  #[test]
+  fn with_an_unknown_duration_the_first_synced_result_is_sure() {
+    let list = [
+      item(100.0, "", "plain"),
+      item(393.0, "[00:01.00] first", ""),
+      item(232.0, "[00:02.00] second", ""),
+    ];
+    assert_eq!(
+      choose(&list, 0.0),
+      Some(Verdict::Sure(found("[00:01.00] first")))
+    );
+  }
+
+  #[test]
+  fn a_result_of_another_title_or_artist_is_left_out() {
+    let mut other_artist = item(232.0, "[00:01.00] a", "");
+    other_artist["artistName"] = json!("Somebody");
+    let mut other_title = item(232.0, "[00:01.00] a", "");
+    other_title["trackName"] = json!("L'aventurier du dimanche");
+    assert_eq!(choose(&[other_artist, other_title], 232.0), None);
+    assert_eq!(choose(&[json!(1), json!({})], 232.0), None);
+    assert_eq!(choose(&[], 232.0), None);
+  }
+
+  #[test]
+  fn names_match_without_case_accents_nor_punctuation() {
+    let matches = |title, artist, found_title, found_artist| {
+      names_match(title, artist, found_title, found_artist)
+    };
+    assert!(matches("On brûlera", "Pomme", "ON BRULERA!", "pomme"));
+    assert!(matches(
+      "L’aventurier",
+      "Indochine",
+      "L'Aventurier",
+      "Indochine"
+    ));
+    assert!(matches(
+      "Innerbloom",
+      "RÜFÜS DU SOL",
+      "Innerbloom",
+      "Rufus Du Sol"
+    ));
+    assert!(matches("Song (feat. B)", "A", "Song", "A, B"));
+    assert!(matches("Song", "A & B", "Song", "B"));
+    assert!(matches("Группа крови", "Кино", "Группа крови", "КИНО"));
+    assert!(matches("打上花火", "米津玄師", "打上花火", "米津玄師"));
+    assert!(!matches("Song", "U2", "Song", "U23"));
+    assert!(!matches("Song", "", "Song", "A"));
+    assert!(!matches("打上花火", "米津玄師", "花火", "米津玄師"));
+  }
+
+  #[test]
+  fn an_instrumental_result_counts_only_if_no_other_has_text() {
+    let mut instrumental = item(232.0, "", "");
+    instrumental["instrumental"] = json!(true);
+    assert_eq!(
+      choose(std::slice::from_ref(&instrumental), 232.0),
+      Some(Verdict::Instrumental)
+    );
+    assert_eq!(
+      choose(&[instrumental, item(300.0, "", "words")], 232.0),
+      Some(plain("words"))
+    );
+  }
+
+  async fn after(millis: u64, verdict: Verdict) -> Verdict {
+    sleep(Duration::from_millis(millis)).await;
+    verdict
+  }
+
+  /// Runs a race and tells when the second source was started, in milliseconds.
+  async fn run(
+    first: (u64, Verdict),
+    second: Option<(u64, Verdict)>,
+  ) -> (Outcome, Option<u64>, u64) {
+    let start = tokio::time::Instant::now();
+    let started = std::cell::Cell::new(None);
+    let millis = || start.elapsed().as_millis() as u64;
+    let (started_ref, millis_ref) = (&started, &millis);
+    let second = second.map(|(delay, verdict)| async move {
+      started_ref.set(Some(millis_ref()));
+      after(delay, verdict).await
+    });
+    let outcome = race(after(first.0, first.1), second).await;
+    (outcome, started.get(), millis())
+  }
+
+  fn text(value: &str) -> Outcome {
+    Outcome::Text(found(value))
+  }
+
+  #[tokio::test(start_paused = true)]
+  async fn a_sure_first_source_in_time_never_starts_the_second() {
+    let outcome = run(
+      (300, Verdict::Sure(found("a"))),
+      Some((1, Verdict::Sure(found("b")))),
+    )
+    .await;
+    assert_eq!(outcome, (text("a"), None, 300));
+  }
+
+  #[tokio::test(start_paused = true)]
+  async fn a_slow_first_source_lets_the_second_win() {
+    let outcome = run(
+      (3000, Verdict::Sure(found("a"))),
+      Some((400, Verdict::Sure(found("b")))),
+    )
+    .await;
+    assert_eq!(outcome, (text("b"), Some(700), 1100));
+  }
+
+  #[tokio::test(start_paused = true)]
+  async fn an_unsure_first_source_starts_the_second_at_once() {
+    let outcome = run(
+      (200, plain("a")),
+      Some((500, Verdict::Sure(found("[00:01.00] b")))),
+    )
+    .await;
+    assert_eq!(outcome, (text("[00:01.00] b"), Some(200), 700));
+  }
+
+  #[tokio::test(start_paused = true)]
+  async fn the_reserves_go_close_synced_then_second_then_first() {
+    let near = Verdict::Unsure {
+      near: Some(found("near")),
+      plain: None,
+    };
+    let (outcome, ..) = run((100, near), Some((100, plain("b")))).await;
+    assert_eq!(outcome, text("near"));
+    let (outcome, ..) = run((100, plain("a")), Some((100, plain("b")))).await;
+    assert_eq!(outcome, text("b"));
+    let (outcome, ..) = run((100, plain("a")), Some((100, Verdict::Unreachable))).await;
+    assert_eq!(outcome, text("a"));
+  }
+
+  #[tokio::test(start_paused = true)]
+  async fn nothing_in_four_seconds_ends_the_race() {
+    let late = || Verdict::Sure(found("late"));
+    let outcome = run((60_000, late()), Some((60_000, late()))).await;
+    assert_eq!(
+      outcome,
+      (Outcome::Nothing { answered: false }, Some(700), 4000)
+    );
+    let (outcome, ..) = run((100, plain("a")), Some((60_000, late()))).await;
+    assert_eq!(outcome, text("a"));
+  }
+
+  #[tokio::test(start_paused = true)]
+  async fn nothing_is_an_answer_only_if_every_source_gave_one() {
+    for (first, second, answered) in [
+      (Verdict::NOTHING, None, true),
+      (Verdict::NOTHING, Some(Verdict::NOTHING), true),
+      (Verdict::NOTHING, Some(Verdict::Unreachable), false),
+      (Verdict::Unreachable, Some(Verdict::NOTHING), false),
+      (Verdict::Unreachable, None, false),
+    ] {
+      let (outcome, ..) = run((100, first), second.map(|v| (100, v))).await;
+      assert_eq!(outcome, Outcome::Nothing { answered });
+    }
   }
 }

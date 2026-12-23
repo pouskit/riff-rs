@@ -1,7 +1,7 @@
 {
   "recorded_at": "2026-11-12T06:50:35Z",
   "method": "GET",
-  "url": "http://music.163.com/api/search/get?limit=5&s=One+More+Time+Daft+Punk&type=1",
+  "url": "https://music.163.com/api/search/get?limit=5&s=One+More+Time+Daft+Punk&type=1",
   "body_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
   "status": 200,
   "headers": {
