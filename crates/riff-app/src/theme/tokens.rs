@@ -707,6 +707,8 @@ pub mod local {
   pub const HEADER_MARGIN: f32 = css(16.0);
   /// Gap between the two buttons: 4.5 screen px measured on 04e (no CSS rule found).
   pub const HEADER_GAP: f32 = css(4.8);
+  /// Gap of the "Play", "Shuffle", "Radio" and "..." buttons on the left of the header.
+  pub const LIST_BUTTONS_GAP: f32 = css(8.0);
   /// `.btn-pill-primary` : `height: 40px; padding: 10px 24px; gap: 8px; font-size: 14px x --font-scale` (`styles.css:3303-3316`).
   pub const BUTTON_HEIGHT: f32 = css(40.0);
   pub const BUTTON_TEXT: f32 = css(14.0 * FONT_SCALE);
@@ -907,11 +909,6 @@ pub mod playlist_detail {
   pub const ACTIONS_HEIGHT: f32 = css(44.0);
   /// Gap measured on 07: the button row is 2 px lower than the computed layout.
   pub const ACTIONS_EXTRA: f32 = css(1.9);
-  /// `#btn-play-playlist-shuffle`: `height: 40px; padding: 0 22px` inline (`index.html:737`), 16 px icon.
-  pub const PLAY_PADDING_X: f32 = css(22.0);
-  pub const PLAY_ICON: f32 = 16.0;
-  /// `.btn-outline-pill svg` : 18 px (`index.html:741`).
-  pub const PILL_ICON: f32 = 18.0;
   /// `.playlist-actions #btn-delete-playlist` : 44 px, rond (`styles.css:5169-5192`).
   pub const DELETE_SIZE: f32 = css(44.0);
   pub const DELETE_ICON: f32 = 18.0;
@@ -1000,9 +997,14 @@ pub mod album_detail {
   pub const SIDE_RADIUS: f32 = css(24.0);
   pub const SIDE_SHARE: f32 = 0.72;
 
-  /// Measured column height (460 screen px on `08-album.png`, title on two lines): only used to know whether the
-  /// page overflows and shows the scrollbar.
-  pub const SIDE_HEIGHT_ESTIMATE: f32 = css(487.0);
+  /// Column height (460 screen px on `08-album.png`, title on two lines, plus the two lines of list buttons):
+  /// only used to know whether the page overflows and shows the scrollbar.
+  pub const SIDE_HEIGHT_ESTIMATE: f32 = css(589.0);
+  /// Gap of the "Play", "Shuffle", "Radio" and "..." buttons of the column.
+  pub const ACTIONS_GAP: f32 = css(8.0);
+  /// Page height the column keeps for what is around the cover, and the smallest cover in a low window.
+  pub const COVER_ROOM: f32 = css(400.0);
+  pub const COVER_MIN: f32 = css(120.0);
 
   /// `#album-detail-cover img`: `border-radius: 20px` (`styles.css:8560-8567`), like the flat fill and the mosaic
   /// `.sp-grid-cover` (`gap: 3px; padding: 3px`, 8 px images, `app.js:9594-9604`).
@@ -1086,15 +1088,13 @@ pub mod artist {
   pub const INFO_LEFT: f32 = css(32.0);
   pub const INFO_BOTTOM: f32 = css(32.0);
 
-  /// `.artist-action-buttons`: `gap: 8px; margin-bottom: 12px`; 36 px buttons, `padding: 0 16px`, `13px` (`index.html:799`).
+  /// `.artist-action-buttons`: `gap: 8px; margin-bottom: 12px`; `padding: 0 16px`, `13px` (`index.html:799`). The
+  /// buttons are 40 px, the height of the list buttons beside them.
   pub const ACTIONS_GAP: f32 = css(8.0);
   pub const ACTIONS_MARGIN: f32 = css(12.0);
-  pub const ACTION_HEIGHT: f32 = css(36.0);
+  pub const ACTION_HEIGHT: f32 = css(40.0);
   pub const ACTION_PADDING_X: f32 = css(16.0);
   pub const ACTION_TEXT: f32 = css(13.0);
-  /// "Block" color and "Blocked" background at 15 % (`index.html:801`, `styles.css:10464`).
-  pub const BLOCK_RED: [u8; 3] = [0xff, 0xb4, 0xab];
-  pub const BLOCKED_SHARE: f32 = 0.15;
 
   /// `.artist-title`: `clamp(48px, 6vw, 72px)`, weight 800 (Google Sans 800 is not embedded: 700), `line-height: 1`.
   pub const TITLE_MIN: f32 = css(48.0);

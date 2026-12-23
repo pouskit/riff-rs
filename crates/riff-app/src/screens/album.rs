@@ -5,7 +5,7 @@
 //! [`tokens::album_detail`].
 
 use super::chrome::{tip, tips};
-use super::common::{main_page, track_row};
+use super::common::{list_actions, main_page, track_row};
 use super::home::{Roles, g_spinner, icon_pill, loaded};
 use crate::app::{App, Message};
 use crate::images::{ImageKey, SIZE_HERO};
@@ -14,7 +14,7 @@ use crate::theme::tokens;
 use crate::theme::tokens::album_detail as metrics;
 use crate::theme::tokens::home as page;
 use crate::theme::{fonts, icons};
-use crate::ui::{ListId, UiMessage};
+use crate::ui::{ListId, ListRef, UiMessage};
 use crate::user_data::SavedAlbum;
 use crate::widgets::button::outline;
 use crate::widgets::focus::focusable;
@@ -223,10 +223,14 @@ fn mix_feedback<'a>(app: &App, roles: Roles) -> Element<'a, Message> {
 }
 
 /// `.album-side`: `surface-container` background at 72 % over the blurred background, 24 px corners.
-fn side<'a>(app: &'a App, roles: Roles, window_width: f32) -> Element<'a, Message> {
+fn side<'a>(
+  app: &'a App,
+  roles: Roles,
+  window_width: f32,
+  cover_side: f32,
+) -> Element<'a, Message> {
   let view = &app.ui.album;
   let album = &view.album;
-  let inner = metrics::SIDE_WIDTH - 2.0 * metrics::SIDE_PADDING;
   let count = if view.tracks.is_empty() {
     album.track_count.unwrap_or(0.0) as usize
   } else {
@@ -248,13 +252,22 @@ fn side<'a>(app: &'a App, roles: Roles, window_width: f32) -> Element<'a, Messag
     .color(roles.variant)
     .line_height(LineHeight::Relative(metrics::META_LINE));
   let mut body = column![
-    cover(app, roles, inner),
+    container(cover(app, roles, cover_side)).center_x(Fill),
     title,
     artist_line(roles, album.artist.as_deref().unwrap_or(""), view.is_mix()),
     meta,
   ]
   .spacing(metrics::SIDE_GAP)
   .width(Fill);
+  let ready = !view.loading && !view.tracks.is_empty();
+  let actions = list_actions(
+    app,
+    roles,
+    ListRef::Album(Box::new(album.clone())),
+    ready,
+    Vec::new(),
+  );
+  body = body.push(actions.spacing(metrics::ACTIONS_GAP).wrap());
   if view.is_mix() {
     if album
       .id
@@ -336,8 +349,16 @@ pub fn list_top() -> f32 {
   page::MAIN_TOP + metrics::BACK_SIZE + metrics::BACK_MARGIN + metrics::LAYOUT_PADDING_TOP
 }
 
+/// Width of the side column inside its padding.
+const SIDE_INNER: f32 = metrics::SIDE_WIDTH - 2.0 * metrics::SIDE_PADDING;
+
+/// Side of the cover: the column width, less in a low page so that the list buttons under it stay in view.
+fn cover_side(page_height: f32) -> f32 {
+  (page_height - metrics::COVER_ROOM).clamp(metrics::COVER_MIN, SIDE_INNER)
+}
+
 /// Approximate content height, to know whether the scrollbar takes its place.
-fn content_height(app: &App) -> f32 {
+fn content_height(app: &App, cover_side: f32) -> f32 {
   let list = if app.ui.album.loading || app.ui.album.error.is_some() {
     2.0 * metrics::LOADER_PADDING_Y + metrics::LOADER_SIZE
   } else {
@@ -347,7 +368,7 @@ fn content_height(app: &App) -> f32 {
     + metrics::BACK_SIZE
     + metrics::BACK_MARGIN
     + metrics::LAYOUT_PADDING_TOP
-    + list.max(metrics::SIDE_HEIGHT_ESTIMATE)
+    + list.max(metrics::SIDE_HEIGHT_ESTIMATE - SIDE_INNER + cover_side)
     + metrics::LAYOUT_PADDING_BOTTOM
     + metrics::PAGE_BOTTOM_EXTRA
     + page::MAIN_BOTTOM
@@ -358,10 +379,14 @@ pub fn view(app: &App) -> Element<'_, Message> {
   let roles = Roles::of(app);
   let window_width = app.window.size.unwrap_or(crate::app::DEFAULT_WINDOW).width;
   responsive(move |size| {
+    let cover_side = cover_side(size.height);
     let layout = container(
-      row![side(app, roles, window_width), tracks(app, roles)]
-        .spacing(metrics::LAYOUT_GAP)
-        .align_y(Vertical::Top),
+      row![
+        side(app, roles, window_width, cover_side),
+        tracks(app, roles)
+      ]
+      .spacing(metrics::LAYOUT_GAP)
+      .align_y(Vertical::Top),
     )
     .padding(Padding {
       top: metrics::LAYOUT_PADDING_TOP,
@@ -390,7 +415,7 @@ pub fn view(app: &App) -> Element<'_, Message> {
       roles,
       body.into(),
       PAGE_ID,
-      content_height(app) > size.height,
+      content_height(app, cover_side) > size.height,
     )
     .on_scroll(|viewport| {
       Message::Ui(UiMessage::AlbumScrolled(
@@ -439,6 +464,14 @@ mod tests {
       meta_line(&album(Some("Single"), None), 2),
       "Single · 2 tracks"
     );
+  }
+
+  /// Page of 891 px in a 1920 x 1080 window, of 531 px in a 1280 x 720 one.
+  #[test]
+  fn the_cover_shrinks_only_in_a_low_window() {
+    assert!((cover_side(891.0) - SIDE_INNER).abs() < 1e-4);
+    assert!(cover_side(531.0) < tokens::css(170.0));
+    assert!((cover_side(200.0) - metrics::COVER_MIN).abs() < 1e-4);
   }
 
   #[test]

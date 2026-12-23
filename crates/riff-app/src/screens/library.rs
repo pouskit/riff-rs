@@ -3,7 +3,7 @@
 //! subtitle hidden by `styles.css:1483`), search field, album row, then the list of tracks or
 //! the empty message. The page scrolls as one block. See [`tokens::local`].
 
-use super::common::{main_page, track_row};
+use super::common::{list_actions, main_page, track_row};
 use super::home::{Roles, primary_pill_style};
 use super::search::{AlbumCard, album_card, albums_strip};
 use super::window_frame::overlay;
@@ -13,8 +13,8 @@ use crate::theme::tokens::local as metrics;
 use crate::theme::tokens::search_results as card;
 use crate::theme::tokens::track_row::PITCH;
 use crate::theme::{fonts, icons, tokens};
-use crate::ui::{CardGrid, ListId, UiMessage};
-use crate::user_data::Track;
+use crate::ui::{CardGrid, ListId, ListRef, UiMessage};
+use crate::user_data::{SavedAlbum, Track};
 use crate::widgets::button::outline;
 use crate::widgets::focus::focusable;
 use iced::alignment::{Horizontal, Vertical};
@@ -271,6 +271,14 @@ fn albums_row<'a>(app: &'a App, roles: Roles) -> Option<Element<'a, Message>> {
               hovered: hovered == Some(index),
               inset: (card::ROW_PADDING_TOP, card::ROW_PADDING_BOTTOM),
               open: ui(UiMessage::OpenLocalAlbum(name.clone())),
+              list: ListRef::Album(Box::new(SavedAlbum {
+                id: Some(format!("local_alb_{name}")),
+                title: Some(name.clone()),
+                artist: Some(artist.clone()).filter(|artist| !artist.is_empty()),
+                cover: cover.clone(),
+                kind: Some("Local Album".to_string()),
+                ..SavedAlbum::default()
+              })),
               enter: ui(UiMessage::CardHover(CardGrid::Local, index, true)),
               exit: ui(UiMessage::CardHover(CardGrid::Local, index, false)),
             },
@@ -333,8 +341,10 @@ pub fn view(app: &App) -> Element<'_, Message> {
     let total = app.data.local_files.len();
     let shown = app.list_len(ListId::Local);
     let albums = albums_row(app, roles);
+    let actions = list_actions(app, roles, ListRef::Local, shown > 0, Vec::new());
     let mut page = Column::new().width(Fill).push(
       row![
+        actions.spacing(metrics::LIST_BUTTONS_GAP),
         space().width(Fill),
         add_files(app, roles),
         add_folder(app, roles)

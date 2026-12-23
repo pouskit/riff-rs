@@ -1,0 +1,355 @@
+//! Play, shuffle, queue, radio and the menu of a whole list: album, playlist, liked tracks, local files,
+//! history and artist.
+
+use crate::app::{App, Effect, Message};
+use crate::library::{self, FAVORITES_SCOPE};
+use crate::screens::Screen;
+use crate::theme::icons;
+use crate::ui::{ListCommand, ListId, ListRef, ReplyTag, UiMessage};
+use crate::update::{album_payload, album_tracks_request, now_ms, toast_effect, toast_effect_kind};
+use crate::user_data::{SavedAlbum, Track};
+use crate::widgets::menu::{Menu, MenuItem};
+use crate::widgets::toast::ToastKind;
+use iced::Point;
+use serde_json::Value;
+
+/// Name of the playlist and of the file when exporting liked tracks.
+const FAVORITES_EXPORT_NAME: &str = "Liked Songs";
+
+fn is_mix(album: &SavedAlbum) -> bool {
+  album.kind.as_deref() == Some("Daily Mix")
+}
+
+fn is_local(album: &SavedAlbum) -> bool {
+  album.kind.as_deref() == Some("Local Album")
+}
+
+fn same_album(a: &SavedAlbum, b: &SavedAlbum) -> bool {
+  match (a.id.as_deref(), b.id.as_deref()) {
+    (Some(left), Some(right)) if !left.is_empty() && !right.is_empty() => left == right,
+    _ => a.title == b.title && a.artist == b.artist,
+  }
+}
+
+/// Queue scope of an album: its id, or its title and artist. A mix keeps the one of its card.
+fn album_scope(album: &SavedAlbum) -> String {
+  let kind = if is_mix(album) { "mix" } else { "album" };
+  match album.id.as_deref().filter(|id| !id.is_empty()) {
+    Some(id) => format!("{kind}:{id}"),
+    None => format!(
+      "{kind}:{}:{}",
+      album.title.as_deref().unwrap_or(""),
+      album.artist.as_deref().unwrap_or("")
+    ),
+  }
+}
+
+impl App {
+  /// A button or a menu entry of a whole list. An album that is not open is asked for its tracks first.
+  pub(crate) fn list_command(&mut self, list: ListRef, command: ListCommand) -> Vec<Effect> {
+    if command == ListCommand::Radio
+      && let Some(refused) = self.jam_unavailable()
+    {
+      return refused;
+    }
+    let mut effects = Vec::new();
+    match (&list, command) {
+      (ListRef::Album(album), ListCommand::Save) => {
+        let liked = self.data.toggle_saved_album(album) && self.data.like_album_tracks;
+        effects.push(self.data_changed());
+        if !liked {
+          return effects;
+        }
+      }
+      (_, ListCommand::Save) => return effects,
+      (ListRef::Playlist(_) | ListRef::Liked, ListCommand::Export) => {
+        return self.export_list(&list, &[]);
+      }
+      _ => {}
+    }
+    let ticket = command.starts().then(|| {
+      self.ui.list_ticket += 1;
+      (self.ui.list_ticket, self.player.track_gen)
+    });
+    if let Some(tracks) = self.list_tracks(&list) {
+      effects.extend(self.run_list(&list, command, tracks));
+    } else if let ListRef::Album(album) = &list {
+      let tag = ReplyTag::ListTracks {
+        list: Box::new(list.clone()),
+        command,
+        ticket,
+      };
+      effects.push(album_tracks_request(tag, album));
+    }
+    effects
+  }
+
+  /// The tracks asked for by [`App::list_command`]. A command that starts something is forgotten if another one
+  /// was given or another track was started meanwhile.
+  pub(crate) fn list_reply(
+    &mut self,
+    list: ListRef,
+    command: ListCommand,
+    ticket: Option<(u64, u64)>,
+    result: Result<Value, String>,
+  ) -> Vec<Effect> {
+    if ticket.is_some_and(|ticket| ticket != (self.ui.list_ticket, self.player.track_gen)) {
+      return Vec::new();
+    }
+    let ListRef::Album(album) = &list else {
+      return Vec::new();
+    };
+    let Ok(value) = album_payload(result) else {
+      return vec![toast_effect_kind(
+        "Failed to load album tracks",
+        ToastKind::Error,
+      )];
+    };
+    let tracks = self.album_tracks_from(&value, &mut (**album).clone());
+    self.run_list(&list, command, tracks)
+  }
+
+  /// Tracks of a list, in displayed order. `None`: an album whose tracks only the core knows.
+  fn list_tracks(&self, list: &ListRef) -> Option<Vec<Track>> {
+    Some(match list {
+      ListRef::Album(album) => return self.known_album_tracks(album),
+      ListRef::Playlist(id) => self.playlist_queue(id),
+      ListRef::Liked => self.list_as_queue(ListId::Favorites),
+      ListRef::Local => self.list_as_queue(ListId::Local),
+      ListRef::History => self.list_as_queue(ListId::History),
+      ListRef::Artist(name) if self.ui.artist.name == *name => self.list_as_queue(ListId::Artist),
+      ListRef::Artist(_) => Vec::new(),
+    })
+  }
+
+  fn known_album_tracks(&self, album: &SavedAlbum) -> Option<Vec<Track>> {
+    let view = &self.ui.album;
+    if self.screen == Screen::Album
+      && !view.tracks.is_empty()
+      && !view.loading
+      && same_album(&view.album, album)
+    {
+      return Some(view.tracks.clone());
+    }
+    if is_mix(album) {
+      let count = self
+        .data
+        .daily_mixes
+        .as_ref()
+        .map_or(0, |mixes| mixes.mixes.len());
+      return Some(
+        (0..count)
+          .filter_map(|index| self.mix_album(index))
+          .find(|(mix, ..)| mix.id == album.id)
+          .map_or_else(Vec::new, |(_, tracks, _)| tracks),
+      );
+    }
+    is_local(album).then(|| self.local_album(album.title.as_deref().unwrap_or("")).1)
+  }
+
+  fn run_list(
+    &mut self,
+    list: &ListRef,
+    command: ListCommand,
+    mut tracks: Vec<Track>,
+  ) -> Vec<Effect> {
+    match command {
+      ListCommand::Save => {
+        let ListRef::Album(album) = list else {
+          return Vec::new();
+        };
+        // Removed again before the tracks came: nothing to like.
+        if !self.data.is_album_saved(album) {
+          return Vec::new();
+        }
+        self.data.add_favorites(&tracks, now_ms());
+        return vec![self.data_changed()];
+      }
+      ListCommand::Export => return self.export_list(list, &tracks),
+      _ => {}
+    }
+    if tracks.is_empty() {
+      return vec![toast_effect("No tracks to show")];
+    }
+    if command == ListCommand::DownloadAll {
+      return self.download_list(list, tracks);
+    }
+    if tracks.iter().all(|track| self.data.is_blocked(track)) {
+      return vec![toast_effect("All these tracks are blocked")];
+    }
+    match command {
+      ListCommand::Play => self.play_list_of(list, tracks, false),
+      ListCommand::Shuffle => self.play_list_of(list, tracks, true),
+      ListCommand::PlayNext | ListCommand::AddToQueue => {
+        let next = command == ListCommand::PlayNext;
+        tracks.retain(|track| !self.data.is_blocked(track));
+        if self.jam.is_some() {
+          self.jam_add(tracks, next)
+        } else {
+          self.queue_by_hand(tracks, next)
+        }
+      }
+      ListCommand::Radio => {
+        tracks.retain(|track| !self.data.is_blocked(track));
+        let seed = match list {
+          ListRef::Album(_) | ListRef::Artist(_) => 0,
+          _ => self.player.random_below(tracks.len()),
+        };
+        self.start_track_radio(tracks.swap_remove(seed))
+      }
+      ListCommand::Save | ListCommand::DownloadAll | ListCommand::Export => Vec::new(),
+    }
+  }
+
+  fn play_list_of(&mut self, list: &ListRef, tracks: Vec<Track>, shuffle: bool) -> Vec<Effect> {
+    let scope = match list {
+      ListRef::Album(album) => album_scope(album),
+      ListRef::Playlist(id) => format!("pl:{id}"),
+      ListRef::Liked => FAVORITES_SCOPE.to_string(),
+      ListRef::Local => "local".to_string(),
+      ListRef::History => "history".to_string(),
+      ListRef::Artist(name) => format!("artist:{name}"),
+    };
+    let mut effects = Vec::new();
+    // These two remember their shuffle for the rows clicked in them later.
+    if matches!(list, ListRef::Playlist(_) | ListRef::Liked)
+      && self.data.shuffle_on(&scope) != shuffle
+    {
+      self.data.set_shuffle_scope(&scope, shuffle);
+      effects.push(self.data_changed());
+    }
+    effects.extend(self.play_all(tracks, scope, shuffle));
+    effects
+  }
+
+  fn download_list(&mut self, list: &ListRef, tracks: Vec<Track>) -> Vec<Effect> {
+    let name = match list {
+      ListRef::Album(album) => album.title.clone(),
+      ListRef::Playlist(id) => self
+        .data
+        .playlist(id)
+        .and_then(|playlist| playlist.name.clone()),
+      ListRef::Liked => Some(self.liked_title()),
+      ListRef::Artist(name) => Some(name.clone()),
+      ListRef::Local | ListRef::History => None,
+    }
+    .unwrap_or_else(|| self.i18n.t("Playlist"));
+    let empty = if *list == ListRef::Liked {
+      "No remote tracks to download in liked songs"
+    } else {
+      "No remote tracks to download in this playlist"
+    };
+    self.open_download_batch(name, tracks, empty)
+  }
+
+  /// JSON file of a playlist, of the liked tracks or of an album, whose tracks are `album_tracks`.
+  fn export_list(&mut self, list: &ListRef, album_tracks: &[Track]) -> Vec<Effect> {
+    let exported_at = jiff::Timestamp::now()
+      .strftime("%Y-%m-%dT%H:%M:%S%.3fZ")
+      .to_string();
+    let (name, content) = match list {
+      ListRef::Playlist(id) => {
+        let Some(playlist) = self.data.playlist(id) else {
+          return Vec::new();
+        };
+        (
+          playlist.name.as_deref().unwrap_or("playlist"),
+          library::playlist_export(playlist, &exported_at),
+        )
+      }
+      ListRef::Liked => {
+        let name = self
+          .data
+          .liked_custom_name()
+          .unwrap_or(FAVORITES_EXPORT_NAME);
+        let description = self.data.liked_description.as_deref().unwrap_or("");
+        (
+          name,
+          library::tracks_export(name, description, &self.data.favorites, &exported_at),
+        )
+      }
+      ListRef::Album(album) => {
+        let name = album.title.as_deref().unwrap_or("album");
+        (
+          name,
+          library::tracks_export(name, "", album_tracks, &exported_at),
+        )
+      }
+      ListRef::Local | ListRef::History | ListRef::Artist(_) => return Vec::new(),
+    };
+    vec![Effect::ExportPlaylist {
+      name: format!("{}.json", library::safe_file_name(name)),
+      content: serde_json::to_string_pretty(&content).unwrap_or_default(),
+    }]
+  }
+
+  /// Context menu of a list, the same from a card, a sidebar row or the "..." button of its page.
+  pub(crate) fn list_menu(&mut self, list: ListRef, position: Point) -> Vec<Effect> {
+    let item = |label: &str, icon: &'static str, command: ListCommand| {
+      MenuItem::new(
+        self.i18n.t(label),
+        Message::Ui(UiMessage::List(Box::new(list.clone()), command)),
+      )
+      .icon(icon)
+    };
+    let mut items = vec![
+      item("Play", icons::PL_PLAY, ListCommand::Play),
+      item("Shuffle", icons::SHUFFLE, ListCommand::Shuffle),
+      item("Play next", icons::NEXT, ListCommand::PlayNext),
+      item("Add to queue", icons::CTX_QUEUE, ListCommand::AddToQueue),
+      item("Start radio", icons::RADIO, ListCommand::Radio),
+    ];
+    if let ListRef::Album(album) = &list
+      && self.settings.show_albums
+      && !is_mix(album)
+    {
+      let saved = self.data.is_album_saved(album);
+      let (label, icon) = if saved {
+        ("Remove album", icons::CTX_FAV_FILLED)
+      } else {
+        ("Save album", icons::CTX_FAV)
+      };
+      items.push(item(label, icon, ListCommand::Save).active(saved));
+    }
+    let downloadable = match &list {
+      ListRef::Album(album) => !is_local(album),
+      ListRef::Playlist(_) | ListRef::Liked => true,
+      ListRef::Local | ListRef::History | ListRef::Artist(_) => false,
+    };
+    if downloadable {
+      items.push(item(
+        "Download all",
+        icons::CTX_DOWNLOAD,
+        ListCommand::DownloadAll,
+      ));
+    }
+    if matches!(
+      list,
+      ListRef::Album(_) | ListRef::Playlist(_) | ListRef::Liked
+    ) {
+      items.push(item(
+        "Export as JSON",
+        icons::PL_EXPORT,
+        ListCommand::Export,
+      ));
+    }
+    if let ListRef::Artist(name) = &list {
+      let label = if self.data.is_artist_blocked(name) {
+        "Unblock artist"
+      } else {
+        "Block artist"
+      };
+      items.push(
+        MenuItem::new(self.i18n.t(label), Message::Ui(UiMessage::ArtistBlock))
+          .icon(icons::CTX_BLOCK_ARTIST)
+          .danger()
+          .divider_before(),
+      );
+    }
+    self.update(Message::OpenMenu(Box::new(Menu { position, items })))
+  }
+}
+
+#[cfg(test)]
+#[path = "list_actions_tests.rs"]
+mod tests;

@@ -1,16 +1,19 @@
 //! Common screen elements: covers, cards, track rows.
 
 use super::chrome::{tip, tips};
-use super::home::{Roles, blend, explicit_badge, row_icon_pill};
+use super::home::{Roles, blend, explicit_badge, primary_pill_style, row_icon_pill};
+use super::library::outline_style;
 use super::right_panel::ellipsize;
 use crate::app::{App, Message};
 use crate::images::{ImageKey, SIZE_CARD, SIZE_HERO, SIZE_ROW};
 use crate::library::{ArtistToken, format_duration, split_artist_tokens, split_artists};
 use crate::motion::ControlKey;
 use crate::theme::tokens::artist;
+use crate::theme::tokens::local as pills;
 use crate::theme::tokens::track_row as metrics;
 use crate::theme::{fonts, icons, tokens};
-use crate::ui::{ListId, ROW_HEIGHT, TrackCommand, UiMessage};
+use crate::ui::{ListCommand, ListId, ListRef, ROW_HEIGHT, TrackCommand, UiMessage};
+use crate::ui_ids::named;
 use crate::user_data::{Playlist, SavedAlbum, SortMode, Track};
 use crate::widgets::button::{text_style, tonal_style};
 use crate::widgets::focus::focusable;
@@ -221,6 +224,114 @@ fn card_body<'a>(app: &App, card: Card) -> (iced::widget::Button<'a, Message>, M
   )
 }
 
+/// Opacity of a list button with nothing to act on.
+const DIMMED: f32 = 0.38;
+
+/// A button of [`list_actions`]; without message, dimmed.
+fn action_pill<'a>(
+  app: &App,
+  roles: Roles,
+  label: String,
+  glyph: &'static str,
+  primary: bool,
+  message: Option<Message>,
+) -> Element<'a, Message> {
+  let highlighted = primary && app.settings.highlight_buttons;
+  let key_label = label.clone();
+  let content = row![
+    icons::glyph_px(glyph, pills::BUTTON_ICON),
+    text(label)
+      .size(pills::BUTTON_TEXT)
+      .font(fonts::MEDIUM)
+      .wrapping(Wrapping::None),
+  ]
+  .spacing(pills::BUTTON_GAP)
+  .align_y(Vertical::Center);
+  let side = if primary {
+    pills::PRIMARY_PADDING_X
+  } else {
+    pills::OUTLINE_PADDING_X
+  };
+  let filled = primary_pill_style(roles);
+  let outlined = outline_style(roles);
+  let widget = button(container(content).height(Fill).align_y(Vertical::Center))
+    .padding(iced::Padding::ZERO.left(side).right(side))
+    .height(pills::BUTTON_HEIGHT)
+    .on_press_maybe(message.clone())
+    .style(move |theme: &Theme, status| {
+      let mut style = if highlighted {
+        filled(theme, status)
+      } else {
+        outlined(theme, status)
+      };
+      if status == button::Status::Disabled {
+        style.background = style.background.map(|fill| fill.scale_alpha(DIMMED));
+        style.text_color = style.text_color.scale_alpha(DIMMED);
+      }
+      style
+    });
+  let radius = tokens::css(18.0);
+  let ink = if highlighted {
+    roles.on_primary
+  } else {
+    roles.variant
+  };
+  match message {
+    Some(message) => focusable(widget)
+      .ripple(&key_label, ink, radius)
+      .on_activate(Some(message))
+      .radius(radius)
+      .into(),
+    None => widget.into(),
+  }
+}
+
+/// Right click, Menu key or "..." button of a whole list.
+pub(super) fn list_context(list: ListRef) -> impl Fn(Point) -> Message + Clone {
+  move |position| Message::Ui(UiMessage::ListMenu(Box::new(list.clone()), position))
+}
+
+/// "Play", "Shuffle", "Radio" and "..." of a whole list, with the other buttons of the page (`more`) before "...".
+/// Not `ready` (empty or loading), the first three are dimmed; the menu stays.
+pub(super) fn list_actions<'a>(
+  app: &App,
+  roles: Roles,
+  list: ListRef,
+  ready: bool,
+  more: Vec<Element<'a, Message>>,
+) -> Row<'a, Message> {
+  let action = |label: &str, glyph, primary, command| {
+    let message = ready.then(|| Message::Ui(UiMessage::List(Box::new(list.clone()), command)));
+    action_pill(app, roles, app.i18n.t(label), glyph, primary, message)
+  };
+  let mut buttons = Row::new()
+    .align_y(Vertical::Center)
+    .push(action("Play", icons::PL_PLAY, true, ListCommand::Play))
+    .push(action(
+      "Shuffle",
+      icons::SHUFFLE,
+      false,
+      ListCommand::Shuffle,
+    ))
+    .push(action("Radio", icons::RADIO, false, ListCommand::Radio))
+    .extend(more);
+  let menu = list_context(list);
+  let side = pills::BUTTON_HEIGHT;
+  // `on_press` only gives the button its hover: the focus wrapper takes the click, with its position.
+  let dots = button(container(icons::glyph_px(icons::MORE, pills::BUTTON_ICON)).center(Fill))
+    .padding(0)
+    .width(side)
+    .height(side)
+    .style(outline_style(roles))
+    .on_press(menu(Point::ORIGIN));
+  let dots = focusable(dots)
+    .on_left_press(menu.clone())
+    .on_context(menu)
+    .radius(side / 2.0);
+  buttons = buttons.push(tip(named("list-more", dots), app.i18n.t("More options")));
+  buttons
+}
+
 /// Carte d'album, d'artiste ou de piste.
 pub fn card<'a>(app: &App, card: Card) -> Element<'a, Message> {
   let (entry, message) = card_body(app, card);
@@ -280,7 +391,7 @@ pub fn album_grid<'a>(
     .into_iter()
     .filter(|part| !part.is_empty())
     .collect();
-    card(
+    card_with_context(
       app,
       Card {
         cover: album.cover.clone(),
@@ -289,6 +400,7 @@ pub fn album_grid<'a>(
         round: false,
         message: open(index),
       },
+      list_context(ListRef::Album(Box::new(album.clone()))),
     )
   });
   wrap_cards(cards.collect())
