@@ -731,6 +731,7 @@ mod tests {
 
   #[test]
   fn a_long_title_is_cut_with_an_ellipsis_that_fits() {
+    fonts::load_for_tests();
     let font = fonts::MEDIUM;
     let long = "Instant Crush (feat. Julian Casablancas) et encore beaucoup plus de texte";
     let max = 200.0;
@@ -742,6 +743,7 @@ mod tests {
 
   #[test]
   fn ellipsize_ignores_the_fraction_of_the_limit_and_fits_it() {
+    fonts::load_for_tests();
     let font = fonts::MEDIUM;
     let long = "Instant Crush (feat. Julian Casablancas) et encore beaucoup plus de texte";
     let base = ellipsize(long, 19.0, font, 100.0);

@@ -35,16 +35,17 @@ Riff has no servers of its own. It contacts the services below only in the cases
 `yt-dlp` and ffmpeg also generate their own network traffic outside this list: `yt-dlp` contacts playback sites (YouTube, SoundCloud, etc.) to resolve and download streams. Riff only passes URLs accepted by its service filter; a redirect chosen by the target site is not filtered.
 
 ## Runtime-downloaded tools
-`yt-dlp` and ffmpeg are not distributed with Riff. They are downloaded into the `bin` folder of the data directory when you click "Download" (Settings, "Required tools"), only if Riff does not already find them (`RIFF_YTDLP` or `RIFF_FFMPEG` env var, data `bin` directory, executable directory, or `PATH`).
+`yt-dlp` and ffmpeg are not distributed with Riff, and playing music does not need them. Nothing is downloaded at launch. An action that needs a missing tool opens a window: a download (yt-dlp and ffmpeg), the trim waveform (both), importing a YouTube or SoundCloud link and testing the proxy (yt-dlp), and, once per session, a track that cannot be played without yt-dlp. The tools are downloaded into the `bin` folder of the data directory when you click "Install" there, or "Download" in Settings, "Tools for downloads", and only those Riff does not already find (`RIFF_YTDLP` or `RIFF_FFMPEG` env var, data `bin` directory, executable directory, or `PATH`; on macOS also `/opt/homebrew/bin` and `/usr/local/bin`).
 
 | Tool | Origin | File | Verification |
 |---|---|---|---|
 | `yt-dlp` | `https://github.com/yt-dlp/yt-dlp/releases/latest/download/` | `yt-dlp.exe` (Windows x64), `yt-dlp_arm64.exe`, `yt-dlp_x86.exe`, `yt-dlp_macos`, `yt-dlp_linux`, `yt-dlp_linux_aarch64` depending on OS | File SHA-256 compared against `SHA2-256SUMS` published at the same location |
-| ffmpeg and ffprobe | `https://github.com/yt-dlp/FFmpeg-Builds/releases/latest/download/` | `ffmpeg-master-latest-win64-gpl.zip`, `ffmpeg-master-latest-winarm64-gpl.zip`, `ffmpeg-master-latest-linux64-gpl.tar.xz`, `ffmpeg-master-latest-linuxarm64-gpl.tar.xz` (GPL variant) | Archive SHA-256 compared against `checksums.sha256` published at the same location |
+| ffmpeg and ffprobe | `https://github.com/yt-dlp/FFmpeg-Builds/releases/latest/download/` | `ffmpeg-master-latest-win64-gpl-shared.zip`, `ffmpeg-master-latest-winarm64-gpl-shared.zip` (`ffmpeg.exe`, `ffprobe.exe` and the `.dll` files of its `bin` folder are kept), `ffmpeg-master-latest-linux64-gpl.tar.xz`, `ffmpeg-master-latest-linuxarm64-gpl.tar.xz` (GPL variant) | Archive SHA-256 compared against `checksums.sha256` published at the same location |
 
 - A file whose checksum does not match is deleted, nothing is installed, and the error is displayed.
 - The checksum file comes from the same host as the binary: verification protects against a corrupted or truncated download, not a compromised GitHub release.
 - No ffmpeg build for macOS: install ffmpeg yourself (`brew install ffmpeg`).
+- After an install, a small file in `bin` (`.yt-dlp-installed`, `.ffmpeg-installed`) lists what was installed, so that Riff can say when a file was removed, by an antivirus for instance.
 - At most once every 24 h, if `yt-dlp` is the one Riff installed, it is updated via `yt-dlp -U` (`ytdlpAutoUpdate` setting, enabled by default, can be disabled in Settings, Advanced). Integrity verification of that update is handled by `yt-dlp` itself: not audited here.
 
 ### Licenses recorded on 2026-11-22

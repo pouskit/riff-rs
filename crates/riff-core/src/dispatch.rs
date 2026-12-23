@@ -58,7 +58,7 @@ pub async fn call(
     "/api/playlist-import" => playlist::playlist_import(core, params).await,
     "/api/ytm-songs" => takeout::ytm_songs(core, params).await,
     "/api/tools-status" | "/api/tools/status" => tools::tools_status(core).await,
-    "/api/tools-install" | "/api/tools/install" => tools::tools_install(core).await,
+    "/api/tools-install" | "/api/tools/install" => tools::tools_install(core, params).await,
     "/api/proxy-test" => tools::proxy_test(core, method, params).await,
     "/api/local-track" => library::local_track(core, params).await,
     "/api/library-add" => library::library_add(core, params).await,

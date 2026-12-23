@@ -443,6 +443,7 @@ pub enum Effect {
   RemovePlugin(String),
   PickPlugins,
   OpenPluginsFolder,
+  OpenToolsFolder,
   OpenEditorFile(crate::code_editor::EditorTarget),
   SaveEditorFile(crate::code_editor::EditorTarget, String),
   ReadThemeDraft(String),
@@ -721,7 +722,7 @@ impl App {
     }
   }
 
-  fn dispatch(&mut self, message: Message) -> Vec<Effect> {
+  pub(crate) fn dispatch(&mut self, message: Message) -> Vec<Effect> {
     match message {
       Message::WindowOpened { position, size } => {
         if let Some(position) = position {
@@ -3245,7 +3246,10 @@ impl Program {
     } else {
       Subscription::none()
     };
-    let tools_poll = if self.app.ui.manage.tools.installing {
+    // With its window open, a tool installed by hand is seen too.
+    let tools_poll = if self.app.ui.manage.tools.installing
+      || self.app.ui.modal == Some(crate::ui::Modal::Tools)
+    {
       iced::time::every(manage::TOOLS_POLL).map(|_| Message::Manage(ManageMessage::PollTools))
     } else {
       Subscription::none()
@@ -3953,6 +3957,10 @@ fn run(effect: Effect, backend: &Arc<Backend>) -> Task<Message> {
         Message::ThemeEditor(crate::theme_editor::ThemeEditorMessage::Saved(id, saved))
       })
     }
+    Effect::OpenToolsFolder => Task::future(tokio::task::spawn_blocking(|| {
+      riff_core::os::open_folder(&riff_core::services::tools::bin_dir());
+    }))
+    .discard(),
     Effect::OpenPluginsFolder => Task::future(tokio::task::spawn_blocking(|| {
       let dir = crate::plugins::plugins_dir();
       let _ = std::fs::create_dir_all(&dir);

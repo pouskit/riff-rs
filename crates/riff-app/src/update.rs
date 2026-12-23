@@ -818,6 +818,7 @@ impl App {
       return Vec::new();
     };
     self.player.token += 1;
+    self.player.loading = true;
     let last = self.player.resolve_failures as usize >= RESOLVE_RETRY_DELAYS.len();
     vec![self.fresh_effect(&track, start, crossfade, last)]
   }
@@ -1793,7 +1794,9 @@ impl App {
               return effects;
             }
             self.player.resolve_failures = 0;
-            let mut effects = vec![toast_effect_kind(&reason, ToastKind::Error)];
+            let mut effects = self
+              .ask_yt_dlp_to_play(&reason, start)
+              .unwrap_or_else(|| vec![toast_effect_kind(&reason, ToastKind::Error)]);
             effects.extend(self.jam_resolve_failed());
             effects
           }
@@ -2886,6 +2889,11 @@ impl App {
   }
 
   fn close_modal(&mut self) -> Vec<Effect> {
+    // The waiting action is dropped; a running install goes on.
+    if self.ui.modal == Some(Modal::Tools) {
+      let back = self.ui.manage.tools.ask.take().and_then(|ask| ask.back);
+      return self.leave_tools_window(back);
+    }
     // `closeConnected`: the audio card stays shown for 200 ms (`connectedCollapse`).
     if self.overlay_motion.enabled && self.ui.modal == Some(Modal::Audio) {
       self.now = std::time::Instant::now();
@@ -3581,14 +3589,14 @@ Platform: {}
       UiMessage::NetworkStatus(online) => {
         let returned = online && self.ui.home.offline;
         self.ui.home.offline = !online;
+        let mut effects = self.tools_network_known(online);
         if returned && self.ui.home.started {
           let home = &mut self.ui.home;
           home.reload =
             home.wave_loading || home.trending_loading || home.mixes_busy || home.songs_busy;
-          self.home_loads()
-        } else {
-          Vec::new()
+          effects.extend(self.home_loads());
         }
+        effects
       }
       UiMessage::HomeHover(row, index, entered) => {
         self.now = std::time::Instant::now();

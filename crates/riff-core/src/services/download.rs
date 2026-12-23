@@ -4,6 +4,7 @@ use super::soundcloud::normalize_soundcloud_url;
 use super::stream::{
   YT_EXTRACTOR_ARGS, find_video, invalidate_downloads_index, sanitize_filename, search_page,
 };
+use super::tools::{Tool, note_launch};
 use super::ytdlp::{TreeKill, allowed_target, execute_yt_dlp};
 use super::*;
 use crate::core::DownloadOutcome;
@@ -432,7 +433,7 @@ fn cover_embed_args(
 }
 
 // The process is killed if the future is dropped (client gone).
-async fn run_ffmpeg(bin: &Path, args: &[String]) -> Result<(), String> {
+async fn run_ffmpeg(core: Option<&Core>, bin: &Path, args: &[String]) -> Result<(), String> {
   let mut cmd = Command::new(bin);
   cmd
     .args(args)
@@ -444,7 +445,11 @@ async fn run_ffmpeg(bin: &Path, args: &[String]) -> Result<(), String> {
   cmd.kill_on_drop(true);
   #[cfg(windows)]
   cmd.creation_flags(0x0800_0000);
-  let child = cmd.spawn().map_err(|e| e.to_string())?;
+  let spawned = cmd.spawn();
+  if let Some(core) = core {
+    note_launch(core, Tool::Ffmpeg, spawned.is_ok());
+  }
+  let child = spawned.map_err(|e| e.to_string())?;
   let mut tree_kill = TreeKill(child.id());
   let out = child.wait_with_output().await;
   tree_kill.disarm();
@@ -600,7 +605,7 @@ async fn perform_download(core: &Core, r: &DownloadReq) -> (u16, Value) {
       copy_audio: same_format(&cached, &r.ext),
       out: &produced,
     });
-    if run_ffmpeg(&ffmpeg, &args).await.is_ok()
+    if run_ffmpeg(Some(core), &ffmpeg, &args).await.is_ok()
       && let Ok(body) = finish(made)
     {
       return (200, body);
@@ -717,7 +722,7 @@ async fn perform_download(core: &Core, r: &DownloadReq) -> (u16, Value) {
       meta_artist,
       &with_cover,
     );
-    if run_ffmpeg(&ffmpeg, &args).await.is_ok() {
+    if run_ffmpeg(Some(core), &ffmpeg, &args).await.is_ok() {
       let _ = fs::rename(&with_cover, &produced);
     }
   }
@@ -1001,7 +1006,7 @@ pub async fn encode_file(core: &Core, request: &EncodeFile) -> Result<Encoded, S
       && !(trimmed && matches!(ext.as_str(), "wav" | "flac")),
     out: &produced,
   });
-  let done = run_ffmpeg(&ffmpeg, &args)
+  let done = run_ffmpeg(Some(core), &ffmpeg, &args)
     .await
     .and_then(|()| publish(made, &out_path));
   match done {

@@ -1,7 +1,8 @@
 use super::ytdlp::execute_yt_dlp;
 use super::*;
 use sha2::Sha256;
-use std::io::Write;
+use std::collections::VecDeque;
+use std::io::{Read, Write};
 use tokio::net::TcpStream;
 use tokio::process::Command;
 
@@ -10,6 +11,80 @@ const UA: &str = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) Riff/43.1";
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 const UPDATE_STAMP: &str = ".ytdlp-update-stamp";
 
+/// A program Riff can download into `<data>/bin`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Tool {
+  YtDlp,
+  Ffmpeg,
+}
+
+impl Tool {
+  pub const ALL: [Self; 2] = [Self::YtDlp, Self::Ffmpeg];
+
+  #[must_use]
+  pub const fn name(self) -> &'static str {
+    match self {
+      Self::YtDlp => "yt-dlp",
+      Self::Ffmpeg => "ffmpeg",
+    }
+  }
+
+  #[must_use]
+  pub fn from_name(name: &str) -> Option<Self> {
+    Self::ALL.into_iter().find(|tool| tool.name() == name)
+  }
+
+  /// Download size in MB (latest releases, 2026-12-23). `None`: no build for this system.
+  #[must_use]
+  pub fn download_size_mb(self, os: &str, arch: &str) -> Option<u32> {
+    let arm = arch == "aarch64";
+    Some(match (self, os) {
+      (Self::YtDlp, "windows") if arm => 22,
+      (Self::YtDlp, "windows") if arch == "x86" => 18,
+      (Self::YtDlp, "windows") => 23,
+      (Self::YtDlp, "macos") => 37,
+      (Self::YtDlp, _) if arm => 40,
+      (Self::YtDlp, _) => 41,
+      (Self::Ffmpeg, "windows") if arm => 66,
+      (Self::Ffmpeg, "windows") => 92,
+      (Self::Ffmpeg, "linux") if arm => 54,
+      (Self::Ffmpeg, "linux") => 65,
+      (Self::Ffmpeg, _) => return None,
+    })
+  }
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum ToolState {
+  Installed,
+  /// Never installed.
+  #[default]
+  Missing,
+  /// Riff installed it, it is not there any more.
+  Gone,
+  /// Empty file, or the last launch failed.
+  Broken,
+}
+
+impl ToolState {
+  #[must_use]
+  pub const fn name(self) -> &'static str {
+    match self {
+      Self::Installed => "installed",
+      Self::Missing => "missing",
+      Self::Gone => "gone",
+      Self::Broken => "broken",
+    }
+  }
+
+  #[must_use]
+  pub fn from_name(name: &str) -> Option<Self> {
+    [Self::Installed, Self::Missing, Self::Gone, Self::Broken]
+      .into_iter()
+      .find(|state| state.name() == name)
+  }
+}
+
 #[derive(Clone)]
 pub struct ToolsState {
   status: String,
@@ -17,6 +92,9 @@ pub struct ToolsState {
   percent: u64,
   error: String,
   ffmpeg_error: String,
+  queue: VecDeque<Tool>,
+  running: bool,
+  launch_failed: [bool; 2],
 }
 
 impl Default for ToolsState {
@@ -33,7 +111,51 @@ impl ToolsState {
       percent: 0,
       error: String::new(),
       ffmpeg_error: String::new(),
+      queue: VecDeque::new(),
+      running: false,
+      launch_failed: [false; 2],
     }
+  }
+
+  /// Queues tools behind the running install. `true`: nothing runs, the caller starts the install.
+  fn enqueue(&mut self, tools: &[Tool]) -> bool {
+    if !self.running {
+      self.error.clear();
+      self.ffmpeg_error.clear();
+      self.tool.clear();
+    }
+    for &tool in tools {
+      let current = self.running && self.tool == tool.name();
+      if !current && !self.queue.contains(&tool) {
+        self.queue.push_back(tool);
+      }
+    }
+    if self.running {
+      return false;
+    }
+    self.running = !self.queue.is_empty();
+    self.status = if self.running { "downloading" } else { "done" }.into();
+    self.running
+  }
+
+  fn take_next(&mut self) -> Option<Tool> {
+    let next = self.queue.pop_front();
+    match next {
+      Some(tool) => {
+        self.tool = tool.name().into();
+        self.percent = 0;
+      }
+      None => {
+        self.running = false;
+        self.status = if self.error.is_empty() {
+          "done"
+        } else {
+          "error"
+        }
+        .into();
+      }
+    }
+    next
   }
 
   fn progress(&self) -> Value {
@@ -53,7 +175,9 @@ fn set_state(core: &Core, f: impl FnOnce(&mut ToolsState)) {
   }
 }
 
-fn bin_dir() -> PathBuf {
+/// Folder of the tools Riff downloads.
+#[must_use]
+pub fn bin_dir() -> PathBuf {
   paths::resolve_data_dir().join("bin")
 }
 
@@ -65,37 +189,109 @@ fn exe_name(name: &str) -> String {
   }
 }
 
+fn mark_path(bin: &Path, tool: Tool) -> PathBuf {
+  bin.join(format!(".{}-installed", tool.name()))
+}
+
+/// Remembers what was installed, one file name per line: a file missing later was removed by someone else.
+fn write_mark(bin: &Path, tool: Tool, files: &[String]) {
+  if let Err(e) = fs::write(mark_path(bin, tool), files.join("\n")) {
+    logging::log_entry("WARN", &format!("{} mark not written: {e}", tool.name()));
+  }
+}
+
+fn read_mark(bin: &Path, tool: Tool) -> Option<String> {
+  let mut text = String::new();
+  let _ = File::open(mark_path(bin, tool))
+    .ok()?
+    .take(16 * 1024)
+    .read_to_string(&mut text);
+  Some(text)
+}
+
+fn state_in(bin: &Path, tool: Tool, found: Option<&Path>, launch_failed: bool) -> ToolState {
+  let mark = read_mark(bin, tool);
+  let Some(path) = found else {
+    return if mark.is_some() {
+      ToolState::Gone
+    } else {
+      ToolState::Missing
+    };
+  };
+  let ours = path.parent() == Some(bin);
+  if ours && mark.is_some_and(|files| files.lines().any(|name| !bin.join(name).is_file())) {
+    ToolState::Gone
+  } else if launch_failed || fs::metadata(path).is_ok_and(|meta| meta.len() == 0) {
+    ToolState::Broken
+  } else {
+    ToolState::Installed
+  }
+}
+
+/// Local read: no process is launched and no request is sent.
+#[must_use]
+pub fn tool_state(core: &Core, tool: Tool) -> ToolState {
+  let launch_failed = core
+    .tools
+    .lock()
+    .is_ok_and(|g| g.launch_failed[tool as usize]);
+  state_in(
+    &bin_dir(),
+    tool,
+    paths::resolve_binary(tool.name()).as_deref(),
+    launch_failed,
+  )
+}
+
+/// Outcome of the last start of a tool's process.
+pub(super) fn note_launch(core: &Core, tool: Tool, started: bool) {
+  set_state(core, |s| s.launch_failed[tool as usize] = !started);
+}
+
 pub async fn tools_status(core: &Core) -> CoreResult {
   let st = core
     .tools
     .lock()
     .map(|g| g.clone())
     .unwrap_or_else(|_| ToolsState::new());
-  let ytdlp = paths::resolve_binary("yt-dlp").is_some();
-  let ffmpeg = paths::resolve_binary("ffmpeg").is_some();
+  let [yt_dlp, ffmpeg] = Tool::ALL.map(|tool| tool_state(core, tool));
   let step = if st.tool.is_empty() {
     String::new()
   } else {
     format!("downloading {}", st.tool)
   };
+  let installed = |state| state == ToolState::Installed;
   json_response(
     200,
     &json!({
-      "ytDlp": ytdlp,
-      "ytdlp": ytdlp,
-      "ffmpeg": ffmpeg,
+      "ytDlp": installed(yt_dlp),
+      "ytdlp": installed(yt_dlp),
+      "ffmpeg": installed(ffmpeg),
       "percent": st.percent,
       "step": step,
       "error": st.error,
       "progress": st.progress(),
       "ffmpegOptional": cfg!(target_os = "macos"),
-      "ffmpegError": st.ffmpeg_error
+      "ffmpegError": st.ffmpeg_error,
+      "states": { "yt-dlp": yt_dlp.name(), "ffmpeg": ffmpeg.name() }
     }),
   )
 }
 
-pub async fn tools_install(core: &Arc<Core>) -> CoreResult {
-  tokio::spawn(ensure_tools(core.clone()));
+/// `tools`: comma separated names; absent, every tool that is not installed.
+pub async fn tools_install(core: &Arc<Core>, params: Params) -> CoreResult {
+  let wanted: Vec<Tool> = params.query.get("tools").map_or_else(
+    || Tool::ALL.to_vec(),
+    |names| names.split(',').filter_map(Tool::from_name).collect(),
+  );
+  let missing: Vec<Tool> = wanted
+    .into_iter()
+    .filter(|tool| tool_state(core, *tool) != ToolState::Installed)
+    .collect();
+  let start = core.tools.lock().is_ok_and(|mut g| g.enqueue(&missing));
+  if start {
+    tokio::spawn(install_queued(core.clone()));
+  }
   json_response(200, &json!({ "started": true }))
 }
 
@@ -137,35 +333,24 @@ pub async fn proxy_test(core: &Core, method: Method, params: Params) -> CoreResu
 // Installation of yt-dlp and ffmpeg in <data>\bin
 // ---------------------------------------------------------------------------
 
-fn yt_dlp_asset() -> &'static str {
-  let arch = std::env::consts::ARCH;
-  if cfg!(windows) {
-    match arch {
-      "aarch64" => "yt-dlp_arm64.exe",
-      "x86" => "yt-dlp_x86.exe",
-      _ => "yt-dlp.exe",
-    }
-  } else if cfg!(target_os = "macos") {
-    "yt-dlp_macos"
-  } else if arch == "aarch64" {
-    "yt-dlp_linux_aarch64"
-  } else {
-    "yt-dlp_linux"
+fn yt_dlp_asset(os: &str, arch: &str) -> &'static str {
+  match (os, arch) {
+    ("windows", "aarch64") => "yt-dlp_arm64.exe",
+    ("windows", "x86") => "yt-dlp_x86.exe",
+    ("windows", _) => "yt-dlp.exe",
+    ("macos", _) => "yt-dlp_macos",
+    (_, "aarch64") => "yt-dlp_linux_aarch64",
+    _ => "yt-dlp_linux",
   }
 }
 
-fn ffmpeg_asset() -> Option<String> {
-  let a = if std::env::consts::ARCH == "aarch64" {
-    "arm64"
-  } else {
-    "64"
-  };
-  if cfg!(windows) {
-    Some(format!("ffmpeg-master-latest-win{a}-gpl.zip"))
-  } else if cfg!(target_os = "linux") {
-    Some(format!("ffmpeg-master-latest-linux{a}-gpl.tar.xz"))
-  } else {
-    None
+// The shared Windows build is less than half the size of the static one.
+fn ffmpeg_asset(os: &str, arch: &str) -> Option<String> {
+  let a = if arch == "aarch64" { "arm64" } else { "64" };
+  match os {
+    "windows" => Some(format!("ffmpeg-master-latest-win{a}-gpl-shared.zip")),
+    "linux" => Some(format!("ffmpeg-master-latest-linux{a}-gpl.tar.xz")),
+    _ => None,
   }
 }
 
@@ -225,10 +410,27 @@ async fn run_command(mut cmd: Command, label: &str, timeout_ms: u64) -> Result<(
   }
 }
 
+// Shown to the user (translation keys): the details, which may quote the network answer, go to the log.
+const DOWNLOAD_FAILED: &str = "The download failed. Check your connection.";
+const BAD_CHECKSUM: &str = "The downloaded file is damaged (checksum mismatch).";
+const WRITE_FAILED: &str =
+  "Riff could not write in its tools folder. An antivirus may be blocking it.";
+const UNPACK_FAILED: &str = "The archive could not be unpacked.";
+const NO_FFMPEG_BUILD: &str = "No ffmpeg build for this system. Install ffmpeg with your package manager (for macOS: brew install ffmpeg).";
+
+/// `(message for the user, detail for the log)`.
+type InstallError = (&'static str, String);
+
+fn failed(shown: &'static str) -> impl Fn(String) -> InstallError {
+  move |detail| (shown, detail)
+}
+
 // On 2026-11-02: 39 MB for the largest yt-dlp, 192 MB for the largest ffmpeg archive.
 const MAX_BINARY_BYTES: u64 = 128 * 1024 * 1024;
 const MAX_ARCHIVE_BYTES: u64 = 512 * 1024 * 1024;
 const MAX_CHECKSUMS_BYTES: u64 = 1024 * 1024;
+const MAX_BUNDLE_FILES: usize = 64;
+const MAX_BUNDLE_BYTES: u64 = 1024 * 1024 * 1024;
 const YT_DLP_CHECK_INTERVAL_MS: u64 = 24 * 3600 * 1000;
 
 fn yt_dlp_check_due(enabled: bool, last_check: Option<u64>, now: u64) -> bool {
@@ -394,13 +596,21 @@ fn make_executable(path: &Path) {
 #[cfg(not(unix))]
 fn make_executable(_path: &Path) {}
 
-async fn install_yt_dlp(core: &Core, client: &Http) -> Result<(), String> {
-  let asset = yt_dlp_asset();
+async fn install_yt_dlp(core: &Core, client: &Http) -> Result<(), InstallError> {
+  let asset = yt_dlp_asset(std::env::consts::OS, std::env::consts::ARCH);
   let base = "https://github.com/yt-dlp/yt-dlp/releases/latest/download";
-  let sums = get_text(client, &format!("{base}/SHA2-256SUMS")).await?;
-  let want =
-    expected_hash(&sums, asset).ok_or_else(|| format!("No checksum published for {asset}"))?;
-  let target = bin_dir().join(exe_name("yt-dlp"));
+  let sums = get_text(client, &format!("{base}/SHA2-256SUMS"))
+    .await
+    .map_err(failed(DOWNLOAD_FAILED))?;
+  let want = expected_hash(&sums, asset).ok_or_else(|| {
+    (
+      DOWNLOAD_FAILED,
+      format!("No checksum published for {asset}"),
+    )
+  })?;
+  let bin = bin_dir();
+  let file_name = exe_name("yt-dlp");
+  let target = bin.join(&file_name);
   let tmp = PathBuf::from(format!("{}.download", target.display()));
   let got = download_file(
     core,
@@ -409,13 +619,93 @@ async fn install_yt_dlp(core: &Core, client: &Http) -> Result<(), String> {
     &tmp,
     MAX_BINARY_BYTES,
   )
-  .await?;
+  .await
+  .map_err(failed(DOWNLOAD_FAILED))?;
   if got != want {
     let _ = fs::remove_file(&tmp);
-    return Err("yt-dlp checksum mismatch".into());
+    return Err((BAD_CHECKSUM, "yt-dlp checksum mismatch".into()));
   }
   make_executable(&tmp);
-  fs::rename(&tmp, &target).map_err(|e| e.to_string())
+  fs::rename(&tmp, &target).map_err(|e| (WRITE_FAILED, e.to_string()))?;
+  write_mark(&bin, Tool::YtDlp, &[file_name]);
+  Ok(())
+}
+
+// Through a temporary name: a file under its final name is always whole.
+fn copy_in_place(source: &Path, dest: &Path) -> Result<(), String> {
+  let part = PathBuf::from(format!("{}.part", dest.display()));
+  let done = fs::copy(source, &part).and_then(|_| {
+    make_executable(&part);
+    fs::rename(&part, dest)
+  });
+  done.map_err(|e| {
+    let _ = fs::remove_file(&part);
+    format!("{}: {e}", dest.display())
+  })
+}
+
+/// Copies ffmpeg, ffprobe and, under Windows, the libraries next to them from the unpacked archive. Returns their
+/// names. Libraries first and `ffmpeg` last: an interrupted copy never leaves it without what it loads.
+fn install_bundle(work: &Path, bin: &Path, os: &str) -> Result<Vec<String>, InstallError> {
+  let exe = |name: &str| {
+    if os == "windows" {
+      format!("{name}.exe")
+    } else {
+      name.to_string()
+    }
+  };
+  let (ffmpeg, ffprobe) = (exe("ffmpeg"), exe("ffprobe"));
+  let found = find_file(work, &ffmpeg).ok_or_else(|| {
+    (
+      UNPACK_FAILED,
+      format!("{ffmpeg} not found inside the archive"),
+    )
+  })?;
+  let source = found.parent().unwrap_or(work);
+  let mut names = Vec::new();
+  if os == "windows" {
+    let entries = fs::read_dir(source).map_err(|e| (UNPACK_FAILED, e.to_string()))?;
+    for entry in entries.flatten() {
+      let name = entry.file_name().to_string_lossy().into_owned();
+      // `file_type` does not follow symbolic links, which could point outside the archive.
+      if entry.file_type().is_ok_and(|t| t.is_file()) && name.to_ascii_lowercase().ends_with(".dll")
+      {
+        names.push(name);
+      }
+    }
+    names.sort();
+  }
+  names.extend([ffprobe.clone(), ffmpeg.clone()]);
+  let mut total = 0u64;
+  for name in &names {
+    let meta = fs::symlink_metadata(source.join(name))
+      .ok()
+      .filter(std::fs::Metadata::is_file)
+      .ok_or_else(|| {
+        (
+          UNPACK_FAILED,
+          format!("{name} not found inside the archive"),
+        )
+      })?;
+    total = total.saturating_add(meta.len());
+  }
+  if names.len() > MAX_BUNDLE_FILES || total > MAX_BUNDLE_BYTES {
+    let detail = format!("archive too large: {} files, {total} bytes", names.len());
+    return Err((UNPACK_FAILED, detail));
+  }
+  // A former copy must not stay next to half of the new libraries.
+  for name in [&ffmpeg, &ffprobe] {
+    match fs::remove_file(bin.join(name)) {
+      Err(e) if e.kind() != std::io::ErrorKind::NotFound => {
+        return Err((WRITE_FAILED, format!("{name}: {e}")));
+      }
+      _ => {}
+    }
+  }
+  for name in &names {
+    copy_in_place(&source.join(name), &bin.join(name)).map_err(failed(WRITE_FAILED))?;
+  }
+  Ok(names)
 }
 
 fn find_file(dir: &Path, file_name: &str) -> Option<PathBuf> {
@@ -526,14 +816,20 @@ async fn extract_archive(archive: &Path, work: &Path) -> Result<(), String> {
   Ok(())
 }
 
-async fn install_ffmpeg(core: &Core, client: &Http) -> Result<(), String> {
-  let Some(asset) = ffmpeg_asset() else {
-    return Err("No ffmpeg build for this system. Install ffmpeg with your package manager (for macOS: brew install ffmpeg).".into());
+async fn install_ffmpeg(core: &Core, client: &Http) -> Result<(), InstallError> {
+  let Some(asset) = ffmpeg_asset(std::env::consts::OS, std::env::consts::ARCH) else {
+    return Err((NO_FFMPEG_BUILD, NO_FFMPEG_BUILD.into()));
   };
   let base = "https://github.com/yt-dlp/FFmpeg-Builds/releases/latest/download";
-  let sums = get_text(client, &format!("{base}/checksums.sha256")).await?;
-  let want =
-    expected_hash(&sums, &asset).ok_or_else(|| format!("No checksum published for {asset}"))?;
+  let sums = get_text(client, &format!("{base}/checksums.sha256"))
+    .await
+    .map_err(failed(DOWNLOAD_FAILED))?;
+  let want = expected_hash(&sums, &asset).ok_or_else(|| {
+    (
+      DOWNLOAD_FAILED,
+      format!("No checksum published for {asset}"),
+    )
+  })?;
   let archive = std::env::temp_dir().join(format!("riff-{asset}"));
   let got = download_file(
     core,
@@ -542,10 +838,11 @@ async fn install_ffmpeg(core: &Core, client: &Http) -> Result<(), String> {
     &archive,
     MAX_ARCHIVE_BYTES,
   )
-  .await?;
+  .await
+  .map_err(failed(DOWNLOAD_FAILED))?;
   if got != want {
     let _ = fs::remove_file(&archive);
-    return Err("ffmpeg checksum mismatch".into());
+    return Err((BAD_CHECKSUM, "ffmpeg checksum mismatch".into()));
   }
   let work = std::env::temp_dir().join(format!(
     "riff-ffmpeg-{}-{}",
@@ -553,17 +850,14 @@ async fn install_ffmpeg(core: &Core, client: &Http) -> Result<(), String> {
     now_millis()
   ));
   let result = async {
-    fs::create_dir_all(&work).map_err(|e| e.to_string())?;
-    extract_archive(&archive, &work).await?;
-    for name in ["ffmpeg", "ffprobe"] {
-      let exe = exe_name(name);
-      let src =
-        find_file(&work, &exe).ok_or_else(|| format!("{exe} not found inside the archive"))?;
-      let dest = bin_dir().join(&exe);
-      fs::copy(&src, &dest).map_err(|e| e.to_string())?;
-      make_executable(&dest);
-    }
-    Ok::<(), String>(())
+    fs::create_dir_all(&work).map_err(|e| (UNPACK_FAILED, e.to_string()))?;
+    extract_archive(&archive, &work)
+      .await
+      .map_err(failed(UNPACK_FAILED))?;
+    let bin = bin_dir();
+    let names = install_bundle(&work, &bin, std::env::consts::OS)?;
+    write_mark(&bin, Tool::Ffmpeg, &names);
+    Ok(())
   }
   .await;
   let _ = fs::remove_dir_all(&work);
@@ -571,62 +865,30 @@ async fn install_ffmpeg(core: &Core, client: &Http) -> Result<(), String> {
   result
 }
 
-pub async fn ensure_tools(core: Arc<Core>) {
-  let already = core
-    .tools
-    .lock()
-    .map(|mut g| {
-      if g.status == "downloading" {
-        return true;
-      }
-      g.status = "downloading".into();
-      g.error.clear();
-      false
-    })
-    .unwrap_or(true);
-  if already {
-    return;
-  }
+/// Installs the queued tools one after the other; the failure of one does not stop the next.
+async fn install_queued(core: Arc<Core>) {
   let _ = fs::create_dir_all(bin_dir());
   let client = download_client();
-  let result: Result<(), String> = async {
-    if paths::resolve_binary("yt-dlp").is_none() {
-      set_state(&core, |s| {
-        s.tool = "yt-dlp".into();
-        s.percent = 0;
-      });
-      install_yt_dlp(&core, &client).await?;
-    }
-    if paths::resolve_binary("ffmpeg").is_none() {
-      set_state(&core, |s| {
-        s.tool = "ffmpeg".into();
-        s.percent = 0;
-      });
-      match install_ffmpeg(&core, &client).await {
-        Ok(()) => set_state(&core, |s| s.ffmpeg_error.clear()),
-        Err(e) if cfg!(target_os = "macos") => {
-          logging::log_entry("ERROR", &format!("ffmpeg install failed: {e}"));
-          set_state(&core, |s| s.ffmpeg_error = e);
-        }
-        Err(e) => return Err(e),
+  while let Some(tool) = core.tools.lock().ok().and_then(|mut g| g.take_next()) {
+    let result = match tool {
+      Tool::YtDlp => install_yt_dlp(&core, &client).await,
+      Tool::Ffmpeg => install_ffmpeg(&core, &client).await,
+    };
+    match result {
+      Ok(()) => note_launch(&core, tool, true),
+      Err((shown, detail)) => {
+        logging::log_entry(
+          "ERROR",
+          &format!("Tool download failed: {}: {detail}", tool.name()),
+        );
+        set_state(&core, |s| {
+          if tool == Tool::Ffmpeg && cfg!(target_os = "macos") {
+            s.ffmpeg_error = shown.into();
+          } else if s.error.is_empty() {
+            s.error = shown.into();
+          }
+        });
       }
-    }
-    Ok(())
-  }
-  .await;
-  match result {
-    Ok(()) => set_state(&core, |s| s.status = "done".into()),
-    Err(e) => {
-      let tool = core
-        .tools
-        .lock()
-        .map(|g| g.tool.clone())
-        .unwrap_or_default();
-      logging::log_entry("ERROR", &format!("Tool download failed: {tool}: {e}"));
-      set_state(&core, |s| {
-        s.status = "error".into();
-        s.error = e;
-      });
     }
   }
 }
@@ -658,7 +920,7 @@ pub async fn update_yt_dlp_if_managed(core: Arc<Core>) {
   }
   if !bin.exists() {
     logging::log_entry("WARN", "yt-dlp disappeared after self-update, reinstalling");
-    if let Err(e) = install_yt_dlp(&core, &download_client()).await {
+    if let Err((_, e)) = install_yt_dlp(&core, &download_client()).await {
       logging::log_entry("ERROR", &format!("yt-dlp reinstall failed: {e}"));
     }
   }
@@ -775,6 +1037,192 @@ mod tests {
   }
 
   #[test]
+  fn asset_names_follow_the_system() {
+    let ffmpeg = |os, arch| ffmpeg_asset(os, arch);
+    assert_eq!(
+      ffmpeg("windows", "x86_64").as_deref(),
+      Some("ffmpeg-master-latest-win64-gpl-shared.zip")
+    );
+    assert_eq!(
+      ffmpeg("windows", "aarch64").as_deref(),
+      Some("ffmpeg-master-latest-winarm64-gpl-shared.zip")
+    );
+    assert_eq!(
+      ffmpeg("linux", "x86_64").as_deref(),
+      Some("ffmpeg-master-latest-linux64-gpl.tar.xz")
+    );
+    assert_eq!(
+      ffmpeg("linux", "aarch64").as_deref(),
+      Some("ffmpeg-master-latest-linuxarm64-gpl.tar.xz")
+    );
+    assert_eq!(ffmpeg("macos", "aarch64"), None);
+    assert_eq!(yt_dlp_asset("windows", "x86_64"), "yt-dlp.exe");
+    assert_eq!(yt_dlp_asset("windows", "aarch64"), "yt-dlp_arm64.exe");
+    assert_eq!(yt_dlp_asset("windows", "x86"), "yt-dlp_x86.exe");
+    assert_eq!(yt_dlp_asset("macos", "aarch64"), "yt-dlp_macos");
+    assert_eq!(yt_dlp_asset("linux", "aarch64"), "yt-dlp_linux_aarch64");
+    assert_eq!(yt_dlp_asset("linux", "x86_64"), "yt-dlp_linux");
+    assert_eq!(Tool::Ffmpeg.download_size_mb("windows", "x86_64"), Some(92));
+    assert_eq!(
+      Tool::Ffmpeg.download_size_mb("windows", "aarch64"),
+      Some(66)
+    );
+    assert_eq!(Tool::Ffmpeg.download_size_mb("macos", "aarch64"), None);
+    assert_eq!(Tool::YtDlp.download_size_mb("windows", "x86_64"), Some(23));
+    assert_eq!(Tool::YtDlp.download_size_mb("macos", "aarch64"), Some(37));
+  }
+
+  #[test]
+  fn a_tool_is_missing_gone_broken_or_installed() {
+    let bin = crate::test_temp::TempDir::new("core-tool-state");
+    let tool = bin.join("yt-dlp");
+    let state = |found: Option<&Path>, failed| state_in(&bin, Tool::YtDlp, found, failed);
+    assert_eq!(state(None, false), ToolState::Missing);
+    write_mark(&bin, Tool::YtDlp, &["yt-dlp".to_string()]);
+    assert_eq!(state(None, false), ToolState::Gone);
+    fs::write(&tool, b"").unwrap();
+    assert_eq!(state(Some(&tool), false), ToolState::Broken);
+    fs::write(&tool, b"binary").unwrap();
+    assert_eq!(state(Some(&tool), false), ToolState::Installed);
+    assert_eq!(state(Some(&tool), true), ToolState::Broken);
+    // `yt-dlp -U` puts another file at the same place.
+    fs::remove_file(&tool).unwrap();
+    fs::write(&tool, b"newer binary").unwrap();
+    assert_eq!(state(Some(&tool), false), ToolState::Installed);
+    // A copy of the user, outside Riff's folder, does not depend on what Riff installed.
+    let elsewhere = crate::test_temp::TempDir::new("core-tool-elsewhere");
+    let own = elsewhere.join("yt-dlp");
+    fs::write(&own, b"binary").unwrap();
+    fs::remove_file(&tool).unwrap();
+    assert_eq!(state(Some(&own), false), ToolState::Installed);
+  }
+
+  #[test]
+  fn a_library_removed_from_riffs_folder_makes_ffmpeg_gone() {
+    let bin = crate::test_temp::TempDir::new("core-tool-library");
+    let names = ["avcodec-62.dll", "ffprobe", "ffmpeg"].map(String::from);
+    for name in &names {
+      fs::write(bin.join(name), b"binary").unwrap();
+    }
+    write_mark(&bin, Tool::Ffmpeg, &names);
+    let found = bin.join("ffmpeg");
+    let state = || state_in(&bin, Tool::Ffmpeg, Some(&found), false);
+    assert_eq!(state(), ToolState::Installed);
+    fs::remove_file(bin.join("avcodec-62.dll")).unwrap();
+    assert_eq!(state(), ToolState::Gone);
+  }
+
+  #[test]
+  fn a_request_during_an_install_is_queued_and_not_lost() {
+    let mut state = ToolsState::new();
+    assert!(state.enqueue(&[Tool::YtDlp]), "the install starts");
+    assert_eq!(state.status, "downloading");
+    assert_eq!(state.take_next(), Some(Tool::YtDlp));
+    assert!(
+      !state.enqueue(&[Tool::YtDlp, Tool::Ffmpeg]),
+      "already running"
+    );
+    assert!(!state.enqueue(&[Tool::Ffmpeg]));
+    assert_eq!(state.take_next(), Some(Tool::Ffmpeg));
+    assert_eq!(state.take_next(), None);
+    assert_eq!(state.status, "done");
+    assert!(!state.enqueue(&[]), "nothing to install");
+    assert_eq!(state.status, "done");
+    assert!(state.enqueue(&[Tool::Ffmpeg]));
+  }
+
+  /// `root/bin` as an unpacked shared build, plus files that must stay in the archive.
+  fn shared_build(root: &Path) -> PathBuf {
+    let top = root.join("ffmpeg-master-latest-win64-gpl-shared");
+    for name in [
+      "bin/ffmpeg.exe",
+      "bin/ffprobe.exe",
+      "bin/ffplay.exe",
+      "bin/avcodec-62.dll",
+      "bin/swscale-9.DLL",
+      "include/other.dll",
+      "doc/readme.txt",
+    ] {
+      let path = top.join(name);
+      fs::create_dir_all(path.parent().unwrap()).unwrap();
+      fs::write(path, name).unwrap();
+    }
+    top.join("bin")
+  }
+
+  fn file_names(dir: &Path) -> Vec<String> {
+    let mut names: Vec<String> = fs::read_dir(dir)
+      .unwrap()
+      .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+      .collect();
+    names.sort();
+    names
+  }
+
+  const SHARED_FILES: [&str; 4] = [
+    "avcodec-62.dll",
+    "ffmpeg.exe",
+    "ffprobe.exe",
+    "swscale-9.DLL",
+  ];
+
+  #[test]
+  fn a_shared_build_copies_the_executables_and_their_libraries_only() {
+    let dir = crate::test_temp::TempDir::new("core-bundle");
+    let (work, bin) = (dir.join("work"), dir.join("bin"));
+    let source = shared_build(&work);
+    fs::create_dir_all(&bin).unwrap();
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(source.join("ffplay.exe"), source.join("link.dll")).unwrap();
+    // Creating one takes a privilege under Windows.
+    #[cfg(not(unix))]
+    drop(source);
+    let copied = install_bundle(&work, &bin, "windows").unwrap();
+    assert_eq!(
+      copied.last().map(String::as_str),
+      Some("ffmpeg.exe"),
+      "ffmpeg comes last"
+    );
+    assert!(copied.iter().position(|n| n.ends_with(".dll")) < Some(2));
+    assert_eq!(file_names(&bin), SHARED_FILES);
+  }
+
+  #[test]
+  fn an_interrupted_copy_leaves_no_ffmpeg() {
+    let dir = crate::test_temp::TempDir::new("core-bundle-stop");
+    let (work, bin) = (dir.join("work"), dir.join("bin"));
+    shared_build(&work);
+    fs::create_dir_all(bin.join("swscale-9.DLL").join("in the way")).unwrap();
+    fs::write(bin.join("ffmpeg.exe"), b"former").unwrap();
+    assert!(install_bundle(&work, &bin, "windows").is_err());
+    assert!(!bin.join("ffmpeg.exe").exists());
+    assert!(file_names(&bin).iter().all(|n| !n.ends_with(".part")));
+  }
+
+  #[cfg(any(windows, target_os = "macos"))]
+  #[tokio::test]
+  async fn a_shared_archive_is_unpacked_and_installed() {
+    let dir = test_dir("shared");
+    let archive = dir.join("ffmpeg.zip");
+    write_zip(
+      &archive,
+      &[
+        "build/bin/ffmpeg.exe",
+        "build/bin/ffprobe.exe",
+        "build/bin/avcodec-62.dll",
+        "build/bin/swscale-9.DLL",
+        "build/bin/ffplay.exe",
+        "build/LICENSE.txt",
+      ],
+    );
+    let bin = dir.join("bin");
+    fs::create_dir_all(&bin).unwrap();
+    extract_archive(&archive, &dir.join("work")).await.unwrap();
+    install_bundle(&dir.join("work"), &bin, "windows").unwrap();
+    assert_eq!(file_names(&bin), SHARED_FILES);
+  }
+
+  #[test]
   fn unsafe_archive_paths_are_detected() {
     for name in [
       "../evil.exe",
@@ -802,7 +1250,7 @@ mod tests {
   }
 
   /// Writes a minimal uncompressed zip containing one file per name.
-  #[cfg(windows)]
+  #[cfg(any(windows, target_os = "macos"))]
   fn write_zip(path: &Path, names: &[&str]) {
     let mut local = Vec::new();
     let mut central = Vec::new();
@@ -855,7 +1303,7 @@ mod tests {
     fs::write(path, out).unwrap();
   }
 
-  #[cfg(windows)]
+  #[cfg(any(windows, target_os = "macos"))]
   fn test_dir(name: &str) -> crate::test_temp::TempDir {
     let dir = crate::test_temp::TempDir::new(&format!("tools-test-{name}"));
     fs::create_dir_all(dir.join("work")).unwrap();
