@@ -5,6 +5,7 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versioning: [S
 ## [Unreleased]
 
 ### Added
+- **Complete French interface:** every text of the interface, counts and dates included, is translated without any online service. A test refuses a new text without its French.
 - **Immersive theme mode** (Settings, Theme, off by default): the whole window takes the colors of the cover playing, with a one-second fade between tracks. Brightness, blur, color mix and panel opacity can be set. Made by Farine.
 - **Local crash report:** when Riff panics, a report is written in the `logs` folder (version, system, thread, message, stack, last lines of the log, secrets and home folder masked). The 5 most recent are kept. The next launch says Riff closed unexpectedly and offers to open it, as does Settings, About. Nothing is sent.
 - A crash of the audio engine is now told ("Sound stopped working. Restart Riff.") instead of leaving Riff silent; a crash of the audio renderer reopens the output, five times in a row at most.
