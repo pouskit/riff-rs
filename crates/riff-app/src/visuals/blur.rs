@@ -48,7 +48,7 @@ impl BlurKey {
     }
   }
 
-  /// Clé d'un fond immersif plein cadre 320×180 (indépendant du ratio de fenêtre).
+  /// Key of a full-window 320×180 immersive backdrop (independent of the window aspect ratio).
   #[must_use]
   pub fn immersive(url: &str, blur: u16, color_mix: u8) -> Self {
     Self {
@@ -126,7 +126,7 @@ pub fn compute(width: u32, height: u32, rgba: &[u8], key: &BlurKey) -> Option<De
 pub const AMBIENT_WIDTH: u32 = 256;
 /// Piece of the full-screen background that is not an orb: the vignette of `.tv-karaoke::before`. The orbs are numbered 0 to 3.
 pub const SHADE_PART: u8 = 4;
-/// Fond immersif plein cadre rendu par le moteur wallpaper en 320×180 (upscalé et dithéré sur GPU).
+/// Full-window immersive backdrop rendered by the wallpaper engine at 320×180 (upscaled and dithered on the GPU).
 pub const IMMERSIVE_PART: u8 = 5;
 pub const IMMERSIVE_WIDTH: u32 = 320;
 pub const IMMERSIVE_HEIGHT: u32 = 180;

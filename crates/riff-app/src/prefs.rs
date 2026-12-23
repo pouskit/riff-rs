@@ -1157,7 +1157,7 @@ pub enum SettingsMessage {
   /// `Configure` button of `Sync Windows wallpaper`.
   WallpaperSyncTogglePanel,
   WallpaperSync(WallpaperSyncMessage),
-  /// Bouton « Configure » du mode immersif dans « Theme mode ».
+  /// "Configure" button of the immersive mode on the "Theme mode" row.
   ImmersiveTogglePanel,
   Immersive(ImmersiveMessage),
   OrderPress(OrderList, usize),

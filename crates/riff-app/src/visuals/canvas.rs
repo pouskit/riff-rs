@@ -177,7 +177,7 @@ pub struct ShapeCover {
   /// Resting center of the cover in the canvas; `None`: the center of the canvas.
   pub center: Option<Point>,
   pub layer: CoverLayer,
-  /// Masque le carré extérieur à la forme avec `self.background` (désactivé sur fond immersif translucide).
+  /// Covers the square outside the shape with `self.background` (off over the translucent immersive backdrop).
   pub mask_exterior: bool,
 }
 

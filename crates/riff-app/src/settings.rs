@@ -80,7 +80,7 @@ impl Default for ImmersiveConfig {
 }
 
 impl ImmersiveConfig {
-  /// Réinitialise les paramètres visuels du mode immersif aux valeurs par défaut.
+  /// Resets the visual settings of the immersive mode to their defaults.
   pub fn reset(&mut self) {
     *self = Self::default();
   }

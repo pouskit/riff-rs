@@ -1592,19 +1592,19 @@ impl App {
     effects
   }
 
-  /// Vrai lorsque le mode immersif plein cadre est actif (sans thème de fichier prioritaire).
+  /// True when the full-window immersive mode is active (no theme file, which takes precedence).
   #[must_use]
   pub fn immersive_active(&self) -> bool {
     self.settings.theme_mode == ThemeMode::Immersive && self.settings.native_theme.is_none()
   }
 
-  /// Vrai lorsqu'un fond plein fenêtre (immersif, pochette, média ou maillage) remplace le fond uni.
+  /// True when a full-window backdrop (immersive, cover, media or mesh) replaces the plain background.
   #[must_use]
   pub fn has_backdrop(&self) -> bool {
     self.immersive_active() || self.settings.visual.has_background()
   }
 
-  /// Opacité des panneaux semi-translucides en mode immersif (`0.0..=0.9`).
+  /// Opacity of the translucent panels in immersive mode (`0.0..=0.9`).
   #[must_use]
   pub fn immersive_panel_alpha(&self) -> f32 {
     f32::from(self.settings.immersive.panel_opacity.min(90)) / 100.0
