@@ -5,6 +5,7 @@ use super::now_playing::NowPlaying;
 use super::protocol::LyricsState;
 use crate::app::{App, Message};
 use crate::jam::link;
+use crate::settings::DiscordStatus;
 use crate::ui::PlayerMessage;
 use crate::user_data::{Track, is_youtube_id};
 use riff_core::services::youtube::extract_yt_id_from_any;
@@ -177,10 +178,31 @@ fn listen_url(track: &Track) -> Option<String> {
   Some(format!("https://music.youtube.com/watch?v={video}"))
 }
 
-/// Discord activity, or `None` to clear it: a track playing, as `sendDiscordRpcUpdate`, or paused if
-/// "Show when paused" is on. `unix_ms`: Unix time in milliseconds.
+/// Line being sung, for the `Lyrics` Discord status. Looked up from the playback position: the line of the
+/// lyrics panel only moves while the panel is shown.
 #[must_use]
-pub fn discord_info(app: &App, unix_ms: i64) -> Option<Value> {
+pub fn discord_line(app: &App) -> Option<String> {
+  let settings = &app.settings;
+  if settings.discord_status != DiscordStatus::Lyrics
+    || !settings.discord_rpc
+    || !app.playback.is_playing
+    || app.player.loading
+  {
+    return None;
+  }
+  let lyrics = app.lyrics.lyrics.as_ref()?;
+  // Unsynced lyrics have no active line.
+  let index = lyrics.active_line(app.playback.position.as_secs_f64())?;
+  let line = lyrics.lines.get(index).filter(|line| !line.is_gap)?;
+  Some(line.text.trim())
+    .filter(|text| !text.is_empty())
+    .map(str::to_string)
+}
+
+/// Discord activity, or `None` to clear it: a track playing, as `sendDiscordRpcUpdate`, or paused if
+/// "Show when paused" is on. `start`: see [`discord_start`]. `line`: see [`discord_line`].
+#[must_use]
+pub fn discord_info(app: &App, start: i64, line: Option<&str>) -> Option<Value> {
   let track = app.player.current.as_ref()?;
   let settings = &app.settings;
   let paused_label = discord_paused_label(app);
@@ -198,8 +220,11 @@ pub fn discord_info(app: &App, unix_ms: i64) -> Option<Value> {
     "repoUrl": format!("https://github.com/{}", super::updates::REPOSITORY),
     "thumbnail": discord_cover(track),
     "platform": track.platform.as_deref().unwrap_or(""),
-    "startTimestamp": discord_start(app, unix_ms),
+    "startTimestamp": start,
   });
+  if let Some(line) = line {
+    info["line"] = json!(line);
+  }
   if let Some(label) = paused_label {
     info["pausedLabel"] = json!(label);
   }
@@ -217,7 +242,7 @@ mod tests {
   use super::*;
   use crate::i18n::I18n;
   use crate::lyrics::model::{Line, Lyrics};
-  use crate::settings::{DiscordStatus, NativeSettings};
+  use crate::settings::NativeSettings;
   use crate::window::PersistedWindowState;
 
   fn app() -> App {
@@ -368,6 +393,74 @@ mod tests {
     assert_eq!(lyrics_state(&app).line, "");
     app.lyrics.active = None;
     assert_eq!(lyrics_state(&app).line, "");
+  }
+
+  /// Activity as `push_discord` asks for it on a full send, without a lyric line.
+  fn discord_info(app: &App, unix_ms: i64) -> Option<Value> {
+    super::discord_info(app, discord_start(app, unix_ms), None)
+  }
+
+  #[test]
+  fn the_discord_line_is_the_synced_line_being_sung() {
+    let mut app = playing_app();
+    app.settings.discord_status = DiscordStatus::Lyrics;
+    assert_eq!(discord_line(&app), None, "no lyrics");
+    let line = |time, text: &str, is_gap| Line {
+      time,
+      text: text.into(),
+      is_gap,
+      ..Line::default()
+    };
+    app.lyrics.lyrics = Some(Lyrics {
+      lines: vec![
+        line(1.0, "line one", false),
+        line(20.0, "line two ", false),
+        line(40.0, "", true),
+        line(50.0, "  ", false),
+      ],
+      is_custom: false,
+      source: None,
+    });
+    // The panel's own line and position do not count: they only move while it is shown.
+    app.lyrics.active = Some(0);
+    app.lyrics.position = 2.0;
+    assert_eq!(discord_line(&app).as_deref(), Some("line two"));
+    for seconds in [0, 45, 55] {
+      app.playback.position = Duration::from_secs(seconds);
+      assert_eq!(discord_line(&app), None, "{seconds}");
+    }
+    app.playback.position = Duration::from_secs(30);
+    let silent: [fn(&mut App); 5] = [
+      |app| app.settings.discord_status = DiscordStatus::Artist,
+      |app| app.settings.discord_rpc = false,
+      |app| app.playback.is_playing = false,
+      |app| app.player.loading = true,
+      |app| {
+        for line in &mut app.lyrics.lyrics.as_mut().unwrap().lines {
+          line.time = -1.0;
+        }
+      },
+    ];
+    for (step, change) in silent.into_iter().enumerate() {
+      let lyrics = app.lyrics.lyrics.clone();
+      change(&mut app);
+      assert_eq!(discord_line(&app), None, "step {step}");
+      app.settings.discord_status = DiscordStatus::Lyrics;
+      app.settings.discord_rpc = true;
+      app.playback.is_playing = true;
+      app.player.loading = false;
+      app.lyrics.lyrics = lyrics;
+      assert!(discord_line(&app).is_some(), "step {step}");
+    }
+  }
+
+  #[test]
+  fn the_discord_activity_carries_the_start_and_line_it_is_given() {
+    let app = playing_app();
+    let info = super::discord_info(&app, 123, Some("line one")).unwrap();
+    assert_eq!(info["startTimestamp"], 123);
+    assert_eq!(info["line"], "line one");
+    assert!(discord_info(&app, 0).unwrap().get("line").is_none());
   }
 
   #[test]

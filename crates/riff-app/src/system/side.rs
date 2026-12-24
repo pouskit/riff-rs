@@ -21,6 +21,10 @@ use std::time::{Duration, Instant};
 /// (`POSITION_PERIOD`, 250 ms), not a jump.
 const DISCORD_DRIFT_MS: f64 = 2000.0;
 
+/// Time, in milliseconds, after any send before a new lyric line is sent alone: Discord accepts 5 updates
+/// per 20 s. A line that ends within it is skipped.
+const DISCORD_LINE_MS: i64 = 5000;
+
 /// What Discord received last: a change in any of these items sends the activity again.
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct DiscordKey {
@@ -61,6 +65,12 @@ struct DiscordClock {
 struct DiscordSent {
   key: DiscordKey,
   clock: Option<DiscordClock>,
+  /// Lyric line shown, `Lyrics` status only.
+  line: Option<String>,
+  /// `startTimestamp` sent. A new line keeps it: rounding it again could move the bar by a second.
+  start: i64,
+  /// Unix time of the send, in milliseconds.
+  at_ms: i64,
 }
 
 /// Cover of the current track, saved to disk for the media session.
@@ -281,7 +291,7 @@ impl SystemSide {
           clock.at_ms = unix_ms;
           let waiting = app.player.loading || app.playback.buffering;
           if waiting || (position_ms - clock.expected_ms).abs() < DISCORD_DRIFT_MS {
-            return false;
+            return self.push_discord_line(app, unix_ms);
           }
         }
         _ => {}
@@ -294,7 +304,9 @@ impl SystemSide {
     {
       riff_core::discord::set_enabled(key.enabled);
     }
-    match bridge::discord_info(app, unix_ms) {
+    let line = bridge::discord_line(app);
+    let start = bridge::discord_start(app, unix_ms);
+    match bridge::discord_info(app, start, line.as_deref()) {
       Some(info) if key.enabled => riff_core::discord::update(info),
       _ => riff_core::discord::clear(),
     }
@@ -302,7 +314,36 @@ impl SystemSide {
       expected_ms: position_ms,
       at_ms: unix_ms,
     });
-    self.discord = Some(DiscordSent { key, clock });
+    self.discord = Some(DiscordSent {
+      key,
+      clock,
+      line,
+      start,
+      at_ms: unix_ms,
+    });
+    true
+  }
+
+  /// Sends the activity again when only the lyric line changed, [`DISCORD_LINE_MS`] after the last send. The
+  /// line is not looked up before that: this runs on every message. A clock set back does not hold it.
+  fn push_discord_line(&mut self, app: &App, unix_ms: i64) -> bool {
+    let Some(sent) = self
+      .discord
+      .as_mut()
+      .filter(|sent| !(0..DISCORD_LINE_MS).contains(&(unix_ms - sent.at_ms)))
+    else {
+      return false;
+    };
+    let line = bridge::discord_line(app);
+    if line == sent.line {
+      return false;
+    }
+    let Some(info) = bridge::discord_info(app, sent.start, line.as_deref()) else {
+      return false;
+    };
+    riff_core::discord::update(info);
+    sent.line = line;
+    sent.at_ms = unix_ms;
     true
   }
 
@@ -488,6 +529,7 @@ pub fn write_cover(dir: &Path, slot: u8, decoded: &Decoded) -> io::Result<PathBu
 mod tests {
   use super::*;
   use crate::i18n::I18n;
+  use crate::lyrics::model::{Line, Lyrics};
   use crate::settings::NativeSettings;
   use crate::window::PersistedWindowState;
 
@@ -803,6 +845,158 @@ mod tests {
       assert!(side.push_discord(&app, 1_000_000));
       assert!(!side.push_discord(&app, 1_000_000));
     }
+  }
+
+  /// `Lyrics` status on 40 lines of 1.5 s.
+  fn singing_app() -> App {
+    let mut app = playing_app();
+    app.settings.discord_status = DiscordStatus::Lyrics;
+    app.lyrics.lyrics = Some(Lyrics {
+      lines: (0..40)
+        .map(|n| Line {
+          time: f64::from(n) * 1.5,
+          text: format!("line {n}"),
+          ..Line::default()
+        })
+        .collect(),
+      is_custom: false,
+      source: None,
+    });
+    app
+  }
+
+  fn sent_line(side: &SystemSide) -> Option<&str> {
+    side.discord.as_ref().and_then(|sent| sent.line.as_deref())
+  }
+
+  fn sent_start(side: &SystemSide) -> i64 {
+    side.discord.as_ref().expect("sent").start
+  }
+
+  #[test]
+  fn lyric_lines_are_sent_five_seconds_apart_and_never_late() {
+    let mut side = SystemSide::inactive();
+    let mut app = singing_app();
+    at(&mut app, 0.0);
+    assert!(side.push_discord(&app, 1_000_000));
+    assert_eq!(sent_line(&side), Some("line 0"));
+    let mut sends = vec![1_000_000];
+    for tick in 1..240_u32 {
+      at(&mut app, f64::from(tick) * 0.25);
+      let unix_ms = 1_000_000 + i64::from(tick) * 250;
+      if side.push_discord(&app, unix_ms) {
+        // A line lasts six ticks: the one sent is the one being sung.
+        let current = format!("line {}", tick / 6);
+        assert_eq!(sent_line(&side), Some(current.as_str()), "tick {tick}");
+        sends.push(unix_ms);
+      }
+    }
+    assert!((12..=13).contains(&sends.len()), "{sends:?}");
+    assert!(
+      sends.windows(2).all(|pair| pair[1] - pair[0] >= 5000),
+      "{sends:?}"
+    );
+  }
+
+  #[test]
+  fn a_new_lyric_line_keeps_the_bar_until_a_seek() {
+    let mut side = SystemSide::inactive();
+    let mut app = singing_app();
+    at(&mut app, 0.0);
+    assert!(side.push_discord(&app, 1_000_400));
+    assert_eq!(sent_start(&side), 1000);
+    // Position read late: a new `start` would round to 1001.
+    at(&mut app, 5.9);
+    assert!(side.push_discord(&app, 1_006_450));
+    assert_eq!(sent_line(&side), Some("line 3"));
+    assert_eq!(sent_start(&side), 1000);
+    at(&mut app, 40.0);
+    assert!(side.push_discord(&app, 1_007_000), "a seek does not wait");
+    assert_eq!(sent_line(&side), Some("line 26"));
+    assert_eq!(sent_start(&side), 967);
+  }
+
+  #[test]
+  fn a_pause_in_the_middle_of_a_line_is_sent_at_once_without_it() {
+    for paused_shown in [false, true] {
+      let mut side = SystemSide::inactive();
+      let mut app = singing_app();
+      app.settings.discord_paused = paused_shown;
+      at(&mut app, 3.5);
+      assert!(side.push_discord(&app, 1_000_000));
+      assert_eq!(sent_line(&side), Some("line 2"));
+      app.playback.is_playing = false;
+      assert!(side.push_discord(&app, 1_000_250), "{paused_shown}");
+      assert_eq!(sent_line(&side), None);
+      assert!(!side.push_discord(&app, 1_020_000));
+      app.playback.is_playing = true;
+      assert!(side.push_discord(&app, 1_020_000));
+      assert_eq!(sent_line(&side), Some("line 2"));
+    }
+  }
+
+  #[test]
+  fn the_next_track_drops_the_old_line_at_once() {
+    let mut side = SystemSide::inactive();
+    let mut app = singing_app();
+    at(&mut app, 3.5);
+    assert!(side.push_discord(&app, 1_000_000));
+    let next = app.lyrics.lyrics.clone();
+    app.player.current.as_mut().unwrap().title = Some("Song 2".into());
+    at(&mut app, 0.0);
+    let _ = app.load_lyrics();
+    assert!(side.push_discord(&app, 1_001_000));
+    assert_eq!(sent_line(&side), None);
+    // Its lyrics arrive: a line alone, held back.
+    app.lyrics.lyrics = next;
+    assert!(!side.push_discord(&app, 1_001_000));
+    at(&mut app, 5.0);
+    assert!(side.push_discord(&app, 1_006_000));
+    assert_eq!(sent_line(&side), Some("line 3"));
+  }
+
+  #[test]
+  fn a_gap_gives_the_artist_back_once_the_window_reopens() {
+    let mut side = SystemSide::inactive();
+    let mut app = singing_app();
+    app.lyrics.lyrics.as_mut().unwrap().lines[1].is_gap = true;
+    at(&mut app, 0.0);
+    assert!(side.push_discord(&app, 1_000_000));
+    at(&mut app, 1.5);
+    assert!(!side.push_discord(&app, 1_001_500), "held back");
+    assert_eq!(sent_line(&side), Some("line 0"));
+    app.playback.buffering = true;
+    assert!(side.push_discord(&app, 1_005_000));
+    assert_eq!(sent_line(&side), None);
+    assert!(!side.push_discord(&app, 1_005_000));
+  }
+
+  #[test]
+  fn a_clock_set_back_does_not_hold_the_lines() {
+    let mut side = SystemSide::inactive();
+    let mut app = singing_app();
+    at(&mut app, 0.5);
+    assert!(side.push_discord(&app, 1_000_000));
+    at(&mut app, 1.5);
+    assert!(side.push_discord(&app, 999_900));
+    assert_eq!(sent_line(&side), Some("line 1"));
+  }
+
+  #[test]
+  fn the_other_statuses_send_no_lyric_line() {
+    let mut side = SystemSide::inactive();
+    let mut app = singing_app();
+    app.settings.discord_status = DiscordStatus::Artist;
+    at(&mut app, 0.0);
+    assert!(side.push_discord(&app, 1_000_000));
+    for tick in 1..240_u32 {
+      at(&mut app, f64::from(tick) * 0.25);
+      assert!(
+        !side.push_discord(&app, 1_000_000 + i64::from(tick) * 250),
+        "{tick}"
+      );
+    }
+    assert_eq!(sent_line(&side), None);
   }
 
   #[test]
