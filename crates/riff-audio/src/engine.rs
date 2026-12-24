@@ -83,6 +83,8 @@ pub enum Event {
   Buffering(bool),
   DeviceChanged(String),
   Error(AudioError),
+  /// The vocals were asked to be lowered on a track without stereo: nothing is removed from it.
+  VocalsMono,
   /// Integrated loudness of the track loaded with this key, even if another one has taken over since.
   Loudness {
     key: Arc<str>,
@@ -114,6 +116,7 @@ enum Control {
     enabled: bool,
     settings: HqSettings,
   },
+  Vocals(bool),
   FadeOut(f32),
   FadeIn(f32),
   Crossfade {
@@ -207,6 +210,7 @@ impl Engine {
           analyser_ring,
           settings: AudioSettings::default(),
           hq: (false, HqSettings::default()),
+          vocals: false,
           output: None,
           source: None,
           level: TrackLevel::default(),
@@ -322,6 +326,11 @@ impl Engine {
     self.send(Control::Hq { enabled, settings });
   }
 
+  /// Lowers what is mixed in the middle of the stereo image, most often the lead vocals. Stays until restored.
+  pub fn set_vocals_lowered(&self, lowered: bool) {
+    self.send(Control::Vocals(lowered));
+  }
+
   pub fn fade_out(&self, secs: f32) {
     self.send(Control::FadeOut(secs));
   }
@@ -390,6 +399,7 @@ struct Controller {
   analyser_ring: Arc<SampleRing>,
   settings: AudioSettings,
   hq: (bool, HqSettings),
+  vocals: bool,
   output: Option<OpenOutput>,
   source: Option<Source>,
   /// Level of `source`.
@@ -495,6 +505,10 @@ impl Controller {
         self.hq = (enabled, settings);
         self.send_mixer(MixerCommand::Hq { enabled, settings });
       }
+      Control::Vocals(lowered) => {
+        self.vocals = lowered;
+        self.send_mixer(MixerCommand::Vocals(lowered));
+      }
       Control::FadeOut(seconds) => self.send_mixer(MixerCommand::FadeOut(seconds)),
       Control::FadeIn(seconds) => self.send_mixer(MixerCommand::FadeIn(seconds)),
       Control::Crossfade {
@@ -547,6 +561,7 @@ impl Controller {
           enabled,
           settings: hq,
         });
+        self.send_mixer(MixerCommand::Vocals(self.vocals));
         true
       }
       Err(err) => {
@@ -1025,6 +1040,10 @@ impl Controller {
     }
     self.observe_next();
     self.observe_voice(now);
+    // Taken even when restored meanwhile, so that it cannot warn later.
+    if self.controls.take_vocals_mono() && self.vocals {
+      self.emit(Event::VocalsMono);
+    }
   }
 
   fn observe_voice(&mut self, now: Instant) {
@@ -1554,6 +1573,7 @@ mod tests {
       analyser_ring,
       settings: AudioSettings::default(),
       hq: (false, HqSettings::default()),
+      vocals: false,
       output: None,
       source: None,
       level: TrackLevel::default(),
@@ -2268,6 +2288,89 @@ mod tests {
     }
   }
 
+  /// Voice at 1,000 Hz in the middle, instrument at 440 Hz on the left.
+  fn song(seconds: u32) -> Source {
+    stereo_wav(seconds, |t| {
+      let voice = 0.2 * (std::f64::consts::TAU * 1_000.0 * t).sin();
+      let instrument = 0.2 * (std::f64::consts::TAU * 440.0 * t).sin();
+      (voice + instrument, voice)
+    })
+  }
+
+  /// Level of the voice of [`song`] in the last fifth of a second of the left output, against its own.
+  fn voice_level(output: &FakeOutput) -> f64 {
+    output.state.captured.lock().expect("lock").clear();
+    let frames = (RATE / 5) as usize;
+    wait_until_within("voice captured", HANG_GUARD, || {
+      output.state.captured.lock().expect("lock").len() >= frames
+    });
+    let captured = output.state.captured.lock().expect("lock");
+    let (mut re, mut im) = (0.0, 0.0);
+    for (i, v) in captured[captured.len() - frames..].iter().enumerate() {
+      let angle = std::f64::consts::TAU * 1_000.0 * i as f64 / f64::from(RATE);
+      re += f64::from(*v) * angle.cos();
+      im += f64::from(*v) * angle.sin();
+    }
+    2.0 * re.hypot(im) / frames as f64 / 0.2
+  }
+
+  #[test]
+  fn lowered_vocals_reach_the_output_and_the_one_reopened() {
+    let output = FakeOutput::new(1);
+    let (engine, events) = engine(&output);
+    engine.set_volume(1.0, false);
+    // Before any output: kept for the one to come.
+    engine.set_vocals_lowered(true);
+    engine.load(song(30), Duration::ZERO, true, TrackLevel::default());
+    wait_for(&events, "Position", |e| matches!(e, Event::Position(_)));
+    wait_rendered(&output, u64::from(RATE / 2));
+    let level = voice_level(&output);
+    assert!(level < 0.25, "lowered: {level}");
+    output.unplug();
+    wait_for(&events, "DeviceChanged", |e| {
+      matches!(e, Event::DeviceChanged(_))
+    });
+    wait_rendered(&output, u64::from(RATE / 2));
+    let level = voice_level(&output);
+    assert!(level < 0.25, "after reopening: {level}");
+    engine.set_vocals_lowered(false);
+    wait_rendered(&output, u64::from(RATE / 2));
+    let level = voice_level(&output);
+    assert!(level > 0.9, "restored: {level}");
+  }
+
+  #[test]
+  fn a_mono_track_is_told_once() {
+    let output = FakeOutput::new(4);
+    let (engine, events) = engine(&output);
+    engine.set_vocals_lowered(true);
+    engine.load(
+      sine_wav(1_000.0, 0.3, 60),
+      Duration::ZERO,
+      true,
+      TrackLevel::default(),
+    );
+    let budget = Duration::from_secs(10);
+    wait_for_rendered(&events, &output, budget, "VocalsMono", |e| {
+      matches!(e, Event::VocalsMono)
+    });
+    wait_rendered(&output, u64::from(RATE * 5));
+    assert!(!events.try_iter().any(|e| e == Event::VocalsMono));
+  }
+
+  #[test]
+  fn a_mono_flag_left_from_restored_vocals_says_nothing() {
+    let output = FakeOutput::new(1);
+    let mut controller = controller(&output);
+    let (events, event_rx) = mpsc::channel();
+    controller.events = events;
+    controller.handle(Control::Vocals(false));
+    controller.controls.flag_vocals_mono();
+    controller.tick();
+    assert!(!controller.controls.take_vocals_mono(), "left in place");
+    assert_eq!(event_rx.try_iter().count(), 0);
+  }
+
   #[test]
   fn volume_settings_and_hq_reach_the_output() {
     let output = FakeOutput::new(2);
@@ -2295,6 +2398,13 @@ mod tests {
     wait_until("sound restored", || output.peak() > 0.0);
   }
   fn sine_wav(freq: f64, amplitude: f64, seconds: u32) -> Source {
+    stereo_wav(seconds, |t| {
+      let value = amplitude * (std::f64::consts::TAU * freq * t).sin();
+      (value, value)
+    })
+  }
+
+  fn stereo_wav(seconds: u32, sample: impl Fn(f64) -> (f64, f64)) -> Source {
     let frames = RATE * seconds;
     let data_size = frames * 4;
     let mut bytes = Vec::with_capacity(44 + data_size as usize);
@@ -2312,9 +2422,10 @@ mod tests {
     bytes.extend_from_slice(&data_size.to_le_bytes());
     for i in 0..frames {
       let t = f64::from(i) / f64::from(RATE);
-      let value = (amplitude * (std::f64::consts::TAU * freq * t).sin() * 32_767.0) as i16;
-      bytes.extend_from_slice(&value.to_le_bytes());
-      bytes.extend_from_slice(&value.to_le_bytes());
+      let (left, right) = sample(t);
+      for value in [left, right] {
+        bytes.extend_from_slice(&((value * 32_767.0) as i16).to_le_bytes());
+      }
     }
     Source::from(bytes)
   }

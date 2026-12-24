@@ -5,6 +5,8 @@ use crate::audio_prefs::{AudioMessage, SleepChoice, SleepTimer};
 use crate::i18n::I18n;
 use crate::images::{self, ImageKey};
 use crate::library::FAVORITES_SCOPE;
+use crate::lyrics::tvk::TvkMessage;
+use crate::lyrics::update::LyricsMessage;
 use crate::manage::ManageReply;
 use crate::prefs::{BoolKey, SettingsMessage};
 use crate::resume::ResumePosition;
@@ -15,6 +17,7 @@ use crate::ui::{
   ArtistHit, ListCommand, ListId, ListRef, Modal, PlayerMessage, ReplyTag, SearchFilter,
   SearchNext, SidePanel, SidebarTab, TrackCommand, UiMessage, VersionList,
 };
+use crate::update::toast_effect;
 use crate::user_data::{
   DailyMix, DailyMixes, NewRelease, Playlist, SavedAlbum, SortMode, Track, UserData,
 };
@@ -7576,4 +7579,126 @@ fn each_track_of_a_gapless_change_is_counted_once() {
   let plays: u64 = app.stats.tracks.values().map(|stat| stat.plays).sum();
   assert_eq!(app.stats.tracks.len(), 2);
   assert_eq!(plays, 2);
+}
+
+fn vocal_button(app: &mut App) -> Vec<Effect> {
+  app.update(Message::Lyrics(LyricsMessage::Tvk(
+    TvkMessage::ToggleVocals,
+  )))
+}
+
+/// What the engine is told about the vocals.
+fn vocals(effects: &[Effect]) -> Vec<bool> {
+  effects
+    .iter()
+    .filter_map(|effect| match effect {
+      Effect::AudioVocals(lowered) => Some(*lowered),
+      _ => None,
+    })
+    .collect()
+}
+
+/// The first favorite playing with its vocals lowered.
+fn singing() -> App {
+  let mut app = app();
+  play_first(&mut app);
+  loaded(&mut app);
+  app.lyrics.tvk_open = true;
+  assert_eq!(vocals(&vocal_button(&mut app)), [true]);
+  app
+}
+
+#[test]
+fn the_vocal_button_tells_the_engine_and_saves_nothing() {
+  let mut app = app();
+  assert_eq!(vocal_button(&mut app), Vec::new(), "nothing playing");
+  play_first(&mut app);
+  loaded(&mut app);
+  let settings = app.settings.clone();
+  assert_eq!(vocal_button(&mut app), [Effect::AudioVocals(true)]);
+  assert!(app.lyrics.vocals_lowered.is_some());
+  assert_eq!(vocal_button(&mut app), [Effect::AudioVocals(false)]);
+  assert!(app.lyrics.vocals_lowered.is_none());
+  assert_eq!(app.settings, settings);
+}
+
+#[test]
+fn another_track_gets_its_vocals_back() {
+  type Start = fn(&mut App) -> Vec<Effect>;
+  let starts: [(&str, Start); 4] = [
+    ("next", |app| player(app, PlayerMessage::Next)),
+    ("click", |app| {
+      ui(app, UiMessage::RowActivated(ListId::Favorites, 2))
+    }),
+    ("end", |app| {
+      audio(app, AudioEvent::Position(Duration::from_secs(199)));
+      audio(app, AudioEvent::Ended)
+    }),
+    ("crossfade", |app| {
+      app.player.crossfade = 6;
+      audio(app, AudioEvent::Position(Duration::from_secs(194)))
+    }),
+  ];
+  for (name, start) in starts {
+    let mut app = singing();
+    let effects = start(&mut app);
+    assert_ne!(current_id(&app), "a", "{name}");
+    assert_eq!(vocals(&effects), [false], "{name}");
+    assert!(app.lyrics.vocals_lowered.is_none(), "{name}");
+    assert_eq!(
+      vocals(&player(&mut app, PlayerMessage::Next)),
+      Vec::<bool>::new(),
+      "{name}"
+    );
+  }
+}
+
+#[test]
+fn a_gapless_advance_brings_the_vocals_back() {
+  let mut app = app();
+  let id = queued_ahead(&mut app);
+  vocal_button(&mut app);
+  let effects = audio(&mut app, AudioEvent::Advanced { id });
+  assert_eq!(current_id(&app), "b");
+  assert_eq!(vocals(&effects), [false]);
+}
+
+#[test]
+fn the_same_track_again_keeps_the_vocals_lowered() {
+  let mut app = singing();
+  let effects = ui(&mut app, UiMessage::RowActivated(ListId::Favorites, 0));
+  assert_eq!(vocals(&effects), Vec::<bool>::new(), "clicked again");
+  loaded(&mut app);
+  player(&mut app, PlayerMessage::ToggleRepeat);
+  audio(&mut app, AudioEvent::Position(Duration::from_secs(199)));
+  let effects = audio(&mut app, AudioEvent::Ended);
+  assert_eq!(current_id(&app), "a");
+  assert_eq!(vocals(&effects), Vec::<bool>::new(), "repeated");
+  assert!(app.lyrics.vocals_lowered.is_some());
+}
+
+#[test]
+fn closing_the_karaoke_brings_the_vocals_back() {
+  let mut app = singing();
+  let effects = app.update(Message::Lyrics(LyricsMessage::CloseTvk));
+  assert_eq!(effects, [Effect::AudioVocals(false)]);
+  let effects = app.update(Message::Lyrics(LyricsMessage::CloseTvk));
+  assert_eq!(effects, Vec::new(), "told once");
+  let mut app = singing();
+  assert_eq!(app.update(Message::Escape), [Effect::AudioVocals(false)]);
+}
+
+#[test]
+fn a_mono_track_switches_the_button_off_and_says_why() {
+  let mut app = singing();
+  let effects = audio(&mut app, AudioEvent::VocalsMono);
+  assert_eq!(
+    effects,
+    [
+      Effect::AudioVocals(false),
+      toast_effect("This track is in mono: its vocals cannot be lowered")
+    ]
+  );
+  assert!(app.lyrics.vocals_lowered.is_none());
+  assert_eq!(audio(&mut app, AudioEvent::VocalsMono), Vec::new());
 }
