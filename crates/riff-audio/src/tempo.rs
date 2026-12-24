@@ -272,6 +272,8 @@ impl TempoStage {
     if !self.resampling {
       return Ok(());
     }
+    // Marked first: the last chunk, padded with silence, already runs past the end.
+    let start = output.len();
     let remaining = self.pending.len() / CHANNELS;
     if remaining > 0 {
       self.resample_chunk(0, Some(remaining), output)?;
@@ -279,7 +281,6 @@ impl TempoStage {
     }
     // Pushes silence to extract what the filter still holds, then cuts to the exact duration.
     let wanted = self.expected_frames.round() as u64;
-    let start = output.len();
     while self.produced_frames < wanted {
       self.resample_chunk(0, Some(0), output)?;
     }
@@ -499,5 +500,21 @@ mod tests {
     stage.finish(&mut out).unwrap();
     let peak = out.iter().fold(0f32, |m, v| m.max(v.abs()));
     assert!(peak < 1e-3, "peak={peak}");
+  }
+
+  #[test]
+  fn a_resampled_track_ends_at_its_exact_duration() {
+    // Lengths that leave a long and a short last chunk.
+    for frames in [33_000, 44_100] {
+      let input = stereo_sine(997.0, f64::from(frames) / 44_100.0, 44_100);
+      let mut stage = TempoStage::new(44_100, RATE).expect("stage");
+      let mut out = Vec::new();
+      for block in input.chunks(2304) {
+        stage.process(block, &mut out).expect("process");
+      }
+      stage.finish(&mut out).expect("finish");
+      let want = (input.len() as f64 / 2.0 * f64::from(RATE) / 44_100.0).round();
+      assert_eq!((out.len() / 2) as f64, want, "{frames} frames");
+    }
   }
 }

@@ -42,6 +42,7 @@ use crate::system::{SystemEvent, autostart, update_install, updates};
 use crate::theme::file::{self, LoadedTheme};
 use crate::theme::{ActiveTheme, ThemeSource, cover};
 use crate::ui::{AutoplayFound, ListId, PlayerMessage, ReplyTag, SidePanel, Ui, UiMessage};
+use crate::undo::Undo;
 use crate::user_data::{self, Track, UserData};
 use crate::visuals::blur::{self, BlurKey};
 use crate::visuals::settings::MiniWindow;
@@ -62,7 +63,7 @@ use iced::alignment::{Horizontal, Vertical};
 use iced::event::{self, Event};
 use iced::futures::StreamExt;
 use iced::keyboard::{self, key};
-use iced::widget::{Stack, canvas, column, container, scrollable, space};
+use iced::widget::{Stack, canvas, column, container, scrollable, space, stack};
 use iced::window;
 use iced::{Color, Element, Fill, Point, Size, Subscription, Task, Theme};
 use material_colors::color::Rgb;
@@ -146,6 +147,8 @@ pub enum Message {
   ConfirmDialog,
   ShowToast(String, ToastKind, Option<Duration>),
   ToastExpired(u64),
+  /// Gives back the removal of this generation; without effect once it was replaced or given back.
+  Undo(u64),
   /// End of the timer `(id, generation)` reached at the given instant; no effect if a hover cancelled it.
   ToastTimeout(u64, u32, Instant),
   /// The pointer enters the notification `id` (true) or leaves it (false) at the given instant (`mouseenter`, `mouseleave`, `app.js:534-544`).
@@ -279,6 +282,15 @@ pub enum Effect {
   TrackGain(f32),
   AudioLoadSource(SourceEffect, Duration, TrackLevel),
   AudioCrossfade(SourceEffect, u32, TrackLevel),
+  /// Stream of the track that follows, asked before the current one ends.
+  ResolveNext {
+    id: u64,
+    track: Box<Track>,
+    options: ResolveOptions,
+  },
+  /// Track to take over at the last sample of the current one.
+  AudioPrepareNext(u64, SourceEffect, Duration, TrackLevel),
+  AudioDropNext,
   /// Write of `loudness.json`, off the UI thread.
   WriteLoudness(Box<Loudness>, PathBuf, u64),
   AudioDevice(Option<String>),
@@ -512,6 +524,9 @@ pub struct App {
   pub dialog: Option<Dialog>,
   pub dialog_action: Option<Box<Message>>,
   pub toasts: Toasts,
+  /// The removal its toast still offers to undo, with the generation of the offer.
+  pub undo: Option<(u64, Undo)>,
+  pub(crate) undo_generation: u64,
   /// Development screen state, only with `--dev`.
   pub dev: Option<DevState>,
   /// User data, saved in `user-data.json`.
@@ -535,6 +550,10 @@ pub struct App {
   pub loudness: Loudness,
   /// Loudness of the track the engine plays, if known.
   pub(crate) track_loudness: Option<f64>,
+  /// Track prepared to follow the current one without a gap.
+  pub(crate) ahead: Option<crate::ahead::Ahead>,
+  /// The engine moved to the prepared track while paused: its load must not say "playing".
+  pub(crate) advanced_paused: bool,
   pub ui: Ui,
   pub images: ImageCache,
   /// Player token and cover url of the last now-playing cover fallback: one request per token.
@@ -616,6 +635,8 @@ impl App {
       dialog: None,
       dialog_action: None,
       toasts: Toasts::default(),
+      undo: None,
+      undo_generation: 0,
       dev: None,
       settings,
       last_theme_error: None,
@@ -626,6 +647,8 @@ impl App {
       player: PlayerState::new(riff_core::util::now_millis()),
       loudness: Loudness::default(),
       track_loudness: None,
+      ahead: None,
+      advanced_paused: false,
       ui: Ui::default(),
       images: ImageCache::default(),
       cover_fallback: None,
@@ -709,6 +732,8 @@ impl App {
     if let Some(watch) = resume_watch {
       let saves = self.resume_after(watch, &effects);
       effects.extend(saves);
+      // The one place where a prepared track is cancelled.
+      effects.extend(self.check_ahead());
     }
     self.track_play_wait();
     self.track_shape_spinners();
@@ -717,6 +742,7 @@ impl App {
     self.track_playbar();
     self.track_theme();
     self.close_expanded_without_track();
+    effects.extend(self.forget_expired_undo());
     self.suspend_writes(effects)
   }
 
@@ -1009,6 +1035,7 @@ impl App {
         Vec::new()
       }
       Message::ToastHover(id, false, at) => toast_timer(self.toasts.hover_leave(id, at)),
+      Message::Undo(generation) => self.undo_removal(generation),
       Message::Escape => self.escape(),
       Message::FocusMove { back } => {
         let in_overlay = self.menu.is_some() || self.dialog.is_some();
@@ -1290,31 +1317,43 @@ impl App {
     let toast = self.toasts.active.as_ref()?;
     let scheme = &self.theme.scheme;
     let rgb = |color: Rgb| Color::from_rgb8(color.red, color.green, color.blue);
+    let undo = toast
+      .undo
+      .map(|generation| (self.i18n.t("Undo"), Message::Undo(generation)));
     let colors = toast::Colors {
       background: rgb(scheme.surface_container_highest),
       text: rgb(scheme.on_surface),
       primary: rgb(scheme.primary),
       error: rgb(scheme.error),
     };
-    Some(
-      container(toast::view(
-        toast,
-        self.now,
-        colors,
-        Message::ToastExpired(toast.id),
-        Message::ToastHover,
-      ))
-      .width(Fill)
-      .height(Fill)
-      .align_x(Horizontal::Center)
-      .align_y(Vertical::Top)
-      .into(),
-    )
+    let target = undo
+      .as_ref()
+      .and_then(|(label, on_undo)| toast::undo_target(toast, self.now, label, on_undo.clone()));
+    let shown = container(toast::view(
+      toast,
+      self.now,
+      colors,
+      Message::ToastExpired(toast.id),
+      Message::ToastHover,
+      undo,
+    ))
+    .width(Fill)
+    .height(Fill)
+    .align_x(Horizontal::Center)
+    .align_y(Vertical::Top);
+    // Always a stack for an undo toast: the control comes and goes without resetting the canvas.
+    Some(match toast.undo {
+      Some(_) => stack![shown].extend(target).into(),
+      None => shown.into(),
+    })
   }
 
   /// Animation frame: removes the notification whose exit is done and starts the next one's timer.
   pub(crate) fn toast_frame(&mut self, at: Instant) -> Vec<Effect> {
-    toast_timer(self.toasts.finish_leaving(at))
+    let mut effects = toast_timer(self.toasts.finish_leaving(at));
+    // Frames do not go through `update`: an undo offer can end here.
+    effects.extend(self.forget_expired_undo());
+    effects
   }
 
   /// Escape closes the top layer, then the notification, then removes focus.
@@ -2030,7 +2069,7 @@ impl App {
 }
 
 /// Timer of the shown notification; the spinner toast has none (`app.js:10474-10487`).
-fn toast_timer(shown: Option<&toast::Toast>) -> Vec<Effect> {
+pub(crate) fn toast_timer(shown: Option<&toast::Toast>) -> Vec<Effect> {
   shown
     .filter(|toast| toast.kind != ToastKind::Spinner)
     .map_or_else(Vec::new, |toast| {
@@ -2099,7 +2138,7 @@ impl Playback {
       AudioEvent::DeviceChanged(device) => self.device = Some(device),
       AudioEvent::Error(err) => self.error = Some(err.to_string()),
       // About a track, not about the playback.
-      AudioEvent::Loudness { .. } => {}
+      AudioEvent::Loudness { .. } | AudioEvent::Advanced { .. } => {}
     }
   }
 }
@@ -4591,6 +4630,26 @@ fn run(effect: Effect, backend: &Arc<Backend>) -> Task<Message> {
           result,
         })
       })
+    }
+    Effect::ResolveNext { id, track, options } => {
+      let backend = Arc::clone(backend);
+      Task::future(async move {
+        let result = tokio::time::timeout(
+          stream::RESOLVE_TIMEOUT,
+          stream::resolve_source(backend, *track, options),
+        )
+        .await
+        .unwrap_or_else(|_| Err("Stream request timed out".into()));
+        Message::Player(PlayerMessage::NextResolved { id, result })
+      })
+    }
+    Effect::AudioPrepareNext(id, source, start, level) => {
+      backend.engine.prepare_next(id, source.0, start, level);
+      Task::none()
+    }
+    Effect::AudioDropNext => {
+      backend.engine.drop_next();
+      Task::none()
     }
     Effect::AbortSearch
     | Effect::AbortDownload

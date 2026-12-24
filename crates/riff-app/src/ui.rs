@@ -617,6 +617,11 @@ pub enum PlayerMessage {
     crossfade: Option<u32>,
     result: Result<Playable, ResolveError>,
   },
+  /// Reply of [`crate::app::Effect::ResolveNext`].
+  NextResolved {
+    id: u64,
+    result: Result<Playable, ResolveError>,
+  },
   AutoplayReady(Box<AutoplayFound>),
   PlayMyWave,
   /// Launch resume, when the window has not started it yet.

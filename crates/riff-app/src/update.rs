@@ -21,6 +21,7 @@ use crate::ui::{
   ARTIST_ROWS, ArtistShelf, AutoplayFound, ListId, Modal, PlayerMessage, ReleasesMore, ReplyTag,
   RowPress, SearchNext, SidebarDrag, SidebarTab, TrackCommand, UiMessage, VersionList,
 };
+use crate::undo::Undo;
 use crate::user_data::{
   AlbumKind, DailyMix, DailyMixes, MAX_TRACK_SECS, SavedAlbum, SongMixes, SortMode, Track,
   TrackCache, UserData, is_youtube_id,
@@ -541,6 +542,12 @@ impl App {
 
   /// Starts the player's current track: history, source, broadcast state.
   pub(crate) fn start_current(&mut self, crossfade: Option<u32>) -> Vec<Effect> {
+    self.begin_current(crossfade, false)
+  }
+
+  /// [`App::start_current`]. `playing`: the engine already plays the track, nothing to stop nor to resolve.
+  pub(crate) fn begin_current(&mut self, crossfade: Option<u32>, playing: bool) -> Vec<Effect> {
+    self.advanced_paused = false;
     let Some(mut track) = self.player.current.clone() else {
       return Vec::new();
     };
@@ -583,15 +590,17 @@ impl App {
       self.listen = Some(Listen::new(self.player.track_gen));
     }
     let mut effects = vec![self.data_changed(), self.state_effect(false)];
-    if crossfade.is_none() {
+    if crossfade.is_none() && !playing {
       effects.push(Effect::AudioPause);
     }
     // After the pause of the old track, before the new one.
     effects.extend(self.sync_track_sound());
-    let start = self
-      .saved_trim(&track)
-      .map_or(Duration::ZERO, |(start, _)| Duration::from_secs_f64(start));
-    effects.push(self.resolve_effect(&track, start, crossfade, false));
+    if !playing {
+      let start = self
+        .saved_trim(&track)
+        .map_or(Duration::ZERO, |(start, _)| Duration::from_secs_f64(start));
+      effects.push(self.resolve_effect(&track, start, crossfade, false));
+    }
     effects.extend(self.load_lyrics());
     match track.thumb_url() {
       Some(url) if self.follows_cover() => effects.push(Effect::FetchCover(url)),
@@ -843,25 +852,37 @@ impl App {
       .current
       .as_ref()
       .map(|track| loudness::key_of(track, &self.data.platform));
+    let (known, level, write) = self.level_for(key, announced);
+    self.track_loudness = known;
+    (level, write)
+  }
+
+  /// Loudness of the track under `key`, the level to play it at and the write of a new one.
+  pub(crate) fn level_for(
+    &mut self,
+    key: Option<String>,
+    announced: Option<f64>,
+  ) -> (Option<f64>, TrackLevel, Option<Effect>) {
     let changed = key
       .as_deref()
       .zip(announced)
       .is_some_and(|(key, lkfs)| self.loudness.record(key, lkfs));
-    self.track_loudness =
-      announced.or_else(|| key.as_deref().and_then(|key| self.loudness.get(key)));
+    let known = announced.or_else(|| key.as_deref().and_then(|key| self.loudness.get(key)));
     let level = TrackLevel {
-      gain_db: self.track_gain_db(),
-      measure: key
-        .filter(|_| self.track_loudness.is_none())
-        .map(Into::into),
+      gain_db: self.gain_for(known),
+      measure: key.filter(|_| known.is_none()).map(Into::into),
     };
-    (level, changed.then(|| self.loudness_write()))
+    (known, level, changed.then(|| self.loudness_write()))
   }
 
   /// Gain of the track the engine plays, 0 when normalization is off.
   pub(crate) fn track_gain_db(&self) -> f32 {
+    self.gain_for(self.track_loudness)
+  }
+
+  pub(crate) fn gain_for(&self, loudness: Option<f64>) -> f32 {
     if self.data.normalize {
-      riff_audio::loudness::gain_db(self.track_loudness)
+      riff_audio::loudness::gain_db(loudness)
     } else {
       0.0
     }
@@ -1412,6 +1433,7 @@ impl App {
         self.jam_on_position();
         let triggers = self.player.position_changed(position, duration, live);
         effects.extend(self.jam_guest_position(position));
+        effects.extend(self.prepare_ahead());
         // In shuffle, a plugin that picks leaves the next track unknown.
         if !(self.plugins.picks && self.player.shuffle) {
           let data = &self.data;
@@ -1456,11 +1478,11 @@ impl App {
         }
         self.player.loading = false;
         self.player.crossfade_pending = false;
-        self.playback.is_playing = true;
+        self.playback.is_playing = !std::mem::take(&mut self.advanced_paused);
         self.player.not_found = 0;
         self.resume_loaded();
         self.jam_on_loaded();
-        let mut effects = vec![self.state_effect(true)];
+        let mut effects = vec![self.state_effect(self.playback.is_playing)];
         effects.extend(self.jam_guest_loaded());
         if let Some(duration) = duration.filter(|duration| duration.as_secs() > 1)
           && self.fill_duration(duration.as_secs_f64().round())
@@ -1470,6 +1492,9 @@ impl App {
         effects
       }
       AudioEvent::Ended => self.track_ended(),
+      // Another load is on its way: the engine leaves this track for it.
+      AudioEvent::Advanced { .. } if was_loading => Vec::new(),
+      AudioEvent::Advanced { id } => self.advanced(id),
       // The track being played keeps its level: this one is for the next time.
       AudioEvent::Loudness { key, lkfs } => {
         if self.loudness.record(&key, lkfs) {
@@ -1482,7 +1507,10 @@ impl App {
       AudioEvent::Error(AudioError::Stopped) => self.sound_stopped(),
       AudioEvent::DeviceChanged(device) => {
         self.playback.apply(AudioEvent::DeviceChanged(device));
-        self.device_back()
+        // A reopened output has forgotten the prepared track: it is asked for again.
+        let mut effects: Vec<Effect> = self.drop_ahead().into_iter().collect();
+        effects.extend(self.device_back());
+        effects
       }
       AudioEvent::Error(err) => {
         let (origin, platform) = self.track_origin();
@@ -1556,8 +1584,16 @@ impl App {
       self.playback.is_playing = false;
       return Vec::new();
     };
+    let step = self
+      .player
+      .ended(self.playback.position, self.duration_secs());
+    self.end_step(&track, step)
+  }
+
+  /// What the end of `track`, the current one, asks for.
+  pub(crate) fn end_step(&mut self, track: &Track, step: EndStep) -> Vec<Effect> {
     let duration = self.duration_secs();
-    match self.player.ended(self.playback.position, duration) {
+    match step {
       EndStep::Restart | EndStep::Next if self.sleep_at_end() => self.sleep_stop(),
       // For a jam guest, the host decides what comes next.
       EndStep::Restart | EndStep::Next if self.jam_is_guest() => {
@@ -1570,7 +1606,7 @@ impl App {
         self.player.track_gen += 1;
         self.player.loading = true;
         self.playback = playback_reset(&self.playback);
-        vec![self.resolve_effect(&track, Duration::ZERO, None, false)]
+        vec![self.resolve_effect(track, Duration::ZERO, None, false)]
       }
       EndStep::Recover(position) => {
         tracing::warn!(
@@ -1579,7 +1615,7 @@ impl App {
         );
         self.player.token += 1;
         self.player.loading = true;
-        vec![self.retry_effect(&track, position)]
+        vec![self.retry_effect(track, position)]
       }
       EndStep::Next => {
         tracing::info!(
@@ -1781,6 +1817,7 @@ impl App {
         self.data.muted = !self.data.muted;
         self.volume_effect()
       }
+      PlayerMessage::NextResolved { id, result } => self.next_resolved(id, result),
       PlayerMessage::Resolved {
         token,
         start,
@@ -2618,12 +2655,7 @@ impl App {
         })
       }
       TrackCommand::Art => self.open_modal(Modal::TrackArt(Box::new(track))),
-      TrackCommand::RemoveFromPlaylist => {
-        if let Some(id) = self.ui.playlist_id.clone() {
-          self.data.remove_from_playlist(&id, &track);
-        }
-        vec![self.data_changed()]
-      }
+      TrackCommand::RemoveFromPlaylist => self.remove_playlist_tracks(std::slice::from_ref(&track)),
       TrackCommand::RemoveFromQueue(index) => {
         if self.jam.is_some() {
           return self.jam_remove_indices(&[index]);
@@ -2929,14 +2961,11 @@ impl App {
   }
 
   fn remove_local(&mut self, tracks: &[Track]) -> Vec<Effect> {
-    let ids = self.data.remove_local_files(tracks);
+    let removal = self.data.remove_local_files(tracks);
     let mut effects = vec![self.data_changed()];
-    if !ids.is_empty() {
-      effects.push(post_json(
-        ReplyTag::Ignored,
-        "/api/library-remove",
-        &json!({ "ids": ids, "clearAll": self.data.local_files.is_empty() }),
-      ));
+    if !removal.is_empty() {
+      let message = self.i18n.t("Removed from Local Files");
+      effects.extend(self.offer_undo(Undo::LocalFiles(removal), &message));
     }
     effects
   }
@@ -4095,8 +4124,12 @@ Platform: {}
         if self.jam.is_some() {
           return self.jam_divert(Op::Clear).unwrap_or_default();
         }
-        self.player.clear_queue();
-        Vec::new()
+        let saved = self.player.clear_queue();
+        if saved.is_empty() {
+          return Vec::new();
+        }
+        let message = self.i18n.t("Queue cleared");
+        self.offer_undo(Undo::Queue(Box::new(saved)), &message)
       }
       UiMessage::OpenPlaylist(id) => self.open_playlist(id),
       UiMessage::NewPlaylist => self.open_modal(Modal::CreatePlaylist {
@@ -4211,12 +4244,16 @@ Platform: {}
       }
       UiMessage::PlaylistDelete => self.confirm_playlist_delete(),
       UiMessage::PlaylistDeleted(id) => {
-        self.data.delete_playlist(&id);
+        let deleted = self.data.delete_playlist(&id);
         if self.player.scope.as_deref() == Some(format!("pl:{id}").as_str()) {
           self.player.scope = None;
         }
         self.ui.playlist_id = None;
-        let mut effects = vec![self.data_changed(), toast_effect("Playlist deleted")];
+        let mut effects = vec![self.data_changed()];
+        if let Some(deleted) = deleted {
+          let message = self.i18n.t("Playlist deleted");
+          effects.extend(self.offer_undo(Undo::Playlist(Box::new(deleted)), &message));
+        }
         effects.extend(self.update(crate::app::Message::Navigate(Screen::Home)));
         effects
       }
@@ -4388,26 +4425,8 @@ Platform: {}
     let list = self.ui.selection_list;
     self.clear_selection();
     match list {
-      Some(ListId::Local) => {
-        let mut effects = self.remove_local(&tracks);
-        effects.push(toast_effect("Removed from Local Files"));
-        effects
-      }
-      Some(ListId::Playlist) => {
-        if let Some(id) = self.ui.playlist_id.clone() {
-          for track in &tracks {
-            self.data.remove_from_playlist(&id, track);
-          }
-        }
-        vec![
-          self.data_changed(),
-          toast_effect(
-            &self
-              .i18n
-              .count(tracks.len(), "Removed 1 track", "Removed {count} tracks"),
-          ),
-        ]
-      }
+      Some(ListId::Local) => self.remove_local(&tracks),
+      Some(ListId::Playlist) => self.remove_playlist_tracks(&tracks),
       _ => Vec::new(),
     }
   }
@@ -4719,7 +4738,7 @@ Platform: {}
       title: self.i18n.t("Delete playlist"),
       body: self
         .i18n
-        .t("Delete playlist \"{name}\"? This action cannot be undone.")
+        .t("Delete playlist \"{name}\"?")
         .replace("{name}", &name),
       cancel: self.i18n.t("Cancel"),
       confirm: Some(self.i18n.t("Delete")),

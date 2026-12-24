@@ -3726,14 +3726,20 @@ fn local_files_flow_from_the_picker_to_the_list() {
     &mut app,
     UiMessage::RowCommand(ListId::Local, 0, TrackCommand::RemoveLocal),
   );
-  assert!(effects.iter().any(|effect| matches!(
-    effect,
-    Effect::CoreJson {
-      path: "/api/library-remove",
-      ..
-    }
-  )));
+  let removes = |effects: &[Effect]| {
+    effects.iter().any(|effect| {
+      matches!(
+        effect,
+        Effect::CoreJson {
+          path: "/api/library-remove",
+          ..
+        }
+      )
+    })
+  };
+  assert!(!removes(&effects), "not while it can be undone");
   assert_eq!(app.list_len(ListId::Local), 0);
+  assert!(removes(&app.update(Message::Escape)));
 }
 
 #[test]
@@ -7206,4 +7212,368 @@ fn a_shuffled_list_starts_on_the_clicked_track_and_keeps_every_track() {
   let mut all = ids(&app.player.queue);
   all.sort_unstable();
   assert_eq!(all, EIGHT);
+}
+
+// ---- Gapless ----
+
+fn position(app: &mut App, secs: u64) -> Vec<Effect> {
+  audio(app, AudioEvent::Position(Duration::from_secs(secs)))
+}
+
+/// Identifier and track of the preparation asked for.
+fn asked_next(effects: &[Effect]) -> Option<(u64, String)> {
+  effects.iter().find_map(|effect| match effect {
+    Effect::ResolveNext { id, track, .. } => Some((*id, track.id.clone().unwrap_or_default())),
+    _ => None,
+  })
+}
+
+fn drops_next(effects: &[Effect]) -> bool {
+  effects.contains(&Effect::AudioDropNext)
+}
+
+fn next_ready(app: &mut App, id: u64, loudness: Option<f64>) -> Vec<Effect> {
+  let message = PlayerMessage::NextResolved {
+    id,
+    result: Ok(Playable {
+      source: source(),
+      loudness,
+    }),
+  };
+  player(app, message)
+}
+
+/// The first favorite playing, a second from its end, the second one handed to the engine.
+fn queued_ahead(app: &mut App) -> u64 {
+  play_first(app);
+  loaded(app);
+  let (id, next) = asked_next(&position(app, 181)).expect("preparation");
+  assert_eq!(next, "b");
+  let effects = next_ready(app, id, Some(-10.0));
+  assert!(
+    effects
+      .iter()
+      .any(|effect| matches!(effect, Effect::AudioPrepareNext(..))),
+    "{effects:?}"
+  );
+  position(app, 199);
+  id
+}
+
+#[test]
+fn the_next_track_is_asked_for_once_near_the_end() {
+  let mut app = app();
+  play_first(&mut app);
+  loaded(&mut app);
+  assert_eq!(asked_next(&position(&mut app, 179)), None);
+  let (id, next) = asked_next(&position(&mut app, 181)).expect("preparation");
+  assert_eq!(next, "b");
+  assert_eq!(asked_next(&position(&mut app, 182)), None);
+  let effects = next_ready(&mut app, id, Some(-10.0));
+  assert!(
+    effects.iter().any(|effect| matches!(
+      effect,
+      Effect::AudioPrepareNext(got, _, start, level)
+        if *got == id && start.is_zero() && level.gain_db == -4.0 && level.measure.is_none()
+    )),
+    "{effects:?}"
+  );
+  assert_eq!(asked_next(&position(&mut app, 183)), None);
+}
+
+#[test]
+fn a_late_reply_for_a_dropped_preparation_is_ignored() {
+  let mut app = app();
+  play_first(&mut app);
+  loaded(&mut app);
+  let (id, _) = asked_next(&position(&mut app, 181)).expect("preparation");
+  assert!(drops_next(&ui(&mut app, UiMessage::ClearQueue)));
+  assert_eq!(next_ready(&mut app, id, None), Vec::new());
+}
+
+#[test]
+fn what_changes_the_follower_drops_the_prepared_track() {
+  type Change = fn(&mut App) -> Vec<Effect>;
+  let cases: [(&str, Change, Option<&str>); 6] = [
+    (
+      "removed from the queue",
+      |app| {
+        ui(
+          app,
+          UiMessage::Track(Box::new(track("b")), TrackCommand::RemoveFromQueue(1)),
+        )
+      },
+      Some("c"),
+    ),
+    (
+      "another one next",
+      |app| add(app, "n", TrackCommand::PlayNext),
+      Some("n"),
+    ),
+    (
+      "blocked",
+      |app| add(app, "b", TrackCommand::BlockTrack),
+      Some("c"),
+    ),
+    (
+      "repeat",
+      |app| player(app, PlayerMessage::ToggleRepeat),
+      None,
+    ),
+    (
+      "end-of-track timer",
+      |app| {
+        app.update(Message::AudioPrefs(AudioMessage::Sleep(
+          SleepChoice::EndOfTrack,
+        )))
+      },
+      None,
+    ),
+    (
+      "normalization off",
+      |app| {
+        app.update(Message::Settings(SettingsMessage::SetBool(
+          BoolKey::Normalize,
+          false,
+        )))
+      },
+      Some("b"),
+    ),
+  ];
+  for (name, change, follower) in cases {
+    let mut app = app();
+    queued_ahead(&mut app);
+    let effects = change(&mut app);
+    assert!(drops_next(&effects), "{name}: {effects:?}");
+    let again = asked_next(&position(&mut app, 183)).map(|(_, track)| track);
+    assert_eq!(again.as_deref(), follower, "{name}");
+  }
+}
+
+#[test]
+fn a_crossfade_turned_on_and_a_cut_drop_the_prepared_track() {
+  let mut app = app();
+  queued_ahead(&mut app);
+  app.player.crossfade = 6;
+  assert!(drops_next(&position(&mut app, 182)));
+  app.player.crossfade = 0;
+  assert!(asked_next(&position(&mut app, 183)).is_some());
+
+  // A cut saved for the current track ends it first.
+  app.data.track_trims.insert(
+    track("a").canonical_id("ytmusic"),
+    json!({ "start": 0, "end": 190 }),
+  );
+  assert!(drops_next(&position(&mut app, 184)));
+  assert_eq!(asked_next(&position(&mut app, 185)), None);
+}
+
+#[test]
+fn another_version_of_the_next_track_drops_the_prepared_one() {
+  let mut app = app();
+  queued_ahead(&mut app);
+  app.player.queue[1].set_chosen_video(Some("bbbbbbbbbbb"));
+  assert!(drops_next(&position(&mut app, 199)));
+  let effects = position(&mut app, 199);
+  assert!(effects.iter().any(|effect| matches!(
+    effect,
+    Effect::ResolveNext { track, .. } if track.chosen_video() == Some("bbbbbbbbbbb")
+  )));
+}
+
+#[test]
+fn the_next_track_starts_at_its_cut() {
+  let mut app = app();
+  app.data.track_trims.insert(
+    track("b").canonical_id("ytmusic"),
+    json!({ "start": 7, "end": 150 }),
+  );
+  play_first(&mut app);
+  loaded(&mut app);
+  let (id, _) = asked_next(&position(&mut app, 181)).expect("preparation");
+  let effects = next_ready(&mut app, id, None);
+  assert!(
+    effects.iter().any(|effect| matches!(
+      effect,
+      Effect::AudioPrepareNext(_, _, start, _) if *start == Duration::from_secs(7)
+    )),
+    "{effects:?}"
+  );
+}
+
+#[test]
+fn shuffle_drops_the_prepared_track_only_when_another_follows() {
+  let mut app = app_with(UserData {
+    favorites: numbered(40),
+    autoplay: false,
+    ..UserData::default()
+  });
+  play_first(&mut app);
+  loaded(&mut app);
+  let (id, next) = asked_next(&position(&mut app, 181)).expect("preparation");
+  next_ready(&mut app, id, None);
+  let effects = player(&mut app, PlayerMessage::ToggleShuffle);
+  let now = app
+    .player
+    .upcoming(&|_| false)
+    .and_then(|track| track.id.clone());
+  assert_eq!(
+    drops_next(&effects),
+    now.as_deref() != Some(next.as_str()),
+    "{effects:?}"
+  );
+}
+
+#[test]
+fn an_advance_moves_to_the_prepared_track_without_a_load() {
+  let mut app = app();
+  let id = queued_ahead(&mut app);
+  let effects = audio(&mut app, AudioEvent::Advanced { id });
+  assert_eq!(current_id(&app), "b");
+  assert!(app.player.loading);
+  assert_eq!(resolved(&effects), None);
+  assert!(!effects.contains(&Effect::AudioPause), "{effects:?}");
+  assert!(!drops_next(&effects), "{effects:?}");
+  assert_eq!(app.data.history[0].id.as_deref(), Some("b"));
+  loaded(&mut app);
+  assert!(app.playback.is_playing);
+  assert_eq!(app.track_gain_db(), -4.0);
+  let (_, next) = asked_next(&position(&mut app, 181)).expect("preparation");
+  assert_eq!(next, "c");
+}
+
+#[test]
+fn an_advance_while_paused_stays_paused() {
+  let mut app = app();
+  let id = queued_ahead(&mut app);
+  player(&mut app, PlayerMessage::TogglePlay);
+  audio(&mut app, AudioEvent::Advanced { id });
+  loaded(&mut app);
+  assert_eq!(current_id(&app), "b");
+  assert!(!app.playback.is_playing);
+  let effects = player(&mut app, PlayerMessage::TogglePlay);
+  assert!(effects.contains(&Effect::AudioPlay), "{effects:?}");
+  // The next load says "playing" again.
+  player(&mut app, PlayerMessage::Next);
+  loaded(&mut app);
+  assert!(app.playback.is_playing);
+}
+
+#[test]
+fn an_advance_to_a_track_no_longer_wanted_is_paused_over() {
+  let mut app = app();
+  let id = queued_ahead(&mut app);
+  let effects = audio(&mut app, AudioEvent::Advanced { id: id + 100 });
+  assert_eq!(effects.first(), Some(&Effect::AudioPause));
+  assert_eq!(current_id(&app), "b");
+  assert!(resolved(&effects).is_some(), "{effects:?}");
+}
+
+#[test]
+fn an_advance_after_the_queue_was_emptied_is_paused_over() {
+  let mut app = app();
+  let id = queued_ahead(&mut app);
+  assert!(drops_next(&ui(&mut app, UiMessage::ClearQueue)));
+  let effects = audio(&mut app, AudioEvent::Advanced { id });
+  assert_eq!(effects.first(), Some(&Effect::AudioPause));
+  assert_eq!(resolved(&effects), None);
+  assert!(!app.playback.is_playing);
+  // Play reloads the track shown, not the one the engine holds.
+  let effects = player(&mut app, PlayerMessage::TogglePlay);
+  assert!(resolved(&effects).is_some(), "{effects:?}");
+}
+
+#[test]
+fn an_advance_long_before_the_end_resumes_the_same_track() {
+  let mut app = app();
+  let id = queued_ahead(&mut app);
+  position(&mut app, 170);
+  let effects = audio(&mut app, AudioEvent::Advanced { id });
+  assert_eq!(effects.first(), Some(&Effect::AudioPause));
+  assert_eq!(current_id(&app), "a");
+  assert_eq!(
+    resolved(&effects).map(|r| r.2),
+    Some(Duration::from_secs(170))
+  );
+}
+
+#[test]
+fn an_advance_during_a_load_is_ignored() {
+  let mut app = app();
+  let id = queued_ahead(&mut app);
+  assert!(drops_next(&player(&mut app, PlayerMessage::Next)));
+  assert_eq!(audio(&mut app, AudioEvent::Advanced { id }), Vec::new());
+}
+
+#[test]
+fn a_failed_preparation_shows_nothing_and_the_end_goes_on() {
+  let mut app = app();
+  play_first(&mut app);
+  loaded(&mut app);
+  let (id, _) = asked_next(&position(&mut app, 181)).expect("preparation");
+  let message = PlayerMessage::NextResolved {
+    id,
+    result: Err("raison".into()),
+  };
+  assert_eq!(player(&mut app, message), Vec::new());
+  assert_eq!(asked_next(&position(&mut app, 190)), None);
+  let effects = audio(&mut app, AudioEvent::Ended);
+  assert_eq!(current_id(&app), "b");
+  assert!(resolved(&effects).is_some());
+}
+
+#[test]
+fn the_last_track_of_the_queue_prepares_nothing() {
+  let mut app = app();
+  ui(&mut app, UiMessage::RowActivated(ListId::Favorites, 2));
+  loaded(&mut app);
+  assert_eq!(asked_next(&position(&mut app, 190)), None);
+}
+
+#[test]
+fn a_live_stream_prepares_nothing() {
+  let mut app = app();
+  play_first(&mut app);
+  audio(
+    &mut app,
+    AudioEvent::Loaded {
+      duration: None,
+      sample_rate: 48_000,
+    },
+  );
+  assert_eq!(asked_next(&position(&mut app, 190)), None);
+}
+
+#[test]
+fn a_device_change_prepares_the_next_track_again() {
+  let mut app = app();
+  queued_ahead(&mut app);
+  let effects = audio(&mut app, AudioEvent::DeviceChanged("x".into()));
+  assert!(drops_next(&effects), "{effects:?}");
+  assert!(asked_next(&position(&mut app, 183)).is_some());
+}
+
+#[test]
+fn each_track_of_a_gapless_change_is_counted_once() {
+  let mut app = app();
+  play_first(&mut app);
+  loaded(&mut app);
+  let mut asked = None;
+  for secs in 1..=199 {
+    let effects = position(&mut app, secs);
+    if let Some((id, _)) = asked_next(&effects) {
+      next_ready(&mut app, id, None);
+      asked = Some(id);
+    }
+  }
+  let id = asked.expect("preparation");
+  audio(&mut app, AudioEvent::Advanced { id });
+  loaded(&mut app);
+  for secs in 1..=170 {
+    position(&mut app, secs);
+  }
+  assert_eq!(current_id(&app), "b");
+  let plays: u64 = app.stats.tracks.values().map(|stat| stat.plays).sum();
+  assert_eq!(app.stats.tracks.len(), 2);
+  assert_eq!(plays, 2);
 }

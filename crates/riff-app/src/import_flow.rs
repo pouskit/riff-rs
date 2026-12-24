@@ -341,6 +341,7 @@ impl App {
     self.settings.screen = keep_window;
     crate::motion::apply_settings(self.settings.reduce_motion, self.settings.perf_mode);
     self.data = outcome.data;
+    self.drop_undo();
     self.drop_pending_mixes();
     self.stats = outcome.stats;
     self.months = outcome.months;

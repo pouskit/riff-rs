@@ -399,6 +399,33 @@ fn the_radio_is_not_available_during_a_jam() {
   assert!(has_toast(&effects, "Not available during a Jam"));
 }
 
+#[test]
+fn a_gapless_change_of_the_host_counts_as_a_start() {
+  let (mut app, _) = host();
+  let effects = audio(&mut app, AudioEvent::Position(Duration::from_secs(181)));
+  let id = effects
+    .iter()
+    .find_map(|effect| match effect {
+      Effect::ResolveNext { id, .. } => Some(*id),
+      _ => None,
+    })
+    .expect("preparation");
+  player(
+    &mut app,
+    PlayerMessage::NextResolved {
+      id,
+      result: Ok(riff_audio::Source::File("a.mp3".into()).into()),
+    },
+  );
+  audio(&mut app, AudioEvent::Position(Duration::from_secs(199)));
+  let start = app.jam.as_ref().expect("jam").start;
+  audio(&mut app, AudioEvent::Advanced { id });
+  assert_eq!(current_id(&app), "b");
+  assert_eq!(app.jam.as_ref().expect("jam").start, start + 1);
+  let playback = loaded(&mut app);
+  assert!(playbacks(&playback).iter().any(|state| state.playing));
+}
+
 // ---- Guest ----
 
 /// Guest connected: queue a, b; the `entries` set gives `(id, platform)`; `current` is the index played.
@@ -487,6 +514,32 @@ fn resolved(effects: &[Effect]) -> Option<(&Track, &ResolveOptions, Duration)> {
 }
 
 const AB: [(&str, &str); 2] = [("a", "ytmusic"), ("b", "ytmusic")];
+
+#[test]
+fn a_guest_never_prepares_the_next_track() {
+  let (mut app, _, _) = guest(
+    &[("a", "ytmusic"), ("b", "ytmusic")],
+    0,
+    0,
+    true,
+    Vec::new(),
+  );
+  app.player.loading = false;
+  audio(
+    &mut app,
+    AudioEvent::Loaded {
+      duration: Some(Duration::from_secs(200)),
+      sample_rate: 48_000,
+    },
+  );
+  let effects = audio(&mut app, AudioEvent::Position(Duration::from_secs(190)));
+  assert!(
+    !effects
+      .iter()
+      .any(|effect| matches!(effect, Effect::ResolveNext { .. })),
+    "{effects:?}"
+  );
+}
 
 #[test]
 fn a_drag_in_next_up_is_sent_as_an_operation() {

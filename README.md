@@ -12,7 +12,7 @@ Riff brings YouTube, YouTube Music, SoundCloud, and your local files together in
 - **Lightweight.** Around 110 MB of RAM at idle, 350 ms startup, 13.5 MB installer ([benchmarks](docs/BENCHMARKS.md)).
 - **One player for everything.** Search and play from YouTube, YouTube Music, SoundCloud, and local files, freely mixed in the same playlist.
 - **Jam.** Shared listening over the Internet with up to 7 friends: shared queue, synchronized play, pause, and seek, end-to-end encrypted direct connection (`iroh`), invite code or link to click, optional "Join the Jam" button on Discord.
-- **Audio.** 10-band equalizer, reverb, distortion, compressor, normalization, crossfade.
+- **Audio.** 10-band equalizer, reverb, distortion, compressor, normalization, crossfade, gapless playback.
 - **Lyrics.** Synchronized (lrclib, YouTube Music; plain text from Genius), karaoke mode, right-to-left text, optional translation.
 - **Privacy-respecting.** Zero telemetry, tracking parameters stripped from URLs, secrets stored in the system keyring ([details](docs/PRIVACY.md)).
 

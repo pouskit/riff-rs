@@ -2473,6 +2473,12 @@ pub mod toast {
   pub const TEXT: f32 = css(14.0);
   /// `.toast-text { max-width: 420px }` (`styles.css:4689`).
   pub const TEXT_MAX_WIDTH: f32 = css(420.0);
+  /// Word "Undo" after the message: space before it, then padding, radius and opacity of its hover background.
+  pub const UNDO_GAP: f32 = css(16.0);
+  pub const UNDO_PAD_X: f32 = css(8.0);
+  pub const UNDO_PAD_Y: f32 = css(4.0);
+  pub const UNDO_RADIUS: f32 = css(8.0);
+  pub const UNDO_HOVER_ALPHA: f32 = 0.14;
   /// Color of the `success` icon (`styles.css:4707`) and `warning` (`4715`).
   pub const SUCCESS: Color = Color::from_rgb8(0x38, 0x8e, 0x3c);
   pub const WARNING: Color = Color::from_rgb8(0xf9, 0xa8, 0x25);

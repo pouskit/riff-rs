@@ -1,6 +1,7 @@
 //! Native Riff application, built with iced.
 
 pub mod account_worker;
+mod ahead;
 pub mod app;
 pub mod audio_prefs;
 pub mod audio_sub;
@@ -51,6 +52,7 @@ pub mod track_sort;
 pub mod track_sound;
 pub mod ui;
 pub mod ui_ids;
+pub mod undo;
 pub mod update;
 pub mod user_data;
 pub mod visuals;

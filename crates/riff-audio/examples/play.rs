@@ -212,6 +212,8 @@ fn run() -> Result<(), String> {
         break;
       }
       Ok(Event::Buffering(state)) => println!("waiting for data: {state}"),
+      // Nothing is prepared in advance here.
+      Ok(Event::Advanced { .. }) => {}
       Ok(Event::DeviceChanged(name)) => println!("device: {name}"),
       Ok(Event::Loudness { lkfs, .. }) => println!("loudness: {lkfs:.2} LKFS"),
       Ok(Event::Error(err)) => {

@@ -422,6 +422,54 @@ fn track_key(track: &Track) -> String {
   )
 }
 
+/// Playlist taken by [`UserData::delete_playlist`], with what went with it.
+#[derive(Debug, Clone)]
+pub struct DeletedPlaylist {
+  id: String,
+  removed: Vec<(usize, Playlist)>,
+  pins: Option<Value>,
+  shuffled: bool,
+}
+
+/// What [`UserData::remove_local_files`] took.
+#[derive(Debug, Clone)]
+pub struct RemovedLocal {
+  removed: Vec<(usize, Track)>,
+  /// Entries this removal added to `removed_local_paths`.
+  hidden: Vec<String>,
+  /// Ids for `/api/library-remove`.
+  pub ids: Vec<String>,
+}
+
+impl RemovedLocal {
+  #[must_use]
+  pub fn is_empty(&self) -> bool {
+    self.removed.is_empty()
+  }
+}
+
+/// Takes the items `gone` matches out of `list`, each with its position before the first removal.
+fn take_where<T>(list: &mut Vec<T>, gone: impl Fn(&T) -> bool) -> Vec<(usize, T)> {
+  let mut taken = Vec::new();
+  let mut kept = Vec::with_capacity(list.len());
+  for (at, item) in std::mem::take(list).into_iter().enumerate() {
+    if gone(&item) {
+      taken.push((at, item));
+    } else {
+      kept.push(item);
+    }
+  }
+  *list = kept;
+  taken
+}
+
+/// Gives back the items of [`take_where`], in increasing order of their positions; what was added since stays.
+fn put_back<T>(list: &mut Vec<T>, taken: Vec<(usize, T)>) {
+  for (at, item) in taken {
+    list.insert(at.min(list.len()), item);
+  }
+}
+
 impl UserData {
   #[must_use]
   pub fn is_favorite(&self, track: &Track) -> bool {
@@ -1014,14 +1062,36 @@ impl UserData {
     non_blank(self.liked_cover.as_deref())
   }
 
-  /// Deletes a playlist and its pins.
-  pub fn delete_playlist(&mut self, id: &str) {
-    self
-      .playlists
-      .retain(|playlist| playlist.id.as_deref() != Some(id));
+  /// Deletes a playlist and its pins. Returns what [`UserData::restore_playlist`] gives back; `None`: no such playlist.
+  pub fn delete_playlist(&mut self, id: &str) -> Option<DeletedPlaylist> {
+    let removed = take_where(&mut self.playlists, |playlist| {
+      playlist.id.as_deref() == Some(id)
+    });
     let scope = format!("pl:{id}");
-    self.pinned_tracks.remove(&scope);
+    let pins = self.pinned_tracks.remove(&scope);
+    let shuffled = self.shuffle_on(&scope);
     self.shuffle_lists.retain(|entry| *entry != scope);
+    (!removed.is_empty()).then_some(DeletedPlaylist {
+      id: id.to_string(),
+      removed,
+      pins,
+      shuffled,
+    })
+  }
+
+  /// Puts a deleted playlist back at its rank, with its pins and its shuffle, unless its id is taken again.
+  pub fn restore_playlist(&mut self, deleted: DeletedPlaylist) {
+    if self.playlist(&deleted.id).is_some() {
+      return;
+    }
+    put_back(&mut self.playlists, deleted.removed);
+    let scope = format!("pl:{}", deleted.id);
+    if let Some(pins) = deleted.pins {
+      self.pinned_tracks.insert(scope.clone(), pins);
+    }
+    if deleted.shuffled {
+      self.set_shuffle_scope(&scope, true);
+    }
   }
 
   /// Is shuffle active for this scope?
@@ -1060,10 +1130,18 @@ impl UserData {
     true
   }
 
-  /// `removeTrackFromCurrentPlaylist`.
-  pub fn remove_from_playlist(&mut self, id: &str, track: &Track) {
+  /// `removeTrackFromCurrentPlaylist`: every entry with the id of one of `tracks`. Returns them with their positions.
+  pub fn remove_from_playlist(&mut self, id: &str, tracks: &[Track]) -> Vec<(usize, Track)> {
+    let gone: HashSet<&Option<String>> = tracks.iter().map(|track| &track.id).collect();
+    self.playlist_mut(id).map_or_else(Vec::new, |playlist| {
+      take_where(&mut playlist.tracks, |entry| gone.contains(&entry.id))
+    })
+  }
+
+  /// Puts removed tracks back where they were; nothing if the playlist is gone.
+  pub fn restore_to_playlist(&mut self, id: &str, removed: Vec<(usize, Track)>) {
     if let Some(playlist) = self.playlist_mut(id) {
-      playlist.tracks.retain(|entry| entry.id != track.id);
+      put_back(&mut playlist.tracks, removed);
     }
   }
 
@@ -1519,8 +1597,8 @@ impl UserData {
     added
   }
 
-  /// `removeTracksFromLocalLibrary`. Returns the ids for `/api/library-remove`.
-  pub fn remove_local_files(&mut self, tracks: &[Track]) -> Vec<String> {
+  /// `removeTracksFromLocalLibrary`. The files themselves are left to `/api/library-remove`.
+  pub fn remove_local_files(&mut self, tracks: &[Track]) -> RemovedLocal {
     let ids: HashSet<String> = tracks
       .iter()
       .filter_map(|track| track.id.clone())
@@ -1530,18 +1608,44 @@ impl UserData {
       .iter()
       .filter_map(|track| Self::local_key(track).map(str::to_string))
       .collect();
-    self.local_files.retain(|track| {
-      !track.id.as_ref().is_some_and(|id| ids.contains(id))
-        && !Self::local_key(track).is_some_and(|key| paths.contains(key))
+    let removed = take_where(&mut self.local_files, |track| {
+      track.id.as_ref().is_some_and(|id| ids.contains(id))
+        || Self::local_key(track).is_some_and(|key| paths.contains(key))
     });
-    let mut list: Vec<String> = self.removed_local_paths.clone();
+    let mut hidden = Vec::new();
     for value in paths.iter().chain(ids.iter()) {
-      if !list.contains(value) {
-        list.push(value.clone());
+      if !self.removed_local_paths.contains(value) {
+        self.removed_local_paths.push(value.clone());
+        hidden.push(value.clone());
       }
     }
-    self.removed_local_paths = list;
-    ids.into_iter().collect()
+    RemovedLocal {
+      removed,
+      hidden,
+      ids: ids.into_iter().collect(),
+    }
+  }
+
+  /// Puts removed local files back, except those added again since, and shows them again.
+  pub fn restore_local_files(&mut self, mut removal: RemovedLocal) {
+    self
+      .removed_local_paths
+      .retain(|path| !removal.hidden.contains(path));
+    let keys: HashSet<&str> = self
+      .local_files
+      .iter()
+      .filter_map(Self::local_key)
+      .collect();
+    let ids: HashSet<&str> = self
+      .local_files
+      .iter()
+      .filter_map(|track| track.id.as_deref())
+      .collect();
+    removal.removed.retain(|(_, track)| {
+      !Self::local_key(track).is_some_and(|key| keys.contains(key))
+        && !track.id.as_deref().is_some_and(|id| ids.contains(id))
+    });
+    put_back(&mut self.local_files, removal.removed);
   }
 
   /// Removes the tracks from the blocklist (`renderLocalFiles`).
@@ -2565,7 +2669,7 @@ mod tests {
     assert!(data.add_to_playlist(&id, &[song.clone(), track("b", "B", "B")], NOW));
     assert!(!data.add_to_playlist("absente", std::slice::from_ref(&song), NOW));
     assert_eq!(data.playlist(&id).unwrap().tracks.len(), 2);
-    data.remove_from_playlist(&id, &song);
+    data.remove_from_playlist(&id, std::slice::from_ref(&song));
     assert_eq!(
       data.playlist(&id).unwrap().tracks[0].id.as_deref(),
       Some("b")
@@ -2753,7 +2857,10 @@ mod tests {
         ..Track::default()
       },
     ];
-    assert_eq!(data.remove_local_files(std::slice::from_ref(&file)), ["l1"]);
+    assert_eq!(
+      data.remove_local_files(std::slice::from_ref(&file)).ids,
+      ["l1"]
+    );
     assert_eq!(data.local_files.len(), 1);
     assert!(data.removed_local_paths.contains(&"D:/a.mp3".to_string()));
     data.local_files.push(file);
