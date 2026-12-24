@@ -387,8 +387,6 @@ pub fn is_default_preset(id: &str) -> bool {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct SoundPrefs {
-  pub persist: bool,
-  pub smooth_presets: bool,
   pub audio: Sound,
   pub hq: Hq,
   pub hq_enabled: bool,
@@ -396,13 +394,14 @@ pub struct SoundPrefs {
   pub custom_presets: Vec<Preset>,
   pub output_device: Option<String>,
   pub connected_audio: bool,
+  /// Keys this version does not know, kept on write.
+  #[serde(flatten)]
+  pub extra: serde_json::Map<String, Value>,
 }
 
 impl Default for SoundPrefs {
   fn default() -> Self {
     Self {
-      persist: false,
-      smooth_presets: true,
       audio: Sound::default(),
       hq: Hq::default(),
       hq_enabled: false,
@@ -410,14 +409,14 @@ impl Default for SoundPrefs {
       custom_presets: Vec::new(),
       output_device: None,
       connected_audio: true,
+      extra: serde_json::Map::new(),
     }
   }
 }
 
 impl SoundPrefs {
   /// Riff keys: `riff_audio_settings`, `riff_hq_settings`, `riff_hq_enabled`, `riff_active_preset`,
-  /// `devsize_custom_presets`, `riff_persist_sound_settings`, `riff_smooth_presets`, `riff_audio_output_device`,
-  /// `riff_adv_connected_audio`.
+  /// `devsize_custom_presets`, `riff_audio_output_device`, `riff_adv_connected_audio`.
   #[must_use]
   pub fn imported_from(storage: &LegacyStorage) -> Self {
     let text = |key: &str| storage.get(key).and_then(Value::as_str);
@@ -430,8 +429,6 @@ impl SoundPrefs {
     });
     let hq = json("riff_hq_settings").and_then(|value| serde_json::from_value::<Hq>(value).ok());
     Self {
-      persist: text("riff_persist_sound_settings") == Some("1"),
-      smooth_presets: text("riff_smooth_presets") != Some("false"),
       audio: json("riff_audio_settings").map_or(defaults.audio, |value| Sound::from_legacy(&value)),
       hq: hq.map_or(defaults.hq, Hq::clamped),
       hq_enabled: text("riff_hq_enabled") == Some("1"),
@@ -441,6 +438,7 @@ impl SoundPrefs {
         .filter(|id| *id != "default")
         .map(str::to_string),
       connected_audio: text("riff_adv_connected_audio") != Some("false"),
+      extra: serde_json::Map::new(),
     }
   }
 }
@@ -628,8 +626,6 @@ pub enum AudioMessage {
   ResetBands,
   /// `#btn-reset-audio`: settings, HQ, active preset and normalization reset to defaults.
   ResetAll,
-  TogglePersist(bool),
-  ToggleSmooth(bool),
   Devices(Vec<DeviceInfo>),
   Device(Option<String>),
   Sleep(SleepChoice),
@@ -677,15 +673,8 @@ impl App {
     }
   }
 
-  /// `loadSoundSettings`: without `Save sound settings`, each launch starts from the defaults.
+  /// `loadSoundSettings`: the sound of the last session.
   pub(crate) fn startup_sound(&mut self) -> Vec<Effect> {
-    let sound = &mut self.settings.sound;
-    if !sound.persist {
-      sound.audio = Sound::default();
-      sound.hq_enabled = false;
-      sound.hq = Hq::default();
-      DEFAULT_PRESET.clone_into(&mut sound.active_preset);
-    }
     self.ui.audio.track = None;
     self.ui.audio.tween = None;
     self.ui.audio.live = self.settings.sound.audio;
@@ -742,7 +731,7 @@ impl App {
     vec![Effect::SaveSettings(Box::new(self.settings.clone()))]
   }
 
-  /// Moves the current sound to `target`, with the 400 ms transition if `smooth` and if the setting allows it.
+  /// Moves the current sound to `target`, with the 400 ms transition if `smooth`.
   /// Nothing is saved: a jam's sound must not reach the disk.
   pub(crate) fn move_sound_to(&mut self, target: Sound, smooth: bool) -> Vec<Effect> {
     let audio = &mut self.ui.audio;
@@ -753,7 +742,7 @@ impl App {
     if audio.tween.is_some_and(|tween| tween.to == target) {
       return Vec::new();
     }
-    if smooth && self.settings.sound.smooth_presets {
+    if smooth {
       audio.tween = Some(Tween {
         from: audio.live,
         to: target,
@@ -846,19 +835,12 @@ impl App {
     }
     let mut effects = self.forget_track_sound();
     id.clone_into(&mut self.settings.sound.active_preset);
-    if self.settings.sound.smooth_presets {
-      self.ui.audio.tween = Some(Tween {
-        from: self.ui.audio.live,
-        to: preset.settings,
-        elapsed: Duration::ZERO,
-      });
-      effects.push(Effect::SaveSettings(Box::new(self.settings.clone())));
-      return effects;
-    }
-    self.ui.audio.tween = None;
-    self.ui.audio.live = preset.settings;
-    effects.push(Effect::AudioSound(Box::new(preset.settings.to_engine())));
-    effects.extend(self.persist_sound());
+    self.ui.audio.tween = Some(Tween {
+      from: self.ui.audio.live,
+      to: preset.settings,
+      elapsed: Duration::ZERO,
+    });
+    effects.push(Effect::SaveSettings(Box::new(self.settings.clone())));
     effects
   }
 
@@ -1049,14 +1031,6 @@ impl App {
         effects
       }
       AudioMessage::ResetAll => self.reset_all(),
-      AudioMessage::TogglePersist(persist) => {
-        self.settings.sound.persist = persist;
-        self.persist_sound()
-      }
-      AudioMessage::ToggleSmooth(smooth) => {
-        self.settings.sound.smooth_presets = smooth;
-        self.persist_sound()
-      }
       AudioMessage::Devices(devices) => {
         self.ui.audio.devices = devices;
         Vec::new()
@@ -1313,7 +1287,6 @@ mod tests {
         .any(|effect| matches!(effect, Effect::SaveSettings(_)))
     );
     assert_eq!(app.ui.audio.live, target);
-    app.settings.sound.smooth_presets = true;
     let back = app.move_sound_to(Sound::default(), true);
     assert!(back.is_empty());
     assert!(app.ui.audio.tween.is_some());
@@ -1330,9 +1303,8 @@ mod tests {
   }
 
   #[test]
-  fn applying_a_preset_without_transition_sends_each_field_to_the_engine() {
+  fn applying_a_preset_sends_each_field_to_the_engine() {
     let mut app = app();
-    app.settings.sound.smooth_presets = false;
     let custom = Sound {
       speed: 1.1,
       speed_pitch: 1.2,
@@ -1356,7 +1328,12 @@ mod tests {
       name: "c".to_string(),
       settings: custom,
     });
-    let engine = engine_of(&send(&mut app, AudioMessage::ApplyPreset("c".to_string())));
+    send(&mut app, AudioMessage::ApplyPreset("c".to_string()));
+    let mut effects = Vec::new();
+    while app.ui.audio.tween.is_some() {
+      effects = send(&mut app, AudioMessage::TweenTick);
+    }
+    let engine = engine_of(&effects);
     assert_close(engine.speed, 1.1);
     assert_close(engine.speed_pitch, 1.2);
     assert_close(engine.pitch, 3.0);
@@ -1394,7 +1371,6 @@ mod tests {
   #[test]
   fn a_smooth_transition_reaches_the_preset_in_400_ms() {
     let mut app = app();
-    assert!(app.settings.sound.smooth_presets);
     send(
       &mut app,
       AudioMessage::ApplyPreset("p_distortion".to_string()),
@@ -1655,8 +1631,6 @@ mod tests {
   fn the_sound_keys_of_riff_are_imported() {
     let storage = storage(
       r#"{
-        "riff_persist_sound_settings": "1",
-        "riff_smooth_presets": "false",
         "riff_audio_settings": "{\"reverb\":30,\"distortion\":900}",
         "riff_hq_settings": "{\"engine\":\"glyphs-7B\",\"bass\":12}",
         "riff_hq_enabled": "1",
@@ -1666,8 +1640,6 @@ mod tests {
       }"#,
     );
     let sound = SoundPrefs::imported_from(&storage);
-    assert!(sound.persist);
-    assert!(!sound.smooth_presets);
     assert_close(sound.audio.reverb, 30.0);
     assert_close(sound.audio.distortion, 100.0);
     assert_eq!(sound.hq.engine, "glyphs-7B");
@@ -1679,21 +1651,8 @@ mod tests {
   }
 
   #[test]
-  fn without_persistence_the_sound_starts_from_the_defaults() {
+  fn the_sound_is_restored_at_startup() {
     let mut app = app();
-    app.settings.sound.audio.reverb = 50.0;
-    app.settings.sound.hq_enabled = true;
-    app.settings.sound.active_preset = "p_slowed".to_string();
-    assert!(app.startup_sound().is_empty());
-    assert_eq!(app.ui.audio.live, Sound::default());
-    assert!(!app.settings.sound.hq_enabled);
-    assert_eq!(app.settings.sound.active_preset, DEFAULT_PRESET);
-  }
-
-  #[test]
-  fn with_persistence_the_sound_is_restored_at_startup() {
-    let mut app = app();
-    app.settings.sound.persist = true;
     app.settings.sound.audio.reverb = 50.0;
     app.settings.sound.hq_enabled = true;
     app.settings.sound.output_device = Some("sortie".to_string());

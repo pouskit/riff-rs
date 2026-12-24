@@ -261,8 +261,7 @@ fn actions<'a>(app: &'a App, roles: Roles, shown: (bool, bool)) -> Row<'a, Messa
 /// The save button, absent for a mix and with the "Albums" view hidden.
 fn save<'a>(app: &'a App, roles: Roles) -> Option<Element<'a, Message>> {
   let view = &app.ui.album;
-  // `body.hide-albums-tab #btn-save-album { display: none }` (`styles.css:9741`), `riff_show_albums` set to 1 to show it.
-  if view.is_mix() || !app.settings.show_albums {
+  if view.is_mix() {
     return None;
   }
   let saved = app.data.is_album_saved(&view.album);

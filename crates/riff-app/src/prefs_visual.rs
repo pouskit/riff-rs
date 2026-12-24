@@ -4,7 +4,7 @@ use crate::app::{App, Effect};
 use crate::images::{ImageOrigin, origin_of};
 use crate::lyrics::update::LyricsMessage;
 use crate::ui::Modal;
-use crate::visuals::settings::{MeshConfig, TrackFx, WordStyle};
+use crate::visuals::settings::TrackFx;
 use crate::widgets::toast::ToastKind;
 use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
@@ -13,40 +13,18 @@ use url::Url;
 /// Two-state settings.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum VisualBool {
-  BarWave,
-  VizConnected,
-  M3Cover,
-  TvkVisualizerLyrics,
   Banners,
-  TrackBanners,
-  CoverBg,
-  MeshGradient,
-  MeshFollowIntensity,
   OnlineLyrics,
   KaraokeWords,
-  LyricsAutoscroll,
-  TrEnabled,
-  TrAuto,
   MiniLyrics,
   MiniOnTop,
 }
 
 impl VisualBool {
-  pub const ALL: [Self; 16] = [
-    Self::BarWave,
-    Self::VizConnected,
-    Self::M3Cover,
-    Self::TvkVisualizerLyrics,
+  pub const ALL: [Self; 5] = [
     Self::Banners,
-    Self::TrackBanners,
-    Self::CoverBg,
-    Self::MeshGradient,
-    Self::MeshFollowIntensity,
     Self::OnlineLyrics,
     Self::KaraokeWords,
-    Self::LyricsAutoscroll,
-    Self::TrEnabled,
-    Self::TrAuto,
     Self::MiniLyrics,
     Self::MiniOnTop,
   ];
@@ -55,71 +33,17 @@ impl VisualBool {
 /// Numeric settings, with the bounds and slider step of Riff.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum VisualInt {
-  BarVizOpacity,
-  VizSens,
-  VizSmooth,
-  TvkVisualizerOpacity,
-  TvkBgBlur,
-  MeshBrightness,
-  MeshSpeed,
-  MeshP1X,
-  MeshP1Y,
-  MeshP2X,
-  MeshP2Y,
-  BannerBlur,
-  BannerOpacity,
-  BannerFade,
-  BgOpacity,
   BgBlur,
-  CoverBgBrightness,
-  LyricsSpeed,
-  LyricsTightness,
 }
 
 impl VisualInt {
-  pub const ALL: [Self; 19] = [
-    Self::BarVizOpacity,
-    Self::VizSens,
-    Self::VizSmooth,
-    Self::TvkVisualizerOpacity,
-    Self::TvkBgBlur,
-    Self::MeshBrightness,
-    Self::MeshSpeed,
-    Self::MeshP1X,
-    Self::MeshP1Y,
-    Self::MeshP2X,
-    Self::MeshP2Y,
-    Self::BannerBlur,
-    Self::BannerOpacity,
-    Self::BannerFade,
-    Self::BgOpacity,
-    Self::BgBlur,
-    Self::CoverBgBrightness,
-    Self::LyricsSpeed,
-    Self::LyricsTightness,
-  ];
+  pub const ALL: [Self; 1] = [Self::BgBlur];
 
-  /// Slider bounds of `index.html`. `riff_viz_sens` and `riff_viz_smooth` have two sliders in Riff: the wider range.
+  /// Slider bounds of `index.html`.
   #[must_use]
   pub const fn range(self) -> (i32, i32) {
     match self {
-      Self::BarVizOpacity => (5, 85),
-      Self::VizSens => (0, 300),
-      Self::VizSmooth => (0, 95),
-      Self::TvkVisualizerOpacity => (10, 100),
-      Self::TvkBgBlur => (0, 60),
-      Self::MeshBrightness
-      | Self::MeshSpeed
-      | Self::MeshP1X
-      | Self::MeshP1Y
-      | Self::MeshP2X
-      | Self::MeshP2Y => (0, 100),
-      Self::BannerBlur => (0, 12),
-      Self::BannerOpacity | Self::BannerFade => (20, 100),
-      Self::BgOpacity | Self::CoverBgBrightness => (5, 100),
       Self::BgBlur => (0, 40),
-      Self::LyricsSpeed => (5, 25),
-      Self::LyricsTightness => (2, 24),
     }
   }
 
@@ -127,14 +51,7 @@ impl VisualInt {
   #[must_use]
   pub const fn step(self) -> i32 {
     match self {
-      Self::VizSens
-      | Self::TvkVisualizerOpacity
-      | Self::MeshBrightness
-      | Self::BannerOpacity
-      | Self::BgOpacity
-      | Self::CoverBgBrightness => 5,
-      Self::TvkBgBlur | Self::BannerFade | Self::LyricsTightness => 2,
-      _ => 1,
+      Self::BgBlur => 1,
     }
   }
 
@@ -142,10 +59,7 @@ impl VisualInt {
   #[must_use]
   pub fn format(self, value: i32) -> String {
     match self {
-      Self::LyricsSpeed => format!("{:.1}x", value as f32 / 10.0),
-      Self::TvkBgBlur | Self::BannerBlur | Self::BgBlur => format!("{value}px"),
-      Self::MeshSpeed => value.to_string(),
-      _ => format!("{value}%"),
+      Self::BgBlur => format!("{value}px"),
     }
   }
 }
@@ -153,27 +67,18 @@ impl VisualInt {
 /// Settings with choices.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum VisualChoice {
-  WordSource,
   LyricsEase,
-  WordStyle,
-  BarVizPos,
-  BannerFit,
+  /// The visualizer of the playback bar: `riff_bar_wave` and `riff_bar_viz_pos`.
+  BarViz,
 }
 
 impl VisualChoice {
-  pub const ALL: [Self; 5] = [
-    Self::WordSource,
-    Self::LyricsEase,
-    Self::WordStyle,
-    Self::BarVizPos,
-    Self::BannerFit,
-  ];
+  pub const ALL: [Self; 2] = [Self::LyricsEase, Self::BarViz];
 
-  /// Saved value and Riff label.
+  /// Value and label of each option.
   #[must_use]
   pub const fn options(self) -> &'static [(&'static str, &'static str)] {
     match self {
-      Self::WordSource => &[("auto", "Auto"), ("estimate", "Estimate only (current)")],
       Self::LyricsEase => &[
         ("inout", "Ease in-out (Cubic)"),
         ("quad", "Smooth (Quad)"),
@@ -183,9 +88,7 @@ impl VisualChoice {
         ("expo", "Snappy (Expo)"),
         ("linear", "Linear"),
       ],
-      Self::WordStyle => &[("gradient", "Gradient"), ("words", "Words")],
-      Self::BarVizPos => &[("mini", "Compact"), ("behind", "Behind bar")],
-      Self::BannerFit => &[("fit", "Fit"), ("zoom", "Zoom"), ("stretch", "Stretch")],
+      Self::BarViz => &[("off", "Off"), ("small", "Small"), ("wide", "Wide")],
     }
   }
 }
@@ -248,7 +151,6 @@ impl ArtSlider {
 /// File chosen for a banner or a background, or for the cover or banner of the track in the open window.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum MediaTarget {
-  Banner,
   Background,
   TrackCover,
   TrackBanner,
@@ -268,7 +170,6 @@ pub enum VisualMessage {
   TrackArtFxOn(bool),
   /// Track effect slider, like `Int`: the write follows on release.
   TrackArtFx(ArtSlider, i32),
-  ResetMesh,
 }
 
 /// Files the app's image decoder can read.
@@ -313,20 +214,9 @@ impl App {
   pub fn visual_bool(&self, key: VisualBool) -> bool {
     let visual = &self.settings.visual;
     match key {
-      VisualBool::BarWave => visual.bar_wave,
-      VisualBool::VizConnected => visual.viz_connected,
-      VisualBool::M3Cover => visual.m3_cover,
-      VisualBool::TvkVisualizerLyrics => visual.tvk_visualizer_lyrics,
       VisualBool::Banners => visual.banners,
-      VisualBool::TrackBanners => visual.track_banners,
-      VisualBool::CoverBg => visual.cover_bg,
-      VisualBool::MeshGradient => visual.mesh_gradient,
-      VisualBool::MeshFollowIntensity => visual.mesh_follow_intensity,
       VisualBool::OnlineLyrics => visual.online_lyrics,
       VisualBool::KaraokeWords => visual.karaoke_words,
-      VisualBool::LyricsAutoscroll => visual.lyrics_autoscroll,
-      VisualBool::TrEnabled => visual.tr_enabled,
-      VisualBool::TrAuto => visual.tr_auto,
       VisualBool::MiniLyrics => self.lyrics.mini_open,
       VisualBool::MiniOnTop => visual.mini_window.always_on_top,
     }
@@ -335,27 +225,8 @@ impl App {
   /// Slider value, clamped to its bounds.
   #[must_use]
   pub fn visual_int(&self, key: VisualInt) -> i32 {
-    let visual = &self.settings.visual;
     let value = match key {
-      VisualInt::BarVizOpacity => signed(visual.bar_viz_opacity),
-      VisualInt::VizSens => signed(visual.viz_sens),
-      VisualInt::VizSmooth => signed(visual.viz_smooth),
-      VisualInt::TvkVisualizerOpacity => signed(visual.tvk_visualizer_opacity),
-      VisualInt::TvkBgBlur => signed(visual.tvk_bg_blur),
-      VisualInt::MeshBrightness => signed(visual.mesh_brightness),
-      VisualInt::MeshSpeed => visual.mesh.speed.round() as i32,
-      VisualInt::MeshP1X => visual.mesh.p1.x.round() as i32,
-      VisualInt::MeshP1Y => visual.mesh.p1.y.round() as i32,
-      VisualInt::MeshP2X => visual.mesh.p2.x.round() as i32,
-      VisualInt::MeshP2Y => visual.mesh.p2.y.round() as i32,
-      VisualInt::BannerBlur => signed(visual.banner_blur),
-      VisualInt::BannerOpacity => signed(visual.banner_opacity),
-      VisualInt::BannerFade => signed(visual.banner_fade),
-      VisualInt::BgOpacity => signed(visual.bg_opacity),
-      VisualInt::BgBlur => signed(visual.bg_blur),
-      VisualInt::CoverBgBrightness => signed(visual.cover_bg_brightness),
-      VisualInt::LyricsSpeed => (visual.lyrics_speed * 10.0).round() as i32,
-      VisualInt::LyricsTightness => signed(visual.lyrics_gradient_tightness),
+      VisualInt::BgBlur => signed(self.settings.visual.bg_blur),
     };
     let (low, high) = key.range();
     value.clamp(low, high)
@@ -366,22 +237,12 @@ impl App {
   pub fn visual_choice(&self, key: VisualChoice) -> &str {
     let visual = &self.settings.visual;
     match key {
-      // A saved `netease` behaves as `auto`.
-      VisualChoice::WordSource if visual.word_source == "estimate" => "estimate",
-      VisualChoice::WordSource => "auto",
       VisualChoice::LyricsEase => &visual.lyrics_ease,
-      VisualChoice::WordStyle => match visual.lyrics_word_style {
-        WordStyle::Gradient => "gradient",
-        WordStyle::Words => "words",
+      VisualChoice::BarViz => match (visual.bar_wave, visual.bar_viz_behind) {
+        (false, _) => "off",
+        (true, false) => "small",
+        (true, true) => "wide",
       },
-      VisualChoice::BarVizPos => {
-        if visual.bar_viz_behind {
-          "behind"
-        } else {
-          "mini"
-        }
-      }
-      VisualChoice::BannerFit => &visual.banner_fit,
     }
   }
 
@@ -401,76 +262,26 @@ impl App {
           self.update_lyrics(LyricsMessage::MiniOnTop)
         };
       }
-      // `app.js:18463` and `:18681`: turning off hides the translated lines, turning on with the other toggle starts the translation.
-      VisualBool::TrEnabled | VisualBool::TrAuto => {
-        let visual = &mut self.settings.visual;
-        if key == VisualBool::TrEnabled {
-          visual.tr_enabled = value;
-        } else {
-          visual.tr_auto = value;
-        }
-        let mut effects = self.save_settings();
-        if key == VisualBool::TrEnabled && !value {
-          if self.lyrics.translate_on {
-            self.stop_translation();
-          }
-        } else if value && self.settings.visual.tr_auto && !self.lyrics.translate_on {
-          effects.extend(self.start_translation());
-        }
-        return effects;
-      }
       _ => {}
     }
     let visual = &mut self.settings.visual;
     match key {
-      VisualBool::BarWave => visual.bar_wave = value,
-      VisualBool::VizConnected => visual.viz_connected = value,
-      VisualBool::M3Cover => visual.m3_cover = value,
-      VisualBool::TvkVisualizerLyrics => visual.tvk_visualizer_lyrics = value,
       VisualBool::Banners => visual.banners = value,
-      VisualBool::TrackBanners => visual.track_banners = value,
-      VisualBool::CoverBg => visual.cover_bg = value,
-      VisualBool::MeshGradient => visual.mesh_gradient = value,
-      VisualBool::MeshFollowIntensity => visual.mesh_follow_intensity = value,
       VisualBool::OnlineLyrics => visual.online_lyrics = value,
       VisualBool::KaraokeWords => {
         visual.karaoke_words = value;
         self.relayout();
       }
-      VisualBool::LyricsAutoscroll => visual.lyrics_autoscroll = value,
-      VisualBool::TrEnabled
-      | VisualBool::TrAuto
-      | VisualBool::MiniLyrics
-      | VisualBool::MiniOnTop => {}
+      VisualBool::MiniLyrics | VisualBool::MiniOnTop => {}
     }
     self.save_settings()
   }
 
   fn set_visual_int(&mut self, key: VisualInt, value: i32) {
     let (low, high) = key.range();
-    let value = value.clamp(low, high);
-    let (whole, real) = (value as u32, value as f32);
-    let visual = &mut self.settings.visual;
+    let value = value.clamp(low, high) as u32;
     match key {
-      VisualInt::BarVizOpacity => visual.bar_viz_opacity = whole,
-      VisualInt::VizSens => visual.viz_sens = whole,
-      VisualInt::VizSmooth => visual.viz_smooth = whole,
-      VisualInt::TvkVisualizerOpacity => visual.tvk_visualizer_opacity = whole,
-      VisualInt::TvkBgBlur => visual.tvk_bg_blur = whole,
-      VisualInt::MeshBrightness => visual.mesh_brightness = whole,
-      VisualInt::MeshSpeed => visual.mesh.speed = real,
-      VisualInt::MeshP1X => visual.mesh.p1.x = real,
-      VisualInt::MeshP1Y => visual.mesh.p1.y = real,
-      VisualInt::MeshP2X => visual.mesh.p2.x = real,
-      VisualInt::MeshP2Y => visual.mesh.p2.y = real,
-      VisualInt::BannerBlur => visual.banner_blur = whole,
-      VisualInt::BannerOpacity => visual.banner_opacity = whole,
-      VisualInt::BannerFade => visual.banner_fade = whole,
-      VisualInt::BgOpacity => visual.bg_opacity = whole,
-      VisualInt::BgBlur => visual.bg_blur = whole,
-      VisualInt::CoverBgBrightness => visual.cover_bg_brightness = whole,
-      VisualInt::LyricsSpeed => visual.lyrics_speed = real / 10.0,
-      VisualInt::LyricsTightness => visual.lyrics_gradient_tightness = whole,
+      VisualInt::BgBlur => self.settings.visual.bg_blur = value,
     }
   }
 
@@ -480,18 +291,14 @@ impl App {
     }
     let visual = &mut self.settings.visual;
     match key {
-      VisualChoice::WordSource => visual.word_source = value.to_string(),
       VisualChoice::LyricsEase => visual.lyrics_ease = value.to_string(),
-      VisualChoice::WordStyle => {
-        visual.lyrics_word_style = if value == "words" {
-          WordStyle::Words
-        } else {
-          WordStyle::Gradient
-        };
-        self.relayout();
+      // `off` keeps the place of the visualizer, for Riff's export.
+      VisualChoice::BarViz => {
+        visual.bar_wave = value != "off";
+        if visual.bar_wave {
+          visual.bar_viz_behind = value == "wide";
+        }
       }
-      VisualChoice::BarVizPos => visual.bar_viz_behind = value == "behind",
-      VisualChoice::BannerFit => visual.banner_fit = value.to_string(),
     }
     self.save_settings()
   }
@@ -559,7 +366,6 @@ impl App {
   /// Applies a chosen file, or its removal when `url` is empty.
   fn apply_media(&mut self, target: MediaTarget, url: String) -> Vec<Effect> {
     match target {
-      MediaTarget::Banner => self.settings.visual.banner_media = url,
       MediaTarget::Background => self.settings.visual.bg_url = url,
       MediaTarget::TrackCover | MediaTarget::TrackBanner => {
         let key = if target == MediaTarget::TrackCover {
@@ -613,10 +419,6 @@ impl App {
         });
         Vec::new()
       }
-      VisualMessage::ResetMesh => {
-        self.settings.visual.mesh = MeshConfig::default();
-        self.save_settings()
-      }
     }
   }
 }
@@ -627,10 +429,9 @@ mod tests {
   use crate::app::Message;
   use crate::i18n::I18n;
   use crate::lyrics::model::Lyrics;
-  use crate::prefs::SettingsMessage;
+  use crate::prefs::{SettingsMessage, TextKey};
   use crate::settings::{LegacyStorage, NativeSettings};
   use crate::user_data::{Track, UserData};
-  use crate::visuals::settings::WordStyle;
   use crate::visuals::viz::FREQ_BINS;
   use crate::window::PersistedWindowState;
   use iced::Size;
@@ -694,54 +495,20 @@ mod tests {
     (dir, path)
   }
 
-  const BOOL_DEFAULTS: [(VisualBool, bool); 16] = [
-    (VisualBool::BarWave, false),
-    (VisualBool::VizConnected, false),
-    (VisualBool::M3Cover, true),
-    (VisualBool::TvkVisualizerLyrics, true),
+  const BOOL_DEFAULTS: [(VisualBool, bool); 5] = [
     (VisualBool::Banners, true),
-    (VisualBool::TrackBanners, false),
-    (VisualBool::CoverBg, false),
-    (VisualBool::MeshGradient, false),
-    (VisualBool::MeshFollowIntensity, true),
     (VisualBool::OnlineLyrics, true),
     (VisualBool::KaraokeWords, true),
-    (VisualBool::LyricsAutoscroll, true),
-    (VisualBool::TrEnabled, false),
-    (VisualBool::TrAuto, false),
     (VisualBool::MiniLyrics, false),
     (VisualBool::MiniOnTop, false),
   ];
 
   /// Key, bounds, step and default from `index.html` and `app.js` (`getItem(...) || 'x'`).
-  const INT_SPECS: [(VisualInt, i32, i32, i32, i32); 19] = [
-    (VisualInt::BarVizOpacity, 5, 85, 1, 22),
-    (VisualInt::VizSens, 0, 300, 5, 100),
-    (VisualInt::VizSmooth, 0, 95, 1, 55),
-    (VisualInt::TvkVisualizerOpacity, 10, 100, 5, 85),
-    (VisualInt::TvkBgBlur, 0, 60, 2, 22),
-    (VisualInt::MeshBrightness, 0, 100, 5, 100),
-    (VisualInt::MeshSpeed, 0, 100, 1, 0),
-    (VisualInt::MeshP1X, 0, 100, 1, 20),
-    (VisualInt::MeshP1Y, 0, 100, 1, 0),
-    (VisualInt::MeshP2X, 0, 100, 1, 85),
-    (VisualInt::MeshP2Y, 0, 100, 1, 5),
-    (VisualInt::BannerBlur, 0, 12, 1, 3),
-    (VisualInt::BannerOpacity, 20, 100, 5, 100),
-    (VisualInt::BannerFade, 20, 100, 2, 100),
-    (VisualInt::BgOpacity, 5, 100, 5, 100),
-    (VisualInt::BgBlur, 0, 40, 1, 0),
-    (VisualInt::CoverBgBrightness, 5, 100, 5, 45),
-    (VisualInt::LyricsSpeed, 5, 25, 1, 10),
-    (VisualInt::LyricsTightness, 2, 24, 2, 2),
-  ];
+  const INT_SPECS: [(VisualInt, i32, i32, i32, i32); 1] = [(VisualInt::BgBlur, 0, 40, 1, 0)];
 
-  const CHOICE_DEFAULTS: [(VisualChoice, &str); 5] = [
-    (VisualChoice::WordSource, "auto"),
+  const CHOICE_DEFAULTS: [(VisualChoice, &str); 2] = [
     (VisualChoice::LyricsEase, "inout"),
-    (VisualChoice::WordStyle, "gradient"),
-    (VisualChoice::BarVizPos, "behind"),
-    (VisualChoice::BannerFit, "zoom"),
+    (VisualChoice::BarViz, "off"),
   ];
 
   #[test]
@@ -813,11 +580,7 @@ mod tests {
 
   #[test]
   fn the_values_are_shown_with_their_unit() {
-    assert_eq!(VisualInt::LyricsSpeed.format(10), "1.0x");
-    assert_eq!(VisualInt::LyricsSpeed.format(25), "2.5x");
-    assert_eq!(VisualInt::BannerBlur.format(3), "3px");
-    assert_eq!(VisualInt::BgOpacity.format(60), "60%");
-    assert_eq!(VisualInt::MeshSpeed.format(0), "0");
+    assert_eq!(VisualInt::BgBlur.format(3), "3px");
   }
 
   #[test]
@@ -863,14 +626,11 @@ mod tests {
         .map(|(value, _)| *value)
         .collect::<Vec<_>>()
     };
-    assert_eq!(values(VisualChoice::WordSource), ["auto", "estimate"]);
     assert_eq!(
       values(VisualChoice::LyricsEase),
       ["inout", "quad", "sine", "out", "outsine", "expo", "linear"]
     );
-    assert_eq!(values(VisualChoice::WordStyle), ["gradient", "words"]);
-    assert_eq!(values(VisualChoice::BarVizPos), ["mini", "behind"]);
-    assert_eq!(values(VisualChoice::BannerFit), ["fit", "zoom", "stretch"]);
+    assert_eq!(values(VisualChoice::BarViz), ["off", "small", "wide"]);
   }
 
   fn change_everything(app: &mut App) {
@@ -941,28 +701,14 @@ mod tests {
   }
 
   #[test]
-  fn the_word_style_and_the_karaoke_switch_lay_the_lyrics_out_again() {
+  fn the_karaoke_switch_lays_the_lyrics_out_again() {
     let mut app = with_lyrics();
-    app.lyrics.active = Some(1);
-    send(
-      &mut app,
-      VisualMessage::Choice(VisualChoice::WordStyle, "words".into()),
-    );
-    assert_eq!(app.settings.visual.lyrics_word_style, WordStyle::Words);
-    assert_eq!(app.lyrics.active, None, "the layout was not redone");
     app.lyrics.active = Some(1);
     send(
       &mut app,
       VisualMessage::Bool(VisualBool::KaraokeWords, false),
     );
-    assert_eq!(app.lyrics.active, None);
-  }
-
-  #[test]
-  fn a_saved_netease_word_source_reads_as_auto() {
-    let mut app = playing();
-    app.settings.visual.word_source = "netease".to_string();
-    assert_eq!(app.visual_choice(VisualChoice::WordSource), "auto");
+    assert_eq!(app.lyrics.active, None, "the layout was not redone");
   }
 
   #[test]
@@ -992,76 +738,31 @@ mod tests {
   }
 
   #[test]
-  fn auto_scroll_off_stops_following_the_active_line() {
-    let mut on = with_lyrics();
-    assert!(first_scroll(&mut on).is_some());
-    let mut off = with_lyrics();
+  fn the_animation_curve_shapes_the_scroll() {
+    let mut app = with_lyrics();
     send(
-      &mut off,
-      VisualMessage::Bool(VisualBool::LyricsAutoscroll, false),
-    );
-    assert!(first_scroll(&mut off).is_none());
-  }
-
-  #[test]
-  fn the_animation_speed_and_curve_shape_the_scroll() {
-    let mut slow = with_lyrics();
-    send(&mut slow, VisualMessage::Int(VisualInt::LyricsSpeed, 5));
-    let mut fast = with_lyrics();
-    send(&mut fast, VisualMessage::Int(VisualInt::LyricsSpeed, 25));
-    send(
-      &mut fast,
+      &mut app,
       VisualMessage::Choice(VisualChoice::LyricsEase, "linear".into()),
     );
-    let (slow, fast) = (
-      first_scroll(&mut slow).unwrap(),
-      first_scroll(&mut fast).unwrap(),
-    );
-    assert!(fast.duration < slow.duration);
-    assert_eq!(fast.easing, crate::lyrics::scroll::Easing::Linear);
-    assert_eq!(slow.easing, crate::lyrics::scroll::Easing::InOut);
-  }
-
-  #[test]
-  fn the_gradient_tightness_is_the_one_drawn() {
-    let mut app = app();
-    send(&mut app, VisualMessage::Int(VisualInt::LyricsTightness, 12));
-    assert_eq!(app.settings.visual.lyrics_gradient_tightness, 12);
+    let scroll = first_scroll(&mut app).unwrap();
+    assert_eq!(scroll.easing, crate::lyrics::scroll::Easing::Linear);
   }
 
   #[test]
   fn the_bar_visualizer_asks_for_the_analyser_and_the_frames() {
     let mut app = playing();
     assert!(!app.visualizer_visible());
-    send(&mut app, VisualMessage::Bool(VisualBool::BarWave, true));
+    send(
+      &mut app,
+      VisualMessage::Choice(VisualChoice::BarViz, "small".into()),
+    );
     assert!(app.visualizer_visible());
-    app.settings.visual.m3_cover = false;
     assert!(app.animation_needed());
-    send(&mut app, VisualMessage::Bool(VisualBool::BarWave, false));
-    assert!(!app.layers_need_frames());
-  }
-
-  #[test]
-  fn the_bar_position_and_the_tone_follow_their_controls() {
-    let mut app = app();
     send(
       &mut app,
-      VisualMessage::Choice(VisualChoice::BarVizPos, "mini".into()),
+      VisualMessage::Choice(VisualChoice::BarViz, "off".into()),
     );
-    assert!(!app.settings.visual.bar_viz_behind);
-    send(
-      &mut app,
-      VisualMessage::Choice(VisualChoice::BarVizPos, "behind".into()),
-    );
-    assert!(app.settings.visual.bar_viz_behind);
-    send(&mut app, VisualMessage::Int(VisualInt::BarVizOpacity, 40));
-    send(&mut app, VisualMessage::Int(VisualInt::VizSens, 250));
-    send(&mut app, VisualMessage::Int(VisualInt::VizSmooth, 80));
-    let visual = &app.settings.visual;
-    assert_eq!(
-      (visual.bar_viz_opacity, visual.viz_sens, visual.viz_smooth),
-      (40, 250, 80)
-    );
+    assert!(!app.visualizer_visible());
   }
 
   #[test]
@@ -1075,76 +776,15 @@ mod tests {
     send(&mut app, VisualMessage::Int(VisualInt::BgBlur, 20));
     assert_ne!(app.custom_bg_key().unwrap(), ten);
 
-    app.lyrics.tvk_open = true;
-    let before = app.tvk_bg_key(0).unwrap();
-    send(&mut app, VisualMessage::Int(VisualInt::TvkBgBlur, 40));
-    assert_ne!(app.tvk_bg_key(0).unwrap(), before);
-
-    app.lyrics.tvk_open = false;
     app.settings.side_panel = crate::ui::SidePanel::Lyrics;
-    send(
-      &mut app,
-      VisualMessage::Bool(VisualBool::TrackBanners, true),
-    );
+    open_art(&mut app);
+    picked(&mut app, MediaTarget::TrackBanner, "banner.png");
+    send(&mut app, VisualMessage::TrackArtFxOn(true));
     let banner = app.banner_key().expect("banner requested");
-    send(&mut app, VisualMessage::Int(VisualInt::BannerBlur, 9));
+    send(&mut app, VisualMessage::TrackArtFx(ArtSlider::Blur, 9));
     assert_ne!(app.banner_key().unwrap(), banner);
     send(&mut app, VisualMessage::Bool(VisualBool::Banners, false));
     assert!(app.banner_key().is_none());
-  }
-
-  #[test]
-  fn the_cover_background_asks_for_a_blur_and_replaces_the_other_backgrounds() {
-    let mut app = playing();
-    assert!(app.cover_bg_key().is_none());
-    send(&mut app, VisualMessage::Bool(VisualBool::CoverBg, true));
-    assert!(app.cover_bg_key().is_some());
-    assert!(app.settings.visual.has_background());
-    send(
-      &mut app,
-      VisualMessage::Int(VisualInt::CoverBgBrightness, 70),
-    );
-    assert_eq!(app.settings.visual.cover_bg_brightness, 70);
-  }
-
-  #[test]
-  fn the_mesh_controls_drive_the_animation_and_the_background() {
-    let mut app = playing();
-    app.settings.visual.m3_cover = false;
-    assert!(!app.settings.visual.has_background());
-    send(
-      &mut app,
-      VisualMessage::Bool(VisualBool::MeshGradient, true),
-    );
-    assert!(app.settings.visual.has_background());
-    assert!(!app.layers_need_frames(), "vitesse 0 : image fixe");
-    send(&mut app, VisualMessage::Int(VisualInt::MeshSpeed, 20));
-    assert!(app.animation_needed());
-    assert_eq!(app.settings.visual.mesh.period_secs(), Some(24.0));
-    send(&mut app, VisualMessage::Int(VisualInt::MeshBrightness, 0));
-    assert!(!app.layers_need_frames());
-    assert!(!app.settings.visual.has_background());
-  }
-
-  #[test]
-  fn the_mesh_points_are_written_and_can_be_reset() {
-    let mut app = app();
-    send(&mut app, VisualMessage::Int(VisualInt::MeshP1X, 55));
-    send(&mut app, VisualMessage::Int(VisualInt::MeshP1Y, 44));
-    send(&mut app, VisualMessage::Int(VisualInt::MeshP2X, 33));
-    send(&mut app, VisualMessage::Int(VisualInt::MeshP2Y, 22));
-    send(&mut app, VisualMessage::Int(VisualInt::MeshSpeed, 60));
-    let mesh = app.settings.visual.mesh;
-    assert_eq!(
-      ((mesh.p1.x, mesh.p1.y), (mesh.p2.x, mesh.p2.y), mesh.speed),
-      ((55.0, 44.0), (33.0, 22.0), 60.0)
-    );
-    let effects = send(&mut app, VisualMessage::ResetMesh);
-    assert!(saved(&effects));
-    assert_eq!(
-      app.settings.visual.mesh,
-      crate::visuals::settings::MeshConfig::default()
-    );
   }
 
   #[test]
@@ -1165,32 +805,6 @@ mod tests {
       VisualMessage::ClearMedia(MediaTarget::Background)
     )));
     assert!(app.settings.visual.bg_url.is_empty());
-  }
-
-  #[test]
-  fn a_banner_image_replaces_the_track_art_until_it_is_reset() {
-    let mut app = playing();
-    send(
-      &mut app,
-      VisualMessage::Bool(VisualBool::TrackBanners, true),
-    );
-    assert_eq!(
-      app.banner_url().as_deref(),
-      Some("https://exemple.org/p.jpg")
-    );
-    let path = std::env::temp_dir().join("bannière.jpg");
-    send(
-      &mut app,
-      VisualMessage::MediaPicked(MediaTarget::Banner, Some(path)),
-    );
-    let url = app.settings.visual.banner_media.clone();
-    assert!(url.starts_with("file:///"));
-    assert_eq!(app.banner_url().as_deref(), Some(url.as_str()));
-    send(&mut app, VisualMessage::ClearMedia(MediaTarget::Banner));
-    assert_eq!(
-      app.banner_url().as_deref(),
-      Some("https://exemple.org/p.jpg")
-    );
   }
 
   #[test]
@@ -1224,7 +838,7 @@ mod tests {
     assert!(
       send(
         &mut app,
-        VisualMessage::MediaPicked(MediaTarget::Banner, None)
+        VisualMessage::MediaPicked(MediaTarget::Background, None)
       )
       .is_empty()
     );
@@ -1250,8 +864,8 @@ mod tests {
   fn choosing_a_file_opens_the_dialog() {
     let mut app = app();
     assert_eq!(
-      send(&mut app, VisualMessage::PickMedia(MediaTarget::Banner)),
-      [Effect::PickMedia(MediaTarget::Banner)]
+      send(&mut app, VisualMessage::PickMedia(MediaTarget::Background)),
+      [Effect::PickMedia(MediaTarget::Background)]
     );
   }
 
@@ -1319,144 +933,135 @@ mod tests {
     );
   }
 
-  #[test]
-  fn the_translation_switches_never_grant_the_consent() {
-    let mut app = app();
-    send(&mut app, VisualMessage::Bool(VisualBool::TrEnabled, true));
-    send(&mut app, VisualMessage::Bool(VisualBool::TrAuto, true));
-    assert!(!app.lyrics.translation_enabled);
-    assert!(!app.bool_pref(crate::prefs::BoolKey::Translation));
-  }
-
-  #[test]
-  fn without_the_consent_nothing_goes_to_the_translator() {
-    let mut app = playing();
-    let mut all = Vec::new();
-    all.extend(send(
-      &mut app,
-      VisualMessage::Bool(VisualBool::TrEnabled, true),
-    ));
-    all.extend(send(
-      &mut app,
-      VisualMessage::Bool(VisualBool::TrAuto, true),
-    ));
-    all.extend(lyrics_arrive(&mut app));
-    all.extend(app.update(Message::Settings(SettingsMessage::SetText(
-      crate::prefs::TextKey::TrLang,
-      "de".into(),
-    ))));
-    all.extend(app.update_lyrics(LyricsMessage::ToggleTranslate));
-    assert!(translation_requests(&all).is_empty(), "{all:?}");
-    assert!(!app.lyrics.translate_on);
-  }
-
-  #[test]
-  fn auto_translate_starts_when_the_lyrics_arrive() {
-    let mut app = consenting(playing());
-    app.settings.tr_lang = "fr".into();
-    send(&mut app, VisualMessage::Bool(VisualBool::TrEnabled, true));
-    let effects = lyrics_arrive(&mut app);
-    assert!(
-      translation_requests(&effects).is_empty(),
-      "Auto-translate is off"
-    );
-    send(&mut app, VisualMessage::Bool(VisualBool::TrAuto, true));
-    app.lyrics.translate_on = false;
-    let effects = lyrics_arrive(&mut app);
-    assert_eq!(
-      translation_requests(&effects),
-      [serde_json::json!({ "texts": ["one", "two"], "targetLang": "fr" })]
-    );
-    assert!(app.lyrics.translate_on);
-  }
-
-  #[test]
-  fn switching_auto_translate_on_translates_the_current_lyrics_at_once() {
-    let mut app = consenting(playing());
-    send(&mut app, VisualMessage::Bool(VisualBool::TrEnabled, true));
-    lyrics_arrive(&mut app);
-    assert!(!app.lyrics.translate_on);
-    let effects = send(&mut app, VisualMessage::Bool(VisualBool::TrAuto, true));
-    assert_eq!(translation_requests(&effects).len(), 1);
-    assert!(saved(&effects));
-  }
-
-  #[test]
-  fn switching_the_translation_off_hides_the_translated_lines() {
-    let mut app = consenting(playing());
-    send(&mut app, VisualMessage::Bool(VisualBool::TrEnabled, true));
-    lyrics_arrive(&mut app);
-    app.update_lyrics(LyricsMessage::ToggleTranslate);
-    app.lyrics.translations = Some(vec!["un".into(), "deux".into()]);
-    let effects = send(&mut app, VisualMessage::Bool(VisualBool::TrEnabled, false));
-    assert!(translation_requests(&effects).is_empty());
-    assert!(!app.lyrics.translate_on && app.lyrics.translations.is_none());
-    assert!(!app.translation_available());
-  }
-
-  #[test]
-  fn switching_the_translation_on_with_auto_starts_it() {
-    let mut app = consenting(playing());
-    send(&mut app, VisualMessage::Bool(VisualBool::TrAuto, true));
-    lyrics_arrive(&mut app);
-    let effects = send(&mut app, VisualMessage::Bool(VisualBool::TrEnabled, true));
-    assert_eq!(translation_requests(&effects).len(), 1);
-  }
-
-  fn set_consent(app: &mut App, value: bool) -> Vec<Effect> {
-    app.update(Message::Settings(SettingsMessage::SetBool(
-      crate::prefs::BoolKey::Translation,
-      value,
+  fn choose(app: &mut App, key: TextKey, value: &str) -> Vec<Effect> {
+    app.update(Message::Settings(SettingsMessage::SetText(
+      key,
+      value.into(),
     )))
   }
 
-  #[test]
-  fn the_consent_given_in_the_session_makes_the_translation_available() {
-    let mut app = playing();
-    send(&mut app, VisualMessage::Bool(VisualBool::TrEnabled, true));
-    assert!(!app.translation_available());
-    let effects = set_consent(&mut app, true);
-    assert!(app.lyrics.translation_enabled && app.translation_available());
-    assert!(effects.contains(&Effect::SetTranslation(true)));
-    assert!(translation_requests(&effects).is_empty(), "no lyrics");
+  /// The consent writes and the language loads, in order.
+  fn consent_effects(effects: &[Effect]) -> Vec<Effect> {
+    effects
+      .iter()
+      .filter(|effect| matches!(effect, Effect::SetTranslation(_) | Effect::LoadLanguage(_)))
+      .cloned()
+      .collect()
   }
 
   #[test]
-  fn giving_the_consent_with_auto_and_lyrics_requests_the_translation() {
+  fn choosing_a_translation_language_is_the_consent() {
     let mut app = playing();
-    app.settings.tr_lang = "fr".into();
-    send(&mut app, VisualMessage::Bool(VisualBool::TrEnabled, true));
-    send(&mut app, VisualMessage::Bool(VisualBool::TrAuto, true));
+    assert_eq!(app.text_pref(TextKey::TrLang), "off");
     lyrics_arrive(&mut app);
-    let effects = set_consent(&mut app, true);
+    let effects = choose(&mut app, TextKey::TrLang, "de");
+    assert_eq!(consent_effects(&effects), [Effect::SetTranslation(true)]);
+    assert_eq!(app.text_pref(TextKey::TrLang), "de");
+    assert!(app.translation_available());
+    assert!(saved(&effects));
+    // Nothing is sent before the button of the lyrics.
+    assert!(translation_requests(&effects).is_empty());
     assert_eq!(
-      translation_requests(&effects),
-      [serde_json::json!({ "texts": ["one", "two"], "targetLang": "fr" })]
+      translation_requests(&app.update_lyrics(LyricsMessage::ToggleTranslate)).len(),
+      1
     );
-    assert!(app.lyrics.translate_on);
-    assert_eq!(effects.first(), Some(&Effect::SetTranslation(true)));
   }
 
   #[test]
-  fn withdrawing_the_consent_stops_the_translation_and_the_requests() {
-    let mut app = consenting(playing());
-    send(&mut app, VisualMessage::Bool(VisualBool::TrEnabled, true));
-    send(&mut app, VisualMessage::Bool(VisualBool::TrAuto, true));
+  fn choosing_an_interface_language_to_translate_is_the_consent_for_the_interface_only() {
+    for lang in ["en", "fr"] {
+      let mut app = playing();
+      let effects = choose(&mut app, TextKey::UiLang, lang);
+      assert_eq!(
+        consent_effects(&effects),
+        [Effect::LoadLanguage(lang.into())],
+        "{lang}"
+      );
+      assert!(!app.lyrics.translation_enabled);
+    }
+    let mut app = playing();
+    // A switch left on without consent by an older version: the lyrics stay off.
+    app.settings.visual.tr_enabled = true;
+    let effects = choose(&mut app, TextKey::UiLang, "de");
+    assert_eq!(
+      consent_effects(&effects),
+      [
+        Effect::SetTranslation(true),
+        Effect::LoadLanguage("de".into())
+      ]
+    );
+    assert_eq!(app.text_pref(TextKey::TrLang), "off");
+    assert!(!app.translation_available());
+  }
+
+  #[test]
+  fn the_consent_is_withdrawn_once_nothing_needs_it() {
+    let mut app = playing();
     lyrics_arrive(&mut app);
-    app.lyrics.translations = Some(vec!["un".into(), "deux".into()]);
-    let mut effects = set_consent(&mut app, false);
-    assert!(effects.contains(&Effect::SetTranslation(false)));
+    choose(&mut app, TextKey::TrLang, "de");
+    app.update_lyrics(LyricsMessage::ToggleTranslate);
+    app.lyrics.translations = Some(vec!["eins".into(), "zwei".into()]);
+    let effects = choose(&mut app, TextKey::TrLang, "off");
+    assert_eq!(consent_effects(&effects), [Effect::SetTranslation(false)]);
     assert!(!app.lyrics.translate_on && app.lyrics.translations.is_none());
     assert!(!app.translation_available());
-    effects.extend(lyrics_arrive(&mut app));
+    assert_eq!(app.text_pref(TextKey::TrLang), "off");
+
+    // The interface still needs it.
+    choose(&mut app, TextKey::UiLang, "ru");
+    choose(&mut app, TextKey::TrLang, "de");
+    let effects = choose(&mut app, TextKey::TrLang, "off");
+    assert_eq!(consent_effects(&effects), []);
+    assert!(app.lyrics.translation_enabled);
+    let effects = choose(&mut app, TextKey::UiLang, "fr");
+    assert_eq!(
+      consent_effects(&effects),
+      [
+        Effect::SetTranslation(false),
+        Effect::LoadLanguage("fr".into())
+      ]
+    );
+
+    // The lyrics still need it.
+    choose(&mut app, TextKey::UiLang, "ru");
+    choose(&mut app, TextKey::TrLang, "de");
+    let effects = choose(&mut app, TextKey::UiLang, "en");
+    assert_eq!(
+      consent_effects(&effects),
+      [Effect::LoadLanguage("en".into())]
+    );
+    assert!(app.translation_available());
+  }
+
+  #[test]
+  fn a_profile_with_the_translation_off_sends_nothing_after_the_update() {
+    let mut app = playing();
+    // What an older version could leave: the lyrics switches on, the consent never given.
+    app.settings = serde_json::from_value(serde_json::json!({
+      "uiLang": "ru",
+      "trLang": "de",
+      "visual": { "trEnabled": true, "trAuto": true }
+    }))
+    .unwrap();
+    assert_eq!(app.text_pref(TextKey::TrLang), "off");
+    let mut effects = lyrics_arrive(&mut app);
     effects.extend(app.update_lyrics(LyricsMessage::ToggleTranslate));
     assert!(translation_requests(&effects).is_empty(), "{effects:?}");
+    assert!(consent_effects(&effects).is_empty(), "{effects:?}");
+    assert!(!app.lyrics.translation_enabled && !app.lyrics.translate_on);
+  }
+
+  #[test]
+  fn an_unlisted_translation_language_changes_nothing() {
+    let mut app = playing();
+    assert!(choose(&mut app, TextKey::TrLang, "tlh").is_empty());
+    assert!(!app.lyrics.translation_enabled);
   }
 
   #[test]
   fn changing_the_language_while_translating_asks_again_in_the_new_language() {
     let mut app = consenting(playing());
-    send(&mut app, VisualMessage::Bool(VisualBool::TrEnabled, true));
+    app.settings.visual.tr_enabled = true;
     lyrics_arrive(&mut app);
     app.update_lyrics(LyricsMessage::ToggleTranslate);
     let effects = app.update(Message::Settings(SettingsMessage::SetText(
@@ -1477,27 +1082,6 @@ mod tests {
       translation_requests(&effects).is_empty(),
       "nothing to restart when translation is off"
     );
-  }
-
-  #[test]
-  fn the_translation_entries_say_what_is_sent_and_where() {
-    let entry = |label: &str| {
-      crate::prefs::ENTRIES
-        .iter()
-        .find(|entry| entry.label == label)
-        .unwrap()
-    };
-    for label in ["Lyrics translation", "Auto-translate"] {
-      let entry = entry(label);
-      assert_eq!(entry.category, crate::prefs::Category::Lyrics);
-      assert!(
-        entry.hint.contains("Google")
-          && entry.hint.contains("DeepL")
-          && entry.hint.contains("Translation"),
-        "{label} : {}",
-        entry.hint
-      );
-    }
   }
 
   #[test]
@@ -1556,7 +1140,6 @@ mod tests {
   #[test]
   fn a_track_banner_is_chosen_read_back_and_reset() {
     let mut app = playing();
-    app.settings.visual.track_banners = true;
     open_art(&mut app);
     picked(&mut app, MediaTarget::TrackBanner, "bannière.jpeg");
     let url = entry(&app)["banner"].as_str().unwrap().to_string();
@@ -1566,10 +1149,7 @@ mod tests {
       VisualMessage::ClearMedia(MediaTarget::TrackBanner),
     );
     assert_eq!(app.settings.visual.track_art, serde_json::json!({}));
-    assert_eq!(
-      app.banner_url().as_deref(),
-      Some("https://exemple.org/p.jpg")
-    );
+    assert_eq!(app.banner_url(), None, "only a chosen banner is shown");
   }
 
   #[test]
@@ -1630,21 +1210,17 @@ mod tests {
   }
 
   #[test]
-  fn the_effects_of_the_track_replace_the_global_ones() {
+  fn the_effects_of_the_track_replace_the_defaults() {
     let mut app = playing();
-    app.settings.visual.banner_blur = 9;
-    app.settings.visual.banner_opacity = 80;
-    app.settings.visual.banner_fade = 70;
-    assert_eq!(app.banner_effects(), (9, 80, 70));
+    assert_eq!(app.banner_effects(), (3, 100, 100), "Riff defaults");
     open_art(&mut app);
     send(&mut app, VisualMessage::TrackArtFxOn(true));
-    assert_eq!(app.banner_effects(), (3, 100, 100), "Riff defaults");
     send(&mut app, VisualMessage::TrackArtFx(ArtSlider::Blur, 7));
     send(&mut app, VisualMessage::TrackArtFx(ArtSlider::Opacity, 60));
     send(&mut app, VisualMessage::TrackArtFx(ArtSlider::Fade, 40));
     assert_eq!(app.banner_effects(), (7, 60, 40));
     send(&mut app, VisualMessage::TrackArtFxOn(false));
-    assert_eq!(app.banner_effects(), (9, 80, 70));
+    assert_eq!(app.banner_effects(), (3, 100, 100));
   }
 
   #[test]

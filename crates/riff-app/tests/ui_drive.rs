@@ -30,7 +30,7 @@ use riff_app::listen_months::{MonthKey, Period};
 use riff_app::lyrics::tvk::TvkMessage;
 use riff_app::lyrics::update::LyricsMessage;
 use riff_app::manage::{FolderKind, ImportKind, ImportMode, ManageMessage};
-use riff_app::prefs::{Category, SettingsMessage};
+use riff_app::prefs::{Category, Panel, SettingsMessage};
 use riff_app::screens::Screen;
 use riff_app::settings::ThemeMode;
 use riff_app::theme::cover::source_from_image;
@@ -114,7 +114,7 @@ fn settings_pages() {
   open_settings(&mut d);
   d.leave();
   d.snap("settings-opened");
-  for page in ["Home", "Playback", "Lyrics"] {
+  for page in ["Integrations", "Playback", "Lyrics"] {
     d.click_text(page);
     d.leave();
     d.snap(&format!("settings-{}", page.to_lowercase()));
@@ -126,14 +126,108 @@ fn settings_pages() {
   );
 }
 
+/// The settings merged into one row are reached by name: the home switches, `Import` and `Jam servers`.
+#[test]
+#[ignore]
+fn settings_merged_rows() {
+  let mut app = drive_app();
+  app.settings.adv_open = true;
+  let mut d = Driver::new("settings_merged_rows", app);
+  open_settings(&mut d);
+
+  d.send(Message::Settings(SettingsMessage::Search(
+    "home".to_string(),
+  )));
+  d.advance(SETTLE);
+  d.click_id("home-section-sp-songs-sec");
+  assert!(d.app.settings.home_wave);
+  assert_eq!(d.app.settings.home_hidden, ["sp-songs-sec"]);
+  d.click_id("home-section-sp-quick-sec");
+  assert!(!d.app.settings.home_recent && d.app.settings.home_artists);
+  d.leave();
+  d.snap("home-switches");
+
+  d.send(Message::Settings(SettingsMessage::Search(
+    "deezer".to_string(),
+  )));
+  d.click_id("settings-unfold-import");
+  d.advance(SETTLE);
+  d.snap("import-unfolded");
+  d.click_id("import-deezer");
+  assert!(matches!(
+    d.app.ui.modal,
+    Some(riff_app::ui::Modal::Import(ImportKind::Link))
+  ));
+  d.escape();
+
+  d.send(Message::Settings(SettingsMessage::Search(
+    "relay".to_string(),
+  )));
+  d.click_id("settings-unfold-jam-servers");
+  d.advance(SETTLE);
+  d.snap("jam-unfolded");
+  assert!(shows(&mut d, "Jam rendezvous URL"));
+
+  d.send(Message::Settings(SettingsMessage::Search(
+    "titlebar".to_string(),
+  )));
+  d.advance(SETTLE);
+  assert!(shows(&mut d, "No settings found."));
+}
+
+/// Snapshots of one settings page, one per screen until the pane no longer moves.
+fn capture_page(d: &mut Driver, category: Category, size: Size, lang: &str) {
+  d.send(Message::Settings(SettingsMessage::OpenCategory(category)));
+  d.advance(SETTLE);
+  // The margin under the close button: a slider under the pointer would take the wheel.
+  let over = Point::new(d.bounds("settings-close").center_x(), size.height * 0.5);
+  let mut previous = None;
+  for part in 1..=8 {
+    d.leave();
+    let name = format!("{}-{lang}-{}-{part}", category.key(), size.height);
+    let path = d.snap(&name);
+    let shot = image::open(&path).expect("reading the PNG").into_rgba8();
+    if previous.as_ref() == Some(&shot) {
+      std::fs::remove_file(path).expect("removing a repeated page");
+      break;
+    }
+    previous = Some(shot);
+    d.wheel(over, -size.height / 100.0);
+    d.advance(SETTLE);
+  }
+}
+
+/// Every settings page at both sizes, the first one also in French. Full-size PNGs with `RIFF_DRIVE_FULL=1`.
+#[test]
+#[ignore]
+fn settings_captures() {
+  let mut app = drive_app();
+  app.settings.adv_open = true;
+  // A still playback bar: the end of a page is where two snapshots are the same.
+  app.playback.is_playing = false;
+  let mut d = Driver::new("settings_captures", app);
+  open_settings(&mut d);
+  for size in [SIZE, Size::new(1280.0, 720.0)] {
+    d.resize(size);
+    for category in Category::ALL {
+      capture_page(&mut d, category, size, "en");
+    }
+  }
+  d.app.i18n = I18n::load("fr", Path::new("absent")).into();
+  for size in [SIZE, Size::new(1280.0, 720.0)] {
+    d.resize(size);
+    capture_page(&mut d, Category::ALL[0], size, "fr");
+  }
+}
+
 #[test]
 #[ignore]
 fn interface_font() {
   let mut d = Driver::new("interface_font", drive_app());
   open_settings(&mut d);
-  d.click("Interface");
+  d.click_text("Appearance");
   d.leave();
-  d.snap("interface-page");
+  d.snap("appearance-page");
   d.click_id("settings-ui-font");
   d.snap("font-list-open");
   // The reduced PNG blurs small text: the open list at full resolution.
@@ -1073,11 +1167,9 @@ fn first_launch_tools() {
   d.snap("settings-storage");
 }
 
-/// `drive_app` with a saved album, local files and history, the albums and local files shown.
+/// `drive_app` with a saved album, local files and history.
 fn library_app() -> riff_app::app::App {
   let mut app = drive_app();
-  app.settings.show_albums = true;
-  app.settings.show_local = true;
   app.data.saved_albums = vec![saved_album()];
   app.data.local_files = app.data.favorites[..8].to_vec();
   for track in &mut app.data.local_files {
@@ -1475,14 +1567,12 @@ fn search_results() {
   // The card rows are under the fold.
   d.resize(tall);
   d.advance(SETTLE);
-  d.app.settings.show_albums = true;
   d.right_click_text("Discovery");
   d.click_text("Save album");
   assert_eq!(
     d.app.data.saved_albums[0].id.as_deref(),
     Some("MPREb_7ltM34kr0mH")
   );
-  d.app.settings.show_albums = false;
   d.advance(SETTLE);
   d.click_text("Discovery");
   assert_eq!(d.app.screen, Screen::Album);
@@ -1556,8 +1646,6 @@ impl French {
 fn french_app() -> riff_app::app::App {
   let mut app = listened_app();
   let library = library_app();
-  app.settings.show_albums = true;
-  app.settings.show_local = true;
   app.data.saved_albums = library.data.saved_albums;
   app.data.local_files = library.data.local_files;
   app.data.song_mixes = Some(song_row());
@@ -1709,10 +1797,18 @@ fn french() {
       f.send(Message::Settings(SettingsMessage::ToggleAdvanced));
       f.check("settings-advanced-open");
     }
-    if category == Category::Theme {
-      f.send(Message::Settings(SettingsMessage::MeshToggle));
+    if category == Category::Appearance {
       f.send(Message::Settings(SettingsMessage::WallpaperSyncTogglePanel));
       f.check("settings-theme-panels");
+    }
+    for (page, panel) in [
+      (Category::Integrations, Panel::Import),
+      (Category::Advanced, Panel::JamServers),
+    ] {
+      if category == page {
+        f.send(Message::Settings(SettingsMessage::Unfold(panel)));
+        f.check(&format!("settings-{}-unfolded", page.key()));
+      }
     }
   }
 
@@ -1885,10 +1981,13 @@ fn immersive() {
     d.advance(SETTLE);
     open_settings(&mut d);
     d.advance(SETTLE);
-    d.click_text("Theme");
+    // The theme mode row is under the fold of Appearance: found by one of its words.
+    d.send(Message::Settings(SettingsMessage::Search(
+      "immersive".to_string(),
+    )));
     d.advance(SETTLE);
     full(&mut d, "settings-theme");
-    // The first "Configure" is the one of the theme mode row; the wallpaper row has its own below.
+    // "Configure" of the theme mode row.
     d.click_text_nth("Configure", 0);
     assert!(d.app.ui.prefs.immersive_open);
     d.advance(SETTLE);
@@ -2314,7 +2413,6 @@ fn artist_pages() {
   assert_eq!(d.app.ui.album.tracks.len(), 31);
   both(&mut d, "album", &[0.0, 600.0]);
   // Under 760 px of page: the card goes above the list, with its save button or the thumbs of a mix.
-  d.app.settings.show_albums = true;
   for (size, kind) in [
     (Size::new(1000.0, 700.0), "Single"),
     (Size::new(800.0, 540.0), "Single"),
@@ -2393,8 +2491,6 @@ fn track_sound() {
     d.advance(SETTLE);
   }
   let mut d = Driver::new("track_sound", drive_app());
-  // No ticker here: the sound moves at once.
-  d.app.settings.sound.smooth_presets = false;
   d.click_text("Midnight City 1");
   d.advance(SETTLE);
   d.click_id("track-pill-p-slowed-rain");

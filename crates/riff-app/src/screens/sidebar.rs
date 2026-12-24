@@ -805,32 +805,30 @@ fn playlists_feed<'a>(app: &'a App, c: Roles, rows: &mut Vec<Element<'a, Message
 }
 
 fn albums_feed<'a>(app: &'a App, c: Roles, rows: &mut Vec<Element<'a, Message>>) {
-  if app.settings.show_local {
-    rows.push(lib_row(
-      app,
-      c,
-      Dim::NORMAL,
-      rows.len(),
-      rows.len(),
-      Entry {
-        cover: local_art(c),
-        title: app.i18n.t("My files"),
-        detail: sub(
-          c,
-          Dim::NORMAL,
-          app
-            .i18n
-            .count(app.data.local_files.len(), "1 file", "{count} files"),
-          false,
-        ),
-        active: app.screen == Screen::Library,
-        playing: false,
-        open: Message::Navigate(Screen::Library),
-        action: None,
-        context: None,
-      },
-    ));
-  }
+  rows.push(lib_row(
+    app,
+    c,
+    Dim::NORMAL,
+    rows.len(),
+    rows.len(),
+    Entry {
+      cover: local_art(c),
+      title: app.i18n.t("My files"),
+      detail: sub(
+        c,
+        Dim::NORMAL,
+        app
+          .i18n
+          .count(app.data.local_files.len(), "1 file", "{count} files"),
+        false,
+      ),
+      active: app.screen == Screen::Library,
+      playing: false,
+      open: Message::Navigate(Screen::Library),
+      action: None,
+      context: None,
+    },
+  ));
   if app.data.saved_albums.is_empty() {
     rows.push(empty_hint(c, app.i18n.t("No saved albums yet")));
   }
@@ -866,9 +864,7 @@ fn albums_feed<'a>(app: &'a App, c: Roles, rows: &mut Vec<Element<'a, Message>>)
       },
     ));
   }
-  if app.settings.show_albums {
-    rows.push(screen_link(app, c, Screen::Albums));
-  }
+  rows.push(screen_link(app, c, Screen::Albums));
 }
 
 /// `.fade-top`: the top mask only exists if the feed has scrolled more than 6 px (`app.js:27454`).

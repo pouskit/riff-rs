@@ -530,7 +530,6 @@ fn nothing<'a>(app: &App, roles: Roles) -> Element<'a, Message> {
   let artist = &app.ui.artist;
   let retry = (artist.failed && artist.retry).then(|| {
     container(action_pill(
-      app,
       roles,
       app.i18n.t("Try again"),
       icons::SP_REFRESH,

@@ -29,9 +29,6 @@ use iced::{
 };
 use material_colors::color::Rgb;
 
-/// Reminder strip of the hidden title bar (`body.hide-titlebar::before`).
-const TITLEBAR_EDGE: f32 = 6.0;
-
 /// Riff color roles used by the top of the window (`--md-sys-color-*`).
 #[derive(Clone, Copy)]
 struct Roles {
@@ -92,30 +89,6 @@ fn ui(message: UiMessage) -> Message {
 
 pub(super) fn sidebar_width(app: &App) -> f32 {
   tokens::css(app.data.sidebar_width as f32)
-}
-
-/// Hidden title bar (`riff_adv_hide_titlebar`) as long as the mouse is not at the top edge.
-fn titlebar_hidden(app: &App) -> bool {
-  app.settings.hide_titlebar && !app.ui.titlebar_hovered
-}
-
-pub(super) fn titlebar_height(app: &App) -> f32 {
-  if titlebar_hidden(app) {
-    TITLEBAR_EDGE
-  } else {
-    shell::TITLEBAR_HEIGHT
-  }
-}
-
-/// Width of the platforms block (`--engine-w`) and margin separating it from the field (`--engine-gap`).
-fn engine_space(app: &App) -> (f32, f32) {
-  if app.settings.hide_engine_btns {
-    (0.0, 0.0)
-  } else if app.settings.compact_engine_btns {
-    (shell::ENGINE_WIDTH_COMPACT, shell::ENGINE_GAP)
-  } else {
-    (shell::ENGINE_WIDTH, shell::ENGINE_GAP)
-  }
 }
 
 /// Window button `.titlebar-btn.win-btn`: background on hover only, red for close.
@@ -225,13 +198,7 @@ fn titlebar(app: &App, roles: Roles) -> Element<'_, Message> {
     ..Padding::ZERO
   });
   let titlebar = stack![bar, logo].width(Fill).height(shell::TITLEBAR_HEIGHT);
-  if app.settings.hide_titlebar {
-    mouse_area(titlebar)
-      .on_exit(ui(UiMessage::TitlebarHover(false)))
-      .into()
-  } else {
-    titlebar.into()
-  }
+  titlebar.into()
 }
 
 /// Style of the field: the `.search-box` pill is the field itself, `surface-container`, then
@@ -365,24 +332,16 @@ fn platform_button<'a>(
   id: &str,
 ) -> Element<'a, Message> {
   let active = app.data.platform == id;
-  let compact = app.settings.compact_engine_btns;
-  let mut content = row![icons::glyph_px(glyph, 16.0)]
-    .spacing(tokens::css(8.0))
-    .align_y(Vertical::Center);
-  if !compact {
-    content = content.push(
-      text(label.to_string())
-        .size(shell::PLATFORM_TEXT)
-        .font(if active { fonts::BOLD } else { fonts::MEDIUM }),
-    );
-  }
-  let (pad_x, pad_y) = if compact {
-    (tokens::css(10.0), tokens::css(8.0))
-  } else {
-    (tokens::css(16.0), 0.0)
-  };
+  let content = row![
+    icons::glyph_px(glyph, 16.0),
+    text(label.to_string())
+      .size(shell::PLATFORM_TEXT)
+      .font(if active { fonts::BOLD } else { fonts::MEDIUM })
+  ]
+  .spacing(tokens::css(8.0))
+  .align_y(Vertical::Center);
   let entry = button(container(content).center_y(Fill))
-    .padding([pad_y, pad_x])
+    .padding([0.0, tokens::css(16.0)])
     .height(shell::PLATFORM_BUTTON_HEIGHT)
     .style(move |_, status| {
       let hovered = matches!(status, button::Status::Hovered | button::Status::Pressed);
@@ -400,13 +359,7 @@ fn platform_button<'a>(
       }
     })
     .on_press(ui(UiMessage::SetPlatform(id.to_string())));
-  // Without visible text (compact buttons), the platform name becomes a tooltip.
-  let entry = named_key("top-platform", &id, entry);
-  if compact {
-    tip(entry, label.to_string())
-  } else {
-    entry
-  }
+  named_key("top-platform", &id, entry)
 }
 
 /// `.platform-pill-switch`.
@@ -426,15 +379,6 @@ fn platform_switch(app: &App, roles: Roles) -> Element<'_, Message> {
     icons::PLATFORM_SC,
     "soundcloud",
   ));
-  if app.data.show_yt_platform {
-    pills = pills.push(platform_button(
-      app,
-      roles,
-      "YouTube",
-      icons::PLATFORM_YT,
-      "youtube",
-    ));
-  }
   container(pills)
     .padding(shell::PLATFORM_PILL_PADDING)
     .style(move |_| {
@@ -447,76 +391,42 @@ fn platform_switch(app: &App, roles: Roles) -> Element<'_, Message> {
     .into()
 }
 
-/// `.top-nav`: search field (center, left or right depending on `riff_search_pos`) and platforms.
+/// Space kept left of the search field, so that it is centered on the window and not on the bar:
+/// `left: calc(50vw - var(--sidebar-w))`, past the platforms block (`--engine-w`).
+fn search_inset(sidebar: f32) -> f32 {
+  (shell::ENGINE_WIDTH + tokens::css(36.0) - sidebar).max(0.0)
+}
+
+/// `.top-nav`: search field, centered on the window, and platforms.
 fn top_nav(app: &App, roles: Roles) -> Element<'_, Message> {
   let sidebar = sidebar_width(app);
-  let (engine, gap) = engine_space(app);
   let wrapper = container(search_box(app, roles))
     .width(Fill)
     .max_width(shell::SEARCH_MAX_WIDTH);
-  let (align, padding) = match app.data.search_pos.as_str() {
-    "left" => (
-      Horizontal::Left,
-      Padding {
-        left: shell::TOP_NAV_PADDING,
-        right: shell::TOP_NAV_PADDING + engine + gap,
-        ..Padding::ZERO
-      },
-    ),
-    "right" => (
-      Horizontal::Right,
-      Padding {
-        left: shell::TOP_NAV_PADDING,
-        right: shell::TOP_NAV_PADDING + engine + gap,
-        ..Padding::ZERO
-      },
-    ),
-    // Centered on the window and not on the bar: `left: calc(50vw - var(--sidebar-w))`.
-    _ => {
-      let reserved = engine + tokens::css(36.0);
-      let left = (reserved - sidebar).max(0.0);
-      (
-        Horizontal::Center,
-        Padding {
-          left,
-          right: left + sidebar,
-          ..Padding::ZERO
-        },
-      )
-    }
-  };
+  let left = search_inset(sidebar);
   let search = container(wrapper)
     .width(Fill)
     .height(Fill)
-    .align_x(align)
+    .align_x(Horizontal::Center)
     .align_y(Vertical::Center)
-    .padding(padding);
-  let mut layers = stack![search].width(Fill).height(shell::TOP_NAV_HEIGHT);
-  if !app.settings.hide_engine_btns {
-    layers = layers.push(
-      container(platform_switch(app, roles))
-        .width(Fill)
-        .height(Fill)
-        .align_x(Horizontal::Right)
-        .align_y(Vertical::Center)
-        .padding(Padding {
-          right: shell::TOP_NAV_PADDING,
-          ..Padding::ZERO
-        }),
-    );
-  }
-  layers.into()
-}
-
-/// The title bar, or the thin strip that reveals it when it is hidden.
-fn title_strip(app: &App, roles: Roles) -> Element<'_, Message> {
-  if titlebar_hidden(app) {
-    mouse_area(container(space()).width(Fill).height(TITLEBAR_EDGE))
-      .on_enter(ui(UiMessage::TitlebarHover(true)))
-      .into()
-  } else {
-    titlebar(app, roles)
-  }
+    .padding(Padding {
+      left,
+      right: left + sidebar,
+      ..Padding::ZERO
+    });
+  let platforms = container(platform_switch(app, roles))
+    .width(Fill)
+    .height(Fill)
+    .align_x(Horizontal::Right)
+    .align_y(Vertical::Center)
+    .padding(Padding {
+      right: shell::TOP_NAV_PADDING,
+      ..Padding::ZERO
+    });
+  stack![search, platforms]
+    .width(Fill)
+    .height(shell::TOP_NAV_HEIGHT)
+    .into()
 }
 
 /// The title bar alone, without background, at its place to the right of the sidebar: what the expanded player draws
@@ -524,14 +434,14 @@ fn title_strip(app: &App, roles: Roles) -> Element<'_, Message> {
 pub(super) fn title_overlay(app: &App) -> Element<'_, Message> {
   row![
     space().width(sidebar_width(app)),
-    title_strip(app, Roles::of(app))
+    titlebar(app, Roles::of(app))
   ]
   .into()
 }
 
 /// Title bar then navigation bar, to the right of the sidebar.
 fn top_bar(app: &App, roles: Roles) -> Element<'_, Message> {
-  column![title_strip(app, roles), top_nav(app, roles)].into()
+  column![titlebar(app, roles), top_nav(app, roles)].into()
 }
 
 /// Vertical gradient of the page toward transparency: the mask of `#main-content`. The iced angle is read
@@ -677,23 +587,11 @@ pub fn main_area<'a>(
 pub fn search_geometry(app: &App) -> (f32, f32, f32) {
   let window = app.window.size.unwrap_or(DEFAULT_WINDOW).width;
   let sidebar = sidebar_width(app);
-  let (engine, gap) = engine_space(app);
-  let pad = shell::TOP_NAV_PADDING;
-  let (start, available) = match app.data.search_pos.as_str() {
-    "left" => (sidebar + pad, window - sidebar - 2.0 * pad - engine - gap),
-    "right" => (sidebar + pad, window - sidebar - 2.0 * pad - engine - gap),
-    _ => {
-      let left = (engine + tokens::css(36.0) - sidebar).max(0.0);
-      (sidebar + left, window - sidebar - 2.0 * left - sidebar)
-    }
-  };
+  let left = search_inset(sidebar);
+  let available = window - sidebar - 2.0 * left - sidebar;
   let width = available.clamp(shell::SEARCH_MIN_WIDTH, shell::SEARCH_MAX_WIDTH);
-  let x = match app.data.search_pos.as_str() {
-    "left" => start,
-    "right" => start + available - width,
-    _ => start + (available - width) / 2.0,
-  };
-  let y = titlebar_height(app)
+  let x = sidebar + left + (available - width) / 2.0;
+  let y = shell::TITLEBAR_HEIGHT
     + (shell::TOP_NAV_HEIGHT + shell::SEARCH_HEIGHT) / 2.0
     + tokens::search::PANEL_GAP;
   (x, y, width)
@@ -728,33 +626,10 @@ mod tests {
   }
 
   #[test]
-  fn the_search_pill_follows_the_search_position_setting() {
-    let mut app = app();
-    app.data.sidebar_width = 288;
-    app.data.search_pos = "left".to_string();
-    let (x, _, _) = search_geometry(&app);
-    assert!((x - (tokens::css(288.0) + shell::TOP_NAV_PADDING)).abs() < 1e-3);
-    app.data.search_pos = "right".to_string();
-    let (x, _, width) = search_geometry(&app);
-    let (engine, gap) = engine_space(&app);
-    let expected = 1920.0 - shell::TOP_NAV_PADDING - engine - gap;
-    assert!((x + width - expected).abs() < 1e-3);
-  }
-
-  #[test]
   fn the_history_panel_sits_8_css_pixels_under_the_pill() {
     let app = app();
     let (_, y, _) = search_geometry(&app);
     // Title bar 40 + 10 margin above the 44 pill: bottom at 94, then 8.
     assert!((y - tokens::css(102.0)).abs() < 1e-3);
-  }
-
-  #[test]
-  fn the_hidden_title_bar_leaves_only_the_edge() {
-    let mut app = app();
-    app.settings.hide_titlebar = true;
-    assert!((titlebar_height(&app) - TITLEBAR_EDGE).abs() < 1e-3);
-    app.ui.titlebar_hovered = true;
-    assert!((titlebar_height(&app) - shell::TITLEBAR_HEIGHT).abs() < 1e-3);
   }
 }

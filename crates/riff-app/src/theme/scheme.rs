@@ -72,16 +72,6 @@ impl PaletteStyle {
       Self::Neutral => (0.0, 0.0, 0.35, 0.25),
     }
   }
-
-  const fn surface_scale(self) -> f64 {
-    match self {
-      Self::Classic => 1.0,
-      Self::TonalSpot => 0.8,
-      Self::Expressive => 1.5,
-      Self::Vibrant => 1.2,
-      Self::Neutral => 0.2,
-    }
-  }
 }
 
 /// Theme settings: lightness and intensity in percent.
@@ -90,8 +80,6 @@ pub struct ThemeStyle {
   pub brightness: u8,
   pub intensity: u8,
   pub palette: PaletteStyle,
-  pub intensity_bg: bool,
-  pub highlight_buttons: bool,
 }
 
 /// Riff's default intensity: the accent stays exact.
@@ -176,7 +164,7 @@ pub fn styled(accent: Rgb, dark: bool, style: ThemeStyle) -> Scheme {
   {
     scheme.primary = scaled;
   }
-  apply_surfaces(&mut scheme, accent, dark, style);
+  apply_surfaces(&mut scheme, dark, style.brightness);
   if dark && !monochrome {
     apply_dark_roles(&mut scheme, accent, style);
   }
@@ -242,18 +230,9 @@ fn mix(base: Rgb, over: Rgb, weight: f64) -> Rgb {
   )
 }
 
-fn apply_surfaces(scheme: &mut Scheme, accent: Rgb, dark: bool, style: ThemeStyle) {
-  let (hue, saturation) = hue_saturation(accent);
-  let saturation = if saturation > 0.0 { saturation } else { 60.0 };
-  let factor = f64::from(style.intensity) / 100.0;
-  let tint = if style.intensity_bg && style.intensity >= MONOCHROME_BELOW {
-    (saturation * factor * style.palette.surface_scale() * 0.65)
-      .round()
-      .min(28.0)
-  } else {
-    0.0
-  };
-  let br = f64::from(style.brightness) / 100.0;
+/// Grey surfaces: Riff tints them with the accent only with `riff_adv_intensity_bg`, which is fixed off.
+fn apply_surfaces(scheme: &mut Scheme, dark: bool, brightness: u8) {
+  let br = f64::from(brightness) / 100.0;
   let level = |value: f64| {
     if dark {
       (value * (0.35 + br * 0.95)).round().clamp(0.0, 24.0)
@@ -261,7 +240,7 @@ fn apply_surfaces(scheme: &mut Scheme, accent: Rgb, dark: bool, style: ThemeStyl
       (value + (br - 0.5) * 24.0).round().clamp(0.0, 100.0)
     }
   };
-  let tone = |value: f64| hsl(hue, tint, level(value));
+  let tone = |value: f64| hsl(0.0, 0.0, level(value));
   if dark {
     scheme.background = tone(7.0);
     scheme.surface = tone(8.0);
@@ -288,12 +267,6 @@ fn apply_surfaces(scheme: &mut Scheme, accent: Rgb, dark: bool, style: ThemeStyl
 /// iced theme: each base widget reads the M3 roles through `extended_palette`.
 #[must_use]
 pub fn to_iced_theme(name: String, scheme: &Scheme, dark: bool) -> Theme {
-  to_iced_theme_with(name, scheme, dark, true)
-}
-
-/// Like [`to_iced_theme`]. Without `highlight`, the primary buttons are neutral (`body:not(.highlight-buttons)`).
-#[must_use]
-pub fn to_iced_theme_with(name: String, scheme: &Scheme, dark: bool, highlight: bool) -> Theme {
   let s = scheme;
   let palette = Palette {
     background: color(s.surface),
@@ -327,11 +300,7 @@ pub fn to_iced_theme_with(name: String, scheme: &Scheme, dark: bool, highlight: 
       strongest: on_surface(s.outline),
     },
     primary: Primary {
-      base: if highlight {
-        pair(s.primary, s.on_primary)
-      } else {
-        on_surface(s.surface_container_high)
-      },
+      base: pair(s.primary, s.on_primary),
       weak: pair(s.primary_container, s.on_primary_container),
       strong: hovered(s.primary, s.on_primary),
     },
@@ -394,8 +363,6 @@ mod tests {
     brightness: 20,
     intensity: 85,
     palette: PaletteStyle::Classic,
-    intensity_bg: false,
-    highlight_buttons: true,
   };
 
   fn chroma(color: Rgb) -> f64 {
@@ -532,8 +499,8 @@ mod tests {
   }
 
   #[test]
-  fn the_background_is_tinted_only_when_asked() {
-    let plain = styled(
+  fn the_background_stays_grey() {
+    let scheme = styled(
       LAVENDER,
       true,
       ThemeStyle {
@@ -541,36 +508,7 @@ mod tests {
         ..DEFAULT_STYLE
       },
     );
-    let tinted = styled(
-      LAVENDER,
-      true,
-      ThemeStyle {
-        brightness: 100,
-        intensity_bg: true,
-        ..DEFAULT_STYLE
-      },
-    );
-    assert!(chroma(plain.surface) < 1.0, "{}", chroma(plain.surface));
-    assert!(
-      chroma(tinted.surface) > chroma(plain.surface) + 1.0,
-      "{}",
-      chroma(tinted.surface)
-    );
-  }
-
-  #[test]
-  fn without_highlight_the_main_buttons_are_neutral() {
-    let scheme = styled(LAVENDER, true, DEFAULT_STYLE);
-    let on = to_iced_theme_with("a".to_string(), &scheme, true, true);
-    let off = to_iced_theme_with("a".to_string(), &scheme, true, false);
-    assert_eq!(
-      on.extended_palette().primary.base.color,
-      color(scheme.primary)
-    );
-    assert_eq!(
-      off.extended_palette().primary.base.color,
-      color(scheme.surface_container_high)
-    );
+    assert!(chroma(scheme.surface) < 1.0, "{}", chroma(scheme.surface));
   }
 
   #[test]
@@ -591,21 +529,17 @@ mod tests {
               PaletteStyle::Vibrant,
               PaletteStyle::Neutral,
             ] {
-              for intensity_bg in [false, true] {
-                let style = ThemeStyle {
-                  brightness,
-                  intensity,
-                  palette,
-                  intensity_bg,
-                  highlight_buttons: true,
-                };
-                let scheme = styled(accent, dark, style);
-                assert!(
-                  contrast::check(&scheme).is_ok(),
-                  "{accent:?} {dark} {style:?} {:?}",
-                  contrast::check(&scheme).err()
-                );
-              }
+              let style = ThemeStyle {
+                brightness,
+                intensity,
+                palette,
+              };
+              let scheme = styled(accent, dark, style);
+              assert!(
+                contrast::check(&scheme).is_ok(),
+                "{accent:?} {dark} {style:?} {:?}",
+                contrast::check(&scheme).err()
+              );
             }
           }
         }

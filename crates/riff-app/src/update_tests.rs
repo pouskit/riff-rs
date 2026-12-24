@@ -749,45 +749,6 @@ fn a_cover_is_only_fetched_for_the_theme_in_auto_mode() {
 }
 
 #[test]
-fn every_change_of_mesh_key_restarts_the_float_but_the_same_key_does_not() {
-  use crate::prefs::SettingsMessage;
-  let mut app = app();
-  app.settings.visual.mesh_gradient = true;
-  app.settings.visual.mesh.speed = 20.0;
-  let start = Instant::now();
-  app.visuals.mesh_key = None;
-  app.sync_mesh(start);
-  assert_eq!(app.visuals.mesh_started, Some(start));
-  // Same key: `updateMeshGradient` returns control before touching the layers (`app.js:1696`).
-  app.sync_mesh(start + Duration::from_secs(12));
-  assert_eq!(app.visuals.mesh_started, Some(start));
-  // New colour: the other layer leaves `display: none`, `meshFloat` restarts from 0 %.
-  app.update(Message::Settings(SettingsMessage::AccentInput(
-    "#d14752".to_string(),
-  )));
-  let restarted = app.visuals.mesh_started.expect("shown layer");
-  assert!(restarted > start, "the start is that of the change");
-  // Mode, brightness, intensity tracking: each is part of `meshKey` (`app.js:1695`).
-  let key = app.visuals.mesh_key;
-  app.settings.visual.mesh_brightness = 60;
-  app.sync_mesh(restarted + Duration::from_secs(1));
-  assert_ne!(app.visuals.mesh_key, key);
-  assert_eq!(
-    app.visuals.mesh_started,
-    Some(restarted + Duration::from_secs(1))
-  );
-  app.settings.visual.mesh_follow_intensity = false;
-  app.sync_mesh(restarted + Duration::from_secs(2));
-  assert_eq!(
-    app.visuals.mesh_started,
-    Some(restarted + Duration::from_secs(2))
-  );
-  app.settings.visual.mesh_gradient = false;
-  app.sync_mesh(restarted + Duration::from_secs(3));
-  assert!(app.visuals.mesh_started.is_none() && app.visuals.mesh_key.is_none());
-}
-
-#[test]
 fn a_track_without_a_cover_asks_for_one_and_applies_it() {
   let mut app = app();
   app.data.favorites[0].id = Some("sans-pochette".to_string());
@@ -1720,7 +1681,7 @@ fn a_hovered_control_that_leaves_the_view_is_forgotten_before_the_next_message()
   assert!(app.ui.controls.mix("queue", app.now).hovered);
   // `Drop` of the hovered widget removed from the tree: no pointer exit will come.
   crate::motion::mark_gone("queue".into());
-  ui(&mut app, UiMessage::TitlebarHover(false));
+  ui(&mut app, UiMessage::CoverHover(false));
   let mix = app.ui.controls.mix("queue", app.now);
   assert!(!mix.hovered && !mix.tracked);
   assert_eq!(app.ui.controls.tracked(), 0);
@@ -1900,16 +1861,16 @@ fn a_settings_category_change_replays_settings_in_but_opening_the_window_does_no
     app.update(Message::Settings(SettingsMessage::OpenCategory(category)))
   };
   let mut app = launched_on(Screen::Home);
-  assert_eq!(app.settings.settings_cat, "interface");
+  assert_eq!(app.settings.settings_cat, "appearance");
   // Same category: the `cat-hidden` class does not change, nothing restarts.
-  open(&mut app, Category::Interface);
+  open(&mut app, Category::Appearance);
   assert_eq!(app.entry_motion.section, None);
-  open(&mut app, Category::Theme);
-  assert_eq!(app.settings.settings_cat, "theme");
+  open(&mut app, Category::Playback);
+  assert_eq!(app.settings.settings_cat, "playback");
   let start = app.entry_motion.section.expect("section that appears");
   assert!(app.entry_motion.section_pose(start).is_some());
   assert!(app.entry_motion.running(start, 0));
-  open(&mut app, Category::Theme);
+  open(&mut app, Category::Playback);
   assert_eq!(app.entry_motion.section, Some(start), "same category");
   // Opening the window on the last category replays nothing (`04-reglages`: the section stays at opacity 1).
   app.entry_motion.section = None;
@@ -1927,9 +1888,9 @@ fn a_settings_category_change_starts_nothing_when_the_motion_is_off() {
   use crate::prefs::Category;
   let mut app = app();
   app.update(Message::Settings(SettingsMessage::OpenCategory(
-    Category::Theme,
+    Category::Playback,
   )));
-  assert_eq!(app.settings.settings_cat, "theme");
+  assert_eq!(app.settings.settings_cat, "playback");
   assert_eq!(app.entry_motion.section, None);
 }
 
@@ -2592,9 +2553,8 @@ fn opening_an_album_loads_its_tracks_and_a_late_answer_is_ignored() {
 }
 
 #[test]
-fn saving_an_album_can_also_like_its_tracks() {
+fn saving_an_album_likes_none_of_its_tracks() {
   let mut app = app();
-  app.data.like_album_tracks = true;
   app.ui.album.album = SavedAlbum {
     id: Some("al".into()),
     ..SavedAlbum::default()
@@ -2602,7 +2562,7 @@ fn saving_an_album_can_also_like_its_tracks() {
   app.ui.album.tracks = tracks(&["new"]);
   ui(&mut app, UiMessage::ToggleSaveAlbum);
   assert_eq!(app.data.saved_albums.len(), 1);
-  assert!(app.data.is_favorite(&track("new")));
+  assert!(!app.data.is_favorite(&track("new")));
   ui(&mut app, UiMessage::ToggleSaveAlbum);
   assert!(app.data.saved_albums.is_empty());
 }
@@ -3817,7 +3777,6 @@ fn the_sidebar_edge_reports_its_hover() {
 #[test]
 fn the_sidebar_order_can_change_and_be_reset() {
   let mut app = app();
-  app.settings.show_albums = true;
   let first = |app: &App| app.sidebar_screens()[0].1;
   assert_eq!(first(&app), Screen::Home);
   ui(
@@ -3836,38 +3795,19 @@ fn the_sidebar_order_can_change_and_be_reset() {
 }
 
 #[test]
-fn the_albums_tab_is_hidden_by_default_like_riff() {
+fn every_tab_is_always_in_the_sidebar() {
   let app = app();
-  assert!(
-    !app
-      .sidebar_screens()
-      .iter()
-      .any(|(_, screen)| *screen == Screen::Albums)
-  );
-}
-
-#[test]
-fn hiding_the_current_tab_goes_back_home() {
-  let mut app = app();
-  app.settings.show_local = true;
-  app.update(Message::Navigate(Screen::Library));
-  app.update(Message::Settings(SettingsMessage::SetBool(
-    BoolKey::ShowLocal,
-    false,
-  )));
-  assert_eq!(app.screen, Screen::Home);
-  assert!(
-    !app
-      .sidebar_screens()
-      .iter()
-      .any(|(_, screen)| *screen == Screen::Library)
-  );
+  let screens: Vec<Screen> = app
+    .sidebar_screens()
+    .into_iter()
+    .map(|(_, screen)| screen)
+    .collect();
+  assert!(screens.contains(&Screen::Albums) && screens.contains(&Screen::Library));
 }
 
 #[test]
 fn an_imported_order_keeps_known_entries_and_adds_the_missing_ones() {
   let mut app = app();
-  app.settings.show_albums = true;
   // A saved "queue" entry is ignored: the rest keeps its order, nothing is lost.
   app.data.sidebar_order = ["history", "queue", "favorites", "inconnu"]
     .map(String::from)
@@ -6540,11 +6480,27 @@ fn recommendations_off_ask_nothing_until_they_are_turned_on() {
   app.settings.home_wave = false;
   let effects = app.start_home();
   assert!(!asks(&effects, "/api/vibe") && !asks(&effects, "/api/trending"));
-  let effects = app.update(Message::Settings(SettingsMessage::SetBool(
-    BoolKey::HomeWave,
-    true,
-  )));
-  assert!(asks(&effects, "/api/vibe") && asks(&effects, "/api/trending"));
+  let mut show = |id: &str| {
+    app.update(Message::Settings(SettingsMessage::HomeSection(
+      id.to_string(),
+      true,
+    )))
+  };
+  let effects = show("sp-made-sec");
+  assert!(asks(&effects, "/api/vibe") && !asks(&effects, "/api/trending"));
+  assert!(asks(&show("sp-trend-sec"), "/api/trending"));
+}
+
+#[test]
+fn the_discovery_mode_stops_with_its_button() {
+  let mut app = song_library();
+  app.data.discovery = true;
+  let sends = |app: &mut App| format!("{:?}", app.load_home(true)).contains("discovery");
+  assert!(sends(&mut app));
+  app.settings.home_hidden = vec!["sp-made-sec".to_string()];
+  assert!(!sends(&mut app));
+  app.settings.home_hidden.clear();
+  assert!(sends(&mut app), "back with the section");
 }
 
 fn failed(app: &mut App, crossfade: Option<u32>, error: ResolveError) -> Vec<Effect> {

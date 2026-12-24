@@ -89,14 +89,8 @@ pub fn below(page: &SearchPage) -> Range<usize> {
 fn strips(app: &App) -> impl Iterator<Item = SearchFilter> {
   let page = app.ui.search.page();
   [
-    (
-      SearchFilter::Albums,
-      app.settings.search_albums && !page.albums.is_empty(),
-    ),
-    (
-      SearchFilter::Artists,
-      app.data.search_artists && !page.artists.is_empty(),
-    ),
+    (SearchFilter::Albums, !page.albums.is_empty()),
+    (SearchFilter::Artists, !page.artists.is_empty()),
     (SearchFilter::Playlists, !page.playlists.is_empty()),
   ]
   .into_iter()
@@ -630,7 +624,7 @@ fn top_card<'a>(app: &'a App, roles: Roles, content: Top) -> Element<'a, Message
     responsive(move |room| line(ellipsize(&label, size, font, room.width), size, font, color))
       .height(size * tokens::home::H2_LINE)
   };
-  let pill = action_pill(app, roles, app.i18n.t("Play"), icons::PL_PLAY, true, play);
+  let pill = action_pill(roles, app.i18n.t("Play"), icons::PL_PLAY, true, play);
   let body = column![
     cover,
     space().height(metrics::TOP_GAP),
@@ -753,7 +747,6 @@ fn grid<'a>(app: &'a App, roles: Roles) -> Element<'a, Message> {
 
 fn retry<'a>(app: &App, roles: Roles) -> Element<'a, Message> {
   let pill = action_pill(
-    app,
     roles,
     app.i18n.t("Retry"),
     icons::SP_REFRESH,
@@ -1124,13 +1117,7 @@ mod tests {
       + metrics::SECTION_MARGIN
       + 2.0 * metrics::ALBUMS_HEIGHT
       + metrics::TITLE_HEIGHT;
-    let mut shown = app(SearchFilter::All, all.clone());
-    at(&shown, above);
-    // A row hidden by its setting takes no room.
-    shown.settings.search_albums = false;
-    at(&shown, above - metrics::ALBUMS_HEIGHT);
-    shown.data.search_artists = false;
-    at(&shown, above - 2.0 * metrics::ALBUMS_HEIGHT);
+    at(&app(SearchFilter::All, all.clone()), above);
     for filter in [SearchFilter::Songs, SearchFilter::Videos] {
       at(&app(filter, all.clone()), base());
     }

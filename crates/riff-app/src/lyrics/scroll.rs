@@ -1,4 +1,4 @@
-//! Scrolling to the active line: `animateLyricsScroll`, `LYRIC_EASINGS`, `riff_lyrics_speed`.
+//! Scrolling to the active line: `animateLyricsScroll`, `LYRIC_EASINGS`.
 
 use std::f32::consts::PI;
 use std::time::{Duration, Instant};
@@ -99,33 +99,23 @@ impl Easing {
   }
 }
 
-/// `getLyricsSpeed`: outside 0.5 to 2.5, the speed is 1.
-#[must_use]
-pub fn clamp_speed(speed: f32) -> f32 {
-  if (0.5..=2.5).contains(&speed) {
-    speed
-  } else {
-    1.0
-  }
-}
-
 /// Duration of a move animation.
 #[must_use]
-pub fn duration(delta: f32, speed: f32) -> Duration {
+pub fn duration(delta: f32) -> Duration {
   let ms = (tokens::SCROLL_BASE_MS + delta.abs() * tokens::SCROLL_PER_PX)
     .clamp(tokens::SCROLL_MIN_MS, tokens::SCROLL_MAX_MS);
-  Duration::from_secs_f64(f64::from(ms / speed) / 1000.0)
+  Duration::from_secs_f64(f64::from(ms) / 1000.0)
 }
 
 /// `--lyric-duration`: duration of the CSS transitions of `.lyric-line`, rounded to the hundredth of a second (`toFixed(2)`).
 #[must_use]
-pub fn transition_duration(easing: Easing, speed: f32) -> Duration {
+pub fn transition_duration(easing: Easing) -> Duration {
   let base = if easing == Easing::InOut {
     tokens::DURATION_INOUT_MS
   } else {
     tokens::DURATION_OTHER_MS
   };
-  Duration::from_secs_f64((f64::from(base / speed) / 10.0).round() / 100.0)
+  Duration::from_secs_f64((f64::from(base) / 10.0).round() / 100.0)
 }
 
 /// Animation en cours.
@@ -141,13 +131,13 @@ pub struct ScrollAnimation {
 impl ScrollAnimation {
   /// A move of less than one pixel is not animated.
   #[must_use]
-  pub fn new(from: f32, to: f32, started: Instant, speed: f32, easing: Easing) -> Option<Self> {
+  pub fn new(from: f32, to: f32, started: Instant, easing: Easing) -> Option<Self> {
     let delta = to - from;
     (delta.abs() >= 1.0).then(|| Self {
       from,
       to,
       started,
-      duration: duration(delta, speed),
+      duration: duration(delta),
       easing,
     })
   }
@@ -217,30 +207,18 @@ mod tests {
   }
 
   #[test]
-  fn the_speed_stays_in_its_range() {
-    assert_eq!(clamp_speed(0.5), 0.5);
-    assert_eq!(clamp_speed(2.5), 2.5);
-    assert_eq!(clamp_speed(0.49), 1.0);
-    assert_eq!(clamp_speed(3.0), 1.0);
-    assert_eq!(clamp_speed(f32::NAN), 1.0);
-  }
-
-  #[test]
   fn the_duration_depends_on_the_distance_within_bounds() {
-    assert_eq!(duration(0.0, 1.0).as_millis(), 320);
-    assert_eq!(duration(100.0, 1.0).as_millis(), 348);
-    assert_eq!(duration(-100.0, 1.0).as_millis(), 348);
-    assert_eq!(duration(10_000.0, 1.0).as_millis(), 480);
-    assert_eq!(duration(0.0, 2.0).as_millis(), 160);
+    assert_eq!(duration(0.0).as_millis(), 320);
+    assert_eq!(duration(100.0).as_millis(), 348);
+    assert_eq!(duration(-100.0).as_millis(), 348);
+    assert_eq!(duration(10_000.0).as_millis(), 480);
   }
 
   #[test]
-  fn the_css_transition_duration_follows_the_ease_and_the_speed() {
-    // `applyLyricsEase`: 0.48 s for inout, 0.45 s otherwise, divided by the speed and rounded to the hundredth.
-    assert_eq!(transition_duration(Easing::InOut, 1.0).as_millis(), 480);
-    assert_eq!(transition_duration(Easing::Sine, 1.0).as_millis(), 450);
-    assert_eq!(transition_duration(Easing::InOut, 2.5).as_millis(), 190);
-    assert_eq!(transition_duration(Easing::Linear, 0.5).as_millis(), 900);
+  fn the_css_transition_duration_follows_the_ease() {
+    // `applyLyricsEase`: 0.48 s for inout, 0.45 s otherwise rounded to the hundredth.
+    assert_eq!(transition_duration(Easing::InOut).as_millis(), 480);
+    assert_eq!(transition_duration(Easing::Sine).as_millis(), 450);
   }
 
   #[test]
@@ -265,7 +243,7 @@ mod tests {
   fn a_jump_of_ninety_pixels_follows_the_measured_curve() {
     // `15-paroles`: +90 px in 345 ms (`320 + 90 * 0.28`); the capture reaches 95 % of the travel 210 ms after the scroll starts.
     let start = Instant::now();
-    let animation = ScrollAnimation::new(532.28, 622.28, start, 1.0, Easing::InOut).unwrap();
+    let animation = ScrollAnimation::new(532.28, 622.28, start, Easing::InOut).unwrap();
     assert_eq!(animation.duration.as_millis(), 345);
     let (at_254, done) = animation.at(start + Duration::from_millis(254));
     assert!(!done && at_254 > 532.28 + 85.0, "{at_254}");
@@ -276,7 +254,7 @@ mod tests {
   #[test]
   fn a_tiny_move_is_not_animated() {
     assert_eq!(
-      ScrollAnimation::new(10.0, 10.5, Instant::now(), 1.0, Easing::Linear),
+      ScrollAnimation::new(10.0, 10.5, Instant::now(), Easing::Linear),
       None
     );
   }
@@ -284,7 +262,7 @@ mod tests {
   #[test]
   fn the_animation_reaches_its_target_and_ends() {
     let start = Instant::now();
-    let animation = ScrollAnimation::new(0.0, 100.0, start, 1.0, Easing::Linear).unwrap();
+    let animation = ScrollAnimation::new(0.0, 100.0, start, Easing::Linear).unwrap();
     let total = animation.duration;
     assert_eq!(animation.at(start), (0.0, false));
     let (middle, done) = animation.at(start + total / 2);

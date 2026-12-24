@@ -794,19 +794,6 @@ fn render_scene(app: &mut App, name: &str, size: Size) {
       })]);
     });
   }
-  // 60e: the Theme page scrolled by one screen to show the mesh panel under "Mesh gradient brightness".
-  if name.starts_with("60e") {
-    let scale = size.width / 1920.0;
-    return render_with(app, name, size, move |sim| {
-      sim.point_at(Point::new(1070.0 * scale, 540.0 * scale));
-      sim.simulate([iced::Event::Mouse(iced::mouse::Event::WheelScrolled {
-        delta: iced::mouse::ScrollDelta::Pixels {
-          x: 0.0,
-          y: -riff_app::theme::tokens::settings::PAGE_SCROLL,
-        },
-      })]);
-    });
-  }
   if let Some(pages) = settings_page(name) {
     let scale = size.width / 1920.0;
     return render_with(app, name, size, move |sim| {
@@ -1002,8 +989,7 @@ fn sidebar_history(count: usize) -> Vec<Track> {
 }
 
 /// Profile of captures 04: nothing playing, home in the center, 568 liked tracks, a "like" playlist
-/// of 567 tracks, no pinned item nor album, history of twelve tracks, "My files" hidden
-/// (`riff_show_local` set to `false`: the row is missing on `04b-library-albums`).
+/// of 567 tracks, no pinned item nor album, history of twelve tracks.
 fn sidebar_capture(app: &mut App, tab: SidebarTab) {
   go(app, Screen::Home);
   nothing_playing(app);
@@ -1012,7 +998,6 @@ fn sidebar_capture(app: &mut App, tab: SidebarTab) {
   app.data.playlists = vec![playlist("pl-like", "like", 0..567)];
   app.data.saved_albums.clear();
   app.data.history = sidebar_history(SIDEBAR_RECENT.len());
-  app.settings.show_local = false;
   app.update(Message::Ui(UiMessage::SidebarTab(tab)));
 }
 
@@ -1101,12 +1086,11 @@ fn sidebar_scenes() -> Vec<SidebarScene> {
       },
       None,
     ),
-    // Saved albums and "My files" (blank Riff: `riff_show_local` absent).
+    // Saved albums and "My files".
     (
       "04b2-library-albums-enregistres",
       |app| {
         sidebar_capture(app, SidebarTab::Albums);
-        app.settings.show_local = true;
         app.data.local_files = tracks(30..48);
         app.data.saved_albums = (0..6).map(album).collect();
       },
@@ -1117,7 +1101,6 @@ fn sidebar_scenes() -> Vec<SidebarScene> {
       "04b3-library-albums-files",
       |app| {
         sidebar_capture(app, SidebarTab::Albums);
-        app.settings.show_local = true;
         app.data.local_files = tracks(30..48);
       },
       None,
@@ -1127,7 +1110,6 @@ fn sidebar_scenes() -> Vec<SidebarScene> {
       "04b4-library-albums-hover",
       |app| {
         sidebar_capture(app, SidebarTab::Albums);
-        app.settings.show_local = true;
         app.data.saved_albums = (0..6).map(album).collect();
       },
       Some((130.0, 281.0)),
@@ -1979,22 +1961,16 @@ fn scenes() -> Vec<Scene> {
       app.player.current = Some(app.player.queue[7].clone());
     }),
     // Anchor 08: album scenes (08*) to insert right below this line.
-    // Capture `08-album`: Random Access Memories, 13 tracks, save button hidden (`riff_show_albums` at 0).
+    // Capture `08-album`: Random Access Memories, 13 tracks.
     ("08-album", |app| open_album(app, true)),
     // Pointer on the third line: `surface-container-high` background and favorite button. Not captured.
     ("08b-album-hover-line", |app| {
       open_album(app, true);
       app.ui.row_hover = Some((ListId::Album, 2));
     }),
-    // `riff_show_albums` at 1, album not yet saved: empty heart after the details. Not captured.
-    ("08c-album-save", |app| {
-      open_album(app, true);
-      app.settings.show_albums = true;
-    }),
     // Album saved: filled heart. Not captured.
     ("08d-album-saved", |app| {
       open_album(app, true);
-      app.settings.show_albums = true;
       let album = app.ui.album.album.clone();
       app.data.saved_albums.insert(0, album);
     }),
@@ -2115,11 +2091,6 @@ fn scenes() -> Vec<Scene> {
       view.verified = false;
       view.tracks.truncate(4);
     }),
-    // Follow and Block buttons without `riff_highlight_buttons`: Follow takes the style of the other pills.
-    ("09l-artist-no-colored-button", |app| {
-      artist_capture(app);
-      app.settings.highlight_buttons = false;
-    }),
     // Anchor 15: karaoke full-screen playback scenes (15*) to insert right below this line.
     ("15-lyrics-fullscreen", |app| {
       karaoke_capture(app, Some(karaoke_lrc()))
@@ -2187,55 +2158,26 @@ fn scenes() -> Vec<Scene> {
       };
     }),
     // Anchor 21: settings scenes, frame and categories (21* to 31*) to insert right below this line.
-    ("21-settings-interface", |app| {
-      settings(app, Category::Interface)
+    ("21-settings-appearance", |app| {
+      settings(app, Category::Appearance)
     }),
-    // Scrolls of `.settings-pane` (captures 21-p2 to 21-p6): 638 px per page.
-    ("21b-settings-interface-p2", |app| {
-      settings(app, Category::Interface)
+    // Scrolls of `.settings-pane`: 638 px per page.
+    ("21b-settings-appearance-p2", |app| {
+      settings(app, Category::Appearance)
     }),
-    ("21c-settings-interface-p3", |app| {
-      settings(app, Category::Interface)
+    ("21c-settings-appearance-p3", |app| {
+      settings(app, Category::Appearance)
     }),
-    ("21d-settings-interface-p4", |app| {
-      settings(app, Category::Interface)
-    }),
-    ("21e-settings-interface-p5", |app| {
-      settings(app, Category::Interface)
-    }),
-    ("21f-settings-interface-p6", |app| {
-      settings(app, Category::Interface)
-    }),
-    ("22-settings-theme", |app| settings(app, Category::Theme)),
-    ("22b-settings-theme-p2", |app| {
-      settings(app, Category::Theme)
-    }),
-    ("22c-settings-theme-p3", |app| {
-      settings(app, Category::Theme)
+    ("21d-settings-appearance-p4", |app| {
+      settings(app, Category::Appearance)
     }),
     // Automatic mode: "Intensity" and "Brightness" are greyed out (target 22-p1).
-    ("22d-settings-theme-auto", |app| {
-      settings(app, Category::Theme);
+    ("22d-settings-theme-auto-p2", |app| {
+      settings(app, Category::Appearance);
       app.update(Message::Settings(SettingsMessage::SetText(
         TextKey::ThemeMode,
         "auto".to_string(),
       )));
-    }),
-    ("23-settings-banners", |app| {
-      settings(app, Category::Banners)
-    }),
-    ("23b-settings-banners-p2", |app| {
-      settings(app, Category::Banners)
-    }),
-    ("24-settings-tracks", |app| settings(app, Category::Tracks)),
-    ("24b-settings-tracks-p2", |app| {
-      settings(app, Category::Tracks)
-    }),
-    ("24c-settings-tracks-p3", |app| {
-      settings(app, Category::Tracks)
-    }),
-    ("24d-settings-tracks-p4", |app| {
-      settings(app, Category::Tracks)
     }),
     ("25-settings-integrations", |app| {
       settings(app, Category::Integrations)
@@ -2274,9 +2216,6 @@ fn scenes() -> Vec<Scene> {
       settings(app, Category::Advanced)
     }),
     ("28-settings-about", |app| settings(app, Category::About)),
-    ("29-settings-themes-custom", |app| {
-      settings(app, Category::CustomThemes)
-    }),
     // Capture 30: a sample plugin, disabled.
     ("30-settings-plugins", |app| {
       settings(app, Category::Plugins);
@@ -2392,12 +2331,6 @@ fn scenes() -> Vec<Scene> {
       app.playback.is_playing = false;
       app.player.shuffle = true;
     }),
-    // Playback in progress, repeat active, square cover (`m3_cover` setting off).
-    ("12h-bar-cover-square", |app| {
-      go(app, Screen::Home);
-      app.player.repeat = true;
-      app.settings.visual.m3_cover = false;
-    }),
     // Track too long: right fade of `fade_right` (last 24 pixels).
     ("12i-bar-track-long", |app| {
       go(app, Screen::Home);
@@ -2435,11 +2368,14 @@ fn scenes() -> Vec<Scene> {
       app.settings.side_panel = riff_app::ui::SidePanel::Lyrics;
       app.ui.panel_controls.visible = true;
     }),
-    // Banner enabled (`riff_adv_track_banners`, off by default): not captured by `ui-reference`.
+    // Banner chosen for the track: not captured by `ui-reference`.
     ("12f-panel-banner", |app| {
       go(app, Screen::Home);
       app.settings.side_panel = riff_app::ui::SidePanel::Lyrics;
-      app.settings.visual.track_banners = true;
+      let track = app.player.current.as_ref().expect("a track plays");
+      let id = track.canonical_id(&app.data.platform);
+      app.settings.visual.track_art =
+        serde_json::json!({ (id): { "banner": "https://covers.invalid/banner.jpg" } });
       let decoded = gradient(&ImageKey::new("https://covers.invalid/banner.jpg", 256));
       app.visuals.banner.current = Some(iced::widget::image::Handle::from_rgba(
         decoded.width,
@@ -2967,7 +2903,7 @@ fn motion_scenes() -> Vec<MotionScene> {
         settings_behind(app);
         go(app, Screen::Settings);
         app.update(Message::Settings(SettingsMessage::OpenCategory(
-          Category::Theme,
+          Category::Appearance,
         )));
         app.overlay_motion = motion::OverlayMotion::launched();
         app.overlay_motion.navigate(
@@ -2984,7 +2920,7 @@ fn motion_scenes() -> Vec<MotionScene> {
       setup: |app, t0| {
         settings_behind(app);
         app.update(Message::Settings(SettingsMessage::OpenCategory(
-          Category::Theme,
+          Category::Appearance,
         )));
         app.overlay_motion = motion::OverlayMotion::launched();
         app
@@ -3307,14 +3243,7 @@ fn motion_scenes() -> Vec<MotionScene> {
       name: "53a-theme-cover",
       reference: Some("13-theme-track"),
       times_ms: &[0, 168, 195, 230, 270, 330, 421, 560, 659],
-      setup: |app, t0| cover_theme_change(app, t0, THEME_START, false),
-    },
-    // Same transition with `intensity_bg`: the background follows the cover and fades in 400 ms (`app.js:1167`). Without reference capture.
-    MotionScene {
-      name: "53b-theme-cover-background",
-      reference: None,
-      times_ms: &[0, 60, 150, 250, 400],
-      setup: |app, t0| cover_theme_change(app, t0, 0, true),
+      setup: |app, t0| cover_theme_change(app, t0, THEME_START),
     },
     // Default theme of a blank Riff: accent `#5247d1` (`app.js:817`), `dark` mode (`app.js:814`), at rest. Without capture.
     MotionScene {
@@ -3539,104 +3468,6 @@ fn motion_scenes() -> Vec<MotionScene> {
       times_ms: &[0, 150, 300],
       setup: |app, _t0| halo_replay(app, 479, true, |_| true),
     },
-    // Anchor 60: background mesh meshFloat (scenes 60*, without motion capture).
-    // Blank Riff (`#5247d1`, brightness 20, intensity 85, dark mode) with `mesh_gradient` enabled (`getAdv('mesh_gradient', false)`, `app.js:1673`) and
-    // default `riff_mesh_cfg` (`app.js:16133`: points (20, 0) and (85, 5), speed 0, blur 0). Layer: `inset: -40px` (`styles.css:160`), i.e.
-    // 1960 x 1160 CSS px for the 1920 x 1080 window; one CSS pixel is worth 0.945 screen px. Expected values, `p` = progress of `meshFloat`:
-    // at 0, `scale(1) translate(0, 0)`; at 50% of the forward pass, `scale(1.06) translate(2%, 1.5%)`; at 100%, `scale(1.03) translate(-1.5%, 1%)`.
-    // Alphas in dark: 0.55 and 0.45 (`app.js:1703-1704`) at brightness 100%.
-    // 60a: speed 0 ("0 (static)", `app.js:16163`), `--mesh-speed: 0s`: no animation, `scale(1) translate(0, 0)`.
-    MotionScene {
-      name: "60a-mesh-static-default",
-      reference: None,
-      times_ms: &[0],
-      setup: |app, t0| mesh_scene(app, t0, 0.0, 0.0),
-    },
-    // 60b: speed 20, `120 / (20 * 0.2 + 1)` = 24 s per pass (`app.js:16149`), `alternate`: the return also lasts 24 s. Instants and
-    // expected transform (each segment has its curve `cubic-bezier(0.42, 0, 0.58, 1)`: 0.5 at mid-segment):
-    //   0 ms (p 0)       scale 1,000  translate (0 %, 0 %)
-    //   6000 ms (p 0,25) scale 1,030  translate (1,0 %, 0,75 %)  : mi-segment 0 -> 50 %
-    //   12000 ms (p 0.5) scale 1.060  translate (2.0%, 1.5%)   : key 50%
-    //   18000 ms (p 0,75) scale 1,045 translate (0,25 %, 1,25 %) : mi-segment 50 % -> 100 %
-    //   24000 ms (p 1)   scale 1.030  translate (-1.5%, 1.0%)  : key 100%
-    //   36000 ms (p 1.5) scale 1.060  translate (2.0%, 1.5%)   : return, `alternate` replays the forward pass in reverse
-    //   48000 ms (p 2)   scale 1.000  translate (0%, 0%)       : back to rest
-    MotionScene {
-      name: "60b-mesh-floating-default",
-      reference: None,
-      times_ms: &[0, 6000, 12_000, 18_000, 24_000, 36_000, 48_000],
-      setup: |app, t0| mesh_scene(app, t0, 20.0, 0.0),
-    },
-    // 60c: `filter: blur(30px)` (`--mesh-blur`, `styles.css:165`) at speed 0, `scale(1) translate(0, 0)`. The blur applies in the frame of the
-    // layer (before `transform`), `blur(30px)` = standard deviation of 30 CSS px; the layer edge, 40 px from the window, lets through the background
-    // of `body`: at the middle of the top window edge the layer keeps phi(40 / 30) = 91% of its weight. Without blur: see 60a. 60f: 60 px (maximum).
-    MotionScene {
-      name: "60c-mesh-blur-default",
-      reference: None,
-      times_ms: &[0],
-      setup: |app, t0| mesh_scene(app, t0, 0.0, 30.0),
-    },
-    MotionScene {
-      name: "60f-mesh-blur-max-default",
-      reference: None,
-      times_ms: &[0],
-      setup: |app, t0| mesh_scene(app, t0, 0.0, 60.0),
-    },
-    // 60g: mesh active under the context menu of a row (capture 14b), nothing playing, one instant. The menu must show in full with
-    // its background: the veil and the layer backgrounds set after the mesh do not share its bounds (`iced_graphics::layer::Stack::merge`).
-    MotionScene {
-      name: "60g-mesh-menu-default",
-      reference: None,
-      times_ms: &[0],
-      setup: |app, t0| {
-        mesh_scene(app, t0, 0.0, 0.0);
-        context_menu_liked(app);
-      },
-    },
-    // 60d: color change at t = 0 (accent `#5247d1` toward `#d14752`), speed 20 (period 24 s), layer started from 12 s (scale 1.06
-    // just before the change). `updateMeshGradient` sets `opacity: 1` on the other layer and `opacity: 0` on the old one (`app.js:1721-1722`);
-    // `.bg-mesh-layer[style*="opacity: 0"] { display: none !important }` (`styles.css:11750`) hides the old one at once, and the new one, which
-    // was coming out of `display: none`, has no transition or animation running: a clean cut to the new color (0.55 and 0.45 alpha, no
-    // intermediate image) and `meshFloat` restarts from 0% (`meshKey` changes, `app.js:1695`). Expected: t 0 `scale(1)`, 125 ms p 0.005 (scale
-    // 1.0000), 600 ms p 0.025 (scale 1.0007), 6000 ms p 0.25 `scale(1.03) translate(1%, 0.75%)`, i.e. far from 1.06 before the change.
-    // The 500 ms `ease` fade (`styles.css:9186-9193`) only plays for the very first `updateMeshGradient` enabled after loading, when
-    // no layer has an inline style (`index.html:309-310`): it has no scene here. Its curve is in `visuals::mesh::layer_fade`
-    // (0, 0.80 at 250 ms, 1 at 500 ms), not wired.
-    MotionScene {
-      name: "60d-mesh-fade-default",
-      reference: None,
-      times_ms: &[0, 125, 250, 375, 500, 600, 6000],
-      setup: |app, t0| {
-        mesh_scene(app, t0 - Duration::from_secs(12), 20.0, 0.0);
-        app.update(Message::Settings(SettingsMessage::AccentInput(
-          "#d14752".to_string(),
-        )));
-        let (body, play) = theme_fade_targets(&app.theme);
-        app.theme_fade = ThemeFade::at(body, play);
-        // `update` dates the change at the real instant of the bench: we bring it back to `t0`.
-        assert!(
-          app
-            .visuals
-            .mesh_started
-            .is_some_and(|started| started > t0 - Duration::from_secs(12))
-        );
-        app.visuals.mesh_started = Some(t0);
-      },
-    },
-    // 60e: "Configure" panel of the mesh in the theme settings, speed 20 (period 24 s), `.mesh-preview-bg`: `inset: -20px`
-    // (`styles.css:6891`), same `meshFloat` as the background since the panel opened, same blur. Expected transform as in 60b:
-    // 0 ms `scale(1)`, 12000 ms `scale(1.06) translate(2 %, 1,5 %)`, 24000 ms `scale(1.03) translate(-1,5 %, 1 %)`.
-    MotionScene {
-      name: "60e-mesh-preview-default",
-      reference: None,
-      times_ms: &[0, 12_000, 24_000],
-      setup: |app, t0| {
-        mesh_scene(app, t0, 20.0, 0.0);
-        settings(app, Category::Theme);
-        app.ui.prefs.mesh_open = true;
-        app.ui.prefs.mesh_opened = Some(t0);
-      },
-    },
     // Anchor 61: artist page, cookie badge and loader on the app clock, enter of the tabs artistPaneSlideIn (scenes 61*-default, without motion capture).
     // 61a: badge `cookieBadgeRotate 14s linear infinite` (`styles.css:1899-1918`), started at t0 (`hidden` removed, `app.js:12060`). Angle = t / 14000 * 360 deg,
     // clockwise. The shape `m3-cookie-8` has eight lobes (`app.js:366`): it overlaps itself every 45 deg, only instants outside
@@ -3791,7 +3622,7 @@ fn motion_scenes() -> Vec<MotionScene> {
         settings_behind(app);
         go(app, Screen::Settings);
         app.update(Message::Settings(SettingsMessage::OpenCategory(
-          Category::Theme,
+          Category::Appearance,
         )));
         app.entry_motion.section = Some(t0);
       },
@@ -4103,16 +3934,13 @@ fn motion_scenes() -> Vec<MotionScene> {
       },
     },
     // Anchor 68: reduced motion force-reduced-motion and performance mode body.perf (scenes 68*-default, without motion capture).
-    // "Performance mode" settings (Interface, `index.html:1308-1314`, between "Visualizer sensitivity" and "Customize sidebar & home layout") and
-    // "Reduce motion" (Advanced, `index.html:2616-2624`, under "Home layout"), at rest in a blank Riff: switches off
-    // (`localStorage` absent: performance mode `=== '1'` false; reduction = system preference, which the bench sets to "animations on").
-    // Descriptions: "Disables visualizers, animated gradient and blur effects, limits animations to 30 FPS" and
-    // "Replace spring animations with simple fades". Page 4 of Interface (638 px per page), page 3 of Advanced (section expanded).
+    // "Performance mode" and "Reduce motion" (Appearance), at rest in a blank Riff: switches off (`localStorage` absent:
+    // performance mode `=== '1'` false; reduction = system preference, which the bench sets to "animations on").
     MotionScene {
       name: "68a-settings-performance-default-p4",
       reference: None,
       times_ms: &[0],
-      setup: |app, _t0| settings(app, Category::Interface),
+      setup: |app, _t0| settings(app, Category::Appearance),
     },
     MotionScene {
       name: "68b-settings-reduction-default-p3",
@@ -4129,7 +3957,7 @@ fn motion_scenes() -> Vec<MotionScene> {
       reference: None,
       times_ms: &[0],
       setup: |app, _t0| {
-        settings(app, Category::Interface);
+        settings(app, Category::Appearance);
         app.update(Message::Settings(SettingsMessage::SetBool(
           BoolKey::PerfMode,
           true,
@@ -4163,17 +3991,6 @@ fn motion_scenes() -> Vec<MotionScene> {
         motion::set_reduced(true);
         go(app, Screen::Liked);
         app.view_motion.start = Some(t0);
-      },
-    },
-    // 68f: animated mesh (speed 20, 24 s per pass, as 60b) under `body.perf`: `[class*="mesh"], .bg-mesh-layer { animation: none }`
-    // (`styles.css:7542`). The layer stays displayed and still: `scale(1) translate(0, 0)` at all times (60b: 1.03 at 6 s, 1.06 at 12 s).
-    MotionScene {
-      name: "68f-mesh-performance-default",
-      reference: None,
-      times_ms: &[0, 6000, 12_000],
-      setup: |app, t0| {
-        mesh_scene(app, t0, 20.0, 0.0);
-        motion::set_perf(true);
       },
     },
     // 68g: playing equalizer bars (as 62a) under `body.perf`: `animation-play-state: paused; height: 35% !important`
@@ -4227,7 +4044,7 @@ fn motion_scenes() -> Vec<MotionScene> {
       },
     },
     // Anchor 69: button hover and wave, hover key given by the caller, wave above the text, .setting-item hover --hl 4% (scenes 69*-default, without motion capture).
-    // 69a: hover of a settings row (`.setting-item` "Hide top titlebar", Settings, Interface; background `surface-container`). Pointer entry at
+    // 69a: hover of a settings row (`.setting-item` "Interface font", Settings, Interface; background `surface-container`). Pointer entry at
     // t0: `.setting-item:hover { --hl: 4% }` (`styles.css:7520`, in `@media (hover: hover)`, `styles.css:7517`), `--hl` on the `on-surface` layer
     // (`styles.css:7507`) and `transition: --hl .18s ease` (`styles.css:7509`, `!important`, beats the 150 ms of `styles.css:3480`).
     // Progress of `--hl`: `ease` (.25, .1, .25, 1) over t / 180 ms, i.e. 0 at 0 ms, 0.4085 at 45 ms, 0.8023 at 90 ms, 1 at 180 ms and after;
@@ -4237,9 +4054,9 @@ fn motion_scenes() -> Vec<MotionScene> {
       reference: None,
       times_ms: &[0, 45, 90, 180, 400],
       setup: |app, t0| {
-        settings(app, Category::Interface);
+        settings(app, Category::Appearance);
         app.ui.controls.set(
-          motion::ControlKey::new(("setting-item", "Hide top titlebar")),
+          motion::ControlKey::new(("setting-item", "Interface font")),
           true,
           t0,
         );
@@ -4267,10 +4084,10 @@ fn motion_scenes() -> Vec<MotionScene> {
       reference: None,
       times_ms: &[0, 90],
       setup: |app, t0| {
-        settings(app, Category::Interface);
+        settings(app, Category::Appearance);
         motion::set_perf(true);
         app.ui.controls.set(
-          motion::ControlKey::new(("setting-item", "Hide top titlebar")),
+          motion::ControlKey::new(("setting-item", "Interface font")),
           true,
           t0,
         );
@@ -4283,7 +4100,7 @@ fn motion_scenes() -> Vec<MotionScene> {
       reference: None,
       times_ms: &[0, 180],
       setup: |app, t0| {
-        settings(app, Category::Theme);
+        settings(app, Category::Appearance);
         app.update(Message::Settings(SettingsMessage::SetText(
           TextKey::ThemeMode,
           "auto".to_string(),
@@ -4323,7 +4140,7 @@ fn motion_scenes() -> Vec<MotionScene> {
       reference: None,
       times_ms: &[0, 45, 90, 180, 400],
       setup: |app, t0| {
-        settings(app, Category::Interface);
+        settings(app, Category::Appearance);
         let key = motion::button_key("settings.rs", icons::PL_CHEVRON_UP, 1);
         app.ui.controls.set(key, true, t0);
       },
@@ -4454,7 +4271,7 @@ fn motion_scenes() -> Vec<MotionScene> {
       },
     },
     // Anchor 73: hover on controls purged when the element disappears, stable hover rank, hovered toast as soon as it appears under a still pointer (scenes 73*-default, without motion capture).
-    // 73a: a hover does not stay set when the element disappears under the pointer. `.setting-item` row "Hide top titlebar" (Settings,
+    // 73a: a hover does not stay set when the element disappears under the pointer. `.setting-item` row "Interface font" (Settings,
     // Interface) hovered at t0 (`--hl: 4%`, `styles.css:7520`); the category changes under the pointer (Theme: the row is removed from the DOM, it
     // loses its state, no exit happens); the pointer leaves the area; back to Interface: the row is recreated, the pointer is not over it,
     // no transition (a `transition` does not start from a new element). Expected values at each instant after the return (0, 45, 90, 180,
@@ -4464,16 +4281,16 @@ fn motion_scenes() -> Vec<MotionScene> {
       reference: None,
       times_ms: &[0, 45, 90, 180, 400],
       setup: |app, t0| {
-        settings(app, Category::Interface);
-        let row = motion::ControlKey::new(("setting-item", "Hide top titlebar"));
-        let messages = still_pointer_on(app, "Hide top titlebar", t0);
+        settings(app, Category::Appearance);
+        let row = motion::ControlKey::new(("setting-item", "Interface font"));
+        let messages = still_pointer_on(app, "Interface font", t0);
         assert_eq!(apply_hover(app, messages, t0), 1, "row entry");
         assert!(app.ui.controls.mix(row, t0).hovered);
         app.update(Message::Settings(SettingsMessage::OpenCategory(
-          Category::Theme,
+          Category::Playback,
         )));
         app.update(Message::Settings(SettingsMessage::OpenCategory(
-          Category::Interface,
+          Category::Appearance,
         )));
         assert!(!app.ui.controls.mix(row, t0).hovered, "hover purged");
         assert!(!app.ui.controls.mix(row, t0).tracked);
@@ -4495,15 +4312,15 @@ fn motion_scenes() -> Vec<MotionScene> {
         assert!(app.ui.controls.mix(key, t0).hovered);
       },
     },
-    // 73e: row that appears under a still pointer (Settings, Interface, "Hide top titlebar"): same start as 73b, same values as 69a
+    // 73e: row that appears under a still pointer (Settings, Interface, "Interface font"): same start as 73b, same values as 69a
     // (`--hl` 4%): (33, 33, 33) at 0 ms, (36, 36, 36) at 45 ms, (39, 39, 39) at 90 ms, (41, 41, 41) at 180 and 400 ms.
     MotionScene {
       name: "73e-setting-appears-hover-default",
       reference: None,
       times_ms: &[0, 45, 90, 180, 400],
       setup: |app, t0| {
-        settings(app, Category::Interface);
-        let messages = still_pointer_on(app, "Hide top titlebar", t0);
+        settings(app, Category::Appearance);
+        let messages = still_pointer_on(app, "Interface font", t0);
         assert_eq!(apply_hover(app, messages, t0), 1, "row entry");
       },
     },
@@ -4531,6 +4348,7 @@ fn motion_scenes() -> Vec<MotionScene> {
       times_ms: &[0, 45, 90, 180, 400],
       setup: |app, t0| {
         settings(app, Category::Integrations);
+        app.ui.prefs.unfolded = Some(riff_app::prefs::Panel::Import);
         app.ui.manage.spotify.connected = true;
         app.ui.manage.lastfm.connected = true;
         let key = motion::button_key_with("spotify", "manage.rs", "Log out", 0);
@@ -4632,26 +4450,6 @@ fn home_spinners(app: &mut App) {
   app.ui.home.mixes_busy = true;
   app.ui.home.mixes_planned = 5;
   app.data.daily_mixes = Some(DailyMixes::default());
-}
-
-/// Blank Riff with the mesh enabled: speed and blur of `riff_mesh_cfg` set, `meshFloat` started at `t0` (layer appearance).
-fn mesh_scene(app: &mut App, t0: Instant, speed: f32, blur: f32) {
-  app.settings.theme_accent = "#5247D1".to_string();
-  app.settings.theme_brightness = 20;
-  app.settings.theme_intensity = 85;
-  app.theme = ActiveTheme::from_accent(&app.settings);
-  let (body, play) = theme_fade_targets(&app.theme);
-  app.theme_fade = ThemeFade::at(body, play);
-  nothing_playing(app);
-  go(app, Screen::Home);
-  let visual = &mut app.settings.visual;
-  visual.mesh_gradient = true;
-  visual.mesh_brightness = 100;
-  visual.mesh.speed = speed;
-  visual.mesh.blur = blur;
-  // The layer appears at `t0`: `meshFloat` starts at 0% (key set without going through `update`, which would date the real instant of the bench).
-  app.visuals.mesh_key = None;
-  app.sync_mesh(t0);
 }
 
 /// 12-karaoke: start of `tvk-in` and `tvk-out` on the bench axis (ms after the trigger), see the scenes 52.
@@ -4877,10 +4675,9 @@ fn seed_for_shapes(wanted: &[usize]) -> u64 {
 const THEME_START: u64 = 150;
 
 /// Theme "Auto (album)": a first cover is already applied at rest, then a second one arrives at `t0 + lag_ms`.
-fn cover_theme_change(app: &mut App, t0: Instant, lag_ms: u64, tinted_background: bool) {
+fn cover_theme_change(app: &mut App, t0: Instant, lag_ms: u64) {
   go(app, Screen::Liked);
   app.settings.theme_mode = ThemeMode::Auto;
-  app.settings.intensity_bg = tinted_background;
   app.settings.theme_intensity = 25;
   app.theme = ActiveTheme::from_cover(Rgb::new(0, 128, 152), &app.settings);
   let (body, play) = theme_fade_targets(&app.theme);

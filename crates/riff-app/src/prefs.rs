@@ -1,145 +1,112 @@
 //! Settings page: settings catalog, read, write and effects. The view is in `screens/settings.rs`.
 
 use crate::app::{App, Effect, Message};
-use crate::manage::ImportKind;
+use crate::languages::LANGUAGES;
 use crate::prefs_visual::{VisualBool, VisualChoice, VisualInt};
-use crate::screens::Screen;
-use crate::settings::{DEFAULT_HOME_ORDER, DiscordStatus, DiscordTime, ThemeMode, UI_SCALE_RANGE};
+use crate::settings::{DEFAULT_HOME_ORDER, DiscordStatus, ThemeMode, UI_SCALE_RANGE};
 use crate::system::wallpaper::{OutputMode, TransitionAnchor, TransitionEasing};
 use crate::theme::fonts::UiFont;
 use crate::theme::{ActiveTheme, ThemeSource};
 use crate::update::DEFAULT_SIDEBAR_ORDER;
 use material_colors::color::Rgb;
-use material_colors::hct::Hct;
 
 const TONE_RANGE: (i32, i32) = (0, 100);
 const CROSSFADE_RANGE: (i32, i32) = (0, 12);
-const HUE_RANGE: (i32, i32) = (0, 360);
 /// Scale for which the native UI sizes were written: Riff default.
 const REFERENCE_SCALE: f32 = 105.0;
+/// Home section with the wave, the daily mixes and the button of the discovery mode.
+pub(crate) const FOR_YOU: &str = "sp-made-sec";
+pub(crate) const SONG_MIXES: &str = "sp-songs-sec";
+pub(crate) const TRENDING: &str = "sp-trend-sec";
+/// Sections of recommendations, the only ones that ask for something.
+const WAVE_SECTIONS: [&str; 3] = [FOR_YOU, SONG_MIXES, TRENDING];
 
 /// Categories of the settings page, in navigation order. Each setting lives in the category of the feature it controls.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Category {
-  Interface,
-  Theme,
-  Banners,
-  Home,
-  Tracks,
+  Appearance,
   Playback,
   Lyrics,
   Integrations,
   Storage,
   Advanced,
-  About,
-  CustomThemes,
   Plugins,
   Account,
+  About,
 }
 
 impl Category {
-  pub const ALL: [Self; 14] = [
-    Self::Interface,
-    Self::Theme,
-    Self::Banners,
-    Self::Home,
-    Self::Tracks,
+  pub const ALL: [Self; 9] = [
+    Self::Appearance,
     Self::Playback,
     Self::Lyrics,
     Self::Integrations,
     Self::Storage,
     Self::Advanced,
-    Self::About,
-    Self::CustomThemes,
     Self::Plugins,
     Self::Account,
+    Self::About,
   ];
 
   /// Value of `data-cat`, kept in `settings_cat`.
   #[must_use]
   pub const fn key(self) -> &'static str {
     match self {
-      Self::Interface => "interface",
-      Self::Theme => "theme",
-      Self::Banners => "banners",
-      Self::Home => "home",
-      Self::Tracks => "tracks",
+      Self::Appearance => "appearance",
       Self::Playback => "playback",
       Self::Lyrics => "lyrics",
       Self::Integrations => "integrations",
       Self::Storage => "storage",
       Self::Advanced => "advanced",
-      Self::About => "about",
-      Self::CustomThemes => "custom-themes",
       Self::Plugins => "plugins",
       Self::Account => "account",
+      Self::About => "about",
     }
   }
 
   #[must_use]
   pub const fn label(self) -> &'static str {
     match self {
-      Self::Interface => "Interface",
-      Self::Theme => "Theme",
-      Self::Banners => "Banners",
-      Self::Home => "Home",
-      Self::Tracks => "Tracks",
+      Self::Appearance => "Appearance",
       Self::Playback => "Playback",
       Self::Lyrics => "Lyrics",
       Self::Integrations => "Integrations",
       Self::Storage => "Storage",
       Self::Advanced => "Advanced",
-      Self::About => "About",
-      Self::CustomThemes => "Custom themes",
       Self::Plugins => "Plugins",
       Self::Account => "Account",
+      Self::About => "About",
     }
   }
 
-  /// Unknown value: `interface`.
+  /// Page of a saved `settings_cat`: a merged page opens the one that absorbed it. Unknown value: `appearance`.
   #[must_use]
   pub fn parse(value: &str) -> Self {
+    let value = match value {
+      "tracks" => "playback",
+      other => other,
+    };
+    // The five pages merged into the first one are unknown values too.
     Self::ALL
       .into_iter()
       .find(|category| category.key() == value)
-      .unwrap_or(Self::Interface)
+      .unwrap_or(Self::Appearance)
   }
 }
 
 /// Two-state settings.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum BoolKey {
-  CompactEngine,
-  HideEngine,
-  PlayBtnBg,
   ShowExplicit,
-  IntensityBg,
-  HighlightButtons,
-  SearchAlbums,
-  ClassicRows,
-  ShowLocal,
-  ShowAlbums,
-  HideTitlebar,
   PerfMode,
   ReduceMotion,
-  HomeWave,
-  HomeRecent,
-  HomeArtists,
-  ShowYtPlatform,
-  SearchArtists,
-  LikeAlbumTracks,
   Autoplay,
   Discovery,
   Normalize,
-  Translation,
-  SmoothPresets,
-  PersistSound,
   TrayOnClose,
   MediaSession,
   DiscordRpc,
-  DiscordCover,
   DiscordPaused,
-  DiscordAlbum,
   UpdateCheck,
   ReleaseCheck,
   WallpaperSync,
@@ -151,7 +118,6 @@ pub enum IntKey {
   UiScale,
   Brightness,
   Intensity,
-  Hue,
   Crossfade,
 }
 
@@ -162,7 +128,6 @@ impl IntKey {
     match self {
       Self::UiScale => (UI_SCALE_RANGE.0 as i32, UI_SCALE_RANGE.1 as i32),
       Self::Brightness | Self::Intensity => TONE_RANGE,
-      Self::Hue => HUE_RANGE,
       Self::Crossfade => CROSSFADE_RANGE,
     }
   }
@@ -176,14 +141,11 @@ pub enum TextKey {
   TrLang,
   ThemeMode,
   PaletteStyle,
-  SearchPos,
-  HomeLayout,
   AudioQuality,
   Nickname,
   JamRelay,
   JamRendezvous,
   DiscordStatus,
-  DiscordTime,
 }
 
 /// Page blocks that are not simple controls.
@@ -198,7 +160,8 @@ pub enum Panel {
   Version,
   AudioWindow,
   Tools,
-  Spotify,
+  /// `Import`, unfolding to the services.
+  Import,
   Lastfm,
   YoutubeSignIn,
   Folders,
@@ -206,11 +169,11 @@ pub enum Panel {
   Backups,
   Proxy,
   YtDlp,
-  MultiInstance,
   Diagnostics,
   AccountBackup,
   Shortcuts,
-  Launcher,
+  /// `Jam servers`, unfolding to the two addresses.
+  JamServers,
   MiniWindow,
 }
 
@@ -230,8 +193,6 @@ pub enum Control {
   VisualChoice(VisualChoice),
   /// Choice with side-by-side buttons (`.theme-mode-toggle`) rather than a list.
   Segmented(TextKey, &'static [(&'static str, &'static str)]),
-  /// Platform row with its `Import` button (`#card-*-import`).
-  Import(ImportKind),
 }
 
 /// Page entry. `label` and `hint` are translation keys.
@@ -261,11 +222,23 @@ const fn entry(
 pub const YOUTUBE_HINT: &str =
   "Send your ratings to YouTube Music, read your likes and Song mixes. Off by default.";
 
-/// Text shown for the translation: decision 5 of the spec.
-pub const TRANSLATION_HINT: &str = "Off by default. When on, lyrics and interface texts are sent to Google, or to DeepL if a key is set.";
+/// Under `Import`: what the row unfolds to.
+pub const IMPORT_HINT: &str =
+  "Playlists from Spotify, YouTube, SoundCloud, Deezer, Apple Music and Yandex.";
 
-/// Text shown for lyrics translation: nothing is sent without the `Translation` setting of the UI.
-pub const LYRICS_TRANSLATION_HINT: &str = "Lyrics are sent to Google, or to DeepL if a key is set. Needs the Translation switch in Interface.";
+/// Choice of `Lyrics translation` that sends nothing.
+pub const TRANSLATION_OFF: &str = "off";
+
+/// Shown under the interface language: what choosing a language sends, before the choice.
+pub const LANGUAGE_HINT: &str = "Choosing a language other than English or French sends interface texts to Google, or to DeepL if a key is set.";
+
+/// Shown under the lyrics translation: what choosing a language sends, before the choice.
+pub const LYRICS_TRANSLATION_HINT: &str = "Choosing a language sends lyrics to Google, or to DeepL if a key is set, and interface texts if the interface is not in English or French.";
+
+/// Interface languages shipped whole: showing them sends nothing.
+fn needs_no_translation(lang: &str) -> bool {
+  matches!(lang, "en" | "fr")
+}
 
 const THEME_MODES: &[(&str, &str)] = &[
   ("light", "Light"),
@@ -289,368 +262,128 @@ const UI_FONTS: &[(&str, &str)] = &[
   ("arial", "Arial"),
   ("verdana", "Verdana"),
 ];
-const SEARCH_POSITIONS: &[(&str, &str)] =
-  &[("left", "Left"), ("middle", "Middle"), ("right", "Right")];
-const HOME_LAYOUTS: &[(&str, &str)] = &[("spotify", "Spotify"), ("riff", "Riff")];
 const QUALITIES: &[(&str, &str)] = &[("low", "Low"), ("medium", "Medium"), ("high", "High")];
-/// Values of `DiscordStatus::key` et `DiscordTime::key`.
+/// Values of `DiscordStatus::key`.
 const DISCORD_STATUSES: &[(&str, &str)] = &[
   ("riff", "Riff"),
   ("artist", "Artist"),
   ("track", "Track"),
   ("track-artist", "Track - Artist"),
 ];
-const DISCORD_TIMES: &[(&str, &str)] = &[
-  ("progress", "Progress bar"),
-  ("elapsed", "Elapsed"),
-  ("hidden", "Hidden"),
-];
 
 /// The whole catalog, in page order.
 pub const ENTRIES: &[Entry] = &[
-  // Interface: window, bar, visualizers and motion. Common settings first; a switch sits right above what it conditions.
+  // Appearance, under the subtitles of [`subtitle`]: window and motion, colors, images, then theme files.
   entry(
-    Category::Interface,
+    Category::Appearance,
     "Interface language",
-    "",
+    LANGUAGE_HINT,
     Control::Languages(TextKey::UiLang),
   ),
   entry(
-    Category::Interface,
-    "Translation",
-    TRANSLATION_HINT,
-    Control::Toggle(BoolKey::Translation),
-  ),
-  entry(
-    Category::Interface,
+    Category::Appearance,
     "Interface font",
     "Restart Riff to apply",
     Control::Choice(TextKey::UiFont, UI_FONTS),
   ),
   entry(
-    Category::Interface,
+    Category::Appearance,
     "UI scale",
     "",
     Control::Slider(IntKey::UiScale),
   ),
   entry(
-    Category::Interface,
-    "Hide top titlebar",
-    "Hide the window titlebar and reveal it on top edge hover",
-    Control::Toggle(BoolKey::HideTitlebar),
+    Category::Appearance,
+    "Visualizer",
+    "In the playback bar: small on the right, or wide behind it",
+    Control::VisualChoice(VisualChoice::BarViz),
   ),
   entry(
-    Category::Interface,
-    "Position of searchbar",
-    "",
-    Control::Choice(TextKey::SearchPos, SEARCH_POSITIONS),
-  ),
-  entry(
-    Category::Interface,
-    "Show YouTube platform",
-    "Not recommended: regular YouTube includes non-music videos and loads slower than YouTube Music",
-    Control::Toggle(BoolKey::ShowYtPlatform),
-  ),
-  entry(
-    Category::Interface,
-    "Hide engine buttons",
-    "Hide search engine buttons from the top bar",
-    Control::Toggle(BoolKey::HideEngine),
-  ),
-  entry(
-    Category::Interface,
-    "Compact engine buttons",
-    "Show only icons for YouTube, YouTube Music, and SoundCloud in the top bar",
-    Control::Toggle(BoolKey::CompactEngine),
-  ),
-  entry(
-    Category::Interface,
-    "Play/Pause button background",
-    "Show or hide the rounded background behind the main play/pause button",
-    Control::Toggle(BoolKey::PlayBtnBg),
-  ),
-  entry(
-    Category::Interface,
-    "Shaped cover in the bottom bar",
-    "Morphing Material 3 shape with a wavy progress ring around the cover",
-    Control::VisualToggle(VisualBool::M3Cover),
-  ),
-  entry(
-    Category::Interface,
-    "Show wave visualizer in bottom bar",
-    "",
-    Control::VisualToggle(VisualBool::BarWave),
-  ),
-  entry(
-    Category::Interface,
-    "Playbar visualizer position",
-    "Show visualizer as a small icon on the right or wide behind the playbar",
-    Control::VisualChoice(VisualChoice::BarVizPos),
-  ),
-  entry(
-    Category::Interface,
-    "Playbar visualizer opacity",
-    "",
-    Control::VisualSlider(VisualInt::BarVizOpacity),
-  ),
-  entry(
-    Category::Interface,
-    "Connected liquid visualizer",
-    "Draw a smooth connected liquid wave instead of separate bars",
-    Control::VisualToggle(VisualBool::VizConnected),
-  ),
-  entry(
-    Category::Interface,
-    "Visualizer smoothness",
-    "Higher = calmer, slower bars",
-    Control::VisualSlider(VisualInt::VizSmooth),
-  ),
-  entry(
-    Category::Interface,
-    "Visualizer sensitivity",
-    "Higher = taller bars",
-    Control::VisualSlider(VisualInt::VizSens),
-  ),
-  entry(
-    Category::Interface,
+    Category::Appearance,
     "Performance mode",
-    "Disables visualizers, animated gradient and blur effects, limits animations to 30 FPS",
+    "Disables visualizers and blur effects, limits animations to 30 FPS",
     Control::Toggle(BoolKey::PerfMode),
   ),
   entry(
-    Category::Interface,
+    Category::Appearance,
     "Reduce motion",
     "Replace spring animations with simple fades",
     Control::Toggle(BoolKey::ReduceMotion),
   ),
   entry(
-    Category::Interface,
+    Category::Appearance,
     "Minimize to tray on close",
     "Keep running in background when window is closed",
     Control::Toggle(BoolKey::TrayOnClose),
   ),
   entry(
-    Category::Interface,
+    Category::Appearance,
     "Compact window",
     "",
     Control::Panel(Panel::MiniWindow),
   ),
   entry(
-    Category::Interface,
+    Category::Appearance,
     "Customize sidebar & home layout",
-    "Drag and drop to reorder sidebar navigation items and home page sections",
+    "Drag to reorder the sidebar and the home page, and show or hide its sections",
     Control::Panel(Panel::SidebarOrder),
   ),
-  // Theme: colors first, then the mesh switch with the two settings it conditions.
   entry(
-    Category::Theme,
+    Category::Appearance,
     "Theme mode",
     "",
     Control::Segmented(TextKey::ThemeMode, THEME_MODES),
   ),
   entry(
-    Category::Theme,
+    Category::Appearance,
     "Sync Windows wallpaper",
     "Syncs the Windows desktop wallpaper with the album art of the song playing",
     Control::Toggle(BoolKey::WallpaperSync),
   ),
   entry(
-    Category::Theme,
+    Category::Appearance,
     "Palette style",
     "",
     Control::Choice(TextKey::PaletteStyle, PALETTES),
   ),
-  entry(Category::Theme, "Accent color", "", Control::Accent),
-  entry(Category::Theme, "Hue", "", Control::Slider(IntKey::Hue)),
+  entry(Category::Appearance, "Accent color", "", Control::Accent),
   entry(
-    Category::Theme,
+    Category::Appearance,
     "Intensity",
     "",
     Control::Slider(IntKey::Intensity),
   ),
   entry(
-    Category::Theme,
-    "Apply intensity to background",
-    "Tint background and surface panels with the accent color and intensity",
-    Control::Toggle(BoolKey::IntensityBg),
-  ),
-  entry(
-    Category::Theme,
+    Category::Appearance,
     "Brightness",
     "",
     Control::Slider(IntKey::Brightness),
   ),
   entry(
-    Category::Theme,
-    "Highlight buttons",
-    "Fill the main button of each screen with the accent color",
-    Control::Toggle(BoolKey::HighlightButtons),
-  ),
-  entry(
-    Category::Theme,
-    "Background mesh gradient",
-    "Show dynamic ambient color gradients behind interface panels",
-    Control::VisualToggle(VisualBool::MeshGradient),
-  ),
-  entry(
-    Category::Theme,
-    "Mesh gradient brightness",
-    "",
-    Control::VisualSlider(VisualInt::MeshBrightness),
-  ),
-  entry(
-    Category::Theme,
-    "Mesh follows theme intensity",
-    "Low intensity makes the gradient colors grayer",
-    Control::VisualToggle(VisualBool::MeshFollowIntensity),
-  ),
-  entry(
-    Category::Banners,
+    Category::Appearance,
     "Enable banners",
-    "Show artwork backdrop banners in Now playing and playlists",
+    "Show the banner chosen for a track in the right column",
     Control::VisualToggle(VisualBool::Banners),
   ),
   entry(
-    Category::Banners,
-    "Track banners",
-    "Show artwork backdrop banner for currently playing track",
-    Control::VisualToggle(VisualBool::TrackBanners),
-  ),
-  entry(
-    Category::Banners,
-    "Banner media",
-    "",
-    Control::Panel(Panel::BannerMedia),
-  ),
-  entry(
-    Category::Banners,
-    "Banner fit",
-    "",
-    Control::VisualChoice(VisualChoice::BannerFit),
-  ),
-  entry(
-    Category::Banners,
-    "Banner blur",
-    "",
-    Control::VisualSlider(VisualInt::BannerBlur),
-  ),
-  entry(
-    Category::Banners,
-    "Banner opacity",
-    "",
-    Control::VisualSlider(VisualInt::BannerOpacity),
-  ),
-  entry(
-    Category::Banners,
-    "Banner fade",
-    "",
-    Control::VisualSlider(VisualInt::BannerFade),
-  ),
-  entry(
-    Category::Banners,
-    "Background media",
+    Category::Appearance,
+    "Background image",
     "",
     Control::Panel(Panel::BackgroundMedia),
   ),
   entry(
-    Category::Banners,
-    "Opacity",
-    "",
-    Control::VisualSlider(VisualInt::BgOpacity),
-  ),
-  entry(
-    Category::Banners,
-    "Blur",
+    Category::Appearance,
+    "Background blur",
     "",
     Control::VisualSlider(VisualInt::BgBlur),
   ),
   entry(
-    Category::Banners,
-    "Cover background",
-    "Uses a blurred version of the current cover as the background",
-    Control::VisualToggle(VisualBool::CoverBg),
-  ),
-  entry(
-    Category::Banners,
-    "Cover background brightness",
+    Category::Appearance,
+    "Native themes",
     "",
-    Control::VisualSlider(VisualInt::CoverBgBrightness),
+    Control::Panel(Panel::NativeThemes),
   ),
-  // Home: the layout first, then the sections it can show.
-  entry(
-    Category::Home,
-    "Home layout",
-    "Spotify: rows of mixes and quick access. Riff: the carousel.",
-    Control::Choice(TextKey::HomeLayout, HOME_LAYOUTS),
-  ),
-  entry(
-    Category::Home,
-    "My Wave recommendations",
-    "Show personal recommendations on the home page",
-    Control::Toggle(BoolKey::HomeWave),
-  ),
-  entry(
-    Category::Home,
-    "Jump back in",
-    "Recently played tracks on the home page",
-    Control::Toggle(BoolKey::HomeRecent),
-  ),
-  entry(
-    Category::Home,
-    "Favorite artists",
-    "Favorite artists on home page",
-    Control::Toggle(BoolKey::HomeArtists),
-  ),
-  // Tracks: how tracks, albums and search results appear in the library.
-  entry(
-    Category::Tracks,
-    "Classic rounded track cards",
-    "Use rounder 20px corners and press animation on track rows",
-    Control::Toggle(BoolKey::ClassicRows),
-  ),
-  entry(
-    Category::Tracks,
-    "Show explicit tag [E] on tracks",
-    "Displays [E] badge next to tracks with explicit content",
-    Control::Toggle(BoolKey::ShowExplicit),
-  ),
-  entry(
-    Category::Tracks,
-    "Show My files tab",
-    "",
-    Control::Toggle(BoolKey::ShowLocal),
-  ),
-  entry(
-    Category::Tracks,
-    "Show Albums tab",
-    "Display saved albums in the sidebar and album page",
-    Control::Toggle(BoolKey::ShowAlbums),
-  ),
-  entry(
-    Category::Tracks,
-    "Like all album tracks when saving album",
-    "Automatically add all tracks of an album to favorites when saving it",
-    Control::Toggle(BoolKey::LikeAlbumTracks),
-  ),
-  entry(
-    Category::Tracks,
-    "Show artists in search",
-    "",
-    Control::Toggle(BoolKey::SearchArtists),
-  ),
-  entry(
-    Category::Tracks,
-    "Albums",
-    "Shows albums in search results",
-    Control::Toggle(BoolKey::SearchAlbums),
-  ),
-  entry(
-    Category::Tracks,
-    "Blocked artists & tracks",
-    "Blocked items are hidden from recommendations and auto-skipped",
-    Control::Panel(Panel::Blocked),
-  ),
-  // Playback: what plays next, then sound.
+  // Playback: what plays next, the sound, then what the lists show and skip.
   entry(
     Category::Playback,
     "Song quality",
@@ -662,12 +395,6 @@ pub const ENTRIES: &[Entry] = &[
     "Autoplay similar tracks",
     "When the queue ends, keep playing more from the same artists, then your wave",
     Control::Toggle(BoolKey::Autoplay),
-  ),
-  entry(
-    Category::Playback,
-    "Discovery mode",
-    "For you and the radio skip your liked tracks and favorite artists, only similar ones",
-    Control::Toggle(BoolKey::Discovery),
   ),
   entry(
     Category::Playback,
@@ -689,17 +416,17 @@ pub const ENTRIES: &[Entry] = &[
   ),
   entry(
     Category::Playback,
-    "Smooth preset transitions",
-    "",
-    Control::Toggle(BoolKey::SmoothPresets),
+    "Show explicit tag [E] on tracks",
+    "Displays [E] badge next to tracks with explicit content",
+    Control::Toggle(BoolKey::ShowExplicit),
   ),
   entry(
     Category::Playback,
-    "Save sound settings",
-    "Automatically save High Quality, effects and the active preset",
-    Control::Toggle(BoolKey::PersistSound),
+    "Blocked artists & tracks",
+    "Blocked items are hidden from recommendations and auto-skipped",
+    Control::Panel(Panel::Blocked),
   ),
-  // Lyrics: where they come from, how they scroll and highlight, then translation and the other windows.
+  // Lyrics: where they come from, how they highlight, the other windows, then translation.
   entry(
     Category::Lyrics,
     "Online lyrics lookup",
@@ -708,21 +435,9 @@ pub const ENTRIES: &[Entry] = &[
   ),
   entry(
     Category::Lyrics,
-    "Auto-scroll synced lyrics",
-    "Smoothly follow the active lyric line during playback",
-    Control::VisualToggle(VisualBool::LyricsAutoscroll),
-  ),
-  entry(
-    Category::Lyrics,
     "Lyrics animation",
     "How the active line moves",
     Control::VisualChoice(VisualChoice::LyricsEase),
-  ),
-  entry(
-    Category::Lyrics,
-    "Lyrics animation speed",
-    "",
-    Control::VisualSlider(VisualInt::LyricsSpeed),
   ),
   entry(
     Category::Lyrics,
@@ -744,57 +459,9 @@ pub const ENTRIES: &[Entry] = &[
   ),
   entry(
     Category::Lyrics,
-    "Word-by-word source",
-    "Source for karaoke word timings",
-    Control::VisualChoice(VisualChoice::WordSource),
-  ),
-  entry(
-    Category::Lyrics,
-    "Word mode style",
-    "How the active line is highlighted in Word mode",
-    Control::VisualChoice(VisualChoice::WordStyle),
-  ),
-  entry(
-    Category::Lyrics,
-    "Gradient tightness",
-    "",
-    Control::VisualSlider(VisualInt::LyricsTightness),
-  ),
-  entry(
-    Category::Lyrics,
     "Lyrics translation",
     LYRICS_TRANSLATION_HINT,
-    Control::VisualToggle(VisualBool::TrEnabled),
-  ),
-  entry(
-    Category::Lyrics,
-    "Translation language",
-    "",
     Control::Languages(TextKey::TrLang),
-  ),
-  entry(
-    Category::Lyrics,
-    "Auto-translate",
-    LYRICS_TRANSLATION_HINT,
-    Control::VisualToggle(VisualBool::TrAuto),
-  ),
-  entry(
-    Category::Lyrics,
-    "Visualizer with lyrics",
-    "Show wave visualizer at the bottom even when track has lyrics",
-    Control::VisualToggle(VisualBool::TvkVisualizerLyrics),
-  ),
-  entry(
-    Category::Lyrics,
-    "Visualizer opacity",
-    "Adjust transparency of the TV karaoke visualizer",
-    Control::VisualSlider(VisualInt::TvkVisualizerOpacity),
-  ),
-  entry(
-    Category::Lyrics,
-    "Background blur",
-    "Blur of the ambient background in fullscreen karaoke",
-    Control::VisualSlider(VisualInt::TvkBgBlur),
   ),
   entry(
     Category::Integrations,
@@ -804,27 +471,9 @@ pub const ENTRIES: &[Entry] = &[
   ),
   entry(
     Category::Integrations,
-    "Last.fm Scrobbling",
-    "",
-    Control::Panel(Panel::Lastfm),
-  ),
-  entry(
-    Category::Integrations,
     "Discord status",
     "",
     Control::Choice(TextKey::DiscordStatus, DISCORD_STATUSES),
-  ),
-  entry(
-    Category::Integrations,
-    "Discord time",
-    "",
-    Control::Choice(TextKey::DiscordTime, DISCORD_TIMES),
-  ),
-  entry(
-    Category::Integrations,
-    "Discord cover",
-    "",
-    Control::Toggle(BoolKey::DiscordCover),
   ),
   entry(
     Category::Integrations,
@@ -834,9 +483,9 @@ pub const ENTRIES: &[Entry] = &[
   ),
   entry(
     Category::Integrations,
-    "Album on cover hover",
+    "Last.fm Scrobbling",
     "",
-    Control::Toggle(BoolKey::DiscordAlbum),
+    Control::Panel(Panel::Lastfm),
   ),
   entry(
     Category::Integrations,
@@ -846,51 +495,15 @@ pub const ENTRIES: &[Entry] = &[
   ),
   entry(
     Category::Integrations,
-    "Spotify",
-    "",
-    Control::Panel(Panel::Spotify),
-  ),
-  entry(
-    Category::Integrations,
     "YouTube Account",
     YOUTUBE_HINT,
     Control::Panel(Panel::YoutubeSignIn),
   ),
   entry(
     Category::Integrations,
-    "YouTube",
-    "",
-    Control::Import(ImportKind::Link),
-  ),
-  entry(
-    Category::Integrations,
-    "YouTube Music",
-    "",
-    Control::Import(ImportKind::Link),
-  ),
-  entry(
-    Category::Integrations,
-    "SoundCloud",
-    "",
-    Control::Import(ImportKind::Link),
-  ),
-  entry(
-    Category::Integrations,
-    "Apple Music",
-    "",
-    Control::Import(ImportKind::Apple),
-  ),
-  entry(
-    Category::Integrations,
-    "Deezer",
-    "",
-    Control::Import(ImportKind::Link),
-  ),
-  entry(
-    Category::Integrations,
-    "Yandex Music",
-    "",
-    Control::Import(ImportKind::Yandex),
+    "Import",
+    IMPORT_HINT,
+    Control::Panel(Panel::Import),
   ),
   entry(
     Category::Storage,
@@ -918,20 +531,14 @@ pub const ENTRIES: &[Entry] = &[
   ),
   entry(
     Category::Storage,
-    "Export all playlists (JSON)",
-    "Backup all playlists to a JSON file",
-    Control::Panel(Panel::Backups),
-  ),
-  entry(
-    Category::Storage,
-    "Import playlists (JSON)",
-    "Restore playlists from exported JSON file",
-    Control::Panel(Panel::Backups),
-  ),
-  entry(
-    Category::Storage,
     "Backups",
     "Riff keeps a copy of your library every day",
+    Control::Panel(Panel::Backups),
+  ),
+  entry(
+    Category::Storage,
+    "Playlists (JSON)",
+    "Save all playlists to a JSON file, or restore them from one",
     Control::Panel(Panel::Backups),
   ),
   // Advanced: technical settings only.
@@ -961,27 +568,9 @@ pub const ENTRIES: &[Entry] = &[
   ),
   entry(
     Category::Advanced,
-    "Allow multiple instances",
-    "For testing: lets you start a second Riff window. Applies after restart. The second window uses its own clean profile.",
-    Control::Panel(Panel::MultiInstance),
-  ),
-  entry(
-    Category::Advanced,
-    "Create desktop & app menu shortcut",
-    "Add Riff shortcut to your desktop and system applications menu",
-    Control::Panel(Panel::Launcher),
-  ),
-  entry(
-    Category::Advanced,
-    "Jam relay URL",
-    "Leave empty to use the default encrypted relays",
-    Control::Input(TextKey::JamRelay),
-  ),
-  entry(
-    Category::Advanced,
-    "Jam rendezvous URL",
-    "Leave empty to use the default server that resolves Jam codes",
-    Control::Input(TextKey::JamRendezvous),
+    "Jam servers",
+    "Where jams connect: leave empty for the default relays and code server.",
+    Control::Panel(Panel::JamServers),
   ),
   entry(Category::About, "Riff", "", Control::Panel(Panel::Version)),
   entry(
@@ -1001,12 +590,6 @@ pub const ENTRIES: &[Entry] = &[
     "Update check",
     "Adds a button that asks GitHub for the latest release. Nothing is sent and nothing is checked on its own.",
     Control::Toggle(BoolKey::UpdateCheck),
-  ),
-  entry(
-    Category::CustomThemes,
-    "Native themes",
-    "",
-    Control::Panel(Panel::NativeThemes),
   ),
   entry(
     Category::Plugins,
@@ -1046,6 +629,63 @@ pub const ENTRIES: &[Entry] = &[
   ),
 ];
 
+/// Subtitle drawn above the row of `entry`: Appearance gathers four former pages.
+#[must_use]
+pub fn subtitle(entry: &Entry) -> Option<&'static str> {
+  match entry.label {
+    "Interface language" => Some("Interface"),
+    "Theme mode" => Some("Theme"),
+    "Enable banners" => Some("Banners"),
+    _ => None,
+  }
+}
+
+/// Words that find an entry besides its label, in English and French: the names of the settings merged into it.
+const KEYWORDS: &[(&str, &str)] = &[
+  (
+    "Visualizer",
+    "bar visualizer position wave playbar · visualiseur barre de lecture position onde",
+  ),
+  (
+    "Theme mode",
+    "dark light auto immersive · sombre clair immersif",
+  ),
+  ("Accent color", "theme · couleur thème"),
+  ("Enable banners", "banner images · bannière images"),
+  (
+    "Background image",
+    "banners media wallpaper · bannières fond média",
+  ),
+  (
+    "Native themes",
+    "custom themes json · thèmes personnalisés natifs",
+  ),
+  (
+    "Customize sidebar & home layout",
+    "albums tab my files home my wave recommendations jump back in favorite artists · onglet albums mes fichiers accueil recommandations reprendre artistes favoris",
+  ),
+  (
+    "Audio settings",
+    "equalizer sound preset output · égaliseur son préréglage sortie",
+  ),
+  ("Show explicit tag [E] on tracks", "tracks · morceaux"),
+  ("Blocked artists & tracks", "tracks · morceaux bloqués"),
+  ("Interface language", "translation · traduction"),
+  (
+    "Lyrics translation",
+    "translate translation language · traduire traduction langue",
+  ),
+  (
+    "Import",
+    "spotify youtube link youtube music soundcloud deezer apple music yandex playlists · importer",
+  ),
+  ("Jam servers", "jam relay rendezvous url · relais serveurs"),
+  (
+    "Playlists (JSON)",
+    "export import playlists backup restore · exporter importer sauvegarde",
+  ),
+];
+
 /// Entries of a category.
 pub fn in_category(category: Category) -> impl Iterator<Item = &'static Entry> {
   ENTRIES
@@ -1053,7 +693,8 @@ pub fn in_category(category: Category) -> impl Iterator<Item = &'static Entry> {
     .filter(move |entry| entry.category == category)
 }
 
-/// Setting search: English or translated label, case-insensitive. `translate` gives the displayed label.
+/// Setting search: English or translated label, or a word of [`KEYWORDS`], case-insensitive. `translate` gives the
+/// displayed label.
 pub fn matching(query: &str, translate: impl Fn(&str) -> String) -> Vec<&'static Entry> {
   let query = query.trim().to_lowercase();
   if query.is_empty() {
@@ -1064,6 +705,9 @@ pub fn matching(query: &str, translate: impl Fn(&str) -> String) -> Vec<&'static
     .filter(|entry| {
       entry.label.to_lowercase().contains(&query)
         || translate(entry.label).to_lowercase().contains(&query)
+        || KEYWORDS
+          .iter()
+          .any(|(label, words)| *label == entry.label && words.contains(&query))
     })
     .collect()
 }
@@ -1082,10 +726,6 @@ pub struct SettingsUi {
   pub accent_input: Option<String>,
   /// Accent hex field expanded by the `+` button (Riff opens a native color picker instead).
   pub accent_open: bool,
-  /// Mesh panel expanded by `Configure` (Riff opens `#mesh-customizer-modal`).
-  pub mesh_open: bool,
-  /// Panel opening instant: `.mesh-preview-bg` exists on screen only with the window, its `meshFloat` restarts from zero.
-  pub mesh_opened: Option<std::time::Instant>,
   /// Sub-panel toggled by "Configure" on the "Sync Windows wallpaper" row.
   pub wallpaper_sync_open: bool,
   /// Sub-panel toggled by "Configure" on the "Theme mode" row when Immersive is selected.
@@ -1093,6 +733,8 @@ pub struct SettingsUi {
   pub order_drag: Option<(OrderList, usize)>,
   /// `translationEnabled` de `config.json`, lu au lancement.
   pub translation: bool,
+  /// Row unfolded by its button (`Import`, `Jam servers`).
+  pub unfolded: Option<Panel>,
   pub themes: Vec<crate::theme::file::ThemeEntry>,
 }
 
@@ -1138,6 +780,8 @@ pub enum SettingsMessage {
   OpenCategory(Category),
   Search(String),
   SetBool(BoolKey, bool),
+  /// Switch of a home section, by its id.
+  HomeSection(String, bool),
   /// Slider move: applied without writing.
   SetInt(IntKey, i32),
   /// Slider release: write.
@@ -1146,8 +790,8 @@ pub enum SettingsMessage {
   AccentInput(String),
   /// `+` button of the accent swatches.
   AccentToggle,
-  /// `Configure` button of `Mesh gradient brightness`.
-  MeshToggle,
+  /// `Show` or `Hide` button of a row that unfolds.
+  Unfold(Panel),
   /// `Configure` button of `Sync Windows wallpaper`.
   WallpaperSyncTogglePanel,
   WallpaperSync(WallpaperSyncMessage),
@@ -1205,37 +849,16 @@ impl App {
   pub fn bool_pref(&self, key: BoolKey) -> bool {
     let settings = &self.settings;
     match key {
-      BoolKey::CompactEngine => settings.compact_engine_btns,
-      BoolKey::HideEngine => settings.hide_engine_btns,
-      BoolKey::PlayBtnBg => settings.play_btn_bg,
       BoolKey::ShowExplicit => settings.show_explicit,
-      BoolKey::IntensityBg => settings.intensity_bg,
-      BoolKey::HighlightButtons => settings.highlight_buttons,
-      BoolKey::SearchAlbums => settings.search_albums,
-      BoolKey::ClassicRows => settings.classic_track_rows,
-      BoolKey::ShowLocal => settings.show_local,
-      BoolKey::ShowAlbums => settings.show_albums,
-      BoolKey::HideTitlebar => settings.hide_titlebar,
       BoolKey::PerfMode => settings.perf_mode,
       BoolKey::ReduceMotion => crate::motion::reduced(),
-      BoolKey::HomeWave => settings.home_wave,
-      BoolKey::HomeRecent => settings.home_recent,
-      BoolKey::HomeArtists => settings.home_artists,
-      BoolKey::ShowYtPlatform => self.data.show_yt_platform,
-      BoolKey::SearchArtists => self.data.search_artists,
-      BoolKey::LikeAlbumTracks => self.data.like_album_tracks,
       BoolKey::Autoplay => self.data.autoplay,
       BoolKey::Discovery => self.data.discovery,
       BoolKey::Normalize => self.data.normalize,
-      BoolKey::Translation => self.ui.prefs.translation,
-      BoolKey::SmoothPresets => settings.sound.smooth_presets,
-      BoolKey::PersistSound => settings.sound.persist,
       BoolKey::TrayOnClose => settings.tray_on_close,
       BoolKey::MediaSession => settings.media_session,
       BoolKey::DiscordRpc => settings.discord_rpc,
-      BoolKey::DiscordCover => settings.discord_cover,
       BoolKey::DiscordPaused => settings.discord_paused,
-      BoolKey::DiscordAlbum => settings.discord_album,
       BoolKey::UpdateCheck => settings.update_check,
       BoolKey::ReleaseCheck => settings.release_check,
       BoolKey::WallpaperSync => settings.wallpaper_sync.enabled,
@@ -1249,11 +872,6 @@ impl App {
       IntKey::UiScale => self.settings.ui_scale as i32,
       IntKey::Brightness => i32::from(self.settings.theme_brightness),
       IntKey::Intensity => i32::from(self.settings.theme_intensity),
-      IntKey::Hue => self
-        .settings
-        .theme_accent
-        .parse::<Rgb>()
-        .map_or(0, |accent| Hct::new(accent).get_hue().round() as i32),
       IntKey::Crossfade => self.data.crossfade as i32,
     }
   }
@@ -1264,7 +882,11 @@ impl App {
     match key {
       TextKey::UiLang => &self.settings.ui_lang,
       TextKey::UiFont => self.settings.ui_font.key(),
-      TextKey::TrLang => &self.settings.tr_lang,
+      // What is really sent: a switch left on without the consent reads as off.
+      TextKey::TrLang if self.ui.prefs.translation && self.settings.visual.tr_enabled => {
+        &self.settings.tr_lang
+      }
+      TextKey::TrLang => TRANSLATION_OFF,
       TextKey::ThemeMode => match self.settings.theme_mode {
         ThemeMode::Dark => "dark",
         ThemeMode::Light => "light",
@@ -1272,14 +894,11 @@ impl App {
         ThemeMode::Immersive => "immersive",
       },
       TextKey::PaletteStyle => &self.settings.palette_style,
-      TextKey::SearchPos => &self.data.search_pos,
-      TextKey::HomeLayout => &self.settings.home_layout,
       TextKey::AudioQuality => &self.data.audio_quality,
       TextKey::Nickname => &self.settings.nickname,
       TextKey::JamRelay => &self.settings.jam_relay,
       TextKey::JamRendezvous => &self.settings.jam_rendezvous,
       TextKey::DiscordStatus => self.settings.discord_status.key(),
-      TextKey::DiscordTime => self.settings.discord_time.key(),
     }
   }
 
@@ -1307,14 +926,10 @@ impl App {
   fn set_bool(&mut self, key: BoolKey, value: bool) -> Vec<Effect> {
     let settings = &mut self.settings;
     match key {
-      BoolKey::SmoothPresets => settings.sound.smooth_presets = value,
-      BoolKey::PersistSound => settings.sound.persist = value,
       BoolKey::TrayOnClose => settings.tray_on_close = value,
       BoolKey::MediaSession => settings.media_session = value,
       BoolKey::DiscordRpc => settings.discord_rpc = value,
-      BoolKey::DiscordCover => settings.discord_cover = value,
       BoolKey::DiscordPaused => settings.discord_paused = value,
-      BoolKey::DiscordAlbum => settings.discord_album = value,
       BoolKey::UpdateCheck => settings.update_check = value,
       BoolKey::ReleaseCheck => {
         settings.release_check = value;
@@ -1325,29 +940,7 @@ impl App {
         return effects;
       }
       BoolKey::WallpaperSync => settings.wallpaper_sync.enabled = value,
-      BoolKey::CompactEngine => settings.compact_engine_btns = value,
-      BoolKey::HideEngine => settings.hide_engine_btns = value,
-      BoolKey::PlayBtnBg => settings.play_btn_bg = value,
       BoolKey::ShowExplicit => settings.show_explicit = value,
-      BoolKey::IntensityBg => {
-        settings.intensity_bg = value;
-        self.refresh_theme();
-      }
-      BoolKey::HighlightButtons => {
-        settings.highlight_buttons = value;
-        self.refresh_theme();
-      }
-      BoolKey::SearchAlbums => settings.search_albums = value,
-      BoolKey::ClassicRows => settings.classic_track_rows = value,
-      BoolKey::ShowLocal => {
-        settings.show_local = value;
-        return self.leave_hidden_tab(value, Screen::Library);
-      }
-      BoolKey::ShowAlbums => {
-        settings.show_albums = value;
-        return self.leave_hidden_tab(value, Screen::Albums);
-      }
-      BoolKey::HideTitlebar => settings.hide_titlebar = value,
       BoolKey::PerfMode => {
         settings.perf_mode = value;
         crate::motion::set_perf(value);
@@ -1356,28 +949,6 @@ impl App {
         settings.reduce_motion = Some(value);
         crate::motion::set_reduced(value);
       }
-      BoolKey::HomeWave => {
-        settings.home_wave = value;
-        let mut effects = self.save_settings();
-        if self.ui.home.started {
-          effects.extend(self.home_loads());
-        }
-        return effects;
-      }
-      BoolKey::HomeRecent => settings.home_recent = value,
-      BoolKey::HomeArtists => settings.home_artists = value,
-      BoolKey::ShowYtPlatform => {
-        self.data.show_yt_platform = value;
-        return vec![self.data_changed()];
-      }
-      BoolKey::SearchArtists => {
-        self.data.search_artists = value;
-        return vec![self.data_changed()];
-      }
-      BoolKey::LikeAlbumTracks => {
-        self.data.like_album_tracks = value;
-        return vec![self.data_changed()];
-      }
       BoolKey::Autoplay => {
         self.data.autoplay = value;
         return vec![self.data_changed()];
@@ -1385,7 +956,7 @@ impl App {
       BoolKey::Discovery => {
         self.data.discovery = value;
         let mut effects = vec![self.data_changed()];
-        if self.settings.home_wave {
+        if self.home_section_shown(FOR_YOU) {
           effects.extend(self.load_home(true));
         }
         return effects;
@@ -1399,37 +970,8 @@ impl App {
         }
         return effects;
       }
-      BoolKey::Translation => {
-        self.ui.prefs.translation = value;
-        self.lyrics.translation_enabled = value;
-        // The consent write goes before the request: the core rereads `translationEnabled` on each request.
-        let mut effects = vec![Effect::SetTranslation(value)];
-        if value && self.settings.ui_lang != "en" {
-          effects.push(Effect::LoadLanguage(self.settings.ui_lang.clone()));
-        }
-        if !value {
-          if self.lyrics.translate_on {
-            self.stop_translation();
-          }
-        } else if self.settings.visual.tr_enabled
-          && self.settings.visual.tr_auto
-          && !self.lyrics.translate_on
-        {
-          effects.extend(self.start_translation());
-        }
-        return effects;
-      }
     }
     self.save_settings()
-  }
-
-  /// `switchView('discover')` : on quitte un onglet qu'on vient de masquer.
-  fn leave_hidden_tab(&mut self, shown: bool, screen: Screen) -> Vec<Effect> {
-    let mut effects = self.save_settings();
-    if !shown && self.screen == screen {
-      effects.extend(self.update(Message::Navigate(Screen::Home)));
-    }
-    effects
   }
 
   fn set_int(&mut self, key: IntKey, value: i32) -> Vec<Effect> {
@@ -1444,15 +986,6 @@ impl App {
         self.settings.theme_intensity = value as u8;
         self.refresh_theme();
       }
-      IntKey::Hue => {
-        if let Ok(accent) = self.settings.theme_accent.parse::<Rgb>() {
-          let mut color = Hct::new(accent);
-          color.set_hue(f64::from(value));
-          self.settings.theme_accent = hex(color.into());
-          self.ui.prefs.accent_input = None;
-          self.refresh_theme();
-        }
-      }
       IntKey::Crossfade => {
         self.data.crossfade = value as u32;
         self.player.crossfade = value as u32;
@@ -1463,7 +996,7 @@ impl App {
 
   fn set_text(&mut self, key: TextKey, value: String) -> Vec<Effect> {
     match key {
-      TextKey::UiLang => return self.update(Message::SetLanguage(value)),
+      TextKey::UiLang => return self.choose_language(value),
       // Applied at the next launch: the font system caches its matches.
       TextKey::UiFont => {
         let Some(font) = UiFont::parse(&value) else {
@@ -1480,24 +1013,11 @@ impl App {
         };
         return self.update(Message::SetThemeMode(mode));
       }
-      // `app.js:18512`: an ongoing translation restarts in the new language.
-      TextKey::TrLang => {
-        self.settings.tr_lang = value;
-        let mut effects = self.save_settings();
-        if self.lyrics.translate_on {
-          effects.extend(self.request_translation());
-        }
-        return effects;
-      }
+      TextKey::TrLang => return self.choose_translation(&value),
       TextKey::PaletteStyle => {
         self.settings.palette_style = value;
         self.refresh_theme();
       }
-      TextKey::SearchPos => {
-        self.data.search_pos = value;
-        return vec![self.data_changed()];
-      }
-      TextKey::HomeLayout => self.settings.home_layout = value,
       TextKey::AudioQuality => {
         self.data.audio_quality = value;
         return vec![self.data_changed()];
@@ -1511,14 +1031,65 @@ impl App {
         };
         self.settings.discord_status = status;
       }
-      TextKey::DiscordTime => {
-        let Some(time) = DiscordTime::parse(&value) else {
-          return Vec::new();
-        };
-        self.settings.discord_time = time;
-      }
     }
     self.save_settings()
+  }
+
+  /// The consent of the core (`translationEnabled`) is only given by a choice made here, never by an update.
+  fn set_consent(&mut self, value: bool) -> Vec<Effect> {
+    self.ui.prefs.translation = value;
+    self.lyrics.translation_enabled = value;
+    vec![Effect::SetTranslation(value)]
+  }
+
+  /// A language not shipped whole is translated on the way: choosing it is the consent, for the interface only.
+  fn choose_language(&mut self, lang: String) -> Vec<Effect> {
+    let consent = self.ui.prefs.translation;
+    let mut effects = Vec::new();
+    // The consent write goes before the load: the core rereads it on each request.
+    if !needs_no_translation(&lang) && !consent {
+      // The lyrics stay off until their own language is chosen.
+      self.settings.visual.tr_enabled = false;
+      effects = self.set_consent(true);
+    } else if needs_no_translation(&lang) && consent && !self.settings.visual.tr_enabled {
+      effects = self.set_consent(false);
+    }
+    effects.extend(self.update(Message::SetLanguage(lang)));
+    effects
+  }
+
+  /// [`TRANSLATION_OFF`], or the language of the translated lyrics, which is the consent to send them.
+  fn choose_translation(&mut self, value: &str) -> Vec<Effect> {
+    let consent = self.ui.prefs.translation;
+    let mut effects = Vec::new();
+    if value == TRANSLATION_OFF {
+      self.settings.visual.tr_enabled = false;
+      if self.lyrics.translate_on {
+        self.stop_translation();
+      }
+      if consent && needs_no_translation(&self.settings.ui_lang) {
+        effects = self.set_consent(false);
+      }
+      effects.extend(self.save_settings());
+      return effects;
+    }
+    if !LANGUAGES.iter().any(|(code, _)| *code == value) {
+      return effects;
+    }
+    value.clone_into(&mut self.settings.tr_lang);
+    self.settings.visual.tr_enabled = true;
+    if !consent {
+      effects = self.set_consent(true);
+      if !needs_no_translation(&self.settings.ui_lang) {
+        effects.push(Effect::LoadLanguage(self.settings.ui_lang.clone()));
+      }
+    }
+    effects.extend(self.save_settings());
+    // `app.js:18512`: an ongoing translation restarts in the new language.
+    if self.lyrics.translate_on {
+      effects.extend(self.request_translation());
+    }
+    effects
   }
 
   fn order_entries(&self, list: OrderList) -> Vec<String> {
@@ -1552,7 +1123,8 @@ impl App {
         self.show_settings_category(category.key());
         self.ui.prefs.query.clear();
         let mut effects = self.save_settings();
-        if category == Category::CustomThemes {
+        effects.push(Effect::SettingsTop);
+        if category == Category::Appearance {
           effects.push(Effect::ListSettingsThemes);
         }
         if category == Category::Plugins {
@@ -1568,9 +1140,10 @@ impl App {
       }
       SettingsMessage::Search(query) => {
         self.ui.prefs.query = query;
-        Vec::new()
+        vec![Effect::SettingsTop]
       }
       SettingsMessage::SetBool(key, value) => self.set_bool(key, value),
+      SettingsMessage::HomeSection(id, shown) => self.show_home_section(&id, shown),
       SettingsMessage::SetInt(key, value) => self.set_int(key, value),
       SettingsMessage::CommitInt => {
         let mut effects = self.save_settings();
@@ -1590,16 +1163,12 @@ impl App {
           None => Vec::new(),
         }
       }
-      SettingsMessage::AccentToggle => {
-        self.ui.prefs.accent_open = !self.ui.prefs.accent_open;
+      SettingsMessage::Unfold(panel) => {
+        self.ui.prefs.unfolded = (self.ui.prefs.unfolded != Some(panel)).then_some(panel);
         Vec::new()
       }
-      SettingsMessage::MeshToggle => {
-        self.ui.prefs.mesh_open = !self.ui.prefs.mesh_open;
-        self.ui.prefs.mesh_opened = self.ui.prefs.mesh_open.then(|| {
-          self.now = std::time::Instant::now();
-          self.now
-        });
+      SettingsMessage::AccentToggle => {
+        self.ui.prefs.accent_open = !self.ui.prefs.accent_open;
         Vec::new()
       }
       SettingsMessage::WallpaperSyncTogglePanel => {
@@ -1736,19 +1305,51 @@ impl App {
       .home_order
       .iter()
       .map(String::as_str)
-      .filter(|id| match *id {
-        "sp-made-sec" | "sp-songs-sec" | "sp-trend-sec" => self.settings.home_wave,
-        "sp-quick-sec" => self.settings.home_recent,
-        "sp-artists-sec" => self.settings.home_artists,
-        _ => true,
-      })
+      .filter(|id| self.home_section_shown(id))
       .collect()
   }
 
-  /// `generateDailyMixes`: neither a mix without `My Wave`, nor a mix in the `riff` layout.
+  /// `riff_adv_my_wave` off hides the three sections of recommendations at once.
   #[must_use]
-  pub fn wants_daily_mixes(&self) -> bool {
-    self.settings.home_wave && self.settings.home_layout != "riff"
+  pub fn home_section_shown(&self, id: &str) -> bool {
+    let settings = &self.settings;
+    match id {
+      "sp-quick-sec" => settings.home_recent,
+      "sp-artists-sec" => settings.home_artists,
+      _ => settings.home_wave && !settings.home_hidden.iter().any(|hidden| hidden == id),
+    }
+  }
+
+  /// A hidden section of recommendations asks for nothing; the last one hidden turns `home_wave` off.
+  fn show_home_section(&mut self, id: &str, shown: bool) -> Vec<Effect> {
+    match id {
+      "sp-quick-sec" => self.settings.home_recent = shown,
+      "sp-artists-sec" => self.settings.home_artists = shown,
+      _ => {
+        let hidden: Vec<String> = WAVE_SECTIONS
+          .into_iter()
+          .filter(|section| {
+            if *section == id {
+              !shown
+            } else {
+              !self.home_section_shown(section)
+            }
+          })
+          .map(str::to_string)
+          .collect();
+        self.settings.home_wave = hidden.len() < WAVE_SECTIONS.len();
+        self.settings.home_hidden = if self.settings.home_wave {
+          hidden
+        } else {
+          Vec::new()
+        };
+      }
+    }
+    let mut effects = self.save_settings();
+    if self.ui.home.started {
+      effects.extend(self.home_loads());
+    }
+    effects
   }
 }
 
@@ -1786,6 +1387,7 @@ pub const fn default_sidebar() -> [&'static str; 5] {
 mod tests {
   use super::*;
   use crate::i18n::{I18n, UI_KEYS};
+  use crate::prefs_visual::VisualMessage;
   use crate::settings::NativeSettings;
   use crate::window::PersistedWindowState;
 
@@ -1820,41 +1422,20 @@ mod tests {
       .any(|effect| matches!(effect, Effect::SaveSettings(_)))
   }
 
-  const ALL_BOOLS: [BoolKey; 34] = [
+  const ALL_BOOLS: [BoolKey; 13] = [
     BoolKey::TrayOnClose,
     BoolKey::MediaSession,
     BoolKey::DiscordRpc,
-    BoolKey::DiscordCover,
     BoolKey::DiscordPaused,
-    BoolKey::DiscordAlbum,
     BoolKey::UpdateCheck,
     BoolKey::ReleaseCheck,
     BoolKey::WallpaperSync,
-    BoolKey::SmoothPresets,
-    BoolKey::PersistSound,
-    BoolKey::CompactEngine,
-    BoolKey::HideEngine,
-    BoolKey::PlayBtnBg,
     BoolKey::ShowExplicit,
-    BoolKey::IntensityBg,
-    BoolKey::HighlightButtons,
-    BoolKey::SearchAlbums,
-    BoolKey::ClassicRows,
-    BoolKey::ShowLocal,
-    BoolKey::ShowAlbums,
-    BoolKey::HideTitlebar,
     BoolKey::PerfMode,
     BoolKey::ReduceMotion,
-    BoolKey::HomeWave,
-    BoolKey::HomeRecent,
-    BoolKey::HomeArtists,
-    BoolKey::ShowYtPlatform,
-    BoolKey::SearchArtists,
-    BoolKey::LikeAlbumTracks,
     BoolKey::Autoplay,
     BoolKey::Discovery,
     BoolKey::Normalize,
-    BoolKey::Translation,
   ];
 
   #[test]
@@ -1875,10 +1456,9 @@ mod tests {
       let next = !app.bool_pref(key);
       let effects = send(&mut app, SettingsMessage::SetBool(key, next));
       assert!(
-        effects.iter().any(|effect| matches!(
-          effect,
-          Effect::SaveSettings(_) | Effect::ScheduleSave(_) | Effect::SetTranslation(_)
-        )),
+        effects
+          .iter()
+          .any(|effect| matches!(effect, Effect::SaveSettings(_) | Effect::ScheduleSave(_))),
         "{key:?}: {effects:?}"
       );
     }
@@ -1956,33 +1536,40 @@ mod tests {
   }
 
   #[test]
-  fn the_translation_box_writes_the_core_config_and_loads_the_language() {
-    let mut app = app();
-    app.settings.ui_lang = "fr".to_string();
-    let effects = send(
-      &mut app,
-      SettingsMessage::SetBool(BoolKey::Translation, true),
-    );
-    assert_eq!(
-      effects,
-      [
-        Effect::SetTranslation(true),
-        Effect::LoadLanguage("fr".to_string())
-      ]
-    );
-    let effects = send(
-      &mut app,
-      SettingsMessage::SetBool(BoolKey::Translation, false),
-    );
-    assert_eq!(effects, [Effect::SetTranslation(false)]);
+  fn both_translation_choices_say_what_leaves_before_the_click() {
+    for hint in [LANGUAGE_HINT, LYRICS_TRANSLATION_HINT] {
+      assert!(hint.contains("Google") && hint.contains("DeepL"), "{hint}");
+    }
+    let hint_of = |label: &str| {
+      ENTRIES
+        .iter()
+        .find(|entry| entry.label == label)
+        .map(|entry| entry.hint)
+    };
+    assert_eq!(hint_of("Interface language"), Some(LANGUAGE_HINT));
+    assert_eq!(hint_of("Lyrics translation"), Some(LYRICS_TRANSLATION_HINT));
   }
 
   #[test]
-  fn translation_is_off_by_default_and_explains_what_is_sent() {
-    assert!(!app().bool_pref(BoolKey::Translation));
-    assert!(TRANSLATION_HINT.contains("Google"));
-    assert!(TRANSLATION_HINT.contains("DeepL"));
-    assert!(TRANSLATION_HINT.contains("lyrics"));
+  fn the_lyrics_page_keeps_what_one_chooses() {
+    assert_eq!(
+      labels(Category::Lyrics),
+      [
+        "Online lyrics lookup",
+        "Lyrics animation",
+        "Mini lyrics window",
+        "Mini lyrics always on top",
+        "Karaoke word highlighting",
+        "Lyrics translation",
+      ]
+    );
+    for (query, label) in [
+      ("translation language", "Lyrics translation"),
+      ("traduction", "Lyrics translation"),
+      ("traduction", "Interface language"),
+    ] {
+      assert!(found(query).contains(&label), "{query}: {:?}", found(query));
+    }
   }
 
   #[test]
@@ -2002,6 +1589,230 @@ mod tests {
     assert!((app.scale_factor() - 1.0).abs() < f32::EPSILON);
     send(&mut app, SettingsMessage::SetInt(IntKey::UiScale, 126));
     assert!((app.scale_factor() - 1.2).abs() < 1e-5);
+  }
+
+  /// The first entry whose words contain `query`, in English.
+  fn found(query: &str) -> Vec<&'static str> {
+    matching(query, |label| label.to_string())
+      .iter()
+      .map(|entry| entry.label)
+      .collect()
+  }
+
+  #[test]
+  fn playback_absorbs_the_tracks_page() {
+    assert_eq!(
+      labels(Category::Playback),
+      [
+        "Song quality",
+        "Autoplay similar tracks",
+        "Crossfade",
+        "Volume normalization",
+        "Audio settings",
+        "Show explicit tag [E] on tracks",
+        "Blocked artists & tracks",
+      ]
+    );
+    assert_eq!(Category::parse("tracks"), Category::Playback);
+  }
+
+  #[test]
+  fn a_merged_setting_is_found_by_its_former_words() {
+    for (query, label) in [
+      ("albums tab", "Customize sidebar & home layout"),
+      ("my files", "Customize sidebar & home layout"),
+      ("tracks", "Blocked artists & tracks"),
+      ("equalizer", "Audio settings"),
+      ("préréglage", "Audio settings"),
+    ] {
+      assert!(found(query).contains(&label), "{query}: {:?}", found(query));
+    }
+  }
+
+  #[test]
+  fn every_search_word_belongs_to_an_entry() {
+    for (label, _) in KEYWORDS {
+      assert!(ENTRIES.iter().any(|entry| entry.label == *label), "{label}");
+    }
+  }
+
+  #[test]
+  fn integrations_keeps_one_import_row() {
+    assert_eq!(
+      labels(Category::Integrations),
+      [
+        "Discord RPC",
+        "Discord status",
+        "Show when paused",
+        "Last.fm Scrobbling",
+        "Release notifications",
+        "YouTube Account",
+        "Import",
+      ]
+    );
+    for query in [
+      "spotify",
+      "youtube music",
+      "soundcloud",
+      "deezer",
+      "apple",
+      "yandex",
+    ] {
+      assert!(
+        found(query).contains(&"Import"),
+        "{query}: {:?}",
+        found(query)
+      );
+    }
+  }
+
+  #[test]
+  fn the_playlist_file_buttons_share_one_row() {
+    for query in ["export", "import playlists", "exporter"] {
+      assert!(
+        found(query).contains(&"Playlists (JSON)"),
+        "{query}: {:?}",
+        found(query)
+      );
+    }
+  }
+
+  #[test]
+  fn appearance_gathers_the_interface_theme_banners_home_and_theme_pages() {
+    assert_eq!(
+      labels(Category::Appearance),
+      [
+        "Interface language",
+        "Interface font",
+        "UI scale",
+        "Visualizer",
+        "Performance mode",
+        "Reduce motion",
+        "Minimize to tray on close",
+        "Compact window",
+        "Customize sidebar & home layout",
+        "Theme mode",
+        "Sync Windows wallpaper",
+        "Palette style",
+        "Accent color",
+        "Intensity",
+        "Brightness",
+        "Enable banners",
+        "Background image",
+        "Background blur",
+        "Native themes",
+      ]
+    );
+    for former in ["interface", "theme", "banners", "home", "custom-themes"] {
+      assert_eq!(Category::parse(former), Category::Appearance, "{former}");
+    }
+    assert_eq!(Category::ALL.len(), 9);
+    assert_eq!(ENTRIES.len(), 60);
+  }
+
+  #[test]
+  fn the_words_of_the_appearance_settings_lead_to_their_row() {
+    for (query, label) in [
+      ("bar visualizer position", "Visualizer"),
+      ("barre", "Visualizer"),
+      ("home", "Customize sidebar & home layout"),
+      ("accueil", "Customize sidebar & home layout"),
+      ("my wave", "Customize sidebar & home layout"),
+      ("immersive", "Theme mode"),
+      ("banner", "Enable banners"),
+      ("wallpaper", "Sync Windows wallpaper"),
+      ("background", "Background image"),
+      ("custom themes", "Native themes"),
+    ] {
+      assert!(found(query).contains(&label), "{query}: {:?}", found(query));
+    }
+    for query in ["titlebar", "title bar", "mesh", "engine", "hue"] {
+      assert_eq!(found(query), Vec::<&str>::new(), "{query}");
+    }
+  }
+
+  #[test]
+  fn the_visualizer_is_off_small_or_wide() {
+    let mut app = app();
+    let choose = |app: &mut App, value: &str| {
+      send(
+        app,
+        SettingsMessage::Visual(VisualMessage::Choice(VisualChoice::BarViz, value.into())),
+      )
+    };
+    assert_eq!(app.visual_choice(VisualChoice::BarViz), "off");
+    for value in ["small", "wide", "off"] {
+      assert!(saved(&choose(&mut app, value)));
+      assert_eq!(app.visual_choice(VisualChoice::BarViz), value);
+    }
+  }
+
+  #[test]
+  fn each_home_section_has_its_own_switch() {
+    let mut app = app();
+    for id in DEFAULT_HOME_ORDER {
+      assert!(saved(&show(&mut app, id, false)));
+      let left: Vec<&str> = DEFAULT_HOME_ORDER
+        .into_iter()
+        .filter(|other| *other != id)
+        .collect();
+      assert_eq!(app.home_sections(), left, "{id}");
+      show(&mut app, id, true);
+      assert_eq!(app.home_sections(), DEFAULT_HOME_ORDER, "{id}");
+    }
+  }
+
+  #[test]
+  fn my_wave_goes_off_with_its_last_section_and_comes_back_with_one() {
+    let mut app = app();
+    show(&mut app, FOR_YOU, false);
+    show(&mut app, TRENDING, false);
+    assert!(app.settings.home_wave);
+    assert_eq!(app.settings.home_hidden, [FOR_YOU, TRENDING]);
+    show(&mut app, SONG_MIXES, false);
+    assert!(!app.settings.home_wave && app.settings.home_hidden.is_empty());
+    // A profile with `My Wave` off, from Riff or from an older version, starts here.
+    show(&mut app, TRENDING, true);
+    assert!(app.settings.home_wave);
+    assert_eq!(
+      app.home_sections(),
+      ["sp-quick-sec", TRENDING, "sp-artists-sec"]
+    );
+  }
+
+  #[test]
+  fn a_hidden_section_asks_for_nothing() {
+    let asked = |hidden: &str| {
+      let mut app = app();
+      app.data.favorites = (0..12)
+        .map(|n| crate::user_data::Track {
+          id: Some(format!("abcdefghi{n:02}")),
+          title: Some(format!("t{n}")),
+          artist: Some(format!("a{n}")),
+          ..crate::user_data::Track::default()
+        })
+        .collect();
+      show(&mut app, hidden, false);
+      let effects = format!("{:?}", app.start_home());
+      (
+        effects.contains("/api/vibe"),
+        effects.contains("/api/trending"),
+        app.ui.home.songs_busy,
+      )
+    };
+    assert_eq!(asked("sp-quick-sec"), (true, true, true));
+    assert_eq!(asked(FOR_YOU), (false, true, true));
+    assert_eq!(asked(TRENDING), (true, false, true));
+    assert_eq!(asked(SONG_MIXES), (true, true, false));
+  }
+
+  #[test]
+  fn another_page_and_a_search_start_at_the_top() {
+    let mut app = app();
+    let opened = send(&mut app, SettingsMessage::OpenCategory(Category::Playback));
+    assert!(opened.contains(&Effect::SettingsTop));
+    let searched = send(&mut app, SettingsMessage::Search("cross".to_string()));
+    assert_eq!(searched, [Effect::SettingsTop]);
   }
 
   #[test]
@@ -2033,26 +1844,8 @@ mod tests {
   }
 
   #[test]
-  fn the_mesh_switch_sits_under_theme_right_before_the_mesh_brightness() {
-    let labels: Vec<&str> = in_category(Category::Theme)
-      .map(|entry| entry.label)
-      .collect();
-    let brightness = labels.iter().position(|l| *l == "Brightness").unwrap();
-    let switch = labels
-      .iter()
-      .position(|l| *l == "Background mesh gradient")
-      .expect("sous Theme");
-    assert!(switch > brightness, "after Brightness");
-    assert_eq!(labels[switch + 1], "Mesh gradient brightness");
-    assert!(
-      in_category(Category::Advanced).all(|entry| entry.label != "Background mesh gradient"),
-      "plus sous Advanced"
-    );
-  }
-
-  #[test]
   fn sync_windows_wallpaper_sits_right_below_theme_mode() {
-    let labels: Vec<&str> = in_category(Category::Theme)
+    let labels: Vec<&str> = in_category(Category::Appearance)
       .map(|entry| entry.label)
       .collect();
     let mode_idx = labels.iter().position(|l| *l == "Theme mode").unwrap();
@@ -2187,29 +1980,13 @@ mod tests {
   }
 
   #[test]
-  fn the_discord_rows_are_grouped_at_the_top_of_integrations() {
-    let labels: Vec<&str> = in_category(Category::Integrations)
-      .map(|entry| entry.label)
-      .collect();
-    assert_eq!(
-      labels[..8],
-      [
-        "Discord RPC",
-        "Last.fm Scrobbling",
-        "Discord status",
-        "Discord time",
-        "Discord cover",
-        "Show when paused",
-        "Album on cover hover",
-        "Release notifications"
-      ]
-    );
-    assert!(in_category(Category::Advanced).all(|entry| !entry.label.contains("Discord")));
-    assert!(
-      ENTRIES
-        .iter()
-        .all(|entry| entry.label != "Show artist in Discord status")
-    );
+  fn a_row_unfolds_and_folds_again() {
+    let mut app = app();
+    assert_eq!(app.ui.prefs.unfolded, None);
+    send(&mut app, SettingsMessage::Unfold(Panel::Import));
+    assert_eq!(app.ui.prefs.unfolded, Some(Panel::Import));
+    send(&mut app, SettingsMessage::Unfold(Panel::Import));
+    assert_eq!(app.ui.prefs.unfolded, None);
   }
 
   #[test]
@@ -2224,10 +2001,6 @@ mod tests {
       keys(DISCORD_STATUSES),
       DiscordStatus::ALL.map(|status| status.key().to_string())
     );
-    assert_eq!(
-      keys(DISCORD_TIMES),
-      DiscordTime::ALL.map(|time| time.key().to_string())
-    );
     let mut app = app();
     for (key, _) in DISCORD_STATUSES {
       let effects = send(
@@ -2237,19 +2010,10 @@ mod tests {
       assert!(saved(&effects));
       assert_eq!(app.text_pref(TextKey::DiscordStatus), *key);
     }
-    for (key, _) in DISCORD_TIMES {
-      send(
-        &mut app,
-        SettingsMessage::SetText(TextKey::DiscordTime, (*key).to_string()),
-      );
-      assert_eq!(app.text_pref(TextKey::DiscordTime), *key);
-    }
-    let effects = send(
-      &mut app,
-      SettingsMessage::SetText(TextKey::DiscordTime, "oops".to_string()),
-    );
-    assert!(effects.is_empty());
-    assert_eq!(app.settings.discord_time, DiscordTime::Hidden);
+  }
+
+  fn show(app: &mut App, id: &str, shown: bool) -> Vec<Effect> {
+    send(app, SettingsMessage::HomeSection(id.to_string(), shown))
   }
 
   /// Labels of a category, in page order.
@@ -2268,13 +2032,6 @@ mod tests {
   }
 
   #[test]
-  fn the_translation_switch_lives_in_interface_because_it_also_translates_the_interface() {
-    assert!(labels(Category::Interface).contains(&"Translation"));
-    assert!(!labels(Category::Lyrics).contains(&"Translation"));
-    assert!(LYRICS_TRANSLATION_HINT.contains("Translation switch in Interface"));
-  }
-
-  #[test]
   fn shortcuts_and_account_files_are_listed_once() {
     let count = |label: &str| ENTRIES.iter().filter(|entry| entry.label == label).count();
     assert_eq!(count("Global shortcuts"), 1);
@@ -2289,41 +2046,21 @@ mod tests {
   }
 
   #[test]
-  fn the_motion_rows_sit_together_in_interface() {
-    assert_followed_by(
-      Category::Interface,
-      "Visualizer sensitivity",
-      "Performance mode",
-    );
-    assert_followed_by(Category::Interface, "Performance mode", "Reduce motion");
+  fn the_motion_rows_sit_together_in_appearance() {
+    assert_followed_by(Category::Appearance, "Visualizer", "Performance mode");
+    assert_followed_by(Category::Appearance, "Performance mode", "Reduce motion");
   }
 
   #[test]
   fn each_setting_lives_in_the_category_of_its_feature() {
-    let home = labels(Category::Home);
-    assert_eq!(
-      home,
-      [
-        "Home layout",
-        "My Wave recommendations",
-        "Jump back in",
-        "Favorite artists"
-      ]
-    );
     let playback = labels(Category::Playback);
-    for label in [
-      "Song quality",
-      "Autoplay similar tracks",
-      "Discovery mode",
-      "Crossfade",
-    ] {
+    for label in ["Song quality", "Autoplay similar tracks", "Crossfade"] {
       assert!(playback.contains(&label), "{label}");
     }
     let lyrics = labels(Category::Lyrics);
     for label in [
       "Online lyrics lookup",
       "Karaoke word highlighting",
-      "Auto-scroll synced lyrics",
       "Lyrics translation",
     ] {
       assert!(lyrics.contains(&label), "{label}");
@@ -2339,45 +2076,24 @@ mod tests {
         "Update yt-dlp automatically",
         "Legacy media key capture (Windows)",
         "Global shortcuts",
-        "Allow multiple instances",
-        "Create desktop & app menu shortcut",
-        "Jam relay URL",
-        "Jam rendezvous URL",
+        "Jam servers",
       ]
     );
-  }
-
-  #[test]
-  fn a_switch_sits_right_above_what_it_conditions() {
-    assert_followed_by(Category::Home, "Home layout", "My Wave recommendations");
-    assert_followed_by(Category::Interface, "Interface language", "Translation");
-    assert_followed_by(
-      Category::Lyrics,
-      "Karaoke word highlighting",
-      "Word-by-word source",
-    );
-    assert_followed_by(
-      Category::Interface,
-      "Hide engine buttons",
-      "Compact engine buttons",
-    );
-    assert_followed_by(
-      Category::Theme,
-      "Mesh gradient brightness",
-      "Mesh follows theme intensity",
-    );
+    for query in ["relay", "rendezvous", "relais"] {
+      assert_eq!(found(query), ["Jam servers"], "{query}");
+    }
   }
 
   #[test]
   fn a_category_has_at_least_three_settings_or_is_a_fixed_page() {
-    for category in [Category::Home, Category::Playback, Category::Lyrics] {
+    for category in [Category::Playback, Category::Lyrics] {
       assert!(labels(category).len() >= 3, "{category:?}");
     }
   }
 
   #[test]
   fn the_interface_font_is_chosen_from_interface_and_waits_for_a_restart() {
-    let entry = in_category(Category::Interface)
+    let entry = in_category(Category::Appearance)
       .find(|entry| entry.label == "Interface font")
       .expect("font row");
     assert_eq!(entry.hint, "Restart Riff to apply");
@@ -2446,15 +2162,15 @@ mod tests {
 
   #[test]
   fn an_unknown_category_opens_the_first_one() {
-    assert_eq!(Category::parse("rose"), Category::Interface);
-    assert_eq!(Category::parse("custom-themes"), Category::CustomThemes);
+    assert_eq!(Category::parse("rose"), Category::Appearance);
+    assert_eq!(Category::parse("plugins"), Category::Plugins);
   }
 
   #[test]
   fn opening_a_category_is_remembered() {
     let mut app = app();
-    let effects = send(&mut app, SettingsMessage::OpenCategory(Category::Theme));
-    assert_eq!(app.settings.settings_cat, "theme");
+    let effects = send(&mut app, SettingsMessage::OpenCategory(Category::Playback));
+    assert_eq!(app.settings.settings_cat, "playback");
     assert!(saved(&effects));
   }
 
@@ -2471,16 +2187,6 @@ mod tests {
   }
 
   #[test]
-  fn configure_opens_and_closes_the_mesh_panel() {
-    let mut app = app();
-    assert!(!app.ui.prefs.mesh_open);
-    send(&mut app, SettingsMessage::MeshToggle);
-    assert!(app.ui.prefs.mesh_open);
-    send(&mut app, SettingsMessage::MeshToggle);
-    assert!(!app.ui.prefs.mesh_open);
-  }
-
-  #[test]
   fn a_valid_accent_applies_and_an_invalid_one_waits() {
     let mut app = app();
     let before = app.settings.theme_accent.clone();
@@ -2491,19 +2197,6 @@ mod tests {
       SettingsMessage::AccentInput("#5247d1".to_string())
     )));
     assert_eq!(app.settings.theme_accent, "#5247D1");
-  }
-
-  #[test]
-  fn the_hue_slider_moves_the_accent() {
-    let mut app = app();
-    let before = app.settings.theme_accent.clone();
-    send(&mut app, SettingsMessage::SetInt(IntKey::Hue, 300));
-    assert_ne!(app.settings.theme_accent, before);
-    assert!(
-      (app.int_pref(IntKey::Hue) - 300).abs() <= 3,
-      "{}",
-      app.int_pref(IntKey::Hue)
-    );
   }
 
   #[test]
@@ -2572,35 +2265,12 @@ mod tests {
   fn a_section_can_be_turned_off() {
     let mut app = app();
     assert_eq!(app.home_sections().len(), 5);
-    send(
-      &mut app,
-      SettingsMessage::SetBool(BoolKey::HomeRecent, false),
-    );
-    assert!(!app.home_sections().contains(&"sp-quick-sec"));
-    send(
-      &mut app,
-      SettingsMessage::SetBool(BoolKey::HomeArtists, false),
-    );
-    assert!(!app.home_sections().contains(&"sp-artists-sec"));
-    send(&mut app, SettingsMessage::SetBool(BoolKey::HomeWave, false));
-    assert!(!app.home_sections().contains(&"sp-made-sec"));
-  }
-
-  #[test]
-  fn daily_mixes_need_the_sections_layout_and_my_wave() {
-    let mut app = app();
-    assert!(app.wants_daily_mixes());
-    send(
-      &mut app,
-      SettingsMessage::SetText(TextKey::HomeLayout, "riff".to_string()),
-    );
-    assert!(!app.wants_daily_mixes());
-    send(
-      &mut app,
-      SettingsMessage::SetText(TextKey::HomeLayout, "spotify".to_string()),
-    );
-    send(&mut app, SettingsMessage::SetBool(BoolKey::HomeWave, false));
-    assert!(!app.wants_daily_mixes());
+    show(&mut app, "sp-quick-sec", false);
+    assert!(!app.settings.home_recent);
+    show(&mut app, "sp-artists-sec", false);
+    assert!(!app.settings.home_artists);
+    app.settings.home_wave = false;
+    assert!(app.home_sections().is_empty());
   }
 
   #[test]

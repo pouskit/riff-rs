@@ -7,8 +7,8 @@ use crate::screens::Screen;
 use crate::theme::icons;
 use crate::ui::{ListCommand, ListId, ListRef, ReplyTag, UiMessage};
 use crate::update::{
-  RADIO_ID, album_payload, album_tracks_request, artist_tracks, now_ms, songs_request,
-  toast_effect, toast_effect_kind,
+  RADIO_ID, album_payload, album_tracks_request, artist_tracks, songs_request, toast_effect,
+  toast_effect_kind,
 };
 use crate::user_data::{AlbumKind, SavedAlbum, Track};
 use crate::widgets::menu::{Menu, MenuItem};
@@ -58,11 +58,8 @@ impl App {
     let mut effects = Vec::new();
     match (&list, command) {
       (ListRef::Album(album), ListCommand::Save) => {
-        let liked = self.data.toggle_saved_album(album) && self.data.like_album_tracks;
-        effects.push(self.data_changed());
-        if !liked {
-          return effects;
-        }
+        self.data.toggle_saved_album(album);
+        return vec![self.data_changed()];
       }
       (_, ListCommand::Save) => return effects,
       (ListRef::Playlist(_) | ListRef::Liked, ListCommand::Export) => {
@@ -192,20 +189,8 @@ impl App {
     command: ListCommand,
     mut tracks: Vec<Track>,
   ) -> Vec<Effect> {
-    match command {
-      ListCommand::Save => {
-        let ListRef::Album(album) = list else {
-          return Vec::new();
-        };
-        // Removed again before the tracks came: nothing to like.
-        if !self.data.is_album_saved(album) {
-          return Vec::new();
-        }
-        self.data.add_favorites(&tracks, now_ms());
-        return vec![self.data_changed()];
-      }
-      ListCommand::Export => return self.export_list(list, &tracks),
-      _ => {}
+    if command == ListCommand::Export {
+      return self.export_list(list, &tracks);
     }
     if tracks.is_empty() {
       return vec![toast_effect("No tracks to show")];
@@ -346,7 +331,6 @@ impl App {
       item("Start radio", icons::RADIO, ListCommand::Radio),
     ];
     if let ListRef::Album(album) = &list
-      && self.settings.show_albums
       && !is_mix(album)
     {
       let saved = self.data.is_album_saved(album);

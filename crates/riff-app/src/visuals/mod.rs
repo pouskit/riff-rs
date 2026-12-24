@@ -3,7 +3,6 @@
 pub mod blur;
 pub mod canvas;
 pub mod immersive;
-pub mod mesh;
 pub mod orbs;
 pub mod playbar;
 pub mod settings;

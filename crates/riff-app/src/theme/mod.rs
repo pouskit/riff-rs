@@ -30,8 +30,6 @@ fn style_of(settings: &NativeSettings) -> scheme::ThemeStyle {
     brightness: settings.theme_brightness.min(100),
     intensity: settings.theme_intensity.min(100),
     palette: scheme::PaletteStyle::parse(&settings.palette_style),
-    intensity_bg: settings.intensity_bg,
-    highlight_buttons: settings.highlight_buttons,
   }
 }
 
@@ -46,17 +44,7 @@ pub struct ActiveTheme {
 
 impl ActiveTheme {
   fn new(source: ThemeSource, name: String, scheme: Scheme, dark: bool) -> Self {
-    Self::with_highlight(source, name, scheme, dark, true)
-  }
-
-  fn with_highlight(
-    source: ThemeSource,
-    name: String,
-    scheme: Scheme,
-    dark: bool,
-    highlight: bool,
-  ) -> Self {
-    let theme = scheme::to_iced_theme_with(name, &scheme, dark, highlight);
+    let theme = scheme::to_iced_theme(name, &scheme, dark);
     Self {
       source,
       scheme,
@@ -74,12 +62,11 @@ impl ActiveTheme {
       .parse()
       .unwrap_or(scheme::DEFAULT_SOURCE);
     let style = style_of(settings);
-    Self::with_highlight(
+    Self::new(
       ThemeSource::Accent,
       "Riff".to_string(),
       scheme::styled(accent, dark, style),
       dark,
-      style.highlight_buttons,
     )
   }
 
@@ -87,12 +74,11 @@ impl ActiveTheme {
   #[must_use]
   pub fn from_cover(source: Rgb, settings: &NativeSettings) -> Self {
     let style = style_of(settings);
-    Self::with_highlight(
+    Self::new(
       ThemeSource::Cover(source),
       "Pochette".to_string(),
       scheme::styled(source, true, style),
       true,
-      style.highlight_buttons,
     )
   }
 

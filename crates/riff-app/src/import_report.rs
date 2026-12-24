@@ -2,7 +2,7 @@
 //!
 //! Pure logic: nothing is written here (no native file, no vault). The report only contains key names.
 
-use crate::settings::{DiscordStatus, DiscordTime, LegacyStorage, NativeSettings, UI_SCALE_RANGE};
+use crate::settings::{DiscordStatus, LegacyStorage, NativeSettings, UI_SCALE_RANGE};
 use crate::user_data::UserData;
 use material_colors::color::Rgb;
 use riff_core::secrets::SecretName;
@@ -97,10 +97,6 @@ pub const NOT_PORTED: &[(&str, &str)] = &[
     "Visual effects are forced off in Riff and absent from the product",
   ),
   ("riff_ctx_tip_v2", "Tip counter of the web interface"),
-  (
-    "riff_gradient_tight",
-    "Old name of the gradient tightness, read only when the new key is absent",
-  ),
   ("riff_queue_panel_open", "Cleared by Riff at every launch"),
   (
     "riff_artist_meta_cache",
@@ -151,6 +147,58 @@ const DROPPED: &[&str] = &[
   "riff_keyboard_shortcuts",
 ];
 
+/// Keys of settings this version no longer has, their value being fixed: ignored, neither kept nor reported.
+const RETIRED: &[&str] = &[
+  "riff_adv_albums",
+  "riff_adv_cover_bg",
+  "riff_adv_hide_titlebar",
+  "riff_adv_intensity_bg",
+  "riff_adv_lyrics_autoscroll",
+  "riff_adv_mesh_follow_intensity",
+  "riff_adv_mesh_gradient",
+  "riff_adv_track_banners",
+  "riff_banner_blur",
+  "riff_banner_fade",
+  "riff_banner_fit",
+  "riff_banner_media",
+  "riff_banner_opacity",
+  "riff_bar_viz_opacity",
+  "riff_bg_opacity",
+  "riff_classic_track_rows",
+  "riff_compact_engine_btns",
+  "riff_cover_bg_brightness",
+  "riff_gradient_tight",
+  "riff_hide_engine_btns",
+  "riff_highlight_buttons",
+  "riff_home_layout",
+  "riff_like_album_tracks",
+  "riff_lyrics_gradient_tightness",
+  "riff_lyrics_speed",
+  "riff_lyrics_word_style",
+  "riff_m3_cover",
+  "riff_mesh_brightness",
+  "riff_mesh_cfg",
+  "riff_persist_sound_settings",
+  "riff_play_btn_bg",
+  "riff_rs_discord_album",
+  "riff_rs_discord_cover",
+  "riff_rs_discord_time",
+  "riff_search_artists",
+  "riff_search_pos",
+  "riff_show_albums",
+  "riff_show_local",
+  "riff_show_yt_platform",
+  "riff_smooth_presets",
+  "riff_tr_auto",
+  "riff_tvk_bg_blur",
+  "riff_tvk_visualizer_lyrics",
+  "riff_tvk_visualizer_opacity",
+  "riff_viz_connected",
+  "riff_viz_sens",
+  "riff_viz_smooth",
+  "riff_word_source",
+];
+
 /// Keys whose value is JSON stored in a string: unreadable = invalid value.
 const JSON_KEYS: &[&str] = &[
   "devsize_favorites",
@@ -195,7 +243,7 @@ fn is_cache(key: &str) -> bool {
 }
 
 fn is_dropped(key: &str) -> bool {
-  DROPPED.contains(&key) || is_cache(key)
+  DROPPED.contains(&key) || RETIRED.contains(&key) || is_cache(key)
 }
 
 /// Why a key has no native equivalent.
@@ -300,10 +348,8 @@ fn is_invalid(key: &str, value: &Value) -> bool {
       .trim()
       .parse::<u32>()
       .is_ok_and(|v| (UI_SCALE_RANGE.0..=UI_SCALE_RANGE.1).contains(&v)),
-    "riff_home_layout" => !matches!(text, "spotify" | "riff"),
     "riff_platform" => !matches!(text, "ytmusic" | "soundcloud"),
     "riff_rs_discord_status" => DiscordStatus::parse(text).is_none(),
-    "riff_rs_discord_time" => DiscordTime::parse(text).is_none(),
     "riff_volume" => !text.trim().parse::<f32>().is_ok_and(f32::is_finite),
     "riff_user_nickname" => text.trim().is_empty(),
     _ => false,
@@ -361,7 +407,7 @@ impl ImportReport {
     let keys: BTreeSet<&String> = view.entries().keys().collect();
     for key in keys {
       let key = key.as_str();
-      if is_secret(key) {
+      if is_secret(key) || RETIRED.contains(&key) {
         continue;
       }
       if read.contains(key) {
@@ -627,12 +673,81 @@ mod tests {
   }
 
   #[test]
+  fn retired_settings_are_ignored_without_a_word() {
+    const KEYS: &[&str] = &[
+      "riff_classic_track_rows",
+      "riff_show_local",
+      "riff_show_albums",
+      "riff_adv_albums",
+      "riff_search_artists",
+      "riff_like_album_tracks",
+      "riff_persist_sound_settings",
+      "riff_smooth_presets",
+      "riff_word_source",
+      "riff_adv_lyrics_autoscroll",
+      "riff_lyrics_speed",
+      "riff_lyrics_word_style",
+      "riff_lyrics_gradient_tightness",
+      "riff_gradient_tight",
+      "riff_tr_auto",
+      "riff_tvk_visualizer_lyrics",
+      "riff_tvk_visualizer_opacity",
+      "riff_tvk_bg_blur",
+      "riff_rs_discord_time",
+      "riff_rs_discord_cover",
+      "riff_rs_discord_album",
+      "riff_compact_engine_btns",
+      "riff_hide_engine_btns",
+      "riff_play_btn_bg",
+      "riff_adv_hide_titlebar",
+      "riff_search_pos",
+      "riff_show_yt_platform",
+      "riff_adv_intensity_bg",
+      "riff_highlight_buttons",
+      "riff_home_layout",
+      "riff_adv_mesh_gradient",
+      "riff_mesh_brightness",
+      "riff_adv_mesh_follow_intensity",
+      "riff_mesh_cfg",
+      "riff_adv_track_banners",
+      "riff_banner_media",
+      "riff_banner_fit",
+      "riff_banner_blur",
+      "riff_banner_opacity",
+      "riff_banner_fade",
+      "riff_bg_opacity",
+      "riff_adv_cover_bg",
+      "riff_cover_bg_brightness",
+      "riff_m3_cover",
+      "riff_bar_viz_opacity",
+      "riff_viz_sens",
+      "riff_viz_smooth",
+      "riff_viz_connected",
+    ];
+    let entries: Map<String, Value> = KEYS
+      .iter()
+      .map(|key| ((*key).to_string(), Value::String("garbage".to_string())))
+      .collect();
+    let storage = LegacyStorage::from_entries(&entries);
+    let report = ImportReport::new(&storage);
+    assert_eq!(report, ImportReport::default());
+    assert_eq!(ImportOffer::count(&storage).settings, 0);
+    let settings = NativeSettings::imported_from(&storage);
+    assert!(settings.legacy.is_empty(), "{:?}", settings.legacy);
+    let mut exported = settings.to_legacy_entries();
+    exported.extend(UserData::imported_from(&storage, 0).to_legacy_entries());
+    for key in KEYS {
+      assert!(!exported.contains_key(*key), "{key}");
+    }
+  }
+
+  #[test]
   fn an_unknown_discord_mode_is_reported_invalid() {
     let report = ImportReport::new(&storage_of(
-      r#"{ "riff_rs_discord_status": "track", "riff_rs_discord_time": "remaining" }"#,
+      r#"{ "riff_rs_discord_status": "track", "riff_volume": "loud" }"#,
     ));
     assert_eq!(report.imported, ["riff_rs_discord_status"]);
-    assert_eq!(report.invalid, ["riff_rs_discord_time"]);
+    assert_eq!(report.invalid, ["riff_volume"]);
     let report = ImportReport::new(&storage_of(r#"{ "riff_rs_discord_status": "album" }"#));
     assert_eq!(report.invalid, ["riff_rs_discord_status"]);
   }

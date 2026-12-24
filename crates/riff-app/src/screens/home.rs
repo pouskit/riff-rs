@@ -1,5 +1,5 @@
-//! Home `#view-discover` of Riff 44.1.1, "spotify" layout (`riff_home_layout`, default of a
-//! fresh Riff): "For you", "Home" and "Trending now", then the favorite artists
+//! Home `#view-discover` of Riff 44.1.1, "spotify" layout, the default of a
+//! fresh Riff: "For you", "Home" and "Trending now", then the favorite artists
 //! (`index.html:549-617`, `styles.css:9281-9420`, `app.js:24907-25600`). The dimensions are in
 //! pixels CSS convertis par [`tokens::css`] ; voir [`tokens::home`].
 //!
@@ -12,7 +12,7 @@ use super::window_frame::overlay;
 use crate::app::{App, Message};
 use crate::i18n::I18n;
 use crate::images::{ImageKey, SIZE_CARD, SIZE_ROW};
-use crate::prefs::{BoolKey, SettingsMessage};
+use crate::prefs::{BoolKey, FOR_YOU, SONG_MIXES, SettingsMessage, TRENDING};
 use crate::song_mixes::SONG_MIX_MIN;
 use crate::theme::tokens::home as metrics;
 use crate::theme::{fonts, icons, tokens};
@@ -150,7 +150,7 @@ fn shown_songs(app: &App) -> &[Track] {
 
 /// Covers of the "Song mixes" thumbnails, shown small: decoded at row size, not card size.
 pub fn song_cover_urls(app: &App, out: &mut Vec<String>) {
-  if app.home_sections().contains(&"sp-songs-sec") {
+  if app.home_section_shown(SONG_MIXES) {
     out.extend(shown_songs(app).iter().filter_map(Track::thumb_url));
   }
 }
@@ -158,14 +158,16 @@ pub fn song_cover_urls(app: &App, out: &mut Vec<String>) {
 /// Pochettes de l'accueil.
 pub fn cover_urls(app: &App, out: &mut Vec<String>) {
   let home = &app.ui.home;
+  let made = app.home_section_shown(FOR_YOU);
   out.extend(
     home
       .wave
       .iter()
       .take(CANDIDATE_TRACKS)
+      .filter(|_| made)
       .find_map(Track::thumb_url),
   );
-  if let Some(mixes) = &app.data.daily_mixes {
+  if let Some(mixes) = app.data.daily_mixes.as_ref().filter(|_| made) {
     for mix in &mixes.mixes {
       match mix_card_cover(mix) {
         Cover::Grid(urls) => out.extend(urls),
@@ -189,7 +191,9 @@ pub fn cover_urls(app: &App, out: &mut Vec<String>) {
       .take(QUICK_TILES)
       .filter_map(super::common::playlist_cover_url),
   );
-  out.extend(home.trending.iter().filter_map(Track::thumb_url));
+  if app.home_section_shown(TRENDING) {
+    out.extend(home.trending.iter().filter_map(Track::thumb_url));
+  }
   out.extend(
     app
       .data

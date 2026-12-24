@@ -31,8 +31,7 @@ pub const UI_SCALE_RANGE: (u32, u32) = (80, 130);
 /// Value of `settings-slider-scale` in `index.html`.
 const DEFAULT_UI_SCALE: u32 = 105;
 const DEFAULT_NICKNAME: &str = "User";
-const DEFAULT_CATEGORY: &str = "interface";
-const DEFAULT_HOME_LAYOUT: &str = "spotify";
+const DEFAULT_CATEGORY: &str = "appearance";
 const DEFAULT_DOWNLOAD_FORMAT: &str = "mp3";
 /// Home sections, in the order of `DEFAULT_HOME_ORDER`.
 pub const DEFAULT_HOME_ORDER: [&str; 5] = [
@@ -139,38 +138,6 @@ impl DiscordStatus {
   }
 }
 
-/// Discord activity timing (`Discord time`). Default last, as for [`DiscordStatus`].
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
-#[serde(rename_all = "kebab-case")]
-pub enum DiscordTime {
-  /// Start only.
-  Elapsed,
-  Hidden,
-  /// Start and end: progress bar.
-  #[default]
-  #[serde(other)]
-  Progress,
-}
-
-impl DiscordTime {
-  pub const ALL: [Self; 3] = [Self::Progress, Self::Elapsed, Self::Hidden];
-
-  /// Value stored and sent to `riff_core::discord`.
-  #[must_use]
-  pub const fn key(self) -> &'static str {
-    match self {
-      Self::Progress => "progress",
-      Self::Elapsed => "elapsed",
-      Self::Hidden => "hidden",
-    }
-  }
-
-  #[must_use]
-  pub fn parse(value: &str) -> Option<Self> {
-    Self::ALL.into_iter().find(|time| time.key() == value)
-  }
-}
-
 /// Settings of `native-settings.json`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
@@ -190,24 +157,15 @@ pub struct NativeSettings {
   pub screen: Screen,
   /// UI scale in percent, over [`UI_SCALE_RANGE`].
   pub ui_scale: u32,
-  pub compact_engine_btns: bool,
-  pub hide_engine_btns: bool,
-  pub play_btn_bg: bool,
   pub show_explicit: bool,
   pub home_order: Vec<String>,
-  pub intensity_bg: bool,
-  pub highlight_buttons: bool,
-  pub search_albums: bool,
-  pub classic_track_rows: bool,
-  pub show_local: bool,
-  pub show_albums: bool,
-  pub hide_titlebar: bool,
   /// Interface font, applied at the next launch (`theme::fonts::apply`). Not a Riff setting: no `riff_*` key.
   pub ui_font: UiFont,
   pub home_wave: bool,
+  /// Sections of recommendations hidden one by one, `home_wave` on. Not a Riff setting: no `riff_*` key.
+  pub home_hidden: Vec<String>,
   pub home_recent: bool,
   pub home_artists: bool,
-  pub home_layout: String,
   pub nickname: String,
   /// Name shown in a jam; empty: default name.
   pub jam_name: String,
@@ -241,14 +199,8 @@ pub struct NativeSettings {
   pub discord_rpc: bool,
   /// Discord status row (`riff_rs_discord_status`; absent: from `riff_discord_artist_status`).
   pub discord_status: DiscordStatus,
-  /// Minutage Discord (`riff_rs_discord_time`).
-  pub discord_time: DiscordTime,
-  /// Cover in the Discord activity (`riff_rs_discord_cover`).
-  pub discord_cover: bool,
   /// Activity kept while paused (`riff_rs_discord_paused`); disabled: cleared, as in Riff.
   pub discord_paused: bool,
-  /// Album on cover hover (`riff_rs_discord_album`).
-  pub discord_album: bool,
   /// Reduce motion (`riff_adv_reduce_motion`, `app.js:1094`). Absent: the system preference, reread at each launch
   /// (`systemPrefersReducedMotion`), comme un Riff vierge.
   #[serde(skip_serializing_if = "Option::is_none")]
@@ -295,23 +247,13 @@ impl Default for NativeSettings {
       native_theme: None,
       screen: Screen::default(),
       ui_scale: DEFAULT_UI_SCALE,
-      compact_engine_btns: false,
-      hide_engine_btns: false,
-      play_btn_bg: true,
       show_explicit: true,
       home_order: DEFAULT_HOME_ORDER.iter().map(ToString::to_string).collect(),
-      intensity_bg: false,
-      highlight_buttons: true,
-      search_albums: true,
-      classic_track_rows: false,
-      show_local: true,
-      show_albums: false,
-      hide_titlebar: false,
       ui_font: UiFont::default(),
       home_wave: true,
+      home_hidden: Vec::new(),
       home_recent: true,
       home_artists: true,
-      home_layout: DEFAULT_HOME_LAYOUT.to_string(),
       nickname: DEFAULT_NICKNAME.to_string(),
       jam_name: String::new(),
       jam_relay: String::new(),
@@ -333,10 +275,7 @@ impl Default for NativeSettings {
       media_session: true,
       discord_rpc: true,
       discord_status: DiscordStatus::default(),
-      discord_time: DiscordTime::default(),
-      discord_cover: true,
       discord_paused: false,
-      discord_album: true,
       update_check: true,
       release_check: false,
       ytm_account: false,
@@ -399,26 +338,13 @@ impl NativeSettings {
         .and_then(|v| v.trim().parse::<u32>().ok())
         .filter(|v| (UI_SCALE_RANGE.0..=UI_SCALE_RANGE.1).contains(v))
         .unwrap_or(defaults.ui_scale),
-      compact_engine_btns: storage.text("riff_compact_engine_btns") == Some("1"),
-      hide_engine_btns: storage.text("riff_hide_engine_btns") == Some("1"),
-      play_btn_bg: storage.text("riff_play_btn_bg") != Some("false"),
       show_explicit: storage.text("riff_show_explicit") != Some("0"),
       home_order: home_order_from(storage.text("riff_home_order")),
-      intensity_bg: storage.text("riff_adv_intensity_bg") == Some("true"),
-      highlight_buttons: storage.text("riff_highlight_buttons") != Some("0"),
-      search_albums: storage.text("riff_adv_albums") != Some("false"),
-      classic_track_rows: storage.text("riff_classic_track_rows") == Some("1"),
-      show_local: storage.text("riff_show_local") != Some("false"),
-      show_albums: storage.text("riff_show_albums") == Some("1"),
-      hide_titlebar: storage.text("riff_adv_hide_titlebar") == Some("true"),
       ui_font: defaults.ui_font,
       home_wave: storage.text("riff_adv_my_wave") != Some("false"),
+      home_hidden: Vec::new(),
       home_recent: storage.text("riff_adv_jump_back") != Some("false"),
       home_artists: storage.text("riff_adv_fav_artists") != Some("false"),
-      home_layout: match storage.text("riff_home_layout") {
-        Some("riff") => "riff".to_string(),
-        _ => defaults.home_layout,
-      },
       nickname: storage
         .text("riff_user_nickname")
         .filter(|v| !v.trim().is_empty())
@@ -460,13 +386,7 @@ impl NativeSettings {
         .map_or(defaults.media_session, |value| value == "true"),
       discord_rpc: storage.text("devsize_discord_rpc") != Some("false"),
       discord_status: discord_status_from(storage),
-      discord_time: storage
-        .text("riff_rs_discord_time")
-        .and_then(DiscordTime::parse)
-        .unwrap_or_default(),
-      discord_cover: storage.text("riff_rs_discord_cover") != Some("false"),
       discord_paused: storage.text("riff_rs_discord_paused") == Some("true"),
-      discord_album: storage.text("riff_rs_discord_album") != Some("false"),
       update_check: defaults.update_check,
       release_check: defaults.release_check,
       ytm_account: defaults.ytm_account,
@@ -599,25 +519,14 @@ impl NativeSettings {
     put("riff_theme_intensity", self.theme_intensity.to_string());
     put("riff_palette_style", self.palette_style.clone());
     put("devsize_ui_scale", self.ui_scale.to_string());
-    put("riff_compact_engine_btns", bit(self.compact_engine_btns));
-    put("riff_hide_engine_btns", bit(self.hide_engine_btns));
-    put("riff_play_btn_bg", word(self.play_btn_bg));
     put("riff_show_explicit", bit(self.show_explicit));
     put(
       "riff_home_order",
       serde_json::to_string(&self.home_order).unwrap_or_default(),
     );
-    put("riff_adv_intensity_bg", word(self.intensity_bg));
-    put("riff_highlight_buttons", bit(self.highlight_buttons));
-    put("riff_adv_albums", word(self.search_albums));
-    put("riff_classic_track_rows", bit(self.classic_track_rows));
-    put("riff_show_local", word(self.show_local));
-    put("riff_show_albums", bit(self.show_albums));
-    put("riff_adv_hide_titlebar", word(self.hide_titlebar));
     put("riff_adv_my_wave", word(self.home_wave));
     put("riff_adv_jump_back", word(self.home_recent));
     put("riff_adv_fav_artists", word(self.home_artists));
-    put("riff_home_layout", self.home_layout.clone());
     put("riff_user_nickname", self.nickname.clone());
     if let Some(avatar) = &self.avatar {
       put("riff_user_avatar", avatar.clone());
@@ -652,16 +561,11 @@ impl NativeSettings {
       "riff_rs_discord_status",
       self.discord_status.key().to_string(),
     );
-    put("riff_rs_discord_time", self.discord_time.key().to_string());
-    put("riff_rs_discord_cover", word(self.discord_cover));
     put("riff_rs_discord_paused", word(self.discord_paused));
-    put("riff_rs_discord_album", word(self.discord_album));
     if let Some(reduced) = self.reduce_motion {
       put("riff_adv_reduce_motion", word(reduced));
     }
     put("riff_perf_mode", bit(self.perf_mode));
-    put("riff_persist_sound_settings", bit(self.sound.persist));
-    put("riff_smooth_presets", word(self.sound.smooth_presets));
     put(
       "riff_audio_settings",
       serde_json::to_string(&self.sound.audio).unwrap_or_default(),
@@ -1164,15 +1068,9 @@ mod tests {
   fn the_defaults_match_the_page_of_riff() {
     let settings = NativeSettings::default();
     assert_eq!(settings.ui_scale, 105);
-    assert!(settings.play_btn_bg);
     assert!(settings.show_explicit);
-    assert!(settings.highlight_buttons);
-    assert!(settings.search_albums);
-    assert!(settings.show_local);
-    assert!(!settings.show_albums);
-    assert_eq!(settings.home_layout, "spotify");
     assert_eq!(settings.nickname, "User");
-    assert_eq!(settings.settings_cat, "interface");
+    assert_eq!(settings.settings_cat, "appearance");
   }
 
   #[test]
@@ -1188,22 +1086,12 @@ mod tests {
     let (_, storage) = storage_with(
       r#"{
         "devsize_ui_scale": "115",
-        "riff_compact_engine_btns": "1",
-        "riff_hide_engine_btns": "1",
-        "riff_play_btn_bg": "false",
         "riff_show_explicit": "0",
         "riff_home_order": "[\"sp-trend-sec\",\"inconnue\"]",
-        "riff_adv_intensity_bg": "true",
-        "riff_highlight_buttons": "0",
         "riff_adv_albums": "false",
-        "riff_classic_track_rows": "1",
-        "riff_show_local": "false",
-        "riff_show_albums": "1",
-        "riff_adv_hide_titlebar": "true",
         "riff_adv_my_wave": "false",
         "riff_adv_jump_back": "false",
         "riff_adv_fav_artists": "false",
-        "riff_home_layout": "riff",
         "riff_user_nickname": "Hugo",
         "riff_user_avatar": "a.png",
         "riff_settings_cat": "theme"
@@ -1211,9 +1099,6 @@ mod tests {
     );
     let settings = NativeSettings::imported_from(&storage);
     assert_eq!(settings.ui_scale, 115);
-    assert!(settings.compact_engine_btns);
-    assert!(settings.hide_engine_btns);
-    assert!(!settings.play_btn_bg);
     assert!(!settings.show_explicit);
     assert_eq!(
       settings.home_order,
@@ -1225,17 +1110,9 @@ mod tests {
         "sp-artists-sec"
       ]
     );
-    assert!(settings.intensity_bg);
-    assert!(!settings.highlight_buttons);
-    assert!(!settings.search_albums);
-    assert!(settings.classic_track_rows);
-    assert!(!settings.show_local);
-    assert!(settings.show_albums);
-    assert!(settings.hide_titlebar);
     assert!(!settings.home_wave);
     assert!(!settings.home_recent);
     assert!(!settings.home_artists);
-    assert_eq!(settings.home_layout, "riff");
     assert_eq!(settings.nickname, "Hugo");
     assert_eq!(settings.avatar.as_deref(), Some("a.png"));
     assert_eq!(settings.settings_cat, "theme");
@@ -1248,9 +1125,6 @@ mod tests {
       theme_mode: ThemeMode::Light,
       theme_brightness: 33,
       ui_scale: 115,
-      show_albums: true,
-      play_btn_bg: false,
-      home_layout: "riff".into(),
       nickname: "Hugo".into(),
       download_format: "flac".into(),
       proxy_list: vec!["http://p:1".into()],
@@ -1271,6 +1145,146 @@ mod tests {
     assert_eq!(storage.get("riff_x"), Some(&json!("[1,2]")));
     assert_eq!(storage.get("riff_y"), Some(&json!("a")));
     assert_eq!(storage.get("riff_z"), None);
+  }
+
+  /// A file as written before the settings were cut in half, every removed setting away from its fixed value.
+  fn retired_settings() -> Value {
+    let mut settings = json!({
+      "classicTrackRows": true,
+      "showLocal": false,
+      "showAlbums": false,
+      "searchAlbums": false,
+      "compactEngineBtns": true,
+      "hideEngineBtns": true,
+      "playBtnBg": false,
+      "hideTitlebar": true,
+      "intensityBg": true,
+      "highlightButtons": false,
+      "homeLayout": "riff",
+      "homeWave": false,
+      "discordTime": "hidden",
+      "discordCover": false,
+      "discordAlbum": false,
+      "sound": { "persist": false, "smoothPresets": false, "audio": { "reverb": 40.0 } }
+    });
+    settings["visual"] = json!({
+        "barWave": true,
+        "barVizBehind": true,
+        "barVizOpacity": 80,
+        "vizSens": 200,
+        "vizSmooth": 10,
+        "vizConnected": true,
+        "m3Cover": false,
+        "meshGradient": true,
+        "meshBrightness": 50,
+        "meshFollowIntensity": false,
+        "mesh": { "speed": 40.0 },
+        "trackBanners": true,
+        "bannerMedia": "file:///banner.png",
+        "bannerFit": "stretch",
+        "bannerBlur": 9,
+        "bannerOpacity": 40,
+        "bannerFade": 40,
+        "bgOpacity": 40,
+        "coverBg": true,
+        "coverBgBrightness": 90,
+        "wordSource": "estimate",
+        "lyricsAutoscroll": false,
+        "lyricsSpeed": 2.5,
+        "lyricsWordStyle": "words",
+        "lyricsGradientTightness": 20,
+        "trAuto": true,
+        "tvkVisualizerLyrics": false,
+        "tvkVisualizerOpacity": 30,
+        "tvkBgBlur": 50
+    });
+    settings
+  }
+
+  /// Every value of `expected` is in `saved`, at the same place.
+  fn assert_kept(expected: &Value, saved: &Value, at: &str) {
+    match expected {
+      Value::Object(fields) => {
+        for (key, value) in fields {
+          assert_kept(value, &saved[key], &format!("{at}.{key}"));
+        }
+      }
+      other => assert_eq!(other, saved, "{at}"),
+    }
+  }
+
+  #[test]
+  fn a_file_with_retired_settings_opens_keeps_them_and_ignores_them() {
+    let (dir, storage) = storage_with("{}");
+    let path = dir.join(FILE_NAME);
+    fs::write(&path, retired_settings().to_string()).unwrap();
+    let settings = NativeSettings::load_or_import(&path, &storage);
+    settings.save(&path).unwrap();
+    let saved: Value = serde_json::from_str(&fs::read_to_string(&path).unwrap()).unwrap();
+    assert_kept(&retired_settings(), &saved, "");
+
+    let mut app = crate::app::App::new(
+      crate::window::PersistedWindowState::default(),
+      settings,
+      crate::i18n::I18n::default(),
+    );
+    let tabs: Vec<String> = app
+      .sidebar_screens()
+      .into_iter()
+      .map(|(id, _)| id)
+      .collect();
+    assert!(tabs.iter().any(|id| id == "local"), "{tabs:?}");
+    assert!(tabs.iter().any(|id| id == "albums"), "{tabs:?}");
+    app.player.current = Some(crate::user_data::Track {
+      album: Some("Record".into()),
+      thumbnail: Some("https://img/a.jpg".into()),
+      ..crate::user_data::Track::default()
+    });
+    app.playback.is_playing = true;
+    let activity = crate::system::bridge::discord_info(&app, 0).expect("activity");
+    assert_eq!(activity["album"], "Record");
+    assert_eq!(activity["thumbnail"], "https://img/a.jpg");
+    assert!(
+      activity.get("timeDisplay").is_none(),
+      "always the progress bar"
+    );
+    // No request for the home page, which `homeWave` cut.
+    assert!(app.home_loads().is_empty());
+    assert!(!app.has_backdrop(), "neither mesh nor blurred cover");
+    assert!(app.m3_cover_on());
+    assert!(
+      app.banner_url().is_none(),
+      "no banner without one chosen for the track"
+    );
+    assert_eq!(
+      app.visual_choice(crate::prefs_visual::VisualChoice::BarViz),
+      "wide"
+    );
+    // The sound is always kept from one launch to the next.
+    assert!(!app.startup_sound().is_empty());
+    assert!((app.ui.audio.live.reverb - 40.0).abs() < 1e-3);
+  }
+
+  #[test]
+  fn the_three_visualizers_of_an_older_file() {
+    for (visual, expected) in [
+      (json!({ "barWave": false, "barVizBehind": false }), "off"),
+      (json!({ "barWave": true, "barVizBehind": false }), "small"),
+      (json!({ "barWave": true, "barVizBehind": true }), "wide"),
+    ] {
+      let (dir, storage) = storage_with("{}");
+      let path = dir.join(FILE_NAME);
+      fs::write(&path, json!({ "visual": visual }).to_string()).unwrap();
+      let app = crate::app::App::new(
+        crate::window::PersistedWindowState::default(),
+        NativeSettings::load_or_import(&path, &storage),
+        crate::i18n::I18n::default(),
+      );
+      assert_eq!(
+        app.visual_choice(crate::prefs_visual::VisualChoice::BarViz),
+        expected
+      );
+    }
   }
 
   #[test]
@@ -1550,9 +1564,7 @@ mod tests {
       DiscordStatus::Riff,
       "unknown value: the old key"
     );
-    let blank = from("{}");
-    assert_eq!(blank.discord_time, DiscordTime::Progress);
-    assert!(blank.discord_cover && !blank.discord_paused && blank.discord_album);
+    assert!(!from("{}").discord_paused);
   }
 
   #[test]
@@ -1574,33 +1586,26 @@ mod tests {
       tray_on_close: false,
       discord_rpc: false,
       discord_status: DiscordStatus::Riff,
-      discord_time: DiscordTime::Hidden,
-      discord_cover: false,
       discord_paused: true,
-      discord_album: false,
       ..NativeSettings::default()
     });
     assert!(!off.tray_on_close && !off.discord_rpc);
-    assert_eq!(
-      (off.discord_status, off.discord_time),
-      (DiscordStatus::Riff, DiscordTime::Hidden)
-    );
-    assert!(!off.discord_cover && off.discord_paused && !off.discord_album);
-    for (status, time) in [
-      (DiscordStatus::Artist, DiscordTime::Progress),
-      (DiscordStatus::Track, DiscordTime::Elapsed),
-      (DiscordStatus::TrackArtist, DiscordTime::Hidden),
+    assert_eq!(off.discord_status, DiscordStatus::Riff);
+    assert!(off.discord_paused);
+    for status in [
+      DiscordStatus::Artist,
+      DiscordStatus::Track,
+      DiscordStatus::TrackArtist,
     ] {
       let on = round_trip(NativeSettings {
         tray_on_close: true,
         discord_rpc: true,
         discord_status: status,
-        discord_time: time,
         ..NativeSettings::default()
       });
       assert!(on.tray_on_close && on.discord_rpc);
-      assert_eq!((on.discord_status, on.discord_time), (status, time));
-      assert!(on.discord_cover && !on.discord_paused && on.discord_album);
+      assert_eq!(on.discord_status, status);
+      assert!(!on.discord_paused);
     }
   }
 
@@ -1655,30 +1660,19 @@ mod tests {
     let path = dir.join(FILE_NAME);
     let settings = NativeSettings {
       discord_status: DiscordStatus::TrackArtist,
-      discord_time: DiscordTime::Elapsed,
       discord_paused: true,
       ..NativeSettings::default()
     };
     settings.save(&path).unwrap();
     let raw: Value = serde_json::from_str(&fs::read_to_string(&path).unwrap()).unwrap();
-    assert_eq!(
-      (&raw["discordStatus"], &raw["discordTime"]),
-      (&json!("track-artist"), &json!("elapsed"))
-    );
+    assert_eq!(raw["discordStatus"], json!("track-artist"));
     assert_eq!(
       NativeSettings::load_or_import(&path, &LegacyStorage::default()),
       settings
     );
-    fs::write(
-      &path,
-      r#"{ "discordStatus": "later", "discordTime": "later" }"#,
-    )
-    .unwrap();
+    fs::write(&path, r#"{ "discordStatus": "later" }"#).unwrap();
     let loaded = NativeSettings::load_or_import(&path, &LegacyStorage::default());
-    assert_eq!(
-      (loaded.discord_status, loaded.discord_time),
-      (DiscordStatus::Artist, DiscordTime::Progress)
-    );
+    assert_eq!(loaded.discord_status, DiscordStatus::Artist);
     assert!(corrupt_copies(&dir.join("native-settings.json")).is_empty());
   }
 

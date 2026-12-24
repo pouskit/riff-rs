@@ -4,16 +4,16 @@
 
 use super::chrome::tip;
 use super::settings::{
-  NICKNAME_ID, Palette, VERSION, dropdown, options_of, row_radius, send, switch, with_alpha,
+  NICKNAME_ID, Palette, VERSION, dropdown, input_control, options_of, row_radius, send, switch,
+  with_alpha,
 };
 use crate::app::{App, Message};
 use crate::backups::{self, counts_label, date_label};
 use crate::code_editor::{EditorMessage, EditorTarget};
-use crate::manage::{BREW_FFMPEG, FolderKind, ManageMessage, Progress};
+use crate::manage::{BREW_FFMPEG, FolderKind, ImportKind, ManageMessage, Progress};
 use crate::plugins::PluginMessage;
 use crate::prefs::{Category, Control, Entry, Panel, SettingsMessage, TextKey};
 use crate::prefs_visual::VisualMessage;
-use crate::system::launcher;
 use crate::system::update_install::{self, InstallState};
 use crate::system::updates::{Outcome, UpdateState};
 use crate::theme::tokens::settings::system as t;
@@ -44,7 +44,6 @@ const SVG_EXPORT: &[u8] = include_bytes!("../../assets/icons/set-export.svg");
 const SVG_FOLDER: &[u8] = include_bytes!("../../assets/icons/set-folder.svg");
 const SVG_TRASH: &[u8] = include_bytes!("../../assets/icons/set-trash.svg");
 const SVG_YOUTUBE_TILE: &[u8] = include_bytes!("../../assets/icons/set-yt-logo.svg");
-const SVG_SPOTIFY: &[u8] = include_bytes!("../../assets/icons/set-spotify.svg");
 const SVG_DISCORD: &[u8] = include_bytes!("../../assets/icons/acc-discord.svg");
 const SVG_CHEVRON: &[u8] = include_bytes!("../../assets/icons/set-arrow.svg");
 const SVG_RIFF: &[u8] = include_bytes!("../../assets/icons/riff-logo.svg");
@@ -435,25 +434,14 @@ fn storage_row<'a>(
         ),
       ],
     ),
-    ("Export all playlists (JSON)", _) => icon_row(
+    ("Playlists (JSON)", _) => icon_row(
       p,
       icon_disc(p, SVG_EXPORT),
       two_lines(None),
-      vec![outline(
-        "Export",
-        None,
-        manage(ManageMessage::ExportPlaylists),
-      )],
-    ),
-    ("Import playlists (JSON)", _) => icon_row(
-      p,
-      icon_disc(p, SVG_IMPORT),
-      two_lines(None),
-      vec![outline(
-        "Import",
-        None,
-        manage(ManageMessage::ImportJsonPick),
-      )],
+      vec![
+        outline("Export", None, manage(ManageMessage::ExportPlaylists)),
+        outline("Import", None, manage(ManageMessage::ImportJsonPick)),
+      ],
     ),
     ("Backups", _) => backups_row(app, p, entry),
     _ => return None,
@@ -876,73 +864,6 @@ fn youtube_status(app: &App) -> Option<(String, bool)> {
   })
 }
 
-/// `#setting-home-layout`: name, two choices with icon, explanation below.
-fn layout_row<'a>(app: &'a App, p: Palette, entry: &'static Entry) -> Element<'a, Message> {
-  let current = app.text_pref(TextKey::HomeLayout);
-  let choice = |value: &'static str, label: &str, bytes: &'static [u8], tint: bool| {
-    let active = current == value;
-    let color = if active {
-      p.on_secondary_container
-    } else {
-      p.roles.variant
-    };
-    let content = row![
-      glyph(bytes, t::LAYOUT_ICON, tint.then_some(color)),
-      text(label.to_string())
-        .size(tokens::settings::SEGMENT_TEXT)
-        .font(if active { fonts::BOLD } else { fonts::MEDIUM })
-    ]
-    .spacing(t::LAYOUT_GAP)
-    .align_y(Vertical::Center);
-    button(content)
-      .padding([
-        tokens::settings::SEGMENT_BUTTON_PADDING_Y,
-        tokens::settings::SEGMENT_BUTTON_PADDING_X,
-      ])
-      .on_press(send(SettingsMessage::SetText(
-        TextKey::HomeLayout,
-        value.to_string(),
-      )))
-      .style(move |_, status| {
-        let hovered = matches!(status, button::Status::Hovered);
-        let background = if active {
-          Some(Background::Color(p.secondary_container))
-        } else if hovered {
-          Some(Background::Color(with_alpha(p.roles.on_surface, 0.08)))
-        } else {
-          None
-        };
-        button::Style {
-          background,
-          text_color: color,
-          border: border::rounded(9999),
-          ..button::Style::default()
-        }
-      })
-  };
-  let group = container(
-    row![
-      choice("spotify", "Spotify", SVG_SPOTIFY, true),
-      choice("riff", "Riff", SVG_RIFF, false)
-    ]
-    .spacing(tokens::settings::SEGMENT_PADDING),
-  )
-  .padding(tokens::settings::SEGMENT_PADDING)
-  .style(move |_: &Theme| {
-    container::Style::default()
-      .background(p.roles.container)
-      .border(border::rounded(9999))
-  });
-  column![
-    name(p, app.i18n.t(entry.label)),
-    group,
-    container(hint(p, false, app.i18n.t(entry.hint)))
-      .padding(Padding::ZERO.top(t::LAYOUT_HINT_TOP - tokens::css(2.0)))
-  ]
-  .spacing(tokens::settings::ROW_GAP)
-  .into()
-}
-
 fn advanced_row<'a>(
   app: &'a App,
   p: Palette,
@@ -951,22 +872,6 @@ fn advanced_row<'a>(
   let plain = |element| Some((element, false));
   let hinted = |element| Some((element, true));
   match (entry.label, entry.control) {
-    ("Create desktop & app menu shortcut", _) => {
-      let info = launcher::info();
-      let action = pill(
-        p,
-        app.i18n.t("Create shortcut"),
-        Kind::Outline,
-        Size::SMALL,
-        None,
-        info.can_install.then_some(Message::LauncherInstall),
-      );
-      hinted(icon_row_plain(
-        p,
-        name_column(app, p, entry, true),
-        vec![action],
-      ))
-    }
     ("In-app proxy (YouTube / SoundCloud bypass)", _) => hinted(proxy_row(app, p, entry)),
     ("Song quality", Control::Choice(key, options)) => {
       let select = named_key(
@@ -989,7 +894,6 @@ fn advanced_row<'a>(
         .into(),
       )
     }
-    ("Home layout", _) => plain(layout_row(app, p, entry)),
     ("Legacy media key capture (Windows)", Control::Toggle(key)) => {
       // Riff: enabled = key capture. riff-rs: `MediaSession` enabled = system overlay, reverse meaning.
       let capture = !app.bool_pref(key);
@@ -1000,17 +904,6 @@ fn advanced_row<'a>(
         false,
         capture,
         send(SettingsMessage::SetBool(key, capture)),
-      ))
-    }
-    ("Allow multiple instances", Control::Panel(Panel::MultiInstance)) => {
-      let on = app.ui.manage.storage.multi_instance;
-      plain(toggle_row(
-        app,
-        p,
-        entry,
-        false,
-        on,
-        manage(ManageMessage::MultiInstance(!on)),
       ))
     }
     // riff-rs settings that Riff does not have: same rows as Riff's.
@@ -1049,6 +942,10 @@ fn advanced_row<'a>(
       .width(Fill)
       .into(),
     ),
+    (_, Control::Panel(Panel::JamServers)) => {
+      let addresses = || jam_addresses(app, p);
+      hinted(unfold_row(app, p, entry, Panel::JamServers, addresses))
+    }
     (_, Control::Toggle(key)) => {
       let on = app.bool_pref(key);
       plain(toggle_row(
@@ -1073,6 +970,32 @@ fn advanced_row<'a>(
     }
     _ => None,
   }
+}
+
+/// The two addresses of `Jam servers`, empty for the default ones.
+fn jam_addresses<'a>(app: &'a App, p: Palette) -> Element<'a, Message> {
+  let address = |label: &str, help: &str, key: TextKey| {
+    column![
+      name(p, app.i18n.t(label)),
+      hint(p, true, app.i18n.t(help)),
+      input_control(app, key)
+    ]
+    .spacing(tokens::css(4.0))
+  };
+  column![
+    address(
+      "Jam relay URL",
+      "Leave empty to use the default encrypted relays",
+      TextKey::JamRelay
+    ),
+    address(
+      "Jam rendezvous URL",
+      "Leave empty to use the default server that resolves Jam codes",
+      TextKey::JamRendezvous
+    ),
+  ]
+  .spacing(tokens::settings::ROW_GAP)
+  .into()
 }
 
 fn icon_row_plain<'a>(
@@ -1538,7 +1461,7 @@ fn themes_head<'a>(app: &App, p: Palette) -> Element<'a, Message> {
   );
   ct_head(
     p,
-    app.i18n.t("Custom themes"),
+    app.i18n.t("Native themes"),
     body,
     vec![pill(
       p,
@@ -1901,7 +1824,79 @@ fn hint_padding() -> Padding {
   ])
 }
 
-/// Discord rows of the Integrations tab (`index.html:2043-2087`); the others stay common. The settings
+/// A row whose `Show` button unfolds `body` under its name.
+fn unfold_row<'a>(
+  app: &'a App,
+  p: Palette,
+  entry: &'static Entry,
+  panel: Panel,
+  body: impl FnOnce() -> Element<'a, Message>,
+) -> Element<'a, Message> {
+  let open = app.ui.prefs.unfolded == Some(panel);
+  let toggle = pill(
+    p,
+    app.i18n.t(if open { "Hide" } else { "Show" }),
+    Kind::Outline,
+    Size::ROW,
+    None,
+    Some(send(SettingsMessage::Unfold(panel))),
+  );
+  let head = row![
+    name_column(app, p, entry, true),
+    named_key("settings-unfold", &entry.label, toggle)
+  ]
+  .spacing(tokens::settings::ROW_TOP_GAP)
+  .align_y(Vertical::Center);
+  if open {
+    column![head, body()]
+      .spacing(tokens::settings::ROW_GAP)
+      .into()
+  } else {
+    head.into()
+  }
+}
+
+/// The services a library or a playlist can be imported from. Spotify comes with its account.
+const IMPORT_SERVICES: [(&str, ImportKind); 7] = [
+  ("Spotify", ImportKind::Spotify),
+  ("YouTube", ImportKind::Link),
+  ("YouTube Music", ImportKind::Link),
+  ("SoundCloud", ImportKind::Link),
+  ("Apple Music", ImportKind::Apple),
+  ("Deezer", ImportKind::Link),
+  ("Yandex Music", ImportKind::Yandex),
+];
+
+fn import_services<'a>(app: &'a App, p: Palette) -> Element<'a, Message> {
+  let mut list = Column::new().spacing(tokens::settings::ROW_GAP);
+  for (service, kind) in IMPORT_SERVICES {
+    let import = pill(
+      p,
+      app.i18n.t("Import"),
+      Kind::Outline,
+      Size::ROW,
+      None,
+      Some(manage(ManageMessage::OpenImport(kind))),
+    );
+    list = list.push(
+      row![
+        name(p, app.i18n.t(service)),
+        space().width(Fill),
+        named_key("import", &service, import)
+      ]
+      .align_y(Vertical::Center),
+    );
+    if kind == ImportKind::Spotify {
+      // Its buttons share their labels with those of Last.fm: without salt, hovering one could light the other.
+      list = list.push(crate::motion::keyed("spotify", || {
+        super::manage::spotify_panel(app)
+      }));
+    }
+  }
+  list.into()
+}
+
+/// Discord rows of the Integrations tab (`index.html:2043-2087`) and `Import`; the others stay common. The settings
 /// of the activity take over the "Show artist in Discord status" row, which they replace, without its description:
 /// `.setting-item` margins without `.setting-hint`.
 fn integrations_row<'a>(
@@ -1917,7 +1912,7 @@ fn integrations_row<'a>(
   };
   let key = match entry.control {
     Control::Toggle(key) => key,
-    Control::Choice(key @ (TextKey::DiscordStatus | TextKey::DiscordTime), options) => {
+    Control::Choice(key @ TextKey::DiscordStatus, options) => {
       let select = named_key(
         "settings",
         &key,
@@ -1935,6 +1930,13 @@ fn integrations_row<'a>(
       .spacing(tokens::settings::ROW_TOP_GAP)
       .align_y(Vertical::Center);
       return Some((line.into(), padding));
+    }
+    Control::Panel(Panel::Import) => {
+      let services = || import_services(app, p);
+      return Some((
+        unfold_row(app, p, entry, Panel::Import, services),
+        hint_padding(),
+      ));
     }
     _ => return None,
   };
@@ -1962,9 +1964,7 @@ fn integrations_row<'a>(
       Some((line.into(), plain_padding()))
     }
     "YouTube Account" => Some((youtube_row(app, p, entry), hint_padding())),
-    "Discord cover" | "Show when paused" | "Album on cover hover" => {
-      Some((toggle_row(app, p, entry, hinted, on, message), padding))
-    }
+    "Show when paused" => Some((toggle_row(app, p, entry, hinted, on, message), padding)),
     _ => None,
   }
 }
@@ -1983,7 +1983,7 @@ fn with_row_padding(row: (Element<'_, Message>, bool)) -> (Element<'_, Message>,
 
 /// Rows drawn by [`advanced_row`] whatever their category: the common row does not fit their control.
 fn has_own_row(label: &str) -> bool {
-  matches!(label, "Song quality" | "Home layout" | "Compact window")
+  matches!(label, "Song quality" | "Compact window")
 }
 
 /// Body and margins of a row of these categories; `None`: common row.
@@ -2004,9 +2004,10 @@ pub(super) fn body<'a>(
   }
 }
 
-/// Is the row part of the displayed group? The account username is in the hero.
+/// Is the row part of the displayed group? The account username is in the hero, the themes are cards below the rows.
 pub(super) fn grouped(entry: &Entry) -> bool {
   !(entry.category == Category::Account && entry.label == "Nickname")
+    && entry.control != Control::Panel(Panel::NativeThemes)
 }
 
 /// Advanced section collapsed: no row.
@@ -2024,13 +2025,12 @@ pub(super) fn head<'a>(
     Category::Advanced => Some(advanced_header(app, p)),
     Category::About => Some(about_hero(p)),
     Category::Account => Some(account_hero(app)),
-    Category::CustomThemes => Some(themes_head(app, p)),
     Category::Plugins => Some(plugins_head(app, p)),
     _ => None,
   }
 }
 
-/// Card list in place of rows (Custom themes, Plugins).
+/// Card list in place of rows (Plugins).
 pub(super) fn custom_group<'a>(
   app: &'a App,
   p: Palette,
@@ -2068,36 +2068,48 @@ pub(super) fn custom_group<'a>(
       ];
       Some(column![list, create].spacing(tokens::css(6.0)).into())
     }
-    Category::CustomThemes => {
-      if let Some(draft) = &app.ui.theme_editor {
-        return Some(super::theme_editor::panel(app, draft));
-      }
-      if app.ui.prefs.themes.is_empty() {
-        return Some(empty_group(
-          p,
-          app.i18n.t("No themes yet. Click Add to create one."),
-        ));
-      }
-      Some(card_group(
-        p,
-        app
-          .ui
-          .prefs
-          .themes
-          .iter()
-          .map(|theme| theme_card(app, p, theme))
-          .collect(),
-      ))
-    }
     _ => None,
   }
 }
 
-/// Status line under the group.
-pub(super) fn tail<'a>(app: &App, p: Palette, category: Category) -> Option<Element<'a, Message>> {
-  (category == Category::Storage)
-    .then(|| storage_tail(app, p))
-    .flatten()
+/// What follows the rows: the theme files of Appearance, the status line of Storage.
+pub(super) fn tail<'a>(
+  app: &'a App,
+  p: Palette,
+  category: Category,
+) -> Option<Element<'a, Message>> {
+  match category {
+    Category::Appearance => Some(themes_section(app, p)),
+    Category::Storage => storage_tail(app, p),
+    _ => None,
+  }
+}
+
+/// The header with `Add`, then the theme cards, or the editor of one of them.
+fn themes_section<'a>(app: &'a App, p: Palette) -> Element<'a, Message> {
+  let cards = if let Some(draft) = &app.ui.theme_editor {
+    super::theme_editor::panel(app, draft)
+  } else if app.ui.prefs.themes.is_empty() {
+    empty_group(p, app.i18n.t("No themes yet. Click Add to create one."))
+  } else {
+    card_group(
+      p,
+      app
+        .ui
+        .prefs
+        .themes
+        .iter()
+        .map(|theme| theme_card(app, p, theme))
+        .collect(),
+    )
+  };
+  // The header is not a row: its title lines up with the subtitles of the groups.
+  let head = container(themes_head(app, p)).padding(
+    Padding::ZERO
+      .left(tokens::settings::GROUP_PADDING + tokens::settings::ROW_PADDING_X)
+      .right(tokens::settings::GROUP_PADDING),
+  );
+  column![head, cards].into()
 }
 
 /// `#settings-nav-account` (`index.html:935-943`, `index.html:14-40`): 30 px avatar, username and "Account", 48 px tall.
@@ -2188,7 +2200,6 @@ mod tests {
     let drawn = [
       Panel::NativeThemes,
       Panel::Plugins,
-      Panel::Spotify,
       Panel::Lastfm,
       Panel::YoutubeSignIn,
       Panel::AudioWindow,
@@ -2217,14 +2228,9 @@ mod tests {
     let p = Palette::of(&app);
     let rows: Vec<_> = crate::prefs::ENTRIES
       .iter()
-      .filter(|entry| {
-        matches!(
-          entry.control,
-          Control::Panel(Panel::MultiInstance | Panel::YtDlp)
-        )
-      })
+      .filter(|entry| matches!(entry.control, Control::Panel(Panel::YtDlp)))
       .collect();
-    assert_eq!(rows.len(), 2);
+    assert_eq!(rows.len(), 1);
     for entry in rows {
       assert!(body(&app, p, entry).is_some(), "{}", entry.label);
     }
@@ -2239,12 +2245,11 @@ mod tests {
     );
     let p = Palette::of(&app);
     let rows: Vec<_> = crate::prefs::in_category(Category::Integrations)
-      .filter(|entry| entry.label != "Discord RPC")
+      .filter(|entry| entry.label != "Discord RPC" && entry.hint.is_empty())
       .filter_map(|entry| integrations_row(&app, p, entry).map(|(_, padding)| (entry, padding)))
       .collect();
-    assert_eq!(rows.len(), 5);
+    assert_eq!(rows.len(), 2);
     for (entry, padding) in rows {
-      assert!(entry.hint.is_empty(), "{}", entry.label);
       assert_eq!(padding, plain_padding(), "{}", entry.label);
     }
   }
@@ -2270,20 +2275,22 @@ mod tests {
         "Tools for downloads",
         "Music folder",
         "Download folder",
-        "Export all playlists (JSON)",
-        "Import playlists (JSON)",
         "Backups",
+        "Playlists (JSON)",
       ]
     );
   }
 
   #[test]
-  fn the_youtube_account_row_follows_spotify_in_integrations() {
+  fn the_youtube_account_row_sits_right_above_the_import_row() {
     let labels: Vec<&str> = crate::prefs::in_category(Category::Integrations)
       .map(|entry| entry.label)
       .collect();
-    let spotify = labels.iter().position(|label| *label == "Spotify").unwrap();
-    assert_eq!(labels[spotify + 1], "YouTube Account");
+    let youtube = labels
+      .iter()
+      .position(|label| *label == "YouTube Account")
+      .unwrap();
+    assert_eq!(labels[youtube + 1], "Import");
     assert!(
       crate::prefs::in_category(Category::Advanced).all(|entry| entry.label != "YouTube Account")
     );

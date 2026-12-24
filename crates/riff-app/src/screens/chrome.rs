@@ -757,13 +757,9 @@ fn track_art_window<'a>(app: &'a App, track: &'a Track) -> Element<'a, Message> 
   };
   let cover_url = app.cover_of(track);
   let own_banner = visual_settings.track_banner(&id);
-  let global_banner =
-    (!visual_settings.banner_media.is_empty()).then_some(visual_settings.banner_media.as_str());
   let banner_url = app.banner_preview(track);
   let banner_status = if own_banner.is_some() {
     "Custom banner"
-  } else if global_banner.is_some() {
-    "Global banner"
   } else {
     "Default art"
   };

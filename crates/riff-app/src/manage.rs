@@ -365,7 +365,6 @@ pub struct StorageUi {
   pub proxy_input: String,
   pub proxy_test: Progress,
   pub yt_dlp_auto_update: bool,
-  pub multi_instance: bool,
   /// The data folder changed: the app must be restarted.
   pub restart_needed: bool,
   /// A crash report existed at launch: About offers to open the latest one.
@@ -407,7 +406,6 @@ pub struct LocalInfo {
   pub data_dir: String,
   pub download_dir: String,
   pub yt_dlp_auto_update: bool,
-  pub multi_instance: bool,
   pub lastfm_connected: bool,
   pub lastfm_has_secret: bool,
 }
@@ -511,10 +509,6 @@ pub enum ManageMessage {
   ImportAccount,
   AccountRead(Result<Option<Value>, String>),
   YtDlpAutoUpdate(bool),
-  /// `Allow multiple instances` toggle; the write response comes back through `MultiInstanceSaved`.
-  MultiInstance(bool),
-  /// Failure: the value read back from `startup.json`.
-  MultiInstanceSaved(Result<(), bool>),
   ProxyInput(String),
   ProxyAdd,
   ProxyRemove(String),
@@ -641,12 +635,11 @@ impl ScrobbleState {
 /// Keys of an account file that hold a proxy, a path or a media location of the machine that
 /// exported it. They are never exported (a proxy address may hold a password) nor applied: a crafted
 /// file could route traffic through a proxy or point Riff at a network path. The unit test lists every key read that looks like one of them.
-const ACCOUNT_LOCAL_KEYS: [&str; 7] = [
+const ACCOUNT_LOCAL_KEYS: [&str; 6] = [
   "riff_proxy_list",
   "riff_proxy_enabled",
   "riff_proxy_active_id",
   "riff_bg_url",
-  "riff_banner_media",
   "riff_track_art",
   "riff_user_avatar",
 ];
@@ -741,6 +734,7 @@ impl App {
     vec![
       Effect::LoadLocalInfo,
       Effect::ListBackups,
+      Effect::ListSettingsThemes,
       tools_status_read(),
       get(
         ManageReply::SpotifyStatus,
@@ -1511,7 +1505,6 @@ impl App {
         storage.data_dir = info.data_dir;
         storage.download_dir = info.download_dir;
         storage.yt_dlp_auto_update = info.yt_dlp_auto_update;
-        storage.multi_instance = info.multi_instance;
         self.ytm_refresh_line();
         self.ui.manage.lastfm.connected = info.lastfm_connected;
         Vec::new()
@@ -1578,18 +1571,6 @@ impl App {
       ManageMessage::YtDlpAutoUpdate(enabled) => {
         self.ui.manage.storage.yt_dlp_auto_update = enabled;
         vec![Effect::SetYtDlpAutoUpdate(enabled)]
-      }
-      ManageMessage::MultiInstance(enabled) => {
-        self.ui.manage.storage.multi_instance = enabled;
-        vec![Effect::SetMultiInstance(enabled)]
-      }
-      ManageMessage::MultiInstanceSaved(Ok(())) => Vec::new(),
-      ManageMessage::MultiInstanceSaved(Err(read)) => {
-        self.ui.manage.storage.multi_instance = read;
-        vec![Effect::Toast(
-          "Could not save the setting.".to_string(),
-          ToastKind::Error,
-        )]
       }
       ManageMessage::ProxyInput(value) => {
         self.ui.manage.storage.proxy_input = value;
@@ -1798,23 +1779,6 @@ pub fn display_path(path: &std::path::Path) -> String {
     .map_or(text.clone(), str::to_string)
 }
 
-/// Writes `multiInstance` to `startup.json` (other keys are kept). Failure: the value read back.
-pub fn write_multi_instance(enabled: bool) -> Result<(), bool> {
-  let mut patch = serde_json::Map::new();
-  patch.insert("multiInstance".to_string(), Value::Bool(enabled));
-  if riff_core::config::write_startup_config(&patch) {
-    Ok(())
-  } else {
-    Err(multi_instance_enabled())
-  }
-}
-
-/// `multiInstance` value in `startup.json`, false by default.
-#[must_use]
-pub fn multi_instance_enabled() -> bool {
-  crate::system::startup::multi_instance()
-}
-
 /// Local read for the settings page. Call outside the UI thread.
 #[must_use]
 pub fn read_local_info(core: &riff_core::core::Core) -> LocalInfo {
@@ -1824,7 +1788,6 @@ pub fn read_local_info(core: &riff_core::core::Core) -> LocalInfo {
     data_dir: display_path(&riff_core::paths::resolve_data_dir()),
     download_dir: display_path(&riff_core::services::playback::downloads_dir()),
     yt_dlp_auto_update: riff_core::config::yt_dlp_auto_update(),
-    multi_instance: multi_instance_enabled(),
     lastfm_connected: core
       .auth
       .secrets

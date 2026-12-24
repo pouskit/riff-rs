@@ -87,15 +87,12 @@ fn main() -> iced::Result {
     if let Outcome::Exit(code) = startup::acquire(&raw_args) {
       std::process::exit(code);
     }
-    // Not for a second instance: the crash notice belongs to the main one.
-    if !riff_app::system::startup::secondary() {
-      if let Some(report) = riff_app::crash::take_pending(&paths::log_dir()) {
-        riff_app::crash::set_pending(report);
-      }
-      // After the previous marker is read: from here, a crash of this run is told at the next one.
-      riff_app::crash::arm();
+    if let Some(report) = riff_app::crash::take_pending(&paths::log_dir()) {
+      riff_app::crash::set_pending(report);
     }
-    // Main instance only: a moved executable takes its place again in session startup.
+    // After the previous marker is read: from here, a crash of this run is told at the next one.
+    riff_app::crash::arm();
+    // A moved executable takes its place again in session startup.
     autostart::refresh_at_launch();
     // Leftovers of the removed Google sign-in: vault entry only, best effort.
     riff_core::secrets::remove_legacy_google();
@@ -106,7 +103,9 @@ fn main() -> iced::Result {
   }
   // Taskbar identity: windows group with the `Riff (natif)` shortcut. Before the first window.
   #[cfg(windows)]
-  riff_app::system::platform::windows_shell::set_process_app_id(riff_app::system::launcher::APP_ID);
+  riff_app::system::platform::windows_shell::set_process_app_id(
+    riff_app::system::platform::windows_shell::APP_ID,
+  );
   let window_state = PersistedWindowState::read(&paths::window_state_path()).unwrap_or_default();
   let args = StartArgs::parse(raw_args);
   // Applied when the fonts are loaded below, before the first text is laid out.

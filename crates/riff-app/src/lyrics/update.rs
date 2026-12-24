@@ -2,7 +2,7 @@
 //! `openCustomLyricsEditor`, `openSyncMode`, and the decision whether to start `startVisualizers`.
 
 use super::model::Lyrics;
-use super::scroll::{Easing, ScrollAnimation, clamp_speed};
+use super::scroll::{Easing, ScrollAnimation};
 use super::state::{
   EditorContent, LINE_PADDING_X, LINE_SPACING, LayoutParams, LyricsLayout, PANEL_FONT, SyncLine,
   SyncState, lyric_font, tvk_font,
@@ -13,7 +13,6 @@ use crate::jam::protocol::Op;
 use crate::theme::tokens;
 use crate::ui::{ListId, ReplyTag, SidePanel};
 use crate::user_data::is_youtube_id;
-use crate::visuals::settings::WordStyle;
 use crate::visuals::viz::{self, FREQ_BINS};
 use crate::widgets::toast::ToastKind;
 use iced::widget::text_editor;
@@ -76,7 +75,6 @@ impl App {
     state.clock_base = 0.0;
     state.translations = None;
     state.translate_on = false;
-    state.translate_asked = false;
     state.loading = true;
     state.token = token;
     let Some(track) = self.player.current.as_ref() else {
@@ -118,7 +116,7 @@ impl App {
   }
 
   fn lyrics_words_request(&self, token: u64) -> Vec<Effect> {
-    if !self.settings.visual.online_lyrics || self.settings.visual.word_source == "estimate" {
+    if !self.settings.visual.online_lyrics {
       return Vec::new();
     }
     let Some(track) = self.player.current.as_ref() else {
@@ -173,12 +171,7 @@ impl App {
         };
         self.lyrics.lyrics = Some(lyrics);
         self.relayout();
-        let mut effects = self.lyrics_words_request(token);
-        // `app.js:5241`: `trEnabled && trAuto` starts the translation when the lyrics arrive.
-        if self.settings.visual.tr_auto && !self.lyrics.translate_on {
-          effects.extend(self.start_translation());
-        }
-        effects
+        self.lyrics_words_request(token)
       }
       ReplyTag::LyricsWords { token } => {
         if token != self.lyrics.token {
@@ -207,9 +200,8 @@ impl App {
               self.relayout();
             }
             if reply.get("partial").and_then(Value::as_bool) == Some(true) {
-              return self.translation_failed("Some lines could not be translated");
+              return translation_failed("Some lines could not be translated");
             }
-            self.lyrics.translate_asked = false;
           }
           Ok(reply) => {
             let error = reply.get("error").and_then(Value::as_str).unwrap_or("");
@@ -217,14 +209,14 @@ impl App {
               error = %riff_core::logging::redact_urls(error),
               "lyrics translation rejected"
             );
-            return self.translation_failed("Lyrics translation failed");
+            return translation_failed("Lyrics translation failed");
           }
           Err(error) => {
             tracing::warn!(
               error = %riff_core::logging::redact_urls(&error),
               "lyrics translation failed"
             );
-            return self.translation_failed("Lyrics translation failed");
+            return translation_failed("Lyrics translation failed");
           }
         }
         Vec::new()
@@ -297,7 +289,6 @@ impl App {
       } else {
         tokens::css(LINE_SPACING)
       },
-      style: self.settings.visual.lyrics_word_style,
       word_mode: state.word_mode && self.settings.visual.karaoke_words,
       tvk,
       scale: tokens::ZOOM,
@@ -318,9 +309,7 @@ impl App {
   /// The gradient mode is active (`isGradientMode`).
   #[must_use]
   pub fn is_gradient_mode(&self) -> bool {
-    self.lyrics.word_mode
-      && self.settings.visual.karaoke_words
-      && self.settings.visual.lyrics_word_style == WordStyle::Gradient
+    self.lyrics.word_mode && self.settings.visual.karaoke_words
   }
 
   /// Translation is offered: decision 8. The core's consent is required (`translationEnabled`, off by default)
@@ -392,12 +381,10 @@ impl App {
   /// would show the blank rows above that line.
   fn snap_lyrics(&mut self) -> Option<Effect> {
     self.update_position(Instant::now());
-    let autoscroll = self.settings.visual.lyrics_autoscroll;
     let state = &mut self.lyrics;
     state.active = state.lyrics.as_ref()?.active_line(state.position);
     let target = state
       .active
-      .filter(|_| autoscroll)
       .and_then(|index| state.layout.boxes.get(index))
       .map_or(0.0, |line| {
         super::layout::target_scroll(*line, state.viewport)
@@ -447,7 +434,7 @@ impl App {
   /// Shaped cover of the playback bar: `m3cEnabled` is false under `body.perf` (`app.js:16812`).
   #[must_use]
   pub fn m3_cover_on(&self) -> bool {
-    self.settings.visual.m3_cover && !crate::motion::perf()
+    !crate::motion::perf()
   }
 
   /// A visualizer reads the analyzer: otherwise it switches to its small FFT (decision 5).
@@ -573,39 +560,29 @@ impl App {
     }
     self.expanded_settled(at);
     self.visuals.warmup_frames = self.visuals.warmup_frames.saturating_sub(1);
-    self.sync_mesh(at);
     self.sync_layers(at);
     let tvk_bars = self.tvk_visualizer_shown();
     let playing = self.playback.is_playing;
-    self.visuals.bar_width =
-      (self.window.size.unwrap_or(crate::app::DEFAULT_WINDOW).width - 32.0).max(200.0);
     let delta_ms = self.visuals.last_tick.map_or(0.0, |last| {
       at.saturating_duration_since(last).as_secs_f32() * 1000.0
     });
     self.visuals.last_tick = Some(at);
     self.visuals.freq = *freq;
-    let visual = &self.settings.visual;
-    let (smooth, sens) = viz::viz_settings(visual.viz_smooth, visual.viz_sens);
     // `body.perf`: neither analyzer reads nor visualizer drawing, the bars keep their last state (`app.js:3089`).
     let drawn = !crate::motion::perf();
-    if drawn && visual.bar_wave {
+    if drawn && self.settings.visual.bar_wave {
       if playing {
-        self.visuals.bar.update(freq, smooth, sens);
+        self.visuals.bar.update(freq, viz::SMOOTH, viz::SENSITIVITY);
       } else {
         self.visuals.bar.decay();
-      }
-      if visual.viz_connected {
-        let heights = self.visuals.bar.symmetric();
-        self.visuals.liquid_points =
-          self
-            .visuals
-            .liquid
-            .points(&heights, self.visuals.bar_width, viz::BAR_HEIGHT);
       }
     }
     if drawn && tvk_bars {
       if playing {
-        self.visuals.tvk.update(freq, smooth, sens, TVK_BAR_ZONE);
+        self
+          .visuals
+          .tvk
+          .update(freq, viz::SMOOTH, viz::SENSITIVITY, TVK_BAR_ZONE);
       } else {
         self.visuals.tvk.decay();
       }
@@ -647,20 +624,17 @@ impl App {
       if active != state.active {
         changed_from = Some(state.active);
         state.active = active;
-        if visual.lyrics_autoscroll {
-          let target = active
-            .and_then(|index| state.layout.boxes.get(index))
-            .map_or(0.0, |line| {
-              super::layout::target_scroll(*line, state.viewport)
-            });
-          state.animation = ScrollAnimation::new(
-            state.offset,
-            target,
-            at,
-            clamp_speed(visual.lyrics_speed),
-            Easing::from_key(&visual.lyrics_ease),
-          );
-        }
+        let target = active
+          .and_then(|index| state.layout.boxes.get(index))
+          .map_or(0.0, |line| {
+            super::layout::target_scroll(*line, state.viewport)
+          });
+        state.animation = ScrollAnimation::new(
+          state.offset,
+          target,
+          at,
+          Easing::from_key(&visual.lyrics_ease),
+        );
       }
     }
     if let Some(animation) = state.animation {
@@ -892,23 +866,12 @@ impl App {
       self.stop_translation();
       return Vec::new();
     }
-    self.lyrics.translate_asked = true;
     self.start_translation()
-  }
-
-  /// Said once per click. Automatic translation stays silent: the message would come back at every track.
-  fn translation_failed(&mut self, text: &str) -> Vec<Effect> {
-    let asked = std::mem::take(&mut self.lyrics.translate_asked);
-    if !asked && self.settings.visual.tr_auto {
-      return Vec::new();
-    }
-    vec![Effect::Toast(text.to_string(), ToastKind::Error)]
   }
 
   /// Hides the translated lines (`state.trActive = false`).
   pub(crate) fn stop_translation(&mut self) {
     self.lyrics.translate_on = false;
-    self.lyrics.translate_asked = false;
     self.lyrics.translations = None;
     self.relayout();
   }
@@ -1057,6 +1020,10 @@ fn save_failed(reason: &str) -> Effect {
 /// Maximum height of the bars area of the full-screen view, in CSS pixels: `clamp(52px, 8.5vh, 84px)` (`app.js:2850`).
 pub const TVK_BAR_ZONE: f32 = 84.0;
 
+fn translation_failed(text: &str) -> Vec<Effect> {
+  vec![Effect::Toast(text.to_string(), ToastKind::Error)]
+}
+
 #[cfg(test)]
 mod tests {
   use super::*;
@@ -1093,7 +1060,6 @@ mod tests {
     )
     .with_data(data);
     app.window.size = Some(Size::new(1280.0, 800.0));
-    app.settings.visual.m3_cover = false;
     app
   }
 
@@ -1244,24 +1210,6 @@ mod tests {
   }
 
   #[test]
-  fn the_estimate_source_never_asks_for_the_words() {
-    let mut app = playing(app());
-    app.settings.visual.word_source = "estimate".to_string();
-    app.load_lyrics();
-    let tag = ReplyTag::Lyrics {
-      token: app.lyrics.token,
-    };
-    assert!(
-      app
-        .lyrics_reply(
-          &tag,
-          Ok(json!({ "success": true, "lyrics": "[00:01.00]a" }))
-        )
-        .is_empty()
-    );
-  }
-
-  #[test]
   fn no_lyrics_leaves_the_panel_empty_without_asking_for_words() {
     let mut app = playing(app());
     app.load_lyrics();
@@ -1290,7 +1238,6 @@ mod tests {
   #[test]
   fn a_tick_finds_the_line_and_scrolls_towards_it() {
     let mut app = with_lyrics(SYNCED);
-    app.settings.visual.lyrics_speed = 2.5;
     let start = Instant::now();
     at_position(&mut app, 5.0);
     let effects = tick(&mut app, start);
@@ -1315,15 +1262,6 @@ mod tests {
       tick(&mut app, start + Duration::from_secs(3)).is_empty(),
       "nothing while the line does not change"
     );
-  }
-
-  #[test]
-  fn autoscroll_can_be_turned_off() {
-    let mut app = with_lyrics(SYNCED);
-    app.settings.visual.lyrics_autoscroll = false;
-    at_position(&mut app, 5.0);
-    assert!(tick(&mut app, Instant::now()).is_empty());
-    assert_eq!(app.lyrics.active, Some(2));
   }
 
   #[test]
@@ -1385,12 +1323,14 @@ mod tests {
   #[test]
   fn lyrics_without_times_need_no_frames() {
     let app = with_lyrics("one\ntwo");
+    let _guard = without_shaped_cover();
     assert!(!app.layers_need_frames());
   }
 
   #[test]
   fn a_closed_panel_needs_no_frames() {
     let mut app = with_lyrics(SYNCED);
+    let _guard = without_shaped_cover();
     app.settings.side_panel = SidePanel::Closed;
     assert!(!app.layers_need_frames());
   }
@@ -1399,8 +1339,6 @@ mod tests {
   fn a_minimized_window_needs_no_frames_and_no_analyser() {
     let mut app = with_lyrics(SYNCED);
     app.settings.visual.bar_wave = true;
-    app.settings.visual.mesh_gradient = true;
-    app.settings.visual.mesh.speed = 10.0;
     assert!(app.animation_needed() && app.visualizer_visible());
     app.window.position = Some(iced::Point::new(-32000.0, -32000.0));
     assert!(!app.animation_needed());
@@ -1475,10 +1413,10 @@ mod tests {
     app.animation_tick(start, &[255; FREQ_BINS]);
     app.playback.is_playing = false;
     assert!(app.animation_needed());
-    let mut frames = 0;
+    let mut frames = 0_u64;
     while app.animation_needed() {
-      tick(&mut app, start);
       frames += 1;
+      tick(&mut app, start + Duration::from_millis(frames * 16));
       assert!(frames < 200, "the bars do not stop");
     }
   }
@@ -1486,7 +1424,6 @@ mod tests {
   #[test]
   fn the_shape_keeps_frames_until_its_rotation_settles() {
     let mut app = playing(app());
-    app.settings.visual.m3_cover = true;
     assert!(app.animation_needed());
     // The speed approaches are computed on the elapsed time: frames at 60 Hz.
     let start = Instant::now();
@@ -1509,15 +1446,10 @@ mod tests {
     assert!(settling > 5);
   }
 
-  #[test]
-  fn an_animated_mesh_alone_needs_no_frames_during_a_pause() {
-    let mut app = app();
-    app.settings.visual.mesh_gradient = true;
-    app.settings.visual.mesh.speed = 10.0;
-    assert!(!app.animation_needed());
-    assert!(!app.main_ticker());
-    app.settings.visual.mesh_brightness = 0;
-    assert!(!app.animation_needed());
+  /// Performance mode removes the shaped cover, which asks for frames on its own during playback: what is left asking is
+  /// the lyrics.
+  fn without_shaped_cover() -> MotionGuard {
+    MotionGuard::new(false, true)
   }
 
   /// Resets the motion switches when a test ends.
@@ -1536,46 +1468,6 @@ mod tests {
       crate::motion::set_reduced(false);
       crate::motion::set_perf(false);
     }
-  }
-
-  #[test]
-  fn a_live_mesh_redraws_itself_and_a_frozen_one_stays_on_its_first_key() {
-    let mut app = app();
-    app.settings.visual.mesh_gradient = true;
-    app.settings.visual.mesh.speed = 10.0;
-    let start = Instant::now();
-    app.sync_mesh(start);
-    app.now = start + Duration::from_secs(4);
-    let program = |app: &App| {
-      crate::screens::backdrop::mesh_program(app, app.visuals.mesh_started, 0.0, 0.0, 0)
-    };
-    assert!(!app.animation_needed());
-    assert!(!app.main_ticker());
-    assert!(program(&app).motion.is_some());
-    assert!(program(&app).phase > 0.0);
-    for (reduced, perf) in [(true, false), (false, true)] {
-      let _guard = MotionGuard::new(reduced, perf);
-      assert!(
-        !app.animation_needed(),
-        "reduced {reduced}, performance {perf}"
-      );
-      let frozen = program(&app);
-      assert!(frozen.motion.is_none());
-      assert_eq!(frozen.phase, 0.0, "`meshFloat` : `transform: none`");
-      assert!(app.mesh_shown(), "the layer stays shown");
-    }
-    app.window.main_hidden = true;
-    assert!(program(&app).motion.is_none(), "minimized");
-    app.window.main_hidden = false;
-    app.visuals.pinned_clock = true;
-    assert!(program(&app).motion.is_none(), "bench clock pinned");
-    app.visuals.pinned_clock = false;
-    app.splash = Some(crate::splash::Splash::default());
-    assert!(app.main_ticker());
-    assert!(
-      program(&app).motion.is_none(),
-      "the timer already rebuilds the view each frame"
-    );
   }
 
   #[test]
@@ -1604,7 +1496,6 @@ mod tests {
   fn the_performance_mode_stops_the_visualizers_the_wave_and_the_shaped_cover() {
     let mut app = playing(app());
     app.settings.visual.bar_wave = true;
-    app.settings.visual.m3_cover = true;
     assert!(app.visualizer_visible() && app.m3_cover_on());
     let start = Instant::now();
     app.animation_tick(start, &[255; FREQ_BINS]);
@@ -1627,50 +1518,6 @@ mod tests {
   }
 
   #[test]
-  fn the_mesh_layer_restarts_its_float_each_time_it_appears() {
-    let mut app = app();
-    let at = Instant::now();
-    app.sync_mesh(at);
-    assert!(
-      app.visuals.mesh_started.is_none(),
-      "mesh cut: layer in display none"
-    );
-    app.settings.visual.mesh_gradient = true;
-    app.sync_mesh(at);
-    assert_eq!(app.visuals.mesh_started, Some(at));
-    let later = at + Duration::from_secs(5);
-    app.sync_mesh(later);
-    assert_eq!(
-      app.visuals.mesh_started,
-      Some(at),
-      "an already shown layer keeps its start"
-    );
-    app.settings.visual.cover_bg = true;
-    app.sync_mesh(later);
-    assert!(
-      app.visuals.mesh_started.is_none(),
-      "`body.cover-bg-on` hides the layer"
-    );
-    app.settings.visual.cover_bg = false;
-    app.sync_mesh(later);
-    assert_eq!(app.visuals.mesh_started, Some(later));
-  }
-
-  #[test]
-  fn the_mesh_preview_redraws_itself_without_frames() {
-    let mut app = app();
-    app.settings.visual.mesh_gradient = true;
-    app.settings.visual.mesh.speed = 20.0;
-    app.screen = crate::screens::Screen::Settings;
-    app.ui.prefs.mesh_open = true;
-    app.ui.prefs.mesh_opened = Some(Instant::now());
-    assert!(!app.animation_needed());
-    let preview =
-      crate::screens::backdrop::mesh_program(&app, app.ui.prefs.mesh_opened, 0.0, 0.0, 1);
-    assert!(preview.motion.is_some());
-  }
-
-  #[test]
   fn the_analyser_is_only_needed_by_a_visible_visualizer() {
     let mut app = with_lyrics(SYNCED);
     assert!(!app.visualizer_visible(), "lyrics only");
@@ -1678,8 +1525,8 @@ mod tests {
     assert!(app.visualizer_visible());
     app.settings.visual.bar_wave = false;
     app.lyrics.tvk_open = true;
-    assert!(app.visualizer_visible());
-    app.settings.visual.tvk_visualizer_lyrics = false;
+    assert!(app.visualizer_visible(), "full screen: always with lyrics");
+    app.lyrics.tvk_open = false;
     assert!(!app.visualizer_visible());
   }
 
@@ -1743,39 +1590,26 @@ mod tests {
   }
 
   #[test]
-  fn a_failed_translation_is_said_unless_it_is_automatic() {
-    for auto in [false, true] {
-      let mut app = with_lyrics("[00:01.00]one");
-      app.lyrics.translation_enabled = true;
-      app.settings.visual.tr_enabled = true;
-      app.settings.visual.tr_auto = auto;
-      app.lyrics.translate_on = true;
-      let tag = ReplyTag::LyricsTranslated {
-        token: app.lyrics.token,
-      };
-      let effects = app.lyrics_reply(
-        &tag,
-        Ok(json!({ "success": false, "error": "DeepL API HTTP 456", "translations": [] })),
-      );
-      assert_eq!(effects.is_empty(), auto, "{effects:?}");
-      assert!(app.lyrics_reply(&tag, Err("x".into())).is_empty() == auto);
-      // A click is always answered, once.
-      app.stop_translation();
-      app.update_lyrics(LyricsMessage::ToggleTranslate);
-      let partial = Ok(json!({ "success": true, "partial": true, "translations": ["one"] }));
-      assert_eq!(app.lyrics_reply(&tag, partial.clone()).len(), 1);
-      assert_eq!(
-        app.lyrics.translations.as_deref(),
-        Some(&["one".to_string()][..])
-      );
-      assert_eq!(app.lyrics_reply(&tag, partial).is_empty(), auto);
-      app.lyrics.translate_asked = true;
-      app.load_lyrics();
-      assert!(
-        !app.lyrics.translate_asked,
-        "the click was for the last track"
-      );
-    }
+  fn a_failed_translation_is_said() {
+    let mut app = with_lyrics("[00:01.00]one");
+    app.lyrics.translation_enabled = true;
+    app.settings.visual.tr_enabled = true;
+    app.lyrics.translate_on = true;
+    let tag = ReplyTag::LyricsTranslated {
+      token: app.lyrics.token,
+    };
+    let effects = app.lyrics_reply(
+      &tag,
+      Ok(json!({ "success": false, "error": "DeepL API HTTP 456", "translations": [] })),
+    );
+    assert_eq!(effects.len(), 1, "{effects:?}");
+    assert_eq!(app.lyrics_reply(&tag, Err("x".into())).len(), 1);
+    let partial = json!({ "success": true, "partial": true, "translations": ["one"] });
+    assert_eq!(app.lyrics_reply(&tag, Ok(partial)).len(), 1);
+    assert_eq!(
+      app.lyrics.translations.as_deref(),
+      Some(&["one".to_string()][..])
+    );
   }
 
   #[test]
@@ -1950,6 +1784,7 @@ mod tests {
   #[test]
   fn the_mini_window_alone_needs_frames_for_the_lyrics() {
     let mut app = with_lyrics(SYNCED);
+    let _guard = without_shaped_cover();
     app.settings.side_panel = SidePanel::Closed;
     assert!(!app.layers_need_frames());
     app.lyrics.mini_open = true;
@@ -2101,9 +1936,9 @@ mod tests {
   #[test]
   fn the_next_up_view_asks_for_no_frame_for_the_lyrics() {
     let mut app = with_lyrics(SYNCED);
+    let _guard = without_shaped_cover();
     app.visuals.warmup_frames = 0;
     app.settings.visual.bar_wave = false;
-    app.settings.visual.m3_cover = false;
     app.playback.is_playing = true;
     assert!(app.animation_needed(), "the lyrics follow the track");
     app.toggle_side(SidePanel::Next);

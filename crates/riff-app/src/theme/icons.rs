@@ -148,16 +148,12 @@ pub const CTX_X: &str = "\u{f0cb}";
 pub const CTX_BLOCK: &str = "\u{f0cc}";
 pub const CTX_BLOCK_ARTIST: &str = "\u{f0cd}";
 /// Settings: `.settings-nav-btn` categories (`index.html:854-936`), search, close and list arrows.
-pub const SET_INTERFACE: &str = "\u{f0e0}";
 pub const SET_THEME: &str = "\u{f0e1}";
-pub const SET_BANNERS: &str = "\u{f0e2}";
-pub const SET_TRACKS: &str = "\u{f0e3}";
 pub const SET_INTEGRATIONS: &str = "\u{f0e4}";
 pub const SET_STORAGE: &str = "\u{f0e5}";
 pub const SET_ADVANCED: &str = "\u{f0e6}";
 pub const SET_ABOUT: &str = "\u{f0e7}";
 pub const SET_PLUGINS: &str = "\u{f0e8}";
-pub const SET_HOME: &str = "\u{f0f8}";
 pub const SET_PLAYBACK: &str = "\u{f0f9}";
 pub const SET_LYRICS: &str = "\u{f0fa}";
 pub const SET_SEARCH: &str = "\u{f0e9}";
@@ -285,16 +281,12 @@ const SPECS: &[Spec] = &[
   spec!(CTX_X, "ctx-x", 20.0),
   spec!(CTX_BLOCK, "ctx-block", 20.0),
   spec!(CTX_BLOCK_ARTIST, "ctx-block-artist", 20.0),
-  spec!(SET_INTERFACE, "set-interface", 20.0),
   spec!(SET_THEME, "set-theme", 20.0),
-  spec!(SET_BANNERS, "set-banners", 20.0),
-  spec!(SET_TRACKS, "set-tracks", 20.0),
   spec!(SET_INTEGRATIONS, "set-integrations", 20.0),
   spec!(SET_STORAGE, "set-storage", 20.0),
   spec!(SET_ADVANCED, "set-advanced", 20.0),
   spec!(SET_ABOUT, "set-about", 20.0),
   spec!(SET_PLUGINS, "set-plugins", 20.0),
-  spec!(SET_HOME, "set-home", 20.0),
   spec!(SET_PLAYBACK, "set-playback", 20.0),
   spec!(SET_LYRICS, "set-lyrics", 20.0),
   spec!(SET_SEARCH, "set-search", 18.0),

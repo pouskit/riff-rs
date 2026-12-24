@@ -229,14 +229,12 @@ const DIMMED: f32 = 0.38;
 
 /// A button of [`list_actions`] and of the best search result; without message, dimmed.
 pub(super) fn action_pill<'a>(
-  app: &App,
   roles: Roles,
   label: String,
   glyph: &'static str,
   primary: bool,
   message: Option<Message>,
 ) -> Element<'a, Message> {
-  let highlighted = primary && app.settings.highlight_buttons;
   let key_label = label.clone();
   let content = row![
     icons::glyph_px(glyph, pills::BUTTON_ICON),
@@ -259,7 +257,7 @@ pub(super) fn action_pill<'a>(
     .height(pills::BUTTON_HEIGHT)
     .on_press_maybe(message.clone())
     .style(move |theme: &Theme, status| {
-      let mut style = if highlighted {
+      let mut style = if primary {
         filled(theme, status)
       } else {
         outlined(theme, status)
@@ -271,7 +269,7 @@ pub(super) fn action_pill<'a>(
       style
     });
   let radius = tokens::css(18.0);
-  let ink = if highlighted {
+  let ink = if primary {
     roles.on_primary
   } else {
     roles.variant
@@ -339,7 +337,7 @@ pub(super) fn list_actions_shown<'a>(
 ) -> Row<'a, Message> {
   let action = |label: &str, glyph, primary, command| {
     let message = ready.then(|| Message::Ui(UiMessage::List(Box::new(list.clone()), command)));
-    action_pill(app, roles, app.i18n.t(label), glyph, primary, message)
+    action_pill(roles, app.i18n.t(label), glyph, primary, message)
   };
   let mut buttons = Row::new()
     .align_y(Vertical::Center)
@@ -870,8 +868,6 @@ pub fn track_row(app: &App, list: ListId, index: usize) -> Element<'_, Message> 
   let in_album = list == ListId::Album;
   let radius = if in_album {
     tokens::album_detail::ROW_RADIUS
-  } else if app.settings.classic_track_rows {
-    metrics::CLASSIC_RADIUS
   } else {
     metrics::RADIUS
   };

@@ -925,8 +925,6 @@ pub enum UiMessage {
   ExpandedSide(SidePanel),
   /// Queue or lyrics button, tab of the column: shows this view, or closes the column if it is already shown.
   Side(SidePanel),
-  // Window.
-  TitlebarHover(bool),
   /// Pointer entered or left the playbar cover (`#playbar-artwork-wrapper`, `app.js:16830-16841`).
   CoverHover(bool),
   /// Pointer entered (`true`) or left a round playbar button, identified by its glyph.
@@ -1059,7 +1057,6 @@ pub struct Ui {
   pub manage: crate::manage::ManageUi,
   /// Download window.
   pub download: crate::download_ui::DownloadUi,
-  pub titlebar_hovered: bool,
   /// Animated hover of the round playbar buttons (`.btn-icon-pill`, `.control-btn`).
   pub controls: crate::motion::ControlHover,
   pub panel_controls: PanelControls,

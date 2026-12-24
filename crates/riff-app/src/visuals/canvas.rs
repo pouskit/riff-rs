@@ -10,36 +10,10 @@ use iced::{Color, Point, Rectangle, Renderer, Size, Theme, Vector, mouse};
 use std::cell::Cell;
 use std::f32::consts::{PI, TAU};
 
-/// Draws the closed contour of `drawConnectedLiquidWave` (tension 0.18).
-fn liquid_path(points: &[(f32, f32)], height: f32) -> Path {
-  const TENSION: f32 = 0.18;
-  Path::new(|path| {
-    path.move_to(Point::new(0.0, height));
-    for index in 0..points.len().saturating_sub(1) {
-      let before = points[index.saturating_sub(1)];
-      let (x1, y1) = points[index];
-      let (x2, y2) = points[index + 1];
-      let after = points[(index + 2).min(points.len() - 1)];
-      let first = Point::new(
-        x1 + (x2 - before.0) * TENSION,
-        (y1 + (y2 - before.1) * TENSION).clamp(0.5, height),
-      );
-      let second = Point::new(
-        x2 - (after.0 - x1) * TENSION,
-        (y2 - (after.1 - y1) * TENSION).clamp(0.5, height),
-      );
-      path.bezier_curve_to(first, second, Point::new(x2, y2));
-    }
-    path.close();
-  })
-}
-
 /// Background bar (`#bottom-visualizer`).
 #[derive(Debug, Clone)]
 pub struct BarCanvas {
   pub heights: [f32; BAR_HALF * 2],
-  pub liquid: Vec<(f32, f32)>,
-  pub connected: bool,
   pub color: Color,
 }
 
@@ -57,23 +31,19 @@ impl<Message> canvas::Program<Message> for BarCanvas {
     const GAP: f32 = 2.0;
     let mut frame = Frame::new(renderer, bounds.size());
     let height = bounds.height;
-    if self.connected {
-      frame.fill(&liquid_path(&self.liquid, height), self.color);
-    } else {
-      let count = self.heights.len() as f32;
-      let total_gap = GAP * (count - 1.0);
-      let width = ((bounds.width - total_gap) / count).max(2.0);
-      let start = ((bounds.width - (count * width + total_gap)) / 2.0).max(0.0);
-      for (index, bar) in self.heights.iter().enumerate() {
-        let bar = bar.clamp(2.0, height - 2.0);
-        let x = start + index as f32 * (width + GAP);
-        let path = Path::rounded_rectangle(
-          Point::new(x, height - bar),
-          Size::new(width, bar),
-          3.0.into(),
-        );
-        frame.fill(&path, self.color);
-      }
+    let count = self.heights.len() as f32;
+    let total_gap = GAP * (count - 1.0);
+    let width = ((bounds.width - total_gap) / count).max(2.0);
+    let start = ((bounds.width - (count * width + total_gap)) / 2.0).max(0.0);
+    for (index, bar) in self.heights.iter().enumerate() {
+      let bar = bar.clamp(2.0, height - 2.0);
+      let x = start + index as f32 * (width + GAP);
+      let path = Path::rounded_rectangle(
+        Point::new(x, height - bar),
+        Size::new(width, bar),
+        3.0.into(),
+      );
+      frame.fill(&path, self.color);
     }
     vec![frame.into_geometry()]
   }

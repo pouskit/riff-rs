@@ -6,9 +6,8 @@
 //! pane inside the window clip. No message per frame: the ticker runs only while the track runs
 //! (`App::layers_need_frames`), and "Reduce motion" makes the change instant ([`Gate::BOTH`]).
 //!
-//! Background: the page color, plus the already decoded blurred cover when "cover background" is on. No second mesh
-//! shader, pipeline or canvas is created for the pane. In immersive mode the pane draws the window backdrop (the same
-//! canvas, through the same pipeline) under the page veil, and its queue card is translucent.
+//! Background: the page color. No shader, pipeline or canvas is created for the pane. In immersive mode the pane draws the
+//! window backdrop (the same canvas, through the same pipeline) under the page veil, and its queue card is translucent.
 //!
 //! Cover memory: the large cover (`SIZE_HERO`, 560 px, about 1.2 MB of RGBA) is requested only while the pane is shown
 //! (`App::wanted_images`) and freed by [`App::expanded_settled`] once it is hidden. The 320 px handle of the bar
@@ -188,22 +187,11 @@ fn background(app: &App) -> Element<'_, Message> {
       .into();
   }
   let body = app.theme_fade.body.value(app.now);
-  let flat = container(space())
+  container(space())
     .width(Fill)
     .height(Fill)
-    .style(move |_| container::Style::default().background(body));
-  let visual = &app.settings.visual;
-  if visual.cover_bg
-    && !crate::motion::perf()
-    && let Some(picture) = backdrop::layer_image(
-      &app.visuals.cover_bg,
-      ContentFit::Cover,
-      visual.cover_bg_brightness as f32 / 100.0,
-    )
-  {
-    return stack![flat, picture].width(Fill).height(Fill).into();
-  }
-  flat.into()
+    .style(move |_| container::Style::default().background(body))
+    .into()
 }
 
 fn cover<'a>(app: &App, c: Roles, side: f32) -> Element<'a, Message> {
@@ -329,7 +317,7 @@ pub fn view(app: &App) -> Option<Element<'_, Message>> {
   let bottom =
     mouse_area(playbar::expanded_bar(app)).on_press(Message::Ui(UiMessage::CollapsePlayer));
   // The pane starts at the top of the window: its background hides the sidebar, its content starts under the title bar.
-  let title = window_frame::titlebar_height(app);
+  let title = tokens::shell::TITLEBAR_HEIGHT;
   let pane = stack![
     background(app),
     column![space().height(title), top, body, bottom]

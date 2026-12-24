@@ -9,7 +9,7 @@ use crate::listen_stats::{self, Listen, ListenStats};
 use crate::player::{EndStep, MAX_STREAM_RETRIES, NextStep, PrevStep};
 
 use crate::daily_mixes;
-use crate::prefs::Category;
+use crate::prefs::{Category, FOR_YOU, SONG_MIXES, TRENDING};
 use crate::screens::Screen;
 use crate::search_results::{artist_of, list_of};
 use crate::song_mixes::{self, SONG_MIX_MIN};
@@ -17,9 +17,8 @@ use crate::stream::{self, ResolveError, ResolveOptions};
 use crate::theme::{icons, tokens};
 use crate::track_sort;
 use crate::ui::{
-  ARTIST_ROWS, ArtistShelf, AutoplayFound, ListCommand, ListId, ListRef, Modal, PlayerMessage,
-  ReleasesMore, ReplyTag, RowPress, SearchNext, SidebarDrag, SidebarTab, TrackCommand, UiMessage,
-  VersionList,
+  ARTIST_ROWS, ArtistShelf, AutoplayFound, ListId, Modal, PlayerMessage, ReleasesMore, ReplyTag,
+  RowPress, SearchNext, SidebarDrag, SidebarTab, TrackCommand, UiMessage, VersionList,
 };
 use crate::user_data::{
   AlbumKind, DailyMix, DailyMixes, MAX_TRACK_SECS, SavedAlbum, SongMixes, SortMode, Track,
@@ -1226,7 +1225,7 @@ impl App {
       return vec![post_json(tag, "/api/radio", &body)];
     }
     // Same body as the home: without liked tracks or profile, the engine suggests the liked tracks and their artists again.
-    let mut body = self.data.vibe_payload(12, false, now_ms());
+    let mut body = self.vibe_body(12, false);
     let avoid = body["avoid"].take();
     body["platform"] = json!(self.data.platform);
     body["avoid"] = self.radio_avoid(&avoid);
@@ -1942,9 +1941,6 @@ impl App {
 
   /// What the home fetches and does not have yet, or has too old: at launch and when the network comes back.
   pub(crate) fn home_loads(&mut self) -> Vec<Effect> {
-    if !self.settings.home_wave {
-      return Vec::new();
-    }
     let now = now_ms();
     let fresh = |cache: &Option<TrackCache>, age: i64| {
       cache
@@ -1953,12 +1949,14 @@ impl App {
         .is_some_and(|ts| now - ts < age)
     };
     let mut effects = Vec::new();
-    if !self.ui.home.wave_loading
+    if self.home_section_shown(FOR_YOU)
+      && !self.ui.home.wave_loading
       && (!fresh(&self.data.wave_cache, WAVE_FRESH_MS) || self.ui.home.wave.is_empty())
     {
       effects.extend(self.load_home(false));
     }
-    if !self.ui.home.trending_loading
+    if self.home_section_shown(TRENDING)
+      && !self.ui.home.trending_loading
       && (!fresh(&self.data.trending_cache, TRENDING_FRESH_MS) || self.ui.home.trending.is_empty())
     {
       self.ui.home.trending_loading = true;
@@ -1979,10 +1977,21 @@ impl App {
     self.save_settings()
   }
 
+  /// The discovery mode counts only while its button, in "For you", is shown.
+  fn vibe_body(&self, limit: u32, refresh: bool) -> Value {
+    let mut body = self.data.vibe_payload(limit, refresh, now_ms());
+    if !self.home_section_shown(FOR_YOU)
+      && let Some(fields) = body.as_object_mut()
+    {
+      fields.remove("discovery");
+    }
+    body
+  }
+
   pub(crate) fn load_home(&mut self, refresh: bool) -> Vec<Effect> {
     self.ui.home.wave_loading = true;
     self.ui.home.wave_failed = false;
-    let payload = self.data.vibe_payload(10, refresh, now_ms());
+    let payload = self.vibe_body(10, refresh);
     vec![post_json(ReplyTag::Vibe { refresh }, "/api/vibe", &payload)]
   }
 
@@ -2044,7 +2053,7 @@ impl App {
   /// `generateDailyMixes`.
   /// A refresh, or a new day, with mixes on screen prepares the new ones aside.
   fn generate_mixes(&mut self, refresh: bool) -> Vec<Effect> {
-    if !self.wants_daily_mixes() {
+    if !self.home_section_shown(FOR_YOU) {
       return Vec::new();
     }
     let today = self.today();
@@ -2714,7 +2723,7 @@ impl App {
 
   /// The "Song mixes" row, once a day and on refresh: background radios of six known songs.
   pub(crate) fn generate_song_mixes(&mut self, refresh: bool) -> Vec<Effect> {
-    if !self.settings.home_wave || self.ui.home.songs_busy || self.ui.home.offline {
+    if !self.home_section_shown(SONG_MIXES) || self.ui.home.songs_busy || self.ui.home.offline {
       return Vec::new();
     }
     let today = self.today();
@@ -3164,11 +3173,6 @@ impl App {
     self
       .sidebar_order()
       .into_iter()
-      .filter(|id| match id.as_str() {
-        "local" => self.settings.show_local,
-        "albums" => self.settings.show_albums,
-        _ => true,
-      })
       .map(|id| {
         let screen = match id.as_str() {
           "favorites" => Screen::Liked,
@@ -3326,10 +3330,6 @@ impl App {
       UiMessage::MouseReleased => {
         self.ui.press = None;
         self.ui.prefs.order_drag = None;
-        Vec::new()
-      }
-      UiMessage::TitlebarHover(hovered) => {
-        self.ui.titlebar_hovered = hovered;
         Vec::new()
       }
       UiMessage::PanelMoved => {
@@ -3846,24 +3846,8 @@ Platform: {}
       UiMessage::OpenLocalAlbum(name) => self.open_local_album(&name),
       UiMessage::ToggleSaveAlbum => {
         let album = self.ui.album.album.clone();
-        let saved = self.data.toggle_saved_album(&album);
-        let mut effects = Vec::new();
-        if saved && self.data.like_album_tracks {
-          if self.ui.album.loading_more {
-            let list = Box::new(ListRef::Album(Box::new(album.clone())));
-            let tag = ReplyTag::ListTracks {
-              list,
-              command: ListCommand::Save,
-              ticket: None,
-            };
-            effects.push(album_tracks_request(tag, &album, true));
-          } else {
-            let tracks = self.ui.album.tracks.clone();
-            self.data.add_favorites(&tracks, now_ms());
-          }
-        }
-        effects.push(self.data_changed());
-        effects
+        self.data.toggle_saved_album(&album);
+        vec![self.data_changed()]
       }
       UiMessage::OpenArtist(name) => self.open_artist(&name),
       UiMessage::ArtistToggleExpanded => self.toggle_artist_songs(),

@@ -9,6 +9,7 @@ use crate::app::{App, Effect, Message};
 use crate::i18n::I18n;
 use crate::library::{self, YtmSnapshot};
 use crate::manage::{ManageMessage, Progress};
+use crate::prefs::SONG_MIXES;
 use crate::song_mixes::SONG_MIX_MIN;
 use crate::user_data::{SongMixes, Track, YtmSyncState};
 use crate::widgets::dialog::Dialog;
@@ -165,17 +166,12 @@ pub fn last_synced_line(
 }
 
 impl App {
-  /// The account is connected, its session is alive, and this instance owns it.
+  /// The account is connected and its session is alive.
   #[must_use]
   pub(crate) fn ytm_ready(&self) -> bool {
-    self.ytm_ready_in(crate::system::startup::secondary())
-  }
-
-  fn ytm_ready_in(&self, secondary: bool) -> bool {
     self.settings.ytm_account
       && self.data.ytm_sync.state == YtmSyncState::Ok
       && !self.ui.manage.youtube.signing_in
-      && !secondary
   }
 
   /// "Sign in": the risk first, nothing opens before it is accepted.
@@ -430,7 +426,8 @@ impl App {
   /// "Song mixes" of the account, on refresh only. False: the local row is built as usual.
   pub(crate) fn ytm_song_mixes(&mut self) -> Option<Effect> {
     let home = &self.ui.home;
-    if !self.settings.home_wave || home.songs_busy || home.offline || !self.ytm_ready() {
+    if !self.home_section_shown(SONG_MIXES) || home.songs_busy || home.offline || !self.ytm_ready()
+    {
       return None;
     }
     self.ui.home.songs_busy = true;

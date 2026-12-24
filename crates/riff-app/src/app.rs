@@ -42,7 +42,7 @@ use crate::theme::{ActiveTheme, ThemeSource, cover};
 use crate::ui::{AutoplayFound, ListId, PlayerMessage, ReplyTag, SidePanel, Ui, UiMessage};
 use crate::user_data::{self, Track, UserData};
 use crate::visuals::blur::{self, BlurKey};
-use crate::visuals::settings::{MiniWindow, WordStyle};
+use crate::visuals::settings::MiniWindow;
 use crate::visuals::state::{DRIVER_WARMUP_FRAMES, VisualState};
 use crate::visuals::viz::FREQ_BINS;
 use crate::widgets::OVERLAY_ID;
@@ -192,8 +192,6 @@ pub enum Message {
   UpdateInstallEvent(update_install::InstallEvent),
   /// Opens the proposed release page in the browser.
   OpenReleasePage,
-  /// Writes the Start Menu and Desktop shortcuts, on click only.
-  LauncherInstall,
   /// Switches the main window to the compact layout, or restores it.
   ToggleMiniMode,
   /// `#btn-mini-lyrics` button of the compact mode: shows or hides the lyrics in the window.
@@ -400,12 +398,10 @@ pub enum Effect {
   ExportAccount(Box<Value>),
   PickAccount,
   SetYtDlpAutoUpdate(bool),
-  SetMultiInstance(bool),
   RunDownload(Box<download_ui::DownloadJob>),
   CheckUpdate,
   /// Downloads, verifies, then launches the installer of this release.
   InstallUpdate(updates::Release),
-  InstallLauncher,
   EnterMiniWindow,
   /// Minimum size then compact window size when the lyrics open or close.
   ResizeMini(Size, Size),
@@ -426,6 +422,8 @@ pub enum Effect {
   NextUpTop,
   /// The search results scroll back to the top.
   SearchTop,
+  /// Another settings page, or other rows: back to the top.
+  SettingsTop,
   OpenMini(MiniWindow),
   CloseMini,
   MiniLevel(bool),
@@ -700,7 +698,6 @@ impl App {
     self.track_bars();
     self.track_playbar();
     self.track_theme();
-    self.track_mesh();
     self.close_expanded_without_track();
     self.suspend_writes(effects)
   }
@@ -1080,7 +1077,6 @@ impl App {
         };
         Vec::new()
       }
-      Message::LauncherInstall => vec![Effect::InstallLauncher],
       Message::ToggleMiniMode => {
         if self.window.enter_mini() {
           let mut effects = vec![Effect::EnterMiniWindow];
@@ -1117,41 +1113,6 @@ impl App {
       | Message::MainHandle(_)
       | Message::SystemCover(..)
       | Message::NoOp => Vec::new(),
-    }
-  }
-
-  /// `.bg-mesh-layer` is shown: mesh enabled, non-zero brightness (`app.js:1673`) and `body.cover-bg-on` absent
-  /// (`styles.css:8390`).
-  #[must_use]
-  pub fn mesh_shown(&self) -> bool {
-    let visual = &self.settings.visual;
-    !self.immersive_active()
-      && visual.mesh_gradient
-      && visual.mesh_brightness > 0
-      && !visual.cover_bg
-  }
-
-  /// Key of the shown layer, `None` if it is hidden.
-  fn mesh_key_now(&self) -> Option<crate::visuals::mesh::MeshKey> {
-    self
-      .mesh_shown()
-      .then(|| crate::screens::backdrop::mesh_key(self))
-  }
-
-  /// Dates each key change (`meshKey`, `app.js:1695`) and each appearance or disappearance of the layer: the animation
-  /// `meshFloat` restarts from zero, because the other layer leaves `display: none`.
-  pub fn sync_mesh(&mut self, now: Instant) {
-    let key = self.mesh_key_now();
-    if key != self.visuals.mesh_key {
-      self.visuals.mesh_key = key;
-      self.visuals.mesh_started = key.map(|_| now);
-    }
-  }
-
-  fn track_mesh(&mut self) {
-    if self.mesh_key_now() != self.visuals.mesh_key {
-      self.now = Instant::now();
-      self.sync_mesh(self.now);
     }
   }
 
@@ -1608,7 +1569,7 @@ impl App {
     self.settings.theme_mode == ThemeMode::Immersive && self.settings.native_theme.is_none()
   }
 
-  /// True when a full-window backdrop (immersive, cover, media or mesh) replaces the plain background.
+  /// True when a full-window backdrop (immersive or background image) replaces the plain background.
   #[must_use]
   pub fn has_backdrop(&self) -> bool {
     self.immersive_active() || self.settings.visual.has_background()
@@ -2340,58 +2301,29 @@ fn scene_steps(name: &str) -> Vec<(u64, LyricsMessage)> {
 /// Settings of a scene: same layers as `scripts/scenes/measure-scene.ps1` for Riff.
 fn apply_scene(app: &mut App, name: &str, file: &std::path::Path) {
   let visual = &mut app.settings.visual;
-  visual.m3_cover = false;
   visual.bar_wave = false;
-  visual.cover_bg = false;
   app.settings.side_panel = SidePanel::Closed;
   match name {
-    "b" => {
-      app.settings.side_panel = SidePanel::Lyrics;
-      visual.lyrics_word_style = WordStyle::Words;
-    }
-    "b2" => {
-      app.settings.side_panel = SidePanel::Lyrics;
-      visual.lyrics_word_style = WordStyle::Gradient;
-    }
+    "b" | "b2" => app.settings.side_panel = SidePanel::Lyrics,
     "c" => {
-      visual.m3_cover = true;
       visual.bar_wave = true;
       visual.bar_viz_behind = true;
     }
-    "d" => visual.cover_bg = true,
-    "tvk" => {
-      visual.lyrics_word_style = WordStyle::Words;
-      app.lyrics.tvk_open = true;
-    }
-    "tvk-gradient" => app.lyrics.tvk_open = true,
-    "mesh" => {
-      visual.mesh_gradient = true;
-      visual.mesh.speed = 20.0;
-    }
+    "tvk" | "tvk-gradient" => app.lyrics.tvk_open = true,
     "bg" | "bg-blur" => {
       app.settings.side_panel = SidePanel::Lyrics;
       visual.bg_url = file
         .with_file_name("cover.jpg")
         .to_string_lossy()
         .into_owned();
-      visual.bg_opacity = 60;
       visual.bg_blur = if name == "bg-blur" { 12 } else { 0 };
-    }
-    "banner" => {
-      app.settings.side_panel = SidePanel::Lyrics;
-      visual.track_banners = true;
-    }
-    "liquid" => {
-      visual.bar_wave = true;
-      visual.viz_connected = true;
-      visual.bar_viz_opacity = 60;
     }
     "bars-right" => {
       visual.bar_wave = true;
       visual.bar_viz_behind = false;
     }
     "editor" | "editor-save" | "sync" | "sync-save" => app.settings.side_panel = SidePanel::Lyrics,
-    // Settings page, opened on a category (`settings-banners`) or on a search (`settings-find-lyrics`).
+    // Settings page, opened on a category (`settings-storage`) or on a search (`settings-find-lyrics`).
     _ if name.starts_with("settings") => {
       app.screen = Screen::Settings;
       if let Some(query) = name.strip_prefix("settings-find-") {
@@ -2402,11 +2334,8 @@ fn apply_scene(app: &mut App, name: &str, file: &std::path::Path) {
     }
     "e" => {
       app.settings.side_panel = SidePanel::Lyrics;
-      visual.lyrics_word_style = WordStyle::Words;
-      visual.m3_cover = true;
       visual.bar_wave = true;
       visual.bar_viz_behind = true;
-      visual.cover_bg = true;
     }
     _ => {}
   }
@@ -2541,12 +2470,7 @@ impl Program {
       }
     }
     // Playback resume: never during a measurement, which does not write the state either.
-    // A second instance (multi-instance mode) starts empty: only one instance plays and writes.
-    if args.scene.is_none()
-      && args.bench_scroll.is_none()
-      && args.startup_probe.is_none()
-      && !crate::system::startup::secondary()
-    {
+    if args.scene.is_none() && args.bench_scroll.is_none() && args.startup_probe.is_none() {
       crate::resume::install();
       if !app.import_waiting()
         && let Some(saved) =
@@ -2564,7 +2488,6 @@ impl Program {
       && args.scene.is_none()
       && args.bench_scroll.is_none()
       && args.startup_probe.is_none()
-      && !crate::system::startup::secondary()
     {
       tasks.push(Task::future(async {
         tokio::time::sleep(RELEASE_LAUNCH_DELAY).await;
@@ -2577,7 +2500,6 @@ impl Program {
       && args.scene.is_none()
       && args.bench_scroll.is_none()
       && args.startup_probe.is_none()
-      && !crate::system::startup::secondary()
     {
       app.ui.manage.youtube.forgetting = true;
       tasks.push(forget_account(None));
@@ -3902,6 +3824,13 @@ fn run(effect: Effect, backend: &Arc<Backend>) -> Task<Message> {
         y: Some(0.0),
       },
     ),
+    Effect::SettingsTop => iced::widget::operation::scroll_to(
+      crate::screens::settings::PANE_ID,
+      scrollable::AbsoluteOffset {
+        x: None,
+        y: Some(0.0),
+      },
+    ),
     Effect::SidebarFeedTop => iced::widget::operation::scroll_to(
       crate::screens::sidebar::FEED_ID,
       scrollable::AbsoluteOffset {
@@ -4520,14 +4449,6 @@ fn run(effect: Effect, backend: &Arc<Backend>) -> Task<Message> {
       config::set_yt_dlp_auto_update(enabled);
       Task::none()
     }
-    Effect::SetMultiInstance(enabled) => Task::future(tokio::task::spawn_blocking(move || {
-      manage::write_multi_instance(enabled)
-    }))
-    .map(|result| {
-      Message::Manage(ManageMessage::MultiInstanceSaved(
-        result.unwrap_or_else(|_| Err(manage::multi_instance_enabled())),
-      ))
-    }),
     Effect::SetTranslation(enabled) => {
       backend.core.set_translation_enabled(enabled);
       Task::none()
@@ -4895,22 +4816,6 @@ fn run(effect: Effect, backend: &Arc<Backend>) -> Task<Message> {
         window::maximize(id, maximized),
       ])
     }),
-    Effect::InstallLauncher => Task::future(tokio::task::spawn_blocking(
-      crate::system::launcher::install,
-    ))
-    .map(|result| {
-      match result
-        .map_err(|error| error.to_string())
-        .and_then(|inner| inner)
-      {
-        Ok(path) => Message::ShowToast(
-          path.display().to_string(),
-          ToastKind::Success,
-          Some(Duration::from_secs(4)),
-        ),
-        Err(reason) => Message::ShowToast(reason, ToastKind::Error, None),
-      }
-    }),
     Effect::UpdateYtDlp => {
       let core = Arc::clone(&backend.core);
       Task::future(riff_core::services::tools::update_yt_dlp_if_managed(core)).discard()
@@ -5107,14 +5012,14 @@ mod tests {
     );
     apply_scene(
       &mut app,
-      "settings-banners",
+      "settings-storage",
       std::path::Path::new("scene.mp3"),
     );
     assert_eq!(app.screen, Screen::Settings);
-    assert_eq!(app.settings.settings_cat, "banners");
+    assert_eq!(app.settings.settings_cat, "storage");
     apply_scene(&mut app, "settings", std::path::Path::new("scene.mp3"));
     assert_eq!(
-      app.settings.settings_cat, "banners",
+      app.settings.settings_cat, "storage",
       "without category, the saved one stays"
     );
     apply_scene(
@@ -5123,7 +5028,7 @@ mod tests {
       std::path::Path::new("scene.mp3"),
     );
     assert_eq!(app.ui.prefs.query, "lyrics");
-    assert_eq!(app.settings.settings_cat, "banners");
+    assert_eq!(app.settings.settings_cat, "storage");
   }
 
   #[test]
@@ -5980,8 +5885,6 @@ mod tests {
   #[test]
   fn a_new_cover_fades_the_play_button_and_the_background() {
     let mut app = app();
-    // The background follows the colour only under `intensity_bg`; otherwise it stays the dark theme grey.
-    app.settings.intensity_bg = true;
     app.update(Message::SetThemeMode(ThemeMode::Auto));
     let (body, play) = theme_fade_targets(&app.theme);
     app.theme_fade = crate::motion::ThemeFade::at(body, play);
@@ -5989,17 +5892,15 @@ mod tests {
     let (body_before, play_before) = theme_fade_targets(&app.theme);
     app.update(Message::CoverColor(Rgb::new(0x80, 0x20, 0x20)));
     let (body, play) = theme_fade_targets(&app.theme);
-    assert_ne!((body, play), (body_before, play_before));
+    assert_eq!(body, body_before, "the background stays grey");
+    assert_ne!(play, play_before);
     let start = app.now;
     assert_eq!(app.theme_fade.play.value(start), play_before, "start");
-    assert_eq!(app.theme_fade.body.value(start), body_before);
     assert!(app.animation_needed());
-    // 150 ms `ease` for the button, 400 ms for the background.
+    // 150 ms `ease` for the button.
     app.now = start + Duration::from_millis(150);
     assert_eq!(app.theme_fade.play.value(app.now), play);
-    assert_ne!(app.theme_fade.body.value(app.now), body);
     app.now = start + Duration::from_millis(400);
-    assert_eq!(app.theme_fade.body.value(app.now), body);
     assert!(!app.animation_needed(), "set: the subscription stops");
     // A message without theme change restarts nothing.
     app.update(Message::CoverColor(Rgb::new(0x80, 0x20, 0x20)));
@@ -6232,15 +6133,6 @@ mod tests {
         Effect::EnterMiniWindow,
         Effect::ResizeMini(crate::window::MINI_LYRICS_MIN, Size::new(380.0, 360.0))
       ]
-    );
-  }
-
-  #[test]
-  fn the_launcher_is_written_only_on_click() {
-    let mut app = app();
-    assert_eq!(
-      app.update(Message::LauncherInstall),
-      vec![Effect::InstallLauncher]
     );
   }
 

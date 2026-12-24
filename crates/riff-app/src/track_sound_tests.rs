@@ -27,7 +27,7 @@ fn key(id: &str) -> String {
   track(id).canonical_id("ytmusic")
 }
 
-/// Queue `a`, `b`, `c`, `a` playing, presets applied without transition.
+/// Queue `a`, `b`, `c`, `a` playing.
 fn app() -> App {
   let mut app = App::new(
     PersistedWindowState::default(),
@@ -38,7 +38,6 @@ fn app() -> App {
     autoplay: false,
     ..UserData::default()
   });
-  app.settings.sound.smooth_presets = false;
   app.player.queue = vec![track("a"), track("b"), track("c")];
   play(&mut app, 0);
   app
@@ -50,8 +49,13 @@ fn play(app: &mut App, index: usize) -> Vec<Effect> {
   app.start_current(None)
 }
 
+/// Sends, then lets the transition of a preset run to its end.
 fn send(app: &mut App, message: AudioMessage) -> Vec<Effect> {
-  app.update(Message::AudioPrefs(message))
+  let mut effects = app.update(Message::AudioPrefs(message));
+  while app.ui.audio.tween.is_some() {
+    effects.extend(app.update(Message::AudioPrefs(AudioMessage::TweenTick)));
+  }
+  effects
 }
 
 fn pick(app: &mut App, preset: &str) -> Vec<Effect> {
@@ -140,7 +144,7 @@ fn a_track_sound_is_never_written_as_the_general_one() {
   let general = app.settings.sound.audio;
   pick(&mut app, "p_slowed");
   pin(&mut app);
-  let effects = send(&mut app, AudioMessage::ToggleSmooth(false));
+  let effects = send(&mut app, AudioMessage::Commit);
   let saved = effects.iter().find_map(|effect| match effect {
     Effect::SaveSettings(settings) => Some(settings.sound.audio),
     _ => None,
@@ -284,18 +288,16 @@ fn a_preset_saved_from_a_track_sound_does_not_become_the_general_one() {
 #[test]
 fn a_write_or_a_slider_during_a_transition_keeps_the_general_sound() {
   let mut app = app();
-  app.settings.sound.smooth_presets = true;
   pick(&mut app, "p_slowed");
-  for _ in 0..40 {
-    send(&mut app, AudioMessage::TweenTick);
-  }
   // Back to the general sound, half way.
-  pick(&mut app, "p_default");
+  app.update(Message::AudioPrefs(AudioMessage::TrackPreset(
+    "p_default".to_string(),
+  )));
   for _ in 0..10 {
-    send(&mut app, AudioMessage::TweenTick);
+    app.update(Message::AudioPrefs(AudioMessage::TweenTick));
   }
   assert!(app.ui.audio.live.reverb > 0.0);
-  send(&mut app, AudioMessage::ToggleSmooth(true));
+  app.update(Message::AudioPrefs(AudioMessage::Commit));
   assert_eq!(app.settings.sound.audio.reverb, 0.0);
   set(&mut app, SoundField::Low, 3.0);
   assert_eq!(app.settings.sound.audio.reverb, 0.0);

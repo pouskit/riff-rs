@@ -7,7 +7,6 @@ use super::tvk::LineTransition;
 use crate::theme::{fonts, tokens};
 use crate::ui::SidePanel;
 use crate::user_data::Track;
-use crate::visuals::settings::WordStyle;
 use iced::Font;
 use iced::advanced::graphics::text::Paragraph;
 use iced::advanced::text::{self, Paragraph as _};
@@ -127,7 +126,6 @@ pub struct LayoutParams {
   pub face: Font,
   /// Space between two lines: `gap` of `.lyrics-container`, or `--tvk-gap` in full screen.
   pub spacing: f32,
-  pub style: WordStyle,
   pub word_mode: bool,
   pub tvk: bool,
   /// Screen pixels per CSS pixel of the fixed margins: Riff's zoom in the panel, 1 in full screen.
@@ -170,7 +168,7 @@ impl LyricsLayout {
       };
     let mut lines = Vec::with_capacity(lyrics.lines.len());
     let mut heights = Vec::with_capacity(lyrics.lines.len());
-    let gradient = params.word_mode && params.style == WordStyle::Gradient;
+    let gradient = params.word_mode;
     for (index, line) in lyrics.lines.iter().enumerate() {
       if line.is_gap {
         lines.push(LineLayout::default());
@@ -371,8 +369,6 @@ pub struct LyricsState {
   pub clock_at: Option<std::time::Instant>,
   pub translation_enabled: bool,
   pub translate_on: bool,
-  /// The translation on its way was asked by a click: its failure is said.
-  pub translate_asked: bool,
   pub translations: Option<Vec<String>>,
   pub editor: Option<EditorContent>,
   pub sync: Option<SyncState>,
@@ -410,7 +406,6 @@ impl Default for LyricsState {
       clock_at: None,
       translation_enabled: false,
       translate_on: false,
-      translate_asked: false,
       translations: None,
       editor: None,
       sync: None,
@@ -447,15 +442,18 @@ impl LyricsState {
 /// Per-character gradient measurement points.
 const SAMPLES: usize = 16;
 
-/// `riff_lyrics_gradient_tightness`: share of the line covered by the gradient front, and position of each character.
+/// Share of the line covered by the gradient front (`riff_lyrics_gradient_tightness`, fixed).
+const GRADIENT_FRONT: f32 = 0.02;
+
+/// The gradient front, and position of each character.
 #[must_use]
-pub fn gradient_runs(text: &str, fill: f32, tightness: u32) -> Vec<(String, f32)> {
+pub fn gradient_runs(text: &str, fill: f32) -> Vec<(String, f32)> {
   let chars: Vec<char> = text.chars().collect();
   let count = chars.len();
   if count == 0 {
     return Vec::new();
   }
-  let front = tightness as f32 / 100.0;
+  let front = GRADIENT_FRONT;
   // `calc(k * (100% + fw) - fw)` et `calc(k * (100% + fw))`.
   let start = fill * (1.0 + front) - front;
   let end = fill * (1.0 + front);
@@ -490,14 +488,13 @@ pub fn gradient_runs(text: &str, fill: f32, tightness: u32) -> Vec<(String, f32)
 mod tests {
   use super::*;
 
-  fn params(style: WordStyle, word_mode: bool) -> LayoutParams {
+  fn params(word_mode: bool) -> LayoutParams {
     LayoutParams {
       width: 100.0,
       viewport: 200.0,
       font: 10.0,
       face: lyric_font(false),
       spacing: LINE_SPACING,
-      style,
       word_mode,
       tvk: false,
       scale: 1.0,
@@ -515,10 +512,10 @@ mod tests {
     }
   }
 
-  fn layout(raw: &str, style: WordStyle, word_mode: bool) -> LyricsLayout {
+  fn layout(raw: &str, word_mode: bool) -> LyricsLayout {
     LyricsLayout::compute_with(
       &Lyrics::parse(raw, false),
-      params(style, word_mode),
+      params(word_mode),
       None,
       &mut fake_measure,
     )
@@ -526,7 +523,7 @@ mod tests {
 
   #[test]
   fn words_wrap_in_rows_and_the_line_grows() {
-    let result = layout("[00:01.00]aaaa bbbb cccc", WordStyle::Words, true);
+    let result = layout("[00:01.00]aaaa bbbb cccc", false);
     assert_eq!(result.lines[0].rows, vec![0..2, 2..3]);
     assert_eq!(result.boxes[0].height, 2.0 * 14.5 + 16.0);
     assert_eq!(result.boxes[0].top, 84.0);
@@ -534,24 +531,20 @@ mod tests {
 
   #[test]
   fn the_gradient_mode_measures_the_whole_line() {
-    let result = layout("[00:01.00]aaaa bbbb cccc", WordStyle::Gradient, true);
+    let result = layout("[00:01.00]aaaa bbbb cccc", true);
     assert!(result.lines[0].rows.is_empty());
     assert_eq!(result.boxes[0].height, 2.0 * 14.0 + 16.0);
   }
 
   #[test]
-  fn the_line_mode_uses_words_even_with_the_gradient_style() {
-    let result = layout("[00:01.00]aaaa", WordStyle::Gradient, false);
+  fn the_line_mode_uses_words() {
+    let result = layout("[00:01.00]aaaa", false);
     assert_eq!(result.lines[0].rows, vec![0..1]);
   }
 
   #[test]
   fn rtl_lines_are_marked_and_gaps_have_their_own_height() {
-    let result = layout(
-      "[00:00.00]مرحبا\n[00:01.00]hello\n[00:02.00]♪",
-      WordStyle::Words,
-      true,
-    );
+    let result = layout("[00:00.00]مرحبا\n[00:01.00]hello\n[00:02.00]♪", false);
     assert!(result.lines[0].rtl && !result.lines[1].rtl);
     assert_eq!(result.boxes[2].height, GAP_HEIGHT);
   }
@@ -559,15 +552,10 @@ mod tests {
   #[test]
   fn a_translation_adds_its_height() {
     let lyrics = Lyrics::parse("[00:01.00]aaaa", false);
-    let plain = LyricsLayout::compute_with(
-      &lyrics,
-      params(WordStyle::Words, true),
-      None,
-      &mut fake_measure,
-    );
+    let plain = LyricsLayout::compute_with(&lyrics, params(false), None, &mut fake_measure);
     let translated = LyricsLayout::compute_with(
       &lyrics,
-      params(WordStyle::Words, true),
+      params(false),
       Some(&["bonjour".to_string()]),
       &mut fake_measure,
     );
@@ -580,7 +568,7 @@ mod tests {
   #[test]
   fn the_source_line_adds_its_height_below_the_last_line() {
     let mut lyrics = Lyrics::parse("[00:01.00]aaaa", false);
-    let params = params(WordStyle::Words, true);
+    let params = params(false);
     let without = LyricsLayout::compute_with(&lyrics, params, None, &mut fake_measure);
     lyrics.source = Some("LRCLIB".to_string());
     let with = LyricsLayout::compute_with(&lyrics, params, None, &mut fake_measure);
@@ -590,7 +578,7 @@ mod tests {
 
   #[test]
   fn the_content_has_a_padding_on_both_ends() {
-    let result = layout("[00:01.00]aaaa", WordStyle::Words, true);
+    let result = layout("[00:01.00]aaaa", false);
     assert_eq!(result.content_height, 84.0 + result.boxes[0].height + 84.0);
   }
 
@@ -604,13 +592,13 @@ mod tests {
   #[test]
   fn small_parentheses_do_not_add_a_row_when_they_fit() {
     // "aaaa" 40 px, margin 2.8 px, "(bb)" 26.4 px small: 69.2 px in an area of 100.
-    let result = layout("[00:01.00]aaaa (bb)", WordStyle::Gradient, true);
+    let result = layout("[00:01.00]aaaa (bb)", true);
     assert_eq!(result.boxes[0].height, 14.5 + 16.0);
     // 70 + 2.8 + 26.4 px exceed 80 px: two rows.
     let lyrics = Lyrics::parse("[00:01.00]aaaaaaa (bb)", false);
     let narrow = LayoutParams {
       width: 80.0,
-      ..params(WordStyle::Gradient, true)
+      ..params(true)
     };
     let wrapped = LyricsLayout::compute_with(&lyrics, narrow, None, &mut fake_measure);
     assert_eq!(wrapped.boxes[0].height, 2.0 * 14.5 + 16.0);
@@ -681,16 +669,10 @@ mod tests {
 
   #[test]
   fn the_gradient_fills_from_the_start_of_the_text() {
-    assert_eq!(gradient_runs("", 0.5, 2), Vec::new());
-    assert_eq!(
-      gradient_runs("abcd", 0.0, 2),
-      vec![("abcd".to_string(), 0.0)]
-    );
-    assert_eq!(
-      gradient_runs("abcd", 1.0, 2),
-      vec![("abcd".to_string(), 1.0)]
-    );
-    let middle = gradient_runs("abcd", 0.5, 2);
+    assert_eq!(gradient_runs("", 0.5), Vec::new());
+    assert_eq!(gradient_runs("abcd", 0.0), vec![("abcd".to_string(), 0.0)]);
+    assert_eq!(gradient_runs("abcd", 1.0), vec![("abcd".to_string(), 1.0)]);
+    let middle = gradient_runs("abcd", 0.5);
     assert_eq!(
       middle.first().map(|run| (run.0.as_str(), run.1)),
       Some(("ab", 1.0))
@@ -699,22 +681,9 @@ mod tests {
   }
 
   #[test]
-  fn a_wider_front_softens_more_characters() {
-    let soft = |runs: Vec<(String, f32)>| {
-      runs
-        .iter()
-        .filter(|run| run.1 > 0.0 && run.1 < 1.0)
-        .map(|run| run.0.chars().count())
-        .sum::<usize>()
-    };
-    let text = "abcdefghijklmnopqrstuvwxyzabcdefghijklmnopqrstuvwxyz";
-    assert!(soft(gradient_runs(text, 0.5, 40)) > soft(gradient_runs(text, 0.5, 2)));
-  }
-
-  #[test]
   fn the_filled_part_grows_with_the_fill() {
     let filled = |fill: f32| {
-      gradient_runs("abcdefghij", fill, 2)
+      gradient_runs("abcdefghij", fill)
         .iter()
         .map(|run| run.0.chars().count() as f32 * run.1)
         .sum::<f32>()
