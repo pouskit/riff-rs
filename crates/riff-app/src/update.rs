@@ -2649,6 +2649,7 @@ impl App {
         ],
         None => vec![toast_effect("No link to share for this track")],
       },
+      TrackCommand::ShareImage => self.share_track(&track),
       TrackCommand::Rename => {
         let title = track.title.clone().unwrap_or_default();
         let artist = track.artist.clone().unwrap_or_default();
@@ -3064,6 +3065,11 @@ impl App {
       ));
     }
     items.push(command("Share link", icons::CTX_SHARE, TrackCommand::Share));
+    items.push(command(
+      "Create an image",
+      icons::IMAGE,
+      TrackCommand::ShareImage,
+    ));
     items.push(command(
       "Download",
       icons::CTX_DOWNLOAD,
@@ -4692,7 +4698,8 @@ Platform: {}
       | Modal::TrackArt(_)
       | Modal::Import(_)
       | Modal::ImportReport(_)
-      | Modal::Versions { .. } => self.close_modal(),
+      | Modal::Versions { .. }
+      | Modal::ShareCard(_) => self.close_modal(),
     }
   }
 

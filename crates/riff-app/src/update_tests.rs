@@ -2945,6 +2945,7 @@ fn the_row_menu_has_the_entries_of_riff_for_its_list() {
       "Pin to sidebar",
       "Choose another version",
       "Share link",
+      "Create an image",
       "Download",
       "Change banner",
       "Rename track",

@@ -852,7 +852,7 @@ impl App {
     }
   }
 
-  fn lyrics_position(&self) -> f64 {
+  pub(crate) fn lyrics_position(&self) -> f64 {
     if self.lyrics.clock_at.is_some() {
       self.lyrics.position
     } else {

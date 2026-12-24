@@ -575,3 +575,21 @@ fn a_row_of_the_page_takes_the_saved_copy_of_the_track() {
     Some(200.0)
   );
 }
+
+#[test]
+fn a_period_is_dated_for_what_is_read_later() {
+  let english = I18n::default();
+  let french = I18n::load("fr", Path::new("absent"));
+  let january = MonthKey::new(2027, 1).unwrap();
+  let dates = |period: Period, i18n: &I18n| period.dates(january, i18n);
+  assert_eq!(
+    dates(Period::ThisMonth, &english).as_deref(),
+    Some("January 2027")
+  );
+  assert_eq!(
+    dates(Period::LastMonth, &french).as_deref(),
+    Some("décembre 2026")
+  );
+  assert_eq!(dates(Period::ThisYear, &french).as_deref(), Some("2027"));
+  assert_eq!(dates(Period::AllTime, &french), None);
+}

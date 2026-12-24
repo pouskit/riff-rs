@@ -1,6 +1,7 @@
 //! Listening figures per calendar month, local time (`listen-months.json`): seconds heard, listens, tracks and
 //! artists. Built from the listens `listen_stats` counts, never sent anywhere.
 
+use crate::i18n::I18n;
 use crate::library::{clean_artist_name, split_artists};
 use crate::listen_stats::ListenStats;
 use crate::user_data::{DEFAULT_PLATFORM, MAX_TRACK_SECS, Track};
@@ -28,6 +29,21 @@ const MAX_KEY: usize = 600;
 const MAX_NUMBER: u64 = 1_000_000_000;
 /// A clock outside these years is wrong: nothing is counted.
 const YEARS: RangeInclusive<i16> = 2000..=2100;
+
+const MONTH_NAMES: [&str; 12] = [
+  "January",
+  "February",
+  "March",
+  "April",
+  "May",
+  "June",
+  "July",
+  "August",
+  "September",
+  "October",
+  "November",
+  "December",
+];
 
 /// A calendar month, written `YYYY-MM`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -77,6 +93,16 @@ impl MonthKey {
   fn name(self) -> String {
     format!("{}-{:02}", self.year, self.month)
   }
+
+  /// "December 2026".
+  fn label(self, i18n: &I18n) -> String {
+    let name = usize::try_from(self.month - 1)
+      .ok()
+      .and_then(|index| MONTH_NAMES.get(index))
+      .copied()
+      .unwrap_or_default();
+    format!("{} {}", i18n.t(name), self.year)
+  }
 }
 
 /// Period of the "Your listening" page.
@@ -87,6 +113,19 @@ pub enum Period {
   LastMonth,
   ThisYear,
   AllTime,
+}
+
+impl Period {
+  /// The dates of the period seen from `now`, for what is read later; `None` for all time.
+  #[must_use]
+  pub fn dates(self, now: MonthKey, i18n: &I18n) -> Option<String> {
+    match self {
+      Self::ThisMonth => Some(now.label(i18n)),
+      Self::LastMonth => now.previous().map(|month| month.label(i18n)),
+      Self::ThisYear => Some(now.year.to_string()),
+      Self::AllTime => None,
+    }
+  }
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq)]

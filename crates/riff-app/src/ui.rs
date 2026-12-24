@@ -529,6 +529,8 @@ pub enum Modal {
     token: u64,
     found: VersionList,
   },
+  /// "Create an image": a card to copy or to save.
+  ShareCard(Box<crate::share_card::window::ShareWindow>),
 }
 
 /// Results offered by the version window.
@@ -559,6 +561,8 @@ pub enum TrackCommand {
   PinToSidebar,
   PinToTop(String),
   Share,
+  /// "Create an image" of the track.
+  ShareImage,
   Rename,
   Art,
   Download,
@@ -1054,6 +1058,10 @@ pub struct Ui {
   pub explore: ExploreState,
   pub mood: MoodState,
   pub listening: ListeningView,
+  /// Number of the last share window.
+  pub share_token: u64,
+  /// One card image at a time, even once its window is closed.
+  pub share_busy: bool,
   pub playlist_id: Option<String>,
   /// Token of the last version window.
   pub versions_token: u64,

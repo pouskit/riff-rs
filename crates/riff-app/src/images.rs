@@ -202,6 +202,12 @@ impl ImageCache {
     }
   }
 
+  /// The last try to load `key` failed.
+  #[must_use]
+  pub fn has_failed(&self, key: &ImageKey) -> bool {
+    self.failed.contains_key(key)
+  }
+
   /// Forgets every failure: the next request asks for those images again.
   pub fn clear_failures(&mut self) {
     self.failed.clear();

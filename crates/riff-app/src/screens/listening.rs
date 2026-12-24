@@ -10,6 +10,7 @@ use super::right_panel::ellipsize;
 use super::search::filter_chip;
 use crate::app::{App, Message};
 use crate::listen_months::Period;
+use crate::share_card::window::ShareMessage;
 use crate::theme::tokens;
 use crate::theme::tokens::album_detail as detail;
 use crate::theme::tokens::home as page;
@@ -37,7 +38,7 @@ const PERIODS: [(&str, Period); 4] = [
   ("All time", Period::AllTime),
 ];
 
-pub(super) fn plays_label(app: &App, plays: u64) -> String {
+pub(crate) fn plays_label(app: &App, plays: u64) -> String {
   if plays == 1 {
     app.i18n.t("1 play")
   } else {
@@ -48,7 +49,7 @@ pub(super) fn plays_label(app: &App, plays: u64) -> String {
   }
 }
 
-const fn empty_key(period: Period) -> &'static str {
+pub(crate) const fn empty_key(period: Period) -> &'static str {
   match period {
     Period::ThisMonth => "Nothing yet this month. Play something and it shows up here.",
     Period::LastMonth => "Nothing was counted last month.",
@@ -96,6 +97,12 @@ fn header<'a>(app: &App, roles: Roles) -> Element<'a, Message> {
     back,
     title,
     space().width(Fill),
+    outline_button(
+      app,
+      roles,
+      "Create an image",
+      Message::Share(ShareMessage::OpenRecap)
+    ),
     outline_button(app, roles, "Clear", clear_message(app))
   ]
   .spacing(detail::BACK_MARGIN)
@@ -139,13 +146,28 @@ fn figure<'a>(roles: Roles, value: String, label: String, size: f32) -> Element<
   .into()
 }
 
-fn figures<'a>(app: &App, roles: Roles) -> Element<'a, Message> {
+pub(crate) fn period_label(period: Period) -> &'static str {
+  PERIODS
+    .iter()
+    .find(|(_, listed)| *listed == period)
+    .map_or(PERIODS[0].0, |(label, _)| label)
+}
+
+/// Minutes of the shown period.
+fn minutes_label(app: &App) -> String {
   let view = &app.ui.listening;
-  let mut minutes = app.i18n.number(view.minutes);
+  let minutes = app.i18n.number(view.minutes);
   // All time: listens times duration, not measured time.
   if view.period == Period::AllTime && view.minutes > 0 {
-    minutes = app.i18n.t("About {n}").replace("{n}", &minutes);
+    app.i18n.t("About {n}").replace("{n}", &minutes)
+  } else {
+    minutes
   }
+}
+
+fn figures<'a>(app: &App, roles: Roles) -> Element<'a, Message> {
+  let view = &app.ui.listening;
+  let minutes = minutes_label(app);
   let window_width = app.window.size.unwrap_or(crate::app::DEFAULT_WINDOW).width;
   let size = detail::title_size(window_width);
   row![

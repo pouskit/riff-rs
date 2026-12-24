@@ -133,6 +133,11 @@ impl Driver {
     self.send(Message::WindowResized(size));
   }
 
+  /// Folder of the PNGs and of the log.
+  pub fn dir(&self) -> &std::path::Path {
+    &self.dir
+  }
+
   /// Effects returned by the app since the last call.
   pub fn take_effects(&mut self) -> Vec<Effect> {
     std::mem::take(&mut self.effects)
@@ -633,6 +638,9 @@ impl Driver {
     match effect {
       Effect::LyricsScroll(y) => self.scroll_y(SCROLL_ID, *y),
       Effect::NextUpTop => self.scroll_y(ListId::Queue.scroll_id(), 0.0),
+      Effect::ShareLinesScroll(y) => {
+        self.scroll_y(riff_app::screens::share_card::LINES_ID, *y);
+      }
       Effect::SettingsTop => self.scroll_y(riff_app::screens::settings::PANE_ID, 0.0),
       Effect::FocusId(id) => self.operate(operation::focusable::focus(Id::new(id))),
       Effect::SearchPanelScroll(y) => {

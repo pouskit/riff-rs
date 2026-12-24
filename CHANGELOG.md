@@ -5,6 +5,7 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versioning: [S
 ## [Unreleased]
 
 ### Added
+- **Share card:** "Create an image" (lyrics panel, track menu, "Your listening" page) makes a 1600 x 900 picture of a track, with its cover and up to four lyric lines you pick, or of your listening figures. "Copy image" puts it in the clipboard, "Save image" writes a PNG. It is drawn on your machine at the same size whatever the window.
 - **Lower the vocals (karaoke):** a microphone button in the full-screen view takes down what is mixed in the middle of the stereo image, most often the voice, by about 12 dB on a real song; bass, treble and what plays on the left or right stay. Other instruments in the middle go down with it, and a mono track is left as it is, with a message. Off again at the next track and when the view closes; never saved, exported or shared in a Jam.
 - **Album links:** a Deezer or Spotify album link pasted in the search field opens the page of the same album on YouTube Music, with "Play" and "Save". Only the same title by the same artist is opened; otherwise the page says so.
 - **Jam invite links:** the host copies a link next to the code. Clicking it opens a web page, then Riff, which asks "Join this Jam?" and connects only on "Join"; without Riff, the page offers to install it. A link can also be pasted in the code field. A switch, off at each new jam, shows a "Join the Jam" button on Discord. Links open Riff on Windows.
