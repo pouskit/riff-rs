@@ -466,6 +466,8 @@ fn only_a_chosen_artist_is_asked_by_id() {
     .map(|seed| job.body(seed).to_string())
     .collect();
   assert!(bodies[0].contains(&format!("\"artistId\":\"{}\"", starter(1).ytm_id)));
+  assert!(bodies[0].contains("\"limit\":50"));
+  assert!(bodies[1..].iter().all(|body| body.contains("\"limit\":25")));
   assert!(bodies.len() > 1);
   assert!(bodies[1..].iter().all(|body| !body.contains("artistId")));
 }

@@ -26,6 +26,8 @@ const MAX_FAILURES: usize = 2;
 const RECENT: usize = 30;
 const FORGOTTEN_MS: i64 = 30 * 86_400_000;
 const RADIO_LIMIT: u32 = 25;
+/// Radio of a picked artist: alone, it fills the row, and a refresh must find other songs in it.
+const STARTER_LIMIT: u32 = 50;
 
 fn work_of(track: &Track) -> String {
   base_track_key(
@@ -298,6 +300,7 @@ impl Job {
     });
     if let Some(id) = starter_id(seed) {
       body[ARTIST_ID] = json!(id);
+      body["limit"] = json!(STARTER_LIMIT);
     }
     body
   }
