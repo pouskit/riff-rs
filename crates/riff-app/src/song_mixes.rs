@@ -316,8 +316,10 @@ impl Job {
     for seed in &self.seeds {
       let mut page = call(self.body(seed).to_string()).await;
       failures = if page.is_empty() { failures + 1 } else { 0 };
-      // The radio of a picked artist barely changes: each refresh starts it elsewhere.
+      // The radio of a picked artist barely changes: each refresh starts it elsewhere. The first row keeps its start,
+      // the songs closest to the artist.
       if let Some(id) = starter_id(seed)
+        && self.refresh > 0
         && !page.is_empty()
       {
         let turn = draw(&self.day, self.refresh, id) % page.len() as u64;

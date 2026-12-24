@@ -532,6 +532,9 @@ fn a_refresh_shows_other_songs_of_the_same_artists() {
     mixes.tracks
   };
   let (first, second, third) = (row(0), row(1), row(2));
+  // The first row starts at the songs closest to each artist.
+  let ids = |row: &[Track]| -> Vec<_> { row.iter().filter_map(|track| track.id.clone()).collect() };
+  assert_eq!(ids(&first)[..2], ids(&tracks("p0-", 25))[..2],);
   assert_ne!(first, second);
   assert_ne!(second, third);
   assert_eq!(first, row(0));
