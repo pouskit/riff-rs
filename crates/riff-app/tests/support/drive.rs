@@ -281,6 +281,21 @@ impl Driver {
     self.feed(&[Event::Mouse(mouse::Event::CursorMoved { position: point })]);
   }
 
+  /// Turns the wheel by `lines` at `point`, negative downwards.
+  pub fn wheel(&mut self, point: Point, lines: f32) {
+    self.note(&format!(
+      "wheel {lines} at ({:.0}, {:.0})",
+      point.x, point.y
+    ));
+    self.cursor = Some(point);
+    self.feed(&[
+      Event::Mouse(mouse::Event::CursorMoved { position: point }),
+      Event::Mouse(mouse::Event::WheelScrolled {
+        delta: mouse::ScrollDelta::Lines { x: 0.0, y: lines },
+      }),
+    ]);
+  }
+
   /// Holds the left button down where the pointer is: with `hover` then `release`, a drag.
   pub fn press(&mut self) {
     self.note("button down");

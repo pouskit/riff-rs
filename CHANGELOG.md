@@ -5,6 +5,8 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versioning: [S
 ## [Unreleased]
 
 ### Added
+- **Slowed, nightcore and rain per track:** in the expanded player and in the Audio window, one click changes the current track and only it; the pin keeps that sound for the next time it plays, and the next track gets the general sound back. A track with another sound starts without crossfade. In a Jam the pills set the shared sound and nothing is kept per track.
+- **Rain and vinyl ambiences** (Audio FX), computed by Riff, without any file, and included in downloads "with effects". Presets "Slowed" and "Slowed + reverb + rain". In a Jam they stay local.
 - **Complete French interface:** every text of the interface, counts and dates included, is translated without any online service. A test refuses a new text without its French.
 - **Immersive theme mode** (Settings, Theme, off by default): the whole window takes the colors of the cover playing, with a one-second fade between tracks. Brightness, blur, color mix and panel opacity can be set. Made by Farine.
 - **Local crash report:** when Riff panics, a report is written in the `logs` folder (version, system, thread, message, stack, last lines of the log, secrets and home folder masked). The 5 most recent are kept. The next launch says Riff closed unexpectedly and offers to open it, as does Settings, About. Nothing is sent.

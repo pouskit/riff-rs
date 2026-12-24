@@ -11,6 +11,7 @@ use super::common::artist_links;
 use super::right_panel::{ellipsize, text_width};
 use super::window_frame::overlay;
 use crate::app::{App, DEFAULT_WINDOW, Message};
+use crate::audio_prefs::AudioMessage;
 use crate::images::{ImageKey, SIZE_CARD};
 use crate::jam::JamMessage;
 use crate::library::format_duration;
@@ -1481,6 +1482,30 @@ pub fn collapse_button<'a>(app: &App) -> Element<'a, Message> {
       ),
     ),
     app.i18n.t(tips::COLLAPSE_PLAYER),
+    iced::widget::tooltip::Position::Bottom,
+  )
+}
+
+/// "Keep for this track" of the expanded player, lit while pinned.
+pub fn track_pin_button<'a>(app: &App) -> Element<'a, Message> {
+  let pinned = app.track_sound_pinned();
+  let glyph = if pinned {
+    icons::CTX_PIN_FILLED
+  } else {
+    icons::CTX_PIN
+  };
+  tip_at(
+    named(
+      "track-pin",
+      pill(
+        app,
+        Roles::of(app),
+        glyph,
+        Message::AudioPrefs(AudioMessage::PinTrackSound),
+        pinned,
+      ),
+    ),
+    app.i18n.t("Keep for this track"),
     iced::widget::tooltip::Position::Bottom,
   )
 }

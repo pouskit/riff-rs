@@ -11,7 +11,7 @@ use super::{
   EndCause, JamEvent, JamMessage, JamOut, MAX_QUEUE, MAX_TRACKS_PER_OP, Role, SEEK_THRESHOLD, sync,
 };
 use crate::app::{App, Effect, playback_reset};
-use crate::audio_prefs::{DEFAULT_PRESET, Preset, default_presets, is_default_preset};
+use crate::audio_prefs::{DEFAULT_PRESET, Preset, Sound, default_presets, is_default_preset};
 use crate::stream::effective_platform;
 use crate::track_sort;
 use crate::update::{toast_effect, toast_effect_kind};
@@ -595,7 +595,7 @@ impl App {
     let Some(shared) = self.jam.as_ref().and_then(|jam| jam.shared.as_ref()) else {
       return Vec::new();
     };
-    let target = shared.sound.apply_to(self.ui.audio.live);
+    let target = shared.sound.apply_to(self.sound_target());
     self.move_sound_to(target, smooth)
   }
 
@@ -646,13 +646,22 @@ impl App {
     let smooth = self.settings.sound.smooth_presets;
     let id = is_default_preset(&preset.id).then(|| preset.id.clone());
     let mut effects = Vec::new();
-    if self.jam_is_guest()
-      && self
-        .jam
-        .as_ref()
-        .is_some_and(|jam| jam.phase == Phase::Live)
-    {
-      let target = sound.apply_to(self.ui.audio.live);
+    // Once the personal sound is set aside (not while joining): what moves here stays in the jam.
+    if self.jam.as_ref().is_some_and(|jam| jam.personal.is_some()) {
+      // The ambience is not shared: it follows the preset here only.
+      let mut target = Sound {
+        rain: preset.settings.rain,
+        vinyl: preset.settings.vinyl,
+        ..self.sound_target()
+      };
+      if self.jam_is_guest()
+        && self
+          .jam
+          .as_ref()
+          .is_some_and(|jam| jam.phase == Phase::Live)
+      {
+        target = sound.apply_to(target);
+      }
       effects.extend(self.move_sound_to(target, smooth));
     }
     effects.extend(self.jam_send_sound(sound, smooth, id));
@@ -1033,6 +1042,7 @@ impl App {
         track.platform = (!platform.is_empty()).then_some(platform);
       }
     }
+    effects.extend(self.leave_track_sound());
     effects.extend(self.jam_capture_sound());
     // The entries are built from the queue as it is now: an earlier reorder does not concern them.
     self.player.take_reorder();
@@ -1066,8 +1076,8 @@ impl App {
       return Vec::new();
     }
     let name = self.jam_pick_name();
+    let mut effects = self.leave_track_sound();
     self.jam = Some(Box::new(JamState::new(Role::Guest, &name)));
-    let mut effects = Vec::new();
     if !self.ui.jam_panel.name.trim().is_empty() && self.settings.jam_name != name {
       self.settings.jam_name.clone_from(&name);
       effects.extend(self.save_settings());
@@ -1218,6 +1228,7 @@ impl App {
     if current_blocked && self.playback.is_playing {
       effects.extend(self.go_next(false, None));
     }
+    effects.extend(self.sync_track_sound());
     let text = match cause {
       EndCause::Stopped => None,
       EndCause::HostEnded => Some("The host ended the Jam"),

@@ -2,6 +2,7 @@
 
 use crate::app::{App, Effect};
 use crate::settings::LegacyStorage;
+use crate::track_sound::TrackSound;
 use crate::widgets::toast::ToastKind;
 use riff_audio::output::DeviceInfo;
 use riff_audio::{AudioSettings, EqGains, HqEngine, HqSettings};
@@ -44,6 +45,8 @@ pub struct Sound {
   pub volume: f32,
   pub echo: f32,
   pub muffled: f32,
+  pub rain: f32,
+  pub vinyl: f32,
   pub eq: Eq3,
   pub eq_bands: [f32; 10],
 }
@@ -59,6 +62,8 @@ impl Default for Sound {
       volume: 1.0,
       echo: 0.0,
       muffled: 0.0,
+      rain: 0.0,
+      vinyl: 0.0,
       eq: Eq3::default(),
       eq_bands: [0.0; 10],
     }
@@ -85,6 +90,8 @@ impl Sound {
     self.distortion = bounded(self.distortion, EFFECT_RANGE, 0.0);
     self.echo = bounded(self.echo, EFFECT_RANGE, 0.0);
     self.muffled = bounded(self.muffled, EFFECT_RANGE, 0.0);
+    self.rain = bounded(self.rain, EFFECT_RANGE, 0.0);
+    self.vinyl = bounded(self.vinyl, EFFECT_RANGE, 0.0);
     self.eq.low = bounded(self.eq.low, EQ_RANGE, 0.0);
     self.eq.mid = bounded(self.eq.mid, EQ_RANGE, 0.0);
     self.eq.high = bounded(self.eq.high, EQ_RANGE, 0.0);
@@ -104,6 +111,8 @@ impl Sound {
       volume: self.volume,
       echo: self.echo,
       muffled: self.muffled,
+      rain: self.rain,
+      vinyl: self.vinyl,
       eq: EqGains {
         low: self.eq.low,
         mid: self.eq.mid,
@@ -154,6 +163,8 @@ impl Sound {
         .map_or_else(|| number("gain", 1.0), |n| n as f32),
       echo: number("echo", 0.0),
       muffled: number("muffled", 0.0),
+      rain: number("rain", 0.0),
+      vinyl: number("vinyl", 0.0),
       eq: Eq3 {
         low: band("low"),
         mid: band("mid"),
@@ -183,6 +194,8 @@ impl Sound {
       volume: mix(self.volume, to.volume),
       echo: mix(self.echo, to.echo),
       muffled: mix(self.muffled, to.muffled),
+      rain: mix(self.rain, to.rain),
+      vinyl: mix(self.vinyl, to.vinyl),
       eq: Eq3 {
         low: mix(self.eq.low, to.eq.low),
         mid: mix(self.eq.mid, to.eq.mid),
@@ -282,7 +295,7 @@ fn preset(id: &str, name: &str, settings: Sound) -> Preset {
   }
 }
 
-/// Six presets of Riff (`defaultPresets`, `app.js:651`).
+/// Seven presets of Riff (`defaultPresets`, `app.js:651`), then the two added by riff-rs.
 #[must_use]
 pub fn default_presets() -> Vec<Preset> {
   let base = Sound::default();
@@ -339,6 +352,25 @@ pub fn default_presets() -> Vec<Preset> {
         muffled: 85.0,
         reverb: 18.0,
         volume: 1.15,
+        ..base
+      },
+    ),
+    preset(
+      "p_slowed_plain",
+      "Slowed",
+      Sound {
+        speed_pitch: 0.85,
+        ..base
+      },
+    ),
+    preset(
+      "p_slowed_rain",
+      "Slowed + reverb + rain",
+      Sound {
+        speed_pitch: 0.82,
+        reverb: 65.0,
+        echo: 15.0,
+        rain: 45.0,
         ..base
       },
     ),
@@ -512,6 +544,8 @@ pub enum SoundField {
   Distortion,
   Echo,
   Muffled,
+  Rain,
+  Vinyl,
   Low,
   Mid,
   High,
@@ -529,7 +563,7 @@ impl SoundField {
       Self::Speed | Self::SpeedPitch => (SPEED_RANGE.0, SPEED_RANGE.1, 0.05),
       Self::Pitch => (PITCH_RANGE.0, PITCH_RANGE.1, 1.0),
       Self::Volume => (VOLUME_RANGE.0, VOLUME_RANGE.1, 0.01),
-      Self::Reverb | Self::Distortion | Self::Echo | Self::Muffled => {
+      Self::Reverb | Self::Distortion | Self::Echo | Self::Muffled | Self::Rain | Self::Vinyl => {
         (EFFECT_RANGE.0, EFFECT_RANGE.1, 1.0)
       }
       Self::Low | Self::Mid | Self::High | Self::Band(_) => (EQ_RANGE.0, EQ_RANGE.1, 1.0),
@@ -558,6 +592,8 @@ pub struct Tween {
 pub struct AudioUi {
   pub tab: AudioTab,
   pub live: Sound,
+  /// Set while the current track has a sound of its own, see [`crate::track_sound`].
+  pub track: Option<TrackSound>,
   pub tween: Option<Tween>,
   pub edit: Option<PresetEdit>,
   pub devices: Vec<DeviceInfo>,
@@ -578,6 +614,10 @@ pub enum AudioMessage {
   ToggleHq(bool),
   HqEngine(String),
   ApplyPreset(String),
+  /// Pill of the current track: its sound only.
+  TrackPreset(String),
+  /// "Keep for this track".
+  PinTrackSound,
   TweenTick,
   NewPreset,
   RenamePreset(String),
@@ -625,6 +665,8 @@ impl App {
       SoundField::Distortion => live.distortion,
       SoundField::Echo => live.echo,
       SoundField::Muffled => live.muffled,
+      SoundField::Rain => live.rain,
+      SoundField::Vinyl => live.vinyl,
       SoundField::Low => live.eq.low,
       SoundField::Mid => live.eq.mid,
       SoundField::High => live.eq.high,
@@ -644,6 +686,8 @@ impl App {
       sound.hq = Hq::default();
       DEFAULT_PRESET.clone_into(&mut sound.active_preset);
     }
+    self.ui.audio.track = None;
+    self.ui.audio.tween = None;
     self.ui.audio.live = self.settings.sound.audio;
     let mut effects = Vec::new();
     if self.ui.audio.live != Sound::default() {
@@ -661,11 +705,13 @@ impl App {
   /// Settings replaced as a whole while the engine runs: it no longer holds the defaults, everything is sent.
   pub(crate) fn replaced_sound(&mut self) -> Vec<Effect> {
     let _ = self.startup_sound();
-    vec![
+    let mut effects = vec![
       Effect::AudioMix(self.data.volume, self.data.muted),
       Effect::AudioSound(Box::new(self.ui.audio.live.to_engine())),
       self.hq_effect(),
-    ]
+    ];
+    effects.extend(self.sync_track_sound());
+    effects
   }
 
   fn hq_effect(&self) -> Effect {
@@ -676,9 +722,10 @@ impl App {
   }
 
   /// Sound to write to disk: the personal sound during a jam (an effect received from the jam is never saved),
-  /// the current sound otherwise.
+  /// the general sound otherwise (never that of a track).
   fn personal_sound(&mut self) -> Sound {
     let live = self.ui.audio.live;
+    let general = self.general_sound();
     match self.jam.as_mut().and_then(|jam| jam.personal.as_mut()) {
       Some(personal) => {
         personal.volume = live.volume;
@@ -686,7 +733,7 @@ impl App {
         personal.eq_bands = live.eq_bands;
         *personal
       }
-      None => live,
+      None => general,
     }
   }
 
@@ -747,11 +794,14 @@ impl App {
     } else {
       return Vec::new();
     };
-    if self.jam.is_some() {
-      // The personal slider starts from the target value: never an intermediate effect from the jam.
+    let hq = matches!(
+      field,
+      SoundField::HqVocal | SoundField::HqAir | SoundField::HqBass
+    );
+    if !hq {
+      // The slider starts from the target value: an intermediate effect of the jam or of a track is never kept.
       self.settled_sound();
     }
-    self.ui.audio.tween = None;
     let live = &mut self.ui.audio.live;
     match field {
       SoundField::Speed => live.speed = value,
@@ -762,6 +812,8 @@ impl App {
       SoundField::Distortion => live.distortion = value,
       SoundField::Echo => live.echo = value,
       SoundField::Muffled => live.muffled = value,
+      SoundField::Rain => live.rain = value,
+      SoundField::Vinyl => live.vinyl = value,
       SoundField::Low => live.eq.low = value,
       SoundField::Mid => live.eq.mid = value,
       SoundField::High => live.eq.high = value,
@@ -774,12 +826,10 @@ impl App {
       SoundField::HqAir => self.settings.sound.hq.air = value,
       SoundField::HqBass => self.settings.sound.hq.bass = value,
     }
-    if matches!(
-      field,
-      SoundField::HqVocal | SoundField::HqAir | SoundField::HqBass
-    ) {
+    if hq {
       return vec![self.hq_effect()];
     }
+    self.adjust_track_sound();
     vec![Effect::AudioSound(Box::new(self.ui.audio.live.to_engine()))]
   }
 
@@ -794,6 +844,7 @@ impl App {
     if self.jam.is_some() {
       return self.jam_apply_preset(&preset);
     }
+    let mut effects = self.forget_track_sound();
     id.clone_into(&mut self.settings.sound.active_preset);
     if self.settings.sound.smooth_presets {
       self.ui.audio.tween = Some(Tween {
@@ -801,11 +852,12 @@ impl App {
         to: preset.settings,
         elapsed: Duration::ZERO,
       });
-      return vec![Effect::SaveSettings(Box::new(self.settings.clone()))];
+      effects.push(Effect::SaveSettings(Box::new(self.settings.clone())));
+      return effects;
     }
     self.ui.audio.tween = None;
     self.ui.audio.live = preset.settings;
-    let mut effects = vec![Effect::AudioSound(Box::new(preset.settings.to_engine()))];
+    effects.push(Effect::AudioSound(Box::new(preset.settings.to_engine())));
     effects.extend(self.persist_sound());
     effects
   }
@@ -859,7 +911,8 @@ impl App {
           name,
           settings: self.ui.audio.live,
         });
-        if self.jam.is_none() {
+        // Saved from a jam or from the sound of a track: the general sound is not that one.
+        if self.jam.is_none() && self.ui.audio.track.is_none() {
           self.settings.sound.active_preset = id;
         }
       }
@@ -875,12 +928,14 @@ impl App {
     if self.jam.is_none() {
       DEFAULT_PRESET.clone_into(&mut sound.active_preset);
     }
+    let forgotten = self.forget_track_sound();
     self.ui.audio.tween = None;
     self.ui.audio.live = Sound::default();
     let mut effects = vec![
       Effect::AudioSound(Box::new(self.ui.audio.live.to_engine())),
       self.hq_effect(),
     ];
+    effects.extend(forgotten);
     effects.extend(self.persist_sound());
     effects.extend(self.jam_reset_sound());
     effects.extend(self.update_settings(crate::prefs::SettingsMessage::SetBool(
@@ -923,6 +978,9 @@ impl App {
       AudioMessage::Commit => {
         let mut effects = self.jam_commit_sound();
         effects.extend(self.persist_sound());
+        if self.track_sound_pinned() {
+          effects.push(self.data_changed());
+        }
         effects
       }
       AudioMessage::ToggleHq(enabled) => {
@@ -938,6 +996,8 @@ impl App {
         effects
       }
       AudioMessage::ApplyPreset(id) => self.apply_preset(&id),
+      AudioMessage::TrackPreset(id) => self.pick_track_preset(&id),
+      AudioMessage::PinTrackSound => self.toggle_track_pin(),
       AudioMessage::TweenTick => self.tween_tick(),
       AudioMessage::NewPreset => {
         self.ui.audio.edit = Some(PresetEdit {
@@ -982,7 +1042,7 @@ impl App {
         self.persist_sound()
       }
       AudioMessage::ResetBands => {
-        self.ui.audio.tween = None;
+        self.settled_sound();
         self.ui.audio.live.eq_bands = [0.0; 10];
         let mut effects = vec![Effect::AudioSound(Box::new(self.ui.audio.live.to_engine()))];
         effects.extend(self.persist_sound());
@@ -1180,7 +1240,9 @@ mod tests {
         "Slowed + reverb",
         "Nightcore",
         "Distortion",
-        "Party bathroom"
+        "Party bathroom",
+        "Slowed",
+        "Slowed + reverb + rain"
       ]
     );
     assert_eq!(presets[0].settings, Sound::default());
@@ -1196,6 +1258,34 @@ mod tests {
     assert_close(presets[6].settings.muffled, 85.0);
     assert_close(presets[6].settings.reverb, 18.0);
     assert_close(presets[6].settings.volume, 1.15);
+    // Not in Riff: after its seven, whose ids and values do not move.
+    assert_eq!(presets[7].id, "p_slowed_plain");
+    assert_eq!(
+      presets[7].settings,
+      Sound {
+        speed_pitch: 0.85,
+        ..Sound::default()
+      }
+    );
+    assert_eq!(presets[8].id, "p_slowed_rain");
+    assert_eq!(
+      presets[8].settings,
+      Sound {
+        rain: 45.0,
+        ..presets[3].settings
+      }
+    );
+  }
+
+  #[test]
+  fn the_rain_and_vinyl_sliders_reach_the_engine() {
+    let mut app = app();
+    let engine = engine_of(&send(&mut app, AudioMessage::Set(SoundField::Rain, 60.0)));
+    assert_close(engine.rain, 60.0);
+    let engine = engine_of(&send(&mut app, AudioMessage::Set(SoundField::Vinyl, 130.0)));
+    assert_close(engine.vinyl, 100.0);
+    assert_close(app.sound_value(SoundField::Rain), 60.0);
+    assert_close(app.sound_value(SoundField::Vinyl), 100.0);
   }
 
   #[test]
@@ -1252,6 +1342,8 @@ mod tests {
       volume: 0.9,
       echo: 5.0,
       muffled: 70.0,
+      rain: 45.0,
+      vinyl: 20.0,
       eq: Eq3 {
         low: 1.0,
         mid: 2.0,
@@ -1273,11 +1365,30 @@ mod tests {
     assert_close(engine.volume, 0.9);
     assert_close(engine.echo, 5.0);
     assert_close(engine.muffled, 70.0);
+    assert_close(engine.rain, 45.0);
+    assert_close(engine.vinyl, 20.0);
     assert_close(engine.eq.low, 1.0);
     assert_close(engine.eq.mid, 2.0);
     assert_close(engine.eq.high, 3.0);
     assert_eq!(engine.eq.bands, custom.eq_bands);
     assert_eq!(app.settings.sound.active_preset, "c");
+  }
+
+  #[test]
+  fn rain_and_vinyl_are_bounded_tweened_and_absent_from_old_files() {
+    let old: Sound = serde_json::from_str(r#"{"speedPitch":0.82,"reverb":65}"#).unwrap();
+    assert_eq!((old.rain, old.vinyl), (0.0, 0.0));
+    let read: Sound = serde_json::from_str(r#"{"rain":250,"vinyl":-3}"#).unwrap();
+    assert_eq!((read.clamped().rain, read.clamped().vinyl), (100.0, 0.0));
+    let legacy = Sound::from_legacy(&serde_json::json!({"rain": 40, "vinyl": 400}));
+    assert_eq!((legacy.rain, legacy.vinyl), (40.0, 100.0));
+    let half = Sound::default().tweened(&legacy, 0.5);
+    assert_eq!((half.rain, half.vinyl), (20.0, 50.0));
+    let written = serde_json::to_value(legacy).unwrap();
+    assert_eq!(
+      (&written["rain"], &written["vinyl"]),
+      (&40.0.into(), &100.0.into())
+    );
   }
 
   #[test]

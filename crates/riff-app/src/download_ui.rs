@@ -425,10 +425,10 @@ impl App {
     effects
   }
 
-  fn current_effects(&self) -> (Box<AudioSettings>, Option<HqSettings>) {
+  fn current_effects(&self, track: &Track) -> (Box<AudioSettings>, Option<HqSettings>) {
     let sound = &self.settings.sound;
     (
-      Box::new(self.ui.audio.live.to_engine()),
+      Box::new(self.download_sound(track).to_engine()),
       sound.hq_enabled.then(|| sound.hq.to_engine()),
     )
   }
@@ -443,7 +443,7 @@ impl App {
       .then(|| track.path.as_deref().map(PathBuf::from))
       .flatten();
     let plan = if download.with_effects {
-      let (settings, hq) = self.current_effects();
+      let (settings, hq) = self.current_effects(&track);
       DownloadPlan::Rendered {
         local,
         settings,

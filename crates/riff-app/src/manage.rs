@@ -1177,7 +1177,10 @@ impl App {
     self.settings.screen = keep_window;
     self.settings.ytm_account = keep_ytm;
     crate::motion::apply_settings(self.settings.reduce_motion, self.settings.perf_mode);
+    // The file does not carry them.
+    let keep_sounds = std::mem::take(&mut self.data.track_sounds);
     self.data = data;
+    self.data.track_sounds = keep_sounds;
     self.data_replaced();
     // An account brings no token: what `storage` holds is written nowhere.
     let mut report = ImportReport::new(&storage);

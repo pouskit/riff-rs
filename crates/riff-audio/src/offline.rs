@@ -44,6 +44,7 @@ pub fn render(
     output_stage: false,
   });
   chain.set_volume(1.0, false);
+  chain.set_ambience_gate(true);
   match hq {
     Some(hq_settings) => {
       chain.set_hq(true, hq_settings);
@@ -408,5 +409,22 @@ mod tests {
     while decoder.next_block(&mut out).expect("decode").is_some() {}
     assert_eq!(out.len(), input.len());
     assert!((out[100] - input[100]).abs() < 1e-3);
+  }
+
+  #[test]
+  fn the_export_renders_the_ambience_with_and_without_hq() {
+    let silence = vec![0.0; RATE as usize * 2];
+    let settings = AudioSettings {
+      rain: 60.0,
+      vinyl: 60.0,
+      ..AudioSettings::default()
+    };
+    for hq in [None, Some(HqSettings::default())] {
+      let out = render(&silence, 2, RATE, &settings, hq.as_ref());
+      // From the first samples: no fade-in on a file.
+      for part in [&out[..9_600], &out[out.len() - 9_600..]] {
+        assert!(part.iter().any(|v| v.abs() > 0.005), "{}", hq.is_some());
+      }
+    }
   }
 }

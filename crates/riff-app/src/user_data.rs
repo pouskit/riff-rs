@@ -2,6 +2,7 @@
 
 use crate::settings::LegacyStorage;
 use crate::track_sort;
+use crate::track_sound::{MAX_TRACK_SOUNDS, PinnedSound};
 use riff_core::backup::Reason;
 use riff_core::persist::{CURRENT_VERSION, Loaded, Store, lenient};
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
@@ -939,6 +940,12 @@ pub struct UserData {
     skip_serializing_if = "is_default_sync"
   )]
   pub ytm_sync: YtmSync,
+  /// Sounds pinned to tracks, most recent first, see [`crate::track_sound`]. Omitted while empty.
+  #[serde(
+    deserialize_with = "de_vec_lenient",
+    skip_serializing_if = "Vec::is_empty"
+  )]
+  pub track_sounds: Vec<PinnedSound>,
   #[serde(deserialize_with = "de_vec_lenient")]
   pub blocked_tracks: Vec<BlockedTrack>,
   pub blocked_artists: Vec<String>,
@@ -1001,6 +1008,7 @@ impl Default for UserData {
       liked_cover: None,
       shuffle_lists: Vec::new(),
       ytm_sync: YtmSync::default(),
+      track_sounds: Vec::new(),
       blocked_tracks: Vec::new(),
       blocked_artists: Vec::new(),
       track_renames: Map::new(),
@@ -1131,6 +1139,7 @@ impl UserData {
       liked_cover: None,
       shuffle_lists: Vec::new(),
       ytm_sync: YtmSync::default(),
+      track_sounds: Vec::new(),
       blocked_tracks: stored_items(storage, "riff_blocked_tracks"),
       blocked_artists: stored_items(storage, "riff_blocked_artists"),
       track_renames: stored_map(storage, "riff_track_renames"),
@@ -1314,6 +1323,7 @@ impl UserData {
     if let Some(mixes) = &mut data.song_mixes {
       mixes.tracks.truncate(SONG_MIX_MAX);
     }
+    data.track_sounds.truncate(MAX_TRACK_SOUNDS);
     data
   }
 
@@ -1328,6 +1338,7 @@ impl UserData {
     if let Some(mixes) = &mut data.song_mixes {
       mixes.tracks.truncate(SONG_MIX_MAX);
     }
+    data.track_sounds.truncate(MAX_TRACK_SOUNDS);
     data
   }
 
@@ -1362,7 +1373,8 @@ impl UserData {
 }
 
 /// Top-level keys read by `de_vec_lenient`: an element or a value they drop does not make `lenient` report anything.
-const LENIENT_LIST_KEYS: [&str; 12] = [
+const LENIENT_LIST_KEYS: [&str; 13] = [
+  "trackSounds",
   "favorites",
   "playlists",
   "history",
