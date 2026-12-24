@@ -16,17 +16,19 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versioning: [S
 - **Immersive theme mode** (Settings, Appearance, off by default): the whole window takes the colors of the cover playing, with a one-second fade between tracks. Brightness, blur, color mix and panel opacity can be set. Made by Farine.
 - **Local crash report:** when Riff panics, a report is written in the `logs` folder (version, system, thread, message, stack, last lines of the log, secrets and home folder masked). The 5 most recent are kept. The next launch says Riff closed unexpectedly and offers to open it, as does Settings, About. Nothing is sent.
 - A crash of the audio engine is now told ("Sound stopped working. Restart Riff.") instead of leaving Riff silent; a crash of the audio renderer reopens the output, five times in a row at most.
-- **YouTube Music account (Windows, off by default):** likes and dislikes made in Riff are sent to the account, one click at a time; "Sync now" reads the liked songs; refreshing the home page shows the "Song mixes" of the account. YouTube Music runs out of sight in WebView2, only when needed. YouTube's terms forbid this kind of access and Google could suspend the account: Riff says so before the sign-in.
+- **YouTube Music account (Windows, off by default):** likes and dislikes made in Riff are sent to the account, one click at a time; "Sync now" reads the liked songs; refreshing the home page fills "For you" with the song mixes of the account. YouTube Music runs out of sight in WebView2, only when needed. YouTube's terms forbid this kind of access and Google could suspend the account: Riff says so before the sign-in.
 - **Google Takeout import:** listening history (`watch-history.json`) and playlist CSV files, without any account (Settings, Integrations, "YouTube Account").
-- **Song mixes:** a home row of 24 songs without any account, built once a day from songs you know and their YouTube Music radios (anonymous requests sent at launch, see `docs/PRIVACY.md`), with "Play all". Listens and early skips are counted locally in `listen-stats.json`.
-- Right click on a song of "Song mixes" opens the track menu, with "Block track" and "Block artist".
+- **For you:** a home row of up to 24 new songs without any account, built once a day from songs you know and their YouTube Music radios (anonymous requests sent at launch, see `docs/PRIVACY.md`), in columns headed "Because you listened to …". "Radio" plays it, then goes on without end. Listens and early skips are counted locally in `listen-stats.json`.
+- Right click on a song of "For you" opens the track menu, with "Block track" and "Block artist".
 - Without any network connection, the online home rows are hidden; a failed refresh keeps the mixes on screen.
-- "For you" no longer mixes liked songs back in, and no longer falls back on a chart or on generic searches.
+- Recommendations never hold a liked song nor a cover of one, and no longer fall back on a chart or on generic searches.
 - **Release notifications:** optional (Settings, Advanced, off by default). Checks MusicBrainz for new releases of followed artists at launch then every 6 hours, shows them in a "New releases" section on the home page, with a toast. Sends the followed artist names and your IP address to `musicbrainz.org`; details in `docs/PRIVACY.md` and `docs/SERVICES.md`.
 - **Choose another version** (track menu): lists the results found for an online track; the chosen one is kept for this track, for playback, download and sharing. "Automatic" goes back to the usual search.
 - **Search bar:** your own titles, artists, playlists and albums from the first letter, a pasted YouTube, Spotify, Apple Music, Deezer, SoundCloud or Yandex link that opens by itself, arrow keys, and YouTube suggestions if you accept them (your typing is then sent to Google, see `docs/PRIVACY.md`).
 
 ### Changed
+- **Daily Mixes** have their own home row and are filled from the YouTube Music radios read to group their artists.
+- A song without a radio now gets the radio of its artist. The Deezer recommendation engine is gone: Deezer no longer receives anything for recommendations or radio. Plugins keep `vibe`, answered from YouTube Music radios.
 - **Equalizer:** the ten sliders are visible in full, with five ready curves (Flat, Bass, Vocal, Crisp, Night). The Lows, Mids and Highs sliders are gone, their values are carried over to the ten bands.
 - **"Trending now"** is the chart of your country on YouTube Music, with its YouTube videos, instead of the iTunes or Deezer chart. Your country and the interface language are sent for it, see `docs/PRIVACY.md`.
 - YouTube Music pages are downloaded compressed.

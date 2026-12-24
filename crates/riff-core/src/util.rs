@@ -157,29 +157,6 @@ pub fn random_f64() -> f64 {
   (u as f64) * (1.0 / ((1u64 << 53) as f64))
 }
 
-pub fn random_cand_id() -> String {
-  const CHARS: &[u8] = b"0123456789abcdefghijklmnopqrstuvwxyz";
-  let mut buf = [0u8; 8];
-  let _ = getrandom::fill(&mut buf);
-  let mut out = String::with_capacity(13);
-  out.push_str("cand_");
-  for b in buf {
-    out.push(CHARS[(b as usize) % CHARS.len()] as char);
-  }
-  out
-}
-
-pub fn shuffle_slice<T>(slice: &mut [T]) {
-  let len = slice.len();
-  if len <= 1 {
-    return;
-  }
-  for i in (1..len).rev() {
-    let j = (random_f64() * ((i + 1) as f64)).floor() as usize;
-    slice.swap(i, j.min(i));
-  }
-}
-
 pub fn read_json_map(path: &Path) -> Map<String, Value> {
   if let Ok(raw) = fs::read_to_string(path)
     && let Ok(Value::Object(map)) = serde_json::from_str::<Value>(&raw)
