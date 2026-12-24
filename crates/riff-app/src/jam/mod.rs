@@ -8,6 +8,7 @@ pub mod client;
 pub mod code;
 pub mod host;
 pub mod iroh;
+pub mod link;
 #[cfg(test)]
 pub mod memory;
 pub mod protocol;
