@@ -14,6 +14,7 @@ use crate::manage::{BREW_FFMPEG, FolderKind, ImportKind, ManageMessage, Progress
 use crate::plugins::PluginMessage;
 use crate::prefs::{Category, Control, Entry, Panel, SettingsMessage, TextKey};
 use crate::prefs_visual::VisualMessage;
+use crate::settings::DiscordStatus;
 use crate::system::update_install::{self, InstallState};
 use crate::system::updates::{Outcome, UpdateState};
 use crate::theme::tokens::settings::system as t;
@@ -1929,7 +1930,14 @@ fn integrations_row<'a>(
       ]
       .spacing(tokens::settings::ROW_TOP_GAP)
       .align_y(Vertical::Center);
-      return Some((line.into(), padding));
+      if app.settings.discord_status != DiscordStatus::Lyrics {
+        return Some((line.into(), padding));
+      }
+      let warning = app
+        .i18n
+        .t("Anyone who sees your profile can read the line being sung.");
+      let lines = column![line, hint(p, true, warning)].spacing(tokens::css(2.0));
+      return Some((lines.into(), hint_padding()));
     }
     Control::Panel(Panel::Import) => {
       let services = || import_services(app, p);

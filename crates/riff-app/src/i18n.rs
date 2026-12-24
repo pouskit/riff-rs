@@ -276,6 +276,7 @@ pub const UI_KEYS: &[&str] = &[
   "Track",
   "Track - Artist",
   "Paused",
+  "Anyone who sees your profile can read the line being sung.",
   "Release notifications",
   "Your library",
   "YouTube suggestions",

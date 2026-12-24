@@ -113,13 +113,21 @@ pub enum DiscordStatus {
   Track,
   /// Track and artist.
   TrackArtist,
+  /// The line being sung, the artist without one.
+  Lyrics,
   #[default]
   #[serde(other)]
   Artist,
 }
 
 impl DiscordStatus {
-  pub const ALL: [Self; 4] = [Self::Riff, Self::Artist, Self::Track, Self::TrackArtist];
+  pub const ALL: [Self; 5] = [
+    Self::Riff,
+    Self::Artist,
+    Self::Track,
+    Self::TrackArtist,
+    Self::Lyrics,
+  ];
 
   /// Value stored and sent to `riff_core::discord`.
   #[must_use]
@@ -129,6 +137,7 @@ impl DiscordStatus {
       Self::Artist => "artist",
       Self::Track => "track",
       Self::TrackArtist => "track-artist",
+      Self::Lyrics => "lyrics",
     }
   }
 
@@ -1281,7 +1290,8 @@ mod tests {
       ..crate::user_data::Track::default()
     });
     app.playback.is_playing = true;
-    let activity = crate::system::bridge::discord_info(&app, 0).expect("activity");
+    let start = crate::system::bridge::discord_start(&app, 0);
+    let activity = crate::system::bridge::discord_info(&app, start, None).expect("activity");
     assert_eq!(activity["album"], "Record");
     assert_eq!(activity["thumbnail"], "https://img/a.jpg");
     assert!(
@@ -1636,6 +1646,7 @@ mod tests {
       DiscordStatus::Artist,
       DiscordStatus::Track,
       DiscordStatus::TrackArtist,
+      DiscordStatus::Lyrics,
     ] {
       let on = round_trip(NativeSettings {
         tray_on_close: true,
@@ -1664,6 +1675,7 @@ mod tests {
       DiscordStatus::Artist,
       DiscordStatus::Track,
       DiscordStatus::TrackArtist,
+      DiscordStatus::Lyrics,
     ] {
       assert_eq!(exported(status), json!("1"));
     }
@@ -1714,6 +1726,26 @@ mod tests {
     let loaded = NativeSettings::load_or_import(&path, &LegacyStorage::default());
     assert_eq!(loaded.discord_status, DiscordStatus::Artist);
     assert!(corrupt_copies(&dir.join("native-settings.json")).is_empty());
+  }
+
+  #[test]
+  fn the_lyrics_discord_status_is_off_by_default_and_saved() {
+    let dir = temp_dir();
+    let path = dir.join(FILE_NAME);
+    fs::write(&path, "{}").unwrap();
+    let loaded = NativeSettings::load_or_import(&path, &LegacyStorage::default());
+    assert_eq!(loaded.discord_status, DiscordStatus::Artist);
+    let settings = NativeSettings {
+      discord_status: DiscordStatus::Lyrics,
+      ..NativeSettings::default()
+    };
+    settings.save(&path).unwrap();
+    let raw: Value = serde_json::from_str(&fs::read_to_string(&path).unwrap()).unwrap();
+    assert_eq!(raw["discordStatus"], json!("lyrics"));
+    assert_eq!(
+      NativeSettings::load_or_import(&path, &LegacyStorage::default()),
+      settings
+    );
   }
 
   #[test]

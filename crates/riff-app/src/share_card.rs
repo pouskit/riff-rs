@@ -660,7 +660,8 @@ pub fn render(data: CardData) -> Result<RgbaImage, CardError> {
     &Rectangle::with_size(size),
   );
   let (width, height) = ((WIDTH * SCALE) as u32, (HEIGHT * SCALE) as u32);
-  let pixels = renderer.screenshot(Size::new(width, height), SCALE, Color::BLACK);
+  // Through the trait: the renderer of the app alone, without the software one of the tests, has its own `screenshot`.
+  let pixels = Headless::screenshot(&mut renderer, Size::new(width, height), SCALE, Color::BLACK);
   RgbaImage::from_raw(width, height, pixels)
     .ok_or_else(|| CardError::Failed("incomplete image".to_string()))
 }

@@ -270,6 +270,7 @@ const DISCORD_STATUSES: &[(&str, &str)] = &[
   ("artist", "Artist"),
   ("track", "Track"),
   ("track-artist", "Track - Artist"),
+  ("lyrics", "Lyrics"),
 ];
 
 /// The whole catalog, in page order.

@@ -35,7 +35,7 @@ use riff_app::lyrics::update::LyricsMessage;
 use riff_app::manage::{FolderKind, ImportKind, ImportMode, ManageMessage};
 use riff_app::prefs::{Category, Panel, SettingsMessage};
 use riff_app::screens::Screen;
-use riff_app::settings::ThemeMode;
+use riff_app::settings::{DiscordStatus, ThemeMode};
 use riff_app::theme::cover::source_from_image;
 use riff_app::theme::fonts::UiFont;
 use riff_app::theme::tokens::playbar;
@@ -177,6 +177,28 @@ fn settings_merged_rows() {
   )));
   d.advance(SETTLE);
   assert!(shows(&mut d, "No settings found."));
+}
+
+/// The Discord status "Lyrics" says what others will read, at both sizes.
+#[test]
+#[ignore]
+fn discord_lyrics() {
+  const HELP: &str = "Anyone who sees your profile can read the line being sung.";
+  let mut d = Driver::new("discord_lyrics", drive_app());
+  open_settings(&mut d);
+  d.click_text("Integrations");
+  d.advance(SETTLE);
+  assert!(!shows(&mut d, HELP));
+  d.click_id("settings-discord-status");
+  d.pick("settings-discord-status", 4, 5);
+  assert_eq!(d.app.settings.discord_status, DiscordStatus::Lyrics);
+  for size in [SIZE, Size::new(1280.0, 720.0)] {
+    d.resize(size);
+    d.advance(SETTLE);
+    d.leave();
+    assert!(shows(&mut d, HELP), "{size:?}");
+    d.snap(&format!("lyrics-{}", size.height));
+  }
 }
 
 /// Snapshots of one settings page, one per screen until the pane no longer moves.
