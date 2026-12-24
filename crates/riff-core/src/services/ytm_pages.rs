@@ -1,6 +1,6 @@
 //! Artist, album and playlist pages of YouTube Music, anonymous.
 
-use super::link_album::{self, LinkedAlbum};
+use super::link_album::{self, LinkFailure, LinkedAlbum};
 use super::matching::{album_score, is_nobody, norm_text};
 use super::search::{YtmFailure, ytm_browse_more, ytm_browse_request, ytm_filtered_search};
 use super::ytm_items::{self, YtmArtist, YtmArtistPage, YtmCollection, YtmItem, YtmMore, YtmTrack};
@@ -456,7 +456,19 @@ pub async fn album(core: &Core, params: Params) -> CoreResult {
       if let Some(link) = &link {
         match link_album::resolve(core, link).await {
           Ok(named) => (wanted.title, wanted.artist) = named,
-          Err(failure) => return failed(failure, "This album link leads nowhere"),
+          Err(LinkFailure::Offline) => return failed(PageError::Failed(YtmFailure::Offline), ""),
+          Err(LinkFailure::Unknown) => {
+            return failed(PageError::NotFound, "This album link leads nowhere");
+          }
+          Err(LinkFailure::Unread) => {
+            return json_response(
+              502,
+              &json!({
+                "success": false,
+                "error": "The service of this link did not answer. Try again later."
+              }),
+            );
+          }
         }
       }
       match album_page(core, &wanted).await {

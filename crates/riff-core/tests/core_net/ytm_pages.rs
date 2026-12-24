@@ -959,6 +959,7 @@ async fn an_album_without_id_nor_title_or_without_network() {
 
 // ------------------------------------------------------- album links of Deezer and Spotify
 
+const UNREAD: &str = "The service of this link did not answer. Try again later.";
 const DEEZER_LINK: &str = "deezer:album:302127";
 const SPOTIFY_LINK: &str = "spotify:album:2noRn2Aes5aoNVsU6iWThc";
 
@@ -1034,8 +1035,34 @@ async fn an_album_link_of_each_service_opens_on_youtube_music() {
 #[tokio::test]
 async fn a_link_to_no_album_leads_nowhere() {
   let gone = r#"{"error":{"type":"DataException","message":"no data","code":800}}"#;
+  let cases = [
+    (DEEZER_LINK, 200, gone.to_string()),
+    (SPOTIFY_LINK, 200, embed(&json!({ "status": 404 }))),
+    (SPOTIFY_LINK, 404, "Not Found".to_string()),
+  ];
+  for (id, status, response) in cases {
+    let core = core_hand_written(|dir| {
+      if id == DEEZER_LINK {
+        deezer_album(dir, status, &response);
+      } else {
+        spotify_album(dir, status, &response);
+      }
+    });
+    let (status, body) = album(&core, &[("id", id)]).await;
+    assert_eq!(
+      (status, &body["error"]),
+      (404, &json!("This album link leads nowhere")),
+      "{id} {response}"
+    );
+  }
+}
+
+/// The link may be good: the page does not say it is dead.
+#[tokio::test]
+async fn an_answer_that_cannot_be_read_does_not_blame_the_link() {
+  let quota = r#"{"error":{"type":"Exception","message":"Quota limit exceeded","code":4}}"#;
   let deezer = [
-    (200, gone.to_string()),
+    (200, quota.to_string()),
     (500, "error".to_string()),
     (200, r#"{"id":302127,"title":"Disco"#.to_string()),
     (200, deezer_body(&json!(42), "Daft Punk")),
@@ -1044,8 +1071,7 @@ async fn a_link_to_no_album_leads_nowhere() {
     (200, "[]".to_string()),
   ];
   let spotify = [
-    (200, embed(&json!({ "status": 404 }))),
-    (404, "Not Found".to_string()),
+    (500, "error".to_string()),
     (200, "<html>no data</html>".to_string()),
     (
       200,
@@ -1073,7 +1099,7 @@ async fn a_link_to_no_album_leads_nowhere() {
     let (status, body) = album(&core, &[("id", id)]).await;
     assert_eq!(
       (status, &body["error"]),
-      (404, &json!("This album link leads nowhere")),
+      (502, &json!(UNREAD)),
       "{id} {response}"
     );
     assert_eq!(body["album"], Value::Null);
@@ -1114,10 +1140,7 @@ async fn a_refused_spotify_page_is_asked_once_more() {
 
   let core = core_hand_written(|dir| spotify_album(dir, 403, "refused"));
   let (status, body) = album(&core, &[("id", SPOTIFY_LINK)]).await;
-  assert_eq!(
-    (status, &body["error"]),
-    (404, &json!("This album link leads nowhere"))
-  );
+  assert_eq!((status, &body["error"]), (502, &json!(UNREAD)));
   assert_eq!(requests().len(), 2);
 }
 
