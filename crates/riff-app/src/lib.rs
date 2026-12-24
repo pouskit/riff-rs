@@ -46,6 +46,7 @@ pub mod settings;
 pub mod share_card;
 pub mod song_mixes;
 pub mod splash;
+pub mod starter;
 pub mod stream;
 pub mod system;
 pub mod theme;

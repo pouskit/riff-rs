@@ -2925,6 +2925,8 @@ impl App {
     let avoid = self.data.wave_avoid(now);
     let rules = song_mixes::Rules::new(&self.data, &self.stats, &avoid);
     let seeds = song_mixes::choose_seeds(&self.data, &self.stats, &rules, &today, count, now);
+    // Nothing to ask for the picked artists (blocked since): their card comes back.
+    self.ui.home.starter.failed = seeds.is_empty() && !self.data.starter_artists.is_empty();
     if seeds.is_empty() {
       return Vec::new();
     }
@@ -2950,7 +2952,9 @@ impl App {
     mixes.tracks.retain(|track| !self.data.is_blocked(track));
     mixes.trim();
     if mixes.day.as_deref() != Some(self.today().as_str()) || mixes.tracks.len() < SONG_MIX_MIN {
-      if wanted && self.song_tracks().is_empty() {
+      let picked = !self.data.starter_artists.is_empty();
+      self.ui.home.starter.failed = picked;
+      if (wanted && self.song_tracks().is_empty()) || (picked && self.starter_card_shown()) {
         return vec![toast_effect("Couldn't load recommendations")];
       }
       return Vec::new();
@@ -2970,6 +2974,7 @@ impl App {
     self.ui.home.songs_token += 1;
     self.ui.home.mixes_next = None;
     self.ui.home.mixes_stale = self.ui.home.mixes_busy;
+    self.ui.home.starter.reset();
   }
 
   /// End of a home request. After a network return, the last one asks again for what is still missing.
@@ -3955,6 +3960,12 @@ Platform: {}
         Vec::new()
       }
       UiMessage::SpotifyPromoClose => self.dismiss_spotify_promo(),
+      UiMessage::StarterInput(_)
+      | UiMessage::StarterSearch
+      | UiMessage::StarterPick(_)
+      | UiMessage::StarterRemove(_)
+      | UiMessage::StarterCreate
+      | UiMessage::StarterDismiss => self.starter_update(message),
       UiMessage::SpotifyPromoOpen => {
         let mut effects = self.dismiss_spotify_promo();
         self.show_settings_category(Category::Integrations.key());
@@ -4850,6 +4861,10 @@ Platform: {}
       | ReplyTag::LyricsTranslated { .. }
       | ReplyTag::LyricsSaved { .. } => self.lyrics_reply(&tag, result),
       ReplyTag::Charts { token } => self.charts_reply(token, result),
+      ReplyTag::StarterSearch { token } => {
+        self.starter_reply(token, result);
+        Vec::new()
+      }
       ReplyTag::Moods { token } => {
         self.moods_reply(token, result);
         Vec::new()

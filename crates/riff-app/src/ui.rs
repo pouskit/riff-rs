@@ -309,6 +309,8 @@ pub struct HomeState {
   pub mixes_stale: bool,
   /// The network came back while requests were in flight: what they did not bring is asked once more.
   pub reload: bool,
+  /// Card that asks a new listener for artists.
+  pub starter: crate::starter::StarterState,
 }
 
 /// Album page.
@@ -690,6 +692,10 @@ pub enum ReplyTag {
   Charts {
     token: u64,
   },
+  /// Artists searched from the home card.
+  StarterSearch {
+    token: u64,
+  },
   Moods {
     token: u64,
   },
@@ -898,6 +904,15 @@ pub enum UiMessage {
   /// Spotify import box: "Open Integrations" button and close icon.
   SpotifyPromoOpen,
   SpotifyPromoClose,
+  /// Typed in the artist field of the home card: asks nothing.
+  StarterInput(String),
+  StarterSearch,
+  /// Result of this rank.
+  StarterPick(usize),
+  /// Picked artist of this rank.
+  StarterRemove(usize),
+  StarterCreate,
+  StarterDismiss,
   OpenMix(usize),
   /// "Play" button of a home mix card: plays in order, without opening the page.
   PlayMix(usize),

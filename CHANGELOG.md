@@ -5,6 +5,7 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versioning: [S
 ## [Unreleased]
 
 ### Added
+- **First artists:** instead of an empty home, a new listener picks up to three artists ("Pick 3 artists you like") and "For you" is filled at once from their YouTube Music radios, in columns headed "Because you like …". These artists stay seeds until 30 listens are counted. The search is asked only on Enter or on its button, without any account; the card can be closed for good.
 - **Playlist links:** "Copy link" in the menu of a playlist gives a link that carries its name and up to 150 YouTube tracks, without any server. Clicking it opens a web page, then Riff on the list, with "Play" and "Save playlist"; it can also be pasted in the search field. Nothing is saved or played before you click. Links open Riff on Windows.
 - **Lyrics in the Discord status:** a new "Lyrics" choice of "Discord status" (Settings, Integrations, off by default) shows the line being sung in place of the artist, for synced lyrics. The line changes every 5 seconds at most, as Discord takes few updates: a line that ends sooner is skipped.
 - **Share card:** "Create an image" (lyrics panel, track menu, "Your listening" page) makes a 1600 x 900 picture of a track, with its cover and up to four lyric lines you pick, or of your listening figures. "Copy image" puts it in the clipboard, "Save image" writes a PNG. It is drawn on your machine at the same size whatever the window.

@@ -456,6 +456,16 @@ pub mod home {
   /// `#btn-spotify-promo-close`: 36 px `.btn-icon-pill`, 14 px cross (CSS size).
   pub const PROMO_CLOSE: f32 = css(36.0);
   pub const PROMO_CLOSE_ICON: f32 = 14.0;
+  /// Card of a new listener, styled like the import promo: gap between its lines, field, artists found and picked.
+  pub const STARTER_GAP: f32 = css(12.0);
+  pub const STARTER_FIELD_WIDTH: f32 = css(420.0);
+  pub const STARTER_FIELD_PADDING_Y: f32 = css(10.0);
+  pub const STARTER_AVATAR: f32 = css(64.0);
+  pub const STARTER_RESULT_WIDTH: f32 = css(120.0);
+  pub const STARTER_RESULT_PADDING: f32 = css(8.0);
+  pub const STARTER_PILL_AVATAR: f32 = css(28.0);
+  pub const STARTER_PILL_NAME: f32 = css(140.0);
+  pub const STARTER_REMOVE_ICON: f32 = 10.0;
 }
 
 /// Search history `#search-history-panel`, measured in `ui-reference/screens/02-recherche-historique.png`
