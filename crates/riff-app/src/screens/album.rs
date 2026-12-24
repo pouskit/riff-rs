@@ -185,6 +185,20 @@ fn rate_button<'a>(roles: Roles, glyph: &'a str, message: Message) -> Element<'a
     .into()
 }
 
+/// The two thumbs that rate a mix.
+fn thumbs<'a>(app: &App, roles: Roles) -> [Element<'a, Message>; 2] {
+  [
+    (icons::MIX_LIKE, true, "Like"),
+    (icons::MIX_DISLIKE, false, "Dislike"),
+  ]
+  .map(|(glyph, liked, label)| {
+    tip(
+      rate_button(roles, glyph, Message::Ui(UiMessage::RateMix(liked))),
+      app.i18n.t(label),
+    )
+  })
+}
+
 /// `.daily-mix-feedback`: "Do you like these tracks?" and the two thumbs, as long as the mix has no rating.
 fn mix_feedback<'a>(app: &App, roles: Roles) -> Element<'a, Message> {
   let label = text(app.i18n.t("Do you like these tracks?"))
@@ -192,25 +206,7 @@ fn mix_feedback<'a>(app: &App, roles: Roles) -> Element<'a, Message> {
     .font(fonts::MEDIUM)
     .color(roles.variant)
     .wrapping(text::Wrapping::None);
-  let buttons = row![
-    tip(
-      rate_button(
-        roles,
-        icons::MIX_LIKE,
-        Message::Ui(UiMessage::RateMix(true))
-      ),
-      app.i18n.t("Like"),
-    ),
-    tip(
-      rate_button(
-        roles,
-        icons::MIX_DISLIKE,
-        Message::Ui(UiMessage::RateMix(false))
-      ),
-      app.i18n.t("Dislike"),
-    ),
-  ]
-  .spacing(metrics::MIX_BUTTONS_GAP);
+  let buttons = row(thumbs(app, roles)).spacing(metrics::MIX_BUTTONS_GAP);
   let pill = container(
     row![label, buttons]
       .spacing(metrics::MIX_GAP)
@@ -275,30 +271,27 @@ fn save<'a>(app: &'a App, roles: Roles) -> Option<Element<'a, Message>> {
   } else {
     icons::FAVORITE
   };
-  Some(
-    tip(
-      icon_pill(
-        roles,
-        glyph,
-        metrics::SAVE_ICON,
-        metrics::SAVE_SIZE,
-        Message::Ui(UiMessage::ToggleSaveAlbum),
-      ),
-      app.i18n.t(tips::save_album(saved)),
-    )
-    .into(),
-  )
+  Some(tip(
+    icon_pill(
+      roles,
+      glyph,
+      metrics::SAVE_ICON,
+      metrics::SAVE_SIZE,
+      Message::Ui(UiMessage::ToggleSaveAlbum),
+    ),
+    app.i18n.t(tips::save_album(saved)),
+  ))
 }
 
-/// The rating of a mix that has none yet.
-fn feedback<'a>(app: &'a App, roles: Roles) -> Option<Element<'a, Message>> {
+/// The open mix has no rating yet.
+fn unrated_mix(app: &App) -> bool {
   let view = &app.ui.album;
-  let unrated = view
-    .album
-    .id
-    .as_deref()
-    .is_some_and(|id| app.data.mix_rating(id).is_none());
-  (view.is_mix() && unrated).then(|| mix_feedback(app, roles))
+  view.is_mix()
+    && view
+      .album
+      .id
+      .as_deref()
+      .is_some_and(|id| app.data.mix_rating(id).is_none())
 }
 
 /// `.album-side`: `surface-container` background at 72 % over the blurred background, 24 px corners.
@@ -355,16 +348,21 @@ fn narrow_card<'a>(
   .height(metrics::ARTIST_TEXT * page::H2_LINE)
   .width(Fill)
   .clip(true);
+  // The save button, or the thumbs of a mix without their question: on the line of the buttons.
   let save = save(app, roles);
+  let rates = unrated_mix(app).then(|| thumbs(app, roles));
   let beside = save
     .as_ref()
-    .map_or(0.0, |_| metrics::SAVE_SIZE + metrics::ACTIONS_GAP);
+    .map_or(0.0, |_| metrics::SAVE_SIZE + metrics::ACTIONS_GAP)
+    + rates
+      .as_ref()
+      .map_or(0.0, |_| 2.0 * (metrics::MIX_BUTTON + metrics::ACTIONS_GAP));
   let shown = list_actions_fit(app, room, metrics::ACTIONS_GAP, beside);
   let buttons = actions(app, roles, shown)
     .push(save)
+    .extend(rates.into_iter().flatten())
     .align_y(Vertical::Center);
   let info = column![title, artists, meta(app, roles), buttons]
-    .push(feedback(app, roles))
     .spacing(metrics::NARROW_TEXT_GAP)
     .width(Fill);
   panel(
@@ -401,7 +399,7 @@ fn side<'a>(
     meta(app, roles),
     actions(app, roles, (true, true)).wrap(),
   ]
-  .push(feedback(app, roles))
+  .push(unrated_mix(app).then(|| mix_feedback(app, roles)))
   .push(save(app, roles))
   .spacing(metrics::SIDE_GAP)
   .width(Fill);

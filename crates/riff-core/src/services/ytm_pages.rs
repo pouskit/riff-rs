@@ -453,11 +453,18 @@ pub async fn playlist(core: &Core, params: Params) -> CoreResult {
     return refused("Invalid continuation token");
   }
   let (tracks, left) = following_tracks(core, Some(token.to_string()), MAX_FOLLOWING_TRACKS).await;
-  let mut body = json!({
-    "success": true,
-    "tracks": tracks.iter().map(YtmTrack::to_json).collect::<Vec<_>>(),
-    "complete": left.is_none()
-  });
+  let tracks: Vec<Value> = tracks
+    .iter()
+    .map(|track| {
+      let mut value = track.to_json();
+      // A row of a long album names no artist: the caller knows the one of the album.
+      if track.artist.is_empty() {
+        value["artist"] = json!("");
+      }
+      value
+    })
+    .collect();
+  let mut body = json!({ "success": true, "tracks": tracks, "complete": left.is_none() });
   mark_cached(&mut body, "tracks");
   json_response(200, &body)
 }

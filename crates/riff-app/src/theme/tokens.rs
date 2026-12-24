@@ -1033,13 +1033,13 @@ pub mod album_detail {
   pub const SIDE_HEIGHT_ESTIMATE: f32 = css(589.0);
   /// Width of the page under which the column becomes a card above the list, its fixed height and the gap under it.
   pub const NARROW_BELOW: f32 = 760.0;
-  pub const NARROW_CARD: f32 = css(250.0);
+  pub const NARROW_CARD: f32 = css(206.0);
   pub const NARROW_GAP: f32 = css(16.0);
   /// Gap of the texts of that card, and its cover: a share of the width, within these sides.
   pub const NARROW_TEXT_GAP: f32 = css(8.0);
   pub const NARROW_COVER_SHARE: f32 = 0.3;
   pub const NARROW_COVER_MIN: f32 = css(96.0);
-  pub const NARROW_COVER_MAX: f32 = css(200.0);
+  pub const NARROW_COVER_MAX: f32 = css(166.0);
   /// Height of the "Loading more tracks" line under the list.
   pub const MORE_HEIGHT: f32 = css(40.0);
   /// Gap of the "Play", "Shuffle", "Radio" and "..." buttons of the column.

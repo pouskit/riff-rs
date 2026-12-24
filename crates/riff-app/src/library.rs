@@ -1105,9 +1105,15 @@ impl UserData {
   }
 
   /// Keeps the YouTube Music id found for a saved album, beside its own. True if something changed.
+  ///
+  /// Only for the entry that was opened, told by its own id: another list of the same title and artist, such as a
+  /// single, is not written on it.
   pub fn set_album_ytm_id(&mut self, album: &SavedAlbum, ytm_id: &str) -> bool {
-    let index = self.saved_album_index(album);
-    let Some(saved) = index.and_then(|index| self.saved_albums.get_mut(index)) else {
+    let opened = self.saved_albums.iter_mut().find(|saved| {
+      saved.id == album.id
+        && (album.id.is_some() || (saved.title == album.title && saved.artist == album.artist))
+    });
+    let Some(saved) = opened else {
       return false;
     };
     let ytm_id = Some(ytm_id.to_string());

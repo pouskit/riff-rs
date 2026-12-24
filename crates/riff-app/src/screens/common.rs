@@ -788,10 +788,11 @@ pub fn track_row(app: &App, list: ListId, index: usize) -> Element<'_, Message> 
   .spacing(metrics::INFO_GAP)
   .width(Fill)
   .clip(true);
-  // A search result may come without its duration: an empty cell, not "0:00".
+  // A search result or a song of an artist may come without its duration: an empty cell, not "0:00".
   let seconds = track.duration.unwrap_or(0.0);
+  let may_lack_duration = matches!(list, ListId::Search) || in_artist;
   let duration = row_line(
-    if list == ListId::Search && seconds <= 0.0 {
+    if may_lack_duration && seconds <= 0.0 {
       String::new()
     } else {
       format_duration(seconds)

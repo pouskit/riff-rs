@@ -704,6 +704,7 @@ async fn a_long_list_shows_its_first_page_then_the_rest_on_demand() {
   );
   assert_eq!(list(&rest, "/tracks").len(), 150);
   assert_eq!(rest["tracks"][149]["title"], "Song 249");
+  assert_eq!(rest["tracks"][149]["artist"], "Band");
   assert_eq!(requests().len(), 2);
 
   let (_, whole) = album(&core, &[("id", "VLlong"), ("all", "1")]).await;
@@ -798,6 +799,17 @@ async fn the_recorded_songs_of_an_artist_follow_their_token() {
     (&tracks[0]["duration"], &tracks[5]["id"]),
     (&json!(338), &json!("VHphNgkHdDQ"))
   );
+}
+
+#[tokio::test]
+async fn a_following_row_without_artist_leaves_it_to_the_caller() {
+  let row = json!({ "musicResponsiveListItemRenderer": {
+    "flexColumns": [ { "musicResponsiveListItemFlexColumnRenderer": { "text": { "runs": runs(&["Interlude"]) } } } ],
+    "playlistItemData": { "videoId": "abcdefghijk" }
+  } });
+  let core = core_hand_written(|dir| browse_more(dir, "next", 200, &more_page(vec![row], None)));
+  let (_, rest) = get(&core, "/api/ytm/playlist", &[("continuation", "next")]).await;
+  assert_eq!(rest["tracks"][0]["artist"], "");
 }
 
 /// The old token of a playlist is for suggestions, not for its tracks.

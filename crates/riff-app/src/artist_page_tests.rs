@@ -33,8 +33,10 @@ fn reply(app: &mut App, tag: ReplyTag, value: Value) -> Vec<Effect> {
   ui(app, UiMessage::Reply(tag, Ok(value)))
 }
 
-/// Path, query and tag of each request to the core.
-fn requests(effects: &[Effect]) -> Vec<(&str, Vec<(&str, &str)>, ReplyTag)> {
+/// Path, query and tag of a request to the core.
+type Request<'a> = (&'a str, Vec<(&'a str, &'a str)>, ReplyTag);
+
+fn requests(effects: &[Effect]) -> Vec<Request<'_>> {
   effects
     .iter()
     .filter_map(|effect| match effect {
@@ -215,6 +217,32 @@ fn an_album_not_saved_keeps_its_youtube_music_id_for_when_it_is() {
   ui(&mut app, UiMessage::ToggleSaveAlbum);
   assert_eq!(app.data.saved_albums[0].ytm_id.as_deref(), Some("MPREb_d"));
   assert_eq!(app.data.saved_albums[0].id.as_deref(), Some("302127"));
+}
+
+#[test]
+fn a_single_of_the_same_name_keeps_the_saved_album_as_it_is() {
+  let mut app = app();
+  app.data.saved_albums.push(SavedAlbum {
+    id: Some("302127".to_string()),
+    title: Some("Veridis Quo".to_string()),
+    artist: Some("Daft Punk".to_string()),
+    ..SavedAlbum::default()
+  });
+  // The single card of the artist page: same title and artist, another list.
+  let single = SavedAlbum {
+    id: Some("MPREb_single".to_string()),
+    title: Some("Veridis Quo".to_string()),
+    artist: Some("Daft Punk".to_string()),
+    ..SavedAlbum::default()
+  };
+  let effects = ui(&mut app, UiMessage::OpenAlbum(Box::new(single)));
+  let tag = asked(&effects, "/api/ytm/album").1;
+  reply(
+    &mut app,
+    tag,
+    json!({ "success": true, "album": { "id": "MPREb_single" }, "tracks": [track("abcdefghijk", "x")] }),
+  );
+  assert_eq!(app.data.saved_albums[0].ytm_id, None);
 }
 
 fn long_album(app: &mut App) -> (u64, Vec<Effect>) {
