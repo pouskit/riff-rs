@@ -3,7 +3,7 @@
 //! Fixtures are keyed by the exact request body: the helpers below rebuild the bytes the code sends.
 
 use crate::common::{
-  body, core_hand_written, core_offline, core_slow, json_of, misses, write_fixture,
+  body, core_hand_written, core_offline, core_slow, json_of, misses, requests,
   write_fixture_with_body,
 };
 use riff_core::core::{Core, MAX_BODY_BYTES};
@@ -21,12 +21,19 @@ const SONG: &str = include_str!("../fixtures/ytm_next_radio_song.json");
 const VIDEO: &str = include_str!("../fixtures/ytm_next_radio_video.json");
 const CONTINUATION: &str = include_str!("../fixtures/ytm_next_radio_continuation.json");
 const SEED_ID: &str = "SXoQHp2cQQc";
+const BROWSE_URL: &str = "https://music.youtube.com/youtubei/v1/browse?prettyPrint=false";
+const ARTIST_PAGE: &str = include_str!("../fixtures/ytm_browse_artist.json");
+const ARTIST_RADIO: &str = include_str!("../fixtures/ytm_next_radio_artist.json");
+const ARTISTS_FILTER: &str = "EgWKAQIgAWoSEAUQCRAEEAMQChAOEBAQFRAR";
+const DAFT_ID: &str = "UCRr1xG_2WIDs18a6cIiCxeA";
+/// Radio list of the artist in `ARTIST_PAGE`.
+const DAFT_RADIO: &str = "RDEMni3jl65KF37F9JYsJM8DGg";
 
-fn client() -> Value {
+pub(crate) fn client() -> Value {
   json!({ "clientName": "WEB_REMIX", "clientVersion": YTM_CLIENT_VERSION, "hl": "en", "gl": "US" })
 }
 
-fn initial_body(id: &str) -> Vec<u8> {
+pub(crate) fn initial_body(id: &str) -> Vec<u8> {
   let payload = json!({
     "context": { "client": client() },
     "videoId": id,
@@ -49,7 +56,7 @@ fn song_token() -> String {
   parse_ytm_radio(&json_of_str(SONG)).1.expect("continuation")
 }
 
-fn write_next(dir: &Path, request: &[u8], status: u16, response: &str) {
+pub(crate) fn write_next(dir: &Path, request: &[u8], status: u16, response: &str) {
   write_fixture_with_body(
     dir,
     "POST",
@@ -116,7 +123,7 @@ async fn radio_of(core: &Arc<Core>, request: Value) -> (u16, Value) {
 }
 
 /// Panel with the given renderers, in the initial response shape.
-fn panel_doc(contents: Value, continuation: Option<&str>) -> Value {
+pub(crate) fn panel_doc(contents: Value, continuation: Option<&str>) -> Value {
   let mut panel = json!({ "contents": contents });
   if let Some(token) = continuation {
     panel["continuations"] = json!([{ "nextRadioContinuationData": { "continuation": token } }]);
@@ -340,13 +347,14 @@ async fn radio_limit_is_clamped_between_five_and_fifty() {
 }
 
 #[tokio::test]
-async fn radio_invalid_json_is_an_empty_request_with_an_empty_deezer_result() {
+async fn radio_invalid_json_is_an_empty_request_with_an_empty_result() {
   let core = core_offline();
   let (status, out) = json_of(radio::radio_tracks(&core, body("not json")).await);
   assert_eq!(status, 200);
-  assert_eq!(out["source"], "deezer");
+  assert_eq!(out["source"], "youtube");
   assert_eq!(out["tracks"], json!([]));
   assert_eq!(out["continuation"], Value::Null);
+  assert!(misses().is_empty(), "{:?}", misses());
 }
 
 #[tokio::test]
@@ -437,68 +445,166 @@ async fn radio_is_cached_by_video_id() {
   assert!(misses().is_empty());
 }
 
-// Hand-written Deezer chain: seed artist -> id 27, related artist 99 with two top tracks.
-fn write_deezer(dir: &Path, seed_artist: &str) {
-  let q = seed_artist.replace(' ', "%20");
-  let get = |url: &str, text: &str| write_fixture(dir, "GET", url, 200, text, "application/json");
-  get(
-    &format!("https://api.deezer.com/search/artist?q={q}&limit=1"),
-    r#"{"data":[{"id":27}]}"#,
-  );
-  get(
-    "https://api.deezer.com/artist/27/related?limit=25",
-    r#"{"data":[{"id":99,"name":"Rel Artist"}]}"#,
-  );
-  get(
-    "https://api.deezer.com/artist/99/top?limit=15",
-    r#"{"data":[{"title":"Song A","artist":{"name":"Rel Artist"}},{"title":"Song B","artist":{"name":"Rel Artist"}}]}"#,
-  );
-  get(
-    "https://api.deezer.com/artist/27/radio?limit=40",
-    r#"{"data":[]}"#,
+// ------------------------------------------------------------------ radio of the artist
+
+/// Search of the artist `name` answering these `(id, name)` rows.
+fn write_artist_search(dir: &Path, name: &str, artists: &[(&str, &str)]) {
+  let payload =
+    json!({ "context": { "client": client() }, "query": name, "params": ARTISTS_FILTER });
+  let rows: Vec<Value> = artists
+    .iter()
+    .map(|(id, name)| {
+      json!({ "musicResponsiveListItemRenderer": {
+        "flexColumns": [
+          { "musicResponsiveListItemFlexColumnRenderer": { "text": { "runs": [{ "text": name }] } } },
+          { "musicResponsiveListItemFlexColumnRenderer": { "text": { "runs": [{ "text": "Artist" }] } } }
+        ],
+        "navigationEndpoint": { "browseEndpoint": {
+          "browseId": id,
+          "browseEndpointContextSupportedConfigs": { "browseEndpointContextMusicConfig": {
+            "pageType": "MUSIC_PAGE_TYPE_ARTIST"
+          } }
+        } }
+      } })
+    })
+    .collect();
+  let response = json!({ "contents": { "tabbedSearchResultsRenderer": { "tabs": [{ "tabRenderer": { "content": {
+    "sectionListRenderer": { "contents": [{ "musicShelfRenderer": { "contents": rows } }] }
+  } } }] } } });
+  write_fixture_with_body(
+    dir,
+    "POST",
+    SEARCH_URL,
+    &serde_json::to_vec(&payload).expect("JSON"),
+    200,
+    &response.to_string(),
+    "application/json",
   );
 }
 
-#[tokio::test]
-async fn radio_falls_back_to_deezer_when_youtube_music_fails() {
-  let core = core_hand_written(|dir| {
-    write_next(dir, &initial_body(SEED_ID), 500, "oops");
-    write_deezer(dir, "Seed Artist");
-    write_search(
-      dir,
-      "Rel Artist Song A",
-      &[("abcdefghijk", "Song A", "Rel Artist", "3:10")],
-    );
-  });
-  let (status, out) = radio_of(
-    &core,
-    json!({ "videoId": SEED_ID, "artist": "Seed Artist", "title": "Seed Song", "limit": 10 }),
-  )
-  .await;
-  assert_eq!(status, 200);
-  assert_eq!(out["success"], true);
-  assert_eq!(out["source"], "deezer");
-  assert_eq!(out["continuation"], Value::Null);
-  // "Song B" has no match on YouTube Music: removed. "Song A" carries a real id.
-  assert_eq!(ids(&out), ["abcdefghijk"]);
-  assert!(out["tracks"][0]["thumbnail"].is_string());
+/// Search, page and radio of Daft Punk.
+fn write_daft_artist(dir: &Path) {
+  write_artist_search(dir, "Daft Punk", &[(DAFT_ID, "Daft Punk")]);
+  write_fixture_with_body(
+    dir,
+    "POST",
+    BROWSE_URL,
+    &serde_json::to_vec(&json!({ "context": { "client": client() }, "browseId": DAFT_ID }))
+      .expect("JSON"),
+    200,
+    ARTIST_PAGE,
+    "application/json",
+  );
+  let list =
+    json!({ "context": { "client": client() }, "playlistId": DAFT_RADIO, "isAudioOnly": true });
+  write_next(
+    dir,
+    &serde_json::to_vec(&list).expect("JSON"),
+    200,
+    ARTIST_RADIO,
+  );
+}
+
+/// The song radio answers nothing, the artist is known.
+fn core_without_song_radio() -> Arc<Core> {
+  core_hand_written(|dir| {
+    let empty = panel_doc(json!([]), None).to_string();
+    write_next(dir, &initial_body(SEED_ID), 200, &empty);
+    write_daft_artist(dir);
+  })
+}
+
+fn daft_request() -> Value {
+  json!({ "videoId": SEED_ID, "artist": "Daft Punk", "title": "Seed Song" })
+}
+
+fn artist_radio_ids() -> Vec<String> {
+  parse_ytm_radio(&json_of_str(ARTIST_RADIO))
+    .0
+    .iter()
+    .map(|track| track["id"].as_str().expect("id").to_string())
+    .collect()
 }
 
 #[tokio::test]
-async fn radio_youtube_only_never_asks_deezer() {
-  let core = core_hand_written(|dir| write_next(dir, &initial_body(SEED_ID), 500, "oops"));
+async fn a_song_without_a_radio_gets_the_radio_of_its_artist() {
+  let core = core_without_song_radio();
+  let _ = requests();
+  let (_, out) = radio_of(&core, daft_request()).await;
+  assert_eq!(out["source"], "youtube");
+  assert_eq!(out["seedId"], SEED_ID);
+  let found = ids(&out);
+  assert!(!found.is_empty(), "{:?}", misses());
+  assert!(found.iter().all(|id| artist_radio_ids().contains(id)));
+  assert!(misses().is_empty(), "{:?}", misses());
+  // The song radio, then three requests: search, page and radio of the artist.
+  assert_eq!(requests().len(), 4);
+  // The page and the radio are cached.
+  let (_, again) = radio_of(&core, daft_request()).await;
+  assert_eq!(ids(&again), found);
+  assert_eq!(requests().len(), 1);
+}
+
+#[tokio::test]
+async fn the_first_artist_of_a_collaboration_is_the_one_asked() {
+  let core = core_without_song_radio();
   let (_, out) = radio_of(
     &core,
-    json!({ "videoId": SEED_ID, "artist": "Seed Artist", "title": "Seed Song", "youtubeOnly": true }),
+    json!({ "videoId": SEED_ID, "artist": "Daft Punk, Pharrell Williams - Topic", "title": "Seed Song" }),
   )
   .await;
+  assert!(!ids(&out).is_empty());
+  assert!(misses().is_empty(), "{:?}", misses());
+}
+
+#[tokio::test]
+async fn a_background_radio_asks_the_artist_only_when_told_to() {
+  let core = core_without_song_radio();
+  let mut request = daft_request();
+  request["youtubeOnly"] = json!(true);
+  let _ = requests();
+  let (_, out) = radio_of(&core, request.clone()).await;
   assert_eq!(out["source"], "youtube");
   assert_eq!(out["tracks"], json!([]));
-  let missed = misses();
+  assert_eq!(requests().len(), 1);
+  request["artistFallback"] = json!(true);
+  let (_, out) = radio_of(&core, request).await;
+  assert!(!ids(&out).is_empty());
+  assert!(misses().is_empty(), "{:?}", misses());
+}
+
+#[tokio::test]
+async fn an_artist_with_namesakes_gives_no_fallback() {
+  let core = core_hand_written(|dir| {
+    write_next(dir, &initial_body(SEED_ID), 500, "oops");
+    write_daft_artist(dir);
+    write_artist_search(
+      dir,
+      "Daft Punk",
+      &[
+        (DAFT_ID, "Daft Punk"),
+        ("UCnamesake00000000000000", "Daft Punk"),
+      ],
+    );
+  });
+  let (_, out) = radio_of(&core, daft_request()).await;
+  assert_eq!(out["source"], "youtube");
+  assert_eq!(out["tracks"], json!([]));
   assert!(
-    missed.iter().all(|line| line.contains("/v1/next")),
-    "{missed:?}"
+    misses().iter().all(|line| !line.contains(DAFT_RADIO)),
+    "no radio of an uncertain artist"
   );
+}
+
+#[tokio::test]
+async fn an_unknown_artist_or_a_cut_network_gives_an_empty_radio() {
+  let none = core_hand_written(|dir| write_artist_search(dir, "Daft Punk", &[]));
+  for core in [none, core_offline()] {
+    let (status, out) = radio_of(&core, daft_request()).await;
+    assert_eq!(status, 200);
+    assert_eq!(out["source"], "youtube");
+    assert_eq!(out["tracks"], json!([]));
+  }
 }
 
 #[tokio::test]
@@ -571,7 +677,8 @@ async fn radio_for_a_local_file_rejects_a_far_duration() {
     json!({ "artist": "Stromae", "title": "Alors on danse", "duration": 400 }),
   )
   .await;
-  assert_eq!(out["source"], "deezer");
+  assert_eq!(out["source"], "youtube");
+  assert_eq!(out["tracks"], json!([]));
   no_next_request();
 }
 
@@ -590,30 +697,25 @@ async fn radio_for_a_local_file_by_another_artist_does_not_use_youtube_radio() {
     json!({ "artist": "Stromae", "title": "Alors on danse" }),
   )
   .await;
-  assert_eq!(out["source"], "deezer");
+  assert_eq!(out["source"], "youtube");
   assert_eq!(out["tracks"], json!([]));
   no_next_request();
 }
 
 #[tokio::test]
-async fn radio_for_a_song_unknown_to_youtube_music_falls_back_to_deezer() {
+async fn radio_for_a_song_unknown_to_youtube_music_gets_the_radio_of_its_artist() {
   let core = core_hand_written(|dir| {
-    write_search(dir, "Seed Artist Seed Song", &[]);
-    write_deezer(dir, "Seed Artist");
-    write_search(
-      dir,
-      "Rel Artist Song B",
-      &[("lmnopqrstuv", "Song B", "Rel Artist", "2:58")],
-    );
+    write_search(dir, "Daft Punk Seed Song", &[]);
+    write_daft_artist(dir);
   });
   let (_, out) = radio_of(
     &core,
-    json!({ "artist": "Seed Artist", "title": "Seed Song" }),
+    json!({ "artist": "Daft Punk", "title": "Seed Song" }),
   )
   .await;
-  assert_eq!(out["source"], "deezer");
-  assert_eq!(ids(&out), ["lmnopqrstuv"]);
-  no_next_request();
+  assert_eq!(out["source"], "youtube");
+  assert_eq!(out["seedId"], Value::Null);
+  assert!(!ids(&out).is_empty());
 }
 
 #[tokio::test]
@@ -626,14 +728,15 @@ async fn radio_without_tags_does_not_search_youtube_music() {
   ] {
     let (status, out) = radio_of(&core, request).await;
     assert_eq!(status, 200);
-    assert_eq!(out["source"], "deezer");
+    assert_eq!(out["source"], "youtube");
     assert_eq!(out["tracks"], json!([]));
   }
-  let m = misses();
-  assert!(
-    m.iter().all(|line| !line.contains("youtubei/v1/search")),
-    "{m:?}"
-  );
+  // A blank title searches no song: only the artist, by name, for the one that has a name.
+  let searches = misses()
+    .iter()
+    .filter(|line| line.contains("youtubei/v1/search"))
+    .count();
+  assert_eq!(searches, 1);
 }
 
 // ------------------------------------------------------------------ deadline
@@ -681,155 +784,16 @@ async fn a_slow_youtube_music_stops_at_the_deadline_and_keeps_the_seed_it_found(
 }
 
 #[tokio::test(start_paused = true)]
-async fn a_slow_deezer_fallback_stops_at_the_deadline_and_says_deezer() {
+async fn a_slow_artist_fallback_stops_at_the_deadline() {
   let core = core_slow(Duration::from_secs(9), |dir| {
     write_next(dir, &initial_body(SEED_ID), 500, "oops");
-    write_deezer(dir, "Seed Artist");
+    write_daft_artist(dir);
   });
-  let (elapsed, out) = timed(
-    &core,
-    json!({ "videoId": SEED_ID, "artist": "Seed Artist", "title": "Seed Song" }),
-  )
-  .await;
+  let (elapsed, out) = timed(&core, daft_request()).await;
   assert_eq!(elapsed.as_secs(), 25);
-  assert_eq!(out["source"], "deezer");
+  assert_eq!(out["source"], "youtube");
   assert_eq!(out["seedId"], SEED_ID);
   assert_eq!(out["tracks"], json!([]));
-}
-
-// ------------------------------------------------------------------ Deezer candidates matched on YouTube Music
-
-/// Deezer chain with only these titles in the artist radio, three times each: they rank above any mix track.
-fn write_deezer_radio(dir: &Path, titles: &[String]) {
-  write_deezer(dir, "Seed Artist");
-  let get = |url: &str, text: &str| write_fixture(dir, "GET", url, 200, text, "application/json");
-  get(
-    "https://api.deezer.com/artist/27/related?limit=25",
-    r#"{"data":[]}"#,
-  );
-  let items: Vec<Value> = titles
-    .iter()
-    .enumerate()
-    .map(|(n, title)| json!({ "title": title, "artist": { "name": format!("Artist {n}") } }))
-    .flat_map(|item| [item.clone(), item.clone(), item])
-    .collect();
-  get(
-    "https://api.deezer.com/artist/27/radio?limit=40",
-    &json!({ "data": items }).to_string(),
-  );
-}
-
-#[tokio::test]
-async fn deezer_candidates_take_the_id_of_the_same_song_only() {
-  let titles: Vec<String> = ["Right", "Cover", "Missing", "Remaster"]
-    .map(String::from)
-    .to_vec();
-  let core = core_hand_written(|dir| {
-    write_next(dir, &initial_body(SEED_ID), 500, "oops");
-    write_deezer_radio(dir, &titles);
-    write_search(
-      dir,
-      "Artist 0 Right",
-      &[
-        ("wrongwrong0", "Wrong", "Artist 0", "3:00"),
-        ("rightright0", "Right", "Artist 0", "3:10"),
-      ],
-    );
-    write_search(
-      dir,
-      "Artist 1 Cover",
-      &[("covercover1", "Cover", "Somebody Else", "3:00")],
-    );
-    write_search(dir, "Artist 2 Missing", &[]);
-    write_search(
-      dir,
-      "Artist 3 Remaster",
-      &[("remasterrr3", "Remaster (2011)", "Artist 3", "4:00")],
-    );
-  });
-  let (_, out) = radio_of(
-    &core,
-    json!({ "videoId": SEED_ID, "artist": "Seed Artist", "title": "Seed Song" }),
-  )
-  .await;
-  let mut found = ids(&out);
-  found.sort();
-  assert_eq!(found, ["remasterrr3", "rightright0"]);
-  let right = out["tracks"]
-    .as_array()
-    .and_then(|tracks| tracks.iter().find(|t| t["id"] == "rightright0"))
-    .expect("match");
-  assert_eq!(right["title"], "Right");
-  assert_eq!(right["artist"], "Artist 0");
-  assert_eq!(right["duration"], 190);
-  assert_eq!(right["platform"], "youtube");
-}
-
-#[tokio::test]
-async fn an_unreachable_youtube_music_stops_the_matching_after_a_few_songs() {
-  let titles: Vec<String> = (0..20).map(|n| format!("Song {n}")).collect();
-  let core = core_hand_written(|dir| {
-    write_next(dir, &initial_body(SEED_ID), 500, "oops");
-    write_deezer_radio(dir, &titles);
-  });
-  let (_, out) = radio_of(
-    &core,
-    json!({ "videoId": SEED_ID, "artist": "Seed Artist", "title": "Seed Song", "limit": 25 }),
-  )
-  .await;
-  assert_eq!(out["source"], "deezer");
-  assert_eq!(out["tracks"], json!([]));
-  let searches = misses()
-    .iter()
-    .filter(|line| line.contains("www.youtube.com/youtubei/v1/search"))
-    .count();
-  // The mix of the seed, four dead lookups, and at most three already started behind them.
-  assert!((4..=8).contains(&searches), "{searches} searches");
-}
-
-/// The mix answers, then every match fails: its tracks already have an id and are all kept.
-#[tokio::test]
-async fn an_unreachable_youtube_music_keeps_the_candidates_that_have_an_id() {
-  let titles: Vec<String> = (0..5).map(|n| format!("Song {n}")).collect();
-  let mix: Vec<[String; 3]> = (0..14)
-    .map(|n| {
-      [
-        format!("mixmixmix{n:02}"),
-        format!("Mix song {n}"),
-        format!("Mix artist {n}"),
-      ]
-    })
-    .collect();
-  let core = core_hand_written(|dir| {
-    write_next(dir, &initial_body(SEED_ID), 500, "oops");
-    write_deezer_radio(dir, &titles);
-    let songs: Vec<(&str, &str, &str, &str)> = mix
-      .iter()
-      .map(|[id, title, artist]| (id.as_str(), title.as_str(), artist.as_str(), "3:00"))
-      .collect();
-    write_search(dir, "Seed Artist Seed Song mix", &songs);
-  });
-  let (_, out) = radio_of(
-    &core,
-    json!({ "videoId": SEED_ID, "artist": "Seed Artist", "title": "Seed Song", "limit": 50 }),
-  )
-  .await;
-  let mut found = ids(&out);
-  found.sort();
-  let expected: Vec<&String> = mix.iter().map(|[id, _, _]| id).collect();
-  assert_eq!(found.iter().collect::<Vec<_>>(), expected);
-}
-
-#[tokio::test]
-async fn an_unreachable_youtube_music_does_not_cache_an_empty_mix() {
-  let core = core_offline();
-  let seed = json!({ "artist": "Seed Artist", "title": "Seed Song" });
-  assert!(
-    riff_core::discovery::yt_mix_tracks(&core, &seed)
-      .await
-      .is_empty()
-  );
-  assert!(core.caches.yt_mix_cache.lock().expect("cache").is_empty());
 }
 
 #[tokio::test]

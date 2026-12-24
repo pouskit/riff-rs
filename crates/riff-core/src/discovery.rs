@@ -2,14 +2,16 @@
 
 use crate::core::{Core, MAX_BODY_BYTES};
 use crate::models::normalize_track_obj;
+use crate::radio::{RADIO_DEADLINE, seed_radio};
 use crate::reply::{CoreResult, Params, json_response};
 use crate::services::search::{
   YTM_SONGS_PARAMS, direct_youtube_search, parse_ytm_songs, ytm_search_request,
 };
+use crate::services::ytm_radio::is_video_id;
 use crate::util::{
-  base_title, encode_uri_component, get_track_normalized_key, http_get_json, is_spam_or_unofficial,
-  is_truthy, now_millis, random_cand_id, random_f64, shuffle_slice, strip_youtube_topic,
-  value_to_string,
+  base_title, collapse_alnum_spaces, encode_uri_component, get_track_normalized_key, http_get_json,
+  is_spam_or_unofficial, is_truthy, now_millis, random_cand_id, random_f64, shuffle_slice,
+  strip_youtube_topic, value_to_string,
 };
 use futures_util::future::BoxFuture;
 use futures_util::{FutureExt, StreamExt, stream};
@@ -83,6 +85,68 @@ pub fn base_track_key(artist: &str, title: &str) -> String {
     normalize_artist_name(&strip_youtube_topic(artist)),
     base_title(title)
   )
+}
+
+/// Words of a text in lower case, between spaces: whole words are searched with `contains`.
+fn spaced_words(text: &str) -> String {
+  format!(" {} ", collapse_alnum_spaces(&text.to_lowercase()))
+}
+
+/// What the liked tracks rule out of the recommendations: themselves, their versions and their covers.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct LikedWorks {
+  /// [`base_track_key`] of each liked track.
+  works: HashSet<String>,
+  /// Base titles of two words at least: a shorter one ("Home") has too many namesakes to block them all.
+  titles: HashSet<String>,
+  /// Base title and one artist, as [`spaced_words`], searched together in the title of a candidate.
+  credits: Vec<(String, String)>,
+}
+
+impl LikedWorks {
+  /// `liked`: artist and title of each liked track.
+  pub fn new<'a>(liked: impl IntoIterator<Item = (&'a str, &'a str)>) -> Self {
+    let mut out = Self::default();
+    for (artist, title) in liked {
+      if base_title(title).is_empty() {
+        continue;
+      }
+      out.works.insert(base_track_key(artist, title));
+      let artist = strip_youtube_topic(artist);
+      // A video titled "Artist - Title": the work is the title.
+      let title = title
+        .split_once(" - ")
+        .filter(|(head, _)| normalize_artist_name(head) == normalize_artist_name(&artist))
+        .map_or(title, |(_, rest)| rest);
+      let base = base_title(title);
+      out.works.insert(base_track_key(&artist, title));
+      if base.contains(' ') {
+        out.titles.insert(base.clone());
+      }
+      for part in artist_parts(&artist) {
+        let part = spaced_words(&normalize_artist_name(&part));
+        if !part.trim().is_empty() {
+          out.credits.push((format!(" {base} "), part));
+        }
+      }
+    }
+    out
+  }
+
+  /// The candidate is a liked work, one of its versions, or a cover of it by someone else.
+  #[must_use]
+  pub fn covers(&self, artist: &str, title: &str) -> bool {
+    if self.works.contains(&base_track_key(artist, title))
+      || self.titles.contains(&base_title(title))
+    {
+      return true;
+    }
+    let words = spaced_words(title);
+    self
+      .credits
+      .iter()
+      .any(|(title, artist)| words.contains(title) && words.contains(artist))
+  }
 }
 
 /// Profile artist (normalized `topArtists`), compared as in [`rank_candidates`].
@@ -1495,6 +1559,83 @@ pub async fn recommend_vibe_tracks(
   })
 }
 
+/// Seeds drawn for a `/api/vibe` request.
+const VIBE_SEEDS: usize = 2;
+
+fn text_of<'a>(track: &'a Value, key: &str) -> &'a str {
+  track.get(key).and_then(Value::as_str).unwrap_or("").trim()
+}
+
+/// A radio can start from it: a video id, or an artist and a title to search.
+fn can_seed(track: &Value) -> bool {
+  is_video_id(text_of(track, "id"))
+    || (!text_of(track, "artist").is_empty() && !text_of(track, "title").is_empty())
+}
+
+/// Every artist of a name, normalized.
+fn artist_names(artist: &str) -> impl Iterator<Item = String> {
+  artist_parts(&strip_youtube_topic(artist))
+    .into_iter()
+    .map(|part| normalize_artist_name(&part))
+    .filter(|name| !name.is_empty())
+}
+
+/// What `/api/vibe` never returns: what the body says was heard or liked, and in discovery mode the artists
+/// already known.
+struct Known {
+  ids: HashSet<String>,
+  works: HashSet<String>,
+  liked: LikedWorks,
+  artists: HashSet<String>,
+}
+
+impl Known {
+  fn new(payload: &Value, history: &[Value], favorites: &[Value]) -> Self {
+    let heard = history.iter().chain(favorites);
+    let artists = if is_truthy(payload.get("discovery")) {
+      let top = payload["clientProfile"]["topArtists"].as_array();
+      favorites
+        .iter()
+        .map(|track| text_of(track, "artist"))
+        .chain(
+          top
+            .into_iter()
+            .flatten()
+            .filter_map(|a| a.as_str().or_else(|| a.get("name").and_then(Value::as_str))),
+        )
+        .flat_map(artist_names)
+        .collect()
+    } else {
+      HashSet::new()
+    };
+    Self {
+      ids: heard
+        .clone()
+        .map(|track| text_of(track, "id").to_string())
+        .filter(|id| !id.is_empty())
+        .collect(),
+      works: heard
+        .map(|track| base_track_key(text_of(track, "artist"), text_of(track, "title")))
+        .collect(),
+      liked: LikedWorks::new(
+        favorites
+          .iter()
+          .map(|track| (text_of(track, "artist"), text_of(track, "title"))),
+      ),
+      artists,
+    }
+  }
+
+  fn holds(&self, track: &Value) -> bool {
+    let (artist, title) = (text_of(track, "artist"), text_of(track, "title"));
+    self.ids.contains(text_of(track, "id"))
+      || self.works.contains(&base_track_key(artist, title))
+      || self.liked.covers(artist, title)
+      || (!self.artists.is_empty() && artist_names(artist).any(|name| self.artists.contains(&name)))
+  }
+}
+
+/// `/api/vibe`: the radios of two seeds, alternated. Without anything new, the radio of the last track heard.
 pub async fn vibe_recommendations(core: &Core, params: Params) -> CoreResult {
   let body = &params.body;
   if body.len() > MAX_BODY_BYTES {
@@ -1505,65 +1646,96 @@ pub async fn vibe_recommendations(core: &Core, params: Params) -> CoreResult {
   }
   let text = std::str::from_utf8(body).unwrap_or("");
   let payload = serde_json::from_str::<Value>(text).unwrap_or_else(|_| json!({}));
-
-  let history_tracks = payload
-    .get("history")
-    .and_then(Value::as_array)
-    .cloned()
-    .unwrap_or_default();
-  let favorite_tracks = payload
-    .get("favorites")
-    .and_then(Value::as_array)
-    .cloned()
-    .unwrap_or_default();
-  let raw_limit = payload
+  let list = |key: &str| {
+    payload
+      .get(key)
+      .and_then(Value::as_array)
+      .map_or(&[][..], Vec::as_slice)
+  };
+  let (history, favorites) = (list("history"), list("favorites"));
+  let limit = payload
     .get("limit")
     .and_then(|v| {
       v.as_u64()
-        .map(|n| n as usize)
-        .or_else(|| v.as_str().and_then(|s| s.parse::<usize>().ok()))
+        .map(|n| usize::try_from(n).unwrap_or(16))
+        .or_else(|| v.as_str().and_then(|s| s.parse().ok()))
     })
-    .unwrap_or(10);
-  let limit = raw_limit.clamp(4, 16);
-  let client_profile = payload.get("clientProfile");
-  let extra = json!({
-    "seeds": payload.get("seeds").cloned().unwrap_or(Value::Null),
-    "avoid": payload.get("avoid").cloned().unwrap_or(Value::Null),
-    "refresh": payload.get("refresh").cloned().unwrap_or(Value::Null),
-    "discovery": payload.get("discovery").cloned().unwrap_or(Value::Null)
-  });
+    .unwrap_or(10)
+    .clamp(4, 16);
+  let profile = payload
+    .get("clientProfile")
+    .filter(|profile| profile.is_object())
+    .cloned()
+    .unwrap_or_else(|| json!({}));
+  let pool = [list("seeds"), favorites, history]
+    .into_iter()
+    .map(|tracks| {
+      tracks
+        .iter()
+        .filter(|track| can_seed(track))
+        .cloned()
+        .collect::<Vec<_>>()
+    })
+    .find(|tracks| !tracks.is_empty())
+    .unwrap_or_default();
 
-  let mut result = recommend_vibe_tracks(
-    core,
-    &history_tracks,
-    &favorite_tracks,
-    limit,
-    client_profile,
-    &extra,
-  )
-  .await;
-
-  if let Some(tracks) = result.get_mut("tracks").and_then(Value::as_array_mut) {
-    for c in tracks {
-      let plat = c.get("platform").and_then(Value::as_str).unwrap_or("");
-      if plat == "youtube" || plat.is_empty() {
-        let stripped = strip_youtube_topic(c.get("artist").and_then(Value::as_str).unwrap_or(""));
-        if let Some(obj) = c.as_object_mut() {
-          obj.insert("artist".to_string(), Value::String(stripped));
-        }
-      }
+  let known = Known::new(&payload, history, favorites);
+  let reject = |track: &Value| known.holds(track);
+  let request = |seed: &Value| {
+    json!({
+      "videoId": text_of(seed, "id"),
+      "artist": text_of(seed, "artist"),
+      "title": text_of(seed, "title"),
+      "duration": seed["duration"],
+      "limit": limit,
+      "avoid": payload["avoid"],
+    })
+  };
+  // One deadline for the whole answer: what arrived before it is kept.
+  let deadline = tokio::time::Instant::now() + RADIO_DEADLINE;
+  let radio = |seed: Value| {
+    let (request, reject) = (request(&seed), &reject);
+    async move {
+      tokio::time::timeout_at(deadline, seed_radio(core, &request, reject))
+        .await
+        .unwrap_or_default()
     }
+    .boxed()
+  };
+  let radios = pick_weighted_seeds(&pool, VIBE_SEEDS)
+    .into_iter()
+    .map(radio)
+    .collect();
+  let mut pages: Vec<Vec<Value>> = in_order(radios, VIBE_SEEDS).collect().await;
+  if pages.iter().all(Vec::is_empty)
+    && !pool.is_empty()
+    && let Some(last) = history.first().filter(|track| can_seed(track))
+  {
+    pages = vec![radio(last.clone()).await];
   }
 
-  let profile = result.get("profile").cloned().unwrap_or_else(|| json!({}));
-  let tracks = result.get("tracks").cloned().unwrap_or_else(|| json!([]));
+  let mut ids = HashSet::new();
+  let mut works = HashSet::new();
+  let longest = pages.iter().map(Vec::len).max().unwrap_or(0);
+  let tracks: Vec<Value> = (0..longest)
+    .flat_map(|rank| pages.iter().filter_map(move |page| page.get(rank)))
+    .filter(|track| {
+      ids.insert(text_of(track, "id").to_string())
+        && works.insert(base_track_key(
+          text_of(track, "artist"),
+          text_of(track, "title"),
+        ))
+    })
+    .take(limit)
+    .map(|track| {
+      let mut track = track.clone();
+      track["artist"] = Value::String(strip_youtube_topic(text_of(&track, "artist")));
+      track
+    })
+    .collect();
   json_response(
     200,
-    &json!({
-      "success": true,
-      "profile": profile,
-      "tracks": tracks
-    }),
+    &json!({ "success": true, "profile": profile, "tracks": tracks }),
   )
 }
 

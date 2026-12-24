@@ -209,6 +209,19 @@ async fn artist_page(core: &Core, id: &str, name: &str, hint: &str) -> Result<Va
   Ok(value)
 }
 
+/// The radio list of the artist called `name`, from their page; `None` when the name does not tell them apart.
+pub(crate) async fn artist_radio(core: &Core, name: &str) -> Option<String> {
+  let name = clean_name(name);
+  if name.is_empty() {
+    return None;
+  }
+  let page = artist_page(core, "", &name, "").await.ok()?;
+  page["radioId"]
+    .as_str()
+    .filter(|id| page["isSure"] == true && ytm_items::is_radio_id(id))
+    .map(str::to_string)
+}
+
 /// `/api/ytm/artist`: the page of an artist, by id or by name; `brief=1`: what a search tells of them.
 pub async fn artist(core: &Core, params: Params) -> CoreResult {
   let brief = field(&params, "brief") == "1";

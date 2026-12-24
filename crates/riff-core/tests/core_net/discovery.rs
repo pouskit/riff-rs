@@ -6,9 +6,10 @@
 //! go out (`misses()` non-empty or 500 replayed).
 
 use crate::common::{
-  body, core_hand_written, core_http_500, core_offline, core_recorded, json_of, misses,
+  body, core_hand_written, core_http_500, core_offline, core_recorded, json_of, misses, requests,
   write_fixture, write_fixture_with_body,
 };
+use crate::radio::{client, initial_body, panel_doc, write_next};
 use riff_core::discovery;
 use riff_core::services::search::{YTM_CLIENT_VERSION, YTM_SONGS_PARAMS};
 use serde_json::{Value, json};
@@ -608,16 +609,252 @@ async fn recommend_vibe_tracks_with_too_little_history_returns_no_tracks() {
   );
 }
 
+// ----------------------------------------------------------------- LikedWorks
+
+#[test]
+fn a_liked_work_its_versions_and_its_covers_are_refused() {
+  let liked = discovery::LikedWorks::new([
+    ("Daft Punk, Pharrell Williams", "Get Lucky (Radio Edit)"),
+    ("Adele - Topic", "Hello"),
+    ("Justice", "Justice - Genesis (Official Video)"),
+  ]);
+  for (artist, title) in [
+    ("Daft Punk, Pharrell Williams", "Get Lucky"),
+    ("Adele", "Hello (Live)"),
+    // Two words: the same title by anyone.
+    ("Tribute Band", "Get Lucky"),
+    // One word: the title and the artist, both in full.
+    ("Piano Man", "Hello (Adele cover)"),
+    ("Cover Band", "Daft Punk Get Lucky acoustic"),
+    ("Somebody", "Justice Genesis Remake"),
+    ("Justice", "Genesis"),
+  ] {
+    assert!(liked.covers(artist, title), "{artist}: {title}");
+  }
+  for (artist, title) in [
+    ("Lionel Richie", "Hello"),
+    ("Daft Punk", "Around the World"),
+    ("Piano Man", "Hellos of Adele"),
+    ("Somebody", "Justice For All"),
+    ("Grimes", "Genesis"),
+  ] {
+    assert!(!liked.covers(artist, title), "{artist}: {title}");
+  }
+  assert!(!discovery::LikedWorks::new([("", "")]).covers("", ""));
+}
+
 // ------------------------------------------------------- vibe_recommendations
+
+const SEED_A: &str = "seedaaaaaaa";
+const SEED_B: &str = "seedbbbbbbb";
+const SEED_H: &str = "seedhhhhhhh";
+
+/// A radio panel of `(id, title, artist)`.
+fn radio_doc(tracks: &[(&str, &str, &str)], continuation: Option<&str>) -> String {
+  let items: Vec<Value> = tracks
+    .iter()
+    .map(|(id, title, artist)| {
+      json!({ "playlistPanelVideoRenderer": {
+        "videoId": id,
+        "title": { "runs": [{ "text": title }] },
+        "longBylineText": { "runs": [{ "text": artist }] },
+        "lengthText": { "runs": [{ "text": "3:00" }] },
+        "navigationEndpoint": { "watchEndpoint": { "videoId": id, "watchEndpointMusicSupportedConfigs": {
+          "watchEndpointMusicConfig": { "musicVideoType": "MUSIC_VIDEO_TYPE_ATV" }
+        } } }
+      } })
+    })
+    .collect();
+  panel_doc(json!(items), continuation).to_string()
+}
+
+fn write_radio(dir: &std::path::Path, seed: &str, tracks: &[(&str, &str, &str)]) {
+  write_next(dir, &initial_body(seed), 200, &radio_doc(tracks, None));
+}
+
+fn seed(id: &str, title: &str, artist: &str) -> Value {
+  json!({ "id": id, "title": title, "artist": artist, "platform": "youtube" })
+}
+
+fn two_seeds() -> Value {
+  json!([
+    seed(SEED_A, "Seed A", "Artist A"),
+    seed(SEED_B, "Seed B", "Artist B")
+  ])
+}
+
+fn two_radios(dir: &std::path::Path) {
+  write_radio(
+    dir,
+    SEED_A,
+    &[
+      ("trackaaaaa1", "Alpha One", "Alpha"),
+      ("trackaaaaa2", "Alpha Two", "Banned"),
+      ("trackaaaaa3", "Alpha Three", "Top Artist"),
+    ],
+  );
+  write_radio(
+    dir,
+    SEED_B,
+    &[
+      ("trackbbbbb1", "Beta One", "Beta"),
+      ("trackbbbbb2", "Beta Two", "Fav Artist & Friend"),
+      ("trackbbbbb3", "Beta Three", "Gamma"),
+    ],
+  );
+}
+
+async fn vibe(core: &std::sync::Arc<riff_core::core::Core>, request: Value) -> Value {
+  let (status, out) =
+    json_of(discovery::vibe_recommendations(core, body(&request.to_string())).await);
+  assert_eq!(status, 200);
+  assert_eq!(out["success"], true);
+  out
+}
+
+fn found(out: &Value) -> Vec<&str> {
+  tracks_of(out)
+    .iter()
+    .filter_map(|track| track["id"].as_str())
+    .collect()
+}
+
+fn sorted(out: &Value) -> Vec<&str> {
+  let mut ids = found(out);
+  ids.sort_unstable();
+  ids
+}
+
+#[tokio::test]
+async fn vibe_alternates_the_radios_of_two_seeds() {
+  let core = core_hand_written(two_radios);
+  let out = vibe(&core, json!({ "seeds": two_seeds() })).await;
+  let ids = found(&out);
+  assert_eq!(ids.len(), 6);
+  for pair in ids.chunks(2) {
+    assert_ne!(&pair[0][..6], &pair[1][..6], "{ids:?}");
+  }
+  assert_eq!(out["profile"], json!({}));
+  let profile = json!({ "topArtists": ["Top Artist"], "trackCount": 9 });
+  let out = vibe(
+    &core,
+    json!({ "seeds": two_seeds(), "clientProfile": profile, "limit": 1 }),
+  )
+  .await;
+  assert_eq!(out["profile"], profile);
+  assert_eq!(found(&out).len(), 4, "limit of 4 at least");
+  no_misses();
+}
+
+#[tokio::test]
+async fn vibe_respects_avoid_and_discovery() {
+  let core = core_hand_written(two_radios);
+  let request = json!({
+    "seeds": two_seeds(),
+    "avoid": { "artists": ["Banned"], "ids": ["trackbbbbb3"] },
+    "favorites": [seed("favfavfavfa", "Loved", "Fav Artist")],
+    "clientProfile": { "topArtists": ["Top Artist"] }
+  });
+  assert_eq!(
+    sorted(&vibe(&core, request.clone()).await),
+    ["trackaaaaa1", "trackaaaaa3", "trackbbbbb1", "trackbbbbb2"]
+  );
+  let mut discovery = request;
+  discovery["discovery"] = json!(true);
+  assert_eq!(
+    sorted(&vibe(&core, discovery).await),
+    ["trackaaaaa1", "trackbbbbb1"]
+  );
+}
+
+#[tokio::test]
+async fn vibe_never_returns_a_cover_of_the_favorites() {
+  let favorites = json!([
+    seed("likedaaaaaa", "Get Lucky", "Daft Punk"),
+    seed("likedbbbbbb", "One More Time", "Daft Punk"),
+    seed("likedcccccc", "Hello", "Adele"),
+  ]);
+  let core = core_hand_written(|dir| {
+    for id in ["likedaaaaaa", "likedbbbbbb", "likedcccccc"] {
+      write_radio(
+        dir,
+        id,
+        &[
+          ("coveraaaaa1", "Get Lucky (Daft Punk cover)", "Cover Band"),
+          ("coveraaaaa2", "One More Time", "Tribute"),
+          ("coveraaaaa3", "One More Time (Live)", "Daft Punk"),
+          ("coveraaaaa4", "Daft Punk - Get Lucky", "Uploader"),
+          ("coveraaaaa5", "Hello (Adele Cover)", "Singer"),
+          ("newnewnewn1", "Hello", "Lionel Richie"),
+          ("newnewnewn2", "Fresh Song", "New Artist"),
+        ],
+      );
+    }
+  });
+  let out = vibe(&core, json!({ "favorites": favorites })).await;
+  assert_eq!(sorted(&out), ["newnewnewn1", "newnewnewn2"]);
+  no_misses();
+}
+
+#[tokio::test]
+async fn vibe_goes_on_from_the_last_heard_track_when_nothing_is_new() {
+  let heard = [("heardaaaaa1", "Heard One", "Alpha")];
+  let core = core_hand_written(|dir| {
+    write_radio(dir, SEED_A, &heard);
+    write_radio(dir, SEED_B, &heard);
+    write_next(
+      dir,
+      &initial_body(SEED_H),
+      200,
+      &radio_doc(&heard, Some("nextpage")),
+    );
+    let next = json!({ "context": { "client": client() }, "continuation": "nextpage" });
+    let page = radio_doc(&[("freshfresh1", "Fresh", "Delta")], None);
+    let items = serde_json::from_str::<Value>(&page).expect("JSON")["contents"]
+      ["singleColumnMusicWatchNextResultsRenderer"]["tabbedRenderer"]["watchNextTabbedResultsRenderer"]
+      ["tabs"][0]["tabRenderer"]["content"]["musicQueueRenderer"]["content"]["playlistPanelRenderer"]["contents"]
+      .clone();
+    let page =
+      json!({ "continuationContents": { "playlistPanelContinuation": { "contents": items } } });
+    write_next(
+      dir,
+      &serde_json::to_vec(&next).expect("JSON"),
+      200,
+      &page.to_string(),
+    );
+  });
+  let history = json!([
+    seed(SEED_H, "Last", "Artist H"),
+    seed("heardaaaaa1", "Heard One", "Alpha"),
+  ]);
+  let out = vibe(&core, json!({ "seeds": two_seeds(), "history": history })).await;
+  assert_eq!(found(&out), ["freshfresh1"]);
+}
+
+#[tokio::test]
+async fn vibe_without_any_seed_asks_nothing() {
+  let core = core_offline();
+  let _ = requests();
+  for request in [
+    json!({}),
+    json!({ "seeds": [{ "title": "No artist" }, 4, null] }),
+  ] {
+    let out = vibe(&core, request).await;
+    assert_eq!(out["tracks"], json!([]));
+  }
+  assert!(requests().is_empty());
+}
 
 #[tokio::test]
 async fn vibe_recommendations_answers_the_recorded_request() {
   let core = core_recorded();
-  let (status, body) = json_of(discovery::vibe_recommendations(&core, body(DAFT_SEED)).await);
-  no_misses_but_deezer_matches();
+  let request =
+    r#"{"seeds":[{"title":"Alors on danse","artist":"Stromae","id":"SXoQHp2cQQc"}],"limit":5}"#;
+  let (status, body) = json_of(discovery::vibe_recommendations(&core, body(request)).await);
+  no_misses();
   assert_eq!(status, 200);
   assert_eq!(body["success"], true);
-  assert!(!tracks_of(&body).is_empty());
+  assert_eq!(tracks_of(&body).len(), 5);
 }
 
 #[tokio::test]
