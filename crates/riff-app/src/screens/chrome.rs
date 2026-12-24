@@ -304,6 +304,7 @@ pub fn sidebar_edge(app: &App) -> Element<'_, Message> {
 fn rail_glyph(screen: Screen) -> &'static str {
   match screen {
     Screen::Home => icons::HOME,
+    Screen::Explore => icons::EXPLORE,
     Screen::Liked => icons::FAVORITE,
     Screen::Albums => icons::ALBUM,
     Screen::Library => icons::FOLDER,
@@ -366,10 +367,14 @@ fn presets_button(app: &App) -> Element<'_, Message> {
 
 /// Collapsed bar: icons only, like `body:not(.sidebar-expanded)`.
 fn rail(app: &App) -> Element<'_, Message> {
-  let entries = app
-    .sidebar_screens()
-    .into_iter()
-    .map(|(id, screen)| rail_entry(app, id, screen));
+  // "Explore" follows the home, wherever the sidebar order puts it.
+  let entries = app.sidebar_screens().into_iter().flat_map(|(id, screen)| {
+    let explore =
+      (screen == Screen::Home).then(|| rail_entry(app, "explore".to_string(), Screen::Explore));
+    [Some(rail_entry(app, id, screen)), explore]
+      .into_iter()
+      .flatten()
+  });
   let mut nav = Column::with_children(entries)
     .spacing(4)
     .align_x(Horizontal::Center)

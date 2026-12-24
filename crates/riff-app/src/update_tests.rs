@@ -43,12 +43,15 @@ fn tracks(ids: &[&str]) -> Vec<Track> {
 }
 
 fn app_with(data: UserData) -> App {
-  App::new(
+  let mut app = App::new(
     PersistedWindowState::default(),
     NativeSettings::default(),
     I18n::default(),
   )
-  .with_data(data)
+  .with_data(data);
+  // As once the system has told its country.
+  app.ui.explore.system_region = Some(Some("FR".to_string()));
+  app
 }
 
 fn app() -> App {
@@ -1294,7 +1297,7 @@ fn the_home_loads_after_the_first_screen_only_once() {
   assert!(effects.iter().any(|effect| matches!(
     effect,
     Effect::CoreJson {
-      path: "/api/trending",
+      path: "/api/ytm/charts",
       ..
     }
   )));
@@ -1487,7 +1490,7 @@ fn refreshing_the_home_asks_again() {
   assert!(!effects.iter().any(|effect| matches!(
     effect,
     Effect::CoreJson {
-      path: "/api/trending",
+      path: "/api/ytm/charts",
       ..
     }
   )));
@@ -6252,7 +6255,7 @@ fn without_network_nothing_is_asked_and_its_return_loads_the_home() {
   assert!(effects.iter().any(|effect| matches!(
     effect,
     Effect::CoreJson {
-      path: "/api/trending",
+      path: "/api/ytm/charts",
       ..
     }
   )));
@@ -6445,15 +6448,21 @@ fn a_network_return_during_a_failing_request_asks_once_more() {
   let job = song_job(&app.home_loads()).expect("songs asked");
   ui(&mut app, UiMessage::NetworkStatus(false));
   ui(&mut app, UiMessage::NetworkStatus(true));
-  for tag in [ReplyTag::Vibe { refresh: false }, ReplyTag::Trending] {
+  for tag in [
+    ReplyTag::Vibe { refresh: false },
+    ReplyTag::Charts { token: 1 },
+  ] {
     let effects = ui(&mut app, UiMessage::Reply(tag, Err("offline".to_string())));
     assert!(effects.is_empty(), "songs are still being asked");
   }
   let mut effects = ui(&mut app, UiMessage::MixesDone);
   effects.extend(ui(&mut app, song_reply(job.token, &job.day, 0)));
   let job = song_job(&effects).expect("asked again");
-  assert!(asks(&effects, "/api/trending"));
-  for tag in [ReplyTag::Vibe { refresh: false }, ReplyTag::Trending] {
+  assert!(asks(&effects, "/api/ytm/charts"));
+  for tag in [
+    ReplyTag::Vibe { refresh: false },
+    ReplyTag::Charts { token: 2 },
+  ] {
     ui(&mut app, UiMessage::Reply(tag, Err("offline".to_string())));
   }
   ui(&mut app, UiMessage::MixesDone);
@@ -6479,7 +6488,7 @@ fn recommendations_off_ask_nothing_until_they_are_turned_on() {
   let mut app = song_library();
   app.settings.home_wave = false;
   let effects = app.start_home();
-  assert!(!asks(&effects, "/api/vibe") && !asks(&effects, "/api/trending"));
+  assert!(!asks(&effects, "/api/vibe") && !asks(&effects, "/api/ytm/charts"));
   let mut show = |id: &str| {
     app.update(Message::Settings(SettingsMessage::HomeSection(
       id.to_string(),
@@ -6487,8 +6496,8 @@ fn recommendations_off_ask_nothing_until_they_are_turned_on() {
     )))
   };
   let effects = show("sp-made-sec");
-  assert!(asks(&effects, "/api/vibe") && !asks(&effects, "/api/trending"));
-  assert!(asks(&show("sp-trend-sec"), "/api/trending"));
+  assert!(asks(&effects, "/api/vibe") && !asks(&effects, "/api/ytm/charts"));
+  assert!(asks(&show("sp-trend-sec"), "/api/ytm/charts"));
 }
 
 #[test]

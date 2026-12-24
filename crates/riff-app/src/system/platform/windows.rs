@@ -2,9 +2,20 @@
 
 use std::io;
 use windows::Win32::Foundation::{CloseHandle, HANDLE, HLOCAL, LocalFree};
+use windows::Win32::Globalization::GetUserDefaultGeoName;
 use windows::Win32::Security::Authorization::ConvertSidToStringSidW;
 use windows::Win32::Security::{GetTokenInformation, PSID, TOKEN_QUERY, TOKEN_USER, TokenUser};
 use windows::Win32::System::Threading::{GetCurrentProcess, OpenProcessToken};
+
+/// Country or region of the user settings, such as `FR`, or `001` for the world.
+pub fn geo_name() -> Option<String> {
+  let mut name = [0u16; 16];
+  // SAFETY: the slice gives the buffer and its length.
+  let written = unsafe { GetUserDefaultGeoName(&mut name) };
+  // The count includes the final zero; 0 is a failure.
+  let length = usize::try_from(written).ok()?.checked_sub(1)?;
+  String::from_utf16(name.get(..length)?).ok()
+}
 
 /// SID of the process user, in the `S-1-5-21-...` format.
 pub fn user_id() -> io::Result<String> {

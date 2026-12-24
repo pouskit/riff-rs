@@ -266,6 +266,7 @@ fn albums_row<'a>(app: &'a App, roles: Roles) -> Option<Element<'a, Message>> {
               hovered: hovered == Some(index),
               inset: (card::ROW_PADDING_TOP, card::ROW_PADDING_BOTTOM),
               open: ui(UiMessage::OpenLocalAlbum(name.clone())),
+              play: None,
               list: Some(ListRef::Album(Box::new(SavedAlbum {
                 id: Some(format!("local_alb_{name}")),
                 title: Some(name.clone()),

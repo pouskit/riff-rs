@@ -5,7 +5,7 @@
 
 use super::common::{action_pill, fade_veil, list_context, track_row};
 use super::home::{
-  Roles, fade_strip, flat, loaded, page_scroll_style, primary_pill_style, text_fade,
+  Roles, fade_strip, flat, loaded, page_scroll_style, play_button, primary_pill_style, text_fade,
 };
 use super::right_panel::ellipsize;
 use crate::app::{App, Message};
@@ -207,6 +207,8 @@ pub(super) struct AlbumCard<'a> {
   /// Top and bottom margins of the card, which leave room for the lift on hover.
   pub inset: (f32, f32),
   pub open: Message,
+  /// "Play" button shown on the cover under the pointer.
+  pub play: Option<Message>,
   /// The list of the context menu, if the card has one.
   pub list: Option<ListRef>,
   /// The cover is a disc (artist).
@@ -226,6 +228,7 @@ pub(super) fn album_card<'a>(app: &App, roles: Roles, card: AlbumCard<'_>) -> El
     hovered,
     inset,
     open,
+    play,
     list,
     round,
     enter,
@@ -247,6 +250,18 @@ pub(super) fn album_card<'a>(app: &App, roles: Roles, card: AlbumCard<'_>) -> El
       });
       flat(side, side, roles.high, radius, icon)
     });
+  // Added under the pointer only: the card images stay alone at rest.
+  let cover = match play.filter(|_| hovered) {
+    Some(play) => stack![
+      cover,
+      container(play_button(app, roles, play))
+        .padding(home_metrics::CARD_PLAY_MARGIN)
+        .align_right(Fill)
+        .align_bottom(Fill)
+    ]
+    .into(),
+    None => cover,
+  };
   let title = ellipsize(&title, metrics::TITLE_TEXT, fonts::SEMIBOLD, side);
   let sub = ellipsize(&sub, metrics::SUB_TEXT, fonts::UI, side);
   // `.search-album-card:hover`: `translateY(-2px)`. The card height does not change.
@@ -341,6 +356,7 @@ fn result_card<'a>(
       hovered: app.ui.search.card_hover == Some((kind, index)),
       inset: (metrics::ROW_PADDING_TOP, metrics::ROW_PADDING_BOTTOM),
       open: result.open,
+      play: None,
       list: result.list,
       round: kind == SearchFilter::Artists,
       enter: ui(UiMessage::SearchCardHover(kind, index, true)),

@@ -529,10 +529,12 @@ fn base_app() -> App {
     wave_cache: Some(TrackCache {
       ts: Some(0),
       tracks: tracks(4..16),
+      country: None,
     }),
     trending_cache: Some(TrackCache {
       ts: Some(0),
       tracks: tracks(16..28),
+      country: None,
     }),
     daily_mixes: Some(daily_mixes()),
     search_history: search_history(),

@@ -73,6 +73,8 @@ pub const SECTION_TRENDING: &str = "\u{f028}";
 pub const SECTION_ARTISTS: &str = "\u{f029}";
 /// "Radio" badge of the sidebar banner (`index.html:403`).
 pub const RADIO: &str = "\u{f02a}";
+/// Compass of the "Explore" page.
+pub const EXPLORE: &str = "\u{f0fb}";
 /// Pin of the library rows (`app.js:27262`).
 pub const PIN: &str = "\u{f02b}";
 /// Solid heart of the "Liked songs" cover in the sidebar (`app.js:27322`).
@@ -234,6 +236,7 @@ const SPECS: &[Spec] = &[
   spec!(SECTION_TRENDING, "sp-trend", 20.0),
   spec!(SECTION_ARTISTS, "sp-artists", 20.0),
   spec!(RADIO, "radio", 14.0),
+  spec!(EXPLORE, "explore", 20.0),
   spec!(PIN, "sb-pin", 12.0),
   spec!(LIKED_HEART, "sb-liked", 22.0),
   spec!(BANNER_LOGO, "riff-logo", 28.0),

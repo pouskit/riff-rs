@@ -14,6 +14,7 @@ use crate::bench::{
 };
 use crate::core_sub;
 use crate::download_ui::{self, DownloadMessage};
+use crate::explore::ExploreMessage;
 use crate::i18n::{self, I18n};
 use crate::images::{self, ImageCache, ImageKey};
 use crate::import_flow::{self, ImportChoice, ImportMessage, ImportState};
@@ -231,6 +232,8 @@ pub struct MixJob {
 #[derive(Debug, Clone, PartialEq)]
 pub enum Effect {
   QueryScale,
+  /// Reads the country of the system, off the UI thread.
+  SystemRegion,
   QueryMaximized,
   CheckMaximizedLater(Duration),
   QueryMonitorSize,
@@ -880,6 +883,7 @@ impl App {
       Message::LanguageLoaded(i18n) => {
         if i18n.lang() == self.settings.ui_lang {
           self.i18n = i18n;
+          self.ui.explore.choices = crate::explore::country_choices(&self.i18n);
         }
         Vec::new()
       }
@@ -1337,7 +1341,7 @@ impl App {
     }
     if matches!(
       self.screen,
-      Screen::Album | Screen::Artist | Screen::Listening | Screen::Settings
+      Screen::Album | Screen::Artist | Screen::Listening | Screen::Settings | Screen::Mood
     ) {
       return self.update(Message::Back);
     }
@@ -1410,6 +1414,12 @@ impl App {
             | UiMessage::RowLeft(..)
             | UiMessage::HistoryHover(_)
             | UiMessage::ListScrolled(..)
+            | UiMessage::Explore(
+              ExploreMessage::Scrolled(_)
+                | ExploreMessage::Resized { .. }
+                | ExploreMessage::StripScrolled(..)
+                | ExploreMessage::MoodStripScrolled(..)
+            )
         )
     )
   }
@@ -1778,6 +1788,18 @@ impl App {
         self.data.liked_custom_cover().map(str::to_string),
         images::SIZE_HERO,
       ),
+      Screen::Explore => {
+        let (cards, rows) = crate::screens::explore::cover_urls(self);
+        rows
+          .into_iter()
+          .for_each(|url| add(Some(url), images::SIZE_ROW));
+        cards
+          .into_iter()
+          .for_each(|url| add(Some(url), images::SIZE_CARD));
+      }
+      Screen::Mood => crate::screens::mood::cover_urls(self)
+        .into_iter()
+        .for_each(|url| add(Some(url), images::SIZE_CARD)),
       Screen::PlaylistDetail => {
         let playlist = self
           .ui
@@ -4594,6 +4616,13 @@ fn run(effect: Effect, backend: &Arc<Backend>) -> Task<Message> {
       crate::system::network::is_online,
     ))
     .map(|online| Message::Ui(UiMessage::NetworkStatus(online.unwrap_or(true)))),
+    Effect::SystemRegion => Task::future(tokio::task::spawn_blocking(
+      crate::system::platform::system_region,
+    ))
+    .map(|region| {
+      let message = ExploreMessage::SystemRegion(region.unwrap_or(None));
+      Message::Ui(UiMessage::Explore(message))
+    }),
     Effect::WriteListenStats(stats, path, generation) => {
       Task::future(tokio::task::spawn_blocking(move || {
         let store = riff_core::persist::Store::for_path(&path);
@@ -5685,7 +5714,8 @@ mod tests {
       let effects = app.update(Message::Navigate(screen));
       assert_eq!(app.screen, screen);
       assert_eq!(app.settings.screen, screen);
-      if screen == Screen::Settings {
+      if matches!(screen, Screen::Settings | Screen::Explore) {
+        // Opening them also asks for what they show.
         assert_eq!(
           effects[0],
           Effect::SaveSettings(Box::new(app.settings.clone()))

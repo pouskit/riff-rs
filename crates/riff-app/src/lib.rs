@@ -13,6 +13,7 @@ pub mod core_sub;
 pub mod crash;
 pub mod daily_mixes;
 pub mod download_ui;
+pub mod explore;
 pub mod hls;
 pub mod i18n;
 pub mod images;

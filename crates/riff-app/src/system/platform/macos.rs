@@ -38,3 +38,15 @@ pub fn spawn(
     })?;
   Ok(Host::new(requests, Box::new(|| {}), join, report))
 }
+
+/// Locale of the user settings, such as `fr_FR`: an app started from the Finder has no `LANG`.
+pub fn apple_locale() -> Option<String> {
+  let output = std::process::Command::new("/usr/bin/defaults")
+    .args(["read", "-g", "AppleLocale"])
+    .output()
+    .ok()?;
+  output
+    .status
+    .success()
+    .then(|| String::from_utf8_lossy(&output.stdout).trim().to_string())
+}
