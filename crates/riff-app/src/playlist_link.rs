@@ -121,7 +121,8 @@ mod tests {
       format!(
         "const RULE = /^#(1\\.([A-Za-z0-9_-]+)\\.((?:[A-Za-z0-9_-]{{11}}){{1,{MAX_IDS}}}))\\/?$/;"
       ),
-      "const HIDDEN = /[\\p{Cc}\\u200e\\u200f\\u202a-\\u202e\\u2066-\\u2069]/gu;".to_string(),
+      "const HIDDEN = /[\\p{Cc}\\u061c\\u200e\\u200f\\u2028-\\u202e\\u2066-\\u2069]/gu;"
+        .to_string(),
       "new TextDecoder(\"utf-8\", { fatal: true, ignoreBOM: true })".to_string(),
       format!("\"{APP_URL}\""),
     ] {
