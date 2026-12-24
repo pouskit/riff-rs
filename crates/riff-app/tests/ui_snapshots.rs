@@ -405,7 +405,7 @@ fn french_chips() -> I18n {
 /// Search "daft punk" shown: nothing playing, right panel open, as in captures 03.
 fn search_results(app: &mut App, filter: SearchFilter) {
   nothing_playing(app);
-  app.lyrics.panel_open = true;
+  app.settings.side_panel = riff_app::ui::SidePanel::Lyrics;
   app.i18n = std::sync::Arc::new(french_chips());
   app.ui.search.input = "daft punk".to_string();
   app.ui.search.query = "daft punk".to_string();
@@ -571,7 +571,7 @@ fn base_app() -> App {
   app.update(Message::Audio(AudioEvent::Position(Duration::from_secs(
     105,
   ))));
-  app.lyrics.panel_open = false;
+  app.settings.side_panel = riff_app::ui::SidePanel::Closed;
   app
 }
 
@@ -688,7 +688,7 @@ fn karaoke_capture(app: &mut App, lrc: Option<String>) {
 /// Karaoke of motion capture 12: "the hood dream", flag cover, mouse moved by the click (`tv-idle` absent).
 fn karaoke_motion(app: &mut App) {
   // The right lyrics panel is open under the karaoke (f001 and f021 of the capture).
-  app.lyrics.panel_open = true;
+  app.settings.side_panel = riff_app::ui::SidePanel::Lyrics;
   karaoke_capture(app, Some(karaoke_lrc()));
   if let Some(track) = app.player.current.as_mut() {
     track.title = Some("the hood dream".to_string());
@@ -923,7 +923,7 @@ type Scene = (&'static str, fn(&mut App));
 fn search_open(app: &mut App) {
   go(app, Screen::Home);
   nothing_playing(app);
-  app.lyrics.panel_open = true;
+  app.settings.side_panel = riff_app::ui::SidePanel::Lyrics;
   app.ui.search.history_open = true;
 }
 
@@ -962,7 +962,7 @@ fn search_scenes() -> Vec<Scene> {
   ]
 }
 
-/// Tracks "Recently played" of `04c-library-queue` of `ui-reference`: track, artist.
+/// History of the sidebar captures of `ui-reference`: track, artist.
 const SIDEBAR_RECENT: [(&str, &str); 12] = [
   ("Fentanyl", "Freeze Corleone"),
   ("température", "Mairo"),
@@ -1007,7 +1007,7 @@ fn sidebar_history(count: usize) -> Vec<Track> {
 fn sidebar_capture(app: &mut App, tab: SidebarTab) {
   go(app, Screen::Home);
   nothing_playing(app);
-  app.lyrics.panel_open = true;
+  app.settings.side_panel = riff_app::ui::SidePanel::Lyrics;
   app.data.favorites = tracks(0..568);
   app.data.playlists = vec![playlist("pl-like", "like", 0..567)];
   app.data.saved_albums.clear();
@@ -1033,13 +1033,6 @@ fn sidebar_scenes() -> Vec<SidebarScene> {
       "04b-library-albums",
       |app| {
         sidebar_capture(app, SidebarTab::Albums);
-      },
-      None,
-    ),
-    (
-      "04c-library-queue",
-      |app| {
-        sidebar_capture(app, SidebarTab::Queue);
       },
       None,
     ),
@@ -1138,35 +1131,6 @@ fn sidebar_scenes() -> Vec<SidebarScene> {
         app.data.saved_albums = (0..6).map(album).collect();
       },
       Some((130.0, 281.0)),
-    ),
-    // Current track: "Now playing", "Next up" (cross on hover of the first) and "Recently played".
-    (
-      "04c2-library-queue-playback",
-      |app| {
-        sidebar_capture(app, SidebarTab::Queue);
-        app.player.queue = tracks(0..8);
-        app.player.index = Some(0);
-        app.player.current = Some(track(0));
-        app.ui.sidebar_hover = Some(3);
-      },
-      Some((130.0, 340.0)),
-    ),
-    // Queue and history empty.
-    (
-      "04c3-library-queue-empty",
-      |app| {
-        sidebar_capture(app, SidebarTab::Queue);
-        app.data.history.clear();
-      },
-      None,
-    ),
-    // Pointer on a recent track.
-    (
-      "04c4-library-queue-hover",
-      |app| {
-        sidebar_capture(app, SidebarTab::Queue);
-      },
-      Some((130.0, 237.0)),
     ),
   ]
 }
@@ -1482,7 +1446,7 @@ fn ram_reply() -> serde_json::Value {
 /// playing, right panel open: the state of captures 08. `reply` set to `false` leaves the loading in progress.
 fn open_album(app: &mut App, reply: bool) {
   nothing_playing(app);
-  app.lyrics.panel_open = true;
+  app.settings.side_panel = riff_app::ui::SidePanel::Lyrics;
   app.ui.search.input = "daft punk".to_string();
   app.ui.search.query = "daft punk".to_string();
   let album = result_albums().remove(1);
@@ -1928,22 +1892,10 @@ fn history_capture(app: &mut App) {
   app.data.history = history_tracks();
 }
 
-/// Profile of capture 11a: that of 04a (nothing playing), "Playback queue" open, empty queue.
-fn queue_capture(app: &mut App) {
-  view_capture(app, Screen::Queue);
-  nothing_playing(app);
-}
-
-/// Queue of 13 tracks (those of the history of 10) for the states of the view not captured.
-fn queue_filled(app: &mut App) {
-  queue_capture(app);
-  app.player.queue = history_tracks()[..13].to_vec();
-}
-
-/// Profile of capture 11b: Daft Punk page, first track playing, panel open on "Queue".
-fn queue_panel_capture(app: &mut App) {
+/// "Next up" in the column, on the Daft Punk page, first track playing.
+fn next_up_capture(app: &mut App) {
   artist_capture(app);
-  app.lyrics.panel_open = false;
+  app.settings.side_panel = riff_app::ui::SidePanel::Next;
   let queue = artist_tracks(8);
   app.player.current = Some(queue[0].clone());
   app.player.queue = queue;
@@ -1954,8 +1906,6 @@ fn queue_panel_capture(app: &mut App) {
     is_playing: true,
     ..Playback::default()
   };
-  app.ui.queue_panel.open = true;
-  app.ui.queue_panel.tab = riff_app::ui::QueueTab::Queue;
 }
 
 fn scenes() -> Vec<Scene> {
@@ -1964,19 +1914,19 @@ fn scenes() -> Vec<Scene> {
     ("01-home", |app| {
       go(app, Screen::Home);
       nothing_playing(app);
-      app.lyrics.panel_open = true;
+      app.settings.side_panel = riff_app::ui::SidePanel::Lyrics;
     }),
     // Home while a track plays (captures 01b).
     ("01b-home-playback", |app| {
       go(app, Screen::Home);
       app.lyrics.lyrics = None;
-      app.lyrics.panel_open = true;
+      app.settings.side_panel = riff_app::ui::SidePanel::Lyrics;
     }),
     // First load: no wave, no mix, no trends in cache. Not captured by `ui-reference`.
     ("01c-home-loading", |app| {
       go(app, Screen::Home);
       nothing_playing(app);
-      app.lyrics.panel_open = true;
+      app.settings.side_panel = riff_app::ui::SidePanel::Lyrics;
       app.ui.home.wave.clear();
       app.ui.home.trending.clear();
       app.ui.home.wave_loading = true;
@@ -1989,7 +1939,7 @@ fn scenes() -> Vec<Scene> {
     ("01d-home-blank", |app| {
       go(app, Screen::Home);
       nothing_playing(app);
-      app.lyrics.panel_open = true;
+      app.settings.side_panel = riff_app::ui::SidePanel::Lyrics;
       app.data.favorites.clear();
       app.data.history.clear();
       app.data.playlists.clear();
@@ -2001,21 +1951,21 @@ fn scenes() -> Vec<Scene> {
     ("01e-home-card-hover", |app| {
       go(app, Screen::Home);
       nothing_playing(app);
-      app.lyrics.panel_open = true;
+      app.settings.side_panel = riff_app::ui::SidePanel::Lyrics;
       app.ui.home.hover = Some((HomeRow::Made, 2));
     }),
     // Pointer on a tile of "Home".
     ("01f-home-hover-tile", |app| {
       go(app, Screen::Home);
       nothing_playing(app);
-      app.lyrics.panel_open = true;
+      app.settings.side_panel = riff_app::ui::SidePanel::Lyrics;
       app.ui.home.hover = Some((HomeRow::Quick, 1));
     }),
     // Overflowing rows: right fade of `fade_strip` (gradient angle).
     ("01g-home-fade-row", |app| {
       go(app, Screen::Home);
       nothing_playing(app);
-      app.lyrics.panel_open = true;
+      app.settings.side_panel = riff_app::ui::SidePanel::Lyrics;
     }),
     // "My files" playing, bench data (the empty captures are 04e).
     ("04e8-my-files-playing", |app| go(app, Screen::Library)),
@@ -2023,51 +1973,14 @@ fn scenes() -> Vec<Scene> {
     ("05-playlists", |app| go(app, Screen::Playlists)),
     // Anchor 07: playlist detail scenes (07*) to insert right below this line.
     ("07-playlist-detail", playlist_capture),
-    // Anchor 11: queue scenes, view and panel (11*) to insert right below this line.
-    ("11a-queue", queue_capture),
-    // Floating panel open on the Daft Punk page (capture 11b).
-    ("11b-queue-panel", queue_panel_capture),
-    // Queue of 13 tracks, nothing playing. Not captured by `ui-reference`.
-    ("11c-queue-list", queue_filled),
-    // Hover on the third line: hover background and remove button. Not captured.
-    ("11d-queue-hover", |app| {
-      queue_filled(app);
-      app.ui.row_hover = Some((riff_app::ui::ListId::Queue, 2));
-    }),
-    // The third line is playing. Not captured.
-    ("11e-queue-playing", |app| {
-      queue_filled(app);
-      app.player.current = Some(app.player.queue[2].clone());
-      app.player.index = Some(2);
-      app.playback = Playback {
-        position: Duration::from_secs(60),
-        duration: Some(Duration::from_secs(129)),
-        is_playing: true,
-        ..Playback::default()
-      };
-    }),
-    // Panel open, nothing playing: "Nothing is playing". Not captured.
-    ("11f-panel-no-playback", |app| {
-      queue_capture(app);
-      app.ui.queue_panel.open = true;
-    }),
-    // Last track of the queue playing: "Nothing queued next". Not captured.
-    ("11g-panel-end-of-queue", |app| {
-      queue_panel_capture(app);
+    // Anchor 11: "Next up" scenes (11*) to insert right below this line.
+    // The column on "Next up" (the floating queue panel of capture 11b is gone).
+    ("11b-next-up", next_up_capture),
+    // Last track of the queue playing: "Nothing queued next".
+    ("11g-next-up-end", |app| {
+      next_up_capture(app);
       app.player.index = Some(7);
       app.player.current = Some(app.player.queue[7].clone());
-    }),
-    // "Recently played" tab with the history. Not captured (`ui-reference`, section "Not captured").
-    ("11h-panel-recently-played", |app| {
-      queue_panel_capture(app);
-      app.data.history = history_tracks();
-      app.ui.queue_panel.tab = riff_app::ui::QueueTab::Recent;
-    }),
-    // "Recently played" tab without history: "Nothing played yet". Not captured.
-    ("11i-panel-recently-empty", |app| {
-      queue_panel_capture(app);
-      app.data.history.clear();
-      app.ui.queue_panel.tab = riff_app::ui::QueueTab::Recent;
     }),
     // Anchor 08: album scenes (08*) to insert right below this line.
     // Capture `08-album`: Random Access Memories, 13 tracks, save button hidden (`riff_show_albums` at 0).
@@ -2105,7 +2018,7 @@ fn scenes() -> Vec<Scene> {
     // Local album without cover: `surface-container` flat fill in place of the image, no blurred background. Not captured.
     ("08h-album-local-no-cover", |app| {
       nothing_playing(app);
-      app.lyrics.panel_open = true;
+      app.settings.side_panel = riff_app::ui::SidePanel::Lyrics;
       app.data.local_files = (0..5)
         .map(|n| Track {
           album: Some("Demos 2024".to_string()),
@@ -2121,13 +2034,13 @@ fn scenes() -> Vec<Scene> {
     // Unrated daily mix: 2 x 2 mosaic, artists in plain text, "Do you like these tracks?" badge. Not captured.
     ("08i-album-mix-daily", |app| {
       nothing_playing(app);
-      app.lyrics.panel_open = true;
+      app.settings.side_panel = riff_app::ui::SidePanel::Lyrics;
       app.update(Message::Ui(UiMessage::OpenMix(0)));
     }),
     // Mix already rated: the badge disappears. Not captured.
     ("08j-album-mix-note", |app| {
       nothing_playing(app);
-      app.lyrics.panel_open = true;
+      app.settings.side_panel = riff_app::ui::SidePanel::Lyrics;
       app.update(Message::Ui(UiMessage::OpenMix(0)));
       app.update(Message::Ui(UiMessage::RateMix(true)));
     }),
@@ -2143,7 +2056,7 @@ fn scenes() -> Vec<Scene> {
     }),
     ("13a-lyrics-panel", |app| {
       go(app, Screen::Home);
-      app.lyrics.panel_open = true;
+      app.settings.side_panel = riff_app::ui::SidePanel::Lyrics;
     }),
     // Anchor 09: artist page scenes (09*) to insert right below this line.
     ("09-artist", artist_capture),
@@ -2508,34 +2421,34 @@ fn scenes() -> Vec<Scene> {
     ("12-panel-no-playback", |app| {
       go(app, Screen::Home);
       nothing_playing(app);
-      app.lyrics.panel_open = true;
+      app.settings.side_panel = riff_app::ui::SidePanel::Lyrics;
     }),
     // Track playing without lyrics: cover centered (captures 01b).
     ("12b-panel-playback", |app| {
       go(app, Screen::Home);
       app.lyrics.lyrics = None;
-      app.lyrics.panel_open = true;
+      app.settings.side_panel = riff_app::ui::SidePanel::Lyrics;
     }),
     // Synced lyrics: cover at the top, lines below (captures 13a).
     ("12c-panel-lyrics", |app| {
       go(app, Screen::Home);
-      app.lyrics.panel_open = true;
+      app.settings.side_panel = riff_app::ui::SidePanel::Lyrics;
     }),
     // Panel hidden by `#btn-toggle-lyrics-panel`: the grid gap remains (captures 13b).
     ("12d-panel-masked", |app| {
       go(app, Screen::Home);
-      app.lyrics.panel_open = false;
+      app.settings.side_panel = riff_app::ui::SidePanel::Closed;
     }),
     // Pointer controls (`.rp-controls-visible`): not captured by `ui-reference`.
     ("12e-panel-controls", |app| {
       go(app, Screen::Home);
-      app.lyrics.panel_open = true;
+      app.settings.side_panel = riff_app::ui::SidePanel::Lyrics;
       app.ui.panel_controls.visible = true;
     }),
     // Banner enabled (`riff_adv_track_banners`, off by default): not captured by `ui-reference`.
     ("12f-panel-banner", |app| {
       go(app, Screen::Home);
-      app.lyrics.panel_open = true;
+      app.settings.side_panel = riff_app::ui::SidePanel::Lyrics;
       app.settings.visual.track_banners = true;
       let decoded = gradient(&ImageKey::new("https://covers.invalid/banner.jpg", 256));
       app.visuals.banner.current = Some(iced::widget::image::Handle::from_rgba(
@@ -2939,7 +2852,7 @@ fn lyrics_jump(app: &mut App, t0: Instant, line: usize, start_ms: u64) {
     ReplyTag::Lyrics { token },
     Ok(serde_json::json!({ "success": true, "lyrics": lrc })),
   )));
-  app.lyrics.panel_open = true;
+  app.settings.side_panel = riff_app::ui::SidePanel::Lyrics;
   let start = t0 + Duration::from_millis(start_ms);
   let freq = [0; riff_app::visuals::viz::FREQ_BINS];
   app.playback.is_playing = false;
@@ -3126,36 +3039,6 @@ fn motion_scenes() -> Vec<MotionScene> {
           .close_menu(t0 + Duration::from_millis(MENU_CLOSE_MS));
       },
     },
-    // Anchor 46: queue panel, opening (scenes 46*, motion capture 06-queue).
-    // 06-queue: `.open` set at +111.8 ms of the trigger clock (`samples.json`: `opacity` leaves 0 at 278 for a `mark`
-    // at 166.2; fit on 220 ms `ease` and 260 ms `(0.2,0,0,1)`). The images carry a lag of 29 ms (left edge of the panel on `f002` at 180 ms: 3 px gap at rest, i.e. s = 0.74 so 90 ms of
-    // transition; rendered at 82 ms start): start set at 111.8 - 29.8 = 82 ms.
-    MotionScene {
-      name: "46a-queue",
-      reference: Some("06-queue"),
-      times_ms: &[32, 180, 306, 411, 511],
-      setup: |app, t0| {
-        queue_panel_capture(app);
-        // The Riff capture keeps the lyrics panel open behind (visible through the fade).
-        app.lyrics.panel_open = true;
-        app
-          .ui
-          .queue_panel
-          .motion
-          .set_open(false, true, t0 + Duration::from_millis(PANEL_START_MS));
-      },
-    },
-    // Closing without Riff capture: same durations and curves in reverse (`styles.css:10927`, `10934`), start at t0.
-    MotionScene {
-      name: "46b-queue-close-default",
-      reference: None,
-      times_ms: &[0, 50, 100, 150, 220, 255, 270],
-      setup: |app, t0| {
-        queue_panel_capture(app);
-        app.ui.queue_panel.open = false;
-        app.ui.queue_panel.motion.set_open(true, false, t0);
-      },
-    },
     // Anchor 47: view transition (scenes 47*, motion capture 07-change-view).
     // 07-change-view: Home to Liked tracks. Start of `m3ContainerOpen` at +102.5 ms on the `samples.json` clock (first
     // line where `opacity` leaves 0, least squares fit on 400 ms `(0.2,0,0,1)`, gap 1e-4). The images carry a lag
@@ -3168,7 +3051,7 @@ fn motion_scenes() -> Vec<MotionScene> {
       times_ms: &[49, 185, 321, 446, 585, 718, 1027],
       setup: |app, t0| {
         go(app, Screen::Home);
-        app.lyrics.panel_open = true;
+        app.settings.side_panel = riff_app::ui::SidePanel::Lyrics;
         app.view_motion.enabled = true;
         go(app, Screen::Liked);
         app.view_motion.start = Some(t0 + Duration::from_millis(VIEW_START_MS));
@@ -3202,7 +3085,7 @@ fn motion_scenes() -> Vec<MotionScene> {
       times_ms: &[58, 134, 214, 296, 962, 1036, 1110, 1185],
       setup: |app, t0| {
         go(app, Screen::Home);
-        app.lyrics.panel_open = true;
+        app.settings.side_panel = riff_app::ui::SidePanel::Lyrics;
         let key = (HomeRow::Trending, 0);
         app.ui.home.hover = Some(key);
         app
@@ -3229,7 +3112,7 @@ fn motion_scenes() -> Vec<MotionScene> {
       ],
       setup: |app, t0| {
         go(app, Screen::Home);
-        app.lyrics.panel_open = true;
+        app.settings.side_panel = riff_app::ui::SidePanel::Lyrics;
         app
           .ui
           .controls
@@ -3891,7 +3774,7 @@ fn motion_scenes() -> Vec<MotionScene> {
         app.ui.row_fade.set(key, 0.0, t0, motion::ROW_HOVER);
       },
     },
-    // 62d: click on the "Queue" tab of the side library. `sbRowFadeIn 240ms cubic-bezier(0.2, 0, 0, 1) both` (`styles.css:11595`), offset
+    // 62d: click on the "Albums" tab of the side library. `sbRowFadeIn 240ms cubic-bezier(0.2, 0, 0, 1) both` (`styles.css:11595`), offset
     // `min(i, 12) * 20ms`, `i` = rank among the `.sb-lib-row` (the three section labels do not count: "Now playing" = rank 0, the tracks
     // next 1, 2, ...). Expected opacity, translateY (CSS px), scale for rank 0: t=0 (0, 8, 0.985); 20 (0.10, 7.2, 0.9865); 60 (0.607, 3.14, 0.9941);
     // 100 (0.817, 1.46, 0.9973); 160 (0.953, 0.37, 0.9993); 240 at rest. Rank 2: t=0 and 20 (0, 8, 0.985); 60 (0.10, 7.2, 0.9865); 100 (0.607,
@@ -3902,7 +3785,7 @@ fn motion_scenes() -> Vec<MotionScene> {
       times_ms: &[0, 20, 60, 100, 160, 240, 300, 480],
       setup: |app, t0| {
         go(app, Screen::Home);
-        app.update(Message::Ui(UiMessage::SidebarTab(SidebarTab::Queue)));
+        app.update(Message::Ui(UiMessage::SidebarTab(SidebarTab::Albums)));
         app.entry_motion.sidebar = Some(t0);
       },
     },
@@ -4047,7 +3930,7 @@ fn motion_scenes() -> Vec<MotionScene> {
       times_ms: &[0, 70, 140, 275, 410, 550, 700],
       setup: |app, t0| {
         go(app, Screen::Home);
-        app.lyrics.panel_open = true;
+        app.settings.side_panel = riff_app::ui::SidePanel::Lyrics;
         app.ui.controls.ripple(
           icons::QUEUE_LIST,
           Point::new(6.0, 9.0),
@@ -4067,7 +3950,7 @@ fn motion_scenes() -> Vec<MotionScene> {
       times_ms: &[0, 90, 179, 270, 359, 360, 400],
       setup: |app, t0| {
         go(app, Screen::Home);
-        app.lyrics.panel_open = true;
+        app.settings.side_panel = riff_app::ui::SidePanel::Lyrics;
         app.ui.controls.press(icons::QUEUE_LIST, t0);
         app
           .ui
@@ -4219,7 +4102,7 @@ fn motion_scenes() -> Vec<MotionScene> {
       setup: |app, t0| {
         go(app, Screen::Home);
         nothing_playing(app);
-        app.lyrics.panel_open = true;
+        app.settings.side_panel = riff_app::ui::SidePanel::Lyrics;
         app.ui.home.wave.clear();
         app.ui.home.trending.clear();
         app.ui.home.wave_loading = true;
@@ -4287,7 +4170,7 @@ fn motion_scenes() -> Vec<MotionScene> {
       times_ms: &[0, 50, 400],
       setup: |app, t0| {
         go(app, Screen::Home);
-        app.lyrics.panel_open = true;
+        app.settings.side_panel = riff_app::ui::SidePanel::Lyrics;
         app.view_motion.enabled = true;
         motion::set_reduced(true);
         go(app, Screen::Liked);
@@ -4753,7 +4636,7 @@ fn motion_scenes() -> Vec<MotionScene> {
 fn home_spinners(app: &mut App) {
   go(app, Screen::Home);
   nothing_playing(app);
-  app.lyrics.panel_open = true;
+  app.settings.side_panel = riff_app::ui::SidePanel::Lyrics;
   app.ui.home.wave.clear();
   app.ui.home.trending.clear();
   app.ui.home.wave_loading = true;
@@ -4788,8 +4671,6 @@ const TVK_ENTER_MS: u64 = 154;
 const TVK_EXIT_MS: u64 = 2426;
 /// Start of `m3ContainerOpen` in 07-change-view: see the comment of scene 47a.
 const VIEW_START_MS: u64 = 67;
-/// Start of the queue panel transition, ms after the bench trigger (scene 46a, realigned on `f002`).
-const PANEL_START_MS: u64 = 82;
 
 /// 10-playback-pause: start of the two button transitions on the frame axis (see the comments of the scenes 50).
 const PLAY_CLICK_EARLY: Duration = Duration::from_millis(17);
@@ -4814,7 +4695,7 @@ const MENU_CLOSE_MS: u64 = 1130;
 /// Page behind the settings of 04-settings: Liked tracks with the track playing and the lyrics panel.
 fn settings_behind(app: &mut App) {
   liked_capture(app);
-  app.lyrics.panel_open = true;
+  app.settings.side_panel = riff_app::ui::SidePanel::Lyrics;
   app.player.current = app.data.favorites.first().cloned();
   app.player.index = None;
   app.playback = Playback {

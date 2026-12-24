@@ -1335,7 +1335,7 @@ impl OverlayMotion {
   }
 }
 
-/// Sets the queue panel during its transition (`.np-queue-panel`, `styles.css:10908-10941`).
+/// Sets the Jam panel during its transition (that of `.np-queue-panel`, `styles.css:10908-10941`).
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct PanelPose {
   pub opacity: f32,
@@ -1344,7 +1344,7 @@ pub struct PanelPose {
   pub scale: f32,
 }
 
-/// Queue panel transitions: `opacity` and `transform` each have their own duration and curve, in both directions.
+/// Jam panel transitions: `opacity` and `transform` each have their own duration and curve, in both directions.
 /// As long as the panel has never toggled (bench, tests), it is at rest according to `open`.
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
 pub struct PanelMotion {

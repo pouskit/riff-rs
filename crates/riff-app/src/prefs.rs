@@ -1760,7 +1760,6 @@ pub fn sidebar_entry_label(id: &str) -> &'static str {
     "albums" => "Albums",
     "local" => "My files",
     "history" => "History",
-    "queue" => "Queue",
     _ => "Home",
   }
 }
@@ -1779,7 +1778,7 @@ pub fn home_section_label(id: &str) -> &'static str {
 
 /// Default bar order, for tests and reset.
 #[must_use]
-pub const fn default_sidebar() -> [&'static str; 6] {
+pub const fn default_sidebar() -> [&'static str; 5] {
   DEFAULT_SIDEBAR_ORDER
 }
 

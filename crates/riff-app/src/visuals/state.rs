@@ -536,7 +536,7 @@ impl App {
   /// Key of the blurred banner.
   #[must_use]
   pub fn banner_key(&self) -> Option<BlurKey> {
-    let url = self.banner_url().filter(|_| self.panel_visible())?;
+    let url = self.banner_url().filter(|_| self.panel_shown())?;
     Some(BlurKey::new(
       &url,
       &self.blur_request(self.banner_effects().0 * 10, BANNER_ZOOM, 100),
@@ -625,7 +625,7 @@ impl App {
     } else {
       std::array::from_fn(|_| Target::Off)
     };
-    let banner = if visual.banners && visual.track_banners && playing && self.panel_visible() {
+    let banner = if visual.banners && visual.track_banners && playing && self.panel_shown() {
       match self.banner_url() {
         None => Target::Empty,
         Some(_) if self.banner_effects().0 > 0 => self.blur_target(self.banner_key()),
@@ -848,7 +848,7 @@ mod tests {
     let mut app = app();
     app.settings.visual.banners = true;
     app.settings.visual.track_banners = true;
-    app.lyrics.panel_open = true;
+    app.settings.side_panel = crate::ui::SidePanel::Lyrics;
     app.images.insert(
       ImageKey::new("https://exemple.org/p.jpg", images::SIZE_CARD),
       decoded(),
@@ -1083,7 +1083,7 @@ mod tests {
     assert!(app.visuals.banner.current.is_none() && app.visuals.banner.fade.is_none());
     assert!(!app.animation_needed(), "wait abandoned");
     app.settings.visual.banners = true;
-    app.lyrics.panel_open = false;
+    app.settings.side_panel = crate::ui::SidePanel::Closed;
     app.sync_layers(t0 + ms(30));
     assert!(app.visuals.banner.current.is_none(), "panel closed");
     app.settings.visual.cover_bg = true;

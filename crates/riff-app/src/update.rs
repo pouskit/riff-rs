@@ -44,8 +44,6 @@ const HOVER_PREPARED_PER_MINUTE: usize = 20;
 const VERSIONS: usize = 10;
 
 /// `initQueuePanel`: displayed upcoming and recent tracks.
-const QUEUE_PANEL_UPCOMING: usize = 50;
-const QUEUE_PANEL_RECENT: usize = 40;
 const WAVE_FRESH_MS: i64 = 4 * 3600 * 1000;
 const TRENDING_FRESH_MS: i64 = 12 * 3600 * 1000;
 const WAVE_MIN_TRACKS: usize = 5;
@@ -57,14 +55,8 @@ const RADIO_AVOID_MAX: usize = 120;
 const MIX_MIN_TRACKS: usize = 8;
 const QUICK_RECENT: usize = 5;
 const ARTIST_META_MAX: usize = 8;
-pub const DEFAULT_SIDEBAR_ORDER: [&str; 6] = [
-  "discover",
-  "favorites",
-  "albums",
-  "local",
-  "history",
-  "queue",
-];
+pub const DEFAULT_SIDEBAR_ORDER: [&str; 5] =
+  ["discover", "favorites", "albums", "local", "history"];
 
 pub(crate) fn now_ms() -> i64 {
   now_millis() as i64
@@ -431,22 +423,6 @@ impl App {
     self.start_current(None)
   }
 
-  /// "Next up" tracks with their index in the queue: 50 at most, after the current track.
-  #[must_use]
-  pub fn queue_panel_upcoming(&self) -> Vec<(usize, &Track)> {
-    let start = self.player.index.map_or(0, |index| index + 1);
-    (start..)
-      .zip(self.player.queue.iter().skip(start))
-      .take(QUEUE_PANEL_UPCOMING)
-      .collect()
-  }
-
-  /// "Recently played" tracks: 40 at most.
-  #[must_use]
-  pub fn queue_panel_recent(&self) -> &[Track] {
-    &self.data.history[..self.data.history.len().min(QUEUE_PANEL_RECENT)]
-  }
-
   /// Sidebar library row: `playTrack(fullTrack, [fullTrack], 0, 'sidebar-pinned')` (`app.js:27306-27309`).
   /// `fullTrack` is the favorites or history version if it exists: it is more complete.
   fn play_sidebar_track(&mut self, track: Track) -> Vec<Effect> {
@@ -464,18 +440,6 @@ impl App {
     }
     self.ui.search.history_open = false;
     self.start_track_radio(full)
-  }
-
-  /// `playTrack(tr, recent, recent.indexOf(tr))`: the displayed recents become the queue.
-  fn play_recent(&mut self, index: usize) -> Vec<Effect> {
-    let recent = self.queue_panel_recent().to_vec();
-    let Some(track) = recent.get(index).cloned() else {
-      return Vec::new();
-    };
-    if self.jam.is_some() {
-      return self.jam_play_now(vec![track]);
-    }
-    self.start_track_radio(track)
   }
 
   fn radio_toast(&self, seed: &Track) -> Effect {
@@ -3059,7 +3023,6 @@ impl App {
           "albums" => Screen::Albums,
           "local" => Screen::Library,
           "history" => Screen::History,
-          "queue" => Screen::Queue,
           _ => Screen::Home,
         };
         (id, screen)
@@ -3522,13 +3485,6 @@ impl App {
         let mut state = self.ui.list(ListId::History);
         state.scrolled((offset - top).max(0.0), height);
         self.ui.lists.insert(ListId::History, state);
-        Vec::new()
-      }
-      UiMessage::QueueScrolled(offset, height) => {
-        let top = crate::screens::queue::list_top();
-        let mut state = self.ui.list(ListId::Queue);
-        state.scrolled((offset - top).max(0.0), height);
-        self.ui.lists.insert(ListId::Queue, state);
         Vec::new()
       }
       UiMessage::CopySearchError => {
@@ -4053,36 +4009,19 @@ Platform: {}
         self.close_expanded();
         Vec::new()
       }
-      UiMessage::ExpandedLyrics => {
+      // The letter L over the expanded player: the column is under it.
+      UiMessage::Side(view) if self.ui.expanded.open => {
+        self.update(crate::app::Message::Ui(UiMessage::ExpandedSide(view)))
+      }
+      UiMessage::Side(view) => self.toggle_side(view),
+      UiMessage::ExpandedSide(view) => {
         self.close_expanded();
-        self.update(crate::app::Message::Lyrics(
-          crate::lyrics::update::LyricsMessage::TogglePanel,
-        ))
-      }
-      UiMessage::QueuePanelPlay(index) => self.play_row(ListId::Queue, index),
-      UiMessage::ToggleQueuePanel => {
-        let was_open = self.ui.queue_panel.open;
-        self.ui.queue_panel.open = !was_open;
-        if self.view_motion.enabled {
-          self
-            .ui
-            .queue_panel
-            .motion
-            .set_open(was_open, !was_open, self.now);
+        if self.side_shown() == view {
+          Vec::new()
+        } else {
+          self.toggle_side(view)
         }
-        if !was_open && self.ui.jam_panel.open {
-          self.ui.jam_panel.open = false;
-          if self.view_motion.enabled {
-            self.ui.jam_panel.motion.set_open(true, false, self.now);
-          }
-        }
-        Vec::new()
       }
-      UiMessage::QueuePanelTab(tab) => {
-        self.ui.queue_panel.tab = tab;
-        Vec::new()
-      }
-      UiMessage::QueuePanelPlayRecent(index) => self.play_recent(index),
       UiMessage::SidebarMenu(id, position) => {
         let item = |label: &str, message: UiMessage| {
           MenuItem::new(self.i18n.t(label), crate::app::Message::Ui(message))
@@ -4176,7 +4115,8 @@ Platform: {}
 
   fn row_activated(&mut self, list: ListId, index: usize) -> Vec<Effect> {
     let modifiers = self.ui.modifiers;
-    if modifiers.control() || modifiers.shift() || modifiers.command() {
+    // "Next up" has no multiple selection.
+    if list != ListId::Queue && (modifiers.control() || modifiers.shift() || modifiers.command()) {
       self.select_row(list, index);
       return Vec::new();
     }
@@ -4186,8 +4126,6 @@ Platform: {}
   fn selection_remove(&mut self) -> Vec<Effect> {
     let tracks = self.selected_tracks();
     let list = self.ui.selection_list;
-    let platform = self.platform();
-    let selected = std::mem::take(&mut self.ui.selection);
     self.clear_selection();
     match list {
       Some(ListId::Local) => {
@@ -4209,16 +4147,6 @@ Platform: {}
               .count(tracks.len(), "Removed 1 track", "Removed {count} tracks"),
           ),
         ]
-      }
-      Some(ListId::Queue) => {
-        let indices: Vec<usize> = (0..self.player.queue.len())
-          .filter(|&index| selected.contains(&self.player.queue[index].canonical_id(&platform)))
-          .collect();
-        if self.jam.is_some() {
-          return self.jam_remove_indices(&indices);
-        }
-        self.player.remove_from_queue(&indices);
-        vec![toast_effect("Removed tracks from queue")]
       }
       _ => Vec::new(),
     }
@@ -4784,7 +4712,6 @@ pub(crate) fn tab_title(tab: SidebarTab) -> &'static str {
   match tab {
     SidebarTab::Playlists => "Playlists",
     SidebarTab::Albums => "Albums",
-    SidebarTab::Queue => "Queue",
   }
 }
 

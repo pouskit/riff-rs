@@ -39,7 +39,7 @@ use crate::system::side::{SystemSide, tray_labels};
 use crate::system::{SystemEvent, autostart, update_install, updates};
 use crate::theme::file::{self, LoadedTheme};
 use crate::theme::{ActiveTheme, ThemeSource, cover};
-use crate::ui::{AutoplayFound, ListId, PlayerMessage, ReplyTag, Ui, UiMessage};
+use crate::ui::{AutoplayFound, ListId, PlayerMessage, ReplyTag, SidePanel, Ui, UiMessage};
 use crate::user_data::{self, Track, UserData};
 use crate::visuals::blur::{self, BlurKey};
 use crate::visuals::settings::{MiniWindow, WordStyle};
@@ -422,6 +422,8 @@ pub enum Effect {
   LyricsScroll(f32),
   /// Scrolls the sidebar library feed back to the top (tab change).
   SidebarFeedTop,
+  /// The track changed: "Next up" goes back to its top.
+  NextUpTop,
   /// The search results scroll back to the top.
   SearchTop,
   OpenMini(MiniWindow),
@@ -554,8 +556,6 @@ pub struct App {
   pub bars_motion: crate::motion::BarsMotion,
   /// "Verified" badge, loader and tab entry of the artist page (`styles.css:1899`, `2083`, `app.js:11846`).
   pub artist_motion: crate::motion::ArtistMotion,
-  /// Last fingerprint of the queue seen on the Queue screen: avoids hashing it twice per message (`None` outside this screen).
-  pub(crate) queue_seen: Option<u64>,
   /// Time zone offset, read at launch: the day of the daily mixes is local.
   pub utc_offset_minutes: i64,
   /// Update check ("about").
@@ -630,7 +630,6 @@ impl App {
       trending_spinner: crate::motion::SpinnerClock::default(),
       bars_motion: crate::motion::BarsMotion::default(),
       artist_motion: crate::motion::ArtistMotion::default(),
-      queue_seen: None,
       utc_offset_minutes: 0,
       update: updates::UpdateState::default(),
       releases_checking: false,
@@ -684,24 +683,16 @@ impl App {
   /// Applies a message. No I/O here. Without a choice on the import screen, writes are held back.
   pub fn update(&mut self, message: Message) -> Vec<Effect> {
     self.forget_gone_controls();
-    let watch_queue =
-      self.entry_motion.enabled && self.screen == Screen::Queue && Self::may_change_queue(&message);
-    let queue_before =
-      watch_queue.then(|| self.queue_seen.unwrap_or_else(|| self.queue_signature()));
     let resume_watch = Self::may_change_queue(&message).then(|| crate::resume::Watch::of(&message));
+    let track_before = self.player.track_gen;
     let effects = self.dispatch(message);
     let mut effects = self.jam_after_update(effects);
+    if self.player.track_gen != track_before {
+      effects.extend(self.next_up_moved());
+    }
     if let Some(watch) = resume_watch {
       let saves = self.resume_after(watch, &effects);
       effects.extend(saves);
-    }
-    // `renderQueueView` recreates the rows on each change of the queue or of the current track (`app.js:4564`, `12503`, `14689`).
-    if let Some(before) = queue_before {
-      let after = self.queue_signature();
-      self.queue_seen = (self.screen == Screen::Queue).then_some(after);
-      if after != before {
-        self.entered_rows(Screen::Queue);
-      }
     }
     self.track_play_wait();
     self.track_shape_spinners();
@@ -712,6 +703,19 @@ impl App {
     self.track_mesh();
     self.close_expanded_without_track();
     self.suspend_writes(effects)
+  }
+
+  /// A new track: "Next up" is read from its top again, unless one of its rows is being dragged.
+  fn next_up_moved(&mut self) -> Option<Effect> {
+    if let Some(press) = self.ui.press.filter(|press| press.list == ListId::Queue) {
+      // The pressed row may just have left "Next up": releasing it would move the track now playing.
+      if self.player.index.is_some_and(|index| press.from <= index) {
+        self.ui.press = None;
+      }
+      return None;
+    }
+    self.ui.lists.remove(&ListId::Queue);
+    (self.side_shown() == SidePanel::Next || self.expanded_shown()).then_some(Effect::NextUpTop)
   }
 
   /// After a move or a resize, see [`WindowTracker::maximized_query`].
@@ -746,7 +750,9 @@ impl App {
       }
       Message::WindowResized(size) => {
         self.window.resized(size);
-        self.lyrics.panel_over &= self.panel_floats();
+        if !self.panel_floats() {
+          self.lyrics.side_over = SidePanel::Closed;
+        }
         self.lyrics.reported_viewport = None;
         self.relayout();
         self.maximized_query()
@@ -1250,7 +1256,6 @@ impl App {
       Screen::Listening => Some(ListId::Listening),
       Screen::Liked => Some(ListId::Favorites),
       Screen::PlaylistDetail => Some(ListId::Playlist),
-      Screen::Queue => Some(ListId::Queue),
       Screen::Search => Some(ListId::Search),
       _ => None,
     }
@@ -1349,7 +1354,12 @@ impl App {
     if let Some(effects) = self.escape_lyrics() {
       return effects;
     }
-    if self.close_expanded() || std::mem::take(&mut self.lyrics.panel_over) {
+    if self.close_expanded() {
+      return Vec::new();
+    }
+    // Without a track the column over the page is not drawn: Escape forgets it and goes on.
+    let over = std::mem::replace(&mut self.lyrics.side_over, SidePanel::Closed);
+    if over != SidePanel::Closed && self.player.current.is_some() {
       return Vec::new();
     }
     if let Some(id) = self.toasts.active.as_ref().map(|toast| toast.id) {
@@ -1439,21 +1449,8 @@ impl App {
             | UiMessage::RowLeft(..)
             | UiMessage::HistoryHover(_)
             | UiMessage::ListScrolled(..)
-            | UiMessage::QueueScrolled(..)
         )
     )
-  }
-
-  /// Fingerprint of the queue and of the current track: it changes when `renderQueueView` would have recreated the rows.
-  fn queue_signature(&self) -> u64 {
-    use std::hash::{Hash, Hasher};
-    let mut hasher = std::collections::hash_map::DefaultHasher::new();
-    self.player.index.hash(&mut hasher);
-    for track in &self.player.queue {
-      track.id.hash(&mut hasher);
-      track.title.hash(&mut hasher);
-    }
-    hasher.finish()
   }
 
   /// Entry veil: only the plain page background, decided from the halo of the arriving screen (`hero_url_on`) and not
@@ -1516,9 +1513,8 @@ impl App {
     }
     self.close_expanded();
     self.view_motion.navigate(self.screen, screen, self.now);
-    self.queue_seen = None;
     self.ui.playlist_sort_open = false;
-    // `renderFavoritesView`, `renderHistoryView`, `renderLocalView`, `renderQueueView` and the playlists' `renderTracks` recreate the rows on each opening;
+    // `renderFavoritesView`, `renderHistoryView`, `renderLocalView` and the playlists' `renderTracks` recreate the rows on each opening;
     // album and artist create them when the data arrives (`entered_rows`).
     if self.entry_motion.enabled
       && matches!(
@@ -1526,7 +1522,6 @@ impl App {
         Screen::Liked
           | Screen::Library
           | Screen::History
-          | Screen::Queue
           | Screen::PlaylistDetail
           | Screen::Listening
       )
@@ -1676,7 +1671,6 @@ impl App {
     let list = match self.screen {
       Screen::Liked => Some(ListId::Favorites),
       Screen::History => Some(ListId::History),
-      Screen::Queue => Some(ListId::Queue),
       Screen::Library => Some(ListId::Local),
       Screen::PlaylistDetail => Some(ListId::Playlist),
       Screen::Search => Some(ListId::Search),
@@ -1699,7 +1693,7 @@ impl App {
     // Bounded interface covers come before the cards of the screen: a long grid must not push them out of the cache budget.
     let mut feed = Vec::new();
     screen_chrome::feed_cover_urls(self, &mut feed);
-    screen_chrome::queue_panel_cover_urls(self, &mut feed);
+    screen_chrome::next_up_cover_urls(self, &mut feed);
     feed
       .into_iter()
       .for_each(|url| add(Some(url), images::SIZE_ROW));
@@ -1923,9 +1917,6 @@ impl App {
     if self.tvk_shown() {
       layers = layers.push(lyrics_screen::tvk(self));
     }
-    if let Some(queue) = screen_chrome::queue_panel(self) {
-      layers = layers.push(queue);
-    }
     if let Some(jam) = screen_chrome::jam_panel(self) {
       layers = layers.push(jam);
     }
@@ -2123,7 +2114,7 @@ fn shortcut(key: &keyboard::Key, modifiers: keyboard::Modifiers) -> Option<Messa
         ("m", false) => letter(Message::Player(PlayerMessage::ToggleMute)),
         ("h", false) => letter(Message::Player(PlayerMessage::ToggleShuffle)),
         ("r", false) => letter(Message::Player(PlayerMessage::ToggleRepeat)),
-        ("l", false) => letter(Message::Lyrics(LyricsMessage::TogglePanel)),
+        ("l", false) => letter(Message::Ui(UiMessage::Side(SidePanel::Lyrics))),
         ("f", false) => letter(Message::Lyrics(LyricsMessage::OpenTvk)),
         ("p", false) => letter(Message::ToggleMiniMode),
         _ => None,
@@ -2337,14 +2328,14 @@ fn apply_scene(app: &mut App, name: &str, file: &std::path::Path) {
   visual.m3_cover = false;
   visual.bar_wave = false;
   visual.cover_bg = false;
-  app.lyrics.panel_open = false;
+  app.settings.side_panel = SidePanel::Closed;
   match name {
     "b" => {
-      app.lyrics.panel_open = true;
+      app.settings.side_panel = SidePanel::Lyrics;
       visual.lyrics_word_style = WordStyle::Words;
     }
     "b2" => {
-      app.lyrics.panel_open = true;
+      app.settings.side_panel = SidePanel::Lyrics;
       visual.lyrics_word_style = WordStyle::Gradient;
     }
     "c" => {
@@ -2363,7 +2354,7 @@ fn apply_scene(app: &mut App, name: &str, file: &std::path::Path) {
       visual.mesh.speed = 20.0;
     }
     "bg" | "bg-blur" => {
-      app.lyrics.panel_open = true;
+      app.settings.side_panel = SidePanel::Lyrics;
       visual.bg_url = file
         .with_file_name("cover.jpg")
         .to_string_lossy()
@@ -2372,7 +2363,7 @@ fn apply_scene(app: &mut App, name: &str, file: &std::path::Path) {
       visual.bg_blur = if name == "bg-blur" { 12 } else { 0 };
     }
     "banner" => {
-      app.lyrics.panel_open = true;
+      app.settings.side_panel = SidePanel::Lyrics;
       visual.track_banners = true;
     }
     "liquid" => {
@@ -2384,7 +2375,7 @@ fn apply_scene(app: &mut App, name: &str, file: &std::path::Path) {
       visual.bar_wave = true;
       visual.bar_viz_behind = false;
     }
-    "editor" | "editor-save" | "sync" | "sync-save" => app.lyrics.panel_open = true,
+    "editor" | "editor-save" | "sync" | "sync-save" => app.settings.side_panel = SidePanel::Lyrics,
     // Settings page, opened on a category (`settings-banners`) or on a search (`settings-find-lyrics`).
     _ if name.starts_with("settings") => {
       app.screen = Screen::Settings;
@@ -2395,7 +2386,7 @@ fn apply_scene(app: &mut App, name: &str, file: &std::path::Path) {
       }
     }
     "e" => {
-      app.lyrics.panel_open = true;
+      app.settings.side_panel = SidePanel::Lyrics;
       visual.lyrics_word_style = WordStyle::Words;
       visual.m3_cover = true;
       visual.bar_wave = true;
@@ -3882,6 +3873,13 @@ fn run(effect: Effect, backend: &Arc<Backend>) -> Task<Message> {
         y: Some(y),
       },
     ),
+    Effect::NextUpTop => iced::widget::operation::scroll_to(
+      ListId::Queue.scroll_id(),
+      scrollable::AbsoluteOffset {
+        x: None,
+        y: Some(0.0),
+      },
+    ),
     Effect::SearchTop => iced::widget::operation::scroll_to(
       ListId::Search.scroll_id(),
       scrollable::AbsoluteOffset {
@@ -4956,11 +4954,11 @@ mod tests {
   /// State touched by the six letters.
   fn letter_state(app: &App) -> String {
     format!(
-      "{} {} {} {} {} {}",
+      "{} {} {} {:?} {} {}",
       app.data.muted,
       app.player.shuffle,
       app.player.repeat,
-      app.lyrics.panel_open,
+      app.settings.side_panel,
       app.lyrics.tvk_open,
       app.window.mini.is_some()
     )
@@ -5161,7 +5159,7 @@ mod tests {
     use keyboard::Modifiers as M;
     assert!(matches!(
       pressed(letter("l"), M::empty()),
-      Some(Message::Lyrics(LyricsMessage::TogglePanel))
+      Some(Message::Ui(UiMessage::Side(SidePanel::Lyrics)))
     ));
     assert!(matches!(
       pressed(letter("F"), M::empty()),
@@ -5763,7 +5761,7 @@ mod tests {
   fn each_navigation_changes_the_screen_and_remembers_it() {
     for screen in Screen::NAV.into_iter().chain(Screen::SECONDARY) {
       let mut app = app();
-      app.update(Message::Navigate(Screen::Queue));
+      app.update(Message::Navigate(Screen::History));
       let effects = app.update(Message::Navigate(screen));
       assert_eq!(app.screen, screen);
       assert_eq!(app.settings.screen, screen);
@@ -5772,7 +5770,7 @@ mod tests {
           effects[0],
           Effect::SaveSettings(Box::new(app.settings.clone()))
         );
-      } else if screen != Screen::Queue {
+      } else if screen != Screen::History {
         assert_eq!(
           effects,
           vec![Effect::SaveSettings(Box::new(app.settings.clone()))]
@@ -5792,7 +5790,7 @@ mod tests {
   fn back_returns_to_the_previous_screens() {
     let mut app = app();
     app.update(Message::Navigate(Screen::Albums));
-    app.update(Message::Navigate(Screen::Queue));
+    app.update(Message::Navigate(Screen::History));
     let effects = app.update(Message::Back);
     assert_eq!(app.screen, Screen::Albums);
     assert_eq!(app.settings.screen, Screen::Albums);
@@ -5833,7 +5831,7 @@ mod tests {
     let mut app = app();
     for _ in 0..200 {
       app.update(Message::Navigate(Screen::Albums));
-      app.update(Message::Navigate(Screen::Queue));
+      app.update(Message::Navigate(Screen::History));
     }
     assert!(app.back_stack.len() <= MAX_BACK_STACK);
   }
@@ -5841,11 +5839,11 @@ mod tests {
   #[test]
   fn the_app_opens_on_the_remembered_screen() {
     let settings = NativeSettings {
-      screen: Screen::Queue,
+      screen: Screen::History,
       ..NativeSettings::default()
     };
     let app = App::new(PersistedWindowState::default(), settings, I18n::default());
-    assert_eq!(app.screen, Screen::Queue);
+    assert_eq!(app.screen, Screen::History);
   }
 
   #[test]

@@ -14,11 +14,10 @@ use crate::app::{App, DEFAULT_WINDOW, Message};
 use crate::images::{ImageKey, SIZE_CARD};
 use crate::jam::JamMessage;
 use crate::library::format_duration;
-use crate::lyrics::update::LyricsMessage;
 use crate::motion::{self, ControlKey, HoverMix};
 use crate::theme::tokens::playbar as bar;
 use crate::theme::{fonts, icons, tokens};
-use crate::ui::{PlayerMessage, TrackCommand, UiMessage};
+use crate::ui::{PlayerMessage, SidePanel, TrackCommand, UiMessage};
 use crate::ui_ids::named;
 use crate::user_data::Track;
 use crate::visuals::canvas::{CoverLayer, MiniBarsCanvas, ShapeCover, shape_radii};
@@ -376,10 +375,10 @@ impl Controls {
   }
 }
 
-/// Width of the right column. The expanded player has no queue button.
-fn right_width(shown: Controls, expanded: bool, volume: f32) -> f32 {
-  // The lyrics button, then the queue and the optional ones; the mute button goes with the volume.
-  let pills = [true, !expanded, shown.expand, shown.audio, shown.jam]
+/// Width of the right column.
+fn right_width(shown: Controls, volume: f32) -> f32 {
+  // The queue and lyrics buttons, then the optional ones; the mute button goes with the volume.
+  let pills = [true, true, shown.expand, shown.audio, shown.jam]
     .into_iter()
     .filter(|&shown| shown)
     .count();
@@ -412,7 +411,7 @@ fn visible_controls(room: f32, expanded: bool, bars: bool) -> Controls {
     |shown| shown.jam = false,
   ];
   for leave in leaving {
-    if right_width(shown, expanded, bar::VOLUME_WIDTH) <= room {
+    if right_width(shown, bar::VOLUME_WIDTH) <= room {
       break;
     }
     leave(&mut shown);
@@ -486,7 +485,7 @@ fn bar_layout(window: f32, commands: Option<Vec<TrackCommand>>, bars: bool) -> B
   let Some(commands) = commands else {
     // No title to keep and no "..." menu: the right column takes the room it needs.
     let controls = visible_controls(total - center, false, bars);
-    let right = right_width(controls, false, volume).max(side);
+    let right = right_width(controls, volume).max(side);
     return BarLayout {
       left: total - center - right,
       center,
@@ -503,13 +502,13 @@ fn bar_layout(window: f32, commands: Option<Vec<TrackCommand>>, bars: bool) -> B
   let mut left = side;
   if side < needed {
     // The title first: the volume slider shrinks, then the center, and the right column gives up what it can spare.
-    let missing = needed + right_width(controls, false, volume) + center - total;
+    let missing = needed + right_width(controls, volume) + center - total;
     let from_volume = missing.clamp(0.0, volume - bar::VOLUME_MIN);
     volume -= from_volume;
     center -= (missing - from_volume).clamp(0.0, (center - bar::CENTER_MIN).max(0.0));
     // Under the supported widths, the cover and the "..." button stay.
     left = needed
-      .min(total - center - right_width(controls, false, volume))
+      .min(total - center - right_width(controls, volume))
       .max(left_width(usize::from(more)) - bar::TITLE_ROOM);
   }
   BarLayout {
@@ -1245,9 +1244,8 @@ fn jam_label(app: &App) -> String {
   }
 }
 
-/// Right column with the controls `shown`. In the expanded player (`expanded`), the queue is already on screen and its
-/// button is dropped, the lyrics button leaves the pane first (the panel lives under it), and the expand chevron has no
-/// place.
+/// Right column with the controls `shown`. In the expanded player (`expanded`), the queue and lyrics buttons leave the
+/// pane first (the column lives under it), and the expand chevron has no place.
 fn right_column<'a>(
   app: &'a App,
   roles: Roles,
@@ -1267,29 +1265,31 @@ fn right_column<'a>(
         .height(viz::MINI_HEIGHT),
     );
   }
+  // In the expanded player the column is under the pane: its buttons leave the pane, and none is lit.
+  let side_pill = |glyph: &'static str, view: SidePanel, message: Message| {
+    let (message, lit) = if expanded {
+      (ui(UiMessage::ExpandedSide(view)), false)
+    } else {
+      (message, app.side_shown() == view)
+    };
+    pill(app, roles, glyph, message, lit)
+  };
   let (queue_label, queue_message) = queue_button_spec();
   let queue = tip(
     named(
       "bar-queue",
-      pill(
-        app,
-        roles,
-        icons::QUEUE_LIST,
-        queue_message,
-        app.ui.queue_panel.open,
-      ),
+      side_pill(icons::QUEUE_LIST, SidePanel::Next, queue_message),
     ),
     app.i18n.t(queue_label),
   );
-  let lyrics_message = if expanded {
-    ui(UiMessage::ExpandedLyrics)
-  } else {
-    Message::Lyrics(LyricsMessage::TogglePanel)
-  };
   let lyrics = tip(
     named(
       "bar-lyrics",
-      pill(app, roles, icons::MUSIC_NOTE, lyrics_message, false),
+      side_pill(
+        icons::MUSIC_NOTE,
+        SidePanel::Lyrics,
+        ui(UiMessage::Side(SidePanel::Lyrics)),
+      ),
     ),
     app.i18n.t(tips::LYRICS),
   );
@@ -1357,10 +1357,7 @@ fn right_column<'a>(
   if shown.jam {
     right = right.push(jam_button(app, roles));
   }
-  if !expanded {
-    right = right.push(queue);
-  }
-  right = right.push(lyrics);
+  right = right.push(queue).push(lyrics);
   if shown.audio {
     right = right.push(audio);
   }
@@ -2014,7 +2011,7 @@ mod tests {
         "{window}: {layout:?}"
       );
       assert!(
-        right_width(layout.controls, false, layout.volume) <= layout.right + 1e-3,
+        right_width(layout.controls, layout.volume) <= layout.right + 1e-3,
         "{window}: {layout:?}"
       );
       assert!(layout.volume >= bar::VOLUME_MIN, "{window}: {layout:?}");
@@ -2034,7 +2031,7 @@ mod tests {
   fn the_narrowest_usual_window_still_has_no_overlap() {
     let layout = bar_layout(800.0, Some(current_commands(&track("ytmusic"))), true);
     assert!(
-      right_width(layout.controls, false, layout.volume) <= layout.right + 1e-3,
+      right_width(layout.controls, layout.volume) <= layout.right + 1e-3,
       "{layout:?}"
     );
     assert!(layout.left >= left_width(1) - bar::TITLE_ROOM, "{layout:?}");
@@ -2085,11 +2082,7 @@ mod tests {
     assert!(shown.bars && shown.expand && shown.audio && shown.jam);
     let mut left = Vec::new();
     while shown.jam {
-      let next = visible_controls(
-        right_width(shown, false, bar::VOLUME_WIDTH) - 1.0,
-        false,
-        true,
-      );
+      let next = visible_controls(right_width(shown, bar::VOLUME_WIDTH) - 1.0, false, true);
       left.push((next.bars, next.expand, next.audio, next.jam));
       shown = next;
     }
