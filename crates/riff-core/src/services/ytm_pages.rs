@@ -1,5 +1,6 @@
 //! Artist, album and playlist pages of YouTube Music, anonymous.
 
+use super::link_album::{self, LinkedAlbum};
 use super::matching::{album_score, is_nobody, norm_text};
 use super::search::{YtmFailure, ytm_browse_more, ytm_browse_request, ytm_filtered_search};
 use super::ytm_items::{self, YtmArtist, YtmArtistPage, YtmCollection, YtmItem, YtmMore, YtmTrack};
@@ -11,7 +12,7 @@ use serde_json::{Value, json};
 use std::sync::OnceLock;
 
 /// Characters kept of a name or a title of the request.
-const MAX_FIELD_CHARS: usize = 300;
+pub(super) const MAX_FIELD_CHARS: usize = 300;
 /// Artist pages kept in memory.
 const CACHE_MAX_ENTRIES: usize = 35;
 /// Above this monthly audience an artist is shown as verified.
@@ -411,10 +412,23 @@ async fn album_page(core: &Core, wanted: &Wanted) -> Result<Value, PageError> {
   }))
 }
 
-/// `/api/ytm/album`: an album or a playlist by its YouTube Music id, or an album by its title and artist. An id of
-/// another service is never sent anywhere.
+/// The album of a link is known to its service but not to YouTube Music: its page keeps its name.
+fn absent(wanted: &Wanted) -> CoreResult {
+  json_response(
+    404,
+    &json!({
+      "success": false,
+      "notFound": true,
+      "error": "This album is not on YouTube Music",
+      "album": { "title": wanted.title, "artist": wanted.artist }
+    }),
+  )
+}
+
+/// `/api/ytm/album`: an album or a playlist by its YouTube Music id, or an album by its title and artist. An album
+/// link of Deezer or Spotify is read at its service for both, any other foreign id is never sent anywhere.
 pub async fn album(core: &Core, params: Params) -> CoreResult {
-  let wanted = Wanted {
+  let mut wanted = Wanted {
     id: field(&params, "id"),
     title: field(&params, "title"),
     artist: field(&params, "artist"),
@@ -423,10 +437,14 @@ pub async fn album(core: &Core, params: Params) -> CoreResult {
   if wanted.id.is_empty() && wanted.title.is_empty() {
     return refused("Invalid album id");
   }
+  let link = LinkedAlbum::parse(&wanted.id);
+  if link.is_none() && link_album::is_foreign(&wanted.id) {
+    return refused("Invalid album id");
+  }
   if wanted.id.starts_with("VL") && !ytm_items::is_collection_id(&wanted.id) {
     return failed(PageError::NotFound, "Failed to load album");
   }
-  let what = if ytm_items::is_collection_id(&wanted.id) {
+  let what = if link.is_some() || ytm_items::is_collection_id(&wanted.id) {
     wanted.id.clone()
   } else {
     format!("{}\n{}", wanted.artist, wanted.title)
@@ -434,16 +452,25 @@ pub async fn album(core: &Core, params: Params) -> CoreResult {
   let key = format!("ytm_album:{}:{what}", wanted.all);
   let mut found = match core.get_album_cache(&key) {
     Some(cached) => cached,
-    None => match album_page(core, &wanted).await {
-      Ok(found) => {
-        // A list cut by a failure is asked again.
-        if !(wanted.all && !found["continuation"].is_null()) {
-          core.set_album_cache(&key, found.clone());
+    None => {
+      if let Some(link) = &link {
+        match link_album::resolve(core, link).await {
+          Ok(named) => (wanted.title, wanted.artist) = named,
+          Err(failure) => return failed(failure, "This album link leads nowhere"),
         }
-        found
       }
-      Err(failure) => return failed(failure, "Failed to load album"),
-    },
+      match album_page(core, &wanted).await {
+        Ok(found) => {
+          // A list cut by a failure is asked again.
+          if !(wanted.all && !found["continuation"].is_null()) {
+            core.set_album_cache(&key, found.clone());
+          }
+          found
+        }
+        Err(PageError::NotFound) if link.is_some() => return absent(&wanted),
+        Err(failure) => return failed(failure, "Failed to load album"),
+      }
+    }
   };
   mark_cached(&mut found, "tracks");
   json_response(200, &found)

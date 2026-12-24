@@ -2,7 +2,8 @@
 //! (`tests/fixtures/ytm_*.json`) and on handwritten ones.
 
 use crate::common::{
-  body, core_hand_written, core_offline, json_of, misses, query, requests, write_fixture_with_body,
+  body, core_hand_written, core_offline, json_of, misses, query, requests, write_fixture,
+  write_fixture_with_body,
 };
 use riff_core::core::Core;
 use riff_core::dispatch;
@@ -11,6 +12,7 @@ use riff_core::services::search::YTM_CLIENT_VERSION;
 use serde_json::{Value, json};
 use std::path::Path;
 use std::sync::Arc;
+use std::time::Duration;
 
 const SEARCH_URL: &str = "https://music.youtube.com/youtubei/v1/search?prettyPrint=false";
 const BROWSE_URL: &str = "https://music.youtube.com/youtubei/v1/browse?prettyPrint=false";
@@ -22,6 +24,7 @@ const SONGS1: &str = include_str!("../fixtures/ytm_browse_songs1.json");
 const SONGS2: &str = include_str!("../fixtures/ytm_browse_songs2.json");
 const ALBUM_LONG: &str = include_str!("../fixtures/ytm_browse_album_long.json");
 const ALBUM: &str = include_str!("../fixtures/ytm_browse_album.json");
+const ALBUM_SEARCH: &str = include_str!("../fixtures/ytm_search_albums.json");
 const PLAYLIST: &str = include_str!("../fixtures/ytm_browse_playlist.json");
 const RADIO: &str = include_str!("../fixtures/ytm_next_radio_artist.json");
 
@@ -951,6 +954,255 @@ async fn an_album_without_id_nor_title_or_without_network() {
   ] {
     let (status, body) = album(&core, pairs).await;
     assert_eq!((status, &body["offline"]), (503, &json!(true)), "{pairs:?}");
+  }
+}
+
+// ------------------------------------------------------- album links of Deezer and Spotify
+
+const DEEZER_LINK: &str = "deezer:album:302127";
+const SPOTIFY_LINK: &str = "spotify:album:2noRn2Aes5aoNVsU6iWThc";
+
+fn deezer_album(dir: &Path, status: u16, response: &str) {
+  let url = "https://api.deezer.com/album/302127";
+  write_fixture(dir, "GET", url, status, response, "application/json");
+}
+
+fn spotify_album(dir: &Path, status: u16, response: &str) {
+  let url = "https://open.spotify.com/embed/album/2noRn2Aes5aoNVsU6iWThc";
+  write_fixture(dir, "GET", url, status, response, "text/html");
+}
+
+fn deezer_body(title: &Value, artist: &str) -> String {
+  json!({ "id": 302_127, "title": title, "artist": { "id": 27, "name": artist }, "nb_tracks": 13 })
+    .to_string()
+}
+
+fn embed(page_props: &Value) -> String {
+  let data = json!({ "props": { "pageProps": page_props } });
+  format!(r#"<html><script id="__NEXT_DATA__" type="application/json">{data}</script></html>"#)
+}
+
+fn spotify_body(title: &Value, artist: &str) -> String {
+  embed(&json!({ "state": { "data": { "entity":
+    { "type": "album", "name": title, "title": title, "subtitle": artist } } } }))
+}
+
+/// Both services answering this title and artist.
+fn linked(dir: &Path, title: &str, artist: &str) {
+  deezer_album(dir, 200, &deezer_body(&json!(title), artist));
+  spotify_album(dir, 200, &spotify_body(&json!(title), artist));
+}
+
+#[tokio::test]
+async fn an_album_link_of_each_service_opens_on_youtube_music() {
+  for id in [DEEZER_LINK, SPOTIFY_LINK] {
+    let core = core_hand_written(|dir| {
+      linked(dir, "Random Access Memories", "Daft Punk");
+      search(
+        dir,
+        "Daft Punk Random Access Memories",
+        ALBUMS,
+        200,
+        ALBUM_SEARCH,
+      );
+      browse(dir, ALBUM_ID, 200, ALBUM);
+    });
+    let (status, body) = album(&core, &[("id", id), ("title", ""), ("artist", "")]).await;
+    assert_eq!(misses(), Vec::<String>::new(), "{id}");
+    assert_eq!(
+      (status, &body["album"]["id"]),
+      (200, &json!(ALBUM_ID)),
+      "{id}"
+    );
+    assert_eq!(body["album"]["title"], "Random Access Memories");
+    assert_eq!(body["album"]["artist"], "Daft Punk");
+    assert_eq!(list(&body, "/tracks").len(), 13);
+    let asked = requests();
+    assert_eq!(asked.len(), 3, "{asked:?}");
+    assert!(
+      asked
+        .iter()
+        .filter(|line| line.contains("music.youtube.com"))
+        .all(|line| !line.contains("302127") && !line.contains("2noRn2Aes5"))
+    );
+
+    assert_eq!(album(&core, &[("id", id)]).await.1, body);
+    assert!(requests().is_empty(), "cached under the id of the link");
+  }
+}
+
+#[tokio::test]
+async fn a_link_to_no_album_leads_nowhere() {
+  let gone = r#"{"error":{"type":"DataException","message":"no data","code":800}}"#;
+  let deezer = [
+    (200, gone.to_string()),
+    (500, "error".to_string()),
+    (200, r#"{"id":302127,"title":"Disco"#.to_string()),
+    (200, deezer_body(&json!(42), "Daft Punk")),
+    (200, deezer_body(&json!("  "), "Daft Punk")),
+    (200, deezer_body(&json!("Discovery"), "")),
+    (200, "[]".to_string()),
+  ];
+  let spotify = [
+    (200, embed(&json!({ "status": 404 }))),
+    (404, "Not Found".to_string()),
+    (200, "<html>no data</html>".to_string()),
+    (
+      200,
+      r#"<script id="__NEXT_DATA__">{"props":{"pa</script>"#.to_string(),
+    ),
+    (
+      200,
+      spotify_body(&json!({ "text": "Discovery" }), "Daft Punk"),
+    ),
+    (200, spotify_body(&json!(""), "Daft Punk")),
+    (200, spotify_body(&json!("Discovery"), "")),
+  ];
+  let cases = deezer
+    .iter()
+    .map(|answer| (DEEZER_LINK, answer))
+    .chain(spotify.iter().map(|answer| (SPOTIFY_LINK, answer)));
+  for (id, (status, response)) in cases {
+    let core = core_hand_written(|dir| {
+      if id == DEEZER_LINK {
+        deezer_album(dir, *status, response);
+      } else {
+        spotify_album(dir, *status, response);
+      }
+    });
+    let (status, body) = album(&core, &[("id", id)]).await;
+    assert_eq!(
+      (status, &body["error"]),
+      (404, &json!("This album link leads nowhere")),
+      "{id} {response}"
+    );
+    assert_eq!(body["album"], Value::Null);
+    assert_eq!(requests().len(), 1, "{id} {response}");
+  }
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_refused_spotify_page_is_asked_once_more() {
+  for refusal in [403, 429] {
+    let dir = std::sync::OnceLock::new();
+    let core = core_hand_written(|path| {
+      let _ = dir.set(path.to_path_buf());
+      spotify_album(path, refusal, "refused");
+      search(
+        path,
+        "Daft Punk Random Access Memories",
+        ALBUMS,
+        200,
+        ALBUM_SEARCH,
+      );
+      browse(path, ALBUM_ID, 200, ALBUM);
+    });
+    let dir = dir.get().expect("folder");
+    let recovers = async {
+      tokio::time::sleep(Duration::from_millis(400)).await;
+      let found = spotify_body(&json!("Random Access Memories"), "Daft Punk");
+      spotify_album(dir, 200, &found);
+    };
+    let (opened, ()) = tokio::join!(album(&core, &[("id", SPOTIFY_LINK)]), recovers);
+    assert_eq!(
+      (opened.0, &opened.1["album"]["id"]),
+      (200, &json!(ALBUM_ID)),
+      "{refusal}"
+    );
+    assert_eq!(requests().len(), 4);
+  }
+
+  let core = core_hand_written(|dir| spotify_album(dir, 403, "refused"));
+  let (status, body) = album(&core, &[("id", SPOTIFY_LINK)]).await;
+  assert_eq!(
+    (status, &body["error"]),
+    (404, &json!("This album link leads nowhere"))
+  );
+  assert_eq!(requests().len(), 2);
+}
+
+#[tokio::test]
+async fn an_album_absent_from_youtube_music_keeps_its_name() {
+  let other = search_page(vec![album_row(
+    "MPREb_x",
+    "Discovery (Deluxe)",
+    "Daft Punk",
+  )]);
+  let none = search_page(Vec::new());
+  for (id, found) in [(DEEZER_LINK, &other), (SPOTIFY_LINK, &none)] {
+    let core = core_hand_written(|dir| {
+      linked(dir, "Discovery", "Daft Punk");
+      search(dir, "Daft Punk Discovery", ALBUMS, 200, found);
+    });
+    let (status, body) = album(&core, &[("id", id)]).await;
+    assert_eq!(misses(), Vec::<String>::new());
+    assert_eq!(
+      (status, &body["error"]),
+      (404, &json!("This album is not on YouTube Music"))
+    );
+    assert_eq!(
+      body["album"],
+      json!({ "title": "Discovery", "artist": "Daft Punk" })
+    );
+  }
+}
+
+#[tokio::test]
+async fn a_title_of_a_megabyte_is_cut() {
+  let title = "a".repeat(1 << 20);
+  let cut = "a".repeat(300);
+  let none = search_page(Vec::new());
+  for id in [DEEZER_LINK, SPOTIFY_LINK] {
+    let core = core_hand_written(|dir| {
+      linked(dir, &title, "Daft Punk");
+      search(dir, &format!("Daft Punk {cut}"), ALBUMS, 200, &none);
+    });
+    let (status, body) = album(&core, &[("id", id)]).await;
+    assert_eq!(misses(), Vec::<String>::new(), "{id}");
+    assert_eq!(
+      (status, &body["album"]["title"]),
+      (404, &json!(cut)),
+      "{id}"
+    );
+  }
+}
+
+#[tokio::test]
+async fn a_malformed_link_id_sends_nothing() {
+  let core = core_offline();
+  for id in [
+    "deezer:album:",
+    "deezer:album:1/../x",
+    "deezer:album:\u{661}\u{662}\u{663}",
+    "deezer:album:123456789012345678901",
+    "deezer:album:-1",
+    "deezer:playlist:302127",
+    "spotify:album:2noRn2Aes5aoNVsU6iWTh",
+    "spotify:album:2noRn2Aes5aoNVsU6iWThcX",
+    "spotify:album:2noRn2Aes5aoNVsU6iW/..",
+    "spotify:track:2noRn2Aes5aoNVsU6iWThc",
+    "spotify:",
+  ] {
+    let (status, body) = album(&core, &[("id", id), ("title", "Discovery")]).await;
+    assert_eq!(
+      (status, &body["error"]),
+      (400, &json!("Invalid album id")),
+      "{id}"
+    );
+  }
+  assert!(requests().is_empty());
+}
+
+#[tokio::test]
+async fn an_album_link_without_network() {
+  for id in [DEEZER_LINK, SPOTIFY_LINK] {
+    let core = core_offline();
+    let (status, body) = album(&core, &[("id", id)]).await;
+    assert_eq!((status, &body["offline"]), (503, &json!(true)), "{id}");
+    // The service answers, the network drops before YouTube Music does.
+    let core = core_hand_written(|dir| linked(dir, "Discovery", "Daft Punk"));
+    let (status, body) = album(&core, &[("id", id)]).await;
+    assert_eq!((status, &body["offline"]), (503, &json!(true)), "{id}");
   }
 }
 

@@ -27,6 +27,7 @@ use url::Url;
 pub mod download;
 pub mod imports;
 pub mod lastfm;
+pub mod link_album;
 pub mod lyrics;
 pub mod matching;
 pub mod playback;

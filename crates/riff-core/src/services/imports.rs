@@ -9,8 +9,8 @@ const PATHFINDER_URL: &str = "https://api-partner.spotify.com/pathfinder/v1/quer
 const PATHFINDER_HASH: &str = "8964e8eafb21aa992a7d951d256d83285c04be2105d209262901de70cb97584a";
 
 macro_rules! re {
-  ($name:ident, $pat:expr) => {
-    static $name: LazyLock<Regex> = LazyLock::new(|| Regex::new($pat).expect("regex imports"));
+  ($vis:vis $name:ident, $pat:expr) => {
+    $vis static $name: LazyLock<Regex> = LazyLock::new(|| Regex::new($pat).expect("regex imports"));
   };
 }
 
@@ -19,7 +19,7 @@ re!(
   r"^(?:(?:https://)?open\.spotify\.com/(?:embed/)?playlist/|spotify:playlist:)([a-zA-Z0-9]{22})(?:[/?#]|$)"
 );
 re!(
-  RE_NEXT_DATA,
+  pub(super) RE_NEXT_DATA,
   r#"(?s)<script id="__NEXT_DATA__"[^>]*>(.*?)</script>"#
 );
 re!(
@@ -63,7 +63,7 @@ re!(RE_YANDEX_TRACK, r"(?i)track/(\d+)");
 re!(RE_YANDEX_ALBUM, r"(?i)album/(\d+)");
 re!(RE_HTTP, r"(?i)^https?://");
 
-const PAGE_ENTITY: &str = "/state/data/entity";
+pub(super) const PAGE_ENTITY: &str = "/state/data/entity";
 const PAGE_ACCESS_TOKEN: &str = "/state/settings/session/accessToken";
 
 fn err_json(status: u16, body: Value) -> CoreResult {
@@ -287,11 +287,20 @@ async fn try_spotify_web_api(core: &Core, playlist_id: &str) -> Option<Value> {
   Some(json!({ "success": true, "name": name, "cover": cover, "tracks": tracks, "total": total }))
 }
 
-async fn fetch_embed(client: &Http, playlist_id: &str, ua: &str) -> Result<(u16, String), String> {
+/// The embedded page of `path`, such as `album/<id>`, asked once more if Spotify refuses the first time.
+pub(super) async fn embed_page(client: &Http, path: &str) -> Result<(u16, String), String> {
+  match fetch_embed(client, path, CHROME_UA).await {
+    Ok((403 | 429, _)) => {
+      tokio::time::sleep(Duration::from_millis(800)).await;
+      fetch_embed(client, path, FIREFOX_UA).await
+    }
+    other => other,
+  }
+}
+
+async fn fetch_embed(client: &Http, path: &str, ua: &str) -> Result<(u16, String), String> {
   let resp = client
-    .get(format!(
-      "https://open.spotify.com/embed/playlist/{playlist_id}"
-    ))
+    .get(format!("https://open.spotify.com/embed/{path}"))
     .header(header::USER_AGENT, ua)
     .header(header::ACCEPT_LANGUAGE, "en-US,en;q=0.9")
     .header(header::ACCEPT, "text/html,application/json")
@@ -391,13 +400,7 @@ pub async fn spotify_import(core: &Core, params: Params) -> CoreResult {
     return json_response(200, &result);
   }
   let client = &core.net.http_client;
-  let embed = match fetch_embed(client, &playlist_id, CHROME_UA).await {
-    Ok((403 | 429, _)) => {
-      tokio::time::sleep(Duration::from_millis(800)).await;
-      fetch_embed(client, &playlist_id, FIREFOX_UA).await
-    }
-    other => other,
-  };
+  let embed = embed_page(client, &format!("playlist/{playlist_id}")).await;
   let Ok((status, body)) = embed else {
     return err_json(
       500,
