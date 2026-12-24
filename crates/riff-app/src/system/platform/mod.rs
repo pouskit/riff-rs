@@ -58,17 +58,13 @@ pub fn system_region() -> Option<String> {
   }
   #[cfg(not(windows))]
   {
+    // On macOS the variables come from the terminal, not from the choice of the user.
+    #[cfg(target_os = "macos")]
+    let chosen = macos::apple_locale();
+    #[cfg(not(target_os = "macos"))]
+    let chosen = None;
     let variable = |name| std::env::var(name).ok();
-    region_from([variable("LC_ALL"), variable("LANG")], || {
-      #[cfg(target_os = "macos")]
-      {
-        macos::apple_locale()
-      }
-      #[cfg(not(target_os = "macos"))]
-      {
-        None
-      }
-    })
+    region_from([chosen, variable("LC_ALL"), variable("LANG")])
   }
 }
 
@@ -85,17 +81,13 @@ fn region_of(locale: &str) -> Option<String> {
   name.split(['_', '-']).skip(1).find_map(country_code)
 }
 
-/// The first locale that names a country, else the one of `last`, asked only then.
+/// The first locale that names a country.
 #[cfg(any(not(windows), test))]
-fn region_from(
-  locales: [Option<String>; 2],
-  last: impl FnOnce() -> Option<String>,
-) -> Option<String> {
+fn region_from(locales: [Option<String>; 3]) -> Option<String> {
   locales
     .iter()
     .flatten()
     .find_map(|locale| region_of(locale))
-    .or_else(|| region_of(&last()?))
 }
 
 #[cfg(test)]
@@ -123,15 +115,12 @@ mod tests {
   }
 
   #[test]
-  fn the_variables_come_before_the_system_setting() {
+  fn the_setting_of_the_user_comes_before_the_variables() {
     let text = |value: &str| Some(value.to_string());
-    let asked = || text("it_IT");
-    assert_eq!(
-      region_from([text("fr_BE"), text("de_DE")], asked),
-      text("BE")
-    );
-    assert_eq!(region_from([text("C"), text("de_DE")], asked), text("DE"));
-    assert_eq!(region_from([None, text("")], asked), text("IT"));
-    assert_eq!(region_from([None, None], || None), None);
+    let of = |chosen, all, lang| region_from([chosen, all, lang]);
+    assert_eq!(of(text("en_FR"), None, text("en_NZ.UTF-8")), text("FR"));
+    assert_eq!(of(None, text("fr_BE"), text("de_DE")), text("BE"));
+    assert_eq!(of(text("en"), text("C"), text("de_DE")), text("DE"));
+    assert_eq!(of(None, None, text("")), None);
   }
 }
