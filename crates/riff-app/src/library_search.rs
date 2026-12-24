@@ -28,12 +28,12 @@ const MAX_TYPED: usize = 200;
 const MAX_PER_KIND: usize = 2;
 
 /// The titles, artists, playlists and saved albums of the library, ready to be matched.
-#[derive(Debug, Default)]
+#[derive(Debug, Clone, Default)]
 pub struct LibraryIndex {
   entries: Vec<Entry>,
 }
 
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 struct Entry {
   /// Folded name.
   name: String,

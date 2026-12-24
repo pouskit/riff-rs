@@ -211,6 +211,9 @@ pub struct NativeSettings {
   pub update_check: bool,
   /// Looks for new releases of followed artists on MusicBrainz, at launch then every 6 h. Off by default.
   pub release_check: bool,
+  /// The typed text of the search bar may be sent to YouTube for ideas. `None` until the question is answered.
+  #[serde(skip_serializing_if = "Option::is_none")]
+  pub search_suggestions: Option<bool>,
   /// A YouTube Music account is connected: ratings are sent on click, likes and `Song mixes` read on demand. Off by
   /// default, on only after the risk was accepted.
   pub ytm_account: bool,
@@ -278,6 +281,7 @@ impl Default for NativeSettings {
       discord_paused: false,
       update_check: true,
       release_check: false,
+      search_suggestions: None,
       ytm_account: false,
       reduce_motion: None,
       perf_mode: false,
@@ -389,6 +393,7 @@ impl NativeSettings {
       discord_paused: storage.text("riff_rs_discord_paused") == Some("true"),
       update_check: defaults.update_check,
       release_check: defaults.release_check,
+      search_suggestions: defaults.search_suggestions,
       ytm_account: defaults.ytm_account,
       reduce_motion: storage
         .text("riff_adv_reduce_motion")
