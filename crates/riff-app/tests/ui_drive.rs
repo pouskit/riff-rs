@@ -3022,3 +3022,102 @@ fn undo() {
     }
   }
 }
+
+/// The check of the downloads folder the window asked for, answered with what is `present`.
+fn answer_downloaded(d: &mut Driver, present: &[bool]) {
+  let effects = d.take_effects();
+  let token = effects.iter().find_map(|effect| match effect {
+    Effect::CoreJson {
+      tag: ReplyTag::Downloaded { token },
+      path: "/api/downloaded",
+      ..
+    } => Some(*token),
+    _ => None,
+  });
+  let files: Vec<_> = present.iter().map(|here| here.then_some("x.mp3")).collect();
+  d.send(Message::Ui(UiMessage::Reply(
+    ReplyTag::Downloaded {
+      token: token.expect("the folder is checked"),
+    },
+    Ok(serde_json::json!({ "files": files })),
+  )));
+}
+
+/// The window at both sizes, in English then in French, at full resolution.
+fn download_captures(d: &mut Driver, name: &str) {
+  for lang in ["en", "fr"] {
+    d.app.i18n = Arc::new(I18n::load(lang, Path::new("absent")));
+    for size in [SIZE, Size::new(1280.0, 720.0)] {
+      d.resize(size);
+      d.advance(SETTLE);
+      d.leave();
+      d.snap_crop(
+        &format!("{name}-{lang}-{}", size.height),
+        Rectangle::with_size(size),
+      );
+    }
+  }
+  d.app.i18n = Arc::new(I18n::default());
+  d.resize(SIZE);
+  d.advance(SETTLE);
+}
+
+#[test]
+#[ignore]
+fn download_missing() {
+  use riff_app::download_ui::DownloadMessage;
+  use riff_app::ui::ListRef;
+  let mut app = drive_app();
+  let playlist = &mut app.data.playlists[0];
+  playlist.tracks.truncate(3);
+  let one = playlist.tracks[0].clone();
+  let mut d = Driver::new("download_missing", app);
+  d.send(tools_reply("installed", "installed", "idle", 0));
+  let download_all = Message::Ui(UiMessage::List(
+    Box::new(ListRef::Playlist("pl-1".to_string())),
+    riff_app::ui::ListCommand::DownloadAll,
+  ));
+
+  d.take_effects();
+  d.send(download_all.clone());
+  d.snap("checking");
+  answer_downloaded(&mut d, &[false, true, false]);
+  assert!(shows(&mut d, "1 already here, 2 to download"));
+  download_captures(&mut d, "one-here");
+  d.click_id("download-again");
+  assert!(shows(&mut d, "1 already here, 3 to download"));
+  download_captures(&mut d, "again");
+  d.click_id("download-again");
+  d.take_effects();
+  d.click_text("Download");
+  let token = d.app.ui.download.token;
+  assert!(shows(&mut d, "Downloading 1/2"));
+  assert!(shows(&mut d, "3 tracks"));
+  download_captures(&mut d, "running");
+  for token in [token, token + 1] {
+    d.send(Message::Download(DownloadMessage::Finished(
+      token,
+      Ok("x.mp3".to_string()),
+    )));
+  }
+  assert_eq!(d.app.ui.modal, None);
+  d.snap("done");
+
+  d.take_effects();
+  d.send(download_all);
+  answer_downloaded(&mut d, &[true, true, true]);
+  assert!(shows(&mut d, "All these tracks are already here."));
+  d.take_effects();
+  d.click_text("Download");
+  assert!(d.take_effects().is_empty(), "the button is off");
+  download_captures(&mut d, "all-here");
+  d.click_text("Close");
+
+  d.send(Message::Download(DownloadMessage::Open(Box::new(one))));
+  answer_downloaded(&mut d, &[true]);
+  assert!(shows(&mut d, "Already in your downloads"));
+  download_captures(&mut d, "single");
+  d.take_effects();
+  d.click_text("Open folder");
+  assert!(d.take_effects().contains(&Effect::OpenDownloadsFolder));
+}

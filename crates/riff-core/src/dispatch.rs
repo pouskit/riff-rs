@@ -23,7 +23,7 @@ const GET_ONLY: [&str; 11] = [
   "/api/ytm/mood",
   "/api/ytm/new-albums",
 ];
-const POST_ONLY: [&str; 14] = [
+const POST_ONLY: [&str; 15] = [
   "/api/state",
   "/api/proxy-config",
   "/api/vibe",
@@ -38,6 +38,7 @@ const POST_ONLY: [&str; 14] = [
   "/api/save-custom-lyrics",
   "/api/releases",
   "/api/ytm-songs",
+  "/api/downloaded",
 ];
 
 /// Calls the operation for the given path. `None` if the path does not exist.
@@ -62,6 +63,7 @@ pub async fn call(
     "/api/radio" => radio::radio_tracks(core, params).await,
     "/api/check-cache" => library::check_cache(core, params).await,
     "/api/download" => download::download(core, params).await,
+    "/api/downloaded" => download::downloaded(params).await,
     "/api/playlist-import" => playlist::playlist_import(core, params).await,
     "/api/ytm-songs" => takeout::ytm_songs(core, params).await,
     "/api/tools-status" | "/api/tools/status" => tools::tools_status(core).await,

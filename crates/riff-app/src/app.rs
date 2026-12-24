@@ -457,6 +457,7 @@ pub enum Effect {
   PickPlugins,
   OpenPluginsFolder,
   OpenToolsFolder,
+  OpenDownloadsFolder,
   OpenEditorFile(crate::code_editor::EditorTarget),
   SaveEditorFile(crate::code_editor::EditorTarget, String),
   ReadThemeDraft(String),
@@ -4042,6 +4043,10 @@ fn run(effect: Effect, backend: &Arc<Backend>) -> Task<Message> {
     }
     Effect::OpenToolsFolder => Task::future(tokio::task::spawn_blocking(|| {
       riff_core::os::open_folder(&riff_core::services::tools::bin_dir());
+    }))
+    .discard(),
+    Effect::OpenDownloadsFolder => Task::future(tokio::task::spawn_blocking(|| {
+      riff_core::os::open_folder(&riff_core::services::playback::downloads_dir());
     }))
     .discard(),
     Effect::OpenPluginsFolder => Task::future(tokio::task::spawn_blocking(|| {

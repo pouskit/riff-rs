@@ -246,6 +246,23 @@ pub fn sanitize_filename(s: &str) -> String {
   cut.trim_end().to_string()
 }
 
+/// `Artist - Title` of a downloaded file. `clean`: `sanitize_filename`, or `clean_filename` before 1.1.
+fn download_stem(clean: fn(&str) -> String, artist: &str, title: &str) -> String {
+  let artist = if artist.is_empty() {
+    "unknown artist"
+  } else {
+    artist
+  };
+  let title = if title.is_empty() { "untitled" } else { title };
+  format!("{} - {}", clean(artist), clean(title))
+}
+
+/// Name of the file a download writes (numbered if taken), then the one a version before 1.1 gave it.
+pub(super) fn download_names(artist: &str, title: &str, ext: &str) -> [String; 2] {
+  [sanitize_filename, clean_filename]
+    .map(|clean| format!("{}.{ext}", download_stem(clean, artist, title)))
+}
+
 fn find_cached_file_by_meta(core: &Core, title: &str, artist: &str) -> Option<PathBuf> {
   if title.is_empty() {
     return None;
@@ -320,14 +337,7 @@ fn index_downloads(dir: &Path) -> HashMap<String, String> {
 }
 
 fn downloaded_name(index: &HashMap<String, String>, title: &str, artist: &str) -> Option<String> {
-  let artist = if artist.is_empty() {
-    "unknown artist"
-  } else {
-    artist
-  };
-  let title = if title.is_empty() { "untitled" } else { title };
-  let key =
-    |clean: fn(&str) -> String| format!("{} - {}", clean(artist), clean(title)).to_lowercase();
+  let key = |clean| download_stem(clean, artist, title).to_lowercase();
   // Names were not cut before 1.1.
   index
     .get(&key(sanitize_filename))

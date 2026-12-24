@@ -2,10 +2,12 @@
 
 use crate::app::{App, Effect, Message};
 use crate::manage::{ToolsWhy, tools_status_read};
-use crate::ui::Modal;
+use crate::ui::{Modal, ReplyTag};
+use crate::update::post_json;
 use crate::user_data::Track;
 use riff_audio::{AudioSettings, HqSettings};
 use riff_core::services::tools::Tool;
+use serde_json::{Value, json};
 use std::path::PathBuf;
 use std::time::Duration;
 
@@ -218,6 +220,48 @@ pub struct DownloadBatch {
   pub failed: usize,
   /// Cancel requested: the batch stops at the end of the current track.
   pub cancelling: bool,
+  /// Which titles are in the downloads folder; `None` while it is read.
+  pub present: Option<Vec<bool>>,
+  /// The titles already there are downloaded again.
+  pub again: bool,
+  /// Titles left out of the started batch.
+  pub skipped: usize,
+}
+
+impl DownloadBatch {
+  /// Titles of the list, those left out included.
+  #[must_use]
+  pub fn total(&self) -> usize {
+    self.tracks.len() + self.skipped
+  }
+
+  /// Titles found in the downloads folder.
+  #[must_use]
+  pub fn already(&self) -> usize {
+    let found = self.present.iter().flatten().filter(|here| **here).count();
+    self.skipped + found
+  }
+
+  /// Titles `Start` downloads: none while the folder is read.
+  #[must_use]
+  pub fn to_download(&self) -> usize {
+    self.present.as_ref().map_or(0, |present| {
+      present.iter().filter(|here| self.again || !**here).count()
+    })
+  }
+
+  /// Leaves out the titles already there, unless they are asked again.
+  fn skip_present(&mut self) {
+    let Some(present) = &mut self.present else {
+      return;
+    };
+    if !self.again {
+      let mut here = present.iter();
+      self.tracks.retain(|_| here.next() != Some(&true));
+      self.skipped = present.len() - self.tracks.len();
+    }
+    *present = vec![false; self.tracks.len()];
+  }
 }
 
 /// State of the window.
@@ -235,6 +279,10 @@ pub struct DownloadUi {
   pub wave_token: u64,
   /// Excerpt preview: playback stops at this position.
   pub preview_end: Option<f64>,
+  /// The single title of the window is in the downloads folder.
+  pub already: bool,
+  /// Number of the last check of the downloads folder: an older answer is ignored.
+  pub check_token: u64,
 }
 
 /// Messages of the window.
@@ -243,6 +291,8 @@ pub enum DownloadMessage {
   Open(Box<Track>),
   Tab(DownloadTab),
   Format(String),
+  Again(bool),
+  OpenFolder,
   Quality(String),
   ToggleEffects(bool),
   Start,
@@ -294,7 +344,62 @@ impl App {
     if download.quality.is_empty() {
       QUALITIES[0].0.clone_into(&mut download.quality);
     }
-    self.open_modal(Modal::Download)
+    let mut effects = self.open_modal(Modal::Download);
+    effects.extend(self.check_downloaded());
+    effects
+  }
+
+  /// Asks which files of the downloads folder the window would write again: the batch, or else its remote title.
+  fn check_downloaded(&mut self) -> Vec<Effect> {
+    let download = &mut self.ui.download;
+    download.check_token += 1;
+    download.already = false;
+    let tracks = match &mut download.batch {
+      Some(batch) => {
+        batch.present = None;
+        batch.tracks.as_slice()
+      }
+      None => match download.track.as_deref() {
+        Some(track) if !track.is_local() => std::slice::from_ref(track),
+        _ => return Vec::new(),
+      },
+    };
+    let tracks: Vec<Value> = tracks
+      .iter()
+      .map(|track| {
+        json!({
+          "title": track.title.as_deref().unwrap_or_default(),
+          "artist": track.artist.as_deref().unwrap_or_default(),
+        })
+      })
+      .collect();
+    vec![post_json(
+      ReplyTag::Downloaded {
+        token: download.check_token,
+      },
+      "/api/downloaded",
+      &json!({ "format": self.settings.download_format, "tracks": tracks }),
+    )]
+  }
+
+  /// Answer of `/api/downloaded`. Anything unexpected: nothing is there.
+  pub(crate) fn downloaded_reply(&mut self, token: u64, result: Result<Value, String>) {
+    let download = &mut self.ui.download;
+    if token != download.check_token {
+      return;
+    }
+    let reply = result.unwrap_or_default();
+    let files = reply["files"].as_array().map_or(&[][..], Vec::as_slice);
+    match &mut download.batch {
+      Some(batch) => {
+        batch.present = Some(if files.len() == batch.tracks.len() {
+          files.iter().map(Value::is_string).collect()
+        } else {
+          vec![false; batch.tracks.len()]
+        });
+      }
+      None => download.already = files.first().is_some_and(Value::is_string),
+    }
   }
 
   fn batch_running(&self) -> bool {
@@ -347,13 +452,18 @@ impl App {
       done: 0,
       failed: 0,
       cancelling: false,
+      present: None,
+      again: false,
+      skipped: 0,
     });
     download.tab = DownloadTab::File;
     download.state = DownloadState::Idle;
     if download.quality.is_empty() {
       QUALITIES[0].0.clone_into(&mut download.quality);
     }
-    self.open_modal(Modal::Download)
+    let mut effects = self.open_modal(Modal::Download);
+    effects.extend(self.check_downloaded());
+    effects
   }
 
   /// Starts the current track of the batch, through `DownloadPlan::Remote`.
@@ -395,10 +505,11 @@ impl App {
       return self.run_batch_track();
     }
     let (done, failed, total) = (batch.done, batch.failed, batch.tracks.len());
+    let skipped = batch.skipped;
     self.ui.download.batch = None;
     self.ui.download.state = DownloadState::Idle;
     let downloaded = self.i18n.t("Downloaded");
-    let (text, kind) = if failed > 0 || done < total {
+    let (mut text, kind) = if failed > 0 || done < total {
       (
         format!(
           "{downloaded} {done}/{total} ({failed} {})",
@@ -411,11 +522,15 @@ impl App {
         },
       )
     } else {
-      (
-        format!("{downloaded} {total} {}", self.i18n.t("tracks")),
-        ToastKind::Success,
-      )
+      let count = self.i18n.count(total, "1 track", "{count} tracks");
+      (format!("{downloaded} {count}"), ToastKind::Success)
     };
+    if skipped > 0 {
+      let here = self
+        .i18n
+        .count(skipped, "1 already here", "{count} already here");
+      text = format!("{text}, {here}");
+    }
     let mut effects = if self.ui.modal == Some(Modal::Download) {
       self.dismiss_modal().unwrap_or_default()
     } else {
@@ -532,9 +647,23 @@ impl App {
         }
       }
       DownloadMessage::Format(format) => {
+        let changed = self.settings.download_format != format;
         self.settings.download_format = format;
-        vec![Effect::SaveSettings(Box::new(self.settings.clone()))]
+        let mut effects = vec![Effect::SaveSettings(Box::new(self.settings.clone()))];
+        if changed && !self.batch_running() {
+          effects.extend(self.check_downloaded());
+        }
+        effects
       }
+      DownloadMessage::Again(again) => {
+        if !self.batch_running()
+          && let Some(batch) = &mut self.ui.download.batch
+        {
+          batch.again = again;
+        }
+        Vec::new()
+      }
+      DownloadMessage::OpenFolder => vec![Effect::OpenDownloadsFolder],
       DownloadMessage::Quality(quality) => {
         self.ui.download.quality = quality;
         Vec::new()
@@ -544,7 +673,10 @@ impl App {
         Vec::new()
       }
       DownloadMessage::Start => {
-        if self.ui.download.state == DownloadState::Running {
+        let batch = self.ui.download.batch.as_ref();
+        if self.ui.download.state == DownloadState::Running
+          || batch.is_some_and(|batch| batch.to_download() == 0)
+        {
           return Vec::new();
         }
         let tools = if self.ui.download.batch.is_some() {
@@ -561,7 +693,8 @@ impl App {
         }) {
           return effects;
         }
-        if self.ui.download.batch.is_some() {
+        if let Some(batch) = &mut self.ui.download.batch {
+          batch.skip_present();
           return self.run_batch_track();
         }
         let Some(job) = self.download_job() else {
@@ -693,7 +826,7 @@ mod tests {
   use crate::app::Message;
   use crate::i18n::I18n;
   use crate::settings::NativeSettings;
-  use crate::ui::{ListCommand, ListRef, UiMessage};
+  use crate::ui::{ListCommand, ListRef, ReplyTag, UiMessage};
   use crate::window::PersistedWindowState;
 
   /// With its tools installed: nothing to ask before a download.
@@ -1111,7 +1244,237 @@ mod tests {
     let unique = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     let id = app.data.create_playlist("P", tracks, 1, unique).unwrap();
     app.ui.playlist_id = Some(id.clone());
-    download_all(app, ListRef::Playlist(id))
+    let effects = download_all(app, ListRef::Playlist(id));
+    // Nothing of the batch is in the downloads folder.
+    if app.ui.download.state != DownloadState::Running
+      && let Some(count) = app.ui.download.batch.as_ref().map(|b| b.tracks.len())
+    {
+      answer(app, Ok(&vec![false; count]));
+    }
+    effects
+  }
+
+  /// Reply of the core to the last check of the downloads folder.
+  fn answer(app: &mut App, present: Result<&[bool], &str>) {
+    let token = app.ui.download.check_token;
+    reply(app, token, present);
+  }
+
+  fn reply(app: &mut App, token: u64, present: Result<&[bool], &str>) {
+    let result = present
+      .map(|present| {
+        let files: Vec<Option<&str>> = present.iter().map(|here| here.then_some("x.mp3")).collect();
+        serde_json::json!({ "files": files })
+      })
+      .map_err(str::to_string);
+    app.update(Message::Ui(UiMessage::Reply(
+      ReplyTag::Downloaded { token },
+      result,
+    )));
+  }
+
+  /// Token and body of the check among `effects`.
+  fn check_of(effects: &[Effect]) -> Option<(u64, serde_json::Value)> {
+    effects.iter().find_map(|effect| match effect {
+      Effect::CoreJson {
+        tag: ReplyTag::Downloaded { token },
+        path: "/api/downloaded",
+        body: Some(body),
+        ..
+      } => Some((*token, serde_json::from_str(body).unwrap())),
+      _ => None,
+    })
+  }
+
+  /// Batch of `a`, `b` and `c`, not answered yet.
+  fn open_abc(app: &mut App) -> Vec<Effect> {
+    app.open_download_batch("P".to_string(), remote(&["a", "b", "c"]), "none")
+  }
+
+  /// Starts the batch and finishes every title: the ids downloaded and the final message.
+  fn run_all(app: &mut App) -> (Vec<String>, String) {
+    let mut seen = Vec::new();
+    let mut effects = send(app, DownloadMessage::Start);
+    while let Some(job) = runs(&effects).first() {
+      seen.push(job.track.id.clone().unwrap());
+      effects = finish(app, Ok("x.mp3".to_string()));
+    }
+    let toast = toast_of(&effects).map_or_else(String::new, |(text, _)| text.to_string());
+    (seen, toast)
+  }
+
+  #[test]
+  fn a_batch_asks_which_titles_are_there() {
+    let mut app = app();
+    app.settings.download_format = "flac".to_string();
+    let (token, body) = check_of(&open_abc(&mut app)).expect("check");
+    assert_eq!(token, app.ui.download.check_token);
+    assert_eq!(body["format"], "flac");
+    assert_eq!(body["tracks"].as_array().map(Vec::len), Some(3));
+    assert_eq!(
+      body["tracks"][0],
+      serde_json::json!({ "title": "a", "artist": "" })
+    );
+    assert!(
+      send(&mut app, DownloadMessage::Start).is_empty(),
+      "no answer yet"
+    );
+  }
+
+  #[test]
+  fn only_the_missing_titles_are_downloaded_and_counted() {
+    let mut app = app();
+    open_abc(&mut app);
+    answer(&mut app, Ok(&[false, true, false]));
+    let batch = app.ui.download.batch.as_ref().unwrap();
+    assert_eq!((batch.already(), batch.to_download()), (1, 2));
+    send(&mut app, DownloadMessage::Start);
+    assert_eq!(app.batch_progress().as_deref(), Some("Downloading 1/2"));
+    let batch = app.ui.download.batch.as_ref().unwrap();
+    assert_eq!(
+      (batch.total(), batch.already(), batch.to_download()),
+      (3, 1, 2)
+    );
+    finish(&mut app, Ok("a.mp3".to_string()));
+    let effects = finish(&mut app, Ok("c.mp3".to_string()));
+    assert_eq!(
+      toast_of(&effects).map(|(text, _)| text),
+      Some("Downloaded 2 tracks, 1 already here")
+    );
+  }
+
+  #[test]
+  fn the_titles_already_there_are_downloaded_again_on_request() {
+    let mut app = app();
+    open_abc(&mut app);
+    answer(&mut app, Ok(&[false, true, false]));
+    send(&mut app, DownloadMessage::Again(true));
+    assert_eq!(app.ui.download.batch.as_ref().unwrap().to_download(), 3);
+    let (seen, toast) = run_all(&mut app);
+    assert_eq!(seen, ["a", "b", "c"]);
+    assert_eq!(toast, "Downloaded 3 tracks");
+  }
+
+  #[test]
+  fn nothing_starts_when_every_title_is_there() {
+    let mut app = app();
+    app.ui.manage.tools.status.ytdlp = false;
+    open_abc(&mut app);
+    answer(&mut app, Ok(&[true, true, true]));
+    assert!(send(&mut app, DownloadMessage::Start).is_empty());
+    assert!(app.ui.manage.tools.ask.is_none(), "no tool is needed");
+    assert_eq!(app.ui.download.state, DownloadState::Idle);
+  }
+
+  #[test]
+  fn the_titles_are_left_out_once_after_the_tools_are_installed() {
+    let mut app = app();
+    app.ui.manage.tools.status.ytdlp = false;
+    open_abc(&mut app);
+    answer(&mut app, Ok(&[true, false, false]));
+    assert!(runs(&send(&mut app, DownloadMessage::Start)).is_empty());
+    app.ui.manage.tools.status.ytdlp = true;
+    let (seen, toast) = run_all(&mut app);
+    assert_eq!(seen, ["b", "c"]);
+    assert_eq!(toast, "Downloaded 2 tracks, 1 already here");
+  }
+
+  #[test]
+  fn another_format_checks_again_and_drops_the_old_answer() {
+    let mut app = app();
+    let (old, _) = check_of(&open_abc(&mut app)).unwrap();
+    answer(&mut app, Ok(&[true, true, true]));
+    assert!(check_of(&send(&mut app, DownloadMessage::Format("mp3".to_string()))).is_none());
+    let effects = send(&mut app, DownloadMessage::Format("flac".to_string()));
+    let (token, body) = check_of(&effects).expect("new check");
+    assert_ne!(token, old);
+    assert_eq!(body["format"], "flac");
+    assert_eq!(app.ui.download.batch.as_ref().unwrap().present, None);
+    reply(&mut app, old, Ok(&[true, true, true]));
+    assert_eq!(app.ui.download.batch.as_ref().unwrap().present, None);
+    reply(&mut app, token, Ok(&[false, false, true]));
+    assert_eq!(app.ui.download.batch.as_ref().unwrap().to_download(), 2);
+  }
+
+  #[test]
+  fn an_unusable_answer_downloads_everything() {
+    let answers: [Result<&[bool], &str>; 3] = [Err("HTTP 500"), Ok(&[]), Ok(&[true])];
+    for present in answers {
+      let mut app = app();
+      open_abc(&mut app);
+      answer(&mut app, present);
+      let (seen, toast) = run_all(&mut app);
+      assert_eq!(seen, ["a", "b", "c"]);
+      assert_eq!(toast, "Downloaded 3 tracks");
+    }
+  }
+
+  #[test]
+  fn a_cancelled_batch_still_counts_the_titles_left_out() {
+    let mut app = app();
+    open_abc(&mut app);
+    answer(&mut app, Ok(&[true, false, false]));
+    send(&mut app, DownloadMessage::Start);
+    send(&mut app, DownloadMessage::Cancel);
+    let effects = finish(&mut app, Ok("b.mp3".to_string()));
+    assert_eq!(
+      toast_of(&effects).map(|(text, _)| text),
+      Some("Downloaded 1/2 (0 failed), 1 already here")
+    );
+  }
+
+  #[test]
+  fn a_running_batch_is_not_checked_again() {
+    let mut app = app();
+    open_abc(&mut app);
+    answer(&mut app, Ok(&[true, false, false]));
+    send(&mut app, DownloadMessage::Start);
+    let effects = send(&mut app, DownloadMessage::Format("flac".to_string()));
+    assert!(check_of(&effects).is_none());
+    send(&mut app, DownloadMessage::Again(true));
+    assert!(!app.ui.download.batch.as_ref().unwrap().again);
+  }
+
+  #[test]
+  fn a_single_title_already_there_is_said_and_checked_for_each_format() {
+    let mut app = app();
+    let (token, body) = check_of(&send(&mut app, DownloadMessage::Open(track()))).unwrap();
+    assert_eq!(
+      body["tracks"],
+      serde_json::json!([{ "title": "T", "artist": "A" }])
+    );
+    reply(&mut app, token, Ok(&[true]));
+    assert!(app.ui.download.already);
+    assert!(!runs(&send(&mut app, DownloadMessage::Start)).is_empty());
+    let effects = send(&mut app, DownloadMessage::Format("flac".to_string()));
+    assert!(check_of(&effects).is_some());
+    assert!(!app.ui.download.already);
+    reply(&mut app, token, Ok(&[true]));
+    assert!(!app.ui.download.already, "answer of another format");
+  }
+
+  #[test]
+  fn a_local_title_is_not_checked_and_drops_the_pending_answer() {
+    let mut app = app();
+    let (token, _) = check_of(&send(&mut app, DownloadMessage::Open(track()))).unwrap();
+    let local = Track {
+      platform: Some("local".to_string()),
+      path: Some("D:/a.mp3".to_string()),
+      ..*track()
+    };
+    let effects = send(&mut app, DownloadMessage::Open(Box::new(local)));
+    assert!(check_of(&effects).is_none());
+    reply(&mut app, token, Ok(&[true]));
+    assert!(!app.ui.download.already);
+  }
+
+  #[test]
+  fn the_downloads_folder_can_be_opened() {
+    let mut app = app();
+    assert_eq!(
+      send(&mut app, DownloadMessage::OpenFolder),
+      [Effect::OpenDownloadsFolder]
+    );
   }
 
   fn remote(ids: &[&str]) -> Vec<Track> {
