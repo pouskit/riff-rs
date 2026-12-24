@@ -1,5 +1,6 @@
 //! Jam state on the `App` side: parallel queue, participants, host counters, guest mirror.
 
+use super::code::JamCode;
 use super::protocol::{Participant, PlaybackState, SharedSound};
 use super::{Role, protocol};
 use crate::audio_prefs::Sound;
@@ -72,6 +73,8 @@ pub struct JamState {
   pub pending_fade: bool,
   /// Heartbeat: broadcasts the state even without change.
   pub force: bool,
+  /// The Discord activity carries a "Join the Jam" button: off at each new jam, never saved.
+  pub discord_button: bool,
   // Both.
   /// Personal sound from before the jam, captured on entry (a reconnection does not overwrite it) and returned on exit.
   /// Volume and equalizer follow the local sliders; the shared fields stay those from before the jam.
@@ -118,6 +121,7 @@ impl JamState {
       failures: 0,
       pending_fade: false,
       force: false,
+      discord_button: false,
       personal: None,
       shared: None,
       sound_pending: None,
@@ -173,6 +177,12 @@ impl JamState {
         || protocol::DEFAULT_GUEST_NAME.to_string(),
         |participant| participant.name.clone(),
       )
+  }
+
+  /// Short invite code of the host: the old long one has no link.
+  #[must_use]
+  pub fn short_code(&self) -> Option<JamCode> {
+    self.ticket.as_deref().and_then(JamCode::parse)
   }
 
   /// `uid` of the current track known by the host (guest).

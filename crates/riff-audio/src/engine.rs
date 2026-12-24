@@ -1356,6 +1356,10 @@ mod tests {
     speed: Mutex<u32>,
     opens: AtomicU64,
     frames: AtomicU64,
+    /// Samples of the voices rendered, their silences aside.
+    heard: AtomicU64,
+    /// Value of `heard` at which the output stands still.
+    hold_at: AtomicU64,
     peak_bits: AtomicU64,
     captured: Mutex<Vec<f32>>,
     default_changed: AtomicBool,
@@ -1375,6 +1379,8 @@ mod tests {
           speed: Mutex::new(speed),
           opens: AtomicU64::new(0),
           frames: AtomicU64::new(0),
+          heard: AtomicU64::new(0),
+          hold_at: AtomicU64::new(u64::MAX),
           peak_bits: AtomicU64::new(0),
           captured: Mutex::new(Vec::new()),
           default_changed: AtomicBool::new(false),
@@ -1392,6 +1398,26 @@ mod tests {
 
     fn reset_peak(&self) {
       self.state.peak_bits.store(0, Ordering::Relaxed);
+    }
+
+    fn heard(&self) -> u64 {
+      self.state.heard.load(Ordering::Relaxed)
+    }
+
+    /// Stands still once `seconds` have been heard, however slow the machine: the test acts, then calls `release`.
+    fn hold_at(&self, seconds: f64) {
+      let samples = (seconds * f64::from(RATE)) as u64;
+      self.state.hold_at.store(samples, Ordering::Relaxed);
+    }
+
+    fn wait_held(&self) {
+      wait_until_within("output held", HANG_GUARD, || {
+        self.heard() >= self.state.hold_at.load(Ordering::Relaxed)
+      });
+    }
+
+    fn release(&self) {
+      self.state.hold_at.store(u64::MAX, Ordering::Relaxed);
     }
 
     fn unplug(&self) {
@@ -1475,9 +1501,12 @@ mod tests {
       let thread = thread::spawn(move || {
         let (mut left, mut right) = (vec![0.0; 480], vec![0.0; 480]);
         while !thread_stop.load(Ordering::Acquire) {
-          if !thread_suspended.load(Ordering::Acquire) {
+          let held = state.heard.load(Ordering::Relaxed) >= state.hold_at.load(Ordering::Relaxed);
+          if !held && !thread_suspended.load(Ordering::Acquire) {
             mixer.render(&mut left, &mut right);
             state.frames.fetch_add(480, Ordering::Relaxed);
+            let heard = left.iter().filter(|value| **value != 0.0).count();
+            state.heard.fetch_add(heard as u64, Ordering::Relaxed);
             state
               .captured
               .lock()
@@ -2850,14 +2879,6 @@ mod tests {
     engine.prepare_next(id, source, Duration::ZERO, TrackLevel::default());
   }
 
-  fn wait_position(events: &Receiver<Event>, at: f64) {
-    wait_for(
-      events,
-      "position",
-      |e| matches!(e, Event::Position(p) if p.as_secs_f64() >= at),
-    );
-  }
-
   #[test]
   fn the_next_title_is_told_before_its_load_and_its_positions() {
     let output = FakeOutput::new(1);
@@ -2898,10 +2919,12 @@ mod tests {
   #[test]
   fn a_next_title_dropped_before_the_end_never_starts() {
     let output = FakeOutput::new(1);
+    output.hold_at(1.0);
     let (engine, events) = playing(&output, tone(2));
     prepare(&engine, 1, tone(1));
-    wait_position(&events, 0.9);
+    output.wait_held();
     engine.drop_next();
+    output.release();
     let all = events_until_ended(&events, &output);
     assert_eq!(advances(&all), [0u64; 0]);
     assert_eq!(loaded_durations(&all), [0u64; 0]);
@@ -2932,11 +2955,13 @@ mod tests {
   fn a_pause_over_the_end_keeps_the_next_title() {
     for pause_at in [0.6, 0.85] {
       let output = FakeOutput::new(1);
+      output.hold_at(pause_at);
       let (engine, events) = playing(&output, tone(1));
       // Long enough not to end before the pause reaches a slow machine.
       prepare(&engine, 1, tone(3));
-      wait_position(&events, pause_at);
+      output.wait_held();
       engine.pause();
+      output.release();
       wait_rendered(&output, 24_000);
       let mut all: Vec<Event> = events.try_iter().collect();
       engine.play();
@@ -2950,23 +2975,42 @@ mod tests {
   #[test]
   fn a_seek_back_after_the_decoding_ended_waits_for_the_real_end() {
     let output = FakeOutput::new(1);
-    let (engine, events) = playing(&output, tone(1));
-    prepare(&engine, 1, tone(1));
-    wait_position(&events, 0.8);
-    engine.seek(Duration::from_millis(200));
-    let start = output.state.frames.load(Ordering::Relaxed);
-    wait_for(&events, "Advanced", |e| matches!(e, Event::Advanced { .. }));
-    let rendered = output.state.frames.load(Ordering::Relaxed) - start;
-    assert!(rendered > u64::from(RATE) * 7 / 10, "{rendered} frames");
+    output.hold_at(0.8);
+    // Driven by hand: the seek is done before the output moves again.
+    let mut controller = controller(&output);
+    controller.handle(Control::Load {
+      source: tone(1),
+      start: Duration::ZERO,
+      autoplay: true,
+      level: TrackLevel::default(),
+    });
+    controller.handle(Control::PrepareNext {
+      id: 1,
+      source: tone(1),
+      start: Duration::ZERO,
+      level: TrackLevel::default(),
+    });
+    output.wait_held();
+    let start = output.heard();
+    controller.handle(Control::Seek(Duration::from_millis(200)));
+    output.release();
+    wait_until("the next title", || {
+      controller.tick();
+      controller.next.is_none()
+    });
+    let heard = output.heard() - start;
+    assert!(heard > u64::from(RATE) * 7 / 10, "{heard} samples");
   }
 
   #[test]
   fn a_lost_output_forgets_the_next_title() {
     let output = FakeOutput::new(1);
+    output.hold_at(0.5);
     let (engine, events) = playing(&output, tone(2));
     prepare(&engine, 1, tone(1));
-    wait_position(&events, 0.5);
+    output.wait_held();
     output.unplug();
+    output.release();
     let all = events_until_ended(&events, &output);
     assert_eq!(advances(&all), [0u64; 0], "{all:?}");
   }
@@ -2981,11 +3025,11 @@ mod tests {
       ..AudioSettings::default()
     });
     wait_for(&events, "Advanced", |e| matches!(e, Event::Advanced { .. }));
-    let start = output.state.frames.load(Ordering::Relaxed);
+    let start = output.heard();
     wait_for(&events, "Ended", |e| matches!(e, Event::Ended));
-    let rendered = output.state.frames.load(Ordering::Relaxed) - start;
+    let heard = output.heard() - start;
     // 2 s at twice the speed, its first quarter of a second already decoded at the old one.
-    assert!(rendered < u64::from(RATE) * 16 / 10, "{rendered} frames");
+    assert!(heard < u64::from(RATE) * 16 / 10, "{heard} samples");
   }
 
   #[test]

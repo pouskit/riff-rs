@@ -1,6 +1,8 @@
 //! Local channel protocol: one JSON request per line, 64 KB at most, read with a timeout.
 
+use crate::jam::link;
 use serde::{Deserialize, Serialize};
+use std::fmt;
 use std::time::Duration;
 use tokio::io::{AsyncBufReadExt, AsyncRead, AsyncReadExt, BufReader};
 
@@ -11,9 +13,10 @@ pub const READ_TIMEOUT: Duration = Duration::from_secs(5);
 /// Maximum number of files in a `show` request.
 pub const MAX_PATHS: usize = 256;
 const MAX_PATH_LEN: usize = 4096;
+pub(super) const NOT_A_LINK: &str = "not an invite link";
 
 /// Client request.
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
+#[derive(Clone, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum Request {
   /// Second instance: show the window, with audio files to open.
@@ -21,11 +24,24 @@ pub enum Request {
     #[serde(default)]
     paths: Vec<String>,
   },
+  /// Second instance: an invite link was opened.
+  Open { link: String },
   /// `riff lyrics`: receive the lyrics state at each change.
   Lyrics,
 }
 
-/// Response to a `show` request, or rejection of an invalid request.
+/// The link carries the code of a jam: it is not written.
+impl fmt::Debug for Request {
+  fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+    match self {
+      Self::Show { paths } => f.debug_struct("Show").field("paths", paths).finish(),
+      Self::Open { .. } => f.write_str("Open { .. }"),
+      Self::Lyrics => f.write_str("Lyrics"),
+    }
+  }
+}
+
+/// Response to a `show` or `open` request, or rejection of an invalid request.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
 pub struct Reply {
   pub ok: bool,
@@ -76,8 +92,13 @@ pub enum ProtocolError {
 }
 
 impl Request {
-  /// Rejects requests whose paths are excessive or contain a nul byte.
+  /// Rejects requests whose paths are excessive or contain a nul byte, and links that are not invitations.
   pub fn validate(self) -> Result<Self, ProtocolError> {
+    if let Self::Open { link } = &self
+      && link::code_from_link(link).is_none()
+    {
+      return Err(ProtocolError::Invalid(NOT_A_LINK.into()));
+    }
     if let Self::Show { paths } = &self {
       if paths.len() > MAX_PATHS {
         return Err(ProtocolError::Invalid(format!(
@@ -278,6 +299,46 @@ mod tests {
       paths: vec!["a".repeat(MAX_PATH_LEN + 1)],
     });
     assert!(matches!(read(&line).await, Err(ProtocolError::Invalid(_))));
+  }
+
+  async fn read_open(link: &str) -> Result<Request, ProtocolError> {
+    read(&encode_line(&Request::Open { link: link.into() })).await
+  }
+
+  #[tokio::test]
+  async fn parses_open_with_a_jam_link() {
+    assert_eq!(
+      read(b"{\"type\":\"open\",\"link\":\"riff://jam/K7Q-M2X\"}\n").await,
+      Ok(Request::Open {
+        link: "riff://jam/K7Q-M2X".into()
+      })
+    );
+  }
+
+  #[tokio::test]
+  async fn rejects_open_without_a_jam_link() {
+    let long = format!("riff://jam/{}", "A".repeat(10_000));
+    for link in ["", "riff://jam/K7Q-M2", "C:\\a.mp3", "K7Q-M2X", &long] {
+      assert!(
+        matches!(read_open(link).await, Err(ProtocolError::Invalid(_))),
+        "{link:.40}"
+      );
+    }
+    assert!(matches!(
+      read(b"{\"type\":\"open\"}\n").await,
+      Err(ProtocolError::Invalid(_))
+    ));
+  }
+
+  #[test]
+  fn the_debug_of_a_request_never_shows_a_link() {
+    let text = format!(
+      "{:?}",
+      Request::Open {
+        link: "riff://jam/K7Q-M2X".into()
+      }
+    );
+    assert!(!text.contains("K7Q") && !text.contains("riff:"), "{text}");
   }
 
   #[test]

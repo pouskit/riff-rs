@@ -488,6 +488,23 @@ mod tests {
   }
 
   #[test]
+  fn an_invite_link_waits_for_the_import_choice() {
+    let code = crate::jam::code::JamCode::parse("K7Q-M2X").expect("code");
+    let mut app = waiting_app();
+    open(&mut app);
+    app.update(Message::Jam(crate::jam::JamMessage::Invited(code)));
+    assert!(app.dialog.is_none());
+    choose(&mut app, ImportChoice::Fresh);
+    assert!(app.dialog.is_none(), "still on the import screen");
+    let done = outcome_of(&app, ImportChoice::Fresh, &MemoryStore::default());
+    app.update(Message::Import(ImportMessage::Done(Box::new(done))));
+    assert_eq!(
+      app.dialog.as_ref().map(|dialog| dialog.title.as_str()),
+      Some("Join this Jam?")
+    );
+  }
+
+  #[test]
   fn a_native_file_locked_before_the_choice_is_reported_after_it() {
     let mut app = waiting_app();
     open(&mut app);

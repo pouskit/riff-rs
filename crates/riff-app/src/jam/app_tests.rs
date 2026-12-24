@@ -1,5 +1,6 @@
 //! Jam tests at the `App` level: no window, no network, `App` driven by `Message::Jam`.
 
+use super::code::JamCode;
 use super::protocol::{
   Current, Entry, JamSound, Notice, NoticeKind, Op, Participant, PlaybackState, QueueState,
   Refusal, SharedSound, WireTrack,
@@ -2571,4 +2572,318 @@ fn a_pill_pressed_while_joining_does_not_enter_the_personal_sound() {
     AudioMessage::TrackPreset("p_slowed_rain".to_string()),
   );
   assert!(app.ui.audio.live.rain.abs() < f32::EPSILON);
+}
+
+// ---- Invite links ----
+
+fn invite_code(text: &str) -> JamCode {
+  JamCode::parse(text).expect("code")
+}
+
+fn invite(app: &mut App, code: &str) -> Vec<Effect> {
+  jam(app, JamMessage::Invited(invite_code(code)))
+}
+
+fn joins(effects: &[Effect]) -> Vec<&str> {
+  effects
+    .iter()
+    .filter_map(|effect| match effect {
+      Effect::JamJoin { ticket, .. } => Some(ticket.as_str()),
+      _ => None,
+    })
+    .collect()
+}
+
+fn dialog_body(app: &App) -> &str {
+  app
+    .dialog
+    .as_ref()
+    .map_or("", |dialog| dialog.body.as_str())
+}
+
+fn toasted(effects: &[Effect], message: &str) -> bool {
+  effects
+    .iter()
+    .any(|effect| matches!(effect, Effect::Toast(toast, _) if toast == message))
+}
+
+fn named_app() -> App {
+  let mut app = base_app(Vec::new());
+  app.settings.jam_name = "Lea".to_string();
+  app
+}
+
+#[test]
+fn a_link_asks_and_only_join_connects() {
+  let mut app = named_app();
+  let effects = invite(&mut app, "K7Q-M2X");
+  assert!(joins(&effects).is_empty(), "{effects:?}");
+  assert!(effects.contains(&Effect::FocusOverlay));
+  assert!(app.jam.is_none() && !app.ui.jam_panel.open);
+  assert!(app.ui.jam_panel.code.is_empty());
+  let dialog = app.dialog.clone().expect("question");
+  assert_eq!(dialog.title, "Join this Jam?");
+  assert_eq!(
+    dialog.body,
+    "Code K7Q-M2X. The other participants will see your name, Lea, and may see your IP address."
+  );
+  assert_eq!(dialog.cancel, "Cancel");
+  assert_eq!(dialog.confirm.as_deref(), Some("Join"));
+
+  let effects = app.update(Message::ConfirmDialog);
+  assert_eq!(joins(&effects), ["K7Q-M2X"]);
+  assert!(app.jam_is_guest() && app.ui.jam_panel.open);
+  assert_eq!(app.ui.jam_panel.code, "K7Q-M2X");
+  assert!(app.dialog.is_none());
+  assert!(joins(&app.update(Message::ConfirmDialog)).is_empty());
+}
+
+#[test]
+fn a_cancelled_invitation_is_forgotten() {
+  for close in [Message::CloseDialog, Message::Escape] {
+    let mut app = named_app();
+    invite(&mut app, "K7Q-M2X");
+    let effects = app.update(close);
+    assert!(joins(&effects).is_empty());
+    app.update(Message::Jam(JamMessage::TogglePanel));
+    assert!(app.dialog.is_none() && app.jam.is_none());
+    assert!(app.ui.jam_panel.code.is_empty());
+  }
+}
+
+#[test]
+fn a_link_during_a_jam_only_says_so() {
+  let (mut hosting, _) = host();
+  let mut guesting = base_app(Vec::new());
+  guesting.ui.jam_panel.code = "AAA-BBB".to_string();
+  jam(&mut guesting, JamMessage::Join);
+  for app in [&mut hosting, &mut guesting] {
+    let open = app.ui.jam_panel.open;
+    let code = app.ui.jam_panel.code.clone();
+    let effects = invite(app, "K7Q-M2X");
+    assert!(joins(&effects).is_empty());
+    assert!(toasted(&effects, "Leave the current Jam first"));
+    assert!(app.dialog.is_none() && app.jam.is_some());
+    assert_eq!(
+      (app.ui.jam_panel.open, &app.ui.jam_panel.code),
+      (open, &code)
+    );
+  }
+}
+
+#[test]
+fn the_last_of_two_links_replaces_the_question() {
+  let mut app = named_app();
+  invite(&mut app, "AAA-BBB");
+  invite(&mut app, "K7Q-M2X");
+  assert!(dialog_body(&app).starts_with("Code K7Q-M2X."));
+  let effects = app.update(Message::ConfirmDialog);
+  assert_eq!(joins(&effects), ["K7Q-M2X"]);
+  assert!(
+    app.dialog.is_none(),
+    "the first question does not come back"
+  );
+}
+
+fn other_dialog(app: &mut App, action: Option<Message>) {
+  app.update(Message::OpenDialog(
+    crate::widgets::dialog::Dialog {
+      title: "Other".to_string(),
+      body: String::new(),
+      cancel: "Cancel".to_string(),
+      confirm: Some("Delete".to_string()),
+    },
+    action.map(Box::new),
+  ));
+}
+
+fn dialog_title(app: &App) -> &str {
+  app
+    .dialog
+    .as_ref()
+    .map_or("", |dialog| dialog.title.as_str())
+}
+
+#[test]
+fn another_dialog_is_not_overwritten() {
+  for close in [
+    Message::CloseDialog,
+    Message::Escape,
+    Message::ConfirmDialog,
+  ] {
+    let mut app = named_app();
+    other_dialog(&mut app, None);
+    invite(&mut app, "AAA-BBB");
+    invite(&mut app, "K7Q-M2X");
+    assert_eq!(dialog_title(&app), "Other");
+    let effects = app.update(close);
+    assert!(joins(&effects).is_empty());
+    assert!(dialog_body(&app).starts_with("Code K7Q-M2X."));
+  }
+}
+
+#[test]
+fn the_action_of_the_other_dialog_runs_before_the_question() {
+  let mut app = named_app();
+  other_dialog(&mut app, Some(Message::Jam(JamMessage::TogglePanel)));
+  invite(&mut app, "K7Q-M2X");
+  app.update(Message::ConfirmDialog);
+  assert!(app.ui.jam_panel.open);
+  assert_eq!(dialog_title(&app), "Join this Jam?");
+}
+
+#[test]
+fn a_dialog_that_opens_over_the_question_gives_it_back_after() {
+  let mut app = named_app();
+  invite(&mut app, "K7Q-M2X");
+  other_dialog(&mut app, None);
+  assert_eq!(dialog_title(&app), "Other");
+  app.update(Message::CloseDialog);
+  assert_eq!(dialog_title(&app), "Join this Jam?");
+  assert_eq!(joins(&app.update(Message::ConfirmDialog)), ["K7Q-M2X"]);
+}
+
+#[test]
+fn a_jam_started_while_the_link_waited_drops_it() {
+  let mut app = named_app();
+  other_dialog(&mut app, Some(Message::Jam(JamMessage::Start)));
+  invite(&mut app, "K7Q-M2X");
+  let effects = app.update(Message::ConfirmDialog);
+  assert!(app.jam_is_host() && app.dialog.is_none());
+  assert!(joins(&effects).is_empty());
+  assert!(toasted(&effects, "Leave the current Jam first"));
+}
+
+#[test]
+fn a_link_leaves_compact_mode_which_shows_no_dialog() {
+  let mut app = named_app();
+  app.update(Message::ToggleMiniMode);
+  app.update(Message::WindowResized(iced::Size::new(380.0, 160.0)));
+  assert!(app.compact_layout());
+  let effects = invite(&mut app, "K7Q-M2X");
+  assert!(
+    effects
+      .iter()
+      .any(|effect| matches!(effect, Effect::LeaveMiniWindow(..))),
+    "{effects:?}"
+  );
+  assert!(app.window.mini.is_none());
+  assert_eq!(dialog_title(&app), "Join this Jam?");
+}
+
+#[test]
+fn the_code_never_shows_in_a_debug_of_the_messages() {
+  let code = invite_code("K7Q-M2X");
+  for message in [
+    JamMessage::Invited(code.clone()),
+    JamMessage::AcceptInvite(code),
+  ] {
+    let text = format!("{:?}", Message::Jam(message));
+    assert!(!text.contains("K7Q") && !text.contains("M2X"), "{text}");
+  }
+}
+
+#[test]
+fn a_link_pasted_or_typed_in_the_field_becomes_its_code() {
+  for link in [
+    "https://pouskit.github.io/riff-rs/jam/#K7Q-M2X",
+    "  riff://jam/k7qm2x\n",
+  ] {
+    let mut app = base_app(Vec::new());
+    jam(&mut app, JamMessage::Pasted(Some(link.to_string())));
+    assert_eq!(app.ui.jam_panel.code, "K7Q-M2X", "{link:?}");
+    jam(&mut app, JamMessage::CodeInput(String::new()));
+    jam(&mut app, JamMessage::CodeInput(link.to_string()));
+    assert_eq!(app.ui.jam_panel.code, "K7Q-M2X", "{link:?}");
+  }
+}
+
+#[test]
+fn a_link_typed_key_by_key_becomes_its_code() {
+  for link in [
+    "https://pouskit.github.io/riff-rs/jam/#k7q-m2x",
+    "riff://jam/k7q-m2x",
+  ] {
+    let mut app = base_app(Vec::new());
+    for key in link.chars() {
+      let field = format!("{}{key}", app.ui.jam_panel.code);
+      jam(&mut app, JamMessage::CodeInput(field));
+    }
+    assert_eq!(app.ui.jam_panel.code, "K7Q-M2X", "{link}");
+  }
+}
+
+#[test]
+fn a_bad_link_in_the_field_joins_nothing_else() {
+  let mut app = base_app(Vec::new());
+  let bad = "https://evil.example/#K7Q-M2X";
+  jam(&mut app, JamMessage::Pasted(Some(bad.to_string())));
+  assert_ne!(app.ui.jam_panel.code, "K7Q-M2X");
+  let long = format!("riff://jam/{}", "a".repeat(10_000));
+  jam(&mut app, JamMessage::Pasted(Some(long)));
+  assert!(app.ui.jam_panel.code.len() <= 1_024);
+}
+
+/// Host whose invite code is the short one.
+fn short_code_host() -> App {
+  let (mut app, _) = host();
+  event(
+    &mut app,
+    JamEvent::Hosting {
+      ticket: "K7Q-M2X".to_string(),
+    },
+  );
+  app
+}
+
+#[test]
+fn copy_link_gives_the_page_of_a_short_code_only() {
+  let mut app = short_code_host();
+  assert_eq!(
+    jam(&mut app, JamMessage::CopyLink),
+    [
+      Effect::CopyText("https://pouskit.github.io/riff-rs/jam/#K7Q-M2X".to_string()),
+      Effect::Toast(
+        "Link copied".to_string(),
+        crate::widgets::toast::ToastKind::Success
+      ),
+    ]
+  );
+  let (mut legacy, _) = host();
+  assert!(jam(&mut legacy, JamMessage::CopyLink).is_empty());
+}
+
+#[test]
+fn the_discord_button_is_off_until_the_host_turns_it_on() {
+  let mut app = short_code_host();
+  assert_eq!(app.jam_discord_code(), None);
+  jam(&mut app, JamMessage::DiscordButton(true));
+  assert_eq!(app.jam_discord_code(), Some(invite_code("K7Q-M2X")));
+  event(
+    &mut app,
+    JamEvent::CodeChanged {
+      ticket: "AAA-BBB".to_string(),
+    },
+  );
+  assert_eq!(app.jam_discord_code(), Some(invite_code("AAA-BBB")));
+  jam(&mut app, JamMessage::End);
+  jam(&mut app, JamMessage::TaskEnded(1, EndCause::Stopped));
+  assert_eq!(app.jam_discord_code(), None);
+  jam(&mut app, JamMessage::Start);
+  event(
+    &mut app,
+    JamEvent::Hosting {
+      ticket: "K7Q-M2X".to_string(),
+    },
+  );
+  assert_eq!(app.jam_discord_code(), None, "each new jam starts off");
+}
+
+#[test]
+fn a_guest_never_shows_the_discord_button() {
+  let mut app = base_app(Vec::new());
+  app.ui.jam_panel.code = "K7Q-M2X".to_string();
+  jam(&mut app, JamMessage::Join);
+  jam(&mut app, JamMessage::DiscordButton(true));
+  assert_eq!(app.jam_discord_code(), None);
 }

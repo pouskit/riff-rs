@@ -494,6 +494,8 @@ pub struct JamPanel {
   pub code: String,
   /// Name entered; empty: saved or default name.
   pub name: String,
+  /// Code of an invite link not asked about yet.
+  pub invite: Option<crate::jam::code::JamCode>,
 }
 
 /// Input or information window.

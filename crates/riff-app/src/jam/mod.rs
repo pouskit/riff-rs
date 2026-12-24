@@ -8,6 +8,7 @@ pub mod client;
 pub mod code;
 pub mod host;
 pub mod iroh;
+pub mod link;
 #[cfg(test)]
 pub mod memory;
 pub mod protocol;
@@ -47,7 +48,15 @@ pub enum JamMessage {
   Paste,
   Pasted(Option<String>),
   Join,
+  /// An invite link was opened.
+  Invited(code::JamCode),
+  /// "Join" of the question the link asked: the only way it connects.
+  AcceptInvite(code::JamCode),
   CopyCode,
+  /// Host: the web page of the invitation.
+  CopyLink,
+  /// Host: the Join the Jam button of the Discord activity.
+  DiscordButton(bool),
   /// Guest.
   Leave,
   /// Host.

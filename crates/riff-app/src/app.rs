@@ -725,6 +725,7 @@ impl App {
     let track_before = self.player.track_gen;
     let effects = self.dispatch(message);
     let mut effects = self.jam_after_update(effects);
+    effects.extend(self.jam_ask_invite());
     if self.player.track_gen != track_before {
       effects.extend(self.next_up_moved());
     }
@@ -993,6 +994,7 @@ impl App {
         effects
       }
       Message::OpenDialog(dialog, action) => {
+        self.jam_requeue_invite();
         self.dialog = Some(dialog);
         self.dialog_action = action;
         vec![Effect::FocusOverlay]
@@ -2843,6 +2845,10 @@ impl Program {
         );
         Task::batch(tasks)
       }
+      SystemEvent::JoinJam(code) => Task::batch([
+        self.show_main(),
+        self.update(Message::Jam(JamMessage::Invited(code))),
+      ]),
       SystemEvent::ToggleWindow if self.system.main_hidden => self.show_main(),
       SystemEvent::ToggleWindow => self.hide_main(),
       SystemEvent::Command(command) => {

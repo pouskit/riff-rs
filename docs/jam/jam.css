@@ -1,0 +1,96 @@
+:root {
+  color-scheme: dark;
+  --page: #111114;
+  --card: #1c1c21;
+  --text: #f0eff4;
+  --muted: #bdbbc6;
+  --accent: #c9b8ff;
+  --on-accent: #1e1145;
+  --line: #6f6c7b;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+[hidden] {
+  display: none !important;
+}
+
+body {
+  margin: 0;
+  min-height: 100vh;
+  display: grid;
+  place-items: center;
+  padding: 24px 16px;
+  background: var(--page);
+  color: var(--text);
+  font: 1rem/1.5 system-ui, -apple-system, "Segoe UI", sans-serif;
+}
+
+main {
+  width: 100%;
+  max-width: 420px;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  padding: 32px 24px;
+  border-radius: 24px;
+  background: var(--card);
+  text-align: center;
+}
+
+h1 {
+  margin: 0;
+  font-size: 1.5rem;
+  line-height: 1.25;
+}
+
+p {
+  margin: 0;
+  text-wrap: balance;
+  color: var(--muted);
+}
+
+#code {
+  color: var(--text);
+  font: 700 2.75rem/1.2 ui-monospace, "Cascadia Mono", Consolas, monospace;
+  letter-spacing: 0.08em;
+  user-select: all;
+}
+
+.button {
+  display: block;
+  padding: 12px 24px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  color: var(--text);
+  font-weight: 600;
+  text-decoration: none;
+}
+
+.button:hover {
+  border-color: var(--accent);
+}
+
+.primary {
+  border-color: var(--accent);
+  background: var(--accent);
+  color: var(--on-accent);
+}
+
+.button:focus-visible {
+  outline: 3px solid var(--text);
+  outline-offset: 3px;
+}
+
+#phone {
+  display: none;
+  font-size: 0.875rem;
+}
+
+@media (pointer: coarse), (max-width: 480px) {
+  #phone {
+    display: block;
+  }
+}

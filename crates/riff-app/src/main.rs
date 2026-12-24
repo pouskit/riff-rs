@@ -2,7 +2,7 @@
 //! Lancement de l'application native.
 
 use riff_app::app::{Program, StartArgs};
-use riff_app::system::startup::{self, Outcome};
+use riff_app::system::startup::{self, Launch, Outcome};
 use riff_app::system::{autostart, cli};
 use riff_app::theme::fonts;
 use riff_app::window::PersistedWindowState;
@@ -60,13 +60,23 @@ fn main() -> iced::Result {
   }
   // Before any access to the data folder (log, `riff lyrics`): takes over the old default folder.
   let adoption = riff_core::adopt::adopt_previous_data();
-  let raw_args: Vec<String> = std::env::args().skip(1).collect();
+  // Lossy: `args` panics on an argument that is not Unicode, and a link can carry one.
+  let launch = Launch::read(
+    std::env::args_os()
+      .skip(1)
+      .map(|arg| arg.to_string_lossy().into_owned())
+      .collect(),
+  );
+  let raw_args = launch.args();
   // `riff lyrics`: never opens a window or takes the channel, detected first.
-  if cli::is_lyrics_command(&raw_args) {
+  if cli::is_lyrics_command(raw_args) {
     std::process::exit(cli::run());
   }
   init_tracing();
   riff_app::crash::install(paths::log_dir());
+  if launch == Launch::Link(None) {
+    tracing::warn!("unreadable invite link ignored");
+  }
   match &adoption {
     riff_core::adopt::Adoption::Skipped => {}
     riff_core::adopt::Adoption::Done {
@@ -84,7 +94,7 @@ fn main() -> iced::Result {
   if !raw_args.iter().any(|arg| {
     arg == "--t0" || arg == "--scene" || arg == "--bench-scroll" || arg == "--latency-log"
   }) {
-    if let Outcome::Exit(code) = startup::acquire(&raw_args) {
+    if let Outcome::Exit(code) = startup::acquire(&launch) {
       std::process::exit(code);
     }
     if let Some(report) = riff_app::crash::take_pending(&paths::log_dir()) {
@@ -107,7 +117,7 @@ fn main() -> iced::Result {
     riff_app::system::platform::windows_shell::APP_ID,
   );
   let window_state = PersistedWindowState::read(&paths::window_state_path()).unwrap_or_default();
-  let args = StartArgs::parse(raw_args);
+  let args = StartArgs::parse(raw_args.to_vec());
   // Applied when the fonts are loaded below, before the first text is laid out.
   fonts::select(riff_app::settings::read_ui_font(
     &riff_app::settings::settings_path(),

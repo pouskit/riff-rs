@@ -1,9 +1,11 @@
 //! Startup: single instance, second instance, local channel shared with the rest of the application.
 
 use super::SystemEvent;
-use super::channel::{self, Claim, Server};
+use super::channel::{self, Claim, Opening, Server};
 use super::host::Report;
 use super::protocol::LyricsState;
+use crate::jam::code::JamCode;
+use crate::jam::link;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock};
 use tokio::sync::mpsc;
@@ -21,6 +23,41 @@ pub enum Outcome {
   Run,
   /// Exit with this code: another instance's window was shown, or the test failed.
   Exit(i32),
+}
+
+/// What the command line asks for. A `riff:` link comes from anyone (a web page): once one argument is one, no
+/// other argument is read, so that a trapped link cannot slip in a flag or a file.
+#[derive(Debug, PartialEq, Eq)]
+pub enum Launch {
+  Args(Vec<String>),
+  /// `None`: a link that does not read.
+  Link(Option<JamCode>),
+}
+
+impl Launch {
+  #[must_use]
+  pub fn read(args: Vec<String>) -> Self {
+    match args.iter().find(|arg| link::is_app_scheme(arg)) {
+      Some(arg) => Self::Link(link::code_from_link(arg)),
+      None => Self::Args(args),
+    }
+  }
+
+  /// Arguments left to the rest of the startup: none with a link.
+  #[must_use]
+  pub fn args(&self) -> &[String] {
+    match self {
+      Self::Args(args) => args,
+      Self::Link(_) => &[],
+    }
+  }
+
+  fn code(&self) -> Option<&JamCode> {
+    match self {
+      Self::Args(_) => None,
+      Self::Link(code) => code.as_ref(),
+    }
+  }
 }
 
 /// Runtime of the local channel and system tasks: a single thread, the activity is low.
@@ -86,38 +123,57 @@ pub fn files_from_args(args: &[String], cwd: &Path) -> Vec<PathBuf> {
     .collect()
 }
 
+/// Events of this instance. A link given at its launch is the first one.
+fn open_events(launch: &Launch) -> mpsc::UnboundedSender<SystemEvent> {
+  let (tx, rx) = mpsc::unbounded_channel();
+  if let Some(code) = launch.code() {
+    let _ = tx.send(SystemEvent::JoinJam(code.clone()));
+  }
+  if let Ok(mut slot) = RECEIVER.lock() {
+    *slot = Some(rx);
+  }
+  tx
+}
+
 /// Takes the local channel. Second instance: asks the first to show itself, then returns [`Outcome::Exit`].
-pub fn acquire(args: &[String]) -> Outcome {
+pub fn acquire(launch: &Launch) -> Outcome {
   let label = channel::channel_name();
-  let (shows, mut show_events) = mpsc::unbounded_channel();
-  let claim = runtime().block_on(channel::claim(&label, shows));
+  let (openings, mut received) = mpsc::unbounded_channel();
+  let claim = runtime().block_on(channel::claim(&label, openings));
   match claim {
     Ok(Claim::Primary(server)) => {
-      let (tx, rx) = mpsc::unbounded_channel();
+      let tx = open_events(launch);
       let forward = tx.clone();
       runtime().spawn(async move {
-        while let Some(paths) = show_events.recv().await {
-          if forward.send(SystemEvent::Show(paths)).is_err() {
+        while let Some(opening) = received.recv().await {
+          let event = match opening {
+            Opening::Files(paths) => SystemEvent::Show(paths),
+            Opening::Jam(code) => SystemEvent::JoinJam(code),
+          };
+          if forward.send(event).is_err() {
             break;
           }
         }
       });
       let _ = SENDER.set(tx);
-      if let Ok(mut slot) = RECEIVER.lock() {
-        *slot = Some(rx);
-      }
       let _ = SERVER.set(server);
       Outcome::Run
     }
     // Session launch while an instance is already running: nothing to show, the window must not pop up.
-    Ok(Claim::Existing) if super::autostart::is_tray_launch(args) => Outcome::Exit(0),
+    Ok(Claim::Existing) if super::autostart::is_tray_launch(launch.args()) => Outcome::Exit(0),
     Ok(Claim::Existing) => {
-      let cwd = std::env::current_dir().unwrap_or_default();
-      let files = files_from_args(args, &cwd)
-        .into_iter()
-        .map(|path| path.to_string_lossy().into_owned())
-        .collect();
-      match runtime().block_on(channel::notify_show(&label, files)) {
+      let sent = runtime().block_on(async {
+        if let Some(code) = launch.code() {
+          return channel::notify_open(&label, link::app_link(code)).await;
+        }
+        let cwd = std::env::current_dir().unwrap_or_default();
+        let files = files_from_args(launch.args(), &cwd)
+          .into_iter()
+          .map(|path| path.to_string_lossy().into_owned())
+          .collect();
+        channel::notify_show(&label, files).await
+      });
+      match sent {
         Ok(()) => Outcome::Exit(0),
         Err(error) => {
           tracing::error!(%error, "another Riff instance answers badly on the local channel");
@@ -128,6 +184,10 @@ pub fn acquire(args: &[String]) -> Outcome {
     Err(error) => {
       // No channel: the application starts anyway, without single instance or `riff lyrics`.
       tracing::warn!(%error, "local channel unavailable");
+      if launch.code().is_some() {
+        // The link of this launch still gets its question.
+        drop(open_events(launch));
+      }
       Outcome::Run
     }
   }
@@ -147,6 +207,44 @@ mod tests {
       "-x".to_string(),
     ];
     assert_eq!(files_from_args(&args, cwd), vec![cwd.join("a.mp3")]);
+  }
+
+  fn strings(args: &[&str]) -> Vec<String> {
+    args.iter().map(|arg| (*arg).to_string()).collect()
+  }
+
+  #[test]
+  fn a_link_is_the_only_argument_read() {
+    let code = JamCode::parse("K7Q-M2X").expect("code");
+    for args in [
+      &["riff://jam/K7Q-M2X"][..],
+      &["riff://jam/K7Q-M2X", "--scene", "x"],
+      &["lyrics", "riff://jam/K7Q-M2X"],
+      &["--bench-scroll", "a.mp3", "RIFF://JAM/k7qm2x"],
+    ] {
+      let launch = Launch::read(strings(args));
+      assert_eq!(launch, Launch::Link(Some(code.clone())), "{args:?}");
+      assert!(launch.args().is_empty());
+    }
+  }
+
+  #[test]
+  fn an_unreadable_link_still_drops_the_other_arguments() {
+    for args in [
+      &["riff://jam/nope", "--dev"][..],
+      &["lyrics", "riff:", "a.mp3"],
+      &["riff://jam/K7Q-M2X\" --scene"],
+    ] {
+      let launch = Launch::read(strings(args));
+      assert_eq!(launch, Launch::Link(None), "{args:?}");
+      assert!(launch.args().is_empty());
+    }
+  }
+
+  #[test]
+  fn without_a_link_the_arguments_are_untouched() {
+    let args = strings(&["--dev", "riffjam.mp3", "C:\\riff: a.mp3"]);
+    assert_eq!(Launch::read(args.clone()).args(), args);
   }
 
   #[test]

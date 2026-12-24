@@ -26,8 +26,9 @@ use riff_app::app::{Effect, Message};
 use riff_app::audio_prefs::{AudioMessage, AudioTab, EqCurve, SoundField};
 use riff_app::explore::ExploreMessage;
 use riff_app::i18n::{I18n, UI_KEYS};
-use riff_app::jam::Role;
+use riff_app::jam::code::JamCode;
 use riff_app::jam::state::{EntryMeta, JamState};
+use riff_app::jam::{JamEvent, JamMessage, Role};
 use riff_app::listen_months::{MonthKey, Period};
 use riff_app::lyrics::tvk::TvkMessage;
 use riff_app::lyrics::update::LyricsMessage;
@@ -2614,6 +2615,92 @@ fn equalizer() {
   d.click_id("eq-curve-flat");
   assert_eq!(d.app.active_curve(), Some(EqCurve::Flat));
   d.snap("flat");
+}
+
+/// Screen of the invite links: the question of a link, then the host panel with "Copy link" and the Discord switch,
+/// at both sizes, in English and French.
+#[test]
+#[ignore]
+fn jam_link() {
+  let mut app = drive_app();
+  app.settings.jam_name = "Lea".into();
+  let mut d = Driver::new("jam_link", app);
+  let code = JamCode::parse("K7Q-M2X").expect("code");
+  let shots = |d: &mut Driver, name: &str| {
+    for size in [SIZE, Size::new(1280.0, 720.0)] {
+      d.resize(size);
+      d.advance(SETTLE);
+      d.hover(Point::new(10.0, 10.0));
+      d.snap_crop(
+        &format!("{name}-{}", size.height),
+        Rectangle::new(Point::ORIGIN, size),
+      );
+    }
+    d.resize(SIZE);
+    d.advance(SETTLE);
+  };
+  for lang in ["en", "fr"] {
+    d.app.i18n = I18n::load(lang, Path::new("absent")).into();
+    d.app.jam = None;
+    d.app.ui.jam_panel.open = false;
+
+    d.send(Message::Jam(JamMessage::Invited(code.clone())));
+    shots(&mut d, &format!("{lang}-question"));
+    let cancel = d.app.i18n.t("Cancel");
+    d.click_text(&cancel);
+    assert!(d.app.dialog.is_none() && d.app.jam.is_none());
+
+    // An Enter typed as the question appears does not connect: "Cancel" has the focus.
+    d.take_effects();
+    d.send(Message::Jam(JamMessage::Invited(code.clone())));
+    d.focus_overlay();
+    assert!(d.key(keyboard::Key::Named(key::Named::Enter), None));
+    assert!(d.app.dialog.is_none() && d.app.jam.is_none(), "{lang}");
+
+    d.send(Message::Jam(JamMessage::Invited(code.clone())));
+    let join = d.app.i18n.t("Join");
+    d.click_text(&join);
+    assert!(d.take_effects().iter().any(|effect| matches!(
+      effect,
+      Effect::JamJoin { ticket, .. } if ticket == "K7Q-M2X"
+    )));
+    assert!(d.app.jam_is_guest() && d.app.ui.jam_panel.open);
+
+    d.app.jam = None;
+    d.send(Message::Jam(JamMessage::Start));
+    let hosting = JamEvent::Hosting {
+      ticket: "K7Q-M2X".into(),
+    };
+    d.send(Message::Jam(JamMessage::Event(1, Box::new(hosting))));
+    d.advance(SETTLE);
+    d.click_id("jam-discord");
+    assert_eq!(d.app.jam_discord_code(), Some(code.clone()));
+    d.take_effects();
+    d.click_id("jam-copy-link");
+    assert!(d.take_effects().contains(&Effect::CopyText(
+      "https://pouskit.github.io/riff-rs/jam/#K7Q-M2X".into()
+    )));
+    shots(&mut d, &format!("{lang}-host"));
+    for size in [SIZE, Size::new(1280.0, 720.0)] {
+      d.resize(size);
+      d.advance(SETTLE);
+      for name in ["jam-copy-link", "jam-discord"] {
+        let (whole, visible) = d.whole_and_visible(name);
+        let cut = visible.map_or(f32::MAX, |visible| {
+          (whole.width - visible.width).max(whole.height - visible.height)
+        });
+        assert!(cut < 0.5, "{name} cut at {size:?} in {lang}");
+      }
+    }
+    d.resize(SIZE);
+  }
+  // The old long code has no link.
+  let long = "riffjam".repeat(20);
+  d.app.jam.as_mut().expect("jam").ticket = Some(long);
+  d.advance(SETTLE);
+  let names = d.visible_names();
+  assert!(names.iter().all(|(name, _)| name != "jam-copy-link"));
+  assert!(names.iter().all(|(name, _)| name != "jam-discord"));
 }
 
 // ------------------------------------------------------------------ Explore page

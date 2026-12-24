@@ -8,6 +8,7 @@ use super::{autostart, bridge};
 use crate::app::{App, Message};
 use crate::backend::Backend;
 use crate::images::Decoded;
+use crate::jam::code::JamCode;
 use crate::settings::DiscordStatus;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -28,6 +29,8 @@ struct DiscordKey {
   paused_shown: bool,
   /// Playback speed to the thousandth: a change sends `start` and the duration again.
   rate_milli: u32,
+  /// Code of the "Join the Jam" button: its `Debug` hides it, unlike the one of its link.
+  jam: Option<JamCode>,
   /// `None`: no activity (nothing playing, or paused without "Show when paused").
   track: Option<DiscordTrack>,
 }
@@ -250,6 +253,7 @@ impl SystemSide {
       status: settings.discord_status,
       paused_shown: settings.discord_paused,
       rate_milli: (bridge::discord_rate(app) * 1000.0).round() as u32,
+      jam: app.jam_discord_code(),
       track: app
         .player
         .current
@@ -752,6 +756,35 @@ mod tests {
     assert!(!side.push_discord(&app, 1_200_000), "no timing when paused");
     app.playback.is_playing = true;
     assert!(side.push_discord(&app, 1_200_000), "reprise");
+  }
+
+  #[test]
+  fn the_jam_button_follows_the_code_and_the_end_of_the_jam_even_paused() {
+    use crate::jam::Role;
+    use crate::jam::state::JamState;
+    let mut side = SystemSide::inactive();
+    let mut app = playing_app();
+    app.settings.discord_paused = true;
+    app.playback.is_playing = false;
+    let mut jam = JamState::new(Role::Host, "Ana");
+    jam.ticket = Some("K7Q-M2X".into());
+    app.jam = Some(Box::new(jam));
+    assert!(side.push_discord(&app, 1_000_000));
+    let changes: [fn(&mut App); 4] = [
+      |app| app.jam.as_mut().unwrap().discord_button = true,
+      |app| app.jam.as_mut().unwrap().ticket = Some("AAA-BBB".into()),
+      |app| app.jam.as_mut().unwrap().discord_button = false,
+      |app| app.jam.as_mut().unwrap().discord_button = true,
+    ];
+    for change in changes {
+      change(&mut app);
+      assert!(side.push_discord(&app, 1_000_000));
+      assert!(!side.push_discord(&app, 1_000_000));
+    }
+    let key = format!("{:?}", side.discord);
+    assert!(!key.contains("AAA") && !key.contains("BBB"), "{key}");
+    app.jam = None;
+    assert!(side.push_discord(&app, 1_000_000), "the jam ended");
   }
 
   #[test]

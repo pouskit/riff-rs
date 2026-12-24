@@ -1,10 +1,12 @@
-//! User's local channel: single-instance lock, "show yourself" and lyrics stream.
+//! User's local channel: single-instance lock, "show yourself", invite links and lyrics stream.
 //! Named pipe on Windows (limited to the user, remote clients rejected), Unix socket elsewhere. Never TCP.
 
 use super::platform;
 use super::protocol::{
-  LyricsState, ProtocolError, READ_TIMEOUT, Reply, Request, encode_line, read_request,
+  LyricsState, NOT_A_LINK, ProtocolError, READ_TIMEOUT, Reply, Request, encode_line, read_request,
 };
+use crate::jam::code::JamCode;
+use crate::jam::link;
 use interprocess::local_socket::tokio::{Stream, prelude::*};
 use interprocess::local_socket::{ListenerOptions, Name};
 use std::io;
@@ -113,6 +115,15 @@ impl tokio::io::AsyncWrite for Half {
   }
 }
 
+/// What a second instance asks the first one to open.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Opening {
+  /// Audio files, or nothing: the window only shows.
+  Files(Vec<PathBuf>),
+  /// Invite link.
+  Jam(JamCode),
+}
+
 /// Result of the attempt to take the channel.
 pub enum Claim {
   /// This instance is the first: it serves the channel.
@@ -123,20 +134,20 @@ pub enum Claim {
 
 /// Takes the channel: connects first, creates afterwards. On Windows, a creation that fails because of
 /// an already taken first pipe looks like an access denial, hence this sequence and the second connection.
-pub async fn claim(label: &str, shows: mpsc::UnboundedSender<Vec<PathBuf>>) -> io::Result<Claim> {
-  claim_with(label, shows, READ_TIMEOUT).await
+pub async fn claim(label: &str, openings: mpsc::UnboundedSender<Opening>) -> io::Result<Claim> {
+  claim_with(label, openings, READ_TIMEOUT).await
 }
 
 async fn claim_with(
   label: &str,
-  shows: mpsc::UnboundedSender<Vec<PathBuf>>,
+  openings: mpsc::UnboundedSender<Opening>,
   deadline: Duration,
 ) -> io::Result<Claim> {
   if connect(label).await.is_ok() {
     return Ok(Claim::Existing);
   }
   match create_listener(label) {
-    Ok(listener) => Ok(Claim::Primary(Server::start(listener, shows, deadline))),
+    Ok(listener) => Ok(Claim::Primary(Server::start(listener, openings, deadline))),
     Err(created) => {
       if connect(label).await.is_ok() {
         Ok(Claim::Existing)
@@ -213,7 +224,7 @@ pub struct Server {
 }
 
 struct Shared {
-  shows: mpsc::UnboundedSender<Vec<PathBuf>>,
+  openings: mpsc::UnboundedSender<Opening>,
   lyrics: watch::Receiver<LyricsState>,
   deadline: Duration,
 }
@@ -221,12 +232,12 @@ struct Shared {
 impl Server {
   fn start(
     listener: interprocess::local_socket::tokio::Listener,
-    shows: mpsc::UnboundedSender<Vec<PathBuf>>,
+    openings: mpsc::UnboundedSender<Opening>,
     deadline: Duration,
   ) -> Self {
     let (lyrics, receiver) = watch::channel(LyricsState::default());
     let shared = Arc::new(Shared {
-      shows,
+      openings,
       lyrics: receiver,
       deadline,
     });
@@ -279,28 +290,32 @@ async fn accept_loop(listener: interprocess::local_socket::tokio::Listener, shar
 
 async fn handle(stream: Stream, shared: &Shared) {
   let (mut reader, mut writer) = halves(stream);
-  match read_request(&mut reader, shared.deadline).await {
-    Ok(Request::Show { paths }) => {
-      let reply = if shared
-        .shows
-        .send(paths.into_iter().map(PathBuf::from).collect())
-        .is_ok()
-      {
-        Reply::ok()
-      } else {
-        Reply {
-          ok: false,
-          error: Some("application closing".into()),
-        }
-      };
-      write_line(&mut writer, &reply).await;
+  let opening = match read_request(&mut reader, shared.deadline).await {
+    Ok(Request::Lyrics) => {
+      return stream_lyrics(&mut reader, &mut writer, shared.lyrics.clone()).await;
     }
-    Ok(Request::Lyrics) => stream_lyrics(&mut reader, &mut writer, shared.lyrics.clone()).await,
+    Ok(Request::Show { paths }) => Ok(Opening::Files(
+      paths.into_iter().map(PathBuf::from).collect(),
+    )),
+    Ok(Request::Open { link }) => link::code_from_link(&link)
+      .map(Opening::Jam)
+      .ok_or_else(|| ProtocolError::Invalid(NOT_A_LINK.into())),
+    Err(error) => Err(error),
+  };
+  let reply = match opening {
+    Ok(opening) => match shared.openings.send(opening) {
+      Ok(()) => Reply::ok(),
+      Err(_) => Reply {
+        ok: false,
+        error: Some("application closing".into()),
+      },
+    },
     Err(error) => {
       tracing::debug!(%error, "local channel request rejected");
-      write_line(&mut writer, &Reply::refused(&error)).await;
+      Reply::refused(&error)
     }
-  }
+  };
+  write_line(&mut writer, &reply).await;
 }
 
 async fn write_line<W, T>(writer: &mut W, value: &T) -> bool
@@ -366,9 +381,19 @@ pub enum ClientError {
 
 /// Second instance: asks the first one to show itself and open the given files.
 pub async fn notify_show(label: &str, paths: Vec<String>) -> Result<(), ClientError> {
+  send(label, &Request::Show { paths }).await
+}
+
+/// Second instance: hands an invite link to the first one.
+pub async fn notify_open(label: &str, link: String) -> Result<(), ClientError> {
+  send(label, &Request::Open { link }).await
+}
+
+/// Sends a request and reads its reply.
+async fn send(label: &str, request: &Request) -> Result<(), ClientError> {
   let stream = connect(label).await.map_err(ClientError::Unreachable)?;
   let (reader, mut writer) = tokio::io::split(stream);
-  if !write_line(&mut writer, &Request::Show { paths }).await {
+  if !write_line(&mut writer, request).await {
     return Err(ClientError::Io(io::Error::other("write failed")));
   }
   let mut lines = BufReader::new(reader.take(super::protocol::MAX_LINE as u64 + 1));
@@ -449,10 +474,7 @@ mod tests {
     )
   }
 
-  async fn primary(
-    label: &str,
-    deadline: Duration,
-  ) -> (Server, mpsc::UnboundedReceiver<Vec<PathBuf>>) {
+  async fn primary(label: &str, deadline: Duration) -> (Server, mpsc::UnboundedReceiver<Opening>) {
     let (tx, rx) = mpsc::unbounded_channel();
     match claim_with(label, tx, deadline).await.expect("claim") {
       Claim::Primary(server) => (server, rx),
@@ -496,6 +518,36 @@ mod tests {
     ));
   }
 
+  fn jam_code() -> JamCode {
+    JamCode::parse("K7Q-M2X").expect("code")
+  }
+
+  #[tokio::test]
+  async fn a_jam_link_reaches_the_primary_as_its_code() {
+    let label = unique();
+    let (_server, mut rx) = primary(&label, READ_TIMEOUT).await;
+    notify_open(&label, link::app_link(&jam_code()))
+      .await
+      .expect("accepted");
+    assert_eq!(rx.recv().await, Some(Opening::Jam(jam_code())));
+  }
+
+  #[tokio::test]
+  async fn an_open_request_without_a_jam_link_is_refused_and_nothing_is_opened() {
+    let label = unique();
+    let (_server, mut rx) = primary(&label, READ_TIMEOUT).await;
+    let long = format!("riff://jam/{}", "A".repeat(10_000));
+    for bad in ["riff://jam/K7Q-M2", "C:/a.mp3", &long] {
+      let refused = notify_open(&label, bad.to_string()).await;
+      assert!(
+        matches!(refused, Err(ClientError::Refused(_))),
+        "{refused:?}"
+      );
+    }
+    notify_show(&label, vec![]).await.expect("still serving");
+    assert_eq!(rx.recv().await, Some(Opening::Files(Vec::new())));
+  }
+
   #[tokio::test]
   async fn show_reaches_the_primary_with_the_paths() {
     let label = unique();
@@ -505,7 +557,7 @@ mod tests {
       .expect("show");
     assert_eq!(
       rx.recv().await,
-      Some(vec![PathBuf::from("a.mp3"), PathBuf::from("b.flac")])
+      Some(Opening::Files(vec!["a.mp3".into(), "b.flac".into()]))
     );
   }
 
