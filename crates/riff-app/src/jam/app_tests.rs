@@ -9,6 +9,8 @@ use super::{EndCause, JamEvent, JamMessage, JamOut};
 use crate::app::{App, Effect, Message};
 use crate::audio_prefs::{AudioMessage, EqCurve, Sound, SoundField};
 use crate::i18n::I18n;
+use crate::lyrics::tvk::TvkMessage;
+use crate::lyrics::update::LyricsMessage;
 use crate::manage::ManageMessage;
 use crate::settings::NativeSettings;
 use crate::stream::{ResolveOptions, stream_info_query};
@@ -2886,4 +2888,22 @@ fn a_guest_never_shows_the_discord_button() {
   jam(&mut app, JamMessage::Join);
   jam(&mut app, JamMessage::DiscordButton(true));
   assert_eq!(app.jam_discord_code(), None);
+}
+
+#[test]
+fn each_member_of_a_jam_keeps_their_own_vocals_until_the_next_track() {
+  let (mut app, _, anchor) = guest(&AB, 0, 0, true, Vec::new());
+  loaded(&mut app);
+  let toggle = Message::Lyrics(LyricsMessage::Tvk(TvkMessage::ToggleVocals));
+  // Nothing is sent to the jam.
+  assert_eq!(app.update(toggle), [Effect::AudioVocals(true)]);
+  let effects = event(
+    &mut app,
+    JamEvent::Playback {
+      state: playback_state(&AB, 1, 2, 2, 0, true),
+      anchor,
+    },
+  );
+  assert_eq!(current_id(&app), "b");
+  assert!(effects.contains(&Effect::AudioVocals(false)), "{effects:?}");
 }

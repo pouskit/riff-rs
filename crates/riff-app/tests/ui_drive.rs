@@ -3208,3 +3208,71 @@ fn download_missing() {
   d.click_text("Open folder");
   assert!(d.take_effects().contains(&Effect::OpenDownloadsFolder));
 }
+
+#[test]
+#[ignore]
+fn karaoke_vocals() {
+  const LOWER: &str = "tvk-vocals";
+  let mut d = Driver::new("karaoke_vocals", drive_app());
+  d.send(Message::Lyrics(LyricsMessage::OpenTvk));
+  assert!(d.app.lyrics.tvk_open, "the fixture has synced lyrics");
+  for (size, tag) in [(SIZE, "1920"), (Size::new(1280.0, 720.0), "1280")] {
+    d.resize(size);
+    d.app.i18n = I18n::default().into();
+    d.advance(SETTLE);
+    let corner = Rectangle::new(Point::new(size.width - 260.0, 0.0), Size::new(260.0, 130.0));
+    d.hover(Point::new(size.width / 2.0, size.height / 2.0));
+    d.take_effects();
+    d.snap(&format!("off-{tag}"));
+    d.snap_crop(&format!("off-corner-{tag}"), corner);
+
+    d.app.toasts = Default::default();
+    d.click_id(LOWER);
+    assert!(d.app.lyrics.vocals_lowered.is_some());
+    assert!(d.take_effects().contains(&Effect::AudioVocals(true)));
+    d.advance(SETTLE);
+    d.snap_crop(&format!("on-tooltip-{tag}"), corner);
+    d.hover(Point::new(size.width / 2.0, size.height / 2.0));
+    d.advance(SETTLE);
+    d.snap(&format!("on-{tag}"));
+    d.snap_crop(&format!("on-corner-{tag}"), corner);
+
+    for (lang, i18n) in [
+      ("en", I18n::default()),
+      ("fr", I18n::load("fr", Path::new("absent"))),
+    ] {
+      d.app.i18n = i18n.into();
+      if d.app.lyrics.vocals_lowered.is_none() {
+        d.click_id(LOWER);
+      }
+      let at = d.center(LOWER);
+      d.hover(at);
+      d.advance(SETTLE);
+      d.snap_crop(&format!("tooltip-on-{lang}-{tag}"), corner);
+      d.take_effects();
+      d.send(Message::Audio(riff_audio::Event::VocalsMono));
+      assert!(d.app.lyrics.vocals_lowered.is_none());
+      let toast = d
+        .take_effects()
+        .into_iter()
+        .find_map(|effect| match effect {
+          Effect::Toast(text, kind) => Some((text, kind)),
+          _ => None,
+        });
+      let (text, kind) = toast.expect("the mono track is told");
+      let shown = d.app.i18n.t(&text);
+      assert_eq!(shown != text, lang == "fr", "{shown}");
+      // The bench runs no timer: a notification stays until it is dropped by hand.
+      d.app.toasts = Default::default();
+      d.send(Message::ShowToast(text, kind, None));
+      d.advance(SETTLE);
+      let active = d.app.toasts.active.as_ref().map(|toast| &toast.message);
+      assert_eq!(active, Some(&shown));
+      d.snap(&format!("mono-{lang}-{tag}"));
+      d.snap_crop(&format!("tooltip-off-{lang}-{tag}"), corner);
+      d.app.toasts = Default::default();
+      d.hover(Point::new(size.width / 2.0, size.height / 2.0));
+      d.advance(SETTLE);
+    }
+  }
+}

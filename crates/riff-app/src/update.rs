@@ -595,6 +595,15 @@ impl App {
     }
     // After the pause of the old track, before the new one.
     effects.extend(self.sync_track_sound());
+    // Another track gets its vocals back, the same one again does not.
+    if self
+      .lyrics
+      .vocals_lowered
+      .as_ref()
+      .is_some_and(|lowered| !lowered.is_same(&track, &self.data.platform))
+    {
+      effects.extend(self.restore_vocals());
+    }
     if !playing {
       let start = self
         .saved_trim(&track)
@@ -1503,7 +1512,14 @@ impl App {
           Vec::new()
         }
       }
-      AudioEvent::VocalsMono => Vec::new(),
+      AudioEvent::VocalsMono => match self.restore_vocals() {
+        Some(restore) => vec![
+          restore,
+          toast_effect("This track is in mono: its vocals cannot be lowered"),
+        ],
+        // Restored meanwhile: nothing to tell.
+        None => Vec::new(),
+      },
       AudioEvent::Error(AudioError::NoDevice) => self.device_lost(),
       AudioEvent::Error(AudioError::Stopped) => self.sound_stopped(),
       AudioEvent::DeviceChanged(device) => {

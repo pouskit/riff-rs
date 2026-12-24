@@ -378,6 +378,8 @@ pub enum Effect {
   ListSettingsThemes,
   AudioSound(Box<riff_audio::AudioSettings>),
   AudioHq(bool, riff_audio::HqSettings),
+  /// Lower the vocals, or restore them.
+  AudioVocals(bool),
   ListSettingsDevices,
   LoadLocalInfo,
   OpenUrl(String),
@@ -4337,6 +4339,10 @@ fn run(effect: Effect, backend: &Arc<Backend>) -> Task<Message> {
     }
     Effect::AudioHq(enabled, settings) => {
       backend.engine.set_hq(enabled, settings);
+      Task::none()
+    }
+    Effect::AudioVocals(lowered) => {
+      backend.engine.set_vocals_lowered(lowered);
       Task::none()
     }
     Effect::ListSettingsDevices => Task::future(tokio::task::spawn_blocking(

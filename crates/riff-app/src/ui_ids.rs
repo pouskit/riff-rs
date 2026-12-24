@@ -22,6 +22,7 @@
 //! - Right column: `side-tab-next`, `side-tab-lyrics`, `side-close`, `lyrics-edit`, `lyrics-sync`,
 //!   `lyrics-translate`, `lyrics-fullscreen`. "Next up": `next-clear`, and per queue index `next-remove-<n>` (row
 //!   under the pointer) and `next-manual-<n>` (mark of an addition by hand).
+//! - Full-screen view: `tvk-vocals`.
 //! - Panels: `panel-collapse`, `jam-close`. Jam host: `jam-copy-link`, `jam-discord` (switch).
 //! - Notification that offers to undo a removal: `toast-undo`.
 //! - Search panel: `search-row-<n>` (lines from the top, from 0), `search-open-list`, `search-allow`, `search-deny`.
