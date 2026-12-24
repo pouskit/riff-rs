@@ -896,6 +896,7 @@ pub const UI_KEYS: &[&str] = &[
   "Added {count} tracks",
   "Removed 1 track",
   "Removed {count} tracks",
+  "Undo",
   "Added to \"{name}\"",
   "Added {count} tracks to \"{name}\"",
   "Delete playlist \"{name}\"? This action cannot be undone.",

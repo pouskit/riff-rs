@@ -62,7 +62,7 @@ use iced::alignment::{Horizontal, Vertical};
 use iced::event::{self, Event};
 use iced::futures::StreamExt;
 use iced::keyboard::{self, key};
-use iced::widget::{Stack, canvas, column, container, scrollable, space};
+use iced::widget::{Stack, canvas, column, container, scrollable, space, stack};
 use iced::window;
 use iced::{Color, Element, Fill, Point, Size, Subscription, Task, Theme};
 use material_colors::color::Rgb;
@@ -146,6 +146,8 @@ pub enum Message {
   ConfirmDialog,
   ShowToast(String, ToastKind, Option<Duration>),
   ToastExpired(u64),
+  /// Gives back the removal of this generation; without effect once it was replaced or given back.
+  Undo(u64),
   /// End of the timer `(id, generation)` reached at the given instant; no effect if a hover cancelled it.
   ToastTimeout(u64, u32, Instant),
   /// The pointer enters the notification `id` (true) or leaves it (false) at the given instant (`mouseenter`, `mouseleave`, `app.js:534-544`).
@@ -1006,6 +1008,7 @@ impl App {
         Vec::new()
       }
       Message::ToastHover(id, false, at) => toast_timer(self.toasts.hover_leave(id, at)),
+      Message::Undo(_) => Vec::new(),
       Message::Escape => self.escape(),
       Message::FocusMove { back } => {
         let in_overlay = self.menu.is_some() || self.dialog.is_some();
@@ -1287,26 +1290,35 @@ impl App {
     let toast = self.toasts.active.as_ref()?;
     let scheme = &self.theme.scheme;
     let rgb = |color: Rgb| Color::from_rgb8(color.red, color.green, color.blue);
+    let undo = toast
+      .undo
+      .map(|generation| (self.i18n.t("Undo"), Message::Undo(generation)));
     let colors = toast::Colors {
       background: rgb(scheme.surface_container_highest),
       text: rgb(scheme.on_surface),
       primary: rgb(scheme.primary),
       error: rgb(scheme.error),
     };
-    Some(
-      container(toast::view(
-        toast,
-        self.now,
-        colors,
-        Message::ToastExpired(toast.id),
-        Message::ToastHover,
-      ))
-      .width(Fill)
-      .height(Fill)
-      .align_x(Horizontal::Center)
-      .align_y(Vertical::Top)
-      .into(),
-    )
+    let target = undo
+      .as_ref()
+      .and_then(|(label, on_undo)| toast::undo_target(toast, self.now, label, on_undo.clone()));
+    let shown = container(toast::view(
+      toast,
+      self.now,
+      colors,
+      Message::ToastExpired(toast.id),
+      Message::ToastHover,
+      undo,
+    ))
+    .width(Fill)
+    .height(Fill)
+    .align_x(Horizontal::Center)
+    .align_y(Vertical::Top);
+    // Always a stack for an undo toast: the control comes and goes without resetting the canvas.
+    Some(match toast.undo {
+      Some(_) => stack![shown].extend(target).into(),
+      None => shown.into(),
+    })
   }
 
   /// Animation frame: removes the notification whose exit is done and starts the next one's timer.

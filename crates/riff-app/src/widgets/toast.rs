@@ -4,15 +4,18 @@
 
 use crate::theme::fonts;
 use crate::theme::tokens::toast as tokens;
+use crate::ui_ids::named;
 use crate::visuals::state::bezier_ease;
-use crate::widgets::spinner;
-use iced::alignment::Vertical;
+use crate::widgets::{focus, spinner};
+use iced::alignment::{Horizontal, Vertical};
 use iced::widget::canvas::{
   self, Action, Event, Frame, Geometry, LineCap, LineJoin, Path, Stroke, Text,
 };
 use iced::widget::text::Shaping;
+use iced::widget::{Space, container};
 use iced::{
-  Color, Element, Pixels, Point, Rectangle, Renderer, Size, Theme, Vector, mouse, window,
+  Color, Element, Fill, Padding, Pixels, Point, Rectangle, Renderer, Size, Theme, Vector, mouse,
+  window,
 };
 use std::collections::VecDeque;
 use std::time::{Duration, Instant};
@@ -21,6 +24,8 @@ use std::time::{Duration, Instant};
 pub const MAX_QUEUED: usize = 10;
 /// Default display duration.
 pub const DEFAULT_DURATION: Duration = Duration::from_millis(3500);
+/// Display duration of a notification that offers to undo.
+pub const UNDO_DURATION: Duration = Duration::from_secs(8);
 
 /// Kind of a notification.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -55,6 +60,8 @@ pub struct Toast {
   /// Generation of the launched timer: a timer arriving after a hover is no longer the right one (`clearTimeout` cannot recall
   /// a task already started).
   pub timer_gen: u32,
+  /// Generation of the removal that the word "Undo" gives back.
+  pub undo: Option<u64>,
 }
 
 /// Animated values of the notification: the opacity, and the transform `translateY(shift x height) scaleY() scaleX()` around
@@ -178,28 +185,77 @@ impl Toasts {
     if message.is_empty() && kind != ToastKind::Spinner {
       return None;
     }
-    self.next_id += 1;
-    let toast = Toast {
-      id: self.next_id,
-      message: capitalized(message),
-      kind,
-      duration: duration.unwrap_or(DEFAULT_DURATION),
-      shown_at: None,
-      leaving_at: None,
-      remaining: duration.unwrap_or(DEFAULT_DURATION),
-      timer_from: None,
-      paused: false,
-      timer_gen: 0,
-    };
+    let toast = self.toast(message, kind, duration.unwrap_or(DEFAULT_DURATION));
     if self.active.is_none() {
       self.active = Some(toast);
       return self.active.as_ref();
     }
     if self.queue.len() >= MAX_QUEUED {
-      self.queue.pop_front();
+      // The waiting undo toast, always first, is not the one dropped.
+      let kept = usize::from(self.queue.front().is_some_and(|toast| toast.undo.is_some()));
+      self.queue.remove(kept);
     }
     self.queue.push_back(toast);
     None
+  }
+
+  /// Adds the notification that offers to undo the removal `generation`: it goes before the others, the shown one
+  /// starts leaving at `now` and the older offers are gone. Returns the notification to show now, if none is shown.
+  pub fn push_undo(&mut self, message: &str, generation: u64, now: Instant) -> Option<&Toast> {
+    let toast = Toast {
+      undo: Some(generation),
+      ..self.toast(message, ToastKind::Info, UNDO_DURATION)
+    };
+    self.queue.retain(|waiting| waiting.undo.is_none());
+    let Some(shown) = self.active.as_mut() else {
+      self.active = Some(toast);
+      return self.active.as_ref();
+    };
+    shown.leaving_at.get_or_insert(now);
+    if self.queue.len() >= MAX_QUEUED {
+      self.queue.pop_front();
+    }
+    self.queue.push_front(toast);
+    None
+  }
+
+  /// The removal `generation` is shown or waiting.
+  #[must_use]
+  pub fn holds_undo(&self, generation: u64) -> bool {
+    self
+      .active
+      .iter()
+      .chain(&self.queue)
+      .any(|toast| toast.undo == Some(generation))
+  }
+
+  /// Closes the offer of the removal `generation`: the shown one leaves, a waiting one is gone.
+  pub fn close_undo(&mut self, generation: u64, now: Instant) {
+    self.queue.retain(|toast| toast.undo != Some(generation));
+    if let Some(shown) = self
+      .active
+      .as_mut()
+      .filter(|toast| toast.undo == Some(generation))
+    {
+      shown.leaving_at.get_or_insert(now);
+    }
+  }
+
+  fn toast(&mut self, message: &str, kind: ToastKind, duration: Duration) -> Toast {
+    self.next_id += 1;
+    Toast {
+      id: self.next_id,
+      message: capitalized(message),
+      kind,
+      duration,
+      shown_at: None,
+      leaving_at: None,
+      remaining: duration,
+      timer_from: None,
+      paused: false,
+      timer_gen: 0,
+      undo: None,
+    }
   }
 
   /// Removes the shown notification right away if it is indeed `id`. Returns the next one to show.
@@ -319,39 +375,60 @@ struct Shape {
   height: f32,
   /// Message clipped by `text-overflow: ellipsis`.
   text: String,
+  /// Clickable zone of the word "Undo", from the top left corner of the box.
+  undo: Option<Rectangle>,
 }
 
-fn shape_of(toast: &Toast) -> Shape {
+fn shape_of(toast: &Toast, undo_label: Option<&str>) -> Shape {
   if toast.kind == ToastKind::Spinner {
     return Shape {
       width: tokens::SPINNER_BOX,
       height: tokens::SPINNER_BOX,
       text: String::new(),
+      undo: None,
     };
   }
   use crate::screens::right_panel::{ellipsize, text_width};
   let inner = tokens::ICON + tokens::GAP;
   let wanted = text_width(&toast.message, tokens::TEXT, fonts::MEDIUM);
-  let width = (2.0 * tokens::PADDING_X + inner + wanted.min(tokens::TEXT_MAX_WIDTH))
+  let word = undo_label
+    .filter(|_| toast.undo.is_some())
+    .map(|label| text_width(label, tokens::TEXT, fonts::SEMIBOLD).ceil());
+  let after = word.map_or(0.0, |word| tokens::UNDO_GAP + word);
+  let width = (2.0 * tokens::PADDING_X + inner + wanted.min(tokens::TEXT_MAX_WIDTH) + after)
     .clamp(tokens::MIN_WIDTH, tokens::MAX_WIDTH);
-  let room = (width - 2.0 * tokens::PADDING_X - inner).min(tokens::TEXT_MAX_WIDTH);
+  let room = (width - 2.0 * tokens::PADDING_X - inner - after).min(tokens::TEXT_MAX_WIDTH);
   Shape {
     width,
     height: tokens::PADDING_TOP + tokens::ICON + tokens::PADDING_BOTTOM,
     text: ellipsize(&toast.message, tokens::TEXT, fonts::MEDIUM, room),
+    undo: word.map(|word| {
+      Rectangle::new(
+        Point::new(
+          width - tokens::PADDING_X - word - tokens::UNDO_PAD_X,
+          tokens::PADDING_TOP - tokens::UNDO_PAD_Y,
+        ),
+        Size::new(
+          word + 2.0 * tokens::UNDO_PAD_X,
+          tokens::ICON + 2.0 * tokens::UNDO_PAD_Y,
+        ),
+      )
+    }),
   }
 }
 
 /// Shown notification, at the top center (`.toast-container`, `styles.css:4622-4633`). A click closes it (`app.js:546`), the enter and
-/// exit of the pointer stop and restart its timer (`on_hover(id, hovered, instant)`).
+/// exit of the pointer stop and restart its timer (`on_hover(id, hovered, instant)`). `undo`: the translated word and
+/// the message of a click on it, for a notification that offers to undo.
 pub fn view<'a, Message: Clone + 'a>(
   toast: &Toast,
   now: Instant,
   colors: Colors,
   on_close: Message,
   on_hover: fn(u64, bool, Instant) -> Message,
+  undo: Option<(String, Message)>,
 ) -> Element<'a, Message> {
-  let shape = shape_of(toast);
+  let shape = shape_of(toast, undo.as_ref().map(|(label, _)| label.as_str()));
   // The box overflows 6 % downward during the entry, and the spinner toast shadow by 4 + 16 px.
   let height = shape.height * 1.1 + tokens::SPINNER_SHADOW_OFFSET + tokens::SPINNER_SHADOW_BLUR;
   let width = shape.width + 2.0 * tokens::FILLET;
@@ -366,10 +443,43 @@ pub fn view<'a, Message: Clone + 'a>(
     colors,
     on_close,
     on_hover,
+    undo: undo.filter(|_| toast.undo.is_some()),
   })
   .width(width)
   .height(height)
   .into()
+}
+
+/// Invisible control over the word "Undo" of a placed notification: the keyboard and the UI driver reach it, the
+/// pointer goes through to the canvas. To stack over [`view`].
+pub fn undo_target<'a, Message: Clone + 'a>(
+  toast: &Toast,
+  now: Instant,
+  label: &str,
+  on_undo: Message,
+) -> Option<Element<'a, Message>> {
+  if toast.leaving_at.is_some() || toast.pose(now) != Pose::SETTLED {
+    return None;
+  }
+  let shape = shape_of(toast, Some(label));
+  let zone = shape.undo?;
+  let control = focus::focusable(Space::new().width(zone.width).height(zone.height))
+    .on_activate(Some(on_undo))
+    .radius(tokens::UNDO_RADIUS);
+  let over_box = container(named("toast-undo", control))
+    .width(shape.width)
+    .padding(Padding {
+      top: zone.y,
+      right: shape.width - zone.x - zone.width,
+      ..Padding::ZERO
+    })
+    .align_x(Horizontal::Right);
+  Some(
+    container(over_box)
+      .width(Fill)
+      .align_x(Horizontal::Center)
+      .into(),
+  )
 }
 
 struct Droplet<Message> {
@@ -382,6 +492,16 @@ struct Droplet<Message> {
   colors: Colors,
   on_close: Message,
   on_hover: fn(u64, bool, Instant) -> Message,
+  undo: Option<(String, Message)>,
+}
+
+/// What of the notification is under the pointer.
+#[derive(Debug, Default)]
+struct Hover {
+  /// Identifier of the notification under the pointer: a notification that replaces another under a still pointer is
+  /// entered in turn.
+  toast: Option<u64>,
+  word: bool,
 }
 
 fn with_alpha(color: Color, alpha: f32) -> Color {
@@ -560,6 +680,12 @@ impl<Message> Droplet<Message> {
     )
   }
 
+  /// Clickable zone of the word "Undo", at its rest place.
+  fn word(&self, bounds: Rectangle) -> Option<Rectangle> {
+    let offset = Vector::new(bounds.x + tokens::FILLET, bounds.y);
+    self.shape.undo.map(|zone| zone + offset)
+  }
+
   fn radius(&self) -> f32 {
     if self.kind == ToastKind::Spinner {
       tokens::SPINNER_RADIUS
@@ -577,7 +703,7 @@ impl<Message> Droplet<Message> {
     }
   }
 
-  fn paint(&self, frame: &mut Frame, canvas_width: f32) {
+  fn paint(&self, frame: &mut Frame, canvas_width: f32, over_word: bool) {
     let Pose {
       opacity,
       shift,
@@ -638,18 +764,38 @@ impl<Message> Droplet<Message> {
         shaping: Shaping::Advanced,
         ..Text::default()
       });
+      if let (Some(zone), Some((label, _))) = (self.shape.undo, &self.undo) {
+        let zone = zone + Vector::new(left, 0.0);
+        if over_word {
+          frame.fill(
+            &Path::rounded_rectangle(zone.position(), zone.size(), tokens::UNDO_RADIUS.into()),
+            with_alpha(self.colors.primary, opacity * tokens::UNDO_HOVER_ALPHA),
+          );
+        }
+        frame.fill_text(Text {
+          content: label.clone(),
+          position: Point::new(
+            zone.x + tokens::UNDO_PAD_X,
+            tokens::PADDING_TOP + tokens::ICON / 2.0 + tokens::TEXT_NUDGE,
+          ),
+          color: with_alpha(self.colors.primary, opacity),
+          size: Pixels(tokens::TEXT),
+          font: fonts::SEMIBOLD,
+          align_y: Vertical::Center,
+          shaping: Shaping::Advanced,
+          ..Text::default()
+        });
+      }
     });
   }
 }
 
 impl<Message: Clone> canvas::Program<Message> for Droplet<Message> {
-  /// Identifier of the notification under the pointer: a notification that replaces another under a still pointer is
-  /// entered in turn.
-  type State = Option<u64>;
+  type State = Hover;
 
   fn update(
     &self,
-    hovered: &mut Option<u64>,
+    hovered: &mut Hover,
     event: &Event,
     bounds: Rectangle,
     cursor: mouse::Cursor,
@@ -659,43 +805,56 @@ impl<Message: Clone> canvas::Program<Message> for Droplet<Message> {
       return None;
     }
     match event {
-      Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left)) => cursor
-        .is_over(self.hit(bounds))
-        .then(|| Action::publish(self.on_close.clone()).and_capture()),
+      Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left)) => {
+        let message = match &self.undo {
+          Some((_, on_undo)) if self.word(bounds).is_some_and(|word| cursor.is_over(word)) => {
+            on_undo
+          }
+          _ if cursor.is_over(self.hit(bounds)) => &self.on_close,
+          _ => return None,
+        };
+        Some(Action::publish(message.clone()).and_capture())
+      }
       // The hover is recomputed at each event, redraw included: Chromium recomputes the hover after a layout without the
       // pointer moving and then sends the enter or exit (`codereview.chromium.org/2956023004`). A notification that appears
       // under a still pointer is hovered as soon as its box covers it.
       _ => {
         let over = cursor.is_over(self.drawn_hit(bounds));
-        let was = *hovered == Some(self.id);
-        *hovered = over.then_some(self.id);
+        let was = hovered.toast == Some(self.id);
+        hovered.toast = over.then_some(self.id);
+        let word = self.word(bounds).is_some_and(|word| cursor.is_over(word));
+        let repaint = std::mem::replace(&mut hovered.word, word) != word;
         // Redraw instant when it is the redraw that changes the hover; otherwise that of the pointer event, which the widget reads
         // itself (iced 0.14 mouse events have no timestamp).
         let at = match event {
           Event::Window(window::Event::RedrawRequested(at)) => *at,
           _ => Instant::now(),
         };
-        (over != was).then(|| Action::publish((self.on_hover)(self.id, over, at)))
+        if over == was {
+          return repaint.then(Action::request_redraw);
+        }
+        Some(Action::publish((self.on_hover)(self.id, over, at)))
       }
     }
   }
 
   fn draw(
     &self,
-    _state: &Option<u64>,
+    _state: &Hover,
     renderer: &Renderer,
     _theme: &Theme,
     bounds: Rectangle,
-    _cursor: mouse::Cursor,
+    cursor: mouse::Cursor,
   ) -> Vec<Geometry> {
     let mut frame = Frame::new(renderer, bounds.size());
-    self.paint(&mut frame, bounds.width);
+    let over_word = self.word(bounds).is_some_and(|word| cursor.is_over(word));
+    self.paint(&mut frame, bounds.width, over_word);
     vec![frame.into_geometry()]
   }
 
   fn mouse_interaction(
     &self,
-    _state: &Option<u64>,
+    _state: &Hover,
     bounds: Rectangle,
     cursor: mouse::Cursor,
   ) -> mouse::Interaction {
@@ -1063,6 +1222,7 @@ mod tests {
         width: 200.0,
         height: 40.0,
         text: String::new(),
+        undo: None,
       },
       colors: Colors {
         background: Color::BLACK,
@@ -1072,6 +1232,7 @@ mod tests {
       },
       on_close: (),
       on_hover: |_, _, _| (),
+      undo: None,
     };
     let bounds = Rectangle::new(Point::ORIGIN, Size::new(200.0 + 2.0 * tokens::FILLET, 80.0));
     let rest = drop(Pose::SETTLED).drawn_hit(bounds);
@@ -1103,7 +1264,14 @@ mod tests {
       primary: Color::WHITE,
       error: Color::WHITE,
     };
-    let view = view(&toast, now, colors, (0, false), |id, over, _| (id, over));
+    let view = view(
+      &toast,
+      now,
+      colors,
+      (0, false),
+      |id, over, _| (id, over),
+      None,
+    );
     let centered = iced::widget::container(view)
       .width(iced::Fill)
       .align_x(iced::alignment::Horizontal::Center);
@@ -1135,5 +1303,176 @@ mod tests {
     sim.point_at(Point::new(512.0, 20.0));
     let _ = sim.simulate([redraw(start)]);
     assert!(sim.into_messages().next().is_none());
+  }
+
+  fn messages_of(toasts: &Toasts) -> Vec<&str> {
+    toasts.queue.iter().map(|t| t.message.as_str()).collect()
+  }
+
+  #[test]
+  fn an_undo_toast_shows_at_once_for_8_s() {
+    let mut toasts = Toasts::default();
+    let shown = toasts
+      .push_undo("removed", 7, Instant::now())
+      .cloned()
+      .expect("shown");
+    assert_eq!((shown.undo, shown.duration), (Some(7), ms(8000)));
+    assert_eq!(shown.remaining, ms(8000));
+    assert_eq!(shown.message, "Removed");
+  }
+
+  #[test]
+  fn an_undo_toast_goes_first_and_replaces_the_older_ones() {
+    let start = Instant::now();
+    let mut toasts = Toasts::default();
+    toasts.push_undo("first", 1, start);
+    toasts.push("other", ToastKind::Info, None);
+    assert!(toasts.push_undo("second", 2, start).is_none());
+    assert_eq!(messages_of(&toasts), ["Second", "Other"]);
+    assert_eq!(
+      toasts.active.as_ref().and_then(|t| t.leaving_at),
+      Some(start)
+    );
+    assert!(toasts.push_undo("third", 3, start).is_none());
+    assert_eq!(messages_of(&toasts), ["Third", "Other"]);
+    assert!(!toasts.holds_undo(2));
+    assert!(toasts.holds_undo(3));
+    assert!(toasts.holds_undo(1), "still shown while it leaves");
+  }
+
+  #[test]
+  fn a_full_queue_never_drops_the_waiting_undo_toast() {
+    let start = Instant::now();
+    let mut toasts = Toasts::default();
+    toasts.push("shown", ToastKind::Info, None);
+    for index in 0..MAX_QUEUED {
+      toasts.push(&format!("wait {index}"), ToastKind::Info, None);
+    }
+    toasts.push_undo("removed", 1, start);
+    assert_eq!(toasts.queue.len(), MAX_QUEUED);
+    for index in 0..20 {
+      toasts.push(&format!("late {index}"), ToastKind::Info, None);
+    }
+    assert_eq!(toasts.queue.len(), MAX_QUEUED);
+    assert!(toasts.holds_undo(1));
+  }
+
+  #[test]
+  fn closing_an_undo_toast_removes_it_wherever_it_is() {
+    let start = Instant::now();
+    let mut toasts = Toasts::default();
+    toasts.push("shown", ToastKind::Info, None);
+    toasts.push_undo("removed", 1, start);
+    toasts.close_undo(1, start);
+    assert!(!toasts.holds_undo(1));
+    let mut toasts = Toasts::default();
+    toasts.push_undo("removed", 2, start);
+    toasts.close_undo(1, start);
+    assert_eq!(toasts.active.as_ref().and_then(|t| t.leaving_at), None);
+    toasts.close_undo(2, start);
+    assert_eq!(
+      toasts.active.as_ref().and_then(|t| t.leaving_at),
+      Some(start)
+    );
+  }
+
+  const LONG_FRENCH: &str = "12 titres retirés de la très longue liste de lecture que vous écoutiez \
+    hier soir en rentrant à la maison, avec tous leurs doublons";
+
+  fn undo_toast(message: &str) -> Toast {
+    let mut toasts = Toasts::default();
+    toasts.push_undo(message, 1, Instant::now());
+    toasts.active.expect("shown")
+  }
+
+  #[test]
+  fn a_long_message_is_cut_before_the_word_and_the_width_holds() {
+    fonts::load_for_tests();
+    for message in ["Ok", "1 titre retiré", LONG_FRENCH] {
+      let shape = shape_of(&undo_toast(message), Some("Annuler"));
+      assert!(shape.width <= tokens::MAX_WIDTH, "{shape:?}");
+      let zone = shape.undo.expect("the word");
+      let text_end = tokens::PADDING_X
+        + tokens::ICON
+        + tokens::GAP
+        + crate::screens::right_panel::text_width(&shape.text, tokens::TEXT, fonts::MEDIUM);
+      assert!(text_end <= zone.x, "{message}: {text_end} > {}", zone.x);
+      assert!(zone.x + zone.width <= shape.width);
+    }
+    let long = shape_of(&undo_toast(LONG_FRENCH), Some("Annuler"));
+    assert!((long.width - tokens::MAX_WIDTH).abs() < 1e-3);
+    assert!(long.text.ends_with('\u{2026}'));
+    assert_eq!(shape_of(&undo_toast("Ok"), None).undo, None);
+  }
+
+  #[derive(Debug, Clone, PartialEq)]
+  enum Press {
+    Close,
+    Undo,
+    Hover,
+  }
+
+  /// Messages of a click at `at`, given in the box, on a placed undo toast and its keyboard control.
+  fn click_undo_toast(at: impl Fn(&Shape) -> Point) -> Vec<Press> {
+    fonts::load_for_tests();
+    let toast = undo_toast(LONG_FRENCH);
+    let now = Instant::now();
+    let colors = Colors {
+      background: Color::BLACK,
+      text: Color::WHITE,
+      primary: Color::WHITE,
+      error: Color::WHITE,
+    };
+    let canvas = view(
+      &toast,
+      now,
+      colors,
+      Press::Close,
+      |_, _, _| Press::Hover,
+      Some(("Annuler".to_string(), Press::Undo)),
+    );
+    let target = undo_target(&toast, now, "Annuler", Press::Undo).expect("placed");
+    let shape = shape_of(&toast, Some("Annuler"));
+    let top_center = |element| {
+      iced::widget::container(element)
+        .width(iced::Fill)
+        .align_x(iced::alignment::Horizontal::Center)
+    };
+    let mut sim = Simulator::new(iced::widget::stack![top_center(canvas), target]);
+    let point = at(&shape);
+    sim.point_at(Point::new((1024.0 - shape.width) / 2.0 + point.x, point.y));
+    let _ = sim.simulate(iced_test::simulator::click());
+    sim
+      .into_messages()
+      .filter(|message| *message != Press::Hover)
+      .collect()
+  }
+
+  #[test]
+  fn the_word_undoes_and_the_rest_of_the_toast_closes() {
+    let word = |shape: &Shape| shape.undo.expect("the word").center();
+    assert_eq!(click_undo_toast(word), [Press::Undo]);
+    let message = |shape: &Shape| Point::new(tokens::PADDING_X + 40.0, shape.height / 2.0);
+    assert_eq!(click_undo_toast(message), [Press::Close]);
+  }
+
+  #[test]
+  fn the_keyboard_control_exists_only_on_a_placed_undo_toast() {
+    let start = Instant::now();
+    let mut toasts = Toasts::default();
+    toasts.push_undo("removed", 1, start);
+    toasts.stamp(start);
+    let toast = toasts.active.clone().expect("shown");
+    let target = |toast: &Toast, now| undo_target(toast, now, "Undo", ()).is_some();
+    assert!(!target(&toast, start + ms(100)), "entering");
+    assert!(target(&toast, start + ms(340)));
+    toasts.close_undo(1, start + ms(500));
+    let leaving = toasts.active.clone().expect("leaving");
+    assert!(!target(&leaving, start + ms(500)));
+    let mut plain = toasts.clone();
+    plain.active = None;
+    plain.push("plain", ToastKind::Info, None);
+    let plain = plain.active.expect("shown");
+    assert!(!target(&plain, start));
   }
 }
