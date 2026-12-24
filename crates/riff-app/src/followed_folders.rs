@@ -1,10 +1,14 @@
 //! Followed music folders: when they are read, and what a reading changes. The disk is read elsewhere
 //! (`Effect::ScanFolders`), never here.
 
-use crate::app::{App, Effect};
+use crate::app::{App, Effect, Message};
 use crate::library::local_file_path;
+use crate::theme::icons;
+use crate::ui::UiMessage;
 use crate::update::toast_effect;
 use crate::user_data::Track;
+use crate::widgets::menu::{Menu, MenuItem};
+use iced::Point;
 use riff_core::local_media::{Known, MAX_LOCAL_FILES, path_key};
 use serde_json::Value;
 use std::collections::{HashMap, HashSet};
@@ -19,12 +23,22 @@ enum ReadKind {
   Added,
 }
 
+/// Longest folder name shown in the menu: a longer path loses its start.
+const LABEL_CHARS: usize = 80;
+
 /// One reading at a time: what is asked meanwhile waits.
 #[derive(Debug, Clone, Default)]
 pub struct FolderReading {
   running: Option<(ReadKind, Vec<PathBuf>)>,
   added: Vec<PathBuf>,
   refresh: Option<ReadKind>,
+}
+
+impl FolderReading {
+  #[must_use]
+  pub const fn is_running(&self) -> bool {
+    self.running.is_some()
+  }
 }
 
 impl App {
@@ -112,6 +126,42 @@ impl App {
       known: removed.chain(files).collect::<HashMap<_, _>>(),
       room: MAX_LOCAL_FILES.saturating_sub(self.data.local_files.len()),
     })
+  }
+
+  /// Menu of the "Folders" button: "Refresh", then each folder.
+  pub(crate) fn folders_menu(&mut self, position: Point) -> Vec<Effect> {
+    let message = |message| Message::Ui(message);
+    let refresh = MenuItem::new(
+      self.i18n.t("Refresh"),
+      message(UiMessage::RefreshFolders(true)),
+    )
+    .icon(icons::SP_REFRESH);
+    let stop = self.i18n.t("Stop following “{folder}”");
+    let folders = &self.data.local_folders;
+    let items = std::iter::once(refresh)
+      .chain(folders.iter().enumerate().map(|(index, folder)| {
+        let item = MenuItem::new(
+          stop.replace("{folder}", &folder_label(folder, folders)),
+          message(UiMessage::UnfollowFolder(folder.clone())),
+        )
+        .icon(icons::CLOSE);
+        if index == 0 {
+          item.divider_before()
+        } else {
+          item
+        }
+      }))
+      .collect();
+    self.update(Message::OpenMenu(Box::new(Menu { position, items })))
+  }
+
+  /// Stops reading a folder. Its tracks stay in the library.
+  pub(crate) fn unfollow_folder(&mut self, folder: &str) -> Vec<Effect> {
+    self.data.local_folders.retain(|kept| kept != folder);
+    // No reading would check its greyed tracks again.
+    let left = [path_key(Path::new(folder))];
+    self.ui.local_missing.retain(|path| !is_under(path, &left));
+    vec![self.data_changed()]
   }
 
   /// Applies a reading. Nothing is ever removed from the library.
@@ -213,6 +263,20 @@ impl App {
       .t("Riff keeps {count} local files at most: some files were left out")
       .replace("{count}", &self.i18n.number(MAX_LOCAL_FILES as u64));
     toast_effect(&text)
+  }
+}
+
+/// Name of a folder, its whole path when two have the same name.
+fn folder_label(folder: &str, folders: &[String]) -> String {
+  let name = |folder| Path::new(folder).file_name();
+  let own = name(folder);
+  let shared = folders.iter().filter(|other| name(other) == own).count() > 1;
+  match own {
+    Some(own) if !shared => own.to_string_lossy().into_owned(),
+    _ => match folder.char_indices().nth_back(LABEL_CHARS) {
+      Some((cut, start)) => format!("…{}", &folder[cut + start.len_utf8()..]),
+      None => folder.to_string(),
+    },
   }
 }
 

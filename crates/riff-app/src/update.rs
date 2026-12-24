@@ -4418,6 +4418,8 @@ Platform: {}
         effects
       }
       UiMessage::RefreshFolders(asked) => self.refresh_folders(asked),
+      UiMessage::FoldersMenu(position) => self.folders_menu(position),
+      UiMessage::UnfollowFolder(folder) => self.unfollow_folder(&folder),
       UiMessage::FoldersRead {
         added,
         changed,

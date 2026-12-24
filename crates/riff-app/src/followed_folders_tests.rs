@@ -272,3 +272,42 @@ fn reading_an_added_folder_leaves_the_other_greyed_tracks() {
   greyed.sort_unstable();
   assert_eq!(greyed, [absolute("/more/b.mp3"), absolute("/music/a.mp3")]);
 }
+
+#[test]
+fn the_folders_menu_names_each_folder_with_its_path_when_two_share_a_name() {
+  let mut app = app();
+  app.data.local_folders = vec![
+    absolute("/a/Music"),
+    absolute("/b/Music"),
+    absolute("/Podcasts"),
+  ];
+  ui(&mut app, UiMessage::FoldersMenu(iced::Point::ORIGIN));
+  let menu = app.menu.as_ref().expect("a menu");
+  let labels: Vec<_> = menu.items.iter().map(|item| item.label.clone()).collect();
+  assert_eq!(
+    labels,
+    [
+      "Refresh".to_string(),
+      format!("Stop following “{}”", absolute("/a/Music")),
+      format!("Stop following “{}”", absolute("/b/Music")),
+      "Stop following “Podcasts”".to_string(),
+    ]
+  );
+  assert!(matches!(
+    &menu.items[1].message,
+    Message::Ui(UiMessage::UnfollowFolder(folder)) if *folder == absolute("/a/Music")
+  ));
+}
+
+#[test]
+fn a_folder_no_longer_followed_keeps_its_tracks() {
+  let mut app = app();
+  ui(&mut app, UiMessage::RefreshFolders(false));
+  missing(&mut app, &["/music/a.mp3"]);
+  let effects = ui(&mut app, UiMessage::UnfollowFolder(absolute("/music")));
+  assert!(saves(&effects));
+  assert!(app.data.local_folders.is_empty());
+  assert_eq!(app.data.local_files.len(), 1);
+  assert!(app.data.removed_local_paths.is_empty());
+  assert!(app.ui.local_missing.is_empty());
+}

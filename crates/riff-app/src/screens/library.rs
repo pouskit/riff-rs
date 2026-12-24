@@ -24,7 +24,7 @@ use iced::widget::{
   Column, button, column, container, responsive, row, sensor, space, stack, text,
   text_input as input,
 };
-use iced::{Background, Border, Color, Element, Fill, Padding, Size, Theme};
+use iced::{Background, Border, Color, Element, Fill, Padding, Point, Size, Theme};
 use std::collections::HashMap;
 
 const SEARCH_ID: &str = "local-search";
@@ -168,6 +168,49 @@ fn add_folder<'a>(app: &App, roles: Roles) -> Element<'a, Message> {
     false,
     ui(UiMessage::PickFolder),
   )
+}
+
+/// "Folders": menu of the followed folders, at the pointer.
+fn folders<'a>(app: &App, roles: Roles) -> Element<'a, Message> {
+  let menu = |position| ui(UiMessage::FoldersMenu(position));
+  let label = app.i18n.t("Folders");
+  let key_label = label.clone();
+  let content = row![
+    icons::glyph_px(icons::FOLDER, metrics::BUTTON_ICON),
+    text(label).size(metrics::BUTTON_TEXT).font(fonts::MEDIUM),
+  ]
+  .spacing(metrics::BUTTON_GAP)
+  .align_y(Vertical::Center);
+  // `on_press` only gives the button its hover: the focus wrapper takes the click, with its position.
+  let widget = button(container(content).height(Fill).align_y(Vertical::Center))
+    .padding(
+      Padding::ZERO
+        .left(metrics::OUTLINE_PADDING_X)
+        .right(metrics::OUTLINE_PADDING_X),
+    )
+    .height(metrics::BUTTON_HEIGHT)
+    .style(outline_style(roles))
+    .on_press(menu(Point::ORIGIN));
+  focusable(widget)
+    .ripple(&key_label, roles.variant, tokens::css(18.0))
+    .on_left_press(menu)
+    .radius(tokens::css(18.0))
+    .into()
+}
+
+/// Said in the margin under the header while folders are read: the list does not move.
+fn under_header<'a>(app: &App, roles: Roles) -> Element<'a, Message> {
+  let reading = app.ui.folder_reading.is_running().then(|| {
+    text(app.i18n.t("Reading your files…"))
+      .size(metrics::READING_TEXT)
+      .line_height(LineHeight::Absolute(metrics::HEADER_MARGIN.into()))
+      .color(roles.outline)
+  });
+  container(reading)
+    .height(metrics::HEADER_MARGIN)
+    .width(Fill)
+    .align_x(Horizontal::Right)
+    .into()
 }
 
 /// `.view-search-box`: the pill is the field itself, `surface-container`, then `highest` on focus.
@@ -338,12 +381,19 @@ pub fn view(app: &App) -> Element<'_, Message> {
     let total = app.data.local_files.len();
     let shown = app.list_len(ListId::Local);
     let albums = albums_row(app, roles);
+    let followed = !app.data.local_folders.is_empty();
+    let folders_width = if followed {
+      action_width(app, "Folders", false) + metrics::HEADER_GAP
+    } else {
+      0.0
+    };
     let shown_actions = list_actions_fit(
       app,
       size.width - page::MAIN_LEFT - page::MAIN_RIGHT - page::SCROLLBAR,
       metrics::LIST_BUTTONS_GAP,
       action_width(app, "Add files", true)
         + action_width(app, "Add folder", false)
+        + folders_width
         + 3.0 * metrics::HEADER_GAP,
     );
     let actions = list_actions_shown(
@@ -358,6 +408,7 @@ pub fn view(app: &App) -> Element<'_, Message> {
       row![
         actions.spacing(metrics::LIST_BUTTONS_GAP),
         space().width(Fill),
+        followed.then(|| folders(app, roles)),
         add_files(app, roles),
         add_folder(app, roles)
       ]
@@ -365,7 +416,7 @@ pub fn view(app: &App) -> Element<'_, Message> {
       .align_y(Vertical::Center),
     );
     page = page
-      .push(space().height(metrics::HEADER_MARGIN))
+      .push(under_header(app, roles))
       .push(search_box(
         roles,
         SEARCH_ID,

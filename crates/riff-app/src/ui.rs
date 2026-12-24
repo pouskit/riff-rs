@@ -1021,6 +1021,9 @@ pub enum UiMessage {
   DroppedSorted(Vec<std::path::PathBuf>, Vec<std::path::PathBuf>),
   /// Reads the followed folders again. `true`: asked by "Refresh".
   RefreshFolders(bool),
+  /// Menu of the followed folders.
+  FoldersMenu(iced::Point),
+  UnfollowFolder(String),
   /// What a reading of folders found.
   FoldersRead {
     added: Vec<Track>,
