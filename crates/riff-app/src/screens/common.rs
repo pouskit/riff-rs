@@ -470,11 +470,10 @@ pub enum RowAction {
   Download,
   RemoveLocal,
   RemoveFromPlaylist,
-  RemoveFromQueue,
 }
 
 impl RowAction {
-  pub fn command(self, index: usize) -> TrackCommand {
+  pub fn command(self) -> TrackCommand {
     match self {
       Self::Share => TrackCommand::Share,
       Self::Favorite => TrackCommand::ToggleFavorite,
@@ -483,13 +482,12 @@ impl RowAction {
       Self::Download => TrackCommand::Download,
       Self::RemoveLocal => TrackCommand::RemoveLocal,
       Self::RemoveFromPlaylist => TrackCommand::RemoveFromPlaylist,
-      Self::RemoveFromQueue => TrackCommand::RemoveFromQueue(index),
     }
   }
 }
 
 /// Buttons of a row in Riff's order (`createTrackRow`): share, favorite, cover and banner, add to a
-/// playlist, then download or removal of the files, then removal from the playlist or the queue.
+/// playlist, then download or removal of the files, then removal from the playlist.
 pub fn row_actions(list: ListId, track: &Track) -> Vec<RowAction> {
   let local = list == ListId::Local || track.is_local();
   let mut actions = vec![
@@ -503,10 +501,8 @@ pub fn row_actions(list: ListId, track: &Track) -> Vec<RowAction> {
       RowAction::Download
     },
   ];
-  match list {
-    ListId::Playlist => actions.push(RowAction::RemoveFromPlaylist),
-    ListId::Queue => actions.push(RowAction::RemoveFromQueue),
-    _ => {}
+  if list == ListId::Playlist {
+    actions.push(RowAction::RemoveFromPlaylist);
   }
   actions
 }
@@ -514,14 +510,13 @@ pub fn row_actions(list: ListId, track: &Track) -> Vec<RowAction> {
 /// Visible buttons of a row: `.track-row .track-row-actions > button:not(.btn-fav):not(.btn-remove-from-queue)`
 /// is hidden (`styles.css:10013`). The other actions go through the context menu.
 const fn shown_in_row(action: RowAction) -> bool {
-  matches!(action, RowAction::Favorite | RowAction::RemoveFromQueue)
+  matches!(action, RowAction::Favorite)
 }
 
 /// i18n key of the tooltip of a row button: the favorite follows its state.
 const fn row_action_key(action: RowAction, favorite: bool) -> &'static str {
   match action {
     RowAction::Favorite => tips::favorite(favorite),
-    RowAction::RemoveFromQueue => tips::REMOVE_FROM_QUEUE,
     _ => "Remove",
   }
 }
@@ -671,9 +666,6 @@ pub fn fade_veil(app: &App, base: Color) -> Option<Color> {
     && app.hero_url().is_none())
   .then_some(base)
 }
-
-/// Maximum width of the "Added by" label of a queue row in a jam.
-const ADDED_BY_WIDTH: f32 = 140.0;
 
 /// Track row (`createTrackRow`, `styles.css:1577-1780`): number, thumbnail, title and artist,
 /// duration, then the favorite button that only appears on hover. On the artist page, `#view-artist` changes the
@@ -842,7 +834,7 @@ pub fn track_row(app: &App, list: ListId, index: usize) -> Element<'_, Message> 
               glyph,
               metrics::ACTION_ICON,
               metrics::ACTION,
-              command(action.command(index)),
+              command(action.command()),
             ),
             app.i18n.t(row_action_key(action, favorite)),
           )
@@ -863,17 +855,6 @@ pub fn track_row(app: &App, list: ListId, index: usize) -> Element<'_, Message> 
     ));
   }
   line = line.push(info);
-  // In a jam, the queue says who added the track, just before the duration.
-  if list == ListId::Queue
-    && let Some(by) = super::queue_panel::added_by(app, Some(index))
-  {
-    line = line.push(row_line(
-      ellipsize(&by, duration_size, fonts::UI, ADDED_BY_WIDTH),
-      duration_size,
-      fonts::UI,
-      roles.outline,
-    ));
-  }
   if list == ListId::Listening
     && let Some(plays) = app.ui.listening.track_plays.get(index)
   {
@@ -1000,7 +981,7 @@ pub fn selection_bar(app: &App) -> Option<Element<'_, Message>> {
   .align_y(iced::alignment::Vertical::Center);
   if matches!(
     app.ui.selection_list,
-    Some(ListId::Local | ListId::Playlist | ListId::Queue)
+    Some(ListId::Local | ListId::Playlist)
   ) {
     bar = bar.push(crate::widgets::button::text_button(
       app.i18n.t("Remove"),
@@ -1138,31 +1119,15 @@ mod tests {
   }
 
   #[test]
-  fn a_queue_row_ends_with_the_removal_from_the_queue() {
-    assert_eq!(
-      row_actions(ListId::Queue, &remote()),
-      [
-        Share,
-        Favorite,
-        Art,
-        AddToPlaylist,
-        Download,
-        RemoveFromQueue
-      ]
-    );
-    assert_eq!(RemoveFromQueue.command(3), TrackCommand::RemoveFromQueue(3));
-  }
-
-  #[test]
   fn each_row_button_sends_its_command() {
-    assert_eq!(Share.command(0), TrackCommand::Share);
-    assert_eq!(Art.command(0), TrackCommand::Art);
-    assert_eq!(Download.command(0), TrackCommand::Download);
-    assert_eq!(RemoveLocal.command(0), TrackCommand::RemoveLocal);
+    assert_eq!(Share.command(), TrackCommand::Share);
+    assert_eq!(Art.command(), TrackCommand::Art);
+    assert_eq!(Download.command(), TrackCommand::Download);
+    assert_eq!(RemoveLocal.command(), TrackCommand::RemoveLocal);
   }
 
   #[test]
-  fn only_the_favorite_and_queue_removal_buttons_stay_on_a_row() {
+  fn only_the_favorite_button_stays_on_a_row() {
     for action in [
       Share,
       Art,
@@ -1173,7 +1138,7 @@ mod tests {
     ] {
       assert!(!shown_in_row(action), "{action:?}");
     }
-    assert!(shown_in_row(Favorite) && shown_in_row(RemoveFromQueue));
+    assert!(shown_in_row(Favorite));
   }
 
   #[test]

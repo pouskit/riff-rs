@@ -607,6 +607,25 @@ fn a_followed_artist_without_a_picture_is_searched_once() {
 }
 
 #[test]
+fn the_id_of_one_of_several_namesakes_is_not_kept() {
+  let mut app = app_with(followed("Muse", None));
+  let mut unsure = page();
+  unsure["artist"]["isSure"] = json!(false);
+  let (run, _) = open(&mut app, "Muse");
+  reply(&mut app, ReplyTag::Artist { run }, unsure);
+  assert_eq!(app.ui.artist.ytm_id.as_deref(), Some("UCmuse"), "shown");
+  let name = "Muse".to_string();
+  reply(
+    &mut app,
+    ReplyTag::ArtistMeta { name },
+    json!({ "success": true, "artist": { "id": "UCmuse", "avatar": "a.png", "isSure": false } }),
+  );
+  let artist = &app.data.favorite_artists[0];
+  assert_eq!(artist.ytm_id, None);
+  assert_eq!(artist.avatar.as_deref(), Some("a.png"));
+}
+
+#[test]
 fn a_narrow_album_page_puts_its_card_above_the_list() {
   use crate::screens::album;
   let mut app = app();

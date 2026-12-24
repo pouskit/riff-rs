@@ -3,7 +3,7 @@
 //! toutes passent par [`tokens::css`].
 //!
 //! In this layout Riff hides the `nav-item` entries (Liked songs, Albums, My files,
-//! History, Queue, Settings). Leurs destinations restent atteignables : voir [`screen_link`].
+//! History, Settings). Leurs destinations restent atteignables : voir [`screen_link`].
 
 use super::Screen;
 use super::chrome::tip;
@@ -306,9 +306,9 @@ fn tab<'a>(
   .into()
 }
 
-const TABS: [SidebarTab; 3] = [SidebarTab::Playlists, SidebarTab::Albums, SidebarTab::Queue];
+const TABS: [SidebarTab; 2] = [SidebarTab::Playlists, SidebarTab::Albums];
 
-/// Room left to the three labels and their padding in the bar of width `width`.
+/// Room left to the labels and their padding in the bar of width `width`.
 fn tabs_room(width: f32) -> f32 {
   width - 2.0 * z(12.0) - 2.0 * sb::TABS_PADDING_X - 2.0 * sb::TABS_GAP
 }
@@ -321,7 +321,7 @@ fn tabs_padding_x(texts: f32, width: f32) -> f32 {
 
 /// Width above which a label is cut so that labels of widths `widths` hold in `room`: the longest
 /// is cut first, down to the next one, then both together. Infinite when they all hold.
-fn label_cap(mut widths: [f32; 3], mut room: f32) -> f32 {
+fn label_cap(mut widths: [f32; 2], mut room: f32) -> f32 {
   widths.sort_by(f32::total_cmp);
   for (at, width) in widths.into_iter().enumerate() {
     let share = room / (widths.len() - at) as f32;
@@ -334,7 +334,7 @@ fn label_cap(mut widths: [f32; 3], mut room: f32) -> f32 {
 }
 
 /// Labels and horizontal padding of the tabs: once the padding is gone, the labels are cut with "…".
-fn fit_tabs(labels: [String; 3], width: f32) -> ([String; 3], f32) {
+fn fit_tabs(labels: [String; 2], width: f32) -> ([String; 2], f32) {
   let measure = |label: &String| text_width(label, sb::TAB_TEXT, fonts::SEMIBOLD);
   let widths = labels.each_ref().map(measure);
   let cap = label_cap(widths, tabs_room(width));
@@ -351,7 +351,7 @@ fn rule<'a>(color: Color) -> Element<'a, Message> {
     .into()
 }
 
-/// Dimensions of a row: normal (Playlists, Albums) or compact (Queue tab).
+/// Dimensions of a row.
 #[derive(Clone, Copy)]
 struct Dim {
   cover: f32,
@@ -371,17 +371,9 @@ impl Dim {
     title: sb::TITLE_TEXT,
     sub: sb::SUB_TEXT,
   };
-  const QUEUE: Self = Self {
-    cover: sb::QUEUE_COVER,
-    cover_radius: sb::QUEUE_COVER_RADIUS,
-    padding_y: sb::QUEUE_ROW_PADDING_Y,
-    gap: sb::QUEUE_ROW_GAP,
-    title: sb::QUEUE_TITLE_TEXT,
-    sub: sb::QUEUE_SUB_TEXT,
-  };
 }
 
-/// 60 px cover (`.sb-lib-cover`, 46 px in `Dim::QUEUE`): image, or `surface-container-high` background and icon.
+/// 60 px cover (`.sb-lib-cover`): image, or `surface-container-high` background and icon.
 fn art<'a>(
   app: &App,
   c: Roles,
@@ -533,7 +525,7 @@ struct Entry<'a> {
   active: bool,
   playing: bool,
   open: Message,
-  /// Cross button (`onAction`): removes the pin or the queue entry.
+  /// Cross button (`onAction`): removes the pin.
   action: Option<Message>,
   context: Option<Box<dyn Fn(Point) -> Message + 'a>>,
 }
@@ -879,71 +871,6 @@ fn albums_feed<'a>(app: &'a App, c: Roles, rows: &mut Vec<Element<'a, Message>>)
   }
 }
 
-fn queue_feed<'a>(app: &'a App, c: Roles, rows: &mut Vec<Element<'a, Message>>) {
-  let upcoming: Vec<(usize, &Track)> = app
-    .queue_panel_upcoming()
-    .into_iter()
-    .take(sb::UPCOMING_SHOWN)
-    .collect();
-  let recent = &app.data.history[..app.data.history.len().min(sb::RECENT_SHOWN)];
-  // `--i` only counts the rows: section labels do not advance the rank.
-  let mut rank = 0;
-  if let Some(current) = app.player.current.as_ref() {
-    rows.push(section_label(c, app.i18n.t("Now playing"), None));
-    let list = app.player.index.map(|index| (ListId::Queue, index));
-    rows.push(track_row(
-      app,
-      c,
-      (Dim::QUEUE, rows.len(), rank),
-      current,
-      false,
-      list,
-      None,
-    ));
-    rank += 1;
-  }
-  if !upcoming.is_empty() {
-    rows.push(section_label(c, app.i18n.t("Next up"), None));
-    for &(at, track) in &upcoming {
-      let remove = ui(UiMessage::RowCommand(
-        ListId::Queue,
-        at,
-        TrackCommand::RemoveFromQueue(at),
-      ));
-      rows.push(track_row(
-        app,
-        c,
-        (Dim::QUEUE, rows.len(), rank),
-        track,
-        false,
-        Some((ListId::Queue, at)),
-        Some(remove),
-      ));
-      rank += 1;
-    }
-  }
-  if !recent.is_empty() {
-    rows.push(section_label(c, app.i18n.t("Recently played"), None));
-    for (at, track) in recent.iter().enumerate() {
-      rows.push(track_row(
-        app,
-        c,
-        (Dim::QUEUE, rows.len(), rank),
-        track,
-        false,
-        Some((ListId::History, at)),
-        None,
-      ));
-      rank += 1;
-    }
-  }
-  if app.player.current.is_none() && upcoming.is_empty() && recent.is_empty() {
-    rows.push(empty_hint(c, app.i18n.t("Queue is empty")));
-  }
-  rows.push(screen_link(app, c, Screen::Queue));
-  rows.push(screen_link(app, c, Screen::History));
-}
-
 /// `.fade-top`: the top mask only exists if the feed has scrolled more than 6 px (`app.js:27454`).
 fn fade_top_visible(offset: f32) -> bool {
   offset > sb::FADE_TOP_SCROLL
@@ -979,7 +906,6 @@ fn feed(app: &App, c: Roles) -> Element<'_, Message> {
   match app.ui.sidebar_tab {
     SidebarTab::Playlists => playlists_feed(app, c, &mut rows),
     SidebarTab::Albums => albums_feed(app, c, &mut rows),
-    SidebarTab::Queue => queue_feed(app, c, &mut rows),
   }
   let list = scrollable(
     Column::with_children(rows)
@@ -1174,7 +1100,7 @@ mod tests {
   use crate::window::PersistedWindowState;
 
   /// Width taken by the three tabs, and the width the bar of width `width` leaves them.
-  fn tabs_and_room(labels: &[String; 3], padding: f32, width: f32) -> (f32, f32) {
+  fn tabs_and_room(labels: &[String; 2], padding: f32, width: f32) -> (f32, f32) {
     let texts: f32 = labels
       .iter()
       .map(|label| text_width(label, sb::TAB_TEXT, fonts::SEMIBOLD))
@@ -1191,7 +1117,6 @@ mod tests {
     let labels = [
       "Wiedergabelistensammlung der Woche",
       "Albumsammlungen und Zusammenstellungen",
-      "Warteschlange der kommenden Titel",
     ]
     .map(String::from);
     let width = z(256.0);
@@ -1209,7 +1134,7 @@ mod tests {
   #[test]
   fn the_longest_tab_label_is_cut_first() {
     fonts::load_for_tests();
-    let labels = ["The longest label a tab has ever had", "Albums", "Queue"].map(String::from);
+    let labels = ["The longest label a tab has ever had", "Albums"].map(String::from);
     let width = z(256.0);
     let (cut, padding) = fit_tabs(labels.clone(), width);
     let (total, room) = tabs_and_room(&cut, padding, width);
@@ -1260,7 +1185,7 @@ mod tests {
   }
 
   #[test]
-  fn the_three_tabs_fit_the_narrowest_sidebar_in_every_language() {
+  fn the_tabs_fit_the_narrowest_sidebar_in_every_language() {
     let dir = std::path::Path::new("");
     for lang in ["en", "fr", "ru", "uk"] {
       let i18n = I18n::load(lang, dir);
@@ -1284,21 +1209,5 @@ mod tests {
     assert!((tabs_padding_x(100.0, 390.0) - sb::TAB_PADDING_X).abs() < 1e-6);
     assert!(tabs_padding_x(190.0, 256.0) < sb::TAB_PADDING_X);
     assert!(tabs_padding_x(500.0, 256.0).abs() < 1e-6);
-  }
-
-  #[test]
-  fn the_feed_shows_forty_upcoming_and_twenty_recent_titles() {
-    assert_eq!((sb::UPCOMING_SHOWN, sb::RECENT_SHOWN), (40, 20));
-  }
-
-  #[test]
-  fn queue_rows_are_more_compact_than_library_rows() {
-    let (queue, normal) = (Dim::QUEUE, Dim::NORMAL);
-    assert!(queue.cover < normal.cover);
-    assert!(queue.cover_radius < normal.cover_radius);
-    assert!(queue.padding_y < normal.padding_y);
-    assert!(queue.gap < normal.gap);
-    assert!(queue.title < normal.title);
-    assert!(queue.sub < normal.sub);
   }
 }

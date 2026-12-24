@@ -1410,7 +1410,7 @@ mod tests {
     // Neither the closed panel nor mini lyrics have a transition here.
     let mut hidden = with_lyrics();
     hidden.lyrics.tvk_open = false;
-    hidden.lyrics.panel_open = false;
+    hidden.settings.side_panel = crate::ui::SidePanel::Closed;
     hidden.relayout();
     paused_on_second_line(&mut hidden);
     tick(&mut hidden, Instant::now());
@@ -1421,7 +1421,7 @@ mod tests {
   fn the_panel_transition_lasts_the_lyric_duration_and_follows_the_ease() {
     let mut panel = with_lyrics();
     panel.lyrics.tvk_open = false;
-    panel.lyrics.panel_open = true;
+    panel.settings.side_panel = crate::ui::SidePanel::Lyrics;
     panel.relayout();
     paused_on_second_line(&mut panel);
     let start = Instant::now();
@@ -1466,7 +1466,7 @@ mod tests {
   fn the_panel_leaving_line_fades_out_while_the_new_one_lights() {
     let mut panel = with_lyrics();
     panel.lyrics.tvk_open = false;
-    panel.lyrics.panel_open = true;
+    panel.settings.side_panel = crate::ui::SidePanel::Lyrics;
     panel.relayout();
     panel.playback.is_playing = false;
     panel.playback.position = Duration::from_secs_f64(1.5);

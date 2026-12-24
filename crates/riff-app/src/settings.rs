@@ -4,6 +4,7 @@ use crate::audio_prefs::SoundPrefs;
 use crate::import_report;
 use crate::screens::Screen;
 use crate::theme::fonts::UiFont;
+use crate::ui::SidePanel;
 use crate::user_data::UserData;
 use crate::visuals::settings::VisualSettings;
 use material_colors::color::Rgb;
@@ -215,6 +216,8 @@ pub struct NativeSettings {
   /// Pkarr relay for short-code rendezvous; empty: the n0 one.
   pub jam_rendezvous: String,
   pub avatar: Option<String>,
+  /// View of the right column, kept from one launch to the next.
+  pub side_panel: SidePanel,
   /// Open category of the settings page.
   pub settings_cat: String,
   /// Advanced section expanded (`riff_adv_open`, absent = collapsed).
@@ -314,6 +317,7 @@ impl Default for NativeSettings {
       jam_relay: String::new(),
       jam_rendezvous: String::new(),
       avatar: None,
+      side_panel: SidePanel::Lyrics,
       settings_cat: DEFAULT_CATEGORY.to_string(),
       adv_open: false,
       download_format: DEFAULT_DOWNLOAD_FORMAT.to_string(),
@@ -423,6 +427,7 @@ impl NativeSettings {
       jam_relay: defaults.jam_relay,
       jam_rendezvous: defaults.jam_rendezvous,
       avatar: storage.text("riff_user_avatar").map(str::to_string),
+      side_panel: defaults.side_panel,
       settings_cat: text("riff_settings_cat", defaults.settings_cat),
       adv_open: storage.text("riff_adv_open") == Some("true"),
       download_format: text("riff_download_format", defaults.download_format),
@@ -930,6 +935,31 @@ mod tests {
     "devsize_playlists": "[{\"name\":\"do not import\"}]",
     "riff_deepl_api_key": "token-for-test"
   }"##;
+
+  #[test]
+  fn an_unknown_side_panel_value_falls_back_to_the_lyrics() {
+    let (dir, storage) = storage_with("{}");
+    let path = dir.join("native-settings.json");
+    fs::write(
+      &path,
+      r#"{"version":1,"sidePanel":"sideways","nickname":"Ana"}"#,
+    )
+    .unwrap();
+    let settings = NativeSettings::load_or_import(&path, &storage);
+    assert_eq!(settings.side_panel, crate::ui::SidePanel::Lyrics);
+    assert_eq!(settings.nickname, "Ana", "the other keys are kept");
+  }
+
+  #[test]
+  fn a_saved_queue_screen_opens_home_and_drops_nothing() {
+    let (dir, storage) = storage_with("{}");
+    let path = dir.join("native-settings.json");
+    fs::write(&path, r#"{"version":1,"screen":"queue","nickname":"Ana"}"#).unwrap();
+    let settings = NativeSettings::load_or_import(&path, &storage);
+    assert_eq!(settings.screen, Screen::Home);
+    assert_eq!(settings.nickname, "Ana");
+    assert!(corrupt_copies(&dir).is_empty(), "not an invalid key");
+  }
 
   #[test]
   fn present_keys_are_imported() {

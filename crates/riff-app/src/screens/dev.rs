@@ -565,11 +565,11 @@ mod tests {
   #[test]
   fn the_dev_screen_is_not_remembered() {
     let mut app = app();
-    app.update(Message::Navigate(Screen::Queue));
-    assert_eq!(app.settings.screen, Screen::Queue);
+    app.update(Message::Navigate(Screen::History));
+    assert_eq!(app.settings.screen, Screen::History);
     app.update(Message::Navigate(Screen::Dev));
     assert_eq!(app.screen, Screen::Dev);
-    assert_eq!(app.settings.screen, Screen::Queue);
+    assert_eq!(app.settings.screen, Screen::History);
   }
 
   #[test]

@@ -94,8 +94,9 @@ fn plain_name(name: &str) -> String {
   }
 }
 
-/// The artist called `name`; `hint` is one of their titles, to tell namesakes apart.
-async fn find_artist(core: &Core, name: &str, hint: &str) -> Result<YtmArtist, PageError> {
+/// The artist called `name`; `hint` is one of their titles, to tell namesakes apart. False: one of several namesakes,
+/// taken for want of better, whose id must not be kept.
+async fn find_artist(core: &Core, name: &str, hint: &str) -> Result<(YtmArtist, bool), PageError> {
   let doc = ytm_filtered_search(core, name, "artists").await?;
   let page = ytm_items::parse_search(&doc);
   let found: Vec<YtmArtist> = page
@@ -118,7 +119,7 @@ async fn find_artist(core: &Core, name: &str, hint: &str) -> Result<YtmArtist, P
     && let Some(id) = ytm_items::linked_artist(&songs, |linked| plain_name(linked) == wanted)
   {
     let known = namesakes.iter().find(|artist| artist.id == id);
-    return Ok(known.map_or_else(
+    let artist = known.map_or_else(
       || YtmArtist {
         id,
         name: name.to_string(),
@@ -126,10 +127,11 @@ async fn find_artist(core: &Core, name: &str, hint: &str) -> Result<YtmArtist, P
         fans: 0,
       },
       |artist| (*artist).clone(),
-    ));
+    );
+    return Ok((artist, true));
   }
   if let Some(artist) = namesakes.first() {
-    return Ok((*artist).clone());
+    return Ok(((*artist).clone(), namesakes.len() == 1));
   }
   // Every word of a name of at least two words: one is not enough to guess.
   let words: Vec<&str> = wanted.split(' ').collect();
@@ -142,7 +144,7 @@ async fn find_artist(core: &Core, name: &str, hint: &str) -> Result<YtmArtist, P
           .iter()
           .all(|word| name.split(' ').any(|other| other == *word))
     })
-    .cloned()
+    .map(|artist| (artist.clone(), true))
     .ok_or(PageError::NotFound)
 }
 
@@ -186,14 +188,16 @@ async fn artist_page(core: &Core, id: &str, name: &str, hint: &str) -> Result<Va
   {
     return Ok(cached.clone());
   }
-  let id = if id.is_empty() {
-    find_artist(core, name, hint).await?.id
+  let (id, sure) = if id.is_empty() {
+    let (artist, sure) = find_artist(core, name, hint).await?;
+    (artist.id, sure)
   } else {
-    id.to_string()
+    (id.to_string(), true)
   };
   let doc = ytm_browse_request(core, &id, None).await?;
   let page = ytm_items::parse_artist(&doc).ok_or(PageError::NotFound)?;
-  let value = artist_json(&id, &page);
+  let mut value = artist_json(&id, &page);
+  value["isSure"] = Value::Bool(sure);
   let listed = !page.tracks.is_empty() || !page.albums.is_empty() || !page.singles.is_empty();
   if listed && let Ok(mut guard) = core.caches.artist_cache.lock() {
     guard.retain(|(k, _)| *k != key);
@@ -216,9 +220,11 @@ pub async fn artist(core: &Core, params: Params) -> CoreResult {
     return refused("Missing artist name");
   }
   let found = if brief {
-    find_artist(core, &name, "")
-      .await
-      .map(|artist| artist.to_json())
+    find_artist(core, &name, "").await.map(|(artist, sure)| {
+      let mut value = artist.to_json();
+      value["isSure"] = Value::Bool(sure);
+      value
+    })
   } else {
     artist_page(core, &id, &name, &field(&params, "hintTrack")).await
   };

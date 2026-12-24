@@ -12,8 +12,8 @@ use crate::screens::Screen;
 use crate::settings::NativeSettings;
 use crate::stream::ResolveError;
 use crate::ui::{
-  ArtistHit, ListCommand, ListId, ListRef, Modal, PlayerMessage, QueueTab, ReplyTag, SearchFilter,
-  SearchNext, SidebarTab, TrackCommand, UiMessage, VersionList,
+  ArtistHit, ListCommand, ListId, ListRef, Modal, PlayerMessage, ReplyTag, SearchFilter,
+  SearchNext, SidePanel, SidebarTab, TrackCommand, UiMessage, VersionList,
 };
 use crate::user_data::{
   DailyMix, DailyMixes, NewRelease, Playlist, SavedAlbum, SortMode, Track, UserData,
@@ -1210,7 +1210,7 @@ fn the_history_panel_opens_on_the_field_and_closes_elsewhere() {
   assert!(!app.ui.search.history_open);
   ui(&mut app, UiMessage::FocusSearch);
   assert!(app.ui.search.history_open);
-  app.update(Message::Navigate(Screen::Queue));
+  app.update(Message::Navigate(Screen::Liked));
   assert!(!app.ui.search.history_open, "changing screen closes it");
 }
 
@@ -2157,27 +2157,6 @@ fn riff_re_renders_replay_the_fade_up_on_the_other_lists() {
 }
 
 #[test]
-fn the_queue_screen_replays_the_fade_up_only_when_the_queue_changes() {
-  let mut app = app();
-  app.entry_motion.enabled = true;
-  app.player.queue = tracks(&["a", "b"]);
-  app.update(Message::Navigate(Screen::Queue));
-  app.entry_motion.rows = None;
-  ui(&mut app, UiMessage::QueueScrolled(0.0, 0.0));
-  assert!(app.entry_motion.rows.is_none(), "nothing changed");
-  ui(&mut app, UiMessage::ClearQueue);
-  assert!(app.entry_motion.rows.is_some(), "queue emptied");
-  app.player.queue = tracks(&["a", "b"]);
-  app.update(Message::Navigate(Screen::Liked));
-  app.entry_motion.rows = None;
-  ui(
-    &mut app,
-    UiMessage::Track(Box::new(track("q")), TrackCommand::AddToQueue),
-  );
-  assert!(app.entry_motion.rows.is_none(), "the queue is not shown");
-}
-
-#[test]
 fn load_more_animates_only_the_new_search_rows() {
   let mut app = launched_on(Screen::Home);
   searching(&mut app, "daft");
@@ -2242,7 +2221,7 @@ fn the_row_veil_follows_the_halo_of_the_screen_being_entered() {
   app.update(Message::Navigate(Screen::Liked));
   assert_eq!(app.entry_motion.plain, Some(true), "no halo on Liked");
   assert!(veil(&app).is_some());
-  for screen in [Screen::Library, Screen::History, Screen::Queue] {
+  for screen in [Screen::Library, Screen::History] {
     app.update(Message::Navigate(screen));
     assert_eq!(app.entry_motion.plain, Some(true), "{screen:?}");
   }
@@ -2274,27 +2253,6 @@ fn the_history_view_replays_the_fade_up_on_play_and_on_clear() {
   app.entry_motion.rows = None;
   app.start_current(None);
   assert!(app.entry_motion.rows.is_none(), "history not shown");
-}
-
-#[test]
-fn the_queue_is_hashed_only_for_messages_that_can_change_it() {
-  let mut app = app();
-  app.entry_motion.enabled = true;
-  app.player.queue = tracks(&["a", "b"]);
-  app.update(Message::Navigate(Screen::Queue));
-  assert_eq!(app.queue_seen, None);
-  app.update(Message::AnimationFrame(std::time::Instant::now()));
-  ui(&mut app, UiMessage::RowEntered(ListId::Queue, 0));
-  ui(&mut app, UiMessage::QueueScrolled(0.0, 0.0));
-  assert_eq!(app.queue_seen, None, "frames and mouse: no hashing");
-  ui(&mut app, UiMessage::ClearQueue);
-  assert!(app.queue_seen.is_some());
-  assert!(app.entry_motion.rows.is_some());
-  app.entry_motion.rows = None;
-  ui(&mut app, UiMessage::ClearQueue);
-  assert!(app.entry_motion.rows.is_none(), "queue unchanged");
-  app.update(Message::Navigate(Screen::Liked));
-  assert_eq!(app.queue_seen, None, "forgotten on leaving the screen");
 }
 
 #[test]
@@ -3015,14 +2973,13 @@ fn a_selection_goes_to_a_playlist_or_the_favorites() {
 }
 
 #[test]
-fn removing_a_selection_from_the_queue() {
+fn the_queue_has_no_multiple_selection() {
   let mut app = app();
   play_first(&mut app);
   with_modifier(&mut app, Modifiers::CTRL);
   ui(&mut app, UiMessage::RowActivated(ListId::Queue, 1));
-  ui(&mut app, UiMessage::RowActivated(ListId::Queue, 2));
-  ui(&mut app, UiMessage::SelectionRemove);
-  assert_eq!(ids(&app.player.queue), ["a"]);
+  assert!(app.ui.selection.is_empty());
+  assert_eq!(current_id(&app), "b");
 }
 
 #[test]
@@ -3875,7 +3832,7 @@ fn the_sidebar_order_can_change_and_be_reset() {
   assert_eq!(first(&app), Screen::Liked, "already at the top");
   ui(&mut app, UiMessage::SidebarReset);
   assert_eq!(first(&app), Screen::Home);
-  assert_eq!(app.sidebar_screens().len(), 6);
+  assert_eq!(app.sidebar_screens().len(), 5);
 }
 
 #[test]
@@ -3911,22 +3868,24 @@ fn hiding_the_current_tab_goes_back_home() {
 fn an_imported_order_keeps_known_entries_and_adds_the_missing_ones() {
   let mut app = app();
   app.settings.show_albums = true;
-  app.data.sidebar_order = vec!["queue".to_string(), "inconnu".to_string()];
+  // A saved "queue" entry is ignored: the rest keeps its order, nothing is lost.
+  app.data.sidebar_order = ["history", "queue", "favorites", "inconnu"]
+    .map(String::from)
+    .to_vec();
   let screens: Vec<Screen> = app
     .sidebar_screens()
     .into_iter()
     .map(|(_, screen)| screen)
     .collect();
-  assert_eq!(screens[0], Screen::Queue);
-  assert_eq!(screens.len(), 6);
-  assert_eq!(screens[1], Screen::Home);
+  assert_eq!(screens[..3], [Screen::History, Screen::Liked, Screen::Home]);
+  assert_eq!(screens.len(), 5);
 }
 
 #[test]
 fn the_sidebar_tab_changes_and_pinned_tracks_play() {
   let mut app = app();
-  ui(&mut app, UiMessage::SidebarTab(SidebarTab::Queue));
-  assert_eq!(app.ui.sidebar_tab, SidebarTab::Queue);
+  ui(&mut app, UiMessage::SidebarTab(SidebarTab::Albums));
+  assert_eq!(app.ui.sidebar_tab, SidebarTab::Albums);
   app.data.sidebar_pinned_tracks = tracks(&["p"]);
   let pinned = app.data.sidebar_pinned_tracks[0].clone();
   ui(&mut app, UiMessage::SidebarPlayTrack(Box::new(pinned)));
@@ -3957,7 +3916,7 @@ fn a_sidebar_tab_click_replays_the_row_entry_only_in_the_launched_app() {
   ui(&mut app, UiMessage::SidebarTab(SidebarTab::Albums));
   assert_eq!(app.entry_motion.sidebar, None, "banc : au repos");
   app.entry_motion.enabled = true;
-  ui(&mut app, UiMessage::SidebarTab(SidebarTab::Queue));
+  ui(&mut app, UiMessage::SidebarTab(SidebarTab::Playlists));
   let start = app.now;
   assert_eq!(app.entry_motion.sidebar, Some(start));
   assert!(app.animation_needed());
@@ -3969,7 +3928,7 @@ fn a_sidebar_tab_click_replays_the_row_entry_only_in_the_launched_app() {
     "rank 12 done at 12 * 20 + 240 ms: the subscription stops"
   );
   // A click on the already active tab also replays (`renderSidebarLibraryFeed(true)`).
-  ui(&mut app, UiMessage::SidebarTab(SidebarTab::Queue));
+  ui(&mut app, UiMessage::SidebarTab(SidebarTab::Playlists));
   assert!(app.entry_motion.sidebar.is_some_and(|again| again > start));
 }
 
@@ -4396,18 +4355,6 @@ fn clear_history_empties_only_the_history() {
   assert_eq!(app.data.favorites.len(), favorites);
 }
 
-/// The "Queue" page scrolls as one block: the list scrolling is that of the page minus the header.
-#[test]
-fn the_queue_page_scroll_is_relative_to_the_list() {
-  let mut app = app();
-  let top = crate::screens::queue::list_top();
-  ui(&mut app, UiMessage::QueueScrolled(top - 10.0, 600.0));
-  assert_eq!(app.ui.list(ListId::Queue).offset, 0.0, "above the list");
-  ui(&mut app, UiMessage::QueueScrolled(top + 500.0, 600.0));
-  assert!((app.ui.list(ListId::Queue).offset - 500.0).abs() < 0.01);
-  assert_eq!(app.ui.list(ListId::Queue).viewport_height, 600.0);
-}
-
 /// `renderFavoritesView`: the search covers the title and the artist, ignoring case.
 #[test]
 fn the_favorites_search_matches_title_and_artist() {
@@ -4636,57 +4583,136 @@ fn with_queue(count: usize, playing: usize) -> App {
   app
 }
 
-#[test]
-fn the_queue_panel_is_closed_at_launch_and_never_written() {
-  let app = app();
-  assert!(!app.ui.queue_panel.open);
-  assert_eq!(app.ui.queue_panel.tab, QueueTab::Queue);
-  let saved = serde_json::to_string(&app.settings).unwrap().to_lowercase();
-  assert!(!saved.contains("queue_panel") && !saved.contains("queuepanel"));
-  let data = serde_json::to_string(&app.data).unwrap().to_lowercase();
-  assert!(!data.contains("queue_panel") && !data.contains("queuepanel"));
+/// A track playing in a window `width` wide.
+fn playing_in(width: f32) -> App {
+  let mut app = with_queue(10, 0);
+  app.update(Message::WindowResized(iced::Size::new(width, 720.0)));
+  app
+}
+
+fn side(app: &mut App, view: SidePanel) -> Vec<Effect> {
+  ui(app, UiMessage::Side(view))
+}
+
+fn saves_settings(effects: &[Effect]) -> bool {
+  effects
+    .iter()
+    .any(|effect| matches!(effect, Effect::SaveSettings(_)))
 }
 
 #[test]
-fn the_queue_button_opens_and_closes_the_panel_without_any_effect() {
-  let mut app = app();
-  assert!(ui(&mut app, UiMessage::ToggleQueuePanel).is_empty());
-  assert!(app.ui.queue_panel.open);
-  assert!(ui(&mut app, UiMessage::ToggleQueuePanel).is_empty());
-  assert!(!app.ui.queue_panel.open);
+fn each_side_button_opens_its_view_and_closes_it_when_shown() {
+  // Column at 1280, over the page at 1100.
+  for width in [1280.0, 1100.0] {
+    let mut app = playing_in(width);
+    if app.side_shown() == SidePanel::Lyrics {
+      side(&mut app, SidePanel::Lyrics);
+    }
+    assert_eq!(app.side_shown(), SidePanel::Closed, "{width}");
+    for (button, shown) in [
+      (SidePanel::Next, SidePanel::Next),
+      (SidePanel::Next, SidePanel::Closed),
+      (SidePanel::Lyrics, SidePanel::Lyrics),
+      (SidePanel::Lyrics, SidePanel::Closed),
+      (SidePanel::Next, SidePanel::Next),
+      (SidePanel::Lyrics, SidePanel::Lyrics),
+      (SidePanel::Next, SidePanel::Next),
+      (SidePanel::Closed, SidePanel::Closed),
+    ] {
+      side(&mut app, button);
+      assert_eq!(app.side_shown(), shown, "{width}: {button:?}");
+      assert_eq!(app.panel_shown(), shown != SidePanel::Closed);
+      assert_eq!(app.panel_visible(), shown == SidePanel::Lyrics);
+    }
+  }
 }
 
 #[test]
-fn the_queue_panel_has_no_timer_and_keeps_the_animation_off() {
-  let mut app = with_queue(5, 0);
-  let before = (app.animation_needed(), app.main_ticker());
-  ui(&mut app, UiMessage::ToggleQueuePanel);
-  assert_eq!((app.animation_needed(), app.main_ticker()), before);
+fn only_the_docked_column_writes_the_kept_view() {
+  let mut app = playing_in(1280.0);
+  assert!(saves_settings(&side(&mut app, SidePanel::Next)));
+  assert_eq!(app.settings.side_panel, SidePanel::Next);
+  app.update(Message::WindowResized(iced::Size::new(1100.0, 720.0)));
+  assert!(!saves_settings(&side(&mut app, SidePanel::Lyrics)));
+  assert_eq!(app.settings.side_panel, SidePanel::Next);
+  app.update(Message::Escape);
+  assert_eq!(app.side_shown(), SidePanel::Closed);
+  app.update(Message::WindowResized(iced::Size::new(1280.0, 720.0)));
+  assert_eq!(app.side_shown(), SidePanel::Next, "the column is as it was");
 }
 
 #[test]
-fn the_queue_panel_animates_open_and_closed_then_stops_the_frames() {
-  let mut app = app();
-  app.visuals.warmup_frames = 0;
-  app.view_motion.enabled = true;
-  let t0 = app.now;
-  assert!(!app.animation_needed());
-  ui(&mut app, UiMessage::ToggleQueuePanel);
-  assert!(app.animation_needed(), "ouverture en cours");
-  assert!(crate::screens::chrome::queue_panel(&app).is_some());
-  app.now = t0 + std::time::Duration::from_millis(259);
-  assert!(app.animation_needed());
-  app.now = t0 + std::time::Duration::from_millis(260);
-  assert!(!app.animation_needed(), "set: the subscription stops");
-  ui(&mut app, UiMessage::ToggleQueuePanel);
-  assert!(app.animation_needed(), "fermeture en cours");
-  assert!(
-    crate::screens::chrome::queue_panel(&app).is_some(),
-    "visible until the end of the transition"
-  );
-  app.now = t0 + std::time::Duration::from_millis(520);
-  assert!(!app.animation_needed());
-  assert!(crate::screens::chrome::queue_panel(&app).is_none());
+fn without_a_track_there_is_no_column_and_the_buttons_do_nothing() {
+  for width in [1280.0, 1100.0] {
+    let mut app = app();
+    app.update(Message::WindowResized(iced::Size::new(width, 720.0)));
+    for view in [SidePanel::Next, SidePanel::Lyrics] {
+      assert!(side(&mut app, view).is_empty());
+      assert_eq!(app.side_shown(), SidePanel::Closed);
+      assert!(!app.panel_shown());
+    }
+    assert_eq!(app.settings.side_panel, SidePanel::Lyrics);
+  }
+}
+
+#[test]
+fn the_column_closes_with_the_music_and_the_same_view_comes_back() {
+  for width in [1280.0, 1100.0] {
+    let mut app = playing_in(width);
+    if app.side_shown() != SidePanel::Next {
+      side(&mut app, SidePanel::Next);
+    }
+    let current = app.player.current.take();
+    assert_eq!(app.side_shown(), SidePanel::Closed);
+    assert!(!app.panel_shown());
+    app.player.current = current;
+    assert_eq!(app.side_shown(), SidePanel::Next, "{width}");
+  }
+}
+
+#[test]
+fn the_column_view_is_read_back_at_the_next_launch() {
+  for (view, key) in [
+    (SidePanel::Closed, "closed"),
+    (SidePanel::Next, "next"),
+    (SidePanel::Lyrics, "lyrics"),
+  ] {
+    let settings = NativeSettings {
+      side_panel: view,
+      ..NativeSettings::default()
+    };
+    let json = serde_json::to_value(&settings).unwrap();
+    assert_eq!(json["sidePanel"], key);
+    let back: NativeSettings = serde_json::from_value(json).unwrap();
+    let mut app = App::new(PersistedWindowState::default(), back, I18n::default());
+    app.player.current = Some(track("a"));
+    assert_eq!(app.side_shown(), view);
+  }
+  // A file from before this setting.
+  let old: NativeSettings = serde_json::from_str("{}").unwrap();
+  assert_eq!(old.side_panel, SidePanel::Lyrics);
+}
+
+#[test]
+fn the_expanded_player_buttons_close_it_and_open_their_view() {
+  let mut app = playing_in(1280.0);
+  for view in [
+    SidePanel::Next,
+    SidePanel::Next,
+    SidePanel::Lyrics,
+    SidePanel::Lyrics,
+  ] {
+    ui(&mut app, UiMessage::ExpandPlayer);
+    assert!(app.ui.expanded.open);
+    ui(&mut app, UiMessage::ExpandedSide(view));
+    assert!(!app.ui.expanded.open);
+    assert_eq!(app.side_shown(), view, "never closes");
+  }
+  // The letter L says the same over the pane, where the column cannot be seen.
+  ui(&mut app, UiMessage::ExpandPlayer);
+  ui(&mut app, UiMessage::Side(SidePanel::Lyrics));
+  assert!(!app.ui.expanded.open);
+  assert_eq!(app.side_shown(), SidePanel::Lyrics);
 }
 
 fn audio_msg(app: &mut App, message: AudioMessage) -> Vec<Effect> {
@@ -4862,52 +4888,19 @@ fn the_wave_phase_freezes_in_pause_and_resumes_from_the_same_phase() {
 }
 
 #[test]
-fn the_tabs_switch_and_keep_their_choice_when_the_panel_is_reopened() {
-  let mut app = app();
-  ui(&mut app, UiMessage::ToggleQueuePanel);
-  assert!(ui(&mut app, UiMessage::QueuePanelTab(QueueTab::Recent)).is_empty());
-  assert_eq!(app.ui.queue_panel.tab, QueueTab::Recent);
-  ui(&mut app, UiMessage::ToggleQueuePanel);
-  ui(&mut app, UiMessage::ToggleQueuePanel);
-  assert_eq!(
-    app.ui.queue_panel.tab,
-    QueueTab::Recent,
-    "like Riff's `tab`"
-  );
-}
-
-#[test]
-fn the_upcoming_titles_start_after_the_current_one_and_stop_at_fifty() {
+fn next_up_is_the_whole_rest_of_the_queue() {
   let app = with_queue(80, 10);
-  let upcoming = app.queue_panel_upcoming();
-  assert_eq!(upcoming.len(), 50);
-  assert_eq!(upcoming[0].0, 11);
-  assert_eq!(upcoming[49].0, 60);
-  assert_eq!(upcoming[0].1.id.as_deref(), Some("t11"));
-  let app = with_queue(80, 70);
-  assert_eq!(app.queue_panel_upcoming().len(), 9);
-  let app = with_queue(3, 2);
-  assert!(app.queue_panel_upcoming().is_empty());
-}
-
-#[test]
-fn the_recent_titles_stop_at_forty() {
-  let mut app = app_with(UserData {
-    history: numbered(100),
-    ..UserData::default()
-  });
-  assert_eq!(app.queue_panel_recent().len(), 40);
-  assert_eq!(app.queue_panel_recent()[39].id.as_deref(), Some("t39"));
-  app.data.history.truncate(7);
-  assert_eq!(app.queue_panel_recent().len(), 7);
+  let upcoming = app.player.up_next();
+  assert_eq!(upcoming.len(), 69);
+  assert_eq!(upcoming[0].id.as_deref(), Some("t11"));
+  assert!(with_queue(3, 2).player.up_next().is_empty());
 }
 
 #[test]
 fn a_click_on_an_upcoming_title_plays_that_index_of_the_queue() {
   let mut app = with_queue(10, 2);
-  let (index, _) = app.queue_panel_upcoming()[3];
-  assert_eq!(index, 6);
-  let effects = ui(&mut app, UiMessage::QueuePanelPlay(index));
+  ui(&mut app, UiMessage::RowPressed(ListId::Queue, 6));
+  let effects = ui(&mut app, UiMessage::RowReleased);
   assert_eq!(current_id(&app), "t6");
   assert_eq!(app.player.index, Some(6));
   assert_eq!(app.player.queue.len(), 10, "the queue stays the same");
@@ -4915,74 +4908,77 @@ fn a_click_on_an_upcoming_title_plays_that_index_of_the_queue() {
 }
 
 #[test]
-fn a_click_on_a_recent_title_plays_it_alone_and_starts_its_radio() {
-  let mut app = app_with(UserData {
-    history: numbered(100),
-    favorites: numbered(3),
-    autoplay: false,
-    ..UserData::default()
-  });
-  let effects = ui(&mut app, UiMessage::QueuePanelPlayRecent(5));
-  assert_eq!(current_id(&app), "t5");
-  assert_eq!(
-    app.player.queue.len(),
-    1,
-    "the sound alone: its radio follows"
-  );
-  assert!(app.player.radio_seed.is_some());
-  assert_eq!(app.player.index, Some(0));
-  assert!(resolved(&effects).is_some());
-  assert!(app.player.radio && !app.player.my_wave);
-}
-
-#[test]
-fn a_click_outside_the_lists_does_nothing() {
+fn a_row_outside_the_queue_does_nothing() {
   let mut app = app();
-  assert!(ui(&mut app, UiMessage::QueuePanelPlay(9)).is_empty());
-  assert!(ui(&mut app, UiMessage::QueuePanelPlayRecent(9)).is_empty());
+  assert!(ui(&mut app, UiMessage::RowActivated(ListId::Queue, 9)).is_empty());
   assert!(app.player.current.is_none());
 }
 
 #[test]
-fn the_queue_panel_stays_open_after_a_click_and_escape_does_not_close_it() {
-  let mut app = with_queue(10, 0);
-  ui(&mut app, UiMessage::ToggleQueuePanel);
-  ui(&mut app, UiMessage::QueuePanelPlay(4));
-  app.update(Message::Escape);
-  assert!(
-    app.ui.queue_panel.open,
-    "Riff has neither Escape nor outside click"
-  );
+fn dragging_the_third_upcoming_title_onto_the_first_moves_it_there() {
+  let mut app = with_queue(6, 0);
+  drag(&mut app, ListId::Queue, 3, 1);
+  assert_eq!(next_up(&app), ["t3", "t1", "t2", "t4", "t5"]);
+  assert_eq!(current_id(&app), "t0");
 }
 
 #[test]
-fn the_letter_shortcuts_still_work_with_the_queue_panel_open() {
-  let mut app = app();
-  ui(&mut app, UiMessage::ToggleQueuePanel);
-  assert!(app.ui.modal.is_none() && app.dialog.is_none());
-  let before = app.player.shuffle;
-  app.update(Message::Shortcut(Box::new(Message::Player(
-    PlayerMessage::ToggleShuffle,
-  ))));
-  assert_ne!(app.player.shuffle, before);
+fn removing_an_upcoming_title_keeps_the_current_one() {
+  let mut app = with_queue(5, 0);
+  let remove = TrackCommand::RemoveFromQueue(2);
+  ui(&mut app, UiMessage::RowCommand(ListId::Queue, 2, remove));
+  assert_eq!(next_up(&app), ["t1", "t3", "t4"]);
+  assert_eq!(current_id(&app), "t0");
 }
 
 #[test]
-fn the_empty_panel_uses_the_texts_of_riff() {
-  let app = app();
-  assert_eq!(
-    crate::screens::chrome::queue_panel_empty(&app, QueueTab::Queue),
-    "Nothing is playing"
+fn clear_empties_next_up_and_keeps_the_column() {
+  let mut app = with_queue(5, 1);
+  side(&mut app, SidePanel::Next);
+  ui(&mut app, UiMessage::ClearQueue);
+  assert!(app.player.up_next().is_empty());
+  assert_eq!(current_id(&app), "t1");
+  assert_eq!(app.side_shown(), SidePanel::Next);
+}
+
+/// "Next up" scrolled down in the column.
+fn scrolled_next_up() -> App {
+  let mut app = with_queue(50, 0);
+  side(&mut app, SidePanel::Next);
+  ui(
+    &mut app,
+    UiMessage::ListScrolled(ListId::Queue, 500.0, 300.0),
   );
-  assert_eq!(
-    crate::screens::chrome::queue_panel_empty(&app, QueueTab::Recent),
-    "Nothing played yet"
-  );
-  let playing = with_queue(3, 2);
-  assert_eq!(
-    crate::screens::chrome::queue_panel_empty(&playing, QueueTab::Queue),
-    "Nothing queued next"
-  );
+  app
+}
+
+#[test]
+fn a_new_track_sends_next_up_back_to_its_top() {
+  let mut app = scrolled_next_up();
+  let effects = player(&mut app, PlayerMessage::Next);
+  assert!(effects.contains(&Effect::NextUpTop));
+  assert_eq!(app.ui.list(ListId::Queue).offset, 0.0);
+  // Not shown: nothing to scroll.
+  side(&mut app, SidePanel::Lyrics);
+  assert!(!player(&mut app, PlayerMessage::Next).contains(&Effect::NextUpTop));
+}
+
+#[test]
+fn a_drag_keeps_the_place_of_next_up_and_drops_a_row_that_started_playing() {
+  let mut app = scrolled_next_up();
+  ui(&mut app, UiMessage::RowPressed(ListId::Queue, 3));
+  let effects = player(&mut app, PlayerMessage::Next);
+  assert!(!effects.contains(&Effect::NextUpTop));
+  assert_eq!(app.ui.list(ListId::Queue).offset, 500.0);
+  assert!(app.ui.press.is_some());
+  ui(&mut app, UiMessage::RowPressed(ListId::Queue, 2));
+  player(&mut app, PlayerMessage::Next);
+  assert!(app.ui.press.is_none(), "the pressed row is the one playing");
+  let before = next_up(&app);
+  ui(&mut app, UiMessage::RowEntered(ListId::Queue, 4));
+  ui(&mut app, UiMessage::RowReleased);
+  assert_eq!(next_up(&app), before);
+  assert_eq!(current_id(&app), "t2");
 }
 
 // Home Spotify import box
@@ -6029,7 +6025,7 @@ fn clicking_a_favorite_keeps_the_list_as_the_queue_without_radio() {
 }
 
 #[test]
-fn the_sidebar_and_recent_tracks_start_their_radio() {
+fn a_sidebar_track_starts_its_radio() {
   let mut app = app();
   let effects = ui(
     &mut app,
@@ -6037,14 +6033,6 @@ fn the_sidebar_and_recent_tracks_start_their_radio() {
   );
   assert!(app.player.radio_seed.is_some());
   assert_eq!(radio_request(&effects).expect("radio").0, "/api/radio");
-  radio_reply(&mut app, json!({}));
-  app.data.history = vec![youtube_track("dQw4w9WgXcQ")];
-  let effects = ui(&mut app, UiMessage::QueuePanelPlayRecent(0));
-  assert_eq!(ids(&app.player.queue), ["dQw4w9WgXcQ"]);
-  assert_eq!(
-    radio_request(&effects).expect("radio").1["videoId"],
-    "dQw4w9WgXcQ"
-  );
 }
 
 #[test]
@@ -7036,9 +7024,10 @@ fn step(app: &mut App) -> String {
 
 fn next_up(app: &App) -> Vec<String> {
   app
-    .queue_panel_upcoming()
+    .player
+    .up_next()
     .iter()
-    .map(|(_, track)| track.id.clone().unwrap())
+    .map(|track| track.id.clone().unwrap())
     .collect()
 }
 

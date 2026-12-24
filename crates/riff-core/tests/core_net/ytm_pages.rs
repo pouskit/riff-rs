@@ -395,7 +395,7 @@ async fn brief_is_the_search_alone() {
   assert_eq!(status, 200);
   assert_eq!(
     body["artist"],
-    json!({ "id": DAFT, "name": "Daft Punk", "avatar": "", "fans": 75_800_000 })
+    json!({ "id": DAFT, "name": "Daft Punk", "avatar": "", "fans": 75_800_000, "isSure": true })
   );
 }
 
@@ -419,8 +419,12 @@ async fn a_hint_track_tells_two_namesakes_apart() {
   let (_, body) = artist(&core, &[("name", "Nova"), ("hintTrack", "Deep")]).await;
   assert_eq!(misses(), Vec::<String>::new());
   assert_eq!(body["artist"]["id"], "UCsecond");
-  let (_, body) = artist(&core, &[("name", "Nova")]).await;
-  assert_eq!(body["artist"]["id"], "UCfirst", "without a hint, the first");
+  assert_eq!(body["artist"]["isSure"], true);
+  for query in [&[("name", "Nova")][..], &[("name", "Nova"), ("brief", "1")]] {
+    let (_, body) = artist(&core, query).await;
+    assert_eq!(body["artist"]["id"], "UCfirst", "without a hint, the first");
+    assert_eq!(body["artist"]["isSure"], false, "its id is not kept");
+  }
 }
 
 #[tokio::test]
