@@ -18,14 +18,41 @@ pub(super) const USER_AGENT: &str = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) A
 pub(super) const SEPARATOR: &str = "\u{2022}";
 
 pub(super) fn client_context() -> Value {
+  client_context_in("en", "US")
+}
+
+/// The language asked of YouTube Music: `en` for what is not one.
+pub(super) fn language_of(hl: &str) -> &str {
+  if is_language(hl) { hl } else { "en" }
+}
+
+/// The context of a language and a country: `en` and `US` for what is not one.
+pub(super) fn client_context_in(hl: &str, gl: &str) -> Value {
   json!({
     "client": {
       "clientName": "WEB_REMIX",
       "clientVersion": YTM_CLIENT_VERSION,
-      "hl": "en",
-      "gl": "US"
+      "hl": language_of(hl),
+      "gl": if is_country(gl) { gl } else { "US" }
     }
   })
+}
+
+/// `fr`, `fil`, `zh-CN`: `^[a-z]{2,3}(-[A-Za-z]{2,4})?$`.
+fn is_language(hl: &str) -> bool {
+  let (language, region) = hl
+    .split_once('-')
+    .map_or((hl, None), |(language, region)| (language, Some(region)));
+  (2..=3).contains(&language.len())
+    && language.bytes().all(|c| c.is_ascii_lowercase())
+    && region.is_none_or(|region| {
+      (2..=4).contains(&region.len()) && region.bytes().all(|c| c.is_ascii_alphabetic())
+    })
+}
+
+/// A country code: two capital letters.
+pub(super) fn is_country(gl: &str) -> bool {
+  gl.len() == 2 && gl.bytes().all(|c| c.is_ascii_uppercase())
 }
 
 /// First call of a radio: the song and its `RDAMVM` mix playlist.

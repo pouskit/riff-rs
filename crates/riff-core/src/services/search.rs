@@ -650,6 +650,8 @@ const YTM_SEARCH_BUDGET: Duration = Duration::from_secs(8);
 
 /// Cap on a `search` or `browse` response body, decompressed: a page of 100 tracks with their menus.
 const MAX_RESPONSE_BYTES: u64 = 4 * 1024 * 1024;
+/// Cap for the explore pages: 2.7 MB for the page of a mood.
+const MAX_EXPLORE_BYTES: u64 = 12 * 1024 * 1024;
 
 #[derive(Debug, Clone, Copy)]
 pub(super) enum YtmFailure {
@@ -721,6 +723,11 @@ pub(super) async fn ytm_browse_more(core: &Core, token: &str) -> Result<Value, Y
     0,
   )
   .await
+}
+
+/// A `browse` of the explore pages, whose responses are bigger.
+pub(super) async fn ytm_explore_request(core: &Core, payload: &Value) -> Result<Value, YtmFailure> {
+  ytm_post_within(core, YTM_BROWSE_URL, payload, 10_000, 0, MAX_EXPLORE_BYTES).await
 }
 
 pub(super) async fn ytm_post(

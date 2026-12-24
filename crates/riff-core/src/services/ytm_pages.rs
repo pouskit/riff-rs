@@ -23,7 +23,7 @@ const MAX_FOLLOWING_TRACKS: usize = 400;
 /// Pages followed for one list: a page of a few tracks cannot multiply the requests.
 const MAX_FOLLOWING_PAGES: usize = 8;
 
-enum PageError {
+pub(super) enum PageError {
   NotFound,
   Failed(YtmFailure),
 }
@@ -40,11 +40,11 @@ fn field(params: &Params, key: &str) -> String {
   })
 }
 
-fn refused(error: &str) -> CoreResult {
+pub(super) fn refused(error: &str) -> CoreResult {
   json_response(400, &json!({ "success": false, "error": error }))
 }
 
-fn failed(failure: PageError, missing: &str) -> CoreResult {
+pub(super) fn failed(failure: PageError, missing: &str) -> CoreResult {
   let (status, body) = match failure {
     PageError::NotFound => (
       404,
@@ -63,7 +63,7 @@ fn failed(failure: PageError, missing: &str) -> CoreResult {
 }
 
 /// Not kept with the pages: a download may finish meanwhile.
-fn mark_cached(value: &mut Value, key: &str) {
+pub(super) fn mark_cached(value: &mut Value, key: &str) {
   let tracks = value.get_mut(key).and_then(Value::as_array_mut);
   for track in tracks.into_iter().flatten() {
     let cached = track["id"]
@@ -287,7 +287,7 @@ async fn following_tracks(
   (tracks, None)
 }
 
-async fn open(core: &Core, id: &str) -> Result<YtmCollection, PageError> {
+pub(super) async fn open(core: &Core, id: &str) -> Result<YtmCollection, PageError> {
   let page = ytm_items::parse_browse(&ytm_browse_request(core, id, None).await?);
   if page.tracks.is_empty() {
     return Err(PageError::NotFound);
