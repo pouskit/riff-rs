@@ -102,10 +102,7 @@ fn processing_a_block_does_not_allocate() {
     hq_oversample: Oversample::X2,
     output_stage: true,
   });
-  chain.set_taps(
-    Some(Arc::new(SampleRing::new(4096))),
-    Some(Arc::new(SampleRing::new(4096))),
-  );
+  chain.set_analyser_tap(Some(Arc::new(SampleRing::new(4096))));
   chain.set_settings(&all_on());
   chain.set_hq(
     true,
@@ -155,7 +152,6 @@ fn changing_settings_in_the_callback_does_not_allocate() {
       chain.set_settings(&changed);
       chain.set_hq(step % 2 == 0, &hq);
       chain.set_volume(0.5, false);
-      chain.set_normalize_gain_db(step as f32 * 0.1);
       chain.fade_out(0.25);
       chain.fade_in(0.35);
       chain.begin_pause_fade();
@@ -181,8 +177,11 @@ fn mixer_render_with_commands_and_crossfade_does_not_allocate() {
 
   let mut voices = Vec::new();
   let mut producers = Vec::new();
-  for _ in 0..3 {
-    let (mut producer, voice, _shared) = voice_channel(24_000, 48_000);
+  let mut shares = Vec::new();
+  for gain_db in [-6.0, 6.0, 0.0] {
+    let (mut producer, voice, shared) = voice_channel(24_000, 48_000);
+    shared.set_gain_db(gain_db);
+    shares.push(shared);
     for _ in 0..48_000 {
       assert!(producer.push(0.25f32).is_ok());
     }
@@ -207,8 +206,13 @@ fn mixer_render_with_commands_and_crossfade_does_not_allocate() {
   let mut right = vec![0.0f32; 480];
   let count = count_allocations(|| {
     controls.set_volume(0.5, false);
-    controls.set_normalize_db(3.0);
-    for _ in 0..80 {
+    for step in 0..80 {
+      if step == 10 {
+        // Both sides of the crossfade ramp to another gain.
+        for shared in &shares {
+          shared.set_gain_db(-3.0);
+        }
+      }
       mixer.render(&mut left, &mut right);
     }
   });
@@ -228,10 +232,7 @@ fn mixer_render_through_every_command_seek_underrun_and_end_does_not_allocate() 
     hq_oversample: Oversample::X2,
     output_stage: true,
   });
-  chain.set_taps(
-    Some(Arc::new(SampleRing::new(4096))),
-    Some(Arc::new(SampleRing::new(4096))),
-  );
+  chain.set_analyser_tap(Some(Arc::new(SampleRing::new(4096))));
   let (mut commands, command_rx) = rtrb::RingBuffer::new(64);
   let (trash_tx, mut trash) = rtrb::RingBuffer::new(16);
   let controls = Arc::new(MixerControls::new(0.85, false));

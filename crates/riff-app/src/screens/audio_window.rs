@@ -636,7 +636,7 @@ fn enhance(roles: Roles, app: &App) -> Element<'static, Message> {
     roles,
     app,
     "Normalize volume",
-    Some("Keeps loudness similar between tracks (adjusts live, up to 9 dB)"),
+    Some("Every track plays at the same loudness"),
     app.bool_pref(BoolKey::Normalize),
     Message::Settings(SettingsMessage::SetBool(
       BoolKey::Normalize,

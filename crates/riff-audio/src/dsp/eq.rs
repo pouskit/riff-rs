@@ -86,25 +86,13 @@ impl Equalizer {
     self.current
   }
 
-  /// Applies the chain. `tap` receives the `eqHigh` output if the equalizer is active.
-  pub fn process(
-    &mut self,
-    left: &mut [f32],
-    right: &mut [f32],
-    mut tap: impl FnMut(&[f32], &[f32]),
-  ) {
+  /// Applies the chain.
+  pub fn process(&mut self, left: &mut [f32], right: &mut [f32]) {
     if self.bypassed {
-      // Deliberate deviation from Riff: normalization needs the level, even without the equalizer.
-      tap(left, right);
       return;
     }
     self.advance_smoothing(left.len());
-    let (shelves, bands) = self.filters.split_at_mut(SHELVES);
-    for filter in shelves {
-      filter.process(left, right);
-    }
-    tap(left, right);
-    for filter in bands {
+    for filter in &mut self.filters {
       filter.process(left, right);
     }
     self.bypassed = self.target == [0.0; FILTERS] && self.current == [0.0; FILTERS];
@@ -157,7 +145,7 @@ mod tests {
 
   fn run(eq: &mut Equalizer, left: &mut [f32], right: &mut [f32]) {
     for (l, r) in left.chunks_mut(128).zip(right.chunks_mut(128)) {
-      eq.process(l, r, |_, _| {});
+      eq.process(l, r);
     }
   }
 
@@ -219,18 +207,13 @@ mod tests {
     let mut eq = Equalizer::new(FS);
     let input = sine(440.0, 512);
     let (mut l, mut r) = (input.clone(), input.clone());
-    let mut tapped = false;
-    eq.process(&mut l, &mut r, |_, _| tapped = true);
+    eq.process(&mut l, &mut r);
     assert!(eq.is_bypassed());
-    assert!(
-      tapped,
-      "the level is still measured, deliberate deviation from Riff (decision 1)"
-    );
     assert_eq!(l, input);
   }
 
   #[test]
-  fn non_zero_gain_activates_the_chain_and_the_level_tap() {
+  fn non_zero_gain_activates_the_chain() {
     let mut eq = Equalizer::new(FS);
     eq.set_gains(&EqGains {
       bands: [0.0, 0.0, 0.0, 0.0, 0.0, 3.0, 0.0, 0.0, 0.0, 0.0],
@@ -238,9 +221,8 @@ mod tests {
     });
     assert!(!eq.is_bypassed());
     let (mut l, mut r) = (sine(1000.0, 128), sine(1000.0, 128));
-    let mut tapped = 0;
-    eq.process(&mut l, &mut r, |a, _| tapped = a.len());
-    assert_eq!(tapped, 128);
+    eq.process(&mut l, &mut r);
+    assert_ne!(l, sine(1000.0, 128));
   }
 
   #[test]
@@ -269,7 +251,7 @@ mod tests {
     assert_eq!(eq.current_gains()[1], 6.0);
     let mut l = sine(1000.0, 96_000);
     let mut r = l.clone();
-    eq.process(&mut l[..128], &mut r[..128], |_, _| {});
+    eq.process(&mut l[..128], &mut r[..128]);
     assert_eq!(eq.current_gains()[1], 6.0);
     eq.set_gains(&EqGains::default());
     eq.settle();

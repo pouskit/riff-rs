@@ -963,12 +963,7 @@ impl App {
       }
       BoolKey::Normalize => {
         self.data.normalize = value;
-        let mut effects = vec![self.data_changed()];
-        if !value {
-          self.normalize = riff_audio::normalize::NormalizeState::default();
-          effects.push(Effect::NormalizeGain(0.0));
-        }
-        return effects;
+        return vec![self.data_changed(), Effect::TrackGain(self.track_gain_db())];
       }
     }
     self.save_settings()
@@ -1573,14 +1568,16 @@ mod tests {
   }
 
   #[test]
-  fn turning_normalization_off_resets_the_gain() {
+  fn switching_normalization_changes_the_gain_at_once() {
     let mut app = app();
-    send(&mut app, SettingsMessage::SetBool(BoolKey::Normalize, true));
-    let effects = send(
+    app.track_loudness = Some(-10.0);
+    let off = send(
       &mut app,
       SettingsMessage::SetBool(BoolKey::Normalize, false),
     );
-    assert!(effects.contains(&Effect::NormalizeGain(0.0)));
+    assert!(off.contains(&Effect::TrackGain(0.0)), "{off:?}");
+    let on = send(&mut app, SettingsMessage::SetBool(BoolKey::Normalize, true));
+    assert!(on.contains(&Effect::TrackGain(-4.0)), "{on:?}");
   }
 
   #[test]

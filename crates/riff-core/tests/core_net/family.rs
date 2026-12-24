@@ -58,7 +58,9 @@ const AUDIO4: &str = "v4 GET https://rr1---sn-test.googlevideo.com/videoplayback
 const AUDIO6: &str = "v6 GET https://rr1---sn-test.googlevideo.com/videoplayback";
 
 async fn resolve(core: &riff_core::core::Core, vid: &str) -> Result<String, Refusal> {
-  fetch_direct_yt_stream(core, vid, "medium").await
+  fetch_direct_yt_stream(core, vid, "medium")
+    .await
+    .map(|stream| stream.url)
 }
 
 #[tokio::test]

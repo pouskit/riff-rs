@@ -21,6 +21,10 @@ const SCRATCH_FRAMES: usize = 1024;
 const MIN_TAIL_SECONDS: f32 = 0.5;
 const MIN_TAIL_GAIN: f32 = 0.01;
 const MAX_SEGMENTS: usize = 512;
+/// Time constant of a track gain change: settled within 20 ms.
+const GAIN_TIME_CONSTANT: f32 = 0.005;
+/// Distance to the target under which a gain is taken as reached.
+const GAIN_SNAP: f32 = 1e-4;
 
 /// Mapping between written samples and position in the track.
 #[derive(Clone, Copy, Debug)]
@@ -42,6 +46,8 @@ pub struct VoiceShared {
   starved: AtomicBool,
   failed: AtomicBool,
   replaced: AtomicBool,
+  /// Linear gain of the track.
+  gain: AtomicU32,
   /// Never touched by the callback.
   segments: Mutex<VecDeque<Segment>>,
 }
@@ -59,6 +65,7 @@ impl VoiceShared {
       starved: AtomicBool::new(false),
       failed: AtomicBool::new(false),
       replaced: AtomicBool::new(false),
+      gain: AtomicU32::new(1f32.to_bits()),
       segments: Mutex::new(VecDeque::new()),
     }
   }
@@ -75,6 +82,16 @@ impl VoiceShared {
         speed,
       });
     }
+  }
+
+  /// Gain of this voice's track, applied before the chain.
+  pub fn set_gain_db(&self, db: f32) {
+    let gain = if db.is_finite() {
+      10f32.powf(db / 20.0)
+    } else {
+      1.0
+    };
+    self.gain.store(gain.to_bits(), Ordering::Relaxed);
   }
 
   /// Playback position, from the number of samples consumed by the callback.
@@ -164,6 +181,10 @@ impl VoiceShared {
 pub struct Voice {
   consumer: Consumer<f32>,
   shared: Arc<VoiceShared>,
+  /// Gain of the last sample given, `None` before the first.
+  gain: Option<f32>,
+  /// Share of the way to the target covered by each frame.
+  gain_step: f32,
 }
 
 /// Creates a voice: write side for decoding, read side for the callback.
@@ -175,6 +196,8 @@ pub fn voice_channel(frames: usize, output_rate: u32) -> (Producer<f32>, Voice, 
     Voice {
       consumer,
       shared: shared.clone(),
+      gain: None,
+      gain_step: 1.0 - (-1.0 / (output_rate as f32 * GAIN_TIME_CONSTANT)).exp(),
     },
     shared,
   )
@@ -199,7 +222,6 @@ pub enum MixerCommand {
 pub struct MixerControls {
   volume: AtomicU32,
   muted: AtomicBool,
-  normalize_db: AtomicU32,
 }
 
 impl MixerControls {
@@ -207,17 +229,12 @@ impl MixerControls {
     Self {
       volume: AtomicU32::new(volume.to_bits()),
       muted: AtomicBool::new(muted),
-      normalize_db: AtomicU32::new(0f32.to_bits()),
     }
   }
 
   pub fn set_volume(&self, volume: f32, muted: bool) {
     self.volume.store(volume.to_bits(), Ordering::Relaxed);
     self.muted.store(muted, Ordering::Relaxed);
-  }
-
-  pub fn set_normalize_db(&self, db: f32) {
-    self.normalize_db.store(db.to_bits(), Ordering::Relaxed);
   }
 
   pub fn volume(&self) -> (f32, bool) {
@@ -243,6 +260,23 @@ fn retire(trash: &mut Producer<Voice>, voice: Voice) {
   }
 }
 
+/// The first samples of a voice are at its gain already, later changes are smoothed.
+fn apply_gain(voice: &mut Voice, left: &mut [f32], right: &mut [f32]) {
+  let target = f32::from_bits(voice.shared.gain.load(Ordering::Relaxed));
+  let mut gain = voice.gain.unwrap_or(target);
+  for (l, r) in left.iter_mut().zip(right) {
+    if gain != target {
+      gain += (target - gain) * voice.gain_step;
+      if (target - gain).abs() < GAIN_SNAP {
+        gain = target;
+      }
+    }
+    *l *= gain;
+    *r *= gain;
+  }
+  voice.gain = Some(gain);
+}
+
 /// Reads up to `left.len()` stereo samples and pads with silence.
 fn pull_voice(voice: &mut Voice, left: &mut [f32], right: &mut [f32]) -> usize {
   let frames = left.len();
@@ -260,6 +294,7 @@ fn pull_voice(voice: &mut Voice, left: &mut [f32], right: &mut [f32]) -> usize {
     }
     chunk.commit_all();
     read = count;
+    apply_gain(voice, &mut left[..count], &mut right[..count]);
     voice
       .shared
       .consumed
@@ -295,7 +330,6 @@ pub struct Mixer {
   paused: bool,
   master_volume: f32,
   applied_volume: (u32, bool),
-  applied_normalize: u32,
   /// Fade-in to start from the first samples of the next track.
   pending_fade_in: Option<f32>,
   tail_left: Box<[f32; SCRATCH_FRAMES]>,
@@ -321,7 +355,6 @@ impl Mixer {
       paused: false,
       master_volume: 1.0,
       applied_volume: (f32::NAN.to_bits(), false),
-      applied_normalize: 0f32.to_bits(),
       pending_fade_in: None,
       tail_left: Box::new([0.0; SCRATCH_FRAMES]),
       tail_right: Box::new([0.0; SCRATCH_FRAMES]),
@@ -395,11 +428,6 @@ impl Mixer {
     if self.applied_volume != (volume.to_bits(), muted) {
       self.applied_volume = (volume.to_bits(), muted);
       self.chain.set_volume(volume, muted);
-    }
-    let normalize = self.controls.normalize_db.load(Ordering::Relaxed);
-    if self.applied_normalize != normalize {
-      self.applied_normalize = normalize;
-      self.chain.set_normalize_gain_db(f32::from_bits(normalize));
     }
   }
 
@@ -841,5 +869,95 @@ mod tests {
     send(&mut f, MixerCommand::Resume);
     assert!(peak_after(&mut f, 5) > 0.01, "resumed");
     assert_eq!(peak_after(&mut f, 20), 0.0, "end of the queue");
+  }
+
+  /// Level in dB of a settled constant signal at `volume`, with a track gain.
+  fn level_at(volume: f32, gain_db: f32) -> f32 {
+    let mut f = fixture();
+    f.controls.set_volume(volume, false);
+    let (voice, shared, _producer) = filled_voice(0.1, 4800);
+    shared.set_gain_db(gain_db);
+    send(&mut f, MixerCommand::SetVoice(voice));
+    render(&mut f, 1024);
+    let (left, _) = render(&mut f, 64);
+    20.0 * left[32].log10()
+  }
+
+  #[test]
+  fn the_volume_keeps_its_effect_over_a_track_gain() {
+    for gain in [0.0, 6.0] {
+      let drop = level_at(1.0, gain) - level_at(0.4, gain);
+      assert!((drop - 15.92).abs() < 0.05, "gain {gain}: {drop} dB");
+    }
+    let raised = level_at(0.4, 6.0) - level_at(0.4, 0.0);
+    assert!((raised - 6.0).abs() < 0.01, "{raised} dB");
+  }
+
+  #[test]
+  fn the_gain_of_a_voice_applies_from_its_first_sample() {
+    let mut f = fixture();
+    let (voice, shared, _producer) = filled_voice(0.25, 480);
+    shared.set_gain_db(6.0);
+    send(&mut f, MixerCommand::SetVoice(voice));
+    let (left, right) = render(&mut f, 64);
+    let want = 0.25 * 10f32.powf(0.3);
+    assert!((left[0] - want).abs() < 1e-6, "{}", left[0]);
+    assert!((right[0] - want).abs() < 1e-6, "{}", right[0]);
+  }
+
+  #[test]
+  fn a_gain_change_during_playback_has_no_step() {
+    let mut f = fixture();
+    let (voice, shared, _producer) = filled_voice(0.5, 48_000);
+    send(&mut f, MixerCommand::SetVoice(voice));
+    let (before, _) = render(&mut f, 64);
+    shared.set_gain_db(-12.0);
+    let (after, _) = render(&mut f, 2_400);
+    let mut previous = before[63];
+    for value in &after {
+      assert!(
+        (value - previous).abs() < 0.002,
+        "step {previous} -> {value}"
+      );
+      previous = *value;
+    }
+    let want = 0.5 * 10f32.powf(-0.6);
+    assert!(
+      (after[960] - want).abs() < 0.01,
+      "{} after 20 ms",
+      after[960]
+    );
+    assert!((after[2_399] - want).abs() < 1e-4, "{}", after[2_399]);
+  }
+
+  #[test]
+  fn each_side_of_a_crossfade_keeps_its_own_gain() {
+    let heard = |current: f32, next: f32| {
+      let mut f = fixture();
+      let (old, old_shared, _a) = filled_voice(current, 48_000);
+      let (new, new_shared, _b) = filled_voice(next, 48_000);
+      old_shared.set_gain_db(-6.0);
+      new_shared.set_gain_db(6.0);
+      send(&mut f, MixerCommand::SetVoice(old));
+      render(&mut f, 128);
+      send(
+        &mut f,
+        MixerCommand::Crossfade {
+          next: new,
+          seconds: 0.5,
+        },
+      );
+      render(&mut f, 30_000).0
+    };
+    let tail = heard(0.5, 0.0);
+    let want = 0.5 * 10f32.powf(-0.3);
+    assert!(
+      (tail[0] - want).abs() < 2e-3,
+      "{} instead of {want}",
+      tail[0]
+    );
+    let next = heard(0.0, 0.25);
+    let want = 0.25 * 10f32.powf(0.3);
+    assert!((next[29_999] - want).abs() < 2e-3, "{}", next[29_999]);
   }
 }
