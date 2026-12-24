@@ -3748,3 +3748,77 @@ fn share_card() {
     ["Fermer", "Enregistrer l'image", "Copier l'image"],
   );
 }
+
+/// "My files" with followed folders: the header, a reading under way, the greyed tracks and the menu.
+#[test]
+#[ignore]
+fn followed_folders() {
+  let root = if cfg!(windows) { "C:" } else { "" };
+  let music = format!("{root}/home/me/Music");
+  let folders = [
+    music.clone(),
+    format!("{root}/media/usb/Music"),
+    format!("{root}/home/me/Podcasts"),
+  ];
+  let file = |folder: &str, title: &str| Track {
+    id: Some(title.to_string()),
+    title: Some(title.to_string()),
+    artist: Some("The Sample Band".to_string()),
+    album: Some("Field notes".to_string()),
+    duration: Some(214.0),
+    path: Some(format!("{folder}/{title}.mp3")),
+    platform: Some("local".to_string()),
+    ..Track::default()
+  };
+  let mut app = drive_app();
+  app.data.local_files = vec![
+    file(&music, "Kept at home"),
+    file(&folders[1], "On the unplugged key"),
+    file(&music, "Also at home"),
+  ];
+  app.data.local_folders = folders.to_vec();
+  let mut d = Driver::new("followed_folders", app);
+  d.send(Message::Navigate(Screen::Library));
+  d.take_effects();
+  d.send(Message::Ui(UiMessage::RefreshFolders(false)));
+  assert!(
+    d.take_effects()
+      .iter()
+      .any(|effect| matches!(effect, Effect::ScanFolders { .. }))
+  );
+  assert!(shows(&mut d, "Reading your files…"));
+  both_sizes(&mut d, "reading");
+
+  d.send(Message::Ui(UiMessage::FoldersRead {
+    added: Vec::new(),
+    changed: Vec::new(),
+    missing: vec![format!("{}/On the unplugged key.mp3", folders[1])],
+    truncated: false,
+  }));
+  assert!(!shows(&mut d, "Reading your files…"));
+  assert_eq!(d.app.data.local_files.len(), 3);
+  both_sizes(&mut d, "greyed");
+
+  for (size, height) in [(SIZE, "1080"), (Size::new(1280.0, 720.0), "720")] {
+    d.resize(size);
+    // Every button of the header is on screen, side by side.
+    for label in ["Play", "Folders", "Add files", "Add folder"] {
+      let at = place(&mut d, label);
+      assert!(at.x + at.width <= size.width, "{label} at {height}: {at:?}");
+    }
+    d.click_text("Folders");
+    for label in ["Refresh", "Stop following “Podcasts”"] {
+      assert!(shows(&mut d, label), "{label}");
+    }
+    assert!(shows(&mut d, &format!("Stop following “{}”", folders[1])));
+    d.snap(&format!("menu-{height}"));
+    d.escape();
+    d.advance(SETTLE);
+  }
+  d.resize(SIZE);
+  d.click_text("Folders");
+  d.take_effects();
+  d.click_text("Stop following “Podcasts”");
+  assert_eq!(d.app.data.local_folders, folders[..2]);
+  assert_eq!(d.app.data.local_files.len(), 3);
+}
