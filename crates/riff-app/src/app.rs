@@ -4712,7 +4712,7 @@ fn run(effect: Effect, backend: &Arc<Backend>) -> Task<Message> {
       let backend = Arc::clone(backend);
       Task::future(async move {
         let result = tokio::time::timeout(
-          stream::RESOLVE_TIMEOUT,
+          options.timeout(),
           stream::resolve_source(backend, *track, options),
         )
         .await

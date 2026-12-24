@@ -1123,5 +1123,6 @@
  "the disk is full": "le disque est plein",
  "the disk cannot be written": "écriture impossible sur le disque",
  "5 GB limit reached": "limite de 5 Go atteinte",
- "Saving paused: {reason}": "En pause : {reason}"
+ "Saving paused: {reason}": "En pause : {reason}",
+ "Skipped, not saved: {title}": "Ignoré, non enregistré : {title}"
 }

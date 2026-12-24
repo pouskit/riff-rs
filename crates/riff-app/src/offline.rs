@@ -775,6 +775,16 @@ impl Offline {
     key_of(track, platform)
   }
 
+  /// Whether `track` is saved and its file is not being erased.
+  #[must_use]
+  pub fn has(&self, track: &Track, platform: &str) -> bool {
+    if self.index.tracks.is_empty() || track.is_local() {
+      return false;
+    }
+    let key = self.key(track, platform);
+    !self.erasing.contains(&key) && self.index.tracks.contains_key(&key)
+  }
+
   pub fn cancel_running(&self) {
     if let Some(running) = &self.running {
       running.cancel.set();
@@ -819,6 +829,58 @@ impl App {
       }
       OfflineMessage::Wake(_) | OfflineMessage::SettleDue(_) => Vec::new(),
     }
+  }
+
+  pub(crate) fn offline_has(&self, track: &Track) -> bool {
+    self.offline.has(track, &self.data.platform)
+  }
+
+  /// File to play `track` from.
+  pub(crate) fn offline_saved(&self, track: &Track) -> Option<PathBuf> {
+    if !self.offline_has(track) {
+      return None;
+    }
+    let key = self.offline.key(track, &self.data.platform);
+    let saved = self.offline.index.tracks.get(&key)?;
+    Some(riff_core::paths::tracks_dir().join(&saved.file))
+  }
+
+  /// `track` is missing from an offline list being played, and a saved track follows it.
+  pub(crate) fn offline_skippable(&self, track: &Track) -> bool {
+    self
+      .player
+      .scope
+      .as_ref()
+      .is_some_and(|scope| self.data.offline_lists.contains(scope))
+      && !track.is_local()
+      && !self.offline_has(track)
+      && self
+        .player
+        .upcoming(&|next| self.data.is_blocked(next) || !self.offline_has(next))
+        .is_some()
+  }
+
+  /// The current track could not be resolved: on to the next saved one, if it is skippable.
+  pub(crate) fn offline_skip(&mut self, crossfade: Option<u32>) -> Option<Vec<Effect>> {
+    let track = self.player.current.clone()?;
+    if !self.offline_skippable(&track) {
+      return None;
+    }
+    self.player.resolve_failures = 0;
+    let message = self
+      .i18n
+      .t("Skipped, not saved: {title}")
+      .replace("{title}", track.title_text());
+    let forgotten = self.forget_unplayed(&track);
+    let (data, offline) = (&self.data, &self.offline);
+    let step = self.player.next(
+      &|next| data.is_blocked(next) || !offline.has(next, &data.platform),
+      false,
+    );
+    let mut effects = vec![toast_effect_kind(&message, ToastKind::Info)];
+    effects.extend(forgotten);
+    effects.extend(self.apply_next(step, crossfade));
+    Some(effects)
   }
 
   fn offline_toggle(&mut self, list: &ListRef, now: Instant) -> Vec<Effect> {
@@ -1075,6 +1137,8 @@ impl App {
         // A second try does not take the address that just failed.
         fresh: offline.attempts.contains_key(&key),
         offline: self.ui.home.offline,
+        saved: None,
+        short: false,
       },
       cover: cover.clone(),
       room: MAX_BYTES - used,

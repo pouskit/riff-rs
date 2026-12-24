@@ -2,6 +2,7 @@
 
 use crate::backend::{Backend, BackendError, local_url};
 use crate::hls::{self, HlsError};
+use crate::offline::MIN_AUDIO_BYTES;
 use crate::user_data::{Track, is_youtube_id};
 use bytes::Bytes;
 use iced::futures::StreamExt;
@@ -31,6 +32,8 @@ const PROXY_PATH: &str = "/api/audio-proxy";
 pub const RESOLVE_TIMEOUT: Duration = Duration::from_secs(22);
 /// Share of [`RESOLVE_TIMEOUT`] given to the chosen video.
 const CHOSEN_TIMEOUT: Duration = Duration::from_secs(8);
+/// Wait for a track that can be skipped for a saved one.
+const SHORT_TIMEOUT: Duration = Duration::from_secs(8);
 
 fn header_of<'a>(headers: &'a [(String, String)], name: &str) -> Option<&'a str> {
   headers
@@ -799,6 +802,22 @@ pub struct ResolveOptions {
   pub fresh: bool,
   /// The last network check failed: a cached file goes before the chosen video.
   pub offline: bool,
+  /// File of a track kept offline: played without asking anything.
+  pub saved: Option<PathBuf>,
+  /// A track kept offline that is not saved, with a saved one behind it: not waited for long.
+  pub short: bool,
+}
+
+impl ResolveOptions {
+  /// Longest wait for this resolution.
+  #[must_use]
+  pub const fn timeout(&self) -> Duration {
+    if self.short {
+      SHORT_TIMEOUT
+    } else {
+      RESOLVE_TIMEOUT
+    }
+  }
 }
 
 /// Platform used to resolve a track. The track's platform takes precedence: a playlist mixes YouTube and
@@ -1061,6 +1080,14 @@ pub async fn resolve_source(
   track: Track,
   options: ResolveOptions,
 ) -> Result<Playable, ResolveError> {
+  // A damaged file is replayed by a fresh resolution, or by `yt-dlp`.
+  if !options.fresh
+    && !options.force_yt_dlp
+    && let Some(path) = &options.saved
+    && std::fs::metadata(path).is_ok_and(|meta| meta.len() > MIN_AUDIO_BYTES)
+  {
+    return Ok(Source::File(path.clone()).into());
+  }
   if track.is_local() {
     return local_path(&track)
       .map(|path| Source::File(path).into())
@@ -1274,6 +1301,8 @@ mod tests {
       force_yt_dlp: false,
       fresh: false,
       offline: false,
+      saved: None,
+      short: false,
     };
     let query = stream_info_query(&lookup, &options);
     assert_eq!(query["id"], "ccccccccccc");
@@ -2057,6 +2086,8 @@ mod tests {
       force_yt_dlp: force,
       fresh: false,
       offline: false,
+      saved: None,
+      short: false,
     }
   }
 

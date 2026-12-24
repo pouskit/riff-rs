@@ -580,6 +580,10 @@ pub fn read_capped(path: &std::path::Path, max: u64) -> std::io::Result<Vec<u8>>
 /// # Errors
 /// Read failed.
 pub async fn fetch_bytes(backend: &Arc<Backend>, url: &str) -> Result<Vec<u8>, String> {
+  // Kept with a saved track: the same bytes, without the network.
+  if let Some(bytes) = crate::offline::stored_cover(url).await {
+    return Ok(bytes);
+  }
   match origin_of(url).ok_or_else(|| format!("pochette non prise en charge : {url}"))? {
     ImageOrigin::Core(local) => {
       let reply = backend

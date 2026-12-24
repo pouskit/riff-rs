@@ -904,3 +904,83 @@ fn local_tracks_are_left_alone() {
   app.data.offline_lists = vec!["pl:a".to_string()];
   assert_eq!(app.offline_reconcile(Instant::now(), Erase::All), []);
 }
+
+/// Playing the offline list "a" from its first track, with only the tracks `saved` on disk.
+fn playing(saved_tracks: &[u32]) -> App {
+  let mut app = app();
+  app.data.offline_lists = vec!["pl:a".to_string()];
+  saved_before(&mut app, saved_tracks.iter().copied());
+  let list = app.data.playlists[0].tracks.clone();
+  app.player.play_list(track(1), list, 0, "ytmusic");
+  app.player.scope = Some("pl:a".to_string());
+  app
+}
+
+fn options(effect: &Effect) -> &ResolveOptions {
+  let Effect::ResolveTrack { options, .. } = effect else {
+    panic!("{effect:?}")
+  };
+  options
+}
+
+fn failed(app: &mut App, error: ResolveError) -> Vec<Effect> {
+  app.update(Message::Player(crate::ui::PlayerMessage::Resolved {
+    token: app.player.token,
+    start: Duration::ZERO,
+    crossfade: None,
+    result: Err(error),
+  }))
+}
+
+#[test]
+fn a_saved_track_is_resolved_from_its_file() {
+  let app = playing(&[1]);
+  let effect = app.resolve_effect(&track(1), Duration::ZERO, None, false);
+  let file = riff_core::paths::tracks_dir().join("video000001.m4a");
+  assert_eq!(options(&effect).saved.as_ref(), Some(&file));
+  assert!(!options(&effect).short);
+  // `yt-dlp` as a last resort does not take the saved file.
+  let forced = app.resolve_effect(&track(1), Duration::ZERO, None, true);
+  assert_eq!(options(&forced).saved, None);
+  let other = app.resolve_effect(&track(2), Duration::ZERO, None, false);
+  assert_eq!(options(&other).saved, None);
+}
+
+#[test]
+fn a_missing_track_of_an_offline_list_is_skipped_to_the_next_saved_one() {
+  let mut app = playing(&[3]);
+  let effect = app.resolve_effect(&track(1), Duration::ZERO, None, false);
+  assert!(options(&effect).short);
+  assert_eq!(options(&effect).timeout(), seconds(8));
+  let effects = failed(&mut app, ResolveError::Failed("offline".to_string()));
+  assert_eq!(toasts(&effects), ["Skipped, not saved: Song 1"]);
+  assert_eq!(
+    app.player.current.as_ref().and_then(|t| t.id.as_deref()),
+    Some("video000003")
+  );
+  let resolved = effects
+    .iter()
+    .find(|effect| matches!(effect, Effect::ResolveTrack { .. }));
+  assert!(options(resolved.expect("next")).saved.is_some());
+}
+
+#[test]
+fn nothing_is_skipped_without_a_saved_track_behind_or_outside_an_offline_list() {
+  for (saved_tracks, scope) in [(&[][..], "pl:a"), (&[3][..], "pl:b")] {
+    let mut app = playing(saved_tracks);
+    app.player.scope = Some(scope.to_string());
+    let effect = app.resolve_effect(&track(1), Duration::ZERO, None, false);
+    assert!(!options(&effect).short, "{scope}");
+    assert_eq!(options(&effect).timeout(), RESOLVE_TIMEOUT);
+    let effects = failed(&mut app, ResolveError::Failed("offline".to_string()));
+    assert!(
+      effects
+        .iter()
+        .any(|e| matches!(e, Effect::ResolveRetry { .. }))
+    );
+  }
+  // A refused connection keeps its own message.
+  let mut app = playing(&[3]);
+  let effects = failed(&mut app, ResolveError::Refused);
+  assert!(toasts(&effects)[0].starts_with("YouTube refuses"));
+}

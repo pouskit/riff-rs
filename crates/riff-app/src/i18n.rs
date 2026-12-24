@@ -1137,6 +1137,7 @@ pub const UI_KEYS: &[&str] = &[
   "the disk cannot be written",
   "5 GB limit reached",
   "Saving paused: {reason}",
+  "Skipped, not saved: {title}",
 ];
 
 const ENGLISH: &str = "en";
