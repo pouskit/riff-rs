@@ -6,7 +6,7 @@
 //! which a fresh `Simulator` per step would lose, and the focus effects of `App::update` can be executed on it.
 //! Every other effect is only logged: nothing touches the network, the audio device or the file system.
 
-use iced::{Event, Point, Rectangle, Size, Theme, mouse, window};
+use iced::{Event, Point, Rectangle, Size, Theme, keyboard, mouse, window};
 use iced_test::core::theme::Base;
 use iced_test::core::widget::Id;
 use iced_test::core::widget::operation::scrollable::{self, AbsoluteOffset};
@@ -335,6 +335,22 @@ impl Driver {
     self.send_quiet(Message::FocusMove { back });
   }
 
+  /// A real keystroke for the widgets; `text`: what it types. The app's global shortcuts, which read the keys no
+  /// widget took, are not run. Returns whether a widget took it.
+  pub fn key(&mut self, key: keyboard::Key, text: Option<&str>) -> bool {
+    self.note(&format!("key {key:?}"));
+    let event = Event::Keyboard(keyboard::Event::KeyPressed {
+      modified_key: key.clone(),
+      key,
+      physical_key: keyboard::key::Physical::Unidentified(keyboard::key::NativeCode::Unidentified),
+      location: keyboard::Location::Standard,
+      modifiers: keyboard::Modifiers::default(),
+      text: text.map(Into::into),
+      repeat: false,
+    });
+    self.feed(&[event])
+  }
+
   /// Injects a message by hand: a reply, an outcome or a result the real effect would have produced.
   pub fn send(&mut self, message: Message) {
     self.note("inject");
@@ -546,20 +562,25 @@ impl Driver {
   }
 
   /// Delivers `events` one by one to the widgets, then gives the produced messages to the app.
-  fn feed(&mut self, events: &[Event]) {
+  /// Returns whether a widget took one of the events.
+  fn feed(&mut self, events: &[Event]) -> bool {
     let cursor = self.cursor_value();
-    let (_, messages) = self.run(cursor, |ui, renderer, cursor, messages| {
+    let (captured, messages) = self.run(cursor, |ui, renderer, cursor, messages| {
+      let mut captured = false;
       for event in events {
-        let _ = ui.update(
+        let (_, statuses) = ui.update(
           std::slice::from_ref(event),
           cursor,
           renderer,
           &mut clipboard::Null,
           messages,
         );
+        captured |= statuses.contains(&iced::event::Status::Captured);
       }
+      captured
     });
     self.commit(messages);
+    captured
   }
 
   fn send_quiet(&mut self, message: Message) {
@@ -595,6 +616,10 @@ impl Driver {
       Effect::LyricsScroll(y) => self.scroll_y(SCROLL_ID, *y),
       Effect::NextUpTop => self.scroll_y(ListId::Queue.scroll_id(), 0.0),
       Effect::SettingsTop => self.scroll_y(riff_app::screens::settings::PANE_ID, 0.0),
+      Effect::FocusId(id) => self.operate(operation::focusable::focus(Id::new(id))),
+      Effect::SearchPanelScroll(y) => {
+        self.scroll_y(riff_app::screens::search_panel::SCROLL_ID, *y);
+      }
       Effect::FocusNext { in_overlay: false } => self.operate(focus::cycle_next()),
       Effect::FocusPrevious { in_overlay: false } => self.operate(focus::cycle_previous()),
       Effect::RestoreFocus(Some(ordinal)) => self.operate(focus::focus_nth(*ordinal)),

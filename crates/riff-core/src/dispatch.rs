@@ -10,9 +10,10 @@ use crate::{covers, discovery, events, library, radio, releases};
 use std::sync::Arc;
 
 /// Routes reserved to one method: with another, the response is a 404.
-const GET_ONLY: [&str; 6] = [
+const GET_ONLY: [&str; 7] = [
   "/api/audio-output-info",
   "/api/ytm/search",
+  "/api/ytm/suggest",
   "/api/ytm/artist",
   "/api/ytm/artist/releases",
   "/api/ytm/album",
@@ -90,6 +91,7 @@ pub async fn call(
     "/api/track-cover" => covers::track_cover(core, params).await,
     "/api/search" => search::search(core, params).await,
     "/api/ytm/search" => search::ytm_search(core, params).await,
+    "/api/ytm/suggest" => search::ytm_suggest(core, params).await,
     "/api/ytm/artist" => ytm_pages::artist(core, params).await,
     "/api/ytm/artist/releases" => ytm_pages::releases(core, params).await,
     "/api/ytm/album" => ytm_pages::album(core, params).await,

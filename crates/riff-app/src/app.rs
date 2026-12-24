@@ -424,6 +424,10 @@ pub enum Effect {
   NextUpTop,
   /// The search results scroll back to the top.
   SearchTop,
+  /// The panel of the search bar scrolls to show the chosen line.
+  SearchPanelScroll(f32),
+  /// `SuggestDue` message of this token after the duration.
+  SuggestWait(u64, Duration),
   /// Another settings page, or other rows: back to the top.
   SettingsTop,
   OpenMini(MiniWindow),
@@ -520,6 +524,8 @@ pub struct App {
   /// History entry written by the last start: the track generation, and the listen it replaced.
   pub(crate) history_added: Option<(u64, Option<(usize, Track)>)>,
   pub data_generation: u64,
+  /// What the search bar matches the typed text with; `None` until needed after a change of the library.
+  pub(crate) library_index: Option<crate::library_search::LibraryIndex>,
   pub player: PlayerState,
   /// Loudness of the tracks already met.
   pub loudness: Loudness,
@@ -612,6 +618,7 @@ impl App {
       i18n: Arc::new(i18n),
       data: UserData::default(),
       data_generation: 0,
+      library_index: None,
       player: PlayerState::new(riff_core::util::now_millis()),
       loudness: Loudness::default(),
       track_loudness: None,
@@ -1677,11 +1684,13 @@ impl App {
       .into_iter()
       .for_each(|url| add(Some(url), images::SIZE_ROW));
     if self.ui.search.history_open {
-      self
-        .data
-        .search_history_matching(&self.ui.search.input)
+      let search = &self.ui.search;
+      search
+        .library
         .iter()
-        .for_each(|entry| add(entry.thumb_url(), images::SIZE_ROW));
+        .map(|(_, card)| card)
+        .chain(&search.history)
+        .for_each(|card| add(card.thumb.clone(), images::SIZE_ROW));
     }
     match self.screen {
       Screen::Home => {
@@ -1902,7 +1911,7 @@ impl App {
     if let Some(jam) = screen_chrome::jam_panel(self) {
       layers = layers.push(jam);
     }
-    if let Some(history) = crate::screens::search_history::view(self) {
+    if let Some(history) = crate::screens::search_panel::view(self) {
       layers = layers.push(history);
     }
     // iced matches the children of a `Stack` by index: the conditional layers below (timer started by a hover,
@@ -2091,6 +2100,13 @@ fn shortcut(key: &keyboard::Key, modifiers: keyboard::Modifiers) -> Option<Messa
     }
     keyboard::Key::Named(key::Named::ArrowUp) if command => player(PlayerMessage::VolumeBy(1.0)),
     keyboard::Key::Named(key::Named::ArrowDown) if command => player(PlayerMessage::VolumeBy(-1.0)),
+    // Without effect while the panel of the search bar is closed.
+    keyboard::Key::Named(key::Named::ArrowUp) if modifiers.is_empty() => {
+      Some(Message::Ui(UiMessage::SearchMove(false)))
+    }
+    keyboard::Key::Named(key::Named::ArrowDown) if modifiers.is_empty() => {
+      Some(Message::Ui(UiMessage::SearchMove(true)))
+    }
     keyboard::Key::Character(text) => {
       let letter = |message| Some(Message::Shortcut(Box::new(message)));
       match (text.to_lowercase().as_str(), command) {
@@ -2139,6 +2155,11 @@ fn window_event(event: Event, status: event::Status, id: window::Id) -> Option<M
     {
       shortcut(&key, modifiers)
     }
+    // A focused field keeps Escape: the panel of the search bar closes all the same.
+    Event::Keyboard(keyboard::Event::KeyPressed {
+      key: keyboard::Key::Named(key::Named::Escape),
+      ..
+    }) => Some(Message::Ui(UiMessage::SearchEscape)),
     Event::Keyboard(keyboard::Event::ModifiersChanged(modifiers)) => {
       Some(Message::Ui(UiMessage::Modifiers(modifiers)))
     }
@@ -3819,6 +3840,17 @@ fn run(effect: Effect, backend: &Arc<Backend>) -> Task<Message> {
         y: Some(0.0),
       },
     ),
+    Effect::SearchPanelScroll(y) => iced::widget::operation::scroll_to(
+      crate::screens::search_panel::SCROLL_ID,
+      scrollable::AbsoluteOffset {
+        x: None,
+        y: Some(y),
+      },
+    ),
+    Effect::SuggestWait(token, delay) => Task::future(async move {
+      tokio::time::sleep(delay).await;
+      Message::Ui(UiMessage::SuggestDue(token))
+    }),
     Effect::SearchTop => iced::widget::operation::scroll_to(
       ListId::Search.scroll_id(),
       scrollable::AbsoluteOffset {
@@ -5186,6 +5218,41 @@ mod tests {
       })
     );
     assert_eq!(StartArgs::parse(["--dev".to_string()]).scene, None);
+  }
+
+  #[test]
+  fn arrows_and_a_captured_escape_reach_the_search_panel() {
+    for (key, down) in [(key::Named::ArrowDown, true), (key::Named::ArrowUp, false)] {
+      assert!(matches!(
+        pressed(named(key), keyboard::Modifiers::empty()),
+        Some(Message::Ui(UiMessage::SearchMove(moved))) if moved == down
+      ));
+    }
+    let escape = |status| {
+      window_event(
+        Event::Keyboard(keyboard::Event::KeyPressed {
+          key: named(key::Named::Escape),
+          modified_key: named(key::Named::Escape),
+          physical_key: keyboard::key::Physical::Unidentified(
+            keyboard::key::NativeCode::Unidentified,
+          ),
+          location: keyboard::Location::Standard,
+          modifiers: keyboard::Modifiers::empty(),
+          text: None,
+          repeat: false,
+        }),
+        status,
+        window::Id::unique(),
+      )
+    };
+    assert!(matches!(
+      escape(event::Status::Captured),
+      Some(Message::Ui(UiMessage::SearchEscape))
+    ));
+    assert!(matches!(
+      escape(event::Status::Ignored),
+      Some(Message::Escape)
+    ));
   }
 
   #[test]

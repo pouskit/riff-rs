@@ -102,6 +102,12 @@ pub(super) fn strip_symbols(s: &str) -> String {
 
 /// Lowercase words without symbols nor Latin accents: tags and imports often leave them out.
 pub(super) fn norm_text(s: &str) -> String {
+  strip_symbols(&fold_letters(s))
+}
+
+/// Lowercase, Latin accents and apostrophes dropped, stylized letters read. Other symbols are kept.
+#[must_use]
+pub fn fold_letters(s: &str) -> String {
   let mut plain = String::with_capacity(s.len());
   let mut chars = s.chars().flat_map(char::to_lowercase).peekable();
   while let Some(c) = chars.next() {
@@ -125,7 +131,7 @@ pub(super) fn norm_text(s: &str) -> String {
       _ => plain.push(c),
     }
   }
-  strip_symbols(&plain)
+  plain
 }
 
 /// "2", "two" and "II" are the same number.

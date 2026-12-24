@@ -20,6 +20,7 @@
 //!   `lyrics-translate`, `lyrics-fullscreen`. "Next up": `next-clear`, and per queue index `next-remove-<n>` (row
 //!   under the pointer) and `next-manual-<n>` (mark of an addition by hand).
 //! - Panels: `panel-collapse`, `jam-close`.
+//! - Search panel: `search-row-<n>` (lines from the top, from 0), `search-open-list`, `search-allow`, `search-deny`.
 //! - "Your listening" page: `listening-back`.
 //! - Artist page: `show-all-songs`, `show-all-videos`, `show-all-albums`, `show-all-singles`.
 //! - "..." button of a whole list (album, artist, playlist, liked tracks, local files, history): `list-more`.
