@@ -510,9 +510,10 @@ fn read_tag_bytes(file: impl Read) -> Vec<u8> {
         break;
       }
     }
-  } else if buf.starts_with(b"OggS") || &buf[4..8] == b"ftyp" {
+  } else if buf.starts_with(b"OggS") {
     read_to(&mut file, &mut buf, MAX_TAG_BYTES as usize);
-  } else {
+  } else if &buf[4..8] != b"ftyp" {
+    // `parse_mp4` reads an MP4 file itself.
     read_to(&mut file, &mut buf, UNKNOWN_HEAD_BYTES);
   }
   buf
@@ -680,13 +681,18 @@ pub fn scan_folders(
   room: usize,
 ) -> FolderScan {
   scan_folders_with(folders, known, room, |path| {
-    // A file that cannot be read for now (held by another program, cloud file while offline) is read next time:
-    // read now, it would lose its title.
-    File::open(path)
-      .and_then(|mut file| file.read(&mut [0]))
-      .ok()?;
-    extract_local_track_metadata(path)
+    can_be_read(path)
+      .then(|| extract_local_track_metadata(path))
+      .flatten()
   })
+}
+
+/// A file that cannot be read for now (held by another program, cloud file while offline) is read next time: read
+/// now, it would lose its title.
+fn can_be_read(path: &Path) -> bool {
+  File::open(path)
+    .and_then(|mut file| file.read(&mut [0]))
+    .is_ok()
 }
 
 fn scan_folders_with(
@@ -756,7 +762,8 @@ fn file_stamp(meta: &fs::Metadata) -> (u64, u64) {
   (meta.len(), mtime_ms)
 }
 
-/// Calls `visit` on each audio file under `dir`. Links and junctions are not followed.
+/// Calls `visit` on each audio file under `dir`, by name: some disks give them in no order. Links and junctions are
+/// not followed.
 fn walk_audio_files(dir: &Path, depth: usize, visit: &mut impl FnMut(PathBuf, &DirEntry)) {
   if depth > MAX_FOLDER_DEPTH {
     return;
@@ -764,7 +771,9 @@ fn walk_audio_files(dir: &Path, depth: usize, visit: &mut impl FnMut(PathBuf, &D
   let Ok(entries) = fs::read_dir(dir) else {
     return;
   };
-  for entry in entries.filter_map(|e| e.ok()) {
+  let mut entries: Vec<DirEntry> = entries.filter_map(|e| e.ok()).collect();
+  entries.sort_by_key(DirEntry::file_name);
+  for entry in entries {
     let name = entry.file_name();
     if name.to_string_lossy().starts_with('.') {
       continue;
@@ -786,6 +795,7 @@ pub fn rescan_local_metadata(paths: Vec<String>) -> Vec<Value> {
   for p in paths.into_iter().take(3000) {
     let pb = PathBuf::from(&p);
     if pb.is_file()
+      && can_be_read(&pb)
       && let Some(meta) = extract_local_track_metadata(&pb)
     {
       out.push(meta);
@@ -1371,15 +1381,12 @@ mod tests {
   }
 
   #[test]
-  fn an_unknown_header_is_read_on_64_kb_and_ogg_and_mp4_as_before() {
+  fn an_unknown_header_is_read_on_64_kb_ogg_as_before_and_mp4_not_at_all() {
     let with = |head: &[u8]| [head, &AUDIO].concat();
     assert_eq!(read_for(&with(b"RIFF\x00\x00\x00\x00WAVE")), 64 * 1024);
     assert_eq!(read_for(&with(b"\xff\xfb\x90\x00")), 64 * 1024);
     assert_eq!(read_for(&with(b"OggS")), AUDIO.len() + 4);
-    assert_eq!(
-      read_for(&with(b"\x00\x00\x00\x20ftypM4A ")),
-      AUDIO.len() + 12
-    );
+    assert_eq!(read_for(&with(b"\x00\x00\x00\x20ftypM4A ")), 10);
     assert_eq!(read_for(b"abc"), 3);
     assert_eq!(read_for(b""), 0);
   }
@@ -1481,6 +1488,22 @@ mod tests {
   }
 
   #[test]
+  fn a_folder_is_read_in_the_order_of_its_names() {
+    let dir = scratch_dir("order");
+    for n in (1..=30).rev() {
+      fs::write(dir.join(format!("{n:02}.mp3")), b"one").unwrap();
+    }
+    let (found, _) = scan(&[&dir], &HashMap::new(), 100, &dir.join("covers"));
+    let read: Vec<&str> = found
+      .added
+      .iter()
+      .filter_map(|track| track["name"].as_str())
+      .collect();
+    assert!(read.is_sorted() && read.len() == 30, "{read:?}");
+    let _ = fs::remove_dir_all(&dir);
+  }
+
+  #[test]
   fn a_folder_reading_tells_the_missing_files_and_nothing_more() {
     let dir = scratch_dir("gone");
     let covers = dir.join("covers");
@@ -1568,8 +1591,10 @@ mod tests {
     allow(&music.join("locked.mp3"), 0o000);
     let (shut, _) = scan(&[&music], &known, 10, &covers);
     let (new, _) = scan(&[&music], &HashMap::new(), 10, &covers);
+    let again = rescan_local_metadata(vec![text(&music.join("locked.mp3"))]);
     allow(&closed, 0o755);
     allow(&music.join("locked.mp3"), 0o644);
+    assert!(again.is_empty(), "its title would be lost");
     assert_eq!(shut, FolderScan::default());
     assert!(new.added.is_empty(), "a file that cannot be opened waits");
     let _ = fs::remove_dir_all(&dir);
