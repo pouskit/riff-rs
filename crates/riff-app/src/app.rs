@@ -42,6 +42,7 @@ use crate::system::{SystemEvent, autostart, update_install, updates};
 use crate::theme::file::{self, LoadedTheme};
 use crate::theme::{ActiveTheme, ThemeSource, cover};
 use crate::ui::{AutoplayFound, ListId, PlayerMessage, ReplyTag, SidePanel, Ui, UiMessage};
+use crate::undo::Undo;
 use crate::user_data::{self, Track, UserData};
 use crate::visuals::blur::{self, BlurKey};
 use crate::visuals::settings::MiniWindow;
@@ -513,6 +514,9 @@ pub struct App {
   pub dialog: Option<Dialog>,
   pub dialog_action: Option<Box<Message>>,
   pub toasts: Toasts,
+  /// The removal its toast still offers to undo, with the generation of the offer.
+  pub undo: Option<(u64, Undo)>,
+  pub(crate) undo_generation: u64,
   /// Development screen state, only with `--dev`.
   pub dev: Option<DevState>,
   /// User data, saved in `user-data.json`.
@@ -617,6 +621,8 @@ impl App {
       dialog: None,
       dialog_action: None,
       toasts: Toasts::default(),
+      undo: None,
+      undo_generation: 0,
       dev: None,
       settings,
       last_theme_error: None,
@@ -717,6 +723,7 @@ impl App {
     self.track_playbar();
     self.track_theme();
     self.close_expanded_without_track();
+    effects.extend(self.forget_expired_undo());
     self.suspend_writes(effects)
   }
 
@@ -1008,7 +1015,7 @@ impl App {
         Vec::new()
       }
       Message::ToastHover(id, false, at) => toast_timer(self.toasts.hover_leave(id, at)),
-      Message::Undo(_) => Vec::new(),
+      Message::Undo(generation) => self.undo_removal(generation),
       Message::Escape => self.escape(),
       Message::FocusMove { back } => {
         let in_overlay = self.menu.is_some() || self.dialog.is_some();
@@ -1323,7 +1330,10 @@ impl App {
 
   /// Animation frame: removes the notification whose exit is done and starts the next one's timer.
   pub(crate) fn toast_frame(&mut self, at: Instant) -> Vec<Effect> {
-    toast_timer(self.toasts.finish_leaving(at))
+    let mut effects = toast_timer(self.toasts.finish_leaving(at));
+    // Frames do not go through `update`: an undo offer can end here.
+    effects.extend(self.forget_expired_undo());
+    effects
   }
 
   /// Escape closes the top layer, then the notification, then removes focus.
@@ -1374,7 +1384,7 @@ impl App {
   }
 
   /// Closes the menu: it fades out in place (180 ms) in the running application. False if there was none.
-  fn close_menu(&mut self) -> bool {
+  pub(crate) fn close_menu(&mut self) -> bool {
     let Some(menu) = self.menu.take() else {
       return false;
     };
@@ -2039,7 +2049,7 @@ impl App {
 }
 
 /// Timer of the shown notification; the spinner toast has none (`app.js:10474-10487`).
-fn toast_timer(shown: Option<&toast::Toast>) -> Vec<Effect> {
+pub(crate) fn toast_timer(shown: Option<&toast::Toast>) -> Vec<Effect> {
   shown
     .filter(|toast| toast.kind != ToastKind::Spinner)
     .map_or_else(Vec::new, |toast| {

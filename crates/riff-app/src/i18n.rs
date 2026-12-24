@@ -899,7 +899,7 @@ pub const UI_KEYS: &[&str] = &[
   "Undo",
   "Added to \"{name}\"",
   "Added {count} tracks to \"{name}\"",
-  "Delete playlist \"{name}\"? This action cannot be undone.",
+  "Delete playlist \"{name}\"?",
   "No audio output device",
   "Pinned to sidebar",
   "Unpinned from sidebar",

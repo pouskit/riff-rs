@@ -860,7 +860,7 @@
  "Undo": "Annuler",
  "Added to \"{name}\"": "Ajouté à « {name} »",
  "Added {count} tracks to \"{name}\"": "{count} titres ajoutés à « {name} »",
- "Delete playlist \"{name}\"? This action cannot be undone.": "Supprimer la playlist « {name} » ? Cette action est irréversible.",
+ "Delete playlist \"{name}\"?": "Supprimer la playlist « {name} » ?",
  "No audio output device": "Aucune sortie audio",
  "Pinned to sidebar": "Épinglé à la barre latérale",
  "Unpinned from sidebar": "Détaché de la barre latérale",
