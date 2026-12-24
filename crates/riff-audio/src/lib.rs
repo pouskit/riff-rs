@@ -30,6 +30,9 @@ pub struct AudioSettings {
   pub distortion: f32,
   pub echo: f32,
   pub muffled: f32,
+  /// Ambience amounts, 0 to 100, see [`dsp::ambience`].
+  pub rain: f32,
+  pub vinyl: f32,
   pub volume: f32,
   pub eq: EqGains,
 }
@@ -44,6 +47,8 @@ impl Default for AudioSettings {
       distortion: 0.0,
       echo: 0.0,
       muffled: 0.0,
+      rain: 0.0,
+      vinyl: 0.0,
       volume: 1.0,
       eq: EqGains::default(),
     }

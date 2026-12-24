@@ -407,16 +407,18 @@ impl Mixer {
   pub fn render(&mut self, left: &mut [f32], right: &mut [f32]) {
     self.apply_commands();
     self.apply_controls();
-    self.pull_current(left, right);
+    let playing = self.pull_current(left, right);
+    self.chain.set_ambience_gate(playing);
     self.chain.process(left, right);
     self.mix_tail(left, right);
   }
 
-  fn pull_current(&mut self, left: &mut [f32], right: &mut [f32]) {
+  /// True if the current voice gave samples.
+  fn pull_current(&mut self, left: &mut [f32], right: &mut [f32]) -> bool {
     let Some(voice) = &mut self.current else {
       left.fill(0.0);
       right.fill(0.0);
-      return;
+      return false;
     };
     let shared = &voice.shared;
     let request = shared.seek_request.load(Ordering::Acquire);
@@ -428,12 +430,12 @@ impl Mixer {
       }
       left.fill(0.0);
       right.fill(0.0);
-      return;
+      return false;
     }
     if self.paused {
       left.fill(0.0);
       right.fill(0.0);
-      return;
+      return false;
     }
     let read = pull_voice(voice, left, right);
     if read > 0
@@ -456,6 +458,7 @@ impl Mixer {
         shared.drained.store(true, Ordering::Release);
       }
     }
+    read > 0
   }
 
   fn mix_tail(&mut self, left: &mut [f32], right: &mut [f32]) {
@@ -806,5 +809,37 @@ mod tests {
     render(&mut f, 4800);
     let got = shared.position().expect("position").as_secs_f64();
     assert!((got - 10.15).abs() < 1e-6, "{got}");
+  }
+
+  /// Peak of the last of `count` blocks of 100 ms.
+  fn peak_after(fixture: &mut Fixture, count: usize) -> f32 {
+    let mut peak = 0.0;
+    for _ in 0..count {
+      let (left, _) = render(fixture, RATE as usize / 10);
+      peak = left.iter().fold(0.0f32, |max, v| max.max(v.abs()));
+    }
+    peak
+  }
+
+  #[test]
+  fn the_rain_sounds_only_while_a_voice_plays() {
+    let mut f = fixture();
+    send(
+      &mut f,
+      MixerCommand::Settings(AudioSettings {
+        rain: 100.0,
+        ..AudioSettings::default()
+      }),
+    );
+    assert_eq!(peak_after(&mut f, 5), 0.0, "no voice");
+    let (voice, shared, _producer) = filled_voice(0.0, RATE as usize * 2);
+    shared.mark_finished();
+    send(&mut f, MixerCommand::SetVoice(voice));
+    assert!(peak_after(&mut f, 10) > 0.01, "playing");
+    send(&mut f, MixerCommand::Pause);
+    assert_eq!(peak_after(&mut f, 5), 0.0, "paused");
+    send(&mut f, MixerCommand::Resume);
+    assert!(peak_after(&mut f, 5) > 0.01, "resumed");
+    assert_eq!(peak_after(&mut f, 20), 0.0, "end of the queue");
   }
 }

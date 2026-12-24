@@ -44,6 +44,8 @@ pub struct Sound {
   pub volume: f32,
   pub echo: f32,
   pub muffled: f32,
+  pub rain: f32,
+  pub vinyl: f32,
   pub eq: Eq3,
   pub eq_bands: [f32; 10],
 }
@@ -59,6 +61,8 @@ impl Default for Sound {
       volume: 1.0,
       echo: 0.0,
       muffled: 0.0,
+      rain: 0.0,
+      vinyl: 0.0,
       eq: Eq3::default(),
       eq_bands: [0.0; 10],
     }
@@ -85,6 +89,8 @@ impl Sound {
     self.distortion = bounded(self.distortion, EFFECT_RANGE, 0.0);
     self.echo = bounded(self.echo, EFFECT_RANGE, 0.0);
     self.muffled = bounded(self.muffled, EFFECT_RANGE, 0.0);
+    self.rain = bounded(self.rain, EFFECT_RANGE, 0.0);
+    self.vinyl = bounded(self.vinyl, EFFECT_RANGE, 0.0);
     self.eq.low = bounded(self.eq.low, EQ_RANGE, 0.0);
     self.eq.mid = bounded(self.eq.mid, EQ_RANGE, 0.0);
     self.eq.high = bounded(self.eq.high, EQ_RANGE, 0.0);
@@ -104,6 +110,8 @@ impl Sound {
       volume: self.volume,
       echo: self.echo,
       muffled: self.muffled,
+      rain: self.rain,
+      vinyl: self.vinyl,
       eq: EqGains {
         low: self.eq.low,
         mid: self.eq.mid,
@@ -154,6 +162,8 @@ impl Sound {
         .map_or_else(|| number("gain", 1.0), |n| n as f32),
       echo: number("echo", 0.0),
       muffled: number("muffled", 0.0),
+      rain: number("rain", 0.0),
+      vinyl: number("vinyl", 0.0),
       eq: Eq3 {
         low: band("low"),
         mid: band("mid"),
@@ -183,6 +193,8 @@ impl Sound {
       volume: mix(self.volume, to.volume),
       echo: mix(self.echo, to.echo),
       muffled: mix(self.muffled, to.muffled),
+      rain: mix(self.rain, to.rain),
+      vinyl: mix(self.vinyl, to.vinyl),
       eq: Eq3 {
         low: mix(self.eq.low, to.eq.low),
         mid: mix(self.eq.mid, to.eq.mid),
@@ -1252,6 +1264,8 @@ mod tests {
       volume: 0.9,
       echo: 5.0,
       muffled: 70.0,
+      rain: 45.0,
+      vinyl: 20.0,
       eq: Eq3 {
         low: 1.0,
         mid: 2.0,
@@ -1273,11 +1287,30 @@ mod tests {
     assert_close(engine.volume, 0.9);
     assert_close(engine.echo, 5.0);
     assert_close(engine.muffled, 70.0);
+    assert_close(engine.rain, 45.0);
+    assert_close(engine.vinyl, 20.0);
     assert_close(engine.eq.low, 1.0);
     assert_close(engine.eq.mid, 2.0);
     assert_close(engine.eq.high, 3.0);
     assert_eq!(engine.eq.bands, custom.eq_bands);
     assert_eq!(app.settings.sound.active_preset, "c");
+  }
+
+  #[test]
+  fn rain_and_vinyl_are_bounded_tweened_and_absent_from_old_files() {
+    let old: Sound = serde_json::from_str(r#"{"speedPitch":0.82,"reverb":65}"#).unwrap();
+    assert_eq!((old.rain, old.vinyl), (0.0, 0.0));
+    let read: Sound = serde_json::from_str(r#"{"rain":250,"vinyl":-3}"#).unwrap();
+    assert_eq!((read.clamped().rain, read.clamped().vinyl), (100.0, 0.0));
+    let legacy = Sound::from_legacy(&serde_json::json!({"rain": 40, "vinyl": 400}));
+    assert_eq!((legacy.rain, legacy.vinyl), (40.0, 100.0));
+    let half = Sound::default().tweened(&legacy, 0.5);
+    assert_eq!((half.rain, half.vinyl), (20.0, 50.0));
+    let written = serde_json::to_value(legacy).unwrap();
+    assert_eq!(
+      (&written["rain"], &written["vinyl"]),
+      (&40.0.into(), &100.0.into())
+    );
   }
 
   #[test]
