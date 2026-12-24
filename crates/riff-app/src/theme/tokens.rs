@@ -2180,34 +2180,32 @@ pub mod audio {
   /// `#hq-engine-trigger` : `min-height: 44px; padding: 8px 12px; border-radius: 12px` (`styles.css:7763`).
   pub const HQ_ENGINE_HEIGHT: f32 = css(44.0);
 
-  /// `.eq-row` : `grid-template-columns: 44px 1fr 56px; gap: 12px; padding: 12px 16px` (`styles.css:7769`),
-  /// except the name, 60 px instead of 44: "Médiums" does not fit.
-  pub const EQ_NAME_WIDTH: f32 = css(60.0);
-  pub const EQ_VALUE_WIDTH: f32 = css(56.0);
-  pub const EQ_ROW_GAP: f32 = css(12.0);
-  pub const EQ_ROW_PADDING_Y: f32 = css(12.0);
-  pub const EQ_ROW_PADDING_X: f32 = css(16.0);
-  /// `.eq-name` `13px x --font-scale`, `.eq-val` `12px x --font-scale` (`styles.css:6253`, `6254`).
-  pub const EQ_VALUE_SIZE: f32 = css(12.0 * FONT_SCALE);
-  /// `.eq-section-10band`: `margin-top: 14px; padding-top: 12px`, 1 px `outline-variant` rule (`styles.css:7778`).
-  pub const EQ_SECTION_MARGIN: f32 = css(14.0);
-  pub const EQ_SECTION_PADDING: f32 = css(12.0);
-  /// `.eq-section-header` : `margin-bottom: 8px` (`styles.css:7779`).
-  pub const EQ_HEADER_GAP: f32 = css(8.0);
   /// `.btn-outline-pill` : `height: 40px; padding: 8px 20px`, `14px x --font-scale`, graisse 500 (`styles.css:3323`).
   pub const PILL_HEIGHT: f32 = css(40.0);
   pub const PILL_PADDING_X: f32 = css(20.0);
   pub const PILL_TEXT: f32 = css(14.0 * FONT_SCALE);
+  /// `.eq-section-header` : `margin-bottom: 8px` (`styles.css:7779`), under the title and under the curves.
+  pub const EQ_HEADER_GAP: f32 = css(8.0);
+  /// Curve pills of riff-rs: smaller than `.btn-outline-pill` so that the five hold on one row.
+  pub const EQ_CURVE_HEIGHT: f32 = css(30.0);
+  pub const EQ_CURVE_PADDING_X: f32 = css(9.0);
+  pub const EQ_CURVE_TEXT: f32 = css(12.0 * FONT_SCALE);
+  pub const EQ_CURVE_GAP: f32 = css(6.0);
+  /// Gain above a slider, shown unless 0: narrow enough for "+12" in a band.
+  pub const EQ_VALUE_SIZE: f32 = css(10.0 * FONT_SCALE);
+  pub const EQ_VALUE_HEIGHT: f32 = css(16.0);
   /// `.eq-faders-container` : `gap: 8px` (`styles.css:7780`).
   pub const EQ_FADERS_GAP: f32 = css(8.0);
-  /// `.eq-scale`: 180 px height, `padding: 6px 4px 6px 0`, `11px x --font-scale` (`styles.css:7781`); width measured on `32d-audio-eq.png`.
-  pub const EQ_FADER_HEIGHT: f32 = css(180.0);
+  /// `.eq-scale`: `padding: 6px 4px 6px 0`, `11px x --font-scale` (`styles.css:7781`); width measured on `32d-audio-eq.png`.
+  /// Height: 180 px in Riff, shortened so that curves, gains and frequencies fit the card without scrolling.
+  pub const EQ_FADER_HEIGHT: f32 = css(144.0);
   pub const EQ_SCALE_WIDTH: f32 = css(27.0);
-  pub const EQ_SCALE_PADDING_Y: f32 = css(6.0);
+  /// Half of a scale label, past the ends of the sliders: `+12` and `-12` face the thumbs at their stops.
+  pub const EQ_SCALE_OVERHANG: f32 = 4.0;
   pub const EQ_SCALE_PADDING_RIGHT: f32 = css(4.0);
   pub const EQ_SCALE_SIZE: f32 = css(11.0 * FONT_SCALE);
-  /// `.eq-grid-line`: 1 px, `opacity: 0.5`, at `14px` from the top and bottom (`styles.css:7784`).
-  pub const EQ_GRID_INSET: f32 = css(14.0);
+  /// 1 px lines behind the middle of a thumb at its stops.
+  pub const EQ_GRID_INSET: f32 = (EQ_THUMB_LENGTH as f32 - 1.0) / 2.0;
   pub const EQ_GRID_OPACITY: f32 = 0.5;
   /// `.eq-bands` : `gap: 6px` (`styles.css:7789`).
   pub const EQ_BANDS_GAP: f32 = css(6.0);

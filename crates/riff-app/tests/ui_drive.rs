@@ -23,7 +23,7 @@ use iced::{Point, Rectangle, Size};
 #[cfg(windows)]
 use riff_app::account_worker::{AccountLikes, PageError, Verb};
 use riff_app::app::{Effect, Message};
-use riff_app::audio_prefs::{AudioMessage, AudioTab};
+use riff_app::audio_prefs::{AudioMessage, AudioTab, EqCurve, SoundField};
 use riff_app::explore::ExploreMessage;
 use riff_app::i18n::{I18n, UI_KEYS};
 use riff_app::jam::Role;
@@ -2541,6 +2541,78 @@ fn track_sound() {
   d.advance(SETTLE);
   d.hover(NEUTRAL);
   each_size(&mut d, "expanded-fr");
+}
+
+/// Ten sliders of the equalizer, with their gains and frequencies, inside the card and cut by no scrollable.
+fn assert_sliders_in_card(d: &mut Driver) {
+  use riff_app::theme::tokens::audio::{EQ_FADER_HEIGHT, EQ_VALUE_HEIGHT};
+  let card = d.bounds(riff_app::widgets::OVERLAY_ID);
+  for band in 0..10 {
+    let (whole, visible) = d.whole_and_visible(&format!("eq-band-{band}"));
+    // The intersection with the viewport rounds: compared to a hundredth of a pixel.
+    let cut = visible.is_none_or(|seen| (seen.height - whole.height).abs() > 0.01);
+    assert!(!cut, "slider {band} is cut: {visible:?} of {whole:?}");
+    assert!(
+      whole.is_within(&card),
+      "slider {band}: {whole:?} in {card:?}"
+    );
+    assert!(
+      whole.height > EQ_VALUE_HEIGHT + EQ_FADER_HEIGHT + 10.0,
+      "slider {band} squeezed: {whole:?}"
+    );
+  }
+  for frequency in ["32", "1k", "16k"] {
+    let shown = d.visible_texts().into_iter().any(|(content, bounds)| {
+      content == frequency && bounds.height > 10.0 && bounds.is_within(&card)
+    });
+    assert!(shown, "frequency {frequency}");
+  }
+}
+
+/// The curve pills and the ten sliders at both sizes, dark and light, in English, in French and under the note of a jam.
+#[test]
+#[ignore]
+fn equalizer() {
+  let mut d = Driver::new("equalizer", drive_app());
+  d.click_id("bar-audio");
+  d.send(Message::AudioPrefs(AudioMessage::Tab(AudioTab::Equalizer)));
+  d.click_id("eq-curve-night");
+  assert_eq!(d.app.active_curve(), Some(EqCurve::Night));
+  assert_eq!(d.app.ui.audio.live.eq_bands, EqCurve::Night.bands());
+  d.click_id("eq-curve-vocal");
+  assert_eq!(d.app.active_curve(), Some(EqCurve::Vocal));
+  let shots = |d: &mut Driver, name: &str| {
+    for (size, height) in [(SIZE, "1080"), (Size::new(1280.0, 720.0), "720")] {
+      d.resize(size);
+      d.advance(SETTLE);
+      d.hover(Point::new(10.0, 10.0));
+      assert_sliders_in_card(d);
+      let card = d.bounds(riff_app::widgets::OVERLAY_ID);
+      d.snap_crop(&format!("{name}-{height}"), card);
+    }
+    d.resize(SIZE);
+    d.advance(SETTLE);
+  };
+  d.send(Message::SetThemeMode(ThemeMode::Dark));
+  shots(&mut d, "dark");
+  // A slider moved by hand puts every pill out; full gains are the widest texts.
+  d.send(Message::AudioPrefs(AudioMessage::Set(
+    SoundField::Band(0),
+    12.0,
+  )));
+  d.send(Message::AudioPrefs(AudioMessage::Set(
+    SoundField::Band(9),
+    -12.0,
+  )));
+  assert_eq!(d.app.active_curve(), None);
+  d.send(Message::SetThemeMode(ThemeMode::Light));
+  shots(&mut d, "light");
+  d.app.i18n = I18n::load("fr", Path::new("absent")).into();
+  d.app.jam = Some(Box::new(JamState::new(Role::Host, "Ana")));
+  shots(&mut d, "fr-jam");
+  d.click_id("eq-curve-flat");
+  assert_eq!(d.app.active_curve(), Some(EqCurve::Flat));
+  d.snap("flat");
 }
 
 // ------------------------------------------------------------------ Explore page

@@ -183,20 +183,20 @@ fn the_volume_and_the_equalizer_stay_general_during_a_track_sound() {
   pick(&mut app, "p_bathroom");
   assert_eq!(app.ui.audio.live.volume, 1.0, "not the preset volume");
   pin(&mut app);
-  set(&mut app, SoundField::Low, 6.0);
+  set(&mut app, SoundField::Band(1), 6.0);
   set(&mut app, SoundField::Volume, 1.4);
   assert_eq!(pinned(&app, "a"), preset_choice("p_bathroom"));
-  assert_eq!(app.settings.sound.audio.eq.low, 6.0);
+  assert_eq!(app.settings.sound.audio.eq_bands[1], 6.0);
   assert_eq!(app.settings.sound.audio.volume, 1.4);
   assert_eq!(app.settings.sound.audio.muffled, 0.0);
   play(&mut app, 1);
   assert_eq!(
-    (app.ui.audio.live.eq.low, app.ui.audio.live.volume),
+    (app.ui.audio.live.eq_bands[1], app.ui.audio.live.volume),
     (6.0, 1.4)
   );
   play(&mut app, 0);
   assert_eq!(
-    (app.ui.audio.live.eq.low, app.ui.audio.live.muffled),
+    (app.ui.audio.live.eq_bands[1], app.ui.audio.live.muffled),
     (6.0, 85.0)
   );
 }
@@ -299,7 +299,7 @@ fn a_write_or_a_slider_during_a_transition_keeps_the_general_sound() {
   assert!(app.ui.audio.live.reverb > 0.0);
   app.update(Message::AudioPrefs(AudioMessage::Commit));
   assert_eq!(app.settings.sound.audio.reverb, 0.0);
-  set(&mut app, SoundField::Low, 3.0);
+  set(&mut app, SoundField::Band(1), 3.0);
   assert_eq!(app.settings.sound.audio.reverb, 0.0);
   assert_heard(&app, 1.0, 0.0, 0.0);
 }

@@ -23,6 +23,7 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versioning: [S
 - **Search bar:** your own titles, artists, playlists and albums from the first letter, a pasted YouTube, Spotify, Apple Music, Deezer, SoundCloud or Yandex link that opens by itself, arrow keys, and YouTube suggestions if you accept them (your typing is then sent to Google, see `docs/PRIVACY.md`).
 
 ### Changed
+- **Equalizer:** the ten sliders are visible in full, with five ready curves (Flat, Bass, Vocal, Crisp, Night). The Lows, Mids and Highs sliders are gone, their values are carried over to the ten bands.
 - **"Trending now"** is the chart of your country on YouTube Music, with its YouTube videos, instead of the iTunes or Deezer chart. Your country and the interface language are sent for it, see `docs/PRIVACY.md`.
 - YouTube Music pages are downloaded compressed.
 - **Normalize volume:** each track now plays at one fixed level, set before its first sound, instead of a gain adjusted while it plays. The level comes from YouTube, or is measured during the first listen and applied from the next one. On for new profiles.

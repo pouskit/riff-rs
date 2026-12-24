@@ -2296,8 +2296,6 @@ fn scenes() -> Vec<Scene> {
     ("32i-audio-equalizer-set", |app| {
       audio_open(app, AudioTab::Equalizer);
       let live = &mut app.ui.audio.live;
-      live.eq.low = 4.0;
-      live.eq.high = -3.0;
       live.eq_bands = [4.0, 3.0, 1.0, 0.0, -2.0, -4.0, 0.0, 2.0, 5.0, 8.0];
     }),
     // 15-minute timer running: countdown in primary color, active button. Not captured.

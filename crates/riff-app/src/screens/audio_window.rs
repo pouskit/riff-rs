@@ -8,7 +8,7 @@ use super::home::blend;
 use super::sidebar::rgb;
 use crate::app::{App, Message};
 use crate::audio_prefs::{
-  AudioMessage, AudioTab, HQ_ENGINES, SLEEP_MINUTES, SleepChoice, SoundField,
+  AudioMessage, AudioTab, EqCurve, HQ_ENGINES, SLEEP_MINUTES, SleepChoice, SoundField,
 };
 use crate::motion::{self, AudioPose, ControlKey, DotPose, ViewPose};
 use crate::prefs::{BoolKey, IntKey, SettingsMessage};
@@ -108,9 +108,7 @@ fn shown(field: SoundField, value: f32) -> String {
     | SoundField::Muffled
     | SoundField::Rain
     | SoundField::Vinyl => percent(value),
-    SoundField::Low | SoundField::Mid | SoundField::High | SoundField::Band(_) => {
-      format!("{} dB", signed(value))
-    }
+    SoundField::Band(_) => signed(value),
     SoundField::HqVocal | SoundField::HqAir | SoundField::HqBass => {
       format!("{}%", signed(value))
     }
@@ -241,15 +239,26 @@ fn pill<'a>(
   active: bool,
   message: Option<Message>,
 ) -> Element<'a, Message> {
+  let size = [t::PILL_HEIGHT, t::PILL_PADDING_X, t::PILL_TEXT];
+  sized_pill(roles, label, active, message, size)
+}
+
+fn sized_pill<'a>(
+  roles: Roles,
+  label: String,
+  active: bool,
+  message: Option<Message>,
+  [height, padding_x, text_size]: [f32; 3],
+) -> Element<'a, Message> {
   let enabled = message.is_some();
   let key_label = label.clone();
   let widget = button(
-    container(text(label).size(t::PILL_TEXT).font(fonts::MEDIUM))
+    container(text(label).size(text_size).font(fonts::MEDIUM))
       .height(Fill)
       .align_y(Vertical::Center),
   )
-  .padding(Padding::from([0.0, t::PILL_PADDING_X]))
-  .height(t::PILL_HEIGHT)
+  .padding(Padding::from([0.0, padding_x]))
+  .height(height)
   .style(move |theme, status| {
     let hovered = matches!(status, button::Status::Hovered | button::Status::Pressed);
     let (fill, label) = if active {
@@ -267,11 +276,9 @@ fn pill<'a>(
     }
   })
   .on_press_maybe(message.clone());
-  let mut focus = focusable(widget)
-    .on_activate(message)
-    .radius(t::PILL_HEIGHT / 2.0);
+  let mut focus = focusable(widget).on_activate(message).radius(height / 2.0);
   if enabled {
-    focus = focus.ripple(&key_label, roles.on_surface, t::PILL_HEIGHT / 2.0);
+    focus = focus.ripple(&key_label, roles.on_surface, height / 2.0);
   }
   focus.into()
 }
@@ -734,40 +741,23 @@ fn effects(roles: Roles, app: &App) -> Element<'static, Message> {
   )
 }
 
-/// `.eq-row`: name, slider and value in three columns.
-fn eq_row(roles: Roles, app: &App, label: &str, field: SoundField) -> Element<'static, Message> {
-  container(
-    row![
-      container(
-        text(app.i18n.t(label))
-          .size(t::NAME_SIZE)
-          .font(fonts::MEDIUM)
-          .color(roles.variant)
-      )
-      .width(t::EQ_NAME_WIDTH),
-      sound_slider(roles, app, field),
-      container(
-        text(shown(field, app.sound_value(field)))
-          .size(t::EQ_VALUE_SIZE)
-          .font(fonts::MEDIUM)
-          .color(roles.primary)
-      )
-      .width(t::EQ_VALUE_WIDTH)
-      .align_x(Horizontal::Right),
-    ]
-    .spacing(t::EQ_ROW_GAP)
-    .align_y(Vertical::Center),
-  )
-  .width(Fill)
-  .padding(Padding::from([t::EQ_ROW_PADDING_Y, t::EQ_ROW_PADDING_X]))
-  .into()
-}
-
-/// `.eq-band`: 180 px vertical slider (4 px track, 6 x 20 px thumb) and its frequency.
+/// `.eq-band`: gain unless 0, vertical slider (4 px track, 6 x 20 px thumb) and frequency.
 fn band(roles: Roles, app: &App, index: usize) -> Element<'static, Message> {
   let field = SoundField::Band(index);
   let (low, high, step) = field.range();
-  let fader = vertical_slider(low..=high, app.sound_value(field), move |next| {
+  let value = app.sound_value(field);
+  // The slot keeps its height at 0: the sliders never move.
+  let gain: Element<'static, Message> = if value.round() == 0.0 {
+    space().into()
+  } else {
+    text(shown(field, value))
+      .size(t::EQ_VALUE_SIZE)
+      .font(fonts::MEDIUM)
+      .color(roles.primary)
+      .wrapping(Wrapping::None)
+      .into()
+  };
+  let fader = vertical_slider(low..=high, value, move |next| {
     send(AudioMessage::Set(field, next))
   })
   .step(step)
@@ -793,7 +783,8 @@ fn band(roles: Roles, app: &App, index: usize) -> Element<'static, Message> {
       },
     }
   });
-  column![
+  let column = column![
+    container(gain).height(t::EQ_VALUE_HEIGHT).center_x(Fill),
     container(fader).width(Fill).center_x(Fill),
     container(
       text(BAND_LABELS[index])
@@ -804,8 +795,8 @@ fn band(roles: Roles, app: &App, index: usize) -> Element<'static, Message> {
     .center_x(Fill)
     .padding(Padding::new(0.0).top(t::EQ_FREQ_MARGIN)),
   ]
-  .width(Fill)
-  .into()
+  .width(Fill);
+  named_key("eq-band", &index, column)
 }
 
 fn grid_line(roles: Roles) -> Element<'static, Message> {
@@ -831,13 +822,8 @@ fn faders(roles: Roles, app: &App) -> Element<'static, Message> {
     .align_x(Horizontal::Right),
   )
   .width(t::EQ_SCALE_WIDTH)
-  .height(t::EQ_FADER_HEIGHT)
-  .padding(Padding {
-    top: t::EQ_SCALE_PADDING_Y,
-    bottom: t::EQ_SCALE_PADDING_Y,
-    right: t::EQ_SCALE_PADDING_RIGHT,
-    left: 0.0,
-  });
+  .height(t::EQ_FADER_HEIGHT + 2.0 * t::EQ_SCALE_OVERHANG)
+  .padding(Padding::new(0.0).right(t::EQ_SCALE_PADDING_RIGHT));
   let lines = column![
     space().height(t::EQ_GRID_INSET),
     grid_line(roles),
@@ -851,48 +837,44 @@ fn faders(roles: Roles, app: &App) -> Element<'static, Message> {
   let bands = Row::with_children((0..BAND_LABELS.len()).map(|index| band(roles, app, index)))
     .spacing(t::EQ_BANDS_GAP)
     .width(Fill);
-  row![scale, stack![lines, bands].width(Fill)]
+  // The scale and the lines face the sliders, under the row of gains; the sliders give the stack its size.
+  let lines = column![space().height(t::EQ_VALUE_HEIGHT), lines];
+  let bands = stack![bands].push_under(lines);
+  let scale = column![
+    space().height(t::EQ_VALUE_HEIGHT - t::EQ_SCALE_OVERHANG),
+    scale
+  ];
+  row![scale, bands.width(Fill)]
     .spacing(t::EQ_FADERS_GAP)
     .width(Fill)
     .into()
 }
 
 fn equalizer(roles: Roles, app: &App) -> Element<'static, Message> {
-  let divider = container(space())
-    .width(Fill)
-    .height(1)
-    .style(move |_: &Theme| container::Style::default().background(roles.outline_variant));
-  let header = row![
-    text(app.i18n.t("10-band Equalizer"))
-      .size(tokens::text::BODY)
-      .font(fonts::MEDIUM)
-      .color(roles.on_surface),
-    space().width(Length::Fill),
-    pill(
+  let title = text(app.i18n.t("10-band Equalizer"))
+    .size(tokens::text::BODY)
+    .font(fonts::MEDIUM)
+    .color(roles.on_surface);
+  let active = app.active_curve();
+  let size = [t::EQ_CURVE_HEIGHT, t::EQ_CURVE_PADDING_X, t::EQ_CURVE_TEXT];
+  let curves = EqCurve::ALL.into_iter().map(|curve| {
+    let pill = sized_pill(
       roles,
-      app.i18n.t("Reset"),
-      false,
-      Some(send(AudioMessage::ResetBands))
-    ),
-  ]
-  .align_y(Vertical::Center);
-  let section = column![
-    divider,
-    column![header, faders(roles, app)]
-      .spacing(t::EQ_HEADER_GAP)
-      .padding(Padding::new(0.0).top(t::EQ_SECTION_PADDING)),
-  ];
-  panel(
-    vec![
-      eq_row(roles, app, "Lows", SoundField::Low),
-      eq_row(roles, app, "Mids", SoundField::Mid),
-      eq_row(roles, app, "Highs", SoundField::High),
-      container(section)
-        .padding(Padding::new(0.0).top(t::EQ_SECTION_MARGIN))
-        .into(),
-    ],
-    t::PANEL_GAP,
-  )
+      app.i18n.t(curve.label()),
+      active == Some(curve),
+      Some(send(AudioMessage::Curve(curve))),
+      size,
+    );
+    named_key("eq-curve", &curve, pill)
+  });
+  let curves = Row::with_children(curves)
+    .spacing(t::EQ_CURVE_GAP)
+    .wrap()
+    .vertical_spacing(t::EQ_CURVE_GAP);
+  column![title, curves, faders(roles, app)]
+    .spacing(t::EQ_HEADER_GAP)
+    .width(Fill)
+    .into()
 }
 
 /// `#sleep-timer-status.active::before`: 6 px `currentColor` dot, `sleepDot` in opacity and scale around its center.
@@ -1380,9 +1362,8 @@ mod tests {
     assert_eq!(shown(SoundField::Reverb, 0.0), "0%");
     assert_eq!(shown(SoundField::Echo, 15.0), "15%");
     assert_eq!(shown(SoundField::Muffled, 85.0), "85%");
-    assert_eq!(shown(SoundField::Low, 0.0), "0 dB");
-    assert_eq!(shown(SoundField::High, 4.0), "+4 dB");
-    assert_eq!(shown(SoundField::Band(2), -6.0), "-6 dB");
+    assert_eq!(shown(SoundField::Band(0), 3.0), "+3");
+    assert_eq!(shown(SoundField::Band(2), -6.0), "-6");
     assert_eq!(shown(SoundField::HqVocal, 12.0), "+12%");
     assert_eq!(shown(SoundField::HqBass, -5.0), "-5%");
   }

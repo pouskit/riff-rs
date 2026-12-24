@@ -188,6 +188,24 @@ impl Driver {
     })
   }
 
+  /// Whole and visible bounds of the widget named `name`: equal when no scrollable cuts it.
+  pub fn whole_and_visible(&mut self, name: &str) -> (Rectangle, Option<Rectangle>) {
+    let cursor = self.cursor_value();
+    let name = name.to_string();
+    let (found, _) = self.run(cursor, |ui, renderer, _, _| {
+      let mut operation = id(name.clone()).find();
+      ui.operate(renderer, &mut operation::black_box(&mut operation));
+      match operation.finish() {
+        operation::Outcome::Some(Some(target)) => Some((target.bounds(), target.visible_bounds())),
+        _ => None,
+      }
+    });
+    found.unwrap_or_else(|| {
+      self.note(&format!("bounds of {name:?}: NOT FOUND"));
+      panic!("no widget named {name:?}");
+    })
+  }
+
   /// Center of the widget named `name`, to hover it.
   pub fn center(&mut self, name: &'static str) -> Point {
     self.bounds(name).center()
