@@ -765,7 +765,7 @@ fn shared_tag(effects: &[Effect], list: &SharedList) -> ReplyTag {
     panic!("one request: {asked:?}");
   };
   let body: Value = serde_json::from_str(body).expect("JSON");
-  assert_eq!(body, json!({ "ids": list.ids() }));
+  assert_eq!(body, json!({ "ids": list.ids(), "maxRequests": 40 }));
   (*tag).clone()
 }
 
@@ -971,4 +971,48 @@ fn saving_a_shared_list_makes_one_local_playlist_and_opens_it() {
     assert_eq!(app.screen, Screen::PlaylistDetail);
     assert_eq!(app.ui.playlist_id, saved.id);
   }
+}
+
+#[test]
+fn a_shared_list_kept_twice_from_its_page_is_one_playlist() {
+  let mut app = app();
+  loaded(&mut app);
+  ui(&mut app, UiMessage::ToggleSaveAlbum);
+  let kept = app.ui.playlist_id.clone().expect("kept");
+  let count = app.data.playlists.len();
+  app.update(Message::Navigate(Screen::Album));
+  assert_eq!(toasts(&ui(&mut app, UiMessage::ToggleSaveAlbum)), [""; 0]);
+  assert_eq!(app.data.playlists.len(), count);
+  assert_eq!(app.screen, Screen::PlaylistDetail);
+  // Deleted since: kept again.
+  app
+    .data
+    .playlists
+    .retain(|playlist| playlist.id.as_ref() != Some(&kept));
+  app.update(Message::Navigate(Screen::Album));
+  assert_eq!(
+    toasts(&ui(&mut app, UiMessage::ToggleSaveAlbum)),
+    ["Playlist saved"]
+  );
+  assert_eq!(app.data.playlists.len(), count);
+}
+
+#[test]
+fn a_shared_list_shows_the_covers_of_its_tracks() {
+  let mut app = app();
+  let list = shared(5);
+  let tag = shared_tag(&open(&mut app, list.clone()), &list);
+  let mut reply = songs(0..5).expect("reply");
+  for (n, track) in reply["tracks"]
+    .as_array_mut()
+    .expect("tracks")
+    .iter_mut()
+    .enumerate()
+  {
+    track["thumbnail"] = json!(format!("https://i.ytimg.com/{n}.jpg"));
+  }
+  ui(&mut app, UiMessage::Reply(tag, Ok(reply)));
+  let url = |n: usize| format!("https://i.ytimg.com/{n}.jpg");
+  assert_eq!(app.ui.album.grid_covers, [url(0), url(1), url(2), url(3)]);
+  assert_eq!(app.ui.album.album.cover, Some(url(0)));
 }

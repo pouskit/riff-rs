@@ -324,6 +324,8 @@ pub struct AlbumView {
   pub loading_more: bool,
   /// The playlist of a shared link: it is kept as a playlist, never as a saved album.
   pub shared: Option<SharedList>,
+  /// The local playlist `shared` was kept as.
+  pub kept: Option<String>,
 }
 
 impl AlbumView {

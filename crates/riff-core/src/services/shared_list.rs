@@ -79,13 +79,13 @@ impl SharedList {
   }
 }
 
-/// Without control characters nor direction marks, which would disguise the text around.
+/// Without control characters, line separators nor direction marks, which would disguise the text around.
 fn clean_name(name: &str) -> String {
   let kept: String = name
     .chars()
     .filter(|c| {
       !c.is_control()
-        && !matches!(c, '\u{200e}' | '\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}')
+        && !matches!(c, '\u{61c}' | '\u{200e}' | '\u{200f}' | '\u{2028}'..='\u{202e}' | '\u{2066}'..='\u{2069}')
     })
     .collect();
   let cut: String = kept.trim().chars().take(MAX_NAME_CHARS).collect();
@@ -136,8 +136,7 @@ mod tests {
 
   #[test]
   fn a_name_loses_controls_and_direction_marks() {
-    let hostile =
-      "  \u{202e}\u{200e}Mi\nx\u{0}\u{7f}\u{85}\u{200f}\u{202a}\u{2066}\u{2069} two\u{2067}  ";
+    let hostile = "  \u{202e}\u{200e}Mi\nx\u{0}\u{7f}\u{85}\u{200f}\u{202a}\u{2066}\u{2069} two\u{2067}\u{61c}\u{2028}  ";
     let list = SharedList::read(&text(hostile.as_bytes(), &id(1))).expect("list");
     assert_eq!(list.name(), "Mix two");
     let long = format!("{} tail", "a".repeat(MAX_NAME_CHARS - 1));

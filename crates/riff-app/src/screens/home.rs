@@ -112,9 +112,13 @@ pub(super) fn blend(color: Color, below: Color, alpha: f32) -> Color {
   )
 }
 
-/// First distinct covers of a mix, completed with duplicates: `getMix4Covers`.
 fn mix_grid_covers(mix: &DailyMix) -> Vec<String> {
-  let thumbs = || mix.tracks.iter().filter_map(Track::thumb_url);
+  grid_covers(&mix.tracks)
+}
+
+/// First distinct covers of these tracks, completed with duplicates: `getMix4Covers`.
+pub(crate) fn grid_covers(tracks: &[Track]) -> Vec<String> {
+  let thumbs = || tracks.iter().filter_map(Track::thumb_url);
   let mut seen = HashSet::new();
   let mut covers: Vec<String> = thumbs()
     .filter(|url| seen.insert(url.clone()))

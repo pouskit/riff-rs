@@ -54,6 +54,8 @@ const WAVE_SKIP_BEFORE: Duration = Duration::from_secs(12);
 const VOLUME_STEP: f32 = 0.05;
 const RADIO_LIMIT: u32 = 25;
 const RADIO_AVOID_MAX: usize = 120;
+/// Requests a shared link may cost. YouTube refuses a connection after about a hundred in a quarter of an hour.
+pub(crate) const SHARED_MAX_REQUESTS: usize = 40;
 const QUICK_RECENT: usize = 5;
 const ARTIST_META_MAX: usize = 8;
 /// Key of a radio seed that names the radio list of an artist.
@@ -2235,9 +2237,11 @@ impl App {
         run: self.ui.album.run,
       },
       "/api/ytm-songs",
-      &json!({ "ids": list.ids() }),
+      // Each video that no longer exists costs several requests: a link made of them must stay cheap.
+      &json!({ "ids": list.ids(), "maxRequests": SHARED_MAX_REQUESTS }),
     ));
     self.ui.album.shared = Some(list);
+    self.ui.album.kept = None;
     effects
   }
 
@@ -2256,6 +2260,8 @@ impl App {
       return Vec::new();
     }
     let missing = asked - tracks.len();
+    self.ui.album.album.cover = tracks.iter().find_map(Track::thumb_url);
+    self.ui.album.grid_covers = crate::screens::home::grid_covers(&tracks);
     self.ui.album.tracks = tracks;
     self.entered_rows(Screen::Album);
     if missing == 0 {
@@ -2268,10 +2274,16 @@ impl App {
     ))]
   }
 
-  /// The heart of a shared list: a local playlist of it, opened. Nothing to keep before its tracks are there.
+  /// The heart of a shared list: a local playlist of it, opened, and the same one again from the same page. Nothing
+  /// to keep before its tracks are there.
   pub(crate) fn save_shared_list(&mut self) -> Vec<Effect> {
     if self.ui.album.tracks.is_empty() {
       return Vec::new();
+    }
+    if let Some(kept) = self.ui.album.kept.clone()
+      && self.data.playlist(&kept).is_some()
+    {
+      return self.open_playlist(kept);
     }
     let name = self.ui.album.album.title.clone().unwrap_or_default();
     let tracks = self.ui.album.tracks.clone();
@@ -2284,6 +2296,7 @@ impl App {
       self.data_changed(),
       toast_effect_kind("Playlist saved", ToastKind::Success),
     ];
+    self.ui.album.kept = Some(id.clone());
     effects.extend(self.open_playlist(id));
     effects
   }

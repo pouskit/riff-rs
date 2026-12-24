@@ -5,7 +5,7 @@
 const MAX_LINK = 2048;
 const MAX_NAME = 80;
 const RULE = /^#(1\.([A-Za-z0-9_-]+)\.((?:[A-Za-z0-9_-]{11}){1,150}))\/?$/;
-const HIDDEN = /[\p{Cc}\u200e\u200f\u202a-\u202e\u2066-\u2069]/gu;
+const HIDDEN = /[\p{Cc}\u061c\u200e\u200f\u2028-\u202e\u2066-\u2069]/gu;
 const EDGES = /^\p{White_Space}+|\p{White_Space}+$/gu;
 
 const TEXT = {
