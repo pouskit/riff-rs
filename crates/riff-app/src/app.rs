@@ -4973,12 +4973,12 @@ fn run(effect: Effect, backend: &Arc<Backend>) -> Task<Message> {
         .into_iter()
         .filter(|path| riff_core::local_media::is_audio_file(path))
         .collect();
-      let mut found = riff_core::local_media::local_files_metadata(files);
-      let (from_folders, truncated) = riff_core::local_media::local_folders_metadata(folders);
-      found.extend(from_folders);
-      (found, truncated)
+      (folders, files)
     }))
-    .map(|found| local_found(found.unwrap_or_default())),
+    .map(|sorted| {
+      let (folders, files) = sorted.unwrap_or_default();
+      Message::Ui(UiMessage::DroppedSorted(folders, files))
+    }),
     Effect::RescanLocal(paths) => Task::future(tokio::task::spawn_blocking(move || {
       riff_core::local_media::rescan_local_metadata(paths)
     }))

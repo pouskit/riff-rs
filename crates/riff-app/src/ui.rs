@@ -1017,6 +1017,8 @@ pub enum UiMessage {
   PanelControlsDue(u64),
   FileDropped(std::path::PathBuf),
   DropFlush(u64),
+  /// What was dropped on the window: folders, then audio files.
+  DroppedSorted(Vec<std::path::PathBuf>, Vec<std::path::PathBuf>),
   FocusSaved(Option<usize>),
 }
 

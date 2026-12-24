@@ -639,6 +639,23 @@ pub fn local_files_metadata(files: Vec<PathBuf>) -> Vec<Value> {
     .collect()
 }
 
+/// Names of a path, to tell by whole components whether a folder holds another one. Lowercased on Windows,
+/// where paths ignore case.
+#[must_use]
+pub fn path_key(path: &Path) -> Vec<String> {
+  path
+    .components()
+    .map(|part| {
+      let name = part.as_os_str().to_string_lossy();
+      if cfg!(windows) {
+        name.to_lowercase()
+      } else {
+        name.into_owned()
+      }
+    })
+    .collect()
+}
+
 /// Calls `visit` on each audio file under `dir`. Links and junctions are not followed.
 fn walk_audio_files(dir: &Path, depth: usize, visit: &mut impl FnMut(PathBuf, &DirEntry)) {
   if depth > MAX_FOLDER_DEPTH {

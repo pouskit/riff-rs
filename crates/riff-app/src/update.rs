@@ -125,6 +125,15 @@ impl App {
     self.data.platform.clone()
   }
 
+  /// Followed and saved before they are read: quitting during a long reading loses nothing.
+  fn follow_folders(&mut self, folders: &[std::path::PathBuf]) -> Option<Effect> {
+    let mut followed = false;
+    for folder in folders {
+      followed |= self.data.follow_folder(folder);
+    }
+    followed.then(|| self.data_changed())
+  }
+
   fn local_limit_toast(&self) -> Effect {
     let text = self
       .i18n
@@ -4095,7 +4104,14 @@ Platform: {}
       }
       UiMessage::PickFiles => vec![Effect::PickFiles],
       UiMessage::PickFolder => vec![Effect::PickFolder],
-      UiMessage::LocalPicked(paths, folders) => vec![Effect::ScanLocal(paths, folders)],
+      UiMessage::LocalPicked(paths, folders) => {
+        let mut effects = Vec::new();
+        if folders {
+          effects.extend(self.follow_folders(&paths));
+        }
+        effects.push(Effect::ScanLocal(paths, folders));
+        effects
+      }
       UiMessage::LocalFound(tracks, truncated) => {
         let (added, left_out) = self.data.merge_local_files(tracks);
         let mut effects = vec![self.data_changed()];
@@ -4415,6 +4431,16 @@ Platform: {}
         let paths = std::mem::take(&mut self.ui.dropped);
         let mut effects = self.update(crate::app::Message::Navigate(Screen::Library));
         effects.push(Effect::ScanDropped(paths));
+        effects
+      }
+      UiMessage::DroppedSorted(folders, files) => {
+        let mut effects: Vec<Effect> = self.follow_folders(&folders).into_iter().collect();
+        if !files.is_empty() {
+          effects.push(Effect::ScanLocal(files, false));
+        }
+        if !folders.is_empty() {
+          effects.push(Effect::ScanLocal(folders, true));
+        }
         effects
       }
       UiMessage::FocusSaved(ordinal) => {

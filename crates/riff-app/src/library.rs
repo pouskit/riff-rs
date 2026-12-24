@@ -3,18 +3,20 @@
 use crate::i18n::I18n;
 use crate::track_sort;
 use crate::user_data::{
-  BlockedTrack, FavoriteArtist, MbidState, NewRelease, Playlist, RecentRating, SavedAlbum,
-  SearchEntry, Track, UserData, YTM_RECENT_MAX, YTM_SUPPRESSED_MAX, YtmSyncState, is_youtube_id,
+  BlockedTrack, FavoriteArtist, MAX_LOCAL_FOLDERS, MbidState, NewRelease, Playlist, RecentRating,
+  SavedAlbum, SearchEntry, Track, UserData, YTM_RECENT_MAX, YTM_SUPPRESSED_MAX, YtmSyncState,
+  is_youtube_id,
 };
 use regex::Regex;
 use riff_core::discovery::{MULTI_ARTIST_EXCEPTIONS, artist_parts};
-use riff_core::local_media::MAX_LOCAL_FILES;
+use riff_core::local_media::{MAX_LOCAL_FILES, path_key};
 use riff_core::services::takeout::Listened;
 use riff_core::util::{get_track_normalized_key, strip_youtube_topic};
 use serde_json::{Map, Value, json};
 use std::cell::RefCell;
 use std::collections::hash_map::Entry as MapEntry;
 use std::collections::{HashMap, HashSet};
+use std::path::Path;
 use std::sync::LazyLock;
 
 const HISTORY_MAX: usize = 100;
@@ -1604,6 +1606,32 @@ impl UserData {
     (added, left_out)
   }
 
+  /// Follows a folder added by hand; a parent takes the place of its subfolders. `false`: nothing new to follow
+  /// (already under a followed folder, relative path, or [`MAX_LOCAL_FOLDERS`] reached).
+  pub fn follow_folder(&mut self, folder: &Path) -> bool {
+    let Some(name) = folder.to_str().filter(|_| folder.is_absolute()) else {
+      return false;
+    };
+    let added = path_key(folder);
+    let keys: Vec<Vec<String>> = self
+      .local_folders
+      .iter()
+      .map(|kept| path_key(Path::new(kept)))
+      .collect();
+    if keys.iter().any(|kept| added.starts_with(kept)) {
+      return false;
+    }
+    let mut under = keys.iter().map(|kept| kept.starts_with(&added));
+    self
+      .local_folders
+      .retain(|_| !under.next().unwrap_or(false));
+    if self.local_folders.len() >= MAX_LOCAL_FOLDERS {
+      return false;
+    }
+    self.local_folders.push(name.to_string());
+    true
+  }
+
   /// `removeTracksFromLocalLibrary`. The files themselves are left to `/api/library-remove`.
   pub fn remove_local_files(&mut self, tracks: &[Track]) -> RemovedLocal {
     let ids: HashSet<String> = tracks
@@ -2847,6 +2875,36 @@ mod tests {
     assert_eq!(data.local_files.len(), 2);
     assert_eq!(data.removed_local_paths, ["D:/z.mp3"]);
     assert_eq!(data.merge_local_files(vec![file("D:/b.mp3")]), (0, false));
+  }
+
+  #[test]
+  fn a_followed_folder_covers_its_subfolders() {
+    let at = |path: &str| {
+      let root = if cfg!(windows) { "C:" } else { "" };
+      std::path::PathBuf::from(format!("{root}{path}"))
+    };
+    let kept = |data: &UserData| {
+      data
+        .local_folders
+        .iter()
+        .map(std::path::PathBuf::from)
+        .collect::<Vec<_>>()
+    };
+    let mut data = data();
+    assert!(data.follow_folder(&at("/m/rock")));
+    assert!(data.follow_folder(&at("/m/pop")));
+    assert!(!data.follow_folder(&at("/m/rock")), "already followed");
+    assert!(!data.follow_folder(&at("/m/rock/live")), "a subfolder");
+    assert!(data.follow_folder(&at("/m/rocks")), "not a text prefix");
+    assert!(!data.follow_folder(std::path::Path::new("relative")));
+    assert_eq!(kept(&data), [at("/m/rock"), at("/m/pop"), at("/m/rocks")]);
+    assert!(data.follow_folder(&at("/m")), "a parent");
+    assert_eq!(kept(&data), [at("/m")]);
+    for other in 1..MAX_LOCAL_FOLDERS {
+      assert!(data.follow_folder(&at(&format!("/{other}"))));
+    }
+    assert!(!data.follow_folder(&at("/one-too-many")));
+    assert_eq!(data.local_folders.len(), MAX_LOCAL_FOLDERS);
   }
 
   #[test]

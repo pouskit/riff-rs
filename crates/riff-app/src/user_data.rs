@@ -105,6 +105,16 @@ fn de_vec_lenient<'de, T: serde::de::DeserializeOwned, D: Deserializer<'de>>(
   Ok(items_from(Value::deserialize(de)?))
 }
 
+/// Followed folders at most.
+pub const MAX_LOCAL_FOLDERS: usize = 50;
+
+fn de_folders<'de, D: Deserializer<'de>>(de: D) -> Result<Vec<String>, D::Error> {
+  let mut folders: Vec<String> = items_from(Value::deserialize(de)?);
+  folders.retain(|folder| Path::new(folder).is_absolute());
+  folders.truncate(MAX_LOCAL_FOLDERS);
+  Ok(folders)
+}
+
 /// Readable elements of a JSON array: an invalid element is skipped, the rest is kept.
 fn items_from<T: serde::de::DeserializeOwned>(value: Value) -> Vec<T> {
   match value {
@@ -921,6 +931,9 @@ pub struct UserData {
   #[serde(deserialize_with = "de_vec_lenient")]
   pub local_files: Vec<Track>,
   pub removed_local_paths: Vec<String>,
+  /// Music folders read again at each launch. Paths of this computer: not in the account export.
+  #[serde(deserialize_with = "de_folders", skip_serializing_if = "Vec::is_empty")]
+  pub local_folders: Vec<String>,
   #[serde(deserialize_with = "de_vec_lenient")]
   pub saved_albums: Vec<SavedAlbum>,
   #[serde(deserialize_with = "de_vec_lenient")]
@@ -1035,6 +1048,7 @@ impl Default for UserData {
       history: Vec::new(),
       local_files: Vec::new(),
       removed_local_paths: Vec::new(),
+      local_folders: Vec::new(),
       saved_albums: Vec::new(),
       favorite_artists: Vec::new(),
       unfollowed_artists: Vec::new(),
@@ -1159,6 +1173,7 @@ impl UserData {
       history: stored_items(storage, "devsize_history"),
       local_files,
       removed_local_paths: stored_items(storage, "riff_removed_local_paths"),
+      local_folders: Vec::new(),
       saved_albums: stored_items(storage, "riff_saved_albums"),
       favorite_artists: stored_items(storage, "riff_favorite_artists"),
       unfollowed_artists: stored_items(storage, "riff_unfollowed_artists"),
@@ -1411,12 +1426,13 @@ impl UserData {
 }
 
 /// Top-level keys read by `de_vec_lenient`: an element or a value they drop does not make `lenient` report anything.
-const LENIENT_LIST_KEYS: [&str; 13] = [
+const LENIENT_LIST_KEYS: [&str; 14] = [
   "trackSounds",
   "favorites",
   "playlists",
   "history",
   "localFiles",
+  "localFolders",
   "savedAlbums",
   "favoriteArtists",
   "seenReleaseGroups",
@@ -2681,6 +2697,48 @@ mod tests {
     for key in ["searchArtists", "likeAlbumTracks"] {
       assert!(data.extra.contains_key(key), "{key}");
     }
+  }
+
+  fn absolute(path: &str) -> String {
+    format!("{}{path}", if cfg!(windows) { "C:" } else { "" })
+  }
+
+  #[test]
+  fn followed_folders_are_read_leniently_and_omitted_when_empty() {
+    let read = |value: Value| {
+      let data: UserData = serde_json::from_value(json!({ "localFolders": value })).unwrap();
+      data.local_folders
+    };
+    let music = absolute("/music");
+    assert_eq!(read(json!(music)), Vec::<String>::new());
+    assert_eq!(read(json!({ "a": 1 })), Vec::<String>::new());
+    assert_eq!(
+      read(json!([1, "relative/folder", "", null, music])),
+      [music.as_str()]
+    );
+    let many: Vec<String> = (0..60).map(|at| absolute(&format!("/m{at}"))).collect();
+    assert_eq!(read(json!(many)), many[..MAX_LOCAL_FOLDERS]);
+    // A file of an earlier version.
+    let old: UserData = serde_json::from_value(json!({ "localFiles": [] })).unwrap();
+    assert!(old.local_folders.is_empty());
+    let written = serde_json::to_value(&old).unwrap();
+    assert!(written.get("localFolders").is_none());
+    let followed = UserData {
+      local_folders: vec![music.clone()],
+      ..UserData::default()
+    };
+    let written = serde_json::to_value(&followed).unwrap();
+    assert_eq!(written["localFolders"], json!([music]));
+  }
+
+  #[test]
+  fn followed_folders_are_not_in_the_account_export() {
+    let data = UserData {
+      local_folders: vec![absolute("/private-music")],
+      ..UserData::default()
+    };
+    let exported = serde_json::to_string(&data.to_legacy_entries()).unwrap();
+    assert!(!exported.contains("private-music"), "{exported}");
   }
 
   #[test]

@@ -7721,3 +7721,43 @@ fn a_mono_track_switches_the_button_off_and_says_why() {
   assert!(app.lyrics.vocals_lowered.is_none());
   assert_eq!(audio(&mut app, AudioEvent::VocalsMono), Vec::new());
 }
+
+/// An absolute path of this system.
+fn absolute(path: &str) -> PathBuf {
+  PathBuf::from(format!("{}{path}", if cfg!(windows) { "C:" } else { "" }))
+}
+
+#[test]
+fn a_picked_folder_is_saved_before_it_is_read() {
+  let mut app = app();
+  let picked = vec![absolute("/music")];
+  let effects = ui(&mut app, UiMessage::LocalPicked(picked.clone(), true));
+  assert!(matches!(effects[0], Effect::ScheduleSave(_)), "{effects:?}");
+  assert_eq!(effects[1..], [Effect::ScanLocal(picked, true)]);
+  assert_eq!(app.data.local_folders.len(), 1);
+  // Picked files are not a followed folder.
+  ui(
+    &mut app,
+    UiMessage::LocalPicked(vec![absolute("/other/a.mp3")], false),
+  );
+  assert_eq!(app.data.local_folders.len(), 1);
+}
+
+#[test]
+fn a_dropped_folder_is_followed_too() {
+  let mut app = app();
+  let (folders, files) = (vec![absolute("/music")], vec![absolute("/a.mp3")]);
+  let effects = ui(
+    &mut app,
+    UiMessage::DroppedSorted(folders.clone(), files.clone()),
+  );
+  assert!(matches!(effects[0], Effect::ScheduleSave(_)), "{effects:?}");
+  assert_eq!(
+    effects[1..],
+    [
+      Effect::ScanLocal(files, false),
+      Effect::ScanLocal(folders, true)
+    ]
+  );
+  assert_eq!(app.data.local_folders.len(), 1);
+}
