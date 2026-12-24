@@ -29,6 +29,7 @@
 //! - "..." button of a whole list (album, artist, playlist, liked tracks, local files, history): `list-more`.
 //! - Search results: `search-top` (card of the best result), `search-top-play`.
 //! - Version window: `version-<rank>`, from 0.
+//! - Download window: `download-again` (switch of "Download all").
 //! - Settings: `settings-close`, and one pick list per setting, `settings-<key>` (`settings-ui-font`,
 //!   `settings-ui-lang`, `settings-audio-quality`, `settings-blur-reference-width`...).
 //!
