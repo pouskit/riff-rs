@@ -4,13 +4,20 @@ use crate::core::Core;
 use crate::reply::{CoreResult, Method, Params, text_response};
 use crate::services::{
   download, imports, lastfm, lyrics, playback, playlist, search, spotify, stream, takeout, tools,
-  translate,
+  translate, ytm_pages,
 };
 use crate::{covers, discovery, events, library, radio, releases};
 use std::sync::Arc;
 
 /// Routes reserved to one method: with another, the response is a 404.
-const GET_ONLY: [&str; 2] = ["/api/audio-output-info", "/api/ytm/search"];
+const GET_ONLY: [&str; 6] = [
+  "/api/audio-output-info",
+  "/api/ytm/search",
+  "/api/ytm/artist",
+  "/api/ytm/artist/releases",
+  "/api/ytm/album",
+  "/api/ytm/playlist",
+];
 const POST_ONLY: [&str; 14] = [
   "/api/state",
   "/api/proxy-config",
@@ -46,13 +53,9 @@ pub async fn call(
     "/api/proxy-config" => tools::proxy_config(core, params).await,
     "/api/tmp-file" => download::tmp_file(params).await,
     "/api/brand-icon" => covers::brand_icon(core, params).await,
-    "/api/albums/tracks" | "/api/album" | "/api/album-tracks" => {
-      discovery::album_tracks(core, params).await
-    }
     "/api/vibe" => discovery::vibe_recommendations(core, params).await,
     "/api/radio" => radio::radio_tracks(core, params).await,
     "/api/trending" => discovery::trending(core).await,
-    "/api/artist" => discovery::artist(core, params).await,
     "/api/check-cache" => library::check_cache(core, params).await,
     "/api/download" => download::download(core, params).await,
     "/api/playlist-import" => playlist::playlist_import(core, params).await,
@@ -87,6 +90,10 @@ pub async fn call(
     "/api/track-cover" => covers::track_cover(core, params).await,
     "/api/search" => search::search(core, params).await,
     "/api/ytm/search" => search::ytm_search(core, params).await,
+    "/api/ytm/artist" => ytm_pages::artist(core, params).await,
+    "/api/ytm/artist/releases" => ytm_pages::releases(core, params).await,
+    "/api/ytm/album" => ytm_pages::album(core, params).await,
+    "/api/ytm/playlist" => ytm_pages::playlist(core, params).await,
     "/api/downloaded-track" => playback::downloaded_track(params).await,
     "/api/stream-info" => stream::stream_info(core, params).await,
     "/api/prefetch" => stream::prefetch(core, params).await,

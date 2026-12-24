@@ -37,7 +37,7 @@ fn track_of(item: &Value) -> Option<Track> {
 }
 
 /// An album or a playlist, as saved in the library: `type` stays the English word of the core.
-fn list_of(item: &Value) -> Option<SavedAlbum> {
+pub(crate) fn list_of(item: &Value) -> Option<SavedAlbum> {
   Some(SavedAlbum {
     id: Some(non_empty(item, "id")?),
     title: non_empty(item, "title"),
@@ -49,7 +49,7 @@ fn list_of(item: &Value) -> Option<SavedAlbum> {
   })
 }
 
-fn artist_of(item: &Value) -> Option<ArtistHit> {
+pub(crate) fn artist_of(item: &Value) -> Option<ArtistHit> {
   Some(ArtistHit {
     id: non_empty(item, "id")?,
     name: non_empty(item, "name")?,

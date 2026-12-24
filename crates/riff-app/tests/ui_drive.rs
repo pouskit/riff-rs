@@ -24,6 +24,8 @@ use riff_app::account_worker::{AccountLikes, PageError, Verb};
 use riff_app::app::{Effect, Message};
 use riff_app::audio_prefs::{AudioMessage, AudioTab};
 use riff_app::i18n::{I18n, UI_KEYS};
+use riff_app::jam::Role;
+use riff_app::jam::state::{EntryMeta, JamState};
 use riff_app::listen_months::{MonthKey, Period};
 use riff_app::lyrics::tvk::TvkMessage;
 use riff_app::lyrics::update::LyricsMessage;
@@ -588,13 +590,153 @@ fn choose_version() {
   assert!(d.app.ui.modal.is_none(), "Escape closes the window");
 }
 
-/// Titles of "Next up" in the panel, top to bottom.
+/// Titles of "Next up", top to bottom.
 fn next_up(d: &Driver) -> Vec<String> {
-  let upcoming = d.app.queue_panel_upcoming();
+  let upcoming = d.app.player.up_next();
   upcoming
     .iter()
-    .map(|(_, track)| track.title_text().to_string())
+    .map(|track| track.title_text().to_string())
     .collect()
+}
+
+/// Center of the row of the right column that shows `title`.
+fn column_row(d: &mut Driver, title: &str) -> Point {
+  d.visible_texts()
+    .into_iter()
+    .rev()
+    .find(|(text, _)| text == title)
+    .map(|(_, bounds)| bounds.center())
+    .unwrap_or_else(|| panic!("no row {title:?}"))
+}
+
+fn named_on_screen(d: &mut Driver, id: &str) -> bool {
+  d.visible_names().iter().any(|(name, _)| name == id)
+}
+
+/// Plays, opens "Next up", drags, goes to the lyrics, closes. Then every state of the column at three window sizes
+/// (`RIFF_DRIVE_FULL=1` to read them).
+#[test]
+#[ignore]
+fn side_column() {
+  use riff_app::ui::SidePanel;
+
+  let mut d = Driver::new("side_column", drive_app());
+  let added = d.app.data.favorites[20].clone();
+  let title = added.title_text().to_string();
+  d.send(Message::Ui(UiMessage::Track(
+    Box::new(added),
+    TrackCommand::AddToQueue,
+  )));
+  d.click_id("bar-queue");
+  d.advance(SETTLE);
+  assert_eq!(d.app.side_shown(), SidePanel::Next);
+  assert_eq!(next_up(&d)[0], title);
+  assert!(
+    named_on_screen(&mut d, "next-manual-1"),
+    "added by hand: marked"
+  );
+  d.snap("next-up");
+
+  let before = next_up(&d);
+  let third = column_row(&mut d, &before[2]);
+  let first = column_row(&mut d, &before[0]);
+  d.hover(third);
+  d.press();
+  d.hover(first);
+  d.snap("dragging");
+  d.release();
+  assert_eq!(
+    next_up(&d)[..3],
+    [before[2].clone(), before[0].clone(), before[1].clone()]
+  );
+
+  let first = column_row(&mut d, &before[2]);
+  d.hover(first);
+  d.snap("hovered-row");
+  d.click_id("next-remove-1");
+  assert_eq!(next_up(&d)[0], before[0]);
+
+  d.click_id("side-tab-lyrics");
+  d.advance(SETTLE);
+  assert_eq!(d.app.side_shown(), SidePanel::Lyrics);
+  d.snap("lyrics");
+  d.click_id("side-close");
+  d.advance(SETTLE);
+  assert_eq!(d.app.side_shown(), SidePanel::Closed);
+  d.snap("closed");
+
+  // A title too long for the column, and one addition by hand.
+  d.app.player.queue[2].title =
+    Some("A title far too long to hold in the right column of any window".to_string());
+  d.send(Message::Ui(UiMessage::Track(
+    Box::new(d.app.data.favorites[21].clone()),
+    TrackCommand::AddToQueue,
+  )));
+  for (size, name) in [
+    (SIZE, "1920"),
+    (Size::new(1280.0, 720.0), "1280"),
+    (Size::new(1100.0, 720.0), "1100"),
+  ] {
+    d.resize(size);
+    d.advance(SETTLE);
+    d.click_id("bar-queue");
+    d.advance(SETTLE);
+    assert_eq!(d.app.side_shown(), SidePanel::Next, "{name}");
+    let long = d.visible_texts().into_iter().any(|(text, bounds)| {
+      text.starts_with("A title far") && bounds.x + bounds.width < size.width
+    });
+    assert!(long, "{name}: the long title is cut to the column");
+    d.snap(&format!("next-up-{name}"));
+    d.click_id("side-tab-lyrics");
+    d.advance(SETTLE);
+    d.snap(&format!("lyrics-{name}"));
+    let lyrics = d.app.lyrics.lyrics.take();
+    d.advance(SETTLE);
+    d.snap(&format!("no-lyrics-{name}"));
+    d.app.lyrics.lyrics = lyrics;
+    let current = d.app.player.current.take();
+    d.advance(SETTLE);
+    assert!(!d.app.panel_shown());
+    d.snap(&format!("nothing-playing-{name}"));
+    d.app.player.current = current;
+    // The narrow bar keeps "expand" in its "..." menu.
+    d.send(Message::Ui(UiMessage::ExpandPlayer));
+    d.advance(SETTLE);
+    d.snap(&format!("expanded-{name}"));
+    d.click_id("bar-queue");
+    d.advance(SETTLE);
+    assert!(!d.app.ui.expanded.open);
+    assert_eq!(d.app.side_shown(), SidePanel::Next, "{name}");
+    d.click_id("bar-queue");
+    d.advance(SETTLE);
+    assert_eq!(d.app.side_shown(), SidePanel::Closed, "{name}");
+  }
+
+  // The narrowest column, in French, then the end of the queue.
+  d.app.i18n = Arc::new(I18n::load("fr", Path::new("")));
+  d.app.settings.visual.right_panel_width = 240.0;
+  d.resize(SIZE);
+  d.click_id("bar-queue");
+  d.advance(SETTLE);
+  d.snap("next-up-narrow-french");
+  // In a jam the second line says who added the track, without the mark.
+  let mut jam = JamState::new(Role::Host, "Ana");
+  jam.entries = (0..d.app.player.queue.len())
+    .map(|index| EntryMeta {
+      uid: index as u64,
+      by: 0,
+      by_name: "Ana".to_string(),
+    })
+    .collect();
+  d.app.jam = Some(Box::new(jam));
+  d.advance(SETTLE);
+  assert!(!named_on_screen(&mut d, "next-manual-1"));
+  d.snap("next-up-jam-french");
+  d.app.jam = None;
+  d.click_id("next-clear");
+  d.advance(SETTLE);
+  assert!(d.app.player.up_next().is_empty());
+  d.snap("nothing-queued-french");
 }
 
 #[test]
@@ -628,8 +770,8 @@ fn queue_order() {
   let track = Box::new(d.app.data.favorites[20].clone());
   d.send(Message::Ui(UiMessage::Track(track, TrackCommand::PlayNext)));
   assert_eq!(next_up(&d)[0], added);
-  // Closed, the panel does not repeat the titles of the page.
-  d.click_id("queue-close");
+  // Closed, the column does not repeat the titles of the page.
+  d.click_id("side-close");
   d.advance(SETTLE);
   let playing = d.app.player.current.as_ref().and_then(|t| t.id.clone());
   let row = d.app.data.favorites[1..3]
@@ -992,9 +1134,11 @@ fn list_actions() {
   assert!(menu_labels(&d).contains(&"Remove album".to_string()));
   d.take_effects();
   d.click_text("Play next");
-  assert!(d.take_effects().iter().any(
-    |effect| matches!(effect, Effect::CoreJson { path, .. } if *path == "/api/albums/tracks")
-  ));
+  assert!(
+    d.take_effects()
+      .iter()
+      .any(|effect| matches!(effect, Effect::CoreJson { path, .. } if *path == "/api/ytm/album"))
+  );
 
   d.send(Message::Ui(UiMessage::OpenAlbum(Box::new(saved_album()))));
   d.advance(SETTLE);
@@ -1478,7 +1622,6 @@ fn french() {
     Screen::Library,
     Screen::History,
     Screen::Listening,
-    Screen::Queue,
     Screen::Playlists,
   ] {
     f.go(screen);
@@ -1530,7 +1673,7 @@ fn french() {
   f.check("player");
   f.driver.escape();
   f.driver.advance(SETTLE);
-  for (button, close) in [("bar-lyrics", "lyrics-close"), ("bar-queue", "queue-close")] {
+  for (button, close) in [("bar-queue", "side-close"), ("bar-lyrics", "side-close")] {
     f.driver.click_id(button);
     f.driver.advance(SETTLE);
     f.check(button);
@@ -1769,7 +1912,7 @@ const LONG_TITLE: &str = "Midnight City Nights";
 /// `library_app` as a user has it: the lyrics panel open and a track with a twenty-letter title.
 fn laptop_app() -> riff_app::app::App {
   let mut app = library_app();
-  app.lyrics.panel_open = true;
+  app.settings.side_panel = riff_app::ui::SidePanel::Lyrics;
   let current = app.player.current.as_mut().expect("a current track");
   current.title = Some(LONG_TITLE.to_string());
   app
@@ -1976,7 +2119,7 @@ fn small_screens() {
   // Under 1200 px the lyrics panel is closed; its button opens it over the page.
   d.resize(SMALL_SIZES[2]);
   d.advance(SETTLE);
-  assert!(!d.app.panel_shown() && d.app.lyrics.panel_open);
+  assert!(!d.app.panel_shown() && d.app.settings.side_panel == riff_app::ui::SidePanel::Lyrics);
   d.click_id("bar-lyrics");
   d.advance(SETTLE);
   assert!(d.app.panel_shown());
@@ -1984,7 +2127,251 @@ fn small_screens() {
   d.app.lyrics.lyrics = None;
   d.snap_crop("panel-over-no-lyrics", Rectangle::with_size(SMALL_SIZES[2]));
   d.escape();
-  assert!(!d.app.panel_shown() && d.app.lyrics.panel_open);
+  assert!(!d.app.panel_shown() && d.app.settings.side_panel == riff_app::ui::SidePanel::Lyrics);
+}
+
+/// Replies of the core built from the pages of YouTube Music recorded in `riff-core`.
+mod recorded {
+  use riff_core::services::ytm_items::{self, YtmArtist, YtmItem, YtmList, YtmTrack};
+  use serde_json::{Value, json};
+
+  const ARTIST: &str = include_str!("../../riff-core/tests/fixtures/ytm_browse_artist.json");
+  const RELEASES: &str = include_str!("../../riff-core/tests/fixtures/ytm_browse_releases.json");
+  const ALBUM: &str = include_str!("../../riff-core/tests/fixtures/ytm_browse_album_long.json");
+
+  fn document(text: &str) -> Value {
+    serde_json::from_str(text).expect("recorded page")
+  }
+
+  fn tracks(tracks: &[YtmTrack]) -> Vec<Value> {
+    tracks.iter().map(YtmTrack::to_json).collect()
+  }
+
+  fn lists(lists: &[YtmList]) -> Vec<Value> {
+    lists.iter().map(YtmList::to_json).collect()
+  }
+
+  pub fn artist() -> Value {
+    let page = ytm_items::parse_artist(&document(ARTIST)).expect("artist page");
+    let more = |more: &Option<ytm_items::YtmMore>| {
+      more
+        .as_ref()
+        .map(|m| json!({ "id": m.id, "params": m.params }))
+    };
+    json!({ "success": true, "artist": {
+      "id": "UCRr1xG_2WIDs18a6cIiCxeA", "name": page.name, "bio": page.bio, "avatar": page.avatar,
+      "banner": page.banner, "fans": page.fans, "isVerified": true, "radioId": page.radio_id,
+      "songsId": page.songs_id, "tracks": tracks(&page.tracks), "albums": lists(&page.albums),
+      "singles": lists(&page.singles), "videos": tracks(&page.videos),
+      "playlists": lists(&page.playlists),
+      "related": page.related.iter().map(YtmArtist::to_json).collect::<Vec<_>>(),
+      "albumsMore": more(&page.albums_more), "singlesMore": more(&page.singles_more)
+    } })
+  }
+
+  pub fn releases() -> Value {
+    let items: Vec<Value> = ytm_items::parse_releases(&document(RELEASES))
+      .iter()
+      .map(YtmItem::to_json)
+      .collect();
+    json!({ "success": true, "items": items })
+  }
+
+  /// The album of 31 tracks, cut after the 20th to show a list that goes on.
+  pub fn album() -> (Value, Value) {
+    let page = ytm_items::parse_browse(&document(ALBUM));
+    let rows: Vec<Value> = page
+      .tracks
+      .iter()
+      .map(|(number, track)| {
+        let mut value = track.to_json();
+        // The route gives the rows of an album its artist.
+        value["artist"] = json!(page.artist);
+        value["no"] = json!(number);
+        value
+      })
+      .collect();
+    let (first, rest) = rows.split_at(20);
+    let first = json!({ "success": true, "continuation": "next", "tracks": first, "album": {
+      "id": "MPREb_7ltM34kr0mH", "title": page.title, "artist": page.artist, "year": page.year,
+      "cover": page.cover } });
+    let rest = json!({ "success": true, "complete": true, "tracks": rest });
+    (first, rest)
+  }
+}
+
+/// Asserts that the effects ask `path`, and returns the query.
+fn requested(d: &mut Driver, path: &str) -> Vec<(String, String)> {
+  d.take_effects()
+    .into_iter()
+    .find_map(|effect| match effect {
+      Effect::CoreJson {
+        path: found, query, ..
+      } if found == path => Some(query),
+      _ => None,
+    })
+    .unwrap_or_else(|| panic!("{path} not asked"))
+}
+
+#[test]
+#[ignore]
+fn artist_pages() {
+  let mut d = Driver::new("artist_pages", drive_app());
+  let small = Size::new(1280.0, 720.0);
+  let answer = |d: &mut Driver, tag: ReplyTag, value: serde_json::Value| {
+    d.send(Message::Ui(UiMessage::Reply(tag, Ok(value))));
+    d.advance(SETTLE);
+  };
+  // The page at both sizes, then lower down.
+  let both = |d: &mut Driver, name: &str, scrolls: &[f32]| {
+    for (size, suffix) in [(SIZE, "1080"), (small, "720")] {
+      d.resize(size);
+      d.advance(SETTLE);
+      d.leave();
+      for (rank, y) in scrolls.iter().enumerate() {
+        d.scroll_page("page-artist", *y);
+        d.scroll_page("view-album", *y);
+        d.snap_crop(
+          &format!("{name}-{suffix}-{rank}"),
+          Rectangle::with_size(size),
+        );
+      }
+      d.scroll_page("page-artist", 0.0);
+      d.scroll_page("view-album", 0.0);
+    }
+    d.resize(SIZE);
+    d.advance(SETTLE);
+  };
+
+  d.send(Message::Navigate(Screen::Search));
+  d.send(Message::Ui(UiMessage::SearchInput("daft punk".to_string())));
+  d.send(Message::Ui(UiMessage::SearchSubmit));
+  let token = d.app.ui.search.token;
+  let found = serde_json::json!({ "success": true, "items": [], "top": {
+    "kind": "artist", "id": "UCRr1xG_2WIDs18a6cIiCxeA", "name": "Daft Punk", "avatar": "", "fans": 72_400_000
+  } });
+  answer(
+    &mut d,
+    ReplyTag::Search {
+      token,
+      filter: SearchFilter::All,
+    },
+    found,
+  );
+  d.take_effects();
+  d.click_id("search-top");
+  let query = requested(&mut d, "/api/ytm/artist");
+  assert_eq!(query[0].1, "UCRr1xG_2WIDs18a6cIiCxeA");
+
+  let run = d.app.ui.artist.run;
+  answer(&mut d, ReplyTag::Artist { run }, recorded::artist());
+  both(&mut d, "artist", &[0.0, 620.0, 1240.0, 1860.0, 4000.0]);
+
+  d.take_effects();
+  d.click_id("show-all-songs");
+  requested(&mut d, "/api/ytm/album");
+  let songs: Vec<serde_json::Value> = (0..40)
+    .map(|n| serde_json::json!({ "id": format!("song-{n}"), "title": format!("Song {n}"), "artist": "Daft Punk" }))
+    .collect();
+  answer(
+    &mut d,
+    ReplyTag::ArtistSongs { run },
+    serde_json::json!({ "success": true, "tracks": songs }),
+  );
+  assert_eq!(d.app.ui.artist.tracks.len(), 40);
+  d.click_text("Show less");
+  assert!(!d.app.ui.artist.expanded);
+
+  d.scroll_page("page-artist", 620.0);
+  d.take_effects();
+  d.click_id("show-all-albums");
+  requested(&mut d, "/api/ytm/artist/releases");
+  answer(
+    &mut d,
+    ReplyTag::ArtistReleases {
+      run,
+      shelf: riff_app::ui::ArtistShelf::Albums,
+    },
+    recorded::releases(),
+  );
+  assert_eq!(d.app.ui.artist.albums.len(), 26);
+  both(&mut d, "discography", &[620.0, 1240.0]);
+  d.scroll_page("page-artist", 620.0);
+  d.click_id("show-all-albums");
+
+  d.scroll_page("page-artist", 620.0);
+  d.take_effects();
+  // The grid of the discography is closed: the row holds the releases read.
+  d.click_text("prime time of your life");
+  assert_eq!(d.app.screen, Screen::Album);
+  requested(&mut d, "/api/ytm/album");
+  let run = d.app.ui.album.run;
+  let (first, rest) = recorded::album();
+  answer(&mut d, ReplyTag::AlbumTracks { run }, first);
+  requested(&mut d, "/api/ytm/playlist");
+  both(&mut d, "album-loading-more", &[0.0, 5000.0]);
+  answer(&mut d, ReplyTag::AlbumMore { run }, rest);
+  assert_eq!(d.app.ui.album.tracks.len(), 31);
+  both(&mut d, "album", &[0.0, 600.0]);
+  // Under 760 px of page: the card goes above the list, with its save button or the thumbs of a mix.
+  d.app.settings.show_albums = true;
+  for (size, kind) in [
+    (Size::new(1000.0, 700.0), "Single"),
+    (Size::new(800.0, 540.0), "Single"),
+    (Size::new(1000.0, 700.0), "Daily Mix"),
+  ] {
+    d.app.ui.album.album.kind = Some(kind.to_string());
+    d.resize(size);
+    d.advance(SETTLE);
+    for (rank, y) in [0.0, 600.0].into_iter().enumerate() {
+      d.scroll_page("view-album", y);
+      d.snap_crop(
+        &format!(
+          "album-narrow-{}-{}-{rank}",
+          size.width,
+          kind.replace(' ', "")
+        ),
+        Rectangle::with_size(size),
+      );
+    }
+    d.scroll_page("view-album", 0.0);
+  }
+  d.resize(SIZE);
+  d.advance(SETTLE);
+
+  d.send(Message::Back);
+  d.advance(SETTLE);
+  assert_eq!(d.app.screen, Screen::Artist);
+  d.scroll_page("page-artist", 4000.0);
+  d.take_effects();
+  // The card of the page, not the artist of the playback bar.
+  d.click_text_nth("M83", 0);
+  assert_eq!(d.app.ui.artist.name, "M83");
+  let query = requested(&mut d, "/api/ytm/artist");
+  assert_eq!(query[0].1, "UC0UUzwcmD3s1S7NYAxHfs1w");
+
+  // Not found: the tracks of the library.
+  let run = d.app.ui.artist.run;
+  answer(
+    &mut d,
+    ReplyTag::Artist { run },
+    serde_json::json!({ "success": false, "notFound": true }),
+  );
+  assert!(!d.app.ui.artist.tracks.is_empty());
+  both(&mut d, "library", &[0.0]);
+
+  // No network and nothing known: "Try again".
+  d.send(Message::Ui(UiMessage::OpenArtist("Nobody".to_string())));
+  let run = d.app.ui.artist.run;
+  answer(
+    &mut d,
+    ReplyTag::Artist { run },
+    serde_json::json!({ "success": false, "offline": true }),
+  );
+  both(&mut d, "offline", &[0.0]);
+  d.take_effects();
+  d.click_text("Try again");
+  requested(&mut d, "/api/ytm/artist");
 }
 
 /// Slowed, nightcore and rain per track: a pill, the pin, the next track and back, at three window sizes.

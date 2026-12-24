@@ -11,7 +11,7 @@ use super::tvk::{self, TvkMessage};
 use crate::app::{App, Effect};
 use crate::jam::protocol::Op;
 use crate::theme::tokens;
-use crate::ui::ReplyTag;
+use crate::ui::{ListId, ReplyTag, SidePanel};
 use crate::user_data::is_youtube_id;
 use crate::visuals::settings::WordStyle;
 use crate::visuals::viz::{self, FREQ_BINS};
@@ -36,7 +36,6 @@ static GAP_LINE: LazyLock<Regex> = LazyLock::new(|| {
 /// Lyrics messages.
 #[derive(Debug, Clone)]
 pub enum LyricsMessage {
-  TogglePanel,
   ToggleMode,
   ToggleTranslate,
   Scrolled { offset: f32, viewport: f32 },
@@ -340,14 +339,72 @@ impl App {
       .is_some_and(|size| size.width < tokens::right_panel::DOCK_MIN_WINDOW)
   }
 
-  /// `#right-panel` is on screen: Riff opens it at launch, with or without a current track. It stays shown under `.tv-karaoke`.
+  /// The view of the right column on screen, `Closed` without a current track. It stays under `.tv-karaoke`.
+  #[must_use]
+  pub fn side_shown(&self) -> SidePanel {
+    if self.player.current.is_none() {
+      SidePanel::Closed
+    } else if self.panel_floats() {
+      self.lyrics.side_over
+    } else {
+      self.settings.side_panel
+    }
+  }
+
+  /// The right column is on screen, whatever its view.
   #[must_use]
   pub fn panel_shown(&self) -> bool {
-    if self.panel_floats() {
-      self.lyrics.panel_over
-    } else {
-      self.lyrics.panel_open
+    self.side_shown() != SidePanel::Closed
+  }
+
+  /// Opens `view` in the right column, or closes the column if it already shows it. Nothing without a track.
+  pub(crate) fn toggle_side(&mut self, view: SidePanel) -> Vec<Effect> {
+    if self.player.current.is_none() {
+      return Vec::new();
     }
+    let view = if self.side_shown() == view {
+      SidePanel::Closed
+    } else {
+      view
+    };
+    let mut effects = Vec::new();
+    if self.panel_floats() {
+      self.lyrics.side_over = view;
+    } else {
+      self.settings.side_panel = view;
+      effects.push(Effect::SaveSettings(Box::new(self.settings.clone())));
+    }
+    if view == SidePanel::Closed {
+      return effects;
+    }
+    if view == SidePanel::Next {
+      // Read from its top each time it opens.
+      self.ui.lists.remove(&ListId::Queue);
+    } else {
+      self.relayout();
+      effects.extend(self.snap_lyrics());
+    }
+    effects.extend(self.show_panel_controls());
+    effects
+  }
+
+  /// The lyrics list is a new widget, at its top: brings it straight to the active line. Without it, a paused track
+  /// would show the blank rows above that line.
+  fn snap_lyrics(&mut self) -> Option<Effect> {
+    self.update_position(Instant::now());
+    let autoscroll = self.settings.visual.lyrics_autoscroll;
+    let state = &mut self.lyrics;
+    state.active = state.lyrics.as_ref()?.active_line(state.position);
+    let target = state
+      .active
+      .filter(|_| autoscroll)
+      .and_then(|index| state.layout.boxes.get(index))
+      .map_or(0.0, |line| {
+        super::layout::target_scroll(*line, state.viewport)
+      });
+    state.offset = target;
+    state.last_set_offset = target;
+    (target > 0.0).then_some(Effect::LyricsScroll(target))
   }
 
   /// `showRpControls`: shows the panel controls, then hides them 1.8 s after the last movement.
@@ -362,10 +419,10 @@ impl App {
     )]
   }
 
-  /// The lyrics panel is shown.
+  /// The right column shows the lyrics.
   #[must_use]
   pub fn panel_visible(&self) -> bool {
-    self.panel_shown() && self.player.current.is_some()
+    self.side_shown() == SidePanel::Lyrics
   }
 
   /// Main window minimized or hidden in the notification area.
@@ -474,7 +531,6 @@ impl App {
       || self.ui.row_fade.animating(self.now)
       || self.bars_animating()
       || self.overlay_motion.animating(self.now)
-      || self.ui.queue_panel.motion.running(self.now)
       || self.ui.expanded.running(self.now)
       || self.ui.jam_panel.motion.running(self.now)
       || self.audio_animating()
@@ -626,20 +682,6 @@ impl App {
   /// Lyrics messages.
   pub(crate) fn update_lyrics(&mut self, message: LyricsMessage) -> Vec<Effect> {
     match message {
-      LyricsMessage::TogglePanel => {
-        let floats = self.panel_floats();
-        let open = if floats {
-          &mut self.lyrics.panel_over
-        } else {
-          &mut self.lyrics.panel_open
-        };
-        *open = !*open;
-        if *open {
-          self.relayout();
-          return self.show_panel_controls();
-        }
-        Vec::new()
-      }
       LyricsMessage::ToggleMode => {
         if !self.lyrics.is_synced() {
           return Vec::new();
@@ -1349,7 +1391,7 @@ mod tests {
   #[test]
   fn a_closed_panel_needs_no_frames() {
     let mut app = with_lyrics(SYNCED);
-    app.lyrics.panel_open = false;
+    app.settings.side_panel = SidePanel::Closed;
     assert!(!app.layers_need_frames());
   }
 
@@ -1648,7 +1690,7 @@ mod tests {
     tick(&mut app, Instant::now());
     assert!(app.lyrics.active_gap());
     assert!(app.visualizer_visible());
-    app.lyrics.panel_open = false;
+    app.settings.side_panel = SidePanel::Closed;
     assert!(!app.visualizer_visible());
   }
 
@@ -1908,7 +1950,7 @@ mod tests {
   #[test]
   fn the_mini_window_alone_needs_frames_for_the_lyrics() {
     let mut app = with_lyrics(SYNCED);
-    app.lyrics.panel_open = false;
+    app.settings.side_panel = SidePanel::Closed;
     assert!(!app.layers_need_frames());
     app.lyrics.mini_open = true;
     assert!(app.animation_needed());
@@ -2011,52 +2053,79 @@ mod tests {
   fn the_panel_needs_a_current_track() {
     let app = app();
     assert_eq!(app.playback, Playback::default());
-    assert!(!app.panel_visible());
+    assert!(!app.panel_visible() && !app.panel_shown());
   }
 
   #[test]
-  fn the_panel_takes_its_place_without_a_track_like_a_fresh_riff() {
-    let mut app = app();
-    assert!(app.panel_shown() && !app.panel_visible());
-    app.update_lyrics(LyricsMessage::TogglePanel);
-    assert!(!app.panel_shown());
-    app.update_lyrics(LyricsMessage::TogglePanel);
-    assert!(app.panel_shown());
+  fn the_column_stays_under_full_screen() {
+    let mut app = with_lyrics(SYNCED);
     app.lyrics.tvk_open = true;
     assert!(app.panel_shown(), "the panel stays shown under full screen");
   }
 
   #[test]
   fn under_1200_px_the_panel_is_closed_and_opens_over_the_page() {
-    let mut app = app();
+    let mut app = with_lyrics(SYNCED);
     let resize = |app: &mut App, width| {
       app.update(Message::WindowResized(Size::new(width, 720.0)));
     };
+    let lyrics = |app: &mut App| app.toggle_side(SidePanel::Lyrics);
+    let kept = |app: &App| app.settings.side_panel == SidePanel::Lyrics;
     resize(&mut app, 1920.0);
     assert!(app.panel_shown() && !app.panel_floats());
     resize(&mut app, 1199.0);
-    assert!(!app.panel_shown() && app.lyrics.panel_open);
-    app.update_lyrics(LyricsMessage::TogglePanel);
-    assert!(app.panel_shown() && app.lyrics.panel_open);
+    assert!(!app.panel_shown() && kept(&app));
+    lyrics(&mut app);
+    assert!(app.panel_shown() && kept(&app));
     app.update(Message::Escape);
-    assert!(!app.panel_shown() && app.lyrics.panel_open);
+    assert!(!app.panel_shown() && kept(&app));
     // A second press closes it too.
-    app.update_lyrics(LyricsMessage::TogglePanel);
-    app.update_lyrics(LyricsMessage::TogglePanel);
+    lyrics(&mut app);
+    lyrics(&mut app);
     assert!(!app.panel_shown());
-    app.update_lyrics(LyricsMessage::TogglePanel);
+    lyrics(&mut app);
     resize(&mut app, 1300.0);
     assert!(app.panel_shown(), "the column is back as it was");
     resize(&mut app, 1000.0);
     assert!(!app.panel_shown(), "the panel over the page is forgotten");
     // A closed column stays closed, whatever was opened over the page.
     resize(&mut app, 1300.0);
-    app.update_lyrics(LyricsMessage::TogglePanel);
+    lyrics(&mut app);
     resize(&mut app, 1000.0);
-    app.update_lyrics(LyricsMessage::TogglePanel);
-    assert!(app.panel_shown() && !app.lyrics.panel_open);
+    lyrics(&mut app);
+    assert!(app.panel_shown() && !kept(&app));
     resize(&mut app, 1300.0);
-    assert!(!app.panel_shown() && !app.lyrics.panel_open);
+    assert!(!app.panel_shown() && !kept(&app));
+  }
+
+  #[test]
+  fn the_next_up_view_asks_for_no_frame_for_the_lyrics() {
+    let mut app = with_lyrics(SYNCED);
+    app.visuals.warmup_frames = 0;
+    app.settings.visual.bar_wave = false;
+    app.settings.visual.m3_cover = false;
+    app.playback.is_playing = true;
+    assert!(app.animation_needed(), "the lyrics follow the track");
+    app.toggle_side(SidePanel::Next);
+    app.ui.panel_controls.visible = false;
+    assert!(!app.layers_need_frames());
+  }
+
+  #[test]
+  fn the_lyrics_view_opens_on_the_active_line_even_when_paused() {
+    let mut app = with_lyrics(SYNCED);
+    app.lyrics.layout.boxes[1].top = app.lyrics.viewport * 2.0;
+    app.playback.position = Duration::from_secs_f64(3.5);
+    app.toggle_side(SidePanel::Next);
+    let effects = app.toggle_side(SidePanel::Lyrics);
+    assert!(app.lyrics.active.is_some());
+    assert_eq!(app.lyrics.offset, app.lyrics.last_set_offset);
+    assert_eq!(
+      effects
+        .iter()
+        .any(|effect| matches!(effect, Effect::LyricsScroll(_))),
+      app.lyrics.offset > 0.0
+    );
   }
 
   #[test]
@@ -2102,13 +2171,13 @@ mod tests {
 
   #[test]
   fn opening_the_panel_shows_its_controls_for_a_moment() {
-    let mut app = app();
-    app.update_lyrics(LyricsMessage::TogglePanel);
-    let effects = app.update_lyrics(LyricsMessage::TogglePanel);
+    let mut app = with_lyrics(SYNCED);
+    app.toggle_side(SidePanel::Lyrics);
+    let effects = app.toggle_side(SidePanel::Lyrics);
     assert!(app.ui.panel_controls.visible);
     assert!(matches!(
       effects.as_slice(),
-      [Effect::PanelControlsTimer(..)]
+      [Effect::SaveSettings(_), Effect::PanelControlsTimer(..)]
     ));
   }
 }

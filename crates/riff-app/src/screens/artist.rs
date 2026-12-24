@@ -1,17 +1,18 @@
 //! Page artiste `#view-artist` de Riff 44.1.1 (`index.html:790-857`, `app.js:11885-12196`,
 //! `styles.css:1779-2135`): full-width banner with the back button, the Follow, Block and Bio buttons,
-//! the name, the "verified" badge and the monthly listeners, then the Tracks and Albums tabs, "Popular Songs"
-//! and its rows. The page scrolls as one block, with no visible bar (`styles.css:1786`, `1797`). See [`tokens::artist`].
+//! the name, the "verified" badge and the monthly listeners. Below, the sections of the YouTube Music page: "Popular
+//! Songs", "Albums", "Singles & EPs", "Videos", "Playlists" and "Fans might also like". The page scrolls as one
+//! block, with no visible bar (`styles.css:1786`, `1797`). See [`tokens::artist`].
 //!
 //! The back button blur (`backdrop-filter`) and the image mask (`mask-image`) do not exist in iced:
 //! the first is a 55 % black background, the second is approximated by `opacity(0,8)` of the image and the `::after` gradient, opaque at the bottom.
 
 use super::chrome::{tip, tips};
-use super::common::{fade_veil, list_actions, track_row};
+use super::common::{action_pill, fade_veil, list_actions, track_row};
 use super::home::Roles;
 use super::library::hint;
 use super::playbar::PROFILES;
-use super::search::{AlbumCard, album_card};
+use super::search::{AlbumCard, album_card, albums_strip};
 use super::window_frame::overlay;
 use crate::app::{App, DEFAULT_WINDOW, Message};
 use crate::images::{ImageKey, SIZE_HERO};
@@ -19,7 +20,8 @@ use crate::motion;
 use crate::theme::tokens::artist as metrics;
 use crate::theme::tokens::search_results as card;
 use crate::theme::{fonts, icons, tokens};
-use crate::ui::{ArtistTab, CardGrid, ListId, ListRef, UiMessage};
+use crate::ui::{ARTIST_ROWS, ArtistShelf, CardGrid, ListId, ListRef, UiMessage};
+use crate::ui_ids::{named, named_key};
 use crate::visuals::shapes::SAMPLE_COUNT;
 use crate::widgets::button::outline;
 use crate::widgets::focus::focusable;
@@ -29,7 +31,7 @@ use iced::widget::canvas::{self, Frame, Geometry, LineCap, LineJoin, Path, Strok
 use iced::widget::scrollable::{Direction, Scrollbar};
 use iced::widget::text::{LineHeight, Wrapping};
 use iced::widget::{
-  Column, Row, button, canvas as canvas_widget, column, container, image, responsive, row,
+  Column, Row, button, canvas as canvas_widget, column, container, image, keyed_column, responsive,
   scrollable, space, stack, text,
 };
 use iced::{
@@ -392,138 +394,6 @@ fn hero<'a>(app: &'a App, roles: Roles, size: Size) -> Element<'a, Message> {
   layers.into()
 }
 
-/// `.artist-horiz-tab`: icon and label, `on-surface` background at 10 % if active, 5 % on hover, 42 px bar.
-fn tab<'a>(
-  roles: Roles,
-  label: String,
-  glyph: &'a str,
-  active: bool,
-  message: Message,
-) -> Element<'a, Message> {
-  let inner = metrics::TAB_MIN_WIDTH - 2.0 * metrics::TAB_PADDING_X;
-  let content = container(
-    column![
-      icons::glyph_px(glyph, metrics::TAB_ICON),
-      text(label)
-        .size(metrics::TAB_TEXT)
-        .font(if active {
-          fonts::SEMIBOLD
-        } else {
-          fonts::MEDIUM
-        })
-        .wrapping(Wrapping::None),
-    ]
-    .spacing(metrics::TAB_GAP)
-    .align_x(Horizontal::Center),
-  )
-  .width(inner)
-  .align_x(Horizontal::Center);
-  let radius = border::Radius {
-    top_left: metrics::TAB_RADIUS,
-    top_right: metrics::TAB_RADIUS,
-    bottom_right: 0.0,
-    bottom_left: 0.0,
-  };
-  let widget = button(content)
-    .padding(Padding {
-      top: metrics::TAB_PADDING_TOP,
-      right: metrics::TAB_PADDING_X,
-      bottom: metrics::TAB_PADDING_BOTTOM,
-      left: metrics::TAB_PADDING_X,
-    })
-    .style(move |_, status| {
-      let hovered = matches!(status, button::Status::Hovered | button::Status::Pressed);
-      let (share, text_color) = if active {
-        (metrics::TAB_ACTIVE_SHARE, roles.on_surface)
-      } else if hovered {
-        (metrics::TAB_HOVER_SHARE, roles.on_surface)
-      } else {
-        (0.0, roles.variant)
-      };
-      button::Style {
-        background: Some(Background::Color(Color {
-          a: share,
-          ..roles.on_surface
-        })),
-        text_color,
-        border: border::Border {
-          radius,
-          ..border::Border::default()
-        },
-        ..button::Style::default()
-      }
-    })
-    .on_press(message.clone());
-  let widget = focusable(widget)
-    .on_activate(Some(message))
-    .radius(metrics::TAB_RADIUS);
-  let mut layers = stack![widget];
-  if active {
-    layers = layers.push(
-      container(
-        container(space())
-          .width(metrics::TAB_BAR_WIDTH)
-          .height(metrics::TAB_BAR_HEIGHT)
-          .style(move |_| {
-            container::Style::default()
-              .background(roles.on_surface)
-              .border(border::Border {
-                radius: border::Radius {
-                  top_left: metrics::TAB_BAR_HEIGHT,
-                  top_right: metrics::TAB_BAR_HEIGHT,
-                  bottom_right: 0.0,
-                  bottom_left: 0.0,
-                },
-                ..border::Border::default()
-              })
-          }),
-      )
-      .width(Fill)
-      .height(Fill)
-      .align_x(Horizontal::Center)
-      .align_y(Vertical::Bottom),
-    );
-  }
-  layers.into()
-}
-
-/// `.artist-horiz-tabs`: centered tabs, 1 px bottom border and 4 px margin.
-fn tabs<'a>(app: &App, roles: Roles) -> Element<'a, Message> {
-  let selected = app.ui.artist.tab;
-  let line = rgb(app.theme.scheme.outline_variant);
-  let strip = row![
-    tab(
-      roles,
-      app.i18n.t("Tracks"),
-      icons::ROW_FALLBACK,
-      selected == ArtistTab::Tracks,
-      ui(UiMessage::ArtistTab(ArtistTab::Tracks)),
-    ),
-    tab(
-      roles,
-      app.i18n.t("Albums"),
-      icons::ARTIST_TAB_ALBUMS,
-      selected == ArtistTab::Albums,
-      ui(UiMessage::ArtistTab(ArtistTab::Albums)),
-    ),
-  ]
-  .spacing(metrics::TABS_GAP);
-  column![
-    container(strip)
-      .padding(Padding::ZERO.top(metrics::TABS_PADDING_TOP))
-      .width(Fill)
-      .align_x(Horizontal::Center),
-    container(space()).width(Fill).height(1).style(move |_| {
-      container::Style::default().background(Color {
-        a: metrics::TABS_BORDER_SHARE,
-        ..line
-      })
-    }),
-    space().height(metrics::TABS_MARGIN),
-  ]
-  .into()
-}
-
 /// `.artist-tracks-header`: 22 px title and, on the right, the "Show all" button.
 fn header<'a>(
   roles: Roles,
@@ -553,13 +423,8 @@ fn header<'a>(
 }
 
 /// `.artist-tracks-toggle` : texte de 14 px (600), `on-surface` au survol.
-fn toggle<'a>(app: &App, roles: Roles) -> Element<'a, Message> {
-  let label = if app.ui.artist.expanded {
-    "Show less"
-  } else {
-    "Show all"
-  };
-  let message = ui(UiMessage::ArtistToggleExpanded);
+fn toggle<'a>(app: &App, roles: Roles, label: &str, message: UiMessage) -> Element<'a, Message> {
+  let message = ui(message);
   let widget = button(
     text(app.i18n.t(label))
       .size(metrics::TOGGLE_TEXT)
@@ -579,6 +444,10 @@ fn toggle<'a>(app: &App, roles: Roles) -> Element<'a, Message> {
     .on_activate(Some(message))
     .radius(metrics::TOGGLE_PADDING_Y)
     .into()
+}
+
+fn show_label(all: bool) -> &'static str {
+  if all { "Show less" } else { "Show all" }
 }
 
 /// Shape of the `renderM3Loader` loader: one shape per 1.2 s without fade, turn in 4 s, `primary` color. `step` and `turns` come
@@ -644,27 +513,86 @@ fn loading<'a>(app: &App, roles: Roles) -> Element<'a, Message> {
   .into()
 }
 
-/// `#artist-pane-tracks`: "Popular Songs", then the first five rows or all of them.
-fn tracks_pane<'a>(app: &'a App, roles: Roles) -> Element<'a, Message> {
+/// Rows of the songs or videos shown.
+fn rows<'a>(app: &'a App, list: ListId) -> Element<'a, Message> {
+  let rows = (0..app.list_len(list)).map(|index| track_row(app, list, index));
+  container(Column::with_children(rows).width(Fill))
+    .padding(
+      Padding::ZERO
+        .left(metrics::LIST_PADDING_X)
+        .right(metrics::LIST_PADDING_X),
+    )
+    .into()
+}
+
+/// Nothing to show for this artist; "Try again" when the network was the reason.
+fn nothing<'a>(app: &App, roles: Roles) -> Element<'a, Message> {
   let artist = &app.ui.artist;
-  let ready = !artist.loading && !artist.failed;
-  let more = (ready && artist.tracks.len() > 5).then(|| toggle(app, roles));
-  let head = header(roles, app.i18n.t("Popular Songs"), more);
-  let body: Element<'a, Message> = if artist.loading {
-    loading(app, roles)
-  } else if artist.failed || (artist.tracks.is_empty() && artist.albums.is_empty()) {
-    hint(app, roles, "No tracks found for this artist.")
+  let retry = (artist.failed && artist.retry).then(|| {
+    container(action_pill(
+      app,
+      roles,
+      app.i18n.t("Try again"),
+      icons::SP_REFRESH,
+      false,
+      Some(ui(UiMessage::ArtistRetry)),
+    ))
+    .width(Fill)
+    .align_x(Horizontal::Center)
+  });
+  column![hint(app, roles, "No tracks found for this artist.")]
+    .push(retry)
+    .width(Fill)
+    .into()
+}
+
+/// "Popular Songs", or the tracks of the library of an artist not found: five rows, or all of them.
+fn songs<'a>(app: &'a App, roles: Roles) -> Element<'a, Message> {
+  let artist = &app.ui.artist;
+  let title = if artist.failed {
+    "From your library"
   } else {
-    let rows = (0..artist.visible_tracks()).map(|index| track_row(app, ListId::Artist, index));
-    container(Column::with_children(rows).width(Fill))
-      .padding(
-        Padding::ZERO
-          .left(metrics::LIST_PADDING_X)
-          .right(metrics::LIST_PADDING_X),
-      )
-      .into()
+    "Popular Songs"
   };
-  column![head, body].width(Fill).into()
+  let listed = artist.songs_id.is_some() && !artist.all_songs;
+  let more = (!artist.failed && (listed || artist.tracks.len() > ARTIST_ROWS)).then(|| {
+    let label = if artist.songs_loading {
+      "Loading..."
+    } else {
+      show_label(artist.expanded)
+    };
+    named(
+      "show-all-songs",
+      toggle(app, roles, label, UiMessage::ArtistToggleExpanded),
+    )
+  });
+  column![
+    header(roles, app.i18n.t(title), more),
+    rows(app, ListId::Artist)
+  ]
+  .width(Fill)
+  .into()
+}
+
+fn videos<'a>(app: &'a App, roles: Roles) -> Element<'a, Message> {
+  let artist = &app.ui.artist;
+  let more = (artist.videos.len() > ARTIST_ROWS).then(|| {
+    named(
+      "show-all-videos",
+      toggle(
+        app,
+        roles,
+        show_label(artist.videos_expanded),
+        UiMessage::ArtistToggleVideos,
+      ),
+    )
+  });
+  column![
+    header(roles, app.i18n.t("Videos"), more),
+    rows(app, ListId::ArtistVideos)
+  ]
+  .width(Fill)
+  .into()
 }
 
 /// Columns of `repeat(auto-fill, minmax(156px, 1fr))` for a usable width `width`: count and side of a card.
@@ -677,90 +605,181 @@ pub fn grid_columns(width: f32) -> (usize, f32) {
   (columns, (width - gaps) / columns as f32)
 }
 
-/// `#artist-pane-albums`: "Albums" title, then the grid of "artist · year" cards.
-fn albums_pane<'a>(app: &'a App, roles: Roles, width: f32) -> Element<'a, Message> {
+/// The card `index` of a shelf: an album or a playlist with its year or author, or a related artist.
+fn shelf_card<'a>(
+  app: &App,
+  roles: Roles,
+  shelf: ArtistShelf,
+  index: usize,
+  side: f32,
+  inset: (f32, f32),
+) -> Option<Element<'a, Message>> {
   let artist = &app.ui.artist;
-  let head = header(roles, app.i18n.t("Albums"), None);
-  let (columns, side) = grid_columns(width - 2.0 * metrics::GRID_PADDING_X);
-  let hovered = match app.ui.card_hover {
-    Some((CardGrid::Artist, index)) => Some(index),
-    _ => None,
-  };
-  let mut cards = artist.albums.iter().enumerate().map(|(index, album)| {
-    let name = album.artist.clone().unwrap_or_else(|| artist.name.clone());
-    let sub = match album.year.as_deref().filter(|year| !year.is_empty()) {
-      Some(year) => format!("{name} \u{b7} {year}"),
-      None => name,
+  let hovered = app.ui.card_hover == Some((CardGrid::Artist(shelf), index));
+  let enter = ui(UiMessage::CardHover(CardGrid::Artist(shelf), index, true));
+  let exit = ui(UiMessage::CardHover(CardGrid::Artist(shelf), index, false));
+  let card = if shelf == ArtistShelf::Related {
+    let hit = artist.related.get(index)?;
+    AlbumCard {
+      cover: hit.avatar.as_deref(),
+      title: hit.name.clone(),
+      sub: app.i18n.t("Artist"),
+      side,
+      hovered,
+      inset,
+      open: ui(UiMessage::OpenRelatedArtist(Box::new(hit.clone()))),
+      list: None,
+      round: true,
+      enter,
+      exit,
+    }
+  } else {
+    let list = artist.lists(shelf).get(index)?;
+    let sub = if shelf == ArtistShelf::Playlists {
+      list
+        .artist
+        .clone()
+        .unwrap_or_else(|| app.i18n.t("Playlist"))
+    } else {
+      list.year.clone().unwrap_or_default()
     };
-    album_card(
-      app,
-      roles,
-      AlbumCard {
-        cover: album.cover.as_deref(),
-        title: album.title.clone().unwrap_or_default(),
-        sub,
-        side,
-        hovered: hovered == Some(index),
-        inset: (card::CARD_LIFT, 0.0),
-        open: ui(UiMessage::OpenArtistAlbum(index)),
-        list: Some(ListRef::Album(Box::new(album.clone()))),
-        round: false,
-        enter: ui(UiMessage::CardHover(CardGrid::Artist, index, true)),
-        exit: ui(UiMessage::CardHover(CardGrid::Artist, index, false)),
-      },
+    AlbumCard {
+      cover: list.cover.as_deref(),
+      title: list.title.clone().unwrap_or_default(),
+      sub,
+      side,
+      hovered,
+      inset,
+      open: ui(UiMessage::OpenArtistAlbum(shelf, index)),
+      list: Some(ListRef::Album(Box::new(list.clone()))),
+      round: false,
+      enter,
+      exit,
+    }
+  };
+  Some(album_card(app, roles, card))
+}
+
+/// A row of cards, or the grid of the whole discography after "Show all".
+fn shelf<'a>(app: &'a App, roles: Roles, shelf: ArtistShelf, width: f32) -> Element<'a, Message> {
+  let artist = &app.ui.artist;
+  let (label, count) = match shelf {
+    ArtistShelf::Albums => ("Albums", artist.albums.len()),
+    ArtistShelf::Singles => ("Singles & EPs", artist.singles.len()),
+    ArtistShelf::Playlists => ("Playlists", artist.playlists.len()),
+    ArtistShelf::Related => ("Fans might also like", artist.related.len()),
+  };
+  let more = artist.more(shelf).map(|_| {
+    named_key(
+      "show-all",
+      &shelf,
+      toggle(
+        app,
+        roles,
+        show_label(artist.grid(shelf)),
+        UiMessage::ArtistShelfToggle(shelf),
+      ),
     )
   });
-  let mut rows = Column::new().spacing(metrics::GRID_GAP - card::CARD_LIFT);
-  loop {
-    let line: Vec<_> = cards.by_ref().take(columns).collect();
-    if line.is_empty() {
-      break;
+  let body: Element<'a, Message> = if artist.grid(shelf) {
+    let (columns, side) = grid_columns(width - 2.0 * metrics::GRID_PADDING_X);
+    let mut cards = (0..count)
+      .filter_map(|index| shelf_card(app, roles, shelf, index, side, (card::CARD_LIFT, 0.0)));
+    let mut grid = Column::new().spacing(metrics::GRID_GAP - card::CARD_LIFT);
+    loop {
+      let line: Vec<_> = cards.by_ref().take(columns).collect();
+      if line.is_empty() {
+        break;
+      }
+      grid = grid.push(Row::with_children(line).spacing(metrics::GRID_GAP));
     }
-    rows = rows.push(Row::with_children(line).spacing(metrics::GRID_GAP));
+    container(grid)
+      .padding([0.0, metrics::GRID_PADDING_X])
+      .into()
+  } else {
+    let strip = albums_strip(
+      app,
+      roles,
+      count,
+      artist.strips[shelf as usize],
+      move |offset| ui(UiMessage::ArtistStripScrolled(shelf, offset)),
+      move |range| {
+        let inset = (card::ROW_PADDING_TOP, card::ROW_PADDING_BOTTOM);
+        range
+          .filter_map(|index| shelf_card(app, roles, shelf, index, card::CARD_WIDTH, inset))
+          .collect()
+      },
+    );
+    container(strip)
+      .padding([0.0, metrics::GRID_PADDING_X])
+      .into()
+  };
+  column![header(roles, app.i18n.t(label), more), body]
+    .width(Fill)
+    .into()
+}
+
+/// Under the banner, from the top: songs, albums, singles, videos, playlists and related artists. An empty
+/// section does not appear.
+fn sections<'a>(app: &'a App, roles: Roles, width: f32) -> Element<'a, Message> {
+  let artist = &app.ui.artist;
+  if artist.loading {
+    return column![
+      header(roles, app.i18n.t("Popular Songs"), None),
+      loading(app, roles)
+    ]
+    .width(Fill)
+    .into();
   }
-  let grid = container(rows).padding(Padding {
-    top: metrics::GRID_PADDING_TOP - card::CARD_LIFT,
-    right: metrics::GRID_PADDING_X,
-    bottom: metrics::GRID_PADDING_BOTTOM,
-    left: metrics::GRID_PADDING_X,
-  });
-  column![head, grid].width(Fill).into()
+  let cards = |kind| (!artist.lists(kind).is_empty()).then(|| shelf(app, roles, kind, width));
+  let found = Column::new()
+    .width(Fill)
+    .spacing(metrics::CONTENT_GAP)
+    .push((!artist.tracks.is_empty()).then(|| songs(app, roles)))
+    .push(cards(ArtistShelf::Albums))
+    .push(cards(ArtistShelf::Singles))
+    .push((!artist.videos.is_empty()).then(|| videos(app, roles)))
+    .push(cards(ArtistShelf::Playlists))
+    .push((!artist.related.is_empty()).then(|| shelf(app, roles, ArtistShelf::Related, width)));
+  let empty = artist.tracks.is_empty()
+    && artist.albums.is_empty()
+    && artist.singles.is_empty()
+    && artist.videos.is_empty()
+    && artist.playlists.is_empty()
+    && artist.related.is_empty();
+  if empty {
+    nothing(app, roles)
+  } else {
+    found.into()
+  }
 }
 
 #[must_use]
 pub fn view(app: &App) -> Element<'_, Message> {
   let roles = Roles::of(app);
   responsive(move |size| {
-    let artist = &app.ui.artist;
-    let tabs_shown = !artist.loading && !artist.failed && !artist.albums.is_empty();
-    let mut section = Column::new().width(Fill).spacing(metrics::CONTENT_GAP);
-    if tabs_shown {
-      section = section.push(tabs(app, roles));
-    }
-    let pane = if tabs_shown && artist.tab == ArtistTab::Albums {
-      albums_pane(app, roles, size.width)
-    } else {
-      tracks_pane(app, roles)
-    };
-    // `artistPaneSlideIn`: the shown pane slides 10 px and goes from 0.99 to 1 around its center, with no CSS clipping.
-    section = section.push(
-      view_transition(
-        pane,
-        app.artist_motion.pane_pose(app.now),
-        fade_veil(app, roles.page),
-      )
-      .pop(0.0)
-      .spill(metrics::PANE_OFFSET),
-    );
+    // `artistPaneSlideIn`: the page content slides 10 px and goes from 0.99 to 1 around its center, with no CSS
+    // clipping.
+    let content = view_transition(
+      sections(app, roles, size.width),
+      app.artist_motion.pane_pose(app.now),
+      fade_veil(app, roles.page),
+    )
+    .pop(0.0)
+    .spill(metrics::PANE_OFFSET);
     let page = column![
       hero(app, roles, size),
-      section,
+      content,
       space().height(metrics::PAGE_BOTTOM)
     ]
     .width(Fill);
-    scrollable(page)
+    let page = scrollable(page)
       .id(PAGE_ID)
       .direction(Direction::Vertical(Scrollbar::hidden()))
+      .width(Fill)
+      .height(Fill);
+    // Keyed by opening: another artist starts at the top, with its rows of cards at their start.
+    keyed_column([(app.ui.artist.run, page.into())])
       .width(Fill)
       .height(Fill)
       .into()

@@ -1,12 +1,13 @@
 //! "Album detail" view `#view-album` of Riff 44.1.1 (`index.html:770-790`, `app.js:9518-9760`,
 //! `styles.css:8495-8700`, `9640-9646`): background `#album-hero-fx` (blurred cover), round back button, then the grid
 //! `.album-layout` with the `.album-side` column (cover, title, clickable artist, details, save button or
-//! rating dot of a mix) and the track list. The page scrolls as one block. Also serves the daily mix. See
-//! [`tokens::album_detail`].
+//! rating dot of a mix) and the track list. In a narrow page, the column becomes a card above the list. The page
+//! scrolls as one block. Also serves the daily mix. See [`tokens::album_detail`].
 
 use super::chrome::{tip, tips};
-use super::common::{list_actions, main_page, track_row};
+use super::common::{list_actions_fit, list_actions_shown, main_page, track_row};
 use super::home::{Roles, g_spinner, icon_pill, loaded};
+use super::right_panel::ellipsize;
 use crate::app::{App, Message};
 use crate::i18n::I18n;
 use crate::images::{ImageKey, SIZE_HERO};
@@ -21,7 +22,9 @@ use crate::widgets::button::outline;
 use crate::widgets::focus::focusable;
 use iced::alignment::{Horizontal, Vertical};
 use iced::widget::text::LineHeight;
-use iced::widget::{button, column, container, image, mouse_area, responsive, row, space, text};
+use iced::widget::{
+  Container, Row, button, column, container, image, mouse_area, responsive, row, space, text,
+};
 use iced::{Background, Color, ContentFit, Element, Fill, Padding, border, mouse};
 
 const PAGE_ID: &str = "view-album";
@@ -182,6 +185,20 @@ fn rate_button<'a>(roles: Roles, glyph: &'a str, message: Message) -> Element<'a
     .into()
 }
 
+/// The two thumbs that rate a mix.
+fn thumbs<'a>(app: &App, roles: Roles) -> [Element<'a, Message>; 2] {
+  [
+    (icons::MIX_LIKE, true, "Like"),
+    (icons::MIX_DISLIKE, false, "Dislike"),
+  ]
+  .map(|(glyph, liked, label)| {
+    tip(
+      rate_button(roles, glyph, Message::Ui(UiMessage::RateMix(liked))),
+      app.i18n.t(label),
+    )
+  })
+}
+
 /// `.daily-mix-feedback`: "Do you like these tracks?" and the two thumbs, as long as the mix has no rating.
 fn mix_feedback<'a>(app: &App, roles: Roles) -> Element<'a, Message> {
   let label = text(app.i18n.t("Do you like these tracks?"))
@@ -189,25 +206,7 @@ fn mix_feedback<'a>(app: &App, roles: Roles) -> Element<'a, Message> {
     .font(fonts::MEDIUM)
     .color(roles.variant)
     .wrapping(text::Wrapping::None);
-  let buttons = row![
-    tip(
-      rate_button(
-        roles,
-        icons::MIX_LIKE,
-        Message::Ui(UiMessage::RateMix(true))
-      ),
-      app.i18n.t("Like"),
-    ),
-    tip(
-      rate_button(
-        roles,
-        icons::MIX_DISLIKE,
-        Message::Ui(UiMessage::RateMix(false))
-      ),
-      app.i18n.t("Dislike"),
-    ),
-  ]
-  .spacing(metrics::MIX_BUTTONS_GAP);
+  let buttons = row(thumbs(app, roles)).spacing(metrics::MIX_BUTTONS_GAP);
   let pill = container(
     row![label, buttons]
       .spacing(metrics::MIX_GAP)
@@ -222,81 +221,83 @@ fn mix_feedback<'a>(app: &App, roles: Roles) -> Element<'a, Message> {
   column![space().height(metrics::MIX_MARGIN_TOP), pill].into()
 }
 
-/// `.album-side`: `surface-container` background at 72 % over the blurred background, 24 px corners.
-fn side<'a>(
-  app: &'a App,
-  roles: Roles,
-  window_width: f32,
-  cover_side: f32,
-) -> Element<'a, Message> {
+fn title_of(album: &SavedAlbum) -> String {
+  album
+    .title
+    .clone()
+    .unwrap_or_else(|| "Untitled album".to_string())
+}
+
+/// Type, year and track count of the open album.
+fn meta<'a>(app: &'a App, roles: Roles) -> Element<'a, Message> {
   let view = &app.ui.album;
-  let album = &view.album;
   let count = if view.tracks.is_empty() {
-    album.track_count.unwrap_or(0.0) as usize
+    view.album.track_count.unwrap_or(0.0) as usize
   } else {
     view.tracks.len()
   };
-  let title = text(
-    album
-      .title
-      .clone()
-      .unwrap_or_else(|| "Untitled album".to_string()),
-  )
-  .size(metrics::title_size(window_width))
-  .font(fonts::BOLD)
-  .color(roles.on_surface)
-  .line_height(LineHeight::Relative(metrics::TITLE_LINE))
-  .width(Fill);
-  let meta = text(meta_line(&app.i18n, album, count))
+  text(meta_line(&app.i18n, &view.album, count))
     .size(metrics::META_TEXT)
     .color(roles.variant)
-    .line_height(LineHeight::Relative(metrics::META_LINE));
-  let mut body = column![
-    container(cover(app, roles, cover_side)).center_x(Fill),
-    title,
-    artist_line(roles, album.artist.as_deref().unwrap_or(""), view.is_mix()),
-    meta,
-  ]
-  .spacing(metrics::SIDE_GAP)
-  .width(Fill);
+    .line_height(LineHeight::Relative(metrics::META_LINE))
+    .into()
+}
+
+/// "Play", "Shuffle", "Radio" and "...", those of `shown` among the second and third.
+fn actions<'a>(app: &'a App, roles: Roles, shown: (bool, bool)) -> Row<'a, Message> {
+  let view = &app.ui.album;
   let ready = !view.loading && !view.tracks.is_empty();
-  let actions = list_actions(
+  list_actions_shown(
     app,
     roles,
-    ListRef::Album(Box::new(album.clone())),
+    ListRef::Album(Box::new(view.album.clone())),
     ready,
     Vec::new(),
-  );
-  body = body.push(actions.spacing(metrics::ACTIONS_GAP).wrap());
-  if view.is_mix() {
-    if album
+    shown,
+  )
+  .spacing(metrics::ACTIONS_GAP)
+}
+
+/// The save button, absent for a mix and with the "Albums" view hidden.
+fn save<'a>(app: &'a App, roles: Roles) -> Option<Element<'a, Message>> {
+  let view = &app.ui.album;
+  // `body.hide-albums-tab #btn-save-album { display: none }` (`styles.css:9741`), `riff_show_albums` set to 1 to show it.
+  if view.is_mix() || !app.settings.show_albums {
+    return None;
+  }
+  let saved = app.data.is_album_saved(&view.album);
+  let glyph = if saved {
+    icons::FAVORITE_FILLED
+  } else {
+    icons::FAVORITE
+  };
+  Some(tip(
+    icon_pill(
+      roles,
+      glyph,
+      metrics::SAVE_ICON,
+      metrics::SAVE_SIZE,
+      Message::Ui(UiMessage::ToggleSaveAlbum),
+    ),
+    app.i18n.t(tips::save_album(saved)),
+  ))
+}
+
+/// The open mix has no rating yet.
+fn unrated_mix(app: &App) -> bool {
+  let view = &app.ui.album;
+  view.is_mix()
+    && view
+      .album
       .id
       .as_deref()
       .is_some_and(|id| app.data.mix_rating(id).is_none())
-    {
-      body = body.push(mix_feedback(app, roles));
-    }
-  } else if app.settings.show_albums {
-    // `body.hide-albums-tab #btn-save-album { display: none }` (`styles.css:9741`), `riff_show_albums` set to 1 to show it.
-    let glyph = if app.data.is_album_saved(album) {
-      icons::FAVORITE_FILLED
-    } else {
-      icons::FAVORITE
-    };
-    body = body.push(tip(
-      icon_pill(
-        roles,
-        glyph,
-        metrics::SAVE_ICON,
-        metrics::SAVE_SIZE,
-        Message::Ui(UiMessage::ToggleSaveAlbum),
-      ),
-      app.i18n.t(tips::save_album(app.data.is_album_saved(album))),
-    ));
-  }
+}
+
+/// `.album-side`: `surface-container` background at 72 % over the blurred background, 24 px corners.
+fn panel<'a>(roles: Roles, body: impl Into<Element<'a, Message>>) -> Container<'a, Message> {
   container(body)
     .padding(metrics::SIDE_PADDING)
-    .width(metrics::SIDE_WIDTH)
     .style(move |_| {
       container::Style::default()
         .background(Color {
@@ -305,7 +306,104 @@ fn side<'a>(
         })
         .border(border::rounded(metrics::SIDE_RADIUS))
     })
-    .into()
+}
+
+/// The card above the list of a narrow page: small cover on the left, texts and buttons on the right. Its height is
+/// fixed, for [`list_top`].
+fn narrow_card<'a>(
+  app: &'a App,
+  roles: Roles,
+  window_width: f32,
+  page_width: f32,
+) -> Element<'a, Message> {
+  let view = &app.ui.album;
+  let inner = page_width
+    - page::MAIN_LEFT
+    - page::MAIN_RIGHT
+    - page::SCROLLBAR
+    - 2.0 * (metrics::LAYOUT_PADDING_X + metrics::SIDE_PADDING);
+  let cover_side = (inner * metrics::NARROW_COVER_SHARE)
+    .clamp(metrics::NARROW_COVER_MIN, metrics::NARROW_COVER_MAX);
+  let room = inner - cover_side - metrics::SIDE_GAP;
+  let title_size = metrics::title_size(window_width);
+  let name = title_of(&view.album);
+  let color = roles.on_surface;
+  let title = responsive(move |size| {
+    text(ellipsize(&name, title_size, fonts::BOLD, size.width))
+      .size(title_size)
+      .font(fonts::BOLD)
+      .color(color)
+      .line_height(LineHeight::Relative(metrics::TITLE_LINE))
+      .wrapping(text::Wrapping::None)
+      .into()
+  })
+  .width(Fill)
+  .height(title_size * metrics::TITLE_LINE);
+  // One line: the other artists of a long list are cut.
+  let artists = container(artist_line(
+    roles,
+    view.album.artist.as_deref().unwrap_or(""),
+    view.is_mix(),
+  ))
+  .height(metrics::ARTIST_TEXT * page::H2_LINE)
+  .width(Fill)
+  .clip(true);
+  // The save button, or the thumbs of a mix without their question: on the line of the buttons.
+  let save = save(app, roles);
+  let rates = unrated_mix(app).then(|| thumbs(app, roles));
+  let beside = save
+    .as_ref()
+    .map_or(0.0, |_| metrics::SAVE_SIZE + metrics::ACTIONS_GAP)
+    + rates
+      .as_ref()
+      .map_or(0.0, |_| 2.0 * (metrics::MIX_BUTTON + metrics::ACTIONS_GAP));
+  let shown = list_actions_fit(app, room, metrics::ACTIONS_GAP, beside);
+  let buttons = actions(app, roles, shown)
+    .push(save)
+    .extend(rates.into_iter().flatten())
+    .align_y(Vertical::Center);
+  let info = column![title, artists, meta(app, roles), buttons]
+    .spacing(metrics::NARROW_TEXT_GAP)
+    .width(Fill);
+  panel(
+    roles,
+    row![cover(app, roles, cover_side), info].spacing(metrics::SIDE_GAP),
+  )
+  .width(Fill)
+  .height(metrics::NARROW_CARD)
+  .clip(true)
+  .into()
+}
+
+fn side<'a>(
+  app: &'a App,
+  roles: Roles,
+  window_width: f32,
+  cover_side: f32,
+) -> Element<'a, Message> {
+  let view = &app.ui.album;
+  let title = text(title_of(&view.album))
+    .size(metrics::title_size(window_width))
+    .font(fonts::BOLD)
+    .color(roles.on_surface)
+    .line_height(LineHeight::Relative(metrics::TITLE_LINE))
+    .width(Fill);
+  let body = column![
+    container(cover(app, roles, cover_side)).center_x(Fill),
+    title,
+    artist_line(
+      roles,
+      view.album.artist.as_deref().unwrap_or(""),
+      view.is_mix()
+    ),
+    meta(app, roles),
+    actions(app, roles, (true, true)).wrap(),
+  ]
+  .push(unrated_mix(app).then(|| mix_feedback(app, roles)))
+  .push(save(app, roles))
+  .spacing(metrics::SIDE_GAP)
+  .width(Fill);
+  panel(roles, body).width(metrics::SIDE_WIDTH).into()
 }
 
 /// Track list, or the loading indicator, or the error message (`.empty-hint` in `error` color).
@@ -340,18 +438,33 @@ fn tracks<'a>(app: &'a App, roles: Roles) -> Element<'a, Message> {
     .align_x(Horizontal::Center)
     .into();
   }
-  app
+  let rows = app
     .ui
     .list(ListId::Album)
     .window(app.list_len(ListId::Album), move |index| {
       track_row(app, ListId::Album, index)
-    })
+    });
+  let more = view.loading_more.then(|| {
+    text(app.i18n.t("Loading more tracks"))
+      .size(metrics::HINT_TEXT)
+      .color(roles.outline)
+      .width(Fill)
+      .height(metrics::MORE_HEIGHT)
+      .align_x(Horizontal::Center)
+      .align_y(Vertical::Center)
+  });
+  column![rows].push(more).width(Fill).into()
 }
 
-/// Offset of the list in the scrolling page: padding, back button and grid padding.
+/// Offset of the list in the scrolling page: padding, back button and grid padding, then the card of a narrow page.
 #[must_use]
-pub fn list_top() -> f32 {
-  page::MAIN_TOP + metrics::BACK_SIZE + metrics::BACK_MARGIN + metrics::LAYOUT_PADDING_TOP
+pub fn list_top(narrow: bool) -> f32 {
+  let card = if narrow {
+    metrics::NARROW_CARD + metrics::NARROW_GAP
+  } else {
+    0.0
+  };
+  page::MAIN_TOP + metrics::BACK_SIZE + metrics::BACK_MARGIN + metrics::LAYOUT_PADDING_TOP + card
 }
 
 /// Width of the side column inside its padding.
@@ -362,18 +475,25 @@ fn cover_side(page_height: f32) -> f32 {
   (page_height - metrics::COVER_ROOM).clamp(metrics::COVER_MIN, SIDE_INNER)
 }
 
-/// Approximate content height, to know whether the scrollbar takes its place.
-fn content_height(app: &App, cover_side: f32) -> f32 {
-  let list = if app.ui.album.loading || app.ui.album.error.is_some() {
+/// Approximate content height, to know whether the scrollbar takes its place. `cover_side`: that of the column,
+/// `None` for a narrow page.
+fn content_height(app: &App, cover_side: Option<f32>) -> f32 {
+  let view = &app.ui.album;
+  let more = if view.loading_more {
+    metrics::MORE_HEIGHT
+  } else {
+    0.0
+  };
+  let list = if view.loading || view.error.is_some() {
     2.0 * metrics::LOADER_PADDING_Y + metrics::LOADER_SIZE
   } else {
-    app.list_len(ListId::Album) as f32 * (metrics::ROW_HEIGHT + tokens::track_row::LIST_GAP)
+    app.list_len(ListId::Album) as f32 * (metrics::ROW_HEIGHT + tokens::track_row::LIST_GAP) + more
   };
-  page::MAIN_TOP
-    + metrics::BACK_SIZE
-    + metrics::BACK_MARGIN
-    + metrics::LAYOUT_PADDING_TOP
-    + list.max(metrics::SIDE_HEIGHT_ESTIMATE - SIDE_INNER + cover_side)
+  let body = cover_side.map_or(list, |side| {
+    list.max(metrics::SIDE_HEIGHT_ESTIMATE - SIDE_INNER + side)
+  });
+  list_top(cover_side.is_none())
+    + body
     + metrics::LAYOUT_PADDING_BOTTOM
     + metrics::PAGE_BOTTOM_EXTRA
     + page::MAIN_BOTTOM
@@ -384,16 +504,24 @@ pub fn view(app: &App) -> Element<'_, Message> {
   let roles = Roles::of(app);
   let window_width = app.window.size.unwrap_or(crate::app::DEFAULT_WINDOW).width;
   responsive(move |size| {
-    let cover_side = cover_side(size.height);
-    let layout = container(
-      row![
+    let narrow = size.width < metrics::NARROW_BELOW;
+    let cover_side = (!narrow).then(|| cover_side(size.height));
+    let body: Element<'_, Message> = match cover_side {
+      Some(cover_side) => row![
         side(app, roles, window_width, cover_side),
         tracks(app, roles)
       ]
       .spacing(metrics::LAYOUT_GAP)
-      .align_y(Vertical::Top),
-    )
-    .padding(Padding {
+      .align_y(Vertical::Top)
+      .into(),
+      None => column![
+        narrow_card(app, roles, window_width, size.width),
+        tracks(app, roles)
+      ]
+      .spacing(metrics::NARROW_GAP)
+      .into(),
+    };
+    let layout = container(body).padding(Padding {
       top: metrics::LAYOUT_PADDING_TOP,
       right: metrics::LAYOUT_PADDING_X,
       bottom: metrics::LAYOUT_PADDING_BOTTOM,
@@ -422,10 +550,11 @@ pub fn view(app: &App) -> Element<'_, Message> {
       PAGE_ID,
       content_height(app, cover_side) > size.height,
     )
-    .on_scroll(|viewport| {
+    .on_scroll(move |viewport| {
       Message::Ui(UiMessage::AlbumScrolled(
         viewport.absolute_offset().y,
         viewport.bounds().height,
+        narrow,
       ))
     })
     .into()

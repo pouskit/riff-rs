@@ -3,7 +3,7 @@
 use super::Screen;
 use super::common::{cover, placeholder_style, plain_column, playlist_cover_url};
 pub use super::jam_panel::jam_panel;
-pub use super::queue_panel::{queue_panel, queue_panel_cover_urls, queue_panel_empty};
+pub use super::queue_panel::next_up_cover_urls;
 use crate::app::{App, Message};
 use crate::images::{ImageKey, SIZE_ROW};
 use crate::library::{SIDEBAR_COLLAPSED_WIDTH, format_duration};
@@ -11,7 +11,7 @@ use crate::lyrics::update::LyricsMessage;
 use crate::prefs::SettingsMessage;
 use crate::prefs_visual::{ArtSlider, MediaTarget, VisualMessage};
 use crate::theme::{icons, tokens};
-use crate::ui::{Modal, SidebarTab, UiMessage, VersionList};
+use crate::ui::{Modal, SidePanel, SidebarTab, UiMessage, VersionList};
 use crate::ui_ids::{named, named_key};
 use crate::user_data::Track;
 use crate::widgets::OVERLAY_ID;
@@ -204,7 +204,6 @@ fn counted_label(app: &App, screen: Screen) -> String {
     Screen::Albums => app.data.saved_albums.len(),
     Screen::Library => app.data.local_files.len(),
     Screen::History => app.data.history.len(),
-    Screen::Queue => app.player.queue.len(),
     _ => 0,
   };
   if count > 0 {
@@ -270,32 +269,11 @@ pub fn feed_cover_urls(app: &App, out: &mut Vec<String>) {
         .iter()
         .filter_map(|album| album.cover.clone()),
     ),
-    SidebarTab::Queue => {
-      out.extend(
-        app
-          .player
-          .current
-          .iter()
-          .filter_map(|track| app.cover_of(track)),
-      );
-      out.extend(
-        app
-          .queue_panel_upcoming()
-          .into_iter()
-          .filter_map(|(_, track)| app.cover_of(track)),
-      );
-      out.extend(
-        app
-          .queue_panel_recent()
-          .iter()
-          .filter_map(|track| app.cover_of(track)),
-      );
-    }
   }
 }
 /// Playbar button: label of `btn-toggle-queue-panel` and message sent.
 pub(super) fn queue_button_spec() -> (&'static str, Message) {
-  ("Now playing and queue", ui(UiMessage::ToggleQueuePanel))
+  ("Next up", ui(UiMessage::Side(SidePanel::Next)))
 }
 
 /// Sidebar edge: drag to resize, double click to collapse or expand.
@@ -330,7 +308,6 @@ fn rail_glyph(screen: Screen) -> &'static str {
     Screen::Albums => icons::ALBUM,
     Screen::Library => icons::FOLDER,
     Screen::History => icons::HISTORY,
-    Screen::Queue => icons::NAV_QUEUE,
     Screen::Playlists => icons::QUEUE_MUSIC,
     Screen::Settings => icons::SETTINGS,
     _ => "•",
@@ -888,8 +865,11 @@ mod tests {
   #[test]
   fn the_queue_button_has_the_tooltip_of_riff_and_toggles_the_panel() {
     let (label, message) = queue_button_spec();
-    assert_eq!(label, "Now playing and queue");
-    assert!(matches!(message, Message::Ui(UiMessage::ToggleQueuePanel)));
+    assert_eq!(label, "Next up");
+    assert!(matches!(
+      message,
+      Message::Ui(UiMessage::Side(SidePanel::Next))
+    ));
   }
 
   #[test]

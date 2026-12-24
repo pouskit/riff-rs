@@ -21,6 +21,8 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versioning: [S
 - **Choose another version** (track menu): lists the results found for an online track; the chosen one is kept for this track, for playback, download and sharing. "Automatic" goes back to the usual search.
 
 ### Changed
+- **Artist and album pages** come from YouTube Music: popular songs, albums, singles and EPs, videos, playlists and related artists. Their tracks are YouTube videos, no longer searched by name before they play. "Show all" lists the songs or the whole discography, long albums and playlists load entirely, and the radio of an artist is YouTube Music's. An album saved earlier opens as before. An artist not found, or without network, shows the tracks of your library. Under 760 px, the card of an album goes above its tracks.
+- **One right column:** the cover, then "Next up" or the lyrics, always in the same place; the chosen view is kept from one launch to the next, and there is no column without a track. "Next up" shows the whole rest of the queue, with drag to reorder, removal and a mark on tracks added by hand; the expanded player has the same list.
 - **Laptop screens:** the track title and the volume stay in the playback bar, and the buttons that no longer fit move into a "..." menu. Under 1200 px wide, the right panel is closed and its button opens it over the page. The window can be shorter on a small screen, the import and "Riff" cards adapt, and a menu taller than the window scrolls. In immersive mode, the import card is translucent.
 - **Lyrics:** faster and more accurate. lrclib is asked first and the version with the closest duration is picked; YouTube Music answers, by video, when lrclib has no synced lyrics or is slow; Genius only for the same title and artist. The source is named under the last line. Word-by-word timing from NetEase now goes over `https://` and only with online lyrics on.
 - **Shuffle:** every track of the queue plays once before any of them comes back.
@@ -30,6 +32,8 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versioning: [S
 - Code comments, logs, and internal messages are now in English. `docs/plugins/PORTAGE.md` is renamed `docs/plugins/PORTING.md`.
 
 ### Removed
+- **Artist pages from Deezer, iTunes, Last.fm and Wikipedia:** Wikipedia is no longer contacted, and Last.fm only serves scrobbling.
+- The floating "Now playing and queue" panel, the "Queue" page and its sidebar tab, replaced by "Next up" in the right column. "Recently played" stays in History; the multiple selection of the queue is gone.
 - **Lyrics sources:** Musixmatch, Kugou and NetEase line lyrics, and the "Lyrics source" setting.
 - **YouTube cookies:** Riff no longer reads, stores or sends any, for playback and `yt-dlp` included. The `cookies.txt` and Firefox imports are gone, and the `yt-cookies.txt` of an earlier version is deleted at launch. Tracks that YouTube keeps for signed-in users (age limit, private, members only) no longer play.
 - **Google sign-in:** the YouTube Data API connection (Settings, Integrations, "Google and YouTube") and its library import are gone, along with the hosts `accounts.google.com`, `www.googleapis.com` and `oauth2.googleapis.com`. The `googleClientId` config key and `RIFF_GOOGLE_CLIENT_ID` are no longer read. At launch, Riff deletes the leftover `google-auth` keyring entry. Nothing is sent to Google for this: if you had connected it, remove Riff from your Google Account third-party access.

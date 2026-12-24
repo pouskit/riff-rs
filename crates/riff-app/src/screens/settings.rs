@@ -2376,7 +2376,6 @@ fn replica_icon(list: OrderList, id: &str) -> &'static str {
     (OrderList::Sidebar, "albums") => icons::ALBUM,
     (OrderList::Sidebar, "local") => icons::FOLDER,
     (OrderList::Sidebar, "history") => icons::HISTORY,
-    (OrderList::Sidebar, "queue") => icons::NAV_QUEUE,
     (OrderList::Sidebar, _) => icons::SECTION_HOME,
     (OrderList::Home, "sp-made-sec") => icons::SECTION_FOR_YOU,
     (OrderList::Home, "sp-songs-sec") => icons::MUSIC_NOTE,

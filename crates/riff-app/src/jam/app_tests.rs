@@ -488,6 +488,24 @@ fn resolved(effects: &[Effect]) -> Option<(&Track, &ResolveOptions, Duration)> {
 const AB: [(&str, &str); 2] = [("a", "ytmusic"), ("b", "ytmusic")];
 
 #[test]
+fn a_drag_in_next_up_is_sent_as_an_operation() {
+  let entries = [("a", "ytmusic"), ("b", "ytmusic"), ("c", "ytmusic")];
+  let (mut app, _, _) = guest(&entries, 0, 0, true, Vec::new());
+  loaded(&mut app);
+  app.update(Message::Ui(UiMessage::RowPressed(ListId::Queue, 2)));
+  app.update(Message::Ui(UiMessage::RowEntered(ListId::Queue, 1)));
+  let effects = app.update(Message::Ui(UiMessage::RowReleased));
+  assert!(matches!(
+    sent(&effects).as_slice(),
+    [JamOut::Command {
+      op: Op::Move { uid: 3, to: 1 },
+      ..
+    }]
+  ));
+  assert_eq!(queue_ids(&app), ["a", "b", "c"], "the host decides");
+}
+
+#[test]
 fn a_guest_toggle_play_only_sends_a_command() {
   let (mut app, _, _) = guest(&AB, 0, 0, true, Vec::new());
   loaded(&mut app);

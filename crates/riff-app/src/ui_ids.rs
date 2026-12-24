@@ -16,9 +16,12 @@
 //!   `bar-rename`, `bar-download`, `bar-share`, `bar-jam`, `bar-expand`, `bar-queue`, `bar-lyrics`, `bar-audio`,
 //!   `bar-mute`, `bar-more`.
 //! - Sound of the track: `track-pill-<preset>` (`track-pill-p-slowed`...), `track-pin` (expanded player).
-//! - Playback panel: `panel-collapse`, `lyrics-edit`, `lyrics-sync`, `lyrics-translate`, `lyrics-fullscreen`,
-//!   `lyrics-close`, `queue-close`, `jam-close`.
+//! - Right column: `side-tab-next`, `side-tab-lyrics`, `side-close`, `lyrics-edit`, `lyrics-sync`,
+//!   `lyrics-translate`, `lyrics-fullscreen`. "Next up": `next-clear`, and per queue index `next-remove-<n>` (row
+//!   under the pointer) and `next-manual-<n>` (mark of an addition by hand).
+//! - Panels: `panel-collapse`, `jam-close`.
 //! - "Your listening" page: `listening-back`.
+//! - Artist page: `show-all-songs`, `show-all-videos`, `show-all-albums`, `show-all-singles`.
 //! - "..." button of a whole list (album, artist, playlist, liked tracks, local files, history): `list-more`.
 //! - Search results: `search-top` (card of the best result), `search-top-play`.
 //! - Version window: `version-<rank>`, from 0.

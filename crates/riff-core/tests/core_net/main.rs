@@ -21,4 +21,5 @@ mod soundcloud;
 mod takeout;
 mod translate;
 mod wrong_track;
+mod ytm_pages;
 mod ytm_search;

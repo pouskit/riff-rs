@@ -233,6 +233,12 @@ impl PlayerState {
       .min(self.queue.len())
   }
 
+  /// The rest of the queue: what follows the current track.
+  #[must_use]
+  pub fn up_next(&self) -> &[Track] {
+    &self.queue[self.after_current()..]
+  }
+
   /// Tracks added by hand still waiting: the run that follows the current track.
   #[must_use]
   pub fn pending_manual(&self) -> usize {

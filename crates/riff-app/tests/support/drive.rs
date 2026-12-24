@@ -19,10 +19,11 @@ use image::imageops::FilterType;
 use riff_app::app::{App, Effect, Message, Playback};
 use riff_app::i18n::I18n;
 use riff_app::images::{Decoded, ImageKey, SIZE_CARD, SIZE_HERO, SIZE_ROW};
+use riff_app::lyrics::state::SCROLL_ID;
 use riff_app::motion;
 use riff_app::settings::NativeSettings;
 use riff_app::theme::fonts;
-use riff_app::ui::{HomeRow, ReplyTag, UiMessage};
+use riff_app::ui::{HomeRow, ListId, ReplyTag, UiMessage};
 use riff_app::user_data::{Playlist, Track, UserData};
 use riff_app::widgets::focus;
 use riff_app::window::PersistedWindowState;
@@ -293,6 +294,21 @@ impl Driver {
         delta: mouse::ScrollDelta::Lines { x: 0.0, y: lines },
       }),
     ]);
+  }
+
+  /// Holds the left button down where the pointer is: with `hover` then `release`, a drag.
+  pub fn press(&mut self) {
+    self.note("button down");
+    self.feed(&[Event::Mouse(mouse::Event::ButtonPressed(
+      mouse::Button::Left,
+    ))]);
+  }
+
+  pub fn release(&mut self) {
+    self.note("button up");
+    self.feed(&[Event::Mouse(mouse::Event::ButtonReleased(
+      mouse::Button::Left,
+    ))]);
   }
 
   /// Takes the pointer out of the window.
@@ -572,9 +588,12 @@ impl Driver {
     }
   }
 
-  /// Focus effects act on the live widget tree. The others (audio, network, file system) are never run.
+  /// Focus effects and the scrolling of the right column act on the live widget tree. The others (audio, network,
+  /// file system) are never run.
   fn execute(&mut self, effect: &Effect) {
     match effect {
+      Effect::LyricsScroll(y) => self.scroll_y(SCROLL_ID, *y),
+      Effect::NextUpTop => self.scroll_y(ListId::Queue.scroll_id(), 0.0),
       Effect::FocusNext { in_overlay: false } => self.operate(focus::cycle_next()),
       Effect::FocusPrevious { in_overlay: false } => self.operate(focus::cycle_previous()),
       Effect::RestoreFocus(Some(ordinal)) => self.operate(focus::focus_nth(*ordinal)),
@@ -583,6 +602,16 @@ impl Driver {
       }
       _ => {}
     }
+  }
+
+  fn scroll_y(&mut self, id: &'static str, y: f32) {
+    self.operate(scrollable::scroll_to(
+      Id::new(id),
+      AbsoluteOffset {
+        x: None,
+        y: Some(y),
+      },
+    ));
   }
 
   /// Runs a widget operation the way `iced_winit` does: an operation may chain a follow-up (`operation::then`).
@@ -610,6 +639,18 @@ impl Driver {
       },
     ));
     self.send_quiet(Message::Ui(UiMessage::HomeRowScrolled(row, x)));
+  }
+
+  /// Scrolls the page whose `scrollable` is named `id` down to `y`, as a wheel would.
+  pub fn scroll_page(&mut self, id: &'static str, y: f32) {
+    self.note(&format!("scroll {id} to {y}"));
+    self.operate(scrollable::scroll_to(
+      iced::widget::Id::new(id),
+      AbsoluteOffset {
+        x: None,
+        y: Some(y),
+      },
+    ));
   }
 
   fn note(&mut self, text: &str) {
@@ -816,7 +857,7 @@ pub fn drive_app() -> App {
   app.update(Message::Audio(AudioEvent::Position(Duration::from_secs(
     105,
   ))));
-  app.lyrics.panel_open = false;
+  app.settings.side_panel = riff_app::ui::SidePanel::Closed;
   app.playbar_motion = Default::default();
   app
 }

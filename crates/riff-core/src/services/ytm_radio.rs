@@ -39,6 +39,16 @@ pub fn next_initial_body(video_id: &str) -> Value {
   })
 }
 
+/// First call of the radio of a list, such as the `RDEM…` one of an artist.
+#[must_use]
+pub fn next_list_body(playlist_id: &str) -> Value {
+  json!({
+    "context": client_context(),
+    "playlistId": playlist_id,
+    "isAudioOnly": true
+  })
+}
+
 /// Following pages of a radio.
 #[must_use]
 pub fn next_continuation_body(token: &str) -> Value {

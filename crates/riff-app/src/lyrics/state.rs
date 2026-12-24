@@ -5,6 +5,7 @@ use super::model::{Lyrics, WordState};
 use super::scroll::ScrollAnimation;
 use super::tvk::LineTransition;
 use crate::theme::{fonts, tokens};
+use crate::ui::SidePanel;
 use crate::user_data::Track;
 use crate::visuals::settings::WordStyle;
 use iced::Font;
@@ -331,9 +332,9 @@ pub struct LyricsState {
   pub loading: bool,
   /// The current track when the request was sent: a late response is ignored.
   pub token: u64,
-  pub panel_open: bool,
-  /// The panel opened over the page of a narrow window: not saved, forgotten when the window widens.
-  pub panel_over: bool,
+  /// The column opened over the page of a narrow window: not saved, forgotten when the window widens. The docked
+  /// column is `NativeSettings::side_panel`.
+  pub side_over: SidePanel,
   /// `state.lyricsMode === 'word'`.
   pub word_mode: bool,
   pub tvk_open: bool,
@@ -383,8 +384,7 @@ impl Default for LyricsState {
       lyrics: None,
       loading: false,
       token: 0,
-      panel_open: true,
-      panel_over: false,
+      side_over: SidePanel::Closed,
       word_mode: true,
       tvk_open: false,
       tvk_panel: false,

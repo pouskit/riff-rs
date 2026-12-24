@@ -30,8 +30,6 @@ pub const DOWNLOAD: &str = "\u{f009}";
 pub const SHARE: &str = "\u{f00a}";
 /// Playbar button (`btn-toggle-queue-panel`).
 pub const QUEUE_LIST: &str = "\u{f00b}";
-/// "Queue" entry of the sidebar (`nav-queue`).
-pub const NAV_QUEUE: &str = "\u{f00c}";
 pub const MUSIC_NOTE: &str = "\u{f00d}";
 /// Mini-lyrics of the title bar (`btn-mini-lyrics`), same drawing at 14 px.
 pub const MINI_LYRICS: &str = "\u{f00e}";
@@ -134,7 +132,6 @@ pub const PL_DELETE: &str = "\u{f076}";
 /// Back button arrow of the artist page (`#btn-back-artist`, `index.html:793`).
 pub const ARTIST_BACK: &str = "\u{f090}";
 /// Four squares of the "Albums" tab of the artist page (`index.html:831`).
-pub const ARTIST_TAB_ALBUMS: &str = "\u{f091}";
 /// Track context menu entries (`app.js:10710-10850`), 20 px SVGs (`.riff-ctx-item svg`, `styles.css:10058-10064`).
 pub const CTX_FAV: &str = "\u{f0c0}";
 pub const CTX_FAV_FILLED: &str = "\u{f0c1}";
@@ -206,7 +203,6 @@ const SPECS: &[Spec] = &[
   spec!(DOWNLOAD, "download", 18.0),
   spec!(SHARE, "share", 17.0),
   spec!(QUEUE_LIST, "queue-panel", 18.0),
-  spec!(NAV_QUEUE, "nav-queue", 20.0),
   spec!(MUSIC_NOTE, "lyrics-panel", 18.0),
   spec!(MINI_LYRICS, "win-mini-lyrics", 14.0),
   spec!(TUNE, "audio", 18.0),
@@ -275,7 +271,6 @@ const SPECS: &[Spec] = &[
   spec!(PL_EXPORT, "pl-export", 18.0),
   spec!(PL_DELETE, "pl-delete", 18.0),
   spec!(ARTIST_BACK, "artist-back", 18.0),
-  spec!(ARTIST_TAB_ALBUMS, "artist-tab-albums", 20.0),
   spec!(CTX_FAV, "ctx-fav", 20.0),
   spec!(CTX_FAV_FILLED, "ctx-fav-filled", 20.0),
   spec!(CTX_PLAYLIST, "ctx-playlist", 20.0),
