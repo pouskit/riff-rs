@@ -224,7 +224,7 @@ pub mod playbar {
 /// Right panel `#right-panel`, measured in `ui-reference/layout.json` (keys `right-panel*`),
 /// `tokens.json` and `styles.css:2137-2545`, `10761-10766`, `11704-11736`.
 pub mod right_panel {
-  use super::{css, playbar, shell};
+  use super::{css, playbar, shell, sidebar};
 
   /// Default `--right-panel-width`, in CSS px (`styles.css:2139`, `app.js:14413`).
   pub const DEFAULT_WIDTH: f32 = 340.0;
@@ -232,8 +232,9 @@ pub mod right_panel {
   pub const DOCK_MIN_WINDOW: f32 = 1200.0;
   /// Least opacity of the panel background over the page, in immersive mode: its text would show through.
   pub const OVER_PAGE_ALPHA: f32 = 0.92;
-  /// Least height left to the lyrics before the cover shrinks, and least side worth a cover, on a low window.
-  const LYRICS_MIN_HEIGHT: f32 = 96.0;
+  /// Least height left to the content ("Next up" rows or lyrics) before the cover shrinks, and least side worth a
+  /// cover, on a low window.
+  const CONTENT_MIN_HEIGHT: f32 = css(200.0);
   const COVER_MIN_SIDE: f32 = 96.0;
   /// `border-radius: 24px` (`styles.css:10762`).
   pub const RADIUS: f32 = css(24.0);
@@ -254,16 +255,11 @@ pub mod right_panel {
   /// `updateLyricsPadding` (`app.js:5534`).
   pub const LYRICS_PADDING_X: f32 = css(8.0);
 
-  /// Title and artist with lyrics: 16 px and 12 px through `--font-scale` (`styles.css:2350-2368`).
+  /// Title and artist: 16 px and 12 px through `--font-scale` (`styles.css:2350-2368`).
   pub const TITLE_TEXT: f32 = css(16.0 * playbar::FONT_SCALE);
   pub const ARTIST_TEXT: f32 = css(12.0 * playbar::FONT_SCALE);
-  /// Title and artist without lyrics: 20 px (weight 700) and 14.5 px (`styles.css:11729-11736`).
-  pub const TITLE_TEXT_EMPTY: f32 = css(20.0 * playbar::FONT_SCALE);
-  pub const ARTIST_TEXT_EMPTY: f32 = css(14.5 * playbar::FONT_SCALE);
-  /// Measured `line-height: normal`: 29.63 / 23.75 for the title at 700, 22.22 / 17.22 for
-  /// artist at 500 (`layout.json`, `right-panel-title`, `right-panel-artist`). The title at 500
-  /// follows the artist ratio, same weight (derived).
-  pub const TITLE_LINE_BOLD: f32 = 29.63 / 23.75;
+  /// Measured `line-height: normal`: 22.22 / 17.22 for the artist at 500 (`layout.json`, `right-panel-artist`). The
+  /// title at 500 follows the artist ratio, same weight (derived).
   pub const TEXT_LINE: f32 = 22.22 / 17.2188;
 
   /// `.right-panel-header` : `top/left/right: 12px` ; `.right-panel-header-actions` :
@@ -288,44 +284,32 @@ pub mod right_panel {
   pub const CONTROLS_AFTER_MOVE: std::time::Duration = std::time::Duration::from_millis(1800);
   pub const CONTROLS_AFTER_LEAVE: std::time::Duration = std::time::Duration::from_millis(350);
 
-  /// Cover side, in screen pixels: `clamp(240px, width - 36px, 320px)`, or
-  /// `clamp(268px, width - 28px, 356px)` without lyrics (`styles.css:11717-11727`).
+  /// Cover side, in screen pixels: `clamp(240px, width - 36px, 320px)` (`styles.css:11717-11727`).
   #[must_use]
-  pub fn cover_side(width_css: f32, empty: bool) -> f32 {
-    let (min, max, inset) = if empty {
-      (268.0, 356.0, 28.0)
-    } else {
-      (240.0, 320.0, 36.0)
-    };
-    css((width_css - inset).clamp(min, max))
+  pub fn cover_side(width_css: f32) -> f32 {
+    css((width_css - 36.0).clamp(240.0, 320.0))
   }
 
   /// Cover box height: cover, title, artist and their gaps.
   #[must_use]
-  pub fn artwork_height(width_css: f32, empty: bool) -> f32 {
-    let (title, artist) = if empty {
-      (
-        TITLE_TEXT_EMPTY * TITLE_LINE_BOLD,
-        ARTIST_TEXT_EMPTY * TEXT_LINE,
-      )
-    } else {
-      (TITLE_TEXT * TEXT_LINE, ARTIST_TEXT * TEXT_LINE)
-    };
-    cover_side(width_css, empty) + ARTWORK_GAP + title + META_GAP + artist
+  pub fn artwork_height(width_css: f32) -> f32 {
+    cover_side(width_css)
+      + ARTWORK_GAP
+      + TITLE_TEXT * TEXT_LINE
+      + META_GAP
+      + ARTIST_TEXT * TEXT_LINE
   }
 
-  /// Cover side in a window `window` high: [`cover_side`], less when the title and, with lyrics, a few lines would not
-  /// fit under it. `None`: no room for a cover.
+  /// Cover side in a window `window` high: [`cover_side`], less when the title, the tabs and a few rows or lines
+  /// would not fit under it. `None`: no room for a cover.
   #[must_use]
-  pub fn fitted_cover_side(width_css: f32, empty: bool, window: f32) -> Option<f32> {
-    let side = cover_side(width_css, empty);
-    let lyrics = if empty { -GAP } else { LYRICS_MIN_HEIGHT };
-    let meta = artwork_height(width_css, empty) - side;
-    let room = window - chrome_height(width_css) + artwork_height(width_css, false) - meta - lyrics;
+  pub fn fitted_cover_side(width_css: f32, window: f32) -> Option<f32> {
+    let side = cover_side(width_css);
+    let room = window - (chrome_height(width_css) - side) - CONTENT_MIN_HEIGHT;
     (room >= COVER_MIN_SIDE).then(|| side.min(room))
   }
 
-  /// Fixed height around the lyrics area in the window: bars, margins, cover, title.
+  /// Fixed height around the content (lyrics or "Next up") in the window: bars, margins, cover, title, tabs.
   #[must_use]
   pub fn chrome_height(width_css: f32) -> f32 {
     shell::TITLEBAR_HEIGHT
@@ -334,8 +318,9 @@ pub mod right_panel {
       + MARGIN_BOTTOM
       + PADDING_TOP
       + PADDING_BOTTOM
-      + GAP
-      + artwork_height(width_css, false)
+      + 2.0 * GAP
+      + artwork_height(width_css)
+      + sidebar::TAB_HEIGHT
   }
 }
 
@@ -1301,13 +1286,12 @@ pub mod queue {
   pub const ROW_PADDING_Y: f32 = css(4.0);
   pub const ROW_PADDING_X: f32 = css(10.0);
   pub const ROW_RADIUS: f32 = css(12.0);
-  /// `:hover`: `on-surface` at 7 %; `.playing`: `primary` at 14 % (`styles.css:10968-10969`).
+  /// `:hover`: `on-surface` at 7 % (`styles.css:10968`).
   pub const ROW_HOVER_SHARE: f32 = 0.07;
-  pub const ROW_PLAYING_SHARE: f32 = 0.14;
   /// `.np-queue-art`: 44 px, `border-radius: 10px` (`styles.css:10971`). Deliberate deviation from Riff (requested by Hugo): 34 px, 8 px.
   pub const ART: f32 = css(34.0);
   pub const ART_RADIUS: f32 = css(8.0);
-  /// `.np-queue-info`: `gap: 2px`; title `13.5px x --font-scale` 500 (600 while playing), artist `12px x --font-scale`
+  /// `.np-queue-info`: `gap: 2px`; title `13.5px x --font-scale` 500, artist `12px x --font-scale`
   /// (`styles.css:10973-10975`). Line heights derived from 11b (row height 60 CSS px). Deliberate deviation from Riff (requested
   /// by Hugo): 12.5 px and 11 px.
   pub const INFO_GAP: f32 = css(2.0);
@@ -1315,7 +1299,15 @@ pub mod queue {
   pub const ARTIST_TEXT: f32 = css(11.0 * FONT_SCALE);
   pub const TEXT_LINE: f32 = 1.3;
   /// Width of the text block: panel minus `.np-queue-body` (2 x 12), `.np-queue-row` (2 x 10), cover and `gap`.
-  pub const INFO_WIDTH: f32 = css(368.0 - 24.0 - 20.0 - 34.0 - 10.0);
+  /// Height of a "Next up" row: the two lines, their gap and the padding.
+  pub const ROW_HEIGHT: f32 =
+    (TITLE_TEXT + ARTIST_TEXT) * TEXT_LINE + INFO_GAP + 2.0 * ROW_PADDING_Y;
+  /// Removal button of the hovered row, and mark of an addition by hand.
+  pub const ACTION: f32 = css(28.0);
+  pub const ACTION_ICON: f32 = 14.0;
+  pub const MARK_ICON: f32 = 14.0;
+  /// "Next up" and "Clear" above the rows.
+  pub const LIST_HEAD_HEIGHT: f32 = css(40.0);
 
   /// `.np-queue-empty` : `padding: 36px 16px; font-size: 13px x --font-scale; color: outline` (`styles.css:10976`).
   pub const EMPTY_PADDING_Y: f32 = css(36.0);

@@ -1940,10 +1940,10 @@ fn queue_filled(app: &mut App) {
   app.player.queue = history_tracks()[..13].to_vec();
 }
 
-/// Profile of capture 11b: Daft Punk page, first track playing, panel open on "Queue".
-fn queue_panel_capture(app: &mut App) {
+/// "Next up" in the column, on the Daft Punk page, first track playing.
+fn next_up_capture(app: &mut App) {
   artist_capture(app);
-  app.settings.side_panel = riff_app::ui::SidePanel::Closed;
+  app.settings.side_panel = riff_app::ui::SidePanel::Next;
   let queue = artist_tracks(8);
   app.player.current = Some(queue[0].clone());
   app.player.queue = queue;
@@ -1954,8 +1954,6 @@ fn queue_panel_capture(app: &mut App) {
     is_playing: true,
     ..Playback::default()
   };
-  app.ui.queue_panel.open = true;
-  app.ui.queue_panel.tab = riff_app::ui::QueueTab::Queue;
 }
 
 fn scenes() -> Vec<Scene> {
@@ -2025,8 +2023,8 @@ fn scenes() -> Vec<Scene> {
     ("07-playlist-detail", playlist_capture),
     // Anchor 11: queue scenes, view and panel (11*) to insert right below this line.
     ("11a-queue", queue_capture),
-    // Floating panel open on the Daft Punk page (capture 11b).
-    ("11b-queue-panel", queue_panel_capture),
+    // The column on "Next up" (the floating queue panel of capture 11b is gone).
+    ("11b-next-up", next_up_capture),
     // Queue of 13 tracks, nothing playing. Not captured by `ui-reference`.
     ("11c-queue-list", queue_filled),
     // Hover on the third line: hover background and remove button. Not captured.
@@ -2046,28 +2044,11 @@ fn scenes() -> Vec<Scene> {
         ..Playback::default()
       };
     }),
-    // Panel open, nothing playing: "Nothing is playing". Not captured.
-    ("11f-panel-no-playback", |app| {
-      queue_capture(app);
-      app.ui.queue_panel.open = true;
-    }),
-    // Last track of the queue playing: "Nothing queued next". Not captured.
-    ("11g-panel-end-of-queue", |app| {
-      queue_panel_capture(app);
+    // Last track of the queue playing: "Nothing queued next".
+    ("11g-next-up-end", |app| {
+      next_up_capture(app);
       app.player.index = Some(7);
       app.player.current = Some(app.player.queue[7].clone());
-    }),
-    // "Recently played" tab with the history. Not captured (`ui-reference`, section "Not captured").
-    ("11h-panel-recently-played", |app| {
-      queue_panel_capture(app);
-      app.data.history = history_tracks();
-      app.ui.queue_panel.tab = riff_app::ui::QueueTab::Recent;
-    }),
-    // "Recently played" tab without history: "Nothing played yet". Not captured.
-    ("11i-panel-recently-empty", |app| {
-      queue_panel_capture(app);
-      app.data.history.clear();
-      app.ui.queue_panel.tab = riff_app::ui::QueueTab::Recent;
     }),
     // Anchor 08: album scenes (08*) to insert right below this line.
     // Capture `08-album`: Random Access Memories, 13 tracks, save button hidden (`riff_show_albums` at 0).
@@ -3124,36 +3105,6 @@ fn motion_scenes() -> Vec<MotionScene> {
         app
           .overlay_motion
           .close_menu(t0 + Duration::from_millis(MENU_CLOSE_MS));
-      },
-    },
-    // Anchor 46: queue panel, opening (scenes 46*, motion capture 06-queue).
-    // 06-queue: `.open` set at +111.8 ms of the trigger clock (`samples.json`: `opacity` leaves 0 at 278 for a `mark`
-    // at 166.2; fit on 220 ms `ease` and 260 ms `(0.2,0,0,1)`). The images carry a lag of 29 ms (left edge of the panel on `f002` at 180 ms: 3 px gap at rest, i.e. s = 0.74 so 90 ms of
-    // transition; rendered at 82 ms start): start set at 111.8 - 29.8 = 82 ms.
-    MotionScene {
-      name: "46a-queue",
-      reference: Some("06-queue"),
-      times_ms: &[32, 180, 306, 411, 511],
-      setup: |app, t0| {
-        queue_panel_capture(app);
-        // The Riff capture keeps the lyrics panel open behind (visible through the fade).
-        app.settings.side_panel = riff_app::ui::SidePanel::Lyrics;
-        app
-          .ui
-          .queue_panel
-          .motion
-          .set_open(false, true, t0 + Duration::from_millis(PANEL_START_MS));
-      },
-    },
-    // Closing without Riff capture: same durations and curves in reverse (`styles.css:10927`, `10934`), start at t0.
-    MotionScene {
-      name: "46b-queue-close-default",
-      reference: None,
-      times_ms: &[0, 50, 100, 150, 220, 255, 270],
-      setup: |app, t0| {
-        queue_panel_capture(app);
-        app.ui.queue_panel.open = false;
-        app.ui.queue_panel.motion.set_open(true, false, t0);
       },
     },
     // Anchor 47: view transition (scenes 47*, motion capture 07-change-view).
@@ -4788,8 +4739,6 @@ const TVK_ENTER_MS: u64 = 154;
 const TVK_EXIT_MS: u64 = 2426;
 /// Start of `m3ContainerOpen` in 07-change-view: see the comment of scene 47a.
 const VIEW_START_MS: u64 = 67;
-/// Start of the queue panel transition, ms after the bench trigger (scene 46a, realigned on `f002`).
-const PANEL_START_MS: u64 = 82;
 
 /// 10-playback-pause: start of the two button transitions on the frame axis (see the comments of the scenes 50).
 const PLAY_CLICK_EARLY: Duration = Duration::from_millis(17);

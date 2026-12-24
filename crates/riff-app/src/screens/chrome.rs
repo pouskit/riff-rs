@@ -3,7 +3,7 @@
 use super::Screen;
 use super::common::{cover, placeholder_style, plain_column, playlist_cover_url};
 pub use super::jam_panel::jam_panel;
-pub use super::queue_panel::{queue_panel, queue_panel_cover_urls, queue_panel_empty};
+pub use super::queue_panel::next_up_cover_urls;
 use crate::app::{App, Message};
 use crate::images::{ImageKey, SIZE_ROW};
 use crate::library::{SIDEBAR_COLLAPSED_WIDTH, format_duration};

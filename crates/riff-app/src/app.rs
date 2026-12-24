@@ -422,6 +422,8 @@ pub enum Effect {
   LyricsScroll(f32),
   /// Scrolls the sidebar library feed back to the top (tab change).
   SidebarFeedTop,
+  /// The track changed: "Next up" goes back to its top.
+  NextUpTop,
   /// The search results scroll back to the top.
   SearchTop,
   OpenMini(MiniWindow),
@@ -689,8 +691,12 @@ impl App {
     let queue_before =
       watch_queue.then(|| self.queue_seen.unwrap_or_else(|| self.queue_signature()));
     let resume_watch = Self::may_change_queue(&message).then(|| crate::resume::Watch::of(&message));
+    let track_before = self.player.track_gen;
     let effects = self.dispatch(message);
     let mut effects = self.jam_after_update(effects);
+    if self.player.track_gen != track_before {
+      effects.extend(self.next_up_moved());
+    }
     if let Some(watch) = resume_watch {
       let saves = self.resume_after(watch, &effects);
       effects.extend(saves);
@@ -712,6 +718,19 @@ impl App {
     self.track_mesh();
     self.close_expanded_without_track();
     self.suspend_writes(effects)
+  }
+
+  /// A new track: "Next up" is read from its top again, unless one of its rows is being dragged.
+  fn next_up_moved(&mut self) -> Option<Effect> {
+    if let Some(press) = self.ui.press.filter(|press| press.list == ListId::Queue) {
+      // The pressed row may just have left "Next up": releasing it would move the track now playing.
+      if self.player.index.is_some_and(|index| press.from <= index) {
+        self.ui.press = None;
+      }
+      return None;
+    }
+    self.ui.lists.remove(&ListId::Queue);
+    (self.side_shown() == SidePanel::Next || self.expanded_shown()).then_some(Effect::NextUpTop)
   }
 
   /// After a move or a resize, see [`WindowTracker::maximized_query`].
@@ -1706,7 +1725,7 @@ impl App {
     // Bounded interface covers come before the cards of the screen: a long grid must not push them out of the cache budget.
     let mut feed = Vec::new();
     screen_chrome::feed_cover_urls(self, &mut feed);
-    screen_chrome::queue_panel_cover_urls(self, &mut feed);
+    screen_chrome::next_up_cover_urls(self, &mut feed);
     feed
       .into_iter()
       .for_each(|url| add(Some(url), images::SIZE_ROW));
@@ -1929,9 +1948,6 @@ impl App {
     }
     if self.tvk_shown() {
       layers = layers.push(lyrics_screen::tvk(self));
-    }
-    if let Some(queue) = screen_chrome::queue_panel(self) {
-      layers = layers.push(queue);
     }
     if let Some(jam) = screen_chrome::jam_panel(self) {
       layers = layers.push(jam);
@@ -3887,6 +3903,13 @@ fn run(effect: Effect, backend: &Arc<Backend>) -> Task<Message> {
       scrollable::AbsoluteOffset {
         x: None,
         y: Some(y),
+      },
+    ),
+    Effect::NextUpTop => iced::widget::operation::scroll_to(
+      ListId::Queue.scroll_id(),
+      scrollable::AbsoluteOffset {
+        x: None,
+        y: Some(0.0),
       },
     ),
     Effect::SearchTop => iced::widget::operation::scroll_to(

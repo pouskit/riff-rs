@@ -588,12 +588,12 @@ fn choose_version() {
   assert!(d.app.ui.modal.is_none(), "Escape closes the window");
 }
 
-/// Titles of "Next up" in the panel, top to bottom.
+/// Titles of "Next up", top to bottom.
 fn next_up(d: &Driver) -> Vec<String> {
-  let upcoming = d.app.queue_panel_upcoming();
+  let upcoming = d.app.player.up_next();
   upcoming
     .iter()
-    .map(|(_, track)| track.title_text().to_string())
+    .map(|track| track.title_text().to_string())
     .collect()
 }
 
@@ -628,8 +628,8 @@ fn queue_order() {
   let track = Box::new(d.app.data.favorites[20].clone());
   d.send(Message::Ui(UiMessage::Track(track, TrackCommand::PlayNext)));
   assert_eq!(next_up(&d)[0], added);
-  // Closed, the panel does not repeat the titles of the page.
-  d.click_id("queue-close");
+  // Closed, the column does not repeat the titles of the page.
+  d.click_id("side-close");
   d.advance(SETTLE);
   let playing = d.app.player.current.as_ref().and_then(|t| t.id.clone());
   let row = d.app.data.favorites[1..3]
@@ -1530,7 +1530,7 @@ fn french() {
   f.check("player");
   f.driver.escape();
   f.driver.advance(SETTLE);
-  for (button, close) in [("bar-lyrics", "lyrics-close"), ("bar-queue", "queue-close")] {
+  for (button, close) in [("bar-queue", "side-close"), ("bar-lyrics", "side-close")] {
     f.driver.click_id(button);
     f.driver.advance(SETTLE);
     f.check(button);
@@ -1976,7 +1976,7 @@ fn small_screens() {
   // Under 1200 px the lyrics panel is closed; its button opens it over the page.
   d.resize(SMALL_SIZES[2]);
   d.advance(SETTLE);
-  assert!(!d.app.panel_shown() && d.app.settings.side_panel == SidePanel::Lyrics);
+  assert!(!d.app.panel_shown() && d.app.settings.side_panel == riff_app::ui::SidePanel::Lyrics);
   d.click_id("bar-lyrics");
   d.advance(SETTLE);
   assert!(d.app.panel_shown());
@@ -1984,5 +1984,5 @@ fn small_screens() {
   d.app.lyrics.lyrics = None;
   d.snap_crop("panel-over-no-lyrics", Rectangle::with_size(SMALL_SIZES[2]));
   d.escape();
-  assert!(!d.app.panel_shown() && d.app.settings.side_panel == SidePanel::Lyrics);
+  assert!(!d.app.panel_shown() && d.app.settings.side_panel == riff_app::ui::SidePanel::Lyrics);
 }

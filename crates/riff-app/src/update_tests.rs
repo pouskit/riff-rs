@@ -12,7 +12,7 @@ use crate::screens::Screen;
 use crate::settings::NativeSettings;
 use crate::stream::ResolveError;
 use crate::ui::{
-  ArtistHit, ListCommand, ListId, ListRef, Modal, PlayerMessage, QueueTab, ReplyTag, SearchFilter,
+  ArtistHit, ListCommand, ListId, ListRef, Modal, PlayerMessage, ReplyTag, SearchFilter,
   SearchNext, SidePanel, SidebarTab, TrackCommand, UiMessage, VersionList,
 };
 use crate::user_data::{
@@ -4941,52 +4941,19 @@ fn the_wave_phase_freezes_in_pause_and_resumes_from_the_same_phase() {
 }
 
 #[test]
-fn the_tabs_switch_and_keep_their_choice_when_the_panel_is_reopened() {
-  let mut app = app();
-  ui(&mut app, UiMessage::ToggleQueuePanel);
-  assert!(ui(&mut app, UiMessage::QueuePanelTab(QueueTab::Recent)).is_empty());
-  assert_eq!(app.ui.queue_panel.tab, QueueTab::Recent);
-  ui(&mut app, UiMessage::ToggleQueuePanel);
-  ui(&mut app, UiMessage::ToggleQueuePanel);
-  assert_eq!(
-    app.ui.queue_panel.tab,
-    QueueTab::Recent,
-    "like Riff's `tab`"
-  );
-}
-
-#[test]
-fn the_upcoming_titles_start_after_the_current_one_and_stop_at_fifty() {
+fn next_up_is_the_whole_rest_of_the_queue() {
   let app = with_queue(80, 10);
-  let upcoming = app.queue_panel_upcoming();
-  assert_eq!(upcoming.len(), 50);
-  assert_eq!(upcoming[0].0, 11);
-  assert_eq!(upcoming[49].0, 60);
-  assert_eq!(upcoming[0].1.id.as_deref(), Some("t11"));
-  let app = with_queue(80, 70);
-  assert_eq!(app.queue_panel_upcoming().len(), 9);
-  let app = with_queue(3, 2);
-  assert!(app.queue_panel_upcoming().is_empty());
-}
-
-#[test]
-fn the_recent_titles_stop_at_forty() {
-  let mut app = app_with(UserData {
-    history: numbered(100),
-    ..UserData::default()
-  });
-  assert_eq!(app.queue_panel_recent().len(), 40);
-  assert_eq!(app.queue_panel_recent()[39].id.as_deref(), Some("t39"));
-  app.data.history.truncate(7);
-  assert_eq!(app.queue_panel_recent().len(), 7);
+  let upcoming = app.player.up_next();
+  assert_eq!(upcoming.len(), 69);
+  assert_eq!(upcoming[0].id.as_deref(), Some("t11"));
+  assert!(with_queue(3, 2).player.up_next().is_empty());
 }
 
 #[test]
 fn a_click_on_an_upcoming_title_plays_that_index_of_the_queue() {
   let mut app = with_queue(10, 2);
-  let (index, _) = app.queue_panel_upcoming()[3];
-  assert_eq!(index, 6);
-  let effects = ui(&mut app, UiMessage::QueuePanelPlay(index));
+  ui(&mut app, UiMessage::RowPressed(ListId::Queue, 6));
+  let effects = ui(&mut app, UiMessage::RowReleased);
   assert_eq!(current_id(&app), "t6");
   assert_eq!(app.player.index, Some(6));
   assert_eq!(app.player.queue.len(), 10, "the queue stays the same");
@@ -4994,74 +4961,77 @@ fn a_click_on_an_upcoming_title_plays_that_index_of_the_queue() {
 }
 
 #[test]
-fn a_click_on_a_recent_title_plays_it_alone_and_starts_its_radio() {
-  let mut app = app_with(UserData {
-    history: numbered(100),
-    favorites: numbered(3),
-    autoplay: false,
-    ..UserData::default()
-  });
-  let effects = ui(&mut app, UiMessage::QueuePanelPlayRecent(5));
-  assert_eq!(current_id(&app), "t5");
-  assert_eq!(
-    app.player.queue.len(),
-    1,
-    "the sound alone: its radio follows"
-  );
-  assert!(app.player.radio_seed.is_some());
-  assert_eq!(app.player.index, Some(0));
-  assert!(resolved(&effects).is_some());
-  assert!(app.player.radio && !app.player.my_wave);
-}
-
-#[test]
-fn a_click_outside_the_lists_does_nothing() {
+fn a_row_outside_the_queue_does_nothing() {
   let mut app = app();
-  assert!(ui(&mut app, UiMessage::QueuePanelPlay(9)).is_empty());
-  assert!(ui(&mut app, UiMessage::QueuePanelPlayRecent(9)).is_empty());
+  assert!(ui(&mut app, UiMessage::RowActivated(ListId::Queue, 9)).is_empty());
   assert!(app.player.current.is_none());
 }
 
 #[test]
-fn the_queue_panel_stays_open_after_a_click_and_escape_does_not_close_it() {
-  let mut app = with_queue(10, 0);
-  ui(&mut app, UiMessage::ToggleQueuePanel);
-  ui(&mut app, UiMessage::QueuePanelPlay(4));
-  app.update(Message::Escape);
-  assert!(
-    app.ui.queue_panel.open,
-    "Riff has neither Escape nor outside click"
-  );
+fn dragging_the_third_upcoming_title_onto_the_first_moves_it_there() {
+  let mut app = with_queue(6, 0);
+  drag(&mut app, ListId::Queue, 3, 1);
+  assert_eq!(next_up(&app), ["t3", "t1", "t2", "t4", "t5"]);
+  assert_eq!(current_id(&app), "t0");
 }
 
 #[test]
-fn the_letter_shortcuts_still_work_with_the_queue_panel_open() {
-  let mut app = app();
-  ui(&mut app, UiMessage::ToggleQueuePanel);
-  assert!(app.ui.modal.is_none() && app.dialog.is_none());
-  let before = app.player.shuffle;
-  app.update(Message::Shortcut(Box::new(Message::Player(
-    PlayerMessage::ToggleShuffle,
-  ))));
-  assert_ne!(app.player.shuffle, before);
+fn removing_an_upcoming_title_keeps_the_current_one() {
+  let mut app = with_queue(5, 0);
+  let remove = TrackCommand::RemoveFromQueue(2);
+  ui(&mut app, UiMessage::RowCommand(ListId::Queue, 2, remove));
+  assert_eq!(next_up(&app), ["t1", "t3", "t4"]);
+  assert_eq!(current_id(&app), "t0");
 }
 
 #[test]
-fn the_empty_panel_uses_the_texts_of_riff() {
-  let app = app();
-  assert_eq!(
-    crate::screens::chrome::queue_panel_empty(&app, QueueTab::Queue),
-    "Nothing is playing"
+fn clear_empties_next_up_and_keeps_the_column() {
+  let mut app = with_queue(5, 1);
+  side(&mut app, SidePanel::Next);
+  ui(&mut app, UiMessage::ClearQueue);
+  assert!(app.player.up_next().is_empty());
+  assert_eq!(current_id(&app), "t1");
+  assert_eq!(app.side_shown(), SidePanel::Next);
+}
+
+/// "Next up" scrolled down in the column.
+fn scrolled_next_up() -> App {
+  let mut app = with_queue(50, 0);
+  side(&mut app, SidePanel::Next);
+  ui(
+    &mut app,
+    UiMessage::ListScrolled(ListId::Queue, 500.0, 300.0),
   );
-  assert_eq!(
-    crate::screens::chrome::queue_panel_empty(&app, QueueTab::Recent),
-    "Nothing played yet"
-  );
-  let playing = with_queue(3, 2);
-  assert_eq!(
-    crate::screens::chrome::queue_panel_empty(&playing, QueueTab::Queue),
-    "Nothing queued next"
-  );
+  app
+}
+
+#[test]
+fn a_new_track_sends_next_up_back_to_its_top() {
+  let mut app = scrolled_next_up();
+  let effects = player(&mut app, PlayerMessage::Next);
+  assert!(effects.contains(&Effect::NextUpTop));
+  assert_eq!(app.ui.list(ListId::Queue).offset, 0.0);
+  // Not shown: nothing to scroll.
+  side(&mut app, SidePanel::Lyrics);
+  assert!(!player(&mut app, PlayerMessage::Next).contains(&Effect::NextUpTop));
+}
+
+#[test]
+fn a_drag_keeps_the_place_of_next_up_and_drops_a_row_that_started_playing() {
+  let mut app = scrolled_next_up();
+  ui(&mut app, UiMessage::RowPressed(ListId::Queue, 3));
+  let effects = player(&mut app, PlayerMessage::Next);
+  assert!(!effects.contains(&Effect::NextUpTop));
+  assert_eq!(app.ui.list(ListId::Queue).offset, 500.0);
+  assert!(app.ui.press.is_some());
+  ui(&mut app, UiMessage::RowPressed(ListId::Queue, 2));
+  player(&mut app, PlayerMessage::Next);
+  assert!(app.ui.press.is_none(), "the pressed row is the one playing");
+  let before = next_up(&app);
+  ui(&mut app, UiMessage::RowEntered(ListId::Queue, 4));
+  ui(&mut app, UiMessage::RowReleased);
+  assert_eq!(next_up(&app), before);
+  assert_eq!(current_id(&app), "t2");
 }
 
 // Home Spotify import box
@@ -6108,7 +6078,7 @@ fn clicking_a_favorite_keeps_the_list_as_the_queue_without_radio() {
 }
 
 #[test]
-fn the_sidebar_and_recent_tracks_start_their_radio() {
+fn a_sidebar_track_starts_its_radio() {
   let mut app = app();
   let effects = ui(
     &mut app,
@@ -6116,14 +6086,6 @@ fn the_sidebar_and_recent_tracks_start_their_radio() {
   );
   assert!(app.player.radio_seed.is_some());
   assert_eq!(radio_request(&effects).expect("radio").0, "/api/radio");
-  radio_reply(&mut app, json!({}));
-  app.data.history = vec![youtube_track("dQw4w9WgXcQ")];
-  let effects = ui(&mut app, UiMessage::QueuePanelPlayRecent(0));
-  assert_eq!(ids(&app.player.queue), ["dQw4w9WgXcQ"]);
-  assert_eq!(
-    radio_request(&effects).expect("radio").1["videoId"],
-    "dQw4w9WgXcQ"
-  );
 }
 
 #[test]
@@ -7115,9 +7077,10 @@ fn step(app: &mut App) -> String {
 
 fn next_up(app: &App) -> Vec<String> {
   app
-    .queue_panel_upcoming()
+    .player
+    .up_next()
     .iter()
-    .map(|(_, track)| track.id.clone().unwrap())
+    .map(|track| track.id.clone().unwrap())
     .collect()
 }
 

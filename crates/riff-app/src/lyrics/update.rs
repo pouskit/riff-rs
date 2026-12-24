@@ -11,7 +11,7 @@ use super::tvk::{self, TvkMessage};
 use crate::app::{App, Effect};
 use crate::jam::protocol::Op;
 use crate::theme::tokens;
-use crate::ui::{ReplyTag, SidePanel};
+use crate::ui::{ListId, ReplyTag, SidePanel};
 use crate::user_data::is_youtube_id;
 use crate::visuals::settings::WordStyle;
 use crate::visuals::viz::{self, FREQ_BINS};
@@ -377,7 +377,10 @@ impl App {
     if view == SidePanel::Closed {
       return effects;
     }
-    if view == SidePanel::Lyrics {
+    if view == SidePanel::Next {
+      // Read from its top each time it opens.
+      self.ui.lists.remove(&ListId::Queue);
+    } else {
       self.relayout();
       effects.extend(self.snap_lyrics());
     }
@@ -528,7 +531,6 @@ impl App {
       || self.ui.row_fade.animating(self.now)
       || self.bars_animating()
       || self.overlay_motion.animating(self.now)
-      || self.ui.queue_panel.motion.running(self.now)
       || self.ui.expanded.running(self.now)
       || self.ui.jam_panel.motion.running(self.now)
       || self.audio_animating()

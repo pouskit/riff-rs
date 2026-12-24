@@ -1,26 +1,30 @@
-//! Jam panel: same card, same anchor and same motion as the queue panel (`queue_panel.rs`).
+//! Jam panel: a floating card anchored right, which fades and slides in ([`crate::motion::PanelMotion`]).
 //! The content follows the jam state (see `docs/specs/21-jam.md`, section 10.2). No text measurement outside
 //! `ellipsize` (bounded cache): long texts wrap through the widget's `wrapping`.
 
 use super::chrome::{tip, tips};
 use super::home::{Roles, blend, page_scroll_style};
 use super::library::outline_style;
-use super::queue_panel::{fade_roles, heading, layer, rule};
 use super::right_panel::ellipsize;
 use super::sidebar::{faded, rgb};
 use crate::app::{App, Message};
 use crate::jam::JamMessage;
 use crate::jam::state::{JamState, Phase};
+use crate::motion::ViewPose;
 use crate::theme::tokens::local as button_metrics;
 use crate::theme::tokens::queue as metrics;
 use crate::theme::{fonts, icons};
 use crate::ui_ids::named;
 use crate::widgets::focus::focusable;
 use crate::widgets::text_field::text_field;
+use crate::widgets::view_transition::view_transition;
 use iced::alignment::Vertical;
 use iced::widget::scrollable::{Direction, Scrollbar};
-use iced::widget::{Column, button, column, container, row, scrollable, space, text};
-use iced::{Background, Element, Fill, Padding, border};
+use iced::widget::text::LineHeight;
+use iced::widget::{
+  Column, Container, button, column, container, opaque, row, scrollable, space, text,
+};
+use iced::{Background, Color, Element, Fill, Padding, border};
 
 /// Field identifiers of the panel.
 pub const CODE_ID: &str = "jam-code";
@@ -296,6 +300,86 @@ pub fn jam_panel(app: &App) -> Option<Element<'_, Message>> {
   Some(layer(card, pose, panel.open))
 }
 
+/// `.np-queue-heading`: the first has 4 px top padding instead of 12.
+fn heading<'a>(app: &App, c: Roles, label: &str, first: bool) -> Element<'a, Message> {
+  container(
+    text(app.i18n.t(label))
+      .size(metrics::HEADING_TEXT)
+      .font(fonts::BOLD)
+      .line_height(LineHeight::Absolute(metrics::HEADING_LINE.into()))
+      .color(c.variant),
+  )
+  .padding(Padding {
+    top: if first {
+      metrics::HEADING_PADDING_TOP_FIRST
+    } else {
+      metrics::HEADING_PADDING_TOP
+    },
+    right: metrics::HEADING_PADDING_X,
+    bottom: metrics::HEADING_PADDING_BOTTOM,
+    left: metrics::HEADING_PADDING_X,
+  })
+  .width(Fill)
+  .into()
+}
+
+/// 1 px rule in `outline-variant` at 55 %.
+fn rule<'a>(color: Color) -> Element<'a, Message> {
+  container(space())
+    .width(Fill)
+    .height(1)
+    .style(move |_| container::Style::default().background(color))
+    .into()
+}
+
+/// Roles at opacity `alpha`: iced 0.14 has no group opacity, so each color carries the alpha of the panel fade.
+fn fade_roles(c: Roles, alpha: f32) -> Roles {
+  Roles {
+    on_surface: faded(c.on_surface, alpha),
+    variant: faded(c.variant, alpha),
+    outline: faded(c.outline, alpha),
+    container: faded(c.container, alpha),
+    high: faded(c.high, alpha),
+    highest: faded(c.highest, alpha),
+    primary: faded(c.primary, alpha),
+    on_primary: faded(c.on_primary, alpha),
+    primary_container: faded(c.primary_container, alpha),
+    on_primary_container: faded(c.on_primary_container, alpha),
+    page: faded(c.page, alpha),
+  }
+}
+
+/// Card anchored right: `transform: translateX(16px) scale(0.98)` around the panel center (`transform-origin` not set).
+fn layer<'a>(
+  card: Container<'a, Message>,
+  pose: Option<crate::motion::PanelPose>,
+  open: bool,
+) -> Element<'a, Message> {
+  let card = view_transition(
+    opaque(card),
+    pose.map(|pose| ViewPose {
+      opacity: pose.opacity,
+      offset_y: 0.0,
+      scale: pose.scale,
+    }),
+    None,
+  )
+  .centered()
+  .shift_x(pose.map_or(0.0, |pose| pose.offset_x))
+  .interactive(open);
+  container(card)
+    .width(Fill)
+    .height(Fill)
+    .align_right(Fill)
+    .padding(Padding {
+      top: metrics::PANEL_TOP,
+      right: metrics::PANEL_RIGHT,
+      bottom: metrics::PANEL_BOTTOM,
+      left: 0.0,
+    })
+    .into()
+}
+
 #[cfg(test)]
 mod tests {
   use super::*;
@@ -320,14 +404,13 @@ mod tests {
   }
 
   #[test]
-  fn opening_one_panel_closes_the_other() {
+  fn the_jam_panel_closes_nothing() {
     let mut app = app();
-    app.update(Message::Ui(crate::ui::UiMessage::ToggleQueuePanel));
-    assert!(app.ui.queue_panel.open);
+    app.player.current = Some(crate::user_data::Track::default());
+    app.settings.side_panel = crate::ui::SidePanel::Next;
     app.update(Message::Jam(JamMessage::TogglePanel));
-    assert!(app.ui.jam_panel.open && !app.ui.queue_panel.open);
-    app.update(Message::Ui(crate::ui::UiMessage::ToggleQueuePanel));
-    assert!(app.ui.queue_panel.open && !app.ui.jam_panel.open);
+    assert!(app.ui.jam_panel.open);
+    assert_eq!(app.side_shown(), crate::ui::SidePanel::Next);
   }
 
   #[test]

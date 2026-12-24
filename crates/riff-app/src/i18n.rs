@@ -733,6 +733,7 @@ pub const UI_KEYS: &[&str] = &[
   "End Jam",
   "Leave Jam",
   "Added by {name}",
+  "Added by you",
   "Play next",
   "{name} joined the Jam",
   "{name} left the Jam",

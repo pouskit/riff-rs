@@ -466,18 +466,6 @@ impl App {
     self.start_track_radio(full)
   }
 
-  /// `playTrack(tr, recent, recent.indexOf(tr))`: the displayed recents become the queue.
-  fn play_recent(&mut self, index: usize) -> Vec<Effect> {
-    let recent = self.queue_panel_recent().to_vec();
-    let Some(track) = recent.get(index).cloned() else {
-      return Vec::new();
-    };
-    if self.jam.is_some() {
-      return self.jam_play_now(vec![track]);
-    }
-    self.start_track_radio(track)
-  }
-
   fn radio_toast(&self, seed: &Track) -> Effect {
     toast_effect(
       &self
@@ -4062,30 +4050,6 @@ Platform: {}
           self.toggle_side(view)
         }
       }
-      UiMessage::QueuePanelPlay(index) => self.play_row(ListId::Queue, index),
-      UiMessage::ToggleQueuePanel => {
-        let was_open = self.ui.queue_panel.open;
-        self.ui.queue_panel.open = !was_open;
-        if self.view_motion.enabled {
-          self
-            .ui
-            .queue_panel
-            .motion
-            .set_open(was_open, !was_open, self.now);
-        }
-        if !was_open && self.ui.jam_panel.open {
-          self.ui.jam_panel.open = false;
-          if self.view_motion.enabled {
-            self.ui.jam_panel.motion.set_open(true, false, self.now);
-          }
-        }
-        Vec::new()
-      }
-      UiMessage::QueuePanelTab(tab) => {
-        self.ui.queue_panel.tab = tab;
-        Vec::new()
-      }
-      UiMessage::QueuePanelPlayRecent(index) => self.play_recent(index),
       UiMessage::SidebarMenu(id, position) => {
         let item = |label: &str, message: UiMessage| {
           MenuItem::new(self.i18n.t(label), crate::app::Message::Ui(message))

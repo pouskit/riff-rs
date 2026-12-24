@@ -1,118 +1,75 @@
-//! Floating "Now playing and queue" panel `#np-queue-panel` of Riff 44.1.1 (`app.js:26978-27144`,
-//! `styles.css:10908-10976`, `11380-11445`): two tabs (Queue / Recently played), close button,
-//! then the tracks. Anchored right, 368 CSS px. See [`crate::theme::tokens::queue`].
-//!
-//! Opening and closing: fade and 16 px slide (`styles.css:10927-10940`) by [`crate::motion::PanelMotion`]. The fade is
-//! approximated by the alpha of each color (no group opacity in iced). Not carried over: the `artistPaneSlideIn` animation on
-//! tab change and the background blur (no blur in iced).
+//! "Next up": the rest of the queue, in the right column ([`super::right_panel`]) and in the expanded player. Compact
+//! rows, virtualized: a click plays, a drag reorders, the cross of the hovered row removes. The rows are those of
+//! [`ListId::Queue`]: they send the messages of the track lists, with the index in the queue. See
+//! [`crate::theme::tokens::queue`].
 
 use super::chrome::{tip, tips};
-use super::home::{Roles, blend, page_scroll_style};
+use super::home::{Roles, page_scroll_style, row_icon_pill};
 use super::right_panel::ellipsize;
-use super::sidebar::{faded, rgb};
-use crate::app::{App, Message};
+use super::sidebar::faded;
+use crate::app::{App, DEFAULT_WINDOW, Message};
 use crate::images::{ImageKey, SIZE_ROW};
-use crate::motion::ViewPose;
 use crate::theme::fonts;
 use crate::theme::icons;
 use crate::theme::tokens::queue as metrics;
 use crate::theme::tokens::sidebar as tabs;
-use crate::ui::{QueueTab, UiMessage};
-use crate::ui_ids::named;
+use crate::ui::{ListId, SidePanel, TrackCommand, UiMessage};
+use crate::ui_ids::{named, named_key};
 use crate::user_data::Track;
-use crate::widgets::button::outlined;
+use crate::widgets::button::text_button;
 use crate::widgets::focus::focusable;
-use crate::widgets::view_transition::view_transition;
+use crate::widgets::list::VirtualList;
 use iced::alignment::{Horizontal, Vertical};
 use iced::widget::scrollable::{Direction, Scrollbar};
 use iced::widget::text::{LineHeight, Wrapping};
 use iced::widget::{
-  Column, Container, Row, button, column, container, image, opaque, row, scrollable, space, stack,
+  Row, button, column, container, image, mouse_area, responsive, row, scrollable, space, stack,
   text,
 };
-use iced::{Background, Color, ContentFit, Element, Fill, Font, Padding, border};
+use iced::{Background, Border, ContentFit, Element, Fill, Padding, border, mouse};
+
+const LIST: ListId = ListId::Queue;
 
 fn ui(message: UiMessage) -> Message {
   Message::Ui(message)
 }
 
-/// Text of an untitled panel to show (`render` of `initQueuePanel`).
-#[must_use]
-pub fn queue_panel_empty(app: &App, tab: QueueTab) -> String {
-  app.i18n.t(match tab {
-    QueueTab::Recent => "Nothing played yet",
-    QueueTab::Queue if app.player.current.is_none() => "Nothing is playing",
-    QueueTab::Queue => "Nothing queued next",
-  })
+/// Rows marked "Added by you", from the top of "Next up". In a jam the second line says who added each track.
+fn marked_by_hand(app: &App) -> usize {
+  if app.jam.is_some() {
+    0
+  } else {
+    app.player.pending_manual()
+  }
 }
 
-/// Covers of the "Now playing and queue" panel and of the expanded player, only when one of them is shown.
-pub fn queue_panel_cover_urls(app: &App, out: &mut Vec<String>) {
-  if !app.ui.queue_panel.open && !app.expanded_shown() {
+/// The virtual window of "Next up" for a list `height` tall. The offset is kept inside the content: the queue may
+/// have shrunk under a list that no longer scrolls, and so reports nothing.
+fn next_up_window(app: &App, height: f32) -> VirtualList {
+  let mut list = app.ui.list(LIST);
+  list.viewport_height = height;
+  let content = app.player.up_next().len() as f32 * list.row_height;
+  list.offset = list.offset.clamp(0.0, (content - height).max(0.0));
+  list
+}
+
+/// Covers of the rows on screen, only while "Next up" is shown.
+pub fn next_up_cover_urls(app: &App, out: &mut Vec<String>) {
+  if app.side_shown() != SidePanel::Next && !app.expanded_shown() {
     return;
   }
-  match app.ui.queue_panel.tab {
-    QueueTab::Queue => {
-      out.extend(
-        app
-          .player
-          .current
-          .iter()
-          .filter_map(|track| app.cover_of(track)),
-      );
-      out.extend(
-        app
-          .queue_panel_upcoming()
-          .into_iter()
-          .filter_map(|(_, track)| app.cover_of(track)),
-      );
-    }
-    QueueTab::Recent => out.extend(
-      app
-        .queue_panel_recent()
-        .iter()
-        .filter_map(|track| app.cover_of(track)),
-    ),
-  }
+  let upcoming = app.player.up_next();
+  // The list is never taller than the window.
+  let height = app.window.layout_size().unwrap_or(DEFAULT_WINDOW).height;
+  let visible = next_up_window(app, height).visible(upcoming.len());
+  out.extend(
+    upcoming[visible]
+      .iter()
+      .filter_map(|track| app.cover_of(track)),
+  );
 }
 
-/// `.np-queue-heading`: the first has 4 px top padding instead of 12.
-pub(super) fn heading<'a>(app: &App, c: Roles, label: &str, first: bool) -> Element<'a, Message> {
-  container(
-    text(app.i18n.t(label))
-      .size(metrics::HEADING_TEXT)
-      .font(fonts::BOLD)
-      .line_height(LineHeight::Absolute(metrics::HEADING_LINE.into()))
-      .color(c.variant),
-  )
-  .padding(Padding {
-    top: if first {
-      metrics::HEADING_PADDING_TOP_FIRST
-    } else {
-      metrics::HEADING_PADDING_TOP
-    },
-    right: metrics::HEADING_PADDING_X,
-    bottom: metrics::HEADING_PADDING_BOTTOM,
-    left: metrics::HEADING_PADDING_X,
-  })
-  .width(Fill)
-  .into()
-}
-
-/// `.np-queue-empty`.
-fn empty_hint<'a>(app: &App, c: Roles, tab: QueueTab) -> Element<'a, Message> {
-  container(
-    text(queue_panel_empty(app, tab))
-      .size(metrics::EMPTY_TEXT)
-      .color(c.outline),
-  )
-  .padding([metrics::EMPTY_PADDING_Y, metrics::EMPTY_PADDING_X])
-  .center_x(Fill)
-  .into()
-}
-
-/// `.np-queue-art`: 34 px cover, `surface-container-highest` background while the image is missing. The image opacity follows that
-/// of the panel (`c.on_surface.a`, see [`fade_roles`]).
+/// `.np-queue-art`: 34 px cover, `surface-container-highest` background while the image is missing.
 fn art<'a>(app: &App, c: Roles, track: &Track) -> Element<'a, Message> {
   let handle = app
     .cover_of(track)
@@ -122,7 +79,6 @@ fn art<'a>(app: &App, c: Roles, track: &Track) -> Element<'a, Message> {
       .width(metrics::ART)
       .height(metrics::ART)
       .content_fit(ContentFit::Cover)
-      .opacity(c.on_surface.a)
       .border_radius(metrics::ART_RADIUS)
       .into(),
     None => container(space())
@@ -148,108 +104,13 @@ pub(super) fn added_by(app: &App, index: Option<usize>) -> Option<String> {
   )
 }
 
-/// Row content: cover, title and artist (`makeRow`). In a jam, the second line adds who added the track.
-fn row_content<'a>(
-  app: &App,
+/// `.np-queue-tab`: text width plus 10 px on each side, `on-surface` background at 10 % and 32 x 3 px bar if active.
+pub(super) fn tab<'a>(
   c: Roles,
-  track: &Track,
-  playing: bool,
-  added_by: Option<&str>,
-) -> Row<'a, Message> {
-  let title_font: Font = if playing {
-    fonts::SEMIBOLD
-  } else {
-    fonts::MEDIUM
-  };
-  let title = ellipsize(
-    track.title_text(),
-    metrics::TITLE_TEXT,
-    title_font,
-    metrics::INFO_WIDTH,
-  );
-  let artist = track.artist.as_deref().unwrap_or_default();
-  let artist = match added_by {
-    Some(by) => format!("{artist} · {by}"),
-    None => artist.to_string(),
-  };
-  let artist = ellipsize(
-    &artist,
-    metrics::ARTIST_TEXT,
-    fonts::UI,
-    metrics::INFO_WIDTH,
-  );
-  let info = column![
-    text(title)
-      .size(metrics::TITLE_TEXT)
-      .font(title_font)
-      .line_height(LineHeight::Relative(metrics::TEXT_LINE))
-      .wrapping(Wrapping::None)
-      .color(if playing { c.primary } else { c.on_surface }),
-    text(artist)
-      .size(metrics::ARTIST_TEXT)
-      .line_height(LineHeight::Relative(metrics::TEXT_LINE))
-      .wrapping(Wrapping::None)
-      .color(c.variant),
-  ]
-  .spacing(metrics::INFO_GAP)
-  .width(Fill);
-  row![art(app, c, track), info]
-    .spacing(metrics::ROW_GAP)
-    .align_y(Vertical::Center)
-}
-
-fn row_padding() -> Padding {
-  Padding::from([metrics::ROW_PADDING_Y, metrics::ROW_PADDING_X])
-}
-
-/// Clickable row (`.np-queue-row`, `on-surface` background at 7 % on hover).
-fn track_row<'a>(
-  app: &App,
-  c: Roles,
-  track: &Track,
-  added_by: Option<&str>,
+  label: String,
+  active: bool,
   message: Message,
 ) -> Element<'a, Message> {
-  let entry = button(row_content(app, c, track, false, added_by))
-    .padding(row_padding())
-    .width(Fill)
-    .style(move |_, status| {
-      let hovered = matches!(status, button::Status::Hovered | button::Status::Pressed);
-      button::Style {
-        background: hovered
-          .then(|| Background::Color(faded(c.on_surface, metrics::ROW_HOVER_SHARE))),
-        text_color: c.on_surface,
-        border: border::rounded(metrics::ROW_RADIUS),
-        ..button::Style::default()
-      }
-    })
-    .on_press(message.clone());
-  focusable(entry)
-    .on_activate(Some(message))
-    .radius(metrics::ROW_RADIUS)
-    .into()
-}
-
-/// Row of the current track (`.np-queue-row.playing`): no click, `primary` background at 14 %.
-fn playing_row<'a>(
-  app: &App,
-  c: Roles,
-  track: &Track,
-  added_by: Option<&str>,
-) -> Element<'a, Message> {
-  container(row_content(app, c, track, true, added_by))
-    .padding(row_padding())
-    .width(Fill)
-    .style(move |_| {
-      container::Style::default()
-        .background(faded(c.primary, metrics::ROW_PLAYING_SHARE))
-        .border(border::rounded(metrics::ROW_RADIUS))
-    })
-    .into()
-}
-
-/// `.np-queue-tab`: text width plus 10 px on each side, `on-surface` background at 10 % and 32 x 3 px bar if active.
-fn tab<'a>(c: Roles, label: String, active: bool, message: Message) -> Element<'a, Message> {
   let label = text(label)
     .size(tabs::TAB_TEXT)
     .font(if active {
@@ -316,261 +177,230 @@ fn tab<'a>(c: Roles, label: String, active: bool, message: Message) -> Element<'
     .into()
 }
 
-/// `.np-queue-close`: 32 px, transparent background, `on-surface` at 10 % on hover.
-fn close_button<'a>(app: &App, c: Roles) -> Element<'a, Message> {
-  let message = ui(UiMessage::ToggleQueuePanel);
-  let entry = button(container(icons::glyph_px(icons::CLOSE, metrics::CLOSE_ICON)).center(Fill))
-    .padding(0)
-    .width(metrics::CLOSE_SIZE)
-    .height(metrics::CLOSE_SIZE)
-    .style(move |theme, status| {
-      let hovered = matches!(status, button::Status::Hovered | button::Status::Pressed);
-      outlined(
-        theme,
-        status,
-        button::Style {
-          background: hovered
-            .then(|| Background::Color(faded(c.on_surface, metrics::CLOSE_HOVER_SHARE))),
-          text_color: c.on_surface,
-          border: border::rounded(9999),
-          ..button::Style::default()
-        },
-      )
-    })
-    .on_press(message.clone());
-  tip(
-    focusable(entry)
-      .on_activate(Some(message))
-      .radius(metrics::CLOSE_SIZE / 2.0)
-      .into(),
-    app.i18n.t(tips::CLOSE),
-  )
-}
-
-/// 1 px rule in `outline-variant` at 55 %.
-pub(super) fn rule<'a>(color: Color) -> Element<'a, Message> {
-  container(space())
-    .width(Fill)
-    .height(1)
-    .style(move |_| container::Style::default().background(color))
-    .into()
-}
-
-/// Body rows depending on the tab (`render`).
-fn body_rows<'a>(app: &App, c: Roles) -> Vec<Element<'a, Message>> {
-  let mut rows: Vec<Element<'a, Message>> = Vec::new();
-  match (app.ui.queue_panel.tab, app.player.current.as_ref()) {
-    (QueueTab::Recent, _) => {
-      let recent = app.queue_panel_recent();
-      if recent.is_empty() {
-        rows.push(empty_hint(app, c, QueueTab::Recent));
-      }
-      for (index, track) in recent.iter().enumerate() {
-        let message = ui(UiMessage::QueuePanelPlayRecent(index));
-        rows.push(track_row(app, c, track, None, message));
-      }
-    }
-    (QueueTab::Queue, None) => rows.push(empty_hint(app, c, QueueTab::Queue)),
-    (QueueTab::Queue, Some(current)) => {
-      rows.push(heading(app, c, "Now playing", true));
-      rows.push(playing_row(
-        app,
-        c,
-        current,
-        added_by(app, app.player.index).as_deref(),
-      ));
-      let upcoming = app.queue_panel_upcoming();
-      if upcoming.is_empty() {
-        rows.push(empty_hint(app, c, QueueTab::Queue));
-      } else {
-        rows.push(heading(app, c, "Next up", false));
-      }
-      for (index, track) in upcoming {
-        let message = ui(UiMessage::QueuePanelPlay(index));
-        rows.push(track_row(
-          app,
-          c,
-          track,
-          added_by(app, Some(index)).as_deref(),
-          message,
-        ));
-      }
-    }
-  }
-  rows
-}
-
-/// Roles at opacity `alpha`: iced 0.14 has no group opacity, so each color carries the alpha of the panel fade.
-pub(super) fn fade_roles(c: Roles, alpha: f32) -> Roles {
-  Roles {
-    on_surface: faded(c.on_surface, alpha),
-    variant: faded(c.variant, alpha),
-    outline: faded(c.outline, alpha),
-    container: faded(c.container, alpha),
-    high: faded(c.high, alpha),
-    highest: faded(c.highest, alpha),
-    primary: faded(c.primary, alpha),
-    on_primary: faded(c.on_primary, alpha),
-    primary_container: faded(c.primary_container, alpha),
-    on_primary_container: faded(c.on_primary_container, alpha),
-    page: faded(c.page, alpha),
-  }
-}
-
-/// Tabs "Queue" and "Recently played" (`.np-queue-tabs`).
-pub(super) fn nav<'a>(app: &App, c: Roles) -> Row<'a, Message> {
-  let current = app.ui.queue_panel.tab;
-  Row::new()
-    .push(tab(
-      c,
-      app.i18n.t("Queue"),
-      current == QueueTab::Queue,
-      ui(UiMessage::QueuePanelTab(QueueTab::Queue)),
-    ))
-    .push(tab(
-      c,
-      app.i18n.t("Recently played"),
-      current == QueueTab::Recent,
-      ui(UiMessage::QueuePanelTab(QueueTab::Recent)),
-    ))
-    .spacing(tabs::TABS_GAP)
-    .padding(Padding {
-      top: tabs::TABS_PADDING_TOP,
-      right: tabs::TABS_PADDING_X,
-      bottom: 0.0,
-      left: tabs::TABS_PADDING_X,
-    })
-}
-
-/// Scrolling track list of the selected tab (`.np-queue-body`), shared by the floating panel and the expanded player.
-pub(super) fn list<'a>(app: &App, c: Roles) -> Element<'a, Message> {
-  scrollable(
-    Column::from_vec(body_rows(app, c))
-      .spacing(metrics::BODY_GAP)
-      .width(Fill)
-      .padding(Padding {
-        top: metrics::BODY_PADDING_TOP,
-        right: metrics::BODY_PADDING_X,
-        bottom: metrics::BODY_PADDING_BOTTOM,
-        left: metrics::BODY_PADDING_X,
-      }),
-  )
-  .direction(Direction::Vertical(
-    Scrollbar::new().width(5).scroller_width(5).margin(0),
-  ))
-  .style(move |_, status| page_scroll_style(c, status))
-  .width(Fill)
-  .height(Fill)
-  .into()
-}
-
-/// Floating "Now playing and queue" panel (`.np-queue-panel`): 368 CSS px, anchored right.
-pub fn queue_panel(app: &App) -> Option<Element<'_, Message>> {
-  let panel = &app.ui.queue_panel;
-  if !panel.motion.visible(panel.open, app.now) {
-    return None;
-  }
-  let pose = panel.motion.pose(app.now);
-  let alpha = pose.map_or(1.0, |pose| pose.opacity);
-  let c = Roles::of(app);
-  let line = faded(
-    blend(rgb(app.theme.scheme.outline_variant), c.high, 0.55),
-    alpha,
-  );
-  let c = fade_roles(c, alpha);
-  let nav = nav(app, c);
-  let close = container(named("queue-close", close_button(app, c))).padding(Padding {
-    bottom: metrics::CLOSE_MARGIN_BOTTOM,
-    ..Padding::ZERO
-  });
-  let head = container(
-    row![nav, space().width(Fill), close]
-      .spacing(metrics::HEAD_GAP)
-      .align_y(Vertical::Center),
-  )
-  .padding(Padding {
-    top: metrics::HEAD_PADDING_TOP,
-    right: metrics::HEAD_PADDING_X,
-    bottom: 0.0,
-    left: metrics::HEAD_PADDING_X,
-  });
-  let mut rules = Column::new();
-  for _ in 0..metrics::RULE_COUNT {
-    rules = rules.push(rule(line));
-  }
-  let body = list(app, c);
-  let card = container(column![head, rules, body])
-    .width(metrics::PANEL_WIDTH)
-    .height(Fill)
-    .clip(true)
-    .style(move |_| {
-      container::Style::default()
-        .background(c.high)
-        .border(border::rounded(metrics::PANEL_RADIUS))
-    });
-  Some(layer(card, pose, panel.open))
-}
-
-/// Card anchored right: `transform: translateX(16px) scale(0.98)` around the panel center (`transform-origin` not set).
-pub(super) fn layer<'a>(
-  card: Container<'a, Message>,
-  pose: Option<crate::motion::PanelPose>,
-  open: bool,
+/// Row of queue index `index`: cover, title and artist, then the mark of an addition by hand and, under the
+/// pointer, the removal. `width`: that of the list.
+fn entry_row<'a>(
+  app: &'a App,
+  c: Roles,
+  index: usize,
+  marked: bool,
+  width: f32,
 ) -> Element<'a, Message> {
-  let card = view_transition(
-    opaque(card),
-    pose.map(|pose| ViewPose {
-      opacity: pose.opacity,
-      offset_y: 0.0,
-      scale: pose.scale,
-    }),
-    None,
-  )
-  .centered()
-  .shift_x(pose.map_or(0.0, |pose| pose.offset_x))
-  .interactive(open);
-  container(card)
+  let pitch = metrics::ROW_HEIGHT + metrics::BODY_GAP;
+  let Some(track) = app.player.queue.get(index) else {
+    return space().height(pitch).into();
+  };
+  let hovered = app.ui.row_hover == Some((LIST, index));
+  let drop_target = app
+    .ui
+    .press
+    .is_some_and(|press| press.list == LIST && press.over == index && press.from != index);
+  let hover_mix = app
+    .ui
+    .row_fade
+    .value((LIST, index), app.now, if hovered { 1.0 } else { 0.0 });
+  let mut room = width
+    - 2.0 * (metrics::BODY_PADDING_X + metrics::ROW_PADDING_X)
+    - metrics::ART
+    - 2.0 * metrics::ROW_GAP
+    - metrics::ACTION;
+  if marked {
+    room -= metrics::MARK_ICON + metrics::ROW_GAP;
+  }
+  let artist = track.artist.as_deref().unwrap_or_default();
+  let second = match added_by(app, Some(index)) {
+    Some(by) => format!("{artist} · {by}"),
+    None => artist.to_string(),
+  };
+  let line = |content: &str, size: f32, font, color| {
+    text(ellipsize(content, size, font, room))
+      .size(size)
+      .font(font)
+      .line_height(LineHeight::Relative(metrics::TEXT_LINE))
+      .wrapping(Wrapping::None)
+      .color(color)
+  };
+  let info = column![
+    line(
+      track.title_text(),
+      metrics::TITLE_TEXT,
+      fonts::MEDIUM,
+      c.on_surface
+    ),
+    line(&second, metrics::ARTIST_TEXT, fonts::UI, c.variant),
+  ]
+  .spacing(metrics::INFO_GAP)
+  .width(Fill)
+  .clip(true);
+  let mut content = Row::new()
+    .push(art(app, c, track))
+    .push(info)
+    .spacing(metrics::ROW_GAP)
+    .align_y(Vertical::Center);
+  if marked {
+    let mark = container(icons::glyph_px(icons::QUEUE_LIST, metrics::MARK_ICON))
+      .style(move |_| container::Style::default().color(c.primary));
+    content = content.push(named_key(
+      "next-manual",
+      &index,
+      tip(mark.into(), app.i18n.t("Added by you")),
+    ));
+  }
+  content = content.push(if hovered {
+    let remove = ui(UiMessage::RowCommand(
+      LIST,
+      index,
+      TrackCommand::RemoveFromQueue(index),
+    ));
+    named_key(
+      "next-remove",
+      &index,
+      tip(
+        row_icon_pill(
+          c,
+          icons::REMOVE,
+          metrics::ACTION_ICON,
+          metrics::ACTION,
+          remove,
+        ),
+        app.i18n.t(tips::REMOVE_FROM_QUEUE),
+      ),
+    )
+  } else {
+    space()
+      .width(metrics::ACTION)
+      .height(metrics::ACTION)
+      .into()
+  });
+  let body = container(content)
+    .padding([0.0, metrics::ROW_PADDING_X])
     .width(Fill)
-    .height(Fill)
-    .align_right(Fill)
+    .height(metrics::ROW_HEIGHT)
+    .align_y(Vertical::Center)
+    .style(move |_| container::Style {
+      background: Some(Background::Color(faded(
+        c.on_surface,
+        metrics::ROW_HOVER_SHARE * hover_mix,
+      ))),
+      border: if drop_target {
+        Border {
+          color: c.primary,
+          width: 2.0,
+          radius: metrics::ROW_RADIUS.into(),
+        }
+      } else {
+        border::rounded(metrics::ROW_RADIUS)
+      },
+      ..container::Style::default()
+    });
+  let area = mouse_area(body)
+    .interaction(mouse::Interaction::Pointer)
+    .on_press(ui(UiMessage::RowPressed(LIST, index)))
+    .on_enter(ui(UiMessage::RowEntered(LIST, index)))
+    .on_exit(ui(UiMessage::RowLeft(LIST, index)))
+    .on_release(ui(UiMessage::RowReleased));
+  let entry = focusable(area)
+    .on_activate(Some(ui(UiMessage::RowActivated(LIST, index))))
+    .on_context(move |position| ui(UiMessage::RowMenu(LIST, index, position)))
+    .radius(metrics::ROW_RADIUS);
+  column![entry, space().height(metrics::BODY_GAP)]
+    .height(pitch)
+    .into()
+}
+
+/// "Next up" and "Clear", then the rest of the queue.
+pub(super) fn list<'a>(app: &'a App, c: Roles) -> Element<'a, Message> {
+  let len = app.player.up_next().len();
+  let title = text(app.i18n.t("Next up"))
+    .size(metrics::HEADING_TEXT)
+    .font(fonts::BOLD)
+    .color(c.variant)
+    .width(Fill);
+  let mut head = row![title].align_y(Vertical::Center);
+  if len > 0 {
+    head = head.push(named(
+      "next-clear",
+      text_button(app.i18n.t("Clear"), Some(ui(UiMessage::ClearQueue))),
+    ));
+  }
+  let head = container(head)
+    .height(metrics::LIST_HEAD_HEIGHT)
+    .align_y(Vertical::Center)
     .padding(Padding {
-      top: metrics::PANEL_TOP,
-      right: metrics::PANEL_RIGHT,
-      bottom: metrics::PANEL_BOTTOM,
-      left: 0.0,
+      left: metrics::BODY_PADDING_X + metrics::ROW_PADDING_X,
+      right: metrics::BODY_PADDING_X,
+      ..Padding::ZERO
+    });
+  let body: Element<'a, Message> = if len == 0 {
+    container(
+      text(app.i18n.t("Nothing queued next"))
+        .size(metrics::EMPTY_TEXT)
+        .color(c.outline),
+    )
+    .padding([metrics::EMPTY_PADDING_Y, metrics::EMPTY_PADDING_X])
+    .center_x(Fill)
+    .into()
+  } else {
+    responsive(move |size| {
+      let start = app.player.queue.len() - len;
+      let marked = marked_by_hand(app);
+      let rows = next_up_window(app, size.height).window(len, |at| {
+        entry_row(app, c, start + at, at < marked, size.width)
+      });
+      scrollable(container(rows).padding([0.0, metrics::BODY_PADDING_X]))
+        .id(LIST.scroll_id())
+        .on_scroll(|viewport| {
+          ui(UiMessage::ListScrolled(
+            LIST,
+            viewport.absolute_offset().y,
+            viewport.bounds().height,
+          ))
+        })
+        .direction(Direction::Vertical(
+          Scrollbar::new().width(5).scroller_width(5).margin(0),
+        ))
+        .style(move |_, status| page_scroll_style(c, status))
+        .width(Fill)
+        .height(Fill)
+        .into()
     })
     .into()
+  };
+  column![head, body].height(Fill).into()
 }
 
 #[cfg(test)]
 mod tests {
   use super::*;
+  use crate::jam::state::{EntryMeta, JamState};
 
-  #[test]
-  fn the_queue_panel_is_a_layer_only_while_open() {
+  fn track(index: usize) -> Track {
+    Track {
+      id: Some(format!("t{index}")),
+      title: Some(format!("Song {index}")),
+      ..Track::default()
+    }
+  }
+
+  /// `count` tracks queued, the first one playing.
+  fn playing(count: usize) -> App {
     let mut app = App::new(
       crate::window::PersistedWindowState::default(),
       crate::settings::NativeSettings::default(),
       crate::i18n::I18n::default(),
     );
-    assert!(queue_panel(&app).is_none());
-    app.update(Message::Ui(UiMessage::ToggleQueuePanel));
-    assert!(queue_panel(&app).is_some());
-    let mut urls = Vec::new();
-    queue_panel_cover_urls(&app, &mut urls);
-    assert!(urls.is_empty());
+    app.player.queue = (0..count).map(track).collect();
+    app.player.index = Some(0);
+    app.player.current = Some(track(0));
+    app
   }
 
   #[test]
   fn added_by_names_the_participant_only_during_a_jam() {
-    let mut app = App::new(
-      crate::window::PersistedWindowState::default(),
-      crate::settings::NativeSettings::default(),
-      crate::i18n::I18n::default(),
-    );
+    let mut app = playing(0);
     assert_eq!(added_by(&app, Some(0)), None);
-    let mut state = crate::jam::state::JamState::new(crate::jam::Role::Host, "Ana");
-    state.entries.push(crate::jam::state::EntryMeta {
+    let mut state = JamState::new(crate::jam::Role::Host, "Ana");
+    state.entries.push(EntryMeta {
       uid: 1,
       by: 0,
       by_name: "Ana".to_string(),
@@ -581,9 +411,66 @@ mod tests {
     assert_eq!(added_by(&app, None), None);
   }
 
-  /// `.np-queue-panel`: 368 CSS px, i.e. 347.8 screen px measured on 11b (1557 to 1905).
   #[test]
-  fn the_panel_is_368_css_pixels_wide() {
-    assert!((metrics::PANEL_WIDTH - 348.0).abs() < 1.0);
+  fn an_addition_by_hand_is_marked_until_it_is_played() {
+    let mut app = playing(3);
+    assert_eq!(marked_by_hand(&app), 0);
+    app.player.enqueue(vec![track(7)]);
+    assert_eq!(marked_by_hand(&app), 1);
+    app.player.play_at(1);
+    assert_eq!(app.player.current.as_ref().unwrap().title_text(), "Song 7");
+    assert_eq!(marked_by_hand(&app), 0);
+    app.player.enqueue(vec![track(8)]);
+    app.jam = Some(Box::new(JamState::new(crate::jam::Role::Host, "Ana")));
+    assert_eq!(marked_by_hand(&app), 0, "a jam names who added instead");
+  }
+
+  /// Titles of the rows the list builds in a column 340 wide and `height` tall.
+  fn built(app: &App, height: f32, titles: &[usize]) -> Vec<usize> {
+    fonts::load_for_tests();
+    let settings = iced::Settings {
+      default_font: fonts::UI,
+      fonts: fonts::bytes(),
+      ..iced::Settings::default()
+    };
+    let mut sim = iced_test::Simulator::with_size(
+      settings,
+      iced::Size::new(340.0, height),
+      list(app, Roles::of(app)),
+    );
+    titles
+      .iter()
+      .copied()
+      .filter(|index| sim.find(format!("Song {index}").as_str()).is_ok())
+      .collect()
+  }
+
+  #[test]
+  fn a_long_queue_builds_only_the_rows_on_screen() {
+    let mut app = playing(2000);
+    assert_eq!(built(&app, 600.0, &[0, 1, 5, 40, 1999]), [1, 5]);
+    let window = next_up_window(&app, 600.0);
+    assert!(window.visible(app.player.up_next().len()).len() < 30);
+    let mut list = app.ui.list(LIST);
+    list.scrolled(1000.0 * list.row_height, 600.0);
+    app.ui.lists.insert(LIST, list);
+    assert_eq!(built(&app, 600.0, &[1, 1001, 1005, 1999]), [1001, 1005]);
+    // The queue shrinks under a list that can no longer scroll: the offset does not point past it.
+    app.player.queue.truncate(4);
+    assert_eq!(built(&app, 600.0, &[1, 2, 3]), [1, 2, 3]);
+  }
+
+  #[test]
+  fn covers_are_asked_only_for_the_rows_of_the_shown_list() {
+    let mut app = playing(2000);
+    for (index, track) in app.player.queue.iter_mut().enumerate() {
+      track.thumbnail = Some(format!("https://example.org/{index}.jpg"));
+    }
+    let mut urls = Vec::new();
+    next_up_cover_urls(&app, &mut urls);
+    assert!(urls.is_empty(), "the column shows the lyrics");
+    app.settings.side_panel = SidePanel::Next;
+    next_up_cover_urls(&app, &mut urls);
+    assert!((1..60).contains(&urls.len()), "{}", urls.len());
   }
 }

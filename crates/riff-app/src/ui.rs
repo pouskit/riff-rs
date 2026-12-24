@@ -374,14 +374,6 @@ pub enum SidebarTab {
   Queue,
 }
 
-/// Tab of the "Now playing and queue" panel.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub enum QueueTab {
-  #[default]
-  Queue,
-  Recent,
-}
-
 /// What the right column shows under the cover.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -389,15 +381,6 @@ pub enum SidePanel {
   Closed,
   Next,
   Lyrics,
-}
-
-/// "Now playing and queue" panel: closed on each launch, never written to disk.
-#[derive(Debug, Clone, Copy, Default)]
-pub struct QueuePanel {
-  pub open: bool,
-  pub tab: QueueTab,
-  /// Fade and slide of `.open` (`styles.css:10927-10940`).
-  pub motion: crate::motion::PanelMotion,
 }
 
 /// Jam panel: closed on each launch, never written to disk.
@@ -851,13 +834,6 @@ pub enum UiMessage {
   ExpandedSide(SidePanel),
   /// Queue or lyrics button, tab of the column: shows this view, or closes the column if it is already shown.
   Side(SidePanel),
-  // "Now playing and queue" panel.
-  ToggleQueuePanel,
-  QueuePanelTab(QueueTab),
-  /// Queue index of a "Next up" track.
-  QueuePanelPlay(usize),
-  /// Rank in the displayed recents.
-  QueuePanelPlayRecent(usize),
   // Window.
   TitlebarHover(bool),
   /// Pointer entered or left the playbar cover (`#playbar-artwork-wrapper`, `app.js:16830-16841`).
@@ -948,7 +924,6 @@ pub struct Ui {
   pub sidebar_hover: Option<usize>,
   /// Vertical scrolling of the library feed, in screen pixels.
   pub sidebar_scroll: f32,
-  pub queue_panel: QueuePanel,
   /// Expanded player (cover, queue and bar controls over the whole window).
   pub expanded: crate::screens::expanded_player::ExpandedPlayer,
   pub jam_panel: JamPanel,
@@ -1001,10 +976,14 @@ pub struct Ui {
 
 /// Row step: that of `track_row`, lower in an album (without thumbnail).
 fn row_height(id: ListId) -> f32 {
-  if id == ListId::Album {
-    crate::theme::tokens::album_detail::ROW_HEIGHT + crate::theme::tokens::track_row::LIST_GAP
-  } else {
-    ROW_HEIGHT
+  match id {
+    ListId::Album => {
+      crate::theme::tokens::album_detail::ROW_HEIGHT + crate::theme::tokens::track_row::LIST_GAP
+    }
+    ListId::Queue => {
+      crate::theme::tokens::queue::ROW_HEIGHT + crate::theme::tokens::queue::BODY_GAP
+    }
+    _ => ROW_HEIGHT,
   }
 }
 

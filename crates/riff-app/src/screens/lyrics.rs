@@ -395,7 +395,11 @@ fn source_line<'a>(app: &'a App, source: &str, style: LineStyle) -> Element<'a, 
 fn lyric_list<'a>(app: &'a App, style: LineStyle) -> Element<'a, Message> {
   let state = &app.lyrics;
   let boxes = &state.layout.boxes;
-  if state.lyrics.is_none() {
+  if state
+    .lyrics
+    .as_ref()
+    .is_none_or(|lyrics| lyrics.lines.is_empty())
+  {
     let label = if state.loading {
       "Loading..."
     } else {

@@ -936,13 +936,6 @@ impl App {
             .motion
             .set_open(was_open, !was_open, self.now);
         }
-        let queue_open = self.ui.queue_panel.open;
-        if !was_open && queue_open {
-          self.ui.queue_panel.open = false;
-          if self.view_motion.enabled {
-            self.ui.queue_panel.motion.set_open(true, false, self.now);
-          }
-        }
         Vec::new()
       }
       JamMessage::Start => self.jam_start(),

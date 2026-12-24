@@ -1,6 +1,6 @@
 //! Expanded player: a pane that rises from the bottom over the whole window, sidebar included, when the
 //! playback bar is clicked. Only the title bar stays on top of it ([`window_frame::title_overlay`]). Cover on the left,
-//! queue on the right (the list of the floating queue panel, see [`super::queue_panel`]), and at the bottom the title and the same controls as the bar ([`super::playbar::expanded_bar`]).
+//! queue on the right ("Next up", see [`super::queue_panel`]), and at the bottom the title and the same controls as the bar ([`super::playbar::expanded_bar`]).
 //!
 //! Motion: one [`Track`] (250 ms, ease-out) read by `App::now`, drawn by [`view_transition`] as a translation of the
 //! pane inside the window clip. No message per frame: the ticker runs only while the track runs
@@ -24,7 +24,7 @@ use crate::images::{ImageKey, SIZE_CARD, SIZE_HERO};
 use crate::motion::{Gate, Timing, Track, ViewPose};
 use crate::theme::icons;
 use crate::theme::tokens;
-use crate::ui::UiMessage;
+use crate::ui::{ListId, UiMessage};
 use crate::widgets::view_transition::view_transition;
 use iced::alignment::Vertical;
 use iced::widget::{column, container, image, mouse_area, opaque, row, space, stack};
@@ -107,10 +107,8 @@ impl App {
     if self.ui.expanded.open || !self.expanded_available() {
       return;
     }
-    if self.ui.queue_panel.open {
-      // The queue is part of the pane: the floating panel would show it twice.
-      self.update(Message::Ui(UiMessage::ToggleQueuePanel));
-    }
+    // Its list is read from the top.
+    self.ui.lists.remove(&ListId::Queue);
     self.ui.expanded.open = true;
     self.ui.expanded.release = false;
     if self.view_motion.enabled {
@@ -125,6 +123,7 @@ impl App {
     if !self.ui.expanded.open {
       return false;
     }
+    self.ui.lists.remove(&ListId::Queue);
     self.ui.expanded.open = false;
     self.ui.expanded.release = true;
     if self.view_motion.enabled {
@@ -247,10 +246,10 @@ fn cover<'a>(app: &App, c: Roles, side: f32) -> Element<'a, Message> {
     .into()
 }
 
-fn queue<'a>(app: &App, c: Roles, width: f32) -> Element<'a, Message> {
+fn queue<'a>(app: &'a App, c: Roles, width: f32) -> Element<'a, Message> {
   let immersive = app.immersive_active();
   let panel_alpha = app.immersive_panel_alpha();
-  container(column![queue_panel::nav(app, c), queue_panel::list(app, c)])
+  container(queue_panel::list(app, c))
     .width(width)
     .height(Fill)
     .clip(true)
@@ -439,15 +438,6 @@ mod tests {
     ui(&mut app, UiMessage::ExpandPlayer);
     app.update(Message::Navigate(crate::screens::Screen::Albums));
     assert!(!app.ui.expanded.open);
-  }
-
-  #[test]
-  fn opening_the_pane_closes_the_floating_queue_panel() {
-    let mut app = playing();
-    ui(&mut app, UiMessage::ToggleQueuePanel);
-    assert!(app.ui.queue_panel.open);
-    ui(&mut app, UiMessage::ExpandPlayer);
-    assert!(app.ui.expanded.open && !app.ui.queue_panel.open);
   }
 
   #[test]
