@@ -374,6 +374,38 @@ impl Driver {
     self.feed(&[event])
   }
 
+  /// A keystroke as the app receives it: the widgets first, then, if none took it, the global shortcuts
+  /// (`app::window_event`), whose focus effects are executed. `key`: without its modifiers, `modified`: with them.
+  pub fn stroke(
+    &mut self,
+    key: keyboard::Key,
+    modified: keyboard::Key,
+    modifiers: keyboard::Modifiers,
+  ) {
+    self.note(&format!("stroke {modified:?} {modifiers:?}"));
+    let text = match &modified {
+      keyboard::Key::Character(text) if !modifiers.command() => Some(text.clone()),
+      _ => None,
+    };
+    let event = Event::Keyboard(keyboard::Event::KeyPressed {
+      key,
+      modified_key: modified,
+      physical_key: keyboard::key::Physical::Unidentified(keyboard::key::NativeCode::Unidentified),
+      location: keyboard::Location::Standard,
+      modifiers,
+      text,
+      repeat: false,
+    });
+    let status = if self.feed(std::slice::from_ref(&event)) {
+      iced::event::Status::Captured
+    } else {
+      iced::event::Status::Ignored
+    };
+    if let Some(message) = riff_app::app::window_event(event, status, window::Id::unique()) {
+      self.send_quiet(message);
+    }
+  }
+
   /// Injects a message by hand: a reply, an outcome or a result the real effect would have produced.
   pub fn send(&mut self, message: Message) {
     self.note("inject");

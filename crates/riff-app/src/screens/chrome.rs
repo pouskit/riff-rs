@@ -635,6 +635,11 @@ pub fn modal(app: &App) -> Option<Element<'_, Message>> {
         width,
       )
     }
+    Modal::Shortcuts => sized_modal(
+      app.i18n.t("Keyboard shortcuts"),
+      super::shortcuts_window::body(app),
+      super::shortcuts_window::width(app),
+    ),
     Modal::Biography { title, body } => modal_frame(
       title.clone(),
       column![

@@ -2184,7 +2184,7 @@ impl Playback {
 }
 
 /// Internal shortcuts (`runKeyboardShortcut`). Keys from an input field do not reach here.
-fn shortcut(key: &keyboard::Key, modifiers: keyboard::Modifiers) -> Option<Message> {
+pub(crate) fn shortcut(key: &keyboard::Key, modifiers: keyboard::Modifiers) -> Option<Message> {
   let player = |message| Some(Message::Player(message));
   let command = modifiers.control() || modifiers.command();
   match key {
@@ -2221,6 +2221,7 @@ fn shortcut(key: &keyboard::Key, modifiers: keyboard::Modifiers) -> Option<Messa
         ("l", false) => letter(Message::Ui(UiMessage::Side(SidePanel::Lyrics))),
         ("f", false) => letter(Message::Lyrics(LyricsMessage::OpenTvk)),
         ("p", false) => letter(Message::ToggleMiniMode),
+        ("?", false) => letter(Message::Ui(UiMessage::ShowShortcuts)),
         _ => None,
       }
     }
@@ -2245,7 +2246,9 @@ fn sidebar_drag_event(
   }
 }
 
-fn window_event(event: Event, status: event::Status, id: window::Id) -> Option<Message> {
+/// What the app makes of a window event no widget took, or of the few it reads even so. Public for the drive bench.
+#[must_use]
+pub fn window_event(event: Event, status: event::Status, id: window::Id) -> Option<Message> {
   let for_window = |message| Some(Message::ForWindow(id, Box::new(message)));
   match event {
     // Repeated space does not toggle playback on each keyboard frame.
@@ -2254,10 +2257,16 @@ fn window_event(event: Event, status: event::Status, id: window::Id) -> Option<M
       repeat: true,
       ..
     }) => None,
-    Event::Keyboard(keyboard::Event::KeyPressed { key, modifiers, .. })
-      if status == event::Status::Ignored =>
-    {
-      shortcut(&key, modifiers)
+    Event::Keyboard(keyboard::Event::KeyPressed {
+      key,
+      modified_key,
+      modifiers,
+      ..
+    }) if status == event::Status::Ignored => {
+      // `key` is the key without its modifiers ("," on AZERTY, "/" on QWERTY): "?" is only in `modified_key`.
+      let question =
+        matches!(&modified_key, keyboard::Key::Character(text) if text.as_str() == "?");
+      shortcut(if question { &modified_key } else { &key }, modifiers)
     }
     // A focused field keeps Escape: the panel of the search bar closes all the same.
     Event::Keyboard(keyboard::Event::KeyPressed {
@@ -5451,6 +5460,61 @@ mod tests {
       escape(event::Status::Ignored),
       Some(Message::Escape)
     ));
+  }
+
+  /// `key` is the key without its modifiers: "?" is only in `modified_key`, whatever the layout.
+  #[test]
+  fn a_question_mark_asks_for_the_shortcuts_window() {
+    let pressed = |key: &str, modified: &str, status| {
+      window_event(
+        Event::Keyboard(keyboard::Event::KeyPressed {
+          key: letter(key),
+          modified_key: letter(modified),
+          physical_key: key::Physical::Unidentified(key::NativeCode::Unidentified),
+          location: keyboard::Location::Standard,
+          modifiers: keyboard::Modifiers::SHIFT,
+          text: None,
+          repeat: false,
+        }),
+        status,
+        window::Id::unique(),
+      )
+    };
+    for base in [",", "/"] {
+      assert!(
+        matches!(
+          pressed(base, "?", event::Status::Ignored),
+          Some(Message::Shortcut(inner))
+            if matches!(*inner, Message::Ui(UiMessage::ShowShortcuts))
+        ),
+        "{base}"
+      );
+      assert!(pressed(base, "?", event::Status::Captured).is_none());
+      assert!(pressed(base, base, event::Status::Ignored).is_none());
+    }
+  }
+
+  #[test]
+  fn the_shortcuts_window_opens_and_escape_closes_it() {
+    let mut app = app();
+    let ask = || Message::Shortcut(Box::new(Message::Ui(UiMessage::ShowShortcuts)));
+    assert_eq!(app.update(ask()), vec![Effect::FocusOverlay]);
+    assert_eq!(app.ui.modal, Some(crate::ui::Modal::Shortcuts));
+    // Keys meant for the page behind do nothing.
+    assert!(app.update(ask()).is_empty());
+    app.update(Message::Escape);
+    assert_eq!(app.ui.modal, None);
+  }
+
+  /// The compact window draws no modal: an invisible one would swallow every letter.
+  #[test]
+  fn the_compact_window_has_no_shortcuts_window() {
+    let mut app = app();
+    let side = crate::theme::tokens::compact::LAYOUT_MAX_WIDTH;
+    app.window.resized(iced::Size::new(side, side));
+    assert!(app.compact_layout());
+    app.update(Message::Ui(UiMessage::ShowShortcuts));
+    assert_eq!(app.ui.modal, None);
   }
 
   #[test]

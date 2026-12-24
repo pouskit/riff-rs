@@ -4264,6 +4264,11 @@ Platform: {}
       UiMessage::ModalConfirm => self.modal_confirm(),
       UiMessage::ModalChoose(id) => self.modal_choose(&id),
       UiMessage::ModalClose => self.close_modal(),
+      // Not under a menu, nor in the compact window, which draws no modal.
+      UiMessage::ShowShortcuts if self.menu.is_none() && !self.compact_layout() => {
+        self.open_modal(Modal::Shortcuts)
+      }
+      UiMessage::ShowShortcuts => Vec::new(),
       UiMessage::ChooseVersion(video) => self.choose_version(video.as_deref()),
       UiMessage::PlaylistRename(name) => {
         if let Some(id) = self.ui.playlist_id.clone()
@@ -4814,6 +4819,7 @@ Platform: {}
       }
       Modal::AddToPlaylist { .. }
       | Modal::Biography { .. }
+      | Modal::Shortcuts
       | Modal::Audio
       | Modal::Tools
       | Modal::Download

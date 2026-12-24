@@ -538,6 +538,8 @@ pub enum Modal {
   },
   /// "Create an image": a card to copy or to save.
   ShareCard(Box<crate::share_card::window::ShareWindow>),
+  /// "Keyboard shortcuts", drawn from `shortcuts::GROUPS`.
+  Shortcuts,
 }
 
 /// Results offered by the version window.
@@ -825,6 +827,7 @@ pub enum UiMessage {
   SearchEscape,
   /// Arrow down (`true`) or up in the search panel.
   SearchMove(bool),
+  ShowShortcuts,
   SearchClear,
   SearchFocus,
   HistoryHover(Option<usize>),

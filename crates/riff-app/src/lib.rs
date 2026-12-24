@@ -45,6 +45,7 @@ pub mod search_bar;
 pub mod search_results;
 pub mod settings;
 pub mod share_card;
+pub mod shortcuts;
 pub mod song_mixes;
 pub mod splash;
 pub mod starter;

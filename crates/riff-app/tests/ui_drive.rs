@@ -4127,3 +4127,42 @@ fn followed_folders() {
   assert_eq!(d.app.data.local_folders, folders[..2]);
   assert_eq!(d.app.data.local_files.len(), 3);
 }
+
+#[test]
+#[ignore]
+fn shortcuts_window() {
+  let mut app = drive_app();
+  app.settings.adv_open = true;
+  app.i18n = I18n::load("fr", Path::new("absent")).into();
+  let mut d = Driver::new("shortcuts_window", app);
+  let question = |d: &mut Driver| {
+    d.stroke(
+      keyboard::Key::Character(",".into()),
+      keyboard::Key::Character("?".into()),
+      keyboard::Modifiers::SHIFT,
+    );
+  };
+  for size in [SIZE, Size::new(1280.0, 720.0), Size::new(800.0, 600.0)] {
+    d.resize(size);
+    question(&mut d);
+    assert_eq!(d.app.ui.modal, Some(riff_app::ui::Modal::Shortcuts));
+    d.advance(SETTLE);
+    d.snap(&format!("window-{}", size.height));
+    // The whole card, "Close" included, stays inside the window.
+    let close = place(&mut d, "Fermer");
+    assert!(close.y + close.height <= size.height, "{close:?}");
+    d.escape();
+    assert_eq!(d.app.ui.modal, None);
+  }
+  d.resize(SIZE);
+  open_settings(&mut d);
+  d.send(Message::Settings(SettingsMessage::OpenCategory(
+    Category::Advanced,
+  )));
+  d.advance(SETTLE);
+  d.snap("settings-row");
+  d.click_text("Voir tous les raccourcis");
+  assert_eq!(d.app.ui.modal, Some(riff_app::ui::Modal::Shortcuts));
+  d.advance(SETTLE);
+  d.snap("over-settings");
+}
