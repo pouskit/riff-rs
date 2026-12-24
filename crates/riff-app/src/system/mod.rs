@@ -24,6 +24,7 @@ pub mod wallpaper;
 #[cfg(windows)]
 pub mod ytm_page;
 
+use crate::jam::code::JamCode;
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
@@ -50,6 +51,8 @@ pub enum Command {
 pub enum SystemEvent {
   /// Second instance: show the window, open these files.
   Show(Vec<PathBuf>),
+  /// Invite link: show the window and ask about this jam.
+  JoinJam(JamCode),
   Command(Command),
   /// Notification area menu: show or hide the window.
   ToggleWindow,
