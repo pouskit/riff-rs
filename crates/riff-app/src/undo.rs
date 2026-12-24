@@ -1,6 +1,7 @@
 //! Undo of a removal: what was taken is kept while a toast offers to give it back.
 
 use crate::app::{App, Effect, toast_timer};
+use crate::folders::DeletedFolder;
 use crate::library::{DeletedPlaylist, RemovedLocal};
 use crate::player::SavedQueue;
 use crate::ui::ReplyTag;
@@ -18,6 +19,7 @@ pub enum Undo {
     removed: Vec<(usize, Track)>,
   },
   Playlist(Box<DeletedPlaylist>),
+  Folder(Box<DeletedFolder>),
   Queue(Box<SavedQueue>),
   /// Their files are erased only once the offer is over.
   LocalFiles(RemovedLocal),
@@ -69,6 +71,7 @@ impl App {
     match undo {
       Undo::PlaylistTracks { id, removed } => self.data.restore_to_playlist(&id, removed),
       Undo::Playlist(deleted) => self.data.restore_playlist(*deleted),
+      Undo::Folder(deleted) => self.data.restore_folder(*deleted),
       // A jam opened since has its own queue.
       Undo::Queue(saved) => {
         if self.jam.is_none() && self.player.restore_queue(*saved) {

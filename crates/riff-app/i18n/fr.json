@@ -1115,5 +1115,13 @@
  "Uruguay": "Uruguay",
  "Vietnam": "Viêt Nam",
  "South Africa": "Afrique du Sud",
- "Zimbabwe": "Zimbabwe"
+ "Zimbabwe": "Zimbabwe",
+ "Move to folder": "Déplacer vers un dossier",
+ "Remove from folder": "Retirer du dossier",
+ "Rename folder": "Renommer le dossier",
+ "Delete folder": "Supprimer le dossier",
+ "Folder deleted": "Dossier supprimé",
+ "New folder": "Nouveau dossier",
+ "Untitled folder": "Dossier sans titre",
+ "Folder name": "Nom du dossier"
 }

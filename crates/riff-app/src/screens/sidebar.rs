@@ -10,13 +10,14 @@ use super::chrome::tip;
 use super::common::{list_context, playlist_cover_url};
 use super::right_panel::{ellipsize, text_width};
 use crate::app::{App, DEFAULT_WINDOW, Message};
+use crate::folders::{FolderMessage, SideRow, folder_label, side_rows};
 use crate::images::{ImageKey, SIZE_ROW};
 use crate::theme::tokens::{self, css as z, sidebar as sb};
 use crate::theme::{fonts, icons};
 use crate::ui::{ListId, ListRef, SidebarTab, TrackCommand, UiMessage};
 use crate::ui_ids::named;
 use crate::update::tab_title;
-use crate::user_data::Track;
+use crate::user_data::{Playlist, SidebarFolder, Track};
 use crate::widgets::button::outlined;
 use crate::widgets::focus::focusable;
 use crate::widgets::view_transition::view_transition;
@@ -502,6 +503,8 @@ struct Entry<'a> {
   open: Message,
   /// Cross button (`onAction`): removes the pin.
   action: Option<Message>,
+  /// Glyph at the end of a folder row: open or closed.
+  chevron: Option<&'static str>,
   context: Option<Box<dyn Fn(Point) -> Message + 'a>>,
 }
 
@@ -539,6 +542,12 @@ fn lib_row<'a>(
     .align_y(Vertical::Center);
   if let Some(message) = entry.action {
     content = content.push(action_slot(app, c, hovered, message));
+  }
+  if let Some(glyph) = entry.chevron {
+    content = content.push(
+      container(icons::glyph_px(glyph, sb::CHEVRON))
+        .style(move |_| container::Style::default().color(c.variant)),
+    );
   }
   let active = entry.active;
   let body = button(content)
@@ -688,18 +697,64 @@ fn track_row<'a>(
       playing,
       open: ui(UiMessage::SidebarPlayTrack(Box::new(track.clone()))),
       action,
+      chevron: None,
       context,
     },
   )
 }
 
 fn playlists_feed<'a>(app: &'a App, c: Roles, rows: &mut Vec<Element<'a, Message>>) {
-  rows.push(lib_row(
+  // The link to the screen is not ranked: `--i` counts the rows alone.
+  let mut links = 0;
+  for side in side_rows(app) {
+    let place = (rows.len(), rows.len() - links);
+    rows.push(match side {
+      SideRow::Liked => liked_row(app, c, place),
+      SideRow::Pinned(at) => {
+        let track = &app.data.sidebar_pinned_tracks[at];
+        let unpin = ui(UiMessage::Track(
+          Box::new(track.clone()),
+          TrackCommand::PinToSidebar,
+        ));
+        track_row(
+          app,
+          c,
+          (Dim::NORMAL, place.0, place.1),
+          track,
+          true,
+          Some((ListId::Pinned, at)),
+          Some(unpin),
+        )
+      }
+      SideRow::Link(screen) => {
+        links += 1;
+        screen_link(app, c, screen)
+      }
+      SideRow::Folder(at) => folder_row(app, c, place, &app.data.sidebar_folders[at]),
+      SideRow::Playlist { at, folder } => {
+        let row = playlist_row(app, c, place, &app.data.playlists[at]);
+        if folder.is_some() {
+          container(row)
+            .padding(Padding {
+              left: sb::FOLDER_INDENT,
+              ..Padding::ZERO
+            })
+            .into()
+        } else {
+          row
+        }
+      }
+    });
+  }
+}
+
+fn liked_row<'a>(app: &'a App, c: Roles, (index, rank): (usize, usize)) -> Element<'a, Message> {
+  lib_row(
     app,
     c,
     Dim::NORMAL,
-    rows.len(),
-    rows.len(),
+    index,
+    rank,
     Entry {
       cover: liked_art(app, c),
       title: app.liked_title(),
@@ -715,68 +770,113 @@ fn playlists_feed<'a>(app: &'a App, c: Roles, rows: &mut Vec<Element<'a, Message
       playing: false,
       open: Message::Navigate(Screen::Liked),
       action: None,
+      chevron: None,
       context: Some(Box::new(list_context(ListRef::Liked))),
     },
-  ));
-  for (at, track) in app.data.sidebar_pinned_tracks.iter().enumerate() {
-    let unpin = ui(UiMessage::Track(
-      Box::new(track.clone()),
-      TrackCommand::PinToSidebar,
-    ));
-    rows.push(track_row(
-      app,
-      c,
-      (Dim::NORMAL, rows.len(), rows.len()),
-      track,
-      true,
-      Some((ListId::Pinned, at)),
-      Some(unpin),
-    ));
-  }
-  rows.push(screen_link(app, c, Screen::Playlists));
-  for playlist in &app.data.playlists {
-    let Some(id) = playlist.id.clone() else {
-      continue;
-    };
-    let active =
-      app.screen == Screen::PlaylistDetail && app.ui.playlist_id.as_deref() == Some(id.as_str());
-    rows.push(lib_row(
-      app,
-      c,
-      Dim::NORMAL,
-      rows.len(),
-      rows.len() - 1,
-      Entry {
-        cover: art(
-          app,
-          c,
-          Dim::NORMAL,
-          playlist_cover_url(playlist).as_deref(),
-          None,
-        ),
-        title: playlist
-          .name
-          .clone()
-          .unwrap_or_else(|| "Untitled".to_string()),
-        detail: sub(
-          c,
-          Dim::NORMAL,
-          app
-            .i18n
-            .count(playlist.tracks.len(), "1 track", "{count} tracks"),
-          false,
-        ),
-        active,
-        playing: false,
-        open: ui(UiMessage::OpenPlaylist(id.clone())),
-        action: None,
-        context: Some(Box::new(list_context(ListRef::Playlist(id)))),
-      },
-    ));
-  }
-  if app.dev.is_some() {
-    rows.push(screen_link(app, c, Screen::Dev));
-  }
+  )
+}
+
+/// Playlist open on screen.
+fn shown_playlist(app: &App) -> Option<&str> {
+  (app.screen == Screen::PlaylistDetail)
+    .then_some(app.ui.playlist_id.as_deref())
+    .flatten()
+}
+
+/// A folder: a click opens or closes it. Closed, it stands for the playlist open on screen.
+fn folder_row<'a>(
+  app: &App,
+  c: Roles,
+  (index, rank): (usize, usize),
+  folder: &SidebarFolder,
+) -> Element<'a, Message> {
+  let holds_shown =
+    shown_playlist(app).is_some_and(|shown| folder.playlists.iter().any(|id| id == shown));
+  let id = folder.id.clone();
+  let context = folder.id.clone();
+  lib_row(
+    app,
+    c,
+    Dim::NORMAL,
+    index,
+    rank,
+    Entry {
+      cover: tile(
+        Dim::NORMAL,
+        icons::glyph_px(icons::SB_FOLDER, sb::COVER_ICON_LARGE),
+        c.on_surface,
+        Background::Color(c.high),
+      ),
+      title: folder_label(app, folder),
+      detail: sub(
+        c,
+        Dim::NORMAL,
+        app
+          .i18n
+          .count(folder.playlists.len(), "1 playlist", "{count} playlists"),
+        false,
+      ),
+      active: !folder.open && holds_shown,
+      playing: false,
+      open: ui(UiMessage::Folder(FolderMessage::Toggle(id))),
+      action: None,
+      chevron: Some(if folder.open {
+        icons::PL_CHEVRON_UP
+      } else {
+        icons::PL_CHEVRON_DOWN
+      }),
+      context: Some(Box::new(move |position| {
+        ui(UiMessage::Folder(FolderMessage::Menu(
+          context.clone(),
+          position,
+        )))
+      })),
+    },
+  )
+}
+
+fn playlist_row<'a>(
+  app: &'a App,
+  c: Roles,
+  (index, rank): (usize, usize),
+  playlist: &'a Playlist,
+) -> Element<'a, Message> {
+  // `side_rows` only lists playlists with an id.
+  let id = playlist.id.clone().unwrap_or_default();
+  lib_row(
+    app,
+    c,
+    Dim::NORMAL,
+    index,
+    rank,
+    Entry {
+      cover: art(
+        app,
+        c,
+        Dim::NORMAL,
+        playlist_cover_url(playlist).as_deref(),
+        None,
+      ),
+      title: playlist
+        .name
+        .clone()
+        .unwrap_or_else(|| "Untitled".to_string()),
+      detail: sub(
+        c,
+        Dim::NORMAL,
+        app
+          .i18n
+          .count(playlist.tracks.len(), "1 track", "{count} tracks"),
+        false,
+      ),
+      active: shown_playlist(app) == Some(id.as_str()),
+      playing: false,
+      open: ui(UiMessage::OpenPlaylist(id.clone())),
+      action: None,
+      chevron: None,
+      context: Some(Box::new(list_context(ListRef::Playlist(id)))),
+    },
+  )
 }
 
 fn albums_feed<'a>(app: &'a App, c: Roles, rows: &mut Vec<Element<'a, Message>>) {
@@ -801,6 +901,7 @@ fn albums_feed<'a>(app: &'a App, c: Roles, rows: &mut Vec<Element<'a, Message>>)
       playing: false,
       open: Message::Navigate(Screen::Library),
       action: None,
+      chevron: None,
       context: None,
     },
   ));
@@ -833,6 +934,7 @@ fn albums_feed<'a>(app: &'a App, c: Roles, rows: &mut Vec<Element<'a, Message>>)
         playing: false,
         open: ui(UiMessage::OpenSavedAlbum(at)),
         action: None,
+        chevron: None,
         context: Some(Box::new(list_context(ListRef::Album(Box::new(
           album.clone(),
         ))))),

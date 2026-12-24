@@ -588,6 +588,14 @@ pub fn modal(app: &App) -> Option<Element<'_, Message>> {
         .into(),
       )
     }
+    Modal::MoveToFolder { playlist, name } => modal_frame(
+      app.i18n.t("Move to folder"),
+      crate::folders::move_window(app, playlist, name),
+    ),
+    Modal::RenameFolder { name, .. } => modal_frame(
+      app.i18n.t("Rename folder"),
+      crate::folders::rename_window(app, name),
+    ),
     Modal::Rename { title, artist, .. } => modal_frame(
       app.i18n.t("Rename track"),
       column![

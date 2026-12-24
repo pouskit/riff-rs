@@ -514,6 +514,15 @@ pub enum Modal {
   AddToPlaylist {
     tracks: Vec<Track>,
   },
+  /// "Move to folder" of a playlist. `name`: of the folder to create.
+  MoveToFolder {
+    playlist: String,
+    name: String,
+  },
+  RenameFolder {
+    id: String,
+    name: String,
+  },
   Rename {
     track: Box<Track>,
     title: String,
@@ -977,6 +986,8 @@ pub enum UiMessage {
   // Playlists.
   OpenPlaylist(String),
   NewPlaylist,
+  /// Folders of the sidebar.
+  Folder(crate::folders::FolderMessage),
   ModalName(String),
   ModalTitle(String),
   ModalArtist(String),

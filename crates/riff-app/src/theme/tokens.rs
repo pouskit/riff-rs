@@ -817,6 +817,9 @@ pub mod sidebar {
   pub const ROW_PADDING_X: f32 = css(10.0);
   pub const ROW_GAP: f32 = css(14.0);
   pub const ROW_RADIUS: f32 = css(16.0);
+  /// Chevron of a folder row, and left margin of the playlists inside.
+  pub const CHEVRON: f32 = 18.0;
+  pub const FOLDER_INDENT: f32 = css(16.0);
   /// `.sb-lib-row:hover`: `on-surface` at 8 % (`styles.css:11491`).
   pub const ROW_HOVER_SHARE: f32 = 0.08;
   /// `.sb-lib-cover` : 60 px, `border-radius: 14px` (`styles.css:11498-11504`).

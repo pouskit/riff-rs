@@ -1,9 +1,13 @@
 use super::*;
+use crate::app::{Effect, Message};
 use crate::i18n::I18n;
 use crate::settings::{LegacyStorage, NativeSettings};
 use crate::test_temp::{TempDir, corrupt_copies};
+use crate::theme::{fonts, tokens};
+use crate::ui::{ListRef, Modal, UiMessage};
 use crate::user_data::{Playlist, Track};
 use crate::window::PersistedWindowState;
+use iced::Point;
 use serde_json::{Value, json};
 use std::fs;
 
@@ -370,4 +374,176 @@ fn a_deleted_playlist_comes_back_to_its_folder_and_rank() {
   assert_eq!(library.playlists.len(), 3);
   assert_eq!(library.folder_of("a"), None);
   assert_all_listed(&library);
+}
+
+fn ui(app: &mut App, message: UiMessage) -> Vec<Effect> {
+  app.update(Message::Ui(message))
+}
+
+fn folder_message(app: &mut App, message: FolderMessage) -> Vec<Effect> {
+  ui(app, UiMessage::Folder(message))
+}
+
+fn saves(effects: &[Effect]) -> bool {
+  effects
+    .iter()
+    .any(|effect| matches!(effect, Effect::ScheduleSave(_)))
+}
+
+fn menu_labels(app: &App) -> Vec<&str> {
+  app
+    .menu
+    .as_ref()
+    .expect("menu")
+    .items
+    .iter()
+    .map(|item| item.label.as_str())
+    .collect()
+}
+
+fn playlist_menu(app: &mut App, id: &str) -> Vec<String> {
+  let list = Box::new(ListRef::Playlist(id.to_string()));
+  ui(app, UiMessage::ListMenu(list, Point::ORIGIN));
+  menu_labels(app).into_iter().map(str::to_string).collect()
+}
+
+#[test]
+fn the_menu_of_a_playlist_files_it_and_takes_it_out() {
+  let mut app = app(data(&["a"], vec![folder("f", &[])]));
+  let labels = playlist_menu(&mut app, "a");
+  assert!(labels.contains(&"Move to folder".into()), "{labels:?}");
+  assert!(!labels.contains(&"Remove from folder".into()), "{labels:?}");
+
+  folder_message(&mut app, FolderMessage::ChooseFor("a".into()));
+  assert_eq!(
+    app.ui.modal,
+    Some(Modal::MoveToFolder {
+      playlist: "a".into(),
+      name: String::new()
+    })
+  );
+  assert!(saves(&ui(&mut app, UiMessage::ModalChoose("f".into()))));
+  assert_eq!(app.ui.modal, None);
+  assert_eq!(filed(&app.data, 0), ["a"]);
+
+  let labels = playlist_menu(&mut app, "a");
+  assert!(labels.contains(&"Remove from folder".into()), "{labels:?}");
+  assert!(saves(&folder_message(
+    &mut app,
+    FolderMessage::Unfile("a".into())
+  )));
+  assert_eq!(app.data.folder_of("a"), None);
+}
+
+#[test]
+fn the_window_creates_a_folder_and_files_the_playlist_in_it() {
+  let mut app = app(data(&["a"], Vec::new()));
+  folder_message(&mut app, FolderMessage::ChooseFor("a".into()));
+  ui(&mut app, UiMessage::ModalName("  ".into()));
+  assert!(!saves(&ui(&mut app, UiMessage::ModalConfirm)));
+  assert!(app.ui.modal.is_some(), "a blank name keeps the window");
+  assert!(app.data.sidebar_folders.is_empty());
+
+  ui(&mut app, UiMessage::ModalName("Night".into()));
+  assert!(saves(&ui(&mut app, UiMessage::ModalConfirm)));
+  assert_eq!(app.ui.modal, None);
+  assert_eq!(app.data.sidebar_folders[0].name, "Night");
+  assert_eq!(filed(&app.data, 0), ["a"]);
+}
+
+#[test]
+fn a_playlist_gone_while_the_window_is_open_creates_nothing() {
+  let mut app = app(data(&["a"], Vec::new()));
+  folder_message(&mut app, FolderMessage::ChooseFor("a".into()));
+  app.data.delete_playlist("a");
+  ui(&mut app, UiMessage::ModalName("Night".into()));
+  ui(&mut app, UiMessage::ModalConfirm);
+  assert_eq!(app.ui.modal, None);
+  assert!(app.data.sidebar_folders.is_empty());
+}
+
+#[test]
+fn a_folder_opens_closes_and_is_renamed_from_its_menu() {
+  let mut app = app(data(&["a"], vec![folder("f", &["a"])]));
+  assert!(saves(&folder_message(
+    &mut app,
+    FolderMessage::Toggle("f".into())
+  )));
+  assert!(!app.data.sidebar_folders[0].open);
+
+  folder_message(&mut app, FolderMessage::Menu("f".into(), Point::ORIGIN));
+  assert_eq!(menu_labels(&app), ["Rename folder", "Delete folder"]);
+
+  folder_message(&mut app, FolderMessage::Rename("f".into()));
+  assert_eq!(
+    app.ui.modal,
+    Some(Modal::RenameFolder {
+      id: "f".into(),
+      name: "Folder f".into()
+    })
+  );
+  ui(&mut app, UiMessage::ModalName(" ".into()));
+  ui(&mut app, UiMessage::ModalConfirm);
+  assert!(app.ui.modal.is_some(), "a blank name keeps the window");
+  ui(&mut app, UiMessage::ModalName("Day".into()));
+  assert!(saves(&ui(&mut app, UiMessage::ModalConfirm)));
+  assert_eq!(app.ui.modal, None);
+  assert_eq!(app.data.sidebar_folders[0].name, "Day");
+}
+
+#[test]
+fn a_deleted_folder_is_offered_back() {
+  let mut app = app(data(&["a", "b"], vec![folder("f", &["b", "a"])]));
+  let before = app.data.sidebar_folders.clone();
+  assert!(saves(&folder_message(
+    &mut app,
+    FolderMessage::Delete("f".into())
+  )));
+  assert!(app.data.sidebar_folders.is_empty());
+  assert_eq!(app.data.playlists.len(), 2);
+  assert!(app.dialog.is_none());
+  let generation = app.undo.as_ref().expect("offered").0;
+  assert!(saves(&app.update(Message::Undo(generation))));
+  assert_eq!(app.data.sidebar_folders, before);
+}
+
+/// Whether the sidebar `width` CSS pixels wide shows each label.
+fn shown<const N: usize>(app: &App, width: f32, labels: [&str; N]) -> [bool; N] {
+  let settings = iced::Settings {
+    default_font: fonts::UI,
+    fonts: fonts::bytes(),
+    ..iced::Settings::default()
+  };
+  let width = tokens::css(width);
+  let mut sim = iced_test::Simulator::with_size(
+    settings,
+    iced::Size::new(width, 900.0),
+    crate::screens::chrome::sidebar(app),
+  );
+  labels.map(|label| sim.find(label).is_ok())
+}
+
+#[test]
+fn the_sidebar_shows_folders_with_their_playlists_when_open() {
+  let mut library = data(&["a"], vec![folder("f", &["a"]), folder("g", &[])]);
+  library.sidebar_folders[1].name = String::new();
+  let mut app = app(library);
+  let labels = [
+    "Folder f",
+    "1 playlist",
+    "Playlist a",
+    "Untitled folder",
+    "0 playlists",
+  ];
+  assert_eq!(shown(&app, 288.0, labels), [true; 5]);
+  app.data.toggle_folder("f");
+  assert_eq!(shown(&app, 288.0, labels), [true, true, false, true, true]);
+}
+
+#[test]
+fn the_collapsed_sidebar_shows_no_folder() {
+  let mut library = data(&["a"], vec![folder("f", &["a"])]);
+  library.sidebar_width = crate::library::SIDEBAR_COLLAPSED_WIDTH;
+  let app = app(library);
+  assert_eq!(shown(&app, 84.0, ["Folder f", "Playlist a"]), [false; 2]);
 }
