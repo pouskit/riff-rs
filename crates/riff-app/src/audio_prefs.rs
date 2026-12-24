@@ -294,7 +294,7 @@ fn preset(id: &str, name: &str, settings: Sound) -> Preset {
   }
 }
 
-/// Six presets of Riff (`defaultPresets`, `app.js:651`).
+/// Seven presets of Riff (`defaultPresets`, `app.js:651`), then the two added by riff-rs.
 #[must_use]
 pub fn default_presets() -> Vec<Preset> {
   let base = Sound::default();
@@ -351,6 +351,25 @@ pub fn default_presets() -> Vec<Preset> {
         muffled: 85.0,
         reverb: 18.0,
         volume: 1.15,
+        ..base
+      },
+    ),
+    preset(
+      "p_slowed_plain",
+      "Slowed",
+      Sound {
+        speed_pitch: 0.85,
+        ..base
+      },
+    ),
+    preset(
+      "p_slowed_rain",
+      "Slowed + reverb + rain",
+      Sound {
+        speed_pitch: 0.82,
+        reverb: 65.0,
+        echo: 15.0,
+        rain: 45.0,
         ..base
       },
     ),
@@ -524,6 +543,8 @@ pub enum SoundField {
   Distortion,
   Echo,
   Muffled,
+  Rain,
+  Vinyl,
   Low,
   Mid,
   High,
@@ -541,7 +562,7 @@ impl SoundField {
       Self::Speed | Self::SpeedPitch => (SPEED_RANGE.0, SPEED_RANGE.1, 0.05),
       Self::Pitch => (PITCH_RANGE.0, PITCH_RANGE.1, 1.0),
       Self::Volume => (VOLUME_RANGE.0, VOLUME_RANGE.1, 0.01),
-      Self::Reverb | Self::Distortion | Self::Echo | Self::Muffled => {
+      Self::Reverb | Self::Distortion | Self::Echo | Self::Muffled | Self::Rain | Self::Vinyl => {
         (EFFECT_RANGE.0, EFFECT_RANGE.1, 1.0)
       }
       Self::Low | Self::Mid | Self::High | Self::Band(_) => (EQ_RANGE.0, EQ_RANGE.1, 1.0),
@@ -637,6 +658,8 @@ impl App {
       SoundField::Distortion => live.distortion,
       SoundField::Echo => live.echo,
       SoundField::Muffled => live.muffled,
+      SoundField::Rain => live.rain,
+      SoundField::Vinyl => live.vinyl,
       SoundField::Low => live.eq.low,
       SoundField::Mid => live.eq.mid,
       SoundField::High => live.eq.high,
@@ -774,6 +797,8 @@ impl App {
       SoundField::Distortion => live.distortion = value,
       SoundField::Echo => live.echo = value,
       SoundField::Muffled => live.muffled = value,
+      SoundField::Rain => live.rain = value,
+      SoundField::Vinyl => live.vinyl = value,
       SoundField::Low => live.eq.low = value,
       SoundField::Mid => live.eq.mid = value,
       SoundField::High => live.eq.high = value,
@@ -1192,7 +1217,9 @@ mod tests {
         "Slowed + reverb",
         "Nightcore",
         "Distortion",
-        "Party bathroom"
+        "Party bathroom",
+        "Slowed",
+        "Slowed + reverb + rain"
       ]
     );
     assert_eq!(presets[0].settings, Sound::default());
@@ -1208,6 +1235,34 @@ mod tests {
     assert_close(presets[6].settings.muffled, 85.0);
     assert_close(presets[6].settings.reverb, 18.0);
     assert_close(presets[6].settings.volume, 1.15);
+    // Not in Riff: after its seven, whose ids and values do not move.
+    assert_eq!(presets[7].id, "p_slowed_plain");
+    assert_eq!(
+      presets[7].settings,
+      Sound {
+        speed_pitch: 0.85,
+        ..Sound::default()
+      }
+    );
+    assert_eq!(presets[8].id, "p_slowed_rain");
+    assert_eq!(
+      presets[8].settings,
+      Sound {
+        rain: 45.0,
+        ..presets[3].settings
+      }
+    );
+  }
+
+  #[test]
+  fn the_rain_and_vinyl_sliders_reach_the_engine() {
+    let mut app = app();
+    let engine = engine_of(&send(&mut app, AudioMessage::Set(SoundField::Rain, 60.0)));
+    assert_close(engine.rain, 60.0);
+    let engine = engine_of(&send(&mut app, AudioMessage::Set(SoundField::Vinyl, 130.0)));
+    assert_close(engine.vinyl, 100.0);
+    assert_close(app.sound_value(SoundField::Rain), 60.0);
+    assert_close(app.sound_value(SoundField::Vinyl), 100.0);
   }
 
   #[test]

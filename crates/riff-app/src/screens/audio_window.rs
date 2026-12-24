@@ -100,9 +100,12 @@ fn shown(field: SoundField, value: f32) -> String {
     SoundField::Speed | SoundField::SpeedPitch => format!("{value:.2}x"),
     SoundField::Pitch => format!("{} st", signed(value)),
     SoundField::Volume => percent(value * 100.0),
-    SoundField::Reverb | SoundField::Distortion | SoundField::Echo | SoundField::Muffled => {
-      percent(value)
-    }
+    SoundField::Reverb
+    | SoundField::Distortion
+    | SoundField::Echo
+    | SoundField::Muffled
+    | SoundField::Rain
+    | SoundField::Vinyl => percent(value),
     SoundField::Low | SoundField::Mid | SoundField::High | SoundField::Band(_) => {
       format!("{} dB", signed(value))
     }
@@ -722,6 +725,8 @@ fn effects(roles: Roles, app: &App) -> Element<'static, Message> {
       slider_item(roles, app, "Distortion", SoundField::Distortion),
       slider_item(roles, app, "Echo", SoundField::Echo),
       slider_item(roles, app, "Muffled", SoundField::Muffled),
+      slider_item(roles, app, "Rain", SoundField::Rain),
+      slider_item(roles, app, "Vinyl", SoundField::Vinyl),
     ],
     t::PANEL_GAP,
   )
