@@ -3012,11 +3012,6 @@ impl App {
     self
       .sidebar_order()
       .into_iter()
-      .filter(|id| match id.as_str() {
-        "local" => self.settings.show_local,
-        "albums" => self.settings.show_albums,
-        _ => true,
-      })
       .map(|id| {
         let screen = match id.as_str() {
           "favorites" => Screen::Liked,
@@ -3694,11 +3689,7 @@ Platform: {}
       UiMessage::OpenLocalAlbum(name) => self.open_local_album(&name),
       UiMessage::ToggleSaveAlbum => {
         let album = self.ui.album.album.clone();
-        let saved = self.data.toggle_saved_album(&album);
-        if saved && self.data.like_album_tracks {
-          let tracks = self.ui.album.tracks.clone();
-          self.data.add_favorites(&tracks, now_ms());
-        }
+        self.data.toggle_saved_album(&album);
         vec![self.data_changed()]
       }
       UiMessage::OpenArtist(name) => self.open_artist(&name),

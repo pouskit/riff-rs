@@ -1002,8 +1002,7 @@ fn sidebar_history(count: usize) -> Vec<Track> {
 }
 
 /// Profile of captures 04: nothing playing, home in the center, 568 liked tracks, a "like" playlist
-/// of 567 tracks, no pinned item nor album, history of twelve tracks, "My files" hidden
-/// (`riff_show_local` set to `false`: the row is missing on `04b-library-albums`).
+/// of 567 tracks, no pinned item nor album, history of twelve tracks.
 fn sidebar_capture(app: &mut App, tab: SidebarTab) {
   go(app, Screen::Home);
   nothing_playing(app);
@@ -1012,7 +1011,6 @@ fn sidebar_capture(app: &mut App, tab: SidebarTab) {
   app.data.playlists = vec![playlist("pl-like", "like", 0..567)];
   app.data.saved_albums.clear();
   app.data.history = sidebar_history(SIDEBAR_RECENT.len());
-  app.settings.show_local = false;
   app.update(Message::Ui(UiMessage::SidebarTab(tab)));
 }
 
@@ -1101,12 +1099,11 @@ fn sidebar_scenes() -> Vec<SidebarScene> {
       },
       None,
     ),
-    // Saved albums and "My files" (blank Riff: `riff_show_local` absent).
+    // Saved albums and "My files".
     (
       "04b2-library-albums-enregistres",
       |app| {
         sidebar_capture(app, SidebarTab::Albums);
-        app.settings.show_local = true;
         app.data.local_files = tracks(30..48);
         app.data.saved_albums = (0..6).map(album).collect();
       },
@@ -1117,7 +1114,6 @@ fn sidebar_scenes() -> Vec<SidebarScene> {
       "04b3-library-albums-files",
       |app| {
         sidebar_capture(app, SidebarTab::Albums);
-        app.settings.show_local = true;
         app.data.local_files = tracks(30..48);
       },
       None,
@@ -1127,7 +1123,6 @@ fn sidebar_scenes() -> Vec<SidebarScene> {
       "04b4-library-albums-hover",
       |app| {
         sidebar_capture(app, SidebarTab::Albums);
-        app.settings.show_local = true;
         app.data.saved_albums = (0..6).map(album).collect();
       },
       Some((130.0, 281.0)),
@@ -1983,22 +1978,16 @@ fn scenes() -> Vec<Scene> {
       app.player.current = Some(app.player.queue[7].clone());
     }),
     // Anchor 08: album scenes (08*) to insert right below this line.
-    // Capture `08-album`: Random Access Memories, 13 tracks, save button hidden (`riff_show_albums` at 0).
+    // Capture `08-album`: Random Access Memories, 13 tracks.
     ("08-album", |app| open_album(app, true)),
     // Pointer on the third line: `surface-container-high` background and favorite button. Not captured.
     ("08b-album-hover-line", |app| {
       open_album(app, true);
       app.ui.row_hover = Some((ListId::Album, 2));
     }),
-    // `riff_show_albums` at 1, album not yet saved: empty heart after the details. Not captured.
-    ("08c-album-save", |app| {
-      open_album(app, true);
-      app.settings.show_albums = true;
-    }),
     // Album saved: filled heart. Not captured.
     ("08d-album-saved", |app| {
       open_album(app, true);
-      app.settings.show_albums = true;
       let album = app.ui.album.album.clone();
       app.data.saved_albums.insert(0, album);
     }),
@@ -2236,16 +2225,6 @@ fn scenes() -> Vec<Scene> {
     }),
     ("23b-settings-banners-p2", |app| {
       settings(app, Category::Banners)
-    }),
-    ("24-settings-tracks", |app| settings(app, Category::Tracks)),
-    ("24b-settings-tracks-p2", |app| {
-      settings(app, Category::Tracks)
-    }),
-    ("24c-settings-tracks-p3", |app| {
-      settings(app, Category::Tracks)
-    }),
-    ("24d-settings-tracks-p4", |app| {
-      settings(app, Category::Tracks)
     }),
     ("25-settings-integrations", |app| {
       settings(app, Category::Integrations)

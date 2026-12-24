@@ -1147,7 +1147,6 @@ fn starting_a_jam_during_a_preset_transition_still_writes_the_new_sound() {
   let mut app = base_app(vec![track("a"), track("b"), track("c")]);
   app.update(Message::Ui(UiMessage::RowActivated(ListId::Favorites, 0)));
   loaded(&mut app);
-  assert!(app.settings.sound.smooth_presets);
   audio_pref(
     &mut app,
     AudioMessage::ApplyPreset("p_distortion".to_string()),
@@ -1173,7 +1172,6 @@ fn the_host_releasing_a_slider_broadcasts_the_effects() {
 #[test]
 fn a_preset_in_a_jam_sends_the_effects_only_and_keeps_the_personal_volume() {
   let (mut app, _, _) = guest(&AB, 0, 0, true, Vec::new());
-  app.settings.sound.smooth_presets = false;
   let effects = audio_pref(
     &mut app,
     AudioMessage::ApplyPreset("p_distortion".to_string()),
@@ -1186,7 +1184,10 @@ fn a_preset_in_a_jam_sends_the_effects_only_and_keeps_the_personal_volume() {
     }
     other => panic!("expected Op::Sound, got {other:?}"),
   }
-  // Immediate preview, without the 1.25 gain of the preset.
+  while app.ui.audio.tween.is_some() {
+    audio_pref(&mut app, AudioMessage::TweenTick);
+  }
+  // Local preview, without the 1.25 gain of the preset.
   assert!((app.ui.audio.live.distortion - 75.0).abs() < f32::EPSILON);
   assert!((app.ui.audio.live.volume - 1.0).abs() < f32::EPSILON);
   assert_eq!(app.settings.sound.active_preset, "p_default");
@@ -1195,7 +1196,6 @@ fn a_preset_in_a_jam_sends_the_effects_only_and_keeps_the_personal_volume() {
 #[test]
 fn a_custom_preset_sends_no_preset_id_and_the_host_keeps_the_active_preset_out_of_the_settings() {
   let (mut app, _) = host();
-  app.settings.sound.smooth_presets = false;
   app
     .settings
     .sound
@@ -1419,7 +1419,6 @@ fn a_host_publishes_its_position_at_the_rate_of_its_engine() {
 #[test]
 fn a_guest_ignores_received_effects_until_its_own_command_is_acknowledged() {
   let (mut app, _, anchor) = guest(&AB, 0, 0, true, Vec::new());
-  app.settings.sound.smooth_presets = false;
   audio_pref(&mut app, AudioMessage::Set(SoundField::Reverb, 40.0));
   let released = audio_pref(&mut app, AudioMessage::Commit);
   let id = commands(&released)[0].0;
@@ -1462,7 +1461,6 @@ fn a_guest_ignores_received_effects_until_its_own_command_is_acknowledged() {
 #[test]
 fn a_rejected_sound_command_gives_the_effects_back_to_the_host() {
   let (mut app, _, anchor) = guest(&AB, 0, 0, true, Vec::new());
-  app.settings.sound.smooth_presets = false;
   audio_pref(&mut app, AudioMessage::Set(SoundField::Reverb, 40.0));
   let released = audio_pref(&mut app, AudioMessage::Commit);
   let id = commands(&released)[0].0;
@@ -1608,7 +1606,6 @@ fn the_host_gets_its_own_effects_back_when_the_jam_ends_or_when_it_is_left_alone
     let (mut app, _) = host_with_sound(|app| {
       app.ui.audio.live.speed = 1.2;
     });
-    app.settings.sound.smooth_presets = false;
     let before = app.ui.audio.live;
     guest_op(&mut app, sound_op(slowed()));
     assert_ne!(app.ui.audio.live, before);
@@ -1647,8 +1644,6 @@ fn no_audio_message_writes_the_effects_of_the_jam_to_the_settings() {
     ("ResetAll", AudioMessage::ResetAll),
     ("ToggleHq", AudioMessage::ToggleHq(true)),
     ("HqEngine", AudioMessage::HqEngine("glyphs-7B".to_string())),
-    ("TogglePersist", AudioMessage::TogglePersist(true)),
-    ("ToggleSmooth", AudioMessage::ToggleSmooth(false)),
     ("Device", AudioMessage::Device(Some("sortie".to_string()))),
     (
       "DeletePreset",
@@ -1657,8 +1652,7 @@ fn no_audio_message_writes_the_effects_of_the_jam_to_the_settings() {
     ("PresetSave", AudioMessage::PresetSave),
   ];
   for (name, message) in cases {
-    let mut app = base_app(Vec::new());
-    app.settings.sound.smooth_presets = false;
+    let app = base_app(Vec::new());
     let (mut app, _) = guest_joined_with(
       app,
       SharedSound {

@@ -518,8 +518,6 @@ pub mod track_row {
   pub const PADDING_X: f32 = css(18.0);
   pub const GAP: f32 = css(16.0);
   pub const RADIUS: f32 = css(10.0);
-  /// `body.classic-track-rows .track-row` : `border-radius: 20px` (`styles.css:1592`).
-  pub const CLASSIC_RADIUS: f32 = css(20.0);
   /// `.tracks-list` : `gap: 4px` (`styles.css:1572`).
   pub const LIST_GAP: f32 = css(4.0);
   /// `.track-row-num`: 24 px, `12px x --font-scale`, color `outline` (`styles.css:1621`).
@@ -560,7 +558,7 @@ pub mod track_row {
   /// `animation-duration` of bars `.b1` to `.b4` (`styles.css:1713-1716`): the 0.8 s duration of `animation` is overridden.
   pub const BAR_DURATION_MS: [f32; 4] = [750.0, 550.0, 850.0, 650.0];
   /// `.track-row { transition: background-color 140ms ease !important }` (`styles.css:1589`): the `!important` wins over the
-  /// 70 ms of `.track-row:hover` (`styles.css:143-146`); `body.classic-track-rows` keeps 140 ms for the background (`styles.css:1594`).
+  /// 70 ms of `.track-row:hover` (`styles.css:143-146`).
   /// The hover background therefore fades both ways over 140 ms.
   pub const HOVER_MS: f32 = 140.0;
   /// `ease` : `cubic-bezier(0.25, 0.1, 0.25, 1)`.

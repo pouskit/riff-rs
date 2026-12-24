@@ -495,7 +495,6 @@ fn mix_list() -> ListRef {
 #[test]
 fn the_menu_of_each_list_offers_what_applies_to_it() {
   let mut app = app();
-  app.settings.show_albums = true;
   let common = [
     "Play",
     "Shuffle",
@@ -532,11 +531,7 @@ fn the_menu_of_each_list_offers_what_applies_to_it() {
     menu_labels(&mut app, ListRef::Artist("Band".into())),
     with(&["Block artist"])
   );
-  app.settings.show_albums = false;
-  assert_eq!(
-    menu_labels(&mut app, album("m")),
-    with(&["Download all", "Export as JSON"])
-  );
+  menu_labels(&mut app, album("m"));
   let items = &app.menu.as_ref().unwrap().items;
   assert_ne!(items[2].icon, items[3].icon, "play next and add to queue");
 }
@@ -585,26 +580,13 @@ fn a_local_album_card_plays_the_local_files_by_track_number() {
 }
 
 #[test]
-fn saving_from_a_card_saves_at_once_and_likes_the_tracks_when_they_arrive() {
+fn saving_from_a_card_saves_at_once_and_asks_for_no_track() {
   let mut app = app();
-  app.data.like_album_tracks = true;
-  let effects = run(&mut app, album("m"), ListCommand::Save);
-  assert_eq!(app.data.saved_albums.len(), 1);
-  let asked = tag(&effects);
-  play_row(&mut app);
-  ui(&mut app, UiMessage::Reply(asked, answer("m", 2)));
-  assert_eq!(app.data.favorites.len(), 5);
-  run(&mut app, album("m"), ListCommand::Save);
-  assert!(app.data.saved_albums.is_empty());
-}
-
-#[test]
-fn saving_from_a_card_asks_for_no_track_without_the_setting() {
-  let mut app = app();
-  app.data.like_album_tracks = false;
   let effects = run(&mut app, album("m"), ListCommand::Save);
   assert!(!asks_for_tracks(&effects));
   assert_eq!(app.data.saved_albums.len(), 1);
+  run(&mut app, album("m"), ListCommand::Save);
+  assert!(app.data.saved_albums.is_empty());
 }
 
 #[test]

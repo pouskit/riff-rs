@@ -869,8 +869,6 @@ pub fn track_row(app: &App, list: ListId, index: usize) -> Element<'_, Message> 
   let in_album = list == ListId::Album;
   let radius = if in_album {
     tokens::album_detail::ROW_RADIUS
-  } else if app.settings.classic_track_rows {
-    metrics::CLASSIC_RADIUS
   } else {
     metrics::RADIUS
   };

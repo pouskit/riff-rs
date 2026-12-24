@@ -197,10 +197,6 @@ pub struct NativeSettings {
   pub home_order: Vec<String>,
   pub intensity_bg: bool,
   pub highlight_buttons: bool,
-  pub search_albums: bool,
-  pub classic_track_rows: bool,
-  pub show_local: bool,
-  pub show_albums: bool,
   pub hide_titlebar: bool,
   /// Interface font, applied at the next launch (`theme::fonts::apply`). Not a Riff setting: no `riff_*` key.
   pub ui_font: UiFont,
@@ -302,10 +298,6 @@ impl Default for NativeSettings {
       home_order: DEFAULT_HOME_ORDER.iter().map(ToString::to_string).collect(),
       intensity_bg: false,
       highlight_buttons: true,
-      search_albums: true,
-      classic_track_rows: false,
-      show_local: true,
-      show_albums: false,
       hide_titlebar: false,
       ui_font: UiFont::default(),
       home_wave: true,
@@ -406,10 +398,6 @@ impl NativeSettings {
       home_order: home_order_from(storage.text("riff_home_order")),
       intensity_bg: storage.text("riff_adv_intensity_bg") == Some("true"),
       highlight_buttons: storage.text("riff_highlight_buttons") != Some("0"),
-      search_albums: storage.text("riff_adv_albums") != Some("false"),
-      classic_track_rows: storage.text("riff_classic_track_rows") == Some("1"),
-      show_local: storage.text("riff_show_local") != Some("false"),
-      show_albums: storage.text("riff_show_albums") == Some("1"),
       hide_titlebar: storage.text("riff_adv_hide_titlebar") == Some("true"),
       ui_font: defaults.ui_font,
       home_wave: storage.text("riff_adv_my_wave") != Some("false"),
@@ -609,10 +597,6 @@ impl NativeSettings {
     );
     put("riff_adv_intensity_bg", word(self.intensity_bg));
     put("riff_highlight_buttons", bit(self.highlight_buttons));
-    put("riff_adv_albums", word(self.search_albums));
-    put("riff_classic_track_rows", bit(self.classic_track_rows));
-    put("riff_show_local", word(self.show_local));
-    put("riff_show_albums", bit(self.show_albums));
     put("riff_adv_hide_titlebar", word(self.hide_titlebar));
     put("riff_adv_my_wave", word(self.home_wave));
     put("riff_adv_jump_back", word(self.home_recent));
@@ -660,8 +644,6 @@ impl NativeSettings {
       put("riff_adv_reduce_motion", word(reduced));
     }
     put("riff_perf_mode", bit(self.perf_mode));
-    put("riff_persist_sound_settings", bit(self.sound.persist));
-    put("riff_smooth_presets", word(self.sound.smooth_presets));
     put(
       "riff_audio_settings",
       serde_json::to_string(&self.sound.audio).unwrap_or_default(),
@@ -1167,9 +1149,6 @@ mod tests {
     assert!(settings.play_btn_bg);
     assert!(settings.show_explicit);
     assert!(settings.highlight_buttons);
-    assert!(settings.search_albums);
-    assert!(settings.show_local);
-    assert!(!settings.show_albums);
     assert_eq!(settings.home_layout, "spotify");
     assert_eq!(settings.nickname, "User");
     assert_eq!(settings.settings_cat, "interface");
@@ -1196,9 +1175,6 @@ mod tests {
         "riff_adv_intensity_bg": "true",
         "riff_highlight_buttons": "0",
         "riff_adv_albums": "false",
-        "riff_classic_track_rows": "1",
-        "riff_show_local": "false",
-        "riff_show_albums": "1",
         "riff_adv_hide_titlebar": "true",
         "riff_adv_my_wave": "false",
         "riff_adv_jump_back": "false",
@@ -1227,10 +1203,6 @@ mod tests {
     );
     assert!(settings.intensity_bg);
     assert!(!settings.highlight_buttons);
-    assert!(!settings.search_albums);
-    assert!(settings.classic_track_rows);
-    assert!(!settings.show_local);
-    assert!(settings.show_albums);
     assert!(settings.hide_titlebar);
     assert!(!settings.home_wave);
     assert!(!settings.home_recent);
@@ -1248,7 +1220,6 @@ mod tests {
       theme_mode: ThemeMode::Light,
       theme_brightness: 33,
       ui_scale: 115,
-      show_albums: true,
       play_btn_bg: false,
       home_layout: "riff".into(),
       nickname: "Hugo".into(),
@@ -1271,6 +1242,56 @@ mod tests {
     assert_eq!(storage.get("riff_x"), Some(&json!("[1,2]")));
     assert_eq!(storage.get("riff_y"), Some(&json!("a")));
     assert_eq!(storage.get("riff_z"), None);
+  }
+
+  /// A file as written before the settings were cut in half, every removed setting away from its fixed value.
+  fn retired_settings() -> Value {
+    json!({
+      "classicTrackRows": true,
+      "showLocal": false,
+      "showAlbums": false,
+      "searchAlbums": false,
+      "sound": { "persist": false, "smoothPresets": false, "audio": { "reverb": 40.0 } }
+    })
+  }
+
+  /// Every value of `expected` is in `saved`, at the same place.
+  fn assert_kept(expected: &Value, saved: &Value, at: &str) {
+    match expected {
+      Value::Object(fields) => {
+        for (key, value) in fields {
+          assert_kept(value, &saved[key], &format!("{at}.{key}"));
+        }
+      }
+      other => assert_eq!(other, saved, "{at}"),
+    }
+  }
+
+  #[test]
+  fn a_file_with_retired_settings_opens_keeps_them_and_ignores_them() {
+    let (dir, storage) = storage_with("{}");
+    let path = dir.join(FILE_NAME);
+    fs::write(&path, retired_settings().to_string()).unwrap();
+    let settings = NativeSettings::load_or_import(&path, &storage);
+    settings.save(&path).unwrap();
+    let saved: Value = serde_json::from_str(&fs::read_to_string(&path).unwrap()).unwrap();
+    assert_kept(&retired_settings(), &saved, "");
+
+    let mut app = crate::app::App::new(
+      crate::window::PersistedWindowState::default(),
+      settings,
+      crate::i18n::I18n::default(),
+    );
+    let tabs: Vec<String> = app
+      .sidebar_screens()
+      .into_iter()
+      .map(|(id, _)| id)
+      .collect();
+    assert!(tabs.iter().any(|id| id == "local"), "{tabs:?}");
+    assert!(tabs.iter().any(|id| id == "albums"), "{tabs:?}");
+    // The sound is always kept from one launch to the next.
+    assert!(!app.startup_sound().is_empty());
+    assert!((app.ui.audio.live.reverb - 40.0).abs() < 1e-3);
   }
 
   #[test]

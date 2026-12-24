@@ -89,14 +89,8 @@ pub fn below(page: &SearchPage) -> Range<usize> {
 fn strips(app: &App) -> impl Iterator<Item = SearchFilter> {
   let page = app.ui.search.page();
   [
-    (
-      SearchFilter::Albums,
-      app.settings.search_albums && !page.albums.is_empty(),
-    ),
-    (
-      SearchFilter::Artists,
-      app.data.search_artists && !page.artists.is_empty(),
-    ),
+    (SearchFilter::Albums, !page.albums.is_empty()),
+    (SearchFilter::Artists, !page.artists.is_empty()),
     (SearchFilter::Playlists, !page.playlists.is_empty()),
   ]
   .into_iter()
@@ -1124,13 +1118,7 @@ mod tests {
       + metrics::SECTION_MARGIN
       + 2.0 * metrics::ALBUMS_HEIGHT
       + metrics::TITLE_HEIGHT;
-    let mut shown = app(SearchFilter::All, all.clone());
-    at(&shown, above);
-    // A row hidden by its setting takes no room.
-    shown.settings.search_albums = false;
-    at(&shown, above - metrics::ALBUMS_HEIGHT);
-    shown.data.search_artists = false;
-    at(&shown, above - 2.0 * metrics::ALBUMS_HEIGHT);
+    at(&app(SearchFilter::All, all.clone()), above);
     for filter in [SearchFilter::Songs, SearchFilter::Videos] {
       at(&app(filter, all.clone()), base());
     }

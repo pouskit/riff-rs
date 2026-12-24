@@ -918,13 +918,11 @@ pub struct UserData {
   pub muted: bool,
   pub crossfade: u32,
   pub normalize: bool,
-  pub search_artists: bool,
   pub search_pos: String,
   pub show_yt_platform: bool,
   pub autoplay: bool,
   /// Discovery mode: `For you` and the radio without liked tracks or favorite artists.
   pub discovery: bool,
-  pub like_album_tracks: bool,
   pub audio_quality: String,
   /// Keys this version does not know (written by a newer one), kept on save.
   #[serde(flatten)]
@@ -977,12 +975,10 @@ impl Default for UserData {
       muted: false,
       crossfade: 0,
       normalize: false,
-      search_artists: true,
       search_pos: "middle".to_string(),
       show_yt_platform: false,
       autoplay: true,
       discovery: false,
-      like_album_tracks: false,
       audio_quality: "medium".to_string(),
     }
   }
@@ -1115,14 +1111,12 @@ impl UserData {
         .and_then(|value| value.trim().parse().ok())
         .unwrap_or(defaults.crossfade),
       normalize: flag("riff_audio_normalize"),
-      search_artists: stored_text(storage, "riff_search_artists") != Some("0"),
       search_pos: stored_text(storage, "riff_search_pos")
         .map_or(defaults.search_pos, str::to_string),
       show_yt_platform: flag("riff_show_yt_platform"),
       autoplay: stored_text(storage, "riff_adv_autoplay")
         .map_or(defaults.autoplay, |value| value == "true"),
       discovery: defaults.discovery,
-      like_album_tracks: stored_text(storage, "riff_like_album_tracks") == Some("true"),
       audio_quality: stored_text(storage, "riff_audio_quality")
         .map_or(defaults.audio_quality, str::to_string),
     };
@@ -1212,17 +1206,12 @@ impl UserData {
       Value::String(self.crossfade.to_string()),
     );
     out.insert("riff_audio_normalize".to_string(), bit(self.normalize));
-    out.insert("riff_search_artists".to_string(), bit(self.search_artists));
     out.insert("riff_search_pos".to_string(), text(&self.search_pos));
     out.insert(
       "riff_show_yt_platform".to_string(),
       bit(self.show_yt_platform),
     );
     out.insert("riff_adv_autoplay".to_string(), word(self.autoplay));
-    out.insert(
-      "riff_like_album_tracks".to_string(),
-      word(self.like_album_tracks),
-    );
     out.insert("riff_audio_quality".to_string(), text(&self.audio_quality));
     out
   }
@@ -1475,11 +1464,9 @@ mod tests {
       "riff_muted": "1",
       "riff_crossfade": "6",
       "riff_audio_normalize": "1",
-      "riff_search_artists": "0",
       "riff_search_pos": "left",
       "riff_show_yt_platform": "1",
       "riff_adv_autoplay": "false",
-      "riff_like_album_tracks": "true",
       "riff_audio_quality": "high",
       "riff_my_wave_cache": json!({ "ts": 5, "tracks": [ { "id": "w" } ] }).to_string(),
       "riff_trending_cache": json!({ "ts": 6, "tracks": [ { "id": "t" } ] }).to_string(),
@@ -1762,11 +1749,9 @@ mod tests {
       data.sidebar_width, 288,
       "without riff_sidebar_default_wide_v2: default width"
     );
-    assert!(!data.search_artists);
     assert_eq!(data.search_pos, "left");
     assert!(data.show_yt_platform);
     assert!(!data.autoplay);
-    assert!(data.like_album_tracks);
     assert_eq!(data.audio_quality, "high");
     assert_eq!(
       data.wave_cache.as_ref().unwrap().tracks[0].id.as_deref(),
@@ -2527,5 +2512,14 @@ mod tests {
     let (_dir, storage) = storage_of(&Value::Object(entries));
     let back = UserData::imported_from(&storage, NOW);
     assert_eq!(back.favorite_artists, data.favorite_artists);
+  }
+
+  #[test]
+  fn retired_data_settings_stay_in_the_file() {
+    let file = serde_json::json!({ "searchArtists": false, "likeAlbumTracks": true });
+    let data: UserData = serde_json::from_value(file.clone()).unwrap();
+    for key in ["searchArtists", "likeAlbumTracks"] {
+      assert!(data.extra.contains_key(key), "{key}");
+    }
   }
 }

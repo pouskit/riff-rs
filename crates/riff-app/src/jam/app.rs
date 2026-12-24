@@ -643,7 +643,6 @@ impl App {
   /// 1.25) and the equalizer stay the user's. Immediate local preview on the guest.
   pub(crate) fn jam_apply_preset(&mut self, preset: &Preset) -> Vec<Effect> {
     let sound = JamSound::from_sound(&preset.settings);
-    let smooth = self.settings.sound.smooth_presets;
     let id = is_default_preset(&preset.id).then(|| preset.id.clone());
     let mut effects = Vec::new();
     if self.jam_is_guest()
@@ -653,9 +652,9 @@ impl App {
         .is_some_and(|jam| jam.phase == Phase::Live)
     {
       let target = sound.apply_to(self.ui.audio.live);
-      effects.extend(self.move_sound_to(target, smooth));
+      effects.extend(self.move_sound_to(target, true));
     }
-    effects.extend(self.jam_send_sound(sound, smooth, id));
+    effects.extend(self.jam_send_sound(sound, true, id));
     effects
   }
 

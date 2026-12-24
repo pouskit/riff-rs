@@ -276,8 +276,7 @@ fn side<'a>(
     {
       body = body.push(mix_feedback(app, roles));
     }
-  } else if app.settings.show_albums {
-    // `body.hide-albums-tab #btn-save-album { display: none }` (`styles.css:9741`), `riff_show_albums` set to 1 to show it.
+  } else {
     let glyph = if app.data.is_album_saved(album) {
       icons::FAVORITE_FILLED
     } else {

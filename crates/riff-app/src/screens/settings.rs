@@ -1670,7 +1670,6 @@ fn has_hint_class(label: &str) -> bool {
       | "Connected liquid visualizer"
       | "Enable banners"
       | "Track banners"
-      | "Classic rounded track cards"
       | "Translation language"
   )
 }
@@ -1985,7 +1984,6 @@ fn category_icon(category: Category) -> &'static str {
     Category::Theme | Category::CustomThemes => icons::SET_THEME,
     Category::Banners => icons::SET_BANNERS,
     Category::Home => icons::SET_HOME,
-    Category::Tracks => icons::SET_TRACKS,
     Category::Playback => icons::SET_PLAYBACK,
     Category::Lyrics => icons::SET_LYRICS,
     Category::Integrations => icons::SET_INTEGRATIONS,
@@ -2678,8 +2676,7 @@ mod tests {
   #[test]
   fn the_three_settings_with_a_hint_class_pad_wider() {
     assert!(has_hint_class("Enable banners"));
-    assert!(has_hint_class("Classic rounded track cards"));
-    assert!(!has_hint_class("Show Albums tab"));
+    assert!(!has_hint_class("Crossfade"));
   }
 
   #[test]

@@ -152,7 +152,6 @@ pub const CTX_BLOCK_ARTIST: &str = "\u{f0cd}";
 pub const SET_INTERFACE: &str = "\u{f0e0}";
 pub const SET_THEME: &str = "\u{f0e1}";
 pub const SET_BANNERS: &str = "\u{f0e2}";
-pub const SET_TRACKS: &str = "\u{f0e3}";
 pub const SET_INTEGRATIONS: &str = "\u{f0e4}";
 pub const SET_STORAGE: &str = "\u{f0e5}";
 pub const SET_ADVANCED: &str = "\u{f0e6}";
@@ -290,7 +289,6 @@ const SPECS: &[Spec] = &[
   spec!(SET_INTERFACE, "set-interface", 20.0),
   spec!(SET_THEME, "set-theme", 20.0),
   spec!(SET_BANNERS, "set-banners", 20.0),
-  spec!(SET_TRACKS, "set-tracks", 20.0),
   spec!(SET_INTEGRATIONS, "set-integrations", 20.0),
   spec!(SET_STORAGE, "set-storage", 20.0),
   spec!(SET_ADVANCED, "set-advanced", 20.0),

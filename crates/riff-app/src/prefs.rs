@@ -3,7 +3,6 @@
 use crate::app::{App, Effect, Message};
 use crate::manage::ImportKind;
 use crate::prefs_visual::{VisualBool, VisualChoice, VisualInt};
-use crate::screens::Screen;
 use crate::settings::{DEFAULT_HOME_ORDER, DiscordStatus, DiscordTime, ThemeMode, UI_SCALE_RANGE};
 use crate::system::wallpaper::{OutputMode, TransitionAnchor, TransitionEasing};
 use crate::theme::fonts::UiFont;
@@ -25,7 +24,6 @@ pub enum Category {
   Theme,
   Banners,
   Home,
-  Tracks,
   Playback,
   Lyrics,
   Integrations,
@@ -38,12 +36,11 @@ pub enum Category {
 }
 
 impl Category {
-  pub const ALL: [Self; 14] = [
+  pub const ALL: [Self; 13] = [
     Self::Interface,
     Self::Theme,
     Self::Banners,
     Self::Home,
-    Self::Tracks,
     Self::Playback,
     Self::Lyrics,
     Self::Integrations,
@@ -63,7 +60,6 @@ impl Category {
       Self::Theme => "theme",
       Self::Banners => "banners",
       Self::Home => "home",
-      Self::Tracks => "tracks",
       Self::Playback => "playback",
       Self::Lyrics => "lyrics",
       Self::Integrations => "integrations",
@@ -83,7 +79,6 @@ impl Category {
       Self::Theme => "Theme",
       Self::Banners => "Banners",
       Self::Home => "Home",
-      Self::Tracks => "Tracks",
       Self::Playback => "Playback",
       Self::Lyrics => "Lyrics",
       Self::Integrations => "Integrations",
@@ -96,9 +91,13 @@ impl Category {
     }
   }
 
-  /// Unknown value: `interface`.
+  /// Page of a saved `settings_cat`: a merged page opens the one that absorbed it. Unknown value: `interface`.
   #[must_use]
   pub fn parse(value: &str) -> Self {
+    let value = match value {
+      "tracks" => "playback",
+      other => other,
+    };
     Self::ALL
       .into_iter()
       .find(|category| category.key() == value)
@@ -115,10 +114,6 @@ pub enum BoolKey {
   ShowExplicit,
   IntensityBg,
   HighlightButtons,
-  SearchAlbums,
-  ClassicRows,
-  ShowLocal,
-  ShowAlbums,
   HideTitlebar,
   PerfMode,
   ReduceMotion,
@@ -126,14 +121,10 @@ pub enum BoolKey {
   HomeRecent,
   HomeArtists,
   ShowYtPlatform,
-  SearchArtists,
-  LikeAlbumTracks,
   Autoplay,
   Discovery,
   Normalize,
   Translation,
-  SmoothPresets,
-  PersistSound,
   TrayOnClose,
   MediaSession,
   DiscordRpc,
@@ -601,56 +592,7 @@ pub const ENTRIES: &[Entry] = &[
     "Favorite artists on home page",
     Control::Toggle(BoolKey::HomeArtists),
   ),
-  // Tracks: how tracks, albums and search results appear in the library.
-  entry(
-    Category::Tracks,
-    "Classic rounded track cards",
-    "Use rounder 20px corners and press animation on track rows",
-    Control::Toggle(BoolKey::ClassicRows),
-  ),
-  entry(
-    Category::Tracks,
-    "Show explicit tag [E] on tracks",
-    "Displays [E] badge next to tracks with explicit content",
-    Control::Toggle(BoolKey::ShowExplicit),
-  ),
-  entry(
-    Category::Tracks,
-    "Show My files tab",
-    "",
-    Control::Toggle(BoolKey::ShowLocal),
-  ),
-  entry(
-    Category::Tracks,
-    "Show Albums tab",
-    "Display saved albums in the sidebar and album page",
-    Control::Toggle(BoolKey::ShowAlbums),
-  ),
-  entry(
-    Category::Tracks,
-    "Like all album tracks when saving album",
-    "Automatically add all tracks of an album to favorites when saving it",
-    Control::Toggle(BoolKey::LikeAlbumTracks),
-  ),
-  entry(
-    Category::Tracks,
-    "Show artists in search",
-    "",
-    Control::Toggle(BoolKey::SearchArtists),
-  ),
-  entry(
-    Category::Tracks,
-    "Albums",
-    "Shows albums in search results",
-    Control::Toggle(BoolKey::SearchAlbums),
-  ),
-  entry(
-    Category::Tracks,
-    "Blocked artists & tracks",
-    "Blocked items are hidden from recommendations and auto-skipped",
-    Control::Panel(Panel::Blocked),
-  ),
-  // Playback: what plays next, then sound.
+  // Playback: what plays next, the sound, then what the lists show and skip.
   entry(
     Category::Playback,
     "Song quality",
@@ -662,12 +604,6 @@ pub const ENTRIES: &[Entry] = &[
     "Autoplay similar tracks",
     "When the queue ends, keep playing more from the same artists, then your wave",
     Control::Toggle(BoolKey::Autoplay),
-  ),
-  entry(
-    Category::Playback,
-    "Discovery mode",
-    "For you and the radio skip your liked tracks and favorite artists, only similar ones",
-    Control::Toggle(BoolKey::Discovery),
   ),
   entry(
     Category::Playback,
@@ -689,17 +625,16 @@ pub const ENTRIES: &[Entry] = &[
   ),
   entry(
     Category::Playback,
-    "Smooth preset transitions",
-    "",
-    Control::Toggle(BoolKey::SmoothPresets),
+    "Show explicit tag [E] on tracks",
+    "Displays [E] badge next to tracks with explicit content",
+    Control::Toggle(BoolKey::ShowExplicit),
   ),
   entry(
     Category::Playback,
-    "Save sound settings",
-    "Automatically save High Quality, effects and the active preset",
-    Control::Toggle(BoolKey::PersistSound),
-  ),
-  // Lyrics: where they come from, how they scroll and highlight, then translation and the other windows.
+    "Blocked artists & tracks",
+    "Blocked items are hidden from recommendations and auto-skipped",
+    Control::Panel(Panel::Blocked),
+  ), // Lyrics: where they come from, how they scroll and highlight, then translation and the other windows.
   entry(
     Category::Lyrics,
     "Online lyrics lookup",
@@ -1046,6 +981,20 @@ pub const ENTRIES: &[Entry] = &[
   ),
 ];
 
+/// Words that find an entry besides its label, in English and French: the names of the settings merged into it.
+const KEYWORDS: &[(&str, &str)] = &[
+  (
+    "Customize sidebar & home layout",
+    "albums tab my files · onglet albums mes fichiers",
+  ),
+  (
+    "Audio settings",
+    "equalizer sound preset output · égaliseur son préréglage sortie",
+  ),
+  ("Show explicit tag [E] on tracks", "tracks · morceaux"),
+  ("Blocked artists & tracks", "tracks · morceaux bloqués"),
+];
+
 /// Entries of a category.
 pub fn in_category(category: Category) -> impl Iterator<Item = &'static Entry> {
   ENTRIES
@@ -1053,7 +1002,8 @@ pub fn in_category(category: Category) -> impl Iterator<Item = &'static Entry> {
     .filter(move |entry| entry.category == category)
 }
 
-/// Setting search: English or translated label, case-insensitive. `translate` gives the displayed label.
+/// Setting search: English or translated label, or a word of [`KEYWORDS`], case-insensitive. `translate` gives the
+/// displayed label.
 pub fn matching(query: &str, translate: impl Fn(&str) -> String) -> Vec<&'static Entry> {
   let query = query.trim().to_lowercase();
   if query.is_empty() {
@@ -1064,6 +1014,9 @@ pub fn matching(query: &str, translate: impl Fn(&str) -> String) -> Vec<&'static
     .filter(|entry| {
       entry.label.to_lowercase().contains(&query)
         || translate(entry.label).to_lowercase().contains(&query)
+        || KEYWORDS
+          .iter()
+          .any(|(label, words)| *label == entry.label && words.contains(&query))
     })
     .collect()
 }
@@ -1211,10 +1164,6 @@ impl App {
       BoolKey::ShowExplicit => settings.show_explicit,
       BoolKey::IntensityBg => settings.intensity_bg,
       BoolKey::HighlightButtons => settings.highlight_buttons,
-      BoolKey::SearchAlbums => settings.search_albums,
-      BoolKey::ClassicRows => settings.classic_track_rows,
-      BoolKey::ShowLocal => settings.show_local,
-      BoolKey::ShowAlbums => settings.show_albums,
       BoolKey::HideTitlebar => settings.hide_titlebar,
       BoolKey::PerfMode => settings.perf_mode,
       BoolKey::ReduceMotion => crate::motion::reduced(),
@@ -1222,14 +1171,10 @@ impl App {
       BoolKey::HomeRecent => settings.home_recent,
       BoolKey::HomeArtists => settings.home_artists,
       BoolKey::ShowYtPlatform => self.data.show_yt_platform,
-      BoolKey::SearchArtists => self.data.search_artists,
-      BoolKey::LikeAlbumTracks => self.data.like_album_tracks,
       BoolKey::Autoplay => self.data.autoplay,
       BoolKey::Discovery => self.data.discovery,
       BoolKey::Normalize => self.data.normalize,
       BoolKey::Translation => self.ui.prefs.translation,
-      BoolKey::SmoothPresets => settings.sound.smooth_presets,
-      BoolKey::PersistSound => settings.sound.persist,
       BoolKey::TrayOnClose => settings.tray_on_close,
       BoolKey::MediaSession => settings.media_session,
       BoolKey::DiscordRpc => settings.discord_rpc,
@@ -1307,8 +1252,6 @@ impl App {
   fn set_bool(&mut self, key: BoolKey, value: bool) -> Vec<Effect> {
     let settings = &mut self.settings;
     match key {
-      BoolKey::SmoothPresets => settings.sound.smooth_presets = value,
-      BoolKey::PersistSound => settings.sound.persist = value,
       BoolKey::TrayOnClose => settings.tray_on_close = value,
       BoolKey::MediaSession => settings.media_session = value,
       BoolKey::DiscordRpc => settings.discord_rpc = value,
@@ -1337,16 +1280,6 @@ impl App {
         settings.highlight_buttons = value;
         self.refresh_theme();
       }
-      BoolKey::SearchAlbums => settings.search_albums = value,
-      BoolKey::ClassicRows => settings.classic_track_rows = value,
-      BoolKey::ShowLocal => {
-        settings.show_local = value;
-        return self.leave_hidden_tab(value, Screen::Library);
-      }
-      BoolKey::ShowAlbums => {
-        settings.show_albums = value;
-        return self.leave_hidden_tab(value, Screen::Albums);
-      }
       BoolKey::HideTitlebar => settings.hide_titlebar = value,
       BoolKey::PerfMode => {
         settings.perf_mode = value;
@@ -1368,14 +1301,6 @@ impl App {
       BoolKey::HomeArtists => settings.home_artists = value,
       BoolKey::ShowYtPlatform => {
         self.data.show_yt_platform = value;
-        return vec![self.data_changed()];
-      }
-      BoolKey::SearchArtists => {
-        self.data.search_artists = value;
-        return vec![self.data_changed()];
-      }
-      BoolKey::LikeAlbumTracks => {
-        self.data.like_album_tracks = value;
         return vec![self.data_changed()];
       }
       BoolKey::Autoplay => {
@@ -1421,15 +1346,6 @@ impl App {
       }
     }
     self.save_settings()
-  }
-
-  /// `switchView('discover')` : on quitte un onglet qu'on vient de masquer.
-  fn leave_hidden_tab(&mut self, shown: bool, screen: Screen) -> Vec<Effect> {
-    let mut effects = self.save_settings();
-    if !shown && self.screen == screen {
-      effects.extend(self.update(Message::Navigate(Screen::Home)));
-    }
-    effects
   }
 
   fn set_int(&mut self, key: IntKey, value: i32) -> Vec<Effect> {
@@ -1820,7 +1736,7 @@ mod tests {
       .any(|effect| matches!(effect, Effect::SaveSettings(_)))
   }
 
-  const ALL_BOOLS: [BoolKey; 34] = [
+  const ALL_BOOLS: [BoolKey; 26] = [
     BoolKey::TrayOnClose,
     BoolKey::MediaSession,
     BoolKey::DiscordRpc,
@@ -1830,18 +1746,12 @@ mod tests {
     BoolKey::UpdateCheck,
     BoolKey::ReleaseCheck,
     BoolKey::WallpaperSync,
-    BoolKey::SmoothPresets,
-    BoolKey::PersistSound,
     BoolKey::CompactEngine,
     BoolKey::HideEngine,
     BoolKey::PlayBtnBg,
     BoolKey::ShowExplicit,
     BoolKey::IntensityBg,
     BoolKey::HighlightButtons,
-    BoolKey::SearchAlbums,
-    BoolKey::ClassicRows,
-    BoolKey::ShowLocal,
-    BoolKey::ShowAlbums,
     BoolKey::HideTitlebar,
     BoolKey::PerfMode,
     BoolKey::ReduceMotion,
@@ -1849,8 +1759,6 @@ mod tests {
     BoolKey::HomeRecent,
     BoolKey::HomeArtists,
     BoolKey::ShowYtPlatform,
-    BoolKey::SearchArtists,
-    BoolKey::LikeAlbumTracks,
     BoolKey::Autoplay,
     BoolKey::Discovery,
     BoolKey::Normalize,
@@ -2002,6 +1910,51 @@ mod tests {
     assert!((app.scale_factor() - 1.0).abs() < f32::EPSILON);
     send(&mut app, SettingsMessage::SetInt(IntKey::UiScale, 126));
     assert!((app.scale_factor() - 1.2).abs() < 1e-5);
+  }
+
+  /// The first entry whose words contain `query`, in English.
+  fn found(query: &str) -> Vec<&'static str> {
+    matching(query, |label| label.to_string())
+      .iter()
+      .map(|entry| entry.label)
+      .collect()
+  }
+
+  #[test]
+  fn playback_absorbs_the_tracks_page() {
+    assert_eq!(
+      labels(Category::Playback),
+      [
+        "Song quality",
+        "Autoplay similar tracks",
+        "Crossfade",
+        "Volume normalization",
+        "Audio settings",
+        "Show explicit tag [E] on tracks",
+        "Blocked artists & tracks",
+      ]
+    );
+    assert_eq!(Category::parse("tracks"), Category::Playback);
+  }
+
+  #[test]
+  fn a_merged_setting_is_found_by_its_former_words() {
+    for (query, label) in [
+      ("albums tab", "Customize sidebar & home layout"),
+      ("my files", "Customize sidebar & home layout"),
+      ("tracks", "Blocked artists & tracks"),
+      ("equalizer", "Audio settings"),
+      ("préréglage", "Audio settings"),
+    ] {
+      assert!(found(query).contains(&label), "{query}: {:?}", found(query));
+    }
+  }
+
+  #[test]
+  fn every_search_word_belongs_to_an_entry() {
+    for (label, _) in KEYWORDS {
+      assert!(ENTRIES.iter().any(|entry| entry.label == *label), "{label}");
+    }
   }
 
   #[test]
@@ -2311,12 +2264,7 @@ mod tests {
       ]
     );
     let playback = labels(Category::Playback);
-    for label in [
-      "Song quality",
-      "Autoplay similar tracks",
-      "Discovery mode",
-      "Crossfade",
-    ] {
+    for label in ["Song quality", "Autoplay similar tracks", "Crossfade"] {
       assert!(playback.contains(&label), "{label}");
     }
     let lyrics = labels(Category::Lyrics);

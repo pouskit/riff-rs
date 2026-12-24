@@ -2592,9 +2592,8 @@ fn opening_an_album_loads_its_tracks_and_a_late_answer_is_ignored() {
 }
 
 #[test]
-fn saving_an_album_can_also_like_its_tracks() {
+fn saving_an_album_likes_none_of_its_tracks() {
   let mut app = app();
-  app.data.like_album_tracks = true;
   app.ui.album.album = SavedAlbum {
     id: Some("al".into()),
     ..SavedAlbum::default()
@@ -2602,7 +2601,7 @@ fn saving_an_album_can_also_like_its_tracks() {
   app.ui.album.tracks = tracks(&["new"]);
   ui(&mut app, UiMessage::ToggleSaveAlbum);
   assert_eq!(app.data.saved_albums.len(), 1);
-  assert!(app.data.is_favorite(&track("new")));
+  assert!(!app.data.is_favorite(&track("new")));
   ui(&mut app, UiMessage::ToggleSaveAlbum);
   assert!(app.data.saved_albums.is_empty());
 }
@@ -3827,7 +3826,6 @@ fn the_sidebar_edge_reports_its_hover() {
 #[test]
 fn the_sidebar_order_can_change_and_be_reset() {
   let mut app = app();
-  app.settings.show_albums = true;
   let first = |app: &App| app.sidebar_screens()[0].1;
   assert_eq!(first(&app), Screen::Home);
   ui(
@@ -3846,38 +3844,19 @@ fn the_sidebar_order_can_change_and_be_reset() {
 }
 
 #[test]
-fn the_albums_tab_is_hidden_by_default_like_riff() {
+fn every_tab_is_always_in_the_sidebar() {
   let app = app();
-  assert!(
-    !app
-      .sidebar_screens()
-      .iter()
-      .any(|(_, screen)| *screen == Screen::Albums)
-  );
-}
-
-#[test]
-fn hiding_the_current_tab_goes_back_home() {
-  let mut app = app();
-  app.settings.show_local = true;
-  app.update(Message::Navigate(Screen::Library));
-  app.update(Message::Settings(SettingsMessage::SetBool(
-    BoolKey::ShowLocal,
-    false,
-  )));
-  assert_eq!(app.screen, Screen::Home);
-  assert!(
-    !app
-      .sidebar_screens()
-      .iter()
-      .any(|(_, screen)| *screen == Screen::Library)
-  );
+  let screens: Vec<Screen> = app
+    .sidebar_screens()
+    .into_iter()
+    .map(|(_, screen)| screen)
+    .collect();
+  assert!(screens.contains(&Screen::Albums) && screens.contains(&Screen::Library));
 }
 
 #[test]
 fn an_imported_order_keeps_known_entries_and_adds_the_missing_ones() {
   let mut app = app();
-  app.settings.show_albums = true;
   // A saved "queue" entry is ignored: the rest keeps its order, nothing is lost.
   app.data.sidebar_order = ["history", "queue", "favorites", "inconnu"]
     .map(String::from)

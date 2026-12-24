@@ -1116,22 +1116,6 @@ fn output(roles: Roles, app: &App) -> Element<'static, Message> {
         t::ITEM_PADDING_Y,
       ),
       fade,
-      bool_row(
-        roles,
-        app,
-        "Smooth preset transitions",
-        None,
-        sound.smooth_presets,
-        send(AudioMessage::ToggleSmooth(!sound.smooth_presets)),
-      ),
-      bool_row(
-        roles,
-        app,
-        "Save sound settings",
-        None,
-        sound.persist,
-        send(AudioMessage::TogglePersist(!sound.persist)),
-      ),
     ],
     t::PANEL_GAP,
   )

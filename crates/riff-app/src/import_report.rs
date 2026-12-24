@@ -151,6 +151,18 @@ const DROPPED: &[&str] = &[
   "riff_keyboard_shortcuts",
 ];
 
+/// Keys of settings this version no longer has, their value being fixed: ignored, neither kept nor reported.
+const RETIRED: &[&str] = &[
+  "riff_adv_albums",
+  "riff_classic_track_rows",
+  "riff_like_album_tracks",
+  "riff_persist_sound_settings",
+  "riff_search_artists",
+  "riff_show_albums",
+  "riff_show_local",
+  "riff_smooth_presets",
+];
+
 /// Keys whose value is JSON stored in a string: unreadable = invalid value.
 const JSON_KEYS: &[&str] = &[
   "devsize_favorites",
@@ -195,7 +207,7 @@ fn is_cache(key: &str) -> bool {
 }
 
 fn is_dropped(key: &str) -> bool {
-  DROPPED.contains(&key) || is_cache(key)
+  DROPPED.contains(&key) || RETIRED.contains(&key) || is_cache(key)
 }
 
 /// Why a key has no native equivalent.
@@ -361,7 +373,7 @@ impl ImportReport {
     let keys: BTreeSet<&String> = view.entries().keys().collect();
     for key in keys {
       let key = key.as_str();
-      if is_secret(key) {
+      if is_secret(key) || RETIRED.contains(&key) {
         continue;
       }
       if read.contains(key) {
@@ -624,6 +636,35 @@ mod tests {
     assert_eq!(report.unknown, ["riff_cle_inconnue"]);
     let shown = format!("{report:?}");
     assert!(!shown.contains("VALEUR"), "{shown}");
+  }
+
+  #[test]
+  fn retired_settings_are_ignored_without_a_word() {
+    const KEYS: &[&str] = &[
+      "riff_classic_track_rows",
+      "riff_show_local",
+      "riff_show_albums",
+      "riff_adv_albums",
+      "riff_search_artists",
+      "riff_like_album_tracks",
+      "riff_persist_sound_settings",
+      "riff_smooth_presets",
+    ];
+    let entries: Map<String, Value> = KEYS
+      .iter()
+      .map(|key| ((*key).to_string(), Value::String("garbage".to_string())))
+      .collect();
+    let storage = LegacyStorage::from_entries(&entries);
+    let report = ImportReport::new(&storage);
+    assert_eq!(report, ImportReport::default());
+    assert_eq!(ImportOffer::count(&storage).settings, 0);
+    let settings = NativeSettings::imported_from(&storage);
+    assert!(settings.legacy.is_empty(), "{:?}", settings.legacy);
+    let mut exported = settings.to_legacy_entries();
+    exported.extend(UserData::imported_from(&storage, 0).to_legacy_entries());
+    for key in KEYS {
+      assert!(!exported.contains_key(*key), "{key}");
+    }
   }
 
   #[test]

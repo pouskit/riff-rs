@@ -1060,7 +1060,6 @@ fn account_local_keys_cover_every_path_or_url_key() {
     "riff_blocked_artists",
     "riff_discord_artist_status",
     "riff_favorite_artists",
-    "riff_search_artists",
     "riff_unfollowed_artists",
     // Paths to hide from the library: compared as text, never opened.
     "riff_removed_local_paths",
