@@ -46,7 +46,7 @@ use riff_app::prefs::{BoolKey, Category, SettingsMessage, TextKey};
 use riff_app::screens::Screen;
 use riff_app::settings::{NativeSettings, ThemeMode};
 use riff_app::ui::{
-  ArtistHit, ArtistTab, ArtistView, CardGrid, HomeRow, ListId, Modal, ReplyTag, SearchFilter,
+  ArtistHit, ArtistShelf, ArtistView, CardGrid, HomeRow, ListId, Modal, ReplyTag, SearchFilter,
   SearchPage, SearchTop, SidebarTab, TrackCommand, UiMessage,
 };
 use riff_app::user_data::{
@@ -1426,7 +1426,7 @@ const RAM_TRACKS: [(&str, &str, f64); 13] = [
   ("Contact", "Daft Punk", 381.0),
 ];
 
-/// Response of `/api/albums/tracks` for the album of `08-album` (`no`: track number, `app.js:9707`).
+/// Response of `/api/ytm/album` for the album of `08-album` (`no`: track number, `app.js:9707`).
 fn ram_reply() -> serde_json::Value {
   let tracks: Vec<_> = RAM_TRACKS
     .iter()
@@ -1676,15 +1676,11 @@ fn artist_albums() -> Vec<SavedAlbum> {
   .collect()
 }
 
-/// French labels of capture 09: "Tracks" becomes "Pistes" and "Bio" "Biographie" (translation cache of the
-/// captured profile); "Follow", "Block", "Popular Songs" and "Show all" stay in English.
+/// French label of capture 09: "Bio" becomes "Biographie" (translation cache of the captured profile); "Follow",
+/// "Block", "Popular Songs" and "Show all" stay in English.
 fn french_artist() -> I18n {
   let dir = temp::TempDir::new("ui-snapshots-i18n-artist");
-  fs::write(
-    dir.join("fr.json"),
-    r#"{"Tracks":"Pistes","Bio":"Biographie"}"#,
-  )
-  .expect("traduction");
+  fs::write(dir.join("fr.json"), r#"{"Bio":"Biographie"}"#).expect("traduction");
   I18n::load("fr", &dir)
 }
 
@@ -2065,20 +2061,14 @@ fn scenes() -> Vec<Scene> {
       artist_capture(app);
       app.ui.row_hover = Some((ListId::Artist, 1));
     }),
-    // Albums tab: not captured by `ui-reference` (INDEX.md, "Not captured"), rendered from styles.css.
-    ("09c-artist-tab-albums", |app| {
-      artist_capture(app);
-      app.ui.artist.tab = ArtistTab::Albums;
-    }),
-    // Albums tab, pointer on the third card: 2 px lift.
+    // Pointer on the second album: 2 px lift.
     ("09d-artist-albums-card-hover", |app| {
       artist_capture(app);
-      app.ui.artist.tab = ArtistTab::Albums;
-      app.ui.card_hover = Some((CardGrid::Artist, 2));
+      app.ui.card_hover = Some((CardGrid::Artist(ArtistShelf::Albums), 1));
     }),
     // Third track playing: `primary` title, `surface-container-high` background.
     ("09e-artist-playing", artist_playing),
-    // Expected server response: loader, tabs hidden, no listener.
+    // Expected server response: loader, no listener.
     ("09f-artist-loading", |app| {
       artist_capture(app);
       let view = &mut app.ui.artist;
@@ -2088,7 +2078,7 @@ fn scenes() -> Vec<Scene> {
         ..ArtistView::default()
       };
     }),
-    // `/api/artist` failure: "No tracks found for this artist.", without banner.
+    // Artist not found: "No tracks found for this artist.", without banner.
     ("09g-artist-error", |app| {
       artist_capture(app);
       let view = &mut app.ui.artist;
@@ -3662,17 +3652,15 @@ fn motion_scenes() -> Vec<MotionScene> {
         app.artist_motion.badge = Some(t0);
       },
     },
-    // 61b: Albums tab, `artistPaneSlideIn 260ms cubic-bezier(0.2, 0, 0, 1) both` (`styles.css:2083-2086`, `2127-2129`) started at t0 (click on the tab,
-    // `app.js:11911-11918`). Origin: center of the panel. Expected values (x = 0.6 s (1-s)^2 + s^3, y = 3 s^2 - 2 s^3, `translateY` = 9.45 px screen
+    // 61b: page entry, `artistPaneSlideIn 260ms cubic-bezier(0.2, 0, 0, 1) both` (`styles.css:2083-2086`, `2127-2129`) started at t0. Origin: center of the panel. Expected values (x = 0.6 s (1-s)^2 + s^3, y = 3 s^2 - 2 s^3, `translateY` = 9.45 px screen
     // x (1 - y), scale = 0.99 + 0.01 y): 0 ms y = 0 (opacity 0, 9.45 px, 0.99); 26 ms y = 0.156 (7.97 px, 0.9916); 65 ms y = 0.607 (3.71 px, 0.9961);
     // 130 ms y = 0.878 (1.15 px, 0.9988); 259 ms y = 1.000; 260 ms and 600 ms: rest (no transform).
     MotionScene {
-      name: "61b-tab-albums-default",
+      name: "61b-artist-pane-default",
       reference: None,
       times_ms: &[0, 26, 65, 130, 259, 260, 600],
       setup: |app, t0| {
         artist_capture(app);
-        app.ui.artist.tab = ArtistTab::Albums;
         app.artist_motion.pane = Some(t0);
       },
     },
@@ -3694,7 +3682,7 @@ fn motion_scenes() -> Vec<MotionScene> {
         app.artist_motion.loader = Some(t0);
       },
     },
-    // 61d: Tracks tab ("Popular Songs"), same values as 61b.
+    // 61d: "Popular Songs", same values as 61b.
     MotionScene {
       name: "61d-tab-tracks-default",
       reference: None,

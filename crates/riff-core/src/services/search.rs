@@ -650,6 +650,7 @@ const YTM_SEARCH_BUDGET: Duration = Duration::from_secs(8);
 /// Cap on a `search` or `browse` response body: a page of 100 tracks with their menus.
 const MAX_RESPONSE_BYTES: u64 = 4 * 1024 * 1024;
 
+#[derive(Debug, Clone, Copy)]
 pub(super) enum YtmFailure {
   /// An HTTP response arrived, none of them usable.
   Refused,
@@ -669,6 +670,20 @@ fn ytm_search_body(query: &str, params: Option<&str>) -> Value {
   payload
 }
 
+/// A search of one kind, among [`YTM_FILTERS`].
+pub(super) async fn ytm_filtered_search(
+  core: &Core,
+  query: &str,
+  filter: &str,
+) -> Result<Value, YtmFailure> {
+  let params = YTM_FILTERS
+    .iter()
+    .find(|(name, _)| *name == filter)
+    .and_then(|(_, params)| *params);
+  let payload = ytm_search_body(query, params);
+  ytm_post(core, YTM_SEARCH_URL, &payload, 10_000, 0).await
+}
+
 pub async fn ytm_search_request(
   core: &Core,
   query: &str,
@@ -682,12 +697,29 @@ pub async fn ytm_search_request(
     .ok()
 }
 
-/// The page of an album (`MPRE…`) or a playlist (`VL…`).
-pub(crate) async fn ytm_browse_request(core: &Core, id: &str) -> Option<Value> {
-  let payload = json!({ "context": client_context(), "browseId": id });
-  ytm_post(core, YTM_BROWSE_URL, &payload, 10_000, 0)
-    .await
-    .ok()
+/// The page of an artist, an album or a playlist.
+pub(super) async fn ytm_browse_request(
+  core: &Core,
+  id: &str,
+  params: Option<&str>,
+) -> Result<Value, YtmFailure> {
+  let mut payload = json!({ "context": client_context(), "browseId": id });
+  if let Some(params) = params {
+    payload["params"] = Value::from(params);
+  }
+  ytm_post(core, YTM_BROWSE_URL, &payload, 10_000, 0).await
+}
+
+/// The tracks that follow those of a `browse` page.
+pub(super) async fn ytm_browse_more(core: &Core, token: &str) -> Result<Value, YtmFailure> {
+  ytm_post(
+    core,
+    YTM_BROWSE_URL,
+    &next_continuation_body(token),
+    10_000,
+    0,
+  )
+  .await
 }
 
 // YouTube refuses per address family: on 403 or 429, one retry from the other one, proxy still in the way.

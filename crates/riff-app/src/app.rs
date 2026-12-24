@@ -1267,17 +1267,17 @@ impl App {
       return false;
     };
     // The artist page is not virtual: all its rows are built.
-    let all = (list == ListId::Artist).then(|| 0..self.list_len(list));
-    let windowed = all.is_none().then(|| self.visible_rows(list));
-    let mut rows = all
-      .into_iter()
-      .flatten()
-      .chain(windowed.into_iter().flatten());
-    rows.any(|index| {
+    let playing = |list: ListId, index: usize| {
       self
         .list_track(list, index)
         .is_some_and(|track| current.is_same(track, &self.data.platform))
-    })
+    };
+    if list == ListId::Artist {
+      return [ListId::Artist, ListId::ArtistVideos]
+        .into_iter()
+        .any(|list| (0..self.list_len(list)).any(|index| playing(list, index)));
+    }
+    self.visible_rows(list).any(|index| playing(list, index))
   }
 
   /// Heights of the four bars of the current row at `App::now` (fractions of `.sp-playing-bars`).
@@ -1675,10 +1675,22 @@ impl App {
       Screen::PlaylistDetail => Some(ListId::Playlist),
       Screen::Search => Some(ListId::Search),
       Screen::Album => Some(ListId::Album),
-      Screen::Artist => Some(ListId::Artist),
       Screen::Listening => Some(ListId::Listening),
       _ => None,
     };
+    // The artist page is not virtual: all its rows are built.
+    if self.screen == Screen::Artist {
+      for list in [ListId::Artist, ListId::ArtistVideos] {
+        for index in 0..self.list_len(list) {
+          add(
+            self
+              .list_track(list, index)
+              .and_then(|track| self.cover_of(track)),
+            images::SIZE_ROW,
+          );
+        }
+      }
+    }
     if let Some(list) = list {
       for index in self.visible_rows(list) {
         add(
@@ -1790,13 +1802,16 @@ impl App {
           .for_each(|url| add(Some(url.clone()), images::SIZE_CARD));
       }
       Screen::Artist => {
-        add(self.ui.artist.banner.clone(), images::SIZE_HERO);
-        self
-          .ui
-          .artist
+        let view = &self.ui.artist;
+        add(view.banner.clone(), images::SIZE_HERO);
+        view
           .albums
           .iter()
-          .for_each(|album| add(album.cover.clone(), images::SIZE_CARD));
+          .chain(&view.singles)
+          .chain(&view.playlists)
+          .map(|list| list.cover.clone())
+          .chain(view.related.iter().map(|artist| artist.avatar.clone()))
+          .for_each(|cover| add(cover, images::SIZE_CARD));
       }
       Screen::Liked => add(
         self.data.liked_custom_cover().map(str::to_string),

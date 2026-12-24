@@ -392,7 +392,7 @@ fn artist_names(artist: &str) -> Vec<String> {
     .collect()
 }
 
-fn is_nobody(artist: &str) -> bool {
+pub(super) fn is_nobody(artist: &str) -> bool {
   matches!(
     norm_text(artist).as_str(),
     "" | "unknown artist" | "various artists" | "various"
@@ -424,6 +424,42 @@ fn score_artist(wanted: &str, found: &str, found_title: &str, close: bool) -> f6
   } else {
     -35.0
   }
+}
+
+/// An album title without what does not make another album: remaster and explicit notes, guests, and the
+/// "- Single" or "- EP" of some stores. "Deluxe", "Live" or "Remixes" stay.
+fn album_words(title: &str) -> HashSet<String> {
+  static RE: OnceLock<Regex> = OnceLock::new();
+  let re = RE.get_or_init(|| {
+    Regex::new(
+      r"(?ix)
+        \s* [(\[] \s* (
+          (\d{4}\s+)? (digital(ly)?\s+)? remaster(ed)? (\s+(version|edition))? (\s+\d{4})?
+          | explicit | clean (\s+version)? | (feat|ft)\b [^)\]]*
+        ) \s* [)\]]
+        | \s+ [-–—] \s+ (single | ep | remaster(ed)? (\s+\d{4})?) \s* $",
+    )
+    .expect("regex")
+  });
+  let plain = norm_text(&re.replace_all(title, " "));
+  if plain.is_empty() {
+    // Only symbols, such as "÷".
+    HashSet::from([title.trim().to_lowercase()])
+  } else {
+    words(&plain)
+  }
+}
+
+/// How well an album found answers the one asked for, `None` when it is another. Unlike a song, an edition is
+/// another album. Higher: the artist is confirmed.
+pub(super) fn album_score(
+  title: &str,
+  artist: &str,
+  found_title: &str,
+  found_artist: &str,
+) -> Option<f64> {
+  let score = score_artist(artist, found_artist, found_title, false);
+  (album_words(title) == album_words(found_title) && score >= 0.0).then_some(score)
 }
 
 #[must_use]

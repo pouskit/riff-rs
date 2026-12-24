@@ -6,9 +6,10 @@ use crate::discovery::{
   recommend_vibe_tracks,
 };
 use crate::reply::{CoreResult, Params, json_response};
+use crate::services::ytm_items::is_radio_id;
 use crate::services::ytm_radio::{
-  is_continuation_token, is_video_id, next_continuation_body, next_initial_body, parse_ytm_radio,
-  ytm_next_request,
+  is_continuation_token, is_video_id, next_continuation_body, next_initial_body, next_list_body,
+  parse_ytm_radio, ytm_next_request,
 };
 use crate::util::now_millis;
 use serde_json::{Value, json};
@@ -31,6 +32,8 @@ const RADIO_DEADLINE: Duration = Duration::from_secs(25);
 /// Request fields, validated.
 struct Request {
   video_id: Option<String>,
+  /// `RDEM…` list of the radio of an artist.
+  list_id: Option<String>,
   artist: String,
   title: String,
   duration: i64,
@@ -66,6 +69,7 @@ impl Request {
     };
     Self {
       video_id: Some(text("videoId")).filter(|id| is_video_id(id)),
+      list_id: Some(text("playlistId")).filter(|id| is_radio_id(id)),
       artist: text("artist"),
       title: text("title"),
       duration: number("duration").map_or(0, |d| i64::try_from(d).unwrap_or(0)),
@@ -219,23 +223,21 @@ fn cache_page(core: &Core, video_id: &str, tracks: &[Value], next: &Option<Strin
   ));
 }
 
-/// First page of the radio of a song: cache, then YouTube Music. Empty page: `None`.
-async fn initial_page(core: &Core, video_id: &str) -> Option<(Vec<Value>, Option<String>)> {
-  if let Some(page) = cached_page(core, video_id) {
+/// First page of a radio, of a song or of a list: cache, then YouTube Music. Empty page: `None`.
+async fn initial_page(
+  core: &Core,
+  key: &str,
+  body: &Value,
+) -> Option<(Vec<Value>, Option<String>)> {
+  if let Some(page) = cached_page(core, key) {
     return Some(page);
   }
-  let doc = ytm_next_request(
-    &core.net.http_client,
-    &next_initial_body(video_id),
-    YTM_TIMEOUT_MS,
-    YTM_RETRIES,
-  )
-  .await?;
+  let doc = ytm_next_request(&core.net.http_client, body, YTM_TIMEOUT_MS, YTM_RETRIES).await?;
   let (tracks, next) = parse_ytm_radio(&doc);
   if tracks.is_empty() {
     return None;
   }
-  cache_page(core, video_id, &tracks, &next);
+  cache_page(core, key, &tracks, &next);
   Some((tracks, next))
 }
 
@@ -317,6 +319,18 @@ async fn radio_search(
     return reply("youtube", req.video_id.as_deref(), next, tracks);
   }
 
+  // One request per background radio: a page of known tracks is not followed.
+  let known_pages = if req.youtube_only { 0 } else { MAX_KNOWN_PAGES };
+
+  // The radio of an artist has its own list; if it gives nothing, the radio of the song.
+  if let Some(list) = &req.list_id
+    && let Some(page) = initial_page(core, list, &next_list_body(list)).await
+    && let Some((tracks, next)) =
+      first_new_tracks(core, filter, req.video_id.as_deref(), page, known_pages).await
+  {
+    return reply("youtube", req.video_id.as_deref(), next, tracks);
+  }
+
   // (c) No video id (local file, Deezer track): find the song on YouTube Music first.
   if progress.seed_id.is_none()
     && !req.youtube_only
@@ -333,16 +347,8 @@ async fn radio_search(
 
   // (b) First page of the radio.
   if let Some(id) = &progress.seed_id
-    && let Some(page) = initial_page(core, id).await
-    // One request per background radio: a page of known tracks is not followed.
-    && let Some((tracks, next)) = first_new_tracks(
-      core,
-      filter,
-      Some(id),
-      page,
-      if req.youtube_only { 0 } else { MAX_KNOWN_PAGES },
-    )
-    .await
+    && let Some(page) = initial_page(core, id, &next_initial_body(id)).await
+    && let Some((tracks, next)) = first_new_tracks(core, filter, Some(id), page, known_pages).await
   {
     return reply("youtube", Some(id), next, tracks);
   }

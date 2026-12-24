@@ -1134,9 +1134,11 @@ fn list_actions() {
   assert!(menu_labels(&d).contains(&"Remove album".to_string()));
   d.take_effects();
   d.click_text("Play next");
-  assert!(d.take_effects().iter().any(
-    |effect| matches!(effect, Effect::CoreJson { path, .. } if *path == "/api/albums/tracks")
-  ));
+  assert!(
+    d.take_effects()
+      .iter()
+      .any(|effect| matches!(effect, Effect::CoreJson { path, .. } if *path == "/api/ytm/album"))
+  );
 
   d.send(Message::Ui(UiMessage::OpenAlbum(Box::new(saved_album()))));
   d.advance(SETTLE);
@@ -2126,4 +2128,248 @@ fn small_screens() {
   d.snap_crop("panel-over-no-lyrics", Rectangle::with_size(SMALL_SIZES[2]));
   d.escape();
   assert!(!d.app.panel_shown() && d.app.settings.side_panel == riff_app::ui::SidePanel::Lyrics);
+}
+
+/// Replies of the core built from the pages of YouTube Music recorded in `riff-core`.
+mod recorded {
+  use riff_core::services::ytm_items::{self, YtmArtist, YtmItem, YtmList, YtmTrack};
+  use serde_json::{Value, json};
+
+  const ARTIST: &str = include_str!("../../riff-core/tests/fixtures/ytm_browse_artist.json");
+  const RELEASES: &str = include_str!("../../riff-core/tests/fixtures/ytm_browse_releases.json");
+  const ALBUM: &str = include_str!("../../riff-core/tests/fixtures/ytm_browse_album_long.json");
+
+  fn document(text: &str) -> Value {
+    serde_json::from_str(text).expect("recorded page")
+  }
+
+  fn tracks(tracks: &[YtmTrack]) -> Vec<Value> {
+    tracks.iter().map(YtmTrack::to_json).collect()
+  }
+
+  fn lists(lists: &[YtmList]) -> Vec<Value> {
+    lists.iter().map(YtmList::to_json).collect()
+  }
+
+  pub fn artist() -> Value {
+    let page = ytm_items::parse_artist(&document(ARTIST)).expect("artist page");
+    let more = |more: &Option<ytm_items::YtmMore>| {
+      more
+        .as_ref()
+        .map(|m| json!({ "id": m.id, "params": m.params }))
+    };
+    json!({ "success": true, "artist": {
+      "id": "UCRr1xG_2WIDs18a6cIiCxeA", "name": page.name, "bio": page.bio, "avatar": page.avatar,
+      "banner": page.banner, "fans": page.fans, "isVerified": true, "radioId": page.radio_id,
+      "songsId": page.songs_id, "tracks": tracks(&page.tracks), "albums": lists(&page.albums),
+      "singles": lists(&page.singles), "videos": tracks(&page.videos),
+      "playlists": lists(&page.playlists),
+      "related": page.related.iter().map(YtmArtist::to_json).collect::<Vec<_>>(),
+      "albumsMore": more(&page.albums_more), "singlesMore": more(&page.singles_more)
+    } })
+  }
+
+  pub fn releases() -> Value {
+    let items: Vec<Value> = ytm_items::parse_releases(&document(RELEASES))
+      .iter()
+      .map(YtmItem::to_json)
+      .collect();
+    json!({ "success": true, "items": items })
+  }
+
+  /// The album of 31 tracks, cut after the 20th to show a list that goes on.
+  pub fn album() -> (Value, Value) {
+    let page = ytm_items::parse_browse(&document(ALBUM));
+    let rows: Vec<Value> = page
+      .tracks
+      .iter()
+      .map(|(number, track)| {
+        let mut value = track.to_json();
+        // The route gives the rows of an album its artist.
+        value["artist"] = json!(page.artist);
+        value["no"] = json!(number);
+        value
+      })
+      .collect();
+    let (first, rest) = rows.split_at(20);
+    let first = json!({ "success": true, "continuation": "next", "tracks": first, "album": {
+      "id": "MPREb_7ltM34kr0mH", "title": page.title, "artist": page.artist, "year": page.year,
+      "cover": page.cover } });
+    let rest = json!({ "success": true, "complete": true, "tracks": rest });
+    (first, rest)
+  }
+}
+
+/// Asserts that the effects ask `path`, and returns the query.
+fn requested(d: &mut Driver, path: &str) -> Vec<(String, String)> {
+  d.take_effects()
+    .into_iter()
+    .find_map(|effect| match effect {
+      Effect::CoreJson {
+        path: found, query, ..
+      } if found == path => Some(query),
+      _ => None,
+    })
+    .unwrap_or_else(|| panic!("{path} not asked"))
+}
+
+#[test]
+#[ignore]
+fn artist_pages() {
+  let mut d = Driver::new("artist_pages", drive_app());
+  let small = Size::new(1280.0, 720.0);
+  let answer = |d: &mut Driver, tag: ReplyTag, value: serde_json::Value| {
+    d.send(Message::Ui(UiMessage::Reply(tag, Ok(value))));
+    d.advance(SETTLE);
+  };
+  // The page at both sizes, then lower down.
+  let both = |d: &mut Driver, name: &str, scrolls: &[f32]| {
+    for (size, suffix) in [(SIZE, "1080"), (small, "720")] {
+      d.resize(size);
+      d.advance(SETTLE);
+      d.leave();
+      for (rank, y) in scrolls.iter().enumerate() {
+        d.scroll_page("page-artist", *y);
+        d.scroll_page("view-album", *y);
+        d.snap_crop(
+          &format!("{name}-{suffix}-{rank}"),
+          Rectangle::with_size(size),
+        );
+      }
+      d.scroll_page("page-artist", 0.0);
+      d.scroll_page("view-album", 0.0);
+    }
+    d.resize(SIZE);
+    d.advance(SETTLE);
+  };
+
+  d.send(Message::Navigate(Screen::Search));
+  d.send(Message::Ui(UiMessage::SearchInput("daft punk".to_string())));
+  d.send(Message::Ui(UiMessage::SearchSubmit));
+  let token = d.app.ui.search.token;
+  let found = serde_json::json!({ "success": true, "items": [], "top": {
+    "kind": "artist", "id": "UCRr1xG_2WIDs18a6cIiCxeA", "name": "Daft Punk", "avatar": "", "fans": 72_400_000
+  } });
+  answer(
+    &mut d,
+    ReplyTag::Search {
+      token,
+      filter: SearchFilter::All,
+    },
+    found,
+  );
+  d.take_effects();
+  d.click_id("search-top");
+  let query = requested(&mut d, "/api/ytm/artist");
+  assert_eq!(query[0].1, "UCRr1xG_2WIDs18a6cIiCxeA");
+
+  let run = d.app.ui.artist.run;
+  answer(&mut d, ReplyTag::Artist { run }, recorded::artist());
+  both(&mut d, "artist", &[0.0, 620.0, 1240.0, 1860.0, 4000.0]);
+
+  d.take_effects();
+  d.click_id("show-all-songs");
+  requested(&mut d, "/api/ytm/album");
+  let songs: Vec<serde_json::Value> = (0..40)
+    .map(|n| serde_json::json!({ "id": format!("song-{n}"), "title": format!("Song {n}"), "artist": "Daft Punk" }))
+    .collect();
+  answer(
+    &mut d,
+    ReplyTag::ArtistSongs { run },
+    serde_json::json!({ "success": true, "tracks": songs }),
+  );
+  assert_eq!(d.app.ui.artist.tracks.len(), 40);
+  d.click_text("Show less");
+  assert!(!d.app.ui.artist.expanded);
+
+  d.scroll_page("page-artist", 620.0);
+  d.take_effects();
+  d.click_id("show-all-albums");
+  requested(&mut d, "/api/ytm/artist/releases");
+  answer(
+    &mut d,
+    ReplyTag::ArtistReleases {
+      run,
+      shelf: riff_app::ui::ArtistShelf::Albums,
+    },
+    recorded::releases(),
+  );
+  assert_eq!(d.app.ui.artist.albums.len(), 26);
+  both(&mut d, "discography", &[620.0, 1240.0]);
+  d.scroll_page("page-artist", 620.0);
+  d.click_id("show-all-albums");
+
+  d.scroll_page("page-artist", 620.0);
+  d.take_effects();
+  // The grid of the discography is closed: the row holds the releases read.
+  d.click_text("prime time of your life");
+  assert_eq!(d.app.screen, Screen::Album);
+  requested(&mut d, "/api/ytm/album");
+  let run = d.app.ui.album.run;
+  let (first, rest) = recorded::album();
+  answer(&mut d, ReplyTag::AlbumTracks { run }, first);
+  requested(&mut d, "/api/ytm/playlist");
+  both(&mut d, "album-loading-more", &[0.0, 5000.0]);
+  answer(&mut d, ReplyTag::AlbumMore { run }, rest);
+  assert_eq!(d.app.ui.album.tracks.len(), 31);
+  both(&mut d, "album", &[0.0, 600.0]);
+  // Under 760 px of page: the card goes above the list, with its save button or the thumbs of a mix.
+  d.app.settings.show_albums = true;
+  for (size, kind) in [
+    (Size::new(1000.0, 700.0), "Single"),
+    (Size::new(800.0, 540.0), "Single"),
+    (Size::new(1000.0, 700.0), "Daily Mix"),
+  ] {
+    d.app.ui.album.album.kind = Some(kind.to_string());
+    d.resize(size);
+    d.advance(SETTLE);
+    for (rank, y) in [0.0, 600.0].into_iter().enumerate() {
+      d.scroll_page("view-album", y);
+      d.snap_crop(
+        &format!(
+          "album-narrow-{}-{}-{rank}",
+          size.width,
+          kind.replace(' ', "")
+        ),
+        Rectangle::with_size(size),
+      );
+    }
+    d.scroll_page("view-album", 0.0);
+  }
+  d.resize(SIZE);
+  d.advance(SETTLE);
+
+  d.send(Message::Back);
+  d.advance(SETTLE);
+  assert_eq!(d.app.screen, Screen::Artist);
+  d.scroll_page("page-artist", 4000.0);
+  d.take_effects();
+  // The card of the page, not the artist of the playback bar.
+  d.click_text_nth("M83", 0);
+  assert_eq!(d.app.ui.artist.name, "M83");
+  let query = requested(&mut d, "/api/ytm/artist");
+  assert_eq!(query[0].1, "UC0UUzwcmD3s1S7NYAxHfs1w");
+
+  // Not found: the tracks of the library.
+  let run = d.app.ui.artist.run;
+  answer(
+    &mut d,
+    ReplyTag::Artist { run },
+    serde_json::json!({ "success": false, "notFound": true }),
+  );
+  assert!(!d.app.ui.artist.tracks.is_empty());
+  both(&mut d, "library", &[0.0]);
+
+  // No network and nothing known: "Try again".
+  d.send(Message::Ui(UiMessage::OpenArtist("Nobody".to_string())));
+  let run = d.app.ui.artist.run;
+  answer(
+    &mut d,
+    ReplyTag::Artist { run },
+    serde_json::json!({ "success": false, "offline": true }),
+  );
+  both(&mut d, "offline", &[0.0]);
+  d.take_effects();
+  d.click_text("Try again");
+  requested(&mut d, "/api/ytm/artist");
 }

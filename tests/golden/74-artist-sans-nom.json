@@ -11,6 +11,6 @@
     "content-type": "application/json"
   },
   "kind": "local",
-  "request": "GET /api/artist",
+  "request": "GET /api/ytm/artist",
   "status": "400"
 }

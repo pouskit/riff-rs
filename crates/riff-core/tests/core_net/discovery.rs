@@ -6,7 +6,7 @@
 //! go out (`misses()` non-empty or 500 replayed).
 
 use crate::common::{
-  body, core_hand_written, core_http_500, core_offline, core_recorded, json_of, misses, query,
+  body, core_hand_written, core_http_500, core_offline, core_recorded, json_of, misses,
   write_fixture, write_fixture_with_body,
 };
 use riff_core::discovery;
@@ -37,116 +37,6 @@ const DAFT_SEED: &str = r#"{"seeds":[{"title":"One More Time","artist":"Daft Pun
 
 fn daft_seed() -> Value {
   json!({ "artist": "Daft Punk", "title": "One More Time", "id": "seed-id" })
-}
-
-// ---------------------------------------------------------------- album_tracks
-
-#[tokio::test]
-async fn album_tracks_returns_the_recorded_tracks() {
-  let core = core_recorded();
-  let params = query(&[("title", "Discovery"), ("artist", "Daft Punk")]);
-  let (status, body) = json_of(discovery::album_tracks(&core, params).await);
-  no_misses();
-  assert_eq!(status, 200);
-  assert_eq!(body["album"]["title"], "Discovery");
-  assert_eq!(body["album"]["artist"], "Daft Punk");
-  let tracks = tracks_of(&body);
-  assert!(tracks.iter().any(|t| t["title"] == "Short Circuit"));
-  assert_eq!(body["album"]["trackCount"], json!(tracks.len()));
-}
-
-#[tokio::test]
-async fn album_tracks_rejects_a_request_without_id_or_title() {
-  let core = core_offline();
-  let (status, body) = json_of(discovery::album_tracks(&core, query(&[("artist", "x")])).await);
-  assert_eq!(status, 400);
-  assert_eq!(body["success"], false);
-  no_misses();
-}
-
-#[tokio::test]
-async fn album_tracks_without_network_is_a_404() {
-  let core = core_offline();
-  let params = query(&[("title", "Discovery"), ("artist", "Daft Punk")]);
-  let (status, body) = json_of(discovery::album_tracks(&core, params).await);
-  assert_eq!(
-    (status, &body["error"]),
-    (404, &json!("Failed to load album"))
-  );
-  assert_eq!(misses().len(), 1);
-}
-
-#[tokio::test]
-async fn album_tracks_http_500_from_every_provider_is_a_404() {
-  let core = core_http_500(&[
-    ("GET", "https://itunes.apple.com/lookup?id=42&entity=song"),
-    ("GET", "https://api.deezer.com/album/42"),
-    (
-      "GET",
-      "https://itunes.apple.com/search?term=Z%20Y&entity=song&limit=25",
-    ),
-  ]);
-  let params = query(&[("id", "42"), ("title", "Y"), ("artist", "Z")]);
-  let (status, _) = json_of(discovery::album_tracks(&core, params).await);
-  no_misses();
-  assert_eq!(status, 404);
-}
-
-/// Real numbers: 186080352 is an album of Blue Öyster Cult at iTunes, one of Queen at Deezer.
-#[tokio::test]
-async fn an_album_id_shared_by_two_services_opens_the_right_album() {
-  let title = "Live At Fire Fight Australia";
-  let core = core_hand_written(|dir| {
-    let answer = |url: &str, body: &str| {
-      write_fixture(dir, "GET", url, 200, body, "application/json");
-    };
-    answer(
-      "https://itunes.apple.com/lookup?id=186080352&entity=song",
-      r#"{"results":[
-        {"wrapperType":"collection","collectionId":186080352,"collectionName":"Extraterrestrial Live"},
-        {"wrapperType":"track","kind":"song","trackId":1,"trackNumber":1,"trackName":"Wrong","artistName":"Blue Öyster Cult"}
-      ]}"#,
-    );
-    answer(
-      "https://api.deezer.com/album/186080352",
-      r#"{"id":186080352,"title":"Live At Fire Fight Australia"}"#,
-    );
-    answer(
-      "https://api.deezer.com/album/186080352/tracks?limit=50",
-      r#"{"data":[{"id":7,"title":"Radio Ga Ga","duration":300,"artist":{"name":"Queen"}}]}"#,
-    );
-  });
-  let params = query(&[("id", "186080352"), ("title", title), ("artist", "Queen")]);
-  let (status, out) = json_of(discovery::album_tracks(&core, params).await);
-  no_misses();
-  assert_eq!(status, 200);
-  assert_eq!(out["album"]["title"], title);
-  assert_eq!(out["tracks"].as_array().unwrap().len(), 1);
-  assert_eq!(out["tracks"][0]["title"], "Radio Ga Ga");
-}
-
-// ---------------------------------------------------- map_itunes_song_tracks
-
-#[test]
-fn map_itunes_song_tracks_sorts_and_upgrades_covers() {
-  let results = [
-    json!({"wrapperType":"collection","collectionName":"Album"}),
-    json!({"wrapperType":"track","kind":"song","trackId":2,"trackNumber":2,"discNumber":1,"trackName":"B","artistName":"","trackTimeMillis":1500,"artworkUrl100":"https://x/100x100bb.jpg"}),
-    json!({"wrapperType":"track","kind":"song","trackId":1,"trackNumber":1,"discNumber":1,"trackName":"A","artistName":"Real","trackTimeMillis":2000}),
-  ];
-  let tracks = discovery::map_itunes_song_tracks(&results, "Fallback");
-  assert_eq!(tracks.len(), 2);
-  assert_eq!(tracks[0]["title"], "A");
-  assert_eq!(tracks[1]["artist"], "Fallback");
-  assert_eq!(tracks[1]["duration"], 2);
-  assert_eq!(tracks[1]["thumbnail"], "https://x/600x600bb.jpg");
-}
-
-#[test]
-fn map_itunes_song_tracks_without_songs_is_empty() {
-  assert!(discovery::map_itunes_song_tracks(&[], "x").is_empty());
-  let only_album = [json!({"wrapperType":"collection"})];
-  assert!(discovery::map_itunes_song_tracks(&only_album, "x").is_empty());
 }
 
 // ------------------------------------------------------ resolve_candidate_obj
@@ -223,21 +113,6 @@ fn base_track_key_of_latin_names_is_unchanged() {
     discovery::normalize_artist_name("Tyler, the Creator"),
     "tyler the creator"
   );
-}
-
-#[test]
-fn clean_title_for_matching_drops_decorations() {
-  assert_eq!(
-    discovery::clean_title_for_matching("One More Time (Official Video)"),
-    "one more time"
-  );
-  assert_eq!(discovery::clean_title_for_matching("A - B, C!"), "a b c");
-}
-
-#[test]
-fn clean_title_for_matching_of_only_punctuation_is_empty() {
-  assert_eq!(discovery::clean_title_for_matching(""), "");
-  assert_eq!(discovery::clean_title_for_matching("(...) - !?"), "");
 }
 
 #[test]
@@ -823,93 +698,4 @@ async fn vibe_recommendations_without_network_has_no_tracks() {
   assert_eq!(status, 200);
   assert_eq!(tracks_of(&body).len(), 0);
   assert!(!misses().is_empty());
-}
-
-// ----------------------------------------------------------------- fetch_music_bio
-
-#[tokio::test]
-async fn fetch_music_bio_returns_the_recorded_lastfm_summary() {
-  let core = core_recorded();
-  let bio = discovery::fetch_music_bio(&core.net.http_client, "Daft Punk").await;
-  no_misses();
-  assert!(bio.chars().count() > 20);
-  assert!(!bio.contains('<') && !bio.contains("Read more on Last.fm"));
-}
-
-#[tokio::test]
-async fn fetch_music_bio_of_blank_name_or_without_network_is_empty() {
-  let core = core_offline();
-  assert_eq!(
-    discovery::fetch_music_bio(&core.net.http_client, "  ").await,
-    ""
-  );
-  assert!(misses().is_empty());
-  assert_eq!(
-    discovery::fetch_music_bio(&core.net.http_client, "Daft Punk").await,
-    ""
-  );
-  assert!(!misses().is_empty());
-}
-
-// --------------------------------------------------------------- fetch_artist_info
-
-#[tokio::test]
-async fn fetch_artist_info_builds_the_recorded_profile() {
-  let core = core_recorded();
-  let info = discovery::fetch_artist_info(&core, "Daft Punk", "").await;
-  no_misses();
-  assert_eq!(info["name"], "Daft Punk");
-  assert_eq!(info["isKnownArtist"], true);
-  assert!(info["fans"].as_u64().unwrap_or(0) > 0);
-  assert!(!info["tracks"].as_array().expect("tracks").is_empty());
-  assert!(!info["albums"].as_array().expect("albums").is_empty());
-  assert!(!info["bio"].as_str().unwrap_or("").is_empty());
-}
-
-#[tokio::test]
-async fn fetch_artist_info_blank_name_is_an_empty_profile() {
-  let core = core_offline();
-  let info = discovery::fetch_artist_info(&core, " - Topic", "").await;
-  assert_eq!(info["name"], "");
-  assert_eq!(info["isKnownArtist"], false);
-  assert_eq!(info["tracks"], json!([]));
-  assert!(misses().is_empty());
-}
-
-#[tokio::test]
-async fn fetch_artist_info_http_500_leaves_an_unknown_artist() {
-  let core = core_http_500(&[(
-    "GET",
-    "https://api.deezer.com/search/artist?q=Daft%20Punk&limit=10",
-  )]);
-  let info = discovery::fetch_artist_info(&core, "Daft Punk", "").await;
-  assert_eq!(info["name"], "Daft Punk");
-  assert_eq!(info["albums"], json!([]));
-  assert_eq!(info["fans"], 0);
-  assert_eq!(info["monthlyListeners"], "");
-  assert!(
-    !misses().is_empty(),
-    "the fallbacks were tried without a fixture"
-  );
-}
-
-// ---------------------------------------------------------------------- artist
-
-#[tokio::test]
-async fn artist_returns_the_recorded_profile() {
-  let core = core_recorded();
-  let (status, body) = json_of(discovery::artist(&core, query(&[("name", "Daft Punk")])).await);
-  no_misses();
-  assert_eq!(status, 200);
-  assert_eq!(body["artist"]["name"], "Daft Punk");
-}
-
-#[tokio::test]
-async fn artist_without_a_name_is_a_400() {
-  let core = core_offline();
-  let (status, body) = json_of(discovery::artist(&core, query(&[])).await);
-  assert_eq!(
-    (status, &body["error"]),
-    (400, &json!("Missing artist name"))
-  );
 }

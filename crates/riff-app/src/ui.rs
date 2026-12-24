@@ -1,7 +1,7 @@
 //! Screen state and interface messages. The logic lives in `update.rs`, the views in `screens/`.
 
 use crate::stream::ResolveError;
-use crate::user_data::{DailyMixes, SavedAlbum, SongMixes, SortMode, Track};
+use crate::user_data::{AlbumKind, DailyMixes, SavedAlbum, SongMixes, SortMode, Track};
 use crate::widgets::list::VirtualList;
 use iced::Point;
 use iced::keyboard::Modifiers;
@@ -32,6 +32,7 @@ pub enum ListId {
   Search,
   Album,
   Artist,
+  ArtistVideos,
   Trending,
   Recent,
   Pinned,
@@ -53,6 +54,7 @@ impl ListId {
       Self::Search => "list-search",
       Self::Album => "list-album",
       Self::Artist => "list-artist",
+      Self::ArtistVideos => "list-artist-videos",
       Self::Trending => "list-trending",
       Self::Recent => "list-recent",
       Self::Pinned => "list-pinned",
@@ -296,22 +298,16 @@ pub struct AlbumView {
   pub loading: bool,
   pub error: Option<String>,
   pub run: u64,
+  /// The tracks that follow the first page are on their way.
+  pub loading_more: bool,
 }
 
 impl AlbumView {
   /// Daily mix: neither recording nor clickable artist.
   #[must_use]
   pub fn is_mix(&self) -> bool {
-    self.album.kind.as_deref() == Some("Daily Mix")
+    self.album.list_kind() == AlbumKind::Mix
   }
-}
-
-/// Artist page tab.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub enum ArtistTab {
-  #[default]
-  Tracks,
-  Albums,
 }
 
 /// "Your listening" page: computed when it opens, on a period change and on each counted listen, never in `view`.
@@ -326,12 +322,51 @@ pub struct ListeningView {
   pub artists: Vec<(String, u64)>,
 }
 
+/// Card row of the artist page.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ArtistShelf {
+  Albums,
+  Singles,
+  Playlists,
+  Related,
+}
+
+/// Where the whole list of albums or singles of an artist is asked.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ReleasesMore {
+  pub id: String,
+  pub params: String,
+  /// The grid holds the whole list.
+  pub loaded: bool,
+}
+
 /// Artist page.
 #[derive(Debug, Clone, Default)]
 pub struct ArtistView {
   pub name: String,
+  /// YouTube Music id of the artist.
+  pub ytm_id: Option<String>,
+  /// List of the radio of the artist.
+  pub radio_id: Option<String>,
+  /// List of all the songs.
+  pub songs_id: Option<String>,
+  /// "Popular Songs": those of the page, all of them once asked, or the known ones of an artist not found.
   pub tracks: Vec<Track>,
+  /// `tracks` holds the whole list of songs.
+  pub all_songs: bool,
+  /// "Show all" is waiting for the songs.
+  pub songs_loading: bool,
   pub albums: Vec<SavedAlbum>,
+  pub singles: Vec<SavedAlbum>,
+  pub videos: Vec<Track>,
+  pub playlists: Vec<SavedAlbum>,
+  pub related: Vec<ArtistHit>,
+  pub albums_more: Option<ReleasesMore>,
+  pub singles_more: Option<ReleasesMore>,
+  /// Albums and singles shown as a grid instead of a row.
+  pub grids: [bool; 2],
+  /// Scroll of each card row, in the order of [`ArtistShelf`].
+  pub strips: [f32; 4],
   pub bio: String,
   pub banner: Option<String>,
   pub avatar: Option<String>,
@@ -339,30 +374,72 @@ pub struct ArtistView {
   pub fans: f64,
   pub verified: bool,
   pub expanded: bool,
-  pub tab: ArtistTab,
+  pub videos_expanded: bool,
   pub loading: bool,
   pub run: u64,
   pub failed: bool,
+  /// The failure was the network: "Try again".
+  pub retry: bool,
 }
 
+/// Rows of "Popular Songs" and of "Videos" before "Show all".
+pub const ARTIST_ROWS: usize = 5;
+
 impl ArtistView {
-  /// Number of tracks shown: 5, or all.
+  /// Number of songs shown: 5, or all.
   #[must_use]
   pub fn visible_tracks(&self) -> usize {
     if self.expanded {
       self.tracks.len()
     } else {
-      self.tracks.len().min(5)
+      self.tracks.len().min(ARTIST_ROWS)
+    }
+  }
+
+  #[must_use]
+  pub fn visible_videos(&self) -> usize {
+    if self.videos_expanded {
+      self.videos.len()
+    } else {
+      self.videos.len().min(ARTIST_ROWS)
+    }
+  }
+
+  #[must_use]
+  pub fn grid(&self, shelf: ArtistShelf) -> bool {
+    match shelf {
+      ArtistShelf::Albums | ArtistShelf::Singles => self.grids[shelf as usize],
+      ArtistShelf::Playlists | ArtistShelf::Related => false,
+    }
+  }
+
+  /// The lists of a shelf of cards; the related artists are not lists.
+  #[must_use]
+  pub fn lists(&self, shelf: ArtistShelf) -> &[SavedAlbum] {
+    match shelf {
+      ArtistShelf::Albums => &self.albums,
+      ArtistShelf::Singles => &self.singles,
+      ArtistShelf::Playlists => &self.playlists,
+      ArtistShelf::Related => &[],
+    }
+  }
+
+  #[must_use]
+  pub fn more(&self, shelf: ArtistShelf) -> Option<&ReleasesMore> {
+    match shelf {
+      ArtistShelf::Albums => self.albums_more.as_ref(),
+      ArtistShelf::Singles => self.singles_more.as_ref(),
+      ArtistShelf::Playlists | ArtistShelf::Related => None,
     }
   }
 }
 
-/// Album card grid outside search: "Albums" view, album row of "My files", or the "Albums" tab of an artist.
+/// Cards outside search: "Albums" view, album row of "My files", or a shelf of an artist.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CardGrid {
   Saved,
   Local,
-  Artist,
+  Artist(ArtistShelf),
 }
 
 /// Sidebar library tab.
@@ -587,6 +664,18 @@ pub enum ReplyTag {
   Artist {
     run: u64,
   },
+  /// All the songs of the artist page, for "Show all".
+  ArtistSongs {
+    run: u64,
+  },
+  ArtistReleases {
+    run: u64,
+    shelf: ArtistShelf,
+  },
+  /// The tracks that follow the first page of the open album.
+  AlbumMore {
+    run: u64,
+  },
   /// Tracks of an album that is not open, then `command`. `ticket`: the request number and the
   /// [`crate::player::PlayerState::track_gen`] of a command that starts something.
   ListTracks {
@@ -675,8 +764,8 @@ pub enum UiMessage {
   LocalScrolled(f32, f32),
   /// Scrolled "Liked tracks" page: offset and visible height.
   FavoritesScrolled(f32, f32),
-  /// Scrolled "Album detail" page: offset and visible height.
-  AlbumScrolled(f32, f32),
+  /// Scrolled "Album detail" page: offset, visible height and narrow layout.
+  AlbumScrolled(f32, f32, bool),
   /// Scrolled playlist detail page: offset and visible height.
   PlaylistScrolled(f32, f32),
   /// Playlist sort menu open or closed (`#playlist-sort-dropdown.open`, `app.js:12419-12439`).
@@ -747,12 +836,17 @@ pub enum UiMessage {
   // Pages.
   OpenAlbum(Box<SavedAlbum>),
   OpenSavedAlbum(usize),
-  OpenArtistAlbum(usize),
+  OpenArtistAlbum(ArtistShelf, usize),
   OpenLocalAlbum(String),
   ToggleSaveAlbum,
   OpenArtist(String),
-  ArtistTab(ArtistTab),
   ArtistToggleExpanded,
+  ArtistToggleVideos,
+  /// "Show all" of the albums or singles, and "Show less".
+  ArtistShelfToggle(ArtistShelf),
+  ArtistStripScrolled(ArtistShelf, f32),
+  OpenRelatedArtist(Box<ArtistHit>),
+  ArtistRetry,
   ArtistFollow,
   ArtistBlock,
   ArtistBio,

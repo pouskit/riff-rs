@@ -626,6 +626,18 @@ impl Driver {
     self.send_quiet(Message::Ui(UiMessage::HomeRowScrolled(row, x)));
   }
 
+  /// Scrolls the page whose `scrollable` is named `id` down to `y`, as a wheel would.
+  pub fn scroll_page(&mut self, id: &'static str, y: f32) {
+    self.note(&format!("scroll {id} to {y}"));
+    self.operate(scrollable::scroll_to(
+      iced::widget::Id::new(id),
+      AbsoluteOffset {
+        x: None,
+        y: Some(y),
+      },
+    ));
+  }
+
   fn note(&mut self, text: &str) {
     self.write_log(&format!("{text}\n"));
   }

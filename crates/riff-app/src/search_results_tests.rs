@@ -469,7 +469,7 @@ fn a_found_album_opens_and_its_tracks_keep_their_youtube_id() {
   assert_eq!(saved.kind.as_deref(), Some("Album"));
   let asked = ui(&mut app, UiMessage::OpenAlbum(Box::new(saved.clone())));
   assert!(requests(&asked).contains(&(
-    "/api/albums/tracks",
+    "/api/ytm/album",
     vec![
       ("id", "MPREb_1"),
       ("title", "Album MPREb_1"),
@@ -536,7 +536,7 @@ fn an_album_saved_with_an_itunes_id_still_asks_for_it() {
   assert_eq!(
     requests(&asked),
     [(
-      "/api/albums/tracks",
+      "/api/ytm/album",
       vec![
         ("id", "1440857781"),
         ("title", "Discovery"),
