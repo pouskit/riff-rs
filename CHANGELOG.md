@@ -5,6 +5,7 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versioning: [S
 ## [Unreleased]
 
 ### Added
+- **Lyrics in the Discord status:** a new "Lyrics" choice of "Discord status" (Settings, Integrations, off by default) shows the line being sung in place of the artist, for synced lyrics. The line changes every 5 seconds at most, as Discord takes few updates: a line that ends sooner is skipped.
 - **Share card:** "Create an image" (lyrics panel, track menu, "Your listening" page) makes a 1600 x 900 picture of a track, with its cover and up to four lyric lines you pick, or of your listening figures. "Copy image" puts it in the clipboard, "Save image" writes a PNG. It is drawn on your machine at the same size whatever the window.
 - **Lower the vocals (karaoke):** a microphone button in the full-screen view takes down what is mixed in the middle of the stereo image, most often the voice, by about 12 dB on a real song; bass, treble and what plays on the left or right stay. Other instruments in the middle go down with it, and a mono track is left as it is, with a message. Off again at the next track and when the view closes; never saved, exported or shared in a Jam.
 - **Album links:** a Deezer or Spotify album link pasted in the search field opens the page of the same album on YouTube Music, with "Play" and "Save". Only the same title by the same artist is opened; otherwise the page says so.
