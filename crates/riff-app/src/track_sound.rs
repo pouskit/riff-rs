@@ -337,7 +337,7 @@ impl App {
   }
 
   /// The next track plays another sound than the one heard: no crossfade, the current one goes to its end.
-  pub(crate) fn next_track_changes_sound(&mut self) -> bool {
+  pub(crate) fn next_track_changes_sound(&self) -> bool {
     if self.jam.is_some() {
       return false;
     }

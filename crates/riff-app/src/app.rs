@@ -279,6 +279,15 @@ pub enum Effect {
   TrackGain(f32),
   AudioLoadSource(SourceEffect, Duration, TrackLevel),
   AudioCrossfade(SourceEffect, u32, TrackLevel),
+  /// Stream of the track that follows, asked before the current one ends.
+  ResolveNext {
+    id: u64,
+    track: Box<Track>,
+    options: ResolveOptions,
+  },
+  /// Track to take over at the last sample of the current one.
+  AudioPrepareNext(u64, SourceEffect, Duration, TrackLevel),
+  AudioDropNext,
   /// Write of `loudness.json`, off the UI thread.
   WriteLoudness(Box<Loudness>, PathBuf, u64),
   AudioDevice(Option<String>),
@@ -534,6 +543,10 @@ pub struct App {
   pub loudness: Loudness,
   /// Loudness of the track the engine plays, if known.
   pub(crate) track_loudness: Option<f64>,
+  /// Track prepared to follow the current one without a gap.
+  pub(crate) ahead: Option<crate::ahead::Ahead>,
+  /// The engine moved to the prepared track while paused: its load must not say "playing".
+  pub(crate) advanced_paused: bool,
   pub ui: Ui,
   pub images: ImageCache,
   /// Player token and cover url of the last now-playing cover fallback: one request per token.
@@ -625,6 +638,8 @@ impl App {
       player: PlayerState::new(riff_core::util::now_millis()),
       loudness: Loudness::default(),
       track_loudness: None,
+      ahead: None,
+      advanced_paused: false,
       ui: Ui::default(),
       images: ImageCache::default(),
       cover_fallback: None,
@@ -707,6 +722,8 @@ impl App {
     if let Some(watch) = resume_watch {
       let saves = self.resume_after(watch, &effects);
       effects.extend(saves);
+      // The one place where a prepared track is cancelled.
+      effects.extend(self.check_ahead());
     }
     self.track_play_wait();
     self.track_shape_spinners();
@@ -4580,6 +4597,26 @@ fn run(effect: Effect, backend: &Arc<Backend>) -> Task<Message> {
           result,
         })
       })
+    }
+    Effect::ResolveNext { id, track, options } => {
+      let backend = Arc::clone(backend);
+      Task::future(async move {
+        let result = tokio::time::timeout(
+          stream::RESOLVE_TIMEOUT,
+          stream::resolve_source(backend, *track, options),
+        )
+        .await
+        .unwrap_or_else(|_| Err("Stream request timed out".into()));
+        Message::Player(PlayerMessage::NextResolved { id, result })
+      })
+    }
+    Effect::AudioPrepareNext(id, source, start, level) => {
+      backend.engine.prepare_next(id, source.0, start, level);
+      Task::none()
+    }
+    Effect::AudioDropNext => {
+      backend.engine.drop_next();
+      Task::none()
     }
     Effect::AbortSearch
     | Effect::AbortDownload
