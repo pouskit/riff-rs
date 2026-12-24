@@ -25,7 +25,7 @@ Riff has no servers of its own. It contacts the services below only in the cases
 | Simple Icons | Brand icons, brand name only | `cdn.simpleicons.org` |
 | GitHub | Downloading `yt-dlp` and ffmpeg, application update checks | `github.com`, `objects.githubusercontent.com`, `release-assets.githubusercontent.com`, `api.github.com` |
 | Discord | Rich Presence, via the local Discord client (named pipe, no network); during a jam you host, the invitation page with its code if you turn its button on | none |
-| GitHub Pages | Page of a jam invitation link, opened by the browser of whoever clicks it; Riff itself never requests it | `pouskit.github.io` |
+| GitHub Pages | Page of a jam invitation link or of a shared playlist link, opened by the browser of whoever clicks it; Riff itself never requests it | `pouskit.github.io` |
 | n0 (iroh relays) | Jam: encrypted relay when direct connection between participants fails, and public address discovery, only during a jam | `use1-1.relay.n0.iroh.link`, `usw1-1.relay.n0.iroh.link`, `euc1-1.relay.n0.iroh.link`, `aps1-1.relay.n0.iroh.link`, or the configured relay |
 | n0 (pkarr rendezvous) | Jam: the 6-character code maps to a signed, encrypted packet (host address) published on this server and read by guests; the host republishes every 60 s and revokes it when the jam ends. It sees IP addresses, timestamps, a public key derived from the code, and encrypted contents. No service guarantee; the "Jam rendezvous URL" setting replaces it with a self-hosted pkarr server | `dns.iroh.link`, or the configured URL |
 | Local router | Jam: temporary port forwarding request (UPnP, NAT-PMP, PCP) to assist direct connections, only during a jam, no traffic outside the LAN | none (LAN gateway) |
