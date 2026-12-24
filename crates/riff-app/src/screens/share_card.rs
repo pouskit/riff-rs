@@ -404,7 +404,7 @@ fn picker<'a>(app: &'a App, state: &'a ShareWindow, height: f32) -> Element<'a, 
   let hidden = state.no_lyrics;
   let toggle = focusable(
     checkbox(hidden)
-      .label(app.i18n.t("No lyrics"))
+      .label(app.i18n.t("Without lyrics"))
       .text_size(LINE_TEXT)
       .on_toggle(|value| send(ShareMessage::NoLyrics(value))),
   )

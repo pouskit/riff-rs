@@ -615,6 +615,7 @@ pub const UI_KEYS: &[&str] = &[
   "Minimize",
   "Save album",
   "Create an image",
+  "Without lyrics",
   "Copy image",
   "Save image",
   "Image copied to clipboard!",
