@@ -2462,3 +2462,17 @@ fn a_preset_id_from_a_newer_riff_is_dropped_and_its_values_are_applied() {
   assert_eq!(app.active_preset(), "");
   assert_eq!(app.lit_track_preset(), None);
 }
+
+#[test]
+fn a_pill_pressed_while_joining_does_not_enter_the_personal_sound() {
+  let mut app = base_app(Vec::new());
+  app.player.current = Some(track("a"));
+  app.settings.sound.smooth_presets = false;
+  jam(&mut app, JamMessage::CodeInput("riffjam-test".to_string()));
+  jam(&mut app, JamMessage::Join);
+  audio_pref(
+    &mut app,
+    AudioMessage::TrackPreset("p_slowed_rain".to_string()),
+  );
+  assert!(app.ui.audio.live.rain.abs() < f32::EPSILON);
+}

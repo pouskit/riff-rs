@@ -645,21 +645,25 @@ impl App {
     let sound = JamSound::from_sound(&preset.settings);
     let smooth = self.settings.sound.smooth_presets;
     let id = is_default_preset(&preset.id).then(|| preset.id.clone());
-    // The ambience is not shared: it follows the preset here only.
-    let mut target = Sound {
-      rain: preset.settings.rain,
-      vinyl: preset.settings.vinyl,
-      ..self.sound_target()
-    };
-    if self.jam_is_guest()
-      && self
-        .jam
-        .as_ref()
-        .is_some_and(|jam| jam.phase == Phase::Live)
-    {
-      target = sound.apply_to(target);
+    let mut effects = Vec::new();
+    // Once the personal sound is set aside (not while joining): what moves here stays in the jam.
+    if self.jam.as_ref().is_some_and(|jam| jam.personal.is_some()) {
+      // The ambience is not shared: it follows the preset here only.
+      let mut target = Sound {
+        rain: preset.settings.rain,
+        vinyl: preset.settings.vinyl,
+        ..self.sound_target()
+      };
+      if self.jam_is_guest()
+        && self
+          .jam
+          .as_ref()
+          .is_some_and(|jam| jam.phase == Phase::Live)
+      {
+        target = sound.apply_to(target);
+      }
+      effects.extend(self.move_sound_to(target, smooth));
     }
-    let mut effects = self.move_sound_to(target, smooth);
     effects.extend(self.jam_send_sound(sound, smooth, id));
     effects
   }
