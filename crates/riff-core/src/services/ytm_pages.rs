@@ -223,6 +223,11 @@ pub(crate) async fn artist_radio(core: &Core, name: &str) -> Option<String> {
     .map(str::to_string)
 }
 
+/// The page of the artist of this id; `None` when it cannot be read.
+pub(crate) async fn artist_by_id(core: &Core, id: &str) -> Option<Value> {
+  artist_page(core, id, "", "").await.ok()
+}
+
 /// `/api/ytm/artist`: the page of an artist, by id or by name; `brief=1`: what a search tells of them.
 pub async fn artist(core: &Core, params: Params) -> CoreResult {
   let brief = field(&params, "brief") == "1";

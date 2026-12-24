@@ -596,6 +596,101 @@ async fn an_artist_with_namesakes_gives_no_fallback() {
   );
 }
 
+// ------------------------------------------------------------------ radio of an artist by id
+
+fn daft_page_body() -> Vec<u8> {
+  serde_json::to_vec(&json!({ "context": { "client": client() }, "browseId": DAFT_ID }))
+    .expect("JSON")
+}
+
+/// What the home row asks for a chosen artist.
+fn chosen_request(id: &str) -> Value {
+  json!({ "artistId": id, "artist": "Daft Punk", "youtubeOnly": true, "artistFallback": true })
+}
+
+#[tokio::test]
+async fn an_artist_id_costs_the_page_and_its_radio() {
+  let core = core_hand_written(write_daft_artist);
+  let _ = requests();
+  let (_, out) = radio_of(&core, chosen_request(DAFT_ID)).await;
+  let found = ids(&out);
+  assert!(!found.is_empty(), "{:?}", misses());
+  assert!(found.iter().all(|id| artist_radio_ids().contains(id)));
+  assert!(misses().is_empty(), "{:?}", misses());
+  assert_eq!(requests().len(), 2);
+}
+
+#[tokio::test]
+async fn an_artist_without_radio_gives_the_radio_of_their_first_track() {
+  let mut page = json_of_str(ARTIST_PAGE);
+  let header = page["header"]["musicImmersiveHeaderRenderer"]
+    .as_object_mut()
+    .expect("header");
+  assert!(header.remove("startRadioButton").is_some());
+  let first = page["contents"]["singleColumnBrowseResultsRenderer"]["tabs"][0]["tabRenderer"]
+    ["content"]["sectionListRenderer"]["contents"][0]["musicShelfRenderer"]["contents"][0]
+    ["musicResponsiveListItemRenderer"]["flexColumns"][0]
+    ["musicResponsiveListItemFlexColumnRenderer"]["text"]["runs"][0]["navigationEndpoint"]
+    ["watchEndpoint"]["videoId"]
+    .as_str()
+    .expect("first track")
+    .to_string();
+  let core = core_hand_written(|dir| {
+    write_fixture_with_body(
+      dir,
+      "POST",
+      BROWSE_URL,
+      &daft_page_body(),
+      200,
+      &page.to_string(),
+      "application/json",
+    );
+    write_next(dir, &initial_body(&first), 200, SONG);
+  });
+  let _ = requests();
+  let (_, out) = radio_of(&core, chosen_request(DAFT_ID)).await;
+  assert!(!ids(&out).is_empty(), "{:?}", misses());
+  assert!(!ids(&out).contains(&first));
+  assert!(misses().is_empty(), "{:?}", misses());
+  assert_eq!(requests().len(), 2);
+}
+
+#[tokio::test]
+async fn a_wrong_artist_id_is_ignored() {
+  let core = core_without_song_radio();
+  let mut request = daft_request();
+  request["artistId"] = json!("UC../../evil");
+  let (_, out) = radio_of(&core, request).await;
+  assert!(!ids(&out).is_empty(), "as without the key");
+  assert!(misses().is_empty(), "{:?}", misses());
+}
+
+#[tokio::test]
+async fn a_failing_artist_page_gives_an_empty_radio() {
+  let core = core_hand_written(|dir| {
+    write_daft_artist(dir);
+    write_fixture_with_body(
+      dir,
+      "POST",
+      BROWSE_URL,
+      &daft_page_body(),
+      500,
+      "oops",
+      "application/json",
+    );
+  });
+  let _ = requests();
+  let (status, out) = radio_of(&core, chosen_request(DAFT_ID)).await;
+  assert_eq!(status, 200);
+  assert_eq!(out["tracks"], json!([]));
+  assert!(
+    requests()
+      .iter()
+      .all(|line| !line.contains("/v1/next") && !line.contains("/v1/search")),
+    "no other source"
+  );
+}
+
 #[tokio::test]
 async fn an_unknown_artist_or_a_cut_network_gives_an_empty_radio() {
   let none = core_hand_written(|dir| write_artist_search(dir, "Daft Punk", &[]));
