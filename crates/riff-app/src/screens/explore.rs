@@ -210,6 +210,7 @@ fn parts(app: &App, width: f32) -> Vec<(Part<'_>, f32)> {
     }
   }
   match (&state.albums.data, &state.albums.error) {
+    (Some(albums), _) if albums.is_empty() => {}
     (Some(albums), _) => parts.push((Part::Albums(albums), HEAD + STRIP)),
     (None, error) => {
       let title = "New albums";

@@ -496,6 +496,7 @@ impl App {
       playlists: lists(&value["playlists"], MAX_PLAYLISTS),
       artists: entries(&value["artists"], MAX_ARTISTS)
         .filter_map(artist_of)
+        .filter(|artist| !self.data.is_artist_blocked(&artist.name))
         .collect(),
     });
     let mut tracks = tracks_of(&value["tracks"]);
@@ -537,7 +538,11 @@ impl App {
     }
     match answer(result) {
       Ok(value) => {
-        let albums = lists(&value["albums"], MAX_ALBUMS);
+        let mut albums = lists(&value["albums"], MAX_ALBUMS);
+        albums.retain(|album| {
+          let artist = album.artist.as_deref().unwrap_or_default();
+          !self.data.is_artist_blocked(artist)
+        });
         self.ui.explore.albums.fill(albums);
       }
       Err(reason) => self.ui.explore.albums.fail(reason),

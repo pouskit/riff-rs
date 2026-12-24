@@ -479,3 +479,14 @@ fn the_home_row_of_a_long_chart_shows_and_loads_twenty_four_songs() {
   assert_eq!(app.ui.home.trending.len(), 100);
   assert_eq!(mood_covers(&app).len(), 24);
 }
+
+#[test]
+fn a_blocked_artist_shows_neither_in_the_artists_nor_in_the_new_albums() {
+  let mut app = app();
+  app.data.blocked_artists = vec!["jul".to_string(), "A".to_string()];
+  let effects = open(&mut app);
+  fill(&mut app, &effects);
+  let charts = app.ui.explore.charts.data.as_ref().expect("charts");
+  assert!(charts.artists.is_empty());
+  assert_eq!(app.ui.explore.albums.data.as_ref().map(Vec::len), Some(0));
+}

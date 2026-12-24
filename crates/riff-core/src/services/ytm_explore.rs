@@ -31,7 +31,8 @@ const MAX_ALBUMS: usize = 200;
 const MAX_PARAMS_LEN: usize = 200;
 
 const TTL_MS: u64 = 12 * 3600 * 1000;
-const CACHE_MAX_ENTRIES: usize = 50;
+/// A mood holds a few hundred playlists: some of the last pages are enough.
+const CACHE_MAX_ENTRIES: usize = 16;
 
 fn param<'a>(params: &'a Params, key: &str) -> &'a str {
   params.query.get(key).map_or("", String::as_str)
