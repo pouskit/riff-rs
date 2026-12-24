@@ -5,6 +5,7 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versioning: [S
 ## [Unreleased]
 
 ### Added
+- **Album links:** a Deezer or Spotify album link pasted in the search field opens the page of the same album on YouTube Music, with "Play" and "Save". Only the same title by the same artist is opened; otherwise the page says so.
 - **Jam invite links:** the host copies a link next to the code. Clicking it opens a web page, then Riff, which asks "Join this Jam?" and connects only on "Join"; without Riff, the page offers to install it. A link can also be pasted in the code field. A switch, off at each new jam, shows a "Join the Jam" button on Discord. Links open Riff on Windows.
 - **Gapless playback:** the next track of the queue now starts at the last sample of the current one, so an album plays through from one end to the other. The silence encoders leave at the ends of a track is cut; a local AAC file (M4A) made by some encoders can still hold a pause of about 30 ms. Without crossfade, repeat, "End of track" timer or another sound for the next track; a guest of a Jam follows the host as before.
 - **Undo a removal:** removing tracks from a playlist, deleting a playlist, clearing the queue or removing local files shows "Undo" for 8 seconds, by click or with the keyboard. What comes back takes its place again, and the files Riff keeps for local tracks are erased only once the 8 seconds are over. Not for the queue of a Jam.

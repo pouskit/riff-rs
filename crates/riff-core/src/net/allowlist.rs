@@ -44,7 +44,7 @@ const SERVICE_HOSTS: &[&str] = &[
   "api.spotify.com",
   // Spotify: OAuth token and authorization page.
   "accounts.spotify.com",
-  // Spotify: embedded page for public imports.
+  // Spotify: embedded page for public imports and linked albums.
   "open.spotify.com",
   // Spotify: Pathfinder API for public imports.
   "api-partner.spotify.com",

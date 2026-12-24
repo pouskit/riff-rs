@@ -434,6 +434,14 @@ impl App {
       }
       Link::List(id) => self.open_linked_list(id),
       Link::Artist(id) => self.show_artist("", Some(id)),
+      Link::Album(id) => {
+        let album = SavedAlbum {
+          id: Some(id),
+          kind: Some("Album".to_string()),
+          ..SavedAlbum::default()
+        };
+        self.open_album(album, None, Vec::new())
+      }
       Link::Import(kind, url) => {
         let effects = self.update_manage(ManageMessage::OpenImport(kind));
         self.ui.manage.import.url = url;

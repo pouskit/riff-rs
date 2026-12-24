@@ -55,6 +55,11 @@ impl App {
     {
       return refused;
     }
+    if let ListRef::Album(album) = &list
+      && self.is_empty_link(album)
+    {
+      return Vec::new();
+    }
     let mut effects = Vec::new();
     match (&list, command) {
       (ListRef::Album(album), ListCommand::Save) => {
@@ -84,6 +89,15 @@ impl App {
       effects.push(album_tracks_request(tag, album, true));
     }
     effects
+  }
+
+  /// An album or a playlist opened by a link, without tracks yet or for good: nothing to play, keep or export.
+  pub(crate) fn is_empty_link(&self, album: &SavedAlbum) -> bool {
+    let view = &self.ui.album;
+    album.is_linked()
+      || album.title.is_none()
+        && !self.data.is_album_saved(album)
+        && (view.tracks.is_empty() || !same_album(&view.album, album))
   }
 
   /// The list of all the songs of the artist page, when playing it needs them and they are not there yet.
@@ -316,6 +330,11 @@ impl App {
 
   /// Context menu of a list, the same from a card, a sidebar row or the "..." button of its page.
   pub(crate) fn list_menu(&mut self, list: ListRef, position: Point) -> Vec<Effect> {
+    if let ListRef::Album(album) = &list
+      && self.is_empty_link(album)
+    {
+      return Vec::new();
+    }
     let item = |label: &str, icon: &'static str, command: ListCommand| {
       MenuItem::new(
         self.i18n.t(label),

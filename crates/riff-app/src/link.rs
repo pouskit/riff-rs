@@ -1,6 +1,7 @@
 //! Links typed or pasted in the search field, read without any request.
 
 use crate::manage::ImportKind;
+use riff_core::services::link_album::LinkedAlbum;
 use riff_core::services::ytm_items::{is_artist_id, is_collection_id};
 use riff_core::services::ytm_radio::is_video_id;
 use url::Url;
@@ -19,6 +20,8 @@ pub enum Link {
   /// An album or a playlist of YouTube Music.
   List(String),
   Artist(String),
+  /// An album of Deezer or Spotify, by its [`LinkedAlbum`] id: its page is the one of YouTube Music.
+  Album(String),
   /// A list of another service: the import window, filled.
   Import(ImportKind, String),
   /// One SoundCloud track, named from its address.
@@ -169,7 +172,11 @@ fn import(kind: ImportKind, host: &str, path: &[&str]) -> Link {
   Link::Import(kind, format!("https://{host}/{}", path.join("/")))
 }
 
-/// The import route reads playlists, not albums.
+fn album(id: String) -> Option<Link> {
+  LinkedAlbum::parse(&id).map(|_| Link::Album(id))
+}
+
+/// A playlist fills the import window, an album opens its page.
 fn spotify(path: &[&str]) -> Option<Link> {
   let path = match path {
     [first, rest @ ..] if first.starts_with("intl-") || *first == "embed" => rest,
@@ -179,6 +186,7 @@ fn spotify(path: &[&str]) -> Option<Link> {
     ["playlist", id] if id.len() == 22 && id.bytes().all(|c| c.is_ascii_alphanumeric()) => Some(
       import(ImportKind::Spotify, "open.spotify.com", &["playlist", id]),
     ),
+    ["album", id] => album(format!("spotify:album:{id}")),
     _ => None,
   }
 }
@@ -218,6 +226,7 @@ fn deezer(path: &[&str]) -> Option<Link> {
       "www.deezer.com",
       &["playlist", id],
     )),
+    ["album", id] => album(format!("deezer:album:{id}")),
     _ => None,
   }
 }
@@ -448,6 +457,31 @@ mod tests {
   }
 
   #[test]
+  fn every_form_of_an_album_link_is_read() {
+    let album = |id: &str| Some(Link::Album(id.to_string()));
+    for link in [
+      "https://open.spotify.com/album/2noRn2Aes5aoNVsU6iWThc",
+      "open.spotify.com/album/2noRn2Aes5aoNVsU6iWThc?si=abc&utm_source=copy-link",
+      "https://open.spotify.com/intl-fr/album/2noRn2Aes5aoNVsU6iWThc",
+      "https://open.spotify.com/embed/album/2noRn2Aes5aoNVsU6iWThc/",
+    ] {
+      assert_eq!(
+        parse(link),
+        album("spotify:album:2noRn2Aes5aoNVsU6iWThc"),
+        "{link}"
+      );
+    }
+    for link in [
+      "https://www.deezer.com/fr/album/302127",
+      "https://www.deezer.com/album/302127?utm_campaign=x&deferredFl=1",
+      "deezer.com/album/302127",
+      "http://deezer.com/en/album/302127/",
+    ] {
+      assert_eq!(parse(link), album("deezer:album:302127"), "{link}");
+    }
+  }
+
+  #[test]
   fn a_soundcloud_track_is_named_from_its_address() {
     assert_eq!(
       parse("https://soundcloud.com/some-one/my-great_song?si=abc&utm_source=clipboard"),
@@ -470,10 +504,16 @@ mod tests {
       "youtube.com/browse/MPREb_K8qWMWVqXGi",
       "music.youtube.com/channel/abc",
       "open.spotify.com/track/37i9dQZF1DXcBWIGoYBM5M",
-      // The import route reads playlists only.
-      "open.spotify.com/album/37i9dQZF1DXcBWIGoYBM5M",
-      "www.deezer.com/album/302127",
+      "open.spotify.com/artist/37i9dQZF1DXcBWIGoYBM5M",
+      "open.spotify.com/album/37i9dQZF1DXcBWIGoYBM5",
+      "open.spotify.com/album/37i9dQZF1DXcBWIGoYBM5M/x",
+      "open.spotify.com/album/37i9dQZF1DXcBWIGoYBM%20",
       "www.deezer.com/track/3135556",
+      "www.deezer.com/fr/artist/27",
+      "www.deezer.com/album/302127x",
+      "www.deezer.com/album/123456789012345678901",
+      "www.deezer.com/album/%D9%A1",
+      "deezer.page/album/302127",
       "music.apple.com/us/album/discovery/697194953?i=697194955",
       "music.apple.com/us/song/one/697194955",
       "music.yandex.ru/album/1/track/2",
