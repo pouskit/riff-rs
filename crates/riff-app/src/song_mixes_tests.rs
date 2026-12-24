@@ -209,6 +209,39 @@ fn three_seeds_share_the_row_with_three_songs_an_artist_at_most() {
 }
 
 #[test]
+fn any_number_of_seeds_fills_whole_columns() {
+  for (count, wanted) in [
+    (1, vec![24]),
+    (2, vec![12, 12]),
+    (4, vec![8, 8, 4, 4]),
+    (5, vec![8, 4, 4, 4, 4]),
+    (6, vec![4; 6]),
+  ] {
+    let data = UserData {
+      favorites: tracks("new", count),
+      ..UserData::default()
+    };
+    let job = job(&data);
+    let seeds = job.seeds.clone();
+    let calls = Cell::new(0);
+    let mixes = block_on(job.run(|_| {
+      let page = tracks(&format!("p{}-", calls.replace(calls.get() + 1)), 25);
+      async move { page }
+    }));
+    let found: Vec<usize> = seeds
+      .iter()
+      .map(|seed| {
+        let reasons = mixes.because.values();
+        reasons
+          .filter(|reason| Some(*reason) == seed.artist.as_ref())
+          .count()
+      })
+      .collect();
+    assert_eq!(found, wanted, "{count} seeds");
+  }
+}
+
+#[test]
 fn a_cover_of_a_like_stays_out_of_the_row() {
   let mut data = library();
   data.favorites[0].title = Some("Get Lucky".to_string());

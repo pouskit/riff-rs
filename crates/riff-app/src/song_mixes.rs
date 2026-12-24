@@ -298,11 +298,16 @@ fn assemble(
     ids.insert(seed.canonical_id(&rules.platform));
     works.insert(work_of(seed));
   }
-  let share = (SONG_MIX_MAX / seeds.len().max(1)).max(COLUMN);
+  // Whole columns only: the first seeds take the ones left over.
+  let (each, left) = (
+    SONG_MIX_MAX / COLUMN / seeds.len().max(1),
+    SONG_MIX_MAX / COLUMN % seeds.len().max(1),
+  );
   let mut artists: HashMap<String, usize> = HashMap::new();
   let mut out: Vec<Track> = Vec::new();
   let mut because = BTreeMap::new();
-  for (seed, page) in seeds.iter().zip(pages) {
+  for (rank, (seed, page)) in seeds.iter().zip(pages).enumerate() {
+    let share = COLUMN * (each + usize::from(rank < left)).max(1);
     let reason = autoplay_artists(&strip_youtube_topic(seed.artist.as_deref().unwrap_or("")))
       .into_iter()
       .next()

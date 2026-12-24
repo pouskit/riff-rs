@@ -469,11 +469,11 @@ fn both_sizes(d: &mut Driver, name: &str) {
   d.resize(SIZE);
 }
 
-fn song_jobs(d: &mut Driver) -> Vec<Box<riff_app::song_mixes::Job>> {
+fn song_jobs(d: &mut Driver) -> Vec<riff_app::song_mixes::Job> {
   d.take_effects()
     .into_iter()
     .filter_map(|effect| match effect {
-      Effect::GenerateSongMixes(job) => Some(job),
+      Effect::GenerateSongMixes(job) => Some(*job),
       _ => None,
     })
     .collect()
