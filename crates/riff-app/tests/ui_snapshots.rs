@@ -1462,7 +1462,7 @@ const RAM_TRACKS: [(&str, &str, f64); 13] = [
   ("Contact", "Daft Punk", 381.0),
 ];
 
-/// Response of `/api/albums/tracks` for the album of `08-album` (`no`: track number, `app.js:9707`).
+/// Response of `/api/ytm/album` for the album of `08-album` (`no`: track number, `app.js:9707`).
 fn ram_reply() -> serde_json::Value {
   let tracks: Vec<_> = RAM_TRACKS
     .iter()
