@@ -20,7 +20,7 @@ Riff brings YouTube, YouTube Music, SoundCloud, and your local files together in
 - Library, favorites, blocked tracks, history, playback queue, offline downloads, sleep timer.
 - Resume on startup: queue, current track, and position restored.
 - Playlist import from Spotify, Apple Music, Yandex Music, Deezer, SoundCloud, YouTube, and export files.
-- Visualizers, blurred cover background, per-track banners and covers, themes and theme editor, compact window.
+- Visualizers, immersive mode, background image, per-track banners and covers, themes and theme editor, compact window.
 - Customizable Discord Rich Presence, Last.fm scrobbling, system media controls, system tray, global hotkeys, launch with Windows.
 - Plugins in [Rhai](https://rhai.rs), sandboxed with no filesystem or network access ([API](docs/plugins/README.md)).
 - Interface in English, French, Russian, and Ukrainian.
