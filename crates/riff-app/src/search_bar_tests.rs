@@ -6,8 +6,8 @@ use crate::jam::state::JamState;
 use crate::manage::ImportKind;
 use crate::screens::Screen;
 use crate::settings::NativeSettings;
-use crate::ui::{Modal, UiMessage};
-use crate::user_data::{Playlist, UserData};
+use crate::ui::{ListCommand, ListRef, Modal, UiMessage};
+use crate::user_data::{Playlist, SavedAlbum, UserData};
 use crate::window::PersistedWindowState;
 use serde_json::json;
 
@@ -554,4 +554,203 @@ fn the_chosen_line_is_scrolled_into_view() {
   assert!(matches!(last[..], [Effect::SearchPanelScroll(y)] if y > 0.0));
   let again = ui(&mut app, UiMessage::SearchMove(true));
   assert_eq!(again, [Effect::SearchPanelScroll(0.0)]);
+}
+
+const DEEZER_ALBUM: &str = "https://www.deezer.com/fr/album/302127";
+const SPOTIFY_ALBUM: &str = "https://open.spotify.com/album/2noRn2Aes5aoNVsU6iWThc";
+const FOUND: &str = "MPREb_K8qWMWVqXGi";
+
+fn album_answer(app: &mut App, run: u64, value: Value) -> Vec<Effect> {
+  ui(
+    app,
+    UiMessage::Reply(ReplyTag::AlbumTracks { run }, Ok(value)),
+  )
+}
+
+fn found_album() -> Value {
+  json!({ "success": true,
+    "album": { "id": FOUND, "title": "Discovery", "artist": "Daft Punk", "cover": "https://c/1",
+      "year": "2001" },
+    "tracks": [{ "id": "a", "title": "One More Time", "url": "https://www.youtube.com/watch?v=a" }] })
+}
+
+/// "Save", "Play" and the "..." menu of the open page: what they ask and keep.
+fn try_every_action(app: &mut App) -> Vec<Effect> {
+  let list = || Box::new(ListRef::Album(Box::new(app.ui.album.album.clone())));
+  let messages = [
+    UiMessage::ToggleSaveAlbum,
+    UiMessage::List(list(), ListCommand::Save),
+    UiMessage::List(list(), ListCommand::Play),
+    UiMessage::List(list(), ListCommand::AddToQueue),
+    UiMessage::List(list(), ListCommand::DownloadAll),
+    UiMessage::ListMenu(list(), iced::Point::ORIGIN),
+  ];
+  messages
+    .into_iter()
+    .flat_map(|message| ui(app, message))
+    .collect()
+}
+
+#[test]
+fn an_album_link_opens_its_page_at_once() {
+  for (link, id) in [
+    (DEEZER_ALBUM, "deezer:album:302127"),
+    (SPOTIFY_ALBUM, "spotify:album:2noRn2Aes5aoNVsU6iWThc"),
+  ] {
+    let mut app = app(Some(false));
+    let effects = pasted(&mut app, link);
+    assert_eq!(app.screen, Screen::Album);
+    assert!(app.ui.album.loading);
+    assert_eq!(app.ui.album.album.id.as_deref(), Some(id));
+    assert_eq!(app.ui.album.album.kind.as_deref(), Some("Album"));
+    assert_eq!(app.ui.album.album.title, None);
+    assert_eq!(requests(&effects), ["/api/ytm/album"]);
+    let asked = effects.iter().find_map(|effect| match effect {
+      Effect::CoreJson { query, .. } => query.iter().find(|(key, _)| key == "id"),
+      _ => None,
+    });
+    assert_eq!(asked.map(|(_, value)| value.as_str()), Some(id));
+  }
+}
+
+#[test]
+fn save_after_the_answer_keeps_the_album_of_youtube_music() {
+  let mut app = app(Some(false));
+  pasted(&mut app, DEEZER_ALBUM);
+  let run = app.ui.album.run;
+  album_answer(&mut app, run, found_album());
+  let album = app.ui.album.album.clone();
+  assert_eq!(album.id.as_deref(), Some(FOUND));
+  assert_eq!(album.ytm_id, None);
+  assert_eq!(album.title.as_deref(), Some("Discovery"));
+  assert_eq!(album.artist.as_deref(), Some("Daft Punk"));
+  assert_eq!(album.cover.as_deref(), Some("https://c/1"));
+  ui(&mut app, UiMessage::ToggleSaveAlbum);
+  assert_eq!(app.data.saved_albums.len(), 1);
+  assert_eq!(app.data.saved_albums[0].id.as_deref(), Some(FOUND));
+  ui(
+    &mut app,
+    UiMessage::List(
+      Box::new(ListRef::Album(Box::new(album.clone()))),
+      ListCommand::Play,
+    ),
+  );
+  assert_eq!(app.player.scope, Some(format!("album:{FOUND}")));
+  let kept = serde_json::to_string(&app.data).unwrap();
+  assert!(
+    !kept.contains("deezer:") && !kept.contains("302127"),
+    "{kept}"
+  );
+
+  // The same album, saved from a search before: the link finds it saved.
+  let mut saved = app_with(
+    UserData {
+      saved_albums: vec![SavedAlbum {
+        id: Some(FOUND.to_string()),
+        title: Some("Discovery".to_string()),
+        artist: Some("Daft Punk".to_string()),
+        ..SavedAlbum::default()
+      }],
+      ..UserData::default()
+    },
+    Some(false),
+  );
+  pasted(&mut saved, SPOTIFY_ALBUM);
+  let run = saved.ui.album.run;
+  album_answer(&mut saved, run, found_album());
+  assert!(saved.data.is_album_saved(&saved.ui.album.album));
+  assert_eq!(saved.data.saved_albums.len(), 1);
+}
+
+#[test]
+fn an_answer_without_a_youtube_music_id_keeps_no_foreign_one() {
+  let mut app = app(Some(false));
+  pasted(&mut app, DEEZER_ALBUM);
+  let run = app.ui.album.run;
+  let mut answer = found_album();
+  answer["album"]["id"] = json!("deezer:album:302127");
+  album_answer(&mut app, run, answer);
+  assert_eq!(app.ui.album.album.id, None);
+  assert_eq!(app.ui.album.album.ytm_id, None);
+}
+
+#[test]
+fn the_answer_of_a_link_left_meanwhile_is_dropped() {
+  let mut app = app(Some(false));
+  pasted(&mut app, DEEZER_ALBUM);
+  let first = app.ui.album.run;
+  pasted(&mut app, SPOTIFY_ALBUM);
+  album_answer(&mut app, first, found_album());
+  assert!(app.ui.album.loading);
+  assert_eq!(app.ui.album.album.title, None);
+  assert!(app.ui.album.tracks.is_empty());
+}
+
+#[test]
+fn a_link_still_without_tracks_has_nothing_to_save_or_play() {
+  for link in [DEEZER_ALBUM, "music.youtube.com/playlist?list=PLabc"] {
+    let mut app = app(Some(false));
+    pasted(&mut app, link);
+    let effects = try_every_action(&mut app);
+    assert!(requests(&effects).is_empty(), "{link}");
+    assert!(app.menu.is_none(), "{link}");
+    assert!(app.data.saved_albums.is_empty(), "{link}");
+    assert_eq!(current_id(&app), None);
+
+    // The same once the answer is a failure without any name.
+    let run = app.ui.album.run;
+    album_answer(&mut app, run, json!({ "success": false, "error": "no" }));
+    let effects = try_every_action(&mut app);
+    assert!(
+      requests(&effects).is_empty() && app.menu.is_none(),
+      "{link}"
+    );
+    assert!(app.data.saved_albums.is_empty(), "{link}");
+  }
+}
+
+#[test]
+fn a_nameless_album_saved_before_can_still_be_removed() {
+  let nameless = SavedAlbum {
+    id: Some("VLPLabc".to_string()),
+    ..SavedAlbum::default()
+  };
+  let mut app = app_with(
+    UserData {
+      saved_albums: vec![nameless.clone()],
+      ..UserData::default()
+    },
+    Some(false),
+  );
+  ui(
+    &mut app,
+    UiMessage::List(
+      Box::new(ListRef::Album(Box::new(nameless))),
+      ListCommand::Save,
+    ),
+  );
+  assert!(app.data.saved_albums.is_empty());
+}
+
+#[test]
+fn an_album_absent_from_youtube_music_keeps_its_name_and_nothing_else() {
+  let mut app = app(Some(false));
+  pasted(&mut app, SPOTIFY_ALBUM);
+  let run = app.ui.album.run;
+  album_answer(
+    &mut app,
+    run,
+    json!({ "success": false, "notFound": true, "error": "This album is not on YouTube Music",
+      "album": { "title": "Discovery", "artist": "Daft Punk" } }),
+  );
+  assert!(!app.ui.album.loading);
+  assert_eq!(app.ui.album.album.title.as_deref(), Some("Discovery"));
+  assert_eq!(app.ui.album.album.artist.as_deref(), Some("Daft Punk"));
+  assert_eq!(
+    app.ui.album.error.as_deref(),
+    Some("This album is not on YouTube Music")
+  );
+  let effects = try_every_action(&mut app);
+  assert!(requests(&effects).is_empty() && app.menu.is_none());
+  assert!(app.data.saved_albums.is_empty());
 }

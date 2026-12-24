@@ -3208,3 +3208,70 @@ fn download_missing() {
   d.click_text("Open folder");
   assert!(d.take_effects().contains(&Effect::OpenDownloadsFolder));
 }
+
+/// An album link pasted in the search field: loading, page, album absent from YouTube Music, then a dead link.
+#[test]
+#[ignore]
+fn album_link() {
+  let mut app = drive_app();
+  app.playback.is_playing = false;
+  let mut d = Driver::new("album_link", app);
+  let answer = |d: &mut Driver, value: serde_json::Value| {
+    let run = d.app.ui.album.run;
+    d.send(Message::Ui(UiMessage::Reply(
+      ReplyTag::AlbumTracks { run },
+      Ok(value),
+    )));
+    d.advance(SETTLE);
+    d.hover(NEUTRAL);
+  };
+  let paste = |d: &mut Driver| {
+    d.send(Message::Ui(UiMessage::SearchInput(
+      "https://www.deezer.com/fr/album/302127".to_string(),
+    )));
+    d.advance(SETTLE);
+    d.hover(NEUTRAL);
+    assert_eq!(d.app.screen, Screen::Album);
+  };
+  let tracks: Vec<serde_json::Value> = ["One More Time", "Aerodynamic", "Digital Love"]
+    .iter()
+    .enumerate()
+    .map(|(at, title)| {
+      serde_json::json!({ "no": at + 1, "id": format!("aaaaaaaaaa{at}"), "title": title,
+        "artist": "Daft Punk", "duration": 240, "album": "Discovery", "platform": "youtube",
+        "url": format!("https://www.youtube.com/watch?v=aaaaaaaaaa{at}") })
+    })
+    .collect();
+  let found = serde_json::json!({ "success": true, "tracks": tracks, "album": {
+    "id": "MPREb_7ltM34kr0mH", "title": "Discovery", "artist": "Daft Punk", "year": "2001", "cover": "" } });
+  let absent = serde_json::json!({ "success": false, "notFound": true,
+    "error": "This album is not on YouTube Music",
+    "album": { "title": "Discovery", "artist": "Daft Punk" } });
+  let dead = serde_json::json!({ "success": false, "notFound": true,
+    "error": "This album link leads nowhere" });
+
+  for lang in ["en", "fr"] {
+    d.app.i18n = I18n::load(lang, Path::new("absent")).into();
+    for size in [SIZE, Size::new(1280.0, 720.0)] {
+      d.resize(size);
+      let name = |step: &str| format!("{step}-{lang}-{}", size.height);
+      paste(&mut d);
+      d.snap(&name("loading"));
+      answer(&mut d, found.clone());
+      assert!(shows(&mut d, "Digital Love"));
+      d.snap(&name("page"));
+      paste(&mut d);
+      answer(&mut d, absent.clone());
+      let message = d.app.i18n.t("This album is not on YouTube Music");
+      assert!(shows(&mut d, &message) && shows(&mut d, "Discovery"));
+      assert!(!d.visible_names().iter().any(|(id, _)| id == "list-more"));
+      d.snap(&name("absent"));
+      paste(&mut d);
+      answer(&mut d, dead.clone());
+      let message = d.app.i18n.t("This album link leads nowhere");
+      assert!(shows(&mut d, &message));
+      assert!(!shows(&mut d, "Untitled album") && !shows(&mut d, "Unknown artist"));
+      d.snap(&name("dead"));
+    }
+  }
+}

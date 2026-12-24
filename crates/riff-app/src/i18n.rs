@@ -1008,6 +1008,8 @@ pub const UI_KEYS: &[&str] = &[
   "New albums",
   "Popular artists",
   "YouTube Music request failed",
+  "This album link leads nowhere",
+  "This album is not on YouTube Music",
   "Page not found",
   "Worldwide",
   "United Arab Emirates",
