@@ -5,6 +5,8 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versioning: [S
 ## [Unreleased]
 
 ### Added
+- **Undo a removal:** removing tracks from a playlist, deleting a playlist, clearing the queue or removing local files shows "Undo" for 8 seconds, by click or with the keyboard. What comes back takes its place again, and the files Riff keeps for local tracks are erased only once the 8 seconds are over. Not for the queue of a Jam.
+- **Download only what is missing:** "Download all" says how many tracks are already in the downloads folder in the chosen format and leaves them out, unless "Download again the ones already here" is on. The window of a single track says when it is already there and opens the folder.
 - **Explore page:** the songs and playlists charting in your country (or any of 68 others), moods and genres with their playlists, new albums, EPs and singles, and popular artists, from YouTube Music without any account. It is asked when the page opens and kept 12 hours. The "Riff" card of the sidebar gives way to "Home" and "Explore", and "Radio" moves to the "For you" header of the home page.
 - **Slowed, nightcore and rain per track:** in the expanded player and in the Audio window, one click changes the current track and only it; the pin keeps that sound for the next time it plays, and the next track gets the general sound back. A track with another sound starts without crossfade. In a Jam the pills set the shared sound and nothing is kept per track.
 - **Rain and vinyl ambiences** (Audio FX), computed by Riff, without any file, and included in downloads "with effects". Presets "Slowed" and "Slowed + reverb + rain". In a Jam they stay local.
