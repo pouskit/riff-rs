@@ -424,6 +424,45 @@ fn data_folder() {
 const LONG_ARTIST: &str = "The Extraordinarily Long Named Orchestra of the Northern Lights";
 
 /// The "For you" row of these seeds, sharing its 24 songs.
+#[test]
+#[ignore]
+fn home_title_menus() {
+  let mut app = drive_app();
+  // Its titles repeat those of "Jump back in".
+  app.data.song_mixes = None;
+  let mut d = Driver::new("home_title_menus", app);
+  d.advance(SETTLE);
+  let title = |track: &Track| track.title_text().to_string();
+
+  let recent = title(d.app.recent_tracks()[0]);
+  d.right_click_text(&recent);
+  d.snap("jump-back-in");
+  d.click_text("Play next");
+  assert_eq!(next_up(&d)[0], recent);
+
+  // Not in the history, so not twice on the page.
+  let trending = title(&d.app.ui.home.trending[3]);
+  d.right_click_text(&trending);
+  d.snap("trending");
+  d.click_text("Play next");
+  assert_eq!(next_up(&d)[0], trending);
+
+  // The Menu key on a focused tile, as Shift+F10.
+  d.leave();
+  // Escape drops the focus: each try counts its Tabs from the start.
+  let found = (1..40).any(|count| {
+    d.escape();
+    (0..count).for_each(|_| d.tab(false));
+    d.key(keyboard::Key::Named(key::Named::ContextMenu), None);
+    d.app.menu.as_ref().is_some_and(|menu| {
+      menu.items.iter().any(|item| {
+        matches!(&item.message, Message::Ui(UiMessage::Track(track, _)) if title(track) == recent)
+      })
+    })
+  });
+  assert!(found, "no menu of {recent:?} from the keyboard");
+}
+
 fn row_of(seeds: &[&str]) -> SongMixes {
   let mut row = song_row();
   let share = row.tracks.len() / seeds.len();

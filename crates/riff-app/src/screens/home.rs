@@ -623,8 +623,25 @@ struct Card {
   message: Option<Message>,
   /// "Play" button placed on the cover, shown on hover only.
   play: Option<Message>,
-  /// Album of the context menu.
-  menu: Option<ListRef>,
+  menu: Option<CardMenu>,
+}
+
+/// Context menu of a card or a tile.
+enum CardMenu {
+  List(ListRef),
+  /// One row of a list: the menu of the track.
+  Row(ListId, usize),
+}
+
+impl CardMenu {
+  fn on_context(self) -> Box<dyn Fn(Point) -> Message> {
+    match self {
+      Self::List(list) => Box::new(list_context(list)),
+      Self::Row(list, index) => {
+        Box::new(move |position| ui(UiMessage::RowMenu(list, index, position)))
+      }
+    }
+  }
 }
 
 /// `.explicit-badge`: 14 px square, 9 px "E" (`styles.css:9434`).
@@ -714,8 +731,8 @@ fn card<'a>(app: &App, roles: Roles, spec: Card) -> Element<'a, Message> {
   let mut entry = focusable(widget)
     .on_activate(Some(message))
     .radius(metrics::COVER_RADIUS);
-  if let Some(list) = spec.menu {
-    entry = entry.on_context(list_context(list));
+  if let Some(menu) = spec.menu {
+    entry = entry.on_context(menu.on_context());
   }
   mouse_area(entry)
     .on_enter(ui(UiMessage::HomeHover(row_id, index, true)))
@@ -1107,7 +1124,9 @@ fn daily_section<'a>(app: &'a App, roles: Roles) -> Option<Element<'a, Message>>
           explicit: false,
           message: Some(ui(UiMessage::OpenMix(index))),
           play: Some(ui(UiMessage::PlayMix(index))),
-          menu: Some(ListRef::Album(Box::new(mix_summary(mix, index)))),
+          menu: Some(CardMenu::List(ListRef::Album(Box::new(mix_summary(
+            mix, index,
+          ))))),
         }
       } else {
         Card {
@@ -1148,8 +1167,7 @@ struct Tile {
   title: String,
   sub: Option<String>,
   message: Message,
-  /// Playlist of the context menu.
-  menu: Option<ListRef>,
+  menu: Option<CardMenu>,
 }
 
 fn tile<'a>(app: &App, roles: Roles, spec: Tile) -> Element<'a, Message> {
@@ -1243,8 +1261,8 @@ fn tile<'a>(app: &App, roles: Roles, spec: Tile) -> Element<'a, Message> {
   let mut entry = focusable(widget)
     .on_activate(Some(spec.message))
     .radius(metrics::TILE_RADIUS);
-  if let Some(list) = spec.menu {
-    entry = entry.on_context(list_context(list));
+  if let Some(menu) = spec.menu {
+    entry = entry.on_context(menu.on_context());
   }
   mouse_area(entry)
     .on_enter(ui(UiMessage::HomeHover(HomeRow::Quick, index, true)))
@@ -1267,7 +1285,7 @@ fn quick_tiles(app: &App) -> Vec<Tile> {
     title: app.liked_title(),
     sub: (favorites > 0).then(|| app.i18n.count(favorites, "1 song", "{count} songs")),
     message: Message::Navigate(crate::screens::Screen::Liked),
-    menu: Some(ListRef::Liked),
+    menu: Some(CardMenu::List(ListRef::Liked)),
   }];
   let recent = app.recent_tracks();
   for (index, track) in recent.iter().enumerate() {
@@ -1277,7 +1295,7 @@ fn quick_tiles(app: &App) -> Vec<Tile> {
       title: track.title_text().to_string(),
       sub: Some(track.artist_text()),
       message: ui(UiMessage::RowActivated(ListId::Recent, index)),
-      menu: None,
+      menu: Some(CardMenu::Row(ListId::Recent, index)),
     });
   }
   if recent.len() < QUICK_TILES {
@@ -1297,7 +1315,10 @@ fn quick_tiles(app: &App) -> Vec<Tile> {
         message: ui(UiMessage::OpenPlaylist(
           playlist.id.clone().unwrap_or_default(),
         )),
-        menu: playlist.id.clone().map(ListRef::Playlist),
+        menu: playlist
+          .id
+          .clone()
+          .map(|id| CardMenu::List(ListRef::Playlist(id))),
       });
     }
   }
@@ -1386,7 +1407,7 @@ fn trending_section<'a>(app: &'a App, roles: Roles) -> Option<Element<'a, Messag
             explicit: show_explicit && track.is_explicit(),
             message: Some(ui(UiMessage::RowActivated(ListId::Trending, index))),
             play: None,
-            menu: None,
+            menu: Some(CardMenu::Row(ListId::Trending, index)),
           },
         )
       },
@@ -1791,12 +1812,12 @@ fn releases_section<'a>(app: &'a App, roles: Roles) -> Option<Element<'a, Messag
           explicit: false,
           message: Some(ui(UiMessage::OpenRelease(release.rgid.clone()))),
           play: None,
-          menu: Some(ListRef::Album(Box::new(SavedAlbum {
+          menu: Some(CardMenu::List(ListRef::Album(Box::new(SavedAlbum {
             title: Some(release.title.clone()),
             artist: Some(release.artist.clone()),
             kind: Some(release.primary_type.clone()).filter(|kind| !kind.is_empty()),
             ..SavedAlbum::default()
-          }))),
+          })))),
         },
       )
     },
