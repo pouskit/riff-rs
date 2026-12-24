@@ -160,6 +160,8 @@ fn new_tracks_are_added_and_changed_ones_read_again() {
   let changed = Track {
     title: Some("New title".to_string()),
     duration: Some(0.0),
+    // An entry taken over from Riff can name the same file another way.
+    id: Some("another".to_string()),
     ..track("/music/a.mp3")
   };
   let effects = found(&mut app, vec![track("/music/b.mp3")], vec![changed]);
@@ -169,6 +171,7 @@ fn new_tracks_are_added_and_changed_ones_read_again() {
   let kept = &app.data.local_files[0];
   assert_eq!(kept.title.as_deref(), Some("New title"));
   assert_eq!((kept.duration, kept.added_at), (Some(200.0), Some(7)));
+  assert_eq!(kept.id, track("/music/a.mp3").id);
 }
 
 #[test]

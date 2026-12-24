@@ -1719,7 +1719,8 @@ impl UserData {
       .collect()
   }
 
-  /// Applies the re-read metadata. The duration learnt by playing a file is kept: its tags give none.
+  /// Applies the re-read metadata. An entry keeps its identity, and the duration learnt by playing the file: its
+  /// tags give none.
   pub fn apply_rescan(&mut self, fresh: Vec<Track>) {
     let by_path: HashMap<String, Track> = fresh
       .into_iter()
@@ -1732,9 +1733,11 @@ impl UserData {
           .duration
           .filter(|seconds| *seconds > 0.0)
           .or(track.duration);
+        let id = track.id.take().or_else(|| new.id.clone());
         let mut extra = track.extra.clone();
         extra.extend(new.extra.clone());
         *track = Track {
+          id,
           added_at: added_at.or(new.added_at),
           played_at,
           duration,

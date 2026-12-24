@@ -680,8 +680,11 @@ pub fn scan_folders(
   room: usize,
 ) -> FolderScan {
   scan_folders_with(folders, known, room, |path| {
-    // A file another program holds is read next time: read now, it would lose its title.
-    File::open(path).ok()?;
+    // A file that cannot be read for now (held by another program, cloud file while offline) is read next time:
+    // read now, it would lose its title.
+    File::open(path)
+      .and_then(|mut file| file.read(&mut [0]))
+      .ok()?;
     extract_local_track_metadata(path)
   })
 }
@@ -1324,7 +1327,7 @@ mod tests {
     read.len()
   }
 
-  const AUDIO: [u8; 200_000] = [0xaa; 200_000];
+  static AUDIO: [u8; 200_000] = [0xaa; 200_000];
 
   #[test]
   fn an_mp3_is_read_up_to_the_end_of_its_tag() {
