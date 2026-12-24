@@ -102,3 +102,29 @@ async fn the_route_drops_what_is_not_a_video_id() {
     assert_eq!(ask(bad).await.0, 400, "{bad}");
   }
 }
+
+#[tokio::test]
+async fn a_pasted_link_names_a_user_remix_and_an_official_song() {
+  let asked = ids(&["djTfNImhseM", "khnokW3Mw24"]);
+  let core = core_hand_written(|dir| {
+    write_fixture_with_body(
+      dir,
+      "POST",
+      URL,
+      &serde_json::to_vec(&queue_body(&asked)).expect("body"),
+      200,
+      include_str!("../fixtures/ytm_queue_link.json"),
+      "application/json",
+    );
+  });
+  let (songs, complete) = name_songs(&core, &asked).await;
+  assert_eq!(misses(), Vec::<String>::new());
+  assert!(complete);
+  assert_eq!(songs.len(), 2);
+  assert_eq!(songs[0]["id"], "djTfNImhseM");
+  assert_eq!(songs[0]["title"], "Beendo z ft. HLD - bon mélange");
+  assert_eq!(songs[0]["artist"], "Gremlin$");
+  assert_eq!(songs[0]["duration"], 158);
+  assert_eq!(songs[1]["artist"], "Daft Punk & Julian Casablancas");
+  assert_eq!(songs[1]["album"], "Random Access Memories");
+}

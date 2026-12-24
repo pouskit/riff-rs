@@ -515,3 +515,101 @@ async fn a_hostile_response_is_read_within_bounds() {
     assert_eq!((&body["top"], &body["items"]), (&Value::Null, &json!([])));
   }
 }
+
+const SUGGEST_URL: &str =
+  "https://music.youtube.com/youtubei/v1/music/get_search_suggestions?prettyPrint=false";
+const SUGGESTIONS: &str = include_str!("../fixtures/ytm_search_suggestions.json");
+
+async fn suggest(q: &str, sent: &str, status: u16, response: &str) -> Value {
+  let core = core_hand_written(|dir| {
+    let body = json!({ "context": context(), "input": sent });
+    write_json(dir, SUGGEST_URL, &body, status, response);
+  });
+  let result = dispatch::call(&core, Method::Get, "/api/ytm/suggest", query(&[("q", q)]))
+    .await
+    .expect("route");
+  let (code, body) = json_of(result);
+  assert_eq!(misses(), Vec::<String>::new());
+  assert_eq!(code, 200);
+  body
+}
+
+fn suggestion(text: &str) -> Value {
+  json!({ "searchSuggestionRenderer": { "suggestion": { "runs": [{ "text": text }] } } })
+}
+
+fn section(rows: Vec<Value>) -> String {
+  json!({ "contents": [{ "searchSuggestionsSectionRenderer": { "contents": rows } }] }).to_string()
+}
+
+#[tokio::test]
+async fn suggestions_are_the_five_first_ideas_without_the_typed_text() {
+  let body = suggest("daft p", "daft p", 200, SUGGESTIONS).await;
+  assert_eq!(body["success"], true);
+  assert_eq!(
+    body["suggestions"],
+    json!([
+      "daft punk",
+      "daft punk veridis quo",
+      "daft punk get lucky",
+      "daft punk one more time",
+      "daft punk around the world"
+    ])
+  );
+  let body = suggest(" Daft Punk ", "Daft Punk", 200, SUGGESTIONS).await;
+  assert_eq!(body["suggestions"][0], "daft punk veridis quo");
+}
+
+#[tokio::test]
+async fn a_hostile_suggestion_answer_is_bounded() {
+  let long = "x".repeat(5_000);
+  let mut rows = vec![
+    json!(null),
+    json!(7),
+    json!({ "searchSuggestionRenderer": { "suggestion": { "runs": "none" } } }),
+    json!({ "searchSuggestionRenderer": { "suggestion": { "runs": [{ "text": 4 }] } } }),
+    suggestion("   "),
+    suggestion("Same"),
+    suggestion("same"),
+    suggestion(&long),
+  ];
+  rows.extend((0..10_000).map(|n| suggestion(&format!("idea {n}"))));
+  let body = suggest("a", "a", 200, &section(rows)).await;
+  let found: Vec<&str> = body["suggestions"]
+    .as_array()
+    .expect("list")
+    .iter()
+    .filter_map(Value::as_str)
+    .collect();
+  assert_eq!(found.len(), 5);
+  assert_eq!(found[..2], ["Same", &long[..100]]);
+}
+
+#[tokio::test]
+async fn a_long_typed_text_is_cut_before_it_is_sent() {
+  let typed = "é".repeat(300);
+  let body = suggest(&typed, &"é".repeat(100), 200, &section(Vec::new())).await;
+  assert_eq!(body, json!({ "success": true, "suggestions": [] }));
+}
+
+#[tokio::test]
+async fn an_empty_or_refused_suggestion_request_gives_nothing() {
+  let body = suggest("a", "a", 200, "{}").await;
+  assert_eq!(body["suggestions"], json!([]));
+  let body = suggest("a", "a", 500, "{}").await;
+  assert_eq!(body["success"], false);
+  let core = core_offline();
+  let result = dispatch::call(
+    &core,
+    Method::Get,
+    "/api/ytm/suggest",
+    query(&[("q", "  ")]),
+  )
+  .await
+  .expect("route");
+  assert_eq!(
+    json_of(result).1,
+    json!({ "success": true, "suggestions": [] })
+  );
+  assert_eq!(requests(), Vec::<String>::new());
+}

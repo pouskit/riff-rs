@@ -10,6 +10,9 @@ use std::collections::HashSet;
 use std::sync::OnceLock;
 
 /// Entries read per response.
+/// Ideas kept from a suggestion answer, and characters of each.
+const MAX_SUGGESTIONS: usize = 5;
+const MAX_SUGGESTION: usize = 100;
 const MAX_ITEMS: usize = 100;
 /// Columns, runs, thumbnails or badges read per entry.
 const MAX_PARTS: usize = 32;
@@ -278,6 +281,27 @@ fn cut(text: &str, chars: usize) -> &str {
 fn push_cut(out: &mut String, text: &str) {
   let room = MAX_TEXT.saturating_sub(out.chars().count());
   out.push_str(cut(text, room));
+}
+
+/// Ideas of a `get_search_suggestions` answer: [`MAX_SUGGESTIONS`] at most, each cut to [`MAX_SUGGESTION`]
+/// characters, without repeats nor the typed text itself.
+#[must_use]
+pub fn parse_suggestions(doc: &Value, typed: &str) -> Vec<String> {
+  let mut seen = HashSet::from([typed.to_lowercase()]);
+  entries(doc.get("contents"))
+    .flat_map(|section| {
+      entries(path(
+        section,
+        &["searchSuggestionsSectionRenderer", "contents"],
+      ))
+    })
+    .filter_map(|entry| {
+      let text = text_of(path(entry, &["searchSuggestionRenderer", "suggestion"]));
+      let text = cut(&text, MAX_SUGGESTION).trim();
+      (!text.is_empty() && seen.insert(text.to_lowercase())).then(|| text.to_string())
+    })
+    .take(MAX_SUGGESTIONS)
+    .collect()
 }
 
 /// Joined `runs` of a text node.
