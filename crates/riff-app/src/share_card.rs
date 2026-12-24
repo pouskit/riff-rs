@@ -1,6 +1,8 @@
 //! Card to share: what it shows, the choice of lyric lines, its colours, its text fitting and its image.
 //! The view is `screens/share_card.rs`, the same for the preview and for the final image.
 
+pub mod output;
+
 use crate::lyrics::model::Lyrics;
 use crate::lyrics::rtl::is_rtl_text;
 use crate::screens::right_panel::{ellipsize, text_width};
@@ -141,6 +143,15 @@ impl CardData {
       cover,
       colors,
       fitted,
+    }
+  }
+
+  /// Name proposed to save the image.
+  #[must_use]
+  pub fn file_name(&self) -> String {
+    match &self.kind {
+      Kind::Track { title, artist, .. } => output::file_name(artist, title),
+      Kind::Recap { period, .. } => output::file_name("Riff", period),
     }
   }
 
@@ -558,6 +569,18 @@ pub enum CardError {
   Timeout,
   #[error("drawing failed: {0}")]
   Failed(String),
+}
+
+impl CardError {
+  /// Translation key of the message shown to the user.
+  #[must_use]
+  pub const fn message(&self) -> &'static str {
+    match self {
+      Self::NoRenderer => "Could not create the image: no usable graphics device",
+      Self::Timeout => "Could not create the image: it took too long",
+      Self::Failed(_) => "Could not create the image",
+    }
+  }
 }
 
 /// Draws the card off screen, by a renderer made for this image alone. Slow: run it off the UI thread.
