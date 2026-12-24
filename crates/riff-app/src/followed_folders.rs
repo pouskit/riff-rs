@@ -119,12 +119,13 @@ impl App {
     &mut self,
     mut found: Vec<Track>,
     changed: Vec<Track>,
-    _missing: Vec<String>,
+    missing: Vec<String>,
     truncated: bool,
   ) -> Vec<Effect> {
-    let Some((kind, _)) = self.ui.folder_reading.running.take() else {
+    let Some((kind, folders)) = self.ui.folder_reading.running.take() else {
       return Vec::new();
     };
+    let same_missing = self.grey_missing(kind, &folders, missing);
     if kind != ReadKind::Added {
       // Removed or no longer followed while the disk was read.
       let removed: HashSet<&str> = self
@@ -133,20 +134,14 @@ impl App {
         .iter()
         .map(String::as_str)
         .collect();
-      let followed: Vec<Vec<String>> = self
-        .data
-        .local_folders
-        .iter()
-        .map(|folder| path_key(Path::new(folder)))
-        .collect();
+      let followed = self.followed_keys();
       found.retain(|track| {
         let Some(path) = local_file_path(track) else {
           return false;
         };
-        let key = path_key(Path::new(path));
         !removed.contains(path)
           && !track.id.as_deref().is_some_and(|id| removed.contains(id))
-          && followed.iter().any(|folder| key.starts_with(folder))
+          && is_under(path, &followed)
       });
     }
     let (added, left_out) = self.data.merge_local_files(found);
@@ -164,11 +159,44 @@ impl App {
     let cut = truncated || left_out;
     if cut && (added > 0 || kind != ReadKind::Launch) {
       effects.push(self.local_limit_toast());
-    } else if added == 0 && kind == ReadKind::Refresh {
+    } else if added == 0 && same_missing && kind == ReadKind::Refresh {
       effects.push(toast_effect(&self.i18n.t("Your folders are up to date")));
     }
     effects.extend(self.next_reading());
     effects
+  }
+
+  /// Replaces the greyed tracks of the folders read, all of them after a full reading. `true`: the same as before.
+  fn grey_missing(&mut self, kind: ReadKind, read: &[PathBuf], missing: Vec<String>) -> bool {
+    let greyed: HashSet<String> = if kind == ReadKind::Added {
+      let read: Vec<Vec<String>> = read.iter().map(|folder| path_key(folder)).collect();
+      let others = self
+        .ui
+        .local_missing
+        .iter()
+        .filter(|path| !is_under(path, &read))
+        .cloned();
+      others.chain(missing).collect()
+    } else {
+      // A folder may have stopped being followed while the disk was read.
+      let followed = self.followed_keys();
+      missing
+        .into_iter()
+        .filter(|path| is_under(path, &followed))
+        .collect()
+    };
+    let same = greyed == self.ui.local_missing;
+    self.ui.local_missing = greyed;
+    same
+  }
+
+  fn followed_keys(&self) -> Vec<Vec<String>> {
+    self
+      .data
+      .local_folders
+      .iter()
+      .map(|folder| path_key(Path::new(folder)))
+      .collect()
   }
 
   pub(crate) fn added_toast(&self, added: usize) -> Effect {
@@ -186,6 +214,11 @@ impl App {
       .replace("{count}", &self.i18n.number(MAX_LOCAL_FILES as u64));
     toast_effect(&text)
   }
+}
+
+fn is_under(path: &str, folders: &[Vec<String>]) -> bool {
+  let key = path_key(Path::new(path));
+  folders.iter().any(|folder| key.starts_with(folder))
 }
 
 #[cfg(test)]

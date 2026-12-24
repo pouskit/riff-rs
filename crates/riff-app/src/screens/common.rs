@@ -6,6 +6,7 @@ use super::library::outline_style;
 use super::right_panel::{ellipsize, text_width};
 use crate::app::{App, Message};
 use crate::images::{ImageKey, SIZE_CARD, SIZE_HERO, SIZE_ROW};
+use crate::library::local_file_path;
 use crate::library::{ArtistToken, format_duration, split_artist_tokens, split_artists};
 use crate::motion::ControlKey;
 use crate::theme::tokens::artist;
@@ -565,6 +566,8 @@ fn playing_bars<'a>(roles: Roles, heights: [f32; 4]) -> Element<'a, Message> {
   .into()
 }
 
+const FADED_COVER: f32 = 0.35;
+
 /// `.track-row-thumb-wrap`: fallback icon under the image, `surface-container-high`.
 fn row_thumb<'a>(
   app: &App,
@@ -572,6 +575,7 @@ fn row_thumb<'a>(
   url: Option<&str>,
   side: f32,
   radius: f32,
+  opacity: f32,
 ) -> Element<'a, Message> {
   let handle = url.and_then(|url| app.images.get(&ImageKey::new(url, SIZE_ROW)));
   let content: Element<'a, Message> = match handle {
@@ -580,6 +584,7 @@ fn row_thumb<'a>(
       .height(side)
       .content_fit(ContentFit::Cover)
       .border_radius(radius)
+      .opacity(opacity)
       .into(),
     None => icons::glyph_px(icons::ROW_FALLBACK, metrics::THUMB_ICON),
   };
@@ -681,6 +686,10 @@ pub fn track_row(app: &App, list: ListId, index: usize) -> Element<'_, Message> 
     return space().height(pitch).into();
   };
   let roles = Roles::of(app);
+  // A local file the last reading did not find: its text and cover fade.
+  let absent = !app.ui.local_missing.is_empty()
+    && local_file_path(track).is_some_and(|path| app.ui.local_missing.contains(path));
+  let ink = if absent { roles.faded() } else { roles };
   let platform = &app.data.platform;
   let current = app
     .player
@@ -734,23 +743,19 @@ pub fn track_row(app: &App, list: ListId, index: usize) -> Element<'_, Message> 
       )
     };
   let number: Element<'_, Message> = if current {
-    playing_bars(roles, app.bar_heights())
+    playing_bars(ink, app.bar_heights())
   } else {
     row_line(
       row_number(list, track, index).to_string(),
       metrics::NUM_TEXT,
       fonts::UI,
-      roles.outline,
+      ink.outline,
     )
   };
   let number = container(number)
     .width(metrics::NUM_WIDTH)
     .align_x(Horizontal::Center);
-  let title_color = if current {
-    roles.primary
-  } else {
-    roles.on_surface
-  };
+  let title_color = if current { ink.primary } else { ink.on_surface };
   // `.track-row-title`: `text-overflow: ellipsis` (`styles.css:1681`) on the column width.
   let title_text = track.title_text().to_string();
   let title_height = title_size * tokens::home::H2_LINE;
@@ -773,7 +778,7 @@ pub fn track_row(app: &App, list: ListId, index: usize) -> Element<'_, Message> 
   let what = is_video.then(|| app.i18n.t("Video"));
   let info = column![
     title,
-    row_artist(roles, track, explicit, what, list, index, artist_size)
+    row_artist(ink, track, explicit, what, list, index, artist_size)
   ]
   .spacing(metrics::INFO_GAP)
   .width(Fill)
@@ -789,11 +794,7 @@ pub fn track_row(app: &App, list: ListId, index: usize) -> Element<'_, Message> 
     },
     duration_size,
     fonts::UI,
-    if in_artist {
-      roles.variant
-    } else {
-      roles.outline
-    },
+    if in_artist { ink.variant } else { ink.outline },
   );
   let favorite = app.data.is_favorite(track);
   // `.track-row-actions`: `opacity: 0` except on hover, the space stays reserved. Artist page: `opacity: 1`
@@ -846,10 +847,11 @@ pub fn track_row(app: &App, list: ListId, index: usize) -> Element<'_, Message> 
   if list != ListId::Album {
     line = line.push(row_thumb(
       app,
-      roles,
+      ink,
       app.cover_of(track).as_deref(),
       thumb,
       thumb_radius,
+      if absent { FADED_COVER } else { 1.0 },
     ));
   }
   line = line.push(info);
@@ -860,7 +862,7 @@ pub fn track_row(app: &App, list: ListId, index: usize) -> Element<'_, Message> 
       super::listening::plays_label(app, *plays),
       duration_size,
       fonts::UI,
-      roles.outline,
+      ink.outline,
     ));
   }
   line = line.push(duration).push(actions);

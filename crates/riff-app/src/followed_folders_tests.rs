@@ -224,3 +224,51 @@ fn files_left_out_are_told_unless_nothing_new_came_at_launch() {
   ui(&mut app, UiMessage::RefreshFolders(true));
   assert_eq!(toasts(&cut(&mut app, Vec::new())), [told]);
 }
+
+fn missing(app: &mut App, paths: &[&str]) -> Vec<Effect> {
+  ui(
+    app,
+    UiMessage::FoldersRead {
+      added: Vec::new(),
+      changed: Vec::new(),
+      missing: paths.iter().map(|path| absolute(path)).collect(),
+      truncated: false,
+    },
+  )
+}
+
+#[test]
+fn an_unplugged_key_erases_nothing_and_greys_its_tracks_until_it_is_back() {
+  let mut app = app();
+  ui(&mut app, UiMessage::RefreshFolders(false));
+  assert_eq!(missing(&mut app, &["/music/a.mp3"]), Vec::new());
+  assert_eq!(app.data.local_files.len(), 1);
+  assert!(app.ui.local_missing.contains(&absolute("/music/a.mp3")));
+  // Refreshed while still unplugged: nothing is new.
+  ui(&mut app, UiMessage::RefreshFolders(true));
+  let effects = missing(&mut app, &["/music/a.mp3"]);
+  assert_eq!(toasts(&effects), ["Your folders are up to date"]);
+  ui(&mut app, UiMessage::RefreshFolders(true));
+  let effects = missing(&mut app, &[]);
+  assert!(app.ui.local_missing.is_empty() && !saves(&effects));
+}
+
+#[test]
+fn a_refresh_that_loses_files_does_not_say_up_to_date() {
+  let mut app = app();
+  ui(&mut app, UiMessage::RefreshFolders(true));
+  assert_eq!(missing(&mut app, &["/music/a.mp3"]), Vec::new());
+}
+
+#[test]
+fn reading_an_added_folder_leaves_the_other_greyed_tracks() {
+  let mut app = app();
+  ui(&mut app, UiMessage::RefreshFolders(false));
+  missing(&mut app, &["/music/a.mp3"]);
+  let picked = vec![PathBuf::from(absolute("/more"))];
+  ui(&mut app, UiMessage::LocalPicked(picked, true));
+  missing(&mut app, &["/more/b.mp3"]);
+  let mut greyed: Vec<_> = app.ui.local_missing.iter().cloned().collect();
+  greyed.sort_unstable();
+  assert_eq!(greyed, [absolute("/more/b.mp3"), absolute("/music/a.mp3")]);
+}

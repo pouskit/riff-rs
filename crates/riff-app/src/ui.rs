@@ -1134,6 +1134,8 @@ pub struct Ui {
   /// Size of the "Albums" page as laid out, `None` until the page is shown.
   pub saved_albums_size: Option<iced::Size>,
   pub folder_reading: crate::followed_folders::FolderReading,
+  /// Local files the last reading did not find: their rows are greyed. Never saved.
+  pub local_missing: std::collections::HashSet<String>,
   pub dropped: Vec<std::path::PathBuf>,
   pub drop_generation: u64,
   /// Ordinal of the widget that had focus before the overlay.

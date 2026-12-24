@@ -59,6 +59,8 @@ pub(super) const SONG_PITCH: f32 = SONG_HEIGHT + SONG_SPACING;
 const SONG_COVER: f32 = tokens::css(44.0);
 const SONG_RANK: f32 = tokens::css(24.0);
 
+const FADED: f32 = 0.4;
+
 /// Riff color roles used by the home (`--md-sys-color-*`).
 #[derive(Clone, Copy)]
 pub(super) struct Roles {
@@ -81,6 +83,17 @@ fn rgb(color: Rgb) -> Color {
 }
 
 impl Roles {
+  /// Text colors of a track that cannot be played for now.
+  pub(super) fn faded(self) -> Self {
+    Self {
+      on_surface: self.on_surface.scale_alpha(FADED),
+      variant: self.variant.scale_alpha(FADED),
+      outline: self.outline.scale_alpha(FADED),
+      primary: self.primary.scale_alpha(FADED),
+      ..self
+    }
+  }
+
   pub(super) fn of(app: &App) -> Self {
     let s = &app.theme.scheme;
     Self {
