@@ -16,12 +16,12 @@ const TEXT = {
   },
   fr: {
     title: "Rejoindre un Jam sur Riff",
-    valid: "Vous êtes invité à écouter ensemble. Code du Jam :",
+    valid: "Vous êtes invité à écouter ensemble. Code du Jam\u00a0:",
     invalid: "Ce lien ne contient pas de code de Jam valide.",
     open: "Ouvrir dans Riff",
-    help: "Rien ne se passe ? Installez Riff, puis cliquez de nouveau sur le lien.",
+    help: "Rien ne se passe\u00a0? Installez Riff, puis cliquez de nouveau sur le lien.",
     install: "Installer Riff",
-    phone: "Riff fonctionne sous Windows : ouvrez ce lien sur votre ordinateur.",
+    phone: "Riff fonctionne sous Windows\u00a0: ouvrez ce lien sur votre ordinateur.",
   },
 };
 

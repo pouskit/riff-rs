@@ -48,6 +48,7 @@ h1 {
 
 p {
   margin: 0;
+  text-wrap: balance;
   color: var(--muted);
 }
 
