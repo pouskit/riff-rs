@@ -1129,6 +1129,14 @@ pub const UI_KEYS: &[&str] = &[
   "Vietnam",
   "South Africa",
   "Zimbabwe",
+  "Offline music",
+  "Remove the saved music of \"{name}\"?",
+  "YouTube refuses this connection",
+  "no connection",
+  "the disk is full",
+  "the disk cannot be written",
+  "5 GB limit reached",
+  "Saving paused: {reason}",
 ];
 
 const ENGLISH: &str = "en";

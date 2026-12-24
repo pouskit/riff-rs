@@ -1,5 +1,9 @@
 use super::*;
+use crate::i18n::I18n;
+use crate::settings::NativeSettings;
 use crate::test_temp::TempDir;
+use crate::user_data::Playlist;
+use crate::window::PersistedWindowState;
 use std::io::{self, Cursor, Read, Write};
 use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -451,4 +455,452 @@ fn a_file_that_cannot_be_erased_is_told() {
     erase_files(&dir, &index.doomed(std::slice::from_ref(&key))),
     [key]
   );
+}
+
+fn track(n: u32) -> Track {
+  Track {
+    id: Some(format!("video{n:06}")),
+    title: Some(format!("Song {n}")),
+    artist: Some("Artist".to_string()),
+    platform: Some("ytmusic".to_string()),
+    ..Track::default()
+  }
+}
+
+fn key(n: u32) -> String {
+  format!("ytmusic:video{n:06}")
+}
+
+fn playlist(id: &str, tracks: std::ops::Range<u32>) -> Playlist {
+  Playlist {
+    id: Some(id.to_string()),
+    name: Some(id.to_string()),
+    tracks: tracks.map(track).collect(),
+    ..Playlist::default()
+  }
+}
+
+/// Two lists sharing tracks 3 and 4, files checked.
+fn app() -> App {
+  let data = UserData {
+    playlists: vec![playlist("a", 1..5), playlist("b", 3..7)],
+    ..UserData::default()
+  };
+  let mut app = App::new(
+    PersistedWindowState::default(),
+    NativeSettings::default(),
+    I18n::default(),
+  )
+  .with_data(data);
+  assert_eq!(send(&mut app, OfflineMessage::Checked(Vec::new())), []);
+  app
+}
+
+fn send(app: &mut App, message: OfflineMessage) -> Vec<Effect> {
+  app.update(Message::Offline(message))
+}
+
+fn toggle(app: &mut App, id: &str) -> Vec<Effect> {
+  let list = ListRef::Playlist(id.to_string());
+  send(app, OfflineMessage::Toggle(Box::new(list)))
+}
+
+fn job(effects: &[Effect]) -> Option<SaveJob> {
+  let mut jobs = effects.iter().filter_map(|effect| match effect {
+    Effect::OfflineSave(job) => Some((**job).clone()),
+    _ => None,
+  });
+  let job = jobs.next();
+  assert!(jobs.next().is_none(), "one at a time");
+  job
+}
+
+fn wake(effects: &[Effect]) -> Option<Duration> {
+  effects.iter().find_map(|effect| match effect {
+    Effect::OfflineWake(_, delay) => Some(*delay),
+    _ => None,
+  })
+}
+
+fn erased(effects: &[Effect]) -> Vec<String> {
+  effects
+    .iter()
+    .flat_map(|effect| match effect {
+      Effect::OfflineErase(_, doomed) => doomed.iter().map(|d| d.key.clone()).collect(),
+      _ => Vec::new(),
+    })
+    .collect()
+}
+
+fn toasts(effects: &[Effect]) -> Vec<&str> {
+  effects
+    .iter()
+    .filter_map(|effect| match effect {
+      Effect::Toast(text, _) => Some(text.as_str()),
+      _ => None,
+    })
+    .collect()
+}
+
+fn done(job: &SaveJob) -> Result<Done, SaveError> {
+  Ok(Done {
+    saved: saved(&format!("{}.m4a", stem_of(&job.key))),
+    loudness: None,
+    local: false,
+  })
+}
+
+/// Marks tracks as saved, as after earlier sessions.
+fn saved_before(app: &mut App, tracks: impl IntoIterator<Item = u32>) {
+  for n in tracks {
+    app
+      .offline
+      .index
+      .tracks
+      .insert(key(n), saved(&format!("video{n:06}.m4a")));
+  }
+}
+
+fn seconds(count: u64) -> Duration {
+  Duration::from_secs(count)
+}
+
+#[test]
+fn starts_are_never_closer_than_18_seconds() {
+  let mut app = app();
+  app.data.offline_lists = vec!["pl:a".to_string()];
+  let start = Instant::now();
+  let first = app.offline_step(start);
+  assert_eq!(first, None, "nothing queued yet");
+  let effects = app.offline_reconcile(start, Erase::All);
+  let first = job(&effects).expect("the first track");
+  assert_eq!(first.key, key(1));
+  assert_eq!(first.room, MAX_BYTES);
+  assert!(!first.options.fresh);
+  assert_eq!(app.offline_step(start + seconds(1)), None, "one at a time");
+  let effects = app.offline_done(first.ticket, done(&first), start + seconds(2));
+  assert_eq!(job(&effects), None);
+  assert_eq!(wake(&effects), Some(seconds(16)));
+  assert_eq!(app.offline_step(start + seconds(17)), None);
+  let second = app.offline_step(start + seconds(18)).expect("due");
+  let second = job(&[second]).expect("the next track");
+  assert_eq!(second.key, key(2));
+  assert_eq!(app.offline.index.tracks.len(), 1);
+  // A slow track: five seconds of rest after it.
+  let effects = app.offline_done(second.ticket, done(&second), start + seconds(60));
+  assert_eq!(wake(&effects), Some(seconds(5)));
+}
+
+#[test]
+fn a_track_that_needs_a_search_leaves_36_seconds() {
+  let mut app = app();
+  let deezer = Track {
+    id: Some("123".to_string()),
+    title: Some("Song".to_string()),
+    platform: Some("deezer".to_string()),
+    ..Track::default()
+  };
+  app.data.playlists[0].tracks.insert(0, deezer);
+  app.data.offline_lists = vec!["pl:a".to_string()];
+  let start = Instant::now();
+  let first = job(&app.offline_reconcile(start, Erase::All)).expect("searched");
+  let effects = app.offline_done(first.ticket, done(&first), start + seconds(1));
+  assert_eq!(wake(&effects), Some(seconds(35)));
+}
+
+#[test]
+fn a_file_of_this_computer_is_not_paced() {
+  let mut app = app();
+  let first = job(&toggle(&mut app, "a")).expect("first");
+  let mut result = done(&first);
+  if let Ok(done) = &mut result {
+    done.local = true;
+  }
+  let effects = send(&mut app, OfflineMessage::Done(first.ticket, result));
+  assert_eq!(job(&effects).expect("at once").key, key(2));
+}
+
+#[test]
+fn a_refused_connection_stops_the_whole_queue_for_30_minutes() {
+  let mut app = app();
+  let first = job(&toggle(&mut app, "a")).expect("first");
+  let now = Instant::now();
+  let effects = app.offline_done(first.ticket, Err(SaveError::Refused), now);
+  assert_eq!(wake(&effects), Some(seconds(30 * 60)));
+  assert_eq!(app.offline_step(now + seconds(29 * 60)), None);
+  // Turning another list on does not lift it.
+  assert_eq!(job(&toggle(&mut app, "b")), None);
+  let again = app.offline_step(now + seconds(30 * 60 + 1)).expect("due");
+  assert_eq!(job(&[again]).expect("again").key, key(1));
+}
+
+#[test]
+fn network_failures_go_to_the_end_wait_after_three_and_give_up_after_five() {
+  let mut app = app();
+  app.data.offline_lists = vec!["pl:a".to_string()];
+  let mut now = Instant::now();
+  let mut current = job(&app.offline_reconcile(now, Erase::All)).expect("first");
+  let mut asked = vec![current.key.clone()];
+  let mut waits = Vec::new();
+  for _ in 0..40 {
+    let effects = app.offline_done(current.ticket, Err(SaveError::Network), now);
+    let Some(delay) = wake(&effects) else {
+      break;
+    };
+    waits.push(delay);
+    now += delay;
+    let Some(effect) = app.offline_step(now) else {
+      break;
+    };
+    current = job(&[effect]).expect("next");
+    asked.push(current.key.clone());
+  }
+  assert_eq!(
+    asked.len(),
+    4 * usize::from(MAX_ATTEMPTS),
+    "no endless loop"
+  );
+  assert_eq!(asked[..5], [1, 2, 3, 4, 1].map(key));
+  assert_eq!(waits[..3], [seconds(18), seconds(18), seconds(600)]);
+  assert_eq!(app.offline.queue.len(), 0);
+  assert!(app.offline.index.missed.is_empty());
+  // A retry ignores the cached address.
+  assert!(current.options.fresh);
+  // The network is back: everything is asked again.
+  app.offline_network_returned();
+  assert_eq!(app.offline.queue.len(), 4);
+}
+
+#[test]
+fn a_full_disk_stops_the_queue_with_one_message() {
+  for error in [SaveError::DiskFull, SaveError::Quota, SaveError::Disk] {
+    let mut app = app();
+    let first = job(&toggle(&mut app, "a")).expect("first");
+    let effects = send(&mut app, OfflineMessage::Done(first.ticket, Err(error)));
+    assert_eq!(toasts(&effects).len(), 1, "{error:?}");
+    assert_eq!((job(&effects), wake(&effects)), (None, None));
+    let later = app.offline_reconcile(Instant::now(), Erase::All);
+    assert_eq!((job(&later), toasts(&later).len()), (None, 0));
+    assert!(app.offline.index.tracks.is_empty());
+    // A button change tries again.
+    let effects = toggle(&mut app, "b");
+    assert!(
+      job(&effects).is_some() || wake(&effects).is_some(),
+      "{error:?}"
+    );
+  }
+}
+
+#[test]
+fn a_reached_quota_asks_nothing() {
+  let mut app = app();
+  let mut full = saved("video000009.m4a");
+  full.bytes = MAX_BYTES;
+  app.offline.index.tracks.insert(key(9), full);
+  app.data.playlists[1].tracks.push(track(9));
+  app.data.offline_lists = vec!["pl:b".to_string()];
+  let effects = app.offline_reconcile(Instant::now(), Erase::All);
+  assert_eq!(job(&effects), None);
+  assert_eq!(toasts(&effects), ["Saving paused: 5 GB limit reached"]);
+}
+
+#[test]
+fn a_shared_track_stays_while_one_of_its_lists_wants_it() {
+  let mut app = app();
+  app.data.offline_lists = vec!["pl:a".to_string(), "pl:b".to_string()];
+  saved_before(&mut app, 1..7);
+  assert_eq!(app.offline_reconcile(Instant::now(), Erase::All), []);
+  // Files to lose: confirmation first.
+  let effects = toggle(&mut app, "a");
+  assert!(app.dialog.is_some() && erased(&effects).is_empty());
+  let effects = send(&mut app, OfflineMessage::Disable("pl:a".to_string()));
+  assert_eq!(erased(&effects), [key(1), key(2)]);
+  let effects = send(
+    &mut app,
+    OfflineMessage::Erased(erased(&effects), Vec::new()),
+  );
+  assert!(erased(&effects).is_empty());
+  assert_eq!(app.offline.index.tracks.len(), 4);
+  let effects = send(&mut app, OfflineMessage::Disable("pl:b".to_string()));
+  assert_eq!(erased(&effects), [3, 4, 5, 6].map(key));
+}
+
+#[test]
+fn a_file_that_stayed_is_tried_again_at_the_next_pass_only() {
+  let mut app = app();
+  saved_before(&mut app, 1..3);
+  let effects = app.offline_reconcile(Instant::now(), Erase::All);
+  let asked = erased(&effects);
+  assert_eq!(asked, [key(1), key(2)]);
+  let effects = send(&mut app, OfflineMessage::Erased(asked, vec![key(2)]));
+  assert!(erased(&effects).is_empty(), "no loop");
+  assert_eq!(app.offline.index.tracks.len(), 1);
+  let effects = app.offline_reconcile(Instant::now(), Erase::All);
+  assert_eq!(erased(&effects), [key(2)]);
+}
+
+#[test]
+fn a_removal_undone_in_time_keeps_the_file() {
+  let mut app = app();
+  app.data.offline_lists = vec!["pl:a".to_string()];
+  saved_before(&mut app, 1..5);
+  let removed = app.data.playlists[0].tracks.remove(1);
+  let change = app.data_changed();
+  assert!(matches!(change, Effect::ScheduleSave(_)));
+  let stale = app.data_generation;
+  app.data.playlists[0].tracks.insert(1, removed);
+  app.data_changed();
+  assert_eq!(send(&mut app, OfflineMessage::SettleDue(stale)), []);
+  let current = app.data_generation;
+  assert_eq!(send(&mut app, OfflineMessage::SettleDue(current)), []);
+}
+
+#[test]
+fn a_change_of_the_data_settles_later_only_with_a_list_kept() {
+  let later = |effects: &[Effect]| {
+    effects
+      .iter()
+      .any(|effect| matches!(effect, Effect::OfflineSettleLater(_)))
+  };
+  let mut app = app();
+  let change = |app: &mut App| {
+    app.update(Message::Ui(crate::ui::UiMessage::PlaylistDeleted(
+      "b".to_string(),
+    )))
+  };
+  assert!(!later(&change(&mut app)));
+  app.data.offline_lists = vec!["pl:a".to_string()];
+  app.data.playlists.push(playlist("b", 3..7));
+  assert!(later(&change(&mut app)));
+}
+
+#[test]
+fn a_track_that_cannot_be_saved_waits_a_week_or_a_new_start() {
+  let mut app = app();
+  let first = job(&toggle(&mut app, "a")).expect("first");
+  let error = SaveError::Missed(Reason::Gone);
+  let effects = send(&mut app, OfflineMessage::Done(first.ticket, Err(error)));
+  assert!(
+    effects
+      .iter()
+      .any(|e| matches!(e, Effect::OfflineWrite(..)))
+  );
+  assert_eq!(app.offline.index.missed[&key(1)].reason, Reason::Gone);
+  let at = app.offline.index.missed[&key(1)].at;
+  let asks = |app: &App, now_ms: u64| {
+    let plan = plan(&app.data, &[], &app.offline.index, now_ms);
+    plan.save.iter().any(|(asked, _)| *asked == key(1))
+  };
+  assert!(!asks(&app, at + MISSED_FOR_MS - 1));
+  assert!(asks(&app, at + MISSED_FOR_MS));
+  // Off and on again.
+  send(&mut app, OfflineMessage::Disable("pl:a".to_string()));
+  toggle(&mut app, "a");
+  assert!(app.offline.index.missed.is_empty());
+}
+
+#[test]
+fn the_file_of_the_current_track_goes_once_another_one_plays() {
+  let mut app = app();
+  saved_before(&mut app, 1..3);
+  app.player.current = Some(track(1));
+  let effects = app.offline_reconcile(Instant::now(), Erase::All);
+  assert_eq!(erased(&effects), [key(2)]);
+  let asked = erased(&effects);
+  send(&mut app, OfflineMessage::Erased(asked, Vec::new()));
+  app.player.current = Some(track(5));
+  assert_eq!(erased(&app.offline_track_changed()), [key(1)]);
+}
+
+#[test]
+fn at_rest_nothing_is_asked() {
+  let mut app = app();
+  app.data.offline_lists = vec!["pl:a".to_string()];
+  saved_before(&mut app, 1..5);
+  assert_eq!(app.offline_reconcile(Instant::now(), Erase::All), []);
+  let current = app.data_generation;
+  assert_eq!(send(&mut app, OfflineMessage::SettleDue(current)), []);
+  assert_eq!(send(&mut app, OfflineMessage::Wake(1)), []);
+  assert_eq!(app.offline_step(Instant::now()), None);
+}
+
+#[test]
+fn a_save_no_longer_wanted_is_cancelled() {
+  let mut app = app();
+  let first = job(&toggle(&mut app, "a")).expect("first");
+  // No file yet: no confirmation.
+  toggle(&mut app, "a");
+  assert!(app.dialog.is_none() && app.data.offline_lists.is_empty());
+  assert!(first.cancel.is_set());
+  // On again before the job has answered: asked again once it has.
+  assert_eq!(job(&toggle(&mut app, "a")), None);
+  let effects = send(
+    &mut app,
+    OfflineMessage::Done(first.ticket, Err(SaveError::Cancelled)),
+  );
+  assert!(wake(&effects).is_some());
+  assert_eq!(app.offline.queue[0].0, key(1));
+}
+
+#[test]
+fn a_save_that_ended_after_being_cancelled_is_recorded_then_erased() {
+  let mut app = app();
+  let first = job(&toggle(&mut app, "a")).expect("first");
+  toggle(&mut app, "a");
+  let effects = send(&mut app, OfflineMessage::Done(first.ticket, done(&first)));
+  assert_eq!(erased(&effects), [key(1)]);
+}
+
+#[test]
+fn nothing_starts_before_the_files_are_checked() {
+  let mut app = app();
+  app.offline = Offline::default();
+  saved_before(&mut app, 9..10);
+  assert_eq!(job(&toggle(&mut app, "a")), None);
+  assert!(erased(&app.offline_reconcile(Instant::now(), Erase::All)).is_empty());
+  let effects = send(&mut app, OfflineMessage::Checked(vec![key(9)]));
+  assert!(job(&effects).is_some());
+  assert!(app.offline.index.tracks.is_empty());
+}
+
+#[test]
+fn a_lost_profile_erases_nothing_and_a_deleted_list_loses_its_scope() {
+  let mut lost = app();
+  lost.offline.checked = false;
+  lost.data = UserData::default();
+  saved_before(&mut lost, 1..3);
+  let effects = send(&mut lost, OfflineMessage::Checked(Vec::new()));
+  assert!(erased(&effects).is_empty());
+  let mut app = app();
+  app.offline.checked = false;
+  app.data.offline_lists = vec!["pl:gone".to_string(), "favorites".to_string()];
+  saved_before(&mut app, 1..3);
+  let effects = send(&mut app, OfflineMessage::Checked(Vec::new()));
+  assert_eq!(app.data.offline_lists, ["favorites"]);
+  assert_eq!(erased(&effects), [key(1), key(2)]);
+}
+
+#[test]
+fn a_chosen_version_is_saved_once_under_its_video() {
+  let mut app = app();
+  let mut chosen = track(1);
+  chosen.set_chosen_video(Some(VIDEO));
+  app.data.favorites = vec![chosen];
+  app.data.offline_lists = vec!["pl:a".to_string()];
+  let effects = app.offline_reconcile(Instant::now(), Erase::All);
+  let first = job(&effects).expect("first");
+  assert_eq!(first.key, format!("ytmusic:{VIDEO}"));
+  assert_eq!(first.track.chosen_video(), Some(VIDEO));
+}
+
+#[test]
+fn local_tracks_are_left_alone() {
+  let mut app = app();
+  app.data.playlists[0].tracks = vec![Track {
+    platform: Some("local".to_string()),
+    path: Some("/music/a.mp3".to_string()),
+    ..Track::default()
+  }];
+  app.data.offline_lists = vec!["pl:a".to_string()];
+  assert_eq!(app.offline_reconcile(Instant::now(), Erase::All), []);
 }

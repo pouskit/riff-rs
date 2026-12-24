@@ -2,15 +2,32 @@
 //! queue that saves the wanted tracks one at a time, and what is erased. Nothing is erased that the index does not
 //! list, apart from the `*.part` files of `tracks/`.
 
-use crate::user_data::{Track, YOUTUBE_IDENTITY, is_youtube_id};
+use crate::app::{App, Effect, Message};
+use crate::backend::Backend;
+use crate::images;
+use crate::library::FAVORITES_SCOPE;
+use crate::loudness;
+use crate::stream::{
+  RESOLVE_TIMEOUT, ResolveError, ResolveOptions, chosen_lookup, needs_youtube_lookup,
+  resolve_source,
+};
+use crate::ui::ListRef;
+use crate::update::toast_effect_kind;
+use crate::user_data::{self, Track, UserData, YOUTUBE_IDENTITY, is_youtube_id};
+use crate::widgets::dialog::Dialog;
+use crate::widgets::toast::ToastKind;
+use iced::Task;
+use riff_audio::Source;
 use riff_core::persist::{Loaded, Store};
 use riff_core::util::sha1_hex;
 use serde_json::{Map, Value, json};
-use std::collections::{HashMap, HashSet};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::fs;
 use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::{Duration, Instant};
 
 pub const FILE_NAME: &str = "offline.json";
 /// Most entries read from each table of the index.
@@ -507,6 +524,878 @@ pub fn erase_files(tracks: &Path, doomed: &[Doomed]) -> Vec<String> {
     }
   }
   stuck
+}
+
+/// Time between two starts, and more when a track needs a search: YouTube refuses a connection that asks too much,
+/// and then nothing plays at all.
+const GAP: Duration = Duration::from_secs(18);
+const SEARCH_GAP: Duration = Duration::from_secs(36);
+/// Time of rest after a track, however long it took.
+const REST: Duration = Duration::from_secs(5);
+const REFUSED_HOLD: Duration = Duration::from_secs(30 * 60);
+const NETWORK_HOLD: Duration = Duration::from_secs(10 * 60);
+/// Network failures in a row before the queue waits.
+const NETWORK_FAILURES: u8 = 3;
+/// Network failures of one track before it is left until the next launch or button change.
+const MAX_ATTEMPTS: u8 = 5;
+/// A track that cannot be saved is asked again after a week.
+const MISSED_FOR_MS: u64 = 7 * 24 * 3600 * 1000;
+/// After a change of the data: past the "Undo" of a removal.
+const SETTLE_DELAY: Duration = Duration::from_secs(15);
+const CHECK_DELAY: Duration = Duration::from_secs(2);
+/// A whole track, resolution and cover included: a stalled server must not hold the queue for ever.
+const JOB_TIMEOUT: Duration = Duration::from_secs(15 * 60);
+const COVER_TIMEOUT: Duration = Duration::from_secs(10);
+const MAX_COVER_BYTES: u64 = 5 << 20;
+
+fn scope_of(list: &ListRef) -> Option<String> {
+  match list {
+    ListRef::Liked => Some(FAVORITES_SCOPE.to_string()),
+    ListRef::Playlist(id) => Some(format!("pl:{id}")),
+    _ => None,
+  }
+}
+
+fn scope_tracks<'a>(data: &'a UserData, scope: &str) -> &'a [Track] {
+  if scope == FAVORITES_SCOPE {
+    return &data.favorites;
+  }
+  scope
+    .strip_prefix("pl:")
+    .and_then(|id| data.playlist(id))
+    .map_or(&[], |playlist| &playlist.tracks)
+}
+
+/// What the lists kept offline ask for, compared with the index.
+#[derive(Debug, Default)]
+pub struct Plan {
+  pub wanted: HashSet<String>,
+  /// In the order of the lists.
+  pub save: Vec<(String, Track)>,
+  pub erase: Vec<String>,
+  /// Chosen video per canonical ID, for the copies that lack it.
+  pub chosen: HashMap<String, String>,
+}
+
+#[must_use]
+pub fn plan(data: &UserData, queue: &[Track], index: &Index, now_ms: u64) -> Plan {
+  let platform = &data.platform;
+  let mut plan = Plan::default();
+  if !data.offline_lists.is_empty() {
+    // The order of `adopt_chosen_video`: the first copy with a choice wins.
+    let copies = data
+      .favorites
+      .iter()
+      .chain(data.playlists.iter().flat_map(|list| &list.tracks))
+      .chain(&data.sidebar_pinned_tracks)
+      .chain(&data.history)
+      .chain(queue);
+    for track in copies {
+      if let Some(video) = track.chosen_video() {
+        plan
+          .chosen
+          .entry(track.canonical_id(platform))
+          .or_insert_with(|| video.to_string());
+      }
+    }
+  }
+  let tracks = data
+    .offline_lists
+    .iter()
+    .flat_map(|scope| scope_tracks(data, scope))
+    .filter(|track| !track.is_local());
+  for track in tracks {
+    let video = track
+      .chosen_video()
+      .is_none()
+      .then(|| plan.chosen.get(&track.canonical_id(platform)))
+      .flatten();
+    let key = video.map_or_else(
+      || key_of(track, platform),
+      |video| format!("{YOUTUBE_IDENTITY}:{video}"),
+    );
+    // A longer key would not be read back: its file would be nobody's.
+    if key.len() > MAX_KEY_BYTES || plan.wanted.contains(&key) {
+      continue;
+    }
+    let recent = index
+      .missed
+      .get(&key)
+      .is_some_and(|missed| now_ms.abs_diff(missed.at) < MISSED_FOR_MS);
+    if !recent && !index.tracks.contains_key(&key) {
+      let mut track = track.clone();
+      if let Some(video) = video {
+        track.set_chosen_video(Some(video));
+      }
+      plan.save.push((key.clone(), track));
+    }
+    plan.wanted.insert(key);
+  }
+  plan.erase = index
+    .tracks
+    .keys()
+    .filter(|key| !plan.wanted.contains(*key))
+    .cloned()
+    .collect();
+  plan.erase.sort_unstable();
+  plan
+}
+
+/// Why the queue waits or stops.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Pause {
+  Refused,
+  Network,
+  DiskFull,
+  Disk,
+  Quota,
+}
+
+/// Stops the job under way, read at each block.
+#[derive(Debug, Clone, Default)]
+pub struct Cancel(Arc<AtomicBool>);
+
+impl Cancel {
+  pub fn set(&self) {
+    self.0.store(true, Ordering::Relaxed);
+  }
+
+  #[must_use]
+  pub fn is_set(&self) -> bool {
+    self.0.load(Ordering::Relaxed)
+  }
+}
+
+impl PartialEq for Cancel {
+  fn eq(&self, other: &Self) -> bool {
+    Arc::ptr_eq(&self.0, &other.0)
+  }
+}
+
+/// One track to save.
+#[derive(Debug, Clone, PartialEq)]
+pub struct SaveJob {
+  pub ticket: u64,
+  pub key: String,
+  pub track: Track,
+  pub options: ResolveOptions,
+  /// Remote address of the cover the app shows.
+  pub cover: Option<String>,
+  /// Bytes left by the quota.
+  pub room: u64,
+  /// The `tracks/` folder.
+  pub dir: PathBuf,
+  pub cancel: Cancel,
+}
+
+/// A track saved.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Done {
+  pub saved: Saved,
+  /// Loudness announced with the stream, in LKFS.
+  pub loudness: Option<f64>,
+  /// Taken from a file of this computer: no request to space out.
+  pub local: bool,
+}
+
+#[derive(Debug, Clone)]
+pub enum OfflineMessage {
+  /// The button of a playlist or of the liked tracks, and its menu entry.
+  Toggle(Box<ListRef>),
+  /// Confirmed: the list is no longer kept.
+  Disable(String),
+  /// Confirmed, from the settings.
+  RemoveAll,
+  /// Launch check: the keys whose file is gone.
+  Checked(Vec<String>),
+  Done(u64, Result<Done, SaveError>),
+  /// The keys asked to be erased, and those whose file stayed.
+  Erased(Vec<String>, Vec<String>),
+  Wake(u64),
+  SettleDue(u64),
+}
+
+/// The save under way.
+#[derive(Debug, Clone)]
+struct Running {
+  ticket: u64,
+  key: String,
+  track: Track,
+  /// Key of the loudness table, which the version chosen by the user changes.
+  loudness_key: String,
+  /// Name of the cover it may use: not erased meanwhile.
+  cover: Option<String>,
+  cancel: Cancel,
+  /// Pacing before this start, given back when it asked nothing of the network.
+  before: (Option<(Instant, bool)>, Option<Instant>),
+}
+
+/// What may be erased by a pass.
+enum Erase {
+  Nothing,
+  All,
+  Only(Vec<String>),
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct Offline {
+  pub index: Index,
+  /// The files of the index have been checked: nothing is saved nor erased before.
+  checked: bool,
+  queue: VecDeque<(String, Track)>,
+  running: Option<Running>,
+  /// Keys whose files are being erased.
+  erasing: HashSet<String>,
+  /// Keys to erase once their track is no longer the one in the player.
+  deferred: Vec<String>,
+  chosen: HashMap<String, String>,
+  last_start: Option<(Instant, bool)>,
+  last_end: Option<Instant>,
+  hold: Option<(Instant, Pause)>,
+  /// Until the next button change or launch.
+  stopped: Option<Pause>,
+  failures_in_row: u8,
+  attempts: HashMap<String, u8>,
+  ticket: u64,
+  /// Instant of the armed timer, and its generation.
+  wake: Option<Instant>,
+  wake_generation: u64,
+}
+
+impl Offline {
+  /// Key of a track, with the version chosen on another copy of it.
+  #[must_use]
+  pub fn key(&self, track: &Track, platform: &str) -> String {
+    if track.chosen_video().is_none()
+      && !self.chosen.is_empty()
+      && let Some(video) = self.chosen.get(&track.canonical_id(platform))
+    {
+      return format!("{YOUTUBE_IDENTITY}:{video}");
+    }
+    key_of(track, platform)
+  }
+
+  pub fn cancel_running(&self) {
+    if let Some(running) = &self.running {
+      running.cancel.set();
+    }
+  }
+
+  fn earliest(&self, search: bool) -> Option<Instant> {
+    let spaced = self
+      .last_start
+      .map(|(at, searched)| at + if searched || search { SEARCH_GAP } else { GAP });
+    let rested = self.last_end.map(|at| at + REST);
+    let held = self.hold.map(|(until, _)| until);
+    spaced.max(rested).max(held)
+  }
+}
+
+impl App {
+  pub(crate) fn offline_message(&mut self, message: OfflineMessage) -> Vec<Effect> {
+    let now = Instant::now();
+    match message {
+      OfflineMessage::Toggle(list) => self.offline_toggle(&list, now),
+      OfflineMessage::Disable(scope) => {
+        self.data.offline_lists.retain(|kept| *kept != scope);
+        self.offline_changed(now)
+      }
+      OfflineMessage::RemoveAll => {
+        self.data.offline_lists.clear();
+        self.offline.index.missed.clear();
+        let mut effects = vec![self.offline_write()];
+        effects.extend(self.offline_changed(now));
+        effects
+      }
+      OfflineMessage::Checked(lost) => self.offline_checked(lost, now),
+      OfflineMessage::Done(ticket, result) => self.offline_done(ticket, result, now),
+      OfflineMessage::Erased(asked, stuck) => self.offline_erased(asked, &stuck, now),
+      OfflineMessage::Wake(generation) if generation == self.offline.wake_generation => {
+        self.offline.wake = None;
+        self.offline_step(now).into_iter().collect()
+      }
+      OfflineMessage::SettleDue(generation) if generation == self.data_generation => {
+        self.offline_reconcile(now, Erase::All)
+      }
+      OfflineMessage::Wake(_) | OfflineMessage::SettleDue(_) => Vec::new(),
+    }
+  }
+
+  fn offline_toggle(&mut self, list: &ListRef, now: Instant) -> Vec<Effect> {
+    let Some(scope) = scope_of(list) else {
+      return Vec::new();
+    };
+    let platform = &self.data.platform;
+    let keys: Vec<String> = scope_tracks(&self.data, &scope)
+      .iter()
+      .filter(|track| !track.is_local())
+      .map(|track| self.offline.key(track, platform))
+      .collect();
+    if self.data.offline_lists.contains(&scope) {
+      let index = &self.offline.index;
+      if keys.iter().any(|key| index.tracks.contains_key(key)) {
+        return self.confirm_offline_removal(list, scope);
+      }
+      return self.offline_message(OfflineMessage::Disable(scope));
+    }
+    if keys.is_empty() {
+      return Vec::new();
+    }
+    // Turned off and on again: the tracks that could not be saved are asked again.
+    let mut forgotten = false;
+    for key in &keys {
+      forgotten |= self.offline.index.missed.remove(key).is_some();
+    }
+    self.data.offline_lists.push(scope);
+    let mut effects: Vec<Effect> = forgotten
+      .then(|| self.offline_write())
+      .into_iter()
+      .collect();
+    effects.extend(self.offline_changed(now));
+    effects
+  }
+
+  fn confirm_offline_removal(&mut self, list: &ListRef, scope: String) -> Vec<Effect> {
+    let name = match list {
+      ListRef::Playlist(id) => self
+        .data
+        .playlist(id)
+        .and_then(|playlist| playlist.name.clone())
+        .unwrap_or_else(|| self.i18n.t("Untitled")),
+      _ => self
+        .data
+        .liked_name
+        .clone()
+        .unwrap_or_else(|| self.i18n.t("Liked songs")),
+    };
+    let dialog = Dialog {
+      title: self.i18n.t("Offline music"),
+      body: self
+        .i18n
+        .t("Remove the saved music of \"{name}\"?")
+        .replace("{name}", &name),
+      cancel: self.i18n.t("Cancel"),
+      confirm: Some(self.i18n.t("Remove")),
+    };
+    let accept = Message::Offline(OfflineMessage::Disable(scope));
+    self.update(Message::OpenDialog(dialog, Some(Box::new(accept))))
+  }
+
+  /// A button changed: a stopped queue starts again, and the change applies at once.
+  fn offline_changed(&mut self, now: Instant) -> Vec<Effect> {
+    let offline = &mut self.offline;
+    offline.stopped = None;
+    offline.attempts.clear();
+    offline.failures_in_row = 0;
+    // A refused connection stays refused whatever the button says.
+    if matches!(offline.hold, Some((_, Pause::Network))) {
+      offline.hold = None;
+    }
+    let mut effects = vec![self.data_changed()];
+    effects.extend(self.offline_reconcile(now, Erase::All));
+    effects
+  }
+
+  /// The network is back.
+  pub(crate) fn offline_network_returned(&mut self) -> Vec<Effect> {
+    let offline = &mut self.offline;
+    offline.attempts.clear();
+    offline.failures_in_row = 0;
+    if matches!(offline.hold, Some((_, Pause::Network))) {
+      offline.hold = None;
+    }
+    if self.data.offline_lists.is_empty() {
+      return Vec::new();
+    }
+    self.offline_reconcile(Instant::now(), Erase::Nothing)
+  }
+
+  /// Another track is in the player: what waited for the previous one is erased.
+  pub(crate) fn offline_track_changed(&mut self) -> Vec<Effect> {
+    if self.offline.deferred.is_empty() {
+      return Vec::new();
+    }
+    let keys = std::mem::take(&mut self.offline.deferred);
+    self.offline_reconcile(Instant::now(), Erase::Only(keys))
+  }
+
+  /// A newer or unreadable index is never written: saving would leave files nobody lists.
+  fn offline_ready(&self) -> bool {
+    self.offline.checked && !self.import_waiting() && !Store::for_path(&path()).is_locked()
+  }
+
+  fn offline_checked(&mut self, lost: Vec<String>, now: Instant) -> Vec<Effect> {
+    for key in &lost {
+      self.offline.index.tracks.remove(key);
+    }
+    self.offline.checked = true;
+    if !self.offline_ready() {
+      return Vec::new();
+    }
+    let mut effects = Vec::new();
+    if !lost.is_empty() {
+      effects.push(self.offline_write());
+    }
+    // An empty library with no list kept is a reset or lost profile, not a wish to erase.
+    let data = &mut self.data;
+    let reset =
+      data.offline_lists.is_empty() && data.favorites.is_empty() && data.playlists.is_empty();
+    let before = data.offline_lists.len();
+    let playlists = &data.playlists;
+    data.offline_lists.retain(|scope| {
+      scope == FAVORITES_SCOPE
+        || scope.strip_prefix("pl:").is_some_and(|id| {
+          playlists
+            .iter()
+            .any(|playlist| playlist.id.as_deref() == Some(id))
+        })
+    });
+    if data.offline_lists.len() != before {
+      effects.push(self.data_changed());
+    }
+    let erase = if reset { Erase::Nothing } else { Erase::All };
+    effects.extend(self.offline_reconcile(now, erase));
+    effects
+  }
+
+  /// Rebuilds the queue from the lists, stops a save no longer wanted and erases what `erase` allows.
+  fn offline_reconcile(&mut self, now: Instant, erase: Erase) -> Vec<Effect> {
+    if !self.offline_ready() {
+      return Vec::new();
+    }
+    let now_ms = riff_core::util::now_millis();
+    let plan = plan(&self.data, &self.player.queue, &self.offline.index, now_ms);
+    let offline = &mut self.offline;
+    offline.chosen = plan.chosen;
+    let running = offline.running.as_ref().map(|running| {
+      if !plan.wanted.contains(&running.key) {
+        running.cancel.set();
+      }
+      running.key.as_str()
+    });
+    let attempts = &offline.attempts;
+    let tries = |key: &String| attempts.get(key).copied().unwrap_or(0);
+    let mut save = plan.save;
+    save.retain(|(key, _)| running != Some(key.as_str()) && tries(key) < MAX_ATTEMPTS);
+    // Those that failed go after the others.
+    save.sort_by_key(|(key, _)| tries(key));
+    offline.queue = save.into();
+    let mut unwanted = plan.erase;
+    match erase {
+      Erase::Nothing => unwanted.clear(),
+      Erase::All => offline.deferred.clear(),
+      Erase::Only(keys) => unwanted.retain(|key| keys.contains(key)),
+    }
+    let mut effects: Vec<Effect> = self.offline_erase(unwanted).into_iter().collect();
+    effects.extend(self.offline_step(now));
+    effects
+  }
+
+  /// Erases the files of `keys`, except the one of the track in the player, which waits for the next one.
+  fn offline_erase(&mut self, keys: Vec<String>) -> Option<Effect> {
+    // Unreadable data: what it wants is unknown.
+    if keys.is_empty() || Store::for_path(&user_data::user_data_path()).is_locked() {
+      return None;
+    }
+    let offline = &mut self.offline;
+    let platform = &self.data.platform;
+    let playing = self
+      .player
+      .current
+      .as_ref()
+      .map(|track| offline.key(track, platform));
+    let mut going = Vec::new();
+    for key in keys {
+      if playing.as_ref() == Some(&key) {
+        if !offline.deferred.contains(&key) {
+          offline.deferred.push(key);
+        }
+      } else if !offline.erasing.contains(&key) {
+        going.push(key);
+      }
+    }
+    if going.is_empty() {
+      return None;
+    }
+    // With those still being erased: a cover they share with these goes too.
+    let all: Vec<String> = going.iter().chain(&offline.erasing).cloned().collect();
+    let mut doomed = offline.index.doomed(&all);
+    doomed.retain(|entry| going.contains(&entry.key));
+    let used = offline.running.as_ref().and_then(|run| run.cover.as_ref());
+    for entry in &mut doomed {
+      if entry.cover.as_ref() == used {
+        entry.cover = None;
+      }
+    }
+    offline.erasing.extend(going);
+    Some(Effect::OfflineErase(riff_core::paths::tracks_dir(), doomed))
+  }
+
+  /// Starts the next save, or arms the timer that will. Nothing to save: nothing at all.
+  pub(crate) fn offline_step(&mut self, now: Instant) -> Option<Effect> {
+    let offline = &mut self.offline;
+    // An erasure under way could take the file the next save writes.
+    if offline.running.is_some() || !offline.erasing.is_empty() || offline.stopped.is_some() {
+      return None;
+    }
+    while offline
+      .queue
+      .front()
+      .is_some_and(|(key, _)| offline.index.tracks.contains_key(key))
+    {
+      offline.queue.pop_front();
+    }
+    if offline.queue.is_empty() || !self.offline_ready() {
+      return None;
+    }
+    let used = self.offline.index.bytes();
+    if used.saturating_add(MIN_AUDIO_BYTES) >= MAX_BYTES {
+      return Some(self.offline_stop(Pause::Quota));
+    }
+    let platform = &self.data.platform;
+    let (_, next) = self.offline.queue.front()?;
+    let search = next.chosen_video().is_none() && needs_youtube_lookup(next, platform);
+    if let Some(at) = self.offline.earliest(search).filter(|at| *at > now) {
+      return self.offline_wake(at, now);
+    }
+    let (key, track) = self.offline.queue.pop_front()?;
+    let cover = self.cover_of(&track).filter(|url| is_remote(url));
+    let offline = &mut self.offline;
+    offline.hold = None;
+    offline.ticket += 1;
+    let cancel = Cancel::default();
+    let job = SaveJob {
+      ticket: offline.ticket,
+      key: key.clone(),
+      track: track.clone(),
+      options: ResolveOptions {
+        platform: self.data.platform.clone(),
+        quality: self.data.audio_quality.clone(),
+        force_yt_dlp: false,
+        // A second try does not take the address that just failed.
+        fresh: offline.attempts.contains_key(&key),
+        offline: self.ui.home.offline,
+      },
+      cover: cover.clone(),
+      room: MAX_BYTES - used,
+      dir: riff_core::paths::tracks_dir(),
+      cancel: cancel.clone(),
+    };
+    offline.running = Some(Running {
+      ticket: offline.ticket,
+      key,
+      loudness_key: loudness::key_of(&track, &self.data.platform),
+      track,
+      cover: cover.map(|url| cover_name(&url)),
+      cancel,
+      before: (offline.last_start, offline.last_end),
+    });
+    offline.last_start = Some((now, search));
+    Some(Effect::OfflineSave(Box::new(job)))
+  }
+
+  fn offline_stop(&mut self, pause: Pause) -> Effect {
+    self.offline.stopped = Some(pause);
+    toast_effect_kind(&self.offline_paused_text(pause), ToastKind::Error)
+  }
+
+  pub(crate) fn offline_done(
+    &mut self,
+    ticket: u64,
+    result: Result<Done, SaveError>,
+    now: Instant,
+  ) -> Vec<Effect> {
+    let offline = &mut self.offline;
+    let Some(running) = offline.running.take_if(|running| running.ticket == ticket) else {
+      return Vec::new();
+    };
+    offline.last_end = Some(now);
+    let (key, track) = (running.key, running.track);
+    let mut effects = Vec::new();
+    match result {
+      Ok(done) => {
+        if done.local {
+          (offline.last_start, offline.last_end) = running.before;
+        }
+        offline.index.tracks.insert(key.clone(), done.saved);
+        offline.index.missed.remove(&key);
+        offline.attempts.remove(&key);
+        offline.failures_in_row = 0;
+        let level = done
+          .loudness
+          .filter(|lkfs| self.loudness.record(&running.loudness_key, *lkfs));
+        if level.is_some() {
+          effects.push(self.loudness_write());
+        }
+        effects.push(self.offline_write());
+        if running.cancel.is_set() {
+          effects.extend(self.offline_reconcile(now, Erase::Only(vec![key])));
+        }
+      }
+      // Turned off, perhaps on again since.
+      Err(SaveError::Cancelled) => {
+        effects.extend(self.offline_reconcile(now, Erase::Nothing));
+      }
+      Err(SaveError::Missed(reason)) => {
+        let at = riff_core::util::now_millis();
+        offline.index.missed.insert(key, Missed { reason, at });
+        offline.failures_in_row = 0;
+        effects.push(self.offline_write());
+      }
+      Err(SaveError::Refused) => {
+        offline.queue.push_front((key, track));
+        offline.hold = Some((now + REFUSED_HOLD, Pause::Refused));
+      }
+      Err(SaveError::Network) => {
+        let tries = offline.attempts.entry(key.clone()).or_default();
+        *tries += 1;
+        if *tries < MAX_ATTEMPTS {
+          offline.queue.push_back((key, track));
+        }
+        offline.failures_in_row += 1;
+        if offline.failures_in_row >= NETWORK_FAILURES {
+          offline.failures_in_row = 0;
+          offline.hold = Some((now + NETWORK_HOLD, Pause::Network));
+        }
+      }
+      Err(error @ (SaveError::DiskFull | SaveError::Disk | SaveError::Quota)) => {
+        offline.queue.push_front((key, track));
+        let pause = match error {
+          SaveError::DiskFull => Pause::DiskFull,
+          SaveError::Quota => Pause::Quota,
+          _ => Pause::Disk,
+        };
+        effects.push(self.offline_stop(pause));
+      }
+    }
+    effects.extend(self.offline_step(now));
+    effects
+  }
+
+  fn offline_erased(&mut self, asked: Vec<String>, stuck: &[String], now: Instant) -> Vec<Effect> {
+    for key in asked {
+      self.offline.erasing.remove(&key);
+      if !stuck.contains(&key) {
+        self.offline.index.tracks.remove(&key);
+      }
+    }
+    let mut effects = vec![self.offline_write()];
+    // What stayed is tried again at the next pass, not at once.
+    effects.extend(self.offline_reconcile(now, Erase::Nothing));
+    effects
+  }
+
+  fn offline_wake(&mut self, at: Instant, now: Instant) -> Option<Effect> {
+    let offline = &mut self.offline;
+    if offline.wake.is_some_and(|armed| armed > now && armed <= at) {
+      return None;
+    }
+    offline.wake = Some(at);
+    offline.wake_generation += 1;
+    Some(Effect::OfflineWake(
+      offline.wake_generation,
+      at.saturating_duration_since(now),
+    ))
+  }
+
+  /// Write of `offline.json`, off the UI thread.
+  fn offline_write(&self) -> Effect {
+    let path = path();
+    let generation = Store::for_path(&path).generation();
+    Effect::OfflineWrite(Box::new(self.offline.index.clone()), path, generation)
+  }
+
+  /// "Saving paused: ..." of the header and of the toast.
+  #[must_use]
+  pub(crate) fn offline_paused_text(&self, pause: Pause) -> String {
+    let reason = self.i18n.t(match pause {
+      Pause::Refused => "YouTube refuses this connection",
+      Pause::Network => "no connection",
+      Pause::DiskFull => "the disk is full",
+      Pause::Disk => "the disk cannot be written",
+      Pause::Quota => "5 GB limit reached",
+    });
+    self
+      .i18n
+      .t("Saving paused: {reason}")
+      .replace("{reason}", &reason)
+  }
+}
+
+impl From<ResolveError> for SaveError {
+  fn from(error: ResolveError) -> Self {
+    match error {
+      ResolveError::NotFound => Self::Missed(Reason::NotFound),
+      ResolveError::SignedIn => Self::Missed(Reason::SignedIn),
+      ResolveError::Gone => Self::Missed(Reason::Gone),
+      ResolveError::Refused => Self::Refused,
+      ResolveError::Failed(message) => {
+        tracing::warn!(
+          reason = %riff_core::logging::redact_urls(&message),
+          "offline: track not resolved"
+        );
+        Self::Network
+      }
+    }
+  }
+}
+
+fn is_remote(url: &str) -> bool {
+  url.starts_with("https://") || url.starts_with("http://")
+}
+
+/// Bytes of the cover of `url` kept with the saved tracks.
+pub async fn stored_cover(url: &str) -> Option<Vec<u8>> {
+  if !is_remote(url) {
+    return None;
+  }
+  let path = covers_dir(&riff_core::paths::tracks_dir()).join(cover_name(url));
+  tokio::task::spawn_blocking(move || images::read_capped(&path, MAX_COVER_BYTES).ok())
+    .await
+    .ok()?
+}
+
+/// The cover of a saved track. A failure is not one of the track.
+async fn save_cover(backend: &Arc<Backend>, url: &str, tracks: &Path) -> Option<String> {
+  let name = cover_name(url);
+  let path = covers_dir(tracks).join(&name);
+  if path.is_file() {
+    return Some(name);
+  }
+  let bytes = tokio::time::timeout(COVER_TIMEOUT, images::fetch_bytes(backend, url))
+    .await
+    .ok()?
+    .ok()?;
+  // A page kept here would hide the real cover for ever.
+  if bytes.len() as u64 > MAX_COVER_BYTES || image::guess_format(&bytes).is_err() {
+    return None;
+  }
+  tokio::task::spawn_blocking(move || riff_core::persist::write_atomic(&path, &bytes).ok())
+    .await
+    .ok()??;
+  Some(name)
+}
+
+async fn save_job(backend: Arc<Backend>, job: SaveJob) -> Result<Done, SaveError> {
+  // The chosen video alone: falling back to the song itself would keep the wrong audio for good.
+  let lookup = chosen_lookup(&job.track).map_or_else(
+    || job.track.clone(),
+    |mut chosen| {
+      chosen.set_chosen_video(None);
+      chosen
+    },
+  );
+  let searched = needs_youtube_lookup(&lookup, &job.options.platform);
+  let resolution = resolve_source(Arc::clone(&backend), lookup, job.options.clone());
+  let playable = tokio::time::timeout(RESOLVE_TIMEOUT, resolution)
+    .await
+    .map_err(|_| SaveError::Network)??;
+  let local = !searched && matches!(playable.source, Source::File(_));
+  let (source, stem) = (playable.source, stem_of(&job.key));
+  let (dir, ticket, room, cancel) = (job.dir.clone(), job.ticket, job.room, job.cancel.clone());
+  let written = tokio::task::spawn_blocking(move || {
+    if cancel.is_set() {
+      return Err(SaveError::Cancelled);
+    }
+    match source {
+      Source::File(path) => {
+        if let Some(saved) = adopt(&path, &dir, &stem) {
+          return Ok((saved, false));
+        }
+        let mut file = fs::File::open(&path).map_err(|_| SaveError::Network)?;
+        let len = file.metadata().ok().map(|meta| meta.len());
+        save_file(&mut file, &dir, &stem, ticket, len, room, &cancel.0).map(|saved| (saved, true))
+      }
+      Source::Http(fetcher) => {
+        let mut reader = fetcher.fetch(0, None).map_err(|_| SaveError::Network)?;
+        let len = fetcher.len();
+        save_file(&mut reader, &dir, &stem, ticket, len, room, &cancel.0).map(|saved| (saved, true))
+      }
+      // Segments or memory: there is no file to keep.
+      _ => Err(SaveError::Missed(Reason::Stream)),
+    }
+  })
+  .await
+  .unwrap_or(Err(SaveError::Network));
+  let (mut saved, written) = written?;
+  if let Some(url) = &job.cover {
+    saved.cover = save_cover(&backend, url, &job.dir).await;
+  }
+  // The data folder moved meanwhile: this file is in the old one.
+  if job.dir != riff_core::paths::tracks_dir() {
+    if written {
+      let _ = fs::remove_file(job.dir.join(&saved.file));
+    }
+    return Err(SaveError::Cancelled);
+  }
+  Ok(Done {
+    saved,
+    loudness: playable.loudness,
+    local,
+  })
+}
+
+async fn run_save(backend: Arc<Backend>, job: SaveJob) -> Result<Done, SaveError> {
+  let cancel = job.cancel.clone();
+  tokio::time::timeout(JOB_TIMEOUT, save_job(backend, job))
+    .await
+    .unwrap_or_else(|_| {
+      cancel.set();
+      Err(SaveError::Network)
+    })
+}
+
+fn after(delay: Duration, message: OfflineMessage) -> Task<Message> {
+  Task::future(async move {
+    tokio::time::sleep(delay).await;
+    Message::Offline(message)
+  })
+}
+
+/// Launch check of the files, off the UI thread.
+pub(crate) fn check(index: Index) -> Task<Message> {
+  Task::future(async move {
+    tokio::time::sleep(CHECK_DELAY).await;
+    let tracks = riff_core::paths::tracks_dir();
+    let lost = tokio::task::spawn_blocking(move || check_files(&tracks, &index))
+      .await
+      .unwrap_or_default();
+    Message::Offline(OfflineMessage::Checked(lost))
+  })
+}
+
+/// The effects of this module.
+pub(crate) fn run(effect: Effect, backend: &Arc<Backend>) -> Task<Message> {
+  match effect {
+    Effect::OfflineSave(job) => {
+      let backend = Arc::clone(backend);
+      Task::future(async move {
+        let ticket = job.ticket;
+        let result = run_save(backend, *job).await;
+        Message::Offline(OfflineMessage::Done(ticket, result))
+      })
+    }
+    Effect::OfflineWake(generation, delay) => after(delay, OfflineMessage::Wake(generation)),
+    Effect::OfflineSettleLater(generation) => {
+      after(SETTLE_DELAY, OfflineMessage::SettleDue(generation))
+    }
+    Effect::OfflineErase(tracks, doomed) => Task::future(async move {
+      let asked: Vec<String> = doomed.iter().map(|entry| entry.key.clone()).collect();
+      let stuck = tokio::task::spawn_blocking(move || erase_files(&tracks, &doomed))
+        .await
+        .unwrap_or_else(|_| asked.clone());
+      Message::Offline(OfflineMessage::Erased(asked, stuck))
+    }),
+    Effect::OfflineWrite(index, path, generation) => {
+      Task::future(tokio::task::spawn_blocking(move || {
+        if let Err(err) = Store::for_path(&path).write(generation, &index.to_json()) {
+          tracing::warn!(error = %err, "writing offline.json");
+        }
+      }))
+      .discard()
+    }
+    _ => Task::none(),
+  }
 }
 
 #[cfg(test)]

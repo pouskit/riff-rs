@@ -1115,5 +1115,13 @@
  "Uruguay": "Uruguay",
  "Vietnam": "Viêt Nam",
  "South Africa": "Afrique du Sud",
- "Zimbabwe": "Zimbabwe"
+ "Zimbabwe": "Zimbabwe",
+ "Offline music": "Musique hors ligne",
+ "Remove the saved music of \"{name}\"?": "Retirer la musique enregistrée de « {name} » ?",
+ "YouTube refuses this connection": "YouTube refuse cette connexion",
+ "no connection": "pas de connexion",
+ "the disk is full": "le disque est plein",
+ "the disk cannot be written": "écriture impossible sur le disque",
+ "5 GB limit reached": "limite de 5 Go atteinte",
+ "Saving paused: {reason}": "En pause : {reason}"
 }

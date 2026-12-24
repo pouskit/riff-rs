@@ -898,7 +898,7 @@ impl App {
     }
   }
 
-  fn loudness_write(&mut self) -> Effect {
+  pub(crate) fn loudness_write(&mut self) -> Effect {
     let path = loudness::path();
     let generation = riff_core::persist::Store::for_path(&path).generation();
     Effect::WriteLoudness(Box::new(self.loudness.clone()), path, generation)
@@ -3934,6 +3934,9 @@ Platform: {}
         }
         if returned && self.screen == Screen::Explore {
           effects.extend(self.explore_loads());
+        }
+        if returned {
+          effects.extend(self.offline_network_returned());
         }
         effects
       }

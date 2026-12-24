@@ -25,6 +25,7 @@ use crate::loudness::{self, Loudness};
 use crate::lyrics::state::{LyricsState, SCROLL_ID};
 use crate::lyrics::update::{LyricsMessage, MIN_TICK, PERF_TICK};
 use crate::manage::{self, LastfmVaultItem, ManageMessage};
+use crate::offline::{self, Offline, OfflineMessage};
 use crate::player::PlayerState;
 use crate::plugins::{PluginAnswer, PluginMessage};
 use crate::prefs::SettingsMessage;
@@ -133,6 +134,7 @@ pub enum Message {
   SetThemeMode(ThemeMode),
   CoverBytes(Arc<[u8]>),
   CoverColor(Rgb),
+  Offline(OfflineMessage),
   SelectThemeFile(String),
   ThemeFileLoaded(String, Result<Box<LoadedTheme>, String>),
   ClearThemeFile,
@@ -299,6 +301,14 @@ pub enum Effect {
   TrackGain(f32),
   AudioLoadSource(SourceEffect, Duration, TrackLevel),
   AudioCrossfade(SourceEffect, u32, TrackLevel),
+  OfflineSave(Box<crate::offline::SaveJob>),
+  /// `OfflineMessage::Wake` of this generation after the duration: the next save may start.
+  OfflineWake(u64, Duration),
+  /// `OfflineMessage::SettleDue` of this data generation, once "Undo" is no longer offered.
+  OfflineSettleLater(u64),
+  OfflineErase(PathBuf, Vec<crate::offline::Doomed>),
+  /// Write of `offline.json`, off the UI thread.
+  OfflineWrite(Box<crate::offline::Index>, PathBuf, u64),
   /// Stream of the track that follows, asked before the current one ends.
   ResolveNext {
     id: u64,
@@ -573,6 +583,7 @@ pub struct App {
   pub player: PlayerState,
   /// Loudness of the tracks already met.
   pub loudness: Loudness,
+  pub offline: Offline,
   /// Loudness of the track the engine plays, if known.
   pub(crate) track_loudness: Option<f64>,
   /// Track prepared to follow the current one without a gap.
@@ -671,6 +682,7 @@ impl App {
       library_index: None,
       player: PlayerState::new(riff_core::util::now_millis()),
       loudness: Loudness::default(),
+      offline: Offline::default(),
       track_loudness: None,
       ahead: None,
       advanced_paused: false,
@@ -748,11 +760,16 @@ impl App {
     self.forget_gone_controls();
     let resume_watch = Self::may_change_queue(&message).then(|| crate::resume::Watch::of(&message));
     let track_before = self.player.track_gen;
+    let data_before = self.data_generation;
     let effects = self.dispatch(message);
     let mut effects = self.jam_after_update(effects);
     effects.extend(self.jam_ask_invite());
     if self.player.track_gen != track_before {
       effects.extend(self.next_up_moved());
+      effects.extend(self.offline_track_changed());
+    }
+    if self.data_generation != data_before && !self.data.offline_lists.is_empty() {
+      effects.push(Effect::OfflineSettleLater(self.data_generation));
     }
     if let Some(watch) = resume_watch {
       let saves = self.resume_after(watch, &effects);
@@ -1082,6 +1099,7 @@ impl App {
       ) if self.import_waiting() => Vec::new(),
       Message::Dev(message) => dev::update(self, message),
       Message::Ui(message) => self.update_ui(message),
+      Message::Offline(message) => self.offline_message(message),
       Message::Player(message) => self.update_player(message),
       Message::ImageLoaded(key, result) => {
         match result {
@@ -2495,12 +2513,14 @@ impl Program {
     let stats_file = listen_stats::path();
     let months_file = listen_months::path();
     let loudness_file = loudness::path();
+    let offline_file = offline::path();
     guard_data_files(
       riff_core::paths::config_unreadable(),
       &[
         stats_file.clone(),
         months_file.clone(),
         loudness_file.clone(),
+        offline_file.clone(),
       ],
     );
     let i18n = I18n::load(&startup.settings.ui_lang, &i18n_cache_dir());
@@ -2509,6 +2529,7 @@ impl Program {
       .with_import(startup.pending);
     app.window.first_launch = saved_window.is_none();
     app.loudness = Loudness::load(&loudness_file, riff_core::util::now_millis());
+    app.offline.index = offline::Index::load(&offline_file, riff_core::util::now_millis());
     // Import choice pending: nothing is read nor written before it (`import_done` seeds then).
     if !app.import_waiting() {
       app.stats = ListenStats::load(
@@ -2622,6 +2643,10 @@ impl Program {
           Message::Player(PlayerMessage::Resume)
         }));
       }
+    }
+    // Files kept offline: never checked nor saved during a measurement.
+    if args.scene.is_none() && args.bench_scroll.is_none() && args.startup_probe.is_none() {
+      tasks.push(offline::check(app.offline.index.clone()));
     }
     // Followed folders: never during a measurement.
     if args.scene.is_none() && args.bench_scroll.is_none() && args.startup_probe.is_none() {
@@ -3305,6 +3330,7 @@ impl Program {
         Task::none()
       }
       Effect::SaveWindowAndExit(..) => {
+        self.app.offline.cancel_running();
         #[cfg(windows)]
         if let Some(cancel) = self.login_cancel.take() {
           cancel.cancel();
@@ -4719,6 +4745,11 @@ fn run(effect: Effect, backend: &Arc<Backend>) -> Task<Message> {
       backend.engine.drop_next();
       Task::none()
     }
+    effect @ (Effect::OfflineSave(_)
+    | Effect::OfflineWake(..)
+    | Effect::OfflineSettleLater(_)
+    | Effect::OfflineErase(..)
+    | Effect::OfflineWrite(..)) => offline::run(effect, backend),
     Effect::AbortSearch
     | Effect::AbortDownload
     | Effect::RunDownload(_)
