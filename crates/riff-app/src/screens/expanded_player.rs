@@ -14,6 +14,7 @@
 //! (`App::wanted_images`) and freed by [`App::expanded_settled`] once it is hidden. The 320 px handle of the bar
 //! stands in until the large one has been decoded.
 
+use super::audio_window;
 use super::backdrop;
 use super::home::Roles;
 use super::playbar;
@@ -27,8 +28,11 @@ use crate::theme::tokens;
 use crate::ui::UiMessage;
 use crate::widgets::view_transition::view_transition;
 use iced::alignment::Vertical;
-use iced::widget::{column, container, image, mouse_area, opaque, row, space, stack};
-use iced::{Background, Color, ContentFit, Element, Fill, Padding, Shadow, Size, Vector, border};
+use iced::widget::scrollable::{Direction, Scrollbar};
+use iced::widget::{column, container, image, mouse_area, opaque, row, scrollable, space, stack};
+use iced::{
+  Background, Color, ContentFit, Element, Fill, Padding, Shadow, Shrink, Size, Vector, border,
+};
 use std::time::Instant;
 
 /// Rise and fall of the pane: `250ms ease-out`.
@@ -40,7 +44,7 @@ const SLIDE: Timing = Timing {
 
 /// Margin around the cover and the queue.
 const GAP: f32 = tokens::css(32.0);
-/// Height of the row that holds the collapse chevron.
+/// Height of the row that holds the collapse chevron, the pills of the track and its pin.
 const TOP_ROW: f32 = tokens::css(48.0);
 /// Smallest and largest side of the cover.
 const COVER_MIN: f32 = tokens::css(120.0);
@@ -288,9 +292,26 @@ pub fn view(app: &App) -> Option<Element<'_, Message>> {
   let c = Roles::of(app);
   let window = app.window.size.unwrap_or(DEFAULT_WINDOW);
   let side = cover_side(window);
-  let top = container(playbar::collapse_button(app))
-    .center_x(Fill)
-    .center_y(TOP_ROW);
+  // Too narrow for the pills: their row scrolls, the chevron and the pin stay.
+  // The scrollbar gets its own space, under the pills.
+  let thin = Scrollbar::new().width(2).scroller_width(2).spacing(2);
+  let pills = scrollable(audio_window::track_pills(app))
+    .direction(Direction::Horizontal(thin))
+    .width(Shrink);
+  // A jam shares the sound: nothing is kept there.
+  let pin = app.jam.is_none().then(|| playbar::track_pin_button(app));
+  let top = container(
+    row![
+      playbar::collapse_button(app),
+      container(pills).center_x(Fill)
+    ]
+    .extend(pin)
+    .spacing(GAP / 2.0)
+    .align_y(Vertical::Center),
+  )
+  .padding(Padding::from([0.0, GAP]))
+  .center_y(TOP_ROW)
+  .width(Fill);
   // Cover and queue side by side, the pair centered: the queue takes what the cover leaves, up to its maximum.
   let queue_width = (window.width - side - 4.0 * GAP).clamp(COVER_MIN, QUEUE_MAX_WIDTH);
   let body = container(
@@ -618,7 +639,9 @@ mod tests {
     let mut app = playing();
     app.window.size = Some(Size::new(1920.0, 1080.0));
     ui(&mut app, UiMessage::ExpandPlayer);
-    let messages = click_pane(&app, Point::new(960.0, 60.0));
+    // Left of the pills of the track, which hold the middle of the row.
+    let chevron = Point::new(super::GAP + 16.0, 60.0);
+    let messages = click_pane(&app, chevron);
     assert!(
       messages
         .iter()

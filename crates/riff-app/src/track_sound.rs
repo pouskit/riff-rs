@@ -380,6 +380,16 @@ impl App {
       .map_or(general, |own| own.apply_to(general))
   }
 
+  #[must_use]
+  pub fn track_sound_pinned(&self) -> bool {
+    self
+      .ui
+      .audio
+      .track
+      .as_ref()
+      .is_some_and(|track| track.pinned)
+  }
+
   /// Pill lit: that of the sound of the track, else that of the general preset, else "Original" over a neutral sound.
   #[must_use]
   pub fn lit_track_preset(&self) -> Option<&'static str> {

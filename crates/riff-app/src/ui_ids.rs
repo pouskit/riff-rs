@@ -15,6 +15,7 @@
 //! - Playback bar: `bar-shuffle`, `bar-previous`, `bar-play`, `bar-next`, `bar-repeat`, `bar-like`, `bar-block`,
 //!   `bar-rename`, `bar-download`, `bar-share`, `bar-jam`, `bar-expand`, `bar-queue`, `bar-lyrics`, `bar-audio`,
 //!   `bar-mute`, `bar-more`.
+//! - Sound of the track: `track-pill-<preset>` (`track-pill-p-slowed`...), `track-pin` (expanded player).
 //! - Playback panel: `panel-collapse`, `lyrics-edit`, `lyrics-sync`, `lyrics-translate`, `lyrics-fullscreen`,
 //!   `lyrics-close`, `queue-close`, `jam-close`.
 //! - "Your listening" page: `listening-back`.

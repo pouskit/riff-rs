@@ -14,7 +14,9 @@ use crate::motion::{self, AudioPose, ControlKey, DotPose, ViewPose};
 use crate::prefs::{BoolKey, IntKey, SettingsMessage};
 use crate::theme::tokens::{self, audio as t};
 use crate::theme::{fonts, icons};
+use crate::track_sound::TRACK_PILLS;
 use crate::ui::UiMessage;
+use crate::ui_ids::named_key;
 use crate::widgets::OVERLAY_ID;
 use crate::widgets::button::{icon, outline};
 use crate::widgets::focus::focusable;
@@ -975,6 +977,47 @@ fn sleep(roles: Roles, app: &App) -> Element<'static, Message> {
   )
 }
 
+/// Pills of the current track, the one it plays lit: the same row here and in the expanded player.
+pub(super) fn track_pills(app: &App) -> Row<'static, Message> {
+  let roles = Roles::of(app);
+  let lit = app.lit_track_preset();
+  Row::with_children(TRACK_PILLS.iter().map(|&(id, label)| {
+    let chosen = send(AudioMessage::TrackPreset(id.to_string()));
+    named_key(
+      "track-pill",
+      &id,
+      pill(roles, app.i18n.t(label), lit == Some(id), Some(chosen)),
+    )
+  }))
+  .spacing(t::SLEEP_GAP)
+}
+
+/// "This track", above the general list. A jam shares the sound: nothing is kept there.
+fn this_track(roles: Roles, app: &App) -> Element<'static, Message> {
+  let pin = app.jam.is_none().then(|| {
+    pill(
+      roles,
+      app.i18n.t("Keep for this track"),
+      app.track_sound_pinned(),
+      Some(send(AudioMessage::PinTrackSound)),
+    )
+  });
+  let heading = row![
+    name(roles, app.i18n.t("This track")),
+    space().width(Length::Fill)
+  ]
+  .extend(pin)
+  .align_y(Vertical::Center);
+  item(
+    column![
+      heading,
+      track_pills(app).wrap().vertical_spacing(t::SLEEP_GAP)
+    ]
+    .spacing(t::ITEM_GAP),
+    t::ITEM_PADDING_Y,
+  )
+}
+
 /// Presets (Riff puts them in the sidebar drawer, `index.html:538`).
 fn presets(roles: Roles, app: &App) -> Element<'static, Message> {
   let active = app.active_preset();
@@ -1027,7 +1070,15 @@ fn presets(roles: Roles, app: &App) -> Element<'static, Message> {
   });
   let mut block = column![
     row![
-      name(roles, app.i18n.t("Presets")),
+      // With "This track" above, this list is the general one.
+      name(
+        roles,
+        app.i18n.t(if app.player.current.is_some() {
+          "All tracks"
+        } else {
+          "Presets"
+        })
+      ),
       space().width(Length::Fill),
       pill(
         roles,
@@ -1113,33 +1164,32 @@ fn output(roles: Roles, app: &App) -> Element<'static, Message> {
     .spacing(t::ITEM_GAP),
     t::ITEM_PADDING_Y,
   );
-  panel(
-    vec![
-      presets(roles, app),
-      item(
-        column![name(roles, app.i18n.t("Audio output device")), devices].spacing(t::ITEM_GAP),
-        t::ITEM_PADDING_Y,
-      ),
-      fade,
-      bool_row(
-        roles,
-        app,
-        "Smooth preset transitions",
-        None,
-        sound.smooth_presets,
-        send(AudioMessage::ToggleSmooth(!sound.smooth_presets)),
-      ),
-      bool_row(
-        roles,
-        app,
-        "Save sound settings",
-        None,
-        sound.persist,
-        send(AudioMessage::TogglePersist(!sound.persist)),
-      ),
-    ],
-    t::PANEL_GAP,
-  )
+  let own = app.player.current.is_some().then(|| this_track(roles, app));
+  let general = vec![
+    presets(roles, app),
+    item(
+      column![name(roles, app.i18n.t("Audio output device")), devices].spacing(t::ITEM_GAP),
+      t::ITEM_PADDING_Y,
+    ),
+    fade,
+    bool_row(
+      roles,
+      app,
+      "Smooth preset transitions",
+      None,
+      sound.smooth_presets,
+      send(AudioMessage::ToggleSmooth(!sound.smooth_presets)),
+    ),
+    bool_row(
+      roles,
+      app,
+      "Save sound settings",
+      None,
+      sound.persist,
+      send(AudioMessage::TogglePersist(!sound.persist)),
+    ),
+  ];
+  panel(own.into_iter().chain(general).collect(), t::PANEL_GAP)
 }
 
 /// `.settings-card-header`: icon and title on the left, round close button on the right.

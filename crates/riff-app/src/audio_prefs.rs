@@ -978,13 +978,7 @@ impl App {
       AudioMessage::Commit => {
         let mut effects = self.jam_commit_sound();
         effects.extend(self.persist_sound());
-        if self
-          .ui
-          .audio
-          .track
-          .as_ref()
-          .is_some_and(|track| track.pinned)
-        {
+        if self.track_sound_pinned() {
           effects.push(self.data_changed());
         }
         effects

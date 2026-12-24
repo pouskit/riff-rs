@@ -2446,3 +2446,19 @@ fn play_next_in_a_jam_is_an_addition_that_stays_after_the_current_track_without_
   assert_eq!(queue_ids(&app), ["a", "n", "b", "c"]);
   entries_by_uid(&app);
 }
+
+#[test]
+fn a_preset_id_from_a_newer_riff_is_dropped_and_its_values_are_applied() {
+  let (mut app, _) = host();
+  guest_op(
+    &mut app,
+    Op::Sound {
+      sound: slowed(),
+      smooth: false,
+      preset: Some("p_from_later".to_string()),
+    },
+  );
+  assert!((app.ui.audio.live.reverb - 65.0).abs() < f32::EPSILON);
+  assert_eq!(app.active_preset(), "");
+  assert_eq!(app.lit_track_preset(), None);
+}
