@@ -299,41 +299,56 @@ pub fn pick_line(chosen: Range<usize>, index: usize) -> Range<usize> {
   }
 }
 
-/// Bytes of the longest start of `text` that fits `width`, one character at least.
-fn longest_start(text: &str, size: f32, font: Font, width: f32) -> usize {
-  let ends: Vec<usize> = text
-    .char_indices()
-    .map(|(at, c)| at + c.len_utf8())
-    .collect();
-  let fitting = ends.partition_point(|&end| text_width(&text[..end], size, font) <= width);
-  ends.get(fitting.saturating_sub(1)).copied().unwrap_or(0)
+/// Size at which a text is measured, once for all: its width follows its size.
+const MEASURE: f32 = 32.0;
+/// Characters of a word measured whole. Longer, the sum of its characters will do: a glyph the fonts have to be
+/// searched for, as an emoji, costs too much to be measured again in every row.
+const WHOLE_WORD: usize = 18;
+
+fn char_width(c: char, size: f32, font: Font) -> f32 {
+  text_width(c.encode_utf8(&mut [0; 4]), MEASURE, font) * size / MEASURE
+}
+
+fn word_width(word: &str, size: f32, font: Font) -> f32 {
+  if word.chars().count() <= WHOLE_WORD {
+    text_width(word, MEASURE, font) * size / MEASURE
+  } else {
+    word.chars().map(|c| char_width(c, size, font)).sum()
+  }
 }
 
 /// Greedy wrap into rows of at most `width`. A word wider than a row is cut.
 fn wrap(text: &str, size: f32, font: Font, width: f32) -> Vec<String> {
-  let fits = |row: &str| text_width(row, size, font) <= width;
+  // A space alone may measure nothing.
+  let space = word_width("n n", size, font) - 2.0 * word_width("n", size, font);
   let mut rows = Vec::new();
-  let mut row = String::new();
+  let (mut row, mut used) = (String::new(), 0.0);
   for word in text.split(' ').filter(|word| !word.is_empty()) {
-    let candidate = if row.is_empty() {
-      word.to_string()
-    } else {
-      format!("{row} {word}")
-    };
-    if fits(&candidate) {
-      row = candidate;
-      continue;
-    }
+    let wide = word_width(word, size, font);
     if !row.is_empty() {
+      if used + space + wide <= width {
+        row.push(' ');
+        row.push_str(word);
+        used += space + wide;
+        continue;
+      }
       rows.push(std::mem::take(&mut row));
     }
-    let mut rest = word;
-    while !rest.is_empty() && !fits(rest) {
-      let (head, tail) = rest.split_at(longest_start(rest, size, font, width));
-      rows.push(head.to_string());
-      rest = tail;
+    if wide <= width {
+      row.push_str(word);
+      used = wide;
+      continue;
     }
-    row = rest.to_string();
+    used = 0.0;
+    for c in word.chars() {
+      let wide = char_width(c, size, font);
+      if !row.is_empty() && used + wide > width {
+        rows.push(std::mem::take(&mut row));
+        used = 0.0;
+      }
+      row.push(c);
+      used += wide;
+    }
   }
   if !row.is_empty() {
     rows.push(row);
@@ -341,12 +356,22 @@ fn wrap(text: &str, size: f32, font: Font, width: f32) -> Vec<String> {
   rows
 }
 
-/// `wrap`, the text past `max` rows ending the last one with an ellipsis.
+/// `wrap`, the last of `max` rows ending with an ellipsis if there is more text.
 fn clamp(text: &str, size: f32, font: Font, width: f32, max: usize) -> Vec<String> {
   let mut rows = wrap(text, size, font, width);
-  if rows.len() > max && max > 0 {
-    let rest = rows.split_off(max - 1).join(" ");
-    rows.push(ellipsize(&rest, size, font, width));
+  if rows.len() > max {
+    rows.truncate(max);
+    if let Some(last) = rows.last_mut() {
+      let mut used: f32 = last.chars().map(|c| char_width(c, size, font)).sum();
+      let room = width - char_width('…', size, font);
+      while used > room
+        && let Some(c) = last.pop()
+      {
+        used -= char_width(c, size, font);
+      }
+      last.truncate(last.trim_end().len());
+      last.push('…');
+    }
   }
   rows
 }
@@ -355,8 +380,8 @@ fn clamp(text: &str, size: f32, font: Font, width: f32, max: usize) -> Vec<Strin
 fn words_fit(text: &str, size: f32, font: Font, width: f32) -> bool {
   text
     .split(' ')
-    .filter(|word| word.chars().count() <= 18)
-    .all(|word| text_width(word, size, font) <= width)
+    .filter(|word| word.chars().count() <= WHOLE_WORD)
+    .all(|word| word_width(word, size, font) <= width)
 }
 
 /// Height of `rows` rows of lyrics shared by `lines` lines.
