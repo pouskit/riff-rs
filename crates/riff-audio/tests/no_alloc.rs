@@ -164,6 +164,38 @@ fn changing_settings_in_the_callback_does_not_allocate() {
 }
 
 #[test]
+fn lowering_the_vocals_does_not_allocate() {
+  for rate in [48_000.0, 192_000.0] {
+    let mut chain = Chain::new(ChainConfig {
+      sample_rate: rate,
+      hq_oversample: Oversample::X2,
+      output_stage: true,
+    });
+    let mut left = vec![0.25f32; 480];
+    let mut right = vec![-0.1f32; 480];
+    let mut mono = left.clone();
+    let mut same = left.clone();
+    let count = count_allocations(|| {
+      // Switching on, the fill and the fade, several windows, the fade out, then again on a mono input.
+      chain.set_vocals_lowered(true);
+      for _ in 0..100 {
+        chain.process(&mut left, &mut right);
+      }
+      chain.set_vocals_lowered(false);
+      for _ in 0..20 {
+        chain.process(&mut left, &mut right);
+      }
+      chain.set_vocals_lowered(true);
+      for _ in 0..100 {
+        chain.process(&mut mono, &mut same);
+      }
+      chain.set_vocals_lowered(false);
+    });
+    assert_eq!(count, 0, "allocations in the vocal cut at {rate}");
+  }
+}
+
+#[test]
 fn mixer_render_with_commands_and_crossfade_does_not_allocate() {
   let chain = Chain::new(ChainConfig {
     sample_rate: 48_000.0,
