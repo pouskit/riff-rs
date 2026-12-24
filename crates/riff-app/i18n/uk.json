@@ -488,5 +488,6 @@
  "Folder deleted": "Папку видалено",
  "New folder": "Нова папка",
  "Untitled folder": "Папка без назви",
- "Folder name": "Назва папки"
+ "Folder name": "Назва папки",
+ "Riff follows {count} folders at most. This one is read once.": "Riff стежить щонайбільше за {count} теками. Цю буде прочитано один раз."
 }

@@ -446,6 +446,16 @@ pub fn local_file_path(track: &Track) -> Option<&str> {
 }
 
 /// What [`UserData::remove_local_files`] took.
+/// What [`UserData::follow_folder`] did.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Followed {
+  Added,
+  /// Already under a followed folder, or not a path that can be kept.
+  Nothing,
+  /// [`MAX_LOCAL_FOLDERS`] are followed already.
+  Full,
+}
+
 #[derive(Debug, Clone)]
 pub struct RemovedLocal {
   removed: Vec<(usize, Track)>,
@@ -1622,11 +1632,10 @@ impl UserData {
     (added, left_out)
   }
 
-  /// Follows a folder added by hand; a parent takes the place of its subfolders. `false`: nothing new to follow
-  /// (already under a followed folder, relative path, or [`MAX_LOCAL_FOLDERS`] reached).
-  pub fn follow_folder(&mut self, folder: &Path) -> bool {
+  /// Follows a folder added by hand; a parent takes the place of its subfolders.
+  pub fn follow_folder(&mut self, folder: &Path) -> Followed {
     let Some(name) = folder.to_str().filter(|_| folder.is_absolute()) else {
-      return false;
+      return Followed::Nothing;
     };
     let added = path_key(folder);
     let keys: Vec<Vec<String>> = self
@@ -1635,17 +1644,17 @@ impl UserData {
       .map(|kept| path_key(Path::new(kept)))
       .collect();
     if keys.iter().any(|kept| added.starts_with(kept)) {
-      return false;
+      return Followed::Nothing;
     }
     let mut under = keys.iter().map(|kept| kept.starts_with(&added));
     self
       .local_folders
       .retain(|_| !under.next().unwrap_or(false));
     if self.local_folders.len() >= MAX_LOCAL_FOLDERS {
-      return false;
+      return Followed::Full;
     }
     self.local_folders.push(name.to_string());
-    true
+    Followed::Added
   }
 
   /// `removeTracksFromLocalLibrary`. The files themselves are left to `/api/library-remove`.
@@ -2915,19 +2924,37 @@ mod tests {
         .collect::<Vec<_>>()
     };
     let mut data = data();
-    assert!(data.follow_folder(&at("/m/rock")));
-    assert!(data.follow_folder(&at("/m/pop")));
-    assert!(!data.follow_folder(&at("/m/rock")), "already followed");
-    assert!(!data.follow_folder(&at("/m/rock/live")), "a subfolder");
-    assert!(data.follow_folder(&at("/m/rocks")), "not a text prefix");
-    assert!(!data.follow_folder(std::path::Path::new("relative")));
+    assert_eq!(data.follow_folder(&at("/m/rock")), Followed::Added);
+    assert_eq!(data.follow_folder(&at("/m/pop")), Followed::Added);
+    assert_eq!(
+      data.follow_folder(&at("/m/rock")),
+      Followed::Nothing,
+      "already followed"
+    );
+    assert_eq!(
+      data.follow_folder(&at("/m/rock/live")),
+      Followed::Nothing,
+      "a subfolder"
+    );
+    assert_eq!(
+      data.follow_folder(&at("/m/rocks")),
+      Followed::Added,
+      "not a text prefix"
+    );
+    assert_eq!(
+      data.follow_folder(std::path::Path::new("relative")),
+      Followed::Nothing
+    );
     assert_eq!(kept(&data), [at("/m/rock"), at("/m/pop"), at("/m/rocks")]);
-    assert!(data.follow_folder(&at("/m")), "a parent");
+    assert_eq!(data.follow_folder(&at("/m")), Followed::Added, "a parent");
     assert_eq!(kept(&data), [at("/m")]);
     for other in 1..MAX_LOCAL_FOLDERS {
-      assert!(data.follow_folder(&at(&format!("/{other}"))));
+      assert_eq!(
+        data.follow_folder(&at(&format!("/{other}"))),
+        Followed::Added
+      );
     }
-    assert!(!data.follow_folder(&at("/one-too-many")));
+    assert_eq!(data.follow_folder(&at("/one-too-many")), Followed::Full);
     assert_eq!(data.local_folders.len(), MAX_LOCAL_FOLDERS);
   }
 

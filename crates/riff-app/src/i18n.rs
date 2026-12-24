@@ -1137,6 +1137,7 @@ pub const UI_KEYS: &[&str] = &[
   "Vietnam",
   "South Africa",
   "Zimbabwe",
+  "Riff follows {count} folders at most. This one is read once.",
 ];
 
 const ENGLISH: &str = "en";

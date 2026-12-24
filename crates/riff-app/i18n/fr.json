@@ -1123,5 +1123,6 @@
  "Folder deleted": "Dossier supprimé",
  "New folder": "Nouveau dossier",
  "Untitled folder": "Dossier sans titre",
- "Folder name": "Nom du dossier"
+ "Folder name": "Nom du dossier",
+ "Riff follows {count} folders at most. This one is read once.": "Riff suit {count} dossiers au plus. Celui-ci est lu une seule fois."
 }

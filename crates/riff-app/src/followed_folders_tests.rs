@@ -107,6 +107,22 @@ fn a_reading_knows_the_files_of_the_library_and_the_removed_ones() {
 }
 
 #[test]
+fn a_folder_over_the_limit_is_read_once_and_says_so() {
+  let mut app = app();
+  app.data.local_folders = (0..MAX_LOCAL_FOLDERS)
+    .map(|at| absolute(&format!("/{at}")))
+    .collect();
+  let added = PathBuf::from(absolute("/one-too-many"));
+  let effects = ui(&mut app, UiMessage::LocalPicked(vec![added.clone()], true));
+  assert_eq!(
+    toasts(&effects),
+    ["Riff follows 50 folders at most. This one is read once."]
+  );
+  assert_eq!(app.data.local_folders.len(), MAX_LOCAL_FOLDERS);
+  assert_eq!(reading(&effects).0, [added]);
+}
+
+#[test]
 fn nothing_new_saves_nothing_and_only_an_asked_reading_says_so() {
   let mut app = app();
   reading(&ui(&mut app, UiMessage::RefreshFolders(false)));
