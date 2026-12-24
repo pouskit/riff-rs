@@ -199,6 +199,8 @@ pub struct NativeSettings {
   pub proxy_active: Option<String>,
   pub spotify_client_id: String,
   pub spotify_promo_dismissed: bool,
+  /// The card that asks a new listener for artists was closed for good. Not a Riff setting: no `riff_*` key.
+  pub starter_dismissed: bool,
   pub lastfm_enabled: bool,
   pub lastfm_user: String,
   /// Closing the window keeps it in the notification area (`riff_tray_on_close`, true except on Linux).
@@ -284,6 +286,7 @@ impl Default for NativeSettings {
       proxy_active: None,
       spotify_client_id: String::new(),
       spotify_promo_dismissed: false,
+      starter_dismissed: false,
       lastfm_enabled: true,
       lastfm_user: String::new(),
       tray_on_close: !cfg!(target_os = "linux"),
@@ -393,6 +396,7 @@ impl NativeSettings {
       proxy_active: storage.text("riff_proxy_active_id").map(str::to_string),
       spotify_client_id: text("riff_spotify_client_id", defaults.spotify_client_id),
       spotify_promo_dismissed: storage.text("riff_spotify_promo_dismissed") == Some("1"),
+      starter_dismissed: false,
       lastfm_enabled: storage.text("riff_lastfm_enabled") != Some("false"),
       lastfm_user: text("riff_lastfm_user", defaults.lastfm_user),
       tray_on_close: storage

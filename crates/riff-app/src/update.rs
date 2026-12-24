@@ -30,6 +30,7 @@ use crate::widgets::menu::{Menu, MenuItem};
 use crate::widgets::toast::ToastKind;
 use riff_audio::{AudioError, Event as AudioEvent, TrackLevel};
 use riff_core::discovery::{LikedWorks, base_track_key};
+use riff_core::services::shared_list::SharedList;
 use riff_core::services::ytm_items::{is_artist_id, is_collection_id};
 use riff_core::services::ytm_radio::is_video_id;
 use riff_core::util::{get_track_normalized_key, now_millis, strip_youtube_topic};
@@ -53,6 +54,8 @@ const WAVE_SKIP_BEFORE: Duration = Duration::from_secs(12);
 const VOLUME_STEP: f32 = 0.05;
 const RADIO_LIMIT: u32 = 25;
 const RADIO_AVOID_MAX: usize = 120;
+/// Requests a shared link may cost. YouTube refuses a connection after about a hundred in a quarter of an hour.
+pub(crate) const SHARED_MAX_REQUESTS: usize = 40;
 const QUICK_RECENT: usize = 5;
 const ARTIST_META_MAX: usize = 8;
 /// Key of a radio seed that names the radio list of an artist.
@@ -2198,6 +2201,7 @@ impl App {
     self.ui.album.grid_covers = grid;
     self.ui.album.error = None;
     self.ui.album.loading_more = false;
+    self.ui.album.shared = None;
     self.ui.search.history_open = false;
     let mut effects = self.update(crate::app::Message::Navigate(Screen::Album));
     let request = album_tracks_request(ReplyTag::AlbumTracks { run }, &album, false);
@@ -2214,6 +2218,87 @@ impl App {
         effects.push(request);
       }
     }
+    effects
+  }
+
+  /// The page of a shared playlist. Its link may come from anyone: nothing is saved nor played.
+  pub(crate) fn open_shared_list(&mut self, list: SharedList) -> Vec<Effect> {
+    // A link can come from outside while a menu or the playback panel covers the page.
+    self.close_menu();
+    self.close_expanded();
+    let album = SavedAlbum {
+      title: Some(list.name().to_string()),
+      kind: Some("Playlist".to_string()),
+      ..SavedAlbum::default()
+    };
+    let mut effects = self.open_album(album, Some(Vec::new()), Vec::new());
+    self.ui.album.loading = true;
+    effects.push(post_json(
+      ReplyTag::SharedTracks {
+        run: self.ui.album.run,
+      },
+      "/api/ytm-songs",
+      // Each video that no longer exists costs several requests: a link made of them must stay cheap.
+      &json!({ "ids": list.ids(), "maxRequests": SHARED_MAX_REQUESTS }),
+    ));
+    self.ui.album.shared = Some(list);
+    self.ui.album.kept = None;
+    effects
+  }
+
+  fn shared_reply(&mut self, run: u64, result: Result<Value, String>) -> Vec<Effect> {
+    if run != self.ui.album.run {
+      return Vec::new();
+    }
+    let Some(asked) = self.ui.album.shared.as_ref().map(|list| list.ids().len()) else {
+      return Vec::new();
+    };
+    self.ui.album.loading = false;
+    let mut tracks = album_payload(result).map_or_else(|_| Vec::new(), |v| tracks_of(&v["tracks"]));
+    tracks.truncate(asked);
+    if tracks.is_empty() {
+      self.ui.album.error = Some("This playlist could not be loaded".to_string());
+      return Vec::new();
+    }
+    let missing = asked - tracks.len();
+    self.ui.album.album.cover = tracks.iter().find_map(Track::thumb_url);
+    self.ui.album.grid_covers = crate::screens::home::grid_covers(&tracks);
+    self.ui.album.tracks = tracks;
+    self.entered_rows(Screen::Album);
+    if missing == 0 {
+      return Vec::new();
+    }
+    vec![toast_effect(&self.i18n.count(
+      missing,
+      "1 track could not be loaded",
+      "{count} tracks could not be loaded",
+    ))]
+  }
+
+  /// The heart of a shared list: a local playlist of it, opened, and the same one again from the same page. Nothing
+  /// to keep before its tracks are there.
+  pub(crate) fn save_shared_list(&mut self) -> Vec<Effect> {
+    if self.ui.album.tracks.is_empty() {
+      return Vec::new();
+    }
+    if let Some(kept) = self.ui.album.kept.clone()
+      && self.data.playlist(&kept).is_some()
+    {
+      return self.open_playlist(kept);
+    }
+    let name = self.ui.album.album.title.clone().unwrap_or_default();
+    let tracks = self.ui.album.tracks.clone();
+    let now = now_ms();
+    let unique = self.next_unique();
+    let Some(id) = self.data.create_playlist(&name, tracks, now, unique) else {
+      return Vec::new();
+    };
+    let mut effects = vec![
+      self.data_changed(),
+      toast_effect_kind("Playlist saved", ToastKind::Success),
+    ];
+    self.ui.album.kept = Some(id.clone());
+    effects.extend(self.open_playlist(id));
     effects
   }
 
@@ -2841,6 +2926,8 @@ impl App {
     let avoid = self.data.wave_avoid(now);
     let rules = song_mixes::Rules::new(&self.data, &self.stats, &avoid);
     let seeds = song_mixes::choose_seeds(&self.data, &self.stats, &rules, &today, count, now);
+    // Nothing to ask for the picked artists (blocked since): their card comes back.
+    self.ui.home.starter.failed = seeds.is_empty() && !self.data.starter_artists.is_empty();
     if seeds.is_empty() {
       return Vec::new();
     }
@@ -2866,7 +2953,9 @@ impl App {
     mixes.tracks.retain(|track| !self.data.is_blocked(track));
     mixes.trim();
     if mixes.day.as_deref() != Some(self.today().as_str()) || mixes.tracks.len() < SONG_MIX_MIN {
-      if wanted && self.song_tracks().is_empty() {
+      let picked = !self.data.starter_artists.is_empty();
+      self.ui.home.starter.failed = picked;
+      if (wanted && self.song_tracks().is_empty()) || (picked && self.starter_card_shown()) {
         return vec![toast_effect("Couldn't load recommendations")];
       }
       return Vec::new();
@@ -2886,6 +2975,7 @@ impl App {
     self.ui.home.songs_token += 1;
     self.ui.home.mixes_next = None;
     self.ui.home.mixes_stale = self.ui.home.mixes_busy;
+    self.ui.home.starter.reset();
   }
 
   /// End of a home request. After a network return, the last one asks again for what is still missing.
@@ -3871,6 +3961,12 @@ Platform: {}
         Vec::new()
       }
       UiMessage::SpotifyPromoClose => self.dismiss_spotify_promo(),
+      UiMessage::StarterInput(_)
+      | UiMessage::StarterSearch
+      | UiMessage::StarterPick(_)
+      | UiMessage::StarterRemove(_)
+      | UiMessage::StarterCreate
+      | UiMessage::StarterDismiss => self.starter_update(message),
       UiMessage::SpotifyPromoOpen => {
         let mut effects = self.dismiss_spotify_promo();
         self.show_settings_category(Category::Integrations.key());
@@ -3961,6 +4057,9 @@ Platform: {}
         .map_or_else(Vec::new, |album| self.open_album(album, None, Vec::new())),
       UiMessage::OpenLocalAlbum(name) => self.open_local_album(&name),
       UiMessage::ToggleSaveAlbum => {
+        if self.ui.album.shared.is_some() {
+          return self.save_shared_list();
+        }
         let album = self.ui.album.album.clone();
         // A link without tracks has nothing to keep.
         if self.ui.album.tracks.is_empty() && (album.title.is_none() || album.is_linked()) {
@@ -3969,6 +4068,7 @@ Platform: {}
         self.data.toggle_saved_album(&album);
         vec![self.data_changed()]
       }
+      UiMessage::OpenSharedList(list) => self.open_shared_list(*list),
       UiMessage::OpenArtist(name) => self.open_artist(&name),
       UiMessage::ArtistToggleExpanded => self.toggle_artist_songs(),
       UiMessage::ArtistToggleVideos => {
@@ -4783,6 +4883,10 @@ Platform: {}
       | ReplyTag::LyricsTranslated { .. }
       | ReplyTag::LyricsSaved { .. } => self.lyrics_reply(&tag, result),
       ReplyTag::Charts { token } => self.charts_reply(token, result),
+      ReplyTag::StarterSearch { token } => {
+        self.starter_reply(token, result);
+        Vec::new()
+      }
       ReplyTag::Moods { token } => {
         self.moods_reply(token, result);
         Vec::new()
@@ -4802,6 +4906,7 @@ Platform: {}
         Vec::new()
       }
       ReplyTag::AlbumTracks { run } => self.album_reply(run, result),
+      ReplyTag::SharedTracks { run } => self.shared_reply(run, result),
       ReplyTag::Suggest { token } => {
         self.suggest_reply(token, result);
         Vec::new()

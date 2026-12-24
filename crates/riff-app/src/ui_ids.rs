@@ -16,7 +16,8 @@
 //!   `bar-rename`, `bar-download`, `bar-share`, `bar-jam`, `bar-expand`, `bar-queue`, `bar-lyrics`, `bar-audio`,
 //!   `bar-mute`, `bar-more`.
 //! - Equalizer: `eq-curve-<curve>` (`eq-curve-night`...), and per band `eq-band-<n>`, from 0 (gain, slider, frequency).
-//! - Home: `home-radio` ("Radio" of "For you").
+//! - Home: `home-radio` ("Radio" of "For you"). Card of a new listener: `starter-close`, `starter-field`,
+//!   `starter-search`, and `starter-remove-<n>` per picked artist, from 0.
 //! - Explore page: `explore-country` (list of countries), and `explore-mood-<n>` per tile, from 0.
 //! - Sound of the track: `track-pill-<preset>` (`track-pill-p-slowed`...), `track-pin` (expanded player).
 //! - Right column: `side-tab-next`, `side-tab-lyrics`, `side-close`, `lyrics-edit`, `lyrics-sync`,
@@ -29,6 +30,7 @@
 //! - "Your listening" page: `listening-back`.
 //! - Artist page: `show-all-songs`, `show-all-videos`, `show-all-albums`, `show-all-singles`.
 //! - "..." button of a whole list (album, artist, playlist, liked tracks, local files, history): `list-more`.
+//! - Heart of the album page: `album-save`.
 //! - Search results: `search-top` (card of the best result), `search-top-play`.
 //! - Version window: `version-<rank>`, from 0.
 //! - "Create an image" window: `share-preview`, `share-no-lyrics` (box), and `share-line-<n>` per offered line.

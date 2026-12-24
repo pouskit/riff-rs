@@ -59,6 +59,14 @@ p {
   user-select: all;
 }
 
+/* Name of a shared playlist (`../playlist/`): anyone wrote it. */
+#name {
+  margin: 0;
+  font-size: 1.25rem;
+  line-height: 1.25;
+  overflow-wrap: anywhere;
+}
+
 .button {
   display: block;
   padding: 12px 24px;

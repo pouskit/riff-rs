@@ -4,11 +4,14 @@ use crate::jam::protocol::Op;
 use crate::jam::state::{JamState, Phase};
 use crate::jam::{JamOut, Role};
 use crate::library::FAVORITES_SCOPE;
+use crate::playlist_link;
+use crate::screens::Screen;
 use crate::settings::NativeSettings;
 use crate::ui::{ListCommand, ListId, ListRef, PlayerMessage, ReplyTag, UiMessage};
 use crate::user_data::{DailyMix, DailyMixes, Playlist, SavedAlbum, Track, UserData};
 use crate::window::PersistedWindowState;
 use iced::Point;
+use riff_core::services::shared_list::SharedList;
 use serde_json::{Value, json};
 
 fn track(id: &str) -> Track {
@@ -519,7 +522,7 @@ fn the_menu_of_each_list_offers_what_applies_to_it() {
   );
   assert_eq!(
     menu_labels(&mut app, ListRef::Playlist("p".into())),
-    with(&["Download all", "Export as JSON"])
+    with(&["Download all", "Copy link", "Export as JSON"])
   );
   assert_eq!(
     menu_labels(&mut app, ListRef::Liked),
@@ -615,4 +618,401 @@ fn download_all_takes_any_playlist_album_or_the_liked_tracks() {
   fetched(&mut app, "m", 2, ListCommand::DownloadAll);
   let batch = app.ui.download.batch.as_ref().unwrap();
   assert_eq!((batch.name.as_str(), batch.tracks.len()), ("Album m", 2));
+}
+
+fn video(n: usize) -> String {
+  format!("video-{n:05}")
+}
+
+/// A track of YouTube Music, whose id is its video.
+fn online(n: usize) -> Track {
+  track(&video(n))
+}
+
+fn with_playlist(tracks: Vec<Track>) -> App {
+  let mut app = app();
+  app.data.playlists[0].tracks = tracks;
+  app
+}
+
+fn copy_link(app: &mut App) -> Vec<Effect> {
+  run(app, ListRef::Playlist("p".into()), ListCommand::CopyLink)
+}
+
+/// The list in the link put on the clipboard.
+fn copied(effects: &[Effect]) -> Option<SharedList> {
+  effects.iter().find_map(|effect| match effect {
+    Effect::CopyText(link) => playlist_link::from_link(link),
+    _ => None,
+  })
+}
+
+fn video_ids(numbers: impl IntoIterator<Item = usize>) -> Vec<String> {
+  numbers.into_iter().map(video).collect()
+}
+
+#[test]
+fn copying_a_playlist_puts_its_videos_in_a_link_in_its_own_order_without_any_request() {
+  let mut chosen = online(9);
+  chosen.set_chosen_video(Some(&video(7)));
+  let mut inherited = online(3);
+  inherited.platform = None;
+  let mut app = with_playlist(vec![online(2), chosen, inherited, online(1)]);
+  app.data.playlist_sort = crate::user_data::SortMode::AddedDesc;
+  let effects = copy_link(&mut app);
+  let list = copied(&effects).expect("a link");
+  assert_eq!(list.name(), "Road");
+  assert_eq!(list.ids(), video_ids([2, 7, 3, 1]));
+  assert_eq!(toasts(&effects), ["Link copied"]);
+  assert_eq!(effects.len(), 2, "{effects:?}");
+}
+
+#[test]
+fn the_tracks_that_are_not_on_youtube_are_left_out_and_counted() {
+  let on = |n: usize, platform: &str| {
+    let mut track = online(n);
+    track.platform = Some(platform.into());
+    track
+  };
+  let mut unnamed = online(5);
+  unnamed.id = None;
+  let mut app = with_playlist(vec![
+    on(1, "local"),
+    on(2, "soundcloud"),
+    on(3, "youtube"),
+    track("alb_x_0"),
+    unnamed.clone(),
+  ]);
+  let effects = copy_link(&mut app);
+  assert_eq!(copied(&effects).expect("a link").ids(), video_ids([3]));
+  assert_eq!(
+    toasts(&effects),
+    ["Link copied, without 4 tracks that are not on YouTube"]
+  );
+
+  let mut app = with_playlist(vec![online(1), on(2, "soundcloud")]);
+  assert_eq!(
+    toasts(&copy_link(&mut app)),
+    ["Link copied, without 1 track that is not on YouTube"]
+  );
+
+  // Without a platform of its own, a track has the one of the app.
+  app.data.playlists[0].tracks[0].platform = None;
+  app.data.platform = "soundcloud".into();
+  let effects = copy_link(&mut app);
+  assert_eq!(copied(&effects), None);
+  assert_eq!(
+    toasts(&effects),
+    ["No track of this playlist can go in a link"]
+  );
+
+  for tracks in [Vec::new(), vec![on(1, "local"), unnamed]] {
+    let effects = copy_link(&mut with_playlist(tracks));
+    assert_eq!(copied(&effects), None);
+    assert_eq!(
+      toasts(&effects),
+      ["No track of this playlist can go in a link"]
+    );
+  }
+}
+
+#[test]
+fn a_link_holds_150_tracks_and_copies_nothing_beyond() {
+  let full = copy_link(&mut with_playlist((0..150).map(online).collect()));
+  assert_eq!(copied(&full).expect("a link").ids().len(), 150);
+
+  let mut app = with_playlist((0..151).map(online).collect());
+  let effects = copy_link(&mut app);
+  assert!(
+    !effects
+      .iter()
+      .any(|effect| matches!(effect, Effect::CopyText(_)))
+  );
+  assert_eq!(
+    toasts(&effects),
+    ["A link holds 150 tracks at most. Use “Export as JSON” for this playlist."]
+  );
+}
+
+#[test]
+fn a_playlist_without_a_name_to_show_is_shared_under_a_plain_one() {
+  let mut app = with_playlist(vec![online(1)]);
+  app.data.playlists[0].name = Some("\u{202e} ".into());
+  let list = copied(&copy_link(&mut app)).expect("a link");
+  assert_eq!(list.name(), "Playlist");
+}
+
+fn shared(count: usize) -> SharedList {
+  SharedList::new("Road trip", video_ids(0..count)).expect("list")
+}
+
+fn open(app: &mut App, list: SharedList) -> Vec<Effect> {
+  ui(app, UiMessage::OpenSharedList(Box::new(list)))
+}
+
+/// The tag of the request for the tracks of a shared list, which names exactly its ids.
+fn shared_tag(effects: &[Effect], list: &SharedList) -> ReplyTag {
+  let asked: Vec<_> = effects
+    .iter()
+    .filter_map(|effect| match effect {
+      Effect::CoreJson {
+        tag, path, body, ..
+      } => Some((tag, *path, body.clone())),
+      _ => None,
+    })
+    .collect();
+  let [(tag, "/api/ytm-songs", Some(body))] = asked.as_slice() else {
+    panic!("one request: {asked:?}");
+  };
+  let body: Value = serde_json::from_str(body).expect("JSON");
+  assert_eq!(body, json!({ "ids": list.ids(), "maxRequests": 40 }));
+  (*tag).clone()
+}
+
+/// Reply of the core with the songs of these numbers.
+fn songs(numbers: impl IntoIterator<Item = usize>) -> Result<Value, String> {
+  let tracks: Vec<Value> = numbers
+    .into_iter()
+    .map(|n| {
+      json!({
+        "id": video(n),
+        "title": format!("Song {n}"),
+        "artist": "Band",
+        "url": format!("https://www.youtube.com/watch?v={}", video(n)),
+        "platform": "youtube",
+      })
+    })
+    .collect();
+  Ok(json!({ "success": true, "tracks": tracks, "complete": true }))
+}
+
+/// A shared list of three tracks, open and loaded.
+fn loaded(app: &mut App) {
+  let list = shared(3);
+  let tag = shared_tag(&open(app, list.clone()), &list);
+  ui(app, UiMessage::Reply(tag, songs(0..3)));
+}
+
+fn shared_page(app: &App) -> ListRef {
+  ListRef::Album(Box::new(app.ui.album.album.clone()))
+}
+
+#[test]
+fn opening_a_shared_list_shows_its_page_and_neither_saves_nor_plays() {
+  let mut app = app();
+  let playlists = app.data.playlists.len();
+  let list = shared(3);
+  let effects = open(&mut app, list.clone());
+  let tag = shared_tag(&effects, &list);
+  assert_eq!(app.screen, Screen::Album);
+  assert_eq!(app.ui.album.album.title.as_deref(), Some("Road trip"));
+  assert_eq!(app.ui.album.album.kind.as_deref(), Some("Playlist"));
+  assert_eq!(app.ui.album.album.id, None);
+  assert!(app.ui.album.loading && app.ui.album.tracks.is_empty());
+
+  let mut effects_after = ui(&mut app, UiMessage::Reply(tag, songs(0..3)));
+  assert!(!app.ui.album.loading && app.ui.album.error.is_none());
+  assert_eq!(app.ui.album.tracks.len(), 3);
+  assert!(toasts(&effects_after).is_empty());
+  effects_after.extend(effects);
+  assert!(
+    !effects_after
+      .iter()
+      .any(|effect| matches!(effect, Effect::ScheduleSave(_))),
+    "{effects_after:?}"
+  );
+  assert!(app.data.saved_albums.is_empty());
+  assert_eq!(app.data.playlists.len(), playlists);
+  assert!(app.player.current.is_none() && app.player.queue.is_empty());
+}
+
+#[test]
+fn the_tracks_that_could_not_be_loaded_are_counted() {
+  let mut app = app();
+  let list = shared(5);
+  let tag = shared_tag(&open(&mut app, list.clone()), &list);
+  let effects = ui(&mut app, UiMessage::Reply(tag, songs([0, 2, 4])));
+  assert_eq!(app.ui.album.tracks.len(), 3);
+  assert_eq!(toasts(&effects), ["2 tracks could not be loaded"]);
+
+  let list = shared(2);
+  let tag = shared_tag(&open(&mut app, list.clone()), &list);
+  let effects = ui(&mut app, UiMessage::Reply(tag, songs([1])));
+  assert_eq!(toasts(&effects), ["1 track could not be loaded"]);
+
+  // Never more tracks than asked for.
+  let list = shared(2);
+  let tag = shared_tag(&open(&mut app, list.clone()), &list);
+  let effects = ui(&mut app, UiMessage::Reply(tag, songs(0..9)));
+  assert_eq!(app.ui.album.tracks.len(), 2);
+  assert!(toasts(&effects).is_empty());
+}
+
+#[test]
+fn a_shared_list_that_fails_says_so_and_offers_nothing() {
+  for reply in [
+    Err("offline".to_string()),
+    Ok(json!({ "success": false, "error": "no video id" })),
+    Ok(json!({ "success": true, "tracks": [] })),
+    Ok(json!({ "success": true, "tracks": [1, "two"] })),
+  ] {
+    let mut app = app();
+    let list = shared(3);
+    let tag = shared_tag(&open(&mut app, list.clone()), &list);
+    ui(&mut app, UiMessage::Reply(tag, reply.clone()));
+    assert!(!app.ui.album.loading, "{reply:?}");
+    assert_eq!(
+      app.ui.album.error.as_deref(),
+      Some("This playlist could not be loaded")
+    );
+    let page = shared_page(&app);
+    assert!(run(&mut app, page.clone(), ListCommand::Play).is_empty());
+    assert!(run(&mut app, page.clone(), ListCommand::Save).is_empty());
+    assert!(ui(&mut app, UiMessage::ToggleSaveAlbum).is_empty());
+    ui(&mut app, UiMessage::ListMenu(Box::new(page), Point::ORIGIN));
+    assert!(app.menu.is_none());
+    assert_eq!(app.data.playlists.len(), 1);
+  }
+}
+
+#[test]
+fn a_shared_list_asks_for_nothing_else_while_loading() {
+  let mut app = app();
+  open(&mut app, shared(3));
+  let page = shared_page(&app);
+  for command in [
+    ListCommand::Play,
+    ListCommand::Save,
+    ListCommand::DownloadAll,
+    ListCommand::Export,
+  ] {
+    assert!(
+      run(&mut app, page.clone(), command).is_empty(),
+      "{command:?}"
+    );
+  }
+  assert!(ui(&mut app, UiMessage::ToggleSaveAlbum).is_empty());
+  assert!(app.data.saved_albums.is_empty());
+  assert_eq!(app.data.playlists.len(), 1);
+}
+
+#[test]
+fn a_late_reply_of_a_shared_list_is_dropped() {
+  let mut app = app();
+  let first = shared(3);
+  let tag = shared_tag(&open(&mut app, first.clone()), &first);
+  let second = shared(4);
+  open(&mut app, second);
+  let effects = ui(&mut app, UiMessage::Reply(tag.clone(), songs(0..3)));
+  assert!(effects.is_empty() && app.ui.album.loading);
+  assert!(app.ui.album.tracks.is_empty());
+
+  ui(
+    &mut app,
+    UiMessage::OpenAlbum(Box::new(SavedAlbum {
+      id: Some("m".into()),
+      title: Some("Album m".into()),
+      ..SavedAlbum::default()
+    })),
+  );
+  assert_eq!(app.ui.album.shared, None);
+  let effects = ui(&mut app, UiMessage::Reply(tag, songs(0..3)));
+  assert!(effects.is_empty() && app.ui.album.tracks.is_empty());
+}
+
+#[test]
+fn a_shared_list_plays_and_shuffles_its_tracks() {
+  let mut app = app();
+  loaded(&mut app);
+  let page = shared_page(&app);
+  let effects = run(&mut app, page.clone(), ListCommand::Play);
+  assert!(!asks_for_tracks(&effects));
+  assert_eq!(queue(&app), video_ids(0..3));
+  let effects = run(&mut app, page, ListCommand::Shuffle);
+  assert!(!asks_for_tracks(&effects));
+  assert!(app.player.shuffle && app.player.queue.len() == 3);
+}
+
+/// The heart of the page and the entry of its menu.
+#[test]
+fn saving_a_shared_list_makes_one_local_playlist_and_opens_it() {
+  for from_menu in [false, true] {
+    let mut app = app();
+    loaded(&mut app);
+    let page = shared_page(&app);
+    assert_eq!(
+      menu_labels(&mut app, page.clone())[5..],
+      ["Save playlist", "Download all", "Export as JSON"]
+    );
+    let effects = if from_menu {
+      run(&mut app, page, ListCommand::Save)
+    } else {
+      ui(&mut app, UiMessage::ToggleSaveAlbum)
+    };
+    assert_eq!(toasts(&effects), ["Playlist saved"]);
+    assert!(
+      effects
+        .iter()
+        .any(|effect| matches!(effect, Effect::ScheduleSave(_)))
+    );
+    assert!(app.data.saved_albums.is_empty());
+    let [_, saved] = app.data.playlists.as_slice() else {
+      panic!("one more playlist");
+    };
+    assert_eq!(saved.name.as_deref(), Some("Road trip"));
+    assert_eq!(
+      saved
+        .tracks
+        .iter()
+        .map(|track| track.id.clone().unwrap_or_default())
+        .collect::<Vec<_>>(),
+      video_ids(0..3)
+    );
+    assert_eq!(app.screen, Screen::PlaylistDetail);
+    assert_eq!(app.ui.playlist_id, saved.id);
+  }
+}
+
+#[test]
+fn a_shared_list_kept_twice_from_its_page_is_one_playlist() {
+  let mut app = app();
+  loaded(&mut app);
+  ui(&mut app, UiMessage::ToggleSaveAlbum);
+  let kept = app.ui.playlist_id.clone().expect("kept");
+  let count = app.data.playlists.len();
+  app.update(Message::Navigate(Screen::Album));
+  assert_eq!(toasts(&ui(&mut app, UiMessage::ToggleSaveAlbum)), [""; 0]);
+  assert_eq!(app.data.playlists.len(), count);
+  assert_eq!(app.screen, Screen::PlaylistDetail);
+  // Deleted since: kept again.
+  app
+    .data
+    .playlists
+    .retain(|playlist| playlist.id.as_ref() != Some(&kept));
+  app.update(Message::Navigate(Screen::Album));
+  assert_eq!(
+    toasts(&ui(&mut app, UiMessage::ToggleSaveAlbum)),
+    ["Playlist saved"]
+  );
+  assert_eq!(app.data.playlists.len(), count);
+}
+
+#[test]
+fn a_shared_list_shows_the_covers_of_its_tracks() {
+  let mut app = app();
+  let list = shared(5);
+  let tag = shared_tag(&open(&mut app, list.clone()), &list);
+  let mut reply = songs(0..5).expect("reply");
+  for (n, track) in reply["tracks"]
+    .as_array_mut()
+    .expect("tracks")
+    .iter_mut()
+    .enumerate()
+  {
+    track["thumbnail"] = json!(format!("https://i.ytimg.com/{n}.jpg"));
+  }
+  ui(&mut app, UiMessage::Reply(tag, Ok(reply)));
+  let url = |n: usize| format!("https://i.ytimg.com/{n}.jpg");
+  assert_eq!(app.ui.album.grid_covers, [url(0), url(1), url(2), url(3)]);
+  assert_eq!(app.ui.album.album.cover, Some(url(0)));
 }

@@ -460,6 +460,7 @@ impl App {
       Link::Private => vec![toast_effect(
         "This list belongs to an account, Riff cannot open it",
       )],
+      Link::Shared(list) => self.open_shared_list(*list),
     }
   }
 

@@ -40,7 +40,7 @@ use riff_app::theme::cover::source_from_image;
 use riff_app::theme::fonts::UiFont;
 use riff_app::theme::tokens::playbar;
 use riff_app::ui::{HomeRow, ReplyTag, SearchFilter, TrackCommand, UiMessage};
-use riff_app::user_data::{DailyMix, DailyMixes, SavedAlbum, SongMixes, Track};
+use riff_app::user_data::{DailyMix, DailyMixes, SavedAlbum, SongMixes, Track, UserData};
 use riff_app::visuals::blur;
 use riff_app::visuals::viz::FREQ_BINS;
 use std::collections::BTreeSet;
@@ -649,6 +649,173 @@ fn for_you() {
   d.leave();
   both_sizes(&mut d, "french");
   assert!(shows(&mut d, "Parce que vous avez écouté Justice"));
+  assert!(shows(&mut d, "Pour vous"));
+}
+
+/// Artists a search of the card answers, injected.
+fn found_artists(d: &mut Driver, names: &[&str]) {
+  let items: Vec<serde_json::Value> = names
+    .iter()
+    .map(|name| {
+      let letters: String = name.chars().filter(char::is_ascii_alphanumeric).collect();
+      let id = format!("UC{letters:x<22}");
+      serde_json::json!({ "kind": "artist", "id": id, "name": name })
+    })
+    .collect();
+  let tag = ReplyTag::StarterSearch {
+    token: d.app.ui.home.starter.token,
+  };
+  let reply = serde_json::json!({ "success": true, "items": items });
+  d.send(Message::Ui(UiMessage::Reply(tag, Ok(reply))));
+}
+
+fn searches(d: &mut Driver) -> usize {
+  d.take_effects()
+    .iter()
+    .filter(|effect| matches!(effect, Effect::CoreJson { path, .. } if *path == "/api/ytm/search"))
+    .count()
+}
+
+fn typed(d: &mut Driver, text: &str) {
+  for letter in text.chars() {
+    let letter = letter.to_string();
+    d.key(
+      keyboard::Key::Character(letter.as_str().into()),
+      Some(&letter),
+    );
+  }
+}
+
+#[test]
+#[ignore]
+fn newcomer() {
+  let mut app = drive_app();
+  app.data = UserData::default();
+  app.ui.home.trending.clear();
+  app.player.queue.clear();
+  app.player.index = None;
+  app.player.current = None;
+  app.playback = Default::default();
+  let mut d = Driver::new("newcomer", app);
+  both_sizes(&mut d, "card");
+  assert!(shows(&mut d, "Pick 3 artists you like"));
+  assert!(!d.visible_texts().iter().any(|(text, _)| text == "For you"));
+
+  d.take_effects();
+  d.click_id("starter-field");
+  typed(&mut d, "just");
+  assert_eq!(d.app.ui.home.starter.query, "just");
+  assert_eq!(searches(&mut d), 0, "typing asks nothing");
+  d.key(keyboard::Key::Named(key::Named::Enter), None);
+  assert_eq!(searches(&mut d), 1);
+  d.snap("searching");
+  found_artists(&mut d, &[]);
+  assert!(shows(&mut d, "No artist found"));
+  d.click_id("starter-search");
+  assert_eq!(searches(&mut d), 1);
+  found_artists(
+    &mut d,
+    &[
+      "Justice",
+      LONG_ARTIST,
+      "Justice League",
+      "Justin",
+      "Just Jack",
+      "Justine",
+      "Justus",
+    ],
+  );
+  d.leave();
+  both_sizes(&mut d, "results");
+  d.click_text("Justice");
+  assert!(d.app.ui.home.starter.query.is_empty());
+  for name in ["Air", "Simon & Garfunkel"] {
+    d.click_id("starter-field");
+    typed(&mut d, "a");
+    d.click_id("starter-search");
+    found_artists(&mut d, &[name]);
+    d.click_text(name);
+  }
+  d.click_id("starter-field");
+  typed(&mut d, "x");
+  assert!(
+    d.app.ui.home.starter.query.is_empty(),
+    "three: the field is inert"
+  );
+  d.leave();
+  both_sizes(&mut d, "three-picked");
+  d.click_id("starter-remove-1");
+  assert_eq!(d.app.starter_picked().len(), 2);
+  d.click_id("starter-field");
+  typed(&mut d, "air");
+  d.click_id("starter-search");
+  found_artists(&mut d, &["Air"]);
+  d.click_text("Air");
+
+  d.take_effects();
+  d.click_text("Create my mixes");
+  let job = song_jobs(&mut d).pop().expect("the row is asked");
+  assert_eq!(job.seeds.len(), 3);
+  d.leave();
+  d.snap("waiting");
+  assert!(shows(&mut d, "For you") && !shows(&mut d, "Pick 3 artists you like"));
+  d.send(Message::Ui(UiMessage::SongMixesReady {
+    token: job.token,
+    mixes: Box::new(SongMixes {
+      day: Some(job.day.clone()),
+      ..SongMixes::default()
+    }),
+  }));
+  d.leave();
+  d.snap("failed");
+  assert!(shows(&mut d, "Pick 3 artists you like") && shows(&mut d, "Simon & Garfunkel"));
+  d.click_text("Create my mixes");
+  let job = song_jobs(&mut d).pop().expect("asked again");
+  d.send(Message::Ui(UiMessage::SongMixesReady {
+    token: job.token,
+    mixes: Box::new(SongMixes {
+      day: Some(job.day.clone()),
+      ..row_of(&["Justice", "Simon & Garfunkel", "Air"])
+    }),
+  }));
+  d.leave();
+  both_sizes(&mut d, "filled");
+  assert!(shows(&mut d, "Because you like Justice"));
+
+  // French, then a narrow window, with the card full of results; keyboard only.
+  d.app.data.song_mixes = None;
+  d.app.data.starter_artists.clear();
+  d.app.i18n = Arc::new(I18n::load("fr", Path::new("absent")));
+  d.click_id("starter-field");
+  typed(&mut d, "just");
+  d.key(keyboard::Key::Named(key::Named::Enter), None);
+  found_artists(
+    &mut d,
+    &["Justice", LONG_ARTIST, "Air", "M83", "Phoenix", "Justin"],
+  );
+  // From the field: the search button, then the first artist found.
+  d.tab(false);
+  d.tab(false);
+  d.snap("french-focus");
+  d.key(keyboard::Key::Named(key::Named::Enter), None);
+  assert_eq!(
+    d.app.starter_picked().len(),
+    1,
+    "a result picked by keyboard"
+  );
+  d.click_id("starter-field");
+  typed(&mut d, "a");
+  d.click_id("starter-search");
+  found_artists(
+    &mut d,
+    &["Air", LONG_ARTIST, "M83", "Phoenix", "Justin", "Daft Punk"],
+  );
+  d.leave();
+  d.resize(Size::new(760.0, 720.0));
+  d.snap("french-narrow");
+  d.resize(SIZE);
+  d.click_id("starter-close");
+  assert!(!shows(&mut d, "Choisissez 3 artistes que vous aimez"));
   assert!(shows(&mut d, "Pour vous"));
 }
 
@@ -1490,6 +1657,125 @@ fn list_actions() {
   d.click_id("list-more");
   d.advance(SETTLE);
   d.snap_crop("menu-fr", Rectangle::with_size(SIZE));
+}
+
+/// A playlist shared by a link, from its menu to the copy saved by whoever opens it.
+#[test]
+#[ignore]
+fn shared_playlist() {
+  let mut app = drive_app();
+  let tracks = &mut app.data.playlists[0].tracks;
+  for (rank, track) in tracks.iter_mut().enumerate() {
+    track.id = Some(format!("video-{rank:05}"));
+  }
+  tracks[3].platform = Some("local".to_string());
+  let replied: Vec<serde_json::Value> = tracks
+    .iter()
+    .filter(|track| !track.is_local())
+    .skip(2)
+    .map(|track| {
+      let mut song = serde_json::to_value(track).expect("track");
+      song["platform"] = "youtube".into();
+      song
+    })
+    .collect();
+  let mut d = Driver::new("shared_playlist", app);
+  let sizes = [SIZE, Size::new(1280.0, 720.0)];
+  let both = |d: &mut Driver, page: &str| {
+    for size in sizes {
+      d.resize(size);
+      d.advance(SETTLE);
+      d.leave();
+      d.snap_crop(
+        &format!("{page}-{}", size.height),
+        Rectangle::with_size(size),
+      );
+    }
+    d.resize(SIZE);
+    d.advance(SETTLE);
+  };
+  let toasts = |effects: &[Effect]| -> Vec<String> {
+    effects
+      .iter()
+      .filter_map(|effect| match effect {
+        Effect::Toast(text, _) => Some(text.clone()),
+        _ => None,
+      })
+      .collect()
+  };
+
+  for (lang, size) in [("en", sizes[0]), ("fr", sizes[1])] {
+    d.app.i18n = I18n::load(lang, Path::new("absent")).into();
+    d.resize(size);
+    d.send(Message::Navigate(Screen::Playlists));
+    d.advance(SETTLE);
+    d.right_click_text("Night road");
+    d.advance(SETTLE);
+    d.snap_crop(&format!("menu-{lang}"), Rectangle::with_size(size));
+    let copy = d.app.i18n.t("Copy link");
+    assert!(menu_labels(&d).contains(&copy));
+    d.escape();
+  }
+  d.app.i18n = I18n::load("en", Path::new("absent")).into();
+  d.resize(SIZE);
+
+  d.send(Message::Ui(UiMessage::OpenPlaylist("pl-1".to_string())));
+  d.advance(SETTLE);
+  d.click_id("list-more");
+  d.take_effects();
+  d.click_text("Copy link");
+  let effects = d.take_effects();
+  let link = effects
+    .iter()
+    .find_map(|effect| match effect {
+      Effect::CopyText(link) => Some(link.clone()),
+      _ => None,
+    })
+    .expect("a link on the clipboard");
+  assert_eq!(
+    toasts(&effects),
+    ["Link copied, without 1 track that is not on YouTube"]
+  );
+
+  // Pasted in the search field, it opens the page.
+  d.send(Message::Ui(UiMessage::SearchInput(link)));
+  d.advance(SETTLE);
+  assert_eq!(d.app.screen, Screen::Album);
+  let run = d.app.ui.album.run;
+  both(&mut d, "loading");
+  d.take_effects();
+  d.send(Message::Ui(UiMessage::Reply(
+    ReplyTag::SharedTracks { run },
+    Ok(serde_json::json!({ "success": true, "tracks": replied, "complete": false })),
+  )));
+  assert_eq!(toasts(&d.take_effects()), ["2 tracks could not be loaded"]);
+  assert_eq!(d.app.data.playlists.len(), 2);
+  assert!(d.app.data.saved_albums.is_empty());
+  both(&mut d, "page");
+  // A link names no author.
+  assert!(!shows(&mut d, "Unknown artist"));
+  d.click_id("list-more");
+  assert!(menu_labels(&d).contains(&"Save playlist".to_string()));
+  d.advance(SETTLE);
+  d.snap_crop("page-menu", Rectangle::with_size(SIZE));
+  d.escape();
+
+  d.click_id("album-save");
+  assert_eq!(toasts(&d.take_effects()), ["Playlist saved"]);
+  assert_eq!(d.app.data.playlists.len(), 3);
+  assert_eq!(d.app.screen, Screen::PlaylistDetail);
+  both(&mut d, "saved");
+
+  // In French, and a list that does not load.
+  d.app.i18n = I18n::load("fr", Path::new("absent")).into();
+  let link = "https://pouskit.github.io/riff-rs/playlist/#1.Um9hZA.dQw4w9WgXcQ";
+  d.send(Message::Ui(UiMessage::SearchInput(link.to_string())));
+  let run = d.app.ui.album.run;
+  d.send(Message::Ui(UiMessage::Reply(
+    ReplyTag::SharedTracks { run },
+    Err("offline".to_string()),
+  )));
+  both(&mut d, "failed-fr");
 }
 
 /// The reply `/api/ytm/search` gives for a recorded response of YouTube Music.

@@ -35,6 +35,7 @@ pub mod settings;
 pub mod settings_system;
 pub mod share_card;
 pub mod sidebar;
+pub mod starter;
 pub mod theme_editor;
 pub mod window_frame;
 

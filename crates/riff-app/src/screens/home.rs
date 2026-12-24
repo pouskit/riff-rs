@@ -125,9 +125,13 @@ pub(super) fn blend(color: Color, below: Color, alpha: f32) -> Color {
   )
 }
 
-/// First distinct covers of a mix, completed with duplicates: `getMix4Covers`.
 fn mix_grid_covers(mix: &DailyMix) -> Vec<String> {
-  let thumbs = || mix.tracks.iter().filter_map(Track::thumb_url);
+  grid_covers(&mix.tracks)
+}
+
+/// First distinct covers of these tracks, completed with duplicates: `getMix4Covers`.
+pub(crate) fn grid_covers(tracks: &[Track]) -> Vec<String> {
+  let thumbs = || tracks.iter().filter_map(Track::thumb_url);
   let mut seen = HashSet::new();
   let mut covers: Vec<String> = thumbs()
     .filter(|url| seen.insert(url.clone()))
@@ -176,6 +180,11 @@ pub fn song_cover_urls(app: &App, out: &mut Vec<String>) {
 /// Pochettes de l'accueil.
 pub fn cover_urls(app: &App, out: &mut Vec<String>) {
   let home = &app.ui.home;
+  if app.starter_card_shown() {
+    let found = home.starter.results.iter().map(|hit| &hit.avatar);
+    let picked = app.starter_picked().iter().map(|artist| &artist.avatar);
+    out.extend(found.chain(picked).flatten().cloned());
+  }
   let daily = app.home_section_shown(DAILY_MIXES);
   if let Some(mixes) = app.data.daily_mixes.as_ref().filter(|_| daily) {
     for mix in &mixes.mixes {
@@ -231,6 +240,9 @@ pub fn view(app: &App) -> Element<'_, Message> {
       bottom: metrics::HOME_BOTTOM,
       left: metrics::HOME_SIDE,
     });
+  if let Some(card) = super::starter::card(app) {
+    page = page.push(container(card).padding(Padding::ZERO.bottom(metrics::PROMO_MARGIN)));
+  }
   if let Some(promo) = spotify_promo(app) {
     page = page.push(container(promo).padding(Padding::ZERO.bottom(metrics::PROMO_MARGIN)));
   }
@@ -993,6 +1005,7 @@ pub fn for_you_spinner_shown(app: &App) -> bool {
     && !app.ui.home.offline
     && app.song_tracks().is_empty()
     && app.home_section_shown(FOR_YOU)
+    && !app.starter_card_shown()
 }
 
 /// The spinner of the trending row is on screen (`renderTrending`, `app.js:25172`).
@@ -1004,7 +1017,8 @@ pub fn trending_spinner_shown(app: &App) -> bool {
 }
 
 fn for_you_section<'a>(app: &'a App, roles: Roles) -> Option<Element<'a, Message>> {
-  if app.ui.home.offline {
+  // The card of a new listener stands for the empty section.
+  if app.ui.home.offline || app.starter_card_shown() {
     return None;
   }
   let songs = shown_songs(app);
@@ -1559,10 +1573,17 @@ fn reason_header<'a>(app: &App, roles: Roles, artist: Option<&str>) -> Element<'
   let Some(artist) = artist else {
     return space().width(SONG_COLUMN).height(height).into();
   };
-  let whole = app
-    .i18n
-    .t("Because you listened to {artist}")
-    .replace("{artist}", artist);
+  let picked = app
+    .data
+    .starter_artists
+    .iter()
+    .any(|starter| starter.name == artist);
+  let reason = if picked {
+    "Because you like {artist}"
+  } else {
+    "Because you listened to {artist}"
+  };
+  let whole = app.i18n.t(reason).replace("{artist}", artist);
   // Aligned with the covers under it.
   let side = (SONG_HEIGHT - SONG_COVER) / 2.0;
   let shown = ellipsize(
@@ -1852,6 +1873,19 @@ pub(super) fn primary_pill_style(roles: Roles) -> impl Fn(&Theme, button::Status
   }
 }
 
+/// Fill of the cards above the sections. Immersive: translucent like the "Jump back in" tiles, not an opaque block on
+/// the backdrop.
+pub(super) fn card_background(app: &App, roles: Roles) -> Color {
+  if app.immersive_active() {
+    Color {
+      a: app.immersive_panel_alpha(),
+      ..roles.high
+    }
+  } else {
+    roles.container
+  }
+}
+
 /// Import promo (`initSpotifyPromo`): hidden once closed or as soon as a playlist exists.
 #[must_use]
 pub fn spotify_promo(app: &App) -> Option<Element<'_, Message>> {
@@ -1951,15 +1985,7 @@ fn promo_card<'a>(app: &'a App, roles: Roles, stacked: bool) -> Element<'a, Mess
       .align_y(Vertical::Center)
       .into()
   };
-  // Immersive: translucent like the "Jump back in" tiles, not an opaque block on the backdrop.
-  let background = if app.immersive_active() {
-    Color {
-      a: app.immersive_panel_alpha(),
-      ..roles.high
-    }
-  } else {
-    roles.container
-  };
+  let background = card_background(app, roles);
   container(content)
     .padding(Padding::from([
       metrics::PROMO_PADDING_Y,

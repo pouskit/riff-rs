@@ -1,7 +1,9 @@
 //! Links typed or pasted in the search field, read without any request.
 
 use crate::manage::ImportKind;
+use crate::playlist_link;
 use riff_core::services::link_album::LinkedAlbum;
+use riff_core::services::shared_list::SharedList;
 use riff_core::services::ytm_items::{is_artist_id, is_collection_id};
 use riff_core::services::ytm_radio::is_video_id;
 use url::Url;
@@ -31,6 +33,8 @@ pub enum Link {
   },
   /// A list only its account can read.
   Private,
+  /// A playlist carried by its link, from [`playlist_link`].
+  Shared(Box<SharedList>),
 }
 
 #[must_use]
@@ -39,6 +43,9 @@ pub fn parse(text: &str) -> Option<Link> {
     return None;
   }
   let text = text.trim();
+  if let Some(list) = playlist_link::from_link(text) {
+    return Some(Link::Shared(Box::new(list)));
+  }
   if text.contains(char::is_whitespace) {
     return None;
   }
@@ -490,6 +497,22 @@ mod tests {
         title: "my great song".to_string(),
       })
     );
+  }
+
+  #[test]
+  fn a_shared_playlist_is_read_in_both_forms() {
+    let list = SharedList::new("Road", vec![ID.to_string()]).expect("list");
+    for text in [
+      format!("riff://playlist/1.Um9hZA.{ID}"),
+      format!(" https://pouskit.github.io/riff-rs/playlist/#1.Um9hZA.{ID} "),
+    ] {
+      assert_eq!(
+        parse(&text),
+        Some(Link::Shared(Box::new(list.clone()))),
+        "{text}"
+      );
+    }
+    assert_eq!(parse("riff://playlist/1.Um9hZA.short"), None);
   }
 
   #[test]

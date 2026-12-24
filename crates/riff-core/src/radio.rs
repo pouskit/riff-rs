@@ -5,8 +5,8 @@ use crate::discovery::{
   artist_parts, base_track_key, find_song_on_ytm, is_candidate_avoided, normalize_artist_name,
 };
 use crate::reply::{CoreResult, Params, json_response};
-use crate::services::ytm_items::is_radio_id;
-use crate::services::ytm_pages::artist_radio;
+use crate::services::ytm_items::{is_artist_id, is_radio_id};
+use crate::services::ytm_pages::{artist_by_id, artist_radio};
 use crate::services::ytm_radio::{
   is_continuation_token, is_video_id, next_continuation_body, next_initial_body, next_list_body,
   parse_ytm_radio, ytm_next_request,
@@ -34,6 +34,8 @@ struct Request {
   video_id: Option<String>,
   /// `RDEM…` list of the radio of an artist.
   list_id: Option<String>,
+  /// Artist chosen by the listener: their radio and nothing else.
+  artist_id: Option<String>,
   artist: String,
   title: String,
   duration: i64,
@@ -74,6 +76,7 @@ impl Request {
     Self {
       video_id: Some(text("videoId")).filter(|id| is_video_id(id)),
       list_id: Some(text("playlistId")).filter(|id| is_radio_id(id)),
+      artist_id: Some(text("artistId")).filter(|id| is_artist_id(id)),
       artist: text("artist"),
       title: text("title"),
       duration: number("duration").map_or(0, |d| i64::try_from(d).unwrap_or(0)),
@@ -310,6 +313,25 @@ async fn first_new_tracks(
   }
 }
 
+/// One page and one radio: the radio list of the artist or, without one, the radio of the first song of their page.
+async fn chosen_artist_radio(
+  core: &Core,
+  filter: &Filter<'_>,
+  artist_id: &str,
+  known_pages: usize,
+) -> Option<Page> {
+  let artist = artist_by_id(core, artist_id).await?;
+  if let Some(list) = artist["radioId"].as_str().filter(|id| is_radio_id(id)) {
+    let page = initial_page(core, list, &next_list_body(list)).await?;
+    return first_new_tracks(core, filter, None, page, known_pages).await;
+  }
+  let first = artist["tracks"][0]["id"]
+    .as_str()
+    .filter(|id| is_video_id(id))?;
+  let page = initial_page(core, first, &next_initial_body(first)).await?;
+  first_new_tracks(core, filter, Some(first), page, known_pages).await
+}
+
 /// The first page with a new track, in this order: continuation, radio of an artist list, radio of the song,
 /// radio of its artist.
 async fn radio_search(
@@ -329,6 +351,10 @@ async fn radio_search(
 
   // One request per background radio: a page of known tracks is not followed.
   let known_pages = if req.youtube_only { 0 } else { MAX_KNOWN_PAGES };
+
+  if let Some(id) = &req.artist_id {
+    return chosen_artist_radio(core, filter, id, known_pages).await;
+  }
 
   // The radio of an artist has its own list; if it gives nothing, the radio of the song.
   if let Some(list) = &req.list_id
