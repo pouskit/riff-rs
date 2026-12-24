@@ -9,6 +9,7 @@ use crate::app::{App, Effect, Message};
 use crate::i18n::I18n;
 use crate::library::{self, YtmSnapshot};
 use crate::manage::{ManageMessage, Progress};
+use crate::prefs::SONG_MIXES;
 use crate::song_mixes::SONG_MIX_MIN;
 use crate::user_data::{SongMixes, Track, YtmSyncState};
 use crate::widgets::dialog::Dialog;
@@ -425,7 +426,8 @@ impl App {
   /// "Song mixes" of the account, on refresh only. False: the local row is built as usual.
   pub(crate) fn ytm_song_mixes(&mut self) -> Option<Effect> {
     let home = &self.ui.home;
-    if !self.settings.home_wave || home.songs_busy || home.offline || !self.ytm_ready() {
+    if !self.home_section_shown(SONG_MIXES) || home.songs_busy || home.offline || !self.ytm_ready()
+    {
       return None;
     }
     self.ui.home.songs_busy = true;

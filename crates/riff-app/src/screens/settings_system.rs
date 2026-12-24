@@ -1824,9 +1824,6 @@ fn hint_padding() -> Padding {
   ])
 }
 
-/// Discord rows of the Integrations tab (`index.html:2043-2087`); the others stay common. The settings
-/// of the activity take over the "Show artist in Discord status" row, which they replace, without its description:
-/// `.setting-item` margins without `.setting-hint`.
 /// A row whose `Show` button unfolds `body` under its name.
 fn unfold_row<'a>(
   app: &'a App,
@@ -1899,6 +1896,9 @@ fn import_services<'a>(app: &'a App, p: Palette) -> Element<'a, Message> {
   list.into()
 }
 
+/// Discord rows of the Integrations tab (`index.html:2043-2087`) and `Import`; the others stay common. The settings
+/// of the activity take over the "Show artist in Discord status" row, which they replace, without its description:
+/// `.setting-item` margins without `.setting-hint`.
 fn integrations_row<'a>(
   app: &'a App,
   p: Palette,

@@ -162,6 +162,8 @@ pub struct NativeSettings {
   /// Interface font, applied at the next launch (`theme::fonts::apply`). Not a Riff setting: no `riff_*` key.
   pub ui_font: UiFont,
   pub home_wave: bool,
+  /// Sections of recommendations hidden one by one, `home_wave` on. Not a Riff setting: no `riff_*` key.
+  pub home_hidden: Vec<String>,
   pub home_recent: bool,
   pub home_artists: bool,
   pub nickname: String,
@@ -249,6 +251,7 @@ impl Default for NativeSettings {
       home_order: DEFAULT_HOME_ORDER.iter().map(ToString::to_string).collect(),
       ui_font: UiFont::default(),
       home_wave: true,
+      home_hidden: Vec::new(),
       home_recent: true,
       home_artists: true,
       nickname: DEFAULT_NICKNAME.to_string(),
@@ -339,6 +342,7 @@ impl NativeSettings {
       home_order: home_order_from(storage.text("riff_home_order")),
       ui_font: defaults.ui_font,
       home_wave: storage.text("riff_adv_my_wave") != Some("false"),
+      home_hidden: Vec::new(),
       home_recent: storage.text("riff_adv_jump_back") != Some("false"),
       home_artists: storage.text("riff_adv_fav_artists") != Some("false"),
       nickname: storage

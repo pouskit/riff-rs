@@ -5,7 +5,7 @@ This document describes what Riff stores on your machine and what leaves it. The
 ## Principles
 - **Zero telemetry.** No usage statistics, no crash reports, and no installation IDs are sent. Common telemetry crates are banned in `deny.toml`, and a test (`no_telemetry`) fails if the banlist is weakened or if any of them appears in `Cargo.lock`.
 - **No startup connection to a Riff server**: there isn't one. Network requests originate from your actions (search, playback, import, lyrics) and the settings you enable.
-- A few requests are sent without a click: the `yt-dlp` update check (see "Tools and updates"), loading brand icons, the home recommendations, the "Trending" chart, the "Song mixes" and "Daily Mix" radios (table below, off with Settings, Appearance, the home sections "For you", "Song mixes" and "Trending now"), the pictures of the artists you follow, and, only if you enable "Release notifications", the release check of the artists you follow.
+- A few requests are sent without a click: the `yt-dlp` update check (see "Tools and updates"), loading brand icons, the home recommendations, the "Trending" chart, the "Song mixes" and "Daily Mix" radios (table below, each off with its home section in Settings, Appearance: "For you", "Trending now", "Song mixes"; "Daily Mix" goes with "For you"), the pictures of the artists you follow, and, only if you enable "Release notifications", the release check of the artists you follow.
 
 ## What is sent, to whom, and when
 | Action | Data sent | Recipient |

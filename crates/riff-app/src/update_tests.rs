@@ -6480,11 +6480,27 @@ fn recommendations_off_ask_nothing_until_they_are_turned_on() {
   app.settings.home_wave = false;
   let effects = app.start_home();
   assert!(!asks(&effects, "/api/vibe") && !asks(&effects, "/api/trending"));
-  let effects = app.update(Message::Settings(SettingsMessage::SetBool(
-    BoolKey::HomeWave,
-    true,
-  )));
-  assert!(asks(&effects, "/api/vibe") && asks(&effects, "/api/trending"));
+  let mut show = |id: &str| {
+    app.update(Message::Settings(SettingsMessage::HomeSection(
+      id.to_string(),
+      true,
+    )))
+  };
+  let effects = show("sp-made-sec");
+  assert!(asks(&effects, "/api/vibe") && !asks(&effects, "/api/trending"));
+  assert!(asks(&show("sp-trend-sec"), "/api/trending"));
+}
+
+#[test]
+fn the_discovery_mode_stops_with_its_button() {
+  let mut app = song_library();
+  app.data.discovery = true;
+  let sends = |app: &mut App| format!("{:?}", app.load_home(true)).contains("discovery");
+  assert!(sends(&mut app));
+  app.settings.home_hidden = vec!["sp-made-sec".to_string()];
+  assert!(!sends(&mut app));
+  app.settings.home_hidden.clear();
+  assert!(sends(&mut app), "back with the section");
 }
 
 fn failed(app: &mut App, crossfade: Option<u32>, error: ResolveError) -> Vec<Effect> {

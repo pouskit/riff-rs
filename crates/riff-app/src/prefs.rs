@@ -14,6 +14,12 @@ const TONE_RANGE: (i32, i32) = (0, 100);
 const CROSSFADE_RANGE: (i32, i32) = (0, 12);
 /// Scale for which the native UI sizes were written: Riff default.
 const REFERENCE_SCALE: f32 = 105.0;
+/// Home section with the wave, the daily mixes and the button of the discovery mode.
+pub(crate) const FOR_YOU: &str = "sp-made-sec";
+pub(crate) const SONG_MIXES: &str = "sp-songs-sec";
+pub(crate) const TRENDING: &str = "sp-trend-sec";
+/// Sections of recommendations, the only ones that ask for something.
+const WAVE_SECTIONS: [&str; 3] = [FOR_YOU, SONG_MIXES, TRENDING];
 
 /// Categories of the settings page, in navigation order. Each setting lives in the category of the feature it controls.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -94,9 +100,6 @@ pub enum BoolKey {
   ShowExplicit,
   PerfMode,
   ReduceMotion,
-  HomeWave,
-  HomeRecent,
-  HomeArtists,
   Autoplay,
   Discovery,
   Normalize,
@@ -777,6 +780,8 @@ pub enum SettingsMessage {
   OpenCategory(Category),
   Search(String),
   SetBool(BoolKey, bool),
+  /// Switch of a home section, by its id.
+  HomeSection(String, bool),
   /// Slider move: applied without writing.
   SetInt(IntKey, i32),
   /// Slider release: write.
@@ -847,9 +852,6 @@ impl App {
       BoolKey::ShowExplicit => settings.show_explicit,
       BoolKey::PerfMode => settings.perf_mode,
       BoolKey::ReduceMotion => crate::motion::reduced(),
-      BoolKey::HomeWave => settings.home_wave,
-      BoolKey::HomeRecent => settings.home_recent,
-      BoolKey::HomeArtists => settings.home_artists,
       BoolKey::Autoplay => self.data.autoplay,
       BoolKey::Discovery => self.data.discovery,
       BoolKey::Normalize => self.data.normalize,
@@ -947,16 +949,6 @@ impl App {
         settings.reduce_motion = Some(value);
         crate::motion::set_reduced(value);
       }
-      BoolKey::HomeWave => {
-        settings.home_wave = value;
-        let mut effects = self.save_settings();
-        if self.ui.home.started {
-          effects.extend(self.home_loads());
-        }
-        return effects;
-      }
-      BoolKey::HomeRecent => settings.home_recent = value,
-      BoolKey::HomeArtists => settings.home_artists = value,
       BoolKey::Autoplay => {
         self.data.autoplay = value;
         return vec![self.data_changed()];
@@ -964,7 +956,7 @@ impl App {
       BoolKey::Discovery => {
         self.data.discovery = value;
         let mut effects = vec![self.data_changed()];
-        if self.settings.home_wave {
+        if self.home_section_shown(FOR_YOU) {
           effects.extend(self.load_home(true));
         }
         return effects;
@@ -1131,6 +1123,7 @@ impl App {
         self.show_settings_category(category.key());
         self.ui.prefs.query.clear();
         let mut effects = self.save_settings();
+        effects.push(Effect::SettingsTop);
         if category == Category::Appearance {
           effects.push(Effect::ListSettingsThemes);
         }
@@ -1147,9 +1140,10 @@ impl App {
       }
       SettingsMessage::Search(query) => {
         self.ui.prefs.query = query;
-        Vec::new()
+        vec![Effect::SettingsTop]
       }
       SettingsMessage::SetBool(key, value) => self.set_bool(key, value),
+      SettingsMessage::HomeSection(id, shown) => self.show_home_section(&id, shown),
       SettingsMessage::SetInt(key, value) => self.set_int(key, value),
       SettingsMessage::CommitInt => {
         let mut effects = self.save_settings();
@@ -1311,14 +1305,51 @@ impl App {
       .home_order
       .iter()
       .map(String::as_str)
-      .filter(|id| self.bool_pref(home_section_key(id)))
+      .filter(|id| self.home_section_shown(id))
       .collect()
   }
 
-  /// `generateDailyMixes`: no mix without `My Wave`.
+  /// `riff_adv_my_wave` off hides the three sections of recommendations at once.
   #[must_use]
-  pub fn wants_daily_mixes(&self) -> bool {
-    self.settings.home_wave
+  pub fn home_section_shown(&self, id: &str) -> bool {
+    let settings = &self.settings;
+    match id {
+      "sp-quick-sec" => settings.home_recent,
+      "sp-artists-sec" => settings.home_artists,
+      _ => settings.home_wave && !settings.home_hidden.iter().any(|hidden| hidden == id),
+    }
+  }
+
+  /// A hidden section of recommendations asks for nothing; the last one hidden turns `home_wave` off.
+  fn show_home_section(&mut self, id: &str, shown: bool) -> Vec<Effect> {
+    match id {
+      "sp-quick-sec" => self.settings.home_recent = shown,
+      "sp-artists-sec" => self.settings.home_artists = shown,
+      _ => {
+        let hidden: Vec<String> = WAVE_SECTIONS
+          .into_iter()
+          .filter(|section| {
+            if *section == id {
+              !shown
+            } else {
+              !self.home_section_shown(section)
+            }
+          })
+          .map(str::to_string)
+          .collect();
+        self.settings.home_wave = hidden.len() < WAVE_SECTIONS.len();
+        self.settings.home_hidden = if self.settings.home_wave {
+          hidden
+        } else {
+          Vec::new()
+        };
+      }
+    }
+    let mut effects = self.save_settings();
+    if self.ui.home.started {
+      effects.extend(self.home_loads());
+    }
+    effects
   }
 }
 
@@ -1331,16 +1362,6 @@ pub fn sidebar_entry_label(id: &str) -> &'static str {
     "local" => "My files",
     "history" => "History",
     _ => "Home",
-  }
-}
-
-/// The switch of a home section: the three sections of recommendations share `My Wave`.
-#[must_use]
-pub fn home_section_key(id: &str) -> BoolKey {
-  match id {
-    "sp-quick-sec" => BoolKey::HomeRecent,
-    "sp-artists-sec" => BoolKey::HomeArtists,
-    _ => BoolKey::HomeWave,
   }
 }
 
@@ -1401,7 +1422,7 @@ mod tests {
       .any(|effect| matches!(effect, Effect::SaveSettings(_)))
   }
 
-  const ALL_BOOLS: [BoolKey; 16] = [
+  const ALL_BOOLS: [BoolKey; 13] = [
     BoolKey::TrayOnClose,
     BoolKey::MediaSession,
     BoolKey::DiscordRpc,
@@ -1412,9 +1433,6 @@ mod tests {
     BoolKey::ShowExplicit,
     BoolKey::PerfMode,
     BoolKey::ReduceMotion,
-    BoolKey::HomeWave,
-    BoolKey::HomeRecent,
-    BoolKey::HomeArtists,
     BoolKey::Autoplay,
     BoolKey::Discovery,
     BoolKey::Normalize,
@@ -1730,17 +1748,71 @@ mod tests {
   }
 
   #[test]
-  fn each_home_section_has_the_switch_of_its_setting() {
+  fn each_home_section_has_its_own_switch() {
     let mut app = app();
     for id in DEFAULT_HOME_ORDER {
-      let key = home_section_key(id);
-      send(&mut app, SettingsMessage::SetBool(key, false));
-      assert!(!app.home_sections().contains(&id), "{id}");
-      send(&mut app, SettingsMessage::SetBool(key, true));
-      assert!(app.home_sections().contains(&id), "{id}");
+      assert!(saved(&show(&mut app, id, false)));
+      let left: Vec<&str> = DEFAULT_HOME_ORDER
+        .into_iter()
+        .filter(|other| *other != id)
+        .collect();
+      assert_eq!(app.home_sections(), left, "{id}");
+      show(&mut app, id, true);
+      assert_eq!(app.home_sections(), DEFAULT_HOME_ORDER, "{id}");
     }
-    assert_eq!(home_section_key("sp-quick-sec"), BoolKey::HomeRecent);
-    assert_eq!(home_section_key("sp-artists-sec"), BoolKey::HomeArtists);
+  }
+
+  #[test]
+  fn my_wave_goes_off_with_its_last_section_and_comes_back_with_one() {
+    let mut app = app();
+    show(&mut app, FOR_YOU, false);
+    show(&mut app, TRENDING, false);
+    assert!(app.settings.home_wave);
+    assert_eq!(app.settings.home_hidden, [FOR_YOU, TRENDING]);
+    show(&mut app, SONG_MIXES, false);
+    assert!(!app.settings.home_wave && app.settings.home_hidden.is_empty());
+    // A profile with `My Wave` off, from Riff or from an older version, starts here.
+    show(&mut app, TRENDING, true);
+    assert!(app.settings.home_wave);
+    assert_eq!(
+      app.home_sections(),
+      ["sp-quick-sec", TRENDING, "sp-artists-sec"]
+    );
+  }
+
+  #[test]
+  fn a_hidden_section_asks_for_nothing() {
+    let asked = |hidden: &str| {
+      let mut app = app();
+      app.data.favorites = (0..12)
+        .map(|n| crate::user_data::Track {
+          id: Some(format!("abcdefghi{n:02}")),
+          title: Some(format!("t{n}")),
+          artist: Some(format!("a{n}")),
+          ..crate::user_data::Track::default()
+        })
+        .collect();
+      show(&mut app, hidden, false);
+      let effects = format!("{:?}", app.start_home());
+      (
+        effects.contains("/api/vibe"),
+        effects.contains("/api/trending"),
+        app.ui.home.songs_busy,
+      )
+    };
+    assert_eq!(asked("sp-quick-sec"), (true, true, true));
+    assert_eq!(asked(FOR_YOU), (false, true, true));
+    assert_eq!(asked(TRENDING), (true, false, true));
+    assert_eq!(asked(SONG_MIXES), (true, true, false));
+  }
+
+  #[test]
+  fn another_page_and_a_search_start_at_the_top() {
+    let mut app = app();
+    let opened = send(&mut app, SettingsMessage::OpenCategory(Category::Playback));
+    assert!(opened.contains(&Effect::SettingsTop));
+    let searched = send(&mut app, SettingsMessage::Search("cross".to_string()));
+    assert_eq!(searched, [Effect::SettingsTop]);
   }
 
   #[test]
@@ -1938,6 +2010,10 @@ mod tests {
       assert!(saved(&effects));
       assert_eq!(app.text_pref(TextKey::DiscordStatus), *key);
     }
+  }
+
+  fn show(app: &mut App, id: &str, shown: bool) -> Vec<Effect> {
+    send(app, SettingsMessage::HomeSection(id.to_string(), shown))
   }
 
   /// Labels of a category, in page order.
@@ -2189,26 +2265,12 @@ mod tests {
   fn a_section_can_be_turned_off() {
     let mut app = app();
     assert_eq!(app.home_sections().len(), 5);
-    send(
-      &mut app,
-      SettingsMessage::SetBool(BoolKey::HomeRecent, false),
-    );
-    assert!(!app.home_sections().contains(&"sp-quick-sec"));
-    send(
-      &mut app,
-      SettingsMessage::SetBool(BoolKey::HomeArtists, false),
-    );
-    assert!(!app.home_sections().contains(&"sp-artists-sec"));
-    send(&mut app, SettingsMessage::SetBool(BoolKey::HomeWave, false));
-    assert!(!app.home_sections().contains(&"sp-made-sec"));
-  }
-
-  #[test]
-  fn daily_mixes_need_my_wave() {
-    let mut app = app();
-    assert!(app.wants_daily_mixes());
-    send(&mut app, SettingsMessage::SetBool(BoolKey::HomeWave, false));
-    assert!(!app.wants_daily_mixes());
+    show(&mut app, "sp-quick-sec", false);
+    assert!(!app.settings.home_recent);
+    show(&mut app, "sp-artists-sec", false);
+    assert!(!app.settings.home_artists);
+    app.settings.home_wave = false;
+    assert!(app.home_sections().is_empty());
   }
 
   #[test]

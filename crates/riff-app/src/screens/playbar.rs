@@ -261,8 +261,7 @@ fn skip_style(roles: Roles, mix: HoverMix) -> impl Fn(&Theme, button::Status) ->
   }
 }
 
-/// `.btn-play-pause`: `primary` (92 % on hover, mixed with white), or transparent with
-/// `play-btn-nobg` (`styles.css:3040-3090`, `11801-11815`).
+/// `.btn-play-pause`: `primary` (92 % on hover, mixed with white) (`styles.css:3040-3090`).
 fn play_style(roles: Roles, radius: f32) -> impl Fn(&Theme, button::Status) -> button::Style {
   move |theme, status| {
     let hovered = matches!(status, button::Status::Hovered | button::Status::Pressed);

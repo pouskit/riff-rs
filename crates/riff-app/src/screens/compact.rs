@@ -274,10 +274,9 @@ fn play<'a>(app: &App, glyph: &'a str, roles: Roles, size: f32) -> Element<'a, M
       } else {
         roles.primary
       };
-      let (background, label) = (Some(fill), roles.on_primary);
       button::Style {
-        background: background.map(Background::Color),
-        text_color: label,
+        background: Some(Background::Color(fill)),
+        text_color: roles.on_primary,
         border: border::rounded(radius),
         ..button::Style::default()
       }

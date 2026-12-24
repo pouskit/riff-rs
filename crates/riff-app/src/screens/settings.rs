@@ -32,6 +32,8 @@ use iced::{Background, Border, Color, Element, Fill, Padding, Theme, border};
 use material_colors::color::Rgb;
 
 const CONTROL_WIDTH: f32 = 260.0;
+/// The page that scrolls.
+pub const PANE_ID: &str = "settings-pane";
 const SEARCH_ID: &str = "settings-search";
 const ACCENT_ID: &str = "settings-accent";
 pub(super) const NICKNAME_ID: &str = "settings-nickname";
@@ -322,13 +324,14 @@ fn ticks<'a>(
   .into()
 }
 
-/// `.setting-hints` of the sliders in `index.html`: row label, `value` attribute (the default value) and the three texts.
+/// `.setting-hints` of the sliders in `index.html`: row label, value under the middle text (the default one, but 6 for
+/// `Crossfade`, whose default is `Off`) and the three texts.
 const SLIDER_HINTS: &[(&str, i32, [&str; 3])] = &[
   ("UI scale", 105, ["Compact", "Default", "Large"]),
   ("Intensity", 0, ["Gray", "Soft", "Vivid"]),
   ("Brightness", 20, ["Dark", "Default", "Bright"]),
   ("Background blur", 0, ["0px", "20px", "40px"]),
-  ("Crossfade", 0, ["Off", "6s", "12s"]),
+  ("Crossfade", 6, ["Off", "6s", "12s"]),
 ];
 
 fn slider_hints(label: &str) -> Option<(i32, [&'static str; 3])> {
@@ -739,7 +742,6 @@ fn big_pill<'a>(
   primary: bool,
   message: Option<Message>,
 ) -> Element<'a, Message> {
-  let filled = primary;
   let padding = if primary {
     metrics::BUTTON_PRIMARY_PADDING_X
   } else {
@@ -760,7 +762,7 @@ fn big_pill<'a>(
   .on_press_maybe(message.clone())
   .style(move |theme, status| {
     let hovered = matches!(status, button::Status::Hovered | button::Status::Pressed);
-    let (background, color) = if filled {
+    let (background, color) = if primary {
       (p.roles.primary, p.roles.on_primary)
     } else if hovered {
       (p.roles.highest, p.roles.on_surface)
@@ -1960,6 +1962,7 @@ fn pane(app: &App, p: Palette, current: Category) -> Element<'_, Message> {
         .left(metrics::PANE_PADDING_LEFT),
     ),
   )
+  .id(PANE_ID)
   .direction(Direction::Vertical(Scrollbar::hidden()))
   .width(Fill)
   .height(Fill)
@@ -2153,13 +2156,9 @@ fn replica_row<'a>(
   };
   // Home sections are shown or hidden from their row.
   let shown = (list == OrderList::Home).then(|| {
-    let key = prefs::home_section_key(id);
-    let on = app.bool_pref(key);
-    named_key(
-      "home-section",
-      &id,
-      switch(p, on, send(SettingsMessage::SetBool(key, !on))),
-    )
+    let on = app.home_section_shown(id);
+    let toggle = SettingsMessage::HomeSection(id.to_string(), !on);
+    named_key("home-section", &id, switch(p, on, send(toggle)))
   });
   let line = container(
     row![
@@ -2321,7 +2320,11 @@ mod tests {
       slider_hints("UI scale"),
       Some((105, ["Compact", "Default", "Large"]))
     );
-    assert!(slider_hints("Crossfade").is_some());
+    let (middle, texts) = slider_hints("Crossfade").expect("three texts");
+    assert_eq!(
+      tick_labels(IntKey::Crossfade.range(), middle, texts),
+      [(0, "Off"), (6, "6s"), (12, "12s")]
+    );
     assert_eq!(int_step(IntKey::UiScale), 5);
     assert_eq!(int_step(IntKey::Crossfade), 1);
   }

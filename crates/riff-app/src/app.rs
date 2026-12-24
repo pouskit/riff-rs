@@ -422,6 +422,8 @@ pub enum Effect {
   NextUpTop,
   /// The search results scroll back to the top.
   SearchTop,
+  /// Another settings page, or other rows: back to the top.
+  SettingsTop,
   OpenMini(MiniWindow),
   CloseMini,
   MiniLevel(bool),
@@ -3817,6 +3819,13 @@ fn run(effect: Effect, backend: &Arc<Backend>) -> Task<Message> {
     ),
     Effect::SearchTop => iced::widget::operation::scroll_to(
       ListId::Search.scroll_id(),
+      scrollable::AbsoluteOffset {
+        x: None,
+        y: Some(0.0),
+      },
+    ),
+    Effect::SettingsTop => iced::widget::operation::scroll_to(
+      crate::screens::settings::PANE_ID,
       scrollable::AbsoluteOffset {
         x: None,
         y: Some(0.0),

@@ -139,9 +139,9 @@ fn settings_merged_rows() {
     "home".to_string(),
   )));
   d.advance(SETTLE);
-  assert!(d.app.settings.home_wave);
   d.click_id("home-section-sp-songs-sec");
-  assert!(!d.app.settings.home_wave);
+  assert!(d.app.settings.home_wave);
+  assert_eq!(d.app.settings.home_hidden, ["sp-songs-sec"]);
   d.click_id("home-section-sp-quick-sec");
   assert!(!d.app.settings.home_recent && d.app.settings.home_artists);
   d.leave();
@@ -181,9 +181,6 @@ fn capture_page(d: &mut Driver, category: Category, size: Size, lang: &str) {
   d.advance(SETTLE);
   // The margin under the close button: a slider under the pointer would take the wheel.
   let over = Point::new(d.bounds("settings-close").center_x(), size.height * 0.5);
-  // The pane keeps the offset of the page left before.
-  d.wheel(over, 1000.0);
-  d.advance(SETTLE);
   let mut previous = None;
   for part in 1..=8 {
     d.leave();

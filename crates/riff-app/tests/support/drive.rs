@@ -594,6 +594,7 @@ impl Driver {
     match effect {
       Effect::LyricsScroll(y) => self.scroll_y(SCROLL_ID, *y),
       Effect::NextUpTop => self.scroll_y(ListId::Queue.scroll_id(), 0.0),
+      Effect::SettingsTop => self.scroll_y(riff_app::screens::settings::PANE_ID, 0.0),
       Effect::FocusNext { in_overlay: false } => self.operate(focus::cycle_next()),
       Effect::FocusPrevious { in_overlay: false } => self.operate(focus::cycle_previous()),
       Effect::RestoreFocus(Some(ordinal)) => self.operate(focus::focus_nth(*ordinal)),
