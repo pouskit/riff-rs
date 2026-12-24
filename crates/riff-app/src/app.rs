@@ -89,6 +89,8 @@ pub const MAX_BACK_STACK: usize = 50;
 /// Width assumed for the "My files" album strip when asking for covers (a 4K screen), until the view has
 /// reported its real width: asking for a few more covers costs less than missing visible ones.
 const STRIP_WANTED_WIDTH: f32 = 3840.0;
+/// Followed folders are read once the window has drawn.
+const FOLDER_READ_DELAY: Duration = Duration::from_secs(1);
 /// Release check: delay after launch, then period.
 const RELEASE_LAUNCH_DELAY: Duration = Duration::from_secs(30);
 const RELEASE_POLL: Duration = Duration::from_secs(6 * 3600);
@@ -385,8 +387,14 @@ pub enum Effect {
     name: String,
     content: String,
   },
-  ScanLocal(Vec<PathBuf>, bool),
+  ScanLocal(Vec<PathBuf>),
   ScanDropped(Vec<PathBuf>),
+  /// Reading of music folders, off the UI thread.
+  ScanFolders {
+    folders: Vec<PathBuf>,
+    known: HashMap<String, riff_core::local_media::Known>,
+    room: usize,
+  },
   RescanLocal(Vec<String>),
   UpdateYtDlp,
   SetTranslation(bool),
@@ -1840,17 +1848,17 @@ impl App {
           .for_each(|url| add(Some(url), images::SIZE_CARD));
       }
       Screen::Library => {
-        let albums = crate::screens::library::local_albums(&self.data.local_files);
+        let albums = &self.ui.local_albums;
         let (shown, _, _) = crate::screens::search::strip_window(
           albums.len(),
           self.ui.local_albums_scroll,
           self.ui.local_albums_width.unwrap_or(STRIP_WANTED_WIDTH),
         );
         albums
-          .into_iter()
+          .iter()
           .skip(shown.start)
           .take(shown.len())
-          .for_each(|(_, _, cover, _)| add(cover, images::SIZE_CARD));
+          .for_each(|(_, _, cover, _)| add(cover.clone(), images::SIZE_CARD));
       }
       Screen::Album => {
         add(self.ui.album.album.cover.clone(), images::SIZE_HERO);
@@ -2614,6 +2622,13 @@ impl Program {
           Message::Player(PlayerMessage::Resume)
         }));
       }
+    }
+    // Followed folders: never during a measurement.
+    if args.scene.is_none() && args.bench_scroll.is_none() && args.startup_probe.is_none() {
+      tasks.push(Task::future(async {
+        tokio::time::sleep(FOLDER_READ_DELAY).await;
+        Message::Ui(UiMessage::RefreshFolders(false))
+      }));
     }
     if app.release_check_wanted()
       && args.scene.is_none()
@@ -3926,6 +3941,19 @@ fn after_copy(copy: impl FnOnce() -> bool + Send + 'static) -> Task<Message> {
   })
 }
 
+/// Runs `work` on a detached thread: closing the application does not wait for a silent network drive, as tokio
+/// would for a blocking task. Gives the default value if the work could not be done.
+fn off_thread<T: Default + Send + 'static>(work: impl FnOnce() -> T + Send + 'static) -> Task<T> {
+  let (done, result) = tokio::sync::oneshot::channel();
+  let spawned = std::thread::Builder::new()
+    .name("riff-folders".to_string())
+    .spawn(move || done.send(work()).is_ok());
+  if let Err(err) = spawned {
+    tracing::warn!(error = %err, "reading folders");
+  }
+  Task::future(async move { result.await.unwrap_or_default() })
+}
+
 fn run(effect: Effect, backend: &Arc<Backend>) -> Task<Message> {
   // The main window is always the oldest: the mini lyrics do not receive these actions.
   let latest = window::oldest();
@@ -4955,34 +4983,38 @@ fn run(effect: Effect, backend: &Arc<Backend>) -> Task<Message> {
         Message::Ui(UiMessage::PlaylistExported(result))
       })
     }),
-    Effect::ScanLocal(paths, folders) => Task::future(tokio::task::spawn_blocking(move || {
-      if folders {
-        riff_core::local_media::local_folders_metadata(paths)
-      } else {
-        riff_core::local_media::local_files_metadata(paths)
-      }
+    Effect::ScanLocal(paths) => Task::future(tokio::task::spawn_blocking(move || {
+      riff_core::local_media::local_files_metadata(paths)
     }))
     .map(|found| {
       Message::Ui(UiMessage::LocalFound(tracks_from(&Value::Array(
         found.unwrap_or_default(),
       ))))
     }),
-    Effect::ScanDropped(paths) => Task::future(tokio::task::spawn_blocking(move || {
+    Effect::ScanDropped(paths) => off_thread(move || {
       let (folders, files): (Vec<PathBuf>, Vec<PathBuf>) =
         paths.into_iter().partition(|path| path.is_dir());
       let files = files
         .into_iter()
         .filter(|path| riff_core::local_media::is_audio_file(path))
         .collect();
-      let mut found = riff_core::local_media::local_files_metadata(files);
-      found.extend(riff_core::local_media::local_folders_metadata(folders));
-      found
-    }))
-    .map(|found| {
-      Message::Ui(UiMessage::LocalFound(tracks_from(&Value::Array(
-        found.unwrap_or_default(),
-      ))))
-    }),
+      (folders, files)
+    })
+    .map(|(folders, files)| Message::Ui(UiMessage::DroppedSorted(folders, files))),
+    Effect::ScanFolders {
+      folders,
+      known,
+      room,
+    } => {
+      off_thread(move || riff_core::local_media::scan_folders(&folders, &known, room)).map(|scan| {
+        Message::Ui(UiMessage::FoldersRead {
+          added: tracks_from(&Value::Array(scan.added)),
+          changed: tracks_from(&Value::Array(scan.changed)),
+          missing: scan.missing,
+          truncated: scan.truncated,
+        })
+      })
+    }
     Effect::RescanLocal(paths) => Task::future(tokio::task::spawn_blocking(move || {
       riff_core::local_media::rescan_local_metadata(paths)
     }))

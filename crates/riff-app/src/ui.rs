@@ -966,6 +966,7 @@ pub enum UiMessage {
   PickFiles,
   PickFolder,
   LocalPicked(Vec<std::path::PathBuf>, bool),
+  /// Tracks of the files picked or dropped.
   LocalFound(Vec<Track>),
   LocalRescanned(Vec<Track>),
   ClearHistory,
@@ -1044,6 +1045,20 @@ pub enum UiMessage {
   PanelControlsDue(u64),
   FileDropped(std::path::PathBuf),
   DropFlush(u64),
+  /// What was dropped on the window: folders, then audio files.
+  DroppedSorted(Vec<std::path::PathBuf>, Vec<std::path::PathBuf>),
+  /// Reads the followed folders again. `true`: asked by "Refresh".
+  RefreshFolders(bool),
+  /// Menu of the followed folders.
+  FoldersMenu(iced::Point),
+  UnfollowFolder(String),
+  /// What a reading of folders found.
+  FoldersRead {
+    added: Vec<Track>,
+    changed: Vec<Track>,
+    missing: Vec<String>,
+    truncated: bool,
+  },
   FocusSaved(Option<usize>),
 }
 
@@ -1103,6 +1118,7 @@ pub struct Ui {
   /// Display order of sorted and filtered lists: indices into the data.
   pub favorites_order: Vec<usize>,
   pub local_order: Vec<usize>,
+  pub local_albums: Vec<crate::screens::library::LocalAlbum>,
   pub playlist_order: Vec<usize>,
   pub lists: HashMap<ListId, VirtualList>,
   /// Track row under the pointer (`.track-row:hover`).
@@ -1149,6 +1165,9 @@ pub struct Ui {
   pub saved_albums_view: Option<GridViewport>,
   /// Size of the "Albums" page as laid out, `None` until the page is shown.
   pub saved_albums_size: Option<iced::Size>,
+  pub folder_reading: crate::followed_folders::FolderReading,
+  /// Local files the last reading did not find: their rows are greyed. Never saved.
+  pub local_missing: std::collections::HashSet<String>,
   pub dropped: Vec<std::path::PathBuf>,
   pub drop_generation: u64,
   /// Ordinal of the widget that had focus before the overlay.

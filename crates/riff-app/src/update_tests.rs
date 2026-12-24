@@ -3590,10 +3590,10 @@ fn local_files_flow_from_the_picker_to_the_list() {
     ui(&mut app, UiMessage::PickFolder),
     vec![Effect::PickFolder]
   );
-  let picked = vec![PathBuf::from("D:/m")];
+  let picked = vec![PathBuf::from("D:/m/a.mp3")];
   assert_eq!(
-    ui(&mut app, UiMessage::LocalPicked(picked.clone(), true)),
-    vec![Effect::ScanLocal(picked, true)]
+    ui(&mut app, UiMessage::LocalPicked(picked.clone(), false)),
+    vec![Effect::ScanLocal(picked)]
   );
   let file = Track {
     path: Some("D:/m/a.mp3".into()),
@@ -3644,6 +3644,23 @@ fn opening_my_files_rescans_missing_metadata_once() {
       .iter()
       .any(|effect| matches!(effect, Effect::RescanLocal(_)))
   );
+}
+
+#[test]
+fn local_albums_follow_the_library() {
+  let mut app = app();
+  let file = Track {
+    path: Some("a".into()),
+    album: Some("Alb".into()),
+    ..Track::default()
+  };
+  ui(&mut app, UiMessage::LocalFound(vec![file]));
+  assert_eq!(app.ui.local_albums.len(), 1);
+  ui(
+    &mut app,
+    UiMessage::RowCommand(ListId::Local, 0, TrackCommand::RemoveLocal),
+  );
+  assert!(app.ui.local_albums.is_empty());
 }
 
 #[test]
@@ -7720,4 +7737,47 @@ fn a_mono_track_switches_the_button_off_and_says_why() {
   );
   assert!(app.lyrics.vocals_lowered.is_none());
   assert_eq!(audio(&mut app, AudioEvent::VocalsMono), Vec::new());
+}
+
+/// An absolute path of this system.
+fn absolute(path: &str) -> PathBuf {
+  PathBuf::from(format!("{}{path}", if cfg!(windows) { "C:" } else { "" }))
+}
+
+/// The folders of the reading that ends `effects`.
+fn read_folders(effects: &[Effect]) -> &[PathBuf] {
+  match effects.last() {
+    Some(Effect::ScanFolders { folders, .. }) => folders,
+    _ => panic!("{effects:?}"),
+  }
+}
+
+#[test]
+fn a_picked_folder_is_saved_before_it_is_read() {
+  let mut app = app();
+  let picked = vec![absolute("/music")];
+  let effects = ui(&mut app, UiMessage::LocalPicked(picked.clone(), true));
+  assert!(matches!(effects[0], Effect::ScheduleSave(_)), "{effects:?}");
+  assert_eq!(read_folders(&effects), picked);
+  assert_eq!(app.data.local_folders.len(), 1);
+  // Picked files are not a followed folder.
+  ui(
+    &mut app,
+    UiMessage::LocalPicked(vec![absolute("/other/a.mp3")], false),
+  );
+  assert_eq!(app.data.local_folders.len(), 1);
+}
+
+#[test]
+fn a_dropped_folder_is_followed_too() {
+  let mut app = app();
+  let (folders, files) = (vec![absolute("/music")], vec![absolute("/a.mp3")]);
+  let effects = ui(
+    &mut app,
+    UiMessage::DroppedSorted(folders.clone(), files.clone()),
+  );
+  assert!(matches!(effects[0], Effect::ScheduleSave(_)), "{effects:?}");
+  assert!(effects.contains(&Effect::ScanLocal(files)), "{effects:?}");
+  assert_eq!(read_folders(&effects), folders);
+  assert_eq!(app.data.local_folders.len(), 1);
 }

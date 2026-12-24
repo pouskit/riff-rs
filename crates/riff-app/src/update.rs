@@ -159,6 +159,7 @@ impl App {
     self.ui.local_order = (0..self.data.local_files.len())
       .filter(|&index| query.is_empty() || matches(&self.data.local_files[index], &query, true))
       .collect();
+    self.ui.local_albums = crate::screens::library::local_albums(&self.data.local_files);
 
     self.ui.playlist_order = match self
       .ui
@@ -3811,7 +3812,7 @@ impl App {
         Vec::new()
       }
       UiMessage::LocalScrolled(offset, height) => {
-        let has_albums = crate::screens::library::has_albums(&self.data.local_files);
+        let has_albums = !self.ui.local_albums.is_empty();
         let top = crate::screens::library::list_top(has_albums);
         let mut state = self.ui.list(ListId::Local);
         state.scrolled((offset - top).max(0.0), height);
@@ -4186,16 +4187,20 @@ Platform: {}
       }
       UiMessage::PickFiles => vec![Effect::PickFiles],
       UiMessage::PickFolder => vec![Effect::PickFolder],
-      UiMessage::LocalPicked(paths, folders) => vec![Effect::ScanLocal(paths, folders)],
+      UiMessage::LocalPicked(paths, false) => vec![Effect::ScanLocal(paths)],
+      UiMessage::LocalPicked(folders, true) => {
+        let mut effects = self.follow_folders(&folders);
+        effects.extend(self.read_added_folders(folders));
+        effects
+      }
       UiMessage::LocalFound(tracks) => {
-        let added = self.data.merge_local_files(tracks);
+        let (added, left_out) = self.data.merge_local_files(tracks);
         let mut effects = vec![self.data_changed()];
         if added > 0 {
-          effects.push(toast_effect(&self.i18n.count(
-            added,
-            "Added 1 track",
-            "Added {count} tracks",
-          )));
+          effects.push(self.added_toast(added));
+        }
+        if left_out {
+          effects.push(self.local_limit_toast());
         }
         effects
       }
@@ -4505,6 +4510,23 @@ Platform: {}
         effects.push(Effect::ScanDropped(paths));
         effects
       }
+      UiMessage::DroppedSorted(folders, files) => {
+        let mut effects = self.follow_folders(&folders);
+        if !files.is_empty() {
+          effects.push(Effect::ScanLocal(files));
+        }
+        effects.extend(self.read_added_folders(folders));
+        effects
+      }
+      UiMessage::RefreshFolders(asked) => self.refresh_folders(asked),
+      UiMessage::FoldersMenu(position) => self.folders_menu(position),
+      UiMessage::UnfollowFolder(folder) => self.unfollow_folder(&folder),
+      UiMessage::FoldersRead {
+        added,
+        changed,
+        missing,
+        truncated,
+      } => self.folders_read(added, changed, missing, truncated),
       UiMessage::FocusSaved(ordinal) => {
         self.ui.saved_focus = ordinal;
         Vec::new()

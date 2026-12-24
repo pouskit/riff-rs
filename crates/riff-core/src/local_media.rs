@@ -8,9 +8,9 @@ use flate2::write::DeflateEncoder;
 use serde_json::{Value, json};
 use sha1::Sha1;
 use sha2::{Digest, Sha256};
-use std::collections::HashSet;
-use std::fs::{self, File, OpenOptions};
-use std::io::{ErrorKind, Read, Write};
+use std::collections::{HashMap, HashSet};
+use std::fs::{self, DirEntry, File, OpenOptions};
+use std::io::{BufReader, ErrorKind, Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::UNIX_EPOCH;
@@ -19,6 +19,11 @@ use url::Url;
 mod tags;
 
 const MAX_TAG_CHARS: usize = 500;
+/// Local files in the library at most: each weighs about 1 KB and a data file over 64 MB is not read back.
+pub const MAX_LOCAL_FILES: usize = 20_000;
+const MAX_FOLDER_DEPTH: usize = 16;
+const MAX_TAG_BYTES: u64 = 4 * 1024 * 1024;
+const UNKNOWN_HEAD_BYTES: usize = 64 * 1024;
 
 pub const AUDIO_EXT_FILTER: &str = "*.mp3;*.m4a;*.flac;*.wav;*.ogg;*.opus;*.aac";
 pub const MEDIA_EXT_FILTER: &str = "*.jpg;*.jpeg;*.png;*.gif;*.webp;*.svg;*.mp4;*.webm;*.mov";
@@ -481,6 +486,46 @@ fn store_cover(covers_dir: &Path, ext: &str, bytes: &[u8]) -> Option<PathBuf> {
   Some(target)
 }
 
+/// The start of a file, as much of it as its tags need.
+fn read_tag_bytes(file: impl Read) -> Vec<u8> {
+  let mut file = BufReader::new(file.take(MAX_TAG_BYTES));
+  let mut buf = Vec::new();
+  if !read_to(&mut file, &mut buf, 10) {
+    return buf;
+  }
+  if buf.starts_with(b"ID3") {
+    let end = 10 + decode_synchsafe_u32(&buf[6..10]);
+    read_to(&mut file, &mut buf, end);
+  } else if buf.starts_with(b"fLaC") {
+    // Metadata blocks only, one after the other: the audio follows the last one.
+    let mut at = 4;
+    while read_to(&mut file, &mut buf, at + 4) {
+      let (last, len) = (
+        buf[at] & 0x80 != 0,
+        u32::from_be_bytes([0, buf[at + 1], buf[at + 2], buf[at + 3]]),
+      );
+      at += 4 + len as usize;
+      if !read_to(&mut file, &mut buf, at) || last {
+        buf.truncate(at);
+        break;
+      }
+    }
+  } else if buf.starts_with(b"OggS") {
+    read_to(&mut file, &mut buf, MAX_TAG_BYTES as usize);
+  } else if &buf[4..8] != b"ftyp" {
+    // `parse_mp4` reads an MP4 file itself.
+    read_to(&mut file, &mut buf, UNKNOWN_HEAD_BYTES);
+  }
+  buf
+}
+
+/// Reads until `buf` holds `len` bytes. `false`: the file, or what can be read of it, is shorter.
+fn read_to(file: &mut impl Read, buf: &mut Vec<u8>, len: usize) -> bool {
+  let missing = len.saturating_sub(buf.len());
+  let _ = file.take(missing as u64).read_to_end(buf);
+  buf.len() >= len
+}
+
 pub fn extract_local_track_metadata(file_path: &Path) -> Option<Value> {
   extract_local_track_metadata_in(file_path, &paths::local_covers_dir())
 }
@@ -490,22 +535,11 @@ fn extract_local_track_metadata_in(file_path: &Path, covers_dir: &Path) -> Optio
   if !meta.is_file() {
     return None;
   }
-  let size = meta.len();
-  let mtime_ms = meta
-    .modified()
-    .ok()
-    .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
-    .map(|d| d.as_millis() as u64)
-    .unwrap_or(0);
+  let (size, mtime_ms) = file_stamp(&meta);
 
-  let read_len = size.min(4 * 1024 * 1024) as usize;
-  let mut buf = vec![0u8; read_len];
-  if let Ok(mut f) = File::open(file_path) {
-    let n = f.read(&mut buf).unwrap_or(0);
-    buf.truncate(n);
-  } else {
-    buf.clear();
-  }
+  let buf = File::open(file_path)
+    .map(read_tag_bytes)
+    .unwrap_or_default();
 
   let tags = parse_id3v2(&buf)
     .or_else(|| parse_flac(&buf))
@@ -600,17 +634,146 @@ pub fn local_files_metadata(files: Vec<PathBuf>) -> Vec<Value> {
     .collect()
 }
 
-fn collect_audio_files(dir: &Path, depth: usize, out: &mut Vec<PathBuf>) {
-  if depth > 5 || out.len() >= 2000 {
+/// Names of a path, to tell by whole components whether a folder holds another one. Lowercased on Windows,
+/// where paths ignore case.
+#[must_use]
+pub fn path_key(path: &Path) -> Vec<String> {
+  path
+    .components()
+    .map(|part| {
+      let name = part.as_os_str().to_string_lossy();
+      if cfg!(windows) {
+        name.to_lowercase()
+      } else {
+        name.into_owned()
+      }
+    })
+    .collect()
+}
+
+/// What the library holds on a path, for a reading of the followed folders.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Known {
+  /// A file of the library: its size and `mtimeMs`, `None` when the entry does not say.
+  File(Option<(u64, u64)>),
+  /// Removed by hand: a reading does not bring it back.
+  Removed,
+}
+
+/// What a reading of folders found.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct FolderScan {
+  pub added: Vec<Value>,
+  /// Known files whose size or date changed, read again.
+  pub changed: Vec<Value>,
+  /// Known files under one of the folders that are not there any more.
+  pub missing: Vec<String>,
+  /// New files were left out for lack of room.
+  pub truncated: bool,
+}
+
+/// Reads the followed folders. A file whose size and date are those of `known` is not opened; `room` new files at
+/// most are read.
+#[must_use]
+pub fn scan_folders(
+  folders: &[PathBuf],
+  known: &HashMap<String, Known>,
+  room: usize,
+) -> FolderScan {
+  scan_folders_with(folders, known, room, |path| {
+    can_be_read(path)
+      .then(|| extract_local_track_metadata(path))
+      .flatten()
+  })
+}
+
+/// A file that cannot be read for now (held by another program, cloud file while offline) is read next time: read
+/// now, it would lose its title.
+fn can_be_read(path: &Path) -> bool {
+  File::open(path)
+    .and_then(|mut file| file.read(&mut [0]))
+    .is_ok()
+}
+
+fn scan_folders_with(
+  folders: &[PathBuf],
+  known: &HashMap<String, Known>,
+  room: usize,
+  mut read: impl FnMut(&Path) -> Option<Value>,
+) -> FolderScan {
+  // Matched by key: Windows gives the same file under another case.
+  let known: HashMap<Vec<String>, (&str, Known)> = known
+    .iter()
+    .map(|(path, entry)| (path_key(Path::new(path)), (path.as_str(), *entry)))
+    .collect();
+  let mut seen = HashSet::new();
+  let mut scan = FolderScan::default();
+  for folder in folders {
+    walk_audio_files(folder, 0, &mut |path, entry| {
+      let key = path_key(&path);
+      match known.get(&key) {
+        _ if !seen.insert(key) => {}
+        Some((_, Known::Removed)) => {}
+        // Read under the path of the library: it is the identity of its entry.
+        Some((name, Known::File(stamp))) => {
+          let now = entry.metadata().ok().map(|meta| file_stamp(&meta));
+          if (stamp.is_none() || *stamp != now)
+            && let Some(track) = read(Path::new(name))
+          {
+            scan.changed.push(track);
+          }
+        }
+        None if scan.added.len() >= room => scan.truncated = true,
+        None => scan.added.extend(read(&path)),
+      }
+    });
+  }
+  // After the walk: a drive unplugged meanwhile counts as unreachable.
+  let roots: Vec<(Vec<String>, bool)> = folders
+    .iter()
+    .map(|folder| (path_key(folder), folder.is_dir()))
+    .collect();
+  for (key, (name, entry)) in &known {
+    if matches!(entry, Known::File(_))
+      && !seen.contains(key)
+      && let Some(&(_, reachable)) = roots.iter().find(|(root, _)| key.starts_with(root))
+      // An unreachable folder is not asked about each of its files.
+      && (!reachable || is_gone(Path::new(name)))
+    {
+      scan.missing.push((*name).to_string());
+    }
+  }
+  scan
+}
+
+fn is_gone(path: &Path) -> bool {
+  fs::metadata(path)
+    .is_err_and(|e| matches!(e.kind(), ErrorKind::NotFound | ErrorKind::NotADirectory))
+}
+
+/// Size and `mtimeMs` of a file, as its entry keeps them.
+fn file_stamp(meta: &fs::Metadata) -> (u64, u64) {
+  let mtime_ms = meta
+    .modified()
+    .ok()
+    .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
+    .map(|d| d.as_millis() as u64)
+    .unwrap_or(0);
+  (meta.len(), mtime_ms)
+}
+
+/// Calls `visit` on each audio file under `dir`, by name: some disks give them in no order. Links and junctions are
+/// not followed.
+fn walk_audio_files(dir: &Path, depth: usize, visit: &mut impl FnMut(PathBuf, &DirEntry)) {
+  if depth > MAX_FOLDER_DEPTH {
     return;
   }
   let Ok(entries) = fs::read_dir(dir) else {
     return;
   };
-  for entry in entries.filter_map(|e| e.ok()) {
-    if out.len() >= 2000 {
-      break;
-    }
+  let mut entries: Vec<DirEntry> = entries.filter_map(|e| e.ok()).collect();
+  entries.sort_by_key(DirEntry::file_name);
+  for entry in entries {
     let name = entry.file_name();
     if name.to_string_lossy().starts_with('.') {
       continue;
@@ -620,32 +783,11 @@ fn collect_audio_files(dir: &Path, depth: usize, out: &mut Vec<PathBuf>) {
       continue;
     };
     if ft.is_dir() {
-      collect_audio_files(&full, depth + 1, out);
+      walk_audio_files(&full, depth + 1, visit);
     } else if ft.is_file() && is_audio_file(&full) {
-      out.push(full);
+      visit(full, &entry);
     }
   }
-}
-
-/// Walks the given folders and reads the tags of the audio files found.
-pub fn local_folders_metadata(dirs: Vec<PathBuf>) -> Vec<Value> {
-  if dirs.is_empty() {
-    return Vec::new();
-  }
-  let mut all_files = Vec::new();
-  for d in dirs {
-    collect_audio_files(&d, 0, &mut all_files);
-  }
-  let mut seen = HashSet::new();
-  let mut out = Vec::new();
-  for f in all_files {
-    if seen.insert(f.clone())
-      && let Some(meta) = extract_local_track_metadata(&f)
-    {
-      out.push(meta);
-    }
-  }
-  out
 }
 
 pub fn rescan_local_metadata(paths: Vec<String>) -> Vec<Value> {
@@ -653,6 +795,7 @@ pub fn rescan_local_metadata(paths: Vec<String>) -> Vec<Value> {
   for p in paths.into_iter().take(3000) {
     let pb = PathBuf::from(&p);
     if pb.is_file()
+      && can_be_read(&pb)
       && let Some(meta) = extract_local_track_metadata(&pb)
     {
       out.push(meta);
@@ -1135,6 +1278,325 @@ mod tests {
     let path = dir.join("old.json");
     fs::write(&path, &bomb).unwrap();
     assert_eq!(read_account_file(&path)["success"], false);
+    let _ = fs::remove_dir_all(&dir);
+  }
+
+  fn id3_frame(id: &[u8; 4], payload: &[u8]) -> Vec<u8> {
+    let mut frame = id.to_vec();
+    frame.extend_from_slice(&(payload.len() as u32).to_be_bytes());
+    frame.extend_from_slice(&[0, 0]);
+    frame.extend_from_slice(payload);
+    frame
+  }
+
+  fn id3_tag(frames: &[u8]) -> Vec<u8> {
+    let size = frames.len();
+    let mut tag = b"ID3\x03\x00\x00".to_vec();
+    tag.extend([21, 14, 7, 0].map(|shift| ((size >> shift) & 0x7f) as u8));
+    tag.extend_from_slice(frames);
+    tag
+  }
+
+  fn flac_block(kind: u8, content: &[u8]) -> Vec<u8> {
+    let mut block = vec![kind];
+    block.extend_from_slice(&(content.len() as u32).to_be_bytes()[1..]);
+    block.extend_from_slice(content);
+    block
+  }
+
+  fn vorbis_comments(comments: &[&str]) -> Vec<u8> {
+    let mut block = 0u32.to_le_bytes().to_vec();
+    block.extend_from_slice(&(comments.len() as u32).to_le_bytes());
+    for comment in comments {
+      block.extend_from_slice(&(comment.len() as u32).to_le_bytes());
+      block.extend_from_slice(comment.as_bytes());
+    }
+    block
+  }
+
+  /// Bytes read from `file`, whose tags must come out as when 4 MB of it were read.
+  fn read_for(file: &[u8]) -> usize {
+    let tags = |bytes: &[u8]| {
+      let tags = parse_id3v2(bytes)
+        .or_else(|| parse_flac(bytes))
+        .or_else(|| tags::parse_ogg(bytes))
+        .unwrap_or_default();
+      (
+        tags.title,
+        tags.artist,
+        tags.album,
+        tags.track_num,
+        tags.cover,
+      )
+    };
+    let read = read_tag_bytes(file);
+    assert_eq!(
+      tags(&read),
+      tags(&file[..file.len().min(MAX_TAG_BYTES as usize)])
+    );
+    read.len()
+  }
+
+  static AUDIO: [u8; 200_000] = [0xaa; 200_000];
+
+  #[test]
+  fn an_mp3_is_read_up_to_the_end_of_its_tag() {
+    let mut picture = b"\x00image/png\x00\x03\x00".to_vec();
+    picture.extend_from_slice(&[7; 90_000]);
+    let mut tag = id3_tag(
+      &[
+        id3_frame(b"TIT2", b"\x00Song"),
+        id3_frame(b"APIC", &picture),
+      ]
+      .concat(),
+    );
+    let tag_len = tag.len();
+    tag.extend_from_slice(&AUDIO);
+    assert_eq!(read_for(&tag), tag_len);
+    assert_eq!(
+      read_for(&tag[..tag_len - 5]),
+      tag_len - 5,
+      "cut inside the tag"
+    );
+    let huge = id3_tag(&vec![0; MAX_TAG_BYTES as usize + 100]);
+    assert_eq!(read_for(&huge), MAX_TAG_BYTES as usize);
+  }
+
+  #[test]
+  fn a_flac_is_read_up_to_the_end_of_its_metadata_blocks() {
+    let mut file = b"fLaC".to_vec();
+    file.extend(flac_block(0, &[0; 34]));
+    file.extend(flac_block(
+      4,
+      &vorbis_comments(&["TITLE=Song", "ARTIST=Someone"]),
+    ));
+    file.extend(flac_block(0x81, &[0; 9_000]));
+    let blocks = file.len();
+    file.extend_from_slice(&AUDIO);
+    assert_eq!(read_for(&file), blocks);
+    assert_eq!(read_for(&file[..50]), 50, "cut inside a block");
+    let mut endless = b"fLaC".to_vec();
+    endless.resize(MAX_TAG_BYTES as usize + 100, 0);
+    assert_eq!(read_for(&endless), MAX_TAG_BYTES as usize, "no last block");
+  }
+
+  #[test]
+  fn an_unknown_header_is_read_on_64_kb_ogg_as_before_and_mp4_not_at_all() {
+    let with = |head: &[u8]| [head, &AUDIO].concat();
+    assert_eq!(read_for(&with(b"RIFF\x00\x00\x00\x00WAVE")), 64 * 1024);
+    assert_eq!(read_for(&with(b"\xff\xfb\x90\x00")), 64 * 1024);
+    assert_eq!(read_for(&with(b"OggS")), AUDIO.len() + 4);
+    assert_eq!(read_for(&with(b"\x00\x00\x00\x20ftypM4A ")), 10);
+    assert_eq!(read_for(b"abc"), 3);
+    assert_eq!(read_for(b""), 0);
+  }
+
+  /// A reading that opens no real cover folder, and the files it opened.
+  fn scan(
+    folders: &[&Path],
+    known: &HashMap<String, Known>,
+    room: usize,
+    covers: &Path,
+  ) -> (FolderScan, usize) {
+    let folders: Vec<PathBuf> = folders.iter().map(|folder| folder.to_path_buf()).collect();
+    let mut opened = 0;
+    let scan = scan_folders_with(&folders, known, room, |path| {
+      opened += 1;
+      File::open(path).ok()?;
+      extract_local_track_metadata_in(path, covers)
+    });
+    (scan, opened)
+  }
+
+  /// The library after `scan` found these files.
+  fn known_of(tracks: &[Value]) -> HashMap<String, Known> {
+    tracks
+      .iter()
+      .map(|track| {
+        let stamp = (
+          track["size"].as_u64().unwrap(),
+          track["mtimeMs"].as_u64().unwrap(),
+        );
+        let path = track["path"].as_str().unwrap().to_string();
+        (path, Known::File(Some(stamp)))
+      })
+      .collect()
+  }
+
+  fn names(tracks: &[Value]) -> Vec<String> {
+    let mut names: Vec<String> = tracks
+      .iter()
+      .map(|track| track["name"].as_str().unwrap().to_string())
+      .collect();
+    names.sort_unstable();
+    names
+  }
+
+  fn text(path: &Path) -> String {
+    path.to_string_lossy().into_owned()
+  }
+
+  #[test]
+  fn folders_are_walked_sixteen_levels_deep() {
+    let dir = scratch_dir("deep");
+    let mut at = dir.clone();
+    for level in 1..=MAX_FOLDER_DEPTH + 1 {
+      at.push("d");
+      fs::create_dir_all(&at).unwrap();
+      fs::write(at.join(format!("{level}.mp3")), b"").unwrap();
+    }
+    let (found, _) = scan(
+      &[&dir],
+      &HashMap::new(),
+      MAX_LOCAL_FILES,
+      &dir.join("covers"),
+    );
+    assert_eq!(found.added.len(), MAX_FOLDER_DEPTH);
+    let _ = fs::remove_dir_all(&dir);
+  }
+
+  #[test]
+  fn a_folder_reading_reads_new_and_changed_files_only() {
+    let dir = scratch_dir("scan");
+    let covers = dir.join("covers");
+    let music = dir.join("music");
+    fs::create_dir_all(music.join("album")).unwrap();
+    let (a, b) = (music.join("a.mp3"), music.join("album").join("b.mp3"));
+    fs::write(&a, b"one").unwrap();
+    fs::write(&b, b"two").unwrap();
+    fs::write(music.join("notes.txt"), b"no").unwrap();
+    let (first, opened) = scan(&[&music], &HashMap::new(), 10, &covers);
+    assert_eq!(names(&first.added), ["a.mp3", "b.mp3"]);
+    assert_eq!((opened, first.truncated), (2, false));
+    let known = known_of(&first.added);
+    let (again, opened) = scan(&[&music], &known, 0, &covers);
+    assert_eq!((again, opened), (FolderScan::default(), 0));
+
+    fs::write(&b, b"a longer one").unwrap();
+    fs::write(music.join("c.mp3"), b"three").unwrap();
+    let (next, opened) = scan(&[&music], &known, 10, &covers);
+    assert_eq!(names(&next.added), ["c.mp3"]);
+    assert_eq!(names(&next.changed), ["b.mp3"]);
+    assert_eq!(opened, 2);
+    assert!(next.missing.is_empty());
+
+    let mut undated = known.clone();
+    undated.insert(text(&a), Known::File(None));
+    let (next, _) = scan(&[&music], &undated, 10, &covers);
+    assert_eq!(names(&next.changed), ["a.mp3", "b.mp3"]);
+    let _ = fs::remove_dir_all(&dir);
+  }
+
+  #[test]
+  fn a_folder_is_read_in_the_order_of_its_names() {
+    let dir = scratch_dir("order");
+    for n in (1..=30).rev() {
+      fs::write(dir.join(format!("{n:02}.mp3")), b"one").unwrap();
+    }
+    let (found, _) = scan(&[&dir], &HashMap::new(), 100, &dir.join("covers"));
+    let read: Vec<&str> = found
+      .added
+      .iter()
+      .filter_map(|track| track["name"].as_str())
+      .collect();
+    assert!(read.is_sorted() && read.len() == 30, "{read:?}");
+    let _ = fs::remove_dir_all(&dir);
+  }
+
+  #[test]
+  fn a_folder_reading_tells_the_missing_files_and_nothing_more() {
+    let dir = scratch_dir("gone");
+    let covers = dir.join("covers");
+    let (music, usb, empty) = (dir.join("music"), dir.join("usb"), dir.join("empty"));
+    for folder in [&music, &usb, &empty] {
+      fs::create_dir_all(folder).unwrap();
+    }
+    fs::write(music.join("a.mp3"), b"one").unwrap();
+    fs::write(music.join("b.mp3"), b"two").unwrap();
+    fs::write(usb.join("c.mp3"), b"three").unwrap();
+    let folders: [&Path; 3] = [&music, &usb, &empty];
+    let (first, _) = scan(&folders, &HashMap::new(), 10, &covers);
+    let mut known = known_of(&first.added);
+    let elsewhere = dir.join("elsewhere.mp3");
+    known.insert(text(&elsewhere), Known::File(Some((1, 1))));
+
+    fs::remove_file(music.join("b.mp3")).unwrap();
+    fs::rename(&usb, dir.join("unplugged")).unwrap();
+    let (mut gone, opened) = scan(&folders, &known, 10, &covers);
+    gone.missing.sort_unstable();
+    assert_eq!(
+      gone.missing,
+      [text(&music.join("b.mp3")), text(&usb.join("c.mp3"))]
+    );
+    assert_eq!((gone.added.len(), gone.changed.len(), opened), (0, 0, 0));
+
+    fs::rename(dir.join("unplugged"), &usb).unwrap();
+    let (back, opened) = scan(&folders, &known, 10, &covers);
+    assert_eq!(back.missing, [text(&music.join("b.mp3"))]);
+    assert_eq!((back.added.len(), back.changed.len(), opened), (0, 0, 0));
+    let _ = fs::remove_dir_all(&dir);
+  }
+
+  #[test]
+  fn removed_files_are_neither_read_nor_missed() {
+    let dir = scratch_dir("removed");
+    fs::write(dir.join("a.mp3"), b"one").unwrap();
+    let known = HashMap::from([
+      (text(&dir.join("a.mp3")), Known::Removed),
+      (text(&dir.join("deleted.mp3")), Known::Removed),
+    ]);
+    let (found, opened) = scan(&[&dir], &known, 10, &dir.join("covers"));
+    assert_eq!((found, opened), (FolderScan::default(), 0));
+    let _ = fs::remove_dir_all(&dir);
+  }
+
+  #[test]
+  fn known_files_take_no_room() {
+    let dir = scratch_dir("room");
+    let covers = dir.join("covers");
+    for i in 0..2001 {
+      fs::write(dir.join(format!("{i}.mp3")), b"").unwrap();
+    }
+    // The same folder twice: a file counts once.
+    let (all, _) = scan(&[&dir, &dir], &HashMap::new(), MAX_LOCAL_FILES, &covers);
+    assert_eq!((all.added.len(), all.truncated), (2001, false));
+    let known = known_of(&all.added[3..]);
+    let (rest, _) = scan(&[&dir], &known, 3, &covers);
+    assert_eq!((rest.added.len(), rest.truncated), (3, false));
+    let (cut, opened) = scan(&[&dir], &known, 2, &covers);
+    assert_eq!((cut.added.len(), cut.truncated, opened), (2, true, 2));
+    assert!(cut.missing.is_empty() && cut.changed.is_empty());
+    let _ = fs::remove_dir_all(&dir);
+  }
+
+  #[cfg(unix)]
+  #[test]
+  fn an_unreadable_subfolder_misses_nothing_and_links_are_not_followed() {
+    use std::os::unix::fs::{PermissionsExt, symlink};
+    let dir = scratch_dir("denied");
+    let covers = dir.join("covers");
+    let (music, closed) = (dir.join("music"), dir.join("music").join("closed"));
+    fs::create_dir_all(&closed).unwrap();
+    fs::write(closed.join("a.mp3"), b"one").unwrap();
+    fs::write(music.join("locked.mp3"), b"two").unwrap();
+    symlink(&music, music.join("loop")).unwrap();
+    let (first, _) = scan(&[&music], &HashMap::new(), 10, &covers);
+    assert_eq!(names(&first.added), ["a.mp3", "locked.mp3"]);
+    let known = known_of(&first.added[..]);
+
+    let allow = |path: &Path, mode: u32| {
+      fs::set_permissions(path, fs::Permissions::from_mode(mode)).unwrap();
+    };
+    allow(&closed, 0o000);
+    allow(&music.join("locked.mp3"), 0o000);
+    let (shut, _) = scan(&[&music], &known, 10, &covers);
+    let (new, _) = scan(&[&music], &HashMap::new(), 10, &covers);
+    let again = rescan_local_metadata(vec![text(&music.join("locked.mp3"))]);
+    allow(&closed, 0o755);
+    allow(&music.join("locked.mp3"), 0o644);
+    assert!(again.is_empty(), "its title would be lost");
+    assert_eq!(shut, FolderScan::default());
+    assert!(new.added.is_empty(), "a file that cannot be opened waits");
     let _ = fs::remove_dir_all(&dir);
   }
 }

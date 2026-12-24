@@ -743,6 +743,8 @@ pub mod local {
   /// `.view-search-input`: `13px x --font-scale` (`styles.css:1560-1567`); 16 px magnifier (`index.html:681`).
   pub const SEARCH_TEXT: f32 = css(13.0 * FONT_SCALE);
   pub const SEARCH_ICON: f32 = 16.0;
+  /// "Reading your files…", inside the margin under the header.
+  pub const READING_TEXT: f32 = css(12.0 * FONT_SCALE);
   /// `#local-albums-row`: `margin-bottom: 18px` inline (`index.html:685`).
   pub const ALBUMS_MARGIN: f32 = css(18.0);
   /// Album row height: `.search-albums-row` (`padding: 4px 0 12px`) around a card.

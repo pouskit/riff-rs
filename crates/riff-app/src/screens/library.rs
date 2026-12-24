@@ -24,17 +24,20 @@ use iced::widget::{
   Column, button, column, container, responsive, row, sensor, space, stack, text,
   text_input as input,
 };
-use iced::{Background, Border, Color, Element, Fill, Padding, Size, Theme};
+use iced::{Background, Border, Color, Element, Fill, Padding, Point, Size, Theme};
 use std::collections::HashMap;
 
 const SEARCH_ID: &str = "local-search";
 const PAGE_ID: &str = "list-local";
 
-/// Albums of the local files, in order of appearance (`Map` of `renderLocalFiles`, `app.js:12746`):
-/// name, artist of the first track, first cover found, track count.
+/// Name, artist of the first track, first cover found, track count.
+pub type LocalAlbum = (String, String, Option<String>, usize);
+
+/// Albums of the local files, in order of appearance (`Map` of `renderLocalFiles`, `app.js:12746`). Read from
+/// `ui.local_albums`, gathered when the library changes.
 #[must_use]
-pub fn local_albums(files: &[Track]) -> Vec<(String, String, Option<String>, usize)> {
-  let mut albums: Vec<(String, String, Option<String>, usize)> = Vec::new();
+pub fn local_albums(files: &[Track]) -> Vec<LocalAlbum> {
+  let mut albums: Vec<LocalAlbum> = Vec::new();
   let mut index: HashMap<&str, usize> = HashMap::new();
   for track in files {
     let name = track.album.as_deref().unwrap_or("").trim();
@@ -55,14 +58,6 @@ pub fn local_albums(files: &[Track]) -> Vec<(String, String, Option<String>, usi
     entry.3 += 1;
   }
   albums
-}
-
-/// At least one track has an album: the album row is shown.
-#[must_use]
-pub fn has_albums(files: &[Track]) -> bool {
-  files
-    .iter()
-    .any(|track| !track.album.as_deref().unwrap_or("").trim().is_empty())
 }
 
 /// Offset of the track list in the scrolling page: padding, header, search field and,
@@ -170,6 +165,49 @@ fn add_folder<'a>(app: &App, roles: Roles) -> Element<'a, Message> {
   )
 }
 
+/// "Folders": menu of the followed folders, at the pointer.
+fn folders<'a>(app: &App, roles: Roles) -> Element<'a, Message> {
+  let menu = |position| ui(UiMessage::FoldersMenu(position));
+  let label = app.i18n.t("Folders");
+  let key_label = label.clone();
+  let content = row![
+    icons::glyph_px(icons::FOLDER, metrics::BUTTON_ICON),
+    text(label).size(metrics::BUTTON_TEXT).font(fonts::MEDIUM),
+  ]
+  .spacing(metrics::BUTTON_GAP)
+  .align_y(Vertical::Center);
+  // `on_press` only gives the button its hover: the focus wrapper takes the click, with its position.
+  let widget = button(container(content).height(Fill).align_y(Vertical::Center))
+    .padding(
+      Padding::ZERO
+        .left(metrics::OUTLINE_PADDING_X)
+        .right(metrics::OUTLINE_PADDING_X),
+    )
+    .height(metrics::BUTTON_HEIGHT)
+    .style(outline_style(roles))
+    .on_press(menu(Point::ORIGIN));
+  focusable(widget)
+    .ripple(&key_label, roles.variant, tokens::css(18.0))
+    .on_left_press(menu)
+    .radius(tokens::css(18.0))
+    .into()
+}
+
+/// Said in the margin under the header while folders are read: the list does not move.
+fn under_header<'a>(app: &App, roles: Roles) -> Element<'a, Message> {
+  let reading = app.ui.folder_reading.is_running().then(|| {
+    text(app.i18n.t("Reading your files…"))
+      .size(metrics::READING_TEXT)
+      .line_height(LineHeight::Absolute(metrics::HEADER_MARGIN.into()))
+      .color(roles.outline)
+  });
+  container(reading)
+    .height(metrics::HEADER_MARGIN)
+    .width(Fill)
+    .align_x(Horizontal::Right)
+    .into()
+}
+
 /// `.view-search-box`: the pill is the field itself, `surface-container`, then `highest` on focus.
 fn search_style(roles: Roles) -> impl Fn(&Theme, InputStatus) -> text_input::Style {
   move |theme, status| text_input::Style {
@@ -227,7 +265,7 @@ pub(super) fn search_box<'a>(
 
 /// `.search-album-card` of local albums: subtitle "artist · N tracks" (`app.js:12776`).
 fn albums_row<'a>(app: &'a App, roles: Roles) -> Option<Element<'a, Message>> {
-  let albums = local_albums(&app.data.local_files);
+  let albums = &app.ui.local_albums;
   if albums.is_empty() {
     return None;
   }
@@ -338,12 +376,19 @@ pub fn view(app: &App) -> Element<'_, Message> {
     let total = app.data.local_files.len();
     let shown = app.list_len(ListId::Local);
     let albums = albums_row(app, roles);
+    let followed = !app.data.local_folders.is_empty();
+    let folders_width = if followed {
+      action_width(app, "Folders", false) + metrics::HEADER_GAP
+    } else {
+      0.0
+    };
     let shown_actions = list_actions_fit(
       app,
       size.width - page::MAIN_LEFT - page::MAIN_RIGHT - page::SCROLLBAR,
       metrics::LIST_BUTTONS_GAP,
       action_width(app, "Add files", true)
         + action_width(app, "Add folder", false)
+        + folders_width
         + 3.0 * metrics::HEADER_GAP,
     );
     let actions = list_actions_shown(
@@ -358,6 +403,7 @@ pub fn view(app: &App) -> Element<'_, Message> {
       row![
         actions.spacing(metrics::LIST_BUTTONS_GAP),
         space().width(Fill),
+        followed.then(|| folders(app, roles)),
         add_files(app, roles),
         add_folder(app, roles)
       ]
@@ -365,7 +411,7 @@ pub fn view(app: &App) -> Element<'_, Message> {
       .align_y(Vertical::Center),
     );
     page = page
-      .push(space().height(metrics::HEADER_MARGIN))
+      .push(under_header(app, roles))
       .push(search_box(
         roles,
         SEARCH_ID,
@@ -473,9 +519,9 @@ mod tests {
 
   #[test]
   fn the_album_row_exists_only_when_a_track_has_an_album() {
-    assert!(!has_albums(&[]));
-    assert!(!has_albums(&[Track::default(), track(" ", "A", None)]));
-    assert!(has_albums(&[Track::default(), track("X", "A", None)]));
+    assert!(local_albums(&[]).is_empty());
+    assert!(local_albums(&[Track::default(), track(" ", "A", None)]).is_empty());
+    assert!(!local_albums(&[Track::default(), track("X", "A", None)]).is_empty());
   }
 
   /// 04e, 1920 x 1080: the search field ends at 205 px, the page starts at 97 px.
