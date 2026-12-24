@@ -332,6 +332,8 @@ pub struct LyricsState {
   /// The current track when the request was sent: a late response is ignored.
   pub token: u64,
   pub panel_open: bool,
+  /// The panel opened over the page of a narrow window: not saved, forgotten when the window widens.
+  pub panel_over: bool,
   /// `state.lyricsMode === 'word'`.
   pub word_mode: bool,
   pub tvk_open: bool,
@@ -382,6 +384,7 @@ impl Default for LyricsState {
       loading: false,
       token: 0,
       panel_open: true,
+      panel_over: false,
       word_mode: true,
       tvk_open: false,
       tvk_panel: false,

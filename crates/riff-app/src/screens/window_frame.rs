@@ -22,7 +22,7 @@ use crate::window::Action;
 use iced::alignment::{Horizontal, Vertical};
 use iced::widget::text::LineHeight;
 use iced::widget::text_input::{self, Status};
-use iced::widget::{button, column, container, image, mouse_area, row, space, stack, text};
+use iced::widget::{button, column, container, image, mouse_area, opaque, row, space, stack, text};
 use iced::{
   Background, Border, Color, ContentFit, Element, Fill, Gradient, Padding, Radians, Theme, border,
   gradient, mouse,
@@ -564,6 +564,7 @@ pub fn main_area<'a>(
   edge: Element<'a, Message>,
   screen: Element<'a, Message>,
   side: Option<Element<'a, Message>>,
+  over: Option<Element<'a, Message>>,
 ) -> Element<'a, Message> {
   let roles = Roles::of(app);
   let has_backdrop = app.has_backdrop();
@@ -604,7 +605,21 @@ pub fn main_area<'a>(
   if let Some(side) = side {
     body = body.push(side);
   }
-  let content: Element<'a, Message> = column![top_bar(app, roles), body].into();
+  // Always a `Stack`, so that opening the panel over the page keeps the state of the screen under it.
+  let mut layers = stack![body].width(Fill).height(Fill);
+  if let Some(over) = over {
+    layers = layers.push(
+      container(opaque(over))
+        .width(Fill)
+        .height(Fill)
+        .align_x(Horizontal::Right)
+        .padding(Padding {
+          right: shell::PANEL_PADDING_RIGHT,
+          ..Padding::ZERO
+        }),
+    );
+  }
+  let content: Element<'a, Message> = column![top_bar(app, roles), layers].into();
   let content = match glow {
     Some(glow) => stack![glow, content].width(Fill).height(Fill).into(),
     None => content,

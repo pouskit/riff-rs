@@ -19,6 +19,7 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versioning: [S
 - **Choose another version** (track menu): lists the results found for an online track; the chosen one is kept for this track, for playback, download and sharing. "Automatic" goes back to the usual search.
 
 ### Changed
+- **Laptop screens:** the track title and the volume stay in the playback bar, and the buttons that no longer fit move into a "..." menu. Under 1200 px wide, the right panel is closed and its button opens it over the page. The window can be shorter on a small screen, the import and "Riff" cards adapt, and a menu taller than the window scrolls. In immersive mode, the import card is translucent.
 - **Lyrics:** faster and more accurate. lrclib is asked first and the version with the closest duration is picked; YouTube Music answers, by video, when lrclib has no synced lyrics or is slow; Genius only for the same title and artist. The source is named under the last line. Word-by-word timing from NetEase now goes over `https://` and only with online lyrics on.
 - **Shuffle:** every track of the queue plays once before any of them comes back.
 - **Daily Mix:** each mix groups artists that go together, found in their YouTube Music radios (anonymous requests, see `docs/PRIVACY.md`), instead of artists dealt by listening time.

@@ -10,7 +10,7 @@
 use super::chrome::tip;
 use super::lyrics::panel_lyrics;
 use super::window_frame::overlay;
-use crate::app::{App, Message};
+use crate::app::{App, DEFAULT_WINDOW, Message};
 use crate::images::{ImageKey, SIZE_CARD};
 use crate::library::split_artists;
 use crate::lyrics::update::LyricsMessage;
@@ -27,7 +27,7 @@ use iced::widget::text::{LineHeight, Shaping};
 use iced::widget::{Column, Row, button, column, container, image, mouse_area, space, stack, text};
 use iced::{
   Background, Border, Color, ContentFit, Element, Fill, Font, Gradient, Length, Padding, Pixels,
-  Radians, Size, Theme, border, gradient, mouse,
+  Radians, Shadow, Size, Theme, Vector, border, gradient, mouse,
 };
 use material_colors::color::Rgb;
 use std::cell::RefCell;
@@ -268,10 +268,11 @@ fn artist_row<'a>(raw: &str, size: f32, line: f32) -> Element<'a, Message> {
     .into()
 }
 
-/// `.right-panel-artwork-box`: cover, title and artist centered.
+/// `.right-panel-artwork-box`: cover, title and artist centered. A low window shrinks the cover, then drops it.
 fn artwork<'a>(app: &'a App, roles: Roles, width_css: f32, empty: bool) -> Element<'a, Message> {
   let track = app.player.current.as_ref();
-  let side = rp::cover_side(width_css, empty);
+  let window = app.window.layout_size().unwrap_or(DEFAULT_WINDOW).height;
+  let side = rp::fitted_cover_side(width_css, empty, window);
   let (title_size, title_font, title_line) = if empty {
     (rp::TITLE_TEXT_EMPTY, fonts::BOLD, rp::TITLE_LINE_BOLD)
   } else {
@@ -326,13 +327,13 @@ fn artwork<'a>(app: &'a App, roles: Roles, width_css: f32, empty: bool) -> Eleme
       ..Padding::ZERO
     })
     .clip(true);
-  column![
-    container(cover(app, roles, track, side)).center_x(Fill),
-    meta
-  ]
-  .spacing(rp::ARTWORK_GAP)
-  .width(Fill)
-  .into()
+  let cover = side.map(|side| container(cover(app, roles, track, side)).center_x(Fill));
+  Column::new()
+    .push(cover)
+    .push(meta)
+    .spacing(rp::ARTWORK_GAP)
+    .width(Fill)
+    .into()
 }
 
 /// Opacity of `.right-panel-banner::after` at relative height `t` (`styles.css:2168`).
@@ -658,7 +659,12 @@ pub fn panel(app: &App) -> Element<'_, Message> {
     layers = layers.push(header(app, roles));
   }
   let immersive = app.immersive_active();
-  let panel_alpha = app.immersive_panel_alpha();
+  let floats = app.panel_floats();
+  let panel_alpha = if floats {
+    app.immersive_panel_alpha().max(rp::OVER_PAGE_ALPHA)
+  } else {
+    app.immersive_panel_alpha()
+  };
   let fill = background(app);
   let surface = container(
     mouse_area(layers)
@@ -678,15 +684,27 @@ pub fn panel(app: &App) -> Element<'_, Message> {
     } else {
       fill
     };
-    container::Style::default().background(bg).border(Border {
-      radius: rp::RADIUS.into(),
-      color: if immersive {
-        with_alpha(roles.on_surface, 0.08)
-      } else {
-        Color::TRANSPARENT
-      },
-      width: if immersive { 1.0 } else { 0.0 },
-    })
+    let shadow = if floats {
+      Shadow {
+        color: Color::from_rgba(0.0, 0.0, 0.0, 0.5),
+        offset: Vector::ZERO,
+        blur_radius: tokens::css(24.0),
+      }
+    } else {
+      Shadow::default()
+    };
+    container::Style {
+      shadow,
+      ..container::Style::default().background(bg).border(Border {
+        radius: rp::RADIUS.into(),
+        color: if immersive {
+          with_alpha(roles.on_surface, 0.08)
+        } else {
+          Color::TRANSPARENT
+        },
+        width: if immersive { 1.0 } else { 0.0 },
+      })
+    }
   });
   container(surface)
     .height(Fill)
@@ -731,6 +749,19 @@ mod tests {
     let zone = window - rp::chrome_height(340.0);
     // 1080 px screen: 1142 CSS px minus 104 (bars), 96 (playback), 10, 56, 24, 12 and the box.
     assert!((zone - 455.0).abs() < 4.0, "zone {zone}");
+  }
+
+  #[test]
+  fn a_low_window_shrinks_the_cover_then_drops_it() {
+    for empty in [false, true] {
+      let full = Some(rp::cover_side(340.0, empty));
+      assert_eq!(rp::fitted_cover_side(340.0, empty, 1080.0), full);
+      assert_eq!(rp::fitted_cover_side(340.0, empty, 768.0), full);
+    }
+    // A 911 x 464 window: no room for a cover above the lyrics, a small one without them.
+    assert_eq!(rp::fitted_cover_side(340.0, false, 464.0), None);
+    let small = rp::fitted_cover_side(340.0, true, 464.0).expect("a cover");
+    assert!(small < rp::cover_side(340.0, true), "{small}");
   }
 
   #[test]

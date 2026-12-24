@@ -8,10 +8,11 @@ use crate::theme::tokens::context_menu as metrics;
 use crate::theme::{fonts, icons};
 use iced::alignment::Vertical;
 use iced::widget::button::{self, Status};
+use iced::widget::scrollable::{Direction, Scrollbar};
 use iced::widget::text::{Shaping, Wrapping};
 use iced::widget::{
-  Column, Row, button as button_widget, container, hover, mouse_area, opaque, pin, space, stack,
-  text as text_widget,
+  Column, Row, button as button_widget, container, hover, mouse_area, opaque, pin, scrollable,
+  space, stack, text as text_widget,
 };
 use iced::{Background, Color, Element, Fill, Point, Size, border};
 use material_colors::color::Rgb;
@@ -147,6 +148,14 @@ pub fn size<Message>(items: &[MenuItem<Message>]) -> Size {
   Size::new(width, height)
 }
 
+/// Size of the card on screen: a menu taller than the window keeps the edge margins and scrolls.
+fn shown_size(menu: Size, window: Size) -> Size {
+  Size::new(
+    menu.width,
+    menu.height.min(window.height - 2.0 * metrics::EDGE_MIN),
+  )
+}
+
 /// Menu position (`openTrackContextMenu`, `app.js:10891-10894`): to the left or above the pointer
 /// when 12 px are missing, never less than 8 px from the top or left edge.
 #[must_use]
@@ -273,7 +282,8 @@ fn card_at<'a, Message: Clone + 'a>(
 ) -> (Element<'a, Message>, Point) {
   let colors = colors.faded(opacity);
   let menu_size = size(&menu.items);
-  let position = place(menu.position, menu_size, window);
+  let shown = shown_size(menu_size, window);
+  let position = place(menu.position, shown, window);
   let mut column = Column::new()
     .spacing(metrics::GAP)
     .width(menu_size.width - 2.0 * metrics::PADDING);
@@ -288,7 +298,19 @@ fn card_at<'a, Message: Clone + 'a>(
       opacity,
     ));
   }
-  let card = container(column)
+  let list: Element<'a, Message> = if shown.height < menu_size.height {
+    scrollable(column)
+      .direction(Direction::Vertical(
+        Scrollbar::new()
+          .width(metrics::PADDING / 2.0)
+          .scroller_width(metrics::PADDING / 2.0),
+      ))
+      .height(shown.height - 2.0 * metrics::PADDING)
+      .into()
+  } else {
+    column.into()
+  };
+  let card = container(list)
     .id(OVERLAY_ID)
     .padding(metrics::PADDING)
     .style(move |_| card_style(colors));
@@ -333,6 +355,15 @@ mod tests {
 
   const WINDOW: Size = Size::new(1000.0, 700.0);
   const MENU: Size = Size::new(200.0, 120.0);
+
+  #[test]
+  fn a_menu_taller_than_the_window_is_cut_to_it() {
+    assert_eq!(shown_size(MENU, WINDOW), MENU);
+    let low = shown_size(Size::new(200.0, 700.0), Size::new(911.0, 464.0));
+    assert_eq!(low, Size::new(200.0, 464.0 - 2.0 * metrics::EDGE_MIN));
+    let at = place(Point::new(100.0, 440.0), low, Size::new(911.0, 464.0));
+    assert_eq!(at.y, metrics::EDGE_MIN);
+  }
 
   #[test]
   fn a_menu_with_room_stays_at_the_cursor() {

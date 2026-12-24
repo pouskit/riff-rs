@@ -33,6 +33,7 @@ use riff_app::screens::Screen;
 use riff_app::settings::ThemeMode;
 use riff_app::theme::cover::source_from_image;
 use riff_app::theme::fonts::UiFont;
+use riff_app::theme::tokens::playbar;
 use riff_app::ui::{HomeRow, ReplyTag, SearchFilter, TrackCommand, UiMessage};
 use riff_app::user_data::{SavedAlbum, SongMixes, Track};
 use riff_app::visuals::blur;
@@ -1753,4 +1754,235 @@ fn immersive() {
     d.click_id("settings-close");
     d.advance(SETTLE);
   }
+}
+
+/// A 1366 x 768 laptop at 150 % leaves 911 x 512, then 464 above the task bar.
+const SMALL_SIZES: [Size; 3] = [
+  Size::new(1280.0, 720.0),
+  Size::new(1366.0, 768.0),
+  Size::new(911.0, 464.0),
+];
+
+/// Twenty characters: the playback bar shows them all on every laptop screen.
+const LONG_TITLE: &str = "Midnight City Nights";
+
+/// `library_app` as a user has it: the lyrics panel open and a track with a twenty-letter title.
+fn laptop_app() -> riff_app::app::App {
+  let mut app = library_app();
+  app.lyrics.panel_open = true;
+  let current = app.player.current.as_mut().expect("a current track");
+  current.title = Some(LONG_TITLE.to_string());
+  app
+}
+
+/// One PNG of the whole window at each size, at full resolution.
+fn every_size(d: &mut Driver, page: &str) {
+  for size in std::iter::once(SIZE).chain(SMALL_SIZES) {
+    d.resize(size);
+    d.advance(SETTLE);
+    d.leave();
+    d.snap_crop(
+      &format!("{page}-{}x{}", size.width, size.height),
+      Rectangle::with_size(size),
+    );
+  }
+  d.resize(SIZE);
+  d.advance(SETTLE);
+}
+
+fn open_saved_album(d: &mut Driver) {
+  d.send(Message::Ui(UiMessage::OpenAlbum(Box::new(saved_album()))));
+  let run = d.app.ui.album.run;
+  let tracks: Vec<serde_json::Value> = (1..=13)
+    .map(|rank| {
+      serde_json::json!({
+        "id": format!("ram-{rank}"),
+        "title": format!("Memory {rank}"),
+        "url": format!("https://exemple.invalid/ram-{rank}"),
+        "duration": 200,
+      })
+    })
+    .collect();
+  d.send(Message::Ui(UiMessage::Reply(
+    ReplyTag::AlbumTracks { run },
+    Ok(serde_json::json!({ "success": true, "tracks": tracks })),
+  )));
+  d.advance(SETTLE);
+}
+
+#[test]
+#[ignore]
+fn small_screens_pages() {
+  let answer = recorded(include_str!(
+    "../../riff-core/tests/fixtures/ytm_search_all-artist.json"
+  ));
+  let mut d = Driver::new("small_screens_pages", laptop_app());
+  for lang in ["en", "fr"] {
+    if lang == "fr" {
+      d.app.i18n = I18n::load("fr", Path::new("absent")).into();
+    }
+    d.send(Message::Navigate(Screen::Home));
+    every_size(&mut d, &format!("{lang}-home"));
+    d.send(Message::Ui(UiMessage::OpenPlaylist("pl-1".to_string())));
+    every_size(&mut d, &format!("{lang}-playlist"));
+    for (screen, page) in [
+      (Screen::Liked, "liked"),
+      (Screen::Library, "files"),
+      (Screen::History, "history"),
+    ] {
+      d.send(Message::Navigate(screen));
+      every_size(&mut d, &format!("{lang}-{page}"));
+    }
+    open_saved_album(&mut d);
+    every_size(&mut d, &format!("{lang}-album"));
+    search_for(&mut d, "daft punk");
+    search_reply(&mut d, SearchFilter::All, answer.clone());
+    every_size(&mut d, &format!("{lang}-search"));
+    d.send(Message::Navigate(Screen::Settings));
+    every_size(&mut d, &format!("{lang}-settings"));
+    d.send(Message::Navigate(Screen::Home));
+    let playlists = std::mem::take(&mut d.app.data.playlists);
+    every_size(&mut d, &format!("{lang}-home-import"));
+    d.app.data.playlists = playlists;
+  }
+  // The import card follows the immersive backdrop, like the tiles under it.
+  d.send(Message::SetThemeMode(ThemeMode::Immersive));
+  immersive_cover(&mut d, [220, 30, 30], [30, 60, 220]);
+  let playlists = std::mem::take(&mut d.app.data.playlists);
+  every_size(&mut d, "immersive-home-import");
+  d.app.data.playlists = playlists;
+  // The panel over the page stays readable on the backdrop, and the expanded player keeps its controls.
+  d.resize(SMALL_SIZES[2]);
+  d.click_id("bar-lyrics");
+  d.advance(SETTLE);
+  d.leave();
+  d.snap_crop("immersive-panel-over", Rectangle::with_size(SMALL_SIZES[2]));
+  d.escape();
+  d.send(Message::Ui(UiMessage::ExpandPlayer));
+  every_size(&mut d, "expanded");
+}
+
+#[test]
+#[ignore]
+fn small_screens() {
+  let mut d = Driver::new("small_screens", laptop_app());
+  let title_width = |d: &mut Driver, size: Size| {
+    let bar_top = size.height - playbar::HEIGHT;
+    let texts = d.visible_texts();
+    let title = texts
+      .iter()
+      .find(|(text, bounds)| text == LONG_TITLE && bounds.y >= bar_top);
+    title.map_or(0.0, |(_, bounds)| bounds.width)
+  };
+  let whole = title_width(&mut d, SIZE);
+  assert!(whole > 100.0, "title at 1920 x 1080: {whole}");
+  assert!(!d.visible_names().iter().any(|(name, _)| name == "bar-more"));
+  for lang in ["en", "fr"] {
+    if lang == "fr" {
+      d.app.i18n = I18n::load("fr", Path::new("absent")).into();
+    }
+    for size in SMALL_SIZES {
+      let at = format!("{lang} {}x{}", size.width, size.height);
+      d.resize(size);
+      d.advance(SETTLE);
+      d.leave();
+      assert!(title_width(&mut d, size) >= whole - 0.5, "{at}: cut title");
+      let names = d.visible_names();
+      let shown = |id: &str| names.iter().any(|(name, _)| name == id);
+      for id in ["bar-mute", "bar-more", "bar-queue", "bar-lyrics"] {
+        assert!(shown(id), "{at}: no {id}");
+      }
+      for (name, bounds) in names.iter().filter(|(name, _)| name.starts_with("bar-")) {
+        assert!(bounds.width >= 24.0, "{at}: {name} {bounds:?}");
+        assert!(
+          bounds.x + bounds.width <= size.width,
+          "{at}: {name} {bounds:?}"
+        );
+      }
+      d.click_id("bar-more");
+      d.advance(SETTLE);
+      let labels = menu_labels(&d);
+      let has = |label: &str| labels.contains(&d.app.i18n.t(label));
+      for (id, label) in [
+        ("bar-expand", "Expand player"),
+        ("bar-audio", "Audio settings"),
+        ("bar-jam", "Jam: listen together"),
+      ] {
+        assert_eq!(shown(id), !has(label), "{at}: {label} in {labels:?}");
+      }
+      for label in ["Rename track", "Download", "Share link", "Block track"] {
+        assert!(has(label), "{at}: {label} in {labels:?}");
+      }
+      // The whole menu is inside the window: its first entry shows, and it scrolls when it is too tall.
+      let first = labels[0].clone();
+      let texts = d.visible_texts();
+      assert!(
+        texts.iter().any(|(text, _)| *text == first),
+        "{at}: {first}"
+      );
+      d.snap_crop(
+        &format!("{lang}-menu-{}", size.width),
+        Rectangle::with_size(size),
+      );
+      d.escape();
+      d.advance(SETTLE);
+    }
+  }
+  // The header of a playlist keeps whole buttons: what does not fit is in its "..." menu.
+  d.send(Message::Ui(UiMessage::OpenPlaylist("pl-1".to_string())));
+  for size in SMALL_SIZES {
+    d.resize(size);
+    d.advance(SETTLE);
+    d.leave();
+    let at = format!("{}x{}", size.width, size.height);
+    let names = d.visible_names();
+    let dots = names.iter().find(|(name, _)| name == "list-more");
+    let (_, dots) = dots.unwrap_or_else(|| panic!("{at}: no list-more"));
+    // Not squeezed. Its height can be cut by the bottom of the page.
+    assert!(dots.width >= 36.0, "{at}: {dots:?}");
+    d.click_id("list-more");
+    let labels = menu_labels(&d);
+    for label in ["Shuffle", "Start radio"] {
+      assert!(labels.contains(&d.app.i18n.t(label)), "{at}: {labels:?}");
+    }
+    d.escape();
+  }
+  // Same for the headers with long French buttons: each keeps the width it has on a large screen.
+  for (screen, label) in [
+    (Screen::Library, "Add folder"),
+    (Screen::Library, "Add files"),
+    (Screen::History, "Clear history"),
+  ] {
+    let label = d.app.i18n.t(label);
+    let width = |d: &mut Driver, size: Size| {
+      d.resize(size);
+      d.advance(SETTLE);
+      let texts = d.visible_texts();
+      let found = texts.iter().find(|(text, _)| *text == label);
+      found.map_or(0.0, |(_, bounds)| bounds.width)
+    };
+    d.send(Message::Navigate(screen));
+    let whole = width(&mut d, SIZE);
+    assert!(whole > 40.0, "{label}: {whole}");
+    for size in SMALL_SIZES {
+      let shown = width(&mut d, size);
+      assert!(
+        (shown - whole).abs() < 0.5,
+        "{label}, {}: {shown}",
+        size.width
+      );
+    }
+  }
+  // Under 1200 px the lyrics panel is closed; its button opens it over the page.
+  d.resize(SMALL_SIZES[2]);
+  d.advance(SETTLE);
+  assert!(!d.app.panel_shown() && d.app.lyrics.panel_open);
+  d.click_id("bar-lyrics");
+  d.advance(SETTLE);
+  assert!(d.app.panel_shown());
+  d.snap_crop("panel-over", Rectangle::with_size(SMALL_SIZES[2]));
+  d.app.lyrics.lyrics = None;
+  d.snap_crop("panel-over-no-lyrics", Rectangle::with_size(SMALL_SIZES[2]));
+  d.escape();
+  assert!(!d.app.panel_shown() && d.app.lyrics.panel_open);
 }

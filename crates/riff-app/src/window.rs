@@ -14,6 +14,10 @@ use std::time::{Duration, Instant};
 
 pub const MIN_WIDTH: u32 = 800;
 pub const MIN_HEIGHT: u32 = 540;
+/// Floor of the minimum size on a tiny screen.
+const SMALLEST_MIN: Size = Size::new(640.0, 420.0);
+/// Height the task bar takes from the screen.
+const TASK_BAR_HEIGHT: f32 = 48.0;
 const GRIP: f32 = 6.0;
 pub const BAR_HEIGHT: f32 = 36.0;
 pub const BAR_BUTTON_WIDTH: f32 = 32.0;
@@ -40,10 +44,23 @@ const _: () = assert!(
     && MINI_MIN.height < MIN_HEIGHT as f32
 );
 
-fn at_least_minimum(size: Size) -> Size {
+/// Minimum size of the main window on a screen of this size, logical with the interface scale: 800 x 540, less when
+/// the screen above the task bar is smaller, never under 640 x 420.
+#[must_use]
+pub fn min_size(screen: Option<Size>) -> Size {
+  let usual = Size::new(MIN_WIDTH as f32, MIN_HEIGHT as f32);
+  screen.map_or(usual, |screen| {
+    Size::new(
+      screen.width.clamp(SMALLEST_MIN.width, usual.width),
+      (screen.height - TASK_BAR_HEIGHT).clamp(SMALLEST_MIN.height, usual.height),
+    )
+  })
+}
+
+fn at_least_minimum(size: Size, minimum: Size) -> Size {
   Size::new(
-    size.width.max(MIN_WIDTH as f32),
-    size.height.max(MIN_HEIGHT as f32),
+    size.width.max(minimum.width),
+    size.height.max(minimum.height),
   )
 }
 
@@ -69,8 +86,8 @@ impl Default for WindowBounds {
 
 impl WindowBounds {
   #[must_use]
-  pub fn from_logical(position: Point, size: Size, scale: f32) -> Self {
-    let size = at_least_minimum(size);
+  pub fn from_logical(position: Point, size: Size, scale: f32, minimum: Size) -> Self {
+    let size = at_least_minimum(size, minimum);
     Self {
       x: (position.x * scale).round() as i32,
       y: (position.y * scale).round() as i32,
@@ -89,9 +106,9 @@ impl WindowBounds {
 
   /// Logical position and size to give back to the main window, never under its minimum:
   /// macOS does not apply `min_size` to a requested size.
-  fn restored(self, scale: f32) -> (Point, Size) {
+  fn restored(self, scale: f32, minimum: Size) -> (Point, Size) {
     let (position, size) = self.to_logical(scale);
-    (position, at_least_minimum(size))
+    (position, at_least_minimum(size, minimum))
   }
 }
 
@@ -123,13 +140,13 @@ impl PersistedWindowState {
   /// Opening settings. The scale is known only once the window is created: see [`WindowTracker::rescale_for_restore`].
   #[must_use]
   pub fn settings(&self) -> window::Settings {
-    let (position, size) = self.bounds.restored(1.0);
+    let (position, size) = self.bounds.restored(1.0, min_size(None));
     window::Settings {
       size,
       position: window::Position::Specific(position),
       maximized: self.is_maximized,
       fullscreen: self.is_full_screen,
-      min_size: Some(Size::new(MIN_WIDTH as f32, MIN_HEIGHT as f32)),
+      min_size: Some(min_size(None)),
       decorations: false,
       exit_on_close_request: false,
       #[cfg(windows)]
@@ -192,6 +209,10 @@ pub struct WindowTracker {
   pub mini_lyrics_restore: Option<f32>,
   /// No readable `window-state.json`: the default size is a logical one, fitted to the screen.
   pub first_launch: bool,
+  /// Screen of the window, once asked: a small one lowers the minimum size.
+  screen: Option<Size>,
+  /// Bounds of the file as read at launch.
+  launch: WindowBounds,
   /// Last `maximized?` question: what it was asked for, and when.
   asked: Option<(Placement, Instant)>,
   check_pending: bool,
@@ -210,8 +231,27 @@ impl WindowTracker {
     Self {
       saved,
       is_maximized: saved.is_maximized,
+      launch: saved.bounds,
       ..Self::default()
     }
+  }
+
+  /// Minimum size of the main window on its screen.
+  #[must_use]
+  pub fn minimum(&self) -> Size {
+    min_size(self.screen)
+  }
+
+  /// The screen is known. Returns the bounds of the file to apply again: saved under the usual minimum on a small
+  /// screen, they were enlarged at creation, before the screen was known.
+  pub fn screen_known(&mut self, screen: Option<Size>) -> Option<(Point, Size)> {
+    self.screen = screen;
+    if self.first_launch || self.saved.is_maximized || self.saved.is_full_screen {
+      return None;
+    }
+    let scale = self.scale.unwrap_or(1.0);
+    let bounds = self.launch.restored(scale, self.minimum());
+    (bounds != self.launch.restored(scale, min_size(None))).then_some(bounds)
   }
 
   pub fn moved(&mut self, position: Point) {
@@ -237,7 +277,7 @@ impl WindowTracker {
   fn current_bounds(&self) -> Option<WindowBounds> {
     let (position, size, scale) = (self.position?, self.size?, self.scale?);
     let visible = position.x > MINIMIZED_POSITION && size.width > 0.0 && size.height > 0.0;
-    visible.then(|| WindowBounds::from_logical(position, size, scale))
+    visible.then(|| WindowBounds::from_logical(position, size, scale, self.minimum()))
   }
 
   fn placement(&self) -> Placement {
@@ -282,16 +322,18 @@ impl WindowTracker {
   /// Logical position and size of the first launch: the default size, reduced to fit a smaller screen and centered.
   pub fn first_launch_bounds(&mut self, screen: Option<Size>) -> (Point, Size) {
     let (mut position, mut size) = WindowBounds::default().to_logical(1.0);
+    let minimum = min_size(screen);
     if let Some(screen) = screen {
       size.width = size.width.min(screen.width * FIRST_LAUNCH_SCREEN_SHARE);
       size.height = size.height.min(screen.height * FIRST_LAUNCH_SCREEN_SHARE);
-      size = at_least_minimum(size);
+      size = at_least_minimum(size, minimum);
       position = Point::new(
         ((screen.width - size.width) / 2.0).max(0.0),
         ((screen.height - size.height) / 2.0).max(0.0),
       );
     }
-    self.saved.bounds = WindowBounds::from_logical(position, size, self.scale.unwrap_or(1.0));
+    let scale = self.scale.unwrap_or(1.0);
+    self.saved.bounds = WindowBounds::from_logical(position, size, scale, minimum);
     (position, size)
   }
 
@@ -350,7 +392,9 @@ impl WindowTracker {
   pub fn leave_mini(&mut self) -> Option<(Point, Size, bool)> {
     let before = self.mini.take()?;
     self.mini_lyrics_restore = None;
-    let (position, size) = before.bounds.restored(self.scale.unwrap_or(1.0));
+    let (position, size) = before
+      .bounds
+      .restored(self.scale.unwrap_or(1.0), self.minimum());
     self.saved.bounds = before.bounds;
     self.is_maximized = before.is_maximized;
     Some((position, size, before.is_maximized))
@@ -381,7 +425,8 @@ impl WindowTracker {
   pub fn rescale_for_restore(&mut self, scale: f32) -> Option<(Point, Size)> {
     self.scale = Some(scale);
     let restored = !self.saved.is_maximized && !self.saved.is_full_screen;
-    (restored && (scale - 1.0).abs() > 0.001).then(|| self.saved.bounds.restored(scale))
+    (restored && (scale - 1.0).abs() > 0.001)
+      .then(|| self.saved.bounds.restored(scale, self.minimum()))
   }
 }
 
@@ -555,7 +600,7 @@ mod tests {
     for scale in [1.0, 1.25, 1.5, 1.75, 2.0, 3.0] {
       let (position, size) = bounds.to_logical(scale);
       assert_eq!(
-        WindowBounds::from_logical(position, size, scale),
+        WindowBounds::from_logical(position, size, scale, min_size(None)),
         bounds,
         "scale {scale}"
       );
@@ -576,14 +621,57 @@ mod tests {
   }
 
   #[test]
+  fn the_minimum_size_fits_the_screen_above_the_task_bar() {
+    let on = |width, height| min_size(Some(Size::new(width, height)));
+    assert_eq!(on(911.0, 512.0), Size::new(800.0, 464.0));
+    assert_eq!(on(1366.0, 768.0), Size::new(800.0, 540.0));
+    assert_eq!(on(1920.0, 1080.0), Size::new(800.0, 540.0));
+    assert_eq!(on(640.0, 400.0), Size::new(640.0, 420.0));
+    assert_eq!(min_size(None), Size::new(800.0, 540.0));
+  }
+
+  #[test]
+  fn a_small_screen_gives_back_the_size_saved_on_it() {
+    let saved = PersistedWindowState {
+      bounds: WindowBounds {
+        x: 0,
+        y: 0,
+        width: 1200,
+        height: 696,
+      },
+      ..PersistedWindowState::default()
+    };
+    let mut tracker = WindowTracker::new(saved);
+    tracker.rescale_for_restore(1.5);
+    let small = Some(Size::new(911.0, 512.0));
+    assert_eq!(
+      tracker.screen_known(small),
+      Some((Point::new(0.0, 0.0), Size::new(800.0, 464.0)))
+    );
+    assert_eq!(tracker.minimum(), Size::new(800.0, 464.0));
+    let mut large = WindowTracker::new(saved);
+    assert_eq!(large.screen_known(Some(Size::new(1920.0, 1080.0))), None);
+  }
+
+  #[test]
   fn from_logical_applies_the_minimum_size_like_riff() {
-    let bounds = WindowBounds::from_logical(Point::new(0.0, 0.0), Size::new(100.0, 100.0), 1.0);
+    let bounds = WindowBounds::from_logical(
+      Point::new(0.0, 0.0),
+      Size::new(100.0, 100.0),
+      1.0,
+      min_size(None),
+    );
     assert_eq!((bounds.width, bounds.height), (MIN_WIDTH, MIN_HEIGHT));
   }
 
   #[test]
   fn the_minimum_size_is_a_logical_one_at_any_scale() {
-    let bounds = WindowBounds::from_logical(Point::new(0.0, 0.0), Size::new(640.0, 400.0), 2.0);
+    let bounds = WindowBounds::from_logical(
+      Point::new(0.0, 0.0),
+      Size::new(640.0, 400.0),
+      2.0,
+      min_size(None),
+    );
     assert_eq!((bounds.width, bounds.height), (1600, 1080));
   }
 

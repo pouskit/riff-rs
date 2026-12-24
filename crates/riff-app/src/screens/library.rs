@@ -3,7 +3,7 @@
 //! subtitle hidden by `styles.css:1483`), search field, album row, then the list of tracks or
 //! the empty message. The page scrolls as one block. See [`tokens::local`].
 
-use super::common::{list_actions, main_page, track_row};
+use super::common::{action_width, list_actions_fit, list_actions_shown, main_page, track_row};
 use super::home::{Roles, primary_pill_style};
 use super::search::{AlbumCard, album_card, albums_strip};
 use super::window_frame::overlay;
@@ -342,7 +342,22 @@ pub fn view(app: &App) -> Element<'_, Message> {
     let total = app.data.local_files.len();
     let shown = app.list_len(ListId::Local);
     let albums = albums_row(app, roles);
-    let actions = list_actions(app, roles, ListRef::Local, shown > 0, Vec::new());
+    let shown_actions = list_actions_fit(
+      app,
+      size.width - page::MAIN_LEFT - page::MAIN_RIGHT - page::SCROLLBAR,
+      metrics::LIST_BUTTONS_GAP,
+      action_width(app, "Add files", true)
+        + action_width(app, "Add folder", false)
+        + 3.0 * metrics::HEADER_GAP,
+    );
+    let actions = list_actions_shown(
+      app,
+      roles,
+      ListRef::Local,
+      shown > 0,
+      Vec::new(),
+      shown_actions,
+    );
     let mut page = Column::new().width(Fill).push(
       row![
         actions.spacing(metrics::LIST_BUTTONS_GAP),

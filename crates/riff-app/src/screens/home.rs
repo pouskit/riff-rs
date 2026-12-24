@@ -1741,7 +1741,18 @@ pub fn spotify_promo(app: &App) -> Option<Element<'_, Message>> {
     return None;
   }
   let roles = Roles::of(app);
-  let badge = |glyph: &'static str, color_box: Color| -> Element<'_, Message> {
+  let card = responsive(move |size: Size| {
+    // The closure runs at layout time, outside the view scope the buttons read.
+    crate::motion::with_view_scope(&app.ui.controls, app.now, || {
+      promo_card(app, roles, size.width < metrics::PROMO_STACK_WIDTH)
+    })
+  });
+  Some(card.height(Length::Shrink).into())
+}
+
+/// The import card, on one line or, `stacked`, on two: brands and close, then text and button.
+fn promo_card<'a>(app: &'a App, roles: Roles, stacked: bool) -> Element<'a, Message> {
+  let badge = |glyph: &'static str, color_box: Color| -> Element<'a, Message> {
     container(icons::glyph(glyph, 20.0))
       .width(metrics::PROMO_ICON_BOX)
       .height(metrics::PROMO_ICON_BOX)
@@ -1807,12 +1818,31 @@ pub fn spotify_promo(app: &App) -> Option<Element<'_, Message>> {
     ),
     app.i18n.t(tips::CLOSE),
   );
-  Some(
-    container(
-      row![brands, texts, open_button, close]
+  let content: Element<'a, Message> = if stacked {
+    column![
+      row![brands, space().width(Fill), close].align_y(Vertical::Center),
+      row![texts, open_button]
         .spacing(metrics::PROMO_GAP)
         .align_y(Vertical::Center),
-    )
+    ]
+    .spacing(metrics::PROMO_GAP)
+    .into()
+  } else {
+    row![brands, texts, open_button, close]
+      .spacing(metrics::PROMO_GAP)
+      .align_y(Vertical::Center)
+      .into()
+  };
+  // Immersive: translucent like the "Jump back in" tiles, not an opaque block on the backdrop.
+  let background = if app.immersive_active() {
+    Color {
+      a: app.immersive_panel_alpha(),
+      ..roles.high
+    }
+  } else {
+    roles.container
+  };
+  container(content)
     .padding(Padding::from([
       metrics::PROMO_PADDING_Y,
       metrics::PROMO_PADDING_X,
@@ -1820,12 +1850,11 @@ pub fn spotify_promo(app: &App) -> Option<Element<'_, Message>> {
     .width(Length::Fill)
     .style(move |_| {
       container::Style::default()
-        .background(roles.container)
+        .background(background)
         .color(roles.on_surface)
         .border(border::rounded(metrics::PROMO_RADIUS))
     })
-    .into(),
-  )
+    .into()
 }
 
 #[cfg(test)]

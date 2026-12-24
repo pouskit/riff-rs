@@ -3298,7 +3298,8 @@ impl App {
         let Some(track) = self.player.current.clone() else {
           return Vec::new();
         };
-        let items = self.track_menu(&track, None);
+        let mut items = self.track_menu(&track, None);
+        items.extend(crate::screens::playbar::hidden_control_entries(self));
         self.update(crate::app::Message::OpenMenu(Box::new(Menu {
           position,
           items,
