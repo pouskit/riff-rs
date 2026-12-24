@@ -139,7 +139,7 @@ impl VocalCut {
 
   /// The input has had no stereo since the cut was switched on: there is nothing it can lower.
   pub fn is_mono(&self) -> bool {
-    !self.stereo && self.unheard >= self.mono_after
+    self.enabled && !self.stereo && self.unheard >= self.mono_after
   }
 
   fn forget_stereo(&mut self) {
@@ -466,6 +466,8 @@ mod tests {
     assert!(!cut.is_mono(), "too early");
     let second = run(&mut cut, &late);
     assert!(cut.is_mono());
+    cut.set_enabled(false);
+    assert!(!cut.is_mono(), "switched off");
     let out = [first[0].clone(), second[0].clone()].concat();
     let delay = window(FS);
     // Past the fill and the fade, nothing but the delay.

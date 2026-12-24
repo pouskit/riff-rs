@@ -215,6 +215,7 @@ fn run() -> Result<(), String> {
       // Nothing is prepared in advance here.
       Ok(Event::Advanced { .. }) => {}
       Ok(Event::DeviceChanged(name)) => println!("device: {name}"),
+      Ok(Event::VocalsMono) => println!("vocals: the track is mono"),
       Ok(Event::Loudness { lkfs, .. }) => println!("loudness: {lkfs:.2} LKFS"),
       Ok(Event::Error(err)) => {
         errors += 1;

@@ -1503,6 +1503,7 @@ impl App {
           Vec::new()
         }
       }
+      AudioEvent::VocalsMono => Vec::new(),
       AudioEvent::Error(AudioError::NoDevice) => self.device_lost(),
       AudioEvent::Error(AudioError::Stopped) => self.sound_stopped(),
       AudioEvent::DeviceChanged(device) => {
