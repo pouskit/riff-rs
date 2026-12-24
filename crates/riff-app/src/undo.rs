@@ -1,9 +1,13 @@
 //! Undo of a removal: what was taken is kept while a toast offers to give it back.
 
 use crate::app::{App, Effect, toast_timer};
-use crate::library::DeletedPlaylist;
+use crate::library::{DeletedPlaylist, RemovedLocal};
 use crate::player::SavedQueue;
+use crate::ui::ReplyTag;
+use crate::update::post_json;
 use crate::user_data::Track;
+use serde_json::json;
+use std::collections::HashSet;
 use std::time::Instant;
 
 /// What a removal took.
@@ -15,6 +19,8 @@ pub enum Undo {
   },
   Playlist(Box<DeletedPlaylist>),
   Queue(Box<SavedQueue>),
+  /// Their files are erased only once the offer is over.
+  LocalFiles(RemovedLocal),
 }
 
 impl App {
@@ -38,13 +44,14 @@ impl App {
   /// Shows the toast `message` offering `undo`, which replaces the removal offered so far.
   pub(crate) fn offer_undo(&mut self, undo: Undo, message: &str) -> Vec<Effect> {
     self.undo_generation += 1;
-    self.undo = Some((self.undo_generation, undo));
+    let previous = self.undo.replace((self.undo_generation, undo));
+    let mut effects = previous.map_or_else(Vec::new, |(_, undo)| self.forget_undo(undo));
     // Outside animation, `now` dates from the last frame.
     self.now = Instant::now();
     let shown = self
       .toasts
       .push_undo(message, self.undo_generation, self.now);
-    let effects = toast_timer(shown);
+    effects.extend(toast_timer(shown));
     self.toasts.stamp(self.now);
     effects
   }
@@ -70,6 +77,7 @@ impl App {
           self.ui.radio_waiting = false;
         }
       }
+      Undo::LocalFiles(removal) => self.data.restore_local_files(removal),
     }
     vec![self.data_changed()]
   }
@@ -77,10 +85,43 @@ impl App {
   /// Gives up the removal whose toast is gone.
   pub(crate) fn forget_expired_undo(&mut self) -> Vec<Effect> {
     let toasts = &self.toasts;
-    self
+    let expired = self
       .undo
       .take_if(|(offered, _)| !toasts.holds_undo(*offered));
-    Vec::new()
+    expired.map_or_else(Vec::new, |(_, undo)| self.forget_undo(undo))
+  }
+
+  /// What a removal that can no longer be undone still has to do, `self.undo` being the one offered now.
+  fn forget_undo(&self, undo: Undo) -> Vec<Effect> {
+    let Undo::LocalFiles(removal) = undo else {
+      return Vec::new();
+    };
+    let offered = match &self.undo {
+      Some((_, Undo::LocalFiles(next))) => Some(&next.ids),
+      _ => None,
+    };
+    // A file added again since, even if removed again, keeps its file.
+    let listed: HashSet<&str> = self
+      .data
+      .local_files
+      .iter()
+      .filter_map(|track| track.id.as_deref())
+      .collect();
+    let ids: Vec<&String> = removal
+      .ids
+      .iter()
+      .filter(|id| !listed.contains(id.as_str()) && !offered.is_some_and(|ids| ids.contains(id)))
+      .collect();
+    if ids.is_empty() {
+      return Vec::new();
+    }
+    // Clearing all would also erase the files the offered removal can give back.
+    let clear_all = self.data.local_files.is_empty() && offered.is_none();
+    vec![post_json(
+      ReplyTag::Ignored,
+      "/api/library-remove",
+      &json!({ "ids": ids, "clearAll": clear_all }),
+    )]
   }
 
   /// The data was replaced as a whole: what was removed from the old one is not for the new one.

@@ -2925,14 +2925,11 @@ impl App {
   }
 
   fn remove_local(&mut self, tracks: &[Track]) -> Vec<Effect> {
-    let ids = self.data.remove_local_files(tracks);
+    let removal = self.data.remove_local_files(tracks);
     let mut effects = vec![self.data_changed()];
-    if !ids.is_empty() {
-      effects.push(post_json(
-        ReplyTag::Ignored,
-        "/api/library-remove",
-        &json!({ "ids": ids, "clearAll": self.data.local_files.is_empty() }),
-      ));
+    if !removal.is_empty() {
+      let message = self.i18n.t("Removed from Local Files");
+      effects.extend(self.offer_undo(Undo::LocalFiles(removal), &message));
     }
     effects
   }
@@ -4392,11 +4389,7 @@ Platform: {}
     let list = self.ui.selection_list;
     self.clear_selection();
     match list {
-      Some(ListId::Local) => {
-        let mut effects = self.remove_local(&tracks);
-        effects.push(toast_effect("Removed from Local Files"));
-        effects
-      }
+      Some(ListId::Local) => self.remove_local(&tracks),
       Some(ListId::Playlist) => self.remove_playlist_tracks(&tracks),
       _ => Vec::new(),
     }

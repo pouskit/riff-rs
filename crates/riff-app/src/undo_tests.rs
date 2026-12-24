@@ -372,3 +372,148 @@ fn a_jam_opened_meanwhile_keeps_its_own_queue() {
   assert!(app.player.queue.is_empty());
   assert!(app.undo.is_none());
 }
+
+fn local(id: &str) -> Track {
+  Track {
+    path: Some(format!("/music/{id}.mp3")),
+    platform: Some("local".to_string()),
+    ..track(id)
+  }
+}
+
+/// My files hold these, and one of another one removed long ago.
+fn with_files(of: &[&str]) -> App {
+  let mut app = app();
+  app.data.local_files = of.iter().map(|id| local(id)).collect();
+  app.data.removed_local_paths = vec!["/music/old.mp3".to_string()];
+  app.refresh_orders();
+  app
+}
+
+fn files(app: &App) -> Vec<&str> {
+  ids(&app.data.local_files)
+}
+
+fn remove_files(app: &mut App, of: &[&str]) -> Vec<Effect> {
+  app.ui.selection_list = Some(ListId::Local);
+  app.ui.selection = of
+    .iter()
+    .map(|id| local(id).canonical_id(&app.data.platform))
+    .collect();
+  ui(app, UiMessage::SelectionRemove)
+}
+
+/// Ids, sorted, and `clearAll` of each `/api/library-remove` among `effects`.
+fn core_removals(effects: &[Effect]) -> Vec<(Vec<String>, bool)> {
+  effects
+    .iter()
+    .filter_map(|effect| match effect {
+      Effect::CoreJson {
+        path: "/api/library-remove",
+        body: Some(body),
+        ..
+      } => {
+        let body: serde_json::Value = serde_json::from_str(body).expect("json");
+        let mut ids: Vec<String> = serde_json::from_value(body["ids"].clone()).expect("ids");
+        ids.sort();
+        Some((ids, body["clearAll"].as_bool().expect("clearAll")))
+      }
+      _ => None,
+    })
+    .collect()
+}
+
+fn removal(of: &[&str], clear_all: bool) -> (Vec<String>, bool) {
+  (of.iter().map(ToString::to_string).collect(), clear_all)
+}
+
+#[test]
+fn files_are_erased_only_once_the_offer_is_over_and_only_once() {
+  let mut app = with_files(&["a", "b"]);
+  let effects = remove_files(&mut app, &["a", "b"]);
+  assert!(core_removals(&effects).is_empty());
+  assert_eq!(offer(&app), "Removed from Local Files");
+  let effects = expire(&mut app);
+  assert_eq!(core_removals(&effects), [removal(&["a", "b"], true)]);
+  let effects = app.update(Message::Escape);
+  assert!(core_removals(&effects).is_empty());
+}
+
+#[test]
+fn closing_the_toast_erases_the_files_too() {
+  let mut app = with_files(&["a", "b"]);
+  remove_files(&mut app, &["a"]);
+  let effects = app.update(Message::Escape);
+  assert_eq!(core_removals(&effects), [removal(&["a"], false)]);
+}
+
+#[test]
+fn files_given_back_are_never_erased_and_the_earlier_blacklist_stays() {
+  let mut app = with_files(&["a", "b", "c", "d"]);
+  remove_files(&mut app, &["a", "c"]);
+  assert_eq!(files(&app), ["b", "d"]);
+  let mut effects = undo(&mut app);
+  assert_eq!(files(&app), ["a", "b", "c", "d"]);
+  assert_eq!(app.data.removed_local_paths, ["/music/old.mp3"]);
+  assert_eq!(app.list_len(ListId::Local), 4);
+  effects.extend(expire(&mut app));
+  assert!(core_removals(&effects).is_empty());
+}
+
+#[test]
+fn a_second_removal_sends_the_first_without_clearing_what_it_can_still_give_back() {
+  let mut app = with_files(&["a", "b"]);
+  remove_files(&mut app, &["a"]);
+  let effects = remove_files(&mut app, &["b"]);
+  assert_eq!(core_removals(&effects), [removal(&["a"], false)]);
+  undo(&mut app);
+  assert_eq!(files(&app), ["b"]);
+  let effects = expire(&mut app);
+  assert!(core_removals(&effects).is_empty());
+}
+
+#[test]
+fn a_removal_of_something_else_sends_the_files_at_once() {
+  let mut app = with_files(&["a"]);
+  app
+    .player
+    .restore(tracks(&["q"]), Some(0), Some(track("q")));
+  remove_files(&mut app, &["a"]);
+  let effects = ui(&mut app, UiMessage::ClearQueue);
+  assert_eq!(core_removals(&effects), [removal(&["a"], true)]);
+}
+
+#[test]
+fn a_file_added_again_is_neither_erased_nor_doubled() {
+  let mut app = with_files(&["a", "b"]);
+  remove_files(&mut app, &["a"]);
+  app.data.merge_local_files(vec![local("a")]);
+  undo(&mut app);
+  assert_eq!(files(&app), ["b", "a"]);
+  remove_files(&mut app, &["b"]);
+  app.data.merge_local_files(vec![local("b")]);
+  let effects = expire(&mut app);
+  assert!(core_removals(&effects).is_empty(), "{effects:?}");
+}
+
+#[test]
+fn a_file_added_again_then_removed_again_keeps_its_file_while_offered() {
+  let mut app = with_files(&["a", "b"]);
+  remove_files(&mut app, &["a"]);
+  app.data.merge_local_files(vec![local("a")]);
+  app.refresh_orders();
+  let effects = remove_files(&mut app, &["a"]);
+  assert!(core_removals(&effects).is_empty(), "{effects:?}");
+  undo(&mut app);
+  assert_eq!(files(&app), ["b", "a"]);
+}
+
+#[test]
+fn replaced_data_leaves_the_files_alone() {
+  let mut app = with_files(&["a"]);
+  remove_files(&mut app, &["a"]);
+  app.data = UserData::default();
+  app.data_replaced();
+  let effects = expire(&mut app);
+  assert!(core_removals(&effects).is_empty());
+}
