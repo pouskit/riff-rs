@@ -126,6 +126,54 @@ fn settings_pages() {
   );
 }
 
+/// Snapshots of one settings page, one per screen until the pane no longer moves.
+fn capture_page(d: &mut Driver, category: Category, size: Size, lang: &str) {
+  d.send(Message::Settings(SettingsMessage::OpenCategory(category)));
+  d.advance(SETTLE);
+  // The margin under the close button: a slider under the pointer would take the wheel.
+  let over = Point::new(d.bounds("settings-close").center_x(), size.height * 0.5);
+  // The pane keeps the offset of the page left before.
+  d.wheel(over, 10_000.0);
+  d.advance(SETTLE);
+  let mut previous = None;
+  for part in 1..=8 {
+    d.leave();
+    let name = format!("{}-{lang}-{}-{part}", category.key(), size.height);
+    let path = d.snap(&name);
+    let shot = image::open(&path).expect("reading the PNG").into_rgba8();
+    if previous.as_ref() == Some(&shot) {
+      std::fs::remove_file(path).expect("removing a repeated page");
+      break;
+    }
+    previous = Some(shot);
+    d.wheel(over, -size.height * 0.6);
+    d.advance(SETTLE);
+  }
+}
+
+/// Every settings page at both sizes, the first one also in French. Full-size PNGs with `RIFF_DRIVE_FULL=1`.
+#[test]
+#[ignore]
+fn settings_captures() {
+  let mut app = drive_app();
+  app.settings.adv_open = true;
+  // A still playback bar: the end of a page is where two snapshots are the same.
+  app.playback.is_playing = false;
+  let mut d = Driver::new("settings_captures", app);
+  open_settings(&mut d);
+  for size in [SIZE, Size::new(1280.0, 720.0)] {
+    d.resize(size);
+    for category in Category::ALL {
+      capture_page(&mut d, category, size, "en");
+    }
+  }
+  d.app.i18n = I18n::load("fr", Path::new("absent")).into();
+  for size in [SIZE, Size::new(1280.0, 720.0)] {
+    d.resize(size);
+    capture_page(&mut d, Category::ALL[0], size, "fr");
+  }
+}
+
 #[test]
 #[ignore]
 fn interface_font() {
