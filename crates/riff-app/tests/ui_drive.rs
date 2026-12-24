@@ -1986,3 +1986,74 @@ fn small_screens() {
   d.escape();
   assert!(!d.app.panel_shown() && d.app.lyrics.panel_open);
 }
+
+/// Slowed, nightcore and rain per track: a pill, the pin, the next track and back, at three window sizes.
+#[test]
+#[ignore]
+fn track_sound() {
+  const SIZES: [(Size, &str); 3] = [
+    (SIZE, "1920"),
+    (Size::new(1280.0, 720.0), "1280"),
+    (Size::new(1000.0, 700.0), "1000"),
+  ];
+  fn each_size(d: &mut Driver, name: &str) {
+    for (size, width) in SIZES {
+      d.resize(size);
+      d.advance(SETTLE);
+      d.snap_crop(&format!("{name}-{width}"), Rectangle::with_size(size));
+    }
+    d.resize(SIZE);
+    d.advance(SETTLE);
+  }
+  let mut d = Driver::new("track_sound", drive_app());
+  // No ticker here: the sound moves at once.
+  d.app.settings.sound.smooth_presets = false;
+  d.click_text("Midnight City 1");
+  d.advance(SETTLE);
+  d.click_id("track-pill-p-slowed-rain");
+  assert_eq!(d.app.lit_track_preset(), Some("p_slowed_rain"));
+  d.click_id("track-pin");
+  assert_eq!(d.app.data.track_sounds.len(), 1);
+  d.hover(NEUTRAL);
+  each_size(&mut d, "expanded");
+
+  d.click_id("bar-next");
+  assert_eq!(d.app.lit_track_preset(), Some("p_default"));
+  assert!(!d.app.track_sound_pinned());
+  d.snap("next-track");
+  d.click_id("bar-previous");
+  assert_eq!(d.app.lit_track_preset(), Some("p_slowed_rain"));
+  assert!(d.app.track_sound_pinned());
+  d.snap("back");
+
+  d.click_id("bar-audio");
+  let card = Point::new(SIZE.width - 200.0, SIZE.height - 300.0);
+  d.send(Message::AudioPrefs(AudioMessage::Tab(AudioTab::Output)));
+  // Where "This track" gives way to the general list.
+  d.wheel(card, -5.0);
+  d.advance(SETTLE);
+  d.hover(NEUTRAL);
+  each_size(&mut d, "presets-all");
+  d.wheel(card, 40.0);
+  for (tab, name) in [
+    (AudioTab::Output, "presets"),
+    (AudioTab::Effects, "effects"),
+  ] {
+    d.send(Message::AudioPrefs(AudioMessage::Tab(tab)));
+    d.hover(NEUTRAL);
+    each_size(&mut d, name);
+    // The rest of the tab, below the fold of the card.
+    d.wheel(card, -40.0);
+    d.advance(SETTLE);
+    d.hover(NEUTRAL);
+    each_size(&mut d, &format!("{name}-end"));
+  }
+  // The longest labels.
+  d.app.i18n = std::sync::Arc::new(I18n::load("fr", Path::new("absent")));
+  d.send(Message::AudioPrefs(AudioMessage::Tab(AudioTab::Output)));
+  each_size(&mut d, "presets-fr");
+  d.escape();
+  d.advance(SETTLE);
+  d.hover(NEUTRAL);
+  each_size(&mut d, "expanded-fr");
+}

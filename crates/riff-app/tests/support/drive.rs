@@ -280,6 +280,21 @@ impl Driver {
     self.feed(&[Event::Mouse(mouse::Event::CursorMoved { position: point })]);
   }
 
+  /// Turns the wheel by `lines` at `point`, negative downwards.
+  pub fn wheel(&mut self, point: Point, lines: f32) {
+    self.note(&format!(
+      "wheel {lines} at ({:.0}, {:.0})",
+      point.x, point.y
+    ));
+    self.cursor = Some(point);
+    self.feed(&[
+      Event::Mouse(mouse::Event::CursorMoved { position: point }),
+      Event::Mouse(mouse::Event::WheelScrolled {
+        delta: mouse::ScrollDelta::Lines { x: 0.0, y: lines },
+      }),
+    ]);
+  }
+
   /// Takes the pointer out of the window.
   pub fn leave(&mut self) {
     self.note("pointer leaves the window");
