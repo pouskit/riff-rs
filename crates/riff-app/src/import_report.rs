@@ -2,7 +2,7 @@
 //!
 //! Pure logic: nothing is written here (no native file, no vault). The report only contains key names.
 
-use crate::settings::{DiscordStatus, DiscordTime, LegacyStorage, NativeSettings, UI_SCALE_RANGE};
+use crate::settings::{DiscordStatus, LegacyStorage, NativeSettings, UI_SCALE_RANGE};
 use crate::user_data::UserData;
 use material_colors::color::Rgb;
 use riff_core::secrets::SecretName;
@@ -163,6 +163,9 @@ const RETIRED: &[&str] = &[
   "riff_classic_track_rows",
   "riff_like_album_tracks",
   "riff_persist_sound_settings",
+  "riff_rs_discord_album",
+  "riff_rs_discord_cover",
+  "riff_rs_discord_time",
   "riff_search_artists",
   "riff_show_albums",
   "riff_show_local",
@@ -321,7 +324,6 @@ fn is_invalid(key: &str, value: &Value) -> bool {
     "riff_home_layout" => !matches!(text, "spotify" | "riff"),
     "riff_platform" => !matches!(text, "ytmusic" | "soundcloud"),
     "riff_rs_discord_status" => DiscordStatus::parse(text).is_none(),
-    "riff_rs_discord_time" => DiscordTime::parse(text).is_none(),
     "riff_volume" => !text.trim().parse::<f32>().is_ok_and(f32::is_finite),
     "riff_user_nickname" => text.trim().is_empty(),
     _ => false,
@@ -665,6 +667,9 @@ mod tests {
       "riff_tvk_visualizer_lyrics",
       "riff_tvk_visualizer_opacity",
       "riff_tvk_bg_blur",
+      "riff_rs_discord_time",
+      "riff_rs_discord_cover",
+      "riff_rs_discord_album",
     ];
     let entries: Map<String, Value> = KEYS
       .iter()
@@ -686,10 +691,10 @@ mod tests {
   #[test]
   fn an_unknown_discord_mode_is_reported_invalid() {
     let report = ImportReport::new(&storage_of(
-      r#"{ "riff_rs_discord_status": "track", "riff_rs_discord_time": "remaining" }"#,
+      r#"{ "riff_rs_discord_status": "track", "riff_volume": "loud" }"#,
     ));
     assert_eq!(report.imported, ["riff_rs_discord_status"]);
-    assert_eq!(report.invalid, ["riff_rs_discord_time"]);
+    assert_eq!(report.invalid, ["riff_volume"]);
     let report = ImportReport::new(&storage_of(r#"{ "riff_rs_discord_status": "album" }"#));
     assert_eq!(report.invalid, ["riff_rs_discord_status"]);
   }

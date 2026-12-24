@@ -4522,6 +4522,7 @@ fn motion_scenes() -> Vec<MotionScene> {
       times_ms: &[0, 45, 90, 180, 400],
       setup: |app, t0| {
         settings(app, Category::Integrations);
+        app.ui.prefs.unfolded = Some(riff_app::prefs::Panel::Import);
         app.ui.manage.spotify.connected = true;
         app.ui.manage.lastfm.connected = true;
         let key = motion::button_key_with("spotify", "manage.rs", "Log out", 0);

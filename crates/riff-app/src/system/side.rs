@@ -8,7 +8,7 @@ use super::{autostart, bridge};
 use crate::app::{App, Message};
 use crate::backend::Backend;
 use crate::images::Decoded;
-use crate::settings::{DiscordStatus, DiscordTime};
+use crate::settings::DiscordStatus;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -25,10 +25,7 @@ const DISCORD_DRIFT_MS: f64 = 2000.0;
 struct DiscordKey {
   enabled: bool,
   status: DiscordStatus,
-  time: DiscordTime,
-  cover: bool,
   paused_shown: bool,
-  album_shown: bool,
   /// Playback speed to the thousandth: a change sends `start` and the duration again.
   rate_milli: u32,
   /// `None`: no activity (nothing playing, or paused without "Show when paused").
@@ -251,10 +248,7 @@ impl SystemSide {
     let key = DiscordKey {
       enabled: settings.discord_rpc,
       status: settings.discord_status,
-      time: settings.discord_time,
-      cover: settings.discord_cover,
       paused_shown: settings.discord_paused,
-      album_shown: settings.discord_album,
       rate_milli: (bridge::discord_rate(app) * 1000.0).round() as u32,
       track: app
         .player
@@ -265,13 +259,12 @@ impl SystemSide {
           title: track.title.clone().unwrap_or_default(),
           artist: track.artist.clone().unwrap_or_default(),
           album: track.album.clone().unwrap_or_default(),
-          cover: bridge::discord_cover(track, settings).to_owned(),
+          cover: bridge::discord_cover(track).to_owned(),
           paused: paused.clone(),
         }),
     };
-    // Presence off, paused or without a shown timing: `start` is not sent, it does not count.
-    let timed =
-      key.enabled && paused.is_none() && key.track.is_some() && key.time != DiscordTime::Hidden;
+    // Presence off, paused or cleared: `start` is not sent, it does not count.
+    let timed = key.enabled && paused.is_none() && key.track.is_some();
     let position_ms = app.playback.position.as_secs_f64() * 1000.0;
     if let Some(sent) = &mut self.discord
       && sent.key == key
@@ -710,7 +703,6 @@ mod tests {
   fn a_late_public_cover_resends_discord() {
     let mut side = SystemSide::inactive();
     let mut app = playing_app();
-    app.settings.discord_time = DiscordTime::Hidden;
     assert!(side.push_discord(&app, 1_000_000));
     app.player.current.as_mut().unwrap().thumbnail = Some("https://img/a.jpg".into());
     assert!(side.push_discord(&app, 1_000_000));
@@ -767,12 +759,9 @@ mod tests {
     let mut side = SystemSide::inactive();
     let mut app = playing_app();
     assert!(side.push_discord(&app, 1_000_000));
-    let changes: [fn(&mut App); 7] = [
+    let changes: [fn(&mut App); 4] = [
       |app| app.settings.discord_status = DiscordStatus::Track,
-      |app| app.settings.discord_time = DiscordTime::Elapsed,
-      |app| app.settings.discord_cover = false,
       |app| app.settings.discord_paused = true,
-      |app| app.settings.discord_album = false,
       |app| app.player.current.as_mut().unwrap().album = Some("Record".into()),
       |app| app.settings.discord_rpc = false,
     ];
@@ -781,16 +770,6 @@ mod tests {
       assert!(side.push_discord(&app, 1_000_000));
       assert!(!side.push_discord(&app, 1_000_000));
     }
-  }
-
-  #[test]
-  fn the_hidden_time_ignores_the_position() {
-    let mut side = SystemSide::inactive();
-    let mut app = playing_app();
-    app.settings.discord_time = DiscordTime::Hidden;
-    assert!(side.push_discord(&app, 1_000_000));
-    app.playback.position = std::time::Duration::from_secs(150);
-    assert!(!side.push_discord(&app, 1_000_000));
   }
 
   #[test]

@@ -99,15 +99,9 @@
  "Always on top": "Toujours au premier plan",
  "Start with Windows": "Démarrer avec Windows",
  "Discord status": "Statut Discord",
- "Discord time": "Minutage Discord",
- "Discord cover": "Pochette sur Discord",
  "Show when paused": "Afficher en pause",
- "Album on cover hover": "Album au survol de la pochette",
  "Track": "Titre",
  "Track - Artist": "Titre - Artiste",
- "Progress bar": "Barre de progression",
- "Elapsed": "Temps écoulé",
- "Hidden": "Masqué",
  "Paused": "En pause",
  "Muffled": "Étouffé",
  "Party bathroom": "Salle de bain en soirée",
@@ -1012,5 +1006,8 @@
  "Background brightness": "Luminosité du fond",
  "Panel opacity": "Opacité des panneaux",
  "A language other than English or French sends interface texts to Google, or to DeepL if a key is set.": "Une langue autre que l'anglais ou le français envoie les textes de l'interface à Google, ou à DeepL si une clé est renseignée.",
- "A language sends lyrics to Google, or to DeepL if a key is set, and interface texts if the interface is not in English or French.": "Choisir une langue envoie les paroles à Google, ou à DeepL si une clé est renseignée, ainsi que les textes de l'interface si elle n'est ni en anglais ni en français."
+ "A language sends lyrics to Google, or to DeepL if a key is set, and interface texts if the interface is not in English or French.": "Choisir une langue envoie les paroles à Google, ou à DeepL si une clé est renseignée, ainsi que les textes de l'interface si elle n'est ni en anglais ni en français.",
+ "Playlists from Spotify, YouTube, SoundCloud, Deezer, Apple Music and Yandex.": "Playlists de Spotify, YouTube, SoundCloud, Deezer, Apple Music et Yandex.",
+ "Show": "Afficher",
+ "Hide": "Masquer"
 }

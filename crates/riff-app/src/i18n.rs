@@ -11,6 +11,9 @@ pub const CACHE_DIR: &str = "i18n";
 
 /// Strings shown by the shell, sent to `/api/i18n-batch` if network translation is enabled.
 pub const UI_KEYS: &[&str] = &[
+  "Playlists from Spotify, YouTube, SoundCloud, Deezer, Apple Music and Yandex.",
+  "Show",
+  "Hide",
   "A language other than English or French sends interface texts to Google, or to DeepL if a key is set.",
   "A language sends lyrics to Google, or to DeepL if a key is set, and interface texts if the interface is not in English or French.",
   "Edit",
@@ -269,15 +272,9 @@ pub const UI_KEYS: &[&str] = &[
   "Discord RPC",
   "Reconnect",
   "Discord status",
-  "Discord time",
-  "Discord cover",
   "Show when paused",
-  "Album on cover hover",
   "Track",
   "Track - Artist",
-  "Progress bar",
-  "Elapsed",
-  "Hidden",
   "Paused",
   "Show dynamic ambient color gradients behind interface panels",
   "Release notifications",
@@ -1587,15 +1584,9 @@ mod tests {
   fn discord_labels_are_translated() {
     let keys = [
       "Discord status",
-      "Discord time",
-      "Discord cover",
       "Show when paused",
-      "Album on cover hover",
       "Track",
       "Track - Artist",
-      "Progress bar",
-      "Elapsed",
-      "Hidden",
       "Paused",
     ];
     for lang in ["fr", "ru", "uk"] {

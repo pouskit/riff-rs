@@ -6,7 +6,6 @@ use super::common::{chip, setting_fill, setting_hover};
 use super::home::{self, Roles};
 use crate::app::{App, Message};
 use crate::languages::LANGUAGES;
-use crate::manage::{ImportKind, ManageMessage};
 use crate::motion::ControlKey;
 use crate::prefs::{
   self, BoolKey, Category, Control, Entry, ImmersiveMessage, IntKey, OrderList, Panel,
@@ -1632,7 +1631,6 @@ fn panel<'a>(app: &'a App, panel: Panel) -> Element<'a, Message> {
     Panel::Plugins => super::plugins::panel(app),
     // These three accounts have buttons with the same label ("Log out", "Log in", "Import library") whose presence depends on the
     // login: without salt, logging into an account shifts the rank of the following ones and the hover jumps to another button.
-    Panel::Spotify => crate::motion::keyed("spotify", || super::manage::spotify_panel(app)),
     Panel::Lastfm => crate::motion::keyed("lastfm", || super::manage::lastfm_panel(app)),
     Panel::YoutubeSignIn => crate::motion::keyed("youtube", || super::manage::youtube_panel(app)),
     Panel::AudioWindow => text_button(
@@ -1778,20 +1776,6 @@ fn entry_body<'a>(app: &'a App, p: Palette, entry: &'static Entry) -> Element<'a
       move |value| send(SettingsMessage::SetText(key, value)),
       false,
     )),
-    Control::Import(kind) => row![
-      label_text(p, app.i18n.t(entry.label)),
-      space().width(Fill),
-      big_pill(
-        app,
-        p,
-        app.i18n.t("Import"),
-        true,
-        Some(Message::Manage(ManageMessage::OpenImport(kind)))
-      )
-    ]
-    .spacing(metrics::ROW_TOP_GAP)
-    .align_y(Vertical::Center)
-    .into(),
     Control::Choice(key, options) => stacked(named_key(
       "settings",
       &key,
@@ -1862,25 +1846,6 @@ fn entry_body<'a>(app: &'a App, p: Palette, entry: &'static Entry) -> Element<'a
       container(blocked_panel(app)).padding(Padding::ZERO.top(tokens::css(6.0)))
     ]
     .spacing(tokens::css(14.0))
-    .into(),
-    Control::Panel(Panel::Spotify) => column![
-      row![
-        label_text(p, app.i18n.t(entry.label)),
-        space().width(Fill),
-        big_pill(
-          app,
-          p,
-          app.i18n.t("Import"),
-          true,
-          Some(Message::Manage(ManageMessage::OpenImport(
-            ImportKind::Spotify
-          )))
-        )
-      ]
-      .align_y(Vertical::Center),
-      panel(app, Panel::Spotify)
-    ]
-    .spacing(metrics::ROW_GAP)
     .into(),
     Control::Panel(Panel::SidebarOrder) => column![
       row![

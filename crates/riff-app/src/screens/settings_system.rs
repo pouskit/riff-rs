@@ -9,7 +9,7 @@ use super::settings::{
 use crate::app::{App, Message};
 use crate::backups::{self, counts_label, date_label};
 use crate::code_editor::{EditorMessage, EditorTarget};
-use crate::manage::{BREW_FFMPEG, FolderKind, ManageMessage, Progress};
+use crate::manage::{BREW_FFMPEG, FolderKind, ImportKind, ManageMessage, Progress};
 use crate::plugins::PluginMessage;
 use crate::prefs::{Category, Control, Entry, Panel, SettingsMessage, TextKey};
 use crate::prefs_visual::VisualMessage;
@@ -1904,6 +1904,78 @@ fn hint_padding() -> Padding {
 /// Discord rows of the Integrations tab (`index.html:2043-2087`); the others stay common. The settings
 /// of the activity take over the "Show artist in Discord status" row, which they replace, without its description:
 /// `.setting-item` margins without `.setting-hint`.
+/// A row whose `Show` button unfolds `body` under its name.
+fn unfold_row<'a>(
+  app: &'a App,
+  p: Palette,
+  entry: &'static Entry,
+  panel: Panel,
+  body: impl FnOnce() -> Element<'a, Message>,
+) -> Element<'a, Message> {
+  let open = app.ui.prefs.unfolded == Some(panel);
+  let toggle = pill(
+    p,
+    app.i18n.t(if open { "Hide" } else { "Show" }),
+    Kind::Outline,
+    Size::ROW,
+    None,
+    Some(send(SettingsMessage::Unfold(panel))),
+  );
+  let head = row![
+    name_column(app, p, entry, true),
+    named_key("settings-unfold", &entry.label, toggle)
+  ]
+  .spacing(tokens::settings::ROW_TOP_GAP)
+  .align_y(Vertical::Center);
+  if open {
+    column![head, body()]
+      .spacing(tokens::settings::ROW_GAP)
+      .into()
+  } else {
+    head.into()
+  }
+}
+
+/// The services a library or a playlist can be imported from. Spotify comes with its account.
+const IMPORT_SERVICES: [(&str, ImportKind); 7] = [
+  ("Spotify", ImportKind::Spotify),
+  ("YouTube", ImportKind::Link),
+  ("YouTube Music", ImportKind::Link),
+  ("SoundCloud", ImportKind::Link),
+  ("Apple Music", ImportKind::Apple),
+  ("Deezer", ImportKind::Link),
+  ("Yandex Music", ImportKind::Yandex),
+];
+
+fn import_services<'a>(app: &'a App, p: Palette) -> Element<'a, Message> {
+  let mut list = Column::new().spacing(tokens::settings::ROW_GAP);
+  for (service, kind) in IMPORT_SERVICES {
+    let import = pill(
+      p,
+      app.i18n.t("Import"),
+      Kind::Outline,
+      Size::ROW,
+      None,
+      Some(manage(ManageMessage::OpenImport(kind))),
+    );
+    list = list.push(
+      row![
+        name(p, app.i18n.t(service)),
+        space().width(Fill),
+        named_key("import", &service, import)
+      ]
+      .align_y(Vertical::Center),
+    );
+    if kind == ImportKind::Spotify {
+      // Its buttons share their labels with those of Last.fm: without salt, hovering one could light the other.
+      list = list.push(crate::motion::keyed("spotify", || {
+        super::manage::spotify_panel(app)
+      }));
+    }
+  }
+  list.into()
+}
+
 fn integrations_row<'a>(
   app: &'a App,
   p: Palette,
@@ -1917,7 +1989,7 @@ fn integrations_row<'a>(
   };
   let key = match entry.control {
     Control::Toggle(key) => key,
-    Control::Choice(key @ (TextKey::DiscordStatus | TextKey::DiscordTime), options) => {
+    Control::Choice(key @ TextKey::DiscordStatus, options) => {
       let select = named_key(
         "settings",
         &key,
@@ -1935,6 +2007,13 @@ fn integrations_row<'a>(
       .spacing(tokens::settings::ROW_TOP_GAP)
       .align_y(Vertical::Center);
       return Some((line.into(), padding));
+    }
+    Control::Panel(Panel::Import) => {
+      let services = || import_services(app, p);
+      return Some((
+        unfold_row(app, p, entry, Panel::Import, services),
+        hint_padding(),
+      ));
     }
     _ => return None,
   };
@@ -1962,9 +2041,7 @@ fn integrations_row<'a>(
       Some((line.into(), plain_padding()))
     }
     "YouTube Account" => Some((youtube_row(app, p, entry), hint_padding())),
-    "Discord cover" | "Show when paused" | "Album on cover hover" => {
-      Some((toggle_row(app, p, entry, hinted, on, message), padding))
-    }
+    "Show when paused" => Some((toggle_row(app, p, entry, hinted, on, message), padding)),
     _ => None,
   }
 }
@@ -2188,7 +2265,6 @@ mod tests {
     let drawn = [
       Panel::NativeThemes,
       Panel::Plugins,
-      Panel::Spotify,
       Panel::Lastfm,
       Panel::YoutubeSignIn,
       Panel::AudioWindow,
@@ -2239,12 +2315,11 @@ mod tests {
     );
     let p = Palette::of(&app);
     let rows: Vec<_> = crate::prefs::in_category(Category::Integrations)
-      .filter(|entry| entry.label != "Discord RPC")
+      .filter(|entry| entry.label != "Discord RPC" && entry.hint.is_empty())
       .filter_map(|entry| integrations_row(&app, p, entry).map(|(_, padding)| (entry, padding)))
       .collect();
-    assert_eq!(rows.len(), 5);
+    assert_eq!(rows.len(), 2);
     for (entry, padding) in rows {
-      assert!(entry.hint.is_empty(), "{}", entry.label);
       assert_eq!(padding, plain_padding(), "{}", entry.label);
     }
   }
@@ -2278,12 +2353,15 @@ mod tests {
   }
 
   #[test]
-  fn the_youtube_account_row_follows_spotify_in_integrations() {
+  fn the_youtube_account_row_sits_right_above_the_import_row() {
     let labels: Vec<&str> = crate::prefs::in_category(Category::Integrations)
       .map(|entry| entry.label)
       .collect();
-    let spotify = labels.iter().position(|label| *label == "Spotify").unwrap();
-    assert_eq!(labels[spotify + 1], "YouTube Account");
+    let youtube = labels
+      .iter()
+      .position(|label| *label == "YouTube Account")
+      .unwrap();
+    assert_eq!(labels[youtube + 1], "Import");
     assert!(
       crate::prefs::in_category(Category::Advanced).all(|entry| entry.label != "YouTube Account")
     );

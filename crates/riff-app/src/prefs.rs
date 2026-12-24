@@ -2,9 +2,8 @@
 
 use crate::app::{App, Effect, Message};
 use crate::languages::LANGUAGES;
-use crate::manage::ImportKind;
 use crate::prefs_visual::{VisualBool, VisualChoice, VisualInt};
-use crate::settings::{DEFAULT_HOME_ORDER, DiscordStatus, DiscordTime, ThemeMode, UI_SCALE_RANGE};
+use crate::settings::{DEFAULT_HOME_ORDER, DiscordStatus, ThemeMode, UI_SCALE_RANGE};
 use crate::system::wallpaper::{OutputMode, TransitionAnchor, TransitionEasing};
 use crate::theme::fonts::UiFont;
 use crate::theme::{ActiveTheme, ThemeSource};
@@ -128,9 +127,7 @@ pub enum BoolKey {
   TrayOnClose,
   MediaSession,
   DiscordRpc,
-  DiscordCover,
   DiscordPaused,
-  DiscordAlbum,
   UpdateCheck,
   ReleaseCheck,
   WallpaperSync,
@@ -174,7 +171,6 @@ pub enum TextKey {
   JamRelay,
   JamRendezvous,
   DiscordStatus,
-  DiscordTime,
 }
 
 /// Page blocks that are not simple controls.
@@ -189,7 +185,8 @@ pub enum Panel {
   Version,
   AudioWindow,
   Tools,
-  Spotify,
+  /// `Import`, unfolding to the services.
+  Import,
   Lastfm,
   YoutubeSignIn,
   Folders,
@@ -221,8 +218,6 @@ pub enum Control {
   VisualChoice(VisualChoice),
   /// Choice with side-by-side buttons (`.theme-mode-toggle`) rather than a list.
   Segmented(TextKey, &'static [(&'static str, &'static str)]),
-  /// Platform row with its `Import` button (`#card-*-import`).
-  Import(ImportKind),
 }
 
 /// Page entry. `label` and `hint` are translation keys.
@@ -251,6 +246,10 @@ const fn entry(
 /// YouTube playback connection.
 pub const YOUTUBE_HINT: &str =
   "Send your ratings to YouTube Music, read your likes and Song mixes. Off by default.";
+
+/// Under `Import`: what the row unfolds to.
+pub const IMPORT_HINT: &str =
+  "Playlists from Spotify, YouTube, SoundCloud, Deezer, Apple Music and Yandex.";
 
 /// Choice of `Lyrics translation` that sends nothing.
 pub const TRANSLATION_OFF: &str = "off";
@@ -292,17 +291,12 @@ const SEARCH_POSITIONS: &[(&str, &str)] =
   &[("left", "Left"), ("middle", "Middle"), ("right", "Right")];
 const HOME_LAYOUTS: &[(&str, &str)] = &[("spotify", "Spotify"), ("riff", "Riff")];
 const QUALITIES: &[(&str, &str)] = &[("low", "Low"), ("medium", "Medium"), ("high", "High")];
-/// Values of `DiscordStatus::key` et `DiscordTime::key`.
+/// Values of `DiscordStatus::key`.
 const DISCORD_STATUSES: &[(&str, &str)] = &[
   ("riff", "Riff"),
   ("artist", "Artist"),
   ("track", "Track"),
   ("track-artist", "Track - Artist"),
-];
-const DISCORD_TIMES: &[(&str, &str)] = &[
-  ("progress", "Progress bar"),
-  ("elapsed", "Elapsed"),
-  ("hidden", "Hidden"),
 ];
 
 /// The whole catalog, in page order.
@@ -682,27 +676,9 @@ pub const ENTRIES: &[Entry] = &[
   ),
   entry(
     Category::Integrations,
-    "Last.fm Scrobbling",
-    "",
-    Control::Panel(Panel::Lastfm),
-  ),
-  entry(
-    Category::Integrations,
     "Discord status",
     "",
     Control::Choice(TextKey::DiscordStatus, DISCORD_STATUSES),
-  ),
-  entry(
-    Category::Integrations,
-    "Discord time",
-    "",
-    Control::Choice(TextKey::DiscordTime, DISCORD_TIMES),
-  ),
-  entry(
-    Category::Integrations,
-    "Discord cover",
-    "",
-    Control::Toggle(BoolKey::DiscordCover),
   ),
   entry(
     Category::Integrations,
@@ -712,9 +688,9 @@ pub const ENTRIES: &[Entry] = &[
   ),
   entry(
     Category::Integrations,
-    "Album on cover hover",
+    "Last.fm Scrobbling",
     "",
-    Control::Toggle(BoolKey::DiscordAlbum),
+    Control::Panel(Panel::Lastfm),
   ),
   entry(
     Category::Integrations,
@@ -724,51 +700,15 @@ pub const ENTRIES: &[Entry] = &[
   ),
   entry(
     Category::Integrations,
-    "Spotify",
-    "",
-    Control::Panel(Panel::Spotify),
-  ),
-  entry(
-    Category::Integrations,
     "YouTube Account",
     YOUTUBE_HINT,
     Control::Panel(Panel::YoutubeSignIn),
   ),
   entry(
     Category::Integrations,
-    "YouTube",
-    "",
-    Control::Import(ImportKind::Link),
-  ),
-  entry(
-    Category::Integrations,
-    "YouTube Music",
-    "",
-    Control::Import(ImportKind::Link),
-  ),
-  entry(
-    Category::Integrations,
-    "SoundCloud",
-    "",
-    Control::Import(ImportKind::Link),
-  ),
-  entry(
-    Category::Integrations,
-    "Apple Music",
-    "",
-    Control::Import(ImportKind::Apple),
-  ),
-  entry(
-    Category::Integrations,
-    "Deezer",
-    "",
-    Control::Import(ImportKind::Link),
-  ),
-  entry(
-    Category::Integrations,
-    "Yandex Music",
-    "",
-    Control::Import(ImportKind::Yandex),
+    "Import",
+    IMPORT_HINT,
+    Control::Panel(Panel::Import),
   ),
   entry(
     Category::Storage,
@@ -941,6 +881,10 @@ const KEYWORDS: &[(&str, &str)] = &[
     "Lyrics translation",
     "translate translation language · traduire traduction langue",
   ),
+  (
+    "Import",
+    "spotify youtube link youtube music soundcloud deezer apple music yandex playlists · importer",
+  ),
 ];
 
 /// Entries of a category.
@@ -994,6 +938,8 @@ pub struct SettingsUi {
   pub order_drag: Option<(OrderList, usize)>,
   /// `translationEnabled` de `config.json`, lu au lancement.
   pub translation: bool,
+  /// Row unfolded by its button (`Import`, `Jam servers`).
+  pub unfolded: Option<Panel>,
   pub themes: Vec<crate::theme::file::ThemeEntry>,
 }
 
@@ -1047,6 +993,8 @@ pub enum SettingsMessage {
   AccentInput(String),
   /// `+` button of the accent swatches.
   AccentToggle,
+  /// `Show` or `Hide` button of a row that unfolds.
+  Unfold(Panel),
   /// `Configure` button of `Mesh gradient brightness`.
   MeshToggle,
   /// `Configure` button of `Sync Windows wallpaper`.
@@ -1125,9 +1073,7 @@ impl App {
       BoolKey::TrayOnClose => settings.tray_on_close,
       BoolKey::MediaSession => settings.media_session,
       BoolKey::DiscordRpc => settings.discord_rpc,
-      BoolKey::DiscordCover => settings.discord_cover,
       BoolKey::DiscordPaused => settings.discord_paused,
-      BoolKey::DiscordAlbum => settings.discord_album,
       BoolKey::UpdateCheck => settings.update_check,
       BoolKey::ReleaseCheck => settings.release_check,
       BoolKey::WallpaperSync => settings.wallpaper_sync.enabled,
@@ -1175,7 +1121,6 @@ impl App {
       TextKey::JamRelay => &self.settings.jam_relay,
       TextKey::JamRendezvous => &self.settings.jam_rendezvous,
       TextKey::DiscordStatus => self.settings.discord_status.key(),
-      TextKey::DiscordTime => self.settings.discord_time.key(),
     }
   }
 
@@ -1206,9 +1151,7 @@ impl App {
       BoolKey::TrayOnClose => settings.tray_on_close = value,
       BoolKey::MediaSession => settings.media_session = value,
       BoolKey::DiscordRpc => settings.discord_rpc = value,
-      BoolKey::DiscordCover => settings.discord_cover = value,
       BoolKey::DiscordPaused => settings.discord_paused = value,
-      BoolKey::DiscordAlbum => settings.discord_album = value,
       BoolKey::UpdateCheck => settings.update_check = value,
       BoolKey::ReleaseCheck => {
         settings.release_check = value;
@@ -1350,12 +1293,6 @@ impl App {
         };
         self.settings.discord_status = status;
       }
-      TextKey::DiscordTime => {
-        let Some(time) = DiscordTime::parse(&value) else {
-          return Vec::new();
-        };
-        self.settings.discord_time = time;
-      }
     }
     self.save_settings()
   }
@@ -1485,6 +1422,10 @@ impl App {
           }
           None => Vec::new(),
         }
+      }
+      SettingsMessage::Unfold(panel) => {
+        self.ui.prefs.unfolded = (self.ui.prefs.unfolded != Some(panel)).then_some(panel);
+        Vec::new()
       }
       SettingsMessage::AccentToggle => {
         self.ui.prefs.accent_open = !self.ui.prefs.accent_open;
@@ -1716,13 +1657,11 @@ mod tests {
       .any(|effect| matches!(effect, Effect::SaveSettings(_)))
   }
 
-  const ALL_BOOLS: [BoolKey; 25] = [
+  const ALL_BOOLS: [BoolKey; 23] = [
     BoolKey::TrayOnClose,
     BoolKey::MediaSession,
     BoolKey::DiscordRpc,
-    BoolKey::DiscordCover,
     BoolKey::DiscordPaused,
-    BoolKey::DiscordAlbum,
     BoolKey::UpdateCheck,
     BoolKey::ReleaseCheck,
     BoolKey::WallpaperSync,
@@ -1943,6 +1882,36 @@ mod tests {
   }
 
   #[test]
+  fn integrations_keeps_one_import_row() {
+    assert_eq!(
+      labels(Category::Integrations),
+      [
+        "Discord RPC",
+        "Discord status",
+        "Show when paused",
+        "Last.fm Scrobbling",
+        "Release notifications",
+        "YouTube Account",
+        "Import",
+      ]
+    );
+    for query in [
+      "spotify",
+      "youtube music",
+      "soundcloud",
+      "deezer",
+      "apple",
+      "yandex",
+    ] {
+      assert!(
+        found(query).contains(&"Import"),
+        "{query}: {:?}",
+        found(query)
+      );
+    }
+  }
+
+  #[test]
   fn the_search_finds_a_setting_of_any_category() {
     let found = matching("crossf", |label| label.to_string());
     assert_eq!(found.len(), 1);
@@ -2125,29 +2094,13 @@ mod tests {
   }
 
   #[test]
-  fn the_discord_rows_are_grouped_at_the_top_of_integrations() {
-    let labels: Vec<&str> = in_category(Category::Integrations)
-      .map(|entry| entry.label)
-      .collect();
-    assert_eq!(
-      labels[..8],
-      [
-        "Discord RPC",
-        "Last.fm Scrobbling",
-        "Discord status",
-        "Discord time",
-        "Discord cover",
-        "Show when paused",
-        "Album on cover hover",
-        "Release notifications"
-      ]
-    );
-    assert!(in_category(Category::Advanced).all(|entry| !entry.label.contains("Discord")));
-    assert!(
-      ENTRIES
-        .iter()
-        .all(|entry| entry.label != "Show artist in Discord status")
-    );
+  fn a_row_unfolds_and_folds_again() {
+    let mut app = app();
+    assert_eq!(app.ui.prefs.unfolded, None);
+    send(&mut app, SettingsMessage::Unfold(Panel::Import));
+    assert_eq!(app.ui.prefs.unfolded, Some(Panel::Import));
+    send(&mut app, SettingsMessage::Unfold(Panel::Import));
+    assert_eq!(app.ui.prefs.unfolded, None);
   }
 
   #[test]
@@ -2162,10 +2115,6 @@ mod tests {
       keys(DISCORD_STATUSES),
       DiscordStatus::ALL.map(|status| status.key().to_string())
     );
-    assert_eq!(
-      keys(DISCORD_TIMES),
-      DiscordTime::ALL.map(|time| time.key().to_string())
-    );
     let mut app = app();
     for (key, _) in DISCORD_STATUSES {
       let effects = send(
@@ -2175,19 +2124,6 @@ mod tests {
       assert!(saved(&effects));
       assert_eq!(app.text_pref(TextKey::DiscordStatus), *key);
     }
-    for (key, _) in DISCORD_TIMES {
-      send(
-        &mut app,
-        SettingsMessage::SetText(TextKey::DiscordTime, (*key).to_string()),
-      );
-      assert_eq!(app.text_pref(TextKey::DiscordTime), *key);
-    }
-    let effects = send(
-      &mut app,
-      SettingsMessage::SetText(TextKey::DiscordTime, "oops".to_string()),
-    );
-    assert!(effects.is_empty());
-    assert_eq!(app.settings.discord_time, DiscordTime::Hidden);
   }
 
   /// Labels of a category, in page order.

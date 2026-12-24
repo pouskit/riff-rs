@@ -139,38 +139,6 @@ impl DiscordStatus {
   }
 }
 
-/// Discord activity timing (`Discord time`). Default last, as for [`DiscordStatus`].
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
-#[serde(rename_all = "kebab-case")]
-pub enum DiscordTime {
-  /// Start only.
-  Elapsed,
-  Hidden,
-  /// Start and end: progress bar.
-  #[default]
-  #[serde(other)]
-  Progress,
-}
-
-impl DiscordTime {
-  pub const ALL: [Self; 3] = [Self::Progress, Self::Elapsed, Self::Hidden];
-
-  /// Value stored and sent to `riff_core::discord`.
-  #[must_use]
-  pub const fn key(self) -> &'static str {
-    match self {
-      Self::Progress => "progress",
-      Self::Elapsed => "elapsed",
-      Self::Hidden => "hidden",
-    }
-  }
-
-  #[must_use]
-  pub fn parse(value: &str) -> Option<Self> {
-    Self::ALL.into_iter().find(|time| time.key() == value)
-  }
-}
-
 /// Settings of `native-settings.json`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
@@ -237,14 +205,8 @@ pub struct NativeSettings {
   pub discord_rpc: bool,
   /// Discord status row (`riff_rs_discord_status`; absent: from `riff_discord_artist_status`).
   pub discord_status: DiscordStatus,
-  /// Minutage Discord (`riff_rs_discord_time`).
-  pub discord_time: DiscordTime,
-  /// Cover in the Discord activity (`riff_rs_discord_cover`).
-  pub discord_cover: bool,
   /// Activity kept while paused (`riff_rs_discord_paused`); disabled: cleared, as in Riff.
   pub discord_paused: bool,
-  /// Album on cover hover (`riff_rs_discord_album`).
-  pub discord_album: bool,
   /// Reduce motion (`riff_adv_reduce_motion`, `app.js:1094`). Absent: the system preference, reread at each launch
   /// (`systemPrefersReducedMotion`), comme un Riff vierge.
   #[serde(skip_serializing_if = "Option::is_none")]
@@ -325,10 +287,7 @@ impl Default for NativeSettings {
       media_session: true,
       discord_rpc: true,
       discord_status: DiscordStatus::default(),
-      discord_time: DiscordTime::default(),
-      discord_cover: true,
       discord_paused: false,
-      discord_album: true,
       update_check: true,
       release_check: false,
       ytm_account: false,
@@ -448,13 +407,7 @@ impl NativeSettings {
         .map_or(defaults.media_session, |value| value == "true"),
       discord_rpc: storage.text("devsize_discord_rpc") != Some("false"),
       discord_status: discord_status_from(storage),
-      discord_time: storage
-        .text("riff_rs_discord_time")
-        .and_then(DiscordTime::parse)
-        .unwrap_or_default(),
-      discord_cover: storage.text("riff_rs_discord_cover") != Some("false"),
       discord_paused: storage.text("riff_rs_discord_paused") == Some("true"),
-      discord_album: storage.text("riff_rs_discord_album") != Some("false"),
       update_check: defaults.update_check,
       release_check: defaults.release_check,
       ytm_account: defaults.ytm_account,
@@ -636,10 +589,7 @@ impl NativeSettings {
       "riff_rs_discord_status",
       self.discord_status.key().to_string(),
     );
-    put("riff_rs_discord_time", self.discord_time.key().to_string());
-    put("riff_rs_discord_cover", word(self.discord_cover));
     put("riff_rs_discord_paused", word(self.discord_paused));
-    put("riff_rs_discord_album", word(self.discord_album));
     if let Some(reduced) = self.reduce_motion {
       put("riff_adv_reduce_motion", word(reduced));
     }
@@ -1251,6 +1201,9 @@ mod tests {
       "showLocal": false,
       "showAlbums": false,
       "searchAlbums": false,
+      "discordTime": "hidden",
+      "discordCover": false,
+      "discordAlbum": false,
       "visual": {
         "wordSource": "estimate",
         "lyricsAutoscroll": false,
@@ -1300,6 +1253,19 @@ mod tests {
       .collect();
     assert!(tabs.iter().any(|id| id == "local"), "{tabs:?}");
     assert!(tabs.iter().any(|id| id == "albums"), "{tabs:?}");
+    app.player.current = Some(crate::user_data::Track {
+      album: Some("Record".into()),
+      thumbnail: Some("https://img/a.jpg".into()),
+      ..crate::user_data::Track::default()
+    });
+    app.playback.is_playing = true;
+    let activity = crate::system::bridge::discord_info(&app, 0).expect("activity");
+    assert_eq!(activity["album"], "Record");
+    assert_eq!(activity["thumbnail"], "https://img/a.jpg");
+    assert!(
+      activity.get("timeDisplay").is_none(),
+      "always the progress bar"
+    );
     // The sound is always kept from one launch to the next.
     assert!(!app.startup_sound().is_empty());
     assert!((app.ui.audio.live.reverb - 40.0).abs() < 1e-3);
@@ -1582,9 +1548,7 @@ mod tests {
       DiscordStatus::Riff,
       "unknown value: the old key"
     );
-    let blank = from("{}");
-    assert_eq!(blank.discord_time, DiscordTime::Progress);
-    assert!(blank.discord_cover && !blank.discord_paused && blank.discord_album);
+    assert!(!from("{}").discord_paused);
   }
 
   #[test]
@@ -1606,33 +1570,26 @@ mod tests {
       tray_on_close: false,
       discord_rpc: false,
       discord_status: DiscordStatus::Riff,
-      discord_time: DiscordTime::Hidden,
-      discord_cover: false,
       discord_paused: true,
-      discord_album: false,
       ..NativeSettings::default()
     });
     assert!(!off.tray_on_close && !off.discord_rpc);
-    assert_eq!(
-      (off.discord_status, off.discord_time),
-      (DiscordStatus::Riff, DiscordTime::Hidden)
-    );
-    assert!(!off.discord_cover && off.discord_paused && !off.discord_album);
-    for (status, time) in [
-      (DiscordStatus::Artist, DiscordTime::Progress),
-      (DiscordStatus::Track, DiscordTime::Elapsed),
-      (DiscordStatus::TrackArtist, DiscordTime::Hidden),
+    assert_eq!(off.discord_status, DiscordStatus::Riff);
+    assert!(off.discord_paused);
+    for status in [
+      DiscordStatus::Artist,
+      DiscordStatus::Track,
+      DiscordStatus::TrackArtist,
     ] {
       let on = round_trip(NativeSettings {
         tray_on_close: true,
         discord_rpc: true,
         discord_status: status,
-        discord_time: time,
         ..NativeSettings::default()
       });
       assert!(on.tray_on_close && on.discord_rpc);
-      assert_eq!((on.discord_status, on.discord_time), (status, time));
-      assert!(on.discord_cover && !on.discord_paused && on.discord_album);
+      assert_eq!(on.discord_status, status);
+      assert!(!on.discord_paused);
     }
   }
 
@@ -1687,30 +1644,19 @@ mod tests {
     let path = dir.join(FILE_NAME);
     let settings = NativeSettings {
       discord_status: DiscordStatus::TrackArtist,
-      discord_time: DiscordTime::Elapsed,
       discord_paused: true,
       ..NativeSettings::default()
     };
     settings.save(&path).unwrap();
     let raw: Value = serde_json::from_str(&fs::read_to_string(&path).unwrap()).unwrap();
-    assert_eq!(
-      (&raw["discordStatus"], &raw["discordTime"]),
-      (&json!("track-artist"), &json!("elapsed"))
-    );
+    assert_eq!(raw["discordStatus"], json!("track-artist"));
     assert_eq!(
       NativeSettings::load_or_import(&path, &LegacyStorage::default()),
       settings
     );
-    fs::write(
-      &path,
-      r#"{ "discordStatus": "later", "discordTime": "later" }"#,
-    )
-    .unwrap();
+    fs::write(&path, r#"{ "discordStatus": "later" }"#).unwrap();
     let loaded = NativeSettings::load_or_import(&path, &LegacyStorage::default());
-    assert_eq!(
-      (loaded.discord_status, loaded.discord_time),
-      (DiscordStatus::Artist, DiscordTime::Progress)
-    );
+    assert_eq!(loaded.discord_status, DiscordStatus::Artist);
     assert!(corrupt_copies(&dir.join("native-settings.json")).is_empty());
   }
 

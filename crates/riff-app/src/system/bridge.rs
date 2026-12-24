@@ -4,7 +4,6 @@ use super::Command;
 use super::now_playing::NowPlaying;
 use super::protocol::LyricsState;
 use crate::app::{App, Message};
-use crate::settings::NativeSettings;
 use crate::ui::PlayerMessage;
 use crate::user_data::{Track, is_youtube_id};
 use riff_core::services::youtube::extract_yt_id_from_any;
@@ -127,12 +126,9 @@ pub fn discord_paused_label(app: &App) -> Option<String> {
 }
 
 /// Image of the Discord activity. Only an `http(s)` cover is passed (Discord loads it on its side, as in
-/// the original); without it, Riff's icon on Discord's CDN. "Discord cover" off: no image.
+/// the original); without it, Riff's icon on Discord's CDN.
 #[must_use]
-pub fn discord_cover<'a>(track: &'a Track, settings: &NativeSettings) -> &'a str {
-  if !settings.discord_cover {
-    return "";
-  }
+pub fn discord_cover(track: &Track) -> &str {
   [track.thumbnail.as_deref(), track.cover.as_deref()]
     .into_iter()
     .flatten()
@@ -185,21 +181,16 @@ pub fn discord_info(app: &App, unix_ms: i64) -> Option<Value> {
   if paused_label.is_some() && !settings.discord_paused {
     return None;
   }
-  let album = track
-    .album
-    .as_deref()
-    .filter(|_| settings.discord_album)
-    .unwrap_or("");
+  let album = track.album.as_deref().unwrap_or("");
   let mut info = json!({
     "title": track.title.as_deref().filter(|title| !title.is_empty()).unwrap_or("Unknown Track"),
     "artist": artist_of(track),
     "album": album,
     "statusDisplay": settings.discord_status.key(),
-    "timeDisplay": settings.discord_time.key(),
     "paused": paused_label.is_some(),
     "duration": track.duration.unwrap_or(0.0) / discord_rate(app),
     "repoUrl": format!("https://github.com/{}", super::updates::REPOSITORY),
-    "thumbnail": discord_cover(track, settings),
+    "thumbnail": discord_cover(track),
     "platform": track.platform.as_deref().unwrap_or(""),
     "startTimestamp": discord_start(app, unix_ms),
   });
@@ -217,7 +208,7 @@ mod tests {
   use super::*;
   use crate::i18n::I18n;
   use crate::lyrics::model::{Line, Lyrics};
-  use crate::settings::{DiscordStatus, DiscordTime, NativeSettings};
+  use crate::settings::{DiscordStatus, NativeSettings};
   use crate::window::PersistedWindowState;
 
   fn app() -> App {
@@ -379,7 +370,6 @@ mod tests {
     assert_eq!(info["startTimestamp"], 999_970);
     assert_eq!(info["thumbnail"], "https://img.example/c.jpg");
     assert_eq!(info["statusDisplay"], "artist");
-    assert_eq!(info["timeDisplay"], "progress");
     assert_eq!(info["paused"], false);
     assert!(info.get("pausedLabel").is_none());
     app.playback.is_playing = false;
@@ -565,26 +555,14 @@ mod tests {
   }
 
   #[test]
-  fn discord_gets_no_image_with_the_cover_switch_off() {
-    let mut app = playing_app();
-    app.settings.discord_cover = false;
-    assert_eq!(discord_info(&app, 0).unwrap()["thumbnail"], "");
-    app.player.current.as_mut().unwrap().thumbnail = None;
-    assert_eq!(discord_info(&app, 0).unwrap()["thumbnail"], "");
-  }
-
-  #[test]
-  fn discord_album_and_modes_follow_the_settings() {
+  fn discord_shows_the_album_and_the_chosen_status() {
     let mut app = playing_app();
     app.player.current.as_mut().unwrap().album = Some("Record".into());
     assert_eq!(discord_info(&app, 0).unwrap()["album"], "Record");
-    app.settings.discord_album = false;
     app.settings.discord_status = DiscordStatus::TrackArtist;
-    app.settings.discord_time = DiscordTime::Elapsed;
     let info = discord_info(&app, 0).unwrap();
-    assert_eq!(info["album"], "");
+    assert_eq!(info["album"], "Record");
     assert_eq!(info["statusDisplay"], "track-artist");
-    assert_eq!(info["timeDisplay"], "elapsed");
   }
 
   #[test]

@@ -469,16 +469,6 @@ enum Status {
   TrackArtist,
 }
 
-/// Displayed timing (`timeDisplay`).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Time {
-  /// Start and end: progress bar.
-  Progress,
-  /// Start only: elapsed time.
-  Elapsed,
-  Hidden,
-}
-
 struct Params {
   details: String,
   state: String,
@@ -492,7 +482,6 @@ struct Params {
   duration: i64,
   /// `status_display_type`: 1 = `state`, 2 = `details`; `None` = application name.
   display_type: Option<u8>,
-  time: Time,
   paused: bool,
 }
 
@@ -511,11 +500,6 @@ impl Params {
       Some("track") => Status::Track,
       Some("track-artist") => Status::TrackArtist,
       _ => Status::Artist,
-    };
-    let time = match info.get("timeDisplay").and_then(Value::as_str) {
-      Some("elapsed") => Time::Elapsed,
-      Some("hidden") => Time::Hidden,
-      _ => Time::Progress,
     };
     let paused = info.get("paused").and_then(Value::as_bool) == Some(true);
     let title = text("title", "Unknown Track");
@@ -576,7 +560,6 @@ impl Params {
       start,
       duration,
       display_type,
-      time,
       paused,
     }
   }
@@ -589,14 +572,14 @@ impl Params {
       "state": self.state,
       "instance": false,
     });
-    let timestamps = match self.time {
-      _ if self.paused => None,
-      Time::Progress if self.duration > 0 => {
-        Some(json!({ "start": self.start, "end": self.start + self.duration }))
+    // Start and end draw a progress bar; without a duration, the elapsed time.
+    let timestamps = (!self.paused).then(|| {
+      if self.duration > 0 {
+        json!({ "start": self.start, "end": self.start + self.duration })
+      } else {
+        json!({ "start": self.start })
       }
-      Time::Progress | Time::Elapsed => Some(json!({ "start": self.start })),
-      Time::Hidden => None,
-    };
+    });
     if let Some(timestamps) = timestamps {
       a["timestamps"] = timestamps;
     }
@@ -760,23 +743,10 @@ mod tests {
 
   #[test]
   fn the_progress_time_sends_start_and_end() {
-    let a =
-      activity_of(json!({ "timeDisplay": "progress", "startTimestamp": 50, "duration": 100 }));
+    let a = activity_of(json!({ "startTimestamp": 50, "duration": 100 }));
     assert_eq!(a["timestamps"], json!({ "start": 50, "end": 150 }));
-    let live = activity_of(json!({ "timeDisplay": "progress", "startTimestamp": 50 }));
+    let live = activity_of(json!({ "startTimestamp": 50 }));
     assert_eq!(live["timestamps"], json!({ "start": 50 }), "no duration");
-  }
-
-  #[test]
-  fn the_elapsed_time_sends_the_start_only() {
-    let a = activity_of(json!({ "timeDisplay": "elapsed", "startTimestamp": 50, "duration": 100 }));
-    assert_eq!(a["timestamps"], json!({ "start": 50 }));
-  }
-
-  #[test]
-  fn the_hidden_time_sends_no_timestamps() {
-    let a = activity_of(json!({ "timeDisplay": "hidden", "startTimestamp": 50, "duration": 100 }));
-    assert!(a.get("timestamps").is_none());
   }
 
   #[test]
