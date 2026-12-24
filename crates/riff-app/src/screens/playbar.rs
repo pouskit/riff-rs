@@ -262,40 +262,21 @@ fn skip_style(roles: Roles, mix: HoverMix) -> impl Fn(&Theme, button::Status) ->
 
 /// `.btn-play-pause`: `primary` (92 % on hover, mixed with white), or transparent with
 /// `play-btn-nobg` (`styles.css:3040-3090`, `11801-11815`).
-fn play_style(
-  roles: Roles,
-  filled: bool,
-  radius: f32,
-) -> impl Fn(&Theme, button::Status) -> button::Style {
+fn play_style(roles: Roles, radius: f32) -> impl Fn(&Theme, button::Status) -> button::Style {
   move |theme, status| {
     let hovered = matches!(status, button::Status::Hovered | button::Status::Pressed);
-    let (background, label) = if filled {
-      let fill = if hovered {
-        blend(roles.play, Color::WHITE, 0.92)
-      } else {
-        roles.play
-      };
-      (Some(fill), roles.on_primary)
+    let fill = if hovered {
+      blend(roles.play, Color::WHITE, 0.92)
     } else {
-      let fill = match status {
-        button::Status::Hovered => Some(Color::from_rgba(1.0, 1.0, 1.0, 0.08)),
-        button::Status::Pressed => Some(Color::from_rgba(1.0, 1.0, 1.0, 0.14)),
-        _ => None,
-      };
-      (fill, roles.on_surface)
+      roles.play
     };
     let style = button::Style {
-      background: background.map(Background::Color),
-      text_color: label,
+      background: Some(Background::Color(fill)),
+      text_color: roles.on_primary,
       border: border::rounded(radius),
       ..button::Style::default()
     };
-    // A transparent play button (`play-btn-nobg`) stays without a contour.
-    if filled {
-      outlined(theme, status, style)
-    } else {
-      style
-    }
+    outlined(theme, status, style)
   }
 }
 
@@ -990,12 +971,7 @@ fn play_content<'a>(
   let wait = &app.play_wait;
   let hidden = wait.icon_hidden(app.now);
   let spinner_start = wait.spinner_since().filter(|_| wait.spinner_shown(app.now));
-  let filled = app.settings.play_btn_bg;
-  let label = if filled {
-    roles.on_primary
-  } else {
-    roles.on_surface
-  };
+  let label = roles.on_primary;
   if hidden <= 0.0 && spinner_start.is_none() {
     return container(play_icon(glyph, morph, label, 1.0))
       .center(Fill)
@@ -1014,17 +990,12 @@ fn play_content<'a>(
     .center(Fill)
   ];
   if spinner_start.is_some() {
-    // `.btn-play-pause .m3-btn-shape-spinner`: `on-primary`, or `primary` with `play-btn-nobg` (`styles.css:10843`, `11817`).
-    let color = if filled {
-      roles.on_primary
-    } else {
-      roles.primary
-    };
+    // `.btn-play-pause .m3-btn-shape-spinner`: `on-primary` (`styles.css:10843`).
     layers = layers.push(
       container(spinner::shape_spinner(
         tokens::shape_spinner::PLAY_SIZE,
         app.shape_pose(),
-        color,
+        roles.on_primary,
       ))
       .center(Fill),
     );
@@ -1071,7 +1042,7 @@ fn transport<'a>(app: &App, roles: Roles) -> Element<'a, Message> {
         bar::PLAY_HEIGHT,
         pose.radius,
         None,
-        play_style(roles, app.settings.play_btn_bg, pose.radius),
+        play_style(roles, pose.radius),
       ),
     ),
     app.i18n.t(tips::play(playing)),

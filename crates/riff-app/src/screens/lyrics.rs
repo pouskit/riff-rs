@@ -11,7 +11,6 @@ use crate::lyrics::tvk::{self, LineLook, TvkFont, TvkMessage, TvkSlider};
 use crate::lyrics::update::{LyricsMessage, TVK_BAR_ZONE};
 use crate::motion::{TvkPanelPose, ViewPose};
 use crate::prefs::SettingsMessage;
-use crate::prefs_visual::{VisualBool, VisualMessage};
 use crate::theme::tokens::karaoke as k;
 use crate::theme::{icons, tokens};
 use crate::ui::PlayerMessage;
@@ -1119,10 +1118,6 @@ fn tvk_message(message: TvkMessage) -> Message {
   lyric(LyricsMessage::Tvk(message))
 }
 
-fn visual_message(message: VisualMessage) -> Message {
-  Message::Settings(SettingsMessage::Visual(message))
-}
-
 /// One option of the font list.
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct FontOption {
@@ -1281,11 +1276,6 @@ fn tvk_panel(app: &App, window: Size) -> Element<'_, Message> {
       t("No-lyrics visualizer"),
       visual.tvk_visualizer,
       |next| tvk_message(TvkMessage::Visualizer(next)),
-    ))
-    .push(tvk_toggle(
-      t("Connected wave style"),
-      visual.viz_connected,
-      |next| visual_message(VisualMessage::Bool(VisualBool::VizConnected, next)),
     ));
   controls = controls.push(
     row![

@@ -384,7 +384,6 @@ fn banner_mask(t: f32, fade: f32) -> f32 {
 /// toward the panel by the mask. The fade masks the whole: a veil of the background color, whose
 /// opacity and hue follow the break points of the mask and the veil, gives the same result.
 fn banner<'a>(app: &'a App, roles: Roles) -> Option<Element<'a, Message>> {
-  let visual = &app.settings.visual;
   let (_, opacity, fade) = app.banner_effects();
   let fade = (fade as f32 / 100.0).clamp(0.0, 1.0);
   if fade <= 0.0 {
@@ -392,7 +391,7 @@ fn banner<'a>(app: &'a App, roles: Roles) -> Option<Element<'a, Message>> {
   }
   let picture = super::backdrop::layer_image_rounded(
     &app.visuals.banner,
-    banner_fit(&visual.banner_fit),
+    ContentFit::Cover,
     opacity as f32 / 100.0,
     rp::RADIUS,
   )?;
@@ -423,15 +422,6 @@ fn banner<'a>(app: &'a App, roles: Roles) -> Option<Element<'a, Message>> {
         .border(border::rounded(rp::RADIUS))
     });
   Some(stack![picture, veil].width(Fill).height(Fill).into())
-}
-
-/// `riff_banner_fit`: banner `object-fit`. Any unknown value gives `zoom`, as in Riff.
-fn banner_fit(key: &str) -> ContentFit {
-  match key {
-    "fit" => ContentFit::Contain,
-    "stretch" => ContentFit::Fill,
-    _ => ContentFit::Cover,
-  }
 }
 
 /// Round button of `.lyrics-action-btn`: 32 px, white background at 12 %, `primary` on hover
@@ -725,14 +715,6 @@ pub fn panel(app: &App) -> Element<'_, Message> {
 #[cfg(test)]
 mod tests {
   use super::*;
-
-  #[test]
-  fn the_banner_fit_of_riff_maps_to_a_content_fit() {
-    assert_eq!(banner_fit("fit"), ContentFit::Contain);
-    assert_eq!(banner_fit("zoom"), ContentFit::Cover);
-    assert_eq!(banner_fit("stretch"), ContentFit::Fill);
-    assert_eq!(banner_fit("autre"), ContentFit::Cover);
-  }
 
   #[test]
   fn the_cover_follows_the_clamps_of_riff() {

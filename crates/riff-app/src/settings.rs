@@ -31,8 +31,7 @@ pub const UI_SCALE_RANGE: (u32, u32) = (80, 130);
 /// Value of `settings-slider-scale` in `index.html`.
 const DEFAULT_UI_SCALE: u32 = 105;
 const DEFAULT_NICKNAME: &str = "User";
-const DEFAULT_CATEGORY: &str = "interface";
-const DEFAULT_HOME_LAYOUT: &str = "spotify";
+const DEFAULT_CATEGORY: &str = "appearance";
 const DEFAULT_DOWNLOAD_FORMAT: &str = "mp3";
 /// Home sections, in the order of `DEFAULT_HOME_ORDER`.
 pub const DEFAULT_HOME_ORDER: [&str; 5] = [
@@ -158,20 +157,13 @@ pub struct NativeSettings {
   pub screen: Screen,
   /// UI scale in percent, over [`UI_SCALE_RANGE`].
   pub ui_scale: u32,
-  pub compact_engine_btns: bool,
-  pub hide_engine_btns: bool,
-  pub play_btn_bg: bool,
   pub show_explicit: bool,
   pub home_order: Vec<String>,
-  pub intensity_bg: bool,
-  pub highlight_buttons: bool,
-  pub hide_titlebar: bool,
   /// Interface font, applied at the next launch (`theme::fonts::apply`). Not a Riff setting: no `riff_*` key.
   pub ui_font: UiFont,
   pub home_wave: bool,
   pub home_recent: bool,
   pub home_artists: bool,
-  pub home_layout: String,
   pub nickname: String,
   /// Name shown in a jam; empty: default name.
   pub jam_name: String,
@@ -253,19 +245,12 @@ impl Default for NativeSettings {
       native_theme: None,
       screen: Screen::default(),
       ui_scale: DEFAULT_UI_SCALE,
-      compact_engine_btns: false,
-      hide_engine_btns: false,
-      play_btn_bg: true,
       show_explicit: true,
       home_order: DEFAULT_HOME_ORDER.iter().map(ToString::to_string).collect(),
-      intensity_bg: false,
-      highlight_buttons: true,
-      hide_titlebar: false,
       ui_font: UiFont::default(),
       home_wave: true,
       home_recent: true,
       home_artists: true,
-      home_layout: DEFAULT_HOME_LAYOUT.to_string(),
       nickname: DEFAULT_NICKNAME.to_string(),
       jam_name: String::new(),
       jam_relay: String::new(),
@@ -350,22 +335,12 @@ impl NativeSettings {
         .and_then(|v| v.trim().parse::<u32>().ok())
         .filter(|v| (UI_SCALE_RANGE.0..=UI_SCALE_RANGE.1).contains(v))
         .unwrap_or(defaults.ui_scale),
-      compact_engine_btns: storage.text("riff_compact_engine_btns") == Some("1"),
-      hide_engine_btns: storage.text("riff_hide_engine_btns") == Some("1"),
-      play_btn_bg: storage.text("riff_play_btn_bg") != Some("false"),
       show_explicit: storage.text("riff_show_explicit") != Some("0"),
       home_order: home_order_from(storage.text("riff_home_order")),
-      intensity_bg: storage.text("riff_adv_intensity_bg") == Some("true"),
-      highlight_buttons: storage.text("riff_highlight_buttons") != Some("0"),
-      hide_titlebar: storage.text("riff_adv_hide_titlebar") == Some("true"),
       ui_font: defaults.ui_font,
       home_wave: storage.text("riff_adv_my_wave") != Some("false"),
       home_recent: storage.text("riff_adv_jump_back") != Some("false"),
       home_artists: storage.text("riff_adv_fav_artists") != Some("false"),
-      home_layout: match storage.text("riff_home_layout") {
-        Some("riff") => "riff".to_string(),
-        _ => defaults.home_layout,
-      },
       nickname: storage
         .text("riff_user_nickname")
         .filter(|v| !v.trim().is_empty())
@@ -540,21 +515,14 @@ impl NativeSettings {
     put("riff_theme_intensity", self.theme_intensity.to_string());
     put("riff_palette_style", self.palette_style.clone());
     put("devsize_ui_scale", self.ui_scale.to_string());
-    put("riff_compact_engine_btns", bit(self.compact_engine_btns));
-    put("riff_hide_engine_btns", bit(self.hide_engine_btns));
-    put("riff_play_btn_bg", word(self.play_btn_bg));
     put("riff_show_explicit", bit(self.show_explicit));
     put(
       "riff_home_order",
       serde_json::to_string(&self.home_order).unwrap_or_default(),
     );
-    put("riff_adv_intensity_bg", word(self.intensity_bg));
-    put("riff_highlight_buttons", bit(self.highlight_buttons));
-    put("riff_adv_hide_titlebar", word(self.hide_titlebar));
     put("riff_adv_my_wave", word(self.home_wave));
     put("riff_adv_jump_back", word(self.home_recent));
     put("riff_adv_fav_artists", word(self.home_artists));
-    put("riff_home_layout", self.home_layout.clone());
     put("riff_user_nickname", self.nickname.clone());
     if let Some(avatar) = &self.avatar {
       put("riff_user_avatar", avatar.clone());
@@ -1096,12 +1064,9 @@ mod tests {
   fn the_defaults_match_the_page_of_riff() {
     let settings = NativeSettings::default();
     assert_eq!(settings.ui_scale, 105);
-    assert!(settings.play_btn_bg);
     assert!(settings.show_explicit);
-    assert!(settings.highlight_buttons);
-    assert_eq!(settings.home_layout, "spotify");
     assert_eq!(settings.nickname, "User");
-    assert_eq!(settings.settings_cat, "interface");
+    assert_eq!(settings.settings_cat, "appearance");
   }
 
   #[test]
@@ -1117,19 +1082,12 @@ mod tests {
     let (_, storage) = storage_with(
       r#"{
         "devsize_ui_scale": "115",
-        "riff_compact_engine_btns": "1",
-        "riff_hide_engine_btns": "1",
-        "riff_play_btn_bg": "false",
         "riff_show_explicit": "0",
         "riff_home_order": "[\"sp-trend-sec\",\"inconnue\"]",
-        "riff_adv_intensity_bg": "true",
-        "riff_highlight_buttons": "0",
         "riff_adv_albums": "false",
-        "riff_adv_hide_titlebar": "true",
         "riff_adv_my_wave": "false",
         "riff_adv_jump_back": "false",
         "riff_adv_fav_artists": "false",
-        "riff_home_layout": "riff",
         "riff_user_nickname": "Hugo",
         "riff_user_avatar": "a.png",
         "riff_settings_cat": "theme"
@@ -1137,9 +1095,6 @@ mod tests {
     );
     let settings = NativeSettings::imported_from(&storage);
     assert_eq!(settings.ui_scale, 115);
-    assert!(settings.compact_engine_btns);
-    assert!(settings.hide_engine_btns);
-    assert!(!settings.play_btn_bg);
     assert!(!settings.show_explicit);
     assert_eq!(
       settings.home_order,
@@ -1151,13 +1106,9 @@ mod tests {
         "sp-artists-sec"
       ]
     );
-    assert!(settings.intensity_bg);
-    assert!(!settings.highlight_buttons);
-    assert!(settings.hide_titlebar);
     assert!(!settings.home_wave);
     assert!(!settings.home_recent);
     assert!(!settings.home_artists);
-    assert_eq!(settings.home_layout, "riff");
     assert_eq!(settings.nickname, "Hugo");
     assert_eq!(settings.avatar.as_deref(), Some("a.png"));
     assert_eq!(settings.settings_cat, "theme");
@@ -1170,8 +1121,6 @@ mod tests {
       theme_mode: ThemeMode::Light,
       theme_brightness: 33,
       ui_scale: 115,
-      play_btn_bg: false,
-      home_layout: "riff".into(),
       nickname: "Hugo".into(),
       download_format: "flac".into(),
       proxy_list: vec!["http://p:1".into()],
@@ -1196,15 +1145,45 @@ mod tests {
 
   /// A file as written before the settings were cut in half, every removed setting away from its fixed value.
   fn retired_settings() -> Value {
-    json!({
+    let mut settings = json!({
       "classicTrackRows": true,
       "showLocal": false,
       "showAlbums": false,
       "searchAlbums": false,
+      "compactEngineBtns": true,
+      "hideEngineBtns": true,
+      "playBtnBg": false,
+      "hideTitlebar": true,
+      "intensityBg": true,
+      "highlightButtons": false,
+      "homeLayout": "riff",
+      "homeWave": false,
       "discordTime": "hidden",
       "discordCover": false,
       "discordAlbum": false,
-      "visual": {
+      "sound": { "persist": false, "smoothPresets": false, "audio": { "reverb": 40.0 } }
+    });
+    settings["visual"] = json!({
+        "barWave": true,
+        "barVizBehind": true,
+        "barVizOpacity": 80,
+        "vizSens": 200,
+        "vizSmooth": 10,
+        "vizConnected": true,
+        "m3Cover": false,
+        "meshGradient": true,
+        "meshBrightness": 50,
+        "meshFollowIntensity": false,
+        "mesh": { "speed": 40.0 },
+        "trackBanners": true,
+        "bannerMedia": "file:///banner.png",
+        "bannerFit": "stretch",
+        "bannerBlur": 9,
+        "bannerOpacity": 40,
+        "bannerFade": 40,
+        "bgOpacity": 40,
+        "coverBg": true,
+        "coverBgBrightness": 90,
         "wordSource": "estimate",
         "lyricsAutoscroll": false,
         "lyricsSpeed": 2.5,
@@ -1214,9 +1193,8 @@ mod tests {
         "tvkVisualizerLyrics": false,
         "tvkVisualizerOpacity": 30,
         "tvkBgBlur": 50
-      },
-      "sound": { "persist": false, "smoothPresets": false, "audio": { "reverb": 40.0 } }
-    })
+    });
+    settings
   }
 
   /// Every value of `expected` is in `saved`, at the same place.
@@ -1266,9 +1244,43 @@ mod tests {
       activity.get("timeDisplay").is_none(),
       "always the progress bar"
     );
+    // No request for the home page, which `homeWave` cut.
+    assert!(app.home_loads().is_empty());
+    assert!(!app.has_backdrop(), "neither mesh nor blurred cover");
+    assert!(app.m3_cover_on());
+    assert!(
+      app.banner_url().is_none(),
+      "no banner without one chosen for the track"
+    );
+    assert_eq!(
+      app.visual_choice(crate::prefs_visual::VisualChoice::BarViz),
+      "wide"
+    );
     // The sound is always kept from one launch to the next.
     assert!(!app.startup_sound().is_empty());
     assert!((app.ui.audio.live.reverb - 40.0).abs() < 1e-3);
+  }
+
+  #[test]
+  fn the_three_visualizers_of_an_older_file() {
+    for (visual, expected) in [
+      (json!({ "barWave": false, "barVizBehind": false }), "off"),
+      (json!({ "barWave": true, "barVizBehind": false }), "small"),
+      (json!({ "barWave": true, "barVizBehind": true }), "wide"),
+    ] {
+      let (dir, storage) = storage_with("{}");
+      let path = dir.join(FILE_NAME);
+      fs::write(&path, json!({ "visual": visual }).to_string()).unwrap();
+      let app = crate::app::App::new(
+        crate::window::PersistedWindowState::default(),
+        NativeSettings::load_or_import(&path, &storage),
+        crate::i18n::I18n::default(),
+      );
+      assert_eq!(
+        app.visual_choice(crate::prefs_visual::VisualChoice::BarViz),
+        expected
+      );
+    }
   }
 
   #[test]

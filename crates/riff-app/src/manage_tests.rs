@@ -970,7 +970,6 @@ fn importing_an_account_ignores_proxy_background_and_media_paths() {
   assert!(settings.proxy_list.is_empty());
   assert_eq!(settings.avatar, None);
   assert_eq!(settings.visual.bg_url, "");
-  assert_eq!(settings.visual.banner_media, "");
   assert_eq!(settings.visual.track_art, json!({}));
   assert_eq!(settings.theme_accent, "#112233");
   assert_eq!(app.data.favorites[0].thumbnail, None);
@@ -1046,13 +1045,7 @@ fn account_local_keys_cover_every_path_or_url_key() {
   // Keys that look like a path or a URL but only hold a number, a flag or a name.
   const NOT_A_LOCATION: &[&str] = &[
     "riff_bg_blur",
-    "riff_bg_opacity",
-    "riff_banner_blur",
-    "riff_banner_opacity",
-    "riff_banner_fade",
-    "riff_banner_fit",
     "riff_adv_banners",
-    "riff_adv_track_banners",
     "riff_adv_fav_artists",
     "riff_blocked_artists",
     "riff_discord_artist_status",
@@ -1062,12 +1055,6 @@ fn account_local_keys_cover_every_path_or_url_key() {
     "riff_removed_local_paths",
     "riff_win_global_media_keys",
     // Flags and numbers.
-    "riff_adv_cover_bg",
-    "riff_adv_intensity_bg",
-    "riff_cover_bg_brightness",
-    "riff_m3_cover",
-    "riff_play_btn_bg",
-    "riff_rs_discord_cover",
     "riff_tvk_cover_mode",
     // Track lists: their sources are filtered by `confine_tracks` at import.
     "devsize_local_files",

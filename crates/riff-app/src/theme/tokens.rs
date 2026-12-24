@@ -86,10 +86,6 @@ pub mod shell {
   pub const SEARCH_TEXT: f32 = css(19.0);
   /// `--engine-w` measured: `.platform-switch-container` with 2 buttons, 306.9 CSS px.
   pub const ENGINE_WIDTH: f32 = css(307.0);
-  /// `--engine-w` in compact mode (`app.js:14527`).
-  pub const ENGINE_WIDTH_COMPACT: f32 = css(124.0);
-  /// `--engine-gap`.
-  pub const ENGINE_GAP: f32 = css(16.0);
   /// `.platform-pill-switch` : `padding: 4px; gap: 4px`.
   pub const PLATFORM_PILL_PADDING: f32 = css(4.0);
   /// `.platform-btn`: measured height 29.96 CSS px (`layout.json`, `platform-ytm.css.h`).
@@ -1897,10 +1893,6 @@ pub mod settings {
     /// YouTube account tile: 34 px, 10 px corners, white background, 20 x 14 px logo (`index.html:2357`).
     pub const YT_TILE: f32 = css(34.0);
     pub const YT_TILE_RADIUS: f32 = css(10.0);
-    /// Home layout: `.theme-mode-btn` with a 15 px icon and `gap: 6px` (`index.html:2603`).
-    pub const LAYOUT_ICON: f32 = 15.0;
-    pub const LAYOUT_GAP: f32 = css(6.0);
-    pub const LAYOUT_HINT_TOP: f32 = css(6.0);
 
     /// `.adv-section-header`: `padding: 8px 0`, 18 px chevron in `outline` (`styles.css:3804-3821`).
     pub const ADV_HEADER_PADDING_Y: f32 = css(8.0);
@@ -2060,19 +2052,6 @@ pub mod settings {
   pub const SWATCH_RING_OFFSET: f32 = css(3.0);
   /// `.theme-custom-color-btn svg`: 14 px cross (`index.html:1549`).
   pub const SWATCH_PLUS: f32 = css(14.0);
-
-  /// `.hue-seg`: 12 segments 16 px high in a 28 px area, `gap: 4px`, 11 px hole on each side of the knob (`styles.css:7577-7582`, `app.js:16721-16736`).
-  pub const HUE_HEIGHT: f32 = css(28.0);
-  pub const HUE_TRACK_HEIGHT: f32 = css(16.0);
-  pub const HUE_SEGMENTS: usize = 12;
-  pub const HUE_SEGMENT_GAP: f32 = css(4.0);
-  pub const HUE_KNOB_CLEARANCE: f32 = css(11.0);
-  /// Segment corners: 8 px at the band ends, 4 px elsewhere.
-  pub const HUE_SEGMENT_OUTER: f32 = css(8.0);
-  pub const HUE_SEGMENT_INNER: f32 = css(4.0);
-  /// `hsl(h 75% 55%)` at each segment end (`app.js:16728`).
-  pub const HUE_SATURATION: f32 = 0.75;
-  pub const HUE_LIGHTNESS: f32 = 0.55;
 
   /// `.btn-pill-primary` and `.btn-outline-pill`: 40 px high, 14 px, weight 500; `padding` of 24 px (filled) or 20 px (outline) (`styles.css:3303-3345`).
   pub const BUTTON_HEIGHT: f32 = css(40.0);
@@ -2449,49 +2428,6 @@ pub mod fade_up {
   /// `.playlist-pick-item`: `m3FadeUp 200ms ... backwards` (`styles.css:3995`), offset `idx * 25ms` (`app.js:13543`).
   pub const PICK_MS: f32 = 200.0;
   pub const PICK_STEP_MS: f32 = 25.0;
-}
-
-/// Background mesh `.bg-mesh-layer` and preview `.mesh-preview-bg` (`meshFloat`). Without a motion capture: values read from `styles.css`
-/// and `app.js` of Riff.
-pub mod mesh {
-  use super::css;
-
-  /// `.bg-mesh-layer { inset: -40px }`: the layer overflows the window by 40 px on each side (`styles.css:160`).
-  pub const INSET: f32 = css(40.0);
-  /// `.mesh-preview-bg { inset: -20px }` in `.mesh-preview-box` (`styles.css:6891`).
-  pub const PREVIEW_INSET: f32 = css(20.0);
-  /// `.mesh-preview-box`: 280 x 160, `border-radius: var(--md-shape-corner-m)` (12 px), 1 px border (`styles.css:6878-6888`, `71`).
-  pub const PREVIEW_WIDTH: f32 = css(280.0);
-  pub const PREVIEW_HEIGHT: f32 = css(160.0);
-  pub const PREVIEW_RADIUS: f32 = css(12.0);
-  pub const PREVIEW_BORDER: f32 = css(1.0);
-
-  /// `@keyframes meshFloat`: `scale(s) translate(x%, y%)` at 0 %, 50 % and 100 % (`styles.css:169-173`). `(scale, x, y)`, the
-  /// offsets as a fraction of the layer (the percentage of a `translate` refers to the element's box), scale center at the
-  /// center of the layer (default `transform-origin`, no other in `styles.css`).
-  pub const FLOAT_KEYS: [(f32, f32, f32); 3] =
-    [(1.0, 0.0, 0.0), (1.06, 0.02, 0.015), (1.03, -0.015, 0.01)];
-  /// `animation: meshFloat var(--mesh-speed) ease-in-out infinite alternate` (`styles.css:166`): `ease-in-out` applies to each
-  /// segment between two keyframes (`cubic-bezier(0.42, 0, 0.58, 1)`).
-  pub const FLOAT_CURVE: [f32; 4] = [0.42, 0.0, 0.58, 1.0];
-
-  /// Alphas of the two `updateMeshGradient` ellipses, dark then light theme, before the brightness (`app.js:1703-1704`).
-  pub const ALPHA_DARK: (f32, f32) = (0.55, 0.45);
-  pub const ALPHA_LIGHT: (f32, f32) = (0.22, 0.18);
-  /// `transparent 70 %` and `transparent 65 %` of the two `radial-gradient` (`app.js:1712-1713`).
-  pub const STOP_FIRST: f32 = 0.70;
-  pub const STOP_SECOND: f32 = 0.65;
-  /// `linear-gradient(to bottom, transparent 35%, var(--md-sys-color-background) 85%)` (`app.js:1711`).
-  pub const RAMP_FROM: f32 = 0.35;
-  pub const RAMP_TO: f32 = 0.85;
-
-  /// Fade of layers A and B: `.bg-mesh-layer` requests `500ms cubic-bezier(0.2, 0, 0, 1)` (`styles.css:161`) but `#bg-mesh-a,
-  /// #bg-mesh-b { transition: opacity 500ms ease }` (`styles.css:9186-9193`) wins by specificity (id). In practice this
-  /// fade never runs: `.bg-mesh-layer[style*="opacity: 0"] { display: none !important }` (`styles.css:11750`) hides the layer
-  /// as soon as `updateMeshGradient` sets `opacity: 0` inline (`app.js:1675-1677`, `1721`), and a layer going from `display: none` to
-  /// shown does not start a transition. Key changes, activation and cut-off are therefore hard cuts.
-  pub const FADE_MS: f32 = 500.0;
-  pub const FADE_CURVE: [f32; 4] = [0.25, 0.1, 0.25, 1.0];
 }
 
 /// Lyrics scrolling and active line transition (`15-paroles`). Durations in ms, `cubic-bezier` curves.

@@ -624,7 +624,7 @@ fn top_card<'a>(app: &'a App, roles: Roles, content: Top) -> Element<'a, Message
     responsive(move |room| line(ellipsize(&label, size, font, room.width), size, font, color))
       .height(size * tokens::home::H2_LINE)
   };
-  let pill = action_pill(app, roles, app.i18n.t("Play"), icons::PL_PLAY, true, play);
+  let pill = action_pill(roles, app.i18n.t("Play"), icons::PL_PLAY, true, play);
   let body = column![
     cover,
     space().height(metrics::TOP_GAP),
@@ -747,7 +747,6 @@ fn grid<'a>(app: &'a App, roles: Roles) -> Element<'a, Message> {
 
 fn retry<'a>(app: &App, roles: Roles) -> Element<'a, Message> {
   let pill = action_pill(
-    app,
     roles,
     app.i18n.t("Retry"),
     icons::SP_REFRESH,

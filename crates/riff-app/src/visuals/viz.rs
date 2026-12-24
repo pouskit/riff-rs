@@ -2,7 +2,7 @@
 
 use crate::theme::tokens::halo;
 use crate::visuals::shapes;
-use std::f32::consts::{PI, TAU};
+use std::f32::consts::TAU;
 
 /// Frequency bytes read at each frame: `frequencyBinCount` for a 128 FFT.
 pub const FREQ_BINS: usize = 64;
@@ -37,14 +37,11 @@ const fn rate_target(playing: bool) -> f32 {
   if playing { 1.0 } else { 0.25 }
 }
 
-/// `vizSettings`: smoothing and sensitivity in percent, clamped.
-#[must_use]
-pub fn viz_settings(smooth: u32, sens: u32) -> (f32, f32) {
-  (
-    (smooth as f32 / 100.0).clamp(0.0, 0.95),
-    (sens as f32 / 100.0).clamp(0.0, 3.0),
-  )
-}
+/// Smoothing and sensitivity of the visualizers (`vizSettings`: `riff_viz_smooth` and `riff_viz_sens`, fixed).
+pub const SMOOTH: f32 = 0.55;
+pub const SENSITIVITY: f32 = 1.0;
+/// Opacity of the wide visualizer of the playback bar (`riff_bar_viz_opacity`, fixed).
+pub const BAR_OPACITY: f32 = 0.22;
 
 /// Background bar: `barBgSmoothedHeights`.
 #[derive(Debug, Clone, PartialEq)]
@@ -149,66 +146,6 @@ pub fn gap_bars(freq: &[u8], playing: bool, min: f32, max: f32) -> [f32; 4] {
       .round()
       .clamp(min, max)
   })
-}
-
-/// Liquid of `drawConnectedLiquidWave`: springs and phase.
-#[derive(Debug, Clone, PartialEq, Default)]
-pub struct LiquidWave {
-  nodes: Vec<f32>,
-  phase: f32,
-}
-
-impl LiquidWave {
-  /// A frame: contour points, from the left edge to the right edge, in pixels.
-  pub fn points(&mut self, heights: &[f32], width: f32, height: f32) -> Vec<(f32, f32)> {
-    const COUNT: usize = 34;
-    if heights.is_empty() || width <= 0.0 || height <= 0.0 {
-      return Vec::new();
-    }
-    self.phase += 0.075;
-    self.nodes.resize(COUNT, 0.0);
-    let last = heights.len() - 1;
-    let reference = (height * 0.85).max(22.0);
-    for (index, node) in self.nodes.iter_mut().enumerate() {
-      let x = index as f32 / (COUNT - 1) as f32;
-      let distance = (x - 0.5).abs() * 2.0;
-      let mapped = if x >= 0.5 {
-        distance.powf(0.82) * last.min(18) as f32
-      } else {
-        distance.powf(0.78) * last.min(15) as f32
-      };
-      let low = mapped.floor() as usize;
-      let high = (low + 1).min(last);
-      let fraction = mapped - low as f32;
-      let raw = heights[low] * (1.0 - fraction) + heights[high] * fraction;
-      let boosted = ((raw - 1.8).max(0.0) / reference).min(1.0).powf(0.62) * height * 1.18;
-      // In f32, sin(PI) is negative and its power would be NaN.
-      let envelope = (x * PI).sin().max(0.0).powf(0.58);
-      let rank = index as f32;
-      let harmonic = if boosted > 0.6 {
-        ((rank * 0.65 + self.phase).sin() * 0.14 + (rank * 0.35 - self.phase * 1.3).cos() * 0.09)
-          * boosted
-      } else {
-        0.0
-      };
-      let target = ((boosted + harmonic) * envelope).clamp(0.0, height - 1.5);
-      *node += (target - *node) * if target > *node { 0.68 } else { 0.22 };
-      if *node < 0.15 {
-        *node = 0.0;
-      }
-    }
-    let step = width / (COUNT + 1) as f32;
-    let mut points = Vec::with_capacity(COUNT + 2);
-    points.push((0.0, height));
-    for index in 0..COUNT {
-      let previous = self.nodes[index.saturating_sub(1)];
-      let next = self.nodes[(index + 1).min(COUNT - 1)];
-      let value = previous * 0.2 + self.nodes[index] * 0.6 + next * 0.2;
-      points.push(((index + 1) as f32 * step, (height - value).max(1.0)));
-    }
-    points.push((width, height));
-    points
-  }
 }
 
 /// Shaped cover state: `m3c` (`app.js:286`). The draw of the next shape is decided by the caller.
@@ -358,13 +295,6 @@ mod tests {
   }
 
   #[test]
-  fn the_settings_are_bounded_like_viz_settings() {
-    assert_eq!(viz_settings(55, 100), (0.55, 1.0));
-    assert_eq!(viz_settings(99, 400), (0.95, 3.0));
-    assert_eq!(viz_settings(0, 0), (0.0, 0.0));
-  }
-
-  #[test]
   fn the_background_bars_follow_the_formula_of_riff() {
     let mut bars = BarBackground::default();
     let freq = [255_u8; FREQ_BINS];
@@ -459,39 +389,6 @@ mod tests {
     freq[3] = 128;
     assert_eq!(gap_bars(&freq, true, 3.0, 22.0), [22.0, 11.0, 3.0, 3.0]);
     assert_eq!(gap_bars(&freq, false, 3.0, 22.0), [3.0; 4]);
-  }
-
-  #[test]
-  fn the_liquid_wave_starts_and_ends_on_the_bottom_edge() {
-    let mut wave = LiquidWave::default();
-    let points = wave.points(&[30.0; 52], 340.0, 36.0);
-    assert_eq!(points.first(), Some(&(0.0, 36.0)));
-    assert_eq!(points.last(), Some(&(340.0, 36.0)));
-    assert_eq!(points.len(), 36);
-  }
-
-  #[test]
-  fn the_liquid_wave_rises_with_the_signal_and_stays_in_the_zone() {
-    let mut wave = LiquidWave::default();
-    let flat: Vec<f32> = wave
-      .points(&[0.0; 52], 340.0, 36.0)
-      .iter()
-      .map(|point| point.1)
-      .collect();
-    assert!(
-      flat.iter().all(|y| close(*y, 36.0) || *y >= 35.0),
-      "{flat:?}"
-    );
-    let mut active = LiquidWave::default();
-    let mut last = Vec::new();
-    for _ in 0..20 {
-      last = active.points(&[30.0; 52], 340.0, 36.0);
-    }
-    let top = last
-      .iter()
-      .map(|point| point.1)
-      .fold(f32::INFINITY, f32::min);
-    assert!((1.0..20.0).contains(&top), "{top}");
   }
 
   #[test]

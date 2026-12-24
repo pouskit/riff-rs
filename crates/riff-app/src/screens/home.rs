@@ -1,5 +1,5 @@
-//! Home `#view-discover` of Riff 44.1.1, "spotify" layout (`riff_home_layout`, default of a
-//! fresh Riff): "For you", "Home" and "Trending now", then the favorite artists
+//! Home `#view-discover` of Riff 44.1.1, "spotify" layout, the default of a
+//! fresh Riff: "For you", "Home" and "Trending now", then the favorite artists
 //! (`index.html:549-617`, `styles.css:9281-9420`, `app.js:24907-25600`). The dimensions are in
 //! pixels CSS convertis par [`tokens::css`] ; voir [`tokens::home`].
 //!

@@ -155,13 +155,6 @@ impl Gate {
   }
 }
 
-/// `meshFloat` is stopped by `body.perf` (`styles.css:7542`), by the reduction (declaration without `!important`) and by
-/// `@media (prefers-reduced-motion: reduce)` (`styles.css:175-180`), which follows the system preference even if the setting says otherwise.
-#[must_use]
-pub fn mesh_frozen() -> bool {
-  Gate::BOTH.instant() || system_prefers_reduced()
-}
-
 /// System "reduce animations" preference (`systemPrefersReducedMotion`, `app.js:1090`). The bench forces it by
 /// [`inject_system_preference`] so as not to depend on the machine; otherwise Windows reads `SPI_GETCLIENTAREAANIMATION`.
 #[must_use]
@@ -2632,18 +2625,13 @@ mod tests {
   }
 
   #[test]
-  fn the_system_preference_alone_freezes_the_mesh_and_the_sleep_dot() {
+  fn the_system_preference_alone_freezes_the_sleep_dot() {
     let _switches = Switches::set(false, false);
     let t0 = Instant::now();
     let mut audio = AudioMotion::default();
     audio.start_dot(t0);
-    assert!(!mesh_frozen());
     assert!(audio.dot_pose(ms(t0, 500)).opacity < 1.0);
     inject_system_preference(Some(true));
-    assert!(
-      mesh_frozen(),
-      "`@media (prefers-reduced-motion)` (`styles.css:175`)"
-    );
     assert_eq!(
       audio.dot_pose(ms(t0, 500)).opacity,
       1.0,

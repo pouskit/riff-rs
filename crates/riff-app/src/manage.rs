@@ -635,12 +635,11 @@ impl ScrobbleState {
 /// Keys of an account file that hold a proxy, a path or a media location of the machine that
 /// exported it. They are never exported (a proxy address may hold a password) nor applied: a crafted
 /// file could route traffic through a proxy or point Riff at a network path. The unit test lists every key read that looks like one of them.
-const ACCOUNT_LOCAL_KEYS: [&str; 7] = [
+const ACCOUNT_LOCAL_KEYS: [&str; 6] = [
   "riff_proxy_list",
   "riff_proxy_enabled",
   "riff_proxy_active_id",
   "riff_bg_url",
-  "riff_banner_media",
   "riff_track_art",
   "riff_user_avatar",
 ];
@@ -735,6 +734,7 @@ impl App {
     vec![
       Effect::LoadLocalInfo,
       Effect::ListBackups,
+      Effect::ListSettingsThemes,
       tools_status_read(),
       get(
         ManageReply::SpotifyStatus,

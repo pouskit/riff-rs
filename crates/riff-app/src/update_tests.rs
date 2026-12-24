@@ -749,45 +749,6 @@ fn a_cover_is_only_fetched_for_the_theme_in_auto_mode() {
 }
 
 #[test]
-fn every_change_of_mesh_key_restarts_the_float_but_the_same_key_does_not() {
-  use crate::prefs::SettingsMessage;
-  let mut app = app();
-  app.settings.visual.mesh_gradient = true;
-  app.settings.visual.mesh.speed = 20.0;
-  let start = Instant::now();
-  app.visuals.mesh_key = None;
-  app.sync_mesh(start);
-  assert_eq!(app.visuals.mesh_started, Some(start));
-  // Same key: `updateMeshGradient` returns control before touching the layers (`app.js:1696`).
-  app.sync_mesh(start + Duration::from_secs(12));
-  assert_eq!(app.visuals.mesh_started, Some(start));
-  // New colour: the other layer leaves `display: none`, `meshFloat` restarts from 0 %.
-  app.update(Message::Settings(SettingsMessage::AccentInput(
-    "#d14752".to_string(),
-  )));
-  let restarted = app.visuals.mesh_started.expect("shown layer");
-  assert!(restarted > start, "the start is that of the change");
-  // Mode, brightness, intensity tracking: each is part of `meshKey` (`app.js:1695`).
-  let key = app.visuals.mesh_key;
-  app.settings.visual.mesh_brightness = 60;
-  app.sync_mesh(restarted + Duration::from_secs(1));
-  assert_ne!(app.visuals.mesh_key, key);
-  assert_eq!(
-    app.visuals.mesh_started,
-    Some(restarted + Duration::from_secs(1))
-  );
-  app.settings.visual.mesh_follow_intensity = false;
-  app.sync_mesh(restarted + Duration::from_secs(2));
-  assert_eq!(
-    app.visuals.mesh_started,
-    Some(restarted + Duration::from_secs(2))
-  );
-  app.settings.visual.mesh_gradient = false;
-  app.sync_mesh(restarted + Duration::from_secs(3));
-  assert!(app.visuals.mesh_started.is_none() && app.visuals.mesh_key.is_none());
-}
-
-#[test]
 fn a_track_without_a_cover_asks_for_one_and_applies_it() {
   let mut app = app();
   app.data.favorites[0].id = Some("sans-pochette".to_string());
@@ -1720,7 +1681,7 @@ fn a_hovered_control_that_leaves_the_view_is_forgotten_before_the_next_message()
   assert!(app.ui.controls.mix("queue", app.now).hovered);
   // `Drop` of the hovered widget removed from the tree: no pointer exit will come.
   crate::motion::mark_gone("queue".into());
-  ui(&mut app, UiMessage::TitlebarHover(false));
+  ui(&mut app, UiMessage::CoverHover(false));
   let mix = app.ui.controls.mix("queue", app.now);
   assert!(!mix.hovered && !mix.tracked);
   assert_eq!(app.ui.controls.tracked(), 0);
@@ -1900,16 +1861,16 @@ fn a_settings_category_change_replays_settings_in_but_opening_the_window_does_no
     app.update(Message::Settings(SettingsMessage::OpenCategory(category)))
   };
   let mut app = launched_on(Screen::Home);
-  assert_eq!(app.settings.settings_cat, "interface");
+  assert_eq!(app.settings.settings_cat, "appearance");
   // Same category: the `cat-hidden` class does not change, nothing restarts.
-  open(&mut app, Category::Interface);
+  open(&mut app, Category::Appearance);
   assert_eq!(app.entry_motion.section, None);
-  open(&mut app, Category::Theme);
-  assert_eq!(app.settings.settings_cat, "theme");
+  open(&mut app, Category::Playback);
+  assert_eq!(app.settings.settings_cat, "playback");
   let start = app.entry_motion.section.expect("section that appears");
   assert!(app.entry_motion.section_pose(start).is_some());
   assert!(app.entry_motion.running(start, 0));
-  open(&mut app, Category::Theme);
+  open(&mut app, Category::Playback);
   assert_eq!(app.entry_motion.section, Some(start), "same category");
   // Opening the window on the last category replays nothing (`04-reglages`: the section stays at opacity 1).
   app.entry_motion.section = None;
@@ -1927,9 +1888,9 @@ fn a_settings_category_change_starts_nothing_when_the_motion_is_off() {
   use crate::prefs::Category;
   let mut app = app();
   app.update(Message::Settings(SettingsMessage::OpenCategory(
-    Category::Theme,
+    Category::Playback,
   )));
-  assert_eq!(app.settings.settings_cat, "theme");
+  assert_eq!(app.settings.settings_cat, "playback");
   assert_eq!(app.entry_motion.section, None);
 }
 

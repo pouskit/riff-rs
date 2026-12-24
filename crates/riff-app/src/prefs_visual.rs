@@ -4,7 +4,7 @@ use crate::app::{App, Effect};
 use crate::images::{ImageOrigin, origin_of};
 use crate::lyrics::update::LyricsMessage;
 use crate::ui::Modal;
-use crate::visuals::settings::{MeshConfig, TrackFx};
+use crate::visuals::settings::TrackFx;
 use crate::widgets::toast::ToastKind;
 use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
@@ -13,14 +13,7 @@ use url::Url;
 /// Two-state settings.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum VisualBool {
-  BarWave,
-  VizConnected,
-  M3Cover,
   Banners,
-  TrackBanners,
-  CoverBg,
-  MeshGradient,
-  MeshFollowIntensity,
   OnlineLyrics,
   KaraokeWords,
   MiniLyrics,
@@ -28,15 +21,8 @@ pub enum VisualBool {
 }
 
 impl VisualBool {
-  pub const ALL: [Self; 12] = [
-    Self::BarWave,
-    Self::VizConnected,
-    Self::M3Cover,
+  pub const ALL: [Self; 5] = [
     Self::Banners,
-    Self::TrackBanners,
-    Self::CoverBg,
-    Self::MeshGradient,
-    Self::MeshFollowIntensity,
     Self::OnlineLyrics,
     Self::KaraokeWords,
     Self::MiniLyrics,
@@ -47,58 +33,16 @@ impl VisualBool {
 /// Numeric settings, with the bounds and slider step of Riff.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum VisualInt {
-  BarVizOpacity,
-  VizSens,
-  VizSmooth,
-  MeshBrightness,
-  MeshSpeed,
-  MeshP1X,
-  MeshP1Y,
-  MeshP2X,
-  MeshP2Y,
-  BannerBlur,
-  BannerOpacity,
-  BannerFade,
-  BgOpacity,
   BgBlur,
-  CoverBgBrightness,
 }
 
 impl VisualInt {
-  pub const ALL: [Self; 15] = [
-    Self::BarVizOpacity,
-    Self::VizSens,
-    Self::VizSmooth,
-    Self::MeshBrightness,
-    Self::MeshSpeed,
-    Self::MeshP1X,
-    Self::MeshP1Y,
-    Self::MeshP2X,
-    Self::MeshP2Y,
-    Self::BannerBlur,
-    Self::BannerOpacity,
-    Self::BannerFade,
-    Self::BgOpacity,
-    Self::BgBlur,
-    Self::CoverBgBrightness,
-  ];
+  pub const ALL: [Self; 1] = [Self::BgBlur];
 
-  /// Slider bounds of `index.html`. `riff_viz_sens` and `riff_viz_smooth` have two sliders in Riff: the wider range.
+  /// Slider bounds of `index.html`.
   #[must_use]
   pub const fn range(self) -> (i32, i32) {
     match self {
-      Self::BarVizOpacity => (5, 85),
-      Self::VizSens => (0, 300),
-      Self::VizSmooth => (0, 95),
-      Self::MeshBrightness
-      | Self::MeshSpeed
-      | Self::MeshP1X
-      | Self::MeshP1Y
-      | Self::MeshP2X
-      | Self::MeshP2Y => (0, 100),
-      Self::BannerBlur => (0, 12),
-      Self::BannerOpacity | Self::BannerFade => (20, 100),
-      Self::BgOpacity | Self::CoverBgBrightness => (5, 100),
       Self::BgBlur => (0, 40),
     }
   }
@@ -107,13 +51,7 @@ impl VisualInt {
   #[must_use]
   pub const fn step(self) -> i32 {
     match self {
-      Self::VizSens
-      | Self::MeshBrightness
-      | Self::BannerOpacity
-      | Self::BgOpacity
-      | Self::CoverBgBrightness => 5,
-      Self::BannerFade => 2,
-      _ => 1,
+      Self::BgBlur => 1,
     }
   }
 
@@ -121,9 +59,7 @@ impl VisualInt {
   #[must_use]
   pub fn format(self, value: i32) -> String {
     match self {
-      Self::BannerBlur | Self::BgBlur => format!("{value}px"),
-      Self::MeshSpeed => value.to_string(),
-      _ => format!("{value}%"),
+      Self::BgBlur => format!("{value}px"),
     }
   }
 }
@@ -132,14 +68,14 @@ impl VisualInt {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum VisualChoice {
   LyricsEase,
-  BarVizPos,
-  BannerFit,
+  /// The visualizer of the playback bar: `riff_bar_wave` and `riff_bar_viz_pos`.
+  BarViz,
 }
 
 impl VisualChoice {
-  pub const ALL: [Self; 3] = [Self::LyricsEase, Self::BarVizPos, Self::BannerFit];
+  pub const ALL: [Self; 2] = [Self::LyricsEase, Self::BarViz];
 
-  /// Saved value and Riff label.
+  /// Value and label of each option.
   #[must_use]
   pub const fn options(self) -> &'static [(&'static str, &'static str)] {
     match self {
@@ -152,8 +88,7 @@ impl VisualChoice {
         ("expo", "Snappy (Expo)"),
         ("linear", "Linear"),
       ],
-      Self::BarVizPos => &[("mini", "Compact"), ("behind", "Behind bar")],
-      Self::BannerFit => &[("fit", "Fit"), ("zoom", "Zoom"), ("stretch", "Stretch")],
+      Self::BarViz => &[("off", "Off"), ("small", "Small"), ("wide", "Wide")],
     }
   }
 }
@@ -216,7 +151,6 @@ impl ArtSlider {
 /// File chosen for a banner or a background, or for the cover or banner of the track in the open window.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum MediaTarget {
-  Banner,
   Background,
   TrackCover,
   TrackBanner,
@@ -236,7 +170,6 @@ pub enum VisualMessage {
   TrackArtFxOn(bool),
   /// Track effect slider, like `Int`: the write follows on release.
   TrackArtFx(ArtSlider, i32),
-  ResetMesh,
 }
 
 /// Files the app's image decoder can read.
@@ -281,14 +214,7 @@ impl App {
   pub fn visual_bool(&self, key: VisualBool) -> bool {
     let visual = &self.settings.visual;
     match key {
-      VisualBool::BarWave => visual.bar_wave,
-      VisualBool::VizConnected => visual.viz_connected,
-      VisualBool::M3Cover => visual.m3_cover,
       VisualBool::Banners => visual.banners,
-      VisualBool::TrackBanners => visual.track_banners,
-      VisualBool::CoverBg => visual.cover_bg,
-      VisualBool::MeshGradient => visual.mesh_gradient,
-      VisualBool::MeshFollowIntensity => visual.mesh_follow_intensity,
       VisualBool::OnlineLyrics => visual.online_lyrics,
       VisualBool::KaraokeWords => visual.karaoke_words,
       VisualBool::MiniLyrics => self.lyrics.mini_open,
@@ -299,23 +225,8 @@ impl App {
   /// Slider value, clamped to its bounds.
   #[must_use]
   pub fn visual_int(&self, key: VisualInt) -> i32 {
-    let visual = &self.settings.visual;
     let value = match key {
-      VisualInt::BarVizOpacity => signed(visual.bar_viz_opacity),
-      VisualInt::VizSens => signed(visual.viz_sens),
-      VisualInt::VizSmooth => signed(visual.viz_smooth),
-      VisualInt::MeshBrightness => signed(visual.mesh_brightness),
-      VisualInt::MeshSpeed => visual.mesh.speed.round() as i32,
-      VisualInt::MeshP1X => visual.mesh.p1.x.round() as i32,
-      VisualInt::MeshP1Y => visual.mesh.p1.y.round() as i32,
-      VisualInt::MeshP2X => visual.mesh.p2.x.round() as i32,
-      VisualInt::MeshP2Y => visual.mesh.p2.y.round() as i32,
-      VisualInt::BannerBlur => signed(visual.banner_blur),
-      VisualInt::BannerOpacity => signed(visual.banner_opacity),
-      VisualInt::BannerFade => signed(visual.banner_fade),
-      VisualInt::BgOpacity => signed(visual.bg_opacity),
-      VisualInt::BgBlur => signed(visual.bg_blur),
-      VisualInt::CoverBgBrightness => signed(visual.cover_bg_brightness),
+      VisualInt::BgBlur => signed(self.settings.visual.bg_blur),
     };
     let (low, high) = key.range();
     value.clamp(low, high)
@@ -327,14 +238,11 @@ impl App {
     let visual = &self.settings.visual;
     match key {
       VisualChoice::LyricsEase => &visual.lyrics_ease,
-      VisualChoice::BarVizPos => {
-        if visual.bar_viz_behind {
-          "behind"
-        } else {
-          "mini"
-        }
-      }
-      VisualChoice::BannerFit => &visual.banner_fit,
+      VisualChoice::BarViz => match (visual.bar_wave, visual.bar_viz_behind) {
+        (false, _) => "off",
+        (true, false) => "small",
+        (true, true) => "wide",
+      },
     }
   }
 
@@ -358,14 +266,7 @@ impl App {
     }
     let visual = &mut self.settings.visual;
     match key {
-      VisualBool::BarWave => visual.bar_wave = value,
-      VisualBool::VizConnected => visual.viz_connected = value,
-      VisualBool::M3Cover => visual.m3_cover = value,
       VisualBool::Banners => visual.banners = value,
-      VisualBool::TrackBanners => visual.track_banners = value,
-      VisualBool::CoverBg => visual.cover_bg = value,
-      VisualBool::MeshGradient => visual.mesh_gradient = value,
-      VisualBool::MeshFollowIntensity => visual.mesh_follow_intensity = value,
       VisualBool::OnlineLyrics => visual.online_lyrics = value,
       VisualBool::KaraokeWords => {
         visual.karaoke_words = value;
@@ -378,25 +279,9 @@ impl App {
 
   fn set_visual_int(&mut self, key: VisualInt, value: i32) {
     let (low, high) = key.range();
-    let value = value.clamp(low, high);
-    let (whole, real) = (value as u32, value as f32);
-    let visual = &mut self.settings.visual;
+    let value = value.clamp(low, high) as u32;
     match key {
-      VisualInt::BarVizOpacity => visual.bar_viz_opacity = whole,
-      VisualInt::VizSens => visual.viz_sens = whole,
-      VisualInt::VizSmooth => visual.viz_smooth = whole,
-      VisualInt::MeshBrightness => visual.mesh_brightness = whole,
-      VisualInt::MeshSpeed => visual.mesh.speed = real,
-      VisualInt::MeshP1X => visual.mesh.p1.x = real,
-      VisualInt::MeshP1Y => visual.mesh.p1.y = real,
-      VisualInt::MeshP2X => visual.mesh.p2.x = real,
-      VisualInt::MeshP2Y => visual.mesh.p2.y = real,
-      VisualInt::BannerBlur => visual.banner_blur = whole,
-      VisualInt::BannerOpacity => visual.banner_opacity = whole,
-      VisualInt::BannerFade => visual.banner_fade = whole,
-      VisualInt::BgOpacity => visual.bg_opacity = whole,
-      VisualInt::BgBlur => visual.bg_blur = whole,
-      VisualInt::CoverBgBrightness => visual.cover_bg_brightness = whole,
+      VisualInt::BgBlur => self.settings.visual.bg_blur = value,
     }
   }
 
@@ -407,8 +292,13 @@ impl App {
     let visual = &mut self.settings.visual;
     match key {
       VisualChoice::LyricsEase => visual.lyrics_ease = value.to_string(),
-      VisualChoice::BarVizPos => visual.bar_viz_behind = value == "behind",
-      VisualChoice::BannerFit => visual.banner_fit = value.to_string(),
+      // `off` keeps the place of the visualizer, for Riff's export.
+      VisualChoice::BarViz => {
+        visual.bar_wave = value != "off";
+        if visual.bar_wave {
+          visual.bar_viz_behind = value == "wide";
+        }
+      }
     }
     self.save_settings()
   }
@@ -476,7 +366,6 @@ impl App {
   /// Applies a chosen file, or its removal when `url` is empty.
   fn apply_media(&mut self, target: MediaTarget, url: String) -> Vec<Effect> {
     match target {
-      MediaTarget::Banner => self.settings.visual.banner_media = url,
       MediaTarget::Background => self.settings.visual.bg_url = url,
       MediaTarget::TrackCover | MediaTarget::TrackBanner => {
         let key = if target == MediaTarget::TrackCover {
@@ -529,10 +418,6 @@ impl App {
           ArtSlider::Fade => fx.fade = value,
         });
         Vec::new()
-      }
-      VisualMessage::ResetMesh => {
-        self.settings.visual.mesh = MeshConfig::default();
-        self.save_settings()
       }
     }
   }
@@ -610,15 +495,8 @@ mod tests {
     (dir, path)
   }
 
-  const BOOL_DEFAULTS: [(VisualBool, bool); 12] = [
-    (VisualBool::BarWave, false),
-    (VisualBool::VizConnected, false),
-    (VisualBool::M3Cover, true),
+  const BOOL_DEFAULTS: [(VisualBool, bool); 5] = [
     (VisualBool::Banners, true),
-    (VisualBool::TrackBanners, false),
-    (VisualBool::CoverBg, false),
-    (VisualBool::MeshGradient, false),
-    (VisualBool::MeshFollowIntensity, true),
     (VisualBool::OnlineLyrics, true),
     (VisualBool::KaraokeWords, true),
     (VisualBool::MiniLyrics, false),
@@ -626,28 +504,11 @@ mod tests {
   ];
 
   /// Key, bounds, step and default from `index.html` and `app.js` (`getItem(...) || 'x'`).
-  const INT_SPECS: [(VisualInt, i32, i32, i32, i32); 15] = [
-    (VisualInt::BarVizOpacity, 5, 85, 1, 22),
-    (VisualInt::VizSens, 0, 300, 5, 100),
-    (VisualInt::VizSmooth, 0, 95, 1, 55),
-    (VisualInt::MeshBrightness, 0, 100, 5, 100),
-    (VisualInt::MeshSpeed, 0, 100, 1, 0),
-    (VisualInt::MeshP1X, 0, 100, 1, 20),
-    (VisualInt::MeshP1Y, 0, 100, 1, 0),
-    (VisualInt::MeshP2X, 0, 100, 1, 85),
-    (VisualInt::MeshP2Y, 0, 100, 1, 5),
-    (VisualInt::BannerBlur, 0, 12, 1, 3),
-    (VisualInt::BannerOpacity, 20, 100, 5, 100),
-    (VisualInt::BannerFade, 20, 100, 2, 100),
-    (VisualInt::BgOpacity, 5, 100, 5, 100),
-    (VisualInt::BgBlur, 0, 40, 1, 0),
-    (VisualInt::CoverBgBrightness, 5, 100, 5, 45),
-  ];
+  const INT_SPECS: [(VisualInt, i32, i32, i32, i32); 1] = [(VisualInt::BgBlur, 0, 40, 1, 0)];
 
-  const CHOICE_DEFAULTS: [(VisualChoice, &str); 3] = [
+  const CHOICE_DEFAULTS: [(VisualChoice, &str); 2] = [
     (VisualChoice::LyricsEase, "inout"),
-    (VisualChoice::BarVizPos, "behind"),
-    (VisualChoice::BannerFit, "zoom"),
+    (VisualChoice::BarViz, "off"),
   ];
 
   #[test]
@@ -719,9 +580,7 @@ mod tests {
 
   #[test]
   fn the_values_are_shown_with_their_unit() {
-    assert_eq!(VisualInt::BannerBlur.format(3), "3px");
-    assert_eq!(VisualInt::BgOpacity.format(60), "60%");
-    assert_eq!(VisualInt::MeshSpeed.format(0), "0");
+    assert_eq!(VisualInt::BgBlur.format(3), "3px");
   }
 
   #[test]
@@ -771,8 +630,7 @@ mod tests {
       values(VisualChoice::LyricsEase),
       ["inout", "quad", "sine", "out", "outsine", "expo", "linear"]
     );
-    assert_eq!(values(VisualChoice::BarVizPos), ["mini", "behind"]);
-    assert_eq!(values(VisualChoice::BannerFit), ["fit", "zoom", "stretch"]);
+    assert_eq!(values(VisualChoice::BarViz), ["off", "small", "wide"]);
   }
 
   fn change_everything(app: &mut App) {
@@ -894,35 +752,17 @@ mod tests {
   fn the_bar_visualizer_asks_for_the_analyser_and_the_frames() {
     let mut app = playing();
     assert!(!app.visualizer_visible());
-    send(&mut app, VisualMessage::Bool(VisualBool::BarWave, true));
+    send(
+      &mut app,
+      VisualMessage::Choice(VisualChoice::BarViz, "small".into()),
+    );
     assert!(app.visualizer_visible());
-    app.settings.visual.m3_cover = false;
     assert!(app.animation_needed());
-    send(&mut app, VisualMessage::Bool(VisualBool::BarWave, false));
-    assert!(!app.layers_need_frames());
-  }
-
-  #[test]
-  fn the_bar_position_and_the_tone_follow_their_controls() {
-    let mut app = app();
     send(
       &mut app,
-      VisualMessage::Choice(VisualChoice::BarVizPos, "mini".into()),
+      VisualMessage::Choice(VisualChoice::BarViz, "off".into()),
     );
-    assert!(!app.settings.visual.bar_viz_behind);
-    send(
-      &mut app,
-      VisualMessage::Choice(VisualChoice::BarVizPos, "behind".into()),
-    );
-    assert!(app.settings.visual.bar_viz_behind);
-    send(&mut app, VisualMessage::Int(VisualInt::BarVizOpacity, 40));
-    send(&mut app, VisualMessage::Int(VisualInt::VizSens, 250));
-    send(&mut app, VisualMessage::Int(VisualInt::VizSmooth, 80));
-    let visual = &app.settings.visual;
-    assert_eq!(
-      (visual.bar_viz_opacity, visual.viz_sens, visual.viz_smooth),
-      (40, 250, 80)
-    );
+    assert!(!app.visualizer_visible());
   }
 
   #[test]
@@ -937,69 +777,14 @@ mod tests {
     assert_ne!(app.custom_bg_key().unwrap(), ten);
 
     app.settings.side_panel = crate::ui::SidePanel::Lyrics;
-    send(
-      &mut app,
-      VisualMessage::Bool(VisualBool::TrackBanners, true),
-    );
+    open_art(&mut app);
+    picked(&mut app, MediaTarget::TrackBanner, "banner.png");
+    send(&mut app, VisualMessage::TrackArtFxOn(true));
     let banner = app.banner_key().expect("banner requested");
-    send(&mut app, VisualMessage::Int(VisualInt::BannerBlur, 9));
+    send(&mut app, VisualMessage::TrackArtFx(ArtSlider::Blur, 9));
     assert_ne!(app.banner_key().unwrap(), banner);
     send(&mut app, VisualMessage::Bool(VisualBool::Banners, false));
     assert!(app.banner_key().is_none());
-  }
-
-  #[test]
-  fn the_cover_background_asks_for_a_blur_and_replaces_the_other_backgrounds() {
-    let mut app = playing();
-    assert!(app.cover_bg_key().is_none());
-    send(&mut app, VisualMessage::Bool(VisualBool::CoverBg, true));
-    assert!(app.cover_bg_key().is_some());
-    assert!(app.settings.visual.has_background());
-    send(
-      &mut app,
-      VisualMessage::Int(VisualInt::CoverBgBrightness, 70),
-    );
-    assert_eq!(app.settings.visual.cover_bg_brightness, 70);
-  }
-
-  #[test]
-  fn the_mesh_controls_drive_the_animation_and_the_background() {
-    let mut app = playing();
-    app.settings.visual.m3_cover = false;
-    assert!(!app.settings.visual.has_background());
-    send(
-      &mut app,
-      VisualMessage::Bool(VisualBool::MeshGradient, true),
-    );
-    assert!(app.settings.visual.has_background());
-    assert!(!app.layers_need_frames(), "vitesse 0 : image fixe");
-    send(&mut app, VisualMessage::Int(VisualInt::MeshSpeed, 20));
-    assert!(app.animation_needed());
-    assert_eq!(app.settings.visual.mesh.period_secs(), Some(24.0));
-    send(&mut app, VisualMessage::Int(VisualInt::MeshBrightness, 0));
-    assert!(!app.layers_need_frames());
-    assert!(!app.settings.visual.has_background());
-  }
-
-  #[test]
-  fn the_mesh_points_are_written_and_can_be_reset() {
-    let mut app = app();
-    send(&mut app, VisualMessage::Int(VisualInt::MeshP1X, 55));
-    send(&mut app, VisualMessage::Int(VisualInt::MeshP1Y, 44));
-    send(&mut app, VisualMessage::Int(VisualInt::MeshP2X, 33));
-    send(&mut app, VisualMessage::Int(VisualInt::MeshP2Y, 22));
-    send(&mut app, VisualMessage::Int(VisualInt::MeshSpeed, 60));
-    let mesh = app.settings.visual.mesh;
-    assert_eq!(
-      ((mesh.p1.x, mesh.p1.y), (mesh.p2.x, mesh.p2.y), mesh.speed),
-      ((55.0, 44.0), (33.0, 22.0), 60.0)
-    );
-    let effects = send(&mut app, VisualMessage::ResetMesh);
-    assert!(saved(&effects));
-    assert_eq!(
-      app.settings.visual.mesh,
-      crate::visuals::settings::MeshConfig::default()
-    );
   }
 
   #[test]
@@ -1020,32 +805,6 @@ mod tests {
       VisualMessage::ClearMedia(MediaTarget::Background)
     )));
     assert!(app.settings.visual.bg_url.is_empty());
-  }
-
-  #[test]
-  fn a_banner_image_replaces_the_track_art_until_it_is_reset() {
-    let mut app = playing();
-    send(
-      &mut app,
-      VisualMessage::Bool(VisualBool::TrackBanners, true),
-    );
-    assert_eq!(
-      app.banner_url().as_deref(),
-      Some("https://exemple.org/p.jpg")
-    );
-    let path = std::env::temp_dir().join("bannière.jpg");
-    send(
-      &mut app,
-      VisualMessage::MediaPicked(MediaTarget::Banner, Some(path)),
-    );
-    let url = app.settings.visual.banner_media.clone();
-    assert!(url.starts_with("file:///"));
-    assert_eq!(app.banner_url().as_deref(), Some(url.as_str()));
-    send(&mut app, VisualMessage::ClearMedia(MediaTarget::Banner));
-    assert_eq!(
-      app.banner_url().as_deref(),
-      Some("https://exemple.org/p.jpg")
-    );
   }
 
   #[test]
@@ -1079,7 +838,7 @@ mod tests {
     assert!(
       send(
         &mut app,
-        VisualMessage::MediaPicked(MediaTarget::Banner, None)
+        VisualMessage::MediaPicked(MediaTarget::Background, None)
       )
       .is_empty()
     );
@@ -1105,8 +864,8 @@ mod tests {
   fn choosing_a_file_opens_the_dialog() {
     let mut app = app();
     assert_eq!(
-      send(&mut app, VisualMessage::PickMedia(MediaTarget::Banner)),
-      [Effect::PickMedia(MediaTarget::Banner)]
+      send(&mut app, VisualMessage::PickMedia(MediaTarget::Background)),
+      [Effect::PickMedia(MediaTarget::Background)]
     );
   }
 
@@ -1381,7 +1140,6 @@ mod tests {
   #[test]
   fn a_track_banner_is_chosen_read_back_and_reset() {
     let mut app = playing();
-    app.settings.visual.track_banners = true;
     open_art(&mut app);
     picked(&mut app, MediaTarget::TrackBanner, "bannière.jpeg");
     let url = entry(&app)["banner"].as_str().unwrap().to_string();
@@ -1391,10 +1149,7 @@ mod tests {
       VisualMessage::ClearMedia(MediaTarget::TrackBanner),
     );
     assert_eq!(app.settings.visual.track_art, serde_json::json!({}));
-    assert_eq!(
-      app.banner_url().as_deref(),
-      Some("https://exemple.org/p.jpg")
-    );
+    assert_eq!(app.banner_url(), None, "only a chosen banner is shown");
   }
 
   #[test]
@@ -1455,21 +1210,17 @@ mod tests {
   }
 
   #[test]
-  fn the_effects_of_the_track_replace_the_global_ones() {
+  fn the_effects_of_the_track_replace_the_defaults() {
     let mut app = playing();
-    app.settings.visual.banner_blur = 9;
-    app.settings.visual.banner_opacity = 80;
-    app.settings.visual.banner_fade = 70;
-    assert_eq!(app.banner_effects(), (9, 80, 70));
+    assert_eq!(app.banner_effects(), (3, 100, 100), "Riff defaults");
     open_art(&mut app);
     send(&mut app, VisualMessage::TrackArtFxOn(true));
-    assert_eq!(app.banner_effects(), (3, 100, 100), "Riff defaults");
     send(&mut app, VisualMessage::TrackArtFx(ArtSlider::Blur, 7));
     send(&mut app, VisualMessage::TrackArtFx(ArtSlider::Opacity, 60));
     send(&mut app, VisualMessage::TrackArtFx(ArtSlider::Fade, 40));
     assert_eq!(app.banner_effects(), (7, 60, 40));
     send(&mut app, VisualMessage::TrackArtFxOn(false));
-    assert_eq!(app.banner_effects(), (9, 80, 70));
+    assert_eq!(app.banner_effects(), (3, 100, 100));
   }
 
   #[test]

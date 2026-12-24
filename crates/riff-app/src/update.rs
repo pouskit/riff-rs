@@ -3171,10 +3171,6 @@ impl App {
         self.ui.prefs.order_drag = None;
         Vec::new()
       }
-      UiMessage::TitlebarHover(hovered) => {
-        self.ui.titlebar_hovered = hovered;
-        Vec::new()
-      }
       UiMessage::PanelMoved => {
         let controls = &mut self.ui.panel_controls;
         controls.hovered = true;

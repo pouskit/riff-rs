@@ -11,7 +11,7 @@ use crate::prefs::{
   self, BoolKey, Category, Control, Entry, ImmersiveMessage, IntKey, OrderList, Panel,
   SettingsMessage, TextKey, WallpaperSyncMessage,
 };
-use crate::prefs_visual::{self, MediaTarget, VisualChoice, VisualInt, VisualMessage};
+use crate::prefs_visual::{self, MediaTarget, VisualChoice, VisualMessage};
 use crate::settings::ThemeMode;
 use crate::system::wallpaper::{OutputMode, TransitionAnchor, TransitionEasing};
 use crate::theme::tokens::settings as metrics;
@@ -327,13 +327,7 @@ const SLIDER_HINTS: &[(&str, i32, [&str; 3])] = &[
   ("UI scale", 105, ["Compact", "Default", "Large"]),
   ("Intensity", 0, ["Gray", "Soft", "Vivid"]),
   ("Brightness", 20, ["Dark", "Default", "Bright"]),
-  ("Mesh gradient brightness", 100, ["Off", "Subtle", "Full"]),
-  ("Banner blur", 3, ["0px", "3px", "12px"]),
-  ("Banner opacity", 100, ["20%", "60%", "100%"]),
-  ("Banner fade", 100, ["Top", "Default", "Deep"]),
-  ("Opacity", 100, ["5%", "50%", "100%"]),
-  ("Blur", 0, ["0px", "20px", "40px"]),
-  ("Cover background brightness", 45, ["5%", "50%", "100%"]),
+  ("Background blur", 0, ["0px", "20px", "40px"]),
   ("Crossfade", 0, ["Off", "6s", "12s"]),
 ];
 
@@ -388,7 +382,6 @@ fn plain_hints<'a>(p: Palette, texts: [String; 3]) -> Element<'a, Message> {
 fn int_text(key: IntKey, value: i32) -> String {
   match key {
     IntKey::UiScale | IntKey::Brightness | IntKey::Intensity => format!("{value}%"),
-    IntKey::Hue => format!("{value}°"),
     IntKey::Crossfade if value > 0 => format!("{value}s"),
     IntKey::Crossfade => "Off".to_string(),
   }
@@ -543,7 +536,6 @@ fn segmented<'a>(
   options: Vec<Option_>,
   current: &str,
   select: impl Fn(String) -> Message + 'a,
-  vertical: bool,
 ) -> Element<'a, Message> {
   let buttons = options.into_iter().map(|option| {
     let active = option.value == current;
@@ -578,16 +570,7 @@ fn segmented<'a>(
       });
     Element::from(widget)
   });
-  let group: Element<'a, Message> = if vertical {
-    Column::with_children(buttons)
-      .spacing(metrics::SEGMENT_PADDING)
-      .into()
-  } else {
-    Row::with_children(buttons)
-      .spacing(metrics::SEGMENT_PADDING)
-      .into()
-  };
-  container(group)
+  container(Row::with_children(buttons).spacing(metrics::SEGMENT_PADDING))
     .padding(metrics::SEGMENT_PADDING)
     .style(move |_: &Theme| {
       container::Style::default()
@@ -749,108 +732,14 @@ fn palette_dots<'a>(p: Palette) -> Element<'a, Message> {
     .into()
 }
 
-/// `hsl(h 75% 55%)` de `initHueSegments` (`app.js:16728`).
-fn hue_color(degrees: f32) -> Color {
-  let (s, l) = (metrics::HUE_SATURATION, metrics::HUE_LIGHTNESS);
-  let a = s * l.min(1.0 - l);
-  let channel = |n: f32| {
-    let k = (n + degrees / 30.0) % 12.0;
-    l - a * (k - 3.0).min(9.0 - k).clamp(-1.0, 1.0)
-  };
-  Color::from_rgb(channel(0.0), channel(8.0), channel(4.0))
-}
-
-/// `.sl.hue-seg`: twelve gradient segments, a gap on each side of the thumb, which stays a 6 px line.
-fn hue_slider<'a>(p: Palette, value: i32, immersive: bool) -> Element<'a, Message> {
-  let (low, high) = IntKey::Hue.range();
-  let share = (value - low) as f32 / (high - low) as f32;
-  responsive(move |size| {
-    let knob = metrics::SLIDER_THUMB;
-    let center = knob / 2.0 + (size.width - knob) * share;
-    let count = metrics::HUE_SEGMENTS;
-    let segments = (0..count).map(|index| {
-      let (outer, inner) = (metrics::HUE_SEGMENT_OUTER, metrics::HUE_SEGMENT_INNER);
-      let radius = border::Radius {
-        top_left: if index == 0 { outer } else { inner },
-        bottom_left: if index == 0 { outer } else { inner },
-        top_right: if index + 1 == count { outer } else { inner },
-        bottom_right: if index + 1 == count { outer } else { inner },
-      };
-      let from = index as f32 * 30.0;
-      let gradient = iced::gradient::Linear::new(std::f32::consts::FRAC_PI_2)
-        .add_stop(0.0, hue_color(from))
-        .add_stop(1.0, hue_color(from + 30.0));
-      container(space())
-        .width(Fill)
-        .height(metrics::HUE_TRACK_HEIGHT)
-        .style(move |_: &Theme| {
-          container::Style::default()
-            .background(Background::Gradient(gradient.into()))
-            .border(Border::default().rounded(radius))
-        })
-        .into()
-    });
-    let band = container(Row::with_children(segments).spacing(metrics::HUE_SEGMENT_GAP))
-      .align_y(Vertical::Center)
-      .width(Fill)
-      .height(metrics::HUE_HEIGHT);
-    let clearance = metrics::HUE_KNOB_CLEARANCE;
-    let hole = container(
-      container(space())
-        .width(2.0 * clearance)
-        .height(metrics::HUE_TRACK_HEIGHT)
-        .style(move |_: &Theme| container::Style::default().background(p.roles.container)),
-    )
-    .padding(Padding::ZERO.left((center - clearance).max(0.0)))
-    .align_y(Vertical::Center)
-    .height(metrics::HUE_HEIGHT);
-    let input = slider(low..=high, value, |next| {
-      send(SettingsMessage::SetInt(IntKey::Hue, next))
-    })
-    .on_release(send(SettingsMessage::CommitInt))
-    .height(metrics::HUE_HEIGHT)
-    .width(Fill)
-    .style(move |_, _| slider::Style {
-      rail: slider::Rail {
-        backgrounds: (
-          Background::Color(Color::TRANSPARENT),
-          Background::Color(Color::TRANSPARENT),
-        ),
-        width: metrics::SLIDER_RAIL,
-        border: border::rounded(0),
-      },
-      handle: slider::Handle {
-        shape: slider::HandleShape::Rectangle {
-          width: knob.round() as u16,
-          border_radius: border::radius(knob / 2.0),
-        },
-        background: Background::Color(p.roles.on_surface),
-        border_width: 0.0,
-        border_color: Color::TRANSPARENT,
-      },
-    });
-    if immersive {
-      stack![band, input]
-    } else {
-      stack![band, hole, input]
-    }
-    .width(Fill)
-    .height(metrics::HUE_HEIGHT)
-    .into()
-  })
-  .height(metrics::HUE_HEIGHT)
-  .into()
-}
-
-/// `.btn-pill-primary` (solid: `primary` if "Highlight buttons" is active, otherwise `surface-container-high`) and `.btn-outline-pill`.
+/// `.btn-pill-primary` (solid `primary`) and `.btn-outline-pill`.
 fn big_pill<'a>(
-  app: &App,
   p: Palette,
   label: String,
   primary: bool,
   message: Option<Message>,
 ) -> Element<'a, Message> {
-  let filled = primary && app.bool_pref(prefs::BoolKey::HighlightButtons);
+  let filled = primary;
   let padding = if primary {
     metrics::BUTTON_PRIMARY_PADDING_X
   } else {
@@ -1037,22 +926,10 @@ fn themes_panel(app: &App) -> Element<'_, Message> {
   .into()
 }
 
-/// `.setting-item-top` of a media setting: the name on the left, "Choose file" and the button to go back to the track image or the flat background on the right.
+/// The background image: the name on the left, "Choose file" and "Remove" on the right.
 /// Riff does not display the chosen file: riff-rs keeps it under the name, only when a file is set.
-fn media_row<'a>(
-  app: &App,
-  p: Palette,
-  entry: &Entry,
-  target: MediaTarget,
-) -> Element<'a, Message> {
-  let (current, clear) = match target {
-    MediaTarget::Banner => (
-      app.settings.visual.banner_media.as_str(),
-      "Reset to track art",
-    ),
-    // Track targets have no settings panel: they live in the track window.
-    _ => (app.settings.visual.bg_url.as_str(), "Remove"),
-  };
+fn media_row<'a>(app: &App, p: Palette, entry: &Entry) -> Element<'a, Message> {
+  let current = app.settings.visual.bg_url.as_str();
   let mut name = column![label_text(p, app.i18n.t(entry.label))]
     .spacing(tokens::css(2.0))
     .width(Fill);
@@ -1063,18 +940,16 @@ fn media_row<'a>(
     name,
     row![
       big_pill(
-        app,
         p,
         app.i18n.t("Choose file"),
         true,
-        Some(visual(VisualMessage::PickMedia(target)))
+        Some(visual(VisualMessage::PickMedia(MediaTarget::Background)))
       ),
       big_pill(
-        app,
         p,
-        app.i18n.t(clear),
+        app.i18n.t("Remove"),
         false,
-        (!current.is_empty()).then(|| visual(VisualMessage::ClearMedia(target)))
+        (!current.is_empty()).then(|| visual(VisualMessage::ClearMedia(MediaTarget::Background)))
       ),
     ]
     .spacing(metrics::BUTTON_GAP)
@@ -1082,45 +957,6 @@ fn media_row<'a>(
   .spacing(metrics::ROW_TOP_GAP)
   .align_y(Vertical::Center)
   .into()
-}
-
-/// `#mesh-preview-box` (280 x 160, 1 px border, 12 px corners, `overflow: hidden`) and its `.mesh-preview-bg`: same gradient,
-/// same blur and same `meshFloat` as the background, with `inset: -20px` (`styles.css:6878-6895`). Riff only fills the preview if the
-/// mesh was already enabled (`previewBg.style.background`, `app.js:1721`, `16208`); otherwise the box keeps the theme background.
-fn mesh_preview(app: &App) -> Element<'_, Message> {
-  use tokens::mesh as geometry;
-  let p = Palette::of(app);
-  let visual = &app.settings.visual;
-  let background = app.theme.theme.extended_palette().background.base.color;
-  let inner = geometry::PREVIEW_RADIUS - geometry::PREVIEW_BORDER;
-  let content: Element<'_, Message> = if visual.mesh_gradient && visual.mesh_brightness > 0 {
-    let program = super::backdrop::mesh_program(
-      app,
-      app.ui.prefs.mesh_opened,
-      geometry::PREVIEW_INSET,
-      inner,
-      1,
-    );
-    iced::widget::shader(program)
-      .width(Fill)
-      .height(Fill)
-      .into()
-  } else {
-    space().into()
-  };
-  let card = container(content)
-    .width(geometry::PREVIEW_WIDTH)
-    .height(geometry::PREVIEW_HEIGHT)
-    .padding(geometry::PREVIEW_BORDER)
-    .style(move |_: &Theme| {
-      container::Style::default().background(background).border(
-        Border::default()
-          .rounded(geometry::PREVIEW_RADIUS)
-          .width(geometry::PREVIEW_BORDER)
-          .color(p.outline_variant),
-      )
-    });
-  container(card).center_x(Fill).into()
 }
 
 fn theme_mode_row<'a>(
@@ -1147,7 +983,6 @@ fn theme_mode_row<'a>(
       options_of(app, options),
       app.text_pref(TextKey::ThemeMode),
       |value| send(SettingsMessage::SetText(TextKey::ThemeMode, value)),
-      false,
     ),
   ]
   .spacing(metrics::ROW_GAP);
@@ -1372,7 +1207,6 @@ fn wallpaper_sync_panel<'a>(app: &'a App, p: Palette) -> Element<'a, Message> {
         monitor_options,
         ws.output_mode.as_str(),
         move |v| ws_msg(WallpaperSyncMessage::OutputMode(OutputMode::parse(&v))),
-        false,
       )
     ]
     .spacing(16)
@@ -1503,13 +1337,9 @@ fn wallpaper_sync_panel<'a>(app: &'a App, p: Palette) -> Element<'a, Message> {
       ),
       row![
         text(app.i18n.t("Frame rate")).size(13).width(Fill),
-        segmented(
-          p,
-          fps_options,
-          &ws.transition_fps.to_string(),
-          move |v| ws_msg(WallpaperSyncMessage::TransitionFps(v.parse().unwrap_or(60))),
-          false,
-        )
+        segmented(p, fps_options, &ws.transition_fps.to_string(), move |v| {
+          ws_msg(WallpaperSyncMessage::TransitionFps(v.parse().unwrap_or(60)))
+        },)
       ]
       .spacing(16)
       .align_y(Vertical::Center)
@@ -1517,15 +1347,11 @@ fn wallpaper_sync_panel<'a>(app: &'a App, p: Palette) -> Element<'a, Message> {
       .into(),
       row![
         text(app.i18n.t("Easing")).size(13).width(Fill),
-        segmented(
-          p,
-          easing_options,
-          ws.transition_easing.as_str(),
-          move |v| ws_msg(WallpaperSyncMessage::TransitionEasing(
+        segmented(p, easing_options, ws.transition_easing.as_str(), move |v| {
+          ws_msg(WallpaperSyncMessage::TransitionEasing(
             TransitionEasing::parse(&v),
-          )),
-          false,
-        )
+          ))
+        },)
       ]
       .spacing(16)
       .align_y(Vertical::Center)
@@ -1594,35 +1420,6 @@ fn wallpaper_sync_panel<'a>(app: &'a App, p: Palette) -> Element<'a, Message> {
   Column::with_children(items).spacing(8).width(Fill).into()
 }
 
-/// `#mesh-customizer-modal`: the two points dragged in Riff's preview become four sliders.
-fn mesh_panel(app: &App) -> Element<'_, Message> {
-  const SLIDERS: [(&str, VisualInt); 5] = [
-    ("Animation speed", VisualInt::MeshSpeed),
-    ("First point, horizontal", VisualInt::MeshP1X),
-    ("First point, vertical", VisualInt::MeshP1Y),
-    ("Second point, horizontal", VisualInt::MeshP2X),
-    ("Second point, vertical", VisualInt::MeshP2Y),
-  ];
-  let rows = SLIDERS.into_iter().map(|(label, key)| {
-    row![
-      text(app.i18n.t(label)).size(13).width(Fill),
-      visual_slider(app, key)
-    ]
-    .spacing(16)
-    .align_y(Vertical::Center)
-    .width(Fill)
-    .into()
-  });
-  column![
-    mesh_preview(app),
-    Column::with_children(rows).spacing(6).width(Fill),
-    text_button(app.i18n.t("Reset"), Some(visual(VisualMessage::ResetMesh)))
-  ]
-  .spacing(8)
-  .width(Fill)
-  .into()
-}
-
 /// Panels drawn under the name of their row. The other panels are drawn whole by `entry_body` (blocked list, order lists,
 /// media rows) or by a row of `settings_system::body`; the test `no_panel_is_left_to_the_fallback_but_these` keeps that list exact.
 fn panel<'a>(app: &'a App, panel: Panel) -> Element<'a, Message> {
@@ -1656,14 +1453,7 @@ fn wide_control<'a>(app: &'a App, control: Control) -> Element<'a, Message> {
 fn has_hint_class(label: &str) -> bool {
   matches!(
     label,
-    "Interface language"
-      | "Show YouTube platform"
-      | "Playbar visualizer position"
-      | "Play/Pause button background"
-      | "Connected liquid visualizer"
-      | "Enable banners"
-      | "Track banners"
-      | "Lyrics translation"
+    "Interface language" | "Visualizer" | "Enable banners" | "Lyrics translation"
   )
 }
 
@@ -1683,15 +1473,6 @@ fn entry_body<'a>(app: &'a App, p: Palette, entry: &'static Entry) -> Element<'a
       let on = app.visual_bool(key);
       switch_body(app, p, entry, on, visual(VisualMessage::Bool(key, !on)))
     }
-    Control::Slider(IntKey::Hue) => {
-      let value = app.int_pref(IntKey::Hue);
-      column![
-        slider_head(app, p, entry, int_text(IntKey::Hue, value), None),
-        hue_slider(p, value, app.immersive_active())
-      ]
-      .spacing(metrics::ROW_GAP)
-      .into()
-    }
     Control::Slider(key) => {
       let value = app.int_pref(key);
       let shown = match int_text(key, value) {
@@ -1707,38 +1488,6 @@ fn entry_body<'a>(app: &'a App, p: Palette, entry: &'static Entry) -> Element<'a
         slider_head(app, p, entry, shown, None),
         move |next| send(SettingsMessage::SetInt(key, next)),
       )
-    }
-    // Riff: "Configure" opens the mesh window; riff-rs unfolds the panel under the slider.
-    Control::VisualSlider(VisualInt::MeshBrightness) => {
-      let key = VisualInt::MeshBrightness;
-      let value = app.visual_int(key);
-      let open = app.ui.prefs.mesh_open;
-      let body = slider_body(
-        app,
-        p,
-        entry,
-        (key.range(), key.step()),
-        value,
-        slider_head(
-          app,
-          p,
-          entry,
-          key.format(value),
-          Some(pill_button(
-            p,
-            app.i18n.t("Configure"),
-            send(SettingsMessage::MeshToggle),
-          )),
-        ),
-        move |next| visual(VisualMessage::Int(key, next)),
-      );
-      if open {
-        column![body, mesh_panel(app)]
-          .spacing(metrics::ROW_GAP)
-          .into()
-      } else {
-        body
-      }
     }
     Control::VisualSlider(key) => {
       let value = app.visual_int(key);
@@ -1774,7 +1523,6 @@ fn entry_body<'a>(app: &'a App, p: Palette, entry: &'static Entry) -> Element<'a
       options_of(app, options),
       app.text_pref(key),
       move |value| send(SettingsMessage::SetText(key, value)),
-      false,
     )),
     Control::Choice(key, options) => stacked(named_key(
       "settings",
@@ -1806,11 +1554,11 @@ fn entry_body<'a>(app: &'a App, p: Palette, entry: &'static Entry) -> Element<'a
         })
         .collect();
       let select = move |value| visual(VisualMessage::Choice(key, value));
-      // Only `.theme-mode-selector` ("Playbar visualizer position") is buttons on the right of the name; the other choices are lists.
-      if key == VisualChoice::BarVizPos {
+      // The visualizer is buttons on the right of the name; the other choice is a list.
+      if key == VisualChoice::BarViz {
         row![
           label_column(app, p, entry),
-          segmented(p, options, app.visual_choice(key), select, true)
+          segmented(p, options, app.visual_choice(key), select)
         ]
         .spacing(metrics::ROW_TOP_GAP)
         .align_y(Vertical::Center)
@@ -1829,16 +1577,7 @@ fn entry_body<'a>(app: &'a App, p: Palette, entry: &'static Entry) -> Element<'a
     ]
     .spacing(metrics::ROW_GAP)
     .into(),
-    Control::Panel(panel @ (Panel::BannerMedia | Panel::BackgroundMedia)) => media_row(
-      app,
-      p,
-      entry,
-      if panel == Panel::BannerMedia {
-        MediaTarget::Banner
-      } else {
-        MediaTarget::Background
-      },
-    ),
+    Control::Panel(Panel::BackgroundMedia) => media_row(app, p, entry),
     // `.setting-item-top` in a column: the 14 px gap of `.setting-item-top` wins over the inline `gap: 4px`.
     Control::Panel(Panel::Blocked) => column![
       label_text(p, app.i18n.t(entry.label)),
@@ -1943,10 +1682,7 @@ fn entry_view<'a>(
 
 fn category_icon(category: Category) -> &'static str {
   match category {
-    Category::Interface => icons::SET_INTERFACE,
-    Category::Theme | Category::CustomThemes => icons::SET_THEME,
-    Category::Banners => icons::SET_BANNERS,
-    Category::Home => icons::SET_HOME,
+    Category::Appearance => icons::SET_THEME,
     Category::Playback => icons::SET_PLAYBACK,
     Category::Lyrics => icons::SET_LYRICS,
     Category::Integrations => icons::SET_INTEGRATIONS,
@@ -2108,6 +1844,41 @@ fn navigation(app: &App, p: Palette, current: Category) -> Element<'_, Message> 
     .into()
 }
 
+/// Subtitle of a group of rows.
+pub(super) fn subtitle_view<'a>(p: Palette, title: String) -> Element<'a, Message> {
+  container(
+    text(title)
+      .size(metrics::NAME_TEXT)
+      .font(fonts::BOLD)
+      .color(p.roles.primary),
+  )
+  .padding(Padding::ZERO.left(metrics::ROW_PADDING_X))
+  .into()
+}
+
+fn row_group<'a>(
+  app: &'a App,
+  p: Palette,
+  title: Option<&str>,
+  entries: Vec<&'static Entry>,
+) -> Element<'a, Message> {
+  let count = entries.len();
+  let rows = Column::with_children(
+    entries
+      .into_iter()
+      .enumerate()
+      .map(|(index, entry)| entry_view(app, p, entry, index, count)),
+  )
+  .spacing(metrics::GROUP_GAP)
+  .width(Fill);
+  match title {
+    Some(title) => column![subtitle_view(p, app.i18n.t(title)), rows]
+      .spacing(metrics::ROW_GAP)
+      .into(),
+    None => rows.into(),
+  }
+}
+
 /// `.settings-pane`: group of rows that scrolls, with no visible bar.
 fn pane(app: &App, p: Palette, current: Category) -> Element<'_, Message> {
   let query = &app.ui.prefs.query;
@@ -2122,7 +1893,6 @@ fn pane(app: &App, p: Palette, current: Category) -> Element<'_, Message> {
       .filter(|entry| super::settings_system::grouped(entry))
       .collect()
   };
-  let count = entries.len();
   let cards = (!searching)
     .then(|| super::settings_system::custom_group(app, p, current))
     .flatten();
@@ -2140,13 +1910,21 @@ fn pane(app: &App, p: Palette, current: Category) -> Element<'_, Message> {
     .padding(32)
     .into()
   } else {
+    // Appearance gathers several former pages: each group of rows has its own ends, under its subtitle.
+    let mut groups: Vec<(Option<&str>, Vec<&'static Entry>)> = Vec::new();
+    for entry in entries {
+      let title = prefs::subtitle(entry).filter(|_| !searching);
+      match groups.last_mut() {
+        Some((_, rows)) if title.is_none() => rows.push(entry),
+        _ => groups.push((title, vec![entry])),
+      }
+    }
     Column::with_children(
-      entries
+      groups
         .into_iter()
-        .enumerate()
-        .map(|(index, entry)| entry_view(app, p, entry, index, count)),
+        .map(|(title, rows)| row_group(app, p, title, rows)),
     )
-    .spacing(metrics::GROUP_GAP)
+    .spacing(metrics::ROW_GAP)
     .padding(metrics::GROUP_PADDING)
     .width(Fill)
     .into()
@@ -2302,25 +2080,6 @@ pub fn view(app: &App) -> Element<'_, Message> {
   behind.view(app)
 }
 
-/// Slider of the mesh window, with its value on the right.
-fn visual_slider<'a>(app: &App, key: VisualInt) -> Element<'a, Message> {
-  let value = app.visual_int(key);
-  row![
-    m3_slider(
-      Palette::of(app),
-      key.range(),
-      key.step(),
-      value,
-      move |next| visual(VisualMessage::Int(key, next))
-    ),
-    text(key.format(value)).size(metrics::NAME_TEXT).width(48),
-  ]
-  .spacing(10)
-  .align_y(Vertical::Center)
-  .width(CONTROL_WIDTH)
-  .into()
-}
-
 /// Name of a sidebar entry in the list (`app.js`: `renderSettingsSidebarReplica`).
 fn replica_label(list: OrderList, id: &str) -> &'static str {
   match (list, id) {
@@ -2392,6 +2151,16 @@ fn replica_row<'a>(
       app.i18n.t(label),
     )
   };
+  // Home sections are shown or hidden from their row.
+  let shown = (list == OrderList::Home).then(|| {
+    let key = prefs::home_section_key(id);
+    let on = app.bool_pref(key);
+    named_key(
+      "home-section",
+      &id,
+      switch(p, on, send(SettingsMessage::SetBool(key, !on))),
+    )
+  });
   let line = container(
     row![
       grip(p),
@@ -2410,6 +2179,7 @@ fn replica_row<'a>(
         "Move down"
       ),
     ]
+    .push(shown)
     .spacing(metrics::CUSTOMIZER_ROW_GAP)
     .align_y(Vertical::Center),
   )
@@ -2551,15 +2321,14 @@ mod tests {
       slider_hints("UI scale"),
       Some((105, ["Compact", "Default", "Large"]))
     );
-    assert!(slider_hints("Hue").is_none());
+    assert!(slider_hints("Crossfade").is_some());
     assert_eq!(int_step(IntKey::UiScale), 5);
-    assert_eq!(int_step(IntKey::Hue), 1);
+    assert_eq!(int_step(IntKey::Crossfade), 1);
   }
 
   #[test]
   fn integer_sliders_show_their_unit() {
     assert_eq!(int_text(IntKey::UiScale, 105), "105%");
-    assert_eq!(int_text(IntKey::Hue, 301), "301°");
     assert_eq!(int_text(IntKey::Crossfade, 0), "Off");
     assert_eq!(int_text(IntKey::Crossfade, 6), "6s");
   }
@@ -2572,8 +2341,7 @@ mod tests {
     assert!(is_disabled("Intensity", "immersive"));
     assert!(is_disabled("Brightness", "immersive"));
     assert!(!is_disabled("Intensity", "dark"));
-    assert!(!is_disabled("Hue", "auto"));
-    assert!(!is_disabled("Apply intensity to background", "auto"));
+    assert!(!is_disabled("Accent color", "auto"));
   }
 
   #[test]
@@ -2617,16 +2385,6 @@ mod tests {
   }
 
   #[test]
-  fn the_hue_segments_follow_the_hsl_wheel() {
-    let red = hue_color(0.0);
-    assert!(red.r > red.g && red.r > red.b);
-    let green = hue_color(120.0);
-    assert!(green.g > green.r && green.g > green.b);
-    let blue = hue_color(240.0);
-    assert!(blue.b > blue.r && blue.b > blue.g);
-  }
-
-  #[test]
   fn the_swatches_of_riff_are_seven_and_hexadecimal() {
     assert_eq!(ACCENT_SWATCHES.len(), 7);
     assert!(
@@ -2646,6 +2404,6 @@ mod tests {
   fn account_is_not_in_the_navigation() {
     assert_eq!(nav_categories().count(), Category::ALL.len() - 1);
     assert!(nav_categories().all(|category| category != Category::Account));
-    assert_eq!(category_icon(Category::CustomThemes), icons::SET_THEME);
+    assert_eq!(category_icon(Category::Appearance), icons::SET_THEME);
   }
 }

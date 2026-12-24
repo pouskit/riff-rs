@@ -434,7 +434,7 @@ impl App {
   /// Shaped cover of the playback bar: `m3cEnabled` is false under `body.perf` (`app.js:16812`).
   #[must_use]
   pub fn m3_cover_on(&self) -> bool {
-    self.settings.visual.m3_cover && !crate::motion::perf()
+    !crate::motion::perf()
   }
 
   /// A visualizer reads the analyzer: otherwise it switches to its small FFT (decision 5).
@@ -560,39 +560,29 @@ impl App {
     }
     self.expanded_settled(at);
     self.visuals.warmup_frames = self.visuals.warmup_frames.saturating_sub(1);
-    self.sync_mesh(at);
     self.sync_layers(at);
     let tvk_bars = self.tvk_visualizer_shown();
     let playing = self.playback.is_playing;
-    self.visuals.bar_width =
-      (self.window.size.unwrap_or(crate::app::DEFAULT_WINDOW).width - 32.0).max(200.0);
     let delta_ms = self.visuals.last_tick.map_or(0.0, |last| {
       at.saturating_duration_since(last).as_secs_f32() * 1000.0
     });
     self.visuals.last_tick = Some(at);
     self.visuals.freq = *freq;
-    let visual = &self.settings.visual;
-    let (smooth, sens) = viz::viz_settings(visual.viz_smooth, visual.viz_sens);
     // `body.perf`: neither analyzer reads nor visualizer drawing, the bars keep their last state (`app.js:3089`).
     let drawn = !crate::motion::perf();
-    if drawn && visual.bar_wave {
+    if drawn && self.settings.visual.bar_wave {
       if playing {
-        self.visuals.bar.update(freq, smooth, sens);
+        self.visuals.bar.update(freq, viz::SMOOTH, viz::SENSITIVITY);
       } else {
         self.visuals.bar.decay();
-      }
-      if visual.viz_connected {
-        let heights = self.visuals.bar.symmetric();
-        self.visuals.liquid_points =
-          self
-            .visuals
-            .liquid
-            .points(&heights, self.visuals.bar_width, viz::BAR_HEIGHT);
       }
     }
     if drawn && tvk_bars {
       if playing {
-        self.visuals.tvk.update(freq, smooth, sens, TVK_BAR_ZONE);
+        self
+          .visuals
+          .tvk
+          .update(freq, viz::SMOOTH, viz::SENSITIVITY, TVK_BAR_ZONE);
       } else {
         self.visuals.tvk.decay();
       }
@@ -1070,7 +1060,6 @@ mod tests {
     )
     .with_data(data);
     app.window.size = Some(Size::new(1280.0, 800.0));
-    app.settings.visual.m3_cover = false;
     app
   }
 
@@ -1334,12 +1323,14 @@ mod tests {
   #[test]
   fn lyrics_without_times_need_no_frames() {
     let app = with_lyrics("one\ntwo");
+    let _guard = without_shaped_cover();
     assert!(!app.layers_need_frames());
   }
 
   #[test]
   fn a_closed_panel_needs_no_frames() {
     let mut app = with_lyrics(SYNCED);
+    let _guard = without_shaped_cover();
     app.settings.side_panel = SidePanel::Closed;
     assert!(!app.layers_need_frames());
   }
@@ -1348,8 +1339,6 @@ mod tests {
   fn a_minimized_window_needs_no_frames_and_no_analyser() {
     let mut app = with_lyrics(SYNCED);
     app.settings.visual.bar_wave = true;
-    app.settings.visual.mesh_gradient = true;
-    app.settings.visual.mesh.speed = 10.0;
     assert!(app.animation_needed() && app.visualizer_visible());
     app.window.position = Some(iced::Point::new(-32000.0, -32000.0));
     assert!(!app.animation_needed());
@@ -1424,10 +1413,10 @@ mod tests {
     app.animation_tick(start, &[255; FREQ_BINS]);
     app.playback.is_playing = false;
     assert!(app.animation_needed());
-    let mut frames = 0;
+    let mut frames = 0_u64;
     while app.animation_needed() {
-      tick(&mut app, start);
       frames += 1;
+      tick(&mut app, start + Duration::from_millis(frames * 16));
       assert!(frames < 200, "the bars do not stop");
     }
   }
@@ -1435,7 +1424,6 @@ mod tests {
   #[test]
   fn the_shape_keeps_frames_until_its_rotation_settles() {
     let mut app = playing(app());
-    app.settings.visual.m3_cover = true;
     assert!(app.animation_needed());
     // The speed approaches are computed on the elapsed time: frames at 60 Hz.
     let start = Instant::now();
@@ -1458,15 +1446,10 @@ mod tests {
     assert!(settling > 5);
   }
 
-  #[test]
-  fn an_animated_mesh_alone_needs_no_frames_during_a_pause() {
-    let mut app = app();
-    app.settings.visual.mesh_gradient = true;
-    app.settings.visual.mesh.speed = 10.0;
-    assert!(!app.animation_needed());
-    assert!(!app.main_ticker());
-    app.settings.visual.mesh_brightness = 0;
-    assert!(!app.animation_needed());
+  /// Performance mode removes the shaped cover, which asks for frames on its own during playback: what is left asking is
+  /// the lyrics.
+  fn without_shaped_cover() -> MotionGuard {
+    MotionGuard::new(false, true)
   }
 
   /// Resets the motion switches when a test ends.
@@ -1485,46 +1468,6 @@ mod tests {
       crate::motion::set_reduced(false);
       crate::motion::set_perf(false);
     }
-  }
-
-  #[test]
-  fn a_live_mesh_redraws_itself_and_a_frozen_one_stays_on_its_first_key() {
-    let mut app = app();
-    app.settings.visual.mesh_gradient = true;
-    app.settings.visual.mesh.speed = 10.0;
-    let start = Instant::now();
-    app.sync_mesh(start);
-    app.now = start + Duration::from_secs(4);
-    let program = |app: &App| {
-      crate::screens::backdrop::mesh_program(app, app.visuals.mesh_started, 0.0, 0.0, 0)
-    };
-    assert!(!app.animation_needed());
-    assert!(!app.main_ticker());
-    assert!(program(&app).motion.is_some());
-    assert!(program(&app).phase > 0.0);
-    for (reduced, perf) in [(true, false), (false, true)] {
-      let _guard = MotionGuard::new(reduced, perf);
-      assert!(
-        !app.animation_needed(),
-        "reduced {reduced}, performance {perf}"
-      );
-      let frozen = program(&app);
-      assert!(frozen.motion.is_none());
-      assert_eq!(frozen.phase, 0.0, "`meshFloat` : `transform: none`");
-      assert!(app.mesh_shown(), "the layer stays shown");
-    }
-    app.window.main_hidden = true;
-    assert!(program(&app).motion.is_none(), "minimized");
-    app.window.main_hidden = false;
-    app.visuals.pinned_clock = true;
-    assert!(program(&app).motion.is_none(), "bench clock pinned");
-    app.visuals.pinned_clock = false;
-    app.splash = Some(crate::splash::Splash::default());
-    assert!(app.main_ticker());
-    assert!(
-      program(&app).motion.is_none(),
-      "the timer already rebuilds the view each frame"
-    );
   }
 
   #[test]
@@ -1553,7 +1496,6 @@ mod tests {
   fn the_performance_mode_stops_the_visualizers_the_wave_and_the_shaped_cover() {
     let mut app = playing(app());
     app.settings.visual.bar_wave = true;
-    app.settings.visual.m3_cover = true;
     assert!(app.visualizer_visible() && app.m3_cover_on());
     let start = Instant::now();
     app.animation_tick(start, &[255; FREQ_BINS]);
@@ -1573,50 +1515,6 @@ mod tests {
   fn the_performance_mode_ticks_every_33_ms_at_most() {
     assert_eq!(PERF_TICK, Duration::from_millis(33));
     assert!(PERF_TICK > MIN_TICK);
-  }
-
-  #[test]
-  fn the_mesh_layer_restarts_its_float_each_time_it_appears() {
-    let mut app = app();
-    let at = Instant::now();
-    app.sync_mesh(at);
-    assert!(
-      app.visuals.mesh_started.is_none(),
-      "mesh cut: layer in display none"
-    );
-    app.settings.visual.mesh_gradient = true;
-    app.sync_mesh(at);
-    assert_eq!(app.visuals.mesh_started, Some(at));
-    let later = at + Duration::from_secs(5);
-    app.sync_mesh(later);
-    assert_eq!(
-      app.visuals.mesh_started,
-      Some(at),
-      "an already shown layer keeps its start"
-    );
-    app.settings.visual.cover_bg = true;
-    app.sync_mesh(later);
-    assert!(
-      app.visuals.mesh_started.is_none(),
-      "`body.cover-bg-on` hides the layer"
-    );
-    app.settings.visual.cover_bg = false;
-    app.sync_mesh(later);
-    assert_eq!(app.visuals.mesh_started, Some(later));
-  }
-
-  #[test]
-  fn the_mesh_preview_redraws_itself_without_frames() {
-    let mut app = app();
-    app.settings.visual.mesh_gradient = true;
-    app.settings.visual.mesh.speed = 20.0;
-    app.screen = crate::screens::Screen::Settings;
-    app.ui.prefs.mesh_open = true;
-    app.ui.prefs.mesh_opened = Some(Instant::now());
-    assert!(!app.animation_needed());
-    let preview =
-      crate::screens::backdrop::mesh_program(&app, app.ui.prefs.mesh_opened, 0.0, 0.0, 1);
-    assert!(preview.motion.is_some());
   }
 
   #[test]
@@ -1886,6 +1784,7 @@ mod tests {
   #[test]
   fn the_mini_window_alone_needs_frames_for_the_lyrics() {
     let mut app = with_lyrics(SYNCED);
+    let _guard = without_shaped_cover();
     app.settings.side_panel = SidePanel::Closed;
     assert!(!app.layers_need_frames());
     app.lyrics.mini_open = true;
@@ -2037,9 +1936,9 @@ mod tests {
   #[test]
   fn the_next_up_view_asks_for_no_frame_for_the_lyrics() {
     let mut app = with_lyrics(SYNCED);
+    let _guard = without_shaped_cover();
     app.visuals.warmup_frames = 0;
     app.settings.visual.bar_wave = false;
-    app.settings.visual.m3_cover = false;
     app.playback.is_playing = true;
     assert!(app.animation_needed(), "the lyrics follow the track");
     app.toggle_side(SidePanel::Next);

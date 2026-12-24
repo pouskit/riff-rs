@@ -111,16 +111,13 @@ pub(super) fn outline_style(roles: Roles) -> impl Fn(&Theme, button::Status) -> 
 }
 
 /// `.btn-pill-primary` or `.btn-outline-pill`: 16 px icon, label in weight 500.
-/// Without `riff_highlight_buttons`, the primary button takes the style of the other (`styles.css:7564`).
 fn pill<'a>(
-  app: &App,
   roles: Roles,
   label: String,
   glyph: &'a str,
   primary: bool,
   message: Message,
 ) -> Element<'a, Message> {
-  let primary = primary && app.settings.highlight_buttons;
   let key_label = label.clone();
   let content = row![
     icons::glyph_px(glyph, metrics::BUTTON_ICON),
@@ -155,7 +152,6 @@ fn pill<'a>(
 
 fn add_files<'a>(app: &App, roles: Roles) -> Element<'a, Message> {
   pill(
-    app,
     roles,
     app.i18n.t("Add files"),
     icons::ADD,
@@ -166,7 +162,6 @@ fn add_files<'a>(app: &App, roles: Roles) -> Element<'a, Message> {
 
 fn add_folder<'a>(app: &App, roles: Roles) -> Element<'a, Message> {
   pill(
-    app,
     roles,
     app.i18n.t("Add folder"),
     icons::LOCAL_ADD_FOLDER,

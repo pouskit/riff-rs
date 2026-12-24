@@ -9,118 +9,94 @@ use crate::theme::fonts::UiFont;
 use crate::theme::{ActiveTheme, ThemeSource};
 use crate::update::DEFAULT_SIDEBAR_ORDER;
 use material_colors::color::Rgb;
-use material_colors::hct::Hct;
 
 const TONE_RANGE: (i32, i32) = (0, 100);
 const CROSSFADE_RANGE: (i32, i32) = (0, 12);
-const HUE_RANGE: (i32, i32) = (0, 360);
 /// Scale for which the native UI sizes were written: Riff default.
 const REFERENCE_SCALE: f32 = 105.0;
 
 /// Categories of the settings page, in navigation order. Each setting lives in the category of the feature it controls.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Category {
-  Interface,
-  Theme,
-  Banners,
-  Home,
+  Appearance,
   Playback,
   Lyrics,
   Integrations,
   Storage,
   Advanced,
-  About,
-  CustomThemes,
   Plugins,
   Account,
+  About,
 }
 
 impl Category {
-  pub const ALL: [Self; 13] = [
-    Self::Interface,
-    Self::Theme,
-    Self::Banners,
-    Self::Home,
+  pub const ALL: [Self; 9] = [
+    Self::Appearance,
     Self::Playback,
     Self::Lyrics,
     Self::Integrations,
     Self::Storage,
     Self::Advanced,
-    Self::About,
-    Self::CustomThemes,
     Self::Plugins,
     Self::Account,
+    Self::About,
   ];
 
   /// Value of `data-cat`, kept in `settings_cat`.
   #[must_use]
   pub const fn key(self) -> &'static str {
     match self {
-      Self::Interface => "interface",
-      Self::Theme => "theme",
-      Self::Banners => "banners",
-      Self::Home => "home",
+      Self::Appearance => "appearance",
       Self::Playback => "playback",
       Self::Lyrics => "lyrics",
       Self::Integrations => "integrations",
       Self::Storage => "storage",
       Self::Advanced => "advanced",
-      Self::About => "about",
-      Self::CustomThemes => "custom-themes",
       Self::Plugins => "plugins",
       Self::Account => "account",
+      Self::About => "about",
     }
   }
 
   #[must_use]
   pub const fn label(self) -> &'static str {
     match self {
-      Self::Interface => "Interface",
-      Self::Theme => "Theme",
-      Self::Banners => "Banners",
-      Self::Home => "Home",
+      Self::Appearance => "Appearance",
       Self::Playback => "Playback",
       Self::Lyrics => "Lyrics",
       Self::Integrations => "Integrations",
       Self::Storage => "Storage",
       Self::Advanced => "Advanced",
-      Self::About => "About",
-      Self::CustomThemes => "Custom themes",
       Self::Plugins => "Plugins",
       Self::Account => "Account",
+      Self::About => "About",
     }
   }
 
-  /// Page of a saved `settings_cat`: a merged page opens the one that absorbed it. Unknown value: `interface`.
+  /// Page of a saved `settings_cat`: a merged page opens the one that absorbed it. Unknown value: `appearance`.
   #[must_use]
   pub fn parse(value: &str) -> Self {
     let value = match value {
       "tracks" => "playback",
       other => other,
     };
+    // The five pages merged into the first one are unknown values too.
     Self::ALL
       .into_iter()
       .find(|category| category.key() == value)
-      .unwrap_or(Self::Interface)
+      .unwrap_or(Self::Appearance)
   }
 }
 
 /// Two-state settings.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum BoolKey {
-  CompactEngine,
-  HideEngine,
-  PlayBtnBg,
   ShowExplicit,
-  IntensityBg,
-  HighlightButtons,
-  HideTitlebar,
   PerfMode,
   ReduceMotion,
   HomeWave,
   HomeRecent,
   HomeArtists,
-  ShowYtPlatform,
   Autoplay,
   Discovery,
   Normalize,
@@ -139,7 +115,6 @@ pub enum IntKey {
   UiScale,
   Brightness,
   Intensity,
-  Hue,
   Crossfade,
 }
 
@@ -150,7 +125,6 @@ impl IntKey {
     match self {
       Self::UiScale => (UI_SCALE_RANGE.0 as i32, UI_SCALE_RANGE.1 as i32),
       Self::Brightness | Self::Intensity => TONE_RANGE,
-      Self::Hue => HUE_RANGE,
       Self::Crossfade => CROSSFADE_RANGE,
     }
   }
@@ -164,8 +138,6 @@ pub enum TextKey {
   TrLang,
   ThemeMode,
   PaletteStyle,
-  SearchPos,
-  HomeLayout,
   AudioQuality,
   Nickname,
   JamRelay,
@@ -255,10 +227,10 @@ pub const IMPORT_HINT: &str =
 pub const TRANSLATION_OFF: &str = "off";
 
 /// Shown under the interface language: what choosing a language sends, before the choice.
-pub const LANGUAGE_HINT: &str = "A language other than English or French sends interface texts to Google, or to DeepL if a key is set.";
+pub const LANGUAGE_HINT: &str = "Choosing a language other than English or French sends interface texts to Google, or to DeepL if a key is set.";
 
 /// Shown under the lyrics translation: what choosing a language sends, before the choice.
-pub const LYRICS_TRANSLATION_HINT: &str = "A language sends lyrics to Google, or to DeepL if a key is set, and interface texts if the interface is not in English or French.";
+pub const LYRICS_TRANSLATION_HINT: &str = "Choosing a language sends lyrics to Google, or to DeepL if a key is set, and interface texts if the interface is not in English or French.";
 
 /// Interface languages shipped whole: showing them sends nothing.
 fn needs_no_translation(lang: &str) -> bool {
@@ -287,9 +259,6 @@ const UI_FONTS: &[(&str, &str)] = &[
   ("arial", "Arial"),
   ("verdana", "Verdana"),
 ];
-const SEARCH_POSITIONS: &[(&str, &str)] =
-  &[("left", "Left"), ("middle", "Middle"), ("right", "Right")];
-const HOME_LAYOUTS: &[(&str, &str)] = &[("spotify", "Spotify"), ("riff", "Riff")];
 const QUALITIES: &[(&str, &str)] = &[("low", "Low"), ("medium", "Medium"), ("high", "High")];
 /// Values of `DiscordStatus::key`.
 const DISCORD_STATUSES: &[(&str, &str)] = &[
@@ -301,292 +270,115 @@ const DISCORD_STATUSES: &[(&str, &str)] = &[
 
 /// The whole catalog, in page order.
 pub const ENTRIES: &[Entry] = &[
-  // Interface: window, bar, visualizers and motion. Common settings first; a switch sits right above what it conditions.
+  // Appearance, under the subtitles of [`subtitle`]: window and motion, colors, images, then theme files.
   entry(
-    Category::Interface,
+    Category::Appearance,
     "Interface language",
     LANGUAGE_HINT,
     Control::Languages(TextKey::UiLang),
   ),
   entry(
-    Category::Interface,
+    Category::Appearance,
     "Interface font",
     "Restart Riff to apply",
     Control::Choice(TextKey::UiFont, UI_FONTS),
   ),
   entry(
-    Category::Interface,
+    Category::Appearance,
     "UI scale",
     "",
     Control::Slider(IntKey::UiScale),
   ),
   entry(
-    Category::Interface,
-    "Hide top titlebar",
-    "Hide the window titlebar and reveal it on top edge hover",
-    Control::Toggle(BoolKey::HideTitlebar),
+    Category::Appearance,
+    "Visualizer",
+    "In the playback bar: small on the right, or wide behind it",
+    Control::VisualChoice(VisualChoice::BarViz),
   ),
   entry(
-    Category::Interface,
-    "Position of searchbar",
-    "",
-    Control::Choice(TextKey::SearchPos, SEARCH_POSITIONS),
-  ),
-  entry(
-    Category::Interface,
-    "Show YouTube platform",
-    "Not recommended: regular YouTube includes non-music videos and loads slower than YouTube Music",
-    Control::Toggle(BoolKey::ShowYtPlatform),
-  ),
-  entry(
-    Category::Interface,
-    "Hide engine buttons",
-    "Hide search engine buttons from the top bar",
-    Control::Toggle(BoolKey::HideEngine),
-  ),
-  entry(
-    Category::Interface,
-    "Compact engine buttons",
-    "Show only icons for YouTube, YouTube Music, and SoundCloud in the top bar",
-    Control::Toggle(BoolKey::CompactEngine),
-  ),
-  entry(
-    Category::Interface,
-    "Play/Pause button background",
-    "Show or hide the rounded background behind the main play/pause button",
-    Control::Toggle(BoolKey::PlayBtnBg),
-  ),
-  entry(
-    Category::Interface,
-    "Shaped cover in the bottom bar",
-    "Morphing Material 3 shape with a wavy progress ring around the cover",
-    Control::VisualToggle(VisualBool::M3Cover),
-  ),
-  entry(
-    Category::Interface,
-    "Show wave visualizer in bottom bar",
-    "",
-    Control::VisualToggle(VisualBool::BarWave),
-  ),
-  entry(
-    Category::Interface,
-    "Playbar visualizer position",
-    "Show visualizer as a small icon on the right or wide behind the playbar",
-    Control::VisualChoice(VisualChoice::BarVizPos),
-  ),
-  entry(
-    Category::Interface,
-    "Playbar visualizer opacity",
-    "",
-    Control::VisualSlider(VisualInt::BarVizOpacity),
-  ),
-  entry(
-    Category::Interface,
-    "Connected liquid visualizer",
-    "Draw a smooth connected liquid wave instead of separate bars",
-    Control::VisualToggle(VisualBool::VizConnected),
-  ),
-  entry(
-    Category::Interface,
-    "Visualizer smoothness",
-    "Higher = calmer, slower bars",
-    Control::VisualSlider(VisualInt::VizSmooth),
-  ),
-  entry(
-    Category::Interface,
-    "Visualizer sensitivity",
-    "Higher = taller bars",
-    Control::VisualSlider(VisualInt::VizSens),
-  ),
-  entry(
-    Category::Interface,
+    Category::Appearance,
     "Performance mode",
-    "Disables visualizers, animated gradient and blur effects, limits animations to 30 FPS",
+    "Disables visualizers and blur effects, limits animations to 30 FPS",
     Control::Toggle(BoolKey::PerfMode),
   ),
   entry(
-    Category::Interface,
+    Category::Appearance,
     "Reduce motion",
     "Replace spring animations with simple fades",
     Control::Toggle(BoolKey::ReduceMotion),
   ),
   entry(
-    Category::Interface,
+    Category::Appearance,
     "Minimize to tray on close",
     "Keep running in background when window is closed",
     Control::Toggle(BoolKey::TrayOnClose),
   ),
   entry(
-    Category::Interface,
+    Category::Appearance,
     "Compact window",
     "",
     Control::Panel(Panel::MiniWindow),
   ),
   entry(
-    Category::Interface,
+    Category::Appearance,
     "Customize sidebar & home layout",
-    "Drag and drop to reorder sidebar navigation items and home page sections",
+    "Drag to reorder the sidebar and the home page, and show or hide its sections",
     Control::Panel(Panel::SidebarOrder),
   ),
-  // Theme: colors first, then the mesh switch with the two settings it conditions.
   entry(
-    Category::Theme,
+    Category::Appearance,
     "Theme mode",
     "",
     Control::Segmented(TextKey::ThemeMode, THEME_MODES),
   ),
   entry(
-    Category::Theme,
+    Category::Appearance,
     "Sync Windows wallpaper",
     "Syncs the Windows desktop wallpaper with the album art of the song playing",
     Control::Toggle(BoolKey::WallpaperSync),
   ),
   entry(
-    Category::Theme,
+    Category::Appearance,
     "Palette style",
     "",
     Control::Choice(TextKey::PaletteStyle, PALETTES),
   ),
-  entry(Category::Theme, "Accent color", "", Control::Accent),
-  entry(Category::Theme, "Hue", "", Control::Slider(IntKey::Hue)),
+  entry(Category::Appearance, "Accent color", "", Control::Accent),
   entry(
-    Category::Theme,
+    Category::Appearance,
     "Intensity",
     "",
     Control::Slider(IntKey::Intensity),
   ),
   entry(
-    Category::Theme,
-    "Apply intensity to background",
-    "Tint background and surface panels with the accent color and intensity",
-    Control::Toggle(BoolKey::IntensityBg),
-  ),
-  entry(
-    Category::Theme,
+    Category::Appearance,
     "Brightness",
     "",
     Control::Slider(IntKey::Brightness),
   ),
   entry(
-    Category::Theme,
-    "Highlight buttons",
-    "Fill the main button of each screen with the accent color",
-    Control::Toggle(BoolKey::HighlightButtons),
-  ),
-  entry(
-    Category::Theme,
-    "Background mesh gradient",
-    "Show dynamic ambient color gradients behind interface panels",
-    Control::VisualToggle(VisualBool::MeshGradient),
-  ),
-  entry(
-    Category::Theme,
-    "Mesh gradient brightness",
-    "",
-    Control::VisualSlider(VisualInt::MeshBrightness),
-  ),
-  entry(
-    Category::Theme,
-    "Mesh follows theme intensity",
-    "Low intensity makes the gradient colors grayer",
-    Control::VisualToggle(VisualBool::MeshFollowIntensity),
-  ),
-  entry(
-    Category::Banners,
+    Category::Appearance,
     "Enable banners",
-    "Show artwork backdrop banners in Now playing and playlists",
+    "Show the banner chosen for a track in the right column",
     Control::VisualToggle(VisualBool::Banners),
   ),
   entry(
-    Category::Banners,
-    "Track banners",
-    "Show artwork backdrop banner for currently playing track",
-    Control::VisualToggle(VisualBool::TrackBanners),
-  ),
-  entry(
-    Category::Banners,
-    "Banner media",
-    "",
-    Control::Panel(Panel::BannerMedia),
-  ),
-  entry(
-    Category::Banners,
-    "Banner fit",
-    "",
-    Control::VisualChoice(VisualChoice::BannerFit),
-  ),
-  entry(
-    Category::Banners,
-    "Banner blur",
-    "",
-    Control::VisualSlider(VisualInt::BannerBlur),
-  ),
-  entry(
-    Category::Banners,
-    "Banner opacity",
-    "",
-    Control::VisualSlider(VisualInt::BannerOpacity),
-  ),
-  entry(
-    Category::Banners,
-    "Banner fade",
-    "",
-    Control::VisualSlider(VisualInt::BannerFade),
-  ),
-  entry(
-    Category::Banners,
-    "Background media",
+    Category::Appearance,
+    "Background image",
     "",
     Control::Panel(Panel::BackgroundMedia),
   ),
   entry(
-    Category::Banners,
-    "Opacity",
-    "",
-    Control::VisualSlider(VisualInt::BgOpacity),
-  ),
-  entry(
-    Category::Banners,
-    "Blur",
+    Category::Appearance,
+    "Background blur",
     "",
     Control::VisualSlider(VisualInt::BgBlur),
   ),
   entry(
-    Category::Banners,
-    "Cover background",
-    "Uses a blurred version of the current cover as the background",
-    Control::VisualToggle(VisualBool::CoverBg),
-  ),
-  entry(
-    Category::Banners,
-    "Cover background brightness",
+    Category::Appearance,
+    "Native themes",
     "",
-    Control::VisualSlider(VisualInt::CoverBgBrightness),
-  ),
-  // Home: the layout first, then the sections it can show.
-  entry(
-    Category::Home,
-    "Home layout",
-    "Spotify: rows of mixes and quick access. Riff: the carousel.",
-    Control::Choice(TextKey::HomeLayout, HOME_LAYOUTS),
-  ),
-  entry(
-    Category::Home,
-    "My Wave recommendations",
-    "Show personal recommendations on the home page",
-    Control::Toggle(BoolKey::HomeWave),
-  ),
-  entry(
-    Category::Home,
-    "Jump back in",
-    "Recently played tracks on the home page",
-    Control::Toggle(BoolKey::HomeRecent),
-  ),
-  entry(
-    Category::Home,
-    "Favorite artists",
-    "Favorite artists on home page",
-    Control::Toggle(BoolKey::HomeArtists),
+    Control::Panel(Panel::NativeThemes),
   ),
   // Playback: what plays next, the sound, then what the lists show and skip.
   entry(
@@ -797,12 +589,6 @@ pub const ENTRIES: &[Entry] = &[
     Control::Toggle(BoolKey::UpdateCheck),
   ),
   entry(
-    Category::CustomThemes,
-    "Native themes",
-    "",
-    Control::Panel(Panel::NativeThemes),
-  ),
-  entry(
     Category::Plugins,
     "Plugins",
     "",
@@ -840,11 +626,40 @@ pub const ENTRIES: &[Entry] = &[
   ),
 ];
 
+/// Subtitle drawn above the row of `entry`: Appearance gathers four former pages.
+#[must_use]
+pub fn subtitle(entry: &Entry) -> Option<&'static str> {
+  match entry.label {
+    "Interface language" => Some("Interface"),
+    "Theme mode" => Some("Theme"),
+    "Enable banners" => Some("Banners"),
+    _ => None,
+  }
+}
+
 /// Words that find an entry besides its label, in English and French: the names of the settings merged into it.
 const KEYWORDS: &[(&str, &str)] = &[
   (
+    "Visualizer",
+    "bar visualizer position wave playbar · visualiseur barre de lecture position onde",
+  ),
+  (
+    "Theme mode",
+    "dark light auto immersive · sombre clair immersif",
+  ),
+  ("Accent color", "theme · couleur thème"),
+  ("Enable banners", "banner images · bannière images"),
+  (
+    "Background image",
+    "banners media wallpaper · bannières fond média",
+  ),
+  (
+    "Native themes",
+    "custom themes json · thèmes personnalisés natifs",
+  ),
+  (
     "Customize sidebar & home layout",
-    "albums tab my files · onglet albums mes fichiers",
+    "albums tab my files home my wave recommendations jump back in favorite artists · onglet albums mes fichiers accueil recommandations reprendre artistes favoris",
   ),
   (
     "Audio settings",
@@ -908,10 +723,6 @@ pub struct SettingsUi {
   pub accent_input: Option<String>,
   /// Accent hex field expanded by the `+` button (Riff opens a native color picker instead).
   pub accent_open: bool,
-  /// Mesh panel expanded by `Configure` (Riff opens `#mesh-customizer-modal`).
-  pub mesh_open: bool,
-  /// Panel opening instant: `.mesh-preview-bg` exists on screen only with the window, its `meshFloat` restarts from zero.
-  pub mesh_opened: Option<std::time::Instant>,
   /// Sub-panel toggled by "Configure" on the "Sync Windows wallpaper" row.
   pub wallpaper_sync_open: bool,
   /// Sub-panel toggled by "Configure" on the "Theme mode" row when Immersive is selected.
@@ -976,8 +787,6 @@ pub enum SettingsMessage {
   AccentToggle,
   /// `Show` or `Hide` button of a row that unfolds.
   Unfold(Panel),
-  /// `Configure` button of `Mesh gradient brightness`.
-  MeshToggle,
   /// `Configure` button of `Sync Windows wallpaper`.
   WallpaperSyncTogglePanel,
   WallpaperSync(WallpaperSyncMessage),
@@ -1035,19 +844,12 @@ impl App {
   pub fn bool_pref(&self, key: BoolKey) -> bool {
     let settings = &self.settings;
     match key {
-      BoolKey::CompactEngine => settings.compact_engine_btns,
-      BoolKey::HideEngine => settings.hide_engine_btns,
-      BoolKey::PlayBtnBg => settings.play_btn_bg,
       BoolKey::ShowExplicit => settings.show_explicit,
-      BoolKey::IntensityBg => settings.intensity_bg,
-      BoolKey::HighlightButtons => settings.highlight_buttons,
-      BoolKey::HideTitlebar => settings.hide_titlebar,
       BoolKey::PerfMode => settings.perf_mode,
       BoolKey::ReduceMotion => crate::motion::reduced(),
       BoolKey::HomeWave => settings.home_wave,
       BoolKey::HomeRecent => settings.home_recent,
       BoolKey::HomeArtists => settings.home_artists,
-      BoolKey::ShowYtPlatform => self.data.show_yt_platform,
       BoolKey::Autoplay => self.data.autoplay,
       BoolKey::Discovery => self.data.discovery,
       BoolKey::Normalize => self.data.normalize,
@@ -1068,11 +870,6 @@ impl App {
       IntKey::UiScale => self.settings.ui_scale as i32,
       IntKey::Brightness => i32::from(self.settings.theme_brightness),
       IntKey::Intensity => i32::from(self.settings.theme_intensity),
-      IntKey::Hue => self
-        .settings
-        .theme_accent
-        .parse::<Rgb>()
-        .map_or(0, |accent| Hct::new(accent).get_hue().round() as i32),
       IntKey::Crossfade => self.data.crossfade as i32,
     }
   }
@@ -1095,8 +892,6 @@ impl App {
         ThemeMode::Immersive => "immersive",
       },
       TextKey::PaletteStyle => &self.settings.palette_style,
-      TextKey::SearchPos => &self.data.search_pos,
-      TextKey::HomeLayout => &self.settings.home_layout,
       TextKey::AudioQuality => &self.data.audio_quality,
       TextKey::Nickname => &self.settings.nickname,
       TextKey::JamRelay => &self.settings.jam_relay,
@@ -1143,19 +938,7 @@ impl App {
         return effects;
       }
       BoolKey::WallpaperSync => settings.wallpaper_sync.enabled = value,
-      BoolKey::CompactEngine => settings.compact_engine_btns = value,
-      BoolKey::HideEngine => settings.hide_engine_btns = value,
-      BoolKey::PlayBtnBg => settings.play_btn_bg = value,
       BoolKey::ShowExplicit => settings.show_explicit = value,
-      BoolKey::IntensityBg => {
-        settings.intensity_bg = value;
-        self.refresh_theme();
-      }
-      BoolKey::HighlightButtons => {
-        settings.highlight_buttons = value;
-        self.refresh_theme();
-      }
-      BoolKey::HideTitlebar => settings.hide_titlebar = value,
       BoolKey::PerfMode => {
         settings.perf_mode = value;
         crate::motion::set_perf(value);
@@ -1174,10 +957,6 @@ impl App {
       }
       BoolKey::HomeRecent => settings.home_recent = value,
       BoolKey::HomeArtists => settings.home_artists = value,
-      BoolKey::ShowYtPlatform => {
-        self.data.show_yt_platform = value;
-        return vec![self.data_changed()];
-      }
       BoolKey::Autoplay => {
         self.data.autoplay = value;
         return vec![self.data_changed()];
@@ -1215,15 +994,6 @@ impl App {
         self.settings.theme_intensity = value as u8;
         self.refresh_theme();
       }
-      IntKey::Hue => {
-        if let Ok(accent) = self.settings.theme_accent.parse::<Rgb>() {
-          let mut color = Hct::new(accent);
-          color.set_hue(f64::from(value));
-          self.settings.theme_accent = hex(color.into());
-          self.ui.prefs.accent_input = None;
-          self.refresh_theme();
-        }
-      }
       IntKey::Crossfade => {
         self.data.crossfade = value as u32;
         self.player.crossfade = value as u32;
@@ -1256,11 +1026,6 @@ impl App {
         self.settings.palette_style = value;
         self.refresh_theme();
       }
-      TextKey::SearchPos => {
-        self.data.search_pos = value;
-        return vec![self.data_changed()];
-      }
-      TextKey::HomeLayout => self.settings.home_layout = value,
       TextKey::AudioQuality => {
         self.data.audio_quality = value;
         return vec![self.data_changed()];
@@ -1366,7 +1131,7 @@ impl App {
         self.show_settings_category(category.key());
         self.ui.prefs.query.clear();
         let mut effects = self.save_settings();
-        if category == Category::CustomThemes {
+        if category == Category::Appearance {
           effects.push(Effect::ListSettingsThemes);
         }
         if category == Category::Plugins {
@@ -1410,14 +1175,6 @@ impl App {
       }
       SettingsMessage::AccentToggle => {
         self.ui.prefs.accent_open = !self.ui.prefs.accent_open;
-        Vec::new()
-      }
-      SettingsMessage::MeshToggle => {
-        self.ui.prefs.mesh_open = !self.ui.prefs.mesh_open;
-        self.ui.prefs.mesh_opened = self.ui.prefs.mesh_open.then(|| {
-          self.now = std::time::Instant::now();
-          self.now
-        });
         Vec::new()
       }
       SettingsMessage::WallpaperSyncTogglePanel => {
@@ -1554,19 +1311,14 @@ impl App {
       .home_order
       .iter()
       .map(String::as_str)
-      .filter(|id| match *id {
-        "sp-made-sec" | "sp-songs-sec" | "sp-trend-sec" => self.settings.home_wave,
-        "sp-quick-sec" => self.settings.home_recent,
-        "sp-artists-sec" => self.settings.home_artists,
-        _ => true,
-      })
+      .filter(|id| self.bool_pref(home_section_key(id)))
       .collect()
   }
 
-  /// `generateDailyMixes`: neither a mix without `My Wave`, nor a mix in the `riff` layout.
+  /// `generateDailyMixes`: no mix without `My Wave`.
   #[must_use]
   pub fn wants_daily_mixes(&self) -> bool {
-    self.settings.home_wave && self.settings.home_layout != "riff"
+    self.settings.home_wave
   }
 }
 
@@ -1579,6 +1331,16 @@ pub fn sidebar_entry_label(id: &str) -> &'static str {
     "local" => "My files",
     "history" => "History",
     _ => "Home",
+  }
+}
+
+/// The switch of a home section: the three sections of recommendations share `My Wave`.
+#[must_use]
+pub fn home_section_key(id: &str) -> BoolKey {
+  match id {
+    "sp-quick-sec" => BoolKey::HomeRecent,
+    "sp-artists-sec" => BoolKey::HomeArtists,
+    _ => BoolKey::HomeWave,
   }
 }
 
@@ -1604,6 +1366,7 @@ pub const fn default_sidebar() -> [&'static str; 5] {
 mod tests {
   use super::*;
   use crate::i18n::{I18n, UI_KEYS};
+  use crate::prefs_visual::VisualMessage;
   use crate::settings::NativeSettings;
   use crate::window::PersistedWindowState;
 
@@ -1638,7 +1401,7 @@ mod tests {
       .any(|effect| matches!(effect, Effect::SaveSettings(_)))
   }
 
-  const ALL_BOOLS: [BoolKey; 23] = [
+  const ALL_BOOLS: [BoolKey; 16] = [
     BoolKey::TrayOnClose,
     BoolKey::MediaSession,
     BoolKey::DiscordRpc,
@@ -1646,19 +1409,12 @@ mod tests {
     BoolKey::UpdateCheck,
     BoolKey::ReleaseCheck,
     BoolKey::WallpaperSync,
-    BoolKey::CompactEngine,
-    BoolKey::HideEngine,
-    BoolKey::PlayBtnBg,
     BoolKey::ShowExplicit,
-    BoolKey::IntensityBg,
-    BoolKey::HighlightButtons,
-    BoolKey::HideTitlebar,
     BoolKey::PerfMode,
     BoolKey::ReduceMotion,
     BoolKey::HomeWave,
     BoolKey::HomeRecent,
     BoolKey::HomeArtists,
-    BoolKey::ShowYtPlatform,
     BoolKey::Autoplay,
     BoolKey::Discovery,
     BoolKey::Normalize,
@@ -1904,6 +1660,90 @@ mod tests {
   }
 
   #[test]
+  fn appearance_gathers_the_interface_theme_banners_home_and_theme_pages() {
+    assert_eq!(
+      labels(Category::Appearance),
+      [
+        "Interface language",
+        "Interface font",
+        "UI scale",
+        "Visualizer",
+        "Performance mode",
+        "Reduce motion",
+        "Minimize to tray on close",
+        "Compact window",
+        "Customize sidebar & home layout",
+        "Theme mode",
+        "Sync Windows wallpaper",
+        "Palette style",
+        "Accent color",
+        "Intensity",
+        "Brightness",
+        "Enable banners",
+        "Background image",
+        "Background blur",
+        "Native themes",
+      ]
+    );
+    for former in ["interface", "theme", "banners", "home", "custom-themes"] {
+      assert_eq!(Category::parse(former), Category::Appearance, "{former}");
+    }
+    assert_eq!(Category::ALL.len(), 9);
+    assert_eq!(ENTRIES.len(), 60);
+  }
+
+  #[test]
+  fn the_words_of_the_appearance_settings_lead_to_their_row() {
+    for (query, label) in [
+      ("bar visualizer position", "Visualizer"),
+      ("barre", "Visualizer"),
+      ("home", "Customize sidebar & home layout"),
+      ("accueil", "Customize sidebar & home layout"),
+      ("my wave", "Customize sidebar & home layout"),
+      ("immersive", "Theme mode"),
+      ("banner", "Enable banners"),
+      ("wallpaper", "Sync Windows wallpaper"),
+      ("background", "Background image"),
+      ("custom themes", "Native themes"),
+    ] {
+      assert!(found(query).contains(&label), "{query}: {:?}", found(query));
+    }
+    for query in ["titlebar", "title bar", "mesh", "engine", "hue"] {
+      assert_eq!(found(query), Vec::<&str>::new(), "{query}");
+    }
+  }
+
+  #[test]
+  fn the_visualizer_is_off_small_or_wide() {
+    let mut app = app();
+    let choose = |app: &mut App, value: &str| {
+      send(
+        app,
+        SettingsMessage::Visual(VisualMessage::Choice(VisualChoice::BarViz, value.into())),
+      )
+    };
+    assert_eq!(app.visual_choice(VisualChoice::BarViz), "off");
+    for value in ["small", "wide", "off"] {
+      assert!(saved(&choose(&mut app, value)));
+      assert_eq!(app.visual_choice(VisualChoice::BarViz), value);
+    }
+  }
+
+  #[test]
+  fn each_home_section_has_the_switch_of_its_setting() {
+    let mut app = app();
+    for id in DEFAULT_HOME_ORDER {
+      let key = home_section_key(id);
+      send(&mut app, SettingsMessage::SetBool(key, false));
+      assert!(!app.home_sections().contains(&id), "{id}");
+      send(&mut app, SettingsMessage::SetBool(key, true));
+      assert!(app.home_sections().contains(&id), "{id}");
+    }
+    assert_eq!(home_section_key("sp-quick-sec"), BoolKey::HomeRecent);
+    assert_eq!(home_section_key("sp-artists-sec"), BoolKey::HomeArtists);
+  }
+
+  #[test]
   fn the_search_finds_a_setting_of_any_category() {
     let found = matching("crossf", |label| label.to_string());
     assert_eq!(found.len(), 1);
@@ -1932,26 +1772,8 @@ mod tests {
   }
 
   #[test]
-  fn the_mesh_switch_sits_under_theme_right_before_the_mesh_brightness() {
-    let labels: Vec<&str> = in_category(Category::Theme)
-      .map(|entry| entry.label)
-      .collect();
-    let brightness = labels.iter().position(|l| *l == "Brightness").unwrap();
-    let switch = labels
-      .iter()
-      .position(|l| *l == "Background mesh gradient")
-      .expect("sous Theme");
-    assert!(switch > brightness, "after Brightness");
-    assert_eq!(labels[switch + 1], "Mesh gradient brightness");
-    assert!(
-      in_category(Category::Advanced).all(|entry| entry.label != "Background mesh gradient"),
-      "plus sous Advanced"
-    );
-  }
-
-  #[test]
   fn sync_windows_wallpaper_sits_right_below_theme_mode() {
-    let labels: Vec<&str> = in_category(Category::Theme)
+    let labels: Vec<&str> = in_category(Category::Appearance)
       .map(|entry| entry.label)
       .collect();
     let mode_idx = labels.iter().position(|l| *l == "Theme mode").unwrap();
@@ -2148,27 +1970,13 @@ mod tests {
   }
 
   #[test]
-  fn the_motion_rows_sit_together_in_interface() {
-    assert_followed_by(
-      Category::Interface,
-      "Visualizer sensitivity",
-      "Performance mode",
-    );
-    assert_followed_by(Category::Interface, "Performance mode", "Reduce motion");
+  fn the_motion_rows_sit_together_in_appearance() {
+    assert_followed_by(Category::Appearance, "Visualizer", "Performance mode");
+    assert_followed_by(Category::Appearance, "Performance mode", "Reduce motion");
   }
 
   #[test]
   fn each_setting_lives_in_the_category_of_its_feature() {
-    let home = labels(Category::Home);
-    assert_eq!(
-      home,
-      [
-        "Home layout",
-        "My Wave recommendations",
-        "Jump back in",
-        "Favorite artists"
-      ]
-    );
     let playback = labels(Category::Playback);
     for label in ["Song quality", "Autoplay similar tracks", "Crossfade"] {
       assert!(playback.contains(&label), "{label}");
@@ -2201,30 +2009,15 @@ mod tests {
   }
 
   #[test]
-  fn a_switch_sits_right_above_what_it_conditions() {
-    assert_followed_by(Category::Home, "Home layout", "My Wave recommendations");
-    assert_followed_by(
-      Category::Interface,
-      "Hide engine buttons",
-      "Compact engine buttons",
-    );
-    assert_followed_by(
-      Category::Theme,
-      "Mesh gradient brightness",
-      "Mesh follows theme intensity",
-    );
-  }
-
-  #[test]
   fn a_category_has_at_least_three_settings_or_is_a_fixed_page() {
-    for category in [Category::Home, Category::Playback, Category::Lyrics] {
+    for category in [Category::Playback, Category::Lyrics] {
       assert!(labels(category).len() >= 3, "{category:?}");
     }
   }
 
   #[test]
   fn the_interface_font_is_chosen_from_interface_and_waits_for_a_restart() {
-    let entry = in_category(Category::Interface)
+    let entry = in_category(Category::Appearance)
       .find(|entry| entry.label == "Interface font")
       .expect("font row");
     assert_eq!(entry.hint, "Restart Riff to apply");
@@ -2293,15 +2086,15 @@ mod tests {
 
   #[test]
   fn an_unknown_category_opens_the_first_one() {
-    assert_eq!(Category::parse("rose"), Category::Interface);
-    assert_eq!(Category::parse("custom-themes"), Category::CustomThemes);
+    assert_eq!(Category::parse("rose"), Category::Appearance);
+    assert_eq!(Category::parse("plugins"), Category::Plugins);
   }
 
   #[test]
   fn opening_a_category_is_remembered() {
     let mut app = app();
-    let effects = send(&mut app, SettingsMessage::OpenCategory(Category::Theme));
-    assert_eq!(app.settings.settings_cat, "theme");
+    let effects = send(&mut app, SettingsMessage::OpenCategory(Category::Playback));
+    assert_eq!(app.settings.settings_cat, "playback");
     assert!(saved(&effects));
   }
 
@@ -2318,16 +2111,6 @@ mod tests {
   }
 
   #[test]
-  fn configure_opens_and_closes_the_mesh_panel() {
-    let mut app = app();
-    assert!(!app.ui.prefs.mesh_open);
-    send(&mut app, SettingsMessage::MeshToggle);
-    assert!(app.ui.prefs.mesh_open);
-    send(&mut app, SettingsMessage::MeshToggle);
-    assert!(!app.ui.prefs.mesh_open);
-  }
-
-  #[test]
   fn a_valid_accent_applies_and_an_invalid_one_waits() {
     let mut app = app();
     let before = app.settings.theme_accent.clone();
@@ -2338,19 +2121,6 @@ mod tests {
       SettingsMessage::AccentInput("#5247d1".to_string())
     )));
     assert_eq!(app.settings.theme_accent, "#5247D1");
-  }
-
-  #[test]
-  fn the_hue_slider_moves_the_accent() {
-    let mut app = app();
-    let before = app.settings.theme_accent.clone();
-    send(&mut app, SettingsMessage::SetInt(IntKey::Hue, 300));
-    assert_ne!(app.settings.theme_accent, before);
-    assert!(
-      (app.int_pref(IntKey::Hue) - 300).abs() <= 3,
-      "{}",
-      app.int_pref(IntKey::Hue)
-    );
   }
 
   #[test]
@@ -2434,18 +2204,9 @@ mod tests {
   }
 
   #[test]
-  fn daily_mixes_need_the_sections_layout_and_my_wave() {
+  fn daily_mixes_need_my_wave() {
     let mut app = app();
     assert!(app.wants_daily_mixes());
-    send(
-      &mut app,
-      SettingsMessage::SetText(TextKey::HomeLayout, "riff".to_string()),
-    );
-    assert!(!app.wants_daily_mixes());
-    send(
-      &mut app,
-      SettingsMessage::SetText(TextKey::HomeLayout, "spotify".to_string()),
-    );
     send(&mut app, SettingsMessage::SetBool(BoolKey::HomeWave, false));
     assert!(!app.wants_daily_mixes());
   }

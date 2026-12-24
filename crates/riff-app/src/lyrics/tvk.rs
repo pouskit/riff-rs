@@ -778,7 +778,6 @@ mod tests {
     )
     .with_data(UserData::default());
     app.window.size = Some(Size::new(1280.0, 800.0));
-    app.settings.visual.m3_cover = false;
     app.player.current = Some(Track {
       id: Some("a".into()),
       title: Some("Track".into()),

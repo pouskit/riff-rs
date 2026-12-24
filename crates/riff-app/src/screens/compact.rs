@@ -254,7 +254,7 @@ fn skip<'a>(glyph: &'a str, message: Message, roles: Roles, size: f32) -> Elemen
   })
 }
 
-/// `.btn-play-pause`: `primary` (92 % on hover, mixed with white), or transparent with `play-btn-nobg`.
+/// `.btn-play-pause`: `primary` (92 % on hover, mixed with white).
 fn play<'a>(app: &App, glyph: &'a str, roles: Roles, size: f32) -> Element<'a, Message> {
   let playing = app.playback.is_playing;
   let radius = if playing {
@@ -262,7 +262,6 @@ fn play<'a>(app: &App, glyph: &'a str, roles: Roles, size: f32) -> Element<'a, M
   } else {
     compact::PLAY_RADIUS_PAUSED
   };
-  let filled = app.settings.play_btn_bg;
   control(
     glyph,
     player(PlayerMessage::TogglePlay),
@@ -270,21 +269,12 @@ fn play<'a>(app: &App, glyph: &'a str, roles: Roles, size: f32) -> Element<'a, M
     radius,
     move |_, status| {
       let hovered = matches!(status, button::Status::Hovered | button::Status::Pressed);
-      let (background, label) = if filled {
-        let fill = if hovered {
-          blend(roles.primary, Color::WHITE, 0.92)
-        } else {
-          roles.primary
-        };
-        (Some(fill), roles.on_primary)
+      let fill = if hovered {
+        blend(roles.primary, Color::WHITE, 0.92)
       } else {
-        let fill = match status {
-          button::Status::Hovered => Some(Color::from_rgba(1.0, 1.0, 1.0, 0.08)),
-          button::Status::Pressed => Some(Color::from_rgba(1.0, 1.0, 1.0, 0.14)),
-          _ => None,
-        };
-        (fill, roles.on_surface)
+        roles.primary
       };
+      let (background, label) = (Some(fill), roles.on_primary);
       button::Style {
         background: background.map(Background::Color),
         text_color: label,

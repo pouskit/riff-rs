@@ -918,8 +918,6 @@ pub struct UserData {
   pub muted: bool,
   pub crossfade: u32,
   pub normalize: bool,
-  pub search_pos: String,
-  pub show_yt_platform: bool,
   pub autoplay: bool,
   /// Discovery mode: `For you` and the radio without liked tracks or favorite artists.
   pub discovery: bool,
@@ -975,8 +973,6 @@ impl Default for UserData {
       muted: false,
       crossfade: 0,
       normalize: false,
-      search_pos: "middle".to_string(),
-      show_yt_platform: false,
       autoplay: true,
       discovery: false,
       audio_quality: "medium".to_string(),
@@ -1111,9 +1107,6 @@ impl UserData {
         .and_then(|value| value.trim().parse().ok())
         .unwrap_or(defaults.crossfade),
       normalize: flag("riff_audio_normalize"),
-      search_pos: stored_text(storage, "riff_search_pos")
-        .map_or(defaults.search_pos, str::to_string),
-      show_yt_platform: flag("riff_show_yt_platform"),
       autoplay: stored_text(storage, "riff_adv_autoplay")
         .map_or(defaults.autoplay, |value| value == "true"),
       discovery: defaults.discovery,
@@ -1206,11 +1199,6 @@ impl UserData {
       Value::String(self.crossfade.to_string()),
     );
     out.insert("riff_audio_normalize".to_string(), bit(self.normalize));
-    out.insert("riff_search_pos".to_string(), text(&self.search_pos));
-    out.insert(
-      "riff_show_yt_platform".to_string(),
-      bit(self.show_yt_platform),
-    );
     out.insert("riff_adv_autoplay".to_string(), word(self.autoplay));
     out.insert("riff_audio_quality".to_string(), text(&self.audio_quality));
     out
@@ -1263,10 +1251,18 @@ impl UserData {
       keep_version_backup(path, version);
     }
     data.version = CURRENT_VERSION;
+    data.retire_youtube_platform();
     if let Some(mixes) = &mut data.song_mixes {
       mixes.tracks.truncate(SONG_MIX_MAX);
     }
     data
+  }
+
+  /// The search on regular YouTube is gone: its tracks stay, the search goes back to YouTube Music.
+  fn retire_youtube_platform(&mut self) {
+    if self.platform == "youtube" {
+      DEFAULT_PLATFORM.clone_into(&mut self.platform);
+    }
   }
 
   /// A file of a backup, migrated like a loaded one. Invalid keys are dropped: the copy stays.
@@ -1277,6 +1273,7 @@ impl UserData {
       crate::migrate::user_data_v2(&mut data);
     }
     data.version = CURRENT_VERSION;
+    data.retire_youtube_platform();
     if let Some(mixes) = &mut data.song_mixes {
       mixes.tracks.truncate(SONG_MIX_MAX);
     }
@@ -1464,8 +1461,6 @@ mod tests {
       "riff_muted": "1",
       "riff_crossfade": "6",
       "riff_audio_normalize": "1",
-      "riff_search_pos": "left",
-      "riff_show_yt_platform": "1",
       "riff_adv_autoplay": "false",
       "riff_audio_quality": "high",
       "riff_my_wave_cache": json!({ "ts": 5, "tracks": [ { "id": "w" } ] }).to_string(),
@@ -1749,8 +1744,6 @@ mod tests {
       data.sidebar_width, 288,
       "without riff_sidebar_default_wide_v2: default width"
     );
-    assert_eq!(data.search_pos, "left");
-    assert!(data.show_yt_platform);
     assert!(!data.autoplay);
     assert_eq!(data.audio_quality, "high");
     assert_eq!(
@@ -2521,5 +2514,24 @@ mod tests {
     for key in ["searchArtists", "likeAlbumTracks"] {
       assert!(data.extra.contains_key(key), "{key}");
     }
+  }
+
+  #[test]
+  fn a_saved_youtube_platform_goes_back_to_youtube_music() {
+    let file =
+      serde_json::json!({ "platform": "youtube", "searchPos": "left", "showYtPlatform": true });
+    let Value::Object(map) = file else {
+      panic!("an object");
+    };
+    let data = UserData::from_backup(map);
+    assert_eq!(data.platform, "ytmusic");
+    for key in ["searchPos", "showYtPlatform"] {
+      assert!(data.extra.contains_key(key), "{key}");
+    }
+    let soundcloud = serde_json::json!({ "platform": "soundcloud" });
+    let Value::Object(map) = soundcloud else {
+      panic!("an object");
+    };
+    assert_eq!(UserData::from_backup(map).platform, "soundcloud");
   }
 }

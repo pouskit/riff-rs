@@ -44,7 +44,6 @@ const SVG_EXPORT: &[u8] = include_bytes!("../../assets/icons/set-export.svg");
 const SVG_FOLDER: &[u8] = include_bytes!("../../assets/icons/set-folder.svg");
 const SVG_TRASH: &[u8] = include_bytes!("../../assets/icons/set-trash.svg");
 const SVG_YOUTUBE_TILE: &[u8] = include_bytes!("../../assets/icons/set-yt-logo.svg");
-const SVG_SPOTIFY: &[u8] = include_bytes!("../../assets/icons/set-spotify.svg");
 const SVG_DISCORD: &[u8] = include_bytes!("../../assets/icons/acc-discord.svg");
 const SVG_CHEVRON: &[u8] = include_bytes!("../../assets/icons/set-arrow.svg");
 const SVG_RIFF: &[u8] = include_bytes!("../../assets/icons/riff-logo.svg");
@@ -438,7 +437,7 @@ fn storage_row<'a>(
     ("Playlists (JSON)", _) => icon_row(
       p,
       icon_disc(p, SVG_EXPORT),
-      two_lines(Some(app.i18n.t(entry.hint))),
+      two_lines(None),
       vec![
         outline("Export", None, manage(ManageMessage::ExportPlaylists)),
         outline("Import", None, manage(ManageMessage::ImportJsonPick)),
@@ -865,73 +864,6 @@ fn youtube_status(app: &App) -> Option<(String, bool)> {
   })
 }
 
-/// `#setting-home-layout`: name, two choices with icon, explanation below.
-fn layout_row<'a>(app: &'a App, p: Palette, entry: &'static Entry) -> Element<'a, Message> {
-  let current = app.text_pref(TextKey::HomeLayout);
-  let choice = |value: &'static str, label: &str, bytes: &'static [u8], tint: bool| {
-    let active = current == value;
-    let color = if active {
-      p.on_secondary_container
-    } else {
-      p.roles.variant
-    };
-    let content = row![
-      glyph(bytes, t::LAYOUT_ICON, tint.then_some(color)),
-      text(label.to_string())
-        .size(tokens::settings::SEGMENT_TEXT)
-        .font(if active { fonts::BOLD } else { fonts::MEDIUM })
-    ]
-    .spacing(t::LAYOUT_GAP)
-    .align_y(Vertical::Center);
-    button(content)
-      .padding([
-        tokens::settings::SEGMENT_BUTTON_PADDING_Y,
-        tokens::settings::SEGMENT_BUTTON_PADDING_X,
-      ])
-      .on_press(send(SettingsMessage::SetText(
-        TextKey::HomeLayout,
-        value.to_string(),
-      )))
-      .style(move |_, status| {
-        let hovered = matches!(status, button::Status::Hovered);
-        let background = if active {
-          Some(Background::Color(p.secondary_container))
-        } else if hovered {
-          Some(Background::Color(with_alpha(p.roles.on_surface, 0.08)))
-        } else {
-          None
-        };
-        button::Style {
-          background,
-          text_color: color,
-          border: border::rounded(9999),
-          ..button::Style::default()
-        }
-      })
-  };
-  let group = container(
-    row![
-      choice("spotify", "Spotify", SVG_SPOTIFY, true),
-      choice("riff", "Riff", SVG_RIFF, false)
-    ]
-    .spacing(tokens::settings::SEGMENT_PADDING),
-  )
-  .padding(tokens::settings::SEGMENT_PADDING)
-  .style(move |_: &Theme| {
-    container::Style::default()
-      .background(p.roles.container)
-      .border(border::rounded(9999))
-  });
-  column![
-    name(p, app.i18n.t(entry.label)),
-    group,
-    container(hint(p, false, app.i18n.t(entry.hint)))
-      .padding(Padding::ZERO.top(t::LAYOUT_HINT_TOP - tokens::css(2.0)))
-  ]
-  .spacing(tokens::settings::ROW_GAP)
-  .into()
-}
-
 fn advanced_row<'a>(
   app: &'a App,
   p: Palette,
@@ -962,7 +894,6 @@ fn advanced_row<'a>(
         .into(),
       )
     }
-    ("Home layout", _) => plain(layout_row(app, p, entry)),
     ("Legacy media key capture (Windows)", Control::Toggle(key)) => {
       // Riff: enabled = key capture. riff-rs: `MediaSession` enabled = system overlay, reverse meaning.
       let capture = !app.bool_pref(key);
@@ -1530,7 +1461,7 @@ fn themes_head<'a>(app: &App, p: Palette) -> Element<'a, Message> {
   );
   ct_head(
     p,
-    app.i18n.t("Custom themes"),
+    app.i18n.t("Native themes"),
     body,
     vec![pill(
       p,
@@ -2052,7 +1983,7 @@ fn with_row_padding(row: (Element<'_, Message>, bool)) -> (Element<'_, Message>,
 
 /// Rows drawn by [`advanced_row`] whatever their category: the common row does not fit their control.
 fn has_own_row(label: &str) -> bool {
-  matches!(label, "Song quality" | "Home layout" | "Compact window")
+  matches!(label, "Song quality" | "Compact window")
 }
 
 /// Body and margins of a row of these categories; `None`: common row.
@@ -2073,9 +2004,10 @@ pub(super) fn body<'a>(
   }
 }
 
-/// Is the row part of the displayed group? The account username is in the hero.
+/// Is the row part of the displayed group? The account username is in the hero, the themes are cards below the rows.
 pub(super) fn grouped(entry: &Entry) -> bool {
   !(entry.category == Category::Account && entry.label == "Nickname")
+    && entry.control != Control::Panel(Panel::NativeThemes)
 }
 
 /// Advanced section collapsed: no row.
@@ -2093,13 +2025,12 @@ pub(super) fn head<'a>(
     Category::Advanced => Some(advanced_header(app, p)),
     Category::About => Some(about_hero(p)),
     Category::Account => Some(account_hero(app)),
-    Category::CustomThemes => Some(themes_head(app, p)),
     Category::Plugins => Some(plugins_head(app, p)),
     _ => None,
   }
 }
 
-/// Card list in place of rows (Custom themes, Plugins).
+/// Card list in place of rows (Plugins).
 pub(super) fn custom_group<'a>(
   app: &'a App,
   p: Palette,
@@ -2137,36 +2068,48 @@ pub(super) fn custom_group<'a>(
       ];
       Some(column![list, create].spacing(tokens::css(6.0)).into())
     }
-    Category::CustomThemes => {
-      if let Some(draft) = &app.ui.theme_editor {
-        return Some(super::theme_editor::panel(app, draft));
-      }
-      if app.ui.prefs.themes.is_empty() {
-        return Some(empty_group(
-          p,
-          app.i18n.t("No themes yet. Click Add to create one."),
-        ));
-      }
-      Some(card_group(
-        p,
-        app
-          .ui
-          .prefs
-          .themes
-          .iter()
-          .map(|theme| theme_card(app, p, theme))
-          .collect(),
-      ))
-    }
     _ => None,
   }
 }
 
-/// Status line under the group.
-pub(super) fn tail<'a>(app: &App, p: Palette, category: Category) -> Option<Element<'a, Message>> {
-  (category == Category::Storage)
-    .then(|| storage_tail(app, p))
-    .flatten()
+/// What follows the rows: the theme files of Appearance, the status line of Storage.
+pub(super) fn tail<'a>(
+  app: &'a App,
+  p: Palette,
+  category: Category,
+) -> Option<Element<'a, Message>> {
+  match category {
+    Category::Appearance => Some(themes_section(app, p)),
+    Category::Storage => storage_tail(app, p),
+    _ => None,
+  }
+}
+
+/// The header with `Add`, then the theme cards, or the editor of one of them.
+fn themes_section<'a>(app: &'a App, p: Palette) -> Element<'a, Message> {
+  let cards = if let Some(draft) = &app.ui.theme_editor {
+    super::theme_editor::panel(app, draft)
+  } else if app.ui.prefs.themes.is_empty() {
+    empty_group(p, app.i18n.t("No themes yet. Click Add to create one."))
+  } else {
+    card_group(
+      p,
+      app
+        .ui
+        .prefs
+        .themes
+        .iter()
+        .map(|theme| theme_card(app, p, theme))
+        .collect(),
+    )
+  };
+  // The header is not a row: its title lines up with the subtitles of the groups.
+  let head = container(themes_head(app, p)).padding(
+    Padding::ZERO
+      .left(tokens::settings::GROUP_PADDING + tokens::settings::ROW_PADDING_X)
+      .right(tokens::settings::GROUP_PADDING),
+  );
+  column![head, cards].into()
 }
 
 /// `#settings-nav-account` (`index.html:935-943`, `index.html:14-40`): 30 px avatar, username and "Account", 48 px tall.
