@@ -2,6 +2,7 @@
 
 use crate::app::{App, Effect};
 use crate::settings::LegacyStorage;
+use crate::track_sound::TrackSound;
 use crate::widgets::toast::ToastKind;
 use riff_audio::output::DeviceInfo;
 use riff_audio::{AudioSettings, EqGains, HqEngine, HqSettings};
@@ -591,6 +592,8 @@ pub struct Tween {
 pub struct AudioUi {
   pub tab: AudioTab,
   pub live: Sound,
+  /// Set while the current track has a sound of its own, see [`crate::track_sound`].
+  pub track: Option<TrackSound>,
   pub tween: Option<Tween>,
   pub edit: Option<PresetEdit>,
   pub devices: Vec<DeviceInfo>,
@@ -611,6 +614,10 @@ pub enum AudioMessage {
   ToggleHq(bool),
   HqEngine(String),
   ApplyPreset(String),
+  /// Pill of the current track: its sound only.
+  TrackPreset(String),
+  /// "Keep for this track".
+  PinTrackSound,
   TweenTick,
   NewPreset,
   RenamePreset(String),
@@ -679,6 +686,8 @@ impl App {
       sound.hq = Hq::default();
       DEFAULT_PRESET.clone_into(&mut sound.active_preset);
     }
+    self.ui.audio.track = None;
+    self.ui.audio.tween = None;
     self.ui.audio.live = self.settings.sound.audio;
     let mut effects = Vec::new();
     if self.ui.audio.live != Sound::default() {
@@ -696,11 +705,13 @@ impl App {
   /// Settings replaced as a whole while the engine runs: it no longer holds the defaults, everything is sent.
   pub(crate) fn replaced_sound(&mut self) -> Vec<Effect> {
     let _ = self.startup_sound();
-    vec![
+    let mut effects = vec![
       Effect::AudioMix(self.data.volume, self.data.muted),
       Effect::AudioSound(Box::new(self.ui.audio.live.to_engine())),
       self.hq_effect(),
-    ]
+    ];
+    effects.extend(self.sync_track_sound());
+    effects
   }
 
   fn hq_effect(&self) -> Effect {
@@ -711,9 +722,10 @@ impl App {
   }
 
   /// Sound to write to disk: the personal sound during a jam (an effect received from the jam is never saved),
-  /// the current sound otherwise.
+  /// the general sound otherwise (never that of a track).
   fn personal_sound(&mut self) -> Sound {
     let live = self.ui.audio.live;
+    let general = self.general_sound();
     match self.jam.as_mut().and_then(|jam| jam.personal.as_mut()) {
       Some(personal) => {
         personal.volume = live.volume;
@@ -721,7 +733,7 @@ impl App {
         personal.eq_bands = live.eq_bands;
         *personal
       }
-      None => live,
+      None => general,
     }
   }
 
@@ -782,11 +794,14 @@ impl App {
     } else {
       return Vec::new();
     };
-    if self.jam.is_some() {
-      // The personal slider starts from the target value: never an intermediate effect from the jam.
+    let hq = matches!(
+      field,
+      SoundField::HqVocal | SoundField::HqAir | SoundField::HqBass
+    );
+    if !hq {
+      // The slider starts from the target value: an intermediate effect of the jam or of a track is never kept.
       self.settled_sound();
     }
-    self.ui.audio.tween = None;
     let live = &mut self.ui.audio.live;
     match field {
       SoundField::Speed => live.speed = value,
@@ -811,12 +826,10 @@ impl App {
       SoundField::HqAir => self.settings.sound.hq.air = value,
       SoundField::HqBass => self.settings.sound.hq.bass = value,
     }
-    if matches!(
-      field,
-      SoundField::HqVocal | SoundField::HqAir | SoundField::HqBass
-    ) {
+    if hq {
       return vec![self.hq_effect()];
     }
+    self.adjust_track_sound();
     vec![Effect::AudioSound(Box::new(self.ui.audio.live.to_engine()))]
   }
 
@@ -831,6 +844,7 @@ impl App {
     if self.jam.is_some() {
       return self.jam_apply_preset(&preset);
     }
+    let mut effects = self.forget_track_sound();
     id.clone_into(&mut self.settings.sound.active_preset);
     if self.settings.sound.smooth_presets {
       self.ui.audio.tween = Some(Tween {
@@ -838,11 +852,12 @@ impl App {
         to: preset.settings,
         elapsed: Duration::ZERO,
       });
-      return vec![Effect::SaveSettings(Box::new(self.settings.clone()))];
+      effects.push(Effect::SaveSettings(Box::new(self.settings.clone())));
+      return effects;
     }
     self.ui.audio.tween = None;
     self.ui.audio.live = preset.settings;
-    let mut effects = vec![Effect::AudioSound(Box::new(preset.settings.to_engine()))];
+    effects.push(Effect::AudioSound(Box::new(preset.settings.to_engine())));
     effects.extend(self.persist_sound());
     effects
   }
@@ -896,7 +911,8 @@ impl App {
           name,
           settings: self.ui.audio.live,
         });
-        if self.jam.is_none() {
+        // Saved from a jam or from the sound of a track: the general sound is not that one.
+        if self.jam.is_none() && self.ui.audio.track.is_none() {
           self.settings.sound.active_preset = id;
         }
       }
@@ -912,12 +928,14 @@ impl App {
     if self.jam.is_none() {
       DEFAULT_PRESET.clone_into(&mut sound.active_preset);
     }
+    let forgotten = self.forget_track_sound();
     self.ui.audio.tween = None;
     self.ui.audio.live = Sound::default();
     let mut effects = vec![
       Effect::AudioSound(Box::new(self.ui.audio.live.to_engine())),
       self.hq_effect(),
     ];
+    effects.extend(forgotten);
     effects.extend(self.persist_sound());
     effects.extend(self.jam_reset_sound());
     effects.extend(self.update_settings(crate::prefs::SettingsMessage::SetBool(
@@ -960,6 +978,15 @@ impl App {
       AudioMessage::Commit => {
         let mut effects = self.jam_commit_sound();
         effects.extend(self.persist_sound());
+        if self
+          .ui
+          .audio
+          .track
+          .as_ref()
+          .is_some_and(|track| track.pinned)
+        {
+          effects.push(self.data_changed());
+        }
         effects
       }
       AudioMessage::ToggleHq(enabled) => {
@@ -975,6 +1002,8 @@ impl App {
         effects
       }
       AudioMessage::ApplyPreset(id) => self.apply_preset(&id),
+      AudioMessage::TrackPreset(id) => self.pick_track_preset(&id),
+      AudioMessage::PinTrackSound => self.toggle_track_pin(),
       AudioMessage::TweenTick => self.tween_tick(),
       AudioMessage::NewPreset => {
         self.ui.audio.edit = Some(PresetEdit {
@@ -1019,7 +1048,7 @@ impl App {
         self.persist_sound()
       }
       AudioMessage::ResetBands => {
-        self.ui.audio.tween = None;
+        self.settled_sound();
         self.ui.audio.live.eq_bands = [0.0; 10];
         let mut effects = vec![Effect::AudioSound(Box::new(self.ui.audio.live.to_engine()))];
         effects.extend(self.persist_sound());

@@ -43,6 +43,7 @@ pub mod system;
 pub mod theme;
 pub mod theme_editor;
 pub mod track_sort;
+pub mod track_sound;
 pub mod ui;
 pub mod ui_ids;
 pub mod update;

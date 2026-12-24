@@ -603,6 +603,8 @@ impl App {
     if crossfade.is_none() {
       effects.push(Effect::AudioPause);
     }
+    // After the pause of the old track, before the new one.
+    effects.extend(self.sync_track_sound());
     let start = self
       .saved_trim(&track)
       .map_or(Duration::ZERO, |(start, _)| Duration::from_secs_f64(start));
@@ -1407,9 +1409,9 @@ impl App {
           effects.extend(self.prepare_autoplay());
         }
         if let Some(seconds) = triggers.crossfade {
-          if self.sleep_at_end() || self.jam_is_guest() {
+          if self.sleep_at_end() || self.jam_is_guest() || self.next_track_changes_sound() {
             // Deliberate difference from Riff: the fade must not chain before the pause. For a jam guest,
-            // the host decides the track change.
+            // the host decides the track change. A next track with another sound waits for the end.
             self.player.cancel_crossfade_trigger();
           } else {
             tracing::info!(position_s = position.as_secs(), "crossfade: next");
