@@ -133,7 +133,7 @@ license-file = "../../LICENSE"
 category = "Music"
 icons = ["packaging/icons/icon.ico", "packaging/icons/icon.icns", "assets/icon-512.png"]
 
-# `riff://` links of jam invitations: registered by the Windows installer (`"riff-app.exe" "%1"`).
+# `riff://` links of jam invitations and shared playlists: registered by the Windows installer (`"riff-app.exe" "%1"`).
 [[package.metadata.packager.deep-link-protocols]]
 schemes = ["riff"]
 

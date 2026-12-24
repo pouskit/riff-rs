@@ -229,13 +229,17 @@ async fn ask(client: &Http, ids: &[String]) -> Batch {
 
 /// Songs of these ids, in their order, without an account. The flag is false if a failure or a bound left ids out.
 pub async fn name_songs(core: &Core, ids: &[String]) -> (Vec<Value>, bool) {
+  name_songs_within(core, ids, MAX_REQUESTS).await
+}
+
+async fn name_songs_within(core: &Core, ids: &[String], max_requests: usize) -> (Vec<Value>, bool) {
   let started = Instant::now();
   let mut waiting: Vec<&[String]> = ids.chunks(BATCH).rev().collect();
   let mut songs = Vec::new();
   let mut requests = 0;
   let mut dead = 0;
   while let Some(batch) = waiting.pop() {
-    if requests >= MAX_REQUESTS || started.elapsed() >= TOTAL_TIMEOUT {
+    if requests >= max_requests || started.elapsed() >= TOTAL_TIMEOUT {
       return (songs, false);
     }
     if requests > 0 {
@@ -261,28 +265,29 @@ pub async fn name_songs(core: &Core, ids: &[String]) -> (Vec<Value>, bool) {
   (songs, true)
 }
 
-/// Route `/api/ytm-songs`: `{ "ids": [...] }`.
+/// Route `/api/ytm-songs`: `{ "ids": [...], "maxRequests": n }`, the second one for ids written by someone else.
 pub async fn ytm_songs(core: &Core, params: Params) -> CoreResult {
-  let ids: Vec<String> = Some(&params.body)
+  let body = Some(&params.body)
     .filter(|body| body.len() <= MAX_BODY_BYTES)
     .and_then(|body| serde_json::from_slice::<Value>(body).ok())
-    .and_then(|body| {
-      let ids = body.get("ids")?.as_array()?;
-      Some(
-        ids
-          .iter()
-          .filter_map(Value::as_str)
-          .filter(|id| is_video_id(id))
-          .take(MAX_SONGS)
-          .map(str::to_string)
-          .collect(),
-      )
-    })
     .unwrap_or_default();
+  let ids: Vec<String> = body["ids"]
+    .as_array()
+    .into_iter()
+    .flatten()
+    .filter_map(Value::as_str)
+    .filter(|id| is_video_id(id))
+    .take(MAX_SONGS)
+    .map(str::to_string)
+    .collect();
+  let max_requests = body["maxRequests"]
+    .as_u64()
+    .and_then(|max| usize::try_from(max).ok())
+    .map_or(MAX_REQUESTS, |max| max.clamp(1, MAX_REQUESTS));
   if ids.is_empty() {
     return json_response(400, &json!({ "success": false, "error": "no video id" }));
   }
-  let (tracks, complete) = name_songs(core, &ids).await;
+  let (tracks, complete) = name_songs_within(core, &ids, max_requests).await;
   json_response(
     200,
     &json!({ "success": true, "tracks": tracks, "complete": complete }),

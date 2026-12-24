@@ -1,0 +1,25 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'self'; script-src 'self'; img-src 'self'; base-uri 'none'; form-action 'none'">
+  <meta name="referrer" content="no-referrer">
+  <meta name="robots" content="noindex">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>A playlist on Riff</title>
+  <link rel="stylesheet" href="../jam/jam.css">
+  <script src="playlist.js" defer></script>
+</head>
+<body>
+  <main>
+    <h1 id="title">A playlist on Riff</h1>
+    <p id="message">Riff is needed to open this playlist.</p>
+    <h2 id="name" dir="auto" hidden></h2>
+    <p id="count" hidden></p>
+    <a id="open" class="button primary" hidden>Open in Riff</a>
+    <p id="help" hidden>Nothing happens? Install Riff, then click the link again.</p>
+    <a id="install" class="button" href="https://github.com/pouskit/riff-rs/releases/latest" rel="noreferrer">Install Riff</a>
+    <p id="phone">Riff runs on Windows; open this link on your computer.</p>
+  </main>
+</body>
+</html>

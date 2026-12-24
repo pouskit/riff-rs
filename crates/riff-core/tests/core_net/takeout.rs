@@ -86,6 +86,28 @@ async fn a_refusal_keeps_what_was_read_and_says_so() {
 }
 
 #[tokio::test]
+async fn the_route_stops_at_the_requests_it_is_given() {
+  let core = core_hand_written(|dir| {
+    answer(dir, &[A, B, C], 404);
+    answer(dir, &[A], 200);
+    answer(dir, &[B, C], 404);
+    answer(dir, &[B], 404);
+    answer(dir, &[C], 200);
+  });
+  for (max, songs, complete) in [(2, 1, false), (0, 0, false), (5, 2, true)] {
+    let asked = json!({ "ids": [A, B, C], "maxRequests": max }).to_string();
+    let reply = dispatch::call(&core, Method::Post, "/api/ytm-songs", body(&asked)).await;
+    let (_, reply) = json_of(reply.expect("route"));
+    assert_eq!(
+      reply["tracks"].as_array().map(Vec::len),
+      Some(songs),
+      "{max}"
+    );
+    assert_eq!(reply["complete"], json!(complete), "{max}");
+  }
+}
+
+#[tokio::test]
 async fn the_route_drops_what_is_not_a_video_id() {
   let core = core_hand_written(|dir| answer(dir, &[A], 200));
   let ask = |text: &str| {

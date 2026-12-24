@@ -1,12 +1,10 @@
 //! User's local channel: single-instance lock, "show yourself", invite links and lyrics stream.
 //! Named pipe on Windows (limited to the user, remote clients rejected), Unix socket elsewhere. Never TCP.
 
-use super::platform;
 use super::protocol::{
   LyricsState, NOT_A_LINK, ProtocolError, READ_TIMEOUT, Reply, Request, encode_line, read_request,
 };
-use crate::jam::code::JamCode;
-use crate::jam::link;
+use super::{Invite, platform};
 use interprocess::local_socket::tokio::{Stream, prelude::*};
 use interprocess::local_socket::{ListenerOptions, Name};
 use std::io;
@@ -121,7 +119,7 @@ pub enum Opening {
   /// Audio files, or nothing: the window only shows.
   Files(Vec<PathBuf>),
   /// Invite link.
-  Jam(JamCode),
+  Invite(Invite),
 }
 
 /// Result of the attempt to take the channel.
@@ -297,8 +295,8 @@ async fn handle(stream: Stream, shared: &Shared) {
     Ok(Request::Show { paths }) => Ok(Opening::Files(
       paths.into_iter().map(PathBuf::from).collect(),
     )),
-    Ok(Request::Open { link }) => link::code_from_link(&link)
-      .map(Opening::Jam)
+    Ok(Request::Open { link }) => Invite::from_link(&link)
+      .map(Opening::Invite)
       .ok_or_else(|| ProtocolError::Invalid(NOT_A_LINK.into())),
     Err(error) => Err(error),
   };
@@ -461,6 +459,9 @@ impl LyricsClient {
 #[cfg(test)]
 mod tests {
   use super::*;
+  use crate::jam::code::JamCode;
+  use crate::jam::link;
+  use riff_core::services::shared_list::SharedList;
   use std::sync::atomic::{AtomicU32, Ordering};
 
   const SHORT: Duration = Duration::from_millis(150);
@@ -518,6 +519,19 @@ mod tests {
     ));
   }
 
+  #[tokio::test]
+  async fn a_playlist_link_reaches_the_primary_from_a_second_launch() {
+    let label = unique();
+    let (_server, mut rx) = primary(&label, READ_TIMEOUT).await;
+    let ids = (0..150).map(|n| format!("video-{n:05}")).collect();
+    let list = SharedList::new(&"é".repeat(60), ids).expect("list");
+    let invite = Invite::Playlist(list);
+    notify_open(&label, invite.app_link())
+      .await
+      .expect("accepted");
+    assert_eq!(rx.recv().await, Some(Opening::Invite(invite)));
+  }
+
   fn jam_code() -> JamCode {
     JamCode::parse("K7Q-M2X").expect("code")
   }
@@ -529,7 +543,10 @@ mod tests {
     notify_open(&label, link::app_link(&jam_code()))
       .await
       .expect("accepted");
-    assert_eq!(rx.recv().await, Some(Opening::Jam(jam_code())));
+    assert_eq!(
+      rx.recv().await,
+      Some(Opening::Invite(Invite::Jam(jam_code())))
+    );
   }
 
   #[tokio::test]

@@ -3,8 +3,10 @@
 //! shortcut). The channel has a unique name: the user's real instance is never touched.
 
 use riff_app::jam::code::JamCode;
+use riff_app::system::Invite;
 use riff_app::system::channel::{Claim, NAME_OVERRIDE_ENV, Opening, claim};
 use riff_app::system::startup::{self, Launch, Outcome};
+use riff_core::services::shared_list::SharedList;
 use std::path::PathBuf;
 use std::process::Command;
 use std::time::Duration;
@@ -78,7 +80,11 @@ async fn a_second_process_finds_the_first_hands_over_and_exits() {
   // A trapped link: the file after it is not read.
   second_process(&label, "riff://jam/k7qm2x\n/music/a.mp3").await;
   let code = JamCode::parse("K7Q-M2X").expect("code");
-  assert_eq!(next().await, Opening::Jam(code));
+  assert_eq!(next().await, Opening::Invite(Invite::Jam(code)));
+
+  second_process(&label, "riff://playlist/1.Um9hZA.dQw4w9WgXcQ\n--scene\nx").await;
+  let list = SharedList::new("Road", vec!["dQw4w9WgXcQ".into()]).expect("list");
+  assert_eq!(next().await, Opening::Invite(Invite::Playlist(list)));
 
   // An unreadable one only shows the window.
   second_process(&label, "riff://jam/nope\n/music/a.mp3").await;
