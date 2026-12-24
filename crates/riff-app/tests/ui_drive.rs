@@ -24,6 +24,8 @@ use riff_app::account_worker::{AccountLikes, PageError, Verb};
 use riff_app::app::{Effect, Message};
 use riff_app::audio_prefs::{AudioMessage, AudioTab};
 use riff_app::i18n::{I18n, UI_KEYS};
+use riff_app::jam::Role;
+use riff_app::jam::state::{EntryMeta, JamState};
 use riff_app::listen_months::{MonthKey, Period};
 use riff_app::lyrics::tvk::TvkMessage;
 use riff_app::lyrics::update::LyricsMessage;
@@ -595,6 +597,146 @@ fn next_up(d: &Driver) -> Vec<String> {
     .iter()
     .map(|track| track.title_text().to_string())
     .collect()
+}
+
+/// Center of the row of the right column that shows `title`.
+fn column_row(d: &mut Driver, title: &str) -> Point {
+  d.visible_texts()
+    .into_iter()
+    .rev()
+    .find(|(text, _)| text == title)
+    .map(|(_, bounds)| bounds.center())
+    .unwrap_or_else(|| panic!("no row {title:?}"))
+}
+
+fn named_on_screen(d: &mut Driver, id: &str) -> bool {
+  d.visible_names().iter().any(|(name, _)| name == id)
+}
+
+/// Plays, opens "Next up", drags, goes to the lyrics, closes. Then every state of the column at three window sizes
+/// (`RIFF_DRIVE_FULL=1` to read them).
+#[test]
+#[ignore]
+fn side_column() {
+  use riff_app::ui::SidePanel;
+
+  let mut d = Driver::new("side_column", drive_app());
+  let added = d.app.data.favorites[20].clone();
+  let title = added.title_text().to_string();
+  d.send(Message::Ui(UiMessage::Track(
+    Box::new(added),
+    TrackCommand::AddToQueue,
+  )));
+  d.click_id("bar-queue");
+  d.advance(SETTLE);
+  assert_eq!(d.app.side_shown(), SidePanel::Next);
+  assert_eq!(next_up(&d)[0], title);
+  assert!(
+    named_on_screen(&mut d, "next-manual-1"),
+    "added by hand: marked"
+  );
+  d.snap("next-up");
+
+  let before = next_up(&d);
+  let third = column_row(&mut d, &before[2]);
+  let first = column_row(&mut d, &before[0]);
+  d.hover(third);
+  d.press();
+  d.hover(first);
+  d.snap("dragging");
+  d.release();
+  assert_eq!(
+    next_up(&d)[..3],
+    [before[2].clone(), before[0].clone(), before[1].clone()]
+  );
+
+  let first = column_row(&mut d, &before[2]);
+  d.hover(first);
+  d.snap("hovered-row");
+  d.click_id("next-remove-1");
+  assert_eq!(next_up(&d)[0], before[0]);
+
+  d.click_id("side-tab-lyrics");
+  d.advance(SETTLE);
+  assert_eq!(d.app.side_shown(), SidePanel::Lyrics);
+  d.snap("lyrics");
+  d.click_id("side-close");
+  d.advance(SETTLE);
+  assert_eq!(d.app.side_shown(), SidePanel::Closed);
+  d.snap("closed");
+
+  // A title too long for the column, and one addition by hand.
+  d.app.player.queue[2].title =
+    Some("A title far too long to hold in the right column of any window".to_string());
+  d.send(Message::Ui(UiMessage::Track(
+    Box::new(d.app.data.favorites[21].clone()),
+    TrackCommand::AddToQueue,
+  )));
+  for (size, name) in [
+    (SIZE, "1920"),
+    (Size::new(1280.0, 720.0), "1280"),
+    (Size::new(1100.0, 720.0), "1100"),
+  ] {
+    d.resize(size);
+    d.advance(SETTLE);
+    d.click_id("bar-queue");
+    d.advance(SETTLE);
+    assert_eq!(d.app.side_shown(), SidePanel::Next, "{name}");
+    let long = d.visible_texts().into_iter().any(|(text, bounds)| {
+      text.starts_with("A title far") && bounds.x + bounds.width < size.width
+    });
+    assert!(long, "{name}: the long title is cut to the column");
+    d.snap(&format!("next-up-{name}"));
+    d.click_id("side-tab-lyrics");
+    d.advance(SETTLE);
+    d.snap(&format!("lyrics-{name}"));
+    let lyrics = d.app.lyrics.lyrics.take();
+    d.advance(SETTLE);
+    d.snap(&format!("no-lyrics-{name}"));
+    d.app.lyrics.lyrics = lyrics;
+    let current = d.app.player.current.take();
+    d.advance(SETTLE);
+    assert!(!d.app.panel_shown());
+    d.snap(&format!("nothing-playing-{name}"));
+    d.app.player.current = current;
+    // The narrow bar keeps "expand" in its "..." menu.
+    d.send(Message::Ui(UiMessage::ExpandPlayer));
+    d.advance(SETTLE);
+    d.snap(&format!("expanded-{name}"));
+    d.click_id("bar-queue");
+    d.advance(SETTLE);
+    assert!(!d.app.ui.expanded.open);
+    assert_eq!(d.app.side_shown(), SidePanel::Next, "{name}");
+    d.click_id("bar-queue");
+    d.advance(SETTLE);
+    assert_eq!(d.app.side_shown(), SidePanel::Closed, "{name}");
+  }
+
+  // The narrowest column, in French, then the end of the queue.
+  d.app.i18n = Arc::new(I18n::load("fr", Path::new("")));
+  d.app.settings.visual.right_panel_width = 240.0;
+  d.resize(SIZE);
+  d.click_id("bar-queue");
+  d.advance(SETTLE);
+  d.snap("next-up-narrow-french");
+  // In a jam the second line says who added the track, without the mark.
+  let mut jam = JamState::new(Role::Host, "Ana");
+  jam.entries = (0..d.app.player.queue.len())
+    .map(|index| EntryMeta {
+      uid: index as u64,
+      by: 0,
+      by_name: "Ana".to_string(),
+    })
+    .collect();
+  d.app.jam = Some(Box::new(jam));
+  d.advance(SETTLE);
+  assert!(!named_on_screen(&mut d, "next-manual-1"));
+  d.snap("next-up-jam-french");
+  d.app.jam = None;
+  d.click_id("next-clear");
+  d.advance(SETTLE);
+  assert!(d.app.player.up_next().is_empty());
+  d.snap("nothing-queued-french");
 }
 
 #[test]
