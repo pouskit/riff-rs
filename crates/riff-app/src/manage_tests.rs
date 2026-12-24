@@ -1816,6 +1816,12 @@ fn a_whole_list_asks_once() {
     Box::new(ListRef::Liked),
     ListCommand::DownloadAll,
   )));
+  // The downloads folder could not be read: everything is missing.
+  let token = app.ui.download.check_token;
+  app.update(Message::Ui(UiMessage::Reply(
+    ReplyTag::Downloaded { token },
+    Err("HTTP 500".to_string()),
+  )));
   assert_eq!(downloads(&download(&mut app, DownloadMessage::Start)), 0);
   tools_read(&mut app, false, false);
   assert_eq!(app.ui.modal, Some(Modal::Tools));

@@ -2,7 +2,8 @@ use super::matching::{Verdict, Wanted};
 use super::playback::downloads_dir;
 use super::soundcloud::normalize_soundcloud_url;
 use super::stream::{
-  YT_EXTRACTOR_ARGS, find_video, invalidate_downloads_index, sanitize_filename, search_page,
+  YT_EXTRACTOR_ARGS, download_names, find_video, invalidate_downloads_index, sanitize_filename,
+  search_page,
 };
 use super::tools::{Tool, note_launch};
 use super::ytdlp::{TreeKill, allowed_target, execute_yt_dlp};
@@ -20,6 +21,7 @@ use tokio::sync::watch;
 const VALID_FORMATS: [&str; 6] = ["mp3", "m4a", "flac", "opus", "wav", "ogg"];
 const MAX_ENCODE_BYTES: u64 = 500 * 1024 * 1024;
 const YT_DLP_DOWNLOAD_TIMEOUT_MS: u64 = 60_000;
+const FOLDER_READ_TIMEOUT: Duration = Duration::from_secs(10);
 
 static SEQ: AtomicU64 = AtomicU64::new(0);
 
@@ -211,6 +213,81 @@ fn register<'a>(core: &'a Core, key: &str) -> Registration<'a> {
     tx,
     rx,
   })
+}
+
+// ---------------------------------------------------------------------------
+// Files already downloaded
+// ---------------------------------------------------------------------------
+
+/// For each track, the file of `dir` that its download in `format` would write.
+fn present_files(dir: &Path, format: &str, tracks: &[Value]) -> Vec<Option<String>> {
+  let ext = pick_format(format);
+  let files: HashMap<String, String> = fs::read_dir(dir)
+    .into_iter()
+    .flatten()
+    .flatten()
+    .filter(|entry| entry.file_type().is_ok_and(|kind| kind.is_file()))
+    .map(|entry| {
+      let name = entry.file_name().to_string_lossy().into_owned();
+      (name.to_lowercase(), name)
+    })
+    .collect();
+  tracks
+    .iter()
+    .map(|track| {
+      let text = |key: &str| track.get(key).and_then(Value::as_str).unwrap_or("");
+      download_names(text("artist"), text("title"), &ext)
+        .iter()
+        .find_map(|name| files.get(&name.to_lowercase()).cloned())
+    })
+    .collect()
+}
+
+/// Reads a folder apart from the async threads; empty if it takes longer than `limit` (network, OneDrive).
+async fn read_within(
+  limit: Duration,
+  read: impl FnOnce() -> Vec<Option<String>> + Send + 'static,
+) -> Vec<Option<String>> {
+  match tokio::time::timeout(limit, tokio::task::spawn_blocking(read)).await {
+    Ok(Ok(files)) => files,
+    _ => Vec::new(),
+  }
+}
+
+/// Route `/api/downloaded`: `{ "format": "mp3", "tracks": [{ "title", "artist" }] }` to
+/// `{ "files": [name or null] }`, in the same order.
+pub async fn downloaded(params: Params) -> CoreResult {
+  if params.body.len() > MAX_BODY_BYTES {
+    return json_response(
+      413,
+      &json!({ "success": false, "error": "payload too large" }),
+    );
+  }
+  let body: &[u8] = if params.body.is_empty() {
+    b"{}"
+  } else {
+    &params.body
+  };
+  let mut payload = match serde_json::from_slice::<Value>(body) {
+    Ok(value) => value,
+    Err(err) => {
+      return json_response(400, &json!({ "success": false, "error": err.to_string() }));
+    }
+  };
+  let tracks = match payload.get_mut("tracks").map(Value::take) {
+    Some(Value::Array(tracks)) => tracks,
+    _ => Vec::new(),
+  };
+  let files = if tracks.is_empty() {
+    Vec::new()
+  } else {
+    let format = value_to_string(payload.get("format"));
+    read_within(FOLDER_READ_TIMEOUT, move || {
+      present_files(&downloads_dir(), &format, &tracks)
+    })
+    .await
+  };
+  json_response(200, &json!({ "files": files }))
 }
 
 // ---------------------------------------------------------------------------
@@ -562,7 +639,8 @@ async fn perform_download(core: &Core, r: &DownloadReq) -> (u16, Value) {
   let stem = format!("{}_{}", if r.raw { "raw" } else { "dl" }, unique_suffix());
   let temp_name = format!("{stem}.{}", r.ext);
   let produced = tmp_dir.join(&temp_name);
-  let out_path = downloads.join(format!("{clean_artist} - {clean_title}.{}", r.ext));
+  let [name, _] = download_names(&r.artist, &r.title, &r.ext);
+  let out_path = downloads.join(name);
   // A raw file stays in `.tmp`: the caller asks for it by name.
   let finish = |file: TempFile| {
     let filename = if r.raw {
@@ -981,11 +1059,8 @@ pub async fn encode_file(core: &Core, request: &EncodeFile) -> Result<Encoded, S
   } else {
     download_cover_temp(core, &request.thumbnail, &tmp_dir).await
   };
-  let out_path = downloads.join(format!(
-    "{} - {}.{ext}",
-    sanitize_filename(&artist),
-    sanitize_filename(&title)
-  ));
+  let [name, _] = download_names(&artist, &title, &ext);
+  let out_path = downloads.join(name);
   let produced = tmp_dir.join(format!("encode_{}.{ext}", unique_suffix()));
   let Some(ffmpeg) = paths::resolve_binary("ffmpeg") else {
     return Err("ffmpeg not found".to_string());
@@ -1221,6 +1296,121 @@ mod partial_tests {
 #[cfg(test)]
 #[path = "download_fixture_tests.rs"]
 mod fixture_tests;
+
+#[cfg(test)]
+mod downloaded_tests {
+  use super::*;
+  use crate::test_temp::TempDir;
+
+  fn check(files: &[&str], format: &str, tracks: Value) -> Vec<Option<String>> {
+    let dir = TempDir::new("downloaded");
+    for name in files {
+      fs::write(dir.join(name), "x").unwrap();
+    }
+    present_files(&dir, format, tracks.as_array().unwrap())
+  }
+
+  fn one(file: &str, artist: &str, title: &str) -> Option<String> {
+    check(
+      &[file],
+      "mp3",
+      json!([{ "artist": artist, "title": title }]),
+    )[0]
+      .clone()
+  }
+
+  #[test]
+  fn only_the_titles_in_the_folder_are_found_in_order() {
+    let tracks = json!([
+      { "artist": "A", "title": "One" },
+      { "artist": "A", "title": "Two" },
+      { "artist": "A", "title": "Three" },
+    ]);
+    assert_eq!(
+      check(&["A - Two.mp3", "A - Three (2).mp3"], "mp3", tracks),
+      [None, Some("A - Two.mp3".to_string()), None]
+    );
+  }
+
+  #[test]
+  fn a_file_of_another_format_is_missing() {
+    let tracks = json!([{ "artist": "A", "title": "T" }]);
+    assert_eq!(check(&["A - T.mp3"], "flac", tracks.clone()), [None]);
+    // An unknown format writes an MP3.
+    assert!(check(&["A - T.mp3"], "exe", tracks)[0].is_some());
+  }
+
+  #[test]
+  fn the_case_does_not_count() {
+    assert_eq!(
+      one("daft punk - AERODYNAMIC.MP3", "Daft Punk", "Aerodynamic").as_deref(),
+      Some("daft punk - AERODYNAMIC.MP3")
+    );
+  }
+
+  #[test]
+  fn a_long_name_is_found_cut_or_as_before() {
+    let title = "t".repeat(150);
+    assert!(one(&format!("A - {}.mp3", "t".repeat(120)), "A", &title).is_some());
+    assert!(one(&format!("A - {title}.mp3"), "A", &title).is_some());
+    assert!(one(&format!("A - {}.mp3", "t".repeat(119)), "A", &title).is_none());
+  }
+
+  #[test]
+  fn the_characters_windows_refuses_are_left_out() {
+    assert!(one("ACDC - Live.mp3", "AC/DC", "<Live?>:*|\"\\").is_some());
+  }
+
+  #[test]
+  fn absent_or_mistyped_fields_are_empty() {
+    let tracks = json!([{}, { "artist": 3, "title": ["x"] }, null, "text"]);
+    let found = check(&["unknown artist - untitled.mp3"], "mp3", tracks);
+    assert_eq!(found.len(), 4);
+    assert!(found.iter().all(Option::is_some));
+  }
+
+  #[test]
+  fn without_a_readable_folder_everything_is_missing() {
+    let dir = TempDir::new("downloaded-absent");
+    let tracks = [json!({ "artist": "A", "title": "T" })];
+    assert_eq!(present_files(&dir.join("absent"), "mp3", &tracks), [None]);
+    fs::write(dir.join("file"), "x").unwrap();
+    assert_eq!(present_files(&dir.join("file"), "mp3", &tracks), [None]);
+    fs::create_dir(dir.join("A - T.mp3")).unwrap();
+    assert_eq!(present_files(&dir, "mp3", &tracks), [None]);
+  }
+
+  #[tokio::test]
+  async fn a_folder_too_slow_to_answer_is_given_up() {
+    let slow = read_within(Duration::from_millis(10), || {
+      std::thread::sleep(Duration::from_millis(200));
+      vec![Some("late".to_string())]
+    });
+    assert!(slow.await.is_empty());
+  }
+
+  async fn call(body: impl Into<Bytes>) -> (u16, Value) {
+    let params = Params {
+      body: body.into(),
+      ..Params::default()
+    };
+    match downloaded(params).await.unwrap() {
+      Reply::Json { status, body } => (status, body),
+      other => (other.status(), Value::Null),
+    }
+  }
+
+  #[tokio::test]
+  async fn an_empty_wrong_or_oversized_body_is_answered_without_panic() {
+    for body in ["", "{}", "[1]", "null", r#"{"format":1,"tracks":"x"}"#] {
+      let (status, reply) = call(body).await;
+      assert_eq!((status, &reply["files"]), (200, &json!([])), "{body}");
+    }
+    assert_eq!(call("{").await.0, 400);
+    assert_eq!(call(vec![0xff, 0xfe]).await.0, 400);
+    assert_eq!(call(vec![b' '; MAX_BODY_BYTES + 1]).await.0, 413);
+  }
+}
 
 #[cfg(test)]
 mod target_tests {

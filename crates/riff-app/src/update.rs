@@ -21,6 +21,7 @@ use crate::ui::{
   ARTIST_ROWS, ArtistShelf, AutoplayFound, ListId, Modal, PlayerMessage, ReleasesMore, ReplyTag,
   RowPress, SearchNext, SidebarDrag, SidebarTab, TrackCommand, UiMessage, VersionList,
 };
+use crate::undo::Undo;
 use crate::user_data::{
   AlbumKind, DailyMix, DailyMixes, MAX_TRACK_SECS, SavedAlbum, SongMixes, SortMode, Track,
   TrackCache, UserData, is_youtube_id,
@@ -2654,12 +2655,7 @@ impl App {
         })
       }
       TrackCommand::Art => self.open_modal(Modal::TrackArt(Box::new(track))),
-      TrackCommand::RemoveFromPlaylist => {
-        if let Some(id) = self.ui.playlist_id.clone() {
-          self.data.remove_from_playlist(&id, &track);
-        }
-        vec![self.data_changed()]
-      }
+      TrackCommand::RemoveFromPlaylist => self.remove_playlist_tracks(std::slice::from_ref(&track)),
       TrackCommand::RemoveFromQueue(index) => {
         if self.jam.is_some() {
           return self.jam_remove_indices(&[index]);
@@ -2965,14 +2961,11 @@ impl App {
   }
 
   fn remove_local(&mut self, tracks: &[Track]) -> Vec<Effect> {
-    let ids = self.data.remove_local_files(tracks);
+    let removal = self.data.remove_local_files(tracks);
     let mut effects = vec![self.data_changed()];
-    if !ids.is_empty() {
-      effects.push(post_json(
-        ReplyTag::Ignored,
-        "/api/library-remove",
-        &json!({ "ids": ids, "clearAll": self.data.local_files.is_empty() }),
-      ));
+    if !removal.is_empty() {
+      let message = self.i18n.t("Removed from Local Files");
+      effects.extend(self.offer_undo(Undo::LocalFiles(removal), &message));
     }
     effects
   }
@@ -4131,8 +4124,12 @@ Platform: {}
         if self.jam.is_some() {
           return self.jam_divert(Op::Clear).unwrap_or_default();
         }
-        self.player.clear_queue();
-        Vec::new()
+        let saved = self.player.clear_queue();
+        if saved.is_empty() {
+          return Vec::new();
+        }
+        let message = self.i18n.t("Queue cleared");
+        self.offer_undo(Undo::Queue(Box::new(saved)), &message)
       }
       UiMessage::OpenPlaylist(id) => self.open_playlist(id),
       UiMessage::NewPlaylist => self.open_modal(Modal::CreatePlaylist {
@@ -4247,12 +4244,16 @@ Platform: {}
       }
       UiMessage::PlaylistDelete => self.confirm_playlist_delete(),
       UiMessage::PlaylistDeleted(id) => {
-        self.data.delete_playlist(&id);
+        let deleted = self.data.delete_playlist(&id);
         if self.player.scope.as_deref() == Some(format!("pl:{id}").as_str()) {
           self.player.scope = None;
         }
         self.ui.playlist_id = None;
-        let mut effects = vec![self.data_changed(), toast_effect("Playlist deleted")];
+        let mut effects = vec![self.data_changed()];
+        if let Some(deleted) = deleted {
+          let message = self.i18n.t("Playlist deleted");
+          effects.extend(self.offer_undo(Undo::Playlist(Box::new(deleted)), &message));
+        }
         effects.extend(self.update(crate::app::Message::Navigate(Screen::Home)));
         effects
       }
@@ -4424,26 +4425,8 @@ Platform: {}
     let list = self.ui.selection_list;
     self.clear_selection();
     match list {
-      Some(ListId::Local) => {
-        let mut effects = self.remove_local(&tracks);
-        effects.push(toast_effect("Removed from Local Files"));
-        effects
-      }
-      Some(ListId::Playlist) => {
-        if let Some(id) = self.ui.playlist_id.clone() {
-          for track in &tracks {
-            self.data.remove_from_playlist(&id, track);
-          }
-        }
-        vec![
-          self.data_changed(),
-          toast_effect(
-            &self
-              .i18n
-              .count(tracks.len(), "Removed 1 track", "Removed {count} tracks"),
-          ),
-        ]
-      }
+      Some(ListId::Local) => self.remove_local(&tracks),
+      Some(ListId::Playlist) => self.remove_playlist_tracks(&tracks),
       _ => Vec::new(),
     }
   }
@@ -4755,7 +4738,7 @@ Platform: {}
       title: self.i18n.t("Delete playlist"),
       body: self
         .i18n
-        .t("Delete playlist \"{name}\"? This action cannot be undone.")
+        .t("Delete playlist \"{name}\"?")
         .replace("{name}", &name),
       cancel: self.i18n.t("Cancel"),
       confirm: Some(self.i18n.t("Delete")),
@@ -4826,6 +4809,10 @@ Platform: {}
           .data
           .update_artist_meta(&name, avatar, fans, text("id").filter(|_| is_sure(artist)));
         vec![self.data_changed()]
+      }
+      ReplyTag::Downloaded { token } => {
+        self.downloaded_reply(token, result);
+        Vec::new()
       }
       ReplyTag::TrackCover { token } => {
         let cover = result.unwrap_or_default()["cover"]

@@ -9,6 +9,7 @@ use crate::download_ui::{
 use crate::images::SIZE_CARD;
 use crate::library::format_duration;
 use crate::ui::UiMessage;
+use crate::ui_ids::named;
 use crate::widgets::button::{filled, text_button, tonal};
 use crate::widgets::focus::focusable;
 use iced::alignment::Vertical;
@@ -183,22 +184,36 @@ fn file_tab(app: &App) -> Element<'_, Message> {
   if download.batch.is_some() {
     return page.into();
   }
-  page
-    .push(
+  page = page.push(
+    row![
+      text(
+        app
+          .i18n
+          .t("Apply current audio effects (Preset/High Quality)")
+      )
+      .size(13)
+      .width(Fill),
+      focusable(toggler(effects).on_toggle(|value| send(DownloadMessage::ToggleEffects(value))))
+        .on_activate(Some(send(DownloadMessage::ToggleEffects(!effects)))),
+    ]
+    .align_y(Vertical::Center),
+  );
+  if download.already && download.state != DownloadState::Running {
+    page = page.push(
       row![
-        text(
-          app
-            .i18n
-            .t("Apply current audio effects (Preset/High Quality)")
-        )
-        .size(13)
-        .width(Fill),
-        focusable(toggler(effects).on_toggle(|value| send(DownloadMessage::ToggleEffects(value))))
-          .on_activate(Some(send(DownloadMessage::ToggleEffects(!effects)))),
+        text(app.i18n.t("Already in your downloads"))
+          .size(13)
+          .width(Fill),
+        text_button(
+          app.i18n.t("Open folder"),
+          Some(send(DownloadMessage::OpenFolder))
+        ),
       ]
+      .spacing(8)
       .align_y(Vertical::Center),
-    )
-    .into()
+    );
+  }
+  page.into()
 }
 
 fn time_pill<'a>(label: String, seconds: f64) -> Element<'a, Message> {
@@ -285,12 +300,28 @@ fn status_line(app: &App) -> Option<Element<'_, Message>> {
 
 /// Batch mode: name and track count, format and quality, without cut or effects.
 fn batch_view<'a>(app: &'a App, batch: &'a DownloadBatch) -> Element<'a, Message> {
-  let total = batch.tracks.len();
-  let count = app.i18n.count(total, "1 track", "{count} tracks");
-  let head = column![text(batch.name.as_str()).size(15), text(count).size(12)]
+  let count = app.i18n.count(batch.total(), "1 track", "{count} tracks");
+  let mut head = column![text(batch.name.as_str()).size(15), text(count).size(12)]
     .spacing(2)
     .clip(true);
+  let (already, to_download) = (batch.already(), batch.to_download());
   let running = app.ui.download.state == DownloadState::Running;
+  if already > 0 {
+    let status = if batch.present.is_some() && to_download == 0 {
+      app.i18n.t("All these tracks are already here.")
+    } else {
+      format!(
+        "{}, {}",
+        app
+          .i18n
+          .count(already, "1 already here", "{count} already here"),
+        app
+          .i18n
+          .count(to_download, "1 to download", "{count} to download")
+      )
+    };
+    head = head.push(text(status).size(12));
+  }
   let progress = app.batch_progress();
   let (close, cancel_label) = if running {
     (
@@ -304,11 +335,26 @@ fn batch_view<'a>(app: &'a App, batch: &'a DownloadBatch) -> Element<'a, Message
     text_button(app.i18n.t(cancel_label), close),
     filled(
       progress.unwrap_or_else(|| app.i18n.t("Download")),
-      (!running).then_some(send(DownloadMessage::Start))
+      (!running && to_download > 0).then_some(send(DownloadMessage::Start))
     ),
   ]
   .spacing(8);
-  column![head, file_tab(app), actions].spacing(14).into()
+  let mut page = column![head, file_tab(app)].spacing(14);
+  if already > 0 && !running {
+    let again = batch.again;
+    let toggle = focusable(toggler(again).on_toggle(|value| send(DownloadMessage::Again(value))))
+      .on_activate(Some(send(DownloadMessage::Again(!again))));
+    page = page.push(
+      row![
+        text(app.i18n.t("Download again the ones already here"))
+          .size(13)
+          .width(Fill),
+        named("download-again", toggle),
+      ]
+      .align_y(Vertical::Center),
+    );
+  }
+  page.push(actions).into()
 }
 
 /// Window content.

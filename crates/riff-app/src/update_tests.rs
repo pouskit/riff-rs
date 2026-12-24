@@ -3726,14 +3726,20 @@ fn local_files_flow_from_the_picker_to_the_list() {
     &mut app,
     UiMessage::RowCommand(ListId::Local, 0, TrackCommand::RemoveLocal),
   );
-  assert!(effects.iter().any(|effect| matches!(
-    effect,
-    Effect::CoreJson {
-      path: "/api/library-remove",
-      ..
-    }
-  )));
+  let removes = |effects: &[Effect]| {
+    effects.iter().any(|effect| {
+      matches!(
+        effect,
+        Effect::CoreJson {
+          path: "/api/library-remove",
+          ..
+        }
+      )
+    })
+  };
+  assert!(!removes(&effects), "not while it can be undone");
   assert_eq!(app.list_len(ListId::Local), 0);
+  assert!(removes(&app.update(Message::Escape)));
 }
 
 #[test]

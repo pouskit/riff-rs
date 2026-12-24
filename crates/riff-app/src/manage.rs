@@ -1184,6 +1184,7 @@ impl App {
 
   /// The player, the theme and the lists follow data that was replaced as a whole.
   pub(crate) fn data_replaced(&mut self) {
+    self.drop_undo();
     self.drop_pending_mixes();
     self.set_player_shuffle(self.data.shuffle);
     self.player.scope = None;

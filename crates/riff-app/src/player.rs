@@ -69,6 +69,27 @@ struct Place {
   manual: bool,
 }
 
+/// What [`PlayerState::clear_queue`] took, for [`PlayerState::restore_queue`].
+#[derive(Debug, Clone)]
+pub struct SavedQueue {
+  queue: Vec<Track>,
+  places: Vec<Place>,
+  index: Option<usize>,
+  queue_history: Vec<usize>,
+  shuffle: bool,
+  radio: bool,
+  radio_seed: Option<Track>,
+  radio_continuation: Option<String>,
+  track_gen: u64,
+}
+
+impl SavedQueue {
+  #[must_use]
+  pub fn is_empty(&self) -> bool {
+    self.queue.is_empty()
+  }
+}
+
 /// Queue and transport state.
 #[derive(Debug, Clone, PartialEq)]
 pub struct PlayerState {
@@ -1006,11 +1027,48 @@ impl PlayerState {
   }
 
   /// `Clear queue`.
-  pub fn clear_queue(&mut self) {
+  pub fn clear_queue(&mut self) -> SavedQueue {
+    self.repair();
+    let saved = SavedQueue {
+      queue: std::mem::take(&mut self.queue),
+      places: std::mem::take(&mut self.places),
+      index: self.index,
+      queue_history: std::mem::take(&mut self.queue_history),
+      shuffle: self.shuffle,
+      radio: self.radio,
+      radio_seed: self.radio_seed.take(),
+      radio_continuation: self.radio_continuation.take(),
+      track_gen: self.track_gen,
+    };
     self.stop_radio();
-    self.queue.clear();
     self.reset_order();
     self.reset_places(None);
+    saved
+  }
+
+  /// Gives a cleared queue back. Still empty: as it was, radio included, and `true`. Filled since: what was left to
+  /// hear goes to its end.
+  pub fn restore_queue(&mut self, mut saved: SavedQueue) -> bool {
+    if !self.queue.is_empty() {
+      let heard = saved.index.map_or(0, |index| index.saturating_add(1));
+      let left = saved.queue.split_off(heard.min(saved.queue.len()));
+      self.append(left);
+      return false;
+    }
+    self.queue = saved.queue;
+    self.places = saved.places;
+    self.reordered = None;
+    // The place is the current track's only if no other one started since.
+    self.index = saved.index.filter(|_| saved.track_gen == self.track_gen);
+    self.queue_history = saved.queue_history;
+    self.radio = saved.radio;
+    self.radio_seed = saved.radio_seed;
+    self.radio_continuation = saved.radio_continuation;
+    self.radio_gen = self.radio_gen.wrapping_add(1);
+    // The shuffle was switched since: the queue follows it.
+    let shuffle = std::mem::replace(&mut self.shuffle, saved.shuffle);
+    self.set_shuffle(shuffle);
+    true
   }
 }
 

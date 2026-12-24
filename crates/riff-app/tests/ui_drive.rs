@@ -41,6 +41,7 @@ use riff_app::theme::tokens::playbar;
 use riff_app::ui::{HomeRow, ReplyTag, SearchFilter, TrackCommand, UiMessage};
 use riff_app::user_data::{SavedAlbum, SongMixes, Track};
 use riff_app::visuals::blur;
+use riff_app::visuals::viz::FREQ_BINS;
 use std::collections::BTreeSet;
 use std::path::Path;
 use std::sync::Arc;
@@ -2935,4 +2936,188 @@ fn search_bar() {
   type_keys(&mut d, "night");
   d.click_id("search-row-0");
   assert_eq!(d.app.screen, Screen::PlaylistDetail);
+}
+
+/// The two rows of "Night road" picked with the pointer, then removed.
+fn remove_two(d: &mut Driver) {
+  d.send(Message::Ui(UiMessage::Modifiers(
+    keyboard::Modifiers::COMMAND,
+  )));
+  d.click_text_nth("Midnight City 1", 0);
+  d.click_text("Blinding Lights 1");
+  d.send(Message::Ui(UiMessage::Modifiers(
+    keyboard::Modifiers::default(),
+  )));
+  d.send(Message::Ui(UiMessage::SelectionRemove));
+  assert_eq!(night_road(d).len(), 12);
+  d.advance(SETTLE);
+}
+
+fn night_road(d: &Driver) -> Vec<String> {
+  d.app
+    .data
+    .playlist("pl-1")
+    .expect("playlist")
+    .tracks
+    .iter()
+    .filter_map(|track| track.id.clone())
+    .collect()
+}
+
+/// The frames of the exit of the toast: they reach the app without `update`.
+fn toast_gone(d: &mut Driver) {
+  d.advance(SETTLE);
+  d.app.animation_tick(d.app.now, &[0; FREQ_BINS]);
+}
+
+/// "Undo" in the toast after a removal, with the pointer then with the keyboard.
+#[test]
+#[ignore]
+fn undo() {
+  let mut d = Driver::new("undo", drive_app());
+  d.send(Message::Ui(UiMessage::OpenPlaylist("pl-1".to_string())));
+  let whole_list = night_road(&d);
+  for size in [SIZE, Size::new(1280.0, 720.0)] {
+    for lang in ["en", "fr"] {
+      d.resize(size);
+      d.app.i18n = I18n::load(lang, Path::new("absent")).into();
+      let top = Rectangle::new(
+        Point::new(size.width / 2.0 - 260.0, 0.0),
+        Size::new(520.0, 80.0),
+      );
+      let tag = format!("{lang}-{}", size.height);
+
+      remove_two(&mut d);
+      d.leave();
+      whole(&mut d, &format!("removed-{tag}"), size);
+      let word = d.center("toast-undo");
+      d.hover(word);
+      assert!(
+        d.app
+          .toasts
+          .active
+          .as_ref()
+          .is_some_and(|toast| toast.paused)
+      );
+      d.snap_crop(&format!("hovered-{tag}"), top);
+      d.click_id("toast-undo");
+      assert_eq!(night_road(&d), whole_list, "clicked");
+      d.leave();
+      toast_gone(&mut d);
+      assert!(d.app.toasts.active.is_none() && d.app.undo.is_none());
+
+      remove_two(&mut d);
+      d.tab(true);
+      d.snap_crop(&format!("focused-{tag}"), top);
+      assert!(d.key(keyboard::Key::Named(key::Named::Enter), None));
+      assert_eq!(night_road(&d), whole_list, "Enter on the focused word");
+      toast_gone(&mut d);
+
+      d.send(Message::Ui(UiMessage::ClearQueue));
+      d.advance(SETTLE);
+      d.snap_crop(&format!("queue-cleared-{tag}"), top);
+      d.click_id("toast-undo");
+      assert_eq!(d.app.player.queue.len(), 12);
+      toast_gone(&mut d);
+    }
+  }
+}
+
+/// The check of the downloads folder the window asked for, answered with what is `present`.
+fn answer_downloaded(d: &mut Driver, present: &[bool]) {
+  let effects = d.take_effects();
+  let token = effects.iter().find_map(|effect| match effect {
+    Effect::CoreJson {
+      tag: ReplyTag::Downloaded { token },
+      path: "/api/downloaded",
+      ..
+    } => Some(*token),
+    _ => None,
+  });
+  let files: Vec<_> = present.iter().map(|here| here.then_some("x.mp3")).collect();
+  d.send(Message::Ui(UiMessage::Reply(
+    ReplyTag::Downloaded {
+      token: token.expect("the folder is checked"),
+    },
+    Ok(serde_json::json!({ "files": files })),
+  )));
+}
+
+/// The window at both sizes, in English then in French, at full resolution.
+fn download_captures(d: &mut Driver, name: &str) {
+  for lang in ["en", "fr"] {
+    d.app.i18n = Arc::new(I18n::load(lang, Path::new("absent")));
+    for size in [SIZE, Size::new(1280.0, 720.0)] {
+      d.resize(size);
+      d.advance(SETTLE);
+      d.leave();
+      d.snap_crop(
+        &format!("{name}-{lang}-{}", size.height),
+        Rectangle::with_size(size),
+      );
+    }
+  }
+  d.app.i18n = Arc::new(I18n::default());
+  d.resize(SIZE);
+  d.advance(SETTLE);
+}
+
+#[test]
+#[ignore]
+fn download_missing() {
+  use riff_app::download_ui::DownloadMessage;
+  use riff_app::ui::ListRef;
+  let mut app = drive_app();
+  let playlist = &mut app.data.playlists[0];
+  playlist.tracks.truncate(3);
+  let one = playlist.tracks[0].clone();
+  let mut d = Driver::new("download_missing", app);
+  d.send(tools_reply("installed", "installed", "idle", 0));
+  let download_all = Message::Ui(UiMessage::List(
+    Box::new(ListRef::Playlist("pl-1".to_string())),
+    riff_app::ui::ListCommand::DownloadAll,
+  ));
+
+  d.take_effects();
+  d.send(download_all.clone());
+  d.snap("checking");
+  answer_downloaded(&mut d, &[false, true, false]);
+  assert!(shows(&mut d, "1 already here, 2 to download"));
+  download_captures(&mut d, "one-here");
+  d.click_id("download-again");
+  assert!(shows(&mut d, "1 already here, 3 to download"));
+  download_captures(&mut d, "again");
+  d.click_id("download-again");
+  d.take_effects();
+  d.click_text("Download");
+  let token = d.app.ui.download.token;
+  assert!(shows(&mut d, "Downloading 1/2"));
+  assert!(shows(&mut d, "3 tracks"));
+  download_captures(&mut d, "running");
+  for token in [token, token + 1] {
+    d.send(Message::Download(DownloadMessage::Finished(
+      token,
+      Ok("x.mp3".to_string()),
+    )));
+  }
+  assert_eq!(d.app.ui.modal, None);
+  d.snap("done");
+
+  d.take_effects();
+  d.send(download_all);
+  answer_downloaded(&mut d, &[true, true, true]);
+  assert!(shows(&mut d, "All these tracks are already here."));
+  d.take_effects();
+  d.click_text("Download");
+  assert!(d.take_effects().is_empty(), "the button is off");
+  download_captures(&mut d, "all-here");
+  d.click_text("Close");
+
+  d.send(Message::Download(DownloadMessage::Open(Box::new(one))));
+  answer_downloaded(&mut d, &[true]);
+  assert!(shows(&mut d, "Already in your downloads"));
+  download_captures(&mut d, "single");
+  d.take_effects();
+  d.click_text("Open folder");
+  assert!(d.take_effects().contains(&Effect::OpenDownloadsFolder));
 }
