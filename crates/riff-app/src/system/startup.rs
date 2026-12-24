@@ -5,7 +5,6 @@ use super::channel::{self, Claim, Server};
 use super::host::Report;
 use super::protocol::LyricsState;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use tokio::sync::mpsc;
 
@@ -13,7 +12,6 @@ static RUNTIME: OnceLock<tokio::runtime::Runtime> = OnceLock::new();
 static SERVER: OnceLock<Server> = OnceLock::new();
 static SENDER: OnceLock<mpsc::UnboundedSender<SystemEvent>> = OnceLock::new();
 static REPORT: OnceLock<Arc<Report>> = OnceLock::new();
-static SECONDARY: AtomicBool = AtomicBool::new(false);
 static RECEIVER: Mutex<Option<mpsc::UnboundedReceiver<SystemEvent>>> = Mutex::new(None);
 
 /// Continuation of the startup.
@@ -57,12 +55,6 @@ pub fn set_report(report: Arc<Report>) {
   let _ = REPORT.set(report);
 }
 
-/// Second instance of the multi-instance mode: it does not serve the local channel.
-#[must_use]
-pub fn secondary() -> bool {
-  SECONDARY.load(Ordering::Relaxed)
-}
-
 /// This instance serves the local channel.
 #[must_use]
 pub fn serving() -> bool {
@@ -94,14 +86,6 @@ pub fn files_from_args(args: &[String], cwd: &Path) -> Vec<PathBuf> {
     .collect()
 }
 
-/// `multiInstance` of `startup.json`: false by default.
-pub fn multi_instance() -> bool {
-  riff_core::config::read_startup_config()
-    .get("multiInstance")
-    .and_then(serde_json::Value::as_bool)
-    == Some(true)
-}
-
 /// Takes the local channel. Second instance: asks the first to show itself, then returns [`Outcome::Exit`].
 pub fn acquire(args: &[String]) -> Outcome {
   let label = channel::channel_name();
@@ -126,13 +110,7 @@ pub fn acquire(args: &[String]) -> Outcome {
       Outcome::Run
     }
     // Session launch while an instance is already running: nothing to show, the window must not pop up.
-    // Before the multi-instance mode: a second instance has no notification area and would show itself.
     Ok(Claim::Existing) if super::autostart::is_tray_launch(args) => Outcome::Exit(0),
-    Ok(Claim::Existing) if multi_instance() => {
-      SECONDARY.store(true, Ordering::Relaxed);
-      separate_data_dir();
-      Outcome::Run
-    }
     Ok(Claim::Existing) => {
       let cwd = std::env::current_dir().unwrap_or_default();
       let files = files_from_args(args, &cwd)
@@ -153,14 +131,6 @@ pub fn acquire(args: &[String]) -> Outcome {
       Outcome::Run
     }
   }
-}
-
-/// Multi-instance mode: one data folder per process, like `userData-instance-<pid>` in the original.
-fn separate_data_dir() {
-  let mut dir = riff_core::paths::resolve_data_dir().into_os_string();
-  dir.push(format!("-instance-{}", std::process::id()));
-  // SAFETY: called at the start of `main`, before the application; the system runtime threads are idle.
-  unsafe { std::env::set_var("RIFF_DATA_DIR", dir) };
 }
 
 #[cfg(test)]

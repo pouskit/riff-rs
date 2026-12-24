@@ -165,17 +165,12 @@ pub fn last_synced_line(
 }
 
 impl App {
-  /// The account is connected, its session is alive, and this instance owns it.
+  /// The account is connected and its session is alive.
   #[must_use]
   pub(crate) fn ytm_ready(&self) -> bool {
-    self.ytm_ready_in(crate::system::startup::secondary())
-  }
-
-  fn ytm_ready_in(&self, secondary: bool) -> bool {
     self.settings.ytm_account
       && self.data.ytm_sync.state == YtmSyncState::Ok
       && !self.ui.manage.youtube.signing_in
-      && !secondary
   }
 
   /// "Sign in": the risk first, nothing opens before it is accepted.

@@ -895,7 +895,7 @@ fn big_pill<'a>(
     .into()
 }
 
-fn input_control<'a>(app: &'a App, key: TextKey) -> Element<'a, Message> {
+pub(super) fn input_control<'a>(app: &'a App, key: TextKey) -> Element<'a, Message> {
   let value = app.text_pref(key);
   let id = match key {
     TextKey::JamRelay => JAM_RELAY_ID,

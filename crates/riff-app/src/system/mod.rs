@@ -8,7 +8,6 @@ pub mod events;
 pub mod host;
 #[cfg(any(windows, target_os = "linux"))]
 pub mod hotkeys;
-pub mod launcher;
 #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
 pub mod media;
 pub mod network;

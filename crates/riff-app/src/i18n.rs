@@ -11,6 +11,8 @@ pub const CACHE_DIR: &str = "i18n";
 
 /// Strings shown by the shell, sent to `/api/i18n-batch` if network translation is enabled.
 pub const UI_KEYS: &[&str] = &[
+  "Jam servers",
+  "Where jams connect: leave empty for the default relays and code server.",
   "Playlists (JSON)",
   "Save all playlists to a JSON file, or restore them from one",
   "Playlists from Spotify, YouTube, SoundCloud, Deezer, Apple Music and Yandex.",
@@ -305,9 +307,6 @@ pub const UI_KEYS: &[&str] = &[
   "Backup full library, playlists, settings and history",
   "Import Riff account (.rfacc)",
   "Restore entire account from encrypted binary backup",
-  "Create desktop & app menu shortcut",
-  "Add Riff shortcut to your desktop and system applications menu",
-  "Create shortcut",
   "Sign in",
   "Sign out",
   "Route Riff audio and stream extraction through a proxy without slowing down your whole system",
@@ -358,7 +357,6 @@ pub const UI_KEYS: &[&str] = &[
   "Quit",
   "already used by another program",
   "Not available on this system.",
-  "Not supported on this system",
   "Not installed",
   "Nothing playing",
   "Compact window",
@@ -564,8 +562,6 @@ pub const UI_KEYS: &[&str] = &[
   "No-lyrics visualizer",
   "Connected wave style",
   "Nothing queued next",
-  "Allow multiple instances",
-  "For testing: lets you start a second Riff window. Applies after restart. The second window uses its own clean profile.",
   "Could not save the setting.",
   "Import your music from Spotify, YouTube Music, SoundCloud, Apple & Yandex Music!",
   "Transfer your playlists and liked songs in a few clicks in Settings → Integrations",

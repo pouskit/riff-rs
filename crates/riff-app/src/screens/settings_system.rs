@@ -4,7 +4,8 @@
 
 use super::chrome::tip;
 use super::settings::{
-  NICKNAME_ID, Palette, VERSION, dropdown, options_of, row_radius, send, switch, with_alpha,
+  NICKNAME_ID, Palette, VERSION, dropdown, input_control, options_of, row_radius, send, switch,
+  with_alpha,
 };
 use crate::app::{App, Message};
 use crate::backups::{self, counts_label, date_label};
@@ -13,7 +14,6 @@ use crate::manage::{BREW_FFMPEG, FolderKind, ImportKind, ManageMessage, Progress
 use crate::plugins::PluginMessage;
 use crate::prefs::{Category, Control, Entry, Panel, SettingsMessage, TextKey};
 use crate::prefs_visual::VisualMessage;
-use crate::system::launcher;
 use crate::system::update_install::{self, InstallState};
 use crate::system::updates::{Outcome, UpdateState};
 use crate::theme::tokens::settings::system as t;
@@ -940,22 +940,6 @@ fn advanced_row<'a>(
   let plain = |element| Some((element, false));
   let hinted = |element| Some((element, true));
   match (entry.label, entry.control) {
-    ("Create desktop & app menu shortcut", _) => {
-      let info = launcher::info();
-      let action = pill(
-        p,
-        app.i18n.t("Create shortcut"),
-        Kind::Outline,
-        Size::SMALL,
-        None,
-        info.can_install.then_some(Message::LauncherInstall),
-      );
-      hinted(icon_row_plain(
-        p,
-        name_column(app, p, entry, true),
-        vec![action],
-      ))
-    }
     ("In-app proxy (YouTube / SoundCloud bypass)", _) => hinted(proxy_row(app, p, entry)),
     ("Song quality", Control::Choice(key, options)) => {
       let select = named_key(
@@ -989,17 +973,6 @@ fn advanced_row<'a>(
         false,
         capture,
         send(SettingsMessage::SetBool(key, capture)),
-      ))
-    }
-    ("Allow multiple instances", Control::Panel(Panel::MultiInstance)) => {
-      let on = app.ui.manage.storage.multi_instance;
-      plain(toggle_row(
-        app,
-        p,
-        entry,
-        false,
-        on,
-        manage(ManageMessage::MultiInstance(!on)),
       ))
     }
     // riff-rs settings that Riff does not have: same rows as Riff's.
@@ -1038,6 +1011,10 @@ fn advanced_row<'a>(
       .width(Fill)
       .into(),
     ),
+    (_, Control::Panel(Panel::JamServers)) => {
+      let addresses = || jam_addresses(app, p);
+      hinted(unfold_row(app, p, entry, Panel::JamServers, addresses))
+    }
     (_, Control::Toggle(key)) => {
       let on = app.bool_pref(key);
       plain(toggle_row(
@@ -1062,6 +1039,32 @@ fn advanced_row<'a>(
     }
     _ => None,
   }
+}
+
+/// The two addresses of `Jam servers`, empty for the default ones.
+fn jam_addresses<'a>(app: &'a App, p: Palette) -> Element<'a, Message> {
+  let address = |label: &str, help: &str, key: TextKey| {
+    column![
+      name(p, app.i18n.t(label)),
+      hint(p, true, app.i18n.t(help)),
+      input_control(app, key)
+    ]
+    .spacing(tokens::css(4.0))
+  };
+  column![
+    address(
+      "Jam relay URL",
+      "Leave empty to use the default encrypted relays",
+      TextKey::JamRelay
+    ),
+    address(
+      "Jam rendezvous URL",
+      "Leave empty to use the default server that resolves Jam codes",
+      TextKey::JamRendezvous
+    ),
+  ]
+  .spacing(tokens::settings::ROW_GAP)
+  .into()
 }
 
 fn icon_row_plain<'a>(
@@ -2282,14 +2285,9 @@ mod tests {
     let p = Palette::of(&app);
     let rows: Vec<_> = crate::prefs::ENTRIES
       .iter()
-      .filter(|entry| {
-        matches!(
-          entry.control,
-          Control::Panel(Panel::MultiInstance | Panel::YtDlp)
-        )
-      })
+      .filter(|entry| matches!(entry.control, Control::Panel(Panel::YtDlp)))
       .collect();
-    assert_eq!(rows.len(), 2);
+    assert_eq!(rows.len(), 1);
     for entry in rows {
       assert!(body(&app, p, entry).is_some(), "{}", entry.label);
     }

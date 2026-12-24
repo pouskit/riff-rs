@@ -194,11 +194,11 @@ pub enum Panel {
   Backups,
   Proxy,
   YtDlp,
-  MultiInstance,
   Diagnostics,
   AccountBackup,
   Shortcuts,
-  Launcher,
+  /// `Jam servers`, unfolding to the two addresses.
+  JamServers,
   MiniWindow,
 }
 
@@ -773,27 +773,9 @@ pub const ENTRIES: &[Entry] = &[
   ),
   entry(
     Category::Advanced,
-    "Allow multiple instances",
-    "For testing: lets you start a second Riff window. Applies after restart. The second window uses its own clean profile.",
-    Control::Panel(Panel::MultiInstance),
-  ),
-  entry(
-    Category::Advanced,
-    "Create desktop & app menu shortcut",
-    "Add Riff shortcut to your desktop and system applications menu",
-    Control::Panel(Panel::Launcher),
-  ),
-  entry(
-    Category::Advanced,
-    "Jam relay URL",
-    "Leave empty to use the default encrypted relays",
-    Control::Input(TextKey::JamRelay),
-  ),
-  entry(
-    Category::Advanced,
-    "Jam rendezvous URL",
-    "Leave empty to use the default server that resolves Jam codes",
-    Control::Input(TextKey::JamRendezvous),
+    "Jam servers",
+    "Where jams connect: leave empty for the default relays and code server.",
+    Control::Panel(Panel::JamServers),
   ),
   entry(Category::About, "Riff", "", Control::Panel(Panel::Version)),
   entry(
@@ -879,6 +861,7 @@ const KEYWORDS: &[(&str, &str)] = &[
     "Import",
     "spotify youtube link youtube music soundcloud deezer apple music yandex playlists · importer",
   ),
+  ("Jam servers", "jam relay rendezvous url · relais serveurs"),
   (
     "Playlists (JSON)",
     "export import playlists backup restore · exporter importer sauvegarde",
@@ -2209,12 +2192,12 @@ mod tests {
         "Update yt-dlp automatically",
         "Legacy media key capture (Windows)",
         "Global shortcuts",
-        "Allow multiple instances",
-        "Create desktop & app menu shortcut",
-        "Jam relay URL",
-        "Jam rendezvous URL",
+        "Jam servers",
       ]
     );
+    for query in ["relay", "rendezvous", "relais"] {
+      assert_eq!(found(query), ["Jam servers"], "{query}");
+    }
   }
 
   #[test]

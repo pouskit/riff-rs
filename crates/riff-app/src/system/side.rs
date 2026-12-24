@@ -128,7 +128,7 @@ impl SystemSide {
     }
   }
 
-  /// No system thread: tests, or secondary instance.
+  /// No system thread: tests.
   #[must_use]
   pub fn inactive() -> Self {
     Self {

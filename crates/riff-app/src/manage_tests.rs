@@ -708,7 +708,6 @@ fn the_local_information_is_shown() {
       data_dir: "D".to_string(),
       download_dir: "T".to_string(),
       yt_dlp_auto_update: true,
-      multi_instance: true,
       lastfm_connected: true,
       lastfm_has_secret: false,
     })),
@@ -717,7 +716,6 @@ fn the_local_information_is_shown() {
   assert_eq!(app.ui.manage.storage.data_dir, "D");
   assert!(app.ui.manage.lastfm.connected);
   assert!(app.ui.manage.storage.yt_dlp_auto_update);
-  assert!(app.ui.manage.storage.multi_instance);
 }
 
 #[test]
@@ -1217,31 +1215,6 @@ fn the_update_check_of_yt_dlp_can_be_turned_off() {
     [Effect::SetYtDlpAutoUpdate(false)]
   );
   assert!(!app.ui.manage.storage.yt_dlp_auto_update);
-}
-
-#[test]
-fn the_multi_instance_switch_writes_and_is_kept_when_the_write_succeeds() {
-  let mut app = app();
-  assert!(!app.ui.manage.storage.multi_instance);
-  assert_eq!(
-    send(&mut app, ManageMessage::MultiInstance(true)),
-    [Effect::SetMultiInstance(true)]
-  );
-  assert!(app.ui.manage.storage.multi_instance);
-  assert!(send(&mut app, ManageMessage::MultiInstanceSaved(Ok(()))).is_empty());
-  assert!(app.ui.manage.storage.multi_instance);
-}
-
-#[test]
-fn a_failed_multi_instance_write_shows_an_error_and_restores_the_value_read() {
-  let mut app = app();
-  send(&mut app, ManageMessage::MultiInstance(true));
-  let effects = send(&mut app, ManageMessage::MultiInstanceSaved(Err(false)));
-  assert!(!app.ui.manage.storage.multi_instance);
-  assert!(
-    matches!(effects.as_slice(), [Effect::Toast(_, ToastKind::Error)]),
-    "{effects:?}"
-  );
 }
 
 #[test]

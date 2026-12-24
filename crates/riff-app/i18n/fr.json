@@ -476,9 +476,6 @@
  "Backup full library, playlists, settings and history": "Sauvegarder toute la bibliothèque, les playlists, les réglages et l'historique",
  "Import Riff account (.rfacc)": "Importer un compte Riff (.rfacc)",
  "Restore entire account from encrypted binary backup": "Restaurer tout le compte depuis une sauvegarde binaire chiffrée",
- "Create desktop & app menu shortcut": "Créer un raccourci sur le bureau et dans le menu",
- "Add Riff shortcut to your desktop and system applications menu": "Ajouter un raccourci de Riff sur le bureau et dans le menu des applications",
- "Create shortcut": "Créer un raccourci",
  "Sign in": "Se connecter",
  "Sign out": "Se déconnecter",
  "Route Riff audio and stream extraction through a proxy without slowing down your whole system": "Faire passer l'audio de Riff et l'extraction des flux par un proxy sans ralentir tout le système",
@@ -521,7 +518,6 @@
  "Quit": "Quitter",
  "already used by another program": "déjà utilisé par un autre programme",
  "Not available on this system.": "Indisponible sur ce système.",
- "Not supported on this system": "Non pris en charge sur ce système",
  "Not installed": "Non installé",
  "Nothing playing": "Aucune lecture en cours",
  "Compact window": "Fenêtre compacte",
@@ -716,8 +712,6 @@
  "No-lyrics visualizer": "Visualiseur sans paroles",
  "Connected wave style": "Style d'onde continue",
  "Nothing queued next": "Rien à suivre",
- "Allow multiple instances": "Autoriser plusieurs instances",
- "For testing: lets you start a second Riff window. Applies after restart. The second window uses its own clean profile.": "Pour les tests : permet d'ouvrir une seconde fenêtre de Riff. S'applique après redémarrage. La seconde fenêtre utilise son propre profil vierge.",
  "Could not save the setting.": "Impossible d'enregistrer le réglage.",
  "Import your music from Spotify, YouTube Music, SoundCloud, Apple & Yandex Music!": "Importez votre musique depuis Spotify, YouTube Music, SoundCloud, Apple et Yandex Music !",
  "Transfer your playlists and liked songs in a few clicks in Settings → Integrations": "Transférez vos playlists et titres aimés en quelques clics dans Réglages → Intégrations",
@@ -1007,5 +1001,7 @@
  "Show": "Afficher",
  "Hide": "Masquer",
  "Playlists (JSON)": "Playlists (JSON)",
- "Save all playlists to a JSON file, or restore them from one": "Enregistrer toutes les playlists dans un fichier JSON, ou les restaurer depuis un fichier"
+ "Save all playlists to a JSON file, or restore them from one": "Enregistrer toutes les playlists dans un fichier JSON, ou les restaurer depuis un fichier",
+ "Jam servers": "Serveurs de jam",
+ "Where jams connect: leave empty for the default relays and code server.": "Où se connectent les jams : laissez vide pour les relais et le serveur de codes par défaut."
 }

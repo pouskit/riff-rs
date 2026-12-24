@@ -19,7 +19,7 @@ riff-rs is a port of Riff 44.1.1 (Electron): behavior, language dictionaries, an
 
 ## Application icon
 
-`crates/riff-app/assets/icon-512.png` (system tray and Linux launcher icon) comes from the Riff repository (https://github.com/rootscripts/riff, MIT license, rootscripts).
+`crates/riff-app/assets/icon-512.png` (system tray icon) comes from the Riff repository (https://github.com/rootscripts/riff, MIT license, rootscripts).
 
 ## Runtime-downloaded tools
 

@@ -192,8 +192,6 @@ pub enum Message {
   UpdateInstallEvent(update_install::InstallEvent),
   /// Opens the proposed release page in the browser.
   OpenReleasePage,
-  /// Writes the Start Menu and Desktop shortcuts, on click only.
-  LauncherInstall,
   /// Switches the main window to the compact layout, or restores it.
   ToggleMiniMode,
   /// `#btn-mini-lyrics` button of the compact mode: shows or hides the lyrics in the window.
@@ -400,12 +398,10 @@ pub enum Effect {
   ExportAccount(Box<Value>),
   PickAccount,
   SetYtDlpAutoUpdate(bool),
-  SetMultiInstance(bool),
   RunDownload(Box<download_ui::DownloadJob>),
   CheckUpdate,
   /// Downloads, verifies, then launches the installer of this release.
   InstallUpdate(updates::Release),
-  InstallLauncher,
   EnterMiniWindow,
   /// Minimum size then compact window size when the lyrics open or close.
   ResizeMini(Size, Size),
@@ -1080,7 +1076,6 @@ impl App {
         };
         Vec::new()
       }
-      Message::LauncherInstall => vec![Effect::InstallLauncher],
       Message::ToggleMiniMode => {
         if self.window.enter_mini() {
           let mut effects = vec![Effect::EnterMiniWindow];
@@ -2514,12 +2509,7 @@ impl Program {
       }
     }
     // Playback resume: never during a measurement, which does not write the state either.
-    // A second instance (multi-instance mode) starts empty: only one instance plays and writes.
-    if args.scene.is_none()
-      && args.bench_scroll.is_none()
-      && args.startup_probe.is_none()
-      && !crate::system::startup::secondary()
-    {
+    if args.scene.is_none() && args.bench_scroll.is_none() && args.startup_probe.is_none() {
       crate::resume::install();
       if !app.import_waiting()
         && let Some(saved) =
@@ -2537,7 +2527,6 @@ impl Program {
       && args.scene.is_none()
       && args.bench_scroll.is_none()
       && args.startup_probe.is_none()
-      && !crate::system::startup::secondary()
     {
       tasks.push(Task::future(async {
         tokio::time::sleep(RELEASE_LAUNCH_DELAY).await;
@@ -2550,7 +2539,6 @@ impl Program {
       && args.scene.is_none()
       && args.bench_scroll.is_none()
       && args.startup_probe.is_none()
-      && !crate::system::startup::secondary()
     {
       app.ui.manage.youtube.forgetting = true;
       tasks.push(forget_account(None));
@@ -4493,14 +4481,6 @@ fn run(effect: Effect, backend: &Arc<Backend>) -> Task<Message> {
       config::set_yt_dlp_auto_update(enabled);
       Task::none()
     }
-    Effect::SetMultiInstance(enabled) => Task::future(tokio::task::spawn_blocking(move || {
-      manage::write_multi_instance(enabled)
-    }))
-    .map(|result| {
-      Message::Manage(ManageMessage::MultiInstanceSaved(
-        result.unwrap_or_else(|_| Err(manage::multi_instance_enabled())),
-      ))
-    }),
     Effect::SetTranslation(enabled) => {
       backend.core.set_translation_enabled(enabled);
       Task::none()
@@ -4867,22 +4847,6 @@ fn run(effect: Effect, backend: &Arc<Backend>) -> Task<Message> {
         window::move_to(id, position),
         window::maximize(id, maximized),
       ])
-    }),
-    Effect::InstallLauncher => Task::future(tokio::task::spawn_blocking(
-      crate::system::launcher::install,
-    ))
-    .map(|result| {
-      match result
-        .map_err(|error| error.to_string())
-        .and_then(|inner| inner)
-      {
-        Ok(path) => Message::ShowToast(
-          path.display().to_string(),
-          ToastKind::Success,
-          Some(Duration::from_secs(4)),
-        ),
-        Err(reason) => Message::ShowToast(reason, ToastKind::Error, None),
-      }
     }),
     Effect::UpdateYtDlp => {
       let core = Arc::clone(&backend.core);
@@ -6205,15 +6169,6 @@ mod tests {
         Effect::EnterMiniWindow,
         Effect::ResizeMini(crate::window::MINI_LYRICS_MIN, Size::new(380.0, 360.0))
       ]
-    );
-  }
-
-  #[test]
-  fn the_launcher_is_written_only_on_click() {
-    let mut app = app();
-    assert_eq!(
-      app.update(Message::LauncherInstall),
-      vec![Effect::InstallLauncher]
     );
   }
 
