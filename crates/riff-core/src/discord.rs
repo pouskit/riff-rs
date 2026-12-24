@@ -467,6 +467,8 @@ enum Status {
   Track,
   /// `details` = `<track> - <artist>`.
   TrackArtist,
+  /// `state` = the line being sung (`line`), the artist without one.
+  Lyrics,
 }
 
 struct Params {
@@ -501,6 +503,7 @@ impl Params {
       Some("riff") => Status::Riff,
       Some("track") => Status::Track,
       Some("track-artist") => Status::TrackArtist,
+      Some("lyrics") => Status::Lyrics,
       _ => Status::Artist,
     };
     let paused = info.get("paused").and_then(Value::as_bool) == Some(true);
@@ -512,6 +515,7 @@ impl Params {
     };
     let mut state = match status {
       Status::Riff => format!("by {artist}"),
+      Status::Lyrics if !paused => text("line", &artist),
       _ => artist,
     };
     if paused {
@@ -519,7 +523,7 @@ impl Params {
     }
     let display_type = match status {
       Status::Riff => None,
-      Status::Artist => Some(1),
+      Status::Artist | Status::Lyrics => Some(1),
       Status::Track | Status::TrackArtist => Some(2),
     };
     let now = SystemTime::now()
@@ -771,6 +775,34 @@ mod tests {
     assert_eq!(a["status_display_type"], 2);
     let long = activity_of(json!({ "statusDisplay": "track-artist", "title": "x".repeat(200) }));
     assert_eq!(long["details"].as_str().unwrap().chars().count(), 128);
+  }
+
+  #[test]
+  fn the_lyrics_status_shows_the_line_instead_of_the_artist() {
+    let a = activity_of(json!({ "statusDisplay": "lyrics", "line": "line one" }));
+    assert_eq!(
+      (&a["details"], &a["state"]),
+      (&json!("Song"), &json!("line one"))
+    );
+    assert_eq!(a["status_display_type"], 1);
+    for none in [
+      json!({ "statusDisplay": "lyrics" }),
+      json!({ "statusDisplay": "lyrics", "line": "" }),
+    ] {
+      let a = activity_of(none);
+      assert_eq!(a["state"], "Art");
+      assert_eq!(a["status_display_type"], 1);
+    }
+    let long = activity_of(json!({ "statusDisplay": "lyrics", "line": "x".repeat(300) }));
+    assert_eq!(long["state"].as_str().unwrap().chars().count(), 128);
+    let short = activity_of(json!({ "statusDisplay": "lyrics", "line": "a" }));
+    assert_eq!(short["state"], "a ");
+    let paused = activity_of(json!({
+      "statusDisplay": "lyrics", "line": "line one", "paused": true, "pausedLabel": "On hold"
+    }));
+    assert_eq!(paused["state"], "Art · On hold");
+    let other = activity_of(json!({ "statusDisplay": "artist", "line": "line one" }));
+    assert_eq!(other["state"], "Art");
   }
 
   #[test]
