@@ -2,12 +2,11 @@
 
 use crate::library_search::LibraryHit;
 use crate::search_bar::Card;
-use crate::stream::ResolveError;
+use crate::stream::{Playable, ResolveError};
 use crate::user_data::{AlbumKind, DailyMixes, SavedAlbum, SongMixes, SortMode, Track};
 use crate::widgets::list::VirtualList;
 use iced::Point;
 use iced::keyboard::Modifiers;
-use riff_audio::Source;
 use serde_json::Value;
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::time::{Duration, Instant};
@@ -605,10 +604,8 @@ pub enum PlayerMessage {
     token: u64,
     start: Duration,
     crossfade: Option<u32>,
-    result: Result<Source, ResolveError>,
+    result: Result<Playable, ResolveError>,
   },
-  NormalizeTick,
-  Level(f32),
   AutoplayReady(Box<AutoplayFound>),
   PlayMyWave,
   /// Launch resume, when the window has not started it yet.

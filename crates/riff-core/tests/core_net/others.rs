@@ -3,8 +3,8 @@
 //! 4-byte non-executable files). What requires `yt-dlp`, `ffmpeg` or a real page is not covered here.
 
 use crate::common::{
-  body, core_broken_vault, core_hand_written, core_offline, json_of, misses, query, root, text_of,
-  write_fixture, write_fixture_with_body,
+  body, core_broken_vault, core_hand_written, core_hand_written_slow, core_offline, json_of,
+  misses, query, requests, root, text_of, write_fixture, write_fixture_with_body,
 };
 use riff_core::net::Family;
 use riff_core::reply::{Method, Params, Reply};
@@ -153,6 +153,10 @@ pub(crate) fn player_json(url: &str) -> String {
   .to_string()
 }
 
+fn address_of(answer: Result<youtube::YtStream, Refusal>) -> Result<String, Refusal> {
+  answer.map(|stream| stream.url)
+}
+
 pub(crate) fn gv(client: &str, id: &str) -> String {
   format!(
     "https://rr1---sn-test.googlevideo.com/videoplayback?c={client}&itag=140&clen=5000000&id={id}"
@@ -184,7 +188,7 @@ async fn fetch_direct_yt_stream_returns_the_visionos_url_when_the_probe_passes()
     write_fixture(dir, "GET", &ok, 206, "xx", "audio/mp4");
   });
   assert_eq!(
-    youtube::fetch_direct_yt_stream(&core, vid, "medium").await,
+    address_of(youtube::fetch_direct_yt_stream(&core, vid, "medium").await),
     Ok(ok)
   );
 }
@@ -242,9 +246,86 @@ async fn fetch_direct_yt_stream_falls_back_to_the_first_client_whose_url_passes_
     write_fixture(dir, "GET", &good, 206, "xx", "audio/mp4");
   });
   assert_eq!(
-    youtube::fetch_direct_yt_stream(&core, vid, "medium").await,
+    address_of(youtube::fetch_direct_yt_stream(&core, vid, "medium").await),
     Ok(good)
   );
+}
+
+fn measured_player_json(url: &str, lkfs: f64) -> String {
+  let mut data: serde_json::Value = serde_json::from_str(&player_json(url)).expect("JSON");
+  data["playerConfig"] = json!({ "audioConfig": { "trackAbsoluteLoudnessLkfs": lkfs } });
+  data.to_string()
+}
+
+fn youtube_track(vid: &str) -> Params {
+  query(&[
+    ("url", &format!("https://www.youtube.com/watch?v={vid}")),
+    ("id", vid),
+    ("platform", "youtube"),
+    ("timeout", "5"),
+  ])
+}
+
+#[tokio::test]
+async fn the_loudness_of_a_video_follows_its_address_and_stays_cached() {
+  let vid = "loud000test";
+  let ok = gv("VISIONOS", "l");
+  let core = core_hand_written(|dir| {
+    write_home(dir);
+    write_post(
+      dir,
+      INNERTUBE,
+      &visionos_body(vid),
+      200,
+      &measured_player_json(&ok, -10.51),
+    );
+    write_fixture(dir, "GET", &ok, 206, "xx", "audio/mp4");
+  });
+  for _ in 0..2 {
+    let (status, out) = json_of(stream::stream_info(&core, youtube_track(vid)).await);
+    assert_eq!((status, &out["loudness"]), (200, &json!(-10.51)), "{out}");
+  }
+}
+
+#[tokio::test]
+async fn a_click_during_the_preload_keeps_the_loudness() {
+  let vid = "wait000test";
+  let ok = gv("VISIONOS", "w");
+  let core = core_hand_written_slow(Duration::from_millis(30), |dir| {
+    write_home(dir);
+    write_post(
+      dir,
+      INNERTUBE,
+      &visionos_body(vid),
+      200,
+      &measured_player_json(&ok, -8.0),
+    );
+    write_fixture(dir, "GET", &ok, 206, "xx", "audio/mp4");
+  });
+  let url = format!("https://www.youtube.com/watch?v={vid}");
+  let (_, reply) = tokio::join!(
+    stream::prefetch_track(&core, &url, vid, "youtube"),
+    stream::stream_info(&core, youtube_track(vid)),
+  );
+  let (status, out) = json_of(reply);
+  assert_eq!((status, &out["loudness"]), (200, &json!(-8.0)), "{out}");
+  let asked = requests();
+  let players = asked.iter().filter(|line| line.contains("/player")).count();
+  assert_eq!(players, 1, "the click waited for the preload: {asked:?}");
+}
+
+#[tokio::test]
+async fn a_video_without_a_level_has_no_loudness_key() {
+  let vid = "nolv000test";
+  let ok = gv("VISIONOS", "n");
+  let core = core_hand_written(|dir| {
+    write_home(dir);
+    write_post(dir, INNERTUBE, &visionos_body(vid), 200, &player_json(&ok));
+    write_fixture(dir, "GET", &ok, 206, "xx", "audio/mp4");
+  });
+  let (status, out) = json_of(stream::stream_info(&core, youtube_track(vid)).await);
+  assert_eq!(status, 200, "{out}");
+  assert!(out.get("loudness").is_none(), "{out}");
 }
 
 #[tokio::test]

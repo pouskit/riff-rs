@@ -26,6 +26,7 @@ pub mod link;
 pub mod list_actions;
 pub mod listen_months;
 pub mod listen_stats;
+pub mod loudness;
 pub mod lyrics;
 pub mod manage;
 pub mod migrate;

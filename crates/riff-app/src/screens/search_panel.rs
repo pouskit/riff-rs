@@ -2,7 +2,7 @@
 //! `#search-history-panel` (`initSearchHistory`, `app.js:10098-10246`, `styles.css:11003-11081`). The dimensions are
 //! pixels CSS convertis par [`tokens::css`] ; voir [`tokens::search`].
 
-use super::chrome::tip;
+use super::chrome::{PLAYER_HEIGHT, tip};
 use super::home::{Roles, explicit_badge, page_scroll_style};
 use super::window_frame::search_geometry;
 use crate::app::{App, Message};
@@ -298,16 +298,21 @@ const QUESTION_HEIGHT: f32 = 2.0 * metrics::HEAD_TOP
   + metrics::CLEAR_TEXT * metrics::TEXT_LINE
   + 2.0 * metrics::ROW_PADDING_Y;
 
-/// Height left to the lines: the question stays at the bottom of the panel, whatever their number.
-fn list_height(app: &App) -> f32 {
+/// Tallest the panel gets: down to the player bar in a low window.
+fn max_height(app: &App) -> f32 {
   let (_, y, _) = search_geometry(app);
   let window = app.window.size.map_or(f32::INFINITY, |size| size.height);
+  metrics::PANEL_MAX_HEIGHT.min(window - y - PLAYER_HEIGHT - metrics::PANEL_GAP)
+}
+
+/// Height left to the lines: the question stays at the bottom of the panel, whatever their number.
+fn list_height(app: &App) -> f32 {
   let question = if app.ui.search.ask {
     QUESTION_HEIGHT
   } else {
     0.0
   };
-  metrics::PANEL_MAX_HEIGHT.min(window - y) - question
+  max_height(app) - question
 }
 
 /// The parts of the panel, from top to bottom: title, and number of lines.
@@ -414,7 +419,7 @@ pub fn view(app: &App) -> Option<Element<'_, Message>> {
   let list = container(list).max_height(list_height(app));
   let panel = container(column![list].push(search.ask.then(|| question(app, roles))))
     .width(width)
-    .max_height(metrics::PANEL_MAX_HEIGHT)
+    .max_height(max_height(app))
     .clip(true)
     .style(move |_| {
       container::Style::default()

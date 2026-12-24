@@ -465,8 +465,8 @@ pub mod search {
 
   /// `.search-history-panel` : `top: calc(100% + 8px)` (`styles.css:11005`).
   pub const PANEL_GAP: f32 = css(8.0);
-  /// `max-height: 440px` (`styles.css:11008`), `padding: 8px` (`:11010`), `border-radius: 20px` (`:11012`).
-  pub const PANEL_MAX_HEIGHT: f32 = css(440.0);
+  /// Ten lines and their titles. `padding: 8px` (`:11010`), `border-radius: 20px` (`:11012`).
+  pub const PANEL_MAX_HEIGHT: f32 = css(700.0);
   pub const PANEL_PADDING: f32 = css(8.0);
   pub const PANEL_RADIUS: f32 = css(20.0);
   /// Line height of the "normal" text of Google Sans: 27.46 CSS px measured for 22 px (`home::H2_LINE`).

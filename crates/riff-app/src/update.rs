@@ -6,6 +6,7 @@ use crate::jam::protocol::Op;
 use crate::library::{self, FAVORITES_SCOPE};
 use crate::listen_months::{self, ListenMonths, MonthKey, Period};
 use crate::listen_stats::{self, Listen, ListenStats};
+use crate::loudness;
 use crate::player::{EndStep, MAX_STREAM_RETRIES, NextStep, PrevStep};
 
 use crate::daily_mixes;
@@ -13,7 +14,7 @@ use crate::prefs::{Category, FOR_YOU, SONG_MIXES, TRENDING};
 use crate::screens::Screen;
 use crate::search_results::{artist_of, list_of};
 use crate::song_mixes::{self, SONG_MIX_MIN};
-use crate::stream::{self, ResolveError, ResolveOptions};
+use crate::stream::{self, Playable, ResolveError, ResolveOptions};
 use crate::theme::{icons, tokens};
 use crate::track_sort;
 use crate::ui::{
@@ -26,7 +27,7 @@ use crate::user_data::{
 };
 use crate::widgets::menu::{Menu, MenuItem};
 use crate::widgets::toast::ToastKind;
-use riff_audio::{AudioError, Event as AudioEvent};
+use riff_audio::{AudioError, Event as AudioEvent, TrackLevel};
 use riff_core::discovery::base_track_key;
 use riff_core::services::ytm_items::{is_artist_id, is_collection_id};
 use riff_core::util::{get_track_normalized_key, now_millis, strip_youtube_topic};
@@ -556,7 +557,6 @@ impl App {
       copy.set_chosen_video(video);
     }
     self.resume_cancel();
-    self.normalize = riff_audio::normalize::NormalizeState::default();
     self.playback = playback_reset(&self.playback);
     self.jam_on_start(crossfade.is_some());
     self.player.crossfade_pending = crossfade.is_some();
@@ -579,11 +579,7 @@ impl App {
     {
       self.listen = Some(Listen::new(self.player.track_gen));
     }
-    let mut effects = vec![
-      self.data_changed(),
-      Effect::NormalizeGain(0.0),
-      self.state_effect(false),
-    ];
+    let mut effects = vec![self.data_changed(), self.state_effect(false)];
     if crossfade.is_none() {
       effects.push(Effect::AudioPause);
     }
@@ -835,6 +831,43 @@ impl App {
           .and_then(|track| track.duration)
       })
       .unwrap_or(0.0)
+  }
+
+  /// Level of the current track, `announced` by its stream or already known, and the write of a new one.
+  fn track_level(&mut self, announced: Option<f64>) -> (TrackLevel, Option<Effect>) {
+    let key = self
+      .player
+      .current
+      .as_ref()
+      .map(|track| loudness::key_of(track, &self.data.platform));
+    let changed = key
+      .as_deref()
+      .zip(announced)
+      .is_some_and(|(key, lkfs)| self.loudness.record(key, lkfs));
+    self.track_loudness =
+      announced.or_else(|| key.as_deref().and_then(|key| self.loudness.get(key)));
+    let level = TrackLevel {
+      gain_db: self.track_gain_db(),
+      measure: key
+        .filter(|_| self.track_loudness.is_none())
+        .map(Into::into),
+    };
+    (level, changed.then(|| self.loudness_write()))
+  }
+
+  /// Gain of the track the engine plays, 0 when normalization is off.
+  pub(crate) fn track_gain_db(&self) -> f32 {
+    if self.data.normalize {
+      riff_audio::loudness::gain_db(self.track_loudness)
+    } else {
+      0.0
+    }
+  }
+
+  fn loudness_write(&mut self) -> Effect {
+    let path = loudness::path();
+    let generation = riff_core::persist::Store::for_path(&path).generation();
+    Effect::WriteLoudness(Box::new(self.loudness.clone()), path, generation)
   }
 
   /// Write of `listen-stats.json`, off the UI thread.
@@ -1434,6 +1467,14 @@ impl App {
         effects
       }
       AudioEvent::Ended => self.track_ended(),
+      // The track being played keeps its level: this one is for the next time.
+      AudioEvent::Loudness { key, lkfs } => {
+        if self.loudness.record(&key, lkfs) {
+          vec![self.loudness_write()]
+        } else {
+          Vec::new()
+        }
+      }
       AudioEvent::Error(AudioError::NoDevice) => self.device_lost(),
       AudioEvent::Error(AudioError::Stopped) => self.sound_stopped(),
       AudioEvent::DeviceChanged(device) => {
@@ -1747,12 +1788,16 @@ impl App {
           return Vec::new();
         }
         match result {
-          Ok(source) => {
+          Ok(Playable { source, loudness }) => {
             self.player.resolve_failures = 0;
-            match crossfade {
-              Some(seconds) => vec![Effect::AudioCrossfade(SourceEffect(source), seconds)],
-              None => vec![Effect::AudioLoadSource(SourceEffect(source), start)],
-            }
+            let (level, write) = self.track_level(loudness);
+            let source = SourceEffect(source);
+            let mut effects: Vec<Effect> = write.into_iter().collect();
+            effects.push(match crossfade {
+              Some(seconds) => Effect::AudioCrossfade(source, seconds, level),
+              None => Effect::AudioLoadSource(source, start, level),
+            });
+            effects
           }
           Err(error) => {
             let reason = error.to_string();
@@ -1790,14 +1835,6 @@ impl App {
             effects
           }
         }
-      }
-      PlayerMessage::NormalizeTick => Vec::new(),
-      PlayerMessage::Level(level) => {
-        if !self.data.normalize || !self.playback.is_playing {
-          return Vec::new();
-        }
-        riff_audio::normalize::next_gain_db(&mut self.normalize, level)
-          .map_or_else(Vec::new, |gain| vec![Effect::NormalizeGain(gain)])
       }
       PlayerMessage::AutoplayReady(found) => self.autoplay_ready(*found),
       PlayerMessage::PlayMyWave => self.play_my_wave(),
@@ -4023,6 +4060,11 @@ Platform: {}
         self.entered_rows(Screen::History);
         let mut effects = vec![self.data_changed()];
         effects.extend(self.clear_listening());
+        // Its keys name the tracks heard.
+        if !self.loudness.is_empty() {
+          self.loudness = loudness::Loudness::default();
+          effects.push(self.loudness_write());
+        }
         effects
       }
       UiMessage::ListeningPeriod(period) => {

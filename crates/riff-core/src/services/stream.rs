@@ -4,13 +4,13 @@ use super::matching::{
 };
 use super::playback::{downloads_dir, is_playable};
 use super::search::direct_youtube_search;
-use super::youtube::Refusal;
+use super::youtube::{Refusal, YtStream};
 use super::*;
 use futures_util::future::{join, join_all, select_ok};
 use std::sync::atomic::{AtomicBool, Ordering};
 use tokio::sync::{OnceCell, watch};
 
-pub type InflightValue = Option<Option<String>>;
+pub type InflightValue = Option<Option<YtStream>>;
 
 const STREAM_CACHE_TTL_MS: u64 = 7_200_000;
 const STREAM_CACHE_MAX: usize = 35;
@@ -72,8 +72,8 @@ struct InflightGuard<'a> {
 }
 
 impl InflightGuard<'_> {
-  fn resolve(&self, url: Option<String>) {
-    self.tx.send_replace(Some(url));
+  fn resolve(&self, stream: Option<YtStream>) {
+    self.tx.send_replace(Some(stream));
   }
 }
 
@@ -101,7 +101,7 @@ fn register_inflight<'a>(core: &'a Core, key: &str) -> InflightGuard<'a> {
 }
 
 // None: nothing in progress for this key. Some(None): the ongoing resolution failed.
-async fn wait_inflight(core: &Core, key: &str) -> Option<Option<String>> {
+async fn wait_inflight(core: &Core, key: &str) -> Option<Option<YtStream>> {
   let mut rx = core
     .playback
     .stream_inflight
@@ -131,7 +131,7 @@ fn proxied_url(base: &str, raw: &str) -> String {
   format!("{base}/api/audio-proxy?url={}", encode_uri_component(raw))
 }
 
-fn stream_data(base: &str, raw: &str, resolved_id: Option<&str>) -> Value {
+fn stream_data(base: &str, raw: &str, resolved_id: Option<&str>, loudness: Option<f64>) -> Value {
   let is_hls = raw.contains(".m3u8");
   let proxied = proxied_url(base, raw);
   let mut data = json!({
@@ -142,8 +142,13 @@ fn stream_data(base: &str, raw: &str, resolved_id: Option<&str>) -> Value {
     "proxyUrl": proxied,
     "isHls": is_hls
   });
-  if let (Some(id), Some(obj)) = (resolved_id, data.as_object_mut()) {
-    obj.insert("resolvedId".to_string(), json!(id));
+  if let Some(obj) = data.as_object_mut() {
+    if let Some(id) = resolved_id {
+      obj.insert("resolvedId".to_string(), json!(id));
+    }
+    if let Some(lkfs) = loudness.filter(|_| !is_hls) {
+      obj.insert("loudness".to_string(), json!(lkfs));
+    }
   }
   data
 }
@@ -187,7 +192,9 @@ pub async fn prefetch_track(core: &Core, track_url: &str, track_id: &str, platfo
   let guard = register_inflight(core, &cache_key);
   let stream = if platform == "soundcloud" || track_url.contains("soundcloud.com") {
     let src = soundcloud::sc_stream_source(&track_url, &clean_id);
-    soundcloud::fetch_direct_sc_stream(core, src, "", Wanted::default(), &Verdict::default()).await
+    soundcloud::fetch_direct_sc_stream(core, src, "", Wanted::default(), &Verdict::default())
+      .await
+      .map(YtStream::from)
   } else if !clean_id.is_empty() && !youtube::extract_yt_id_from_any(&clean_id).is_empty() {
     youtube::fetch_direct_yt_stream(core, &clean_id, "medium")
       .await
@@ -195,8 +202,8 @@ pub async fn prefetch_track(core: &Core, track_url: &str, track_id: &str, platfo
   } else {
     None
   };
-  if let Some(url) = &stream {
-    let data = stream_data(core.local_base_url(), url, None);
+  if let Some(found) = &stream {
+    let data = stream_data(core.local_base_url(), &found.url, None, found.loudness);
     stream_cache_set(core, &cache_key, &data);
     if !clean_id.is_empty() {
       stream_cache_set(core, &format!("{clean_id}_medium"), &data);
@@ -720,7 +727,7 @@ impl Resolver<'_> {
     None
   }
 
-  async fn yt_candidate_stream(&self, cand_id: &str) -> Option<String> {
+  async fn yt_candidate_stream(&self, cand_id: &str) -> Option<YtStream> {
     let vid = youtube::extract_yt_id_from_any(cand_id);
     if vid.is_empty() {
       return None;
@@ -741,12 +748,12 @@ impl Resolver<'_> {
     if !self.sc_query().is_empty()
       && let Some(s) = self.sc_search_stream(false).await
     {
-      return Some(s);
+      return Some(s.into());
     }
     if hopeless || self.refused() {
       return None;
     }
-    self.yt_dlp_stream(cand_id).await
+    self.yt_dlp_stream(cand_id).await.map(YtStream::from)
   }
 
   async fn sc_candidate_stream(&self, cand_url: &str, cand_id: &str) -> Option<String> {
@@ -789,7 +796,7 @@ impl Resolver<'_> {
     title: &str,
     artist: &str,
     duration: f64,
-  ) -> Result<(String, Option<String>), ()> {
+  ) -> Result<(YtStream, Option<String>), ()> {
     let (ytm, yt) = join(
       search::ytmusic_search(self.core, self.search_q, 3500, 0, false),
       direct_youtube_search(&self.core.net.http_client, self.search_q, false, 12),
@@ -857,7 +864,7 @@ impl Resolver<'_> {
       self
         .yt_candidate_stream(id)
         .await
-        .map(|url| (url, Some(id.clone())))
+        .map(|stream| (stream, Some(id.clone())))
     }))
     .await;
     results.into_iter().flatten().next().ok_or(())
@@ -1050,8 +1057,8 @@ async fn resolve_stream_info(core: &Core, req: StreamReq) -> CoreResult {
     }
   }
 
-  if !uncached && let Some(Some(url)) = wait_inflight(core, &cache_key).await {
-    return json_response(200, &stream_data(base, &url, None));
+  if !uncached && let Some(Some(found)) = wait_inflight(core, &cache_key).await {
+    return json_response(200, &stream_data(base, &found.url, None, found.loudness));
   }
 
   if platform == "youtube"
@@ -1120,8 +1127,9 @@ async fn resolve_stream_info(core: &Core, req: StreamReq) -> CoreResult {
   };
 
   // Success response: caches, releases the waiting calls.
-  let respond = |url: &str, resolved_id: Option<&str>| -> CoreResult {
-    guard.resolve(Some(url.to_string()));
+  let respond = |found: &YtStream, resolved_id: Option<&str>| -> CoreResult {
+    let url = found.url.as_str();
+    guard.resolve(Some(found.clone()));
     let final_id = resolved_id
       .map(str::to_string)
       .filter(|s| !s.is_empty())
@@ -1137,7 +1145,7 @@ async fn resolve_stream_info(core: &Core, req: StreamReq) -> CoreResult {
         &json!({ "success": true, "streamUrl": url, "shareWebUrl": share_web_url }),
       );
     }
-    let data = stream_data(base, url, resolved_id);
+    let data = stream_data(base, url, resolved_id, found.loudness);
     stream_cache_set(core, &cache_key, &data);
     if !final_id.is_empty() && final_id != cache_key {
       stream_cache_set(core, &format!("{final_id}_{quality}"), &data);
@@ -1148,16 +1156,13 @@ async fn resolve_stream_info(core: &Core, req: StreamReq) -> CoreResult {
     json_response(200, &data)
   };
 
-  let mut stream: Option<String> = None;
   if is_sc {
-    stream = resolver.sc_candidate_stream(&track_url, &clean_id).await;
-    if let Some(s) = &stream {
-      return respond(s, None);
+    if let Some(s) = resolver.sc_candidate_stream(&track_url, &clean_id).await {
+      return respond(&s.into(), None);
     }
   } else if is_real_yt_id && !clean_id.is_empty() {
-    stream = resolver.yt_candidate_stream(&clean_id).await;
-    if let Some(s) = &stream {
-      return respond(s, Some(&clean_id));
+    if let Some(s) = resolver.yt_candidate_stream(&clean_id).await {
+      return respond(&s, Some(&clean_id));
     }
     // A video that is gone is not a track that exists.
     if !resolver.gone.load(Ordering::Relaxed) {
@@ -1182,13 +1187,15 @@ async fn resolve_stream_info(core: &Core, req: StreamReq) -> CoreResult {
         resolver
           .sc_search_stream(is_sc)
           .await
-          .map(|u| (u, None))
+          .map(|u| (YtStream::from(u), None))
           .ok_or(())
       });
       select_ok(vec![
         yt_fut
           as std::pin::Pin<
-            Box<dyn std::future::Future<Output = Result<(String, Option<String>), ()>> + Send + '_>,
+            Box<
+              dyn std::future::Future<Output = Result<(YtStream, Option<String>), ()>> + Send + '_,
+            >,
           >,
         sc_fut,
       ])
@@ -1198,15 +1205,15 @@ async fn resolve_stream_info(core: &Core, req: StreamReq) -> CoreResult {
     } else {
       yt_fut.await.ok()
     };
-    if let Some((url, id)) = best {
-      return respond(&url, id.as_deref());
+    if let Some((found, id)) = best {
+      return respond(&found, id.as_deref());
     }
 
     if !sc_raced
       && !resolver.sc_query().is_empty()
       && let Some(u) = resolver.sc_search_stream(is_sc).await
     {
-      return respond(&u, None);
+      return respond(&u.into(), None);
     }
 
     if !resolver.refused() {
@@ -1221,13 +1228,14 @@ async fn resolve_stream_info(core: &Core, req: StreamReq) -> CoreResult {
         };
         for url in urls {
           if youtube::verify_stream_playable(core, &url).await {
-            return respond(&url, None);
+            return respond(&url.into(), None);
           }
         }
       }
     }
   }
 
+  let mut stream: Option<String> = None;
   let mut share_web_url = String::new();
   if for_share && !resolver.refused() && (!title.is_empty() || !artist.is_empty()) {
     let target = format!("ytsearch1:{artist_prefix}{title} audio");
@@ -1260,7 +1268,7 @@ async fn resolve_stream_info(core: &Core, req: StreamReq) -> CoreResult {
       share_web_url = format!("https://www.youtube.com/watch?v={clean_id}");
     }
   }
-  guard.resolve(stream.clone());
+  guard.resolve(stream.clone().map(YtStream::from));
 
   if for_share {
     return json_response(

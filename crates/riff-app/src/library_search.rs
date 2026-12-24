@@ -39,7 +39,52 @@ struct Entry {
   name: String,
   /// Folded "artist name".
   text: String,
-  hit: LibraryHit,
+  place: Place,
+}
+
+/// Where the line comes from. Positions, not copies: the index of a large library stays small.
+#[derive(Debug, Clone)]
+enum Place {
+  Favorite(usize),
+  /// A track of a playlist.
+  Listed(usize, usize),
+  Local(usize),
+  Artist(String),
+  Playlist(usize),
+  Album(usize),
+}
+
+impl Place {
+  fn hit(&self, data: &UserData) -> Option<LibraryHit> {
+    let track = |track: &Track| LibraryHit::Track(Box::new(track.clone()));
+    Some(match self {
+      Self::Favorite(at) => track(data.favorites.get(*at)?),
+      Self::Listed(list, at) => track(data.playlists.get(*list)?.tracks.get(*at)?),
+      Self::Local(at) => track(data.local_files.get(*at)?),
+      Self::Artist(name) => LibraryHit::Artist {
+        name: name.clone(),
+        avatar: data
+          .favorite_artists
+          .iter()
+          .find(|followed| followed.name.eq_ignore_ascii_case(name))
+          .and_then(|followed| followed.avatar.clone()),
+      },
+      Self::Playlist(at) => {
+        let playlist = data.playlists.get(*at)?;
+        LibraryHit::Playlist {
+          id: playlist.id.clone()?,
+          name: playlist.name.clone()?,
+          tracks: playlist.tracks.len(),
+          cover: playlist
+            .cover
+            .clone()
+            .filter(|cover| !cover.is_empty())
+            .or_else(|| playlist.tracks.first().and_then(Track::thumb_url)),
+        }
+      }
+      Self::Album(at) => LibraryHit::Album(Box::new(data.saved_albums.get(*at)?.clone())),
+    })
+  }
 }
 
 /// Lowercase words without accents nor punctuation.
@@ -71,52 +116,44 @@ impl LibraryIndex {
   #[must_use]
   pub fn build(data: &UserData) -> Self {
     let mut entries = Vec::new();
-    for playlist in &data.playlists {
-      let (Some(id), Some(name)) = (&playlist.id, &playlist.name) else {
+    for (at, playlist) in data.playlists.iter().enumerate() {
+      let (Some(_), Some(name)) = (&playlist.id, &playlist.name) else {
         continue;
       };
       let folded = fold(name);
       entries.push(Entry {
         text: folded.clone(),
         name: folded,
-        hit: LibraryHit::Playlist {
-          id: id.clone(),
-          name: name.clone(),
-          tracks: playlist.tracks.len(),
-          cover: playlist
-            .cover
-            .clone()
-            .filter(|cover| !cover.is_empty())
-            .or_else(|| playlist.tracks.first().and_then(Track::thumb_url)),
-        },
+        place: Place::Playlist(at),
       });
     }
 
     let mut titles = HashSet::new();
     let mut artists = Artists::default();
-    let tracks = data
-      .favorites
-      .iter()
-      .chain(data.playlists.iter().flat_map(|playlist| &playlist.tracks))
-      .chain(&data.local_files);
-    for track in tracks {
-      let artist = artists.add(data, track.artist.as_deref().unwrap_or(""), &mut entries);
+    let favorites = data.favorites.iter().enumerate();
+    let listed = data.playlists.iter().enumerate().flat_map(|(list, held)| {
+      let tracks = held.tracks.iter().enumerate();
+      tracks.map(move |(at, track)| (Place::Listed(list, at), track))
+    });
+    let local = data.local_files.iter().enumerate();
+    let tracks = favorites
+      .map(|(at, track)| (Place::Favorite(at), track))
+      .chain(listed)
+      .chain(local.map(|(at, track)| (Place::Local(at), track)));
+    for (place, track) in tracks {
+      let artist = artists.add(track.artist.as_deref().unwrap_or(""), &mut entries);
       let name = fold(track.title.as_deref().unwrap_or(""));
       if name.is_empty() {
         continue;
       }
       let text = joined(artist, &name);
       if titles.insert((Rc::clone(artist), name.clone())) {
-        entries.push(Entry {
-          name,
-          text,
-          hit: LibraryHit::Track(Box::new(track.clone())),
-        });
+        entries.push(Entry { name, text, place });
       }
     }
 
-    for album in &data.saved_albums {
-      let artist = artists.add(data, album.artist.as_deref().unwrap_or(""), &mut entries);
+    for (at, album) in data.saved_albums.iter().enumerate() {
+      let artist = artists.add(album.artist.as_deref().unwrap_or(""), &mut entries);
       let name = fold(album.title.as_deref().unwrap_or(""));
       if name.is_empty() {
         continue;
@@ -124,14 +161,15 @@ impl LibraryIndex {
       entries.push(Entry {
         text: joined(artist, &name),
         name,
-        hit: LibraryHit::Album(Box::new(album.clone())),
+        place: Place::Album(at),
       });
     }
     Self { entries }
   }
 
-  /// The best `limit` lines for the typed text, what `data` blocks left out: names that start with it, then names holding a word that does, then
-  /// lines whose "artist name" holds every typed word. Playlists and artists win a tie, then the library order.
+  /// The best `limit` lines for the typed text, what `data` blocks left out: names that start with it, then names
+  /// holding a word that does, then lines whose "artist name" holds every typed word. Playlists and artists win a
+  /// tie, then the library order. `data` is the library the index was built from.
   #[must_use]
   pub fn find(&self, data: &UserData, typed: &str, limit: usize) -> Vec<LibraryHit> {
     let end = typed
@@ -158,7 +196,7 @@ impl LibraryIndex {
         } else {
           return None;
         };
-        let second = matches!(entry.hit, LibraryHit::Track(_) | LibraryHit::Album(_));
+        let second = !matches!(entry.place, Place::Artist(_) | Place::Playlist(_));
         Some((rank, second, order))
       })
       .collect();
@@ -166,7 +204,7 @@ impl LibraryIndex {
     let (mut artists, mut playlists, mut albums) = (0, 0, 0);
     matched
       .into_iter()
-      .map(|(_, _, order)| &self.entries[order].hit)
+      .filter_map(|(_, _, order)| self.entries[order].place.hit(data))
       // Read for the matched lines only: on every track, blocking would cost more than the whole index.
       .filter(|hit| match hit {
         LibraryHit::Track(track) => !data.is_blocked(track),
@@ -184,7 +222,6 @@ impl LibraryIndex {
         *count <= MAX_PER_KIND
       })
       .take(limit)
-      .cloned()
       .collect()
   }
 }
@@ -199,7 +236,7 @@ struct Artists<'a> {
 
 impl<'a> Artists<'a> {
   /// Adds the artists named by the artist text of a track or an album, and gives the folded text.
-  fn add(&mut self, data: &UserData, text: &'a str, entries: &mut Vec<Entry>) -> &Rc<str> {
+  fn add(&mut self, text: &'a str, entries: &mut Vec<Entry>) -> &Rc<str> {
     let names = &mut self.names;
     // Splitting and folding are costly: each text once.
     self.texts.entry(text).or_insert_with(|| {
@@ -212,15 +249,10 @@ impl<'a> Artists<'a> {
         {
           continue;
         }
-        let avatar = data
-          .favorite_artists
-          .iter()
-          .find(|followed| followed.name.eq_ignore_ascii_case(&name))
-          .and_then(|followed| followed.avatar.clone());
         entries.push(Entry {
           text: folded.clone(),
           name: folded,
-          hit: LibraryHit::Artist { name, avatar },
+          place: Place::Artist(name),
         });
       }
       fold(text).into()
@@ -384,6 +416,22 @@ mod tests {
     data.toggle_block_artist("Cassius");
     assert!(find(&data, "sexy").is_empty());
     assert!(find(&data, "cass").is_empty());
+  }
+
+  /// A change that would not have dropped the index costs lines, never a panic.
+  #[test]
+  fn an_index_older_than_the_library_loses_lines_only() {
+    let mut data = UserData {
+      favorites: vec![track("Air", "Sexy Boy")],
+      playlists: vec![playlist("p", "Sexy", vec![track("Me", "Sexy demo")])],
+      saved_albums: vec![album("Sexy album", "Me")],
+      ..UserData::default()
+    };
+    let index = LibraryIndex::build(&data);
+    data.favorites.clear();
+    data.playlists.clear();
+    data.saved_albums.clear();
+    assert!(index.find(&data, "sexy", 6).is_empty());
   }
 
   #[test]

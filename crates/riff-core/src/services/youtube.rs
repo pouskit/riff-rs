@@ -68,6 +68,32 @@ enum Answer {
   Final(Refusal),
 }
 
+/// A stream address and what YouTube says of its level.
+#[derive(Debug, Clone, PartialEq)]
+pub struct YtStream {
+  pub url: String,
+  /// Integrated loudness of the whole track, in LKFS.
+  pub loudness: Option<f64>,
+}
+
+impl From<String> for YtStream {
+  fn from(url: String) -> Self {
+    Self {
+      url,
+      loudness: None,
+    }
+  }
+}
+
+fn track_loudness(data: &Value) -> Option<f64> {
+  data
+    .get("playerConfig")?
+    .get("audioConfig")?
+    .get("trackAbsoluteLoudnessLkfs")?
+    .as_f64()
+    .filter(|lkfs| (-70.0..=10.0).contains(lkfs))
+}
+
 /// An answer with its cause for the log.
 type Miss = (Answer, String);
 
@@ -76,7 +102,7 @@ async fn query_innertube(
   c: InnertubeClient,
   vid: &str,
   quality: &str,
-) -> Result<String, Miss> {
+) -> Result<YtStream, Miss> {
   let mut ctx_client =
     json!({ "clientName": c.name, "clientVersion": c.version, "hl": "en", "gl": "US" });
   if let (Some(dst), Some(src)) = (ctx_client.as_object_mut(), c.context.as_object()) {
@@ -149,7 +175,7 @@ fn playability_answer(status: &str, reason: &str) -> Answer {
 
 // Failure causes go to the log: never the `reason` text from YouTube, only `playabilityStatus.status`
 // (an enumeration: `LOGIN_REQUIRED`, `UNPLAYABLE`...), filtered as a precaution.
-fn select_player_stream(data: &Value, quality: &str) -> Result<String, Miss> {
+fn select_player_stream(data: &Value, quality: &str) -> Result<YtStream, Miss> {
   let unusable = || {
     (
       Answer::Client { error: false },
@@ -193,6 +219,13 @@ fn select_player_stream(data: &Value, quality: &str) -> Result<String, Miss> {
   };
   let bitrate = |f: &Value| f.get("bitrate").and_then(Value::as_f64).unwrap_or(0.0);
 
+  let stream_of = |f: &Value| {
+    f.get("url").and_then(Value::as_str).map(|url| YtStream {
+      url: url.to_string(),
+      loudness: track_loudness(data),
+    })
+  };
+
   let audio: Vec<Value> = list("adaptiveFormats")
     .into_iter()
     .chain(muxed.iter().cloned())
@@ -231,19 +264,12 @@ fn select_player_stream(data: &Value, quality: &str) -> Result<String, Miss> {
     } else {
       chosen.sort_by(by_bitrate_desc);
     }
-    return chosen
-      .first()
-      .and_then(|f| f.get("url"))
-      .and_then(Value::as_str)
-      .map(str::to_string)
-      .ok_or_else(unusable);
+    return chosen.first().and_then(stream_of).ok_or_else(unusable);
   }
   muxed
     .iter()
     .find(|f| f.get("itag").and_then(Value::as_i64) == Some(18) && usable(f))
-    .and_then(|f| f.get("url"))
-    .and_then(Value::as_str)
-    .map(str::to_string)
+    .and_then(stream_of)
     .ok_or_else(unusable)
 }
 
@@ -335,7 +361,7 @@ pub async fn fetch_direct_yt_stream(
   core: &Core,
   video_id: &str,
   quality: &str,
-) -> Result<String, Refusal> {
+) -> Result<YtStream, Refusal> {
   let vid = extract_yt_id_from_any(video_id);
   if vid.is_empty() {
     return Err(Refusal::Other);
@@ -344,9 +370,9 @@ pub async fn fetch_direct_yt_stream(
   let mut misses = [FamilyMiss::Offline; 2];
   for (family, miss) in [first, first.other()].into_iter().zip(&mut misses) {
     match resolve_in_family(core, family, &vid, quality).await {
-      Ok(url) => {
+      Ok(stream) => {
         core.net.yt.prefer(family);
-        return Ok(url);
+        return Ok(stream);
       }
       Err(InFamily::Final(refusal)) => return Err(refusal),
       Err(InFamily::Miss(why)) => *miss = why,
@@ -368,7 +394,7 @@ async fn resolve_in_family(
   family: Family,
   vid: &str,
   quality: &str,
-) -> Result<String, InFamily> {
+) -> Result<YtStream, InFamily> {
   let label = family.label();
   let visitor = visitor_data(&core.net.yt, family).await.map_err(|miss| {
     logging::log_entry(
@@ -381,9 +407,9 @@ async fn resolve_in_family(
   for c in [visionos(visitor.clone()), ios_producer(visitor)] {
     let name = c.name;
     let (answer, cause) = match query_innertube(core.net.yt.get(family), c, vid, quality).await {
-      Ok(url) => {
-        if accept_stream_url(core, &url, "innertube").await {
-          return Ok(url);
+      Ok(stream) => {
+        if accept_stream_url(core, &stream.url, "innertube").await {
+          return Ok(stream);
         }
         gone = false;
         continue;
@@ -590,7 +616,7 @@ pub async fn verify_stream_playable(core: &Core, stream_url: &str) -> bool {
 #[cfg(test)]
 mod tests {
   use super::select_player_stream;
-  use serde_json::json;
+  use serde_json::{Value, json};
 
   #[test]
   fn parse_player_stream_prefers_m4a_across_all_qualities() {
@@ -606,21 +632,46 @@ mod tests {
       }
     });
 
-    assert_eq!(
-      select_player_stream(&data, "low").unwrap(),
-      "https://x/m4a-64"
-    );
-    assert_eq!(
-      select_player_stream(&data, "medium").unwrap(),
-      "https://x/m4a-128"
-    );
-    assert_eq!(
-      select_player_stream(&data, "high").unwrap(),
-      "https://x/m4a-128"
-    );
-    assert_eq!(
-      select_player_stream(&data, "max").unwrap(),
-      "https://x/m4a-128"
-    );
+    let url = |quality| select_player_stream(&data, quality).unwrap().url;
+    assert_eq!(url("low"), "https://x/m4a-64");
+    assert_eq!(url("medium"), "https://x/m4a-128");
+    assert_eq!(url("high"), "https://x/m4a-128");
+    assert_eq!(url("max"), "https://x/m4a-128");
+  }
+
+  fn recorded_player() -> Value {
+    serde_json::from_str(include_str!("../../tests/fixtures/yt_player_visionos.json")).unwrap()
+  }
+
+  #[test]
+  fn the_player_answer_gives_the_loudness_of_the_track() {
+    let stream = select_player_stream(&recorded_player(), "medium").unwrap();
+    assert_eq!(stream.loudness, Some(-10.51));
+  }
+
+  #[test]
+  fn an_answer_without_player_config_still_gives_the_address() {
+    let mut data = recorded_player();
+    data.as_object_mut().unwrap().remove("playerConfig");
+    let stream = select_player_stream(&data, "medium").unwrap();
+    assert_eq!(stream.loudness, None);
+    assert!(stream.url.contains("googlevideo.com"));
+  }
+
+  #[test]
+  fn a_hostile_loudness_is_ignored() {
+    for value in [
+      json!("-10"),
+      json!(1e308),
+      json!(500),
+      json!(-70.5),
+      json!(null),
+      json!({}),
+    ] {
+      let mut data = recorded_player();
+      data["playerConfig"]["audioConfig"]["trackAbsoluteLoudnessLkfs"] = value.clone();
+      let stream = select_player_stream(&data, "medium").unwrap();
+      assert_eq!(stream.loudness, None, "{value}");
+    }
   }
 }

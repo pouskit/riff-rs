@@ -242,7 +242,7 @@ pub const UI_KEYS: &[&str] = &[
   "High Quality",
   "High-End Air",
   "hqmusic-3 (Harmonic Restorer)",
-  "Keeps loudness similar between tracks (adjusts live, up to 9 dB)",
+  "Every track plays at the same loudness",
   "Lows",
   "Mids",
   "Highs",

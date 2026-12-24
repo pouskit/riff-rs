@@ -195,6 +195,16 @@ pub fn core_hand_written(build: impl FnOnce(&Path)) -> Arc<Core> {
   core_with(&dir)
 }
 
+/// Like [`core_hand_written`], every answer coming after `latency`: concurrent calls overlap.
+pub fn core_hand_written_slow(latency: Duration, build: impl FnOnce(&Path)) -> Arc<Core> {
+  let dir = temp_dir();
+  build(&dir);
+  core_with_transport(
+    Arc::new(MemoryStore::default()),
+    Replay::new(&dir).latency(latency),
+  )
+}
+
 /// Like [`core_hand_written`], with one folder of YouTube stream answers per address family: `build` receives the
 /// IPv4 one (read by the other clients too) then the IPv6 one.
 pub fn core_by_family(build: impl FnOnce(&Path, &Path)) -> Arc<Core> {

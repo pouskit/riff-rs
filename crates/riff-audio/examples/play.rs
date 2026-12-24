@@ -17,7 +17,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use common::EffectOptions;
-use riff_audio::{Engine, EngineConfig, Event, RangeFetcher, Source};
+use riff_audio::{Engine, EngineConfig, Event, RangeFetcher, Source, TrackLevel};
 
 struct CurlFetcher {
   url: String,
@@ -173,7 +173,7 @@ fn run() -> Result<(), String> {
   }
   let start = Duration::from_secs_f64(options.seek.unwrap_or(0.0));
   println!("opening {target}");
-  engine.load(source_of(target), start, true);
+  engine.load(source_of(target), start, true, TrackLevel::default());
 
   let begin = Instant::now();
   let mut crossfade = options.crossfade_to.clone();
@@ -190,7 +190,7 @@ fn run() -> Result<(), String> {
       && let Some(next) = crossfade.take()
     {
       println!("crossfading to {next} ({} s)", options.crossfade);
-      engine.crossfade_to(source_of(&next), options.crossfade);
+      engine.crossfade_to(source_of(&next), options.crossfade, TrackLevel::default());
     }
     match events.recv_timeout(Duration::from_millis(100)) {
       Ok(Event::Loaded {
@@ -202,9 +202,8 @@ fn run() -> Result<(), String> {
       }
       Ok(Event::Position(position)) => {
         println!(
-          "position {:7.2} s  level {:7.2} dB  output {:7.2} dB",
+          "position {:7.2} s  output {:7.2} dB",
           position.as_secs_f64(),
-          engine.level_db(),
           output_db(&engine),
         );
       }
@@ -214,6 +213,7 @@ fn run() -> Result<(), String> {
       }
       Ok(Event::Buffering(state)) => println!("waiting for data: {state}"),
       Ok(Event::DeviceChanged(name)) => println!("device: {name}"),
+      Ok(Event::Loudness { lkfs, .. }) => println!("loudness: {lkfs:.2} LKFS"),
       Ok(Event::Error(err)) => {
         errors += 1;
         // With no track loaded, no further event will arrive: waiting would block for nothing.

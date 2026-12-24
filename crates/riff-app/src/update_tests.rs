@@ -10,7 +10,7 @@ use crate::prefs::{BoolKey, SettingsMessage};
 use crate::resume::ResumePosition;
 use crate::screens::Screen;
 use crate::settings::NativeSettings;
-use crate::stream::ResolveError;
+use crate::stream::{Playable, ResolveError};
 use crate::ui::{
   ArtistHit, ListCommand, ListId, ListRef, Modal, PlayerMessage, ReplyTag, SearchFilter,
   SearchNext, SidePanel, SidebarTab, TrackCommand, UiMessage, VersionList,
@@ -120,6 +120,10 @@ fn source() -> Source {
   Source::File(PathBuf::from("a.mp3"))
 }
 
+fn playable() -> Playable {
+  source().into()
+}
+
 #[test]
 fn clicking_a_row_makes_the_list_the_queue_and_asks_for_the_stream() {
   let mut app = app();
@@ -149,18 +153,18 @@ fn the_resolved_stream_is_loaded_and_a_late_one_is_ignored() {
     token: old,
     start,
     crossfade: None,
-    result: Ok(source()),
+    result: Ok(playable()),
   };
   assert_eq!(player(&mut app, late), Vec::new());
   let now = PlayerMessage::Resolved {
     token: app.player.token,
     start,
     crossfade: None,
-    result: Ok(source()),
+    result: Ok(playable()),
   };
   assert!(matches!(
     player(&mut app, now).as_slice(),
-    [Effect::AudioLoadSource(_, _)]
+    [Effect::AudioLoadSource(_, _, _)]
   ));
 }
 
@@ -496,11 +500,11 @@ fn the_crossfade_starts_the_next_track_without_stopping_the_current_one() {
     token: app.player.token,
     start: Duration::ZERO,
     crossfade: Some(6),
-    result: Ok(source()),
+    result: Ok(playable()),
   };
   assert!(matches!(
     player(&mut app, message).as_slice(),
-    [Effect::AudioCrossfade(_, 6)]
+    [Effect::AudioCrossfade(_, 6, _)]
   ));
   loaded(&mut app);
   assert!(!app.player.crossfade_pending);
@@ -712,24 +716,109 @@ fn volume_and_mute_reach_the_engine_and_are_saved() {
   assert!(!app.data.muted, "moving the volume restores the sound");
 }
 
+fn resolved_with(app: &mut App, loudness: Option<f64>, crossfade: Option<u32>) -> Vec<Effect> {
+  let message = PlayerMessage::Resolved {
+    token: app.player.token,
+    start: Duration::ZERO,
+    crossfade,
+    result: Ok(Playable {
+      source: source(),
+      loudness,
+    }),
+  };
+  player(app, message)
+}
+
+/// Gain and measure asked of the engine for the loaded source.
+fn level_of(effects: &[Effect]) -> (f32, Option<String>) {
+  effects
+    .iter()
+    .find_map(|effect| match effect {
+      Effect::AudioLoadSource(_, _, level) | Effect::AudioCrossfade(_, _, level) => {
+        Some((level.gain_db, level.measure.as_deref().map(str::to_string)))
+      }
+      _ => None,
+    })
+    .expect("a source was loaded")
+}
+
+fn writes_loudness(effects: &[Effect]) -> bool {
+  effects
+    .iter()
+    .any(|effect| matches!(effect, Effect::WriteLoudness(..)))
+}
+
+fn measured(app: &mut App, key: &str, lkfs: f64) -> Vec<Effect> {
+  audio(
+    app,
+    AudioEvent::Loudness {
+      key: key.into(),
+      lkfs,
+    },
+  )
+}
+
 #[test]
-fn normalization_follows_the_level_only_when_on_and_playing() {
+fn a_track_never_met_plays_as_is_and_is_measured() {
   let mut app = app();
-  assert_eq!(player(&mut app, PlayerMessage::Level(-20.0)), Vec::new());
-  app.data.normalize = true;
-  assert_eq!(player(&mut app, PlayerMessage::Level(-20.0)), Vec::new());
   play_first(&mut app);
-  loaded(&mut app);
-  assert_eq!(
-    player(&mut app, PlayerMessage::Level(-20.0)),
-    vec![Effect::NormalizeGain(3.0)]
-  );
-  assert_eq!(player(&mut app, PlayerMessage::Level(-60.0)), Vec::new());
-  let effects = ui(&mut app, UiMessage::RowActivated(ListId::Favorites, 1));
+  let effects = resolved_with(&mut app, None, None);
+  assert_eq!(level_of(&effects), (0.0, Some("ytmusic:a".to_string())));
+  assert!(!writes_loudness(&effects));
+  // The measure is for the next time: nothing changes now.
+  let effects = measured(&mut app, "ytmusic:a", -10.0);
+  assert!(writes_loudness(&effects), "{effects:?}");
   assert!(
-    effects.contains(&Effect::NormalizeGain(0.0)),
-    "new track: measurement reset to zero"
+    !effects
+      .iter()
+      .any(|effect| matches!(effect, Effect::TrackGain(_)))
   );
+  play_first(&mut app);
+  assert_eq!(level_of(&resolved_with(&mut app, None, None)), (-4.0, None));
+}
+
+#[test]
+fn the_loudness_of_the_stream_sets_the_gain_and_is_kept() {
+  let mut app = app();
+  app.data.crossfade = 6;
+  play_first(&mut app);
+  let effects = resolved_with(&mut app, Some(-18.0), Some(6));
+  assert_eq!(level_of(&effects), (4.0, None));
+  assert!(writes_loudness(&effects));
+  assert_eq!(app.loudness.get("ytmusic:a"), Some(-18.0));
+  // A downloaded copy later resolves without a level.
+  play_first(&mut app);
+  assert_eq!(level_of(&resolved_with(&mut app, None, None)), (4.0, None));
+}
+
+#[test]
+fn a_chosen_version_has_its_own_loudness() {
+  let mut app = app();
+  app.data.favorites[0].set_chosen_video(Some("bbbbbbbbbbb"));
+  assert!(app.loudness.record("ytmusic:a", -18.0));
+  play_first(&mut app);
+  let effects = resolved_with(&mut app, None, None);
+  assert_eq!(
+    level_of(&effects),
+    (0.0, Some("youtube:bbbbbbbbbbb".to_string()))
+  );
+}
+
+#[test]
+fn normalization_off_plays_as_is_but_still_measures() {
+  let mut app = app();
+  app.data.normalize = false;
+  play_first(&mut app);
+  let effects = resolved_with(&mut app, None, None);
+  assert_eq!(level_of(&effects), (0.0, Some("ytmusic:a".to_string())));
+  play_first(&mut app);
+  let effects = resolved_with(&mut app, Some(-10.0), None);
+  assert_eq!(level_of(&effects), (0.0, None));
+  let on = app.update(Message::Settings(SettingsMessage::SetBool(
+    BoolKey::Normalize,
+    true,
+  )));
+  assert!(on.contains(&Effect::TrackGain(-4.0)), "{on:?}");
 }
 
 #[test]
@@ -3707,8 +3796,15 @@ fn dropped_files_are_gathered_then_scanned_together() {
 fn clearing_history_and_queue() {
   let mut app = app();
   play_first(&mut app);
-  ui(&mut app, UiMessage::ClearHistory);
+  app.loudness.record("ytmusic:a", -10.0);
+  let effects = ui(&mut app, UiMessage::ClearHistory);
   assert!(app.data.history.is_empty());
+  assert!(app.loudness.is_empty(), "its keys name the tracks heard");
+  assert!(
+    effects
+      .iter()
+      .any(|effect| matches!(effect, Effect::WriteLoudness(..)))
+  );
   ui(&mut app, UiMessage::ClearQueue);
   assert!(app.player.queue.is_empty());
   assert!(app.player.current.is_some());
