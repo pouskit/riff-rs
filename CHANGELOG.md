@@ -56,6 +56,7 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versioning: [S
 - **Google sign-in:** the YouTube Data API connection (Settings, Integrations, "Google and YouTube") and its library import are gone, along with the hosts `accounts.google.com`, `www.googleapis.com` and `oauth2.googleapis.com`. The `googleClientId` config key and `RIFF_GOOGLE_CLIENT_ID` are no longer read. At launch, Riff deletes the leftover `google-auth` keyring entry. Nothing is sent to Google for this: if you had connected it, remove Riff from your Google Account third-party access.
 
 ### Fixed
+- **Crossfade without a dip:** the two tracks now keep a constant level from one end of the fade to the other, even when the next one is slow to open, and both go through the equalizer, the effects and the limiter. Choosing a track during a long crossfade no longer leaves the old one sounding underneath.
 - Lyrics search no longer damages names: accented and Japanese letters stay, and "feat", "hd" or "4k" are only removed as whole words. Lyrics of a longer or shorter version no longer come with shifted times.
 - A network cut no longer leaves a track without lyrics until the next launch.
 - A track that cannot be found no longer plays, nor downloads, another song instead: search results of YouTube, SoundCloud and `yt-dlp` are checked against the title, the artist and the length. Not found: Riff says so and goes on to the next track, three in a row at most.

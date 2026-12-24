@@ -19,7 +19,6 @@ use crate::dsp::hq::HqSettings;
 const CHANNELS: usize = 2;
 const SCRATCH_FRAMES: usize = 1024;
 const MIN_TAIL_SECONDS: f32 = 0.5;
-const MIN_TAIL_GAIN: f32 = 0.01;
 const MAX_SEGMENTS: usize = 512;
 /// Time constant of a track gain change: settled within 20 ms.
 const GAIN_TIME_CONSTANT: f32 = 0.005;
@@ -185,6 +184,13 @@ pub struct Voice {
   gain: Option<f32>,
   /// Share of the way to the target covered by each frame.
   gain_step: f32,
+  fade_in: Option<FadeIn>,
+}
+
+/// Rise of a voice that takes over in a crossfade, counted on the samples it gives.
+struct FadeIn {
+  elapsed_frames: f32,
+  total_frames: f32,
 }
 
 /// Creates a voice: write side for decoding, read side for the callback.
@@ -198,6 +204,7 @@ pub fn voice_channel(frames: usize, output_rate: u32) -> (Producer<f32>, Voice, 
       shared: shared.clone(),
       gain: None,
       gain_step: 1.0 - (-1.0 / (output_rate as f32 * GAIN_TIME_CONSTANT)).exp(),
+      fade_in: None,
     },
     shared,
   )
@@ -245,12 +252,11 @@ impl MixerControls {
   }
 }
 
-/// Crossfade tail: a second player outside the graph in the original.
+/// Outgoing voice of a crossfade: added to the input of the chain.
 struct Tail {
   voice: Voice,
   elapsed_frames: f32,
   total_frames: f32,
-  start_gain: f32,
 }
 
 fn retire(trash: &mut Producer<Voice>, voice: Voice) {
@@ -277,6 +283,23 @@ fn apply_gain(voice: &mut Voice, left: &mut [f32], right: &mut [f32]) {
   voice.gain = Some(gain);
 }
 
+/// Sine rise, the tail falls as the cosine of the same progress: constant power.
+fn apply_fade_in(voice: &mut Voice, left: &mut [f32], right: &mut [f32]) {
+  let Some(fade) = &mut voice.fade_in else {
+    return;
+  };
+  for (l, r) in left.iter_mut().zip(right) {
+    let progress = (fade.elapsed_frames / fade.total_frames).min(1.0);
+    let gain = (progress * FRAC_PI_2).sin();
+    *l *= gain;
+    *r *= gain;
+    fade.elapsed_frames += 1.0;
+  }
+  if fade.elapsed_frames >= fade.total_frames {
+    voice.fade_in = None;
+  }
+}
+
 /// Reads up to `left.len()` stereo samples and pads with silence.
 fn pull_voice(voice: &mut Voice, left: &mut [f32], right: &mut [f32]) -> usize {
   let frames = left.len();
@@ -295,6 +318,7 @@ fn pull_voice(voice: &mut Voice, left: &mut [f32], right: &mut [f32]) -> usize {
     chunk.commit_all();
     read = count;
     apply_gain(voice, &mut left[..count], &mut right[..count]);
+    apply_fade_in(voice, &mut left[..count], &mut right[..count]);
     voice
       .shared
       .consumed
@@ -318,7 +342,7 @@ fn discard_all(voice: &mut Voice) {
   }
 }
 
-/// Mix: current voice through the chain, crossfade tail alongside.
+/// Mix: current voice and crossfade tail, both through the chain.
 pub struct Mixer {
   chain: Chain,
   commands: Consumer<MixerCommand>,
@@ -328,10 +352,7 @@ pub struct Mixer {
   current: Option<Voice>,
   tail: Option<Tail>,
   paused: bool,
-  master_volume: f32,
   applied_volume: (u32, bool),
-  /// Fade-in to start from the first samples of the next track.
-  pending_fade_in: Option<f32>,
   tail_left: Box<[f32; SCRATCH_FRAMES]>,
   tail_right: Box<[f32; SCRATCH_FRAMES]>,
 }
@@ -353,9 +374,7 @@ impl Mixer {
       current: None,
       tail: None,
       paused: false,
-      master_volume: 1.0,
       applied_volume: (f32::NAN.to_bits(), false),
-      pending_fade_in: None,
       tail_left: Box::new([0.0; SCRATCH_FRAMES]),
       tail_right: Box::new([0.0; SCRATCH_FRAMES]),
     }
@@ -365,20 +384,19 @@ impl Mixer {
     while let Ok(command) = self.commands.pop() {
       match command {
         MixerCommand::SetVoice(voice) => {
+          self.drop_tail();
           if let Some(old) = self.current.replace(voice) {
             retire(&mut self.trash, old);
           }
         }
         MixerCommand::ClearVoice => {
+          self.drop_tail();
           if let Some(old) = self.current.take() {
             retire(&mut self.trash, old);
           }
         }
         MixerCommand::Crossfade { next, seconds } => self.start_crossfade(next, seconds),
-        MixerCommand::Settings(settings) => {
-          self.master_volume = settings.volume;
-          self.chain.set_settings(&settings);
-        }
+        MixerCommand::Settings(settings) => self.chain.set_settings(&settings),
         MixerCommand::Hq { enabled, settings } => self.chain.set_hq(enabled, &settings),
         MixerCommand::FadeOut(seconds) => self.chain.fade_out(seconds),
         MixerCommand::FadeIn(seconds) => self.chain.fade_in(seconds),
@@ -396,31 +414,27 @@ impl Mixer {
     }
   }
 
-  fn start_crossfade(&mut self, next: Voice, seconds: f32) {
-    if let Some(old_tail) = self.tail.take() {
-      retire(&mut self.trash, old_tail.voice);
+  fn drop_tail(&mut self) {
+    if let Some(tail) = self.tail.take() {
+      retire(&mut self.trash, tail.voice);
     }
-    let (volume, muted) = self.controls.volume();
-    let raw = if muted { 0.0 } else { volume.clamp(0.0, 1.0) };
-    let master = if self.master_volume == 0.0 {
-      1.0
-    } else {
-      self.master_volume
-    };
-    let start_gain = (raw * raw * master).clamp(0.0, 1.0);
+  }
+
+  fn start_crossfade(&mut self, mut next: Voice, seconds: f32) {
+    self.drop_tail();
+    // `max` also turns a NaN into the minimum.
+    let total_frames = seconds.max(MIN_TAIL_SECONDS) * self.sample_rate;
+    next.fade_in = Some(FadeIn {
+      elapsed_frames: 0.0,
+      total_frames,
+    });
     if let Some(old) = self.current.replace(next) {
-      if start_gain > MIN_TAIL_GAIN {
-        self.tail = Some(Tail {
-          voice: old,
-          elapsed_frames: 0.0,
-          total_frames: seconds.max(MIN_TAIL_SECONDS) * self.sample_rate,
-          start_gain,
-        });
-      } else {
-        retire(&mut self.trash, old);
-      }
+      self.tail = Some(Tail {
+        voice: old,
+        elapsed_frames: 0.0,
+        total_frames,
+      });
     }
-    self.pending_fade_in = Some(seconds);
   }
 
   fn apply_controls(&mut self) {
@@ -435,18 +449,25 @@ impl Mixer {
   pub fn render(&mut self, left: &mut [f32], right: &mut [f32]) {
     self.apply_commands();
     self.apply_controls();
-    let playing = self.pull_current(left, right);
-    self.chain.set_ambience_gate(playing);
+    let read = self.pull_current(left, right);
+    // The tail falls as the incoming voice rises: it waits for the samples of a slow opening, not for a voice that
+    // has nothing left to give.
+    let drained = self
+      .current
+      .as_ref()
+      .is_some_and(|voice| voice.shared.is_drained());
+    let advance = if drained { left.len() } else { read };
+    let tail = self.mix_tail(left, right, advance);
+    self.chain.set_ambience_gate(read > 0 || tail);
     self.chain.process(left, right);
-    self.mix_tail(left, right);
   }
 
-  /// True if the current voice gave samples.
-  fn pull_current(&mut self, left: &mut [f32], right: &mut [f32]) -> bool {
+  /// Number of frames given by the current voice.
+  fn pull_current(&mut self, left: &mut [f32], right: &mut [f32]) -> usize {
     let Some(voice) = &mut self.current else {
       left.fill(0.0);
       right.fill(0.0);
-      return false;
+      return 0;
     };
     let shared = &voice.shared;
     let request = shared.seek_request.load(Ordering::Acquire);
@@ -458,19 +479,14 @@ impl Mixer {
       }
       left.fill(0.0);
       right.fill(0.0);
-      return false;
+      return 0;
     }
     if self.paused {
       left.fill(0.0);
       right.fill(0.0);
-      return false;
+      return 0;
     }
     let read = pull_voice(voice, left, right);
-    if read > 0
-      && let Some(seconds) = self.pending_fade_in.take()
-    {
-      self.chain.fade_in(seconds);
-    }
     let shared = &voice.shared;
     let finished = shared.finished.load(Ordering::Acquire);
     if read < left.len() {
@@ -486,17 +502,18 @@ impl Mixer {
         shared.drained.store(true, Ordering::Release);
       }
     }
-    read > 0
+    read
   }
 
-  fn mix_tail(&mut self, left: &mut [f32], right: &mut [f32]) {
+  /// Adds the tail to `left` and `right`, its fall following the first `advance` frames. True if it gave samples.
+  fn mix_tail(&mut self, left: &mut [f32], right: &mut [f32], advance: usize) -> bool {
     let Some(tail) = &mut self.tail else {
-      return;
+      return false;
     };
     if self.paused {
-      return;
+      return false;
     }
-    let mut done = false;
+    let (mut read, mut frame, mut done) = (0, 0, false);
     for (out_left, out_right) in left
       .chunks_mut(SCRATCH_FRAMES)
       .zip(right.chunks_mut(SCRATCH_FRAMES))
@@ -506,23 +523,27 @@ impl Mixer {
         &mut self.tail_left[..frames],
         &mut self.tail_right[..frames],
       );
-      pull_voice(&mut tail.voice, tail_left, tail_right);
+      read += pull_voice(&mut tail.voice, tail_left, tail_right);
       let samples = tail_left.iter().zip(tail_right.iter());
       for ((l, r), (tl, tr)) in out_left.iter_mut().zip(out_right.iter_mut()).zip(samples) {
         let progress = (tail.elapsed_frames / tail.total_frames).min(1.0);
-        let gain = tail.start_gain * (progress * FRAC_PI_2).cos();
+        let gain = (progress * FRAC_PI_2).cos();
         *l += tl * gain;
         *r += tr * gain;
-        tail.elapsed_frames += 1.0;
+        if frame < advance {
+          tail.elapsed_frames += 1.0;
+        }
+        frame += 1;
       }
       if tail.elapsed_frames >= tail.total_frames {
         done = true;
         break;
       }
     }
-    if done && let Some(finished) = self.tail.take() {
-      retire(&mut self.trash, finished.voice);
+    if done {
+      self.drop_tail();
     }
+    read > 0
   }
 }
 
@@ -542,10 +563,14 @@ mod tests {
   }
 
   fn fixture() -> Fixture {
+    fixture_with(false)
+  }
+
+  fn fixture_with(output_stage: bool) -> Fixture {
     let chain = Chain::new(ChainConfig {
       sample_rate: f64::from(RATE),
       hq_oversample: Oversample::X2,
-      output_stage: false,
+      output_stage,
     });
     let (commands, command_rx) = rtrb::RingBuffer::new(32);
     let (trash_tx, trash) = rtrb::RingBuffer::new(8);
@@ -575,6 +600,44 @@ mod tests {
     let (mut left, mut right) = (vec![9.0; frames], vec![9.0; frames]);
     fixture.mixer.render(&mut left, &mut right);
     (left, right)
+  }
+
+  fn push_sine(producer: &mut Producer<f32>, freq: f32, amplitude: f32, frames: usize) {
+    for i in 0..frames {
+      let t = i as f32 / RATE as f32;
+      let value = amplitude * (std::f32::consts::TAU * freq * t).sin();
+      for _ in 0..CHANNELS {
+        assert!(producer.push(value).is_ok());
+      }
+    }
+  }
+
+  fn sine_voice(
+    freq: f32,
+    amplitude: f32,
+    seconds: usize,
+  ) -> (Voice, Arc<VoiceShared>, Producer<f32>) {
+    let frames = RATE as usize * seconds;
+    let (mut producer, voice, shared) = voice_channel(frames, RATE);
+    push_sine(&mut producer, freq, amplitude, frames);
+    (voice, shared, producer)
+  }
+
+  /// Left channel of `frames`, rendered in blocks the size of a callback's.
+  fn render_blocks(fixture: &mut Fixture, frames: usize) -> Vec<f32> {
+    let mut out = Vec::with_capacity(frames);
+    while out.len() < frames {
+      out.extend(render(fixture, 480.min(frames - out.len())).0);
+    }
+    out
+  }
+
+  fn peak(samples: &[f32]) -> f32 {
+    samples.iter().fold(0.0f32, |max, v| max.max(v.abs()))
+  }
+
+  fn rms(samples: &[f32]) -> f32 {
+    (samples.iter().map(|v| v * v).sum::<f32>() / samples.len() as f32).sqrt()
   }
 
   #[test]
@@ -691,9 +754,8 @@ mod tests {
   }
 
   #[test]
-  fn crossfade_tail_decays_as_a_cosine_outside_the_chain() {
+  fn the_tail_falls_as_a_cosine_while_the_next_title_plays() {
     let mut f = fixture();
-    // The current track plays at 0.5; the chain cuts everything (mute excluded): reverb useless.
     let (current, _a, _pa) = filled_voice(0.5, 48_000);
     let (next, _b, _pb) = filled_voice(0.0, 48_000);
     send(&mut f, MixerCommand::SetVoice(current));
@@ -716,6 +778,38 @@ mod tests {
   }
 
   #[test]
+  fn the_tail_stays_full_until_the_next_title_gives_samples() {
+    let mut f = fixture();
+    let (current, _a, _pa) = filled_voice(0.5, 96_000);
+    let (mut producer, next, _shared) = voice_channel(48_000, RATE);
+    send(&mut f, MixerCommand::SetVoice(current));
+    render(&mut f, 128);
+    send(&mut f, MixerCommand::Crossfade { next, seconds: 0.5 });
+    let (left, _) = render(&mut f, 48_000);
+    assert!((left[47_999] - 0.5).abs() < 1e-6, "{}", left[47_999]);
+    for _ in 0..24_000 * CHANNELS {
+      assert!(producer.push(0.0).is_ok());
+    }
+    let (left, _) = render(&mut f, 12_000);
+    let want = 0.5 * (0.5 * FRAC_PI_2).cos();
+    assert!((left[11_999] - want).abs() < 2e-3, "{}", left[11_999]);
+  }
+
+  #[test]
+  fn the_tail_ends_when_the_next_title_is_shorter_than_the_crossfade() {
+    let mut f = fixture();
+    let (current, _a, _pa) = filled_voice(0.5, 96_000);
+    let (next, shared, _pb) = filled_voice(0.0, 4_800);
+    shared.mark_finished();
+    send(&mut f, MixerCommand::SetVoice(current));
+    render(&mut f, 128);
+    send(&mut f, MixerCommand::Crossfade { next, seconds: 0.5 });
+    let out = render_blocks(&mut f, 48_000);
+    assert_eq!(peak(&out[30_000..]), 0.0);
+    assert!(f.trash.pop().is_ok(), "tail returned to the control");
+  }
+
+  #[test]
   fn next_title_fades_in_from_its_first_samples() {
     let mut f = fixture();
     let (current, _a, _pa) = filled_voice(0.0, 48_000);
@@ -732,9 +826,9 @@ mod tests {
     let (left, _) = render(&mut f, frames);
     assert!(left[0] < 0.01, "start at {}", left[0]);
     let middle = left[(0.25 * RATE as f32) as usize];
-    let want = 0.001f32.sqrt();
+    let want = (0.5 * FRAC_PI_2).sin();
     assert!(
-      (middle / want - 1.0).abs() < 0.05,
+      (middle - want).abs() < 1e-3,
       "middle {middle} instead of {want}"
     );
     assert!(
@@ -744,7 +838,6 @@ mod tests {
     );
   }
 
-  /// `app.js`, line 8683: `audioEngine.fadeIn(X)`, over the whole crossfade duration.
   #[test]
   fn next_title_fades_in_over_the_whole_crossfade() {
     let mut f = fixture();
@@ -759,9 +852,9 @@ mod tests {
     }
     let (left, _) = render(&mut f, frames);
     let middle = left[frames / 2];
-    let want = 0.001f32.sqrt();
+    let want = (0.5 * FRAC_PI_2).sin();
     assert!(
-      (middle / want - 1.0).abs() < 0.05,
+      (middle - want).abs() < 1e-3,
       "middle {middle} instead of {want}"
     );
     assert!(
@@ -769,6 +862,117 @@ mod tests {
       "end {}",
       left[frames - 1]
     );
+  }
+
+  /// Level of each 20 ms window of a 2 s crossfade between two tones of equal level, in dB from one tone alone.
+  fn crossfade_levels(open_delay: usize) -> Vec<f32> {
+    let mut f = fixture();
+    let (old, _a, _pa) = sine_voice(500.0, 0.2, 4);
+    let (mut producer, new, _shared) = voice_channel(RATE as usize * 3, RATE);
+    send(&mut f, MixerCommand::SetVoice(old));
+    render(&mut f, 480);
+    send(
+      &mut f,
+      MixerCommand::Crossfade {
+        next: new,
+        seconds: 2.0,
+      },
+    );
+    let mut out = render_blocks(&mut f, open_delay);
+    push_sine(&mut producer, 850.0, 0.2, RATE as usize * 3);
+    out.extend(render_blocks(&mut f, RATE as usize * 5 / 2));
+    let alone = 0.2 / 2f32.sqrt();
+    out
+      .chunks_exact(960)
+      .map(|window| 20.0 * (rms(window) / alone).log10())
+      .collect()
+  }
+
+  #[test]
+  fn a_crossfade_has_no_dip() {
+    for delay in [0, 14_400] {
+      for (window, db) in crossfade_levels(delay).into_iter().enumerate() {
+        assert!(db.abs() < 1.0, "delay {delay}, window {window}: {db} dB");
+      }
+    }
+  }
+
+  #[test]
+  fn two_loud_titles_stay_under_the_limiter() {
+    let loud = |freq: f32| {
+      let (voice, shared, producer) = sine_voice(freq, 0.5, 4);
+      shared.set_gain_db(6.0);
+      (voice, shared, producer)
+    };
+    let heard = |crossfade: bool| {
+      let mut f = fixture_with(true);
+      let (old, _a, _pa) = loud(500.0);
+      let (new, _b, _pb) = loud(850.0);
+      send(&mut f, MixerCommand::SetVoice(old));
+      render_blocks(&mut f, 24_000);
+      if crossfade {
+        send(
+          &mut f,
+          MixerCommand::Crossfade {
+            next: new,
+            seconds: 2.0,
+          },
+        );
+      }
+      peak(&render_blocks(&mut f, 96_000))
+    };
+    let (alone, both) = (heard(false), heard(true));
+    // The beat of two tones is faster than the attack: within 1 dB, and never past full scale.
+    assert!(both < alone * 1.12 && both <= 1.0, "{both} for {alone} alone");
+  }
+
+  #[test]
+  fn the_equalizer_applies_to_the_tail() {
+    let heard = |gain: f32| {
+      let mut f = fixture();
+      let mut settings = AudioSettings::default();
+      settings.eq.bands = [gain; 10];
+      send(&mut f, MixerCommand::Settings(settings));
+      let (old, _a, _pa) = sine_voice(500.0, 0.2, 2);
+      let (new, _b, _pb) = sine_voice(500.0, 0.0, 0);
+      send(&mut f, MixerCommand::SetVoice(old));
+      render_blocks(&mut f, 24_000);
+      send(
+        &mut f,
+        MixerCommand::Crossfade {
+          next: new,
+          seconds: 1.0,
+        },
+      );
+      rms(&render_blocks(&mut f, 24_000))
+    };
+    let (flat, cut) = (heard(0.0), heard(-12.0));
+    assert!(cut < flat * 0.5, "{cut} for {flat} without equalizer");
+  }
+
+  #[test]
+  fn replacing_or_clearing_the_voice_removes_the_tail() {
+    for clear in [false, true] {
+      let mut f = fixture();
+      let (current, _a, _pa) = filled_voice(0.5, 48_000);
+      let (next, _b, _pb) = filled_voice(0.25, 48_000);
+      let (third, _c, _pc) = filled_voice(0.0, 48_000);
+      send(&mut f, MixerCommand::SetVoice(current));
+      render(&mut f, 128);
+      send(&mut f, MixerCommand::Crossfade { next, seconds: 2.0 });
+      render(&mut f, 128);
+      send(
+        &mut f,
+        if clear {
+          MixerCommand::ClearVoice
+        } else {
+          MixerCommand::SetVoice(third)
+        },
+      );
+      let (left, _) = render(&mut f, 128);
+      assert_eq!(peak(&left), 0.0, "clear {clear}");
+      assert!(f.trash.pop().is_ok() && f.trash.pop().is_ok());
+    }
   }
 
   #[test]
@@ -784,7 +988,7 @@ mod tests {
   }
 
   #[test]
-  fn tail_starts_at_user_volume_squared_times_master() {
+  fn the_tail_follows_the_user_volume_squared_times_master() {
     let mut f = fixture();
     f.controls.set_volume(0.5, false);
     send(
@@ -804,17 +1008,16 @@ mod tests {
   }
 
   #[test]
-  fn silent_volume_skips_the_tail() {
+  fn a_silent_volume_stays_silent_through_a_crossfade() {
     let mut f = fixture();
     f.controls.set_volume(0.0, false);
-    let (current, _a, _pa) = filled_voice(1.0, 4800);
-    let (next, _b, _pb) = filled_voice(0.0, 4800);
+    let (current, _a, _pa) = filled_voice(1.0, 48_000);
+    let (next, _b, _pb) = filled_voice(1.0, 48_000);
     send(&mut f, MixerCommand::SetVoice(current));
-    render(&mut f, 64);
-    send(&mut f, MixerCommand::Crossfade { next, seconds: 1.0 });
-    let (left, _) = render(&mut f, 64);
-    assert!(left.iter().all(|v| *v == 0.0));
-    assert!(f.trash.pop().is_ok(), "unused voice returned immediately");
+    render(&mut f, 256);
+    send(&mut f, MixerCommand::Crossfade { next, seconds: 0.5 });
+    assert_eq!(peak(&render_blocks(&mut f, 30_000)), 0.0);
+    assert!(f.trash.pop().is_ok(), "tail returned to the control");
   }
 
   #[test]
