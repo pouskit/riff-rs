@@ -3275,3 +3275,281 @@ fn album_link() {
     }
   }
 }
+
+/// Lines made up for the share card scenario: the second one is being sung.
+const CARD_LRC: &str = "[00:10.00]First made-up line of the bench\n\
+  [01:40.00]A second one, a little longer than the first\n\
+  [01:50.00]The third line stays short\n\
+  [02:00.00]Then a fourth line closes this little invented verse\n\
+  [02:10.00]A fifth one waits for its turn";
+
+/// A painted cover: an evening sky, a low sun and two hills.
+fn painted_cover(side: u32) -> riff_app::images::Decoded {
+  let mix = |a: [u8; 3], b: [u8; 3], t: f32| {
+    let t = t.clamp(0.0, 1.0);
+    [0, 1, 2].map(|i| (f32::from(a[i]) + (f32::from(b[i]) - f32::from(a[i])) * t) as u8)
+  };
+  let image = image::RgbaImage::from_fn(side, side, |x, y| {
+    let (u, v) = (x as f32 / side as f32, y as f32 / side as f32);
+    let mut color = mix([46, 24, 92], [236, 104, 72], v * 1.4);
+    if (u - 0.62).hypot(v - 0.52) < 0.17 {
+      color = mix([255, 224, 150], [255, 140, 90], (v - 0.35) * 2.5);
+    }
+    if v > 0.66 + 0.09 * (u * 5.0).sin() {
+      color = [92, 30, 74];
+    }
+    if v > 0.80 + 0.07 * (u * 8.0 + 2.0).cos() {
+      color = [34, 14, 46];
+    }
+    image::Rgba([color[0], color[1], color[2], 255])
+  });
+  riff_app::images::Decoded {
+    width: side,
+    height: side,
+    rgba: image.into_raw(),
+  }
+}
+
+fn card_of(d: &Driver) -> riff_app::share_card::CardData {
+  match &d.app.ui.modal {
+    Some(riff_app::ui::Modal::ShareCard(window)) => window.card.clone(),
+    other => panic!("no share window: {other:?}"),
+  }
+}
+
+/// Writes the image the open window would copy, as `final-<name>.png`, and says how long it took.
+fn final_image(d: &Driver, name: &str) {
+  let started = std::time::Instant::now();
+  let image = riff_app::share_card::render(card_of(d)).expect("card");
+  let took = started.elapsed().as_millis();
+  let path = d.dir().join(format!("final-{name}.png"));
+  image.save(&path).expect("writing the card");
+  println!("{} ({took} ms)", path.display());
+  assert_eq!(image.dimensions(), (1600, 900));
+}
+
+/// The buttons of the window are on screen, whole, inside the window.
+fn assert_buttons_in_sight(d: &mut Driver, size: Size, labels: [&str; 3]) {
+  let texts = d.visible_texts();
+  for label in labels {
+    let found = texts.iter().rev().find(|(text, _)| text == label);
+    let Some((_, bounds)) = found else {
+      panic!("{label} is not on screen at {size:?}");
+    };
+    assert!(
+      bounds.x >= 0.0
+        && bounds.y >= 0.0
+        && bounds.x + bounds.width <= size.width
+        && bounds.y + bounds.height <= size.height,
+      "{label} at {bounds:?} leaves {size:?}"
+    );
+  }
+}
+
+/// The narrowest column with every button of the lyrics header: none may be squeezed out.
+fn assert_header_fits(d: &mut Driver) {
+  let width = d.app.settings.visual.right_panel_width;
+  d.app.settings.visual.right_panel_width = 240.0;
+  d.app.settings.visual.tr_enabled = true;
+  d.app.lyrics.translation_enabled = true;
+  d.hover(Point::new(SIZE.width - 120.0, 90.0));
+  d.advance(SETTLE);
+  d.snap_crop(
+    "panel-header-narrow",
+    Rectangle::new(Point::new(1400.0, 0.0), Size::new(520.0, 260.0)),
+  );
+  for name in [
+    "lyrics-edit",
+    "lyrics-sync",
+    "lyrics-translate",
+    "lyrics-fullscreen",
+    "lyrics-share",
+    "side-close",
+  ] {
+    let (whole, visible) = d.whole_and_visible(name);
+    let visible = visible.unwrap_or_default();
+    assert!(
+      whole.width >= 29.0 && (whole.width - visible.width).abs() < 0.5,
+      "{name}: {whole:?}, visible {visible:?}"
+    );
+  }
+  d.app.settings.visual.right_panel_width = width;
+  d.app.settings.visual.tr_enabled = false;
+  d.app.lyrics.translation_enabled = false;
+  d.hover(Point::new(SIZE.width - 120.0, 90.0));
+  d.advance(SETTLE);
+}
+
+#[test]
+#[ignore]
+fn share_card() {
+  use riff_app::images::{ImageKey, SIZE_HERO};
+  use riff_app::share_card::window::{CardImage, Output, ShareMessage};
+  let mut app = listened_app();
+  let token = app.player.token;
+  let playing = app.player.current.as_mut().expect("a playing track");
+  playing.title = Some("Paper lanterns at dawn".to_string());
+  playing.artist = Some("The Invented Band".to_string());
+  let playing = playing.clone();
+  app.player.queue[0] = playing.clone();
+  app.update(Message::Ui(UiMessage::Reply(
+    ReplyTag::Lyrics { token },
+    Ok(serde_json::json!({ "success": true, "lyrics": CARD_LRC, "source": "LRCLIB" })),
+  )));
+  let cover = playing.thumbnail.clone().expect("a cover address");
+  let key = ImageKey::new(&cover, SIZE_HERO);
+  let small = Size::new(1280.0, 720.0);
+  let scaled = Size::new(853.0, 480.0);
+  let mut d = Driver::new("share_card", app);
+
+  d.click_id("bar-lyrics");
+  d.advance(SETTLE);
+  d.hover(Point::new(SIZE.width - 120.0, 90.0));
+  d.advance(SETTLE);
+  d.snap_crop(
+    "panel-header",
+    Rectangle::new(Point::new(1400.0, 0.0), Size::new(520.0, 260.0)),
+  );
+  assert_header_fits(&mut d);
+  // The bench redraws its own covers at each capture: the painted one goes in just before the window opens.
+  d.app.images.insert(key.clone(), painted_cover(560));
+  d.click_id("lyrics-share");
+  d.advance(SETTLE);
+  d.hover(NEUTRAL);
+  d.snap_crop("window-1080", Rectangle::with_size(SIZE));
+  assert_buttons_in_sight(&mut d, SIZE, ["Close", "Save image", "Copy image"]);
+  final_image(&d, "two-lines");
+
+  d.click_id("share-line-4");
+  d.click_id("share-line-1");
+  d.hover(NEUTRAL);
+  d.snap_crop("four-lines-1080", Rectangle::with_size(SIZE));
+  let kept = match card_of(&d).kind {
+    riff_app::share_card::Kind::Track { lines, .. } => lines.len(),
+    riff_app::share_card::Kind::Recap { .. } => 0,
+  };
+  assert_eq!(kept, 4);
+  final_image(&d, "four-lines");
+
+  d.click_id("share-line-0");
+  d.hover(NEUTRAL);
+  d.snap("one-line");
+  final_image(&d, "one-line");
+
+  d.click_id("share-no-lyrics");
+  d.hover(NEUTRAL);
+  d.snap("no-lyrics");
+  final_image(&d, "no-lyrics");
+  d.click_id("share-no-lyrics");
+  d.click_id("share-line-1");
+  d.click_id("share-line-2");
+
+  d.resize(small);
+  d.snap_crop("window-720", Rectangle::with_size(small));
+  assert_buttons_in_sight(&mut d, small, ["Close", "Save image", "Copy image"]);
+  d.resize(scaled);
+  d.snap_crop("window-720-150", Rectangle::with_size(scaled));
+  assert_buttons_in_sight(&mut d, scaled, ["Close", "Save image", "Copy image"]);
+  d.resize(SIZE);
+
+  d.take_effects();
+  d.click_text("Copy image");
+  let drawing = d
+    .take_effects()
+    .into_iter()
+    .find_map(|effect| match effect {
+      Effect::RenderCard(token, Output::Copy, data) => Some((token, data)),
+      _ => None,
+    });
+  let (token, data) = drawing.expect("a drawing is asked");
+  d.snap("copying");
+  let image = CardImage(Arc::new(riff_app::share_card::render(*data).expect("card")));
+  d.send(Message::Share(ShareMessage::Rendered(
+    token,
+    Output::Copy,
+    Ok(image),
+  )));
+  assert!(
+    d.take_effects()
+      .iter()
+      .any(|effect| matches!(effect, Effect::CopyCard(_)))
+  );
+  d.send(Message::Share(ShareMessage::Copied(Ok(()))));
+  d.click_text("Close");
+  assert_eq!(d.app.ui.modal, None);
+
+  // Without a cover, by the track menu of a track that is not playing.
+  let mut other = playing.clone();
+  other.id = Some("bare".to_string());
+  other.title = Some("A title with no picture to go with it".to_string());
+  other.thumbnail = None;
+  other.cover = None;
+  d.send(Message::Ui(UiMessage::Track(
+    Box::new(other),
+    TrackCommand::ShareImage,
+  )));
+  d.advance(SETTLE);
+  d.hover(NEUTRAL);
+  d.snap("no-cover");
+  final_image(&d, "no-cover");
+  d.escape();
+  assert_eq!(d.app.ui.modal, None);
+
+  // Scripts without capitals or spaces.
+  d.app.images.insert(key.clone(), painted_cover(560));
+  let token = d.app.lyrics.token;
+  d.send(Message::Ui(UiMessage::Reply(
+    ReplyTag::Lyrics { token },
+    Ok(serde_json::json!({
+      "success": true,
+      "lyrics": "مرحبا، الجو جميل اليوم ونحن نمشي في الحديقة\nこんにちは、今日はとてもいい天気ですね。公園まで散歩しましょう",
+    })),
+  )));
+  d.send(Message::Share(ShareMessage::Open));
+  final_image(&d, "other-scripts");
+  d.escape();
+
+  d.send(Message::Navigate(Screen::History));
+  d.click_text("Your listening");
+  d.hover(NEUTRAL);
+  d.snap("listening");
+  d.app.images.insert(key.clone(), painted_cover(560));
+  d.click_text("Create an image");
+  d.advance(SETTLE);
+  d.hover(NEUTRAL);
+  d.snap_crop("recap-window-1080", Rectangle::with_size(SIZE));
+  final_image(&d, "recap");
+  d.escape();
+  d.click_text("Last month");
+  d.click_text("Create an image");
+  final_image(&d, "recap-empty");
+  d.escape();
+
+  d.app.i18n = I18n::load("fr", Path::new("absent")).into();
+  d.click_text("Depuis le début");
+  d.app.images.insert(key.clone(), painted_cover(560));
+  d.click_text("Créer une image");
+  d.advance(SETTLE);
+  d.hover(NEUTRAL);
+  d.snap("recap-window-fr");
+  final_image(&d, "recap-fr");
+  d.escape();
+  for size in [small, scaled] {
+    d.resize(size);
+    d.snap_crop("listening-header-fr", Rectangle::with_size(size));
+    assert_buttons_in_sight(&mut d, size, ["Vos écoutes", "Créer une image", "Effacer"]);
+  }
+  d.resize(SIZE);
+  d.app.images.insert(key, painted_cover(560));
+  d.send(Message::Share(ShareMessage::Open));
+  d.advance(SETTLE);
+  d.hover(NEUTRAL);
+  d.snap("window-fr");
+  d.resize(scaled);
+  d.snap_crop("window-fr-150", Rectangle::with_size(scaled));
+  assert_buttons_in_sight(
+    &mut d,
+    scaled,
+    ["Fermer", "Enregistrer l'image", "Copier l'image"],
+  );
+}

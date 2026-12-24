@@ -1,18 +1,28 @@
-//! The card to share: one view for the preview in the window and for the final image (`crate::share_card`).
+//! The card to share: one view for the preview in the window and for the final image (`crate::share_card`), and the
+//! "Create an image" window around the preview.
 
+use crate::app::{App, DEFAULT_WINDOW, Message};
+use crate::screens::right_panel::ellipsize;
+use crate::share_card::window::{ShareMessage, ShareWindow};
 use crate::share_card::{
   ARTISTS_WIDTH, COLUMN, COLUMNS_GAP, COVER, CardData, Colors, FIGURES_GAP, Fitted, GUTTER, HEIGHT,
   Kind, LEADING, LINE_GAP, Line, MARGIN, RANK_WIDTH, RECAP_COVER, RECAP_GAP, RECAP_MARGIN,
   TRACKS_WIDTH, WIDTH,
 };
 use crate::theme::{fonts, icons, tokens};
+use crate::ui::UiMessage;
+use crate::ui_ids::{named, named_key};
+use crate::widgets::button::{filled, text_button, text_style, tonal, tonal_style};
+use crate::widgets::focus::focusable;
 use iced::alignment::{Horizontal, Vertical};
 use iced::widget::image::Handle;
 use iced::widget::text::{LineHeight, Shaping, Wrapping};
-use iced::widget::{Column, Text, column, container, image, row, space, stack, text};
+use iced::widget::{
+  Column, Text, button, checkbox, column, container, image, row, scrollable, space, stack, text,
+};
 use iced::{
   Background, Border, Color, ContentFit, Element, Fill, Font, Gradient, Padding, Radians, Shadow,
-  Vector, border, gradient,
+  Size, Vector, border, gradient,
 };
 
 /// Forces the base direction of a row that starts with a left-to-right word inside a right-to-left line.
@@ -39,7 +49,9 @@ fn rows<'a, M: 'a>(
 ) -> Element<'a, M> {
   Column::with_children(content.iter().map(|row| {
     if rtl {
-      label(format!("{RIGHT_TO_LEFT_MARK}{row}"), size, font, color)
+      // Placed by a container: iced misplaces a single right-aligned row of a right-to-left script.
+      let row = format!("{RIGHT_TO_LEFT_MARK}{row}");
+      container(label(row, size, font, color))
         .width(Fill)
         .align_x(Horizontal::Right)
         .into()
@@ -116,7 +128,7 @@ fn footer<'a, M: 'a>(left: Option<String>, colors: Colors, unit: f32) -> Element
   .align_y(Vertical::Bottom)
   .padding(Padding {
     top: 0.0,
-    right: 28.0 * unit,
+    right: MARGIN * unit,
     bottom: 18.0 * unit,
     left: MARGIN * unit,
   })
@@ -261,18 +273,22 @@ fn recap<'a, M: 'a>(data: &CardData, unit: f32) -> Element<'a, M> {
     });
   let title = |name: &str| label(name.to_string(), 14.0 * unit, fonts::BOLD, colors.accent);
   let lists: Element<'a, M> = if tracks.is_empty() && artists.is_empty() {
-    label(
+    let message = label(
       labels.empty.clone(),
-      17.0 * unit,
+      18.0 * unit,
       fonts::MEDIUM,
       colors.soft,
     )
     .wrapping(Wrapping::Word)
-    .width(Fill)
-    .into()
+    .align_x(Horizontal::Center);
+    container(message)
+      .center(Fill)
+      .padding(Padding::ZERO.bottom(48.0 * unit))
+      .into()
   } else {
-    let spacing = 5.0 * unit;
-    let mut heard = column![title(&labels.tracks)].spacing(spacing);
+    let spacing = 7.0 * unit;
+    let header = |name: &str| column![title(name), space().height(2.0 * unit)];
+    let mut heard = column![header(&labels.tracks)].spacing(spacing);
     for (rank, (name, artist)) in tracks.iter().enumerate() {
       let number = label(
         (rank + 1).to_string(),
@@ -283,7 +299,7 @@ fn recap<'a, M: 'a>(data: &CardData, unit: f32) -> Element<'a, M> {
       .width(RANK_WIDTH * unit);
       heard = heard.push(row![number, entry(name, artist, colors, unit)]);
     }
-    let mut names = column![title(&labels.artists)].spacing(spacing);
+    let mut names = column![header(&labels.artists)].spacing(spacing);
     for (name, plays) in artists {
       names = names.push(entry(name, plays, colors, unit));
     }
@@ -335,4 +351,132 @@ pub fn card<'a, M: 'a>(data: &CardData, unit: f32) -> Element<'a, M> {
       ..container::Style::default()
     })
     .into()
+}
+
+/// Scrollable of the offered lines.
+pub const LINES_ID: &str = "share-lines";
+const LINE_ROW: f32 = 34.0;
+const LINE_SPACING: f32 = 4.0;
+const LINE_TEXT: f32 = 13.0;
+const LINE_PADDING: f32 = 10.0;
+/// Room of the scrollbar.
+const SCROLLBAR: f32 = 12.0;
+const LINES_WIDTH: f32 = 264.0;
+const LINES_GAP: f32 = 16.0;
+/// Padding of a modal, and what stays around it.
+const MODAL_PADDING: f32 = 20.0;
+const AROUND: f32 = 16.0;
+/// Height of the title and of the buttons, with their spacing.
+const HEADING_AND_BUTTONS: f32 = 96.0;
+/// Narrowest window that holds its three buttons in French.
+const NARROWEST: f32 = 480.0;
+
+/// Scroll that shows the line `first` with two lines above it.
+#[must_use]
+pub fn lines_offset(first: usize) -> f32 {
+  first.saturating_sub(2) as f32 * (LINE_ROW + LINE_SPACING)
+}
+
+/// Scale of the preview and width of the modal: the buttons stay in sight whatever the window.
+#[must_use]
+pub fn frame(window: Size, lines: bool) -> (f32, f32) {
+  let side = if lines { LINES_WIDTH + LINES_GAP } else { 0.0 };
+  let around = 2.0 * (AROUND + MODAL_PADDING);
+  let unit = ((window.width - around - side) / WIDTH)
+    .min((window.height - around - HEADING_AND_BUTTONS) / HEIGHT)
+    .clamp(0.2, 1.0);
+  let width = (WIDTH * unit + side + 2.0 * MODAL_PADDING).max(NARROWEST);
+  (unit, width)
+}
+
+/// Size of the window the modal is laid out in.
+#[must_use]
+pub fn window_size(app: &App) -> Size {
+  app.window.size.unwrap_or(DEFAULT_WINDOW)
+}
+
+fn send(message: ShareMessage) -> Message {
+  Message::Share(message)
+}
+
+/// The lines to pick from, and the box that leaves them out.
+fn picker<'a>(app: &'a App, state: &'a ShareWindow, height: f32) -> Element<'a, Message> {
+  let hidden = state.no_lyrics;
+  let toggle = focusable(
+    checkbox(hidden)
+      .label(app.i18n.t("No lyrics"))
+      .text_size(LINE_TEXT)
+      .on_toggle(|value| send(ShareMessage::NoLyrics(value))),
+  )
+  .on_activate(Some(send(ShareMessage::NoLyrics(!hidden))));
+  let room = LINES_WIDTH - SCROLLBAR - 2.0 * LINE_PADDING;
+  let lines = Column::with_children(state.offered.iter().enumerate().map(|(index, line)| {
+    let chosen = !hidden && state.chosen.contains(&index);
+    let font = if chosen { fonts::SEMIBOLD } else { fonts::UI };
+    let content = container(
+      text(ellipsize(line, LINE_TEXT, font, room))
+        .size(LINE_TEXT)
+        .font(font)
+        .shaping(Shaping::Advanced)
+        .wrapping(Wrapping::None),
+    )
+    .height(Fill)
+    .align_y(Vertical::Center);
+    let message = send(ShareMessage::Pick(index));
+    let entry = button(content)
+      .width(Fill)
+      .height(LINE_ROW)
+      .padding([0.0, LINE_PADDING])
+      .style(if chosen { tonal_style } else { text_style })
+      .on_press(message.clone());
+    named_key(
+      "share-line",
+      &index,
+      focusable(entry).on_activate(Some(message)),
+    )
+  }))
+  .spacing(LINE_SPACING)
+  .padding(Padding::ZERO.right(SCROLLBAR));
+  column![
+    named("share-no-lyrics", toggle),
+    scrollable(lines).id(LINES_ID).height(Fill)
+  ]
+  .spacing(10)
+  .width(LINES_WIDTH)
+  .height(height)
+  .into()
+}
+
+/// Body of the "Create an image" window, the preview drawn at `unit`.
+#[must_use]
+pub fn window<'a>(app: &'a App, state: &'a ShareWindow, unit: f32) -> Element<'a, Message> {
+  let mut body = row![named("share-preview", card(&state.card, unit))].spacing(LINES_GAP);
+  if !state.offered.is_empty() {
+    body = body.push(picker(app, state, HEIGHT * unit));
+  }
+  let ready = !app.ui.share_busy && !state.cover_pending;
+  let status = if ready {
+    String::new()
+  } else {
+    app.i18n.t("Loading...")
+  };
+  let buttons = row![
+    text(status).size(LINE_TEXT),
+    space().width(Fill),
+    text_button(
+      app.i18n.t("Close"),
+      Some(Message::Ui(UiMessage::ModalClose))
+    ),
+    tonal(
+      app.i18n.t("Save image"),
+      ready.then(|| send(ShareMessage::Save))
+    ),
+    filled(
+      app.i18n.t("Copy image"),
+      ready.then(|| send(ShareMessage::Copy))
+    ),
+  ]
+  .spacing(8)
+  .align_y(Vertical::Center);
+  column![body, buttons].spacing(12).into()
 }

@@ -13,6 +13,7 @@ use crate::app::{App, DEFAULT_WINDOW, Message};
 use crate::images::{ImageKey, SIZE_CARD};
 use crate::library::split_artists;
 use crate::lyrics::update::LyricsMessage;
+use crate::share_card::window::ShareMessage;
 use crate::theme::tokens::right_panel as rp;
 use crate::theme::{fonts, icons, tokens};
 use crate::ui::{SidePanel, UiMessage};
@@ -598,7 +599,24 @@ fn header<'a>(app: &'a App, roles: Roles, shown: SidePanel) -> Element<'a, Messa
       ))
       .push(mode_button(app, roles));
   }
+  if shown == SidePanel::Lyrics {
+    actions = actions.push(named(
+      "lyrics-share",
+      action_button(
+        app,
+        roles,
+        icons::SHARE,
+        "Create an image",
+        Message::Share(ShareMessage::Open),
+      ),
+    ));
+  }
   let actions = actions.push(named("side-close", close_button(app, roles)));
+  // A narrow column takes the buttons on two rows rather than squeeze the last ones out.
+  let actions = actions
+    .wrap()
+    .vertical_spacing(rp::HEADER_GAP)
+    .align_x(Horizontal::Center);
   let pill = container(actions)
     .padding([rp::HEADER_PADDING_Y, rp::HEADER_PADDING_X])
     .style(move |_| {

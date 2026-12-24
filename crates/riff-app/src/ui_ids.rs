@@ -20,7 +20,7 @@
 //! - Explore page: `explore-country` (list of countries), and `explore-mood-<n>` per tile, from 0.
 //! - Sound of the track: `track-pill-<preset>` (`track-pill-p-slowed`...), `track-pin` (expanded player).
 //! - Right column: `side-tab-next`, `side-tab-lyrics`, `side-close`, `lyrics-edit`, `lyrics-sync`,
-//!   `lyrics-translate`, `lyrics-fullscreen`. "Next up": `next-clear`, and per queue index `next-remove-<n>` (row
+//!   `lyrics-translate`, `lyrics-fullscreen`, `lyrics-share`. "Next up": `next-clear`, and per queue index `next-remove-<n>` (row
 //!   under the pointer) and `next-manual-<n>` (mark of an addition by hand).
 //! - Panels: `panel-collapse`, `jam-close`. Jam host: `jam-copy-link`, `jam-discord` (switch).
 //! - Notification that offers to undo a removal: `toast-undo`.
@@ -30,6 +30,7 @@
 //! - "..." button of a whole list (album, artist, playlist, liked tracks, local files, history): `list-more`.
 //! - Search results: `search-top` (card of the best result), `search-top-play`.
 //! - Version window: `version-<rank>`, from 0.
+//! - "Create an image" window: `share-preview`, `share-no-lyrics` (box), and `share-line-<n>` per offered line.
 //! - Download window: `download-again` (switch of "Download all").
 //! - Settings: `settings-close`, and one pick list per setting, `settings-<key>` (`settings-ui-font`,
 //!   `settings-ui-lang`, `settings-audio-quality`, `settings-blur-reference-width`...).

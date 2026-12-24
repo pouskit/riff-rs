@@ -36,6 +36,8 @@ use crate::screens::{
   lyrics as lyrics_screen, right_panel, window_frame,
 };
 use crate::settings::{self, LegacyStorage, NativeSettings, ThemeMode};
+use crate::share_card::output::{self, ClipboardError};
+use crate::share_card::window::{CardImage, ShareMessage};
 use crate::stream::{self, ResolveOptions};
 use crate::system::side::{SystemSide, tray_labels};
 use crate::system::{SystemEvent, autostart, update_install, updates};
@@ -201,6 +203,8 @@ pub enum Message {
   ToggleMiniLyrics,
   /// Opens the update check dialog ("about").
   NoOp,
+  /// "Create an image" window and the way of its image.
+  Share(ShareMessage),
   /// Jam: shared listening.
   Jam(crate::jam::JamMessage),
   /// Plugins Rhai.
@@ -258,6 +262,17 @@ pub enum Effect {
   LoadLanguage(String),
   AudioLoad(PathBuf),
   FocusOverlay,
+  /// Scrolls the offered lyric lines of the share window.
+  ShareLinesScroll(f32),
+  /// Draws a share card off screen, for the window of this number.
+  RenderCard(
+    u64,
+    crate::share_card::window::Output,
+    Box<crate::share_card::CardData>,
+  ),
+  CopyCard(CardImage),
+  /// Save dialog with the proposed name, then the PNG file.
+  SaveCard(CardImage, String),
   FocusNext {
     in_overlay: bool,
   },
@@ -1060,17 +1075,24 @@ impl App {
       Message::Player(message) => self.update_player(message),
       Message::ImageLoaded(key, result) => {
         match result {
-          Ok(decoded) => self.images.insert(key, Arc::unwrap_or_clone(decoded)),
+          Ok(decoded) => {
+            self
+              .images
+              .insert(key.clone(), Arc::unwrap_or_clone(decoded));
+            self.share_cover_settled(&key);
+          }
           Err(reason) => {
             tracing::debug!(%reason, "pochette");
             let url = key.url.clone();
-            self.images.failed(key, Instant::now());
+            self.images.failed(key.clone(), Instant::now());
+            self.share_cover_settled(&key);
             return self.cover_fallback_effects(&url);
           }
         }
         Vec::new()
       }
       Message::Lyrics(message) => self.update_lyrics(message),
+      Message::Share(message) => self.update_share(message),
       Message::BlurReady(key, decoded) => {
         self.blur_ready(&key, decoded.map(Arc::unwrap_or_clone));
         Vec::new()
@@ -1659,6 +1681,13 @@ impl App {
         wanted.push(ImageKey { url, size });
       }
     };
+    // First, so that the budget never leaves it out.
+    if let Some(crate::ui::Modal::ShareCard(window)) = &self.ui.modal
+      && window.card.cover.is_none()
+      && let Some(key) = &window.cover_key
+    {
+      add(Some(key.url.clone()), key.size);
+    }
     add(
       self
         .player
@@ -4802,6 +4831,43 @@ fn run(effect: Effect, backend: &Arc<Backend>) -> Task<Message> {
     }
     Effect::FocusId(id) => iced::widget::operation::focus(id),
     Effect::CopyText(text) => iced::clipboard::write(text),
+    Effect::ShareLinesScroll(y) => iced::widget::operation::scroll_to(
+      crate::screens::share_card::LINES_ID,
+      scrollable::AbsoluteOffset {
+        x: None,
+        y: Some(y),
+      },
+    ),
+    Effect::RenderCard(token, output, data) => Task::future(async move {
+      let drawn = crate::share_card::render_within(*data).await;
+      let drawn = drawn.map(|image| CardImage(Arc::new(image)));
+      Message::Share(ShareMessage::Rendered(token, output, drawn))
+    }),
+    Effect::CopyCard(card) => Task::future(tokio::task::spawn_blocking(move || {
+      output::copy(&mut output::SystemClipboard, &card.0)
+    }))
+    .map(|done| {
+      let done = done.unwrap_or_else(|err| Err(ClipboardError::Failed(err.to_string())));
+      Message::Share(ShareMessage::Copied(done))
+    }),
+    Effect::SaveCard(card, name) => pick_dialog().then(move |dialog| {
+      let (card, name) = (card.clone(), name.clone());
+      Task::future(async move {
+        let Some(file) = dialog
+          .set_file_name(name)
+          .add_filter("PNG", &["png"])
+          .save_file()
+          .await
+        else {
+          return Message::Share(ShareMessage::Saved(Ok(false)));
+        };
+        let path = file.path().to_path_buf();
+        let done = tokio::task::spawn_blocking(move || output::save_png(path, &card.0))
+          .await
+          .unwrap_or_else(|err| Err(err.to_string()));
+        Message::Share(ShareMessage::Saved(done.map(|_| true)))
+      })
+    }),
     Effect::PickFiles => pick_dialog().then(|dialog| {
       Task::future(async move {
         let files = dialog

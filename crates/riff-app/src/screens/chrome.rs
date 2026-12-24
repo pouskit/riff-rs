@@ -624,6 +624,17 @@ pub fn modal(app: &App) -> Option<Element<'_, Message>> {
       .spacing(12)
       .into(),
     ),
+    Modal::ShareCard(state) => {
+      let (unit, width) = super::share_card::frame(
+        super::share_card::window_size(app),
+        !state.offered.is_empty(),
+      );
+      sized_modal(
+        app.i18n.t("Create an image"),
+        super::share_card::window(app, state, unit),
+        width,
+      )
+    }
     Modal::Biography { title, body } => modal_frame(
       title.clone(),
       column![

@@ -30,7 +30,7 @@ pub fn source_from_rgba(rgba: &[u8], width: u32) -> Rgb {
   let pixels: Vec<Rgb> = rgba
     .chunks_exact(stride)
     .step_by(down)
-    .flat_map(|row| row.chunks_exact(4).step_by(across))
+    .flat_map(|row| row.as_chunks::<4>().0.iter().step_by(across))
     .map(|p| Rgb::new(p[0], p[1], p[2]))
     .collect();
   extract_color(&pixels)

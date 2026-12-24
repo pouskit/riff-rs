@@ -2,6 +2,7 @@
 //! The view is `screens/share_card.rs`, the same for the preview and for the final image.
 
 pub mod output;
+pub mod window;
 
 use crate::lyrics::model::Lyrics;
 use crate::lyrics::rtl::is_rtl_text;
@@ -144,6 +145,16 @@ impl CardData {
       colors,
       fitted,
     }
+  }
+
+  /// Other lyric lines on the same card.
+  pub fn set_lines(&mut self, new_lines: Vec<String>, new_source: Option<String>) {
+    let mut kind = self.kind.clone();
+    if let Kind::Track { lines, source, .. } = &mut kind {
+      (*lines, *source) = (new_lines, new_source);
+    }
+    self.kind = bounded_kind(kind);
+    self.fitted = fit(&self.kind);
   }
 
   /// Name proposed to save the image.
@@ -914,6 +925,17 @@ mod tests {
       assert!(count(&image, TEXT_AREA, bright) > 2000, "side {side}");
       assert_eq!(count(&image, TEXT_AREA, red), 0);
     }
+  }
+
+  /// iced leaves a single right-aligned row of a right-to-left script off by the unused width.
+  #[test]
+  fn a_right_to_left_row_ends_at_the_edge_of_its_column() {
+    fonts::load_for_tests();
+    let kind = track("A made-up title", &["مرحبا، الجو جميل اليوم"]);
+    let image = render(CardData::new(kind, None)).expect("image");
+    let edge = (WIDTH - MARGIN) as u32;
+    assert_eq!(count(&image, (edge + 1, 0, 47, 380), bright), 0);
+    assert!(count(&image, (edge - 60, 0, 60, 300), bright) > 100);
   }
 
   #[test]
