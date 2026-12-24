@@ -14,6 +14,7 @@ use crate::decode::Decoder;
 use crate::dsp::hq::HqSettings;
 use crate::dsp::waveshaper::Oversample;
 use crate::dsp::{Chain, ChainConfig};
+use crate::loudness::Meter;
 use crate::mixer::{Mixer, MixerCommand, MixerControls, Voice, VoiceShared, voice_channel};
 use crate::output::{self, CpalBackend, DeviceInfo, OutputBackend, OutputNotice, OutputStream};
 use crate::source::Source;
@@ -45,12 +46,22 @@ const PARK_WAIT: Duration = Duration::from_secs(1);
 const EOF_WAIT: Duration = Duration::from_millis(500);
 const SEEK_ACK_TIMEOUT: Duration = Duration::from_millis(500);
 const SEEK_ACK_POLL: Duration = Duration::from_millis(1);
+/// Share of a track that a voice abandoned before its end must have decoded for its loudness to count.
+const MEASURED_SHARE: f64 = 0.9;
 
 /// Startup settings.
 #[derive(Clone, Debug, Default)]
 pub struct EngineConfig {
   /// Device identifier, `None` for the default device.
   pub output_device: Option<String>,
+}
+
+/// Level of a track: the gain to play it at and, for a track never measured, the key under which to report its
+/// loudness.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct TrackLevel {
+  pub gain_db: f32,
+  pub measure: Option<Arc<str>>,
 }
 
 /// Events emitted by the engine.
@@ -66,6 +77,11 @@ pub enum Event {
   Buffering(bool),
   DeviceChanged(String),
   Error(AudioError),
+  /// Integrated loudness of the track loaded with this key, even if another one has taken over since.
+  Loudness {
+    key: Arc<str>,
+    lkfs: f64,
+  },
 }
 
 enum Control {
@@ -73,7 +89,9 @@ enum Control {
     source: Source,
     start: Duration,
     autoplay: bool,
+    level: TrackLevel,
   },
+  TrackGain(f32),
   Play,
   Pause,
   Stop,
@@ -88,6 +106,7 @@ enum Control {
   Crossfade {
     next: Source,
     seconds: f32,
+    level: TrackLevel,
   },
   SetDevice(Option<String>),
   OutputLost(String),
@@ -149,8 +168,7 @@ impl Engine {
     let (control, control_rx) = mpsc::channel();
     let controls = Arc::new(MixerControls::new(DEFAULT_VOLUME, false));
     let analyser_ring = Arc::new(SampleRing::new(RING_CAPACITY));
-    let level_ring = Arc::new(SampleRing::new(RING_CAPACITY));
-    let analyser = Mutex::new(Analyser::new(analyser_ring.clone(), level_ring.clone()));
+    let analyser = Mutex::new(Analyser::new(analyser_ring.clone()));
     // The output (`cpal::Stream`) is not necessarily `Send`: the controller is born in its thread.
     let device = cfg.output_device;
     let (thread_control, thread_controls) = (control.clone(), controls.clone());
@@ -165,11 +183,11 @@ impl Engine {
           events: thread_events,
           controls: thread_controls,
           analyser_ring,
-          level_ring,
           settings: AudioSettings::default(),
           hq: (false, HqSettings::default()),
           output: None,
           source: None,
+          level: TrackLevel::default(),
           voice: None,
           playing: false,
           position: Duration::ZERO,
@@ -222,12 +240,18 @@ impl Engine {
     }
   }
 
-  pub fn load(&self, src: Source, start: Duration, autoplay: bool) {
+  pub fn load(&self, src: Source, start: Duration, autoplay: bool, level: TrackLevel) {
     self.send_audible(Control::Load {
       source: src,
       start,
       autoplay,
+      level,
     });
+  }
+
+  /// Changes the gain of the current track.
+  pub fn set_track_gain_db(&self, db: f32) {
+    self.send(Control::TrackGain(db));
   }
 
   pub fn play(&self) {
@@ -259,10 +283,6 @@ impl Engine {
     self.send(Control::Hq { enabled, settings });
   }
 
-  pub fn set_normalize_gain_db(&self, db: f32) {
-    self.controls.set_normalize_db(db);
-  }
-
   pub fn fade_out(&self, secs: f32) {
     self.send(Control::FadeOut(secs));
   }
@@ -272,10 +292,11 @@ impl Engine {
   }
 
   /// The current track becomes the crossfade tail, `next` starts with a fade-in.
-  pub fn crossfade_to(&self, next: Source, secs: f32) {
+  pub fn crossfade_to(&self, next: Source, secs: f32, level: TrackLevel) {
     self.send(Control::Crossfade {
       next,
       seconds: secs,
+      level,
     });
   }
 
@@ -297,13 +318,6 @@ impl Engine {
     if let Ok(analyser) = self.analyser.lock() {
       analyser.time_bytes(out);
     }
-  }
-
-  pub fn level_db(&self) -> f32 {
-    self
-      .analyser
-      .lock()
-      .map_or(-120.0, |mut analyser| analyser.level_db())
   }
 
   pub fn set_analyser_hidden(&self, hidden: bool) {
@@ -335,11 +349,12 @@ struct Controller {
   events: Sender<Event>,
   controls: Arc<MixerControls>,
   analyser_ring: Arc<SampleRing>,
-  level_ring: Arc<SampleRing>,
   settings: AudioSettings,
   hq: (bool, HqSettings),
   output: Option<OpenOutput>,
   source: Option<Source>,
+  /// Level of `source`.
+  level: TrackLevel,
   voice: Option<ActiveVoice>,
   playing: bool,
   position: Duration,
@@ -413,7 +428,9 @@ impl Controller {
         source,
         start,
         autoplay,
-      } => self.load(source, start, autoplay),
+        level,
+      } => self.load(source, start, autoplay, level),
+      Control::TrackGain(db) => self.set_track_gain(db),
       Control::Play => self.play(),
       Control::Pause => self.pause(),
       Control::Stop => self.stop(),
@@ -425,7 +442,11 @@ impl Controller {
       }
       Control::FadeOut(seconds) => self.send_mixer(MixerCommand::FadeOut(seconds)),
       Control::FadeIn(seconds) => self.send_mixer(MixerCommand::FadeIn(seconds)),
-      Control::Crossfade { next, seconds } => self.crossfade(next, seconds),
+      Control::Crossfade {
+        next,
+        seconds,
+        level,
+      } => self.crossfade(next, seconds, level),
       Control::SetDevice(id) => {
         self.try_afresh();
         self.device = id;
@@ -492,18 +513,14 @@ impl Controller {
     let (commands, command_rx) = rtrb::RingBuffer::new(COMMAND_CAPACITY);
     let (trash_tx, trash) = rtrb::RingBuffer::new(TRASH_CAPACITY);
     let mut parts = Some((command_rx, trash_tx));
-    let (controls, analyser_ring, level_ring) = (
-      self.controls.clone(),
-      self.analyser_ring.clone(),
-      self.level_ring.clone(),
-    );
+    let (controls, analyser_ring) = (self.controls.clone(), self.analyser_ring.clone());
     let mut build = move |rate: u32| {
       let mut chain = Chain::new(ChainConfig {
         sample_rate: f64::from(rate),
         hq_oversample: Oversample::X2,
         output_stage: true,
       });
-      chain.set_taps(Some(analyser_ring.clone()), Some(level_ring.clone()));
+      chain.set_analyser_tap(Some(analyser_ring.clone()));
       let (command_rx, trash_tx) = parts.take().expect("mixer built only once");
       Mixer::new(chain, command_rx, trash_tx, controls.clone(), rate as f32)
     };
@@ -601,6 +618,7 @@ impl Controller {
   fn spawn_voice(&self, source: Source, start: Duration, rate: u32) -> (Voice, ActiveVoice) {
     let frames = (BUFFER_SECONDS * f64::from(rate)) as usize;
     let (producer, voice, shared) = voice_channel(frames, rate);
+    shared.set_gain_db(self.level.gain_db);
     let (commands, command_rx) = mpsc::channel();
     let events = self.events.clone();
     let tempo = self.settings.tempo();
@@ -613,6 +631,7 @@ impl Controller {
       events,
       shared: thread_shared,
       opened: Cell::new(false),
+      measure: self.level.measure.clone(),
     };
     let spawned = thread::Builder::new()
       .name(DECODE_THREAD.into())
@@ -668,10 +687,18 @@ impl Controller {
     }
   }
 
-  fn load(&mut self, source: Source, start: Duration, autoplay: bool) {
+  fn set_track_gain(&mut self, db: f32) {
+    self.level.gain_db = db;
+    if let Some(voice) = &self.voice {
+      voice.shared.set_gain_db(db);
+    }
+  }
+
+  fn load(&mut self, source: Source, start: Duration, autoplay: bool, level: TrackLevel) {
     self.try_afresh();
     self.resume_playing = false;
     self.source = Some(source);
+    self.level = level;
     self.position = start;
     self.playing = autoplay;
     self.set_voice(None);
@@ -778,9 +805,10 @@ impl Controller {
     }
   }
 
-  fn crossfade(&mut self, next: Source, seconds: f32) {
+  fn crossfade(&mut self, next: Source, seconds: f32, level: TrackLevel) {
     self.try_afresh();
     self.source = Some(next.clone());
+    self.level = level;
     if !self.ensure_output() {
       return;
     }
@@ -896,6 +924,8 @@ struct DecodeTask {
   events: Sender<Event>,
   shared: Arc<VoiceShared>,
   opened: Cell<bool>,
+  /// Key under which to report the loudness of the track, if it is to be measured.
+  measure: Option<Arc<str>>,
 }
 
 impl DecodeTask {
@@ -903,6 +933,18 @@ impl DecodeTask {
   fn emit(&self, event: Event) {
     if !self.shared.is_replaced() {
       let _ = self.events.send(event);
+    }
+  }
+
+  /// Sent even by a replaced voice: the key says which track it is about.
+  fn report(&self, meter: &Meter) {
+    if let Some(key) = &self.measure
+      && let Some(lkfs) = meter.integrated()
+    {
+      let _ = self.events.send(Event::Loudness {
+        key: key.clone(),
+        lkfs,
+      });
     }
   }
 
@@ -950,6 +992,10 @@ impl DecodeTask {
       self.emit(Event::Error(err));
     }
     let mut speed = self.tempo.speed_factor();
+    // Only a whole track has a loudness: not one started or moved somewhere else.
+    let mut meter =
+      (self.measure.is_some() && self.start.is_zero()).then(|| Meter::new(decoder.sample_rate()));
+    let mut measured = 0u64;
     let (mut block, mut pending) = (Vec::new(), Vec::new());
     let (mut offset, mut written, mut eof) = (0usize, 0u64, false);
     // Command received while waiting, handled first on the next turn.
@@ -968,6 +1014,7 @@ impl DecodeTask {
             }
           }
           DecodeCommand::Seek { to, generation } => {
+            meter = None;
             if let Err(err) = decoder.seek(to) {
               self.emit(Event::Error(err));
             }
@@ -1006,14 +1053,22 @@ impl DecodeTask {
         let result = match decoder.next_block(&mut block) {
           Ok(Some(position)) => {
             self.shared.record_segment(written, position, speed);
+            if let Some(meter) = &mut meter {
+              meter.push(&block);
+              measured += (block.len() / 2) as u64;
+            }
             stage.process(&block, &mut pending)
           }
           Ok(None) => {
             eof = true;
+            if let Some(meter) = meter.take() {
+              self.report(&meter);
+            }
             stage.finish(&mut pending)
           }
           Err(err) => {
             eof = true;
+            meter = None;
             // An abandoned voice (track changed while its source was reconnecting) reports nothing:
             // the error would be taken for the current track's.
             if !producer.is_abandoned() {
@@ -1026,6 +1081,15 @@ impl DecodeTask {
           self.emit(Event::Error(err));
         }
       }
+    }
+    // Abandoned before its end, as a crossfade or a skip near the end does.
+    if let Some(meter) = meter
+      && decoder.duration().is_some_and(|duration| {
+        let frames = duration.as_secs_f64() * f64::from(decoder.sample_rate());
+        measured as f64 >= frames * MEASURED_SHARE
+      })
+    {
+      self.report(&meter);
     }
   }
 
@@ -1269,7 +1333,6 @@ mod tests {
     let (control, _control_rx) = mpsc::channel();
     let (events, _event_rx) = mpsc::channel();
     let analyser_ring = Arc::new(SampleRing::new(RING_CAPACITY));
-    let level_ring = Arc::new(SampleRing::new(RING_CAPACITY));
     Controller {
       backend: Box::new(output.clone()),
       device: None,
@@ -1277,11 +1340,11 @@ mod tests {
       events,
       controls: Arc::new(MixerControls::new(DEFAULT_VOLUME, false)),
       analyser_ring,
-      level_ring,
       settings: AudioSettings::default(),
       hq: (false, HqSettings::default()),
       output: None,
       source: None,
+      level: TrackLevel::default(),
       voice: None,
       playing: false,
       position: Duration::ZERO,
@@ -1347,6 +1410,7 @@ mod tests {
       source: tone(1),
       start: Duration::ZERO,
       autoplay: false,
+      level: TrackLevel::default(),
     });
     controller.output.as_mut().expect("output").suspended = true;
     controller.next_device_poll = Instant::now() - Duration::from_millis(1);
@@ -1441,7 +1505,7 @@ mod tests {
   fn load_reports_properties_positions_and_the_end() {
     let output = FakeOutput::new(10);
     let (engine, events) = engine(&output);
-    engine.load(tone(1), Duration::ZERO, true);
+    engine.load(tone(1), Duration::ZERO, true, TrackLevel::default());
     let loaded = wait_for(&events, "Loaded", |e| matches!(e, Event::Loaded { .. }));
     assert_eq!(
       loaded,
@@ -1462,7 +1526,7 @@ mod tests {
   fn start_offset_is_honoured() {
     let output = FakeOutput::new(1);
     let (engine, events) = engine(&output);
-    engine.load(tone(4), Duration::from_secs(2), true);
+    engine.load(tone(4), Duration::from_secs(2), true, TrackLevel::default());
     let position = wait_for(&events, "Position", |e| matches!(e, Event::Position(_)));
     let Event::Position(at) = position else {
       unreachable!()
@@ -1477,7 +1541,7 @@ mod tests {
   fn positions_are_emitted_at_most_four_times_per_second() {
     let output = FakeOutput::new(1);
     let (engine, events) = engine(&output);
-    engine.load(tone(10), Duration::ZERO, true);
+    engine.load(tone(10), Duration::ZERO, true, TrackLevel::default());
     let budget = Duration::from_secs(10);
     wait_for_rendered(&events, &output, budget, "Position", |e| {
       matches!(e, Event::Position(_))
@@ -1508,7 +1572,7 @@ mod tests {
   fn seek_moves_the_position() {
     let output = FakeOutput::new(1);
     let (engine, events) = engine(&output);
-    engine.load(tone(10), Duration::ZERO, true);
+    engine.load(tone(10), Duration::ZERO, true, TrackLevel::default());
     wait_for(&events, "Position", |e| matches!(e, Event::Position(_)));
     engine.seek(Duration::from_secs(7));
     wait_for(
@@ -1523,7 +1587,7 @@ mod tests {
     let output = FakeOutput::new(1);
     let (engine, events) = engine(&output);
     let (source, _) = crate::decode::test_support::hls_fixture();
-    engine.load(source, Duration::ZERO, true);
+    engine.load(source, Duration::ZERO, true, TrackLevel::default());
     let loaded = wait_for(&events, "Loaded", |e| matches!(e, Event::Loaded { .. }));
     let Event::Loaded { duration, .. } = loaded else {
       unreachable!()
@@ -1550,6 +1614,7 @@ mod tests {
       events,
       shared: shared.clone(),
       opened: Cell::new(false),
+      measure: None,
     };
     let g1 = shared.request_seek();
     // Delay much longer than `TIMEOUT`: only a more recent seek can free the thread.
@@ -1567,7 +1632,7 @@ mod tests {
   fn pause_stops_the_positions_and_play_resumes_them() {
     let output = FakeOutput::new(1);
     let (engine, events) = engine(&output);
-    engine.load(tone(10), Duration::ZERO, true);
+    engine.load(tone(10), Duration::ZERO, true, TrackLevel::default());
     wait_for(&events, "Position", |e| matches!(e, Event::Position(_)));
     engine.pause();
     thread::sleep(Duration::from_millis(300));
@@ -1589,7 +1654,7 @@ mod tests {
   fn resume_after_a_parked_pause_does_not_starve() {
     let output = FakeOutput::new(1);
     let (engine, events) = engine(&output);
-    engine.load(tone(10), Duration::ZERO, true);
+    engine.load(tone(10), Duration::ZERO, true, TrackLevel::default());
     wait_for(&events, "Position", |e| matches!(e, Event::Position(_)));
     engine.pause();
     // Long enough for the decoder to see a frozen ring and park (`PARK_WAIT`).
@@ -1611,7 +1676,7 @@ mod tests {
   fn load_without_autoplay_stays_silent_until_play() {
     let output = FakeOutput::new(5);
     let (engine, events) = engine(&output);
-    engine.load(tone(2), Duration::ZERO, false);
+    engine.load(tone(2), Duration::ZERO, false, TrackLevel::default());
     wait_for(&events, "Loaded", |e| matches!(e, Event::Loaded { .. }));
     thread::sleep(Duration::from_millis(200));
     assert_eq!(output.peak(), 0.0);
@@ -1623,7 +1688,12 @@ mod tests {
   fn unreadable_source_reports_an_error() {
     let output = FakeOutput::new(5);
     let (engine, events) = engine(&output);
-    engine.load(Source::from(vec![0u8; 512]), Duration::ZERO, true);
+    engine.load(
+      Source::from(vec![0u8; 512]),
+      Duration::ZERO,
+      true,
+      TrackLevel::default(),
+    );
     wait_for(&events, "Error", |e| {
       matches!(e, Event::Error(AudioError::Decode(_)))
     });
@@ -1679,11 +1749,16 @@ mod tests {
   fn a_panic_while_decoding_reports_an_error() {
     let output = FakeOutput::new(5);
     let (engine, events) = engine(&output);
-    engine.load(PanickingFetcher::source(2, 0.0), Duration::ZERO, true);
+    engine.load(
+      PanickingFetcher::source(2, 0.0),
+      Duration::ZERO,
+      true,
+      TrackLevel::default(),
+    );
     wait_for(&events, "Error", |e| {
       matches!(e, Event::Error(AudioError::Decode(_)))
     });
-    engine.load(tone(2), Duration::ZERO, true);
+    engine.load(tone(2), Duration::ZERO, true, TrackLevel::default());
     wait_for(&events, "Position", |e| matches!(e, Event::Position(_)));
   }
 
@@ -1692,7 +1767,12 @@ mod tests {
   fn a_panic_in_the_middle_of_a_track_ends_it() {
     let output = FakeOutput::new(5);
     let (engine, events) = engine(&output);
-    engine.load(PanickingFetcher::source(4, 1.0), Duration::ZERO, true);
+    engine.load(
+      PanickingFetcher::source(4, 1.0),
+      Duration::ZERO,
+      true,
+      TrackLevel::default(),
+    );
     wait_for(&events, "Error", |e| {
       matches!(e, Event::Error(AudioError::Decode(_)))
     });
@@ -1704,9 +1784,14 @@ mod tests {
   fn a_crossfade_tail_reports_no_error() {
     let output = FakeOutput::new(1);
     let (engine, events) = engine(&output);
-    engine.load(PanickingFetcher::source(20, 1.5), Duration::ZERO, true);
+    engine.load(
+      PanickingFetcher::source(20, 1.5),
+      Duration::ZERO,
+      true,
+      TrackLevel::default(),
+    );
     wait_for(&events, "Position", |e| matches!(e, Event::Position(_)));
-    engine.crossfade_to(tone(20), 5.0);
+    engine.crossfade_to(tone(20), 5.0, TrackLevel::default());
     let until = Instant::now() + Duration::from_secs(3);
     while let Some(left) = until.checked_duration_since(Instant::now()) {
       if let Ok(event) = events.recv_timeout(left) {
@@ -1719,7 +1804,7 @@ mod tests {
   fn automatic_reroute_reports_the_device_without_reopening() {
     let output = FakeOutput::new(1);
     let (engine, events) = engine(&output);
-    engine.load(tone(20), Duration::ZERO, true);
+    engine.load(tone(20), Duration::ZERO, true, TrackLevel::default());
     wait_for(&events, "Position", |e| matches!(e, Event::Position(_)));
     output.reroute();
     wait_for(&events, "DeviceChanged", |e| {
@@ -1740,7 +1825,7 @@ mod tests {
     let output = FakeOutput::new(5);
     output.state.available.store(false, Ordering::Release);
     let (engine, events) = engine(&output);
-    engine.load(tone(1), Duration::ZERO, true);
+    engine.load(tone(1), Duration::ZERO, true, TrackLevel::default());
     wait_for(&events, "NoDevice", |e| {
       matches!(e, Event::Error(AudioError::NoDevice))
     });
@@ -1755,7 +1840,12 @@ mod tests {
   fn device_loss_reopens_the_output_and_resumes_at_the_last_position() {
     let output = FakeOutput::new(1);
     let (engine, events) = engine(&output);
-    engine.load(tone(20), Duration::from_secs(5), true);
+    engine.load(
+      tone(20),
+      Duration::from_secs(5),
+      true,
+      TrackLevel::default(),
+    );
     wait_for(&events, "Position", |e| matches!(e, Event::Position(_)));
     output.unplug();
     wait_for(&events, "DeviceChanged", |e| {
@@ -1779,7 +1869,7 @@ mod tests {
   fn device_loss_without_replacement_reports_no_device() {
     let output = FakeOutput::new(1);
     let (engine, events) = engine(&output);
-    engine.load(tone(20), Duration::ZERO, true);
+    engine.load(tone(20), Duration::ZERO, true, TrackLevel::default());
     wait_for(&events, "Position", |e| matches!(e, Event::Position(_)));
     output.state.available.store(false, Ordering::Release);
     output.unplug();
@@ -1793,7 +1883,12 @@ mod tests {
   fn change_of_default_device_reopens_the_output_at_the_last_position() {
     let output = FakeOutput::new(1);
     let (engine, events) = engine(&output);
-    engine.load(tone(20), Duration::from_secs(5), true);
+    engine.load(
+      tone(20),
+      Duration::from_secs(5),
+      true,
+      TrackLevel::default(),
+    );
     wait_for(&events, "Position", |e| matches!(e, Event::Position(_)));
     output.state.default_changed.store(true, Ordering::Release);
     wait_for(&events, "DeviceChanged", |e| {
@@ -1816,7 +1911,12 @@ mod tests {
   fn playback_resumes_by_itself_when_a_device_comes_back() {
     let output = FakeOutput::new(1);
     let (engine, events) = engine(&output);
-    engine.load(tone(20), Duration::from_secs(5), true);
+    engine.load(
+      tone(20),
+      Duration::from_secs(5),
+      true,
+      TrackLevel::default(),
+    );
     wait_for(&events, "Position", |e| matches!(e, Event::Position(_)));
     output.state.available.store(false, Ordering::Release);
     output.unplug();
@@ -1845,7 +1945,7 @@ mod tests {
     let output = FakeOutput::new(1);
     output.state.available.store(false, Ordering::Release);
     let (engine, events) = engine(&output);
-    engine.load(tone(20), Duration::ZERO, true);
+    engine.load(tone(20), Duration::ZERO, true, TrackLevel::default());
     wait_for(&events, "NoDevice", |e| {
       matches!(e, Event::Error(AudioError::NoDevice))
     });
@@ -1859,7 +1959,7 @@ mod tests {
   fn pause_during_the_absence_stays_paused_when_the_device_returns() {
     let output = FakeOutput::new(1);
     let (engine, events) = engine(&output);
-    engine.load(tone(20), Duration::ZERO, true);
+    engine.load(tone(20), Duration::ZERO, true, TrackLevel::default());
     wait_for(&events, "Position", |e| matches!(e, Event::Position(_)));
     output.state.available.store(false, Ordering::Release);
     output.unplug();
@@ -1887,14 +1987,14 @@ mod tests {
   fn crossfade_tail_keeps_decoding_past_its_buffer() {
     let output = FakeOutput::new(1);
     let (engine, events) = engine(&output);
-    engine.load(tone(30), Duration::ZERO, true);
+    engine.load(tone(30), Duration::ZERO, true, TrackLevel::default());
     wait_for(&events, "first Loaded", |e| {
       matches!(e, Event::Loaded { .. })
     });
     let mut silent = ramp_wav(RATE, 2, RATE * 30);
     assert_eq!(&silent[36..40], b"data");
     silent[44..].fill(0);
-    engine.crossfade_to(Source::from(silent), 2.0);
+    engine.crossfade_to(Source::from(silent), 2.0, TrackLevel::default());
     wait_for(&events, "second Loaded", |e| {
       matches!(e, Event::Loaded { .. })
     });
@@ -1914,12 +2014,12 @@ mod tests {
   fn crossfade_loads_the_next_title_and_reports_its_end_only() {
     let output = FakeOutput::new(10);
     let (engine, events) = engine(&output);
-    engine.load(tone(30), Duration::ZERO, true);
+    engine.load(tone(30), Duration::ZERO, true, TrackLevel::default());
     let budget = Duration::from_secs(10);
     wait_for_rendered(&events, &output, budget, "first Loaded", |e| {
       matches!(e, Event::Loaded { .. })
     });
-    engine.crossfade_to(tone(1), 0.5);
+    engine.crossfade_to(tone(1), 0.5, TrackLevel::default());
     let next = wait_for_rendered(&events, &output, budget, "second Loaded", |e| {
       matches!(e, Event::Loaded { .. })
     });
@@ -1960,7 +2060,12 @@ mod tests {
     let output = FakeOutput::new(2);
     let (engine, events) = engine(&output);
     engine.set_volume(1.0, true);
-    engine.load(tone(10), Duration::from_secs(1), true);
+    engine.load(
+      tone(10),
+      Duration::from_secs(1),
+      true,
+      TrackLevel::default(),
+    );
     wait_for(&events, "Position", |e| matches!(e, Event::Position(_)));
     // 50 ms then 100 ms of rendered signal (output at 48 kHz).
     wait_rendered(&output, 2_400);
@@ -1973,7 +2078,7 @@ mod tests {
       reverb: 30.0,
       ..AudioSettings::default()
     });
-    engine.set_normalize_gain_db(3.0);
+    engine.set_track_gain_db(3.0);
     wait_until("sound restored", || output.peak() > 0.0);
   }
   fn sine_wav(freq: f64, amplitude: f64, seconds: u32) -> Source {
@@ -2007,7 +2112,12 @@ mod tests {
     engine.set_volume(1.0, false);
     // Same order as the play example: settings first, loading afterwards.
     engine.set_settings(settings);
-    engine.load(sine_wav(64.0, 0.05, 10), Duration::ZERO, true);
+    engine.load(
+      sine_wav(64.0, 0.05, 10),
+      Duration::ZERO,
+      true,
+      TrackLevel::default(),
+    );
     wait_for(&events, "Position", |e| matches!(e, Event::Position(_)));
     thread::sleep(Duration::from_millis(400));
     output.reset_peak();
@@ -2036,7 +2146,12 @@ mod tests {
     let (engine, events) = engine(&output);
     engine.set_volume(1.0, false);
     engine.set_settings(settings);
-    engine.load(sine_wav(1000.0, 0.1, 10), Duration::ZERO, true);
+    engine.load(
+      sine_wav(1000.0, 0.1, 10),
+      Duration::ZERO,
+      true,
+      TrackLevel::default(),
+    );
     let budget = Duration::from_secs(10);
     wait_for_rendered(&events, &output, budget, "Position", |e| {
       matches!(e, Event::Position(_))
@@ -2071,19 +2186,21 @@ mod tests {
   }
 
   #[test]
-  fn analyser_and_level_see_the_output_without_the_equalizer() {
+  fn analyser_sees_the_output_with_and_without_the_equalizer() {
     let output = FakeOutput::new(2);
     let (engine, events) = engine(&output);
     engine.set_volume(1.0, false);
-    engine.load(tone(10), Duration::from_secs(1), true);
+    engine.load(
+      tone(10),
+      Duration::from_secs(1),
+      true,
+      TrackLevel::default(),
+    );
     wait_for(&events, "Position", |e| matches!(e, Event::Position(_)));
     let mut time = [0u8; 128];
     wait_until_within("signal visible", HANG_GUARD, || {
       engine.time_bytes(&mut time);
       time.iter().any(|v| *v != 128)
-    });
-    wait_until_within("equalizer bypassed: level measured", HANG_GUARD, || {
-      engine.level_db() > -120.0
     });
     let mut freq = [0u8; 64];
     engine.frequency_bytes(&mut freq);
@@ -2099,8 +2216,9 @@ mod tests {
       eq,
       ..AudioSettings::default()
     });
-    wait_until_within("equalizer active: level measured", HANG_GUARD, || {
-      engine.level_db() > -120.0
+    wait_until_within("equalizer active: signal visible", HANG_GUARD, || {
+      engine.time_bytes(&mut time);
+      time.iter().any(|v| *v != 128)
     });
   }
 
@@ -2117,13 +2235,13 @@ mod tests {
       ..AudioSettings::default()
     });
     engine.set_hq(true, HqSettings::default());
-    engine.set_normalize_gain_db(3.0);
-    engine.load(tone(1), Duration::ZERO, true);
+    engine.set_track_gain_db(3.0);
+    engine.load(tone(1), Duration::ZERO, true, TrackLevel::default());
     engine.play();
     engine.seek(Duration::from_millis(500));
     engine.fade_out(0.1);
     engine.fade_in(0.1);
-    engine.crossfade_to(tone(1), 0.1);
+    engine.crossfade_to(tone(1), 0.1, TrackLevel::default());
     engine.pause();
     engine.set_output_device(Some("absent".to_string()));
     engine.stop();
@@ -2132,7 +2250,6 @@ mod tests {
     let mut time = [0u8; 64];
     engine.time_bytes(&mut time);
     assert!(time.iter().all(|v| *v == 128), "no signal without output");
-    assert!(engine.level_db() <= -120.0);
     drop(engine);
     let received: Vec<Event> = events.try_iter().collect();
     assert!(
@@ -2159,7 +2276,7 @@ mod tests {
     let output = FakeOutput::new(2);
     let (engine, events) = engine(&output);
     engine.set_volume(1.0, false);
-    engine.load(tone(10), Duration::ZERO, true);
+    engine.load(tone(10), Duration::ZERO, true, TrackLevel::default());
     wait_for_rendered(&events, &output, Duration::from_secs(10), "Position", |e| {
       matches!(e, Event::Position(_))
     });
@@ -2189,9 +2306,9 @@ mod tests {
     output.state.panic_on_open.store(true, Ordering::Release);
     let (engine, events) = engine(&output);
     let stopped = |e: &Event| matches!(e, Event::Error(AudioError::Stopped));
-    engine.load(tone(1), Duration::ZERO, true);
+    engine.load(tone(1), Duration::ZERO, true, TrackLevel::default());
     wait_for(&events, "Stopped", stopped);
-    engine.load(tone(1), Duration::ZERO, true);
+    engine.load(tone(1), Duration::ZERO, true, TrackLevel::default());
     wait_for(&events, "Stopped after load", stopped);
     engine.play();
     wait_for(&events, "Stopped after play", stopped);
@@ -2205,7 +2322,7 @@ mod tests {
     let output = FakeOutput::new(1);
     output.state.lose_on_open.store(true, Ordering::Release);
     let (engine, events) = engine(&output);
-    engine.load(tone(20), Duration::ZERO, true);
+    engine.load(tone(20), Duration::ZERO, true, TrackLevel::default());
     // Two openings at once, then one every `OUTPUT_RETRY`: four losses, short of giving up.
     thread::sleep(Duration::from_millis(1200));
     let opens = output.state.opens.load(Ordering::Relaxed);
@@ -2223,7 +2340,7 @@ mod tests {
     output.state.lose_on_open.store(true, Ordering::Release);
     let (engine, events) = engine(&output);
     let stopped = |e: &Event| matches!(e, Event::Error(AudioError::Stopped));
-    engine.load(tone(20), Duration::ZERO, true);
+    engine.load(tone(20), Duration::ZERO, true, TrackLevel::default());
     for round in 1..=2 {
       wait_for(&events, "Stopped", stopped);
       thread::sleep(Duration::from_millis(1200));
@@ -2273,5 +2390,122 @@ mod tests {
     controller.reopen_at = Some(Instant::now() + OUTPUT_RETRY);
     controller.stop();
     assert_eq!(controller.reopen_at, None);
+  }
+
+  fn measured(key: &str) -> TrackLevel {
+    TrackLevel {
+      gain_db: 0.0,
+      measure: Some(key.into()),
+    }
+  }
+
+  /// Keys of the loudness reports among the events up to the end of the track.
+  fn reports_until_the_end(events: &Receiver<Event>) -> Vec<String> {
+    let mut reports = Vec::new();
+    let deadline = Instant::now() + HANG_GUARD;
+    loop {
+      let left = deadline.saturating_duration_since(Instant::now());
+      match events.recv_timeout(left).expect("end of the track") {
+        Event::Loudness { key, .. } => reports.push(key.to_string()),
+        Event::Ended => return reports,
+        _ => {}
+      }
+    }
+  }
+
+  #[test]
+  fn a_reopened_output_keeps_the_gain_of_the_track() {
+    let output = FakeOutput::new(1);
+    let (engine, events) = engine(&output);
+    engine.set_volume(1.0, false);
+    let level = TrackLevel {
+      gain_db: -12.0,
+      measure: None,
+    };
+    engine.load(sine_wav(1000.0, 0.5, 20), Duration::ZERO, true, level);
+    wait_for(&events, "Position", |e| matches!(e, Event::Position(_)));
+    let settled = |want: f64| {
+      wait_rendered(&output, 4_800);
+      output.reset_peak();
+      wait_rendered(&output, 4_800);
+      // Make-up gain of the output limiter.
+      let want = want * 10f64.powf(1.14 / 20.0);
+      let got = output.peak();
+      assert!((got - want).abs() < 0.002, "peak {got} instead of {want}");
+    };
+    settled(0.5 * 10f64.powf(-0.6));
+    engine.set_track_gain_db(-6.0);
+    settled(0.5 * 10f64.powf(-0.3));
+    output.unplug();
+    wait_for(&events, "DeviceChanged", |e| {
+      matches!(e, Event::DeviceChanged(_))
+    });
+    settled(0.5 * 10f64.powf(-0.3));
+  }
+
+  #[test]
+  fn a_track_heard_to_the_end_is_measured_once() {
+    let output = FakeOutput::new(10);
+    let (engine, events) = engine(&output);
+    engine.load(tone(2), Duration::ZERO, true, measured("whole"));
+    assert_eq!(reports_until_the_end(&events), ["whole"]);
+  }
+
+  #[test]
+  fn a_seek_or_a_start_offset_cancels_the_measure() {
+    let output = FakeOutput::new(10);
+    let (engine, events) = engine(&output);
+    engine.load(tone(4), Duration::ZERO, true, measured("seek"));
+    engine.seek(Duration::from_secs(1));
+    assert_eq!(reports_until_the_end(&events), Vec::<String>::new());
+    engine.load(tone(4), Duration::from_secs(2), true, measured("offset"));
+    assert_eq!(reports_until_the_end(&events), Vec::<String>::new());
+  }
+
+  /// Decodes 5 s, hears `seconds` of them, then drops the voice as a track change does.
+  fn reports_of_a_replaced_voice(seconds: f64) -> Vec<Event> {
+    let (producer, voice, shared) = voice_channel((0.25 * f64::from(RATE)) as usize, RATE);
+    let (events, received) = mpsc::channel();
+    let (_commands, command_rx) = mpsc::channel();
+    let task = DecodeTask {
+      source: tone(5),
+      start: Duration::ZERO,
+      rate: RATE,
+      tempo: AudioSettings::default().tempo(),
+      events,
+      shared: shared.clone(),
+      opened: Cell::new(false),
+      measure: Some("key".into()),
+    };
+    let thread = thread::spawn(move || task.run_guarded(producer, &command_rx));
+    let chain = Chain::new(ChainConfig {
+      sample_rate: f64::from(RATE),
+      hq_oversample: Oversample::X2,
+      output_stage: false,
+    });
+    let (mut commands, mixer_rx) = rtrb::RingBuffer::new(4);
+    let (trash, _trash_rx) = rtrb::RingBuffer::new(4);
+    let controls = Arc::new(MixerControls::new(1.0, false));
+    let mut mixer = Mixer::new(chain, mixer_rx, trash, controls, RATE as f32);
+    assert!(commands.push(MixerCommand::SetVoice(voice)).is_ok());
+    let (mut left, mut right) = (vec![0.0; 480], vec![0.0; 480]);
+    let wanted = (seconds * f64::from(RATE)) as u64;
+    wait_until_within("frames heard", HANG_GUARD, || {
+      mixer.render(&mut left, &mut right);
+      shared.consumed_frames() >= wanted
+    });
+    shared.mark_replaced();
+    drop(mixer);
+    thread.join().expect("decoding thread");
+    received
+      .try_iter()
+      .filter(|event| matches!(event, Event::Loudness { .. }))
+      .collect()
+  }
+
+  #[test]
+  fn a_voice_replaced_near_its_end_is_measured_and_a_skipped_one_is_not() {
+    assert_eq!(reports_of_a_replaced_voice(4.75).len(), 1);
+    assert_eq!(reports_of_a_replaced_voice(2.5), []);
   }
 }

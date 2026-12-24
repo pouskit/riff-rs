@@ -50,10 +50,7 @@ fn new_chain() -> Chain {
     hq_oversample: Oversample::X2,
     output_stage: true,
   });
-  chain.set_taps(
-    Some(Arc::new(SampleRing::new(4096))),
-    Some(Arc::new(SampleRing::new(4096))),
-  );
+  chain.set_analyser_tap(Some(Arc::new(SampleRing::new(4096))));
   chain.set_volume(0.85, false);
   chain
 }

@@ -4,8 +4,8 @@ pub mod analyser;
 pub mod decode;
 pub mod dsp;
 pub mod engine;
+pub mod loudness;
 pub mod mixer;
-pub mod normalize;
 pub mod offline;
 mod opus;
 pub mod output;
@@ -15,7 +15,7 @@ pub mod waveform;
 
 pub use dsp::eq::EqGains;
 pub use dsp::hq::{HqEngine, HqSettings};
-pub use engine::{DECODE_THREAD, Engine, EngineConfig, Event};
+pub use engine::{DECODE_THREAD, Engine, EngineConfig, Event, TrackLevel};
 pub use output::DeviceInfo;
 pub use source::{RangeFetcher, SegmentFetcher, Segmented, Source};
 use tempo::TempoParams;
