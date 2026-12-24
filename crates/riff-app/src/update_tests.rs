@@ -3796,8 +3796,15 @@ fn dropped_files_are_gathered_then_scanned_together() {
 fn clearing_history_and_queue() {
   let mut app = app();
   play_first(&mut app);
-  ui(&mut app, UiMessage::ClearHistory);
+  app.loudness.record("ytmusic:a", -10.0);
+  let effects = ui(&mut app, UiMessage::ClearHistory);
   assert!(app.data.history.is_empty());
+  assert!(app.loudness.is_empty(), "its keys name the tracks heard");
+  assert!(
+    effects
+      .iter()
+      .any(|effect| matches!(effect, Effect::WriteLoudness(..)))
+  );
   ui(&mut app, UiMessage::ClearQueue);
   assert!(app.player.queue.is_empty());
   assert!(app.player.current.is_some());

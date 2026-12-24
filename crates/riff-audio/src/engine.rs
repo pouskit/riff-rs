@@ -992,9 +992,12 @@ impl DecodeTask {
       self.emit(Event::Error(err));
     }
     let mut speed = self.tempo.speed_factor();
-    // Only a whole track has a loudness: not one started or moved somewhere else.
-    let mut meter =
-      (self.measure.is_some() && self.start.is_zero()).then(|| Meter::new(decoder.sample_rate()));
+    // Only a whole track has a loudness, its trimmed ends aside: not one started or moved somewhere else.
+    let whole = self.start.is_zero()
+      || decoder
+        .duration()
+        .is_some_and(|duration| self.start <= duration.mul_f64(1.0 - MEASURED_SHARE));
+    let mut meter = (self.measure.is_some() && whole).then(|| Meter::new(decoder.sample_rate()));
     let mut measured = 0u64;
     let (mut block, mut pending) = (Vec::new(), Vec::new());
     let (mut offset, mut written, mut eof) = (0usize, 0u64, false);
@@ -2460,6 +2463,19 @@ mod tests {
     assert_eq!(reports_until_the_end(&events), Vec::<String>::new());
     engine.load(tone(4), Duration::from_secs(2), true, measured("offset"));
     assert_eq!(reports_until_the_end(&events), Vec::<String>::new());
+  }
+
+  #[test]
+  fn a_track_with_a_trimmed_beginning_is_measured() {
+    let output = FakeOutput::new(10);
+    let (engine, events) = engine(&output);
+    engine.load(
+      tone(4),
+      Duration::from_millis(300),
+      true,
+      measured("trimmed"),
+    );
+    assert_eq!(reports_until_the_end(&events), ["trimmed"]);
   }
 
   /// Decodes 5 s, hears `seconds` of them, then drops the voice as a track change does.

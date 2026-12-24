@@ -4021,6 +4021,11 @@ Platform: {}
         self.entered_rows(Screen::History);
         let mut effects = vec![self.data_changed()];
         effects.extend(self.clear_listening());
+        // Its keys name the tracks heard.
+        if !self.loudness.is_empty() {
+          self.loudness = loudness::Loudness::default();
+          effects.push(self.loudness_write());
+        }
         effects
       }
       UiMessage::ListeningPeriod(period) => {
