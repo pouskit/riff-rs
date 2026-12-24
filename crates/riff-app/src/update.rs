@@ -4238,7 +4238,13 @@ Platform: {}
         let message = self.i18n.t("Queue cleared");
         self.offer_undo(Undo::Queue(Box::new(saved)), &message)
       }
-      UiMessage::OpenPlaylist(id) => self.open_playlist(id),
+      UiMessage::OpenPlaylist(id) => {
+        if self.release_ends_drag(&id) {
+          Vec::new()
+        } else {
+          self.open_playlist(id)
+        }
+      }
       UiMessage::NewPlaylist => self.open_modal(Modal::CreatePlaylist {
         name: String::new(),
         tracks: Vec::new(),

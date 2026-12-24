@@ -1152,6 +1152,7 @@ pub struct Ui {
   pub expanded: crate::screens::expanded_player::ExpandedPlayer,
   pub jam_panel: JamPanel,
   pub sidebar_drag: Option<SidebarDrag>,
+  pub playlist_drag: Option<crate::folders::PlaylistDrag>,
   pub sidebar_edge_hovered: bool,
   pub seek_preview: Option<f32>,
   pub autoplay_found: Option<AutoplayFound>,

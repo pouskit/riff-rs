@@ -4,10 +4,10 @@ use crate::i18n::I18n;
 use crate::settings::{LegacyStorage, NativeSettings};
 use crate::test_temp::{TempDir, corrupt_copies};
 use crate::theme::{fonts, tokens};
-use crate::ui::{ListRef, Modal, UiMessage};
+use crate::ui::{ListRef, Modal, SidebarTab, UiMessage};
 use crate::user_data::{Playlist, Track};
 use crate::window::PersistedWindowState;
-use iced::Point;
+use iced::{Point, mouse, window};
 use serde_json::{Value, json};
 use std::fs;
 
@@ -380,8 +380,12 @@ fn ui(app: &mut App, message: UiMessage) -> Vec<Effect> {
   app.update(Message::Ui(message))
 }
 
+fn folder_message_of(message: FolderMessage) -> Message {
+  Message::Ui(UiMessage::Folder(message))
+}
+
 fn folder_message(app: &mut App, message: FolderMessage) -> Vec<Effect> {
-  ui(app, UiMessage::Folder(message))
+  app.update(folder_message_of(message))
 }
 
 fn saves(effects: &[Effect]) -> bool {
@@ -546,4 +550,181 @@ fn the_collapsed_sidebar_shows_no_folder() {
   library.sidebar_width = crate::library::SIDEBAR_COLLAPSED_WIDTH;
   let app = app(library);
   assert_eq!(shown(&app, 84.0, ["Folder f", "Playlist a"]), [false; 2]);
+}
+
+/// Rows of `app_of_two_folders`: 0 liked, 1 link, 2 folder "f", 3 "a" in it, 4 folder "g", closed, 5 "b", 6 "c".
+fn app_of_two_folders() -> App {
+  let mut library = data(
+    &["a", "b", "c"],
+    vec![folder("f", &["a"]), folder("g", &[])],
+  );
+  library.sidebar_folders[1].open = false;
+  app(library)
+}
+
+/// Press on the row of `id`, then the pointer goes `distance` pixels away.
+fn drag(app: &mut App, id: &str, distance: f32) {
+  folder_message(app, FolderMessage::Press(id.into()));
+  folder_message(app, FolderMessage::DragMoved(Point::new(40.0, 300.0)));
+  folder_message(
+    app,
+    FolderMessage::DragMoved(Point::new(40.0, 300.0 - distance)),
+  );
+}
+
+fn hover(app: &mut App, row: Option<usize>) {
+  app.ui.sidebar_hover = row;
+}
+
+/// Release: the pressed button publishes its click first, when still under the pointer.
+fn release(app: &mut App, clicked: Option<&str>) -> Vec<Effect> {
+  if let Some(id) = clicked {
+    ui(app, UiMessage::OpenPlaylist(id.into()));
+  }
+  folder_message(app, FolderMessage::DragEnd)
+}
+
+#[test]
+fn a_press_that_barely_moves_is_a_click() {
+  let mut app = app_of_two_folders();
+  drag(&mut app, "b", 3.0);
+  hover(&mut app, Some(2));
+  assert!(!saves(&release(&mut app, Some("b"))));
+  assert_eq!(app.screen, Screen::PlaylistDetail);
+  assert_eq!(app.ui.playlist_id.as_deref(), Some("b"));
+  assert_eq!(app.ui.playlist_drag, None);
+  assert_eq!(app.data.folder_of("b"), None);
+}
+
+#[test]
+fn a_dragged_playlist_is_filed_where_it_is_released() {
+  // On a folder, closed included, or on a playlist of a folder: into that folder.
+  for (row, to) in [(2, 0), (3, 0), (4, 1)] {
+    let mut app = app_of_two_folders();
+    drag(&mut app, "b", 40.0);
+    hover(&mut app, Some(row));
+    assert_eq!(drop_folder(&app), Some(Some(to)), "row {row}");
+    assert!(saves(&release(&mut app, None)), "row {row}");
+    assert_eq!(app.data.folder_of("b"), Some(to), "row {row}");
+    assert!(!app.data.sidebar_folders[1].open);
+    assert_eq!(app.screen, Screen::Home, "nothing opens");
+  }
+  // On any other row of the library: back to the root.
+  for row in [0, 1, 5, 6] {
+    let mut app = app_of_two_folders();
+    drag(&mut app, "a", 40.0);
+    hover(&mut app, Some(row));
+    assert!(saves(&release(&mut app, None)), "row {row}");
+    assert_eq!(app.data.folder_of("a"), None, "row {row}");
+  }
+}
+
+#[test]
+fn a_release_over_the_grabbed_row_does_not_open_it() {
+  let mut app = app_of_two_folders();
+  drag(&mut app, "b", 40.0);
+  hover(&mut app, Some(5));
+  assert!(!saves(&release(&mut app, Some("b"))));
+  assert_eq!(app.screen, Screen::Home);
+  assert_eq!(app.ui.playlist_drag, None);
+}
+
+#[test]
+fn a_release_outside_the_library_changes_nothing() {
+  type Setup = fn(&mut App);
+  let cases: [(&str, Setup); 6] = [
+    ("outside the bar", |app| hover(app, None)),
+    ("past the rows", |app| hover(app, Some(99))),
+    ("other tab", |app| app.ui.sidebar_tab = SidebarTab::Albums),
+    ("collapsed", |app| {
+      app.data.sidebar_width = crate::library::SIDEBAR_COLLAPSED_WIDTH;
+    }),
+    ("under a window", |app| app.ui.modal = Some(Modal::Tools)),
+    ("playlist deleted", |app| {
+      app.data.delete_playlist("b");
+    }),
+  ];
+  for (case, setup) in cases {
+    let mut app = app_of_two_folders();
+    drag(&mut app, "b", 40.0);
+    hover(&mut app, Some(2));
+    setup(&mut app);
+    assert!(!saves(&release(&mut app, None)), "{case}");
+    assert_eq!(app.data.folder_of("b"), None, "{case}");
+    assert_eq!(app.ui.playlist_drag, None, "{case}");
+  }
+}
+
+#[test]
+fn escape_or_a_lost_window_cancels_the_drag() {
+  for cancel in [
+    Message::Escape,
+    folder_message_of(FolderMessage::DragCancel),
+  ] {
+    let mut app = app_of_two_folders();
+    drag(&mut app, "b", 40.0);
+    hover(&mut app, Some(2));
+    app.update(cancel.clone());
+    assert_eq!(drop_folder(&app), None, "{cancel:?}");
+    // The pointer goes on, then the release lands on the grabbed row.
+    folder_message(&mut app, FolderMessage::DragMoved(Point::new(40.0, 100.0)));
+    assert!(!saves(&release(&mut app, Some("b"))), "{cancel:?}");
+    assert_eq!(app.screen, Screen::Home, "{cancel:?}");
+    assert_eq!(app.data.folder_of("b"), None, "{cancel:?}");
+    assert_eq!(app.ui.playlist_drag, None, "{cancel:?}");
+  }
+}
+
+/// A tap can release before the drag is listened to: the next moves must not start one.
+#[test]
+fn a_click_leaves_no_drag_behind() {
+  let mut app = app_of_two_folders();
+  folder_message(&mut app, FolderMessage::Press("b".into()));
+  ui(&mut app, UiMessage::OpenPlaylist("b".into()));
+  assert_eq!(app.ui.playlist_drag, None);
+  assert_eq!(app.screen, Screen::PlaylistDetail);
+  // Lost before any move: forgotten, the click still works.
+  folder_message(&mut app, FolderMessage::Press("c".into()));
+  folder_message(&mut app, FolderMessage::DragCancel);
+  assert_eq!(app.ui.playlist_drag, None);
+}
+
+#[test]
+fn the_drag_follows_the_pointer_and_the_release() {
+  let at = Point::new(1.0, 2.0);
+  let cases = [
+    (
+      iced::Event::Mouse(mouse::Event::CursorMoved { position: at }),
+      Some(FolderMessage::DragMoved(at)),
+    ),
+    (
+      iced::Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left)),
+      Some(FolderMessage::DragEnd),
+    ),
+    (
+      iced::Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Right)),
+      Some(FolderMessage::DragCancel),
+    ),
+    (
+      iced::Event::Window(window::Event::Unfocused),
+      Some(FolderMessage::DragCancel),
+    ),
+    (
+      iced::Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left)),
+      None,
+    ),
+    (iced::Event::Mouse(mouse::Event::CursorLeft), None),
+  ];
+  for (event, expected) in cases {
+    let message = drag_event(
+      event.clone(),
+      iced::event::Status::Captured,
+      window::Id::unique(),
+    );
+    assert_eq!(
+      format!("{message:?}"),
+      format!("{:?}", expected.map(folder_message_of)),
+      "{event:?}"
+    );
+  }
 }

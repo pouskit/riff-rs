@@ -2,9 +2,12 @@
 //! playlist no folder claims is at the root.
 
 use crate::app::{App, Effect, Message};
+use crate::library::SIDEBAR_COLLAPSED_WIDTH;
 use crate::screens::Screen;
-use crate::theme::icons;
-use crate::ui::{Modal, UiMessage};
+use crate::screens::chrome::MODAL_WIDTH;
+use crate::screens::right_panel::ellipsize;
+use crate::theme::{fonts, icons};
+use crate::ui::{Modal, SidebarTab, UiMessage};
 use crate::undo::Undo;
 use crate::user_data::{SidebarFolder, UserData};
 use crate::widgets::button::{filled, text_button, text_style, tonal_style};
@@ -13,13 +16,37 @@ use crate::widgets::menu::{Menu, MenuItem};
 use crate::widgets::text_field::text_field;
 use iced::alignment::Vertical;
 use iced::widget::{Column, button, column, container, row, scrollable, space, text};
-use iced::{Element, Fill, Point};
+use iced::{Element, Event, Fill, Point, event, mouse, window};
 use std::collections::{HashMap, HashSet};
 
 pub const MAX_FOLDERS: usize = 200;
 pub const MAX_NAME_CHARS: usize = 100;
 /// Height of the folder list in the "Move to folder" window.
 const PICK_HEIGHT: f32 = 240.0;
+/// Width of a name there: the window less its padding, that of the row, the icon and its gap.
+const PICK_NAME_WIDTH: f32 = MODAL_WIDTH - 2.0 * 20.0 - 2.0 * 12.0 - 18.0 - 8.0;
+/// Below it, a press that moves is still a click.
+const DRAG_THRESHOLD: f32 = 6.0;
+
+/// A playlist row held by the left button, followed by [`drag_event`].
+#[derive(Debug, Clone, PartialEq)]
+pub struct PlaylistDrag {
+  pub id: String,
+  /// First position seen since the press.
+  pub from: Option<Point>,
+  /// Past the threshold: the release is no longer a click.
+  pub moved: bool,
+  /// Escape or a lost window: the release drops nothing.
+  pub cancelled: bool,
+}
+
+impl PlaylistDrag {
+  /// Dragged now: the rows show it.
+  #[must_use]
+  pub fn active(&self) -> bool {
+    self.moved && !self.cancelled
+  }
+}
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum FolderMessage {
@@ -33,6 +60,12 @@ pub enum FolderMessage {
   ChooseFor(String),
   /// Takes a playlist out of its folder.
   Unfile(String),
+  /// Left button down on the row of a playlist.
+  Press(String),
+  DragMoved(Point),
+  /// Left button released.
+  DragEnd,
+  DragCancel,
 }
 
 /// Folder taken by [`UserData::delete_folder`], with its rank.
@@ -255,6 +288,68 @@ impl App {
           Vec::new()
         }
       }
+      FolderMessage::Press(id) => {
+        self.ui.playlist_drag = Some(PlaylistDrag {
+          id,
+          from: None,
+          moved: false,
+          cancelled: false,
+        });
+        Vec::new()
+      }
+      FolderMessage::DragMoved(at) => {
+        if let Some(drag) = &mut self.ui.playlist_drag {
+          let from = *drag.from.get_or_insert(at);
+          drag.moved |= from.distance(at) >= DRAG_THRESHOLD;
+        }
+        Vec::new()
+      }
+      FolderMessage::DragEnd => self.drop_playlist(),
+      FolderMessage::DragCancel => {
+        self.cancel_playlist_drag();
+        Vec::new()
+      }
+    }
+  }
+
+  /// Escape or a lost window. `true` if a drag was under way.
+  pub(crate) fn cancel_playlist_drag(&mut self) -> bool {
+    match &mut self.ui.playlist_drag {
+      Some(drag) if drag.active() => {
+        drag.cancelled = true;
+        true
+      }
+      // Still a click: its release may never come.
+      Some(drag) if !drag.moved => {
+        self.ui.playlist_drag = None;
+        false
+      }
+      _ => false,
+    }
+  }
+
+  /// The row of `id` publishes its click: `true` if that release ends a drag instead.
+  pub(crate) fn release_ends_drag(&mut self, id: &str) -> bool {
+    match &self.ui.playlist_drag {
+      Some(drag) if drag.moved => drag.id == id,
+      // A tap can release before the drag is listened to: forgotten here.
+      _ => {
+        self.ui.playlist_drag = None;
+        false
+      }
+    }
+  }
+
+  fn drop_playlist(&mut self) -> Vec<Effect> {
+    let folder =
+      drop_folder(self).map(|folder| folder.map(|at| self.data.sidebar_folders[at].id.clone()));
+    let (Some(drag), Some(folder)) = (self.ui.playlist_drag.take(), folder) else {
+      return Vec::new();
+    };
+    if self.data.move_to_folder(&drag.id, folder.as_deref()) {
+      vec![self.data_changed()]
+    } else {
+      Vec::new()
     }
   }
 
@@ -312,6 +407,43 @@ impl App {
   }
 }
 
+/// Where a release would file the dragged playlist: a folder, or `Some(None)` for the root. `None`: nowhere (no
+/// drag, pointer outside the rows of the library, library hidden or covered).
+#[must_use]
+pub fn drop_folder(app: &App) -> Option<Option<usize>> {
+  let shown = app.ui.sidebar_tab == SidebarTab::Playlists
+    && app.data.sidebar_width > SIDEBAR_COLLAPSED_WIDTH
+    && app.ui.modal.is_none()
+    && app.menu.is_none()
+    && app.dialog.is_none();
+  if !shown || !app.ui.playlist_drag.as_ref()?.active() {
+    return None;
+  }
+  Some(match *side_rows(app).get(app.ui.sidebar_hover?)? {
+    SideRow::Folder(at)
+    | SideRow::Playlist {
+      folder: Some(at), ..
+    } => Some(at),
+    _ => None,
+  })
+}
+
+/// While a row is held: the pointer is followed whatever takes the event. Not subscribed at rest.
+pub(crate) fn drag_event(
+  event: Event,
+  _status: event::Status,
+  _window: window::Id,
+) -> Option<Message> {
+  let message = match event {
+    Event::Mouse(mouse::Event::CursorMoved { position }) => FolderMessage::DragMoved(position),
+    Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left)) => FolderMessage::DragEnd,
+    Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Right))
+    | Event::Window(window::Event::Unfocused) => FolderMessage::DragCancel,
+    _ => return None,
+  };
+  Some(folder_message(message))
+}
+
 /// Name shown for a folder: a file can hold a blank one.
 #[must_use]
 pub fn folder_label(app: &App, folder: &SidebarFolder) -> String {
@@ -330,9 +462,14 @@ pub(crate) fn move_window<'a>(app: &'a App, playlist: &str, name: &str) -> Eleme
     let choose = ui(UiMessage::ModalChoose(folder.id.clone()));
     let label = row![
       icons::glyph_px(icons::SB_FOLDER, 18.0),
-      text(folder_label(app, folder))
-        .size(13)
-        .wrapping(text::Wrapping::None),
+      text(ellipsize(
+        &folder_label(app, folder),
+        13.0,
+        fonts::UI,
+        PICK_NAME_WIDTH
+      ))
+      .size(13)
+      .wrapping(text::Wrapping::None),
     ]
     .spacing(8)
     .align_y(Vertical::Center);

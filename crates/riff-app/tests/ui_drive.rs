@@ -25,6 +25,7 @@ use riff_app::account_worker::{AccountLikes, PageError, Verb};
 use riff_app::app::{Effect, Message};
 use riff_app::audio_prefs::{AudioMessage, AudioTab, EqCurve, SoundField};
 use riff_app::explore::ExploreMessage;
+use riff_app::folders::FolderMessage;
 use riff_app::i18n::{I18n, UI_KEYS};
 use riff_app::jam::code::JamCode;
 use riff_app::jam::state::{EntryMeta, JamState};
@@ -40,7 +41,7 @@ use riff_app::theme::cover::source_from_image;
 use riff_app::theme::fonts::UiFont;
 use riff_app::theme::tokens::playbar;
 use riff_app::ui::{HomeRow, ReplyTag, SearchFilter, TrackCommand, UiMessage};
-use riff_app::user_data::{DailyMix, DailyMixes, SavedAlbum, SongMixes, Track, UserData};
+use riff_app::user_data::{DailyMix, DailyMixes, Playlist, SavedAlbum, SongMixes, Track, UserData};
 use riff_app::visuals::blur;
 use riff_app::visuals::viz::FREQ_BINS;
 use std::collections::BTreeSet;
@@ -4126,4 +4127,165 @@ fn followed_folders() {
   d.click_text("Stop following “Podcasts”");
   assert_eq!(d.app.data.local_folders, folders[..2]);
   assert_eq!(d.app.data.local_files.len(), 3);
+}
+
+/// Left edge of the bar, `SIDEBAR` CSS pixels wide, at full resolution.
+fn snap_bar(d: &mut Driver, name: &str, height: f32) {
+  let width = riff_app::theme::tokens::css(d.app.data.sidebar_width as f32) + 40.0;
+  d.snap_crop(
+    name,
+    Rectangle::new(Point::ORIGIN, Size::new(width, height)),
+  );
+}
+
+/// Center of the first text `label`: the sidebar comes first in the tree.
+fn first_text(d: &mut Driver, label: &str) -> Point {
+  d.visible_texts()
+    .into_iter()
+    .find(|(content, _)| content == label)
+    .unwrap_or_else(|| panic!("no visible text {label:?}"))
+    .1
+    .center()
+}
+
+/// Drags the row `label` to `to`. The bench runs no subscription: its messages are sent by hand.
+fn drag_playlist(d: &mut Driver, label: &str, to: Point) {
+  let from = first_text(d, label);
+  let moved = |d: &mut Driver, at| {
+    d.send(Message::Ui(UiMessage::Folder(FolderMessage::DragMoved(at))));
+  };
+  d.hover(from);
+  d.press();
+  moved(d, from);
+  d.hover(to);
+  moved(d, to);
+}
+
+fn drop_playlist(d: &mut Driver) {
+  d.release();
+  d.send(Message::Ui(UiMessage::Folder(FolderMessage::DragEnd)));
+}
+
+#[test]
+#[ignore]
+fn playlist_folders() {
+  let mut app = drive_app();
+  app.i18n = I18n::load("fr", Path::new("absent")).into();
+  app.data.playlists.push(Playlist {
+    id: Some("pl-3".into()),
+    name: Some("夜のドライブで何度も繰り返し聴きたくなる曲を集めた長いプレイリスト".into()),
+    ..Playlist::default()
+  });
+  let mut d = Driver::new("playlist_folders", app);
+
+  // Created from the menu of a playlist: the window holds the field only, focused.
+  d.right_click_text("Night road");
+  d.snap("menu");
+  d.click_text("Déplacer vers un dossier");
+  d.focus_overlay();
+  for letter in ["S", "o", "i", "r"] {
+    d.key(keyboard::Key::Character(letter.into()), Some(letter));
+  }
+  d.snap("window-empty");
+  d.key(keyboard::Key::Named(key::Named::Enter), None);
+  assert_eq!(d.app.data.sidebar_folders[0].name, "Soir");
+  assert_eq!(d.app.data.folder_of("pl-1"), Some(0));
+  assert!(d.app.ui.modal.is_none());
+  d.advance(SETTLE);
+  d.leave();
+  d.snap("filed");
+
+  // The second one is dragged on the folder: ringed while held, filed on release, never opened.
+  let folder = first_text(&mut d, "Soir");
+  let screen = d.app.screen;
+  drag_playlist(&mut d, "Concentration", folder);
+  snap_bar(&mut d, "dragging", 1080.0);
+  drop_playlist(&mut d);
+  assert_eq!(d.app.data.folder_of("pl-2"), Some(0));
+  assert_eq!(d.app.screen, screen, "a drag opens nothing");
+  assert!(d.app.ui.playlist_drag.is_none());
+
+  // A press that barely moves stays a click.
+  let third = d.app.data.playlists[2].name.clone().unwrap_or_default();
+  let row = d
+    .visible_texts()
+    .into_iter()
+    .find(|(content, _)| content.starts_with('夜'))
+    .expect("the long name, cut")
+    .1
+    .center();
+  d.hover(row);
+  d.press();
+  d.send(Message::Ui(UiMessage::Folder(FolderMessage::DragMoved(
+    row,
+  ))));
+  drop_playlist(&mut d);
+  assert_eq!(d.app.ui.playlist_id.as_deref(), Some("pl-3"), "{third}");
+  assert_eq!(d.app.data.folder_of("pl-3"), None);
+
+  // Closed and opened again with a click.
+  d.click_text("Soir");
+  assert!(!d.app.data.sidebar_folders[0].open);
+  assert!(
+    d.visible_texts()
+      .iter()
+      .all(|(text, _)| text != "Night road")
+  );
+  d.leave();
+  d.snap("closed");
+  d.click_text("Soir");
+  assert!(d.app.data.sidebar_folders[0].open);
+
+  // The window with a folder to pick, and a long name in the narrowest bar.
+  d.app.data.sidebar_width = 256;
+  d.app.data.create_folder(
+    "とても長いフォルダの名前をここに書いて幅が足りなくなるまで続ける",
+    1,
+    1,
+  );
+  d.right_click_text("Soir");
+  d.snap("folder-menu");
+  d.escape();
+  for height in [1080.0, 720.0] {
+    d.resize(Size::new(height * 16.0 / 9.0, height));
+    d.advance(SETTLE);
+    d.leave();
+    d.snap(&format!("narrow-{height}"));
+    snap_bar(&mut d, &format!("narrow-crop-{height}"), height);
+  }
+  d.send(Message::Ui(UiMessage::Folder(FolderMessage::ChooseFor(
+    "pl-1".into(),
+  ))));
+  d.advance(SETTLE);
+  d.snap("window-720");
+  d.click_text("Annuler");
+
+  // Deleted without a question, the playlists back at the root; the toast gives it back.
+  d.right_click_text("Soir");
+  d.click_text("Supprimer le dossier");
+  assert_eq!(d.app.data.sidebar_folders.len(), 1);
+  assert_eq!(d.app.data.folder_of("pl-1"), None);
+  assert_eq!(d.app.data.playlists.len(), 3);
+  d.advance(SETTLE);
+  d.snap("deleted");
+  d.click_id("toast-undo");
+  assert_eq!(d.app.data.folder_of("pl-1"), Some(0));
+  assert_eq!(d.app.data.folder_of("pl-2"), Some(0));
+
+  // Collapsed to icons: the same entries with and without folders.
+  d.app.data.sidebar_width = 84;
+  d.advance(SETTLE);
+  let with: Vec<String> = d
+    .visible_names()
+    .into_iter()
+    .map(|(name, _)| name)
+    .collect();
+  d.snap("collapsed");
+  d.app.data.sidebar_folders.clear();
+  let without: Vec<String> = d
+    .visible_names()
+    .into_iter()
+    .map(|(name, _)| name)
+    .collect();
+  assert_eq!(with, without);
 }

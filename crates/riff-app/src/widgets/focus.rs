@@ -194,6 +194,13 @@ impl<'a, Message, Renderer> Focus<'a, Message, Renderer> {
     self
   }
 
+  /// Like [`Focus::observe_press`], the container staying in the tab order.
+  #[must_use]
+  pub fn notify_press(mut self, message: Option<Message>) -> Self {
+    self.on_any_press = message;
+    self
+  }
+
   /// Animated hover, press and ripple of the button (`widgets/touch.rs`).
   #[must_use]
   pub fn touch(mut self, touch: Touch<'a, Message>) -> Self {

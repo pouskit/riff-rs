@@ -10,8 +10,9 @@ use super::chrome::tip;
 use super::common::{list_context, playlist_cover_url};
 use super::right_panel::{ellipsize, text_width};
 use crate::app::{App, DEFAULT_WINDOW, Message};
-use crate::folders::{FolderMessage, SideRow, folder_label, side_rows};
+use crate::folders::{FolderMessage, PlaylistDrag, SideRow, drop_folder, folder_label, side_rows};
 use crate::images::{ImageKey, SIZE_ROW};
+use crate::motion::ViewPose;
 use crate::theme::tokens::{self, css as z, sidebar as sb};
 use crate::theme::{fonts, icons};
 use crate::ui::{ListId, ListRef, SidebarTab, TrackCommand, UiMessage};
@@ -22,6 +23,7 @@ use crate::widgets::button::outlined;
 use crate::widgets::focus::focusable;
 use crate::widgets::view_transition::view_transition;
 use iced::alignment::{Horizontal, Vertical};
+use iced::mouse;
 use iced::widget::scrollable::{Direction, Scrollbar};
 use iced::widget::text::{LineHeight, Shaping, Wrapping};
 use iced::widget::{
@@ -503,9 +505,21 @@ struct Entry<'a> {
   open: Message,
   /// Cross button (`onAction`): removes the pin.
   action: Option<Message>,
+  context: Option<Box<dyn Fn(Point) -> Message + 'a>>,
+  filing: Filing,
+}
+
+/// What only the rows of folders and of their playlists have.
+#[derive(Default)]
+struct Filing {
   /// Glyph at the end of a folder row: open or closed.
   chevron: Option<&'static str>,
-  context: Option<Box<dyn Fn(Point) -> Message + 'a>>,
+  /// Message of a left press, which can start a drag.
+  press: Option<Message>,
+  /// Folder a release would file the dragged playlist in.
+  target: bool,
+  /// Row being dragged.
+  grabbed: bool,
 }
 
 /// `.sb-lib-row`: 76 px, radius 16, active in `secondary-container`, hover at 8 %. `index` is the rank
@@ -543,13 +557,27 @@ fn lib_row<'a>(
   if let Some(message) = entry.action {
     content = content.push(action_slot(app, c, hovered, message));
   }
-  if let Some(glyph) = entry.chevron {
+  if let Some(glyph) = entry.filing.chevron {
     content = content.push(
       container(icons::glyph_px(glyph, sb::CHEVRON))
         .style(move |_| container::Style::default().color(c.variant)),
     );
   }
   let active = entry.active;
+  let Filing {
+    press,
+    target,
+    grabbed,
+    ..
+  } = entry.filing;
+  let dragging = app
+    .ui
+    .playlist_drag
+    .as_ref()
+    .is_some_and(PlaylistDrag::active);
+  // Without its action a button leaves the cursor to the `mouse_area`. The grabbed row keeps it: its release
+  // must reach it, or it would stay pressed.
+  let clickable = !dragging || grabbed;
   let body = button(content)
     .padding(Padding {
       top: dim.padding_y,
@@ -569,15 +597,25 @@ fn lib_row<'a>(
           None
         },
         text_color: c.on_surface,
-        border: border::rounded(sb::ROW_RADIUS),
+        border: if target {
+          border::rounded(sb::ROW_RADIUS)
+            .width(sb::DROP_RING)
+            .color(c.primary)
+        } else {
+          border::rounded(sb::ROW_RADIUS)
+        },
         ..button::Style::default()
       }
     })
-    .on_press(entry.open.clone());
-  let area = mouse_area(body)
+    .on_press_maybe(clickable.then(|| entry.open.clone()));
+  let mut area = mouse_area(body)
     .on_enter(ui(UiMessage::SidebarRowEntered(index)))
     .on_exit(ui(UiMessage::SidebarRowLeft(index)));
+  if dragging {
+    area = area.interaction(mouse::Interaction::Grabbing);
+  }
   let focus = focusable(area)
+    .notify_press(press)
     .on_activate(Some(entry.open))
     .radius(sb::ROW_RADIUS);
   let row: Element<'a, Message> = match entry.context {
@@ -586,14 +624,19 @@ fn lib_row<'a>(
   };
   // `sbRowFadeIn`: the fade renders through a veil of the bar background, which carries neither image nor glow.
   let sidebar_bg = app.theme.theme.extended_palette().background.weaker.color;
-  view_transition(
-    row,
-    app.entry_motion.sidebar_pose(rank, app.now),
-    (!app.immersive_active()).then_some(sidebar_bg),
-  )
-  .centered()
-  .spill(sb::ENTER_OFFSET)
-  .into()
+  let pose = if grabbed {
+    Some(ViewPose {
+      opacity: sb::GRABBED_OPACITY,
+      offset_y: 0.0,
+      scale: 1.0,
+    })
+  } else {
+    app.entry_motion.sidebar_pose(rank, app.now)
+  };
+  view_transition(row, pose, (!app.immersive_active()).then_some(sidebar_bg))
+    .centered()
+    .spill(sb::ENTER_OFFSET)
+    .into()
 }
 
 /// `.sb-lib-section-label`, or a discreet link to a screen when `target` is given.
@@ -697,8 +740,8 @@ fn track_row<'a>(
       playing,
       open: ui(UiMessage::SidebarPlayTrack(Box::new(track.clone()))),
       action,
-      chevron: None,
       context,
+      filing: Filing::default(),
     },
   )
 }
@@ -706,6 +749,7 @@ fn track_row<'a>(
 fn playlists_feed<'a>(app: &'a App, c: Roles, rows: &mut Vec<Element<'a, Message>>) {
   // The link to the screen is not ranked: `--i` counts the rows alone.
   let mut links = 0;
+  let target = drop_folder(app).flatten();
   for side in side_rows(app) {
     let place = (rows.len(), rows.len() - links);
     rows.push(match side {
@@ -728,9 +772,16 @@ fn playlists_feed<'a>(app: &'a App, c: Roles, rows: &mut Vec<Element<'a, Message
       }
       SideRow::Link(screen) => {
         links += 1;
-        screen_link(app, c, screen)
+        // A row like another for a drop.
+        mouse_area(container(screen_link(app, c, screen)).width(Fill))
+          .on_enter(ui(UiMessage::SidebarRowEntered(place.0)))
+          .on_exit(ui(UiMessage::SidebarRowLeft(place.0)))
+          .into()
       }
-      SideRow::Folder(at) => folder_row(app, c, place, &app.data.sidebar_folders[at]),
+      SideRow::Folder(at) => {
+        let folder = &app.data.sidebar_folders[at];
+        folder_row(app, c, place, folder, target == Some(at))
+      }
       SideRow::Playlist { at, folder } => {
         let row = playlist_row(app, c, place, &app.data.playlists[at]);
         if folder.is_some() {
@@ -770,8 +821,8 @@ fn liked_row<'a>(app: &'a App, c: Roles, (index, rank): (usize, usize)) -> Eleme
       playing: false,
       open: Message::Navigate(Screen::Liked),
       action: None,
-      chevron: None,
       context: Some(Box::new(list_context(ListRef::Liked))),
+      filing: Filing::default(),
     },
   )
 }
@@ -789,6 +840,7 @@ fn folder_row<'a>(
   c: Roles,
   (index, rank): (usize, usize),
   folder: &SidebarFolder,
+  target: bool,
 ) -> Element<'a, Message> {
   let holds_shown =
     shown_playlist(app).is_some_and(|shown| folder.playlists.iter().any(|id| id == shown));
@@ -820,17 +872,21 @@ fn folder_row<'a>(
       playing: false,
       open: ui(UiMessage::Folder(FolderMessage::Toggle(id))),
       action: None,
-      chevron: Some(if folder.open {
-        icons::PL_CHEVRON_UP
-      } else {
-        icons::PL_CHEVRON_DOWN
-      }),
       context: Some(Box::new(move |position| {
         ui(UiMessage::Folder(FolderMessage::Menu(
           context.clone(),
           position,
         )))
       })),
+      filing: Filing {
+        chevron: Some(if folder.open {
+          icons::PL_CHEVRON_UP
+        } else {
+          icons::PL_CHEVRON_DOWN
+        }),
+        target,
+        ..Filing::default()
+      },
     },
   )
 }
@@ -873,7 +929,15 @@ fn playlist_row<'a>(
       playing: false,
       open: ui(UiMessage::OpenPlaylist(id.clone())),
       action: None,
-      chevron: None,
+      filing: Filing {
+        press: Some(ui(UiMessage::Folder(FolderMessage::Press(id.clone())))),
+        grabbed: app
+          .ui
+          .playlist_drag
+          .as_ref()
+          .is_some_and(|drag| drag.active() && drag.id == id),
+        ..Filing::default()
+      },
       context: Some(Box::new(list_context(ListRef::Playlist(id)))),
     },
   )
@@ -901,8 +965,8 @@ fn albums_feed<'a>(app: &'a App, c: Roles, rows: &mut Vec<Element<'a, Message>>)
       playing: false,
       open: Message::Navigate(Screen::Library),
       action: None,
-      chevron: None,
       context: None,
+      filing: Filing::default(),
     },
   ));
   if app.data.saved_albums.is_empty() {
@@ -934,10 +998,10 @@ fn albums_feed<'a>(app: &'a App, c: Roles, rows: &mut Vec<Element<'a, Message>>)
         playing: false,
         open: ui(UiMessage::OpenSavedAlbum(at)),
         action: None,
-        chevron: None,
         context: Some(Box::new(list_context(ListRef::Album(Box::new(
           album.clone(),
         ))))),
+        filing: Filing::default(),
       },
     ));
   }

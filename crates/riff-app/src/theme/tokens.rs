@@ -820,6 +820,9 @@ pub mod sidebar {
   /// Chevron of a folder row, and left margin of the playlists inside.
   pub const CHEVRON: f32 = 18.0;
   pub const FOLDER_INDENT: f32 = css(16.0);
+  /// Ring of the folder a dragged playlist would go to, and opacity of the row being dragged.
+  pub const DROP_RING: f32 = 2.0;
+  pub const GRABBED_OPACITY: f32 = 0.45;
   /// `.sb-lib-row:hover`: `on-surface` at 8 % (`styles.css:11491`).
   pub const ROW_HOVER_SHARE: f32 = 0.08;
   /// `.sb-lib-cover` : 60 px, `border-radius: 14px` (`styles.css:11498-11504`).
