@@ -18,6 +18,24 @@ pub fn source_from_image(bytes: &[u8]) -> Result<Rgb, image::ImageError> {
   Ok(extract_color(&pixels))
 }
 
+/// Source colour of decoded RGBA pixels of rows of `width`, on a grid of 64 by 64 at most.
+#[must_use]
+pub fn source_from_rgba(rgba: &[u8], width: u32) -> Rgb {
+  let stride = width as usize * 4;
+  let rows = rgba.len().checked_div(stride).unwrap_or(0);
+  if rows == 0 {
+    return crate::theme::scheme::DEFAULT_SOURCE;
+  }
+  let (across, down) = ((width as usize).div_ceil(64), rows.div_ceil(64));
+  let pixels: Vec<Rgb> = rgba
+    .chunks_exact(stride)
+    .step_by(down)
+    .flat_map(|row| row.chunks_exact(4).step_by(across))
+    .map(|p| Rgb::new(p[0], p[1], p[2]))
+    .collect();
+  extract_color(&pixels)
+}
+
 #[cfg(test)]
 mod tests {
   use super::*;
