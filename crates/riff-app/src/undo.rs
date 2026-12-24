@@ -2,6 +2,7 @@
 
 use crate::app::{App, Effect, toast_timer};
 use crate::library::DeletedPlaylist;
+use crate::player::SavedQueue;
 use crate::user_data::Track;
 use std::time::Instant;
 
@@ -13,6 +14,7 @@ pub enum Undo {
     removed: Vec<(usize, Track)>,
   },
   Playlist(Box<DeletedPlaylist>),
+  Queue(Box<SavedQueue>),
 }
 
 impl App {
@@ -60,6 +62,14 @@ impl App {
     match undo {
       Undo::PlaylistTracks { id, removed } => self.data.restore_to_playlist(&id, removed),
       Undo::Playlist(deleted) => self.data.restore_playlist(*deleted),
+      // A jam opened since has its own queue.
+      Undo::Queue(saved) => {
+        if self.jam.is_none() && self.player.restore_queue(*saved) {
+          // A refill of the cleared radio answers too late to lower these.
+          self.ui.radio_loading = false;
+          self.ui.radio_waiting = false;
+        }
+      }
     }
     vec![self.data_changed()]
   }

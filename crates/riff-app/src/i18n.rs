@@ -897,6 +897,7 @@ pub const UI_KEYS: &[&str] = &[
   "Removed 1 track",
   "Removed {count} tracks",
   "Undo",
+  "Queue cleared",
   "Added to \"{name}\"",
   "Added {count} tracks to \"{name}\"",
   "Delete playlist \"{name}\"?",

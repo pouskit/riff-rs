@@ -1,6 +1,8 @@
 use super::*;
 use crate::app::Message;
 use crate::i18n::I18n;
+use crate::jam::Role;
+use crate::jam::state::JamState;
 use crate::library::FAVORITES_SCOPE;
 use crate::settings::NativeSettings;
 use crate::ui::{ListId, TrackCommand, UiMessage};
@@ -266,4 +268,107 @@ fn replacing_the_data_drops_the_offer() {
   );
   assert!(app.update(Message::Undo(offered)).is_empty());
   assert_eq!(listed(&app, &id), ["b"]);
+}
+
+/// Queue `a b c d`, `b` playing, `a` heard before it.
+fn playing() -> App {
+  let mut app = app();
+  app
+    .player
+    .restore(tracks(&["a", "b", "c", "d"]), Some(0), Some(track("a")));
+  app.player.play_at(1);
+  app
+}
+
+fn queued(app: &App) -> Vec<&str> {
+  ids(&app.player.queue)
+}
+
+#[test]
+fn a_cleared_queue_comes_back_as_it_was() {
+  let mut app = playing();
+  app.player.set_shuffle(true);
+  app.player.radio = true;
+  app.player.radio_seed = Some(track("seed"));
+  app.player.radio_continuation = Some("next".to_string());
+  let before = app.player.clone();
+  ui(&mut app, UiMessage::ClearQueue);
+  assert!(app.player.queue.is_empty() && !app.player.radio);
+  assert_eq!(offer(&app), "Queue cleared");
+  // A refill sent before the clear would answer for an older radio and leave the flag set.
+  app.ui.radio_loading = true;
+  let generation = app.player.radio_gen;
+  undo(&mut app);
+  assert_eq!(app.player.queue, before.queue);
+  assert_eq!(app.player.index, Some(1));
+  assert_eq!(app.player.queue_history, before.queue_history);
+  assert!(app.player.radio && app.player.shuffle);
+  assert_eq!(app.player.radio_seed, before.radio_seed);
+  assert_eq!(app.player.radio_continuation, before.radio_continuation);
+  assert!(app.player.radio_gen > generation && !app.ui.radio_loading);
+  assert_eq!(
+    app.player.ranks(0, 4).collect::<Vec<_>>(),
+    before.ranks(0, 4).collect::<Vec<_>>()
+  );
+  app.player.set_shuffle(false);
+  assert_eq!(queued(&app), ["a", "b", "c", "d"]);
+}
+
+#[test]
+fn a_shuffle_switched_off_meanwhile_applies_to_the_queue_given_back() {
+  let mut app = playing();
+  app.player.set_shuffle(true);
+  ui(&mut app, UiMessage::ClearQueue);
+  app.player.set_shuffle(false);
+  undo(&mut app);
+  assert_eq!(queued(&app), ["a", "b", "c", "d"]);
+  assert_eq!(app.player.index, Some(1));
+}
+
+#[test]
+fn another_track_started_meanwhile_is_not_taken_for_the_old_place() {
+  let mut app = playing();
+  ui(&mut app, UiMessage::ClearQueue);
+  app.player.play_external(track("z"), None);
+  undo(&mut app);
+  assert_eq!(queued(&app), ["a", "b", "c", "d"]);
+  assert_eq!(app.player.index, None);
+}
+
+#[test]
+fn a_queue_filled_meanwhile_gets_the_rest_at_its_end() {
+  let mut app = playing();
+  ui(&mut app, UiMessage::ClearQueue);
+  app.player.enqueue(tracks(&["new"]));
+  app.ui.radio_loading = true;
+  undo(&mut app);
+  assert_eq!(queued(&app), ["new", "c", "d"]);
+  assert_eq!(app.player.pending_manual(), 1, "only the one added by hand");
+  assert!(
+    app.ui.radio_loading,
+    "the request in flight is not this queue's"
+  );
+}
+
+#[test]
+fn clearing_an_empty_queue_offers_nothing_and_keeps_the_earlier_offer() {
+  let mut app = app();
+  let id = with_playlist(&mut app, &["a", "b"]);
+  select(&mut app, ListId::Playlist, &["a"]);
+  ui(&mut app, UiMessage::SelectionRemove);
+  let offered = generation(&app);
+  ui(&mut app, UiMessage::ClearQueue);
+  assert_eq!(generation(&app), offered);
+  undo(&mut app);
+  assert_eq!(listed(&app, &id), ["a", "b"]);
+}
+
+#[test]
+fn a_jam_opened_meanwhile_keeps_its_own_queue() {
+  let mut app = playing();
+  ui(&mut app, UiMessage::ClearQueue);
+  app.jam = Some(Box::new(JamState::new(Role::Guest, "Ana")));
+  undo(&mut app);
+  assert!(app.player.queue.is_empty());
+  assert!(app.undo.is_none());
 }

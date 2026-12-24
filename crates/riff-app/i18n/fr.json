@@ -858,6 +858,7 @@
  "Removed 1 track": "1 titre retiré",
  "Removed {count} tracks": "{count} titres retirés",
  "Undo": "Annuler",
+ "Queue cleared": "File vidée",
  "Added to \"{name}\"": "Ajouté à « {name} »",
  "Added {count} tracks to \"{name}\"": "{count} titres ajoutés à « {name} »",
  "Delete playlist \"{name}\"?": "Supprimer la playlist « {name} » ?",

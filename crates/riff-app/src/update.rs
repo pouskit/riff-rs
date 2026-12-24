@@ -4091,8 +4091,12 @@ Platform: {}
         if self.jam.is_some() {
           return self.jam_divert(Op::Clear).unwrap_or_default();
         }
-        self.player.clear_queue();
-        Vec::new()
+        let saved = self.player.clear_queue();
+        if saved.is_empty() {
+          return Vec::new();
+        }
+        let message = self.i18n.t("Queue cleared");
+        self.offer_undo(Undo::Queue(Box::new(saved)), &message)
       }
       UiMessage::OpenPlaylist(id) => self.open_playlist(id),
       UiMessage::NewPlaylist => self.open_modal(Modal::CreatePlaylist {
