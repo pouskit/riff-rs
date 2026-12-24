@@ -923,7 +923,10 @@ mod tests {
     };
     let (alone, both) = (heard(false), heard(true));
     // The beat of two tones is faster than the attack: within 1 dB, and never past full scale.
-    assert!(both < alone * 1.12 && both <= 1.0, "{both} for {alone} alone");
+    assert!(
+      both < alone * 1.12 && both <= 1.0,
+      "{both} for {alone} alone"
+    );
   }
 
   #[test]
