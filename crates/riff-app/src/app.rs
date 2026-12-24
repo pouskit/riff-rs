@@ -2881,6 +2881,10 @@ impl Program {
         self.show_main(),
         self.update(Message::Jam(JamMessage::Invited(code))),
       ]),
+      SystemEvent::OpenPlaylist(list) => Task::batch([
+        self.show_main(),
+        self.update(Message::Ui(UiMessage::OpenSharedList(Box::new(list)))),
+      ]),
       SystemEvent::ToggleWindow if self.system.main_hidden => self.show_main(),
       SystemEvent::ToggleWindow => self.hide_main(),
       SystemEvent::Command(command) => {

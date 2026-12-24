@@ -30,6 +30,7 @@ use crate::widgets::menu::{Menu, MenuItem};
 use crate::widgets::toast::ToastKind;
 use riff_audio::{AudioError, Event as AudioEvent, TrackLevel};
 use riff_core::discovery::{LikedWorks, base_track_key};
+use riff_core::services::shared_list::SharedList;
 use riff_core::services::ytm_items::{is_artist_id, is_collection_id};
 use riff_core::services::ytm_radio::is_video_id;
 use riff_core::util::{get_track_normalized_key, now_millis, strip_youtube_topic};
@@ -2197,6 +2198,7 @@ impl App {
     self.ui.album.grid_covers = grid;
     self.ui.album.error = None;
     self.ui.album.loading_more = false;
+    self.ui.album.shared = None;
     self.ui.search.history_open = false;
     let mut effects = self.update(crate::app::Message::Navigate(Screen::Album));
     let request = album_tracks_request(ReplyTag::AlbumTracks { run }, &album, false);
@@ -2213,6 +2215,76 @@ impl App {
         effects.push(request);
       }
     }
+    effects
+  }
+
+  /// The page of a shared playlist. Its link may come from anyone: nothing is saved nor played.
+  pub(crate) fn open_shared_list(&mut self, list: SharedList) -> Vec<Effect> {
+    // A link can come from outside while a menu or the playback panel covers the page.
+    self.close_menu();
+    self.close_expanded();
+    let album = SavedAlbum {
+      title: Some(list.name().to_string()),
+      kind: Some("Playlist".to_string()),
+      ..SavedAlbum::default()
+    };
+    let mut effects = self.open_album(album, Some(Vec::new()), Vec::new());
+    self.ui.album.loading = true;
+    effects.push(post_json(
+      ReplyTag::SharedTracks {
+        run: self.ui.album.run,
+      },
+      "/api/ytm-songs",
+      &json!({ "ids": list.ids() }),
+    ));
+    self.ui.album.shared = Some(list);
+    effects
+  }
+
+  fn shared_reply(&mut self, run: u64, result: Result<Value, String>) -> Vec<Effect> {
+    if run != self.ui.album.run {
+      return Vec::new();
+    }
+    let Some(asked) = self.ui.album.shared.as_ref().map(|list| list.ids().len()) else {
+      return Vec::new();
+    };
+    self.ui.album.loading = false;
+    let mut tracks = album_payload(result).map_or_else(|_| Vec::new(), |v| tracks_of(&v["tracks"]));
+    tracks.truncate(asked);
+    if tracks.is_empty() {
+      self.ui.album.error = Some("This playlist could not be loaded".to_string());
+      return Vec::new();
+    }
+    let missing = asked - tracks.len();
+    self.ui.album.tracks = tracks;
+    self.entered_rows(Screen::Album);
+    if missing == 0 {
+      return Vec::new();
+    }
+    vec![toast_effect(&self.i18n.count(
+      missing,
+      "1 track could not be loaded",
+      "{count} tracks could not be loaded",
+    ))]
+  }
+
+  /// The heart of a shared list: a local playlist of it, opened. Nothing to keep before its tracks are there.
+  pub(crate) fn save_shared_list(&mut self) -> Vec<Effect> {
+    if self.ui.album.tracks.is_empty() {
+      return Vec::new();
+    }
+    let name = self.ui.album.album.title.clone().unwrap_or_default();
+    let tracks = self.ui.album.tracks.clone();
+    let now = now_ms();
+    let unique = self.next_unique();
+    let Some(id) = self.data.create_playlist(&name, tracks, now, unique) else {
+      return Vec::new();
+    };
+    let mut effects = vec![
+      self.data_changed(),
+      toast_effect_kind("Playlist saved", ToastKind::Success),
+    ];
+    effects.extend(self.open_playlist(id));
     effects
   }
 
@@ -3960,6 +4032,9 @@ Platform: {}
         .map_or_else(Vec::new, |album| self.open_album(album, None, Vec::new())),
       UiMessage::OpenLocalAlbum(name) => self.open_local_album(&name),
       UiMessage::ToggleSaveAlbum => {
+        if self.ui.album.shared.is_some() {
+          return self.save_shared_list();
+        }
         let album = self.ui.album.album.clone();
         // A link without tracks has nothing to keep.
         if self.ui.album.tracks.is_empty() && (album.title.is_none() || album.is_linked()) {
@@ -3968,6 +4043,7 @@ Platform: {}
         self.data.toggle_saved_album(&album);
         vec![self.data_changed()]
       }
+      UiMessage::OpenSharedList(list) => self.open_shared_list(*list),
       UiMessage::OpenArtist(name) => self.open_artist(&name),
       UiMessage::ArtistToggleExpanded => self.toggle_artist_songs(),
       UiMessage::ArtistToggleVideos => {
@@ -4780,6 +4856,7 @@ Platform: {}
         Vec::new()
       }
       ReplyTag::AlbumTracks { run } => self.album_reply(run, result),
+      ReplyTag::SharedTracks { run } => self.shared_reply(run, result),
       ReplyTag::Suggest { token } => {
         self.suggest_reply(token, result);
         Vec::new()

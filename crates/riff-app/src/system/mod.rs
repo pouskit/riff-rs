@@ -25,6 +25,9 @@ pub mod wallpaper;
 pub mod ytm_page;
 
 use crate::jam::code::JamCode;
+use crate::jam::link;
+use crate::playlist_link;
+use riff_core::services::shared_list::SharedList;
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
@@ -46,6 +49,41 @@ pub enum Command {
   SeekTo(Duration),
 }
 
+/// What a link from outside asks to open.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Invite {
+  Jam(JamCode),
+  Playlist(SharedList),
+}
+
+impl Invite {
+  /// `None`: neither an invitation to a jam nor a shared playlist.
+  #[must_use]
+  pub fn from_link(link: &str) -> Option<Self> {
+    link::code_from_link(link)
+      .map(Self::Jam)
+      .or_else(|| playlist_link::from_link(link).map(Self::Playlist))
+  }
+
+  /// Link that opens Riff directly.
+  #[must_use]
+  pub fn app_link(&self) -> String {
+    match self {
+      Self::Jam(code) => link::app_link(code),
+      Self::Playlist(list) => playlist_link::app_link(list),
+    }
+  }
+}
+
+impl From<Invite> for SystemEvent {
+  fn from(invite: Invite) -> Self {
+    match invite {
+      Invite::Jam(code) => Self::JoinJam(code),
+      Invite::Playlist(list) => Self::OpenPlaylist(list),
+    }
+  }
+}
+
 /// Event from the system to the application.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SystemEvent {
@@ -53,6 +91,8 @@ pub enum SystemEvent {
   Show(Vec<PathBuf>),
   /// Invite link: show the window and ask about this jam.
   JoinJam(JamCode),
+  /// Link of a shared playlist: show the window on its page.
+  OpenPlaylist(SharedList),
   Command(Command),
   /// Notification area menu: show or hide the window.
   ToggleWindow,

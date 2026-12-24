@@ -5,7 +5,7 @@ use super::code::{ALPHABET, CODE_LEN, JamCode};
 /// Web page of an invitation. The code goes after `#`: the server never receives it.
 pub const PAGE_URL: &str = "https://pouskit.github.io/riff-rs/jam/";
 /// Length of the scheme and host of [`PAGE_URL`], compared without case unlike the path.
-const PAGE_ORIGIN_LEN: usize = "https://pouskit.github.io".len();
+pub(crate) const PAGE_ORIGIN_LEN: usize = "https://pouskit.github.io".len();
 const APP_SCHEME: &str = "riff:";
 const APP_URL: &str = "riff://jam/";
 /// A longer link is not even looked at.
@@ -43,7 +43,7 @@ pub fn code_from_link(link: &str) -> Option<JamCode> {
 }
 
 /// What follows `head`, compared without ASCII case.
-fn after<'a>(text: &'a str, head: &str) -> Option<&'a str> {
+pub(crate) fn after<'a>(text: &'a str, head: &str) -> Option<&'a str> {
   let (start, rest) = text.split_at_checked(head.len())?;
   start.eq_ignore_ascii_case(head).then_some(rest)
 }

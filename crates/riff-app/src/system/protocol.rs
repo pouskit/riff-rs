@@ -1,6 +1,6 @@
 //! Local channel protocol: one JSON request per line, 64 KB at most, read with a timeout.
 
-use crate::jam::link;
+use super::Invite;
 use serde::{Deserialize, Serialize};
 use std::fmt;
 use std::time::Duration;
@@ -95,7 +95,7 @@ impl Request {
   /// Rejects requests whose paths are excessive or contain a nul byte, and links that are not invitations.
   pub fn validate(self) -> Result<Self, ProtocolError> {
     if let Self::Open { link } = &self
-      && link::code_from_link(link).is_none()
+      && Invite::from_link(link).is_none()
     {
       return Err(ProtocolError::Invalid(NOT_A_LINK.into()));
     }
@@ -313,6 +313,27 @@ mod tests {
         link: "riff://jam/K7Q-M2X".into()
       })
     );
+  }
+
+  #[tokio::test]
+  async fn parses_open_with_a_playlist_link_and_nothing_near_it() {
+    let link = "riff://playlist/1.Um9hZA.dQw4w9WgXcQ";
+    assert_eq!(
+      read_open(link).await,
+      Ok(Request::Open { link: link.into() })
+    );
+    let long = format!("riff://playlist/1.Um9hZA.{}", "A".repeat(10_000));
+    for bad in [
+      "riff://playlist/",
+      "riff://playlist/2.Um9hZA.dQw4w9WgXcQ",
+      "riff://playlist/1.Um9hZA.dQw4w9WgXc",
+      &long,
+    ] {
+      assert!(
+        matches!(read_open(bad).await, Err(ProtocolError::Invalid(_))),
+        "{bad:.40}"
+      );
+    }
   }
 
   #[tokio::test]

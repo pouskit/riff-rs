@@ -17,6 +17,7 @@ use crate::theme::tokens::album_detail as metrics;
 use crate::theme::tokens::home as page;
 use crate::theme::{fonts, icons};
 use crate::ui::{AlbumView, ListId, ListRef, UiMessage};
+use crate::ui_ids::named;
 use crate::user_data::SavedAlbum;
 use crate::widgets::button::outline;
 use crate::widgets::focus::focusable;
@@ -54,9 +55,9 @@ fn is_nameless(view: &AlbumView) -> bool {
   view.album.title.is_none() && (view.loading || view.error.is_some())
 }
 
-/// The artist line, blank while a list opened by its id waits for its author.
+/// The artist line, blank while a list opened by its id waits for its author, and for a shared list, which has none.
 fn artists_of<'a>(view: &AlbumView, roles: Roles) -> Element<'a, Message> {
-  if is_nameless(view) {
+  if is_nameless(view) || view.shared.is_some() {
     return space().into();
   }
   artist_line(
@@ -286,26 +287,36 @@ fn actions<'a>(app: &'a App, roles: Roles, shown: (bool, bool)) -> Row<'a, Messa
 /// The save button, absent for a mix and with the "Albums" view hidden.
 fn save<'a>(app: &'a App, roles: Roles) -> Option<Element<'a, Message>> {
   let view = &app.ui.album;
+  let shared = view.shared.is_some();
   // A link without tracks has nothing to keep.
-  let empty_link = view.tracks.is_empty() && (view.album.title.is_none() || view.album.is_linked());
+  let empty_link =
+    view.tracks.is_empty() && (view.album.title.is_none() || view.album.is_linked() || shared);
   if view.is_mix() || empty_link {
     return None;
   }
-  let saved = app.data.is_album_saved(&view.album);
+  // A shared list is kept as a new playlist each time: its heart is never filled.
+  let saved = !shared && app.data.is_album_saved(&view.album);
   let glyph = if saved {
     icons::FAVORITE_FILLED
   } else {
     icons::FAVORITE
   };
   Some(tip(
-    icon_pill(
-      roles,
-      glyph,
-      metrics::SAVE_ICON,
-      metrics::SAVE_SIZE,
-      Message::Ui(UiMessage::ToggleSaveAlbum),
+    named(
+      "album-save",
+      icon_pill(
+        roles,
+        glyph,
+        metrics::SAVE_ICON,
+        metrics::SAVE_SIZE,
+        Message::Ui(UiMessage::ToggleSaveAlbum),
+      ),
     ),
-    app.i18n.t(tips::save_album(saved)),
+    app.i18n.t(if shared {
+      "Save playlist"
+    } else {
+      tips::save_album(saved)
+    }),
   ))
 }
 
@@ -443,7 +454,7 @@ fn tracks<'a>(app: &'a App, roles: Roles) -> Element<'a, Message> {
     let color = Color::from_rgb8(scheme.red, scheme.green, scheme.blue);
     let reason = app.i18n.t(error);
     // What became of a link is said as it is.
-    let message = if view.album.is_linked() {
+    let message = if view.album.is_linked() || view.shared.is_some() {
       reason
     } else {
       app

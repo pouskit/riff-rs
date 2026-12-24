@@ -1,10 +1,9 @@
 //! Startup: single instance, second instance, local channel shared with the rest of the application.
 
-use super::SystemEvent;
 use super::channel::{self, Claim, Opening, Server};
 use super::host::Report;
 use super::protocol::LyricsState;
-use crate::jam::code::JamCode;
+use super::{Invite, SystemEvent};
 use crate::jam::link;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock};
@@ -31,14 +30,14 @@ pub enum Outcome {
 pub enum Launch {
   Args(Vec<String>),
   /// `None`: a link that does not read.
-  Link(Option<JamCode>),
+  Link(Option<Invite>),
 }
 
 impl Launch {
   #[must_use]
   pub fn read(args: Vec<String>) -> Self {
     match args.iter().find(|arg| link::is_app_scheme(arg)) {
-      Some(arg) => Self::Link(link::code_from_link(arg)),
+      Some(arg) => Self::Link(Invite::from_link(arg)),
       None => Self::Args(args),
     }
   }
@@ -52,10 +51,10 @@ impl Launch {
     }
   }
 
-  fn code(&self) -> Option<&JamCode> {
+  fn invite(&self) -> Option<&Invite> {
     match self {
       Self::Args(_) => None,
-      Self::Link(code) => code.as_ref(),
+      Self::Link(invite) => invite.as_ref(),
     }
   }
 }
@@ -126,8 +125,8 @@ pub fn files_from_args(args: &[String], cwd: &Path) -> Vec<PathBuf> {
 /// Events of this instance. A link given at its launch is the first one.
 fn open_events(launch: &Launch) -> mpsc::UnboundedSender<SystemEvent> {
   let (tx, rx) = mpsc::unbounded_channel();
-  if let Some(code) = launch.code() {
-    let _ = tx.send(SystemEvent::JoinJam(code.clone()));
+  if let Some(invite) = launch.invite() {
+    let _ = tx.send(invite.clone().into());
   }
   if let Ok(mut slot) = RECEIVER.lock() {
     *slot = Some(rx);
@@ -148,7 +147,7 @@ pub fn acquire(launch: &Launch) -> Outcome {
         while let Some(opening) = received.recv().await {
           let event = match opening {
             Opening::Files(paths) => SystemEvent::Show(paths),
-            Opening::Jam(code) => SystemEvent::JoinJam(code),
+            Opening::Invite(invite) => invite.into(),
           };
           if forward.send(event).is_err() {
             break;
@@ -163,8 +162,8 @@ pub fn acquire(launch: &Launch) -> Outcome {
     Ok(Claim::Existing) if super::autostart::is_tray_launch(launch.args()) => Outcome::Exit(0),
     Ok(Claim::Existing) => {
       let sent = runtime().block_on(async {
-        if let Some(code) = launch.code() {
-          return channel::notify_open(&label, link::app_link(code)).await;
+        if let Some(invite) = launch.invite() {
+          return channel::notify_open(&label, invite.app_link()).await;
         }
         let cwd = std::env::current_dir().unwrap_or_default();
         let files = files_from_args(launch.args(), &cwd)
@@ -184,7 +183,7 @@ pub fn acquire(launch: &Launch) -> Outcome {
     Err(error) => {
       // No channel: the application starts anyway, without single instance or `riff lyrics`.
       tracing::warn!(%error, "local channel unavailable");
-      if launch.code().is_some() {
+      if launch.invite().is_some() {
         // The link of this launch still gets its question.
         drop(open_events(launch));
       }
@@ -196,6 +195,8 @@ pub fn acquire(launch: &Launch) -> Outcome {
 #[cfg(test)]
 mod tests {
   use super::*;
+  use crate::jam::code::JamCode;
+  use riff_core::services::shared_list::SharedList;
 
   #[test]
   fn flags_are_not_files_and_relative_paths_become_absolute() {
@@ -223,9 +224,31 @@ mod tests {
       &["--bench-scroll", "a.mp3", "RIFF://JAM/k7qm2x"],
     ] {
       let launch = Launch::read(strings(args));
-      assert_eq!(launch, Launch::Link(Some(code.clone())), "{args:?}");
+      assert_eq!(
+        launch,
+        Launch::Link(Some(Invite::Jam(code.clone()))),
+        "{args:?}"
+      );
       assert!(launch.args().is_empty());
     }
+  }
+
+  #[test]
+  fn a_playlist_link_is_the_only_argument_read_and_its_launch_opens_it() {
+    let list = SharedList::new("Road", vec!["dQw4w9WgXcQ".into()]).expect("list");
+    let link = "riff://playlist/1.Um9hZA.dQw4w9WgXcQ";
+    for args in [
+      &[link, "--scene", "x"][..],
+      &["--bench-scroll", "a.mp3", link],
+    ] {
+      let launch = Launch::read(strings(args));
+      let invite = Invite::Playlist(list.clone());
+      assert_eq!(launch, Launch::Link(Some(invite)), "{args:?}");
+      assert!(launch.args().is_empty());
+    }
+    drop(open_events(&Launch::read(strings(&[link]))));
+    let mut events = take_events().expect("receiver");
+    assert_eq!(events.try_recv(), Ok(SystemEvent::OpenPlaylist(list)));
   }
 
   #[test]
