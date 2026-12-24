@@ -4791,6 +4791,10 @@ Platform: {}
           .update_artist_meta(&name, avatar, fans, text("id").filter(|_| is_sure(artist)));
         vec![self.data_changed()]
       }
+      ReplyTag::Downloaded { token } => {
+        self.downloaded_reply(token, result);
+        Vec::new()
+      }
       ReplyTag::TrackCover { token } => {
         let cover = result.unwrap_or_default()["cover"]
           .as_str()

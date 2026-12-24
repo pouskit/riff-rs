@@ -736,6 +736,10 @@ pub enum ReplyTag {
   TrackCover {
     token: u64,
   },
+  /// Which files of the downloads folder the download window would write again.
+  Downloaded {
+    token: u64,
+  },
   Manage(crate::manage::ManageReply),
   /// Search of the version window opened with this token.
   Versions {
