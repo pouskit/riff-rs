@@ -13,7 +13,7 @@ use crate::settings::NativeSettings;
 use crate::stream::ResolveError;
 use crate::ui::{
   ArtistHit, ListCommand, ListId, ListRef, Modal, PlayerMessage, QueueTab, ReplyTag, SearchFilter,
-  SearchNext, SidebarTab, TrackCommand, UiMessage, VersionList,
+  SearchNext, SidePanel, SidebarTab, TrackCommand, UiMessage, VersionList,
 };
 use crate::user_data::{
   DailyMix, DailyMixes, NewRelease, Playlist, SavedAlbum, SortMode, Track, UserData,
@@ -4643,57 +4643,129 @@ fn with_queue(count: usize, playing: usize) -> App {
   app
 }
 
-#[test]
-fn the_queue_panel_is_closed_at_launch_and_never_written() {
-  let app = app();
-  assert!(!app.ui.queue_panel.open);
-  assert_eq!(app.ui.queue_panel.tab, QueueTab::Queue);
-  let saved = serde_json::to_string(&app.settings).unwrap().to_lowercase();
-  assert!(!saved.contains("queue_panel") && !saved.contains("queuepanel"));
-  let data = serde_json::to_string(&app.data).unwrap().to_lowercase();
-  assert!(!data.contains("queue_panel") && !data.contains("queuepanel"));
+/// A track playing in a window `width` wide.
+fn playing_in(width: f32) -> App {
+  let mut app = with_queue(10, 0);
+  app.update(Message::WindowResized(iced::Size::new(width, 720.0)));
+  app
+}
+
+fn side(app: &mut App, view: SidePanel) -> Vec<Effect> {
+  ui(app, UiMessage::Side(view))
+}
+
+fn saves_settings(effects: &[Effect]) -> bool {
+  effects
+    .iter()
+    .any(|effect| matches!(effect, Effect::SaveSettings(_)))
 }
 
 #[test]
-fn the_queue_button_opens_and_closes_the_panel_without_any_effect() {
-  let mut app = app();
-  assert!(ui(&mut app, UiMessage::ToggleQueuePanel).is_empty());
-  assert!(app.ui.queue_panel.open);
-  assert!(ui(&mut app, UiMessage::ToggleQueuePanel).is_empty());
-  assert!(!app.ui.queue_panel.open);
+fn each_side_button_opens_its_view_and_closes_it_when_shown() {
+  // Column at 1280, over the page at 1100.
+  for width in [1280.0, 1100.0] {
+    let mut app = playing_in(width);
+    if app.side_shown() == SidePanel::Lyrics {
+      side(&mut app, SidePanel::Lyrics);
+    }
+    assert_eq!(app.side_shown(), SidePanel::Closed, "{width}");
+    for (button, shown) in [
+      (SidePanel::Next, SidePanel::Next),
+      (SidePanel::Next, SidePanel::Closed),
+      (SidePanel::Lyrics, SidePanel::Lyrics),
+      (SidePanel::Lyrics, SidePanel::Closed),
+      (SidePanel::Next, SidePanel::Next),
+      (SidePanel::Lyrics, SidePanel::Lyrics),
+      (SidePanel::Next, SidePanel::Next),
+      (SidePanel::Closed, SidePanel::Closed),
+    ] {
+      side(&mut app, button);
+      assert_eq!(app.side_shown(), shown, "{width}: {button:?}");
+      assert_eq!(app.panel_shown(), shown != SidePanel::Closed);
+      assert_eq!(app.panel_visible(), shown == SidePanel::Lyrics);
+    }
+  }
 }
 
 #[test]
-fn the_queue_panel_has_no_timer_and_keeps_the_animation_off() {
-  let mut app = with_queue(5, 0);
-  let before = (app.animation_needed(), app.main_ticker());
-  ui(&mut app, UiMessage::ToggleQueuePanel);
-  assert_eq!((app.animation_needed(), app.main_ticker()), before);
+fn only_the_docked_column_writes_the_kept_view() {
+  let mut app = playing_in(1280.0);
+  assert!(saves_settings(&side(&mut app, SidePanel::Next)));
+  assert_eq!(app.settings.side_panel, SidePanel::Next);
+  app.update(Message::WindowResized(iced::Size::new(1100.0, 720.0)));
+  assert!(!saves_settings(&side(&mut app, SidePanel::Lyrics)));
+  assert_eq!(app.settings.side_panel, SidePanel::Next);
+  app.update(Message::Escape);
+  assert_eq!(app.side_shown(), SidePanel::Closed);
+  app.update(Message::WindowResized(iced::Size::new(1280.0, 720.0)));
+  assert_eq!(app.side_shown(), SidePanel::Next, "the column is as it was");
 }
 
 #[test]
-fn the_queue_panel_animates_open_and_closed_then_stops_the_frames() {
-  let mut app = app();
-  app.visuals.warmup_frames = 0;
-  app.view_motion.enabled = true;
-  let t0 = app.now;
-  assert!(!app.animation_needed());
-  ui(&mut app, UiMessage::ToggleQueuePanel);
-  assert!(app.animation_needed(), "ouverture en cours");
-  assert!(crate::screens::chrome::queue_panel(&app).is_some());
-  app.now = t0 + std::time::Duration::from_millis(259);
-  assert!(app.animation_needed());
-  app.now = t0 + std::time::Duration::from_millis(260);
-  assert!(!app.animation_needed(), "set: the subscription stops");
-  ui(&mut app, UiMessage::ToggleQueuePanel);
-  assert!(app.animation_needed(), "fermeture en cours");
-  assert!(
-    crate::screens::chrome::queue_panel(&app).is_some(),
-    "visible until the end of the transition"
-  );
-  app.now = t0 + std::time::Duration::from_millis(520);
-  assert!(!app.animation_needed());
-  assert!(crate::screens::chrome::queue_panel(&app).is_none());
+fn without_a_track_there_is_no_column_and_the_buttons_do_nothing() {
+  for width in [1280.0, 1100.0] {
+    let mut app = app();
+    app.update(Message::WindowResized(iced::Size::new(width, 720.0)));
+    for view in [SidePanel::Next, SidePanel::Lyrics] {
+      assert!(side(&mut app, view).is_empty());
+      assert_eq!(app.side_shown(), SidePanel::Closed);
+      assert!(!app.panel_shown());
+    }
+    assert_eq!(app.settings.side_panel, SidePanel::Lyrics);
+  }
+}
+
+#[test]
+fn the_column_closes_with_the_music_and_the_same_view_comes_back() {
+  for width in [1280.0, 1100.0] {
+    let mut app = playing_in(width);
+    if app.side_shown() != SidePanel::Next {
+      side(&mut app, SidePanel::Next);
+    }
+    let current = app.player.current.take();
+    assert_eq!(app.side_shown(), SidePanel::Closed);
+    assert!(!app.panel_shown());
+    app.player.current = current;
+    assert_eq!(app.side_shown(), SidePanel::Next, "{width}");
+  }
+}
+
+#[test]
+fn the_column_view_is_read_back_at_the_next_launch() {
+  for (view, key) in [
+    (SidePanel::Closed, "closed"),
+    (SidePanel::Next, "next"),
+    (SidePanel::Lyrics, "lyrics"),
+  ] {
+    let mut settings = NativeSettings::default();
+    settings.side_panel = view;
+    let json = serde_json::to_value(&settings).unwrap();
+    assert_eq!(json["sidePanel"], key);
+    let back: NativeSettings = serde_json::from_value(json).unwrap();
+    let mut app = App::new(PersistedWindowState::default(), back, I18n::default());
+    app.player.current = Some(track("a"));
+    assert_eq!(app.side_shown(), view);
+  }
+  // A file from before this setting.
+  let old: NativeSettings = serde_json::from_str("{}").unwrap();
+  assert_eq!(old.side_panel, SidePanel::Lyrics);
+}
+
+#[test]
+fn the_expanded_player_buttons_close_it_and_open_their_view() {
+  let mut app = playing_in(1280.0);
+  for view in [
+    SidePanel::Next,
+    SidePanel::Next,
+    SidePanel::Lyrics,
+    SidePanel::Lyrics,
+  ] {
+    ui(&mut app, UiMessage::ExpandPlayer);
+    assert!(app.ui.expanded.open);
+    ui(&mut app, UiMessage::ExpandedSide(view));
+    assert!(!app.ui.expanded.open);
+    assert_eq!(app.side_shown(), view, "never closes");
+  }
 }
 
 fn audio_msg(app: &mut App, message: AudioMessage) -> Vec<Effect> {

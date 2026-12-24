@@ -801,7 +801,7 @@ pub fn drive_app() -> App {
   app.update(Message::Audio(AudioEvent::Position(Duration::from_secs(
     105,
   ))));
-  app.lyrics.panel_open = false;
+  app.settings.side_panel = riff_app::ui::SidePanel::Closed;
   app.playbar_motion = Default::default();
   app
 }

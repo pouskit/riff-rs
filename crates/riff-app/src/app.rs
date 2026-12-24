@@ -39,7 +39,7 @@ use crate::system::side::{SystemSide, tray_labels};
 use crate::system::{SystemEvent, autostart, update_install, updates};
 use crate::theme::file::{self, LoadedTheme};
 use crate::theme::{ActiveTheme, ThemeSource, cover};
-use crate::ui::{AutoplayFound, ListId, PlayerMessage, ReplyTag, Ui, UiMessage};
+use crate::ui::{AutoplayFound, ListId, PlayerMessage, ReplyTag, SidePanel, Ui, UiMessage};
 use crate::user_data::{self, Track, UserData};
 use crate::visuals::blur::{self, BlurKey};
 use crate::visuals::settings::{MiniWindow, WordStyle};
@@ -746,7 +746,9 @@ impl App {
       }
       Message::WindowResized(size) => {
         self.window.resized(size);
-        self.lyrics.panel_over &= self.panel_floats();
+        if !self.panel_floats() {
+          self.lyrics.side_over = SidePanel::Closed;
+        }
         self.lyrics.reported_viewport = None;
         self.relayout();
         self.maximized_query()
@@ -1349,7 +1351,12 @@ impl App {
     if let Some(effects) = self.escape_lyrics() {
       return effects;
     }
-    if self.close_expanded() || std::mem::take(&mut self.lyrics.panel_over) {
+    if self.close_expanded() {
+      return Vec::new();
+    }
+    // Without a track the column over the page is not drawn: Escape forgets it and goes on.
+    let over = std::mem::replace(&mut self.lyrics.side_over, SidePanel::Closed);
+    if over != SidePanel::Closed && self.player.current.is_some() {
       return Vec::new();
     }
     if let Some(id) = self.toasts.active.as_ref().map(|toast| toast.id) {
@@ -2123,7 +2130,7 @@ fn shortcut(key: &keyboard::Key, modifiers: keyboard::Modifiers) -> Option<Messa
         ("m", false) => letter(Message::Player(PlayerMessage::ToggleMute)),
         ("h", false) => letter(Message::Player(PlayerMessage::ToggleShuffle)),
         ("r", false) => letter(Message::Player(PlayerMessage::ToggleRepeat)),
-        ("l", false) => letter(Message::Lyrics(LyricsMessage::TogglePanel)),
+        ("l", false) => letter(Message::Ui(UiMessage::Side(SidePanel::Lyrics))),
         ("f", false) => letter(Message::Lyrics(LyricsMessage::OpenTvk)),
         ("p", false) => letter(Message::ToggleMiniMode),
         _ => None,
@@ -2337,14 +2344,14 @@ fn apply_scene(app: &mut App, name: &str, file: &std::path::Path) {
   visual.m3_cover = false;
   visual.bar_wave = false;
   visual.cover_bg = false;
-  app.lyrics.panel_open = false;
+  app.settings.side_panel = SidePanel::Closed;
   match name {
     "b" => {
-      app.lyrics.panel_open = true;
+      app.settings.side_panel = SidePanel::Lyrics;
       visual.lyrics_word_style = WordStyle::Words;
     }
     "b2" => {
-      app.lyrics.panel_open = true;
+      app.settings.side_panel = SidePanel::Lyrics;
       visual.lyrics_word_style = WordStyle::Gradient;
     }
     "c" => {
@@ -2363,7 +2370,7 @@ fn apply_scene(app: &mut App, name: &str, file: &std::path::Path) {
       visual.mesh.speed = 20.0;
     }
     "bg" | "bg-blur" => {
-      app.lyrics.panel_open = true;
+      app.settings.side_panel = SidePanel::Lyrics;
       visual.bg_url = file
         .with_file_name("cover.jpg")
         .to_string_lossy()
@@ -2372,7 +2379,7 @@ fn apply_scene(app: &mut App, name: &str, file: &std::path::Path) {
       visual.bg_blur = if name == "bg-blur" { 12 } else { 0 };
     }
     "banner" => {
-      app.lyrics.panel_open = true;
+      app.settings.side_panel = SidePanel::Lyrics;
       visual.track_banners = true;
     }
     "liquid" => {
@@ -2384,7 +2391,7 @@ fn apply_scene(app: &mut App, name: &str, file: &std::path::Path) {
       visual.bar_wave = true;
       visual.bar_viz_behind = false;
     }
-    "editor" | "editor-save" | "sync" | "sync-save" => app.lyrics.panel_open = true,
+    "editor" | "editor-save" | "sync" | "sync-save" => app.settings.side_panel = SidePanel::Lyrics,
     // Settings page, opened on a category (`settings-banners`) or on a search (`settings-find-lyrics`).
     _ if name.starts_with("settings") => {
       app.screen = Screen::Settings;
@@ -2395,7 +2402,7 @@ fn apply_scene(app: &mut App, name: &str, file: &std::path::Path) {
       }
     }
     "e" => {
-      app.lyrics.panel_open = true;
+      app.settings.side_panel = SidePanel::Lyrics;
       visual.lyrics_word_style = WordStyle::Words;
       visual.m3_cover = true;
       visual.bar_wave = true;
@@ -4956,11 +4963,11 @@ mod tests {
   /// State touched by the six letters.
   fn letter_state(app: &App) -> String {
     format!(
-      "{} {} {} {} {} {}",
+      "{} {} {} {:?} {} {}",
       app.data.muted,
       app.player.shuffle,
       app.player.repeat,
-      app.lyrics.panel_open,
+      app.settings.side_panel,
       app.lyrics.tvk_open,
       app.window.mini.is_some()
     )
@@ -5161,7 +5168,7 @@ mod tests {
     use keyboard::Modifiers as M;
     assert!(matches!(
       pressed(letter("l"), M::empty()),
-      Some(Message::Lyrics(LyricsMessage::TogglePanel))
+      Some(Message::Ui(UiMessage::Side(SidePanel::Lyrics)))
     ));
     assert!(matches!(
       pressed(letter("F"), M::empty()),

@@ -382,6 +382,15 @@ pub enum QueueTab {
   Recent,
 }
 
+/// What the right column shows under the cover.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum SidePanel {
+  Closed,
+  Next,
+  Lyrics,
+}
+
 /// "Now playing and queue" panel: closed on each launch, never written to disk.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct QueuePanel {
@@ -838,8 +847,10 @@ pub enum UiMessage {
   // Expanded player.
   ExpandPlayer,
   CollapsePlayer,
-  /// Lyrics button of the expanded bar: the pane closes, then the lyrics panel toggles.
-  ExpandedLyrics,
+  /// Queue or lyrics button of the expanded bar: the pane closes and the column opens on this view.
+  ExpandedSide(SidePanel),
+  /// Queue or lyrics button, tab of the column: shows this view, or closes the column if it is already shown.
+  Side(SidePanel),
   // "Now playing and queue" panel.
   ToggleQueuePanel,
   QueuePanelTab(QueueTab),

@@ -4053,11 +4053,14 @@ Platform: {}
         self.close_expanded();
         Vec::new()
       }
-      UiMessage::ExpandedLyrics => {
+      UiMessage::Side(view) => self.toggle_side(view),
+      UiMessage::ExpandedSide(view) => {
         self.close_expanded();
-        self.update(crate::app::Message::Lyrics(
-          crate::lyrics::update::LyricsMessage::TogglePanel,
-        ))
+        if self.side_shown() == view {
+          Vec::new()
+        } else {
+          self.toggle_side(view)
+        }
       }
       UiMessage::QueuePanelPlay(index) => self.play_row(ListId::Queue, index),
       UiMessage::ToggleQueuePanel => {

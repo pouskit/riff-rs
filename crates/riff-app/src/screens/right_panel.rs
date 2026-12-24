@@ -16,7 +16,7 @@ use crate::library::split_artists;
 use crate::lyrics::update::LyricsMessage;
 use crate::theme::tokens::right_panel as rp;
 use crate::theme::{fonts, icons, tokens};
-use crate::ui::UiMessage;
+use crate::ui::{SidePanel, UiMessage};
 use crate::ui_ids::named;
 use crate::user_data::Track;
 use crate::widgets::focus::focusable;
@@ -493,7 +493,7 @@ fn mode_button<'a>(app: &App, roles: Roles) -> Element<'a, Message> {
 
 /// `#btn-close-right-panel` : `.btn-icon-pill` de 32 px (`styles.css:3285-3301`, `7501-7525`).
 fn close_button<'a>(app: &App, roles: Roles) -> Element<'a, Message> {
-  let message = Message::Lyrics(LyricsMessage::TogglePanel);
+  let message = Message::Ui(UiMessage::Side(SidePanel::Closed));
   let widget = button(container(icons::glyph_px(icons::CLOSE, rp::ICON)).center(Fill))
     .padding(0)
     .width(rp::BUTTON)
@@ -630,6 +630,8 @@ pub fn panel(app: &App) -> Element<'_, Message> {
     let moved = app.lyrics.tvk_open;
     let lines: Element<'_, Message> = if moved {
       space().into()
+    } else if app.side_shown() == SidePanel::Next {
+      super::queue_panel::list(app, super::home::Roles::of(app))
     } else {
       panel_lyrics(app)
     };

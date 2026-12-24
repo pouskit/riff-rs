@@ -1769,7 +1769,7 @@ const LONG_TITLE: &str = "Midnight City Nights";
 /// `library_app` as a user has it: the lyrics panel open and a track with a twenty-letter title.
 fn laptop_app() -> riff_app::app::App {
   let mut app = library_app();
-  app.lyrics.panel_open = true;
+  app.settings.side_panel = riff_app::ui::SidePanel::Lyrics;
   let current = app.player.current.as_mut().expect("a current track");
   current.title = Some(LONG_TITLE.to_string());
   app
@@ -1976,7 +1976,7 @@ fn small_screens() {
   // Under 1200 px the lyrics panel is closed; its button opens it over the page.
   d.resize(SMALL_SIZES[2]);
   d.advance(SETTLE);
-  assert!(!d.app.panel_shown() && d.app.lyrics.panel_open);
+  assert!(!d.app.panel_shown() && d.app.settings.side_panel == SidePanel::Lyrics);
   d.click_id("bar-lyrics");
   d.advance(SETTLE);
   assert!(d.app.panel_shown());
@@ -1984,5 +1984,5 @@ fn small_screens() {
   d.app.lyrics.lyrics = None;
   d.snap_crop("panel-over-no-lyrics", Rectangle::with_size(SMALL_SIZES[2]));
   d.escape();
-  assert!(!d.app.panel_shown() && d.app.lyrics.panel_open);
+  assert!(!d.app.panel_shown() && d.app.settings.side_panel == SidePanel::Lyrics);
 }

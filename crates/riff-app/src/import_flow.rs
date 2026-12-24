@@ -1192,7 +1192,7 @@ mod tests {
       shortcut(Message::Player(PlayerMessage::ToggleMute)),
       shortcut(Message::Player(PlayerMessage::ToggleShuffle)),
       shortcut(Message::Player(PlayerMessage::ToggleRepeat)),
-      shortcut(Message::Lyrics(LyricsMessage::TogglePanel)),
+      shortcut(Message::Ui(UiMessage::Side(crate::ui::SidePanel::Lyrics))),
       shortcut(Message::Lyrics(LyricsMessage::OpenTvk)),
       shortcut(Message::ToggleMiniMode),
       Message::Ui(UiMessage::FocusSearch),
@@ -1203,12 +1203,12 @@ mod tests {
     ] {
       let before = format!(
         "{:?}",
-        (app.data.muted, app.data.shuffle, app.lyrics.panel_open)
+        (app.data.muted, app.data.shuffle, app.settings.side_panel)
       );
       assert!(app.update(message.clone()).is_empty(), "{message:?}");
       let after = format!(
         "{:?}",
-        (app.data.muted, app.data.shuffle, app.lyrics.panel_open)
+        (app.data.muted, app.data.shuffle, app.settings.side_panel)
       );
       assert_eq!(before, after, "{message:?}");
     }

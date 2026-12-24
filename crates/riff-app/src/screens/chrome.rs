@@ -11,7 +11,7 @@ use crate::lyrics::update::LyricsMessage;
 use crate::prefs::SettingsMessage;
 use crate::prefs_visual::{ArtSlider, MediaTarget, VisualMessage};
 use crate::theme::{icons, tokens};
-use crate::ui::{Modal, SidebarTab, UiMessage, VersionList};
+use crate::ui::{Modal, SidePanel, SidebarTab, UiMessage, VersionList};
 use crate::ui_ids::{named, named_key};
 use crate::user_data::Track;
 use crate::widgets::OVERLAY_ID;
@@ -295,7 +295,10 @@ pub fn feed_cover_urls(app: &App, out: &mut Vec<String>) {
 }
 /// Playbar button: label of `btn-toggle-queue-panel` and message sent.
 pub(super) fn queue_button_spec() -> (&'static str, Message) {
-  ("Now playing and queue", ui(UiMessage::ToggleQueuePanel))
+  (
+    "Now playing and queue",
+    ui(UiMessage::Side(SidePanel::Next)),
+  )
 }
 
 /// Sidebar edge: drag to resize, double click to collapse or expand.
@@ -889,7 +892,10 @@ mod tests {
   fn the_queue_button_has_the_tooltip_of_riff_and_toggles_the_panel() {
     let (label, message) = queue_button_spec();
     assert_eq!(label, "Now playing and queue");
-    assert!(matches!(message, Message::Ui(UiMessage::ToggleQueuePanel)));
+    assert!(matches!(
+      message,
+      Message::Ui(UiMessage::Side(SidePanel::Next))
+    ));
   }
 
   #[test]

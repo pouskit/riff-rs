@@ -1081,7 +1081,7 @@ mod tests {
     assert_ne!(app.tvk_bg_key(0).unwrap(), before);
 
     app.lyrics.tvk_open = false;
-    app.lyrics.panel_open = true;
+    app.settings.side_panel = crate::ui::SidePanel::Lyrics;
     send(
       &mut app,
       VisualMessage::Bool(VisualBool::TrackBanners, true),
