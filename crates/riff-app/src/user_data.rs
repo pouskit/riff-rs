@@ -5,6 +5,7 @@ use crate::track_sort;
 use crate::track_sound::{MAX_TRACK_SOUNDS, PinnedSound};
 use riff_core::backup::Reason;
 use riff_core::persist::{CURRENT_VERSION, Loaded, Store, lenient};
+use riff_core::services::link_album::LinkedAlbum;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use serde_json::{Map, Value};
 use std::borrow::Cow;
@@ -474,6 +475,15 @@ pub enum AlbumKind {
 }
 
 impl SavedAlbum {
+  /// Still under the id of a Deezer or Spotify link, YouTube Music not having given its own: nothing may keep it.
+  #[must_use]
+  pub fn is_linked(&self) -> bool {
+    self
+      .id
+      .as_deref()
+      .is_some_and(|id| LinkedAlbum::parse(id).is_some())
+  }
+
   #[must_use]
   pub fn list_kind(&self) -> AlbumKind {
     match self.kind.as_deref() {

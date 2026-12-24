@@ -49,9 +49,14 @@ fn is_openable(name: &str) -> bool {
   !name.is_empty() && name.to_lowercase() != UNKNOWN_ARTIST
 }
 
+/// Opened by a link, and its name has not come, or never will.
+fn is_nameless(view: &AlbumView) -> bool {
+  view.album.title.is_none() && (view.loading || view.error.is_some())
+}
+
 /// The artist line, blank while a list opened by its id waits for its author.
 fn artists_of<'a>(view: &AlbumView, roles: Roles) -> Element<'a, Message> {
-  if view.loading && view.album.title.is_none() {
+  if is_nameless(view) {
     return space().into();
   }
   artist_line(
@@ -233,10 +238,10 @@ fn mix_feedback<'a>(app: &App, roles: Roles) -> Element<'a, Message> {
   column![space().height(metrics::MIX_MARGIN_TOP), pill].into()
 }
 
-/// Empty while a list opened by its id waits for its name.
+/// Empty while a list opened by its id waits for its name, and if it never comes.
 fn title_of(view: &AlbumView) -> String {
   view.album.title.clone().unwrap_or_else(|| {
-    if view.loading {
+    if is_nameless(view) {
       String::new()
     } else {
       "Untitled album".to_string()
@@ -263,6 +268,10 @@ fn meta<'a>(app: &'a App, roles: Roles) -> Element<'a, Message> {
 fn actions<'a>(app: &'a App, roles: Roles, shown: (bool, bool)) -> Row<'a, Message> {
   let view = &app.ui.album;
   let ready = !view.loading && !view.tracks.is_empty();
+  // A link that failed has nothing to offer, not even a menu.
+  if view.error.is_some() && app.is_empty_link(&view.album) {
+    return Row::new();
+  }
   list_actions_shown(
     app,
     roles,
@@ -277,8 +286,9 @@ fn actions<'a>(app: &'a App, roles: Roles, shown: (bool, bool)) -> Row<'a, Messa
 /// The save button, absent for a mix and with the "Albums" view hidden.
 fn save<'a>(app: &'a App, roles: Roles) -> Option<Element<'a, Message>> {
   let view = &app.ui.album;
-  // A linked list still without its name has nothing to keep.
-  if view.is_mix() || view.album.title.is_none() && view.tracks.is_empty() {
+  // A link without tracks has nothing to keep.
+  let empty_link = view.tracks.is_empty() && (view.album.title.is_none() || view.album.is_linked());
+  if view.is_mix() || empty_link {
     return None;
   }
   let saved = app.data.is_album_saved(&view.album);
@@ -431,20 +441,21 @@ fn tracks<'a>(app: &'a App, roles: Roles) -> Element<'a, Message> {
   if let Some(error) = &view.error {
     let scheme = app.theme.scheme.error;
     let color = Color::from_rgb8(scheme.red, scheme.green, scheme.blue);
-    return container(
-      text(
-        app
-          .i18n
-          .t("Failed to load album: {error}")
-          .replace("{error}", error),
-      )
-      .size(metrics::HINT_TEXT)
-      .color(color),
-    )
-    .padding([metrics::HINT_PADDING_Y, 0.0])
-    .width(Fill)
-    .align_x(Horizontal::Center)
-    .into();
+    let reason = app.i18n.t(error);
+    // What became of a link is said as it is.
+    let message = if view.album.is_linked() {
+      reason
+    } else {
+      app
+        .i18n
+        .t("Failed to load album: {error}")
+        .replace("{error}", &reason)
+    };
+    return container(text(message).size(metrics::HINT_TEXT).color(color))
+      .padding([metrics::HINT_PADDING_Y, 0.0])
+      .width(Fill)
+      .align_x(Horizontal::Center)
+      .into();
   }
   let rows = app
     .ui
