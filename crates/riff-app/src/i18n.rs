@@ -11,6 +11,8 @@ pub const CACHE_DIR: &str = "i18n";
 
 /// Strings shown by the shell, sent to `/api/i18n-batch` if network translation is enabled.
 pub const UI_KEYS: &[&str] = &[
+  "Playlists (JSON)",
+  "Save all playlists to a JSON file, or restore them from one",
   "Playlists from Spotify, YouTube, SoundCloud, Deezer, Apple Music and Yandex.",
   "Show",
   "Hide",
@@ -299,8 +301,6 @@ pub const UI_KEYS: &[&str] = &[
   "Temporary web and partial data",
   "yt-dlp and ffmpeg",
   "Download failed",
-  "Backup all playlists to a JSON file",
-  "Restore playlists from exported JSON file",
   "Export Riff account (.rfacc)",
   "Backup full library, playlists, settings and history",
   "Import Riff account (.rfacc)",
@@ -411,14 +411,12 @@ pub const UI_KEYS: &[&str] = &[
   "Diagnostics",
   "Download folder",
   "Export",
-  "Export all playlists (JSON)",
   "Import",
   "Import Riff account",
   "Import from Google Takeout",
   "Import from Google Takeout?",
   "Import into",
   "Import library",
-  "Import playlists (JSON)",
   "Importing an account will replace your current data.",
   "In-app proxy (YouTube / SoundCloud bypass)",
   "Last.fm Scrobbling",

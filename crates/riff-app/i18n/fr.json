@@ -472,8 +472,6 @@
  "Update failed:": "Échec de la mise à jour :",
  "Update check failed:": "Échec de la vérification :",
  "Temporary web and partial data": "Données temporaires du web et partielles",
- "Backup all playlists to a JSON file": "Sauvegarder toutes les playlists dans un fichier JSON",
- "Restore playlists from exported JSON file": "Restaurer les playlists depuis un fichier JSON exporté",
  "Export Riff account (.rfacc)": "Exporter le compte Riff (.rfacc)",
  "Backup full library, playlists, settings and history": "Sauvegarder toute la bibliothèque, les playlists, les réglages et l'historique",
  "Import Riff account (.rfacc)": "Importer un compte Riff (.rfacc)",
@@ -572,14 +570,12 @@
  "Diagnostics": "Diagnostic",
  "Download folder": "Dossier de téléchargement",
  "Export": "Exporter",
- "Export all playlists (JSON)": "Exporter toutes les playlists (JSON)",
  "Import": "Importer",
  "Import Riff account": "Importer un compte Riff",
  "Import from Google Takeout": "Importer depuis Google Takeout",
  "Import from Google Takeout?": "Importer depuis Google Takeout ?",
  "Import into": "Importer dans",
  "Import library": "Importer une bibliothèque",
- "Import playlists (JSON)": "Importer des playlists (JSON)",
  "Importing an account will replace your current data.": "L'import d'un compte remplacera vos données actuelles.",
  "In-app proxy (YouTube / SoundCloud bypass)": "Proxy intégré (contournement YouTube / SoundCloud)",
  "Last.fm Scrobbling": "Scrobbling Last.fm",
@@ -1009,5 +1005,7 @@
  "A language sends lyrics to Google, or to DeepL if a key is set, and interface texts if the interface is not in English or French.": "Choisir une langue envoie les paroles à Google, ou à DeepL si une clé est renseignée, ainsi que les textes de l'interface si elle n'est ni en anglais ni en français.",
  "Playlists from Spotify, YouTube, SoundCloud, Deezer, Apple Music and Yandex.": "Playlists de Spotify, YouTube, SoundCloud, Deezer, Apple Music et Yandex.",
  "Show": "Afficher",
- "Hide": "Masquer"
+ "Hide": "Masquer",
+ "Playlists (JSON)": "Playlists (JSON)",
+ "Save all playlists to a JSON file, or restore them from one": "Enregistrer toutes les playlists dans un fichier JSON, ou les restaurer depuis un fichier"
 }

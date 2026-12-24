@@ -435,25 +435,14 @@ fn storage_row<'a>(
         ),
       ],
     ),
-    ("Export all playlists (JSON)", _) => icon_row(
+    ("Playlists (JSON)", _) => icon_row(
       p,
       icon_disc(p, SVG_EXPORT),
-      two_lines(None),
-      vec![outline(
-        "Export",
-        None,
-        manage(ManageMessage::ExportPlaylists),
-      )],
-    ),
-    ("Import playlists (JSON)", _) => icon_row(
-      p,
-      icon_disc(p, SVG_IMPORT),
-      two_lines(None),
-      vec![outline(
-        "Import",
-        None,
-        manage(ManageMessage::ImportJsonPick),
-      )],
+      two_lines(Some(app.i18n.t(entry.hint))),
+      vec![
+        outline("Export", None, manage(ManageMessage::ExportPlaylists)),
+        outline("Import", None, manage(ManageMessage::ImportJsonPick)),
+      ],
     ),
     ("Backups", _) => backups_row(app, p, entry),
     _ => return None,
@@ -2345,9 +2334,8 @@ mod tests {
         "Tools for downloads",
         "Music folder",
         "Download folder",
-        "Export all playlists (JSON)",
-        "Import playlists (JSON)",
         "Backups",
+        "Playlists (JSON)",
       ]
     );
   }

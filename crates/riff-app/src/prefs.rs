@@ -736,20 +736,14 @@ pub const ENTRIES: &[Entry] = &[
   ),
   entry(
     Category::Storage,
-    "Export all playlists (JSON)",
-    "Backup all playlists to a JSON file",
-    Control::Panel(Panel::Backups),
-  ),
-  entry(
-    Category::Storage,
-    "Import playlists (JSON)",
-    "Restore playlists from exported JSON file",
-    Control::Panel(Panel::Backups),
-  ),
-  entry(
-    Category::Storage,
     "Backups",
     "Riff keeps a copy of your library every day",
+    Control::Panel(Panel::Backups),
+  ),
+  entry(
+    Category::Storage,
+    "Playlists (JSON)",
+    "Save all playlists to a JSON file, or restore them from one",
     Control::Panel(Panel::Backups),
   ),
   // Advanced: technical settings only.
@@ -884,6 +878,10 @@ const KEYWORDS: &[(&str, &str)] = &[
   (
     "Import",
     "spotify youtube link youtube music soundcloud deezer apple music yandex playlists · importer",
+  ),
+  (
+    "Playlists (JSON)",
+    "export import playlists backup restore · exporter importer sauvegarde",
   ),
 ];
 
@@ -1905,6 +1903,17 @@ mod tests {
     ] {
       assert!(
         found(query).contains(&"Import"),
+        "{query}: {:?}",
+        found(query)
+      );
+    }
+  }
+
+  #[test]
+  fn the_playlist_file_buttons_share_one_row() {
+    for query in ["export", "import playlists", "exporter"] {
+      assert!(
+        found(query).contains(&"Playlists (JSON)"),
         "{query}: {:?}",
         found(query)
       );
