@@ -577,3 +577,24 @@ fn a_followed_artist_without_a_picture_is_searched_once() {
     (Some("UCmuse"), Some("a.png"), Some(4.0))
   );
 }
+
+#[test]
+fn a_narrow_album_page_puts_its_card_above_the_list() {
+  use crate::screens::album;
+  let mut app = app();
+  long_album(&mut app);
+  let (wide, narrow) = (album::list_top(false), album::list_top(true));
+  assert!(
+    narrow > wide + crate::theme::tokens::album_detail::NARROW_CARD * 0.9,
+    "{wide} {narrow}"
+  );
+  // Scrolled just past the card: the first rows of the list are built from the top.
+  ui(&mut app, UiMessage::AlbumScrolled(narrow, 500.0, true));
+  assert_eq!(app.ui.list(ListId::Album).visible(3).start, 0);
+  assert_eq!(app.ui.list(ListId::Album).offset, 0.0);
+  ui(
+    &mut app,
+    UiMessage::AlbumScrolled(narrow + 100.0, 500.0, true),
+  );
+  assert!((app.ui.list(ListId::Album).offset - 100.0).abs() < 0.01);
+}

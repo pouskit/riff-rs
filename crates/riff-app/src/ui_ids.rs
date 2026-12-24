@@ -18,6 +18,7 @@
 //! - Playback panel: `panel-collapse`, `lyrics-edit`, `lyrics-sync`, `lyrics-translate`, `lyrics-fullscreen`,
 //!   `lyrics-close`, `queue-close`, `jam-close`.
 //! - "Your listening" page: `listening-back`.
+//! - Artist page: `show-all-songs`, `show-all-videos`, `show-all-albums`, `show-all-singles`.
 //! - "..." button of a whole list (album, artist, playlist, liked tracks, local files, history): `list-more`.
 //! - Search results: `search-top` (card of the best result), `search-top-play`.
 //! - Version window: `version-<rank>`, from 0.
