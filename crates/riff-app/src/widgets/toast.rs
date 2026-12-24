@@ -401,7 +401,12 @@ fn shape_of(toast: &Toast, undo_label: Option<&str>) -> Shape {
   Shape {
     width,
     height: tokens::PADDING_TOP + tokens::ICON + tokens::PADDING_BOTTOM,
-    text: ellipsize(&toast.message, tokens::TEXT, fonts::MEDIUM, room),
+    // `ellipsize` rounds its limit down: a box sized to the message would cut it.
+    text: if wanted <= room + 0.01 {
+      toast.message.clone()
+    } else {
+      ellipsize(&toast.message, tokens::TEXT, fonts::MEDIUM, room)
+    },
     undo: word.map(|word| {
       Rectangle::new(
         Point::new(
@@ -1403,6 +1408,22 @@ mod tests {
     assert!((long.width - tokens::MAX_WIDTH).abs() < 1e-3);
     assert!(long.text.ends_with('\u{2026}'));
     assert_eq!(shape_of(&undo_toast("Ok"), None).undo, None);
+  }
+
+  #[test]
+  fn a_message_that_fits_is_not_cut() {
+    fonts::load_for_tests();
+    for message in [
+      "2 titres retirés",
+      "Removed 2 tracks",
+      "Retiré des fichiers locaux",
+      "A message a little wider than the narrowest toast",
+    ] {
+      for label in ["Annuler", "Undo"] {
+        assert_eq!(shape_of(&undo_toast(message), Some(label)).text, message);
+      }
+      assert_eq!(shape_of(&undo_toast(message), None).text, message);
+    }
   }
 
   #[derive(Debug, Clone, PartialEq)]
