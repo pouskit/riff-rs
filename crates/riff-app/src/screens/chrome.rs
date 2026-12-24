@@ -204,7 +204,6 @@ fn counted_label(app: &App, screen: Screen) -> String {
     Screen::Albums => app.data.saved_albums.len(),
     Screen::Library => app.data.local_files.len(),
     Screen::History => app.data.history.len(),
-    Screen::Queue => app.player.queue.len(),
     _ => 0,
   };
   if count > 0 {
@@ -270,27 +269,6 @@ pub fn feed_cover_urls(app: &App, out: &mut Vec<String>) {
         .iter()
         .filter_map(|album| album.cover.clone()),
     ),
-    SidebarTab::Queue => {
-      out.extend(
-        app
-          .player
-          .current
-          .iter()
-          .filter_map(|track| app.cover_of(track)),
-      );
-      out.extend(
-        app
-          .queue_panel_upcoming()
-          .into_iter()
-          .filter_map(|(_, track)| app.cover_of(track)),
-      );
-      out.extend(
-        app
-          .queue_panel_recent()
-          .iter()
-          .filter_map(|track| app.cover_of(track)),
-      );
-    }
   }
 }
 /// Playbar button: label of `btn-toggle-queue-panel` and message sent.
@@ -333,7 +311,6 @@ fn rail_glyph(screen: Screen) -> &'static str {
     Screen::Albums => icons::ALBUM,
     Screen::Library => icons::FOLDER,
     Screen::History => icons::HISTORY,
-    Screen::Queue => icons::NAV_QUEUE,
     Screen::Playlists => icons::QUEUE_MUSIC,
     Screen::Settings => icons::SETTINGS,
     _ => "•",

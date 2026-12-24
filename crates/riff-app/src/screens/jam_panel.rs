@@ -41,7 +41,7 @@ fn jam(message: JamMessage) -> Message {
   Message::Jam(message)
 }
 
-/// Text button: `.btn-outline-pill`, like "Clear queue".
+/// Text button: `.btn-outline-pill`, with an outline.
 fn action<'a>(app: &App, c: Roles, label: &str, message: Message) -> Element<'a, Message> {
   let widget = button(
     container(

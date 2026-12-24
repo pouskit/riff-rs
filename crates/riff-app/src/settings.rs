@@ -951,6 +951,17 @@ mod tests {
   }
 
   #[test]
+  fn a_saved_queue_screen_opens_home_and_drops_nothing() {
+    let (dir, storage) = storage_with("{}");
+    let path = dir.join("native-settings.json");
+    fs::write(&path, r#"{"version":1,"screen":"queue","nickname":"Ana"}"#).unwrap();
+    let settings = NativeSettings::load_or_import(&path, &storage);
+    assert_eq!(settings.screen, Screen::Home);
+    assert_eq!(settings.nickname, "Ana");
+    assert!(corrupt_copies(&dir).is_empty(), "not an invalid key");
+  }
+
+  #[test]
   fn present_keys_are_imported() {
     let (_, storage) = storage_with(FIXTURE);
     assert_eq!(

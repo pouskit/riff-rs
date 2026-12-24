@@ -371,7 +371,6 @@ pub enum SidebarTab {
   #[default]
   Playlists,
   Albums,
-  Queue,
 }
 
 /// What the right column shows under the cover.
@@ -684,8 +683,6 @@ pub enum UiMessage {
   PlaylistSortOpen(bool),
   /// Scrolled "History" page: offset and visible height.
   HistoryScrolled(f32, f32),
-  /// Scrolled "Queue" page: offset and visible height.
-  QueueScrolled(f32, f32),
   /// Scrolled album row of "My files" (`updateRowFade`).
   LocalAlbumsScrolled(f32),
   /// Width of the album row of "My files", reported whether its content scrolls or not.

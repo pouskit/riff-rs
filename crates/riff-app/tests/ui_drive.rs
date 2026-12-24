@@ -1478,7 +1478,6 @@ fn french() {
     Screen::Library,
     Screen::History,
     Screen::Listening,
-    Screen::Queue,
     Screen::Playlists,
   ] {
     f.go(screen);

@@ -30,8 +30,6 @@ pub const DOWNLOAD: &str = "\u{f009}";
 pub const SHARE: &str = "\u{f00a}";
 /// Playbar button (`btn-toggle-queue-panel`).
 pub const QUEUE_LIST: &str = "\u{f00b}";
-/// "Queue" entry of the sidebar (`nav-queue`).
-pub const NAV_QUEUE: &str = "\u{f00c}";
 pub const MUSIC_NOTE: &str = "\u{f00d}";
 /// Mini-lyrics of the title bar (`btn-mini-lyrics`), same drawing at 14 px.
 pub const MINI_LYRICS: &str = "\u{f00e}";
@@ -206,7 +204,6 @@ const SPECS: &[Spec] = &[
   spec!(DOWNLOAD, "download", 18.0),
   spec!(SHARE, "share", 17.0),
   spec!(QUEUE_LIST, "queue-panel", 18.0),
-  spec!(NAV_QUEUE, "nav-queue", 20.0),
   spec!(MUSIC_NOTE, "lyrics-panel", 18.0),
   spec!(MINI_LYRICS, "win-mini-lyrics", 14.0),
   spec!(TUNE, "audio", 18.0),

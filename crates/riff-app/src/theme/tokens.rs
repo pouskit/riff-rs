@@ -792,11 +792,6 @@ pub mod sidebar {
   pub const FADE_TOP: f32 = css(18.0);
   /// `feed.scrollTop > 6` active `.fade-top` (`app.js:27454`).
   pub const FADE_TOP_SCROLL: f32 = css(6.0);
-  /// Number of "Next up" tracks (`slice(startIdx, startIdx + 40)`, `app.js:27418`).
-  pub const UPCOMING_SHOWN: usize = 40;
-  /// Number of "Recently played" tracks (`slice(0, 20)`, `app.js:27433`).
-  pub const RECENT_SHOWN: usize = 20;
-
   /// `.sb-lib-section-label` : `11px x --font-scale`, graisse 700, `padding: 10px 10px 4px 10px` (`styles.css:11467-11474`).
   pub const LABEL_TEXT: f32 = css(11.0 * FONT_SCALE);
   pub const LABEL_PADDING_TOP: f32 = css(10.0);
@@ -817,16 +812,6 @@ pub mod sidebar {
   /// Icons of the covers without image: 20 px (track, album) and 22 px (liked, files) (`app.js:27288-27370`).
   pub const COVER_ICON: f32 = 20.0;
   pub const COVER_ICON_LARGE: f32 = 22.0;
-  /// Queue tab rows. `.sb-lib-row`: `padding: 8px 10px; gap: 14px`, `.sb-lib-cover`: 60 px, `border-radius: 14px`,
-  /// `.sb-lib-title`: 15 px, `.sb-lib-sub`: 12.5 px. Deliberate deviation from Riff (requested by Hugo): same proportions as
-  /// the queue panel (`queue`, cover x 0.77, vertical margin halved, texts minus 1 px): cover 46 px
-  /// and 11 px radius, `padding: 4px 10px`, `gap: 12px`, title 14 px, detail 11.5 px.
-  pub const QUEUE_COVER: f32 = css(46.0);
-  pub const QUEUE_COVER_RADIUS: f32 = css(11.0);
-  pub const QUEUE_ROW_PADDING_Y: f32 = css(4.0);
-  pub const QUEUE_ROW_GAP: f32 = css(12.0);
-  pub const QUEUE_TITLE_TEXT: f32 = css(14.0 * FONT_SCALE);
-  pub const QUEUE_SUB_TEXT: f32 = css(11.5 * FONT_SCALE);
   /// `.sb-lib-cover.liked-grad`: 135deg gradient from `primary` to `primary` at 52 % + white (`styles.css:11520`).
   pub const LIKED_END_SHARE: f32 = 0.52;
   /// `.sb-lib-cover.local-grad`: `primary` at 22 % in `surface-container-highest` (`styles.css:11524`).
@@ -1232,15 +1217,13 @@ pub mod history_view {
   pub const HEADER_MARGIN: f32 = local::HEADER_MARGIN;
 }
 
-/// Queue, `#view-queue` view (`index.html:706-715`) and `#np-queue-panel` panel (`app.js:26978-27144`).
+/// "Next up" rows and the card of the Jam panel, both taken from Riff's `#np-queue-panel` (`app.js:26978-27144`).
 /// CSS values in CSS pixels (via [`css`]); control measures on `ui-reference/screens/11a`, `11b`.
 pub mod queue {
   use super::{css, local, playbar::FONT_SCALE};
 
-  /// `.view-header` of `#view-queue`: hidden title, `#btn-clear-queue` (`.btn-outline-pill`, 40 px) on the right,
-  /// `margin-bottom: 16px; padding-bottom: 0` (`styles.css:1483-1493`, `3323-3335`).
+  /// Outline button of the Jam panel: `.btn-outline-pill`, 40 px (`styles.css:3323-3335`).
   pub const HEADER_HEIGHT: f32 = local::BUTTON_HEIGHT;
-  pub const HEADER_MARGIN: f32 = local::HEADER_MARGIN;
 
   /// `.np-queue-panel` : `top: 72px; right: 16px; width: 368px; border-radius: 24px` (`styles.css:10908-10927`).
   pub const PANEL_WIDTH: f32 = css(368.0);
@@ -1260,13 +1243,7 @@ pub mod queue {
   pub const CLOSE_ICON: f32 = 16.0;
   /// `.np-queue-close:hover`: `on-surface` at 10 % (`styles.css:10963`).
   pub const CLOSE_HOVER_SHARE: f32 = 0.10;
-  /// Two 1 px rules (`border-bottom` of `.np-queue-tabs` then of `.np-queue-head`), `outline-variant`
-  /// at 55 %: 2 px measured on 11b (`styles.css:10945`, `11380-11389`).
-  pub const RULE_SHARE: f32 = 0.55;
-  pub const RULE_COUNT: u16 = 2;
-
   /// `.np-queue-body` : `padding: 10px 12px 16px 12px; gap: 2px` (`styles.css:10964`).
-  pub const BODY_PADDING_TOP: f32 = css(10.0);
   pub const BODY_PADDING_X: f32 = css(12.0);
   pub const BODY_PADDING_BOTTOM: f32 = css(16.0);
   pub const BODY_GAP: f32 = css(2.0);

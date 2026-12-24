@@ -556,8 +556,6 @@ pub struct App {
   pub bars_motion: crate::motion::BarsMotion,
   /// "Verified" badge, loader and tab entry of the artist page (`styles.css:1899`, `2083`, `app.js:11846`).
   pub artist_motion: crate::motion::ArtistMotion,
-  /// Last fingerprint of the queue seen on the Queue screen: avoids hashing it twice per message (`None` outside this screen).
-  pub(crate) queue_seen: Option<u64>,
   /// Time zone offset, read at launch: the day of the daily mixes is local.
   pub utc_offset_minutes: i64,
   /// Update check ("about").
@@ -632,7 +630,6 @@ impl App {
       trending_spinner: crate::motion::SpinnerClock::default(),
       bars_motion: crate::motion::BarsMotion::default(),
       artist_motion: crate::motion::ArtistMotion::default(),
-      queue_seen: None,
       utc_offset_minutes: 0,
       update: updates::UpdateState::default(),
       releases_checking: false,
@@ -686,10 +683,6 @@ impl App {
   /// Applies a message. No I/O here. Without a choice on the import screen, writes are held back.
   pub fn update(&mut self, message: Message) -> Vec<Effect> {
     self.forget_gone_controls();
-    let watch_queue =
-      self.entry_motion.enabled && self.screen == Screen::Queue && Self::may_change_queue(&message);
-    let queue_before =
-      watch_queue.then(|| self.queue_seen.unwrap_or_else(|| self.queue_signature()));
     let resume_watch = Self::may_change_queue(&message).then(|| crate::resume::Watch::of(&message));
     let track_before = self.player.track_gen;
     let effects = self.dispatch(message);
@@ -700,14 +693,6 @@ impl App {
     if let Some(watch) = resume_watch {
       let saves = self.resume_after(watch, &effects);
       effects.extend(saves);
-    }
-    // `renderQueueView` recreates the rows on each change of the queue or of the current track (`app.js:4564`, `12503`, `14689`).
-    if let Some(before) = queue_before {
-      let after = self.queue_signature();
-      self.queue_seen = (self.screen == Screen::Queue).then_some(after);
-      if after != before {
-        self.entered_rows(Screen::Queue);
-      }
     }
     self.track_play_wait();
     self.track_shape_spinners();
@@ -1271,7 +1256,6 @@ impl App {
       Screen::Listening => Some(ListId::Listening),
       Screen::Liked => Some(ListId::Favorites),
       Screen::PlaylistDetail => Some(ListId::Playlist),
-      Screen::Queue => Some(ListId::Queue),
       Screen::Search => Some(ListId::Search),
       _ => None,
     }
@@ -1465,21 +1449,8 @@ impl App {
             | UiMessage::RowLeft(..)
             | UiMessage::HistoryHover(_)
             | UiMessage::ListScrolled(..)
-            | UiMessage::QueueScrolled(..)
         )
     )
-  }
-
-  /// Fingerprint of the queue and of the current track: it changes when `renderQueueView` would have recreated the rows.
-  fn queue_signature(&self) -> u64 {
-    use std::hash::{Hash, Hasher};
-    let mut hasher = std::collections::hash_map::DefaultHasher::new();
-    self.player.index.hash(&mut hasher);
-    for track in &self.player.queue {
-      track.id.hash(&mut hasher);
-      track.title.hash(&mut hasher);
-    }
-    hasher.finish()
   }
 
   /// Entry veil: only the plain page background, decided from the halo of the arriving screen (`hero_url_on`) and not
@@ -1542,9 +1513,8 @@ impl App {
     }
     self.close_expanded();
     self.view_motion.navigate(self.screen, screen, self.now);
-    self.queue_seen = None;
     self.ui.playlist_sort_open = false;
-    // `renderFavoritesView`, `renderHistoryView`, `renderLocalView`, `renderQueueView` and the playlists' `renderTracks` recreate the rows on each opening;
+    // `renderFavoritesView`, `renderHistoryView`, `renderLocalView` and the playlists' `renderTracks` recreate the rows on each opening;
     // album and artist create them when the data arrives (`entered_rows`).
     if self.entry_motion.enabled
       && matches!(
@@ -1552,7 +1522,6 @@ impl App {
         Screen::Liked
           | Screen::Library
           | Screen::History
-          | Screen::Queue
           | Screen::PlaylistDetail
           | Screen::Listening
       )
@@ -1702,7 +1671,6 @@ impl App {
     let list = match self.screen {
       Screen::Liked => Some(ListId::Favorites),
       Screen::History => Some(ListId::History),
-      Screen::Queue => Some(ListId::Queue),
       Screen::Library => Some(ListId::Local),
       Screen::PlaylistDetail => Some(ListId::Playlist),
       Screen::Search => Some(ListId::Search),
@@ -5793,7 +5761,7 @@ mod tests {
   fn each_navigation_changes_the_screen_and_remembers_it() {
     for screen in Screen::NAV.into_iter().chain(Screen::SECONDARY) {
       let mut app = app();
-      app.update(Message::Navigate(Screen::Queue));
+      app.update(Message::Navigate(Screen::History));
       let effects = app.update(Message::Navigate(screen));
       assert_eq!(app.screen, screen);
       assert_eq!(app.settings.screen, screen);
@@ -5802,7 +5770,7 @@ mod tests {
           effects[0],
           Effect::SaveSettings(Box::new(app.settings.clone()))
         );
-      } else if screen != Screen::Queue {
+      } else if screen != Screen::History {
         assert_eq!(
           effects,
           vec![Effect::SaveSettings(Box::new(app.settings.clone()))]
@@ -5822,7 +5790,7 @@ mod tests {
   fn back_returns_to_the_previous_screens() {
     let mut app = app();
     app.update(Message::Navigate(Screen::Albums));
-    app.update(Message::Navigate(Screen::Queue));
+    app.update(Message::Navigate(Screen::History));
     let effects = app.update(Message::Back);
     assert_eq!(app.screen, Screen::Albums);
     assert_eq!(app.settings.screen, Screen::Albums);
@@ -5863,7 +5831,7 @@ mod tests {
     let mut app = app();
     for _ in 0..200 {
       app.update(Message::Navigate(Screen::Albums));
-      app.update(Message::Navigate(Screen::Queue));
+      app.update(Message::Navigate(Screen::History));
     }
     assert!(app.back_stack.len() <= MAX_BACK_STACK);
   }
@@ -5871,11 +5839,11 @@ mod tests {
   #[test]
   fn the_app_opens_on_the_remembered_screen() {
     let settings = NativeSettings {
-      screen: Screen::Queue,
+      screen: Screen::History,
       ..NativeSettings::default()
     };
     let app = App::new(PersistedWindowState::default(), settings, I18n::default());
-    assert_eq!(app.screen, Screen::Queue);
+    assert_eq!(app.screen, Screen::History);
   }
 
   #[test]

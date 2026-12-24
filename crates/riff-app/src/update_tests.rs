@@ -1210,7 +1210,7 @@ fn the_history_panel_opens_on_the_field_and_closes_elsewhere() {
   assert!(!app.ui.search.history_open);
   ui(&mut app, UiMessage::FocusSearch);
   assert!(app.ui.search.history_open);
-  app.update(Message::Navigate(Screen::Queue));
+  app.update(Message::Navigate(Screen::Liked));
   assert!(!app.ui.search.history_open, "changing screen closes it");
 }
 
@@ -2157,27 +2157,6 @@ fn riff_re_renders_replay_the_fade_up_on_the_other_lists() {
 }
 
 #[test]
-fn the_queue_screen_replays_the_fade_up_only_when_the_queue_changes() {
-  let mut app = app();
-  app.entry_motion.enabled = true;
-  app.player.queue = tracks(&["a", "b"]);
-  app.update(Message::Navigate(Screen::Queue));
-  app.entry_motion.rows = None;
-  ui(&mut app, UiMessage::QueueScrolled(0.0, 0.0));
-  assert!(app.entry_motion.rows.is_none(), "nothing changed");
-  ui(&mut app, UiMessage::ClearQueue);
-  assert!(app.entry_motion.rows.is_some(), "queue emptied");
-  app.player.queue = tracks(&["a", "b"]);
-  app.update(Message::Navigate(Screen::Liked));
-  app.entry_motion.rows = None;
-  ui(
-    &mut app,
-    UiMessage::Track(Box::new(track("q")), TrackCommand::AddToQueue),
-  );
-  assert!(app.entry_motion.rows.is_none(), "the queue is not shown");
-}
-
-#[test]
 fn load_more_animates_only_the_new_search_rows() {
   let mut app = launched_on(Screen::Home);
   searching(&mut app, "daft");
@@ -2242,7 +2221,7 @@ fn the_row_veil_follows_the_halo_of_the_screen_being_entered() {
   app.update(Message::Navigate(Screen::Liked));
   assert_eq!(app.entry_motion.plain, Some(true), "no halo on Liked");
   assert!(veil(&app).is_some());
-  for screen in [Screen::Library, Screen::History, Screen::Queue] {
+  for screen in [Screen::Library, Screen::History] {
     app.update(Message::Navigate(screen));
     assert_eq!(app.entry_motion.plain, Some(true), "{screen:?}");
   }
@@ -2274,27 +2253,6 @@ fn the_history_view_replays_the_fade_up_on_play_and_on_clear() {
   app.entry_motion.rows = None;
   app.start_current(None);
   assert!(app.entry_motion.rows.is_none(), "history not shown");
-}
-
-#[test]
-fn the_queue_is_hashed_only_for_messages_that_can_change_it() {
-  let mut app = app();
-  app.entry_motion.enabled = true;
-  app.player.queue = tracks(&["a", "b"]);
-  app.update(Message::Navigate(Screen::Queue));
-  assert_eq!(app.queue_seen, None);
-  app.update(Message::AnimationFrame(std::time::Instant::now()));
-  ui(&mut app, UiMessage::RowEntered(ListId::Queue, 0));
-  ui(&mut app, UiMessage::QueueScrolled(0.0, 0.0));
-  assert_eq!(app.queue_seen, None, "frames and mouse: no hashing");
-  ui(&mut app, UiMessage::ClearQueue);
-  assert!(app.queue_seen.is_some());
-  assert!(app.entry_motion.rows.is_some());
-  app.entry_motion.rows = None;
-  ui(&mut app, UiMessage::ClearQueue);
-  assert!(app.entry_motion.rows.is_none(), "queue unchanged");
-  app.update(Message::Navigate(Screen::Liked));
-  assert_eq!(app.queue_seen, None, "forgotten on leaving the screen");
 }
 
 #[test]
@@ -3025,14 +2983,13 @@ fn a_selection_goes_to_a_playlist_or_the_favorites() {
 }
 
 #[test]
-fn removing_a_selection_from_the_queue() {
+fn the_queue_has_no_multiple_selection() {
   let mut app = app();
   play_first(&mut app);
   with_modifier(&mut app, Modifiers::CTRL);
   ui(&mut app, UiMessage::RowActivated(ListId::Queue, 1));
-  ui(&mut app, UiMessage::RowActivated(ListId::Queue, 2));
-  ui(&mut app, UiMessage::SelectionRemove);
-  assert_eq!(ids(&app.player.queue), ["a"]);
+  assert!(app.ui.selection.is_empty());
+  assert_eq!(current_id(&app), "b");
 }
 
 #[test]
@@ -3885,7 +3842,7 @@ fn the_sidebar_order_can_change_and_be_reset() {
   assert_eq!(first(&app), Screen::Liked, "already at the top");
   ui(&mut app, UiMessage::SidebarReset);
   assert_eq!(first(&app), Screen::Home);
-  assert_eq!(app.sidebar_screens().len(), 6);
+  assert_eq!(app.sidebar_screens().len(), 5);
 }
 
 #[test]
@@ -3921,22 +3878,24 @@ fn hiding_the_current_tab_goes_back_home() {
 fn an_imported_order_keeps_known_entries_and_adds_the_missing_ones() {
   let mut app = app();
   app.settings.show_albums = true;
-  app.data.sidebar_order = vec!["queue".to_string(), "inconnu".to_string()];
+  // A saved "queue" entry is ignored: the rest keeps its order, nothing is lost.
+  app.data.sidebar_order = ["history", "queue", "favorites", "inconnu"]
+    .map(String::from)
+    .to_vec();
   let screens: Vec<Screen> = app
     .sidebar_screens()
     .into_iter()
     .map(|(_, screen)| screen)
     .collect();
-  assert_eq!(screens[0], Screen::Queue);
-  assert_eq!(screens.len(), 6);
-  assert_eq!(screens[1], Screen::Home);
+  assert_eq!(screens[..3], [Screen::History, Screen::Liked, Screen::Home]);
+  assert_eq!(screens.len(), 5);
 }
 
 #[test]
 fn the_sidebar_tab_changes_and_pinned_tracks_play() {
   let mut app = app();
-  ui(&mut app, UiMessage::SidebarTab(SidebarTab::Queue));
-  assert_eq!(app.ui.sidebar_tab, SidebarTab::Queue);
+  ui(&mut app, UiMessage::SidebarTab(SidebarTab::Albums));
+  assert_eq!(app.ui.sidebar_tab, SidebarTab::Albums);
   app.data.sidebar_pinned_tracks = tracks(&["p"]);
   let pinned = app.data.sidebar_pinned_tracks[0].clone();
   ui(&mut app, UiMessage::SidebarPlayTrack(Box::new(pinned)));
@@ -3967,7 +3926,7 @@ fn a_sidebar_tab_click_replays_the_row_entry_only_in_the_launched_app() {
   ui(&mut app, UiMessage::SidebarTab(SidebarTab::Albums));
   assert_eq!(app.entry_motion.sidebar, None, "banc : au repos");
   app.entry_motion.enabled = true;
-  ui(&mut app, UiMessage::SidebarTab(SidebarTab::Queue));
+  ui(&mut app, UiMessage::SidebarTab(SidebarTab::Playlists));
   let start = app.now;
   assert_eq!(app.entry_motion.sidebar, Some(start));
   assert!(app.animation_needed());
@@ -3979,7 +3938,7 @@ fn a_sidebar_tab_click_replays_the_row_entry_only_in_the_launched_app() {
     "rank 12 done at 12 * 20 + 240 ms: the subscription stops"
   );
   // A click on the already active tab also replays (`renderSidebarLibraryFeed(true)`).
-  ui(&mut app, UiMessage::SidebarTab(SidebarTab::Queue));
+  ui(&mut app, UiMessage::SidebarTab(SidebarTab::Playlists));
   assert!(app.entry_motion.sidebar.is_some_and(|again| again > start));
 }
 
@@ -4403,18 +4362,6 @@ fn clear_history_empties_only_the_history() {
   assert_eq!(app.data.favorites.len(), favorites);
 }
 
-/// The "Queue" page scrolls as one block: the list scrolling is that of the page minus the header.
-#[test]
-fn the_queue_page_scroll_is_relative_to_the_list() {
-  let mut app = app();
-  let top = crate::screens::queue::list_top();
-  ui(&mut app, UiMessage::QueueScrolled(top - 10.0, 600.0));
-  assert_eq!(app.ui.list(ListId::Queue).offset, 0.0, "above the list");
-  ui(&mut app, UiMessage::QueueScrolled(top + 500.0, 600.0));
-  assert!((app.ui.list(ListId::Queue).offset - 500.0).abs() < 0.01);
-  assert_eq!(app.ui.list(ListId::Queue).viewport_height, 600.0);
-}
-
 /// `renderFavoritesView`: the search covers the title and the artist, ignoring case.
 #[test]
 fn the_favorites_search_matches_title_and_artist() {
@@ -4737,8 +4684,10 @@ fn the_column_view_is_read_back_at_the_next_launch() {
     (SidePanel::Next, "next"),
     (SidePanel::Lyrics, "lyrics"),
   ] {
-    let mut settings = NativeSettings::default();
-    settings.side_panel = view;
+    let settings = NativeSettings {
+      side_panel: view,
+      ..NativeSettings::default()
+    };
     let json = serde_json::to_value(&settings).unwrap();
     assert_eq!(json["sidePanel"], key);
     let back: NativeSettings = serde_json::from_value(json).unwrap();

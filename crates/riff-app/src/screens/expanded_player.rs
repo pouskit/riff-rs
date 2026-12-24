@@ -394,13 +394,13 @@ mod tests {
     app.view_motion.enabled = true;
     ui(&mut app, UiMessage::ExpandPlayer);
     app.player.current = None;
-    ui(&mut app, UiMessage::QueueScrolled(0.0, 0.0));
+    app.update(Message::NoOp);
     assert!(!app.ui.expanded.open);
     assert!(!app.ui.expanded.visible(app.now), "no fall");
     assert!(!app.ui.expanded.running(app.now));
     assert!(!app.animation_needed());
     app.player.current = Some(track());
-    ui(&mut app, UiMessage::QueueScrolled(0.0, 0.0));
+    app.update(Message::NoOp);
     assert!(!app.expanded_shown(), "the next track does not reopen it");
   }
 

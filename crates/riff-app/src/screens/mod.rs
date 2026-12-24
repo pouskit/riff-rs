@@ -25,7 +25,6 @@ pub mod playbar;
 pub mod playlist_detail;
 pub mod playlists;
 pub mod plugins;
-pub mod queue;
 pub mod queue_panel;
 pub mod right_panel;
 pub mod search;
@@ -46,14 +45,15 @@ use serde::{Deserialize, Serialize};
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum Screen {
+  /// A saved "queue", the page that no longer exists, opens here too.
   #[default]
+  #[serde(alias = "queue")]
   Home,
   Search,
   Liked,
   Albums,
   Library,
   History,
-  Queue,
   Playlists,
   Settings,
   /// Playlist detail, never remembered.
@@ -70,13 +70,12 @@ pub enum Screen {
 
 impl Screen {
   /// Riff's sidebar `nav-item` entries, in `index.html` order.
-  pub const NAV: [Self; 7] = [
+  pub const NAV: [Self; 6] = [
     Self::Home,
     Self::Liked,
     Self::Albums,
     Self::Library,
     Self::History,
-    Self::Queue,
     Self::Settings,
   ];
 
@@ -93,7 +92,6 @@ impl Screen {
       Self::Albums => "Albums",
       Self::Library => "My files",
       Self::History => "History",
-      Self::Queue => "Queue",
       Self::Playlists => "Playlists",
       Self::Settings => "Settings",
       Self::PlaylistDetail => "Playlist",
@@ -124,7 +122,6 @@ impl Screen {
       Self::Albums => albums::view(app),
       Self::Library => library::view(app),
       Self::History => history::view(app),
-      Self::Queue => queue::view(app),
       Self::Playlists => playlists::view(app),
       Self::Settings => settings::view(app),
       Self::PlaylistDetail => playlist_detail::view(app),
@@ -171,7 +168,6 @@ mod tests {
         "Albums",
         "My files",
         "History",
-        "Queue",
         "Settings"
       ]
     );

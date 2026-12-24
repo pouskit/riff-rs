@@ -962,7 +962,7 @@ fn search_scenes() -> Vec<Scene> {
   ]
 }
 
-/// Tracks "Recently played" of `04c-library-queue` of `ui-reference`: track, artist.
+/// History of the sidebar captures of `ui-reference`: track, artist.
 const SIDEBAR_RECENT: [(&str, &str); 12] = [
   ("Fentanyl", "Freeze Corleone"),
   ("température", "Mairo"),
@@ -1033,13 +1033,6 @@ fn sidebar_scenes() -> Vec<SidebarScene> {
       "04b-library-albums",
       |app| {
         sidebar_capture(app, SidebarTab::Albums);
-      },
-      None,
-    ),
-    (
-      "04c-library-queue",
-      |app| {
-        sidebar_capture(app, SidebarTab::Queue);
       },
       None,
     ),
@@ -1138,35 +1131,6 @@ fn sidebar_scenes() -> Vec<SidebarScene> {
         app.data.saved_albums = (0..6).map(album).collect();
       },
       Some((130.0, 281.0)),
-    ),
-    // Current track: "Now playing", "Next up" (cross on hover of the first) and "Recently played".
-    (
-      "04c2-library-queue-playback",
-      |app| {
-        sidebar_capture(app, SidebarTab::Queue);
-        app.player.queue = tracks(0..8);
-        app.player.index = Some(0);
-        app.player.current = Some(track(0));
-        app.ui.sidebar_hover = Some(3);
-      },
-      Some((130.0, 340.0)),
-    ),
-    // Queue and history empty.
-    (
-      "04c3-library-queue-empty",
-      |app| {
-        sidebar_capture(app, SidebarTab::Queue);
-        app.data.history.clear();
-      },
-      None,
-    ),
-    // Pointer on a recent track.
-    (
-      "04c4-library-queue-hover",
-      |app| {
-        sidebar_capture(app, SidebarTab::Queue);
-      },
-      Some((130.0, 237.0)),
     ),
   ]
 }
@@ -1928,18 +1892,6 @@ fn history_capture(app: &mut App) {
   app.data.history = history_tracks();
 }
 
-/// Profile of capture 11a: that of 04a (nothing playing), "Playback queue" open, empty queue.
-fn queue_capture(app: &mut App) {
-  view_capture(app, Screen::Queue);
-  nothing_playing(app);
-}
-
-/// Queue of 13 tracks (those of the history of 10) for the states of the view not captured.
-fn queue_filled(app: &mut App) {
-  queue_capture(app);
-  app.player.queue = history_tracks()[..13].to_vec();
-}
-
 /// "Next up" in the column, on the Daft Punk page, first track playing.
 fn next_up_capture(app: &mut App) {
   artist_capture(app);
@@ -2021,29 +1973,9 @@ fn scenes() -> Vec<Scene> {
     ("05-playlists", |app| go(app, Screen::Playlists)),
     // Anchor 07: playlist detail scenes (07*) to insert right below this line.
     ("07-playlist-detail", playlist_capture),
-    // Anchor 11: queue scenes, view and panel (11*) to insert right below this line.
-    ("11a-queue", queue_capture),
+    // Anchor 11: "Next up" scenes (11*) to insert right below this line.
     // The column on "Next up" (the floating queue panel of capture 11b is gone).
     ("11b-next-up", next_up_capture),
-    // Queue of 13 tracks, nothing playing. Not captured by `ui-reference`.
-    ("11c-queue-list", queue_filled),
-    // Hover on the third line: hover background and remove button. Not captured.
-    ("11d-queue-hover", |app| {
-      queue_filled(app);
-      app.ui.row_hover = Some((riff_app::ui::ListId::Queue, 2));
-    }),
-    // The third line is playing. Not captured.
-    ("11e-queue-playing", |app| {
-      queue_filled(app);
-      app.player.current = Some(app.player.queue[2].clone());
-      app.player.index = Some(2);
-      app.playback = Playback {
-        position: Duration::from_secs(60),
-        duration: Some(Duration::from_secs(129)),
-        is_playing: true,
-        ..Playback::default()
-      };
-    }),
     // Last track of the queue playing: "Nothing queued next".
     ("11g-next-up-end", |app| {
       next_up_capture(app);
@@ -3842,7 +3774,7 @@ fn motion_scenes() -> Vec<MotionScene> {
         app.ui.row_fade.set(key, 0.0, t0, motion::ROW_HOVER);
       },
     },
-    // 62d: click on the "Queue" tab of the side library. `sbRowFadeIn 240ms cubic-bezier(0.2, 0, 0, 1) both` (`styles.css:11595`), offset
+    // 62d: click on the "Albums" tab of the side library. `sbRowFadeIn 240ms cubic-bezier(0.2, 0, 0, 1) both` (`styles.css:11595`), offset
     // `min(i, 12) * 20ms`, `i` = rank among the `.sb-lib-row` (the three section labels do not count: "Now playing" = rank 0, the tracks
     // next 1, 2, ...). Expected opacity, translateY (CSS px), scale for rank 0: t=0 (0, 8, 0.985); 20 (0.10, 7.2, 0.9865); 60 (0.607, 3.14, 0.9941);
     // 100 (0.817, 1.46, 0.9973); 160 (0.953, 0.37, 0.9993); 240 at rest. Rank 2: t=0 and 20 (0, 8, 0.985); 60 (0.10, 7.2, 0.9865); 100 (0.607,
@@ -3853,7 +3785,7 @@ fn motion_scenes() -> Vec<MotionScene> {
       times_ms: &[0, 20, 60, 100, 160, 240, 300, 480],
       setup: |app, t0| {
         go(app, Screen::Home);
-        app.update(Message::Ui(UiMessage::SidebarTab(SidebarTab::Queue)));
+        app.update(Message::Ui(UiMessage::SidebarTab(SidebarTab::Albums)));
         app.entry_motion.sidebar = Some(t0);
       },
     },

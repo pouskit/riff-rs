@@ -94,7 +94,7 @@ fn art<'a>(app: &App, c: Roles, track: &Track) -> Element<'a, Message> {
 }
 
 /// "Added by {name}" of entry `index` during a jam.
-pub(super) fn added_by(app: &App, index: Option<usize>) -> Option<String> {
+fn added_by(app: &App, index: Option<usize>) -> Option<String> {
   let entry = app.jam.as_ref()?.entries.get(index?)?;
   Some(
     app
