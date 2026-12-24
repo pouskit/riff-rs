@@ -114,7 +114,7 @@ async fn ytm_album(core: &Core, id: &str, title: &str, artist: &str) -> Option<V
   if !ytm_items::is_collection_id(id) {
     return None;
   }
-  let page = ytm_items::parse_browse(&ytm_browse_request(core, id).await?);
+  let page = ytm_items::parse_browse(&ytm_browse_request(core, id, None).await.ok()?);
   if page.tracks.is_empty() {
     return None;
   }
