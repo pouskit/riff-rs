@@ -2,7 +2,7 @@
 //! `openCustomLyricsEditor`, `openSyncMode`, and the decision whether to start `startVisualizers`.
 
 use super::model::Lyrics;
-use super::scroll::{Easing, ScrollAnimation, clamp_speed};
+use super::scroll::{Easing, ScrollAnimation};
 use super::state::{
   EditorContent, LINE_PADDING_X, LINE_SPACING, LayoutParams, LyricsLayout, PANEL_FONT, SyncLine,
   SyncState, lyric_font, tvk_font,
@@ -13,7 +13,6 @@ use crate::jam::protocol::Op;
 use crate::theme::tokens;
 use crate::ui::{ListId, ReplyTag, SidePanel};
 use crate::user_data::is_youtube_id;
-use crate::visuals::settings::WordStyle;
 use crate::visuals::viz::{self, FREQ_BINS};
 use crate::widgets::toast::ToastKind;
 use iced::widget::text_editor;
@@ -76,7 +75,6 @@ impl App {
     state.clock_base = 0.0;
     state.translations = None;
     state.translate_on = false;
-    state.translate_asked = false;
     state.loading = true;
     state.token = token;
     let Some(track) = self.player.current.as_ref() else {
@@ -118,7 +116,7 @@ impl App {
   }
 
   fn lyrics_words_request(&self, token: u64) -> Vec<Effect> {
-    if !self.settings.visual.online_lyrics || self.settings.visual.word_source == "estimate" {
+    if !self.settings.visual.online_lyrics {
       return Vec::new();
     }
     let Some(track) = self.player.current.as_ref() else {
@@ -173,12 +171,7 @@ impl App {
         };
         self.lyrics.lyrics = Some(lyrics);
         self.relayout();
-        let mut effects = self.lyrics_words_request(token);
-        // `app.js:5241`: `trEnabled && trAuto` starts the translation when the lyrics arrive.
-        if self.settings.visual.tr_auto && !self.lyrics.translate_on {
-          effects.extend(self.start_translation());
-        }
-        effects
+        self.lyrics_words_request(token)
       }
       ReplyTag::LyricsWords { token } => {
         if token != self.lyrics.token {
@@ -207,9 +200,8 @@ impl App {
               self.relayout();
             }
             if reply.get("partial").and_then(Value::as_bool) == Some(true) {
-              return self.translation_failed("Some lines could not be translated");
+              return translation_failed("Some lines could not be translated");
             }
-            self.lyrics.translate_asked = false;
           }
           Ok(reply) => {
             let error = reply.get("error").and_then(Value::as_str).unwrap_or("");
@@ -217,14 +209,14 @@ impl App {
               error = %riff_core::logging::redact_urls(error),
               "lyrics translation rejected"
             );
-            return self.translation_failed("Lyrics translation failed");
+            return translation_failed("Lyrics translation failed");
           }
           Err(error) => {
             tracing::warn!(
               error = %riff_core::logging::redact_urls(&error),
               "lyrics translation failed"
             );
-            return self.translation_failed("Lyrics translation failed");
+            return translation_failed("Lyrics translation failed");
           }
         }
         Vec::new()
@@ -297,7 +289,6 @@ impl App {
       } else {
         tokens::css(LINE_SPACING)
       },
-      style: self.settings.visual.lyrics_word_style,
       word_mode: state.word_mode && self.settings.visual.karaoke_words,
       tvk,
       scale: tokens::ZOOM,
@@ -318,9 +309,7 @@ impl App {
   /// The gradient mode is active (`isGradientMode`).
   #[must_use]
   pub fn is_gradient_mode(&self) -> bool {
-    self.lyrics.word_mode
-      && self.settings.visual.karaoke_words
-      && self.settings.visual.lyrics_word_style == WordStyle::Gradient
+    self.lyrics.word_mode && self.settings.visual.karaoke_words
   }
 
   /// Translation is offered: decision 8. The core's consent is required (`translationEnabled`, off by default)
@@ -392,12 +381,10 @@ impl App {
   /// would show the blank rows above that line.
   fn snap_lyrics(&mut self) -> Option<Effect> {
     self.update_position(Instant::now());
-    let autoscroll = self.settings.visual.lyrics_autoscroll;
     let state = &mut self.lyrics;
     state.active = state.lyrics.as_ref()?.active_line(state.position);
     let target = state
       .active
-      .filter(|_| autoscroll)
       .and_then(|index| state.layout.boxes.get(index))
       .map_or(0.0, |line| {
         super::layout::target_scroll(*line, state.viewport)
@@ -647,20 +634,17 @@ impl App {
       if active != state.active {
         changed_from = Some(state.active);
         state.active = active;
-        if visual.lyrics_autoscroll {
-          let target = active
-            .and_then(|index| state.layout.boxes.get(index))
-            .map_or(0.0, |line| {
-              super::layout::target_scroll(*line, state.viewport)
-            });
-          state.animation = ScrollAnimation::new(
-            state.offset,
-            target,
-            at,
-            clamp_speed(visual.lyrics_speed),
-            Easing::from_key(&visual.lyrics_ease),
-          );
-        }
+        let target = active
+          .and_then(|index| state.layout.boxes.get(index))
+          .map_or(0.0, |line| {
+            super::layout::target_scroll(*line, state.viewport)
+          });
+        state.animation = ScrollAnimation::new(
+          state.offset,
+          target,
+          at,
+          Easing::from_key(&visual.lyrics_ease),
+        );
       }
     }
     if let Some(animation) = state.animation {
@@ -892,23 +876,12 @@ impl App {
       self.stop_translation();
       return Vec::new();
     }
-    self.lyrics.translate_asked = true;
     self.start_translation()
-  }
-
-  /// Said once per click. Automatic translation stays silent: the message would come back at every track.
-  fn translation_failed(&mut self, text: &str) -> Vec<Effect> {
-    let asked = std::mem::take(&mut self.lyrics.translate_asked);
-    if !asked && self.settings.visual.tr_auto {
-      return Vec::new();
-    }
-    vec![Effect::Toast(text.to_string(), ToastKind::Error)]
   }
 
   /// Hides the translated lines (`state.trActive = false`).
   pub(crate) fn stop_translation(&mut self) {
     self.lyrics.translate_on = false;
-    self.lyrics.translate_asked = false;
     self.lyrics.translations = None;
     self.relayout();
   }
@@ -1056,6 +1029,10 @@ fn save_failed(reason: &str) -> Effect {
 
 /// Maximum height of the bars area of the full-screen view, in CSS pixels: `clamp(52px, 8.5vh, 84px)` (`app.js:2850`).
 pub const TVK_BAR_ZONE: f32 = 84.0;
+
+fn translation_failed(text: &str) -> Vec<Effect> {
+  vec![Effect::Toast(text.to_string(), ToastKind::Error)]
+}
 
 #[cfg(test)]
 mod tests {
@@ -1244,24 +1221,6 @@ mod tests {
   }
 
   #[test]
-  fn the_estimate_source_never_asks_for_the_words() {
-    let mut app = playing(app());
-    app.settings.visual.word_source = "estimate".to_string();
-    app.load_lyrics();
-    let tag = ReplyTag::Lyrics {
-      token: app.lyrics.token,
-    };
-    assert!(
-      app
-        .lyrics_reply(
-          &tag,
-          Ok(json!({ "success": true, "lyrics": "[00:01.00]a" }))
-        )
-        .is_empty()
-    );
-  }
-
-  #[test]
   fn no_lyrics_leaves_the_panel_empty_without_asking_for_words() {
     let mut app = playing(app());
     app.load_lyrics();
@@ -1290,7 +1249,6 @@ mod tests {
   #[test]
   fn a_tick_finds_the_line_and_scrolls_towards_it() {
     let mut app = with_lyrics(SYNCED);
-    app.settings.visual.lyrics_speed = 2.5;
     let start = Instant::now();
     at_position(&mut app, 5.0);
     let effects = tick(&mut app, start);
@@ -1315,15 +1273,6 @@ mod tests {
       tick(&mut app, start + Duration::from_secs(3)).is_empty(),
       "nothing while the line does not change"
     );
-  }
-
-  #[test]
-  fn autoscroll_can_be_turned_off() {
-    let mut app = with_lyrics(SYNCED);
-    app.settings.visual.lyrics_autoscroll = false;
-    at_position(&mut app, 5.0);
-    assert!(tick(&mut app, Instant::now()).is_empty());
-    assert_eq!(app.lyrics.active, Some(2));
   }
 
   #[test]
@@ -1678,8 +1627,8 @@ mod tests {
     assert!(app.visualizer_visible());
     app.settings.visual.bar_wave = false;
     app.lyrics.tvk_open = true;
-    assert!(app.visualizer_visible());
-    app.settings.visual.tvk_visualizer_lyrics = false;
+    assert!(app.visualizer_visible(), "full screen: always with lyrics");
+    app.lyrics.tvk_open = false;
     assert!(!app.visualizer_visible());
   }
 
@@ -1743,39 +1692,26 @@ mod tests {
   }
 
   #[test]
-  fn a_failed_translation_is_said_unless_it_is_automatic() {
-    for auto in [false, true] {
-      let mut app = with_lyrics("[00:01.00]one");
-      app.lyrics.translation_enabled = true;
-      app.settings.visual.tr_enabled = true;
-      app.settings.visual.tr_auto = auto;
-      app.lyrics.translate_on = true;
-      let tag = ReplyTag::LyricsTranslated {
-        token: app.lyrics.token,
-      };
-      let effects = app.lyrics_reply(
-        &tag,
-        Ok(json!({ "success": false, "error": "DeepL API HTTP 456", "translations": [] })),
-      );
-      assert_eq!(effects.is_empty(), auto, "{effects:?}");
-      assert!(app.lyrics_reply(&tag, Err("x".into())).is_empty() == auto);
-      // A click is always answered, once.
-      app.stop_translation();
-      app.update_lyrics(LyricsMessage::ToggleTranslate);
-      let partial = Ok(json!({ "success": true, "partial": true, "translations": ["one"] }));
-      assert_eq!(app.lyrics_reply(&tag, partial.clone()).len(), 1);
-      assert_eq!(
-        app.lyrics.translations.as_deref(),
-        Some(&["one".to_string()][..])
-      );
-      assert_eq!(app.lyrics_reply(&tag, partial).is_empty(), auto);
-      app.lyrics.translate_asked = true;
-      app.load_lyrics();
-      assert!(
-        !app.lyrics.translate_asked,
-        "the click was for the last track"
-      );
-    }
+  fn a_failed_translation_is_said() {
+    let mut app = with_lyrics("[00:01.00]one");
+    app.lyrics.translation_enabled = true;
+    app.settings.visual.tr_enabled = true;
+    app.lyrics.translate_on = true;
+    let tag = ReplyTag::LyricsTranslated {
+      token: app.lyrics.token,
+    };
+    let effects = app.lyrics_reply(
+      &tag,
+      Ok(json!({ "success": false, "error": "DeepL API HTTP 456", "translations": [] })),
+    );
+    assert_eq!(effects.len(), 1, "{effects:?}");
+    assert_eq!(app.lyrics_reply(&tag, Err("x".into())).len(), 1);
+    let partial = json!({ "success": true, "partial": true, "translations": ["one"] });
+    assert_eq!(app.lyrics_reply(&tag, Ok(partial)).len(), 1);
+    assert_eq!(
+      app.lyrics.translations.as_deref(),
+      Some(&["one".to_string()][..])
+    );
   }
 
   #[test]

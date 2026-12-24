@@ -97,10 +97,6 @@ pub const NOT_PORTED: &[(&str, &str)] = &[
     "Visual effects are forced off in Riff and absent from the product",
   ),
   ("riff_ctx_tip_v2", "Tip counter of the web interface"),
-  (
-    "riff_gradient_tight",
-    "Old name of the gradient tightness, read only when the new key is absent",
-  ),
   ("riff_queue_panel_open", "Cleared by Riff at every launch"),
   (
     "riff_artist_meta_cache",
@@ -154,6 +150,16 @@ const DROPPED: &[&str] = &[
 /// Keys of settings this version no longer has, their value being fixed: ignored, neither kept nor reported.
 const RETIRED: &[&str] = &[
   "riff_adv_albums",
+  "riff_adv_lyrics_autoscroll",
+  "riff_gradient_tight",
+  "riff_lyrics_gradient_tightness",
+  "riff_lyrics_speed",
+  "riff_lyrics_word_style",
+  "riff_tr_auto",
+  "riff_tvk_bg_blur",
+  "riff_tvk_visualizer_lyrics",
+  "riff_tvk_visualizer_opacity",
+  "riff_word_source",
   "riff_classic_track_rows",
   "riff_like_album_tracks",
   "riff_persist_sound_settings",
@@ -649,6 +655,16 @@ mod tests {
       "riff_like_album_tracks",
       "riff_persist_sound_settings",
       "riff_smooth_presets",
+      "riff_word_source",
+      "riff_adv_lyrics_autoscroll",
+      "riff_lyrics_speed",
+      "riff_lyrics_word_style",
+      "riff_lyrics_gradient_tightness",
+      "riff_gradient_tight",
+      "riff_tr_auto",
+      "riff_tvk_visualizer_lyrics",
+      "riff_tvk_visualizer_opacity",
+      "riff_tvk_bg_blur",
     ];
     let entries: Map<String, Value> = KEYS
       .iter()

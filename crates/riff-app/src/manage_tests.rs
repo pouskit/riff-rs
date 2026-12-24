@@ -1053,7 +1053,6 @@ fn account_local_keys_cover_every_path_or_url_key() {
     "riff_banner_opacity",
     "riff_banner_fade",
     "riff_banner_fit",
-    "riff_tvk_bg_blur",
     "riff_adv_banners",
     "riff_adv_track_banners",
     "riff_adv_fav_artists",

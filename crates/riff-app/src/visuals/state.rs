@@ -17,6 +17,8 @@ const COVER_BG_ZOOM: u32 = 130;
 const COVER_BG_SATURATE: u32 = 130;
 /// `.banner-image` : `scale(1.06)`.
 const BANNER_ZOOM: u32 = 106;
+/// Blur of the full-screen lyrics background, in CSS pixels (`riff_tvk_bg_blur`, fixed).
+const TVK_BG_BLUR: u32 = 22;
 /// A resize only starts the computation again after a visible change.
 const WINDOW_BUCKET: u32 = 320;
 const ASPECT_BUCKET: f32 = 2.0;
@@ -469,10 +471,7 @@ impl App {
       return None;
     }
     let url = self.cover_of(self.player.current.as_ref()?)?;
-    let mut key = BlurKey::new(
-      &url,
-      &self.blur_request(self.settings.visual.tvk_bg_blur * 10, 100, 100),
-    );
+    let mut key = BlurKey::new(&url, &self.blur_request(TVK_BG_BLUR * 10, 100, 100));
     key.ambient = Some(part);
     Some(key)
   }
@@ -1148,9 +1147,8 @@ mod tests {
   #[test]
   fn the_full_screen_view_uses_its_own_blur() {
     let mut app = app();
-    app.settings.visual.tvk_bg_blur = 30;
     app.lyrics.tvk_open = true;
-    assert_eq!(app.wanted_blurs()[0].key.sigma_tenths, 300);
+    assert_eq!(app.wanted_blurs()[0].key.sigma_tenths, 220);
   }
 
   #[test]

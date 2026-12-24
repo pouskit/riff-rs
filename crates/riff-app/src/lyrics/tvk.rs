@@ -1,7 +1,7 @@
 //! Full-screen lyrics customization (`#tvk-panel`): font, weight, line animation.
 
 use super::layout::target_scroll;
-use super::scroll::{Easing, clamp_speed, transition_duration};
+use super::scroll::{Easing, transition_duration};
 use super::state::LyricsState;
 use crate::app::{App, Effect};
 use crate::theme::fonts;
@@ -504,16 +504,11 @@ impl App {
     self.lyrics.tvk_open || self.lyrics.tvk_motion.leaving(self.now)
   }
 
-  /// The bars of the full-screen view: `riff_tvk_visualizer_lyrics` with lyrics, `riff_tvk_visualizer` without.
+  /// The bars of the full-screen view: always with lyrics, `riff_tvk_visualizer` without.
   #[must_use]
   pub fn tvk_visualizer_shown(&self) -> bool {
     let visual = &self.settings.visual;
-    self.lyrics.tvk_open
-      && if self.tvk_has_lyrics() {
-        visual.tvk_visualizer_lyrics
-      } else {
-        visual.tvk_visualizer
-      }
+    self.lyrics.tvk_open && (self.tvk_has_lyrics() || visual.tvk_visualizer)
   }
 
   /// Lyrics are shown: the cover mode hides them.
@@ -588,12 +583,9 @@ impl App {
     let duration = if self.lyrics.tvk_open {
       (visual.tvk.anim != TvkAnim::None).then(|| metrics(&visual.tvk).speed)
     } else {
-      self.panel_visible().then(|| {
-        transition_duration(
-          Easing::from_key(&visual.lyrics_ease),
-          clamp_speed(visual.lyrics_speed),
-        )
-      })
+      self
+        .panel_visible()
+        .then(|| transition_duration(Easing::from_key(&visual.lyrics_ease)))
     }?;
     Some(LineTransition {
       prev,
@@ -743,15 +735,13 @@ impl App {
       }
       TvkMessage::Visualizer(on) => visual.tvk_visualizer = on,
       TvkMessage::ToggleCoverMode => visual.tvk_cover_mode = !visual.tvk_cover_mode,
-      // `app.js:7734`: the style, both visualizers and the opacity. Neither the blur nor the cover mode. Unknown keys stay.
+      // `app.js:7734`: the style and the visualizer. Not the cover mode. Unknown keys stay.
       TvkMessage::Reset => {
         visual.tvk = TvkStyle {
           extra: std::mem::take(&mut visual.tvk.extra),
           ..TvkStyle::default()
         };
         visual.tvk_visualizer = true;
-        visual.tvk_visualizer_lyrics = true;
-        visual.tvk_visualizer_opacity = 85;
         self.lyrics.transition = None;
         let mut effects = self.relayout_in_place();
         effects.extend(self.save_settings());
@@ -769,7 +759,6 @@ mod tests {
   use crate::i18n::I18n;
   use crate::lyrics::model::Lyrics;
   use crate::lyrics::update::LyricsMessage;
-  use crate::prefs_visual::{VisualBool, VisualInt, VisualMessage};
   use crate::settings::NativeSettings;
   use crate::user_data::{Track, UserData};
   use crate::visuals::settings::{TvkAlign, TvkAnim, TvkStyle};
@@ -1050,9 +1039,6 @@ mod tests {
       extra: serde_json::from_str(r#"{"future":1}"#).unwrap(),
     };
     visual.tvk_visualizer = false;
-    visual.tvk_visualizer_lyrics = false;
-    visual.tvk_visualizer_opacity = 30;
-    visual.tvk_bg_blur = 50;
     visual.tvk_cover_mode = true;
     app.relayout();
     let effects = send(&mut app, TvkMessage::Reset);
@@ -1066,12 +1052,7 @@ mod tests {
       TvkStyle::default()
     );
     assert!(visual.tvk.extra.contains_key("future"));
-    assert!(visual.tvk_visualizer && visual.tvk_visualizer_lyrics);
-    assert_eq!(visual.tvk_visualizer_opacity, 85);
-    assert_eq!(
-      visual.tvk_bg_blur, 50,
-      "Riff does not touch the background blur"
-    );
+    assert!(visual.tvk_visualizer);
     assert!(visual.tvk_cover_mode, "not in cover mode");
     let params = app.lyrics.layout.params.expect("layout");
     assert_eq!(params.spacing, line_spacing(&TvkStyle::default()));
@@ -1119,45 +1100,26 @@ mod tests {
   }
 
   #[test]
-  fn the_panel_reuses_the_existing_visual_controls() {
-    let mut app = with_lyrics();
-    let visual = |message| Message::Settings(crate::prefs::SettingsMessage::Visual(message));
-    app.update(visual(VisualMessage::Bool(
-      VisualBool::TvkVisualizerLyrics,
-      false,
-    )));
-    app.update(visual(VisualMessage::Int(VisualInt::TvkBgBlur, 10)));
-    assert!(!app.settings.visual.tvk_visualizer_lyrics);
-    assert_eq!(app.settings.visual.tvk_bg_blur, 10);
-  }
-
-  #[test]
-  fn the_visualizer_shows_with_the_setting_that_matches_the_lyrics() {
+  fn the_visualizer_always_shows_with_lyrics_and_follows_its_switch_without() {
     let mut app = with_lyrics();
     let cases = [
-      // (lyrics, visualizer without lyrics, visualizer with lyrics, shown)
-      (true, true, true, true),
-      (true, true, false, false),
-      (true, false, true, true),
-      (false, true, false, true),
-      (false, false, true, false),
-      (false, true, true, true),
-      (false, false, false, false),
-      (true, false, false, false),
+      // (lyrics, visualizer without lyrics, shown)
+      (true, true, true),
+      (true, false, true),
+      (false, true, true),
+      (false, false, false),
     ];
-    for (lyrics, without, with, shown) in cases {
+    for (lyrics, without, shown) in cases {
       app.lyrics.lyrics = lyrics.then(|| Lyrics::parse(SYNCED, false));
       app.settings.visual.tvk_visualizer = without;
-      app.settings.visual.tvk_visualizer_lyrics = with;
       assert_eq!(
         app.tvk_visualizer_shown(),
         shown,
-        "lyrics {lyrics}, without {without}, with {with}"
+        "lyrics {lyrics}, without {without}"
       );
     }
     app.lyrics.tvk_open = false;
     app.settings.visual.tvk_visualizer = true;
-    app.settings.visual.tvk_visualizer_lyrics = true;
     assert!(!app.tvk_visualizer_shown(), "view closed");
   }
 
@@ -1165,13 +1127,12 @@ mod tests {
   fn the_analyser_and_the_frames_follow_the_same_rule() {
     let mut app = with_lyrics();
     app.playback.is_playing = true;
-    app.settings.visual.tvk_visualizer_lyrics = false;
-    app.settings.visual.tvk_visualizer = true;
-    assert!(!app.visualizer_visible(), "lyrics present, bars cut");
-    app.lyrics.lyrics = None;
-    assert!(app.visualizer_visible(), "no lyrics, bars on");
     app.settings.visual.tvk_visualizer = false;
-    assert!(!app.visualizer_visible());
+    assert!(app.visualizer_visible(), "lyrics present, bars on");
+    app.lyrics.lyrics = None;
+    assert!(!app.visualizer_visible(), "no lyrics, bars cut");
+    app.settings.visual.tvk_visualizer = true;
+    assert!(app.visualizer_visible(), "no lyrics, bars on");
   }
 
   #[test]
@@ -1318,10 +1279,14 @@ mod tests {
   #[test]
   fn the_cover_mode_needs_no_frames_for_the_hidden_lyrics() {
     let mut app = with_lyrics();
-    app.playback.is_playing = true;
-    app.settings.visual.tvk_visualizer = false;
-    app.settings.visual.tvk_visualizer_lyrics = false;
-    assert!(app.animation_needed(), "synced lyrics visible");
+    // Paused: the bars are at rest, only the scrolling of the lyrics asks for frames.
+    app.lyrics.animation = super::super::scroll::ScrollAnimation::new(
+      0.0,
+      100.0,
+      app.now,
+      super::super::scroll::Easing::InOut,
+    );
+    assert!(app.animation_needed(), "lyrics visible and scrolling");
     app.settings.visual.tvk_cover_mode = true;
     assert!(!app.animation_needed());
     assert!(!app.main_ticker());
@@ -1331,7 +1296,6 @@ mod tests {
   fn an_open_panel_and_a_paused_karaoke_need_no_frames() {
     let mut app = with_lyrics();
     app.settings.visual.tvk_visualizer = false;
-    app.settings.visual.tvk_visualizer_lyrics = false;
     send(&mut app, TvkMessage::TogglePanel);
     send(&mut app, TvkMessage::Slider(TvkSlider::Size, 120));
     send(&mut app, TvkMessage::Anim(TvkAnim::Pop));
@@ -1343,7 +1307,6 @@ mod tests {
     let mut app = app();
     app.lyrics.lyrics = Some(Lyrics::parse(SYNCED, false));
     app.settings.visual.tvk_visualizer = false;
-    app.settings.visual.tvk_visualizer_lyrics = false;
     app.lyrics.tvk_motion = crate::motion::TvkMotion::launched();
     app.update(Message::Lyrics(LyricsMessage::OpenTvk));
     let opened = app.now;

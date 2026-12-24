@@ -11,7 +11,7 @@ use crate::lyrics::tvk::{self, LineLook, TvkFont, TvkMessage, TvkSlider};
 use crate::lyrics::update::{LyricsMessage, TVK_BAR_ZONE};
 use crate::motion::{TvkPanelPose, ViewPose};
 use crate::prefs::SettingsMessage;
-use crate::prefs_visual::{VisualBool, VisualInt, VisualMessage};
+use crate::prefs_visual::{VisualBool, VisualMessage};
 use crate::theme::tokens::karaoke as k;
 use crate::theme::{icons, tokens};
 use crate::ui::PlayerMessage;
@@ -36,6 +36,9 @@ use iced::{
   Color, ContentFit, Element, Fill, Font, Gradient, Padding, Point, Radians, Rectangle, Shadow,
   Size, Theme, Vector, border, gradient, mouse,
 };
+
+/// Opacity of the full-screen visualizer bars (`riff_tvk_visualizer_opacity`, fixed).
+const TVK_BARS_OPACITY: f32 = 0.85;
 
 /// `mask-image` of `.lyrics-container`: 14 % fade at the top and bottom.
 const MASK_SHARE: f32 = 0.14;
@@ -200,7 +203,6 @@ fn word_rows<'a>(
 fn gradient_line<'a>(
   text_value: &'a str,
   fill: f32,
-  tightness: u32,
   rtl: bool,
   color: Color,
   style: LineStyle,
@@ -213,7 +215,7 @@ fn gradient_line<'a>(
       (UNSUNG_ALPHA + (1.0 - UNSUNG_ALPHA) * sung) * opacity,
     )
   };
-  let mut spans: Vec<Span<'a, (), Font>> = gradient_runs(&split.main, fill, tightness)
+  let mut spans: Vec<Span<'a, (), Font>> = gradient_runs(&split.main, fill)
     .into_iter()
     .map(|(run, sung)| Span::new(run).color(shade(sung)))
     .collect();
@@ -223,7 +225,7 @@ fn gradient_line<'a>(
     let size = style.size * state::GRADIENT_PAREN_SCALE;
     spans.push(Span::new("  ").size(size));
     spans.extend(
-      gradient_runs(&split.paren, paren_fill, tightness)
+      gradient_runs(&split.paren, paren_fill)
         .into_iter()
         .map(|(run, sung)| {
           Span::new(run)
@@ -317,14 +319,7 @@ fn line_view<'a>(
     } else {
       0.0
     };
-    gradient_line(
-      &line.text,
-      fill,
-      app.settings.visual.lyrics_gradient_tightness,
-      layout.rtl,
-      text_color,
-      style,
-    )
+    gradient_line(&line.text, fill, layout.rtl, text_color, style)
   } else {
     let states = if state.word_mode {
       state.word_states(index)
@@ -1048,10 +1043,7 @@ pub fn tvk(app: &App) -> Element<'_, Message> {
     let width = (page_width(window) * 0.64).round().clamp(360.0, 760.0);
     let bars = TvkCanvas {
       heights: app.visuals.tvk.heights,
-      color: alpha(
-        Color::WHITE,
-        visual.tvk_visualizer_opacity as f32 / 100.0 * fade,
-      ),
+      color: alpha(Color::WHITE, TVK_BARS_OPACITY * fade),
     };
     layers = layers.push(
       container(
@@ -1294,26 +1286,7 @@ fn tvk_panel(app: &App, window: Size) -> Element<'_, Message> {
       t("Connected wave style"),
       visual.viz_connected,
       |next| visual_message(VisualMessage::Bool(VisualBool::VizConnected, next)),
-    ))
-    .push(tvk_toggle(
-      t("Visualizer with lyrics"),
-      visual.tvk_visualizer_lyrics,
-      |next| visual_message(VisualMessage::Bool(VisualBool::TvkVisualizerLyrics, next)),
     ));
-  for (key, label) in [
-    (VisualInt::TvkVisualizerOpacity, "Visualizer opacity"),
-    (VisualInt::TvkBgBlur, "Background blur"),
-  ] {
-    let value = app.visual_int(key);
-    controls = controls.push(tvk_slider(
-      t(label),
-      key.range(),
-      key.step(),
-      value,
-      key.format(value),
-      move |next| visual_message(VisualMessage::Int(key, next)),
-    ));
-  }
   controls = controls.push(
     row![
       space().width(Fill),
@@ -1646,7 +1619,6 @@ pub fn mini(app: &App) -> Element<'_, Message> {
           gradient_line(
             &line.text,
             fill,
-            app.settings.visual.lyrics_gradient_tightness,
             state.layout.lines[index].rtl,
             palette.text,
             style,

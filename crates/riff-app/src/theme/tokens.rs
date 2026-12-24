@@ -2498,7 +2498,7 @@ pub mod mesh {
 pub mod lyrics {
   /// `.lyric-line { opacity: 0.48 }`: opacity of an inactive line (`styles.css:2558`).
   pub const LINE_OPACITY: f32 = 0.48;
-  /// `applyLyricsEase`: `--lyric-duration` is `0.48 s` for `inout`, `0.45 s` for the other curves, divided by `riff_lyrics_speed`
+  /// `applyLyricsEase`: `--lyric-duration` is `0.48 s` for `inout`, `0.45 s` for the other curves
   /// (`app.js:6160-6161`); it drives the `transition: opacity, transform` of `.lyric-line` (`styles.css:2562`).
   pub const DURATION_INOUT_MS: f32 = 480.0;
   pub const DURATION_OTHER_MS: f32 = 450.0;

@@ -1,18 +1,8 @@
 //! Lyrics, visualizer and background settings, read from `native-settings.json`. The controls are in `prefs_visual.rs`.
 
-use crate::lyrics::scroll::clamp_speed;
 use crate::settings::LegacyStorage;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-
-/// `riff_lyrics_word_style`. In Riff, any value other than `words` gives `gradient`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
-pub enum WordStyle {
-  #[default]
-  Gradient,
-  Words,
-}
 
 /// Point of `riff_mesh_cfg`, in percent.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
@@ -269,27 +259,16 @@ impl Default for MiniWindow {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct VisualSettings {
-  pub word_source: String,
   pub online_lyrics: bool,
   pub karaoke_words: bool,
-  pub lyrics_autoscroll: bool,
-  pub lyrics_speed: f32,
   pub lyrics_ease: String,
-  pub lyrics_word_style: WordStyle,
-  pub lyrics_gradient_tightness: u32,
   /// `riff_tr_enabled`: the translation button is offered. Not consent: `translationEnabled` still takes precedence.
   pub tr_enabled: bool,
-  /// `riff_tr_auto`: translate as soon as the lyrics arrive.
-  pub tr_auto: bool,
   pub right_panel_width: f32,
   pub mini_lyrics: bool,
   pub mini_window: MiniWindow,
   /// `riff_tvk_visualizer`: visualizer when the track has no lyrics.
   pub tvk_visualizer: bool,
-  /// `riff_tvk_visualizer_lyrics`: visualizer when the track has lyrics.
-  pub tvk_visualizer_lyrics: bool,
-  pub tvk_visualizer_opacity: u32,
-  pub tvk_bg_blur: u32,
   /// `riff_tvk_cover_mode`: cover in place of the lyrics.
   pub tvk_cover_mode: bool,
   /// `riff_tvk`.
@@ -328,23 +307,14 @@ pub struct VisualSettings {
 impl Default for VisualSettings {
   fn default() -> Self {
     Self {
-      word_source: "auto".to_string(),
       online_lyrics: true,
       karaoke_words: true,
-      lyrics_autoscroll: true,
-      lyrics_speed: 1.0,
       lyrics_ease: "inout".to_string(),
-      lyrics_word_style: WordStyle::Gradient,
-      lyrics_gradient_tightness: 2,
       tr_enabled: false,
-      tr_auto: false,
       right_panel_width: 340.0,
       mini_lyrics: false,
       mini_window: MiniWindow::default(),
       tvk_visualizer: true,
-      tvk_visualizer_lyrics: true,
-      tvk_visualizer_opacity: 85,
-      tvk_bg_blur: 22,
       tvk_cover_mode: false,
       tvk: TvkStyle::default(),
       bar_wave: false,
@@ -418,29 +388,11 @@ impl VisualSettings {
     let adv = |name: &str, default: bool| {
       text(&format!("riff_adv_{name}")).map_or(default, |value| value == "true")
     };
-    let tightness = text("riff_lyrics_gradient_tightness")
-      .or_else(|| text("riff_gradient_tight"))
-      .and_then(parse_int)
-      .filter(|value| *value <= 40);
     Self {
-      word_source: owned("riff_word_source", &defaults.word_source),
       online_lyrics: adv("online_lyrics", true),
       karaoke_words: adv("karaoke_words", true),
-      lyrics_autoscroll: adv("lyrics_autoscroll", true),
-      lyrics_speed: clamp_speed(
-        text("riff_lyrics_speed")
-          .and_then(|value| value.trim().parse().ok())
-          .unwrap_or(f32::NAN),
-      ),
       lyrics_ease: owned("riff_lyrics_ease", &defaults.lyrics_ease),
-      lyrics_word_style: if text("riff_lyrics_word_style") == Some("words") {
-        WordStyle::Words
-      } else {
-        WordStyle::Gradient
-      },
-      lyrics_gradient_tightness: tightness.unwrap_or(defaults.lyrics_gradient_tightness),
       tr_enabled: text("riff_tr_enabled") == Some("true"),
-      tr_auto: text("riff_tr_auto") == Some("true"),
       right_panel_width: text("riff_right_panel_width")
         .and_then(parse_int)
         .map_or(defaults.right_panel_width, |width| {
@@ -449,9 +401,6 @@ impl VisualSettings {
       mini_lyrics: text("riff_mini_lyrics") == Some("1"),
       mini_window: MiniWindow::default(),
       tvk_visualizer: text("riff_tvk_visualizer") != Some("false"),
-      tvk_visualizer_lyrics: text("riff_tvk_visualizer_lyrics") != Some("false"),
-      tvk_visualizer_opacity: int("riff_tvk_visualizer_opacity", 85, 100).max(10),
-      tvk_bg_blur: int("riff_tvk_bg_blur", 22, 60),
       tvk_cover_mode: text("riff_tvk_cover_mode") == Some("1"),
       tvk: text("riff_tvk").map_or_else(TvkStyle::default, TvkStyle::parse),
       bar_wave: text("riff_bar_wave") == Some("1"),
@@ -562,7 +511,6 @@ mod tests {
       VisualSettings::default()
     );
     let defaults = VisualSettings::default();
-    assert_eq!(defaults.lyrics_word_style, WordStyle::Gradient);
     assert!(!defaults.bar_wave && !defaults.cover_bg && defaults.m3_cover);
   }
 
@@ -584,12 +532,8 @@ mod tests {
   #[test]
   fn a_former_lyrics_source_is_ignored_without_losing_the_rest() {
     let settings: VisualSettings =
-      serde_json::from_str(r#"{ "lyricsSource": "kugou", "bgBlur": 9, "wordSource": "netease" }"#)
-        .unwrap();
-    assert_eq!(
-      (settings.bg_blur, settings.word_source.as_str()),
-      (9, "netease")
-    );
+      serde_json::from_str(r#"{ "lyricsSource": "kugou", "bgBlur": 9 }"#).unwrap();
+    assert_eq!(settings.bg_blur, 9);
     let written = serde_json::to_value(&settings).unwrap();
     assert_eq!(written["lyricsSource"], "kugou", "kept as any unknown key");
     let imported = VisualSettings::imported_from(&storage(r#"{ "riff_lyrics_source": "kugou" }"#));
@@ -600,9 +544,9 @@ mod tests {
   fn present_keys_are_imported() {
     let settings = VisualSettings::imported_from(&storage(
       r#"{
-        "riff_lyrics_source": "kugou", "riff_lyrics_speed": "1.5", "riff_lyrics_ease": "sine",
-        "riff_lyrics_word_style": "words", "riff_lyrics_gradient_tightness": "12", "riff_mini_lyrics": "1",
-        "riff_tvk_visualizer_lyrics": "false", "riff_tvk_bg_blur": "40", "riff_bar_viz_pos": "above",
+        "riff_lyrics_source": "kugou", "riff_lyrics_ease": "sine",
+        "riff_mini_lyrics": "1",
+        "riff_bar_viz_pos": "above",
         "riff_bar_viz_opacity": "60", "riff_viz_sens": "150", "riff_viz_smooth": "20", "riff_viz_connected": "1",
         "riff_bar_wave": "1", "riff_m3_cover": "0", "riff_adv_cover_bg": "true", "riff_cover_bg_brightness": "70",
         "riff_bg_url": "file:///a.png", "riff_bg_blur": "8", "riff_bg_opacity": "50", "riff_adv_track_banners": "true",
@@ -612,19 +556,15 @@ mod tests {
         "riff_track_art": "{\"id1\":{\"banner\":\"x.png\"}}"
       }"#,
     ));
-    assert_eq!(settings.lyrics_speed, 1.5);
     assert_eq!(settings.lyrics_ease, "sine");
-    assert_eq!(settings.lyrics_word_style, WordStyle::Words);
-    assert_eq!(settings.lyrics_gradient_tightness, 12);
-    assert!(settings.mini_lyrics && !settings.tvk_visualizer_lyrics && !settings.bar_viz_behind);
+    assert!(settings.mini_lyrics && !settings.bar_viz_behind);
     assert_eq!(
       (
-        settings.tvk_bg_blur,
         settings.bar_viz_opacity,
         settings.viz_sens,
         settings.viz_smooth
       ),
-      (40, 60, 150, 20)
+      (60, 150, 20)
     );
     assert!(settings.viz_connected && settings.bar_wave && !settings.m3_cover && settings.cover_bg);
     assert_eq!(
@@ -659,15 +599,13 @@ mod tests {
   #[test]
   fn the_translation_options_are_off_by_default_and_imported() {
     let defaults = VisualSettings::default();
-    assert!(!defaults.tr_enabled && !defaults.tr_auto && defaults.mesh_follow_intensity);
+    assert!(!defaults.tr_enabled && defaults.mesh_follow_intensity);
     let settings = VisualSettings::imported_from(&storage(
-      r#"{ "riff_tr_enabled": "true", "riff_tr_auto": "true", "riff_adv_mesh_follow_intensity": "false" }"#,
+      r#"{ "riff_tr_enabled": "true", "riff_adv_mesh_follow_intensity": "false" }"#,
     ));
-    assert!(settings.tr_enabled && settings.tr_auto && !settings.mesh_follow_intensity);
-    let other = VisualSettings::imported_from(&storage(
-      r#"{ "riff_tr_enabled": "1", "riff_tr_auto": "oui" }"#,
-    ));
-    assert!(!other.tr_enabled && !other.tr_auto);
+    assert!(settings.tr_enabled && !settings.mesh_follow_intensity);
+    let other = VisualSettings::imported_from(&storage(r#"{ "riff_tr_enabled": "1" }"#));
+    assert!(!other.tr_enabled);
   }
 
   #[test]
@@ -687,7 +625,7 @@ mod tests {
   #[test]
   fn invalid_values_keep_the_defaults() {
     let settings = VisualSettings::imported_from(&storage(
-      r#"{ "riff_lyrics_speed": "9", "riff_lyrics_gradient_tightness": "41", "riff_viz_sens": "beaucoup", "riff_mesh_cfg": "{ pas du json", "riff_track_art": "[" }"#,
+      r#"{ "riff_viz_sens": "beaucoup", "riff_mesh_cfg": "{ pas du json", "riff_track_art": "[" }"#,
     ));
     assert_eq!(settings, VisualSettings::default());
   }

@@ -1251,6 +1251,17 @@ mod tests {
       "showLocal": false,
       "showAlbums": false,
       "searchAlbums": false,
+      "visual": {
+        "wordSource": "estimate",
+        "lyricsAutoscroll": false,
+        "lyricsSpeed": 2.5,
+        "lyricsWordStyle": "words",
+        "lyricsGradientTightness": 20,
+        "trAuto": true,
+        "tvkVisualizerLyrics": false,
+        "tvkVisualizerOpacity": 30,
+        "tvkBgBlur": 50
+      },
       "sound": { "persist": false, "smoothPresets": false, "audio": { "reverb": 40.0 } }
     })
   }

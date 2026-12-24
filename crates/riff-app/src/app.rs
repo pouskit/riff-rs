@@ -42,7 +42,7 @@ use crate::theme::{ActiveTheme, ThemeSource, cover};
 use crate::ui::{AutoplayFound, ListId, PlayerMessage, ReplyTag, SidePanel, Ui, UiMessage};
 use crate::user_data::{self, Track, UserData};
 use crate::visuals::blur::{self, BlurKey};
-use crate::visuals::settings::{MiniWindow, WordStyle};
+use crate::visuals::settings::MiniWindow;
 use crate::visuals::state::{DRIVER_WARMUP_FRAMES, VisualState};
 use crate::visuals::viz::FREQ_BINS;
 use crate::widgets::OVERLAY_ID;
@@ -2330,25 +2330,14 @@ fn apply_scene(app: &mut App, name: &str, file: &std::path::Path) {
   visual.cover_bg = false;
   app.settings.side_panel = SidePanel::Closed;
   match name {
-    "b" => {
-      app.settings.side_panel = SidePanel::Lyrics;
-      visual.lyrics_word_style = WordStyle::Words;
-    }
-    "b2" => {
-      app.settings.side_panel = SidePanel::Lyrics;
-      visual.lyrics_word_style = WordStyle::Gradient;
-    }
+    "b" | "b2" => app.settings.side_panel = SidePanel::Lyrics,
     "c" => {
       visual.m3_cover = true;
       visual.bar_wave = true;
       visual.bar_viz_behind = true;
     }
     "d" => visual.cover_bg = true,
-    "tvk" => {
-      visual.lyrics_word_style = WordStyle::Words;
-      app.lyrics.tvk_open = true;
-    }
-    "tvk-gradient" => app.lyrics.tvk_open = true,
+    "tvk" | "tvk-gradient" => app.lyrics.tvk_open = true,
     "mesh" => {
       visual.mesh_gradient = true;
       visual.mesh.speed = 20.0;
@@ -2387,7 +2376,6 @@ fn apply_scene(app: &mut App, name: &str, file: &std::path::Path) {
     }
     "e" => {
       app.settings.side_panel = SidePanel::Lyrics;
-      visual.lyrics_word_style = WordStyle::Words;
       visual.m3_cover = true;
       visual.bar_wave = true;
       visual.bar_viz_behind = true;

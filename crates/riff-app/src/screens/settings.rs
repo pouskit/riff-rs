@@ -336,16 +336,6 @@ const SLIDER_HINTS: &[(&str, i32, [&str; 3])] = &[
   ("Blur", 0, ["0px", "20px", "40px"]),
   ("Cover background brightness", 45, ["5%", "50%", "100%"]),
   ("Crossfade", 0, ["Off", "6s", "12s"]),
-  (
-    "Lyrics animation speed",
-    10,
-    ["0.5x (Slow)", "1.0x (Normal)", "2.5x (Fast)"],
-  ),
-  (
-    "Gradient tightness",
-    2,
-    ["2% (Sharp)", "Default", "24% (Soft)"],
-  ),
 ];
 
 fn slider_hints(label: &str) -> Option<(i32, [&'static str; 3])> {
@@ -618,13 +608,18 @@ pub(super) fn options_of(app: &App, options: &[(&str, &str)]) -> Vec<Option_> {
     .collect()
 }
 
-fn languages_options() -> Vec<Option_> {
-  LANGUAGES
-    .iter()
-    .map(|(code, name)| Option_ {
+/// The languages, after `Off` for the lyrics translation.
+fn languages_options(app: &App, key: TextKey) -> Vec<Option_> {
+  let off = (key == TextKey::TrLang).then(|| Option_ {
+    value: prefs::TRANSLATION_OFF.to_string(),
+    label: app.i18n.t("Off"),
+  });
+  off
+    .into_iter()
+    .chain(LANGUAGES.iter().map(|(code, name)| Option_ {
       value: (*code).to_string(),
       label: format!("{name} ({code})"),
-    })
+    }))
     .collect()
 }
 
@@ -1670,7 +1665,7 @@ fn has_hint_class(label: &str) -> bool {
       | "Connected liquid visualizer"
       | "Enable banners"
       | "Track banners"
-      | "Translation language"
+      | "Lyrics translation"
   )
 }
 
@@ -1810,9 +1805,12 @@ fn entry_body<'a>(app: &'a App, p: Palette, entry: &'static Entry) -> Element<'a
     Control::Languages(key) => stacked(named_key(
       "settings",
       &key,
-      dropdown(p, languages_options(), app.text_pref(key), move |value| {
-        send(SettingsMessage::SetText(key, value))
-      }),
+      dropdown(
+        p,
+        languages_options(app, key),
+        app.text_pref(key),
+        move |value| send(SettingsMessage::SetText(key, value)),
+      ),
     )),
     Control::VisualChoice(key) => {
       let options: Vec<Option_> = key

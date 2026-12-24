@@ -1,6 +1,7 @@
 //! Settings page: settings catalog, read, write and effects. The view is in `screens/settings.rs`.
 
 use crate::app::{App, Effect, Message};
+use crate::languages::LANGUAGES;
 use crate::manage::ImportKind;
 use crate::prefs_visual::{VisualBool, VisualChoice, VisualInt};
 use crate::settings::{DEFAULT_HOME_ORDER, DiscordStatus, DiscordTime, ThemeMode, UI_SCALE_RANGE};
@@ -124,7 +125,6 @@ pub enum BoolKey {
   Autoplay,
   Discovery,
   Normalize,
-  Translation,
   TrayOnClose,
   MediaSession,
   DiscordRpc,
@@ -252,11 +252,19 @@ const fn entry(
 pub const YOUTUBE_HINT: &str =
   "Send your ratings to YouTube Music, read your likes and Song mixes. Off by default.";
 
-/// Text shown for the translation: decision 5 of the spec.
-pub const TRANSLATION_HINT: &str = "Off by default. When on, lyrics and interface texts are sent to Google, or to DeepL if a key is set.";
+/// Choice of `Lyrics translation` that sends nothing.
+pub const TRANSLATION_OFF: &str = "off";
 
-/// Text shown for lyrics translation: nothing is sent without the `Translation` setting of the UI.
-pub const LYRICS_TRANSLATION_HINT: &str = "Lyrics are sent to Google, or to DeepL if a key is set. Needs the Translation switch in Interface.";
+/// Shown under the interface language: what choosing a language sends, before the choice.
+pub const LANGUAGE_HINT: &str = "A language other than English or French sends interface texts to Google, or to DeepL if a key is set.";
+
+/// Shown under the lyrics translation: what choosing a language sends, before the choice.
+pub const LYRICS_TRANSLATION_HINT: &str = "A language sends lyrics to Google, or to DeepL if a key is set, and interface texts if the interface is not in English or French.";
+
+/// Interface languages shipped whole: showing them sends nothing.
+fn needs_no_translation(lang: &str) -> bool {
+  matches!(lang, "en" | "fr")
+}
 
 const THEME_MODES: &[(&str, &str)] = &[
   ("light", "Light"),
@@ -303,14 +311,8 @@ pub const ENTRIES: &[Entry] = &[
   entry(
     Category::Interface,
     "Interface language",
-    "",
+    LANGUAGE_HINT,
     Control::Languages(TextKey::UiLang),
-  ),
-  entry(
-    Category::Interface,
-    "Translation",
-    TRANSLATION_HINT,
-    Control::Toggle(BoolKey::Translation),
   ),
   entry(
     Category::Interface,
@@ -634,7 +636,8 @@ pub const ENTRIES: &[Entry] = &[
     "Blocked artists & tracks",
     "Blocked items are hidden from recommendations and auto-skipped",
     Control::Panel(Panel::Blocked),
-  ), // Lyrics: where they come from, how they scroll and highlight, then translation and the other windows.
+  ),
+  // Lyrics: where they come from, how they highlight, the other windows, then translation.
   entry(
     Category::Lyrics,
     "Online lyrics lookup",
@@ -643,21 +646,9 @@ pub const ENTRIES: &[Entry] = &[
   ),
   entry(
     Category::Lyrics,
-    "Auto-scroll synced lyrics",
-    "Smoothly follow the active lyric line during playback",
-    Control::VisualToggle(VisualBool::LyricsAutoscroll),
-  ),
-  entry(
-    Category::Lyrics,
     "Lyrics animation",
     "How the active line moves",
     Control::VisualChoice(VisualChoice::LyricsEase),
-  ),
-  entry(
-    Category::Lyrics,
-    "Lyrics animation speed",
-    "",
-    Control::VisualSlider(VisualInt::LyricsSpeed),
   ),
   entry(
     Category::Lyrics,
@@ -679,57 +670,9 @@ pub const ENTRIES: &[Entry] = &[
   ),
   entry(
     Category::Lyrics,
-    "Word-by-word source",
-    "Source for karaoke word timings",
-    Control::VisualChoice(VisualChoice::WordSource),
-  ),
-  entry(
-    Category::Lyrics,
-    "Word mode style",
-    "How the active line is highlighted in Word mode",
-    Control::VisualChoice(VisualChoice::WordStyle),
-  ),
-  entry(
-    Category::Lyrics,
-    "Gradient tightness",
-    "",
-    Control::VisualSlider(VisualInt::LyricsTightness),
-  ),
-  entry(
-    Category::Lyrics,
     "Lyrics translation",
     LYRICS_TRANSLATION_HINT,
-    Control::VisualToggle(VisualBool::TrEnabled),
-  ),
-  entry(
-    Category::Lyrics,
-    "Translation language",
-    "",
     Control::Languages(TextKey::TrLang),
-  ),
-  entry(
-    Category::Lyrics,
-    "Auto-translate",
-    LYRICS_TRANSLATION_HINT,
-    Control::VisualToggle(VisualBool::TrAuto),
-  ),
-  entry(
-    Category::Lyrics,
-    "Visualizer with lyrics",
-    "Show wave visualizer at the bottom even when track has lyrics",
-    Control::VisualToggle(VisualBool::TvkVisualizerLyrics),
-  ),
-  entry(
-    Category::Lyrics,
-    "Visualizer opacity",
-    "Adjust transparency of the TV karaoke visualizer",
-    Control::VisualSlider(VisualInt::TvkVisualizerOpacity),
-  ),
-  entry(
-    Category::Lyrics,
-    "Background blur",
-    "Blur of the ambient background in fullscreen karaoke",
-    Control::VisualSlider(VisualInt::TvkBgBlur),
   ),
   entry(
     Category::Integrations,
@@ -993,6 +936,11 @@ const KEYWORDS: &[(&str, &str)] = &[
   ),
   ("Show explicit tag [E] on tracks", "tracks · morceaux"),
   ("Blocked artists & tracks", "tracks · morceaux bloqués"),
+  ("Interface language", "translation · traduction"),
+  (
+    "Lyrics translation",
+    "translate translation language · traduire traduction langue",
+  ),
 ];
 
 /// Entries of a category.
@@ -1174,7 +1122,6 @@ impl App {
       BoolKey::Autoplay => self.data.autoplay,
       BoolKey::Discovery => self.data.discovery,
       BoolKey::Normalize => self.data.normalize,
-      BoolKey::Translation => self.ui.prefs.translation,
       BoolKey::TrayOnClose => settings.tray_on_close,
       BoolKey::MediaSession => settings.media_session,
       BoolKey::DiscordRpc => settings.discord_rpc,
@@ -1209,7 +1156,11 @@ impl App {
     match key {
       TextKey::UiLang => &self.settings.ui_lang,
       TextKey::UiFont => self.settings.ui_font.key(),
-      TextKey::TrLang => &self.settings.tr_lang,
+      // What is really sent: a switch left on without the consent reads as off.
+      TextKey::TrLang if self.ui.prefs.translation && self.settings.visual.tr_enabled => {
+        &self.settings.tr_lang
+      }
+      TextKey::TrLang => TRANSLATION_OFF,
       TextKey::ThemeMode => match self.settings.theme_mode {
         ThemeMode::Dark => "dark",
         ThemeMode::Light => "light",
@@ -1324,26 +1275,6 @@ impl App {
         }
         return effects;
       }
-      BoolKey::Translation => {
-        self.ui.prefs.translation = value;
-        self.lyrics.translation_enabled = value;
-        // The consent write goes before the request: the core rereads `translationEnabled` on each request.
-        let mut effects = vec![Effect::SetTranslation(value)];
-        if value && self.settings.ui_lang != "en" {
-          effects.push(Effect::LoadLanguage(self.settings.ui_lang.clone()));
-        }
-        if !value {
-          if self.lyrics.translate_on {
-            self.stop_translation();
-          }
-        } else if self.settings.visual.tr_enabled
-          && self.settings.visual.tr_auto
-          && !self.lyrics.translate_on
-        {
-          effects.extend(self.start_translation());
-        }
-        return effects;
-      }
     }
     self.save_settings()
   }
@@ -1379,7 +1310,7 @@ impl App {
 
   fn set_text(&mut self, key: TextKey, value: String) -> Vec<Effect> {
     match key {
-      TextKey::UiLang => return self.update(Message::SetLanguage(value)),
+      TextKey::UiLang => return self.choose_language(value),
       // Applied at the next launch: the font system caches its matches.
       TextKey::UiFont => {
         let Some(font) = UiFont::parse(&value) else {
@@ -1396,15 +1327,7 @@ impl App {
         };
         return self.update(Message::SetThemeMode(mode));
       }
-      // `app.js:18512`: an ongoing translation restarts in the new language.
-      TextKey::TrLang => {
-        self.settings.tr_lang = value;
-        let mut effects = self.save_settings();
-        if self.lyrics.translate_on {
-          effects.extend(self.request_translation());
-        }
-        return effects;
-      }
+      TextKey::TrLang => return self.choose_translation(&value),
       TextKey::PaletteStyle => {
         self.settings.palette_style = value;
         self.refresh_theme();
@@ -1435,6 +1358,63 @@ impl App {
       }
     }
     self.save_settings()
+  }
+
+  /// The consent of the core (`translationEnabled`) is only given by a choice made here, never by an update.
+  fn set_consent(&mut self, value: bool) -> Vec<Effect> {
+    self.ui.prefs.translation = value;
+    self.lyrics.translation_enabled = value;
+    vec![Effect::SetTranslation(value)]
+  }
+
+  /// A language not shipped whole is translated on the way: choosing it is the consent, for the interface only.
+  fn choose_language(&mut self, lang: String) -> Vec<Effect> {
+    let consent = self.ui.prefs.translation;
+    let mut effects = Vec::new();
+    // The consent write goes before the load: the core rereads it on each request.
+    if !needs_no_translation(&lang) && !consent {
+      // The lyrics stay off until their own language is chosen.
+      self.settings.visual.tr_enabled = false;
+      effects = self.set_consent(true);
+    } else if needs_no_translation(&lang) && consent && !self.settings.visual.tr_enabled {
+      effects = self.set_consent(false);
+    }
+    effects.extend(self.update(Message::SetLanguage(lang)));
+    effects
+  }
+
+  /// [`TRANSLATION_OFF`], or the language of the translated lyrics, which is the consent to send them.
+  fn choose_translation(&mut self, value: &str) -> Vec<Effect> {
+    let consent = self.ui.prefs.translation;
+    let mut effects = Vec::new();
+    if value == TRANSLATION_OFF {
+      self.settings.visual.tr_enabled = false;
+      if self.lyrics.translate_on {
+        self.stop_translation();
+      }
+      if consent && needs_no_translation(&self.settings.ui_lang) {
+        effects = self.set_consent(false);
+      }
+      effects.extend(self.save_settings());
+      return effects;
+    }
+    if !LANGUAGES.iter().any(|(code, _)| *code == value) {
+      return effects;
+    }
+    value.clone_into(&mut self.settings.tr_lang);
+    self.settings.visual.tr_enabled = true;
+    if !consent {
+      effects = self.set_consent(true);
+      if !needs_no_translation(&self.settings.ui_lang) {
+        effects.push(Effect::LoadLanguage(self.settings.ui_lang.clone()));
+      }
+    }
+    effects.extend(self.save_settings());
+    // `app.js:18512`: an ongoing translation restarts in the new language.
+    if self.lyrics.translate_on {
+      effects.extend(self.request_translation());
+    }
+    effects
   }
 
   fn order_entries(&self, list: OrderList) -> Vec<String> {
@@ -1736,7 +1716,7 @@ mod tests {
       .any(|effect| matches!(effect, Effect::SaveSettings(_)))
   }
 
-  const ALL_BOOLS: [BoolKey; 26] = [
+  const ALL_BOOLS: [BoolKey; 25] = [
     BoolKey::TrayOnClose,
     BoolKey::MediaSession,
     BoolKey::DiscordRpc,
@@ -1762,7 +1742,6 @@ mod tests {
     BoolKey::Autoplay,
     BoolKey::Discovery,
     BoolKey::Normalize,
-    BoolKey::Translation,
   ];
 
   #[test]
@@ -1783,10 +1762,9 @@ mod tests {
       let next = !app.bool_pref(key);
       let effects = send(&mut app, SettingsMessage::SetBool(key, next));
       assert!(
-        effects.iter().any(|effect| matches!(
-          effect,
-          Effect::SaveSettings(_) | Effect::ScheduleSave(_) | Effect::SetTranslation(_)
-        )),
+        effects
+          .iter()
+          .any(|effect| matches!(effect, Effect::SaveSettings(_) | Effect::ScheduleSave(_))),
         "{key:?}: {effects:?}"
       );
     }
@@ -1864,33 +1842,40 @@ mod tests {
   }
 
   #[test]
-  fn the_translation_box_writes_the_core_config_and_loads_the_language() {
-    let mut app = app();
-    app.settings.ui_lang = "fr".to_string();
-    let effects = send(
-      &mut app,
-      SettingsMessage::SetBool(BoolKey::Translation, true),
-    );
-    assert_eq!(
-      effects,
-      [
-        Effect::SetTranslation(true),
-        Effect::LoadLanguage("fr".to_string())
-      ]
-    );
-    let effects = send(
-      &mut app,
-      SettingsMessage::SetBool(BoolKey::Translation, false),
-    );
-    assert_eq!(effects, [Effect::SetTranslation(false)]);
+  fn both_translation_choices_say_what_leaves_before_the_click() {
+    for hint in [LANGUAGE_HINT, LYRICS_TRANSLATION_HINT] {
+      assert!(hint.contains("Google") && hint.contains("DeepL"), "{hint}");
+    }
+    let hint_of = |label: &str| {
+      ENTRIES
+        .iter()
+        .find(|entry| entry.label == label)
+        .map(|entry| entry.hint)
+    };
+    assert_eq!(hint_of("Interface language"), Some(LANGUAGE_HINT));
+    assert_eq!(hint_of("Lyrics translation"), Some(LYRICS_TRANSLATION_HINT));
   }
 
   #[test]
-  fn translation_is_off_by_default_and_explains_what_is_sent() {
-    assert!(!app().bool_pref(BoolKey::Translation));
-    assert!(TRANSLATION_HINT.contains("Google"));
-    assert!(TRANSLATION_HINT.contains("DeepL"));
-    assert!(TRANSLATION_HINT.contains("lyrics"));
+  fn the_lyrics_page_keeps_what_one_chooses() {
+    assert_eq!(
+      labels(Category::Lyrics),
+      [
+        "Online lyrics lookup",
+        "Lyrics animation",
+        "Mini lyrics window",
+        "Mini lyrics always on top",
+        "Karaoke word highlighting",
+        "Lyrics translation",
+      ]
+    );
+    for (query, label) in [
+      ("translation language", "Lyrics translation"),
+      ("traduction", "Lyrics translation"),
+      ("traduction", "Interface language"),
+    ] {
+      assert!(found(query).contains(&label), "{query}: {:?}", found(query));
+    }
   }
 
   #[test]
@@ -2221,13 +2206,6 @@ mod tests {
   }
 
   #[test]
-  fn the_translation_switch_lives_in_interface_because_it_also_translates_the_interface() {
-    assert!(labels(Category::Interface).contains(&"Translation"));
-    assert!(!labels(Category::Lyrics).contains(&"Translation"));
-    assert!(LYRICS_TRANSLATION_HINT.contains("Translation switch in Interface"));
-  }
-
-  #[test]
   fn shortcuts_and_account_files_are_listed_once() {
     let count = |label: &str| ENTRIES.iter().filter(|entry| entry.label == label).count();
     assert_eq!(count("Global shortcuts"), 1);
@@ -2271,7 +2249,6 @@ mod tests {
     for label in [
       "Online lyrics lookup",
       "Karaoke word highlighting",
-      "Auto-scroll synced lyrics",
       "Lyrics translation",
     ] {
       assert!(lyrics.contains(&label), "{label}");
@@ -2298,12 +2275,6 @@ mod tests {
   #[test]
   fn a_switch_sits_right_above_what_it_conditions() {
     assert_followed_by(Category::Home, "Home layout", "My Wave recommendations");
-    assert_followed_by(Category::Interface, "Interface language", "Translation");
-    assert_followed_by(
-      Category::Lyrics,
-      "Karaoke word highlighting",
-      "Word-by-word source",
-    );
     assert_followed_by(
       Category::Interface,
       "Hide engine buttons",
