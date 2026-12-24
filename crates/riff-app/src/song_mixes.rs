@@ -2,16 +2,20 @@
 
 use crate::library::{autoplay_artists, normalize_artist_name};
 use crate::listen_stats::ListenStats;
-use crate::user_data::{SONG_MIX_MAX, SongMixes, Track, UserData, is_youtube_id};
+use crate::user_data::{SONG_MIX_MAX, SongMixes, StarterArtist, Track, UserData, is_youtube_id};
 use riff_core::discovery::{LikedWorks, base_track_key};
 use riff_core::util::{get_track_normalized_key, strip_youtube_topic};
-use serde_json::{Value, json};
+use serde_json::{Map, Value, json};
 use std::collections::BTreeMap;
 use std::collections::{HashMap, HashSet};
 use std::ops::Range;
 
 /// Fewer songs than this do not replace the row.
 pub const SONG_MIX_MIN: usize = 8;
+/// Counted listens from which the artists picked on the home card no longer seed the row.
+pub const STARTER_LISTENS: u64 = 30;
+/// Key of `Track::extra` naming the artist of a seed which is no song.
+const ARTIST_ID: &str = "artistId";
 const SEEDS: usize = 6;
 const SEEDS_PER_BUCKET: usize = 2;
 const PER_ARTIST: usize = 3;
@@ -140,6 +144,34 @@ fn can_seed(track: &Track, platform: &str) -> bool {
     && !artist_of(track).is_empty()
 }
 
+/// Too few listens to tell what the listener likes.
+#[must_use]
+pub fn starting_out(stats: &ListenStats) -> bool {
+  let mut plays: u64 = 0;
+  // Stops at the threshold: the home asks on every draw.
+  stats.tracks.values().all(|stat| {
+    plays = plays.saturating_add(stat.plays);
+    plays < STARTER_LISTENS
+  })
+}
+
+fn starter_seed(artist: &StarterArtist) -> Track {
+  Track {
+    artist: Some(artist.name.clone()),
+    extra: Map::from_iter([(ARTIST_ID.to_string(), json!(artist.ytm_id))]),
+    ..Track::default()
+  }
+}
+
+/// The artist id of a [`starter_seed`]; a song is never one, whatever its extra keys say.
+fn starter_id(seed: &Track) -> Option<&str> {
+  seed
+    .extra
+    .get(ARTIST_ID)
+    .filter(|_| seed.id.is_none())
+    .and_then(Value::as_str)
+}
+
 /// FNV-1a: the same draw all day long, across restarts.
 fn draw(day: &str, refresh: i64, key: &str) -> u64 {
   day
@@ -151,8 +183,8 @@ fn draw(day: &str, refresh: i64, key: &str) -> u64 {
     })
 }
 
-/// Six seeds at most, one per artist: two songs not heard for a month, two recent ones, two likes, then any of them
-/// for the places left.
+/// Six seeds at most, one per artist: the artists picked on the home card while the listener is unknown, then two
+/// songs not heard for a month, two recent ones, two likes, then any of them for the places left.
 #[must_use]
 pub fn choose_seeds(
   data: &UserData,
@@ -208,6 +240,14 @@ pub fn choose_seeds(
 
   let mut seeds: Vec<Track> = Vec::new();
   let mut used: HashSet<String> = HashSet::new();
+  if starting_out(stats) {
+    for track in data.starter_artists.iter().map(starter_seed) {
+      if !data.is_blocked(&track) && !rules.refused(&track) {
+        used.insert(format!("a:{}", artist_of(&track)));
+        seeds.push(track);
+      }
+    }
+  }
   let mut take = |from: &[&Track], count: usize, seeds: &mut Vec<Track>| {
     let mut taken = 0;
     for track in from {
@@ -247,7 +287,7 @@ impl Job {
   /// Body of `/api/radio` for a seed: the radio of its artist if the song has none.
   #[must_use]
   pub fn body(&self, seed: &Track) -> Value {
-    json!({
+    let mut body = json!({
       "videoId": seed.id,
       "artist": seed.artist,
       "title": seed.title,
@@ -255,7 +295,11 @@ impl Job {
       "youtubeOnly": true,
       "artistFallback": true,
       "avoid": self.avoid,
-    })
+    });
+    if let Some(id) = starter_id(seed) {
+      body[ARTIST_ID] = json!(id);
+    }
+    body
   }
 
   /// Asks the radios one after the other, and stops after two failures in a row. `call` returns no track on
@@ -267,8 +311,15 @@ impl Job {
     let mut pages = Vec::new();
     let mut failures = 0;
     for seed in &self.seeds {
-      let page = call(self.body(seed).to_string()).await;
+      let mut page = call(self.body(seed).to_string()).await;
       failures = if page.is_empty() { failures + 1 } else { 0 };
+      // The radio of a picked artist barely changes: each refresh starts it elsewhere.
+      if let Some(id) = starter_id(seed)
+        && !page.is_empty()
+      {
+        let turn = draw(&self.day, self.refresh, id) % page.len() as u64;
+        page.rotate_left(turn as usize);
+      }
       pages.push(page);
       if failures == MAX_FAILURES {
         break;
@@ -308,10 +359,16 @@ fn assemble(
   let mut because = BTreeMap::new();
   for (rank, (seed, page)) in seeds.iter().zip(pages).enumerate() {
     let share = COLUMN * (each + usize::from(rank < left)).max(1);
-    let reason = autoplay_artists(&strip_youtube_topic(seed.artist.as_deref().unwrap_or("")))
-      .into_iter()
-      .next()
-      .unwrap_or_default();
+    let artist = seed.artist.as_deref().unwrap_or("");
+    // A picked artist keeps their whole name: "Simon & Garfunkel" is one of them.
+    let reason = if starter_id(seed).is_some() {
+      artist.to_string()
+    } else {
+      autoplay_artists(&strip_youtube_topic(artist))
+        .into_iter()
+        .next()
+        .unwrap_or_default()
+    };
     let mut found = 0;
     for track in page {
       if found == share || out.len() == SONG_MIX_MAX {

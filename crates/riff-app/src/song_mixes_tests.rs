@@ -1,4 +1,5 @@
 use super::*;
+use crate::user_data::StarterArtist;
 use iced::futures::executor::block_on;
 use std::cell::Cell;
 use std::collections::{BTreeMap, HashMap};
@@ -366,4 +367,170 @@ fn a_song_skipped_lately_is_not_forgotten() {
   assert_eq!(seeds(&data, &stats, "2026-12-22", 0).len(), 1);
   stats.record_skip(&song, &data.platform, NOW - DAY_MS);
   assert!(seeds(&data, &stats, "2026-12-22", 0).is_empty());
+}
+
+const ARTIST_RADIO: &str =
+  include_str!("../../riff-core/tests/fixtures/ytm_next_radio_artist.json");
+
+fn starter(n: u8) -> StarterArtist {
+  StarterArtist {
+    ytm_id: format!("UCstarter{n:015}"),
+    name: format!("Starter {n} & Friends"),
+    avatar: None,
+  }
+}
+
+fn beginner(count: u8) -> UserData {
+  UserData {
+    starter_artists: (1..=count).map(starter).collect(),
+    ..UserData::default()
+  }
+}
+
+fn listened(plays: u64) -> ListenStats {
+  let mut stats = ListenStats::default();
+  stats.tracks.insert(
+    "youtube:counted0000".to_string(),
+    crate::listen_stats::Stat {
+      plays,
+      ..Default::default()
+    },
+  );
+  stats
+}
+
+fn names(seeds: &[Track]) -> Vec<&str> {
+  seeds
+    .iter()
+    .filter_map(|track| track.artist.as_deref())
+    .collect()
+}
+
+#[test]
+fn a_chosen_artist_is_a_seed_until_thirty_listens() {
+  let data = beginner(3);
+  let chosen = seeds(&data, &listened(29), "2027-01-15", 0);
+  assert_eq!(
+    names(&chosen),
+    [
+      "Starter 1 & Friends",
+      "Starter 2 & Friends",
+      "Starter 3 & Friends"
+    ]
+  );
+  assert_eq!(chosen[0].id, None);
+  assert_eq!(chosen[0].extra["artistId"], starter(1).ytm_id);
+  assert!(seeds(&data, &listened(30), "2027-01-15", 0).is_empty());
+}
+
+#[test]
+fn chosen_artists_come_first_then_the_usual_seeds() {
+  let data = UserData {
+    starter_artists: vec![starter(1)],
+    ..library()
+  };
+  let chosen = seeds(&data, &listened(29), "2027-01-15", 0);
+  assert_eq!(chosen.len(), 6);
+  assert_eq!(chosen[0].artist.as_deref(), Some("Starter 1 & Friends"));
+  assert!(chosen[1..].iter().all(|track| track.id.is_some()));
+  assert_eq!(
+    seeds(&data, &listened(30), "2027-01-15", 0),
+    seeds(&library(), &listened(30), "2027-01-15", 0)
+  );
+}
+
+#[test]
+fn a_chosen_artist_blocked_since_is_no_seed() {
+  let mut data = beginner(2);
+  data.blocked_artists = vec!["starter 1 & friends".to_string()];
+  let chosen = seeds(&data, &ListenStats::default(), "2027-01-15", 0);
+  assert_eq!(names(&chosen), ["Starter 2 & Friends"]);
+}
+
+#[test]
+fn only_a_chosen_artist_is_asked_by_id() {
+  let mut data = UserData {
+    starter_artists: vec![starter(1)],
+    ..library()
+  };
+  // An imported track may carry the key: its song radio is still the one asked.
+  for track in data.favorites.iter_mut().chain(&mut data.history) {
+    track
+      .extra
+      .insert("artistId".to_string(), json!(starter(2).ytm_id));
+  }
+  let job = job(&data);
+  let bodies: Vec<String> = job
+    .seeds
+    .iter()
+    .map(|seed| job.body(seed).to_string())
+    .collect();
+  assert!(bodies[0].contains(&format!("\"artistId\":\"{}\"", starter(1).ytm_id)));
+  assert!(bodies.len() > 1);
+  assert!(bodies[1..].iter().all(|body| !body.contains("artistId")));
+}
+
+fn radio_fixture() -> Vec<Track> {
+  let doc = serde_json::from_str(ARTIST_RADIO).expect("fixture JSON");
+  riff_core::services::ytm_radio::parse_ytm_radio(&doc)
+    .0
+    .into_iter()
+    .map(|item| serde_json::from_value(item).expect("track"))
+    .collect()
+}
+
+#[test]
+fn one_chosen_artist_fills_the_row_from_a_real_radio() {
+  let mixes = block_on(job(&beginner(1)).run(|_| async { radio_fixture() }));
+  assert!(mixes.tracks.len() >= SONG_MIX_MIN, "{}", mixes.tracks.len());
+  assert!(
+    mixes
+      .because
+      .values()
+      .all(|name| name == "Starter 1 & Friends"),
+    "the whole name, as chosen"
+  );
+}
+
+#[test]
+fn three_chosen_artists_share_the_row_in_whole_columns() {
+  let calls = Cell::new(0);
+  let mixes = block_on(job(&beginner(3)).run(|_| {
+    let page = tracks(&format!("p{}-", calls.replace(calls.get() + 1)), 25);
+    async move { page }
+  }));
+  assert_eq!(calls.get(), 3, "one radio an artist");
+  assert_eq!(mixes.tracks.len(), SONG_MIX_MAX);
+  let columns = columns(&mixes.tracks, &mixes.because);
+  assert!(columns.iter().all(|(range, _)| range.len() == COLUMN));
+  for n in 1..=3 {
+    let name = starter(n).name;
+    assert_eq!(
+      columns
+        .iter()
+        .filter(|(_, reason)| *reason == Some(name.as_str()))
+        .count(),
+      2
+    );
+  }
+}
+
+#[test]
+fn a_refresh_shows_other_songs_of_the_same_artists() {
+  let row = |refresh| {
+    let job = Job {
+      refresh,
+      ..job(&beginner(3))
+    };
+    let calls = Cell::new(0);
+    let mixes = block_on(job.run(|_| {
+      let page = tracks(&format!("p{}-", calls.replace(calls.get() + 1)), 25);
+      async move { page }
+    }));
+    mixes.tracks
+  };
+  let (first, second, third) = (row(0), row(1), row(2));
+  assert_ne!(first, second);
+  assert_ne!(second, third);
+  assert_eq!(first, row(0));
 }

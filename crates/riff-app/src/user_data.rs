@@ -6,6 +6,7 @@ use crate::track_sound::{MAX_TRACK_SOUNDS, PinnedSound};
 use riff_core::backup::Reason;
 use riff_core::persist::{CURRENT_VERSION, Loaded, Store, lenient};
 use riff_core::services::link_album::LinkedAlbum;
+use riff_core::services::ytm_items::is_artist_id;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use serde_json::{Map, Value};
 use std::borrow::Cow;
@@ -717,6 +718,45 @@ impl SongMixes {
   }
 }
 
+/// Artists a new listener picks on the home card at most.
+pub const STARTER_ARTISTS_MAX: usize = 3;
+/// Longest artist name kept.
+pub const STARTER_NAME_CHARS: usize = 200;
+
+/// Artist picked on the home card of a new listener.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct StarterArtist {
+  pub ytm_id: String,
+  pub name: String,
+  #[serde(
+    default,
+    deserialize_with = "de_string",
+    skip_serializing_if = "Option::is_none"
+  )]
+  pub avatar: Option<String>,
+}
+
+/// The first [`STARTER_ARTISTS_MAX`] artists with a page id and a name, each once.
+fn de_starters<'de, D: Deserializer<'de>>(de: D) -> Result<Vec<StarterArtist>, D::Error> {
+  let mut seen = HashSet::new();
+  Ok(
+    de_vec_lenient::<StarterArtist, D>(de)?
+      .into_iter()
+      .filter(|artist| {
+        is_artist_id(&artist.ytm_id)
+          && !artist.name.trim().is_empty()
+          && seen.insert(artist.ytm_id.clone())
+      })
+      .take(STARTER_ARTISTS_MAX)
+      .map(|artist| StarterArtist {
+        name: artist.name.chars().take(STARTER_NAME_CHARS).collect(),
+        ..artist
+      })
+      .collect(),
+  )
+}
+
 /// Search history line.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct SearchEntry {
@@ -948,6 +988,12 @@ pub struct UserData {
   pub daily_mixes: Option<DailyMixes>,
   #[serde(skip_serializing_if = "Option::is_none")]
   pub song_mixes: Option<SongMixes>,
+  /// Seeds of "For you" until the listener is known. riff-rs-specific key, omitted while empty.
+  #[serde(
+    deserialize_with = "de_starters",
+    skip_serializing_if = "Vec::is_empty"
+  )]
+  pub starter_artists: Vec<StarterArtist>,
   /// Pinned canonical IDs, per scope (`favorites`, `pl:<id>`).
   pub pinned_tracks: Map<String, Value>,
   #[serde(deserialize_with = "de_vec_lenient")]
@@ -1045,6 +1091,7 @@ impl Default for UserData {
       search_history: Vec::new(),
       daily_mixes: None,
       song_mixes: None,
+      starter_artists: Vec::new(),
       pinned_tracks: Map::new(),
       sidebar_pinned_tracks: Vec::new(),
       sidebar_order: Vec::new(),
@@ -1171,6 +1218,7 @@ impl UserData {
         .filter(Value::is_object)
         .and_then(|value| serde_json::from_value(value).ok()),
       song_mixes: None,
+      starter_artists: Vec::new(),
       pinned_tracks: stored_map(storage, "riff_pinned_tracks"),
       sidebar_pinned_tracks: stored_items(storage, "riff_sidebar_pinned_tracks"),
       sidebar_order: stored_items(storage, "riff_sidebar_order"),
@@ -1411,7 +1459,8 @@ impl UserData {
 }
 
 /// Top-level keys read by `de_vec_lenient`: an element or a value they drop does not make `lenient` report anything.
-const LENIENT_LIST_KEYS: [&str; 13] = [
+const LENIENT_LIST_KEYS: [&str; 14] = [
+  "starterArtists",
   "trackSounds",
   "favorites",
   "playlists",
@@ -2524,6 +2573,53 @@ mod tests {
       .unwrap();
       let loaded = UserData::load_or_import(&path, &LegacyStorage::default(), NOW);
       assert_eq!(loaded.song_mixes.unwrap().tracks.len(), 1, "{bad}");
+    }
+  }
+
+  #[test]
+  fn a_hostile_list_of_chosen_artists_loses_nothing_else() {
+    let dir = temp_dir();
+    let path = dir.join(FILE_NAME);
+    let artist = |n: u32| json!({ "ytmId": format!("UCstarter{n:015}"), "name": format!("Artist {n}"), "avatar": 4 });
+    let mut list = vec![
+      json!({ "ytmId": "nope", "name": "Bad id" }),
+      json!({ "ytmId": "UCstarter000000000000099", "name": "   " }),
+      json!({ "ytmId": 7, "name": "Number" }),
+      json!("text"),
+      artist(1),
+      artist(1),
+    ];
+    list.extend((2..12).map(artist));
+    let file = json!({ "favorites": [{ "id": "a" }], "starterArtists": list });
+    fs::write(&path, file.to_string()).unwrap();
+    let loaded = UserData::load_or_import(&path, &LegacyStorage::default(), NOW);
+    assert_eq!(loaded.favorites.len(), 1);
+    let names: Vec<&str> = loaded
+      .starter_artists
+      .iter()
+      .map(|artist| artist.name.as_str())
+      .collect();
+    assert_eq!(names, ["Artist 1", "Artist 2", "Artist 3"]);
+    assert_eq!(corrupt_copies(&path).len(), 1, "a copy of what was dropped");
+    loaded.save(&path).unwrap();
+    let raw: Value = serde_json::from_str(&fs::read_to_string(&path).unwrap()).unwrap();
+    assert_eq!(
+      raw["starterArtists"][0]["ytmId"],
+      "UCstarter000000000000001"
+    );
+
+    for bad in ["5", "\"text\"", "null", "[]"] {
+      fs::write(
+        &path,
+        format!(r#"{{"favorites":[{{"id":"a"}}],"starterArtists":{bad}}}"#),
+      )
+      .unwrap();
+      let loaded = UserData::load_or_import(&path, &LegacyStorage::default(), NOW);
+      assert_eq!(loaded.favorites.len(), 1, "{bad}");
+      assert!(loaded.starter_artists.is_empty(), "{bad}");
+      loaded.save(&path).unwrap();
+      let raw: Value = serde_json::from_str(&fs::read_to_string(&path).unwrap()).unwrap();
+      assert!(raw.get("starterArtists").is_none(), "{bad}");
     }
   }
 
