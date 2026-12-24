@@ -922,7 +922,7 @@ impl App {
     effects.extend(self.jam_reset_sound());
     effects.extend(self.update_settings(crate::prefs::SettingsMessage::SetBool(
       crate::prefs::BoolKey::Normalize,
-      false,
+      crate::user_data::UserData::default().normalize,
     )));
     effects.push(Effect::Toast(
       self.i18n.t("Audio settings reset"),
@@ -1724,20 +1724,20 @@ mod tests {
     app.settings.sound.hq_enabled = true;
     app.settings.sound.hq.vocal = 12.0;
     app.settings.sound.active_preset = "custom_1".to_string();
-    app.data.normalize = true;
+    app.data.normalize = false;
     let effects = send(&mut app, AudioMessage::ResetAll);
     assert_eq!(app.ui.audio.live, Sound::default());
     assert!(!app.settings.sound.hq_enabled);
     assert_eq!(app.settings.sound.hq, Hq::default());
     assert_eq!(app.settings.sound.active_preset, DEFAULT_PRESET);
-    assert!(!app.data.normalize);
+    assert!(app.data.normalize);
     assert_eq!(engine_of(&effects), Sound::default().to_engine());
     assert!(
       effects
         .iter()
         .any(|effect| matches!(effect, Effect::AudioHq(false, _)))
     );
-    assert!(effects.contains(&Effect::NormalizeGain(0.0)));
+    assert!(effects.contains(&Effect::TrackGain(0.0)));
     assert_eq!(toast_text(&effects), Some("Audio settings reset"));
   }
 

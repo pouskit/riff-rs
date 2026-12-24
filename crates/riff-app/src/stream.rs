@@ -1031,6 +1031,27 @@ async fn stream_info(
   }
 }
 
+/// What a resolution gives to the engine.
+#[derive(Debug, Clone)]
+pub struct Playable {
+  pub source: Source,
+  /// Integrated loudness announced with the stream, in LKFS.
+  pub loudness: Option<f64>,
+}
+
+impl From<Source> for Playable {
+  fn from(source: Source) -> Self {
+    Self {
+      source,
+      loudness: None,
+    }
+  }
+}
+
+fn announced_loudness(body: &Value) -> Option<f64> {
+  body["loudness"].as_f64().and_then(crate::loudness::valid)
+}
+
 /// Resolves the source of a track (`playTrack`).
 ///
 /// # Errors
@@ -1039,27 +1060,30 @@ pub async fn resolve_source(
   backend: Arc<Backend>,
   track: Track,
   options: ResolveOptions,
-) -> Result<Source, ResolveError> {
+) -> Result<Playable, ResolveError> {
   if track.is_local() {
     return local_path(&track)
-      .map(Source::File)
+      .map(|path| Source::File(path).into())
       .ok_or_else(|| "File missing from library".into());
   }
   if options.offline
     && let Some(source) = cached_source(&backend, &track).await
   {
-    return Ok(source);
+    return Ok(source.into());
   }
   // Video removed, or no network: the track is resolved as if nothing was chosen, downloads included.
   if let Some(chosen) = chosen_lookup(&track) {
     match try_chosen(resolve_online(&backend, &chosen, options.clone())).await {
-      Some(Ok(source)) => return Ok(source),
-      Some(Err(refused)) => return cached_source(&backend, &track).await.ok_or(refused),
+      Some(Ok(found)) => return Ok(found),
+      Some(Err(refused)) => {
+        let cached = cached_source(&backend, &track).await;
+        return cached.map(Playable::from).ok_or(refused);
+      }
       None => {}
     }
   }
   if let Some(source) = cached_source(&backend, &track).await {
-    return Ok(source);
+    return Ok(source.into());
   }
   let mut lookup = track.clone();
   if !options.force_yt_dlp
@@ -1103,7 +1127,7 @@ async fn resolve_online(
   backend: &Arc<Backend>,
   lookup: &Track,
   mut options: ResolveOptions,
-) -> Result<Source, ResolveError> {
+) -> Result<Playable, ResolveError> {
   loop {
     let body = stream_info(backend, lookup, &options).await?;
     if let Some(error) = refusal_of(&body) {
@@ -1114,7 +1138,12 @@ async fn resolve_online(
       Err(Failure::Expired) if !options.fresh => options.fresh = true,
       Err(Failure::Expired) => return Err("Could not load audio stream".into()),
       Err(Failure::Message(message)) => return Err(message.into()),
-      Ok(source) => return Ok(source),
+      Ok(source) => {
+        return Ok(Playable {
+          source,
+          loudness: announced_loudness(&body),
+        });
+      }
     }
   }
 }
@@ -1262,6 +1291,16 @@ mod tests {
     assert_eq!(found, None);
     assert_eq!(started.elapsed(), Duration::from_secs(8));
     assert!(RESOLVE_TIMEOUT - started.elapsed() >= Duration::from_secs(14));
+  }
+
+  #[test]
+  fn the_loudness_of_a_response_is_checked() {
+    let of = |loudness: Value| announced_loudness(&serde_json::json!({ "loudness": loudness }));
+    assert_eq!(of((-10.51).into()), Some(-10.51));
+    for hostile in ["-10".into(), Value::Null, 500.into(), 1e308.into()] {
+      assert_eq!(of(hostile), None);
+    }
+    assert_eq!(announced_loudness(&serde_json::json!({})), None);
   }
 
   #[test]

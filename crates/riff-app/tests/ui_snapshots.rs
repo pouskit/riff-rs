@@ -913,7 +913,7 @@ fn search_open(app: &mut App) {
   go(app, Screen::Home);
   nothing_playing(app);
   app.settings.side_panel = riff_app::ui::SidePanel::Lyrics;
-  app.ui.search.history_open = true;
+  app.update(Message::Ui(riff_app::ui::UiMessage::SearchFocus));
 }
 
 /// Scenes rendered after a click on the search pill: the field focus shows in the render.
@@ -934,7 +934,9 @@ fn search_scenes() -> Vec<Scene> {
     // Text entered: the history is filtered. Not captured by `ui-reference`.
     ("02f-search-history-filter", |app| {
       search_open(app);
-      app.ui.search.input = "sacrifice".to_string();
+      app.update(Message::Ui(riff_app::ui::UiMessage::SearchInput(
+        "sacrifice".to_string(),
+      )));
     }),
     // Twelve lines shown at most (scrolling), artist verified, explicit title, missing thumbnails.
     ("02g-search-history-long", |app| {

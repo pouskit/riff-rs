@@ -21,6 +21,7 @@ use crate::import_flow::{self, ImportChoice, ImportMessage, ImportState};
 use crate::jam::JamMessage;
 use crate::listen_months::{self, ListenMonths};
 use crate::listen_stats::{self, Listen, ListenStats};
+use crate::loudness::{self, Loudness};
 use crate::lyrics::state::{LyricsState, SCROLL_ID};
 use crate::lyrics::update::{LyricsMessage, MIN_TICK, PERF_TICK};
 use crate::manage::{self, LastfmVaultItem, ManageMessage};
@@ -65,9 +66,8 @@ use iced::widget::{Stack, canvas, column, container, scrollable, space};
 use iced::window;
 use iced::{Color, Element, Fill, Point, Size, Subscription, Task, Theme};
 use material_colors::color::Rgb;
-use riff_audio::normalize::NormalizeState;
 use riff_audio::waveform;
-use riff_audio::{Event as AudioEvent, Source};
+use riff_audio::{Event as AudioEvent, Source, TrackLevel};
 use riff_core::events::CoreEvent;
 use riff_core::reply::Reply;
 use riff_core::{config, paths};
@@ -91,7 +91,6 @@ const RELEASE_LAUNCH_DELAY: Duration = Duration::from_secs(30);
 const RELEASE_POLL: Duration = Duration::from_secs(6 * 3600);
 /// YouTube Music likes sync: delay after launch, then period.
 const NETWORK_POLL: Duration = Duration::from_secs(30);
-const NORMALIZE_TICK: Duration = Duration::from_millis(100);
 const SAVE_DELAY: Duration = Duration::from_millis(500);
 const DROP_DELAY: Duration = Duration::from_millis(150);
 const AUTOPLAY_RADIO_TIMEOUT: Duration = Duration::from_secs(25);
@@ -276,9 +275,12 @@ pub enum Effect {
   /// End of the sleep timer fade: `SleepFaded` message after the duration.
   SleepFadeWait(Duration),
   AudioMix(f32, bool),
-  NormalizeGain(f32),
-  AudioLoadSource(SourceEffect, Duration),
-  AudioCrossfade(SourceEffect, u32),
+  /// Gain of the track being played.
+  TrackGain(f32),
+  AudioLoadSource(SourceEffect, Duration, TrackLevel),
+  AudioCrossfade(SourceEffect, u32, TrackLevel),
+  /// Write of `loudness.json`, off the UI thread.
+  WriteLoudness(Box<Loudness>, PathBuf, u64),
   AudioDevice(Option<String>),
   DevSearch(String, &'static str),
   ListDevices,
@@ -425,6 +427,10 @@ pub enum Effect {
   NextUpTop,
   /// The search results scroll back to the top.
   SearchTop,
+  /// The panel of the search bar scrolls to show the chosen line.
+  SearchPanelScroll(f32),
+  /// `SuggestDue` message of this token after the duration.
+  SuggestWait(u64, Duration),
   /// Another settings page, or other rows: back to the top.
   SettingsTop,
   OpenMini(MiniWindow),
@@ -521,8 +527,13 @@ pub struct App {
   /// History entry written by the last start: the track generation, and the listen it replaced.
   pub(crate) history_added: Option<(u64, Option<(usize, Track)>)>,
   pub data_generation: u64,
+  /// What the search bar matches the typed text with; `None` until needed after a change of the library.
+  pub(crate) library_index: Option<crate::library_search::LibraryIndex>,
   pub player: PlayerState,
-  pub normalize: NormalizeState,
+  /// Loudness of the tracks already met.
+  pub loudness: Loudness,
+  /// Loudness of the track the engine plays, if known.
+  pub(crate) track_loudness: Option<f64>,
   pub ui: Ui,
   pub images: ImageCache,
   /// Player token and cover url of the last now-playing cover fallback: one request per token.
@@ -610,8 +621,10 @@ impl App {
       i18n: Arc::new(i18n),
       data: UserData::default(),
       data_generation: 0,
+      library_index: None,
       player: PlayerState::new(riff_core::util::now_millis()),
-      normalize: NormalizeState::default(),
+      loudness: Loudness::default(),
+      track_loudness: None,
       ui: Ui::default(),
       images: ImageCache::default(),
       cover_fallback: None,
@@ -1681,11 +1694,13 @@ impl App {
       .into_iter()
       .for_each(|url| add(Some(url), images::SIZE_ROW));
     if self.ui.search.history_open {
-      self
-        .data
-        .search_history_matching(&self.ui.search.input)
+      let search = &self.ui.search;
+      search
+        .library
         .iter()
-        .for_each(|entry| add(entry.thumb_url(), images::SIZE_ROW));
+        .map(|(_, card)| card)
+        .chain(&search.history)
+        .for_each(|card| add(card.thumb.clone(), images::SIZE_ROW));
     }
     match self.screen {
       Screen::Home => {
@@ -1918,7 +1933,7 @@ impl App {
     if let Some(jam) = screen_chrome::jam_panel(self) {
       layers = layers.push(jam);
     }
-    if let Some(history) = crate::screens::search_history::view(self) {
+    if let Some(history) = crate::screens::search_panel::view(self) {
       layers = layers.push(history);
     }
     // iced matches the children of a `Stack` by index: the conditional layers below (timer started by a hover,
@@ -2080,6 +2095,8 @@ impl Playback {
       AudioEvent::Buffering(buffering) => self.buffering = buffering,
       AudioEvent::DeviceChanged(device) => self.device = Some(device),
       AudioEvent::Error(err) => self.error = Some(err.to_string()),
+      // About a track, not about the playback.
+      AudioEvent::Loudness { .. } => {}
     }
   }
 }
@@ -2105,6 +2122,13 @@ fn shortcut(key: &keyboard::Key, modifiers: keyboard::Modifiers) -> Option<Messa
     }
     keyboard::Key::Named(key::Named::ArrowUp) if command => player(PlayerMessage::VolumeBy(1.0)),
     keyboard::Key::Named(key::Named::ArrowDown) if command => player(PlayerMessage::VolumeBy(-1.0)),
+    // Without effect while the panel of the search bar is closed.
+    keyboard::Key::Named(key::Named::ArrowUp) if modifiers.is_empty() => {
+      Some(Message::Ui(UiMessage::SearchMove(false)))
+    }
+    keyboard::Key::Named(key::Named::ArrowDown) if modifiers.is_empty() => {
+      Some(Message::Ui(UiMessage::SearchMove(true)))
+    }
     keyboard::Key::Character(text) => {
       let letter = |message| Some(Message::Shortcut(Box::new(message)));
       match (text.to_lowercase().as_str(), command) {
@@ -2153,6 +2177,11 @@ fn window_event(event: Event, status: event::Status, id: window::Id) -> Option<M
     {
       shortcut(&key, modifiers)
     }
+    // A focused field keeps Escape: the panel of the search bar closes all the same.
+    Event::Keyboard(keyboard::Event::KeyPressed {
+      key: keyboard::Key::Named(key::Named::Escape),
+      ..
+    }) => Some(Message::Ui(UiMessage::SearchEscape)),
     Event::Keyboard(keyboard::Event::ModifiersChanged(modifiers)) => {
       Some(Message::Ui(UiMessage::Modifiers(modifiers)))
     }
@@ -2383,15 +2412,21 @@ impl Program {
     );
     let stats_file = listen_stats::path();
     let months_file = listen_months::path();
+    let loudness_file = loudness::path();
     guard_data_files(
       riff_core::paths::config_unreadable(),
-      &[stats_file.clone(), months_file.clone()],
+      &[
+        stats_file.clone(),
+        months_file.clone(),
+        loudness_file.clone(),
+      ],
     );
     let i18n = I18n::load(&startup.settings.ui_lang, &i18n_cache_dir());
     let mut app = App::new(saved_window.unwrap_or_default(), startup.settings, i18n)
       .with_data(startup.data)
       .with_import(startup.pending);
     app.window.first_launch = saved_window.is_none();
+    app.loudness = Loudness::load(&loudness_file, riff_core::util::now_millis());
     // Import choice pending: nothing is read nor written before it (`import_done` seeds then).
     if !app.import_waiting() {
       app.stats = ListenStats::load(
@@ -2624,12 +2659,6 @@ impl Program {
       other => other,
     };
     self.observe_latency(&message);
-    let message = match message {
-      Message::Player(PlayerMessage::NormalizeTick) => {
-        Message::Player(PlayerMessage::Level(self.backend.engine.level_db()))
-      }
-      other => other,
-    };
     let message = match message {
       Message::Plugin(PluginMessage::Outgoing(Outgoing::Call(call))) => {
         return self.plugin_call(call);
@@ -3232,11 +3261,6 @@ impl Program {
     } else {
       Subscription::none()
     };
-    let normalize = if self.app.data.normalize && self.app.playback.is_playing {
-      iced::time::every(NORMALIZE_TICK).map(|_| Message::Player(PlayerMessage::NormalizeTick))
-    } else {
-      Subscription::none()
-    };
     let preset_tween = if self.app.ui.audio.tween.is_some() {
       iced::time::every(audio_prefs::TWEEN_TICK)
         .map(|_| Message::AudioPrefs(AudioMessage::TweenTick))
@@ -3322,7 +3346,6 @@ impl Program {
       animation,
       bench,
       sidebar_drag,
-      normalize,
       probe,
       event::listen_with(window_event),
       audio_sub::subscription(self.audio_events.clone()),
@@ -3839,6 +3862,17 @@ fn run(effect: Effect, backend: &Arc<Backend>) -> Task<Message> {
         y: Some(0.0),
       },
     ),
+    Effect::SearchPanelScroll(y) => iced::widget::operation::scroll_to(
+      crate::screens::search_panel::SCROLL_ID,
+      scrollable::AbsoluteOffset {
+        x: None,
+        y: Some(y),
+      },
+    ),
+    Effect::SuggestWait(token, delay) => Task::future(async move {
+      tokio::time::sleep(delay).await;
+      Message::Ui(UiMessage::SuggestDue(token))
+    }),
     Effect::SearchTop => iced::widget::operation::scroll_to(
       ListId::Search.scroll_id(),
       scrollable::AbsoluteOffset {
@@ -4226,17 +4260,26 @@ fn run(effect: Effect, backend: &Arc<Backend>) -> Task<Message> {
       backend.engine.set_volume(volume, muted);
       Task::none()
     }
-    Effect::NormalizeGain(gain) => {
-      backend.engine.set_normalize_gain_db(gain);
+    Effect::TrackGain(gain) => {
+      backend.engine.set_track_gain_db(gain);
       Task::none()
     }
-    Effect::AudioLoadSource(source, start) => {
-      backend.engine.load(source.0, start, true);
+    Effect::AudioLoadSource(source, start, level) => {
+      backend.engine.load(source.0, start, true, level);
       Task::none()
     }
-    Effect::AudioCrossfade(source, seconds) => {
-      backend.engine.crossfade_to(source.0, seconds as f32);
+    Effect::AudioCrossfade(source, seconds, level) => {
+      backend.engine.crossfade_to(source.0, seconds as f32, level);
       Task::none()
+    }
+    Effect::WriteLoudness(table, path, generation) => {
+      Task::future(tokio::task::spawn_blocking(move || {
+        let store = riff_core::persist::Store::for_path(&path);
+        if let Err(err) = store.write(generation, &table.to_json()) {
+          tracing::warn!(error = %err, "writing loudness.json");
+        }
+      }))
+      .discard()
     }
     Effect::AudioSound(settings) => {
       backend.engine.set_settings(*settings);
@@ -4858,9 +4901,10 @@ fn run(effect: Effect, backend: &Arc<Backend>) -> Task<Message> {
       Message::Ui(UiMessage::DropFlush(generation))
     }),
     Effect::AudioLoad(path) => {
+      let level = TrackLevel::default();
       backend
         .engine
-        .load(Source::File(path), Duration::ZERO, true);
+        .load(Source::File(path), Duration::ZERO, true, level);
       Task::none()
     }
     Effect::LoadLanguage(lang) => {
@@ -5203,6 +5247,41 @@ mod tests {
       })
     );
     assert_eq!(StartArgs::parse(["--dev".to_string()]).scene, None);
+  }
+
+  #[test]
+  fn arrows_and_a_captured_escape_reach_the_search_panel() {
+    for (key, down) in [(key::Named::ArrowDown, true), (key::Named::ArrowUp, false)] {
+      assert!(matches!(
+        pressed(named(key), keyboard::Modifiers::empty()),
+        Some(Message::Ui(UiMessage::SearchMove(moved))) if moved == down
+      ));
+    }
+    let escape = |status| {
+      window_event(
+        Event::Keyboard(keyboard::Event::KeyPressed {
+          key: named(key::Named::Escape),
+          modified_key: named(key::Named::Escape),
+          physical_key: keyboard::key::Physical::Unidentified(
+            keyboard::key::NativeCode::Unidentified,
+          ),
+          location: keyboard::Location::Standard,
+          modifiers: keyboard::Modifiers::empty(),
+          text: None,
+          repeat: false,
+        }),
+        status,
+        window::Id::unique(),
+      )
+    };
+    assert!(matches!(
+      escape(event::Status::Captured),
+      Some(Message::Ui(UiMessage::SearchEscape))
+    ));
+    assert!(matches!(
+      escape(event::Status::Ignored),
+      Some(Message::Escape)
+    ));
   }
 
   #[test]

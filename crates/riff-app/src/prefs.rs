@@ -109,6 +109,7 @@ pub enum BoolKey {
   DiscordPaused,
   UpdateCheck,
   ReleaseCheck,
+  SearchSuggestions,
   WallpaperSync,
 }
 
@@ -495,6 +496,12 @@ pub const ENTRIES: &[Entry] = &[
   ),
   entry(
     Category::Integrations,
+    "YouTube suggestions",
+    "Your typing in the search bar is sent to Google, without an account.",
+    Control::Toggle(BoolKey::SearchSuggestions),
+  ),
+  entry(
+    Category::Integrations,
     "YouTube Account",
     YOUTUBE_HINT,
     Control::Panel(Panel::YoutubeSignIn),
@@ -861,6 +868,7 @@ impl App {
       BoolKey::DiscordPaused => settings.discord_paused,
       BoolKey::UpdateCheck => settings.update_check,
       BoolKey::ReleaseCheck => settings.release_check,
+      BoolKey::SearchSuggestions => settings.search_suggestions == Some(true),
       BoolKey::WallpaperSync => settings.wallpaper_sync.enabled,
     }
   }
@@ -939,6 +947,13 @@ impl App {
         }
         return effects;
       }
+      BoolKey::SearchSuggestions => {
+        settings.search_suggestions = Some(value);
+        // Ideas already received go with the refusal; no request until the next keystroke.
+        self.ui.search.suggest_token += 1;
+        self.ui.search.suggestions.clear();
+        self.ui.search.ask = false;
+      }
       BoolKey::WallpaperSync => settings.wallpaper_sync.enabled = value,
       BoolKey::ShowExplicit => settings.show_explicit = value,
       BoolKey::PerfMode => {
@@ -963,12 +978,7 @@ impl App {
       }
       BoolKey::Normalize => {
         self.data.normalize = value;
-        let mut effects = vec![self.data_changed()];
-        if !value {
-          self.normalize = riff_audio::normalize::NormalizeState::default();
-          effects.push(Effect::NormalizeGain(0.0));
-        }
-        return effects;
+        return vec![self.data_changed(), Effect::TrackGain(self.track_gain_db())];
       }
     }
     self.save_settings()
@@ -1422,13 +1432,14 @@ mod tests {
       .any(|effect| matches!(effect, Effect::SaveSettings(_)))
   }
 
-  const ALL_BOOLS: [BoolKey; 13] = [
+  const ALL_BOOLS: [BoolKey; 14] = [
     BoolKey::TrayOnClose,
     BoolKey::MediaSession,
     BoolKey::DiscordRpc,
     BoolKey::DiscordPaused,
     BoolKey::UpdateCheck,
     BoolKey::ReleaseCheck,
+    BoolKey::SearchSuggestions,
     BoolKey::WallpaperSync,
     BoolKey::ShowExplicit,
     BoolKey::PerfMode,
@@ -1573,14 +1584,16 @@ mod tests {
   }
 
   #[test]
-  fn turning_normalization_off_resets_the_gain() {
+  fn switching_normalization_changes_the_gain_at_once() {
     let mut app = app();
-    send(&mut app, SettingsMessage::SetBool(BoolKey::Normalize, true));
-    let effects = send(
+    app.track_loudness = Some(-10.0);
+    let off = send(
       &mut app,
       SettingsMessage::SetBool(BoolKey::Normalize, false),
     );
-    assert!(effects.contains(&Effect::NormalizeGain(0.0)));
+    assert!(off.contains(&Effect::TrackGain(0.0)), "{off:?}");
+    let on = send(&mut app, SettingsMessage::SetBool(BoolKey::Normalize, true));
+    assert!(on.contains(&Effect::TrackGain(-4.0)), "{on:?}");
   }
 
   #[test]
@@ -1646,6 +1659,7 @@ mod tests {
         "Show when paused",
         "Last.fm Scrobbling",
         "Release notifications",
+        "YouTube suggestions",
         "YouTube Account",
         "Import",
       ]
@@ -1707,7 +1721,7 @@ mod tests {
       assert_eq!(Category::parse(former), Category::Appearance, "{former}");
     }
     assert_eq!(Category::ALL.len(), 9);
-    assert_eq!(ENTRIES.len(), 60);
+    assert_eq!(ENTRIES.len(), 61);
   }
 
   #[test]

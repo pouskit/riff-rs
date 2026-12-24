@@ -13,12 +13,10 @@ pub const RING_CAPACITY: usize = 4096;
 pub const DEFAULT_FFT_SIZE: usize = 128;
 /// `analyserNode.fftSize` when the UI is hidden.
 pub const HIDDEN_FFT_SIZE: usize = 32;
-const LEVEL_FFT_SIZE: usize = 2048;
 const SMOOTHING: f64 = 0.8;
 const MIN_DECIBELS: f64 = -100.0;
 const MAX_DECIBELS: f64 = -30.0;
 const BLACKMAN_ALPHA: f64 = 0.16;
-const SILENCE_DB: f32 = -120.0;
 
 /// Circular buffer of mono samples. A single writer, lock-free reads: a concurrent read
 /// may mix old and new samples, with no consequence for a display.
@@ -76,12 +74,11 @@ impl SampleRing {
   }
 }
 
-/// Visualizer analyser and level measurement (read-only on the buffer).
+/// Visualizer analyser (read-only on the buffer).
 ///
 /// Formulas from the `AnalyserNode` section of the Web Audio specification, see `NOTES.md`.
 pub struct Analyser {
   ring: Arc<SampleRing>,
-  level_ring: Arc<SampleRing>,
   planner: FftPlanner<f32>,
   fft: Arc<dyn Fft<f32>>,
   fft_size: usize,
@@ -90,17 +87,15 @@ pub struct Analyser {
   buffer: Vec<Complex32>,
   scratch: Vec<Complex32>,
   magnitudes: Vec<f32>,
-  level_samples: Vec<f32>,
   last_written: Option<usize>,
 }
 
 impl Analyser {
-  pub fn new(ring: Arc<SampleRing>, level_ring: Arc<SampleRing>) -> Self {
+  pub fn new(ring: Arc<SampleRing>) -> Self {
     let mut planner = FftPlanner::new();
     let fft = planner.plan_fft_forward(DEFAULT_FFT_SIZE);
     let mut analyser = Self {
       ring,
-      level_ring,
       planner,
       fft,
       fft_size: 0,
@@ -109,7 +104,6 @@ impl Analyser {
       buffer: Vec::new(),
       scratch: Vec::new(),
       magnitudes: Vec::new(),
-      level_samples: vec![0.0; LEVEL_FFT_SIZE],
       last_written: None,
     };
     analyser.set_fft_size(DEFAULT_FFT_SIZE);
@@ -171,22 +165,6 @@ impl Analyser {
       *slot = (128.0 * (f64::from(*sample) + 1.0)).clamp(0.0, 255.0) as u8;
     }
   }
-
-  /// `getLevelDb`: RMS of the last 2,048 samples, −120 if zero.
-  pub fn level_db(&mut self) -> f32 {
-    self.level_ring.read_latest(&mut self.level_samples);
-    let energy: f64 = self
-      .level_samples
-      .iter()
-      .map(|v| f64::from(*v).powi(2))
-      .sum();
-    let rms = (energy / LEVEL_FFT_SIZE as f64).sqrt();
-    if rms > 0.0 {
-      (20.0 * rms.log10()) as f32
-    } else {
-      SILENCE_DB
-    }
-  }
 }
 
 fn blackman(n: usize, size: usize) -> f32 {
@@ -204,7 +182,7 @@ mod tests {
   fn analyser_with(samples: &[f32], size: usize) -> Analyser {
     let ring = Arc::new(SampleRing::new(RING_CAPACITY));
     ring.push_stereo(samples, samples);
-    let mut analyser = Analyser::new(ring.clone(), ring);
+    let mut analyser = Analyser::new(ring);
     analyser.set_fft_size(size);
     analyser
   }
@@ -258,7 +236,7 @@ mod tests {
   fn frequency_bytes_follow_the_web_audio_formulas() {
     // Constant 1: X[0] = sum(w)/N = a0 = 0.42; smoothing τ = 0.8 on a zero buffer.
     let ring = Arc::new(SampleRing::new(RING_CAPACITY));
-    let mut analyser = Analyser::new(ring.clone(), ring.clone());
+    let mut analyser = Analyser::new(ring.clone());
     analyser.set_fft_size(128);
     let scale = 1e-3f32;
     ring.push_stereo(&[scale; 256], &[scale; 256]);
@@ -324,16 +302,5 @@ mod tests {
     let mut bytes = [0u8; 16];
     analyser.frequency_bytes(&mut bytes);
     assert!(bytes.iter().any(|v| *v > 0));
-  }
-
-  #[test]
-  fn level_of_a_full_scale_sine_is_minus_three_db() {
-    let got = analyser_with(&sine(1000.0, 1.0, 4800), 128).level_db();
-    assert!((got - (-3.01)).abs() < 0.05, "level {got}");
-  }
-
-  #[test]
-  fn level_of_silence_is_minus_120() {
-    assert_eq!(analyser_with(&[0.0; 4096], 128).level_db(), SILENCE_DB);
   }
 }

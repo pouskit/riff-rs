@@ -968,6 +968,8 @@ pub struct UserData {
   pub volume: f32,
   pub muted: bool,
   pub crossfade: u32,
+  /// On for a new profile; a profile without the key had it off.
+  #[serde(default)]
   pub normalize: bool,
   pub autoplay: bool,
   /// Discovery mode: `For you` and the radio without liked tracks or favorite artists.
@@ -1024,7 +1026,7 @@ impl Default for UserData {
       volume: DEFAULT_VOLUME,
       muted: false,
       crossfade: 0,
-      normalize: false,
+      normalize: true,
       autoplay: true,
       discovery: false,
       audio_quality: "medium".to_string(),
@@ -1159,7 +1161,8 @@ impl UserData {
       crossfade: stored_text(storage, "riff_crossfade")
         .and_then(|value| value.trim().parse().ok())
         .unwrap_or(defaults.crossfade),
-      normalize: flag("riff_audio_normalize"),
+      // Nothing to take over: a new profile. Else, Riff had it off without the key.
+      normalize: storage.is_empty() || flag("riff_audio_normalize"),
       autoplay: stored_text(storage, "riff_adv_autoplay")
         .map_or(defaults.autoplay, |value| value == "true"),
       discovery: defaults.discovery,
@@ -1653,6 +1656,30 @@ mod tests {
         format!("{platform}:{VIDEO}")
       );
       assert!(!track.is_same(&on(Some("ytmusic"), VIDEO), DEFAULT_PLATFORM));
+    }
+  }
+
+  #[test]
+  fn normalization_is_on_for_a_new_profile_only() {
+    assert!(UserData::default().normalize);
+    assert!(UserData::imported_from(&LegacyStorage::default(), NOW).normalize);
+    let (_dir, riff) = storage_of(&json!({ "riff_volume": "0.5" }));
+    assert!(!UserData::imported_from(&riff, NOW).normalize);
+    let dir = temp_dir();
+    let path = dir.join(FILE_NAME);
+    for (content, want) in [
+      (json!({ "version": CURRENT_VERSION }), false),
+      (
+        json!({ "version": CURRENT_VERSION, "normalize": false }),
+        false,
+      ),
+      (
+        json!({ "version": CURRENT_VERSION, "normalize": true }),
+        true,
+      ),
+    ] {
+      fs::write(&path, content.to_string()).unwrap();
+      assert_eq!(load(&path).normalize, want, "{content}");
     }
   }
 

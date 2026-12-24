@@ -30,7 +30,7 @@ pub mod plugins;
 pub mod queue_panel;
 pub mod right_panel;
 pub mod search;
-pub mod search_history;
+pub mod search_panel;
 pub mod settings;
 pub mod settings_system;
 pub mod sidebar;

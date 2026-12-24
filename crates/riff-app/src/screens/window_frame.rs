@@ -244,7 +244,7 @@ fn search_box(app: &App, roles: Roles) -> Element<'_, Message> {
   )
   .id(SEARCH_ID)
   .on_input(|value| ui(UiMessage::SearchInput(value)))
-  .on_submit(ui(UiMessage::SearchSubmit))
+  .on_submit(ui(UiMessage::SearchEnter))
   .size(shell::SEARCH_TEXT)
   .line_height(LineHeight::Absolute(shell::SEARCH_HEIGHT.into()))
   .padding(Padding {

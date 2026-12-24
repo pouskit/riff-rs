@@ -18,6 +18,7 @@
 //! `RIFF_DRIVE_DIR=<dir>` replaces `target/ui-drive`. `ICED_TEST_BACKEND=<name>` picks the renderer.
 //! One scenario only: add its name, e.g. `-- --ignored --nocapture settings_pages`.
 
+use iced::keyboard::{self, key};
 use iced::{Point, Rectangle, Size};
 #[cfg(windows)]
 use riff_app::account_worker::{AccountLikes, PageError, Verb};
@@ -2720,4 +2721,146 @@ fn explore_navigation() {
   d.snap("home");
   d.click_id("home-radio");
   assert!(d.app.player.my_wave);
+}
+
+/// Types `text` in the focused field, one real keystroke per character.
+fn type_keys(d: &mut Driver, text: &str) {
+  for c in text.chars() {
+    let c = c.to_string();
+    assert!(d.key(keyboard::Key::Character(c.as_str().into()), Some(&c)));
+  }
+}
+
+/// The arrow goes past the focused field to the global shortcuts, which send `SearchMove`.
+fn arrow(d: &mut Driver, down: bool) {
+  let key = if down {
+    key::Named::ArrowDown
+  } else {
+    key::Named::ArrowUp
+  };
+  assert!(
+    !d.key(keyboard::Key::Named(key), None),
+    "the field takes the arrow"
+  );
+  d.send(Message::Ui(UiMessage::SearchMove(down)));
+}
+
+fn whole(d: &mut Driver, name: &str, size: Size) {
+  d.advance(SETTLE);
+  d.snap_crop(name, Rectangle::new(Point::ORIGIN, size));
+}
+
+#[test]
+#[ignore]
+fn search_bar() {
+  let mut app = library_app();
+  app.data.platform = "ytmusic".to_string();
+  app.data.record_search_artist("Night Drive", None, true, 1);
+  app.data.record_search_query("night songs", None, 2);
+  let mut d = Driver::new("search_bar", app);
+
+  d.click_id("riff-search");
+  type_keys(&mut d, "n");
+  assert!(shows(&mut d, "Your library"));
+  // Six library lines fill the panel: the history is below them, reached by scrolling.
+  assert!(!d.app.ui.search.history.is_empty());
+  assert!(d.app.ui.search.ask);
+  assert!(
+    !d.take_effects()
+      .iter()
+      .any(|effect| matches!(effect, Effect::CoreJson { .. } | Effect::SuggestWait(..))),
+    "nothing is sent before the answer"
+  );
+  whole(&mut d, "question", SIZE);
+
+  d.click_id("search-allow");
+  assert_eq!(d.app.settings.search_suggestions, Some(true));
+  type_keys(&mut d, "ig");
+  let token = d.app.ui.search.suggest_token;
+  d.send(Message::Ui(UiMessage::SuggestDue(token)));
+  assert!(d.take_effects().iter().any(|effect| matches!(
+    effect,
+    Effect::CoreJson {
+      path: "/api/ytm/suggest",
+      ..
+    }
+  )));
+  d.send(Message::Ui(UiMessage::Reply(
+    ReplyTag::Suggest { token },
+    Ok(serde_json::json!({ "success": true, "suggestions": [
+      "night road", "night city", "nightcall", "night drive playlist", "nightcore"
+    ] })),
+  )));
+  assert_eq!(d.app.ui.search.suggestions.len(), 5);
+  whole(&mut d, "three-parts", SIZE);
+
+  arrow(&mut d, true);
+  arrow(&mut d, true);
+  assert_eq!(d.app.ui.search.selected, Some(1));
+  whole(&mut d, "second-line-chosen", SIZE);
+  arrow(&mut d, false);
+  arrow(&mut d, false);
+  let last = d.app.ui.search.panel_rows().len() - 1;
+  assert_eq!(d.app.ui.search.selected, Some(last));
+  whole(&mut d, "last-line-scrolled-into-view", SIZE);
+
+  d.resize(Size::new(1280.0, 720.0));
+  whole(&mut d, "small-window", Size::new(1280.0, 720.0));
+  d.app.i18n = I18n::load("fr", Path::new("absent")).into();
+  d.app.settings.search_suggestions = None;
+  d.send(Message::Ui(UiMessage::SearchFocus));
+  let rows = d.app.ui.search.panel_rows().len();
+  for _ in 0..rows {
+    arrow(&mut d, true);
+  }
+  whole(
+    &mut d,
+    "small-window-french-question",
+    Size::new(1280.0, 720.0),
+  );
+  d.resize(SIZE);
+  d.app.i18n = I18n::default().into();
+  d.app.settings.search_suggestions = Some(true);
+
+  // The field keeps Escape: the app reads it all the same.
+  d.click_id("riff-search");
+  assert!(d.key(keyboard::Key::Named(key::Named::Escape), None));
+  d.send(Message::Ui(UiMessage::SearchEscape));
+  assert!(!d.app.ui.search.history_open);
+
+  d.click_id("riff-search");
+  d.send(Message::Ui(UiMessage::SearchInput(String::new())));
+  d.take_effects();
+  d.send(Message::Ui(UiMessage::SearchInput(
+    "https://music.youtube.com/watch?v=djTfNImhseM&list=PLabc&si=x".to_string(),
+  )));
+  assert!(shows(&mut d, "Open the whole playlist"));
+  let tag = d
+    .take_effects()
+    .into_iter()
+    .find_map(|effect| match effect {
+      Effect::CoreJson {
+        tag,
+        path: "/api/ytm-songs",
+        ..
+      } => Some(tag),
+      _ => None,
+    })
+    .expect("the video is named");
+  d.send(Message::Ui(UiMessage::Reply(
+    tag,
+    Ok(serde_json::json!({ "success": true, "tracks": [{
+      "id": "djTfNImhseM", "title": "Pasted remix", "artist": "Gremlin$", "duration": 158,
+      "url": "https://www.youtube.com/watch?v=djTfNImhseM", "platform": "youtube"
+    }] })),
+  )));
+  whole(&mut d, "pasted-link-with-list", SIZE);
+  d.click_id("search-open-list");
+  assert_eq!(d.app.screen, Screen::Album);
+  whole(&mut d, "playlist-waiting", SIZE);
+
+  d.click_id("riff-search");
+  type_keys(&mut d, "night");
+  d.click_id("search-row-0");
+  assert_eq!(d.app.screen, Screen::PlaylistDetail);
 }

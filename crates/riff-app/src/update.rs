@@ -6,6 +6,7 @@ use crate::jam::protocol::Op;
 use crate::library::{self, FAVORITES_SCOPE};
 use crate::listen_months::{self, ListenMonths, MonthKey, Period};
 use crate::listen_stats::{self, Listen, ListenStats};
+use crate::loudness;
 use crate::player::{EndStep, MAX_STREAM_RETRIES, NextStep, PrevStep};
 
 use crate::daily_mixes;
@@ -13,7 +14,7 @@ use crate::prefs::{Category, FOR_YOU, SONG_MIXES};
 use crate::screens::Screen;
 use crate::search_results::{artist_of, list_of};
 use crate::song_mixes::{self, SONG_MIX_MIN};
-use crate::stream::{self, ResolveError, ResolveOptions};
+use crate::stream::{self, Playable, ResolveError, ResolveOptions};
 use crate::theme::{icons, tokens};
 use crate::track_sort;
 use crate::ui::{
@@ -26,9 +27,9 @@ use crate::user_data::{
 };
 use crate::widgets::menu::{Menu, MenuItem};
 use crate::widgets::toast::ToastKind;
-use riff_audio::{AudioError, Event as AudioEvent};
+use riff_audio::{AudioError, Event as AudioEvent, TrackLevel};
 use riff_core::discovery::base_track_key;
-use riff_core::services::ytm_items::is_collection_id;
+use riff_core::services::ytm_items::{is_artist_id, is_collection_id};
 use riff_core::services::ytm_radio::is_video_id;
 use riff_core::util::{get_track_normalized_key, now_millis, strip_youtube_topic};
 use serde_json::{Value, json};
@@ -136,6 +137,8 @@ impl App {
 
   /// Recomputes the display order of sorted and filtered lists.
   pub(crate) fn refresh_orders(&mut self) {
+    // Every change of the library comes through here: the index of the search bar is built again when needed.
+    self.library_index = None;
     let text_of = |value: &Option<String>| value.as_deref().unwrap_or("").to_lowercase();
     let matches = |track: &Track, query: &str, with_album: bool| {
       text_of(&track.title).contains(query)
@@ -461,6 +464,14 @@ impl App {
     )
   }
 
+  /// The track alone in the queue, without a radio.
+  pub(crate) fn play_alone(&mut self, track: Track) -> Vec<Effect> {
+    self.player.stop_radio();
+    self.player.my_wave = false;
+    self.replace_queue(track.clone(), vec![track], 0, None);
+    self.start_current(None)
+  }
+
   /// The track alone in the queue, then its radio: the core finds the similar tracks from the track itself.
   pub(crate) fn start_track_radio(&mut self, track: Track) -> Vec<Effect> {
     if let Some(blocked) = self.jam_unavailable() {
@@ -549,7 +560,6 @@ impl App {
       copy.set_chosen_video(video);
     }
     self.resume_cancel();
-    self.normalize = riff_audio::normalize::NormalizeState::default();
     self.playback = playback_reset(&self.playback);
     self.jam_on_start(crossfade.is_some());
     self.player.crossfade_pending = crossfade.is_some();
@@ -572,11 +582,7 @@ impl App {
     {
       self.listen = Some(Listen::new(self.player.track_gen));
     }
-    let mut effects = vec![
-      self.data_changed(),
-      Effect::NormalizeGain(0.0),
-      self.state_effect(false),
-    ];
+    let mut effects = vec![self.data_changed(), self.state_effect(false)];
     if crossfade.is_none() {
       effects.push(Effect::AudioPause);
     }
@@ -828,6 +834,43 @@ impl App {
           .and_then(|track| track.duration)
       })
       .unwrap_or(0.0)
+  }
+
+  /// Level of the current track, `announced` by its stream or already known, and the write of a new one.
+  fn track_level(&mut self, announced: Option<f64>) -> (TrackLevel, Option<Effect>) {
+    let key = self
+      .player
+      .current
+      .as_ref()
+      .map(|track| loudness::key_of(track, &self.data.platform));
+    let changed = key
+      .as_deref()
+      .zip(announced)
+      .is_some_and(|(key, lkfs)| self.loudness.record(key, lkfs));
+    self.track_loudness =
+      announced.or_else(|| key.as_deref().and_then(|key| self.loudness.get(key)));
+    let level = TrackLevel {
+      gain_db: self.track_gain_db(),
+      measure: key
+        .filter(|_| self.track_loudness.is_none())
+        .map(Into::into),
+    };
+    (level, changed.then(|| self.loudness_write()))
+  }
+
+  /// Gain of the track the engine plays, 0 when normalization is off.
+  pub(crate) fn track_gain_db(&self) -> f32 {
+    if self.data.normalize {
+      riff_audio::loudness::gain_db(self.track_loudness)
+    } else {
+      0.0
+    }
+  }
+
+  fn loudness_write(&mut self) -> Effect {
+    let path = loudness::path();
+    let generation = riff_core::persist::Store::for_path(&path).generation();
+    Effect::WriteLoudness(Box::new(self.loudness.clone()), path, generation)
   }
 
   /// Write of `listen-stats.json`, off the UI thread.
@@ -1427,6 +1470,14 @@ impl App {
         effects
       }
       AudioEvent::Ended => self.track_ended(),
+      // The track being played keeps its level: this one is for the next time.
+      AudioEvent::Loudness { key, lkfs } => {
+        if self.loudness.record(&key, lkfs) {
+          vec![self.loudness_write()]
+        } else {
+          Vec::new()
+        }
+      }
       AudioEvent::Error(AudioError::NoDevice) => self.device_lost(),
       AudioEvent::Error(AudioError::Stopped) => self.sound_stopped(),
       AudioEvent::DeviceChanged(device) => {
@@ -1740,12 +1791,16 @@ impl App {
           return Vec::new();
         }
         match result {
-          Ok(source) => {
+          Ok(Playable { source, loudness }) => {
             self.player.resolve_failures = 0;
-            match crossfade {
-              Some(seconds) => vec![Effect::AudioCrossfade(SourceEffect(source), seconds)],
-              None => vec![Effect::AudioLoadSource(SourceEffect(source), start)],
-            }
+            let (level, write) = self.track_level(loudness);
+            let source = SourceEffect(source);
+            let mut effects: Vec<Effect> = write.into_iter().collect();
+            effects.push(match crossfade {
+              Some(seconds) => Effect::AudioCrossfade(source, seconds, level),
+              None => Effect::AudioLoadSource(source, start, level),
+            });
+            effects
           }
           Err(error) => {
             let reason = error.to_string();
@@ -1783,14 +1838,6 @@ impl App {
             effects
           }
         }
-      }
-      PlayerMessage::NormalizeTick => Vec::new(),
-      PlayerMessage::Level(level) => {
-        if !self.data.normalize || !self.playback.is_playing {
-          return Vec::new();
-        }
-        riff_audio::normalize::next_gain_db(&mut self.normalize, level)
-          .map_or_else(Vec::new, |gain| vec![Effect::NormalizeGain(gain)])
       }
       PlayerMessage::AutoplayReady(found) => self.autoplay_ready(*found),
       PlayerMessage::PlayMyWave => self.play_my_wave(),
@@ -2152,6 +2199,17 @@ impl App {
       }
     };
     let mut album = self.ui.album.album.clone();
+    if album.title.is_none() {
+      // Opened by a link: its id was all that was known.
+      let found = |key: &str| {
+        value["album"][key]
+          .as_str()
+          .filter(|text| !text.is_empty())
+          .map(str::to_string)
+      };
+      album.title = found("title");
+      album.cover = album.cover.or_else(|| found("cover"));
+    }
     let mut effects = self.remember_album_id(&mut album, &value);
     self.ui.album.tracks = self.album_tracks_from(&value, &mut album);
     self.ui.album.album = album;
@@ -2290,7 +2348,8 @@ impl App {
   /// The page of the artist of this YouTube Music id, or of this name.
   pub(crate) fn show_artist(&mut self, name: &str, id: Option<String>) -> Vec<Effect> {
     let clean = library::clean_artist_name(name);
-    if clean.is_empty() || clean.eq_ignore_ascii_case("unknown artist") {
+    let by_id_only = clean.is_empty() && id.as_deref().is_some_and(is_artist_id);
+    if clean.is_empty() && !by_id_only || clean.eq_ignore_ascii_case("unknown artist") {
       return Vec::new();
     }
     let run = self.ui.artist.run + 1;
@@ -2357,6 +2416,9 @@ impl App {
     };
     let view = &mut self.ui.artist;
     view.loading = false;
+    if view.name.is_empty() {
+      view.name = library::clean_artist_name(&text("name").unwrap_or_default());
+    }
     view.ytm_id = text("id").or(view.ytm_id.take());
     view.radio_id = text("radioId");
     view.songs_id = text("songsId");
@@ -3407,8 +3469,7 @@ impl App {
         Vec::new()
       }
       UiMessage::PressedElsewhere => {
-        self.ui.search.history_open = false;
-        self.ui.search.hover = None;
+        self.ui.search.close_panel();
         Vec::new()
       }
       UiMessage::RowActivated(list, index) => self.row_activated(list, index),
@@ -3493,26 +3554,29 @@ impl App {
         ]
       }
       UiMessage::SelectionRemove => self.selection_remove(),
-      UiMessage::SearchInput(text) => {
-        let empty = text.trim().is_empty();
-        self.ui.search.history_open = true;
-        self.ui.search.hover = None;
-        self.ui.search.input = text;
-        if empty && self.screen == Screen::Search {
-          return self.leave_search();
-        }
+      UiMessage::SearchInput(text) => self.search_typed(text),
+      UiMessage::SearchSubmit => self.submit_search(),
+      UiMessage::SearchEnter => self.search_enter(),
+      UiMessage::SearchEscape => {
+        self.ui.search.close_panel();
         Vec::new()
       }
-      UiMessage::SearchSubmit => self.open_search(self.ui.search.input.clone()),
+      UiMessage::SearchMove(down) => self.move_selection(down),
       UiMessage::SearchClear => {
         self.ui.search.input.clear();
-        self.ui.search.history_open = false;
+        self.ui.search.link_run += 1;
+        self.ui.search.close_panel();
         self.leave_search()
       }
       UiMessage::SearchFocus => {
-        self.ui.search.history_open = true;
+        self.open_search_panel();
         Vec::new()
       }
+      UiMessage::LibraryOpen(index) => self.open_library_line(index),
+      UiMessage::SuggestionOpen(index) => self.open_suggestion(index),
+      UiMessage::LinkPlaylistOpen => self.open_linked_playlist(),
+      UiMessage::SuggestConsent(allowed) => self.suggest_consent(allowed),
+      UiMessage::SuggestDue(token) => self.suggest_due(token),
       UiMessage::HistoryHover(index) => {
         self.ui.search.hover = index;
         Vec::new()
@@ -3681,11 +3745,15 @@ Platform: {}
           .get(index)
           .and_then(|entry| entry.key.clone());
         self.data.search_history.retain(|entry| entry.key != key);
-        vec![self.data_changed()]
+        let effects = vec![self.data_changed()];
+        self.ui.search.selected = None;
+        self.refresh_search_panel();
+        effects
       }
       UiMessage::HistoryClear => {
         self.data.search_history.clear();
-        self.ui.search.history_open = false;
+        self.ui.search.close_panel();
+        self.refresh_search_panel();
         vec![self.data_changed()]
       }
       UiMessage::OpenSearchArtist(hit) => {
@@ -3697,8 +3765,8 @@ Platform: {}
         effects
       }
       UiMessage::FocusSearch => {
-        self.ui.search.history_open = true;
         self.ui.search.hover = None;
+        self.open_search_panel();
         vec![Effect::FocusId(crate::screens::chrome::SEARCH_ID)]
       }
       // `#btn-regen-mixes`: new wave, then new mixes if none is running.
@@ -3862,6 +3930,10 @@ Platform: {}
       UiMessage::OpenLocalAlbum(name) => self.open_local_album(&name),
       UiMessage::ToggleSaveAlbum => {
         let album = self.ui.album.album.clone();
+        // A linked list still without its name has nothing to keep.
+        if album.title.is_none() && self.ui.album.tracks.is_empty() {
+          return Vec::new();
+        }
         self.data.toggle_saved_album(&album);
         vec![self.data_changed()]
       }
@@ -3892,6 +3964,10 @@ Platform: {}
       }
       UiMessage::ArtistFollow => {
         let view = self.ui.artist.clone();
+        // A page opened by a link has no name before its answer.
+        if view.name.is_empty() {
+          return Vec::new();
+        }
         let followed = self.data.toggle_follow(
           &view.name,
           view.avatar.as_deref(),
@@ -4001,6 +4077,11 @@ Platform: {}
         self.entered_rows(Screen::History);
         let mut effects = vec![self.data_changed()];
         effects.extend(self.clear_listening());
+        // Its keys name the tracks heard.
+        if !self.loudness.is_empty() {
+          self.loudness = loudness::Loudness::default();
+          effects.push(self.loudness_write());
+        }
         effects
       }
       UiMessage::ListeningPeriod(period) => {
@@ -4331,7 +4412,7 @@ Platform: {}
     }
   }
 
-  fn leave_search(&mut self) -> Vec<Effect> {
+  pub(crate) fn leave_search(&mut self) -> Vec<Effect> {
     self.ui.search.query.clear();
     self.ui.search.token += 1;
     // No reply of this query is awaited any more.
@@ -4352,7 +4433,7 @@ Platform: {}
   /// Escape in the search field, or on the results.
   pub(crate) fn escape_search(&mut self) -> Option<Vec<Effect>> {
     if self.ui.search.history_open {
-      self.ui.search.history_open = false;
+      self.ui.search.close_panel();
       return Some(Vec::new());
     }
     if self.screen == Screen::Search {
@@ -4362,7 +4443,7 @@ Platform: {}
     None
   }
 
-  fn open_history_entry(&mut self, index: usize) -> Vec<Effect> {
+  pub(crate) fn open_history_entry(&mut self, index: usize) -> Vec<Effect> {
     let Some(entry) = self
       .data
       .search_history_matching(&self.ui.search.input)
@@ -4371,7 +4452,8 @@ Platform: {}
     else {
       return Vec::new();
     };
-    self.ui.search.history_open = false;
+    self.ui.search.close_panel();
+    self.ui.search.link_run += 1;
     match entry.kind.as_deref() {
       Some("track") if entry.track.is_some() => {
         let Some(track) = entry.track else {
@@ -4519,7 +4601,7 @@ Platform: {}
     (album, tracks)
   }
 
-  fn open_playlist(&mut self, id: String) -> Vec<Effect> {
+  pub(crate) fn open_playlist(&mut self, id: String) -> Vec<Effect> {
     if self.data.playlist(&id).is_none() {
       return Vec::new();
     }
@@ -4677,6 +4759,15 @@ Platform: {}
         Vec::new()
       }
       ReplyTag::AlbumTracks { run } => self.album_reply(run, result),
+      ReplyTag::Suggest { token } => {
+        self.suggest_reply(token, result);
+        Vec::new()
+      }
+      ReplyTag::LinkSong {
+        run,
+        track_gen,
+        radio,
+      } => self.link_reply(run, track_gen, radio, result),
       ReplyTag::AlbumMore { run } => self.album_more_reply(run, result),
       ReplyTag::Artist { run } => self.artist_reply(run, result),
       ReplyTag::ArtistSongs { run } => self.artist_songs_reply(run, result),

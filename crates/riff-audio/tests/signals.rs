@@ -87,12 +87,7 @@ fn dominant_frequency(samples: &[f32]) -> f64 {
 
 /// Simulated real-time path output: voice filled in advance, mixer called in blocks of
 /// 480 frames as the callback would, with no thread or clock.
-fn through_mixer(
-  mono: &[f32],
-  settings: AudioSettings,
-  volume: f32,
-  normalize_db: f32,
-) -> Vec<f32> {
+fn through_mixer(mono: &[f32], settings: AudioSettings, volume: f32) -> Vec<f32> {
   let chain = Chain::new(ChainConfig {
     sample_rate: f64::from(RATE),
     hq_oversample: Oversample::X2,
@@ -101,7 +96,6 @@ fn through_mixer(
   let (mut commands, command_rx) = rtrb::RingBuffer::new(8);
   let (trash_tx, _trash) = rtrb::RingBuffer::new(4);
   let controls = Arc::new(MixerControls::new(volume, false));
-  controls.set_normalize_db(normalize_db);
   let mut mixer = Mixer::new(chain, command_rx, trash_tx, controls, RATE as f32);
   let (mut producer, voice, shared) = voice_channel(mono.len(), RATE);
   for value in mono {
@@ -272,7 +266,7 @@ fn pitch_and_speed_move_the_measured_frequency() {
 #[test]
 fn realtime_path_keeps_the_frequency_of_a_sine() {
   let input = sine(1000.0, 0.5, 48_000);
-  let out = through_mixer(&input, neutral(), 1.0, 0.0);
+  let out = through_mixer(&input, neutral(), 1.0);
   let got = dominant_frequency(&out[8192..8192 + 16_384]);
   assert!((got - 1000.0).abs() < 1.0, "{got} Hz");
 }
@@ -280,7 +274,7 @@ fn realtime_path_keeps_the_frequency_of_a_sine() {
 #[test]
 fn realtime_path_follows_the_sweep() {
   let sw = sweep(20.0, 20_000.0, 0.25, 96_000);
-  let out = through_mixer(&sw, neutral(), 1.0, 0.0);
+  let out = through_mixer(&sw, neutral(), 1.0);
   let delay = delay_of(&noise(5, 0.3, 48_000), neutral());
   for centre in [0.5f64, 1.0, 1.5] {
     // The output lags by the real-time path latency; the reference is the same
@@ -297,7 +291,7 @@ fn realtime_path_follows_the_sweep() {
 
 /// Delay in frames of the real-time path, by cross-correlation of a fixed-seed noise.
 fn delay_of(input: &[f32], settings: AudioSettings) -> usize {
-  let output = through_mixer(input, settings, 1.0, 0.0);
+  let output = through_mixer(input, settings, 1.0);
   let window = &input[10_000..20_000];
   let correlation = |lag: usize| -> f64 {
     window
@@ -321,8 +315,8 @@ fn realtime_path_latency_is_a_few_milliseconds() {
 #[test]
 fn user_volume_follows_the_square_law_at_the_output() {
   let input = sine(1000.0, 0.5, 48_000);
-  let full = through_mixer(&input, neutral(), 1.0, 0.0);
-  let half = through_mixer(&input, neutral(), 0.5, 0.0);
+  let full = through_mixer(&input, neutral(), 1.0);
+  let half = through_mixer(&input, neutral(), 0.5);
   // User volume squared (`clamp(volume, 0, 1)²`): 0.5 gives 0.25, i.e. -12.04 dB.
   let drop = rms_db(&half[24_000..]) - rms_db(&full[24_000..]);
   assert!((drop + 12.04).abs() < 0.1, "{drop:.2} dB");
@@ -331,23 +325,11 @@ fn user_volume_follows_the_square_law_at_the_output() {
 #[test]
 fn muted_volume_gives_silence_after_the_ramp() {
   let input = noise(3, 0.5, 96_000);
-  let out = through_mixer(&input, neutral(), 0.0, 0.0);
+  let out = through_mixer(&input, neutral(), 0.0);
   assert!(
     out[24_000..].iter().all(|v| *v == 0.0),
     "rest of the signal"
   );
-}
-
-#[test]
-fn normalization_gain_raises_the_level() {
-  // Time constant of 0.8 s: we measure the last half second of a 5 s signal, at a
-  // level too low for the output compressor to kick in.
-  let input = sine(1000.0, 0.01, 240_000);
-  let flat = through_mixer(&input, neutral(), 1.0, 0.0);
-  let boosted = through_mixer(&input, neutral(), 1.0, 6.0);
-  let tail = 216_000..;
-  let gain = rms_db(&boosted[tail.clone()]) - rms_db(&flat[tail]);
-  assert!((gain - 6.0).abs() < 0.3, "{gain:.2} dB");
 }
 
 #[test]
@@ -365,7 +347,7 @@ fn full_chain_on_noise_stays_finite_and_bounded() {
     ..neutral()
   };
   let input = noise(7, 0.9, 96_000);
-  let out = through_mixer(&input, all, 0.85, 0.0);
+  let out = through_mixer(&input, all, 0.85);
   assert!(out.iter().all(|v| v.is_finite()));
   let peak = out.iter().fold(0f32, |m, v| m.max(v.abs()));
   assert!(peak > 0.1 && peak < 4.0, "peak {peak}");
@@ -384,6 +366,6 @@ fn silence_stays_silent_without_distortion() {
     },
     ..neutral()
   };
-  let out = through_mixer(&vec![0.0; 96_000], all, 0.85, 0.0);
+  let out = through_mixer(&vec![0.0; 96_000], all, 0.85);
   assert!(out.iter().all(|v| *v == 0.0));
 }

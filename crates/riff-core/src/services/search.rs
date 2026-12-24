@@ -403,6 +403,31 @@ fn is_playable(item: &Value) -> bool {
   matches!(item["kind"].as_str(), Some("song" | "video"))
 }
 
+/// `/api/ytm/suggest?q=`: what YouTube Music offers while typing, without an account.
+pub async fn ytm_suggest(core: &Core, params: Params) -> CoreResult {
+  let typed: String = params
+    .query
+    .get("q")
+    .map_or("", |q| q.trim())
+    .chars()
+    .take(MAX_SUGGEST_INPUT)
+    .collect();
+  let answer = |success: bool, suggestions: Vec<String>| {
+    json_response(
+      200,
+      &json!({ "success": success, "suggestions": suggestions }),
+    )
+  };
+  if typed.is_empty() {
+    return answer(true, Vec::new());
+  }
+  let body = json!({ "context": client_context(), "input": typed });
+  match ytm_post(core, YTM_SUGGEST_URL, &body, SUGGEST_TIMEOUT_MS, 0).await {
+    Ok(doc) => answer(true, ytm_items::parse_suggestions(&doc, &typed)),
+    Err(_) => answer(false, Vec::new()),
+  }
+}
+
 pub async fn ytm_search(core: &Arc<Core>, params: Params) -> CoreResult {
   let get = |key: &str| params.query.get(key).map_or("", |s| s.trim());
   let refused = |error: &str| json_response(400, &json!({ "success": false, "error": error }));
@@ -644,6 +669,12 @@ pub fn parse_ytm_songs(json_val: &Value) -> Vec<Value> {
 
 const YTM_SEARCH_URL: &str = "https://music.youtube.com/youtubei/v1/search?prettyPrint=false";
 const YTM_BROWSE_URL: &str = "https://music.youtube.com/youtubei/v1/browse?prettyPrint=false";
+const YTM_SUGGEST_URL: &str =
+  "https://music.youtube.com/youtubei/v1/music/get_search_suggestions?prettyPrint=false";
+
+/// Characters of the typed text sent for suggestions.
+const MAX_SUGGEST_INPUT: usize = 100;
+const SUGGEST_TIMEOUT_MS: u64 = 3_000;
 
 /// Whole budget of a search, retries included.
 const YTM_SEARCH_BUDGET: Duration = Duration::from_secs(8);

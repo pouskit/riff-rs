@@ -316,8 +316,8 @@ async fn offline_a_cached_track_is_played_before_its_chosen_version_is_asked() {
     fresh: false,
     offline: true,
   };
-  let source = resolve_source(backend, track, options)
+  let playable = resolve_source(backend, track, options)
     .await
     .expect("source");
-  assert!(matches!(source, Source::File(path) if path.ends_with("offlineSong.m4a")));
+  assert!(matches!(playable.source, Source::File(path) if path.ends_with("offlineSong.m4a")));
 }

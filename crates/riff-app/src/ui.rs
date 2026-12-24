@@ -1,12 +1,13 @@
 //! Screen state and interface messages. The logic lives in `update.rs`, the views in `screens/`.
 
 use crate::explore::{ExploreMessage, ExploreState, ExploreStrip, MoodState};
-use crate::stream::ResolveError;
+use crate::library_search::LibraryHit;
+use crate::search_bar::Card;
+use crate::stream::{Playable, ResolveError};
 use crate::user_data::{AlbumKind, DailyMixes, SavedAlbum, SongMixes, SortMode, Track};
 use crate::widgets::list::VirtualList;
 use iced::Point;
 use iced::keyboard::Modifiers;
-use riff_audio::Source;
 use serde_json::Value;
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::time::{Duration, Instant};
@@ -180,8 +181,24 @@ pub struct SearchState {
   /// `query` is in the history.
   pub recorded: bool,
   pub history_open: bool,
-  /// History row under the pointer (`.sh-row:hover`).
+  /// Panel line under the pointer (`.sh-row:hover`), in [`SearchState::panel_rows`].
   pub hover: Option<usize>,
+  /// Panel line chosen with the arrows, in [`SearchState::panel_rows`].
+  pub selected: Option<usize>,
+  /// What the library holds for `input`.
+  pub library: Vec<(LibraryHit, Card)>,
+  /// History lines shown for `input`.
+  pub history: Vec<Card>,
+  /// Ideas of YouTube for `input`.
+  pub suggestions: Vec<String>,
+  /// The panel asks whether YouTube may be asked for ideas.
+  pub ask: bool,
+  /// Stale waits and answers carry an older token.
+  pub suggest_token: u64,
+  /// Playlist of the linked video that plays, offered alone in the panel.
+  pub open_list: Option<String>,
+  /// A linked title asked before another one, or before a search, is dropped.
+  pub link_run: u64,
   /// Cover of the first result in place of the magnifier (`.search-icon-cover`, `setSearchIconCover`).
   pub icon_cover: Option<String>,
   /// Result card under the pointer (`.search-album-card:hover`): the tab of its kind and its rank.
@@ -596,10 +613,8 @@ pub enum PlayerMessage {
     token: u64,
     start: Duration,
     crossfade: Option<u32>,
-    result: Result<Source, ResolveError>,
+    result: Result<Playable, ResolveError>,
   },
-  NormalizeTick,
-  Level(f32),
   AutoplayReady(Box<AutoplayFound>),
   PlayMyWave,
   /// Launch resume, when the window has not started it yet.
@@ -682,6 +697,16 @@ pub enum ReplyTag {
   },
   AlbumTracks {
     run: u64,
+  },
+  /// Ideas for the typed text.
+  Suggest {
+    token: u64,
+  },
+  /// The title of a pasted video link, then its radio or not. `track_gen`: nothing else started since.
+  LinkSong {
+    run: u64,
+    track_gen: u64,
+    radio: bool,
   },
   Artist {
     run: u64,
@@ -766,6 +791,12 @@ pub enum UiMessage {
   // Recherche.
   SearchInput(String),
   SearchSubmit,
+  /// Enter in the search field.
+  SearchEnter,
+  /// Escape taken by the search field.
+  SearchEscape,
+  /// Arrow down (`true`) or up in the search panel.
+  SearchMove(bool),
   SearchClear,
   SearchFocus,
   HistoryHover(Option<usize>),
@@ -825,6 +856,15 @@ pub enum UiMessage {
   HistoryOpen(usize),
   HistoryRemove(usize),
   HistoryClear,
+  /// A library line of the search panel.
+  LibraryOpen(usize),
+  SuggestionOpen(usize),
+  /// "Open the whole playlist".
+  LinkPlaylistOpen,
+  /// The answer to "Also suggest from YouTube while typing?".
+  SuggestConsent(bool),
+  /// The pause after the last keystroke is over.
+  SuggestDue(u64),
   OpenSearchArtist(Box<ArtistHit>),
   FocusSearch,
   // Accueil.

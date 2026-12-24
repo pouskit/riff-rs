@@ -33,7 +33,6 @@ const NORM_LIMITER: CompressorParams = CompressorParams {
   attack: 0.003,
   release: 0.1,
 };
-const NORM_TIME_CONSTANT: f64 = 0.8;
 const PAUSE_TIME_CONSTANT: f64 = 0.035;
 const FADE_FLOOR: f32 = 0.001;
 
@@ -136,13 +135,10 @@ pub struct Chain {
   master_base: f32,
   muted: bool,
   fade: Option<MasterFade>,
-  norm: Ramp,
-  norm_coefficient: f32,
   pause: Ramp,
   pause_coefficient: f32,
   bus: [Box<[f32; QUANTUM]>; 2],
   wet: [Box<[f32; QUANTUM]>; 2],
-  level_tap: Option<Arc<SampleRing>>,
   analyser_tap: Option<Arc<SampleRing>>,
 }
 
@@ -182,13 +178,10 @@ impl Chain {
       master_base: 1.0,
       muted: false,
       fade: None,
-      norm: Ramp::new(1.0),
-      norm_coefficient: exponential_coefficient(QUANTUM, NORM_TIME_CONSTANT, fs),
       pause: Ramp::new(1.0),
       pause_coefficient: exponential_coefficient(QUANTUM, PAUSE_TIME_CONSTANT, fs),
       bus: boxed_buffers(),
       wet: boxed_buffers(),
-      level_tap: None,
       analyser_tap: None,
     }
   }
@@ -204,7 +197,6 @@ impl Chain {
       &mut self.reverb_gain,
       &mut self.element,
       &mut self.master,
-      &mut self.norm,
     ] {
       ramp.current = ramp.target;
     }
@@ -218,10 +210,9 @@ impl Chain {
     self.ambience.set_open(open);
   }
 
-  /// Analyser taps (after the limiter) and level taps (after `eqHigh`).
-  pub fn set_taps(&mut self, analyser: Option<Arc<SampleRing>>, level: Option<Arc<SampleRing>>) {
+  /// Analyser tap, after the limiter.
+  pub fn set_analyser_tap(&mut self, analyser: Option<Arc<SampleRing>>) {
     self.analyser_tap = analyser;
-    self.level_tap = level;
   }
 
   pub fn set_settings(&mut self, settings: &AudioSettings) {
@@ -276,10 +267,6 @@ impl Chain {
       Some(fade) if fade.end > FADE_FLOOR => fade.end = target.max(FADE_FLOOR),
       Some(_) => {}
     }
-  }
-
-  pub fn set_normalize_gain_db(&mut self, db: f32) {
-    self.norm.target = 10f32.powf(db / 20.0);
   }
 
   pub fn fade_out(&mut self, seconds: f32) {
@@ -338,26 +325,11 @@ impl Chain {
     if self.hq_enabled {
       self.hq.process(left, right);
     }
-    let level_tap = self.level_tap.as_deref();
-    self.eq.process(left, right, |l, r| {
-      if let Some(ring) = level_tap {
-        ring.push_stereo(l, r);
-      }
-    });
+    self.eq.process(left, right);
     self.mix_effects(left, right);
     self.muffled.process_quantum(left, right);
     self.step_master(frames, left, right);
-    if self.output_stage {
-      let coefficient = if frames == QUANTUM {
-        self.norm_coefficient
-      } else {
-        exponential_coefficient(frames, NORM_TIME_CONSTANT, self.fs)
-      };
-      self
-        .norm
-        .step_exponential(coefficient, [&mut *left, &mut *right]);
-    }
-    // Past the effects and the level measure, under the limiter and the pause fade.
+    // Past the effects, under the limiter and the pause fade.
     let level = self.element.current * self.master.current;
     self.ambience.process(level, left, right);
     if self.output_stage {
@@ -618,21 +590,6 @@ mod tests {
   }
 
   #[test]
-  fn normalize_gain_follows_the_time_constant() {
-    let mut c = chain(true);
-    run(&mut c, &vec![0.0; 48_000]);
-    c.set_normalize_gain_db(6.0);
-    run(&mut c, &vec![0.0; (0.8 * FS) as usize]);
-    let target = 10f32.powf(6.0 / 20.0);
-    let want = 1.0 + (target - 1.0) * (1.0 - (-1f32).exp());
-    assert!(
-      (c.norm.current - want).abs() < 0.01,
-      "{} instead of {want}",
-      c.norm.current
-    );
-  }
-
-  #[test]
   fn fade_out_reaches_the_floor_exponentially() {
     let mut c = chain(false);
     run(&mut c, &vec![0.0; 256]);
@@ -683,33 +640,10 @@ mod tests {
   }
 
   #[test]
-  fn level_tap_sees_audio_with_or_without_the_equalizer() {
-    let ring = Arc::new(SampleRing::new(4096));
-    let mut c = chain(false);
-    c.set_taps(None, Some(ring.clone()));
-    run(&mut c, &vec![0.5; 1024]);
-    assert_eq!(
-      ring.written(),
-      1024,
-      "equalizer bypassed: level measured, deliberate deviation from Riff"
-    );
-    let gains = crate::dsp::eq::EqGains {
-      low: 3.0,
-      ..Default::default()
-    };
-    c.set_settings(&AudioSettings {
-      eq: gains,
-      ..AudioSettings::default()
-    });
-    run(&mut c, &vec![0.5; 1024]);
-    assert_eq!(ring.written(), 2048);
-  }
-
-  #[test]
   fn analyser_tap_sees_the_signal_after_the_limiter_and_before_the_pause_fade() {
     let ring = Arc::new(SampleRing::new(4096));
     let mut c = chain(true);
-    c.set_taps(Some(ring.clone()), None);
+    c.set_analyser_tap(Some(ring.clone()));
     run(&mut c, &vec![0.0; 48_000]);
     let input = sine(1000.0, 0.1, 9600);
     c.begin_pause_fade();
@@ -826,20 +760,14 @@ mod tests {
   }
 
   #[test]
-  fn rain_reaches_the_analyser_and_not_the_level_tap() {
+  fn rain_reaches_the_analyser() {
     let mut chain = chain(true);
     let analyser = Arc::new(SampleRing::new(4_096));
-    let level = Arc::new(SampleRing::new(4_096));
-    chain.set_taps(Some(analyser.clone()), Some(level.clone()));
-    let mut settings = raining();
-    // A non-zero gain also turns the level tap on.
-    settings.eq.low = 1.0;
-    chain.set_settings(&settings);
+    chain.set_analyser_tap(Some(analyser.clone()));
+    chain.set_settings(&raining());
     rain_on_silence(&mut chain);
     let mut heard = vec![0.0; 4_096];
     analyser.read_latest(&mut heard);
     assert!(rms(&heard) > 0.03);
-    level.read_latest(&mut heard);
-    assert!(heard.iter().all(|v| *v == 0.0));
   }
 }
