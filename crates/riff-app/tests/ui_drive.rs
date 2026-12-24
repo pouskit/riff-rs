@@ -23,6 +23,7 @@ use iced::{Point, Rectangle, Size};
 use riff_app::account_worker::{AccountLikes, PageError, Verb};
 use riff_app::app::{Effect, Message};
 use riff_app::audio_prefs::{AudioMessage, AudioTab};
+use riff_app::explore::ExploreMessage;
 use riff_app::i18n::{I18n, UI_KEYS};
 use riff_app::jam::Role;
 use riff_app::jam::state::{EntryMeta, JamState};
@@ -2539,4 +2540,184 @@ fn track_sound() {
   d.advance(SETTLE);
   d.hover(NEUTRAL);
   each_size(&mut d, "expanded-fr");
+}
+
+// ------------------------------------------------------------------ Explore page
+
+/// The answers of the core to the recorded responses of YouTube Music (`riff-core/tests/fixtures`).
+const EXPLORE_CHARTS: &str = include_str!("data/explore_charts.json");
+const EXPLORE_MOODS: &str = include_str!("data/explore_moods.json");
+const EXPLORE_MOOD: &str = include_str!("data/explore_mood.json");
+const EXPLORE_ALBUMS: &str = include_str!("data/explore_albums.json");
+
+fn explore_message(message: ExploreMessage) -> Message {
+  Message::Ui(UiMessage::Explore(message))
+}
+
+fn explore_reply(d: &mut Driver, tag: ReplyTag, body: &str) {
+  let value = serde_json::from_str(body).expect("JSON");
+  d.send(Message::Ui(UiMessage::Reply(tag, Ok(value))));
+}
+
+/// The paths asked to the core since the last call.
+fn asked_paths(d: &mut Driver) -> Vec<&'static str> {
+  d.take_effects()
+    .into_iter()
+    .filter_map(|effect| match effect {
+      Effect::CoreJson { path, .. } => Some(path),
+      _ => None,
+    })
+    .collect()
+}
+
+fn explore_driver(scenario: &str) -> Driver {
+  let mut app = drive_app();
+  app.ui.explore.system_region = Some(Some("FR".to_string()));
+  app.ui.home.trending.clear();
+  Driver::new(scenario, app)
+}
+
+fn fill_explore(d: &mut Driver) {
+  let token = d.app.ui.explore.charts.token;
+  explore_reply(d, ReplyTag::Charts { token }, EXPLORE_CHARTS);
+  let token = d.app.ui.explore.moods.token;
+  explore_reply(d, ReplyTag::Moods { token }, EXPLORE_MOODS);
+  let token = d.app.ui.explore.albums.token;
+  explore_reply(d, ReplyTag::NewAlbums { token }, EXPLORE_ALBUMS);
+}
+
+fn scroll_explore(d: &mut Driver, id: &'static str, y: f32) {
+  d.scroll_page(id, y);
+  d.send(explore_message(ExploreMessage::Scrolled(y)));
+}
+
+fn shown(d: &mut Driver, label: &str) -> bool {
+  let label = d.app.i18n.t(label);
+  d.visible_texts().iter().any(|(text, _)| *text == label)
+}
+
+/// Loading, the whole page, the page of a mood and back, at one window size and theme.
+fn explore_tour(scenario: &str, size: Size, theme: ThemeMode, lang: &str) {
+  let mut d = explore_driver(scenario);
+  d.app.i18n = Arc::new(I18n::load(lang, Path::new("no-cache")));
+  d.send(Message::SetThemeMode(theme));
+  d.resize(size);
+  d.send(explore_message(ExploreMessage::Resized {
+    width: size.width - 300.0,
+    height: size.height - 150.0,
+  }));
+  d.take_effects();
+  d.click_id("nav-explore");
+  assert_eq!(d.app.screen, Screen::Explore);
+  assert_eq!(
+    asked_paths(&mut d),
+    ["/api/ytm/charts", "/api/ytm/moods", "/api/ytm/new-albums"]
+  );
+  d.leave();
+  d.snap("loading");
+  fill_explore(&mut d);
+  d.leave();
+  d.snap("page");
+  for label in ["Explore", "Trending", "Charts"] {
+    assert!(shown(&mut d, label), "{label}");
+  }
+  for (step, y) in [("moods", 600.0), ("genres", 1100.0), ("bottom", 4000.0)] {
+    scroll_explore(&mut d, "page-explore", y);
+    d.snap(step);
+  }
+  assert!(shown(&mut d, "Popular artists"));
+  scroll_explore(&mut d, "page-explore", 600.0);
+  d.click_id("explore-mood-0");
+  assert_eq!(d.app.screen, Screen::Mood);
+  let run = d.app.ui.mood.run;
+  d.leave();
+  d.snap("mood-loading");
+  explore_reply(&mut d, ReplyTag::Mood { run }, EXPLORE_MOOD);
+  d.leave();
+  d.snap("mood");
+  // The page starts at its top, whatever the scroll of the one it was opened from.
+  assert!(shown(&mut d, "Back"));
+  d.take_effects();
+  d.escape();
+  assert_eq!(d.app.screen, Screen::Explore);
+  assert!(asked_paths(&mut d).is_empty(), "kept");
+  d.leave();
+  d.snap("back");
+}
+
+#[test]
+#[ignore]
+fn explore_page() {
+  explore_tour("explore_dark", SIZE, ThemeMode::Dark, "en");
+  explore_tour("explore_light_fr", SIZE, ThemeMode::Light, "fr");
+  let small = Size::new(1280.0, 720.0);
+  explore_tour("explore_720_dark_fr", small, ThemeMode::Dark, "fr");
+  explore_tour("explore_720_light", small, ThemeMode::Light, "en");
+}
+
+#[test]
+#[ignore]
+fn explore_states() {
+  let mut d = explore_driver("explore_states");
+  d.click_id("nav-explore");
+  let token = d.app.ui.explore.albums.token;
+  let offline = r#"{"success":false,"offline":true,"error":"Offline: no internet connection"}"#;
+  explore_reply(&mut d, ReplyTag::NewAlbums { token }, offline);
+  let token = d.app.ui.explore.charts.token;
+  explore_reply(&mut d, ReplyTag::Charts { token }, EXPLORE_CHARTS);
+  d.leave();
+  d.snap("one-block-down");
+  d.take_effects();
+  d.app.ui.home.trending.clear();
+  d.app.ui.explore.charts.data = None;
+  let token = d.app.ui.explore.charts.token;
+  explore_reply(&mut d, ReplyTag::Charts { token }, offline);
+  let token = d.app.ui.explore.moods.token;
+  explore_reply(&mut d, ReplyTag::Moods { token }, offline);
+  d.leave();
+  d.snap("offline");
+  assert!(shown(&mut d, "Offline: no internet connection"));
+  d.click_text("Try again");
+  assert_eq!(asked_paths(&mut d).len(), 3);
+  fill_explore(&mut d);
+  d.click_id("explore-country");
+  d.snap("countries");
+  d.pick("explore-country", 0, 69);
+  d.leave();
+  // The first by name in English.
+  assert_eq!(d.app.settings.explore_country.as_deref(), Some("AR"));
+  d.snap("country-picked");
+}
+
+/// "Home" and "Explore" in the narrowest expanded bar, high and low window, and "Radio" on the home.
+#[test]
+#[ignore]
+fn explore_navigation() {
+  let mut app = drive_app();
+  app.data.sidebar_width = 256;
+  let mut d = Driver::new("explore_navigation", app);
+  let cache = std::env::temp_dir().join(format!("riff-drive-de-{}", std::process::id()));
+  std::fs::create_dir_all(&cache).expect("folder");
+  std::fs::write(
+    cache.join("de.json"),
+    r#"{"Home":"Startseite","Explore":"Entdecken"}"#,
+  )
+  .expect("cache");
+  for (lang, step) in [("fr", "french"), ("de", "german")] {
+    d.app.i18n = Arc::new(I18n::load(lang, &cache));
+    for size in [SIZE, Size::new(1280.0, 600.0)] {
+      d.resize(size);
+      d.leave();
+      d.snap_crop(
+        &format!("{step}-{}", size.height),
+        Rectangle::new(Point::ORIGIN, Size::new(300.0, 160.0)),
+      );
+    }
+  }
+  std::fs::remove_dir_all(&cache).expect("folder");
+  d.app.i18n = Arc::new(I18n::load("fr", Path::new("no-cache")));
+  d.resize(SIZE);
+  d.snap("home");
+  d.click_id("home-radio");
+  assert!(d.app.player.my_wave);
 }

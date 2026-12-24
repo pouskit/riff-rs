@@ -1101,11 +1101,14 @@ fn made_section<'a>(app: &'a App, roles: Roles) -> Option<Element<'a, Message>> 
     ),
     app.i18n.t(tips::DISCOVERY),
   );
+  let actions = row![radio_button(app, roles), discovery, refresh]
+    .spacing(metrics::H2_GAP)
+    .align_y(Vertical::Center);
   Some(section(
     roles,
     icons::SECTION_FOR_YOU,
     app.i18n.t("For you"),
-    Some(row![discovery, refresh].spacing(metrics::H2_GAP).into()),
+    Some(actions.into()),
     row_element,
     true,
   ))
@@ -1495,6 +1498,32 @@ fn play_all_button<'a>(app: &App, roles: Roles) -> Element<'a, Message> {
     .on_press(message.clone());
   named(
     "songs-play-all",
+    focusable(widget)
+      .on_activate(Some(message))
+      .radius(height / 2.0),
+  )
+}
+
+/// "Radio" pill of the "For you" header: the radio of the recommendations.
+fn radio_button<'a>(app: &App, roles: Roles) -> Element<'a, Message> {
+  let message = Message::Player(PlayerMessage::PlayMyWave);
+  let height = metrics::REFRESH;
+  let label = row![
+    icons::glyph_px(icons::RADIO, 14.0),
+    text(app.i18n.t("Radio"))
+      .size(tokens::text::SUBTITLE)
+      .font(fonts::SEMIBOLD)
+      .wrapping(Wrapping::None),
+  ]
+  .spacing(tokens::css(6.0))
+  .align_y(Vertical::Center);
+  let widget = button(container(label).center_y(Fill))
+    .padding(Padding::from([0.0, tokens::css(14.0)]))
+    .height(height)
+    .style(pill_style(roles, height))
+    .on_press(message.clone());
+  named(
+    "home-radio",
     focusable(widget)
       .on_activate(Some(message))
       .radius(height / 2.0),

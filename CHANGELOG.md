@@ -5,6 +5,7 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versioning: [S
 ## [Unreleased]
 
 ### Added
+- **Explore page:** the songs and playlists charting in your country (or any of 68 others), moods and genres with their playlists, new albums, EPs and singles, and popular artists, from YouTube Music without any account. It is asked when the page opens and kept 12 hours. The "Riff" card of the sidebar gives way to "Home" and "Explore", and "Radio" moves to the "For you" header of the home page.
 - **Slowed, nightcore and rain per track:** in the expanded player and in the Audio window, one click changes the current track and only it; the pin keeps that sound for the next time it plays, and the next track gets the general sound back. A track with another sound starts without crossfade. In a Jam the pills set the shared sound and nothing is kept per track.
 - **Rain and vinyl ambiences** (Audio FX), computed by Riff, without any file, and included in downloads "with effects". Presets "Slowed" and "Slowed + reverb + rain". In a Jam they stay local.
 - **Complete French interface:** every text of the interface, counts and dates included, is translated without any online service. A test refuses a new text without its French.
@@ -21,6 +22,8 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versioning: [S
 - **Choose another version** (track menu): lists the results found for an online track; the chosen one is kept for this track, for playback, download and sharing. "Automatic" goes back to the usual search.
 
 ### Changed
+- **"Trending now"** is the chart of your country on YouTube Music, with its YouTube videos, instead of the iTunes or Deezer chart. Your country and the interface language are sent for it, see `docs/PRIVACY.md`.
+- YouTube Music pages are downloaded compressed.
 - **Half as many settings, on 9 pages instead of 14:** Appearance (interface, theme, banners, sidebar and home order, theme files), Playback (with the former Tracks page), Lyrics, Integrations, Storage, Advanced, Plugins, Account and About. A saved page opens the one that absorbed it, and the search also knows the names of the merged settings. A removed setting stays in the settings file and has no effect; importing from Riff ignores its key, and the account export no longer writes it.
 - The visualizer of the playback bar is one choice: off, small or wide. Each home section has its own switch in the order list, and a hidden one sends no request. The Discord services, the playlist import services and both jam servers are each grouped, the last two behind a "Show" button.
 - **Lyrics translation** is one choice, "Off" or a language. Choosing a language, or an interface language other than English or French, is the consent to send texts to Google or DeepL; the text saying so is under both choices. An update never gives it: a profile with the translation off still sends nothing.
