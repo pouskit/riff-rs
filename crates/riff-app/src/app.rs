@@ -2096,7 +2096,7 @@ impl Playback {
       AudioEvent::DeviceChanged(device) => self.device = Some(device),
       AudioEvent::Error(err) => self.error = Some(err.to_string()),
       // About a track, not about the playback.
-      AudioEvent::Loudness { .. } => {}
+      AudioEvent::Loudness { .. } | AudioEvent::Advanced { .. } => {}
     }
   }
 }

@@ -74,6 +74,11 @@ pub enum Event {
   /// Emitted at most 4 times per second.
   Position(Duration),
   Ended,
+  /// The track prepared under this id has taken over from the current one, at its last sample. Its `Loaded`
+  /// follows.
+  Advanced {
+    id: u64,
+  },
   Buffering(bool),
   DeviceChanged(String),
   Error(AudioError),
@@ -92,6 +97,13 @@ enum Control {
     level: TrackLevel,
   },
   TrackGain(f32),
+  PrepareNext {
+    id: u64,
+    source: Source,
+    start: Duration,
+    level: TrackLevel,
+  },
+  DropNext,
   Play,
   Pause,
   Stop,
@@ -128,6 +140,15 @@ struct ActiveVoice {
   shared: Arc<VoiceShared>,
   commands: Sender<DecodeCommand>,
   seek_pending: Option<u32>,
+}
+
+struct NextVoice {
+  /// Told back by [`Event::Advanced`].
+  id: u64,
+  source: Source,
+  start: Duration,
+  level: TrackLevel,
+  active: ActiveVoice,
 }
 
 struct OpenOutput {
@@ -189,6 +210,7 @@ impl Engine {
           source: None,
           level: TrackLevel::default(),
           voice: None,
+          next: None,
           playing: false,
           position: Duration::ZERO,
           last_emit: None,
@@ -247,6 +269,22 @@ impl Engine {
       autoplay,
       level,
     });
+  }
+
+  /// Opens `src` beside the current track, to take over at its last sample: [`Event::Advanced`] tells it did.
+  /// Ignored without a current track.
+  pub fn prepare_next(&self, id: u64, src: Source, start: Duration, level: TrackLevel) {
+    self.send(Control::PrepareNext {
+      id,
+      source: src,
+      start,
+      level,
+    });
+  }
+
+  /// Forgets the prepared track, unless it has already taken over.
+  pub fn drop_next(&self) {
+    self.send(Control::DropNext);
   }
 
   /// Changes the gain of the current track.
@@ -356,6 +394,8 @@ struct Controller {
   /// Level of `source`.
   level: TrackLevel,
   voice: Option<ActiveVoice>,
+  /// Voice of the track that follows, waiting for the end of the current one.
+  next: Option<NextVoice>,
   playing: bool,
   position: Duration,
   last_emit: Option<Instant>,
@@ -423,6 +463,10 @@ impl Controller {
   }
 
   fn handle(&mut self, command: Control) {
+    // A seek or a gain sent before the voice changed was meant for the title that has gone.
+    if self.observe_next() && matches!(command, Control::Seek(_) | Control::TrackGain(_)) {
+      return;
+    }
     match command {
       Control::Load {
         source,
@@ -431,6 +475,16 @@ impl Controller {
         level,
       } => self.load(source, start, autoplay, level),
       Control::TrackGain(db) => self.set_track_gain(db),
+      Control::PrepareNext {
+        id,
+        source,
+        start,
+        level,
+      } => self.prepare_next(id, source, start, level),
+      Control::DropNext => {
+        // Too late if it has taken over: the next look at it tells so.
+        self.drop_next();
+      }
       Control::Play => self.play(),
       Control::Pause => self.pause(),
       Control::Stop => self.stop(),
@@ -556,8 +610,7 @@ impl Controller {
     if self.short_losses >= MAX_SHORT_LOSSES {
       self.give_up();
     } else if self.short_losses > 1 {
-      self.output = None;
-      self.set_voice(None);
+      self.close_output();
       self.reopen_at = Some(Instant::now() + OUTPUT_RETRY);
     } else {
       self.reopen_output();
@@ -566,8 +619,7 @@ impl Controller {
 
   fn give_up(&mut self) {
     self.gave_up = true;
-    self.output = None;
-    self.set_voice(None);
+    self.close_output();
     self.playing = false;
     self.resume_playing = false;
     self.retry_at = None;
@@ -595,12 +647,19 @@ impl Controller {
     }
   }
 
+  /// Closes the stream, then takes note of a track change it made before stopping.
+  fn close_output(&mut self) {
+    self.output = None;
+    self.observe_next();
+    self.abandon_next();
+    self.set_voice(None);
+  }
+
   /// Reopens the output and resumes at the last known position.
   fn reopen_output(&mut self) {
     self.settle();
     self.reopen_at = None;
-    self.output = None;
-    self.set_voice(None);
+    self.close_output();
     let was_playing = self.playing;
     if !self.ensure_output() {
       return;
@@ -615,10 +674,20 @@ impl Controller {
     }
   }
 
-  fn spawn_voice(&self, source: Source, start: Duration, rate: u32) -> (Voice, ActiveVoice) {
+  fn spawn_voice(
+    &self,
+    source: Source,
+    start: Duration,
+    rate: u32,
+    level: &TrackLevel,
+    waiting: bool,
+  ) -> (Voice, ActiveVoice) {
     let frames = (BUFFER_SECONDS * f64::from(rate)) as usize;
     let (producer, voice, shared) = voice_channel(frames, rate);
-    shared.set_gain_db(self.level.gain_db);
+    shared.set_gain_db(level.gain_db);
+    if waiting {
+      shared.wait_turn();
+    }
     let (commands, command_rx) = mpsc::channel();
     let events = self.events.clone();
     let tempo = self.settings.tempo();
@@ -631,13 +700,18 @@ impl Controller {
       events,
       shared: thread_shared,
       opened: Cell::new(false),
-      measure: self.level.measure.clone(),
+      measure: level.measure.clone(),
     };
     let spawned = thread::Builder::new()
       .name(DECODE_THREAD.into())
       .spawn(move || task.run_guarded(producer, &command_rx));
     if let Err(err) = spawned {
-      self.emit(Event::Error(AudioError::Decode(err.to_string())));
+      if waiting {
+        tracing::warn!(error = %err, "no thread for the next track");
+        shared.mark_failed();
+      } else {
+        self.emit(Event::Error(AudioError::Decode(err.to_string())));
+      }
     }
     (
       voice,
@@ -660,7 +734,9 @@ impl Controller {
       return;
     };
     let rate = output.sample_rate;
-    let (voice, active) = self.spawn_voice(source, start, rate);
+    let (voice, active) = self.spawn_voice(source, start, rate, &self.level, false);
+    // The mixer drops the waiting voice with the one it replaces.
+    self.abandon_next();
     self.set_voice(Some(active));
     self.ended = false;
     self.buffering = false;
@@ -701,6 +777,7 @@ impl Controller {
     self.level = level;
     self.position = start;
     self.playing = autoplay;
+    self.abandon_next();
     self.set_voice(None);
     if self.ensure_output() {
       self.start_voice(start, autoplay);
@@ -764,6 +841,7 @@ impl Controller {
     self.retry_at = None;
     self.reopen_at = None;
     self.source = None;
+    self.abandon_next();
     self.set_voice(None);
     self.position = Duration::ZERO;
     self.pause_at = None;
@@ -795,13 +873,15 @@ impl Controller {
   fn apply_settings(&mut self, settings: AudioSettings) {
     self.settings = settings;
     self.send_mixer(MixerCommand::Settings(settings));
-    if let Some(voice) = &self.voice
-      && voice
+    let next = self.next.as_ref().map(|next| &next.active);
+    for voice in self.voice.iter().chain(next) {
+      if voice
         .commands
         .send(DecodeCommand::Tempo(settings.tempo()))
         .is_err()
-    {
-      tracing::warn!("decoding thread stopped, speed ignored");
+      {
+        tracing::warn!("decoding thread stopped, speed ignored");
+      }
     }
   }
 
@@ -809,6 +889,7 @@ impl Controller {
     self.try_afresh();
     self.source = Some(next.clone());
     self.level = level;
+    self.abandon_next();
     if !self.ensure_output() {
       return;
     }
@@ -816,7 +897,7 @@ impl Controller {
       return;
     };
     self.resume_stream();
-    let (voice, active) = self.spawn_voice(next, Duration::ZERO, rate);
+    let (voice, active) = self.spawn_voice(next, Duration::ZERO, rate, &self.level, false);
     // The old decoding thread continues for the tail: it stops when its voice is freed.
     self.set_voice(Some(active));
     self.position = Duration::ZERO;
@@ -831,6 +912,78 @@ impl Controller {
       next: voice,
       seconds,
     });
+  }
+
+  fn prepare_next(&mut self, id: u64, source: Source, start: Duration, level: TrackLevel) {
+    // The one that has just taken over was prepared from a queue that has since moved.
+    if !self.drop_next() || self.voice.is_none() || self.ended {
+      return;
+    }
+    let Some(rate) = self.output.as_ref().map(|output| output.sample_rate) else {
+      return;
+    };
+    let (voice, active) = self.spawn_voice(source.clone(), start, rate, &level, true);
+    self.next = Some(NextVoice {
+      id,
+      source,
+      start,
+      level,
+      active,
+    });
+    self.send_mixer(MixerCommand::Queue(voice));
+  }
+
+  /// Forgets the waiting voice whatever its turn: for the callers that replace or remove the voices of the mixer.
+  fn abandon_next(&mut self) {
+    if let Some(next) = self.next.take() {
+      next.active.shared.drop_turn();
+      next.active.shared.mark_replaced();
+    }
+  }
+
+  /// Takes the waiting voice out. False if it has taken over first: it is then the current one.
+  fn drop_next(&mut self) -> bool {
+    let Some(next) = &self.next else {
+      return true;
+    };
+    if !next.active.shared.drop_turn() {
+      return false;
+    }
+    self.abandon_next();
+    self.send_mixer(MixerCommand::DropQueued);
+    true
+  }
+
+  /// True if the waiting voice has just been found playing: it is now the current one.
+  fn observe_next(&mut self) -> bool {
+    let Some(next) = &self.next else {
+      return false;
+    };
+    if !next.active.shared.has_started() {
+      if next.active.shared.has_failed() && self.drop_next() {
+        tracing::warn!("next track unreadable, left for the end of the current one");
+      }
+      return false;
+    }
+    let Some(next) = self.next.take() else {
+      return false;
+    };
+    let shared = next.active.shared.clone();
+    // It parked on a full buffer while waiting. A closed channel only means it ended.
+    let _ = next.active.commands.send(DecodeCommand::Wake);
+    self.set_voice(Some(next.active));
+    self.source = Some(next.source);
+    self.level = next.level;
+    self.position = next.start;
+    self.ended = false;
+    self.last_emit = None;
+    // Locked until the last one is sent: what the decoding thread says from now on comes after.
+    let mut held = shared.held();
+    self.emit(Event::Advanced { id: next.id });
+    for event in held.take().into_iter().flatten() {
+      self.emit(event);
+    }
+    true
   }
 
   fn tick(&mut self) {
@@ -869,6 +1022,7 @@ impl Controller {
         output.suspended = true;
       }
     }
+    self.observe_next();
     self.observe_voice(now);
   }
 
@@ -877,6 +1031,7 @@ impl Controller {
       return;
     };
     if voice.shared.has_failed() {
+      self.abandon_next();
       self.set_voice(None);
       self.playing = false;
       self.send_mixer(MixerCommand::ClearVoice);
@@ -895,6 +1050,11 @@ impl Controller {
       self.position = position;
     }
     if drained && !self.ended {
+      // A waiting voice that missed the end is dropped, unless it has taken over meanwhile.
+      if !self.drop_next() {
+        self.observe_next();
+        return;
+      }
       self.ended = true;
       self.playing = false;
       self.suspend_at = Some(now + SUSPEND_DELAY);
@@ -929,10 +1089,16 @@ struct DecodeTask {
 }
 
 impl DecodeTask {
-  /// Nothing from a replaced voice: it would be taken for the current track's.
+  /// Nothing from a replaced voice: it would be taken for the current track's. A waiting voice keeps its events.
   fn emit(&self, event: Event) {
-    if !self.shared.is_replaced() {
-      let _ = self.events.send(event);
+    if self.shared.is_replaced() {
+      return;
+    }
+    match self.shared.held().as_mut() {
+      Some(held) => held.push(event),
+      None => {
+        let _ = self.events.send(event);
+      }
     }
   }
 
@@ -1349,6 +1515,7 @@ mod tests {
       source: None,
       level: TrackLevel::default(),
       voice: None,
+      next: None,
       playing: false,
       position: Duration::ZERO,
       last_emit: None,
@@ -2523,5 +2690,341 @@ mod tests {
   fn a_voice_replaced_near_its_end_is_measured_and_a_skipped_one_is_not() {
     assert_eq!(reports_of_a_replaced_voice(4.75).len(), 1);
     assert_eq!(reports_of_a_replaced_voice(2.5), []);
+  }
+
+  fn wav(rate: u32, samples: &[i16]) -> Vec<u8> {
+    let mut bytes = ramp_wav(rate, 2, u32::try_from(samples.len()).expect("short"));
+    for (frame, value) in bytes[44..].as_chunks_mut::<4>().0.iter_mut().zip(samples) {
+      frame[..2].copy_from_slice(&value.to_le_bytes());
+      frame[2..].copy_from_slice(&value.to_le_bytes());
+    }
+    bytes
+  }
+
+  fn sine(rate: u32, amplitude: f64, frames: usize) -> Vec<i16> {
+    (0..frames)
+      .map(|i| {
+        let t = i as f64 / f64::from(rate);
+        (amplitude * (std::f64::consts::TAU * 997.0 * t).sin() * 32_767.0) as i16
+      })
+      .collect()
+  }
+
+  /// Output of `first` then `next`, from the first sound, over `frames`. Both are decoded before the play, so
+  /// that the opening of the files leaves no trace.
+  fn heard(first: Vec<u8>, next: Option<(Vec<u8>, f32)>, frames: usize) -> Vec<f32> {
+    let output = FakeOutput::new(1);
+    let (engine, events) = engine(&output);
+    engine.set_volume(1.0, false);
+    engine.load(
+      Source::from(first),
+      Duration::ZERO,
+      false,
+      TrackLevel::default(),
+    );
+    if let Some((next, gain_db)) = next {
+      let level = TrackLevel {
+        gain_db,
+        measure: None,
+      };
+      engine.prepare_next(1, Source::from(next), Duration::ZERO, level);
+    }
+    wait_for(&events, "Loaded", |e| matches!(e, Event::Loaded { .. }));
+    thread::sleep(Duration::from_millis(300));
+    output.state.captured.lock().expect("lock").clear();
+    engine.play();
+    let budget = Duration::from_secs(20);
+    wait_for_rendered(&events, &output, budget, "Ended", |e| {
+      matches!(e, Event::Ended)
+    });
+    wait_rendered(&output, 4_800);
+    let captured = output.state.captured.lock().expect("lock").clone();
+    let first_sound = captured.iter().position(|v| *v != 0.0).expect("sound");
+    let mut heard = captured[first_sound..].to_vec();
+    assert!(heard.len() >= frames, "{} samples", heard.len());
+    heard.truncate(frames);
+    heard
+  }
+
+  #[test]
+  fn two_halves_of_a_sine_sound_like_the_whole() {
+    let samples = sine(RATE, 0.3, 96_000);
+    let (first, second) = samples.split_at(48_137);
+    let whole = heard(wav(RATE, &samples), None, 95_000);
+    let split = heard(wav(RATE, first), Some((wav(RATE, second), 0.0)), 95_000);
+    let differ = whole.iter().zip(&split).position(|(a, b)| a != b);
+    assert_eq!(differ, None, "first different sample");
+  }
+
+  #[test]
+  fn each_title_keeps_its_own_gain_across_the_junction() {
+    let samples = sine(RATE, 0.3, 24_000);
+    let out = heard(
+      wav(RATE, &samples),
+      Some((wav(RATE, &samples), -6.0)),
+      47_000,
+    );
+    let peak = |window: &[f32]| window.iter().fold(0f32, |m, v| m.max(v.abs()));
+    let (first, second) = (peak(&out[4_800..19_200]), peak(&out[28_800..43_200]));
+    let db = 20.0 * (second / first).log10();
+    assert!((db + 6.0).abs() < 0.05, "{db} dB");
+  }
+
+  #[test]
+  fn a_resampled_junction_keeps_its_level() {
+    let rate = 44_100;
+    let samples = sine(rate, 0.3, 66_150);
+    let (first, second) = samples.split_at(33_000);
+    let out = heard(wav(rate, first), Some((wav(rate, second), 0.0)), 70_000);
+    let rms =
+      |window: &[f32]| (window.iter().map(|v| v * v).sum::<f32>() / window.len() as f32).sqrt();
+    let level = rms(&out[9_600..28_800]);
+    for (i, window) in out[9_600..62_400].windows(480).step_by(48).enumerate() {
+      let db = 20.0 * (rms(window) / level).log10();
+      assert!(db > -1.0, "window at {}: {db} dB", 9_600 + i * 48);
+    }
+  }
+
+  /// Every event up to `count` ends of track, then those of a little more audio.
+  fn events_until_ended(events: &Receiver<Event>, output: &FakeOutput) -> Vec<Event> {
+    let budget = Duration::from_secs(30);
+    let mut seen = Vec::new();
+    let start = output.state.frames.load(Ordering::Relaxed);
+    while !seen.contains(&Event::Ended) {
+      if let Ok(event) = events.recv_timeout(Duration::from_millis(10)) {
+        seen.push(event);
+      }
+      let rendered = output.state.frames.load(Ordering::Relaxed) - start;
+      assert!(
+        rendered < (budget.as_secs_f64() * f64::from(RATE)) as u64,
+        "no end: {seen:?}"
+      );
+    }
+    wait_rendered(output, 9_600);
+    seen.extend(events.try_iter());
+    seen
+  }
+
+  fn advances(events: &[Event]) -> Vec<u64> {
+    events
+      .iter()
+      .filter_map(|event| match event {
+        Event::Advanced { id } => Some(*id),
+        _ => None,
+      })
+      .collect()
+  }
+
+  fn loaded_durations(events: &[Event]) -> Vec<u64> {
+    events
+      .iter()
+      .filter_map(|event| match event {
+        Event::Loaded { duration, .. } => duration.map(|d| d.as_secs()),
+        _ => None,
+      })
+      .collect()
+  }
+
+  fn playing(output: &FakeOutput, source: Source) -> (Engine, Receiver<Event>) {
+    let (engine, events) = engine(output);
+    engine.load(source, Duration::ZERO, true, TrackLevel::default());
+    wait_for(&events, "Loaded", |e| matches!(e, Event::Loaded { .. }));
+    (engine, events)
+  }
+
+  fn prepare(engine: &Engine, id: u64, source: Source) {
+    engine.prepare_next(id, source, Duration::ZERO, TrackLevel::default());
+  }
+
+  fn wait_position(events: &Receiver<Event>, at: f64) {
+    wait_for(
+      events,
+      "position",
+      |e| matches!(e, Event::Position(p) if p.as_secs_f64() >= at),
+    );
+  }
+
+  #[test]
+  fn the_next_title_is_told_before_its_load_and_its_positions() {
+    let output = FakeOutput::new(1);
+    let (engine, events) = playing(&output, tone(1));
+    prepare(&engine, 7, tone(2));
+    let all = events_until_ended(&events, &output);
+    let at = all
+      .iter()
+      .position(|e| *e == Event::Advanced { id: 7 })
+      .expect("advanced");
+    assert!(
+      !all[..at]
+        .iter()
+        .any(|e| matches!(e, Event::Loaded { .. } | Event::Ended)),
+      "{all:?}"
+    );
+    assert_eq!(
+      all[at + 1],
+      Event::Loaded {
+        duration: Some(Duration::from_secs(2)),
+        sample_rate: RATE
+      }
+    );
+    let first_position = all[at..]
+      .iter()
+      .find_map(|e| match e {
+        Event::Position(p) => Some(*p),
+        _ => None,
+      })
+      .expect("position");
+    assert!(
+      first_position < Duration::from_millis(500),
+      "{first_position:?}"
+    );
+    assert_eq!(advances(&all), [7]);
+  }
+
+  #[test]
+  fn a_next_title_dropped_before_the_end_never_starts() {
+    let output = FakeOutput::new(1);
+    let (engine, events) = playing(&output, tone(2));
+    prepare(&engine, 1, tone(1));
+    wait_position(&events, 0.9);
+    engine.drop_next();
+    let all = events_until_ended(&events, &output);
+    assert_eq!(advances(&all), [0u64; 0]);
+    assert_eq!(loaded_durations(&all), [0u64; 0]);
+  }
+
+  #[test]
+  fn the_last_prepared_title_is_the_one_that_plays() {
+    let output = FakeOutput::new(1);
+    let (engine, events) = playing(&output, tone(1));
+    prepare(&engine, 1, tone(5));
+    prepare(&engine, 2, tone(2));
+    let all = events_until_ended(&events, &output);
+    assert_eq!(advances(&all), [2]);
+    assert_eq!(loaded_durations(&all), [2]);
+  }
+
+  #[test]
+  fn an_unreadable_next_title_leaves_the_normal_end() {
+    let output = FakeOutput::new(1);
+    let (engine, events) = playing(&output, tone(1));
+    prepare(&engine, 1, Source::from(vec![0u8; 100]));
+    let all = events_until_ended(&events, &output);
+    assert_eq!(advances(&all), [0u64; 0]);
+    assert!(!all.iter().any(|e| matches!(e, Event::Error(_))), "{all:?}");
+  }
+
+  #[test]
+  fn a_pause_over_the_end_keeps_the_next_title() {
+    for pause_at in [0.6, 0.85] {
+      let output = FakeOutput::new(1);
+      let (engine, events) = playing(&output, tone(1));
+      prepare(&engine, 1, tone(1));
+      wait_position(&events, pause_at);
+      engine.pause();
+      wait_rendered(&output, 24_000);
+      let mut all: Vec<Event> = events.try_iter().collect();
+      engine.play();
+      all.extend(events_until_ended(&events, &output));
+      assert_eq!(advances(&all), [1], "pause at {pause_at}: {all:?}");
+      let ends = all.iter().filter(|e| **e == Event::Ended).count();
+      assert_eq!(ends, 1, "pause at {pause_at}: {all:?}");
+    }
+  }
+
+  #[test]
+  fn a_seek_back_after_the_decoding_ended_waits_for_the_real_end() {
+    let output = FakeOutput::new(1);
+    let (engine, events) = playing(&output, tone(1));
+    prepare(&engine, 1, tone(1));
+    wait_position(&events, 0.8);
+    engine.seek(Duration::from_millis(200));
+    let start = output.state.frames.load(Ordering::Relaxed);
+    wait_for(&events, "Advanced", |e| matches!(e, Event::Advanced { .. }));
+    let rendered = output.state.frames.load(Ordering::Relaxed) - start;
+    assert!(rendered > u64::from(RATE) * 7 / 10, "{rendered} frames");
+  }
+
+  #[test]
+  fn a_lost_output_forgets_the_next_title() {
+    let output = FakeOutput::new(1);
+    let (engine, events) = playing(&output, tone(2));
+    prepare(&engine, 1, tone(1));
+    wait_position(&events, 0.5);
+    output.unplug();
+    let all = events_until_ended(&events, &output);
+    assert_eq!(advances(&all), [0u64; 0], "{all:?}");
+  }
+
+  #[test]
+  fn a_speed_change_reaches_the_waiting_title() {
+    let output = FakeOutput::new(1);
+    let (engine, events) = playing(&output, tone(1));
+    prepare(&engine, 1, tone(2));
+    engine.set_settings(AudioSettings {
+      speed: 2.0,
+      ..AudioSettings::default()
+    });
+    wait_for(&events, "Advanced", |e| matches!(e, Event::Advanced { .. }));
+    let start = output.state.frames.load(Ordering::Relaxed);
+    wait_for(&events, "Ended", |e| matches!(e, Event::Ended));
+    let rendered = output.state.frames.load(Ordering::Relaxed) - start;
+    // 2 s at twice the speed, its first quarter of a second already decoded at the old one.
+    assert!(rendered < u64::from(RATE) * 16 / 10, "{rendered} frames");
+  }
+
+  #[test]
+  fn the_thread_of_a_dropped_title_ends() {
+    let output = FakeOutput::new(1);
+    let (engine, _events) = playing(&output, tone(10));
+    for stop in [false, true] {
+      let bytes: Arc<[u8]> = ramp_wav(RATE, 2, RATE).into();
+      prepare(&engine, 1, Source::Memory(bytes.clone()));
+      wait_until("source taken", || Arc::strong_count(&bytes) > 1);
+      if stop {
+        engine.stop();
+      } else {
+        engine.drop_next();
+      }
+      wait_until("source released", || Arc::strong_count(&bytes) == 1);
+    }
+  }
+
+  #[test]
+  fn a_seek_or_a_gain_sent_before_the_advance_is_ignored() {
+    let output = FakeOutput::new(1);
+    let mut controller = controller(&output);
+    controller.handle(Control::Load {
+      source: tone(5),
+      start: Duration::ZERO,
+      autoplay: false,
+      level: TrackLevel::default(),
+    });
+    controller.handle(Control::PrepareNext {
+      id: 1,
+      source: tone(5),
+      start: Duration::ZERO,
+      level: TrackLevel::default(),
+    });
+    let shared = controller
+      .next
+      .as_ref()
+      .expect("queued")
+      .active
+      .shared
+      .clone();
+    // As the callback would, between two commands: too late for a drop.
+    assert!(shared.start_turn(), "waiting");
+    controller.handle(Control::Seek(Duration::from_secs(3)));
+    controller.handle(Control::DropNext);
+    assert_eq!(controller.position, Duration::ZERO);
+    assert_eq!(shared.seek_request_now(), 0);
+    assert!(controller.next.is_none());
+    assert!(
+      controller
+        .voice
+        .as_ref()
+        .is_some_and(|voice| Arc::ptr_eq(&voice.shared, &shared))
+    );
   }
 }

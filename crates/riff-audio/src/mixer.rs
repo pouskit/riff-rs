@@ -1,13 +1,12 @@
-//! Core of the audio callback: two voices (current track, crossfade tail) and processing chain.
+//! Core of the audio callback: voices (current track, the one that follows, crossfade tail) and processing chain.
 //!
 //! Forbidden here: allocation, locking, I/O, waiting. Removed voices leave through `trash` to be
 //! freed outside the callback.
 
 use std::collections::VecDeque;
 use std::f32::consts::FRAC_PI_2;
-use std::sync::Arc;
-use std::sync::Mutex;
-use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU32, AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 use rtrb::{Consumer, Producer, PushError};
@@ -15,6 +14,7 @@ use rtrb::{Consumer, Producer, PushError};
 use crate::AudioSettings;
 use crate::dsp::Chain;
 use crate::dsp::hq::HqSettings;
+use crate::engine::Event;
 
 const CHANNELS: usize = 2;
 const SCRATCH_FRAMES: usize = 1024;
@@ -24,6 +24,13 @@ const MAX_SEGMENTS: usize = 512;
 const GAIN_TIME_CONSTANT: f32 = 0.005;
 /// Distance to the target under which a gain is taken as reached.
 const GAIN_SNAP: f32 = 1e-4;
+
+/// Turn of a voice: `PLAYING` unless it waits for the end of the current one. The callback takes a waiting voice
+/// and the control drops it by the same exchange: only one of them wins.
+const PLAYING: u8 = 0;
+const WAITING: u8 = 1;
+const STARTED: u8 = 2;
+const DROPPED: u8 = 3;
 
 /// Mapping between written samples and position in the track.
 #[derive(Clone, Copy, Debug)]
@@ -45,6 +52,9 @@ pub struct VoiceShared {
   starved: AtomicBool,
   failed: AtomicBool,
   replaced: AtomicBool,
+  turn: AtomicU8,
+  /// While the voice waits, what its decoding thread has to tell. Never touched by the callback.
+  held: Mutex<Option<Vec<Event>>>,
   /// Linear gain of the track.
   gain: AtomicU32,
   /// Never touched by the callback.
@@ -64,9 +74,43 @@ impl VoiceShared {
       starved: AtomicBool::new(false),
       failed: AtomicBool::new(false),
       replaced: AtomicBool::new(false),
+      turn: AtomicU8::new(PLAYING),
+      held: Mutex::new(None),
       gain: AtomicU32::new(1f32.to_bits()),
       segments: Mutex::new(VecDeque::new()),
     }
+  }
+
+  /// Makes a new voice wait for its turn: it keeps its events until then.
+  pub fn wait_turn(&self) {
+    *self.held() = Some(Vec::new());
+    self.turn.store(WAITING, Ordering::Release);
+  }
+
+  /// Takes a waiting voice out. False if the callback has already started it.
+  pub fn drop_turn(&self) -> bool {
+    self.exchange_turn(DROPPED)
+  }
+
+  /// The callback has started this waiting voice.
+  pub fn has_started(&self) -> bool {
+    self.turn.load(Ordering::Acquire) == STARTED
+  }
+
+  pub(crate) fn start_turn(&self) -> bool {
+    self.exchange_turn(STARTED)
+  }
+
+  fn exchange_turn(&self, to: u8) -> bool {
+    self
+      .turn
+      .compare_exchange(WAITING, to, Ordering::AcqRel, Ordering::Acquire)
+      .is_ok()
+  }
+
+  /// Events kept while the voice waits, `None` otherwise.
+  pub(crate) fn held(&self) -> MutexGuard<'_, Option<Vec<Event>>> {
+    self.held.lock().unwrap_or_else(PoisonError::into_inner)
   }
 
   /// The decoding thread notes the position of the block it is about to write.
@@ -214,9 +258,18 @@ pub fn voice_channel(frames: usize, output_rate: u32) -> (Producer<f32>, Voice, 
 pub enum MixerCommand {
   SetVoice(Voice),
   ClearVoice,
-  Crossfade { next: Voice, seconds: f32 },
+  /// Voice that takes over at the last sample of the current one, replacing the one already waiting.
+  Queue(Voice),
+  DropQueued,
+  Crossfade {
+    next: Voice,
+    seconds: f32,
+  },
   Settings(AudioSettings),
-  Hq { enabled: bool, settings: HqSettings },
+  Hq {
+    enabled: bool,
+    settings: HqSettings,
+  },
   FadeOut(f32),
   FadeIn(f32),
   BeginPauseFade,
@@ -350,6 +403,7 @@ pub struct Mixer {
   controls: Arc<MixerControls>,
   sample_rate: f32,
   current: Option<Voice>,
+  queued: Option<Voice>,
   tail: Option<Tail>,
   paused: bool,
   applied_volume: (u32, bool),
@@ -372,6 +426,7 @@ impl Mixer {
       controls,
       sample_rate,
       current: None,
+      queued: None,
       tail: None,
       paused: false,
       applied_volume: (f32::NAN.to_bits(), false),
@@ -384,18 +439,28 @@ impl Mixer {
     while let Ok(command) = self.commands.pop() {
       match command {
         MixerCommand::SetVoice(voice) => {
+          self.drop_queued();
           self.drop_tail();
           if let Some(old) = self.current.replace(voice) {
             retire(&mut self.trash, old);
           }
         }
         MixerCommand::ClearVoice => {
+          self.drop_queued();
           self.drop_tail();
           if let Some(old) = self.current.take() {
             retire(&mut self.trash, old);
           }
         }
-        MixerCommand::Crossfade { next, seconds } => self.start_crossfade(next, seconds),
+        MixerCommand::Queue(voice) => {
+          self.drop_queued();
+          self.queued = Some(voice);
+        }
+        MixerCommand::DropQueued => self.drop_queued(),
+        MixerCommand::Crossfade { next, seconds } => {
+          self.drop_queued();
+          self.start_crossfade(next, seconds);
+        }
         MixerCommand::Settings(settings) => self.chain.set_settings(&settings),
         MixerCommand::Hq { enabled, settings } => self.chain.set_hq(enabled, &settings),
         MixerCommand::FadeOut(seconds) => self.chain.fade_out(seconds),
@@ -411,6 +476,12 @@ impl Mixer {
         }
         MixerCommand::FlushEffects => self.chain.flush_effects(),
       }
+    }
+  }
+
+  fn drop_queued(&mut self) {
+    if let Some(voice) = self.queued.take() {
+      retire(&mut self.trash, voice);
     }
   }
 
@@ -486,23 +557,38 @@ impl Mixer {
       right.fill(0.0);
       return 0;
     }
-    let read = pull_voice(voice, left, right);
-    let shared = &voice.shared;
-    let finished = shared.finished.load(Ordering::Acquire);
-    if read < left.len() {
-      if finished && voice.consumer.is_empty() {
-        shared.drained.store(true, Ordering::Release);
-        shared.starved.store(false, Ordering::Relaxed);
-      } else {
-        shared.starved.store(true, Ordering::Relaxed);
-      }
-    } else {
-      shared.starved.store(false, Ordering::Relaxed);
-      if finished && voice.consumer.is_empty() {
-        shared.drained.store(true, Ordering::Release);
+    // Loaded before the buffer is read: a voice seen as finished has all its samples in it.
+    let finished = voice.shared.finished.load(Ordering::Acquire);
+    let mut read = pull_voice(voice, left, right);
+    if finished && voice.consumer.is_empty() && self.take_queued() {
+      // The rest of the block, to the sample: nothing if the old voice filled it.
+      if let Some(voice) = &mut self.current {
+        read += pull_voice(voice, &mut left[read..], &mut right[read..]);
       }
     }
+    let Some(voice) = &self.current else {
+      return read;
+    };
+    let shared = &voice.shared;
+    if shared.finished.load(Ordering::Acquire) && voice.consumer.is_empty() {
+      shared.drained.store(true, Ordering::Release);
+      shared.starved.store(false, Ordering::Relaxed);
+    } else {
+      shared.starved.store(read < left.len(), Ordering::Relaxed);
+    }
     read
+  }
+
+  /// The waiting voice becomes the current one, if it has samples and the control has not dropped it.
+  fn take_queued(&mut self) -> bool {
+    let ready = self
+      .queued
+      .as_ref()
+      .is_some_and(|next| next.consumer.slots() >= CHANNELS && next.shared.start_turn());
+    if ready && let Some(old) = std::mem::replace(&mut self.current, self.queued.take()) {
+      retire(&mut self.trash, old);
+    }
+    ready
   }
 
   /// Adds the tail to `left` and `right`, its fall following the first `advance` frames. True if it gave samples.
@@ -883,7 +969,9 @@ mod tests {
     out.extend(render_blocks(&mut f, RATE as usize * 5 / 2));
     let alone = 0.2 / 2f32.sqrt();
     out
-      .chunks_exact(960)
+      .as_chunks::<960>()
+      .0
+      .iter()
       .map(|window| 20.0 * (rms(window) / alone).log10())
       .collect()
   }
@@ -1165,5 +1253,114 @@ mod tests {
     let next = heard(0.0, 0.25);
     let want = 0.25 * 10f32.powf(0.3);
     assert!((next[29_999] - want).abs() < 2e-3, "{}", next[29_999]);
+  }
+
+  fn queued_voice(value: f32, frames: usize) -> (Voice, Arc<VoiceShared>, Producer<f32>) {
+    let (voice, shared, producer) = filled_voice(value, frames);
+    shared.wait_turn();
+    (voice, shared, producer)
+  }
+
+  #[test]
+  fn a_queued_voice_takes_over_at_the_last_sample() {
+    // The current voice ends inside a block, then exactly with one.
+    for frames in [100, 128] {
+      let mut f = fixture();
+      let (current, old, _a) = filled_voice(0.5, frames);
+      old.mark_finished();
+      let (next, shared, _b) = queued_voice(0.25, 480);
+      send(&mut f, MixerCommand::SetVoice(current));
+      send(&mut f, MixerCommand::Queue(next));
+      let mut out = render(&mut f, 64).0;
+      out.extend(render(&mut f, 64).0);
+      assert!(shared.has_started(), "{frames} frames");
+      out.extend(render(&mut f, 64).0);
+      for (i, value) in out.iter().enumerate() {
+        let want = if i < frames { 0.5 } else { 0.25 };
+        assert!(
+          (value - want).abs() < 1e-6,
+          "{frames} frames, sample {i}: {value}"
+        );
+      }
+      assert!(!old.is_drained(), "no end to report");
+      assert_eq!(old.consumed_frames(), frames as u64);
+      assert_eq!(shared.consumed_frames(), 192 - frames as u64);
+      assert!(f.trash.pop().is_ok(), "old voice returned to the control");
+    }
+  }
+
+  #[test]
+  fn a_queued_voice_waits_for_samples_the_end_and_the_resume() {
+    let mut f = fixture();
+    let (current, old, _a) = filled_voice(0.5, 64);
+    let (mut producer, next, shared) = voice_channel(480, RATE);
+    shared.wait_turn();
+    send(&mut f, MixerCommand::SetVoice(current));
+    send(&mut f, MixerCommand::Queue(next));
+    render(&mut f, 128);
+    assert!(!shared.has_started(), "the current one is not finished");
+    old.mark_finished();
+    render(&mut f, 128);
+    assert!(!shared.has_started(), "nothing to play yet");
+    assert!(old.is_drained());
+    send(&mut f, MixerCommand::Pause);
+    for _ in 0..128 * CHANNELS {
+      assert!(producer.push(0.25).is_ok());
+    }
+    render(&mut f, 128);
+    assert!(!shared.has_started(), "paused");
+    send(&mut f, MixerCommand::Resume);
+    let (left, _) = render(&mut f, 128);
+    assert!(shared.has_started());
+    assert!((left[0] - 0.25).abs() < 1e-6);
+  }
+
+  #[test]
+  fn a_dropped_or_replaced_queued_voice_never_plays() {
+    for case in 0..5 {
+      let mut f = fixture();
+      let (current, old, _a) = filled_voice(0.5, 64);
+      let (next, shared, _b) = queued_voice(0.25, 480);
+      send(&mut f, MixerCommand::SetVoice(current));
+      send(&mut f, MixerCommand::Queue(next));
+      render(&mut f, 16);
+      let (other, _c, _pc) = queued_voice(0.0, 480);
+      match case {
+        0 => send(&mut f, MixerCommand::DropQueued),
+        1 => send(&mut f, MixerCommand::Queue(other)),
+        2 => send(&mut f, MixerCommand::SetVoice(other)),
+        3 => send(&mut f, MixerCommand::ClearVoice),
+        _ => send(
+          &mut f,
+          MixerCommand::Crossfade {
+            next: other,
+            seconds: 0.5,
+          },
+        ),
+      }
+      old.mark_finished();
+      render(&mut f, 128);
+      render(&mut f, 128);
+      assert!(!shared.has_started(), "case {case}");
+      assert_eq!(shared.consumed_frames(), 0, "case {case}");
+      assert!(
+        f.trash.pop().is_ok(),
+        "case {case}: returned to the control"
+      );
+    }
+  }
+
+  #[test]
+  fn a_voice_dropped_by_the_control_is_not_taken() {
+    let mut f = fixture();
+    let (current, old, _a) = filled_voice(0.5, 64);
+    old.mark_finished();
+    let (next, shared, _b) = queued_voice(0.25, 480);
+    send(&mut f, MixerCommand::SetVoice(current));
+    send(&mut f, MixerCommand::Queue(next));
+    assert!(shared.drop_turn());
+    let (left, _) = render(&mut f, 128);
+    assert_eq!(left[100], 0.0);
+    assert!(old.is_drained());
   }
 }

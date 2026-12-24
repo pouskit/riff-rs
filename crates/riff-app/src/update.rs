@@ -1470,6 +1470,7 @@ impl App {
         effects
       }
       AudioEvent::Ended => self.track_ended(),
+      AudioEvent::Advanced { .. } => Vec::new(),
       // The track being played keeps its level: this one is for the next time.
       AudioEvent::Loudness { key, lkfs } => {
         if self.loudness.record(&key, lkfs) {
