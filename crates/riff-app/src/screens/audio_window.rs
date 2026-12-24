@@ -822,13 +822,8 @@ fn faders(roles: Roles, app: &App) -> Element<'static, Message> {
     .align_x(Horizontal::Right),
   )
   .width(t::EQ_SCALE_WIDTH)
-  .height(t::EQ_FADER_HEIGHT)
-  .padding(Padding {
-    top: t::EQ_SCALE_PADDING_Y,
-    bottom: t::EQ_SCALE_PADDING_Y,
-    right: t::EQ_SCALE_PADDING_RIGHT,
-    left: 0.0,
-  });
+  .height(t::EQ_FADER_HEIGHT + 2.0 * t::EQ_SCALE_OVERHANG)
+  .padding(Padding::new(0.0).right(t::EQ_SCALE_PADDING_RIGHT));
   let lines = column![
     space().height(t::EQ_GRID_INSET),
     grid_line(roles),
@@ -843,10 +838,13 @@ fn faders(roles: Roles, app: &App) -> Element<'static, Message> {
     .spacing(t::EQ_BANDS_GAP)
     .width(Fill);
   // The scale and the lines face the sliders, under the row of gains; the sliders give the stack its size.
-  let below_gains =
-    |content: Element<'static, Message>| column![space().height(t::EQ_VALUE_HEIGHT), content];
-  let bands = stack![bands].push_under(below_gains(lines.into()));
-  row![below_gains(scale.into()), bands.width(Fill)]
+  let lines = column![space().height(t::EQ_VALUE_HEIGHT), lines];
+  let bands = stack![bands].push_under(lines);
+  let scale = column![
+    space().height(t::EQ_VALUE_HEIGHT - t::EQ_SCALE_OVERHANG),
+    scale
+  ];
+  row![scale, bands.width(Fill)]
     .spacing(t::EQ_FADERS_GAP)
     .width(Fill)
     .into()

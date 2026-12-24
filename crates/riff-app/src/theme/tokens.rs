@@ -2193,11 +2193,12 @@ pub mod audio {
   /// Height: 180 px in Riff, shortened so that curves, gains and frequencies fit the card without scrolling.
   pub const EQ_FADER_HEIGHT: f32 = css(144.0);
   pub const EQ_SCALE_WIDTH: f32 = css(27.0);
-  pub const EQ_SCALE_PADDING_Y: f32 = css(6.0);
+  /// Half of a scale label, past the ends of the sliders: `+12` and `-12` face the thumbs at their stops.
+  pub const EQ_SCALE_OVERHANG: f32 = 4.0;
   pub const EQ_SCALE_PADDING_RIGHT: f32 = css(4.0);
   pub const EQ_SCALE_SIZE: f32 = css(11.0 * FONT_SCALE);
-  /// `.eq-grid-line`: 1 px, `opacity: 0.5`, at `14px` from the top and bottom (`styles.css:7784`).
-  pub const EQ_GRID_INSET: f32 = css(14.0);
+  /// 1 px lines behind the middle of a thumb at its stops.
+  pub const EQ_GRID_INSET: f32 = (EQ_THUMB_LENGTH as f32 - 1.0) / 2.0;
   pub const EQ_GRID_OPACITY: f32 = 0.5;
   /// `.eq-bands` : `gap: 6px` (`styles.css:7789`).
   pub const EQ_BANDS_GAP: f32 = css(6.0);
