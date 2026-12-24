@@ -928,6 +928,24 @@ pub struct RecentRating {
   pub at: i64,
 }
 
+/// Folder of the sidebar. Its playlists stay in [`UserData::playlists`]: it only holds their ids.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SidebarFolder {
+  #[serde(default)]
+  pub id: String,
+  #[serde(default)]
+  pub name: String,
+  #[serde(default)]
+  pub playlists: Vec<String>,
+  #[serde(default = "folder_open")]
+  pub open: bool,
+}
+
+const fn folder_open() -> bool {
+  true
+}
+
 /// Persistent state of the YouTube Music liked songs sync. riff-rs-specific key, omitted while default.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
@@ -966,6 +984,12 @@ pub struct UserData {
   pub favorites: Vec<Track>,
   #[serde(deserialize_with = "de_vec_lenient")]
   pub playlists: Vec<Playlist>,
+  /// Folders of the sidebar, in creation order, see [`crate::folders`]. riff-rs-specific key, omitted while empty.
+  #[serde(
+    deserialize_with = "de_vec_lenient",
+    skip_serializing_if = "Vec::is_empty"
+  )]
+  pub sidebar_folders: Vec<SidebarFolder>,
   #[serde(deserialize_with = "de_vec_lenient")]
   pub history: Vec<Track>,
   #[serde(deserialize_with = "de_vec_lenient")]
@@ -1091,6 +1115,7 @@ impl Default for UserData {
       trending_cache: None,
       favorites: Vec::new(),
       playlists: Vec::new(),
+      sidebar_folders: Vec::new(),
       history: Vec::new(),
       local_files: Vec::new(),
       removed_local_paths: Vec::new(),
@@ -1217,6 +1242,7 @@ impl UserData {
       trending_cache: track_cache("riff_trending_cache"),
       favorites,
       playlists,
+      sidebar_folders: Vec::new(),
       history: stored_items(storage, "devsize_history"),
       local_files,
       removed_local_paths: stored_items(storage, "riff_removed_local_paths"),
@@ -1394,6 +1420,8 @@ impl UserData {
     }
     let shapes = list_shapes(&map);
     let (mut data, dropped): (Self, Vec<String>) = lenient(map);
+    // Before the comparison with the file: a copy is kept of a folder dropped here.
+    data.tidy_folders();
     if !dropped.is_empty() {
       tracing::warn!(keys = ?dropped, "user-data.json: invalid keys dropped");
     }
@@ -1431,6 +1459,7 @@ impl UserData {
   pub(crate) fn from_backup(map: Map<String, Value>) -> Self {
     let file_version = map.get("version").and_then(Value::as_u64);
     let (mut data, _): (Self, _) = lenient(map);
+    data.tidy_folders();
     if crate::migrate::is_before_identity(file_version) {
       crate::migrate::user_data_v2(&mut data);
     }
@@ -1474,7 +1503,8 @@ impl UserData {
 }
 
 /// Top-level keys read by `de_vec_lenient`: an element or a value they drop does not make `lenient` report anything.
-const LENIENT_LIST_KEYS: [&str; 15] = [
+const LENIENT_LIST_KEYS: [&str; 16] = [
+  "sidebarFolders",
   "starterArtists",
   "trackSounds",
   "favorites",

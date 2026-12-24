@@ -1174,9 +1174,12 @@ impl App {
     // The file does not carry them.
     let keep_sounds = std::mem::take(&mut self.data.track_sounds);
     let keep_folders = std::mem::take(&mut self.data.local_folders);
+    let keep_sidebar = std::mem::take(&mut self.data.sidebar_folders);
     self.data = data;
     self.data.track_sounds = keep_sounds;
     self.data.local_folders = keep_folders;
+    self.data.sidebar_folders = keep_sidebar;
+    self.data.tidy_folders();
     self.data_replaced();
     // An account brings no token: what `storage` holds is written nowhere.
     let mut report = ImportReport::new(&storage);

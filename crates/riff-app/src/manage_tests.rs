@@ -1894,3 +1894,20 @@ fn an_account_import_keeps_the_followed_folders() {
   assert_eq!(app.settings.theme_accent, "#112233", "the file was read");
   assert_eq!(app.data.local_folders, ["/music"]);
 }
+
+#[test]
+fn an_account_keeps_the_folders_of_this_computer() {
+  let mut app = app();
+  app.data.sidebar_folders = vec![crate::user_data::SidebarFolder {
+    id: "f".into(),
+    name: "Night".into(),
+    playlists: vec!["p".into(), "gone".into()],
+    open: true,
+  }];
+  let account = json!({ "localStorage": {
+    "devsize_playlists": json!([{ "id": "p", "name": "P", "tracks": [] }]).to_string()
+  }});
+  send(&mut app, ManageMessage::AccountRead(Ok(Some(account))));
+  assert_eq!(app.data.sidebar_folders[0].name, "Night");
+  assert_eq!(app.data.sidebar_folders[0].playlists, ["p"]);
+}

@@ -430,6 +430,8 @@ fn track_key(track: &Track) -> String {
 pub struct DeletedPlaylist {
   id: String,
   removed: Vec<(usize, Playlist)>,
+  /// Folder of the sidebar and rank in it.
+  folder: Option<(String, usize)>,
   pins: Option<Value>,
   shuffled: bool,
 }
@@ -1079,6 +1081,7 @@ impl UserData {
     let removed = take_where(&mut self.playlists, |playlist| {
       playlist.id.as_deref() == Some(id)
     });
+    let folder = self.take_from_folder(id);
     let scope = format!("pl:{id}");
     let pins = self.pinned_tracks.remove(&scope);
     let shuffled = self.shuffle_on(&scope);
@@ -1086,6 +1089,7 @@ impl UserData {
     (!removed.is_empty()).then_some(DeletedPlaylist {
       id: id.to_string(),
       removed,
+      folder,
       pins,
       shuffled,
     })
@@ -1097,6 +1101,9 @@ impl UserData {
       return;
     }
     put_back(&mut self.playlists, deleted.removed);
+    if let Some(folder) = deleted.folder {
+      self.put_in_folder(&deleted.id, folder);
+    }
     let scope = format!("pl:{}", deleted.id);
     if let Some(pins) = deleted.pins {
       self.pinned_tracks.insert(scope.clone(), pins);
