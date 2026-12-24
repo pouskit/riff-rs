@@ -522,7 +522,12 @@ fn the_menu_of_each_list_offers_what_applies_to_it() {
   );
   assert_eq!(
     menu_labels(&mut app, ListRef::Playlist("p".into())),
-    with(&["Download all", "Copy link", "Export as JSON"])
+    with(&[
+      "Download all",
+      "Copy link",
+      "Export as JSON",
+      "Move to folder"
+    ])
   );
   assert_eq!(
     menu_labels(&mut app, ListRef::Liked),

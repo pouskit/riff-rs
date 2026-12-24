@@ -1391,6 +1391,9 @@ impl App {
 
   /// Escape closes the top layer, then the notification, then removes focus.
   fn escape(&mut self) -> Vec<Effect> {
+    if self.cancel_playlist_drag() {
+      return Vec::new();
+    }
     if self.close_menu() {
       return self.restore_focus_effects();
     }
@@ -1492,6 +1495,7 @@ impl App {
         | Message::Ui(
           UiMessage::PanelMoved
             | UiMessage::SidebarDragMoved(_)
+            | UiMessage::Folder(crate::folders::FolderMessage::DragMoved(_))
             | UiMessage::CardHover(..)
             | UiMessage::HomeHover(..)
             | UiMessage::ControlHover(..)
@@ -3414,6 +3418,11 @@ impl Program {
     } else {
       Subscription::none()
     };
+    let playlist_drag = if self.app.ui.playlist_drag.is_some() {
+      event::listen_with(crate::folders::drag_event)
+    } else {
+      Subscription::none()
+    };
     let jam = self.jam.as_ref().map_or_else(Subscription::none, |jam| {
       crate::jam::subscription(jam.inbox.clone(), |generation, event| {
         Message::Jam(JamMessage::Event(generation, Box::new(event)))
@@ -3443,6 +3452,7 @@ impl Program {
       animation,
       bench,
       sidebar_drag,
+      playlist_drag,
       probe,
       event::listen_with(window_event),
       audio_sub::subscription(self.audio_events.clone()),

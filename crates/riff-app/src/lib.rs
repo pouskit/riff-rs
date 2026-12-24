@@ -15,6 +15,7 @@ pub mod crash;
 pub mod daily_mixes;
 pub mod download_ui;
 pub mod explore;
+pub mod folders;
 mod followed_folders;
 pub mod hls;
 pub mod i18n;
