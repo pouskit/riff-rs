@@ -247,7 +247,8 @@ impl App {
     search.plain = plain;
     search.recorded = false;
     search.pages = Default::default();
-    search.history_open = false;
+    search.close_panel();
+    search.link_run += 1;
     let filter = search.shown();
     self.reset_search_view();
     // `renderM3SearchLoader` recreates the node, but `startButtonShapeSpinners` (`app.js:9944-9980`) keeps `fromIdx`, `toIdx` and

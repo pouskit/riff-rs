@@ -465,8 +465,8 @@ pub mod search {
 
   /// `.search-history-panel` : `top: calc(100% + 8px)` (`styles.css:11005`).
   pub const PANEL_GAP: f32 = css(8.0);
-  /// `max-height: 440px` (`styles.css:11008`), `padding: 8px` (`:11010`), `border-radius: 20px` (`:11012`).
-  pub const PANEL_MAX_HEIGHT: f32 = css(440.0);
+  /// Ten lines and their titles. `padding: 8px` (`:11010`), `border-radius: 20px` (`:11012`).
+  pub const PANEL_MAX_HEIGHT: f32 = css(700.0);
   pub const PANEL_PADDING: f32 = css(8.0);
   pub const PANEL_RADIUS: f32 = css(20.0);
   /// Line height of the "normal" text of Google Sans: 27.46 CSS px measured for 22 px (`home::H2_LINE`).
@@ -749,12 +749,19 @@ pub mod local {
 pub mod sidebar {
   use super::{css, playbar::FONT_SCALE};
 
-  /// `.sb-home-banner-title`: `20px x --font-scale`, weight 800 (rendered as 700: Google Sans only declares 400, 500 and 700) (`styles.css:11334-11335`).
-  pub const BANNER_TITLE_TEXT: f32 = css(20.0 * FONT_SCALE);
-  /// Window height under which the "Riff" card is a single row.
+  /// Window height under which "Home" and "Explore" share one line.
   pub const BANNER_SHORT_WINDOW: f32 = 620.0;
-  /// `.sb-home-banner-Action` : `12px x --font-scale`, graisse 600 (`styles.css:11348`).
-  pub const BANNER_ACTION_TEXT: f32 = css(12.0 * FONT_SCALE);
+  /// Navigation lines: height, text, inner and outer spacing, corners.
+  pub const NAV_HEIGHT: f32 = css(38.0);
+  pub const NAV_TEXT: f32 = css(14.0 * FONT_SCALE);
+  pub const NAV_TEXT_SHARED: f32 = css(12.0 * FONT_SCALE);
+  pub const NAV_GAP_SHARED: f32 = css(6.0);
+  /// Sides of the expanded bar.
+  pub const PADDING_X: f32 = css(12.0);
+  pub const NAV_GAP: f32 = css(10.0);
+  pub const NAV_PADDING_X: f32 = css(12.0);
+  pub const NAV_SPACING: f32 = css(4.0);
+  pub const NAV_RADIUS: f32 = css(12.0);
 
   /// `.sb-horiz-tabs` : `gap: 6px; padding: 2px 4px 0 4px`.
   pub const TABS_GAP: f32 = css(6.0);

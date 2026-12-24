@@ -1,4 +1,4 @@
-//! Expanded sidebar of Riff 44.1.1: banner, tabs, library and bottom icon bar
+//! Expanded sidebar of Riff 44.1.1: "Home" and "Explore", tabs, library and bottom icon bar
 //! (`index.html:393-516`, `styles.css:11203-11700`). Riff's dimensions are in CSS pixels:
 //! toutes passent par [`tokens::css`].
 //!
@@ -13,7 +13,7 @@ use crate::app::{App, DEFAULT_WINDOW, Message};
 use crate::images::{ImageKey, SIZE_ROW};
 use crate::theme::tokens::{self, css as z, sidebar as sb};
 use crate::theme::{fonts, icons};
-use crate::ui::{ListId, ListRef, PlayerMessage, SidebarTab, TrackCommand, UiMessage};
+use crate::ui::{ListId, ListRef, SidebarTab, TrackCommand, UiMessage};
 use crate::ui_ids::named;
 use crate::update::tab_title;
 use crate::user_data::Track;
@@ -94,141 +94,116 @@ fn css_angle(degrees: f32) -> Radians {
   Radians(degrees.to_radians())
 }
 
-/// Colors of the `#nav-discover` banner. Riff computes them from the app icon
-/// (`updateHomeBannerColorsFromIcon`, `app.js:16601`); these are the hues measured on the capture
-/// `01-accueil.png` for the default icon `02-editor.svg`, dark `::after` background included.
-const BANNER_STOPS: [(f32, Color); 3] = [
-  (0.0, Color::from_rgb8(82, 52, 53)),
-  (0.5, Color::from_rgb8(83, 57, 61)),
-  (1.0, Color::from_rgb8(118, 64, 64)),
-];
+/// What a navigation line is made of, smaller when two share the width.
+#[derive(Clone, Copy)]
+struct NavSize {
+  icon: f32,
+  text: f32,
+  gap: f32,
+  padding: f32,
+}
 
-fn banner_style(_: &Theme, _: button::Status) -> button::Style {
-  let mut linear = gradient::Linear::new(css_angle(120.0));
-  for (offset, color) in BANNER_STOPS {
-    linear = linear.add_stop(offset, color);
+impl NavSize {
+  fn of(side_by_side: bool) -> Self {
+    if side_by_side {
+      Self {
+        icon: 16.0,
+        text: sb::NAV_TEXT_SHARED,
+        gap: sb::NAV_GAP_SHARED,
+        padding: sb::NAV_GAP_SHARED,
+      }
+    } else {
+      Self {
+        icon: 20.0,
+        text: sb::NAV_TEXT,
+        gap: sb::NAV_GAP,
+        padding: sb::NAV_PADDING_X,
+      }
+    }
   }
-  button::Style {
-    background: Some(Background::Gradient(Gradient::Linear(linear))),
-    text_color: Color::WHITE,
-    border: border::rounded(z(20.0)),
-    ..button::Style::default()
+
+  /// Room left to the name in a bar `width` wide.
+  fn room(self, width: f32, side_by_side: bool) -> f32 {
+    let inner = width - 2.0 * sb::PADDING_X;
+    let line = if side_by_side {
+      (inner - sb::NAV_SPACING) / 2.0
+    } else {
+      inner
+    };
+    line - 2.0 * self.padding - self.icon - self.gap
   }
 }
 
-/// Floating pattern `.sb-home-float-logo`: white at 22 %, multiplied by the pattern's own opacity.
-fn float_logo<'a>(
-  size: f32,
-  opacity: f32,
-  vertical: Vertical,
-  edge: f32,
-  right: f32,
+/// A line of the navigation: icon and name, the screen shown standing out.
+fn nav_line<'a>(
+  app: &App,
+  c: Roles,
+  screen: Screen,
+  (width, side_by_side): (f32, bool),
 ) -> Element<'a, Message> {
-  let (top, bottom) = match vertical {
-    Vertical::Bottom => (0.0, edge),
-    _ => (edge, 0.0),
+  // The page of a mood belongs to "Explore".
+  let current = app.screen == screen || (screen == Screen::Explore && app.screen == Screen::Mood);
+  let (glyph, id) = if screen == Screen::Home {
+    (icons::HOME, "nav-home")
+  } else {
+    (icons::EXPLORE, "nav-explore")
   };
-  let logo = container(icons::glyph_px(icons::BANNER_LOGO, size))
-    .style(move |_| container::Style::default().color(faded(Color::WHITE, 0.22 * opacity)));
-  container(logo)
+  let size = NavSize::of(side_by_side);
+  let label = ellipsize(
+    &app.i18n.t(screen.title_key()),
+    size.text,
+    fonts::SEMIBOLD,
+    size.room(width, side_by_side),
+  );
+  let content = row![
+    icons::glyph_px(glyph, size.icon),
+    text(label)
+      .size(size.text)
+      .font(fonts::SEMIBOLD)
+      .wrapping(Wrapping::None),
+  ]
+  .spacing(size.gap)
+  .align_y(Vertical::Center);
+  let message = Message::Navigate(screen);
+  let widget = button(container(content).center_y(Fill).clip(true))
+    .padding([0.0, size.padding])
     .width(Fill)
-    .height(Fill)
-    .align_x(Horizontal::Right)
-    .align_y(vertical)
-    .padding(Padding {
-      top: z(top),
-      right: z(right),
-      bottom: z(bottom),
-      left: 0.0,
+    .height(sb::NAV_HEIGHT)
+    .style(move |_, status| {
+      let background = if current {
+        Some(c.secondary_container)
+      } else if matches!(status, button::Status::Hovered | button::Status::Pressed) {
+        Some(c.highest)
+      } else {
+        None
+      };
+      button::Style {
+        background: background.map(Background::Color),
+        text_color: if current { c.on_surface } else { c.variant },
+        border: border::rounded(sb::NAV_RADIUS),
+        ..button::Style::default()
+      }
     })
-    .into()
+    .on_press(message.clone());
+  named(
+    id,
+    focusable(widget)
+      .on_activate(Some(message))
+      .radius(sb::NAV_RADIUS),
+  )
 }
 
-/// "Riff" card: logo, name and Radio pill. A click opens home, the pill starts the radio.
-fn banner(app: &App) -> Element<'_, Message> {
-  let radio = button(
-    container(
-      row![
-        icons::glyph_px(icons::RADIO, 14.0),
-        text(app.i18n.t("Radio"))
-          .size(sb::BANNER_ACTION_TEXT)
-          .font(fonts::SEMIBOLD)
-      ]
-      .spacing(z(6.0))
-      .align_y(Vertical::Center),
-    )
-    .center_y(Fill),
-  )
-  .height(z(28.0))
-  .padding([0.0, z(12.0)])
-  .style(|_, status| button::Style {
-    background: Some(Background::Color(Color::from_rgba(
-      1.0,
-      1.0,
-      1.0,
-      if matches!(status, button::Status::Hovered | button::Status::Pressed) {
-        0.34
-      } else {
-        0.22
-      },
-    ))),
-    text_color: Color::WHITE,
-    border: border::rounded(999.0),
-    ..button::Style::default()
-  })
-  .on_press(Message::Player(PlayerMessage::PlayMyWave));
-  let title = text(app.i18n.t("Riff"))
-    .size(sb::BANNER_TITLE_TEXT)
-    .font(fonts::BOLD)
-    .color(Color::WHITE);
-  // A low window keeps one row, without the patterns.
+/// "Home" and "Explore", side by side in a low window.
+fn navigation(app: &App, c: Roles, width: f32) -> Element<'_, Message> {
   let window = app.window.layout_size().unwrap_or(DEFAULT_WINDOW);
-  let (layers, height): (Element<'_, Message>, f32) = if window.height < sb::BANNER_SHORT_WINDOW {
-    let content = row![
-      icons::glyph_px(icons::HOME, 28.0),
-      title.width(Fill).wrapping(Wrapping::None),
-      radio
-    ]
-    .spacing(z(10.0))
-    .align_y(Vertical::Center)
-    .height(Fill)
-    .padding([0.0, z(12.0)]);
-    (content.into(), z(48.0))
+  let short = window.height < sb::BANNER_SHORT_WINDOW;
+  let lines =
+    [Screen::Home, Screen::Explore].map(|screen| nav_line(app, c, screen, (width, short)));
+  if short {
+    Row::from_iter(lines).spacing(sb::NAV_SPACING).into()
   } else {
-    let content = row![
-      icons::glyph_px(icons::HOME, 58.0),
-      column![title, radio].spacing(z(6.0)).padding(Padding {
-        left: z(14.0),
-        ..Padding::ZERO
-      })
-    ]
-    .align_y(Vertical::Center)
-    .height(Fill)
-    .padding(Padding {
-      left: z(18.0),
-      ..Padding::ZERO
-    });
-    let layers = stack![
-      float_logo(28.0, 0.26, Vertical::Top, 14.0, 22.0),
-      float_logo(19.0, 0.18, Vertical::Bottom, 14.0, 64.0),
-      float_logo(34.0, 0.15, Vertical::Bottom, 0.0, 102.0),
-      float_logo(16.0, 0.2, Vertical::Top, 20.0, 138.0),
-      content,
-    ];
-    (layers.into(), z(96.0))
-  };
-  let message = Message::Navigate(Screen::Home);
-  focusable(
-    button(layers)
-      .padding(0)
-      .width(Fill)
-      .height(height)
-      .style(banner_style)
-      .on_press(message.clone()),
-  )
-  .on_activate(Some(message))
-  .radius(z(20.0))
-  .into()
+    Column::from_iter(lines).spacing(sb::NAV_SPACING).into()
+  }
 }
 
 /// Identifier of the scrolling feed: switching tab scrolls it back to the top.
@@ -1044,7 +1019,7 @@ pub fn expanded(app: &App, width: f32) -> Element<'_, Message> {
   let panel_alpha = app.immersive_panel_alpha();
   container(
     column![
-      container(banner(app)).padding(Padding {
+      container(navigation(app, c, width)).padding(Padding {
         bottom: z(4.0),
         ..Padding::ZERO
       }),
@@ -1058,9 +1033,9 @@ pub fn expanded(app: &App, width: f32) -> Element<'_, Message> {
   )
   .padding(Padding {
     top: z(12.0),
-    right: z(12.0),
+    right: sb::PADDING_X,
     bottom: z(10.0),
-    left: z(12.0),
+    left: sb::PADDING_X,
   })
   .width(width)
   .height(Fill)
@@ -1094,6 +1069,21 @@ mod tests {
   use crate::settings::NativeSettings;
   use crate::user_data::Playlist;
   use crate::window::PersistedWindowState;
+
+  #[test]
+  fn home_and_explore_fit_the_narrowest_bar_in_french_and_german() {
+    let width = z(crate::library::SIDEBAR_MIN_WIDTH);
+    for names in [["Accueil", "Explorer"], ["Startseite", "Entdecken"]] {
+      for side_by_side in [false, true] {
+        let size = NavSize::of(side_by_side);
+        for name in names {
+          let taken = text_width(name, size.text, fonts::SEMIBOLD);
+          let room = size.room(width, side_by_side);
+          assert!(taken <= room, "{name} {side_by_side}: {taken} > {room}");
+        }
+      }
+    }
+  }
 
   /// Width taken by the three tabs, and the width the bar of width `width` leaves them.
   fn tabs_and_room(labels: &[String; 2], padding: f32, width: f32) -> (f32, f32) {

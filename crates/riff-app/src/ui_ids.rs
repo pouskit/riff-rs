@@ -8,7 +8,7 @@
 //! the main window and the one of the expanded player): the first one in tree order is the one on screen.
 //!
 //! Names (kebab-case, stable):
-//! - Sidebar: `sidebar-settings`, `sidebar-audio-presets`, `sidebar-new-playlist`. Collapsed sidebar: `rail-<screen>`
+//! - Sidebar: `nav-home`, `nav-explore`, `sidebar-settings`, `sidebar-audio-presets`, `sidebar-new-playlist`. Collapsed sidebar: `rail-<screen>`
 //!   (`rail-home`, `rail-liked`, `rail-settings`...), `rail-audio-presets`, `rail-new-playlist`.
 //! - Window chrome: `top-mini-player`, `window-minimize`, `window-maximize`, `window-close`, `top-search-clear`,
 //!   `top-platform-<id>` (`ytmusic`, `soundcloud`, `youtube`).
@@ -16,11 +16,14 @@
 //!   `bar-rename`, `bar-download`, `bar-share`, `bar-jam`, `bar-expand`, `bar-queue`, `bar-lyrics`, `bar-audio`,
 //!   `bar-mute`, `bar-more`.
 //! - Equalizer: `eq-curve-<curve>` (`eq-curve-night`...), and per band `eq-band-<n>`, from 0 (gain, slider, frequency).
+//! - Home: `home-radio` ("Radio" of "For you"), `songs-play-all`.
+//! - Explore page: `explore-country` (list of countries), and `explore-mood-<n>` per tile, from 0.
 //! - Sound of the track: `track-pill-<preset>` (`track-pill-p-slowed`...), `track-pin` (expanded player).
 //! - Right column: `side-tab-next`, `side-tab-lyrics`, `side-close`, `lyrics-edit`, `lyrics-sync`,
 //!   `lyrics-translate`, `lyrics-fullscreen`. "Next up": `next-clear`, and per queue index `next-remove-<n>` (row
 //!   under the pointer) and `next-manual-<n>` (mark of an addition by hand).
 //! - Panels: `panel-collapse`, `jam-close`.
+//! - Search panel: `search-row-<n>` (lines from the top, from 0), `search-open-list`, `search-allow`, `search-deny`.
 //! - "Your listening" page: `listening-back`.
 //! - Artist page: `show-all-songs`, `show-all-videos`, `show-all-albums`, `show-all-singles`.
 //! - "..." button of a whole list (album, artist, playlist, liked tracks, local files, history): `list-more`.

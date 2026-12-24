@@ -44,14 +44,19 @@ use std::time::Duration;
 const CANDIDATE_TRACKS: usize = 8;
 /// "Daily Mix" cards waiting when `_plannedMixCount` is unknown (`app.js:25492`).
 const DEFAULT_PLANNED_MIXES: usize = 5;
+/// Cards of "Trending now": a chart may hold a hundred songs, the Explore page shows them all.
+const TRENDING_CARDS: usize = 24;
 /// Quick access tiles other than "Liked songs" (`app.js:24941`).
 const QUICK_TILES: usize = 5;
 /// "Song mixes" grid: songs per column, column width, row height, row spacing and thumbnail side.
-const SONG_ROWS: usize = 4;
-const SONG_COLUMN: f32 = tokens::css(280.0);
+pub(super) const SONG_ROWS: usize = 4;
+pub(super) const SONG_COLUMN: f32 = tokens::css(280.0);
 const SONG_HEIGHT: f32 = tokens::css(56.0);
-const SONG_SPACING: f32 = tokens::css(4.0);
+pub(super) const SONG_SPACING: f32 = tokens::css(4.0);
+/// From one song of a column to the next.
+pub(super) const SONG_PITCH: f32 = SONG_HEIGHT + SONG_SPACING;
 const SONG_COVER: f32 = tokens::css(44.0);
+const SONG_RANK: f32 = tokens::css(24.0);
 
 /// Riff color roles used by the home (`--md-sys-color-*`).
 #[derive(Clone, Copy)]
@@ -192,7 +197,13 @@ pub fn cover_urls(app: &App, out: &mut Vec<String>) {
       .filter_map(super::common::playlist_cover_url),
   );
   if app.home_section_shown(TRENDING) {
-    out.extend(home.trending.iter().filter_map(Track::thumb_url));
+    out.extend(
+      home
+        .trending
+        .iter()
+        .take(TRENDING_CARDS)
+        .filter_map(Track::thumb_url),
+    );
   }
   out.extend(
     app
@@ -696,7 +707,7 @@ fn card<'a>(app: &App, roles: Roles, spec: Card) -> Element<'a, Message> {
 }
 
 /// Round "Play" button of a card: `primary`, `on-primary` layer at 8 % on hover and 12 % on press, no transition.
-fn play_button<'a>(app: &App, roles: Roles, message: Message) -> Element<'a, Message> {
+pub(super) fn play_button<'a>(app: &App, roles: Roles, message: Message) -> Element<'a, Message> {
   let side = metrics::CARD_PLAY;
   let widget =
     button(container(icons::glyph_px(icons::PL_PLAY, metrics::CARD_PLAY_ICON)).center(Fill))
@@ -910,7 +921,7 @@ pub(super) fn row_icon_pill<'a>(
 }
 
 /// `.sp-section h2`: icon, text in weight 700 and, for "For you", the refresh button.
-fn section<'a>(
+pub(super) fn section<'a>(
   roles: Roles,
   glyph: &'a str,
   label: String,
@@ -1090,11 +1101,14 @@ fn made_section<'a>(app: &'a App, roles: Roles) -> Option<Element<'a, Message>> 
     ),
     app.i18n.t(tips::DISCOVERY),
   );
+  let actions = row![radio_button(app, roles), discovery, refresh]
+    .spacing(metrics::H2_GAP)
+    .align_y(Vertical::Center);
   Some(section(
     roles,
     icons::SECTION_FOR_YOU,
     app.i18n.t("For you"),
-    Some(row![discovery, refresh].spacing(metrics::H2_GAP).into()),
+    Some(actions.into()),
     row_element,
     true,
   ))
@@ -1335,7 +1349,7 @@ fn trending_section<'a>(app: &'a App, roles: Roles) -> Option<Element<'a, Messag
       app,
       roles,
       HomeRow::Trending,
-      home.trending.len(),
+      home.trending.len().min(TRENDING_CARDS),
       move |index| {
         let track = &home.trending[index];
         card(
@@ -1367,9 +1381,15 @@ fn trending_section<'a>(app: &'a App, roles: Roles) -> Option<Element<'a, Messag
   ))
 }
 
-/// One song of the grid: small cover, title and artist.
-fn song_tile<'a>(app: &App, roles: Roles, index: usize, track: &Track) -> Element<'a, Message> {
-  let key = (HomeRow::Songs, index);
+/// One song of a grid: its rank in a chart, small cover, title and artist.
+fn song_tile<'a>(
+  app: &App,
+  roles: Roles,
+  (row_id, list): (HomeRow, ListId),
+  index: usize,
+  track: &Track,
+) -> Element<'a, Message> {
+  let key = (row_id, index);
   let hovered = app.ui.home.hover == Some(key);
   let radius = border::Radius::from(metrics::GRID_RADIUS);
   let cover: Element<'a, Message> = track
@@ -1416,11 +1436,28 @@ fn song_tile<'a>(app: &App, roles: Roles, index: usize, track: &Track) -> Elemen
     faded(sub, sub_height, fade),
   ];
   let side = (SONG_HEIGHT - SONG_COVER) / 2.0;
-  let body = row![cover, container(lines).width(Fill)]
+  let rank = (row_id == HomeRow::Chart).then(|| {
+    let rank = track
+      .extra
+      .get("no")
+      .and_then(serde_json::Value::as_u64)
+      .unwrap_or(index as u64 + 1);
+    container(line(
+      rank.to_string(),
+      tokens::text::CARD_TITLE,
+      fonts::SEMIBOLD,
+      roles.variant,
+    ))
+    .center_x(SONG_RANK)
+  });
+  let body = Row::new()
+    .push(rank)
+    .push(cover)
+    .push(container(lines).width(Fill))
     .spacing(metrics::TILE_GAP)
     .padding(Padding::from([side, side]))
     .align_y(Vertical::Center);
-  let message = ui(UiMessage::RowActivated(ListId::SongMixes, index));
+  let message = ui(UiMessage::RowActivated(list, index));
   let widget = button(body)
     .padding(0)
     .width(SONG_COLUMN)
@@ -1438,11 +1475,11 @@ fn song_tile<'a>(app: &App, roles: Roles, index: usize, track: &Track) -> Elemen
   mouse_area(
     focusable(widget)
       .on_activate(Some(message))
-      .on_context(move |position| ui(UiMessage::RowMenu(ListId::SongMixes, index, position)))
+      .on_context(move |position| ui(UiMessage::RowMenu(list, index, position)))
       .radius(metrics::TILE_RADIUS),
   )
-  .on_enter(ui(UiMessage::HomeHover(HomeRow::Songs, index, true)))
-  .on_exit(ui(UiMessage::HomeHover(HomeRow::Songs, index, false)))
+  .on_enter(ui(UiMessage::HomeHover(row_id, index, true)))
+  .on_exit(ui(UiMessage::HomeHover(row_id, index, false)))
   .into()
 }
 
@@ -1467,17 +1504,45 @@ fn play_all_button<'a>(app: &App, roles: Roles) -> Element<'a, Message> {
   )
 }
 
+/// "Radio" pill of the "For you" header: the radio of the recommendations.
+fn radio_button<'a>(app: &App, roles: Roles) -> Element<'a, Message> {
+  let message = Message::Player(PlayerMessage::PlayMyWave);
+  let height = metrics::REFRESH;
+  let label = row![
+    icons::glyph_px(icons::RADIO, 14.0),
+    text(app.i18n.t("Radio"))
+      .size(tokens::text::SUBTITLE)
+      .font(fonts::SEMIBOLD)
+      .wrapping(Wrapping::None),
+  ]
+  .spacing(tokens::css(6.0))
+  .align_y(Vertical::Center);
+  let widget = button(container(label).center_y(Fill))
+    .padding(Padding::from([0.0, tokens::css(14.0)]))
+    .height(height)
+    .style(pill_style(roles, height))
+    .on_press(message.clone());
+  named(
+    "home-radio",
+    focusable(widget)
+      .on_activate(Some(message))
+      .radius(height / 2.0),
+  )
+}
+
 /// Columns of four songs that scroll sideways.
-fn songs_section<'a>(app: &'a App, roles: Roles) -> Option<Element<'a, Message>> {
-  let songs = shown_songs(app);
-  if songs.is_empty() {
-    return None;
-  }
+pub(super) fn song_grid<'a>(
+  app: &'a App,
+  roles: Roles,
+  row_id: HomeRow,
+  list: ListId,
+  songs: &'a [Track],
+) -> Element<'a, Message> {
   let rows = SONG_ROWS as f32;
-  let grid = card_row(
+  card_row(
     app,
     roles,
-    HomeRow::Songs,
+    row_id,
     songs.len().div_ceil(SONG_ROWS),
     move |column_index| {
       let first = column_index * SONG_ROWS;
@@ -1487,7 +1552,7 @@ fn songs_section<'a>(app: &'a App, roles: Roles) -> Option<Element<'a, Message>>
           .enumerate()
           .skip(first)
           .take(SONG_ROWS)
-          .map(|(index, track)| song_tile(app, roles, index, track)),
+          .map(|(index, track)| song_tile(app, roles, (row_id, list), index, track)),
       )
       .spacing(SONG_SPACING)
       .width(SONG_COLUMN)
@@ -1496,15 +1561,22 @@ fn songs_section<'a>(app: &'a App, roles: Roles) -> Option<Element<'a, Message>>
     RowSize {
       item_width: SONG_COLUMN,
       gap: metrics::CARD_GAP,
-      height: rows * SONG_HEIGHT + (rows - 1.0) * SONG_SPACING,
+      height: rows * SONG_PITCH - SONG_SPACING,
     },
-  );
+  )
+}
+
+fn songs_section<'a>(app: &'a App, roles: Roles) -> Option<Element<'a, Message>> {
+  let songs = shown_songs(app);
+  if songs.is_empty() {
+    return None;
+  }
   Some(section(
     roles,
     icons::MUSIC_NOTE,
     app.i18n.t("Song mixes"),
     Some(play_all_button(app, roles)),
-    grid,
+    song_grid(app, roles, HomeRow::Songs, ListId::SongMixes, songs),
     false,
   ))
 }

@@ -192,6 +192,7 @@ pub fn view(app: &App) -> Element<'_, Message> {
               hovered: hovered == Some(index),
               inset: (card::CARD_LIFT, 0.0),
               open: Message::Ui(UiMessage::OpenSavedAlbum(index)),
+              play: None,
               list: Some(ListRef::Album(Box::new(album.clone()))),
               round: false,
               enter: Message::Ui(UiMessage::CardHover(CardGrid::Saved, index, true)),

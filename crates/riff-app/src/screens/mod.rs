@@ -12,6 +12,7 @@ pub mod compact;
 pub mod dev;
 pub mod download;
 pub mod expanded_player;
+pub mod explore;
 pub mod history;
 pub mod home;
 pub mod import;
@@ -21,6 +22,7 @@ pub mod liked;
 pub mod listening;
 pub mod lyrics;
 pub mod manage;
+pub mod mood;
 pub mod playbar;
 pub mod playlist_detail;
 pub mod playlists;
@@ -28,7 +30,7 @@ pub mod plugins;
 pub mod queue_panel;
 pub mod right_panel;
 pub mod search;
-pub mod search_history;
+pub mod search_panel;
 pub mod settings;
 pub mod settings_system;
 pub mod sidebar;
@@ -66,12 +68,17 @@ pub enum Screen {
   Listening,
   /// Development screen, behind `--dev`. Never remembered.
   Dev,
+  /// Charts, moods and new albums.
+  Explore,
+  /// Page of a mood or of a genre, never remembered.
+  Mood,
 }
 
 impl Screen {
   /// Riff's sidebar `nav-item` entries, in `index.html` order.
-  pub const NAV: [Self; 6] = [
+  pub const NAV: [Self; 7] = [
     Self::Home,
+    Self::Explore,
     Self::Liked,
     Self::Albums,
     Self::Library,
@@ -99,6 +106,8 @@ impl Screen {
       Self::Artist => "Artist",
       Self::Listening => "Your listening",
       Self::Dev => "Dev",
+      Self::Explore => "Explore",
+      Self::Mood => "Mood",
     }
   }
 
@@ -107,7 +116,7 @@ impl Screen {
   pub const fn is_remembered(self) -> bool {
     !matches!(
       self,
-      Self::Dev | Self::PlaylistDetail | Self::Album | Self::Artist | Self::Listening
+      Self::Dev | Self::PlaylistDetail | Self::Album | Self::Artist | Self::Listening | Self::Mood
     )
   }
 
@@ -128,6 +137,8 @@ impl Screen {
       Self::Album => album::view(app),
       Self::Artist => artist::view(app),
       Self::Listening => listening::view(app),
+      Self::Explore => explore::view(app),
+      Self::Mood => mood::view(app),
     }
   }
 }
@@ -164,6 +175,7 @@ mod tests {
       titles,
       [
         "Home",
+        "Explore",
         "Liked songs",
         "Albums",
         "My files",

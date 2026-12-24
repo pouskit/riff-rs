@@ -2,6 +2,7 @@ use super::ytm_items::{self, has_explicit_badge, upgrade_thumbnail};
 use super::ytm_radio::{client_context, next_continuation_body};
 use super::*;
 use crate::net::Family;
+use crate::util::gunzip;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 const POOL_TTL_MS: u64 = 300_000;
@@ -402,6 +403,31 @@ fn is_playable(item: &Value) -> bool {
   matches!(item["kind"].as_str(), Some("song" | "video"))
 }
 
+/// `/api/ytm/suggest?q=`: what YouTube Music offers while typing, without an account.
+pub async fn ytm_suggest(core: &Core, params: Params) -> CoreResult {
+  let typed: String = params
+    .query
+    .get("q")
+    .map_or("", |q| q.trim())
+    .chars()
+    .take(MAX_SUGGEST_INPUT)
+    .collect();
+  let answer = |success: bool, suggestions: Vec<String>| {
+    json_response(
+      200,
+      &json!({ "success": success, "suggestions": suggestions }),
+    )
+  };
+  if typed.is_empty() {
+    return answer(true, Vec::new());
+  }
+  let body = json!({ "context": client_context(), "input": typed });
+  match ytm_post(core, YTM_SUGGEST_URL, &body, SUGGEST_TIMEOUT_MS, 0).await {
+    Ok(doc) => answer(true, ytm_items::parse_suggestions(&doc, &typed)),
+    Err(_) => answer(false, Vec::new()),
+  }
+}
+
 pub async fn ytm_search(core: &Arc<Core>, params: Params) -> CoreResult {
   let get = |key: &str| params.query.get(key).map_or("", |s| s.trim());
   let refused = |error: &str| json_response(400, &json!({ "success": false, "error": error }));
@@ -643,12 +669,20 @@ pub fn parse_ytm_songs(json_val: &Value) -> Vec<Value> {
 
 const YTM_SEARCH_URL: &str = "https://music.youtube.com/youtubei/v1/search?prettyPrint=false";
 const YTM_BROWSE_URL: &str = "https://music.youtube.com/youtubei/v1/browse?prettyPrint=false";
+const YTM_SUGGEST_URL: &str =
+  "https://music.youtube.com/youtubei/v1/music/get_search_suggestions?prettyPrint=false";
+
+/// Characters of the typed text sent for suggestions.
+const MAX_SUGGEST_INPUT: usize = 100;
+const SUGGEST_TIMEOUT_MS: u64 = 3_000;
 
 /// Whole budget of a search, retries included.
 const YTM_SEARCH_BUDGET: Duration = Duration::from_secs(8);
 
-/// Cap on a `search` or `browse` response body: a page of 100 tracks with their menus.
+/// Cap on a `search` or `browse` response body, decompressed: a page of 100 tracks with their menus.
 const MAX_RESPONSE_BYTES: u64 = 4 * 1024 * 1024;
+/// Cap for the explore pages: 2.7 MB for the page of a mood.
+const MAX_EXPLORE_BYTES: u64 = 12 * 1024 * 1024;
 
 #[derive(Debug, Clone, Copy)]
 pub(super) enum YtmFailure {
@@ -722,7 +756,11 @@ pub(super) async fn ytm_browse_more(core: &Core, token: &str) -> Result<Value, Y
   .await
 }
 
-// YouTube refuses per address family: on 403 or 429, one retry from the other one, proxy still in the way.
+/// A `browse` of the explore pages, whose responses are bigger.
+pub(super) async fn ytm_explore_request(core: &Core, payload: &Value) -> Result<Value, YtmFailure> {
+  ytm_post_within(core, YTM_BROWSE_URL, payload, 10_000, 0, MAX_EXPLORE_BYTES).await
+}
+
 pub(super) async fn ytm_post(
   core: &Core,
   url: &str,
@@ -730,13 +768,33 @@ pub(super) async fn ytm_post(
   timeout_ms: u64,
   max_retries: u32,
 ) -> Result<Value, YtmFailure> {
+  ytm_post_within(
+    core,
+    url,
+    payload,
+    timeout_ms,
+    max_retries,
+    MAX_RESPONSE_BYTES,
+  )
+  .await
+}
+
+// YouTube refuses per address family: on 403 or 429, one retry from the other one, proxy still in the way.
+async fn ytm_post_within(
+  core: &Core,
+  url: &str,
+  payload: &Value,
+  timeout_ms: u64,
+  max_retries: u32,
+  limit: u64,
+) -> Result<Value, YtmFailure> {
   let search = &core.net.yt_search;
   let reached = AtomicBool::new(false);
   let work = async {
     for _ in 0..=max_retries {
       let answered = search.answered();
       let client = answered.map_or(&core.net.http_client, |family| search.get(family));
-      let Ok(resp) = send_ytm(client, url, payload, timeout_ms).await else {
+      let Ok(resp) = send_ytm(client, url, payload, timeout_ms, limit).await else {
         // The network may have changed: back to either family.
         search.set_answered(None);
         continue;
@@ -748,14 +806,14 @@ pub(super) async fn ytm_post(
           .map(|addr| Family::of(addr.ip()))
           .or(answered)
           .map_or(Family::V4, Family::other);
-        let retry = send_ytm(search.get(other), url, payload, timeout_ms)
+        let retry = send_ytm(search.get(other), url, payload, timeout_ms, limit)
           .await
           .ok()?;
-        let value = ytm_json(retry).await?;
+        let value = ytm_json(retry, limit).await?;
         search.set_answered(Some(other));
         return Some(value);
       }
-      if let Some(value) = ytm_json(resp).await {
+      if let Some(value) = ytm_json(resp, limit).await {
         return Some(value);
       }
     }
@@ -779,10 +837,12 @@ async fn send_ytm(
   url: &str,
   payload: &Value,
   timeout_ms: u64,
+  limit: u64,
 ) -> Result<net::Response, net::Error> {
   client
     .post(url)
     .header(header::CONTENT_TYPE, "application/json")
+    .header(header::ACCEPT_ENCODING, "gzip")
     .header(header::ORIGIN, "https://music.youtube.com")
     .header(header::REFERER, "https://music.youtube.com/")
     .header(
@@ -790,17 +850,26 @@ async fn send_ytm(
       "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Safari/537.36",
     )
     .timeout(Duration::from_millis(timeout_ms))
-    .max_bytes(MAX_RESPONSE_BYTES)
+    .max_bytes(limit)
     .json(payload)
     .send()
     .await
 }
 
-async fn ytm_json(resp: net::Response) -> Option<Value> {
+async fn ytm_json(resp: net::Response, limit: u64) -> Option<Value> {
   if !resp.status().is_success() {
     return None;
   }
-  resp.json().await.ok()
+  let gzipped = resp
+    .headers()
+    .get(header::CONTENT_ENCODING)
+    .is_some_and(|value| value.as_bytes().eq_ignore_ascii_case(b"gzip"));
+  let body = resp.bytes().await.ok()?;
+  if gzipped {
+    serde_json::from_slice(&gunzip(&body, limit)?).ok()
+  } else {
+    serde_json::from_slice(&body).ok()
+  }
 }
 
 pub async fn direct_youtube_search(

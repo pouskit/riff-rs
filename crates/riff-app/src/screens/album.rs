@@ -16,7 +16,7 @@ use crate::theme::tokens;
 use crate::theme::tokens::album_detail as metrics;
 use crate::theme::tokens::home as page;
 use crate::theme::{fonts, icons};
-use crate::ui::{ListId, ListRef, UiMessage};
+use crate::ui::{AlbumView, ListId, ListRef, UiMessage};
 use crate::user_data::SavedAlbum;
 use crate::widgets::button::outline;
 use crate::widgets::focus::focusable;
@@ -47,6 +47,18 @@ fn meta_line(i18n: &I18n, album: &SavedAlbum, count: usize) -> String {
 /// An artist name opens its page, except "Unknown artist" (`app.js:11607`).
 fn is_openable(name: &str) -> bool {
   !name.is_empty() && name.to_lowercase() != UNKNOWN_ARTIST
+}
+
+/// The artist line, blank while a list opened by its id waits for its author.
+fn artists_of<'a>(view: &AlbumView, roles: Roles) -> Element<'a, Message> {
+  if view.loading && view.album.title.is_none() {
+    return space().into();
+  }
+  artist_line(
+    roles,
+    view.album.artist.as_deref().unwrap_or(""),
+    view.is_mix(),
+  )
 }
 
 /// `#album-detail-artist`: one `.artist-link-part` link per artist (`renderClickableArtists`), separators at 75 %
@@ -221,11 +233,15 @@ fn mix_feedback<'a>(app: &App, roles: Roles) -> Element<'a, Message> {
   column![space().height(metrics::MIX_MARGIN_TOP), pill].into()
 }
 
-fn title_of(album: &SavedAlbum) -> String {
-  album
-    .title
-    .clone()
-    .unwrap_or_else(|| "Untitled album".to_string())
+/// Empty while a list opened by its id waits for its name.
+fn title_of(view: &AlbumView) -> String {
+  view.album.title.clone().unwrap_or_else(|| {
+    if view.loading {
+      String::new()
+    } else {
+      "Untitled album".to_string()
+    }
+  })
 }
 
 /// Type, year and track count of the open album.
@@ -261,7 +277,8 @@ fn actions<'a>(app: &'a App, roles: Roles, shown: (bool, bool)) -> Row<'a, Messa
 /// The save button, absent for a mix and with the "Albums" view hidden.
 fn save<'a>(app: &'a App, roles: Roles) -> Option<Element<'a, Message>> {
   let view = &app.ui.album;
-  if view.is_mix() {
+  // A linked list still without its name has nothing to keep.
+  if view.is_mix() || view.album.title.is_none() && view.tracks.is_empty() {
     return None;
   }
   let saved = app.data.is_album_saved(&view.album);
@@ -325,7 +342,7 @@ fn narrow_card<'a>(
     .clamp(metrics::NARROW_COVER_MIN, metrics::NARROW_COVER_MAX);
   let room = inner - cover_side - metrics::SIDE_GAP;
   let title_size = metrics::title_size(window_width);
-  let name = title_of(&view.album);
+  let name = title_of(view);
   let color = roles.on_surface;
   let title = responsive(move |size| {
     text(ellipsize(&name, title_size, fonts::BOLD, size.width))
@@ -339,14 +356,10 @@ fn narrow_card<'a>(
   .width(Fill)
   .height(title_size * metrics::TITLE_LINE);
   // One line: the other artists of a long list are cut.
-  let artists = container(artist_line(
-    roles,
-    view.album.artist.as_deref().unwrap_or(""),
-    view.is_mix(),
-  ))
-  .height(metrics::ARTIST_TEXT * page::H2_LINE)
-  .width(Fill)
-  .clip(true);
+  let artists = container(artists_of(view, roles))
+    .height(metrics::ARTIST_TEXT * page::H2_LINE)
+    .width(Fill)
+    .clip(true);
   // The save button, or the thumbs of a mix without their question: on the line of the buttons.
   let save = save(app, roles);
   let rates = unrated_mix(app).then(|| thumbs(app, roles));
@@ -381,7 +394,7 @@ fn side<'a>(
   cover_side: f32,
 ) -> Element<'a, Message> {
   let view = &app.ui.album;
-  let title = text(title_of(&view.album))
+  let title = text(title_of(view))
     .size(metrics::title_size(window_width))
     .font(fonts::BOLD)
     .color(roles.on_surface)
@@ -390,11 +403,7 @@ fn side<'a>(
   let body = column![
     container(cover(app, roles, cover_side)).center_x(Fill),
     title,
-    artist_line(
-      roles,
-      view.album.artist.as_deref().unwrap_or(""),
-      view.is_mix()
-    ),
+    artists_of(view, roles),
     meta(app, roles),
     actions(app, roles, (true, true)).wrap(),
   ]

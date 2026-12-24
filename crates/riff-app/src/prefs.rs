@@ -109,6 +109,7 @@ pub enum BoolKey {
   DiscordPaused,
   UpdateCheck,
   ReleaseCheck,
+  SearchSuggestions,
   WallpaperSync,
 }
 
@@ -495,6 +496,12 @@ pub const ENTRIES: &[Entry] = &[
   ),
   entry(
     Category::Integrations,
+    "YouTube suggestions",
+    "Your typing in the search bar is sent to Google, without an account.",
+    Control::Toggle(BoolKey::SearchSuggestions),
+  ),
+  entry(
+    Category::Integrations,
     "YouTube Account",
     YOUTUBE_HINT,
     Control::Panel(Panel::YoutubeSignIn),
@@ -861,6 +868,7 @@ impl App {
       BoolKey::DiscordPaused => settings.discord_paused,
       BoolKey::UpdateCheck => settings.update_check,
       BoolKey::ReleaseCheck => settings.release_check,
+      BoolKey::SearchSuggestions => settings.search_suggestions == Some(true),
       BoolKey::WallpaperSync => settings.wallpaper_sync.enabled,
     }
   }
@@ -938,6 +946,13 @@ impl App {
           effects.extend(self.start_release_check());
         }
         return effects;
+      }
+      BoolKey::SearchSuggestions => {
+        settings.search_suggestions = Some(value);
+        // Ideas already received go with the refusal; no request until the next keystroke.
+        self.ui.search.suggest_token += 1;
+        self.ui.search.suggestions.clear();
+        self.ui.search.ask = false;
       }
       BoolKey::WallpaperSync => settings.wallpaper_sync.enabled = value,
       BoolKey::ShowExplicit => settings.show_explicit = value,
@@ -1417,13 +1432,14 @@ mod tests {
       .any(|effect| matches!(effect, Effect::SaveSettings(_)))
   }
 
-  const ALL_BOOLS: [BoolKey; 13] = [
+  const ALL_BOOLS: [BoolKey; 14] = [
     BoolKey::TrayOnClose,
     BoolKey::MediaSession,
     BoolKey::DiscordRpc,
     BoolKey::DiscordPaused,
     BoolKey::UpdateCheck,
     BoolKey::ReleaseCheck,
+    BoolKey::SearchSuggestions,
     BoolKey::WallpaperSync,
     BoolKey::ShowExplicit,
     BoolKey::PerfMode,
@@ -1643,6 +1659,7 @@ mod tests {
         "Show when paused",
         "Last.fm Scrobbling",
         "Release notifications",
+        "YouTube suggestions",
         "YouTube Account",
         "Import",
       ]
@@ -1704,7 +1721,7 @@ mod tests {
       assert_eq!(Category::parse(former), Category::Appearance, "{former}");
     }
     assert_eq!(Category::ALL.len(), 9);
-    assert_eq!(ENTRIES.len(), 60);
+    assert_eq!(ENTRIES.len(), 61);
   }
 
   #[test]
@@ -1781,6 +1798,7 @@ mod tests {
   fn a_hidden_section_asks_for_nothing() {
     let asked = |hidden: &str| {
       let mut app = app();
+      app.ui.explore.system_region = Some(Some("FR".to_string()));
       app.data.favorites = (0..12)
         .map(|n| crate::user_data::Track {
           id: Some(format!("abcdefghi{n:02}")),
@@ -1793,7 +1811,7 @@ mod tests {
       let effects = format!("{:?}", app.start_home());
       (
         effects.contains("/api/vibe"),
-        effects.contains("/api/trending"),
+        effects.contains("/api/ytm/charts"),
         app.ui.home.songs_busy,
       )
     };

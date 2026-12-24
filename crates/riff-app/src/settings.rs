@@ -155,6 +155,9 @@ pub struct NativeSettings {
   pub native_theme: Option<String>,
   /// Last screen shown.
   pub screen: Screen,
+  /// Country of the charts, the one of the system when absent.
+  #[serde(skip_serializing_if = "Option::is_none")]
+  pub explore_country: Option<String>,
   /// UI scale in percent, over [`UI_SCALE_RANGE`].
   pub ui_scale: u32,
   pub show_explicit: bool,
@@ -211,6 +214,9 @@ pub struct NativeSettings {
   pub update_check: bool,
   /// Looks for new releases of followed artists on MusicBrainz, at launch then every 6 h. Off by default.
   pub release_check: bool,
+  /// The typed text of the search bar may be sent to YouTube for ideas. `None` until the question is answered.
+  #[serde(skip_serializing_if = "Option::is_none")]
+  pub search_suggestions: Option<bool>,
   /// A YouTube Music account is connected: ratings are sent on click, likes and `Song mixes` read on demand. Off by
   /// default, on only after the risk was accepted.
   pub ytm_account: bool,
@@ -246,6 +252,7 @@ impl Default for NativeSettings {
       palette_style: DEFAULT_PALETTE_STYLE.to_string(),
       native_theme: None,
       screen: Screen::default(),
+      explore_country: None,
       ui_scale: DEFAULT_UI_SCALE,
       show_explicit: true,
       home_order: DEFAULT_HOME_ORDER.iter().map(ToString::to_string).collect(),
@@ -278,6 +285,7 @@ impl Default for NativeSettings {
       discord_paused: false,
       update_check: true,
       release_check: false,
+      search_suggestions: None,
       ytm_account: false,
       reduce_motion: None,
       perf_mode: false,
@@ -333,6 +341,7 @@ impl NativeSettings {
       palette_style: text("riff_palette_style", defaults.palette_style),
       native_theme: None,
       screen: Screen::default(),
+      explore_country: None,
       ui_scale: storage
         .text("devsize_ui_scale")
         .and_then(|v| v.trim().parse::<u32>().ok())
@@ -389,6 +398,7 @@ impl NativeSettings {
       discord_paused: storage.text("riff_rs_discord_paused") == Some("true"),
       update_check: defaults.update_check,
       release_check: defaults.release_check,
+      search_suggestions: defaults.search_suggestions,
       ytm_account: defaults.ytm_account,
       reduce_motion: storage
         .text("riff_adv_reduce_motion")

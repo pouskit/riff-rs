@@ -6,6 +6,7 @@ use reqwest::header;
 use serde_json::{Map, Number, Value, json};
 use sha1::{Digest, Sha1};
 use std::fs;
+use std::io::Read;
 use std::path::Path;
 use std::sync::OnceLock;
 use std::time::Duration;
@@ -97,6 +98,16 @@ pub fn normalize_number_value(val: Option<&Value>) -> Value {
     }
   }
   json!(0)
+}
+
+/// `body` decompressed. `None` if it is not a whole gzip stream, or longer than `limit` once decompressed.
+pub(crate) fn gunzip(body: &[u8], limit: u64) -> Option<Vec<u8>> {
+  let mut out = Vec::new();
+  flate2::read::GzDecoder::new(body)
+    .take(limit.saturating_add(1))
+    .read_to_end(&mut out)
+    .ok()?;
+  (out.len() as u64 <= limit).then_some(out)
 }
 
 pub fn now_millis() -> u64 {

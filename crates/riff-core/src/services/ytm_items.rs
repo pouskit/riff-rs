@@ -10,6 +10,9 @@ use std::collections::HashSet;
 use std::sync::OnceLock;
 
 /// Entries read per response.
+/// Ideas kept from a suggestion answer, and characters of each.
+const MAX_SUGGESTIONS: usize = 5;
+const MAX_SUGGESTION: usize = 100;
 const MAX_ITEMS: usize = 100;
 /// Columns, runs, thumbnails or badges read per entry.
 const MAX_PARTS: usize = 32;
@@ -280,8 +283,29 @@ fn push_cut(out: &mut String, text: &str) {
   out.push_str(cut(text, room));
 }
 
+/// Ideas of a `get_search_suggestions` answer: [`MAX_SUGGESTIONS`] at most, each cut to [`MAX_SUGGESTION`]
+/// characters, without repeats nor the typed text itself.
+#[must_use]
+pub fn parse_suggestions(doc: &Value, typed: &str) -> Vec<String> {
+  let mut seen = HashSet::from([typed.to_lowercase()]);
+  entries(doc.get("contents"))
+    .flat_map(|section| {
+      entries(path(
+        section,
+        &["searchSuggestionsSectionRenderer", "contents"],
+      ))
+    })
+    .filter_map(|entry| {
+      let text = text_of(path(entry, &["searchSuggestionRenderer", "suggestion"]));
+      let text = cut(&text, MAX_SUGGESTION).trim();
+      (!text.is_empty() && seen.insert(text.to_lowercase())).then(|| text.to_string())
+    })
+    .take(MAX_SUGGESTIONS)
+    .collect()
+}
+
 /// Joined `runs` of a text node.
-fn text_of(node: Option<&Value>) -> String {
+pub(super) fn text_of(node: Option<&Value>) -> String {
   let mut out = String::new();
   for run in entries(node.and_then(|n| n.get("runs"))) {
     push_cut(
@@ -588,7 +612,7 @@ fn column(row: &Value, index: usize) -> Option<&Value> {
 }
 
 /// A `musicResponsiveListItemRenderer`.
-fn parse_row(row: &Value, card_artist: &str) -> Option<YtmItem> {
+pub(super) fn parse_row(row: &Value, card_artist: &str) -> Option<YtmItem> {
   let play = path(
     row,
     &[
@@ -618,7 +642,7 @@ fn parse_row(row: &Value, card_artist: &str) -> Option<YtmItem> {
 }
 
 /// A `musicTwoRowItemRenderer` of a shelf or a grid.
-fn parse_two_row(card: &Value, card_artist: &str) -> Option<YtmItem> {
+pub(super) fn parse_two_row(card: &Value, card_artist: &str) -> Option<YtmItem> {
   let watch = path(card, &["navigationEndpoint", "watchEndpoint"]);
   classify(
     Entry {
@@ -668,7 +692,7 @@ fn next_tracks_token(entries: &[Value]) -> Option<String> {
 }
 
 /// The sections of the first tab of a one column page.
-fn single_column(doc: &Value) -> Option<&Vec<Value>> {
+pub(super) fn single_column(doc: &Value) -> Option<&Vec<Value>> {
   path(
     doc,
     &["contents", "singleColumnBrowseResultsRenderer", "tabs"],

@@ -1,6 +1,6 @@
 //! References of `tests/golden/` replayed on `riff_core::dispatch::call`, in memory, without an HTTP server.
 //!
-//! The 89 files were recorded on the old HTTP server (`src-tauri/src/server.rs`, since removed), except `82` and `87`,
+//! The 88 files were recorded on the old HTTP server (`src-tauri/src/server.rs`, since removed), except `82` and `87`,
 //! written for the pages of YouTube Music (the routes of `74` and `76` follow them). The native app has no
 //! server (`riff://local`, `dispatch` router): only the status and the body are compared, never the recorded
 //! headers (CORS, `content-length`, `accept-ranges`, `content-range`, `content-type`). Binary bodies are
@@ -10,7 +10,7 @@
 //! - 68 exact cases: identical status and body, in script order (state shared between cases);
 //! - 2 `None` cases: `05` and `06`, the 501 "pas encore porté" and the 404 "Not found" are produced by the server;
 //! - 1 non-network shape case: `67-spotify-auth-start`;
-//! - 11 network cases `80` and `82` to `91`, replayed from `tests/fixtures/http` (shape compared, zero missing fixtures required);
+//! - 10 network cases `82` to `91`, replayed from `tests/fixtures/http` (shape compared, zero missing fixtures required);
 //! - 6 not-applicable cases: `01` to `04` (OPTIONS, forbidden origin and host: HTTP layer that will not be shipped),
 //!   `09-devsize-memes` (route removed with the old interface) and `12-lyrics-stream` (SSE framing of the server; the core part, `subscribe` and `current_app_state`, is tested
 //!   in `core_env.rs`).
@@ -477,7 +477,6 @@ fn cases() -> Vec<Case> {
     c(76, "album-tracks-vide", "GET", "/api/ytm/album", Exact),
     c(77, "lyrics-words-vide", "GET", "/api/lyrics-words", Exact),
     c(78, "track-cover-vide", "GET", "/api/track-cover", Exact),
-    c(80, "net-trending", "GET", "/api/trending", Network),
     c(
       82,
       "net-album-tracks",
@@ -893,7 +892,6 @@ macro_rules! network_tests {
 }
 
 network_tests! {
-  net_trending => 80,
   net_album_tracks => 82,
   net_track_cover => 83,
   net_lyrics => 84,
@@ -914,7 +912,7 @@ fn golden_files_are_all_accounted_for() {
   assert_eq!(count(Exact), 68);
   assert_eq!(count(Absent), 2);
   assert_eq!(count(Shape), 1);
-  assert_eq!(count(Network), 11);
+  assert_eq!(count(Network), 10);
   assert_eq!(count(NotApplicable), 6);
 
   let mut on_disk: Vec<String> = fs::read_dir(golden_dir())
