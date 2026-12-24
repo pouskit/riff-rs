@@ -3815,6 +3815,25 @@ fn followed_folders() {
     d.escape();
     d.advance(SETTLE);
   }
+  // French labels are the longest: the header still holds side by side.
+  d.app.i18n = I18n::load("fr", Path::new("absent")).into();
+  d.resize(Size::new(1280.0, 720.0));
+  let [play, folders_pill, files, folder] = [
+    "Lecture",
+    "Dossiers",
+    "Ajouter des fichiers",
+    "Ajouter un dossier",
+  ]
+  .map(|label| place(&mut d, label));
+  assert!(
+    play.x + play.width < folders_pill.x,
+    "{play:?} {folders_pill:?}"
+  );
+  assert!(folders_pill.x + folders_pill.width < files.x);
+  assert!(folder.x + folder.width <= 1280.0, "{folder:?}");
+  d.snap("french-720");
+  d.app.i18n = I18n::default().into();
+
   d.resize(SIZE);
   d.click_text("Folders");
   d.take_effects();
