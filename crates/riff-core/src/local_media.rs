@@ -10,7 +10,7 @@ use sha1::Sha1;
 use sha2::{Digest, Sha256};
 use std::collections::HashSet;
 use std::fs::{self, DirEntry, File, OpenOptions};
-use std::io::{ErrorKind, Read, Write};
+use std::io::{BufReader, ErrorKind, Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::UNIX_EPOCH;
@@ -22,6 +22,8 @@ const MAX_TAG_CHARS: usize = 500;
 /// Local files in the library at most: each weighs about 1 KB and a data file over 64 MB is not read back.
 pub const MAX_LOCAL_FILES: usize = 20_000;
 const MAX_FOLDER_DEPTH: usize = 16;
+const MAX_TAG_BYTES: u64 = 4 * 1024 * 1024;
+const UNKNOWN_HEAD_BYTES: usize = 64 * 1024;
 
 pub const AUDIO_EXT_FILTER: &str = "*.mp3;*.m4a;*.flac;*.wav;*.ogg;*.opus;*.aac";
 pub const MEDIA_EXT_FILTER: &str = "*.jpg;*.jpeg;*.png;*.gif;*.webp;*.svg;*.mp4;*.webm;*.mov";
@@ -484,6 +486,45 @@ fn store_cover(covers_dir: &Path, ext: &str, bytes: &[u8]) -> Option<PathBuf> {
   Some(target)
 }
 
+/// The start of a file, as much of it as its tags need.
+fn read_tag_bytes(file: impl Read) -> Vec<u8> {
+  let mut file = BufReader::new(file.take(MAX_TAG_BYTES));
+  let mut buf = Vec::new();
+  if !read_to(&mut file, &mut buf, 10) {
+    return buf;
+  }
+  if buf.starts_with(b"ID3") {
+    let end = 10 + decode_synchsafe_u32(&buf[6..10]);
+    read_to(&mut file, &mut buf, end);
+  } else if buf.starts_with(b"fLaC") {
+    // Metadata blocks only, one after the other: the audio follows the last one.
+    let mut at = 4;
+    while read_to(&mut file, &mut buf, at + 4) {
+      let (last, len) = (
+        buf[at] & 0x80 != 0,
+        u32::from_be_bytes([0, buf[at + 1], buf[at + 2], buf[at + 3]]),
+      );
+      at += 4 + len as usize;
+      if !read_to(&mut file, &mut buf, at) || last {
+        buf.truncate(at);
+        break;
+      }
+    }
+  } else if buf.starts_with(b"OggS") || &buf[4..8] == b"ftyp" {
+    read_to(&mut file, &mut buf, MAX_TAG_BYTES as usize);
+  } else {
+    read_to(&mut file, &mut buf, UNKNOWN_HEAD_BYTES);
+  }
+  buf
+}
+
+/// Reads until `buf` holds `len` bytes. `false`: the file, or what can be read of it, is shorter.
+fn read_to(file: &mut impl Read, buf: &mut Vec<u8>, len: usize) -> bool {
+  let missing = len.saturating_sub(buf.len());
+  let _ = file.take(missing as u64).read_to_end(buf);
+  buf.len() >= len
+}
+
 pub fn extract_local_track_metadata(file_path: &Path) -> Option<Value> {
   extract_local_track_metadata_in(file_path, &paths::local_covers_dir())
 }
@@ -501,14 +542,9 @@ fn extract_local_track_metadata_in(file_path: &Path, covers_dir: &Path) -> Optio
     .map(|d| d.as_millis() as u64)
     .unwrap_or(0);
 
-  let read_len = size.min(4 * 1024 * 1024) as usize;
-  let mut buf = vec![0u8; read_len];
-  if let Ok(mut f) = File::open(file_path) {
-    let n = f.read(&mut buf).unwrap_or(0);
-    buf.truncate(n);
-  } else {
-    buf.clear();
-  }
+  let buf = File::open(file_path)
+    .map(read_tag_bytes)
+    .unwrap_or_default();
 
   let tags = parse_id3v2(&buf)
     .or_else(|| parse_flac(&buf))
@@ -1177,5 +1213,118 @@ mod tests {
     let (files, truncated) = collect_audio_files(std::slice::from_ref(&dir), MAX_LOCAL_FILES);
     assert_eq!((files.len(), truncated), (MAX_FOLDER_DEPTH, false));
     let _ = fs::remove_dir_all(&dir);
+  }
+
+  fn id3_frame(id: &[u8; 4], payload: &[u8]) -> Vec<u8> {
+    let mut frame = id.to_vec();
+    frame.extend_from_slice(&(payload.len() as u32).to_be_bytes());
+    frame.extend_from_slice(&[0, 0]);
+    frame.extend_from_slice(payload);
+    frame
+  }
+
+  fn id3_tag(frames: &[u8]) -> Vec<u8> {
+    let size = frames.len();
+    let mut tag = b"ID3\x03\x00\x00".to_vec();
+    tag.extend([21, 14, 7, 0].map(|shift| ((size >> shift) & 0x7f) as u8));
+    tag.extend_from_slice(frames);
+    tag
+  }
+
+  fn flac_block(kind: u8, content: &[u8]) -> Vec<u8> {
+    let mut block = vec![kind];
+    block.extend_from_slice(&(content.len() as u32).to_be_bytes()[1..]);
+    block.extend_from_slice(content);
+    block
+  }
+
+  fn vorbis_comments(comments: &[&str]) -> Vec<u8> {
+    let mut block = 0u32.to_le_bytes().to_vec();
+    block.extend_from_slice(&(comments.len() as u32).to_le_bytes());
+    for comment in comments {
+      block.extend_from_slice(&(comment.len() as u32).to_le_bytes());
+      block.extend_from_slice(comment.as_bytes());
+    }
+    block
+  }
+
+  /// Bytes read from `file`, whose tags must come out as when 4 MB of it were read.
+  fn read_for(file: &[u8]) -> usize {
+    let tags = |bytes: &[u8]| {
+      let tags = parse_id3v2(bytes)
+        .or_else(|| parse_flac(bytes))
+        .or_else(|| tags::parse_ogg(bytes))
+        .unwrap_or_default();
+      (
+        tags.title,
+        tags.artist,
+        tags.album,
+        tags.track_num,
+        tags.cover,
+      )
+    };
+    let read = read_tag_bytes(file);
+    assert_eq!(
+      tags(&read),
+      tags(&file[..file.len().min(MAX_TAG_BYTES as usize)])
+    );
+    read.len()
+  }
+
+  const AUDIO: [u8; 200_000] = [0xaa; 200_000];
+
+  #[test]
+  fn an_mp3_is_read_up_to_the_end_of_its_tag() {
+    let mut picture = b"\x00image/png\x00\x03\x00".to_vec();
+    picture.extend_from_slice(&[7; 90_000]);
+    let mut tag = id3_tag(
+      &[
+        id3_frame(b"TIT2", b"\x00Song"),
+        id3_frame(b"APIC", &picture),
+      ]
+      .concat(),
+    );
+    let tag_len = tag.len();
+    tag.extend_from_slice(&AUDIO);
+    assert_eq!(read_for(&tag), tag_len);
+    assert_eq!(
+      read_for(&tag[..tag_len - 5]),
+      tag_len - 5,
+      "cut inside the tag"
+    );
+    let huge = id3_tag(&vec![0; MAX_TAG_BYTES as usize + 100]);
+    assert_eq!(read_for(&huge), MAX_TAG_BYTES as usize);
+  }
+
+  #[test]
+  fn a_flac_is_read_up_to_the_end_of_its_metadata_blocks() {
+    let mut file = b"fLaC".to_vec();
+    file.extend(flac_block(0, &[0; 34]));
+    file.extend(flac_block(
+      4,
+      &vorbis_comments(&["TITLE=Song", "ARTIST=Someone"]),
+    ));
+    file.extend(flac_block(0x81, &[0; 9_000]));
+    let blocks = file.len();
+    file.extend_from_slice(&AUDIO);
+    assert_eq!(read_for(&file), blocks);
+    assert_eq!(read_for(&file[..50]), 50, "cut inside a block");
+    let mut endless = b"fLaC".to_vec();
+    endless.resize(MAX_TAG_BYTES as usize + 100, 0);
+    assert_eq!(read_for(&endless), MAX_TAG_BYTES as usize, "no last block");
+  }
+
+  #[test]
+  fn an_unknown_header_is_read_on_64_kb_and_ogg_and_mp4_as_before() {
+    let with = |head: &[u8]| [head, &AUDIO].concat();
+    assert_eq!(read_for(&with(b"RIFF\x00\x00\x00\x00WAVE")), 64 * 1024);
+    assert_eq!(read_for(&with(b"\xff\xfb\x90\x00")), 64 * 1024);
+    assert_eq!(read_for(&with(b"OggS")), AUDIO.len() + 4);
+    assert_eq!(
+      read_for(&with(b"\x00\x00\x00\x20ftypM4A ")),
+      AUDIO.len() + 12
+    );
+    assert_eq!(read_for(b"abc"), 3);
+    assert_eq!(read_for(b""), 0);
   }
 }
