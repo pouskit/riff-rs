@@ -637,6 +637,9 @@ pub const UI_KEYS: &[&str] = &[
   "Paste an invite code",
   "Paste",
   "Join",
+  "Join this Jam?",
+  "Code {code}. The other participants will see your name, {name}, and may see your IP address.",
+  "Leave the current Jam first",
   "Starting the Jam…",
   "Connecting…",
   "Reconnecting ({n}/3)…",
@@ -1612,6 +1615,9 @@ mod tests {
       "{count} local files skipped",
       "{count} tracks over the limit were skipped",
       "The Jam queue is full",
+      "Join this Jam?",
+      "Code {code}. The other participants will see your name, {name}, and may see your IP address.",
+      "Leave the current Jam first",
       "Not available during a Jam",
     ];
     for lang in ["fr", "ru", "uk"] {

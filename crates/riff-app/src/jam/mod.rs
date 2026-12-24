@@ -48,6 +48,10 @@ pub enum JamMessage {
   Paste,
   Pasted(Option<String>),
   Join,
+  /// An invite link was opened.
+  Invited(code::JamCode),
+  /// "Join" of the question the link asked: the only way it connects.
+  AcceptInvite(code::JamCode),
   CopyCode,
   /// Guest.
   Leave,

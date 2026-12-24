@@ -702,6 +702,7 @@ impl App {
     let track_before = self.player.track_gen;
     let effects = self.dispatch(message);
     let mut effects = self.jam_after_update(effects);
+    effects.extend(self.jam_ask_invite());
     if self.player.track_gen != track_before {
       effects.extend(self.next_up_moved());
     }
@@ -967,6 +968,7 @@ impl App {
         effects
       }
       Message::OpenDialog(dialog, action) => {
+        self.jam_requeue_invite();
         self.dialog = Some(dialog);
         self.dialog_action = action;
         vec![Effect::FocusOverlay]
@@ -1363,7 +1365,7 @@ impl App {
   }
 
   /// Closes the menu: it fades out in place (180 ms) in the running application. False if there was none.
-  fn close_menu(&mut self) -> bool {
+  pub(crate) fn close_menu(&mut self) -> bool {
     let Some(menu) = self.menu.take() else {
       return false;
     };

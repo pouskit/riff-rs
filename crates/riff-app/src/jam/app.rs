@@ -2,6 +2,7 @@
 //! No I/O: network exchanges go through `Effect::JamSend` and `JamMessage::Event`.
 
 use super::code::{JamCode, is_legacy};
+use super::link;
 use super::protocol::{
   self, Current, Entry, JamSound, Notice, NoticeKind, Op, PlaybackState, QueueState, Refusal,
   RejectReason, SharedSound, WireTrack,
@@ -10,12 +11,13 @@ use super::state::{EntryMeta, HostView, JamState, Phase, Saved, Sent};
 use super::{
   EndCause, JamEvent, JamMessage, JamOut, MAX_QUEUE, MAX_TRACKS_PER_OP, Role, SEEK_THRESHOLD, sync,
 };
-use crate::app::{App, Effect, playback_reset};
+use crate::app::{App, Effect, Message, playback_reset};
 use crate::audio_prefs::{DEFAULT_PRESET, Preset, Sound, default_presets, is_default_preset};
 use crate::stream::effective_platform;
 use crate::track_sort;
 use crate::update::{toast_effect, toast_effect_kind};
 use crate::user_data::Track;
+use crate::widgets::dialog::Dialog;
 use crate::widgets::toast::ToastKind;
 use std::collections::HashSet;
 use std::time::{Duration, Instant};
@@ -23,14 +25,19 @@ use std::time::{Duration, Instant};
 const BLOCKED: &str = "Not available during a Jam";
 const RECONNECTING: &str = "Reconnecting to the Jam…";
 const LOCAL_REFUSED: &str = "Local files can't be played in a Jam";
+const LEAVE_FIRST: &str = "Leave the current Jam first";
 
 /// Longest text kept in the code field: an old invite code has a few hundred characters.
 const MAX_CODE_INPUT: usize = 1_024;
 
-/// Code field while typing: uppercase, except for an old invite code, which stays as is.
+/// Code field while typing: uppercase, except for an old invite code, which stays as is. A whole invite link
+/// becomes its code.
 fn typed_code(input: &str) -> String {
   let input: String = input.chars().take(MAX_CODE_INPUT).collect();
-  if is_legacy(&input) {
+  if let Some(code) = link::code_from_link(input.trim()) {
+    code.display()
+  } else if is_legacy(&input) || input.contains(':') {
+    // `:`: a link being typed, whose path is read with its case.
     input
   } else {
     input.to_uppercase()
@@ -935,15 +942,7 @@ impl App {
         Vec::new()
       }
       JamMessage::TogglePanel => {
-        let was_open = self.ui.jam_panel.open;
-        self.ui.jam_panel.open = !was_open;
-        if self.view_motion.enabled {
-          self
-            .ui
-            .jam_panel
-            .motion
-            .set_open(was_open, !was_open, self.now);
-        }
+        self.jam_toggle_panel();
         Vec::new()
       }
       JamMessage::Start => self.jam_start(),
@@ -963,6 +962,8 @@ impl App {
         Vec::new()
       }
       JamMessage::Join => self.jam_join(),
+      JamMessage::Invited(code) => self.jam_invited(code),
+      JamMessage::AcceptInvite(code) => self.jam_accept_invite(&code),
       JamMessage::CopyCode => {
         let Some(ticket) = self.jam.as_ref().and_then(|jam| jam.ticket.clone()) else {
           return Vec::new();
@@ -980,6 +981,89 @@ impl App {
         vec![Effect::JamSend(JamOut::Stop)]
       }
     }
+  }
+
+  fn jam_toggle_panel(&mut self) {
+    let was_open = self.ui.jam_panel.open;
+    self.ui.jam_panel.open = !was_open;
+    if self.view_motion.enabled {
+      self
+        .ui
+        .jam_panel
+        .motion
+        .set_open(was_open, !was_open, self.now);
+    }
+  }
+
+  // ---- Invite links ----
+
+  /// A link only leads to a question, asked by [`App::jam_ask_invite`] once the screen is free.
+  fn jam_invited(&mut self, code: JamCode) -> Vec<Effect> {
+    if self.jam.is_some() {
+      return vec![self.jam_toast(LEAVE_FIRST, &[])];
+    }
+    self.ui.jam_panel.invite = Some(code);
+    Vec::new()
+  }
+
+  /// Code of the question of an invitation on screen.
+  fn jam_asked(&self) -> Option<&JamCode> {
+    match self.dialog_action.as_deref() {
+      Some(Message::Jam(JamMessage::AcceptInvite(code))) if self.dialog.is_some() => Some(code),
+      _ => None,
+    }
+  }
+
+  /// Another dialog is about to replace the question of an invitation: it is asked again after.
+  pub(crate) fn jam_requeue_invite(&mut self) {
+    if self.ui.jam_panel.invite.is_none() {
+      self.ui.jam_panel.invite = self.jam_asked().cloned();
+    }
+  }
+
+  /// Asks about the waiting invitation, once neither the import screen nor another dialog holds the screen.
+  /// A newer link replaces the question of the previous one.
+  pub(crate) fn jam_ask_invite(&mut self) -> Vec<Effect> {
+    if self.import_waiting() || (self.dialog.is_some() && self.jam_asked().is_none()) {
+      return Vec::new();
+    }
+    let Some(code) = self.ui.jam_panel.invite.take() else {
+      return Vec::new();
+    };
+    if self.jam.is_some() {
+      return vec![self.jam_toast(LEAVE_FIRST, &[])];
+    }
+    let mut effects = Vec::new();
+    // The compact layout draws no dialog.
+    if self.window.mini.is_some() && self.compact_layout() {
+      effects.extend(self.dispatch(Message::ToggleMiniMode));
+    }
+    self.close_menu();
+    let name = self.jam_pick_name();
+    self.dialog = Some(Dialog {
+      title: self.i18n.t("Join this Jam?"),
+      body: self.jam_text(
+        "Code {code}. The other participants will see your name, {name}, and may see your IP address.",
+        &[("code", &code.display()), ("name", &name)],
+      ),
+      cancel: self.i18n.t("Cancel"),
+      confirm: Some(self.i18n.t("Join")),
+    });
+    self.dialog_action = Some(Box::new(Message::Jam(JamMessage::AcceptInvite(code))));
+    effects.push(Effect::FocusOverlay);
+    effects
+  }
+
+  /// "Join" of the question: the same path as the "Join" button of the panel.
+  fn jam_accept_invite(&mut self, code: &JamCode) -> Vec<Effect> {
+    if self.jam.is_some() {
+      return vec![self.jam_toast(LEAVE_FIRST, &[])];
+    }
+    self.ui.jam_panel.code = code.display();
+    if !self.ui.jam_panel.open {
+      self.jam_toggle_panel();
+    }
+    self.jam_join()
   }
 
   /// Cuts radio and pending autoplay: nothing must lengthen the queue during a jam.
