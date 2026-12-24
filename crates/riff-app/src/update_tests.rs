@@ -3647,6 +3647,23 @@ fn opening_my_files_rescans_missing_metadata_once() {
 }
 
 #[test]
+fn local_albums_follow_the_library() {
+  let mut app = app();
+  let file = Track {
+    path: Some("a".into()),
+    album: Some("Alb".into()),
+    ..Track::default()
+  };
+  ui(&mut app, UiMessage::LocalFound(vec![file]));
+  assert_eq!(app.ui.local_albums.len(), 1);
+  ui(
+    &mut app,
+    UiMessage::RowCommand(ListId::Local, 0, TrackCommand::RemoveLocal),
+  );
+  assert!(app.ui.local_albums.is_empty());
+}
+
+#[test]
 fn local_albums_open_with_their_tracks_in_order() {
   let mut app = app();
   let file = |number: i64| {

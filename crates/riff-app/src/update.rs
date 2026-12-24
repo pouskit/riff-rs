@@ -156,6 +156,7 @@ impl App {
     self.ui.local_order = (0..self.data.local_files.len())
       .filter(|&index| query.is_empty() || matches(&self.data.local_files[index], &query, true))
       .collect();
+    self.ui.local_albums = crate::screens::library::local_albums(&self.data.local_files);
 
     self.ui.playlist_order = match self
       .ui
@@ -3721,7 +3722,7 @@ impl App {
         Vec::new()
       }
       UiMessage::LocalScrolled(offset, height) => {
-        let has_albums = crate::screens::library::has_albums(&self.data.local_files);
+        let has_albums = !self.ui.local_albums.is_empty();
         let top = crate::screens::library::list_top(has_albums);
         let mut state = self.ui.list(ListId::Local);
         state.scrolled((offset - top).max(0.0), height);

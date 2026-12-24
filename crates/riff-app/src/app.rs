@@ -1848,17 +1848,17 @@ impl App {
           .for_each(|url| add(Some(url), images::SIZE_CARD));
       }
       Screen::Library => {
-        let albums = crate::screens::library::local_albums(&self.data.local_files);
+        let albums = &self.ui.local_albums;
         let (shown, _, _) = crate::screens::search::strip_window(
           albums.len(),
           self.ui.local_albums_scroll,
           self.ui.local_albums_width.unwrap_or(STRIP_WANTED_WIDTH),
         );
         albums
-          .into_iter()
+          .iter()
           .skip(shown.start)
           .take(shown.len())
-          .for_each(|(_, _, cover, _)| add(cover, images::SIZE_CARD));
+          .for_each(|(_, _, cover, _)| add(cover.clone(), images::SIZE_CARD));
       }
       Screen::Album => {
         add(self.ui.album.album.cover.clone(), images::SIZE_HERO);

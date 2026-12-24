@@ -1090,6 +1090,7 @@ pub struct Ui {
   /// Display order of sorted and filtered lists: indices into the data.
   pub favorites_order: Vec<usize>,
   pub local_order: Vec<usize>,
+  pub local_albums: Vec<crate::screens::library::LocalAlbum>,
   pub playlist_order: Vec<usize>,
   pub lists: HashMap<ListId, VirtualList>,
   /// Track row under the pointer (`.track-row:hover`).

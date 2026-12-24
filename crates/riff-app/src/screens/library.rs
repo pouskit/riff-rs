@@ -30,11 +30,14 @@ use std::collections::HashMap;
 const SEARCH_ID: &str = "local-search";
 const PAGE_ID: &str = "list-local";
 
-/// Albums of the local files, in order of appearance (`Map` of `renderLocalFiles`, `app.js:12746`):
-/// name, artist of the first track, first cover found, track count.
+/// Name, artist of the first track, first cover found, track count.
+pub type LocalAlbum = (String, String, Option<String>, usize);
+
+/// Albums of the local files, in order of appearance (`Map` of `renderLocalFiles`, `app.js:12746`). Read from
+/// `ui.local_albums`, gathered when the library changes.
 #[must_use]
-pub fn local_albums(files: &[Track]) -> Vec<(String, String, Option<String>, usize)> {
-  let mut albums: Vec<(String, String, Option<String>, usize)> = Vec::new();
+pub fn local_albums(files: &[Track]) -> Vec<LocalAlbum> {
+  let mut albums: Vec<LocalAlbum> = Vec::new();
   let mut index: HashMap<&str, usize> = HashMap::new();
   for track in files {
     let name = track.album.as_deref().unwrap_or("").trim();
@@ -55,14 +58,6 @@ pub fn local_albums(files: &[Track]) -> Vec<(String, String, Option<String>, usi
     entry.3 += 1;
   }
   albums
-}
-
-/// At least one track has an album: the album row is shown.
-#[must_use]
-pub fn has_albums(files: &[Track]) -> bool {
-  files
-    .iter()
-    .any(|track| !track.album.as_deref().unwrap_or("").trim().is_empty())
 }
 
 /// Offset of the track list in the scrolling page: padding, header, search field and,
@@ -270,7 +265,7 @@ pub(super) fn search_box<'a>(
 
 /// `.search-album-card` of local albums: subtitle "artist · N tracks" (`app.js:12776`).
 fn albums_row<'a>(app: &'a App, roles: Roles) -> Option<Element<'a, Message>> {
-  let albums = local_albums(&app.data.local_files);
+  let albums = &app.ui.local_albums;
   if albums.is_empty() {
     return None;
   }
@@ -524,9 +519,9 @@ mod tests {
 
   #[test]
   fn the_album_row_exists_only_when_a_track_has_an_album() {
-    assert!(!has_albums(&[]));
-    assert!(!has_albums(&[Track::default(), track(" ", "A", None)]));
-    assert!(has_albums(&[Track::default(), track("X", "A", None)]));
+    assert!(local_albums(&[]).is_empty());
+    assert!(local_albums(&[Track::default(), track(" ", "A", None)]).is_empty());
+    assert!(!local_albums(&[Track::default(), track("X", "A", None)]).is_empty());
   }
 
   /// 04e, 1920 x 1080: the search field ends at 205 px, the page starts at 97 px.
