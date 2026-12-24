@@ -19,6 +19,7 @@ use crate::mixer::{Mixer, MixerCommand, MixerControls, Voice, VoiceShared, voice
 use crate::output::{self, CpalBackend, DeviceInfo, OutputBackend, OutputNotice, OutputStream};
 use crate::source::Source;
 use crate::tempo::{TempoParams, TempoStage};
+use crate::trim::Edges;
 use crate::{AudioError, AudioSettings};
 
 const TICK: Duration = Duration::from_millis(50);
@@ -1165,6 +1166,10 @@ impl DecodeTask {
         .is_some_and(|duration| self.start <= duration.mul_f64(1.0 - MEASURED_SHARE));
     let mut meter = (self.measure.is_some() && whole).then(|| Meter::new(decoder.sample_rate()));
     let mut measured = 0u64;
+    let exact = decoder.trims_encoder_silence();
+    let rate = decoder.sample_rate();
+    // Asked before anything is written: a voice with nothing to play cannot have been started yet.
+    let mut edges = Edges::new(rate, !exact && self.shared.is_waiting(), !exact);
     let (mut block, mut pending) = (Vec::new(), Vec::new());
     let (mut offset, mut written, mut eof) = (0usize, 0u64, false);
     // Command received while waiting, handled first on the next turn.
@@ -1188,6 +1193,7 @@ impl DecodeTask {
               self.emit(Event::Error(err));
             }
             stage.reset();
+            edges.reset();
             pending.clear();
             offset = 0;
             eof = false;
@@ -1221,12 +1227,20 @@ impl DecodeTask {
         block.clear();
         let result = match decoder.next_block(&mut block) {
           Ok(Some(position)) => {
-            self.shared.record_segment(written, position, speed);
             if let Some(meter) = &mut meter {
               meter.push(&block);
               measured += (block.len() / 2) as u64;
             }
-            stage.process(&block, &mut pending)
+            let (cut, before) = edges.pass(&mut block);
+            if block.is_empty() {
+              Ok(())
+            } else {
+              // The position of the first sample written, not of the one decoded.
+              let time = |frames: usize| Duration::from_secs_f64(frames as f64 / f64::from(rate));
+              let first = (position + time(cut)).saturating_sub(time(before));
+              self.shared.record_segment(written, first, speed);
+              stage.process(&block, &mut pending)
+            }
           }
           Ok(None) => {
             eof = true;
@@ -1320,7 +1334,7 @@ fn push_samples(producer: &mut Producer<f32>, samples: &[f32]) -> usize {
 #[cfg(test)]
 mod tests {
   use super::*;
-  use crate::decode::test_support::ramp_wav;
+  use crate::decode::test_support::{data_bytes, ramp_wav};
   use crate::mixer::Mixer;
   use crate::output::OutputNotifier;
   use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -2919,7 +2933,8 @@ mod tests {
     for pause_at in [0.6, 0.85] {
       let output = FakeOutput::new(1);
       let (engine, events) = playing(&output, tone(1));
-      prepare(&engine, 1, tone(1));
+      // Long enough not to end before the pause reaches a slow machine.
+      prepare(&engine, 1, tone(3));
       wait_position(&events, pause_at);
       engine.pause();
       wait_rendered(&output, 24_000);
@@ -3026,5 +3041,65 @@ mod tests {
         .as_ref()
         .is_some_and(|voice| Arc::ptr_eq(&voice.shared, &shared))
     );
+  }
+
+  /// Longest run of near silence of `window`, in samples.
+  fn longest_quiet(window: &[f32]) -> usize {
+    let mut run = 0;
+    let mut longest = 0;
+    for value in window {
+      run = if value.abs() < 0.03 { run + 1 } else { 0 };
+      longest = longest.max(run);
+    }
+    longest
+  }
+
+  /// Silence, in samples, between two halves of a sine encoded as `extension` and played in a row.
+  fn hole_between_halves(extension: &str) -> usize {
+    let half = |name: &str| data_bytes(&format!("half_{name}.{extension}"));
+    let out = heard(half("a"), Some((half("b"), 0.0)), 43_000);
+    longest_quiet(&out[19_200..])
+  }
+
+  #[test]
+  fn encoded_halves_join_without_a_hole() {
+    for extension in ["mp3", "opus"] {
+      let hole = hole_between_halves(extension);
+      assert!(hole <= 240, "{extension}: {hole} samples of silence");
+    }
+  }
+
+  /// `symphonia` reads the edit list of an MP4 without applying it, and the 1024 priming samples of AAC decode
+  /// above the silence level: they stay, about 27 ms. This bound only guards against worse.
+  #[test]
+  fn aac_halves_still_hold_the_priming_of_the_encoder() {
+    let hole = hole_between_halves("m4a");
+    assert!(hole <= 1_400, "{hole} samples of silence");
+  }
+
+  #[test]
+  fn a_silence_of_the_work_loses_at_most_sixty_milliseconds() {
+    let tone = sine(RATE, 0.3, 24_000);
+    let mut late = vec![0i16; 48_000];
+    late.extend_from_slice(&tone);
+    let out = heard(wav(RATE, &tone), Some((wav(RATE, &late), 0.0)), 80_000);
+    let silence = longest_quiet(&out[..76_000]);
+    assert!(
+      (45_000..=48_000 - 2_800).contains(&silence),
+      "{silence} samples of silence"
+    );
+  }
+
+  #[test]
+  fn silent_tracks_still_end() {
+    let output = FakeOutput::new(10);
+    for frames in [100, 4_800, 48_000] {
+      let silent = || Source::from(wav(RATE, &vec![0i16; frames]));
+      let (engine, events) = playing(&output, silent());
+      events_until_ended(&events, &output);
+      engine.load(tone(1), Duration::ZERO, true, TrackLevel::default());
+      prepare(&engine, 1, silent());
+      events_until_ended(&events, &output);
+    }
   }
 }

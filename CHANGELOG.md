@@ -5,7 +5,7 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versioning: [S
 ## [Unreleased]
 
 ### Added
-- **Gapless playback:** the next track of the queue now starts at the last sample of the current one, so an album plays through from one end to the other. Without crossfade, repeat, "End of track" timer or another sound for the next track; a guest of a Jam follows the host as before.
+- **Gapless playback:** the next track of the queue now starts at the last sample of the current one, so an album plays through from one end to the other. The silence encoders leave at the ends of a track is cut; AAC files (M4A) can still hold a very short pause. Without crossfade, repeat, "End of track" timer or another sound for the next track; a guest of a Jam follows the host as before.
 - **Explore page:** the songs and playlists charting in your country (or any of 68 others), moods and genres with their playlists, new albums, EPs and singles, and popular artists, from YouTube Music without any account. It is asked when the page opens and kept 12 hours. The "Riff" card of the sidebar gives way to "Home" and "Explore", and "Radio" moves to the "For you" header of the home page.
 - **Slowed, nightcore and rain per track:** in the expanded player and in the Audio window, one click changes the current track and only it; the pin keeps that sound for the next time it plays, and the next track gets the general sound back. A track with another sound starts without crossfade. In a Jam the pills set the shared sound and nothing is kept per track.
 - **Rain and vinyl ambiences** (Audio FX), computed by Riff, without any file, and included in downloads "with effects". Presets "Slowed" and "Slowed + reverb + rain". In a Jam they stay local.

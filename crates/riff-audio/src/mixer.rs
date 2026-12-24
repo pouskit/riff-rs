@@ -87,6 +87,11 @@ impl VoiceShared {
     self.turn.store(WAITING, Ordering::Release);
   }
 
+  /// The voice waits for the end of the current one.
+  pub(crate) fn is_waiting(&self) -> bool {
+    self.turn.load(Ordering::Acquire) == WAITING
+  }
+
   /// Takes a waiting voice out. False if the callback has already started it.
   pub fn drop_turn(&self) -> bool {
     self.exchange_turn(DROPPED)

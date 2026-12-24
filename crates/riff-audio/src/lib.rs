@@ -11,6 +11,7 @@ mod opus;
 pub mod output;
 pub mod source;
 pub mod tempo;
+mod trim;
 pub mod waveform;
 
 pub use dsp::eq::EqGains;
