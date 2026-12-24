@@ -3922,6 +3922,13 @@ fn after_copy(copy: impl FnOnce() -> bool + Send + 'static) -> Task<Message> {
   })
 }
 
+fn local_found((found, truncated): (Vec<Value>, bool)) -> Message {
+  Message::Ui(UiMessage::LocalFound(
+    tracks_from(&Value::Array(found)),
+    truncated,
+  ))
+}
+
 fn run(effect: Effect, backend: &Arc<Backend>) -> Task<Message> {
   // The main window is always the oldest: the mini lyrics do not receive these actions.
   let latest = window::oldest();
@@ -4955,14 +4962,10 @@ fn run(effect: Effect, backend: &Arc<Backend>) -> Task<Message> {
       if folders {
         riff_core::local_media::local_folders_metadata(paths)
       } else {
-        riff_core::local_media::local_files_metadata(paths)
+        (riff_core::local_media::local_files_metadata(paths), false)
       }
     }))
-    .map(|found| {
-      Message::Ui(UiMessage::LocalFound(tracks_from(&Value::Array(
-        found.unwrap_or_default(),
-      ))))
-    }),
+    .map(|found| local_found(found.unwrap_or_default())),
     Effect::ScanDropped(paths) => Task::future(tokio::task::spawn_blocking(move || {
       let (folders, files): (Vec<PathBuf>, Vec<PathBuf>) =
         paths.into_iter().partition(|path| path.is_dir());
@@ -4971,14 +4974,11 @@ fn run(effect: Effect, backend: &Arc<Backend>) -> Task<Message> {
         .filter(|path| riff_core::local_media::is_audio_file(path))
         .collect();
       let mut found = riff_core::local_media::local_files_metadata(files);
-      found.extend(riff_core::local_media::local_folders_metadata(folders));
-      found
+      let (from_folders, truncated) = riff_core::local_media::local_folders_metadata(folders);
+      found.extend(from_folders);
+      (found, truncated)
     }))
-    .map(|found| {
-      Message::Ui(UiMessage::LocalFound(tracks_from(&Value::Array(
-        found.unwrap_or_default(),
-      ))))
-    }),
+    .map(|found| local_found(found.unwrap_or_default())),
     Effect::RescanLocal(paths) => Task::future(tokio::task::spawn_blocking(move || {
       riff_core::local_media::rescan_local_metadata(paths)
     }))

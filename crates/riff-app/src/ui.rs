@@ -938,7 +938,8 @@ pub enum UiMessage {
   PickFiles,
   PickFolder,
   LocalPicked(Vec<std::path::PathBuf>, bool),
-  LocalFound(Vec<Track>),
+  /// Tracks read from the disk, and whether files were left out.
+  LocalFound(Vec<Track>, bool),
   LocalRescanned(Vec<Track>),
   ClearHistory,
   ListeningPeriod(crate::listen_months::Period),

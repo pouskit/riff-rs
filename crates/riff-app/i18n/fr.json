@@ -321,6 +321,7 @@
  "Add a description...": "Ajouter une description...",
  "Add files": "Ajouter des fichiers",
  "Add folder": "Ajouter un dossier",
+ "Riff keeps {count} local files at most: some files were left out": "Riff conserve {count} fichiers locaux au plus : certains fichiers ont été laissés de côté",
  "Add to favorites": "Ajouter aux favoris",
  "Add to playlist": "Ajouter à la playlist",
  "Added to queue": "Ajouté à la file d'attente",

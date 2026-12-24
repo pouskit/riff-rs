@@ -3601,7 +3601,7 @@ fn local_files_flow_from_the_picker_to_the_list() {
     id: Some("l".into()),
     ..Track::default()
   };
-  let effects = ui(&mut app, UiMessage::LocalFound(vec![file]));
+  let effects = ui(&mut app, UiMessage::LocalFound(vec![file], false));
   assert_eq!(app.list_len(ListId::Local), 1);
   assert!(
     effects

@@ -30,6 +30,7 @@ use crate::widgets::menu::{Menu, MenuItem};
 use crate::widgets::toast::ToastKind;
 use riff_audio::{AudioError, Event as AudioEvent, TrackLevel};
 use riff_core::discovery::{LikedWorks, base_track_key};
+use riff_core::local_media::MAX_LOCAL_FILES;
 use riff_core::services::ytm_items::{is_artist_id, is_collection_id};
 use riff_core::services::ytm_radio::is_video_id;
 use riff_core::util::{get_track_normalized_key, now_millis, strip_youtube_topic};
@@ -122,6 +123,14 @@ fn success(value: &Value) -> bool {
 impl App {
   pub(crate) fn platform(&self) -> String {
     self.data.platform.clone()
+  }
+
+  fn local_limit_toast(&self) -> Effect {
+    let text = self
+      .i18n
+      .t("Riff keeps {count} local files at most: some files were left out")
+      .replace("{count}", &self.i18n.number(MAX_LOCAL_FILES as u64));
+    toast_effect(&text)
   }
 
   /// Deferred save: only the last change writes the file.
@@ -4087,8 +4096,8 @@ Platform: {}
       UiMessage::PickFiles => vec![Effect::PickFiles],
       UiMessage::PickFolder => vec![Effect::PickFolder],
       UiMessage::LocalPicked(paths, folders) => vec![Effect::ScanLocal(paths, folders)],
-      UiMessage::LocalFound(tracks) => {
-        let added = self.data.merge_local_files(tracks);
+      UiMessage::LocalFound(tracks, truncated) => {
+        let (added, left_out) = self.data.merge_local_files(tracks);
         let mut effects = vec![self.data_changed()];
         if added > 0 {
           effects.push(toast_effect(&self.i18n.count(
@@ -4096,6 +4105,9 @@ Platform: {}
             "Added 1 track",
             "Added {count} tracks",
           )));
+        }
+        if truncated || left_out {
+          effects.push(self.local_limit_toast());
         }
         effects
       }

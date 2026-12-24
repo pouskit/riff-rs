@@ -9,7 +9,7 @@ use serde_json::{Value, json};
 use sha1::Sha1;
 use sha2::{Digest, Sha256};
 use std::collections::HashSet;
-use std::fs::{self, File, OpenOptions};
+use std::fs::{self, DirEntry, File, OpenOptions};
 use std::io::{ErrorKind, Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -19,6 +19,9 @@ use url::Url;
 mod tags;
 
 const MAX_TAG_CHARS: usize = 500;
+/// Local files in the library at most: each weighs about 1 KB and a data file over 64 MB is not read back.
+pub const MAX_LOCAL_FILES: usize = 20_000;
+const MAX_FOLDER_DEPTH: usize = 16;
 
 pub const AUDIO_EXT_FILTER: &str = "*.mp3;*.m4a;*.flac;*.wav;*.ogg;*.opus;*.aac";
 pub const MEDIA_EXT_FILTER: &str = "*.jpg;*.jpeg;*.png;*.gif;*.webp;*.svg;*.mp4;*.webm;*.mov";
@@ -600,17 +603,15 @@ pub fn local_files_metadata(files: Vec<PathBuf>) -> Vec<Value> {
     .collect()
 }
 
-fn collect_audio_files(dir: &Path, depth: usize, out: &mut Vec<PathBuf>) {
-  if depth > 5 || out.len() >= 2000 {
+/// Calls `visit` on each audio file under `dir`. Links and junctions are not followed.
+fn walk_audio_files(dir: &Path, depth: usize, visit: &mut impl FnMut(PathBuf, &DirEntry)) {
+  if depth > MAX_FOLDER_DEPTH {
     return;
   }
   let Ok(entries) = fs::read_dir(dir) else {
     return;
   };
   for entry in entries.filter_map(|e| e.ok()) {
-    if out.len() >= 2000 {
-      break;
-    }
     let name = entry.file_name();
     if name.to_string_lossy().starts_with('.') {
       continue;
@@ -620,32 +621,38 @@ fn collect_audio_files(dir: &Path, depth: usize, out: &mut Vec<PathBuf>) {
       continue;
     };
     if ft.is_dir() {
-      collect_audio_files(&full, depth + 1, out);
+      walk_audio_files(&full, depth + 1, visit);
     } else if ft.is_file() && is_audio_file(&full) {
-      out.push(full);
+      visit(full, &entry);
     }
   }
 }
 
-/// Walks the given folders and reads the tags of the audio files found.
-pub fn local_folders_metadata(dirs: Vec<PathBuf>) -> Vec<Value> {
-  if dirs.is_empty() {
-    return Vec::new();
-  }
-  let mut all_files = Vec::new();
-  for d in dirs {
-    collect_audio_files(&d, 0, &mut all_files);
-  }
+/// The audio files of the folders, `limit` at most, and whether some were left out.
+fn collect_audio_files(dirs: &[PathBuf], limit: usize) -> (Vec<PathBuf>, bool) {
   let mut seen = HashSet::new();
-  let mut out = Vec::new();
-  for f in all_files {
-    if seen.insert(f.clone())
-      && let Some(meta) = extract_local_track_metadata(&f)
-    {
-      out.push(meta);
-    }
+  let mut files = Vec::new();
+  let mut truncated = false;
+  for dir in dirs {
+    walk_audio_files(dir, 0, &mut |path, _| {
+      if seen.contains(&path) {
+        return;
+      }
+      if files.len() < limit {
+        seen.insert(path.clone());
+        files.push(path);
+      } else {
+        truncated = true;
+      }
+    });
   }
-  out
+  (files, truncated)
+}
+
+/// Walks the given folders and reads the tags of the audio files found. `true`: [`MAX_LOCAL_FILES`] left some out.
+pub fn local_folders_metadata(dirs: Vec<PathBuf>) -> (Vec<Value>, bool) {
+  let (files, truncated) = collect_audio_files(&dirs, MAX_LOCAL_FILES);
+  (local_files_metadata(files), truncated)
 }
 
 pub fn rescan_local_metadata(paths: Vec<String>) -> Vec<Value> {
@@ -1135,6 +1142,40 @@ mod tests {
     let path = dir.join("old.json");
     fs::write(&path, &bomb).unwrap();
     assert_eq!(read_account_file(&path)["success"], false);
+    let _ = fs::remove_dir_all(&dir);
+  }
+
+  #[test]
+  fn the_walk_says_when_the_limit_leaves_files_out() {
+    let dir = scratch_dir("limit");
+    for i in 0..2001 {
+      fs::write(dir.join(format!("{i}.mp3")), b"").unwrap();
+    }
+    let dirs = [dir.clone(), dir.clone()];
+    let (files, truncated) = collect_audio_files(&dirs, MAX_LOCAL_FILES);
+    assert_eq!((files.len(), truncated), (2001, false));
+    let (files, truncated) = collect_audio_files(&dirs, 2001);
+    assert_eq!(
+      (files.len(), truncated),
+      (2001, false),
+      "a file seen twice counts once"
+    );
+    let (files, truncated) = collect_audio_files(&dirs, 3);
+    assert_eq!((files.len(), truncated), (3, true));
+    let _ = fs::remove_dir_all(&dir);
+  }
+
+  #[test]
+  fn folders_are_walked_sixteen_levels_deep() {
+    let dir = scratch_dir("deep");
+    let mut at = dir.clone();
+    for level in 1..=MAX_FOLDER_DEPTH + 1 {
+      at.push("d");
+      fs::create_dir_all(&at).unwrap();
+      fs::write(at.join(format!("{level}.mp3")), b"").unwrap();
+    }
+    let (files, truncated) = collect_audio_files(std::slice::from_ref(&dir), MAX_LOCAL_FILES);
+    assert_eq!((files.len(), truncated), (MAX_FOLDER_DEPTH, false));
     let _ = fs::remove_dir_all(&dir);
   }
 }

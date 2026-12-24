@@ -8,6 +8,7 @@ use crate::user_data::{
 };
 use regex::Regex;
 use riff_core::discovery::{MULTI_ARTIST_EXCEPTIONS, artist_parts};
+use riff_core::local_media::MAX_LOCAL_FILES;
 use riff_core::services::takeout::Listened;
 use riff_core::util::{get_track_normalized_key, strip_youtube_topic};
 use serde_json::{Map, Value, json};
@@ -1559,8 +1560,9 @@ impl UserData {
       .filter(|key| !key.is_empty())
   }
 
-  /// `mergeLocalFiles`. Returns the number of tracks added.
-  pub fn merge_local_files(&mut self, new_tracks: Vec<Track>) -> usize {
+  /// `mergeLocalFiles`, [`MAX_LOCAL_FILES`] in all at most. Returns the number of tracks added and whether some
+  /// were left out.
+  pub fn merge_local_files(&mut self, new_tracks: Vec<Track>) -> (usize, bool) {
     let added_keys: HashSet<String> = new_tracks
       .iter()
       .flat_map(|track| {
@@ -1586,15 +1588,20 @@ impl UserData {
       .filter_map(|track| Self::local_key(track).map(str::to_string))
       .collect();
     let mut added = 0;
+    let mut left_out = false;
     for track in new_tracks {
       if let Some(key) = Self::local_key(&track).map(str::to_string)
         && existing.insert(key)
       {
+        if self.local_files.len() >= MAX_LOCAL_FILES {
+          left_out = true;
+          continue;
+        }
         self.local_files.push(track);
         added += 1;
       }
     }
-    added
+    (added, left_out)
   }
 
   /// `removeTracksFromLocalLibrary`. The files themselves are left to `/api/library-remove`.
@@ -2835,11 +2842,27 @@ mod tests {
     };
     assert_eq!(
       data.merge_local_files(vec![file("D:/a.mp3"), file("D:/b.mp3"), file("D:/a.mp3")]),
-      2
+      (2, false)
     );
     assert_eq!(data.local_files.len(), 2);
     assert_eq!(data.removed_local_paths, ["D:/z.mp3"]);
-    assert_eq!(data.merge_local_files(vec![file("D:/b.mp3")]), 0);
+    assert_eq!(data.merge_local_files(vec![file("D:/b.mp3")]), (0, false));
+  }
+
+  #[test]
+  fn local_files_stop_at_the_limit_known_ones_included() {
+    let file = |at: usize| Track {
+      path: Some(format!("D:/{at}.mp3")),
+      ..Track::default()
+    };
+    let mut data = data();
+    data.local_files = (1..MAX_LOCAL_FILES).map(file).collect();
+    assert_eq!(data.merge_local_files(vec![file(1), file(0)]), (1, false));
+    assert_eq!(
+      data.merge_local_files(vec![file(1), file(MAX_LOCAL_FILES)]),
+      (0, true)
+    );
+    assert_eq!(data.local_files.len(), MAX_LOCAL_FILES);
   }
 
   #[test]
