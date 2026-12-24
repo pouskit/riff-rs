@@ -1,4 +1,4 @@
-//! Tolerant reading of the YouTube Music rows and cards: search results, albums and playlists.
+//! Tolerant reading of the YouTube Music rows and cards: search results, artists, albums and playlists.
 //!
 //! The documents are untrusted: a bounded number of entries is read, at fixed paths, and every text is cut.
 
@@ -19,6 +19,12 @@ const MAX_ID_LEN: usize = 128;
 const MAX_URL_LEN: usize = 2048;
 /// Search tokens are longer than radio ones: 1052 characters seen for albums.
 const MAX_TOKEN_LEN: usize = 4096;
+/// Shelves read on an artist page.
+const MAX_SHELVES: usize = 20;
+/// Characters kept of a biography.
+const MAX_BIO: usize = 5000;
+/// Suffix of a square avatar of 544 pixels.
+const AVATAR_SIZE: &str = "=w544-h544-p-l90-rj";
 /// A shorter search result is a jingle or a teaser.
 const MIN_TRACK_SECONDS: i64 = 30;
 const UNKNOWN_ARTIST: &str = "Unknown Artist";
@@ -84,6 +90,42 @@ pub struct YtmCollection {
   pub year: String,
   pub cover: String,
   pub tracks: Vec<(u32, YtmTrack)>,
+  /// Token of the next tracks.
+  pub continuation: Option<String>,
+}
+
+/// Where the rest of a shelf of an artist is listed.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct YtmMore {
+  /// Browse id, `MPAD…`.
+  pub id: String,
+  pub params: String,
+}
+
+/// The page of an artist: its header and what its shelves list, without the same id twice.
+#[derive(Debug, Default)]
+pub struct YtmArtistPage {
+  pub name: String,
+  pub bio: String,
+  /// Largest picture of the header.
+  pub banner: String,
+  /// The same picture, square.
+  pub avatar: String,
+  /// Monthly audience, 0 when unknown.
+  pub fans: u64,
+  /// `RDEM…` list of the radio of the artist, empty when unknown.
+  pub radio_id: String,
+  /// `VL…` list of all the songs, empty when unknown.
+  pub songs_id: String,
+  pub tracks: Vec<YtmTrack>,
+  pub albums: Vec<YtmList>,
+  pub singles: Vec<YtmList>,
+  /// Videos, then live performances.
+  pub videos: Vec<YtmTrack>,
+  pub playlists: Vec<YtmList>,
+  pub related: Vec<YtmArtist>,
+  pub albums_more: Option<YtmMore>,
+  pub singles_more: Option<YtmMore>,
 }
 
 impl YtmTrack {
@@ -124,12 +166,9 @@ impl YtmItem {
     let (kind, mut value) = match self {
       Self::Song(track) => ("song", track.to_json()),
       Self::Video(track) => ("video", track.to_json()),
-      Self::Artist(artist) => (
-        "artist",
-        json!({ "id": artist.id, "name": artist.name, "avatar": artist.avatar, "fans": artist.fans }),
-      ),
-      Self::Album(list) => ("album", list_json(list)),
-      Self::Playlist(list) => ("playlist", list_json(list)),
+      Self::Artist(artist) => ("artist", artist.to_json()),
+      Self::Album(list) => ("album", list.to_json()),
+      Self::Playlist(list) => ("playlist", list.to_json()),
     };
     value["kind"] = Value::from(kind);
     value
@@ -140,15 +179,25 @@ impl YtmItem {
   }
 }
 
-fn list_json(list: &YtmList) -> Value {
-  json!({
-    "id": list.id,
-    "title": list.title,
-    "artist": list.artist,
-    "year": list.year,
-    "cover": list.cover,
-    "type": list.release
-  })
+impl YtmArtist {
+  #[must_use]
+  pub fn to_json(&self) -> Value {
+    json!({ "id": self.id, "name": self.name, "avatar": self.avatar, "fans": self.fans })
+  }
+}
+
+impl YtmList {
+  #[must_use]
+  pub fn to_json(&self) -> Value {
+    json!({
+      "id": self.id,
+      "title": self.title,
+      "artist": self.artist,
+      "year": self.year,
+      "cover": self.cover,
+      "type": self.release
+    })
+  }
 }
 
 #[must_use]
@@ -168,6 +217,24 @@ fn is_browse_id(id: &str, prefix: &str) -> bool {
 #[must_use]
 pub fn is_collection_id(id: &str) -> bool {
   is_browse_id(id, "MPRE") || is_browse_id(id, "VL")
+}
+
+/// Id of the page of an artist.
+#[must_use]
+pub fn is_artist_id(id: &str) -> bool {
+  is_browse_id(id, "UC")
+}
+
+/// Id of the whole list of albums or singles of an artist.
+#[must_use]
+pub fn is_releases_id(id: &str) -> bool {
+  is_browse_id(id, "MPAD")
+}
+
+/// Id of the radio list of an artist.
+#[must_use]
+pub fn is_radio_id(id: &str) -> bool {
+  is_browse_id(id, "RDEM")
 }
 
 pub(super) fn upgrade_thumbnail(url: &str) -> String {
@@ -225,6 +292,18 @@ fn text_of(node: Option<&Value>) -> String {
   out.trim().to_string()
 }
 
+/// Joined `runs` of a biography.
+fn long_text_of(node: Option<&Value>) -> String {
+  let mut out = String::new();
+  let mut room = MAX_BIO;
+  for run in entries(node.and_then(|n| n.get("runs"))) {
+    let text = cut(run.get("text").and_then(Value::as_str).unwrap_or(""), room);
+    room -= text.chars().count();
+    out.push_str(text);
+  }
+  out.trim().to_string()
+}
+
 fn page_type(endpoint: Option<&Value>) -> &str {
   endpoint
     .and_then(|e| {
@@ -257,24 +336,32 @@ fn video_type(watch: Option<&Value>) -> &str {
     .unwrap_or("")
 }
 
-/// Largest thumbnail (the last one) of a `musicThumbnailRenderer` holder; empty if unusable.
+/// Address of the largest picture (the last one) of a node holding a `musicThumbnailRenderer`; empty if unusable.
+fn picture_of(node: Option<&Value>) -> &str {
+  node
+    .and_then(|n| path(n, &["musicThumbnailRenderer", "thumbnail", "thumbnails"]))
+    .and_then(Value::as_array)
+    .and_then(|all| all.last())
+    .and_then(|t| t.get("url"))
+    .and_then(Value::as_str)
+    .filter(|url| url.len() <= MAX_URL_LEN && url.starts_with("https://"))
+    .unwrap_or_default()
+}
+
+/// Square cover of a row, a card or a header.
 fn thumbnail_of(renderer: &Value) -> String {
-  path(
-    renderer,
-    &[
-      "thumbnail",
-      "musicThumbnailRenderer",
-      "thumbnail",
-      "thumbnails",
-    ],
-  )
-  .and_then(Value::as_array)
-  .and_then(|all| all.last())
-  .and_then(|t| t.get("url"))
-  .and_then(Value::as_str)
-  .filter(|url| url.len() <= MAX_URL_LEN && url.starts_with("https://"))
-  .map(upgrade_thumbnail)
-  .unwrap_or_default()
+  upgrade_thumbnail(picture_of(
+    renderer
+      .get("thumbnail")
+      .or_else(|| renderer.get("thumbnailRenderer")),
+  ))
+}
+
+/// The picture of an artist cut to a square, from the address of its banner.
+fn avatar_of(banner: &str) -> String {
+  static SIZE: OnceLock<Regex> = OnceLock::new();
+  let size = SIZE.get_or_init(|| Regex::new(r"=w\d+-h\d+[^&]*$").expect("regex"));
+  size.replace(banner, AVATAR_SIZE).into_owned()
 }
 
 /// Part of a subtitle between two " • " runs.
@@ -434,7 +521,11 @@ fn classify(entry: Entry<'_>, card_artist: &str) -> Option<YtmItem> {
       return None;
     }
     let is_playlist = release == "Playlist";
-    let unknown = if is_playlist { "" } else { UNKNOWN_ARTIST };
+    let unknown = match card_artist {
+      _ if is_playlist => "",
+      "" => UNKNOWN_ARTIST,
+      name => name,
+    };
     let list = YtmList {
       id: id.to_string(),
       title,
@@ -524,6 +615,261 @@ fn parse_row(row: &Value, card_artist: &str) -> Option<YtmItem> {
     },
     card_artist,
   )
+}
+
+/// A `musicTwoRowItemRenderer` of a shelf or a grid.
+fn parse_two_row(card: &Value, card_artist: &str) -> Option<YtmItem> {
+  let watch = path(card, &["navigationEndpoint", "watchEndpoint"]);
+  classify(
+    Entry {
+      title: text_of(card.get("title")),
+      subtitle: segments(card.get("subtitle").into_iter()),
+      page: path(card, &["navigationEndpoint", "browseEndpoint"]),
+      video_id: watch.and_then(|w| w.get("videoId")?.as_str()),
+      video_type: video_type(watch),
+      thumbnail: thumbnail_of(card),
+      badge: has_explicit_badge(card.get("subtitleBadges")),
+    },
+    card_artist,
+  )
+}
+
+/// A row of an opened album or playlist, with the length of its own column.
+fn shelf_track(row: &Value) -> Option<YtmTrack> {
+  let (YtmItem::Song(mut track) | YtmItem::Video(mut track)) = parse_row(row, "")? else {
+    return None;
+  };
+  let length = text_of(row.get("fixedColumns").and_then(|columns| {
+    columns
+      .get(0)?
+      .get("musicResponsiveListItemFixedColumnRenderer")?
+      .get("text")
+  }));
+  if parse_length(&length) > 0 {
+    track.duration = parse_length(&length);
+  }
+  Some(track)
+}
+
+/// Token of the tracks that follow, held by the last entry of a list.
+fn next_tracks_token(entries: &[Value]) -> Option<String> {
+  path(
+    entries.last()?,
+    &[
+      "continuationItemRenderer",
+      "continuationEndpoint",
+      "continuationCommand",
+      "token",
+    ],
+  )?
+  .as_str()
+  .filter(|token| is_search_token(token))
+  .map(str::to_string)
+}
+
+/// The sections of the first tab of a one column page.
+fn single_column(doc: &Value) -> Option<&Vec<Value>> {
+  path(
+    doc,
+    &["contents", "singleColumnBrowseResultsRenderer", "tabs"],
+  )
+  .and_then(|tabs| tabs.get(0))
+  .and_then(|tab| {
+    path(
+      tab,
+      &["tabRenderer", "content", "sectionListRenderer", "contents"],
+    )
+  })
+  .and_then(Value::as_array)
+}
+
+/// The "More" button of a shelf, when it opens a list of releases.
+fn more_of(header: Option<&Value>) -> Option<YtmMore> {
+  let endpoint = path(
+    header?,
+    &[
+      "moreContentButton",
+      "buttonRenderer",
+      "navigationEndpoint",
+      "browseEndpoint",
+    ],
+  )?;
+  let id = endpoint.get("browseId")?.as_str()?;
+  let params = endpoint.get("params")?.as_str()?;
+  (is_releases_id(id) && is_search_token(params)).then(|| YtmMore {
+    id: id.to_string(),
+    params: params.to_string(),
+  })
+}
+
+/// Fills `page` with the cards of a carousel: what each one is decides where it goes.
+fn read_carousel(shelf: &Value, seen: &mut HashSet<String>, page: &mut YtmArtistPage) {
+  let header = path(shelf, &["header", "musicCarouselShelfBasicHeaderRenderer"]);
+  let singles = text_of(header.and_then(|h| h.get("title"))).starts_with("Single");
+  if let Some(more) = more_of(header) {
+    if singles {
+      page.singles_more = Some(more);
+    } else {
+      page.albums_more = Some(more);
+    }
+  }
+  let cards = shelf.get("contents").and_then(Value::as_array);
+  for card in cards.into_iter().flatten().take(MAX_ITEMS) {
+    let Some(item) = card
+      .get("musicTwoRowItemRenderer")
+      .and_then(|card| parse_two_row(card, &page.name))
+    else {
+      continue;
+    };
+    if !seen.insert(item.id().to_string()) {
+      continue;
+    }
+    match item {
+      YtmItem::Album(mut list) if singles => {
+        if list.release == "Album" {
+          list.release = "Single";
+        }
+        page.singles.push(list);
+      }
+      YtmItem::Album(list) => page.albums.push(list),
+      YtmItem::Playlist(list) => page.playlists.push(list),
+      YtmItem::Artist(artist) => page.related.push(artist),
+      YtmItem::Song(track) | YtmItem::Video(track) => page.videos.push(track),
+    }
+  }
+}
+
+/// `browse` of an artist. `None` when the document is not the page of one.
+#[must_use]
+pub fn parse_artist(doc: &Value) -> Option<YtmArtistPage> {
+  let header = doc.get("header")?;
+  let header = header
+    .get("musicImmersiveHeaderRenderer")
+    .or_else(|| header.get("musicVisualHeaderRenderer"))?;
+  let banner = picture_of(header.get("thumbnail"));
+  let mut page = YtmArtistPage {
+    name: text_of(header.get("title")),
+    bio: long_text_of(header.get("description")),
+    banner: banner.to_string(),
+    avatar: avatar_of(banner),
+    fans: audience(&text_of(header.get("monthlyListenerCount"))).unwrap_or(0),
+    radio_id: path(
+      header,
+      &[
+        "startRadioButton",
+        "buttonRenderer",
+        "navigationEndpoint",
+        "watchEndpoint",
+        "playlistId",
+      ],
+    )
+    .and_then(Value::as_str)
+    .filter(|id| is_radio_id(id))
+    .unwrap_or_default()
+    .to_string(),
+    ..Default::default()
+  };
+  if page.name.is_empty() {
+    return None;
+  }
+  let mut seen = HashSet::new();
+  for section in single_column(doc).into_iter().flatten().take(MAX_SHELVES) {
+    if let Some(shelf) = section.get("musicShelfRenderer") {
+      if page.songs_id.is_empty() {
+        page.songs_id = path(shelf, &["bottomEndpoint", "browseEndpoint", "browseId"])
+          .and_then(Value::as_str)
+          .filter(|id| is_browse_id(id, "VL"))
+          .unwrap_or_default()
+          .to_string();
+      }
+      let rows = shelf.get("contents").and_then(Value::as_array);
+      for row in rows.into_iter().flatten().take(MAX_ITEMS) {
+        if let Some(YtmItem::Song(track) | YtmItem::Video(track)) = row
+          .get("musicResponsiveListItemRenderer")
+          .and_then(|row| parse_row(row, &page.name))
+          && seen.insert(track.id.clone())
+        {
+          page.tracks.push(track);
+        }
+      }
+    } else if let Some(shelf) = section.get("musicCarouselShelfRenderer") {
+      read_carousel(shelf, &mut seen, &mut page);
+    }
+  }
+  Some(page)
+}
+
+/// The grid of all the albums or singles of an artist.
+#[must_use]
+pub fn parse_releases(doc: &Value) -> Vec<YtmItem> {
+  let artist = text_of(path(doc, &["header", "musicHeaderRenderer", "title"]));
+  let cards = single_column(doc)
+    .into_iter()
+    .flatten()
+    .take(MAX_SHELVES)
+    .find_map(|section| path(section, &["gridRenderer", "items"]))
+    .and_then(Value::as_array);
+  let mut seen = HashSet::new();
+  cards
+    .into_iter()
+    .flatten()
+    .take(MAX_ITEMS)
+    .filter_map(|card| parse_two_row(card.get("musicTwoRowItemRenderer")?, &artist))
+    .filter(|item| matches!(item, YtmItem::Album(_)) && seen.insert(item.id().to_string()))
+    .collect()
+}
+
+/// The next tracks of a list, and the token of those after them.
+#[must_use]
+pub fn parse_more_tracks(doc: &Value) -> (Vec<YtmTrack>, Option<String>) {
+  let entries = entries(doc.get("onResponseReceivedActions"))
+    .find_map(|action| {
+      path(
+        action,
+        &["appendContinuationItemsAction", "continuationItems"],
+      )
+    })
+    .and_then(Value::as_array)
+    .map_or(&[][..], Vec::as_slice);
+  let tracks = entries
+    .iter()
+    .take(MAX_ITEMS)
+    .filter_map(|entry| shelf_track(entry.get("musicResponsiveListItemRenderer")?))
+    .collect();
+  (tracks, next_tracks_token(entries))
+}
+
+/// The linked artist named `is_wanted` among the rows of a search.
+#[must_use]
+pub fn linked_artist(doc: &Value, is_wanted: impl Fn(&str) -> bool) -> Option<String> {
+  let sections = path(doc, &["contents", "tabbedSearchResultsRenderer", "tabs"])
+    .and_then(|tabs| tabs.get(0))
+    .and_then(|tab| {
+      path(
+        tab,
+        &["tabRenderer", "content", "sectionListRenderer", "contents"],
+      )
+    })
+    .and_then(Value::as_array);
+  sections
+    .into_iter()
+    .flatten()
+    .take(MAX_SHELVES)
+    .filter_map(|section| path(section, &["musicShelfRenderer", "contents"])?.as_array())
+    .flat_map(|rows| rows.iter().take(MAX_ITEMS))
+    .filter_map(|row| row.get("musicResponsiveListItemRenderer"))
+    .flat_map(|row| (1..5).filter_map(|index| column(row, index)))
+    .flat_map(|text| entries(text.get("runs")))
+    .find_map(|run| {
+      let endpoint = path(run, &["navigationEndpoint", "browseEndpoint"]);
+      if page_type(endpoint) != "MUSIC_PAGE_TYPE_ARTIST"
+        || !is_wanted(run.get("text")?.as_str()?.trim())
+      {
+        return None;
+      }
+      let id = endpoint?.get("browseId")?.as_str()?;
+      is_artist_id(id).then(|| id.to_string())
+    })
 }
 
 /// The `musicCardShelfRenderer` of the top result.
@@ -628,15 +974,13 @@ pub fn parse_search(doc: &Value) -> YtmSearchPage {
 }
 
 /// `browse` of an album or a playlist, first page. Every track is kept, short interludes included.
+/// Albums and playlists come in two columns, the songs of an artist in one.
 #[must_use]
 pub fn parse_browse(doc: &Value) -> YtmCollection {
   let mut out = YtmCollection::default();
-  let Some(columns) = path(doc, &["contents", "twoColumnBrowseResultsRenderer"]) else {
-    return out;
-  };
+  let columns = path(doc, &["contents", "twoColumnBrowseResultsRenderer"]);
   let header = columns
-    .get("tabs")
-    .and_then(|tabs| tabs.get(0))
+    .and_then(|columns| columns.get("tabs")?.get(0))
     .and_then(|tab| {
       path(
         tab,
@@ -664,39 +1008,40 @@ pub fn parse_browse(doc: &Value) -> YtmCollection {
       .find(|text| is_year(text))
       .unwrap_or_default();
     out.cover = thumbnail_of(header);
+  } else {
+    out.title = text_of(path(doc, &["header", "musicHeaderRenderer", "title"]));
   }
 
-  let shelf = path(
-    columns,
-    &["secondaryContents", "sectionListRenderer", "contents"],
-  )
-  .and_then(|sections| {
-    entries(Some(sections)).find_map(|section| {
+  let sections = match columns {
+    Some(columns) => path(
+      columns,
+      &["secondaryContents", "sectionListRenderer", "contents"],
+    )
+    .and_then(Value::as_array),
+    None => single_column(doc),
+  };
+  let shelf = sections
+    .into_iter()
+    .flatten()
+    .take(MAX_SHELVES)
+    .find_map(|section| {
       section
         .get("musicShelfRenderer")
         .or_else(|| section.get("musicPlaylistShelfRenderer"))
     })
-  })
-  .and_then(|shelf| shelf.get("contents"))
-  .and_then(Value::as_array);
-  for (position, entry) in (1..).zip(shelf.into_iter().flatten().take(MAX_ITEMS)) {
+    .and_then(|shelf| shelf.get("contents"))
+    .and_then(Value::as_array)
+    .map_or(&[][..], Vec::as_slice);
+  for (position, entry) in (1..).zip(shelf.iter().take(MAX_ITEMS)) {
     let Some(row) = entry.get("musicResponsiveListItemRenderer") else {
       continue;
     };
-    let Some(YtmItem::Song(mut track) | YtmItem::Video(mut track)) = parse_row(row, "") else {
+    let Some(track) = shelf_track(row) else {
       continue;
     };
-    let length = text_of(row.get("fixedColumns").and_then(|columns| {
-      columns
-        .get(0)?
-        .get("musicResponsiveListItemFixedColumnRenderer")?
-        .get("text")
-    }));
-    if parse_length(&length) > 0 {
-      track.duration = parse_length(&length);
-    }
     let number = text_of(row.get("index")).parse().unwrap_or(position);
     out.tracks.push((number, track));
   }
+  out.continuation = next_tracks_token(shelf);
   out
 }

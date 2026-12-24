@@ -8,18 +8,23 @@
       "trackCount": "*",
       "year": "*"
     },
+    "continuation": "*",
     "success": "*",
     "tracks": [
       {
+        "album": "*",
         "artist": "*",
         "disc": "*",
         "duration": "*",
         "durationMs": "*",
         "id": "*",
+        "isCached": "*",
         "isExplicit": "*",
         "no": "*",
+        "platform": "*",
         "thumbnail": "*",
-        "title": "*"
+        "title": "*",
+        "url": "*"
       }
     ]
   },
@@ -27,6 +32,6 @@
     "content-type": "application/json"
   },
   "kind": "shape",
-  "request": "GET /api/albums/tracks?title=Discovery\u0026artist=Daft%20Punk",
+  "request": "GET /api/ytm/album?id=MPREb_K8qWMWVqXGi",
   "status": "200"
 }

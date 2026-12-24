@@ -995,6 +995,17 @@ pub mod album_detail {
   /// Column height (460 screen px on `08-album.png`, title on two lines, plus the two lines of list buttons):
   /// only used to know whether the page overflows and shows the scrollbar.
   pub const SIDE_HEIGHT_ESTIMATE: f32 = css(589.0);
+  /// Width of the page under which the column becomes a card above the list, its fixed height and the gap under it.
+  pub const NARROW_BELOW: f32 = 760.0;
+  pub const NARROW_CARD: f32 = css(206.0);
+  pub const NARROW_GAP: f32 = css(16.0);
+  /// Gap of the texts of that card, and its cover: a share of the width, within these sides.
+  pub const NARROW_TEXT_GAP: f32 = css(8.0);
+  pub const NARROW_COVER_SHARE: f32 = 0.3;
+  pub const NARROW_COVER_MIN: f32 = css(96.0);
+  pub const NARROW_COVER_MAX: f32 = css(166.0);
+  /// Height of the "Loading more tracks" line under the list.
+  pub const MORE_HEIGHT: f32 = css(40.0);
   /// Gap of the "Play", "Shuffle", "Radio" and "..." buttons of the column.
   pub const ACTIONS_GAP: f32 = css(8.0);
   /// Page height the column keeps for what is around the cover, and the smallest cover in a low window.
@@ -1057,7 +1068,7 @@ pub mod album_detail {
 /// `ui-reference/screens/09-artiste.png` (1920 x 1080 screen px, zoom 0.945) and `styles.css:1779-2135`,
 /// `9588-9596`, `9661`, `10464`.
 pub mod artist {
-  use super::{css, playbar::FONT_SCALE, track_row};
+  use super::{css, track_row};
 
   /// `.artist-hero`: `height: clamp(340px, 46vh, 480px)` (`styles.css:1803`). `46vh` is in screen pixels of the window.
   pub const HERO_MIN: f32 = css(340.0);
@@ -1111,27 +1122,6 @@ pub mod artist {
   pub const FANS_MARGIN: f32 = css(8.0);
   pub const FANS_TEXT: f32 = css(14.0);
 
-  /// `.artist-horiz-tabs`: `gap: 16px; padding: 14px 32px 0`, 1 px bottom border (`outline-variant` at 55 %), `margin-bottom: 4px` (`styles.css:2083`).
-  pub const TABS_GAP: f32 = css(16.0);
-  pub const TABS_PADDING_TOP: f32 = css(14.0);
-  pub const TABS_BORDER_SHARE: f32 = 0.55;
-  pub const TABS_MARGIN: f32 = css(4.0);
-  /// `.artist-horiz-tab`: `min-width: 168px; padding: 12px 32px 13px; gap: 6px`, 14 px top corners, 20 px icon,
-  /// texte `13px x --font-scale` (500, 600 actif) (`styles.css:2088-2106`).
-  pub const TAB_MIN_WIDTH: f32 = css(168.0);
-  pub const TAB_PADDING_TOP: f32 = css(12.0);
-  pub const TAB_PADDING_BOTTOM: f32 = css(13.0);
-  pub const TAB_PADDING_X: f32 = css(32.0);
-  pub const TAB_GAP: f32 = css(6.0);
-  pub const TAB_RADIUS: f32 = css(14.0);
-  pub const TAB_ICON: f32 = 20.0;
-  pub const TAB_TEXT: f32 = css(13.0 * FONT_SCALE);
-  /// Hover of an inactive tab: `on-surface` at 5 %; active: 10 % (`styles.css:2107-2108`).
-  pub const TAB_HOVER_SHARE: f32 = 0.05;
-  pub const TAB_ACTIVE_SHARE: f32 = 0.10;
-  /// Active tab bar: 42 x 3 px, `on-surface` (`styles.css:2109-2125`).
-  pub const TAB_BAR_WIDTH: f32 = css(42.0);
-  pub const TAB_BAR_HEIGHT: f32 = css(3.0);
   /// `.artist-content-section` : `gap: 12px` (`styles.css:1994`).
   pub const CONTENT_GAP: f32 = css(12.0);
 

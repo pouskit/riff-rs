@@ -882,7 +882,16 @@ fn an_account_round_trip_keeps_the_data_and_contains_no_secret() {
   let read = read_account(&path).unwrap();
 
   let mut other = self::app();
+  let pinned = crate::track_sound::TrackChoice::Preset("p_slowed".to_string());
+  other
+    .data
+    .pin_track_sound("kept".to_string(), pinned.clone());
   send(&mut other, ManageMessage::AccountRead(Ok(Some(read))));
+  assert_eq!(
+    other.data.track_sound("kept"),
+    Some(&pinned),
+    "not in the file, not lost"
+  );
   assert_eq!(other.data.favorites.len(), 1);
   assert_eq!(other.data.playlists[0].name.as_deref(), Some("P"));
   assert_eq!(

@@ -281,14 +281,17 @@ impl Driver {
     self.feed(&[Event::Mouse(mouse::Event::CursorMoved { position: point })]);
   }
 
-  /// Turns the wheel over `point`; a negative `dy` scrolls down, as far as the content goes.
-  pub fn wheel(&mut self, point: Point, dy: f32) {
-    self.note(&format!("wheel {dy} at ({:.0}, {:.0})", point.x, point.y));
+  /// Turns the wheel by `lines` at `point`, negative downwards.
+  pub fn wheel(&mut self, point: Point, lines: f32) {
+    self.note(&format!(
+      "wheel {lines} at ({:.0}, {:.0})",
+      point.x, point.y
+    ));
     self.cursor = Some(point);
     self.feed(&[
       Event::Mouse(mouse::Event::CursorMoved { position: point }),
       Event::Mouse(mouse::Event::WheelScrolled {
-        delta: mouse::ScrollDelta::Pixels { x: 0.0, y: dy },
+        delta: mouse::ScrollDelta::Lines { x: 0.0, y: lines },
       }),
     ]);
   }
@@ -636,6 +639,18 @@ impl Driver {
       },
     ));
     self.send_quiet(Message::Ui(UiMessage::HomeRowScrolled(row, x)));
+  }
+
+  /// Scrolls the page whose `scrollable` is named `id` down to `y`, as a wheel would.
+  pub fn scroll_page(&mut self, id: &'static str, y: f32) {
+    self.note(&format!("scroll {id} to {y}"));
+    self.operate(scrollable::scroll_to(
+      iced::widget::Id::new(id),
+      AbsoluteOffset {
+        x: None,
+        y: Some(y),
+      },
+    ));
   }
 
   fn note(&mut self, text: &str) {

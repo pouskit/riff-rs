@@ -6,8 +6,11 @@ use crate::library::{self, FAVORITES_SCOPE};
 use crate::screens::Screen;
 use crate::theme::icons;
 use crate::ui::{ListCommand, ListId, ListRef, ReplyTag, UiMessage};
-use crate::update::{album_payload, album_tracks_request, toast_effect, toast_effect_kind};
-use crate::user_data::{SavedAlbum, Track};
+use crate::update::{
+  RADIO_ID, album_payload, album_tracks_request, artist_tracks, songs_request, toast_effect,
+  toast_effect_kind,
+};
+use crate::user_data::{AlbumKind, SavedAlbum, Track};
 use crate::widgets::menu::{Menu, MenuItem};
 use crate::widgets::toast::ToastKind;
 use iced::Point;
@@ -17,11 +20,11 @@ use serde_json::Value;
 const FAVORITES_EXPORT_NAME: &str = "Liked Songs";
 
 fn is_mix(album: &SavedAlbum) -> bool {
-  album.kind.as_deref() == Some("Daily Mix")
+  album.list_kind() == AlbumKind::Mix
 }
 
 fn is_local(album: &SavedAlbum) -> bool {
-  album.kind.as_deref() == Some("Local Album")
+  album.list_kind() == AlbumKind::Local
 }
 
 fn same_album(a: &SavedAlbum, b: &SavedAlbum) -> bool {
@@ -68,17 +71,28 @@ impl App {
       self.ui.list_ticket += 1;
       (self.ui.list_ticket, self.player.track_gen)
     });
-    if let Some(tracks) = self.list_tracks(&list) {
+    let tag = ReplyTag::ListTracks {
+      list: Box::new(list.clone()),
+      command,
+      ticket,
+    };
+    if let Some(id) = self.unread_songs(&list, command) {
+      effects.push(songs_request(tag, &id));
+    } else if let Some(tracks) = self.list_tracks(&list) {
       effects.extend(self.run_list(&list, command, tracks));
     } else if let ListRef::Album(album) = &list {
-      let tag = ReplyTag::ListTracks {
-        list: Box::new(list.clone()),
-        command,
-        ticket,
-      };
-      effects.push(album_tracks_request(tag, album));
+      effects.push(album_tracks_request(tag, album, true));
     }
     effects
+  }
+
+  /// The list of all the songs of the artist page, when playing it needs them and they are not there yet.
+  fn unread_songs(&self, list: &ListRef, command: ListCommand) -> Option<String> {
+    let view = &self.ui.artist;
+    let wanted = matches!(command, ListCommand::Play | ListCommand::Shuffle)
+      && matches!(list, ListRef::Artist(name) if view.name == *name)
+      && !view.all_songs;
+    view.songs_id.clone().filter(|_| wanted)
   }
 
   /// The tracks asked for by [`App::list_command`]. A command that starts something is forgotten if another one
@@ -93,17 +107,41 @@ impl App {
     if ticket.is_some_and(|ticket| ticket != (self.ui.list_ticket, self.player.track_gen)) {
       return Vec::new();
     }
-    let ListRef::Album(album) = &list else {
-      return Vec::new();
-    };
-    let Ok(value) = album_payload(result) else {
-      return vec![toast_effect_kind(
-        "Failed to load album tracks",
-        ToastKind::Error,
-      )];
-    };
-    let tracks = self.album_tracks_from(&value, &mut (**album).clone());
-    self.run_list(&list, command, tracks)
+    let failed = || toast_effect_kind("Failed to load album tracks", ToastKind::Error);
+    match &list {
+      ListRef::Album(album) => {
+        let Ok(value) = album_payload(result) else {
+          return vec![failed()];
+        };
+        let mut opened = (**album).clone();
+        let mut effects = self.remember_album_id(&mut opened, &value);
+        // The rest of a long list may not have come.
+        if !value["continuation"].is_null() {
+          effects.push(failed());
+        }
+        let tracks = self.album_tracks_from(&value, &mut opened);
+        effects.extend(self.run_list(&list, command, tracks));
+        effects
+      }
+      ListRef::Artist(name) => {
+        let shown = self.ui.artist.name == *name;
+        let tracks = match album_payload(result) {
+          Ok(value) => {
+            let tracks = artist_tracks(&value["tracks"]);
+            if shown {
+              self.ui.artist.tracks.clone_from(&tracks);
+              self.ui.artist.all_songs = true;
+            }
+            tracks
+          }
+          // The five songs shown.
+          Err(_) if shown => self.ui.artist.tracks.clone(),
+          Err(_) => return vec![failed()],
+        };
+        self.run_list(&list, command, tracks)
+      }
+      _ => Vec::new(),
+    }
   }
 
   /// Tracks of a list, in displayed order. `None`: an album whose tracks only the core knows.
@@ -124,6 +162,7 @@ impl App {
     if self.screen == Screen::Album
       && !view.tracks.is_empty()
       && !view.loading
+      && !view.loading_more
       && same_album(&view.album, album)
     {
       return Some(view.tracks.clone());
@@ -180,7 +219,14 @@ impl App {
           ListRef::Album(_) | ListRef::Artist(_) => 0,
           _ => self.player.random_below(tracks.len()),
         };
-        self.start_track_radio(tracks.swap_remove(seed))
+        let mut seed = tracks.swap_remove(seed);
+        if let ListRef::Artist(name) = list
+          && self.ui.artist.name == *name
+          && let Some(id) = &self.ui.artist.radio_id
+        {
+          seed.extra.insert(RADIO_ID.to_string(), id.clone().into());
+        }
+        self.start_track_radio(seed)
       }
       ListCommand::Save | ListCommand::DownloadAll | ListCommand::Export => Vec::new(),
     }

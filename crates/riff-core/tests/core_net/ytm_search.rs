@@ -1,21 +1,19 @@
-//! `/api/ytm/search` and the YouTube Music albums and playlists of `/api/albums/tracks`, on the responses recorded
-//! on 2026-12-23 (`tests/fixtures/ytm_*.json`).
+//! `/api/ytm/search`, on the responses recorded on 2026-12-23 (`tests/fixtures/ytm_*.json`).
 
 use crate::common::{
   core_hand_written, core_offline, core_search_families, json_of, misses, query, requests,
-  write_fixture, write_fixture_with_body,
+  write_fixture_with_body,
 };
 use crate::search::yt_payload;
 use riff_core::core::Core;
+use riff_core::dispatch;
 use riff_core::reply::Method;
 use riff_core::services::search::YTM_CLIENT_VERSION;
-use riff_core::{discovery, dispatch};
 use serde_json::{Value, json};
 use std::path::Path;
 use std::sync::Arc;
 
 const SEARCH_URL: &str = "https://music.youtube.com/youtubei/v1/search?prettyPrint=false";
-const BROWSE_URL: &str = "https://music.youtube.com/youtubei/v1/browse?prettyPrint=false";
 const YT_URL: &str = "https://www.youtube.com/youtubei/v1/search?prettyPrint=false";
 
 const ALL_ARTIST: &str = include_str!("../fixtures/ytm_search_all-artist.json");
@@ -24,8 +22,6 @@ const SONGS1: &str = include_str!("../fixtures/ytm_search_songs1.json");
 const SONGS2: &str = include_str!("../fixtures/ytm_search_songs2.json");
 const VIDEOS: &str = include_str!("../fixtures/ytm_search_videos.json");
 const ALBUMS: &str = include_str!("../fixtures/ytm_search_albums.json");
-const ALBUM: &str = include_str!("../fixtures/ytm_browse_album.json");
-const PLAYLIST: &str = include_str!("../fixtures/ytm_browse_playlist.json");
 
 const SONGS: &str = "EgWKAQIIAWoSEAUQCRAEEAMQChAOEBAQFRAR";
 const VIDEOS_FILTER: &str = "EgWKAQIQAWoSEAUQCRAEEAMQChAOEBAQFRAR";
@@ -34,7 +30,6 @@ const ARTISTS_FILTER: &str = "EgWKAQIgAWoSEAUQCRAEEAMQChAOEBAQFRAR";
 const PLAYLISTS_FILTER: &str = "EgeKAQQoAEABahIQBRAJEAQQAxAKEA4QEBAVEBE%3D";
 
 const ALBUM_ID: &str = "MPREb_K8qWMWVqXGi";
-const PLAYLIST_ID: &str = "VLRDCLAK5uy_n20FRYQXNt1p1wS55Nj2r14IouO5weaYU";
 
 const YT_RESULT: &str = r#"{"contents":{"twoColumnSearchResultsRenderer":{"primaryContents":{"sectionListRenderer":{"contents":[{"itemSectionRenderer":{"contents":[
   {"videoRenderer":{"videoId":"hw0000000aa","title":{"runs":[{"text":"Fake Song"}]},"ownerText":{"runs":[{"text":"Fake Artist - Topic"}]},"lengthText":{"simpleText":"3:21"},"thumbnail":{"thumbnails":[{"url":"https://i.ytimg.com/vi/hw0000000aa/hq.jpg"}]}}}
@@ -67,11 +62,6 @@ fn write_search(dir: &Path, q: &str, params: Option<&str>, status: u16, response
 fn write_next(dir: &Path, token: &str, status: u16, response: &str) {
   let body = json!({ "context": context(), "continuation": token });
   write_json(dir, SEARCH_URL, &body, status, response);
-}
-
-fn write_browse(dir: &Path, id: &str, status: u16, response: &str) {
-  let body = json!({ "context": context(), "browseId": id });
-  write_json(dir, BROWSE_URL, &body, status, response);
 }
 
 async fn call(core: &Arc<Core>, pairs: &[(&str, &str)]) -> (u16, Value) {
@@ -523,123 +513,5 @@ async fn a_hostile_response_is_read_within_bounds() {
   ] {
     let body = found("evil", "all", None, response).await;
     assert_eq!((&body["top"], &body["items"]), (&Value::Null, &json!([])));
-  }
-}
-
-async fn tracks(core: &Core, pairs: &[(&str, &str)]) -> (u16, Value) {
-  json_of(discovery::album_tracks(core, query(pairs)).await)
-}
-
-#[tokio::test]
-async fn a_found_album_opens_with_its_youtube_tracks() {
-  let core = core_hand_written(|dir| write_browse(dir, ALBUM_ID, 200, ALBUM));
-  let pairs = [("id", ALBUM_ID), ("title", "x"), ("artist", "y")];
-  let (status, body) = tracks(&core, &pairs).await;
-  assert_eq!(misses(), Vec::<String>::new());
-  assert_eq!((status, &body["success"]), (200, &json!(true)));
-  let album = &body["album"];
-  assert_eq!(
-    *album,
-    json!({
-      "id": ALBUM_ID, "title": "Random Access Memories", "artist": "Daft Punk", "year": "2013",
-      "cover": album["cover"], "trackCount": 13
-    })
-  );
-  let cover = album["cover"].as_str().expect("cover");
-  assert!(cover.ends_with("=w544-h544"));
-  let list = list(&body, "tracks");
-  assert_eq!(list.len(), 13);
-  for (n, track) in list.iter().enumerate() {
-    assert_eq!(track["no"], n + 1);
-    assert_eq!(track["thumbnail"], cover);
-    assert!(
-      track["artist"]
-        .as_str()
-        .is_some_and(|a| a.starts_with("Daft Punk"))
-    );
-    assert_eq!(track["album"], "Random Access Memories");
-    assert_eq!(track["platform"], "youtube");
-    assert!(track["duration"].as_i64().is_some_and(|d| d > 0));
-    let id = track["id"].as_str().expect("id");
-    assert_eq!(id.len(), 11);
-    assert_eq!(
-      track["url"],
-      format!("https://www.youtube.com/watch?v={id}")
-    );
-  }
-  assert_eq!(
-    (&list[0]["title"], &list[0]["duration"]),
-    (&json!("Give Life Back to Music"), &json!(276))
-  );
-
-  requests();
-  assert_eq!(tracks(&core, &pairs).await.1, body);
-  assert!(requests().is_empty(), "cached");
-}
-
-#[tokio::test]
-async fn a_found_playlist_opens_with_its_first_page() {
-  let core = core_hand_written(|dir| write_browse(dir, PLAYLIST_ID, 200, PLAYLIST));
-  let (status, body) = tracks(&core, &[("id", PLAYLIST_ID)]).await;
-  assert_eq!(misses(), Vec::<String>::new());
-  assert_eq!(status, 200);
-  assert_eq!(body["album"]["title"], "Presenting Daft Punk");
-  assert_eq!(body["album"]["artist"], "YouTube Music");
-  assert_eq!(body["album"]["trackCount"], 25);
-  let list = list(&body, "tracks");
-  assert_eq!(list.len(), 25);
-  let starboy = &list[12];
-  assert_eq!(
-    (&starboy["artist"], &starboy["duration"], &starboy["no"]),
-    (&json!("The Weeknd"), &json!(274), &json!(13))
-  );
-  assert!(
-    list
-      .iter()
-      .all(|t| t["thumbnail"] != body["album"]["cover"])
-  );
-}
-
-#[tokio::test]
-async fn an_album_youtube_music_refuses_is_looked_up_by_name_never_by_its_id() {
-  let core = core_hand_written(|dir| {
-    write_browse(dir, ALBUM_ID, 500, "error");
-    write_fixture(
-      dir,
-      "GET",
-      "https://itunes.apple.com/search?term=Daft%20Punk%20Discovery&entity=song&limit=25",
-      200,
-      r#"{"results":[{"wrapperType":"track","kind":"song","trackId":1,"trackName":"Aerodynamic","artistName":"Daft Punk"}]}"#,
-      "application/json",
-    );
-  });
-  let pairs = [
-    ("id", ALBUM_ID),
-    ("title", "Discovery"),
-    ("artist", "Daft Punk"),
-  ];
-  let (status, body) = tracks(&core, &pairs).await;
-  assert_eq!(misses(), Vec::<String>::new());
-  assert_eq!(status, 200);
-  assert_eq!(body["album"]["id"], ALBUM_ID);
-  assert_eq!(body["tracks"][0]["title"], "Aerodynamic");
-  let asked = requests();
-  assert_eq!(asked.len(), 2, "{asked:?}");
-  assert!(!asked[1].contains(ALBUM_ID));
-}
-
-#[tokio::test]
-async fn a_failed_playlist_or_an_invalid_id_reaches_no_other_service() {
-  let long = format!("VL{}", "a".repeat(200));
-  for (id, sent) in [(PLAYLIST_ID, 1), (long.as_str(), 0), ("VL../x", 0)] {
-    let core = core_offline();
-    let (status, body) = tracks(&core, &[("id", id), ("title", "Mix"), ("artist", "x")]).await;
-    assert_eq!(
-      (status, &body["error"]),
-      (404, &json!("Failed to load album"))
-    );
-    let missed = misses();
-    assert_eq!(missed.len(), sent, "{missed:?}");
-    assert!(missed.iter().all(|m| m.contains("music.youtube.com")));
   }
 }

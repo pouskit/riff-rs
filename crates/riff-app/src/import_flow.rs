@@ -281,6 +281,7 @@ impl App {
       Effect::UpdateYtDlp,
     ];
     effects.extend(self.startup_sound());
+    effects.extend(self.sync_track_sound());
     effects.extend(self.startup_proxy());
     effects.extend(self.start_home());
     // After the first screen: any network translation never starts earlier.

@@ -2,6 +2,7 @@
 
 use crate::settings::LegacyStorage;
 use crate::track_sort;
+use crate::track_sound::{MAX_TRACK_SOUNDS, PinnedSound};
 use riff_core::backup::Reason;
 use riff_core::persist::{CURRENT_VERSION, Loaded, Store, lenient};
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
@@ -450,8 +451,38 @@ pub struct SavedAlbum {
     skip_serializing_if = "Option::is_none"
   )]
   pub track_count: Option<f64>,
+  /// YouTube Music id of an album saved under the id of another service; `id` is never changed.
+  #[serde(
+    default,
+    deserialize_with = "de_string",
+    skip_serializing_if = "Option::is_none"
+  )]
+  pub ytm_id: Option<String>,
   #[serde(flatten)]
   pub extra: Map<String, Value>,
+}
+
+/// What the `type` of a [`SavedAlbum`] stands for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AlbumKind {
+  Album,
+  Playlist,
+  /// Daily mix.
+  Mix,
+  /// Album of the local files.
+  Local,
+}
+
+impl SavedAlbum {
+  #[must_use]
+  pub fn list_kind(&self) -> AlbumKind {
+    match self.kind.as_deref() {
+      Some("Playlist") => AlbumKind::Playlist,
+      Some("Daily Mix") => AlbumKind::Mix,
+      Some("Local Album") => AlbumKind::Local,
+      _ => AlbumKind::Album,
+    }
+  }
 }
 
 /// Outcome of the MusicBrainz artist lookup. `Ambiguous` is never retried.
@@ -506,6 +537,9 @@ pub struct FavoriteArtist {
   /// Set after the first release check: releases found before it are never notified.
   #[serde(rename = "releasesBaselineMs", skip_serializing_if = "Option::is_none")]
   pub releases_baseline_ms: Option<i64>,
+  /// YouTube Music id of the artist, once found.
+  #[serde(rename = "ytmId", skip_serializing_if = "Option::is_none")]
+  pub ytm_id: Option<String>,
   #[serde(flatten)]
   pub extra: Map<String, Value>,
 }
@@ -527,6 +561,8 @@ enum FavoriteArtistRaw {
     mbid_state: MbidState,
     #[serde(default, rename = "releasesBaselineMs", deserialize_with = "de_i64")]
     releases_baseline_ms: Option<i64>,
+    #[serde(default, rename = "ytmId", deserialize_with = "de_string")]
+    ytm_id: Option<String>,
     #[serde(flatten)]
     extra: Map<String, Value>,
   },
@@ -546,6 +582,7 @@ impl From<FavoriteArtistRaw> for FavoriteArtist {
         mbid,
         mbid_state,
         releases_baseline_ms,
+        ytm_id,
         extra,
       } => Self {
         name: name.unwrap_or_default(),
@@ -554,6 +591,7 @@ impl From<FavoriteArtistRaw> for FavoriteArtist {
         mbid,
         mbid_state,
         releases_baseline_ms,
+        ytm_id,
         extra,
       },
     }
@@ -902,6 +940,12 @@ pub struct UserData {
     skip_serializing_if = "is_default_sync"
   )]
   pub ytm_sync: YtmSync,
+  /// Sounds pinned to tracks, most recent first, see [`crate::track_sound`]. Omitted while empty.
+  #[serde(
+    deserialize_with = "de_vec_lenient",
+    skip_serializing_if = "Vec::is_empty"
+  )]
+  pub track_sounds: Vec<PinnedSound>,
   #[serde(deserialize_with = "de_vec_lenient")]
   pub blocked_tracks: Vec<BlockedTrack>,
   pub blocked_artists: Vec<String>,
@@ -960,6 +1004,7 @@ impl Default for UserData {
       liked_cover: None,
       shuffle_lists: Vec::new(),
       ytm_sync: YtmSync::default(),
+      track_sounds: Vec::new(),
       blocked_tracks: Vec::new(),
       blocked_artists: Vec::new(),
       track_renames: Map::new(),
@@ -1086,6 +1131,7 @@ impl UserData {
       liked_cover: None,
       shuffle_lists: Vec::new(),
       ytm_sync: YtmSync::default(),
+      track_sounds: Vec::new(),
       blocked_tracks: stored_items(storage, "riff_blocked_tracks"),
       blocked_artists: stored_items(storage, "riff_blocked_artists"),
       track_renames: stored_map(storage, "riff_track_renames"),
@@ -1255,6 +1301,7 @@ impl UserData {
     if let Some(mixes) = &mut data.song_mixes {
       mixes.tracks.truncate(SONG_MIX_MAX);
     }
+    data.track_sounds.truncate(MAX_TRACK_SOUNDS);
     data
   }
 
@@ -1277,6 +1324,7 @@ impl UserData {
     if let Some(mixes) = &mut data.song_mixes {
       mixes.tracks.truncate(SONG_MIX_MAX);
     }
+    data.track_sounds.truncate(MAX_TRACK_SOUNDS);
     data
   }
 
@@ -1311,7 +1359,8 @@ impl UserData {
 }
 
 /// Top-level keys read by `de_vec_lenient`: an element or a value they drop does not make `lenient` report anything.
-const LENIENT_LIST_KEYS: [&str; 12] = [
+const LENIENT_LIST_KEYS: [&str; 13] = [
+  "trackSounds",
   "favorites",
   "playlists",
   "history",

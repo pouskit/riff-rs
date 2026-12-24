@@ -2214,7 +2214,7 @@ fn span_ms(start: Instant, end: Instant) -> f32 {
 }
 
 /// Movements of the artist page on the `App` clock: rotation of the "verified" badge (`cookieBadgeRotate`), loader shape
-/// (`renderM3Loader`) and tab entry (`artistPaneSlideIn`). Each start is that of the `display` change that makes
+/// (`renderM3Loader`) and page entry (`artistPaneSlideIn`). Each start is that of the `display` change that makes
 /// the element visible: a CSS animation restarts when its node or one of its ancestors leaves `display: none`.
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
 pub struct ArtistMotion {
@@ -2224,7 +2224,7 @@ pub struct ArtistMotion {
   pub badge: Option<Instant>,
   /// `renderM3Loader(el.artistTracksList)` (`app.js:11993`): `stepStart` and rotation reference. Without a start, first shape, angle 0.
   pub loader: Option<Instant>,
-  /// Panel shown: page opened or tab click (`app.js:11902-11918`).
+  /// Panel shown: page opened (`app.js:11902-11918`).
   pub pane: Option<Instant>,
 }
 
@@ -3538,7 +3538,7 @@ mod tests {
   }
 
   #[test]
-  fn a_tab_pane_slides_in_over_260_ms_then_rests() {
+  fn the_artist_pane_slides_in_over_260_ms_then_rests() {
     let t0 = Instant::now();
     let mut motion = ArtistMotion::default();
     motion.start_pane(t0);
@@ -3558,7 +3558,7 @@ mod tests {
     assert!(motion.pane_running(ms(t0, 259)));
     assert_eq!(motion.pane_pose(ms(t0, 260)), None);
     assert!(!motion.pane_running(ms(t0, 260)));
-    // A click restarts from zero, even on the already active tab (`app.js:11910-11915`).
+    // A new start restarts from zero (`app.js:11910-11915`).
     motion.start_pane(ms(t0, 1000));
     assert_eq!(
       motion.pane_pose(ms(t0, 1000)).map(|pose| pose.opacity),

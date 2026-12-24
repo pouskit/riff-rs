@@ -104,13 +104,18 @@ pub fn discord_start(app: &App, unix_ms: i64) -> i64 {
 /// real second. Always finite and strictly positive. Read from the saved setting (`settings.sound.audio`), not
 /// from `ui.audio.live`: that one changes at each slider step or preset transition, the other once
 /// on release or at the end of the transition. During a jam, `settings.sound.audio` keeps the personal sound: the speed
-/// is read from the shared effects (`jam.shared`), the ones the engine plays.
+/// is read from the shared effects (`jam.shared`), the ones the engine plays. A sound of the track comes over the
+/// general one.
 #[must_use]
 pub fn discord_rate(app: &App) -> f64 {
   if let Some(shared) = app.jam.as_ref().and_then(|jam| jam.shared.as_ref()) {
     return shared.sound.rate();
   }
-  let rate = app.settings.sound.audio.to_engine().tempo().speed_factor();
+  let mut sound = app.settings.sound.audio;
+  if let Some(own) = app.ui.audio.track.as_ref().and_then(|t| t.choice.effects()) {
+    sound = own.apply_to(sound);
+  }
+  let rate = sound.to_engine().tempo().speed_factor();
   if rate.is_finite() && rate > 0.0 {
     rate
   } else {

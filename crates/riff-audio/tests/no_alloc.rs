@@ -77,6 +77,8 @@ fn all_on() -> AudioSettings {
     echo: 30.0,
     distortion: 50.0,
     muffled: 70.0,
+    rain: 100.0,
+    vinyl: 100.0,
     eq: EqGains {
       low: 2.0,
       mid: -1.0,
@@ -113,6 +115,7 @@ fn processing_a_block_does_not_allocate() {
     },
   );
   chain.set_volume(0.85, false);
+  chain.set_ambience_gate(true);
 
   let mut left = vec![0.25f32; 512];
   let mut right = vec![0.25f32; 512];
@@ -146,6 +149,9 @@ fn changing_settings_in_the_callback_does_not_allocate() {
       let mut changed = settings;
       changed.distortion = step as f32;
       changed.muffled = step as f32 * 3.0;
+      changed.rain = step as f32 * 3.0;
+      changed.vinyl = 100.0 - step as f32 * 3.0;
+      chain.set_ambience_gate(step % 8 < 4);
       chain.set_settings(&changed);
       chain.set_hq(step % 2 == 0, &hq);
       chain.set_volume(0.5, false);

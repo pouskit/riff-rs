@@ -1,5 +1,6 @@
 //! Signal processing chain.
 
+pub mod ambience;
 pub mod biquad;
 pub mod dynamics;
 pub mod echo;
@@ -13,6 +14,7 @@ use std::sync::Arc;
 
 use crate::AudioSettings;
 use crate::analyser::SampleRing;
+use ambience::Ambience;
 use dynamics::{Compressor, CompressorParams};
 use echo::Echo;
 use eq::Equalizer;
@@ -117,6 +119,7 @@ pub struct Chain {
   reverb: Reverb,
   distortion: WaveShaper,
   muffled: Muffled,
+  ambience: Ambience,
   hq: HqChain,
   limiter: Compressor,
   hq_enabled: bool,
@@ -162,6 +165,7 @@ impl Chain {
       reverb: Reverb::new(fs),
       distortion: WaveShaper::new(distortion_curve(0.0), Oversample::None),
       muffled: Muffled::new(fs),
+      ambience: Ambience::new(fs),
       hq: HqChain::new(fs, config.hq_oversample, HqSettings::default()),
       limiter: Compressor::new(fs as f32, NORM_LIMITER),
       hq_enabled: false,
@@ -204,6 +208,14 @@ impl Chain {
     ] {
       ramp.current = ramp.target;
     }
+    self
+      .ambience
+      .settle(self.element.current * self.master.current);
+  }
+
+  /// The ambience sounds only while the gate is open: a voice is playing.
+  pub fn set_ambience_gate(&mut self, open: bool) {
+    self.ambience.set_open(open);
   }
 
   /// Analyser taps (after the limiter) and level taps (after `eqHigh`).
@@ -234,6 +246,7 @@ impl Chain {
       1.0
     };
     self.muffled.set_amount(settings.muffled);
+    self.ambience.set_amounts(settings.rain, settings.vinyl);
     self.apply_master_target();
   }
 
@@ -343,6 +356,11 @@ impl Chain {
       self
         .norm
         .step_exponential(coefficient, [&mut *left, &mut *right]);
+    }
+    // Past the effects and the level measure, under the limiter and the pause fade.
+    let level = self.element.current * self.master.current;
+    self.ambience.process(level, left, right);
+    if self.output_stage {
       self.limiter.process(left, right);
     }
     if let Some(ring) = &self.analyser_tap {
@@ -740,5 +758,88 @@ mod tests {
       chunked.process(cl, cr);
     }
     assert_eq!(l, want);
+  }
+
+  fn raining() -> AudioSettings {
+    AudioSettings {
+      rain: 100.0,
+      ..AudioSettings::default()
+    }
+  }
+
+  fn rms(samples: &[f32]) -> f64 {
+    (samples.iter().map(|v| f64::from(*v).powi(2)).sum::<f64>() / samples.len() as f64).sqrt()
+  }
+
+  /// Level of the rain on one second of silence, once the gate is open.
+  fn rain_on_silence(chain: &mut Chain) -> f64 {
+    let silence = vec![0.0; FS as usize];
+    chain.set_ambience_gate(true);
+    run(chain, &silence);
+    rms(&run(chain, &silence))
+  }
+
+  #[test]
+  fn ambience_amounts_at_zero_change_nothing_whatever_the_gate() {
+    let input = sine(440.0, 0.5, 9_600);
+    let (mut closed, mut open) = (chain(true), chain(true));
+    open.set_ambience_gate(true);
+    for (a, b) in run(&mut closed, &input).iter().zip(run(&mut open, &input)) {
+      assert_eq!(a.to_bits(), b.to_bits());
+    }
+  }
+
+  #[test]
+  fn rain_is_heard_only_with_the_gate_open() {
+    for output_stage in [false, true] {
+      let mut chain = chain(output_stage);
+      chain.set_settings(&raining());
+      let silence = vec![0.0; 4_800];
+      assert!(run(&mut chain, &silence).iter().all(|v| *v == 0.0));
+      assert!(rain_on_silence(&mut chain) > 0.03, "{output_stage}");
+      chain.set_ambience_gate(false);
+      run(&mut chain, &vec![0.0; FS as usize]);
+      assert!(run(&mut chain, &silence).iter().all(|v| *v == 0.0));
+    }
+  }
+
+  #[test]
+  fn rain_follows_the_user_volume_mute_and_pause() {
+    let mut full = chain(false);
+    full.set_settings(&raining());
+    let loud = rain_on_silence(&mut full);
+    let mut half = chain(false);
+    half.set_settings(&raining());
+    half.set_volume(0.5, false);
+    let soft = rain_on_silence(&mut half);
+    // The user volume is squared, like the music.
+    let ratio = soft / loud;
+    assert!((ratio - 0.25).abs() < 0.02, "{ratio}");
+
+    let second = vec![0.0; FS as usize];
+    half.set_volume(0.5, true);
+    run(&mut half, &second);
+    assert!(run(&mut half, &second).iter().all(|v| *v == 0.0), "muted");
+    full.begin_pause_fade();
+    run(&mut full, &second);
+    assert!(rms(&run(&mut full, &second)) < 1e-6, "paused");
+  }
+
+  #[test]
+  fn rain_reaches_the_analyser_and_not_the_level_tap() {
+    let mut chain = chain(true);
+    let analyser = Arc::new(SampleRing::new(4_096));
+    let level = Arc::new(SampleRing::new(4_096));
+    chain.set_taps(Some(analyser.clone()), Some(level.clone()));
+    let mut settings = raining();
+    // A non-zero gain also turns the level tap on.
+    settings.eq.low = 1.0;
+    chain.set_settings(&settings);
+    rain_on_silence(&mut chain);
+    let mut heard = vec![0.0; 4_096];
+    analyser.read_latest(&mut heard);
+    assert!(rms(&heard) > 0.03);
+    level.read_latest(&mut heard);
+    assert!(heard.iter().all(|v| *v == 0.0));
   }
 }
