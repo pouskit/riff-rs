@@ -658,6 +658,17 @@ impl Driver {
     ));
   }
 
+  /// What the app does with `Effect::FocusOverlay`, run by hand: the first control of the dialog takes the focus.
+  pub fn focus_overlay(&mut self) {
+    use iced_test::core::widget::operation::focusable;
+    self.note("focus the overlay");
+    self.operate(focusable::unfocus());
+    self.operate(operation::scope(
+      riff_app::widgets::OVERLAY_ID.into(),
+      focusable::focus_next(),
+    ));
+  }
+
   /// Runs a widget operation the way `iced_winit` does: an operation may chain a follow-up (`operation::then`).
   fn operate(&mut self, operation: impl Operation<()> + 'static) {
     let cursor = self.cursor_value();
