@@ -21,6 +21,7 @@ pub mod import_report;
 pub mod jam;
 pub mod languages;
 pub mod library;
+pub mod library_search;
 pub mod link;
 pub mod list_actions;
 pub mod listen_months;
