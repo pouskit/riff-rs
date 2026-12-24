@@ -8,6 +8,7 @@ use riff_core::persist::{CURRENT_VERSION, Loaded, Store, lenient};
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use serde_json::{Map, Value};
 use std::borrow::Cow;
+use std::collections::{BTreeMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -81,6 +82,20 @@ fn is_default_sync(value: &YtmSync) -> bool {
 
 const fn is_false(value: &bool) -> bool {
   !*value
+}
+
+/// The text values of an object: anything else is dropped.
+fn de_names<'de, D: Deserializer<'de>>(de: D) -> Result<BTreeMap<String, String>, D::Error> {
+  Ok(match Value::deserialize(de)? {
+    Value::Object(map) => map
+      .into_iter()
+      .filter_map(|(key, value)| match value {
+        Value::String(text) => Some((key, text)),
+        _ => None,
+      })
+      .collect(),
+    _ => BTreeMap::new(),
+  })
 }
 
 fn de_vec_lenient<'de, T: serde::de::DeserializeOwned, D: Deserializer<'de>>(
@@ -649,7 +664,7 @@ pub struct DailyMixes {
 /// Songs a mix row holds at most.
 pub const SONG_MIX_MAX: usize = 24;
 
-/// The "Song mixes" row of `day`. riff-rs-specific key, omitted while absent.
+/// The "For you" row of `day`. riff-rs-specific key, omitted while absent.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct SongMixes {
   #[serde(
@@ -670,6 +685,26 @@ pub struct SongMixes {
   pub refresh: i64,
   #[serde(default, deserialize_with = "de_vec_lenient")]
   pub tracks: Vec<Track>,
+  /// Track id to the artist whose song it was found from. Empty in the row of the account.
+  #[serde(
+    default,
+    deserialize_with = "de_names",
+    skip_serializing_if = "BTreeMap::is_empty"
+  )]
+  pub because: BTreeMap<String, String>,
+}
+
+impl SongMixes {
+  /// At most [`SONG_MIX_MAX`] songs, and no reason without its song.
+  pub fn trim(&mut self) {
+    self.tracks.truncate(SONG_MIX_MAX);
+    let kept: HashSet<&str> = self
+      .tracks
+      .iter()
+      .filter_map(|track| track.id.as_deref())
+      .collect();
+    self.because.retain(|id, _| kept.contains(id.as_str()));
+  }
 }
 
 /// Search history line.
@@ -785,7 +820,7 @@ pub struct BlockedTrack {
   pub extra: Map<String, Value>,
 }
 
-/// Tracks cached by the home (`riff_my_wave_cache`, `riff_trending_cache`).
+/// Tracks cached by the home (`riff_trending_cache`).
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct TrackCache {
   #[serde(
@@ -866,7 +901,6 @@ pub struct YtmSync {
 pub struct UserData {
   /// Format version of the file; always written as the current one.
   pub version: u64,
-  pub wave_cache: Option<TrackCache>,
   pub trending_cache: Option<TrackCache>,
   #[serde(deserialize_with = "de_vec_lenient")]
   pub favorites: Vec<Track>,
@@ -972,7 +1006,7 @@ pub struct UserData {
   #[serde(default)]
   pub normalize: bool,
   pub autoplay: bool,
-  /// Discovery mode: `For you` and the radio without liked tracks or favorite artists.
+  /// Discovery mode: `For you` and its radio without liked tracks or favorite artists.
   pub discovery: bool,
   pub audio_quality: String,
   /// Keys this version does not know (written by a newer one), kept on save.
@@ -985,7 +1019,6 @@ impl Default for UserData {
     Self {
       version: CURRENT_VERSION,
       extra: Map::new(),
-      wave_cache: None,
       trending_cache: None,
       favorites: Vec::new(),
       playlists: Vec::new(),
@@ -1110,7 +1143,6 @@ impl UserData {
     let mut data = Self {
       version: CURRENT_VERSION,
       extra: Map::new(),
-      wave_cache: track_cache("riff_my_wave_cache"),
       trending_cache: track_cache("riff_trending_cache"),
       favorites,
       playlists,
@@ -1309,7 +1341,7 @@ impl UserData {
     data.version = CURRENT_VERSION;
     data.retire_youtube_platform();
     if let Some(mixes) = &mut data.song_mixes {
-      mixes.tracks.truncate(SONG_MIX_MAX);
+      mixes.trim();
     }
     data.track_sounds.truncate(MAX_TRACK_SOUNDS);
     data
@@ -1332,7 +1364,7 @@ impl UserData {
     data.version = CURRENT_VERSION;
     data.retire_youtube_platform();
     if let Some(mixes) = &mut data.song_mixes {
-      mixes.tracks.truncate(SONG_MIX_MAX);
+      mixes.trim();
     }
     data.track_sounds.truncate(MAX_TRACK_SOUNDS);
     data
@@ -1829,10 +1861,6 @@ mod tests {
     );
     assert!(!data.autoplay);
     assert_eq!(data.audio_quality, "high");
-    assert_eq!(
-      data.wave_cache.as_ref().unwrap().tracks[0].id.as_deref(),
-      Some("w")
-    );
     assert_eq!(data.trending_cache.as_ref().unwrap().ts, Some(6));
   }
 
@@ -2441,6 +2469,52 @@ mod tests {
     let raw: Value = serde_json::from_str(&fs::read_to_string(&path).unwrap()).unwrap();
     assert!(raw.get("riff_rs_ytm_sync").is_none());
     assert!(raw["favorites"][0].get("riff_rs_like_source").is_none());
+  }
+
+  #[test]
+  fn a_former_wave_cache_is_ignored_and_the_rest_kept() {
+    let dir = temp_dir();
+    let path = dir.join(FILE_NAME);
+    fs::write(
+      &path,
+      r#"{"waveCache":{"ts":"bad","tracks":5},"favorites":[{"id":"a"}],"songMixes":{"day":"2027-01-01","tracks":[{"id":"s"}]}}"#,
+    )
+    .unwrap();
+    let loaded = UserData::load_or_import(&path, &LegacyStorage::default(), NOW);
+    assert_eq!(loaded.favorites.len(), 1);
+    let mixes = loaded.song_mixes.as_ref().unwrap();
+    assert_eq!(mixes.tracks.len(), 1);
+    assert!(mixes.because.is_empty());
+    loaded.save(&path).unwrap();
+    let raw: Value = serde_json::from_str(&fs::read_to_string(&path).unwrap()).unwrap();
+    assert!(raw["songMixes"].get("because").is_none());
+  }
+
+  #[test]
+  fn the_reasons_of_the_row_are_bounded_by_its_songs() {
+    let dir = temp_dir();
+    let path = dir.join(FILE_NAME);
+    let tracks: Vec<Value> = (0..40).map(|n| json!({ "id": format!("s{n}") })).collect();
+    let mut because: Map<String, Value> = (0..40)
+      .map(|n| (format!("s{n}"), json!("Justice")))
+      .collect();
+    because.insert("s1".to_string(), json!(7));
+    because.insert("elsewhere".to_string(), json!("Nobody"));
+    let file = json!({ "songMixes": { "tracks": tracks, "because": because } });
+    fs::write(&path, file.to_string()).unwrap();
+    let loaded = UserData::load_or_import(&path, &LegacyStorage::default(), NOW);
+    let mixes = loaded.song_mixes.unwrap();
+    assert_eq!(mixes.tracks.len(), SONG_MIX_MAX);
+    assert_eq!(mixes.because.len(), SONG_MIX_MAX - 1);
+    for bad in ["5", "[\"a\"]", "null"] {
+      fs::write(
+        &path,
+        format!(r#"{{"songMixes":{{"tracks":[{{"id":"s"}}],"because":{bad}}}}}"#),
+      )
+      .unwrap();
+      let loaded = UserData::load_or_import(&path, &LegacyStorage::default(), NOW);
+      assert_eq!(loaded.song_mixes.unwrap().tracks.len(), 1, "{bad}");
+    }
   }
 
   #[test]

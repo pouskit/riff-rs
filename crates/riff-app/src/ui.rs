@@ -282,10 +282,7 @@ impl HomeRow {
 /// Accueil.
 #[derive(Debug, Clone, Default)]
 pub struct HomeState {
-  pub wave: Vec<Track>,
   pub trending: Vec<Track>,
-  pub wave_loading: bool,
-  pub wave_failed: bool,
   pub mixes_busy: bool,
   /// Number of mixes announced by `planMixes` while `mixes_busy` (`state._plannedMixCount`).
   pub mixes_planned: usize,
@@ -300,9 +297,11 @@ pub struct HomeState {
   pub scroll: [f32; 6],
   /// No network at all: the online rows are hidden, their data kept.
   pub offline: bool,
-  /// Song mixes being fetched; only the reply carrying `songs_token` is taken.
+  /// Songs of "For you" being fetched; only the reply carrying `songs_token` is taken.
   pub songs_busy: bool,
   pub songs_token: u64,
+  /// "Radio" was asked with an empty row: it plays when its songs arrive.
+  pub radio_wanted: bool,
   /// Daily mixes of a refresh, prepared aside: they replace the shown ones at the end, if any is valid.
   pub mixes_next: Option<DailyMixes>,
   /// The data was replaced while daily mixes were being fetched: their replies are dropped.
@@ -676,9 +675,6 @@ impl ListCommand {
 /// JSON responses from the core, per request.
 #[derive(Debug, Clone, PartialEq)]
 pub enum ReplyTag {
-  Vibe {
-    refresh: bool,
-  },
   /// The charts of a country: the Explore page and the "Trending now" row of the home.
   Charts {
     token: u64,
@@ -903,7 +899,6 @@ pub enum UiMessage {
     token: u64,
     mixes: Box<SongMixes>,
   },
-  PlaySongMixes,
   CheckNetwork,
   NetworkStatus(bool),
   // Pages.

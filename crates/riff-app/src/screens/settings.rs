@@ -2088,7 +2088,6 @@ fn replica_label(list: OrderList, id: &str) -> &'static str {
   match (list, id) {
     (OrderList::Sidebar, "favorites") => "Favorites",
     (OrderList::Sidebar, _) => prefs::sidebar_entry_label(id),
-    (OrderList::Home, "sp-made-sec") => "For you",
     (OrderList::Home, _) => prefs::home_section_label(id),
   }
 }

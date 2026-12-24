@@ -1,6 +1,7 @@
 use super::*;
 use iced::futures::executor::block_on;
 use std::cell::Cell;
+use std::collections::{BTreeMap, HashMap};
 
 const NOW: i64 = 1_800_000_000_000;
 const DAY_MS: i64 = 86_400_000;
@@ -138,49 +139,167 @@ fn job(data: &UserData) -> Job {
   }
 }
 
+fn artist_counts(tracks: &[Track]) -> HashMap<&str, usize> {
+  let mut counts = HashMap::new();
+  for track in tracks {
+    *counts
+      .entry(track.artist.as_deref().unwrap_or(""))
+      .or_default() += 1;
+  }
+  counts
+}
+
 #[test]
-fn the_row_holds_24_songs_and_no_like_among_the_discoveries() {
+fn the_row_holds_only_discoveries_four_a_seed_with_their_reason() {
   let data = library();
   let calls = Cell::new(0);
-  let mixes = block_on(job(&data).run(|body| {
+  let job = job(&data);
+  let seeds = job.seeds.clone();
+  let mixes = block_on(job.run(|body| {
     let index = calls.replace(calls.get() + 1);
     assert!(body.contains("\"youtubeOnly\":true"));
-    let mut page = vec![data.favorites[0].clone()];
+    assert!(body.contains("\"artistFallback\":true"));
+    let mut page = seeds.clone();
+    page.push(data.favorites[0].clone());
     let mut remix = data.favorites[1].clone();
     remix.id = Some("remixremix0".to_string());
     remix.title = Some(format!("{} (Radio Edit)", remix.title_text()));
     page.push(remix);
-    page.extend(tracks(&format!("r{index}-"), 5));
+    page.extend(tracks(&format!("r{index}-"), 6));
     async move { page }
   }));
   assert_eq!(calls.get(), 6);
   assert_eq!(mixes.tracks.len(), SONG_MIX_MAX);
   assert_eq!(mixes.source.as_deref(), Some("local"));
-  for column in mixes.tracks.chunks(4) {
-    assert!(column[1..].iter().all(|track| !data.is_favorite(track)));
-    assert!(
-      column[1..]
-        .iter()
-        .all(|track| track.title_text().starts_with("Song r"))
-    );
+  assert_eq!(mixes.because.len(), SONG_MIX_MAX);
+  for (column, seed) in mixes.tracks.chunks(4).zip(&seeds) {
+    for track in column {
+      assert!(track.title_text().starts_with("Song r"));
+      let reason = mixes.because.get(track.id.as_deref().unwrap());
+      assert_eq!(reason, seed.artist.as_ref());
+    }
   }
 }
 
 #[test]
-fn two_songs_per_artist_at_most() {
-  let data = library();
+fn three_seeds_share_the_row_with_three_songs_an_artist_at_most() {
+  let data = UserData {
+    favorites: tracks("new", 3),
+    ..UserData::default()
+  };
+  let calls = Cell::new(0);
   let mixes = block_on(job(&data).run(|_| {
-    let page: Vec<Track> = (0..20)
-      .map(|index| track(&format!("z{index}"), "Everywhere"))
+    let index = calls.replace(calls.get() + 1);
+    let mut page: Vec<Track> = (0..6)
+      .map(|n| track(&format!("z{index}{n}"), "Everywhere"))
       .collect();
+    page.extend(tracks(&format!("p{index}-"), 10));
     async move { page }
   }));
-  let count = mixes
-    .tracks
+  assert_eq!(mixes.tracks.len(), SONG_MIX_MAX);
+  assert_eq!(artist_counts(&mixes.tracks)["Everywhere"], 3);
+  assert!(artist_counts(&mixes.tracks).values().all(|&n| n <= 3));
+  let mut reasons: HashMap<&str, usize> = HashMap::new();
+  for track in &mixes.tracks {
+    let reason = &mixes.because[track.id.as_deref().unwrap()];
+    *reasons.entry(reason).or_default() += 1;
+  }
+  assert_eq!(reasons.len(), 3);
+  assert!(reasons.values().all(|&n| n == 8), "{reasons:?}");
+}
+
+#[test]
+fn a_cover_of_a_like_stays_out_of_the_row() {
+  let mut data = library();
+  data.favorites[0].title = Some("Get Lucky".to_string());
+  data.favorites[0].artist = Some("Daft Punk".to_string());
+  let mixes = block_on(job(&data).run(|_| {
+    let mut cover = track("cover", "Tribute");
+    cover.title = Some("Get Lucky".to_string());
+    let mut named = track("named", "Somebody");
+    named.title = Some("Get Lucky (Daft Punk cover)".to_string());
+    let mut page = vec![cover, named];
+    page.extend(tracks("ok", 4));
+    async move { page }
+  }));
+  assert!(!mixes.tracks.is_empty());
+  assert!(
+    mixes
+      .tracks
+      .iter()
+      .all(|track| track.title_text().starts_with("Song ok"))
+  );
+}
+
+#[test]
+fn discovery_mode_leaves_the_favorite_artists_out() {
+  let mut data = library();
+  let page = || {
+    let mut page = vec![
+      track("same", "new artist 0"),
+      track("both", "x & old artist 1"),
+    ];
+    page.extend(tracks("fresh", 2));
+    page
+  };
+  let found = |data: &UserData| {
+    let mixes = block_on(job(data).run(|_| {
+      let page = page();
+      async move { page }
+    }));
+    mixes
+      .tracks
+      .iter()
+      .filter(|track| !track.title_text().starts_with("Song fresh"))
+      .count()
+  };
+  assert_eq!(found(&data), 2);
+  data.discovery = true;
+  assert_eq!(found(&data), 0);
+}
+
+fn reasons(names: &[(&str, &[&str])]) -> BTreeMap<String, String> {
+  names
     .iter()
-    .filter(|track| track.artist.as_deref() == Some("Everywhere"))
-    .count();
-  assert_eq!(count, 2);
+    .flat_map(|(artist, ids)| {
+      ids
+        .iter()
+        .map(|id| (format!("{id:x<11}"), (*artist).to_string()))
+    })
+    .collect()
+}
+
+#[test]
+fn the_columns_hold_four_songs_of_one_seed() {
+  let mut row = tracks("t", 10);
+  let because = reasons(&[
+    ("Justice", &["t0", "t1", "t2", "t3", "t4", "t5"]),
+    ("Air", &["t6", "t7", "t8", "t9"]),
+  ]);
+  assert_eq!(
+    columns(&row, &because),
+    [
+      (0..4, Some("Justice")),
+      (4..6, Some("Justice")),
+      (6..10, Some("Air"))
+    ]
+  );
+  // A blocked song leaves: its column closes up.
+  row.remove(1);
+  assert_eq!(
+    columns(&row, &because),
+    [
+      (0..4, Some("Justice")),
+      (4..5, Some("Justice")),
+      (5..9, Some("Air"))
+    ]
+  );
+  // The row of the account, or a file written before the reasons.
+  assert_eq!(
+    columns(&row, &BTreeMap::new()),
+    [(0..4, None), (4..8, None), (8..9, None)]
+  );
+  assert!(columns(&[], &because).is_empty());
 }
 
 #[test]
