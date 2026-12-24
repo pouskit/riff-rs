@@ -485,6 +485,7 @@ impl NativeSettings {
       self.ui_scale = DEFAULT_UI_SCALE;
     }
     self.visual.bound();
+    self.sound.bound();
   }
 
   /// Riff keys, for the account export.
@@ -1052,6 +1053,35 @@ mod tests {
     let written: Value = serde_json::from_str(&fs::read_to_string(&path).unwrap()).unwrap();
     assert_eq!(written["cleFuture"], json!({ "a": 1 }));
     assert_eq!(written["uiLang"], "uk");
+  }
+
+  #[test]
+  fn the_three_bands_of_the_file_and_of_a_custom_preset_are_converted_once() {
+    let (dir, storage) = storage_with("{}");
+    let path = dir.join(FILE_NAME);
+    let old = json!({ "eq": { "low": 6, "mid": -3, "high": 4 }, "reverb": 900 });
+    let file = json!({ "sound": {
+      "audio": old,
+      "customPresets": [{ "id": "custom_a", "name": "mine", "settings": old }],
+    } });
+    fs::write(&path, file.to_string()).unwrap();
+    let converted = [5.0, 3.0, 4.0, 1.0, -1.0, -3.0, -1.0, 1.0, 3.0, 4.0];
+    let check = |settings: &NativeSettings| {
+      let sound = &settings.sound;
+      for audio in [&sound.audio, &sound.custom_presets[0].settings] {
+        assert_eq!(audio.eq_bands, converted);
+        assert_eq!(audio.eq, crate::audio_prefs::Eq3::default());
+        assert_eq!(audio.reverb, 100.0);
+      }
+    };
+    let settings = NativeSettings::load_or_import(&path, &storage);
+    check(&settings);
+    settings.save(&path).unwrap();
+    check(&NativeSettings::load_or_import(&path, &storage));
+    let Ok(Value::Object(saved)) = serde_json::from_value(file) else {
+      panic!("an object");
+    };
+    check(&NativeSettings::from_backup(saved));
   }
 
   #[test]

@@ -6,7 +6,7 @@ use super::protocol::{
 };
 use super::{EndCause, JamEvent, JamMessage, JamOut};
 use crate::app::{App, Effect, Message};
-use crate::audio_prefs::{AudioMessage, Sound, SoundField};
+use crate::audio_prefs::{AudioMessage, EqCurve, Sound, SoundField};
 use crate::i18n::I18n;
 use crate::manage::ManageMessage;
 use crate::settings::NativeSettings;
@@ -1005,12 +1005,12 @@ fn a_sound_op_is_sanitized_by_the_host() {
 fn the_host_keeps_its_volume_and_equalizer_when_a_guest_sets_effects() {
   let (mut app, _) = host();
   audio_pref(&mut app, AudioMessage::Set(SoundField::Volume, 1.4));
-  audio_pref(&mut app, AudioMessage::Set(SoundField::Low, 3.0));
+  audio_pref(&mut app, AudioMessage::Set(SoundField::Band(0), 3.0));
   audio_pref(&mut app, AudioMessage::Set(SoundField::Band(2), -4.0));
   let effects = guest_op(&mut app, sound_op(slowed()));
   let engine = engine_sounds(&effects);
   assert!((engine[0].volume - 1.4).abs() < f32::EPSILON);
-  assert!((engine[0].eq.low - 3.0).abs() < f32::EPSILON);
+  assert!((engine[0].eq.bands[0] - 3.0).abs() < f32::EPSILON);
   assert!((engine[0].eq.bands[2] + 4.0).abs() < f32::EPSILON);
   assert!((app.ui.audio.live.volume - 1.4).abs() < f32::EPSILON);
 }
@@ -1101,7 +1101,7 @@ fn setting_a_slider_alone_sends_nothing_and_releasing_it_sends_the_effects() {
 fn releasing_a_personal_slider_sends_no_effect() {
   let (mut app, _, _) = guest(&AB, 0, 0, true, Vec::new());
   audio_pref(&mut app, AudioMessage::Set(SoundField::Volume, 1.5));
-  audio_pref(&mut app, AudioMessage::Set(SoundField::Mid, 4.0));
+  audio_pref(&mut app, AudioMessage::Set(SoundField::Band(5), 4.0));
   let released = audio_pref(&mut app, AudioMessage::Commit);
   assert!(commands(&released).is_empty());
   assert!(app.jam.as_ref().unwrap().sound_pending.is_none());
@@ -1309,6 +1309,38 @@ fn a_guest_keeps_its_volume_and_equalizer_under_the_effects_of_the_host() {
   assert!((engine[0].volume - 1.4).abs() < f32::EPSILON);
   assert!((engine[0].eq.high - 5.0).abs() < f32::EPSILON);
   assert!((app.ui.audio.live.volume - 1.4).abs() < f32::EPSILON);
+}
+
+#[test]
+fn a_jam_leaves_the_converted_equalizer_in_place() {
+  let mut app = base_app(Vec::new());
+  app.ui.audio.live = Sound {
+    eq: crate::audio_prefs::Eq3 {
+      low: 6.0,
+      mid: -3.0,
+      high: 4.0,
+    },
+    ..Sound::default()
+  }
+  .clamped();
+  let bands = app.ui.audio.live.eq_bands;
+  let (app, effects) = guest_joined_with(
+    app,
+    SharedSound {
+      smooth: false,
+      ..shared_of(slowed(), 1)
+    },
+    0,
+    Duration::ZERO,
+    true,
+  );
+  let engine = engine_sounds(&effects);
+  assert_eq!(engine[0].eq.bands, bands);
+  assert_eq!(
+    (engine[0].eq.low, engine[0].eq.mid, engine[0].eq.high),
+    (0.0, 0.0, 0.0)
+  );
+  assert_eq!(app.ui.audio.live.eq_bands, bands);
 }
 
 #[test]
@@ -1640,7 +1672,7 @@ fn no_audio_message_writes_the_effects_of_the_jam_to_the_settings() {
       "ApplyPreset",
       AudioMessage::ApplyPreset("p_distortion".to_string()),
     ),
-    ("ResetBands", AudioMessage::ResetBands),
+    ("Curve", AudioMessage::Curve(EqCurve::Flat)),
     ("ResetAll", AudioMessage::ResetAll),
     ("ToggleHq", AudioMessage::ToggleHq(true)),
     ("HqEngine", AudioMessage::HqEngine("glyphs-7B".to_string())),

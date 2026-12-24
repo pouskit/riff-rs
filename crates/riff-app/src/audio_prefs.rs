@@ -24,7 +24,13 @@ pub const EFFECT_RANGE: (f32, f32) = (0.0, 100.0);
 pub const EQ_RANGE: (f32, f32) = (-12.0, 12.0);
 pub const HQ_RANGE: (f32, f32) = (-50.0, 50.0);
 
-/// `eq` of `audioSettings`: the three bands.
+/// Gain of each of the ten bands for 1 dB of each slider of [`Eq3`]: least squares at the ten frequencies, within
+/// 0.9 dB of the old curve up to 12 kHz at ±12 dB.
+const LOW_IN_BANDS: [f32; 10] = [0.80, 0.58, 0.62, 0.09, -0.05, 0.0, 0.0, 0.0, 0.0, 0.0];
+const MID_IN_BANDS: [f32; 10] = [0.0, 0.0, 0.0, 0.0, 0.09, 0.95, 0.09, 0.0, 0.0, 0.0];
+const HIGH_IN_BANDS: [f32; 10] = [0.0, 0.0, 0.0, 0.0, 0.0, -0.01, -0.07, 0.32, 0.78, 0.91];
+
+/// `eq` of `audioSettings`: the three sliders of Riff. No longer shown: [`Sound::clamped`] turns them into bands.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Eq3 {
@@ -79,7 +85,8 @@ fn bounded(value: f32, (low, high): (f32, f32), default: f32) -> f32 {
 }
 
 impl Sound {
-  /// Values clamped to the slider bounds. A non-finite value falls back to the default.
+  /// Values clamped to the slider bounds, a non-finite value falling back to the default; `eq` folded into the bands.
+  /// Every sound read from a file or a peer goes through here.
   #[must_use]
   pub fn clamped(mut self) -> Self {
     self.speed = bounded(self.speed, SPEED_RANGE, 1.0);
@@ -96,7 +103,22 @@ impl Sound {
     self.eq.mid = bounded(self.eq.mid, EQ_RANGE, 0.0);
     self.eq.high = bounded(self.eq.high, EQ_RANGE, 0.0);
     self.eq_bands = self.eq_bands.map(|band| bounded(band, EQ_RANGE, 0.0));
+    self.fold_eq3();
     self
+  }
+
+  /// Adds `eq` to the ten bands, on the step of their sliders, and zeroes it: a second call changes nothing.
+  fn fold_eq3(&mut self) {
+    if self.eq == Eq3::default() {
+      return;
+    }
+    let Eq3 { low, mid, high } = std::mem::take(&mut self.eq);
+    let weights = LOW_IN_BANDS.iter().zip(MID_IN_BANDS).zip(HIGH_IN_BANDS);
+    for (band, ((l, m), h)) in self.eq_bands.iter_mut().zip(weights) {
+      let sum = *band + low * l + mid * m + high * h;
+      // `+ 0.0` turns a `-0.0` into `0.0`.
+      *band = sum.clamp(EQ_RANGE.0, EQ_RANGE.1).round() + 0.0;
+    }
   }
 
   /// Engine settings.
@@ -415,6 +437,14 @@ impl Default for SoundPrefs {
 }
 
 impl SoundPrefs {
+  /// Sounds read from a file: see [`Sound::clamped`].
+  pub(crate) fn bound(&mut self) {
+    self.audio = self.audio.clamped();
+    for preset in &mut self.custom_presets {
+      preset.settings = preset.settings.clamped();
+    }
+  }
+
   /// Riff keys: `riff_audio_settings`, `riff_hq_settings`, `riff_hq_enabled`, `riff_active_preset`,
   /// `devsize_custom_presets`, `riff_audio_output_device`, `riff_adv_connected_audio`.
   #[must_use]
@@ -544,9 +574,6 @@ pub enum SoundField {
   Muffled,
   Rain,
   Vinyl,
-  Low,
-  Mid,
-  High,
   Band(usize),
   HqVocal,
   HqAir,
@@ -564,8 +591,53 @@ impl SoundField {
       Self::Reverb | Self::Distortion | Self::Echo | Self::Muffled | Self::Rain | Self::Vinyl => {
         (EFFECT_RANGE.0, EFFECT_RANGE.1, 1.0)
       }
-      Self::Low | Self::Mid | Self::High | Self::Band(_) => (EQ_RANGE.0, EQ_RANGE.1, 1.0),
+      Self::Band(_) => (EQ_RANGE.0, EQ_RANGE.1, 1.0),
       Self::HqVocal | Self::HqAir | Self::HqBass => (HQ_RANGE.0, HQ_RANGE.1, 1.0),
+    }
+  }
+}
+
+/// Ready-made curves of the equalizer.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum EqCurve {
+  Flat,
+  Bass,
+  Vocal,
+  Bright,
+  /// Less bass, for the neighbours.
+  Night,
+}
+
+impl EqCurve {
+  pub const ALL: [Self; 5] = [
+    Self::Flat,
+    Self::Bass,
+    Self::Vocal,
+    Self::Bright,
+    Self::Night,
+  ];
+
+  /// Translation key. Not "Bright": that key already is the brightness of the theme.
+  #[must_use]
+  pub const fn label(self) -> &'static str {
+    match self {
+      Self::Flat => "Flat",
+      Self::Bass => "Bass",
+      Self::Vocal => "Vocal",
+      Self::Bright => "Crisp",
+      Self::Night => "Night",
+    }
+  }
+
+  /// Gains in dB, from 32 Hz to 16 kHz.
+  #[must_use]
+  pub const fn bands(self) -> [f32; 10] {
+    match self {
+      Self::Flat => [0.0; 10],
+      Self::Bass => [4.0, 4.0, 3.0, 1.5, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0],
+      Self::Vocal => [-3.0, -2.0, -1.0, 1.0, 2.0, 3.0, 3.0, 2.0, 0.0, -1.0],
+      Self::Bright => [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0, 3.0, 4.0, 4.0],
+      Self::Night => [-6.0, -5.0, -3.0, -1.0, 0.0, 1.0, 1.0, 0.0, -2.0, -3.0],
     }
   }
 }
@@ -623,7 +695,8 @@ pub enum AudioMessage {
   PresetSave,
   PresetCancel,
   DeletePreset(String),
-  ResetBands,
+  /// Pill of the equalizer: its ten bands.
+  Curve(EqCurve),
   /// `#btn-reset-audio`: settings, HQ, active preset and normalization reset to defaults.
   ResetAll,
   Devices(Vec<DeviceInfo>),
@@ -647,6 +720,15 @@ impl App {
       .collect()
   }
 
+  /// Curve whose ten gains are exactly in place.
+  #[must_use]
+  pub fn active_curve(&self) -> Option<EqCurve> {
+    let bands = self.ui.audio.live.eq_bands;
+    EqCurve::ALL
+      .into_iter()
+      .find(|curve| curve.bands() == bands)
+  }
+
   /// Valeur d'un curseur de son.
   #[must_use]
   pub fn sound_value(&self, field: SoundField) -> f32 {
@@ -663,9 +745,6 @@ impl App {
       SoundField::Muffled => live.muffled,
       SoundField::Rain => live.rain,
       SoundField::Vinyl => live.vinyl,
-      SoundField::Low => live.eq.low,
-      SoundField::Mid => live.eq.mid,
-      SoundField::High => live.eq.high,
       SoundField::Band(index) => live.eq_bands.get(index).copied().unwrap_or(0.0),
       SoundField::HqVocal => hq.vocal,
       SoundField::HqAir => hq.air,
@@ -803,9 +882,6 @@ impl App {
       SoundField::Muffled => live.muffled = value,
       SoundField::Rain => live.rain = value,
       SoundField::Vinyl => live.vinyl = value,
-      SoundField::Low => live.eq.low = value,
-      SoundField::Mid => live.eq.mid = value,
-      SoundField::High => live.eq.high = value,
       SoundField::Band(index) => {
         if let Some(band) = live.eq_bands.get_mut(index) {
           *band = value;
@@ -1023,9 +1099,9 @@ impl App {
         }
         self.persist_sound()
       }
-      AudioMessage::ResetBands => {
+      AudioMessage::Curve(curve) => {
         self.settled_sound();
-        self.ui.audio.live.eq_bands = [0.0; 10];
+        self.ui.audio.live.eq_bands = curve.bands();
         let mut effects = vec![Effect::AudioSound(Box::new(self.ui.audio.live.to_engine()))];
         effects.extend(self.persist_sound());
         effects
@@ -1154,6 +1230,8 @@ mod tests {
   use crate::i18n::I18n;
   use crate::settings::NativeSettings;
   use crate::window::PersistedWindowState;
+  use riff_audio::dsp::biquad::BiquadCoeffs;
+  use riff_audio::dsp::eq::BAND_FREQS;
   use std::fs;
 
   fn app() -> App {
@@ -1448,9 +1526,6 @@ mod tests {
       SoundField::Distortion,
       SoundField::Echo,
       SoundField::Muffled,
-      SoundField::Low,
-      SoundField::Mid,
-      SoundField::High,
       SoundField::Band(0),
       SoundField::Band(9),
       SoundField::HqVocal,
@@ -1475,15 +1550,50 @@ mod tests {
     let mut app = app();
     let engine = engine_of(&send(&mut app, AudioMessage::Set(SoundField::Band(5), 6.0)));
     assert_close(engine.eq.bands[5], 6.0);
-    let engine = engine_of(&send(&mut app, AudioMessage::Set(SoundField::Low, -3.0)));
-    assert_close(engine.eq.low, -3.0);
-    let engine = engine_of(&send(&mut app, AudioMessage::ResetBands));
-    assert_eq!(engine.eq.bands, [0.0; 10]);
-    assert_close(engine.eq.low, -3.0);
   }
 
   #[test]
-  fn resetting_the_bands_cancels_a_running_transition() {
+  fn a_curve_sets_the_ten_bands_saves_them_and_lights_its_pill() {
+    let mut app = app();
+    assert_eq!(app.active_curve(), Some(EqCurve::Flat));
+    for curve in EqCurve::ALL {
+      let effects = send(&mut app, AudioMessage::Curve(curve));
+      assert_eq!(engine_of(&effects).eq.bands, curve.bands());
+      assert_eq!(app.settings.sound.audio.eq_bands, curve.bands());
+      assert!(
+        effects
+          .iter()
+          .any(|effect| matches!(effect, Effect::SaveSettings(_)))
+      );
+      assert_eq!(app.active_curve(), Some(curve));
+    }
+    send(&mut app, AudioMessage::Set(SoundField::Band(9), 1.0));
+    assert_eq!(app.active_curve(), None);
+  }
+
+  #[test]
+  fn the_curves_are_those_of_the_design() {
+    assert_eq!(EqCurve::Flat.bands(), [0.0; 10]);
+    assert_eq!(
+      EqCurve::Bass.bands(),
+      [4.0, 4.0, 3.0, 1.5, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
+    );
+    assert_eq!(
+      EqCurve::Vocal.bands(),
+      [-3.0, -2.0, -1.0, 1.0, 2.0, 3.0, 3.0, 2.0, 0.0, -1.0]
+    );
+    assert_eq!(
+      EqCurve::Bright.bands(),
+      [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0, 3.0, 4.0, 4.0]
+    );
+    assert_eq!(
+      EqCurve::Night.bands(),
+      [-6.0, -5.0, -3.0, -1.0, 0.0, 1.0, 1.0, 0.0, -2.0, -3.0]
+    );
+  }
+
+  #[test]
+  fn a_curve_cancels_a_running_transition() {
     let mut app = app();
     app.settings.sound.custom_presets.push(Preset {
       id: "c".to_string(),
@@ -1497,7 +1607,8 @@ mod tests {
     send(&mut app, AudioMessage::TweenTick);
     assert!(app.ui.audio.tween.is_some());
     assert!(app.ui.audio.live.eq_bands[0] > 0.0);
-    send(&mut app, AudioMessage::ResetBands);
+    assert_eq!(app.active_curve(), None);
+    send(&mut app, AudioMessage::Curve(EqCurve::Flat));
     assert!(app.ui.audio.tween.is_none());
     for _ in 0..30 {
       send(&mut app, AudioMessage::TweenTick);
@@ -1614,10 +1725,11 @@ mod tests {
     assert_close(sound.distortion, 3.0);
     assert_close(sound.volume, 1.5);
     assert_close(sound.echo, 4.0);
-    assert_close(sound.eq.low, 5.0);
-    assert_close(sound.eq.mid, -1.0);
-    assert_close(sound.eq.high, 2.0);
-    assert_close(sound.eq_bands[9], 10.0);
+    assert_eq!(sound.eq, Eq3::default());
+    assert_eq!(
+      sound.eq_bands,
+      [5.0, 5.0, 6.0, 4.0, 5.0, 5.0, 7.0, 9.0, 11.0, 12.0]
+    );
     assert_eq!(presets[1].name, "preset");
     assert_close(presets[1].settings.pitch, -3.0);
     assert_close(presets[1].settings.volume, 0.5);
@@ -1863,5 +1975,99 @@ mod tests {
     assert!(!app.sleep_countdown_visible(), "window closed");
     send(&mut app, AudioMessage::Sleep(SleepChoice::Off));
     assert!(!app.sleep_countdown_visible());
+  }
+
+  /// Riff's three sliders at 6 / -3 / 4 on top of bands already set.
+  fn three_band_sound() -> Sound {
+    Sound {
+      eq: Eq3 {
+        low: 6.0,
+        mid: -3.0,
+        high: 4.0,
+      },
+      eq_bands: [10.0, 0.0, 0.0, 0.0, 0.0, 2.0, 0.0, 0.0, 0.0, -4.0],
+      ..Sound::default()
+    }
+  }
+
+  #[test]
+  fn the_three_bands_are_folded_into_the_ten_bands_once() {
+    let converted = three_band_sound().clamped();
+    assert_eq!(converted.eq, Eq3::default());
+    assert_eq!(
+      converted.eq_bands,
+      [12.0, 3.0, 4.0, 1.0, -1.0, -1.0, -1.0, 1.0, 3.0, 0.0]
+    );
+    assert!(converted.eq_bands[9].is_sign_positive(), "no -0 on disk");
+    assert_eq!(converted.clamped(), converted);
+  }
+
+  #[test]
+  fn non_finite_gains_are_dropped_and_bands_alone_are_left_as_they_are() {
+    let wild = Sound {
+      eq: Eq3 {
+        low: f32::NAN,
+        mid: f32::INFINITY,
+        high: -1e30,
+      },
+      eq_bands: [
+        f32::NEG_INFINITY,
+        f32::NAN,
+        0.5,
+        99.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+      ],
+      ..Sound::default()
+    }
+    .clamped();
+    assert_eq!(wild.eq, Eq3::default());
+    assert!(wild.eq_bands.iter().all(|gain| gain.abs() <= EQ_RANGE.1));
+    // `high` clamped to -12 first, then folded.
+    assert_eq!(wild.eq_bands[9], -11.0);
+    let bands_only = Sound {
+      eq_bands: [0.5; 10],
+      ..Sound::default()
+    };
+    assert_eq!(bands_only.clamped(), bands_only);
+  }
+
+  /// Response of the three filters of `riff-audio` (`dsp/eq.rs`) then of the ten.
+  fn response_db(sound: &Sound, freq: f64) -> f64 {
+    const FS: f64 = 48_000.0;
+    let eq = sound.to_engine().eq;
+    let three = BiquadCoeffs::low_shelf(FS, 200.0, f64::from(eq.low)).magnitude_db(FS, freq)
+      + BiquadCoeffs::peaking(FS, 1000.0, 0.9, f64::from(eq.mid)).magnitude_db(FS, freq)
+      + BiquadCoeffs::high_shelf(FS, 4000.0, f64::from(eq.high)).magnitude_db(FS, freq);
+    BAND_FREQS
+      .iter()
+      .zip(eq.bands)
+      .fold(three, |sum, (band, gain)| {
+        sum + BiquadCoeffs::peaking(FS, *band, 1.1, f64::from(gain)).magnitude_db(FS, freq)
+      })
+  }
+
+  #[test]
+  fn the_converted_curve_stays_within_one_db_of_the_old_one() {
+    let gains = [-12.0, -6.0, -3.0, 0.0, 4.0, 6.0, 12.0];
+    for low in gains {
+      for mid in gains {
+        for high in gains {
+          let old = Sound {
+            eq: Eq3 { low, mid, high },
+            ..Sound::default()
+          };
+          let new = old.clamped();
+          for freq in [32.0, 125.0, 1000.0, 8000.0] {
+            let gap = response_db(&new, freq) - response_db(&old, freq);
+            assert!(gap.abs() < 1.0, "{low}/{mid}/{high} at {freq} Hz: {gap}");
+          }
+        }
+      }
+    }
   }
 }
