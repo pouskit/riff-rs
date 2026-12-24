@@ -3,6 +3,7 @@
 
 use crate::app::{App, Effect, Message};
 use crate::library::{self, FAVORITES_SCOPE};
+use crate::playlist_link;
 use crate::screens::Screen;
 use crate::theme::icons;
 use crate::ui::{ListCommand, ListId, ListRef, ReplyTag, UiMessage};
@@ -10,10 +11,11 @@ use crate::update::{
   RADIO_ID, album_payload, album_tracks_request, artist_tracks, songs_request, toast_effect,
   toast_effect_kind,
 };
-use crate::user_data::{AlbumKind, SavedAlbum, Track};
+use crate::user_data::{AlbumKind, SavedAlbum, Track, is_youtube_id};
 use crate::widgets::menu::{Menu, MenuItem};
 use crate::widgets::toast::ToastKind;
 use iced::Point;
+use riff_core::services::shared_list::{MAX_IDS, SharedList};
 use serde_json::Value;
 
 /// Name of the playlist and of the file when exporting liked tracks.
@@ -25,6 +27,21 @@ fn is_mix(album: &SavedAlbum) -> bool {
 
 fn is_local(album: &SavedAlbum) -> bool {
   album.list_kind() == AlbumKind::Local
+}
+
+/// The video that stands for a track in a shared link: the chosen one, or its own if it comes from YouTube.
+fn shared_video<'a>(track: &'a Track, default_platform: &str) -> Option<&'a str> {
+  track.chosen_video().or_else(|| {
+    let platform = track
+      .platform
+      .as_deref()
+      .filter(|platform| !platform.is_empty())
+      .unwrap_or(default_platform);
+    track
+      .id
+      .as_deref()
+      .filter(|id| matches!(platform, "youtube" | "ytmusic") && is_youtube_id(id))
+  })
 }
 
 fn same_album(a: &SavedAlbum, b: &SavedAlbum) -> bool {
@@ -62,11 +79,15 @@ impl App {
     }
     let mut effects = Vec::new();
     match (&list, command) {
+      (ListRef::Album(album), ListCommand::Save) if self.is_shared_list(album) => {
+        return self.save_shared_list();
+      }
       (ListRef::Album(album), ListCommand::Save) => {
         self.data.toggle_saved_album(album);
         return vec![self.data_changed()];
       }
-      (_, ListCommand::Save) => return effects,
+      (ListRef::Playlist(id), ListCommand::CopyLink) => return self.copy_playlist_link(id),
+      (_, ListCommand::Save | ListCommand::CopyLink) => return effects,
       (ListRef::Playlist(_) | ListRef::Liked, ListCommand::Export) => {
         return self.export_list(&list, &[]);
       }
@@ -91,10 +112,58 @@ impl App {
     effects
   }
 
+  /// The list of the open shared page: kept as a playlist, never as a saved album.
+  fn is_shared_list(&self, album: &SavedAlbum) -> bool {
+    self.ui.album.shared.is_some() && self.ui.album.album == *album
+  }
+
+  /// The web link of a playlist: the YouTube videos of its tracks, in its own order. No request.
+  fn copy_playlist_link(&self, id: &str) -> Vec<Effect> {
+    let Some(playlist) = self.data.playlist(id) else {
+      return Vec::new();
+    };
+    let ids: Vec<String> = playlist
+      .tracks
+      .iter()
+      .filter_map(|track| shared_video(track, &self.data.platform))
+      .map(str::to_string)
+      .collect();
+    if ids.is_empty() {
+      return vec![toast_effect("No track of this playlist can go in a link")];
+    }
+    if ids.len() > MAX_IDS {
+      return vec![toast_effect_kind(
+        "A link holds 150 tracks at most. Use “Export as JSON” for this playlist.",
+        ToastKind::Error,
+      )];
+    }
+    let left = playlist.tracks.len() - ids.len();
+    let name = playlist.name.as_deref().unwrap_or("");
+    let Some(list) =
+      SharedList::new(name, ids.clone()).or_else(|| SharedList::new(&self.i18n.t("Playlist"), ids))
+    else {
+      return Vec::new();
+    };
+    let message = if left == 0 {
+      self.i18n.t("Link copied")
+    } else {
+      self.i18n.count(
+        left,
+        "Link copied, without 1 track that is not on YouTube",
+        "Link copied, without {count} tracks that are not on YouTube",
+      )
+    };
+    vec![
+      Effect::CopyText(playlist_link::page_link(&list)),
+      toast_effect_kind(&message, ToastKind::Success),
+    ]
+  }
+
   /// An album or a playlist opened by a link, without tracks yet or for good: nothing to play, keep or export.
   pub(crate) fn is_empty_link(&self, album: &SavedAlbum) -> bool {
     let view = &self.ui.album;
     album.is_linked()
+      || view.tracks.is_empty() && self.is_shared_list(album)
       || album.title.is_none()
         && !self.data.is_album_saved(album)
         && (view.tracks.is_empty() || !same_album(&view.album, album))
@@ -242,7 +311,10 @@ impl App {
         }
         self.start_track_radio(seed)
       }
-      ListCommand::Save | ListCommand::DownloadAll | ListCommand::Export => Vec::new(),
+      ListCommand::Save
+      | ListCommand::DownloadAll
+      | ListCommand::Export
+      | ListCommand::CopyLink => Vec::new(),
     }
   }
 
@@ -352,8 +424,11 @@ impl App {
     if let ListRef::Album(album) = &list
       && !is_mix(album)
     {
-      let saved = self.data.is_album_saved(album);
-      let (label, icon) = if saved {
+      let shared = self.is_shared_list(album);
+      let saved = !shared && self.data.is_album_saved(album);
+      let (label, icon) = if shared {
+        ("Save playlist", icons::CTX_FAV)
+      } else if saved {
         ("Remove album", icons::CTX_FAV_FILLED)
       } else {
         ("Save album", icons::CTX_FAV)
@@ -371,6 +446,9 @@ impl App {
         icons::CTX_DOWNLOAD,
         ListCommand::DownloadAll,
       ));
+    }
+    if matches!(list, ListRef::Playlist(_)) {
+      items.push(item("Copy link", icons::CTX_SHARE, ListCommand::CopyLink));
     }
     if matches!(
       list,

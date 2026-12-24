@@ -33,6 +33,7 @@ pub mod matching;
 pub mod playback;
 pub mod playlist;
 pub mod search;
+pub mod shared_list;
 pub mod soundcloud;
 pub mod spotify;
 pub mod stream;

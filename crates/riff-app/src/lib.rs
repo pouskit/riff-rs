@@ -34,6 +34,7 @@ pub mod manage;
 pub mod migrate;
 pub mod motion;
 pub mod player;
+pub mod playlist_link;
 pub mod plugins;
 pub mod prefs;
 pub mod prefs_visual;

@@ -30,6 +30,7 @@
 //! - "Your listening" page: `listening-back`.
 //! - Artist page: `show-all-songs`, `show-all-videos`, `show-all-albums`, `show-all-singles`.
 //! - "..." button of a whole list (album, artist, playlist, liked tracks, local files, history): `list-more`.
+//! - Heart of the album page: `album-save`.
 //! - Search results: `search-top` (card of the best result), `search-top-play`.
 //! - Version window: `version-<rank>`, from 0.
 //! - "Create an image" window: `share-preview`, `share-no-lyrics` (box), and `share-line-<n>` per offered line.

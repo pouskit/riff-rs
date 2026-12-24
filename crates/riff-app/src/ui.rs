@@ -8,6 +8,7 @@ use crate::user_data::{AlbumKind, DailyMixes, SavedAlbum, SongMixes, SortMode, T
 use crate::widgets::list::VirtualList;
 use iced::Point;
 use iced::keyboard::Modifiers;
+use riff_core::services::shared_list::SharedList;
 use serde_json::Value;
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::time::{Duration, Instant};
@@ -323,6 +324,10 @@ pub struct AlbumView {
   pub run: u64,
   /// The tracks that follow the first page are on their way.
   pub loading_more: bool,
+  /// The playlist of a shared link: it is kept as a playlist, never as a saved album.
+  pub shared: Option<SharedList>,
+  /// The local playlist `shared` was kept as.
+  pub kept: Option<String>,
 }
 
 impl AlbumView {
@@ -668,6 +673,8 @@ pub enum ListCommand {
   Save,
   DownloadAll,
   Export,
+  /// Playlists only: the link that shares it.
+  CopyLink,
 }
 
 impl ListCommand {
@@ -709,6 +716,10 @@ pub enum ReplyTag {
     filter: SearchFilter,
   },
   AlbumTracks {
+    run: u64,
+  },
+  /// The tracks of a shared playlist.
+  SharedTracks {
     run: u64,
   },
   /// Ideas for the typed text.
@@ -925,6 +936,8 @@ pub enum UiMessage {
   OpenSavedAlbum(usize),
   OpenArtistAlbum(ArtistShelf, usize),
   OpenLocalAlbum(String),
+  /// The page of the playlist of a shared link.
+  OpenSharedList(Box<SharedList>),
   ToggleSaveAlbum,
   OpenArtist(String),
   ArtistToggleExpanded,

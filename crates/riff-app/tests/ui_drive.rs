@@ -35,7 +35,7 @@ use riff_app::lyrics::update::LyricsMessage;
 use riff_app::manage::{FolderKind, ImportKind, ImportMode, ManageMessage};
 use riff_app::prefs::{Category, Panel, SettingsMessage};
 use riff_app::screens::Screen;
-use riff_app::settings::ThemeMode;
+use riff_app::settings::{DiscordStatus, ThemeMode};
 use riff_app::theme::cover::source_from_image;
 use riff_app::theme::fonts::UiFont;
 use riff_app::theme::tokens::playbar;
@@ -177,6 +177,28 @@ fn settings_merged_rows() {
   )));
   d.advance(SETTLE);
   assert!(shows(&mut d, "No settings found."));
+}
+
+/// The Discord status "Lyrics" says what others will read, at both sizes.
+#[test]
+#[ignore]
+fn discord_lyrics() {
+  const HELP: &str = "Anyone who sees your profile can read the line being sung.";
+  let mut d = Driver::new("discord_lyrics", drive_app());
+  open_settings(&mut d);
+  d.click_text("Integrations");
+  d.advance(SETTLE);
+  assert!(!shows(&mut d, HELP));
+  d.click_id("settings-discord-status");
+  d.pick("settings-discord-status", 4, 5);
+  assert_eq!(d.app.settings.discord_status, DiscordStatus::Lyrics);
+  for size in [SIZE, Size::new(1280.0, 720.0)] {
+    d.resize(size);
+    d.advance(SETTLE);
+    d.leave();
+    assert!(shows(&mut d, HELP), "{size:?}");
+    d.snap(&format!("lyrics-{}", size.height));
+  }
 }
 
 /// Snapshots of one settings page, one per screen until the pane no longer moves.
@@ -1635,6 +1657,125 @@ fn list_actions() {
   d.click_id("list-more");
   d.advance(SETTLE);
   d.snap_crop("menu-fr", Rectangle::with_size(SIZE));
+}
+
+/// A playlist shared by a link, from its menu to the copy saved by whoever opens it.
+#[test]
+#[ignore]
+fn shared_playlist() {
+  let mut app = drive_app();
+  let tracks = &mut app.data.playlists[0].tracks;
+  for (rank, track) in tracks.iter_mut().enumerate() {
+    track.id = Some(format!("video-{rank:05}"));
+  }
+  tracks[3].platform = Some("local".to_string());
+  let replied: Vec<serde_json::Value> = tracks
+    .iter()
+    .filter(|track| !track.is_local())
+    .skip(2)
+    .map(|track| {
+      let mut song = serde_json::to_value(track).expect("track");
+      song["platform"] = "youtube".into();
+      song
+    })
+    .collect();
+  let mut d = Driver::new("shared_playlist", app);
+  let sizes = [SIZE, Size::new(1280.0, 720.0)];
+  let both = |d: &mut Driver, page: &str| {
+    for size in sizes {
+      d.resize(size);
+      d.advance(SETTLE);
+      d.leave();
+      d.snap_crop(
+        &format!("{page}-{}", size.height),
+        Rectangle::with_size(size),
+      );
+    }
+    d.resize(SIZE);
+    d.advance(SETTLE);
+  };
+  let toasts = |effects: &[Effect]| -> Vec<String> {
+    effects
+      .iter()
+      .filter_map(|effect| match effect {
+        Effect::Toast(text, _) => Some(text.clone()),
+        _ => None,
+      })
+      .collect()
+  };
+
+  for (lang, size) in [("en", sizes[0]), ("fr", sizes[1])] {
+    d.app.i18n = I18n::load(lang, Path::new("absent")).into();
+    d.resize(size);
+    d.send(Message::Navigate(Screen::Playlists));
+    d.advance(SETTLE);
+    d.right_click_text("Night road");
+    d.advance(SETTLE);
+    d.snap_crop(&format!("menu-{lang}"), Rectangle::with_size(size));
+    let copy = d.app.i18n.t("Copy link");
+    assert!(menu_labels(&d).contains(&copy));
+    d.escape();
+  }
+  d.app.i18n = I18n::load("en", Path::new("absent")).into();
+  d.resize(SIZE);
+
+  d.send(Message::Ui(UiMessage::OpenPlaylist("pl-1".to_string())));
+  d.advance(SETTLE);
+  d.click_id("list-more");
+  d.take_effects();
+  d.click_text("Copy link");
+  let effects = d.take_effects();
+  let link = effects
+    .iter()
+    .find_map(|effect| match effect {
+      Effect::CopyText(link) => Some(link.clone()),
+      _ => None,
+    })
+    .expect("a link on the clipboard");
+  assert_eq!(
+    toasts(&effects),
+    ["Link copied, without 1 track that is not on YouTube"]
+  );
+
+  // Pasted in the search field, it opens the page.
+  d.send(Message::Ui(UiMessage::SearchInput(link)));
+  d.advance(SETTLE);
+  assert_eq!(d.app.screen, Screen::Album);
+  let run = d.app.ui.album.run;
+  both(&mut d, "loading");
+  d.take_effects();
+  d.send(Message::Ui(UiMessage::Reply(
+    ReplyTag::SharedTracks { run },
+    Ok(serde_json::json!({ "success": true, "tracks": replied, "complete": false })),
+  )));
+  assert_eq!(toasts(&d.take_effects()), ["2 tracks could not be loaded"]);
+  assert_eq!(d.app.data.playlists.len(), 2);
+  assert!(d.app.data.saved_albums.is_empty());
+  both(&mut d, "page");
+  // A link names no author.
+  assert!(!shows(&mut d, "Unknown artist"));
+  d.click_id("list-more");
+  assert!(menu_labels(&d).contains(&"Save playlist".to_string()));
+  d.advance(SETTLE);
+  d.snap_crop("page-menu", Rectangle::with_size(SIZE));
+  d.escape();
+
+  d.click_id("album-save");
+  assert_eq!(toasts(&d.take_effects()), ["Playlist saved"]);
+  assert_eq!(d.app.data.playlists.len(), 3);
+  assert_eq!(d.app.screen, Screen::PlaylistDetail);
+  both(&mut d, "saved");
+
+  // In French, and a list that does not load.
+  d.app.i18n = I18n::load("fr", Path::new("absent")).into();
+  let link = "https://pouskit.github.io/riff-rs/playlist/#1.Um9hZA.dQw4w9WgXcQ";
+  d.send(Message::Ui(UiMessage::SearchInput(link.to_string())));
+  let run = d.app.ui.album.run;
+  d.send(Message::Ui(UiMessage::Reply(
+    ReplyTag::SharedTracks { run },
+    Err("offline".to_string()),
+  )));
+  both(&mut d, "failed-fr");
 }
 
 /// The reply `/api/ytm/search` gives for a recorded response of YouTube Music.
