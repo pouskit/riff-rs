@@ -8,6 +8,7 @@ pub mod eq;
 pub mod hq;
 pub mod muffled;
 pub mod reverb;
+pub mod vocal;
 pub mod waveshaper;
 
 use std::sync::Arc;
@@ -21,6 +22,7 @@ use eq::Equalizer;
 use hq::{HqChain, HqSettings};
 use muffled::Muffled;
 use reverb::Reverb;
+use vocal::VocalCut;
 use waveshaper::{Oversample, WaveShaper, distortion_curve};
 
 /// Web Audio render quantum.
@@ -113,6 +115,7 @@ pub struct ChainConfig {
 pub struct Chain {
   fs: f64,
   output_stage: bool,
+  vocal: VocalCut,
   eq: Equalizer,
   echo: Echo,
   reverb: Reverb,
@@ -156,6 +159,7 @@ impl Chain {
     Self {
       fs,
       output_stage: config.output_stage,
+      vocal: VocalCut::new(fs),
       eq: Equalizer::new(fs),
       echo: Echo::new(fs),
       reverb: Reverb::new(fs),
@@ -246,6 +250,16 @@ impl Chain {
     self.hq.set_settings(*settings);
   }
 
+  /// Lowers what is in the middle of the stereo image, see [`vocal`]. Flushing the effects does not reset it.
+  pub fn set_vocals_lowered(&mut self, on: bool) {
+    self.vocal.set_enabled(on);
+  }
+
+  /// Vocals asked to be lowered on an input without stereo.
+  pub fn vocals_are_mono(&self) -> bool {
+    self.vocal.is_mono()
+  }
+
   /// User volume: `clamp(volume, 0, 1)²` at the graph input, like the audio element.
   pub fn set_volume(&mut self, volume: f32, muted: bool) {
     let raw = if muted {
@@ -321,6 +335,8 @@ impl Chain {
 
   fn process_quantum(&mut self, left: &mut [f32], right: &mut [f32]) {
     let frames = left.len();
+    // Ahead of the volume: the cut delays what goes through it.
+    self.vocal.process(left, right);
     self.element.step_to_target([&mut *left, &mut *right]);
     if self.hq_enabled {
       self.hq.process(left, right);
@@ -692,6 +708,35 @@ mod tests {
       chunked.process(cl, cr);
     }
     assert_eq!(l, want);
+  }
+
+  /// Instrument on the left long enough to be heard as stereo, then a voice in the middle.
+  fn sing(chain: &mut Chain) {
+    let mut left = sine(500.0, 0.2, 48_000);
+    let mut right = vec![0.0; 48_000];
+    chain.process(&mut left, &mut right);
+    run(chain, &sine(1000.0, 0.3, 48_000));
+  }
+
+  #[test]
+  fn a_flush_keeps_the_vocals_lowered() {
+    let mut c = chain(false);
+    c.set_vocals_lowered(true);
+    sing(&mut c);
+    assert!(!c.vocals_are_mono());
+    c.flush_effects();
+    let out = run(&mut c, &sine(1000.0, 0.3, 4800));
+    assert!(peak(&out) < 0.3 * 0.25, "{}", peak(&out));
+  }
+
+  #[test]
+  fn the_volume_is_not_delayed_by_the_vocal_cut() {
+    let mut c = chain(false);
+    c.set_vocals_lowered(true);
+    sing(&mut c);
+    c.set_volume(1.0, true);
+    let out = run(&mut c, &sine(1000.0, 0.3, 1024));
+    assert!(peak(&out[QUANTUM..]) == 0.0, "{}", peak(&out[QUANTUM..]));
   }
 
   fn raining() -> AudioSettings {

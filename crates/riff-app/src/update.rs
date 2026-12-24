@@ -592,6 +592,15 @@ impl App {
     }
     // After the pause of the old track, before the new one.
     effects.extend(self.sync_track_sound());
+    // Another track gets its vocals back, the same one again does not.
+    if self
+      .lyrics
+      .vocals_lowered
+      .as_ref()
+      .is_some_and(|lowered| !lowered.is_same(&track, &self.data.platform))
+    {
+      effects.extend(self.restore_vocals());
+    }
     if !playing {
       let start = self
         .saved_trim(&track)
@@ -1515,6 +1524,14 @@ impl App {
           Vec::new()
         }
       }
+      AudioEvent::VocalsMono => match self.restore_vocals() {
+        Some(restore) => vec![
+          restore,
+          toast_effect("This track is in mono: its vocals cannot be lowered"),
+        ],
+        // Restored meanwhile: nothing to tell.
+        None => Vec::new(),
+      },
       AudioEvent::Error(AudioError::NoDevice) => self.device_lost(),
       AudioEvent::Error(AudioError::Stopped) => self.sound_stopped(),
       AudioEvent::DeviceChanged(device) => {
@@ -2204,6 +2221,21 @@ impl App {
       return Vec::new();
     }
     self.ui.album.loading = false;
+    if let Ok(value) = &result
+      && self.ui.album.album.title.is_none()
+    {
+      // Opened by a link: its id was all that was known. A failure may still name the album.
+      let found = |key: &str| {
+        value["album"][key]
+          .as_str()
+          .filter(|text| !text.is_empty())
+          .map(str::to_string)
+      };
+      let album = &mut self.ui.album.album;
+      album.title = found("title");
+      album.artist = album.artist.take().or_else(|| found("artist"));
+      album.cover = album.cover.take().or_else(|| found("cover"));
+    }
     let value = match album_payload(result) {
       Ok(value) => value,
       Err(reason) => {
@@ -2212,16 +2244,12 @@ impl App {
       }
     };
     let mut album = self.ui.album.album.clone();
-    if album.title.is_none() {
-      // Opened by a link: its id was all that was known.
-      let found = |key: &str| {
-        value["album"][key]
-          .as_str()
-          .filter(|text| !text.is_empty())
-          .map(str::to_string)
-      };
-      album.title = found("title");
-      album.cover = album.cover.or_else(|| found("cover"));
+    if album.is_linked() {
+      // Kept under its YouTube Music id, as from a search: the one of the link goes no further.
+      album.id = value["album"]["id"]
+        .as_str()
+        .filter(|id| is_collection_id(id))
+        .map(str::to_string);
     }
     let mut effects = self.remember_album_id(&mut album, &value);
     self.ui.album.tracks = self.album_tracks_from(&value, &mut album);
@@ -3927,8 +3955,8 @@ Platform: {}
       UiMessage::OpenLocalAlbum(name) => self.open_local_album(&name),
       UiMessage::ToggleSaveAlbum => {
         let album = self.ui.album.album.clone();
-        // A linked list still without its name has nothing to keep.
-        if album.title.is_none() && self.ui.album.tracks.is_empty() {
+        // A link without tracks has nothing to keep.
+        if self.ui.album.tracks.is_empty() && (album.title.is_none() || album.is_linked()) {
           return Vec::new();
         }
         self.data.toggle_saved_album(&album);

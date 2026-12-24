@@ -275,6 +275,8 @@ pub enum MixerCommand {
     enabled: bool,
     settings: HqSettings,
   },
+  /// Lowers the vocals, or restores them.
+  Vocals(bool),
   FadeOut(f32),
   FadeIn(f32),
   BeginPauseFade,
@@ -287,6 +289,8 @@ pub enum MixerCommand {
 pub struct MixerControls {
   volume: AtomicU32,
   muted: AtomicBool,
+  /// Set by the callback: the vocals were asked to be lowered on an input without stereo.
+  vocals_mono: AtomicBool,
 }
 
 impl MixerControls {
@@ -294,7 +298,19 @@ impl MixerControls {
     Self {
       volume: AtomicU32::new(volume.to_bits()),
       muted: AtomicBool::new(muted),
+      vocals_mono: AtomicBool::new(false),
     }
+  }
+
+  /// Stands for the callback in the tests of the control.
+  #[cfg(test)]
+  pub(crate) fn flag_vocals_mono(&self) {
+    self.vocals_mono.store(true, Ordering::Relaxed);
+  }
+
+  /// Takes the mono flag: true once for each time it was set.
+  pub fn take_vocals_mono(&self) -> bool {
+    self.vocals_mono.swap(false, Ordering::Relaxed)
   }
 
   pub fn set_volume(&self, volume: f32, muted: bool) {
@@ -412,6 +428,8 @@ pub struct Mixer {
   tail: Option<Tail>,
   paused: bool,
   applied_volume: (u32, bool),
+  /// The mono flag has been set since the last [`MixerCommand::Vocals`].
+  vocals_mono_told: bool,
   tail_left: Box<[f32; SCRATCH_FRAMES]>,
   tail_right: Box<[f32; SCRATCH_FRAMES]>,
 }
@@ -435,6 +453,7 @@ impl Mixer {
       tail: None,
       paused: false,
       applied_volume: (f32::NAN.to_bits(), false),
+      vocals_mono_told: false,
       tail_left: Box::new([0.0; SCRATCH_FRAMES]),
       tail_right: Box::new([0.0; SCRATCH_FRAMES]),
     }
@@ -468,6 +487,11 @@ impl Mixer {
         }
         MixerCommand::Settings(settings) => self.chain.set_settings(&settings),
         MixerCommand::Hq { enabled, settings } => self.chain.set_hq(enabled, &settings),
+        MixerCommand::Vocals(lowered) => {
+          self.chain.set_vocals_lowered(lowered);
+          self.vocals_mono_told = false;
+          self.controls.vocals_mono.store(false, Ordering::Relaxed);
+        }
         MixerCommand::FadeOut(seconds) => self.chain.fade_out(seconds),
         MixerCommand::FadeIn(seconds) => self.chain.fade_in(seconds),
         MixerCommand::BeginPauseFade => self.chain.begin_pause_fade(),
@@ -536,6 +560,10 @@ impl Mixer {
     let tail = self.mix_tail(left, right, advance);
     self.chain.set_ambience_gate(read > 0 || tail);
     self.chain.process(left, right);
+    if !self.vocals_mono_told && self.chain.vocals_are_mono() {
+      self.vocals_mono_told = true;
+      self.controls.vocals_mono.store(true, Ordering::Relaxed);
+    }
   }
 
   /// Number of frames given by the current voice.
@@ -1367,5 +1395,35 @@ mod tests {
     let (left, _) = render(&mut f, 128);
     assert_eq!(left[100], 0.0);
     assert!(old.is_drained());
+  }
+
+  /// Renders `seconds` in blocks of 10 ms, counting the mono flags taken meanwhile.
+  fn flags_over(f: &mut Fixture, seconds: usize) -> usize {
+    (0..seconds * 100).fold(0, |flags, _| {
+      render(f, 480);
+      flags + usize::from(f.controls.take_vocals_mono())
+    })
+  }
+
+  #[test]
+  fn a_mono_voice_is_flagged_once_and_never_after_the_cut_is_switched_off() {
+    let mut f = fixture();
+    let frames = 16 * RATE as usize;
+    let (mut producer, voice, _shared) = voice_channel(frames, RATE);
+    push_sine(&mut producer, 1_000.0, 0.3, frames);
+    send(&mut f, MixerCommand::SetVoice(voice));
+    assert_eq!(flags_over(&mut f, 4), 0, "cut off");
+    send(&mut f, MixerCommand::Vocals(true));
+    assert_eq!(flags_over(&mut f, 4), 1);
+    send(&mut f, MixerCommand::Vocals(false));
+    assert_eq!(flags_over(&mut f, 1), 0);
+    // A flag not taken before the switch off would warn about the next title.
+    send(&mut f, MixerCommand::Vocals(true));
+    for _ in 0..400 {
+      render(&mut f, 480);
+    }
+    send(&mut f, MixerCommand::Vocals(false));
+    render(&mut f, 480);
+    assert!(!f.controls.take_vocals_mono());
   }
 }

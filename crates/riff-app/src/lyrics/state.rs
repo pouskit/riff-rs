@@ -336,6 +336,8 @@ pub struct LyricsState {
   /// `state.lyricsMode === 'word'`.
   pub word_mode: bool,
   pub tvk_open: bool,
+  /// Track whose vocals the engine is asked to lower. Neither saved nor shared with a jam.
+  pub vocals_lowered: Option<Box<Track>>,
   /// Customization panel of the full-screen view (`#tvk-panel`).
   pub tvk_panel: bool,
   /// Pointer on the top hover zone / on the panel / dropdown menu of the panel open.
@@ -383,6 +385,7 @@ impl Default for LyricsState {
       side_over: SidePanel::Closed,
       word_mode: true,
       tvk_open: false,
+      vocals_lowered: None,
       tvk_panel: false,
       tvk_zone_hover: false,
       tvk_panel_hover: false,

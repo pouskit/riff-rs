@@ -164,6 +164,38 @@ fn changing_settings_in_the_callback_does_not_allocate() {
 }
 
 #[test]
+fn lowering_the_vocals_does_not_allocate() {
+  for rate in [48_000.0, 192_000.0] {
+    let mut chain = Chain::new(ChainConfig {
+      sample_rate: rate,
+      hq_oversample: Oversample::X2,
+      output_stage: true,
+    });
+    let mut left = vec![0.25f32; 480];
+    let mut right = vec![-0.1f32; 480];
+    let mut mono = left.clone();
+    let mut same = left.clone();
+    let count = count_allocations(|| {
+      // Switching on, the fill and the fade, several windows, the fade out, then again on a mono input.
+      chain.set_vocals_lowered(true);
+      for _ in 0..100 {
+        chain.process(&mut left, &mut right);
+      }
+      chain.set_vocals_lowered(false);
+      for _ in 0..20 {
+        chain.process(&mut left, &mut right);
+      }
+      chain.set_vocals_lowered(true);
+      for _ in 0..100 {
+        chain.process(&mut mono, &mut same);
+      }
+      chain.set_vocals_lowered(false);
+    });
+    assert_eq!(count, 0, "allocations in the vocal cut at {rate}");
+  }
+}
+
+#[test]
 fn mixer_render_with_commands_and_crossfade_does_not_allocate() {
   let chain = Chain::new(ChainConfig {
     sample_rate: 48_000.0,
@@ -260,6 +292,7 @@ fn mixer_render_through_every_command_seek_underrun_and_end_does_not_allocate() 
   assert!(commands.push(MixerCommand::Pause).is_ok());
   assert!(commands.push(MixerCommand::Resume).is_ok());
   assert!(commands.push(MixerCommand::FlushEffects).is_ok());
+  assert!(commands.push(MixerCommand::Vocals(true)).is_ok());
 
   let mut left = vec![0.0f32; 480];
   let mut right = vec![0.0f32; 480];
@@ -282,6 +315,28 @@ fn mixer_render_through_every_command_seek_underrun_and_end_does_not_allocate() 
   });
   assert_eq!(count, 0, "allocations on seek");
   assert!(shared.seek_acknowledged(generation));
+
+  // A mono voice with the vocals lowered: the flag is set from the callback.
+  let (mut mono, voice, _mono_shared) = voice_channel(200_000, 48_000);
+  for i in 0..200_000 {
+    // A square wave of 1,000 Hz, the same on both sides.
+    let value = if i % 48 < 24 { 0.25f32 } else { -0.25 };
+    assert!(mono.push(value).is_ok() && mono.push(value).is_ok());
+  }
+  assert!(commands.push(MixerCommand::Vocals(true)).is_ok());
+  assert!(commands.push(MixerCommand::SetVoice(voice)).is_ok());
+  let mut flagged = false;
+  let count = count_allocations(|| {
+    for _ in 0..400 {
+      mixer.render(&mut left, &mut right);
+      flagged |= controls.take_vocals_mono();
+    }
+    assert!(commands.push(MixerCommand::Vocals(false)).is_ok());
+    mixer.render(&mut left, &mut right);
+  });
+  assert_eq!(count, 0, "allocations on the mono flag");
+  assert!(flagged);
+  assert!(trash.pop().is_ok());
 
   // Voice removal: it goes to the trash, with no deallocation in rendering.
   assert!(commands.push(MixerCommand::ClearVoice).is_ok());
