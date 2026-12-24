@@ -336,7 +336,7 @@ fn content<'a>(app: &'a App, shown: SidePanel) -> Element<'a, Message> {
     return if app.expanded_shown() && !app.ui.expanded.running(app.now) {
       space().height(Fill).into()
     } else {
-      super::queue_panel::list(app, super::home::Roles::of(app))
+      super::queue_panel::list(app, super::home::Roles::of(app), false)
     };
   }
   // `openTvKaraoke` moves `#lyrics-container` into `.tv-karaoke-content`: the panel keeps its cover and title, without lines.

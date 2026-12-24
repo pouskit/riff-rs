@@ -249,7 +249,7 @@ fn cover<'a>(app: &App, c: Roles, side: f32) -> Element<'a, Message> {
 fn queue<'a>(app: &'a App, c: Roles, width: f32) -> Element<'a, Message> {
   let immersive = app.immersive_active();
   let panel_alpha = app.immersive_panel_alpha();
-  container(queue_panel::list(app, c))
+  container(queue_panel::list(app, c, true))
     .width(width)
     .height(Fill)
     .clip(true)

@@ -4715,6 +4715,11 @@ fn the_expanded_player_buttons_close_it_and_open_their_view() {
     assert!(!app.ui.expanded.open);
     assert_eq!(app.side_shown(), view, "never closes");
   }
+  // The letter L says the same over the pane, where the column cannot be seen.
+  ui(&mut app, UiMessage::ExpandPlayer);
+  ui(&mut app, UiMessage::Side(SidePanel::Lyrics));
+  assert!(!app.ui.expanded.open);
+  assert_eq!(app.side_shown(), SidePanel::Lyrics);
 }
 
 fn audio_msg(app: &mut App, message: AudioMessage) -> Vec<Effect> {

@@ -4009,6 +4009,10 @@ Platform: {}
         self.close_expanded();
         Vec::new()
       }
+      // The letter L over the expanded player: the column is under it.
+      UiMessage::Side(view) if self.ui.expanded.open => {
+        self.update(crate::app::Message::Ui(UiMessage::ExpandedSide(view)))
+      }
       UiMessage::Side(view) => self.toggle_side(view),
       UiMessage::ExpandedSide(view) => {
         self.close_expanded();

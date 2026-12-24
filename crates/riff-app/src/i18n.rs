@@ -600,7 +600,6 @@ pub const UI_KEYS: &[&str] = &[
   "None",
   "No-lyrics visualizer",
   "Connected wave style",
-  "Now playing and queue",
   "Nothing queued next",
   "Allow multiple instances",
   "For testing: lets you start a second Riff window. Applies after restart. The second window uses its own clean profile.",

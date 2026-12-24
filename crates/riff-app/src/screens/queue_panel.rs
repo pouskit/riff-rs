@@ -309,9 +309,17 @@ fn entry_row<'a>(
 }
 
 /// "Next up" and "Clear", then the rest of the queue.
-pub(super) fn list<'a>(app: &'a App, c: Roles) -> Element<'a, Message> {
+/// `titled`: the header says "Next up". In the column its tab already does: the count takes its place.
+pub(super) fn list<'a>(app: &'a App, c: Roles, titled: bool) -> Element<'a, Message> {
   let len = app.player.up_next().len();
-  let title = text(app.i18n.t("Next up"))
+  let title = if titled {
+    app.i18n.t("Next up")
+  } else if len > 0 {
+    app.i18n.count(len, "1 track", "{count} tracks")
+  } else {
+    String::new()
+  };
+  let title = text(title)
     .size(metrics::HEADING_TEXT)
     .font(fonts::BOLD)
     .color(c.variant)
@@ -436,7 +444,7 @@ mod tests {
     let mut sim = iced_test::Simulator::with_size(
       settings,
       iced::Size::new(340.0, height),
-      list(app, Roles::of(app)),
+      list(app, Roles::of(app), true),
     );
     titles
       .iter()

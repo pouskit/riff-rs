@@ -273,10 +273,7 @@ pub fn feed_cover_urls(app: &App, out: &mut Vec<String>) {
 }
 /// Playbar button: label of `btn-toggle-queue-panel` and message sent.
 pub(super) fn queue_button_spec() -> (&'static str, Message) {
-  (
-    "Now playing and queue",
-    ui(UiMessage::Side(SidePanel::Next)),
-  )
+  ("Next up", ui(UiMessage::Side(SidePanel::Next)))
 }
 
 /// Sidebar edge: drag to resize, double click to collapse or expand.
@@ -868,7 +865,7 @@ mod tests {
   #[test]
   fn the_queue_button_has_the_tooltip_of_riff_and_toggles_the_panel() {
     let (label, message) = queue_button_spec();
-    assert_eq!(label, "Now playing and queue");
+    assert_eq!(label, "Next up");
     assert!(matches!(
       message,
       Message::Ui(UiMessage::Side(SidePanel::Next))
