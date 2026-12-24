@@ -109,7 +109,6 @@ pub struct NetState {
 /// In-memory caches.
 pub struct CacheState {
   pub album_cache: Mutex<Vec<(String, (u64, Value))>>,
-  pub trending_cache: Mutex<(u64, Vec<Value>)>,
   /// Explore pages: request, then time of the answer and answer.
   pub explore_cache: Mutex<Vec<(String, (u64, Value))>>,
   pub artist_cache: Mutex<Vec<(String, Value)>>,
@@ -179,7 +178,6 @@ impl Core {
       },
       caches: CacheState {
         album_cache: Mutex::new(Vec::new()),
-        trending_cache: Mutex::new((0, Vec::new())),
         explore_cache: Mutex::new(Vec::new()),
         artist_cache: Mutex::new(Vec::new()),
         vibe_cache: Mutex::new(HashMap::new()),

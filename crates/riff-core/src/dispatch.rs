@@ -59,7 +59,6 @@ pub async fn call(
     "/api/brand-icon" => covers::brand_icon(core, params).await,
     "/api/vibe" => discovery::vibe_recommendations(core, params).await,
     "/api/radio" => radio::radio_tracks(core, params).await,
-    "/api/trending" => discovery::trending(core).await,
     "/api/check-cache" => library::check_cache(core, params).await,
     "/api/download" => download::download(core, params).await,
     "/api/playlist-import" => playlist::playlist_import(core, params).await,

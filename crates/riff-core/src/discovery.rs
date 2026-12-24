@@ -2,15 +2,14 @@
 
 use crate::core::{Core, MAX_BODY_BYTES};
 use crate::models::normalize_track_obj;
-use crate::net::Http;
 use crate::reply::{CoreResult, Params, json_response};
 use crate::services::search::{
   YTM_SONGS_PARAMS, direct_youtube_search, parse_ytm_songs, ytm_search_request,
 };
 use crate::util::{
   base_title, encode_uri_component, get_track_normalized_key, http_get_json, is_spam_or_unofficial,
-  is_truthy, normalize_number_value, now_millis, random_cand_id, random_f64, shuffle_slice,
-  strip_youtube_topic, value_to_string,
+  is_truthy, now_millis, random_cand_id, random_f64, shuffle_slice, strip_youtube_topic,
+  value_to_string,
 };
 use futures_util::future::BoxFuture;
 use futures_util::{FutureExt, StreamExt, stream};
@@ -334,193 +333,6 @@ async fn make_playable(core: &Core, cand: &Value) -> Result<Option<Value>, YtmUn
     }
   }
   Ok(Some(playable))
-}
-
-pub async fn fetch_itunes_top_songs(client: &Http, limit: usize) -> Vec<Value> {
-  let url = format!("https://itunes.apple.com/us/rss/topsongs/limit={limit}/json");
-  let Some(json_val) = http_get_json(client, &url, 6000, "Mozilla/5.0").await else {
-    return Vec::new();
-  };
-  let Some(entries) = json_val
-    .get("feed")
-    .and_then(|f| f.get("entry"))
-    .and_then(Value::as_array)
-  else {
-    return Vec::new();
-  };
-  static RE_BB: OnceLock<Regex> = OnceLock::new();
-  let re_bb = RE_BB.get_or_init(|| Regex::new(r"(?i)/\d+x\d+bb\.").expect("valid regex"));
-
-  entries
-    .iter()
-    .enumerate()
-    .filter_map(|(idx, e)| {
-      let raw_img = e
-        .get("im:image")
-        .and_then(Value::as_array)
-        .and_then(|arr| arr.last())
-        .and_then(|img| img.get("label"))
-        .and_then(Value::as_str)
-        .unwrap_or("");
-      let hi_img = re_bb.replace(raw_img, "/600x600bb.").into_owned();
-      let id_attr = e
-        .get("id")
-        .and_then(|i| i.get("attributes"))
-        .and_then(|a| a.get("im:id"))
-        .and_then(Value::as_str)
-        .map(str::to_string)
-        .unwrap_or_else(|| idx.to_string());
-      let title = e
-        .get("im:name")
-        .and_then(|n| n.get("label"))
-        .and_then(Value::as_str)
-        .unwrap_or("Untitled");
-      if title.is_empty() || title == "Untitled" {
-        return None;
-      }
-      let artist = e
-        .get("im:artist")
-        .and_then(|a| a.get("label"))
-        .and_then(Value::as_str)
-        .unwrap_or("Unknown artist");
-      Some(json!({
-        "id": format!("it-{id_attr}"),
-        "title": title,
-        "artist": artist,
-        "thumbnail": hi_img,
-        "cover": hi_img,
-        "duration": 0,
-        "platform": "ytmusic",
-        "url": ""
-      }))
-    })
-    .collect()
-}
-
-pub async fn trending(core: &Core) -> CoreResult {
-  let now = now_millis();
-  if let Ok(guard) = core.caches.trending_cache.lock()
-    && !guard.1.is_empty()
-    && now.saturating_sub(guard.0) < 2 * 3600 * 1000
-  {
-    return json_response(200, &json!({ "success": true, "tracks": guard.1 }));
-  }
-
-  let mut tracks = fetch_itunes_top_songs(&core.net.http_client, 24).await;
-
-  if tracks.is_empty()
-    && let Some(dz_chart) = http_get_json(
-      &core.net.http_client,
-      "https://api.deezer.com/chart/0/tracks?limit=24",
-      5000,
-      "Riff",
-    )
-    .await
-    && let Some(entries) = dz_chart.get("data").and_then(Value::as_array)
-  {
-    tracks = entries
-      .iter()
-      .filter_map(|item| {
-        let cover = item
-          .get("album")
-          .and_then(|a| {
-            a.get("cover_xl")
-              .or_else(|| a.get("cover_big"))
-              .or_else(|| a.get("cover_medium"))
-          })
-          .and_then(Value::as_str)
-          .unwrap_or("");
-        let raw_id = value_to_string(item.get("id"));
-        let id = if raw_id.is_empty() {
-          String::new()
-        } else {
-          format!("dz-{raw_id}")
-        };
-        let title = item
-          .get("title")
-          .and_then(Value::as_str)
-          .unwrap_or("Untitled");
-        let artist = item
-          .get("artist")
-          .and_then(|a| a.get("name"))
-          .and_then(Value::as_str)
-          .unwrap_or("Unknown artist");
-        if title.is_empty() || (id.is_empty() && artist.is_empty()) {
-          return None;
-        }
-        let duration = normalize_number_value(item.get("duration"));
-        Some(json!({
-          "id": id,
-          "title": title,
-          "artist": artist,
-          "thumbnail": cover,
-          "cover": cover,
-          "duration": duration,
-          "platform": "ytmusic",
-          "url": ""
-        }))
-      })
-      .collect();
-  }
-
-  if tracks.is_empty() {
-    let ytm_songs = search_ytm_tracks(core, "Top Hits 2026", 20).await;
-    tracks = ytm_songs
-      .into_iter()
-      .filter_map(|item| {
-        let id = item.get("id").and_then(Value::as_str).unwrap_or("");
-        let title = item
-          .get("title")
-          .and_then(Value::as_str)
-          .unwrap_or("Untitled");
-        let artist = item
-          .get("artist")
-          .and_then(Value::as_str)
-          .unwrap_or("Unknown artist");
-        if title.is_empty() || (id.is_empty() && artist.is_empty()) {
-          return None;
-        }
-        let thumb = item.get("thumbnail").and_then(Value::as_str).unwrap_or("");
-        let duration = normalize_number_value(item.get("duration"));
-        let url = item
-          .get("url")
-          .and_then(Value::as_str)
-          .filter(|u| !u.is_empty())
-          .map(str::to_string)
-          .unwrap_or_else(|| {
-            if !id.is_empty() {
-              format!("https://www.youtube.com/watch?v={id}")
-            } else {
-              String::new()
-            }
-          });
-        Some(json!({
-          "id": id,
-          "title": title,
-          "artist": artist,
-          "thumbnail": thumb,
-          "cover": thumb,
-          "duration": duration,
-          "platform": "ytmusic",
-          "url": url
-        }))
-      })
-      .collect();
-  }
-
-  if !tracks.is_empty()
-    && let Ok(mut guard) = core.caches.trending_cache.lock()
-  {
-    *guard = (now_millis(), tracks.clone());
-  }
-
-  json_response(
-    200,
-    &json!({
-      "success": true,
-      "tracks": tracks
-    }),
-  )
 }
 
 pub fn has_cyrillic(s: &str) -> bool {
