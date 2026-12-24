@@ -2,7 +2,7 @@
 //! (`tests/fixtures/ytm_*.json`) and on handwritten ones.
 
 use crate::common::{
-  core_hand_written, core_offline, json_of, misses, query, requests, write_fixture_with_body,
+  body, core_hand_written, core_offline, json_of, misses, query, requests, write_fixture_with_body,
 };
 use riff_core::core::Core;
 use riff_core::dispatch;
@@ -14,6 +14,7 @@ use std::sync::Arc;
 
 const SEARCH_URL: &str = "https://music.youtube.com/youtubei/v1/search?prettyPrint=false";
 const BROWSE_URL: &str = "https://music.youtube.com/youtubei/v1/browse?prettyPrint=false";
+const NEXT_URL: &str = "https://music.youtube.com/youtubei/v1/next?prettyPrint=false";
 
 const ARTIST: &str = include_str!("../fixtures/ytm_browse_artist.json");
 const RELEASES: &str = include_str!("../fixtures/ytm_browse_releases.json");
@@ -22,6 +23,7 @@ const SONGS2: &str = include_str!("../fixtures/ytm_browse_songs2.json");
 const ALBUM_LONG: &str = include_str!("../fixtures/ytm_browse_album_long.json");
 const ALBUM: &str = include_str!("../fixtures/ytm_browse_album.json");
 const PLAYLIST: &str = include_str!("../fixtures/ytm_browse_playlist.json");
+const RADIO: &str = include_str!("../fixtures/ytm_next_radio_artist.json");
 
 const SONGS: &str = "EgWKAQIIAWoSEAUQCRAEEAMQChAOEBAQFRAR";
 const ALBUMS: &str = "EgWKAQIYAWoSEAUQCRAEEAMQChAOEBAQFRAR";
@@ -863,5 +865,46 @@ async fn an_album_without_id_nor_title_or_without_network() {
   ] {
     let (status, body) = album(&core, pairs).await;
     assert_eq!((status, &body["offline"]), (503, &json!(true)), "{pairs:?}");
+  }
+}
+
+// ------------------------------------------------------------------------ radio
+
+async fn radio(core: &Core, request: &Value) -> Value {
+  let result = riff_core::radio::radio_tracks(core, body(&request.to_string())).await;
+  json_of(result).1
+}
+
+#[tokio::test]
+async fn the_radio_of_an_artist_comes_from_its_list() {
+  let by_list = json!({ "context": context(), "playlistId": RADIO_ID, "isAudioOnly": true });
+  let core = core_hand_written(|dir| write_post(dir, NEXT_URL, &by_list, 200, RADIO));
+  let request = json!({ "videoId": "khnokW3Mw24", "playlistId": RADIO_ID, "artist": "Daft Punk", "title": "Instant Crush" });
+  let found = radio(&core, &request).await;
+  assert_eq!(misses(), Vec::<String>::new());
+  assert_eq!(found["source"], "youtube");
+  assert!(!list(&found, "/tracks").is_empty());
+  assert!(
+    list(&found, "/tracks")
+      .iter()
+      .all(|t| t["id"] != "khnokW3Mw24")
+  );
+  requests();
+  assert_eq!(radio(&core, &request).await, found);
+  assert!(requests().is_empty(), "cached");
+}
+
+#[tokio::test]
+async fn a_radio_list_that_fails_or_is_invalid_falls_back_on_the_song() {
+  let by_list = json!({ "context": context(), "playlistId": RADIO_ID, "isAudioOnly": true });
+  let by_song = json!({ "context": context(), "videoId": "khnokW3Mw24", "playlistId": "RDAMVMkhnokW3Mw24", "isAudioOnly": true });
+  let core = core_hand_written(|dir| {
+    write_post(dir, NEXT_URL, &by_list, 500, "error");
+    write_post(dir, NEXT_URL, &by_song, 200, RADIO);
+  });
+  for id in [RADIO_ID, "RDEM../x", "PL123"] {
+    let request = json!({ "videoId": "khnokW3Mw24", "playlistId": id, "youtubeOnly": true });
+    let found = radio(&core, &request).await;
+    assert!(!list(&found, "/tracks").is_empty(), "{id}");
   }
 }
