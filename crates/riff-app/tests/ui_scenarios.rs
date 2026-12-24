@@ -140,7 +140,7 @@ fn resolved(app: &mut App, token: u64) -> Vec<Effect> {
     token,
     start: Duration::ZERO,
     crossfade: None,
-    result: Ok(Source::File(PathBuf::from("a.mp3"))),
+    result: Ok(Source::File(PathBuf::from("a.mp3")).into()),
   }))
 }
 
@@ -320,7 +320,7 @@ fn playing_a_queue_walks_through_resolution_loading_progress_and_the_end_of_each
   let effects = resolved(&mut app, first);
   assert!(matches!(
     effects.as_slice(),
-    [Effect::AudioLoadSource(_, start)] if *start == Duration::ZERO
+    [Effect::AudioLoadSource(_, start, _)] if *start == Duration::ZERO
   ));
 
   let effects = loaded(&mut app);

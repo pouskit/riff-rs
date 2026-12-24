@@ -20,6 +20,7 @@ use crate::import_flow::{self, ImportChoice, ImportMessage, ImportState};
 use crate::jam::JamMessage;
 use crate::listen_months::{self, ListenMonths};
 use crate::listen_stats::{self, Listen, ListenStats};
+use crate::loudness::{self, Loudness};
 use crate::lyrics::state::{LyricsState, SCROLL_ID};
 use crate::lyrics::update::{LyricsMessage, MIN_TICK, PERF_TICK};
 use crate::manage::{self, LastfmVaultItem, ManageMessage};
@@ -64,9 +65,8 @@ use iced::widget::{Stack, canvas, column, container, scrollable, space};
 use iced::window;
 use iced::{Color, Element, Fill, Point, Size, Subscription, Task, Theme};
 use material_colors::color::Rgb;
-use riff_audio::normalize::NormalizeState;
 use riff_audio::waveform;
-use riff_audio::{Event as AudioEvent, Source};
+use riff_audio::{Event as AudioEvent, Source, TrackLevel};
 use riff_core::events::CoreEvent;
 use riff_core::reply::Reply;
 use riff_core::{config, paths};
@@ -90,7 +90,6 @@ const RELEASE_LAUNCH_DELAY: Duration = Duration::from_secs(30);
 const RELEASE_POLL: Duration = Duration::from_secs(6 * 3600);
 /// YouTube Music likes sync: delay after launch, then period.
 const NETWORK_POLL: Duration = Duration::from_secs(30);
-const NORMALIZE_TICK: Duration = Duration::from_millis(100);
 const SAVE_DELAY: Duration = Duration::from_millis(500);
 const DROP_DELAY: Duration = Duration::from_millis(150);
 const AUTOPLAY_RADIO_TIMEOUT: Duration = Duration::from_secs(25);
@@ -273,9 +272,12 @@ pub enum Effect {
   /// End of the sleep timer fade: `SleepFaded` message after the duration.
   SleepFadeWait(Duration),
   AudioMix(f32, bool),
-  NormalizeGain(f32),
-  AudioLoadSource(SourceEffect, Duration),
-  AudioCrossfade(SourceEffect, u32),
+  /// Gain of the track being played.
+  TrackGain(f32),
+  AudioLoadSource(SourceEffect, Duration, TrackLevel),
+  AudioCrossfade(SourceEffect, u32, TrackLevel),
+  /// Write of `loudness.json`, off the UI thread.
+  WriteLoudness(Box<Loudness>, PathBuf, u64),
   AudioDevice(Option<String>),
   DevSearch(String, &'static str),
   ListDevices,
@@ -519,7 +521,10 @@ pub struct App {
   pub(crate) history_added: Option<(u64, Option<(usize, Track)>)>,
   pub data_generation: u64,
   pub player: PlayerState,
-  pub normalize: NormalizeState,
+  /// Loudness of the tracks already met.
+  pub loudness: Loudness,
+  /// Loudness of the track the engine plays, if known.
+  pub(crate) track_loudness: Option<f64>,
   pub ui: Ui,
   pub images: ImageCache,
   /// Player token and cover url of the last now-playing cover fallback: one request per token.
@@ -608,7 +613,8 @@ impl App {
       data: UserData::default(),
       data_generation: 0,
       player: PlayerState::new(riff_core::util::now_millis()),
-      normalize: NormalizeState::default(),
+      loudness: Loudness::default(),
+      track_loudness: None,
       ui: Ui::default(),
       images: ImageCache::default(),
       cover_fallback: None,
@@ -2058,6 +2064,8 @@ impl Playback {
       AudioEvent::Buffering(buffering) => self.buffering = buffering,
       AudioEvent::DeviceChanged(device) => self.device = Some(device),
       AudioEvent::Error(err) => self.error = Some(err.to_string()),
+      // About a track, not about the playback.
+      AudioEvent::Loudness { .. } => {}
     }
   }
 }
@@ -2361,15 +2369,21 @@ impl Program {
     );
     let stats_file = listen_stats::path();
     let months_file = listen_months::path();
+    let loudness_file = loudness::path();
     guard_data_files(
       riff_core::paths::config_unreadable(),
-      &[stats_file.clone(), months_file.clone()],
+      &[
+        stats_file.clone(),
+        months_file.clone(),
+        loudness_file.clone(),
+      ],
     );
     let i18n = I18n::load(&startup.settings.ui_lang, &i18n_cache_dir());
     let mut app = App::new(saved_window.unwrap_or_default(), startup.settings, i18n)
       .with_data(startup.data)
       .with_import(startup.pending);
     app.window.first_launch = saved_window.is_none();
+    app.loudness = Loudness::load(&loudness_file, riff_core::util::now_millis());
     // Import choice pending: nothing is read nor written before it (`import_done` seeds then).
     if !app.import_waiting() {
       app.stats = ListenStats::load(
@@ -2602,12 +2616,6 @@ impl Program {
       other => other,
     };
     self.observe_latency(&message);
-    let message = match message {
-      Message::Player(PlayerMessage::NormalizeTick) => {
-        Message::Player(PlayerMessage::Level(self.backend.engine.level_db()))
-      }
-      other => other,
-    };
     let message = match message {
       Message::Plugin(PluginMessage::Outgoing(Outgoing::Call(call))) => {
         return self.plugin_call(call);
@@ -3210,11 +3218,6 @@ impl Program {
     } else {
       Subscription::none()
     };
-    let normalize = if self.app.data.normalize && self.app.playback.is_playing {
-      iced::time::every(NORMALIZE_TICK).map(|_| Message::Player(PlayerMessage::NormalizeTick))
-    } else {
-      Subscription::none()
-    };
     let preset_tween = if self.app.ui.audio.tween.is_some() {
       iced::time::every(audio_prefs::TWEEN_TICK)
         .map(|_| Message::AudioPrefs(AudioMessage::TweenTick))
@@ -3300,7 +3303,6 @@ impl Program {
       animation,
       bench,
       sidebar_drag,
-      normalize,
       probe,
       event::listen_with(window_event),
       audio_sub::subscription(self.audio_events.clone()),
@@ -4204,17 +4206,26 @@ fn run(effect: Effect, backend: &Arc<Backend>) -> Task<Message> {
       backend.engine.set_volume(volume, muted);
       Task::none()
     }
-    Effect::NormalizeGain(gain) => {
-      backend.engine.set_normalize_gain_db(gain);
+    Effect::TrackGain(gain) => {
+      backend.engine.set_track_gain_db(gain);
       Task::none()
     }
-    Effect::AudioLoadSource(source, start) => {
-      backend.engine.load(source.0, start, true);
+    Effect::AudioLoadSource(source, start, level) => {
+      backend.engine.load(source.0, start, true, level);
       Task::none()
     }
-    Effect::AudioCrossfade(source, seconds) => {
-      backend.engine.crossfade_to(source.0, seconds as f32);
+    Effect::AudioCrossfade(source, seconds, level) => {
+      backend.engine.crossfade_to(source.0, seconds as f32, level);
       Task::none()
+    }
+    Effect::WriteLoudness(table, path, generation) => {
+      Task::future(tokio::task::spawn_blocking(move || {
+        let store = riff_core::persist::Store::for_path(&path);
+        if let Err(err) = store.write(generation, &table.to_json()) {
+          tracing::warn!(error = %err, "writing loudness.json");
+        }
+      }))
+      .discard()
     }
     Effect::AudioSound(settings) => {
       backend.engine.set_settings(*settings);
@@ -4829,9 +4840,10 @@ fn run(effect: Effect, backend: &Arc<Backend>) -> Task<Message> {
       Message::Ui(UiMessage::DropFlush(generation))
     }),
     Effect::AudioLoad(path) => {
+      let level = TrackLevel::default();
       backend
         .engine
-        .load(Source::File(path), Duration::ZERO, true);
+        .load(Source::File(path), Duration::ZERO, true, level);
       Task::none()
     }
     Effect::LoadLanguage(lang) => {

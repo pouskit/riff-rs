@@ -7,7 +7,6 @@
 
 use crate::app::{App, Effect, Message};
 use crate::player::{NextStep, PlayerState};
-use crate::ui::PlayerMessage;
 use crate::user_data::Track;
 use riff_audio::Event as AudioEvent;
 use serde::de::DeserializeOwned;
@@ -479,10 +478,7 @@ impl Watch {
   #[must_use]
   pub fn of(message: &Message) -> Self {
     Self {
-      light: matches!(
-        message,
-        Message::Audio(_) | Message::Player(PlayerMessage::Level(_) | PlayerMessage::NormalizeTick)
-      ),
+      light: matches!(message, Message::Audio(_)),
       tick: matches!(message, Message::Audio(AudioEvent::Position(_))),
     }
   }
@@ -1132,11 +1128,11 @@ mod tests {
       token,
       start,
       crossfade: None,
-      result: Ok(Source::File("b.mp3".into())),
+      result: Ok(Source::File("b.mp3".into()).into()),
     }));
     assert!(matches!(
       effects.as_slice(),
-      [Effect::AudioLoadSource(_, at)] if *at == Duration::from_secs(73)
+      [Effect::AudioLoadSource(_, at, _)] if *at == Duration::from_secs(73)
     ));
     // A single restart.
     assert!(resolve_of(&app.update(Message::Player(PlayerMessage::Resume))).is_none());
