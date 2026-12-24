@@ -18,6 +18,8 @@ use std::sync::LazyLock;
 
 const HISTORY_MAX: usize = 100;
 const SEARCH_HISTORY_MAX: usize = 25;
+/// Tracks of the library shown in place of an artist page.
+const ARTIST_KNOWN_MAX: usize = 100;
 const SIDEBAR_PINS_MAX: usize = 50;
 const WAVE_SKIPS_MAX: usize = 200;
 /// How long a `For you` skip or a mix dislike keeps its tracks (and, after three skips, the artist) away.
@@ -1066,8 +1068,12 @@ impl UserData {
   }
 
   fn saved_album_index(&self, album: &SavedAlbum) -> Option<usize> {
+    let known = |id: &Option<String>, saved: &SavedAlbum| {
+      id.is_some() && (saved.id == *id || saved.ytm_id == *id)
+    };
     self.saved_albums.iter().position(|saved| {
-      (album.id.is_some() && saved.id == album.id)
+      known(&album.id, saved)
+        || known(&album.ytm_id, saved)
         || (album
           .title
           .as_deref()
@@ -1096,6 +1102,54 @@ impl UserData {
       },
     );
     true
+  }
+
+  /// Keeps the YouTube Music id found for a saved album, beside its own. True if something changed.
+  pub fn set_album_ytm_id(&mut self, album: &SavedAlbum, ytm_id: &str) -> bool {
+    let index = self.saved_album_index(album);
+    let Some(saved) = index.and_then(|index| self.saved_albums.get_mut(index)) else {
+      return false;
+    };
+    let ytm_id = Some(ytm_id.to_string());
+    if saved.id == ytm_id || saved.ytm_id == ytm_id {
+      return false;
+    }
+    saved.ytm_id = ytm_id;
+    true
+  }
+
+  /// YouTube Music id of a followed artist, once found.
+  #[must_use]
+  pub fn followed_ytm_id(&self, name: &str) -> Option<&str> {
+    let lower = name.trim().to_lowercase();
+    self
+      .favorite_artists
+      .iter()
+      .find(|artist| artist.name.trim().to_lowercase() == lower)
+      .and_then(|artist| artist.ytm_id.as_deref())
+  }
+
+  /// Tracks of an artist already in the library: liked, playlists, history and local files, without the same
+  /// twice, 100 at most.
+  #[must_use]
+  pub fn tracks_by(&self, name: &str) -> Vec<Track> {
+    let wanted = clean_artist_name(name).to_lowercase();
+    let mut seen = HashSet::new();
+    self
+      .favorites
+      .iter()
+      .chain(self.playlists.iter().flat_map(|playlist| &playlist.tracks))
+      .chain(&self.history)
+      .chain(&self.local_files)
+      .filter(|track| {
+        split_artists(track.artist.as_deref().unwrap_or(""))
+          .iter()
+          .any(|artist| clean_artist_name(artist).to_lowercase() == wanted)
+      })
+      .filter(|track| seen.insert(track.canonical_id(&self.platform)))
+      .take(ARTIST_KNOWN_MAX)
+      .cloned()
+      .collect()
   }
 
   /// `isArtistFollowed`.
@@ -1295,8 +1349,14 @@ impl UserData {
       .collect()
   }
 
-  /// Keeps the avatar and follower count of a followed artist.
-  pub fn update_artist_meta(&mut self, name: &str, avatar: Option<String>, fans: Option<f64>) {
+  /// Keeps the avatar, follower count and YouTube Music id of a followed artist.
+  pub fn update_artist_meta(
+    &mut self,
+    name: &str,
+    avatar: Option<String>,
+    fans: Option<f64>,
+    ytm_id: Option<&str>,
+  ) {
     let lower = name.trim().to_lowercase();
     for artist in self
       .favorite_artists
@@ -1305,6 +1365,7 @@ impl UserData {
     {
       artist.avatar = avatar.clone().or(artist.avatar.take());
       artist.fans = fans.or(artist.fans);
+      artist.ytm_id = ytm_id.map(str::to_string).or(artist.ytm_id.take());
     }
   }
 

@@ -85,7 +85,7 @@ fn tag(effects: &[Effect]) -> ReplyTag {
     .find_map(|effect| match effect {
       Effect::CoreJson {
         tag, path, query, ..
-      } if *path == "/api/albums/tracks" => {
+      } if *path == "/api/ytm/album" => {
         assert!(query.iter().any(|(key, _)| key == "title"));
         Some(tag.clone())
       }
@@ -97,7 +97,7 @@ fn tag(effects: &[Effect]) -> ReplyTag {
 fn asks_for_tracks(effects: &[Effect]) -> bool {
   effects
     .iter()
-    .any(|effect| matches!(effect, Effect::CoreJson { path, .. } if *path == "/api/albums/tracks"))
+    .any(|effect| matches!(effect, Effect::CoreJson { path, .. } if *path == "/api/ytm/album"))
 }
 
 fn toasts(effects: &[Effect]) -> Vec<&str> {

@@ -11,22 +11,25 @@ use crate::player::{EndStep, MAX_STREAM_RETRIES, NextStep, PrevStep};
 use crate::daily_mixes;
 use crate::prefs::Category;
 use crate::screens::Screen;
+use crate::search_results::{artist_of, list_of};
 use crate::song_mixes::{self, SONG_MIX_MIN};
 use crate::stream::{self, ResolveError, ResolveOptions};
 use crate::theme::{icons, tokens};
 use crate::track_sort;
 use crate::ui::{
-  ArtistTab, AutoplayFound, ListId, Modal, PlayerMessage, ReplyTag, RowPress, SearchNext,
-  SidebarDrag, SidebarTab, TrackCommand, UiMessage, VersionList,
+  ARTIST_ROWS, ArtistShelf, AutoplayFound, ListCommand, ListId, ListRef, Modal, PlayerMessage,
+  ReleasesMore, ReplyTag, RowPress, SearchNext, SidebarDrag, SidebarTab, TrackCommand, UiMessage,
+  VersionList,
 };
 use crate::user_data::{
-  DailyMix, DailyMixes, MAX_TRACK_SECS, SavedAlbum, SongMixes, SortMode, Track, TrackCache,
-  UserData, is_youtube_id,
+  AlbumKind, DailyMix, DailyMixes, MAX_TRACK_SECS, SavedAlbum, SongMixes, SortMode, Track,
+  TrackCache, UserData, is_youtube_id,
 };
 use crate::widgets::menu::{Menu, MenuItem};
 use crate::widgets::toast::ToastKind;
 use riff_audio::{AudioError, Event as AudioEvent};
 use riff_core::discovery::base_track_key;
+use riff_core::services::ytm_items::is_collection_id;
 use riff_core::util::{get_track_normalized_key, now_millis, strip_youtube_topic};
 use serde_json::{Value, json};
 use std::collections::{HashMap, HashSet};
@@ -57,6 +60,8 @@ const RADIO_AVOID_MAX: usize = 120;
 const MIX_MIN_TRACKS: usize = 8;
 const QUICK_RECENT: usize = 5;
 const ARTIST_META_MAX: usize = 8;
+/// Key of a radio seed that names the radio list of an artist.
+pub(crate) const RADIO_ID: &str = "radioId";
 pub const DEFAULT_SIDEBAR_ORDER: [&str; 6] = [
   "discover",
   "favorites",
@@ -194,6 +199,7 @@ impl App {
       ListId::Search => self.ui.search.page().tracks.len(),
       ListId::Album => self.ui.album.tracks.len(),
       ListId::Artist => self.ui.artist.visible_tracks(),
+      ListId::ArtistVideos => self.ui.artist.visible_videos(),
       ListId::Trending => self.ui.home.trending.len(),
       ListId::Recent => self.recent_tracks().len(),
       ListId::Pinned => self.data.sidebar_pinned_tracks.len(),
@@ -231,6 +237,7 @@ impl App {
       ListId::Search => self.ui.search.page().tracks.get(index),
       ListId::Album => self.ui.album.tracks.get(index),
       ListId::Artist => self.ui.artist.tracks.get(index),
+      ListId::ArtistVideos => self.ui.artist.videos.get(index),
       ListId::Trending => self.ui.home.trending.get(index),
       ListId::Recent => self.recent_tracks().get(index).copied(),
       ListId::Pinned => self.data.sidebar_pinned_tracks.get(index),
@@ -284,6 +291,7 @@ impl App {
         .as_deref()
         .map_or_else(Vec::new, |id| self.playlist_queue(id)),
       ListId::Artist => self.ui.artist.tracks.clone(),
+      ListId::ArtistVideos => self.ui.artist.videos.clone(),
       _ => (0..self.list_len(list))
         .filter_map(|index| self.list_track(list, index).cloned())
         .collect(),
@@ -493,7 +501,10 @@ impl App {
       return blocked;
     }
     let toast = self.radio_toast(&track);
-    self.replace_queue(track.clone(), vec![track.clone()], 0, None);
+    // The radio list of an artist stays with the seed, out of the queue.
+    let mut queued = track.clone();
+    queued.extra.remove(RADIO_ID);
+    self.replace_queue(queued.clone(), vec![queued], 0, None);
     self.player.radio = true;
     self.player.my_wave = false;
     self.player.radio_seed = Some(track);
@@ -1228,6 +1239,9 @@ impl App {
     if let Some(id) = seed.id.as_deref().filter(|id| is_youtube_id(id)) {
       body["videoId"] = json!(id);
     }
+    if let Some(list) = seed.extra.get(RADIO_ID) {
+      body["playlistId"] = list.clone();
+    }
     if let Some(token) = continuation {
       body["continuation"] = json!(token);
     }
@@ -1954,8 +1968,8 @@ impl App {
       .map(|artist| artist.name.clone())
       .collect();
     effects.extend(missing.into_iter().take(ARTIST_META_MAX).map(|name| {
-      let query = pairs(&[("name", &name)]);
-      get_json(ReplyTag::ArtistMeta { name }, "/api/artist", query)
+      let query = pairs(&[("name", &name), ("brief", "1")]);
+      get_json(ReplyTag::ArtistMeta { name }, "/api/ytm/artist", query)
     }));
     effects
   }
@@ -2127,9 +2141,10 @@ impl App {
     self.ui.lists.remove(&ListId::Album);
     self.ui.album.grid_covers = grid;
     self.ui.album.error = None;
+    self.ui.album.loading_more = false;
     self.ui.search.history_open = false;
     let mut effects = self.update(crate::app::Message::Navigate(Screen::Album));
-    let request = album_tracks_request(ReplyTag::AlbumTracks { run }, &album);
+    let request = album_tracks_request(ReplyTag::AlbumTracks { run }, &album, false);
     self.ui.album.album = album;
     match tracks {
       Some(tracks) => {
@@ -2146,25 +2161,87 @@ impl App {
     effects
   }
 
-  fn album_reply(&mut self, run: u64, result: Result<Value, String>) {
+  fn album_reply(&mut self, run: u64, result: Result<Value, String>) -> Vec<Effect> {
     if run != self.ui.album.run {
-      return;
+      return Vec::new();
     }
     self.ui.album.loading = false;
     let value = match album_payload(result) {
       Ok(value) => value,
       Err(reason) => {
         self.ui.album.error = Some(reason);
-        return;
+        return Vec::new();
       }
     };
     let mut album = self.ui.album.album.clone();
+    let mut effects = self.remember_album_id(&mut album, &value);
     self.ui.album.tracks = self.album_tracks_from(&value, &mut album);
     self.ui.album.album = album;
     self.entered_rows(Screen::Album);
+    if let Some(token) = value["continuation"]
+      .as_str()
+      .filter(|token| !token.is_empty())
+    {
+      self.ui.album.loading_more = true;
+      effects.push(get_json(
+        ReplyTag::AlbumMore { run },
+        "/api/ytm/playlist",
+        pairs(&[("continuation", token)]),
+      ));
+    }
+    effects
   }
 
-  /// Tracks of an `/api/albums/tracks` reply, completed from `album`, which takes the artist and year of the reply.
+  /// The tracks that follow the first page, added below: the rows already there do not move.
+  fn album_more_reply(&mut self, run: u64, result: Result<Value, String>) -> Vec<Effect> {
+    if run != self.ui.album.run || !self.ui.album.loading_more {
+      return Vec::new();
+    }
+    self.ui.album.loading_more = false;
+    let value = result.unwrap_or_default();
+    let first = self.ui.album.tracks.len();
+    let last = self
+      .ui
+      .album
+      .tracks
+      .last()
+      .and_then(|track| track.extra.get("no")?.as_u64())
+      .unwrap_or(first as u64);
+    let mut more = self.album_tracks_from(&value, &mut self.ui.album.album.clone());
+    for (number, track) in (last + 1..).zip(&mut more) {
+      track.extra.insert("no".to_string(), number.into());
+    }
+    self.ui.album.tracks.append(&mut more);
+    self.entered_more_rows(Screen::Album, first);
+    if success(&value) && value["complete"].as_bool() == Some(true) {
+      return Vec::new();
+    }
+    vec![toast_effect_kind(
+      "Failed to load album tracks",
+      ToastKind::Error,
+    )]
+  }
+
+  /// The YouTube Music id an album opened under, kept beside its own id, in the library too if it is saved.
+  pub(crate) fn remember_album_id(&mut self, album: &mut SavedAlbum, value: &Value) -> Vec<Effect> {
+    let Some(found) = value["album"]["id"]
+      .as_str()
+      .filter(|id| is_collection_id(id))
+    else {
+      return Vec::new();
+    };
+    let changed = self.data.set_album_ytm_id(album, found);
+    if album.id.as_deref() != Some(found) {
+      album.ytm_id = Some(found.to_string());
+    }
+    if changed {
+      vec![self.data_changed()]
+    } else {
+      Vec::new()
+    }
+  }
+
+  /// Tracks of an `/api/ytm/album` reply, completed from `album`, which takes the artist and year of the reply.
   pub(crate) fn album_tracks_from(&self, value: &Value, album: &mut SavedAlbum) -> Vec<Track> {
     if let Some(artist) = value["album"]["artist"]
       .as_str()
@@ -2193,7 +2270,7 @@ impl App {
         });
       }
       // A playlist is not the album of its tracks.
-      if album.kind.as_deref() != Some("Playlist") {
+      if album.list_kind() != AlbumKind::Playlist {
         track.album.clone_from(&album.title);
       }
       let ms = track
@@ -2225,27 +2302,36 @@ impl App {
     tracks
   }
 
-  /// `openArtistProfile`.
+  /// `openArtistProfile`. A followed artist opens by the id already found.
   pub(crate) fn open_artist(&mut self, name: &str) -> Vec<Effect> {
+    let clean = library::clean_artist_name(name);
+    let id = self.data.followed_ytm_id(&clean).map(str::to_string);
+    self.show_artist(&clean, id)
+  }
+
+  /// The page of the artist of this YouTube Music id, or of this name.
+  pub(crate) fn show_artist(&mut self, name: &str, id: Option<String>) -> Vec<Effect> {
     let clean = library::clean_artist_name(name);
     if clean.is_empty() || clean.eq_ignore_ascii_case("unknown artist") {
       return Vec::new();
     }
     let run = self.ui.artist.run + 1;
-    // Page already shown on the Albums tab: `paneTracks` loses `hidden`, its animation restarts (`app.js:11911-11918`).
-    let pane_returns = self.screen == Screen::Artist && self.ui.artist.tab == ArtistTab::Albums;
     self.ui.artist = crate::ui::ArtistView {
       name: clean.clone(),
+      ytm_id: id.clone(),
       loading: true,
       run,
       ..Default::default()
     };
     self.ui.search.history_open = false;
     self.ui.lists.remove(&ListId::Artist);
+    self.ui.lists.remove(&ListId::ArtistVideos);
+    // A title of the artist tells namesakes apart: of no use once the id is known.
     let hint = self
       .player
       .current
       .as_ref()
+      .filter(|_| id.is_none())
       .and_then(|track| track.title.clone())
       .unwrap_or_default();
     let mut effects = self.update(crate::app::Message::Navigate(Screen::Artist));
@@ -2253,14 +2339,15 @@ impl App {
       // `renderM3Loader(el.artistTracksList)` (`app.js:11993`): the loader restarts on each opening.
       self.now = Instant::now();
       self.artist_motion.start_loader(self.now);
-      if pane_returns {
-        self.artist_motion.start_pane(self.now);
-      }
     }
     effects.push(get_json(
       ReplyTag::Artist { run },
-      "/api/artist",
-      pairs(&[("name", &clean), ("hintTrack", &hint)]),
+      "/api/ytm/artist",
+      pairs(&[
+        ("id", id.as_deref().unwrap_or("")),
+        ("name", &clean),
+        ("hintTrack", &hint),
+      ]),
     ));
     effects
   }
@@ -2269,86 +2356,59 @@ impl App {
     if run != self.ui.artist.run {
       return Vec::new();
     }
-    let view = &mut self.ui.artist;
-    view.loading = false;
     let value = result.unwrap_or_default();
     if !success(&value) || !value["artist"].is_object() {
-      view.failed = true;
+      self.artist_unavailable(value["notFound"].as_bool() != Some(true));
       return Vec::new();
     }
     let artist = &value["artist"];
-    view.verified = artist["isVerified"].as_bool().unwrap_or(false);
-    let badge_shown = view.verified && self.screen == Screen::Artist;
-    view.fans = artist["fans"]
-      .as_f64()
-      .or_else(|| artist["nb_fan"].as_f64())
-      .unwrap_or(0.0);
-    view.fans_line = artist["monthlyListeners"]
-      .as_str()
-      .filter(|line| !line.is_empty())
-      .map(|line| {
-        // riff-core writes "1,234 monthly listeners" in English: only the number is kept.
-        line
-          .strip_suffix(" monthly listeners")
-          .and_then(|count| count.replace(',', "").parse().ok())
-          .map_or_else(
-            || line.to_string(),
-            |count| {
-              self
-                .i18n
-                .t("{n} monthly listeners")
-                .replace("{n}", &self.i18n.number(count))
-            },
-          )
-      })
-      .unwrap_or_else(|| {
-        if view.fans > 0.0 {
-          self
-            .i18n
-            .t("{n} listeners")
-            .replace("{n}", &self.i18n.number(view.fans as u64))
-        } else {
-          String::new()
-        }
-      });
     let text = |key: &str| {
       artist[key]
         .as_str()
         .filter(|value| !value.is_empty())
         .map(str::to_string)
     };
+    let fans = artist["fans"].as_f64().unwrap_or(0.0);
+    let fans_line = if fans > 0.0 {
+      self
+        .i18n
+        .t("{n} monthly listeners")
+        .replace("{n}", &self.i18n.number(fans as u64))
+    } else {
+      String::new()
+    };
+    let view = &mut self.ui.artist;
+    view.loading = false;
+    view.ytm_id = text("id").or(view.ytm_id.take());
+    view.radio_id = text("radioId");
+    view.songs_id = text("songsId");
+    view.verified = artist["isVerified"].as_bool().unwrap_or(false);
+    let badge_shown = view.verified && self.screen == Screen::Artist;
+    view.fans = fans;
+    view.fans_line = fans_line;
     view.avatar = text("avatar");
     view.banner = text("banner").or_else(|| view.avatar.clone());
     view.bio = strip_tags(artist["bio"].as_str().unwrap_or(""))
       .trim()
       .to_string();
-    view.tracks = tracks_of(&artist["tracks"]);
-    let wanted = view.name.trim().to_lowercase();
-    view.albums = artist["albums"]
+    view.tracks = artist_tracks(&artist["tracks"]);
+    view.videos = artist_tracks(&artist["videos"]);
+    view.albums = lists_of(&artist["albums"]);
+    view.singles = lists_of(&artist["singles"]);
+    view.playlists = lists_of(&artist["playlists"]);
+    view.related = artist["related"]
       .as_array()
       .into_iter()
       .flatten()
-      .filter(|album| {
-        let count = album["trackCount"].as_f64();
-        let by_artist = album["artist"]
-          .as_str()
-          .is_some_and(|name| name.trim().to_lowercase() == wanted);
-        album["title"]
-          .as_str()
-          .is_some_and(|title| !title.is_empty())
-          && by_artist
-          && count.is_none_or(|count| count == 0.0 || count > 1.0)
-          && album["recordType"].as_str() != Some("single")
-      })
-      .filter_map(|album| serde_json::from_value(album.clone()).ok())
+      .filter_map(artist_of)
       .collect();
-    if view.albums.is_empty() {
-      view.tab = ArtistTab::Tracks;
-    }
+    view.albums_more = releases_more(&artist["albumsMore"]);
+    view.singles_more = releases_more(&artist["singlesMore"]);
     let name = view.name.clone();
-    let (avatar, fans) = (
+    let (avatar, fans, id) = (
       view.avatar.clone(),
       Some(view.fans).filter(|fans| *fans > 0.0),
+      view.ytm_id.clone(),
     );
     // `renderTracks(el.artistTracksList, ...)`: the rows are created when the page arrives.
     self.entered_rows(Screen::Artist);
@@ -2358,10 +2418,99 @@ impl App {
       self.artist_motion.start_badge(self.now);
     }
     if self.data.is_followed(&name) {
-      self.data.update_artist_meta(&name, avatar, fans);
+      self
+        .data
+        .update_artist_meta(&name, avatar, fans, id.as_deref());
       return vec![self.data_changed()];
     }
     Vec::new()
+  }
+
+  /// Artist not found, or no network: the tracks of the library instead. `retry`: asking again may help.
+  fn artist_unavailable(&mut self, retry: bool) {
+    let tracks = self.data.tracks_by(&self.ui.artist.name);
+    let view = &mut self.ui.artist;
+    view.loading = false;
+    view.failed = true;
+    view.retry = retry;
+    view.expanded = true;
+    view.tracks = tracks;
+    self.entered_rows(Screen::Artist);
+  }
+
+  /// "Show all" of "Popular Songs": the whole list is asked at the first press.
+  fn toggle_artist_songs(&mut self) -> Vec<Effect> {
+    let view = &mut self.ui.artist;
+    if view.songs_loading {
+      return Vec::new();
+    }
+    if !view.expanded
+      && !view.all_songs
+      && let Some(id) = &view.songs_id
+    {
+      let request = songs_request(ReplyTag::ArtistSongs { run: view.run }, id);
+      view.songs_loading = true;
+      return vec![request];
+    }
+    view.expanded = !view.expanded;
+    self.entered_rows(Screen::Artist);
+    Vec::new()
+  }
+
+  fn artist_songs_reply(&mut self, run: u64, result: Result<Value, String>) -> Vec<Effect> {
+    if run != self.ui.artist.run {
+      return Vec::new();
+    }
+    let view = &mut self.ui.artist;
+    view.songs_loading = false;
+    let Ok(value) = album_payload(result) else {
+      return vec![toast_effect_kind(
+        "Failed to load album tracks",
+        ToastKind::Error,
+      )];
+    };
+    view.tracks = artist_tracks(&value["tracks"]);
+    view.all_songs = true;
+    view.expanded = true;
+    self.entered_more_rows(Screen::Artist, ARTIST_ROWS);
+    Vec::new()
+  }
+
+  /// "Show all" of the albums or singles turns the row into a grid of the whole discography.
+  fn toggle_artist_shelf(&mut self, shelf: ArtistShelf) -> Vec<Effect> {
+    let view = &mut self.ui.artist;
+    let Some(grid) = view.grids.get_mut(shelf as usize) else {
+      return Vec::new();
+    };
+    *grid = !*grid;
+    self.ui.card_hover = None;
+    let run = view.run;
+    match view.more(shelf) {
+      Some(more) if view.grid(shelf) && !more.loaded => vec![get_json(
+        ReplyTag::ArtistReleases { run, shelf },
+        "/api/ytm/artist/releases",
+        pairs(&[("id", &more.id), ("params", &more.params)]),
+      )],
+      _ => Vec::new(),
+    }
+  }
+
+  /// A failure keeps the cards already there.
+  fn artist_releases_reply(&mut self, run: u64, shelf: ArtistShelf, result: Result<Value, String>) {
+    let view = &mut self.ui.artist;
+    let found = result.map_or_else(|_| Vec::new(), |value| lists_of(&value["items"]));
+    if run != view.run || found.is_empty() {
+      return;
+    }
+    let (lists, more) = match shelf {
+      ArtistShelf::Albums => (&mut view.albums, &mut view.albums_more),
+      ArtistShelf::Singles => (&mut view.singles, &mut view.singles_more),
+      ArtistShelf::Playlists | ArtistShelf::Related => return,
+    };
+    *lists = found;
+    if let Some(more) = more {
+      more.loaded = true;
+    }
   }
 
   fn track_command(&mut self, mut track: Track, command: TrackCommand) -> Vec<Effect> {
@@ -2564,6 +2713,7 @@ impl App {
       .chain(ui.search.tracks_mut())
       .chain(&mut ui.album.tracks)
       .chain(&mut ui.artist.tracks)
+      .chain(&mut ui.artist.videos)
       .for_each(apply);
     effects.push(self.data_changed());
     let current = self
@@ -3499,8 +3649,8 @@ impl App {
         self.ui.lists.insert(ListId::Favorites, state);
         Vec::new()
       }
-      UiMessage::AlbumScrolled(offset, height) => {
-        let top = crate::screens::album::list_top();
+      UiMessage::AlbumScrolled(offset, height, narrow) => {
+        let top = crate::screens::album::list_top(narrow);
         let mut state = self.ui.list(ListId::Album);
         state.scrolled((offset - top).max(0.0), height);
         self.ui.lists.insert(ListId::Album, state);
@@ -3572,7 +3722,7 @@ Platform: {}
           .data
           .record_search_artist(&hit.name, hit.avatar, false, now_ms());
         let mut effects = vec![self.data_changed()];
-        effects.extend(self.open_artist(&hit.name));
+        effects.extend(self.show_artist(&hit.name, Some(hit.id)));
         effects
       }
       UiMessage::FocusSearch => {
@@ -3728,10 +3878,10 @@ Platform: {}
         .get(index)
         .cloned()
         .map_or_else(Vec::new, |album| self.open_album(album, None, Vec::new())),
-      UiMessage::OpenArtistAlbum(index) => self
+      UiMessage::OpenArtistAlbum(shelf, index) => self
         .ui
         .artist
-        .albums
+        .lists(shelf)
         .get(index)
         .cloned()
         .map_or_else(Vec::new, |album| self.open_album(album, None, Vec::new())),
@@ -3739,26 +3889,47 @@ Platform: {}
       UiMessage::ToggleSaveAlbum => {
         let album = self.ui.album.album.clone();
         let saved = self.data.toggle_saved_album(&album);
+        let mut effects = Vec::new();
         if saved && self.data.like_album_tracks {
-          let tracks = self.ui.album.tracks.clone();
-          self.data.add_favorites(&tracks, now_ms());
+          if self.ui.album.loading_more {
+            let list = Box::new(ListRef::Album(Box::new(album.clone())));
+            let tag = ReplyTag::ListTracks {
+              list,
+              command: ListCommand::Save,
+              ticket: None,
+            };
+            effects.push(album_tracks_request(tag, &album, true));
+          } else {
+            let tracks = self.ui.album.tracks.clone();
+            self.data.add_favorites(&tracks, now_ms());
+          }
         }
-        vec![self.data_changed()]
+        effects.push(self.data_changed());
+        effects
       }
       UiMessage::OpenArtist(name) => self.open_artist(&name),
-      UiMessage::ArtistTab(tab) => {
-        self.ui.artist.tab = tab;
-        if self.artist_motion.enabled {
-          // The click replays `artistPaneSlideIn` on the chosen panel, even if the tab was already active.
-          self.now = Instant::now();
-          self.artist_motion.start_pane(self.now);
-        }
-        Vec::new()
-      }
-      UiMessage::ArtistToggleExpanded => {
-        self.ui.artist.expanded = !self.ui.artist.expanded;
+      UiMessage::ArtistToggleExpanded => self.toggle_artist_songs(),
+      UiMessage::ArtistToggleVideos => {
+        self.ui.artist.videos_expanded = !self.ui.artist.videos_expanded;
         self.entered_rows(Screen::Artist);
         Vec::new()
+      }
+      UiMessage::ArtistShelfToggle(shelf) => self.toggle_artist_shelf(shelf),
+      UiMessage::ArtistStripScrolled(shelf, offset) => {
+        let strip = &mut self.ui.artist.strips[shelf as usize];
+        // The cards shift between the slots of the row: the widget states no longer match the cards.
+        if crate::screens::search::strip_start(offset)
+          != crate::screens::search::strip_start(*strip)
+        {
+          self.ui.card_hover = None;
+        }
+        *strip = offset;
+        Vec::new()
+      }
+      UiMessage::OpenRelatedArtist(hit) => self.show_artist(&hit.name, Some(hit.id)),
+      UiMessage::ArtistRetry => {
+        let (name, id) = (self.ui.artist.name.clone(), self.ui.artist.ytm_id.clone());
+        self.show_artist(&name, id)
       }
       UiMessage::ArtistFollow => {
         let view = self.ui.artist.clone();
@@ -3767,6 +3938,11 @@ Platform: {}
           view.avatar.as_deref(),
           Some(view.fans).filter(|fans| *fans > 0.0),
         );
+        if followed {
+          self
+            .data
+            .update_artist_meta(&view.name, None, None, view.ytm_id.as_deref());
+        }
         let text = self
           .i18n
           .t(if followed {
@@ -4469,6 +4645,7 @@ Platform: {}
         self.ui.search.tracks_mut().for_each(&apply);
         self.ui.album.tracks.iter_mut().for_each(&apply);
         self.ui.artist.tracks.iter_mut().for_each(&apply);
+        self.ui.artist.videos.iter_mut().for_each(&apply);
         self.ui.listening.tracks.iter_mut().for_each(&apply);
         if let Some(current) = &mut self.player.current {
           apply(current);
@@ -4573,11 +4750,14 @@ Platform: {}
         self.search_more_reply(token, filter, result);
         Vec::new()
       }
-      ReplyTag::AlbumTracks { run } => {
-        self.album_reply(run, result);
+      ReplyTag::AlbumTracks { run } => self.album_reply(run, result),
+      ReplyTag::AlbumMore { run } => self.album_more_reply(run, result),
+      ReplyTag::Artist { run } => self.artist_reply(run, result),
+      ReplyTag::ArtistSongs { run } => self.artist_songs_reply(run, result),
+      ReplyTag::ArtistReleases { run, shelf } => {
+        self.artist_releases_reply(run, shelf, result);
         Vec::new()
       }
-      ReplyTag::Artist { run } => self.artist_reply(run, result),
       ReplyTag::ListTracks {
         list,
         command,
@@ -4586,12 +4766,12 @@ Platform: {}
       ReplyTag::ArtistMeta { name } => {
         let value = result.unwrap_or_default();
         let artist = &value["artist"];
-        let avatar = [&artist["avatar"], &artist["banner"]]
-          .iter()
-          .find_map(|value| value.as_str().filter(|avatar| !avatar.is_empty()))
-          .map(str::to_string);
+        let text = |key: &str| artist[key].as_str().filter(|value| !value.is_empty());
+        let avatar = text("avatar").map(str::to_string);
         let fans = artist["fans"].as_f64().filter(|fans| *fans > 0.0);
-        self.data.update_artist_meta(&name, avatar, fans);
+        self
+          .data
+          .update_artist_meta(&name, avatar, fans, text("id"));
         vec![self.data_changed()]
       }
       ReplyTag::TrackCover { token } => {
@@ -4689,18 +4869,51 @@ pub(crate) fn mix_summary(mix: &DailyMix, index: usize) -> SavedAlbum {
   }
 }
 
-/// Tracks of an album, asked from the core by id, or by title and artist.
-pub(crate) fn album_tracks_request(tag: ReplyTag, album: &SavedAlbum) -> Effect {
+/// Tracks of an album, asked from the core by its YouTube Music id when known, or by title and artist. `all`:
+/// every page of a long list, not only the first.
+pub(crate) fn album_tracks_request(tag: ReplyTag, album: &SavedAlbum, all: bool) -> Effect {
   let part = |value: &Option<String>| value.clone().unwrap_or_default();
-  get_json(
-    tag,
-    "/api/albums/tracks",
-    pairs(&[
-      ("id", &part(&album.id)),
-      ("title", &part(&album.title)),
-      ("artist", &part(&album.artist)),
-    ]),
-  )
+  let id = part(album.ytm_id.as_ref().map_or(&album.id, |_| &album.ytm_id));
+  let title = part(&album.title);
+  let artist = part(&album.artist);
+  let mut query = pairs(&[("id", &id), ("title", &title), ("artist", &artist)]);
+  if all {
+    query.extend(pairs(&[("all", "1")]));
+  }
+  get_json(tag, "/api/ytm/album", query)
+}
+
+/// The first page of all the songs of an artist.
+pub(crate) fn songs_request(tag: ReplyTag, id: &str) -> Effect {
+  get_json(tag, "/api/ytm/album", pairs(&[("id", id)]))
+}
+
+/// Tracks of the artist page: YouTube Music may give a song without its duration or its album.
+pub(crate) fn artist_tracks(value: &Value) -> Vec<Track> {
+  let mut tracks = tracks_of(value);
+  for track in &mut tracks {
+    track.duration = track.duration.filter(|seconds| *seconds > 0.0);
+    track.album = track.album.take().filter(|album| !album.is_empty());
+  }
+  tracks
+}
+
+/// Albums or playlists of a shelf of the artist page.
+fn lists_of(value: &Value) -> Vec<SavedAlbum> {
+  value
+    .as_array()
+    .into_iter()
+    .flatten()
+    .filter_map(list_of)
+    .collect()
+}
+
+fn releases_more(value: &Value) -> Option<ReleasesMore> {
+  Some(ReleasesMore {
+    id: value["id"].as_str()?.to_string(),
+    params: value["params"].as_str()?.to_string(),
+    loaded: false,
+  })
 }
 
 /// The reply to [`album_tracks_request`] if it holds tracks, otherwise why it does not.
@@ -4735,6 +4948,7 @@ fn starts_radio(list: ListId) -> bool {
     list,
     ListId::Search
       | ListId::Artist
+      | ListId::ArtistVideos
       | ListId::Trending
       | ListId::Recent
       | ListId::History
@@ -4791,3 +5005,7 @@ pub(crate) fn tab_title(tab: SidebarTab) -> &'static str {
 #[cfg(test)]
 #[path = "update_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "artist_page_tests.rs"]
+mod artist_page_tests;

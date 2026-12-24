@@ -350,7 +350,7 @@ fn tracks<'a>(app: &'a App, roles: Roles) -> Element<'a, Message> {
 
 /// Offset of the list in the scrolling page: padding, back button and grid padding.
 #[must_use]
-pub fn list_top() -> f32 {
+pub fn list_top(_narrow: bool) -> f32 {
   page::MAIN_TOP + metrics::BACK_SIZE + metrics::BACK_MARGIN + metrics::LAYOUT_PADDING_TOP
 }
 
@@ -426,6 +426,7 @@ pub fn view(app: &App) -> Element<'_, Message> {
       Message::Ui(UiMessage::AlbumScrolled(
         viewport.absolute_offset().y,
         viewport.bounds().height,
+        false,
       ))
     })
     .into()

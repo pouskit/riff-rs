@@ -450,8 +450,38 @@ pub struct SavedAlbum {
     skip_serializing_if = "Option::is_none"
   )]
   pub track_count: Option<f64>,
+  /// YouTube Music id of an album saved under the id of another service; `id` is never changed.
+  #[serde(
+    default,
+    deserialize_with = "de_string",
+    skip_serializing_if = "Option::is_none"
+  )]
+  pub ytm_id: Option<String>,
   #[serde(flatten)]
   pub extra: Map<String, Value>,
+}
+
+/// What the `type` of a [`SavedAlbum`] stands for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AlbumKind {
+  Album,
+  Playlist,
+  /// Daily mix.
+  Mix,
+  /// Album of the local files.
+  Local,
+}
+
+impl SavedAlbum {
+  #[must_use]
+  pub fn list_kind(&self) -> AlbumKind {
+    match self.kind.as_deref() {
+      Some("Playlist") => AlbumKind::Playlist,
+      Some("Daily Mix") => AlbumKind::Mix,
+      Some("Local Album") => AlbumKind::Local,
+      _ => AlbumKind::Album,
+    }
+  }
 }
 
 /// Outcome of the MusicBrainz artist lookup. `Ambiguous` is never retried.
@@ -506,6 +536,9 @@ pub struct FavoriteArtist {
   /// Set after the first release check: releases found before it are never notified.
   #[serde(rename = "releasesBaselineMs", skip_serializing_if = "Option::is_none")]
   pub releases_baseline_ms: Option<i64>,
+  /// YouTube Music id of the artist, once found.
+  #[serde(rename = "ytmId", skip_serializing_if = "Option::is_none")]
+  pub ytm_id: Option<String>,
   #[serde(flatten)]
   pub extra: Map<String, Value>,
 }
@@ -527,6 +560,8 @@ enum FavoriteArtistRaw {
     mbid_state: MbidState,
     #[serde(default, rename = "releasesBaselineMs", deserialize_with = "de_i64")]
     releases_baseline_ms: Option<i64>,
+    #[serde(default, rename = "ytmId", deserialize_with = "de_string")]
+    ytm_id: Option<String>,
     #[serde(flatten)]
     extra: Map<String, Value>,
   },
@@ -546,6 +581,7 @@ impl From<FavoriteArtistRaw> for FavoriteArtist {
         mbid,
         mbid_state,
         releases_baseline_ms,
+        ytm_id,
         extra,
       } => Self {
         name: name.unwrap_or_default(),
@@ -554,6 +590,7 @@ impl From<FavoriteArtistRaw> for FavoriteArtist {
         mbid,
         mbid_state,
         releases_baseline_ms,
+        ytm_id,
         extra,
       },
     }

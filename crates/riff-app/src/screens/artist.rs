@@ -19,7 +19,7 @@ use crate::motion;
 use crate::theme::tokens::artist as metrics;
 use crate::theme::tokens::search_results as card;
 use crate::theme::{fonts, icons, tokens};
-use crate::ui::{ArtistTab, CardGrid, ListId, ListRef, UiMessage};
+use crate::ui::{ArtistShelf, CardGrid, ListId, ListRef, UiMessage};
 use crate::visuals::shapes::SAMPLE_COUNT;
 use crate::widgets::button::outline;
 use crate::widgets::focus::focusable;
@@ -392,138 +392,6 @@ fn hero<'a>(app: &'a App, roles: Roles, size: Size) -> Element<'a, Message> {
   layers.into()
 }
 
-/// `.artist-horiz-tab`: icon and label, `on-surface` background at 10 % if active, 5 % on hover, 42 px bar.
-fn tab<'a>(
-  roles: Roles,
-  label: String,
-  glyph: &'a str,
-  active: bool,
-  message: Message,
-) -> Element<'a, Message> {
-  let inner = metrics::TAB_MIN_WIDTH - 2.0 * metrics::TAB_PADDING_X;
-  let content = container(
-    column![
-      icons::glyph_px(glyph, metrics::TAB_ICON),
-      text(label)
-        .size(metrics::TAB_TEXT)
-        .font(if active {
-          fonts::SEMIBOLD
-        } else {
-          fonts::MEDIUM
-        })
-        .wrapping(Wrapping::None),
-    ]
-    .spacing(metrics::TAB_GAP)
-    .align_x(Horizontal::Center),
-  )
-  .width(inner)
-  .align_x(Horizontal::Center);
-  let radius = border::Radius {
-    top_left: metrics::TAB_RADIUS,
-    top_right: metrics::TAB_RADIUS,
-    bottom_right: 0.0,
-    bottom_left: 0.0,
-  };
-  let widget = button(content)
-    .padding(Padding {
-      top: metrics::TAB_PADDING_TOP,
-      right: metrics::TAB_PADDING_X,
-      bottom: metrics::TAB_PADDING_BOTTOM,
-      left: metrics::TAB_PADDING_X,
-    })
-    .style(move |_, status| {
-      let hovered = matches!(status, button::Status::Hovered | button::Status::Pressed);
-      let (share, text_color) = if active {
-        (metrics::TAB_ACTIVE_SHARE, roles.on_surface)
-      } else if hovered {
-        (metrics::TAB_HOVER_SHARE, roles.on_surface)
-      } else {
-        (0.0, roles.variant)
-      };
-      button::Style {
-        background: Some(Background::Color(Color {
-          a: share,
-          ..roles.on_surface
-        })),
-        text_color,
-        border: border::Border {
-          radius,
-          ..border::Border::default()
-        },
-        ..button::Style::default()
-      }
-    })
-    .on_press(message.clone());
-  let widget = focusable(widget)
-    .on_activate(Some(message))
-    .radius(metrics::TAB_RADIUS);
-  let mut layers = stack![widget];
-  if active {
-    layers = layers.push(
-      container(
-        container(space())
-          .width(metrics::TAB_BAR_WIDTH)
-          .height(metrics::TAB_BAR_HEIGHT)
-          .style(move |_| {
-            container::Style::default()
-              .background(roles.on_surface)
-              .border(border::Border {
-                radius: border::Radius {
-                  top_left: metrics::TAB_BAR_HEIGHT,
-                  top_right: metrics::TAB_BAR_HEIGHT,
-                  bottom_right: 0.0,
-                  bottom_left: 0.0,
-                },
-                ..border::Border::default()
-              })
-          }),
-      )
-      .width(Fill)
-      .height(Fill)
-      .align_x(Horizontal::Center)
-      .align_y(Vertical::Bottom),
-    );
-  }
-  layers.into()
-}
-
-/// `.artist-horiz-tabs`: centered tabs, 1 px bottom border and 4 px margin.
-fn tabs<'a>(app: &App, roles: Roles) -> Element<'a, Message> {
-  let selected = app.ui.artist.tab;
-  let line = rgb(app.theme.scheme.outline_variant);
-  let strip = row![
-    tab(
-      roles,
-      app.i18n.t("Tracks"),
-      icons::ROW_FALLBACK,
-      selected == ArtistTab::Tracks,
-      ui(UiMessage::ArtistTab(ArtistTab::Tracks)),
-    ),
-    tab(
-      roles,
-      app.i18n.t("Albums"),
-      icons::ARTIST_TAB_ALBUMS,
-      selected == ArtistTab::Albums,
-      ui(UiMessage::ArtistTab(ArtistTab::Albums)),
-    ),
-  ]
-  .spacing(metrics::TABS_GAP);
-  column![
-    container(strip)
-      .padding(Padding::ZERO.top(metrics::TABS_PADDING_TOP))
-      .width(Fill)
-      .align_x(Horizontal::Center),
-    container(space()).width(Fill).height(1).style(move |_| {
-      container::Style::default().background(Color {
-        a: metrics::TABS_BORDER_SHARE,
-        ..line
-      })
-    }),
-    space().height(metrics::TABS_MARGIN),
-  ]
-  .into()
-}
-
 /// `.artist-tracks-header`: 22 px title and, on the right, the "Show all" button.
 fn header<'a>(
   roles: Roles,
@@ -683,7 +551,7 @@ fn albums_pane<'a>(app: &'a App, roles: Roles, width: f32) -> Element<'a, Messag
   let head = header(roles, app.i18n.t("Albums"), None);
   let (columns, side) = grid_columns(width - 2.0 * metrics::GRID_PADDING_X);
   let hovered = match app.ui.card_hover {
-    Some((CardGrid::Artist, index)) => Some(index),
+    Some((CardGrid::Artist(ArtistShelf::Albums), index)) => Some(index),
     _ => None,
   };
   let mut cards = artist.albums.iter().enumerate().map(|(index, album)| {
@@ -702,11 +570,19 @@ fn albums_pane<'a>(app: &'a App, roles: Roles, width: f32) -> Element<'a, Messag
         side,
         hovered: hovered == Some(index),
         inset: (card::CARD_LIFT, 0.0),
-        open: ui(UiMessage::OpenArtistAlbum(index)),
+        open: ui(UiMessage::OpenArtistAlbum(ArtistShelf::Albums, index)),
         list: Some(ListRef::Album(Box::new(album.clone()))),
         round: false,
-        enter: ui(UiMessage::CardHover(CardGrid::Artist, index, true)),
-        exit: ui(UiMessage::CardHover(CardGrid::Artist, index, false)),
+        enter: ui(UiMessage::CardHover(
+          CardGrid::Artist(ArtistShelf::Albums),
+          index,
+          true,
+        )),
+        exit: ui(UiMessage::CardHover(
+          CardGrid::Artist(ArtistShelf::Albums),
+          index,
+          false,
+        )),
       },
     )
   });
@@ -731,17 +607,11 @@ fn albums_pane<'a>(app: &'a App, roles: Roles, width: f32) -> Element<'a, Messag
 pub fn view(app: &App) -> Element<'_, Message> {
   let roles = Roles::of(app);
   responsive(move |size| {
-    let artist = &app.ui.artist;
-    let tabs_shown = !artist.loading && !artist.failed && !artist.albums.is_empty();
     let mut section = Column::new().width(Fill).spacing(metrics::CONTENT_GAP);
-    if tabs_shown {
-      section = section.push(tabs(app, roles));
+    let mut pane = Column::new().width(Fill).push(tracks_pane(app, roles));
+    if !app.ui.artist.albums.is_empty() {
+      pane = pane.push(albums_pane(app, roles, size.width));
     }
-    let pane = if tabs_shown && artist.tab == ArtistTab::Albums {
-      albums_pane(app, roles, size.width)
-    } else {
-      tracks_pane(app, roles)
-    };
     // `artistPaneSlideIn`: the shown pane slides 10 px and goes from 0.99 to 1 around its center, with no CSS clipping.
     section = section.push(
       view_transition(

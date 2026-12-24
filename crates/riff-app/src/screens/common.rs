@@ -679,7 +679,7 @@ const ADDED_BY_WIDTH: f32 = 140.0;
 /// duration, then the favorite button that only appears on hover. On the artist page, `#view-artist` changes the
 /// measures (`styles.css:2034-2082`), removes the number and replaces the favorite with the "..." button, always visible.
 pub fn track_row(app: &App, list: ListId, index: usize) -> Element<'_, Message> {
-  let in_artist = list == ListId::Artist;
+  let in_artist = matches!(list, ListId::Artist | ListId::ArtistVideos);
   let pitch = if in_artist {
     artist::ROW_PITCH
   } else if list == ListId::Album {

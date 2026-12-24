@@ -1285,7 +1285,7 @@ fn an_artist_result_opens_its_page_and_joins_the_history() {
   assert!(effects.iter().any(|effect| matches!(
     effect,
     Effect::CoreJson {
-      path: "/api/artist",
+      path: "/api/ytm/artist",
       ..
     }
   )));
@@ -1306,7 +1306,7 @@ fn followed_artists_without_an_image_get_one() {
       ReplyTag::ArtistMeta {
         name: "Muse".to_string(),
       },
-      Ok(json!({ "artist": { "banner": "b.png", "fans": 4 } })),
+      Ok(json!({ "artist": { "avatar": "b.png", "fans": 4 } })),
     ),
   );
   assert_eq!(
@@ -2604,7 +2604,7 @@ fn opening_an_album_loads_its_tracks_and_a_late_answer_is_ignored() {
   assert!(effects.iter().any(|effect| matches!(
     effect,
     Effect::CoreJson {
-      path: "/api/albums/tracks",
+      path: "/api/ytm/album",
       ..
     }
   )));
@@ -2653,23 +2653,18 @@ fn artist_reply() -> Value {
   json!({ "success": true, "artist": {
     "name": "Muse", "isVerified": true, "fans": 1234, "bio": "<b>Bio</b> ici", "avatar": "a.png",
     "tracks": tracks(&["1", "2", "3", "4", "5", "6"]),
-    "albums": [
-      { "title": "Bon", "artist": "muse", "trackCount": 10 },
-      { "title": "Single", "artist": "Muse", "trackCount": 1 },
-      { "title": "Autre", "artist": "Quelqu'un", "trackCount": 10 },
-      { "title": "Simple", "artist": "Muse", "recordType": "single" }
-    ]
+    "albums": [{ "id": "MPREb_1", "title": "Bon", "artist": "Muse", "type": "Album" }]
   } })
 }
 
 #[test]
-fn the_monthly_listeners_line_of_the_core_is_translated() {
+fn the_monthly_listeners_line_is_translated() {
   let mut app = app();
   app.i18n = std::sync::Arc::new(I18n::load("fr", std::path::Path::new("")));
   ui(&mut app, UiMessage::OpenArtist("Muse".to_string()));
   let run = app.ui.artist.run;
   let mut reply = artist_reply();
-  reply["artist"]["monthlyListeners"] = "75,800,000 monthly listeners".into();
+  reply["artist"]["fans"] = 75_800_000.into();
   ui(
     &mut app,
     UiMessage::Reply(ReplyTag::Artist { run }, Ok(reply)),
@@ -2681,7 +2676,7 @@ fn the_monthly_listeners_line_of_the_core_is_translated() {
 }
 
 #[test]
-fn the_artist_page_filters_albums_and_shows_five_tracks_first() {
+fn the_artist_page_shows_five_tracks_first() {
   let mut app = app();
   ui(&mut app, UiMessage::OpenArtist("Muse - Topic".to_string()));
   assert_eq!(app.ui.artist.name, "Muse");
@@ -2694,7 +2689,7 @@ fn the_artist_page_filters_albums_and_shows_five_tracks_first() {
   assert_eq!(view.albums.len(), 1);
   assert_eq!(view.bio, "Bio ici");
   assert!(view.verified);
-  assert_eq!(view.fans_line, "1,234 listeners");
+  assert_eq!(view.fans_line, "1,234 monthly listeners");
   assert_eq!(app.list_len(ListId::Artist), 5);
   ui(&mut app, UiMessage::ArtistToggleExpanded);
   assert_eq!(app.list_len(ListId::Artist), 6);
@@ -2777,11 +2772,6 @@ fn the_artist_page_starts_its_pane_loader_and_badge_from_the_app_clock() {
   assert!(app.animation_needed(), "the badge spins endlessly");
   app.now = badge + Duration::from_secs(14);
   assert!(app.animation_needed());
-  // A clicked tab replays the entry, even if it was already active.
-  ui(&mut app, UiMessage::ArtistTab(crate::ui::ArtistTab::Albums));
-  let tab = app.artist_motion.pane;
-  assert_ne!(tab, Some(opened));
-  assert!(app.artist_motion.pane_running(tab.unwrap()));
   // Back to the page from another screen: the panel and the badge replay their animation.
   app.update(Message::Navigate(Screen::Liked));
   let before = app.artist_motion;
@@ -4367,10 +4357,13 @@ fn the_favorites_page_scroll_is_relative_to_the_list() {
 #[test]
 fn the_album_page_scroll_is_relative_to_the_list() {
   let mut app = app();
-  let top = crate::screens::album::list_top();
-  ui(&mut app, UiMessage::AlbumScrolled(top - 10.0, 600.0));
+  let top = crate::screens::album::list_top(false);
+  ui(&mut app, UiMessage::AlbumScrolled(top - 10.0, 600.0, false));
   assert_eq!(app.ui.list(ListId::Album).offset, 0.0);
-  ui(&mut app, UiMessage::AlbumScrolled(top + 500.0, 600.0));
+  ui(
+    &mut app,
+    UiMessage::AlbumScrolled(top + 500.0, 600.0, false),
+  );
   let list = app.ui.list(ListId::Album);
   assert!((list.offset - 500.0).abs() < 0.01);
   assert!(
