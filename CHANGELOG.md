@@ -5,6 +5,7 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versioning: [S
 ## [Unreleased]
 
 ### Added
+- **Jam invite links:** the host copies a link next to the code. Clicking it opens a web page, then Riff, which asks "Join this Jam?" and connects only on "Join"; without Riff, the page offers to install it. A link can also be pasted in the code field. A switch, off at each new jam, shows a "Join the Jam" button on Discord. Links open Riff on Windows.
 - **Explore page:** the songs and playlists charting in your country (or any of 68 others), moods and genres with their playlists, new albums, EPs and singles, and popular artists, from YouTube Music without any account. It is asked when the page opens and kept 12 hours. The "Riff" card of the sidebar gives way to "Home" and "Explore", and "Radio" moves to the "For you" header of the home page.
 - **Slowed, nightcore and rain per track:** in the expanded player and in the Audio window, one click changes the current track and only it; the pin keeps that sound for the next time it plays, and the next track gets the general sound back. A track with another sound starts without crossfade. In a Jam the pills set the shared sound and nothing is kept per track.
 - **Rain and vinyl ambiences** (Audio FX), computed by Riff, without any file, and included in downloads "with effects". Presets "Slowed" and "Slowed + reverb + rain". In a Jam they stay local.

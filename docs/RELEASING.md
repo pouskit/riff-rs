@@ -81,6 +81,8 @@ The tag must be `vX.Y.Z` (with `v`). Double-check the names of all three files, 
 
 Linux (AppImage) and macOS (dmg): no automatic installation; the "Open release page" button opens the release page.
 
+Jam links (`riff://jam/…`): the Windows installer registers the scheme, and Windows passes the link as an argument. macOS declares it too but delivers a link through an Apple event, which Riff does not read yet: there the link only opens Riff. The web page of an invitation (`docs/jam/`) is served by GitHub Pages from the `/docs` folder of `master`.
+
 ## 7. Key rotation
 
 1. Generate a new key pair (`minisign -G -p new.pub -s new.key`, `-p` and `-s` options from the documentation).

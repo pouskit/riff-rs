@@ -157,4 +157,53 @@ mod tests {
       assert!(!is_app_scheme(text), "{text}");
     }
   }
+
+  const PAGE: &str = include_str!("../../../../docs/jam/index.html");
+  const SCRIPT: &str = include_str!("../../../../docs/jam/jam.js");
+
+  /// The web page reads the code with the alphabet and the rule of the app.
+  #[test]
+  fn the_web_page_reads_codes_like_the_app() {
+    let alphabet = std::str::from_utf8(ALPHABET).expect("ASCII");
+    let half = CODE_LEN / 2;
+    for line in [
+      format!("const ALPHABET = \"{alphabet}\";"),
+      format!(
+        "const RULE = new RegExp(`^#([${{ALPHABET}}]{{{half}}})-?([${{ALPHABET}}]{{{half}}})/?$`, \"i\");"
+      ),
+      format!("\"{APP_URL}\""),
+    ] {
+      assert!(SCRIPT.contains(&line), "{line}");
+    }
+  }
+
+  #[test]
+  fn the_web_page_loads_nothing_from_elsewhere_and_writes_text_only() {
+    assert!(PAGE.contains(
+      "content=\"default-src 'none'; style-src 'self'; script-src 'self'; img-src 'self'; base-uri 'none'; form-action 'none'\""
+    ));
+    assert!(PAGE.contains("<meta name=\"referrer\" content=\"no-referrer\">"));
+    assert!(PAGE.contains("<meta name=\"robots\" content=\"noindex\">"));
+    // The only address of another site is the download of Riff.
+    let external: Vec<&str> = PAGE
+      .split('"')
+      .filter(|value| value.contains("//"))
+      .collect();
+    assert_eq!(
+      external,
+      ["https://github.com/pouskit/riff-rs/releases/latest"]
+    );
+    for forbidden in ["<style", "style=", "onload=", "onclick="] {
+      assert!(!PAGE.contains(forbidden), "{forbidden}");
+    }
+    for forbidden in [
+      "innerHTML",
+      "outerHTML",
+      "insertAdjacentHTML",
+      "eval(",
+      "fetch(",
+    ] {
+      assert!(!SCRIPT.contains(forbidden), "{forbidden}");
+    }
+  }
 }

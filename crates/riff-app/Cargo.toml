@@ -130,6 +130,10 @@ license-file = "../../LICENSE"
 category = "Music"
 icons = ["packaging/icons/icon.ico", "packaging/icons/icon.icns", "assets/icon-512.png"]
 
+# `riff://` links of jam invitations: registered by the Windows installer (`"riff-app.exe" "%1"`).
+[[package.metadata.packager.deep-link-protocols]]
+schemes = ["riff"]
+
 [package.metadata.packager.nsis]
 installer-mode = "currentUser"
 installer-icon = "packaging/icons/icon.ico"
