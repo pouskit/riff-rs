@@ -28,3 +28,11 @@ Opus, generated the same way on 2026-12-23 with FFmpeg and libopus, 48 kHz, same
 `hls/`: 3 s stereo 1 kHz sine wave in fMP4 AAC 32 kbit/s segments (`init.mp4`, `seg0..3.m4s`) and its `tone.m3u8` playlist, matching the structure of SoundCloud HLS streams. Same origin and license as above. EXTINF durations: 1.021678 / 0.998458 / 0.998458 / 0.023220 s.
 
 `ffmpeg -f lavfi -i "sine=frequency=1000:sample_rate=44100:duration=3" -ac 2 -c:a aac -b:a 32k -f hls -hls_time 1 -hls_segment_type fmp4 -hls_fmp4_init_filename init.mp4 -hls_segment_filename "seg%d.m4s" -hls_playlist_type vod tone.m3u8`
+
+Gapless junction, generated on 2026-12-24 with FFmpeg 9.1 and `-f lavfi`, 48 kHz mono, same license: `half_a.*` and `half_b.*` are the two halves of one 1 s sine at 997 Hz (`T` = 0 for `a`, 0.5 for `b`).
+
+| File | Command |
+|---|---|
+| `half_*.mp3` | `ffmpeg -f lavfi -i "aevalsrc=0.3*sin(2*PI*997*(t+T)):s=48000:d=0.5" -c:a libmp3lame -b:a 64k -bitexact` |
+| `half_*.m4a` | same source with `-c:a aac -b:a 64k -bitexact` |
+| `half_*.opus` | same source with `-c:a libopus -b:a 64k -bitexact` |

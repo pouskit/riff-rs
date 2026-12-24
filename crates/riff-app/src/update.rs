@@ -542,6 +542,12 @@ impl App {
 
   /// Starts the player's current track: history, source, broadcast state.
   pub(crate) fn start_current(&mut self, crossfade: Option<u32>) -> Vec<Effect> {
+    self.begin_current(crossfade, false)
+  }
+
+  /// [`App::start_current`]. `playing`: the engine already plays the track, nothing to stop nor to resolve.
+  pub(crate) fn begin_current(&mut self, crossfade: Option<u32>, playing: bool) -> Vec<Effect> {
+    self.advanced_paused = false;
     let Some(mut track) = self.player.current.clone() else {
       return Vec::new();
     };
@@ -584,15 +590,17 @@ impl App {
       self.listen = Some(Listen::new(self.player.track_gen));
     }
     let mut effects = vec![self.data_changed(), self.state_effect(false)];
-    if crossfade.is_none() {
+    if crossfade.is_none() && !playing {
       effects.push(Effect::AudioPause);
     }
     // After the pause of the old track, before the new one.
     effects.extend(self.sync_track_sound());
-    let start = self
-      .saved_trim(&track)
-      .map_or(Duration::ZERO, |(start, _)| Duration::from_secs_f64(start));
-    effects.push(self.resolve_effect(&track, start, crossfade, false));
+    if !playing {
+      let start = self
+        .saved_trim(&track)
+        .map_or(Duration::ZERO, |(start, _)| Duration::from_secs_f64(start));
+      effects.push(self.resolve_effect(&track, start, crossfade, false));
+    }
     effects.extend(self.load_lyrics());
     match track.thumb_url() {
       Some(url) if self.follows_cover() => effects.push(Effect::FetchCover(url)),
@@ -844,25 +852,37 @@ impl App {
       .current
       .as_ref()
       .map(|track| loudness::key_of(track, &self.data.platform));
+    let (known, level, write) = self.level_for(key, announced);
+    self.track_loudness = known;
+    (level, write)
+  }
+
+  /// Loudness of the track under `key`, the level to play it at and the write of a new one.
+  pub(crate) fn level_for(
+    &mut self,
+    key: Option<String>,
+    announced: Option<f64>,
+  ) -> (Option<f64>, TrackLevel, Option<Effect>) {
     let changed = key
       .as_deref()
       .zip(announced)
       .is_some_and(|(key, lkfs)| self.loudness.record(key, lkfs));
-    self.track_loudness =
-      announced.or_else(|| key.as_deref().and_then(|key| self.loudness.get(key)));
+    let known = announced.or_else(|| key.as_deref().and_then(|key| self.loudness.get(key)));
     let level = TrackLevel {
-      gain_db: self.track_gain_db(),
-      measure: key
-        .filter(|_| self.track_loudness.is_none())
-        .map(Into::into),
+      gain_db: self.gain_for(known),
+      measure: key.filter(|_| known.is_none()).map(Into::into),
     };
-    (level, changed.then(|| self.loudness_write()))
+    (known, level, changed.then(|| self.loudness_write()))
   }
 
   /// Gain of the track the engine plays, 0 when normalization is off.
   pub(crate) fn track_gain_db(&self) -> f32 {
+    self.gain_for(self.track_loudness)
+  }
+
+  pub(crate) fn gain_for(&self, loudness: Option<f64>) -> f32 {
     if self.data.normalize {
-      riff_audio::loudness::gain_db(self.track_loudness)
+      riff_audio::loudness::gain_db(loudness)
     } else {
       0.0
     }
@@ -1413,6 +1433,7 @@ impl App {
         self.jam_on_position();
         let triggers = self.player.position_changed(position, duration, live);
         effects.extend(self.jam_guest_position(position));
+        effects.extend(self.prepare_ahead());
         // In shuffle, a plugin that picks leaves the next track unknown.
         if !(self.plugins.picks && self.player.shuffle) {
           let data = &self.data;
@@ -1457,11 +1478,11 @@ impl App {
         }
         self.player.loading = false;
         self.player.crossfade_pending = false;
-        self.playback.is_playing = true;
+        self.playback.is_playing = !std::mem::take(&mut self.advanced_paused);
         self.player.not_found = 0;
         self.resume_loaded();
         self.jam_on_loaded();
-        let mut effects = vec![self.state_effect(true)];
+        let mut effects = vec![self.state_effect(self.playback.is_playing)];
         effects.extend(self.jam_guest_loaded());
         if let Some(duration) = duration.filter(|duration| duration.as_secs() > 1)
           && self.fill_duration(duration.as_secs_f64().round())
@@ -1471,6 +1492,9 @@ impl App {
         effects
       }
       AudioEvent::Ended => self.track_ended(),
+      // Another load is on its way: the engine leaves this track for it.
+      AudioEvent::Advanced { .. } if was_loading => Vec::new(),
+      AudioEvent::Advanced { id } => self.advanced(id),
       // The track being played keeps its level: this one is for the next time.
       AudioEvent::Loudness { key, lkfs } => {
         if self.loudness.record(&key, lkfs) {
@@ -1483,7 +1507,10 @@ impl App {
       AudioEvent::Error(AudioError::Stopped) => self.sound_stopped(),
       AudioEvent::DeviceChanged(device) => {
         self.playback.apply(AudioEvent::DeviceChanged(device));
-        self.device_back()
+        // A reopened output has forgotten the prepared track: it is asked for again.
+        let mut effects: Vec<Effect> = self.drop_ahead().into_iter().collect();
+        effects.extend(self.device_back());
+        effects
       }
       AudioEvent::Error(err) => {
         let (origin, platform) = self.track_origin();
@@ -1557,8 +1584,16 @@ impl App {
       self.playback.is_playing = false;
       return Vec::new();
     };
+    let step = self
+      .player
+      .ended(self.playback.position, self.duration_secs());
+    self.end_step(&track, step)
+  }
+
+  /// What the end of `track`, the current one, asks for.
+  pub(crate) fn end_step(&mut self, track: &Track, step: EndStep) -> Vec<Effect> {
     let duration = self.duration_secs();
-    match self.player.ended(self.playback.position, duration) {
+    match step {
       EndStep::Restart | EndStep::Next if self.sleep_at_end() => self.sleep_stop(),
       // For a jam guest, the host decides what comes next.
       EndStep::Restart | EndStep::Next if self.jam_is_guest() => {
@@ -1571,7 +1606,7 @@ impl App {
         self.player.track_gen += 1;
         self.player.loading = true;
         self.playback = playback_reset(&self.playback);
-        vec![self.resolve_effect(&track, Duration::ZERO, None, false)]
+        vec![self.resolve_effect(track, Duration::ZERO, None, false)]
       }
       EndStep::Recover(position) => {
         tracing::warn!(
@@ -1580,7 +1615,7 @@ impl App {
         );
         self.player.token += 1;
         self.player.loading = true;
-        vec![self.retry_effect(&track, position)]
+        vec![self.retry_effect(track, position)]
       }
       EndStep::Next => {
         tracing::info!(
@@ -1782,6 +1817,7 @@ impl App {
         self.data.muted = !self.data.muted;
         self.volume_effect()
       }
+      PlayerMessage::NextResolved { id, result } => self.next_resolved(id, result),
       PlayerMessage::Resolved {
         token,
         start,

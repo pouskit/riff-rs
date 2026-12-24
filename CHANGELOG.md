@@ -5,6 +5,7 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versioning: [S
 ## [Unreleased]
 
 ### Added
+- **Gapless playback:** the next track of the queue now starts at the last sample of the current one, so an album plays through from one end to the other. The silence encoders leave at the ends of a track is cut; a local AAC file (M4A) made by some encoders can still hold a pause of about 30 ms. Without crossfade, repeat, "End of track" timer or another sound for the next track; a guest of a Jam follows the host as before.
 - **Undo a removal:** removing tracks from a playlist, deleting a playlist, clearing the queue or removing local files shows "Undo" for 8 seconds, by click or with the keyboard. What comes back takes its place again, and the files Riff keeps for local tracks are erased only once the 8 seconds are over. Not for the queue of a Jam.
 - **Download only what is missing:** "Download all" says how many tracks are already in the downloads folder in the chosen format and leaves them out, unless "Download again the ones already here" is on. The window of a single track says when it is already there and opens the folder.
 - **Explore page:** the songs and playlists charting in your country (or any of 68 others), moods and genres with their playlists, new albums, EPs and singles, and popular artists, from YouTube Music without any account. It is asked when the page opens and kept 12 hours. The "Riff" card of the sidebar gives way to "Home" and "Explore", and "Radio" moves to the "For you" header of the home page.
@@ -58,6 +59,7 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versioning: [S
 - **Google sign-in:** the YouTube Data API connection (Settings, Integrations, "Google and YouTube") and its library import are gone, along with the hosts `accounts.google.com`, `www.googleapis.com` and `oauth2.googleapis.com`. The `googleClientId` config key and `RIFF_GOOGLE_CLIENT_ID` are no longer read. At launch, Riff deletes the leftover `google-auth` keyring entry. Nothing is sent to Google for this: if you had connected it, remove Riff from your Google Account third-party access.
 
 ### Fixed
+- **Crossfade without a dip:** the two tracks now keep a constant level from one end of the fade to the other, even when the next one is slow to open, and both go through the equalizer, the effects and the limiter. Choosing a track during a long crossfade no longer leaves the old one sounding underneath.
 - Lyrics search no longer damages names: accented and Japanese letters stay, and "feat", "hd" or "4k" are only removed as whole words. Lyrics of a longer or shorter version no longer come with shifted times.
 - A network cut no longer leaves a track without lyrics until the next launch.
 - A track that cannot be found no longer plays, nor downloads, another song instead: search results of YouTube, SoundCloud and `yt-dlp` are checked against the title, the artist and the length. Not found: Riff says so and goes on to the next track, three in a row at most.

@@ -292,6 +292,50 @@ fn mixer_render_through_every_command_seek_underrun_and_end_does_not_allocate() 
 }
 
 #[test]
+fn the_waiting_voice_takes_over_without_allocating() {
+  let chain = Chain::new(ChainConfig {
+    sample_rate: 48_000.0,
+    hq_oversample: Oversample::X2,
+    output_stage: true,
+  });
+  let (mut commands, command_rx) = rtrb::RingBuffer::new(8);
+  let (trash_tx, mut trash) = rtrb::RingBuffer::new(8);
+  let controls = Arc::new(MixerControls::new(0.85, false));
+  let mut mixer = Mixer::new(chain, command_rx, trash_tx, controls, 48_000.0);
+
+  let (mut first, voice, ending) = voice_channel(700, 48_000);
+  let (mut second, next, waiting) = voice_channel(4_800, 48_000);
+  for _ in 0..1_400 {
+    assert!(first.push(0.25f32).is_ok());
+  }
+  for _ in 0..9_600 {
+    assert!(second.push(0.25f32).is_ok());
+  }
+  ending.mark_finished();
+  waiting.wait_turn();
+  assert!(commands.push(MixerCommand::SetVoice(voice)).is_ok());
+  assert!(commands.push(MixerCommand::Queue(next)).is_ok());
+
+  let mut left = vec![0.0f32; 480];
+  let mut right = vec![0.0f32; 480];
+  let count = count_allocations(|| {
+    for _ in 0..4 {
+      mixer.render(&mut left, &mut right);
+    }
+  });
+  assert_eq!(count, 0, "allocations at the junction");
+  assert!(waiting.has_started());
+  assert!(trash.pop().is_ok());
+
+  let (_third, dropped, _shared) = voice_channel(64, 48_000);
+  assert!(commands.push(MixerCommand::Queue(dropped)).is_ok());
+  assert!(commands.push(MixerCommand::DropQueued).is_ok());
+  let count = count_allocations(|| mixer.render(&mut left, &mut right));
+  assert_eq!(count, 0, "allocations on the removal of the waiting voice");
+  assert!(trash.pop().is_ok());
+}
+
+#[test]
 fn the_panic_guard_of_the_callback_does_not_allocate() {
   let mut output = vec![0.0f32; 960];
   let mut broken = false;

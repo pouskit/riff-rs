@@ -32,6 +32,8 @@ pub struct Decoder {
   time_base: Option<TimeBase>,
   sample_rate: u32,
   duration: Option<Duration>,
+  /// The container says how many samples the encoder added: they are cut.
+  counted: bool,
   /// Timestamp of the first audible sample.
   origin: Timestamp,
   /// Position of the first packet: a reader refuses to seek before it.
@@ -99,6 +101,8 @@ impl Decoder {
     let time_base = track.time_base;
     // In Ogg, the timestamps of Opus count the encoder delay, and so does its duration.
     let delay = track.delay.filter(|_| is_opus).unwrap_or(0);
+    // Read by `symphonia` from an MP3 or Ogg header, not from the edit list of an MP4.
+    let counted = track.delay.is_some_and(|delay| delay > 0);
     // A segment's duration says nothing about the track: `symphonia` only reads the first `sidx`.
     let segmented = match source {
       Source::Segmented(segmented) => Some(segmented.clone()),
@@ -137,6 +141,7 @@ impl Decoder {
       time_base,
       sample_rate,
       duration,
+      counted,
       origin: Timestamp::new(i64::from(delay)),
       start,
       linear,
@@ -190,6 +195,11 @@ impl Decoder {
 
   pub fn duration(&self) -> Option<Duration> {
     self.duration
+  }
+
+  /// The silence added by the encoder is already cut.
+  pub(crate) fn trims_encoder_silence(&self) -> bool {
+    self.counted
   }
 
   /// Appends a block to `out` and returns its position, or `None` at the end of the track.
