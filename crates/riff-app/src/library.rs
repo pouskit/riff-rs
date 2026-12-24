@@ -228,7 +228,7 @@ pub const SIDEBAR_DEFAULT_WIDTH: u32 = 288;
 /// Width of the collapsed sidebar.
 pub const SIDEBAR_COLLAPSED_WIDTH: u32 = 84;
 const SIDEBAR_EXPAND_THRESHOLD: f32 = 180.0;
-const SIDEBAR_MIN_WIDTH: f32 = 256.0;
+pub(crate) const SIDEBAR_MIN_WIDTH: f32 = 256.0;
 const SIDEBAR_MAX_WIDTH: f32 = 390.0;
 
 /// `applySidebarWidth`.

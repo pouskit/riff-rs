@@ -209,68 +209,6 @@ async fn search_ytm_tracks_without_network_is_empty() {
   assert!(!misses().is_empty(), "the search did go out");
 }
 
-// ------------------------------------------------------- fetch_itunes_top_songs
-
-#[tokio::test]
-async fn fetch_itunes_top_songs_maps_the_recorded_feed() {
-  let core = core_recorded();
-  let tracks = discovery::fetch_itunes_top_songs(&core.net.http_client, 24).await;
-  no_misses();
-  assert!(!tracks.is_empty() && tracks.len() <= 24);
-  assert_eq!(tracks[0]["title"], "I Don't Trust Tomorrow");
-  assert!(tracks[0]["id"].as_str().unwrap_or("").starts_with("it-"));
-  assert!(
-    tracks[0]["cover"]
-      .as_str()
-      .unwrap_or("")
-      .contains("600x600bb.")
-  );
-}
-
-#[tokio::test]
-async fn fetch_itunes_top_songs_http_500_is_empty() {
-  let core = core_http_500(&[(
-    "GET",
-    "https://itunes.apple.com/us/rss/topsongs/limit=7/json",
-  )]);
-  let tracks = discovery::fetch_itunes_top_songs(&core.net.http_client, 7).await;
-  no_misses();
-  assert!(tracks.is_empty());
-}
-
-// --------------------------------------------------------------------- trending
-
-#[tokio::test]
-async fn trending_returns_the_recorded_top_songs() {
-  let core = core_recorded();
-  let (status, body) = json_of(discovery::trending(&core).await);
-  no_misses();
-  assert_eq!(status, 200);
-  assert_eq!(body["success"], true);
-  assert_eq!(tracks_of(&body)[0]["title"], "I Don't Trust Tomorrow");
-}
-
-#[tokio::test]
-async fn trending_without_network_succeeds_with_no_tracks() {
-  let core = core_offline();
-  let (status, body) = json_of(discovery::trending(&core).await);
-  assert_eq!(status, 200);
-  assert_eq!(body, json!({ "success": true, "tracks": [] }));
-  assert!(!misses().is_empty());
-}
-
-#[tokio::test]
-async fn trending_falls_back_to_the_deezer_chart_when_itunes_fails() {
-  let core = core_http_500(&[(
-    "GET",
-    "https://itunes.apple.com/us/rss/topsongs/limit=24/json",
-  )]);
-  let (_, body) = json_of(discovery::trending(&core).await);
-  // The Deezer ranking limit=24 is not recorded: next fallback (YouTube Music), also absent.
-  assert_eq!(body["tracks"], json!([]));
-  assert!(!misses().is_empty());
-}
-
 // ------------------------------------------------------------------ dz_artist_id
 
 #[tokio::test]

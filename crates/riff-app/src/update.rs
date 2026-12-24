@@ -10,7 +10,7 @@ use crate::loudness;
 use crate::player::{EndStep, MAX_STREAM_RETRIES, NextStep, PrevStep};
 
 use crate::daily_mixes;
-use crate::prefs::{Category, FOR_YOU, SONG_MIXES, TRENDING};
+use crate::prefs::{Category, FOR_YOU, SONG_MIXES};
 use crate::screens::Screen;
 use crate::search_results::{artist_of, list_of};
 use crate::song_mixes::{self, SONG_MIX_MIN};
@@ -30,6 +30,7 @@ use crate::widgets::toast::ToastKind;
 use riff_audio::{AudioError, Event as AudioEvent, TrackLevel};
 use riff_core::discovery::base_track_key;
 use riff_core::services::ytm_items::{is_artist_id, is_collection_id};
+use riff_core::services::ytm_radio::is_video_id;
 use riff_core::util::{get_track_normalized_key, now_millis, strip_youtube_topic};
 use serde_json::{Value, json};
 use std::collections::{HashMap, HashSet};
@@ -48,7 +49,7 @@ const VERSIONS: usize = 10;
 
 /// `initQueuePanel`: displayed upcoming and recent tracks.
 const WAVE_FRESH_MS: i64 = 4 * 3600 * 1000;
-const TRENDING_FRESH_MS: i64 = 12 * 3600 * 1000;
+pub(crate) const TRENDING_FRESH_MS: i64 = 12 * 3600 * 1000;
 const WAVE_MIN_TRACKS: usize = 5;
 const WAVE_SKIP_BEFORE: Duration = Duration::from_secs(12);
 const VOLUME_STEP: f32 = 0.05;
@@ -67,7 +68,7 @@ pub(crate) fn now_ms() -> i64 {
   now_millis() as i64
 }
 
-fn pairs(list: &[(&str, &str)]) -> Vec<(String, String)> {
+pub(crate) fn pairs(list: &[(&str, &str)]) -> Vec<(String, String)> {
   list
     .iter()
     .map(|(key, value)| ((*key).to_string(), (*value).to_string()))
@@ -418,7 +419,9 @@ impl App {
       return self.start_current(None);
     }
     self.player.my_wave = false;
-    if starts_radio(list) {
+    // On the Explore page, the chart plays on from the song clicked.
+    let chart = list == ListId::Trending && self.screen == Screen::Explore;
+    if starts_radio(list) && !chart {
       return self.start_track_radio(track);
     }
     self.player.stop_radio();
@@ -1965,12 +1968,18 @@ impl App {
       .into_iter()
       .filter(|track| !self.data.is_blocked(track))
       .collect();
+    // A list without YouTube ids comes from the old charts.
     self.ui.home.trending = usable(&self.data.trending_cache)
       .into_iter()
+      .filter(|track| track.id.as_deref().is_some_and(is_video_id))
       .filter(|track| !self.data.is_blocked(track))
       .collect();
     effects.push(Effect::CheckNetwork);
     effects.extend(self.home_loads());
+    if self.screen == Screen::Explore {
+      self.explore_opened();
+      effects.extend(self.explore_loads());
+    }
     // Favorite artists without image (`renderFavArtistsHome`).
     let missing: Vec<String> = self
       .data
@@ -2002,13 +2011,7 @@ impl App {
     {
       effects.extend(self.load_home(false));
     }
-    if self.home_section_shown(TRENDING)
-      && !self.ui.home.trending_loading
-      && (!fresh(&self.data.trending_cache, TRENDING_FRESH_MS) || self.ui.home.trending.is_empty())
-    {
-      self.ui.home.trending_loading = true;
-      effects.push(get_json(ReplyTag::Trending, "/api/trending", Vec::new()));
-    }
+    effects.extend(self.trending_loads());
     effects.extend(self.generate_mixes(false));
     effects.extend(self.generate_song_mixes(false));
     effects
@@ -3253,6 +3256,16 @@ impl App {
     self.ui.card_hover = None;
     match screen {
       Screen::Home if self.ui.home.started => vec![Effect::CheckNetwork],
+      Screen::Explore => {
+        self.explore_opened();
+        let mut effects = vec![Effect::CheckNetwork];
+        effects.extend(self.explore_loads());
+        effects
+      }
+      Screen::Mood => {
+        self.explore_opened();
+        Vec::new()
+      }
       Screen::Library => {
         self.data.drop_removed_local_files();
         self.refresh_orders();
@@ -3327,7 +3340,7 @@ impl App {
   pub fn update_ui(&mut self, message: UiMessage) -> Vec<Effect> {
     match message {
       UiMessage::Reply(tag, result) => {
-        let home = matches!(tag, ReplyTag::Vibe { .. } | ReplyTag::Trending);
+        let home = matches!(tag, ReplyTag::Vibe { .. } | ReplyTag::Charts { .. });
         let mut effects = self.reply(tag, result);
         if home {
           effects.extend(self.home_settled());
@@ -3797,6 +3810,9 @@ Platform: {}
             home.wave_loading || home.trending_loading || home.mixes_busy || home.songs_busy;
           effects.extend(self.home_loads());
         }
+        if returned && self.screen == Screen::Explore {
+          effects.extend(self.explore_loads());
+        }
         effects
       }
       UiMessage::HomeHover(row, index, entered) => {
@@ -3941,6 +3957,7 @@ Platform: {}
         Vec::new()
       }
       UiMessage::OpenRelatedArtist(hit) => self.show_artist(&hit.name, Some(hit.id)),
+      UiMessage::Explore(message) => self.update_explore(message),
       UiMessage::ArtistRetry => {
         let (name, id) = (self.ui.artist.name.clone(), self.ui.artist.ytm_id.clone());
         self.show_artist(&name, id)
@@ -4722,23 +4739,18 @@ Platform: {}
       | ReplyTag::LyricsTranslated { .. }
       | ReplyTag::LyricsSaved { .. } => self.lyrics_reply(&tag, result),
       ReplyTag::Vibe { .. } => self.vibe_reply(result),
-      ReplyTag::Trending => {
-        self.ui.home.trending_loading = false;
-        let tracks = result
-          .map(|value| tracks_of(&value["tracks"]))
-          .unwrap_or_default();
-        if tracks.is_empty() {
-          return Vec::new();
-        }
-        self.data.trending_cache = Some(TrackCache {
-          ts: Some(now_ms()),
-          tracks: tracks.clone(),
-        });
-        self.ui.home.trending = tracks
-          .into_iter()
-          .filter(|track| !self.data.is_blocked(track))
-          .collect();
-        vec![self.data_changed()]
+      ReplyTag::Charts { token } => self.charts_reply(token, result),
+      ReplyTag::Moods { token } => {
+        self.moods_reply(token, result);
+        Vec::new()
+      }
+      ReplyTag::NewAlbums { token } => {
+        self.new_albums_reply(token, result);
+        Vec::new()
+      }
+      ReplyTag::Mood { run } => {
+        self.mood_reply(run, result);
+        Vec::new()
       }
       ReplyTag::Search { token, filter } => self.search_reply(token, filter, result),
       ReplyTag::Versions { token } => self.versions_reply(token, result),
@@ -4843,6 +4855,7 @@ Platform: {}
     self.data.wave_cache = Some(TrackCache {
       ts: Some(now_ms()),
       tracks: unique.clone(),
+      country: None,
     });
     self.ui.home.wave = unique;
     vec![self.data_changed()]

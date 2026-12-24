@@ -48,3 +48,79 @@ pub fn prefers_reduced_motion() -> bool {
     false
   }
 }
+
+/// Country of the system as two capital letters, `None` when it says none. Blocking.
+#[must_use]
+pub fn system_region() -> Option<String> {
+  #[cfg(windows)]
+  {
+    windows::geo_name().and_then(|name| country_code(&name))
+  }
+  #[cfg(not(windows))]
+  {
+    // On macOS the variables come from the terminal, not from the choice of the user.
+    #[cfg(target_os = "macos")]
+    let chosen = macos::apple_locale();
+    #[cfg(not(target_os = "macos"))]
+    let chosen = None;
+    let variable = |name| std::env::var(name).ok();
+    region_from([chosen, variable("LC_ALL"), variable("LANG")])
+  }
+}
+
+/// `fr`, `FR`: a country code. `001`, the whole world, is none.
+fn country_code(text: &str) -> Option<String> {
+  (text.len() == 2 && text.bytes().all(|c| c.is_ascii_alphabetic()))
+    .then(|| text.to_ascii_uppercase())
+}
+
+/// The country of a locale such as `fr_FR.UTF-8`, `zh-Hans_CN` or `en_US@currency=EUR`.
+#[cfg(any(not(windows), test))]
+fn region_of(locale: &str) -> Option<String> {
+  let name = locale.trim().split(['.', '@']).next()?;
+  name.split(['_', '-']).skip(1).find_map(country_code)
+}
+
+/// The first locale that names a country.
+#[cfg(any(not(windows), test))]
+fn region_from(locales: [Option<String>; 3]) -> Option<String> {
+  locales
+    .iter()
+    .flatten()
+    .find_map(|locale| region_of(locale))
+}
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+
+  #[test]
+  fn the_country_of_a_locale_is_read() {
+    for (locale, country) in [
+      ("fr_FR.UTF-8", Some("FR")),
+      ("fr-ch", Some("CH")),
+      ("zh-Hans_CN", Some("CN")),
+      ("en_US@currency=EUR", Some("US")),
+      (" de_DE\n", Some("DE")),
+      ("C", None),
+      ("C.UTF-8", None),
+      ("POSIX", None),
+      ("", None),
+      ("001", None),
+      ("en_001", None),
+      ("fr", None),
+    ] {
+      assert_eq!(region_of(locale).as_deref(), country, "{locale}");
+    }
+  }
+
+  #[test]
+  fn the_setting_of_the_user_comes_before_the_variables() {
+    let text = |value: &str| Some(value.to_string());
+    let of = |chosen, all, lang| region_from([chosen, all, lang]);
+    assert_eq!(of(text("en_FR"), None, text("en_NZ.UTF-8")), text("FR"));
+    assert_eq!(of(None, text("fr_BE"), text("de_DE")), text("BE"));
+    assert_eq!(of(text("en"), text("C"), text("de_DE")), text("DE"));
+    assert_eq!(of(None, None, text("")), None);
+  }
+}

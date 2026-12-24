@@ -498,6 +498,7 @@ impl App {
       || (self.screen == crate::screens::Screen::Search
         && (self.ui.search.page().loading || self.ui.search.page().error.is_some()))
       || (self.screen == crate::screens::Screen::Album && self.ui.album.loading)
+      || self.explore_spinner_shown()
       || self.home_spinner.animating()
       || self.trending_spinner.animating();
     // Artist page: the badge turns while it is shown (`infinite`), the loader while the response has not arrived.

@@ -796,6 +796,13 @@ pub struct TrackCache {
   pub ts: Option<i64>,
   #[serde(default, deserialize_with = "de_vec_lenient")]
   pub tracks: Vec<Track>,
+  /// Country of the charts, for those of "Trending now".
+  #[serde(
+    default,
+    deserialize_with = "de_string",
+    skip_serializing_if = "Option::is_none"
+  )]
+  pub country: Option<String>,
 }
 
 /// Outcome of the last YouTube Music sync, as far as it decides whether to keep syncing.

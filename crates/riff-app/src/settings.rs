@@ -155,6 +155,9 @@ pub struct NativeSettings {
   pub native_theme: Option<String>,
   /// Last screen shown.
   pub screen: Screen,
+  /// Country of the charts, the one of the system when absent.
+  #[serde(skip_serializing_if = "Option::is_none")]
+  pub explore_country: Option<String>,
   /// UI scale in percent, over [`UI_SCALE_RANGE`].
   pub ui_scale: u32,
   pub show_explicit: bool,
@@ -249,6 +252,7 @@ impl Default for NativeSettings {
       palette_style: DEFAULT_PALETTE_STYLE.to_string(),
       native_theme: None,
       screen: Screen::default(),
+      explore_country: None,
       ui_scale: DEFAULT_UI_SCALE,
       show_explicit: true,
       home_order: DEFAULT_HOME_ORDER.iter().map(ToString::to_string).collect(),
@@ -337,6 +341,7 @@ impl NativeSettings {
       palette_style: text("riff_palette_style", defaults.palette_style),
       native_theme: None,
       screen: Screen::default(),
+      explore_country: None,
       ui_scale: storage
         .text("devsize_ui_scale")
         .and_then(|v| v.trim().parse::<u32>().ok())

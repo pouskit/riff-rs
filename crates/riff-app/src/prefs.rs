@@ -1798,6 +1798,7 @@ mod tests {
   fn a_hidden_section_asks_for_nothing() {
     let asked = |hidden: &str| {
       let mut app = app();
+      app.ui.explore.system_region = Some(Some("FR".to_string()));
       app.data.favorites = (0..12)
         .map(|n| crate::user_data::Track {
           id: Some(format!("abcdefghi{n:02}")),
@@ -1810,7 +1811,7 @@ mod tests {
       let effects = format!("{:?}", app.start_home());
       (
         effects.contains("/api/vibe"),
-        effects.contains("/api/trending"),
+        effects.contains("/api/ytm/charts"),
         app.ui.home.songs_busy,
       )
     };

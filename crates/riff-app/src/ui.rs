@@ -1,5 +1,6 @@
 //! Screen state and interface messages. The logic lives in `update.rs`, the views in `screens/`.
 
+use crate::explore::{ExploreMessage, ExploreState, ExploreStrip, MoodState};
 use crate::library_search::LibraryHit;
 use crate::search_bar::Card;
 use crate::stream::{Playable, ResolveError};
@@ -244,6 +245,8 @@ pub enum HomeRow {
   Artists,
   Releases,
   Songs,
+  /// The songs of the charts, on the Explore page.
+  Chart,
 }
 
 impl HomeRow {
@@ -257,6 +260,7 @@ impl HomeRow {
       Self::Artists => "home-artists",
       Self::Releases => "home-releases",
       Self::Songs => "home-songs",
+      Self::Chart => "explore-chart",
     }
   }
 
@@ -270,6 +274,7 @@ impl HomeRow {
       Self::Artists => Some(2),
       Self::Releases => Some(3),
       Self::Songs => Some(4),
+      Self::Chart => Some(5),
     }
   }
 }
@@ -284,7 +289,7 @@ pub struct HomeState {
   pub mixes_busy: bool,
   /// Number of mixes announced by `planMixes` while `mixes_busy` (`state._plannedMixCount`).
   pub mixes_planned: usize,
-  /// `/api/trending` in progress: `renderTrending` then shows a loading indicator.
+  /// The charts are being asked: the "Trending now" row shows a loading indicator.
   pub trending_loading: bool,
   pub started: bool,
   /// Card under the pointer (`.sp-card:hover`).
@@ -292,7 +297,7 @@ pub struct HomeState {
   /// Cover lift on hover: `transform 180ms ease` of `.sp-card-cover`, one track per card.
   pub lift: crate::motion::Tracks<(HomeRow, usize)>,
   /// Horizontal offset of the rows `#sp-made`, `#sp-trend`, `#sp-artists`: edge fades (`updateRowFade`).
-  pub scroll: [f32; 5],
+  pub scroll: [f32; 6],
   /// No network at all: the online rows are hidden, their data kept.
   pub offline: bool,
   /// Song mixes being fetched; only the reply carrying `songs_token` is taken.
@@ -457,6 +462,10 @@ pub enum CardGrid {
   Saved,
   Local,
   Artist(ArtistShelf),
+  /// A row of the Explore page.
+  Explore(ExploreStrip),
+  /// A row of the page of a mood.
+  Mood(usize),
 }
 
 /// Sidebar library tab.
@@ -663,7 +672,20 @@ pub enum ReplyTag {
   Vibe {
     refresh: bool,
   },
-  Trending,
+  /// The charts of a country: the Explore page and the "Trending now" row of the home.
+  Charts {
+    token: u64,
+  },
+  Moods {
+    token: u64,
+  },
+  NewAlbums {
+    token: u64,
+  },
+  /// The page of the mood opened by this request.
+  Mood {
+    run: u64,
+  },
   Search {
     token: u64,
     filter: SearchFilter,
@@ -886,6 +908,8 @@ pub enum UiMessage {
   ArtistShelfToggle(ArtistShelf),
   ArtistStripScrolled(ArtistShelf, f32),
   OpenRelatedArtist(Box<ArtistHit>),
+  /// The Explore page and the page of a mood.
+  Explore(ExploreMessage),
   ArtistRetry,
   ArtistFollow,
   ArtistBlock,
@@ -1021,6 +1045,8 @@ pub struct Ui {
   pub home: HomeState,
   pub album: AlbumView,
   pub artist: ArtistView,
+  pub explore: ExploreState,
+  pub mood: MoodState,
   pub listening: ListeningView,
   pub playlist_id: Option<String>,
   /// Token of the last version window.

@@ -325,12 +325,21 @@ impl Replay {
       .filter_map(|(k, v)| Some((k.as_str().to_string(), v.to_str().ok()?.to_string())))
       .collect();
     let limit = RECORD_MAX_BYTES.min(usize::try_from(max_bytes).unwrap_or(usize::MAX));
+    let gzipped = response
+      .headers()
+      .get(reqwest::header::CONTENT_ENCODING)
+      .is_some_and(|value| value.as_bytes().eq_ignore_ascii_case(b"gzip"));
     let mut body = Vec::new();
     while let Some(chunk) = response.chunk().await? {
       body.extend_from_slice(&chunk);
       if body.len() > limit {
         return Err(Error::Replay("response too large to record".into()));
       }
+    }
+    // Recorded in clear: readable, and checked for secrets.
+    if gzipped {
+      body = crate::util::gunzip(&body, limit as u64)
+        .ok_or_else(|| Error::Replay("compressed response cannot be recorded".into()))?;
     }
     let fixture = Fixture::capture(id, status, headers, &final_url, &body);
     self.write(id, &fixture)?;

@@ -101,7 +101,8 @@ pub(super) fn strip_symbols(s: &str) -> String {
 }
 
 /// Lowercase words without symbols nor Latin accents: tags and imports often leave them out.
-pub(super) fn norm_text(s: &str) -> String {
+#[must_use]
+pub fn norm_text(s: &str) -> String {
   strip_symbols(&fold_letters(s))
 }
 

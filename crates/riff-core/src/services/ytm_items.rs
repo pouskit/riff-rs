@@ -305,7 +305,7 @@ pub fn parse_suggestions(doc: &Value, typed: &str) -> Vec<String> {
 }
 
 /// Joined `runs` of a text node.
-fn text_of(node: Option<&Value>) -> String {
+pub(super) fn text_of(node: Option<&Value>) -> String {
   let mut out = String::new();
   for run in entries(node.and_then(|n| n.get("runs"))) {
     push_cut(
@@ -612,7 +612,7 @@ fn column(row: &Value, index: usize) -> Option<&Value> {
 }
 
 /// A `musicResponsiveListItemRenderer`.
-fn parse_row(row: &Value, card_artist: &str) -> Option<YtmItem> {
+pub(super) fn parse_row(row: &Value, card_artist: &str) -> Option<YtmItem> {
   let play = path(
     row,
     &[
@@ -642,7 +642,7 @@ fn parse_row(row: &Value, card_artist: &str) -> Option<YtmItem> {
 }
 
 /// A `musicTwoRowItemRenderer` of a shelf or a grid.
-fn parse_two_row(card: &Value, card_artist: &str) -> Option<YtmItem> {
+pub(super) fn parse_two_row(card: &Value, card_artist: &str) -> Option<YtmItem> {
   let watch = path(card, &["navigationEndpoint", "watchEndpoint"]);
   classify(
     Entry {
@@ -692,7 +692,7 @@ fn next_tracks_token(entries: &[Value]) -> Option<String> {
 }
 
 /// The sections of the first tab of a one column page.
-fn single_column(doc: &Value) -> Option<&Vec<Value>> {
+pub(super) fn single_column(doc: &Value) -> Option<&Vec<Value>> {
   path(
     doc,
     &["contents", "singleColumnBrowseResultsRenderer", "tabs"],
