@@ -53,9 +53,6 @@ const SERVICE_HOSTS: &[&str] = &[
   // Last.fm: authorization page.
   "www.last.fm",
   "last.fm",
-  // Wikipedia: fallback artist biography.
-  "en.wikipedia.org",
-  "ru.wikipedia.org",
   // Paroles.
   "lrclib.net",
   "genius.com",

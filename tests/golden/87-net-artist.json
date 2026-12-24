@@ -6,31 +6,79 @@
           "artist": "*",
           "cover": "*",
           "id": "*",
-          "recordType": "*",
-          "source": "*",
           "title": "*",
-          "trackCount": "*",
+          "type": "*",
           "year": "*"
         }
       ],
+      "albumsMore": {
+        "id": "*",
+        "params": "*"
+      },
       "avatar": "*",
       "banner": "*",
       "bio": "*",
       "fans": "*",
-      "isKnownArtist": "*",
+      "id": "*",
       "isVerified": "*",
-      "monthlyListeners": "*",
       "name": "*",
-      "tracks": [
+      "playlists": [
         {
           "artist": "*",
+          "cover": "*",
+          "id": "*",
+          "title": "*",
+          "type": "*",
+          "year": "*"
+        }
+      ],
+      "radioId": "*",
+      "related": [
+        {
+          "avatar": "*",
+          "fans": "*",
+          "id": "*",
+          "name": "*"
+        }
+      ],
+      "singles": [
+        {
+          "artist": "*",
+          "cover": "*",
+          "id": "*",
+          "title": "*",
+          "type": "*",
+          "year": "*"
+        }
+      ],
+      "singlesMore": {
+        "id": "*",
+        "params": "*"
+      },
+      "songsId": "*",
+      "tracks": [
+        {
+          "album": "*",
+          "artist": "*",
           "duration": "*",
-          "durationMs": "*",
           "id": "*",
           "isCached": "*",
           "isExplicit": "*",
           "platform": "*",
-          "searchQuery": "*",
+          "thumbnail": "*",
+          "title": "*",
+          "url": "*"
+        }
+      ],
+      "videos": [
+        {
+          "album": "*",
+          "artist": "*",
+          "duration": "*",
+          "id": "*",
+          "isCached": "*",
+          "isExplicit": "*",
+          "platform": "*",
           "thumbnail": "*",
           "title": "*",
           "url": "*"
@@ -43,6 +91,6 @@
     "content-type": "application/json"
   },
   "kind": "shape",
-  "request": "GET /api/artist?name=Daft%20Punk",
+  "request": "GET /api/ytm/artist?id=UCRr1xG_2WIDs18a6cIiCxeA",
   "status": "200"
 }

@@ -651,7 +651,7 @@ const YTM_SEARCH_BUDGET: Duration = Duration::from_secs(8);
 const MAX_RESPONSE_BYTES: u64 = 4 * 1024 * 1024;
 
 #[derive(Debug, Clone, Copy)]
-pub(crate) enum YtmFailure {
+pub(super) enum YtmFailure {
   /// An HTTP response arrived, none of them usable.
   Refused,
   Offline,
@@ -698,7 +698,7 @@ pub async fn ytm_search_request(
 }
 
 /// The page of an artist, an album or a playlist.
-pub(crate) async fn ytm_browse_request(
+pub(super) async fn ytm_browse_request(
   core: &Core,
   id: &str,
   params: Option<&str>,

@@ -53,13 +53,9 @@ pub async fn call(
     "/api/proxy-config" => tools::proxy_config(core, params).await,
     "/api/tmp-file" => download::tmp_file(params).await,
     "/api/brand-icon" => covers::brand_icon(core, params).await,
-    "/api/albums/tracks" | "/api/album" | "/api/album-tracks" => {
-      discovery::album_tracks(core, params).await
-    }
     "/api/vibe" => discovery::vibe_recommendations(core, params).await,
     "/api/radio" => radio::radio_tracks(core, params).await,
     "/api/trending" => discovery::trending(core).await,
-    "/api/artist" => discovery::artist(core, params).await,
     "/api/check-cache" => library::check_cache(core, params).await,
     "/api/download" => download::download(core, params).await,
     "/api/playlist-import" => playlist::playlist_import(core, params).await,

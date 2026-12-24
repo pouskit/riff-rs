@@ -1,6 +1,7 @@
 //! References of `tests/golden/` replayed on `riff_core::dispatch::call`, in memory, without an HTTP server.
 //!
-//! The 89 files were recorded on the old HTTP server (`src-tauri/src/server.rs`, since removed). The native app has no
+//! The 89 files were recorded on the old HTTP server (`src-tauri/src/server.rs`, since removed), except `82` and `87`,
+//! written for the pages of YouTube Music (the routes of `74` and `76` follow them). The native app has no
 //! server (`riff://local`, `dispatch` router): only the status and the body are compared, never the recorded
 //! headers (CORS, `content-length`, `accept-ranges`, `content-range`, `content-type`). Binary bodies are
 //! compared by `sha256` and length, as in the old `scripts/golden.ps1`.
@@ -472,8 +473,8 @@ fn cases() -> Vec<Case> {
       c(73, "i18n-batch-vide", "POST", "/api/i18n-batch", Exact),
       "{}",
     ),
-    c(74, "artist-sans-nom", "GET", "/api/artist", Exact),
-    c(76, "album-tracks-vide", "GET", "/api/albums/tracks", Exact),
+    c(74, "artist-sans-nom", "GET", "/api/ytm/artist", Exact),
+    c(76, "album-tracks-vide", "GET", "/api/ytm/album", Exact),
     c(77, "lyrics-words-vide", "GET", "/api/lyrics-words", Exact),
     c(78, "track-cover-vide", "GET", "/api/track-cover", Exact),
     c(80, "net-trending", "GET", "/api/trending", Network),
@@ -481,7 +482,7 @@ fn cases() -> Vec<Case> {
       82,
       "net-album-tracks",
       "GET",
-      "/api/albums/tracks?title=Discovery&artist=Daft%20Punk",
+      "/api/ytm/album?id=MPREb_K8qWMWVqXGi",
       Network,
     ),
     c(
@@ -516,7 +517,7 @@ fn cases() -> Vec<Case> {
       87,
       "net-artist",
       "GET",
-      "/api/artist?name=Daft%20Punk",
+      "/api/ytm/artist?id=UCRr1xG_2WIDs18a6cIiCxeA",
       Network,
     ),
     with_body(

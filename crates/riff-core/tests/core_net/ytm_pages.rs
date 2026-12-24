@@ -583,6 +583,76 @@ async fn the_whole_discography_is_listed() {
 // ------------------------------------------------------------------------ album
 
 #[tokio::test]
+async fn a_found_album_opens_with_its_youtube_tracks() {
+  let core = core_hand_written(|dir| browse(dir, ALBUM_ID, 200, ALBUM));
+  let pairs = [("id", ALBUM_ID), ("title", "x"), ("artist", "y")];
+  let (status, body) = album(&core, &pairs).await;
+  assert_eq!(misses(), Vec::<String>::new());
+  assert_eq!((status, &body["success"]), (200, &json!(true)));
+  let header = &body["album"];
+  assert_eq!(
+    *header,
+    json!({
+      "id": ALBUM_ID, "title": "Random Access Memories", "artist": "Daft Punk", "year": "2013",
+      "cover": header["cover"], "trackCount": 13
+    })
+  );
+  let cover = header["cover"].as_str().expect("cover");
+  assert!(cover.ends_with("=w544-h544"));
+  let list = list(&body, "/tracks");
+  assert_eq!(list.len(), 13);
+  for (n, track) in list.iter().enumerate() {
+    assert_eq!(track["no"], n + 1);
+    assert_eq!(track["thumbnail"], cover);
+    assert!(
+      track["artist"]
+        .as_str()
+        .is_some_and(|a| a.starts_with("Daft Punk"))
+    );
+    assert_eq!(track["album"], "Random Access Memories");
+    assert_eq!(track["platform"], "youtube");
+    assert!(track["duration"].as_i64().is_some_and(|d| d > 0));
+    let id = track["id"].as_str().expect("id");
+    assert_eq!(id.len(), 11);
+    assert_eq!(
+      track["url"],
+      format!("https://www.youtube.com/watch?v={id}")
+    );
+  }
+  assert_eq!(
+    (&list[0]["title"], &list[0]["duration"]),
+    (&json!("Give Life Back to Music"), &json!(276))
+  );
+
+  requests();
+  assert_eq!(album(&core, &pairs).await.1, body);
+  assert!(requests().is_empty(), "cached");
+}
+
+#[tokio::test]
+async fn a_found_playlist_opens_with_its_first_page() {
+  let core = core_hand_written(|dir| browse(dir, PLAYLIST_ID, 200, PLAYLIST));
+  let (status, body) = album(&core, &[("id", PLAYLIST_ID)]).await;
+  assert_eq!(misses(), Vec::<String>::new());
+  assert_eq!(status, 200);
+  assert_eq!(body["album"]["title"], "Presenting Daft Punk");
+  assert_eq!(body["album"]["artist"], "YouTube Music");
+  assert_eq!(body["album"]["trackCount"], 25);
+  let list = list(&body, "/tracks");
+  assert_eq!(list.len(), 25);
+  let starboy = &list[12];
+  assert_eq!(
+    (&starboy["artist"], &starboy["duration"], &starboy["no"]),
+    (&json!("The Weeknd"), &json!(274), &json!(13))
+  );
+  assert!(
+    list
+      .iter()
+      .all(|t| t["thumbnail"] != body["album"]["cover"])
+  );
+}
+
+#[tokio::test]
 async fn an_album_of_two_discs_keeps_its_thirty_one_tracks() {
   let core = core_hand_written(|dir| browse(dir, ALBUM_ID, 200, ALBUM_LONG));
   let (status, body) = album(&core, &[("id", ALBUM_ID), ("title", "x")]).await;
