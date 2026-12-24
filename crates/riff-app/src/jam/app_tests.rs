@@ -2770,3 +2770,67 @@ fn a_bad_link_in_the_field_joins_nothing_else() {
   jam(&mut app, JamMessage::Pasted(Some(long)));
   assert!(app.ui.jam_panel.code.len() <= 1_024);
 }
+
+/// Host whose invite code is the short one.
+fn short_code_host() -> App {
+  let (mut app, _) = host();
+  event(
+    &mut app,
+    JamEvent::Hosting {
+      ticket: "K7Q-M2X".to_string(),
+    },
+  );
+  app
+}
+
+#[test]
+fn copy_link_gives_the_page_of_a_short_code_only() {
+  let mut app = short_code_host();
+  assert_eq!(
+    jam(&mut app, JamMessage::CopyLink),
+    [
+      Effect::CopyText("https://pouskit.github.io/riff-rs/jam/#K7Q-M2X".to_string()),
+      Effect::Toast(
+        "Link copied".to_string(),
+        crate::widgets::toast::ToastKind::Success
+      ),
+    ]
+  );
+  let (mut legacy, _) = host();
+  assert!(jam(&mut legacy, JamMessage::CopyLink).is_empty());
+}
+
+#[test]
+fn the_discord_button_is_off_until_the_host_turns_it_on() {
+  let mut app = short_code_host();
+  assert_eq!(app.jam_discord_code(), None);
+  jam(&mut app, JamMessage::DiscordButton(true));
+  assert_eq!(app.jam_discord_code(), Some(invite_code("K7Q-M2X")));
+  event(
+    &mut app,
+    JamEvent::CodeChanged {
+      ticket: "AAA-BBB".to_string(),
+    },
+  );
+  assert_eq!(app.jam_discord_code(), Some(invite_code("AAA-BBB")));
+  jam(&mut app, JamMessage::End);
+  jam(&mut app, JamMessage::TaskEnded(1, EndCause::Stopped));
+  assert_eq!(app.jam_discord_code(), None);
+  jam(&mut app, JamMessage::Start);
+  event(
+    &mut app,
+    JamEvent::Hosting {
+      ticket: "K7Q-M2X".to_string(),
+    },
+  );
+  assert_eq!(app.jam_discord_code(), None, "each new jam starts off");
+}
+
+#[test]
+fn a_guest_never_shows_the_discord_button() {
+  let mut app = base_app(Vec::new());
+  app.ui.jam_panel.code = "K7Q-M2X".to_string();
+  jam(&mut app, JamMessage::Join);
+  jam(&mut app, JamMessage::DiscordButton(true));
+  assert_eq!(app.jam_discord_code(), None);
+}

@@ -647,6 +647,10 @@ pub const UI_KEYS: &[&str] = &[
   "Invite code",
   "Copy",
   "Code copied",
+  "Copy link",
+  "Link copied",
+  "Show a \"Join the Jam\" button on Discord",
+  "Anyone who sees your Discord status can join.",
   "Lyrics translation failed",
   "Share this code with your friends. The connection is direct when possible, otherwise through an encrypted relay.",
   "Windows may ask you to allow Riff on the network the first time.",
@@ -1618,6 +1622,10 @@ mod tests {
       "Join this Jam?",
       "Code {code}. The other participants will see your name, {name}, and may see your IP address.",
       "Leave the current Jam first",
+      "Copy link",
+      "Link copied",
+      "Show a \"Join the Jam\" button on Discord",
+      "Anyone who sees your Discord status can join.",
       "Not available during a Jam",
     ];
     for lang in ["fr", "ru", "uk"] {

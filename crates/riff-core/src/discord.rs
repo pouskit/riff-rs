@@ -478,6 +478,8 @@ struct Params {
   url: Option<String>,
   /// Riff repository: second button, `https` only.
   repo_url: Option<String>,
+  /// Invitation page of the jam: takes the place of the repository button, Discord takes two.
+  jam_url: Option<String>,
   start: i64,
   duration: i64,
   /// `status_display_type`: 1 = `state`, 2 = `details`; `None` = application name.
@@ -545,6 +547,7 @@ impl Params {
     };
     let url = https_url("url");
     let repo_url = https_url("repoUrl");
+    let jam_url = https_url("jamUrl");
     let large_text = info
       .get("album")
       .and_then(Value::as_str)
@@ -557,6 +560,7 @@ impl Params {
       large_text,
       url,
       repo_url,
+      jam_url,
       start,
       duration,
       display_type,
@@ -589,7 +593,11 @@ impl Params {
         a["assets"]["large_text"] = json!(album);
       }
     }
-    let buttons: Vec<Value> = [("Listen", &self.url), ("Riff", &self.repo_url)]
+    let second = match &self.jam_url {
+      Some(_) => ("Join the Jam", &self.jam_url),
+      None => ("Riff", &self.repo_url),
+    };
+    let buttons: Vec<Value> = [("Listen", &self.url), second]
       .into_iter()
       .filter_map(|(label, url)| {
         url
@@ -653,6 +661,30 @@ mod tests {
     assert_eq!(a["buttons"][0]["label"], "Listen");
     assert_eq!(a["assets"]["large_image"], "https://i/x.jpg");
     assert!(p.activity(false).get("status_display_type").is_none());
+  }
+
+  #[test]
+  fn the_jam_button_takes_the_place_of_the_repository_button() {
+    let repo = "https://github.com/o/r";
+    let jam = "https://page.example/jam/#K7Q-M2X";
+    let a = activity_of(json!({ "url": "https://u", "repoUrl": repo, "jamUrl": jam }));
+    assert_eq!(
+      a["buttons"],
+      json!([
+        { "label": "Listen", "url": "https://u" },
+        { "label": "Join the Jam", "url": jam },
+      ])
+    );
+    let a = activity_of(json!({ "repoUrl": repo, "jamUrl": jam }));
+    assert_eq!(
+      a["buttons"],
+      json!([{ "label": "Join the Jam", "url": jam }])
+    );
+    let long = format!("https://page.example/{}", "a".repeat(512));
+    for bad in ["http://page.example/", "riff://jam/K7Q-M2X", long.as_str()] {
+      let a = activity_of(json!({ "repoUrl": repo, "jamUrl": bad }));
+      assert_eq!(a["buttons"], json!([{ "label": "Riff", "url": repo }]));
+    }
   }
 
   #[test]

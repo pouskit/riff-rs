@@ -68,6 +68,16 @@ impl App {
     toast_effect(&self.jam_text(key, fills))
   }
 
+  /// Code the Discord activity invites with: the host asked for the button, and the code has a link.
+  #[must_use]
+  pub fn jam_discord_code(&self) -> Option<JamCode> {
+    self
+      .jam
+      .as_ref()
+      .filter(|jam| jam.discord_button)
+      .and_then(|jam| jam.short_code())
+  }
+
   #[must_use]
   pub fn jam_is_guest(&self) -> bool {
     self.jam.as_ref().is_some_and(|jam| jam.is_guest())
@@ -972,6 +982,21 @@ impl App {
           Effect::CopyText(ticket),
           toast_effect_kind(&self.i18n.t("Code copied"), ToastKind::Success),
         ]
+      }
+      JamMessage::CopyLink => {
+        let Some(code) = self.jam.as_ref().and_then(|jam| jam.short_code()) else {
+          return Vec::new();
+        };
+        vec![
+          Effect::CopyText(link::page_link(&code)),
+          toast_effect_kind(&self.i18n.t("Link copied"), ToastKind::Success),
+        ]
+      }
+      JamMessage::DiscordButton(on) => {
+        if let Some(jam) = self.jam.as_mut().filter(|jam| jam.is_host()) {
+          jam.discord_button = on;
+        }
+        Vec::new()
       }
       JamMessage::Leave | JamMessage::End => {
         let Some(jam) = self.jam.as_mut() else {

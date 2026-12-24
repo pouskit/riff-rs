@@ -53,6 +53,10 @@ pub enum JamMessage {
   /// "Join" of the question the link asked: the only way it connects.
   AcceptInvite(code::JamCode),
   CopyCode,
+  /// Host: the web page of the invitation.
+  CopyLink,
+  /// Host: the Join the Jam button of the Discord activity.
+  DiscordButton(bool),
   /// Guest.
   Leave,
   /// Host.

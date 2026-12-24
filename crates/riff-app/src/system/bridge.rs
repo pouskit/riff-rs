@@ -4,6 +4,7 @@ use super::Command;
 use super::now_playing::NowPlaying;
 use super::protocol::LyricsState;
 use crate::app::{App, Message};
+use crate::jam::link;
 use crate::ui::PlayerMessage;
 use crate::user_data::{Track, is_youtube_id};
 use riff_core::services::youtube::extract_yt_id_from_any;
@@ -205,6 +206,9 @@ pub fn discord_info(app: &App, unix_ms: i64) -> Option<Value> {
   if let Some(url) = listen_url(track) {
     info["url"] = json!(url);
   }
+  if let Some(code) = app.jam_discord_code() {
+    info["jamUrl"] = json!(link::page_link(&code));
+  }
   Some(info)
 }
 
@@ -389,6 +393,24 @@ mod tests {
     assert_eq!(discord_start(&app, 1_000_000_000), 999_970);
     app.playback.position = Duration::from_millis(30_600);
     assert_eq!(discord_start(&app, 1_000_000_000), 999_969);
+  }
+
+  #[test]
+  fn discord_gets_the_jam_page_only_once_the_host_asks() {
+    use crate::jam::Role;
+    use crate::jam::state::JamState;
+    let mut app = playing_app();
+    let mut jam = JamState::new(Role::Host, "Ana");
+    jam.ticket = Some("K7Q-M2X".into());
+    app.jam = Some(Box::new(jam));
+    assert!(discord_info(&app, 0).unwrap().get("jamUrl").is_none());
+    app.jam.as_mut().unwrap().discord_button = true;
+    assert_eq!(
+      discord_info(&app, 0).unwrap()["jamUrl"],
+      "https://pouskit.github.io/riff-rs/jam/#K7Q-M2X"
+    );
+    app.jam = None;
+    assert!(discord_info(&app, 0).unwrap().get("jamUrl").is_none());
   }
 
   #[test]

@@ -6,6 +6,7 @@ use super::chrome::{tip, tips};
 use super::home::{Roles, blend, page_scroll_style};
 use super::library::outline_style;
 use super::right_panel::ellipsize;
+use super::settings::switch_colors;
 use super::sidebar::{faded, rgb};
 use crate::app::{App, Message};
 use crate::jam::JamMessage;
@@ -178,18 +179,35 @@ fn host<'a>(app: &App, c: Roles, state: &JamState) -> Vec<Element<'a, Message>> 
     ];
   }
   let ticket = state.ticket.as_deref().unwrap_or_default();
-  let mut rows = vec![
-    heading(app, c, "Invite code", true),
-    row![
-      text(ellipsize(ticket, BODY_TEXT, fonts::UI, TICKET_WIDTH))
-        .size(BODY_TEXT)
-        .color(c.on_surface)
-        .wrapping(iced::widget::text::Wrapping::None),
-      space().width(Fill),
-      action(app, c, "Copy", jam(JamMessage::CopyCode)),
-    ]
-    .align_y(Vertical::Center)
-    .into(),
+  let linked = state.short_code().is_some();
+  let code = text(ellipsize(ticket, BODY_TEXT, fonts::UI, TICKET_WIDTH))
+    .size(BODY_TEXT)
+    .color(c.on_surface)
+    .wrapping(iced::widget::text::Wrapping::None);
+  let copy = action(app, c, "Copy", jam(JamMessage::CopyCode));
+  let mut rows = vec![heading(app, c, "Invite code", true)];
+  if linked {
+    // The buttons on their own line: with two of them, the code would be cut in some languages.
+    rows.push(code.into());
+    rows.push(
+      row![
+        copy,
+        named(
+          "jam-copy-link",
+          action(app, c, "Copy link", jam(JamMessage::CopyLink))
+        ),
+      ]
+      .spacing(8)
+      .into(),
+    );
+  } else {
+    rows.push(
+      row![code, space().width(Fill), copy]
+        .align_y(Vertical::Center)
+        .into(),
+    );
+  }
+  rows.extend([
     paragraph(
       c,
       app.i18n.t(
@@ -197,10 +215,38 @@ fn host<'a>(app: &App, c: Roles, state: &JamState) -> Vec<Element<'a, Message>> 
       ),
     ),
     firewall(app, c),
-  ];
+  ]);
+  if linked && app.settings.discord_rpc {
+    rows.extend(discord_button(app, c, state.discord_button));
+  }
   rows.extend(participants(app, c, state));
   rows.push(action(app, c, "End Jam", jam(JamMessage::End)));
   rows
+}
+
+/// Switch of the "Join the Jam" button on Discord, and who it lets in.
+fn discord_button<'a>(app: &App, c: Roles, on: bool) -> [Element<'a, Message>; 2] {
+  let toggle = switch_colors(
+    [c.primary, c.on_primary, c.outline, c.highest],
+    on,
+    jam(JamMessage::DiscordButton(!on)),
+  );
+  let line = row![
+    text(app.i18n.t("Show a \"Join the Jam\" button on Discord"))
+      .size(BODY_TEXT)
+      .color(c.on_surface)
+      .width(Fill),
+    named("jam-discord", toggle),
+  ]
+  .spacing(12)
+  .align_y(Vertical::Center);
+  [
+    line.into(),
+    paragraph(
+      c,
+      app.i18n.t("Anyone who sees your Discord status can join."),
+    ),
+  ]
 }
 
 /// Guest content.
@@ -431,6 +477,49 @@ mod tests {
       app.jam = Some(Box::new(state));
       assert!(!content(&app, c).is_empty());
     }
+  }
+
+  fn hosting(ticket: &str) -> App {
+    let mut app = app();
+    let mut state = JamState::new(Role::Host, "Ana");
+    state.phase = Phase::Live;
+    state.ticket = Some(ticket.to_string());
+    app.jam = Some(Box::new(state));
+    app.ui.jam_panel.open = true;
+    app
+  }
+
+  fn shows(app: &App, label: &str) -> bool {
+    let layer = jam_panel(app).expect("panel");
+    iced_test::simulator(layer).find(label).is_ok()
+  }
+
+  const SWITCH: &str = "Show a \"Join the Jam\" button on Discord";
+  const WARNING: &str = "Anyone who sees your Discord status can join.";
+
+  #[test]
+  fn a_short_code_has_a_link_and_the_discord_switch() {
+    let app = hosting("K7Q-M2X");
+    for label in ["Copy", "Copy link", SWITCH, WARNING] {
+      assert!(shows(&app, label), "{label}");
+    }
+  }
+
+  #[test]
+  fn the_old_long_code_has_no_link() {
+    let app = hosting(&"riffjam".repeat(20));
+    assert!(shows(&app, "Copy"));
+    for label in ["Copy link", SWITCH, WARNING] {
+      assert!(!shows(&app, label), "{label}");
+    }
+  }
+
+  #[test]
+  fn the_discord_switch_needs_the_discord_presence() {
+    let mut app = hosting("K7Q-M2X");
+    app.settings.discord_rpc = false;
+    assert!(shows(&app, "Copy link"));
+    assert!(!shows(&app, SWITCH) && !shows(&app, WARNING));
   }
 
   /// At rest, panel closed or open, the panel requests no image.
