@@ -778,33 +778,6 @@ fn walk_audio_files(dir: &Path, depth: usize, visit: &mut impl FnMut(PathBuf, &D
   }
 }
 
-/// The audio files of the folders, `limit` at most, and whether some were left out.
-fn collect_audio_files(dirs: &[PathBuf], limit: usize) -> (Vec<PathBuf>, bool) {
-  let mut seen = HashSet::new();
-  let mut files = Vec::new();
-  let mut truncated = false;
-  for dir in dirs {
-    walk_audio_files(dir, 0, &mut |path, _| {
-      if seen.contains(&path) {
-        return;
-      }
-      if files.len() < limit {
-        seen.insert(path.clone());
-        files.push(path);
-      } else {
-        truncated = true;
-      }
-    });
-  }
-  (files, truncated)
-}
-
-/// Walks the given folders and reads the tags of the audio files found. `true`: [`MAX_LOCAL_FILES`] left some out.
-pub fn local_folders_metadata(dirs: Vec<PathBuf>) -> (Vec<Value>, bool) {
-  let (files, truncated) = collect_audio_files(&dirs, MAX_LOCAL_FILES);
-  (local_files_metadata(files), truncated)
-}
-
 pub fn rescan_local_metadata(paths: Vec<String>) -> Vec<Value> {
   let mut out = Vec::new();
   for p in paths.into_iter().take(3000) {
@@ -1295,40 +1268,6 @@ mod tests {
     let _ = fs::remove_dir_all(&dir);
   }
 
-  #[test]
-  fn the_walk_says_when_the_limit_leaves_files_out() {
-    let dir = scratch_dir("limit");
-    for i in 0..2001 {
-      fs::write(dir.join(format!("{i}.mp3")), b"").unwrap();
-    }
-    let dirs = [dir.clone(), dir.clone()];
-    let (files, truncated) = collect_audio_files(&dirs, MAX_LOCAL_FILES);
-    assert_eq!((files.len(), truncated), (2001, false));
-    let (files, truncated) = collect_audio_files(&dirs, 2001);
-    assert_eq!(
-      (files.len(), truncated),
-      (2001, false),
-      "a file seen twice counts once"
-    );
-    let (files, truncated) = collect_audio_files(&dirs, 3);
-    assert_eq!((files.len(), truncated), (3, true));
-    let _ = fs::remove_dir_all(&dir);
-  }
-
-  #[test]
-  fn folders_are_walked_sixteen_levels_deep() {
-    let dir = scratch_dir("deep");
-    let mut at = dir.clone();
-    for level in 1..=MAX_FOLDER_DEPTH + 1 {
-      at.push("d");
-      fs::create_dir_all(&at).unwrap();
-      fs::write(at.join(format!("{level}.mp3")), b"").unwrap();
-    }
-    let (files, truncated) = collect_audio_files(std::slice::from_ref(&dir), MAX_LOCAL_FILES);
-    assert_eq!((files.len(), truncated), (MAX_FOLDER_DEPTH, false));
-    let _ = fs::remove_dir_all(&dir);
-  }
-
   fn id3_frame(id: &[u8; 4], payload: &[u8]) -> Vec<u8> {
     let mut frame = id.to_vec();
     frame.extend_from_slice(&(payload.len() as u32).to_be_bytes());
@@ -1485,6 +1424,25 @@ mod tests {
 
   fn text(path: &Path) -> String {
     path.to_string_lossy().into_owned()
+  }
+
+  #[test]
+  fn folders_are_walked_sixteen_levels_deep() {
+    let dir = scratch_dir("deep");
+    let mut at = dir.clone();
+    for level in 1..=MAX_FOLDER_DEPTH + 1 {
+      at.push("d");
+      fs::create_dir_all(&at).unwrap();
+      fs::write(at.join(format!("{level}.mp3")), b"").unwrap();
+    }
+    let (found, _) = scan(
+      &[&dir],
+      &HashMap::new(),
+      MAX_LOCAL_FILES,
+      &dir.join("covers"),
+    );
+    assert_eq!(found.added.len(), MAX_FOLDER_DEPTH);
+    let _ = fs::remove_dir_all(&dir);
   }
 
   #[test]

@@ -938,8 +938,8 @@ pub enum UiMessage {
   PickFiles,
   PickFolder,
   LocalPicked(Vec<std::path::PathBuf>, bool),
-  /// Tracks read from the disk, and whether files were left out.
-  LocalFound(Vec<Track>, bool),
+  /// Tracks of the files picked or dropped.
+  LocalFound(Vec<Track>),
   LocalRescanned(Vec<Track>),
   ClearHistory,
   ListeningPeriod(crate::listen_months::Period),
@@ -1019,6 +1019,15 @@ pub enum UiMessage {
   DropFlush(u64),
   /// What was dropped on the window: folders, then audio files.
   DroppedSorted(Vec<std::path::PathBuf>, Vec<std::path::PathBuf>),
+  /// Reads the followed folders again. `true`: asked by "Refresh".
+  RefreshFolders(bool),
+  /// What a reading of folders found.
+  FoldersRead {
+    added: Vec<Track>,
+    changed: Vec<Track>,
+    missing: Vec<String>,
+    truncated: bool,
+  },
   FocusSaved(Option<usize>),
 }
 
@@ -1124,6 +1133,7 @@ pub struct Ui {
   pub saved_albums_view: Option<GridViewport>,
   /// Size of the "Albums" page as laid out, `None` until the page is shown.
   pub saved_albums_size: Option<iced::Size>,
+  pub folder_reading: crate::followed_folders::FolderReading,
   pub dropped: Vec<std::path::PathBuf>,
   pub drop_generation: u64,
   /// Ordinal of the widget that had focus before the overlay.

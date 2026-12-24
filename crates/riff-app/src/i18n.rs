@@ -83,6 +83,8 @@ pub const UI_KEYS: &[&str] = &[
   "Add files",
   "Add folder",
   "Riff keeps {count} local files at most: some files were left out",
+  "New files in this folder will appear at each launch",
+  "Your folders are up to date",
   "Add to favorites",
   "Add to playlist",
   "Added to queue",

@@ -434,6 +434,15 @@ pub struct DeletedPlaylist {
   shuffled: bool,
 }
 
+/// Path of a local file, as its entry keeps it.
+pub fn local_file_path(track: &Track) -> Option<&str> {
+  track
+    .path
+    .as_deref()
+    .or_else(|| track.extra.get("filePath").and_then(Value::as_str))
+    .filter(|path| !path.is_empty())
+}
+
 /// What [`UserData::remove_local_files`] took.
 #[derive(Debug, Clone)]
 pub struct RemovedLocal {
@@ -1710,20 +1719,25 @@ impl UserData {
       .collect()
   }
 
-  /// Applies the re-read metadata.
+  /// Applies the re-read metadata. The duration learnt by playing a file is kept: its tags give none.
   pub fn apply_rescan(&mut self, fresh: Vec<Track>) {
     let by_path: HashMap<String, Track> = fresh
       .into_iter()
       .filter_map(|track| Some((track.path.clone()?, track)))
       .collect();
     for track in &mut self.local_files {
-      if let Some(new) = track.path.as_ref().and_then(|path| by_path.get(path)) {
+      if let Some(new) = local_file_path(track).and_then(|path| by_path.get(path)) {
         let (added_at, played_at) = (track.added_at, track.played_at);
+        let duration = new
+          .duration
+          .filter(|seconds| *seconds > 0.0)
+          .or(track.duration);
         let mut extra = track.extra.clone();
         extra.extend(new.extra.clone());
         *track = Track {
           added_at: added_at.or(new.added_at),
           played_at,
+          duration,
           extra,
           ..new.clone()
         };

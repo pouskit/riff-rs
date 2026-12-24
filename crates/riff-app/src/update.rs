@@ -30,7 +30,6 @@ use crate::widgets::menu::{Menu, MenuItem};
 use crate::widgets::toast::ToastKind;
 use riff_audio::{AudioError, Event as AudioEvent, TrackLevel};
 use riff_core::discovery::{LikedWorks, base_track_key};
-use riff_core::local_media::MAX_LOCAL_FILES;
 use riff_core::services::ytm_items::{is_artist_id, is_collection_id};
 use riff_core::services::ytm_radio::is_video_id;
 use riff_core::util::{get_track_normalized_key, now_millis, strip_youtube_topic};
@@ -123,23 +122,6 @@ fn success(value: &Value) -> bool {
 impl App {
   pub(crate) fn platform(&self) -> String {
     self.data.platform.clone()
-  }
-
-  /// Followed and saved before they are read: quitting during a long reading loses nothing.
-  fn follow_folders(&mut self, folders: &[std::path::PathBuf]) -> Option<Effect> {
-    let mut followed = false;
-    for folder in folders {
-      followed |= self.data.follow_folder(folder);
-    }
-    followed.then(|| self.data_changed())
-  }
-
-  fn local_limit_toast(&self) -> Effect {
-    let text = self
-      .i18n
-      .t("Riff keeps {count} local files at most: some files were left out")
-      .replace("{count}", &self.i18n.number(MAX_LOCAL_FILES as u64));
-    toast_effect(&text)
   }
 
   /// Deferred save: only the last change writes the file.
@@ -4104,25 +4086,19 @@ Platform: {}
       }
       UiMessage::PickFiles => vec![Effect::PickFiles],
       UiMessage::PickFolder => vec![Effect::PickFolder],
-      UiMessage::LocalPicked(paths, folders) => {
-        let mut effects = Vec::new();
-        if folders {
-          effects.extend(self.follow_folders(&paths));
-        }
-        effects.push(Effect::ScanLocal(paths, folders));
+      UiMessage::LocalPicked(paths, false) => vec![Effect::ScanLocal(paths)],
+      UiMessage::LocalPicked(folders, true) => {
+        let mut effects = self.follow_folders(&folders);
+        effects.extend(self.read_added_folders(folders));
         effects
       }
-      UiMessage::LocalFound(tracks, truncated) => {
+      UiMessage::LocalFound(tracks) => {
         let (added, left_out) = self.data.merge_local_files(tracks);
         let mut effects = vec![self.data_changed()];
         if added > 0 {
-          effects.push(toast_effect(&self.i18n.count(
-            added,
-            "Added 1 track",
-            "Added {count} tracks",
-          )));
+          effects.push(self.added_toast(added));
         }
-        if truncated || left_out {
+        if left_out {
           effects.push(self.local_limit_toast());
         }
         effects
@@ -4434,15 +4410,20 @@ Platform: {}
         effects
       }
       UiMessage::DroppedSorted(folders, files) => {
-        let mut effects: Vec<Effect> = self.follow_folders(&folders).into_iter().collect();
+        let mut effects = self.follow_folders(&folders);
         if !files.is_empty() {
-          effects.push(Effect::ScanLocal(files, false));
+          effects.push(Effect::ScanLocal(files));
         }
-        if !folders.is_empty() {
-          effects.push(Effect::ScanLocal(folders, true));
-        }
+        effects.extend(self.read_added_folders(folders));
         effects
       }
+      UiMessage::RefreshFolders(asked) => self.refresh_folders(asked),
+      UiMessage::FoldersRead {
+        added,
+        changed,
+        missing,
+        truncated,
+      } => self.folders_read(added, changed, missing, truncated),
       UiMessage::FocusSaved(ordinal) => {
         self.ui.saved_focus = ordinal;
         Vec::new()

@@ -3590,10 +3590,10 @@ fn local_files_flow_from_the_picker_to_the_list() {
     ui(&mut app, UiMessage::PickFolder),
     vec![Effect::PickFolder]
   );
-  let picked = vec![PathBuf::from("D:/m")];
+  let picked = vec![PathBuf::from("D:/m/a.mp3")];
   assert_eq!(
-    ui(&mut app, UiMessage::LocalPicked(picked.clone(), true)),
-    vec![Effect::ScanLocal(picked, true)]
+    ui(&mut app, UiMessage::LocalPicked(picked.clone(), false)),
+    vec![Effect::ScanLocal(picked)]
   );
   let file = Track {
     path: Some("D:/m/a.mp3".into()),
@@ -3601,7 +3601,7 @@ fn local_files_flow_from_the_picker_to_the_list() {
     id: Some("l".into()),
     ..Track::default()
   };
-  let effects = ui(&mut app, UiMessage::LocalFound(vec![file], false));
+  let effects = ui(&mut app, UiMessage::LocalFound(vec![file]));
   assert_eq!(app.list_len(ListId::Local), 1);
   assert!(
     effects
@@ -7727,13 +7727,21 @@ fn absolute(path: &str) -> PathBuf {
   PathBuf::from(format!("{}{path}", if cfg!(windows) { "C:" } else { "" }))
 }
 
+/// The folders of the reading that ends `effects`.
+fn read_folders(effects: &[Effect]) -> &[PathBuf] {
+  match effects.last() {
+    Some(Effect::ScanFolders { folders, .. }) => folders,
+    _ => panic!("{effects:?}"),
+  }
+}
+
 #[test]
 fn a_picked_folder_is_saved_before_it_is_read() {
   let mut app = app();
   let picked = vec![absolute("/music")];
   let effects = ui(&mut app, UiMessage::LocalPicked(picked.clone(), true));
   assert!(matches!(effects[0], Effect::ScheduleSave(_)), "{effects:?}");
-  assert_eq!(effects[1..], [Effect::ScanLocal(picked, true)]);
+  assert_eq!(read_folders(&effects), picked);
   assert_eq!(app.data.local_folders.len(), 1);
   // Picked files are not a followed folder.
   ui(
@@ -7752,12 +7760,7 @@ fn a_dropped_folder_is_followed_too() {
     UiMessage::DroppedSorted(folders.clone(), files.clone()),
   );
   assert!(matches!(effects[0], Effect::ScheduleSave(_)), "{effects:?}");
-  assert_eq!(
-    effects[1..],
-    [
-      Effect::ScanLocal(files, false),
-      Effect::ScanLocal(folders, true)
-    ]
-  );
+  assert!(effects.contains(&Effect::ScanLocal(files)), "{effects:?}");
+  assert_eq!(read_folders(&effects), folders);
   assert_eq!(app.data.local_folders.len(), 1);
 }
