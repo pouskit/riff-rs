@@ -41,6 +41,7 @@ use riff_app::theme::tokens::playbar;
 use riff_app::ui::{HomeRow, ReplyTag, SearchFilter, TrackCommand, UiMessage};
 use riff_app::user_data::{SavedAlbum, SongMixes, Track};
 use riff_app::visuals::blur;
+use riff_app::visuals::viz::FREQ_BINS;
 use std::collections::BTreeSet;
 use std::path::Path;
 use std::sync::Arc;
@@ -2935,6 +2936,91 @@ fn search_bar() {
   type_keys(&mut d, "night");
   d.click_id("search-row-0");
   assert_eq!(d.app.screen, Screen::PlaylistDetail);
+}
+
+/// The two rows of "Night road" picked with the pointer, then removed.
+fn remove_two(d: &mut Driver) {
+  d.send(Message::Ui(UiMessage::Modifiers(
+    keyboard::Modifiers::COMMAND,
+  )));
+  d.click_text_nth("Midnight City 1", 0);
+  d.click_text("Blinding Lights 1");
+  d.send(Message::Ui(UiMessage::Modifiers(
+    keyboard::Modifiers::default(),
+  )));
+  d.send(Message::Ui(UiMessage::SelectionRemove));
+  assert_eq!(night_road(d).len(), 12);
+  d.advance(SETTLE);
+}
+
+fn night_road(d: &Driver) -> Vec<String> {
+  d.app
+    .data
+    .playlist("pl-1")
+    .expect("playlist")
+    .tracks
+    .iter()
+    .filter_map(|track| track.id.clone())
+    .collect()
+}
+
+/// The frames of the exit of the toast: they reach the app without `update`.
+fn toast_gone(d: &mut Driver) {
+  d.advance(SETTLE);
+  d.app.animation_tick(d.app.now, &[0; FREQ_BINS]);
+}
+
+/// "Undo" in the toast after a removal, with the pointer then with the keyboard.
+#[test]
+#[ignore]
+fn undo() {
+  let mut d = Driver::new("undo", drive_app());
+  d.send(Message::Ui(UiMessage::OpenPlaylist("pl-1".to_string())));
+  let whole_list = night_road(&d);
+  for size in [SIZE, Size::new(1280.0, 720.0)] {
+    for lang in ["en", "fr"] {
+      d.resize(size);
+      d.app.i18n = I18n::load(lang, Path::new("absent")).into();
+      let top = Rectangle::new(
+        Point::new(size.width / 2.0 - 260.0, 0.0),
+        Size::new(520.0, 80.0),
+      );
+      let tag = format!("{lang}-{}", size.height);
+
+      remove_two(&mut d);
+      d.leave();
+      whole(&mut d, &format!("removed-{tag}"), size);
+      let word = d.center("toast-undo");
+      d.hover(word);
+      assert!(
+        d.app
+          .toasts
+          .active
+          .as_ref()
+          .is_some_and(|toast| toast.paused)
+      );
+      d.snap_crop(&format!("hovered-{tag}"), top);
+      d.click_id("toast-undo");
+      assert_eq!(night_road(&d), whole_list, "clicked");
+      d.leave();
+      toast_gone(&mut d);
+      assert!(d.app.toasts.active.is_none() && d.app.undo.is_none());
+
+      remove_two(&mut d);
+      d.tab(true);
+      d.snap_crop(&format!("focused-{tag}"), top);
+      assert!(d.key(keyboard::Key::Named(key::Named::Enter), None));
+      assert_eq!(night_road(&d), whole_list, "Enter on the focused word");
+      toast_gone(&mut d);
+
+      d.send(Message::Ui(UiMessage::ClearQueue));
+      d.advance(SETTLE);
+      d.snap_crop(&format!("queue-cleared-{tag}"), top);
+      d.click_id("toast-undo");
+      assert_eq!(d.app.player.queue.len(), 12);
+      toast_gone(&mut d);
+    }
+  }
 }
 
 /// The check of the downloads folder the window asked for, answered with what is `present`.
