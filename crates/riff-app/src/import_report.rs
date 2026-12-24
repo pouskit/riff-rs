@@ -222,7 +222,6 @@ const JSON_KEYS: &[&str] = &[
   "riff_track_trims",
   "riff_wave_skips",
   "riff_mix_feedback",
-  "riff_my_wave_cache",
   "riff_trending_cache",
   "riff_home_order",
   "riff_proxy_list",

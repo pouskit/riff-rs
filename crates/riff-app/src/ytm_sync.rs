@@ -9,7 +9,7 @@ use crate::app::{App, Effect, Message};
 use crate::i18n::I18n;
 use crate::library::{self, YtmSnapshot};
 use crate::manage::{ManageMessage, Progress};
-use crate::prefs::SONG_MIXES;
+use crate::prefs::FOR_YOU;
 use crate::song_mixes::SONG_MIX_MIN;
 use crate::user_data::{SongMixes, Track, YtmSyncState};
 use crate::widgets::dialog::Dialog;
@@ -28,7 +28,7 @@ const MAX_ID_BYTES: usize = 64;
 pub const WEBVIEW2_URL: &str = "https://developer.microsoft.com/en-us/microsoft-edge/webview2/";
 
 pub const RISK_TITLE: &str = "Connect your YouTube Music account?";
-pub const RISK_BODY: &str = "YouTube's terms forbid automated access. Google could suspend your whole Google account, not only YouTube Music. Use a secondary account if you can.\n\nRiff opens YouTube Music out of sight when you like or dislike a song, sync, or refresh Song mixes, then closes it. Your likes and dislikes made in Riff are sent to this account.";
+pub const RISK_BODY: &str = "YouTube's terms forbid automated access. Google could suspend your whole Google account, not only YouTube Music. Use a secondary account if you can.\n\nRiff opens YouTube Music out of sight when you like or dislike a song, sync, or refresh the home page, then closes it. Your likes and dislikes made in Riff are sent to this account.";
 pub const RISK_ACCEPT: &str = "I understand, sign in";
 pub const SIGN_IN_STATUS: &str =
   "Finish signing in, in the window that just opened. Links to other sites open in your browser.";
@@ -426,8 +426,7 @@ impl App {
   /// "Song mixes" of the account, on refresh only. False: the local row is built as usual.
   pub(crate) fn ytm_song_mixes(&mut self) -> Option<Effect> {
     let home = &self.ui.home;
-    if !self.home_section_shown(SONG_MIXES) || home.songs_busy || home.offline || !self.ytm_ready()
-    {
+    if !self.home_section_shown(FOR_YOU) || home.songs_busy || home.offline || !self.ytm_ready() {
       return None;
     }
     self.ui.home.songs_busy = true;
@@ -455,7 +454,10 @@ impl App {
       .collect();
     if tracks.len() < SONG_MIX_MIN {
       self.ui.home.songs_busy = false;
-      effects.extend(self.generate_song_mixes(true));
+      let local = self.generate_song_mixes(true);
+      // No seed: nothing will come for a "Radio" still waiting.
+      self.ui.home.radio_wanted &= !local.is_empty();
+      effects.extend(local);
       return effects;
     }
     let refresh = self
@@ -468,6 +470,7 @@ impl App {
       source: Some("account".to_string()),
       refresh,
       tracks,
+      ..SongMixes::default()
     };
     effects.extend(
       self.update(Message::Ui(crate::ui::UiMessage::SongMixesReady {

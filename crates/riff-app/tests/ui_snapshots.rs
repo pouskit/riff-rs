@@ -50,7 +50,7 @@ use riff_app::ui::{
   SearchPage, SearchTop, SidebarTab, TrackCommand, UiMessage,
 };
 use riff_app::user_data::{
-  DailyMix, DailyMixes, Playlist, SavedAlbum, SearchEntry, Track, TrackCache, UserData,
+  DailyMix, DailyMixes, Playlist, SavedAlbum, SearchEntry, SongMixes, Track, TrackCache, UserData,
 };
 use riff_app::widgets::toast::ToastKind;
 use riff_app::window::PersistedWindowState;
@@ -526,10 +526,9 @@ fn base_app() -> App {
     history: tracks(10..26),
     local_files: tracks(30..48),
     saved_albums: (0..6).map(album).collect(),
-    wave_cache: Some(TrackCache {
-      ts: Some(0),
+    song_mixes: Some(SongMixes {
       tracks: tracks(4..16),
-      country: None,
+      ..SongMixes::default()
     }),
     trending_cache: Some(TrackCache {
       ts: Some(0),
@@ -550,7 +549,6 @@ fn base_app() -> App {
   // Spinner shape draw fixed: without it the seed comes from the clock and 03g, 03i change on every render.
   app.spinner_seed = 1;
   app.visuals.pinned_clock = true;
-  app.ui.home.wave = tracks(4..16);
   app.ui.home.trending = tracks(16..28);
   app.ui.home.started = true;
   let current = track(0);
@@ -1904,14 +1902,14 @@ fn scenes() -> Vec<Scene> {
       app.lyrics.lyrics = None;
       app.settings.side_panel = riff_app::ui::SidePanel::Lyrics;
     }),
-    // First load: no wave, no mix, no trends in cache. Not captured by `ui-reference`.
+    // First load: no row, no mix, no trends in cache. Not captured by `ui-reference`.
     ("01c-home-loading", |app| {
       go(app, Screen::Home);
       nothing_playing(app);
       app.settings.side_panel = riff_app::ui::SidePanel::Lyrics;
-      app.ui.home.wave.clear();
+      app.data.song_mixes = None;
       app.ui.home.trending.clear();
-      app.ui.home.wave_loading = true;
+      app.ui.home.songs_busy = true;
       app.ui.home.trending_loading = true;
       app.ui.home.mixes_busy = true;
       app.ui.home.mixes_planned = 5;
@@ -1926,7 +1924,7 @@ fn scenes() -> Vec<Scene> {
       app.data.history.clear();
       app.data.playlists.clear();
       app.data.daily_mixes = None;
-      app.ui.home.wave.clear();
+      app.data.song_mixes = None;
       app.ui.home.trending.clear();
     }),
     // Pointer on a card of "For you" (2 px lift): `08a-card-hover` does not exist for home.
@@ -3924,9 +3922,9 @@ fn motion_scenes() -> Vec<MotionScene> {
         go(app, Screen::Home);
         nothing_playing(app);
         app.settings.side_panel = riff_app::ui::SidePanel::Lyrics;
-        app.ui.home.wave.clear();
+        app.data.song_mixes = None;
         app.ui.home.trending.clear();
-        app.ui.home.wave_loading = true;
+        app.ui.home.songs_busy = true;
         app.ui.home.trending_loading = true;
         app.ui.home.mixes_busy = true;
         app.ui.home.mixes_planned = 5;
@@ -4445,9 +4443,9 @@ fn home_spinners(app: &mut App) {
   go(app, Screen::Home);
   nothing_playing(app);
   app.settings.side_panel = riff_app::ui::SidePanel::Lyrics;
-  app.ui.home.wave.clear();
+  app.data.song_mixes = None;
   app.ui.home.trending.clear();
-  app.ui.home.wave_loading = true;
+  app.ui.home.songs_busy = true;
   app.ui.home.trending_loading = true;
   app.ui.home.mixes_busy = true;
   app.ui.home.mixes_planned = 5;

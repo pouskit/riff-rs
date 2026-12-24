@@ -656,7 +656,7 @@ fn home_order_from(raw: Option<&str>) -> Vec<String> {
 }
 
 /// Known sections once each, the missing ones at the end. An order left at the former default follows the new one,
-/// where "Song mixes" comes after "For you".
+/// where "Daily Mixes" comes after "For you".
 fn completed_home_order(saved: Vec<String>) -> Vec<String> {
   let former = DEFAULT_HOME_ORDER
     .iter()
