@@ -40,7 +40,7 @@ use riff_app::theme::cover::source_from_image;
 use riff_app::theme::fonts::UiFont;
 use riff_app::theme::tokens::playbar;
 use riff_app::ui::{HomeRow, ReplyTag, SearchFilter, TrackCommand, UiMessage};
-use riff_app::user_data::{SavedAlbum, SongMixes, Track};
+use riff_app::user_data::{DailyMix, DailyMixes, SavedAlbum, SongMixes, Track};
 use riff_app::visuals::blur;
 use riff_app::visuals::viz::FREQ_BINS;
 use std::collections::BTreeSet;
@@ -398,7 +398,29 @@ fn data_folder() {
   assert!(d.app.ui.manage.storage.restart_needed);
 }
 
-/// 24 songs for the "Song mixes" row, one cover each out of eight.
+const LONG_ARTIST: &str = "The Extraordinarily Long Named Orchestra of the Northern Lights";
+
+/// The "For you" row of these seeds, sharing its 24 songs.
+fn row_of(seeds: &[&str]) -> SongMixes {
+  let mut row = song_row();
+  let share = row.tracks.len() / seeds.len();
+  row.because = row
+    .tracks
+    .iter()
+    .enumerate()
+    .map(|(n, track)| {
+      let id = track.id.clone().expect("id");
+      (id, seeds[n / share].to_string())
+    })
+    .collect();
+  row
+}
+
+fn six_seeds() -> SongMixes {
+  row_of(&["Justice", LONG_ARTIST, "Air", "Daft Punk", "Phoenix", "M83"])
+}
+
+/// 24 songs for the "For you" row, one cover each out of eight.
 fn song_row() -> SongMixes {
   let names = [
     "Night Drive",
@@ -425,104 +447,187 @@ fn song_row() -> SongMixes {
     source: Some("local".to_string()),
     refresh: 0,
     tracks,
+    ..SongMixes::default()
   }
+}
+
+/// Where the text is drawn.
+fn place(d: &mut Driver, wanted: &str) -> iced::Rectangle {
+  d.visible_texts()
+    .into_iter()
+    .find(|(text, _)| text == wanted)
+    .unwrap_or_else(|| panic!("{wanted} is visible"))
+    .1
+}
+
+/// Both sizes of the ticket.
+fn both_sizes(d: &mut Driver, name: &str) {
+  for (size, height) in [(SIZE, "1080"), (Size::new(1280.0, 720.0), "720")] {
+    d.resize(size);
+    d.snap(&format!("{name}-{height}"));
+  }
+  d.resize(SIZE);
+}
+
+fn song_jobs(d: &mut Driver) -> Vec<riff_app::song_mixes::Job> {
+  d.take_effects()
+    .into_iter()
+    .filter_map(|effect| match effect {
+      Effect::GenerateSongMixes(job) => Some(*job),
+      _ => None,
+    })
+    .collect()
 }
 
 #[test]
 #[ignore]
-fn song_mixes() {
+fn for_you() {
   let mut app = drive_app();
-  app.data.song_mixes = Some(song_row());
+  app.data.song_mixes = Some(six_seeds());
+  app.data.daily_mixes = Some(DailyMixes {
+    day: Some("2026-12-22".to_string()),
+    mixes: (1..=3)
+      .map(|n| DailyMix {
+        id: Some(format!("daily-mix-{n}")),
+        title: Some(format!("Daily Mix {n}")),
+        artists: vec!["Justice".to_string(), "Air".to_string()],
+        tracks: song_row().tracks,
+        ..DailyMix::default()
+      })
+      .collect(),
+  });
   // A liked song with a video id: a seed for the refresh.
   app.data.favorites[0].id = Some("aaaaaaaaaaa".to_string());
-  let mut d = Driver::new("song_mixes", app);
-  d.snap("home");
-  // Four songs per column.
-  let texts = d.visible_texts();
-  let left = |title: &str| {
-    texts
-      .iter()
-      .find(|(text, _)| text == title)
-      .unwrap_or_else(|| panic!("{title} is visible"))
-      .1
-  };
-  let (first, fourth, fifth) = (
-    left("Night Drive 1"),
-    left("Golden Hour 4"),
-    left("A very long song title that cannot fit its column 5"),
+  let mut d = Driver::new("for_you", app);
+  both_sizes(&mut d, "six-seeds");
+
+  // Four songs per column, under the artist of their seed.
+  let reason = place(&mut d, "Because you listened to Justice");
+  let (first, fourth) = (
+    place(&mut d, "Night Drive 1"),
+    place(&mut d, "Golden Hour 4"),
   );
+  let fifth = place(
+    &mut d,
+    "A very long song title that cannot fit its column 5",
+  );
+  assert!(reason.y < first.y);
   assert_eq!(first.x, fourth.x);
   assert!(fourth.y > first.y);
   assert!(fifth.x > first.x);
   assert_eq!(fifth.y, first.y);
+  assert!(!shows(&mut d, "Play all"));
+  assert!(shows(&mut d, "Daily Mixes") && shows(&mut d, "For you"));
+
+  // A long artist name is cut, the whole line on hover.
+  let whole = format!("Because you listened to {LONG_ARTIST}");
+  assert!(!shows(&mut d, &whole));
+  let cut = d
+    .visible_texts()
+    .into_iter()
+    .find(|(text, _)| text.starts_with("Because you listened to The") && text.ends_with('\u{2026}'))
+    .expect("cut header")
+    .1;
+  // The tooltip is an overlay: its text is read on the picture.
+  d.hover(cut.center());
+  d.advance(SETTLE);
+  d.snap("long-artist-tooltip");
+  d.leave();
 
   d.scroll_row(HomeRow::Songs, 10_000.0);
   d.snap("scrolled-to-the-end");
-  assert!(
-    d.visible_texts()
-      .iter()
-      .any(|(text, _)| text == "Afterglow 24")
-  );
+  assert!(shows(&mut d, "Afterglow 24"));
+  assert!(shows(&mut d, "Because you listened to M83"));
   d.scroll_row(HomeRow::Songs, 0.0);
 
+  // A blocked song leaves and its column closes up.
   d.right_click_text("Paper Planes 2");
   d.snap("song-menu");
   d.click_text("Block track");
   d.leave();
   assert_eq!(d.app.song_tracks().len(), 23);
   assert!(!shows(&mut d, "Paper Planes 2"));
-  d.app.data.song_mixes = Some(song_row());
+  assert_eq!(place(&mut d, "Slow Motion 3").x, first.x);
+  assert!(place(&mut d, "Golden Hour 4").y < fourth.y);
+  assert_eq!(
+    place(
+      &mut d,
+      "A very long song title that cannot fit its column 5"
+    )
+    .x,
+    fifth.x
+  );
+  d.snap("one-blocked");
+
+  d.app.data.song_mixes = Some(row_of(&["Justice", "Air", "Daft Punk"]));
   d.app.data.blocked_tracks.clear();
   d.leave();
+  both_sizes(&mut d, "three-seeds");
 
   d.take_effects();
-  d.click_id("songs-play-all");
+  d.click_id("home-radio");
   assert_eq!(d.app.player.queue.len(), 24);
-  assert_eq!(d.app.player.scope.as_deref(), Some("mix:songs"));
-  assert!(!d.app.player.radio);
+  assert!(d.app.player.radio && d.app.player.my_wave);
 
   d.click_text("Paper Planes 2");
-  assert!(d.app.player.radio);
+  assert!(d.app.player.radio && !d.app.player.my_wave);
   assert_eq!(d.app.player.queue.len(), 1);
   d.leave();
-  d.snap("radio-of-a-song");
 
   d.take_effects();
   d.send(Message::Ui(UiMessage::HomeRefresh));
-  let job = d
-    .take_effects()
-    .into_iter()
-    .find_map(|effect| match effect {
-      Effect::GenerateSongMixes(job) => Some(job),
-      _ => None,
-    })
-    .expect("refresh asks new mixes");
-  d.snap("refreshing");
+  let job = song_jobs(&mut d).pop().expect("refresh asks a new row");
   assert_eq!(d.app.song_tracks().len(), 24, "the old row stays");
   d.send(Message::Ui(UiMessage::SongMixesReady {
     token: job.token,
     mixes: Box::new(SongMixes {
       day: Some(job.day.clone()),
-      tracks: Vec::new(),
-      ..song_row()
+      ..SongMixes::default()
     }),
   }));
   assert_eq!(d.app.song_tracks().len(), 24, "a failed refresh keeps it");
 
+  // An empty row: the header and "Radio" stay, a spinner while it is asked for.
+  d.app.data.song_mixes = None;
+  d.leave();
+  both_sizes(&mut d, "empty");
+  assert!(shows(&mut d, "For you") && !shows(&mut d, "Golden Hour 4"));
+  d.take_effects();
+  d.click_id("home-radio");
+  let job = song_jobs(&mut d).pop().expect("radio asks the row");
+  d.leave();
+  both_sizes(&mut d, "waiting");
+  d.send(Message::Ui(UiMessage::SongMixesReady {
+    token: job.token,
+    mixes: Box::new(SongMixes {
+      day: Some(job.day.clone()),
+      ..six_seeds()
+    }),
+  }));
+  assert!(d.app.player.my_wave);
+  assert_eq!(d.app.player.queue.len(), 24, "played as it arrives");
+
+  // The row of the account: no reason.
+  d.app.data.song_mixes = Some(song_row());
+  d.leave();
+  d.snap("account-row");
+  assert!(!shows(&mut d, "Because you listened to Justice"));
+
   d.send(Message::Ui(UiMessage::NetworkStatus(false)));
   d.leave();
   d.snap("without-network");
-  let texts = d.visible_texts();
-  for hidden in ["For you", "Song mixes", "Trending now"] {
-    assert!(!texts.iter().any(|(text, _)| text == hidden), "{hidden}");
+  for hidden in ["For you", "Daily Mixes", "Trending now"] {
+    assert!(!shows(&mut d, hidden), "{hidden}");
   }
   d.send(Message::Ui(UiMessage::NetworkStatus(true)));
-  d.snap("network-back");
-  assert!(
-    d.visible_texts()
-      .iter()
-      .any(|(text, _)| text == "Song mixes")
-  );
+  assert!(shows(&mut d, "For you"));
+
+  d.app.data.song_mixes = Some(six_seeds());
+  d.app.i18n = Arc::new(I18n::load("fr", Path::new("absent")));
+  d.leave();
+  both_sizes(&mut d, "french");
+  assert!(shows(&mut d, "Parce que vous avez écouté Justice"));
+  assert!(shows(&mut d, "Pour vous"));
 }
 
 /// Effects for the account since the last call.
@@ -1652,7 +1757,7 @@ fn french_app() -> riff_app::app::App {
   let library = library_app();
   app.data.saved_albums = library.data.saved_albums;
   app.data.local_files = library.data.local_files;
-  app.data.song_mixes = Some(song_row());
+  app.data.song_mixes = Some(six_seeds());
   app.i18n = std::sync::Arc::new(I18n::load("fr", Path::new("absent")));
   app
 }
@@ -3207,6 +3312,74 @@ fn download_missing() {
   d.take_effects();
   d.click_text("Open folder");
   assert!(d.take_effects().contains(&Effect::OpenDownloadsFolder));
+}
+
+#[test]
+#[ignore]
+fn karaoke_vocals() {
+  const LOWER: &str = "tvk-vocals";
+  let mut d = Driver::new("karaoke_vocals", drive_app());
+  d.send(Message::Lyrics(LyricsMessage::OpenTvk));
+  assert!(d.app.lyrics.tvk_open, "the fixture has synced lyrics");
+  for (size, tag) in [(SIZE, "1920"), (Size::new(1280.0, 720.0), "1280")] {
+    d.resize(size);
+    d.app.i18n = I18n::default().into();
+    d.advance(SETTLE);
+    let corner = Rectangle::new(Point::new(size.width - 260.0, 0.0), Size::new(260.0, 130.0));
+    d.hover(Point::new(size.width / 2.0, size.height / 2.0));
+    d.take_effects();
+    d.snap(&format!("off-{tag}"));
+    d.snap_crop(&format!("off-corner-{tag}"), corner);
+
+    d.app.toasts = Default::default();
+    d.click_id(LOWER);
+    assert!(d.app.lyrics.vocals_lowered.is_some());
+    assert!(d.take_effects().contains(&Effect::AudioVocals(true)));
+    d.advance(SETTLE);
+    d.snap_crop(&format!("on-tooltip-{tag}"), corner);
+    d.hover(Point::new(size.width / 2.0, size.height / 2.0));
+    d.advance(SETTLE);
+    d.snap(&format!("on-{tag}"));
+    d.snap_crop(&format!("on-corner-{tag}"), corner);
+
+    for (lang, i18n) in [
+      ("en", I18n::default()),
+      ("fr", I18n::load("fr", Path::new("absent"))),
+    ] {
+      d.app.i18n = i18n.into();
+      if d.app.lyrics.vocals_lowered.is_none() {
+        d.click_id(LOWER);
+      }
+      let at = d.center(LOWER);
+      d.hover(at);
+      d.advance(SETTLE);
+      d.snap_crop(&format!("tooltip-on-{lang}-{tag}"), corner);
+      d.take_effects();
+      d.send(Message::Audio(riff_audio::Event::VocalsMono));
+      assert!(d.app.lyrics.vocals_lowered.is_none());
+      let toast = d
+        .take_effects()
+        .into_iter()
+        .find_map(|effect| match effect {
+          Effect::Toast(text, kind) => Some((text, kind)),
+          _ => None,
+        });
+      let (text, kind) = toast.expect("the mono track is told");
+      let shown = d.app.i18n.t(&text);
+      assert_eq!(shown != text, lang == "fr", "{shown}");
+      // The bench runs no timer: a notification stays until it is dropped by hand.
+      d.app.toasts = Default::default();
+      d.send(Message::ShowToast(text, kind, None));
+      d.advance(SETTLE);
+      let active = d.app.toasts.active.as_ref().map(|toast| &toast.message);
+      assert_eq!(active, Some(&shown));
+      d.snap(&format!("mono-{lang}-{tag}"));
+      d.snap_crop(&format!("tooltip-off-{lang}-{tag}"), corner);
+      d.app.toasts = Default::default();
+      d.hover(Point::new(size.width / 2.0, size.height / 2.0));
+      d.advance(SETTLE);
+    }
+  }
 }
 
 /// An album link pasted in the search field: loading, page, album absent from YouTube Music, then a dead link.

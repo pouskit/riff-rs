@@ -14,6 +14,7 @@ use crate::prefs::SettingsMessage;
 use crate::theme::tokens::karaoke as k;
 use crate::theme::{icons, tokens};
 use crate::ui::PlayerMessage;
+use crate::ui_ids;
 
 use crate::visuals::blur;
 use crate::visuals::canvas::{PanelEars, TvkCanvas};
@@ -909,7 +910,8 @@ fn tvk_side(
   .into()
 }
 
-/// Top right corner buttons (`.tv-karaoke-close`, `styles.css:8766-8778`): cover then close, 44 px, no background.
+/// Top right corner buttons (`.tv-karaoke-close`, `styles.css:8766-8778`): vocals, cover then close, 44 px, no
+/// background but behind lowered vocals.
 /// At rest (`tv-idle`) they are invisible and no longer intercept the mouse.
 fn tvk_corner(app: &App, fade: f32) -> Element<'_, Message> {
   if app.lyrics.tvk_idle {
@@ -923,7 +925,40 @@ fn tvk_corner(app: &App, fade: f32) -> Element<'_, Message> {
     text: alpha(Color::WHITE, fade),
   };
   let side = (tokens::css(44.0), tokens::css(44.0));
+  let lowered = app.lyrics.vocals_lowered.is_some();
+  let (vocals_icon, vocals_tip, vocals_colors): (&'static [u8], _, _) = if lowered {
+    let lit = Color::from_rgba(1.0, 1.0, 1.0, 0.24 * fade);
+    (
+      include_bytes!("../../assets/icons/tvk-vocals-off.svg"),
+      "Restore the vocals",
+      RoundColors {
+        rest: lit,
+        hover: Color::from_rgba(1.0, 1.0, 1.0, 0.32 * fade),
+        press: lit,
+        ..colors
+      },
+    )
+  } else {
+    (
+      include_bytes!("../../assets/icons/tvk-vocals.svg"),
+      "Lower the vocals",
+      colors,
+    )
+  };
   let buttons = row![
+    tip(
+      ui_ids::named(
+        "tvk-vocals",
+        round_button(
+          svg_icon(vocals_icon, 22.0, alpha(Color::WHITE, fade)),
+          side,
+          tokens::css(22.0),
+          vocals_colors,
+          tvk_message(TvkMessage::ToggleVocals),
+        ),
+      ),
+      app.i18n.t(vocals_tip)
+    ),
     tip(
       round_button(
         svg_icon(

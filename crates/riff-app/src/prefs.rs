@@ -14,12 +14,12 @@ const TONE_RANGE: (i32, i32) = (0, 100);
 const CROSSFADE_RANGE: (i32, i32) = (0, 12);
 /// Scale for which the native UI sizes were written: Riff default.
 const REFERENCE_SCALE: f32 = 105.0;
-/// Home section with the wave, the daily mixes and the button of the discovery mode.
+/// Home section "For you": its songs, its radio and the button of the discovery mode.
 pub(crate) const FOR_YOU: &str = "sp-made-sec";
-pub(crate) const SONG_MIXES: &str = "sp-songs-sec";
+pub(crate) const DAILY_MIXES: &str = "sp-songs-sec";
 pub(crate) const TRENDING: &str = "sp-trend-sec";
 /// Sections of recommendations, the only ones that ask for something.
-const WAVE_SECTIONS: [&str; 3] = [FOR_YOU, SONG_MIXES, TRENDING];
+const WAVE_SECTIONS: [&str; 3] = [FOR_YOU, DAILY_MIXES, TRENDING];
 
 /// Categories of the settings page, in navigation order. Each setting lives in the category of the feature it controls.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -972,7 +972,12 @@ impl App {
         self.data.discovery = value;
         let mut effects = vec![self.data_changed()];
         if self.home_section_shown(FOR_YOU) {
-          effects.extend(self.load_home(true));
+          // A request made in the other mode would bring the wrong row.
+          self.ui.home.songs_busy = false;
+          self.ui.home.songs_token += 1;
+          let row = self.generate_song_mixes(true);
+          self.ui.home.radio_wanted &= !row.is_empty();
+          effects.extend(row);
         }
         return effects;
       }
@@ -1379,8 +1384,8 @@ pub fn sidebar_entry_label(id: &str) -> &'static str {
 #[must_use]
 pub fn home_section_label(id: &str) -> &'static str {
   match id {
-    "sp-made-sec" => "Made for you",
-    "sp-songs-sec" => "Song mixes",
+    "sp-made-sec" => "For you",
+    "sp-songs-sec" => "Daily Mixes",
     "sp-quick-sec" => "Jump back in",
     "sp-trend-sec" => "Trending now",
     _ => "Favorite artists",
@@ -1783,7 +1788,7 @@ mod tests {
     show(&mut app, TRENDING, false);
     assert!(app.settings.home_wave);
     assert_eq!(app.settings.home_hidden, [FOR_YOU, TRENDING]);
-    show(&mut app, SONG_MIXES, false);
+    show(&mut app, DAILY_MIXES, false);
     assert!(!app.settings.home_wave && app.settings.home_hidden.is_empty());
     // A profile with `My Wave` off, from Riff or from an older version, starts here.
     show(&mut app, TRENDING, true);
@@ -1810,15 +1815,15 @@ mod tests {
       show(&mut app, hidden, false);
       let effects = format!("{:?}", app.start_home());
       (
-        effects.contains("/api/vibe"),
-        effects.contains("/api/ytm/charts"),
         app.ui.home.songs_busy,
+        effects.contains("/api/ytm/charts"),
+        app.ui.home.mixes_busy,
       )
     };
     assert_eq!(asked("sp-quick-sec"), (true, true, true));
     assert_eq!(asked(FOR_YOU), (false, true, true));
     assert_eq!(asked(TRENDING), (true, false, true));
-    assert_eq!(asked(SONG_MIXES), (true, true, false));
+    assert_eq!(asked(DAILY_MIXES), (true, true, false));
   }
 
   #[test]
@@ -2317,18 +2322,16 @@ mod tests {
   fn discovery_mode_asks_for_nothing_with_the_recommendations_off() {
     let asks = |on: bool| {
       let mut app = app();
+      app.data.favorites = vec![crate::user_data::Track {
+        id: Some("abcdefghijk".to_string()),
+        title: Some("T".to_string()),
+        artist: Some("A".to_string()),
+        ..crate::user_data::Track::default()
+      }];
       app.settings.home_wave = on;
       send(&mut app, SettingsMessage::SetBool(BoolKey::Discovery, true))
         .iter()
-        .any(|effect| {
-          matches!(
-            effect,
-            Effect::CoreJson {
-              path: "/api/vibe",
-              ..
-            }
-          )
-        })
+        .any(|effect| matches!(effect, Effect::GenerateSongMixes(_)))
     };
     assert!(asks(true));
     assert!(!asks(false));

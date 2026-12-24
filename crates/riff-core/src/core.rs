@@ -112,11 +112,8 @@ pub struct CacheState {
   /// Explore pages: request, then time of the answer and answer.
   pub explore_cache: Mutex<Vec<(String, (u64, Value))>>,
   pub artist_cache: Mutex<Vec<(String, Value)>>,
-  pub vibe_cache: Mutex<HashMap<String, (u64, Vec<Value>)>>,
   pub search_cache: Mutex<Vec<SearchCacheEntry>>,
   pub radio_cache: Mutex<Vec<RadioCacheEntry>>,
-  pub dz_artist_id_cache: Mutex<HashMap<String, (u64, Option<String>)>>,
-  pub yt_mix_cache: Mutex<HashMap<String, (u64, Vec<Value>)>>,
   pub stream_url_cache: Mutex<Vec<(String, (u64, Value))>>,
   pub thumb_host_fails: Mutex<HashMap<String, u64>>,
   pub lyrics_cache: Mutex<HashMap<String, LyricsCacheEntry>>,
@@ -145,12 +142,6 @@ pub struct AuthState {
   pub sc_refresh: AsyncMutex<()>,
 }
 
-/// Tracks already recommended.
-pub struct DiscoveryState {
-  pub recently_recommended_track_ids: Mutex<Vec<String>>,
-  pub recently_recommended_keys: Mutex<Vec<String>>,
-}
-
 /// Shared state of all core operations.
 pub struct Core {
   pub net: NetState,
@@ -158,7 +149,6 @@ pub struct Core {
   pub library: LibraryState,
   pub playback: PlaybackState,
   pub auth: AuthState,
-  pub discovery: DiscoveryState,
   pub tools: Mutex<tools::ToolsState>,
   events: broadcast::Sender<CoreEvent>,
   local_base_url: String,
@@ -180,11 +170,8 @@ impl Core {
         album_cache: Mutex::new(Vec::new()),
         explore_cache: Mutex::new(Vec::new()),
         artist_cache: Mutex::new(Vec::new()),
-        vibe_cache: Mutex::new(HashMap::new()),
         search_cache: Mutex::new(Vec::new()),
         radio_cache: Mutex::new(Vec::new()),
-        dz_artist_id_cache: Mutex::new(HashMap::new()),
-        yt_mix_cache: Mutex::new(HashMap::new()),
         stream_url_cache: Mutex::new(Vec::new()),
         thumb_host_fails: Mutex::new(HashMap::new()),
         lyrics_cache: Mutex::new(HashMap::new()),
@@ -207,10 +194,6 @@ impl Core {
         spotify_refresh: AsyncMutex::new(()),
         sc_client_id: Mutex::new((String::new(), 0)),
         sc_refresh: AsyncMutex::new(()),
-      },
-      discovery: DiscoveryState {
-        recently_recommended_track_ids: Mutex::new(Vec::new()),
-        recently_recommended_keys: Mutex::new(Vec::new()),
       },
       tools: Mutex::new(tools::ToolsState::new()),
       events: broadcast::channel(64).0,
@@ -308,51 +291,6 @@ impl Core {
     entry.insert("lastPlayed".to_string(), json!(now_millis()));
     meta_map.insert(clean_id.to_string(), Value::Object(entry));
     self.save_metadata(&meta_map);
-  }
-
-  pub fn remember_recommended(&self, track_id: &str, norm_key: &str) {
-    if !track_id.is_empty()
-      && let Ok(mut ids) = self.discovery.recently_recommended_track_ids.lock()
-    {
-      if !ids.iter().any(|x| x == track_id) {
-        ids.push(track_id.to_string());
-      }
-      while ids.len() > 100 {
-        ids.remove(0);
-      }
-    }
-    if !norm_key.is_empty()
-      && let Ok(mut keys) = self.discovery.recently_recommended_keys.lock()
-    {
-      if !keys.iter().any(|x| x == norm_key) {
-        keys.push(norm_key.to_string());
-      }
-      while keys.len() > 100 {
-        keys.remove(0);
-      }
-    }
-  }
-
-  pub fn is_recently_recommended(&self, track_id: &str, norm_key: &str) -> bool {
-    self.is_recently_recommended_id(track_id) || self.is_recently_recommended_key(norm_key)
-  }
-
-  pub fn is_recently_recommended_id(&self, track_id: &str) -> bool {
-    if !track_id.is_empty()
-      && let Ok(ids) = self.discovery.recently_recommended_track_ids.lock()
-    {
-      return ids.iter().any(|x| x == track_id);
-    }
-    false
-  }
-
-  pub fn is_recently_recommended_key(&self, norm_key: &str) -> bool {
-    if !norm_key.is_empty()
-      && let Ok(keys) = self.discovery.recently_recommended_keys.lock()
-    {
-      return keys.iter().any(|x| x == norm_key);
-    }
-    false
   }
 
   pub fn sync_library_from_disk(&self) -> Map<String, Value> {

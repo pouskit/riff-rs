@@ -806,7 +806,8 @@ impl App {
         self.lyrics.tvk_idle = false;
         self.lyrics.reported_viewport = None;
         self.relayout();
-        Vec::new()
+        // No button left to give the voice back.
+        self.restore_vocals().into_iter().collect()
       }
       LyricsMessage::ToggleMini => {
         self.settings.visual.mini_lyrics = !self.lyrics.mini_open;

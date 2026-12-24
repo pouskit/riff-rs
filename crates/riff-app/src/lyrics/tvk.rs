@@ -380,6 +380,8 @@ pub enum TvkMessage {
   /// `riff_tvk_visualizer`.
   Visualizer(bool),
   ToggleCoverMode,
+  /// Lower the vocals, or restore them.
+  ToggleVocals,
   Reset,
 }
 
@@ -659,6 +661,23 @@ impl App {
     }
   }
 
+  /// `None` when they are not lowered: the engine only hears of changes.
+  pub(crate) fn restore_vocals(&mut self) -> Option<Effect> {
+    self
+      .lyrics
+      .vocals_lowered
+      .take()
+      .map(|_| Effect::AudioVocals(false))
+  }
+
+  fn toggle_vocals(&mut self) -> Option<Effect> {
+    if let Some(restore) = self.restore_vocals() {
+      return Some(restore);
+    }
+    self.lyrics.vocals_lowered = Some(Box::new(self.player.current.clone()?));
+    Some(Effect::AudioVocals(true))
+  }
+
   /// Customization panel messages.
   pub(crate) fn update_tvk(&mut self, message: TvkMessage) -> Vec<Effect> {
     let visual = &mut self.settings.visual;
@@ -714,6 +733,7 @@ impl App {
         }
         return Vec::new();
       }
+      TvkMessage::ToggleVocals => return self.toggle_vocals().into_iter().collect(),
       TvkMessage::Font(font) => {
         visual.tvk.font = font.stored().to_string();
         let mut effects = self.relayout_in_place();

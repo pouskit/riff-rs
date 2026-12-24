@@ -2104,7 +2104,7 @@ impl UserData {
     })
   }
 
-  /// Body of a `/api/vibe` request for the home page and mixes.
+  /// Body of a `/api/vibe` request: the endless "For you".
   #[must_use]
   pub fn vibe_payload(&self, limit: u32, refresh: bool, now_ms: i64) -> Value {
     let profile = self.taste_profile(8, now_ms);

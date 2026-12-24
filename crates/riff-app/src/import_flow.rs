@@ -1079,13 +1079,8 @@ mod tests {
       1,
       "{effects:?}"
     );
-    assert!(effects.iter().any(|effect| matches!(
-      effect,
-      Effect::CoreJson {
-        path: "/api/vibe",
-        ..
-      }
-    )));
+    // The home starts: its first effect.
+    assert!(effects.contains(&Effect::CheckNetwork), "{effects:?}");
     assert!(app.import.pending.is_none());
     let again = app.update(Message::Import(ImportMessage::Done(Box::new(done))));
     assert!(!again.contains(&Effect::UpdateYtDlp));

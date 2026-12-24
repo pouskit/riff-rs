@@ -1,17 +1,17 @@
-//! Track radio: anonymous YouTube Music radio of a song, Deezer as an internal fallback.
+//! Track radio: anonymous YouTube Music radio of a song, then of its artist.
 
 use crate::core::{Core, MAX_BODY_BYTES};
 use crate::discovery::{
-  base_track_key, find_song_on_ytm, is_candidate_avoided, normalize_artist_name,
-  recommend_vibe_tracks,
+  artist_parts, base_track_key, find_song_on_ytm, is_candidate_avoided, normalize_artist_name,
 };
 use crate::reply::{CoreResult, Params, json_response};
 use crate::services::ytm_items::is_radio_id;
+use crate::services::ytm_pages::artist_radio;
 use crate::services::ytm_radio::{
   is_continuation_token, is_video_id, next_continuation_body, next_initial_body, next_list_body,
   parse_ytm_radio, ytm_next_request,
 };
-use crate::util::now_millis;
+use crate::util::{now_millis, strip_youtube_topic};
 use serde_json::{Value, json};
 use std::collections::HashSet;
 use std::time::Duration;
@@ -27,7 +27,7 @@ const MAX_AVOID_ENTRIES: usize = 500;
 /// Pages followed when every track of a page is already known (radio restored without its continuation).
 const MAX_KNOWN_PAGES: usize = 2;
 /// Whole request: a blocked YouTube Music must not hold the radio for minutes.
-const RADIO_DEADLINE: Duration = Duration::from_secs(25);
+pub(crate) const RADIO_DEADLINE: Duration = Duration::from_secs(25);
 
 /// Request fields, validated.
 struct Request {
@@ -40,8 +40,10 @@ struct Request {
   continuation: Option<String>,
   limit: usize,
   avoid: Value,
-  /// Background requests (home mixes): no search and no Deezer, the radio of the id or nothing.
+  /// Background requests (home mixes): no search of the song, the radio of the id or nothing.
   youtube_only: bool,
+  /// The radio of the artist may answer: always, except for a background request that does not ask.
+  artist_fallback: bool,
 }
 
 impl Request {
@@ -67,6 +69,8 @@ impl Request {
           .or_else(|| v.as_str().and_then(|s| s.trim().parse().ok()))
       })
     };
+    let flag = |key: &str| payload.get(key).and_then(Value::as_bool) == Some(true);
+    let youtube_only = flag("youtubeOnly");
     Self {
       video_id: Some(text("videoId")).filter(|id| is_video_id(id)),
       list_id: Some(text("playlistId")).filter(|id| is_radio_id(id)),
@@ -83,7 +87,8 @@ impl Request {
         .map_or(DEFAULT_LIMIT, |n| usize::try_from(n).unwrap_or(50))
         .clamp(5, 50),
       avoid: payload.get("avoid").cloned().unwrap_or(Value::Null),
-      youtube_only: payload.get("youtubeOnly").and_then(Value::as_bool) == Some(true),
+      youtube_only,
+      artist_fallback: !youtube_only || flag("artistFallback"),
     }
   }
 
@@ -92,15 +97,19 @@ impl Request {
   }
 }
 
+/// What the caller of a radio refuses, on top of the `avoid` lists.
+pub(crate) type Reject<'a> = &'a (dyn Fn(&Value) -> bool + Send + Sync);
+
 /// Seed removal, duplicate removal and user "avoid" lists, applied to every source.
-struct Filter {
+struct Filter<'a> {
+  reject: Option<Reject<'a>>,
   seed_key: Option<String>,
   avoid_keys: HashSet<String>,
   avoid_artists: HashSet<String>,
   limit: usize,
 }
 
-impl Filter {
+impl<'a> Filter<'a> {
   fn new(req: &Request) -> Self {
     let strings = |key: &str| -> Vec<&str> {
       req
@@ -116,6 +125,7 @@ impl Filter {
         .unwrap_or_default()
     };
     Self {
+      reject: None,
       seed_key: (!req.artist.is_empty() && !req.title.is_empty())
         .then(|| base_track_key(&req.artist, &req.title)),
       // Ids are tested with the keys (`is_candidate_avoided`).
@@ -162,6 +172,7 @@ impl Filter {
         || seen_ids.contains(&id)
         || seen_keys.contains(&key)
         || is_candidate_avoided(&track, &self.avoid_keys, &self.avoid_artists)
+        || self.reject.is_some_and(|reject| reject(&track))
       {
         continue;
       }
@@ -176,23 +187,15 @@ impl Filter {
   }
 }
 
-/// What the search has settled so far: it outlives a search cut by [`RADIO_DEADLINE`].
-struct Progress {
-  source: &'static str,
-  seed_id: Option<String>,
-}
+/// Tracks of one page and the token of the next one.
+type Page = (Vec<Value>, Option<String>);
 
-fn reply(
-  source: &str,
-  seed_id: Option<&str>,
-  continuation: Option<String>,
-  tracks: Vec<Value>,
-) -> CoreResult {
+fn reply(seed_id: Option<&str>, continuation: Option<String>, tracks: Vec<Value>) -> CoreResult {
   json_response(
     200,
     &json!({
       "success": true,
-      "source": source,
+      "source": "youtube",
       "seedId": seed_id,
       "continuation": continuation,
       "tracks": tracks
@@ -200,7 +203,7 @@ fn reply(
   )
 }
 
-fn cached_page(core: &Core, video_id: &str) -> Option<(Vec<Value>, Option<String>)> {
+fn cached_page(core: &Core, video_id: &str) -> Option<Page> {
   let guard = core.caches.radio_cache.lock().ok()?;
   guard
     .iter()
@@ -224,11 +227,7 @@ fn cache_page(core: &Core, video_id: &str, tracks: &[Value], next: &Option<Strin
 }
 
 /// First page of a radio, of a song or of a list: cache, then YouTube Music. Empty page: `None`.
-async fn initial_page(
-  core: &Core,
-  key: &str,
-  body: &Value,
-) -> Option<(Vec<Value>, Option<String>)> {
+async fn initial_page(core: &Core, key: &str, body: &Value) -> Option<Page> {
   if let Some(page) = cached_page(core, key) {
     return Some(page);
   }
@@ -253,24 +252,31 @@ pub async fn radio_tracks(core: &Core, params: Params) -> CoreResult {
   let payload = serde_json::from_str::<Value>(text).unwrap_or_else(|_| json!({}));
   let req = Request::parse(&payload);
   let filter = Filter::new(&req);
-  let mut progress = Progress {
-    source: "youtube",
-    seed_id: req.video_id.clone(),
+  // The seed found by a search outlives a search cut by the deadline.
+  let mut seed_id = req.video_id.clone();
+  let search = radio_search(core, &req, &filter, &mut seed_id);
+  let page = tokio::time::timeout(RADIO_DEADLINE, search).await;
+  let (tracks, next) = page.ok().flatten().unwrap_or_default();
+  reply(seed_id.as_deref(), next, tracks)
+}
+
+/// The radio of a seed inside another route: same steps as `/api/radio`, tracks only. `reject` counts before a
+/// page is taken as new, so that a radio already heard is followed to its next pages.
+pub(crate) async fn seed_radio(core: &Core, payload: &Value, reject: Reject<'_>) -> Vec<Value> {
+  let req = Request::parse(payload);
+  let filter = Filter {
+    reject: Some(reject),
+    ..Filter::new(&req)
   };
-  let search = radio_search(core, &req, &filter, &mut progress);
-  if let Ok(result) = tokio::time::timeout(RADIO_DEADLINE, search).await {
-    return result;
-  }
-  reply(
-    progress.source,
-    progress.seed_id.as_deref(),
-    None,
-    Vec::new(),
-  )
+  let mut seed_id = req.video_id.clone();
+  radio_search(core, &req, &filter, &mut seed_id)
+    .await
+    .map(|(tracks, _)| tracks)
+    .unwrap_or_default()
 }
 
 /// One page of the radio.
-async fn next_page(core: &Core, token: &str) -> Option<(Vec<Value>, Option<String>)> {
+async fn next_page(core: &Core, token: &str) -> Option<Page> {
   let doc = ytm_next_request(
     &core.net.http_client,
     &next_continuation_body(token),
@@ -284,11 +290,11 @@ async fn next_page(core: &Core, token: &str) -> Option<(Vec<Value>, Option<Strin
 /// New tracks of this page or, if it only has known ones, of the pages after it.
 async fn first_new_tracks(
   core: &Core,
-  filter: &Filter,
+  filter: &Filter<'_>,
   seed_id: Option<&str>,
-  mut page: (Vec<Value>, Option<String>),
+  mut page: Page,
   max_known_pages: usize,
-) -> Option<(Vec<Value>, Option<String>)> {
+) -> Option<Page> {
   let mut known_pages = 0;
   loop {
     let (tracks, next) = page;
@@ -304,19 +310,21 @@ async fn first_new_tracks(
   }
 }
 
+/// The first page with a new track, in this order: continuation, radio of an artist list, radio of the song,
+/// radio of its artist.
 async fn radio_search(
   core: &Core,
   req: &Request,
-  filter: &Filter,
-  progress: &mut Progress,
-) -> CoreResult {
+  filter: &Filter<'_>,
+  seed_id: &mut Option<String>,
+) -> Option<Page> {
   // (a) Next page of a radio already started; an expired token falls through to the initial call.
   if let Some(token) = &req.continuation
     && let Some(page) = next_page(core, token).await
-    && let Some((tracks, next)) =
+    && let Some(found) =
       first_new_tracks(core, filter, req.video_id.as_deref(), page, MAX_KNOWN_PAGES).await
   {
-    return reply("youtube", req.video_id.as_deref(), next, tracks);
+    return Some(found);
   }
 
   // One request per background radio: a page of known tracks is not followed.
@@ -325,19 +333,15 @@ async fn radio_search(
   // The radio of an artist has its own list; if it gives nothing, the radio of the song.
   if let Some(list) = &req.list_id
     && let Some(page) = initial_page(core, list, &next_list_body(list)).await
-    && let Some((tracks, next)) =
+    && let Some(found) =
       first_new_tracks(core, filter, req.video_id.as_deref(), page, known_pages).await
   {
-    return reply("youtube", req.video_id.as_deref(), next, tracks);
+    return Some(found);
   }
 
   // (c) No video id (local file, Deezer track): find the song on YouTube Music first.
-  if progress.seed_id.is_none()
-    && !req.youtube_only
-    && req.has_known_artist()
-    && !req.title.is_empty()
-  {
-    progress.seed_id = find_song_on_ytm(core, &req.artist, &req.title, req.duration, 5)
+  if seed_id.is_none() && !req.youtube_only && req.has_known_artist() && !req.title.is_empty() {
+    *seed_id = find_song_on_ytm(core, &req.artist, &req.title, req.duration, 5)
       .await
       .ok()
       .flatten()
@@ -346,33 +350,19 @@ async fn radio_search(
   }
 
   // (b) First page of the radio.
-  if let Some(id) = &progress.seed_id
+  if let Some(id) = seed_id.as_deref()
     && let Some(page) = initial_page(core, id, &next_initial_body(id)).await
-    && let Some((tracks, next)) = first_new_tracks(core, filter, Some(id), page, known_pages).await
+    && let Some(found) = first_new_tracks(core, filter, Some(id), page, known_pages).await
   {
-    return reply("youtube", Some(id), next, tracks);
+    return Some(found);
   }
 
-  if req.youtube_only {
-    return reply("youtube", progress.seed_id.as_deref(), None, Vec::new());
+  // (d) Radio of the artist, asked by their first name: a collaboration has no page.
+  if !req.artist_fallback || !req.has_known_artist() {
+    return None;
   }
-
-  // (d) Deezer, from the artist name only.
-  progress.source = "deezer";
-  let seed_id = progress.seed_id.as_deref();
-  let mut tracks = Vec::new();
-  if req.has_known_artist() && !req.title.is_empty() {
-    let extra = json!({
-      "seeds": [{ "artist": req.artist, "title": req.title, "id": seed_id.unwrap_or_default(), "weight": 3 }],
-      "avoid": req.avoid
-    });
-    let found = recommend_vibe_tracks(core, &[], &[], req.limit, None, &extra).await;
-    let raw = found
-      .get("tracks")
-      .and_then(Value::as_array)
-      .cloned()
-      .unwrap_or_default();
-    tracks = filter.apply(raw, seed_id);
-  }
-  reply("deezer", seed_id, None, tracks)
+  let artist = strip_youtube_topic(&req.artist);
+  let list = artist_radio(core, artist_parts(&artist).first()?).await?;
+  let page = initial_page(core, &list, &next_list_body(&list)).await?;
+  first_new_tracks(core, filter, seed_id.as_deref(), page, known_pages).await
 }

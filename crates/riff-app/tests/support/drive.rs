@@ -24,7 +24,7 @@ use riff_app::motion;
 use riff_app::settings::NativeSettings;
 use riff_app::theme::fonts;
 use riff_app::ui::{HomeRow, ListId, ReplyTag, UiMessage};
-use riff_app::user_data::{Playlist, Track, UserData};
+use riff_app::user_data::{Playlist, SongMixes, Track, UserData};
 use riff_app::widgets::focus;
 use riff_app::window::PersistedWindowState;
 use riff_audio::Event as AudioEvent;
@@ -885,6 +885,10 @@ pub fn drive_app() -> App {
       },
     ],
     history: tracks(6..18),
+    song_mixes: Some(SongMixes {
+      tracks: tracks(4..16),
+      ..SongMixes::default()
+    }),
     volume: 0.7,
     ..UserData::default()
   };
@@ -898,7 +902,6 @@ pub fn drive_app() -> App {
   // The spinner shape comes from the clock otherwise; a pinned clock keeps the renders reproducible.
   app.spinner_seed = 1;
   app.visuals.pinned_clock = true;
-  app.ui.home.wave = tracks(4..16);
   app.ui.home.trending = tracks(16..24);
   app.ui.home.started = true;
   app.player.queue = tracks(0..12);

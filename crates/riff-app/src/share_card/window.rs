@@ -7,7 +7,8 @@ use super::{
 use crate::app::{App, Effect};
 use crate::i18n::I18n;
 use crate::images::{ImageKey, SIZE_HERO};
-use crate::screens::listening::{empty_key, minutes_label, period_label, plays_label};
+use crate::listen_months::{MonthKey, Period};
+use crate::screens::listening::{empty_key, period_label, plays_label};
 use crate::screens::share_card::lines_offset;
 use crate::ui::Modal;
 use crate::update::toast_effect_kind;
@@ -84,10 +85,15 @@ impl ShareWindow {
   }
 }
 
-fn labels(i18n: &I18n, empty: &str) -> RecapLabels {
+/// `estimated`: listens times duration, not measured time.
+fn labels(i18n: &I18n, empty: &str, estimated: bool) -> RecapLabels {
   RecapLabels {
     heading: i18n.t("Your listening"),
-    minutes: i18n.t("Minutes"),
+    minutes: i18n.t(if estimated {
+      "Minutes (estimated)"
+    } else {
+      "Minutes"
+    }),
     plays: i18n.t("Plays"),
     tracks: i18n.t("Top tracks"),
     artists: i18n.t("Top artists"),
@@ -128,9 +134,16 @@ impl App {
   fn share_recap(&mut self) -> Vec<Effect> {
     let view = &self.ui.listening;
     let kind = Kind::Recap {
-      labels: labels(&self.i18n, empty_key(view.period)),
-      period: self.i18n.t(period_label(view.period)),
-      minutes: minutes_label(self),
+      labels: labels(
+        &self.i18n,
+        empty_key(view.period),
+        view.period == Period::AllTime && view.minutes > 0,
+      ),
+      // "This month" would mean nothing once the image is sent.
+      period: MonthKey::now()
+        .and_then(|now| view.period.dates(now, &self.i18n))
+        .unwrap_or_else(|| self.i18n.t(period_label(view.period))),
+      minutes: self.i18n.number(view.minutes),
       plays: self.i18n.number(view.plays),
       tracks: view
         .tracks
@@ -303,7 +316,6 @@ mod tests {
   use super::*;
   use crate::app::Message;
   use crate::images::Decoded;
-  use crate::listen_months::MonthKey;
   use crate::settings::NativeSettings;
   use crate::ui::{ReplyTag, TrackCommand, UiMessage};
   use crate::user_data::UserData;
@@ -592,7 +604,8 @@ mod tests {
     else {
       panic!("a recap card");
     };
-    assert_eq!((period.as_str(), plays.as_str()), ("This month", "28"));
+    let dates = Period::ThisMonth.dates(now, &app.i18n).expect("a month");
+    assert_eq!((period.as_str(), plays.as_str()), (dates.as_str(), "28"));
     assert_eq!(minutes, "28");
     assert_eq!((tracks.len(), artists.len()), (5, 5));
     assert_eq!(tracks[0].0, "Made-up title 6");
@@ -601,10 +614,26 @@ mod tests {
     let effects = share(&mut app, ShareMessage::Rendered(token, output, Ok(image())));
     assert_eq!(
       effects,
-      [Effect::SaveCard(
-        image(),
-        "Riff - This month.png".to_string()
-      )]
+      [Effect::SaveCard(image(), format!("Riff - {dates}.png"))]
     );
+  }
+
+  #[test]
+  fn the_estimated_minutes_of_all_time_say_so_under_the_number() {
+    let mut app = playing(track("a", None));
+    app.ui.listening.period = Period::AllTime;
+    app.ui.listening.minutes = 446;
+    share(&mut app, ShareMessage::OpenRecap);
+    let Kind::Recap {
+      labels,
+      period,
+      minutes,
+      ..
+    } = &window(&app).card.kind
+    else {
+      panic!("a recap card");
+    };
+    assert_eq!((minutes.as_str(), period.as_str()), ("446", "All time"));
+    assert_eq!(labels.minutes, "Minutes (estimated)");
   }
 }

@@ -1,9 +1,12 @@
 //! Daily mixes: the artists of the taste profile grouped by likeness, one mix per group. Two artists are alike when
-//! the YouTube Music radio of one plays the other, or when both radios play the same artists.
+//! the YouTube Music radio of one plays the other, or when both radios play the same artists. The songs of those
+//! radios fill the mixes.
 
 use crate::app::MixJob;
 use crate::library::{autoplay_artists, normalize_artist_name, value_text};
+use crate::song_mixes::{Rules, artist_of};
 use crate::user_data::{Track, is_youtube_id};
+use riff_core::discovery::base_track_key;
 use riff_core::util::strip_youtube_topic;
 use serde_json::{Value, json};
 use std::collections::{HashMap, HashSet};
@@ -12,7 +15,12 @@ const MAX_ARTISTS: usize = 28;
 const MIN_ARTISTS: usize = 4;
 const MAX_MIXES: usize = 5;
 const SEEDS_PER_ARTIST: usize = 2;
-const SEEDS_PER_MIX: usize = 6;
+/// Songs of a mix.
+pub const MIX_LIMIT: usize = 20;
+/// A mix with fewer songs is not kept.
+pub const MIX_MIN_TRACKS: usize = 8;
+/// Songs of the same artist in a mix.
+const PER_ARTIST: usize = 3;
 /// Artists that join the leader of a mix.
 const MATES: usize = 3;
 /// Radios asked at most, one per artist, the best loved first.
@@ -136,25 +144,94 @@ fn group(artists: &[MixArtist], radios: &[Radio]) -> Vec<Vec<usize>> {
   groups
 }
 
-/// First song of each artist, then the second ones.
-fn seeds_of(artists: &[&MixArtist]) -> Vec<Value> {
-  (0..SEEDS_PER_ARTIST)
-    .flat_map(|rank| {
-      artists
+/// Normalized names each radio plays, without the artist it was asked for.
+fn likeness_sets(artists: &[MixArtist], pages: &[Vec<Track>]) -> Vec<Radio> {
+  artists
+    .iter()
+    .zip(pages)
+    .map(|(artist, tracks)| {
+      let mut radio: Radio = tracks
         .iter()
-        .filter_map(move |artist| artist.seeds.get(rank))
+        .flat_map(|track| names_of(track.artist.as_deref().unwrap_or("")))
+        .collect();
+      for own in names_of(&artist.name) {
+        radio.remove(&own);
+      }
+      radio
     })
-    .take(SEEDS_PER_MIX)
-    .cloned()
     .collect()
+}
+
+/// The songs of the radios of each group, one radio after the other, as mixes. A song enters one mix of the day
+/// only; a group left with too few songs has none.
+fn fill(
+  artists: &[MixArtist],
+  pages: &[Vec<Track>],
+  groups: &[Vec<usize>],
+  rules: &Rules,
+) -> Vec<MixJob> {
+  let work_of = |track: &Track| {
+    base_track_key(
+      track.artist.as_deref().unwrap_or(""),
+      track.title.as_deref().unwrap_or(""),
+    )
+  };
+  let mut ids: HashSet<String> = HashSet::new();
+  let mut works: HashSet<String> = HashSet::new();
+  let mut mixes: Vec<MixJob> = Vec::new();
+  for group in groups {
+    let (mut mix_ids, mut mix_works) = (ids.clone(), works.clone());
+    let mut per_artist: HashMap<String, usize> = HashMap::new();
+    let mut radios: Vec<_> = group
+      .iter()
+      .filter_map(|&at| pages.get(at))
+      .map(|page| page.iter())
+      .collect();
+    let mut tracks = Vec::new();
+    loop {
+      let before = tracks.len();
+      for radio in &mut radios {
+        if tracks.len() == MIX_LIMIT {
+          break;
+        }
+        let next = radio.find(|track| {
+          rules.fresh(track)
+            && !mix_ids.contains(track.id.as_deref().unwrap_or(""))
+            && !mix_works.contains(&work_of(track))
+            && per_artist.get(&artist_of(track)).copied().unwrap_or(0) < PER_ARTIST
+        });
+        if let Some(track) = next {
+          mix_ids.extend(track.id.clone());
+          mix_works.insert(work_of(track));
+          *per_artist.entry(artist_of(track)).or_default() += 1;
+          tracks.push(track.clone());
+        }
+      }
+      if tracks.len() == before {
+        break;
+      }
+    }
+    if tracks.len() < MIX_MIN_TRACKS {
+      continue;
+    }
+    (ids, works) = (mix_ids, mix_works);
+    let number = mixes.len() + 1;
+    mixes.push(MixJob {
+      id: format!("daily-mix-{number}"),
+      title: format!("Daily Mix {number}"),
+      artists: group.iter().map(|&at| artists[at].name.clone()).collect(),
+      tracks,
+    });
+  }
+  mixes
 }
 
 /// Generation of the mixes of a day.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Job {
   pub artists: Vec<MixArtist>,
-  /// Body of `/api/vibe` shared by the mixes, without the seeds.
-  pub body: Value,
+  /// What no mix holds, as in "For you".
+  pub rules: Rules,
 }
 
 impl Job {
@@ -164,46 +241,36 @@ impl Job {
     mix_count(self.artists.len())
   }
 
-  /// Asks the radios one after the other, then groups the artists. `call` returns no track on failure.
+  /// Asks the radios one after the other, groups the artists and fills their mixes. `call` returns no track on
+  /// failure.
   pub async fn plan<F>(self, call: impl Fn(String) -> F) -> Vec<MixJob>
   where
     F: Future<Output = Vec<Track>>,
   {
-    let mut radios = Vec::new();
+    let pages = self.read(call).await;
+    let groups = group(&self.artists, &likeness_sets(&self.artists, &pages));
+    fill(&self.artists, &pages, &groups, &self.rules)
+  }
+
+  /// The radios of the best loved artists, in their order.
+  async fn read<F>(&self, call: impl Fn(String) -> F) -> Vec<Vec<Track>>
+  where
+    F: Future<Output = Vec<Track>>,
+  {
+    let mut pages = Vec::new();
     let mut failures = 0;
     for artist in self.artists.iter().take(MAX_RADIOS) {
-      let mut radio = Radio::new();
+      let mut page = Vec::new();
       // Without a video id, the radio would cost a search.
       if failures < MAX_FAILURES
         && let Some(body) = radio_body(artist)
       {
-        let tracks = call(body.to_string()).await;
-        failures = if tracks.is_empty() { failures + 1 } else { 0 };
-        radio = tracks
-          .iter()
-          .flat_map(|track| names_of(track.artist.as_deref().unwrap_or("")))
-          .collect();
-        for own in names_of(&artist.name) {
-          radio.remove(&own);
-        }
+        page = call(body.to_string()).await;
+        failures = if page.is_empty() { failures + 1 } else { 0 };
       }
-      radios.push(radio);
+      pages.push(page);
     }
-    group(&self.artists, &radios)
-      .into_iter()
-      .enumerate()
-      .map(|(index, group)| {
-        let artists: Vec<&MixArtist> = group.iter().map(|&at| &self.artists[at]).collect();
-        let mut body = self.body.clone();
-        body["seeds"] = json!(seeds_of(&artists));
-        MixJob {
-          id: format!("daily-mix-{}", index + 1),
-          title: format!("Daily Mix {}", index + 1),
-          artists: artists.iter().map(|artist| artist.name.clone()).collect(),
-          body: body.to_string(),
-        }
-      })
-      .collect()
+    pages
   }
 }
 

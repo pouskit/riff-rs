@@ -231,7 +231,7 @@ pub struct MixJob {
   pub id: String,
   pub title: String,
   pub artists: Vec<String>,
-  pub body: String,
+  pub tracks: Vec<Track>,
 }
 
 /// Effects requested by [`App::update`].
@@ -359,7 +359,7 @@ pub enum Effect {
     seed: Box<Track>,
     body: Value,
   },
-  /// Background radios of the "Song mixes" row.
+  /// Background radios of the "For you" row.
   GenerateSongMixes(Box<crate::song_mixes::Job>),
   /// Asks the system whether any network is connected: no request is sent.
   CheckNetwork,
@@ -393,6 +393,8 @@ pub enum Effect {
   ListSettingsThemes,
   AudioSound(Box<riff_audio::AudioSettings>),
   AudioHq(bool, riff_audio::HqSettings),
+  /// Lower the vocals, or restore them.
+  AudioVocals(bool),
   ListSettingsDevices,
   LoadLocalInfo,
   OpenUrl(String),
@@ -1249,6 +1251,7 @@ impl App {
     }
     let made = crate::screens::home::made_spinner_shown(self);
     let trending = crate::screens::home::trending_spinner_shown(self);
+    let made = made || crate::screens::home::for_you_spinner_shown(self);
     let changed =
       |clock: &crate::motion::SpinnerClock, shown| shown != clock.running() || clock.recreated;
     if changed(&self.home_spinner, made) || changed(&self.trending_spinner, trending) {
@@ -2167,7 +2170,7 @@ impl Playback {
       AudioEvent::DeviceChanged(device) => self.device = Some(device),
       AudioEvent::Error(err) => self.error = Some(err.to_string()),
       // About a track, not about the playback.
-      AudioEvent::Loudness { .. } | AudioEvent::Advanced { .. } => {}
+      AudioEvent::Loudness { .. } | AudioEvent::Advanced { .. } | AudioEvent::VocalsMono => {}
     }
   }
 }
@@ -4368,6 +4371,10 @@ fn run(effect: Effect, backend: &Arc<Backend>) -> Task<Message> {
       backend.engine.set_hq(enabled, settings);
       Task::none()
     }
+    Effect::AudioVocals(lowered) => {
+      backend.engine.set_vocals_lowered(lowered);
+      Task::none()
+    }
     Effect::ListSettingsDevices => Task::future(tokio::task::spawn_blocking(
       riff_audio::Engine::list_devices,
     ))
@@ -4799,35 +4806,25 @@ fn run(effect: Effect, backend: &Arc<Backend>) -> Task<Message> {
     }
     Effect::GenerateMixes { day, job } => {
       let backend = Arc::clone(backend);
-      let radios = Arc::clone(&backend);
-      let jobs = async move {
+      let mixes = async move {
         job
-          .plan(|body| radio_tracks(Arc::clone(&radios), body))
+          .plan(|body| radio_tracks(Arc::clone(&backend), body))
           .await
       };
-      let jobs = iced::futures::stream::once(jobs).flat_map(iced::futures::stream::iter);
-      let ready = jobs.then(move |job| {
-        let (backend, day) = (Arc::clone(&backend), day.clone());
-        async move {
-          let tracks = match backend
-            .call("/api/vibe", HashMap::new(), Some(job.body.into()))
-            .await
-          {
-            Ok(Reply::Json { body, .. }) => tracks_from(&body["tracks"]),
-            _ => Vec::new(),
-          };
+      let ready = iced::futures::stream::once(mixes).flat_map(move |mixes| {
+        let day = day.clone();
+        let ready = mixes.into_iter().map(move |mix| {
           Message::Ui(UiMessage::MixReady {
-            day,
-            id: job.id,
-            title: job.title,
-            artists: job.artists,
-            tracks,
+            day: day.clone(),
+            id: mix.id,
+            title: mix.title,
+            artists: mix.artists,
+            tracks: mix.tracks,
           })
-        }
+        });
+        iced::futures::stream::iter(ready.chain([Message::Ui(UiMessage::MixesDone)]))
       });
-      Task::stream(ready.chain(iced::futures::stream::once(async {
-        Message::Ui(UiMessage::MixesDone)
-      })))
+      Task::stream(ready)
     }
     Effect::FocusId(id) => iced::widget::operation::focus(id),
     Effect::CopyText(text) => iced::clipboard::write(text),

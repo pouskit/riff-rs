@@ -16,12 +16,13 @@
 //!   `bar-rename`, `bar-download`, `bar-share`, `bar-jam`, `bar-expand`, `bar-queue`, `bar-lyrics`, `bar-audio`,
 //!   `bar-mute`, `bar-more`.
 //! - Equalizer: `eq-curve-<curve>` (`eq-curve-night`...), and per band `eq-band-<n>`, from 0 (gain, slider, frequency).
-//! - Home: `home-radio` ("Radio" of "For you"), `songs-play-all`.
+//! - Home: `home-radio` ("Radio" of "For you").
 //! - Explore page: `explore-country` (list of countries), and `explore-mood-<n>` per tile, from 0.
 //! - Sound of the track: `track-pill-<preset>` (`track-pill-p-slowed`...), `track-pin` (expanded player).
 //! - Right column: `side-tab-next`, `side-tab-lyrics`, `side-close`, `lyrics-edit`, `lyrics-sync`,
 //!   `lyrics-translate`, `lyrics-fullscreen`, `lyrics-share`. "Next up": `next-clear`, and per queue index `next-remove-<n>` (row
 //!   under the pointer) and `next-manual-<n>` (mark of an addition by hand).
+//! - Full-screen view: `tvk-vocals`.
 //! - Panels: `panel-collapse`, `jam-close`. Jam host: `jam-copy-link`, `jam-discord` (switch).
 //! - Notification that offers to undo a removal: `toast-undo`.
 //! - Search panel: `search-row-<n>` (lines from the top, from 0), `search-open-list`, `search-allow`, `search-deny`.

@@ -154,7 +154,7 @@ pub(crate) fn period_label(period: Period) -> &'static str {
 }
 
 /// Minutes of the shown period.
-pub(crate) fn minutes_label(app: &App) -> String {
+fn minutes_label(app: &App) -> String {
   let view = &app.ui.listening;
   let minutes = app.i18n.number(view.minutes);
   // All time: listens times duration, not measured time.

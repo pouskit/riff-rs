@@ -8,12 +8,13 @@
 
 use super::chrome::{tip, tips};
 use super::common::list_context;
+use super::right_panel::ellipsize;
 use super::window_frame::overlay;
 use crate::app::{App, Message};
 use crate::i18n::I18n;
 use crate::images::{ImageKey, SIZE_CARD, SIZE_ROW};
-use crate::prefs::{BoolKey, FOR_YOU, SONG_MIXES, SettingsMessage, TRENDING};
-use crate::song_mixes::SONG_MIX_MIN;
+use crate::prefs::{BoolKey, DAILY_MIXES, FOR_YOU, SettingsMessage, TRENDING};
+use crate::song_mixes::columns;
 use crate::theme::tokens::home as metrics;
 use crate::theme::{fonts, icons, tokens};
 use crate::ui::{HomeRow, ListId, ListRef, PlayerMessage, UiMessage};
@@ -48,7 +49,7 @@ const DEFAULT_PLANNED_MIXES: usize = 5;
 const TRENDING_CARDS: usize = 24;
 /// Quick access tiles other than "Liked songs" (`app.js:24941`).
 const QUICK_TILES: usize = 5;
-/// "Song mixes" grid: songs per column, column width, row height, row spacing and thumbnail side.
+/// Song grids ("For you", charts): songs per column, column width, row height, row spacing and thumbnail side.
 pub(super) const SONG_ROWS: usize = 4;
 pub(super) const SONG_COLUMN: f32 = tokens::css(280.0);
 const SONG_HEIGHT: f32 = tokens::css(56.0);
@@ -144,18 +145,17 @@ fn mix_card_cover(mix: &DailyMix) -> Cover {
   }
 }
 
-/// Tracks of the "Song mixes" row, when it is shown.
+/// Songs of "For you", when they are shown.
 fn shown_songs(app: &App) -> &[Track] {
-  let songs = app.song_tracks();
-  if app.ui.home.offline || songs.len() < SONG_MIX_MIN {
+  if app.ui.home.offline {
     return &[];
   }
-  songs
+  app.song_tracks()
 }
 
-/// Covers of the "Song mixes" thumbnails, shown small: decoded at row size, not card size.
+/// Covers of the "For you" thumbnails, shown small: decoded at row size, not card size.
 pub fn song_cover_urls(app: &App, out: &mut Vec<String>) {
-  if app.home_section_shown(SONG_MIXES) {
+  if app.home_section_shown(FOR_YOU) {
     out.extend(shown_songs(app).iter().filter_map(Track::thumb_url));
   }
 }
@@ -163,16 +163,8 @@ pub fn song_cover_urls(app: &App, out: &mut Vec<String>) {
 /// Pochettes de l'accueil.
 pub fn cover_urls(app: &App, out: &mut Vec<String>) {
   let home = &app.ui.home;
-  let made = app.home_section_shown(FOR_YOU);
-  out.extend(
-    home
-      .wave
-      .iter()
-      .take(CANDIDATE_TRACKS)
-      .filter(|_| made)
-      .find_map(Track::thumb_url),
-  );
-  if let Some(mixes) = app.data.daily_mixes.as_ref().filter(|_| made) {
+  let daily = app.home_section_shown(DAILY_MIXES);
+  if let Some(mixes) = app.data.daily_mixes.as_ref().filter(|_| daily) {
     for mix in &mixes.mixes {
       match mix_card_cover(mix) {
         Cover::Grid(urls) => out.extend(urls),
@@ -232,8 +224,8 @@ pub fn view(app: &App) -> Element<'_, Message> {
   let mut releases = releases_section(app, roles);
   for section in app.home_sections() {
     let element = match section {
-      "sp-made-sec" => made_section(app, roles),
-      "sp-songs-sec" => songs_section(app, roles),
+      "sp-made-sec" => for_you_section(app, roles),
+      "sp-songs-sec" => daily_section(app, roles),
       "sp-quick-sec" => Some(quick_section(app, roles)),
       "sp-trend-sec" => trending_section(app, roles),
       _ => {
@@ -958,7 +950,7 @@ pub(super) fn section<'a>(
   .into()
 }
 
-/// A `.m3-circular-progress` of the reserved cards is on screen: "For you" card without wave, or "Daily Mix" waiting.
+/// A `.m3-circular-progress` of the reserved "Daily Mix" cards is on screen.
 #[must_use]
 pub fn made_spinner_shown(app: &App) -> bool {
   let home = &app.ui.home;
@@ -970,17 +962,24 @@ pub fn made_spinner_shown(app: &App) -> bool {
     .daily_mixes
     .as_ref()
     .map_or(0, |mixes| mixes.mixes.len());
-  let has_wave = !home.wave.is_empty();
-  (has_wave || mixes > 0 || home.mixes_busy)
-    && ((!has_wave && home.wave_loading)
-      || (home.mixes_busy
-        && home.mixes_next.is_none()
-        && mixes
-          < if home.mixes_planned > 0 {
-            home.mixes_planned
-          } else {
-            DEFAULT_PLANNED_MIXES
-          }))
+  home.mixes_busy
+    && home.mixes_next.is_none()
+    && mixes
+      < if home.mixes_planned > 0 {
+        home.mixes_planned
+      } else {
+        DEFAULT_PLANNED_MIXES
+      }
+}
+
+/// The spinner of "For you", waiting for its first songs, is on screen.
+#[must_use]
+pub fn for_you_spinner_shown(app: &App) -> bool {
+  app.screen == super::Screen::Home
+    && app.ui.home.songs_busy
+    && !app.ui.home.offline
+    && app.song_tracks().is_empty()
+    && app.home_section_shown(FOR_YOU)
 }
 
 /// The spinner of the trending row is on screen (`renderTrending`, `app.js:25172`).
@@ -991,92 +990,18 @@ pub fn trending_spinner_shown(app: &App) -> bool {
     && app.ui.home.trending_loading
 }
 
-fn made_section<'a>(app: &'a App, roles: Roles) -> Option<Element<'a, Message>> {
-  let home = &app.ui.home;
-  let mixes: &[DailyMix] = app
-    .data
-    .daily_mixes
-    .as_ref()
-    .map_or(&[], |mixes| mixes.mixes.as_slice());
-  let has_wave = !home.wave.is_empty();
-  if home.offline || (!has_wave && mixes.is_empty() && !home.mixes_busy) {
+fn for_you_section<'a>(app: &'a App, roles: Roles) -> Option<Element<'a, Message>> {
+  if app.ui.home.offline {
     return None;
   }
-  // Without a wave nor one on the way, there is no "For you" card.
-  let first = usize::from(has_wave || home.wave_loading);
-  let planned = if home.mixes_busy && home.mixes_next.is_none() {
-    mixes.len().max(if home.mixes_planned > 0 {
-      home.mixes_planned
-    } else {
-      DEFAULT_PLANNED_MIXES
-    })
+  let songs = shown_songs(app);
+  let body = if !songs.is_empty() {
+    for_you_grid(app, roles, songs)
+  } else if app.ui.home.songs_busy {
+    big_spinner(roles, app.home_spinner.elapsed(app.now))
   } else {
-    mixes.len()
+    space().into()
   };
-  let count = first + planned;
-  if count == 0 {
-    return None;
-  }
-  let row_element = card_row(
-    app,
-    roles,
-    HomeRow::Made,
-    count,
-    move |index| {
-      let spec = if index < first {
-        Card {
-          row: HomeRow::Made,
-          index,
-          cover: if has_wave {
-            Cover::Url(
-              home
-                .wave
-                .iter()
-                .take(CANDIDATE_TRACKS)
-                .find_map(Track::thumb_url),
-            )
-          } else {
-            Cover::Spinner
-          },
-          title: app.i18n.t("For you"),
-          sub: app.i18n.t("Based on your taste"),
-          explicit: false,
-          message: Some(Message::Player(PlayerMessage::PlayMyWave)),
-          play: None,
-          menu: None,
-        }
-      } else if let Some(mix) = mixes.get(index - first) {
-        Card {
-          row: HomeRow::Made,
-          index,
-          cover: mix_card_cover(mix),
-          title: mix
-            .title
-            .clone()
-            .unwrap_or_else(|| format!("Daily Mix {}", index - first + 1)),
-          sub: mix.artists.join(", "),
-          explicit: false,
-          message: Some(ui(UiMessage::OpenMix(index - first))),
-          play: Some(ui(UiMessage::PlayMix(index - first))),
-          menu: Some(ListRef::Album(Box::new(mix_summary(mix, index - first)))),
-        }
-      } else {
-        Card {
-          row: HomeRow::Made,
-          index,
-          cover: Cover::Spinner,
-          title: format!("Daily Mix {}", index - first + 1),
-          sub: String::new(),
-          explicit: false,
-          message: None,
-          play: None,
-          menu: None,
-        }
-      };
-      card(app, roles, spec)
-    },
-    RowSize::CARDS,
-  );
   let refresh = tip(
     icon_pill(
       roles,
@@ -1109,6 +1034,76 @@ fn made_section<'a>(app: &'a App, roles: Roles) -> Option<Element<'a, Message>> 
     icons::SECTION_FOR_YOU,
     app.i18n.t("For you"),
     Some(actions.into()),
+    body,
+    false,
+  ))
+}
+
+fn daily_section<'a>(app: &'a App, roles: Roles) -> Option<Element<'a, Message>> {
+  let home = &app.ui.home;
+  let mixes: &[DailyMix] = app
+    .data
+    .daily_mixes
+    .as_ref()
+    .map_or(&[], |mixes| mixes.mixes.as_slice());
+  if home.offline || (mixes.is_empty() && !home.mixes_busy) {
+    return None;
+  }
+  let count = if home.mixes_busy && home.mixes_next.is_none() {
+    mixes.len().max(if home.mixes_planned > 0 {
+      home.mixes_planned
+    } else {
+      DEFAULT_PLANNED_MIXES
+    })
+  } else {
+    mixes.len()
+  };
+  if count == 0 {
+    return None;
+  }
+  let row_element = card_row(
+    app,
+    roles,
+    HomeRow::Made,
+    count,
+    move |index| {
+      let spec = if let Some(mix) = mixes.get(index) {
+        Card {
+          row: HomeRow::Made,
+          index,
+          cover: mix_card_cover(mix),
+          title: mix
+            .title
+            .clone()
+            .unwrap_or_else(|| format!("Daily Mix {}", index + 1)),
+          sub: mix.artists.join(", "),
+          explicit: false,
+          message: Some(ui(UiMessage::OpenMix(index))),
+          play: Some(ui(UiMessage::PlayMix(index))),
+          menu: Some(ListRef::Album(Box::new(mix_summary(mix, index)))),
+        }
+      } else {
+        Card {
+          row: HomeRow::Made,
+          index,
+          cover: Cover::Spinner,
+          title: format!("Daily Mix {}", index + 1),
+          sub: String::new(),
+          explicit: false,
+          message: None,
+          play: None,
+          menu: None,
+        }
+      };
+      card(app, roles, spec)
+    },
+    RowSize::CARDS,
+  );
+  Some(section(
+    roles,
+    icons::MUSIC_NOTE,
+    app.i18n.t("Daily Mixes"),
+    None,
     row_element,
     true,
   ))
@@ -1318,6 +1313,21 @@ fn quick_section<'a>(app: &'a App, roles: Roles) -> Element<'a, Message> {
   )
 }
 
+/// `row.innerHTML = <spinner>`: 48 px container with `surface-container` background, centered, 24 px margin.
+fn big_spinner<'a>(roles: Roles, elapsed: Duration) -> Element<'a, Message> {
+  let disc = container(spinner(metrics::SPINNER_BIG_SVG, roles, elapsed))
+    .padding(tokens::css(6.0))
+    .style(move |_| {
+      container::Style::default()
+        .background(roles.container)
+        .border(border::rounded(tokens::radius::FULL))
+    });
+  container(disc)
+    .center_x(Fill)
+    .padding(Padding::from([metrics::SPINNER_BIG_MARGIN, 0.0]))
+    .into()
+}
+
 fn trending_section<'a>(app: &'a App, roles: Roles) -> Option<Element<'a, Message>> {
   let home = &app.ui.home;
   if home.offline {
@@ -1327,22 +1337,7 @@ fn trending_section<'a>(app: &'a App, roles: Roles) -> Option<Element<'a, Messag
     if !home.trending_loading {
       return None;
     }
-    // `row.innerHTML = <spinner>`: 48 px container with `surface-container` background, centered, 24 px margin.
-    let disc = container(spinner(
-      metrics::SPINNER_BIG_SVG,
-      roles,
-      app.trending_spinner.elapsed(app.now),
-    ))
-    .padding(tokens::css(6.0))
-    .style(move |_| {
-      container::Style::default()
-        .background(roles.container)
-        .border(border::rounded(tokens::radius::FULL))
-    });
-    container(disc)
-      .center_x(Fill)
-      .padding(Padding::from([metrics::SPINNER_BIG_MARGIN, 0.0]))
-      .into()
+    big_spinner(roles, app.trending_spinner.elapsed(app.now))
   } else {
     let show_explicit = app.settings.show_explicit;
     card_row(
@@ -1483,28 +1478,7 @@ fn song_tile<'a>(
   .into()
 }
 
-/// "Play all" text button of a section header.
-fn play_all_button<'a>(app: &App, roles: Roles) -> Element<'a, Message> {
-  let message = ui(UiMessage::PlaySongMixes);
-  let height = metrics::REFRESH;
-  let label = text(app.i18n.t("Play all"))
-    .size(tokens::text::SUBTITLE)
-    .font(fonts::SEMIBOLD)
-    .wrapping(Wrapping::None);
-  let widget = button(container(label).center_y(Fill))
-    .padding(Padding::from([0.0, tokens::css(14.0)]))
-    .height(height)
-    .style(pill_style(roles, height))
-    .on_press(message.clone());
-  named(
-    "songs-play-all",
-    focusable(widget)
-      .on_activate(Some(message))
-      .radius(height / 2.0),
-  )
-}
-
-/// "Radio" pill of the "For you" header: the radio of the recommendations.
+/// "Radio" pill of the "For you" header: the row, then more without end.
 fn radio_button<'a>(app: &App, roles: Roles) -> Element<'a, Message> {
   let message = Message::Player(PlayerMessage::PlayMyWave);
   let height = metrics::REFRESH;
@@ -1566,19 +1540,74 @@ pub(super) fn song_grid<'a>(
   )
 }
 
-fn songs_section<'a>(app: &'a App, roles: Roles) -> Option<Element<'a, Message>> {
-  let songs = shown_songs(app);
-  if songs.is_empty() {
-    return None;
-  }
-  Some(section(
-    roles,
-    icons::MUSIC_NOTE,
-    app.i18n.t("Song mixes"),
-    Some(play_all_button(app, roles)),
-    song_grid(app, roles, HomeRow::Songs, ListId::SongMixes, songs),
-    false,
+/// Why a column of "For you" is there: one line, the whole text on hover when it is cut.
+fn reason_header<'a>(app: &App, roles: Roles, artist: Option<&str>) -> Element<'a, Message> {
+  let height = tokens::text::SUBTITLE * metrics::TEXT_LINE;
+  let Some(artist) = artist else {
+    return space().width(SONG_COLUMN).height(height).into();
+  };
+  let whole = app
+    .i18n
+    .t("Because you listened to {artist}")
+    .replace("{artist}", artist);
+  // Aligned with the covers under it.
+  let side = (SONG_HEIGHT - SONG_COVER) / 2.0;
+  let shown = ellipsize(
+    &whole,
+    tokens::text::SUBTITLE,
+    fonts::SEMIBOLD,
+    SONG_COLUMN - 2.0 * side,
+  );
+  let cut = shown != whole;
+  let header = container(line(
+    shown,
+    tokens::text::SUBTITLE,
+    fonts::SEMIBOLD,
+    roles.variant,
   ))
+  .padding(Padding::ZERO.left(side))
+  .width(SONG_COLUMN)
+  .height(height)
+  .into();
+  if cut { tip(header, whole) } else { header }
+}
+
+/// "For you": columns of the songs found from the same seed, under its artist.
+fn for_you_grid<'a>(app: &'a App, roles: Roles, songs: &'a [Track]) -> Element<'a, Message> {
+  let columns = app
+    .data
+    .song_mixes
+    .as_ref()
+    .map_or_else(Vec::new, |mixes| columns(songs, &mixes.because));
+  let reasons = columns.iter().any(|(_, reason)| reason.is_some());
+  let header = if reasons {
+    tokens::text::SUBTITLE * metrics::TEXT_LINE + SONG_SPACING
+  } else {
+    0.0
+  };
+  card_row(
+    app,
+    roles,
+    HomeRow::Songs,
+    columns.len(),
+    move |at| {
+      let (range, reason) = columns[at].clone();
+      Column::new()
+        .push(reasons.then(|| reason_header(app, roles, reason)))
+        .extend(range.map(|index| {
+          let row = (HomeRow::Songs, ListId::SongMixes);
+          song_tile(app, roles, row, index, &songs[index])
+        }))
+        .spacing(SONG_SPACING)
+        .width(SONG_COLUMN)
+        .into()
+    },
+    RowSize {
+      item_width: SONG_COLUMN,
+      gap: metrics::CARD_GAP,
+      height: header + SONG_ROWS as f32 * SONG_PITCH - SONG_SPACING,
+    },
+  )
 }
 
 /// Texte de `.fav-artist-plays` (`app.js:11767`).

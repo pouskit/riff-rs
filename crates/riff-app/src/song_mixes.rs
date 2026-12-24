@@ -1,19 +1,22 @@
-//! "Song mixes" home row without an account: six known songs (the seeds), each followed by the start of its radio.
+//! "For you" home row without an account: what the radios of six known songs (the seeds) bring that is new.
 
 use crate::library::{autoplay_artists, normalize_artist_name};
 use crate::listen_stats::ListenStats;
 use crate::user_data::{SONG_MIX_MAX, SongMixes, Track, UserData, is_youtube_id};
-use riff_core::discovery::base_track_key;
+use riff_core::discovery::{LikedWorks, base_track_key};
 use riff_core::util::{get_track_normalized_key, strip_youtube_topic};
 use serde_json::{Value, json};
+use std::collections::BTreeMap;
 use std::collections::{HashMap, HashSet};
+use std::ops::Range;
 
-/// Below this, the row is not shown.
+/// Fewer songs than this do not replace the row.
 pub const SONG_MIX_MIN: usize = 8;
 const SEEDS: usize = 6;
 const SEEDS_PER_BUCKET: usize = 2;
-const DISCOVERIES_PER_SEED: usize = 3;
-const PER_ARTIST: usize = 2;
+const PER_ARTIST: usize = 3;
+/// Songs of a column of the row, all from the same seed.
+pub const COLUMN: usize = 4;
 /// Radios failing in a row before the others are not asked.
 const MAX_FAILURES: usize = 2;
 const RECENT: usize = 30;
@@ -27,8 +30,17 @@ fn work_of(track: &Track) -> String {
   )
 }
 
+/// Every artist of the track, normalized.
+fn artists_of(track: &Track) -> Vec<String> {
+  autoplay_artists(&strip_youtube_topic(track.artist.as_deref().unwrap_or("")))
+    .iter()
+    .map(|name| normalize_artist_name(name))
+    .filter(|name| !name.is_empty())
+    .collect()
+}
+
 /// First artist of the track, the unit of "one seed per artist".
-fn artist_of(track: &Track) -> String {
+pub(crate) fn artist_of(track: &Track) -> String {
   let artist = strip_youtube_topic(track.artist.as_deref().unwrap_or(""));
   autoplay_artists(&artist)
     .first()
@@ -40,7 +52,9 @@ fn artist_of(track: &Track) -> String {
 pub struct Rules {
   platform: String,
   liked_ids: HashSet<String>,
-  liked_works: HashSet<String>,
+  liked: LikedWorks,
+  /// Artists of the likes, in discovery mode only.
+  known: HashSet<String>,
   avoid_keys: HashSet<String>,
   avoid_artists: HashSet<String>,
   disliked: HashSet<String>,
@@ -63,7 +77,18 @@ impl Rules {
         .iter()
         .map(|track| track.canonical_id(&data.platform))
         .collect(),
-      liked_works: data.favorites.iter().map(work_of).collect(),
+      liked: LikedWorks::new(data.favorites.iter().map(|track| {
+        (
+          track.artist.as_deref().unwrap_or(""),
+          track.title.as_deref().unwrap_or(""),
+        )
+      })),
+      known: data
+        .favorites
+        .iter()
+        .filter(|_| data.discovery)
+        .flat_map(artists_of)
+        .collect(),
       avoid_keys: strings("keys").map(str::to_string).collect(),
       avoid_artists: strings("artists").map(normalize_artist_name).collect(),
       disliked: stats
@@ -73,6 +98,17 @@ impl Rules {
         .map(|(key, _)| key.clone())
         .collect(),
     }
+  }
+
+  /// New to the listener: neither liked, nor a version or a cover of a like, nor refused.
+  pub(crate) fn fresh(&self, track: &Track) -> bool {
+    let artist = track.artist.as_deref().unwrap_or("");
+    let title = track.title.as_deref().unwrap_or("");
+    track.id.as_deref().is_some_and(|id| !id.is_empty())
+      && !title.is_empty()
+      && !self.liked_ids.contains(&track.canonical_id(&self.platform))
+      && !self.liked.covers(artist, title)
+      && !self.refused(track)
   }
 
   fn refused(&self, track: &Track) -> bool {
@@ -208,7 +244,7 @@ pub struct Job {
 }
 
 impl Job {
-  /// Body of `/api/radio` for a seed: YouTube Music only, this row never falls back to Deezer.
+  /// Body of `/api/radio` for a seed: the radio of its artist if the song has none.
   #[must_use]
   pub fn body(&self, seed: &Track) -> Value {
     json!({
@@ -217,6 +253,7 @@ impl Job {
       "title": seed.title,
       "limit": RADIO_LIMIT,
       "youtubeOnly": true,
+      "artistFallback": true,
       "avoid": self.avoid,
     })
   }
@@ -237,60 +274,91 @@ impl Job {
         break;
       }
     }
-    let tracks = if pages.iter().all(Vec::is_empty) {
-      Vec::new()
-    } else {
-      assemble(&self.seeds, pages, &self.rules)
-    };
+    let (tracks, because) = assemble(&self.seeds, pages, &self.rules);
     SongMixes {
       day: Some(self.day),
       source: Some("local".to_string()),
       refresh: self.refresh,
       tracks,
+      because,
     }
   }
 }
 
-/// Each seed followed by three songs of its radio that are neither liked, nor already there, two per artist.
-fn assemble(seeds: &[Track], pages: Vec<Vec<Track>>, rules: &Rules) -> Vec<Track> {
+/// The new songs of each radio, in the order of the seeds, each seed having its share of the row, and the artist
+/// each song comes from.
+fn assemble(
+  seeds: &[Track],
+  pages: Vec<Vec<Track>>,
+  rules: &Rules,
+) -> (Vec<Track>, BTreeMap<String, String>) {
   let mut ids: HashSet<String> = HashSet::new();
   let mut works: HashSet<String> = HashSet::new();
-  let mut artists: HashMap<String, usize> = HashMap::new();
   for seed in seeds {
     ids.insert(seed.canonical_id(&rules.platform));
     works.insert(work_of(seed));
-    *artists.entry(artist_of(seed)).or_default() += 1;
   }
-  let mut pages = pages.into_iter();
-  let mut out = Vec::new();
-  for seed in seeds {
-    out.push(seed.clone());
+  // Whole columns only: the first seeds take the ones left over.
+  let (each, left) = (
+    SONG_MIX_MAX / COLUMN / seeds.len().max(1),
+    SONG_MIX_MAX / COLUMN % seeds.len().max(1),
+  );
+  let mut artists: HashMap<String, usize> = HashMap::new();
+  let mut out: Vec<Track> = Vec::new();
+  let mut because = BTreeMap::new();
+  for (rank, (seed, page)) in seeds.iter().zip(pages).enumerate() {
+    let share = COLUMN * (each + usize::from(rank < left)).max(1);
+    let reason = autoplay_artists(&strip_youtube_topic(seed.artist.as_deref().unwrap_or("")))
+      .into_iter()
+      .next()
+      .unwrap_or_default();
     let mut found = 0;
-    for track in pages.next().unwrap_or_default() {
-      if found == DISCOVERIES_PER_SEED {
+    for track in page {
+      if found == share || out.len() == SONG_MIX_MAX {
         break;
       }
       let id = track.canonical_id(&rules.platform);
       let work = work_of(&track);
       let artist = artist_of(&track);
-      if track.id.as_deref().unwrap_or("").is_empty()
-        || ids.contains(&id)
+      if ids.contains(&id)
         || works.contains(&work)
-        || rules.liked_ids.contains(&id)
-        || rules.liked_works.contains(&work)
         || artists.get(&artist).copied().unwrap_or(0) >= PER_ARTIST
-        || rules.refused(&track)
+        || artists_of(&track)
+          .iter()
+          .any(|name| rules.known.contains(name))
+        || !rules.fresh(&track)
       {
         continue;
       }
       ids.insert(id);
       works.insert(work);
       *artists.entry(artist).or_default() += 1;
+      because.extend(track.id.clone().map(|id| (id, reason.clone())));
       out.push(track);
       found += 1;
     }
   }
-  out.truncate(SONG_MIX_MAX);
+  (out, because)
+}
+
+/// The columns of the row: at most [`COLUMN`] neighbours of the same reason, and that reason.
+#[must_use]
+pub fn columns<'a>(
+  tracks: &[Track],
+  because: &'a BTreeMap<String, String>,
+) -> Vec<(Range<usize>, Option<&'a str>)> {
+  let mut out: Vec<(Range<usize>, Option<&str>)> = Vec::new();
+  for (index, track) in tracks.iter().enumerate() {
+    let reason = track
+      .id
+      .as_deref()
+      .and_then(|id| because.get(id))
+      .map(String::as_str);
+    match out.last_mut() {
+      Some((range, last)) if *last == reason && range.len() < COLUMN => range.end += 1,
+      _ => out.push((index..index + 1, reason)),
+    }
+  }
   out
 }
 

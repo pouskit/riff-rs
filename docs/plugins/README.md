@@ -66,7 +66,7 @@ A permission-guarded function **does not exist** in the engine without that perm
 | `queue_append(tracks)` | `queue` | appends tracks not already in the queue (50 per call), returns those added |
 | `favorites()`, `history()` | `library` | liked tracks, history (read-only) |
 | `search(q)`, `search(q, #{ limit, platform })` | `search` | search through Riff, `limit` from 1 to 30 (default 10) |
-| `vibe(body)` | `search` | recommendations, same body as `/api/vibe` |
+| `vibe(body)` | `search` | recommendations, same body as `/api/vibe`: the YouTube Music radios of two songs of `seeds` (else `favorites`, else `history`), without what the body says was heard or liked, 4 to 16 tracks |
 | `shuffle_on()` | `shuffle` | whether shuffle is enabled |
 | `notify(message)`, `notify(message, type)` | `notify` | notification (`info`, `success`, `warning`, `error`), 200 chars, 5 per 10 s; returns `false` if rejected |
 
