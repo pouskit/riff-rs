@@ -267,16 +267,6 @@ impl App {
     Some((game.elapsed.min(EXTRACT), EXTRACT))
   }
 
-  /// Where the extract being played begins in its track, for the drive bench.
-  #[must_use]
-  pub fn blind_start_of_extract(&self) -> Option<Duration> {
-    self
-      .blind
-      .as_ref()
-      .filter(|_| self.blind_active())
-      .map(|game| game.start)
-  }
-
   /// The source to resolve in place of the masked `track`, and the real track.
   pub(crate) fn blind_source<'a>(&'a self, track: &'a Track) -> Option<(Track, &'a Track)> {
     if !is_masked(track) {

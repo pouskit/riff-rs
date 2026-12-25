@@ -5144,37 +5144,37 @@ fn blind_snaps(d: &mut Driver, step: &str, lang: &str) {
   d.advance(SETTLE);
 }
 
-/// What the effects of a new extract would answer: the video, then the engine.
-fn blind_sound(d: &mut Driver) {
-  let lookup = d
-    .take_effects()
-    .into_iter()
-    .find_map(|effect| match effect {
-      Effect::BlindLookup { game, index, .. } => Some((game, index)),
-      _ => None,
-    });
+/// What the effects of a new extract would answer: the video, then the engine. Gives where the extract begins.
+fn blind_sound(d: &mut Driver) -> Duration {
+  let mut effects = d.take_effects();
+  let lookup = effects.iter().find_map(|effect| match effect {
+    Effect::BlindLookup { game, index, .. } => Some((*game, *index)),
+    _ => None,
+  });
   if let Some((game, index)) = lookup {
     d.send(Message::BlindTest(BlindMessage::Found {
       game,
       index,
       video: Some("abcdefghijk".to_string()),
     }));
+    effects = d.take_effects();
   }
+  let start = effects
+    .iter()
+    .find_map(|effect| match effect {
+      Effect::ResolveTrack { start, .. } => Some(*start),
+      _ => None,
+    })
+    .expect("an extract to resolve");
   d.send(Message::Audio(AudioEvent::Loaded {
     duration: Some(Duration::from_secs(240)),
     sample_rate: 48_000,
   }));
+  start
 }
 
-/// Heard `seconds` into the extract.
-fn blind_heard(d: &mut Driver, seconds: f64) {
-  let start = d
-    .app
-    .player
-    .current
-    .as_ref()
-    .and_then(|_| d.app.blind_start_of_extract())
-    .expect("a game under way");
+/// Heard `seconds` into the extract that begins at `start`.
+fn blind_heard(d: &mut Driver, start: Duration, seconds: f64) {
   d.send(Message::Audio(AudioEvent::Position(
     start + Duration::from_secs_f64(seconds),
   )));
@@ -5200,9 +5200,9 @@ fn blind_test() {
     assert_eq!(d.app.screen, Screen::BlindTest);
     d.advance(SETTLE);
     blind_snaps(&mut d, "02-loading", lang);
-    blind_sound(&mut d);
-    blind_heard(&mut d, 0.0);
-    blind_heard(&mut d, 3.5);
+    let mut start = blind_sound(&mut d);
+    blind_heard(&mut d, start, 0.0);
+    blind_heard(&mut d, start, 3.5);
     blind_snaps(&mut d, "03-playing", lang);
     d.click_id("blind-answer-1");
     let cover = d.app.blind.as_ref().and_then(|game| game.cover.clone());
@@ -5215,17 +5215,17 @@ fn blind_test() {
     d.advance(SETTLE);
     blind_snaps(&mut d, "04-reveal", lang);
     let total = d.app.blind.as_ref().map_or(0, |game| game.total());
-    blind_heard(&mut d, 14.0);
+    blind_heard(&mut d, start, 14.0);
     for round in 1..total {
-      blind_sound(&mut d);
-      blind_heard(&mut d, 0.0);
-      blind_heard(&mut d, 2.0);
+      start = blind_sound(&mut d);
+      blind_heard(&mut d, start, 0.0);
+      blind_heard(&mut d, start, 2.0);
       // One answered, one left to run out.
       if round % 3 != 0 {
         d.click_id(["blind-answer-0", "blind-answer-1", "blind-answer-2"][round % 3]);
       }
-      blind_heard(&mut d, 10.0);
-      blind_heard(&mut d, 14.0);
+      blind_heard(&mut d, start, 10.0);
+      blind_heard(&mut d, start, 14.0);
     }
     assert!(!d.app.blind_active());
     d.advance(SETTLE);
@@ -5272,9 +5272,9 @@ fn blind_test_jam() {
     let label = d.app.i18n.t("Blind test");
     d.click_text(&label);
     assert_eq!(d.app.screen, Screen::BlindTest);
-    blind_sound(&mut d);
-    blind_heard(&mut d, 0.0);
-    blind_heard(&mut d, 3.0);
+    let mut start = blind_sound(&mut d);
+    blind_heard(&mut d, start, 0.0);
+    blind_heard(&mut d, start, 3.0);
     d.click_id("blind-answer-0");
     let guest = |d: &mut Driver, from, choice, ms| {
       let n = d.app.blind.as_ref().map_or(0, |game| game.round as u32 + 1);
@@ -5293,11 +5293,11 @@ fn blind_test_jam() {
     guest(&mut d, 2, 1, 6_000);
     blind_snaps(&mut d, "01-reveal", lang);
     let total = d.app.blind.as_ref().map_or(0, |game| game.total());
-    blind_heard(&mut d, 14.0);
+    blind_heard(&mut d, start, 14.0);
     for round in 1..total {
-      blind_sound(&mut d);
-      blind_heard(&mut d, 0.0);
-      blind_heard(&mut d, 2.0);
+      start = blind_sound(&mut d);
+      blind_heard(&mut d, start, 0.0);
+      blind_heard(&mut d, start, 2.0);
       let choice = u32::try_from(round % 4).unwrap_or(0);
       d.click_id(
         [
@@ -5310,7 +5310,7 @@ fn blind_test_jam() {
       guest(&mut d, 1, choice, 3_000);
       guest(&mut d, 2, 1, 4_000);
       // Everyone answered: revealed at once, the next one four seconds later.
-      blind_heard(&mut d, 7.0);
+      blind_heard(&mut d, start, 7.0);
     }
     assert!(!d.app.blind_active());
     d.advance(SETTLE);
