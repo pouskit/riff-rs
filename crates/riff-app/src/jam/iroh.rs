@@ -933,10 +933,11 @@ mod tests {
     listener.close().await;
   }
 
+  /// Waits longer than the app gives a connection, which then ends with its cause.
   async fn next_event(
     events: &mut mpsc::UnboundedReceiver<super::super::JamEvent>,
   ) -> super::super::JamEvent {
-    tokio::time::timeout(Duration::from_secs(10), events.recv())
+    tokio::time::timeout(CONNECT_TIMEOUT * 2, events.recv())
       .await
       .expect("event in time")
       .expect("channel open")
@@ -1192,18 +1193,12 @@ mod tests {
   async fn loopback_session_reaches_welcome() {
     use super::super::transport::Transport;
     use super::super::{JamEvent, JamOut, start_guest, start_host};
-    async fn next(events: &mut mpsc::UnboundedReceiver<JamEvent>) -> JamEvent {
-      tokio::time::timeout(Duration::from_secs(10), events.recv())
-        .await
-        .expect("event in time")
-        .expect("channel open")
-    }
     let transport = Transport::Iroh(IrohConfig::loopback());
     let (host, host_task) = start_host(transport.clone(), "Host".to_string(), 1);
     let mut host_events = host.inbox.take().expect("inbox");
     let host_task = tokio::spawn(host_task);
     let ticket = loop {
-      if let JamEvent::Hosting { ticket } = next(&mut host_events).await {
+      if let JamEvent::Hosting { ticket } = next_event(&mut host_events).await {
         break ticket;
       }
     };
@@ -1211,15 +1206,17 @@ mod tests {
     let (guest, guest_task) = start_guest(transport, ticket, "Guest".to_string(), 1);
     let mut guest_events = guest.inbox.take().expect("inbox");
     let guest_task = tokio::spawn(guest_task);
-    loop {
-      if let JamEvent::Joined { participants, .. } = next(&mut guest_events).await {
-        assert_eq!(participants.len(), 2);
-        break;
+    let participants = loop {
+      match next_event(&mut guest_events).await {
+        JamEvent::Joined { participants, .. } => break participants,
+        JamEvent::Ended(cause) => panic!("the guest gave up: {cause:?}"),
+        _ => {}
       }
-    }
+    };
+    assert_eq!(participants.len(), 2);
     let _ = host.commands.send(JamOut::Stop);
     loop {
-      if matches!(next(&mut guest_events).await, JamEvent::Ended(_)) {
+      if matches!(next_event(&mut guest_events).await, JamEvent::Ended(_)) {
         break;
       }
     }
