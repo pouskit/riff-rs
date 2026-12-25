@@ -5,7 +5,7 @@ use super::home::{Roles, blend, explicit_badge, primary_pill_style, row_icon_pil
 use super::library::outline_style;
 use super::right_panel::{ellipsize, text_width};
 use crate::app::{App, Message};
-use crate::images::{ImageKey, SIZE_CARD, SIZE_HERO, SIZE_ROW};
+use crate::images::{ImageKey, SIZE_CARD, SIZE_ROW};
 use crate::library::local_file_path;
 use crate::library::{ArtistToken, format_duration, split_artist_tokens, split_artists};
 use crate::motion::ControlKey;
@@ -15,7 +15,7 @@ use crate::theme::tokens::track_row as metrics;
 use crate::theme::{fonts, icons, tokens};
 use crate::ui::{ListCommand, ListId, ListRef, ROW_HEIGHT, TrackCommand, UiMessage};
 use crate::ui_ids::named;
-use crate::user_data::{Playlist, SavedAlbum, SortMode, Track};
+use crate::user_data::{Playlist, Track};
 use crate::widgets::button::{text_style, tonal_style};
 use crate::widgets::focus::focusable;
 use crate::widgets::hover;
@@ -32,7 +32,6 @@ use iced::{
 };
 
 pub(super) const CARD_WIDTH: f32 = 148.0;
-pub const SIZE_DETAIL: f32 = 200.0;
 
 /// Share of `on-surface` in the `--hl` layer of a setting row at the view instant: `.setting-item:hover { --hl: 4% }`
 /// (`tokens::touch::SETTING_HOVER_SHARE`), animated in `.18s ease` by `ControlHover`.
@@ -92,36 +91,6 @@ pub fn cover<'a>(
   }
 }
 
-/// Large cover of a page.
-pub fn big_cover<'a>(
-  app: &App,
-  url: Option<String>,
-  display: f32,
-  round: bool,
-) -> Element<'a, Message> {
-  cover(app, url.as_deref(), display, SIZE_HERO, round)
-}
-
-/// Cover made of 4 images of a mix.
-pub fn grid_cover<'a>(app: &App, urls: &[String], display: f32) -> Element<'a, Message> {
-  let side = (display - 4.0) / 2.0;
-  let cell = |index: usize| {
-    cover(
-      app,
-      urls.get(index).map(String::as_str),
-      side,
-      SIZE_CARD,
-      false,
-    )
-  };
-  column![
-    row![cell(0), cell(1)].spacing(4),
-    row![cell(2), cell(3)].spacing(4)
-  ]
-  .spacing(4)
-  .into()
-}
-
 /// Cover of a playlist: chosen image, otherwise first cover (`renderPlaylistCover`).
 #[must_use]
 pub fn playlist_cover_url(playlist: &Playlist) -> Option<String> {
@@ -139,13 +108,6 @@ pub fn title_line<'a>(title: String, subtitle: String) -> Element<'a, Message> {
   column![text(title).size(26), text(subtitle).size(13)]
     .spacing(2)
     .width(Fill)
-    .into()
-}
-
-pub fn section_title<'a>(title: String) -> Element<'a, Message> {
-  text(title)
-    .size(tokens::text::SECTION_TITLE)
-    .font(fonts::BOLD)
     .into()
 }
 
@@ -167,23 +129,6 @@ pub fn chip<'a>(label: String, selected: bool, message: Message) -> Element<'a, 
     .on_activate(Some(message))
     .radius(20.0)
     .into()
-}
-
-/// Sort choice: manual, newest, oldest.
-pub fn sort_chips<'a>(
-  app: &App,
-  current: SortMode,
-  on_select: fn(SortMode) -> Message,
-) -> Element<'a, Message> {
-  let entry =
-    |label: &str, mode: SortMode| chip(app.i18n.t(label), current == mode, on_select(mode));
-  row![
-    entry("Manual order", SortMode::Manual),
-    entry("Date added (newest)", SortMode::AddedDesc),
-    entry("Date added (oldest)", SortMode::AddedAsc),
-  ]
-  .spacing(4)
-  .into()
 }
 
 /// Card content.
@@ -364,15 +309,6 @@ pub(super) fn list_actions_shown<'a>(
   buttons
 }
 
-/// Carte d'album, d'artiste ou de piste.
-pub fn card<'a>(app: &App, card: Card) -> Element<'a, Message> {
-  let (entry, message) = card_body(app, card);
-  focusable(entry)
-    .on_activate(Some(message))
-    .radius(12.0)
-    .into()
-}
-
 /// Card with context menu.
 pub fn card_with_context<'a>(
   app: &App,
@@ -387,55 +323,9 @@ pub fn card_with_context<'a>(
     .into()
 }
 
-/// Row of cards scrolling horizontally.
-pub fn cards_row<'a>(
-  cards: impl IntoIterator<Item = Element<'a, Message>>,
-) -> Element<'a, Message> {
-  let items: Vec<Element<'a, Message>> = cards.into_iter().collect();
-  scrollable(
-    Row::from_vec(items)
-      .spacing(4)
-      .padding(iced::Padding::ZERO.bottom(12)),
-  )
-  .direction(scrollable::Direction::Horizontal(
-    scrollable::Scrollbar::new().width(4).scroller_width(4),
-  ))
-  .width(Fill)
-  .into()
-}
-
 /// Cards that wrap onto the next line.
 pub fn wrap_cards<'a>(cards: Vec<Element<'a, Message>>) -> Element<'a, Message> {
   Row::from_vec(cards).spacing(4).wrap().into()
-}
-
-/// Grille d'albums.
-pub fn album_grid<'a>(
-  app: &App,
-  albums: &[SavedAlbum],
-  open: impl Fn(usize) -> Message,
-) -> Element<'a, Message> {
-  let cards = albums.iter().enumerate().map(|(index, album)| {
-    let sub: Vec<&str> = [
-      album.kind.as_deref().unwrap_or("Album"),
-      album.artist.as_deref().unwrap_or(""),
-    ]
-    .into_iter()
-    .filter(|part| !part.is_empty())
-    .collect();
-    card_with_context(
-      app,
-      Card {
-        cover: album.cover.clone(),
-        title: album.title.clone().unwrap_or_default(),
-        sub: sub.join(" · "),
-        round: false,
-        message: open(index),
-      },
-      list_context(ListRef::Album(Box::new(album.clone()))),
-    )
-  });
-  wrap_cards(cards.collect())
 }
 
 /// Clickable artists, separated by commas.
@@ -942,22 +832,6 @@ pub fn track_row(app: &App, list: ListId, index: usize) -> Element<'_, Message> 
   column![entry, space().height(metrics::LIST_GAP)]
     .height(pitch)
     .into()
-}
-
-/// Virtualized track list.
-pub fn track_list(app: &App, list: ListId) -> Element<'_, Message> {
-  app.ui.list(list).view(
-    list.scroll_id(),
-    app.list_len(list),
-    move |viewport| {
-      Message::Ui(UiMessage::ListScrolled(
-        list,
-        viewport.absolute_offset().y,
-        viewport.bounds().height,
-      ))
-    },
-    move |index| track_row(app, list, index),
-  )
 }
 
 /// Selection bar (`updateBulkSelectBar`).
