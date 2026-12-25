@@ -587,6 +587,25 @@ async fn the_whole_discography_is_listed() {
   assert_eq!((status, &body["offline"]), (503, &json!(true)));
 }
 
+#[tokio::test]
+async fn a_discography_opened_again_is_not_asked_again() {
+  let releases = |params: &str| json!({ "context": context(), "browseId": MORE, "params": params });
+  let core = core_hand_written(|dir| {
+    write_post(dir, BROWSE_URL, &releases("full"), 200, RELEASES);
+    write_post(dir, BROWSE_URL, &releases("empty"), 200, "{}");
+  });
+  requests();
+  for (params, items, asked) in [("full", 26, 1), ("empty", 0, 2)] {
+    let pairs = [("id", MORE), ("params", params)];
+    let first = get(&core, "/api/ytm/artist/releases", &pairs).await;
+    let again = get(&core, "/api/ytm/artist/releases", &pairs).await;
+    assert_eq!(first, again, "{params}");
+    assert_eq!((first.0, list(&first.1, "/items").len()), (200, items));
+    assert_eq!(requests().len(), asked, "{params}");
+  }
+  assert_eq!(misses(), Vec::<String>::new());
+}
+
 // ------------------------------------------------------------------------ album
 
 #[tokio::test]

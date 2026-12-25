@@ -178,16 +178,31 @@ fn artist_json(id: &str, page: &YtmArtistPage) -> Value {
   })
 }
 
+fn cached_page(core: &Core, key: &str) -> Option<Value> {
+  let guard = core.caches.artist_cache.lock().ok()?;
+  let (_, cached) = guard.iter().find(|(k, _)| k == key)?;
+  Some(cached.clone())
+}
+
+/// Keeps the last [`CACHE_MAX_ENTRIES`] pages of artists and discographies.
+fn keep_page(core: &Core, key: String, value: Value) {
+  if let Ok(mut guard) = core.caches.artist_cache.lock() {
+    guard.retain(|(k, _)| *k != key);
+    if guard.len() >= CACHE_MAX_ENTRIES {
+      guard.remove(0);
+    }
+    guard.push((key, value));
+  }
+}
+
 async fn artist_page(core: &Core, id: &str, name: &str, hint: &str) -> Result<Value, PageError> {
   let key = if id.is_empty() {
     format!("name:{name}::{hint}").to_lowercase()
   } else {
     format!("id:{id}")
   };
-  if let Ok(guard) = core.caches.artist_cache.lock()
-    && let Some((_, cached)) = guard.iter().find(|(k, _)| *k == key)
-  {
-    return Ok(cached.clone());
+  if let Some(cached) = cached_page(core, &key) {
+    return Ok(cached);
   }
   let (id, sure) = if id.is_empty() {
     let (artist, sure) = find_artist(core, name, hint).await?;
@@ -200,12 +215,8 @@ async fn artist_page(core: &Core, id: &str, name: &str, hint: &str) -> Result<Va
   let mut value = artist_json(&id, &page);
   value["isSure"] = Value::Bool(sure);
   let listed = !page.tracks.is_empty() || !page.albums.is_empty() || !page.singles.is_empty();
-  if listed && let Ok(mut guard) = core.caches.artist_cache.lock() {
-    guard.retain(|(k, _)| *k != key);
-    if guard.len() >= CACHE_MAX_ENTRIES {
-      guard.remove(0);
-    }
-    guard.push((key, value.clone()));
+  if listed {
+    keep_page(core, key, value.clone());
   }
   Ok(value)
 }
@@ -264,13 +275,23 @@ pub async fn releases(core: &Core, params: Params) -> CoreResult {
   if !ytm_items::is_releases_id(&id) || !ytm_items::is_search_token(more) {
     return refused("Invalid releases id");
   }
+  let key = format!("releases:{id}:{more}");
+  let answer = |items: Value| json_response(200, &json!({ "success": true, "items": items }));
+  if let Some(items) = cached_page(core, &key) {
+    return answer(items);
+  }
   match ytm_browse_request(core, &id, Some(more)).await {
     Ok(doc) => {
       let items: Vec<Value> = ytm_items::parse_releases(&doc)
         .iter()
         .map(YtmItem::to_json)
         .collect();
-      json_response(200, &json!({ "success": true, "items": items }))
+      let listed = !items.is_empty();
+      let items = Value::Array(items);
+      if listed {
+        keep_page(core, key, items.clone());
+      }
+      answer(items)
     }
     Err(failure) => failed(failure.into(), ""),
   }
