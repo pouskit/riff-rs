@@ -2936,7 +2936,9 @@ mod tests {
       engine.prepare_next(1, Source::from(next), Duration::ZERO, level);
     }
     wait_for(&events, "Loaded", |e| matches!(e, Event::Loaded { .. }));
-    thread::sleep(Duration::from_millis(300));
+    // Loaded paused, the output fades to silence, and the play starts from what is left of it. In rendered time: a
+    // slow machine renders less during the same wait.
+    wait_rendered(&output, u64::from(RATE) / 2);
     output.state.captured.lock().expect("lock").clear();
     engine.play();
     let budget = Duration::from_secs(20);
