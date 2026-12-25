@@ -464,7 +464,7 @@ pub mod search {
 
   /// `.search-history-panel` : `top: calc(100% + 8px)` (`styles.css:11005`).
   pub const PANEL_GAP: f32 = css(8.0);
-  /// Ten lines and their titles. `padding: 8px` (`:11010`), `border-radius: 20px` (`:11012`).
+  /// Ten lines and their titles. `padding: 8px`, `border-radius: 20px`.
   pub const PANEL_MAX_HEIGHT: f32 = css(700.0);
   pub const PANEL_PADDING: f32 = css(8.0);
   pub const PANEL_RADIUS: f32 = css(20.0);
@@ -484,7 +484,7 @@ pub mod search {
   pub const ROW_PADDING_Y: f32 = css(6.0);
   pub const ROW_PADDING_X: f32 = css(10.0);
   pub const ROW_RADIUS: f32 = css(12.0);
-  /// `.sh-thumb` : 48 px, `border-radius: 8px` (`styles.css:11054-11056`) ; `.round` : disque (`:11064`).
+  /// `.sh-thumb` : 48 px, `border-radius: 8px` (`styles.css:11054-11056`) ; `.round` : disque.
   pub const THUMB: f32 = css(48.0);
   pub const THUMB_RADIUS: f32 = css(8.0);
   /// Thumbnail fallback SVG: 18 CSS px (`app.js:10170-10172`).
@@ -1359,7 +1359,7 @@ pub mod karaoke {
   /// `#tvk-output-name`: `mask-image` over the last 28 pixels, i.e. about four characters (`styles.css:6798-6807`).
   pub const OUTPUT_FADE_CHARS: usize = 4;
   /// `.tvk-controls .btn-play-pause`: 56 px high, 78 px while playing (radius 20) or 56 px when stopped (radius 28), in a
-  /// `.play-pause-wrapper` of 70 px (`styles.css:3027-3029`, `6743-6773`); `gap: 16px` between the three (`6703`).
+  /// `.play-pause-wrapper` of 70 px (`styles.css:3027-3029`, `6743-6773`); `gap: 16px` between the three.
   pub const PLAY_HEIGHT: f32 = 56.0;
   pub const PLAY_WIDTH_PLAYING: f32 = 78.0;
   pub const PLAY_WRAPPER: f32 = 70.0;
@@ -1412,8 +1412,8 @@ pub mod karaoke {
   pub const PANEL_CLIP_SIDE: f32 = css(35.0);
   pub const PANEL_CLIP_BELOW: f32 = css(20.0);
   /// Placement: `position: fixed; top: 0; left: 50%` and `width: min(380px, calc(100vw - 32px))` (`styles.css:8839-8844`), bottom corners
-  /// 28 px rounded corners (`border-radius: 0 0 28px 28px`, `8846`), background `--drawer-bg` = `surface-container-high-solid` (`8833`), shadow
-  /// `0 8px 32px rgba(0, 0, 0, 0.45)` (`8851`).
+  /// 28 px rounded corners (`border-radius: 0 0 28px 28px`), background `--drawer-bg` = `surface-container-high-solid`, shadow
+  /// `0 8px 32px rgba(0, 0, 0, 0.45)`.
   pub const PANEL_WIDTH: f32 = 380.0;
   pub const PANEL_MARGIN: f32 = 32.0;
   pub const PANEL_RADIUS: f32 = css(28.0);
@@ -1436,7 +1436,7 @@ pub mod karaoke {
   /// `mask-image: linear-gradient(to bottom, #000 0%, #000 calc(100% - 36px), transparent 100%)` (`styles.css:8916-8917`).
   pub const INNER_FADE: f32 = css(36.0);
   /// `.tvk-panel-inner`: `transform: translateY(-6px)` closed, `translateY(0)` open (`styles.css:8918`, `8923-8925`), `transition:
-  /// transform 220ms cubic-bezier(0.16, 1, 0.3, 1)` (`8919`): in both directions, without delay. The curve does not exceed 1.
+  /// transform 220ms cubic-bezier(0.16, 1, 0.3, 1)`: in both directions, without delay. The curve does not exceed 1.
   pub const INNER_OFFSET: f32 = css(6.0);
   pub const INNER_MS: f32 = 220.0;
   pub const INNER_CURVE: [f32; 4] = [0.16, 1.0, 0.3, 1.0];
@@ -2268,7 +2268,7 @@ pub mod motion {
   /// `border-radius .22s cubic-bezier(.2, 0, 0, 1)` (`styles.css:7509`).
   pub const RADIUS_MS: f32 = 220.0;
   pub const RADIUS_CURVE: [f32; 4] = [0.2, 0.0, 0.0, 1.0];
-  /// `.sp-card-cover { transition: transform 180ms ease }` (`styles.css:9371-9379`), `translateY(-2px)` on hover (`9380`).
+  /// `.sp-card-cover { transition: transform 180ms ease }` (`styles.css:9371-9379`), `translateY(-2px)` on hover.
   pub const CARD_MS: f32 = 180.0;
   pub const CARD_CURVE: [f32; 4] = HOVER_CURVE;
   /// `html` and `body`: `transition: background-color var(--transition-emphasized), color var(--transition-emphasized)`; the variable
@@ -2310,7 +2310,7 @@ pub mod touch {
   pub const HOVER_SHARE: f32 = 0.08;
   /// `.setting-item:hover { --hl: 4% }` (`styles.css:7520`, in `@media (hover: hover)`, `styles.css:7517`): `on-surface` at 4 % over the background
   /// of the row. `.setting-item` is in the `:is(...)` list: `--hl` follows `.18s ease` (`styles.css:7509`, like
-  /// `motion::HOVER`) and `body.perf` cuts the transition (`styles.css:7541`). No animated radius or ripple: the radius list (`7511-7515`)
+  /// `motion::HOVER`) and `body.perf` cuts the transition (`styles.css:7541`). No animated radius or ripple: the radius list
   /// does not contain `.setting-item`.
   pub const SETTING_HOVER_SHARE: f32 = 0.04;
   /// Pill radius: `28px` at rest, `18px` on hover (`styles.css:7511`, `7519`), in CSS pixels.
@@ -2412,7 +2412,7 @@ pub mod toast {
   pub const UNDO_PAD_Y: f32 = css(4.0);
   pub const UNDO_RADIUS: f32 = css(8.0);
   pub const UNDO_HOVER_ALPHA: f32 = 0.14;
-  /// Color of the `success` icon (`styles.css:4707`) and `warning` (`4715`).
+  /// Color of the `success` icon (`styles.css:4707`) and `warning`.
   pub const SUCCESS: Color = Color::from_rgb8(0x38, 0x8e, 0x3c);
   pub const WARNING: Color = Color::from_rgb8(0xf9, 0xa8, 0x25);
   /// `.riff-share-spinner-toast`: 44 px box, 14 px bottom radius (`styles.css:9707-9714`).
