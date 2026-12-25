@@ -245,6 +245,8 @@ pub struct MixJob {
 #[derive(Debug, Clone, PartialEq)]
 pub enum Effect {
   QueryScale,
+  /// Writes the graphics choice in `startup.json`, off the UI thread.
+  KeepGraphics(Value),
   /// Reads the country of the system, off the UI thread.
   SystemRegion,
   QueryMaximized,
@@ -577,6 +579,8 @@ pub struct App {
   pub(crate) undo_generation: u64,
   /// Development screen state, only with `--dev`.
   pub dev: Option<DevState>,
+  /// Graphics choice of a retried start, written once its window is open.
+  pub keep_graphics: Option<Value>,
   /// User data, saved in `user-data.json`.
   pub data: UserData,
   /// Plays and skips, saved in `listen-stats.json`.
@@ -687,6 +691,7 @@ impl App {
       undo: None,
       undo_generation: 0,
       dev: None,
+      keep_graphics: None,
       settings,
       last_theme_error: None,
       i18n: Arc::new(i18n),
@@ -836,6 +841,7 @@ impl App {
         let mut effects = vec![Effect::QueryScale];
         effects.extend(self.startup_tools());
         effects.extend(self.on_show(self.screen));
+        effects.extend(self.keep_graphics.take().map(Effect::KeepGraphics));
         if self.dev.is_some() {
           effects.extend([Effect::ListDevices, Effect::ListThemes]);
         }
@@ -2361,6 +2367,8 @@ pub struct StartArgs {
   pub files: Vec<PathBuf>,
   /// `--scene`: measures a scene, then exits.
   pub scene: Option<SceneArgs>,
+  /// Not an argument: graphics choice of a retried start, written once its window is open.
+  pub keep_graphics: Option<Value>,
 }
 
 impl StartArgs {
@@ -2576,6 +2584,7 @@ impl Program {
       app.months = ListenMonths::load(&months_file, riff_core::util::now_millis() as i64);
     }
     app.ui.prefs.translation = config::translation_enabled();
+    app.keep_graphics.clone_from(&args.keep_graphics);
     if args.bench_scroll.is_some() {
       app.screen = Screen::Liked;
     }
@@ -4287,6 +4296,10 @@ fn run(effect: Effect, backend: &Arc<Backend>) -> Task<Message> {
       })
     }
     Effect::Chrome(action) => chrome_task(action),
+    Effect::KeepGraphics(entry) => Task::future(tokio::task::spawn_blocking(move || {
+      crate::system::graphics::keep(entry);
+    }))
+    .discard(),
     Effect::SaveSettings(settings) => {
       static SETTINGS_GEN: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
       let generation = SETTINGS_GEN.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1;

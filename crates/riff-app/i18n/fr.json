@@ -1187,5 +1187,9 @@
  "They cannot come back into this Jam, unless they restart Riff.": "Cette personne ne pourra plus revenir dans ce Jam, sauf si elle redémarre Riff.",
  "Remove {name} from this Jam": "Retirer {name} de ce Jam",
  "The host removed you from this Jam": "L'hôte vous a retiré de ce Jam",
- "Vocal removal": "Suppression de la voix"
+ "Vocal removal": "Suppression de la voix",
+ "Riff could not open its window": "Riff n'a pas pu ouvrir sa fenêtre",
+ "No usable graphics card was found. Update the graphics driver of this PC, then start Riff again.": "Aucune carte graphique utilisable n'a été trouvée. Mettez à jour le pilote graphique de ce PC, puis relancez Riff.",
+ "Riff stopped while starting.": "Riff s'est arrêté au démarrage.",
+ "Log: {path}": "Journal : {path}"
 }

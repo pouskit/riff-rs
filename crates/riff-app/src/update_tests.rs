@@ -1357,6 +1357,30 @@ fn an_artist_result_opens_its_page_and_joins_the_history() {
 }
 
 #[test]
+fn the_graphics_choice_is_written_once_and_only_after_a_retry() {
+  let opened = || Message::WindowOpened {
+    position: None,
+    size: iced::Size::new(800.0, 600.0),
+  };
+  let written = |effects: Vec<Effect>| {
+    effects
+      .into_iter()
+      .filter(|effect| matches!(effect, Effect::KeepGraphics(_)))
+      .collect::<Vec<_>>()
+  };
+  let mut plain = app();
+  assert_eq!(written(plain.update(opened())), []);
+  let entry = json!({ "backend": "vulkan,gl", "version": "1.0.0" });
+  let mut retried = app();
+  retried.keep_graphics = Some(entry.clone());
+  assert_eq!(
+    written(retried.update(opened())),
+    [Effect::KeepGraphics(entry)]
+  );
+  assert_eq!(written(retried.update(opened())), []);
+}
+
+#[test]
 fn followed_artists_without_an_image_get_one() {
   let mut app = app();
   app.data.toggle_follow("Muse", None, None);

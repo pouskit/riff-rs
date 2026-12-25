@@ -6,6 +6,7 @@ pub mod channel;
 pub mod cli;
 pub mod control_cli;
 pub mod events;
+pub mod graphics;
 pub mod host;
 #[cfg(any(windows, target_os = "linux"))]
 pub mod hotkeys;
