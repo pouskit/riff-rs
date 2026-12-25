@@ -7,7 +7,11 @@ use super::{Invite, SystemEvent};
 use crate::jam::link;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock};
+use std::time::Duration;
 use tokio::sync::mpsc;
+
+/// Longest wait of a relaunched process for the one it replaces to leave the channel.
+const REPLACED_WAIT: Duration = Duration::from_secs(5);
 
 static RUNTIME: OnceLock<tokio::runtime::Runtime> = OnceLock::new();
 static SERVER: OnceLock<Server> = OnceLock::new();
@@ -139,6 +143,14 @@ fn open_events(launch: &Launch) -> mpsc::UnboundedSender<SystemEvent> {
     *slot = Some(rx);
   }
   tx
+}
+
+/// Relaunched process: the one it replaces may still hold the channel, which would make this one a second instance.
+pub fn wait_for_replaced() {
+  runtime().block_on(channel::wait_until_free(
+    &channel::channel_name(),
+    REPLACED_WAIT,
+  ));
 }
 
 /// Takes the local channel. Second instance: asks the first to show itself, then returns [`Outcome::Exit`].
