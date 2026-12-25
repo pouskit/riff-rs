@@ -74,12 +74,12 @@ fn start_shuffle(tag: &str, mode: &str, seed: u64) -> FakeHost {
 
 fn pick(fake: &FakeHost, queue: &[Value], current: &Value, context: &str) -> Option<Value> {
   let index = queue.iter().position(|track| track == current);
-  fake
-    .host
-    .shuffle_pick(
-      json!({ "queue": queue, "queue_index": index, "context": context, "current": current }),
-    )
-    .expect("plugin available")
+  let Some(reply) = fake.host.shuffle_pick(
+    json!({ "queue": queue, "queue_index": index, "context": context, "current": current }),
+  ) else {
+    panic!("plugin not available")
+  };
+  reply
     .recv_timeout(WAIT)
     .expect("reply")
     .expect("pick without error")

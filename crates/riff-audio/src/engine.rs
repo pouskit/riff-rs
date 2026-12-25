@@ -1372,7 +1372,7 @@ mod tests {
   use crate::mixer::Mixer;
   use crate::output::OutputNotifier;
   use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-  use std::sync::{Arc, Mutex};
+  use std::sync::{Arc, Mutex, PoisonError};
   use std::thread;
   use std::time::Instant;
 
@@ -1530,7 +1530,11 @@ mod tests {
       {
         notifier(OutputNotice::Lost("renderer crashed".to_string()));
       }
-      *self.state.notifier.lock().expect("lock") = Some(notifier);
+      *self
+        .state
+        .notifier
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner) = Some(notifier);
       let mut mixer = build(RATE);
       let stop = Arc::new(AtomicBool::new(false));
       let suspended = Arc::new(AtomicBool::new(false));
@@ -1549,7 +1553,7 @@ mod tests {
             state
               .captured
               .lock()
-              .expect("lock")
+              .unwrap_or_else(PoisonError::into_inner)
               .extend_from_slice(&left);
             let peak = left.iter().fold(0f32, |m, v| m.max(v.abs()));
             let previous = f64::from_bits(state.peak_bits.load(Ordering::Relaxed));
@@ -1559,7 +1563,7 @@ mod tests {
                 .store(f64::from(peak).to_bits(), Ordering::Relaxed);
             }
           }
-          let speed = *state.speed.lock().expect("lock");
+          let speed = *state.speed.lock().unwrap_or_else(PoisonError::into_inner);
           thread::sleep(Duration::from_micros(10_000 / u64::from(speed.max(1))));
         }
       });
