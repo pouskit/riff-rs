@@ -14,8 +14,6 @@ pub const fn css(px: f32) -> f32 {
   px * ZOOM
 }
 
-/// Icon size (18 CSS px SVG in Riff), in screen pixels.
-pub const ICON_SIZE: f32 = css(18.0);
 /// Play button icon (22 CSS px).
 pub const PLAY_ICON_SIZE: f32 = css(22.0);
 
@@ -39,7 +37,6 @@ pub mod text {
 pub mod radius {
   use super::css;
 
-  pub const XS: f32 = css(4.0);
   pub const S: f32 = css(8.0);
   pub const M: f32 = css(12.0);
   pub const L: f32 = css(16.0);
@@ -66,8 +63,6 @@ pub mod shell {
   pub const WINDOW_BUTTON_HEIGHT: f32 = css(28.0);
   /// Hover: `border-radius: 40%` of the button height (`styles.css:7522`).
   pub const WINDOW_BUTTON_HOVER_RADIUS: f32 = css(28.0 * 0.4);
-  /// `.titlebar-riff-icon` : 20 px.
-  pub const LOGO_SIZE: f32 = css(20.0);
   /// `.top-nav` : `height: 64px`.
   pub const TOP_NAV_HEIGHT: f32 = css(64.0);
   /// `.top-nav` : `padding: 0 24px`.
@@ -184,7 +179,6 @@ pub mod playbar {
   pub const TIME_GAP: f32 = css(12.0);
   /// `.scrubber-track-container` : `height: 28px` ; `.squiggly-canvas` : `height: 40px`.
   pub const SCRUBBER_HEIGHT: f32 = css(28.0);
-  pub const SCRUBBER_CANVAS_HEIGHT: f32 = css(40.0);
 
   /// `.playbar-right` : `gap: 12px; padding-right: 24px` ; `.volume-control-group` : `gap: 8px`.
   pub const RIGHT_GAP: f32 = css(12.0);
@@ -222,8 +216,6 @@ pub mod playbar {
 pub mod right_panel {
   use super::{css, playbar, shell, sidebar};
 
-  /// Default `--right-panel-width`, in CSS px (`styles.css:2139`, `app.js:14413`).
-  pub const DEFAULT_WIDTH: f32 = 340.0;
   /// Window width under which the panel takes no column: it is closed, and opens over the page.
   pub const DOCK_MIN_WINDOW: f32 = 1200.0;
   /// Least opacity of the panel background over the page, in immersive mode: its text would show through.
@@ -401,11 +393,9 @@ pub mod home {
   pub const TILE_HEART_ICON: f32 = 24.0;
   pub const TILE_EMPTY_ICON: f32 = css(26.0);
 
-  /// `.m3-spinner-container` of a pending card: 32 px, 24 px SVG, transparent background.
-  pub const SPINNER_BOX: f32 = css(32.0);
+  /// `.m3-spinner-container` of a pending card: 24 px SVG, transparent background.
   pub const SPINNER_SVG: f32 = css(24.0);
-  /// Trends loading: 48 px container with `surface-container` background, 36 px SVG, 24 px margin.
-  pub const SPINNER_BIG_BOX: f32 = css(48.0);
+  /// Trends loading: 36 px SVG, 24 px margin.
   pub const SPINNER_BIG_SVG: f32 = css(36.0);
   pub const SPINNER_BIG_MARGIN: f32 = css(24.0);
   /// `@keyframes m3Rotate` (`linear`) and `m3Dash`: 1.4 s (`styles.css:3360`, `3371`); circle `r = 18` for a 48 `viewBox`, stroke 4.
@@ -511,7 +501,6 @@ pub mod search {
   pub const REMOVE_ICON: f32 = 14.0;
   /// `.verified-check` : 14 px (`app.js:10023`) ; `.explicit-badge` : `margin-right: 6px` (`styles.css:9434`).
   pub const VERIFIED: f32 = 14.0;
-  pub const BADGE_GAP: f32 = css(6.0);
 }
 
 /// Track row `.track-row` (`createTrackRow`, `app.js:11157-11245`), measured in
@@ -637,9 +626,6 @@ pub mod search_results {
   pub const ANTICIPATE: f32 = 280.0;
   /// Spinner and "Retry" under the rows.
   pub const MORE_STAGE: f32 = css(40.0);
-  /// `.verified-check` : 14 px, `margin-left: 6px` (`styles.css:11080`).
-  pub const VERIFIED: f32 = 14.0;
-  pub const VERIFIED_MARGIN: f32 = css(6.0);
 
   /// `.search-icon-cover`: 22 px, `border-radius: 6px`, `margin-right: 12px` (`styles.css:408`); 18 px magnifier.
   pub const ICON_COVER: f32 = css(22.0);
@@ -651,9 +637,6 @@ pub mod search_results {
   pub const LOADER_PADDING_X: f32 = css(20.0);
   pub const LOADER_GAP: f32 = css(18.0);
   pub const LOADER_STAGE: f32 = css(96.0);
-  /// `STEP_MS` morphing step (`app.js:9959`) and full shape turn: `now % 3000` (`app.js:9971`).
-  pub const LOADER_STEP_SECS: f32 = 1.2;
-  pub const LOADER_TURN_SECS: f32 = 3.0;
   /// `on-surface` fill shares: 22 % while loading, 14 % on error (`styles.css:10411`, `10415`).
   pub const LOADER_FILL: f32 = 0.22;
   pub const LOADER_FILL_ERROR: f32 = 0.14;
@@ -811,8 +794,7 @@ pub mod sidebar {
   pub const LABEL_PADDING_X: f32 = css(10.0);
   pub const LABEL_PADDING_BOTTOM: f32 = css(4.0);
 
-  /// `.sb-lib-row` : `min-height: 76px; padding: 8px 10px; gap: 14px; border-radius: 16px` (`styles.css:11480-11483`).
-  pub const ROW_HEIGHT: f32 = css(76.0);
+  /// `.sb-lib-row` : `padding: 8px 10px; gap: 14px; border-radius: 16px` (`styles.css:11480-11483`).
   pub const ROW_PADDING_Y: f32 = css(8.0);
   pub const ROW_PADDING_X: f32 = css(10.0);
   pub const ROW_GAP: f32 = css(14.0);
@@ -1007,7 +989,6 @@ pub mod album_detail {
   pub const LAYOUT_PADDING_X: f32 = css(24.0);
   pub const LAYOUT_PADDING_BOTTOM: f32 = css(32.0);
   pub const SIDE_WIDTH: f32 = css(320.0);
-  pub const SIDE_MIN_WIDTH: f32 = css(260.0);
   pub const LAYOUT_GAP: f32 = css(44.0);
 
   /// `.album-side`: `gap: 14px; padding: 20px; border-radius: 24px`, `surface-container` background at 72 %
@@ -1046,7 +1027,6 @@ pub mod album_detail {
   /// `#album-detail-title`: `clamp(26px, 2.6vw, 36px)`, weight 700, `line-height: 1.15`, 3 lines at most
   /// (`styles.css:8569-8583`). `vw` is the viewport CSS width, i.e. the window width divided by the zoom.
   pub const TITLE_LINE: f32 = 1.15;
-  pub const TITLE_MAX_LINES: usize = 3;
   #[must_use]
   pub fn title_size(window_width: f32) -> f32 {
     css((window_width / super::ZOOM * 0.026).clamp(26.0, 36.0))
@@ -1102,9 +1082,6 @@ pub mod artist {
   /// `.artist-hero-img` : `brightness(.8)`, `object-position: center 25%` (`styles.css:1821-1833`).
   pub const HERO_BRIGHTNESS: f32 = 0.8;
   pub const HERO_FOCUS_Y: f32 = 0.25;
-  /// Image mask: opaque at the top, `0.85` at 60 %, transparent at the bottom (`styles.css:1830`).
-  pub const HERO_MASK_MID_AT: f32 = 0.6;
-  pub const HERO_MASK_MID: f32 = 0.85;
   /// `.artist-hero::after`: black at 25 % at the top, 45 % at mid-height, `surface-container-low` at the bottom (`styles.css:1810-1820`).
   pub const HERO_SHADE_TOP: f32 = 0.25;
   pub const HERO_SHADE_MID: f32 = 0.45;
@@ -1179,9 +1156,7 @@ pub mod artist {
   /// `.artist-albums-grid` : `repeat(auto-fill, minmax(156px, 1fr)); gap: 20px; padding: 8px 32px 32px` (`styles.css:2130`).
   pub const GRID_MIN: f32 = css(156.0);
   pub const GRID_GAP: f32 = css(20.0);
-  pub const GRID_PADDING_TOP: f32 = css(8.0);
   pub const GRID_PADDING_X: f32 = css(32.0);
-  pub const GRID_PADDING_BOTTOM: f32 = css(32.0);
 
   /// `renderM3Loader`: 52 px canvas, `padding: 48px 0`, shape at 72 % of the side, one shape every 1.2 s, turn in 4 s
   /// (`app.js:11846-11880`).
@@ -1369,10 +1344,6 @@ pub mod context_menu {
 pub mod karaoke {
   use super::css;
 
-  /// `.tv-karaoke`: `background: #0a0a0e !important` (`styles.css:6297-6299`), under the ambient background. The ambient fill is opaque and
-  /// covers the whole screen: this color is never visible and is not drawn (a second opaque fill under that one
-  /// would multiply the fade of `tvk-in` and `tvk-out`).
-  pub const BASE: [u8; 3] = [0x0a, 0x0a, 0x0e];
   /// Share of an orb's opacity present in a typical screen pixel (the orbs are blurred discs that do not cover everything):
   /// sets the layer opacity during `tvk-in` and `tvk-out`, see `visuals::orbs::GroupOpacity`. Tuned on scene 52a.
   pub const ORB_PRESENCE: f32 = 0.5;
@@ -1387,41 +1358,13 @@ pub mod karaoke {
   pub const COVER_SHADOW_ALPHA: f32 = 0.5;
   /// `.tv-karaoke-meta`: `opacity: 0.6` at rest with lyrics (`styles.css:6500`, `6835`).
   pub const IDLE_META_OPACITY: f32 = 0.6;
-  /// `.tv-karaoke-title` : `clamp(20px, 2.4vw, 30px)`, `font-weight: 700`, `line-height: 1.25` (`styles.css:6503-6511`).
-  pub const TITLE_LINE_HEIGHT: f32 = 1.25;
-  /// `.tv-karaoke-artist` : `clamp(14px, 1.6vw, 18px)`, `rgba(255,255,255,0.75)`, `line-height: 1.3` (`styles.css:6512-6521`).
-  pub const ARTIST_LINE_HEIGHT: f32 = 1.3;
-  pub const ARTIST_ALPHA: f32 = 0.75;
-  /// `.tv-karaoke-meta` : `gap: 8px` (`styles.css:6495`).
-  pub const META_GAP: f32 = css(8.0);
-  /// `.tv-side`: `gap: 24px` (`styles.css:6480`); `16px` without lyrics or in cover mode (`6618`, `6665`).
-  pub const SIDE_GAP: f32 = 24.0;
-  pub const CENTERED_GAP: f32 = 16.0;
-  /// `.tv-nolyrics` and `.tv-cover-mode`: title `28px`, artist `18px` at 70 %, width `min(600px, 90vw)`
-  /// (`styles.css:6640-6648`, `6681-6688`).
-  pub const CENTERED_TITLE: f32 = 28.0;
-  pub const CENTERED_ARTIST: f32 = 18.0;
-  pub const CENTERED_ARTIST_ALPHA: f32 = 0.7;
-  pub const CENTERED_META_WIDTH: f32 = css(600.0);
-  /// `.tvk-output` : `font-size: 13px`, `gap: 8px`, `opacity: 0.8` (`styles.css:6777-6792`).
-  pub const OUTPUT_SIZE: f32 = css(13.0);
-  pub const OUTPUT_GAP: f32 = css(8.0);
-  pub const OUTPUT_ALPHA: f32 = 0.8;
   /// `#tvk-output-name`: `mask-image` over the last 28 pixels, i.e. about four characters (`styles.css:6798-6807`).
   pub const OUTPUT_FADE_CHARS: usize = 4;
-  /// `.tvk-controls .control-btn`: 44 px, `rgba(255,255,255,0.16)`, hover 0.28, press 0.36 (`styles.css:6710-6735`).
-  pub const SKIP_SIZE: f32 = css(44.0);
-  pub const SKIP_ALPHA: f32 = 0.16;
-  pub const SKIP_HOVER_ALPHA: f32 = 0.28;
-  pub const SKIP_PRESS_ALPHA: f32 = 0.36;
   /// `.tvk-controls .btn-play-pause`: 56 px high, 78 px while playing (radius 20) or 56 px when stopped (radius 28), in a
   /// `.play-pause-wrapper` of 70 px (`styles.css:3027-3029`, `6743-6773`); `gap: 16px` between the three (`6703`).
   pub const PLAY_HEIGHT: f32 = 56.0;
   pub const PLAY_WIDTH_PLAYING: f32 = 78.0;
-  pub const PLAY_RADIUS_PLAYING: f32 = 20.0;
-  pub const PLAY_RADIUS_PAUSED: f32 = 28.0;
   pub const PLAY_WRAPPER: f32 = 70.0;
-  pub const CONTROLS_GAP: f32 = 16.0;
   /// `.tvk-controls` : `margin-top: 8px` ; `.tvk-output` : `margin-bottom: -6px` ; `.tvk-progress-row` : `margin-top: 6px`.
   pub const CONTROLS_MARGIN_TOP: f32 = 8.0;
   pub const OUTPUT_MARGIN_BOTTOM: f32 = -6.0;
@@ -1437,16 +1380,6 @@ pub mod karaoke {
   pub const SCRUB_WAVE_LENGTH: f32 = 42.0;
   pub const SCRUB_AMPLITUDE: f32 = 5.0;
   pub const SCRUB_WIDTH: f32 = 9.5;
-  /// `.tv-karaoke-close`: 44 px, no background, hover `rgba(255,255,255,0.12)`; top right corner at 28 px (`styles.css:6432-6449`,
-  /// `8766-8778`); the cover button is at `right: 80px`, i.e. 8 px before the close button.
-  pub const CORNER_SIZE: f32 = css(44.0);
-  pub const CORNER_MARGIN: f32 = css(28.0);
-  pub const CORNER_GAP: f32 = css(8.0);
-  pub const CORNER_HOVER_ALPHA: f32 = 0.12;
-  /// `#tvk-top-hover-zone`: 320 x 70 px at the top center (`styles.css:8779-8788`).
-  pub const HOVER_ZONE: (f32, f32) = (css(320.0), css(70.0));
-  /// `.tvk-visualizer`: `clamp(52px, 8.5vh, 84px)` high, `min(760, max(360, 64vw))` wide (`app.js:2847-2857`).
-  pub const BARS_MAX_HEIGHT: f32 = 84.0;
 
   /// `@keyframes tvk-in`: `from { opacity: 0; transform: scale(0.96) translateY(32px) }` (`styles.css:6266-6269`). The `translateY` is
   /// in the already scaled frame: measured `matrix(0.96, 0, 0, 0.96, 0, 30.72)` at t = 0 of `12-karaoke` (`samples.json`).
@@ -1789,11 +1722,9 @@ pub mod settings {
   pub const GROUP_OUTER: f32 = css(28.0);
   pub const GROUP_INNER: f32 = css(6.0);
 
-  /// `.setting-item` without `.setting-hint`: `min-height: 48px; padding: 10px 16px`; with: `min-height: 60px; padding: 14px 18px` (`styles.css:3482-3492`).
-  pub const ROW_MIN_HEIGHT: f32 = css(48.0);
+  /// `.setting-item` without `.setting-hint`: `padding: 10px 16px`; with: `padding: 14px 18px` (`styles.css:3482-3492`).
   pub const ROW_PADDING_Y: f32 = css(10.0);
   pub const ROW_PADDING_X: f32 = css(16.0);
-  pub const ROW_HINT_MIN_HEIGHT: f32 = css(60.0);
   pub const ROW_HINT_PADDING_Y: f32 = css(14.0);
   pub const ROW_HINT_PADDING_X: f32 = css(18.0);
   /// `.setting-item` : `gap: 8px` ; `.setting-item-top` : `gap: 14px`, 13 px (`styles.css:3493-3515`).
@@ -1836,8 +1767,6 @@ pub mod settings {
   pub const DROPDOWN_PADDING_X: f32 = css(14.0);
   pub const DROPDOWN_RADIUS: f32 = css(12.0);
   pub const DROPDOWN_TEXT: f32 = css(14.0 * FONT_SCALE);
-  /// `#icon-pack-dropdown` : 236 px (`styles.css:4838`).
-  pub const DROPDOWN_INLINE_WIDTH: f32 = css(236.0);
 
   /// `.theme-mode-toggle` and `.theme-mode-btn`: `padding: 4px`, `gap: 4px`, `6px 16px` buttons, 12 px (`styles.css:4784-4804`).
   pub const SEGMENT_PADDING: f32 = css(4.0);
@@ -1854,11 +1783,6 @@ pub mod settings {
   /// `.settings-close-circle`: `outline` border at 60 %; `.settings-close-esc`: opacity 0.7.
   pub const CLOSE_BORDER_SHARE: f32 = 0.60;
   pub const CLOSE_ESC_OPACITY: f32 = 0.7;
-
-  /// `.btn-outline-pill` of the rows: `padding: 2px 10px`, 12 px, `surface-container-high` background (`styles.css:3323-3335`, `index.html:1127`).
-  pub const PILL_PADDING_Y: f32 = css(2.0);
-  pub const PILL_PADDING_X: f32 = css(10.0);
-  pub const PILL_TEXT: f32 = css(12.0 * FONT_SCALE);
 
   /// Storage, Advanced, About, Custom themes, Plugins and Account categories.
   pub mod system {
@@ -1881,11 +1805,9 @@ pub mod settings {
     pub const SIGN_BTN_TEXT: f32 = css(12.5);
     /// Proxy buttons: `height: 38px`, "+" 18 px weight 600 on a 42 px mini, "Test" 12 px (`index.html:2385-2387`).
     pub const PROXY_HEIGHT: f32 = css(38.0);
-    pub const PROXY_ADD_MIN_WIDTH: f32 = css(42.0);
     pub const PROXY_ADD_TEXT: f32 = css(18.0);
     pub const PROXY_TEST_TEXT: f32 = css(12.0);
-    /// `.proxy-manager-box`: `margin-top: 12px; gap: 10px`; `.proxy-list-item`: `padding: 8px 12px`, 14 px corners, list with `gap: 6px` (`index.html:2383`, `styles.css:9935-9960`).
-    pub const PROXY_TOP: f32 = css(12.0);
+    /// `.proxy-manager-box`: `gap: 10px`; `.proxy-list-item`: `padding: 8px 12px`, 14 px corners, list with `gap: 6px` (`index.html:2383`, `styles.css:9935-9960`).
     pub const PROXY_GAP: f32 = css(10.0);
     pub const PROXY_INPUT_GAP: f32 = css(8.0);
     pub const PROXY_ITEM_PADDING_Y: f32 = css(8.0);
@@ -1956,7 +1878,6 @@ pub mod settings {
     pub const DISCORD_BLURPLE: Rgb8 = (0x58, 0x65, 0xF2);
     pub const COOKIE: f32 = css(70.0);
     pub const COOKIE_COLOR: Rgb8 = (0xD7, 0xC2, 0xFF);
-    pub const COOKIE_LOGO: f32 = css(46.0);
     pub const COOKIE_LOGO_COLOR: Rgb8 = (0x36, 0x28, 0x4E);
     /// `.riff-float-logo`: `#492E7D` at 85 %, sizes 24, 28, 17 px; positions as shares of the banner (`styles.css:9539-9569`).
     pub const FLOAT_COLOR: Rgb8 = (0x49, 0x2E, 0x7D);
@@ -2065,8 +1986,6 @@ pub mod settings {
   pub const SWATCH_MARGIN_TOP: f32 = css(4.0);
   pub const SWATCH_RING: f32 = css(3.0);
   pub const SWATCH_RING_OFFSET: f32 = css(3.0);
-  /// `.theme-custom-color-btn svg`: 14 px cross (`index.html:1549`).
-  pub const SWATCH_PLUS: f32 = css(14.0);
 
   /// `.btn-pill-primary` and `.btn-outline-pill`: 40 px high, 14 px, weight 500; `padding` of 24 px (filled) or 20 px (outline) (`styles.css:3303-3345`).
   pub const BUTTON_HEIGHT: f32 = css(40.0);
@@ -2112,7 +2031,6 @@ pub mod audio {
   pub const TITLE_GAP: f32 = css(8.0);
   /// `.btn-icon-pill`: 36 x 36 (`styles.css:3285`), 16 px SVG (`index.html:2947`).
   pub const CLOSE_SIZE: f32 = css(36.0);
-  pub const CLOSE_ICON: f32 = css(16.0);
 
   /// `.audio-menu-card.connected-editor .audio-tabs` : `flex: 0 0 150px` (`styles.css:7596`).
   pub const TABS_WIDTH: f32 = css(150.0);
@@ -2257,7 +2175,6 @@ pub mod audio {
   pub const COLLAPSE_CURVE: [f32; 4] = [0.2, 0.0, 0.0, 1.0];
   /// `connectedContentIn 320ms cubic-bezier(0.2, 0, 0, 1) both` on the header and `.audio-modal-layout`: `0%, 30%` opacity 0 and `translateY(8px)`,
   /// `100%` at identity (`styles.css:7587`, `7591`). The curve applies to the 30 % - 100 % segment.
-  pub const CONTENT_IN_MS: f32 = 320.0;
   pub const CONTENT_HOLD: f32 = 0.3;
   pub const CONTENT_OFFSET: f32 = css(8.0);
   pub const CONTENT_CURVE: [f32; 4] = [0.2, 0.0, 0.0, 1.0];
@@ -2540,7 +2457,6 @@ pub mod halo {
   /// (`app.js:16791`, `16966-16971`).
   pub const RATE_FACTOR: f32 = 0.1;
   pub const RATE_EPSILON: f32 = 0.01;
-  pub const RATE_PLAYING: f32 = 1.0;
   pub const RATE_PAUSED: f32 = 0.25;
   /// One turn in 14 s at speed 1 (`baseSpeed`, `app.js:16977`), no 64 ms cap (`app.js:16974`).
   pub const TURN_MS: f32 = 14_000.0;
