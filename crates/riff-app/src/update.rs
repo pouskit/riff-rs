@@ -3434,6 +3434,11 @@ impl App {
         self.refresh_listening();
         Vec::new()
       }
+      // The proxy may have refused a request since the start.
+      Screen::Settings => {
+        self.ui.manage.storage.system_proxy = riff_core::net::system_proxy::shared().notice();
+        Vec::new()
+      }
       _ => Vec::new(),
     }
   }

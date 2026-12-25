@@ -688,6 +688,9 @@ fn system_proxy_line(app: &App) -> Option<String> {
       .i18n
       .t("System proxy in use: {proxy}")
       .replace("{proxy}", proxy),
+    Notice::Credentials => app
+      .i18n
+      .t("The proxy asks for a user name and a password"),
     Notice::Script => app.i18n.t(
       "Your PC uses an automatic proxy script (PAC). Riff cannot read it: ask for a fixed proxy address and set it in Windows.",
     ),
