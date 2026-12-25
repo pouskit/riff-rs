@@ -2,7 +2,7 @@ use crate::app::{App, Effect, Message};
 use crate::i18n::I18n;
 use crate::library::FAVORITES_SCOPE;
 use crate::listen_stats::{ListenStats, Stat};
-use crate::rule_lists::{RuleRow, RulesDraft, RulesMessage};
+use crate::rule_lists::{Preset, RuleRow, RulesDraft, RulesMessage};
 use crate::rules::{Condition, Kind, MAX_CONDITIONS, MAX_LIMIT, RuleSort, Rules};
 use crate::settings::NativeSettings;
 use crate::ui::{ListCommand, ListId, ListRef, Modal, PlayerMessage, TrackCommand, UiMessage};
@@ -400,6 +400,48 @@ fn the_name_typed_for_a_new_playlist_stays_in_the_rules_window() {
   edit(&mut app, RulesMessage::New);
   assert_eq!(draft(&app).name, "Rare");
   assert!(draft(&app).ready());
+}
+
+#[test]
+fn a_preset_is_ready_to_save_and_keeps_a_name_typed_by_hand() {
+  let mut app = app();
+  edit(&mut app, RulesMessage::New);
+  for preset in Preset::ALL {
+    edit(&mut app, RulesMessage::Preset(preset));
+    assert_eq!(draft(&app).name, preset.label());
+    assert!(draft(&app).ready(), "{preset:?}");
+  }
+  assert_eq!(draft(&app).rows, [row(Kind::PlayedMoreThan, "0")]);
+  assert_eq!(draft(&app).limit, "50");
+  ui(&mut app, UiMessage::ModalName("Mine".to_string()));
+  edit(&mut app, RulesMessage::Preset(Preset::RarelyPlayed));
+  assert_eq!(draft(&app).name, "Mine");
+  assert_eq!(
+    draft(&app).rows,
+    [row(Kind::Liked, ""), row(Kind::PlayedFewerThan, "3")]
+  );
+  assert!(draft(&app).limit.is_empty());
+  ui(&mut app, UiMessage::ModalConfirm);
+  let id = app.ui.playlist_id.clone().expect("its page");
+  assert!(app.data.is_smart(&id));
+  assert_eq!(
+    app.data.playlist(&id).unwrap().name.as_deref(),
+    Some("Mine")
+  );
+}
+
+#[test]
+fn the_forgotten_preset_leaves_out_what_was_never_or_just_played() {
+  const DAY: i64 = 86_400_000;
+  let mut app = app();
+  let now = riff_core::util::now_millis() as i64;
+  app.stats = heard(&["a", "b"]);
+  for (at, stat) in app.stats.tracks.values_mut().enumerate() {
+    stat.last = now - if at == 0 { 200 * DAY } else { DAY };
+  }
+  edit(&mut app, RulesMessage::New);
+  edit(&mut app, RulesMessage::Preset(Preset::Forgotten));
+  assert_eq!(draft(&app).matches, 1);
 }
 
 #[test]

@@ -23,6 +23,73 @@ pub enum RuleRow {
   Newer(Value),
 }
 
+/// Ready-made rules offered for a new smart playlist, in the order of the window.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Preset {
+  RecentlyAdded,
+  RarelyPlayed,
+  Forgotten,
+  MostPlayed,
+}
+
+impl Preset {
+  pub const ALL: [Self; 4] = [
+    Self::RecentlyAdded,
+    Self::RarelyPlayed,
+    Self::Forgotten,
+    Self::MostPlayed,
+  ];
+
+  /// Its button, and the name of the playlist.
+  #[must_use]
+  pub const fn label(self) -> &'static str {
+    match self {
+      Self::RecentlyAdded => "Recently added",
+      Self::RarelyPlayed => "Liked but rarely played",
+      Self::Forgotten => "Not played for 6 months",
+      Self::MostPlayed => "Most played",
+    }
+  }
+
+  fn rules(self) -> Rules {
+    let (conditions, sort, limit) = match self {
+      Self::RecentlyAdded => (
+        vec![Condition::Number(Kind::AddedWithin, 30)],
+        RuleSort::AddedDesc,
+        None,
+      ),
+      Self::RarelyPlayed => (
+        vec![
+          Condition::Flag(Kind::Liked),
+          Condition::Number(Kind::PlayedFewerThan, 3),
+        ],
+        RuleSort::LongestUnplayed,
+        None,
+      ),
+      // Heard at least once: a track added yesterday is not a forgotten one.
+      Self::Forgotten => (
+        vec![
+          Condition::Number(Kind::NotPlayedWithin, 180),
+          Condition::Number(Kind::PlayedMoreThan, 0),
+        ],
+        RuleSort::MostPlayed,
+        None,
+      ),
+      Self::MostPlayed => (
+        vec![Condition::Number(Kind::PlayedMoreThan, 0)],
+        RuleSort::MostPlayed,
+        Some(50),
+      ),
+    };
+    Rules {
+      conditions,
+      sort,
+      limit,
+      ..Rules::default()
+    }
+  }
+}
+
 /// Content of the editor.
 #[derive(Debug, Clone, PartialEq)]
 pub struct RulesDraft {
@@ -90,17 +157,22 @@ impl RulesDraft {
 
   /// `None` for an ordinary playlist.
   fn of(playlist: &Playlist) -> Option<Self> {
-    let rules = playlist.rules.clone()?;
-    Some(Self {
+    let mut draft = Self {
       id: playlist.id.clone(),
       name: playlist.name.clone().unwrap_or_default(),
-      rows: rules.conditions.iter().map(RuleRow::of).collect(),
-      limit: rules
-        .limit
-        .map_or_else(String::new, |limit| limit.to_string()),
-      rules,
-      matches: 0,
-    })
+      ..Self::new()
+    };
+    draft.fill(playlist.rules.clone()?);
+    Some(draft)
+  }
+
+  /// Shows `rules` in place of the ones of the editor.
+  fn fill(&mut self, rules: Rules) {
+    self.rows = rules.conditions.iter().map(RuleRow::of).collect();
+    self.limit = rules
+      .limit
+      .map_or_else(String::new, |limit| limit.to_string());
+    self.rules = rules;
   }
 
   /// The rules as the editor shows them, lines not filled in left out.
@@ -153,6 +225,7 @@ impl RulesDraft {
       }
       RulesMessage::Limit(typed) => self.limit = digits(&typed, MAX_LIMIT),
       RulesMessage::New
+      | RulesMessage::Preset(_)
       | RulesMessage::Edit(_)
       | RulesMessage::Convert(_)
       | RulesMessage::Add
@@ -164,6 +237,7 @@ impl RulesDraft {
 #[derive(Debug, Clone)]
 pub enum RulesMessage {
   New,
+  Preset(Preset),
   Edit(String),
   Convert(String),
   /// At least one rule, instead of all of them.
@@ -192,6 +266,19 @@ impl App {
         None => Vec::new(),
       },
       RulesMessage::Convert(id) => self.convert_rules(id),
+      RulesMessage::Preset(preset) => {
+        let names = Preset::ALL.map(|preset| self.i18n.t(preset.label()));
+        if let Some(Modal::Rules(draft)) = &mut self.ui.modal {
+          draft.fill(preset.rules());
+          // A name typed by hand stays, the one of another preset does not.
+          let typed = draft.name.trim();
+          if typed.is_empty() || names.iter().any(|name| name == typed) {
+            draft.name = self.i18n.t(preset.label());
+          }
+          self.count_draft();
+        }
+        Vec::new()
+      }
       message => {
         if let Some(Modal::Rules(draft)) = &mut self.ui.modal {
           draft.apply(message);
