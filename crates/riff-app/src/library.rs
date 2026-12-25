@@ -178,11 +178,15 @@ pub fn split_artist_tokens(raw: &str) -> Vec<ArtistToken> {
     }
   };
   for separator in ARTIST_SEPARATOR.find_iter(&clean) {
-    push_name(&clean[last..separator.start()], &mut tokens);
+    if let Some(name) = clean.get(last..separator.start()) {
+      push_name(name, &mut tokens);
+    }
     tokens.push(ArtistToken::Sep(separator.as_str().to_string()));
     last = separator.end();
   }
-  push_name(&clean[last..], &mut tokens);
+  if let Some(name) = clean.get(last..) {
+    push_name(name, &mut tokens);
+  }
   // Single name: the original text (`parts.length <= 1`).
   if tokens
     .iter()
@@ -4196,5 +4200,16 @@ mod tests {
       data.ytm_signed_in();
       assert_eq!(data.ytm_sync.state, YtmSyncState::Ok);
     }
+  }
+
+  #[test]
+  fn artist_tokens_keep_their_separators_in_any_script() {
+    let name = |text: &str| ArtistToken::Artist(text.to_string());
+    let sep = |text: &str| ArtistToken::Sep(text.to_string());
+    assert_eq!(
+      split_artist_tokens("é, 日 & é日"),
+      vec![name("é"), sep(", "), name("日"), sep(" & "), name("é日")]
+    );
+    assert_eq!(split_artist_tokens(""), vec![name("Unknown artist")]);
   }
 }

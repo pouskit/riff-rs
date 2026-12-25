@@ -93,7 +93,8 @@ impl RenderCache {
         Some(img)
       }
       Err(err) => {
-        tracing::warn!(%err, key = &key[..key.len().min(12)], "removing unreadable wallpaper cache entry");
+        let short = key.get(..key.floor_char_boundary(12)).unwrap_or(key);
+        tracing::warn!(%err, key = short, "removing unreadable wallpaper cache entry");
         let _ = fs::remove_file(&path);
         None
       }
@@ -282,5 +283,17 @@ mod tests {
     assert_eq!(store.load_key(), None);
     store.save(Some("abc|sig"), "Track", "Artist");
     assert_eq!(store.load_key().as_deref(), Some("abc|sig"));
+  }
+
+  #[test]
+  fn a_corrupt_entry_of_any_key_is_removed() {
+    let dir = TempDir::new("wallpaper-cache-keys");
+    let cache = RenderCache::new(dir.to_path_buf(), true, 2, 10_000_000);
+    for key in ["a日日日日日", "é", ""] {
+      let path = cache.entry_path(key);
+      std::fs::write(&path, "é日").expect("entry");
+      assert!(cache.get(key).is_none());
+      assert!(!path.exists(), "{key}");
+    }
   }
 }

@@ -9,6 +9,8 @@ license = "MIT"
 version = "1.0.0"
 
 [workspace.lints.clippy]
+# A byte range inside a character panics: cut with `get`, `split_once` or `floor_char_boundary`.
+string_slice = "warn"
 
 # Reduced debug info: full .pdb files (~700 MB per executable) dominated link times.
 # Line numbers remain in panics and backtraces; dependencies have no debug info.

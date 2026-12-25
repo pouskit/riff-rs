@@ -2105,7 +2105,7 @@ mod tests {
         kept.push('\n');
         continue;
       }
-      let end = format!("{}}}", &line[..line.len() - code.len()]);
+      let end = format!("{}}}", line.split_at(line.len() - code.len()).0);
       let mut opened = false;
       for line in lines.by_ref() {
         if opened {
@@ -2152,8 +2152,9 @@ mod tests {
       .flat_map(|call| {
         source
           .match_indices(call)
-          .filter(|(at, _)| !source[..*at].ends_with(|c: char| c.is_alphanumeric() || c == '_'))
-          .filter_map(|(at, _)| source[at + call.len()..].trim_start().strip_prefix('"'))
+          .map(|(at, _)| source.split_at(at))
+          .filter(|(before, _)| !before.ends_with(|c: char| c.is_alphanumeric() || c == '_'))
+          .filter_map(move |(_, from)| from.strip_prefix(call)?.trim_start().strip_prefix('"'))
           .map(unescape)
       })
       .collect()

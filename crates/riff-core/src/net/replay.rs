@@ -155,10 +155,12 @@ impl Id {
     // `redact` masks the value of secret parameters: without this, `code=a` and `code=b` would have the same key. The
     // value only enters through its digest, never in plaintext, neither in the file name nor in the fixture URL.
     for (key, value) in secret_pairs(url) {
-      let digest = hex(&Sha256::digest(value.as_bytes()));
-      let _ = write!(material, "\n{key}:{}", &digest[..16]);
+      let mut digest = hex(&Sha256::digest(value.as_bytes()));
+      digest.truncate(16);
+      let _ = write!(material, "\n{key}:{digest}");
     }
-    let hash = hex(&Sha256::digest(material.as_bytes()))[..32].to_string();
+    let mut hash = hex(&Sha256::digest(material.as_bytes()));
+    hash.truncate(32);
     let mut host = url.host_str().unwrap_or("").to_string();
     if let Some(port) = url.port() {
       let _ = write!(host, "_{port}");
@@ -814,5 +816,23 @@ mod tests {
       .err()
       .unwrap();
     assert!(matches!(err, Error::NotImage));
+  }
+
+  #[test]
+  fn a_secret_of_any_script_or_empty_gives_its_own_fixed_width_key() {
+    let names: std::collections::HashSet<String> = ["é", "日", ""]
+      .iter()
+      .map(|secret| {
+        let asked = url(&format!("https://h.example/é/日?code={secret}"));
+        let path = fixture_path(Path::new(""), "GET", &asked, b"");
+        path.file_stem().unwrap().to_string_lossy().into_owned()
+      })
+      .collect();
+    assert_eq!(names.len(), 3);
+    assert!(
+      names
+        .iter()
+        .all(|name| name.len() == 32 && name.bytes().all(|b| b.is_ascii_hexdigit()))
+    );
   }
 }

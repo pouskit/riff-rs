@@ -271,7 +271,7 @@ async fn vibe_alternates_the_radios_of_two_seeds() {
   let ids = found(&out);
   assert_eq!(ids.len(), 6);
   for pair in ids.chunks(2) {
-    assert_ne!(&pair[0][..6], &pair[1][..6], "{ids:?}");
+    assert_ne!(pair[0].split_at(6).0, pair[1].split_at(6).0, "{ids:?}");
   }
   assert_eq!(out["profile"], json!({}));
   let profile = json!({ "topArtists": ["Top Artist"], "trackCount": 9 });

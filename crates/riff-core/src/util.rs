@@ -282,13 +282,14 @@ pub fn get_track_normalized_key(artist: &str, title: &str) -> String {
 pub fn base_title(title: &str) -> String {
   let lower = title.to_lowercase();
   let head = lower
-    .find(['(', '['])
-    .map_or(lower.as_str(), |at| &lower[..at]);
+    .split_once(['(', '['])
+    .map_or(lower.as_str(), |(head, _)| head);
   let head = [" - ", " – ", " — "]
     .iter()
-    .filter_map(|sep| head.find(sep))
-    .min()
-    .map_or(head, |at| &head[..at]);
+    .filter_map(|sep| head.split_once(sep))
+    .map(|(head, _)| head)
+    .min_by_key(|head| head.len())
+    .unwrap_or(head);
   let base = collapse_alnum_spaces(head);
   if base.is_empty() {
     collapse_alnum_spaces(&lower)
@@ -387,4 +388,23 @@ pub fn upgrade_artwork_url(u: &str) -> String {
   let s2 = r2.replace(&s1, "/picture/$1/1000x1000-");
   let s3 = r3.replace(&s2, "=w1400-h1400-l90-rj");
   r4.replace(&s3, "-t1080x1080.$1").into_owned()
+}
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+
+  #[test]
+  fn the_base_of_a_title_is_cut_before_its_suffix_in_any_script() {
+    for (title, base) in [
+      ("Été (日 remix)", "été"),
+      ("日 [é]", "日"),
+      ("日 - é – live", "日"),
+      ("é — 日 - live", "é"),
+      ("(é) 日", "é 日"),
+      ("", ""),
+    ] {
+      assert_eq!(base_title(title), base, "{title}");
+    }
+  }
 }

@@ -93,7 +93,10 @@ fn remove_headers(text: &str) -> String {
   BRACKETS
     .replace_all(text, |caps: &regex::Captures<'_>| {
       let whole = &caps[0];
-      let inner = &whole[1..whole.len() - 1];
+      let inner = whole
+        .strip_prefix('[')
+        .and_then(|rest| rest.strip_suffix(']'))
+        .unwrap_or(whole);
       if KEPT_BRACKET.is_match(inner) {
         whole.to_string()
       } else {
@@ -126,7 +129,9 @@ pub fn parse_enhanced_words(line: &str, line_end: f64) -> Vec<Word> {
   let mut words = Vec::with_capacity(tags.len());
   for (index, &(start, _, text_start)) in tags.iter().enumerate() {
     let next = tags.get(index + 1);
-    let text = line[text_start..next.map_or(line.len(), |tag| tag.1)].trim();
+    let text = line
+      .get(text_start..next.map_or(line.len(), |tag| tag.1))
+      .map_or("", str::trim);
     if text.is_empty() {
       continue;
     }
@@ -645,17 +650,17 @@ pub fn split_parens(text: &str) -> GradientText {
   let mut cursor = 0;
   for caps in PAREN.captures_iter(line) {
     let whole = caps.get(0).expect("group 0");
-    joined.push_str(&line[cursor..whole.start()]);
+    joined.extend(line.get(cursor..whole.start()));
     joined.push(' ');
     cursor = whole.end();
     let inner = caps[1].trim();
     if !inner.is_empty() {
       parens.push(format!("({inner})"));
-      first.get_or_insert(utf16(&line[..whole.start()]));
-      last = utf16(&line[..whole.end()]);
+      first.get_or_insert(line.get(..whole.start()).map_or(0, utf16));
+      last = line.get(..whole.end()).map_or(0, utf16);
     }
   }
-  joined.push_str(&line[cursor..]);
+  joined.extend(line.get(cursor..));
   let main = SPACES.replace_all(&joined, " ").trim().to_string();
   if main.is_empty() {
     return GradientText {
@@ -1066,5 +1071,20 @@ mod tests {
     assert_eq!(reply("x".repeat(500).into()).map(|s| s.len()), Some(40));
     assert_eq!(reply("".into()), None);
     assert_eq!(reply(12.into()), None);
+  }
+
+  #[test]
+  fn headers_words_and_parentheses_are_cut_in_any_script() {
+    assert_eq!(remove_headers("[é] a [intro 日][日]"), " a [intro 日]");
+    assert_eq!(remove_headers(""), "");
+    let words = parse_enhanced_words("<00:01.00>é <00:02.00>日", 3.0);
+    let texts: Vec<&str> = words.iter().map(|word| word.text.as_str()).collect();
+    assert_eq!(texts, ["é", "日"]);
+    assert!(parse_enhanced_words("", 1.0).is_empty());
+    let split = split_parens("é (日) é");
+    assert_eq!((split.main.as_str(), split.paren.as_str()), ("é é", "(日)"));
+    assert!((split.start_ratio - 2.0 / 7.0).abs() < 1e-5);
+    assert!((split.end_ratio - 5.0 / 7.0).abs() < 1e-5);
+    assert_eq!(split_parens("").main, "");
   }
 }

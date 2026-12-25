@@ -603,46 +603,36 @@ fn decode_entities(text: &str) -> String {
 fn extract_genius_lyrics(html: &str) -> String {
   const MARKER: &str = "data-lyrics-container=\"true\"";
   let mut lyrics = String::new();
-  let mut pos = 0usize;
-  while let Some(rel) = html[pos..].find(MARKER) {
-    let idx = pos + rel;
-    let Some(gt) = html[idx..].find('>') else {
+  let mut rest = html;
+  while let Some((_, tag)) = rest.split_once(MARKER) {
+    let Some((_, content)) = tag.split_once('>') else {
       break;
     };
-    let content_start = idx + gt + 1;
-    let mut depth = 1i32;
-    let mut cur = content_start;
-    while depth > 0 && cur < html.len() {
-      let next_open = html[cur..].find("<div").map(|p| p + cur);
-      let Some(next_close) = html[cur..].find("</div>").map(|p| p + cur) else {
-        break;
-      };
-      if let Some(open) = next_open.filter(|o| *o < next_close) {
+    // The container ends at the first `</div>` that no nested `<div` accounts for.
+    let mut depth = 1usize;
+    let mut opens = content.match_indices("<div").peekable();
+    let end = content.match_indices("</div>").find(|&(close, _)| {
+      while opens.next_if(|&(open, _)| open < close).is_some() {
         depth += 1;
-        cur = open + 4;
-      } else {
-        depth -= 1;
-        if depth == 0 {
-          if !lyrics.is_empty() {
-            lyrics.push('\n');
-          }
-          lyrics.push_str(&html[content_start..next_close]);
-          pos = next_close + 6;
-          break;
-        }
-        cur = next_close + 6;
       }
-    }
-    if depth > 0 {
+      depth -= 1;
+      depth == 0
+    });
+    let Some((block, after)) = end.and_then(|(close, _)| content.split_at_checked(close)) else {
       break;
+    };
+    if !lyrics.is_empty() {
+      lyrics.push('\n');
     }
+    lyrics.push_str(block);
+    rest = after;
   }
   let text = RE_BR.replace_all(&lyrics, "\n");
   let text = RE_TAGS.replace_all(&text, "");
   let text = decode_entities(&text);
   let text = RE_GENIUS_SECTION
     .replace_all(&text, |c: &regex::Captures| {
-      let inner = c[0][1..].to_lowercase();
+      let inner = c[0].strip_prefix('[').unwrap_or(&c[0]).to_lowercase();
       let keep = ["instrumental", "music", "intro", "outro", "solo"]
         .iter()
         .any(|w| {
@@ -1269,6 +1259,24 @@ mod tests {
     ] {
       let (outcome, ..) = run((100, first), second.map(|v| (100, v))).await;
       assert_eq!(outcome, Outcome::Nothing { answered });
+    }
+  }
+
+  #[test]
+  fn a_genius_page_gives_its_containers_whatever_the_script() {
+    let page = concat!(
+      r#"<div data-lyrics-container="true">é<br/>[Refrain é]<br/><div>日</div> fin</div>"#,
+      r#"<p>日</p><div data-lyrics-container="true">[Intro 日]<br/>é日</div>é"#,
+    );
+    assert_eq!(extract_genius_lyrics(page), "é\n\n日 fin\n[Intro 日]\né日");
+    for nothing in [
+      "",
+      "é日",
+      r#"data-lyrics-container="true""#,
+      r#"<div data-lyrics-container="true">é"#,
+      r#"<div data-lyrics-container="true"><div>日</div>"#,
+    ] {
+      assert_eq!(extract_genius_lyrics(nothing), "", "{nothing}");
     }
   }
 }

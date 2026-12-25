@@ -294,8 +294,12 @@ fn folder_label(folder: &str, folders: &[String]) -> String {
   let shared = folders.iter().filter(|other| name(other) == own).count() > 1;
   match own {
     Some(own) if !shared => own.to_string_lossy().into_owned(),
-    _ => match folder.char_indices().nth_back(LABEL_CHARS) {
-      Some((cut, start)) => format!("…{}", &folder[cut + start.len_utf8()..]),
+    _ => match folder
+      .char_indices()
+      .nth_back(LABEL_CHARS)
+      .and_then(|(cut, start)| folder.split_at_checked(cut + start.len_utf8()))
+    {
+      Some((_, tail)) => format!("…{tail}"),
       None => folder.to_string(),
     },
   }

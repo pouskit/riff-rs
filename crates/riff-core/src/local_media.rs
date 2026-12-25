@@ -1034,9 +1034,10 @@ mod tests {
   const ACCOUNT_REFERENCE_HEX: &str = "524641432402777f9ce342f31c49b2cecb8e5abb74b3bd1ac085d2d3644eca7859b2a427e9333e3e1e9ab99b945f667ec350b14d94b8957255749a74a4e751bf2e43";
 
   fn hex_decode(hex: &str) -> Vec<u8> {
-    (0..hex.len())
-      .step_by(2)
-      .map(|i| u8::from_str_radix(&hex[i..i + 2], 16).unwrap())
+    hex
+      .as_bytes()
+      .chunks(2)
+      .map(|pair| u8::from_str_radix(std::str::from_utf8(pair).unwrap(), 16).unwrap())
       .collect()
   }
 

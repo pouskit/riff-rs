@@ -582,7 +582,7 @@ async fn a_hostile_suggestion_answer_is_bounded() {
     .filter_map(Value::as_str)
     .collect();
   assert_eq!(found.len(), 5);
-  assert_eq!(found[..2], ["Same", &long[..100]]);
+  assert_eq!(found[..2], ["Same", long.split_at(100).0]);
 }
 
 #[tokio::test]

@@ -66,12 +66,11 @@ pub fn local_url(url: &str) -> String {
     if let Some(rest) = url
       .strip_prefix(host)
       .and_then(|rest| rest.strip_prefix(':'))
-      && let Some((port, _)) = rest.split_once('/')
+      && let Some((port, path)) = rest.split_once('/')
       && !port.is_empty()
       && port.bytes().all(|byte| byte.is_ascii_digit())
-      && let Some(path) = rest.find('/').map(|slash| &rest[slash..])
     {
-      return format!("{LOCAL_BASE_URL}{path}");
+      return format!("{LOCAL_BASE_URL}/{path}");
     }
   }
   url.to_string()
@@ -201,5 +200,25 @@ impl Backend {
     }
     let query = parsed.query_pairs().into_owned().collect();
     self.call(parsed.path(), query, None).await
+  }
+}
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+
+  #[test]
+  fn an_imported_local_url_keeps_its_path_in_any_script() {
+    assert_eq!(
+      local_url("http://127.0.0.1:5/é/日"),
+      format!("{LOCAL_BASE_URL}/é/日")
+    );
+    assert_eq!(
+      local_url("http://localhost:5/"),
+      format!("{LOCAL_BASE_URL}/")
+    );
+    for other in ["", "é日", "http://127.0.0.1:é/日", "http://127.0.0.1:5"] {
+      assert_eq!(local_url(other), other);
+    }
   }
 }

@@ -259,11 +259,12 @@ impl Default for VisualSettings {
 
 /// `parseInt`: leading digits, otherwise `None`.
 fn parse_int(raw: &str) -> Option<u32> {
-  let trimmed = raw.trim();
-  let end = trimmed
-    .find(|ch: char| !ch.is_ascii_digit())
-    .unwrap_or(trimmed.len());
-  trimmed[..end].parse().ok()
+  raw
+    .trim()
+    .split(|ch: char| !ch.is_ascii_digit())
+    .next()?
+    .parse()
+    .ok()
 }
 
 /// Banner effects of a track (`bannerCustomFx`, `bannerBlur`, `bannerOpacity`, `bannerFade`, then `bannerFx`).
@@ -642,5 +643,18 @@ mod tests {
       }
       .has_background()
     );
+  }
+
+  #[test]
+  fn leading_digits_are_read_before_any_script() {
+    for (raw, value) in [
+      ("12é", Some(12)),
+      (" 7日", Some(7)),
+      ("é7", None),
+      ("日", None),
+      ("", None),
+    ] {
+      assert_eq!(parse_int(raw), value, "{raw}");
+    }
   }
 }
