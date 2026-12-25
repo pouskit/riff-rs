@@ -26,7 +26,7 @@ const ICON_FOCUS_RADIUS: f32 = 4.0;
 #[derive(Debug, Clone, Copy)]
 struct Palette {
   background: Option<Color>,
-  /// Hover background of the static styles (`filled_style` and the others); the animated hover paints `--hl` at rest.
+  /// Hover background of the static styles; the animated hover paints `--hl` at rest.
   hovered: Option<Color>,
   label: Color,
 }
