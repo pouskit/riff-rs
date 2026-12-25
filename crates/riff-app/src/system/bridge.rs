@@ -246,7 +246,10 @@ fn listen_url(track: &Track) -> Option<String> {
   Some(format!("https://music.youtube.com/watch?v={video}"))
 }
 
-/// Line being sung, for the `Lyrics` Discord status. Looked up from the playback position: the line of the
+/// Seconds ahead of the music: a line stays 5 s and Discord takes a moment to show it.
+pub(super) const DISCORD_LEAD: f64 = 2.0;
+
+/// Line being sung, or about to be, for the `Lyrics` Discord status. Looked up from the playback position: the line of the
 /// lyrics panel only moves while the panel is shown.
 #[must_use]
 pub fn discord_line(app: &App) -> Option<String> {
@@ -260,7 +263,8 @@ pub fn discord_line(app: &App) -> Option<String> {
   }
   let lyrics = app.lyrics.lyrics.as_ref()?;
   // Unsynced lyrics have no active line.
-  let index = lyrics.active_line(app.playback.position.as_secs_f64())?;
+  let ahead = app.playback.position.as_secs_f64() + DISCORD_LEAD * discord_rate(app);
+  let index = lyrics.active_line(ahead)?;
   let line = lyrics.lines.get(index).filter(|line| !line.is_gap)?;
   Some(line.text.trim())
     .filter(|text| !text.is_empty())
@@ -523,7 +527,7 @@ mod tests {
     };
     app.lyrics.lyrics = Some(Lyrics {
       lines: vec![
-        line(1.0, "line one", false),
+        line(5.0, "line one", false),
         line(20.0, "line two ", false),
         line(40.0, "", true),
         line(50.0, "  ", false),
@@ -535,6 +539,14 @@ mod tests {
     app.lyrics.active = Some(0);
     app.lyrics.position = 2.0;
     assert_eq!(discord_line(&app).as_deref(), Some("line two"));
+    app.playback.position = Duration::from_millis(18_500);
+    assert_eq!(
+      discord_line(&app).as_deref(),
+      Some("line two"),
+      "a little ahead"
+    );
+    app.playback.position = Duration::from_millis(17_500);
+    assert_eq!(discord_line(&app).as_deref(), Some("line one"));
     for seconds in [0, 45, 55] {
       app.playback.position = Duration::from_secs(seconds);
       assert_eq!(discord_line(&app), None, "{seconds}");

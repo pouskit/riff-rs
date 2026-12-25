@@ -10,31 +10,31 @@ const GATE_SECONDS: f64 = 0.3;
 /// Rate at which the bed amplitude is defined: its band keeps the same level at other rates.
 const REFERENCE_RATE: f64 = 48_000.0;
 
-/// Band of the rain bed.
-const BED_LOW: f64 = 400.0;
-const BED_HIGH: f64 = 8_000.0;
-const BED_GAIN: f32 = 0.19;
-/// Slow swell of the bed: two rates below 0.3 Hz, under 2 dB from trough to crest.
+/// Band of the rain bed: dark, or it is heard as white noise (Hugo, 2026-12-25).
+const BED_LOW: f64 = 200.0;
+const BED_HIGH: f64 = 2_200.0;
+const BED_GAIN: f32 = 0.24;
+/// Slow swell of the bed: two rates below 0.3 Hz, about 3 dB from trough to crest.
 const SWELL_RATES: [f64; 2] = [0.07, 0.19];
-const SWELL_DEPTHS: [f32; 2] = [0.07, 0.04];
+const SWELL_DEPTHS: [f32; 2] = [0.12, 0.07];
 
-const DROPS: usize = 16;
-const DROPS_PER_SECOND: f64 = 25.0;
+const DROPS: usize = 32;
+const DROPS_PER_SECOND: f64 = 80.0;
 /// Amplitude of the loudest drop. Drawn as a cube: few are loud.
-const DROP_PEAK: f32 = 0.25;
-const DROP_PITCH: (f64, f64) = (1_500.0, 6_000.0);
-const DROP_SECONDS: (f64, f64) = (0.004, 0.015);
+const DROP_PEAK: f32 = 0.4;
+const DROP_PITCH: (f64, f64) = (700.0, 4_500.0);
+const DROP_SECONDS: (f64, f64) = (0.005, 0.03);
 /// Level left when a drop is dropped.
 const DROP_END: f64 = 0.01;
 
-const CRACKLES_PER_SECOND: f64 = 6.0;
-/// Time between two loud crackles: 3 s on average.
-const LOUD_SECONDS: (f64, f64) = (2.0, 4.0);
-const CRACKLE_BAND: (f64, f64) = (2_000.0, 3_000.0);
+const CRACKLES_PER_SECOND: f64 = 11.0;
+/// Time between two loud crackles: 2 s on average.
+const LOUD_SECONDS: (f64, f64) = (1.0, 3.0);
+const CRACKLE_BAND: (f64, f64) = (1_500.0, 4_000.0);
 const CRACKLE_SECONDS: f64 = 0.000_15;
 const CRACKLE_GAIN: f32 = 0.85;
 const HISS_LOW: f64 = 4_000.0;
-const HISS_GAIN: f32 = 0.011;
+const HISS_GAIN: f32 = 0.024;
 
 /// `xorshift32` with a fixed seed: the same output at every launch.
 #[derive(Clone, Copy)]
@@ -250,7 +250,7 @@ impl Vinyl {
       if self.next_crackle == 0 {
         self.next_crackle = self.noise.wait(fs / CRACKLES_PER_SECOND);
         let loudness = self.noise.unit();
-        self.crackle(0.1 + 0.35 * loudness * loudness);
+        self.crackle(0.2 + 0.45 * loudness * loudness);
       }
       self.next_loud -= 1;
       if self.next_loud == 0 {
@@ -457,21 +457,21 @@ mod tests {
   }
 
   #[test]
-  fn full_vinyl_crackles_around_minus_12_dbfs_over_a_hiss_near_minus_50() {
+  fn full_vinyl_crackles_around_minus_10_dbfs_over_a_hiss_near_minus_43() {
     for fs in RATES {
       let (left, right) = render(fs, 0.0, 100.0, 20.0);
       for channel in [&left, &right] {
         assert!(channel.iter().all(|v| v.is_finite()), "{fs}");
         let top = db(peak(channel));
-        assert!((-15.0..=-9.0).contains(&top), "{fs}: peak {top} dBFS");
-        // The median 10 ms window holds hiss only: 6 crackles a second leave most of them empty.
+        assert!((-13.0..=-7.0).contains(&top), "{fs}: peak {top} dBFS");
+        // The median 10 ms window holds hiss only: 11 crackles a second leave most of them empty.
         let mut windows: Vec<f64> = channel
           .chunks_exact((fs / 100.0) as usize)
           .map(rms)
           .collect();
         windows.sort_by(f64::total_cmp);
         let hiss = db(windows[windows.len() / 2]);
-        assert!((-53.0..=-47.0).contains(&hiss), "{fs}: hiss {hiss} dBFS");
+        assert!((-46.0..=-40.0).contains(&hiss), "{fs}: hiss {hiss} dBFS");
         assert!(mean(channel).abs() < 1e-3, "{fs}: mean {}", mean(channel));
       }
       let shared = correlation(&left, &right);
@@ -516,7 +516,9 @@ mod tests {
     for _ in 0..8 {
       next(&mut ambience);
     }
-    let full = rms(&next(&mut ambience));
+    // Over a second: a loud drop fills a block of 50 ms on its own.
+    let steady: Vec<f32> = (0..20).flat_map(|_| next(&mut ambience)).collect();
+    let full = rms(&steady);
     assert!(first < full * 0.3, "fades in: {first} then {full}");
     ambience.set_open(false);
     assert!(rms(&next(&mut ambience)) > full * 0.5, "fades out, no cut");

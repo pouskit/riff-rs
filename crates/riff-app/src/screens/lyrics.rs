@@ -912,6 +912,27 @@ fn tvk_side(
   .into()
 }
 
+/// Tab hanging from the top edge: tells that the style panel opens there.
+fn tvk_notch(app: &App, fade: f32) -> Element<'_, Message> {
+  if app.lyrics.tvk_idle || app.lyrics.tvk_panel {
+    return space().into();
+  }
+  let radius = tokens::css(14.0);
+  container(
+    container(icons::glyph_px(icons::TUNE, tokens::css(18.0)))
+      .center_x(tokens::css(88.0))
+      .center_y(tokens::css(28.0))
+      .style(move |_: &Theme| container::Style {
+        text_color: Some(alpha(Color::WHITE, 0.85 * fade)),
+        background: Some(Color::from_rgba(1.0, 1.0, 1.0, 0.14 * fade).into()),
+        border: iced::border::rounded(iced::border::bottom(radius)),
+        ..container::Style::default()
+      }),
+  )
+  .center_x(Fill)
+  .into()
+}
+
 /// Top right corner buttons: vocals, cover then close, 44 px, no
 /// background but behind lowered vocals.
 /// At rest (`tv-idle`) they are invisible and no longer intercept the mouse.
@@ -1092,6 +1113,7 @@ pub fn tvk(app: &App) -> Element<'_, Message> {
     );
   }
   layers = layers.push(tvk_corner(app, fade));
+  layers = layers.push(tvk_notch(app, fade));
   // `#tvk-top-hover-zone`: 320 x 70 px at the top center, opens the panel.
   layers = layers.push(
     container(

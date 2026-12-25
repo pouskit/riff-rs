@@ -841,14 +841,14 @@ mod tests {
     }
   }
 
-  /// `Lyrics` status on 40 lines of 1.5 s.
+  /// `Lyrics` status on 40 lines of 1.5 s, sung [`bridge::DISCORD_LEAD`] after they are sent: line 0 goes at 0 s.
   fn singing_app() -> App {
     let mut app = playing_app();
     app.settings.discord_status = DiscordStatus::Lyrics;
     app.lyrics.lyrics = Some(Lyrics {
       lines: (0..40)
         .map(|n| Line {
-          time: f64::from(n) * 1.5,
+          time: f64::from(n) * 1.5 + bridge::DISCORD_LEAD,
           text: format!("line {n}"),
           ..Line::default()
         })
@@ -879,7 +879,7 @@ mod tests {
       at(&mut app, f64::from(tick) * 0.25);
       let unix_ms = 1_000_000 + i64::from(tick) * 250;
       if side.push_discord(&app, unix_ms) {
-        // A line lasts six ticks: the one sent is the one being sung.
+        // A line lasts six ticks: the one sent is the one about to be sung.
         let current = format!("line {}", tick / 6);
         assert_eq!(sent_line(&side), Some(current.as_str()), "tick {tick}");
         sends.push(unix_ms);

@@ -2348,7 +2348,7 @@ mod tests {
     engine.set_vocals_lowered(true);
     engine.load(song(30), Duration::ZERO, true, TrackLevel::default());
     wait_for(&events, "Position", |e| matches!(e, Event::Position(_)));
-    wait_rendered(&output, u64::from(RATE / 2));
+    wait_rendered(&output, u64::from(RATE));
     let level = voice_level(&output);
     assert!(level < 0.25, "lowered: {level}");
     output.unplug();
@@ -2359,7 +2359,7 @@ mod tests {
     let level = voice_level(&output);
     assert!(level < 0.25, "after reopening: {level}");
     engine.set_vocals_lowered(false);
-    wait_rendered(&output, u64::from(RATE / 2));
+    wait_rendered(&output, u64::from(RATE));
     let level = voice_level(&output);
     assert!(level > 0.9, "restored: {level}");
   }
@@ -2373,7 +2373,7 @@ mod tests {
     engine.set_vocals_lowered(true);
     engine.load(song(30), Duration::ZERO, true, TrackLevel::default());
     wait_for(&events, "Position", |e| matches!(e, Event::Position(_)));
-    wait_rendered(&output, u64::from(RATE / 2));
+    wait_rendered(&output, u64::from(RATE));
     // Between the default cut, under 0.25, and no cut, over 0.9: the chain compresses, hence no exact figure.
     let level = voice_level(&output);
     assert!((0.6..0.85).contains(&level), "0.3 taken: {level}");

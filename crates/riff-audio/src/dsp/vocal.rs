@@ -18,7 +18,10 @@ pub const CUT_RANGE: (f32, f32) = (0.3, 1.0);
 const OVERLAP: usize = 4;
 /// Band in Hz: nothing below the first edge or above the last, everything between the two middle ones.
 const BAND: [f64; 4] = [120.0, 180.0, 6_500.0, 8_000.0];
+/// Crossfade with the delayed signal. Short: both are heard together, which is an echo.
 const FADE_SECONDS: f64 = 0.03;
+/// Time the vocals take to leave and to come back, within the delayed signal.
+const SWITCH_SECONDS: f64 = 0.5;
 /// Side to middle energy under which the input is taken as mono (-40 dB, codec noise included).
 const STEREO_RATIO: f32 = 1e-4;
 /// Mean square of `left + right` in the band above which a window counts as audible (about -60 dBFS).
@@ -82,6 +85,9 @@ pub struct VocalCut {
   /// Progress of the crossfade from the input to the delayed output.
   fade: u32,
   fade_frames: u32,
+  /// Part of the cut in use: 0 when switched off, 1 when on, in between while the vocals leave or come back.
+  strength: f32,
+  strength_step: f32,
   smoothing: f32,
   /// Smoothed energies of `left + right` and `left - right` in the band.
   middle: f32,
@@ -124,6 +130,8 @@ impl VocalCut {
       cut_step: 0.0,
       fade: 0,
       fade_frames: ((FADE_SECONDS * sample_rate) as u32).max(1),
+      strength: 0.0,
+      strength_step: (1.0 / (SWITCH_SECONDS * sample_rate)) as f32,
       smoothing: (1.0 - (-((size / OVERLAP) as f64) / (sample_rate * SMOOTHING_SECONDS)).exp())
         as f32,
       middle: 0.0,
@@ -149,7 +157,7 @@ impl VocalCut {
     self.cut_step = (self.target - self.cut).abs() / self.fade_frames as f32;
   }
 
-  /// Switching on is heard once the delay line is full. Both ways are a crossfade.
+  /// Switching on is heard once the delay line is full. Both ways, the vocals move over [`SWITCH_SECONDS`].
   pub fn set_enabled(&mut self, enabled: bool) {
     if enabled == self.enabled {
       return;
@@ -180,6 +188,7 @@ impl VocalCut {
     self.pos = 0;
     self.filled = 0;
     self.fade = 0;
+    self.strength = 0.0;
     self.cut = self.target;
     self.forget_stereo();
   }
@@ -215,7 +224,7 @@ impl VocalCut {
         } else if self.cut > self.target {
           self.cut = (self.cut - self.cut_step).max(self.target);
         }
-        let removed = self.cut * *centre;
+        let removed = self.cut * self.strength * *centre;
         let (wet_left, wet_right) = (*old_left - removed, *old_right - removed);
         *centre = 0.0;
         *old_left = sanitize(*l);
@@ -224,11 +233,15 @@ impl VocalCut {
           self.filled += 1;
           continue;
         }
-        self.fade = if self.enabled {
-          (self.fade + 1).min(self.fade_frames)
+        if self.enabled {
+          self.fade = (self.fade + 1).min(self.fade_frames);
+          self.strength = (self.strength + self.strength_step).min(1.0);
+        } else if self.strength > 0.0 {
+          // The vocals are back before the delay goes.
+          self.strength = (self.strength - self.strength_step).max(0.0);
         } else {
-          self.fade.saturating_sub(1)
-        };
+          self.fade = self.fade.saturating_sub(1);
+        }
         if self.fade == self.fade_frames {
           (*l, *r) = (wet_left, wet_right);
         } else if self.fade > 0 {
@@ -513,7 +526,8 @@ mod tests {
     let input = [tone(FS, 300.0, 0.4, 0.5), tone(FS, 700.0, 0.4, 0.5)];
     run(&mut cut, &input);
     cut.set_enabled(false);
-    // The fade out.
+    // The way back of the vocals, then the fade out.
+    run(&mut cut, &input);
     run(&mut cut, &input);
     let out = run(&mut cut, &input);
     for (a, b) in out.iter().flatten().zip(input.iter().flatten()) {
@@ -597,6 +611,35 @@ mod tests {
     }
   }
 
+  /// Heard as a fade both ways: no sudden drop, and no echo of the delayed signal under it.
+  #[test]
+  fn the_voice_leaves_and_comes_back_over_half_a_second() {
+    let mut cut = armed(FS);
+    let voice = |seconds: f64| {
+      let [mut left, right] = centred(tone(FS, 1_000.0, 0.3, seconds));
+      let side = tone(FS, 300.0, 0.1, seconds);
+      left.iter_mut().zip(side).for_each(|(l, s)| *l += s);
+      [left, right]
+    };
+    // The right channel holds the voice alone.
+    let peak = |right: &[f32], from: f64| {
+      let start = window(FS) + frames(FS, from);
+      let part = &right[start..start + frames(FS, 0.02)];
+      part.iter().fold(0.0f32, |top, v| top.max(v.abs())) / 0.3
+    };
+    run(&mut cut, &voice(1.0));
+    cut.set_enabled(false);
+    let [_, back] = run(&mut cut, &voice(1.2));
+    let levels = [0.0, 0.2, 0.7].map(|from| peak(&back, from));
+    assert!(levels[0] < 0.45 && levels[1] < 0.8, "back: {levels:?}");
+    assert!((0.98..1.02).contains(&levels[2]), "back: {levels:?}");
+    cut.set_enabled(true);
+    let [_, gone] = run(&mut cut, &voice(1.5));
+    let levels = [0.03, 0.25, 0.9].map(|from| peak(&gone, from));
+    assert!(levels[0] > 0.7 && levels[1] > 0.3, "gone: {levels:?}");
+    assert!(levels[2] < 0.2, "gone: {levels:?}");
+  }
+
   #[test]
   fn silence_and_stereo_are_never_mono() {
     let mut cut = switched_on(FS);
@@ -642,7 +685,7 @@ mod tests {
       cut.process(l, r);
     }
     let step = TAU / FS * (0.3 * 1_000.0 + 0.2 * 300.0);
-    let fade = 2.0 * 0.5 / (0.03 * FS);
+    let fade = 2.0 * 0.5 / (FADE_SECONDS * FS);
     let limit = (step * 1.05 + fade) as f32;
     for channel in [&left, &right] {
       for (i, pair) in channel.windows(2).enumerate() {
