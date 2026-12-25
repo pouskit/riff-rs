@@ -47,6 +47,15 @@ The `.github/workflows/release.yml` workflow (pushed tag `vX.Y.Z`, matching `v` 
 gh release download vX.Y.Z --pattern "riff-app_X.Y.Z_x64-setup.exe" --pattern SHA256SUMS
 ```
 
+The same run also uploads `symbols-windows-x64`: `riff_app.pdb` and the `riff-app.exe` it was built with, needed to read a crash address of this build. Download it now and keep it offline with the version, since it expires after 90 days:
+
+```
+gh run list --workflow release.yml
+gh run download <run-id> -n symbols-windows-x64 -D symbols-X.Y.Z
+```
+
+Any GitHub account can download an artifact of a public repository: this one only holds names and line numbers of code that is already public.
+
 Check the installer's SHA-256 against `SHA256SUMS` (Git Bash, Linux, or macOS; PowerShell: `Get-FileHash -Algorithm SHA256`, compared to the installer's line):
 
 ```
