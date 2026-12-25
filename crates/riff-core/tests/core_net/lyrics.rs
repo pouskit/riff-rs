@@ -706,3 +706,21 @@ async fn lyrics_words_without_network_is_not_a_success() {
   );
   assert!(!misses().is_empty());
 }
+
+#[tokio::test]
+async fn saved_custom_lyrics_replace_the_file_whole() {
+  let (title, artist) = ("Kept Song", "Kept Artist");
+  let core = core_offline();
+  let key = lyrics_key(title, artist);
+  let path = riff_core::paths::custom_lyrics_dir().join(format!("{key}.lrc"));
+  let kept = path.with_extension("kept");
+  put(&path, "old words");
+  let _ = std::fs::remove_file(&kept);
+  std::fs::hard_link(&path, &kept).expect("second name");
+  let mut params = query(&[("title", title), ("artist", artist)]);
+  params.body = r#"{"lyrics":"new words"}"#.into();
+  let (status, _) = json_of(riff_core::library::save_custom_lyrics(&core, params).await);
+  assert_eq!(status, 200);
+  assert_eq!(std::fs::read_to_string(&path).expect("saved"), "new words");
+  assert_eq!(std::fs::read_to_string(&kept).expect("kept"), "old words");
+}

@@ -2,6 +2,7 @@
 
 use super::config::{MonitorTile, RenderParams};
 use super::render::{RgbImage, decode_rgb, encode_jpeg_95};
+use riff_core::persist;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::fs;
@@ -117,7 +118,7 @@ impl RenderCache {
         return;
       }
     };
-    if let Err(err) = fs::write(self.entry_path(key), bytes) {
+    if let Err(err) = persist::write_atomic(&self.entry_path(key), &bytes) {
       tracing::warn!(%err, "wallpaper-sync cache write failed");
       return;
     }
@@ -192,7 +193,7 @@ impl StateStore {
       artist: artist.to_string(),
     };
     if let Ok(json) = serde_json::to_string(&payload)
-      && let Err(err) = fs::write(&self.path, json)
+      && let Err(err) = persist::write_atomic(&self.path, json.as_bytes())
     {
       tracing::warn!(%err, "wallpaper-sync failed to write state.json");
     }
@@ -294,6 +295,28 @@ mod tests {
       std::fs::write(&path, "é日").expect("entry");
       assert!(cache.get(key).is_none());
       assert!(!path.exists(), "{key}");
+    }
+  }
+
+  /// A second name for the old file keeps the old bytes only if the write replaced the file instead of rewriting it.
+  #[test]
+  fn an_entry_and_the_state_are_replaced_whole() {
+    let dir = TempDir::new("wallpaper-atomic");
+    let cache = RenderCache::new(dir.to_path_buf(), true, 2, 10_000_000);
+    let store = StateStore::new(&dir);
+    for (path, kept) in [
+      (cache.entry_path("a"), dir.join("kept-entry")),
+      (dir.join("state.json"), dir.join("kept-state")),
+    ] {
+      std::fs::write(&path, "old").expect("old file");
+      std::fs::hard_link(&path, &kept).expect("second name");
+    }
+    cache.put("a", &RgbImage::filled(16, 16, [12, 34, 56]));
+    store.save(Some("new"), "title", "artist");
+    assert!(cache.get("a").is_some());
+    assert_eq!(store.load_key().as_deref(), Some("new"));
+    for kept in ["kept-entry", "kept-state"] {
+      assert_eq!(std::fs::read(dir.join(kept)).expect(kept), b"old", "{kept}");
     }
   }
 }

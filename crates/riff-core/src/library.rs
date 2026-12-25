@@ -2,6 +2,7 @@
 
 use crate::core::{Core, MAX_BODY_BYTES};
 use crate::paths;
+use crate::persist;
 use crate::reply::{CoreResult, Params, json_response, serve_file_with_range, text_response};
 use crate::util::{clean_track_id, is_truthy, lyrics_key, value_to_string};
 use serde_json::{Value, json};
@@ -216,7 +217,7 @@ pub async fn save_custom_lyrics(core: &Core, params: Params) -> CoreResult {
   let dir = paths::custom_lyrics_dir();
   let _ = fs::create_dir_all(&dir);
   let custom_path = dir.join(format!("{}.lrc", lyrics_key(title, artist)));
-  if let Err(err) = fs::write(&custom_path, lyrics.as_bytes()) {
+  if let Err(err) = persist::write_atomic(&custom_path, lyrics.as_bytes()) {
     return json_response(500, &json!({ "success": false, "error": err.to_string() }));
   }
 
