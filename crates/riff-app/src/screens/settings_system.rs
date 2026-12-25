@@ -1119,8 +1119,9 @@ fn update_lines<'a>(app: &App, p: Palette) -> Vec<Element<'a, Message>> {
       release.version
     ))],
     UpdateState::Failed(error) => vec![line(format!(
-      "{} {error}",
-      app.i18n.t("Update check failed:")
+      "{} {}",
+      app.i18n.t("Update check failed:"),
+      error.message(&app.i18n)
     ))],
   }
   .into_iter()
@@ -1784,7 +1785,7 @@ fn theme_card<'a>(
     ThemeStatus::Refused(reason) => card(
       p,
       theme.name.clone(),
-      reason.clone(),
+      reason.message(&app.i18n),
       Vec::new(),
       Vec::new(),
     ),

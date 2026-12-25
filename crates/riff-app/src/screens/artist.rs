@@ -646,7 +646,10 @@ fn shelf_card<'a>(
     };
     AlbumCard {
       cover: list.cover.as_deref(),
-      title: list.title.clone().unwrap_or_default(),
+      title: app
+        .i18n
+        .name(list.title.as_deref().unwrap_or_default())
+        .to_string(),
       sub,
       side,
       hovered,

@@ -211,7 +211,7 @@ fn artist_row<'a>(
       .line_height(LineHeight::Relative(page::H2_LINE))
       .wrapping(Wrapping::None)
   };
-  let title = name.to_string();
+  let title = app.i18n.name(name).to_string();
   let title = responsive(move |size| {
     line(
       ellipsize(&title, metrics::TITLE_TEXT, fonts::MEDIUM, size.width),

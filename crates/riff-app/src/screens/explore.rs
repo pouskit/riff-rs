@@ -321,13 +321,19 @@ pub(super) fn playlist_card<'a>(
 ) -> Element<'a, Message> {
   let (hovered, enter, exit) = card_hover(app, grid, index);
   let list = ListRef::Album(Box::new(playlist.clone()));
-  let author = playlist.artist.clone().unwrap_or_default();
+  let author = app
+    .i18n
+    .name(playlist.artist.as_deref().unwrap_or_default())
+    .to_string();
   album_card(
     app,
     roles,
     AlbumCard {
       cover: playlist.cover.as_deref(),
-      title: playlist.title.clone().unwrap_or_default(),
+      title: app
+        .i18n
+        .name(playlist.title.as_deref().unwrap_or_default())
+        .to_string(),
       sub: if author.is_empty() {
         app.i18n.t("Playlist")
       } else {
@@ -353,13 +359,16 @@ fn album<'a>(app: &App, roles: Roles, index: usize, album: &SavedAlbum) -> Eleme
   let grid = CardGrid::Explore(ExploreStrip::Albums);
   let (hovered, enter, exit) = card_hover(app, grid, index);
   let kind = app.i18n.t(album.kind.as_deref().unwrap_or("Album"));
-  let artist = album.artist.as_deref().unwrap_or_default();
+  let artist = app.i18n.name(album.artist.as_deref().unwrap_or_default());
   album_card(
     app,
     roles,
     AlbumCard {
       cover: album.cover.as_deref(),
-      title: album.title.clone().unwrap_or_default(),
+      title: app
+        .i18n
+        .name(album.title.as_deref().unwrap_or_default())
+        .to_string(),
       sub: format!("{kind} \u{b7} {artist}"),
       side: card::CARD_WIDTH,
       hovered,

@@ -9,6 +9,7 @@ use super::home::{
 };
 use super::right_panel::ellipsize;
 use crate::app::{App, Message};
+use crate::i18n::I18n;
 use crate::motion::ViewPose;
 use crate::search_results::is_empty;
 use crate::theme::tokens::home as home_metrics;
@@ -304,8 +305,10 @@ struct ResultCard<'a> {
   list: Option<ListRef>,
 }
 
-fn album_result<'a>(album: &'a SavedAlbum) -> ResultCard<'a> {
-  let artist = album.artist.clone().unwrap_or_default();
+fn album_result<'a>(i18n: &I18n, album: &'a SavedAlbum) -> ResultCard<'a> {
+  let artist = i18n
+    .name(album.artist.as_deref().unwrap_or_default())
+    .to_string();
   let sub = match album.year.as_deref() {
     Some(year) if !artist.is_empty() => format!("{artist} · {year}"),
     Some(year) => year.to_string(),
@@ -313,7 +316,9 @@ fn album_result<'a>(album: &'a SavedAlbum) -> ResultCard<'a> {
   };
   ResultCard {
     cover: album.cover.as_deref(),
-    title: album.title.clone().unwrap_or_default(),
+    title: i18n
+      .name(album.title.as_deref().unwrap_or_default())
+      .to_string(),
     sub,
     open: ui(UiMessage::OpenAlbum(Box::new(album.clone()))),
     list: Some(ListRef::Album(Box::new(album.clone()))),
@@ -321,7 +326,7 @@ fn album_result<'a>(album: &'a SavedAlbum) -> ResultCard<'a> {
 }
 
 fn playlist_result<'a>(app: &App, playlist: &'a SavedAlbum) -> ResultCard<'a> {
-  let mut card = album_result(playlist);
+  let mut card = album_result(&app.i18n, playlist);
   if card.sub.is_empty() {
     card.sub = app.i18n.t("Playlist");
   }
@@ -520,7 +525,7 @@ fn strip_section<'a>(app: &'a App, roles: Roles, kind: SearchFilter) -> Element<
           let result = match kind {
             SearchFilter::Artists => artist_result(app, page.artists.get(index)?),
             SearchFilter::Playlists => playlist_result(app, page.playlists.get(index)?),
-            _ => album_result(page.albums.get(index)?),
+            _ => album_result(&app.i18n, page.albums.get(index)?),
           };
           Some(result_card(app, roles, kind, index, result))
         })
@@ -568,8 +573,11 @@ fn top_content(app: &App, page: &SearchPage) -> Option<Top> {
       Top {
         cover: app.cover_of(track),
         round: false,
-        title: track.title_text().to_string(),
-        sub: kind_and(if *video { "Video" } else { "Song" }, &track.artist_text()),
+        title: app.i18n.name(track.title_text()).to_string(),
+        sub: kind_and(
+          if *video { "Video" } else { "Song" },
+          app.i18n.name(&track.artist_text()),
+        ),
         open: first.clone(),
         play: Some(first),
         context: Some(Box::new(|position| {
@@ -600,10 +608,13 @@ fn top_content(app: &App, page: &SearchPage) -> Option<Top> {
       Top {
         cover: list.cover.clone(),
         round: false,
-        title: list.title.clone().unwrap_or_default(),
+        title: app
+          .i18n
+          .name(list.title.as_deref().unwrap_or_default())
+          .to_string(),
         sub: kind_and(
           list.kind.as_deref().unwrap_or("Album"),
-          list.artist.as_deref().unwrap_or(""),
+          app.i18n.name(list.artist.as_deref().unwrap_or("")),
         ),
         open: ui(UiMessage::OpenAlbum(list.clone())),
         play: Some(ui(UiMessage::List(
@@ -748,8 +759,8 @@ fn grid<'a>(app: &'a App, roles: Roles) -> Element<'a, Message> {
       .map(|album| {
         // Under its own tab, a release says what it is: the rows of All have no room for it.
         let what = app.i18n.t(album.kind.as_deref().unwrap_or("Album"));
-        let mut result = album_result(album);
-        result.sub = match album.artist.as_deref() {
+        let mut result = album_result(&app.i18n, album);
+        result.sub = match album.artist.as_deref().map(|artist| app.i18n.name(artist)) {
           Some(artist) => format!("{what} · {artist}"),
           None => what,
         };

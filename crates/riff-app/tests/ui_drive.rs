@@ -5182,3 +5182,49 @@ fn reopened_pages_start_at_top() {
   d.snap("second-album");
   assert_eq!(top_of(&mut d, "Album Two"), Some(top), "album page");
 }
+
+/// The names the data holds in place of a missing title or artist are French on every screen that shows them.
+#[test]
+#[ignore]
+fn placeholder_names_in_french() {
+  let mut app = drive_app();
+  app.i18n = Arc::new(I18n::load("fr", Path::new("absent")));
+  let unnamed = Track {
+    title: Some("Untitled track".to_string()),
+    artist: Some("Unknown Artist".to_string()),
+    album: Some("Attic".to_string()),
+    ..app.player.current.clone().expect("a track")
+  };
+  app.player.current = Some(unnamed.clone());
+  app.player.queue = vec![unnamed.clone(), unnamed.clone()];
+  app.data.favorites = vec![unnamed.clone()];
+  app.data.history = vec![unnamed.clone()];
+  let mut d = Driver::new("placeholder_names_in_french", app);
+  let check = |d: &mut Driver, step: &str| {
+    d.advance(SETTLE);
+    d.snap(step);
+    let texts: Vec<String> = d
+      .visible_texts()
+      .into_iter()
+      .map(|(text, _)| text)
+      .collect();
+    let raw: Vec<&String> = texts
+      .iter()
+      .filter(|text| text.contains("Unknown") || text.contains("Untitled"))
+      .collect();
+    assert!(raw.is_empty(), "{step}: {raw:?}");
+    let shown = |name: &str| texts.iter().any(|text| text.contains(name));
+    assert!(shown("Artiste inconnu"), "{step}: {texts:?}");
+    assert!(shown("Morceau sans titre"), "{step}: {texts:?}");
+  };
+  check(&mut d, "home");
+  d.send(Message::Navigate(Screen::Liked));
+  check(&mut d, "liked");
+  d.send(Message::Navigate(Screen::History));
+  check(&mut d, "history");
+  d.click_id("bar-queue");
+  check(&mut d, "queue");
+  d.click_id("bar-queue");
+  d.click_text("Morceau sans titre");
+  check(&mut d, "expanded");
+}

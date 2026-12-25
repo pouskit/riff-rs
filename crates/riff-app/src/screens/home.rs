@@ -1292,8 +1292,8 @@ fn quick_tiles(app: &App) -> Vec<Tile> {
     tiles.push(Tile {
       index: tiles.len(),
       cover: TileCover::Url(track.thumb_url()),
-      title: track.title_text().to_string(),
-      sub: Some(track.artist_text()),
+      title: app.i18n.name(track.title_text()).to_string(),
+      sub: Some(app.i18n.name(&track.artist_text()).to_string()),
       message: ui(UiMessage::RowActivated(ListId::Recent, index)),
       menu: Some(CardMenu::Row(ListId::Recent, index)),
     });
@@ -1402,8 +1402,8 @@ fn trending_section<'a>(app: &'a App, roles: Roles) -> Option<Element<'a, Messag
             row: HomeRow::Trending,
             index,
             cover: Cover::Url(track.thumb_url()),
-            title: track.title_text().to_string(),
-            sub: track.artist_text(),
+            title: app.i18n.name(track.title_text()).to_string(),
+            sub: app.i18n.name(&track.artist_text()).to_string(),
             explicit: show_explicit && track.is_explicit(),
             message: Some(ui(UiMessage::RowActivated(ListId::Trending, index))),
             play: None,
@@ -1453,7 +1453,7 @@ fn song_tile<'a>(
   let title_height = tokens::text::CARD_TITLE * metrics::TEXT_LINE;
   let sub_height = tokens::text::SUBTITLE * metrics::TEXT_LINE;
   let sub = line(
-    track.artist_text(),
+    app.i18n.name(&track.artist_text()).to_string(),
     tokens::text::SUBTITLE,
     fonts::UI,
     roles.variant,
@@ -1468,7 +1468,7 @@ fn song_tile<'a>(
   let lines = column![
     faded(
       line(
-        track.title_text().to_string(),
+        app.i18n.name(track.title_text()).to_string(),
         tokens::text::CARD_TITLE,
         fonts::SEMIBOLD,
         roles.on_surface

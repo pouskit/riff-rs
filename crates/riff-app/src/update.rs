@@ -459,7 +459,7 @@ impl App {
       &self
         .i18n
         .t("Radio: {title}")
-        .replace("{title}", seed.title_text()),
+        .replace("{title}", self.i18n.name(seed.title_text())),
     )
   }
 
@@ -760,7 +760,7 @@ impl App {
         ResolveError::Gone => "No longer available on YouTube: {title}",
         _ => "Not found on YouTube Music: {title}",
       })
-      .replace("{title}", track.title_text());
+      .replace("{title}", self.i18n.name(track.title_text()));
     let toast = toast_effect_kind(&message, ToastKind::Error);
     let forgotten = self.forget_unplayed(&track);
     if self.jam_is_guest() {

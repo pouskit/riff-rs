@@ -3,6 +3,7 @@
 //! its published SHA-256 are good. Signing procedure: `docs/RELEASING.md`.
 
 use super::updates::{REPOSITORY, Release};
+use crate::i18n::I18n;
 use minisign_verify::{PublicKey, Signature};
 use riff_core::net::Http;
 use sha2::{Digest, Sha256};
@@ -70,6 +71,56 @@ pub enum InstallError {
   Io(String),
   #[error("could not start the installer: {0}")]
   Launch(String),
+}
+
+impl VerifyError {
+  /// The message shown, in the language of the app. The technical cause stays as it is.
+  #[must_use]
+  pub fn message(&self, i18n: &I18n) -> String {
+    match self {
+      Self::KeyNotConfigured => {
+        i18n.t("This build has no update signing key, so no update can be trusted")
+      }
+      Self::SignatureMissing => i18n.t("The release has no signature file for this installer"),
+      Self::SignatureMalformed => i18n.t("The signature file is unreadable"),
+      Self::SignatureRejected => {
+        i18n.t("The signature does not match this installer, or was made by another key")
+      }
+      Self::SignatureWrongFile => i18n.t("The signature was made for another file"),
+      Self::ChecksumMissing => i18n.t("The release publishes no SHA-256 for this installer"),
+      Self::ChecksumMismatch => {
+        i18n.t("The SHA-256 of the installer differs from the published one")
+      }
+      Self::Io(reason) => i18n
+        .t("Could not read the installer: {reason}")
+        .replace("{reason}", reason),
+    }
+  }
+}
+
+impl InstallError {
+  /// The message shown, in the language of the app. The technical cause stays as it is.
+  #[must_use]
+  pub fn message(&self, i18n: &I18n) -> String {
+    let because = |key: &str, reason: &str| i18n.t(key).replace("{reason}", reason);
+    match self {
+      Self::Unsupported => {
+        i18n.t("Automatic installation is only available on Windows, open the release page instead")
+      }
+      Self::Network(reason) => because("Download failed: {reason}", reason),
+      Self::TooLarge => i18n.t("The download is larger than expected"),
+      Self::Timeout => i18n.t("The download took too long"),
+      Self::MissingAsset(name) => i18n
+        .t("The release has no file {name}")
+        .replace("{name}", name),
+      Self::Verify(error) => because(
+        "Update refused, nothing was run: {reason}",
+        &error.message(i18n),
+      ),
+      Self::Io(reason) => because("Could not write the installer: {reason}", reason),
+      Self::Launch(reason) => because("Could not start the installer: {reason}", reason),
+    }
+  }
 }
 
 /// Installation progress, shown in "About".

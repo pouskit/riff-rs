@@ -370,8 +370,8 @@ pub fn view(app: &App) -> Element<'_, Message> {
   let head = row![
     cover(app, track.thumb_url().as_deref(), COVER, SIZE_CARD, false),
     column![
-      text(track.title_text().to_string()).size(15),
-      text(track.artist_text()).size(12)
+      text(app.i18n.name(track.title_text()).to_string()).size(15),
+      text(app.i18n.name(&track.artist_text()).to_string()).size(12)
     ]
     .spacing(2)
     .width(Fill)
