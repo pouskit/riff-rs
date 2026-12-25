@@ -26,8 +26,6 @@ const MAX_FOLDER_DEPTH: usize = 16;
 const MAX_TAG_BYTES: u64 = 4 * 1024 * 1024;
 const UNKNOWN_HEAD_BYTES: usize = 64 * 1024;
 
-pub const AUDIO_EXT_FILTER: &str = "*.mp3;*.m4a;*.flac;*.wav;*.ogg;*.opus;*.aac;*.aif;*.aiff";
-pub const MEDIA_EXT_FILTER: &str = "*.jpg;*.jpeg;*.png;*.gif;*.webp;*.svg;*.mp4;*.webm;*.mov";
 const AUDIO_EXTS: &[&str] = &[
   "mp3", "m4a", "flac", "wav", "ogg", "opus", "aac", "aif", "aiff",
 ];
@@ -43,54 +41,6 @@ pub fn is_audio_file(p: &Path) -> bool {
     .and_then(|e| e.to_str())
     .map(|e| AUDIO_EXTS.contains(&e.to_ascii_lowercase().as_str()))
     .unwrap_or(false)
-}
-
-/// Copies the given files into the library and returns their entries.
-pub fn import_audio_files_from(files: Vec<PathBuf>) -> Vec<Value> {
-  let lib_dir = paths::library_dir();
-  let _ = fs::create_dir_all(&lib_dir);
-  let mut out = Vec::new();
-  for src in files {
-    let Ok(meta) = fs::metadata(&src) else {
-      continue;
-    };
-    if !meta.is_file() {
-      continue;
-    }
-    let ext = src
-      .extension()
-      .and_then(|e| e.to_str())
-      .unwrap_or("mp3")
-      .to_ascii_lowercase();
-    let base_name = src.file_name().and_then(|n| n.to_str()).unwrap_or_default();
-    let stem = src
-      .file_stem()
-      .and_then(|s| s.to_str())
-      .unwrap_or_default()
-      .to_string();
-
-    let mut hasher = Sha1::new();
-    hasher.update(format!("{base_name}{}", meta.len()).as_bytes());
-    let hex_part: String = hasher
-      .finalize()
-      .iter()
-      .take(6)
-      .map(|b| format!("{b:02x}"))
-      .collect();
-    let id = format!("local_{hex_part}");
-    let file = format!("{id}.{ext}");
-    let dest = lib_dir.join(&file);
-    if !dest.exists() {
-      let _ = fs::copy(&src, &dest);
-    }
-    out.push(json!({
-      "id": id,
-      "file": file,
-      "ext": ext,
-      "name": stem,
-    }));
-  }
-  out
 }
 
 fn decode_synchsafe_u32(b: &[u8]) -> usize {
