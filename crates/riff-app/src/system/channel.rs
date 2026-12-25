@@ -2,7 +2,8 @@
 //! Named pipe on Windows (limited to the user, remote clients rejected), Unix socket elsewhere. Never TCP.
 
 use super::protocol::{
-  LyricsState, NOT_A_LINK, ProtocolError, READ_TIMEOUT, Reply, Request, encode_line, read_request,
+  Control, LyricsState, NOT_A_LINK, ProtocolError, READ_TIMEOUT, Reply, Request, Status,
+  encode_line, read_request,
 };
 use super::{Invite, platform};
 use interprocess::local_socket::tokio::{Stream, prelude::*};
@@ -120,6 +121,8 @@ pub enum Opening {
   Files(Vec<PathBuf>),
   /// Invite link.
   Invite(Invite),
+  /// Terminal command: nothing to show.
+  Control(Control),
 }
 
 /// Result of the attempt to take the channel.
@@ -218,12 +221,14 @@ fn create_listener(label: &str) -> io::Result<interprocess::local_socket::tokio:
 /// Channel server: its tasks stop when it is dropped.
 pub struct Server {
   lyrics: watch::Sender<LyricsState>,
+  status: watch::Sender<Status>,
   task: JoinHandle<()>,
 }
 
 struct Shared {
   openings: mpsc::UnboundedSender<Opening>,
   lyrics: watch::Receiver<LyricsState>,
+  status: watch::Receiver<Status>,
   deadline: Duration,
 }
 
@@ -234,15 +239,29 @@ impl Server {
     deadline: Duration,
   ) -> Self {
     let (lyrics, receiver) = watch::channel(LyricsState::default());
+    let (status, told) = watch::channel(Status::default());
     let shared = Arc::new(Shared {
       openings,
       lyrics: receiver,
+      status: told,
       deadline,
     });
     Self {
       lyrics,
+      status,
       task: tokio::spawn(accept_loop(listener, shared)),
     }
+  }
+
+  /// State given to `riff status`.
+  pub fn publish_status(&self, status: Status) {
+    self.status.send_if_modified(|current| {
+      let changed = *current != status;
+      if changed {
+        *current = status;
+      }
+      changed
+    });
   }
 
   /// Publishes the lyrics state; connected clients receive it if it changed.
@@ -289,6 +308,12 @@ async fn accept_loop(listener: interprocess::local_socket::tokio::Listener, shar
 async fn handle(stream: Stream, shared: &Shared) {
   let (mut reader, mut writer) = halves(stream);
   let opening = match read_request(&mut reader, shared.deadline).await {
+    Ok(Request::Control { action }) => Ok(Opening::Control(action)),
+    Ok(Request::Status) => {
+      let status = shared.status.borrow().clone();
+      write_line(&mut writer, &status).await;
+      return;
+    }
     Ok(Request::Lyrics) => {
       return stream_lyrics(&mut reader, &mut writer, shared.lyrics.clone()).await;
     }
@@ -389,6 +414,18 @@ pub async fn notify_open(label: &str, link: String) -> Result<(), ClientError> {
 
 /// Sends a request and reads its reply.
 async fn send(label: &str, request: &Request) -> Result<(), ClientError> {
+  let line = exchange(label, request).await?;
+  let reply: Reply =
+    serde_json::from_str(&line).map_err(|error| ProtocolError::Invalid(error.to_string()))?;
+  if reply.ok {
+    Ok(())
+  } else {
+    Err(ClientError::Refused(reply.error.unwrap_or_default()))
+  }
+}
+
+/// Sends a request and reads the one line that answers it.
+async fn exchange(label: &str, request: &Request) -> Result<String, ClientError> {
   let stream = connect(label).await.map_err(ClientError::Unreachable)?;
   let (reader, mut writer) = tokio::io::split(stream);
   if !write_line(&mut writer, request).await {
@@ -400,13 +437,24 @@ async fn send(label: &str, request: &Request) -> Result<(), ClientError> {
     .await
     .map_err(|_| ClientError::Protocol(ProtocolError::Timeout))?
     .map_err(ClientError::Io)?;
-  let reply: Reply = serde_json::from_str(reply.trim_end())
-    .map_err(|error| ProtocolError::Invalid(error.to_string()))?;
-  if reply.ok {
-    Ok(())
-  } else {
-    Err(ClientError::Refused(reply.error.unwrap_or_default()))
-  }
+  Ok(reply.trim_end().to_string())
+}
+
+/// `riff play` and the like.
+pub async fn send_control(label: &str, action: Control) -> Result<(), ClientError> {
+  send(label, &Request::Control { action }).await
+}
+
+/// `riff status`.
+pub async fn fetch_status(label: &str) -> Result<Status, ClientError> {
+  let line = exchange(label, &Request::Status).await?;
+  serde_json::from_str(&line).map_err(|error| {
+    // A Riff without this request refuses it.
+    match serde_json::from_str::<Reply>(&line) {
+      Ok(reply) => ClientError::Refused(reply.error.unwrap_or_default()),
+      Err(_) => ProtocolError::Invalid(error.to_string()).into(),
+    }
+  })
 }
 
 /// Subscriber to the lyrics stream (`riff lyrics`).
@@ -563,6 +611,63 @@ mod tests {
     }
     notify_show(&label, vec![]).await.expect("still serving");
     assert_eq!(rx.recv().await, Some(Opening::Files(Vec::new())));
+  }
+
+  fn status() -> Status {
+    Status {
+      playing: true,
+      title: "Title".into(),
+      artist: "Artist".into(),
+      album: String::new(),
+      position: 12.3,
+      duration: 200.0,
+      volume: 80,
+    }
+  }
+
+  #[tokio::test]
+  async fn a_control_reaches_the_primary_and_the_status_comes_back() {
+    let label = unique();
+    let (server, mut rx) = primary(&label, READ_TIMEOUT).await;
+    send_control(&label, Control::VolumeBy(-5))
+      .await
+      .expect("accepted");
+    assert_eq!(
+      rx.recv().await,
+      Some(Opening::Control(Control::VolumeBy(-5)))
+    );
+    assert_eq!(
+      fetch_status(&label).await.expect("status"),
+      Status::default()
+    );
+    server.publish_status(status());
+    assert_eq!(fetch_status(&label).await.expect("status"), status());
+    let refused = send_control(&label, Control::Volume(101)).await;
+    assert!(
+      matches!(refused, Err(ClientError::Refused(_))),
+      "{refused:?}"
+    );
+    assert!(rx.try_recv().is_err());
+  }
+
+  #[tokio::test]
+  async fn a_client_that_does_not_read_its_status_holds_nobody() {
+    let label = unique();
+    let (server, _rx) = primary(&label, READ_TIMEOUT).await;
+    server.publish_status(Status {
+      title: "x".repeat(super::super::protocol::MAX_STATUS_CHARS),
+      ..status()
+    });
+    let mut deaf = Vec::new();
+    for _ in 0..4 {
+      let mut stream = connect(&label).await.expect("connect");
+      stream
+        .write_all(&encode_line(&Request::Status))
+        .await
+        .expect("write");
+      deaf.push(stream);
+    }
+    fetch_status(&label).await.expect("still serving");
   }
 
   #[tokio::test]

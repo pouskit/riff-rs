@@ -242,6 +242,10 @@ impl SystemSide {
         startup::publish_lyrics(bridge::lyrics_state(app));
       }
     }
+    // Not tied to the system thread: the channel may be served without it.
+    if startup::serving() {
+      startup::publish_status(bridge::status(app));
+    }
     cover_request
   }
 

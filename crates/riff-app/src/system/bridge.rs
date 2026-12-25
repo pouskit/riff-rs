@@ -2,7 +2,7 @@
 
 use super::Command;
 use super::now_playing::NowPlaying;
-use super::protocol::LyricsState;
+use super::protocol::{Control, LyricsState, MAX_STATUS_CHARS, Status};
 use crate::app::{App, Message};
 use crate::jam::link;
 use crate::settings::DiscordStatus;
@@ -42,6 +42,60 @@ pub fn messages_for(command: Command, playing: bool, has_track: bool) -> Vec<Mes
       ]
     }
     Command::Play | Command::Pause | Command::Stop | Command::SeekTo(_) => Vec::new(),
+  }
+}
+
+/// Messages of a terminal command: those of the media keys, so that a jam rules them the same way.
+#[must_use]
+pub fn control_messages(control: Control, app: &App) -> Vec<Message> {
+  let volume = |volume: f32| {
+    vec![Message::Player(PlayerMessage::Volume(
+      volume.clamp(0.0, 1.0),
+    ))]
+  };
+  let command = match control {
+    Control::Play => Command::Play,
+    Control::Pause => Command::Pause,
+    Control::Toggle => Command::Toggle,
+    Control::Next => Command::Next,
+    Control::Prev => Command::Previous,
+    Control::Volume(percent) => return volume(f32::from(percent) / 100.0),
+    Control::VolumeBy(step) => return volume(app.data.volume + f32::from(step) / 100.0),
+  };
+  messages_for(
+    command,
+    app.playback.is_playing,
+    app.player.current.is_some(),
+  )
+}
+
+/// What `riff status` tells.
+#[must_use]
+pub fn status(app: &App) -> Status {
+  let volume = (app.data.volume.clamp(0.0, 1.0) * 100.0).round() as u8;
+  let Some(track) = &app.player.current else {
+    return Status {
+      volume,
+      ..Status::default()
+    };
+  };
+  let text = |text: &str| text.chars().take(MAX_STATUS_CHARS).collect();
+  // To the tenth of a second.
+  let seconds = |seconds: f64| {
+    if seconds.is_finite() {
+      (seconds.max(0.0) * 10.0).round() / 10.0
+    } else {
+      0.0
+    }
+  };
+  Status {
+    playing: app.playback.is_playing,
+    title: text(track.title.as_deref().unwrap_or_default()),
+    artist: text(&artist_of(track)),
+    album: text(track.album.as_deref().unwrap_or_default()),
+    position: seconds(app.playback.position.as_secs_f64()),
+    duration: seconds(app.duration_secs()),
+    volume,
   }
 }
 
@@ -353,6 +407,48 @@ mod tests {
       now_playing(&app, None).duration,
       Some(Duration::from_secs(180))
     );
+  }
+
+  #[test]
+  fn a_terminal_command_does_what_a_media_key_does() {
+    let mut app = app();
+    app.data.volume = 0.5;
+    let volume = |control: Control, app: &App| match control_messages(control, app).as_slice() {
+      [Message::Player(PlayerMessage::Volume(volume))] => (volume * 100.0).round() as i32,
+      other => panic!("{other:?}"),
+    };
+    assert_eq!(volume(Control::Volume(30), &app), 30);
+    assert_eq!(volume(Control::VolumeBy(10), &app), 60);
+    assert_eq!(volume(Control::VolumeBy(-100), &app), 0);
+    assert_eq!(volume(Control::VolumeBy(100), &app), 100);
+
+    app.player.current = Some(Track {
+      title: Some("T".repeat(2_000)),
+      ..Track::default()
+    });
+    let toggles = |control: Control, app: &App| match control_messages(control, app).as_slice() {
+      [] => false,
+      [Message::Player(PlayerMessage::TogglePlay)] => true,
+      other => panic!("{other:?}"),
+    };
+    app.playback.is_playing = true;
+    assert!(toggles(Control::Toggle, &app) && toggles(Control::Pause, &app));
+    assert!(!toggles(Control::Play, &app));
+    let next = control_messages(Control::Next, &app);
+    assert!(matches!(&next[..], [Message::Player(PlayerMessage::Next)]));
+    let prev = control_messages(Control::Prev, &app);
+    assert!(matches!(&prev[..], [Message::Player(PlayerMessage::Prev)]));
+
+    app.playback.position = Duration::from_millis(12_345);
+    let told = status(&app);
+    assert_eq!(told.title.chars().count(), MAX_STATUS_CHARS);
+    assert_eq!((told.playing, told.position, told.volume), (true, 12.3, 50));
+    app.player.current = None;
+    let nothing = Status {
+      volume: 50,
+      ..Status::default()
+    };
+    assert_eq!(status(&app), nothing);
   }
 
   #[test]

@@ -25,6 +25,7 @@ Riff brings YouTube, YouTube Music, SoundCloud, and your local files together in
 - Plugins in [Rhai](https://rhai.rs), sandboxed with no filesystem or network access ([API](docs/plugins/README.md)).
 - Interface in English, French, Russian, and Ukrainian.
 - `riff-app lyrics` command: outputs the current lyrics line in a terminal.
+- `riff-app play`, `pause`, `toggle`, `next`, `prev`, `volume <0-100|+n|-n>` and `status [--json]` control a running Riff from a terminal or a script; `riff-app --help` lists them.
 
 ## Installation
 Download the installer from the [Releases](https://github.com/pouskit/riff-rs/releases/latest) page.

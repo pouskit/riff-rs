@@ -40,7 +40,7 @@ use crate::share_card::output::{self, ClipboardError};
 use crate::share_card::window::{CardImage, ShareMessage};
 use crate::stream::{self, ResolveOptions};
 use crate::system::side::{SystemSide, tray_labels};
-use crate::system::{SystemEvent, autostart, update_install, updates};
+use crate::system::{SystemEvent, autostart, bridge, update_install, updates};
 use crate::theme::file::{self, LoadedTheme};
 use crate::theme::{ActiveTheme, ThemeSource, cover};
 use crate::ui::{AutoplayFound, ListId, PlayerMessage, ReplyTag, SidePanel, Ui, UiMessage};
@@ -2913,6 +2913,12 @@ impl Program {
         }
         Task::batch(tasks)
       }
+      SystemEvent::Control(control) => Task::batch(
+        bridge::control_messages(control, &self.app)
+          .into_iter()
+          .map(|message| self.update(message))
+          .collect::<Vec<_>>(),
+      ),
       SystemEvent::ToggleAlwaysOnTop => self.update(Message::ToggleMainAlwaysOnTop),
       SystemEvent::ToggleAutostart => {
         self.system.toggle_autostart();

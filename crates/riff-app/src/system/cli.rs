@@ -51,7 +51,7 @@ pub fn display_width(text: &str) -> usize {
 }
 
 /// The text comes from a file or the network: no escape sequence must reach the terminal.
-fn clean(text: &str) -> String {
+pub(super) fn clean(text: &str) -> String {
   text
     .chars()
     .filter(|c| !c.is_control())
@@ -216,19 +216,19 @@ pub async fn follow<W: Write>(
 
 /// Terminal output. On Windows, the release executable uses the GUI subsystem and has no standard output unless
 /// redirected: it attaches to the parent console and writes to `CONOUT$`.
-struct Term {
+pub(super) struct Term {
   #[cfg(windows)]
   console: Option<std::fs::File>,
 }
 
 /// Measures the terminal window, independent of the output so that both can be used with `follow`.
-struct Probe {
+pub(super) struct Probe {
   #[cfg(windows)]
   handle: Option<windows::Win32::Foundation::HANDLE>,
 }
 
 impl Term {
-  fn open() -> (Self, Probe) {
+  pub(super) fn open() -> (Self, Probe) {
     #[cfg(windows)]
     {
       use std::os::windows::io::AsRawHandle;

@@ -2,7 +2,7 @@
 
 use super::channel::{self, Claim, Opening, Server};
 use super::host::Report;
-use super::protocol::LyricsState;
+use super::protocol::{LyricsState, Status};
 use super::{Invite, SystemEvent};
 use crate::jam::link;
 use std::path::{Path, PathBuf};
@@ -104,6 +104,13 @@ pub fn publish_lyrics(state: LyricsState) {
   }
 }
 
+/// State given to `riff status`. No effect if this instance does not serve the channel.
+pub fn publish_status(status: Status) {
+  if let Some(server) = SERVER.get() {
+    server.publish_status(status);
+  }
+}
+
 /// Arguments that designate files: anything not starting with a dash, as absolute paths.
 /// The second instance starts from another working folder, hence the absolute path.
 #[must_use]
@@ -148,6 +155,7 @@ pub fn acquire(launch: &Launch) -> Outcome {
           let event = match opening {
             Opening::Files(paths) => SystemEvent::Show(paths),
             Opening::Invite(invite) => invite.into(),
+            Opening::Control(control) => SystemEvent::Control(control),
           };
           if forward.send(event).is_err() {
             break;

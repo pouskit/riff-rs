@@ -5,6 +5,7 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versioning: [S
 ## [Unreleased]
 
 ### Added
+- **Terminal commands:** `riff-app play`, `pause`, `toggle`, `next`, `prev`, `volume` and `status [--json]` control the running Riff, for scripts and macro keys; `riff-app --help` lists them.
 - **Jam:** the host can remove a guest ("Remove" in the Jam panel); they cannot come back into this Jam unless they restart Riff.
 - **Track links:** a Deezer or Spotify track link pasted in the search field plays the same song from YouTube Music, or says it was not found. Never another song.
 - **ALAC and AIFF:** Apple Lossless (M4A) and AIFF files are played and added to the library.
