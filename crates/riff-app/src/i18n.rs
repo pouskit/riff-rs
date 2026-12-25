@@ -1221,6 +1221,8 @@ pub const UI_KEYS: &[&str] = &[
   "1 track matches",
   "{count} tracks match",
   "Rule from a newer version",
+  "Liked but rarely played",
+  "Not played for 6 months",
   "Liked",
   "Not liked",
   "Artist contains",

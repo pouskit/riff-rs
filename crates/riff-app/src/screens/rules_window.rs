@@ -2,7 +2,7 @@
 
 use super::home::Roles;
 use crate::app::{App, Message};
-use crate::rule_lists::{RuleRow, RulesDraft, RulesMessage};
+use crate::rule_lists::{Preset, RuleRow, RulesDraft, RulesMessage};
 use crate::rules::{Kind, MAX_CONDITIONS, RuleSort, Takes};
 use crate::theme::icons;
 use crate::theme::tokens::settings as dropdown;
@@ -246,8 +246,22 @@ pub(super) fn view<'a>(app: &'a App, draft: &'a RulesDraft) -> Element<'a, Messa
   ]
   .spacing(8)
   .align_y(Vertical::Center);
+  // Only for a new playlist: a click there must not wipe rules already kept.
+  let presets = draft.id.is_none().then(|| {
+    let buttons = Preset::ALL.into_iter().enumerate().map(|(at, preset)| {
+      let press = Some(send(RulesMessage::Preset(preset)));
+      named_key(
+        "rules-preset",
+        &at,
+        text_button(app.i18n.t(preset.label()), press),
+      )
+    });
+    row(buttons).spacing(8).wrap().vertical_spacing(8)
+  });
   column![
+    // First: it takes the focus when the window opens.
     name,
+    presets,
     row![
       text(app.i18n.t("Tracks must match")).size(TEXT),
       named("rules-match", matching),
@@ -273,6 +287,7 @@ mod tests {
     let kinds = Kind::ALL.iter().map(|kind| kind_label(*kind));
     let units = Kind::ALL.iter().filter_map(|kind| unit_label(kind.takes()));
     let sorts = RuleSort::ALL.iter().map(|sort| sort_label(*sort));
+    let presets = Preset::ALL.iter().map(|preset| preset.label());
     let fixed = [
       "Smart playlist",
       "Edit rules",
@@ -292,7 +307,7 @@ mod tests {
       "Rule from a newer version",
     ];
     let french = I18n::load("fr", std::path::Path::new(""));
-    for key in kinds.chain(units).chain(sorts).chain(fixed) {
+    for key in kinds.chain(units).chain(sorts).chain(presets).chain(fixed) {
       assert!(UI_KEYS.contains(&key), "{key} missing from UI_KEYS");
       assert!(
         french.missing(&[key]).is_empty(),

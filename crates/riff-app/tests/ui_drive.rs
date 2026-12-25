@@ -5036,6 +5036,16 @@ fn smart_playlist_run(lang: &str, size: Size) {
   d.focus_overlay();
   assert_eq!(matches_of(&d), 24);
   shot(&mut d, "new");
+  d.click_id("rules-preset-1");
+  shot(&mut d, "preset");
+  for _ in 0..25 {
+    d.send(Message::Ui(UiMessage::Rules(RulesMessage::Add)));
+  }
+  footer_shown(&mut d);
+  shot(&mut d, "new-twenty-rules");
+  d.click_id("rules-cancel");
+  d.click_id("playlists-smart");
+  d.focus_overlay();
   type_in(&mut d, "Rarely played");
   d.click_id("rules-add");
   d.click_id("rules-kind-1");
