@@ -363,7 +363,7 @@ struct Inner {
   allowed: fn(&str) -> bool,
   max_bytes: u64,
   images_only: bool,
-  /// Proxy of the machine, told whether it lets the requests of this client through.
+  /// Proxy of the process, told whether it lets the requests of this client through.
   proxy: Option<Arc<SystemProxy>>,
   /// Replacement transport: if present, `send` reads fixtures instead of opening a connection.
   #[cfg(feature = "replay")]
@@ -376,7 +376,7 @@ struct Config {
   allowed: fn(&str) -> bool,
   max_bytes: u64,
   follow_redirects: bool,
-  /// Proxy of the machine, for the clients that take it.
+  /// Proxy of the process, for the clients that take it.
   proxy: Option<Arc<SystemProxy>>,
   /// Responses of another type than `image/*` are refused.
   images_only: bool,
@@ -554,7 +554,7 @@ impl Http {
     }
   }
 
-  /// `Service` profile. Keeps the system proxy: the host check is enough for the allowlist.
+  /// `Service` profile. Keeps the proxy: the host check is enough for the allowlist.
   #[must_use]
   pub fn service() -> Self {
     Self::build(Config::service(system_proxy::shared()))

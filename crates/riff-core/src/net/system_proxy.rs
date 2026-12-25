@@ -219,7 +219,7 @@ fn parse_typed(address: &str) -> Option<String> {
       "" => None,
       _ => Some(after.strip_prefix(':')?),
     };
-    (&server[..ip.len() + 2], port)
+    (server.get(..ip.len() + 2)?, port)
   } else {
     let (host, port) = match server.split_once(':') {
       Some((host, port)) => (host, Some(port)),

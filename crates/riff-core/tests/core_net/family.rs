@@ -378,7 +378,6 @@ async fn yt_dlp_is_run_with_the_preferred_family_except_behind_a_proxy() {
   assert_eq!(run().await, ["--force-ipv4"]);
   core.net.yt.prefer(Family::V6);
   assert_eq!(run().await, ["--force-ipv6"]);
-  drop(run);
   behind(&mut core, "socks5://127.0.0.1:9");
   let _ = ytdlp::take_runs();
   let args = [

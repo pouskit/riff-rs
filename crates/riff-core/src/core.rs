@@ -125,7 +125,7 @@ impl NetState {
     proxy.trouble()
   }
 
-  /// Client of a cover: the known image hosts go through the proxy of the machine when it serves them.
+  /// Client of a cover: the known image hosts go through the proxy when it serves them.
   #[must_use]
   pub fn images_for(&self, url: &Url) -> &Http {
     match &self.system_proxy {
