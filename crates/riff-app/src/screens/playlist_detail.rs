@@ -10,8 +10,8 @@
 
 use super::chrome::{tip, tips};
 use super::common::{
-  empty_hint, kept_actions_width, list_actions_fit, list_actions_shown, main_page,
-  playlist_cover_url, track_row,
+  action_pill, action_width, empty_hint, kept_actions_width, list_actions_fit, list_actions_shown,
+  main_page, playlist_cover_url, track_row,
 };
 use super::home::{Roles, icon_pill};
 use super::library::{hint, search_box};
@@ -20,6 +20,7 @@ use super::right_panel::text_width;
 use super::sidebar::liked_background;
 use super::window_frame::overlay;
 use crate::app::{App, Message};
+use crate::blind_test::BlindMessage;
 use crate::i18n::I18n;
 use crate::images::{ImageKey, SIZE_HERO};
 use crate::library::format_total_duration;
@@ -674,8 +675,14 @@ fn page(app: &App, subject: Subject) -> Element<'_, Message> {
     // "Radio", then "Shuffle" leave a narrow header; then the sort trigger narrows.
     let room = text_max - metrics::EDIT_PADDING_X;
     let gap = metrics::ACTIONS_GAP;
-    let shown_actions = list_actions_fit(app, room, gap, metrics::SORT_WIDTH + delete);
-    let sort_width = (room - kept_actions_width(app, gap) - delete)
+    // "Blind test" leaves after "Shuffle" and "Radio": the "..." menu has it then.
+    let blind_width = action_width(app, "Blind test", false) + gap;
+    let blind_fits =
+      room - delete - kept_actions_width(app, gap) - metrics::SORT_MIN_WIDTH >= blind_width;
+    let blind_width = if blind_fits { blind_width } else { 0.0 };
+    let others = metrics::SORT_WIDTH + delete + blind_width;
+    let shown_actions = list_actions_fit(app, room, gap, others);
+    let sort_width = (room - kept_actions_width(app, gap) - delete - blind_width)
       .clamp(metrics::SORT_MIN_WIDTH, metrics::SORT_WIDTH);
     let sort = if subject.smart.is_some() {
       rules_button(app, roles, &subject.id, sort_width)
@@ -692,12 +699,23 @@ fn page(app: &App, subject: Subject) -> Element<'_, Message> {
       Kind::Playlist => ListRef::Playlist(subject.id.clone()),
       Kind::Liked => ListRef::Liked,
     };
+    let blind_test = blind_fits.then(|| {
+      let message = (subject.total > 0)
+        .then(|| Message::BlindTest(BlindMessage::Start(Box::new(actions_of.clone()))));
+      action_pill(
+        roles,
+        app.i18n.t("Blind test"),
+        icons::MUSIC_NOTE,
+        false,
+        message,
+      )
+    });
     let buttons = list_actions_shown(
       app,
       roles,
       actions_of.clone(),
       subject.total > 0,
-      Vec::new(),
+      blind_test.into_iter().collect(),
       shown_actions,
     )
     .spacing(metrics::ACTIONS_GAP);

@@ -122,8 +122,8 @@ impl App {
       .and_then(|lyrics| lyrics.source.as_deref())
       .map(|name| self.i18n.t("Lyrics: {name}").replace("{name}", name));
     let kind = Kind::Track {
-      title: track.title_text().to_string(),
-      artist: track.artist_text(),
+      title: self.i18n.name(track.title_text()).to_string(),
+      artist: self.i18n.name(&track.artist_text()).to_string(),
       lines: Vec::new(),
       source: None,
     };
@@ -149,13 +149,16 @@ impl App {
         .tracks
         .iter()
         .take(RECAP_ROWS)
-        .map(|track| (track.title_text().to_string(), track.artist_text()))
+        .map(|track| {
+          let title = self.i18n.name(track.title_text()).to_string();
+          (title, self.i18n.name(&track.artist_text()).to_string())
+        })
         .collect(),
       artists: view
         .artists
         .iter()
         .take(RECAP_ROWS)
-        .map(|(name, plays)| (name.clone(), plays_label(self, *plays)))
+        .map(|(name, plays)| (self.i18n.name(name).to_string(), plays_label(self, *plays)))
         .collect(),
     };
     let top = view.tracks.first().cloned();
@@ -236,6 +239,7 @@ impl App {
 
   pub(crate) fn update_share(&mut self, message: ShareMessage) -> Vec<Effect> {
     match message {
+      ShareMessage::Open if self.blind_active() => self.blind_unavailable().unwrap_or_default(),
       ShareMessage::Open => match self.player.current.clone() {
         Some(track) => self.share_track(&track),
         None => Vec::new(),

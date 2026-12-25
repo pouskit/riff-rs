@@ -837,8 +837,8 @@ fn blocked_panel(app: &App) -> Element<'_, Message> {
     .map(|(index, track)| {
       let line = format!(
         "{} - {}",
-        track.artist.as_deref().unwrap_or(""),
-        track.title.as_deref().unwrap_or("")
+        app.i18n.name(track.artist.as_deref().unwrap_or("")),
+        app.i18n.name(track.title.as_deref().unwrap_or(""))
       );
       crate::motion::keyed(("blocked-track", line.clone()), || {
         row![

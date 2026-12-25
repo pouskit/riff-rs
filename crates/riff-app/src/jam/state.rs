@@ -99,6 +99,7 @@ impl JamState {
         id: 0,
         name: name.to_string(),
         host: true,
+        blind: true,
       }],
       Role::Guest => Vec::new(),
     };

@@ -24,9 +24,11 @@ use iced::{Point, Rectangle, Size};
 use riff_app::account_worker::{AccountLikes, PageError, Verb};
 use riff_app::app::{Effect, Message};
 use riff_app::audio_prefs::{AudioMessage, AudioTab, EqCurve, SoundField};
+use riff_app::blind_test::BlindMessage;
 use riff_app::explore::ExploreMessage;
 use riff_app::folders::FolderMessage;
 use riff_app::i18n::{I18n, UI_KEYS};
+use riff_app::images::{ImageKey, SIZE_CARD};
 use riff_app::jam::code::JamCode;
 use riff_app::jam::protocol::Participant;
 use riff_app::jam::state::{EntryMeta, JamState};
@@ -51,6 +53,7 @@ use riff_app::ui::{
 use riff_app::user_data::{DailyMix, DailyMixes, Playlist, SavedAlbum, SongMixes, Track, UserData};
 use riff_app::visuals::blur;
 use riff_app::visuals::viz::FREQ_BINS;
+use riff_audio::Event as AudioEvent;
 use std::collections::BTreeSet;
 use std::path::Path;
 use std::sync::Arc;
@@ -3230,6 +3233,7 @@ fn jam_remove_guest() {
     id,
     name: name.to_string(),
     host: id == 0,
+    blind: true,
   };
   for lang in ["en", "fr"] {
     d.app.i18n = I18n::load(lang, Path::new("absent")).into();
@@ -5123,4 +5127,300 @@ fn smart_playlist_run(lang: &str, size: Size) {
   shot(&mut d, "newer-edit");
   d.click_id("rules-remove-2");
   assert_eq!(matches_of(&d), 24);
+}
+
+/// The page of a blind test at both sizes, in the language of the app.
+fn blind_snaps(d: &mut Driver, step: &str, lang: &str) {
+  for size in [SIZE, Size::new(1280.0, 720.0)] {
+    d.resize(size);
+    d.advance(SETTLE);
+    d.leave();
+    d.snap_crop(
+      &format!("{step}-{lang}-{}", size.height),
+      Rectangle::with_size(size),
+    );
+  }
+  d.resize(SIZE);
+  d.advance(SETTLE);
+}
+
+/// What the effects of a new extract would answer: the video, then the engine. Gives where the extract begins.
+fn blind_sound(d: &mut Driver) -> Duration {
+  let mut effects = d.take_effects();
+  let lookup = effects.iter().find_map(|effect| match effect {
+    Effect::BlindLookup { game, index, .. } => Some((*game, *index)),
+    _ => None,
+  });
+  if let Some((game, index)) = lookup {
+    d.send(Message::BlindTest(BlindMessage::Found {
+      game,
+      index,
+      video: Some("abcdefghijk".to_string()),
+    }));
+    effects = d.take_effects();
+  }
+  let start = effects
+    .iter()
+    .find_map(|effect| match effect {
+      Effect::ResolveTrack { start, .. } => Some(*start),
+      _ => None,
+    })
+    .expect("an extract to resolve");
+  d.send(Message::Audio(AudioEvent::Loaded {
+    duration: Some(Duration::from_secs(240)),
+    sample_rate: 48_000,
+  }));
+  start
+}
+
+/// Heard `seconds` into the extract that begins at `start`.
+fn blind_heard(d: &mut Driver, start: Duration, seconds: f64) {
+  d.send(Message::Audio(AudioEvent::Position(
+    start + Duration::from_secs_f64(seconds),
+  )));
+}
+
+#[test]
+#[ignore]
+fn blind_test() {
+  let mut d = Driver::new("blind_test", drive_app());
+  for lang in ["en", "fr"] {
+    d.app.i18n = I18n::load(lang, Path::new("absent")).into();
+    d.send(Message::Ui(UiMessage::OpenPlaylist("pl-1".to_string())));
+    d.advance(SETTLE);
+    blind_snaps(&mut d, "00-playlist", lang);
+    d.send(Message::Navigate(Screen::Liked));
+    d.advance(SETTLE);
+    blind_snaps(&mut d, "01-liked", lang);
+    d.send(Message::Ui(UiMessage::OpenPlaylist("pl-1".to_string())));
+    d.advance(SETTLE);
+    d.take_effects();
+    let label = d.app.i18n.t("Blind test");
+    d.click_text(&label);
+    assert_eq!(d.app.screen, Screen::BlindTest);
+    d.advance(SETTLE);
+    blind_snaps(&mut d, "02-loading", lang);
+    let mut start = blind_sound(&mut d);
+    blind_heard(&mut d, start, 0.0);
+    blind_heard(&mut d, start, 3.5);
+    blind_snaps(&mut d, "03-playing", lang);
+    d.click_id("blind-answer-1");
+    let cover = d.app.blind.as_ref().and_then(|game| game.cover.clone());
+    if let Some(url) = cover {
+      d.send(Message::ImageLoaded(
+        ImageKey::new(&url, SIZE_CARD),
+        Ok(Arc::new(painted_cover(320))),
+      ));
+    }
+    d.advance(SETTLE);
+    blind_snaps(&mut d, "04-reveal", lang);
+    let total = d.app.blind.as_ref().map_or(0, |game| game.total());
+    blind_heard(&mut d, start, 14.0);
+    for round in 1..total {
+      start = blind_sound(&mut d);
+      blind_heard(&mut d, start, 0.0);
+      blind_heard(&mut d, start, 2.0);
+      // One answered, one left to run out.
+      if round % 3 != 0 {
+        d.click_id(["blind-answer-0", "blind-answer-1", "blind-answer-2"][round % 3]);
+      }
+      blind_heard(&mut d, start, 10.0);
+      blind_heard(&mut d, start, 14.0);
+    }
+    assert!(!d.app.blind_active());
+    d.advance(SETTLE);
+    blind_snaps(&mut d, "05-finished", lang);
+    let close = d.app.i18n.t("Close");
+    d.click_text(&close);
+    assert!(d.app.blind.is_none());
+    d.take_effects();
+  }
+}
+
+#[test]
+#[ignore]
+fn blind_test_jam() {
+  let mut d = Driver::new("blind_test_jam", drive_app());
+  let event = |d: &mut Driver, event: JamEvent| {
+    d.send(Message::Jam(JamMessage::Event(1, Box::new(event))));
+  };
+  d.send(Message::Jam(JamMessage::Start));
+  event(
+    &mut d,
+    JamEvent::Participants(
+      [(0, "Lea"), (1, "Ana"), (2, "Maximilienne de la Tour")]
+        .map(|(id, name)| Participant {
+          id,
+          name: name.to_string(),
+          host: id == 0,
+          blind: true,
+        })
+        .to_vec(),
+    ),
+  );
+  event(
+    &mut d,
+    JamEvent::Hosting {
+      ticket: "riffjam-test".to_string(),
+    },
+  );
+  for lang in ["en", "fr"] {
+    d.app.i18n = I18n::load(lang, Path::new("absent")).into();
+    d.send(Message::Ui(UiMessage::OpenPlaylist("pl-1".to_string())));
+    d.advance(SETTLE);
+    d.take_effects();
+    let label = d.app.i18n.t("Blind test");
+    d.click_text(&label);
+    assert_eq!(d.app.screen, Screen::BlindTest);
+    let mut start = blind_sound(&mut d);
+    blind_heard(&mut d, start, 0.0);
+    blind_heard(&mut d, start, 3.0);
+    d.click_id("blind-answer-0");
+    let guest = |d: &mut Driver, from, choice, ms| {
+      let n = d.app.blind.as_ref().map_or(0, |game| game.round as u32 + 1);
+      event(
+        d,
+        JamEvent::GuestAnswer {
+          from,
+          n,
+          choice,
+          ms,
+        },
+      );
+    };
+    guest(&mut d, 1, 0, 2_000);
+    blind_snaps(&mut d, "00-waiting", lang);
+    guest(&mut d, 2, 1, 6_000);
+    blind_snaps(&mut d, "01-reveal", lang);
+    let total = d.app.blind.as_ref().map_or(0, |game| game.total());
+    blind_heard(&mut d, start, 14.0);
+    for round in 1..total {
+      start = blind_sound(&mut d);
+      blind_heard(&mut d, start, 0.0);
+      blind_heard(&mut d, start, 2.0);
+      let choice = u32::try_from(round % 4).unwrap_or(0);
+      d.click_id(
+        [
+          "blind-answer-0",
+          "blind-answer-1",
+          "blind-answer-2",
+          "blind-answer-3",
+        ][round % 4],
+      );
+      guest(&mut d, 1, choice, 3_000);
+      guest(&mut d, 2, 1, 4_000);
+      // Everyone answered: revealed at once, the next one four seconds later.
+      blind_heard(&mut d, start, 7.0);
+    }
+    assert!(!d.app.blind_active());
+    d.advance(SETTLE);
+    blind_snaps(&mut d, "02-finished", lang);
+    let close = d.app.i18n.t("Close");
+    d.click_text(&close);
+    d.take_effects();
+  }
+}
+
+/// Where the first text `label` on screen is, `None` when it is scrolled away.
+fn top_of(d: &mut Driver, label: &str) -> Option<f32> {
+  d.visible_texts()
+    .into_iter()
+    .find(|(text, _)| text == label)
+    .map(|(_, bounds)| bounds.y)
+}
+
+/// An artist or an album opened from a scrolled page of the same kind starts at its top.
+#[test]
+#[ignore]
+fn reopened_pages_start_at_top() {
+  let mut d = Driver::new("reopened_pages_start_at_top", drive_app());
+  let open_artist = |d: &mut Driver, name: &str| {
+    d.send(Message::Ui(UiMessage::OpenArtist(name.to_string())));
+    let run = d.app.ui.artist.run;
+    let mut page = recorded::artist();
+    page["artist"]["name"] = serde_json::json!(name);
+    d.send(Message::Ui(UiMessage::Reply(
+      ReplyTag::Artist { run },
+      Ok(page),
+    )));
+    d.advance(SETTLE);
+  };
+  open_artist(&mut d, "Zeta One");
+  let top = top_of(&mut d, "Zeta One").expect("the name of the first artist");
+  d.scroll_page("page-artist", 900.0);
+  assert_ne!(top_of(&mut d, "Zeta One"), Some(top), "the page scrolled");
+  open_artist(&mut d, "Zeta Two");
+  d.snap("second-artist");
+  assert_eq!(top_of(&mut d, "Zeta Two"), Some(top), "artist page");
+
+  let open_album = |d: &mut Driver, title: &str| {
+    let album = SavedAlbum {
+      id: Some(title.to_string()),
+      title: Some(title.to_string()),
+      ..saved_album()
+    };
+    d.send(Message::Ui(UiMessage::OpenAlbum(Box::new(album))));
+    let run = d.app.ui.album.run;
+    let tracks: Vec<serde_json::Value> = (1..=60)
+      .map(|rank| serde_json::json!({ "id": format!("{title}-{rank}"), "title": format!("Row {rank}") }))
+      .collect();
+    d.send(Message::Ui(UiMessage::Reply(
+      ReplyTag::AlbumTracks { run },
+      Ok(serde_json::json!({ "success": true, "tracks": tracks })),
+    )));
+    d.advance(SETTLE);
+  };
+  open_album(&mut d, "Album One");
+  let top = top_of(&mut d, "Album One").expect("the title of the first album");
+  d.scroll_page("view-album", 900.0);
+  assert_ne!(top_of(&mut d, "Album One"), Some(top), "the page scrolled");
+  open_album(&mut d, "Album Two");
+  d.snap("second-album");
+  assert_eq!(top_of(&mut d, "Album Two"), Some(top), "album page");
+}
+
+/// The names the data holds in place of a missing title or artist are French on every screen that shows them.
+#[test]
+#[ignore]
+fn placeholder_names_in_french() {
+  let mut app = drive_app();
+  app.i18n = Arc::new(I18n::load("fr", Path::new("absent")));
+  let unnamed = Track {
+    title: Some("Untitled track".to_string()),
+    artist: Some("Unknown Artist".to_string()),
+    album: Some("Attic".to_string()),
+    ..app.player.current.clone().expect("a track")
+  };
+  app.player.current = Some(unnamed.clone());
+  app.player.queue = vec![unnamed.clone(), unnamed.clone()];
+  app.data.favorites = vec![unnamed.clone()];
+  app.data.history = vec![unnamed.clone()];
+  let mut d = Driver::new("placeholder_names_in_french", app);
+  let check = |d: &mut Driver, step: &str| {
+    d.advance(SETTLE);
+    d.snap(step);
+    let texts: Vec<String> = d
+      .visible_texts()
+      .into_iter()
+      .map(|(text, _)| text)
+      .collect();
+    let raw: Vec<&String> = texts
+      .iter()
+      .filter(|text| text.contains("Unknown") || text.contains("Untitled"))
+      .collect();
+    assert!(raw.is_empty(), "{step}: {raw:?}");
+    let shown = |name: &str| texts.iter().any(|text| text.contains(name));
+    assert!(shown("Artiste inconnu"), "{step}: {texts:?}");
+    assert!(shown("Morceau sans titre"), "{step}: {texts:?}");
+  };
+  check(&mut d, "home");
+  d.send(Message::Navigate(Screen::Liked));
+  check(&mut d, "liked");
+  d.send(Message::Navigate(Screen::History));
+  check(&mut d, "history");
+  d.click_id("bar-queue");
+  check(&mut d, "queue");
+  d.click_id("bar-queue");
+  d.click_text("Morceau sans titre");
+  check(&mut d, "expanded");
 }

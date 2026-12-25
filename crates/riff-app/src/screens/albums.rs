@@ -176,7 +176,7 @@ pub fn view(app: &App) -> Element<'_, Message> {
         .map(|(index, album)| {
           let sub: Vec<&str> = [
             album.kind.as_deref().unwrap_or("Album"),
-            album.artist.as_deref().unwrap_or(""),
+            app.i18n.name(album.artist.as_deref().unwrap_or("")),
           ]
           .into_iter()
           .filter(|part| !part.is_empty())
@@ -186,7 +186,10 @@ pub fn view(app: &App) -> Element<'_, Message> {
             roles,
             AlbumCard {
               cover: album.cover.as_deref(),
-              title: album.title.clone().unwrap_or_default(),
+              title: app
+                .i18n
+                .name(album.title.as_deref().unwrap_or_default())
+                .to_string(),
               sub: sub.join(" \u{b7} "),
               side,
               hovered: hovered == Some(index),

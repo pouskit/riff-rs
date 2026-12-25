@@ -42,6 +42,7 @@ impl App {
   pub(crate) fn follower(&self) -> Option<&Track> {
     let current = self.player.current.as_ref()?;
     if self.player.loading
+      || self.blind_active()
       || self.player.repeat
       || self.player.crossfade > 0
       || self.sleep_at_end()

@@ -425,8 +425,11 @@ fn meta<'a>(
 ) -> Element<'a, Message> {
   let (title, artist) = match app.player.current.as_ref() {
     Some(track) => (
-      track.title_text().to_string(),
-      track.artist.clone().unwrap_or_default(),
+      app.i18n.name(track.title_text()).to_string(),
+      app
+        .i18n
+        .name(track.artist.as_deref().unwrap_or_default())
+        .to_string(),
     ),
     None => (
       app.i18n.t("No track playing"),

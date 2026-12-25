@@ -1367,7 +1367,15 @@ mod tests {
         .is_none()
     );
     assert_eq!(start.elapsed().as_secs(), 120);
-    assert!(Client::connect((Ipv4Addr::LOCALHOST, port)).await.is_err());
+    // The freed port may be taken at once by another test, for a short time. Real time: the clock is paused.
+    let closed = std::time::Instant::now();
+    while Client::connect((Ipv4Addr::LOCALHOST, port)).await.is_ok() {
+      assert!(
+        closed.elapsed() < Duration::from_secs(2),
+        "the port still answers"
+      );
+      std::thread::sleep(Duration::from_millis(20));
+    }
   }
 
   #[test]

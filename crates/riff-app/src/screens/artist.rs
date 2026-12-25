@@ -8,7 +8,7 @@
 //! the first is a 55 % black background, the second is approximated by `opacity(0,8)` of the image and the `::after` gradient, opaque at the bottom.
 
 use super::chrome::{tip, tips};
-use super::common::{action_pill, fade_veil, list_actions, track_row};
+use super::common::{action_pill, fade_veil, keyed_by_run, list_actions, track_row};
 use super::home::Roles;
 use super::library::hint;
 use super::playbar::PROFILES;
@@ -31,8 +31,8 @@ use iced::widget::canvas::{self, Frame, Geometry, LineCap, LineJoin, Path, Strok
 use iced::widget::scrollable::{Direction, Scrollbar};
 use iced::widget::text::{LineHeight, Wrapping};
 use iced::widget::{
-  Column, Row, button, canvas as canvas_widget, column, container, image, keyed_column, responsive,
-  scrollable, space, stack, text,
+  Column, Row, button, canvas as canvas_widget, column, container, image, responsive, scrollable,
+  space, stack, text,
 };
 use iced::{
   Background, Color, ContentFit, Element, Fill, Gradient, Length, Padding, Point, Radians,
@@ -646,7 +646,10 @@ fn shelf_card<'a>(
     };
     AlbumCard {
       cover: list.cover.as_deref(),
-      title: list.title.clone().unwrap_or_default(),
+      title: app
+        .i18n
+        .name(list.title.as_deref().unwrap_or_default())
+        .to_string(),
       sub,
       side,
       hovered,
@@ -780,11 +783,8 @@ pub fn view(app: &App) -> Element<'_, Message> {
       .direction(Direction::Vertical(Scrollbar::hidden()))
       .width(Fill)
       .height(Fill);
-    // Keyed by opening: another artist starts at the top, with its rows of cards at their start.
-    keyed_column([(app.ui.artist.run, page.into())])
-      .width(Fill)
-      .height(Fill)
-      .into()
+    // Another artist starts at the top, with its rows of cards at their start.
+    keyed_by_run(app.ui.artist.run, page.into())
   })
   .width(Length::Fill)
   .height(Length::Fill)

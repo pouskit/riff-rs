@@ -2,7 +2,9 @@
 //! Search, replace, save (Ctrl+S), warning before closing a modified file.
 
 use crate::app::{App, Effect, Message};
+use crate::i18n::I18n;
 use crate::lyrics::state::EditorContent;
+use crate::theme::file::ThemeError;
 use crate::widgets::toast::ToastKind;
 use iced::widget::text_editor::{self, Action, Cursor, Position};
 use std::fs;
@@ -16,6 +18,65 @@ pub const MAX_EDITOR_BYTES: u64 = riff_plugins::manifest::MAX_SOURCE_BYTES;
 pub const MAX_EDITOR_OPEN_BYTES: u64 = 128 * 1024;
 /// Template of a new plugin.
 pub const PLUGIN_TEMPLATE: &str = "// @name My plugin\n// @author\n// @version 1.0.0\n// @description\n// @permissions notify\n\nfn on_trackchange(track) {\n  if track != () {\n    notify(\"Now playing: \" + track.title);\n  }\n}\n";
+
+/// Why a file was not opened or saved.
+#[derive(Debug, Clone, PartialEq)]
+pub enum EditorError {
+  Symlink,
+  TooLargeToOpen(u64),
+  TooLarge(u64),
+  Io(String),
+  NoFreeName(String),
+  PluginName(String),
+  /// The manifest or the script of a saved plugin: the words of `riff-plugins`.
+  Plugin(String),
+  Theme(ThemeError),
+}
+
+impl EditorError {
+  /// The message shown, in the language of the app. The technical cause stays as it is.
+  #[must_use]
+  pub fn message(&self, i18n: &I18n) -> String {
+    let sized = |key: &str, size: u64, max: u64| {
+      i18n
+        .t(key)
+        .replace("{size}", &size.to_string())
+        .replace("{max}", &max.to_string())
+    };
+    let because = |key: &str, reason: &str| i18n.t(key).replace("{reason}", reason);
+    match self {
+      Self::Symlink => i18n.t("Symbolic link rejected"),
+      Self::TooLargeToOpen(size) => sized(
+        "File too large for the editor: {size} bytes (maximum {max})",
+        *size,
+        MAX_EDITOR_OPEN_BYTES,
+      ),
+      Self::TooLarge(size) => sized(
+        "File too large: {size} bytes (maximum {max})",
+        *size,
+        MAX_EDITOR_BYTES,
+      ),
+      Self::Io(reason) => because("File error: {reason}", reason),
+      Self::NoFreeName(name) => i18n
+        .t("No free name left for the theme {name}")
+        .replace("{name}", name),
+      Self::PluginName(reason) => because("Invalid plugin file name: {reason}", reason),
+      Self::Plugin(reason) => reason.clone(),
+      Self::Theme(error) => error.message(i18n),
+    }
+  }
+
+  fn io(error: std::io::Error) -> Self {
+    Self::Io(error.to_string())
+  }
+}
+
+/// In English, for the logs and the tests.
+impl std::fmt::Display for EditorError {
+  fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+    f.write_str(&self.message(&I18n::default()))
+  }
+}
 
 /// Open file.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -31,14 +92,15 @@ impl EditorTarget {
   ///
   /// # Errors
   /// Name rejected.
-  pub fn path(&self) -> Result<PathBuf, String> {
+  pub fn path(&self) -> Result<PathBuf, EditorError> {
     match self {
       Self::Plugin(file) => {
-        riff_plugins::manifest::validate_file_name(file).map_err(|err| err.to_string())?;
+        riff_plugins::manifest::validate_file_name(file)
+          .map_err(|err| EditorError::PluginName(err.to_string()))?;
         Ok(crate::plugins::plugins_dir().join(file))
       }
       Self::Theme(id) => {
-        crate::theme::file::validate_id(id)?;
+        crate::theme::file::validate_id(id).map_err(EditorError::Theme)?;
         Ok(
           riff_core::paths::themes_dir()
             .join(crate::theme::file::NATIVE_DIR)
@@ -89,7 +151,7 @@ pub enum EditorMessage {
   Open(EditorTarget),
   /// New plugin from the template.
   NewPlugin,
-  Opened(EditorTarget, Result<String, String>),
+  Opened(EditorTarget, Result<String, EditorError>),
   Action(Action),
   ToggleFind,
   Find(String),
@@ -100,7 +162,7 @@ pub enum EditorMessage {
   ReplaceOne,
   ReplaceAll,
   Save,
-  Saved(EditorTarget, Result<Option<String>, String>),
+  Saved(EditorTarget, Result<Option<EditorError>, EditorError>),
   Close,
   CloseAnyway,
   KeepEditing,
@@ -110,42 +172,36 @@ pub enum EditorMessage {
 ///
 /// # Errors
 /// File missing, too large or not UTF-8.
-pub fn read_capped(path: &Path) -> Result<String, String> {
-  let meta = fs::symlink_metadata(path).map_err(|err| err.to_string())?;
+pub fn read_capped(path: &Path) -> Result<String, EditorError> {
+  let meta = fs::symlink_metadata(path).map_err(EditorError::io)?;
   if meta.file_type().is_symlink() {
-    return Err("symbolic link rejected".to_string());
+    return Err(EditorError::Symlink);
   }
   if meta.len() > MAX_EDITOR_OPEN_BYTES {
-    return Err(format!(
-      "file too large for the editor: {} bytes (maximum {MAX_EDITOR_OPEN_BYTES})",
-      meta.len()
-    ));
+    return Err(EditorError::TooLargeToOpen(meta.len()));
   }
-  fs::read_to_string(path).map_err(|err| err.to_string())
+  fs::read_to_string(path).map_err(EditorError::io)
 }
 
 /// Atomic capped write.
 ///
 /// # Errors
 /// Text too large or write failed.
-pub fn write_capped(path: &Path, text: &str) -> Result<(), String> {
+pub fn write_capped(path: &Path, text: &str) -> Result<(), EditorError> {
   if text.len() as u64 > MAX_EDITOR_BYTES {
-    return Err(format!(
-      "file too large: {} bytes (maximum {MAX_EDITOR_BYTES})",
-      text.len()
-    ));
+    return Err(EditorError::TooLarge(text.len() as u64));
   }
   if let Some(dir) = path.parent() {
-    fs::create_dir_all(dir).map_err(|err| err.to_string())?;
+    fs::create_dir_all(dir).map_err(EditorError::io)?;
   }
   let tmp = path.with_extension("tmp");
-  let mut file = fs::File::create(&tmp).map_err(|err| err.to_string())?;
+  let mut file = fs::File::create(&tmp).map_err(EditorError::io)?;
   file
     .write_all(text.as_bytes())
     .and_then(|()| file.sync_all())
-    .map_err(|err| err.to_string())?;
+    .map_err(EditorError::io)?;
   drop(file);
-  fs::rename(&tmp, path).map_err(|err| err.to_string())
+  fs::rename(&tmp, path).map_err(EditorError::io)
 }
 
 /// Writes a new theme under `base`, or `base-2`, `base-3`…: the first missing file.
@@ -154,12 +210,9 @@ pub fn write_capped(path: &Path, text: &str) -> Result<(), String> {
 ///
 /// # Errors
 /// Invalid id, text too large or write failed.
-pub fn write_new_theme(base: &str, text: &str) -> Result<String, String> {
+pub fn write_new_theme(base: &str, text: &str) -> Result<String, EditorError> {
   if text.len() as u64 > MAX_EDITOR_BYTES {
-    return Err(format!(
-      "file too large: {} bytes (maximum {MAX_EDITOR_BYTES})",
-      text.len()
-    ));
+    return Err(EditorError::TooLarge(text.len() as u64));
   }
   for n in 1..=10_000 {
     let id = if n == 1 {
@@ -169,7 +222,7 @@ pub fn write_new_theme(base: &str, text: &str) -> Result<String, String> {
     };
     let path = EditorTarget::Theme(id.clone()).path()?;
     if let Some(dir) = path.parent() {
-      fs::create_dir_all(dir).map_err(|err| err.to_string())?;
+      fs::create_dir_all(dir).map_err(EditorError::io)?;
     }
     match fs::OpenOptions::new()
       .write(true)
@@ -185,30 +238,32 @@ pub fn write_new_theme(base: &str, text: &str) -> Result<String, String> {
           Err(err) => {
             drop(file);
             let _ = fs::remove_file(&path);
-            Err(err.to_string())
+            Err(EditorError::io(err))
           }
         };
       }
       Err(err) if err.kind() == std::io::ErrorKind::AlreadyExists => {}
-      Err(err) => return Err(err.to_string()),
+      Err(err) => return Err(EditorError::io(err)),
     }
   }
-  Err(format!("no free id for {base}"))
+  Err(EditorError::NoFreeName(base.to_string()))
 }
 
 /// Checks the saved text: `None` if it is valid, otherwise the problem (syntax, contrast).
 #[must_use]
-pub fn check(target: &EditorTarget, text: &str) -> Option<String> {
+pub fn check(target: &EditorTarget, text: &str) -> Option<EditorError> {
   match target {
     EditorTarget::Plugin(file) => {
       if let Err(err) = riff_plugins::manifest::from_bytes(file, text.as_bytes()) {
-        return Some(err.to_string());
+        return Some(EditorError::Plugin(err.to_string()));
       }
-      riff_plugins::compile(text).err().map(|err| err.to_string())
+      riff_plugins::compile(text)
+        .err()
+        .map(|err| EditorError::Plugin(err.to_string()))
     }
     EditorTarget::Theme(_) => crate::theme::file::parse(text)
       .err()
-      .map(|err| err.to_string()),
+      .map(EditorError::Theme),
   }
 }
 
@@ -396,7 +451,9 @@ impl App {
         self.ui.editor = Some(CodeEditor::new(target, &text));
         Vec::new()
       }
-      EditorMessage::Opened(_, Err(reason)) => vec![Effect::Toast(reason, ToastKind::Error)],
+      EditorMessage::Opened(_, Err(reason)) => {
+        vec![Effect::Toast(reason.message(&self.i18n), ToastKind::Error)]
+      }
       EditorMessage::Close => {
         let Some(editor) = &mut self.ui.editor else {
           return Vec::new();
@@ -456,11 +513,11 @@ impl App {
   fn editor_saved(
     &mut self,
     target: EditorTarget,
-    result: Result<Option<String>, String>,
+    result: Result<Option<EditorError>, EditorError>,
   ) -> Vec<Effect> {
     let problem = match result {
-      Err(reason) => return vec![Effect::Toast(reason, ToastKind::Error)],
-      Ok(problem) => problem,
+      Err(reason) => return vec![Effect::Toast(reason.message(&self.i18n), ToastKind::Error)],
+      Ok(problem) => problem.map(|problem| problem.message(&self.i18n)),
     };
     if let Some(editor) = &mut self.ui.editor
       && editor.target == target
@@ -555,8 +612,9 @@ mod tests {
     let plugin = EditorTarget::Plugin("a.rhai".into());
     assert_eq!(check(&plugin, "// @name A\nfn on_ready() {}\n"), None);
     let err = check(&plugin, "// @name A\nfn on_ready( {\n").unwrap();
-    assert!(err.contains("line 2"), "{err}");
-    assert!(check(&plugin, "fn x() {}").unwrap().contains("@name"));
+    assert!(err.to_string().contains("line 2"), "{err}");
+    let unnamed = check(&plugin, "fn x() {}").unwrap();
+    assert!(unnamed.to_string().contains("@name"));
     let theme = EditorTarget::Theme("nuit".into());
     assert_eq!(
       check(
@@ -583,12 +641,14 @@ mod tests {
     let big = fs::File::create(&path).unwrap();
     big.set_len(MAX_EDITOR_BYTES + 1).unwrap();
     drop(big);
-    assert!(read_capped(&path).unwrap_err().contains("too large"));
+    assert_eq!(
+      read_capped(&path),
+      Err(EditorError::TooLargeToOpen(MAX_EDITOR_BYTES + 1))
+    );
     let text = "x".repeat(MAX_EDITOR_BYTES as usize + 1);
-    assert!(
-      write_capped(&dir.join("w.rhai"), &text)
-        .unwrap_err()
-        .contains("too large")
+    assert_eq!(
+      write_capped(&dir.join("w.rhai"), &text),
+      Err(EditorError::TooLarge(MAX_EDITOR_BYTES + 1))
     );
     write_capped(&dir.join("w.rhai"), "ok").unwrap();
     assert_eq!(read_capped(&dir.join("w.rhai")).unwrap(), "ok");

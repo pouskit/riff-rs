@@ -133,11 +133,11 @@ pub fn import(dir: &Path, source_path: &Path) -> Result<String, String> {
   Ok(file)
 }
 
-/// Removes a plugin and its state.
+/// Removes a plugin file. Its state is erased by [`erase_state`], once its thread has ended.
 ///
 /// # Errors
 /// Invalid name or removal failed.
-pub fn remove(dir: &Path, state_dir: &Path, file: &str) -> Result<(), String> {
+pub fn remove(dir: &Path, file: &str) -> Result<(), String> {
   let lower = file.to_ascii_lowercase();
   if lower.ends_with(".js") {
     if file.contains(['/', '\\']) || file.contains("..") {
@@ -146,9 +146,14 @@ pub fn remove(dir: &Path, state_dir: &Path, file: &str) -> Result<(), String> {
   } else {
     manifest::validate_file_name(file).map_err(|err| err.to_string())?;
   }
-  fs::remove_file(dir.join(file)).map_err(|err| err.to_string())?;
-  let _ = fs::remove_file(state_path(state_dir, file));
-  Ok(())
+  fs::remove_file(dir.join(file)).map_err(|err| err.to_string())
+}
+
+/// Erases the saved state of a removed plugin. `file` comes from [`remove`] or from a running plugin.
+pub fn erase_state(state_dir: &Path, file: &str) {
+  if !file.contains(['/', '\\']) {
+    let _ = fs::remove_file(state_path(state_dir, file));
+  }
 }
 
 #[cfg(test)]
@@ -261,11 +266,12 @@ mod tests {
     fs::create_dir_all(&state).unwrap();
     fs::write(dir.join("a.rhai"), "// @name A\n").unwrap();
     fs::write(state_path(&state, "a.rhai"), "{}").unwrap();
-    remove(&dir, &state, "a.rhai").unwrap();
+    remove(&dir, "a.rhai").unwrap();
     assert!(!dir.join("a.rhai").exists());
+    erase_state(&state, "a.rhai");
     assert!(!state_path(&state, "a.rhai").exists());
-    assert!(remove(&dir, &state, "../a.rhai").is_err());
-    assert!(remove(&dir, &state, "..\\x.js").is_err());
+    assert!(remove(&dir, "../a.rhai").is_err());
+    assert!(remove(&dir, "..\\x.js").is_err());
   }
 
   #[test]

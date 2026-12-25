@@ -291,14 +291,14 @@ fn albums_row<'a>(app: &'a App, roles: Roles) -> Option<Element<'a, Message>> {
           let sub = if artist.is_empty() {
             count
           } else {
-            format!("{artist} \u{b7} {count}")
+            format!("{} \u{b7} {count}", app.i18n.name(artist))
           };
           album_card(
             app,
             roles,
             AlbumCard {
               cover: cover.as_deref(),
-              title: name.clone(),
+              title: app.i18n.name(name).to_string(),
               sub,
               side: card::CARD_WIDTH,
               hovered: hovered == Some(index),

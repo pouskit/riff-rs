@@ -7,6 +7,7 @@ use base64::engine::general_purpose::STANDARD;
 use http::{HeaderValue, Uri};
 use hyper_util::client::proxy::matcher::{Intercept, Matcher};
 use std::fmt;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, OnceLock};
 use url::Url;
 
@@ -76,6 +77,8 @@ impl Settings {
 pub enum Notice {
   /// `host:port` of the proxy serving YouTube.
   InUse(String),
+  /// The last request through the proxy was refused for want of credentials.
+  Credentials,
   /// Automatic proxy script without a fixed proxy: Riff cannot read it.
   Script,
 }
@@ -84,6 +87,7 @@ pub struct SystemProxy {
   matcher: Matcher,
   hosts: Vec<String>,
   script: bool,
+  asks_credentials: AtomicBool,
 }
 
 impl fmt::Debug for SystemProxy {
@@ -92,6 +96,16 @@ impl fmt::Debug for SystemProxy {
       .field("hosts", &self.hosts)
       .field("script", &self.script)
       .finish_non_exhaustive()
+  }
+}
+
+/// Why a service was not reached: a proxy that asks for credentials is not a dead network.
+#[must_use]
+pub fn offline_error(proxy: Option<&SystemProxy>) -> &'static str {
+  if proxy.is_some_and(SystemProxy::asks_credentials) {
+    "The proxy asks for a user name and a password"
+  } else {
+    "Offline: no internet connection"
   }
 }
 
@@ -109,7 +123,7 @@ pub fn shared() -> Arc<SystemProxy> {
         "WARN",
         "automatic proxy script (PAC) not supported, no fixed system proxy",
       ),
-      None => {}
+      Some(Notice::Credentials) | None => {}
     }
     Arc::new(proxy)
   }))
@@ -162,6 +176,7 @@ impl SystemProxy {
       matcher,
       hosts: Vec::new(),
       script,
+      asks_credentials: AtomicBool::new(false),
     };
     // The matcher does not expose its proxies: ask each for a name no exclusion list holds.
     proxy.hosts = ["http", "https"]
@@ -214,7 +229,19 @@ impl SystemProxy {
   }
 
   #[must_use]
+  pub fn asks_credentials(&self) -> bool {
+    self.asks_credentials.load(Ordering::Relaxed)
+  }
+
+  pub(crate) fn set_asks_credentials(&self, asks: bool) {
+    self.asks_credentials.store(asks, Ordering::Relaxed);
+  }
+
+  #[must_use]
   pub fn notice(&self) -> Option<Notice> {
+    if self.asks_credentials() {
+      return Some(Notice::Credentials);
+    }
     let youtube = Url::parse(YOUTUBE).ok()?;
     match self.label(&youtube) {
       Some(label) => Some(Notice::InUse(label)),

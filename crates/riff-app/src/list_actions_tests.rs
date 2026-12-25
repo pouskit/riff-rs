@@ -523,6 +523,7 @@ fn the_menu_of_each_list_offers_what_applies_to_it() {
   assert_eq!(
     menu_labels(&mut app, ListRef::Playlist("p".into())),
     with(&[
+      "Blind test",
       "Download all",
       "Available offline",
       "Copy link",
@@ -532,7 +533,12 @@ fn the_menu_of_each_list_offers_what_applies_to_it() {
   );
   assert_eq!(
     menu_labels(&mut app, ListRef::Liked),
-    with(&["Download all", "Available offline", "Export as JSON"])
+    with(&[
+      "Blind test",
+      "Download all",
+      "Available offline",
+      "Export as JSON"
+    ])
   );
   assert_eq!(menu_labels(&mut app, ListRef::Local), with(&[]));
   assert_eq!(menu_labels(&mut app, ListRef::History), with(&[]));

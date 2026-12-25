@@ -12,6 +12,7 @@ use super::right_panel::{ellipsize, text_width};
 use super::window_frame::overlay;
 use crate::app::{App, DEFAULT_WINDOW, Message};
 use crate::audio_prefs::AudioMessage;
+use crate::i18n::I18n;
 use crate::images::{ImageKey, SIZE_CARD};
 use crate::jam::JamMessage;
 use crate::library::format_duration;
@@ -879,8 +880,9 @@ fn title_line<'a>(label: String, size: f32, roles: Roles) -> Element<'a, Message
 }
 
 /// Artist line: one link per artist.
-fn artist_line<'a>(track: &Track, size: f32, roles: Roles) -> Element<'a, Message> {
+fn artist_line<'a>(i18n: &I18n, track: &Track, size: f32, roles: Roles) -> Element<'a, Message> {
   container(artist_links(
+    i18n,
     track.artist.as_deref().unwrap_or(""),
     size,
     |name| Message::Ui(UiMessage::OpenArtist(name)),
@@ -895,13 +897,10 @@ fn left_column<'a>(app: &'a App, roles: Roles, layout: BarLayout) -> Element<'a,
   };
   let room = layout.text_room();
   // The fade only covers a line that runs out of room: a title that fits stays whole.
-  let cut = text_width(
-    track.title_text(),
-    tokens::text::PLAYBAR_TITLE,
-    fonts::MEDIUM,
-  ) > room
+  let shown_title = app.i18n.name(track.title_text());
+  let cut = text_width(shown_title, tokens::text::PLAYBAR_TITLE, fonts::MEDIUM) > room
     || text_width(
-      track.artist.as_deref().unwrap_or(""),
+      app.i18n.name(track.artist.as_deref().unwrap_or("")),
       bar::ARTIST_TEXT,
       fonts::UI,
     ) > room;
@@ -909,12 +908,8 @@ fn left_column<'a>(app: &'a App, roles: Roles, layout: BarLayout) -> Element<'a,
   if layout.more {
     buttons.push(more_button(app, roles));
   }
-  let title = title_line(
-    track.title_text().to_string(),
-    tokens::text::PLAYBAR_TITLE,
-    roles,
-  );
-  let artist = artist_line(track, bar::ARTIST_TEXT, roles);
+  let title = title_line(shown_title.to_string(), tokens::text::PLAYBAR_TITLE, roles);
+  let artist = artist_line(&app.i18n, track, bar::ARTIST_TEXT, roles);
   let lines = column![title, artist].spacing(bar::META_GAP).clip(true);
   let meta = if app.immersive_active() {
     container(lines)
@@ -1520,11 +1515,14 @@ pub fn expanded_bar(app: &App) -> Element<'_, Message> {
   let controls = visible_controls(room, true, mini_bars_on(app));
   let max = (window.width - 2.0 * EXPANDED_EDGE).clamp(0.0, tokens::css(760.0));
   let size = tokens::text::PLAYBAR_TITLE * 1.25;
-  let title = ellipsize(track.title_text(), size, fonts::MEDIUM, max);
+  let title = app.i18n.name(track.title_text());
+  let title = ellipsize(title, size, fonts::MEDIUM, max);
   let meta = column![
     container(title_line(title, size, roles)).center_x(Fill),
-    container(container(artist_line(track, bar::ARTIST_TEXT * 1.1, roles)).max_width(max))
-      .center_x(Fill),
+    container(
+      container(artist_line(&app.i18n, track, bar::ARTIST_TEXT * 1.1, roles)).max_width(max)
+    )
+    .center_x(Fill),
   ]
   .spacing(bar::META_GAP)
   .padding(Padding {

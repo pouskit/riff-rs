@@ -293,10 +293,54 @@ impl Recorder {
   }
 }
 
+/// With MSVC, a panic in a destructor during cleanup ends in `terminate`, which calls no hook but raises `SIGABRT`
+/// through `abort`.
+#[cfg(windows)]
+mod on_abort {
+  use super::{AtomicBool, IN_CLEANUP, Ordering, Panic, Recorder, ThreadId, thread};
+  use std::sync::{Arc, OnceLock};
+
+  const SIGABRT: i32 = 22;
+
+  unsafe extern "C" {
+    fn signal(signal: i32, handler: extern "C" fn(i32)) -> usize;
+  }
+
+  /// The handler takes no context: the recorder of the first install, and the main thread.
+  static RECORDER: OnceLock<(Arc<Recorder>, ThreadId)> = OnceLock::new();
+
+  extern "C" fn record_abort(_: i32) {
+    static DONE: AtomicBool = AtomicBool::new(false);
+    if DONE.swap(true, Ordering::Relaxed) {
+      return;
+    }
+    if let Some((recorder, main)) = RECORDER.get() {
+      let current = thread::current();
+      recorder.record(&Panic {
+        id: current.id(),
+        thread: current.name().unwrap_or("<unnamed>"),
+        main: current.id() == *main,
+        location: "<unknown>",
+        message: IN_CLEANUP,
+      });
+    }
+  }
+
+  pub(super) fn install(recorder: Arc<Recorder>, main: ThreadId) {
+    if RECORDER.set((recorder, main)).is_ok() {
+      // SAFETY: `signal` of the C runtime, with a handler of the expected ABI that lives as long as the process and
+      // cannot unwind. The runtime calls it on the aborting thread, not from an asynchronous interrupt.
+      unsafe { signal(SIGABRT, record_abort) };
+    }
+  }
+}
+
 /// Chains a panic hook writing the report in `dir`, the log folder. The calling thread is the main one.
 pub fn install(dir: PathBuf) {
-  let recorder = Recorder::new(dir, dirs::home_dir(), &ARMED);
+  let recorder = std::sync::Arc::new(Recorder::new(dir, dirs::home_dir(), &ARMED));
   let main = thread::current().id();
+  #[cfg(windows)]
+  on_abort::install(std::sync::Arc::clone(&recorder), main);
   let previous = panic::take_hook();
   panic::set_hook(Box::new(move |info| {
     let current = thread::current();

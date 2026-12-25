@@ -91,6 +91,15 @@ impl SavedQueue {
 }
 
 /// Queue and transport state.
+/// What a blind test takes over from the player, given back at its end.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Kept {
+  current: Option<Track>,
+  index: Option<usize>,
+  queue_history: Vec<usize>,
+  pub play_history: Vec<Track>,
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct PlayerState {
   /// Always in the order it plays.
@@ -668,6 +677,39 @@ impl PlayerState {
   pub fn play_external(&mut self, track: Track, index: Option<usize>) {
     self.start(track, false);
     self.reset_places(index);
+  }
+
+  #[must_use]
+  pub fn keep(&self) -> Kept {
+    Kept {
+      current: self.current.clone(),
+      index: self.index,
+      queue_history: self.queue_history.clone(),
+      play_history: self.play_history.clone(),
+    }
+  }
+
+  /// The track from before, not loaded. The queue may have changed meanwhile: the track is looked for again.
+  pub fn give_back(&mut self, kept: Kept, platform: &str) {
+    let found = kept.current.as_ref().and_then(|current| {
+      let same = |track: &Track| track.is_same(current, platform);
+      kept
+        .index
+        .filter(|&index| self.queue.get(index).is_some_and(same))
+        .or_else(|| kept.index.and(self.queue.iter().position(same)))
+    });
+    self.index = found;
+    self.queue_history = if found == kept.index {
+      kept.queue_history
+    } else {
+      found.into_iter().collect()
+    };
+    self.queue_history.retain(|&index| index < self.queue.len());
+    self.play_history = kept.play_history;
+    self.current = kept.current;
+    self.loading = false;
+    self.token += 1;
+    self.track_gen += 1;
   }
 
   /// Queue restored at launch: the track waits, without loading, for the resume to restart it.

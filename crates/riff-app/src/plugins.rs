@@ -51,6 +51,10 @@ pub struct PluginsState {
   scan: u64,
   /// Plugins being enabled, with the hash shown when the user clicked.
   enabling: HashMap<String, String>,
+  /// Threads started and not yet ended, per file: a deactivated one still runs its `stop()`.
+  live: HashMap<String, usize>,
+  /// Removed plugins whose state is erased when their last thread ends.
+  erase: HashSet<String>,
   last_track_gen: u64,
   last_playing: bool,
 }
@@ -146,7 +150,8 @@ impl App {
   /// Events to forward since the last call: track change, play, pause.
   /// Without an active plugin, builds nothing.
   pub fn plugin_events(&mut self) -> Vec<PluginEvent> {
-    if !self.plugins.active {
+    // A blind test is not an event: the plugins hear of the track again once it is over.
+    if !self.plugins.active || self.blind_active() {
       return Vec::new();
     }
     let mut events = Vec::new();
@@ -182,7 +187,7 @@ impl App {
       "queue": self.plugin_tracks(self.player.queue.iter()),
       "queue_index": self.player.index,
       "context": self.plugin_context(),
-      "current": self.player.current.as_ref().map(|track| self.plugin_track(track)),
+      "current": self.player.current.as_ref().filter(|_| !self.blind_active()).map(|track| self.plugin_track(track)),
     });
     Some(vec![Effect::PluginPick { id, ctx }])
   }
@@ -271,6 +276,7 @@ impl App {
         .player
         .current
         .as_ref()
+        .filter(|_| !self.blind_active())
         .map_or(Value::Null, |track| self.plugin_track(track)),
       HostRequest::IsPlaying => Value::Bool(self.playback.is_playing),
       HostRequest::ShuffleOn => Value::Bool(self.player.shuffle),
@@ -317,7 +323,7 @@ impl App {
         Vec::new()
       }
       // Every stop is asked for here, which already forgot the name: this one may be that of a restarted plugin.
-      Lifecycle::Stopped { .. } => Vec::new(),
+      Lifecycle::Stopped { file } => self.plugin_ended(file),
       Lifecycle::Error { file, message } => {
         tracing::warn!(plugin = %file, "{}", riff_core::logging::redact(message));
         self.plugins.errors.insert(file.clone(), message.clone());
@@ -327,7 +333,9 @@ impl App {
         let text = format!("{} : {reason}", self.plugin_name(file));
         self.plugins.errors.insert(file.clone(), reason.clone());
         self.plugins.names.remove(file);
-        self.update(crate::app::Message::ShowToast(text, ToastKind::Error, None))
+        let mut effects = self.plugin_ended(file);
+        effects.extend(self.update(crate::app::Message::ShowToast(text, ToastKind::Error, None)));
+        effects
       }
       Lifecycle::Disabled { file, reason } => {
         let text = format!("{} disabled: {reason}", self.plugin_name(file));
@@ -337,6 +345,7 @@ impl App {
           file: file.clone(),
           reason: reason.clone(),
         })];
+        effects.extend(self.plugin_ended(file));
         effects.extend(self.update(crate::app::Message::ShowToast(
           text,
           ToastKind::Warning,
@@ -345,6 +354,21 @@ impl App {
         effects
       }
     }
+  }
+
+  /// A thread of this plugin has ended.
+  fn plugin_ended(&mut self, file: &str) -> Vec<Effect> {
+    let state = &mut self.plugins;
+    if let Some(threads) = state.live.get_mut(file) {
+      *threads -= 1;
+      if *threads == 0 {
+        state.live.remove(file);
+      }
+    }
+    if !state.live.contains_key(file) && state.erase.remove(file) {
+      return vec![Effect::ErasePluginState(file.to_string())];
+    }
+    Vec::new()
   }
 
   fn change_consent(&mut self, change: ConsentChange) -> Effect {
@@ -418,7 +442,9 @@ impl App {
 
   /// Consented plugins not yet active: activated (launch, or after a reread).
   fn activate_granted(&mut self, granted: Vec<PluginSource>) -> Vec<Effect> {
-    let names = &mut self.plugins.names;
+    let PluginsState {
+      names, live, erase, ..
+    } = &mut self.plugins;
     granted
       .into_iter()
       .filter_map(|source| {
@@ -426,6 +452,9 @@ impl App {
           return None;
         }
         names.insert(source.file.clone(), source.manifest.name.clone());
+        *live.entry(source.file.clone()).or_default() += 1;
+        // Back before its old thread ended: it keeps its state.
+        erase.remove(&source.file);
         Some(Effect::ActivatePlugin(Box::new(source)))
       })
       .collect()
@@ -482,6 +511,9 @@ impl App {
       PluginMessage::Remove(file) => {
         self.plugins.enabling.remove(&file);
         self.plugins.names.remove(&file);
+        if self.plugins.live.contains_key(&file) {
+          self.plugins.erase.insert(file.clone());
+        }
         vec![
           Effect::DeactivatePlugin(file.clone()),
           self.change_consent(ConsentChange::Forget(file.clone())),
@@ -491,7 +523,11 @@ impl App {
       PluginMessage::Removed(file, result) => {
         let mut effects = vec![self.scan_plugins()];
         if let Err(reason) = result {
+          // Still there: it keeps its state.
+          self.plugins.erase.remove(&file);
           effects.extend(self.plugin_toast(format!("{file} : {reason}"), ToastKind::Error));
+        } else if !self.plugins.live.contains_key(&file) {
+          effects.push(Effect::ErasePluginState(file));
         }
         effects
       }
@@ -1217,6 +1253,51 @@ mod tests {
       vec![Effect::ActivatePlugin(Box::new(granted.clone()))]
     );
     assert!(scanned(&mut app, &[&granted], &consent).is_empty());
+  }
+
+  #[test]
+  fn the_state_of_a_removed_plugin_is_erased_once_its_thread_has_ended() {
+    let mut app = app();
+    let a = source("a.rhai", "// @name A\n");
+    let erase = Effect::ErasePluginState("a.rhai".into());
+    let stopped = |app: &mut App| {
+      app.plugin_lifecycle(&Lifecycle::Stopped {
+        file: "a.rhai".into(),
+      })
+    };
+    let remove = |app: &mut App| {
+      let mut effects = plugin(app, PluginMessage::Remove("a.rhai".into()));
+      effects.extend(plugin(app, PluginMessage::Removed("a.rhai".into(), Ok(()))));
+      effects
+    };
+
+    // Running: not before the end of its thread, whose `stop()` may write the state.
+    enable(&mut app, &a);
+    assert!(!remove(&mut app).contains(&erase));
+    assert_eq!(stopped(&mut app), std::slice::from_ref(&erase));
+
+    // Disabled, its thread not ended yet: the same.
+    enable(&mut app, &a);
+    plugin(&mut app, PluginMessage::Toggle("a.rhai".into(), false));
+    assert!(!remove(&mut app).contains(&erase));
+    assert_eq!(stopped(&mut app), std::slice::from_ref(&erase));
+
+    // Not running: at once.
+    assert!(remove(&mut app).contains(&erase));
+
+    // Installed again before the old thread ended: the state stays.
+    enable(&mut app, &a);
+    remove(&mut app);
+    enable(&mut app, &a);
+    assert!(stopped(&mut app).is_empty());
+    assert!(stopped(&mut app).is_empty());
+
+    // The file could not be removed: the state stays.
+    enable(&mut app, &a);
+    plugin(&mut app, PluginMessage::Remove("a.rhai".into()));
+    let failed = PluginMessage::Removed("a.rhai".into(), Err("locked".into()));
+    assert!(!plugin(&mut app, failed).contains(&erase));
+    assert!(stopped(&mut app).is_empty());
   }
 
   #[test]

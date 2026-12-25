@@ -5,7 +5,7 @@
 //! scrolls as one block. Also serves the daily mix. See [`tokens::album_detail`].
 
 use super::chrome::{tip, tips};
-use super::common::{list_actions_fit, list_actions_shown, main_page, track_row};
+use super::common::{keyed_by_run, list_actions_fit, list_actions_shown, main_page, track_row};
 use super::home::{Roles, g_spinner, icon_pill, loaded};
 use super::right_panel::ellipsize;
 use crate::app::{App, Message};
@@ -56,11 +56,12 @@ fn is_nameless(view: &AlbumView) -> bool {
 }
 
 /// The artist line, blank while a list opened by its id waits for its author, and for a shared list, which has none.
-fn artists_of<'a>(view: &AlbumView, roles: Roles) -> Element<'a, Message> {
+fn artists_of<'a>(i18n: &I18n, view: &AlbumView, roles: Roles) -> Element<'a, Message> {
   if is_nameless(view) || view.shared.is_some() {
     return space().into();
   }
   artist_line(
+    i18n,
     roles,
     view.album.artist.as_deref().unwrap_or(""),
     view.is_mix(),
@@ -69,7 +70,7 @@ fn artists_of<'a>(view: &AlbumView, roles: Roles) -> Element<'a, Message> {
 
 /// `#album-detail-artist`: one `.artist-link-part` link per artist (`renderClickableArtists`), separators at 75 %
 /// opacity (`.artist-sep`), all in weight 600 and color `primary`. A mix has only plain text.
-fn artist_line<'a>(roles: Roles, raw: &str, mix: bool) -> Element<'a, Message> {
+fn artist_line<'a>(i18n: &I18n, roles: Roles, raw: &str, mix: bool) -> Element<'a, Message> {
   let size = metrics::ARTIST_TEXT;
   let line = |label: String, color: Color| {
     text(label)
@@ -98,7 +99,7 @@ fn artist_line<'a>(roles: Roles, raw: &str, mix: bool) -> Element<'a, Message> {
         )
         .into(),
         ArtistToken::Artist(name) => {
-          let label = line(name.clone(), roles.primary);
+          let label = line(i18n.name(&name).to_string(), roles.primary);
           if is_openable(&name) {
             mouse_area(label)
               .interaction(mouse::Interaction::Pointer)
@@ -363,7 +364,7 @@ fn narrow_card<'a>(
     .clamp(metrics::NARROW_COVER_MIN, metrics::NARROW_COVER_MAX);
   let room = inner - cover_side - metrics::SIDE_GAP;
   let title_size = metrics::title_size(window_width);
-  let name = title_of(view);
+  let name = app.i18n.name(&title_of(view)).to_string();
   let color = roles.on_surface;
   let title = responsive(move |size| {
     text(ellipsize(&name, title_size, fonts::BOLD, size.width))
@@ -377,7 +378,7 @@ fn narrow_card<'a>(
   .width(Fill)
   .height(title_size * metrics::TITLE_LINE);
   // One line: the other artists of a long list are cut.
-  let artists = container(artists_of(view, roles))
+  let artists = container(artists_of(&app.i18n, view, roles))
     .height(metrics::ARTIST_TEXT * page::H2_LINE)
     .width(Fill)
     .clip(true);
@@ -415,7 +416,7 @@ fn side<'a>(
   cover_side: f32,
 ) -> Element<'a, Message> {
   let view = &app.ui.album;
-  let title = text(title_of(view))
+  let title = text(app.i18n.name(&title_of(view)).to_string())
     .size(metrics::title_size(window_width))
     .font(fonts::BOLD)
     .color(roles.on_surface)
@@ -424,7 +425,7 @@ fn side<'a>(
   let body = column![
     container(cover(app, roles, cover_side)).center_x(Fill),
     title,
-    artists_of(view, roles),
+    artists_of(&app.i18n, view, roles),
     meta(app, roles),
     actions(app, roles, (true, true)).wrap(),
   ]
@@ -575,7 +576,7 @@ pub fn view(app: &App) -> Element<'_, Message> {
       space().height(metrics::PAGE_BOTTOM_EXTRA),
     ]
     .width(Fill);
-    main_page(
+    let page = main_page(
       roles,
       body.into(),
       PAGE_ID,
@@ -587,8 +588,8 @@ pub fn view(app: &App) -> Element<'_, Message> {
         viewport.bounds().height,
         narrow,
       ))
-    })
-    .into()
+    });
+    keyed_by_run(app.ui.album.run, page.into())
   })
   .width(Fill)
   .height(Fill)

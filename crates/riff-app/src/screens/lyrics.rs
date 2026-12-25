@@ -747,10 +747,12 @@ fn tvk_side(
   let scheme = &app.theme.scheme;
   let page = page_width(window);
   let track = app.player.current.as_ref();
-  let title = track.map_or_else(String::new, |track| track.title_text().to_string());
+  let title = track.map_or_else(String::new, |track| {
+    app.i18n.name(track.title_text()).to_string()
+  });
   let artist = track
-    .and_then(|track| track.artist.clone())
-    .unwrap_or_default();
+    .and_then(|track| track.artist.as_deref())
+    .map_or_else(String::new, |artist| app.i18n.name(artist).to_string());
   // `.tv-karaoke.tv-idle .tv-karaoke-meta`: 60 % with lyrics only.
   let faded = fade
     * if app.lyrics.tvk_idle && centered.is_none() {
@@ -1477,12 +1479,17 @@ pub fn editor(app: &App) -> Option<Element<'_, Message>> {
     .height(Fill)
     .padding(10);
   let body = column![
-    text(track.title_text().to_string())
+    text(app.i18n.name(track.title_text()).to_string())
       .size(18)
       .shaping(Shaping::Advanced),
-    text(track.artist.clone().unwrap_or_default())
-      .size(13)
-      .shaping(Shaping::Advanced),
+    text(
+      app
+        .i18n
+        .name(track.artist.as_deref().unwrap_or_default())
+        .to_string()
+    )
+    .size(13)
+    .shaping(Shaping::Advanced),
     field,
     row![
       space().width(Fill),

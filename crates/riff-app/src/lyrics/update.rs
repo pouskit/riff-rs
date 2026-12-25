@@ -61,7 +61,8 @@ pub enum LyricsMessage {
 
 impl App {
   /// Requests the lyrics of the current track.
-  pub(crate) fn load_lyrics(&mut self) -> Vec<Effect> {
+  /// Forgets the lyrics shown, without asking for others.
+  pub(crate) fn drop_lyrics(&mut self) {
     let token = self.player.token;
     let state = &mut self.lyrics;
     state.lyrics = None;
@@ -75,8 +76,16 @@ impl App {
     state.clock_base = 0.0;
     state.translations = None;
     state.translate_on = false;
-    state.loading = true;
+    state.loading = false;
     state.token = token;
+  }
+
+  /// Requests the lyrics of the current track.
+  pub(crate) fn load_lyrics(&mut self) -> Vec<Effect> {
+    self.drop_lyrics();
+    let token = self.player.token;
+    let state = &mut self.lyrics;
+    state.loading = true;
     let Some(track) = self.player.current.as_ref() else {
       state.loading = false;
       return Vec::new();
@@ -331,12 +340,18 @@ impl App {
   /// The view of the right column on screen, `Closed` without a current track. It stays under `.tv-karaoke`.
   #[must_use]
   pub fn side_shown(&self) -> SidePanel {
-    if self.player.current.is_none() {
+    let view = if self.player.current.is_none() {
       SidePanel::Closed
     } else if self.panel_floats() {
       self.lyrics.side_over
     } else {
       self.settings.side_panel
+    };
+    // Put away without touching the setting: the column comes back after the blind test.
+    if view == SidePanel::Lyrics && self.blind_active() {
+      SidePanel::Closed
+    } else {
+      view
     }
   }
 
@@ -350,6 +365,11 @@ impl App {
   pub(crate) fn toggle_side(&mut self, view: SidePanel) -> Vec<Effect> {
     if self.player.current.is_none() {
       return Vec::new();
+    }
+    if view == SidePanel::Lyrics
+      && let Some(refused) = self.blind_unavailable()
+    {
+      return refused;
     }
     let view = if self.side_shown() == view {
       SidePanel::Closed
@@ -656,6 +676,16 @@ impl App {
 
   /// Lyrics messages.
   pub(crate) fn update_lyrics(&mut self, message: LyricsMessage) -> Vec<Effect> {
+    if matches!(
+      message,
+      LyricsMessage::ToggleTranslate
+        | LyricsMessage::OpenEditor
+        | LyricsMessage::OpenSync
+        | LyricsMessage::OpenTvk
+    ) && let Some(refused) = self.blind_unavailable()
+    {
+      return refused;
+    }
     match message {
       LyricsMessage::ToggleMode => {
         if !self.lyrics.is_synced() {

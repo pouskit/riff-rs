@@ -497,6 +497,7 @@ fn extract_local_track_metadata_in(file_path: &Path, covers_dir: &Path) -> Optio
   let tags = parse_id3v2(&buf)
     .or_else(|| parse_flac(&buf))
     .or_else(|| tags::parse_ogg(&buf))
+    .or_else(|| duration::aiff_id3(file_path).and_then(|tag| parse_id3v2(&tag)))
     .or_else(|| tags::parse_mp4(file_path))
     .unwrap_or_default();
 
@@ -973,6 +974,49 @@ pub fn read_account_file(file_path: &Path) -> Value {
 #[cfg(test)]
 mod tests {
   use super::*;
+
+  /// An AIFF file whose `ID3 ` chunk follows the audio, of an odd length, as written by taggers.
+  fn aiff_of(kind: &[u8; 4], id3_size: u32, id3: &[u8]) -> Vec<u8> {
+    let mut file = b"FORM\0\0\0\0".to_vec();
+    file.extend_from_slice(kind);
+    file.extend_from_slice(b"SSND\0\0\0\x03abc\0ID3 ");
+    file.extend_from_slice(&id3_size.to_be_bytes());
+    file.extend_from_slice(id3);
+    file
+  }
+
+  #[test]
+  fn the_id3_chunk_of_an_aiff_file_is_read_and_a_damaged_one_never_panics() {
+    let dir = crate::test_temp::TempDir::new("aiff-tags");
+    let tag = id3_tag(
+      &[
+        id3_frame(b"TIT2", b"\x00Song"),
+        id3_frame(b"TPE1", b"\x00Band"),
+      ]
+      .concat(),
+    );
+    let size = tag.len() as u32;
+    let read = |name: &str, bytes: &[u8]| {
+      let path = dir.join(name);
+      fs::write(&path, bytes).unwrap();
+      let meta = extract_local_track_metadata_in(&path, &dir).unwrap();
+      let text = |key: &str| meta[key].as_str().unwrap().to_string();
+      (text("title"), text("artist"))
+    };
+    let tagged = ("Song".to_string(), "Band".to_string());
+    assert_eq!(read("a.aiff", &aiff_of(b"AIFF", size, &tag)), tagged);
+    assert_eq!(read("b.aif", &aiff_of(b"AIFC", size, &tag)), tagged);
+    let unread = |title: &str| (title.to_string(), "Unknown Artist".to_string());
+    for (name, announced, content) in [
+      ("longer.aiff", size + 1_000, &tag[..5]),
+      ("endless.aiff", u32::MAX, &tag[..0]),
+    ] {
+      let stem = name.trim_end_matches(".aiff");
+      let file = aiff_of(b"AIFF", announced, content);
+      assert_eq!(read(name, &file), unread(stem));
+    }
+    assert_eq!(read("bare.aiff", b"FORM\0\0\0\x04AIFF"), unread("bare"));
+  }
 
   #[test]
   fn unsupported_containers_are_rejected() {

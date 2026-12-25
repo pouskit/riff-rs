@@ -2,9 +2,9 @@
 //! contrast (>= 4.5:1) before saving.
 
 use crate::app::{App, Effect, Message};
-use crate::code_editor::{CodeEditor, EditorTarget};
+use crate::code_editor::{CodeEditor, EditorError, EditorTarget};
+use crate::i18n::I18n;
 use crate::theme::ActiveTheme;
-use crate::theme::contrast::REQUIRED_RATIO;
 use crate::theme::file::{self, ROLES, ThemeError};
 use crate::widgets::toast::ToastKind;
 use serde_json::{Map, Value, json};
@@ -37,7 +37,7 @@ pub struct ThemeDraft {
 pub enum ThemeEditorMessage {
   New,
   Edit(String),
-  Loaded(String, Result<String, String>),
+  Loaded(String, Result<String, EditorError>),
   Name(String),
   Dark(bool),
   Source(String),
@@ -46,7 +46,7 @@ pub enum ThemeEditorMessage {
   OverrideColor(usize, String),
   RemoveOverride(usize),
   Save,
-  Saved(String, Result<(), String>),
+  Saved(String, Result<(), EditorError>),
   Cancel,
   EditAsText,
 }
@@ -82,21 +82,6 @@ pub fn slug(name: &str) -> String {
   }
 }
 
-/// Clear message for a rejected theme.
-#[must_use]
-pub fn explain(error: &ThemeError) -> String {
-  match error {
-    ThemeError::Contrast(err) => format!(
-      "Contrast too low: {} is {:.2}:1, it needs at least {REQUIRED_RATIO}:1. Change one of these two colors.",
-      err.pair, err.ratio
-    ),
-    ThemeError::BadColor { field, value } => {
-      format!("{field}: \"{value}\" is not a #RRGGBB color.")
-    }
-    other => other.to_string(),
-  }
-}
-
 impl ThemeDraft {
   #[must_use]
   pub fn new(name: &str, dark: bool, source: &str) -> Self {
@@ -116,8 +101,9 @@ impl ThemeDraft {
   ///
   /// # Errors
   /// Invalid JSON.
-  pub fn from_json(id: &str, raw: &str) -> Result<Self, String> {
-    let file: file::ThemeFile = serde_json::from_str(raw).map_err(|err| err.to_string())?;
+  pub fn from_json(id: &str, raw: &str) -> Result<Self, ThemeError> {
+    let file: file::ThemeFile =
+      serde_json::from_str(raw).map_err(|err| ThemeError::Json(err.to_string()))?;
     let mut overrides: Vec<(String, String)> = file.overrides.into_iter().collect();
     overrides.sort();
     Ok(Self {
@@ -150,14 +136,14 @@ impl ThemeDraft {
   }
 
   /// Validates the draft: theme ready for preview, or the problem to fix.
-  pub fn check(&mut self) -> Option<file::LoadedTheme> {
+  pub fn check(&mut self, i18n: &I18n) -> Option<file::LoadedTheme> {
     match file::parse(&self.to_json()) {
       Ok(loaded) => {
         self.problem = None;
         Some(loaded)
       }
       Err(err) => {
-        self.problem = Some(explain(&err));
+        self.problem = Some(err.message(i18n));
         None
       }
     }
@@ -170,7 +156,7 @@ impl App {
     let Some(draft) = &mut self.ui.theme_editor else {
       return;
     };
-    if let Some(loaded) = draft.check() {
+    if let Some(loaded) = draft.check(&self.i18n) {
       self.theme = ActiveTheme::from_file(draft.id.clone(), loaded);
     }
   }
@@ -203,9 +189,11 @@ impl App {
           self.preview_draft();
           Vec::new()
         }
-        Err(reason) => vec![Effect::Toast(reason, ToastKind::Error)],
+        Err(reason) => vec![Effect::Toast(reason.message(&self.i18n), ToastKind::Error)],
       },
-      ThemeEditorMessage::Loaded(_, Err(reason)) => vec![Effect::Toast(reason, ToastKind::Error)],
+      ThemeEditorMessage::Loaded(_, Err(reason)) => {
+        vec![Effect::Toast(reason.message(&self.i18n), ToastKind::Error)]
+      }
       ThemeEditorMessage::Cancel => {
         self.ui.theme_editor = None;
         self.restore_theme()
@@ -216,7 +204,9 @@ impl App {
         effects.extend(self.update(Message::SelectThemeFile(id)));
         effects
       }
-      ThemeEditorMessage::Saved(_, Err(reason)) => vec![Effect::Toast(reason, ToastKind::Error)],
+      ThemeEditorMessage::Saved(_, Err(reason)) => {
+        vec![Effect::Toast(reason.message(&self.i18n), ToastKind::Error)]
+      }
       other => {
         let Some(draft) = &mut self.ui.theme_editor else {
           return Vec::new();
@@ -253,7 +243,7 @@ impl App {
             } else {
               draft.id.clone()
             };
-            if draft.check().is_none() || file::validate_id(&id).is_err() {
+            if draft.check(&self.i18n).is_none() || file::validate_id(&id).is_err() {
               return Vec::new();
             }
             return vec![Effect::SaveThemeDraft(id, draft.to_json(), draft.is_new)];
@@ -369,7 +359,7 @@ mod tests {
   #[test]
   fn a_bad_color_is_explained() {
     let mut draft = ThemeDraft::new("A", true, "rouge");
-    assert!(draft.check().is_none());
+    assert!(draft.check(&I18n::default()).is_none());
     assert!(draft.problem.unwrap().contains("#RRGGBB"));
   }
 

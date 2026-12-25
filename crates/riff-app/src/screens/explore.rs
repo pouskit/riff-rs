@@ -3,7 +3,7 @@
 //! Every part of the page has a set height: what is near the screen is known without laying it out, so only those
 //! rows are built and ask for their pictures.
 
-use super::common::action_pill;
+use super::common::{action_pill, keyed_by_run};
 use super::home::{self, Roles};
 use super::right_panel::ellipsize;
 use super::search::{AlbumCard, album_card, albums_strip, strip_window};
@@ -20,8 +20,7 @@ use crate::widgets::focus::focusable;
 use iced::widget::scrollable::{Direction, Scrollbar};
 use iced::widget::text::Wrapping;
 use iced::widget::{
-  Column, Row, button, column, container, keyed_column, responsive, row, scrollable, sensor, space,
-  text,
+  Column, Row, button, column, container, responsive, row, scrollable, sensor, space, text,
 };
 use iced::{Background, Color, Element, Fill, Padding, Size, border};
 
@@ -135,16 +134,7 @@ pub(super) fn opened<'a>(app: &App, page: Element<'a, Message>) -> Element<'a, M
     })
   };
   let page = sensor(page).on_show(resized).on_resize(resized);
-  // In iced 0.14 a keyed column of one child keeps its states across a change of key: two wrappers take turns.
-  let run = app.ui.explore.view_run;
-  if run.is_multiple_of(2) {
-    column![page].width(Fill).height(Fill).into()
-  } else {
-    keyed_column([(run, page.into())])
-      .width(Fill)
-      .height(Fill)
-      .into()
-  }
+  keyed_by_run(app.ui.explore.view_run, page.into())
 }
 
 /// A part of the page.
@@ -331,13 +321,19 @@ pub(super) fn playlist_card<'a>(
 ) -> Element<'a, Message> {
   let (hovered, enter, exit) = card_hover(app, grid, index);
   let list = ListRef::Album(Box::new(playlist.clone()));
-  let author = playlist.artist.clone().unwrap_or_default();
+  let author = app
+    .i18n
+    .name(playlist.artist.as_deref().unwrap_or_default())
+    .to_string();
   album_card(
     app,
     roles,
     AlbumCard {
       cover: playlist.cover.as_deref(),
-      title: playlist.title.clone().unwrap_or_default(),
+      title: app
+        .i18n
+        .name(playlist.title.as_deref().unwrap_or_default())
+        .to_string(),
       sub: if author.is_empty() {
         app.i18n.t("Playlist")
       } else {
@@ -363,13 +359,16 @@ fn album<'a>(app: &App, roles: Roles, index: usize, album: &SavedAlbum) -> Eleme
   let grid = CardGrid::Explore(ExploreStrip::Albums);
   let (hovered, enter, exit) = card_hover(app, grid, index);
   let kind = app.i18n.t(album.kind.as_deref().unwrap_or("Album"));
-  let artist = album.artist.as_deref().unwrap_or_default();
+  let artist = app.i18n.name(album.artist.as_deref().unwrap_or_default());
   album_card(
     app,
     roles,
     AlbumCard {
       cover: album.cover.as_deref(),
-      title: album.title.clone().unwrap_or_default(),
+      title: app
+        .i18n
+        .name(album.title.as_deref().unwrap_or_default())
+        .to_string(),
       sub: format!("{kind} \u{b7} {artist}"),
       side: card::CARD_WIDTH,
       hovered,

@@ -201,6 +201,15 @@ pub enum JamEvent {
     id: u64,
     op: Op,
   },
+  /// Host: answer of a guest to a blind test.
+  GuestAnswer {
+    from: u32,
+    n: u32,
+    choice: u32,
+    ms: u64,
+  },
+  /// Guest: the blind test the host leads.
+  Blind(protocol::BlindWire),
   /// Host: resolution failure on a guest.
   GuestReport {
     from: u32,
@@ -250,6 +259,10 @@ pub enum JamOut {
   Command { id: u64, op: Op },
   /// Guest.
   Report { uid: u64 },
+  /// Guest: answer to a blind test.
+  Answer { n: u32, choice: u32, ms: u64 },
+  /// Host: broadcasts, and keeps for who arrives during the game.
+  Blind(protocol::BlindWire),
   /// Both: clean end.
   Stop,
 }

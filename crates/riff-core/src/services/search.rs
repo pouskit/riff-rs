@@ -310,7 +310,7 @@ pub async fn search(core: &Arc<Core>, params: Params) -> CoreResult {
       if p.is_empty() && !reached && offset == 0 {
         return json_response(
           200,
-          &json!({ "success": false, "error": "Offline: no internet connection", "offline": true }),
+          &json!({ "success": false, "error": core.net.offline_error(), "offline": true }),
         );
       }
       if !p.is_empty() {
@@ -393,7 +393,7 @@ async fn ytm_fallback(core: &Core, query: &str, filter: &str, failure: YtmFailur
     }
   }
   if offline {
-    json!({ "success": false, "error": "Offline: no internet connection", "offline": true })
+    json!({ "success": false, "error": core.net.offline_error(), "offline": true })
   } else {
     json!({ "success": false, "error": "YouTube Music search failed" })
   }
