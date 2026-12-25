@@ -345,6 +345,9 @@ impl BarMotion {
 /// Track duration and displayed position (the preview of a running search, otherwise playback), in seconds.
 #[must_use]
 pub fn scrub_extent(app: &App) -> (f32, f32) {
+  if let Some((position, duration)) = app.blind_clock() {
+    return (duration.as_secs_f32(), position.as_secs_f32());
+  }
   let duration = app
     .playback
     .duration

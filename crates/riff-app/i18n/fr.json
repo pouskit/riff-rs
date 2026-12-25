@@ -1231,5 +1231,22 @@
  "Riff could not open its window": "Riff n'a pas pu ouvrir sa fenêtre",
  "No usable graphics card was found. Update the graphics driver of this PC, then start Riff again.": "Aucune carte graphique utilisable n'a été trouvée. Mettez à jour le pilote graphique de ce PC, puis relancez Riff.",
  "Riff stopped while starting.": "Riff s'est arrêté au démarrage.",
- "Log: {path}": "Journal : {path}"
+ "Log: {path}": "Journal : {path}",
+ "Blind test": "Blind test",
+ "Extract {n} of {total}": "Extrait {n} sur {total}",
+ "Score: {n}": "Score : {n}",
+ "Stop": "Arrêter",
+ "Loading the next extract…": "Chargement de l'extrait suivant…",
+ "Answer with a click or with keys 1 to 4": "Répondez d'un clic ou avec les touches 1 à 4",
+ "Right!": "Bonne réponse !",
+ "Wrong answer": "Mauvaise réponse",
+ "Time's up": "Temps écoulé",
+ "+{n} points": "+{n} points",
+ "{n} of {total} right": "Bonnes réponses : {n} sur {total}",
+ "Play again": "Rejouer",
+ "Not available during a blind test": "Indisponible pendant un blind test",
+ "This playlist needs at least 4 different artists": "Cette playlist doit compter au moins 4 artistes différents",
+ "This playlist needs at least 4 playable tracks": "Cette playlist doit compter au moins 4 titres jouables",
+ "The extracts could not be played: blind test over": "Les extraits n'ont pas pu être lus : blind test terminé",
+ "Answer in a blind test": "Répondre au blind test"
 }

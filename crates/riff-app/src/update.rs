@@ -2,6 +2,7 @@
 
 use crate::account_worker::Verb;
 use crate::app::{App, Effect, Message, SourceEffect, playback_reset};
+use crate::blind_test::{BlindMessage, is_masked};
 use crate::jam::protocol::Op;
 use crate::library::{self, FAVORITES_SCOPE};
 use crate::listen_months::{self, ListenMonths, MonthKey, Period};
@@ -549,6 +550,12 @@ impl App {
     let Some(mut track) = self.player.current.clone() else {
       return Vec::new();
     };
+    if self.blind_active() {
+      if is_masked(&track) {
+        return self.blind_begin(playing);
+      }
+      self.blind_abort();
+    }
     // What plays now was chosen over the "For you" still being asked.
     self.ui.home.radio_wanted = false;
     // Before the history entry is written: it replaces the one that may be the only copy holding the choice.
@@ -629,12 +636,16 @@ impl App {
     crossfade: Option<u32>,
     force_yt_dlp: bool,
   ) -> Effect {
-    let mut track = track.clone();
+    // The one place where a blind test gives the source of its masked track.
+    let (mut track, real) = match self.blind_source(track) {
+      Some((source, real)) => (source, Some(real)),
+      None => (track.clone(), None),
+    };
     self.adopt_chosen_video(&mut track);
     let saved = (!force_yt_dlp)
-      .then(|| self.offline_saved(&track))
+      .then(|| self.offline_saved(real.unwrap_or(&track)))
       .flatten();
-    let short = self.offline_skippable(&track);
+    let short = real.is_none() && self.offline_skippable(&track);
     Effect::ResolveTrack {
       token: self.player.token,
       track: Box::new(track),
@@ -867,6 +878,7 @@ impl App {
       .player
       .current
       .as_ref()
+      .filter(|track| !is_masked(track))
       .map(|track| loudness::key_of(track, &self.data.platform));
     let (known, level, write) = self.level_for(key, announced);
     self.track_loudness = known;
@@ -1442,6 +1454,11 @@ impl App {
   /// Engine events.
   pub(crate) fn audio_event(&mut self, event: AudioEvent) -> Vec<Effect> {
     let was_loading = self.player.loading;
+    if self.blind_active()
+      && let Some(effects) = self.blind_audio(&event)
+    {
+      return effects;
+    }
     match event {
       // The engine can still report the old track while the next one resolves.
       AudioEvent::Position(_) | AudioEvent::Ended if was_loading => Vec::new(),
@@ -1516,6 +1533,7 @@ impl App {
         let mut effects = vec![self.state_effect(self.playback.is_playing)];
         effects.extend(self.jam_guest_loaded());
         if let Some(duration) = duration.filter(|duration| duration.as_secs() > 1)
+          && !self.blind_active()
           && self.fill_duration(duration.as_secs_f64().round())
         {
           effects.push(self.data_changed());
@@ -1752,6 +1770,17 @@ impl App {
 
   /// Player messages.
   pub fn update_player(&mut self, message: PlayerMessage) -> Vec<Effect> {
+    if matches!(
+      message,
+      PlayerMessage::Next
+        | PlayerMessage::Prev
+        | PlayerMessage::SeekRelease
+        | PlayerMessage::SeekBy(_)
+    ) && let Some(refused) = self.blind_unavailable()
+    {
+      self.ui.seek_preview = None;
+      return refused;
+    }
     match message {
       PlayerMessage::TogglePlay => {
         if let Some(effects) = self.sync_space() {
@@ -1801,6 +1830,7 @@ impl App {
         self.data.repeat = self.player.repeat;
         vec![self.data_changed()]
       }
+      PlayerMessage::SeekPreview(_) if self.blind_active() => Vec::new(),
       PlayerMessage::SeekPreview(seconds) => {
         self.ui.seek_preview = Some(seconds);
         Vec::new()
@@ -1890,6 +1920,9 @@ impl App {
             self.player.loading = false;
             self.player.crossfade_pending = false;
             self.playback.is_playing = false;
+            if self.blind_active() {
+              return self.blind_fail();
+            }
             match error {
               ResolveError::NotFound | ResolveError::SignedIn | ResolveError::Gone => {
                 return self.track_not_found(&error, crossfade);
@@ -1952,6 +1985,10 @@ impl App {
   }
 
   pub(crate) fn toggle_play(&mut self) -> Vec<Effect> {
+    // The track given back by a blind test is not loaded yet: it resumes where it was.
+    if self.jam.is_none() && self.resume_armed() {
+      return self.resume_start();
+    }
     if self.player.current.is_none() {
       return self.start_radio(false);
     }
@@ -1964,9 +2001,10 @@ impl App {
       self.playback.is_playing = false;
       return vec![Effect::AudioPause, self.state_effect(false)];
     }
-    // After a track ends, no voice is left: reload.
-    if self.playback.duration.is_none()
-      || self.duration_secs() - self.playback.position.as_secs_f64() < 0.5
+    // After a track ends, no voice is left: reload. An extract never does.
+    if !self.blind_active()
+      && (self.playback.duration.is_none()
+        || self.duration_secs() - self.playback.position.as_secs_f64() < 0.5)
     {
       self.listen = None;
       return self.start_current(None);
@@ -2692,6 +2730,11 @@ impl App {
   }
 
   pub(crate) fn track_command(&mut self, mut track: Track, command: TrackCommand) -> Vec<Effect> {
+    if is_masked(&track)
+      && let Some(refused) = self.blind_unavailable()
+    {
+      return refused;
+    }
     if matches!(command, TrackCommand::Share) {
       self.adopt_chosen_video(&mut track);
     }
@@ -3489,6 +3532,9 @@ impl App {
 
   /// Screen messages.
   pub fn update_ui(&mut self, message: UiMessage) -> Vec<Effect> {
+    if self.blind_link(&message) {
+      return self.update_blind(BlindMessage::Show);
+    }
     match message {
       UiMessage::Reply(tag, result) => {
         let home = matches!(tag, ReplyTag::Charts { .. });
@@ -3646,8 +3692,16 @@ impl App {
         let Some(track) = self.player.current.clone() else {
           return Vec::new();
         };
-        let mut items = self.track_menu(&track, None);
+        // The masked track has no action of its own: only the controls the bar had no room for.
+        let mut items = if is_masked(&track) && self.blind_active() {
+          Vec::new()
+        } else {
+          self.track_menu(&track, None)
+        };
         items.extend(crate::screens::playbar::hidden_control_entries(self));
+        if items.is_empty() {
+          return self.blind_unavailable().unwrap_or_default();
+        }
         self.update(crate::app::Message::OpenMenu(Box::new(Menu {
           position,
           items,
@@ -5167,7 +5221,7 @@ pub(crate) fn toast_effect_kind(text: &str, kind: ToastKind) -> Effect {
   Effect::Toast(text.to_string(), kind)
 }
 
-fn prefetch_effect(track: &Track, platform: &str) -> Effect {
+pub(crate) fn prefetch_effect(track: &Track, platform: &str) -> Effect {
   let chosen = stream::chosen_lookup(track);
   let track = chosen.as_ref().unwrap_or(track);
   get_json(

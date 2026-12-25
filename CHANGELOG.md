@@ -5,6 +5,7 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versioning: [S
 ## [Unreleased]
 
 ### Added
+- **Blind test:** "Blind test" on a playlist or on the liked tracks plays 10 extracts of 10 seconds with four answers each, and counts a score. Until the reveal, the bar, Discord, the media controls and the plugins only see "Blind test"; history and statistics are left as they were, and the queue comes back at the end.
 - **Karaoke:** "Vocal removal" in the lyrics style panel sets how much of the voice is taken away, from 30 to 100 % (90 by default).
 - **Terminal commands:** `riff-app play`, `pause`, `toggle`, `next`, `prev`, `volume` and `status [--json]` control the running Riff, for scripts and macro keys; `riff-app --help` lists them.
 - **Jam:** the host can remove a guest ("Remove" in the Jam panel); they cannot come back into this Jam unless they restart Riff.

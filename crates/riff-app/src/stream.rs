@@ -930,6 +930,37 @@ pub fn needs_youtube_lookup(track: &Track, platform: &str) -> bool {
       .is_some_and(|title| !title.is_empty())
 }
 
+/// The YouTube video of `track`, when it is known without searching.
+#[must_use]
+pub fn video_of(track: &Track, session_platform: &str) -> Option<String> {
+  if track.is_local() {
+    return None;
+  }
+  if let Some(chosen) = track.chosen_video() {
+    return Some(chosen.to_string());
+  }
+  if is_soundcloud(track, session_platform) {
+    return None;
+  }
+  let platform = effective_platform(track, session_platform);
+  let id = track
+    .id
+    .as_deref()
+    .filter(|id| matches!(platform.as_str(), "youtube" | "ytmusic") && is_youtube_id(id));
+  id.map(str::to_string).or_else(|| {
+    let url = Url::parse(track.url.as_deref()?).ok()?;
+    let watch = url.path() == "/watch"
+      && url
+        .host_str()
+        .is_some_and(|host| host == "youtube.com" || host.ends_with(".youtube.com"));
+    watch
+      .then(|| url.query_pairs().find(|(key, _)| key == "v"))
+      .flatten()
+      .map(|(_, id)| id.into_owned())
+      .filter(|id| is_youtube_id(id))
+  })
+}
+
 /// Search of the track on YouTube Music: "artist - title".
 #[must_use]
 pub fn search_text(track: &Track) -> String {
@@ -954,7 +985,7 @@ fn matching_video(track: &Track, body: &Value) -> Option<String> {
 }
 
 /// YouTube Music video of the track (`preloadNextTrackStream`).
-async fn youtube_id_of(backend: &Backend, track: &Track) -> Option<String> {
+pub(crate) async fn youtube_id_of(backend: &Backend, track: &Track) -> Option<String> {
   let params = HashMap::from([
     ("q".to_string(), search_text(track)),
     ("platform".to_string(), "ytmusic".to_string()),

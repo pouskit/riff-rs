@@ -571,6 +571,24 @@ impl App {
     effects
   }
 
+  /// Where playback is, or will restart if the resume has not run.
+  pub(crate) fn resume_position(&self) -> Duration {
+    self.resume.armed.unwrap_or(self.playback.position)
+  }
+
+  /// The track, not loaded, restarts at `at` on the next play.
+  pub(crate) fn resume_arm(&mut self, at: Duration) {
+    self.resume.armed = Some(at);
+    self.resume.missing = false;
+    // What is on disk already stands for this: giving the track back writes nothing.
+    self.resume.was_playing = false;
+    self.resume.position = Some((self.player.token, at));
+  }
+
+  pub(crate) const fn resume_armed(&self) -> bool {
+    self.resume.armed.is_some()
+  }
+
   /// Any other playback replaces the pending resume.
   pub(crate) fn resume_cancel(&mut self) {
     self.resume.armed = None;
@@ -615,7 +633,8 @@ impl App {
 
   /// Writes requested by the message that was just applied.
   pub(crate) fn resume_after(&mut self, watch: Watch, effects: &[Effect]) -> Vec<Effect> {
-    if self.jam.is_some() || self.import_waiting() {
+    // What is on disk during a blind test stays what was there before it.
+    if self.jam.is_some() || self.import_waiting() || self.blind_active() {
       return Vec::new();
     }
     let mut saves = Vec::new();

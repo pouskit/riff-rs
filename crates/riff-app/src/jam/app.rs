@@ -1124,10 +1124,15 @@ impl App {
       return Vec::new();
     }
     let name = self.jam_pick_name();
+    // A solo blind test ends here: the jam takes the queue from before it.
+    let mut effects = if self.blind_active() {
+      self.blind_finish()
+    } else {
+      Vec::new()
+    };
     self.player.stop_radio();
     self.player.my_wave = false;
     self.jam_reset_auto();
-    let mut effects = Vec::new();
     let unusable: Vec<usize> = self
       .player
       .queue
@@ -1203,7 +1208,12 @@ impl App {
       return Vec::new();
     }
     let name = self.jam_pick_name();
-    let mut effects = self.leave_track_sound();
+    let mut effects = if self.blind_active() {
+      self.blind_finish()
+    } else {
+      Vec::new()
+    };
+    effects.extend(self.leave_track_sound());
     self.jam = Some(Box::new(JamState::new(Role::Guest, &name)));
     if !self.ui.jam_panel.name.trim().is_empty() && self.settings.jam_name != name {
       self.settings.jam_name.clone_from(&name);

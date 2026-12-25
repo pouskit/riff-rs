@@ -24,9 +24,11 @@ use iced::{Point, Rectangle, Size};
 use riff_app::account_worker::{AccountLikes, PageError, Verb};
 use riff_app::app::{Effect, Message};
 use riff_app::audio_prefs::{AudioMessage, AudioTab, EqCurve, SoundField};
+use riff_app::blind_test::BlindMessage;
 use riff_app::explore::ExploreMessage;
 use riff_app::folders::FolderMessage;
 use riff_app::i18n::{I18n, UI_KEYS};
+use riff_app::images::{ImageKey, SIZE_CARD};
 use riff_app::jam::code::JamCode;
 use riff_app::jam::protocol::Participant;
 use riff_app::jam::state::{EntryMeta, JamState};
@@ -51,6 +53,7 @@ use riff_app::ui::{
 use riff_app::user_data::{DailyMix, DailyMixes, Playlist, SavedAlbum, SongMixes, Track, UserData};
 use riff_app::visuals::blur;
 use riff_app::visuals::viz::FREQ_BINS;
+use riff_audio::Event as AudioEvent;
 use std::collections::BTreeSet;
 use std::path::Path;
 use std::sync::Arc;
@@ -5123,4 +5126,112 @@ fn smart_playlist_run(lang: &str, size: Size) {
   shot(&mut d, "newer-edit");
   d.click_id("rules-remove-2");
   assert_eq!(matches_of(&d), 24);
+}
+
+/// The page of a blind test at both sizes, in the language of the app.
+fn blind_snaps(d: &mut Driver, step: &str, lang: &str) {
+  for size in [SIZE, Size::new(1280.0, 720.0)] {
+    d.resize(size);
+    d.advance(SETTLE);
+    d.leave();
+    d.snap_crop(
+      &format!("{step}-{lang}-{}", size.height),
+      Rectangle::with_size(size),
+    );
+  }
+  d.resize(SIZE);
+  d.advance(SETTLE);
+}
+
+/// What the effects of a new extract would answer: the video, then the engine.
+fn blind_sound(d: &mut Driver) {
+  let lookup = d
+    .take_effects()
+    .into_iter()
+    .find_map(|effect| match effect {
+      Effect::BlindLookup { game, index, .. } => Some((game, index)),
+      _ => None,
+    });
+  if let Some((game, index)) = lookup {
+    d.send(Message::BlindTest(BlindMessage::Found {
+      game,
+      index,
+      video: Some("abcdefghijk".to_string()),
+    }));
+  }
+  d.send(Message::Audio(AudioEvent::Loaded {
+    duration: Some(Duration::from_secs(240)),
+    sample_rate: 48_000,
+  }));
+}
+
+/// Heard `seconds` into the extract.
+fn blind_heard(d: &mut Driver, seconds: f64) {
+  let start = d
+    .app
+    .player
+    .current
+    .as_ref()
+    .and_then(|_| d.app.blind_start_of_extract())
+    .expect("a game under way");
+  d.send(Message::Audio(AudioEvent::Position(
+    start + Duration::from_secs_f64(seconds),
+  )));
+}
+
+#[test]
+#[ignore]
+fn blind_test() {
+  let mut d = Driver::new("blind_test", drive_app());
+  for lang in ["en", "fr"] {
+    d.app.i18n = I18n::load(lang, Path::new("absent")).into();
+    d.send(Message::Ui(UiMessage::OpenPlaylist("pl-1".to_string())));
+    d.advance(SETTLE);
+    blind_snaps(&mut d, "00-playlist", lang);
+    d.send(Message::Navigate(Screen::Liked));
+    d.advance(SETTLE);
+    blind_snaps(&mut d, "01-liked", lang);
+    d.send(Message::Ui(UiMessage::OpenPlaylist("pl-1".to_string())));
+    d.advance(SETTLE);
+    d.take_effects();
+    let label = d.app.i18n.t("Blind test");
+    d.click_text(&label);
+    assert_eq!(d.app.screen, Screen::BlindTest);
+    d.advance(SETTLE);
+    blind_snaps(&mut d, "02-loading", lang);
+    blind_sound(&mut d);
+    blind_heard(&mut d, 0.0);
+    blind_heard(&mut d, 3.5);
+    blind_snaps(&mut d, "03-playing", lang);
+    d.click_id("blind-answer-1");
+    let cover = d.app.blind.as_ref().and_then(|game| game.cover.clone());
+    if let Some(url) = cover {
+      d.send(Message::ImageLoaded(
+        ImageKey::new(&url, SIZE_CARD),
+        Ok(Arc::new(painted_cover(320))),
+      ));
+    }
+    d.advance(SETTLE);
+    blind_snaps(&mut d, "04-reveal", lang);
+    let total = d.app.blind.as_ref().map_or(0, |game| game.total());
+    blind_heard(&mut d, 14.0);
+    for round in 1..total {
+      blind_sound(&mut d);
+      blind_heard(&mut d, 0.0);
+      blind_heard(&mut d, 2.0);
+      // One answered, one left to run out.
+      if round % 3 != 0 {
+        d.click_id(["blind-answer-0", "blind-answer-1", "blind-answer-2"][round % 3]);
+      }
+      blind_heard(&mut d, 10.0);
+      blind_heard(&mut d, 14.0);
+    }
+    assert!(!d.app.blind_active());
+    d.advance(SETTLE);
+    blind_snaps(&mut d, "05-finished", lang);
+    let close = d.app.i18n.t("Close");
+    d.click_text(&close);
+    assert!(d.app.blind.is_none());
+    d.take_effects();
+  }
 }

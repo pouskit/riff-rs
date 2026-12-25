@@ -1245,6 +1245,23 @@ pub const UI_KEYS: &[&str] = &[
   "No usable graphics card was found. Update the graphics driver of this PC, then start Riff again.",
   "Riff stopped while starting.",
   "Log: {path}",
+  "Blind test",
+  "Extract {n} of {total}",
+  "Score: {n}",
+  "Stop",
+  "Loading the next extract…",
+  "Answer with a click or with keys 1 to 4",
+  "Right!",
+  "Wrong answer",
+  "Time's up",
+  "+{n} points",
+  "{n} of {total} right",
+  "Play again",
+  "Not available during a blind test",
+  "This playlist needs at least 4 different artists",
+  "This playlist needs at least 4 playable tracks",
+  "The extracts could not be played: blind test over",
+  "Answer in a blind test",
 ];
 
 const ENGLISH: &str = "en";

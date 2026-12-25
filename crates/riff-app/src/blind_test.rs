@@ -1,4 +1,8 @@
-//! Blind test: the draw, the four answers and the points. Everything here is pure.
+//! Blind test: the draw, the four answers and the points. Everything here is pure; the game is in `game.rs`.
+
+mod game;
+
+pub use game::{BlindMessage, BlindTest, Choice, MASK_PLATFORM, Outcome, Phase, is_masked};
 
 use crate::library::{clean_artist_name, split_artists, strip_featuring};
 use crate::stream::local_path;

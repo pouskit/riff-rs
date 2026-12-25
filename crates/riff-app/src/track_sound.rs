@@ -169,7 +169,7 @@ impl App {
       .player
       .current
       .as_ref()
-      .filter(|_| self.jam.is_none())
+      .filter(|_| self.jam.is_none() && !self.blind_active())
       .map(|track| track.canonical_id(&self.data.platform))
   }
 
