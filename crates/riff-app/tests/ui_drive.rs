@@ -28,8 +28,9 @@ use riff_app::explore::ExploreMessage;
 use riff_app::folders::FolderMessage;
 use riff_app::i18n::{I18n, UI_KEYS};
 use riff_app::jam::code::JamCode;
+use riff_app::jam::protocol::Participant;
 use riff_app::jam::state::{EntryMeta, JamState};
-use riff_app::jam::{JamEvent, JamMessage, Role};
+use riff_app::jam::{JamEvent, JamMessage, JamOut, Role};
 use riff_app::listen_months::{MonthKey, Period};
 use riff_app::lyrics::tvk::TvkMessage;
 use riff_app::lyrics::update::LyricsMessage;
@@ -3210,6 +3211,57 @@ fn jam_link() {
   let names = d.visible_names();
   assert!(names.iter().all(|(name, _)| name != "jam-copy-link"));
   assert!(names.iter().all(|(name, _)| name != "jam-discord"));
+}
+
+/// "Remove" of a guest, its question, in English then in French.
+#[test]
+#[ignore]
+fn jam_remove_guest() {
+  let mut app = drive_app();
+  app.settings.jam_name = "Lea".into();
+  let mut d = Driver::new("jam_remove_guest", app);
+  let guest = |id, name: &str| Participant {
+    id,
+    name: name.to_string(),
+    host: id == 0,
+  };
+  for lang in ["en", "fr"] {
+    d.app.i18n = I18n::load(lang, Path::new("absent")).into();
+    d.app.jam = None;
+    d.send(Message::Jam(JamMessage::Start));
+    for event in [
+      JamEvent::Hosting {
+        ticket: "K7Q-M2X".into(),
+      },
+      JamEvent::Participants(vec![
+        guest(0, "Lea"),
+        guest(1, "Alice"),
+        guest(2, "A guest with a very long name"),
+      ]),
+    ] {
+      d.send(Message::Jam(JamMessage::Event(1, Box::new(event))));
+    }
+    d.app.ui.jam_panel.open = true;
+    d.resize(Size::new(1280.0, 720.0));
+    d.advance(SETTLE);
+    d.hover(Point::new(10.0, 10.0));
+    d.snap(&format!("{lang}-panel"));
+    assert!(
+      d.visible_names()
+        .iter()
+        .all(|(name, _)| name != "jam-kick-0")
+    );
+
+    d.take_effects();
+    d.click_id("jam-kick-1");
+    d.advance(SETTLE);
+    d.snap(&format!("{lang}-question"));
+    let remove = d.app.i18n.t("Remove");
+    // The last one is the button of the question.
+    d.click_text(&remove);
+    assert!(d.app.dialog.is_none());
+    assert!(d.take_effects().contains(&Effect::JamSend(JamOut::Kick(1))));
+  }
 }
 
 // ------------------------------------------------------------------ Explore page

@@ -1008,6 +1008,15 @@ impl App {
         }
         Vec::new()
       }
+      JamMessage::Kick(id) => {
+        let guest = self.jam.as_ref().is_some_and(|jam| {
+          jam.is_host() && jam.participants.iter().any(|one| one.id == id && !one.host)
+        });
+        guest
+          .then_some(Effect::JamSend(JamOut::Kick(id)))
+          .into_iter()
+          .collect()
+      }
       JamMessage::Leave | JamMessage::End => {
         let Some(jam) = self.jam.as_mut() else {
           return Vec::new();
@@ -1367,6 +1376,7 @@ impl App {
       EndCause::Refused(Refusal::Room) => Some("Wrong or expired invite code"),
       EndCause::Refused(Refusal::Full) => Some("This Jam is full"),
       EndCause::Refused(Refusal::Version) => Some("This Jam uses another version of Riff"),
+      EndCause::Refused(Refusal::Kicked) => Some("The host removed you from this Jam"),
       EndCause::Transport(_) if jam.is_host() && jam.phase == Phase::Starting => {
         Some("Could not start the Jam")
       }

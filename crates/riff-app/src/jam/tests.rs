@@ -1721,3 +1721,97 @@ fn a_chosen_version_travels_with_the_track() {
     );
   }
 }
+
+fn names(list: &[Participant]) -> Vec<&str> {
+  list.iter().map(|one| one.name.as_str()).collect()
+}
+
+impl Peer {
+  /// The next list of participants.
+  async fn participants(&mut self) -> Vec<Participant> {
+    self
+      .until(|event| match event {
+        JamEvent::Participants(list) => Some(list.clone()),
+        _ => None,
+      })
+      .await
+  }
+}
+
+#[tokio::test]
+async fn an_excluded_guest_stops_and_cannot_come_back() {
+  let hub = Hub::new();
+  let (mut host, ticket) = host(&hub).await;
+  let alice_hub = hub.as_guest("alice");
+  let mut alice = guest(&alice_hub, &ticket, "Alice");
+  alice.joined().await;
+  let mut bob = guest(&hub.as_guest("bob"), &ticket, "Bob");
+  bob.joined().await;
+  assert_eq!(host.participants().await.len(), 2);
+  assert_eq!(host.participants().await.len(), 3);
+
+  host.send(JamOut::Kick(1));
+  assert_eq!(alice.ended().await, EndCause::Refused(Refusal::Kicked));
+  assert_eq!(names(&host.participants().await), ["Hote", "Bob"]);
+  let left = bob
+    .until(|event| match event {
+      JamEvent::Notice(notice) if notice.kind == NoticeKind::Left => Some(notice.name.clone()),
+      _ => None,
+    })
+    .await;
+  assert_eq!(left, "Alice");
+
+  // A new session of the same Riff, then someone else.
+  let mut again = guest(&alice_hub, &ticket, "Alice");
+  assert_eq!(again.ended().await, EndCause::Refused(Refusal::Kicked));
+  let mut carol = guest(&hub.as_guest("carol"), &ticket, "Carol");
+  carol.joined().await;
+  assert_eq!(names(&host.participants().await), ["Hote", "Bob", "Carol"]);
+}
+
+/// Its link is full: the farewell cannot leave, the host does not wait for it.
+#[tokio::test]
+async fn excluding_a_guest_that_stopped_reading_does_not_hold_the_host() {
+  let hub = Hub::new();
+  let cfg = HostConfig {
+    kick_grace: Duration::from_millis(200),
+    ..host_config()
+  };
+  let (mut host, ticket) = host_with(&hub, cfg).await;
+  let mut deaf = Raw::connect(&hub.as_guest("deaf"), &ticket).await;
+  deaf.hello(&room_of(&hub, &ticket)).await;
+  assert_eq!(host.participants().await.len(), 2);
+  let many: Vec<String> = (0..MAX_QUEUE).map(|at| format!("id{at:0>200}")).collect();
+  let many: Vec<&str> = many.iter().map(String::as_str).collect();
+  host.send(JamOut::Queue(queue_of(&many)));
+  tokio::time::sleep(Duration::from_millis(50)).await;
+
+  host.send(JamOut::Kick(1));
+  let asked = Instant::now();
+  assert_eq!(names(&host.participants().await), ["Hote"]);
+  assert!(asked.elapsed() < Duration::from_millis(150));
+  tokio::time::sleep(Duration::from_millis(300)).await;
+  while deaf.read().await.is_some() {}
+}
+
+#[tokio::test]
+async fn excluding_nobody_or_the_host_does_nothing() {
+  let hub = Hub::new();
+  let (mut host, ticket) = host(&hub).await;
+  let mut alice = guest(&hub, &ticket, "Alice");
+  alice.joined().await;
+  assert_eq!(host.participants().await.len(), 2);
+  host.send(JamOut::Kick(0));
+  host.send(JamOut::Kick(99));
+  host.send(JamOut::Queue(queue_of(&["a"])));
+  let queue = alice
+    .until(|event| match event {
+      JamEvent::Queue(queue) => Some(queue.clone()),
+      _ => None,
+    })
+    .await;
+  assert_eq!(queue.entries.len(), 1);
+  let mut bob = guest(&hub, &ticket, "Bob");
+  bob.joined().await;
+  assert_eq!(names(&host.participants().await), ["Hote", "Alice", "Bob"]);
+}

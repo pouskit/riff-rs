@@ -7,11 +7,11 @@ use super::protocol::{
 use super::transport::{Link, Listener, Room, Transport};
 use super::{
   ALONE_GRACE, AbortOnDrop, CLOSE_TIMEOUT, EndCause, GUEST_CHANNEL, HANDSHAKE_TIMEOUT, JamEvent,
-  JamOut, MAX_BYTES_PER_SEC, MAX_FRAMES_PER_SEC, MAX_NOTICES_PER_SEC, MAX_PARTICIPANTS,
+  JamOut, KICK_GRACE, MAX_BYTES_PER_SEC, MAX_FRAMES_PER_SEC, MAX_NOTICES_PER_SEC, MAX_PARTICIPANTS,
   MAX_PENDING, MAX_STARTS_PER_SEC, PEER_SILENCE, PLAYBACK_WINDOW, QUEUE_BYTES_PER_SEC,
   QUEUE_WINDOW, REFUSE_DELAY, millis_since,
 };
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 use tokio::io::{AsyncRead, AsyncWrite, AsyncWriteExt};
@@ -31,6 +31,8 @@ pub struct HostConfig {
   pub max_pending: usize,
   /// Wait before closing a jam that had guests and has none left.
   pub alone_grace: Duration,
+  /// Time left to tell an excluded guest before its link is cut.
+  pub kick_grace: Duration,
 }
 
 impl Default for HostConfig {
@@ -45,6 +47,7 @@ impl Default for HostConfig {
       max_participants: MAX_PARTICIPANTS,
       max_pending: MAX_PENDING,
       alone_grace: ALONE_GRACE,
+      kick_grace: KICK_GRACE,
     }
   }
 }
@@ -65,11 +68,13 @@ struct Admission {
   reader: Reader,
   writer: Writer,
   peer: String,
+  identity: String,
   name: String,
 }
 
 struct Guest {
   name: String,
+  identity: String,
   outbox: Outbox,
   writer: JoinHandle<()>,
   _reader: AbortOnDrop,
@@ -83,6 +88,8 @@ struct Host {
   name: String,
   next_id: u32,
   guests: HashMap<u32, Guest>,
+  /// Identities excluded from this jam.
+  kicked: HashSet<String>,
   /// True as soon as a guest was admitted: a jam that never had one is never closed for solitude.
   ever_guest: bool,
   /// Instant when the guest list became empty (after at least one guest).
@@ -181,6 +188,7 @@ pub(super) async fn run(
     name: protocol::sanitize_name(&name),
     next_id: 1,
     guests: HashMap::new(),
+    kicked: HashSet::new(),
     ever_guest: false,
     alone_since: None,
     queue: QueueState::default(),
@@ -256,6 +264,7 @@ async fn handshake(link: Link, room: Room, cfg: HostConfig, inner: mpsc::Unbound
     mut reader,
     mut writer,
     peer,
+    identity,
   } = link;
   let Ok(Ok(Some(body))) = tokio::time::timeout(
     cfg.handshake_timeout,
@@ -296,6 +305,7 @@ async fn handshake(link: Link, room: Room, cfg: HostConfig, inner: mpsc::Unbound
     reader,
     writer,
     peer,
+    identity,
     name: protocol::sanitize_name(&hello.1),
   };
   let _ = inner.send(Inner::Admit(Box::new(admission)));
@@ -437,15 +447,28 @@ impl Host {
 
   fn admit(&mut self, admission: Admission) {
     let Admission {
-      reader,
+      mut reader,
       writer,
       peer,
+      identity,
       name,
     } = admission;
-    if self.guests.len() + 1 >= self.cfg.max_participants {
+    let refusal = if self.kicked.contains(&identity) {
+      Some(Refusal::Kicked)
+    } else {
+      (self.guests.len() + 1 >= self.cfg.max_participants).then_some(Refusal::Full)
+    };
+    if let Some(reason) = refusal {
       let (mut writer, timeout) = (writer, self.cfg.handshake_timeout);
+      let kept = self.cfg.kick_grace;
       tokio::spawn(async move {
-        refuse(&mut writer, Refusal::Full, PROTOCOL_VERSION, timeout).await;
+        refuse(&mut writer, reason, PROTOCOL_VERSION, timeout).await;
+        // Closing at once could drop what is still on its way: the excluded would only see the link lost, and try
+        // again.
+        if reason == Refusal::Kicked {
+          let _ =
+            tokio::time::timeout(kept, tokio::io::copy(&mut reader, &mut tokio::io::sink())).await;
+        }
       });
       return;
     }
@@ -478,6 +501,7 @@ impl Host {
       id,
       Guest {
         name: name.clone(),
+        identity,
         outbox,
         writer,
         _reader: reader,
@@ -520,6 +544,38 @@ impl Host {
     }
     // A peer that no longer reads would block the write: we cancel it, which releases the stream and closes the connection.
     guest.writer.abort();
+    self.announce_left(id, guest.name);
+  }
+
+  /// Removes a guest for the rest of the jam. The others are told as of a departure: an older Riff would not read
+  /// another kind of notice.
+  fn kick(&mut self, id: u32) {
+    let Some(guest) = self.guests.remove(&id) else {
+      return;
+    };
+    tracing::debug!(id, "jam: guest excluded");
+    if self.guests.is_empty() && self.alone_since.is_none() {
+      self.alone_since = Some(Instant::now());
+    }
+    self.kicked.insert(guest.identity);
+    let farewell = HostMsg::Refused {
+      reason: Refusal::Kicked,
+    };
+    if let Some(body) = self.encode(&farewell) {
+      let _ = guest.outbox.try_send(body);
+    }
+    // Not waited for. The reader stays meanwhile, its messages ignored: dropped now, it could close the link before
+    // the farewell left.
+    let (writer, reader, grace) = (guest.writer, guest._reader, self.cfg.kick_grace);
+    tokio::spawn(async move {
+      tokio::time::sleep(grace).await;
+      writer.abort();
+      drop(reader);
+    });
+    self.announce_left(id, guest.name);
+  }
+
+  fn announce_left(&mut self, id: u32, name: String) {
     let participants = self.participants();
     self.announce(
       None,
@@ -527,7 +583,7 @@ impl Host {
       Notice {
         kind: NoticeKind::Left,
         by: id,
-        name: guest.name,
+        name,
         title: None,
         count: None,
       },
@@ -571,6 +627,7 @@ impl Host {
       JamOut::Reject { to, id, reason } => {
         self.send_to(to, &HostMsg::Rejected { id, reason });
       }
+      JamOut::Kick(id) => self.kick(id),
       JamOut::Command { .. } | JamOut::Report { .. } | JamOut::Stop => {}
     }
   }

@@ -24,7 +24,8 @@
 //!   `lyrics-translate`, `lyrics-fullscreen`, `lyrics-share`. "Next up": `next-clear`, and per queue index `next-remove-<n>` (row
 //!   under the pointer) and `next-manual-<n>` (mark of an addition by hand).
 //! - Full-screen view: `tvk-vocals`.
-//! - Panels: `panel-collapse`, `jam-close`. Jam host: `jam-copy-link`, `jam-discord` (switch).
+//! - Panels: `panel-collapse`, `jam-close`. Jam host: `jam-copy-link`, `jam-discord` (switch),
+//!   `jam-kick-<id>` ("Remove" of a guest).
 //! - Notification that offers to undo a removal: `toast-undo`.
 //! - Search panel: `search-row-<n>` (lines from the top, from 0), `search-open-list`, `search-allow`, `search-deny`.
 //! - "Your listening" page: `listening-back`.

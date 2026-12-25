@@ -922,6 +922,40 @@ fn the_version_of_who_adds_a_track_plays_in_the_jam_only() {
 }
 
 #[test]
+fn only_the_host_removes_a_guest() {
+  let (mut app, _) = host();
+  let kicked = |effects: &[Effect]| match sent(effects).as_slice() {
+    [JamOut::Kick(id)] => Some(*id),
+    [] => None,
+    other => panic!("{other:?}"),
+  };
+  assert_eq!(kicked(&jam(&mut app, JamMessage::Kick(1))), Some(1));
+  assert_eq!(
+    kicked(&jam(&mut app, JamMessage::Kick(0))),
+    None,
+    "the host"
+  );
+  assert_eq!(
+    kicked(&jam(&mut app, JamMessage::Kick(99))),
+    None,
+    "unknown"
+  );
+  let (mut app, ..) = guest(&AB, 0, 0, true, Vec::new());
+  assert_eq!(kicked(&jam(&mut app, JamMessage::Kick(1))), None);
+}
+
+#[test]
+fn a_removed_guest_is_told_so() {
+  let (mut app, ..) = guest(&AB, 0, 0, true, Vec::new());
+  let effects = event(
+    &mut app,
+    JamEvent::Ended(EndCause::Refused(Refusal::Kicked)),
+  );
+  assert!(app.jam.is_none());
+  assert!(has_toast(&effects, "The host removed you from this Jam"));
+}
+
+#[test]
 fn the_host_left_alone_gets_an_info_toast_and_keeps_the_queue() {
   let (mut app, _) = host();
   let before = queue_ids(&app)

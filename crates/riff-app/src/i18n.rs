@@ -1138,6 +1138,10 @@ pub const UI_KEYS: &[&str] = &[
   "South Africa",
   "Zimbabwe",
   "Riff follows {count} folders at most. This one is read once.",
+  "Remove {name}?",
+  "They cannot come back into this Jam, unless they restart Riff.",
+  "Remove {name} from this Jam",
+  "The host removed you from this Jam",
 ];
 
 const ENGLISH: &str = "en";

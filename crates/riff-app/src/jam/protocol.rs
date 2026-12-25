@@ -170,6 +170,8 @@ pub enum Refusal {
   Room,
   Full,
   Version,
+  /// The host removed this guest from the jam. An older Riff cannot read it and only sees the link close.
+  Kicked,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
