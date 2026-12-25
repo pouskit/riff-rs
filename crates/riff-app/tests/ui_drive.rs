@@ -32,18 +32,21 @@ use riff_app::jam::protocol::Participant;
 use riff_app::jam::state::{EntryMeta, JamState};
 use riff_app::jam::{JamEvent, JamMessage, JamOut, Role};
 use riff_app::listen_months::{MonthKey, Period};
+use riff_app::listen_stats::Stat;
 use riff_app::lyrics::tvk::TvkMessage;
 use riff_app::lyrics::update::LyricsMessage;
 use riff_app::manage::{FolderKind, ImportKind, ImportMode, ManageMessage};
 use riff_app::offline::{Done, Missed, OfflineMessage, Reason, SaveError, SaveJob, Saved};
 use riff_app::prefs::{Category, Panel, SettingsMessage};
+use riff_app::rule_lists::RulesMessage;
+use riff_app::rules::{Condition, Kind, RuleSort, Rules};
 use riff_app::screens::Screen;
 use riff_app::settings::{DiscordStatus, ThemeMode};
 use riff_app::theme::cover::source_from_image;
 use riff_app::theme::fonts::UiFont;
 use riff_app::theme::tokens::playbar;
 use riff_app::ui::{
-  HomeRow, ListId, PlayerMessage, ReplyTag, SearchFilter, SidePanel, TrackCommand, UiMessage,
+  HomeRow, ListId, Modal, PlayerMessage, ReplyTag, SearchFilter, SidePanel, TrackCommand, UiMessage,
 };
 use riff_app::user_data::{DailyMix, DailyMixes, Playlist, SavedAlbum, SongMixes, Track, UserData};
 use riff_app::visuals::blur;
@@ -4954,4 +4957,154 @@ fn offline_playlist() {
     .into_iter()
     .any(|effect| matches!(effect, Effect::OfflineErase(..)));
   assert!(erased, "the files are erased");
+}
+
+/// The bench library with listens: the first eight liked tracks were played three times.
+fn smart_app() -> riff_app::app::App {
+  let mut app = drive_app();
+  app.playback.is_playing = false;
+  for n in 0..8 {
+    let track = &app.data.favorites[n];
+    let stat = Stat {
+      id: track.id.clone().unwrap_or_default(),
+      title: track.title.clone().unwrap_or_default(),
+      platform: "ytmusic".to_string(),
+      plays: 3,
+      last: 1,
+      ..Stat::default()
+    };
+    app.stats.tracks.insert(track.canonical_id("ytmusic"), stat);
+  }
+  app
+}
+
+fn matches_of(d: &Driver) -> usize {
+  match &d.app.ui.modal {
+    Some(Modal::Rules(draft)) => draft.matches,
+    other => panic!("the editor, not {other:?}"),
+  }
+}
+
+fn type_in(d: &mut Driver, text: &str) {
+  for c in text.chars() {
+    let typed = c.to_string();
+    d.key(
+      keyboard::Key::Character(typed.as_str().into()),
+      Some(&typed),
+    );
+  }
+}
+
+/// Smart playlists: created from the page, counted live, saved, played, edited, converted.
+#[test]
+#[ignore]
+fn smart_playlists() {
+  for lang in ["en", "fr"] {
+    for size in [SIZE, Size::new(1280.0, 720.0)] {
+      smart_playlist_run(lang, size);
+    }
+  }
+}
+
+fn smart_playlist_run(lang: &str, size: Size) {
+  let mut app = smart_app();
+  app.i18n = Arc::new(I18n::load(lang, Path::new("absent")));
+  let mut d = Driver::new(&format!("smart_{lang}_{}", size.height), app);
+  d.resize(size);
+  let shot = |d: &mut Driver, name: &str| {
+    d.leave();
+    d.advance(SETTLE);
+    d.snap_crop(name, Rectangle::with_size(size));
+  };
+  // The footer stays whole inside the window, however many lines there are.
+  let footer_shown = |d: &mut Driver| {
+    let (whole, visible) = d.whole_and_visible("rules-save");
+    let cut = whole.height - visible.expect("on screen").height;
+    assert!(cut < 0.5, "{cut}");
+    assert!(whole.y + whole.height <= size.height, "{whole:?}");
+  };
+
+  d.send(Message::Navigate(Screen::Playlists));
+  shot(&mut d, "playlists");
+  d.click_id("playlists-smart");
+  d.focus_overlay();
+  assert_eq!(matches_of(&d), 24);
+  shot(&mut d, "new");
+  type_in(&mut d, "Rarely played");
+  d.click_id("rules-add");
+  d.click_id("rules-kind-1");
+  d.pick("rules-kind-1", 7, Kind::ALL.len());
+  assert_eq!(matches_of(&d), 24, "a line without value is ignored");
+  d.click_id("rules-value-1");
+  type_in(&mut d, "2x");
+  assert_eq!(matches_of(&d), 16);
+  shot(&mut d, "two-rules");
+  d.click_id("rules-kind-0");
+  shot(&mut d, "kinds");
+  d.click_id("rules-kind-0");
+  d.click_id("rules-sort");
+  d.pick("rules-sort", 5, RuleSort::ALL.len());
+  d.click_id("rules-limit");
+  type_in(&mut d, "12");
+  assert_eq!(matches_of(&d), 12);
+  d.click_id("rules-match");
+  d.pick("rules-match", 1, 2);
+  assert_eq!(matches_of(&d), 12);
+  d.click_id("rules-match");
+  d.pick("rules-match", 0, 2);
+  footer_shown(&mut d);
+  shot(&mut d, "filled");
+  d.click_id("rules-save");
+  assert!(d.app.ui.modal.is_none());
+  let id = d.app.ui.playlist_id.clone().expect("its page");
+  assert!(d.app.data.is_smart(&id));
+  assert_eq!(d.app.list_len(ListId::Playlist), 12);
+  shot(&mut d, "page");
+
+  d.click_id("list-more");
+  shot(&mut d, "menu");
+  d.escape();
+
+  d.click_id("playlist-edit-rules");
+  shot(&mut d, "edit");
+  d.click_id("rules-remove-1");
+  assert_eq!(matches_of(&d), 12);
+  for _ in 0..25 {
+    d.send(Message::Ui(UiMessage::Rules(RulesMessage::Add)));
+  }
+  footer_shown(&mut d);
+  shot(&mut d, "twenty-rules");
+  d.click_id("rules-cancel");
+  assert_eq!(d.app.list_len(ListId::Playlist), 12);
+
+  d.click_id("list-more");
+  let convert = d.app.i18n.t("Convert to a normal playlist");
+  d.click_text(&convert);
+  assert!(!d.app.data.is_smart(&id));
+  shot(&mut d, "converted");
+  d.click_id("toast-undo");
+  assert!(d.app.data.is_smart(&id));
+
+  // Nothing matches, then a rule of a newer version.
+  let rules = |conditions| Rules {
+    conditions,
+    ..Rules::default()
+  };
+  let playlist = d.app.data.playlist_mut(&id).expect("kept");
+  playlist.rules = Some(rules(vec![Condition::Number(Kind::LongerThan, 60)]));
+  d.send(Message::Ui(UiMessage::OpenPlaylist(id.clone())));
+  shot(&mut d, "empty");
+  let playlist = d.app.data.playlist_mut(&id).expect("kept");
+  playlist.rules = Some(rules(vec![
+    Condition::Flag(Kind::Liked),
+    Condition::Text(Kind::ArtistNotContains, "nobody".into()),
+    Condition::Unknown(serde_json::json!({ "kind": "mood-is" })),
+  ]));
+  d.send(Message::Ui(UiMessage::OpenPlaylist(id.clone())));
+  shot(&mut d, "newer");
+  d.click_id("playlist-edit-rules");
+  assert_eq!(matches_of(&d), 0);
+  shot(&mut d, "newer-edit");
+  d.click_id("rules-remove-2");
+  assert_eq!(matches_of(&d), 24);
 }

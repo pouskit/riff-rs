@@ -482,7 +482,7 @@ impl App {
         let convert = RulesMessage::Convert(id.clone());
         items.push(rules(
           "Convert to a normal playlist",
-          icons::CTX_PLAYLIST,
+          icons::QUEUE_MUSIC,
           convert,
         ));
       }
