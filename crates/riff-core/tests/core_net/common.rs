@@ -100,6 +100,7 @@ fn core_with_transport(store: Arc<dyn SecretStore>, transport: Replay) -> Arc<Co
     Http::service_on(Family::V6).with_replay(replay()),
   );
   state.image_client = state.image_client.with_replay(replay());
+  state.translate_client = state.translate_client.with_replay(replay());
   // Never the proxy of the machine that runs the tests.
   state.system_proxy = None;
   let _ = replay::take_misses();

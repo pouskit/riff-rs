@@ -560,6 +560,15 @@ impl Http {
     Self::build(Config::service(system_proxy::shared()))
   }
 
+  /// [`Http::service`] over HTTP/1.1 only: Google Translate answers 429 to this client over HTTP/2 (seen 2026-12-25).
+  #[must_use]
+  pub fn translate() -> Self {
+    Self::build(Config {
+      http1_only: true,
+      ..Config::service(system_proxy::shared())
+    })
+  }
+
   /// `Service` profile for YouTube streams: one address family without a proxy (googlevideo URLs are bound to the IP
   /// that requested them), no automatic redirect (the caller revalidates each hop).
   #[must_use]

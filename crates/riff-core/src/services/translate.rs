@@ -357,7 +357,7 @@ pub async fn translate(core: &Core, params: Params) -> CoreResult {
     api_key
   };
 
-  let client = &core.net.http_client;
+  let client = &core.net.translate_client;
   let (target, key) = (to.as_str(), api_key.as_str());
   let translated = translate_lines(&lines, |text| {
     async move { call_translate(client, &text, target, key).await }.boxed()
@@ -488,7 +488,7 @@ pub async fn i18n_batch(core: &Core, params: Params) -> CoreResult {
         Ok(api_key)
       };
       if let Ok(api_key) = api_key {
-        let client = &core.net.http_client;
+        let client = &core.net.translate_client;
         let (target, key) = (safe_lang.as_str(), api_key.as_str());
         for batch in missing.chunks(25) {
           let translated = translate_lines(batch, |text| {

@@ -101,6 +101,7 @@ fn save_index(index: &Mutex<Map<String, Value>>, path: &Path, map: &Map<String, 
 /// HTTP clients and proxy.
 pub struct NetState {
   pub http_client: Http,
+  pub translate_client: Http,
   pub yt: Yt,
   pub yt_search: YtSearch,
   pub image_client: Http,
@@ -196,6 +197,7 @@ impl Core {
     Arc::new(Self {
       net: NetState {
         http_client: Http::service(),
+        translate_client: Http::translate(),
         yt: Yt::default(),
         yt_search: YtSearch::default(),
         image_client: Http::public_image(),
