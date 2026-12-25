@@ -391,23 +391,26 @@ fn slider_item(
   label: &str,
   field: SoundField,
 ) -> Element<'static, Message> {
-  titled_slider_item(roles, app, app.i18n.t(label), field)
+  noted_slider_item(roles, app, label, None, field)
 }
 
-/// Like `slider_item`, with an already translated title.
-fn titled_slider_item(
+/// Like `slider_item`, with a translated note under the title.
+fn noted_slider_item(
   roles: Roles,
   app: &App,
-  title: String,
+  label: &str,
+  note: Option<String>,
   field: SoundField,
 ) -> Element<'static, Message> {
   let value = shown(field, app.sound_value(field));
+  let mut lines = Column::new()
+    .push(head(roles, app.i18n.t(label), value, roles.on_surface))
+    .spacing(t::ITEM_GAP);
+  if let Some(note) = note {
+    lines = lines.push(text(note).size(t::HINT_SIZE).color(roles.variant));
+  }
   item(
-    column![
-      head(roles, title, value, roles.on_surface),
-      sound_slider(roles, app, field)
-    ]
-    .spacing(t::ITEM_GAP),
+    lines.push(sound_slider(roles, app, field)),
     t::ITEM_PADDING_Y,
   )
 }
@@ -704,11 +707,8 @@ fn bool_row(
 
 /// Volume gain: personal, even in a jam (it carries the mention).
 fn volume_item(roles: Roles, app: &App) -> Element<'static, Message> {
-  let mut title = app.i18n.t("Volume gain");
-  if app.jam.is_some() {
-    title = format!("{title} - {}", app.i18n.t("Only for you"));
-  }
-  titled_slider_item(roles, app, title, SoundField::Volume)
+  let note = app.jam.is_some().then(|| app.i18n.t("Only for you"));
+  noted_slider_item(roles, app, "Volume gain", note, SoundField::Volume)
 }
 
 fn tempo(roles: Roles, app: &App) -> Element<'static, Message> {

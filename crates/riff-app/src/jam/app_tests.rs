@@ -1981,6 +1981,18 @@ fn a_code_not_found_ends_with_a_toast_and_no_state() {
 }
 
 #[test]
+fn the_panel_opens_with_the_name_the_others_will_see() {
+  let mut app = base_app(Vec::new());
+  app.settings.jam_name = "Lea".to_string();
+  jam(&mut app, JamMessage::TogglePanel);
+  assert_eq!(app.ui.jam_panel.name, "Lea");
+  jam(&mut app, JamMessage::NameInput("Leo".to_string()));
+  jam(&mut app, JamMessage::TogglePanel);
+  jam(&mut app, JamMessage::TogglePanel);
+  assert_eq!(app.ui.jam_panel.name, "Leo");
+}
+
+#[test]
 fn the_code_field_is_uppercased_while_typing_and_formatted_when_pasted() {
   let mut app = base_app(Vec::new());
   jam(&mut app, JamMessage::CodeInput("k7q-m".to_string()));

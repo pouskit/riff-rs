@@ -59,9 +59,17 @@ impl ClockSync {
 #[must_use]
 pub fn host_to_local(at_ms: u64, offset_ms: i64, guest_epoch: Instant, now: Instant) -> Instant {
   let guest_ms = i128::from(at_ms) - i128::from(offset_ms);
-  u64::try_from(guest_ms)
+  u64::try_from(guest_ms.unsigned_abs())
     .ok()
-    .and_then(|ms| guest_epoch.checked_add(Duration::from_millis(ms)))
+    .map(Duration::from_millis)
+    .and_then(|gap| {
+      // Negative: the host sent it before this guest connected.
+      if guest_ms < 0 {
+        guest_epoch.checked_sub(gap)
+      } else {
+        guest_epoch.checked_add(gap)
+      }
+    })
     .unwrap_or(now)
 }
 

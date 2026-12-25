@@ -80,6 +80,9 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versioning: [S
 - **Google sign-in:** the YouTube Data API connection (Settings, Integrations, "Google and YouTube") and its library import are gone, along with the hosts `accounts.google.com`, `www.googleapis.com` and `oauth2.googleapis.com`. The `googleClientId` config key and `RIFF_GOOGLE_CLIENT_ID` are no longer read. At launch, Riff deletes the leftover `google-auth` keyring entry. Nothing is sent to Google for this: if you had connected it, remove Riff from your Google Account third-party access.
 
 ### Fixed
+- **Joining a Jam:** a guest starts at the position of the host at once. Until then, the guest was late for a few seconds, by the time since the last message of the host, then jumped.
+- **Jam panel:** the name field shows the name the others will see, instead of staying empty.
+- **Audio window in a Jam:** "Only for you" has its own line under "Volume gain", it was cut in French.
 - **Company proxy:** behind a proxy set on the PC, search, playback, covers and downloads all go through it, including one known by a private name or written per protocol in Windows. Settings shows the proxy in use, or says that an automatic proxy script (PAC) cannot be read.
 - **Proxy typed in Riff:** once Riff is restarted, it now serves the whole app (search, playback, downloads, updates, account page), not `yt-dlp` alone, and comes before the proxy of the PC; its password no longer shows in the arguments of `yt-dlp`. A Jam and the images outside the known cover hosts still go direct. A proxy that does not answer, or an address Riff cannot read, leaves Riff offline and is said; "Test" no longer needs `yt-dlp`.
 - **Chosen version:** the version picked with "Choose another version" is remembered for the track even once it is in no list and has left the history; in a Jam, a track plays the version of who added it.

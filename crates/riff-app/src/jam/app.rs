@@ -1055,6 +1055,10 @@ impl App {
   fn jam_toggle_panel(&mut self) {
     let was_open = self.ui.jam_panel.open;
     self.ui.jam_panel.open = !was_open;
+    // The name the others will see is never sent without being shown.
+    if !was_open && self.ui.jam_panel.name.trim().is_empty() {
+      self.ui.jam_panel.name = self.jam_pick_name();
+    }
     if self.view_motion.enabled {
       self
         .ui

@@ -1516,8 +1516,13 @@ fn host_time_maps_to_a_local_instant_with_either_offset_sign() {
     sync::host_to_local(2_000, -500, epoch, now),
     epoch + Duration::from_millis(2_500)
   );
-  // Before the guest's origin: falls back to `now`.
-  assert_eq!(sync::host_to_local(100, 500, epoch, now), now);
+  // State sent before this guest connected: its age counts.
+  assert_eq!(
+    sync::host_to_local(100, 500, epoch, now),
+    epoch - Duration::from_millis(400)
+  );
+  // Out of bounds: falls back to `now`.
+  assert_eq!(sync::host_to_local(u64::MAX, i64::MIN, epoch, now), now);
 }
 
 #[test]
