@@ -103,11 +103,16 @@ pub fn log_entry(level: &str, message: &str) {
     let rotated = dir.join("riff.log.1");
     let _ = fs::rename(&path, rotated);
   }
+  append_entry(&path, level, message);
+}
+
+fn append_entry(path: &Path, level: &str, message: &str) {
   let ts = jiff::Timestamp::now().strftime(TS_FORMAT);
   let clean = redact(&redact_urls(message));
   let clipped: String = clean.chars().take(800).collect();
-  if let Ok(mut file) = OpenOptions::new().create(true).append(true).open(&path) {
-    let _ = writeln!(file, "{ts} [{level}] {clipped}");
+  if let Ok(mut file) = OpenOptions::new().create(true).append(true).open(path) {
+    // A single `write_all`: `writeln!` writes piece by piece, and the lines of two threads mix.
+    let _ = file.write_all(format!("{ts} [{level}] {clipped}\n").as_bytes());
   }
 }
 
@@ -314,6 +319,36 @@ mod tests {
     ] {
       assert_eq!(redact_urls(message), expected, "{message}");
     }
+  }
+
+  #[test]
+  fn lines_of_concurrent_threads_are_never_mixed() {
+    let dir = crate::test_temp::TempDir::new("concurrent-log");
+    let path = dir.join("riff.log");
+    let padding = "x".repeat(200);
+    std::thread::scope(|scope| {
+      for thread in 0..8 {
+        let (path, padding) = (&path, &padding);
+        scope.spawn(move || {
+          for line in 0..200 {
+            append_entry(path, "TEST", &format!("{thread}-{line} {padding}"));
+          }
+        });
+      }
+    });
+    let text = fs::read_to_string(&path).unwrap();
+    let mut seen: Vec<&str> = text
+      .lines()
+      .map(|line| {
+        let entry = line
+          .split_once("Z [TEST] ")
+          .and_then(|(_, message)| message.strip_suffix(padding.as_str()));
+        entry.unwrap_or_else(|| panic!("torn line: {line:?}"))
+      })
+      .collect();
+    seen.sort_unstable();
+    seen.dedup();
+    assert_eq!(seen.len(), 1600);
   }
 
   #[test]
