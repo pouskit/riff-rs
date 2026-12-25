@@ -5124,3 +5124,61 @@ fn smart_playlist_run(lang: &str, size: Size) {
   d.click_id("rules-remove-2");
   assert_eq!(matches_of(&d), 24);
 }
+
+/// Where the first text `label` on screen is, `None` when it is scrolled away.
+fn top_of(d: &mut Driver, label: &str) -> Option<f32> {
+  d.visible_texts()
+    .into_iter()
+    .find(|(text, _)| text == label)
+    .map(|(_, bounds)| bounds.y)
+}
+
+/// An artist or an album opened from a scrolled page of the same kind starts at its top.
+#[test]
+#[ignore]
+fn reopened_pages_start_at_top() {
+  let mut d = Driver::new("reopened_pages_start_at_top", drive_app());
+  let open_artist = |d: &mut Driver, name: &str| {
+    d.send(Message::Ui(UiMessage::OpenArtist(name.to_string())));
+    let run = d.app.ui.artist.run;
+    let mut page = recorded::artist();
+    page["artist"]["name"] = serde_json::json!(name);
+    d.send(Message::Ui(UiMessage::Reply(
+      ReplyTag::Artist { run },
+      Ok(page),
+    )));
+    d.advance(SETTLE);
+  };
+  open_artist(&mut d, "Zeta One");
+  let top = top_of(&mut d, "Zeta One").expect("the name of the first artist");
+  d.scroll_page("page-artist", 900.0);
+  assert_ne!(top_of(&mut d, "Zeta One"), Some(top), "the page scrolled");
+  open_artist(&mut d, "Zeta Two");
+  d.snap("second-artist");
+  assert_eq!(top_of(&mut d, "Zeta Two"), Some(top), "artist page");
+
+  let open_album = |d: &mut Driver, title: &str| {
+    let album = SavedAlbum {
+      id: Some(title.to_string()),
+      title: Some(title.to_string()),
+      ..saved_album()
+    };
+    d.send(Message::Ui(UiMessage::OpenAlbum(Box::new(album))));
+    let run = d.app.ui.album.run;
+    let tracks: Vec<serde_json::Value> = (1..=60)
+      .map(|rank| serde_json::json!({ "id": format!("{title}-{rank}"), "title": format!("Row {rank}") }))
+      .collect();
+    d.send(Message::Ui(UiMessage::Reply(
+      ReplyTag::AlbumTracks { run },
+      Ok(serde_json::json!({ "success": true, "tracks": tracks })),
+    )));
+    d.advance(SETTLE);
+  };
+  open_album(&mut d, "Album One");
+  let top = top_of(&mut d, "Album One").expect("the title of the first album");
+  d.scroll_page("view-album", 900.0);
+  assert_ne!(top_of(&mut d, "Album One"), Some(top), "the page scrolled");
+  open_album(&mut d, "Album Two");
+  d.snap("second-album");
+  assert_eq!(top_of(&mut d, "Album Two"), Some(top), "album page");
+}

@@ -5,7 +5,7 @@
 //! scrolls as one block. Also serves the daily mix. See [`tokens::album_detail`].
 
 use super::chrome::{tip, tips};
-use super::common::{list_actions_fit, list_actions_shown, main_page, track_row};
+use super::common::{keyed_by_run, list_actions_fit, list_actions_shown, main_page, track_row};
 use super::home::{Roles, g_spinner, icon_pill, loaded};
 use super::right_panel::ellipsize;
 use crate::app::{App, Message};
@@ -575,7 +575,7 @@ pub fn view(app: &App) -> Element<'_, Message> {
       space().height(metrics::PAGE_BOTTOM_EXTRA),
     ]
     .width(Fill);
-    main_page(
+    let page = main_page(
       roles,
       body.into(),
       PAGE_ID,
@@ -587,8 +587,8 @@ pub fn view(app: &App) -> Element<'_, Message> {
         viewport.bounds().height,
         narrow,
       ))
-    })
-    .into()
+    });
+    keyed_by_run(app.ui.album.run, page.into())
   })
   .width(Fill)
   .height(Fill)

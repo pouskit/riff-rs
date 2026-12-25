@@ -24,8 +24,8 @@ use crate::widgets::view_transition::view_transition;
 use iced::alignment::{Horizontal, Vertical};
 use iced::widget::text::{LineHeight, Wrapping};
 use iced::widget::{
-  Column, Row, button, column, container, image, mouse_area, responsive, row, scrollable, space,
-  text,
+  Column, Row, button, column, container, image, keyed_column, mouse_area, responsive, row,
+  scrollable, space, text,
 };
 use iced::{
   Background, Border, Color, ContentFit, Element, Fill, Length, Point, Theme, border, mouse,
@@ -1036,6 +1036,16 @@ pub(super) fn main_page<'a>(
   .style(move |_, status| super::home::page_scroll_style(roles, status))
   .width(Fill)
   .height(Fill)
+}
+
+/// A page starting at its top at each new `run`. In iced 0.14 a keyed column of one child keeps its states across a
+/// change of key: two wrappers take turns.
+pub(super) fn keyed_by_run(run: u64, page: Element<'_, Message>) -> Element<'_, Message> {
+  if run.is_multiple_of(2) {
+    column![page].width(Fill).height(Fill).into()
+  } else {
+    keyed_column([(run, page)]).width(Fill).height(Fill).into()
+  }
 }
 
 /// Column of simple rows for the sidebar.

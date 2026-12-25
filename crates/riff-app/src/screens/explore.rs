@@ -3,7 +3,7 @@
 //! Every part of the page has a set height: what is near the screen is known without laying it out, so only those
 //! rows are built and ask for their pictures.
 
-use super::common::action_pill;
+use super::common::{action_pill, keyed_by_run};
 use super::home::{self, Roles};
 use super::right_panel::ellipsize;
 use super::search::{AlbumCard, album_card, albums_strip, strip_window};
@@ -20,8 +20,7 @@ use crate::widgets::focus::focusable;
 use iced::widget::scrollable::{Direction, Scrollbar};
 use iced::widget::text::Wrapping;
 use iced::widget::{
-  Column, Row, button, column, container, keyed_column, responsive, row, scrollable, sensor, space,
-  text,
+  Column, Row, button, column, container, responsive, row, scrollable, sensor, space, text,
 };
 use iced::{Background, Color, Element, Fill, Padding, Size, border};
 
@@ -135,16 +134,7 @@ pub(super) fn opened<'a>(app: &App, page: Element<'a, Message>) -> Element<'a, M
     })
   };
   let page = sensor(page).on_show(resized).on_resize(resized);
-  // In iced 0.14 a keyed column of one child keeps its states across a change of key: two wrappers take turns.
-  let run = app.ui.explore.view_run;
-  if run.is_multiple_of(2) {
-    column![page].width(Fill).height(Fill).into()
-  } else {
-    keyed_column([(run, page.into())])
-      .width(Fill)
-      .height(Fill)
-      .into()
-  }
+  keyed_by_run(app.ui.explore.view_run, page.into())
 }
 
 /// A part of the page.
