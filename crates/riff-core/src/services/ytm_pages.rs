@@ -1,10 +1,11 @@
 //! Artist, album and playlist pages of YouTube Music, anonymous.
 
-use super::link_album::{self, LinkFailure, LinkedAlbum};
+use super::link_album::{self, LinkFailure, LinkedAlbum, LinkedTrack};
 use super::matching::{album_score, is_nobody, norm_text};
 use super::search::{YtmFailure, ytm_browse_more, ytm_browse_request, ytm_filtered_search};
 use super::ytm_items::{self, YtmArtist, YtmArtistPage, YtmCollection, YtmItem, YtmMore, YtmTrack};
 use crate::core::Core;
+use crate::discovery::{YtmUnreachable, find_song_on_ytm};
 use crate::library::find_cached_file;
 use crate::reply::{CoreResult, Params, json_response};
 use regex::Regex;
@@ -464,6 +465,49 @@ fn absent(wanted: &Wanted) -> CoreResult {
   )
 }
 
+/// What a link says when its service gives nothing to look for.
+fn unresolved(failure: LinkFailure) -> CoreResult {
+  match failure {
+    LinkFailure::Offline => failed(PageError::Failed(YtmFailure::Offline), ""),
+    LinkFailure::Unknown => failed(PageError::NotFound, "This album link leads nowhere"),
+    LinkFailure::Unread => json_response(
+      502,
+      &json!({
+        "success": false,
+        "error": "The service of this link did not answer. Try again later."
+      }),
+    ),
+  }
+}
+
+/// `/api/ytm/link-track`: the YouTube Music song of a track link of Deezer or Spotify, never another one.
+pub async fn link_track(core: &Core, params: Params) -> CoreResult {
+  let Some(link) = LinkedTrack::parse(&field(&params, "id")) else {
+    return refused("Invalid track id");
+  };
+  let (title, artist, seconds) = match link_album::resolve_track(core, &link).await {
+    Ok(found) => found,
+    Err(failure) => return unresolved(failure),
+  };
+  match find_song_on_ytm(core, &artist, &title, seconds, 5).await {
+    Ok(Some(mut track)) => {
+      // A result of the backup search does not name its platform.
+      track["platform"] = Value::from("youtube");
+      json_response(200, &json!({ "success": true, "tracks": [track] }))
+    }
+    Ok(None) => json_response(
+      404,
+      &json!({
+        "success": false,
+        "notFound": true,
+        "error": "Not found on YouTube Music: {title}",
+        "title": title
+      }),
+    ),
+    Err(YtmUnreachable) => failed(PageError::Failed(YtmFailure::Refused), ""),
+  }
+}
+
 /// `/api/ytm/album`: an album or a playlist by its YouTube Music id, or an album by its title and artist. An album
 /// link of Deezer or Spotify is read at its service for both, any other foreign id is never sent anywhere.
 pub async fn album(core: &Core, params: Params) -> CoreResult {
@@ -495,19 +539,7 @@ pub async fn album(core: &Core, params: Params) -> CoreResult {
       if let Some(link) = &link {
         match link_album::resolve(core, link).await {
           Ok(named) => (wanted.title, wanted.artist) = named,
-          Err(LinkFailure::Offline) => return failed(PageError::Failed(YtmFailure::Offline), ""),
-          Err(LinkFailure::Unknown) => {
-            return failed(PageError::NotFound, "This album link leads nowhere");
-          }
-          Err(LinkFailure::Unread) => {
-            return json_response(
-              502,
-              &json!({
-                "success": false,
-                "error": "The service of this link did not answer. Try again later."
-              }),
-            );
-          }
+          Err(failure) => return unresolved(failure),
         }
       }
       match album_page(core, &wanted).await {

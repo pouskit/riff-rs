@@ -2,7 +2,7 @@
 
 use crate::manage::ImportKind;
 use crate::playlist_link;
-use riff_core::services::link_album::LinkedAlbum;
+use riff_core::services::link_album::{LinkedAlbum, LinkedTrack};
 use riff_core::services::shared_list::SharedList;
 use riff_core::services::ytm_items::{is_artist_id, is_collection_id};
 use riff_core::services::ytm_radio::is_video_id;
@@ -24,6 +24,8 @@ pub enum Link {
   Artist(String),
   /// An album of Deezer or Spotify, by its [`LinkedAlbum`] id: its page is the one of YouTube Music.
   Album(String),
+  /// A track of Deezer or Spotify, by its [`LinkedTrack`] id: the same song of YouTube Music is played.
+  Song(String),
   /// A list of another service: the import window, filled.
   Import(ImportKind, String),
   /// One SoundCloud track, named from its address.
@@ -183,7 +185,11 @@ fn album(id: String) -> Option<Link> {
   LinkedAlbum::parse(&id).map(|_| Link::Album(id))
 }
 
-/// A playlist fills the import window, an album opens its page.
+fn song(id: String) -> Option<Link> {
+  LinkedTrack::parse(&id).map(|_| Link::Song(id))
+}
+
+/// A playlist fills the import window, an album opens its page, a track is played.
 fn spotify(path: &[&str]) -> Option<Link> {
   let path = match path {
     [first, rest @ ..] if first.starts_with("intl-") || *first == "embed" => rest,
@@ -194,6 +200,7 @@ fn spotify(path: &[&str]) -> Option<Link> {
       import(ImportKind::Spotify, "open.spotify.com", &["playlist", id]),
     ),
     ["album", id] => album(format!("spotify:album:{id}")),
+    ["track", id] => song(format!("spotify:track:{id}")),
     _ => None,
   }
 }
@@ -234,6 +241,7 @@ fn deezer(path: &[&str]) -> Option<Link> {
       &["playlist", id],
     )),
     ["album", id] => album(format!("deezer:album:{id}")),
+    ["track", id] => song(format!("deezer:track:{id}")),
     _ => None,
   }
 }
@@ -489,6 +497,29 @@ mod tests {
   }
 
   #[test]
+  fn every_form_of_a_track_link_is_read() {
+    let song = |id: &str| Some(Link::Song(id.to_string()));
+    for link in [
+      "https://open.spotify.com/track/37i9dQZF1DXcBWIGoYBM5M",
+      "open.spotify.com/intl-fr/track/37i9dQZF1DXcBWIGoYBM5M?si=abc",
+      "https://open.spotify.com/embed/track/37i9dQZF1DXcBWIGoYBM5M/",
+    ] {
+      assert_eq!(
+        parse(link),
+        song("spotify:track:37i9dQZF1DXcBWIGoYBM5M"),
+        "{link}"
+      );
+    }
+    for link in [
+      "www.deezer.com/track/3135556",
+      "https://www.deezer.com/fr/track/3135556?utm_campaign=x",
+      "http://deezer.com/en/track/3135556/",
+    ] {
+      assert_eq!(parse(link), song("deezer:track:3135556"), "{link}");
+    }
+  }
+
+  #[test]
   fn a_soundcloud_track_is_named_from_its_address() {
     assert_eq!(
       parse("https://soundcloud.com/some-one/my-great_song?si=abc&utm_source=clipboard"),
@@ -526,12 +557,13 @@ mod tests {
       "youtube.com/watch?v=waytoolongforanid",
       "youtube.com/browse/MPREb_K8qWMWVqXGi",
       "music.youtube.com/channel/abc",
-      "open.spotify.com/track/37i9dQZF1DXcBWIGoYBM5M",
+      "open.spotify.com/track/37i9dQZF1DXcBWIGoYBM5",
+      "open.spotify.com/track/37i9dQZF1DXcBWIGoYBM5M/x",
       "open.spotify.com/artist/37i9dQZF1DXcBWIGoYBM5M",
       "open.spotify.com/album/37i9dQZF1DXcBWIGoYBM5",
       "open.spotify.com/album/37i9dQZF1DXcBWIGoYBM5M/x",
       "open.spotify.com/album/37i9dQZF1DXcBWIGoYBM%20",
-      "www.deezer.com/track/3135556",
+      "www.deezer.com/track/3135556x",
       "www.deezer.com/fr/artist/27",
       "www.deezer.com/album/302127x",
       "www.deezer.com/album/123456789012345678901",

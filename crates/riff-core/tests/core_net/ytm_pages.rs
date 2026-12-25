@@ -1288,3 +1288,173 @@ async fn a_radio_list_that_fails_or_is_invalid_falls_back_on_the_song() {
     assert!(!list(&found, "/tracks").is_empty(), "{id}");
   }
 }
+
+// ------------------------------------------------------- track links of Deezer and Spotify
+
+const DEEZER_SONG: &str = "deezer:track:3135556";
+const SPOTIFY_SONG: &str = "spotify:track:0DiWol3AO6WpXZgp0goxAV";
+const DEEZER_SONG_URL: &str = "https://api.deezer.com/track/3135556";
+const SPOTIFY_SONG_URL: &str = "https://open.spotify.com/embed/track/0DiWol3AO6WpXZgp0goxAV";
+
+fn linked_song(dir: &Path, id: &str, status: u16, response: &str) {
+  let (url, kind) = if id == DEEZER_SONG {
+    (DEEZER_SONG_URL, "application/json")
+  } else {
+    (SPOTIFY_SONG_URL, "text/html")
+  };
+  write_fixture(dir, "GET", url, status, response, kind);
+}
+
+/// "One More Time" by Daft Punk, 320 s, as each service gives it.
+fn song_body(id: &str) -> String {
+  if id == DEEZER_SONG {
+    json!({ "id": 3_135_556, "title": "One More Time", "duration": 320,
+      "artist": { "name": "Daft Punk" }, "type": "track" })
+    .to_string()
+  } else {
+    embed(
+      &json!({ "state": { "data": { "entity": { "type": "track", "name": "One More Time",
+      "artists": [ { "name": "Daft Punk" } ], "duration": 320_357 } } } }),
+    )
+  }
+}
+
+fn songs_found(dir: &Path, rows: Vec<Value>) {
+  search(
+    dir,
+    "Daft Punk One More Time",
+    riff_core::services::search::YTM_SONGS_PARAMS,
+    200,
+    &search_page(rows),
+  );
+}
+
+fn timed_row(video_id: &str, title: &str, length: &str) -> Value {
+  let mut row = song_row(video_id, title, "Daft Punk", "UCdaft");
+  let column =
+    "/musicResponsiveListItemRenderer/flexColumns/1/musicResponsiveListItemFlexColumnRenderer/text";
+  let runs = row
+    .pointer_mut(column)
+    .and_then(|text| text["runs"].as_array_mut())
+    .expect("runs");
+  runs.extend([json!({ "text": " \u{2022} " }), json!({ "text": length })]);
+  row
+}
+
+async fn link_track(core: &Arc<Core>, id: &str) -> (u16, Value) {
+  get(core, "/api/ytm/link-track", &[("id", id)]).await
+}
+
+#[tokio::test]
+async fn a_track_link_of_each_service_finds_its_song() {
+  for id in [DEEZER_SONG, SPOTIFY_SONG] {
+    let core = core_hand_written(|dir| {
+      linked_song(dir, id, 200, &song_body(id));
+      songs_found(
+        dir,
+        vec![
+          timed_row("aaaaaaaaaaa", "Aerodynamic", "5:20"),
+          timed_row("bbbbbbbbbbb", "One More Time", "5:21"),
+        ],
+      );
+    });
+    requests();
+    let (status, body) = link_track(&core, id).await;
+    assert_eq!(misses(), Vec::<String>::new(), "{id}");
+    assert_eq!((status, &body["success"]), (200, &json!(true)), "{id}");
+    assert_eq!(list(&body, "/tracks").len(), 1);
+    assert_eq!(body["tracks"][0]["id"], "bbbbbbbbbbb");
+    assert_eq!(body["tracks"][0]["platform"], "youtube");
+    let asked = requests();
+    assert_eq!(asked.len(), 2, "{asked:?}");
+    assert!(
+      asked
+        .iter()
+        .filter(|line| line.contains("music.youtube.com"))
+        .all(|line| !line.contains("3135556") && !line.contains("0DiWol3AO6"))
+    );
+  }
+}
+
+/// Another song, or another length of this one, is not the song of the link.
+#[tokio::test]
+async fn a_track_youtube_music_does_not_hold_is_told_by_name() {
+  for row in [
+    timed_row("aaaaaaaaaaa", "Aerodynamic", "5:20"),
+    timed_row("bbbbbbbbbbb", "One More Time", "8:00"),
+  ] {
+    let core = core_hand_written(|dir| {
+      linked_song(dir, DEEZER_SONG, 200, &song_body(DEEZER_SONG));
+      songs_found(dir, vec![row]);
+    });
+    let (status, body) = link_track(&core, DEEZER_SONG).await;
+    assert_eq!(
+      (status, &body["error"], &body["title"]),
+      (
+        404,
+        &json!("Not found on YouTube Music: {title}"),
+        &json!("One More Time")
+      )
+    );
+    assert_eq!(body["tracks"], Value::Null);
+  }
+}
+
+#[tokio::test]
+async fn a_dead_or_unread_track_link_is_told_like_an_album_link() {
+  let gone = r#"{"error":{"type":"DataException","message":"no data","code":800}}"#;
+  let dead = "This album link leads nowhere";
+  let no_artist = embed(&json!({ "state": { "data": { "entity":
+    { "type": "track", "name": "One More Time", "artists": [], "duration": 1 } } } }));
+  for (id, status, response, told) in [
+    (DEEZER_SONG, 200, gone.to_string(), (404, dead)),
+    (
+      SPOTIFY_SONG,
+      200,
+      embed(&json!({ "status": 404 })),
+      (404, dead),
+    ),
+    (DEEZER_SONG, 500, "error".to_string(), (502, UNREAD)),
+    (DEEZER_SONG, 200, "[]".to_string(), (502, UNREAD)),
+    (
+      SPOTIFY_SONG,
+      200,
+      "<html></html>".to_string(),
+      (502, UNREAD),
+    ),
+    (SPOTIFY_SONG, 200, no_artist, (502, UNREAD)),
+  ] {
+    let core = core_hand_written(|dir| linked_song(dir, id, status, &response));
+    requests();
+    let (status, body) = link_track(&core, id).await;
+    assert_eq!(
+      (status, body["error"].as_str()),
+      (told.0, Some(told.1)),
+      "{id}"
+    );
+    assert_eq!(requests().len(), 1, "{id} {response}");
+  }
+  let (status, body) = link_track(&core_offline(), DEEZER_SONG).await;
+  assert_eq!((status, &body["offline"]), (503, &json!(true)));
+}
+
+#[tokio::test]
+async fn a_malformed_track_id_is_sent_nowhere() {
+  let core = core_offline();
+  for id in [
+    "",
+    "3135556",
+    "deezer:track:",
+    "deezer:track:31a",
+    "deezer:track:123456789012345678901",
+    "deezer:track:1/../album/2",
+    "deezer:album:302127",
+    "spotify:track:0DiWol3AO6WpXZgp0goxA",
+    "spotify:track:0DiWol3AO6WpXZgp0goxAV?x",
+    "spotify:album:2noRn2Aes5aoNVsU6iWThc",
+  ] {
+    let (status, body) = link_track(&core, id).await;
+    assert_eq!((status, &body["success"]), (400, &json!(false)), "{id}");
+  }
+  assert!(misses().is_empty() && requests().is_empty());
+}

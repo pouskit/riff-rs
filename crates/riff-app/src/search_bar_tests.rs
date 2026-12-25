@@ -322,6 +322,53 @@ fn a_video_link_plays_its_title_alone_or_with_its_radio() {
 }
 
 #[test]
+fn a_track_link_of_another_service_plays_its_song_alone_or_says_why_not() {
+  let link = "https://open.spotify.com/track/0DiWol3AO6WpXZgp0goxAV?si=abc";
+  let asked = |app: &mut App| match pasted(app, link).as_slice() {
+    [
+      Effect::CoreJson {
+        tag, path, query, ..
+      },
+    ] => {
+      assert_eq!(*path, "/api/ytm/link-track");
+      let id = "spotify:track:0DiWol3AO6WpXZgp0goxAV".to_string();
+      assert_eq!(query, &[("id".to_string(), id)]);
+      assert!(matches!(tag, ReplyTag::LinkSong { radio: false, .. }));
+      tag.clone()
+    }
+    effects => panic!("one request: {effects:?}"),
+  };
+  let mut found = app(Some(false));
+  let tag = asked(&mut found);
+  ui(&mut found, UiMessage::Reply(tag, named()));
+  assert_eq!(current_id(&found), Some(ID));
+  assert_eq!(found.player.queue.len(), 1);
+  assert!(!found.player.radio);
+
+  for (answer, told) in [
+    (
+      json!({ "success": false, "notFound": true, "title": "One More Time",
+        "error": "Not found on YouTube Music: {title}" }),
+      "Not found on YouTube Music: One More Time",
+    ),
+    (
+      json!({ "success": false, "notFound": true, "error": "This album link leads nowhere" }),
+      "This album link leads nowhere",
+    ),
+    (
+      json!({ "success": false, "error": "not a text of Riff" }),
+      "This link could not be opened",
+    ),
+  ] {
+    let mut app = app(Some(false));
+    let tag = asked(&mut app);
+    let effects = ui(&mut app, UiMessage::Reply(tag, Ok(answer)));
+    assert_eq!(toasts(&effects), [told]);
+    assert_eq!(current_id(&app), None);
+  }
+}
+
+#[test]
 fn a_link_that_names_nothing_says_so_and_a_late_answer_is_dropped() {
   let link = format!("youtu.be/{ID}");
   for result in [

@@ -5,6 +5,7 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versioning: [S
 ## [Unreleased]
 
 ### Added
+- **Track links:** a Deezer or Spotify track link pasted in the search field plays the same song from YouTube Music, or says it was not found. Never another song.
 - **ALAC and AIFF:** Apple Lossless (M4A) and AIFF files are played and added to the library.
 - **Playlist folders:** in the sidebar, playlists can be filed in folders that open and close. Drag a playlist onto a folder, or use "Move to folder" in its menu, where a new folder is created too. Deleting a folder puts its playlists back at the root, with "Undo". A folder only holds a reference: the playlists themselves, their exports and backups do not change.
 - **Followed music folders:** a folder added with "Add folder" (or dropped on the window) is read again at each launch, so new files show up in "My files" on their own; "Folders" there has "Refresh" and "Stop following". Files that cannot be found (unplugged drive, silent network share) are greyed, never removed, and a track you removed stays removed unless you add it again. A library holds 20,000 local files at most, and says when files are left out; folders are read 16 levels deep.
