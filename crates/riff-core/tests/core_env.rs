@@ -7,7 +7,7 @@ use riff_core::reply::{Method, Params, Reply};
 use riff_core::secrets::MemoryStore;
 use riff_core::services::playback::PLAYABLE;
 use riff_core::services::spotify;
-use riff_core::{config, dispatch, library, paths, storage};
+use riff_core::{config, dispatch, library, paths};
 use serde_json::{Map, Value, json};
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -35,7 +35,7 @@ fn root() -> PathBuf {
       // macOS resolves the config folder from the home folder: never the real one.
       #[cfg(unix)]
       std::env::set_var("HOME", dir.join("home"));
-      // `storage` goes through the system vault: never the one with the real tokens.
+      // Never the system vault entries that hold the real tokens.
       std::env::set_var(
         "RIFF_KEYRING_SERVICE",
         format!("riff-rs-core-env-{}", std::process::id()),
@@ -163,17 +163,6 @@ fn startup_config_merges_patches() {
   let merged = config::read_startup_config();
   assert_eq!(merged["minimized"], json!(true));
   assert_eq!(merged["autostart"], json!(false));
-}
-
-#[test]
-fn storage_round_trips_and_refuses_what_is_not_an_object() {
-  root();
-  let data = json!({ "riff_theme": "dark" });
-  assert!(storage::write_storage_disk(&data));
-  assert_eq!(storage::read_storage_disk(), Some(data));
-  assert!(!storage::write_storage_disk(&json!([1, 2])));
-  storage::write_cache_disk(&json!({ "k": 1 }));
-  assert_eq!(storage::read_cache_disk(), Some(json!({ "k": 1 })));
 }
 
 #[tokio::test]

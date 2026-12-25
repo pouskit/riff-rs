@@ -751,8 +751,7 @@ impl PartialEq for ReadKeys {
   }
 }
 
-/// Riff's `storage.json`, read-only. Read directly: `riff_core::storage::read_storage_disk` may rewrite
-/// the file and read the vault, and this file belongs to Riff (Tauri), which stays usable in parallel.
+/// Riff's `storage.json`, read-only: this file belongs to Riff (Tauri), which stays usable in parallel.
 /// Each key requested by `get` and `text` is recorded: it is the basis of the import report.
 #[derive(Clone, Default, PartialEq)]
 pub struct LegacyStorage {
