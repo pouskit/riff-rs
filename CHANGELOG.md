@@ -84,6 +84,7 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versioning: [S
 - **Downloads:** the file carries the title and the artist shown by Riff. A remix had the name of its YouTube channel as artist.
 - **Next at the end of the queue:** when no radio follows, the sound stops with the bar, instead of playing on while Riff said "paused".
 - **Without network:** a track that is not saved says "Offline" within ten seconds, instead of loading for more than a minute; in an offline playlist it is skipped at once.
+- **Covers:** one cover that fails or takes more than 6 seconds no longer hides those of the same server for 10 minutes. On YouTube Music, that was nearly every cover, banner and artist picture.
 - **Joining a Jam:** a guest starts at the position of the host at once. Until then, the guest was late for a few seconds, by the time since the last message of the host, then jumped.
 - **Jam panel:** the name field shows the name the others will see, instead of staying empty.
 - **Audio window in a Jam:** "Only for you" has its own line under "Volume gain", it was cut in French.

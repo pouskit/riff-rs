@@ -215,6 +215,9 @@ pub async fn lookup_cover_art(core: &Core, artist: &str, title: &str) -> Option<
   Some(dest)
 }
 
+/// Time a host that cannot be reached is left alone.
+const HOST_REST_MS: u64 = 30_000;
+
 pub async fn image_proxy(core: &Core, params: Params) -> CoreResult {
   let query = &params.query;
   let target = query.get("url").map(String::as_str).unwrap_or("");
@@ -246,6 +249,7 @@ pub async fn image_proxy(core: &Core, params: Params) -> CoreResult {
       > now;
 
   if buffer.is_none() && !host_dead {
+    let mut unreachable = false;
     let fetched = async {
       let resp = core
         .net
@@ -258,6 +262,7 @@ pub async fn image_proxy(core: &Core, params: Params) -> CoreResult {
         .timeout(Duration::from_millis(6000))
         .send()
         .await
+        .map_err(|err| unreachable = err.is_connect())
         .ok()?;
       if !resp.status().is_success() {
         return None;
@@ -273,10 +278,12 @@ pub async fn image_proxy(core: &Core, params: Params) -> CoreResult {
     if let Some(data) = fetched {
       let _ = persist::write_atomic(&cache_path, &data);
       buffer = Some(data);
-    } else if !host.is_empty()
+    } else if unreachable
+      && !host.is_empty()
       && let Ok(mut guard) = core.caches.thumb_host_fails.lock()
     {
-      guard.insert(host, now_millis() + 600_000);
+      // Only a host nobody can reach: a lost or slow image says nothing of the others it serves.
+      guard.insert(host, now_millis() + HOST_REST_MS);
     }
   }
 

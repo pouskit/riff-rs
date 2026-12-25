@@ -961,3 +961,22 @@ async fn cached_icons_and_covers_are_written_whole_and_leave_no_temporary_file()
     .collect();
   assert!(left.is_empty(), "{left:?}");
 }
+
+/// One host serves nearly every cover of YouTube Music: a lost image must not take the others with it.
+#[tokio::test]
+async fn an_image_that_fails_does_not_cut_the_others_of_its_host() {
+  let url = |name: &str| format!("https://yt3.googleusercontent.com/{name}");
+  let picture = "x".repeat(600);
+  let core = core_hand_written(|dir| {
+    write_fixture(dir, "GET", &url("gone"), 404, "", "text/plain");
+    write_fixture(dir, "GET", &url("tiny"), 200, "x", "image/jpeg");
+    write_fixture(dir, "GET", &url("fine"), 200, &picture, "image/jpeg");
+  });
+  // "lost" has no answer at all, like a request that runs out of time.
+  for (name, status) in [("gone", 302), ("tiny", 302), ("lost", 302), ("fine", 200)] {
+    let reply = covers::image_proxy(&core, query(&[("url", &url(name))]))
+      .await
+      .expect("reply");
+    assert_eq!(reply.status(), status, "{name}");
+  }
+}
