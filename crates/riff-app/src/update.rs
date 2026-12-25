@@ -3498,6 +3498,7 @@ impl App {
         }
         effects
       }
+      UiMessage::Rules(message) => self.update_rules(message),
       UiMessage::SaveDue(generation) => {
         if generation == self.data_generation {
           let mut effects = self.refresh_stale_rule_lists();
@@ -4286,7 +4287,9 @@ Platform: {}
       }),
       UiMessage::Folder(message) => self.update_folders(message),
       UiMessage::ModalName(text) => {
-        if let Some(
+        if let Some(Modal::Rules(draft)) = &mut self.ui.modal {
+          draft.name = text;
+        } else if let Some(
           Modal::CreatePlaylist { name, .. }
           | Modal::MoveToFolder { name, .. }
           | Modal::RenameFolder { name, .. },
@@ -4882,6 +4885,7 @@ Platform: {}
       | Modal::ImportReport(_)
       | Modal::Versions { .. }
       | Modal::ShareCard(_) => self.close_modal(),
+      Modal::Rules(draft) => self.save_rules(*draft),
     }
   }
 

@@ -499,6 +499,15 @@ pub fn modal(app: &App) -> Option<Element<'_, Message>> {
       super::manage::tools_window(app),
     ),
     Modal::Audio => super::audio_window::overlay(app),
+    Modal::Rules(draft) => sized_modal(
+      app.i18n.t(if draft.id.is_some() {
+        "Edit rules"
+      } else {
+        "Smart playlist"
+      }),
+      super::rules_window::view(app, draft),
+      super::rules_window::WIDTH,
+    ),
     Modal::CreatePlaylist { name, .. } => modal_frame(
       app.i18n.t("Create playlist"),
       column![

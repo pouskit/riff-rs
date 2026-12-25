@@ -35,6 +35,9 @@
 //! - Heart of the album page: `album-save`.
 //! - Search results: `search-top` (card of the best result), `search-top-play`.
 //! - Version window: `version-<rank>`, from 0.
+//! - "Playlists" page: `playlists-create`, `playlists-smart`. Page of a smart playlist: `playlist-edit-rules`.
+//! - Editor of a smart playlist: `rules-match`, `rules-sort`, `rules-limit`, `rules-add`, `rules-cancel`,
+//!   `rules-save`, and per line, from 0, `rules-kind-<n>`, `rules-value-<n>`, `rules-remove-<n>`.
 //! - "Create an image" window: `share-preview`, `share-no-lyrics` (box), and `share-line-<n>` per offered line.
 //! - Download window: `download-again` (switch of "Download all").
 //! - Settings: `settings-close`, and one pick list per setting, `settings-<key>` (`settings-ui-font`,

@@ -4,6 +4,7 @@
 use crate::app::{App, Effect, Message};
 use crate::library::{self, FAVORITES_SCOPE};
 use crate::playlist_link;
+use crate::rule_lists::RulesMessage;
 use crate::screens::Screen;
 use crate::theme::icons;
 use crate::ui::{ListCommand, ListId, ListRef, ReplyTag, UiMessage};
@@ -472,6 +473,19 @@ impl App {
       ));
     }
     if let ListRef::Playlist(id) = &list {
+      if self.data.is_smart(id) {
+        let rules = |label: &str, icon: &'static str, message: RulesMessage| {
+          MenuItem::new(self.i18n.t(label), Message::Ui(UiMessage::Rules(message))).icon(icon)
+        };
+        let edit = RulesMessage::Edit(id.clone());
+        items.push(rules("Edit rules", icons::CTX_RENAME, edit));
+        let convert = RulesMessage::Convert(id.clone());
+        items.push(rules(
+          "Convert to a normal playlist",
+          icons::CTX_PLAYLIST,
+          convert,
+        ));
+      }
       items.extend(self.folder_items(id));
     }
     if let ListRef::Artist(name) = &list {

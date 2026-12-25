@@ -5,6 +5,7 @@ use crate::app::{App, Effect, toast_timer};
 use crate::folders::DeletedFolder;
 use crate::library::{DeletedPlaylist, RemovedLocal};
 use crate::player::SavedQueue;
+use crate::rules::Rules;
 use crate::ui::{ReplyTag, TrackCommand};
 use crate::update::post_json;
 use crate::user_data::Track;
@@ -26,6 +27,11 @@ pub enum Undo {
   Queue(Box<SavedQueue>),
   /// Their files are erased only once the offer is over.
   LocalFiles(RemovedLocal),
+  /// Rules of a smart playlist converted to an ordinary one.
+  Rules {
+    id: String,
+    rules: Box<Rules>,
+  },
 }
 
 impl App {
@@ -104,6 +110,12 @@ impl App {
         }
       }
       Undo::LocalFiles(removal) => self.data.restore_local_files(removal),
+      Undo::Rules { id, rules } => {
+        if let Some(playlist) = self.data.playlist_mut(&id) {
+          playlist.rules = Some(*rules);
+          effects = self.refresh_rule_lists();
+        }
+      }
     }
     effects.push(self.data_changed());
     effects

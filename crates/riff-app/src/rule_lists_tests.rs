@@ -2,10 +2,10 @@ use crate::app::{App, Effect, Message};
 use crate::i18n::I18n;
 use crate::library::FAVORITES_SCOPE;
 use crate::listen_stats::{ListenStats, Stat};
-use crate::rules::{Condition, Kind, RuleSort, Rules};
+use crate::rule_lists::{RuleRow, RulesDraft, RulesMessage};
+use crate::rules::{Condition, Kind, MAX_CONDITIONS, MAX_LIMIT, RuleSort, Rules};
 use crate::settings::NativeSettings;
-
-use crate::ui::{ListCommand, ListId, ListRef, PlayerMessage, TrackCommand, UiMessage};
+use crate::ui::{ListCommand, ListId, ListRef, Modal, PlayerMessage, TrackCommand, UiMessage};
 use crate::user_data::{Playlist, SortMode, Track, UserData};
 use crate::widgets::list_focus::{RowKey, Shown};
 use crate::window::PersistedWindowState;
@@ -351,4 +351,204 @@ fn a_fill_restarts_the_offline_saving_only_for_a_kept_list_that_moved() {
     assert_eq!(armed(&app.refresh_rule_lists()), expected, "{kept}");
     assert!(!armed(&app.refresh_rule_lists()), "nothing moved");
   }
+}
+
+fn edit(app: &mut App, message: RulesMessage) -> Vec<Effect> {
+  ui(app, UiMessage::Rules(message))
+}
+
+fn draft(app: &App) -> &RulesDraft {
+  match &app.ui.modal {
+    Some(Modal::Rules(draft)) => draft,
+    other => panic!("the editor, not {other:?}"),
+  }
+}
+
+fn row(kind: Kind, value: &str) -> RuleRow {
+  RuleRow::Known {
+    kind,
+    value: value.to_string(),
+  }
+}
+
+#[test]
+fn a_new_smart_playlist_starts_with_the_liked_tracks_and_needs_a_name() {
+  let mut app = app();
+  let _ = edit(&mut app, RulesMessage::New);
+  assert_eq!(draft(&app).id, None);
+  assert_eq!(draft(&app).rows, [row(Kind::Liked, "")]);
+  assert_eq!(draft(&app).matches, 2);
+  assert!(!draft(&app).ready());
+  let _ = ui(&mut app, UiMessage::ModalConfirm);
+  assert_eq!(app.data.playlists.len(), 3);
+  let _ = ui(&mut app, UiMessage::ModalName("  ".into()));
+  assert!(!draft(&app).ready());
+  let _ = ui(&mut app, UiMessage::ModalName("Fresh".into()));
+  assert!(draft(&app).ready());
+}
+
+#[test]
+fn the_count_follows_the_filled_lines() {
+  let mut app = app();
+  let _ = edit(&mut app, RulesMessage::New);
+  let _ = edit(&mut app, RulesMessage::Kind(0, Kind::ArtistContains));
+  assert_eq!(draft(&app).matches, 0);
+  let _ = edit(&mut app, RulesMessage::Value(0, "artist".into()));
+  // Liked tracks and the plain playlist.
+  assert_eq!(draft(&app).matches, 4);
+  let _ = edit(&mut app, RulesMessage::Add);
+  assert_eq!(draft(&app).matches, 4, "a line not filled in is ignored");
+  let _ = edit(&mut app, RulesMessage::Kind(1, Kind::NotLiked));
+  assert_eq!(draft(&app).matches, 2);
+  let _ = edit(&mut app, RulesMessage::Match(true));
+  assert_eq!(draft(&app).matches, 4);
+  let _ = edit(&mut app, RulesMessage::Limit("3".into()));
+  assert_eq!(draft(&app).matches, 3);
+  let _ = edit(&mut app, RulesMessage::Limit(String::new()));
+  let _ = edit(&mut app, RulesMessage::Remove(1));
+  let _ = edit(&mut app, RulesMessage::Remove(7));
+  assert_eq!(draft(&app).rows.len(), 1);
+}
+
+#[test]
+fn a_number_field_takes_digits_only_and_stays_in_bounds() {
+  let mut app = app();
+  let _ = edit(&mut app, RulesMessage::New);
+  let _ = edit(&mut app, RulesMessage::Kind(0, Kind::AddedWithin));
+  let _ = edit(&mut app, RulesMessage::Value(0, "3a-0 ".into()));
+  assert_eq!(draft(&app).rows, [row(Kind::AddedWithin, "30")]);
+  // The same unit keeps what was typed, another one does not.
+  let _ = edit(&mut app, RulesMessage::Kind(0, Kind::PlayedWithin));
+  assert_eq!(draft(&app).rows, [row(Kind::PlayedWithin, "30")]);
+  let _ = edit(&mut app, RulesMessage::Kind(0, Kind::LongerThan));
+  assert_eq!(draft(&app).rows, [row(Kind::LongerThan, "")]);
+  let _ = edit(
+    &mut app,
+    RulesMessage::Value(0, "99999999999999999999".into()),
+  );
+  assert_eq!(draft(&app).rows, [row(Kind::LongerThan, "1440")]);
+  let _ = edit(&mut app, RulesMessage::Limit("x123456".into()));
+  assert_eq!(draft(&app).limit, MAX_LIMIT.to_string());
+  for _ in 0..40 {
+    let _ = edit(&mut app, RulesMessage::Add);
+  }
+  assert_eq!(draft(&app).rows.len(), MAX_CONDITIONS);
+}
+
+#[test]
+fn saving_a_new_smart_playlist_fills_and_opens_it() {
+  let mut app = app();
+  let _ = edit(&mut app, RulesMessage::New);
+  let _ = ui(&mut app, UiMessage::ModalName(" Loved ".into()));
+  let _ = edit(&mut app, RulesMessage::Add);
+  let _ = edit(&mut app, RulesMessage::Sort(RuleSort::Title));
+  let _ = ui(&mut app, UiMessage::ModalConfirm);
+  assert!(app.ui.modal.is_none());
+  let list = app.data.playlists.last().expect("created").clone();
+  assert_eq!(list.name.as_deref(), Some("Loved"));
+  assert_eq!(app.ui.playlist_id, list.id);
+  assert_eq!(app.screen, crate::screens::Screen::PlaylistDetail);
+  let rules = list.rules.expect("smart");
+  // The line left empty is gone.
+  assert_eq!(rules.conditions, [Condition::Flag(Kind::Liked)]);
+  assert_eq!(rules.sort, RuleSort::Title);
+  assert_eq!(list.tracks.len(), 2);
+  assert_eq!(app.ui.playlist_order.len(), 2);
+}
+
+#[test]
+fn editing_changes_the_rules_and_keeps_what_a_newer_version_wrote() {
+  let mut app = app();
+  let newer = serde_json::json!({ "kind": "mood-is", "value": "calm" });
+  let rules = app.data.playlists[0].rules.as_mut().expect("smart");
+  rules.conditions.push(Condition::Unknown(newer.clone()));
+  rules.extra.insert("sort".into(), "by-mood".into());
+  rules.extra.insert("color".into(), "blue".into());
+  rules.limit = Some(9);
+  let _ = app.refresh_rule_lists();
+  assert!(ids(&app, "liked").is_empty());
+  let _ = edit(&mut app, RulesMessage::Edit("liked".into()));
+  assert_eq!(draft(&app).name, "List liked");
+  assert_eq!(draft(&app).limit, "9");
+  assert_eq!(
+    draft(&app).rows,
+    [row(Kind::Liked, ""), RuleRow::Newer(newer.clone())]
+  );
+  assert_eq!(draft(&app).matches, 0);
+  // A newer line cannot be changed, and saving keeps it.
+  let _ = edit(&mut app, RulesMessage::Kind(1, Kind::Liked));
+  let _ = edit(&mut app, RulesMessage::Value(1, "1".into()));
+  let _ = ui(&mut app, UiMessage::ModalConfirm);
+  let kept = app.data.playlists[0].rules.clone().expect("smart");
+  assert_eq!(kept.conditions[1], Condition::Unknown(newer));
+  assert_eq!(kept.extra.get("sort"), Some(&"by-mood".into()));
+  assert_eq!(kept.extra.get("color"), Some(&"blue".into()));
+
+  let _ = edit(&mut app, RulesMessage::Edit("liked".into()));
+  let _ = edit(&mut app, RulesMessage::Remove(1));
+  let _ = edit(&mut app, RulesMessage::Sort(RuleSort::Artist));
+  assert_eq!(draft(&app).matches, 2);
+  let _ = ui(&mut app, UiMessage::ModalConfirm);
+  let changed = app.data.playlists[0].rules.clone().expect("smart");
+  assert_eq!(changed.sort, RuleSort::Artist);
+  assert!(changed.extra.get("sort").is_none());
+  assert_eq!(ids(&app, "liked"), ["a", "b"]);
+  assert_eq!(app.data.playlists.len(), 3);
+}
+
+#[test]
+fn a_playlist_gone_while_edited_is_not_created_again() {
+  let mut app = app();
+  let _ = edit(&mut app, RulesMessage::Edit("liked".into()));
+  app.data.delete_playlist("liked");
+  let _ = ui(&mut app, UiMessage::ModalConfirm);
+  assert!(app.ui.modal.is_none());
+  assert_eq!(app.data.playlists.len(), 2);
+  let _ = edit(&mut app, RulesMessage::Edit("plain".into()));
+  assert!(app.ui.modal.is_none(), "an ordinary playlist has no rules");
+}
+
+#[test]
+fn converting_keeps_the_tracks_of_the_moment_and_can_be_undone() {
+  let mut app = app();
+  app.stats = heard(&["h"]);
+  let _ = ui(&mut app, UiMessage::OpenPlaylist("played".into()));
+  let rules = app.data.playlist("played").and_then(|p| p.rules.clone());
+  let _ = edit(&mut app, RulesMessage::Convert("played".into()));
+  assert!(!app.data.is_smart("played"));
+  assert_eq!(ids(&app, "played"), ["h"]);
+  assert!(
+    app.data.playlist("played").expect("kept").tracks[0]
+      .added_at
+      .is_some()
+  );
+  assert!(app.data.add_to_playlist("played", &tracks(&["c"]), 2));
+  let generation = app.undo.as_ref().expect("offered").0;
+  let _ = app.undo_removal(generation);
+  assert_eq!(
+    app.data.playlist("played").and_then(|p| p.rules.clone()),
+    rules
+  );
+  assert_eq!(ids(&app, "played"), ["h"]);
+  let _ = edit(&mut app, RulesMessage::Convert("plain".into()));
+  assert!(app.undo.is_none());
+}
+
+#[test]
+fn the_menu_of_a_smart_playlist_edits_and_converts_it() {
+  let mut app = app();
+  let labels = |app: &mut App, id: &str| -> Vec<String> {
+    let _ = app.list_menu(ListRef::Playlist(id.into()), iced::Point::ORIGIN);
+    let menu = app.menu.as_ref().expect("menu");
+    menu.items.iter().map(|item| item.label.clone()).collect()
+  };
+  let smart = labels(&mut app, "liked");
+  assert!(smart.iter().any(|label| label == "Edit rules"));
+  assert!(
+    smart
+      .iter()
+      .any(|label| label == "Convert to a normal playlist")
+  );
+  let plain = labels(&mut app, "plain");
+  assert!(!plain.iter().any(|label| label == "Edit rules"));
 }
