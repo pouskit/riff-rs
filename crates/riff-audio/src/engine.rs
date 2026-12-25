@@ -1401,6 +1401,8 @@ mod tests {
     panic_on_open: AtomicBool,
     /// Every stream is lost as soon as it opens.
     lose_on_open: AtomicBool,
+    /// So are this many streams, the first ones.
+    lost_first: AtomicU64,
     device_polls: AtomicU64,
     notifier: Mutex<Option<OutputNotifier>>,
   }
@@ -1420,6 +1422,7 @@ mod tests {
           default_changed: AtomicBool::new(false),
           panic_on_open: AtomicBool::new(false),
           lose_on_open: AtomicBool::new(false),
+          lost_first: AtomicU64::new(0),
           device_polls: AtomicU64::new(0),
           notifier: Mutex::new(None),
         }),
@@ -1521,8 +1524,10 @@ mod tests {
         !self.state.panic_on_open.load(Ordering::Acquire),
         "simulated backend panic"
       );
-      self.state.opens.fetch_add(1, Ordering::Relaxed);
-      if self.state.lose_on_open.load(Ordering::Acquire) {
+      let earlier = self.state.opens.fetch_add(1, Ordering::Relaxed);
+      if self.state.lose_on_open.load(Ordering::Acquire)
+        || earlier < self.state.lost_first.load(Ordering::Acquire)
+      {
         notifier(OutputNotice::Lost("renderer crashed".to_string()));
       }
       *self.state.notifier.lock().expect("lock") = Some(notifier);
@@ -2682,18 +2687,23 @@ mod tests {
   #[test]
   fn an_output_that_dies_on_every_open_is_reopened_at_a_slow_pace() {
     let output = FakeOutput::new(1);
-    output.state.lose_on_open.store(true, Ordering::Release);
+    // Four losses, short of giving up: the fifth stream holds.
+    output.state.lost_first.store(4, Ordering::Release);
     let (engine, events) = engine(&output);
+    let started = Instant::now();
     engine.load(tone(20), Duration::ZERO, true, TrackLevel::default());
-    // Two openings at once, then one every `OUTPUT_RETRY`: four losses, short of giving up.
-    thread::sleep(Duration::from_millis(1200));
-    let opens = output.state.opens.load(Ordering::Relaxed);
-    assert!((3..=4).contains(&opens), "{opens} opens");
-    // The stream holds again: playback resumes by itself.
-    output.state.lose_on_open.store(false, Ordering::Release);
-    thread::sleep(Duration::from_millis(800));
-    while events.try_recv().is_ok() {}
+    wait_until_within("fifth opening", HANG_GUARD, || {
+      output.state.opens.load(Ordering::Relaxed) >= 5
+    });
+    // Two openings at once, then one every `OUTPUT_RETRY`. A loaded machine only makes it longer.
+    let taken = started.elapsed();
+    assert!(taken >= 3 * OUTPUT_RETRY, "reopened too fast: {taken:?}");
+    // The stream holds: playback resumes by itself.
+    while let Ok(event) = events.try_recv() {
+      assert!(!matches!(event, Event::Error(AudioError::Stopped)));
+    }
     wait_for(&events, "Position", |e| matches!(e, Event::Position(_)));
+    assert_eq!(output.state.opens.load(Ordering::Relaxed), 5);
   }
 
   #[test]
