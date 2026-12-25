@@ -393,6 +393,16 @@ fn a_new_smart_playlist_starts_with_the_liked_tracks_and_needs_a_name() {
 }
 
 #[test]
+fn the_name_typed_for_a_new_playlist_stays_in_the_rules_window() {
+  let mut app = app();
+  ui(&mut app, UiMessage::NewPlaylist);
+  ui(&mut app, UiMessage::ModalName("Rare".to_string()));
+  edit(&mut app, RulesMessage::New);
+  assert_eq!(draft(&app).name, "Rare");
+  assert!(draft(&app).ready());
+}
+
+#[test]
 fn the_count_follows_the_filled_lines() {
   let mut app = app();
   let _ = edit(&mut app, RulesMessage::New);

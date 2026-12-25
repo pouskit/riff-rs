@@ -7,11 +7,14 @@ use crate::common::{
   misses, query, requests, root, text_of, write_fixture, write_fixture_with_body,
 };
 use riff_core::net::Family;
+use riff_core::net::system_proxy::{Settings, SystemProxy};
 use riff_core::reply::{Method, Params, Reply};
 use riff_core::services::youtube::Refusal;
 use riff_core::services::{download, imports, spotify, stream, tools, youtube, ytdlp};
 use serde_json::json;
+use std::sync::Arc;
 use std::time::Duration;
+use url::Url;
 
 // ------------------------------------------------------------------- youtube
 
@@ -940,4 +943,37 @@ async fn a_core_without_explicit_replay_fails_closed() {
     assert!(err.to_string().contains("no fixture"), "{err}");
   }
   assert_eq!(misses().len(), 6);
+}
+
+#[test]
+fn covers_of_the_known_hosts_take_the_proxy_of_the_machine() {
+  let mut core = core_offline();
+  Arc::get_mut(&mut core)
+    .expect("Core not shared")
+    .net
+    .system_proxy = Some(Arc::new(SystemProxy::new(&Settings {
+    https_proxy: "proxy.test:1".to_string(),
+    no_proxy: "i9.ytimg.com".to_string(),
+    ..Settings::default()
+  })));
+  let direct = |core: &riff_core::core::Core, url: &str| {
+    std::ptr::eq(
+      core.net.images_for(&Url::parse(url).expect("URL")),
+      &core.net.image_client,
+    )
+  };
+  assert!(!direct(&core, "https://i.ytimg.com/a.jpg"));
+  assert!(!direct(&core, "https://lh3.googleusercontent.com/a"));
+  for url in [
+    "https://i9.ytimg.com/a.jpg",
+    "https://example.com/a.jpg",
+    "http://i.ytimg.com/a.jpg",
+  ] {
+    assert!(direct(&core, url), "{url}");
+  }
+  Arc::get_mut(&mut core)
+    .expect("Core not shared")
+    .net
+    .system_proxy = None;
+  assert!(direct(&core, "https://i.ytimg.com/a.jpg"));
 }

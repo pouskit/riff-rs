@@ -696,25 +696,37 @@ pub fn settings_path() -> PathBuf {
   riff_core::paths::resolve_data_dir().join(FILE_NAME)
 }
 
-/// Upper bound of the settings file read by [`read_ui_font`].
-const FONT_READ_LIMIT: u64 = 8 * 1024 * 1024;
+/// Upper bound of the settings file read by [`read_early`].
+const EARLY_READ_LIMIT: u64 = 8 * 1024 * 1024;
 
-/// `uiFont` of the settings file, read before the interface starts, without importing or writing anything.
-/// Missing, unreadable, oversized or unknown: the default font.
-#[must_use]
-pub fn read_ui_font(path: &Path) -> UiFont {
+/// One string of the settings file, read before the interface starts, without importing or writing anything.
+/// `None` for a file that is missing, unreadable or oversized.
+fn read_early(path: &Path, key: &str) -> Option<String> {
   use std::io::Read;
   let mut bytes = Vec::new();
-  let read =
-    fs::File::open(path).and_then(|file| file.take(FONT_READ_LIMIT + 1).read_to_end(&mut bytes));
-  if read.is_err() || bytes.len() as u64 > FONT_READ_LIMIT {
-    return UiFont::default();
+  fs::File::open(path)
+    .and_then(|file| file.take(EARLY_READ_LIMIT + 1).read_to_end(&mut bytes))
+    .ok()?;
+  if bytes.len() as u64 > EARLY_READ_LIMIT {
+    return None;
   }
   let text = String::from_utf8_lossy(&bytes);
-  serde_json::from_str::<Value>(text.trim_start_matches('\u{feff}'))
-    .ok()
-    .and_then(|value| value.get("uiFont")?.as_str().and_then(UiFont::parse))
+  let value = serde_json::from_str::<Value>(text.trim_start_matches('\u{feff}')).ok()?;
+  value.get(key)?.as_str().map(str::to_string)
+}
+
+/// `uiFont` of the settings file. Missing or unknown: the default font.
+#[must_use]
+pub fn read_ui_font(path: &Path) -> UiFont {
+  read_early(path, "uiFont")
+    .and_then(|font| UiFont::parse(&font))
     .unwrap_or_default()
+}
+
+/// `uiLang` of the settings file, read like [`read_ui_font`]: the language of a message shown before the interface.
+#[must_use]
+pub fn read_ui_lang(path: &Path) -> String {
+  read_early(path, "uiLang").unwrap_or_else(|| DEFAULT_LANG.to_string())
 }
 
 /// Keys requested from a [`LegacyStorage`]. All copies are equal: this tracking is not part of `PartialEq`.
@@ -1038,6 +1050,23 @@ mod tests {
     assert_eq!(read_ui_font(&path), UiFont::Verdana);
     fs::write(&path, "{\"uiFont\": 12}").unwrap();
     assert_eq!(read_ui_font(&path), UiFont::GoogleSans);
+  }
+
+  #[test]
+  fn the_early_language_read_never_fails_on_a_bad_file() {
+    let dir = temp_dir();
+    assert_eq!(read_ui_lang(&dir.join("absent.json")), "en");
+    let path = dir.join(FILE_NAME);
+    for (content, lang) in [
+      ("{ pas du json", "en"),
+      ("\u{feff}{\"uiLang\": \"fr\"}", "fr"),
+      ("{\"uiLang\": 12}", "en"),
+      ("[]", "en"),
+    ] {
+      fs::write(&path, content).unwrap();
+      assert_eq!(read_ui_lang(&path), lang, "{content}");
+      assert_eq!(fs::read_to_string(&path).unwrap(), content);
+    }
   }
 
   #[test]

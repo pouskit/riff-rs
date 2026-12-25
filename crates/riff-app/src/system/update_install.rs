@@ -353,6 +353,8 @@ pub fn launch_installer(installer: &VerifiedInstaller) -> Result<(), InstallErro
   const CREATE_NO_WINDOW: u32 = 0x0800_0000;
   std::process::Command::new(installer.path())
     .args(INSTALLER_ARGS)
+    // Or the relaunched app would take the backend of this run for one set by hand.
+    .env_remove(crate::system::graphics::BACKEND_ENV)
     .creation_flags(CREATE_NO_WINDOW)
     .spawn()
     .map(drop)

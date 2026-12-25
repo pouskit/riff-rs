@@ -364,6 +364,8 @@ pub struct StorageUi {
   pub progress: Progress,
   pub proxy_input: String,
   pub proxy_test: Progress,
+  /// Proxy of the PC, read at launch.
+  pub system_proxy: Option<riff_core::net::system_proxy::Notice>,
   pub yt_dlp_auto_update: bool,
   /// The data folder changed: the app must be restarted.
   pub restart_needed: bool,

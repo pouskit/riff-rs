@@ -22,6 +22,7 @@ pub const NAME_OVERRIDE_ENV: &str = "RIFF_IPC_NAME";
 const MAX_CLIENTS: usize = 16;
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(2);
 const WRITE_TIMEOUT: Duration = Duration::from_secs(5);
+const FREE_POLL: Duration = Duration::from_millis(50);
 
 /// Channel name: `RIFF_IPC_NAME` if set, otherwise `riff-rs-<user identifier>`.
 #[must_use]
@@ -157,6 +158,16 @@ async fn claim_with(
       }
     }
   }
+}
+
+/// Waits until nothing answers on the channel any more, `limit` at most.
+pub async fn wait_until_free(label: &str, limit: Duration) {
+  let freed = async {
+    while connect(label).await.is_ok() {
+      tokio::time::sleep(FREE_POLL).await;
+    }
+  };
+  let _ = tokio::time::timeout(limit, freed).await;
 }
 
 /// Connects to the channel of this user. Pipe names are first come, first served: another account can hold the
@@ -565,6 +576,41 @@ mod tests {
       claim_with(&label, tx, SHORT).await,
       Ok(Claim::Primary(_))
     ));
+  }
+
+  #[tokio::test]
+  async fn a_free_channel_is_not_waited_for() {
+    let started = std::time::Instant::now();
+    wait_until_free(&unique(), Duration::from_secs(5)).await;
+    assert!(started.elapsed() < Duration::from_secs(1));
+  }
+
+  #[tokio::test]
+  async fn the_wait_ends_when_the_holder_leaves() {
+    const HELD: Duration = Duration::from_millis(300);
+    let label = unique();
+    let (server, _rx) = primary(&label, SHORT).await;
+    let started = std::time::Instant::now();
+    let release = tokio::spawn(async move {
+      tokio::time::sleep(HELD).await;
+      drop(server);
+    });
+    wait_until_free(&label, Duration::from_secs(5)).await;
+    assert!(started.elapsed() >= HELD);
+    assert!(started.elapsed() < Duration::from_secs(3));
+    release.await.expect("released");
+    let _primary = primary(&label, SHORT).await;
+  }
+
+  #[tokio::test]
+  async fn the_wait_for_a_held_channel_is_bounded() {
+    const LIMIT: Duration = Duration::from_millis(300);
+    let label = unique();
+    let (_server, _rx) = primary(&label, SHORT).await;
+    let started = std::time::Instant::now();
+    wait_until_free(&label, LIMIT).await;
+    assert!(started.elapsed() >= LIMIT);
+    assert!(started.elapsed() < Duration::from_secs(3));
   }
 
   #[tokio::test]

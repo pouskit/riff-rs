@@ -5024,6 +5024,12 @@ fn smart_playlist_run(lang: &str, size: Size) {
     assert!(whole.y + whole.height <= size.height, "{whole:?}");
   };
 
+  d.click_id("sidebar-new-playlist");
+  shot(&mut d, "create");
+  d.click_id("create-smart");
+  assert!(matches!(d.app.ui.modal, Some(Modal::Rules(_))));
+  d.escape();
+
   d.send(Message::Navigate(Screen::Playlists));
   shot(&mut d, "playlists");
   d.click_id("playlists-smart");

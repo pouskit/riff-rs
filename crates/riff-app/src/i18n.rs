@@ -328,6 +328,8 @@ pub const UI_KEYS: &[&str] = &[
   "Sign out",
   "Route Riff audio and stream extraction through a proxy without slowing down your whole system",
   "No proxies configured",
+  "System proxy in use: {proxy}",
+  "Your PC uses an automatic proxy script (PAC). Riff cannot read it: ask for a fixed proxy address and set it in Windows.",
   "Audio bitrate and streaming format selection",
   "Minimize to tray on close",
   "Keep running in background when window is closed",
@@ -1237,6 +1239,10 @@ pub const UI_KEYS: &[&str] = &[
   "Recently played",
   "Not played for the longest",
   "Title",
+  "Riff could not open its window",
+  "No usable graphics card was found. Update the graphics driver of this PC, then start Riff again.",
+  "Riff stopped while starting.",
+  "Log: {path}",
 ];
 
 const ENGLISH: &str = "en";
@@ -1567,6 +1573,22 @@ mod tests {
           i18n.translated(key).is_some(),
           "{key} untranslated in {lang}"
         );
+      }
+    }
+  }
+
+  #[test]
+  fn system_proxy_labels_are_translated() {
+    let keys = [
+      "System proxy in use: {proxy}",
+      "Your PC uses an automatic proxy script (PAC). Riff cannot read it: ask for a fixed proxy address and set it in Windows.",
+    ];
+    for lang in ["fr", "ru", "uk"] {
+      let i18n = I18n::load(lang, &empty_cache());
+      for key in keys {
+        assert_ne!(i18n.t(key), key, "{lang}");
+        assert_eq!(i18n.t(key).contains("{proxy}"), key.contains("{proxy}"));
+        assert!(UI_KEYS.contains(&key), "{key} missing from UI_KEYS");
       }
     }
   }

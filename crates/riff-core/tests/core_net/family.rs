@@ -5,6 +5,7 @@ use crate::common::{core_by_family, json_of, query, requests, stream_of, write_f
 use crate::others::{INNERTUBE, player_json, producer_body, visionos_body, write_home, write_post};
 use crate::wrong_track::{write_sc_result, write_yt_search};
 use riff_core::net::Family;
+use riff_core::net::system_proxy::{Settings, SystemProxy};
 use riff_core::reply::{Method, Params};
 use riff_core::services::playback::audio_proxy;
 use riff_core::services::stream::stream_info;
@@ -12,6 +13,7 @@ use riff_core::services::youtube::{Refusal, accept_stream_url, fetch_direct_yt_s
 use riff_core::services::ytdlp;
 use serde_json::{Value, json};
 use std::path::Path;
+use std::sync::Arc;
 
 const BOT: &str = "Sign in to confirm you\u{2019}re not a bot";
 
@@ -365,6 +367,27 @@ async fn yt_dlp_is_run_with_the_preferred_family_except_behind_a_proxy() {
   assert_eq!(run().await, ["--force-ipv6"]);
   *core.net.server_active_proxy.lock().expect("lock") = "socks5://127.0.0.1:9".to_string();
   assert_eq!(run().await, ["--force-ipv4"]);
+}
+
+#[tokio::test]
+async fn yt_dlp_gets_the_proxy_of_the_machine_outside_its_arguments() {
+  let mut core = core_by_family(|_, _| {});
+  Arc::get_mut(&mut core)
+    .expect("Core not shared")
+    .net
+    .system_proxy = Some(Arc::new(SystemProxy::new(&Settings {
+    https_proxy: "http://user:secret@proxy.test:8080".to_string(),
+    ..Settings::default()
+  })));
+  core.net.yt.prefer(Family::V6);
+  let _ = ytdlp::take_runs();
+  let args = ["--".to_string(), "ytsearch1:a b".to_string()];
+  let _ = ytdlp::execute_yt_dlp(&core, &args, 2_000, true).await;
+  let runs = ytdlp::take_runs();
+  assert_eq!(runs.len(), 1);
+  assert!(runs[0].contains(&"--force-ipv4".to_string()), "{runs:?}");
+  let leaked = |arg: &String| arg.contains("proxy") || arg.contains("secret");
+  assert!(!runs[0].iter().any(leaked), "{runs:?}");
 }
 
 #[tokio::test]

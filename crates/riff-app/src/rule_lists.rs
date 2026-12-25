@@ -179,7 +179,14 @@ pub enum RulesMessage {
 impl App {
   pub(crate) fn update_rules(&mut self, message: RulesMessage) -> Vec<Effect> {
     match message {
-      RulesMessage::New => self.open_rules(RulesDraft::new()),
+      RulesMessage::New => {
+        let mut draft = RulesDraft::new();
+        // Asked from "Create playlist": the name typed there stays.
+        if let Some(Modal::CreatePlaylist { name, .. }) = &self.ui.modal {
+          draft.name.clone_from(name);
+        }
+        self.open_rules(draft)
+      }
       RulesMessage::Edit(id) => match self.data.playlist(&id).and_then(RulesDraft::of) {
         Some(draft) => self.open_rules(draft),
         None => Vec::new(),
