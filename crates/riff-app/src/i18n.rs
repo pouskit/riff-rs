@@ -1138,6 +1138,15 @@ pub const UI_KEYS: &[&str] = &[
   "5 GB limit reached",
   "Saving paused: {reason}",
   "Skipped, not saved: {title}",
+  "Available offline",
+  "Saving {done} of {total}",
+  "{saved} of {total} saved",
+  "Not found on YouTube Music",
+  "No longer available on YouTube",
+  "YouTube plays this track to signed-in users only",
+  "This track cannot be saved",
+  "This track is too long to be saved",
+  "the offline index cannot be written",
 ];
 
 const ENGLISH: &str = "en";

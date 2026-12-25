@@ -11,16 +11,19 @@ use crate::stream::{
   RESOLVE_TIMEOUT, ResolveError, ResolveOptions, chosen_lookup, needs_youtube_lookup,
   resolve_source,
 };
-use crate::ui::ListRef;
+use crate::theme::icons;
+use crate::ui::{ListId, ListRef};
 use crate::update::toast_effect_kind;
 use crate::user_data::{self, Track, UserData, YOUTUBE_IDENTITY, is_youtube_id};
 use crate::widgets::dialog::Dialog;
+use crate::widgets::menu::MenuItem;
 use crate::widgets::toast::ToastKind;
 use iced::Task;
 use riff_audio::Source;
 use riff_core::persist::{Loaded, Store};
 use riff_core::util::sha1_hex;
 use serde_json::{Map, Value, json};
+use std::cell::RefCell;
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::fs;
 use std::io::{self, Read, Write};
@@ -126,6 +129,18 @@ pub enum Reason {
 }
 
 impl Reason {
+  /// Shown when the mark of the track is pointed at.
+  #[must_use]
+  pub const fn text(self) -> &'static str {
+    match self {
+      Self::NotFound => "Not found on YouTube Music",
+      Self::Gone => "No longer available on YouTube",
+      Self::SignedIn => "YouTube plays this track to signed-in users only",
+      Self::Stream | Self::Content => "This track cannot be saved",
+      Self::TooLong => "This track is too long to be saved",
+    }
+  }
+
   const ALL: [Self; 6] = [
     Self::NotFound,
     Self::Gone,
@@ -649,6 +664,8 @@ pub enum Pause {
   DiskFull,
   Disk,
   Quota,
+  /// The index is unreadable or from a newer version.
+  Index,
 }
 
 /// Stops the job under way, read at each block.
@@ -730,6 +747,41 @@ struct Running {
   before: (Option<(Instant, bool)>, Option<Instant>),
 }
 
+/// Where a list stands, for its header and its menu.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct ListStatus {
+  /// Kept offline.
+  pub on: bool,
+  /// Tracks that can be kept: not the local files.
+  pub total: usize,
+  /// Of a list kept offline only, like `missed`.
+  pub saved: usize,
+  pub missed: usize,
+}
+
+impl ListStatus {
+  #[must_use]
+  pub const fn complete(self) -> bool {
+    self.on && self.total > 0 && self.saved == self.total
+  }
+}
+
+/// Mark of a track row.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Mark {
+  Saved,
+  Waiting,
+  Missed(Reason),
+}
+
+/// What the view counts, once per message: a long list is not read again at each row.
+#[derive(Debug, Clone, Default)]
+struct Memo {
+  status: Vec<(String, ListStatus)>,
+  /// Whether a list that is not kept offline has a saved track.
+  marked: Vec<(ListId, bool)>,
+}
+
 /// What may be erased by a pass.
 enum Erase {
   Nothing,
@@ -757,6 +809,7 @@ pub struct Offline {
   failures_in_row: u8,
   attempts: HashMap<String, u8>,
   ticket: u64,
+  memo: RefCell<Memo>,
   /// Instant of the armed timer, and its generation.
   wake: Option<Instant>,
   wake_generation: u64,
@@ -783,6 +836,13 @@ impl Offline {
     }
     let key = self.key(track, platform);
     !self.erasing.contains(&key) && self.index.tracks.contains_key(&key)
+  }
+
+  /// The view counts again.
+  pub fn clear_memo(&mut self) {
+    let memo = self.memo.get_mut();
+    memo.status.clear();
+    memo.marked.clear();
   }
 
   pub fn cancel_running(&self) {
@@ -829,6 +889,142 @@ impl App {
       }
       OfflineMessage::Wake(_) | OfflineMessage::SettleDue(_) => Vec::new(),
     }
+  }
+
+  pub(crate) fn offline_status(&self, list: &ListRef) -> ListStatus {
+    let Some(scope) = scope_of(list) else {
+      return ListStatus::default();
+    };
+    let counted = |(known, _): &&(String, ListStatus)| *known == scope;
+    if let Some((_, status)) = self.offline.memo.borrow().status.iter().find(counted) {
+      return *status;
+    }
+    let status = self.count_list(&scope);
+    self.offline.memo.borrow_mut().status.push((scope, status));
+    status
+  }
+
+  fn count_list(&self, scope: &str) -> ListStatus {
+    let on = self.data.offline_lists.iter().any(|kept| kept == scope);
+    let tracks = scope_tracks(&self.data, scope)
+      .iter()
+      .filter(|track| !track.is_local());
+    let mut status = ListStatus {
+      on,
+      ..ListStatus::default()
+    };
+    if !on {
+      status.total = tracks.count();
+      return status;
+    }
+    let offline = &self.offline;
+    let mut seen = HashSet::new();
+    for track in tracks {
+      let key = offline.key(track, &self.data.platform);
+      let saved = offline.index.tracks.contains_key(&key) && !offline.erasing.contains(&key);
+      let missed = !saved && offline.index.missed.contains_key(&key);
+      if seen.insert(key) {
+        status.total += 1;
+        status.saved += usize::from(saved);
+        status.missed += usize::from(missed);
+      }
+    }
+    status
+  }
+
+  /// Text of the header button.
+  pub(crate) fn offline_label(&self, status: ListStatus) -> String {
+    if !status.on || status.saved == status.total {
+      return self.i18n.t("Available offline");
+    }
+    let offline = &self.offline;
+    if status.total > status.saved + status.missed {
+      let unwritable = Store::for_path(&path()).is_locked();
+      let paused = unwritable
+        .then_some(Pause::Index)
+        .or(offline.stopped)
+        .or(offline.hold.map(|(_, pause)| pause));
+      if let Some(pause) = paused {
+        return self.offline_paused_text(pause);
+      }
+      if offline.running.is_some() || !offline.queue.is_empty() {
+        return self
+          .i18n
+          .t("Saving {done} of {total}")
+          .replace("{done}", &status.saved.to_string())
+          .replace("{total}", &status.total.to_string());
+      }
+    }
+    self
+      .i18n
+      .t("{saved} of {total} saved")
+      .replace("{saved}", &status.saved.to_string())
+      .replace("{total}", &status.total.to_string())
+  }
+
+  /// `None`: the rows of `list` have no place for a mark. `Some(None)`: an empty one.
+  pub(crate) fn offline_mark(&self, list: ListId, track: &Track) -> Option<Option<Mark>> {
+    let offline = &self.offline;
+    let lists = &self.data.offline_lists;
+    if offline.index.tracks.is_empty() && lists.is_empty() {
+      return None;
+    }
+    let kept = match list {
+      ListId::Favorites => lists.iter().any(|scope| scope == FAVORITES_SCOPE),
+      ListId::Playlist => self.ui.playlist_id.as_deref().is_some_and(|id| {
+        lists
+          .iter()
+          .any(|scope| scope.strip_prefix("pl:") == Some(id))
+      }),
+      _ => false,
+    };
+    if !kept {
+      return self
+        .offline_marked(list)
+        .then(|| self.offline_has(track).then_some(Mark::Saved));
+    }
+    if track.is_local() {
+      return Some(None);
+    }
+    let missed = || {
+      let key = offline.key(track, &self.data.platform);
+      offline.index.missed.get(&key)
+    };
+    Some(Some(if self.offline_has(track) {
+      Mark::Saved
+    } else {
+      missed().map_or(Mark::Waiting, |missed| Mark::Missed(missed.reason))
+    }))
+  }
+
+  /// Whether a track of `list` is saved.
+  fn offline_marked(&self, list: ListId) -> bool {
+    if self.offline.index.tracks.is_empty() {
+      return false;
+    }
+    let known = |(of, _): &&(ListId, bool)| *of == list;
+    if let Some((_, marked)) = self.offline.memo.borrow().marked.iter().find(known) {
+      return *marked;
+    }
+    let marked = (0..self.list_len(list)).any(|index| {
+      self
+        .list_track(list, index)
+        .is_some_and(|track| self.offline_has(track))
+    });
+    self.offline.memo.borrow_mut().marked.push((list, marked));
+    marked
+  }
+
+  /// The command of the header, in the menu of the list.
+  pub(crate) fn offline_menu_item(&self, list: &ListRef) -> Option<MenuItem<Message>> {
+    scope_of(list)?;
+    let status = self.offline_status(list);
+    (status.on || status.total > 0).then(|| {
+      let message = Message::Offline(OfflineMessage::Toggle(Box::new(list.clone())));
+      MenuItem::new(self.i18n.t("Available offline"), message)
+        .icon(icons::DOWNLOAD)
+        .active(status.on)
+    })
   }
 
   pub(crate) fn offline_has(&self, track: &Track) -> bool {
@@ -1278,6 +1474,7 @@ impl App {
       Pause::DiskFull => "the disk is full",
       Pause::Disk => "the disk cannot be written",
       Pause::Quota => "5 GB limit reached",
+      Pause::Index => "the offline index cannot be written",
     });
     self
       .i18n

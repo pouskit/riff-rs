@@ -984,3 +984,108 @@ fn nothing_is_skipped_without_a_saved_track_behind_or_outside_an_offline_list() 
   let effects = failed(&mut app, ResolveError::Refused);
   assert!(toasts(&effects)[0].starts_with("YouTube refuses"));
 }
+
+fn label(app: &App, id: &str) -> String {
+  app.offline_label(app.offline_status(&ListRef::Playlist(id.to_string())))
+}
+
+#[test]
+fn the_header_says_where_the_list_stands() {
+  let mut app = app();
+  assert_eq!(label(&app, "a"), "Available offline");
+  let first = job(&toggle(&mut app, "a")).expect("first");
+  assert_eq!(label(&app, "a"), "Saving 0 of 4");
+  let gone = SaveError::Missed(Reason::Gone);
+  send(&mut app, OfflineMessage::Done(first.ticket, Err(gone)));
+  assert_eq!(label(&app, "a"), "Saving 0 of 4");
+  let now = Instant::now() + seconds(40);
+  let second = job(&[app.offline_step(now).expect("next")]).expect("second");
+  app.offline_done(second.ticket, Err(SaveError::Refused), now);
+  app.offline.clear_memo();
+  assert_eq!(
+    label(&app, "a"),
+    "Saving paused: YouTube refuses this connection"
+  );
+  app.offline.hold = None;
+  app.offline.queue.clear();
+  saved_before(&mut app, 2..5);
+  app.offline.clear_memo();
+  assert_eq!(label(&app, "a"), "3 of 4 saved");
+  app.offline.index.missed.clear();
+  saved_before(&mut app, 1..2);
+  app.offline.clear_memo();
+  let status = app.offline_status(&ListRef::Playlist("a".to_string()));
+  assert!(status.complete());
+  assert_eq!(app.offline_label(status), "Available offline");
+}
+
+#[test]
+fn the_status_is_counted_once_per_message() {
+  let mut app = app();
+  app.data.offline_lists = vec!["pl:a".to_string()];
+  let list = ListRef::Playlist("a".to_string());
+  assert_eq!(app.offline_status(&list).saved, 0);
+  saved_before(&mut app, 1..2);
+  assert_eq!(app.offline_status(&list).saved, 0, "kept for the frame");
+  app.update(Message::Offline(OfflineMessage::Wake(u64::MAX)));
+  assert_eq!(app.offline_status(&list).saved, 1);
+}
+
+#[test]
+fn an_offline_list_marks_every_track_and_other_lists_the_saved_ones() {
+  use crate::ui::UiMessage;
+  let mut app = app();
+  app.update(Message::Ui(UiMessage::OpenPlaylist("a".to_string())));
+  let mark = |app: &App, list: ListId, n: u32| app.offline_mark(list, &track(n));
+  // Nothing kept, nothing saved: no place at all.
+  assert_eq!(mark(&app, ListId::Playlist, 1), None);
+  app.data.offline_lists = vec!["pl:a".to_string()];
+  saved_before(&mut app, 1..2);
+  let gone = Missed {
+    reason: Reason::Gone,
+    at: riff_core::util::now_millis(),
+  };
+  app.offline.index.missed.insert(key(2), gone);
+  app.offline.clear_memo();
+  assert_eq!(mark(&app, ListId::Playlist, 1), Some(Some(Mark::Saved)));
+  assert_eq!(
+    mark(&app, ListId::Playlist, 2),
+    Some(Some(Mark::Missed(Reason::Gone)))
+  );
+  assert_eq!(mark(&app, ListId::Playlist, 3), Some(Some(Mark::Waiting)));
+  // Elsewhere, only "saved", and a place only in a list that has one.
+  app.data.history = vec![track(3), track(1)];
+  app.refresh_orders();
+  app.offline.clear_memo();
+  assert_eq!(mark(&app, ListId::History, 1), Some(Some(Mark::Saved)));
+  assert_eq!(mark(&app, ListId::History, 2), Some(None));
+  app.data.history = vec![track(3)];
+  app.offline.clear_memo();
+  assert_eq!(mark(&app, ListId::History, 3), None);
+}
+
+#[test]
+fn the_list_menu_has_the_same_command() {
+  let mut app = app();
+  let entry = |app: &mut App, list: ListRef| {
+    app.update(Message::Ui(crate::ui::UiMessage::ListMenu(
+      Box::new(list),
+      iced::Point::ORIGIN,
+    )));
+    let menu = app.menu.as_ref().expect("menu");
+    let found = menu
+      .items
+      .iter()
+      .find(|item| item.label == "Available offline")
+      .map(|item| (item.active, item.message.clone()));
+    found
+  };
+  let list = ListRef::Playlist("a".to_string());
+  let (active, message) = entry(&mut app, list.clone()).expect("entry");
+  assert!(!active);
+  app.update(message);
+  assert_eq!(app.data.offline_lists, ["pl:a"]);
+  assert!(entry(&mut app, list).expect("entry").0);
+  // Nothing to keep in an empty list.
+  assert!(entry(&mut app, ListRef::Liked).is_none());
+}

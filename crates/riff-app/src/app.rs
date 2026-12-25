@@ -785,6 +785,7 @@ impl App {
     self.track_theme();
     self.close_expanded_without_track();
     effects.extend(self.forget_expired_undo());
+    self.offline.clear_memo();
     self.suspend_writes(effects)
   }
 

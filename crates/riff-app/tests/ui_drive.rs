@@ -33,6 +33,7 @@ use riff_app::listen_months::{MonthKey, Period};
 use riff_app::lyrics::tvk::TvkMessage;
 use riff_app::lyrics::update::LyricsMessage;
 use riff_app::manage::{FolderKind, ImportKind, ImportMode, ManageMessage};
+use riff_app::offline::{Done, Missed, OfflineMessage, Reason, SaveError, SaveJob, Saved};
 use riff_app::prefs::{Category, Panel, SettingsMessage};
 use riff_app::screens::Screen;
 use riff_app::settings::{DiscordStatus, ThemeMode};
@@ -4126,4 +4127,142 @@ fn followed_folders() {
   d.click_text("Stop following “Podcasts”");
   assert_eq!(d.app.data.local_folders, folders[..2]);
   assert_eq!(d.app.data.local_files.len(), 3);
+}
+
+fn offline_jobs(d: &mut Driver) -> Vec<SaveJob> {
+  d.take_effects()
+    .into_iter()
+    .filter_map(|effect| match effect {
+      Effect::OfflineSave(job) => Some(*job),
+      _ => None,
+    })
+    .collect()
+}
+
+fn offline_reply(d: &mut Driver, job: &SaveJob, result: Result<(), SaveError>) {
+  let result = result.map(|()| Done {
+    saved: Saved {
+      file: format!("{}.m4a", riff_app::offline::stem_of(&job.key)),
+      bytes: 3_800_000,
+      cover: None,
+    },
+    loudness: None,
+    // Not paced: the next one starts at once.
+    local: true,
+  });
+  d.send(Message::Offline(OfflineMessage::Done(job.ticket, result)));
+}
+
+/// The header of the list, at full resolution: the button is small.
+fn offline_header(d: &mut Driver, name: &str) {
+  let sizes = [
+    (SIZE, "1080"),
+    (Size::new(1280.0, 720.0), "720"),
+    // Smallest window.
+    (Size::new(800.0, 540.0), "540"),
+  ];
+  for (size, height) in sizes {
+    d.resize(size);
+    d.snap(&format!("{name}-{height}"));
+    let top = Rectangle::new(Point::ORIGIN, Size::new(size.width, 440.0));
+    d.snap_crop(&format!("{name}-{height}-header"), top);
+  }
+  d.resize(SIZE);
+}
+
+#[test]
+#[ignore]
+fn offline_playlist() {
+  let mut app = drive_app();
+  app.i18n = std::sync::Arc::new(I18n::load("fr", Path::new("absent")));
+  let mut d = Driver::new("offline_playlist", app);
+  d.send(Message::Offline(OfflineMessage::Checked(Vec::new())));
+  d.send(Message::Ui(UiMessage::OpenPlaylist("pl-1".to_string())));
+  d.take_effects();
+  assert!(shows(&mut d, "Disponible hors ligne"));
+  offline_header(&mut d, "off");
+
+  d.click_id("list-offline");
+  assert_eq!(d.app.data.offline_lists, ["pl:pl-1"]);
+  let mut jobs = offline_jobs(&mut d);
+  for _ in 0..2 {
+    let job = jobs.pop().expect("a save");
+    offline_reply(&mut d, &job, Ok(()));
+    jobs = offline_jobs(&mut d);
+  }
+  let third = jobs.pop().expect("a third save");
+  assert!(shows(&mut d, "Enregistrement : 2 sur 14"));
+  // The fourth track cannot be saved.
+  let platform = d.app.data.platform.clone();
+  let tracks = d.app.data.playlists[0].tracks.clone();
+  let gone = Missed {
+    reason: Reason::Gone,
+    at: riff_core::util::now_millis(),
+  };
+  let missed = riff_app::offline::key_of(&tracks[3], &platform);
+  d.app.offline.index.missed.insert(missed, gone);
+  d.send(Message::Offline(OfflineMessage::Wake(0)));
+  offline_header(&mut d, "saving");
+
+  offline_reply(&mut d, &third, Err(SaveError::Refused));
+  assert!(offline_jobs(&mut d).is_empty());
+  offline_header(&mut d, "paused");
+
+  for track in tracks.iter().filter(|track| track != &&tracks[3]) {
+    let key = riff_app::offline::key_of(track, &platform);
+    let file = format!("{}.m4a", riff_app::offline::stem_of(&key));
+    let saved = Saved {
+      file,
+      bytes: 3_800_000,
+      cover: None,
+    };
+    d.app.offline.index.tracks.insert(key, saved);
+  }
+  d.send(Message::Offline(OfflineMessage::Wake(0)));
+  assert!(shows(&mut d, "13 sur 14 enregistrés"));
+  offline_header(&mut d, "missing");
+  let title = place(&mut d, &tracks[3].title.clone().unwrap_or_default());
+  let duration = d
+    .visible_texts()
+    .into_iter()
+    .find(|(text, at)| text.contains(':') && (at.center_y() - title.center_y()).abs() < 30.0)
+    .expect("the duration of the row")
+    .1;
+  d.hover(Point::new(duration.x - 20.0, duration.center_y()));
+  d.advance(SETTLE);
+  d.snap("reason");
+  d.leave();
+
+  d.app.offline.index.missed.clear();
+  let key = riff_app::offline::key_of(&tracks[3], &platform);
+  let file = format!("{}.m4a", riff_app::offline::stem_of(&key));
+  let saved = Saved {
+    file,
+    bytes: 3_800_000,
+    cover: None,
+  };
+  d.app.offline.index.tracks.insert(key, saved);
+  d.send(Message::Offline(OfflineMessage::Wake(0)));
+  offline_header(&mut d, "saved");
+
+  // The menu of the list, and a list that only shares some tracks.
+  d.click_id("list-more");
+  d.snap("menu");
+  d.escape();
+  d.send(Message::Ui(UiMessage::OpenPlaylist("pl-2".to_string())));
+  offline_header(&mut d, "shared");
+  d.send(Message::Navigate(Screen::Liked));
+  offline_header(&mut d, "liked");
+
+  d.send(Message::Ui(UiMessage::OpenPlaylist("pl-1".to_string())));
+  d.take_effects();
+  d.click_id("list-offline");
+  d.snap("confirm");
+  d.click_text("Retirer");
+  assert!(d.app.data.offline_lists.is_empty());
+  let erased = d
+    .take_effects()
+    .into_iter()
+    .any(|effect| matches!(effect, Effect::OfflineErase(..)));
+  assert!(erased, "the files are erased");
 }

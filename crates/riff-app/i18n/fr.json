@@ -1124,5 +1124,14 @@
  "the disk cannot be written": "écriture impossible sur le disque",
  "5 GB limit reached": "limite de 5 Go atteinte",
  "Saving paused: {reason}": "En pause : {reason}",
- "Skipped, not saved: {title}": "Ignoré, non enregistré : {title}"
+ "Skipped, not saved: {title}": "Ignoré, non enregistré : {title}",
+ "Available offline": "Disponible hors ligne",
+ "Saving {done} of {total}": "Enregistrement : {done} sur {total}",
+ "{saved} of {total} saved": "{saved} sur {total} enregistrés",
+ "Not found on YouTube Music": "Introuvable sur YouTube Music",
+ "No longer available on YouTube": "N'est plus disponible sur YouTube",
+ "YouTube plays this track to signed-in users only": "YouTube ne lit ce titre que pour les utilisateurs connectés",
+ "This track cannot be saved": "Ce titre ne peut pas être enregistré",
+ "This track is too long to be saved": "Ce titre est trop long pour être enregistré",
+ "the offline index cannot be written": "l'index hors ligne ne peut pas être écrit"
 }

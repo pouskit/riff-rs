@@ -865,6 +865,9 @@ pub fn track_row(app: &App, list: ListId, index: usize) -> Element<'_, Message> 
       ink.outline,
     ));
   }
+  if let Some(mark) = app.offline_mark(list, track) {
+    line = line.push(super::offline::row_mark(app, ink, mark));
+  }
   line = line.push(duration).push(actions);
   // `#album-tracks-list .track-row` : toujours 20 px, survol `surface-container-high` (`styles.css:8650-8655`).
   let in_album = list == ListId::Album;
