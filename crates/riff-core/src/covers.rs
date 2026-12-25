@@ -194,9 +194,10 @@ pub async fn lookup_cover_art(core: &Core, artist: &str, title: &str) -> Option<
     return None;
   }
   let art_600 = art_100.replace("100x100", "600x600");
+  let art_600 = Url::parse(&art_600).ok()?;
   let resp = core
     .net
-    .image_client
+    .images_for(&art_600)
     .get(&art_600)
     .timeout(Duration::from_millis(8000))
     .send()
@@ -247,7 +248,7 @@ pub async fn image_proxy(core: &Core, params: Params) -> CoreResult {
     let fetched = async {
       let resp = core
         .net
-        .image_client
+        .images_for(&parsed)
         .get(target)
         .header(
           header::USER_AGENT,

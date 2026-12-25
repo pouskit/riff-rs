@@ -529,5 +529,7 @@
  "Remove": "Удалить",
  "Remove {name} from this Jam": "Удалить {name} из этого джема",
  "The host removed you from this Jam": "Организатор удалил вас из этого джема",
- "Vocal removal": "Подавление вокала"
+ "Vocal removal": "Подавление вокала",
+ "System proxy in use: {proxy}": "Используется системный прокси: {proxy}",
+ "Your PC uses an automatic proxy script (PAC). Riff cannot read it: ask for a fixed proxy address and set it in Windows.": "Ваш ПК использует скрипт автоматической настройки прокси (PAC). Riff не может его прочитать: попросите постоянный адрес прокси и укажите его в Windows."
 }

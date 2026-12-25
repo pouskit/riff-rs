@@ -1187,5 +1187,7 @@
  "They cannot come back into this Jam, unless they restart Riff.": "Cette personne ne pourra plus revenir dans ce Jam, sauf si elle redémarre Riff.",
  "Remove {name} from this Jam": "Retirer {name} de ce Jam",
  "The host removed you from this Jam": "L'hôte vous a retiré de ce Jam",
- "Vocal removal": "Suppression de la voix"
+ "Vocal removal": "Suppression de la voix",
+ "System proxy in use: {proxy}": "Proxy du système utilisé : {proxy}",
+ "Your PC uses an automatic proxy script (PAC). Riff cannot read it: ask for a fixed proxy address and set it in Windows.": "Votre PC utilise un script de proxy automatique (PAC). Riff ne sait pas le lire : demandez une adresse de proxy fixe et réglez-la dans Windows."
 }

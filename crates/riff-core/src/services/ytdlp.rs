@@ -1,5 +1,6 @@
 use super::tools::{Tool, note_launch};
 use super::*;
+use crate::net::system_proxy::{self, SystemProxy};
 use crate::net::{Family, Yt};
 use std::future::Future;
 use std::path::Path;
@@ -139,6 +140,59 @@ pub(super) fn active_proxy(core: &Core) -> String {
     .unwrap_or_default()
 }
 
+/// Proxy yt-dlp goes through. No `Debug`: the system one may hold credentials.
+enum Route {
+  Direct,
+  /// The one typed in Riff, given as an argument.
+  Own,
+  /// The one of the machine, given through the variables of the process.
+  System(Url),
+}
+
+/// `own`: Riff passes the proxy typed in it, which wins. Else the system one, if it serves the target, last argument.
+fn route(own: bool, system: Option<&SystemProxy>, args: &[String]) -> Route {
+  if own {
+    return Route::Own;
+  }
+  let target = args.last().map_or("", String::as_str);
+  let target = if target.starts_with("ytsearch") {
+    system_proxy::YOUTUBE
+  } else if target.starts_with("scsearch") {
+    "https://soundcloud.com/"
+  } else {
+    target
+  };
+  Url::parse(target)
+    .ok()
+    .and_then(|target| system?.for_url(&target))
+    .map_or(Route::Direct, Route::System)
+}
+
+/// The system proxy goes in variables, never in arguments, which other programs can read.
+fn set_proxy_env(cmd: &mut Command, route: &Route) {
+  if matches!(route, Route::Own) {
+    return;
+  }
+  for name in [
+    "HTTP_PROXY",
+    "HTTPS_PROXY",
+    "ALL_PROXY",
+    "http_proxy",
+    "https_proxy",
+    "all_proxy",
+  ] {
+    cmd.env_remove(name);
+  }
+  // Set after the removals: Windows does not tell the case of names apart.
+  if let Route::System(proxy) = route {
+    cmd
+      .env_remove("NO_PROXY")
+      .env_remove("no_proxy")
+      .env("HTTPS_PROXY", proxy.as_str())
+      .env("HTTP_PROXY", proxy.as_str());
+  }
+}
+
 // Runs on the preferred address family, then once on the other one, in the time left, if YouTube took the first for a
 // robot's or if IPv6 is gone. `ipv4_only`: behind a proxy the family changes nothing for YouTube.
 async fn across_families<F, Fut>(
@@ -202,7 +256,8 @@ pub async fn execute_yt_dlp(
   let has_proxy = args
     .iter()
     .any(|a| a == "--proxy" || a.starts_with("--proxy="));
-  let proxied = has_proxy || !proxy.is_empty();
+  let own = has_proxy || !proxy.is_empty();
+  let route = route(own, core.net.system_proxy.as_deref(), args);
   if !has_proxy && !proxy.is_empty() {
     final_args.push("--proxy".into());
     final_args.push(proxy);
@@ -214,7 +269,7 @@ pub async fn execute_yt_dlp(
     final_args.push("--ffmpeg-location".into());
     final_args.push(dir.to_string_lossy().into_owned());
   }
-  let ipv4_only = proxied || !asks_youtube(args);
+  let ipv4_only = !matches!(route, Route::Direct) || !asks_youtube(args);
   across_families(&core.net.yt, ipv4_only, timeout_ms, |family, timeout_ms| {
     let mut run_args = final_args.clone();
     if !has_flag(args, "--force-ipv4") && !has_flag(args, "--force-ipv6") {
@@ -227,7 +282,7 @@ pub async fn execute_yt_dlp(
       run_args.push("--geo-bypass".into());
     }
     run_args.extend(args.iter().cloned());
-    run_once(core, &bin, run_args, args, proxied, timeout_ms, quiet)
+    run_once(core, &bin, run_args, args, &route, timeout_ms, quiet)
   })
   .await
 }
@@ -237,7 +292,7 @@ async fn run_once(
   bin: &Path,
   final_args: Vec<String>,
   args: &[String],
-  proxied: bool,
+  route: &Route,
   timeout_ms: u64,
   quiet: bool,
 ) -> Result<String, String> {
@@ -248,18 +303,7 @@ async fn run_once(
   // On Windows TreeKill kills the whole tree (parent first = orphaned child).
   #[cfg(not(windows))]
   cmd.kill_on_drop(true);
-  if !proxied {
-    for k in [
-      "HTTP_PROXY",
-      "HTTPS_PROXY",
-      "ALL_PROXY",
-      "http_proxy",
-      "https_proxy",
-      "all_proxy",
-    ] {
-      cmd.env_remove(k);
-    }
-  }
+  set_proxy_env(&mut cmd, route);
   #[cfg(windows)]
   cmd.creation_flags(0x0800_0000);
 
@@ -288,7 +332,12 @@ async fn run_once(
   if output.status.success() {
     return Ok(String::from_utf8_lossy(&output.stdout).into_owned());
   }
-  let stderr = String::from_utf8_lossy(&output.stderr).into_owned();
+  let mut stderr = String::from_utf8_lossy(&output.stderr).into_owned();
+  // yt-dlp may quote the proxy: its credentials reach neither the log nor the error.
+  if matches!(route, Route::System(proxy) if !proxy.username().is_empty() || proxy.password().is_some())
+  {
+    stderr = logging::redact_urls(&stderr);
+  }
   let snippet: String = stderr.chars().take(300).collect();
   let first = args.iter().take(3).cloned().collect::<Vec<_>>().join(" ");
   if !quiet {
@@ -480,5 +529,111 @@ mod family_tests {
     })
     .await;
     assert_eq!((count, result), (1, Err(BOT.to_string())));
+  }
+}
+
+#[cfg(test)]
+mod system_proxy_tests {
+  use super::*;
+  use crate::net::system_proxy::Settings;
+
+  const PROXY: &str = "http://user:secret@proxy.test:8080/";
+
+  fn machine(no_proxy: &str) -> SystemProxy {
+    SystemProxy::new(&Settings {
+      https_proxy: PROXY.to_string(),
+      no_proxy: no_proxy.to_string(),
+      ..Settings::default()
+    })
+  }
+
+  fn args(target: &str) -> Vec<String> {
+    vec!["--".to_string(), target.to_string()]
+  }
+
+  /// Variables changed for the process: a value set, or none when removed.
+  fn variables(route: &Route) -> Vec<(String, Option<String>)> {
+    let mut cmd = Command::new("yt-dlp");
+    set_proxy_env(&mut cmd, route);
+    let mut changed: Vec<(String, Option<String>)> = cmd
+      .as_std()
+      .get_envs()
+      .map(|(key, value)| {
+        (
+          key.to_string_lossy().into_owned(),
+          value.map(|value| value.to_string_lossy().into_owned()),
+        )
+      })
+      .collect();
+    changed.sort();
+    changed
+  }
+
+  /// The six variables removed, `set` ones apart. Windows does not tell the case of names apart.
+  fn expected(set: &[&str], also: &[&str]) -> Vec<(String, Option<String>)> {
+    let mut names = vec!["ALL_PROXY", "HTTPS_PROXY", "HTTP_PROXY"];
+    names.extend(
+      also
+        .iter()
+        .copied()
+        .filter(|name| !name.starts_with(char::is_lowercase)),
+    );
+    if cfg!(not(windows)) {
+      names.extend(["all_proxy", "http_proxy", "https_proxy"]);
+      names.extend(
+        also
+          .iter()
+          .copied()
+          .filter(|name| name.starts_with(char::is_lowercase)),
+      );
+    }
+    let mut changed: Vec<(String, Option<String>)> = names
+      .into_iter()
+      .map(|name| {
+        let value = set.contains(&name).then(|| PROXY.to_string());
+        (name.to_string(), value)
+      })
+      .collect();
+    changed.sort();
+    changed
+  }
+
+  #[test]
+  fn the_system_proxy_goes_to_the_process_through_its_variables() {
+    let machine = machine("");
+    for target in [
+      "ytsearch1:a b",
+      "scsearch1:a b",
+      "https://www.youtube.com/watch?v=x",
+    ] {
+      let route = route(false, Some(&machine), &args(target));
+      assert!(matches!(route, Route::System(_)), "{target}");
+      assert_eq!(
+        variables(&route),
+        expected(&["HTTPS_PROXY", "HTTP_PROXY"], &["NO_PROXY", "no_proxy"]),
+        "{target}"
+      );
+    }
+  }
+
+  #[test]
+  fn the_proxy_typed_in_riff_wins() {
+    let route = route(true, Some(&machine("")), &args("ytsearch1:a"));
+    assert!(matches!(route, Route::Own));
+    assert_eq!(variables(&route), []);
+  }
+
+  #[test]
+  fn without_a_proxy_for_the_target_the_variables_are_removed() {
+    let excluded = machine("youtube.com");
+    for (system, target) in [
+      (None, "ytsearch1:a"),
+      (Some(&excluded), "ytsearch1:a"),
+      (Some(&excluded), "--version"),
+    ] {
+      let route = route(false, system, &args(target));
+      assert!(matches!(route, Route::Direct), "{target}");
+      assert_eq!(variables(&route), expected(&[], &[]), "{target}");
+    }
   }
 }

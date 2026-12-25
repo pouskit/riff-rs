@@ -2710,6 +2710,7 @@ impl Program {
       app.ui.manage.youtube.forgetting = true;
       tasks.push(forget_account(None));
     }
+    app.ui.manage.storage.system_proxy = riff_core::net::system_proxy::shared().notice();
     app.ui.manage.storage.crash_report =
       crate::crash::latest_report(&crate::manage::logs_dir()).is_some();
     if let Some(report) = crate::crash::claim_pending() {
