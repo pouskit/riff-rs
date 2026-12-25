@@ -441,15 +441,21 @@ pub fn save_file(
   cancel: &AtomicBool,
 ) -> Result<Saved, SaveError> {
   fs::create_dir_all(tracks).map_err(|err| write_error(&err))?;
-  // The ticket keeps a job that is still ending apart from the one that follows it.
-  let partial = Partial(tracks.join(format!("{stem}.{ticket}.part")));
+  // Apart from a job still ending, and from another instance on the same folder.
+  let partial = Partial(tracks.join(format!("{stem}.{}-{ticket}.part", std::process::id())));
   let mut file = fs::File::create(&partial.0).map_err(|err| write_error(&err))?;
   let (bytes, ext) = write_track(reader, &mut file, expected, room, cancel)?;
   file.sync_all().map_err(|err| write_error(&err))?;
   drop(file);
   let name = format!("{stem}.{ext}");
-  riff_core::persist::rename_retry(&partial.0, &tracks.join(&name))
-    .map_err(|err| write_error(&err))?;
+  riff_core::persist::rename_retry(&partial.0, &tracks.join(&name)).map_err(|err| {
+    // Still held by another program (antivirus): this track again later, not the end of the queue.
+    if err.kind() == io::ErrorKind::PermissionDenied {
+      SaveError::Network
+    } else {
+      write_error(&err)
+    }
+  })?;
   Ok(Saved {
     file: name,
     bytes,
@@ -1270,6 +1276,10 @@ impl App {
     let plan = plan(&self.data, &self.player.queue, &self.offline.index, now_ms);
     let offline = &mut self.offline;
     offline.chosen = plan.chosen;
+    offline
+      .index
+      .missed
+      .retain(|_, missed| now_ms.abs_diff(missed.at) < MISSED_FOR_MS);
     let running = offline.running.as_ref().map(|running| {
       if !plan.wanted.contains(&running.key) {
         running.cancel.set();
@@ -1324,7 +1334,11 @@ impl App {
     let all: Vec<String> = going.iter().chain(&offline.erasing).cloned().collect();
     let mut doomed = offline.index.doomed(&all);
     doomed.retain(|entry| going.contains(&entry.key));
-    let used = offline.running.as_ref().and_then(|run| run.cover.as_ref());
+    let used = offline
+      .running
+      .as_ref()
+      .filter(|running| !running.cancel.is_set())
+      .and_then(|running| running.cover.as_ref());
     for entry in &mut doomed {
       if entry.cover.as_ref() == used {
         entry.cover = None;
@@ -1623,17 +1637,18 @@ async fn save_job(backend: Arc<Backend>, job: SaveJob) -> Result<Done, SaveError
   })
   .await
   .unwrap_or(Err(SaveError::Network));
-  let (mut saved, written) = written?;
-  if let Some(url) = &job.cover {
+  let mut written = written;
+  if let (Ok((saved, _)), Some(url)) = (&mut written, &job.cover) {
     saved.cover = save_cover(&backend, url, &job.dir).await;
   }
-  // The data folder moved meanwhile: this file is in the old one.
+  // The data folder moved meanwhile: the job wrote in the old one, or failed for that.
   if job.dir != riff_core::paths::tracks_dir() {
-    if written {
-      let _ = fs::remove_file(job.dir.join(&saved.file));
+    if let Ok((saved, true)) = written {
+      let _ = fs::remove_file(job.dir.join(saved.file));
     }
     return Err(SaveError::Cancelled);
   }
+  let (saved, _) = written?;
   Ok(Done {
     saved,
     loudness: playable.loudness,

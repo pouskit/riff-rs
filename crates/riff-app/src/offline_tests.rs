@@ -801,6 +801,20 @@ fn a_track_that_cannot_be_saved_waits_a_week_or_a_new_start() {
 }
 
 #[test]
+fn an_old_failure_is_forgotten() {
+  let mut app = app();
+  app.data.offline_lists = vec!["pl:a".to_string()];
+  let old = Missed {
+    reason: Reason::Gone,
+    at: riff_core::util::now_millis() - MISSED_FOR_MS,
+  };
+  app.offline.index.missed.insert(key(1), old);
+  let effects = app.offline_reconcile(Instant::now(), Erase::All);
+  assert_eq!(job(&effects).expect("asked again").key, key(1));
+  assert!(app.offline.index.missed.is_empty());
+}
+
+#[test]
 fn the_file_of_the_current_track_goes_once_another_one_plays() {
   let mut app = app();
   saved_before(&mut app, 1..3);
@@ -1074,12 +1088,11 @@ fn the_list_menu_has_the_same_command() {
       iced::Point::ORIGIN,
     )));
     let menu = app.menu.as_ref().expect("menu");
-    let found = menu
+    menu
       .items
       .iter()
       .find(|item| item.label == "Available offline")
-      .map(|item| (item.active, item.message.clone()));
-    found
+      .map(|item| (item.active, item.message.clone()))
   };
   let list = ListRef::Playlist("a".to_string());
   let (active, message) = entry(&mut app, list.clone()).expect("entry");

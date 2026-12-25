@@ -1,7 +1,7 @@
 //! Marks of the offline lists: the button of a list header and the mark of a track row.
 
 use super::home::Roles;
-use super::right_panel::{ellipsize, text_width};
+use super::right_panel::ellipsize;
 use crate::app::{App, Message};
 use crate::offline::{Mark, OfflineMessage};
 use crate::screens::chrome::tip;
