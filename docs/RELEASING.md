@@ -1,6 +1,6 @@
 # Publishing a signed release
 
-Application updates ("Download and install" button in "About", Windows only) reject any installer whose minisign signature or SHA-256 does not match. This document describes what the maintainer runs on their machine. CI workflows do not sign anything and contain no keys.
+Application updates ("Download and install" button in "About", Windows only) reject any installer whose minisign signature or SHA-256 does not match. This document describes what the maintainer runs on their machine. CI workflows contain no keys and make no minisign signature.
 
 ## What the application verifies
 
@@ -41,7 +41,7 @@ Production key embedded since 1.0.0 (key ID `4050AF6BFAC3CAB6`), verified by `th
 
 ## 5. Sign the draft installer
 
-The `.github/workflows/release.yml` workflow (pushed tag `vX.Y.Z`, matching `v` + `[workspace.package].version`) builds the packages in CI and creates a draft release with the installers and `SHA256SUMS`. It does not sign anything. From an empty directory, download the Windows installer and checksums from the draft:
+The `.github/workflows/release.yml` workflow (pushed tag `vX.Y.Z`, matching `v` + `[workspace.package].version`) builds the packages in CI and creates a draft release with the installers and `SHA256SUMS`. It holds no key and makes no minisign signature; GitHub signs a keyless provenance attestation of the installers and `SHA256SUMS` (`gh attestation verify <file> -R pouskit/riff-rs`). From an empty directory, download the Windows installer and checksums from the draft:
 
 ```
 gh release download vX.Y.Z --pattern "riff-app_X.Y.Z_x64-setup.exe" --pattern SHA256SUMS

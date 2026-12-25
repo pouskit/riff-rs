@@ -2,12 +2,13 @@ name: Release
 
 # Tag vX.Y.Z pushed: builds packages and creates a DRAFT release.
 # Nothing is published automatically. Minisign signing is done manually by the maintainer
-# (docs/RELEASING.md): no key and no secret in this workflow.
+# (docs/RELEASING.md): no key and no secret in this workflow. GitHub signs the provenance
+# attestation of the release files, without a key.
 on:
   push:
     tags: ["v*"]
 
-# Minimal permissions: repository read. `contents: write` is granted only to the `publish` job.
+# Minimal permissions: repository read. Write permissions are granted only to the `publish` job.
 permissions:
   contents: read
 
@@ -163,6 +164,9 @@ jobs:
     timeout-minutes: 15
     permissions:
       contents: write
+      # Provenance attestation.
+      id-token: write
+      attestations: write
     env:
       VERSION: ${{ needs.check-tag.outputs.version }}
       TAG: ${{ github.ref_name }}
@@ -190,6 +194,12 @@ jobs:
         run: |
           (cd dist && sha256sum -- *) > SHA256SUMS
           cat SHA256SUMS
+      # Checked by users with `gh attestation verify` (README.md).
+      - uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-path: |
+            dist/*
+            SHA256SUMS
       - name: Draft release
         run: |
           cat > notes.md <<EOF
