@@ -270,7 +270,6 @@ fn outside(app: &mut App) -> String {
     format!("{:?}", bridge::discord_info(app, start, None)),
     format!("{:?}", bridge::discord_line(app)),
     format!("{:?}", app.state_effect(true)),
-    format!("{:?}", app.wanted_images()),
   ];
   app.plugins.active = true;
   told.push(format!("{:?}", app.plugin_events()));
@@ -304,6 +303,12 @@ fn nothing_but_the_four_answers_names_a_track_of_the_game() {
     "{outside}"
   );
   assert!(!outside.contains("240"), "the duration is told: {outside}");
+  // The cover of the playlist in the sidebar is that of its first track, game or not: only what the game adds counts.
+  assert_eq!(game(&app).cover, None);
+  let images = app.wanted_images();
+  let masked = app.player.current.take();
+  assert_eq!(app.wanted_images(), images);
+  app.player.current = masked;
 
   // The page: each answer once, and nothing marks the right one.
   assert_eq!(told(&texts(&app)), vec![1; 8]);
