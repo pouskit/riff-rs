@@ -1,5 +1,6 @@
 use super::*;
 use crate::i18n::I18n;
+use crate::manage::ManageMessage;
 use crate::settings::NativeSettings;
 use crate::test_temp::TempDir;
 use crate::user_data::Playlist;
@@ -1088,4 +1089,32 @@ fn the_list_menu_has_the_same_command() {
   assert!(entry(&mut app, list).expect("entry").0);
   // Nothing to keep in an empty list.
   assert!(entry(&mut app, ListRef::Liked).is_none());
+}
+
+#[test]
+fn clearing_the_cache_keeps_the_saved_files_and_the_one_being_written() {
+  let mut app = app();
+  saved_before(&mut app, 9..10);
+  app.data.offline_lists = vec!["pl:a".to_string()];
+  app.offline_reconcile(Instant::now(), Erase::Nothing);
+  let effects = app.update(Message::Manage(ManageMessage::ClearCache));
+  let [Effect::ClearCache(Some(kept))] = effects.as_slice() else {
+    panic!("{effects:?}")
+  };
+  assert!(kept.contains("video000009.m4a"));
+  for ext in EXTENSIONS {
+    assert!(kept.contains(&format!("video000001.{ext}")), "{ext}");
+  }
+  assert_eq!(kept.len(), 5);
+}
+
+#[test]
+fn the_settings_count_the_saved_tracks_and_remove_them_all() {
+  let mut app = app();
+  app.data.offline_lists = vec!["pl:a".to_string(), "pl:b".to_string()];
+  saved_before(&mut app, 1..7);
+  assert_eq!(app.offline_totals(), (6, 6 * 70_000));
+  let effects = send(&mut app, OfflineMessage::RemoveAll);
+  assert!(app.data.offline_lists.is_empty());
+  assert_eq!(erased(&effects), [1, 2, 3, 4, 5, 6].map(key));
 }

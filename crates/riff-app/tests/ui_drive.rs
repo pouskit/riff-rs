@@ -4245,6 +4245,22 @@ fn offline_playlist() {
   d.send(Message::Offline(OfflineMessage::Wake(0)));
   offline_header(&mut d, "saved");
 
+  // Settings, storage: what is kept and how to remove it.
+  open_settings(&mut d);
+  d.send(Message::Settings(SettingsMessage::OpenCategory(
+    Category::Storage,
+  )));
+  d.advance(SETTLE);
+  assert!(shows(&mut d, "14 titres \u{2022} 50.7 MB"));
+  d.snap("storage-1080");
+  d.resize(Size::new(1280.0, 720.0));
+  d.snap("storage-720");
+  d.resize(SIZE);
+  d.click_text("Tout retirer");
+  d.snap("storage-confirm");
+  d.click_text("Annuler");
+  d.send(Message::Ui(UiMessage::OpenPlaylist("pl-1".to_string())));
+
   // The menu of the list, and a list that only shares some tracks.
   d.click_id("list-more");
   d.snap("menu");

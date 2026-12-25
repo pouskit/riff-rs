@@ -1512,7 +1512,7 @@ impl App {
         self.ui.manage.lastfm.connected = info.lastfm_connected;
         Vec::new()
       }
-      ManageMessage::ClearCache => vec![Effect::ClearCache],
+      ManageMessage::ClearCache => vec![Effect::ClearCache(self.offline_kept())],
       ManageMessage::ChangeFolder(kind) => vec![Effect::PickDataFolder(kind)],
       ManageMessage::ResetDownloadFolder => vec![Effect::ResetDownloadFolder],
       ManageMessage::FolderChanged(kind, result) => {
@@ -1787,7 +1787,7 @@ pub fn display_path(path: &std::path::Path) -> String {
 pub fn read_local_info(core: &riff_core::core::Core) -> LocalInfo {
   use riff_core::secrets::SecretName;
   LocalInfo {
-    cache_bytes: riff_core::maintenance::cache_size(),
+    cache_bytes: riff_core::maintenance::cache_size(crate::offline::kept_on_disk().as_ref()),
     data_dir: display_path(&riff_core::paths::resolve_data_dir()),
     download_dir: display_path(&riff_core::services::playback::downloads_dir()),
     yt_dlp_auto_update: riff_core::config::yt_dlp_auto_update(),

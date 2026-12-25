@@ -1147,6 +1147,9 @@ pub const UI_KEYS: &[&str] = &[
   "This track cannot be saved",
   "This track is too long to be saved",
   "the offline index cannot be written",
+  "Playlists kept on this computer to play without a network",
+  "Remove all offline music? Your playlists and liked tracks stay in your library.",
+  "Remove all",
 ];
 
 const ENGLISH: &str = "en";

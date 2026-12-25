@@ -1133,5 +1133,8 @@
  "YouTube plays this track to signed-in users only": "YouTube ne lit ce titre que pour les utilisateurs connectés",
  "This track cannot be saved": "Ce titre ne peut pas être enregistré",
  "This track is too long to be saved": "Ce titre est trop long pour être enregistré",
- "the offline index cannot be written": "l'index hors ligne ne peut pas être écrit"
+ "the offline index cannot be written": "l'index hors ligne ne peut pas être écrit",
+ "Playlists kept on this computer to play without a network": "Playlists conservées sur cet ordinateur pour les écouter sans réseau",
+ "Remove all offline music? Your playlists and liked tracks stay in your library.": "Retirer toute la musique hors ligne ? Vos playlists et titres aimés restent dans votre bibliothèque.",
+ "Remove all": "Tout retirer"
 }

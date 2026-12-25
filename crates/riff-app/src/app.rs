@@ -77,7 +77,7 @@ use riff_core::reply::Reply;
 use riff_core::{config, paths};
 use riff_plugins::{Lifecycle, Outgoing};
 use serde_json::{Value, json};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::fs::OpenOptions;
 use std::io::Write as _;
 use std::path::PathBuf;
@@ -440,7 +440,8 @@ pub enum Effect {
   PickPlaylistsJson,
   /// Spotify or Apple Music export files, read then parsed off the UI thread.
   PickExportFiles(riff_core::import_files::ExportSource),
-  ClearCache,
+  /// The names of `tracks/` kept offline, `None` when they are unknown.
+  ClearCache(Option<HashSet<String>>),
   PickDataFolder(manage::FolderKind),
   ResetDownloadFolder,
   OpenLogs,
@@ -4570,9 +4571,9 @@ fn run(effect: Effect, backend: &Arc<Backend>) -> Task<Message> {
         Message::Manage(ManageMessage::ImportFilesRead(read.map(Box::new)))
       })
     }),
-    Effect::ClearCache => Task::future(tokio::task::spawn_blocking(
-      riff_core::maintenance::clear_cache,
-    ))
+    Effect::ClearCache(keep) => Task::future(tokio::task::spawn_blocking(move || {
+      riff_core::maintenance::clear_cache(keep.as_ref());
+    }))
     .map(|_| Message::Manage(ManageMessage::RefreshLocal)),
     Effect::PickDataFolder(kind) => pick_dialog().then(move |dialog| {
       Task::future(async move {

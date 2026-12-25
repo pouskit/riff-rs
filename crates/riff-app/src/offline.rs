@@ -20,13 +20,13 @@ use crate::widgets::menu::MenuItem;
 use crate::widgets::toast::ToastKind;
 use iced::Task;
 use riff_audio::Source;
-use riff_core::persist::{Loaded, Store};
+use riff_core::persist::{Loaded, Read, Store};
 use riff_core::util::sha1_hex;
 use serde_json::{Map, Value, json};
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::fs;
-use std::io::{self, Read, Write};
+use std::io::{self, Read as _, Write};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -224,6 +224,29 @@ impl Index {
   }
 }
 
+fn file_names(index: &Index) -> HashSet<String> {
+  index
+    .tracks
+    .values()
+    .map(|saved| saved.file.clone())
+    .collect()
+}
+
+/// The files of the index as written on disk, which is left as it is: for the size of the cache. `None`: unreadable
+/// or from a newer version.
+#[must_use]
+pub fn kept_on_disk() -> Option<HashSet<String>> {
+  match riff_core::persist::read(&path(), riff_core::persist::MAX_FILE_BYTES) {
+    Read::Missing => Some(HashSet::new()),
+    Read::Bytes(bytes) => match parse(&bytes) {
+      Some(Some(index)) => Some(file_names(&index)),
+      Some(None) => None,
+      None => Some(HashSet::new()),
+    },
+    Read::Unreadable(_) | Read::TooBig => None,
+  }
+}
+
 /// `Some(None)`: written by a newer version. `None`: unusable.
 fn parse(bytes: &[u8]) -> Option<Option<Index>> {
   let value: Value = riff_core::persist::parse_json(bytes)?;
@@ -341,7 +364,7 @@ fn write_error(err: &io::Error) -> SaveError {
 /// # Errors
 /// [`SaveError`]: the writer then holds nothing worth keeping.
 pub fn write_track(
-  reader: &mut dyn Read,
+  reader: &mut dyn io::Read,
   writer: &mut dyn Write,
   expected: Option<u64>,
   room: u64,
@@ -409,7 +432,7 @@ impl Drop for Partial {
 /// # Errors
 /// [`SaveError`].
 pub fn save_file(
-  reader: &mut dyn Read,
+  reader: &mut dyn io::Read,
   tracks: &Path,
   stem: &str,
   ticket: u64,
@@ -444,7 +467,9 @@ fn adopt(path: &Path, tracks: &Path, stem: &str) -> Option<Saved> {
   let file = fs::File::open(path).ok()?;
   let bytes = file.metadata().ok()?.len();
   let mut head = Vec::with_capacity(HEAD_BYTES);
-  file.take(HEAD_BYTES as u64).read_to_end(&mut head).ok()?;
+  io::Read::take(file, HEAD_BYTES as u64)
+    .read_to_end(&mut head)
+    .ok()?;
   (bytes > MIN_AUDIO_BYTES && extension_of(&head) == Some(ext)).then(|| Saved {
     file: name.to_string(),
     bytes,
@@ -1029,6 +1054,26 @@ impl App {
 
   pub(crate) fn offline_has(&self, track: &Track) -> bool {
     self.offline.has(track, &self.data.platform)
+  }
+
+  /// The saved tracks and their bytes, for the settings.
+  pub(crate) fn offline_totals(&self) -> (usize, u64) {
+    let index = &self.offline.index;
+    (index.tracks.len(), index.bytes())
+  }
+
+  /// Names of `tracks/` that "Clear cache" leaves: those of the index and those the save under way may write. `None`:
+  /// the index is unreadable.
+  pub(crate) fn offline_kept(&self) -> Option<HashSet<String>> {
+    if Store::for_path(&path()).is_locked() {
+      return None;
+    }
+    let mut kept = file_names(&self.offline.index);
+    if let Some(running) = &self.offline.running {
+      let stem = stem_of(&running.key);
+      kept.extend(EXTENSIONS.map(|ext| format!("{stem}.{ext}")));
+    }
+    Some(kept)
   }
 
   /// File to play `track` from.
