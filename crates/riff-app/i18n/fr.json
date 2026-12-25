@@ -1265,7 +1265,6 @@
  "The proxy asks for a user name and a password": "Le proxy demande un nom d'utilisateur et un mot de passe",
  "The proxy does not answer": "Le proxy ne répond pas",
  "The proxy address cannot be read": "L'adresse du proxy est illisible",
- "Restart Riff to use your proxy": "Redémarrez Riff pour utiliser votre proxy",
  "Your proxy does not answer. Riff stays offline until it does.": "Votre proxy ne répond pas. Riff reste hors ligne tant qu'il ne répond pas.",
  "Riff cannot read this proxy address": "Riff ne peut pas lire cette adresse de proxy",
  "Riff goes through {proxy}": "Riff passe par {proxy}",

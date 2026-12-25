@@ -548,6 +548,15 @@ fn toast(text: &str) -> Effect {
   Effect::Toast(text.to_string(), ToastKind::Info)
 }
 
+/// What to say of a proxy that took no connection.
+fn proxy_down_text(notice: Option<&system_proxy::Notice>) -> &'static str {
+  if matches!(notice, Some(system_proxy::Notice::Unreadable)) {
+    "Riff cannot read this proxy address"
+  } else {
+    "Your proxy does not answer. Riff stays offline until it does."
+  }
+}
+
 fn failure_of(value: &Value, fallback: &str) -> String {
   value["error"]
     .as_str()
@@ -1227,19 +1236,20 @@ impl App {
     self.settings.proxy_wanted() != self.ui.manage.storage.proxy_at_launch.as_deref()
   }
 
-  /// A proxy that waits for a restart (first import of Riff) is said, the one in use is checked.
+  /// A first import started over keeps the imported proxy until a restart, which is said. The one in use is checked.
   pub(crate) fn startup_proxy(&self) -> Vec<Effect> {
-    if self.proxy_pending() && self.settings.proxy_wanted().is_some() {
-      vec![toast("Restart Riff to use your proxy")]
-    } else if self.ui.manage.storage.proxy_at_launch.is_some() {
-      vec![post(
+    let mut effects = Vec::new();
+    if self.proxy_pending() {
+      effects.push(toast("Restart Riff to apply"));
+    }
+    if self.ui.manage.storage.proxy_at_launch.is_some() {
+      effects.push(post(
         ManageReply::ProxyCheck,
         "/api/proxy-check",
         &json!({}),
-      )]
-    } else {
-      Vec::new()
+      ));
     }
+    effects
   }
 
   fn save(&self) -> Effect {
@@ -1758,11 +1768,10 @@ impl App {
         if !result.is_ok_and(|value| value["alive"].as_bool() == Some(false)) {
           return Vec::new();
         }
-        self.ui.manage.storage.system_proxy = system_proxy::shared().notice();
-        vec![Effect::Toast(
-          "Your proxy does not answer. Riff stays offline until it does.".to_string(),
-          ToastKind::Error,
-        )]
+        let notice = system_proxy::shared().notice();
+        let text = proxy_down_text(notice.as_ref());
+        self.ui.manage.storage.system_proxy = notice;
+        vec![Effect::Toast(text.to_string(), ToastKind::Error)]
       }
       ManageReply::ProxyTest => {
         self.ui.manage.storage.proxy_test = match result {

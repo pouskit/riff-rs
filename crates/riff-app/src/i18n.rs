@@ -332,7 +332,6 @@ pub const UI_KEYS: &[&str] = &[
   "The proxy asks for a user name and a password",
   "The proxy does not answer",
   "The proxy address cannot be read",
-  "Restart Riff to use your proxy",
   "Your proxy does not answer. Riff stays offline until it does.",
   "Riff cannot read this proxy address",
   "Riff goes through {proxy}",

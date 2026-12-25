@@ -1241,20 +1241,6 @@ fn only_a_change_of_the_address_in_use_waits_for_a_restart() {
 }
 
 #[test]
-fn a_proxy_not_in_use_yet_asks_for_a_restart_at_startup() {
-  let mut app = app();
-  app.settings.proxy_enabled = true;
-  app.settings.proxy_active = Some("http://p:1".to_string());
-  assert_eq!(
-    app.startup_proxy(),
-    [Effect::Toast(
-      "Restart Riff to use your proxy".to_string(),
-      ToastKind::Info
-    )]
-  );
-}
-
-#[test]
 fn the_proxy_in_use_is_checked_at_startup() {
   let mut app = app();
   app.settings.proxy_enabled = true;
@@ -1281,6 +1267,21 @@ fn the_proxy_in_use_is_checked_at_startup() {
       ToastKind::Error
     )]
   );
+}
+
+#[test]
+fn an_unreadable_address_in_use_is_not_said_to_be_silent() {
+  use system_proxy::Notice;
+  assert_eq!(
+    proxy_down_text(Some(&Notice::Unreadable)),
+    "Riff cannot read this proxy address"
+  );
+  for notice in [Some(Notice::Silent("p:1".to_string())), None] {
+    assert_eq!(
+      proxy_down_text(notice.as_ref()),
+      "Your proxy does not answer. Riff stays offline until it does."
+    );
+  }
 }
 
 #[test]

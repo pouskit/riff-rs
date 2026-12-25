@@ -462,6 +462,10 @@ impl SystemProxy {
   /// Argument that gives the typed proxy to the browser of the account page, without its credentials.
   #[must_use]
   pub fn browser_argument(&self) -> Option<String> {
+    // Not the port 0 of `BLOCKED`: should Chromium reject it, the page would go direct.
+    if self.unreadable {
+      return Some("--proxy-server=http://127.0.0.1:1".to_string());
+    }
     if !self.own {
       return None;
     }
@@ -823,7 +827,7 @@ mod tests {
       assert_eq!(proxy.notice(), Some(Notice::Unreadable), "{hostile:?}");
       assert_eq!(
         proxy.browser_argument().as_deref(),
-        Some("--proxy-server=http://127.0.0.1:0"),
+        Some("--proxy-server=http://127.0.0.1:1"),
         "{hostile:?}"
       );
       assert_eq!(
