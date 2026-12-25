@@ -339,7 +339,11 @@ impl<'a> Reserve<'a> {
     let mut candidates: Vec<Candidate<'a>> = Vec::new();
     // Rank of each id met; `None`: blocked.
     let mut known: HashMap<String, Option<usize>> = HashMap::new();
-    let mut add = |key: String, track: Cow<'a, Track>, liked: bool, added: Option<i64>| {
+    let mut add = |key: String, mut track: Cow<'a, Track>, liked: bool, added: Option<i64>| {
+      // Not every source is rewritten by a rename: the local files and the statistics keep the old name.
+      if data.track_renames.contains_key(&key) {
+        data.apply_rename(track.to_mut());
+      }
       let rank = *known.entry(key).or_insert_with(|| {
         (!data.is_blocked(&track)).then(|| {
           let heard = stats.tracks.get(&track.canonical_id(&data.platform));
@@ -376,11 +380,10 @@ impl<'a> Reserve<'a> {
       add(key, Cow::Borrowed(track), false, None);
     }
     for (key, stat) in &stats.tracks {
-      let mut track = stat.track();
+      let track = stat.track();
       if track.id.is_none() && track.title.is_none() {
         continue;
       }
-      data.apply_rename(&mut track);
       add(key.clone(), Cow::Owned(track), false, None);
     }
     Self { candidates }

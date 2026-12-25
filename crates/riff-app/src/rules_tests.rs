@@ -674,3 +674,15 @@ fn rules_that_are_not_an_object_make_an_ordinary_playlist() {
     "mood-is"
   );
 }
+
+#[test]
+fn a_rename_reaches_a_local_file() {
+  let mut data = library(Vec::new());
+  data.local_files = vec![track("l")];
+  // Renaming changes the liked tracks, the playlists and the history, not the local files.
+  data.rename_track(&track("l"), "Better", "Band", NOW);
+  let none = ListenStats::default();
+  let reserve = Reserve::new(&data, &none);
+  let found = reserve.pick(&rules(vec![Condition::Flag(Kind::NotLiked)]), NOW);
+  assert_eq!(found[0].title.as_deref(), Some("Better"));
+}
