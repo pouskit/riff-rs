@@ -569,6 +569,19 @@ mod tests {
   }
 
   #[test]
+  fn alac_and_aiff_are_decoded_to_the_end() {
+    for (name, rate) in [("alac.m4a", 44_100), ("tone.aiff", 22_050)] {
+      let mut decoder = Decoder::open(&data(name)).unwrap_or_else(|e| panic!("{name}: {e}"));
+      assert_eq!(decoder.sample_rate(), rate, "{name}");
+      let out = decode_all(&mut decoder);
+      // 0.3 s, both channels.
+      assert_eq!(out.len() as u32, rate * 3 / 10 * 2, "{name}");
+      let peak = out.iter().fold(0f32, |m, v| m.max(v.abs()));
+      assert!(peak > 0.05, "{name}: peak {peak}");
+    }
+  }
+
+  #[test]
   fn seek_on_compressed_formats_lands_on_the_requested_frame() {
     for name in FORMATS {
       let mut reference = Decoder::open(&data(name)).expect("open");

@@ -26,9 +26,11 @@ const MAX_FOLDER_DEPTH: usize = 16;
 const MAX_TAG_BYTES: u64 = 4 * 1024 * 1024;
 const UNKNOWN_HEAD_BYTES: usize = 64 * 1024;
 
-pub const AUDIO_EXT_FILTER: &str = "*.mp3;*.m4a;*.flac;*.wav;*.ogg;*.opus;*.aac";
+pub const AUDIO_EXT_FILTER: &str = "*.mp3;*.m4a;*.flac;*.wav;*.ogg;*.opus;*.aac;*.aif;*.aiff";
 pub const MEDIA_EXT_FILTER: &str = "*.jpg;*.jpeg;*.png;*.gif;*.webp;*.svg;*.mp4;*.webm;*.mov";
-const AUDIO_EXTS: &[&str] = &["mp3", "m4a", "flac", "wav", "ogg", "opus", "aac"];
+const AUDIO_EXTS: &[&str] = &[
+  "mp3", "m4a", "flac", "wav", "ogg", "opus", "aac", "aif", "aiff",
+];
 
 pub fn path_to_file_url(p: &Path) -> String {
   Url::from_file_path(p)
@@ -1028,7 +1030,7 @@ mod tests {
       assert!(!is_audio_file(Path::new(name)), "{name}");
     }
     for name in [
-      "a.mp3", "b.m4a", "c.flac", "d.wav", "e.ogg", "f.aac", "g.opus",
+      "a.mp3", "b.m4a", "c.flac", "d.wav", "e.ogg", "f.aac", "g.opus", "h.aif", "i.AIFF",
     ] {
       assert!(is_audio_file(Path::new(name)), "{name}");
     }

@@ -37,6 +37,7 @@ pub fn library_mime_type(ext: &str) -> &'static str {
     "ogg" | ".ogg" | "oga" | ".oga" => "audio/ogg",
     "m4a" | ".m4a" => "audio/mp4",
     "aac" | ".aac" => "audio/aac",
+    "aif" | ".aif" | "aiff" | ".aiff" => "audio/aiff",
     "webm" | ".webm" | "weba" | ".weba" => "audio/webm",
     _ => "audio/mpeg",
   }
