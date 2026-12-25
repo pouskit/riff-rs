@@ -3233,6 +3233,7 @@ fn jam_remove_guest() {
     id,
     name: name.to_string(),
     host: id == 0,
+    blind: true,
   };
   for lang in ["en", "fr"] {
     d.app.i18n = I18n::load(lang, Path::new("absent")).into();
@@ -5232,6 +5233,90 @@ fn blind_test() {
     let close = d.app.i18n.t("Close");
     d.click_text(&close);
     assert!(d.app.blind.is_none());
+    d.take_effects();
+  }
+}
+
+#[test]
+#[ignore]
+fn blind_test_jam() {
+  let mut d = Driver::new("blind_test_jam", drive_app());
+  let event = |d: &mut Driver, event: JamEvent| {
+    d.send(Message::Jam(JamMessage::Event(1, Box::new(event))));
+  };
+  d.send(Message::Jam(JamMessage::Start));
+  event(
+    &mut d,
+    JamEvent::Participants(
+      [(0, "Lea"), (1, "Ana"), (2, "Maximilienne de la Tour")]
+        .map(|(id, name)| Participant {
+          id,
+          name: name.to_string(),
+          host: id == 0,
+          blind: true,
+        })
+        .to_vec(),
+    ),
+  );
+  event(
+    &mut d,
+    JamEvent::Hosting {
+      ticket: "riffjam-test".to_string(),
+    },
+  );
+  for lang in ["en", "fr"] {
+    d.app.i18n = I18n::load(lang, Path::new("absent")).into();
+    d.send(Message::Ui(UiMessage::OpenPlaylist("pl-1".to_string())));
+    d.advance(SETTLE);
+    d.take_effects();
+    let label = d.app.i18n.t("Blind test");
+    d.click_text(&label);
+    assert_eq!(d.app.screen, Screen::BlindTest);
+    blind_sound(&mut d);
+    blind_heard(&mut d, 0.0);
+    blind_heard(&mut d, 3.0);
+    d.click_id("blind-answer-0");
+    let guest = |d: &mut Driver, from, choice, ms| {
+      let n = d.app.blind.as_ref().map_or(0, |game| game.round as u32 + 1);
+      event(
+        d,
+        JamEvent::GuestAnswer {
+          from,
+          n,
+          choice,
+          ms,
+        },
+      );
+    };
+    guest(&mut d, 1, 0, 2_000);
+    blind_snaps(&mut d, "00-waiting", lang);
+    guest(&mut d, 2, 1, 6_000);
+    blind_snaps(&mut d, "01-reveal", lang);
+    let total = d.app.blind.as_ref().map_or(0, |game| game.total());
+    blind_heard(&mut d, 14.0);
+    for round in 1..total {
+      blind_sound(&mut d);
+      blind_heard(&mut d, 0.0);
+      blind_heard(&mut d, 2.0);
+      let choice = u32::try_from(round % 4).unwrap_or(0);
+      d.click_id(
+        [
+          "blind-answer-0",
+          "blind-answer-1",
+          "blind-answer-2",
+          "blind-answer-3",
+        ][round % 4],
+      );
+      guest(&mut d, 1, choice, 3_000);
+      guest(&mut d, 2, 1, 4_000);
+      // Everyone answered: revealed at once, the next one four seconds later.
+      blind_heard(&mut d, 7.0);
+    }
+    assert!(!d.app.blind_active());
+    d.advance(SETTLE);
+    blind_snaps(&mut d, "02-finished", lang);
+    let close = d.app.i18n.t("Close");
+    d.click_text(&close);
     d.take_effects();
   }
 }

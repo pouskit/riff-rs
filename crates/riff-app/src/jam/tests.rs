@@ -167,6 +167,7 @@ fn playback(playing: bool) -> PlaybackState {
     current: Some(Current {
       uid: Some(1),
       track: wire("a"),
+      blind: None,
     }),
     start: 1,
     playing,
@@ -226,6 +227,7 @@ impl Raw {
         room: room.to_string(),
         name: "Brut".to_string(),
         app: "test".to_string(),
+        blind: true,
       })
       .await;
   }
@@ -265,11 +267,13 @@ fn every_message_survives_a_json_round_trip() {
       id: 0,
       name: "Hote".into(),
       host: true,
+      blind: true,
     },
     Participant {
       id: 1,
       name: "Guest".into(),
       host: false,
+      blind: true,
     },
   ];
   let ops = vec![
@@ -312,6 +316,7 @@ fn every_message_survives_a_json_round_trip() {
       room: "00".repeat(16),
       name: "x".into(),
       app: "riff-rs/test".into(),
+      blind: true,
     },
     ClientMsg::Report {
       kind: ReportKind::ResolveFailed,
@@ -319,6 +324,11 @@ fn every_message_survives_a_json_round_trip() {
     },
     ClientMsg::Ping { t0: 77 },
     ClientMsg::Bye,
+    ClientMsg::Answer {
+      n: 1,
+      choice: 3,
+      ms: 4200,
+    },
   ];
   client.extend(
     ops
@@ -1829,4 +1839,68 @@ async fn excluding_nobody_or_the_host_does_nothing() {
   let mut bob = guest(&hub, &ticket, "Bob");
   bob.joined().await;
   assert_eq!(names(&host.participants().await), ["Hote", "Alice", "Bob"]);
+}
+
+#[tokio::test]
+async fn a_blind_test_reaches_who_arrives_mid_game_and_the_answers_reach_the_host() {
+  let hub = Hub::default();
+  let (mut host, ticket) = host(&hub).await;
+  let mut old = Raw::connect(&hub, &ticket).await;
+  let room = room_of(&hub, &ticket);
+  old
+    .write_json(&format!(
+      r#"{{"v":2,"t":"hello","room":"{room}","name":"Old","app":"riff-rs/1"}}"#
+    ))
+    .await;
+  assert!(matches!(old.read().await, Some(HostMsg::Welcome { .. })));
+  let listed = host
+    .until(|event| match event {
+      JamEvent::Participants(list) => Some(list.clone()),
+      _ => None,
+    })
+    .await;
+  assert_eq!(
+    listed.iter().map(|one| one.blind).collect::<Vec<_>>(),
+    [true, false]
+  );
+
+  let choice = BlindChoice {
+    title: "Vellmar".to_string(),
+    artist: "Quorin".to_string(),
+  };
+  let round = BlindWire::Round {
+    n: 1,
+    total: 10,
+    start_ms: 60_000,
+    choices: vec![choice; 4],
+  };
+  host.send(JamOut::Blind(round.clone()));
+  host.send(JamOut::Blind(BlindWire::Answered { ids: vec![0] }));
+  let mut late = guest(&hub, &ticket, "Late");
+  let (you, ..) = late.joined().await;
+  let stored = late
+    .until(|event| match event {
+      JamEvent::Blind(message) => Some(message.clone()),
+      _ => None,
+    })
+    .await;
+  assert_eq!(stored, round);
+
+  late.send(JamOut::Answer {
+    n: 1,
+    choice: 2,
+    ms: 1500,
+  });
+  let answer = host
+    .until(|event| match event {
+      JamEvent::GuestAnswer {
+        from,
+        n,
+        choice,
+        ms,
+      } => Some((*from, *n, *choice, *ms)),
+      _ => None,
+    })
+    .await;
+  assert_eq!(answer, (you, 1, 2, 1500));
 }

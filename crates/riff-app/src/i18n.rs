@@ -1262,6 +1262,11 @@ pub const UI_KEYS: &[&str] = &[
   "This playlist needs at least 4 playable tracks",
   "The extracts could not be played: blind test over",
   "Answer in a blind test",
+  "{name}'s Jam",
+  "{name} has an older version of Riff: they hear the extracts but can't answer",
+  "Waiting for the others…",
+  "{n} answered",
+  "Ranking",
 ];
 
 const ENGLISH: &str = "en";

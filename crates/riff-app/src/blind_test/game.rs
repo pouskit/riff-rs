@@ -5,6 +5,8 @@ use super::{
   Draw, EXTRACT, EXTRACTS, MAX_FAILURES, REVEAL, Refusal, answers, draw, points, start_of,
 };
 use crate::app::{App, Effect, Message};
+use crate::jam::JamOut;
+use crate::jam::protocol::BlindScore;
 use crate::player::Kept;
 use crate::screens::Screen;
 use crate::stream::{needs_youtube_lookup, video_of};
@@ -22,6 +24,8 @@ pub const MASK_PLATFORM: &str = "blind";
 const UNAVAILABLE: &str = "Not available during a blind test";
 /// A first position this far from the start means the engine could not seek there.
 const START_TOLERANCE: Duration = Duration::from_secs(2);
+/// Added to the extract in a jam, for the answers on their way.
+const JAM_MARGIN: Duration = Duration::from_secs(1);
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum BlindMessage {
@@ -82,8 +86,8 @@ enum Source {
 pub struct BlindTest {
   /// Lookups and timers of an earlier game are dropped.
   pub game: u64,
-  /// What "Play again" plays again.
-  pub list: ListRef,
+  /// What "Play again" plays again. `None` for a guest.
+  pub list: Option<ListRef>,
   pub name: String,
   pub phase: Phase,
   draw: Draw,
@@ -111,12 +115,31 @@ pub struct BlindTest {
   failures: u32,
   /// What the player held before the game.
   kept: Option<(Kept, Duration)>,
+  /// Led by the host of the jam this app joined: its messages move the game.
+  pub guest: bool,
+  /// Source of the extract, as the host's state gave it, and the extract it was given for. Guest only.
+  given: Option<Track>,
+  given_round: Option<usize>,
+  /// Extracts of the game. Guest only: the others count theirs.
+  announced_total: usize,
+  /// The host sent the extract to the jam.
+  announced: bool,
+  /// Host: choice and time of each player for this extract.
+  answers: HashMap<u32, (usize, Duration)>,
+  /// Who has answered this extract.
+  pub answered: Vec<u32>,
+  /// Ranking of the jam, best first. Empty alone.
+  pub scores: Vec<BlindScore>,
 }
 
 impl BlindTest {
   #[must_use]
   pub fn total(&self) -> usize {
-    self.plan.len()
+    if self.guest {
+      self.announced_total
+    } else {
+      self.plan.len()
+    }
   }
 
   /// Place of the right answer, once revealed.
@@ -125,6 +148,59 @@ impl BlindTest {
     self
       .right
       .filter(|_| matches!(self.phase, Phase::Reveal | Phase::Finished))
+  }
+
+  /// A game with nothing drawn yet.
+  fn new(game: u64, list: Option<ListRef>, name: String) -> Self {
+    Self {
+      game,
+      list,
+      name,
+      phase: Phase::Preparing,
+      draw: Draw {
+        pool: Vec::new(),
+        order: Vec::new(),
+      },
+      plan: Vec::new(),
+      reserve: Vec::new(),
+      sources: HashMap::new(),
+      round: 0,
+      choices: Vec::new(),
+      right: None,
+      picked: None,
+      picked_after: Duration::ZERO,
+      gained: 0,
+      cover: None,
+      start: Duration::ZERO,
+      origin: Duration::ZERO,
+      elapsed: Duration::ZERO,
+      reveal_from: Duration::ZERO,
+      score: 0,
+      outcomes: Vec::new(),
+      failures: 0,
+      kept: None,
+      guest: false,
+      given: None,
+      given_round: None,
+      announced_total: 0,
+      announced: false,
+      answers: HashMap::new(),
+      answered: Vec::new(),
+      scores: Vec::new(),
+    }
+  }
+
+  /// Forgets what belongs to the extract just left.
+  fn clear_extract(&mut self) {
+    self.phase = Phase::Preparing;
+    self.right = None;
+    self.picked = None;
+    self.gained = 0;
+    self.cover = None;
+    self.elapsed = Duration::ZERO;
+    self.announced = false;
+    self.answers.clear();
+    self.answered.clear();
   }
 
   fn candidate(&self) -> Option<usize> {
@@ -202,11 +278,14 @@ impl App {
   }
 
   /// The source to resolve in place of the masked `track`, and the real track.
-  pub(crate) fn blind_source(&self, track: &Track) -> Option<(Track, &Track)> {
+  pub(crate) fn blind_source<'a>(&'a self, track: &'a Track) -> Option<(Track, &'a Track)> {
     if !is_masked(track) {
       return None;
     }
     let game = self.blind.as_ref()?;
+    if game.guest {
+      return game.given.clone().map(|source| (source, track));
+    }
     let index = game.candidate()?;
     let real = game.track(index)?;
     let source = match game.sources.get(&index) {
@@ -219,13 +298,13 @@ impl App {
   /// Source that needs no search. `None`: the video has to be found first.
   fn direct_source(&self, track: &Track) -> Option<Track> {
     let platform = &self.data.platform;
-    if track.is_local() || track.is_cached || self.offline_has(track) {
+    if self.jam.is_none() && (track.is_local() || track.is_cached || self.offline_has(track)) {
       return Some(nameless(track));
     }
     if let Some(video) = video_of(track, platform) {
       return Some(video_source(&video));
     }
-    (!needs_youtube_lookup(track, platform)).then(|| nameless(track))
+    (self.jam.is_none() && !needs_youtube_lookup(track, platform)).then(|| nameless(track))
   }
 
   pub(crate) fn update_blind(&mut self, message: BlindMessage) -> Vec<Effect> {
@@ -246,13 +325,12 @@ impl App {
           Vec::new()
         }
       }
-      BlindMessage::PlayAgain => match &self.blind {
-        Some(game) if game.phase == Phase::Finished => {
-          let list = game.list.clone();
-          self.blind_start(list)
-        }
-        _ => Vec::new(),
-      },
+      BlindMessage::PlayAgain => self
+        .blind
+        .as_ref()
+        .filter(|game| game.phase == Phase::Finished)
+        .and_then(|game| game.list.clone())
+        .map_or_else(Vec::new, |list| self.blind_start(list)),
       BlindMessage::Close => {
         if self.blind_active() {
           return Vec::new();
@@ -299,15 +377,27 @@ impl App {
   }
 
   fn blind_start(&mut self, list: ListRef) -> Vec<Effect> {
-    if let Some(refused) = self.jam_unavailable() {
+    // The host leads the game of a jam.
+    if self.jam.is_some()
+      && !self.jam_hosting()
+      && let Some(refused) = self.jam_unavailable()
+    {
       return refused;
     }
     if self.blind_active() {
       return self.update_blind(BlindMessage::Show);
     }
-    let Some((name, tracks, mut effects)) = self.blind_list(&list) else {
+    let Some((name, mut tracks, mut effects)) = self.blind_list(&list) else {
       return Vec::new();
     };
+    if self.jam.is_some() {
+      // A jam plays videos only: no local file, nothing the others cannot resolve.
+      let platform = &self.data.platform;
+      tracks.retain(|track| {
+        !track.is_local()
+          && (video_of(track, platform).is_some() || needs_youtube_lookup(track, platform))
+      });
+    }
     let data = &self.data;
     let player = &mut self.player;
     let drawn = draw(&tracks, &|track| data.is_blocked(track), &mut |bound| {
@@ -329,31 +419,14 @@ impl App {
     self.resume_cancel();
     let kept = self.player.keep();
     self.blind = Some(Box::new(BlindTest {
-      game: self.next_unique(),
-      list,
-      name,
-      phase: Phase::Preparing,
       draw: drawn,
       plan,
       reserve,
-      sources: HashMap::new(),
-      round: 0,
-      choices: Vec::new(),
-      right: None,
-      picked: None,
-      picked_after: Duration::ZERO,
-      gained: 0,
-      cover: None,
-      start: Duration::ZERO,
-      origin: Duration::ZERO,
-      elapsed: Duration::ZERO,
-      reveal_from: Duration::ZERO,
-      score: 0,
-      outcomes: Vec::new(),
-      failures: 0,
       kept: Some((kept, position)),
+      ..BlindTest::new(self.next_unique(), Some(list), name)
     }));
     effects.extend(self.update_blind(BlindMessage::Show));
+    effects.extend(self.blind_older_guests());
     effects.extend(self.blind_round());
     effects
   }
@@ -381,12 +454,8 @@ impl App {
         artist: candidate.track.artist_text(),
       })
       .collect();
+    game.clear_extract();
     game.right = four.iter().position(|&i| i == index);
-    game.phase = Phase::Preparing;
-    game.picked = None;
-    game.gained = 0;
-    game.cover = None;
-    game.elapsed = Duration::ZERO;
     game.start = game.track(index).map_or(Duration::ZERO, start_of);
     let n = game.round + 1;
     let total = game.total();
@@ -448,16 +517,19 @@ impl App {
     let Some(masked) = self.player.current.clone() else {
       return Vec::new();
     };
+    let Some(game) = self.blind.as_ref() else {
+      return Vec::new();
+    };
+    let start = game.start;
+    if self.blind_source(&masked).is_some() {
+      // Before the playback state, which follows this message: the others have the answers with the sound.
+      let mut effects: Vec<Effect> = self.blind_announce().into_iter().collect();
+      effects.push(self.resolve_effect(&masked, start, None, false));
+      return effects;
+    }
     let Some(index) = self.blind.as_ref().and_then(|game| game.candidate()) else {
       return Vec::new();
     };
-    if self.blind_source(&masked).is_some() {
-      let start = self
-        .blind
-        .as_ref()
-        .map_or(Duration::ZERO, |game| game.start);
-      return vec![self.resolve_effect(&masked, start, None, false)];
-    }
     match self
       .blind
       .as_ref()
@@ -547,6 +619,8 @@ impl App {
       }
       // A lost device is recovered like for any track.
       AudioEvent::Error(AudioError::NoDevice | AudioError::Stopped) => None,
+      // A guest cannot replace an extract: its stream is resolved again, like any.
+      AudioEvent::Error(_) if self.jam_is_guest() => None,
       AudioEvent::Error(error) => {
         tracing::warn!(error = %riff_core::logging::redact_urls(&error.to_string()), "blind test: extract lost");
         self.player.loading = false;
@@ -562,27 +636,35 @@ impl App {
       return Vec::new();
     };
     let mut effects = Vec::new();
-    if game.phase == Phase::Preparing {
+    // A guest may still hear the extract before: it waits for the track of this one.
+    if game.phase == Phase::Preparing && (!game.guest || game.given_round == Some(game.round)) {
       game.phase = Phase::Playing;
       game.failures = 0;
-      game.origin = if position.abs_diff(game.start) > START_TOLERANCE {
+      // A guest is timed from the first sound it hears.
+      game.origin = if game.guest || position.abs_diff(game.start) > START_TOLERANCE {
         position
       } else {
         game.start
       };
       effects.extend(self.blind_prefetch());
     }
+    // In a jam, the answers still on their way get a moment.
+    let limit = if self.jam_is_host() && self.blind_players().len() > 1 {
+      EXTRACT + JAM_MARGIN
+    } else {
+      EXTRACT
+    };
     let Some(game) = self.blind.as_mut() else {
       return effects;
     };
     match game.phase {
       Phase::Playing => {
         game.elapsed = position.saturating_sub(game.origin);
-        if game.elapsed >= EXTRACT {
+        if !game.guest && game.elapsed >= limit {
           effects.extend(self.blind_reveal(position));
         }
       }
-      Phase::Reveal if position.saturating_sub(game.reveal_from) >= REVEAL => {
+      Phase::Reveal if !game.guest && position.saturating_sub(game.reveal_from) >= REVEAL => {
         effects.extend(self.blind_next());
       }
       _ => {}
@@ -595,6 +677,10 @@ impl App {
     let Some(game) = self.blind.as_ref() else {
       return Vec::new();
     };
+    // A guest waits for the host.
+    if game.guest {
+      return Vec::new();
+    }
     let (id, round) = (game.game, game.round);
     let mut effects = match game.phase {
       // Never heard: this one cannot be played.
@@ -617,24 +703,40 @@ impl App {
     }
     game.picked = Some(choice);
     game.picked_after = game.elapsed;
-    self.blind_reveal(position)
+    let n = game.round + 1;
+    let after = game.elapsed;
+    let guest = game.guest;
+    if guest {
+      return vec![Effect::JamSend(JamOut::Answer {
+        n: n as u32,
+        choice: choice as u32,
+        ms: after.as_millis().min(EXTRACT.as_millis()) as u64,
+      })];
+    }
+    if self.jam.is_none() {
+      return self.blind_reveal(position);
+    }
+    self.blind_record(0, choice, after)
   }
 
   fn blind_reveal(&mut self, at: Duration) -> Vec<Effect> {
     let Some(game) = self.blind.as_ref() else {
       return Vec::new();
     };
-    let cover = game
-      .candidate()
-      .and_then(|index| game.track(index))
-      .and_then(|track| self.cover_of(track));
+    let real = game.candidate().and_then(|index| game.track(index));
+    let cover = real.and_then(|track| self.cover_of(track));
+    let players = if self.jam_is_host() {
+      self.blind_players()
+    } else {
+      Vec::new()
+    };
     let Some(game) = self.blind.as_mut() else {
       return Vec::new();
     };
-    let right = game.picked.is_some() && game.picked == game.right;
     game.phase = Phase::Reveal;
     game.reveal_from = at;
     game.cover = cover;
+    let right = game.picked.is_some() && game.picked == game.right;
     game.gained = points(right, game.picked_after);
     game.score = game.score.saturating_add(game.gained);
     if let Some(answer) = game.right.and_then(|place| game.choices.get(place)) {
@@ -644,7 +746,10 @@ impl App {
         gained: game.gained,
       });
     }
-    Vec::new()
+    if players.is_empty() {
+      return Vec::new();
+    }
+    self.blind_rank(players)
   }
 
   fn blind_next(&mut self) -> Vec<Effect> {
@@ -694,16 +799,19 @@ impl App {
 
   /// End of the game: the queue, the track and the position from before come back, paused.
   pub(crate) fn blind_finish(&mut self) -> Vec<Effect> {
+    let mut effects: Vec<Effect> = self.blind_end().into_iter().collect();
     let Some(game) = self.blind.as_mut() else {
-      return Vec::new();
+      return effects;
     };
     game.phase = Phase::Finished;
     let Some((kept, position)) = game.kept.take() else {
-      return Vec::new();
+      return effects;
     };
+    // The guests load the track given back, even from the same entry of the queue.
+    self.jam_on_start(false);
     self.player.give_back(kept, &self.data.platform);
     self.playback = crate::app::playback_reset(&self.playback);
-    let mut effects = vec![Effect::AudioPause];
+    effects.push(Effect::AudioPause);
     effects.extend(self.sync_track_sound());
     if self.player.current.is_some() {
       self.playback.position = position;
@@ -718,13 +826,15 @@ impl App {
   }
 
   /// Something else plays: the game is over, and what was before it is not brought back.
-  pub(crate) fn blind_abort(&mut self) {
+  pub(crate) fn blind_abort(&mut self) -> Vec<Effect> {
+    let effects = self.blind_end().into_iter().collect();
     let Some(game) = self.blind.as_mut() else {
-      return;
+      return effects;
     };
     game.phase = Phase::Finished;
     game.kept = None;
     self.player.play_history.retain(|track| !is_masked(track));
+    effects
   }
 
   /// The click on the title of the bar, or on its artist line, goes to the game.
@@ -742,6 +852,8 @@ impl App {
       }
   }
 }
+
+mod jam;
 
 #[cfg(test)]
 #[path = "game_tests.rs"]

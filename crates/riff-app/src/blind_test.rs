@@ -154,10 +154,17 @@ pub fn answers(
 ) -> Option<[usize; ANSWERS]> {
   let mut order: Vec<usize> = (0..pool.len()).filter(|&i| i != right).collect();
   shuffle(&mut order, random);
-  let mut picked = wrong_answers(pool, right, &order).or_else(|| {
-    fewest_artists_first(pool, &mut order);
-    wrong_answers(pool, right, &order)
-  })?;
+  let mut picked = wrong_answers(pool, right, &order)
+    .or_else(|| {
+      fewest_artists_first(pool, &mut order);
+      wrong_answers(pool, right, &order)
+    })
+    // The very order [`draw`] accepted the extract on.
+    .or_else(|| {
+      order.sort_unstable();
+      fewest_artists_first(pool, &mut order);
+      wrong_answers(pool, right, &order)
+    })?;
   picked.insert(random(ANSWERS).min(ANSWERS - 1), right);
   picked.try_into().ok()
 }

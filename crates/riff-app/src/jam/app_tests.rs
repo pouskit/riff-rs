@@ -115,11 +115,13 @@ fn participants() -> Vec<Participant> {
       id: 0,
       name: "User".to_string(),
       host: true,
+      blind: true,
     },
     Participant {
       id: 1,
       name: "Ana".to_string(),
       host: false,
+      blind: true,
     },
   ]
 }
@@ -494,6 +496,7 @@ fn playback_state(
     current: Some(Current {
       uid: Some(current as u64 + 1),
       track: wire(entries[current].0, entries[current].1),
+      blind: None,
     }),
     start,
     seek: 0,
@@ -2502,6 +2505,7 @@ fn a_hostile_host_cannot_flood_the_guest_with_names() {
       id,
       name: format!("{}\n\u{202E}{id}", "n".repeat(100)),
       host: id == 0,
+      blind: true,
     })
     .collect();
   event(&mut app, JamEvent::Participants(list));

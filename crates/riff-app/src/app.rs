@@ -799,16 +799,17 @@ impl App {
     let resume_watch = Self::may_change_queue(&message).then(|| crate::resume::Watch::of(&message));
     let track_before = self.player.track_gen;
     let data_before = self.data_generation;
-    let effects = self.dispatch(message);
+    let mut effects = self.dispatch(message);
     // The masked track left the player by a way that does not start another: the game cannot go on.
     if self.blind_active()
+      && !self.jam_is_guest()
       && self
         .player
         .current
         .as_ref()
         .is_none_or(|track| !crate::blind_test::is_masked(track))
     {
-      self.blind_abort();
+      effects.extend(self.blind_abort());
     }
     let mut effects = self.jam_after_update(effects);
     effects.extend(self.jam_ask_invite());
@@ -2380,8 +2381,8 @@ pub fn window_event(event: Event, status: event::Status, id: window::Id) -> Opti
       // The digit row types no digit on AZERTY: the key itself says which answer it is.
       let digit = digit_key(physical_key).map(|digit| keyboard::Key::Character(digit.into()));
       let key = match &digit {
+        _ if question => &modified_key,
         Some(digit) => digit,
-        None if question => &modified_key,
         None => &key,
       };
       shortcut(key, modifiers)

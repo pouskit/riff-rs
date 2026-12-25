@@ -1248,5 +1248,10 @@
  "This playlist needs at least 4 different artists": "Cette playlist doit compter au moins 4 artistes différents",
  "This playlist needs at least 4 playable tracks": "Cette playlist doit compter au moins 4 titres jouables",
  "The extracts could not be played: blind test over": "Les extraits n'ont pas pu être lus : blind test terminé",
- "Answer in a blind test": "Répondre au blind test"
+ "Answer in a blind test": "Répondre au blind test",
+ "{name}'s Jam": "Jam de {name}",
+ "{name} has an older version of Riff: they hear the extracts but can't answer": "{name} a une version plus ancienne de Riff : les extraits s'entendent, mais impossible de répondre",
+ "Waiting for the others…": "En attente des autres…",
+ "{n} answered": "Réponses reçues : {n}",
+ "Ranking": "Classement"
 }

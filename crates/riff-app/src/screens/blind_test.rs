@@ -32,6 +32,8 @@ const BAR_HEIGHT: f32 = css(6.0);
 const FOOT_HEIGHT: f32 = css(96.0);
 const COVER: f32 = css(96.0);
 const RESULT_HEIGHT: f32 = css(46.0);
+const RANK_HEIGHT: f32 = css(30.0);
+const RANKING_WIDTH: f32 = css(340.0);
 /// Height of the header, the bar and the grid: only used to know whether the page shows its scrollbar.
 const PLAYING_HEIGHT: f32 = css(440.0);
 
@@ -106,7 +108,8 @@ fn header<'a>(app: &App, roles: Roles, game: &BlindTest) -> Element<'a, Message>
   ]
   .spacing(css(16.0))
   .align_y(Vertical::Center);
-  if game.phase != Phase::Finished {
+  // The host leads the game of a jam: a guest cannot stop it.
+  if game.phase != Phase::Finished && !game.guest {
     header = header.push(outline_button(
       app,
       roles,
@@ -327,10 +330,90 @@ fn playing<'a>(app: &App, roles: Roles, game: &BlindTest) -> Column<'a, Message>
   }
   let foot = if game.phase == Phase::Reveal {
     reveal(app, roles, game)
+  } else if game.picked.is_some() {
+    waiting(app, roles, game)
   } else {
     note(app, roles, "Answer with a click or with keys 1 to 4")
   };
+  // Beside the verdict, not under it: the ranking is read during the reveal, without scrolling.
+  let foot = if game.phase == Phase::Reveal && !game.scores.is_empty() {
+    row![
+      container(foot).width(Fill),
+      container(ranking(app, roles, game)).width(RANKING_WIDTH),
+    ]
+    .spacing(GAP)
+    .into()
+  } else {
+    foot
+  };
   column![time_bar(roles, game), grid(app, roles, game), foot]
+}
+
+/// Answer given, the other players of the jam still have theirs to give.
+fn waiting<'a>(app: &App, roles: Roles, game: &BlindTest) -> Element<'a, Message> {
+  let answered = app
+    .i18n
+    .t("{n} answered")
+    .replace("{n}", &game.answered.len().to_string());
+  let lines = column![
+    line(
+      app.i18n.t("Waiting for the others…"),
+      NOTE_TEXT,
+      roles.variant
+    ),
+    line(answered, ARTIST_TEXT, roles.outline),
+  ]
+  .spacing(css(4.0))
+  .align_x(Horizontal::Center);
+  container(lines).center_x(Fill).center_y(FOOT_HEIGHT).into()
+}
+
+/// The players of the jam, best first.
+fn ranking<'a>(app: &App, roles: Roles, game: &BlindTest) -> Element<'a, Message> {
+  let me = app.jam.as_ref().map(|jam| jam.me);
+  let lines = game.scores.iter().enumerate().map(|(rank, one)| {
+    let mine = Some(one.id) == me;
+    let ink = if mine {
+      roles.on_primary_container
+    } else {
+      roles.on_surface
+    };
+    let fill = if mine {
+      roles.primary_container
+    } else {
+      roles.container
+    };
+    let gained = if one.gained > 0 {
+      format!("+{}", app.i18n.number(u64::from(one.gained)))
+    } else {
+      String::new()
+    };
+    let content = row![
+      container(line((rank + 1).to_string(), NOTE_TEXT, ink)).center_x(BADGE),
+      cut(one.name.clone(), NOTE_TEXT, fonts::MEDIUM, ink),
+      line(gained, ARTIST_TEXT, ink),
+      line(app.i18n.number(u64::from(one.score)), TITLE_TEXT, ink).font(fonts::BOLD),
+    ]
+    .spacing(GAP)
+    .height(Fill)
+    .align_y(Vertical::Center);
+    panel(content, fill)
+      .padding([0.0, css(12.0)])
+      .width(Fill)
+      .height(RANK_HEIGHT)
+      .into()
+  });
+  column![
+    line(
+      app.i18n.t("Ranking"),
+      tokens::text::SECTION_TITLE,
+      roles.on_surface
+    )
+    .font(fonts::BOLD),
+    Column::with_children(lines).spacing(css(4.0)),
+  ]
+  .spacing(css(8.0))
+  .into()
 }
 
 /// One revealed extract of the finished game.
@@ -387,21 +470,29 @@ fn finished<'a>(app: &App, roles: Roles, game: &BlindTest) -> Column<'a, Message
     .t("{n} of {total} right")
     .replace("{n}", &right.to_string())
     .replace("{total}", &game.outcomes.len().to_string());
-  let actions = row![
+  let again = game.list.is_some().then(|| {
     action_pill(
       roles,
       app.i18n.t("Play again"),
       icons::PL_PLAY,
       true,
       Some(blind(BlindMessage::PlayAgain)),
-    ),
-    outline_button(app, roles, "Close", blind(BlindMessage::Close)),
-  ]
-  .spacing(GAP)
-  .align_y(Vertical::Center);
+    )
+  });
+  let actions = row![]
+    .extend(again)
+    .push(outline_button(
+      app,
+      roles,
+      "Close",
+      blind(BlindMessage::Close),
+    ))
+    .spacing(GAP)
+    .align_y(Vertical::Center);
   let results = Column::with_children(
     (0..game.outcomes.len()).filter_map(|place| result(app, roles, place, game)),
   );
+  let ranking = (!game.scores.is_empty()).then(|| ranking(app, roles, game));
   column![
     row![
       line(summary, tokens::text::SECTION_TITLE, roles.on_surface).font(fonts::BOLD),
@@ -409,8 +500,18 @@ fn finished<'a>(app: &App, roles: Roles, game: &BlindTest) -> Column<'a, Message
       actions,
     ]
     .align_y(Vertical::Center),
-    results,
   ]
+  .extend(ranking)
+  .push(results)
+}
+
+/// Only used to know whether the page shows its scrollbar.
+fn ranking_height(game: &BlindTest) -> f32 {
+  if game.scores.is_empty() {
+    0.0
+  } else {
+    css(56.0) + game.scores.len() as f32 * (RANK_HEIGHT + css(4.0))
+  }
 }
 
 #[must_use]
@@ -423,10 +524,14 @@ pub fn view(app: &App) -> Element<'_, Message> {
     let (body, height) = if game.phase == Phase::Finished {
       (
         finished(app, roles, game),
-        css(140.0) + game.outcomes.len() as f32 * RESULT_HEIGHT,
+        css(140.0) + game.outcomes.len() as f32 * RESULT_HEIGHT + ranking_height(game),
       )
     } else {
-      (playing(app, roles, game), PLAYING_HEIGHT)
+      (
+        playing(app, roles, game),
+        // Beside the verdict: it only adds what is taller than it.
+        PLAYING_HEIGHT + (ranking_height(game) - FOOT_HEIGHT).max(0.0),
+      )
     };
     let body = column![header(app, roles, game), body.spacing(css(16.0))]
       .spacing(css(20.0))

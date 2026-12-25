@@ -550,11 +550,15 @@ impl App {
     let Some(mut track) = self.player.current.clone() else {
       return Vec::new();
     };
+    // Something else than the masked track ends the game. A guest's game is ended by the host alone.
+    let mut ended = Vec::new();
     if self.blind_active() {
       if is_masked(&track) {
         return self.blind_begin(playing);
       }
-      self.blind_abort();
+      if !self.jam_is_guest() {
+        ended = self.blind_abort();
+      }
     }
     // What plays now was chosen over the "For you" still being asked.
     self.ui.home.radio_wanted = false;
@@ -596,7 +600,8 @@ impl App {
     {
       self.listen = Some(Listen::new(self.player.track_gen));
     }
-    let mut effects = vec![self.data_changed(), self.state_effect(false)];
+    let mut effects = ended;
+    effects.extend([self.data_changed(), self.state_effect(false)]);
     if crossfade.is_none() && !playing {
       effects.push(Effect::AudioPause);
     }
@@ -1921,7 +1926,12 @@ impl App {
             self.player.crossfade_pending = false;
             self.playback.is_playing = false;
             if self.blind_active() {
-              return self.blind_fail();
+              // A guest has no spare track: it tells the host and waits for the next extract.
+              return if self.jam_is_guest() {
+                self.jam_resolve_failed()
+              } else {
+                self.blind_fail()
+              };
             }
             match error {
               ResolveError::NotFound | ResolveError::SignedIn | ResolveError::Gone => {

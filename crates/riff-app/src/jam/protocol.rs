@@ -213,6 +213,9 @@ pub struct Participant {
   pub id: u32,
   pub name: String,
   pub host: bool,
+  /// Can answer a blind test. An older Riff does not say so: it only hears the extracts.
+  #[serde(default)]
+  pub blind: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -476,6 +479,145 @@ impl QueueState {
 pub struct Current {
   pub uid: Option<u64>,
   pub track: WireTrack,
+  /// `track` is the hidden extract of a blind test. Said here, so that a guest who arrives mid-game masks it
+  /// before anything reads it. An older Riff ignores it.
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub blind: Option<Extract>,
+}
+
+/// Most extracts a blind test announces.
+pub const MAX_EXTRACTS: u32 = 50;
+/// Answers to an extract.
+pub const BLIND_ANSWERS: usize = 4;
+
+/// Extract `n` (from 1) of `total`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Extract {
+  pub n: u32,
+  pub total: u32,
+}
+
+impl Extract {
+  #[must_use]
+  pub const fn valid(self) -> bool {
+    self.n >= 1 && self.n <= self.total && self.total <= MAX_EXTRACTS
+  }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BlindChoice {
+  pub title: String,
+  pub artist: String,
+}
+
+/// Line of the ranking.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BlindScore {
+  pub id: u32,
+  pub name: String,
+  pub score: u32,
+  /// Of the last extract.
+  pub gained: u32,
+}
+
+/// Blind test, led by the host.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum BlindWire {
+  Round {
+    n: u32,
+    total: u32,
+    start_ms: u64,
+    choices: Vec<BlindChoice>,
+  },
+  Answered {
+    ids: Vec<u32>,
+  },
+  Reveal {
+    n: u32,
+    correct: u32,
+    cover: Option<String>,
+    scores: Vec<BlindScore>,
+    /// Video of the next extract, for its stream to be ready.
+    next: Option<String>,
+  },
+  End {
+    scores: Vec<BlindScore>,
+  },
+  /// Unknown kind: ignored.
+  #[serde(other)]
+  Unknown,
+}
+
+fn clean_scores(scores: Vec<BlindScore>) -> Vec<BlindScore> {
+  scores
+    .into_iter()
+    .take(MAX_PARTICIPANTS)
+    .map(|one| BlindScore {
+      name: sanitize_name(&one.name),
+      ..one
+    })
+    .collect()
+}
+
+impl BlindWire {
+  /// Message from the host, never trusted: `None` if it is unusable.
+  #[must_use]
+  pub fn sanitized(self) -> Option<Self> {
+    Some(match self {
+      Self::Round {
+        n,
+        total,
+        start_ms,
+        choices,
+      } => {
+        if !(Extract { n, total }).valid() || choices.len() != BLIND_ANSWERS {
+          return None;
+        }
+        let choices = choices
+          .into_iter()
+          .map(|choice| {
+            Some(BlindChoice {
+              title: clean_text(Some(choice.title), MAX_TEXT_CHARS)?,
+              artist: clean_text(Some(choice.artist), MAX_TEXT_CHARS).unwrap_or_default(),
+            })
+          })
+          .collect::<Option<Vec<_>>>()?;
+        Self::Round {
+          n,
+          total,
+          start_ms: start_ms.min(MAX_DURATION_SECS as u64 * 1000),
+          choices,
+        }
+      }
+      Self::Answered { mut ids } => {
+        ids.truncate(MAX_PARTICIPANTS);
+        Self::Answered { ids }
+      }
+      Self::Reveal {
+        n,
+        correct,
+        cover,
+        scores,
+        next,
+      } => {
+        if correct as usize >= BLIND_ANSWERS {
+          return None;
+        }
+        Self::Reveal {
+          n,
+          correct,
+          cover: clean_cover(cover),
+          scores: clean_scores(scores),
+          next: next.filter(|id| is_youtube_id(id)),
+        }
+      }
+      Self::End { scores } => Self::End {
+        scores: clean_scores(scores),
+      },
+      Self::Unknown => return None,
+    })
+  }
 }
 
 /// Shared effects for the whole jam: those that change the sound or the scrolling. Volume, equalizer, HQ and
@@ -681,6 +823,14 @@ pub enum ClientMsg {
     room: String,
     name: String,
     app: String,
+    #[serde(default)]
+    blind: bool,
+  },
+  /// Answer to extract `n`, `ms` after its first sound was heard.
+  Answer {
+    n: u32,
+    choice: u32,
+    ms: u64,
   },
   Cmd {
     id: u64,
@@ -719,6 +869,7 @@ pub enum HostMsg {
     list: Vec<Participant>,
   },
   Notice(Notice),
+  Blind(BlindWire),
   Rejected {
     id: u64,
     reason: RejectReason,
