@@ -1,5 +1,6 @@
 //! User data in `user-data.json`, one-time import from `storage.json`.
 
+use crate::rules::Rules;
 use crate::settings::LegacyStorage;
 use crate::track_sort;
 use crate::track_sound::{MAX_TRACK_SOUNDS, PinnedSound};
@@ -453,8 +454,19 @@ pub struct Playlist {
   pub cover: Option<String>,
   #[serde(default, deserialize_with = "de_vec_lenient")]
   pub tracks: Vec<Track>,
+  /// Makes it a smart playlist: `tracks` is then filled from the library and written empty. riff-rs-specific key.
+  #[serde(
+    default,
+    deserialize_with = "de_rules",
+    skip_serializing_if = "Option::is_none"
+  )]
+  pub rules: Option<Rules>,
   #[serde(flatten)]
   pub extra: Map<String, Value>,
+}
+
+fn de_rules<'de, D: Deserializer<'de>>(de: D) -> Result<Option<Rules>, D::Error> {
+  Ok(Rules::from_value(Value::deserialize(de)?))
 }
 
 /// Saved album, or album to open.

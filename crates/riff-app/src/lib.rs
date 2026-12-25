@@ -43,6 +43,7 @@ pub mod plugins;
 pub mod prefs;
 pub mod prefs_visual;
 pub mod resume;
+pub mod rules;
 pub mod screens;
 pub mod search_bar;
 pub mod search_results;
