@@ -99,13 +99,37 @@ fn read_ilst(file: &mut File, end: u64) -> Option<Vec<u8>> {
   Some(content)
 }
 
-struct FileBoxes<'a> {
-  file: &'a mut File,
+/// Seconds told by `moov/mvhd`.
+pub(super) fn mp4_duration(file: &mut (impl Read + Seek), end: u64) -> Option<f64> {
+  let mut boxes = FileBoxes {
+    file,
+    left: MAX_BOXES,
+  };
+  let moov = boxes.find(0..end, b"moov")?;
+  let at = boxes.find(moov, b"mvhd")?.start;
+  let [version, ..] = boxes.read::<4>(at)?;
+  // After the version and the two dates, 64 bits each in version 1. All bits set: unknown.
+  let (timescale, duration) = if version == 1 {
+    let duration = u64::from_be_bytes(boxes.read(at + 24)?);
+    (
+      boxes.read(at + 20)?,
+      (duration != u64::MAX).then_some(duration),
+    )
+  } else {
+    let duration = u32::from_be_bytes(boxes.read(at + 16)?);
+    let duration = (duration != u32::MAX).then_some(u64::from(duration));
+    (boxes.read(at + 12)?, duration)
+  };
+  Some(duration? as f64 / f64::from(u32::from_be_bytes(timescale)))
+}
+
+struct FileBoxes<'a, F> {
+  file: &'a mut F,
   /// Boxes that can still be examined.
   left: usize,
 }
 
-impl FileBoxes<'_> {
+impl<F: Read + Seek> FileBoxes<'_, F> {
   fn read<const N: usize>(&mut self, at: u64) -> Option<[u8; N]> {
     let mut bytes = [0; N];
     self.file.seek(SeekFrom::Start(at)).ok()?;

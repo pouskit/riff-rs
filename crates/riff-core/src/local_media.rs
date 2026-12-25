@@ -16,6 +16,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::UNIX_EPOCH;
 use url::Url;
 
+mod duration;
 mod tags;
 
 const MAX_TAG_CHARS: usize = 500;
@@ -618,7 +619,8 @@ fn extract_local_track_metadata_in(file_path: &Path, covers_dir: &Path) -> Optio
     "year": year,
     "trackNum": track_num,
     "trackNumber": track_num,
-    "duration": 0,
+    // Unknown is null: 0 marks an entry written before the duration was read.
+    "duration": duration::read_duration(file_path),
     "thumbnail": cover_url,
     "cover": cover_url,
     "coverUrl": cover_url,

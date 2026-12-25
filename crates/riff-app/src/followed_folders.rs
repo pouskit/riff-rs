@@ -132,7 +132,10 @@ impl App {
       .map(|path| (path.clone(), Known::Removed));
     let files = self.data.local_files.iter().filter_map(|track| {
       let stamp = |key: &str| track.extra.get(key).and_then(Value::as_f64);
-      let stamp = stamp("size").zip(stamp("mtimeMs"));
+      // A duration of 0 was never read: the file is read again, once.
+      let stamp = stamp("size")
+        .zip(stamp("mtimeMs"))
+        .filter(|_| track.duration != Some(0.0));
       Some((
         local_file_path(track)?.to_string(),
         Known::File(stamp.map(|(size, date)| (size as u64, date as u64))),

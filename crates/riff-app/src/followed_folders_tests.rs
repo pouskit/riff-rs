@@ -122,6 +122,27 @@ fn a_folder_over_the_limit_is_read_once_and_says_so() {
   assert_eq!(reading(&effects).0, [added]);
 }
 
+/// An entry written before the duration was read says 0. Its reading says unknown or gives it: never 0 again.
+#[test]
+fn a_duration_never_read_is_read_once() {
+  let mut app = app();
+  app.data.local_files[0].duration = Some(0.0);
+  app.data.local_files[0].extra = [("size", json!(12)), ("mtimeMs", json!(34))]
+    .map(|(key, value)| (key.to_string(), value))
+    .into_iter()
+    .collect();
+  let known = |app: &mut App| {
+    let (_, known, _) = reading(&ui(app, UiMessage::RefreshFolders(false)));
+    known[&absolute("/music/a.mp3")]
+  };
+  assert_eq!(known(&mut app), Known::File(None));
+  let mut unknown = app.data.local_files[0].clone();
+  unknown.duration = None;
+  found(&mut app, Vec::new(), vec![unknown]);
+  assert_eq!(app.data.local_files[0].duration, None);
+  assert_eq!(known(&mut app), Known::File(Some((12, 34))));
+}
+
 #[test]
 fn nothing_new_saves_nothing_and_only_an_asked_reading_says_so() {
   let mut app = app();

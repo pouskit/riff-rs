@@ -423,7 +423,23 @@ fn data_folder() {
 
 const LONG_ARTIST: &str = "The Extraordinarily Long Named Orchestra of the Northern Lights";
 
-/// The "For you" row of these seeds, sharing its 24 songs.
+#[test]
+#[ignore]
+fn local_unknown_duration() {
+  let mut app = library_app();
+  app.data.local_files[0].duration = None;
+  let mut d = Driver::new("local_unknown_duration", app);
+  d.send(Message::Navigate(Screen::Library));
+  d.advance(SETTLE);
+  d.snap("my-files");
+  let texts = d.visible_texts();
+  assert!(
+    texts.iter().any(|(text, _)| text == "3:21"),
+    "the rows are shown: {texts:?}"
+  );
+  assert!(texts.iter().all(|(text, _)| text != "0:00"), "{texts:?}");
+}
+
 #[test]
 #[ignore]
 fn track_pills_wheel() {
@@ -502,6 +518,7 @@ fn home_title_menus() {
   assert!(found, "no menu of {recent:?} from the keyboard");
 }
 
+/// The "For you" row of these seeds, sharing its 24 songs.
 fn row_of(seeds: &[&str]) -> SongMixes {
   let mut row = song_row();
   let share = row.tracks.len() / seeds.len();
