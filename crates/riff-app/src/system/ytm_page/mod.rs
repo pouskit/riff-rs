@@ -86,7 +86,7 @@ enum FromPage {
 /// Profile of the account page, under the session folder (never the data folder, which can be shared or synchronized).
 #[must_use]
 pub fn profile_dir() -> PathBuf {
-  riff_core::paths::session_dir().join("WebView2-account")
+  riff_core::paths::session_dir().join(riff_core::paths::ACCOUNT_SESSION_DIR_NAME)
 }
 
 /// Deletes the session. The browser processes release the folder a moment after the page is closed. Blocking.

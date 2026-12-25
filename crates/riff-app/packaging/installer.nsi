@@ -1,6 +1,11 @@
 ; Copy of cargo-packager 0.11.8, crates/packager/src/package/nsis/installer.nsi (Apache-2.0 OR MIT).
-; Only change: default install folder $LOCALAPPDATA\Programs\<product> (instead of $LOCALAPPDATA\<product>), because
-; $LOCALAPPDATA\Riff (natif) is the app data folder (riff-core, paths.rs: NATIVE_DIR_NAME).
+; Changes:
+; - default install folder $LOCALAPPDATA\Programs\<product> (instead of $LOCALAPPDATA\<product>), because
+;   $LOCALAPPDATA\Riff (natif) is the app data folder (riff-core, paths.rs: NATIVE_DIR_NAME);
+; - running app: only the installed copy counts, and a silent run first gives it 5 seconds to close;
+; - with `/R`, the app restarts after a failed installation too;
+; - uninstall: the link schemes are removed (upstream `!if` never matched), the "Start with Windows" entry too;
+; - uninstall: "Delete my YouTube session" replaces the choice to delete the app data.
 ; Set the compression algorithm.
 !if "{{compression}}" == ""
   SetCompressor /SOLID lzma
@@ -324,28 +329,13 @@ Var AppStartMenuFolder
 !insertmacro MUI_PAGE_FINISH
 
 ; Uninstaller Pages
-; 1. Confirm uninstall page
-{{#if appdata_paths}}
-Var DeleteAppDataCheckbox
-Var DeleteAppDataCheckboxState
-!define /ifndef WS_EX_LAYOUTRTL         0x00400000
+; 1. Confirm uninstall page, with the choice to delete the YouTube session: the browser profile that holds the sign-in
+;    (riff-core, paths.rs: ACCOUNT_SESSION_DIR_NAME). The rest of the app data stays.
+!define ACCOUNT_SESSION_DIR "$LOCALAPPDATA\Riff (natif)\WebView2-account"
+Var DeleteSessionCheckbox
+Var DeleteSessionCheckboxState
 !define MUI_PAGE_CUSTOMFUNCTION_SHOW un.ConfirmShow
-Function un.ConfirmShow
-    FindWindow $1 "#32770" "" $HWNDPARENT ; Find inner dialog
-    ${If} $(^RTL) == 1
-      System::Call 'USER32::CreateWindowEx(i${__NSD_CheckBox_EXSTYLE}|${WS_EX_LAYOUTRTL},t"${__NSD_CheckBox_CLASS}",t "$(deleteAppData)",i${__NSD_CheckBox_STYLE},i 50,i 100,i 400, i 25,i$1,i0,i0,i0)i.s'
-    ${Else}
-      System::Call 'USER32::CreateWindowEx(i${__NSD_CheckBox_EXSTYLE},t"${__NSD_CheckBox_CLASS}",t "$(deleteAppData)",i${__NSD_CheckBox_STYLE},i 0,i 100,i 400, i 25,i$1,i0,i0,i0)i.s'
-    ${EndIf}
-    Pop $DeleteAppDataCheckbox
-    SendMessage $HWNDPARENT ${WM_GETFONT} 0 0 $1
-    SendMessage $DeleteAppDataCheckbox ${WM_SETFONT} $1 1
-FunctionEnd
 !define MUI_PAGE_CUSTOMFUNCTION_LEAVE un.ConfirmLeave
-Function un.ConfirmLeave
-    SendMessage $DeleteAppDataCheckbox ${BM_GETCHECK} 0 0 $DeleteAppDataCheckboxState
-FunctionEnd
-{{/if}}
 !insertmacro MUI_UNPAGE_CONFIRM
 
 ; 2. Uninstalling Page
@@ -359,6 +349,10 @@ FunctionEnd
 {{#each language_files}}
   !include "{{this}}"
 {{/each}}
+LangString deleteYoutubeSession ${LANG_ENGLISH} "Delete my YouTube session"
+LangString deleteYoutubeSession ${LANG_FRENCH} "Supprimer ma session YouTube"
+LangString youtubeSessionKept ${LANG_ENGLISH} "Riff could not delete your YouTube session. Delete this folder yourself:"
+LangString youtubeSessionKept ${LANG_FRENCH} "Riff n'a pas pu supprimer votre session YouTube. Supprimez ce dossier vous-même :"
 
 !macro SetContext
   !if "${INSTALLMODE}" == "currentUser"
@@ -608,6 +602,35 @@ Function un.onInit
   !insertmacro MUI_UNGETLANGUAGE
 FunctionEnd
 
+!define /ifndef WS_EX_LAYOUTRTL         0x00400000
+Function un.ConfirmShow
+    ; `/P`: another version is about to be installed (PageLeaveReinstall), the session stays.
+    ClearErrors
+    ${GetOptions} $CMDLINE "/P" $R0
+    ${IfNot} ${Errors}
+      Return
+    ${EndIf}
+    SetShellVarContext current
+    ${If} ${FileExists} "${ACCOUNT_SESSION_DIR}"
+      FindWindow $1 "#32770" "" $HWNDPARENT ; Find inner dialog
+      ${If} $(^RTL) == 1
+        System::Call 'USER32::CreateWindowEx(i${__NSD_CheckBox_EXSTYLE}|${WS_EX_LAYOUTRTL},t"${__NSD_CheckBox_CLASS}",t "$(deleteYoutubeSession)",i${__NSD_CheckBox_STYLE},i 50,i 100,i 400, i 25,i$1,i0,i0,i0)i.s'
+      ${Else}
+        System::Call 'USER32::CreateWindowEx(i${__NSD_CheckBox_EXSTYLE},t"${__NSD_CheckBox_CLASS}",t "$(deleteYoutubeSession)",i${__NSD_CheckBox_STYLE},i 0,i 100,i 400, i 25,i$1,i0,i0,i0)i.s'
+      ${EndIf}
+      Pop $DeleteSessionCheckbox
+      SendMessage $HWNDPARENT ${WM_GETFONT} 0 0 $1
+      SendMessage $DeleteSessionCheckbox ${WM_SETFONT} $1 1
+    ${EndIf}
+    !insertmacro SetContext
+FunctionEnd
+
+Function un.ConfirmLeave
+    ${If} $DeleteSessionCheckbox != ""
+      SendMessage $DeleteSessionCheckbox ${BM_GETCHECK} 0 0 $DeleteSessionCheckboxState
+    ${EndIf}
+FunctionEnd
+
 Section Uninstall
   !insertmacro CheckIfAppIsRunning
 
@@ -678,15 +701,21 @@ Section Uninstall
     ${EndIf}
   ${EndIf}
 
-  ; Delete app data
-  {{#if appdata_paths}}
-  ${If} $DeleteAppDataCheckboxState == 1
-      SetShellVarContext current
-      {{#each appdata_paths}}
-      RmDir /r "{{unescape_dollar_sign this}}"
-      {{/each}}
+  ; The YouTube session, only if its box was ticked: there is no box with `/S` (updates too) nor with `/P`.
+  ${If} $DeleteSessionCheckboxState == 1
+    SetShellVarContext current
+    ; The WebView2 processes release their files a moment after the app (`ytm_page::delete_profile`).
+    ${For} $R0 1 40
+      RmDir /r "${ACCOUNT_SESSION_DIR}"
+      ${IfNot} ${FileExists} "${ACCOUNT_SESSION_DIR}"
+        ${ExitFor}
+      ${EndIf}
+      Sleep 250
+    ${Next}
+    ${If} ${FileExists} "${ACCOUNT_SESSION_DIR}"
+      MessageBox MB_OK|MB_ICONEXCLAMATION "$(youtubeSessionKept)$\n$\n${ACCOUNT_SESSION_DIR}" /SD IDOK
+    ${EndIf}
   ${EndIf}
-  {{/if}}
 
   ${GetOptions} $CMDLINE "/P" $R0
   IfErrors +2 0

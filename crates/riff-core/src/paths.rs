@@ -205,6 +205,8 @@ pub fn config_path() -> PathBuf {
   config_dir().join("config.json")
 }
 
+/// Profile of the account page in [`session_dir`]. The Windows uninstaller names it too (`installer.nsi`).
+pub const ACCOUNT_SESSION_DIR_NAME: &str = "WebView2-account";
 /// Folder of the web sessions (browser profile of the YouTube Music page): `RIFF_DATA_DIR` if set, else the default data folder.
 /// Never the `dataDir` of `config.json`: the browser encrypts per user and machine, and that folder may sit on a
 /// shared disk or a synchronized one (OneDrive), where a session would be unreadable elsewhere or leave the machine.

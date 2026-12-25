@@ -499,6 +499,19 @@ mod tests {
     format!("{}  {name}\n", sha(bytes))
   }
 
+  /// The uninstaller template writes the session folder by hand: a rename must not leave the session behind.
+  #[test]
+  fn the_uninstaller_names_the_youtube_session_folder() {
+    let template = include_str!("../../packaging/installer.nsi");
+    let session = format!(
+      r"$LOCALAPPDATA\{}\{}",
+      riff_core::paths::NATIVE_DIR_NAME,
+      riff_core::paths::ACCOUNT_SESSION_DIR_NAME
+    );
+    assert!(template.contains(&session), "{session}");
+    assert!(!template.contains("appdata_paths"));
+  }
+
   struct Scratch(PathBuf);
   impl Scratch {
     fn new() -> Self {
