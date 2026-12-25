@@ -1889,10 +1889,12 @@ fn ffmpeg_is_not_downloaded_where_there_is_no_build() {
 fn an_account_import_keeps_the_followed_folders() {
   let mut app = app();
   app.data.local_folders = vec!["/music".to_string()];
+  app.data.offline_lists = vec!["favorites".to_string()];
   let account = json!({ "localStorage": { "riff_theme_accent": "#112233" }});
   send(&mut app, ManageMessage::AccountRead(Ok(Some(account))));
   assert_eq!(app.settings.theme_accent, "#112233", "the file was read");
   assert_eq!(app.data.local_folders, ["/music"]);
+  assert_eq!(app.data.offline_lists, ["favorites"], "or its music goes");
 }
 
 #[test]

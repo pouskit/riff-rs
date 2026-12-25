@@ -15,6 +15,7 @@ use super::common::{
 };
 use super::home::{Roles, icon_pill};
 use super::library::{hint, search_box};
+use super::offline;
 use super::right_panel::text_width;
 use super::sidebar::liked_background;
 use super::window_frame::overlay;
@@ -623,16 +624,12 @@ fn page(app: &App, subject: Subject) -> Element<'_, Message> {
         })
       },
     );
-    let count = text(count_text(
-      &app.i18n,
-      subject.total,
-      shown,
-      filtered,
-      subject.seconds,
-    ))
-    .size(metrics::COUNT_TEXT)
-    .color(roles.variant)
-    .wrapping(Wrapping::None);
+    let counted = count_text(&app.i18n, subject.total, shown, filtered, subject.seconds);
+    let counted_width = text_width(&counted, metrics::COUNT_TEXT, fonts::UI);
+    let count = text(counted)
+      .size(metrics::COUNT_TEXT)
+      .color(roles.variant)
+      .wrapping(Wrapping::None);
     let delete = match kind {
       Kind::Playlist => metrics::DELETE_SIZE + metrics::ACTIONS_GAP,
       Kind::Liked => 0.0,
@@ -657,7 +654,7 @@ fn page(app: &App, subject: Subject) -> Element<'_, Message> {
     let buttons = list_actions_shown(
       app,
       roles,
-      actions_of,
+      actions_of.clone(),
       subject.total > 0,
       Vec::new(),
       shown_actions,
@@ -670,6 +667,14 @@ fn page(app: &App, subject: Subject) -> Element<'_, Message> {
     }
     .spacing(metrics::ACTIONS_GAP)
     .align_y(Vertical::Center);
+    let offline = offline::header_button(
+      app,
+      roles,
+      actions_of,
+      room - counted_width - metrics::ACTIONS_GAP,
+    );
+    // The button is taller than the line of the count: the gaps around give the difference back.
+    let taller = (offline::BUTTON_HEIGHT - metrics::COUNT_HEIGHT) / 2.0;
     // Riff's negative margins are reproduced by removing 4 px from the gaps around the editable fields.
     let gap = metrics::META_GAP - metrics::EDIT_PADDING_Y;
     let meta = column![
@@ -678,14 +683,18 @@ fn page(app: &App, subject: Subject) -> Element<'_, Message> {
       title,
       space().height(metrics::META_GAP - 2.0 * metrics::EDIT_PADDING_Y),
       description,
-      space().height(gap),
+      space().height(gap - taller),
       indent(
-        container(count)
-          .height(metrics::COUNT_HEIGHT)
-          .align_y(Vertical::Center)
-          .into()
+        container(
+          row![count, offline]
+            .spacing(metrics::ACTIONS_GAP)
+            .align_y(Vertical::Center)
+        )
+        .height(offline::BUTTON_HEIGHT)
+        .align_y(Vertical::Center)
+        .into()
       ),
-      space().height(metrics::META_GAP + metrics::ACTIONS_MARGIN + metrics::ACTIONS_EXTRA),
+      space().height(metrics::META_GAP + metrics::ACTIONS_MARGIN + metrics::ACTIONS_EXTRA - taller),
       indent(
         container(actions)
           .height(metrics::ACTIONS_HEIGHT)
@@ -751,10 +760,15 @@ fn page(app: &App, subject: Subject) -> Element<'_, Message> {
         Kind::Playlist => hint(app, roles, "This playlist is empty"),
       }
     } else {
-      app
-        .ui
-        .list(list)
-        .window(shown, move |index| track_row(app, list, index))
+      crate::list_keys::keyed(
+        app,
+        list,
+        app
+          .ui
+          .list(list)
+          .window(shown, move |index| track_row(app, list, index)),
+      )
+      .into()
     });
     let mut layers = stack![body].width(Fill);
     if app.ui.playlist_sort_open {

@@ -30,6 +30,8 @@ Riff has no servers of its own. It contacts the services below only in the cases
 | n0 (pkarr rendezvous) | Jam: the 6-character code maps to a signed, encrypted packet (host address) published on this server and read by guests; the host republishes every 60 s and revokes it when the jam ends. It sees IP addresses, timestamps, a public key derived from the code, and encrypted contents. No service guarantee; the "Jam rendezvous URL" setting replaces it with a self-hosted pkarr server | `dns.iroh.link`, or the configured URL |
 | Local router | Jam: temporary port forwarding request (UPnP, NAT-PMP, PCP) to assist direct connections, only during a jam, no traffic outside the LAN | none (LAN gateway) |
 
+"Available offline" (a playlist or the liked tracks) adds no service: it sends the requests playing those tracks would send, to the same hosts, and fetches the cover the app shows.
+
 `yt-dlp` and ffmpeg also generate their own network traffic outside this list: `yt-dlp` contacts playback sites (YouTube, SoundCloud, etc.) to resolve and download streams. Riff only passes URLs accepted by its service filter; a redirect chosen by the target site is not filtered.
 
 ## Runtime-downloaded tools

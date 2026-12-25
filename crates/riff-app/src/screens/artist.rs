@@ -41,7 +41,7 @@ use iced::{
 use material_colors::color::Rgb;
 use std::f32::consts::TAU;
 
-const PAGE_ID: &str = "page-artist";
+pub(crate) const PAGE_ID: &str = "page-artist";
 
 fn ui(message: UiMessage) -> Message {
   Message::Ui(message)
@@ -516,7 +516,8 @@ fn loading<'a>(app: &App, roles: Roles) -> Element<'a, Message> {
 /// Rows of the songs or videos shown.
 fn rows<'a>(app: &'a App, list: ListId) -> Element<'a, Message> {
   let rows = (0..app.list_len(list)).map(|index| track_row(app, list, index));
-  container(Column::with_children(rows).width(Fill))
+  let rows = crate::list_keys::keyed(app, list, Column::with_children(rows).width(Fill));
+  container(rows)
     .padding(
       Padding::ZERO
         .left(metrics::LIST_PADDING_X)

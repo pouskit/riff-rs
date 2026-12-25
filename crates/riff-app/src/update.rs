@@ -19,13 +19,14 @@ use crate::theme::{icons, tokens};
 use crate::track_sort;
 use crate::ui::{
   ARTIST_ROWS, ArtistShelf, AutoplayFound, ListId, Modal, PlayerMessage, ReleasesMore, ReplyTag,
-  RowPress, SearchNext, SidebarDrag, SidebarTab, TrackCommand, UiMessage, VersionList,
+  RowFocus, RowPress, SearchNext, SidebarDrag, SidebarTab, TrackCommand, UiMessage, VersionList,
 };
 use crate::undo::Undo;
 use crate::user_data::{
   AlbumKind, DailyMix, DailyMixes, MAX_TRACK_SECS, SavedAlbum, SongMixes, SortMode, Track,
   UserData, is_youtube_id,
 };
+use crate::widgets::list_focus::RowKey;
 use crate::widgets::menu::{Menu, MenuItem};
 use crate::widgets::toast::ToastKind;
 use riff_audio::{AudioError, Event as AudioEvent, TrackLevel};
@@ -632,6 +633,10 @@ impl App {
   ) -> Effect {
     let mut track = track.clone();
     self.adopt_chosen_video(&mut track);
+    let saved = (!force_yt_dlp)
+      .then(|| self.offline_saved(&track))
+      .flatten();
+    let short = self.offline_skippable(&track);
     Effect::ResolveTrack {
       token: self.player.token,
       track: Box::new(track),
@@ -641,6 +646,8 @@ impl App {
         force_yt_dlp,
         fresh: false,
         offline: self.ui.home.offline,
+        saved,
+        short,
       },
       start,
       crossfade,
@@ -664,7 +671,7 @@ impl App {
   }
 
   /// The current track never sounded: it leaves both histories.
-  fn forget_unplayed(&mut self, track: &Track) -> Option<Effect> {
+  pub(crate) fn forget_unplayed(&mut self, track: &Track) -> Option<Effect> {
     let generation = self.player.track_gen;
     let heard = self
       .listen
@@ -794,6 +801,7 @@ impl App {
   /// The connection is refused, not the track: queue and place stay, nothing is retried, play asks again.
   fn connection_refused(&mut self, crossfade: Option<u32>) -> Vec<Effect> {
     self.resume_cancel();
+    self.offline_playback_refused();
     self.player.resolve_failures = 0;
     // No voice is left to resume: without a duration, the play button resolves again.
     self.playback.duration = None;
@@ -898,7 +906,7 @@ impl App {
     }
   }
 
-  fn loudness_write(&mut self) -> Effect {
+  pub(crate) fn loudness_write(&mut self) -> Effect {
     let path = loudness::path();
     let generation = riff_core::persist::Store::for_path(&path).generation();
     Effect::WriteLoudness(Box::new(self.loudness.clone()), path, generation)
@@ -1466,7 +1474,7 @@ impl App {
           if let Some(next) = self
             .player
             .preload(&|track| !in_jam && data.is_blocked(track))
-            .filter(|next| !next.is_local() && !next.is_cached)
+            .filter(|next| !next.is_local() && !next.is_cached && !self.offline_has(next))
           {
             effects.push(prefetch_effect(&next, &self.data.platform));
           }
@@ -1897,6 +1905,9 @@ impl App {
             if let Some(effects) = self.resume_failed() {
               return effects;
             }
+            if let Some(effects) = self.offline_skip(crossfade) {
+              return effects;
+            }
             if let Some(effects) = self.resolve_failed_retry(start, crossfade) {
               return effects;
             }
@@ -2198,6 +2209,7 @@ impl App {
     self.ui.album.run += 1;
     let run = self.ui.album.run;
     self.ui.lists.remove(&ListId::Album);
+    self.ui.forget_row_focus();
     self.ui.album.grid_covers = grid;
     self.ui.album.error = None;
     self.ui.album.loading_more = false;
@@ -2490,6 +2502,7 @@ impl App {
     self.ui.search.history_open = false;
     self.ui.lists.remove(&ListId::Artist);
     self.ui.lists.remove(&ListId::ArtistVideos);
+    self.ui.forget_row_focus();
     // A title of the artist tells namesakes apart: of no use once the id is known.
     let hint = self
       .player
@@ -2680,7 +2693,7 @@ impl App {
     }
   }
 
-  fn track_command(&mut self, mut track: Track, command: TrackCommand) -> Vec<Effect> {
+  pub(crate) fn track_command(&mut self, mut track: Track, command: TrackCommand) -> Vec<Effect> {
     if matches!(command, TrackCommand::Share) {
       self.adopt_chosen_video(&mut track);
     }
@@ -3460,6 +3473,7 @@ impl App {
     }
     let Some(effect) = self
       .preparable(list, index)
+      .filter(|track| !self.offline_has(track))
       .map(|track| prefetch_effect(track, &self.data.platform))
     else {
       return Vec::new();
@@ -3498,6 +3512,11 @@ impl App {
         }
       }
       UiMessage::RowPressed(list, index) => {
+        self.ui.row_focus = Some(RowFocus {
+          list,
+          index,
+          held: false,
+        });
         self.ui.press = Some(RowPress {
           list,
           from: index,
@@ -3698,7 +3717,16 @@ impl App {
         self.ui.search.close_panel();
         Vec::new()
       }
-      UiMessage::SearchMove(down) => self.move_selection(down),
+      UiMessage::SearchMove(down) if self.ui.search.panel_shown() => self.move_selection(down),
+      UiMessage::SearchMove(down) => {
+        self.loose_row_key(if down { RowKey::Down } else { RowKey::Up })
+      }
+      UiMessage::LooseRowKey(key) => self.loose_row_key(key),
+      UiMessage::ListKey(list, key, shown) => self.list_key(list, key, shown),
+      UiMessage::ListFocus(list, focused, shown) => {
+        self.list_focus_changed(list, focused, shown);
+        Vec::new()
+      }
       UiMessage::SearchClear => {
         self.ui.search.input.clear();
         self.ui.search.link_run += 1;
@@ -3936,6 +3964,9 @@ Platform: {}
         }
         if returned && self.screen == Screen::Explore {
           effects.extend(self.explore_loads());
+        }
+        if returned {
+          effects.extend(self.offline_network_returned());
         }
         effects
       }
@@ -4278,6 +4309,11 @@ Platform: {}
       UiMessage::ModalConfirm => self.modal_confirm(),
       UiMessage::ModalChoose(id) => self.modal_choose(&id),
       UiMessage::ModalClose => self.close_modal(),
+      // Not under a menu, nor in the compact window, which draws no modal.
+      UiMessage::ShowShortcuts if self.menu.is_none() && !self.compact_layout() => {
+        self.open_modal(Modal::Shortcuts)
+      }
+      UiMessage::ShowShortcuts => Vec::new(),
       UiMessage::ChooseVersion(video) => self.choose_version(video.as_deref()),
       UiMessage::PlaylistRename(name) => {
         if let Some(id) = self.ui.playlist_id.clone()
@@ -4558,7 +4594,7 @@ Platform: {}
     self.play_row(list, index)
   }
 
-  fn selection_remove(&mut self) -> Vec<Effect> {
+  pub(crate) fn selection_remove(&mut self) -> Vec<Effect> {
     let tracks = self.selected_tracks();
     let list = self.ui.selection_list;
     self.clear_selection();
@@ -4766,6 +4802,7 @@ Platform: {}
     self.ui.playlist_query.clear();
     self.ui.playlist_sort_open = false;
     self.ui.lists.remove(&ListId::Playlist);
+    self.ui.forget_row_focus();
     self.refresh_orders();
     let effects = self.update(crate::app::Message::Navigate(Screen::PlaylistDetail));
     // Already on a playlist detail: `Navigate` returns early, `openPlaylistDetail` calls `renderTracks` back (`app.js:13440`).
@@ -4830,6 +4867,7 @@ Platform: {}
       Modal::RenameFolder { id, name } => self.confirm_folder_rename(&id, &name),
       Modal::AddToPlaylist { .. }
       | Modal::Biography { .. }
+      | Modal::Shortcuts
       | Modal::Audio
       | Modal::Tools
       | Modal::Download

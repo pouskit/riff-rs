@@ -535,6 +535,29 @@ impl UserData {
     }
   }
 
+  /// The likes of a track, with their ranks: what [`UserData::restore_favorites`] gives back.
+  pub(crate) fn favorite_entries(&self, track: &Track) -> Vec<(usize, Track)> {
+    let likes = self.favorites.iter().enumerate();
+    likes
+      .filter(|(_, favorite)| favorite.is_same(track, &self.platform))
+      .map(|(at, favorite)| (at, favorite.clone()))
+      .collect()
+  }
+
+  /// Puts back likes just removed, at their ranks and dates. `false`: liked again since, or nothing to put back.
+  pub(crate) fn restore_favorites(&mut self, removed: Vec<(usize, Track)>) -> bool {
+    let Some((_, track)) = removed
+      .first()
+      .filter(|(_, track)| !self.is_favorite(track))
+    else {
+      return false;
+    };
+    let track = track.clone();
+    self.forget_ytm_suppressed(&track);
+    put_back(&mut self.favorites, removed);
+    true
+  }
+
   /// Remembers that a like imported from YouTube was removed in Riff, so the sync does not bring it back.
   fn suppress_ytm_like(&mut self, id: String) {
     let suppressed = &mut self.ytm_sync.suppressed;

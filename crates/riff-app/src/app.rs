@@ -25,6 +25,7 @@ use crate::loudness::{self, Loudness};
 use crate::lyrics::state::{LyricsState, SCROLL_ID};
 use crate::lyrics::update::{LyricsMessage, MIN_TICK, PERF_TICK};
 use crate::manage::{self, LastfmVaultItem, ManageMessage};
+use crate::offline::{self, Offline, OfflineMessage};
 use crate::player::PlayerState;
 use crate::plugins::{PluginAnswer, PluginMessage};
 use crate::prefs::SettingsMessage;
@@ -52,6 +53,7 @@ use crate::visuals::state::{DRIVER_WARMUP_FRAMES, VisualState};
 use crate::visuals::viz::FREQ_BINS;
 use crate::widgets::OVERLAY_ID;
 use crate::widgets::dialog::{self, Dialog};
+use crate::widgets::list_focus::{self, Reveal, RowKey};
 use crate::widgets::menu::{self, Menu};
 use crate::widgets::ticker::Ticker;
 use crate::widgets::toast::{self, ToastKind, Toasts};
@@ -76,7 +78,7 @@ use riff_core::reply::Reply;
 use riff_core::{config, paths};
 use riff_plugins::{Lifecycle, Outgoing};
 use serde_json::{Value, json};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::fs::OpenOptions;
 use std::io::Write as _;
 use std::path::PathBuf;
@@ -133,6 +135,7 @@ pub enum Message {
   SetThemeMode(ThemeMode),
   CoverBytes(Arc<[u8]>),
   CoverColor(Rgb),
+  Offline(OfflineMessage),
   SelectThemeFile(String),
   ThemeFileLoaded(String, Result<Box<LoadedTheme>, String>),
   ClearThemeFile,
@@ -153,6 +156,8 @@ pub enum Message {
   ToastExpired(u64),
   /// Gives back the removal of this generation; without effect once it was replaced or given back.
   Undo(u64),
+  /// Ctrl+Z: gives back the removal still offered.
+  UndoLast,
   /// End of the timer `(id, generation)` reached at the given instant; no effect if a hover cancelled it.
   ToastTimeout(u64, u32, Instant),
   /// The pointer enters the notification `id` (true) or leaves it (false) at the given instant (`mouseenter`, `mouseleave`, `app.js:534-544`).
@@ -299,6 +304,14 @@ pub enum Effect {
   TrackGain(f32),
   AudioLoadSource(SourceEffect, Duration, TrackLevel),
   AudioCrossfade(SourceEffect, u32, TrackLevel),
+  OfflineSave(Box<crate::offline::SaveJob>),
+  /// `OfflineMessage::Wake` of this generation after the duration: the next save may start.
+  OfflineWake(u64, Duration),
+  /// `OfflineMessage::SettleDue` of this data generation, once "Undo" is no longer offered.
+  OfflineSettleLater(u64),
+  OfflineErase(PathBuf, Vec<crate::offline::Doomed>),
+  /// Write of `offline.json`, off the UI thread.
+  OfflineWrite(Box<crate::offline::Index>, PathBuf, u64),
   /// Stream of the track that follows, asked before the current one ends.
   ResolveNext {
     id: u64,
@@ -432,7 +445,8 @@ pub enum Effect {
   PickPlaylistsJson,
   /// Spotify or Apple Music export files, read then parsed off the UI thread.
   PickExportFiles(riff_core::import_files::ExportSource),
-  ClearCache,
+  /// The names of `tracks/` kept offline, `None` when they are unknown.
+  ClearCache(Option<HashSet<String>>),
   PickDataFolder(manage::FolderKind),
   ResetDownloadFolder,
   OpenLogs,
@@ -459,6 +473,13 @@ pub enum Effect {
   /// `PanelControlsDue` message of this generation after the duration.
   PanelControlsTimer(u64, Duration),
   RestoreFocus(Option<usize>),
+  /// Gives a list the keyboard and the key typed outside of it.
+  FocusList {
+    list: ListId,
+    key: RowKey,
+  },
+  /// Scrolls the page so that the row under the ring is entirely on screen.
+  RevealRow(Reveal),
   LyricsScroll(f32),
   /// Scrolls the sidebar library feed back to the top (tab change).
   SidebarFeedTop,
@@ -575,6 +596,7 @@ pub struct App {
   pub player: PlayerState,
   /// Loudness of the tracks already met.
   pub loudness: Loudness,
+  pub offline: Offline,
   /// Loudness of the track the engine plays, if known.
   pub(crate) track_loudness: Option<f64>,
   /// Track prepared to follow the current one without a gap.
@@ -673,6 +695,7 @@ impl App {
       library_index: None,
       player: PlayerState::new(riff_core::util::now_millis()),
       loudness: Loudness::default(),
+      offline: Offline::default(),
       track_loudness: None,
       ahead: None,
       advanced_paused: false,
@@ -750,11 +773,16 @@ impl App {
     self.forget_gone_controls();
     let resume_watch = Self::may_change_queue(&message).then(|| crate::resume::Watch::of(&message));
     let track_before = self.player.track_gen;
+    let data_before = self.data_generation;
     let effects = self.dispatch(message);
     let mut effects = self.jam_after_update(effects);
     effects.extend(self.jam_ask_invite());
     if self.player.track_gen != track_before {
       effects.extend(self.next_up_moved());
+      effects.extend(self.offline_track_changed());
+    }
+    if self.data_generation != data_before && !self.data.offline_lists.is_empty() {
+      effects.push(Effect::OfflineSettleLater(self.data_generation));
     }
     if let Some(watch) = resume_watch {
       let saves = self.resume_after(watch, &effects);
@@ -770,6 +798,9 @@ impl App {
     self.track_theme();
     self.close_expanded_without_track();
     effects.extend(self.forget_expired_undo());
+    self
+      .offline
+      .settle_memo(self.data_generation, self.ui.playlist_id.as_deref());
     self.suspend_writes(effects)
   }
 
@@ -1063,6 +1094,7 @@ impl App {
       }
       Message::ToastHover(id, false, at) => toast_timer(self.toasts.hover_leave(id, at)),
       Message::Undo(generation) => self.undo_removal(generation),
+      Message::UndoLast => self.undo_last(),
       Message::Escape => self.escape(),
       Message::FocusMove { back } => {
         let in_overlay = self.menu.is_some() || self.dialog.is_some();
@@ -1084,6 +1116,7 @@ impl App {
       ) if self.import_waiting() => Vec::new(),
       Message::Dev(message) => dev::update(self, message),
       Message::Ui(message) => self.update_ui(message),
+      Message::Offline(message) => self.offline_message(message),
       Message::Player(message) => self.update_player(message),
       Message::ImageLoaded(key, result) => {
         match result {
@@ -1577,6 +1610,7 @@ impl App {
       self.now = Instant::now();
     }
     self.close_expanded();
+    self.ui.forget_row_focus();
     self.view_motion.navigate(self.screen, screen, self.now);
     self.ui.playlist_sort_open = false;
     // `renderFavoritesView`, `renderHistoryView`, `renderLocalView` and the playlists' `renderTracks` recreate the rows on each opening;
@@ -2190,7 +2224,7 @@ impl Playback {
 }
 
 /// Internal shortcuts (`runKeyboardShortcut`). Keys from an input field do not reach here.
-fn shortcut(key: &keyboard::Key, modifiers: keyboard::Modifiers) -> Option<Message> {
+pub(crate) fn shortcut(key: &keyboard::Key, modifiers: keyboard::Modifiers) -> Option<Message> {
   let player = |message| Some(Message::Player(message));
   let command = modifiers.control() || modifiers.command();
   match key {
@@ -2217,16 +2251,21 @@ fn shortcut(key: &keyboard::Key, modifiers: keyboard::Modifiers) -> Option<Messa
     keyboard::Key::Named(key::Named::ArrowDown) if modifiers.is_empty() => {
       Some(Message::Ui(UiMessage::SearchMove(true)))
     }
+    keyboard::Key::Named(_) if modifiers.is_empty() => {
+      RowKey::of(key).map(|key| Message::Ui(UiMessage::LooseRowKey(key)))
+    }
     keyboard::Key::Character(text) => {
       let letter = |message| Some(Message::Shortcut(Box::new(message)));
       match (text.to_lowercase().as_str(), command) {
         ("k", true) => Some(Message::Ui(UiMessage::FocusSearch)),
+        ("z", true) if !modifiers.shift() && !modifiers.alt() => letter(Message::UndoLast),
         ("m", false) => letter(Message::Player(PlayerMessage::ToggleMute)),
         ("h", false) => letter(Message::Player(PlayerMessage::ToggleShuffle)),
         ("r", false) => letter(Message::Player(PlayerMessage::ToggleRepeat)),
         ("l", false) => letter(Message::Ui(UiMessage::Side(SidePanel::Lyrics))),
         ("f", false) => letter(Message::Lyrics(LyricsMessage::OpenTvk)),
         ("p", false) => letter(Message::ToggleMiniMode),
+        ("?", false) => letter(Message::Ui(UiMessage::ShowShortcuts)),
         _ => None,
       }
     }
@@ -2251,7 +2290,9 @@ fn sidebar_drag_event(
   }
 }
 
-fn window_event(event: Event, status: event::Status, id: window::Id) -> Option<Message> {
+/// What the app makes of a window event no widget took, or of the few it reads even so. Public for the drive bench.
+#[must_use]
+pub fn window_event(event: Event, status: event::Status, id: window::Id) -> Option<Message> {
   let for_window = |message| Some(Message::ForWindow(id, Box::new(message)));
   match event {
     // Repeated space does not toggle playback on each keyboard frame.
@@ -2260,10 +2301,16 @@ fn window_event(event: Event, status: event::Status, id: window::Id) -> Option<M
       repeat: true,
       ..
     }) => None,
-    Event::Keyboard(keyboard::Event::KeyPressed { key, modifiers, .. })
-      if status == event::Status::Ignored =>
-    {
-      shortcut(&key, modifiers)
+    Event::Keyboard(keyboard::Event::KeyPressed {
+      key,
+      modified_key,
+      modifiers,
+      ..
+    }) if status == event::Status::Ignored => {
+      // `key` is the key without its modifiers ("," on AZERTY, "/" on QWERTY): "?" is only in `modified_key`.
+      let question =
+        matches!(&modified_key, keyboard::Key::Character(text) if text.as_str() == "?");
+      shortcut(if question { &modified_key } else { &key }, modifiers)
     }
     // A focused field keeps Escape: the panel of the search bar closes all the same.
     Event::Keyboard(keyboard::Event::KeyPressed {
@@ -2501,12 +2548,14 @@ impl Program {
     let stats_file = listen_stats::path();
     let months_file = listen_months::path();
     let loudness_file = loudness::path();
+    let offline_file = offline::path();
     guard_data_files(
       riff_core::paths::config_unreadable(),
       &[
         stats_file.clone(),
         months_file.clone(),
         loudness_file.clone(),
+        offline_file.clone(),
       ],
     );
     let i18n = I18n::load(&startup.settings.ui_lang, &i18n_cache_dir());
@@ -2515,6 +2564,7 @@ impl Program {
       .with_import(startup.pending);
     app.window.first_launch = saved_window.is_none();
     app.loudness = Loudness::load(&loudness_file, riff_core::util::now_millis());
+    app.offline.index = offline::Index::load(&offline_file, riff_core::util::now_millis());
     // Import choice pending: nothing is read nor written before it (`import_done` seeds then).
     if !app.import_waiting() {
       app.stats = ListenStats::load(
@@ -2628,6 +2678,10 @@ impl Program {
           Message::Player(PlayerMessage::Resume)
         }));
       }
+    }
+    // Files kept offline: never checked nor saved during a measurement.
+    if args.scene.is_none() && args.bench_scroll.is_none() && args.startup_probe.is_none() {
+      tasks.push(offline::check(app.offline.index.clone()));
     }
     // Followed folders: never during a measurement.
     if args.scene.is_none() && args.bench_scroll.is_none() && args.startup_probe.is_none() {
@@ -3317,6 +3371,7 @@ impl Program {
         Task::none()
       }
       Effect::SaveWindowAndExit(..) => {
+        self.app.offline.cancel_running();
         #[cfg(windows)]
         if let Some(cancel) = self.login_cancel.take() {
           cancel.cancel();
@@ -3983,6 +4038,8 @@ fn run(effect: Effect, backend: &Arc<Backend>) -> Task<Message> {
         y: Some(y),
       },
     ),
+    Effect::FocusList { list, key } => focus_task(list_focus::focus_list(list.focus_id(), key)),
+    Effect::RevealRow(target) => focus_task(list_focus::reveal(target)),
     Effect::NextUpTop => iced::widget::operation::scroll_to(
       ListId::Queue.scroll_id(),
       scrollable::AbsoluteOffset {
@@ -4565,9 +4622,9 @@ fn run(effect: Effect, backend: &Arc<Backend>) -> Task<Message> {
         Message::Manage(ManageMessage::ImportFilesRead(read.map(Box::new)))
       })
     }),
-    Effect::ClearCache => Task::future(tokio::task::spawn_blocking(
-      riff_core::maintenance::clear_cache,
-    ))
+    Effect::ClearCache(keep) => Task::future(tokio::task::spawn_blocking(move || {
+      riff_core::maintenance::clear_cache(keep.as_ref());
+    }))
     .map(|_| Message::Manage(ManageMessage::RefreshLocal)),
     Effect::PickDataFolder(kind) => pick_dialog().then(move |dialog| {
       Task::future(async move {
@@ -4708,7 +4765,7 @@ fn run(effect: Effect, backend: &Arc<Backend>) -> Task<Message> {
       let backend = Arc::clone(backend);
       Task::future(async move {
         let result = tokio::time::timeout(
-          stream::RESOLVE_TIMEOUT,
+          options.timeout(),
           stream::resolve_source(backend, *track, options),
         )
         .await
@@ -4741,6 +4798,11 @@ fn run(effect: Effect, backend: &Arc<Backend>) -> Task<Message> {
       backend.engine.drop_next();
       Task::none()
     }
+    effect @ (Effect::OfflineSave(_)
+    | Effect::OfflineWake(..)
+    | Effect::OfflineSettleLater(_)
+    | Effect::OfflineErase(..)
+    | Effect::OfflineWrite(..)) => offline::run(effect, backend),
     Effect::AbortSearch
     | Effect::AbortDownload
     | Effect::RunDownload(_)
@@ -5473,6 +5535,61 @@ mod tests {
       escape(event::Status::Ignored),
       Some(Message::Escape)
     ));
+  }
+
+  /// `key` is the key without its modifiers: "?" is only in `modified_key`, whatever the layout.
+  #[test]
+  fn a_question_mark_asks_for_the_shortcuts_window() {
+    let pressed = |key: &str, modified: &str, status| {
+      window_event(
+        Event::Keyboard(keyboard::Event::KeyPressed {
+          key: letter(key),
+          modified_key: letter(modified),
+          physical_key: key::Physical::Unidentified(key::NativeCode::Unidentified),
+          location: keyboard::Location::Standard,
+          modifiers: keyboard::Modifiers::SHIFT,
+          text: None,
+          repeat: false,
+        }),
+        status,
+        window::Id::unique(),
+      )
+    };
+    for base in [",", "/"] {
+      assert!(
+        matches!(
+          pressed(base, "?", event::Status::Ignored),
+          Some(Message::Shortcut(inner))
+            if matches!(*inner, Message::Ui(UiMessage::ShowShortcuts))
+        ),
+        "{base}"
+      );
+      assert!(pressed(base, "?", event::Status::Captured).is_none());
+      assert!(pressed(base, base, event::Status::Ignored).is_none());
+    }
+  }
+
+  #[test]
+  fn the_shortcuts_window_opens_and_escape_closes_it() {
+    let mut app = app();
+    let ask = || Message::Shortcut(Box::new(Message::Ui(UiMessage::ShowShortcuts)));
+    assert_eq!(app.update(ask()), vec![Effect::FocusOverlay]);
+    assert_eq!(app.ui.modal, Some(crate::ui::Modal::Shortcuts));
+    // Keys meant for the page behind do nothing.
+    assert!(app.update(ask()).is_empty());
+    app.update(Message::Escape);
+    assert_eq!(app.ui.modal, None);
+  }
+
+  /// The compact window draws no modal: an invisible one would swallow every letter.
+  #[test]
+  fn the_compact_window_has_no_shortcuts_window() {
+    let mut app = app();
+    let side = crate::theme::tokens::compact::LAYOUT_MAX_WIDTH;
+    app.window.resized(iced::Size::new(side, side));
+    assert!(app.compact_layout());
+    app.update(Message::Ui(UiMessage::ShowShortcuts));
+    assert_eq!(app.ui.modal, None);
   }
 
   #[test]

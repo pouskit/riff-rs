@@ -44,7 +44,11 @@ fn sibling_name(path: &Path, suffix: &str) -> io::Result<PathBuf> {
   Ok(path.with_file_name(full))
 }
 
-pub(crate) fn rename_retry(from: &Path, to: &Path) -> io::Result<()> {
+/// Renames, waiting a moment for a file held by another program (antivirus on Windows).
+///
+/// # Errors
+/// The rename failed.
+pub fn rename_retry(from: &Path, to: &Path) -> io::Result<()> {
   let mut delays = RENAME_RETRY_MS.iter();
   loop {
     match fs::rename(from, to) {

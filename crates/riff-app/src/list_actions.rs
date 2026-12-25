@@ -447,6 +447,7 @@ impl App {
         ListCommand::DownloadAll,
       ));
     }
+    items.extend(self.offline_menu_item(&list));
     if matches!(list, ListRef::Playlist(_)) {
       items.push(item("Copy link", icons::CTX_SHARE, ListCommand::CopyLink));
     }

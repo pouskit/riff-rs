@@ -10,7 +10,9 @@ use super::settings::{
 use crate::app::{App, Message};
 use crate::backups::{self, counts_label, date_label};
 use crate::code_editor::{EditorMessage, EditorTarget};
+use crate::manage::human_size;
 use crate::manage::{BREW_FFMPEG, FolderKind, ImportKind, ManageMessage, Progress};
+use crate::offline::OfflineMessage;
 use crate::plugins::PluginMessage;
 use crate::prefs::{Category, Control, Entry, Panel, SettingsMessage, TextKey};
 use crate::prefs_visual::VisualMessage;
@@ -19,6 +21,7 @@ use crate::system::update_install::{self, InstallState};
 use crate::system::updates::{Outcome, UpdateState};
 use crate::theme::tokens::settings::system as t;
 use crate::theme::{fonts, icons, tokens};
+use crate::ui::UiMessage;
 use crate::ui_ids::named_key;
 use crate::user_data::YtmSyncState;
 use crate::widgets::button::outlined;
@@ -40,6 +43,7 @@ use riff_plugins::{ConsentState, PluginEntry, PluginKind};
 const PROXY_ID: &str = "settings-proxy";
 const SVG_CACHE: &[u8] = include_bytes!("../../assets/icons/set-cache.svg");
 const SVG_TOOL: &[u8] = include_bytes!("../../assets/icons/set-tool.svg");
+const SVG_STORAGE: &[u8] = include_bytes!("../../assets/icons/set-storage.svg");
 const SVG_IMPORT: &[u8] = include_bytes!("../../assets/icons/set-import.svg");
 const SVG_EXPORT: &[u8] = include_bytes!("../../assets/icons/set-export.svg");
 const SVG_FOLDER: &[u8] = include_bytes!("../../assets/icons/set-folder.svg");
@@ -374,6 +378,38 @@ fn storage_row<'a>(
         Vec::new(),
       );
       return Some(mouse_area(line).on_press(clear).into());
+    }
+    ("Offline music", _) => {
+      let (tracks, bytes) = app.offline_totals();
+      let total = format!(
+        "{} \u{2022} {}",
+        app.i18n.count(tracks, "1 track", "{count} tracks"),
+        human_size(bytes)
+      );
+      let used = tracks > 0 || !app.data.offline_lists.is_empty();
+      let remove = used.then(|| {
+        confirm(
+          app,
+          "Offline music",
+          "Remove all offline music? Your playlists and liked tracks stay in your library.",
+          "Remove all",
+          Message::Offline(OfflineMessage::RemoveAll),
+        )
+      });
+      let actions = vec![pill(
+        p,
+        app.i18n.t("Remove all"),
+        Kind::Outline,
+        Size::ROW,
+        None,
+        remove,
+      )];
+      icon_row(
+        p,
+        icon_disc(p, SVG_STORAGE),
+        two_lines(Some(total)),
+        actions,
+      )
     }
     ("Tools for downloads", _) => {
       let status = &app.ui.manage.tools.status;
@@ -935,14 +971,21 @@ fn advanced_row<'a>(
       .align_y(Vertical::Center)
       .into(),
     ),
-    ("Global shortcuts", _) => plain(
+    ("Global shortcuts", _) => plain(icon_row_plain(
+      p,
       column![
         name(p, app.i18n.t(entry.label)),
         container(hint(p, false, shortcuts_text(app))).padding(Padding::ZERO.top(tokens::css(6.0)))
-      ]
-      .width(Fill)
-      .into(),
-    ),
+      ],
+      vec![pill(
+        p,
+        app.i18n.t("See all shortcuts"),
+        Kind::Outline,
+        Size::SMALL,
+        None,
+        Some(Message::Ui(UiMessage::ShowShortcuts)),
+      )],
+    )),
     (_, Control::Panel(Panel::JamServers)) => {
       let addresses = || jam_addresses(app, p);
       hinted(unfold_row(app, p, entry, Panel::JamServers, addresses))
@@ -1022,9 +1065,7 @@ fn icon_row_plain<'a>(
 fn shortcuts_text(app: &App) -> String {
   #[cfg(any(windows, target_os = "linux"))]
   {
-    let failed = crate::system::startup::report()
-      .map(|report| report.failed())
-      .unwrap_or_default();
+    let failed = crate::shortcuts::refused();
     crate::system::hotkeys::bindings()
       .into_iter()
       .map(|(hotkey, command)| {
@@ -2280,6 +2321,7 @@ mod tests {
       labels,
       [
         "Clear cache",
+        "Offline music",
         "Tools for downloads",
         "Music folder",
         "Download folder",

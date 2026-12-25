@@ -6,7 +6,7 @@
 //! which a fresh `Simulator` per step would lose, and the focus effects of `App::update` can be executed on it.
 //! Every other effect is only logged: nothing touches the network, the audio device or the file system.
 
-use iced::{Event, Point, Rectangle, Size, Theme, keyboard, mouse, window};
+use iced::{Event, Point, Rectangle, Size, Theme, Vector, keyboard, mouse, window};
 use iced_test::core::theme::Base;
 use iced_test::core::widget::Id;
 use iced_test::core::widget::operation::scrollable::{self, AbsoluteOffset};
@@ -26,8 +26,10 @@ use riff_app::theme::fonts;
 use riff_app::ui::{HomeRow, ListId, ReplyTag, UiMessage};
 use riff_app::user_data::{Playlist, SongMixes, Track, UserData};
 use riff_app::widgets::focus;
+use riff_app::widgets::list_focus::{self, RowMark};
 use riff_app::window::PersistedWindowState;
 use riff_audio::Event as AudioEvent;
+use std::any::Any;
 use std::fmt::Write as _;
 use std::fs;
 use std::io::Write as _;
@@ -374,6 +376,89 @@ impl Driver {
     self.feed(&[event])
   }
 
+  /// A keystroke as the app receives it: the widgets first, then, if none took it, the global shortcuts
+  /// (`app::window_event`), whose focus effects are executed. `key`: without its modifiers, `modified`: with them.
+  /// Returns the message of the global shortcut.
+  pub fn stroke(
+    &mut self,
+    key: keyboard::Key,
+    modified: keyboard::Key,
+    modifiers: keyboard::Modifiers,
+  ) -> Option<Message> {
+    self.note(&format!("stroke {modified:?} {modifiers:?}"));
+    let text = match &modified {
+      keyboard::Key::Character(text) if !modifiers.command() => Some(text.clone()),
+      _ => None,
+    };
+    let event = Event::Keyboard(keyboard::Event::KeyPressed {
+      key,
+      modified_key: modified,
+      physical_key: keyboard::key::Physical::Unidentified(keyboard::key::NativeCode::Unidentified),
+      location: keyboard::Location::Standard,
+      modifiers,
+      text,
+      repeat: false,
+    });
+    let status = if self.feed(std::slice::from_ref(&event)) {
+      iced::event::Status::Captured
+    } else {
+      iced::event::Status::Ignored
+    };
+    let message = riff_app::app::window_event(event, status, window::Id::unique());
+    if let Some(message) = &message {
+      self.send_quiet(message.clone());
+    }
+    self.settle();
+    message
+  }
+
+  /// The redraws that follow an input in the app: a list tells of its focus, a scrolled page of its offset.
+  fn settle(&mut self) {
+    for _ in 0..SETTLE_PASSES {
+      let cursor = self.cursor_value();
+      let (_, messages) = self.run(cursor, |ui, renderer, cursor, messages| {
+        let redraw = Event::Window(window::Event::RedrawRequested(std::time::Instant::now()));
+        let _ = ui.update(&[redraw], cursor, renderer, &mut clipboard::Null, messages);
+      });
+      let settled = messages
+        .iter()
+        .all(|m| matches!(m, Message::AnimationFrame(_)));
+      self.commit(messages);
+      if settled {
+        break;
+      }
+    }
+  }
+
+  /// Where the focused control is.
+  pub fn focused_bounds(&mut self) -> Option<Rectangle> {
+    let mut found = Found::default();
+    self.query(&mut found);
+    found.focused
+  }
+
+  /// Whether the row `index` of `list` is built and entirely inside the part of the `scrollable` `page` on screen.
+  pub fn row_on_screen(&mut self, list: ListId, index: usize, page: &'static str) -> bool {
+    let mut found = Found {
+      row: Some(RowMark { list, index }),
+      page: Some(Id::new(page)),
+      ..Found::default()
+    };
+    self.query(&mut found);
+    match (found.row_bounds, found.view) {
+      (Some(row), Some((view, translation))) => {
+        let top = row.y - translation.y;
+        top >= view.y - 0.5 && top + row.height <= view.y + view.height + 0.5
+      }
+      _ => false,
+    }
+  }
+
+  fn query(&mut self, found: &mut Found) {
+    let cursor = self.cursor_value();
+    self.run(cursor, |ui, renderer, _, _| ui.operate(renderer, found));
+  }
+
   /// Injects a message by hand: a reply, an outcome or a result the real effect would have produced.
   pub fn send(&mut self, message: Message) {
     self.note("inject");
@@ -643,6 +728,10 @@ impl Driver {
       }
       Effect::SettingsTop => self.scroll_y(riff_app::screens::settings::PANE_ID, 0.0),
       Effect::FocusId(id) => self.operate(operation::focusable::focus(Id::new(id))),
+      Effect::FocusList { list, key } => {
+        self.operate(list_focus::focus_list(list.focus_id(), *key));
+      }
+      Effect::RevealRow(target) => self.operate(list_focus::reveal(*target)),
       Effect::SearchPanelScroll(y) => {
         self.scroll_y(riff_app::screens::search_panel::SCROLL_ID, *y);
       }
@@ -725,6 +814,52 @@ impl Driver {
       .log
       .write_all(text.as_bytes())
       .expect("writing steps.txt");
+  }
+}
+
+/// What [`Driver::query`] reads from the widget tree.
+#[derive(Default)]
+struct Found {
+  row: Option<RowMark>,
+  page: Option<Id>,
+  focused: Option<Rectangle>,
+  row_bounds: Option<Rectangle>,
+  view: Option<(Rectangle, Vector)>,
+}
+
+impl Operation<()> for Found {
+  fn traverse(&mut self, operate: &mut dyn FnMut(&mut dyn Operation<()>)) {
+    operate(self);
+  }
+
+  fn focusable(
+    &mut self,
+    _id: Option<&Id>,
+    bounds: Rectangle,
+    state: &mut dyn operation::Focusable,
+  ) {
+    if state.is_focused() {
+      self.focused = Some(bounds);
+    }
+  }
+
+  fn custom(&mut self, _id: Option<&Id>, bounds: Rectangle, state: &mut dyn Any) {
+    if self.row.is_some() && state.downcast_ref::<RowMark>() == self.row.as_ref() {
+      self.row_bounds = Some(bounds);
+    }
+  }
+
+  fn scrollable(
+    &mut self,
+    id: Option<&Id>,
+    bounds: Rectangle,
+    _content_bounds: Rectangle,
+    translation: Vector,
+    _state: &mut dyn operation::Scrollable,
+  ) {
+    if id.is_some() && id == self.page.as_ref() {
+      self.view = Some((bounds, translation));
+    }
   }
 }
 
