@@ -9,7 +9,6 @@ use super::tools::{Tool, note_launch};
 use super::ytdlp::{TreeKill, allowed_target, execute_yt_dlp};
 use super::*;
 use crate::core::DownloadOutcome;
-use crate::reply::Reply;
 use bytes::Bytes;
 use futures_util::StreamExt;
 use futures_util::stream::BoxStream;
@@ -1102,49 +1101,6 @@ pub async fn encode_file(core: &Core, request: &EncodeFile) -> Result<Encoded, S
   }
 }
 
-pub fn is_valid_tmp_wav_name(name: &str) -> bool {
-  if name.contains('/') || name.contains('\\') || name.contains("..") {
-    return false;
-  }
-  let Some(stem) = name.strip_suffix(".wav") else {
-    return false;
-  };
-  if stem.is_empty() {
-    return false;
-  }
-  stem
-    .chars()
-    .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == ' ' || c == '.' || c == '-')
-}
-
-pub async fn tmp_file(params: Params) -> CoreResult {
-  let query = &params.query;
-  let file_name = query.get("name").map(String::as_str).unwrap_or("");
-  if !is_valid_tmp_wav_name(file_name) {
-    return json_response(
-      400,
-      &json!({ "success": false, "error": "Invalid file name" }),
-    );
-  }
-  let downloads_dir = config::resolve_download_dir().unwrap_or_else(paths::default_download_dir);
-  let _ = fs::create_dir_all(&downloads_dir);
-  let file_path = downloads_dir.join(".tmp").join(file_name);
-  let Ok(meta) = fs::metadata(&file_path) else {
-    return json_response(404, &json!({ "success": false, "error": "File not found" }));
-  };
-  if !meta.is_file() {
-    return json_response(404, &json!({ "success": false, "error": "File not found" }));
-  }
-  let Ok(bytes) = fs::read(&file_path) else {
-    return json_response(404, &json!({ "success": false, "error": "File not found" }));
-  };
-  Ok(Reply::Bytes {
-    status: 200,
-    content_type: "audio/wav".to_string(),
-    body: Bytes::from(bytes),
-  })
-}
-
 #[cfg(test)]
 mod tests {
   use super::*;
@@ -1303,6 +1259,7 @@ mod fixture_tests;
 #[cfg(test)]
 mod downloaded_tests {
   use super::*;
+  use crate::reply::Reply;
   use crate::test_temp::TempDir;
 
   fn check(files: &[&str], format: &str, tracks: Value) -> Vec<Option<String>> {

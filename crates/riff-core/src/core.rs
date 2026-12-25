@@ -6,7 +6,6 @@ use crate::net::system_proxy::{self, SystemProxy};
 use crate::net::{Http, Yt, YtSearch, allowlist};
 use crate::paths;
 use crate::persist::{Loaded, Store};
-use crate::privacy::clean_url;
 use crate::secrets::{KeyringStore, SecretStore};
 use crate::services::{spotify, stream, tools, translate};
 use crate::util::now_millis;
@@ -295,28 +294,6 @@ impl Core {
     }
   }
 
-  pub fn save_track_metadata_entry(&self, clean_id: &str, extra: Map<String, Value>) {
-    if clean_id.is_empty() {
-      return;
-    }
-    let mut meta_map = self.sync_metadata_from_disk();
-    let mut entry = meta_map
-      .get(clean_id)
-      .and_then(Value::as_object)
-      .cloned()
-      .unwrap_or_default();
-    for (k, v) in extra {
-      let v = match (k.as_str(), v.as_str()) {
-        ("url", Some(url)) => Value::String(clean_url(url)),
-        _ => v,
-      };
-      entry.insert(k, v);
-    }
-    entry.insert("lastPlayed".to_string(), json!(now_millis()));
-    meta_map.insert(clean_id.to_string(), Value::Object(entry));
-    self.save_metadata(&meta_map);
-  }
-
   pub fn sync_library_from_disk(&self) -> Map<String, Value> {
     sync_index(&self.library.library_index, &paths::library_path())
   }
@@ -327,14 +304,6 @@ impl Core {
 
   pub fn sync_metadata_from_disk(&self) -> Map<String, Value> {
     sync_index(&self.library.track_metadata_index, &paths::metadata_path())
-  }
-
-  pub fn save_metadata(&self, map: &Map<String, Value>) {
-    save_index(
-      &self.library.track_metadata_index,
-      &paths::metadata_path(),
-      map,
-    );
   }
 }
 

@@ -298,13 +298,3 @@ pub async fn audio_proxy(core: &Arc<Core>, method: Method, params: Params) -> Co
     body,
   })
 }
-
-pub async fn audio_output_info() -> CoreResult {
-  json_response(
-    200,
-    &json!({
-      "name": "Default output",
-      "battery": null
-    }),
-  )
-}

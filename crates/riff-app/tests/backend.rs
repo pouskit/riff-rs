@@ -92,7 +92,7 @@ async fn resolve_url_refuses_routes_outside_the_resolvable_list() {
     "riff://local/api/spotify-logout",
     "riff://local/api/tools-install",
     "riff://local/api/download?url=x",
-    "riff://local/api/library",
+    "riff://local/api/library-remove",
     "riff://local/api/inconnu",
   ] {
     assert!(
@@ -119,9 +119,9 @@ async fn fetch_bytes_never_reaches_a_write_route() {
 async fn resolve_url_refuses_another_scheme_or_host() {
   let backend = backend();
   for url in [
-    "http://127.0.0.1:38472/api/library",
-    "https://local/api/library",
-    "riff://other/api/library",
+    "http://127.0.0.1:38472/api/local-thumbnail",
+    "https://local/api/local-thumbnail",
+    "riff://other/api/local-thumbnail",
     "not a url",
   ] {
     assert!(
