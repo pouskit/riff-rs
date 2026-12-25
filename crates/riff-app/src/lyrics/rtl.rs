@@ -5,10 +5,6 @@ use std::sync::LazyLock;
 
 static MARKUP: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"<[^>]*>").expect("valid pattern"));
 static LETTER: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\p{L}").expect("valid pattern"));
-// `-u`: `\b` and case insensitivity stay ASCII, like a JS regex without the `u` flag.
-static RTL_LANGUAGE: LazyLock<Regex> = LazyLock::new(|| {
-  Regex::new(r"(?i-u)^(ar|fa|per|fas|prs|pes|he|iw|ur|ps|ckb|sd|ug|yi)\b").expect("valid pattern")
-});
 
 /// `RTL_CHAR_RE`.
 #[must_use]
@@ -27,12 +23,6 @@ pub fn is_rtl_text(text: &str) -> bool {
     Some(first) => is_rtl_char(first),
     None => clean.chars().any(is_rtl_char),
   }
-}
-
-/// `isRtlLanguageCode`.
-#[must_use]
-pub fn is_rtl_language_code(lang: &str) -> bool {
-  RTL_LANGUAGE.is_match(lang.trim())
 }
 
 #[cfg(test)]
@@ -77,15 +67,5 @@ mod tests {
   fn a_line_without_letters_falls_back_on_any_rtl_character() {
     assert!(is_rtl_text("١٢٣"));
     assert!(!is_rtl_text("123"));
-  }
-
-  #[test]
-  fn rtl_languages_match_on_a_word_boundary() {
-    for lang in ["ar", "AR", " he ", "ar-SA", "ckb", "yi", "per"] {
-      assert!(is_rtl_language_code(lang), "{lang}");
-    }
-    for lang in ["", "en", "arabic", "ar_SA", "fr", "de-AR"] {
-      assert!(!is_rtl_language_code(lang), "{lang}");
-    }
   }
 }

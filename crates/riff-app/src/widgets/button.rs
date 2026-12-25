@@ -37,8 +37,6 @@ struct Palette {
 enum Shape {
   Pill,
   Round(f32),
-  /// Navigation entry: `.nav-item` is not in the list at `styles.css:7508`, so neither background nor radius animate.
-  Fixed,
 }
 
 impl Shape {
@@ -49,7 +47,6 @@ impl Shape {
         touch_tokens::PILL_REST.min(touch_tokens::PILL_HEIGHT / 2.0) - touch_tokens::PILL_HOVER
       }
       Self::Round(side) => (touch_tokens::ROUND_REST - touch_tokens::ROUND_HOVER) * side,
-      Self::Fixed => 0.0,
     }
   }
 }
@@ -240,12 +237,6 @@ fn animated_style(
   }
 }
 
-/// Filled button style.
-#[must_use]
-pub fn filled_style(theme: &Theme, status: Status) -> Style {
-  style(filled_palette(theme), status)
-}
-
 /// Tonal button style.
 #[must_use]
 pub fn tonal_style(theme: &Theme, status: Status) -> Style {
@@ -286,10 +277,7 @@ fn wrap<'a, Message: Touchable + 'a>(
       radius_at(shape, status, mix),
     );
     if let Some(touch) = touch {
-      focus = focus.touch(match shape {
-        Shape::Fixed => touch,
-        _ => touch.hover(key),
-      });
+      focus = focus.touch(touch.hover(key));
     }
   }
   focus.into()
@@ -425,26 +413,6 @@ fn icon_button<'a, Message: Touchable + 'a>(
   wrap(widget, message, key, text_palette, shape)
 }
 
-/// Sidebar navigation entry.
-#[track_caller]
-pub fn nav_item<'a, Message: Touchable + 'a>(
-  label: String,
-  selected: bool,
-  message: Message,
-) -> Element<'a, Message> {
-  let key = motion::touch_key(Location::caller(), &label);
-  let flavour: fn(&Theme) -> Palette = if selected {
-    tonal_palette
-  } else {
-    text_palette
-  };
-  let widget = button(text(label).size(LABEL_SIZE))
-    .padding([9, 16])
-    .width(Fill)
-    .style(move |theme, status| style(flavour(theme), status));
-  wrap(widget, Some(message), key, flavour, Shape::Fixed)
-}
-
 #[cfg(test)]
 mod tests {
   use super::*;
@@ -523,7 +491,6 @@ mod tests {
     assert!((RADIUS - pill - 2.0 * tokens::ZOOM).abs() < 1e-4, "{pill}");
     let round = radius(Shape::Round(34.0), tracked(1.0, 1.0, 0.0));
     assert!((RADIUS - round - 3.4).abs() < 1e-4, "{round}");
-    assert!((radius(Shape::Fixed, tracked(1.0, 1.0, 0.0)) - RADIUS).abs() < 1e-5);
   }
 
   #[test]
@@ -588,7 +555,8 @@ mod tests {
     let shared = animated_style(
       &theme,
       text_palette(&theme),
-      Shape::Fixed,
+      // A round button of side 0 shrinks by nothing: the radius stays the one asked of `outline`.
+      Shape::Round(0.0),
       Status::Hovered,
       HoverMix::default(),
     )

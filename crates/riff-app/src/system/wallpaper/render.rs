@@ -175,26 +175,6 @@ pub fn encode_bmp_24(img: &RgbImage) -> Vec<u8> {
   buf
 }
 
-/// Root-mean-square average RGB color of an image (`ie`).
-#[must_use]
-pub fn rms_average_color(img: &RgbImage) -> [u8; 3] {
-  let count = (img.data.len() / 3).max(1) as f64;
-  let (mut r, mut g, mut b) = (0f64, 0f64, 0f64);
-  for px in img.data.as_chunks::<3>().0 {
-    let pr = f64::from(px[0]);
-    let pg = f64::from(px[1]);
-    let pb = f64::from(px[2]);
-    r += pr * pr;
-    g += pg * pg;
-    b += pb * pb;
-  }
-  [
-    (r / count).sqrt().round() as u8,
-    (g / count).sqrt().round() as u8,
-    (b / count).sqrt().round() as u8,
-  ]
-}
-
 /// Chroma-weighted RMS average RGB color favoring saturated accents while staying neutral on B&W covers.
 #[must_use]
 pub fn vibrant_average_color(img: &RgbImage) -> [u8; 3] {
@@ -1196,35 +1176,6 @@ pub fn blend_small_wallpaper(
   }
 }
 
-/// Renders one ambient glow per monitor tile and composes them onto the virtual desktop canvas (`Te`).
-#[must_use]
-pub fn render_span(
-  cover: &RgbImage,
-  width: u32,
-  height: u32,
-  tiles: &[MonitorTile],
-  params: &RenderParams,
-) -> RgbImage {
-  let mut canvas = RgbImage::filled(width.max(1), height.max(1), canvas_bg_color(cover, params));
-  let mut rendered_cache: Vec<((u32, u32), RgbImage)> = Vec::new();
-  for tile in tiles {
-    if tile.width == 0 || tile.height == 0 {
-      continue;
-    }
-    if let Some((_, existing)) = rendered_cache
-      .iter()
-      .find(|((w, h), _)| *w == tile.width && *h == tile.height)
-    {
-      paste(&mut canvas, existing, tile.x, tile.y);
-    } else {
-      let rendered = render_single(cover, tile.width, tile.height, params);
-      paste(&mut canvas, &rendered, tile.x, tile.y);
-      rendered_cache.push(((tile.width, tile.height), rendered));
-    }
-  }
-  canvas
-}
-
 #[cfg(test)]
 mod tests {
   use super::super::config::WallpaperSyncConfig;
@@ -1317,30 +1268,12 @@ mod tests {
   }
 
   #[test]
-  fn render_single_and_span_produce_expected_sizes() {
+  fn render_single_produces_the_expected_size() {
     let cover = sample_cover();
     let params = WallpaperSyncConfig::default().render_params();
     let single = render_single(&cover, 320, 180, &params);
     assert_eq!((single.width, single.height), (320, 180));
     assert_eq!(single.data.len(), 320 * 180 * 3);
-
-    let tiles = [
-      MonitorTile {
-        x: 0,
-        y: 0,
-        width: 160,
-        height: 120,
-      },
-      MonitorTile {
-        x: 160,
-        y: 0,
-        width: 160,
-        height: 120,
-      },
-    ];
-    let span = render_span(&cover, 320, 120, &tiles, &params);
-    assert_eq!((span.width, span.height), (320, 120));
-    assert_eq!(span.data.len(), 320 * 120 * 3);
   }
 
   #[test]

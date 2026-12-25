@@ -71,12 +71,6 @@ impl SyncGate {
     }
     send
   }
-
-  /// Forgets the sent state: the next state is sent again (session recreated after sleep).
-  pub fn reset(&mut self) {
-    self.sent = None;
-    self.sent_at = None;
-  }
 }
 
 #[cfg(test)]
@@ -152,14 +146,6 @@ mod tests {
     let mut with_cover = track(11, true);
     with_cover.cover_file = Some(PathBuf::from("c.jpg"));
     assert!(gate.should_send(&with_cover, secs(101)));
-  }
-
-  #[test]
-  fn reset_forces_the_next_send() {
-    let mut gate = SyncGate::default();
-    gate.should_send(&track(10, true), secs(100));
-    gate.reset();
-    assert!(gate.should_send(&track(11, true), secs(101)));
   }
 
   #[test]

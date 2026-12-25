@@ -4,7 +4,7 @@ use crate::i18n::I18n;
 use crate::screens::chrome::{tip, tips};
 use crate::theme::icons;
 use crate::widgets::button::icon_flat;
-use iced::widget::{column, container, mouse_area, row, space, stack, text};
+use iced::widget::{column, container, mouse_area, row, space, stack};
 use iced::window::{self, Direction};
 use iced::{Element, Fill, Length, Point, Size, mouse};
 use serde::{Deserialize, Serialize};
@@ -495,20 +495,6 @@ fn bar_button<'a>(glyph: &'a str, action: Action, label: String) -> Element<'a, 
     icon_flat(glyph, Some(action), BAR_BUTTON_WIDTH, BAR_HEIGHT),
     label,
   )
-}
-
-/// Title area of the bar: it moves the window.
-#[must_use]
-pub fn title_zone<'a>(title: &'a str) -> Element<'a, Action> {
-  mouse_area(
-    container(text(title).size(13))
-      .padding([10, 12])
-      .width(Fill)
-      .height(BAR_HEIGHT),
-  )
-  .on_press(Action::Drag)
-  .on_double_click(Action::ToggleMaximize)
-  .into()
 }
 
 /// Empty area that moves the window.

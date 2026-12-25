@@ -1034,9 +1034,8 @@ pub fn drive_app() -> App {
   };
   let mut app =
     App::new(PersistedWindowState::default(), settings, I18n::default()).with_data(data);
-  // The spinner shape comes from the clock otherwise; a pinned clock keeps the renders reproducible.
+  // The spinner shape comes from the clock otherwise; a fixed seed keeps the renders reproducible.
   app.spinner_seed = 1;
-  app.visuals.pinned_clock = true;
   app.ui.home.trending = tracks(16..24);
   app.ui.home.started = true;
   app.player.queue = tracks(0..12);

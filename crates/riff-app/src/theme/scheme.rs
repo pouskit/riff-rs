@@ -15,28 +15,12 @@ use material_colors::theme::ThemeBuilder;
 /// Source color of a fresh Riff (`app.js:594`, `:183`, `:817`). The lavender `rgb(180, 159, 224)` of the captures comes
 /// from the `#7342D7` accent of the user's profile, not from this default.
 pub const DEFAULT_SOURCE: Rgb = Rgb::new(0x52, 0x47, 0xD1);
-/// Riff's dark background (`--page-solid`).
-pub const DARK_SURFACE: Rgb = Rgb::new(0x12, 0x12, 0x12);
 
 /// M3 scheme generated from a source color.
 #[must_use]
 pub fn from_source(source: Rgb, dark: bool) -> Scheme {
   let schemes = ThemeBuilder::with_source(source).build().schemes;
   if dark { schemes.dark } else { schemes.light }
-}
-
-/// Scheme of the accent-color theme: Riff's dark background, primary equal to the accent when the contrast allows it.
-#[must_use]
-pub fn from_accent(accent: Rgb, dark: bool) -> Scheme {
-  let mut scheme = from_source(accent, dark);
-  if dark {
-    scheme.surface = DARK_SURFACE;
-    scheme.background = DARK_SURFACE;
-  }
-  if contrast::ratio(scheme.on_primary, accent) >= contrast::REQUIRED_RATIO {
-    scheme.primary = accent;
-  }
-  scheme
 }
 
 /// Palette style of the settings page (`PALETTE_STYLES`, `app.js:1099`).
@@ -351,14 +335,6 @@ mod tests {
   /// Lavender of the captures, test accent.
   const LAVENDER: Rgb = Rgb::new(0xB4, 0x9E, 0xE0);
 
-  #[test]
-  fn default_scheme_uses_the_colors_of_riff() {
-    let scheme = from_accent(LAVENDER, true);
-    assert_eq!(scheme.primary, LAVENDER);
-    assert_eq!(scheme.surface, DARK_SURFACE);
-    assert_eq!(scheme.background, DARK_SURFACE);
-  }
-
   const DEFAULT_STYLE: ThemeStyle = ThemeStyle {
     brightness: 20,
     intensity: 85,
@@ -545,30 +521,6 @@ mod tests {
         }
       }
     }
-  }
-
-  #[test]
-  fn accent_schemes_pass_the_contrast_check_in_both_modes() {
-    for accent in [
-      LAVENDER,
-      Rgb::new(0x52, 0x47, 0xD1),
-      Rgb::new(0xFF, 0xD5, 0x00),
-      Rgb::new(0x10, 0x10, 0x10),
-    ] {
-      for dark in [true, false] {
-        assert_eq!(
-          contrast::check(&from_accent(accent, dark)),
-          Ok(()),
-          "{accent} dark={dark}"
-        );
-      }
-    }
-  }
-
-  #[test]
-  fn an_accent_without_contrast_does_not_become_the_primary() {
-    let accent = Rgb::new(0x52, 0x47, 0xD1);
-    assert_ne!(from_accent(accent, true).primary, accent);
   }
 
   #[test]

@@ -3,7 +3,6 @@
 use crate::images::Decoded;
 use image::RgbaImage;
 use image::imageops::{self, FilterType};
-use std::sync::Arc;
 
 /// Width of the downscaled image: the blur removes the details, the display stretches it without visible loss.
 pub const TARGET_WIDTH: u32 = 200;
@@ -299,9 +298,6 @@ fn immersive_canvas(width: u32, height: u32, rgba: &[u8], key: &BlurKey) -> Opti
     rgba: out,
   })
 }
-
-/// Shared result.
-pub type Blurred = Arc<Decoded>;
 
 #[cfg(test)]
 mod tests {

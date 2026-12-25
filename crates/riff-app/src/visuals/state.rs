@@ -226,8 +226,6 @@ pub struct VisualState {
   pub unthrottled: bool,
   /// Startup frames remaining, see [`DRIVER_WARMUP_FRAMES`].
   pub warmup_frames: u32,
-  /// The bench pins `App::now`: widgets that redraw themselves must draw at that instant, not at the real one.
-  pub pinned_clock: bool,
 }
 
 impl Default for VisualState {
@@ -248,7 +246,6 @@ impl Default for VisualState {
       hero_bg: Layer::default(),
       unthrottled: false,
       warmup_frames: 0,
-      pinned_clock: false,
     }
   }
 }
