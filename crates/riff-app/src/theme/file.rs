@@ -1,11 +1,13 @@
 //! Native theme files: `<themes folder>/native/*.json`.
 
-use crate::theme::contrast::{self, ContrastError};
+use crate::i18n::I18n;
+use crate::theme::contrast::{self, ContrastError, REQUIRED_RATIO};
 use crate::theme::scheme;
 use material_colors::color::Rgb;
 use material_colors::scheme::Scheme;
 use serde::Deserialize;
 use std::collections::HashMap;
+use std::fmt;
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -13,16 +15,60 @@ use std::path::{Path, PathBuf};
 pub const NATIVE_DIR: &str = "native";
 
 /// Errors of a theme file.
-#[derive(Debug, Clone, PartialEq, thiserror::Error)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum ThemeError {
-  #[error("JSON invalide : {0}")]
   Json(String),
-  #[error("malformed color for {field}: {value}")]
   BadColor { field: String, value: String },
-  #[error("unknown M3 role: {0}")]
   UnknownRole(String),
-  #[error(transparent)]
-  Contrast(#[from] ContrastError),
+  Contrast(ContrastError),
+  InvalidId(String),
+  TooLarge(u64),
+  Unreadable(String),
+}
+
+impl ThemeError {
+  /// The message shown, in the language of the app. The technical cause stays as it is.
+  #[must_use]
+  pub fn message(&self, i18n: &I18n) -> String {
+    match self {
+      Self::Json(reason) => i18n.t("Invalid JSON: {reason}").replace("{reason}", reason),
+      Self::BadColor { field, value } => i18n
+        .t("{field}: \"{value}\" is not a #RRGGBB color.")
+        .replace("{field}", field)
+        .replace("{value}", value),
+      Self::UnknownRole(role) => i18n.t("Unknown M3 role: {role}").replace("{role}", role),
+      Self::Contrast(err) => i18n
+        .t("Contrast too low: {pair} is {ratio}:1, it needs at least {required}:1. Change one of these two colors.")
+        .replace("{pair}", err.pair)
+        .replace("{ratio}", &format!("{:.2}", err.ratio))
+        .replace("{required}", &REQUIRED_RATIO.to_string()),
+      Self::InvalidId(id) => i18n
+        .t("Invalid theme identifier: {name}")
+        .replace("{name}", id),
+      Self::TooLarge(size) => i18n
+        .t("Theme file too large: {size} bytes (maximum {max})")
+        .replace("{size}", &size.to_string())
+        .replace("{max}", &MAX_THEME_BYTES.to_string()),
+      Self::Unreadable(reason) => i18n
+        .t("Could not read the theme: {reason}")
+        .replace("{reason}", reason),
+    }
+  }
+}
+
+/// In English, for the logs and the developer page.
+impl fmt::Display for ThemeError {
+  fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+    f.write_str(&self.message(&I18n::default()))
+  }
+}
+
+impl std::error::Error for ThemeError {}
+
+impl From<ContrastError> for ThemeError {
+  fn from(error: ContrastError) -> Self {
+    Self::Contrast(error)
+  }
 }
 
 /// Mode of a theme.
@@ -159,39 +205,38 @@ pub const MAX_THEME_BYTES: u64 = 64 * 1024;
 ///
 /// # Errors
 /// Empty identifier, or one with a separator or `..`.
-pub fn validate_id(id: &str) -> Result<(), String> {
+pub fn validate_id(id: &str) -> Result<(), ThemeError> {
   if id.is_empty() || id.contains(['/', '\\', ':']) || id.contains("..") {
-    return Err(format!("invalid theme identifier: {id}"));
+    return Err(ThemeError::InvalidId(id.to_string()));
   }
   Ok(())
 }
 
 /// Reads a theme file after checking its size.
-fn read_capped(path: &Path) -> Result<String, String> {
-  let size = fs::metadata(path).map_err(|err| err.to_string())?.len();
+fn read_capped(path: &Path) -> Result<String, ThemeError> {
+  let unreadable = |err: std::io::Error| ThemeError::Unreadable(err.to_string());
+  let size = fs::metadata(path).map_err(unreadable)?.len();
   if size > MAX_THEME_BYTES {
-    return Err(format!(
-      "theme file too large: {size} bytes (maximum {MAX_THEME_BYTES})"
-    ));
+    return Err(ThemeError::TooLarge(size));
   }
-  fs::read_to_string(path).map_err(|err| err.to_string())
+  fs::read_to_string(path).map_err(unreadable)
 }
 
 /// Reads the native theme with identifier `id`. The identifier comes from the settings: it never leaves the folder.
 ///
 /// # Errors
 /// Invalid identifier, unreadable file or rejected theme, with the reason.
-pub fn load(themes_dir: &Path, id: &str) -> Result<LoadedTheme, String> {
+pub fn load(themes_dir: &Path, id: &str) -> Result<LoadedTheme, ThemeError> {
   validate_id(id)?;
   let raw = read_capped(&themes_dir.join(NATIVE_DIR).join(format!("{id}.json")))?;
-  parse(&raw).map_err(|err| err.to_string())
+  parse(&raw)
 }
 
 /// State of a theme in the list.
 #[derive(Debug, Clone, PartialEq)]
 pub enum ThemeStatus {
   Valid(Box<LoadedTheme>),
-  Refused(String),
+  Refused(ThemeError),
   /// Former Riff CSS theme: not importable.
   Incompatible,
 }
@@ -214,7 +259,7 @@ pub fn list_themes(themes_dir: &Path, css_names: &[String]) -> Vec<ThemeEntry> {
   paths.sort();
   let native = paths.iter().filter_map(|path| {
     let id = path.file_stem()?.to_string_lossy().into_owned();
-    let parsed = read_capped(path).and_then(|raw| parse(&raw).map_err(|err| err.to_string()));
+    let parsed = read_capped(path).and_then(|raw| parse(&raw));
     Some(match parsed {
       Ok(theme) => ThemeEntry {
         id,
@@ -367,10 +412,9 @@ mod tests {
   fn load_refuses_an_identifier_that_leaves_the_folder() {
     let dir = std::env::temp_dir();
     for id in ["../secret", "a/b", "a\\b", ".."] {
-      assert!(
-        load(&dir, id)
-          .unwrap_err()
-          .starts_with("invalid theme identifier"),
+      assert_eq!(
+        load(&dir, id),
+        Err(ThemeError::InvalidId(id.to_string())),
         "{id}"
       );
     }
@@ -384,11 +428,10 @@ mod tests {
     let file = std::fs::File::create(native.join("gros.json")).unwrap();
     file.set_len(MAX_THEME_BYTES + 1).unwrap();
     drop(file);
-    assert!(load(&dir, "gros").unwrap_err().contains("too large"));
+    let refused = ThemeError::TooLarge(MAX_THEME_BYTES + 1);
+    assert_eq!(load(&dir, "gros"), Err(refused.clone()));
     let entries = list_themes(&dir, &[]);
-    assert!(
-      matches!(&entries[0].status, ThemeStatus::Refused(reason) if reason.contains("too large"))
-    );
+    assert!(matches!(&entries[0].status, ThemeStatus::Refused(reason) if *reason == refused));
   }
 
   #[test]

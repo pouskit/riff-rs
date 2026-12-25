@@ -84,7 +84,7 @@ async fn served(
         }
         body
       }
-      Err(failure) => return failed(failure, "Page not found"),
+      Err(failure) => return failed(core, failure, "Page not found"),
     },
   };
   mark_cached(&mut body, "tracks");

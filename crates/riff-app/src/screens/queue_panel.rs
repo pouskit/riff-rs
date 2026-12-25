@@ -208,7 +208,7 @@ fn entry_row<'a>(
   if marked {
     room -= metrics::MARK_ICON + metrics::ROW_GAP;
   }
-  let artist = track.artist.as_deref().unwrap_or_default();
+  let artist = app.i18n.name(track.artist.as_deref().unwrap_or_default());
   let second = match added_by(app, Some(index)) {
     Some(by) => format!("{artist} · {by}"),
     None => artist.to_string(),
@@ -223,7 +223,7 @@ fn entry_row<'a>(
   };
   let info = column![
     line(
-      track.title_text(),
+      app.i18n.name(track.title_text()),
       metrics::TITLE_TEXT,
       fonts::MEDIUM,
       c.on_surface

@@ -3,6 +3,7 @@
 use crate::core::Core;
 use crate::net::Http;
 use crate::paths;
+use crate::persist;
 use crate::reply::{CoreResult, Params, Reply, json_response, text_response};
 use crate::util::{clean_track_id, encode_uri_component, http_get_json, now_millis, sha1_hex};
 use bytes::Bytes;
@@ -136,7 +137,7 @@ pub async fn brand_icon(core: &Core, params: Params) -> CoreResult {
     && let Ok(svg_text) = resp.text().await
     && svg_text.contains("<svg")
   {
-    let _ = fs::write(&cached_file, svg_text.as_bytes());
+    let _ = persist::write_atomic(&cached_file, svg_text.as_bytes());
     return Ok(Reply::buffered(
       200,
       vec![
@@ -210,7 +211,7 @@ pub async fn lookup_cover_art(core: &Core, artist: &str, title: &str) -> Option<
   if bytes.len() < 500 {
     return None;
   }
-  fs::write(&dest, &bytes).ok()?;
+  persist::write_atomic(&dest, &bytes).ok()?;
   Some(dest)
 }
 
@@ -270,7 +271,7 @@ pub async fn image_proxy(core: &Core, params: Params) -> CoreResult {
     .await;
 
     if let Some(data) = fetched {
-      let _ = fs::write(&cache_path, &data);
+      let _ = persist::write_atomic(&cache_path, &data);
       buffer = Some(data);
     } else if !host.is_empty()
       && let Ok(mut guard) = core.caches.thumb_host_fails.lock()

@@ -544,7 +544,11 @@ pub fn modal(app: &App) -> Option<Element<'_, Message>> {
     ),
     Modal::AddToPlaylist { tracks } => {
       let subtitle = match tracks.as_slice() {
-        [one] => format!("{} • {}", one.title_text(), one.artist_text()),
+        [one] => format!(
+          "{} • {}",
+          app.i18n.name(one.title_text()),
+          app.i18n.name(&one.artist_text())
+        ),
         many => app
           .i18n
           .count(many.len(), "1 track selected", "{count} tracks selected"),
@@ -728,11 +732,11 @@ fn versions<'a>(app: &'a App, track: &'a Track, found: &'a VersionList) -> Eleme
         .iter()
         .enumerate()
         .map(|(rank, version)| {
-          let mut detail = version.artist_text();
+          let mut detail = app.i18n.name(&version.artist_text()).to_string();
           if let Some(seconds) = version.duration.filter(|seconds| *seconds > 0.0) {
             detail = format!("{detail} • {}", format_duration(seconds));
           }
-          let name = version.title_text().to_string();
+          let name = app.i18n.name(version.title_text()).to_string();
           named_key("version", &rank, entry(name, detail, version.id.as_deref()))
         })
         .collect(),
@@ -849,7 +853,11 @@ fn track_art_window<'a>(app: &'a App, track: &'a Track) -> Element<'a, Message> 
     }
   }
   sized_modal(
-    format!("{} {}", app.i18n.t("Art:"), track.title_text()),
+    format!(
+      "{} {}",
+      app.i18n.t("Art:"),
+      app.i18n.name(track.title_text())
+    ),
     column![
       art_row(
         app,

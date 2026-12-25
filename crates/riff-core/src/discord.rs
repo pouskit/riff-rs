@@ -67,30 +67,53 @@ struct Handle {
   connected: Arc<AtomicBool>,
 }
 
+impl Handle {
+  fn set_enabled(&self, enabled: bool) {
+    self.enabled.store(enabled, Ordering::SeqCst);
+    let _ = self.tx.send(Msg::SetEnabled(enabled));
+  }
+}
+
+/// Opens the pipe of Discord and shakes hands. Replaced in tests: they never reach a real Discord.
+type Dial = Box<dyn Fn() -> BoxFuture<'static, Option<(Conn, String)>> + Send + Sync>;
+
 static HANDLE: OnceLock<Handle> = OnceLock::new();
 
 /// Starts the task and attempts the first connection (equivalent of `initRPC()` in `createWindow`).
 /// Starts the client. `spawn` runs the background task on the application runtime.
-pub fn init(spawn: impl FnOnce(BoxFuture<'static, ()>)) {
+/// `enabled` is the setting at startup: off, Discord is not contacted until [`set_enabled`].
+pub fn init(enabled: bool, spawn: impl FnOnce(BoxFuture<'static, ()>)) {
   HANDLE.get_or_init(|| {
-    let (tx, rx) = mpsc::unbounded_channel();
-    let enabled = Arc::new(AtomicBool::new(true));
-    let connected = Arc::new(AtomicBool::new(false));
-    let worker = Worker {
-      enabled: enabled.clone(),
-      connected: connected.clone(),
-      conn: None,
-      last_track: None,
-      retry_at: None,
-      destroyed_at: None,
-    };
-    spawn(worker.run(rx).boxed());
-    Handle {
-      tx,
-      enabled,
-      connected,
-    }
+    let dial: Dial = Box::new(|| {
+      async {
+        let id = std::env::var("RIFF_DISCORD_CLIENT_ID").unwrap_or_else(|_| CLIENT_ID.to_string());
+        handshake(&id).await
+      }
+      .boxed()
+    });
+    start(enabled, dial, spawn)
   });
+}
+
+fn start(enabled: bool, dial: Dial, spawn: impl FnOnce(BoxFuture<'static, ()>)) -> Handle {
+  let (tx, rx) = mpsc::unbounded_channel();
+  let enabled = Arc::new(AtomicBool::new(enabled));
+  let connected = Arc::new(AtomicBool::new(false));
+  let worker = Worker {
+    dial,
+    enabled: enabled.clone(),
+    connected: connected.clone(),
+    conn: None,
+    last_track: None,
+    retry_at: None,
+    destroyed_at: None,
+  };
+  spawn(worker.run(rx).boxed());
+  Handle {
+    tx,
+    enabled,
+    connected,
+  }
 }
 
 fn send(msg: Msg) {
@@ -111,9 +134,8 @@ pub fn clear() {
 
 pub fn set_enabled(enabled: bool) {
   if let Some(h) = HANDLE.get() {
-    h.enabled.store(enabled, Ordering::SeqCst);
+    h.set_enabled(enabled);
   }
-  send(Msg::SetEnabled(enabled));
 }
 
 pub fn get_enabled() -> bool {
@@ -302,6 +324,7 @@ async fn push_track(c: &mut Conn, info: &Value) -> bool {
 }
 
 struct Worker {
+  dial: Dial,
   enabled: Arc<AtomicBool>,
   connected: Arc<AtomicBool>,
   conn: Option<Conn>,
@@ -312,7 +335,9 @@ struct Worker {
 
 impl Worker {
   async fn run(mut self, mut rx: mpsc::UnboundedReceiver<Msg>) {
-    self.connect().await;
+    if self.is_enabled() {
+      self.connect().await;
+    }
     loop {
       let retry = self.retry_at;
       tokio::select! {
@@ -403,8 +428,7 @@ impl Worker {
     if let Some(t) = self.destroyed_at.take() {
       tokio::time::sleep(SETTLE_DELAY.saturating_sub(t.elapsed())).await;
     }
-    let id = std::env::var("RIFF_DISCORD_CLIENT_ID").unwrap_or_else(|_| CLIENT_ID.to_string());
-    match timeout(IO_TIMEOUT * 2, handshake(&id)).await {
+    match timeout(IO_TIMEOUT * 2, (self.dial)()).await {
       Ok(Some((conn, user))) => {
         tracing::info!("[Discord RPC] Connected as {user}");
         self.conn = Some(conn);
@@ -631,6 +655,7 @@ fn clean(s: &str) -> String {
 #[cfg(test)]
 mod tests {
   use super::*;
+  use std::sync::atomic::AtomicUsize;
 
   #[test]
   fn clean_pads_and_truncates() {
@@ -873,6 +898,25 @@ mod tests {
     assert_eq!(coalesce(Msg::Clear, &mut empty), [Msg::Clear]);
   }
 
+  #[tokio::test(start_paused = true)]
+  async fn a_presence_off_at_startup_contacts_discord_only_once_enabled() {
+    let dials = Arc::new(AtomicUsize::new(0));
+    let counted = Arc::clone(&dials);
+    let dial: Dial = Box::new(move || {
+      counted.fetch_add(1, Ordering::SeqCst);
+      async { None }.boxed()
+    });
+    let handle = start(false, dial, |task| {
+      tokio::spawn(task);
+    });
+    // Longer than a reconnection delay: the clock is paused, nothing is really waited.
+    tokio::time::sleep(RECONNECT_DELAY * 4).await;
+    assert_eq!(dials.load(Ordering::SeqCst), 0);
+    handle.set_enabled(true);
+    tokio::time::sleep(Duration::from_millis(1)).await;
+    assert_eq!(dials.load(Ordering::SeqCst), 1);
+  }
+
   /// Needs an open Discord; briefly changes the user presence.
   #[tokio::test]
   #[ignore]
@@ -902,7 +946,7 @@ mod tests {
       }
       false
     }
-    init(|task| {
+    init(true, |task| {
       tokio::spawn(task);
     });
     assert!(wait_for(true).await, "connected at startup");

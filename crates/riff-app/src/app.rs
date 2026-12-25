@@ -12,6 +12,7 @@ use crate::backups;
 use crate::bench::{
   BLUR_MAX_MICROS, LatencyLog, SceneArgs, SceneFrames, ScrollBench, VIEW_COUNT, finish_scene_after,
 };
+use crate::code_editor::EditorError;
 use crate::core_sub;
 use crate::download_ui::{self, DownloadMessage};
 use crate::explore::ExploreMessage;
@@ -513,6 +514,8 @@ pub enum Effect {
   ActivatePlugin(Box<riff_plugins::PluginSource>),
   DeactivatePlugin(String),
   RemovePlugin(String),
+  /// Once the last thread of a removed plugin has ended: its `stop()` may write the state again.
+  ErasePluginState(String),
   PickPlugins,
   OpenPluginsFolder,
   OpenToolsFolder,
@@ -1195,7 +1198,7 @@ impl App {
           update_install::InstallEvent::Verifying => update_install::InstallState::Verifying,
           update_install::InstallEvent::Launched => update_install::InstallState::Launched,
           update_install::InstallEvent::Failed(error) => {
-            update_install::InstallState::Failed(error.to_string())
+            update_install::InstallState::Failed(error.message(&self.i18n))
           }
         };
         Vec::new()
@@ -2599,7 +2602,9 @@ impl Program {
     }
     if let Some(id) = app.settings.native_theme.clone() {
       // Read before the first frame: no visible switch from the default theme.
-      let loaded = file::load(&paths::themes_dir(), &id).map(Box::new);
+      let loaded = file::load(&paths::themes_dir(), &id)
+        .map(Box::new)
+        .map_err(|err| err.to_string());
       app.update(Message::ThemeFileLoaded(id, loaded));
     }
     let (backend, audio_events) = Backend::new().expect("audio control thread");
@@ -4123,14 +4128,14 @@ fn run(effect: Effect, backend: &Arc<Backend>) -> Task<Message> {
         loaded.unwrap_or_else(|err| Err(err.to_string())),
       ))
     }),
+    Effect::ErasePluginState(file) => Task::future(tokio::task::spawn_blocking(move || {
+      riff_plugins::store::erase_state(&crate::plugins::state_dir(), &file);
+    }))
+    .discard(),
     Effect::RemovePlugin(file) => {
       let name = file.clone();
       Task::future(tokio::task::spawn_blocking(move || {
-        riff_plugins::store::remove(
-          &crate::plugins::plugins_dir(),
-          &crate::plugins::state_dir(),
-          &file,
-        )
+        riff_plugins::store::remove(&crate::plugins::plugins_dir(), &file)
       }))
       .map(move |result| {
         Message::Plugin(PluginMessage::Removed(
@@ -4169,7 +4174,7 @@ fn run(effect: Effect, backend: &Arc<Backend>) -> Task<Message> {
       .map(move |result| {
         Message::Editor(crate::code_editor::EditorMessage::Opened(
           opened.clone(),
-          result.unwrap_or_else(|err| Err(err.to_string())),
+          result.unwrap_or_else(|err| Err(EditorError::Io(err.to_string()))),
         ))
       })
     }
@@ -4183,7 +4188,7 @@ fn run(effect: Effect, backend: &Arc<Backend>) -> Task<Message> {
       .map(move |result| {
         Message::Editor(crate::code_editor::EditorMessage::Saved(
           saved.clone(),
-          result.unwrap_or_else(|err| Err(err.to_string())),
+          result.unwrap_or_else(|err| Err(EditorError::Io(err.to_string()))),
         ))
       })
     }
@@ -4197,7 +4202,7 @@ fn run(effect: Effect, backend: &Arc<Backend>) -> Task<Message> {
       .map(move |result| {
         Message::ThemeEditor(crate::theme_editor::ThemeEditorMessage::Loaded(
           read.clone(),
-          result.unwrap_or_else(|err| Err(err.to_string())),
+          result.unwrap_or_else(|err| Err(EditorError::Io(err.to_string()))),
         ))
       })
     }
@@ -4213,7 +4218,7 @@ fn run(effect: Effect, backend: &Arc<Backend>) -> Task<Message> {
         let (id, saved) = match result {
           Ok(Ok(done)) => done,
           Ok(Err(err)) => (String::new(), Err(err)),
-          Err(err) => (String::new(), Err(err.to_string())),
+          Err(err) => (String::new(), Err(EditorError::Io(err.to_string()))),
         };
         Message::ThemeEditor(crate::theme_editor::ThemeEditorMessage::Saved(id, saved))
       })
@@ -5183,7 +5188,9 @@ fn run(effect: Effect, backend: &Arc<Backend>) -> Task<Message> {
       Task::future(load_language(Arc::clone(backend), lang)).map(Message::LanguageLoaded)
     }
     Effect::LoadThemeFile(id) => Task::future(async move {
-      let loaded = file::load(&paths::themes_dir(), &id).map(Box::new);
+      let loaded = file::load(&paths::themes_dir(), &id)
+        .map(Box::new)
+        .map_err(|err| err.to_string());
       Message::ThemeFileLoaded(id, loaded)
     }),
   }

@@ -46,7 +46,7 @@ pub(super) fn refused(error: &str) -> CoreResult {
   json_response(400, &json!({ "success": false, "error": error }))
 }
 
-pub(super) fn failed(failure: PageError, missing: &str) -> CoreResult {
+pub(super) fn failed(core: &Core, failure: PageError, missing: &str) -> CoreResult {
   let (status, body) = match failure {
     PageError::NotFound => (
       404,
@@ -54,7 +54,7 @@ pub(super) fn failed(failure: PageError, missing: &str) -> CoreResult {
     ),
     PageError::Failed(YtmFailure::Offline) => (
       503,
-      json!({ "success": false, "offline": true, "error": "Offline: no internet connection" }),
+      json!({ "success": false, "offline": true, "error": core.net.offline_error() }),
     ),
     PageError::Failed(YtmFailure::Refused) => (
       502,
@@ -265,7 +265,7 @@ pub async fn artist(core: &Core, params: Params) -> CoreResult {
       mark_cached(&mut artist, "videos");
       json_response(200, &json!({ "success": true, "artist": artist }))
     }
-    Err(failure) => failed(failure, "Artist not found"),
+    Err(failure) => failed(core, failure, "Artist not found"),
   }
 }
 
@@ -294,7 +294,7 @@ pub async fn releases(core: &Core, params: Params) -> CoreResult {
       }
       answer(items)
     }
-    Err(failure) => failed(failure.into(), ""),
+    Err(failure) => failed(core, failure.into(), ""),
   }
 }
 
@@ -466,10 +466,10 @@ fn absent(wanted: &Wanted) -> CoreResult {
 }
 
 /// What a link says when its service gives nothing to look for. `dead`: the service knows no such page.
-fn unresolved(failure: LinkFailure, dead: &'static str) -> CoreResult {
+fn unresolved(core: &Core, failure: LinkFailure, dead: &'static str) -> CoreResult {
   match failure {
-    LinkFailure::Offline => failed(PageError::Failed(YtmFailure::Offline), ""),
-    LinkFailure::Unknown => failed(PageError::NotFound, dead),
+    LinkFailure::Offline => failed(core, PageError::Failed(YtmFailure::Offline), ""),
+    LinkFailure::Unknown => failed(core, PageError::NotFound, dead),
     LinkFailure::Unread => json_response(
       502,
       &json!({
@@ -487,7 +487,7 @@ pub async fn link_track(core: &Core, params: Params) -> CoreResult {
   };
   let (title, artist, seconds) = match link_album::resolve_track(core, &link).await {
     Ok(found) => found,
-    Err(failure) => return unresolved(failure, "This track link leads nowhere"),
+    Err(failure) => return unresolved(core, failure, "This track link leads nowhere"),
   };
   match find_song_on_ytm(core, &artist, &title, seconds, 5).await {
     Ok(Some(mut track)) => {
@@ -504,7 +504,7 @@ pub async fn link_track(core: &Core, params: Params) -> CoreResult {
         "title": title
       }),
     ),
-    Err(YtmUnreachable) => failed(PageError::Failed(YtmFailure::Refused), ""),
+    Err(YtmUnreachable) => failed(core, PageError::Failed(YtmFailure::Refused), ""),
   }
 }
 
@@ -525,7 +525,7 @@ pub async fn album(core: &Core, params: Params) -> CoreResult {
     return refused("Invalid album id");
   }
   if wanted.id.starts_with("VL") && !ytm_items::is_collection_id(&wanted.id) {
-    return failed(PageError::NotFound, "Failed to load album");
+    return failed(core, PageError::NotFound, "Failed to load album");
   }
   let what = if link.is_some() || ytm_items::is_collection_id(&wanted.id) {
     wanted.id.clone()
@@ -539,7 +539,7 @@ pub async fn album(core: &Core, params: Params) -> CoreResult {
       if let Some(link) = &link {
         match link_album::resolve(core, link).await {
           Ok(named) => (wanted.title, wanted.artist) = named,
-          Err(failure) => return unresolved(failure, "This album link leads nowhere"),
+          Err(failure) => return unresolved(core, failure, "This album link leads nowhere"),
         }
       }
       match album_page(core, &wanted).await {
@@ -551,7 +551,7 @@ pub async fn album(core: &Core, params: Params) -> CoreResult {
           found
         }
         Err(PageError::NotFound) if link.is_some() => return absent(&wanted),
-        Err(failure) => return failed(failure, "Failed to load album"),
+        Err(failure) => return failed(core, failure, "Failed to load album"),
       }
     }
   };

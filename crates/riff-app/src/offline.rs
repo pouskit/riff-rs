@@ -1170,7 +1170,7 @@ impl App {
     let message = self
       .i18n
       .t("Skipped, not saved: {title}")
-      .replace("{title}", track.title_text());
+      .replace("{title}", self.i18n.name(track.title_text()));
     let forgotten = self.forget_unplayed(&track);
     let (data, offline) = (&self.data, &self.offline);
     let step = self.player.next(
