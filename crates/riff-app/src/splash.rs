@@ -1,4 +1,4 @@
-//! Startup splash: the logo outline is drawn, filled, then the black screen fades out (`runRiffSplash`, `app.js:165-215`).
+//! Startup splash: the logo outline is drawn, filled, then the black screen fades out (`runRiffSplash`).
 //!
 //! The logo is the only `path` of `riff.svg` (`M`, `C`, `Z`). Riff's dashed stroke (`stroke-dasharray` = `stroke-dashoffset` =
 //! length) only shows the start of the path: so the flattened path is drawn, cut at the visible length. `canvas::LineDash` does not
@@ -233,7 +233,7 @@ impl Splash {
     self.start.map(|start| now.saturating_duration_since(start))
   }
 
-  /// The layer is removed 420 ms after the fade starts (`app.js:174`).
+  /// The layer is removed 420 ms after the fade starts.
   #[must_use]
   pub fn finished(&self, now: Instant) -> bool {
     self.elapsed(now).is_some_and(|elapsed| {
@@ -247,7 +247,7 @@ impl Splash {
 pub struct Look {
   /// Opacity of the whole layer (`#splash`).
   pub layer_opacity: f32,
-  /// Clicks are held: true until the `hide` class (`styles.css:9696`).
+  /// Clicks are held: true until the `hide` class.
   pub blocking: bool,
   /// The logo exists: false before the start, the SVG is not loaded yet.
   pub logo_visible: bool,

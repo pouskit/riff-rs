@@ -93,7 +93,7 @@ impl VisualChoice {
   }
 }
 
-/// Sliders for a track's banner effects (`index.html`, `track-art-modal` window).
+/// Sliders for a track's banner effects (`track-art-modal` window).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ArtSlider {
   Blur,

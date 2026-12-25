@@ -435,7 +435,7 @@ impl App {
     self.start_current(None)
   }
 
-  /// Sidebar library row: `playTrack(fullTrack, [fullTrack], 0, 'sidebar-pinned')` (`app.js:27306-27309`).
+  /// Sidebar library row: `playTrack(fullTrack, [fullTrack], 0, 'sidebar-pinned')`.
   /// `fullTrack` is the favorites or history version if it exists: it is more complete.
   fn play_sidebar_track(&mut self, track: Track) -> Vec<Effect> {
     let platform = self.platform();
@@ -580,7 +580,7 @@ impl App {
       let older = self.data.record_played(&track, now_ms());
       self.history_added = Some((self.player.track_gen, older));
     }
-    // `playTrack` calls back `renderHistoryView` when the history is shown (`app.js:4572`).
+    // `playTrack` calls back `renderHistoryView` when the history is shown.
     self.entered_rows(Screen::History);
     if self
       .listen
@@ -1422,7 +1422,7 @@ impl App {
     effects
   }
 
-  /// End of the track cut: loop back in repeat mode, otherwise move to the next one (`app.js:8808`).
+  /// End of the track cut: loop back in repeat mode, otherwise move to the next one.
   fn trim_end_reached(&mut self, position: Duration) -> Option<Vec<Effect>> {
     let track = self.player.current.as_ref()?;
     let (start, end) = self.saved_trim(track)?;
@@ -2187,7 +2187,7 @@ impl App {
       self.ui.home.mixes_next = Some(empty);
     } else {
       self.ui.home.mixes_planned = job.planned();
-      // `renderMadeForYou` after `planMixes` (`app.js:25330`): the reserved cards are recreated.
+      // `renderMadeForYou` after `planMixes`: the reserved cards are recreated.
       self.recreate_made_spinners();
       self.data.daily_mixes = Some(empty);
     }
@@ -2511,7 +2511,7 @@ impl App {
       .unwrap_or_default();
     let mut effects = self.update(crate::app::Message::Navigate(Screen::Artist));
     if self.artist_motion.enabled {
-      // `renderM3Loader(el.artistTracksList)` (`app.js:11993`): the loader restarts on each opening.
+      // `renderM3Loader(el.artistTracksList)`: the loader restarts on each opening.
       self.now = Instant::now();
       self.artist_motion.start_loader(self.now);
     }
@@ -2591,7 +2591,7 @@ impl App {
     // `renderTracks(el.artistTracksList, ...)`: the rows are created when the page arrives.
     self.entered_rows(Screen::Artist);
     if badge_shown && self.artist_motion.enabled {
-      // `classList.toggle('hidden', !isVerified)` (`app.js:12060`): the badge becomes visible, its cycle starts from zero.
+      // `classList.toggle('hidden', !isVerified)`: the badge becomes visible, its cycle starts from zero.
       self.now = Instant::now();
       self.artist_motion.start_badge(self.now);
     }
@@ -3084,7 +3084,7 @@ impl App {
     effects
   }
 
-  /// Context menu entries of a track (`openTrackContextMenu`, `app.js:10670-10880`).
+  /// Context menu entries of a track (`openTrackContextMenu`).
   fn track_menu(
     &self,
     track: &Track,
@@ -3438,7 +3438,7 @@ impl App {
     }
   }
 
-  /// Hover background of a track row: `background-color 140ms ease` restarts from the current value (`styles.css:1589`).
+  /// Hover background of a track row: `background-color 140ms ease` restarts from the current value.
   fn fade_row(&mut self, list: ListId, index: usize, hovered: bool) {
     self.now = std::time::Instant::now();
     self.ui.row_fade.set(
@@ -4050,7 +4050,7 @@ Platform: {}
           };
         }
         mixes.mixes.push(mix);
-        // `renderMadeForYou` on each mix received (`app.js:25368`): all reserved cards are recreated.
+        // `renderMadeForYou` on each mix received: all reserved cards are recreated.
         self.recreate_made_spinners();
         vec![self.data_changed()]
       }
@@ -4069,7 +4069,7 @@ Platform: {}
             effects.push(self.data_changed());
           }
         }
-        // `renderMadeForYou` in the `finally` of `generateDailyMixes` (`app.js:25386`).
+        // `renderMadeForYou` in the `finally` of `generateDailyMixes`.
         self.recreate_made_spinners();
         if std::mem::take(&mut self.ui.home.mixes_stale) {
           effects.extend(self.generate_mixes(false));
@@ -4817,7 +4817,7 @@ Platform: {}
     }
     self.refresh_orders();
     effects.extend(self.update(crate::app::Message::Navigate(Screen::PlaylistDetail)));
-    // Already on a playlist detail: `Navigate` returns early, `openPlaylistDetail` calls `renderTracks` back (`app.js:13440`).
+    // Already on a playlist detail: `Navigate` returns early, `openPlaylistDetail` calls `renderTracks` back.
     self.entered_rows(Screen::PlaylistDetail);
     effects
   }

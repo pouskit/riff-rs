@@ -145,7 +145,7 @@ impl ScrollAnimation {
   /// Position at this instant, and true if the animation is finished.
   #[must_use]
   pub fn at(&self, now: Instant) -> (f32, bool) {
-    // `animateLyricsScroll` (`app.js:6174`): `requestAnimationFrame`, neither `force-reduced-motion` nor `body.perf` changes anything here.
+    // `animateLyricsScroll`: `requestAnimationFrame`, neither `force-reduced-motion` nor `body.perf` changes anything here.
     let t = (now.saturating_duration_since(self.started).as_secs_f32()
       / self.duration.as_secs_f32())
     .min(1.0);

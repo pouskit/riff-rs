@@ -1,4 +1,4 @@
-//! "Albums" view `#view-albums` of Riff 44.1.1 (`index.html:666`, `app.js:9481-9526`): no header, the
+//! "Albums" view `#view-albums` of Riff 44.1.1: no header, the
 //! `#saved-albums-grid` grid of saved albums, or its empty message. Dimensions are in pixels
 //! CSS convertis par [`tokens::css`] ; voir [`tokens::albums`].
 

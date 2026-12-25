@@ -1121,7 +1121,7 @@ fn a_new_search_keeps_the_loop_steps_while_a_spinner_is_still_shown() {
   searching(&mut app, "premier");
   let first = app.shape_loop;
   std::thread::sleep(Duration::from_millis(3));
-  // Restarted during the wait: the node is recreated but `stepStart` of `startButtonShapeSpinners` continues (`app.js:9946-9956`).
+  // Restarted during the wait: the node is recreated but `stepStart` of `startButtonShapeSpinners` continues.
   searching(&mut app, "deuxième");
   assert_eq!(app.shape_loop, first);
   // Same when the loader stays shown on the error.
@@ -2070,7 +2070,7 @@ fn album_and_artist_replies_start_the_fade_up_only_on_their_own_screen() {
 
 #[test]
 fn the_player_bar_like_flips_the_heart_at_once_without_toast_or_fade_off_the_liked_screen() {
-  // `toggleFavoriteTrack` (`app.js:12261`): `renderFavoritesView` only if the current view is `favorites`, no toast.
+  // `toggleFavoriteTrack`: `renderFavoritesView` only if the current view is `favorites`, no toast.
   let mut app = launched_on(Screen::Home);
   app.player.current = Some(track("a"));
   assert!(app.data.is_favorite(&track("a")));
@@ -2671,7 +2671,7 @@ fn the_artist_page_starts_its_pane_loader_and_badge_from_the_app_clock() {
   app.artist_motion.enabled = true;
   ui(&mut app, UiMessage::OpenArtist("Muse".to_string()));
   let motion = app.artist_motion;
-  // Opening: the panel enters (260 ms) and the loader restarts; the badge waits for the response (`app.js:11992`, `11993`).
+  // Opening: the panel enters (260 ms) and the loader restarts; the badge waits for the response.
   assert!(motion.pane.is_some() && motion.loader.is_some());
   assert_eq!(motion.badge, None);
   assert!(app.animation_needed(), "loader and panel entry");

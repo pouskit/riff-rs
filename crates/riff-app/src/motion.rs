@@ -16,7 +16,7 @@ use crate::visuals::state::bezier_ease;
 use iced::{Color, Point, Size};
 use std::time::{Duration, Instant};
 
-/// Global motion switches: `html.force-reduced-motion` (`app.js:1094-1097`) et `body.perf` (`app.js:17010-17014`).
+/// Global motion switches: `html.force-reduced-motion` et `body.perf`.
 /// One state per switch, read by all animations; the library tests have one per thread (no leak from one
 /// test to another), the application and the bench share a single one for the process.
 #[cfg(not(test))]
@@ -92,7 +92,7 @@ mod switches {
   }
 }
 
-/// `animation-duration` and `transition-duration` forced by `html.force-reduced-motion *` (`styles.css:182-189`).
+/// `animation-duration` and `transition-duration` forced by `html.force-reduced-motion *`.
 pub const REDUCED_DURATION_MS: f32 = 0.001;
 
 /// Reduced motion active (`html.force-reduced-motion`).
@@ -117,7 +117,7 @@ pub fn set_perf(on: bool) {
   switches::set_perf(on);
 }
 
-/// Riff rules that stop an animation: `html.force-reduced-motion *` (`styles.css:182-189`) only wins over a
+/// Riff rules that stop an animation: `html.force-reduced-motion *` only wins over a
 /// declaration without `!important`, or earlier in the sheet and less specific; `body.perf` acts through its own rules
 /// (`transition: none`, `animation: none`) and by guards in the script. Each animation says which ones target it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -155,7 +155,7 @@ impl Gate {
   }
 }
 
-/// System "reduce animations" preference (`systemPrefersReducedMotion`, `app.js:1090`). The bench forces it by
+/// System "reduce animations" preference (`systemPrefersReducedMotion`). The bench forces it by
 /// [`inject_system_preference`] so as not to depend on the machine; otherwise Windows reads `SPI_GETCLIENTAREAANIMATION`.
 #[must_use]
 pub fn system_prefers_reduced() -> bool {
@@ -168,7 +168,7 @@ pub fn inject_system_preference(value: Option<bool>) {
 }
 
 /// Applies both settings: the reduction follows the system preference as long as it has not been chosen (`getAdv('reduce_motion',
-/// systemPrefersReducedMotion())`, `app.js:1095`).
+/// systemPrefersReducedMotion())`).
 pub fn apply_settings(reduce_motion: Option<bool>, perf_mode: bool) {
   set_reduced(reduce_motion.unwrap_or_else(system_prefers_reduced));
   set_perf(perf_mode);
@@ -420,25 +420,25 @@ impl<K: Copy + PartialEq> Tracks<K> {
   }
 }
 
-/// `--hl`, `background-color`: `.18s ease` (`styles.css:7509`).
+/// `--hl`, `background-color`: `.18s ease`.
 pub const HOVER: Timing = Timing {
   duration_ms: tokens::HOVER_MS,
   curve: tokens::HOVER_CURVE,
   gate: Gate::PERF,
 };
-/// `border-radius` of the buttons: `.22s cubic-bezier(.2, 0, 0, 1)` (`styles.css:7509`).
+/// `border-radius` of the buttons: `.22s cubic-bezier(.2, 0, 0, 1)`.
 pub const RADIUS: Timing = Timing {
   duration_ms: tokens::RADIUS_MS,
   curve: tokens::RADIUS_CURVE,
   gate: Gate::PERF,
 };
-/// Lift of a card's cover: `transform 180ms ease` (`styles.css:9378`).
+/// Lift of a card's cover: `transform 180ms ease`.
 pub const CARD: Timing = Timing {
   duration_ms: tokens::CARD_MS,
   curve: tokens::CARD_CURVE,
   gate: Gate::REDUCED,
 };
-/// Hover background of a track row: `background-color 140ms ease !important` (`styles.css:1589`).
+/// Hover background of a track row: `background-color 140ms ease !important`.
 pub const ROW_HOVER: Timing = Timing {
   duration_ms: row_tokens::HOVER_MS,
   curve: row_tokens::HOVER_CURVE,
@@ -446,7 +446,7 @@ pub const ROW_HOVER: Timing = Timing {
 };
 
 /// Hover, press and ripple of a button: background and `--hl` layer on one side, radius on the other, at different durations, then the state
-/// `.pressed` (`app.js:2607-2620`) and the ripples `rippleOut` (`app.js:2622-2638`).
+/// `.pressed` and the ripples `rippleOut`.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct ControlHover {
   color: Tracks<ControlKey>,
@@ -485,8 +485,8 @@ pub struct RipplePose {
   pub alpha: f32,
 }
 
-/// Single entry point of performance mode: `body.perf` cuts the ripples (`ripple-host` at `display: none`, `styles.css:7540`;
-/// guard in the script). Reduced motion does not cut them: `rippleOut` (`styles.css:7503`, without `!important`) ends at
+/// Single entry point of performance mode: `body.perf` cuts the ripples (`ripple-host` at `display: none`;
+/// guard in the script). Reduced motion does not cut them: `rippleOut` (without `!important`) ends at
 /// the instant, see `Ripple::progress`.
 #[must_use]
 pub fn ripples_enabled() -> bool {
@@ -542,7 +542,7 @@ impl ControlHover {
     self.color.keys().count() + self.shape.keys().count() + self.presses.len() + self.ripples.len()
   }
 
-  /// `pointerdown`: `.pressed` is set (`app.js:2610`), the background rises in 180 ms (`tokens::touch::PRESS_MS`) from its current value.
+  /// `pointerdown`: `.pressed` is set, the background rises in 180 ms (`tokens::touch::PRESS_MS`) from its current value.
   pub fn press(&mut self, key: impl Into<ControlKey>, now: Instant) {
     let key = key.into();
     let from = self.press_value(key, now);
@@ -557,7 +557,7 @@ impl ControlHover {
     });
   }
 
-  /// `pointerup`: `.pressed` leaves `PRESS_MIN` after the `pointerdown` (`app.js:2615`), at the earliest now; the background goes back down
+  /// `pointerup`: `.pressed` leaves `PRESS_MIN` after the `pointerdown`, at the earliest now; the background goes back down
   /// ensuite en 180 ms (`tokens::touch::PRESS_MS`).
   pub fn release(&mut self, key: impl Into<ControlKey>, now: Instant) {
     let key = key.into();
@@ -581,7 +581,7 @@ impl ControlHover {
       .map_or(0.0, |run| run.value(now))
   }
 
-  /// Ripple at point `origin` (relative to the button) of a button of size `size` (`app.js:2625-2637`).
+  /// Ripple at point `origin` (relative to the button) of a button of size `size`.
   pub fn ripple(&mut self, key: impl Into<ControlKey>, origin: Point, size: Size, now: Instant) {
     if !ripples_enabled() {
       return;
@@ -607,7 +607,7 @@ impl ControlHover {
     }
   }
 
-  /// Ripples in progress for `key`: radius `scale(0)` towards `scale(1)` and opacity `.16` towards 0 on the same curve (`styles.css:7504`).
+  /// Ripples in progress for `key`: radius `scale(0)` towards `scale(1)` and opacity `.16` towards 0 on the same curve.
   #[must_use]
   pub fn ripples_of(&self, key: impl Into<ControlKey>, now: Instant) -> Vec<RipplePose> {
     let key = key.into();
@@ -646,7 +646,7 @@ struct PressRun {
 }
 
 impl PressRun {
-  /// `transition: none !important` of `body.perf` (`styles.css:7541`) wins over the `!important` of the `:is(...)` rule: the background is instant.
+  /// `transition: none !important` of `body.perf` wins over the `!important` of the `:is(...)` rule: the background is instant.
   fn duration_ms() -> f32 {
     effective_ms(Gate::PERF, tokens_touch::PRESS_MS)
   }
@@ -688,7 +688,7 @@ impl PressRun {
 }
 
 impl Ripple {
-  /// `rippleOut ... forwards` (`styles.css:7503`) is not `!important`: under reduction it lasts 0.001 ms and ends at opacity 0.
+  /// `rippleOut ... forwards` is not `!important`: under reduction it lasts 0.001 ms and ends at opacity 0.
   fn progress(&self, now: Instant) -> f32 {
     (now.saturating_duration_since(self.start).as_secs_f32() * 1000.0
       / effective_ms(Gate::REDUCED, tokens_touch::RIPPLE_MS))
@@ -854,7 +854,7 @@ pub fn button_key_with(
   ControlKey::new((ControlKey::new((file, label, salts)), rank))
 }
 
-/// Sets a view during `m3ContainerOpen` (`styles.css:1009-1011`).
+/// Sets a view during `m3ContainerOpen`.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct ViewPose {
   pub opacity: f32,
@@ -918,9 +918,9 @@ impl ViewMotion {
   }
 }
 
-/// Entry and exit of the fullscreen karaoke view (`.tv-karaoke`, `tvk-in` and `tvk-out`, `styles.css:6266-6292`) and orb clock
-/// of the background (`tvkOrbit1-4`, `styles.css:6365-6384`). The opening instant dates `tvk-in` and starts the orbs; the closing dates
-/// `tvk-out` and freezes the orbs (`.tvk-bg-paused`, `app.js:6852-6856`). False outside the running application (bench, tests): the view
+/// Entry and exit of the fullscreen karaoke view (`.tv-karaoke`, `tvk-in` and `tvk-out`) and orb clock
+/// of the background (`tvkOrbit1-4`). The opening instant dates `tvk-in` and starts the orbs; the closing dates
+/// `tvk-out` and freezes the orbs. False outside the running application (bench, tests): the view
 /// is set open, orbs at the first keyframe.
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
 pub struct TvkMotion {
@@ -953,7 +953,7 @@ impl TvkMotion {
   }
 
   /// The closed view finishes fading out: `tvk-out` lasts 300 ms, then `opacity: 0` stays until removal at 320 ms (`both`).
-  /// `.tv-karaoke.closing` sets `animation: tvk-out ... !important` (`styles.css:6291`): more specific than
+  /// `.tv-karaoke.closing` sets `animation: tvk-out ... !important`: more specific than
   /// `.force-reduced-motion *`, it ignores the reduction, and `body.perf` says nothing about it.
   #[must_use]
   pub fn leaving(&self, now: Instant) -> bool {
@@ -998,8 +998,8 @@ impl TvkMotion {
   }
 
   /// Seconds elapsed on the orb clock: 0 outside the running application, frozen on close. `body.perf` pauses them
-  /// (`animation-play-state: paused`, `styles.css:6359`), so at the first keyframe. Reduced motion does not stop them:
-  /// `animation: tvkOrbit1-4 ... infinite alternate !important` (`styles.css:6337-6354`) is more specific than `.force-reduced-motion *`.
+  /// (`animation-play-state: paused`), so at the first keyframe. Reduced motion does not stop them:
+  /// `animation: tvkOrbit1-4 ... infinite alternate !important` is more specific than `.force-reduced-motion *`.
   #[must_use]
   pub fn orbit_seconds(&self, now: Instant) -> f32 {
     match (self.enabled, self.opened) {
@@ -1082,7 +1082,7 @@ impl PanelTracks {
   }
 }
 
-/// Opening and closing of the fullscreen view panel: transitions of `clip-path`, `transform` and `opacity` (`styles.css:8863-8882`).
+/// Opening and closing of the fullscreen view panel: transitions of `clip-path`, `transform` and `opacity`.
 /// Both directions are transitions; `visibility` switches to `hidden` only at the end of the closing, so `visible` stays true as long as
 /// a track runs.
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
@@ -1127,7 +1127,7 @@ impl TvkPanelMotion {
     }
   }
 
-  /// `.open` set (`openTvkPanel`) or removed (`closeTvkPanel`, `app.js:7483-7494`).
+  /// `.open` set (`openTvkPanel`) or removed (`closeTvkPanel`).
   pub fn set_open(&mut self, open: bool, now: Instant) {
     if !self.enabled {
       return;
@@ -1181,7 +1181,7 @@ impl TvkPanelMotion {
   }
 }
 
-/// `opacity 180ms ease` du menu contextuel (`styles.css:10035`).
+/// `opacity 180ms ease` du menu contextuel.
 pub const MENU_FADE: Timing = Timing {
   duration_ms: menu_tokens::FADE_MS,
   curve: menu_tokens::FADE_CURVE,
@@ -1213,7 +1213,7 @@ pub struct SettingsPose {
 }
 
 /// Opening and closing of the context menu and of the settings modal (CSS transitions on `opacity` and `transform`).
-/// The menu stays in the DOM after `closeTrackContextMenu` and the settings 200 ms after `closeSettingsModal` (`app.js:13707-13720`):
+/// The menu stays in the DOM after `closeTrackContextMenu` and the settings 200 ms after `closeSettingsModal`:
 /// the views draw them as long as `menu_fading` and `settings_leaving` say so, without interaction (`pointer-events: none`).
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
 pub struct OverlayMotion {
@@ -1243,7 +1243,7 @@ impl OverlayMotion {
     }
   }
 
-  /// The menu opens: `.open` comes back (`app.js:10886`).
+  /// The menu opens: `.open` comes back.
   pub fn open_menu(&mut self, now: Instant) {
     self
       .menu
@@ -1328,7 +1328,7 @@ impl OverlayMotion {
   }
 }
 
-/// Sets the Jam panel during its transition (that of `.np-queue-panel`, `styles.css:10908-10941`).
+/// Sets the Jam panel during its transition (that of `.np-queue-panel`).
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct PanelPose {
   pub opacity: f32,
@@ -1403,7 +1403,7 @@ impl PanelMotion {
   }
 }
 
-/// Sets the connected audio card during `connectedExpand` or `connectedCollapse` (`styles.css:7585-7592`).
+/// Sets the connected audio card during `connectedExpand` or `connectedCollapse`.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct AudioPose {
   /// Starts from the height still visible from the bottom: the `clip-path: inset(top ...)` leaves `1 - top`.
@@ -1427,7 +1427,7 @@ pub struct AudioMotion {
 }
 
 impl AudioMotion {
-  /// `toggleConnectedAudio` opens the card: it leaves the hidden modal and replays everything (`app.js:14983-14987`). The panel
+  /// `toggleConnectedAudio` opens the card: it leaves the hidden modal and replays everything. The panel
   /// and the dot go from `display: none` to shown at the same instant.
   pub fn open(&mut self, now: Instant) {
     self.opened = Some(now);
@@ -1436,12 +1436,12 @@ impl AudioMotion {
     self.dot = Some(now);
   }
 
-  /// `closeConnected` sets `connected-closing` (`app.js:14961-14962`): the reveal is replaced, without resuming the path covered.
+  /// `closeConnected` sets `connected-closing`: the reveal is replaced, without resuming the path covered.
   pub fn close(&mut self, now: Instant) {
     self.closed = Some(now);
   }
 
-  /// Another `.audio-panel` becomes `.active` (`app.js:14785-14790`); the dot restarts if it is the timer's.
+  /// Another `.audio-panel` becomes `.active`; the dot restarts if it is the timer's.
   pub fn switch_panel(&mut self, now: Instant, sleep: bool) {
     self.panel = Some(now);
     if sleep {
@@ -1449,7 +1449,7 @@ impl AudioMotion {
     }
   }
 
-  /// `.active` lands on `#sleep-timer-status` (`updateSleepTimerUI`, `app.js:15335-15341`).
+  /// `.active` lands on `#sleep-timer-status` (`updateSleepTimerUI`).
   pub fn start_dot(&mut self, now: Instant) {
     self.dot = Some(now);
   }
@@ -1546,7 +1546,7 @@ impl AudioMotion {
   #[must_use]
   pub fn dot_pose(&self, now: Instant) -> DotPose {
     // `sleepDot` is `infinite`: the reduction lets it finish in one iteration (no fill, back to the base style) and
-    // `body.perf` removes it (`styles.css:9906`). In both cases: the state without animation.
+    // `body.perf` removes it. In both cases: the state without animation.
     let Some(start) = self
       .dot
       .filter(|_| !(Gate::BOTH.instant() || system_prefers_reduced()))
@@ -1723,7 +1723,7 @@ impl ColorFade {
 }
 
 /// Theme colours that Riff interpolates when `--md-sys-color-*` changes at once (the properties registered by `@property`
-/// carry no transition, `styles.css:3-7`): the `html`/`body` background and the play button background. Everything else changes
+/// carry no transition): the `html`/`body` background and the play button background. Everything else changes
 /// at once in the bench, for lack of measurement.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct ThemeFade {
@@ -1731,13 +1731,13 @@ pub struct ThemeFade {
   pub play: ColorFade,
 }
 
-/// `html`, `body`: `background-color var(--transition-emphasized)` (`styles.css:112-122`).
+/// `html`, `body`: `background-color var(--transition-emphasized)`.
 pub const THEME_BODY: Timing = Timing {
   duration_ms: tokens::THEME_BODY_MS,
   curve: tokens::THEME_BODY_CURVE,
   gate: Gate::REDUCED,
 };
-/// `.btn-play-pause`: `background-color 150ms ease` (`styles.css:3059`).
+/// `.btn-play-pause`: `background-color 150ms ease`.
 pub const THEME_PLAY: Timing = Timing {
   duration_ms: tokens::THEME_PLAY_MS,
   curve: tokens::THEME_PLAY_CURVE,
@@ -1771,7 +1771,7 @@ impl ThemeFade {
   }
 }
 
-/// `m3FadeUp` entries (`styles.css:1016-1019`): a node inserted into the DOM replays the animation, so the start instant is that of
+/// `m3FadeUp` entries: a node inserted into the DOM replays the animation, so the start instant is that of
 /// the event that recreates the list, the card or the choices. `backwards` and `both`: before the end of the offset the node is at the
 /// start frame (opacity 0), after the last frame it is at rest (`pose` is `None`).
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
@@ -1782,19 +1782,19 @@ pub struct EntryMotion {
   pub rows: Option<Instant>,
   /// Veil chosen at the start of the fade (`None`: current state, bench scenes).
   pub plain: Option<bool>,
-  /// Rows added by "load more" (`app.js:10420`): own start and rank of the first new row.
+  /// Rows added by "load more": own start and rank of the first new row.
   pub more: Option<(Instant, usize)>,
   /// Previous batch of "load more" still fading when the next one arrives: its rows keep their start.
   pub earlier: Option<(Instant, usize)>,
   /// Results artist card (`fetchArtistCardForSearch`).
   pub artist: Option<Instant>,
-  /// Playlist choices (`app.js:13543`).
+  /// Playlist choices.
   pub picks: Option<Instant>,
-  /// Sidebar library rows recreated by a tab click (`renderSidebarLibraryFeed(true)`, `app.js:27577`).
+  /// Sidebar library rows recreated by a tab click (`renderSidebarLibraryFeed(true)`).
   pub sidebar: Option<Instant>,
-  /// Settings section whose `cat-hidden` was just removed (`showSettingsCategory`, `app.js:17555`): `settingsIn`.
+  /// Settings section whose `cat-hidden` was just removed (`showSettingsCategory`): `settingsIn`.
   pub section: Option<Instant>,
-  /// Search error box created by `stopM3SearchLoaderWithError` (`app.js:9982`): `m3ErrFadeIn`.
+  /// Search error box created by `stopM3SearchLoaderWithError`: `m3ErrFadeIn`.
   pub error: Option<Instant>,
 }
 
@@ -1835,7 +1835,7 @@ impl EntryMotion {
     }
   }
 
-  /// `animation-delay: calc(min(var(--i, 0), 12) * 20ms)` of `.sb-lib-row` (`styles.css:11596`).
+  /// `animation-delay: calc(min(var(--i, 0), 12) * 20ms)` of `.sb-lib-row`.
   fn sidebar_delay_ms(rank: usize) -> f32 {
     rank.min(sidebar_tokens::ENTER_MAX_RANK) as f32 * sidebar_tokens::ENTER_STEP_MS
   }
@@ -2020,7 +2020,7 @@ impl EntryMotion {
 /// Clock of a group of home `.m3-circular-progress`: a CSS animation restarts when its node is created or the view leaves
 /// `display: none`. The start is the instant the group becomes visible (cleared when the last one disappears) or when its render
 /// recreates it (`recreate`); spinners of one render share this start. `App` holds two: the reserved cards
-/// (`renderMadeForYou`, `app.js:25391`) and the trends (`renderTrending`, `app.js:25149`), recreated by different events.
+/// (`renderMadeForYou`) and the trends (`renderTrending`), recreated by different events.
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
 pub struct SpinnerClock {
   /// False outside the running application (bench, tests): events start nothing, the scenes set the start themselves.
@@ -2072,8 +2072,8 @@ impl SpinnerClock {
   }
 }
 
-/// Height of an equalizer bar (fraction of `.sp-playing-bars`) after `elapsed_ms` of time elapsed outside pause: `spBarEq`
-/// (`styles.css:1711-1721`). Before the end of the delay the bar keeps `height: 100%`; then each iteration goes from 20 % to 100 %, the
+/// Height of an equalizer bar (fraction of `.sp-playing-bars`) after `elapsed_ms` of time elapsed outside pause: `spBarEq`.
+/// Before the end of the delay the bar keeps `height: 100%`; then each iteration goes from 20 % to 100 %, the
 /// odd iterations in reverse (`alternate`, the directed progress is `1 - p`), with `ease-in-out` on the directed progress.
 #[must_use]
 pub fn bar_height(bar: usize, elapsed_ms: f32) -> f32 {
@@ -2097,8 +2097,8 @@ pub fn bar_height(bar: usize, elapsed_ms: f32) -> f32 {
 }
 
 /// Equalizer bars of the current row (`.sp-playing-bars .bar`). The animations restart from zero when `.playing` sets the row
-/// (`highlightPlayingRow`, `app.js:11508`, on each track started and each list recreated); `body.is-playing` removed (`app.js:8699`)
-/// or `body.app-paused` pauses them at 35 % (`styles.css:1724-1727`) and they resume where they stopped. The time
+/// (`highlightPlayingRow`, on each track started and each list recreated); `body.is-playing` removed
+/// or `body.app-paused` pauses them at 35 % and they resume where they stopped. The time
 /// of playback accumulated is derived from the playback intervals, so from the `App` clock alone.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct BarsMotion {
@@ -2195,7 +2195,7 @@ impl BarsMotion {
   /// Heights of the four bars at `now`: 35 % when paused (`height: 35% !important`).
   #[must_use]
   pub fn heights(&self, now: Instant, live: bool) -> [f32; 4] {
-    // `body.perf` freezes them at 35 % (`styles.css:1725`). Under the reduction, `spBarEq` ends in one iteration without fill: back
+    // `body.perf` freezes them at 35 %. Under the reduction, `spBarEq` ends in one iteration without fill: back
     // au `height: 100%` de base, sauf en pause (`height: 35% !important`).
     if perf() || !self.running(now, live) {
       return [row_tokens::BAR_REST; 4];
@@ -2220,11 +2220,11 @@ fn span_ms(start: Instant, end: Instant) -> f32 {
 pub struct ArtistMotion {
   /// False outside the running application (bench, tests): events start nothing, the scenes set the starts themselves.
   pub enabled: bool,
-  /// `.artist-m3-cookie-badge`: `hidden` removed (`app.js:12060`) or page shown again. Without a start, angle 0.
+  /// `.artist-m3-cookie-badge`: `hidden` removed or page shown again. Without a start, angle 0.
   pub badge: Option<Instant>,
-  /// `renderM3Loader(el.artistTracksList)` (`app.js:11993`): `stepStart` and rotation reference. Without a start, first shape, angle 0.
+  /// `renderM3Loader(el.artistTracksList)`: `stepStart` and rotation reference. Without a start, first shape, angle 0.
   pub loader: Option<Instant>,
-  /// Panel shown: page opened (`app.js:11902-11918`).
+  /// Panel shown: page opened.
   pub pane: Option<Instant>,
 }
 
@@ -3371,7 +3371,7 @@ mod tests {
 
   #[test]
   fn a_bar_keeps_its_rule_height_during_the_delay_then_alternates() {
-    // `b1`: delay 0.1 s, duration 0.75 s (`styles.css:1713`). `fill-mode: none`: 100 % before the delay.
+    // `b1`: delay 0.1 s, duration 0.75 s. `fill-mode: none`: 100 % before the delay.
     assert_eq!(bar_height(0, 0.0), 1.0);
     assert_eq!(bar_height(0, 99.0), 1.0);
     assert!((bar_height(0, 100.0) - 0.2).abs() < 1e-6, "start at 20 %");
@@ -3558,7 +3558,7 @@ mod tests {
     assert!(motion.pane_running(ms(t0, 259)));
     assert_eq!(motion.pane_pose(ms(t0, 260)), None);
     assert!(!motion.pane_running(ms(t0, 260)));
-    // A new start restarts from zero (`app.js:11910-11915`).
+    // A new start restarts from zero.
     motion.start_pane(ms(t0, 1000));
     assert_eq!(
       motion.pane_pose(ms(t0, 1000)).map(|pose| pose.opacity),
@@ -3815,7 +3815,7 @@ mod tests {
     let mut hover = ControlHover::default();
     hover.press("k", t0);
     hover.release("k", ms(t0, 60));
-    // Rise in 180 ms (`ease`, `styles.css:7509`), the class leaves at 180 ms (PRESS_MIN) then falls back in 180 ms.
+    // Rise in 180 ms (`ease`), the class leaves at 180 ms (PRESS_MIN) then falls back in 180 ms.
     let rise = |t| hover.mix("k", ms(t0, t)).press;
     assert_eq!(rise(0), 0.0);
     assert!((rise(90) - bezier_ease([0.25, 0.1, 0.25, 1.0], 0.5)).abs() < 1e-5);

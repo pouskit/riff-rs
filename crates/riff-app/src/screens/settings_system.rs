@@ -116,7 +116,7 @@ impl Size {
     text: t::HEAD_BTN_TEXT,
     font: fonts::MEDIUM,
   };
-  /// "Reconnect" of "Discord RPC": `padding: 4px 10px`, 12 px (`index.html:2052`), height of `.btn-outline-pill`.
+  /// "Reconnect" of "Discord RPC": `padding: 4px 10px`, 12 px, height of `.btn-outline-pill`.
   const RECONNECT: Self = Self {
     height: t::BTN_HEIGHT,
     padding_x: tokens::css(10.0),
@@ -1954,7 +1954,7 @@ fn import_services<'a>(app: &'a App, p: Palette) -> Element<'a, Message> {
   list.into()
 }
 
-/// Discord rows of the Integrations tab (`index.html:2043-2087`) and `Import`; the others stay common. The settings
+/// Discord rows of the Integrations tab and `Import`; the others stay common. The settings
 /// of the activity take over the "Show artist in Discord status" row, which they replace, without its description:
 /// `.setting-item` margins without `.setting-hint`.
 fn integrations_row<'a>(
@@ -2177,7 +2177,7 @@ fn themes_section<'a>(app: &'a App, p: Palette) -> Element<'a, Message> {
   column![head, cards].into()
 }
 
-/// `#settings-nav-account` (`index.html:935-943`, `index.html:14-40`): 30 px avatar, username and "Account", 48 px tall.
+/// `#settings-nav-account`: 30 px avatar, username and "Account", 48 px tall.
 pub(super) fn account_nav_button<'a>(
   app: &App,
   p: Palette,

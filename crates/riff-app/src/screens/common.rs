@@ -52,7 +52,7 @@ pub fn setting_fill(on_surface: Color, base: Color, key: ControlKey) -> Color {
 }
 
 /// Pointer enter and exit of a setting row: instants of the animated hover (`ControlHover`). Omit for a row
-/// `.is-disabled` (`pointer-events: none`, `styles.css:3502-3506`).
+/// `.is-disabled` (`pointer-events: none`).
 pub fn setting_hover<'a>(
   key: ControlKey,
   row: impl Into<Element<'a, Message>>,
@@ -398,7 +398,7 @@ pub fn row_actions(list: ListId, track: &Track) -> Vec<RowAction> {
 }
 
 /// Visible buttons of a row: `.track-row .track-row-actions > button:not(.btn-fav):not(.btn-remove-from-queue)`
-/// is hidden (`styles.css:10013`). The other actions go through the context menu.
+/// is hidden. The other actions go through the context menu.
 const fn shown_in_row(action: RowAction) -> bool {
   matches!(action, RowAction::Favorite)
 }
@@ -411,7 +411,7 @@ const fn row_action_key(action: RowAction, favorite: bool) -> &'static str {
   }
 }
 
-/// Row number: `index + 1`, or `track.no` in an album (`app.js:11198`).
+/// Row number: `index + 1`, or `track.no` in an album.
 fn row_number(list: ListId, track: &Track, index: usize) -> usize {
   let album_no = (list == ListId::Album)
     .then(|| track.extra.get("no").and_then(serde_json::Value::as_u64))
@@ -495,7 +495,7 @@ fn row_thumb<'a>(
 }
 
 /// `.track-row-artist-wrap`: explicit badge then one link per artist (`renderClickableArtists`),
-/// separated by `, ` at 75 % opacity (`.artist-sep`, `styles.css:1743`). `what`: a word said before the artists.
+/// separated by `, ` at 75 % opacity. `what`: a word said before the artists.
 fn row_artist<'a>(
   roles: Roles,
   track: &Track,
@@ -561,9 +561,9 @@ pub fn fade_veil(app: &App, base: Color) -> Option<Color> {
   .then_some(base)
 }
 
-/// Track row (`createTrackRow`, `styles.css:1577-1780`): number, thumbnail, title and artist,
+/// Track row (`createTrackRow`): number, thumbnail, title and artist,
 /// duration, then the favorite button that only appears on hover. On the artist page, `#view-artist` changes the
-/// measures (`styles.css:2034-2082`), removes the number and replaces the favorite with the "..." button, always visible.
+/// measures, removes the number and replaces the favorite with the "..." button, always visible.
 pub fn track_row(app: &App, list: ListId, index: usize) -> Element<'_, Message> {
   let in_artist = matches!(list, ListId::Artist | ListId::ArtistVideos);
   let pitch = if in_artist {
@@ -602,7 +602,7 @@ pub fn track_row(app: &App, list: ListId, index: usize) -> Element<'_, Message> 
   let ui = |message: UiMessage| Message::Ui(message);
   let command = |command: TrackCommand| ui(UiMessage::RowCommand(list, index, command));
 
-  // Row measures: those of `.track-row`, or of `#view-artist .track-row` (`styles.css:2034-2068`).
+  // Row measures: those of `.track-row`, or of `#view-artist .track-row`.
   let (title_size, artist_size, duration_size, thumb, thumb_radius, pad_x, pad_y, gap, height) =
     if in_artist {
       (
@@ -647,7 +647,7 @@ pub fn track_row(app: &App, list: ListId, index: usize) -> Element<'_, Message> 
     .width(metrics::NUM_WIDTH)
     .align_x(Horizontal::Center);
   let title_color = if current { ink.primary } else { ink.on_surface };
-  // `.track-row-title`: `text-overflow: ellipsis` (`styles.css:1681`) on the column width.
+  // `.track-row-title`: `text-overflow: ellipsis` on the column width.
   let title_text = track.title_text().to_string();
   let title_height = title_size * tokens::home::H2_LINE;
   let title = responsive(move |size| {
@@ -690,7 +690,7 @@ pub fn track_row(app: &App, list: ListId, index: usize) -> Element<'_, Message> 
   );
   let favorite = app.data.is_favorite(track);
   // `.track-row-actions`: `opacity: 0` except on hover, the space stays reserved. Artist page: `opacity: 1`
-  // and only `.btn-row-more` stays displayed (`styles.css:2069-2081`, `app.js:11375`).
+  // and only `.btn-row-more` stays displayed.
   let actions = if in_artist {
     Row::new().push(tip(
       row_icon_pill(
@@ -761,7 +761,7 @@ pub fn track_row(app: &App, list: ListId, index: usize) -> Element<'_, Message> 
     line = line.push(super::offline::row_mark(app, ink, mark));
   }
   line = line.push(duration).push(actions);
-  // `#album-tracks-list .track-row` : toujours 20 px, survol `surface-container-high` (`styles.css:8650-8655`).
+  // `#album-tracks-list .track-row` : toujours 20 px, survol `surface-container-high`.
   let in_album = list == ListId::Album;
   let radius = if in_album {
     tokens::album_detail::ROW_RADIUS

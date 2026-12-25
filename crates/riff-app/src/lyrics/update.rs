@@ -23,7 +23,7 @@ use std::time::{Duration, Instant};
 
 /// Frames closer together are ignored: two windows or a fast screen keep the 60 Hz step.
 pub const MIN_TICK: Duration = Duration::from_millis(14);
-/// `body.perf` : `timestamp - lastFrameTime < 33` saute l'image (`app.js:3080`).
+/// `body.perf` : `timestamp - lastFrameTime < 33` saute l'image.
 pub const PERF_TICK: Duration = Duration::from_millis(33);
 /// Maximum gap of the smoothed position from the last engine event.
 const MAX_INTERPOLATION: f64 = 1.0;
@@ -313,7 +313,7 @@ impl App {
   }
 
   /// Translation is offered: decision 8. The core's consent is required (`translationEnabled`, off by default)
-  /// and `riff_tr_enabled`, which hides the button in Riff (`app.js:6096`). The switch never counts as consent.
+  /// and `riff_tr_enabled`, which hides the button in Riff. The switch never counts as consent.
   #[must_use]
   pub const fn translation_available(&self) -> bool {
     self.lyrics.translation_enabled && self.settings.visual.tr_enabled
@@ -431,7 +431,7 @@ impl App {
       || (self.compact_layout() && self.window.mini_lyrics)
   }
 
-  /// Shaped cover of the playback bar: `m3cEnabled` is false under `body.perf` (`app.js:16812`).
+  /// Shaped cover of the playback bar: `m3cEnabled` is false under `body.perf`.
   #[must_use]
   pub fn m3_cover_on(&self) -> bool {
     !crate::motion::perf()
@@ -440,7 +440,7 @@ impl App {
   /// A visualizer reads the analyzer: otherwise it switches to its small FFT (decision 5).
   #[must_use]
   pub fn visualizer_visible(&self) -> bool {
-    // `body.perf`: the analyzer is no longer read and the visualizers are no longer drawn (`app.js:3089`).
+    // `body.perf`: the analyzer is no longer read and the visualizers are no longer drawn.
     if self.is_minimized() || crate::motion::perf() {
       return false;
     }
@@ -456,7 +456,7 @@ impl App {
     self.layers_need_frames() || self.playbar_needs_frames() || self.theme_fade.running(self.now)
   }
 
-  /// The playback bar requests frames: the wave ripples with the clock during playback (`app.js:3453`), and the button
+  /// The playback bar requests frames: the wave ripples with the clock during playback, and the button
   /// play/pause or the position tracking has a transition in progress.
   fn playbar_needs_frames(&self) -> bool {
     if self.is_minimized() {
@@ -569,7 +569,7 @@ impl App {
     });
     self.visuals.last_tick = Some(at);
     self.visuals.freq = *freq;
-    // `body.perf`: neither analyzer reads nor visualizer drawing, the bars keep their last state (`app.js:3089`).
+    // `body.perf`: neither analyzer reads nor visualizer drawing, the bars keep their last state.
     let drawn = !crate::motion::perf();
     if drawn && self.settings.visual.bar_wave {
       if playing {
@@ -1019,7 +1019,7 @@ fn save_failed(reason: &str) -> Effect {
   Effect::Toast(format!("Failed to save lyrics: {reason}"), ToastKind::Error)
 }
 
-/// Maximum height of the bars area of the full-screen view, in CSS pixels: `clamp(52px, 8.5vh, 84px)` (`app.js:2850`).
+/// Maximum height of the bars area of the full-screen view, in CSS pixels: `clamp(52px, 8.5vh, 84px)`.
 pub const TVK_BAR_ZONE: f32 = 84.0;
 
 fn translation_failed(text: &str) -> Vec<Effect> {

@@ -1,4 +1,4 @@
-//! Shape spinners that fade into the next shape: Riff's `.m3-btn-shape-spinner` (`app.js:9944-9980`, playback button and search loader),
+//! Shape spinners that fade into the next shape: Riff's `.m3-btn-shape-spinner` (playback button and search loader),
 //! with the 11 shapes of `nextSpinnerShape` (`shapes.js:418-480`): the 4 of `shapes.js` and the 7 of `RiffSpinnerShapes`.
 //!
 //! The time comes from the `App` clock: the shape shown at an instant follows from the draw seed and the state of the shared loop
@@ -373,11 +373,11 @@ pub struct Pose {
   pub rotation: f32,
 }
 
-/// Single loop of `startButtonShapeSpinners` (`app.js:9944-9980`), shared by all the `.m3-btn-shape-spinner:not(.hidden)`:
+/// Single loop of `startButtonShapeSpinners`, shared by all the `.m3-btn-shape-spinner:not(.hidden)`:
 /// search loader, `#playbar-spinner`, `#tvk-play-spinner`, "Checking..." and "Signing in..." buttons. It only keeps
 /// `fromIdx` (position in the draw, `toIdx` is the next one) and `stepStart`: during a continuous display the pose is a
 /// pure function of `now`, so the render bench freezes any instant. Without a spinner displayed the loop does not advance
-/// (`app.js:9953`, `if (spinners.length > 0)`): [`Self::hide`] freezes the last step reached, [`Self::show`] resumes from it.
+/// (`if (spinners.length > 0)`): [`Self::hide`] freezes the last step reached, [`Self::show`] resumes from it.
 ///
 /// Known gap: Riff resets `stepStart` on the frame that crosses 1200 ms (delay under one frame per step); here the steps
 /// fall exactly every 1200 ms.
@@ -386,7 +386,7 @@ pub struct ShapeSpinnerLoop {
   /// Position of `fromIdx` in `sequence`; 0 = start shape (`spinnerHistory = [0]`), `toIdx` is already position 1.
   from_pos: usize,
   /// `stepStart`; `None` while no spinner has been displayed: the page is then inactive for more than 1.2 s and the first
-  /// step happens on the first frame (`app.js:9952-9956`).
+  /// step happens on the first frame.
   step_start: Option<Instant>,
   /// At least one spinner is displayed.
   shown: bool,
@@ -399,7 +399,7 @@ impl ShapeSpinnerLoop {
     self.shown
   }
 
-  /// First spinner appears at `at`: one step if the last one is 1200 ms old or more (`app.js:9952`), without effect if the
+  /// First spinner appears at `at`: one step if the last one is 1200 ms old or more, without effect if the
   /// loop already runs.
   pub fn show(&mut self, at: Instant) {
     if self.shown {
@@ -428,7 +428,7 @@ impl ShapeSpinnerLoop {
     }
   }
 
-  /// Pose common to all spinners at `now`. The rotation follows the page clock (`now % 3000`, `app.js:9963`), i.e.
+  /// Pose common to all spinners at `now`. The rotation follows the page clock (`now % 3000`), i.e.
   /// `now - epoch`. Before any display, the pose is that of a display starting at `now`.
   #[must_use]
   pub fn pose(&self, seed: u64, count: usize, epoch: Instant, now: Instant) -> Pose {
@@ -452,7 +452,7 @@ impl ShapeSpinnerLoop {
 }
 
 /// Pose at `now` of a loop starting at `started` on an inactive page: the first step goes from the 2nd to the 3rd shape of the draw
-/// (the 2nd is `toIdx`, chosen at load, `app.js:9946`).
+/// (the 2nd is `toIdx`, chosen at load).
 #[must_use]
 pub fn pose(seed: u64, count: usize, started: Instant, epoch: Instant, now: Instant) -> Pose {
   let mut spinners = ShapeSpinnerLoop::default();
@@ -534,7 +534,7 @@ pub fn shape_spinner<'a, Message: 'a>(side: f32, pose: Pose, color: Color) -> El
     .into()
 }
 
-/// Wait for playback (`updatePlayPauseButton`, `app.js:14030-14065`): the button takes the `.playing` look at once, then
+/// Wait for playback (`updatePlayPauseButton`): the button takes the `.playing` look at once, then
 /// `.buffering` (spinner visible, icon fading out) only if loading still lasts 500 ms later.
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
 pub struct PlayWait {
@@ -561,7 +561,7 @@ impl PlayWait {
     }
   }
 
-  /// Start of the spinner: the 500 ms debounce elapsed, `.buffering` set and `.hidden` removed (`app.js:14046-14055`).
+  /// Start of the spinner: the 500 ms debounce elapsed, `.buffering` set and `.hidden` removed.
   #[must_use]
   pub fn spinner_since(&self) -> Option<Instant> {
     self
@@ -576,7 +576,7 @@ impl PlayWait {
   }
 
   /// Faded-out part of the icon (0 = full, 1 = faded out and at scale 0.65): `transition: opacity 260ms, transform 260ms`
-  /// of `cubic-bezier(0.2, 0, 0, 1)` (`styles.css:3147-3156`), from the current value.
+  /// of `cubic-bezier(0.2, 0, 0, 1)`, from the current value.
   #[must_use]
   pub fn icon_hidden(&self, now: Instant) -> f32 {
     let fade = Duration::from_millis(tokens::PLAY_FADE_MS).as_secs_f32();

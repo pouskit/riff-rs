@@ -1,5 +1,5 @@
-//! Card revealed from bottom to top (`clip-path: inset(top -30px 0 -30px round 24px 24px 0 0)`, `connectedExpand` and `connectedCollapse`,
-//! `styles.css:7585-7586`). iced only clips to rectangles: the background is drawn here with the top corners rounded at the visible height,
+//! Card revealed from bottom to top (`clip-path: inset(top -30px 0 -30px round 24px 24px 0 0)`, `connectedExpand` and `connectedCollapse`).
+//! iced only clips to rectangles: the background is drawn here with the top corners rounded at the visible height,
 //! and the content is clipped to the visible rectangle, square corners. At rest (`visible` is `None`), the content is drawn as is.
 
 use iced::advanced::layout::{self, Layout};

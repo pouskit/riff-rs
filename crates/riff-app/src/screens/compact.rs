@@ -1,4 +1,4 @@
-//! Compact mode of the main window (`body.mini` of Riff, `styles.css:6952-7222`): 28 px title bar, then
+//! Compact mode of the main window (`body.mini` of Riff): 28 px title bar, then
 //! `.playbar` as a grid (cover, title and artist, controls, wavy line) and, when `#btn-mini-lyrics` is
 //! active, `#mini-lyrics-container` between the controls and the wavy line. Sizes follow `vmin`: see
 //! [`compact::Metrics`].
@@ -126,7 +126,7 @@ fn title_button<'a>(
       let (background, text_color) = match status {
         button::Status::Hovered => (Some(overlay(fill, roles.on_surface, 0.08)), label),
         button::Status::Pressed => (Some(overlay(fill, roles.on_surface, 0.12)), label),
-        // `body.mini.mini-lyrics-on #btn-mini-lyrics` : `color: primary` (`styles.css:7171`).
+        // `body.mini.mini-lyrics-on #btn-mini-lyrics` : `color: primary`.
         button::Status::Active | button::Status::Disabled if lit => (None, roles.primary),
         button::Status::Active | button::Status::Disabled => (None, roles.variant),
       };
@@ -232,7 +232,7 @@ fn control<'a>(
     .into()
 }
 
-/// `#btn-prev`, `#btn-next` : `surface-container-high`, texte `on-surface` (`styles.css:3010-3023`).
+/// `#btn-prev`, `#btn-next` : `surface-container-high`, texte `on-surface`.
 fn skip<'a>(glyph: &'a str, message: Message, roles: Roles, size: f32) -> Element<'a, Message> {
   control(glyph, message, size, size / 2.0, move |_, status| {
     let share = match status {
@@ -336,7 +336,7 @@ fn cover<'a>(app: &App, roles: Roles, track: &Track, side: f32) -> Element<'a, M
     .cover_of(track)
     .and_then(|url| app.images.get(&ImageKey::new(&url, SIZE_CARD)).cloned());
   if !app.m3_cover_on() || app.lyrics.tvk_open {
-    // `body.mini .artwork-wrapper` : `border-radius: var(--md-shape-corner-medium)` (`styles.css:7026`).
+    // `body.mini .artwork-wrapper` : `border-radius: var(--md-shape-corner-medium)`.
     return match picture {
       Some(handle) => image(handle)
         .width(side)
@@ -383,13 +383,13 @@ fn cover<'a>(app: &App, roles: Roles, track: &Track, side: f32) -> Element<'a, M
     mask_exterior: !immersive,
   };
   let shape = canvas(program).width(side).height(side);
-  // `#playbar-artwork-wrapper` is the cover square (`styles.css:7016`): it does not move during hover.
+  // `#playbar-artwork-wrapper` is the cover square: it does not move during hover.
   let hitbox = mouse_area(space().width(side).height(side))
     .on_enter(Message::Ui(crate::ui::UiMessage::CoverHover(true)))
     .on_exit(Message::Ui(crate::ui::UiMessage::CoverHover(false)));
   match picture {
     Some(handle) => {
-      // `imgSize = Math.ceil(currentCover * 1.06)` (`app.js:16910`) for a 70 px cover out of 120, lifted 4 px out of 120.
+      // `imgSize = Math.ceil(currentCover * 1.06)` for a 70 px cover out of 120, lifted 4 px out of 120.
       let scale = if immersive {
         1.0
       } else {
@@ -439,7 +439,7 @@ fn meta<'a>(
     .line_height(LineHeight::Relative(tokens::playbar::LINE_HEIGHT))
     .wrapping(text::Wrapping::None)
     .color(roles.on_surface);
-  // `body.mini .track-artist` : `opacity: 0.7` (`styles.css:7091`).
+  // `body.mini .track-artist` : `opacity: 0.7`.
   let artist = text(ellipsize(&artist, metrics.artist, fonts::UI, width))
     .size(metrics.artist)
     .line_height(LineHeight::Relative(tokens::playbar::LINE_HEIGHT))
@@ -571,7 +571,7 @@ fn row_height(gap: bool, active: bool) -> f32 {
   }
 }
 
-/// First line shown: the active line stays in the middle (centered `scrollTo`, `app.js:5480`), without going past the top
+/// First line shown: the active line stays in the middle (centered `scrollTo`), without going past the top
 /// or the bottom of the list. Without an active line, the list is at the top.
 fn first_line(count: usize, visible: usize, active: Option<usize>) -> usize {
   match active {
@@ -591,7 +591,7 @@ fn lyrics<'a>(app: &'a App, roles: Roles, area: f32) -> Element<'a, Message> {
     .as_ref()
     .filter(|lyrics| !lyrics.lines.is_empty() && state.layout.lines.len() == lyrics.lines.len());
   let Some(lyrics) = lines else {
-    // `.mini-lyrics-empty`: centered, `outline` at 0.6 (`styles.css:7209-7220`).
+    // `.mini-lyrics-empty`: centered, `outline` at 0.6.
     return container(
       text(app.i18n.t("No lyrics"))
         .size(compact::LINE_SIZE)
@@ -646,7 +646,7 @@ fn lyrics<'a>(app: &'a App, roles: Roles, area: f32) -> Element<'a, Message> {
     .into()
 }
 
-/// Une ligne de paroles : `.mini-lyric-line`, ses mots en `span` (`renderMiniLyrics`, `app.js:5389-5445`).
+/// Une ligne de paroles : `.mini-lyric-line`, ses mots en `span` (`renderMiniLyrics`).
 fn line<'a>(app: &'a App, roles: Roles, index: usize, active: bool) -> Element<'a, Message> {
   let state = &app.lyrics;
   let layout = &state.layout.lines[index];

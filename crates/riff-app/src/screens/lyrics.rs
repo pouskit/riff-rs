@@ -532,7 +532,7 @@ fn mix_white(color: Color, share: f32) -> Color {
   }
 }
 
-/// Pochette de `.tv-cover` : coins de 28 px et ombre `0 20px 60px rgba(0,0,0,0.5)` (`styles.css:6486-6495`).
+/// Pochette de `.tv-cover` : coins de 28 px et ombre `0 20px 60px rgba(0,0,0,0.5)`.
 fn tvk_cover(app: &App, side: f32, fade: f32) -> Element<'_, Message> {
   let track = app.player.current.as_ref();
   let url = track.and_then(|track| app.cover_of(track));
@@ -609,7 +609,7 @@ fn tvk_output(app: &App, color: Color) -> Element<'_, Message> {
   .into()
 }
 
-/// Progress bar `#tvk-squiggly-canvas` (`app.js:3521-3600`): white wave up to the position, no track nor thumb
+/// Progress bar `#tvk-squiggly-canvas`: white wave up to the position, no track nor thumb
 /// (`riff_progress_bg` absent, `no-knob`). Click and drag seek within the track.
 struct TvkScrubber {
   duration: f32,
@@ -751,7 +751,7 @@ fn tvk_side(
   let artist = track
     .and_then(|track| track.artist.clone())
     .unwrap_or_default();
-  // `.tv-karaoke.tv-idle .tv-karaoke-meta`: 60 % with lyrics only (`styles.css:6500`, `6835`).
+  // `.tv-karaoke.tv-idle .tv-karaoke-meta`: 60 % with lyrics only.
   let faded = fade
     * if app.lyrics.tvk_idle && centered.is_none() {
       k::IDLE_META_OPACITY
@@ -882,7 +882,7 @@ fn tvk_side(
     fade,
   };
   let progress_width = (page * 0.28).clamp(220.0, 400.0);
-  // The canvas is measured during the opening animation (`scale(0.96)`) and keeps that width (`app.js:2881-2888`).
+  // The canvas is measured during the opening animation (`scale(0.96)`) and keeps that width.
   let progress = container(
     canvas(scrubber)
       .width(tokens::css(progress_width * k::PROGRESS_CANVAS_SHARE))
@@ -910,7 +910,7 @@ fn tvk_side(
   .into()
 }
 
-/// Top right corner buttons (`.tv-karaoke-close`, `styles.css:8766-8778`): vocals, cover then close, 44 px, no
+/// Top right corner buttons: vocals, cover then close, 44 px, no
 /// background but behind lowered vocals.
 /// At rest (`tv-idle`) they are invisible and no longer intercept the mouse.
 fn tvk_corner(app: &App, fade: f32) -> Element<'_, Message> {
@@ -1090,7 +1090,7 @@ pub fn tvk(app: &App) -> Element<'_, Message> {
     );
   }
   layers = layers.push(tvk_corner(app, fade));
-  // `#tvk-top-hover-zone`: 320 x 70 px at the top center, opens the panel (`app.js:7495`).
+  // `#tvk-top-hover-zone`: 320 x 70 px at the top center, opens the panel.
   layers = layers.push(
     container(
       mouse_area(space().width(tokens::css(320.0)).height(tokens::css(70.0)))
@@ -1123,7 +1123,7 @@ pub fn tvk(app: &App) -> Element<'_, Message> {
   view.into()
 }
 
-/// Background of the full-screen view (`#tvk-ambient-bg`, `styles.css:6300-6313`): the filtered `#0d0d12` flat, the four orbs of the
+/// Background of the full-screen view: the filtered `#0d0d12` flat, the four orbs of the
 /// cover that drift, then the vignette of `.tv-karaoke::before`. The blur and color filters are precomputed in the
 /// images (`visuals::blur`).
 fn tvk_ambient(app: &App, fade: f32) -> Element<'_, Message> {
@@ -1219,7 +1219,7 @@ fn tvk_slider<'a>(
   .into()
 }
 
-/// Customization panel (`#tvk-panel`), stuck to the top of the window and centered (`.tv-karaoke .tvk-panel`, `styles.css:8839-8847`).
+/// Customization panel (`#tvk-panel`), stuck to the top of the window and centered.
 fn tvk_panel(app: &App, window: Size) -> Element<'_, Message> {
   let visual = &app.settings.visual;
   let style = &visual.tvk;
@@ -1324,7 +1324,7 @@ fn tvk_panel(app: &App, window: Size) -> Element<'_, Message> {
     ]
     .align_y(Vertical::Center),
   );
-  // `.tvk-panel-inner`: scrolling content with no bar, `max-height: min(76vh, 580px)`, padding 18/22/24 (`styles.css:8905-8912`).
+  // `.tvk-panel-inner`: scrolling content with no bar, `max-height: min(76vh, 580px)`, padding 18/22/24.
   let drawer = rgb(app.theme.scheme.surface_container_high);
   let controls = controls.padding(Padding {
     top: k::INNER_PAD_TOP,
@@ -1401,7 +1401,7 @@ fn tvk_panel(app: &App, window: Size) -> Element<'_, Message> {
       })
   });
   // `.open`: `clip-path` transitions (cut from top to bottom), `transform` (`translate3d(-50%, -18px, 0) scale(0.98)` around the
-  // top center) and `opacity`, in both directions (`styles.css:8863-8882`). The fade is a group opacity on the view background:
+  // top center) and `opacity`, in both directions. The fade is a group opacity on the view background:
   // a layer (`ScreenLayer`) replays this background (flat, orbs, vignette) at `1 - opacity` over the panel box, in its place on
   // the screen, so `panel * opacity + background * (1 - opacity)` at each pixel, orbs included. Closed, the panel no longer receives
   // events. At rest the clip `inset(0 -35px -20px -35px)` stays in place: it bounds the shadow.

@@ -26,7 +26,7 @@ pub fn tvk_font(window_width: f32) -> f32 {
   (window_width / tokens::ZOOM * 0.032).clamp(28.8, 44.8) * tokens::ZOOM
 }
 pub const LINE_HEIGHT: f32 = 1.45;
-/// `.tv-karaoke-content .lyric-line`: `line-height: 1.5` (`styles.css:6554-6560`), more precise than the `1.45` of the general rule.
+/// `.tv-karaoke-content .lyric-line`: `line-height: 1.5`, more precise than the `1.45` of the general rule.
 pub const TVK_LINE_HEIGHT: f32 = 1.5;
 pub const LINE_PADDING_Y: f32 = 8.0;
 pub const LINE_PADDING_X: f32 = 12.0;
@@ -44,8 +44,8 @@ pub const SOURCE_HEIGHT: f32 = 32.0;
 /// `updateLyricsPadding`: top and bottom margin, as a share of the area.
 const PADDING_SHARE: f32 = 0.42;
 
-/// Lyrics font: weight 600 of `.lyric-line` (`styles.css:2546`), which has no `font-family` and therefore inherits from
-/// `--font-family` (`styles.css:76`): here the interface font, so the lyrics follow the `Interface font` setting.
+/// Lyrics font: weight 600 of `.lyric-line`, which has no `font-family` and therefore inherits from
+/// `--font-family`: here the interface font, so the lyrics follow the `Interface font` setting.
 #[must_use]
 pub fn lyric_font(bold: bool) -> Font {
   Font {
@@ -346,7 +346,7 @@ pub struct LyricsState {
   pub tvk_dropdown: bool,
   /// Generation of the pending close delay: an older delayed message is stale.
   pub tvk_panel_generation: u64,
-  /// `.tv-karaoke.tv-idle`: 3 s without mouse movement, view buttons hidden (`app.js:6540-6552`).
+  /// `.tv-karaoke.tv-idle`: 3 s without mouse movement, view buttons hidden.
   pub tvk_idle: bool,
   /// Last mouse movement in the full-screen view.
   pub tvk_active: Option<std::time::Instant>,

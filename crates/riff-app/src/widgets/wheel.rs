@@ -1,7 +1,7 @@
 //! Wheel over a horizontally scrolling row: [`horizontal_wheel`] leaves the vertical wheel to the page,
 //! [`turned_wheel`] turns it into a horizontal one where nothing else scrolls.
 //!
-//! `bindHorizontalWheel` (`app.js:9783`) only takes over horizontal wheel or Shift + wheel:
+//! `bindHorizontalWheel` only takes over horizontal wheel or Shift + wheel:
 //! the vertical wheel scrolls the page even above a row. iced's `scrollable`
 //! turns every wheel event into horizontal scrolling; this container only forwards the same cases to it.
 

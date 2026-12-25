@@ -1,6 +1,6 @@
 //! Frame of the Riff 44.1.1 window: title bar, search field as a pill, buttons
-//! de plateforme et panneau central arrondi (`index.html:329-390`, `styles.css:225-440`,
-//! `10600-10690`). The dimensions are in CSS pixels converted by [`tokens::css`]; see
+//! de plateforme et panneau central arrondi.
+//! The dimensions are in CSS pixels converted by [`tokens::css`]; see
 //! [`tokens::shell`].
 //!
 //! In Riff, the sidebar occupies the full height above the playbar, then the
@@ -74,7 +74,7 @@ impl Roles {
   }
 }
 
-/// Riff `--hl` layer: `share` of `on_surface` placed on `base` (`styles.css:7501`).
+/// Riff `--hl` layer: `share` of `on_surface` placed on `base`.
 pub(super) fn overlay(base: Color, on_surface: Color, share: f32) -> Color {
   Color::from_rgb(
     on_surface.r * share + base.r * (1.0 - share),
@@ -151,7 +151,7 @@ fn titlebar(app: &App, roles: Roles) -> Element<'_, Message> {
     icons::MAXIMIZE
   };
   let [_, mini] = mini_button_specs();
-  // `#btn-mini-lyrics` only exists on screen in compact mode (`styles.css:7163`).
+  // `#btn-mini-lyrics` only exists on screen in compact mode.
   let controls = row![
     tip(
       named(
@@ -273,7 +273,7 @@ fn search_box(app: &App, roles: Roles) -> Element<'_, Message> {
       .style(move |_| container::Style::default().color(roles.variant))
       .into(),
   };
-  // `#search-icon-btn`: a click reruns the search of the typed text (`app.js:14442`).
+  // `#search-icon-btn`: a click reruns the search of the typed text.
   let mut icon = mouse_area(icon).interaction(mouse::Interaction::Pointer);
   if has_text {
     icon = icon.on_press(ui(UiMessage::SearchSubmit));

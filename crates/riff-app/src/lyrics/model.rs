@@ -1,6 +1,6 @@
 //! Lyrics model: responses of `/api/lyrics` and `/api/lyrics-words`, active line and word by position.
 //! Port de `loadSyncedLyrics`, `parseEnhancedLrcWords`, `getLineStartTime`, `updateSyncedLyricsHighlight`,
-//! `computeEstimatedWordIndex` et `updateActiveGradient` (`app.js`).
+//! `computeEstimatedWordIndex` et `updateActiveGradient`.
 
 use regex::Regex;
 use serde::Deserialize;

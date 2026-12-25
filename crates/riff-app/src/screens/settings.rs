@@ -1,4 +1,4 @@
-//! Settings `#view-settings` of Riff 44.1.1: modal window over the open page (`styles.css:7356-7480`),
+//! Settings `#view-settings` of Riff 44.1.1: modal window over the open page,
 //! category navigation on the left, `.settings-pane` panel that scrolls on the right. See [`tokens::settings`].
 
 use super::chrome::{tip, tips};
@@ -72,7 +72,7 @@ pub(super) struct Palette {
 }
 
 impl Palette {
-  /// `.setting-item.is-disabled { opacity: 0.45 }` (`styles.css:3502`): each color placed at `alpha` over the panel background.
+  /// `.setting-item.is-disabled { opacity: 0.45 }`: each color placed at `alpha` over the panel background.
   fn faded(self, alpha: f32) -> Self {
     let fade = |color: Color| home::blend(color, self.low, alpha);
     let r = self.roles;
@@ -341,7 +341,7 @@ fn slider_hints(label: &str) -> Option<(i32, [&'static str; 3])> {
     .map(|(_, default, texts)| (*default, *texts))
 }
 
-/// Labels placed on the marks (`addSliderTicks`, `app.js:18108-18126`): minimum, default value, maximum;
+/// Labels placed on the marks (`addSliderTicks`): minimum, default value, maximum;
 /// a label placed on a value already taken replaces it.
 fn tick_labels(range: (i32, i32), default: i32, texts: [&str; 3]) -> Vec<(i32, &str)> {
   let mut labels: Vec<(i32, &str)> = Vec::new();
@@ -358,7 +358,7 @@ fn tick_labels(range: (i32, i32), default: i32, texts: [&str; 3]) -> Vec<(i32, &
   labels
 }
 
-/// Beyond 20 steps, Riff keeps the original `.setting-hints`: the three texts, without marks (`app.js:18135-18138`).
+/// Beyond 20 steps, Riff keeps the original `.setting-hints`: the three texts, without marks.
 fn has_ticks(range: (i32, i32), step: i32) -> bool {
   (range.1 - range.0) / step.max(1) <= 20
 }
@@ -1451,7 +1451,7 @@ fn wide_control<'a>(app: &'a App, control: Control) -> Element<'a, Message> {
 }
 
 /// `.setting-item` whose description carries the `.setting-hint` class (or that contains an `input[type=text]`):
-/// `padding: 14px 18px` instead of `10px 16px` (`styles.css:3482-3492`, set row by row).
+/// `padding: 14px 18px` instead of `10px 16px` (set row by row).
 fn has_hint_class(label: &str) -> bool {
   matches!(
     label,
@@ -1603,7 +1603,7 @@ fn entry_body<'a>(app: &'a App, p: Palette, entry: &'static Entry) -> Element<'a
   }
 }
 
-/// `.m3-group > *`: 28 px corners at the ends of the group, 6 px between two rows (`styles.css:7481-7484`).
+/// `.m3-group > *`: 28 px corners at the ends of the group, 6 px between two rows.
 pub(super) fn row_radius(index: usize, count: usize) -> border::Radius {
   let top = if index == 0 {
     metrics::GROUP_OUTER
@@ -1623,7 +1623,7 @@ pub(super) fn row_radius(index: usize, count: usize) -> border::Radius {
   }
 }
 
-/// `.setting-item.is-disabled`: "Intensity" and "Brightness" in automatic or immersive theme mode (`app.js:1819-1827`).
+/// `.setting-item.is-disabled`: "Intensity" and "Brightness" in automatic or immersive theme mode.
 fn is_disabled(label: &str, theme_mode: &str) -> bool {
   (matches!(theme_mode, "auto" | "immersive") && matches!(label, "Intensity" | "Brightness"))
     || (!cfg!(windows) && label == "Sync Windows wallpaper")
@@ -1638,7 +1638,7 @@ fn entry_view<'a>(
 ) -> Element<'a, Message> {
   let radius = row_radius(index, count);
   let disabled = is_disabled(entry.label, app.text_pref(TextKey::ThemeMode));
-  // `.setting-item:hover { --hl: 4% }` (`styles.css:7520`): `on-surface` layer on the row background; `.is-disabled`: `pointer-events: none`.
+  // `.setting-item:hover { --hl: 4% }`: `on-surface` layer on the row background; `.is-disabled`: `pointer-events: none`.
   let key = ControlKey::new(("setting-item", entry.label));
   let background = if disabled {
     p.faded(metrics::DISABLED_OPACITY).roles.container
@@ -1801,8 +1801,8 @@ fn nav_categories() -> impl Iterator<Item = Category> {
     .filter(|category| *category != Category::Account)
 }
 
-/// `.settings-nav { min-height: calc(100vh - 210px) }` (`styles.css:11756`): taller than the window, the navigation scrolls
-/// (bar hidden, `styles.css:7260`) and the account button stays under the edge.
+/// `.settings-nav { min-height: calc(100vh - 210px) }`: taller than the window, the navigation scrolls
+/// (bar hidden) and the account button stays under the edge.
 const NAV_MIN_HEIGHT: f32 = tokens::css(870.0);
 
 /// `#view-settings .settings-nav`: `surface-container-lowest` background, left corners of the window.
@@ -1948,7 +1948,7 @@ fn pane(app: &App, p: Palette, current: Category) -> Element<'_, Message> {
   if let Some(tail) = tail {
     section = section.push(tail);
   }
-  // `settingsIn`: opacity and `translateY(6px)` of the section that just appeared (`styles.css:7349-7351`), card veil under it.
+  // `settingsIn`: opacity and `translateY(6px)` of the section that just appeared, card veil under it.
   let veil = (!app.has_backdrop()).then_some(p.low);
   let section = view_transition(section, app.entry_motion.section_pose(app.now), veil)
     .pop(0.0)
@@ -2003,7 +2003,7 @@ fn close_button<'a>(app: &App, p: Palette) -> Element<'a, Message> {
 }
 
 /// Settings window and its veil, over the page that was open. Opening and closing: `app.overlay_motion`
-/// (`#view-settings` in `opacity`, `.settings-view` in `opacity` and `transform`, `styles.css:7377-7405`). The card fade is a
+/// (`#view-settings` in `opacity`, `.settings-view` in `opacity` and `transform`). The card fade is a
 /// veil of the page color under the black veil, exact on a solid background (no group opacity in iced).
 #[must_use]
 pub fn modal(app: &App) -> Element<'_, Message> {

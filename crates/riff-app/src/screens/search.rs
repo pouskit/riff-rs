@@ -1,5 +1,5 @@
-//! Search results `#search-results-container` of Riff 44.1.1 (`index.html:621-631`,
-//! `app.js:9168-9232`, `9838-9910`, `10316-10400`, `26915-26943`) : pastilles de filtre, carte d'artiste,
+//! Search results `#search-results-container` of Riff 44.1.1:
+//! pastilles de filtre, carte d'artiste,
 //! album row and track list, which scroll as one block with the page. The dimensions are in
 //! pixels CSS convertis par [`tokens::css`] ; voir [`tokens::search_results`].
 
@@ -127,7 +127,7 @@ pub fn list_top(app: &App) -> f32 {
 }
 
 /// `.search-chip` : fond `surface-container`, texte `on-surface-variant` ; survol `surface-container-high` ;
-/// actif `primary-container`, graisse 600 (`styles.css:10559-10588`).
+/// actif `primary-container`, graisse 600.
 fn chip<'a>(app: &App, roles: Roles, label: &str, filter: SearchFilter) -> Element<'a, Message> {
   let active = app.ui.search.filter == filter;
   let message = ui(UiMessage::SetSearchFilter(filter));
@@ -815,7 +815,7 @@ fn loader<'a>(app: &App, roles: Roles, error: Option<&str>) -> Element<'a, Messa
   } else {
     metrics::LOADER_FILL
   };
-  // `.m3-search-loader` is a `.m3-btn-shape-spinner`: the loop of `startButtonShapeSpinners` (`app.js:9944-9980`), shared
+  // `.m3-search-loader` is a `.m3-btn-shape-spinner`: the loop of `startButtonShapeSpinners`, shared
   // with the play button: same pose (shape and rotation) as all displayed spinners, on the `App` clock.
   let shape = spinner::shape_spinner(
     metrics::LOADER_STAGE,
@@ -829,7 +829,7 @@ fn loader<'a>(app: &App, roles: Roles, error: Option<&str>) -> Element<'a, Messa
     .width(metrics::LOADER_STAGE)
     .height(metrics::LOADER_STAGE);
   if error.is_some() {
-    // `transition` of opacity and scale after 180 ms, started with the error box (`styles.css:10417-10432`); `transform-origin`
+    // `transition` of opacity and scale after 180 ms, started with the error box; `transform-origin`
     // at the center of the scene (default value). The opacity goes through the alpha of the glyph color.
     let pose = app.entry_motion.error_icon_pose(app.now);
     let share = pose.map_or(1.0, |pose| pose.opacity);
@@ -873,7 +873,7 @@ fn loader<'a>(app: &App, roles: Roles, error: Option<&str>) -> Element<'a, Messa
 }
 
 /// `.m3-search-error-box`: title, monospace detail and diagnostic copy button. `m3ErrFadeIn`: invisible 220 ms, then opacity and
-/// `translateY(8px)` en 320 ms `ease` (`styles.css:10433-10445`).
+/// `translateY(8px)` en 320 ms `ease`.
 fn error_box<'a>(app: &App, roles: Roles, error: &str) -> Element<'a, Message> {
   let title = text(
     app

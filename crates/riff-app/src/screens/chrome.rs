@@ -32,7 +32,7 @@ pub const SEARCH_ID: &str = "riff-search";
 pub(super) const SIDEBAR_EDGE_WIDTH: f32 = 6.0;
 const SIDEBAR_EDGE_ACTIVE: f32 = 0.75;
 const RAIL_ENTRY: f32 = 48.0;
-/// Size of the sidebar SVGs (`nav-*`, `index.html:425-516`), in CSS pixels.
+/// Size of the sidebar SVGs (`nav-*`), in CSS pixels.
 const RAIL_ICON_PX: f32 = 20.0;
 /// Height of the playbar: Riff's `.playbar`, 96 CSS px.
 pub const PLAYER_HEIGHT: f32 = tokens::playbar::HEIGHT;
@@ -569,7 +569,7 @@ pub fn modal(app: &App) -> Option<Element<'_, Message>> {
             false,
             choose.clone(),
           );
-          // `m3FadeUp 200ms backwards`, offset `idx * 25ms` (`app.js:13543`).
+          // `m3FadeUp 200ms backwards`, offset `idx * 25ms`.
           let entry: Element<'_, Message> = focusable(entry).on_activate(Some(choose)).into();
           Some(
             view_transition(

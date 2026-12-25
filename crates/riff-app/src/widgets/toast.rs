@@ -35,7 +35,7 @@ pub enum ToastKind {
   Success,
   Warning,
   Error,
-  /// `.riff-share-spinner-toast` (`app.js:10474-10487`): 44 px box with a `.g-spinner`, no message nor timer.
+  /// `.riff-share-spinner-toast`: 44 px box with a `.g-spinner`, no message nor timer.
   /// It stays until `Message::ToastExpired`.
   Spinner,
 }
@@ -53,9 +53,9 @@ pub struct Toast {
   pub leaving_at: Option<Instant>,
   /// Duration of the running close timer: Riff's `remaining`, reduced by the time elapsed at each hover enter.
   pub remaining: Duration,
-  /// Start of the timer resumed on hover exit (`startTimestamp`, `app.js:524`). `None`: the timer dates from `shown_at`.
+  /// Start of the timer resumed on hover exit (`startTimestamp`). `None`: the timer dates from `shown_at`.
   pub timer_from: Option<Instant>,
-  /// Hovered: the timer is stopped (`clearTimeout`, `app.js:535`).
+  /// Hovered: the timer is stopped (`clearTimeout`).
   pub paused: bool,
   /// Generation of the launched timer: a timer arriving after a hover is no longer the right one (`clearTimeout` cannot recall
   /// a task already started).
@@ -65,7 +65,7 @@ pub struct Toast {
 }
 
 /// Animated values of the notification: the opacity, and the transform `translateY(shift x height) scaleY() scaleX()` around
-/// the top center (`transform-origin: top center`, `styles.css:4665`).
+/// the top center (`transform-origin: top center`).
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Pose {
   pub opacity: f32,
@@ -133,8 +133,8 @@ impl Toast {
   /// Animated values at instant `now`.
   #[must_use]
   pub fn pose(&self, now: Instant) -> Pose {
-    // `body.perf .riff-toast, .leaving { animation: none }` (`styles.css:4674`). Reduced motion changes nothing here:
-    // `.riff-toast { animation: dropletToastIn ... !important }` (`styles.css:4666`) comes after `.force-reduced-motion *`.
+    // `body.perf .riff-toast, .leaving { animation: none }`. Reduced motion changes nothing here:
+    // `.riff-toast { animation: dropletToastIn ... !important }` comes after `.force-reduced-motion *`.
     if crate::motion::perf() {
       return Pose::SETTLED;
     }
@@ -146,7 +146,7 @@ impl Toast {
     })
   }
 
-  /// Delay between `.leaving` and removal: `animationend` (200 ms), or 180 ms for the spinner toast (`app.js:10485`).
+  /// Delay between `.leaving` and removal: `animationend` (200 ms), or 180 ms for the spinner toast.
   fn leave_delay(&self) -> Duration {
     Duration::from_millis(if self.kind == ToastKind::Spinner {
       tokens::SPINNER_LEAVE_MS
@@ -283,7 +283,7 @@ impl Toasts {
   }
 
   /// Removes the notification whose exit is finished and sets the start of the next one. Returns the next one, to show
-  /// (`finish` then `processToastQueue`, `app.js:517-521`).
+  /// (`finish` then `processToastQueue`).
   pub fn finish_leaving(&mut self, now: Instant) -> Option<&Toast> {
     let done = self.active.as_ref().is_some_and(|toast| {
       toast
@@ -298,7 +298,7 @@ impl Toasts {
     self.active.as_ref()
   }
 
-  /// `mouseenter` (`app.js:534-538`): the timer stops and what remains is kept, at least 500 ms. No effect if `id` is not
+  /// `mouseenter`: the timer stops and what remains is kept, at least 500 ms. No effect if `id` is not
   /// the shown notification, if it is already leaving (`.leaving`) or if it is the spinner toast, which has no listener.
   pub fn hover_enter(&mut self, id: u64, now: Instant) {
     let floor = Duration::from_millis(tokens::HOVER_FLOOR_MS);
@@ -316,7 +316,7 @@ impl Toasts {
     }
   }
 
-  /// `mouseleave` (`app.js:540-544`): if it is not leaving, the timer restarts for what remains. Returns the notification whose
+  /// `mouseleave`: if it is not leaving, the timer restarts for what remains. Returns the notification whose
   /// timer must restart (`Effect::ToastTimer`, generation and duration).
   pub fn hover_leave(&mut self, id: u64, now: Instant) -> Option<&Toast> {
     let toast = self
@@ -358,8 +358,8 @@ fn capitalized(message: &str) -> String {
 }
 
 /// Notification colors: the background follows `--toast-bg`, i.e. `surface-container-highest-solid`, set
-/// on `surface-container-highest` (`styles.css:4647`); the text follows `on-surface`, the `info` icon follows `primary`, `error`
-/// follows `error` (`styles.css:4683-4723`).
+/// on `surface-container-highest`; the text follows `on-surface`, the `info` icon follows `primary`, `error`
+/// follows `error`.
 #[derive(Debug, Clone, Copy)]
 pub struct Colors {
   pub background: Color,
@@ -422,7 +422,7 @@ fn shape_of(toast: &Toast, undo_label: Option<&str>) -> Shape {
   }
 }
 
-/// Shown notification, at the top center (`.toast-container`, `styles.css:4622-4633`). A click closes it (`app.js:546`), the enter and
+/// Shown notification, at the top center. A click closes it, the enter and
 /// exit of the pointer stop and restart its timer (`on_hover(id, hovered, instant)`). `undo`: the translated word and
 /// the message of a click on it, for a notification that offers to undo.
 pub fn view<'a, Message: Clone + 'a>(
@@ -544,7 +544,7 @@ fn rounded_bottom(left: f32, right: f32, top: f32, bottom: f32, radius: f32) -> 
 }
 
 /// Box and concave corners `::before`/`::after`: the ceiling flares by a quarter circle of radius `--trb` on each side
-/// (`radial-gradient(circle at 0 100%, transparent calc(var(--trb) - 0.5px), bg var(--trb))`, `styles.css:4670-4671`).
+/// (`radial-gradient(circle at 0 100%, transparent calc(var(--trb) - 0.5px), bg var(--trb))`).
 fn body(left: f32, right: f32, height: f32, radius: f32) -> Path {
   let fillet = tokens::FILLET;
   Path::new(|path| {
@@ -805,7 +805,7 @@ impl<Message: Clone> canvas::Program<Message> for Droplet<Message> {
     bounds: Rectangle,
     cursor: mouse::Cursor,
   ) -> Option<Action<Message>> {
-    // The spinner toast has neither click nor hover (`app.js:10474-10487`).
+    // The spinner toast has neither click nor hover.
     if self.kind == ToastKind::Spinner {
       return None;
     }

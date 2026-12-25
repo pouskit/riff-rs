@@ -148,7 +148,7 @@ pub fn gap_bars(freq: &[u8], playing: bool, min: f32, max: f32) -> [f32; 4] {
   })
 }
 
-/// Shaped cover state: `m3c` (`app.js:286`). The draw of the next shape is decided by the caller.
+/// Shaped cover state: `m3c`. The draw of the next shape is decided by the caller.
 #[derive(Debug, Clone, PartialEq)]
 pub struct CoverShape {
   pub from: usize,
@@ -196,7 +196,7 @@ fn approach(value: f32, target: f32, factor: f32, dt_ms: f64) -> f32 {
 }
 
 impl CoverShape {
-  /// One frame of `m3cLoop` (`app.js:16953`), `delta_ms` after the previous frame of the application. While Riff's loop is
+  /// One frame of `m3cLoop`, `delta_ms` after the previous frame of the application. While Riff's loop is
   /// stopped (pause, no hover, speed stabilized), the state is frozen: the elapsed time is kept for the resume, where the rotation
   /// and phase step is capped at 64 ms and where the shape computes on `now - start`.
   pub fn advance(&mut self, delta_ms: f64, playing: bool) {
@@ -468,7 +468,7 @@ mod tests {
     assert_eq!(paused.phase, 0.0);
   }
 
-  /// Riff's `m3cLoop` (`app.js:16953-16986`) copied frame by frame, without the shape.
+  /// Riff's `m3cLoop` copied frame by frame, without the shape.
   #[derive(Default)]
   struct Loop {
     hover: f32,

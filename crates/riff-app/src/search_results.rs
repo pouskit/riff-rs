@@ -251,7 +251,7 @@ impl App {
     search.link_run += 1;
     let filter = search.shown();
     self.reset_search_view();
-    // `renderM3SearchLoader` recreates the node, but `startButtonShapeSpinners` (`app.js:9944-9980`) keeps `fromIdx`, `toIdx` and
+    // `renderM3SearchLoader` recreates the node, but `startButtonShapeSpinners` keeps `fromIdx`, `toIdx` and
     // `stepStart` while a `.m3-btn-shape-spinner` stays shown: `App::track_shape_spinners` dates the appearance and the disappearance.
     let request = self.request_search_page(filter);
     let mut effects = vec![Effect::AbortSearch];
@@ -356,7 +356,7 @@ impl App {
     let mut effects = Vec::new();
     if !self.ui.search.recorded {
       self.ui.search.recorded = true;
-      // `setSearchIconCover(firstThumb)` (`app.js:10377`): only a successful search changes the thumbnail.
+      // `setSearchIconCover(firstThumb)`: only a successful search changes the thumbnail.
       self.ui.search.icon_cover.clone_from(&first_thumb);
       self.data.record_search_query(&query, first_thumb, now_ms());
       effects.push(self.data_changed());

@@ -1,4 +1,4 @@
-//! Non-interactive layer: Riff's `pointer-events: none` on a menu or modal that is closing (`styles.css:10035`, `7378`).
+//! Non-interactive layer: Riff's `pointer-events: none` on a menu or modal that is closing.
 //! The content is drawn as is (no cursor, so no hover); events, cursor and focus operations do not pass through it.
 
 use iced::advanced::layout::{self, Layout};

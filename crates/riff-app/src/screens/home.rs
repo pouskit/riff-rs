@@ -1,6 +1,6 @@
 //! Home `#view-discover` of Riff 44.1.1, "spotify" layout, the default of a
-//! fresh Riff: "For you", "Home" and "Trending now", then the favorite artists
-//! (`index.html:549-617`, `styles.css:9281-9420`, `app.js:24907-25600`). The dimensions are in
+//! fresh Riff: "For you", "Home" and "Trending now", then the favorite artists.
+//! The dimensions are in
 //! pixels CSS convertis par [`tokens::css`] ; voir [`tokens::home`].
 //!
 //! The text fade (`.sp-fade`) and the row edges (`updateRowFade`) are a CSS mask in
@@ -43,11 +43,11 @@ use std::time::Duration;
 
 /// `getMix4Covers` and `coverCandidatesFromTracks` only examine the first tracks.
 const CANDIDATE_TRACKS: usize = 8;
-/// "Daily Mix" cards waiting when `_plannedMixCount` is unknown (`app.js:25492`).
+/// "Daily Mix" cards waiting when `_plannedMixCount` is unknown.
 const DEFAULT_PLANNED_MIXES: usize = 5;
 /// Cards of "Trending now": a chart may hold a hundred songs, the Explore page shows them all.
 const TRENDING_CARDS: usize = 24;
-/// Quick access tiles other than "Liked songs" (`app.js:24941`).
+/// Quick access tiles other than "Liked songs".
 const QUICK_TILES: usize = 5;
 /// Song grids ("For you", charts): songs per column, column width, row height, row spacing and thumbnail side.
 pub(super) const SONG_ROWS: usize = 4;
@@ -445,7 +445,7 @@ fn empty_icon<'a>(css_px: f32, roles: Roles) -> Element<'a, Message> {
 }
 
 /// `.m3-circular-progress`: ring turning in 1.4 s, head arc that stretches then shrinks back
-/// (`m3Rotate`, `m3Dash`, `styles.css:3353-3391`). `elapsed` comes from the `App` clock (`SpinnerClock`): the view stays pure.
+/// (`m3Rotate`, `m3Dash`). `elapsed` comes from the `App` clock (`SpinnerClock`): the view stays pure.
 struct Spinner {
   track: Color,
   head: Color,
@@ -463,8 +463,8 @@ impl Spinner {
     (elapsed.as_secs_f32() % period) / period
   }
 
-  /// `(dasharray, dashoffset, rotation in radians)` at `elapsed`. Under reduction (`reduced`), `m3Rotate` and `m3Dash` (not `!important`,
-  /// `styles.css:3373`, `3384`) end immediately and the spinner returns to its rest shape: arc of 80 units from 3 o'clock, no rotation.
+  /// `(dasharray, dashoffset, rotation in radians)` at `elapsed`. Under reduction (`reduced`), `m3Rotate` and `m3Dash` (not `!important`)
+  /// end immediately and the spinner returns to its rest shape: arc of 80 units from 3 o'clock, no rotation.
   fn pose(elapsed: Duration, reduced: bool) -> (f32, f32, f32) {
     if reduced {
       return (metrics::SPINNER_BASE_DASH, 0.0, 0.0);
@@ -549,7 +549,7 @@ fn spinner<'a>(side: f32, roles: Roles, elapsed: Duration) -> Element<'a, Messag
   .into()
 }
 
-/// `.g-spinner` (`styles.css:6248-6251`), at elapsed time `elapsed` of the `App` clock (see `widgets::spinner`).
+/// `.g-spinner`, at elapsed time `elapsed` of the `App` clock (see `widgets::spinner`).
 pub(super) fn g_spinner<'a>(side: f32, roles: Roles, elapsed: Duration) -> Element<'a, Message> {
   crate::widgets::spinner::g_spinner(side, roles.primary, elapsed)
 }
@@ -644,7 +644,7 @@ impl CardMenu {
   }
 }
 
-/// `.explicit-badge`: 14 px square, 9 px "E" (`styles.css:9434`).
+/// `.explicit-badge`: 14 px square, 9 px "E".
 pub(super) fn explicit_badge<'a>(roles: Roles) -> Element<'a, Message> {
   let side = tokens::css(14.0);
   container(
@@ -671,7 +671,7 @@ fn card<'a>(app: &App, roles: Roles, spec: Card) -> Element<'a, Message> {
   let fade = text_fade(app, roles);
   let title_height = tokens::text::CARD_TITLE * metrics::TEXT_LINE;
   let sub_height = tokens::text::SUBTITLE * metrics::TEXT_LINE;
-  // `.sp-card:hover .sp-card-cover`: `translateY(-2px)` in `transition: transform 180ms ease` (`styles.css:9378-9381`). The lift
+  // `.sp-card:hover .sp-card-cover`: `translateY(-2px)` in `transition: transform 180ms ease`. The lift
   // of 2 px is reserved for rest; without track (state set without message), the value follows `hover`.
   let raised = app
     .ui
@@ -847,7 +847,7 @@ fn card_row<'a>(
 }
 
 /// Round `.btn-icon-pill` button: `surface-container`, then `surface-container-highest` and layer
-/// `--hl` at 8 % on hover, 12 % on press, radius at 40 % on hover (`styles.css:3285`, `7501-7525`).
+/// `--hl` at 8 % on hover, 12 % on press, radius at 40 % on hover.
 fn pill_style(roles: Roles, side: f32) -> impl Fn(&Theme, button::Status) -> button::Style {
   move |theme, status| {
     let (fill, label, radius) = match status {
@@ -934,7 +934,7 @@ pub(super) fn icon_toggle_pill<'a>(
     .into()
 }
 
-/// `icon_pill` of a track row: Riff puts the ripple on `.track-row` (`closest(RIPPLE_SEL)`, `app.js:2626`), not on the button.
+/// `icon_pill` of a track row: Riff puts the ripple on `.track-row` (`closest(RIPPLE_SEL)`), not on the button.
 pub(super) fn row_icon_pill<'a>(
   roles: Roles,
   glyph: &'a str,
@@ -1025,7 +1025,7 @@ pub fn for_you_spinner_shown(app: &App) -> bool {
     && !app.starter_card_shown()
 }
 
-/// The spinner of the trending row is on screen (`renderTrending`, `app.js:25172`).
+/// The spinner of the trending row is on screen (`renderTrending`).
 #[must_use]
 pub fn trending_spinner_shown(app: &App) -> bool {
   app.screen == super::Screen::Home
@@ -1665,7 +1665,7 @@ fn for_you_grid<'a>(app: &'a App, roles: Roles, songs: &'a [Track]) -> Element<'
   )
 }
 
-/// Texte de `.fav-artist-plays` (`app.js:11767`).
+/// Texte de `.fav-artist-plays`.
 fn plays_text(i18n: &I18n, plays: f64, fans: f64) -> String {
   if plays > 0.0 {
     let key = if (plays - 1.0).abs() < f64::EPSILON {

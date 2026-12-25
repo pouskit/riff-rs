@@ -1,7 +1,7 @@
 //! Material Design 3 buttons: filled, tonal, text, icon, and navigation entry.
 //!
 //! Each active button has an animated hover (`--hl` and background in `.18s`, radius in `.22s`), the `.pressed` state (`on-surface` background at
-//! 12%, held at least 180 ms) and the click ripple (`styles.css:6239-6246`, `7502-7524`, `app.js:2607-2638`), all read in
+//! 12%, held at least 180 ms) and the click ripple, all read in
 //! `ui.controls` by the button key: call site and label.
 
 use super::focus::focusable;
@@ -32,7 +32,7 @@ struct Palette {
 }
 
 /// Button shape in Riff: the pill loses 2 px of radius on hover (`28px` clamped at 20, toward `18px`), the round button 10% of its side
-/// (`50%` to `40%`, `styles.css:7511-7520`).
+/// (`50%` to `40%`).
 #[derive(Debug, Clone, Copy)]
 enum Shape {
   Pill,
@@ -198,7 +198,7 @@ fn radius_at(shape: Shape, status: Status, mix: HoverMix) -> f32 {
 }
 
 /// Animated style: background between rest and hover, then the `.pressed` background: `on-surface` at 12% under the 12% `--hl` layer, i.e.
-/// 22.56% opacity (`styles.css:6244`, `7523`).
+/// 22.56% opacity.
 fn animated_style(
   theme: &Theme,
   palette: Palette,
@@ -214,7 +214,7 @@ fn animated_style(
   }
   let on_surface = theme.extended_palette().background.base.text;
   let rest = palette.background;
-  // `--hl: 8%`: `on-surface` layer at 8% painted over the resting background (`styles.css:7507`, `7517`), never another background color.
+  // `--hl: 8%`: `on-surface` layer at 8% painted over the resting background, never another background color.
   let layer = on_surface.scale_alpha(touch_tokens::HOVER_SHARE);
   let hovered = Some(rest.map_or(layer, |fill| over(fill, layer)));
   let fill = mix_fill(rest, hovered, hover_share(status, mix, mix.color));

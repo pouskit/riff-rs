@@ -82,7 +82,7 @@ impl<'de> Deserialize<'de> for TvkAnim {
   }
 }
 
-/// `riff_tvk`: full-screen lyrics style. Default values of `TVK_DEFAULTS` (`app.js`), not those of the HTML.
+/// `riff_tvk`: full-screen lyrics style. Default values of `TVK_DEFAULTS`, not those of the HTML.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct TvkStyle {

@@ -1,5 +1,5 @@
-//! Panneau droit `#right-panel` de Riff 44.1.1 (`index.html:2719-2769`, `styles.css:2137-2545`,
-//! `10761-10766`, `11704-11736`). The dimensions are in CSS pixels converted by [`tokens::css`];
+//! Panneau droit `#right-panel` de Riff 44.1.1.
+//! The dimensions are in CSS pixels converted by [`tokens::css`];
 //! voir [`tokens::right_panel`].
 //!
 //! The only right column: cover, title and artist, the "Next up" and "Lyrics" tabs, then the rest of the queue
@@ -79,7 +79,7 @@ fn with_alpha(color: Color, alpha: f32) -> Color {
   }
 }
 
-/// Panel background: `color-mix(in srgb, var(--page-bg) 98%, white 2%)` (`styles.css:10764`).
+/// Panel background: `color-mix(in srgb, var(--page-bg) 98%, white 2%)`.
 #[must_use]
 pub(super) fn background(app: &App) -> Color {
   let page = Roles::of(app).page;
@@ -357,7 +357,7 @@ fn content<'a>(app: &'a App, shown: SidePanel) -> Element<'a, Message> {
     .into()
 }
 
-/// Opacity of `.right-panel-banner::after` at relative height `t` (`styles.css:2168`).
+/// Opacity of `.right-panel-banner::after` at relative height `t`.
 fn veil_alpha(t: f32) -> f32 {
   let stops = [(0.0, 0.15), (0.45, 0.55), (1.0, 0.75)];
   stops
@@ -369,7 +369,7 @@ fn veil_alpha(t: f32) -> f32 {
     })
 }
 
-/// Mask of `.right-panel-banner` at `t`: full up to 55 % of `fade`, zero at `fade` (`styles.css:2162`).
+/// Mask of `.right-panel-banner` at `t`: full up to 55 % of `fade`, zero at `fade`.
 fn banner_mask(t: f32, fade: f32) -> f32 {
   let start = fade * 0.55;
   if t <= start {
@@ -425,8 +425,7 @@ fn banner<'a>(app: &'a App, roles: Roles) -> Option<Element<'a, Message>> {
   Some(stack![picture, veil].width(Fill).height(Fill).into())
 }
 
-/// Round button of `.lyrics-action-btn`: 32 px, white background at 12 %, `primary` on hover
-/// (`styles.css:2498-2545`).
+/// Round button of `.lyrics-action-btn`: 32 px, white background at 12 %, `primary` on hover.
 fn action_button<'a>(
   app: &App,
   roles: Roles,
@@ -502,7 +501,7 @@ fn mode_button<'a>(app: &App, roles: Roles) -> Element<'a, Message> {
   )
 }
 
-/// `#btn-close-right-panel` : `.btn-icon-pill` de 32 px (`styles.css:3285-3301`, `7501-7525`).
+/// `#btn-close-right-panel` : `.btn-icon-pill` de 32 px.
 fn close_button<'a>(app: &App, roles: Roles) -> Element<'a, Message> {
   let message = Message::Ui(UiMessage::Side(SidePanel::Closed));
   let widget = button(container(icons::glyph_px(icons::CLOSE, rp::ICON)).center(Fill))
