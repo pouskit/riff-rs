@@ -1473,6 +1473,8 @@ fn read_cache(lang: &str, cache_dir: &Path) -> HashMap<String, String> {
 mod tests {
   use super::*;
   use crate::test_temp::TempDir;
+  use serde::Deserializer as _;
+  use serde::de::{IgnoredAny, MapAccess, Visitor};
   use serde_json::json;
 
   fn empty_cache() -> std::path::PathBuf {
@@ -2080,6 +2082,55 @@ mod tests {
       duplicates.is_empty(),
       "duplicated in UI_KEYS: {duplicates:?}"
     );
+  }
+
+  /// Keys written twice in a JSON object: `serde_json` keeps the last value without a word.
+  fn duplicate_keys(json: &str) -> Vec<String> {
+    struct Keys;
+    impl<'de> Visitor<'de> for Keys {
+      type Value = Vec<String>;
+
+      fn expecting(&self, out: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        out.write_str("an object")
+      }
+
+      fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Self::Value, A::Error> {
+        let mut seen = std::collections::HashSet::new();
+        let mut twice = Vec::new();
+        while let Some((key, IgnoredAny)) = map.next_entry::<String, IgnoredAny>()? {
+          if !seen.insert(key.clone()) {
+            twice.push(key);
+          }
+        }
+        Ok(twice)
+      }
+    }
+    serde_json::Deserializer::from_str(json)
+      .deserialize_map(Keys)
+      .expect("a JSON object")
+  }
+
+  #[test]
+  fn translation_files_have_no_duplicate_key() {
+    assert_eq!(duplicate_keys(r#"{"é":"1","日":"2","é":"3"}"#), ["é"]);
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("i18n");
+    let mut read = 0;
+    let mut duplicates = Vec::new();
+    for entry in fs::read_dir(dir).expect("i18n folder") {
+      let path = entry.expect("entry").path();
+      if path.extension().is_some_and(|ext| ext == "json") {
+        read += 1;
+        let json = fs::read_to_string(&path).expect("translation file");
+        let name = path.file_name().unwrap_or_default().to_string_lossy();
+        duplicates.extend(
+          duplicate_keys(&json)
+            .iter()
+            .map(|key| format!("{name}: {key}")),
+        );
+      }
+    }
+    assert!(read >= 3, "translation files not found");
+    assert!(duplicates.is_empty(), "duplicated keys: {duplicates:?}");
   }
 
   fn rust_sources(dir: &Path, found: &mut Vec<std::path::PathBuf>) {
