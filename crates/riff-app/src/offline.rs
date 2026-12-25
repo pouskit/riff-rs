@@ -891,6 +891,13 @@ impl Offline {
     !self.erasing.contains(&key) && self.index.tracks.contains_key(&key)
   }
 
+  /// The tracks of the playlist `scope` changed without the data doing so: its counts are stale.
+  pub(crate) fn forget_list(&mut self, scope: &str) {
+    let memo = self.memo.get_mut();
+    memo.status.retain(|(known, _)| known != scope);
+    memo.marked.retain(|(list, _)| *list != ListId::Playlist);
+  }
+
   /// The view counts again.
   pub fn clear_memo(&mut self) {
     *self.memo.get_mut() = Memo::default();

@@ -350,12 +350,14 @@ impl App {
     self.player.repeat = self.data.repeat;
     self.player.crossfade = self.data.crossfade;
     self.refresh_theme();
+    let filled = self.refresh_rule_lists();
     self.refresh_orders();
     let mut effects = if std::mem::take(&mut self.import.startup_held) {
       self.held_startup()
     } else {
       Vec::new()
     };
+    effects.extend(filled);
     effects.push(self.main_level_effect());
     let language_sent = effects
       .iter()
@@ -485,6 +487,27 @@ mod tests {
       store,
       0,
     )
+  }
+
+  #[test]
+  fn the_smart_playlists_of_an_import_are_filled_once_it_is_done() {
+    let mut app = waiting_app();
+    open(&mut app);
+    let mut done = outcome_of(&app, ImportChoice::Fresh, &MemoryStore::default());
+    done.data.favorites = vec![crate::user_data::Track {
+      id: Some("a".into()),
+      ..crate::user_data::Track::default()
+    }];
+    done.data.playlists = vec![crate::user_data::Playlist {
+      id: Some("s".into()),
+      rules: Some(crate::rules::Rules {
+        conditions: vec![crate::rules::Condition::Flag(crate::rules::Kind::Liked)],
+        ..crate::rules::Rules::default()
+      }),
+      ..crate::user_data::Playlist::default()
+    }];
+    app.update(Message::Import(ImportMessage::Done(Box::new(done))));
+    assert_eq!(app.data.playlists[0].tracks, app.data.favorites);
   }
 
   #[test]

@@ -583,6 +583,8 @@ pub struct App {
   pub stats: ListenStats,
   /// `stats` changed in this session: written again at close, even emptied.
   pub(crate) stats_touched: bool,
+  /// What the smart playlists were last filled from; `None`: not filled yet, or none of them.
+  pub(crate) rules_print: Option<crate::rules::ReservePrint>,
   /// Listens by month, saved in `listen-months.json`.
   pub months: ListenMonths,
   pub(crate) months_touched: bool,
@@ -723,6 +725,7 @@ impl App {
       releases_checking: false,
       stats: ListenStats::default(),
       stats_touched: false,
+      rules_print: None,
       months: ListenMonths::default(),
       months_touched: false,
       listen: None,
@@ -2567,12 +2570,14 @@ impl Program {
     app.offline.index = offline::Index::load(&offline_file, riff_core::util::now_millis());
     // Import choice pending: nothing is read nor written before it (`import_done` seeds then).
     if !app.import_waiting() {
-      app.stats = ListenStats::load(
+      let stats = ListenStats::load(
         &stats_file,
         &app.data.history,
         &app.data.platform,
         riff_core::util::now_millis() as i64,
       );
+      // Nothing to hand on: the check of the saved files at startup reads the filled lists.
+      let _ = app.stats_loaded(stats);
       app.months = ListenMonths::load(&months_file, riff_core::util::now_millis() as i64);
     }
     app.ui.prefs.translation = config::translation_enabled();

@@ -65,8 +65,18 @@ fn album_scope(album: &SavedAlbum) -> String {
 }
 
 impl App {
-  /// A button or a menu entry of a whole list. An album that is not open is asked for its tracks first.
+  /// A button or a menu entry of a whole list. A smart playlist is filled again first.
   pub(crate) fn list_command(&mut self, list: ListRef, command: ListCommand) -> Vec<Effect> {
+    let mut effects = match &list {
+      ListRef::Playlist(id) if self.data.is_smart(id) => self.refresh_rule_lists(),
+      _ => Vec::new(),
+    };
+    effects.extend(self.run_command(list, command));
+    effects
+  }
+
+  /// An album that is not open is asked for its tracks first.
+  fn run_command(&mut self, list: ListRef, command: ListCommand) -> Vec<Effect> {
     if command == ListCommand::Radio
       && let Some(refused) = self.jam_unavailable()
     {

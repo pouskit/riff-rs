@@ -219,7 +219,12 @@ pub fn import_window(app: &App, kind: ImportKind) -> Element<'_, Message> {
       label: app.i18n.t("Liked songs"),
     },
   ];
-  targets.extend(app.data.playlists.iter().filter_map(|playlist| {
+  let by_hand = app
+    .data
+    .playlists
+    .iter()
+    .filter(|list| list.rules.is_none());
+  targets.extend(by_hand.filter_map(|playlist| {
     Some(Choice {
       value: playlist.id.clone()?,
       label: playlist.name.clone().unwrap_or_default(),

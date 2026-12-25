@@ -171,9 +171,8 @@ impl App {
       Some(playlist) => {
         let scope = format!("pl:{}", playlist.id.as_deref().unwrap_or(""));
         let query = self.ui.playlist_query.trim().to_lowercase();
-        let mut order = self
-          .data
-          .display_order(&playlist.tracks, self.data.playlist_sort, &scope);
+        let mode = self.data.playlist_mode(playlist);
+        let mut order = self.data.display_order(&playlist.tracks, mode, &scope);
         if !query.is_empty() {
           order.retain(|&index| matches(&playlist.tracks[index], &query, false));
         }
@@ -298,9 +297,8 @@ impl App {
   pub(crate) fn playlist_queue(&self, id: &str) -> Vec<Track> {
     self.data.playlist(id).map_or_else(Vec::new, |playlist| {
       let scope = format!("pl:{}", playlist.id.as_deref().unwrap_or(""));
-      let order = self
-        .data
-        .display_order(&playlist.tracks, self.data.playlist_sort, &scope);
+      let mode = self.data.playlist_mode(playlist);
+      let order = self.data.display_order(&playlist.tracks, mode, &scope);
       order
         .into_iter()
         .map(|index| playlist.tracks[index].clone())
@@ -3192,7 +3190,7 @@ impl App {
       TrackCommand::Rename,
     ));
     let removal = match list {
-      Some((ListId::Playlist, _)) => Some(command(
+      Some((ListId::Playlist, _)) if !self.open_list_is_smart(ListId::Playlist) => Some(command(
         "Remove from playlist",
         icons::CTX_TRASH,
         TrackCommand::RemoveFromPlaylist,
@@ -3350,7 +3348,9 @@ impl App {
         apply(&mut self.data.favorites, order, from, to);
         vec![self.data_changed()]
       }
-      ListId::Playlist if self.ui.playlist_query.trim().is_empty() => {
+      ListId::Playlist
+        if self.ui.playlist_query.trim().is_empty() && !self.open_list_is_smart(list) =>
+      {
         let order = self.ui.playlist_order.clone();
         let Some(id) = self.ui.playlist_id.clone() else {
           return Vec::new();
@@ -3500,13 +3500,15 @@ impl App {
       }
       UiMessage::SaveDue(generation) => {
         if generation == self.data_generation {
+          let mut effects = self.refresh_stale_rule_lists();
           let path = crate::user_data::user_data_path();
           let generation = riff_core::persist::Store::for_path(&path).generation();
-          vec![Effect::WriteUserData(
+          effects.push(Effect::WriteUserData(
             Box::new(self.data.clone()),
             path,
             generation,
-          )]
+          ));
+          effects
         } else {
           Vec::new()
         }
@@ -4803,8 +4805,12 @@ Platform: {}
     self.ui.playlist_sort_open = false;
     self.ui.lists.remove(&ListId::Playlist);
     self.ui.forget_row_focus();
+    let mut effects = Vec::new();
+    if self.open_list_is_smart(ListId::Playlist) {
+      effects = self.refresh_rule_lists();
+    }
     self.refresh_orders();
-    let effects = self.update(crate::app::Message::Navigate(Screen::PlaylistDetail));
+    effects.extend(self.update(crate::app::Message::Navigate(Screen::PlaylistDetail)));
     // Already on a playlist detail: `Navigate` returns early, `openPlaylistDetail` calls `renderTracks` back (`app.js:13440`).
     self.entered_rows(Screen::PlaylistDetail);
     effects

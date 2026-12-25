@@ -435,14 +435,45 @@ impl<'a> Reserve<'a> {
   }
 }
 
-/// Fills every smart playlist again. `true` if one of them changed.
-pub fn refresh(data: &mut UserData, stats: &ListenStats, now_ms: i64) -> bool {
+/// What a change of the library shows of the reserve without reading its tracks: neither the history nor the settings
+/// are in it, so starting a track or changing the volume moves no list.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ReservePrint {
+  liked: usize,
+  first_liked: Option<String>,
+  listed: usize,
+  local: usize,
+  blocked_tracks: usize,
+  blocked_artists: usize,
+}
+
+impl ReservePrint {
+  #[must_use]
+  pub fn of(data: &UserData) -> Self {
+    Self {
+      liked: data.favorites.len(),
+      first_liked: data.favorites.first().and_then(|track| track.id.clone()),
+      listed: data
+        .playlists
+        .iter()
+        .filter(|playlist| playlist.rules.is_none())
+        .map(|playlist| playlist.tracks.len())
+        .sum(),
+      local: data.local_files.len(),
+      blocked_tracks: data.blocked_tracks.len(),
+      blocked_artists: data.blocked_artists.len(),
+    }
+  }
+}
+
+/// Fills every smart playlist again. Returns the ranks of those that changed.
+pub fn refresh(data: &mut UserData, stats: &ListenStats, now_ms: i64) -> Vec<usize> {
   if data
     .playlists
     .iter()
     .all(|playlist| playlist.rules.is_none())
   {
-    return false;
+    return Vec::new();
   }
   let moved: Vec<(usize, Vec<Track>)> = {
     let reserve = Reserve::new(data, stats);
@@ -458,11 +489,13 @@ pub fn refresh(data: &mut UserData, stats: &ListenStats, now_ms: i64) -> bool {
       })
       .collect()
   };
-  let changed = !moved.is_empty();
-  for (at, tracks) in moved {
-    data.playlists[at].tracks = tracks;
-  }
-  changed
+  moved
+    .into_iter()
+    .map(|(at, tracks)| {
+      data.playlists[at].tracks = tracks;
+      at
+    })
+    .collect()
 }
 
 #[cfg(test)]

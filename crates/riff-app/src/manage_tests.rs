@@ -1935,3 +1935,19 @@ fn a_json_export_of_every_playlist_holds_the_tracks_of_the_moment_and_no_rules()
   assert_eq!(exported["playlists"][0]["tracks"][0]["id"], "now");
   assert!(exported["playlists"][0].get("rules").is_none());
 }
+
+#[test]
+fn a_smart_playlist_takes_no_imported_track() {
+  let mut app = app();
+  app.data.playlists.push(Playlist {
+    id: Some("s".into()),
+    rules: Some(crate::rules::Rules::default()),
+    ..Playlist::default()
+  });
+  let imported = crate::user_data::Track {
+    id: Some("a".into()),
+    ..crate::user_data::Track::default()
+  };
+  app.add_imported("List", None, vec![imported], "s");
+  assert!(app.data.playlists[0].tracks.is_empty());
+}

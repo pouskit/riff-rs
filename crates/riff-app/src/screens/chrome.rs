@@ -534,6 +534,8 @@ pub fn modal(app: &App) -> Option<Element<'_, Message>> {
         .data
         .playlists
         .iter()
+        // A smart playlist takes no track by hand.
+        .filter(|playlist| playlist.rules.is_none())
         .enumerate()
         .filter_map(|(rank, playlist)| {
           let id = playlist.id.clone()?;

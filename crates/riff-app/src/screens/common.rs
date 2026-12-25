@@ -702,7 +702,7 @@ pub fn track_row(app: &App, list: ListId, index: usize) -> Element<'_, Message> 
     && app.ui.selection.contains(&track.canonical_id(platform));
   let drop_target = app.ui.press.is_some_and(|press| {
     press.list == list && press.over == index && press.from != index && list.can_reorder()
-  });
+  }) && !app.open_list_is_smart(list);
   let hovered = app.ui.row_hover == Some((list, index));
   // `background-color 140ms ease`: without track (state set without message, bench), the hover is 0 or 1.
   let hover_mix = app
@@ -986,10 +986,10 @@ pub fn selection_bar(app: &App) -> Option<Element<'_, Message>> {
   ]
   .spacing(8)
   .align_y(iced::alignment::Vertical::Center);
-  if matches!(
-    app.ui.selection_list,
-    Some(ListId::Local | ListId::Playlist)
-  ) {
+  let removable = |list: ListId| {
+    matches!(list, ListId::Local | ListId::Playlist) && !app.open_list_is_smart(list)
+  };
+  if app.ui.selection_list.is_some_and(removable) {
     bar = bar.push(crate::widgets::button::text_button(
       app.i18n.t("Remove"),
       ui(UiMessage::SelectionRemove),

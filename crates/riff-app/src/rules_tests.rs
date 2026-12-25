@@ -370,7 +370,7 @@ fn a_smart_playlist_never_feeds_another() {
     ),
     smart("second", any, Vec::new()),
   ];
-  assert!(refresh(&mut data, &ListenStats::default(), NOW));
+  assert_eq!(refresh(&mut data, &ListenStats::default(), NOW), [0]);
   let ids = |at: usize| -> Vec<&str> {
     data.playlists[at]
       .tracks
@@ -385,12 +385,12 @@ fn a_smart_playlist_never_feeds_another() {
 #[test]
 fn a_refresh_reports_only_a_list_that_moved() {
   let mut data = library(vec![track("a")]);
-  assert!(!refresh(&mut data, &ListenStats::default(), NOW));
+  assert!(refresh(&mut data, &ListenStats::default(), NOW).is_empty());
   data.playlists = vec![smart("s", vec![Condition::Flag(Kind::Liked)], Vec::new())];
-  assert!(refresh(&mut data, &ListenStats::default(), NOW));
-  assert!(!refresh(&mut data, &ListenStats::default(), NOW));
+  assert_eq!(refresh(&mut data, &ListenStats::default(), NOW), [0]);
+  assert!(refresh(&mut data, &ListenStats::default(), NOW).is_empty());
   data.favorites[0].title = Some("New title".into());
-  assert!(refresh(&mut data, &ListenStats::default(), NOW));
+  assert_eq!(refresh(&mut data, &ListenStats::default(), NOW), [0]);
   assert_eq!(data.playlists[0].tracks, data.favorites);
 }
 
@@ -543,10 +543,10 @@ fn ten_thousand_tracks_and_five_rules_stay_linear() {
     ),
   ];
   let started = Instant::now();
-  assert!(refresh(&mut data, &ListenStats::default(), NOW));
+  assert_eq!(refresh(&mut data, &ListenStats::default(), NOW), [1]);
   let first = started.elapsed();
   let started = Instant::now();
-  assert!(!refresh(&mut data, &ListenStats::default(), NOW));
+  assert!(refresh(&mut data, &ListenStats::default(), NOW).is_empty());
   println!(
     "10 000 tracks, 5 rules: {first:?}, unchanged: {:?}",
     started.elapsed()
@@ -565,7 +565,7 @@ fn file_data() -> UserData {
     },
     smart("s", vec![Condition::Flag(Kind::Liked)], Vec::new()),
   ];
-  assert!(refresh(&mut data, &ListenStats::default(), NOW));
+  assert_eq!(refresh(&mut data, &ListenStats::default(), NOW), [1]);
   data
 }
 
@@ -599,7 +599,7 @@ fn the_tracks_of_a_smart_playlist_are_not_written() {
   let mut read = UserData::load_or_import(&path, &LegacyStorage::default(), NOW);
   assert_eq!(read.playlists[1].rules, data.playlists[1].rules);
   assert!(read.playlists[1].tracks.is_empty());
-  assert!(refresh(&mut read, &ListenStats::default(), NOW));
+  assert_eq!(refresh(&mut read, &ListenStats::default(), NOW), [1]);
   assert_eq!(read.playlists[1].tracks, data.playlists[1].tracks);
 }
 
