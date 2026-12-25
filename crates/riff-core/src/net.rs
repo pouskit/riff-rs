@@ -1548,6 +1548,29 @@ mod tests {
     }
   }
 
+  /// `ALL_PROXY=socks5h://...` is common: the greeting of SOCKS 5, not a `CONNECT`.
+  #[tokio::test]
+  async fn a_socks_proxy_is_spoken_to_in_socks() {
+    let (port, mut seen) = fake_proxy().await;
+    let http = Http::build(Config {
+      resolver: loopback(),
+      ..Config::stream(
+        Family::V6,
+        machine(&format!("socks5h://proxy.test:{port}"), ""),
+      )
+    });
+    let err = http
+      .get("https://www.youtube.com/")
+      .send()
+      .await
+      .err()
+      .unwrap();
+    let head = seen
+      .try_recv()
+      .unwrap_or_else(|_| panic!("went past the proxy: {err:?}"));
+    assert!(head.starts_with('\u{5}'), "{head:?}");
+  }
+
   #[tokio::test]
   async fn public_image_never_goes_through_the_proxy() {
     let (port, mut seen) = fake_proxy().await;

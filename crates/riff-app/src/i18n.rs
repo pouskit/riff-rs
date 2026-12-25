@@ -1203,6 +1203,10 @@ pub const UI_KEYS: &[&str] = &[
   "Menu / Shift + F10",
   "Del",
   "⌫ / Del",
+  "Riff could not open its window",
+  "No usable graphics card was found. Update the graphics driver of this PC, then start Riff again.",
+  "Riff stopped while starting.",
+  "Log: {path}",
 ];
 
 const ENGLISH: &str = "en";

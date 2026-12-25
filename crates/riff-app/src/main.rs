@@ -3,12 +3,14 @@
 
 use riff_app::app::{Program, StartArgs};
 use riff_app::system::startup::{self, Launch, Outcome};
-use riff_app::system::{autostart, cli, control_cli};
+use riff_app::system::{autostart, cli, control_cli, graphics};
 use riff_app::theme::fonts;
 use riff_app::window::PersistedWindowState;
-use riff_core::paths;
+use riff_core::{config, paths};
+use std::path::PathBuf;
 
 const WORKER_THREADS: usize = 2;
+const LOG_FILE: &str = "riff-app.log";
 
 /// iced executor: tokio (required by `reqwest`) with few threads, the core's blocking work has its own group.
 struct Executor(tokio::runtime::Runtime);
@@ -36,10 +38,14 @@ impl iced::executor::Executor for Executor {
   }
 }
 
+fn log_path() -> PathBuf {
+  paths::log_dir().join(LOG_FILE)
+}
+
 fn init_tracing() {
   let dir = paths::log_dir();
   let _ = std::fs::create_dir_all(&dir);
-  let path = dir.join("riff-app.log");
+  let path = log_path();
   let Ok(file) = riff_core::logging::RotatingLog::open(&path) else {
     return;
   };
@@ -51,12 +57,11 @@ fn init_tracing() {
 }
 
 fn main() -> iced::Result {
-  #[cfg(windows)]
-  if std::env::var_os("WGPU_BACKEND").is_none() {
-    // SAFETY: no other thread has started yet at the very beginning of `main`.
-    unsafe {
-      std::env::set_var("WGPU_BACKEND", "dx12");
-    }
+  // Set by a start that could not draw: removed at once, so that no child process inherits it.
+  let retried = std::env::var_os(graphics::RETRY_ENV).is_some();
+  // SAFETY: no other thread has started yet at the very beginning of `main`.
+  unsafe {
+    std::env::remove_var(graphics::RETRY_ENV);
   }
   // Before any access to the data folder (log, `riff lyrics`): takes over the old default folder.
   let adoption = riff_core::adopt::adopt_previous_data();
@@ -76,6 +81,21 @@ fn main() -> iced::Result {
   if let Some(command) = control_cli::parse(raw_args) {
     std::process::exit(control_cli::run(command));
   }
+  // Graphics backend: set by hand, kept from an earlier retry, or the default one.
+  let version = env!("CARGO_PKG_VERSION");
+  let forced =
+    std::env::var_os(graphics::BACKEND_ENV).map(|value| value.to_string_lossy().into_owned());
+  let stored = config::read_startup_config();
+  let kept = graphics::kept_backend(graphics::CHOICES, &stored, version);
+  let backend = graphics::first_backend(graphics::CHOICES, forced.as_deref(), kept);
+  if forced.is_none()
+    && let Some(backend) = backend
+  {
+    // SAFETY: still no other thread.
+    unsafe {
+      std::env::set_var(graphics::BACKEND_ENV, backend);
+    }
+  }
   init_tracing();
   riff_app::crash::install(paths::log_dir());
   if launch == Launch::Link(None) {
@@ -94,10 +114,15 @@ fn main() -> iced::Result {
       tracing::warn!(from = %from.display(), %error, "takeover of the old folder failed");
     }
   }
-  // Measurements and tests (`--t0`, `--scene`, `--bench-scroll`...) never take the channel of a real instance.
-  if !raw_args.iter().any(|arg| {
+  // Measurements and tests (`--t0`, `--scene`, `--bench-scroll`...) never take the channel of a real instance,
+  // nor start Riff again or show a message box.
+  let measuring = raw_args.iter().any(|arg| {
     arg == "--t0" || arg == "--scene" || arg == "--bench-scroll" || arg == "--latency-log"
-  }) {
+  });
+  if !measuring {
+    if retried {
+      startup::wait_for_replaced();
+    }
     if let Outcome::Exit(code) = startup::acquire(&launch) {
       std::process::exit(code);
     }
@@ -121,7 +146,10 @@ fn main() -> iced::Result {
     riff_app::system::platform::windows_shell::APP_ID,
   );
   let window_state = PersistedWindowState::read(&paths::window_state_path()).unwrap_or_default();
-  let args = StartArgs::parse(raw_args.to_vec());
+  let mut args = StartArgs::parse(raw_args.to_vec());
+  if retried {
+    args.keep_graphics = graphics::to_keep(graphics::CHOICES, backend, &stored, version);
+  }
   // Applied when the fonts are loaded below, before the first text is laid out.
   fonts::select(riff_app::settings::read_ui_font(
     &riff_app::settings::settings_path(),
@@ -138,8 +166,14 @@ fn main() -> iced::Result {
   .antialiasing(true)
   .default_font(fonts::UI)
   .executor::<Executor>();
-  fonts::bytes()
+  let ran = fonts::bytes()
     .into_iter()
     .fold(app, |app, font| app.font(font))
-    .run()
+    .run();
+  match ran {
+    Err(error) if !measuring => {
+      std::process::exit(graphics::recover(&error, backend, retried, &log_path()))
+    }
+    other => other,
+  }
 }
