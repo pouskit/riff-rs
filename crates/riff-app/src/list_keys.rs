@@ -234,7 +234,7 @@ impl App {
         ListId::Playlist => self.remove_playlist_tracks(std::slice::from_ref(&track)),
         ListId::Local => self.track_command(track, TrackCommand::RemoveLocal),
         ListId::Queue => self.track_command(track, TrackCommand::RemoveFromQueue(index)),
-        ListId::Favorites => self.track_command(track, TrackCommand::ToggleFavorite),
+        ListId::Favorites => self.remove_favorite(&track),
         _ => return Vec::new(),
       }
     };

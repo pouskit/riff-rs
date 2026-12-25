@@ -265,6 +265,28 @@ fn delete_unlikes_a_liked_track_and_takes_a_track_off_the_queue() {
   assert_eq!(held(&app), Some(2), "never up to the track that plays");
 }
 
+/// One Delete too many must not cost a like and its date.
+#[test]
+fn a_like_taken_back_by_delete_is_given_back_with_its_rank_and_date() {
+  let mut app = on_liked(3);
+  app.data.favorites[1].added_at = Some(77);
+  let before = app.data.favorites.clone();
+  let list = ListId::Favorites;
+  press(&mut app, list, RowKey::Home, shown(0, 3));
+  press(&mut app, list, RowKey::Down, shown(0, 3));
+  press(&mut app, list, RowKey::Remove, shown(0, 3));
+  assert_eq!(app.data.favorites.len(), 2);
+  app.update(Message::UndoLast);
+  assert_eq!(app.data.favorites, before);
+
+  // Liked again by hand before "Undo": not twice.
+  press(&mut app, list, RowKey::Remove, shown(0, 3));
+  let track = before[1].clone();
+  app.data.toggle_favorite(&track, 99);
+  app.update(Message::UndoLast);
+  assert_eq!(app.data.favorites.len(), 3);
+}
+
 #[test]
 fn a_list_that_shrinks_or_empties_under_the_ring_does_not_panic() {
   let (mut app, _) = on_playlist(30);
