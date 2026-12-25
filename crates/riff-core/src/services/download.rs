@@ -370,9 +370,12 @@ fn cover_candidates(thumb: &str) -> Vec<String> {
 }
 
 async fn fetch_cover(core: &Core, url: &str, cover: &Path) -> bool {
+  let Ok(parsed) = url::Url::parse(url) else {
+    return false;
+  };
   let Ok(resp) = core
     .net
-    .image_client
+    .images_for(&parsed)
     .get(url)
     .timeout(Duration::from_secs(10))
     .send()

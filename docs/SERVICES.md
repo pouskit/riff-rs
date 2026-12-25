@@ -4,6 +4,8 @@ Riff has no servers of its own. It contacts the services below only in the cases
 
 **The MIT license covers the code in this repository, not the terms of service of these services: users remain responsible for their own usage.** Service and brand names belong to their respective owners; Riff is not affiliated with any of them. Several services (YouTube, SoundCloud, Spotify, NetEase) are queried via undocumented public interfaces or web-page endpoints: they may change or stop working without notice.
 
+Behind a proxy set on the PC (environment variables, then the Windows or macOS settings, read at launch: restart Riff after a change), everything goes through it, except a Jam and the images outside the known cover hosts.
+
 ## List
 
 | Service | Usage in Riff | Hosts |

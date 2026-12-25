@@ -2,7 +2,8 @@
 
 use crate::config;
 use crate::events::CoreEvent;
-use crate::net::{Http, Yt, YtSearch};
+use crate::net::system_proxy::{self, SystemProxy};
+use crate::net::{Http, Yt, YtSearch, allowlist};
 use crate::paths;
 use crate::persist::{Loaded, Store};
 use crate::privacy::clean_url;
@@ -13,8 +14,9 @@ use serde_json::{Map, Value, json};
 use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::path::Path;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
 use tokio::sync::{Mutex as AsyncMutex, broadcast, watch};
+use url::Url;
 
 pub const MAX_BODY_BYTES: usize = 2 * 1024 * 1024;
 
@@ -104,6 +106,26 @@ pub struct NetState {
   pub yt_search: YtSearch,
   pub image_client: Http,
   pub server_active_proxy: Mutex<String>,
+  /// Proxy of the machine, for what escapes the clients above: covers and yt-dlp.
+  pub system_proxy: Option<Arc<SystemProxy>>,
+  cover_client: OnceLock<Http>,
+}
+
+impl NetState {
+  /// Client of a cover: the known image hosts go through the proxy of the machine when it serves them.
+  #[must_use]
+  pub fn images_for(&self, url: &Url) -> &Http {
+    match &self.system_proxy {
+      Some(proxy)
+        if url.host_str().is_some_and(allowlist::is_cover_host) && proxy.for_url(url).is_some() =>
+      {
+        self
+          .cover_client
+          .get_or_init(|| Http::covers(Arc::clone(proxy)))
+      }
+      _ => &self.image_client,
+    }
+  }
 }
 
 /// In-memory caches.
@@ -165,6 +187,8 @@ impl Core {
         yt_search: YtSearch::default(),
         image_client: Http::public_image(),
         server_active_proxy: Mutex::new(String::new()),
+        system_proxy: Some(system_proxy::shared()),
+        cover_client: OnceLock::new(),
       },
       caches: CacheState {
         album_cache: Mutex::new(Vec::new()),

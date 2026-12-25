@@ -7,6 +7,7 @@
 pub mod allowlist;
 #[cfg(feature = "replay")]
 pub mod replay;
+pub mod system_proxy;
 
 use crate::logging;
 use bytes::Bytes;
@@ -20,6 +21,7 @@ use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
+use system_proxy::SystemProxy;
 use url::{Host, Url};
 
 const MAX_REDIRECTS: usize = 5;
@@ -277,20 +279,28 @@ impl Resolve for SystemResolver {
   }
 }
 
-/// Removes non-public addresses from a resolution. Fails if none remains.
+/// Removes non-public addresses from a resolution. Fails if none remains. The name of the proxy keeps its own: it is
+/// usually on the private network, and [`check_url`] refuses it as a destination.
 struct PublicOnlyResolver {
   inner: Arc<dyn Resolve>,
+  allowed: fn(&str) -> bool,
+  proxy: Option<Arc<SystemProxy>>,
 }
 
 impl Resolve for PublicOnlyResolver {
   fn resolve(&self, name: Name) -> Resolving {
     let inner = Arc::clone(&self.inner);
+    let is_proxy = !(self.allowed)(name.as_str())
+      && self
+        .proxy
+        .as_ref()
+        .is_some_and(|proxy| proxy.host_of_proxy(name.as_str()));
     Box::pin(async move {
       let host = name.as_str().to_string();
       let kept: Vec<SocketAddr> = inner
         .resolve(name)
         .await?
-        .filter(|a| !is_blocked_ip(a.ip()))
+        .filter(|a| is_proxy || !is_blocked_ip(a.ip()))
         .collect();
       if kept.is_empty() {
         return Err(
@@ -308,6 +318,7 @@ struct Inner {
   profile: Profile,
   allowed: fn(&str) -> bool,
   max_bytes: u64,
+  images_only: bool,
   /// Replacement transport: if present, `send` reads fixtures instead of opening a connection.
   #[cfg(feature = "replay")]
   replay: Option<replay::Replay>,
@@ -319,7 +330,10 @@ struct Config {
   allowed: fn(&str) -> bool,
   max_bytes: u64,
   follow_redirects: bool,
-  use_proxy: bool,
+  /// Proxy of the machine, for the clients that take it.
+  proxy: Option<Arc<SystemProxy>>,
+  /// Responses of another type than `image/*` are refused.
+  images_only: bool,
   /// Connections from this family only.
   family: Option<Family>,
   http1_only: bool,
@@ -338,7 +352,8 @@ impl Config {
       allowed: allowlist::is_allowed,
       max_bytes: SERVICE_MAX_BYTES,
       follow_redirects: true,
-      use_proxy: false,
+      proxy: None,
+      images_only: profile == Profile::PublicImage,
       family: None,
       http1_only: false,
       connect_timeout: CONNECT_TIMEOUT,
@@ -347,6 +362,43 @@ impl Config {
       resolver: Arc::new(SystemResolver),
       #[cfg(test)]
       overrides: Vec::new(),
+    }
+  }
+
+  fn service(proxy: Arc<SystemProxy>) -> Self {
+    Self {
+      proxy: Some(proxy),
+      ..Self::new(Profile::Service)
+    }
+  }
+
+  /// A YouTube client, held to one address family unless the proxy serves YouTube: the address it then sees is the
+  /// way out of the proxy, and a socket bound to IPv6 cannot reach an IPv4 proxy.
+  fn service_on(family: Family, proxy: Arc<SystemProxy>) -> Self {
+    let proxy = Url::parse(system_proxy::YOUTUBE)
+      .is_ok_and(|youtube| proxy.for_url(&youtube).is_some())
+      .then_some(proxy);
+    Self {
+      family: proxy.is_none().then_some(family),
+      proxy,
+      ..Self::new(Profile::Service)
+    }
+  }
+
+  fn stream(family: Family, proxy: Arc<SystemProxy>) -> Self {
+    Self {
+      follow_redirects: false,
+      http1_only: true,
+      ..Self::service_on(family, proxy)
+    }
+  }
+
+  fn covers(proxy: Arc<SystemProxy>) -> Self {
+    Self {
+      allowed: allowlist::is_cover_host,
+      max_bytes: IMAGE_MAX_BYTES,
+      images_only: true,
+      ..Self::service(proxy)
     }
   }
 }
@@ -368,7 +420,8 @@ impl Http {
       allowed,
       max_bytes,
       follow_redirects,
-      use_proxy,
+      proxy,
+      images_only,
       family,
       http1_only,
       connect_timeout,
@@ -397,12 +450,19 @@ impl Http {
       .redirect(policy)
       .referer(false)
       .connect_timeout(connect_timeout);
+    // Only the clients limited to a list of hosts: a proxy resolves the names itself, outside the address filter.
+    let proxy = proxy.filter(|proxy| profile == Profile::Service && proxy.in_use());
     if profile != Profile::Local {
-      builder = builder.dns_resolver(Arc::new(PublicOnlyResolver { inner: resolver }));
+      builder = builder.dns_resolver(Arc::new(PublicOnlyResolver {
+        inner: resolver,
+        allowed,
+        proxy: proxy.clone(),
+      }));
     }
-    if !use_proxy {
-      builder = builder.no_proxy();
-    }
+    builder = match proxy {
+      Some(proxy) => builder.proxy(reqwest::Proxy::custom(move |url| proxy.for_url(url))),
+      None => builder.no_proxy(),
+    };
     if let Some(family) = family {
       builder = builder.local_address(family.unspecified());
     }
@@ -428,6 +488,7 @@ impl Http {
         profile,
         allowed,
         max_bytes,
+        images_only,
         #[cfg(feature = "replay")]
         replay: replay::Replay::from_env(),
       }),
@@ -449,32 +510,25 @@ impl Http {
   /// `Service` profile. Keeps the system proxy: the host check is enough for the allowlist.
   #[must_use]
   pub fn service() -> Self {
-    Self::build(Config {
-      use_proxy: true,
-      ..Config::new(Profile::Service)
-    })
+    Self::build(Config::service(system_proxy::shared()))
   }
 
-  /// `Service` profile for YouTube streams: one address family (googlevideo URLs are bound to the IP that
-  /// requested them), no system proxy, no automatic redirect (the caller revalidates each hop).
+  /// `Service` profile for YouTube streams: one address family without a proxy (googlevideo URLs are bound to the IP
+  /// that requested them), no automatic redirect (the caller revalidates each hop).
   #[must_use]
   pub fn stream(family: Family) -> Self {
-    Self::build(Config {
-      follow_redirects: false,
-      family: Some(family),
-      http1_only: true,
-      ..Config::new(Profile::Service)
-    })
+    Self::build(Config::stream(family, system_proxy::shared()))
   }
 
-  /// Like [`Http::service`], proxy included, from one address family only.
+  /// Like [`Http::service`], from one address family only when no proxy serves YouTube.
   #[must_use]
   pub fn service_on(family: Family) -> Self {
-    Self::build(Config {
-      use_proxy: true,
-      family: Some(family),
-      ..Config::new(Profile::Service)
-    })
+    Self::build(Config::service_on(family, system_proxy::shared()))
+  }
+
+  /// Covers of the known image hosts through the given proxy, which `PublicImage` never takes.
+  pub(crate) fn covers(proxy: Arc<SystemProxy>) -> Self {
+    Self::build(Config::covers(proxy))
   }
 
   /// `PublicImage` profile. No proxy: a proxy would resolve the name itself, outside the address filter.
@@ -501,11 +555,10 @@ impl Http {
   pub fn tools(user_agent: &'static str) -> Self {
     Self::build(Config {
       allowed: allowlist::is_tool_origin,
-      use_proxy: true,
       connect_timeout: TOOLS_TIMEOUT,
       idle_timeout: Some(TOOLS_TIMEOUT),
       user_agent: Some(user_agent),
-      ..Config::new(Profile::Service)
+      ..Config::service(system_proxy::shared())
     })
   }
 
@@ -810,7 +863,7 @@ impl RequestBuilder {
     };
     #[cfg(not(feature = "replay"))]
     let response = self.http.inner.client.execute(request).await?;
-    if profile == Profile::PublicImage
+    if self.http.inner.images_only
       && response.status().is_success()
       && !is_image(response.headers())
     {
@@ -1109,9 +1162,12 @@ mod tests {
 
   async fn resolve_with(addrs: &[&str]) -> Result<Vec<SocketAddr>, String> {
     let inner = Arc::new(StaticResolver(addrs.iter().map(|a| addr(a)).collect()));
-    let resolved = PublicOnlyResolver { inner }
-      .resolve("host.example".parse().unwrap())
-      .await;
+    let resolver = PublicOnlyResolver {
+      inner,
+      allowed: allowlist::is_allowed,
+      proxy: None,
+    };
+    let resolved = resolver.resolve("host.example".parse().unwrap()).await;
     resolved.map(Iterator::collect).map_err(|e| e.to_string())
   }
 
@@ -1391,6 +1447,183 @@ mod tests {
     let second_request = rx.await.unwrap();
     assert!(second_request.starts_with("get /next"), "{second_request}");
     assert!(!second_request.contains("referer"), "{second_request}");
+  }
+
+  /// Proxy of a machine whose `HTTPS_PROXY` and `NO_PROXY` are these.
+  fn machine(https_proxy: &str, no_proxy: &str) -> Arc<SystemProxy> {
+    Arc::new(SystemProxy::new(&system_proxy::Settings {
+      https_proxy: https_proxy.to_string(),
+      no_proxy: no_proxy.to_string(),
+      ..system_proxy::Settings::default()
+    }))
+  }
+
+  /// Every name leads to this machine: nothing can leave it.
+  fn loopback() -> Arc<dyn Resolve> {
+    Arc::new(StaticResolver(vec![addr("127.0.0.1")]))
+  }
+
+  /// Local proxy that hands over the head of each request, then refuses it.
+  async fn fake_proxy() -> (u16, tokio::sync::mpsc::UnboundedReceiver<String>) {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let (tx, rx) = tokio::sync::mpsc::unbounded_channel();
+    tokio::spawn(async move {
+      while let Ok((mut stream, _)) = listener.accept().await {
+        let mut buf = [0u8; 4096];
+        let n = stream.read(&mut buf).await.unwrap_or(0);
+        let _ = tx.send(String::from_utf8_lossy(&buf[..n]).into_owned());
+        let _ = stream
+          .write_all(b"HTTP/1.1 502 Bad Gateway\r\nContent-Length: 0\r\n\r\n")
+          .await;
+        let _ = stream.shutdown().await;
+      }
+    });
+    (port, rx)
+  }
+
+  #[tokio::test]
+  async fn the_resolver_keeps_a_private_address_for_the_proxy_name_only() {
+    let resolver = |proxy| PublicOnlyResolver {
+      inner: loopback(),
+      allowed: allowlist::is_allowed,
+      proxy: Some(proxy),
+    };
+    let named = resolver(machine("proxy.test:1", ""));
+    let kept: Vec<SocketAddr> = named
+      .resolve("proxy.test".parse().unwrap())
+      .await
+      .unwrap()
+      .collect();
+    assert_eq!(kept, [addr("127.0.0.1")]);
+    for other in ["host.example", "a.proxy.test", "www.youtube.com"] {
+      assert!(
+        named.resolve(other.parse().unwrap()).await.is_err(),
+        "{other}"
+      );
+    }
+    // A listed name is a destination: never exempted, even as the name of a proxy.
+    let listed = resolver(machine("www.youtube.com:1", ""));
+    assert!(
+      listed
+        .resolve("www.youtube.com".parse().unwrap())
+        .await
+        .is_err()
+    );
+  }
+
+  #[tokio::test]
+  async fn youtube_and_cover_clients_reach_a_proxy_known_by_name() {
+    let (port, mut seen) = fake_proxy().await;
+    let proxy = machine(&format!("user:secret@proxy.test:{port}"), "");
+    let youtube = "https://www.youtube.com/";
+    let clients = [
+      (Config::service(Arc::clone(&proxy)), youtube),
+      (Config::stream(Family::V4, Arc::clone(&proxy)), youtube),
+      (Config::stream(Family::V6, Arc::clone(&proxy)), youtube),
+      (Config::service_on(Family::V4, Arc::clone(&proxy)), youtube),
+      (Config::service_on(Family::V6, Arc::clone(&proxy)), youtube),
+      (Config::covers(proxy), "https://i.ytimg.com/vi/x/0.jpg"),
+    ];
+    for (at, (config, target)) in clients.into_iter().enumerate() {
+      let http = Http::build(Config {
+        resolver: loopback(),
+        ..config
+      });
+      let err = http.get(target).send().await.err().unwrap();
+      assert!(!format!("{err} {err:?}").contains("secret"), "{err:?}");
+      let head = seen
+        .try_recv()
+        .unwrap_or_else(|_| panic!("client {at} went past the proxy: {err:?}"));
+      let host = url(target).host_str().unwrap().to_string();
+      assert!(
+        head.starts_with(&format!("CONNECT {host}:443 HTTP/1.1")),
+        "client {at}: {head}"
+      );
+      // Base64 of `user:secret`.
+      assert!(
+        head.contains("Basic dXNlcjpzZWNyZXQ="),
+        "client {at}: {head}"
+      );
+    }
+  }
+
+  /// `ALL_PROXY=socks5h://...` is common: the greeting of SOCKS 5, not a `CONNECT`.
+  #[tokio::test]
+  async fn a_socks_proxy_is_spoken_to_in_socks() {
+    let (port, mut seen) = fake_proxy().await;
+    let http = Http::build(Config {
+      resolver: loopback(),
+      ..Config::stream(
+        Family::V6,
+        machine(&format!("socks5h://proxy.test:{port}"), ""),
+      )
+    });
+    let err = http
+      .get("https://www.youtube.com/")
+      .send()
+      .await
+      .err()
+      .unwrap();
+    let head = seen
+      .try_recv()
+      .unwrap_or_else(|_| panic!("went past the proxy: {err:?}"));
+    assert!(head.starts_with('\u{5}'), "{head:?}");
+  }
+
+  #[tokio::test]
+  async fn public_image_never_goes_through_the_proxy() {
+    let (port, mut seen) = fake_proxy().await;
+    let http = Http::build(Config {
+      proxy: Some(machine(&format!("proxy.test:{port}"), "")),
+      resolver: loopback(),
+      ..Config::new(Profile::PublicImage)
+    });
+    let err = http
+      .get("https://i.ytimg.com/a.jpg")
+      .send()
+      .await
+      .err()
+      .unwrap();
+    assert!(err.is_blocked(), "{err:?}");
+    assert!(seen.try_recv().is_err());
+  }
+
+  #[test]
+  fn youtube_clients_lose_their_family_only_behind_a_proxy() {
+    for direct in [machine("", ""), machine("proxy.test:1", "youtube.com")] {
+      for config in [
+        Config::stream(Family::V6, Arc::clone(&direct)),
+        Config::service_on(Family::V6, direct),
+      ] {
+        assert_eq!(config.family, Some(Family::V6));
+        assert!(config.proxy.is_none());
+      }
+    }
+    for config in [
+      Config::stream(Family::V6, machine("proxy.test:1", "")),
+      Config::service_on(Family::V6, machine("proxy.test:1", "")),
+    ] {
+      assert_eq!(config.family, None);
+      assert!(config.proxy.is_some());
+    }
+  }
+
+  #[tokio::test]
+  async fn the_cover_client_takes_images_of_the_known_hosts_only() {
+    let port = serve(vec![ok("text/html", "<html>")]).await;
+    let http = Http::build(Config {
+      overrides: vec![("i.ytimg.com", SocketAddr::new(ip("127.0.0.1"), port))],
+      ..Config::covers(machine("", ""))
+    });
+    let err = http
+      .get(format!("http://i.ytimg.com:{port}/a.jpg"))
+      .send()
+      .await
+      .err()
+      .unwrap();
+    assert!(matches!(err, Error::NotImage), "{err:?}");
+    assert!(http.check(&url("https://api.deezer.com/x")).is_err());
   }
 
   #[test]

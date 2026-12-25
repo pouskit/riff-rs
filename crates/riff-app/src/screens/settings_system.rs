@@ -37,6 +37,7 @@ use iced::{
   Background, Border, Color, Element, Fill, Font, Padding, Radians, Shrink, Theme, border,
 };
 use riff_core::backup::Reason;
+use riff_core::net::system_proxy::Notice;
 use riff_core::services::tools::{Tool, ToolState};
 use riff_plugins::{ConsentState, PluginEntry, PluginKind};
 
@@ -680,6 +681,19 @@ fn proxy_item<'a>(app: &App, p: Palette, proxy: &str, selected: bool) -> Element
     .into()
 }
 
+/// The proxy of the PC, which audio and search follow whatever is set in Riff.
+fn system_proxy_line(app: &App) -> Option<String> {
+  Some(match app.ui.manage.storage.system_proxy.as_ref()? {
+    Notice::InUse(proxy) => app
+      .i18n
+      .t("System proxy in use: {proxy}")
+      .replace("{proxy}", proxy),
+    Notice::Script => app.i18n.t(
+      "Your PC uses an automatic proxy script (PAC). Riff cannot read it: ask for a fixed proxy address and set it in Windows.",
+    ),
+  })
+}
+
 /// `#setting-proxy-manager`: switch, then field, "+", "Test" and list.
 fn proxy_row<'a>(app: &'a App, p: Palette, entry: &'static Entry) -> Element<'a, Message> {
   let settings = &app.settings;
@@ -772,9 +786,11 @@ fn proxy_row<'a>(app: &'a App, p: Palette, entry: &'static Entry) -> Element<'a,
     .width(Fill)
     .into()
   };
-  let mut body = column![top, controls, list]
-    .spacing(t::PROXY_GAP)
-    .width(Fill);
+  let mut body = column![top].spacing(t::PROXY_GAP).width(Fill);
+  if let Some(line) = system_proxy_line(app) {
+    body = body.push(hint(p, true, line));
+  }
+  body = body.push(controls).push(list);
   if let Some((line, failed)) = progress_text(app, &storage.proxy_test) {
     let color = if failed {
       error_color(app)

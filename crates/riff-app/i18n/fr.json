@@ -1188,6 +1188,8 @@
  "Remove {name} from this Jam": "Retirer {name} de ce Jam",
  "The host removed you from this Jam": "L'hôte vous a retiré de ce Jam",
  "Vocal removal": "Suppression de la voix",
+ "System proxy in use: {proxy}": "Proxy du système utilisé : {proxy}",
+ "Your PC uses an automatic proxy script (PAC). Riff cannot read it: ask for a fixed proxy address and set it in Windows.": "Votre PC utilise un script de proxy automatique (PAC). Riff ne sait pas le lire : demandez une adresse de proxy fixe et réglez-la dans Windows.",
  "Riff could not open its window": "Riff n'a pas pu ouvrir sa fenêtre",
  "No usable graphics card was found. Update the graphics driver of this PC, then start Riff again.": "Aucune carte graphique utilisable n'a été trouvée. Mettez à jour le pilote graphique de ce PC, puis relancez Riff.",
  "Riff stopped while starting.": "Riff s'est arrêté au démarrage.",
