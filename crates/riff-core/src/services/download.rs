@@ -610,8 +610,29 @@ fn yt_dlp_args(r: &DownloadReq, dir: &Path, stem: &str, target: &str) -> Vec<Str
       format!("ExtractAudio:-ss {start}{to}"),
     ]);
   }
+  let tags: Vec<String> = [("title", &r.title), ("artist", &r.artist)]
+    .into_iter()
+    .filter(|(_, value)| !value.is_empty())
+    .map(|(key, value)| format!("-metadata {}", shell_quoted(&format!("{key}={value}"))))
+    .collect();
+  if !tags.is_empty() {
+    // After those of the page, which names the channel of a remix as its artist.
+    a.extend([
+      s("--postprocessor-args"),
+      format!("Metadata+ffmpeg_o:{}", tags.join(" ")),
+    ]);
+  }
   a.extend([s("--"), s(target)]);
   a
+}
+
+/// One word for the POSIX splitting yt-dlp applies to `--postprocessor-args`, on every system.
+fn shell_quoted(text: &str) -> String {
+  let text: String = text
+    .chars()
+    .map(|c| if c.is_control() { ' ' } else { c })
+    .collect();
+  format!("'{}'", text.replace('\'', r#"'"'"'"#))
 }
 
 async fn perform_download(core: &Core, r: &DownloadReq) -> (u16, Value) {
@@ -1142,12 +1163,10 @@ mod partial_tests {
     assert_eq!(names(&dir), ["cover_art.jpg", "dl_1767_0.mp3", "notes.txt"]);
   }
 
-  /// yt-dlp expands `%(uploader)s` or a lone `%` of a template: neither the title nor the folder is part of it.
-  #[test]
-  fn the_output_template_holds_neither_the_title_nor_the_folder() {
-    let r = DownloadReq {
-      title: "%(uploader)s 100%".into(),
-      artist: "$USERNAME".into(),
+  fn request(title: &str, artist: &str) -> DownloadReq {
+    DownloadReq {
+      title: title.into(),
+      artist: artist.into(),
       ext: "mp3".into(),
       quality: "0".into(),
       start: None,
@@ -1158,7 +1177,35 @@ mod partial_tests {
       duration: 0.0,
       thumb: String::new(),
       custom_dir: String::new(),
+    }
+  }
+
+  /// The page of a remix names its channel, not its artist.
+  #[test]
+  fn the_file_carries_the_title_and_the_artist_shown_by_riff() {
+    let tags = |title: &str, artist: &str| {
+      let args = yt_dlp_args(&request(title, artist), Path::new("t"), "dl_1", "https://x");
+      let at = args
+        .iter()
+        .position(|arg| arg.starts_with("Metadata+ffmpeg_o:"))?;
+      assert_eq!(args[at - 1], "--postprocessor-args");
+      Some(args[at].clone())
     };
+    assert_eq!(
+      tags("L'été", "Zoé \"X\"\n-y").as_deref(),
+      Some(r#"Metadata+ffmpeg_o:-metadata 'title=L'"'"'été' -metadata 'artist=Zoé "X" -y'"#)
+    );
+    assert_eq!(
+      tags("One", "").as_deref(),
+      Some("Metadata+ffmpeg_o:-metadata 'title=One'")
+    );
+    assert_eq!(tags("", ""), None);
+  }
+
+  /// yt-dlp expands `%(uploader)s` or a lone `%` of a template: neither the title nor the folder is part of it.
+  #[test]
+  fn the_output_template_holds_neither_the_title_nor_the_folder() {
+    let r = request("%(uploader)s 100%", "$USERNAME");
     let args = yt_dlp_args(&r, Path::new("D:/100% hits/.tmp"), "dl_1", "https://x");
     let after = |flag: &str| {
       let at = args.iter().position(|arg| arg == flag).unwrap();
@@ -1166,9 +1213,11 @@ mod partial_tests {
     };
     assert_eq!(after("-o"), "dl_1.%(ext)s");
     assert_eq!(after("--paths"), "D:/100% hits/.tmp");
+    // The arguments of a postprocessor are no template: the tags hold them as they are.
     assert!(
       !args
         .iter()
+        .filter(|arg| !arg.starts_with("Metadata+ffmpeg_o:"))
         .any(|arg| arg.contains("uploader") || arg.contains("USERNAME"))
     );
   }
