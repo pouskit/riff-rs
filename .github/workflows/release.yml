@@ -2,12 +2,13 @@ name: Release
 
 # Tag vX.Y.Z pushed: builds packages and creates a DRAFT release.
 # Nothing is published automatically. Minisign signing is done manually by the maintainer
-# (docs/RELEASING.md): no key and no secret in this workflow.
+# (docs/RELEASING.md): no key and no secret in this workflow. GitHub signs the provenance
+# attestation of the release files, without a key.
 on:
   push:
     tags: ["v*"]
 
-# Minimal permissions: repository read. `contents: write` is granted only to the `publish` job.
+# Minimal permissions: repository read. Write permissions are granted only to the `publish` job.
 permissions:
   contents: read
 
@@ -98,12 +99,15 @@ jobs:
       - name: Windows package (NSIS)
         if: runner.os == 'Windows'
         run: |
-          cargo build --release --locked -p riff-app
+          # Line tables: the .pdb then gives the source line of a crash address.
+          CARGO_PROFILE_RELEASE_DEBUG=line-tables-only cargo build --release --locked -p riff-app
           cargo packager --release --formats nsis
           # cargo-packager checks NSIS and its utilities, but not this plugin, which runs on the user's machine.
           echo "f6851dcbf0a39edecd8a46564bc455e5273736c3dbcb02b954c201c79ccdf117 *$(cygpath -u "$LOCALAPPDATA")/.cargo-packager/NSIS/Plugins/x86-unicode/ApplicationID.dll" | sha256sum --check
-          mkdir dist
+          mkdir dist symbols
           cp "target/release/riff-app_${VERSION}_x64-setup.exe" dist/
+          # Never in dist/, which holds exactly what is published.
+          cp target/release/riff_app.pdb target/release/riff-app.exe symbols/
 
       - name: Linux package (AppImage)
         if: runner.os == 'Linux'
@@ -144,6 +148,14 @@ jobs:
           path: dist/*
           if-no-files-found: error
           retention-days: 7
+      # Named outside the dist-* pattern of the publish job.
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: runner.os == 'Windows'
+        with:
+          name: symbols-windows-x64
+          path: symbols/*
+          if-no-files-found: error
+          retention-days: 90
 
   publish:
     name: draft release
@@ -152,6 +164,9 @@ jobs:
     timeout-minutes: 15
     permissions:
       contents: write
+      # Provenance attestation.
+      id-token: write
+      attestations: write
     env:
       VERSION: ${{ needs.check-tag.outputs.version }}
       TAG: ${{ github.ref_name }}
@@ -179,6 +194,12 @@ jobs:
         run: |
           (cd dist && sha256sum -- *) > SHA256SUMS
           cat SHA256SUMS
+      # Checked by users with `gh attestation verify` (README.md).
+      - uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-path: |
+            dist/*
+            SHA256SUMS
       - name: Draft release
         run: |
           cat > notes.md <<EOF

@@ -119,6 +119,8 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versioning: [S
 - Jam: names lose invisible characters, a guest no longer trusts the texts sent by the host, a rendezvous packet dated in the future is refused.
 - Windows: another account of the PC can no longer take the place of the running Riff to receive the names of the files you open.
 - `docs/PRIVACY.md` lists the requests of the home page at launch and those of an update.
+- From 1.1.0, release files carry a provenance attestation, checked with `gh attestation verify`.
+- Windows: the uninstaller offers "Delete my YouTube session", never ticked in advance.
 
 ## [1.0.0] - 2026-11-26
 

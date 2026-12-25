@@ -544,17 +544,37 @@ impl Plugin {
   }
 }
 
-/// Full write to a temporary file, then rename.
+/// Pauses before each new rename attempt after `PermissionDenied` (antivirus on Windows). Same rule as
+/// `riff_core::persist::rename_retry`, copied so that the sandbox stays alone.
+const RENAME_RETRY_MS: [u64; 3] = [20, 50, 100];
+
+fn retry_denied(mut op: impl FnMut() -> io::Result<()>) -> io::Result<()> {
+  let mut delays = RENAME_RETRY_MS.iter();
+  loop {
+    match op() {
+      Err(err) if err.kind() == io::ErrorKind::PermissionDenied => match delays.next() {
+        Some(ms) => thread::sleep(Duration::from_millis(*ms)),
+        None => return Err(err),
+      },
+      other => return other,
+    }
+  }
+}
+
+/// Full write to a temporary file, then rename. On failure the temporary file is removed.
 pub(crate) fn write_atomic(path: &Path, bytes: &[u8]) -> io::Result<()> {
   if let Some(dir) = path.parent() {
     fs::create_dir_all(dir)?;
   }
   let tmp = path.with_extension("json.tmp");
   let mut file = fs::File::create(&tmp)?;
-  file.write_all(bytes)?;
-  file.sync_all()?;
+  let written = file.write_all(bytes).and_then(|()| file.sync_all());
   drop(file);
-  fs::rename(&tmp, path)
+  written
+    .and_then(|()| retry_denied(|| fs::rename(&tmp, path)))
+    .inspect_err(|_| {
+      let _ = fs::remove_file(&tmp);
+    })
 }
 
 /// Reads the saved state: missing or unreadable, an empty map.
@@ -834,5 +854,57 @@ mod tests {
       shallow.pointer("/a/0/a/0/a/0/a/0"),
       Some(&serde_json::json!({}))
     );
+  }
+
+  /// Number of calls of an operation refused `refusals` times, and what the retry returns.
+  fn retried(refusals: usize, kind: io::ErrorKind) -> (usize, Result<(), io::ErrorKind>) {
+    let mut calls = 0;
+    let result = retry_denied(|| {
+      calls += 1;
+      if calls > refusals {
+        return Ok(());
+      }
+      Err(io::Error::from(kind))
+    });
+    (calls, result.map_err(|err| err.kind()))
+  }
+
+  #[test]
+  fn a_refused_rename_is_tried_again() {
+    let denied = io::ErrorKind::PermissionDenied;
+    assert_eq!(retried(2, denied), (3, Ok(())));
+    assert_eq!(retried(usize::MAX, denied), (4, Err(denied)));
+    let other = io::ErrorKind::NotFound;
+    assert_eq!(retried(usize::MAX, other), (1, Err(other)));
+  }
+
+  #[test]
+  fn a_failed_write_leaves_no_temporary_file() {
+    let dir = crate::test_support::temp_dir("atomic");
+    let path = dir.join("state.json");
+    fs::create_dir(&path).unwrap();
+    assert!(write_atomic(&path, b"{}").is_err());
+    assert!(!dir.join("state.json.tmp").exists());
+  }
+
+  #[cfg(windows)]
+  #[test]
+  fn a_file_held_for_a_moment_is_still_written() {
+    use std::os::windows::fs::OpenOptionsExt as _;
+    let dir = crate::test_support::temp_dir("held");
+    let path = dir.join("state.json");
+    fs::write(&path, "old").unwrap();
+    let held = fs::OpenOptions::new()
+      .read(true)
+      .share_mode(0)
+      .open(&path)
+      .unwrap();
+    let release = thread::spawn(move || {
+      thread::sleep(Duration::from_millis(60));
+      drop(held);
+    });
+    write_atomic(&path, b"new").unwrap();
+    release.join().unwrap();
+    assert_eq!(fs::read(&path).unwrap(), b"new");
   }
 }

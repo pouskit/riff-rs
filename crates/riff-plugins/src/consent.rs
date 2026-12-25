@@ -3,10 +3,11 @@
 //! File specific to the native interface (`riff-plugins.json`), distinct from the `plugins.json` of the old interface.
 
 use crate::manifest::PluginSource;
+use crate::runtime::write_atomic;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::fs;
-use std::io::{self, Write as _};
+use std::io;
 use std::path::Path;
 
 /// Name of the consent file in the plugins folder.
@@ -89,16 +90,8 @@ impl Consent {
   /// # Errors
   /// Write failed.
   pub fn save(&self, path: &Path) -> io::Result<()> {
-    if let Some(dir) = path.parent() {
-      fs::create_dir_all(dir)?;
-    }
     let text = serde_json::to_string_pretty(self).map_err(io::Error::other)?;
-    let tmp = path.with_extension("json.tmp");
-    let mut file = fs::File::create(&tmp)?;
-    file.write_all(text.as_bytes())?;
-    file.sync_all()?;
-    drop(file);
-    fs::rename(&tmp, path)
+    write_atomic(path, text.as_bytes())
   }
 
   #[must_use]

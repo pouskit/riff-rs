@@ -42,6 +42,8 @@ Packages are not signed with a code-signing certificate. Verify the SHA-256 chec
 - macOS: `shasum -a 256 <file>`
 - Linux: `sha256sum <file>`
 
+From 1.1.0, `gh attestation verify <file> -R pouskit/riff-rs` ([GitHub CLI](https://cli.github.com)) also proves that the file comes out of this repository.
+
 Windows will then display "Windows protected your PC": click "More info", then "Run anyway". On macOS, allow opening in System Settings, Privacy & Security.
 
 **Updates.** Riff only contacts GitHub when you click ("About", can be disabled). On Windows, installing an update verifies its minisign signature and SHA-256 before launching it; an unsigned file is rejected.
