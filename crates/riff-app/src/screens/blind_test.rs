@@ -209,8 +209,18 @@ fn answer<'a>(app: &App, roles: Roles, game: &BlindTest, place: usize) -> Elemen
         .border(border::rounded(BADGE / 2.0))
     });
   let names = column![
-    cut(choice.title.clone(), TITLE_TEXT, fonts::MEDIUM, ink),
-    cut(choice.artist.clone(), ARTIST_TEXT, fonts::UI, soft),
+    cut(
+      app.i18n.name(&choice.title).to_string(),
+      TITLE_TEXT,
+      fonts::MEDIUM,
+      ink
+    ),
+    cut(
+      app.i18n.name(&choice.artist).to_string(),
+      ARTIST_TEXT,
+      fonts::UI,
+      soft
+    ),
   ]
   .width(Fill);
   let content = row![badge, names]
@@ -436,13 +446,13 @@ fn result<'a>(
     .style(move |_| container::Style::default().color(error));
   let names = column![
     cut(
-      outcome.answer.title.clone(),
+      app.i18n.name(&outcome.answer.title).to_string(),
       NOTE_TEXT,
       fonts::MEDIUM,
       roles.on_surface
     ),
     cut(
-      outcome.answer.artist.clone(),
+      app.i18n.name(&outcome.answer.artist).to_string(),
       ARTIST_TEXT,
       fonts::UI,
       roles.variant

@@ -2,6 +2,7 @@
 //! the releases API, through the core's `Service` client. No user or installation data is
 //! sent: no version in the agent, no identifier. Download and installation are in `update_install`.
 
+use crate::i18n::I18n;
 use riff_core::net::Http;
 use serde::Deserialize;
 use std::cmp::Ordering;
@@ -56,6 +57,23 @@ pub enum CheckError {
   Status(u16),
   #[error("unreadable reply from the release server")]
   Malformed,
+}
+
+impl CheckError {
+  /// The message shown, in the language of the app. The technical cause stays as it is.
+  #[must_use]
+  pub fn message(&self, i18n: &I18n) -> String {
+    match self {
+      Self::Network(reason) => i18n
+        .t("Network error: {reason}")
+        .replace("{reason}", reason),
+      Self::RateLimited => i18n.t("Rate limited by the release server, try again later"),
+      Self::Status(status) => i18n
+        .t("Unexpected reply from the release server ({status})")
+        .replace("{status}", &status.to_string()),
+      Self::Malformed => i18n.t("Unreadable reply from the release server"),
+    }
+  }
 }
 
 #[derive(Deserialize)]

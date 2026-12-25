@@ -135,6 +135,9 @@ pub enum Error {
   Decode(#[from] serde_json::Error),
   #[error("{0}")]
   Request(reqwest::Error),
+  /// The proxy refused the `CONNECT` of an HTTPS request for want of credentials.
+  #[error("{0}")]
+  ProxyAuth(reqwest::Error),
   /// Fixture missing, unreadable or rejected at recording. The message carries the URL: reserved for tests.
   #[cfg(feature = "replay")]
   #[error("replay: {0}")]
@@ -145,19 +148,19 @@ impl Error {
   /// True if the request timed out.
   #[must_use]
   pub fn is_timeout(&self) -> bool {
-    matches!(self, Self::Request(e) if e.is_timeout())
+    matches!(self, Self::Request(e) | Self::ProxyAuth(e) if e.is_timeout())
   }
 
   /// True if the connection failed.
   #[must_use]
   pub fn is_connect(&self) -> bool {
-    matches!(self, Self::Request(e) if e.is_connect())
+    matches!(self, Self::Request(e) | Self::ProxyAuth(e) if e.is_connect())
   }
 
   /// True if sending the request failed.
   #[must_use]
   pub fn is_request(&self) -> bool {
-    matches!(self, Self::Request(e) if e.is_request())
+    matches!(self, Self::Request(e) | Self::ProxyAuth(e) if e.is_request())
   }
 
   /// True if the network policy refused the request.
@@ -171,13 +174,22 @@ impl From<reqwest::Error> for Error {
   // The resolver and redirects signal a refusal by a `Blocked` buried in the reqwest error chain.
   fn from(err: reqwest::Error) -> Self {
     let mut source: Option<&(dyn std::error::Error + 'static)> = Some(&err);
+    let mut proxy_auth = false;
     while let Some(current) = source {
       if let Some(blocked) = current.downcast_ref::<Blocked>() {
         return Self::Blocked(blocked.clone());
       }
+      // `TunnelError::ProxyAuthRequired` of `hyper-util`: the type is not reachable through `reqwest`.
+      proxy_auth |= current
+        .to_string()
+        .ends_with("proxy authorization required");
       source = current.source();
     }
-    Self::Request(err.without_url())
+    if proxy_auth {
+      Self::ProxyAuth(err.without_url())
+    } else {
+      Self::Request(err.without_url())
+    }
   }
 }
 
@@ -319,6 +331,8 @@ struct Inner {
   allowed: fn(&str) -> bool,
   max_bytes: u64,
   images_only: bool,
+  /// Proxy of the machine, told whether it lets the requests of this client through.
+  proxy: Option<Arc<SystemProxy>>,
   /// Replacement transport: if present, `send` reads fixtures instead of opening a connection.
   #[cfg(feature = "replay")]
   replay: Option<replay::Replay>,
@@ -459,7 +473,7 @@ impl Http {
         proxy: proxy.clone(),
       }));
     }
-    builder = match proxy {
+    builder = match proxy.clone() {
       Some(proxy) => builder.proxy(reqwest::Proxy::custom(move |url| proxy.for_url(url))),
       None => builder.no_proxy(),
     };
@@ -489,6 +503,7 @@ impl Http {
         allowed,
         max_bytes,
         images_only,
+        proxy,
         #[cfg(feature = "replay")]
         replay: replay::Replay::from_env(),
       }),
@@ -857,12 +872,37 @@ impl RequestBuilder {
       Some(replay) => {
         replay
           .execute(&self.http.inner.client, request, self.max_bytes)
-          .await?
+          .await
       }
-      None => self.http.inner.client.execute(request).await?,
+      None => self
+        .http
+        .inner
+        .client
+        .execute(request)
+        .await
+        .map_err(Error::from),
     };
     #[cfg(not(feature = "replay"))]
-    let response = self.http.inner.client.execute(request).await?;
+    let response = self
+      .http
+      .inner
+      .client
+      .execute(request)
+      .await
+      .map_err(Error::from);
+    if let Some(proxy) = &self.http.inner.proxy
+      && proxy.for_url(&url).is_some()
+    {
+      match &response {
+        Err(Error::ProxyAuth(_)) => proxy.set_asks_credentials(true),
+        // A plain HTTP request is answered by the proxy itself, without a tunnel.
+        Ok(answer) => proxy.set_asks_credentials(
+          url.scheme() == "http" && answer.status() == StatusCode::PROXY_AUTHENTICATION_REQUIRED,
+        ),
+        Err(_) => {}
+      }
+    }
+    let response = response?;
     if self.http.inner.images_only
       && response.status().is_success()
       && !is_image(response.headers())
@@ -999,6 +1039,7 @@ impl Response {
 #[cfg(test)]
 mod tests {
   use super::*;
+  use system_proxy::Notice;
   use tokio::io::{AsyncReadExt, AsyncWriteExt};
   use tokio::net::TcpListener;
 
@@ -1569,6 +1610,51 @@ mod tests {
       .try_recv()
       .unwrap_or_else(|_| panic!("went past the proxy: {err:?}"));
     assert!(head.starts_with('\u{5}'), "{head:?}");
+  }
+
+  #[tokio::test]
+  async fn a_proxy_that_asks_for_credentials_is_told_apart_from_a_dead_network() {
+    let asked = "HTTP/1.1 407 Proxy Authentication Required\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
+    let passed = ok("text/plain", "ok");
+    let port = serve(vec![
+      asked.to_string(),
+      passed.clone(),
+      asked.to_string(),
+      passed,
+    ])
+    .await;
+    let proxy = Arc::new(SystemProxy::new(&system_proxy::Settings {
+      all_proxy: format!("user:secret@proxy.test:{port}"),
+      ..system_proxy::Settings::default()
+    }));
+    let http = Http::build(Config {
+      resolver: loopback(),
+      ..Config::service(Arc::clone(&proxy))
+    });
+    let asks = Some(Notice::Credentials);
+    let used = Some(Notice::InUse(format!("proxy.test:{port}")));
+    assert_eq!(proxy.notice(), used);
+    let why = || system_proxy::offline_error(Some(&proxy));
+    assert_eq!(why(), "Offline: no internet connection");
+
+    // HTTPS: the refusal is that of the `CONNECT`, the request has no status.
+    let err = http
+      .get("https://www.youtube.com/")
+      .send()
+      .await
+      .err()
+      .unwrap();
+    assert!(matches!(err, Error::ProxyAuth(_)), "{err:?}");
+    assert!(err.is_connect(), "{err:?}");
+    assert!(!format!("{err} {err:?}").contains("secret"), "{err:?}");
+    assert_eq!(proxy.notice(), asks);
+    assert_eq!(why(), "The proxy asks for a user name and a password");
+
+    let plain = "http://www.youtube.com/";
+    for (status, notice) in [(200, &used), (407, &asks), (200, &used)] {
+      assert_eq!(http.get(plain).send().await.unwrap().status(), status);
+      assert_eq!(&proxy.notice(), notice, "{status}");
+    }
   }
 
   #[tokio::test]

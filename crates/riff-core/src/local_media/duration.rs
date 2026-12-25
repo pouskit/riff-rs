@@ -1,7 +1,7 @@
 //! Duration of a local audio file, read from its headers: the file is never read whole. Every number comes from
 //! the file and is checked.
 
-use super::{decode_synchsafe_u32, tags};
+use super::{MAX_TAG_BYTES, decode_synchsafe_u32, tags};
 use std::fs::File;
 use std::io::{Read, Seek, SeekFrom};
 use std::path::Path;
@@ -101,18 +101,35 @@ fn wav(file: &mut (impl Read + Seek), start: u64, len: u64) -> Option<f64> {
 }
 
 fn aiff(file: &mut (impl Read + Seek), start: u64) -> Option<f64> {
+  let (at, _) = aiff_chunk(file, start, b"COMM")?;
+  // Channels, frames, depth, rate.
+  let [_, _, f0, f1, f2, f3, _, _, rate @ ..] = array::<18>(file, at)?;
+  Some(f64::from(u32::from_be_bytes([f0, f1, f2, f3])) / extended(rate))
+}
+
+/// The first chunk of this kind in the AIFF file starting at `start`: where its content is, and its announced size.
+fn aiff_chunk(file: &mut (impl Read + Seek), start: u64, wanted: &[u8; 4]) -> Option<(u64, u64)> {
   let mut at = start + 12;
   for _ in 0..MAX_CHUNKS {
     let [kind @ .., s0, s1, s2, s3] = array::<8>(file, at)?;
     let size = u64::from(u32::from_be_bytes([s0, s1, s2, s3]));
-    if &kind == b"COMM" {
-      // Channels, frames, depth, rate.
-      let [_, _, f0, f1, f2, f3, _, _, rate @ ..] = array::<18>(file, at + 8)?;
-      return Some(f64::from(u32::from_be_bytes([f0, f1, f2, f3])) / extended(rate));
+    if &kind == wanted {
+      return Some((at + 8, size));
     }
     at += 8 + size + (size & 1);
   }
   None
+}
+
+/// The ID3 tag of an AIFF file, held in a chunk that usually follows the audio.
+pub(super) fn aiff_id3(path: &Path) -> Option<Vec<u8>> {
+  let mut file = File::open(path).ok()?;
+  let head = read_at(&mut file, 0, 12);
+  if head.get(..4)? != b"FORM" || !matches!(head.get(8..12)?, b"AIFF" | b"AIFC") {
+    return None;
+  }
+  let (at, size) = aiff_chunk(&mut file, 0, b"ID3 ")?;
+  Some(read_at(&mut file, at, size.min(MAX_TAG_BYTES)))
 }
 
 /// 80-bit IEEE float of the AIFF sample rate.

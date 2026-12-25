@@ -107,9 +107,12 @@ fn history_card(app: &App, entry: &SearchEntry) -> Card {
     _ => "Search",
   });
   Card {
-    title: entry.title.clone().unwrap_or_default(),
+    title: app
+      .i18n
+      .name(entry.title.as_deref().unwrap_or_default())
+      .to_string(),
     subtitle: match entry.subtitle.as_deref().filter(|sub| !sub.is_empty()) {
-      Some(sub) => format!("{label} \u{2022} {sub}"),
+      Some(sub) => format!("{label} \u{2022} {}", app.i18n.name(sub)),
       None => label,
     },
     thumb: entry.thumb_url(),
@@ -135,14 +138,17 @@ fn library_card(app: &App, hit: &LibraryHit) -> Card {
   };
   match hit {
     LibraryHit::Track(track) => Card {
-      title: track.title_text().to_string(),
-      subtitle: with("Track", track.artist.as_deref().unwrap_or("")),
+      title: app.i18n.name(track.title_text()).to_string(),
+      subtitle: with(
+        "Track",
+        app.i18n.name(track.artist.as_deref().unwrap_or("")),
+      ),
       thumb: track.thumb_url(),
       icon: icons::MUSIC_NOTE,
       ..Card::default()
     },
     LibraryHit::Artist { name, avatar } => Card {
-      title: name.clone(),
+      title: app.i18n.name(name).to_string(),
       subtitle: app.i18n.t("Artist"),
       thumb: avatar.clone(),
       icon: icons::SH_ARTIST,
@@ -165,10 +171,13 @@ fn library_card(app: &App, hit: &LibraryHit) -> Card {
       ..Card::default()
     },
     LibraryHit::Album(album) => Card {
-      title: album.title.clone().unwrap_or_default(),
+      title: app
+        .i18n
+        .name(album.title.as_deref().unwrap_or_default())
+        .to_string(),
       subtitle: with(
         album.kind.as_deref().unwrap_or("Album"),
-        album.artist.as_deref().unwrap_or(""),
+        app.i18n.name(album.artist.as_deref().unwrap_or("")),
       ),
       thumb: album.cover.clone(),
       icon: icons::ALBUM,

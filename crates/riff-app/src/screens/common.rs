@@ -5,6 +5,7 @@ use super::home::{Roles, blend, explicit_badge, primary_pill_style, row_icon_pil
 use super::library::outline_style;
 use super::right_panel::{ellipsize, text_width};
 use crate::app::{App, Message};
+use crate::i18n::I18n;
 use crate::images::{ImageKey, SIZE_CARD, SIZE_HERO, SIZE_ROW};
 use crate::library::local_file_path;
 use crate::library::{ArtistToken, format_duration, split_artist_tokens, split_artists};
@@ -24,8 +25,8 @@ use crate::widgets::view_transition::view_transition;
 use iced::alignment::{Horizontal, Vertical};
 use iced::widget::text::{LineHeight, Wrapping};
 use iced::widget::{
-  Column, Row, button, column, container, image, mouse_area, responsive, row, scrollable, space,
-  text,
+  Column, Row, button, column, container, image, keyed_column, mouse_area, responsive, row,
+  scrollable, space, text,
 };
 use iced::{
   Background, Border, Color, ContentFit, Element, Fill, Length, Point, Theme, border, mouse,
@@ -418,7 +419,7 @@ pub fn album_grid<'a>(
   let cards = albums.iter().enumerate().map(|(index, album)| {
     let sub: Vec<&str> = [
       album.kind.as_deref().unwrap_or("Album"),
-      album.artist.as_deref().unwrap_or(""),
+      app.i18n.name(album.artist.as_deref().unwrap_or("")),
     ]
     .into_iter()
     .filter(|part| !part.is_empty())
@@ -427,7 +428,10 @@ pub fn album_grid<'a>(
       app,
       Card {
         cover: album.cover.clone(),
-        title: album.title.clone().unwrap_or_default(),
+        title: app
+          .i18n
+          .name(album.title.as_deref().unwrap_or(""))
+          .to_string(),
         sub: sub.join(" · "),
         round: false,
         message: open(index),
@@ -440,6 +444,7 @@ pub fn album_grid<'a>(
 
 /// Clickable artists, separated by commas.
 pub fn artist_links<'a>(
+  i18n: &I18n,
   raw: &str,
   size: f32,
   open: impl Fn(String) -> Message,
@@ -447,10 +452,11 @@ pub fn artist_links<'a>(
   let names = split_artists(raw);
   let last = names.len().saturating_sub(1);
   let parts = names.into_iter().enumerate().map(|(index, name)| {
+    let shown = i18n.name(&name);
     let label = if index < last {
-      format!("{name},")
+      format!("{shown},")
     } else {
-      name.clone()
+      shown.to_string()
     };
     mouse_area(text(label).size(size).wrapping(text::Wrapping::None))
       .interaction(mouse::Interaction::Pointer)
@@ -607,12 +613,12 @@ fn row_thumb<'a>(
 /// `.track-row-artist-wrap`: explicit badge then one link per artist (`renderClickableArtists`),
 /// separated by `, ` at 75 % opacity (`.artist-sep`, `styles.css:1743`). `what`: a word said before the artists.
 fn row_artist<'a>(
+  i18n: &I18n,
   roles: Roles,
   track: &Track,
   explicit: bool,
   what: Option<String>,
-  list: ListId,
-  index: usize,
+  (list, index): (ListId, usize),
   size: f32,
 ) -> Element<'a, Message> {
   let mut wrap = Row::new().align_y(Vertical::Center);
@@ -648,8 +654,9 @@ fn row_artist<'a>(
           index,
           TrackCommand::OpenArtist(name.clone()),
         ));
+        let label = i18n.name(&name).to_string();
         wrap = wrap.push(
-          mouse_area(row_line(name, size, fonts::UI, roles.variant))
+          mouse_area(row_line(label, size, fonts::UI, roles.variant))
             .interaction(mouse::Interaction::Pointer)
             .on_press(open),
         );
@@ -758,7 +765,7 @@ pub fn track_row(app: &App, list: ListId, index: usize) -> Element<'_, Message> 
     .align_x(Horizontal::Center);
   let title_color = if current { ink.primary } else { ink.on_surface };
   // `.track-row-title`: `text-overflow: ellipsis` (`styles.css:1681`) on the column width.
-  let title_text = track.title_text().to_string();
+  let title_text = app.i18n.name(track.title_text()).to_string();
   let title_height = title_size * tokens::home::H2_LINE;
   let title = responsive(move |size| {
     row_line(
@@ -779,7 +786,15 @@ pub fn track_row(app: &App, list: ListId, index: usize) -> Element<'_, Message> 
   let what = is_video.then(|| app.i18n.t("Video"));
   let info = column![
     title,
-    row_artist(ink, track, explicit, what, list, index, artist_size)
+    row_artist(
+      &app.i18n,
+      ink,
+      track,
+      explicit,
+      what,
+      (list, index),
+      artist_size
+    )
   ]
   .spacing(metrics::INFO_GAP)
   .width(Fill)
@@ -1036,6 +1051,16 @@ pub(super) fn main_page<'a>(
   .style(move |_, status| super::home::page_scroll_style(roles, status))
   .width(Fill)
   .height(Fill)
+}
+
+/// A page starting at its top at each new `run`. In iced 0.14 a keyed column of one child keeps its states across a
+/// change of key: two wrappers take turns.
+pub(super) fn keyed_by_run(run: u64, page: Element<'_, Message>) -> Element<'_, Message> {
+  if run.is_multiple_of(2) {
+    column![page].width(Fill).height(Fill).into()
+  } else {
+    keyed_column([(run, page)]).width(Fill).height(Fill).into()
+  }
 }
 
 /// Column of simple rows for the sidebar.

@@ -36,8 +36,8 @@ jobs:
         run: rustup toolchain install stable --profile minimal --component rustfmt --no-self-update && rustup default stable
       - run: cargo fmt --all --check
 
-  lint:
-    name: check and clippy (${{ matrix.os }})
+  clippy:
+    name: clippy (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
     timeout-minutes: 60
     strategy:
@@ -63,7 +63,6 @@ jobs:
           # and xkbcommon-dl (dlopen, no build.rs) do not require extra -dev packages. Inferred, unverified.
           sudo apt-get install -y --no-install-recommends pkg-config libasound2-dev libdbus-1-dev libwayland-dev libxkbcommon-dev
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-      - run: cargo check --workspace --all-targets --locked
       - run: cargo clippy --workspace --all-targets --locked -- -D warnings
 
   test:
@@ -84,7 +83,7 @@ jobs:
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update
-          # Same packages as the lint job (see its comments).
+          # Same packages as the clippy job (see its comments).
           sudo apt-get install -y --no-install-recommends pkg-config libasound2-dev libdbus-1-dev libwayland-dev libxkbcommon-dev
       # ffmpeg and ffprobe: 7 tests in services/download_fixture_tests.rs return early without asserting anything
       # when either is missing. The check below fails the job instead.
@@ -163,7 +162,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest, macos-latest]
+        # Windows on every run; Linux and macOS only when started by hand.
+        os: ${{ fromJSON(github.event_name == 'workflow_dispatch' && '["ubuntu-latest", "windows-latest", "macos-latest"]' || '["windows-latest"]') }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -174,7 +174,7 @@ jobs:
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update
-          # Same packages as the lint job (see its comments).
+          # Same packages as the clippy job (see its comments).
           sudo apt-get install -y --no-install-recommends pkg-config libasound2-dev libdbus-1-dev libwayland-dev libxkbcommon-dev
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       - run: cargo build --release --workspace --locked

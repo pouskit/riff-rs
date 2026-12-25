@@ -561,7 +561,7 @@ pub const ENTRIES: &[Entry] = &[
   entry(
     Category::Advanced,
     "In-app proxy (YouTube / SoundCloud bypass)",
-    "Route Riff audio and stream extraction through a proxy without slowing down your whole system",
+    "Used by yt-dlp only, when YouTube refuses Riff's direct request",
     Control::Panel(Panel::Proxy),
   ),
   entry(

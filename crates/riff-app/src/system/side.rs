@@ -120,7 +120,7 @@ impl SystemSide {
         .ok()
     });
     if host.is_some() {
-      riff_core::discord::init(|task| {
+      riff_core::discord::init(app.settings.discord_rpc, |task| {
         startup::runtime().spawn(task);
       });
     }

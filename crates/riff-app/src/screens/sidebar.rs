@@ -712,11 +712,15 @@ fn track_row<'a>(
     .current
     .as_ref()
     .is_some_and(|current| current.is_same(track, &app.data.platform));
-  let artist = if track.artist_text().is_empty() {
-    "Unknown artist".to_string()
-  } else {
-    track.artist_text()
-  };
+  let artist = track.artist_text();
+  let artist = app
+    .i18n
+    .name(if artist.is_empty() {
+      "Unknown artist"
+    } else {
+      &artist
+    })
+    .to_string();
   let context = list.map(|(list, at)| -> Box<dyn Fn(Point) -> Message + 'a> {
     Box::new(move |position| ui(UiMessage::RowMenu(list, at, position)))
   });
@@ -734,7 +738,7 @@ fn track_row<'a>(
         app.cover_of(track).as_deref(),
         Some(icons::MUSIC_NOTE),
       ),
-      title: track.title_text().to_string(),
+      title: app.i18n.name(track.title_text()).to_string(),
       detail: sub(c, dim, artist, pinned),
       active: false,
       playing,
@@ -913,10 +917,10 @@ fn playlist_row<'a>(
         playlist_cover_url(playlist).as_deref(),
         None,
       ),
-      title: playlist
-        .name
-        .clone()
-        .unwrap_or_else(|| "Untitled".to_string()),
+      title: app
+        .i18n
+        .name(playlist.name.as_deref().unwrap_or("Untitled"))
+        .to_string(),
       detail: sub(
         c,
         Dim::NORMAL,
@@ -987,11 +991,17 @@ fn albums_feed<'a>(app: &'a App, c: Roles, rows: &mut Vec<Element<'a, Message>>)
           album.cover.as_deref(),
           Some(icons::ALBUM),
         ),
-        title: album.title.clone().unwrap_or_else(|| "Album".to_string()),
+        title: app
+          .i18n
+          .name(album.title.as_deref().unwrap_or("Album"))
+          .to_string(),
         detail: sub(
           c,
           Dim::NORMAL,
-          album.artist.clone().unwrap_or_default(),
+          app
+            .i18n
+            .name(album.artist.as_deref().unwrap_or_default())
+            .to_string(),
           false,
         ),
         active: false,

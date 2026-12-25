@@ -326,9 +326,10 @@ pub const UI_KEYS: &[&str] = &[
   "Restore entire account from encrypted binary backup",
   "Sign in",
   "Sign out",
-  "Route Riff audio and stream extraction through a proxy without slowing down your whole system",
+  "Used by yt-dlp only, when YouTube refuses Riff's direct request",
   "No proxies configured",
   "System proxy in use: {proxy}",
+  "The proxy asks for a user name and a password",
   "Your PC uses an automatic proxy script (PAC). Riff cannot read it: ask for a fixed proxy address and set it in Windows.",
   "Audio bitrate and streaming format selection",
   "Minimize to tray on close",
@@ -865,6 +866,42 @@ pub const UI_KEYS: &[&str] = &[
   "Toggle line mode",
   "Unsaved changes. Close anyway?",
   "Untitled",
+  "Unknown artist",
+  "Unknown Artist",
+  "Untitled track",
+  "Network error: {reason}",
+  "Rate limited by the release server, try again later",
+  "Unexpected reply from the release server ({status})",
+  "Unreadable reply from the release server",
+  "This build has no update signing key, so no update can be trusted",
+  "The release has no signature file for this installer",
+  "The signature file is unreadable",
+  "The signature does not match this installer, or was made by another key",
+  "The signature was made for another file",
+  "The release publishes no SHA-256 for this installer",
+  "The SHA-256 of the installer differs from the published one",
+  "Could not read the installer: {reason}",
+  "Automatic installation is only available on Windows, open the release page instead",
+  "Download failed: {reason}",
+  "The download is larger than expected",
+  "The download took too long",
+  "The release has no file {name}",
+  "Update refused, nothing was run: {reason}",
+  "Could not write the installer: {reason}",
+  "Could not start the installer: {reason}",
+  "Invalid JSON: {reason}",
+  "{field}: \"{value}\" is not a #RRGGBB color.",
+  "Unknown M3 role: {role}",
+  "Contrast too low: {pair} is {ratio}:1, it needs at least {required}:1. Change one of these two colors.",
+  "Invalid theme identifier: {name}",
+  "Theme file too large: {size} bytes (maximum {max})",
+  "Could not read the theme: {reason}",
+  "Symbolic link rejected",
+  "File too large for the editor: {size} bytes (maximum {max})",
+  "File too large: {size} bytes (maximum {max})",
+  "File error: {reason}",
+  "No free name left for the theme {name}",
+  "Invalid plugin file name: {reason}",
   "Move to folder",
   "Remove from folder",
   "Rename folder",
@@ -1274,6 +1311,16 @@ const FR: &str = include_str!("../i18n/fr.json");
 const RU: &str = include_str!("../i18n/ru.json");
 const UK: &str = include_str!("../i18n/uk.json");
 
+/// Titles and artists the data holds in place of a missing one. Compared raw, translated on screen only. Not
+/// "Untitled": real songs carry that title, and they keep it.
+const PLACEHOLDERS: [&str; 5] = [
+  "Unknown artist",
+  "Unknown Artist",
+  "Untitled track",
+  "Untitled album",
+  "untitled",
+];
+
 /// Dictionaries of one language. The keys are the English strings.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct I18n {
@@ -1309,6 +1356,16 @@ impl I18n {
   #[must_use]
   pub fn t(&self, key: &str) -> String {
     self.translated(key).unwrap_or(key).to_string()
+  }
+
+  /// A title or an artist as shown: a placeholder is translated, a real name is kept.
+  #[must_use]
+  pub fn name<'a>(&'a self, name: &'a str) -> &'a str {
+    if PLACEHOLDERS.contains(&name) {
+      self.translated(name).unwrap_or(name)
+    } else {
+      name
+    }
   }
 
   fn translated(&self, key: &str) -> Option<&str> {
@@ -1598,6 +1655,93 @@ mod tests {
           "{key} untranslated in {lang}"
         );
       }
+    }
+  }
+
+  #[test]
+  fn placeholder_names_are_translated_and_real_ones_kept() {
+    let french = I18n::load("fr", &empty_cache());
+    for name in PLACEHOLDERS {
+      assert!(UI_KEYS.contains(&name), "{name} missing from UI_KEYS");
+      assert_ne!(french.name(name), name);
+      assert_eq!(I18n::default().name(name), name);
+    }
+    for name in ["Muse", "Play", "Untitled", "unknown artist", ""] {
+      assert_eq!(french.name(name), name);
+    }
+  }
+
+  #[test]
+  fn error_messages_are_translated_and_keep_their_cause() {
+    use crate::code_editor::EditorError;
+    use crate::system::update_install::{InstallError, VerifyError};
+    use crate::system::updates::CheckError;
+    use crate::theme::contrast::ContrastError;
+    use crate::theme::file::ThemeError;
+
+    let french = I18n::load("fr", &empty_cache());
+    let cause = || "HTTP 503".to_string();
+    let messages = |i18n: &I18n| {
+      let check = [
+        CheckError::Network(cause()),
+        CheckError::RateLimited,
+        CheckError::Status(503),
+        CheckError::Malformed,
+      ];
+      let verify = [
+        VerifyError::KeyNotConfigured,
+        VerifyError::SignatureMissing,
+        VerifyError::SignatureMalformed,
+        VerifyError::SignatureRejected,
+        VerifyError::SignatureWrongFile,
+        VerifyError::ChecksumMissing,
+        VerifyError::ChecksumMismatch,
+        VerifyError::Io(cause()),
+      ];
+      let install = [
+        InstallError::Unsupported,
+        InstallError::Network(cause()),
+        InstallError::TooLarge,
+        InstallError::Timeout,
+        InstallError::MissingAsset(cause()),
+        InstallError::Verify(VerifyError::SignatureMissing),
+        InstallError::Io(cause()),
+        InstallError::Launch(cause()),
+      ];
+      let theme = [
+        ThemeError::Json(cause()),
+        ThemeError::BadColor {
+          field: "source".into(),
+          value: cause(),
+        },
+        ThemeError::UnknownRole(cause()),
+        ThemeError::Contrast(ContrastError {
+          pair: "on_primary/primary",
+          ratio: 1.0,
+        }),
+        ThemeError::InvalidId(cause()),
+        ThemeError::TooLarge(503),
+        ThemeError::Unreadable(cause()),
+      ];
+      let editor = [
+        EditorError::Symlink,
+        EditorError::TooLargeToOpen(503),
+        EditorError::TooLarge(503),
+        EditorError::Io(cause()),
+        EditorError::NoFreeName(cause()),
+        EditorError::PluginName(cause()),
+      ];
+      let mut all: Vec<String> = check.iter().map(|error| error.message(i18n)).collect();
+      all.extend(verify.iter().map(|error| error.message(i18n)));
+      all.extend(install.iter().map(|error| error.message(i18n)));
+      all.extend(theme.iter().map(|error| error.message(i18n)));
+      all.extend(editor.iter().map(|error| error.message(i18n)));
+      all
+    };
+    for (english, french) in messages(&I18n::default()).iter().zip(messages(&french)) {
+      assert_ne!(*english, french);
+      assert_eq!(english.contains("503"), french.contains("503"), "{french}");
+      assert!(!french.contains('{'), "{french}");
     }
   }
 

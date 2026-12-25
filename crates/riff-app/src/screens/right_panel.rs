@@ -10,6 +10,7 @@ use super::chrome::tip;
 use super::lyrics::panel_lyrics;
 use super::window_frame::overlay;
 use crate::app::{App, DEFAULT_WINDOW, Message};
+use crate::i18n::I18n;
 use crate::images::{ImageKey, SIZE_CARD};
 use crate::library::split_artists;
 use crate::lyrics::update::LyricsMessage;
@@ -232,14 +233,15 @@ fn cover<'a>(app: &App, roles: Roles, track: &Track, side: f32) -> Element<'a, M
 }
 
 /// Artiste : un lien par nom (`renderClickableArtists`), graisse 500.
-fn artist_row<'a>(raw: &str, size: f32, line: f32) -> Element<'a, Message> {
+fn artist_row<'a>(i18n: &I18n, raw: &str, size: f32, line: f32) -> Element<'a, Message> {
   let names = split_artists(raw);
   let last = names.len().saturating_sub(1);
   let parts = names.into_iter().enumerate().map(|(index, name)| {
+    let shown = i18n.name(&name);
     let label = if index < last {
-      format!("{name},")
+      format!("{shown},")
     } else {
-      name.clone()
+      shown.to_string()
     };
     mouse_area(
       text(label)
@@ -266,7 +268,8 @@ fn artwork<'a>(app: &'a App, roles: Roles, track: &Track, width_css: f32) -> Ele
   let title_height = rp::TITLE_TEXT * rp::TEXT_LINE;
   let artist_height = rp::ARTIST_TEXT * rp::TEXT_LINE;
   let available = tokens::css(width_css) - rp::PADDING_SIDE * 2.0;
-  let title = ellipsize(track.title_text(), rp::TITLE_TEXT, fonts::MEDIUM, available);
+  let title = app.i18n.name(track.title_text());
+  let title = ellipsize(title, rp::TITLE_TEXT, fonts::MEDIUM, available);
   let title = container(
     text(title)
       .size(rp::TITLE_TEXT)
@@ -277,6 +280,7 @@ fn artwork<'a>(app: &'a App, roles: Roles, track: &Track, width_css: f32) -> Ele
   )
   .style(move |_| container::Style::default().color(roles.on_surface));
   let artist = artist_row(
+    &app.i18n,
     track.artist.as_deref().unwrap_or(""),
     rp::ARTIST_TEXT,
     artist_height,

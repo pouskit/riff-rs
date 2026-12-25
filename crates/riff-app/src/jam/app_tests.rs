@@ -12,6 +12,7 @@ use crate::i18n::I18n;
 use crate::lyrics::tvk::TvkMessage;
 use crate::lyrics::update::LyricsMessage;
 use crate::manage::ManageMessage;
+use crate::player::PlayerState;
 use crate::settings::NativeSettings;
 use crate::stream::{ResolveOptions, stream_info_query};
 use crate::ui::{ListId, PlayerMessage, TrackCommand, UiMessage};
@@ -2590,7 +2591,8 @@ fn entries_by_uid(app: &App) -> std::collections::BTreeMap<u64, String> {
 
 #[test]
 fn the_entries_of_a_jam_follow_every_reorder_of_the_shuffle() {
-  let (mut app, _) = host();
+  // A fixed seed: a mix that leaves the queue in its order sends nothing, and the clock seeds the app.
+  let (mut app, _) = host_with_sound(|app| app.player = PlayerState::new(42));
   guest_op(
     &mut app,
     Op::Add {

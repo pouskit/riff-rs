@@ -11,6 +11,7 @@ use riff_core::net::system_proxy::{Settings, SystemProxy};
 use riff_core::reply::{Method, Params, Reply};
 use riff_core::services::youtube::Refusal;
 use riff_core::services::{download, imports, spotify, stream, tools, youtube, ytdlp};
+use riff_core::{covers, paths};
 use serde_json::json;
 use std::sync::Arc;
 use std::time::Duration;
@@ -976,4 +977,55 @@ fn covers_of_the_known_hosts_take_the_proxy_of_the_machine() {
     .net
     .system_proxy = None;
   assert!(direct(&core, "https://i.ytimg.com/a.jpg"));
+}
+
+// ------------------------------------------------------------------- covers
+
+#[tokio::test]
+async fn cached_icons_and_covers_are_written_whole_and_leave_no_temporary_file() {
+  let image = "i".repeat(600);
+  let svg = "<svg xmlns=\"http://www.w3.org/2000/svg\"/>";
+  let target = "https://i.ytimg.com/vi/atomic/0.jpg";
+  let core = core_hand_written(|dir| {
+    let get = |url: &str, body: &str, kind: &str| write_fixture(dir, "GET", url, 200, body, kind);
+    get(
+      "https://cdn.simpleicons.org/atomicbrand",
+      svg,
+      "image/svg+xml",
+    );
+    get(target, &image, "image/jpeg");
+    get(
+      "https://itunes.apple.com/search?term=Atomic%20Song&entity=song&limit=5",
+      r#"{"results":[{"artworkUrl100":"https://is1-ssl.mzstatic.com/a/100x100.jpg"}]}"#,
+      "application/json",
+    );
+    get(
+      "https://is1-ssl.mzstatic.com/a/600x600.jpg",
+      &image,
+      "image/jpeg",
+    );
+  });
+  std::fs::create_dir_all(paths::thumbnails_dir()).expect("folder");
+
+  covers::brand_icon(&core, query(&[("name", "atomicbrand")]))
+    .await
+    .expect("icon");
+  covers::image_proxy(&core, query(&[("url", target)]))
+    .await
+    .expect("image");
+  let cover = covers::lookup_cover_art(&core, "Atomic", "Song")
+    .await
+    .expect("cover");
+
+  let written = |name: String| std::fs::read(paths::thumbnails_dir().join(name)).expect("cached");
+  assert_eq!(written("brand_atomicbrand.svg".to_string()), svg.as_bytes());
+  let key = riff_core::util::sha1_hex(target);
+  assert_eq!(written(format!("proxy-{key}.img")), image.as_bytes());
+  assert_eq!(std::fs::read(cover).expect("cached"), image.as_bytes());
+  let left: Vec<_> = std::fs::read_dir(paths::thumbnails_dir())
+    .expect("folder")
+    .map(|entry| entry.expect("entry").file_name())
+    .filter(|name| name.to_string_lossy().ends_with(".tmp"))
+    .collect();
+  assert!(left.is_empty(), "{left:?}");
 }

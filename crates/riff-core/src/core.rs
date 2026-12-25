@@ -112,6 +112,12 @@ pub struct NetState {
 }
 
 impl NetState {
+  /// Error of a page that could not reach its service.
+  #[must_use]
+  pub fn offline_error(&self) -> &'static str {
+    system_proxy::offline_error(self.system_proxy.as_deref())
+  }
+
   /// Client of a cover: the known image hosts go through the proxy of the machine when it serves them.
   #[must_use]
   pub fn images_for(&self, url: &Url) -> &Http {
