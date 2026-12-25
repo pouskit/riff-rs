@@ -134,7 +134,17 @@ impl App {
   }
 
   fn jam_wire(&self, track: &Track) -> Option<WireTrack> {
-    WireTrack::from_track(track, &self.data.platform).and_then(WireTrack::sanitized)
+    self.jam_carried(track).and_then(WireTrack::sanitized)
+  }
+
+  /// A track as the others get it, with its chosen video. A choice made here is in the table: the saved copies are not
+  /// searched, for each of the thousands of tracks an addition can hold.
+  fn jam_carried(&self, track: &Track) -> Option<WireTrack> {
+    let mut wire = WireTrack::from_track(track, &self.data.platform)?;
+    if wire.video.is_none() {
+      wire.video = self.data.chosen_in_table(track).map(str::to_string);
+    }
+    Some(wire)
   }
 
   /// Outside a jam: nothing. In a jam: toast, the calling function stops.
@@ -803,7 +813,7 @@ impl App {
       .iter()
       .zip(&self.player.queue)
       .filter_map(|(meta, track)| {
-        WireTrack::from_track(track, &self.data.platform).map(|track| Entry {
+        self.jam_carried(track).map(|track| Entry {
           uid: meta.uid,
           by: meta.by,
           by_name: meta.by_name.clone(),
@@ -842,7 +852,7 @@ impl App {
       .player
       .current
       .as_ref()
-      .and_then(|track| WireTrack::from_track(track, &self.data.platform))
+      .and_then(|track| self.jam_carried(track))
       .map(|track| Current { uid, track });
     let Some(jam) = self.jam.as_ref() else {
       return effects;
@@ -1318,6 +1328,15 @@ impl App {
       effects.push(Effect::AudioPause);
       effects.push(self.state_effect(false));
     }
+    // The videos chosen for this jam leave with it.
+    self.data.forget_jam_videos();
+    let player = &mut self.player;
+    player
+      .queue
+      .iter_mut()
+      .chain(&mut player.play_history)
+      .chain(&mut player.current)
+      .for_each(|track| track.jam_video = None);
     // Host: shuffle and repeat of the jam go back to those of its settings.
     if !jam.is_guest() {
       let scope = self.player.scope.clone();

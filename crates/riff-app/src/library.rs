@@ -3,9 +3,9 @@
 use crate::i18n::I18n;
 use crate::track_sort;
 use crate::user_data::{
-  BlockedTrack, FavoriteArtist, MAX_LOCAL_FOLDERS, MbidState, NewRelease, Playlist, RecentRating,
-  SavedAlbum, SearchEntry, Track, UserData, YTM_RECENT_MAX, YTM_SUPPRESSED_MAX, YtmSyncState,
-  is_youtube_id,
+  BlockedTrack, ChosenVideo, FavoriteArtist, MAX_CHOSEN_VIDEOS, MAX_LOCAL_FOLDERS, MbidState,
+  NewRelease, Playlist, RecentRating, SavedAlbum, SearchEntry, Track, UserData, YTM_RECENT_MAX,
+  YTM_SUPPRESSED_MAX, YtmSyncState, is_youtube_id,
 };
 use regex::Regex;
 use riff_core::discovery::{MULTI_ARTIST_EXCEPTIONS, artist_parts};
@@ -750,43 +750,77 @@ impl UserData {
     }
   }
 
-  /// A copy made from a search result or a home card does not carry the choice: it takes the one of a saved copy.
+  /// The video chosen for this track, as the table of choices has it.
+  #[must_use]
+  pub fn chosen_in_table(&self, track: &Track) -> Option<&str> {
+    if self.chosen_videos.is_empty() {
+      return None;
+    }
+    let id = track.canonical_id(&self.platform);
+    self
+      .chosen_videos
+      .iter()
+      .find(|entry| entry.id == id)
+      .map(|entry| entry.video.as_str())
+  }
+
+  /// A copy made from a search result or a home card does not carry the choice: it takes the one of the table, else
+  /// of a saved copy (choices made before the table).
   pub fn adopt_chosen_video(&self, track: &mut Track) {
-    if track.chosen_video().is_some() {
+    if track.saved_video().is_some() {
       return;
     }
-    let chosen = self
-      .favorites
-      .iter()
-      .chain(self.playlists.iter().flat_map(|list| &list.tracks))
-      .chain(&self.sidebar_pinned_tracks)
-      .chain(&self.history)
-      .filter(|entry| entry.chosen_video().is_some())
-      .find(|entry| entry.is_same(track, &self.platform))
-      .and_then(Track::chosen_video);
+    let chosen = self.chosen_in_table(track).or_else(|| {
+      self
+        .favorites
+        .iter()
+        .chain(self.playlists.iter().flat_map(|list| &list.tracks))
+        .chain(&self.sidebar_pinned_tracks)
+        .chain(&self.history)
+        .filter(|entry| entry.saved_video().is_some())
+        .find(|entry| entry.is_same(track, &self.platform))
+        .and_then(Track::saved_video)
+    });
     if chosen.is_some() {
       track.set_chosen_video(chosen);
     }
   }
 
-  /// Writes the chosen video in every saved copy of the track.
+  /// Writes the choice in the table and in every saved copy of the track, which older versions and exports read.
+  /// The only writer of both.
   pub fn set_chosen_video(&mut self, track: &Track, video: Option<&str>) {
     let platform = self.platform.clone();
-    let lists = [
+    let id = track.canonical_id(&platform);
+    self.chosen_videos.retain(|entry| entry.id != id);
+    if let Some(video) = video.filter(|video| is_youtube_id(video)) {
+      let video = video.to_string();
+      self.chosen_videos.insert(0, ChosenVideo { id, video });
+      self.chosen_videos.truncate(MAX_CHOSEN_VIDEOS);
+    }
+    for entry in self
+      .all_copies_mut()
+      .filter(|entry| entry.is_same(track, &platform))
+    {
+      entry.set_chosen_video(video);
+    }
+  }
+
+  /// The videos of a jam leave with it.
+  pub(crate) fn forget_jam_videos(&mut self) {
+    self
+      .all_copies_mut()
+      .for_each(|track| track.jam_video = None);
+  }
+
+  fn all_copies_mut(&mut self) -> impl Iterator<Item = &mut Track> {
+    [
       &mut self.history,
       &mut self.favorites,
       &mut self.sidebar_pinned_tracks,
     ]
     .into_iter()
-    .chain(self.playlists.iter_mut().map(|list| &mut list.tracks));
-    for list in lists {
-      for entry in list
-        .iter_mut()
-        .filter(|entry| entry.is_same(track, &platform))
-      {
-        entry.set_chosen_video(video);
-      }
-    }
+    .chain(self.playlists.iter_mut().map(|list| &mut list.tracks))
+    .flatten()
   }
 
   /// `isArtistBlocked`.
@@ -3126,6 +3160,49 @@ mod tests {
       share_url(&song).as_deref(),
       Some("https://www.youtube.com/watch?v=ccccccccccc")
     );
+  }
+
+  #[test]
+  fn a_chosen_version_outlives_the_copies_that_held_it() {
+    let mut data = data();
+    let song = track("dQw4w9WgXcQ", "Title", "Artist");
+    data.history = vec![song.clone()];
+    data.set_chosen_video(&song, Some("ccccccccccc"));
+    assert_eq!(data.history[0].chosen_video(), Some("ccccccccccc"));
+    data.history.clear();
+    let mut found = song.clone();
+    data.adopt_chosen_video(&mut found);
+    assert_eq!(found.chosen_video(), Some("ccccccccccc"));
+    data.set_chosen_video(&song, None);
+    let mut found = song;
+    data.adopt_chosen_video(&mut found);
+    assert_eq!(found.chosen_video(), None);
+  }
+
+  #[test]
+  fn chosen_versions_are_bounded_and_read_without_trust() {
+    let mut data = data();
+    for at in 0..=MAX_CHOSEN_VIDEOS {
+      data.set_chosen_video(&track(&format!("t{at}"), "A", "T"), Some("ccccccccccc"));
+    }
+    assert_eq!(data.chosen_videos.len(), MAX_CHOSEN_VIDEOS);
+    assert_eq!(
+      data.chosen_in_table(&track("t0", "A", "T")),
+      None,
+      "the oldest left"
+    );
+    assert!(data.chosen_in_table(&track("t1", "A", "T")).is_some());
+
+    let file = serde_json::json!({ "chosenVideos": [
+      { "id": "ytmusic:a", "video": "ccccccccccc" },
+      { "id": "ytmusic:b", "video": "../../etc/x" },
+      { "id": "", "video": "ccccccccccc" },
+      { "id": "ytmusic:c" },
+      5
+    ] });
+    let read: UserData = serde_json::from_value(file).expect("read");
+    let kept: Vec<&str> = read.chosen_videos.iter().map(|entry| &*entry.id).collect();
+    assert_eq!(kept, ["ytmusic:a"]);
   }
 
   #[test]

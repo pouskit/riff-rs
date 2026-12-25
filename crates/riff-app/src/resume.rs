@@ -137,6 +137,7 @@ fn slim(track: &Track) -> Track {
     played_at: None,
     is_cached: track.is_cached,
     like_source: None,
+    jam_video: None,
     extra: track
       .extra
       .iter()

@@ -554,7 +554,7 @@ impl App {
     self.ui.home.radio_wanted = false;
     // Before the history entry is written: it replaces the one that may be the only copy holding the choice.
     self.adopt_chosen_video(&mut track);
-    let video = track.chosen_video();
+    let video = track.saved_video();
     let queued = self
       .player
       .index
@@ -650,13 +650,13 @@ impl App {
   /// A copy from a search result or a home card takes the choice of a saved copy, else of a queued one.
   pub(crate) fn adopt_chosen_video(&self, track: &mut Track) {
     self.data.adopt_chosen_video(track);
-    if track.chosen_video().is_none() {
+    if track.saved_video().is_none() {
       let queued = self
         .player
         .queue
         .iter()
         .filter(|entry| entry.is_same(track, &self.data.platform))
-        .find_map(Track::chosen_video);
+        .find_map(Track::saved_video);
       if queued.is_some() {
         track.set_chosen_video(queued);
       }
@@ -2864,6 +2864,8 @@ impl App {
     let apply = |entry: &mut Track| {
       if entry.is_same(&track, &platform) {
         entry.set_chosen_video(video);
+        // Chosen here and now: it replaces the video the jam came with.
+        entry.jam_video = None;
       }
     };
     let ui = &mut self.ui;

@@ -73,6 +73,7 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versioning: [S
 - **Google sign-in:** the YouTube Data API connection (Settings, Integrations, "Google and YouTube") and its library import are gone, along with the hosts `accounts.google.com`, `www.googleapis.com` and `oauth2.googleapis.com`. The `googleClientId` config key and `RIFF_GOOGLE_CLIENT_ID` are no longer read. At launch, Riff deletes the leftover `google-auth` keyring entry. Nothing is sent to Google for this: if you had connected it, remove Riff from your Google Account third-party access.
 
 ### Fixed
+- **Chosen version:** the version picked with "Choose another version" is remembered for the track even once it is in no list and has left the history; in a Jam, a track plays the version of who added it.
 - **Local files:** their duration is read from the file header (MP3, FLAC, M4A, WAV, Ogg, Opus) and shown in "My files"; files of followed folders added before are read once more. An unknown duration is left blank.
 - **Expanded player:** the mouse wheel scrolls the sound pills of the track when they do not all fit.
 - **Home titles:** the titles of "Jump back in" and "Trending now" open the track menu on right click (or Shift+F10), like the others.

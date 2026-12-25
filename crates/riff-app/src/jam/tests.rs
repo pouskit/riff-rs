@@ -1687,3 +1687,37 @@ async fn host_states_are_coalesced_and_notices_are_budgeted() {
   assert!(states < 40, "{states} frames for 40 states");
   assert!(notices <= MAX_NOTICES_PER_SEC, "{notices} notices");
 }
+
+#[test]
+fn a_chosen_version_travels_with_the_track() {
+  let mut track = Track {
+    id: Some("dQw4w9WgXcQ".to_string()),
+    platform: Some("youtube".to_string()),
+    ..Track::default()
+  };
+  track.set_chosen_video(Some("ccccccccccc"));
+  let wire = WireTrack::from_track(&track, "youtube").expect("remote");
+  let frame = serde_json::to_string(&wire).expect("json");
+  let read: WireTrack = serde_json::from_str(&frame).expect("frame");
+  let received = read.sanitized().expect("usable").into_track();
+  assert_eq!(received.chosen_video(), Some("ccccccccccc"));
+  assert_eq!(received.saved_video(), None, "not a choice of the receiver");
+  let written = serde_json::to_string(&received).expect("json");
+  assert!(!written.contains("ccccccccccc"), "{written}");
+
+  // A frame of an older Riff, then a hostile one.
+  let old: WireTrack = serde_json::from_str(r#"{"platform":"youtube","id":"x"}"#).expect("frame");
+  assert_eq!(old.video, None);
+  assert!(!serde_json::to_string(&old).expect("json").contains("video"));
+  for video in ["", "../../etc/pwd", "local_abcde", &"a".repeat(1 << 16)] {
+    let hostile = WireTrack {
+      video: Some(video.to_string()),
+      ..wire.clone()
+    };
+    assert_eq!(
+      hostile.sanitized().expect("usable").video,
+      None,
+      "{video:.20}"
+    );
+  }
+}
