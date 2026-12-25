@@ -1128,5 +1128,6 @@
  "Remove {name}?": "Retirer {name} ?",
  "They cannot come back into this Jam, unless they restart Riff.": "Cette personne ne pourra plus revenir dans ce Jam, sauf si elle redémarre Riff.",
  "Remove {name} from this Jam": "Retirer {name} de ce Jam",
- "The host removed you from this Jam": "L'hôte vous a retiré de ce Jam"
+ "The host removed you from this Jam": "L'hôte vous a retiré de ce Jam",
+ "Vocal removal": "Suppression de la voix"
 }

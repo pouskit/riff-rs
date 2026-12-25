@@ -528,5 +528,6 @@
  "They cannot come back into this Jam, unless they restart Riff.": "Этот участник не сможет вернуться в этот джем, пока не перезапустит Riff.",
  "Remove": "Удалить",
  "Remove {name} from this Jam": "Удалить {name} из этого джема",
- "The host removed you from this Jam": "Организатор удалил вас из этого джема"
+ "The host removed you from this Jam": "Организатор удалил вас из этого джема",
+ "Vocal removal": "Подавление вокала"
 }

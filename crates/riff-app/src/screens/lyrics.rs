@@ -1265,7 +1265,12 @@ fn tvk_panel(app: &App, window: Size) -> Element<'_, Message> {
     .spacing(4),
   ]
   .spacing(k::INNER_GAP);
-  for key in [TvkSlider::Size, TvkSlider::Weight, TvkSlider::Gap] {
+  for key in [
+    TvkSlider::Size,
+    TvkSlider::Weight,
+    TvkSlider::Gap,
+    TvkSlider::Vocals,
+  ] {
     let value = key.value(style);
     controls = controls.push(tvk_slider(
       t(key.label()),

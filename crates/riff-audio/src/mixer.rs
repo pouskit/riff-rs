@@ -277,6 +277,8 @@ pub enum MixerCommand {
   },
   /// Lowers the vocals, or restores them.
   Vocals(bool),
+  /// Share of the centre taken while the vocals are lowered.
+  VocalCut(f32),
   FadeOut(f32),
   FadeIn(f32),
   BeginPauseFade,
@@ -492,6 +494,7 @@ impl Mixer {
           self.vocals_mono_told = false;
           self.controls.vocals_mono.store(false, Ordering::Relaxed);
         }
+        MixerCommand::VocalCut(cut) => self.chain.set_vocal_cut(cut),
         MixerCommand::FadeOut(seconds) => self.chain.fade_out(seconds),
         MixerCommand::FadeIn(seconds) => self.chain.fade_in(seconds),
         MixerCommand::BeginPauseFade => self.chain.begin_pause_fade(),

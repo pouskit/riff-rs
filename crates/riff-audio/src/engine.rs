@@ -12,6 +12,7 @@ use rtrb::{Consumer, Producer};
 use crate::analyser::{Analyser, DEFAULT_FFT_SIZE, HIDDEN_FFT_SIZE, RING_CAPACITY, SampleRing};
 use crate::decode::Decoder;
 use crate::dsp::hq::HqSettings;
+use crate::dsp::vocal::CUT_DEFAULT;
 use crate::dsp::waveshaper::Oversample;
 use crate::dsp::{Chain, ChainConfig};
 use crate::loudness::Meter;
@@ -117,6 +118,7 @@ enum Control {
     settings: HqSettings,
   },
   Vocals(bool),
+  VocalCut(f32),
   FadeOut(f32),
   FadeIn(f32),
   Crossfade {
@@ -211,6 +213,7 @@ impl Engine {
           settings: AudioSettings::default(),
           hq: (false, HqSettings::default()),
           vocals: false,
+          vocal_cut: CUT_DEFAULT,
           output: None,
           source: None,
           level: TrackLevel::default(),
@@ -331,6 +334,11 @@ impl Engine {
     self.send(Control::Vocals(lowered));
   }
 
+  /// Share of the middle that lowering the vocals takes, from 0.3 to 1. Stays until set again.
+  pub fn set_vocal_cut(&self, cut: f32) {
+    self.send(Control::VocalCut(cut));
+  }
+
   pub fn fade_out(&self, secs: f32) {
     self.send(Control::FadeOut(secs));
   }
@@ -400,6 +408,7 @@ struct Controller {
   settings: AudioSettings,
   hq: (bool, HqSettings),
   vocals: bool,
+  vocal_cut: f32,
   output: Option<OpenOutput>,
   source: Option<Source>,
   /// Level of `source`.
@@ -509,6 +518,10 @@ impl Controller {
         self.vocals = lowered;
         self.send_mixer(MixerCommand::Vocals(lowered));
       }
+      Control::VocalCut(cut) => {
+        self.vocal_cut = cut;
+        self.send_mixer(MixerCommand::VocalCut(cut));
+      }
       Control::FadeOut(seconds) => self.send_mixer(MixerCommand::FadeOut(seconds)),
       Control::FadeIn(seconds) => self.send_mixer(MixerCommand::FadeIn(seconds)),
       Control::Crossfade {
@@ -561,6 +574,8 @@ impl Controller {
           enabled,
           settings: hq,
         });
+        // Before the switch: set while off, it is heard without a ramp.
+        self.send_mixer(MixerCommand::VocalCut(self.vocal_cut));
         self.send_mixer(MixerCommand::Vocals(self.vocals));
         true
       }
@@ -1574,6 +1589,7 @@ mod tests {
       settings: AudioSettings::default(),
       hq: (false, HqSettings::default()),
       vocals: false,
+      vocal_cut: CUT_DEFAULT,
       output: None,
       source: None,
       level: TrackLevel::default(),
@@ -2337,6 +2353,28 @@ mod tests {
     wait_rendered(&output, u64::from(RATE / 2));
     let level = voice_level(&output);
     assert!(level > 0.9, "restored: {level}");
+  }
+
+  #[test]
+  fn the_vocal_cut_reaches_the_output_and_the_one_reopened() {
+    let output = FakeOutput::new(1);
+    let (engine, events) = engine(&output);
+    engine.set_volume(1.0, false);
+    engine.set_vocal_cut(0.3);
+    engine.set_vocals_lowered(true);
+    engine.load(song(30), Duration::ZERO, true, TrackLevel::default());
+    wait_for(&events, "Position", |e| matches!(e, Event::Position(_)));
+    wait_rendered(&output, u64::from(RATE / 2));
+    // Between the default cut, under 0.25, and no cut, over 0.9: the chain compresses, hence no exact figure.
+    let level = voice_level(&output);
+    assert!((0.6..0.85).contains(&level), "0.3 taken: {level}");
+    output.unplug();
+    wait_for(&events, "DeviceChanged", |e| {
+      matches!(e, Event::DeviceChanged(_))
+    });
+    wait_rendered(&output, u64::from(RATE / 2));
+    let level = voice_level(&output);
+    assert!((0.6..0.85).contains(&level), "after reopening: {level}");
   }
 
   #[test]

@@ -3838,6 +3838,27 @@ fn karaoke_vocals() {
   }
 }
 
+/// The "Vocal removal" slider of the style panel, at the narrowest size, in French.
+#[test]
+#[ignore]
+fn karaoke_vocal_removal() {
+  let mut d = Driver::new("karaoke_vocal_removal", drive_app());
+  d.app.i18n = I18n::load("fr", Path::new("absent")).into();
+  d.send(Message::Lyrics(LyricsMessage::OpenTvk));
+  d.send(Message::Lyrics(LyricsMessage::Tvk(TvkMessage::SetPanel(
+    true,
+  ))));
+  d.resize(Size::new(1280.0, 720.0));
+  d.advance(SETTLE);
+  d.snap("panel");
+  let label = d.app.i18n.t("Vocal removal");
+  let names = d.visible_texts();
+  assert!(
+    names.iter().any(|(text, _)| *text == label),
+    "{label}: {names:?}"
+  );
+}
+
 /// An album link pasted in the search field: loading, page, album absent from YouTube Music, then a dead link.
 #[test]
 #[ignore]

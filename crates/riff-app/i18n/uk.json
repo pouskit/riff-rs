@@ -494,5 +494,6 @@
  "They cannot come back into this Jam, unless they restart Riff.": "Цей учасник не зможе повернутися до цього джему, доки не перезапустить Riff.",
  "Remove": "Вилучити",
  "Remove {name} from this Jam": "Вилучити {name} з цього джему",
- "The host removed you from this Jam": "Організатор вилучив вас із цього джему"
+ "The host removed you from this Jam": "Організатор вилучив вас із цього джему",
+ "Vocal removal": "Приглушення вокалу"
 }

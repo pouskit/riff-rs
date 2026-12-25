@@ -181,6 +181,11 @@ fn lowering_the_vocals_does_not_allocate() {
       for _ in 0..100 {
         chain.process(&mut left, &mut right);
       }
+      // The ramp of a new share.
+      chain.set_vocal_cut(0.3);
+      for _ in 0..20 {
+        chain.process(&mut left, &mut right);
+      }
       chain.set_vocals_lowered(false);
       for _ in 0..20 {
         chain.process(&mut left, &mut right);
@@ -293,6 +298,7 @@ fn mixer_render_through_every_command_seek_underrun_and_end_does_not_allocate() 
   assert!(commands.push(MixerCommand::Resume).is_ok());
   assert!(commands.push(MixerCommand::FlushEffects).is_ok());
   assert!(commands.push(MixerCommand::Vocals(true)).is_ok());
+  assert!(commands.push(MixerCommand::VocalCut(0.5)).is_ok());
 
   let mut left = vec![0.0f32; 480];
   let mut right = vec![0.0f32; 480];

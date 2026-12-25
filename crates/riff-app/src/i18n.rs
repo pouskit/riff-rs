@@ -1142,6 +1142,7 @@ pub const UI_KEYS: &[&str] = &[
   "They cannot come back into this Jam, unless they restart Riff.",
   "Remove {name} from this Jam",
   "The host removed you from this Jam",
+  "Vocal removal",
 ];
 
 const ENGLISH: &str = "en";
