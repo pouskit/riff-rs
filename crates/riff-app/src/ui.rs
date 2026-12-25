@@ -882,7 +882,7 @@ pub enum UiMessage {
   HistoryHover(Option<usize>),
   SetPlatform(String),
   SetSearchFilter(SearchFilter),
-  /// Scrolled results page: offset and visible height (`#main-content` scroll, `app.js:10417`).
+  /// Scrolled results page: offset and visible height (`#main-content` scroll).
   SearchScrolled(f32, f32),
   /// The end of the results page came near the screen.
   SearchEnd,
@@ -901,7 +901,7 @@ pub enum UiMessage {
   AlbumScrolled(f32, f32, bool),
   /// Scrolled playlist detail page: offset and visible height.
   PlaylistScrolled(f32, f32),
-  /// Playlist sort menu open or closed (`#playlist-sort-dropdown.open`, `app.js:12419-12439`).
+  /// Playlist sort menu open or closed.
   PlaylistSortOpen(bool),
   /// Scrolled "History" page: offset and visible height.
   HistoryScrolled(f32, f32),
@@ -931,7 +931,7 @@ pub enum UiMessage {
     width: f32,
     height: f32,
   },
-  /// Button "Copy error & diagnostics" (`#btn-copy-search-err`, `app.js:10004`).
+  /// Button "Copy error & diagnostics".
   CopySearchError,
   HistoryOpen(usize),
   HistoryRemove(usize),
@@ -1060,12 +1060,12 @@ pub enum UiMessage {
   PlaylistExported(Result<String, String>),
   // Sidebar.
   SidebarTab(SidebarTab),
-  /// Library track played alone (`playTrack(track, [track], 0, 'sidebar-pinned')`, `app.js:27309`).
+  /// Library track played alone (`playTrack(track, [track], 0, 'sidebar-pinned')`).
   SidebarPlayTrack(Box<Track>),
   /// `.sb-lib-row` library row under the pointer (index in the feed).
   SidebarRowEntered(usize),
   SidebarRowLeft(usize),
-  /// Library feed scrolling (`fade-top`, `app.js:27454`).
+  /// Library feed scrolling (`fade-top`).
   SidebarFeedScrolled(f32),
   SidebarMenu(String, Point),
   SidebarMove(String, i32),
@@ -1082,7 +1082,7 @@ pub enum UiMessage {
   ExpandedSide(SidePanel),
   /// Queue or lyrics button, tab of the column: shows this view, or closes the column if it is already shown.
   Side(SidePanel),
-  /// Pointer entered or left the playbar cover (`#playbar-artwork-wrapper`, `app.js:16830-16841`).
+  /// Pointer entered or left the playbar cover.
   CoverHover(bool),
   /// Pointer entered (`true`) or left a round playbar button, identified by its glyph.
   ControlHover(crate::motion::ControlKey, bool),
@@ -1090,9 +1090,9 @@ pub enum UiMessage {
   /// exit event will come; its hover, press and ripples are forgotten without transition (`motion::ControlHover::forget`).
   ControlGone(crate::motion::ControlKey),
   /// Press on a button (`pointerdown`, with the click point relative to the button and its size) or release (`pointerup`): sets
-  /// the `.pressed` class and the ripple (`app.js:2607-2638`).
+  /// the `.pressed` class and the ripple.
   Touch(crate::motion::ControlKey, Option<(iced::Point, iced::Size)>),
-  /// Pointer in `#right-panel`: shows the controls (`showRpControls`, `app.js:14243`).
+  /// Pointer in `#right-panel`: shows the controls (`showRpControls`).
   PanelMoved,
   PanelLeft,
   /// Expiry of the command cache, for this generation.

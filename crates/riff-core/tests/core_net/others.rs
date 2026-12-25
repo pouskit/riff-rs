@@ -1,4 +1,4 @@
-//! Public functions of `services` without recorded network: `youtube`, `stream`, `tools`, `download`, `spotify`,
+//! Public functions of `services` without recorded network: `youtube`, `stream`, `tools`, `spotify`,
 //! `imports`, `ytdlp`. No external process is launched (`RIFF_YTDLP` and `RIFF_FFMPEG` point to
 //! 4-byte non-executable files). What requires `yt-dlp`, `ffmpeg` or a real page is not covered here.
 
@@ -8,13 +8,14 @@ use crate::common::{
 };
 use riff_core::net::Family;
 use riff_core::net::system_proxy::{Settings, SystemProxy};
-use riff_core::reply::{Method, Params, Reply};
+use riff_core::reply::{Method, Params};
 use riff_core::services::youtube::Refusal;
-use riff_core::services::{download, imports, spotify, stream, tools, youtube, ytdlp};
+use riff_core::services::{imports, spotify, stream, tools, youtube, ytdlp};
 use riff_core::{covers, paths};
 use serde_json::json;
 use std::sync::Arc;
 use std::time::Duration;
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use url::Url;
 
 // ------------------------------------------------------------------- youtube
@@ -596,113 +597,38 @@ async fn proxy_config_rejects_an_oversized_body() {
   assert_eq!(status, 413);
 }
 
-// ------------------------------------------------------------------ download
-
-#[test]
-fn is_valid_tmp_wav_name_accepts_plain_wav_names() {
-  assert!(download::is_valid_tmp_wav_name("preview_1.wav"));
-  assert!(download::is_valid_tmp_wav_name("my track-2.v1.wav"));
-}
-
-#[test]
-fn is_valid_tmp_wav_name_rejects_traversal_and_other_extensions() {
-  for name in [
-    "", ".wav", "a.mp3", "../a.wav", "a/b.wav", r"a\b.wav", "a..b.wav", "é.wav",
-  ] {
-    assert!(!download::is_valid_tmp_wav_name(name), "{name:?}");
-  }
-}
-
-#[tokio::test]
-async fn tmp_file_serves_a_preview_from_the_downloads_tmp_folder() {
-  root();
-  let dir = riff_core::config::resolve_download_dir()
-    .expect("configured folder")
-    .join(".tmp");
-  std::fs::create_dir_all(&dir).expect("folder");
-  std::fs::write(dir.join("pb_preview.wav"), [1u8, 2, 3]).expect("file");
-  match download::tmp_file(query(&[("name", "pb_preview.wav")])).await {
-    Ok(Reply::Bytes {
-      status: 200, body, ..
-    }) => assert_eq!(body.as_ref(), [1u8, 2, 3]),
-    other => panic!("octets attendus : {other:?}"),
-  }
-}
-
-#[tokio::test]
-async fn tmp_file_refuses_bad_names_and_missing_files() {
-  let (status, out) = json_of(download::tmp_file(query(&[("name", "../x.wav")])).await);
-  assert_eq!(
-    (status, out["error"].as_str()),
-    (400, Some("Invalid file name"))
-  );
-  let (status, out) = json_of(download::tmp_file(query(&[("name", "pb_absent.wav")])).await);
-  assert_eq!(
-    (status, out["error"].as_str()),
-    (404, Some("File not found"))
-  );
-}
-
 // ------------------------------------------------------------------- spotify
 
 #[tokio::test]
-async fn spotify_auth_start_builds_a_pkce_authorization_url() {
+async fn spotify_login_with_a_matching_state_but_denied_access_is_an_error_page() {
   let core = core_offline();
+  let mut events = core.subscribe();
   let client_id = "0123456789abcdef0123456789abcdef";
-  let (status, out) = json_of(spotify::auth_start(&core, query(&[("clientId", client_id)])).await);
-  assert_eq!(status, 200);
-  assert_eq!(out["success"], true);
-  let url = out["url"].as_str().expect("url");
-  assert!(url.starts_with("https://accounts.spotify.com/authorize"));
-  assert!(url.contains(client_id) && url.contains("code_challenge="));
-  assert_eq!(
-    out["redirectUri"],
-    "http://127.0.0.1:1234/api/spotify-callback"
-  );
-}
-
-#[tokio::test]
-async fn spotify_auth_start_refuses_an_invalid_client_id() {
-  let core = core_offline();
-  for id in ["", "short", "zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz"] {
-    let (status, out) = json_of(spotify::auth_start(&core, query(&[("clientId", id)])).await);
-    assert_eq!(
-      (status, out["error"].as_str()),
-      (400, Some("Invalid Client ID")),
-      "{id:?}"
-    );
-  }
-}
-
-#[tokio::test]
-async fn spotify_callback_refuses_a_session_it_did_not_start() {
-  let core = core_offline();
-  let reply = spotify::callback(&core, query(&[("code", "c"), ("state", "unknown")])).await;
-  assert_eq!(reply.expect("response").status(), 400);
-  assert!(
-    misses().is_empty(),
-    "no code exchange without a valid state"
-  );
-}
-
-#[tokio::test]
-async fn spotify_callback_with_a_matching_state_but_denied_access_is_an_error_page() {
-  let core = core_offline();
-  let client_id = "0123456789abcdef0123456789abcdef";
-  let started = json_of(spotify::auth_start(&core, query(&[("clientId", client_id)])).await).1;
-  let url = url::Url::parse(started["url"].as_str().expect("url")).expect("URL");
+  let started = spotify::start_login(&core, client_id).await.expect("login");
+  let url = Url::parse(&started.url).expect("URL");
   let state = url
     .query_pairs()
     .find(|(k, _)| k == "state")
     .expect("state")
     .1
     .into_owned();
-  let reply = spotify::callback(
-    &core,
-    query(&[("state", &state), ("error", "access_denied")]),
-  )
-  .await;
-  assert_eq!(reply.expect("response").status(), 400);
+  let redirect = Url::parse(&started.redirect_uri).expect("redirect");
+  let port = redirect.port().expect("port");
+  let mut stream = tokio::net::TcpStream::connect(("127.0.0.1", port))
+    .await
+    .expect("listener");
+  let raw = format!(
+    "GET {}?state={state}&error=access_denied HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\n\r\n",
+    redirect.path()
+  );
+  stream.write_all(raw.as_bytes()).await.expect("request");
+  let mut reply = String::new();
+  stream.read_to_string(&mut reply).await.expect("reply");
+  assert!(reply.starts_with("HTTP/1.1 400"), "{reply}");
+  tokio::time::timeout(Duration::from_secs(5), events.recv())
+    .await
+    .expect("end of the login in time")
+    .expect("event");
   let (_, status_body) = json_of(spotify::status(&core).await);
   assert_eq!(status_body["connected"], false);
   assert_eq!(status_body["error"], "Spotify authorization was denied.");
@@ -755,20 +681,15 @@ async fn spotify_load_auth_flags_an_unavailable_vault() {
 }
 
 #[tokio::test]
-async fn spotify_auth_start_clears_the_unavailable_vault_error() {
+async fn spotify_login_clears_the_unavailable_vault_error() {
   let core = core_broken_vault();
   {
     let mut shared = spotify::lock(&core);
     spotify::load_auth(&core, &mut shared);
   }
-  let (status, out) = json_of(
-    spotify::auth_start(
-      &core,
-      query(&[("clientId", "0123456789abcdef0123456789abcdef")]),
-    )
-    .await,
-  );
-  assert_eq!((status, out["success"].as_bool()), (200, Some(true)));
+  spotify::start_login(&core, "0123456789abcdef0123456789abcdef")
+    .await
+    .expect("login");
   let (_, out) = json_of(spotify::status(&core).await);
   assert_eq!(out["error"], "");
 }

@@ -507,7 +507,7 @@ where
 }
 
 impl<Message: Clone, Renderer> Focus<'_, Message, Renderer> {
-  /// Hover, press and release of the button: the press is seen before the content (`pointerdown` in capture, `app.js:2607`).
+  /// Hover, press and release of the button: the press is seen before the content (`pointerdown` in capture).
   fn touch_event(
     &self,
     state: &mut State,

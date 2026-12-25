@@ -1,5 +1,5 @@
-//! Expanded sidebar of Riff 44.1.1: "Home" and "Explore", tabs, library and bottom icon bar
-//! (`index.html:393-516`, `styles.css:11203-11700`). Riff's dimensions are in CSS pixels:
+//! Expanded sidebar of Riff 44.1.1: "Home" and "Explore", tabs, library and bottom icon bar.
+//! Riff's dimensions are in CSS pixels:
 //! toutes passent par [`tokens::css`].
 //!
 //! In this layout Riff hides the `nav-item` entries (Liked songs, Albums, My files,
@@ -391,7 +391,7 @@ fn tile<'a>(
     .into()
 }
 
-/// Gradient of the "Liked songs" heart (`app.js:27322`), reused by the default poster of the liked tracks page.
+/// Gradient of the "Liked songs" heart, reused by the default poster of the liked tracks page.
 pub(super) fn liked_background(primary: Color) -> Background {
   let end = mix(primary, Color::WHITE, sb::LIKED_END_SHARE);
   let linear = gradient::Linear::new(css_angle(135.0))
@@ -523,7 +523,7 @@ struct Filing {
 }
 
 /// `.sb-lib-row`: 76 px, radius 16, active in `secondary-container`, hover at 8 %. `index` is the rank
-/// of the row in the feed, used to find the one under the pointer; `rank` is its `--i` (`app.js:27452`): the rank among the
+/// of the row in the feed, used to find the one under the pointer; `rank` is its `--i`: the rank among the
 /// rows alone, without the section labels, which sets the offset of `sbRowFadeIn`.
 fn lib_row<'a>(
   app: &App,
@@ -1018,7 +1018,7 @@ fn albums_feed<'a>(app: &'a App, c: Roles, rows: &mut Vec<Element<'a, Message>>)
   rows.push(screen_link(app, c, Screen::Albums));
 }
 
-/// `.fade-top`: the top mask only exists if the feed has scrolled more than 6 px (`app.js:27454`).
+/// `.fade-top`: the top mask only exists if the feed has scrolled more than 6 px.
 fn fade_top_visible(offset: f32) -> bool {
   offset > sb::FADE_TOP_SCROLL
 }

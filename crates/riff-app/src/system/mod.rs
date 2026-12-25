@@ -112,7 +112,7 @@ pub enum SystemEvent {
   Quit,
 }
 
-/// Time during which a command of the same group is ignored (`handleMediaCommand`, `app.js:1017`).
+/// Time during which a command of the same group is ignored (`handleMediaCommand`).
 pub const DEDUP_WINDOW: Duration = Duration::from_millis(350);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

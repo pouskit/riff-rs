@@ -1,11 +1,11 @@
 //! `riff_core::services::playback`. The audio proxy fixtures are handwritten (dummy data).
 
 use crate::common::{
-  core_hand_written, core_offline, json_of, misses, query, root, stream_of, text_of, write_fixture,
+  core_hand_written, core_offline, misses, query, root, stream_of, text_of, write_fixture,
 };
 use riff_core::reply::{HeaderLite, Method, Params, Reply};
 use riff_core::services::playback::{
-  PLAYABLE, audio_output_info, audio_proxy, downloaded_track, downloads_dir, evict_stream_cache,
+  PLAYABLE, audio_proxy, downloaded_track, downloads_dir, evict_stream_cache,
 };
 use serde_json::json;
 
@@ -225,11 +225,4 @@ async fn audio_proxy_rejects_bad_requests() {
     assert_eq!((status, text.as_str()), (want_status, want_text));
   }
   assert!(misses().is_empty(), "no request went out");
-}
-
-#[tokio::test]
-async fn audio_output_info_reports_the_default_output() {
-  let (status, body) = json_of(audio_output_info().await);
-  assert_eq!(status, 200);
-  assert_eq!(body, json!({"name": "Default output", "battery": null}));
 }

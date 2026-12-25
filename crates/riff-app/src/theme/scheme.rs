@@ -12,11 +12,9 @@ use material_colors::hct::Hct;
 use material_colors::scheme::Scheme;
 use material_colors::theme::ThemeBuilder;
 
-/// Source color of a fresh Riff (`app.js:594`, `:183`, `:817`). The lavender `rgb(180, 159, 224)` of the captures comes
+/// Source color of a fresh Riff. The lavender `rgb(180, 159, 224)` of the captures comes
 /// from the `#7342D7` accent of the user's profile, not from this default.
 pub const DEFAULT_SOURCE: Rgb = Rgb::new(0x52, 0x47, 0xD1);
-/// Riff's dark background (`--page-solid`).
-pub const DARK_SURFACE: Rgb = Rgb::new(0x12, 0x12, 0x12);
 
 /// M3 scheme generated from a source color.
 #[must_use]
@@ -25,21 +23,7 @@ pub fn from_source(source: Rgb, dark: bool) -> Scheme {
   if dark { schemes.dark } else { schemes.light }
 }
 
-/// Scheme of the accent-color theme: Riff's dark background, primary equal to the accent when the contrast allows it.
-#[must_use]
-pub fn from_accent(accent: Rgb, dark: bool) -> Scheme {
-  let mut scheme = from_source(accent, dark);
-  if dark {
-    scheme.surface = DARK_SURFACE;
-    scheme.background = DARK_SURFACE;
-  }
-  if contrast::ratio(scheme.on_primary, accent) >= contrast::REQUIRED_RATIO {
-    scheme.primary = accent;
-  }
-  scheme
-}
-
-/// Palette style of the settings page (`PALETTE_STYLES`, `app.js:1099`).
+/// Palette style of the settings page (`PALETTE_STYLES`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PaletteStyle {
   Classic,
@@ -84,7 +68,7 @@ pub struct ThemeStyle {
 
 /// Riff's default intensity: the accent stays exact.
 const REFERENCE_INTENSITY: f64 = 85.0;
-/// `isMonochrome` (`app.js:1195`): below this threshold, no color left.
+/// `isMonochrome`: below this threshold, no color left.
 const MONOCHROME_BELOW: u8 = 8;
 const TONAL_SPOT_TERTIARY_SHIFT: f64 = 60.0;
 
@@ -100,7 +84,7 @@ fn hsl(hue: f64, saturation: f64, lightness: f64) -> Rgb {
   Rgb::new(channel(0.0), channel(8.0), channel(4.0))
 }
 
-/// HSL hue and saturation of a color, rounded to the integer like `rgbToHsl` (`app.js:1056`).
+/// HSL hue and saturation of a color, rounded to the integer like `rgbToHsl`.
 fn hue_saturation(color: Rgb) -> (f64, f64) {
   let (r, g, b) = (
     f64::from(color.red) / 255.0,
@@ -129,7 +113,7 @@ fn hue_saturation(color: Rgb) -> (f64, f64) {
   ((hue * 60.0).round(), (saturation * 100.0).round())
 }
 
-/// M3 scheme with the settings of the `Theme` page. Surfaces follow the formulas of `app.js:1199` and `:1260`,
+/// M3 scheme with the settings of the `Theme` page. Surfaces follow the formulas of Riff,
 /// colors come from `material-colors`, with chroma reduced by the intensity.
 #[must_use]
 pub fn styled(accent: Rgb, dark: bool, style: ThemeStyle) -> Scheme {
@@ -172,8 +156,8 @@ pub fn styled(accent: Rgb, dark: bool, style: ThemeStyle) -> Scheme {
   scheme
 }
 
-/// Error: `generateM3Palette` only sets it in monochrome (`app.js:1225`, `:1286`); otherwise the `:root` value
-/// (`styles.css:58`) stays. Riff's monochrome light gray (`#777777` on white, 4.48:1) falls below the contrast
+/// Error: `generateM3Palette` only sets it in monochrome; otherwise the `:root` value
+///  stays. Riff's monochrome light gray (`#777777` on white, 4.48:1) falls below the contrast
 /// required: it keeps the `material-colors` error.
 fn apply_error(scheme: &mut Scheme, dark: bool, monochrome: bool) {
   let (error, on_error) = match (monochrome, dark) {
@@ -185,7 +169,7 @@ fn apply_error(scheme: &mut Scheme, dark: bool, monochrome: bool) {
   scheme.on_error = on_error;
 }
 
-/// Color roles of Riff's dark theme (`generateM3Palette`, `app.js:1285`): HSL formulas of the original
+/// Color roles of Riff's dark theme (`generateM3Palette`): HSL formulas of the original
 /// application, measured on `tokens.json` (lavender resting accent, text on accent `#2c1d49`).
 fn apply_dark_roles(scheme: &mut Scheme, accent: Rgb, style: ThemeStyle) {
   let (hue, _) = hue_saturation(accent);
@@ -350,14 +334,6 @@ mod tests {
 
   /// Lavender of the captures, test accent.
   const LAVENDER: Rgb = Rgb::new(0xB4, 0x9E, 0xE0);
-
-  #[test]
-  fn default_scheme_uses_the_colors_of_riff() {
-    let scheme = from_accent(LAVENDER, true);
-    assert_eq!(scheme.primary, LAVENDER);
-    assert_eq!(scheme.surface, DARK_SURFACE);
-    assert_eq!(scheme.background, DARK_SURFACE);
-  }
 
   const DEFAULT_STYLE: ThemeStyle = ThemeStyle {
     brightness: 20,
@@ -545,30 +521,6 @@ mod tests {
         }
       }
     }
-  }
-
-  #[test]
-  fn accent_schemes_pass_the_contrast_check_in_both_modes() {
-    for accent in [
-      LAVENDER,
-      Rgb::new(0x52, 0x47, 0xD1),
-      Rgb::new(0xFF, 0xD5, 0x00),
-      Rgb::new(0x10, 0x10, 0x10),
-    ] {
-      for dark in [true, false] {
-        assert_eq!(
-          contrast::check(&from_accent(accent, dark)),
-          Ok(()),
-          "{accent} dark={dark}"
-        );
-      }
-    }
-  }
-
-  #[test]
-  fn an_accent_without_contrast_does_not_become_the_primary() {
-    let accent = Rgb::new(0x52, 0x47, 0xD1);
-    assert_ne!(from_accent(accent, true).primary, accent);
   }
 
   #[test]

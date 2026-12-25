@@ -102,7 +102,7 @@ impl<Message> canvas::Program<Message> for TvkCanvas {
     _cursor: mouse::Cursor,
   ) -> Vec<Geometry> {
     let mut frame = Frame::new(renderer, bounds.size());
-    // Riff's drawing is in CSS pixels (`app.js:2847-2857`): a scale converts to screen pixels.
+    // Riff's drawing is in CSS pixels: a scale converts to screen pixels.
     frame.scale(crate::theme::tokens::ZOOM);
     let bounds = Size::new(
       bounds.width / crate::theme::tokens::ZOOM,
@@ -137,7 +137,7 @@ pub struct ShapeCover {
   pub has_image: bool,
   pub ring: Color,
   pub background: Color,
-  /// `--md-sys-color-surface-container-highest-solid`: fill of the shape without image (`app.js:16913`).
+  /// `--md-sys-color-surface-container-highest-solid`: fill of the shape without image.
   pub fill: Color,
   pub cover: f32,
   /// `m3c.hoverProgress`: from 0 to 1.
@@ -152,7 +152,7 @@ pub struct ShapeCover {
 }
 
 /// Part of the `m3cDraw` drawing. In the bar, the image and its mask stay cut at the bar edges, but the ring, raised and
-/// enlarged by hover, goes out the top (`.playbar` and `.playbar-left`: `overflow: visible`, `styles.css:2862`, `5387`): two
+/// enlarged by hover, goes out the top (`.playbar` and `.playbar-left`: `overflow: visible`): two
 /// canvases, one in the cut bar (`Body`), the other above the page (`Ring`). Compact mode draws everything (`Both`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CoverLayer {
@@ -161,10 +161,10 @@ pub enum CoverLayer {
   Ring,
 }
 
-/// `RING_GAP` and `RING_W` of `m3cDraw` (`app.js:16770`): 5 and 2.4 CSS pixels of the 120 px canvas.
+/// `RING_GAP` and `RING_W` of `m3cDraw`: 5 and 2.4 CSS pixels of the 120 px canvas.
 const RING_GAP: f32 = css(5.0);
 const RING_WIDTH: f32 = css(2.4);
-/// Side of Riff's canvas, `CANVAS_PX` (`app.js:16769`), in screen pixels in the bar.
+/// Side of Riff's canvas, `CANVAS_PX`, in screen pixels in the bar.
 pub const CANVAS_CSS: f32 = css(120.0);
 
 impl ShapeCover {
@@ -231,7 +231,7 @@ impl<Message> canvas::Program<Message> for ShapeCover {
     let mut frame = Frame::new(renderer, bounds.size());
     let unit = self.unit;
     let (gap, width) = (RING_GAP * unit, RING_WIDTH * unit);
-    // `hoverScale` and `hoverLift` (`app.js:16863-16866`): the cover grows by 16 % and rises 4 px, the ring follows.
+    // `hoverScale` and `hoverLift`: the cover grows by 16 % and rises 4 px, the ring follows.
     let cover = self.cover * (1.0 + halo::HOVER_SCALE * self.hover);
     let lift = css(halo::HOVER_LIFT) * unit * self.hover;
     let middle = self.center.unwrap_or_else(|| frame.center());
@@ -373,7 +373,7 @@ mod tests {
   }
 }
 
-/// Concave joints of the karaoke panel (`.tvk-panel::before` and `::after`, `styles.css:8885-8902`). The canvas is the width of the
+/// Concave joints of the karaoke panel. The canvas is the width of the
 /// panel plus two `radius` margins; each joint is the top corner of a `radius` square, hollowed by a quarter disc centered
 /// on the square's outer bottom corner (`radial-gradient(circle 26px at 0 100%, transparent 25.5px, background 26px)`).
 #[derive(Debug, Clone, Copy)]

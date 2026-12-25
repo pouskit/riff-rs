@@ -1,5 +1,5 @@
-//! Barre de lecture `#playbar` de Riff 44.1.1 (`index.html:2781-2878`, `styles.css:2808-3320`,
-//! `9599-9625`, `10769-10782`). The dimensions are in CSS pixels converted by [`tokens::css`];
+//! Barre de lecture `#playbar` de Riff 44.1.1.
+//! The dimensions are in CSS pixels converted by [`tokens::css`];
 //! voir [`tokens::playbar`].
 //!
 //! Three-column grid: cover, title and track buttons on the left; transport and wavy line
@@ -67,7 +67,7 @@ struct Roles {
   highest: Color,
   primary: Color,
   on_primary: Color,
-  /// `.btn-play-pause` background: `primary` that fades in 150 ms when the theme changes (`styles.css:3059`).
+  /// `.btn-play-pause` background: `primary` that fades in 150 ms when the theme changes.
   play: Color,
   /// `--panel-bg`: bar background.
   panel: Color,
@@ -104,8 +104,7 @@ fn blend(color: Color, below: Color, alpha: f32) -> Color {
   )
 }
 
-/// Radius of a round button depending on its state: circle, 40 % on hover, 12 px on press
-/// (`styles.css:7522`, `4969`).
+/// Radius of a round button depending on its state: circle, 40 % on hover, 12 px on press.
 pub(super) fn state_radius(size: f32, status: button::Status) -> f32 {
   match status {
     button::Status::Hovered => size * bar::HOVER_RADIUS_SHARE,
@@ -141,7 +140,7 @@ fn lerp_color(from: Color, to: Color, t: f32) -> Color {
 }
 
 /// Round button between rest and hover, at the transition progress: background and text in `.18s ease`, radius from 50 % to 40 %
-/// in `.22s` (`styles.css:7509`). Pressing stays instant. The colors are `(background, text)`.
+/// in `.22s`. Pressing stays instant. The colors are `(background, text)`.
 fn hover_style(
   size: f32,
   status: button::Status,
@@ -157,8 +156,8 @@ fn hover_style(
     lerp_color(rest.0, hovered.0, mix.color),
     lerp_color(rest.1, hovered.1, mix.color),
   );
-  // `.pressed` holds at least 180 ms after release (`app.js:2607-2620`) then goes to `PRESS` (150 ms); the 12 px radius
-  // is that of `:active` alone (`styles.css:4969`), not of `.pressed`.
+  // `.pressed` holds at least 180 ms after release then goes to `PRESS` (150 ms); the 12 px radius
+  // is that of `:active` alone, not of `.pressed`.
   button::Style {
     background: Some(Background::Color(lerp_color(fill, pressed.0, mix.press))),
     text_color: lerp_color(label, pressed.1, mix.press),
@@ -168,7 +167,7 @@ fn hover_style(
 }
 
 /// `.btn-icon-pill` : fond `surface-container`, `surface-container-highest` au survol, calque `--hl`
-/// of 12 % on press (`styles.css:3285-3301`, `7501-7525`). `lit`: `#btn-toggle-queue-panel.active`.
+/// of 12 % on press. `lit`: `#btn-toggle-queue-panel.active`.
 /// On hover the background is `highest` alone (`background: highest` of `:hover` resets `background-image: none`, measured on
 /// `08b-survol-bouton`); on exit the `--hl` layer goes back to 8 % and fades with the background.
 fn pill_style(
@@ -203,7 +202,7 @@ fn pill_style(
 }
 
 /// `#btn-shuffle`, `#btn-repeat`: `surface-container-high` at 85 % opacity, solid `primary` once
-/// fois actifs (`styles.css:2966-3008`).
+/// fois actifs.
 fn toggle_style(
   roles: Roles,
   active: bool,
@@ -241,7 +240,7 @@ fn toggle_fill(roles: Roles, active: bool, mix: HoverMix, status: button::Status
   )
 }
 
-/// `#btn-prev`, `#btn-next` : `surface-container-high`, texte `on-surface` (`styles.css:3010-3023`).
+/// `#btn-prev`, `#btn-next` : `surface-container-high`, texte `on-surface`.
 fn skip_style(roles: Roles, mix: HoverMix) -> impl Fn(&Theme, button::Status) -> button::Style {
   move |theme, status| {
     let style = hover_style(
@@ -262,7 +261,7 @@ fn skip_style(roles: Roles, mix: HoverMix) -> impl Fn(&Theme, button::Status) ->
   }
 }
 
-/// `.btn-play-pause`: `primary` (92 % on hover, mixed with white) (`styles.css:3040-3090`).
+/// `.btn-play-pause`: `primary` (92 % on hover, mixed with white).
 fn play_style(roles: Roles, radius: f32) -> impl Fn(&Theme, button::Status) -> button::Style {
   move |theme, status| {
     let hovered = matches!(status, button::Status::Hovered | button::Status::Pressed);
@@ -664,9 +663,9 @@ pub(super) static PROFILES: std::sync::LazyLock<Vec<Vec<f32>>> =
   std::sync::LazyLock::new(shapes::all_profiles);
 
 /// Track cover (bar-sized, already placed) and the ring to place above the bar: 72 px square with corners
-/// of 12 px, or shape (`#m3c-canvas`, 120 px centered on the 72 px cover, `styles.css:9269-9271`). The image and its mask are
+/// of 12 px, or shape (`#m3c-canvas`, 120 px centered on the 72 px cover). The image and its mask are
 /// cut at the edges of the bar; the progress ring is a second canvas the size of the bar, which overflows on hover
-/// (`.playbar`: `overflow: visible`, `styles.css:5387`). The canvases have the size of the bar: a `pin` at the center of the canvas of
+/// (`.playbar`: `overflow: visible`). The canvases have the size of the bar: a `pin` at the center of the canvas of
 /// 120 px would have a negative ordinate and its clipped bounds would shift it upward (measured: 6.6 px).
 fn current_cover<'a>(
   app: &App,
@@ -760,7 +759,7 @@ fn current_cover<'a>(
   .height(bar::HEIGHT);
   let element = match picture {
     Some(handle) => {
-      // `imgSize = Math.ceil(currentCover * 1.06)` (`app.js:16910`), in CSS pixels, centered on the lifted cover.
+      // `imgSize = Math.ceil(currentCover * 1.06)`, in CSS pixels, centered on the lifted cover.
       let scale = if immersive {
         1.0
       } else {
@@ -956,7 +955,7 @@ fn center_width(window: f32) -> f32 {
 }
 
 /// Play button content: the glyph, or while waiting the glyph that fades (opacity and scale 0.65) under the spinner
-/// `#playbar-spinner` (`styles.css:3139-3160`, `index.html:2828`). Without waiting, the glyph alone.
+/// `#playbar-spinner`. Without waiting, the glyph alone.
 fn play_content<'a>(
   app: &App,
   roles: Roles,
@@ -985,7 +984,7 @@ fn play_content<'a>(
     .center(Fill)
   ];
   if spinner_start.is_some() {
-    // `.btn-play-pause .m3-btn-shape-spinner`: `on-primary` (`styles.css:10843`).
+    // `.btn-play-pause .m3-btn-shape-spinner`: `on-primary`.
     layers = layers.push(
       container(spinner::shape_spinner(
         tokens::shape_spinner::PLAY_SIZE,
@@ -998,7 +997,7 @@ fn play_content<'a>(
   layers.width(Fill).height(Fill).into()
 }
 
-/// `#play-icon`: the SVG icon at rest; during the transformation of `d` (`styles.css:3117`), the two interpolated paths. The SVG icon
+/// `#play-icon`: the SVG icon at rest; during the transformation of `d`, the two interpolated paths. The SVG icon
 /// ignores `scale` (as before), the interpolated drawing follows it.
 fn play_icon<'a>(
   glyph: &'a str,
@@ -1020,12 +1019,12 @@ fn play_icon<'a>(
 }
 
 fn transport<'a>(app: &App, roles: Roles) -> Element<'a, Message> {
-  // `updatePlayPauseButton` (`app.js:14030-14065`): while waiting, the button takes the `.playing` look right away.
+  // `updatePlayPauseButton`: while waiting, the button takes the `.playing` look right away.
   let waiting = app.player.loading || app.playback.buffering;
   let playing = app.playback.is_playing || waiting;
   let play_glyph = if playing { icons::PAUSE } else { icons::PLAY };
   let play_message = player(PlayerMessage::TogglePlay);
-  // `transition: width, border-radius 200ms jelly` and `d` 400 ms from the displayed value (`styles.css:3059`, `3117`).
+  // `transition: width, border-radius 200ms jelly` and `d` 400 ms from the displayed value.
   let pose = app.playbar_motion.button.pose(playing, app.now);
   let play = container(tip(
     named(
@@ -1577,7 +1576,7 @@ pub fn expanded_bar(app: &App) -> Element<'_, Message> {
     .into()
 }
 
-/// Progress bar `#squiggly-canvas` (`app.js:3377-3520`): wavy line up to the thumb,
+/// Progress bar `#squiggly-canvas`: wavy line up to the thumb,
 /// straight track after it, 7.5 x 24 px thumb. Click and drag seek within the track.
 pub(super) struct Scrubber {
   pub(super) duration: f32,
@@ -1585,7 +1584,7 @@ pub(super) struct Scrubber {
   pub(super) progress: f32,
   /// Phase de l'onde en radians (`scrubPhase`, `App::wave_phase`).
   pub(super) phase: f32,
-  /// Wave (false under `body.no-wavy`, set by `body.perf`: `app.js:3493`) or straight line.
+  /// Wave (false under `body.no-wavy`, set by `body.perf`) or straight line.
   pub(super) wavy: bool,
   pub(super) primary: Color,
   pub(super) track: Color,
@@ -1593,7 +1592,7 @@ pub(super) struct Scrubber {
   pub(super) squash: f32,
 }
 
-/// Canvas margins: `padLeft = padRight = 5.5` (`app.js:3447`), in CSS pixels.
+/// Canvas margins: `padLeft = padRight = 5.5`, in CSS pixels.
 const SCRUB_PAD: f32 = 5.5;
 const WAVE_AMPLITUDE: f32 = 5.0;
 const WAVE_LENGTH: f32 = 42.0;
@@ -1601,7 +1600,7 @@ const WAVE_WIDTH: f32 = 9.5;
 const TRACK_WIDTH: f32 = 11.0;
 const KNOB_REST: (f32, f32) = (7.5, 24.0);
 const KNOB_DRAG: (f32, f32) = (9.0, 32.0);
-/// `updateProgressKnobUI` (`app.js:16752`): `no-knob` unless `riff_progress_knob` is `true`. No native setting
+/// `updateProgressKnobUI`: `no-knob` unless `riff_progress_knob` is `true`. No native setting
 /// for this key: the thumb stays disabled, as in a fresh Riff, including during a drag.
 const SHOW_KNOB: bool = false;
 
@@ -1760,7 +1759,7 @@ impl canvas::Program<Message> for Scrubber {
   }
 }
 
-/// Curseur de volume `.sl` (`styles.css:7568-7576`, `app.js:16696-16715`) : segment actif, segment
+/// Curseur de volume `.sl` : segment actif, segment
 /// inactive at 16 % `on-surface` and 6 x 28 px thumb, separated by 5 px.
 struct VolumeSlider {
   value: f32,

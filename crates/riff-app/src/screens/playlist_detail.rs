@@ -1,5 +1,5 @@
-//! "Playlist detail" view `#view-playlist-detail` of Riff 44.1.1 (`index.html:716-762`, `app.js:13352-13450`,
-//! `styles.css:5003-5230`, `9588-9596`, `9689-9693`): round back button, header (160 px cover, eyebrow, title and
+//! "Playlist detail" view `#view-playlist-detail` of Riff 44.1.1:
+//! round back button, header (160 px cover, eyebrow, title and
 //! description editable in place, track count, sort menu, buttons), search field, track list. The page
 //! scrolls as one block and the `.hero-fx` glow of the cover goes behind the whole window (`screens::backdrop::hero_glow`).
 //! Voir [`tokens::playlist_detail`].
@@ -132,7 +132,7 @@ fn indent(element: Element<'_, Message>) -> Element<'_, Message> {
     .into()
 }
 
-/// Sort label (`#playlist-sort-menu`, `index.html:726-728`).
+/// Sort label.
 const fn sort_label(mode: SortMode) -> &'static str {
   match mode {
     SortMode::Manual => "Manual order",
@@ -141,7 +141,7 @@ const fn sort_label(mode: SortMode) -> &'static str {
   }
 }
 
-/// Total duration shown (`28 hr 7 min`) only if it is not zero (`app.js:13392-13395`).
+/// Total duration shown (`28 hr 7 min`) only if it is not zero.
 pub(super) fn count_text(
   i18n: &I18n,
   total: usize,
@@ -320,7 +320,7 @@ fn cover<'a>(app: &App, roles: Roles, subject: &Subject) -> Element<'a, Message>
 }
 
 /// `#btn-delete-playlist` : rond de 44 px, `error` sur `surface-container-high` ; survol `error-container`, calque de 8 %
-/// and radius at 40 % (`styles.css:5169-5192`, `7501-7522`).
+/// and radius at 40 %.
 fn delete_button<'a>(app: &App, roles: Roles) -> Element<'a, Message> {
   let scheme = &app.theme.scheme;
   let (error, container_fill, on_container) = (
@@ -810,7 +810,7 @@ fn page(app: &App, subject: Subject) -> Element<'_, Message> {
       .push(space().height(metrics::SEARCH_MARGIN));
     body = body.push(if shown == 0 {
       match kind {
-        // `renderTracks`: the same empty message for "no favorite" and "no result" (`app.js:11436-11440`).
+        // `renderTracks`: the same empty message for "no favorite" and "no result".
         Kind::Liked => hint(
           app,
           roles,

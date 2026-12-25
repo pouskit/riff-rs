@@ -14,8 +14,6 @@ pub const fn css(px: f32) -> f32 {
   px * ZOOM
 }
 
-/// Icon size (18 CSS px SVG in Riff), in screen pixels.
-pub const ICON_SIZE: f32 = css(18.0);
 /// Play button icon (22 CSS px).
 pub const PLAY_ICON_SIZE: f32 = css(22.0);
 
@@ -39,7 +37,6 @@ pub mod text {
 pub mod radius {
   use super::css;
 
-  pub const XS: f32 = css(4.0);
   pub const S: f32 = css(8.0);
   pub const M: f32 = css(12.0);
   pub const L: f32 = css(16.0);
@@ -50,7 +47,7 @@ pub mod radius {
   pub const BUTTON: f32 = css(14.0);
 }
 
-/// Window top and central panel, measured in `ui-reference/layout.json` and `styles.css`.
+/// Window top and central panel, measured in `ui-reference/layout.json` and read from the stylesheet.
 pub mod shell {
   use super::css;
 
@@ -64,10 +61,8 @@ pub mod shell {
   pub const WINDOW_BUTTON_WIDTH: f32 = css(42.0);
   /// `.titlebar-btn` : `height: 28px`.
   pub const WINDOW_BUTTON_HEIGHT: f32 = css(28.0);
-  /// Hover: `border-radius: 40%` of the button height (`styles.css:7522`).
+  /// Hover: `border-radius: 40%` of the button height.
   pub const WINDOW_BUTTON_HOVER_RADIUS: f32 = css(28.0 * 0.4);
-  /// `.titlebar-riff-icon` : 20 px.
-  pub const LOGO_SIZE: f32 = css(20.0);
   /// `.top-nav` : `height: 64px`.
   pub const TOP_NAV_HEIGHT: f32 = css(64.0);
   /// `.top-nav` : `padding: 0 24px`.
@@ -93,21 +88,20 @@ pub mod shell {
   /// `.platform-btn` : `font-size: calc(12px * var(--font-scale))`.
   pub const PLATFORM_TEXT: f32 = css(14.25);
   /// Central panel radius: `radial-gradient(circle 28px ...)` of the sidebar corners
-  /// and of the playbar (`styles.css:10656-10687`).
+  /// and of the playbar.
   pub const PANEL_RADIUS: f32 = css(28.0);
   /// `.app-layout` : `padding: 0 10px 0 0`.
   pub const PANEL_PADDING_RIGHT: f32 = css(10.0);
   /// `.app-layout`: `gap: 8px` between the central panel and the right panel.
   pub const PANEL_GAP: f32 = css(8.0);
-  /// `#main-content`: top mask fade (`styles.css:9292`).
+  /// `#main-content`: top mask fade.
   pub const FADE_TOP: f32 = css(24.0);
   /// `#main-content`: bottom mask fade.
   pub const FADE_BOTTOM: f32 = css(28.0);
 }
 
 /// Playbar `#playbar`, measured in `ui-reference/layout.json` (keys `playbar`,
-/// `#btn-play-pause`, `#scrubber-track`, `#volume-slider`) and `styles.css:2808-3320`, `9599-9625`,
-/// `10769-10782`.
+/// `#btn-play-pause`, `#scrubber-track`, `#volume-slider`) and read from the stylesheet.
 pub mod playbar {
   use super::css;
 
@@ -135,9 +129,9 @@ pub mod playbar {
   pub const LEFT_PADDING: f32 = css(18.0);
   /// `.artwork-wrapper` : 72 px.
   pub const COVER: f32 = css(72.0);
-  /// `.m3c-canvas` (`CANVAS_PX`, `app.js:16769`): 120 px, centered on the cover.
+  /// `.m3c-canvas` (`CANVAS_PX`): 120 px, centered on the cover.
   pub const COVER_CANVAS: f32 = css(120.0);
-  /// `.m3c-wrap`: shaped cover (`COVER_PX`, `app.js:16768`): 70 px.
+  /// `.m3c-wrap`: shaped cover (`COVER_PX`): 70 px.
   pub const SHAPE_COVER: f32 = css(70.0);
   /// `.playbar-left` : `gap: 14px`.
   pub const LEFT_GAP: f32 = css(14.0);
@@ -174,7 +168,7 @@ pub mod playbar {
   pub const PRESSED_RADIUS: f32 = css(12.0);
   /// `:is(.btn-icon-pill, .control-btn, ...):hover` : `border-radius: 40%`.
   pub const HOVER_RADIUS_SHARE: f32 = 0.4;
-  /// `--hl` on hover: `:is(.btn-icon-pill, .control-btn, ...):not(:disabled):hover { --hl: 8% }` (`styles.css:7518`).
+  /// `--hl` on hover: `:is(.btn-icon-pill, .control-btn, ...):not(:disabled):hover { --hl: 8% }`.
   pub const HOVER_LAYER: f32 = 0.08;
 
   /// `.time-label` : `width: 36px; font-size: calc(11px * var(--font-scale))`.
@@ -184,7 +178,6 @@ pub mod playbar {
   pub const TIME_GAP: f32 = css(12.0);
   /// `.scrubber-track-container` : `height: 28px` ; `.squiggly-canvas` : `height: 40px`.
   pub const SCRUBBER_HEIGHT: f32 = css(28.0);
-  pub const SCRUBBER_CANVAS_HEIGHT: f32 = css(40.0);
 
   /// `.playbar-right` : `gap: 12px; padding-right: 24px` ; `.volume-control-group` : `gap: 8px`.
   pub const RIGHT_GAP: f32 = css(12.0);
@@ -198,19 +191,19 @@ pub mod playbar {
   /// Animated bars left of the right column.
   pub const MINI_BARS_WIDTH: f32 = 60.0;
 
-  /// `.btn-play-pause` : `transition: width 200ms, border-radius 200ms cubic-bezier(0.34, 1.56, 0.64, 1)` (`styles.css:3059`) ;
-  /// the curve exceeds 1 (`--transition-jelly`, `styles.css:77-83`).
+  /// `.btn-play-pause` : `transition: width 200ms, border-radius 200ms cubic-bezier(0.34, 1.56, 0.64, 1)` ;
+  /// the curve exceeds 1 (`--transition-jelly`).
   pub const PLAY_JELLY_MS: u64 = 200;
   pub const PLAY_JELLY_CURVE: [f32; 4] = [0.34, 1.56, 0.64, 1.0];
-  /// `.play-pause-morph path` : `transition: d 400ms cubic-bezier(0.2, 0, 0, 1)` (`styles.css:3117`).
+  /// `.play-pause-morph path` : `transition: d 400ms cubic-bezier(0.2, 0, 0, 1)`.
   pub const PLAY_MORPH_MS: u64 = 400;
   pub const PLAY_MORPH_CURVE: [f32; 4] = [0.2, 0.0, 0.0, 1.0];
-  /// `#play-icon`: 22 px SVG with a 24 `viewBox` (`index.html:2823`); 1.6 stroke (`styles.css:3111`).
+  /// `#play-icon`: 22 px SVG with a 24 `viewBox`; 1.6 stroke.
   pub const PLAY_ICON_VIEW_BOX: f32 = 24.0;
   pub const PLAY_ICON_STROKE: f32 = 1.6;
-  /// `scrubPhase += 3.5 * dt` during playback only (`app.js:3453-3455`), in radians per second.
+  /// `scrubPhase += 3.5 * dt` during playback only, in radians per second.
   pub const WAVE_RATE: f64 = 3.5;
-  /// `Math.min(1, dt * 45)` at rest, `dt * 32` during a drag (`app.js:3430-3432`), per second, at 60 frames per second.
+  /// `Math.min(1, dt * 45)` at rest, `dt * 32` during a drag, per second, at 60 frames per second.
   pub const SCRUB_FOLLOW_RATE: f32 = 45.0;
   pub const SCRUB_FOLLOW_RATE_DRAG: f32 = 32.0;
   /// Riff's reference rate (60 Hz screen) to convert `lerp(dt * k)` into an exponential approach.
@@ -218,12 +211,10 @@ pub mod playbar {
 }
 
 /// Right panel `#right-panel`, measured in `ui-reference/layout.json` (keys `right-panel*`),
-/// `tokens.json` and `styles.css:2137-2545`, `10761-10766`, `11704-11736`.
+/// `tokens.json` and read from the stylesheet.
 pub mod right_panel {
   use super::{css, playbar, shell, sidebar};
 
-  /// Default `--right-panel-width`, in CSS px (`styles.css:2139`, `app.js:14413`).
-  pub const DEFAULT_WIDTH: f32 = 340.0;
   /// Window width under which the panel takes no column: it is closed, and opens over the page.
   pub const DOCK_MIN_WINDOW: f32 = 1200.0;
   /// Least opacity of the panel background over the page, in immersive mode: its text would show through.
@@ -232,15 +223,15 @@ pub mod right_panel {
   /// cover, on a low window.
   const CONTENT_MIN_HEIGHT: f32 = css(200.0);
   const COVER_MIN_SIDE: f32 = 96.0;
-  /// `border-radius: 24px` (`styles.css:10762`).
+  /// `border-radius: 24px`.
   pub const RADIUS: f32 = css(24.0);
-  /// `padding: 56px 24px 24px` (`styles.css:2140`, `2451`).
+  /// `padding: 56px 24px 24px`.
   pub const PADDING_TOP: f32 = css(56.0);
   pub const PADDING_SIDE: f32 = css(24.0);
   pub const PADDING_BOTTOM: f32 = css(24.0);
-  /// `margin-bottom: 10px` (`styles.css:10765`).
+  /// `margin-bottom: 10px`.
   pub const MARGIN_BOTTOM: f32 = css(10.0);
-  /// `gap: 12px` between the cover box and the lyrics (`styles.css:11710`).
+  /// `gap: 12px` between the cover box and the lyrics.
   pub const GAP: f32 = css(12.0);
   /// `.right-panel-artwork-box` : `gap: 8px` ; `.right-panel-meta` : `gap: 4px`.
   pub const ARTWORK_GAP: f32 = css(8.0);
@@ -248,10 +239,10 @@ pub mod right_panel {
   /// `color-mix(in srgb, var(--page-bg) 98%, white 2%)`: share of white.
   pub const WHITE_SHARE: f32 = 0.02;
   /// `.lyrics-container`: `padding: 16px 8px`; the vertical part is replaced by
-  /// `updateLyricsPadding` (`app.js:5534`).
+  /// `updateLyricsPadding`.
   pub const LYRICS_PADDING_X: f32 = css(8.0);
 
-  /// Title and artist: 16 px and 12 px through `--font-scale` (`styles.css:2350-2368`).
+  /// Title and artist: 16 px and 12 px through `--font-scale`.
   pub const TITLE_TEXT: f32 = css(16.0 * playbar::FONT_SCALE);
   pub const ARTIST_TEXT: f32 = css(12.0 * playbar::FONT_SCALE);
   /// Measured `line-height: normal`: 22.22 / 17.22 for the artist at 500 (`layout.json`, `right-panel-artist`). The
@@ -259,7 +250,7 @@ pub mod right_panel {
   pub const TEXT_LINE: f32 = 22.22 / 17.2188;
 
   /// `.right-panel-header` : `top/left/right: 12px` ; `.right-panel-header-actions` :
-  /// `gap: 6px; padding: 5px 10px` (`styles.css:2454-2480`).
+  /// `gap: 6px; padding: 5px 10px`.
   pub const HEADER_INSET: f32 = css(12.0);
   pub const HEADER_GAP: f32 = css(6.0);
   pub const HEADER_PADDING_X: f32 = css(10.0);
@@ -276,11 +267,11 @@ pub mod right_panel {
   pub const BUTTON_OPACITY: f32 = 0.9;
   /// `background: rgba(255, 255, 255, 0.12)` of the round buttons.
   pub const BUTTON_FILL: f32 = 0.12;
-  /// Controls hide: visible 1.8 s after a movement, 350 ms after leaving (`app.js:14243`).
+  /// Controls hide: visible 1.8 s after a movement, 350 ms after leaving.
   pub const CONTROLS_AFTER_MOVE: std::time::Duration = std::time::Duration::from_millis(1800);
   pub const CONTROLS_AFTER_LEAVE: std::time::Duration = std::time::Duration::from_millis(350);
 
-  /// Cover side, in screen pixels: `clamp(240px, width - 36px, 320px)` (`styles.css:11717-11727`).
+  /// Cover side, in screen pixels: `clamp(240px, width - 36px, 320px)`.
   #[must_use]
   pub fn cover_side(width_css: f32) -> f32 {
     css((width_css - 36.0).clamp(240.0, 320.0))
@@ -322,7 +313,7 @@ pub mod right_panel {
 
 /// Home screen `#view-discover` (`spotify` layout, that of a fresh Riff), measured in
 /// `ui-reference/layout.json` (zones `main-content`, `view-discover`, `sp-*-sec`, `cssGrid`) and
-/// `styles.css:9281-9420`, `9470-9487`, `10979-10997`.
+/// read from the stylesheet.
 pub mod home {
   use super::{css, text};
 
@@ -335,9 +326,9 @@ pub mod home {
   pub const HOME_SIDE: f32 = css(4.0);
   pub const HOME_BOTTOM: f32 = css(40.0);
   pub const SECTION_GAP: f32 = css(28.0);
-  /// Vertical scrollbar: `::-webkit-scrollbar { width: 5px }` (`styles.css:209`).
+  /// Vertical scrollbar: `::-webkit-scrollbar { width: 5px }`.
   pub const SCROLLBAR: f32 = css(5.0);
-  /// Thumb share of `on-surface` (`styles.css:212`).
+  /// Thumb share of `on-surface`.
   pub const SCROLLER_SHARE: f32 = 0.28;
 
   /// `.sp-section h2`: `gap: 10px; margin: 0 0 14px; font-size: 22px`, icon 20 px (CSS size).
@@ -361,7 +352,7 @@ pub mod home {
   pub const CARD_PLAY: f32 = css(44.0);
   pub const CARD_PLAY_ICON: f32 = 20.0;
   pub const CARD_PLAY_MARGIN: f32 = css(8.0);
-  /// `.sp-grid-cover`: `gap: 2px; padding: 2px`, images with `border-radius: 4px` (`styles.css:9470`).
+  /// `.sp-grid-cover`: `gap: 2px; padding: 2px`, images with `border-radius: 4px`.
   pub const GRID_GAP: f32 = css(2.0);
   pub const GRID_RADIUS: f32 = css(4.0);
   /// `.sp-card-title` : `margin-top: 10px`, `.sp-card-sub` : `margin-top: 2px`.
@@ -401,24 +392,22 @@ pub mod home {
   pub const TILE_HEART_ICON: f32 = 24.0;
   pub const TILE_EMPTY_ICON: f32 = css(26.0);
 
-  /// `.m3-spinner-container` of a pending card: 32 px, 24 px SVG, transparent background.
-  pub const SPINNER_BOX: f32 = css(32.0);
+  /// `.m3-spinner-container` of a pending card: 24 px SVG, transparent background.
   pub const SPINNER_SVG: f32 = css(24.0);
-  /// Trends loading: 48 px container with `surface-container` background, 36 px SVG, 24 px margin.
-  pub const SPINNER_BIG_BOX: f32 = css(48.0);
+  /// Trends loading: 36 px SVG, 24 px margin.
   pub const SPINNER_BIG_SVG: f32 = css(36.0);
   pub const SPINNER_BIG_MARGIN: f32 = css(24.0);
-  /// `@keyframes m3Rotate` (`linear`) and `m3Dash`: 1.4 s (`styles.css:3360`, `3371`); circle `r = 18` for a 48 `viewBox`, stroke 4.
+  /// `@keyframes m3Rotate` (`linear`) and `m3Dash`: 1.4 s; circle `r = 18` for a 48 `viewBox`, stroke 4.
   pub const SPINNER_PERIOD_SECS: f32 = 1.4;
-  /// `ease-in-out`: `cubic-bezier(0.42, 0, 0.58, 1)`, applied to each interval of `m3Dash` (`styles.css:3371`).
+  /// `ease-in-out`: `cubic-bezier(0.42, 0, 0.58, 1)`, applied to each interval of `m3Dash`.
   pub const SPINNER_DASH_CURVE: [f32; 4] = [0.42, 0.0, 0.58, 1.0];
-  /// `m3Dash` keyframes: `stroke-dasharray` 1 then 90 (`styles.css:3385-3391`).
+  /// `m3Dash` keyframes: `stroke-dasharray` 1 then 90.
   pub const SPINNER_DASH_START: f32 = 1.0;
   pub const SPINNER_DASH_END: f32 = 90.0;
-  /// `stroke-dashoffset` at 50 % then 100 % (`styles.css:3387`, `3389`).
+  /// `stroke-dashoffset` at 50 % then 100 %.
   pub const SPINNER_OFFSET_MID: f32 = -35.0;
   pub const SPINNER_OFFSET_END: f32 = -125.0;
-  /// Base style of `.m3-spinner-head`: `stroke-dasharray: 80, 200`, `stroke-dashoffset: 0` (`styles.css:3381-3382`), the one restored by
+  /// Base style of `.m3-spinner-head`: `stroke-dasharray: 80, 200`, `stroke-dashoffset: 0`, the one restored by
   /// the spinner when reduced motion ends `m3Rotate` and `m3Dash` (without `forwards`).
   pub const SPINNER_BASE_DASH: f32 = 80.0;
 
@@ -469,107 +458,106 @@ pub mod home {
 }
 
 /// Search history `#search-history-panel`, measured in `ui-reference/screens/02-recherche-historique.png`
-/// and `styles.css:11003-11081`, built by `initSearchHistory` (`app.js:10098-10246`).
+/// and read from the stylesheet, built by `initSearchHistory`.
 pub mod search {
   use super::css;
 
-  /// `.search-history-panel` : `top: calc(100% + 8px)` (`styles.css:11005`).
+  /// `.search-history-panel` : `top: calc(100% + 8px)`.
   pub const PANEL_GAP: f32 = css(8.0);
-  /// Ten lines and their titles. `padding: 8px` (`:11010`), `border-radius: 20px` (`:11012`).
+  /// Ten lines and their titles. `padding: 8px`, `border-radius: 20px`.
   pub const PANEL_MAX_HEIGHT: f32 = css(700.0);
   pub const PANEL_PADDING: f32 = css(8.0);
   pub const PANEL_RADIUS: f32 = css(20.0);
   /// Line height of the "normal" text of Google Sans: 27.46 CSS px measured for 22 px (`home::H2_LINE`).
   pub const TEXT_LINE: f32 = super::home::H2_LINE;
 
-  /// `.sh-head`: `padding: 8px 10px 6px`, weight 700, inherited size (19 CSS px) (`styles.css:11031`).
+  /// `.sh-head`: `padding: 8px 10px 6px`, weight 700, inherited size (19 CSS px).
   pub const HEAD_TOP: f32 = css(8.0);
   pub const HEAD_SIDE: f32 = css(10.0);
   pub const HEAD_BOTTOM: f32 = css(6.0);
   pub const HEAD_TEXT: f32 = super::text::BODY;
-  /// `.sh-clear` : `font-size: 13px`, graisse 600 (`styles.css:11038-11039`).
+  /// `.sh-clear` : `font-size: 13px`, graisse 600.
   pub const CLEAR_TEXT: f32 = css(13.0);
 
-  /// `.sh-row` : `gap: 12px; padding: 6px 10px; border-radius: 12px` (`styles.css:11047-11049`).
+  /// `.sh-row` : `gap: 12px; padding: 6px 10px; border-radius: 12px`.
   pub const ROW_GAP: f32 = css(12.0);
   pub const ROW_PADDING_Y: f32 = css(6.0);
   pub const ROW_PADDING_X: f32 = css(10.0);
   pub const ROW_RADIUS: f32 = css(12.0);
-  /// `.sh-thumb` : 48 px, `border-radius: 8px` (`styles.css:11054-11056`) ; `.round` : disque (`:11064`).
+  /// `.sh-thumb` : 48 px, `border-radius: 8px` ; `.round` : disque.
   pub const THUMB: f32 = css(48.0);
   pub const THUMB_RADIUS: f32 = css(8.0);
-  /// Thumbnail fallback SVG: 18 CSS px (`app.js:10170-10172`).
+  /// Thumbnail fallback SVG: 18 CSS px.
   pub const THUMB_ICON: f32 = 18.0;
-  /// `.sh-title`: weight 600, inherited size, `gap: 6px` (`styles.css:11067`).
+  /// `.sh-title`: weight 600, inherited size, `gap: 6px`.
   pub const TITLE_TEXT: f32 = super::text::BODY;
   pub const TITLE_GAP: f32 = css(6.0);
-  /// `.sh-sub` : `font-size: 13px; gap: 6px` (`styles.css:11068`).
+  /// `.sh-sub` : `font-size: 13px; gap: 6px`.
   pub const SUB_TEXT: f32 = css(13.0);
   pub const SUB_GAP: f32 = css(6.0);
-  /// `.sh-remove`: `padding: 6px`, 14 CSS px cross (`styles.css:11072`, `app.js:10211`).
+  /// `.sh-remove`: `padding: 6px`, 14 CSS px cross.
   pub const REMOVE_PADDING: f32 = css(6.0);
   pub const REMOVE_ICON: f32 = 14.0;
-  /// `.verified-check` : 14 px (`app.js:10023`) ; `.explicit-badge` : `margin-right: 6px` (`styles.css:9434`).
+  /// `.verified-check` : 14 px ; `.explicit-badge` : `margin-right: 6px`.
   pub const VERIFIED: f32 = 14.0;
-  pub const BADGE_GAP: f32 = css(6.0);
 }
 
-/// Track row `.track-row` (`createTrackRow`, `app.js:11157-11245`), measured in
-/// `ui-reference/screens/03-resultats-recherche.png` and `styles.css:1572-1780`, `9424`, `10013`, `10113`.
+/// Track row `.track-row` (`createTrackRow`), measured in
+/// `ui-reference/screens/03-resultats-recherche.png` and read from the stylesheet.
 pub mod track_row {
   use super::{css, playbar::FONT_SCALE};
 
-  /// `.track-row` : `padding: 10px 18px; gap: 16px; border-radius: 10px` (`styles.css:1577-1582`).
+  /// `.track-row` : `padding: 10px 18px; gap: 16px; border-radius: 10px`.
   pub const PADDING_Y: f32 = css(10.0);
   pub const PADDING_X: f32 = css(18.0);
   pub const GAP: f32 = css(16.0);
   pub const RADIUS: f32 = css(10.0);
-  /// `.tracks-list` : `gap: 4px` (`styles.css:1572`).
+  /// `.tracks-list` : `gap: 4px`.
   pub const LIST_GAP: f32 = css(4.0);
-  /// `.track-row-num`: 24 px, `12px x --font-scale`, color `outline` (`styles.css:1621`).
+  /// `.track-row-num`: 24 px, `12px x --font-scale`, color `outline`.
   pub const NUM_WIDTH: f32 = css(24.0);
   pub const NUM_TEXT: f32 = css(12.0 * FONT_SCALE);
-  /// `.track-row-thumb-wrap` : 44 px, `border-radius: var(--md-shape-corner-m)` (`styles.css:1629`).
+  /// `.track-row-thumb-wrap` : 44 px, `border-radius: var(--md-shape-corner-m)`.
   pub const THUMB: f32 = css(44.0);
   pub const THUMB_RADIUS: f32 = css(12.0);
-  /// `.track-row-fallback-icon` : 20 px CSS (`styles.css:1641`).
+  /// `.track-row-fallback-icon` : 20 px CSS.
   pub const THUMB_ICON: f32 = 20.0;
-  /// `.track-row-info` : `gap: 3px` (`styles.css:1667`).
+  /// `.track-row-info` : `gap: 3px`.
   pub const INFO_GAP: f32 = css(3.0);
-  /// `.track-row-title` : `14px x --font-scale`, graisse 500 (`styles.css:1676`).
+  /// `.track-row-title` : `14px x --font-scale`, graisse 500.
   pub const TITLE_TEXT: f32 = css(14.0 * FONT_SCALE);
-  /// `.track-row-artist` and `.track-row-duration`: `12px x --font-scale` (`styles.css:1729`, `1747`).
+  /// `.track-row-artist` and `.track-row-duration`: `12px x --font-scale`.
   pub const ARTIST_TEXT: f32 = css(12.0 * FONT_SCALE);
   pub const DURATION_TEXT: f32 = css(12.0 * FONT_SCALE);
-  /// `.explicit-badge` in `.track-row-artist-wrap`: `margin-right: 6px` (`styles.css:9434`).
+  /// `.explicit-badge` in `.track-row-artist-wrap`: `margin-right: 6px`.
   pub const BADGE_GAP: f32 = css(6.0);
-  /// `.btn-icon-pill`: 36 px, 16 CSS px icon (`styles.css:3285`, `app.js:11229`).
+  /// `.btn-icon-pill`: 36 px, 16 CSS px icon.
   pub const ACTION: f32 = css(36.0);
   pub const ACTION_ICON: f32 = 16.0;
-  /// `.sp-playing-bars`: 16 x 14 px, four 2.5 px bars, `gap: 2px`, at rest 35 % (`styles.css:1692`).
+  /// `.sp-playing-bars`: 16 x 14 px, four 2.5 px bars, `gap: 2px`, at rest 35 %.
   pub const BARS_WIDTH: f32 = css(16.0);
   pub const BARS_HEIGHT: f32 = css(14.0);
   pub const BAR_WIDTH: f32 = css(2.5);
   pub const BAR_GAP: f32 = css(2.0);
   pub const BAR_REST: f32 = 0.35;
-  /// `@keyframes spBarEq`: `0% { height: 20% }` to `100% { height: 100% }` (`styles.css:1718-1721`). Before the delay ends, `animation-fill-mode`
-  /// is `none`: the bar keeps its rule's height, `height: 100%` (`styles.css:1708`).
+  /// `@keyframes spBarEq`: `0% { height: 20% }` to `100% { height: 100% }`. Before the delay ends, `animation-fill-mode`
+  /// is `none`: the bar keeps its rule's height, `height: 100%`.
   pub const BAR_LOW: f32 = 0.20;
   pub const BAR_HIGH: f32 = 1.0;
-  /// `animation: spBarEq 0.8s ease-in-out infinite alternate` (`styles.css:1711`): `ease-in-out` = `cubic-bezier(0.42, 0, 0.58, 1)`, applied
+  /// `animation: spBarEq 0.8s ease-in-out infinite alternate`: `ease-in-out` = `cubic-bezier(0.42, 0, 0.58, 1)`, applied
   /// to each iteration; `alternate` replays the odd iterations in reverse (directed progress `1 - p`).
   pub const BAR_CURVE: [f32; 4] = [0.42, 0.0, 0.58, 1.0];
-  /// `animation-delay` of bars `.b1` to `.b4` (`styles.css:1713-1716`).
+  /// `animation-delay` of bars `.b1` to `.b4`.
   pub const BAR_DELAY_MS: [f32; 4] = [100.0, 300.0, 0.0, 200.0];
-  /// `animation-duration` of bars `.b1` to `.b4` (`styles.css:1713-1716`): the 0.8 s duration of `animation` is overridden.
+  /// `animation-duration` of bars `.b1` to `.b4`: the 0.8 s duration of `animation` is overridden.
   pub const BAR_DURATION_MS: [f32; 4] = [750.0, 550.0, 850.0, 650.0];
-  /// `.track-row { transition: background-color 140ms ease !important }` (`styles.css:1589`): the `!important` wins over the
-  /// 70 ms of `.track-row:hover` (`styles.css:143-146`).
+  /// `.track-row { transition: background-color 140ms ease !important }`: the `!important` wins over the
+  /// 70 ms of `.track-row:hover`.
   /// The hover background therefore fades both ways over 140 ms.
   pub const HOVER_MS: f32 = 140.0;
   /// `ease` : `cubic-bezier(0.25, 0.1, 0.25, 1)`.
   pub const HOVER_CURVE: [f32; 4] = [0.25, 0.1, 0.25, 1.0];
-  /// `.track-row.track-selected`: `primary` at 22 % over `surface-container-high` (`styles.css:10150`).
+  /// `.track-row.track-selected`: `primary` at 22 % over `surface-container-high`.
   pub const SELECTED_SHARE: f32 = 0.22;
   /// Box height: 44 + 2 x 10 CSS px.
   pub const HEIGHT: f32 = THUMB + 2.0 * PADDING_Y;
@@ -577,42 +565,42 @@ pub mod track_row {
   pub const PITCH: f32 = HEIGHT + LIST_GAP;
 }
 
-/// Search results `#search-results-container` (`index.html:621-631`), measured in
-/// `ui-reference/screens/03*.png` (1920 x 1080 screen px, zoom 0.945) and `styles.css`.
+/// Search results `#search-results-container`, measured in
+/// `ui-reference/screens/03*.png` (1920 x 1080 screen px, zoom 0.945) and read from the stylesheet.
 pub mod search_results {
   use super::{css, home, playbar::FONT_SCALE};
 
-  /// `.search-filter-chips` : `gap: 8px; margin-bottom: 14px` (`styles.css:10553`).
+  /// `.search-filter-chips` : `gap: 8px; margin-bottom: 14px`.
   pub const CHIPS_GAP: f32 = css(8.0);
   pub const CHIPS_MARGIN: f32 = css(14.0);
-  /// `.search-chip` : `height: 32px; padding: 0 14px; border-radius: 16px; font-size: 13px` (`styles.css:10559`).
+  /// `.search-chip` : `height: 32px; padding: 0 14px; border-radius: 16px; font-size: 13px`.
   pub const CHIP_HEIGHT: f32 = css(32.0);
   pub const CHIP_PADDING_X: f32 = css(14.0);
   pub const CHIP_RADIUS: f32 = css(16.0);
   pub const CHIP_TEXT: f32 = css(13.0);
 
   /// `h3` of `.section-sub-header`: `1.17em` of the body size (19 CSS px), no margin (measured, no
-  /// rule in `styles.css`; `app.js:9858`).
+  /// rule in the stylesheet).
   pub const H3_TEXT: f32 = css(19.0 * 1.17);
-  /// `.search-albums-section` : `margin-bottom: 24px` (`styles.css:8409`).
+  /// `.search-albums-section` : `margin-bottom: 24px`.
   pub const SECTION_MARGIN: f32 = css(24.0);
-  /// `.search-albums-row` : `gap: 16px; padding: 4px 0 12px` (`styles.css:8412`).
+  /// `.search-albums-row` : `gap: 16px; padding: 4px 0 12px`.
   pub const ROW_GAP: f32 = css(16.0);
   pub const ROW_PADDING_TOP: f32 = css(4.0);
   pub const ROW_PADDING_BOTTOM: f32 = css(12.0);
-  /// `.search-album-card`: 172 px, `gap: 10px`, lifted 2 px on hover (`styles.css:8436-8449`).
+  /// `.search-album-card`: 172 px, `gap: 10px`, lifted 2 px on hover.
   pub const CARD_WIDTH: f32 = css(172.0);
   pub const CARD_GAP: f32 = css(10.0);
   pub const CARD_LIFT: f32 = css(2.0);
-  /// `.search-album-cover` : `border-radius: 18px` (`styles.css:8452`).
+  /// `.search-album-cover` : `border-radius: 18px`.
   pub const COVER_RADIUS: f32 = css(18.0);
-  /// Fallback SVG of a missing cover: 32 CSS px (`app.js:9876`).
+  /// Fallback SVG of a missing cover: 32 CSS px.
   pub const COVER_ICON: f32 = 32.0;
   /// `.search-album-info`: `gap: 2px`. Title `13px x --font-scale` (600), subtitle `12px x --font-scale`.
   pub const INFO_GAP: f32 = css(2.0);
   pub const TITLE_TEXT: f32 = css(13.0 * FONT_SCALE);
   pub const SUB_TEXT: f32 = css(12.0 * FONT_SCALE);
-  /// Row edge fade: `.fade-left`, `.fade-right` (`styles.css:8386`).
+  /// Row edge fade: `.fade-left`, `.fade-right`.
   pub const ROW_FADE: f32 = home::ROW_FADE;
   pub const ROW_FADE_THRESHOLD: f32 = home::ROW_FADE_THRESHOLD;
   /// Album card height: cover, gap, title, gap, subtitle.
@@ -637,39 +625,33 @@ pub mod search_results {
   pub const ANTICIPATE: f32 = 280.0;
   /// Spinner and "Retry" under the rows.
   pub const MORE_STAGE: f32 = css(40.0);
-  /// `.verified-check` : 14 px, `margin-left: 6px` (`styles.css:11080`).
-  pub const VERIFIED: f32 = 14.0;
-  pub const VERIFIED_MARGIN: f32 = css(6.0);
 
-  /// `.search-icon-cover`: 22 px, `border-radius: 6px`, `margin-right: 12px` (`styles.css:408`); 18 px magnifier.
+  /// `.search-icon-cover`: 22 px, `border-radius: 6px`, `margin-right: 12px`; 18 px magnifier.
   pub const ICON_COVER: f32 = css(22.0);
   pub const ICON_COVER_RADIUS: f32 = css(6.0);
   pub const ICON_LOUPE: f32 = css(18.0);
 
-  /// `.m3-search-loader-wrap`: `padding: 56px 20px; gap: 18px`, 96 px scene (`styles.css:10392-10402`).
+  /// `.m3-search-loader-wrap`: `padding: 56px 20px; gap: 18px`, 96 px scene.
   pub const LOADER_PADDING_Y: f32 = css(56.0);
   pub const LOADER_PADDING_X: f32 = css(20.0);
   pub const LOADER_GAP: f32 = css(18.0);
   pub const LOADER_STAGE: f32 = css(96.0);
-  /// `STEP_MS` morphing step (`app.js:9959`) and full shape turn: `now % 3000` (`app.js:9971`).
-  pub const LOADER_STEP_SECS: f32 = 1.2;
-  pub const LOADER_TURN_SECS: f32 = 3.0;
-  /// `on-surface` fill shares: 22 % while loading, 14 % on error (`styles.css:10411`, `10415`).
+  /// `on-surface` fill shares: 22 % while loading, 14 % on error.
   pub const LOADER_FILL: f32 = 0.22;
   pub const LOADER_FILL_ERROR: f32 = 0.14;
-  /// `.m3-search-error-icon`: 34 px SVG, opacity 0.85 (`styles.css:10417`, `10428`, `app.js:9922`).
+  /// `.m3-search-error-icon`: 34 px SVG, opacity 0.85.
   pub const ERROR_ICON: f32 = 34.0;
   pub const ERROR_ICON_OPACITY: f32 = 0.85;
-  /// `.m3-search-error-icon`: `opacity: 0; transform: scale(0.75)` base, `.is-error` (set with the error box, `app.js:9940`) brings them
-  /// to `0.85` and `scale(1)` through `transition: opacity 320ms ease 180ms, transform 320ms cubic-bezier(0.2, 0.9, 0.2, 1) 180ms`
-  /// (`styles.css:10417-10432`). The scale curve does not exceed 1 (`y2 = 1`, `y1 = 0.9`).
+  /// `.m3-search-error-icon`: `opacity: 0; transform: scale(0.75)` base, `.is-error` (set with the error box) brings them
+  /// to `0.85` and `scale(1)` through `transition: opacity 320ms ease 180ms, transform 320ms cubic-bezier(0.2, 0.9, 0.2, 1) 180ms`.
+  /// The scale curve does not exceed 1 (`y2 = 1`, `y1 = 0.9`).
   pub const ERROR_ICON_DELAY_MS: f32 = 180.0;
   pub const ERROR_ICON_MS: f32 = 320.0;
   pub const ERROR_ICON_FADE_CURVE: [f32; 4] = [0.25, 0.1, 0.25, 1.0];
   pub const ERROR_ICON_SCALE_CURVE: [f32; 4] = [0.2, 0.9, 0.2, 1.0];
   pub const ERROR_ICON_SCALE_FROM: f32 = 0.75;
   /// `.m3-search-error-box`: `gap: 10px; max-width: 460px`; title 14 px (600), detail 12 px monospace,
-  /// `padding: 6px 12px; border-radius: 10px`, background `on-surface` at 8 % (`styles.css:10431-10460`).
+  /// `padding: 6px 12px; border-radius: 10px`, background `on-surface` at 8 %.
   pub const ERROR_GAP: f32 = css(10.0);
   pub const ERROR_MAX_WIDTH: f32 = css(460.0);
   pub const ERROR_TITLE_TEXT: f32 = css(14.0);
@@ -678,86 +660,86 @@ pub mod search_results {
   pub const ERROR_DETAIL_PADDING_X: f32 = css(12.0);
   pub const ERROR_DETAIL_RADIUS: f32 = css(10.0);
   pub const ERROR_DETAIL_SHARE: f32 = 0.08;
-  /// "Copy error & diagnostics" button: `margin-top: 4px; height: 34px; padding: 0 16px; font-size: 12.5px` (`app.js:10001`).
+  /// "Copy error & diagnostics" button: `margin-top: 4px; height: 34px; padding: 0 16px; font-size: 12.5px`.
   pub const ERROR_BUTTON_MARGIN: f32 = css(4.0);
   pub const ERROR_BUTTON_HEIGHT: f32 = css(34.0);
   pub const ERROR_BUTTON_PADDING_X: f32 = css(16.0);
   pub const ERROR_BUTTON_TEXT: f32 = css(12.5);
   /// `.m3-search-error-box` : `opacity: 0; transform: translateY(8px); animation: m3ErrFadeIn 320ms ease 220ms forwards`,
-  /// `@keyframes m3ErrFadeIn { to { opacity: 1; transform: translateY(0) } }` (`styles.css:10433-10445`). Before the delay the box is
+  /// `@keyframes m3ErrFadeIn { to { opacity: 1; transform: translateY(0) } }`. Before the delay the box is
   /// at its base style (invisible); after the end `forwards` keeps the final state.
   pub const ERROR_FADE_DELAY_MS: f32 = 220.0;
   pub const ERROR_FADE_MS: f32 = 320.0;
   pub const ERROR_FADE_CURVE: [f32; 4] = [0.25, 0.1, 0.25, 1.0];
   pub const ERROR_FADE_OFFSET: f32 = css(8.0);
 
-  /// `.empty-hint`: `13px x --font-scale`, `outline` color, centered, `padding: 32px 0` (`styles.css:2784`).
+  /// `.empty-hint`: `13px x --font-scale`, `outline` color, centered, `padding: 32px 0`.
   pub const HINT_TEXT: f32 = css(13.0 * FONT_SCALE);
   pub const HINT_PADDING_Y: f32 = css(32.0);
 }
 
-/// "Albums" view `#view-albums` (`index.html:666`, `app.js:9481-9505`), measured in
+/// "Albums" view `#view-albums`, measured in
 /// `ui-reference/screens/04d-vue-albums.png`.
 pub mod albums {
   use super::{css, search_results};
 
-  /// `#saved-albums-grid` : `repeat(auto-fill, minmax(180px, 1fr))`, `gap: 22px` (`styles.css:8457-8460`).
+  /// `#saved-albums-grid` : `repeat(auto-fill, minmax(180px, 1fr))`, `gap: 22px`.
   pub const GRID_MIN: f32 = css(180.0);
   pub const GRID_GAP: f32 = css(22.0);
-  /// `#saved-albums-grid` : `padding: 8px 4px 32px 4px` (`styles.css:8460`).
+  /// `#saved-albums-grid` : `padding: 8px 4px 32px 4px`.
   pub const GRID_PADDING_TOP: f32 = css(8.0);
   pub const GRID_PADDING_SIDE: f32 = css(4.0);
   pub const GRID_PADDING_BOTTOM: f32 = css(32.0);
-  /// `.empty-hint` of the empty view: `padding: 48px 0` (`app.js:9486`), in the grid's first column.
+  /// `.empty-hint` of the empty view: `padding: 48px 0`, in the grid's first column.
   pub const HINT_PADDING_Y: f32 = css(48.0);
-  /// Empty message text: that of `.empty-hint` (`styles.css:2784`).
+  /// Empty message text: that of `.empty-hint`.
   pub const HINT_TEXT: f32 = search_results::HINT_TEXT;
 }
 
-/// "My files" view `#view-local` (`index.html:668-690`, `app.js:12653-12814`), measured in
+/// "My files" view `#view-local`, measured in
 /// `ui-reference/screens/04e-mes-fichiers.png`.
 pub mod local {
   use super::{css, playbar::FONT_SCALE, search_results};
 
-  /// `#view-local` `.view-header`: hidden title, buttons on the right, `margin-bottom: 16px; padding-bottom: 0` (`styles.css:1490-1493`).
+  /// `#view-local` `.view-header`: hidden title, buttons on the right, `margin-bottom: 16px; padding-bottom: 0`.
   pub const HEADER_MARGIN: f32 = css(16.0);
   /// Gap between the two buttons: 4.5 screen px measured on 04e (no CSS rule found).
   pub const HEADER_GAP: f32 = css(4.8);
   /// Gap of the "Play", "Shuffle", "Radio" and "..." buttons on the left of the header.
   pub const LIST_BUTTONS_GAP: f32 = css(8.0);
-  /// `.btn-pill-primary` : `height: 40px; padding: 10px 24px; gap: 8px; font-size: 14px x --font-scale` (`styles.css:3303-3316`).
+  /// `.btn-pill-primary` : `height: 40px; padding: 10px 24px; gap: 8px; font-size: 14px x --font-scale`.
   pub const BUTTON_HEIGHT: f32 = css(40.0);
   pub const BUTTON_TEXT: f32 = css(14.0 * FONT_SCALE);
   pub const PRIMARY_PADDING_X: f32 = css(24.0);
-  /// `.btn-outline-pill` : `padding: 8px 20px; gap: 8px` (`styles.css:3323-3335`).
+  /// `.btn-outline-pill` : `padding: 8px 20px; gap: 8px`.
   pub const OUTLINE_PADDING_X: f32 = css(20.0);
   pub const BUTTON_GAP: f32 = css(8.0);
-  /// Button SVGs: 16 px (`index.html:672`).
+  /// Button SVGs: 16 px.
   pub const BUTTON_ICON: f32 = 16.0;
-  /// `.view-search-box` : `gap: 10px; padding: 8px 16px; margin-bottom: 16px` (`styles.css:1543-1551`).
+  /// `.view-search-box` : `gap: 10px; padding: 8px 16px; margin-bottom: 16px`.
   pub const SEARCH_GAP: f32 = css(10.0);
   pub const SEARCH_PADDING_X: f32 = css(16.0);
   pub const SEARCH_MARGIN: f32 = css(16.0);
   /// Measured chip height: 33 screen px on 04e, i.e. 35 CSS px (2 x 8 px and a 19 px field).
   pub const SEARCH_HEIGHT: f32 = css(35.0);
-  /// `.view-search-input`: `13px x --font-scale` (`styles.css:1560-1567`); 16 px magnifier (`index.html:681`).
+  /// `.view-search-input`: `13px x --font-scale`; 16 px magnifier.
   pub const SEARCH_TEXT: f32 = css(13.0 * FONT_SCALE);
   pub const SEARCH_ICON: f32 = 16.0;
   /// "Reading your files…", inside the margin under the header.
   pub const READING_TEXT: f32 = css(12.0 * FONT_SCALE);
-  /// `#local-albums-row`: `margin-bottom: 18px` inline (`index.html:685`).
+  /// `#local-albums-row`: `margin-bottom: 18px` inline.
   pub const ALBUMS_MARGIN: f32 = css(18.0);
   /// Album row height: `.search-albums-row` (`padding: 4px 0 12px`) around a card.
   pub const ALBUMS_HEIGHT: f32 = search_results::ROW_PADDING_TOP
     + search_results::CARD_HEIGHT
     + search_results::ROW_PADDING_BOTTOM;
-  /// Empty list: `.empty-hint` in a centered column, `gap: 12px` (`app.js:12796`), buttons 10 px apart (`app.js:12798`).
+  /// Empty list: `.empty-hint` in a centered column, `gap: 12px`, buttons 10 px apart.
   pub const EMPTY_GAP: f32 = css(12.0);
   pub const EMPTY_BUTTONS_GAP: f32 = css(10.0);
 }
 
 /// Sidebar library (`#sidebar-library-wrap`): `.sb-horiz-tab` tabs, feed
-/// `#sidebar-library-feed`, `.sb-lib-row` rows (`styles.css:11379-11600`, `app.js:27252-27456`).
+/// `#sidebar-library-feed`, `.sb-lib-row` rows.
 pub mod sidebar {
   use super::{css, playbar::FONT_SCALE};
 
@@ -779,40 +761,39 @@ pub mod sidebar {
   pub const TABS_GAP: f32 = css(6.0);
   pub const TABS_PADDING_TOP: f32 = css(2.0);
   pub const TABS_PADDING_X: f32 = css(4.0);
-  /// `.sb-horiz-tabs`: `border-bottom` in `outline-variant` at 55 % (`styles.css:11388`).
+  /// `.sb-horiz-tabs`: `border-bottom` in `outline-variant` at 55 %.
   pub const TABS_RULE_SHARE: f32 = 0.55;
-  /// `.sb-horiz-tab` : `height: 38px; padding: 0 10px; border-radius: 12px 12px 0 0` (`styles.css:11401-11404`).
+  /// `.sb-horiz-tab` : `height: 38px; padding: 0 10px; border-radius: 12px 12px 0 0`.
   pub const TAB_HEIGHT: f32 = css(38.0);
   pub const TAB_PADDING_X: f32 = css(10.0);
   pub const TAB_RADIUS: f32 = css(12.0);
-  /// `.sb-horiz-tab` : `font-size: calc(12.5px * var(--font-scale))` (`styles.css:11408`).
+  /// `.sb-horiz-tab` : `font-size: calc(12.5px * var(--font-scale))`.
   pub const TAB_TEXT: f32 = css(12.5 * FONT_SCALE);
-  /// `.sb-horiz-tab:hover:not(.active)`: `on-surface` at 5 %; `.active`: at 10 % (`styles.css:11416-11421`).
+  /// `.sb-horiz-tab:hover:not(.active)`: `on-surface` at 5 %; `.active`: at 10 %.
   pub const TAB_HOVER_SHARE: f32 = 0.05;
   pub const TAB_ACTIVE_SHARE: f32 = 0.10;
-  /// `.sb-horiz-tab::before`: 32 x 3 px bar, 3 px top corners (`styles.css:11431-11432`).
+  /// `.sb-horiz-tab::before`: 32 x 3 px bar, 3 px top corners.
   pub const TAB_UNDERLINE_WIDTH: f32 = css(32.0);
   pub const TAB_UNDERLINE_HEIGHT: f32 = css(3.0);
 
-  /// `.sidebar-library-feed` : `gap: 6px; padding: 6px 2px 14px 2px` (`styles.css:11447, 11455`).
+  /// `.sidebar-library-feed` : `gap: 6px; padding: 6px 2px 14px 2px`.
   pub const FEED_GAP: f32 = css(6.0);
   pub const FEED_PADDING_TOP: f32 = css(6.0);
   pub const FEED_PADDING_X: f32 = css(2.0);
   pub const FEED_PADDING_BOTTOM: f32 = css(14.0);
-  /// Mask `linear-gradient(... transparent 100%)` over the last 22 pixels (`styles.css:11457`).
+  /// Mask `linear-gradient(... transparent 100%)` over the last 22 pixels.
   pub const FADE_BOTTOM: f32 = css(22.0);
-  /// `.fade-top`: transparent up to 0, full at 18 px (`styles.css:11464`).
+  /// `.fade-top`: transparent up to 0, full at 18 px.
   pub const FADE_TOP: f32 = css(18.0);
-  /// `feed.scrollTop > 6` active `.fade-top` (`app.js:27454`).
+  /// `feed.scrollTop > 6` active `.fade-top`.
   pub const FADE_TOP_SCROLL: f32 = css(6.0);
-  /// `.sb-lib-section-label` : `11px x --font-scale`, graisse 700, `padding: 10px 10px 4px 10px` (`styles.css:11467-11474`).
+  /// `.sb-lib-section-label` : `11px x --font-scale`, graisse 700, `padding: 10px 10px 4px 10px`.
   pub const LABEL_TEXT: f32 = css(11.0 * FONT_SCALE);
   pub const LABEL_PADDING_TOP: f32 = css(10.0);
   pub const LABEL_PADDING_X: f32 = css(10.0);
   pub const LABEL_PADDING_BOTTOM: f32 = css(4.0);
 
-  /// `.sb-lib-row` : `min-height: 76px; padding: 8px 10px; gap: 14px; border-radius: 16px` (`styles.css:11480-11483`).
-  pub const ROW_HEIGHT: f32 = css(76.0);
+  /// `.sb-lib-row` : `padding: 8px 10px; gap: 14px; border-radius: 16px`.
   pub const ROW_PADDING_Y: f32 = css(8.0);
   pub const ROW_PADDING_X: f32 = css(10.0);
   pub const ROW_GAP: f32 = css(14.0);
@@ -823,116 +804,116 @@ pub mod sidebar {
   /// Ring of the folder a dragged playlist would go to, and opacity of the row being dragged.
   pub const DROP_RING: f32 = 2.0;
   pub const GRABBED_OPACITY: f32 = 0.45;
-  /// `.sb-lib-row:hover`: `on-surface` at 8 % (`styles.css:11491`).
+  /// `.sb-lib-row:hover`: `on-surface` at 8 %.
   pub const ROW_HOVER_SHARE: f32 = 0.08;
-  /// `.sb-lib-cover` : 60 px, `border-radius: 14px` (`styles.css:11498-11504`).
+  /// `.sb-lib-cover` : 60 px, `border-radius: 14px`.
   pub const COVER: f32 = css(60.0);
   pub const COVER_RADIUS: f32 = css(14.0);
-  /// Icons of the covers without image: 20 px (track, album) and 22 px (liked, files) (`app.js:27288-27370`).
+  /// Icons of the covers without image: 20 px (track, album) and 22 px (liked, files).
   pub const COVER_ICON: f32 = 20.0;
   pub const COVER_ICON_LARGE: f32 = 22.0;
-  /// `.sb-lib-cover.liked-grad`: 135deg gradient from `primary` to `primary` at 52 % + white (`styles.css:11520`).
+  /// `.sb-lib-cover.liked-grad`: 135deg gradient from `primary` to `primary` at 52 % + white.
   pub const LIKED_END_SHARE: f32 = 0.52;
-  /// `.sb-lib-cover.local-grad`: `primary` at 22 % in `surface-container-highest` (`styles.css:11524`).
+  /// `.sb-lib-cover.local-grad`: `primary` at 22 % in `surface-container-highest`.
   pub const LOCAL_SHARE: f32 = 0.22;
-  /// `.sb-lib-info` : `gap: 4px` (`styles.css:11528-11536`).
+  /// `.sb-lib-info` : `gap: 4px`.
   pub const INFO_GAP: f32 = css(4.0);
-  /// `.sb-lib-title` : `15px x --font-scale`, graisse 600, `line-height: 1.25` (`styles.css:11538-11540`).
+  /// `.sb-lib-title` : `15px x --font-scale`, graisse 600, `line-height: 1.25`.
   pub const TITLE_TEXT: f32 = css(15.0 * FONT_SCALE);
   pub const TITLE_LINE: f32 = 1.25;
-  /// `.sb-lib-sub` : `12.5px x --font-scale`, `line-height: 1.2`, `gap: 5px` (`styles.css:11550-11558`).
+  /// `.sb-lib-sub` : `12.5px x --font-scale`, `line-height: 1.2`, `gap: 5px`.
   pub const SUB_TEXT: f32 = css(12.5 * FONT_SCALE);
   pub const SUB_LINE: f32 = 1.2;
   pub const SUB_GAP: f32 = css(5.0);
-  /// `.sb-lib-pin-icon` : 12 px (`styles.css:11561`).
+  /// `.sb-lib-pin-icon` : 12 px.
   pub const PIN_ICON: f32 = 12.0;
-  /// `.sb-lib-row-action`: 28 px round, 14 px icon, visible on row hover (`styles.css:11567-11585`).
+  /// `.sb-lib-row-action`: 28 px round, 14 px icon, visible on row hover.
   pub const ACTION: f32 = css(28.0);
   pub const ACTION_ICON: f32 = 14.0;
-  /// `.empty-hint`: `13px x --font-scale`, centered, `padding: 28px 12px` inline (`app.js:27388`, `27446`, `styles.css:2784`).
+  /// `.empty-hint`: `13px x --font-scale`, centered, `padding: 28px 12px` inline.
   pub const HINT_TEXT: f32 = css(13.0 * FONT_SCALE);
   pub const HINT_PADDING_Y: f32 = css(28.0);
   pub const HINT_PADDING_X: f32 = css(12.0);
 
-  /// `.sb-lib-row { animation: sbRowFadeIn 240ms cubic-bezier(0.2, 0, 0, 1) both }` (`styles.css:11595`).
+  /// `.sb-lib-row { animation: sbRowFadeIn 240ms cubic-bezier(0.2, 0, 0, 1) both }`.
   pub const ENTER_MS: f32 = 240.0;
   pub const ENTER_CURVE: [f32; 4] = [0.2, 0.0, 0.0, 1.0];
-  /// `animation-delay: calc(min(var(--i, 0), 12) * 20ms)` (`styles.css:11596`): `--i` is the row's rank among the `.sb-lib-row` of the feed
-  /// (`app.js:27452`); section labels do not count.
+  /// `animation-delay: calc(min(var(--i, 0), 12) * 20ms)`: `--i` is the row's rank among the `.sb-lib-row` of the feed;
+  /// section labels do not count.
   pub const ENTER_STEP_MS: f32 = 20.0;
   pub const ENTER_MAX_RANK: usize = 12;
-  /// `@keyframes sbRowFadeIn` : `from { opacity: 0; transform: translateY(8px) scale(0.985) }` vers `translateY(0) scale(1)` (`styles.css:11590-11593`).
+  /// `@keyframes sbRowFadeIn` : `from { opacity: 0; transform: translateY(8px) scale(0.985) }` vers `translateY(0) scale(1)`.
   /// Default origin (center of the row), a single curve across the two keyframes.
   pub const ENTER_OFFSET: f32 = css(8.0);
   pub const ENTER_SCALE_FROM: f32 = 0.985;
 }
 
-/// Playlist detail, `#view-playlist-detail` (`index.html:716-762`, `app.js:13352-13450`), measured in
+/// Playlist detail, `#view-playlist-detail`, measured in
 /// `ui-reference/screens/07-playlist-detail.png`. The buttons and the search field reuse `tokens::local`.
 pub mod playlist_detail {
   use super::{css, local, playbar::FONT_SCALE};
 
-  /// `#btn-back-playlists`: 40 px, 18 px icon (`styles.css:9588-9595`), `margin-bottom: 12px` inline (`index.html:717`).
+  /// `#btn-back-playlists`: 40 px, 18 px icon, `margin-bottom: 12px` inline.
   pub const BACK_SIZE: f32 = css(40.0);
   pub const BACK_ICON: f32 = 18.0;
   pub const BACK_MARGIN: f32 = css(12.0);
 
-  /// `.playlist-detail-header`: row aligned at the bottom, `gap: 24px; padding: 28px 24px 20px; margin-bottom: 24px` (`styles.css:5003-5014`).
+  /// `.playlist-detail-header`: row aligned at the bottom, `gap: 24px; padding: 28px 24px 20px; margin-bottom: 24px`.
   pub const HEADER_GAP: f32 = css(24.0);
   pub const HEADER_PADDING_TOP: f32 = css(28.0);
   pub const HEADER_PADDING_X: f32 = css(24.0);
   pub const HEADER_PADDING_BOTTOM: f32 = css(20.0);
   pub const HEADER_MARGIN: f32 = css(24.0);
 
-  /// `.playlist-cover-wrapper` : 160 px, `border-radius: var(--md-shape-corner-medium, 16px)` (variable absente : 16 px) (`styles.css:5059-5073`).
+  /// `.playlist-cover-wrapper` : 160 px, `border-radius: var(--md-shape-corner-medium, 16px)` (variable absente : 16 px).
   pub const COVER: f32 = css(160.0);
   pub const COVER_RADIUS: f32 = css(16.0);
-  /// `renderPlaylistCover`: fallback icon at `size * 0.45`, i.e. 72 px, `outline` color on `surface-container-high` (`app.js:12930`, `styles.css:5205-5224`).
+  /// `renderPlaylistCover`: fallback icon at `size * 0.45`, i.e. 72 px, `outline` color on `surface-container-high`.
   pub const COVER_ICON: f32 = 72.0;
 
-  /// `.playlist-meta` : colonne, `gap: 8px` (`styles.css:5101-5108`).
+  /// `.playlist-meta` : colonne, `gap: 8px`.
   pub const META_GAP: f32 = css(8.0);
   /// Current line height of Google Sans (measured: 22.22 px for 17.2188 px, see `tokens::home`).
   pub const LINE: f32 = 22.22 / 17.2188;
-  /// `.playlist-type-badge` : `11px x --font-scale`, graisse 700, majuscules, `letter-spacing: .08em` (`styles.css:5110-5117`).
+  /// `.playlist-type-badge` : `11px x --font-scale`, graisse 700, majuscules, `letter-spacing: .08em`.
   pub const BADGE_TEXT: f32 = css(11.0 * FONT_SCALE);
   pub const BADGE_SPACING: f32 = 0.08;
   pub const BADGE_HEIGHT: f32 = css(16.5);
-  /// `#playlist-detail-title`: `clamp(1.8rem, 3vw, 2.8rem)` with `rem` = 16 px x `--font-scale` (`styles.css:5953`), i.e. 53.2 px
-  /// for a 2031 px CSS window; `line-height: 1.1`, weight 700 (`styles.css:5119-5129`).
+  /// `#playlist-detail-title`: `clamp(1.8rem, 3vw, 2.8rem)` with `rem` = 16 px x `--font-scale`, i.e. 53.2 px
+  /// for a 2031 px CSS window; `line-height: 1.1`, weight 700.
   pub const TITLE_TEXT: f32 = css(2.8 * 16.0 * FONT_SCALE);
   pub const TITLE_LINE: f32 = 1.1;
-  /// Title and description are editable in place: 1.5 px border, `4px 10px` padding, negative margin `-4px -10px`
-  /// (`styles.css:9689`). Only the border and the 8 px margin above and below count in the layout.
+  /// Title and description are editable in place: 1.5 px border, `4px 10px` padding, negative margin `-4px -10px`.
+  /// Only the border and the 8 px margin above and below count in the layout.
   pub const EDIT_BORDER: f32 = css(1.5);
   pub const EDIT_PADDING_X: f32 = css(10.0);
   pub const EDIT_PADDING_Y: f32 = css(4.0);
   pub const EDIT_RADIUS: f32 = css(12.0);
-  /// `#playlist-detail-desc`: `13px x --font-scale`, `min-height: 24px`, `on-surface-variant` color; empty text at 45 % (`styles.css:9690-9691`).
+  /// `#playlist-detail-desc`: `13px x --font-scale`, `min-height: 24px`, `on-surface-variant` color; empty text at 45 %.
   pub const DESC_TEXT: f32 = css(13.0 * FONT_SCALE);
   pub const DESC_MIN: f32 = css(24.0);
   /// Gap measured on 07 between the computed layout and the capture: the track count line is 5 px higher.
   pub const DESC_TRIM: f32 = css(5.3);
   pub const DESC_EMPTY_SHARE: f32 = 0.45;
-  /// Hover of an editable field: `on-surface` at 6 %, `outline` border at 35 % (`styles.css:9692`).
+  /// Hover of an editable field: `on-surface` at 6 %, `outline` border at 35 %.
   pub const EDIT_HOVER_SHARE: f32 = 0.06;
   pub const EDIT_HOVER_BORDER_SHARE: f32 = 0.35;
   /// `#playlist-detail-count`: `14px x --font-scale`; height measured on 07 (15.9 screen px).
   pub const COUNT_TEXT: f32 = css(14.0 * FONT_SCALE);
   pub const COUNT_HEIGHT: f32 = css(16.8);
 
-  /// `.playlist-actions`: `gap: 12px; margin-top: 12px` (`styles.css:5135-5142`); the row measures 44 px (trash).
+  /// `.playlist-actions`: `gap: 12px; margin-top: 12px`; the row measures 44 px (trash).
   pub const ACTIONS_GAP: f32 = css(12.0);
   pub const ACTIONS_MARGIN: f32 = css(12.0);
   pub const ACTIONS_HEIGHT: f32 = css(44.0);
   /// Gap measured on 07: the button row is 2 px lower than the computed layout.
   pub const ACTIONS_EXTRA: f32 = css(1.9);
-  /// `.playlist-actions #btn-delete-playlist` : 44 px, rond (`styles.css:5169-5192`).
+  /// `.playlist-actions #btn-delete-playlist` : 44 px, rond.
   pub const DELETE_SIZE: f32 = css(44.0);
   pub const DELETE_ICON: f32 = 18.0;
 
-  /// `#playlist-sort-dropdown` : 210 px (`index.html:722`) ; `.m3-dropdown-trigger` : `padding: 10px 14px; gap: 8px;
-  /// border-radius: 12px; 14px x --font-scale`, weight 500; measured height 39.7 CSS px (`styles.css:4810-4851`).
+  /// `#playlist-sort-dropdown` : 210 px ; `.m3-dropdown-trigger` : `padding: 10px 14px; gap: 8px;
+  /// border-radius: 12px; 14px x --font-scale`, weight 500; measured height 39.7 CSS px.
   pub const SORT_WIDTH: f32 = css(210.0);
   /// Least width of the trigger, once the buttons that can leave a narrow header are gone.
   pub const SORT_MIN_WIDTH: f32 = css(140.0);
@@ -940,16 +921,16 @@ pub mod playlist_detail {
   pub const SORT_PADDING_X: f32 = css(14.0);
   pub const SORT_GAP: f32 = css(8.0);
   pub const SORT_RADIUS: f32 = css(12.0);
-  /// `.m3-dropdown.open .m3-dropdown-trigger`: bottom corners at 6 px (`styles.css:7499`).
+  /// `.m3-dropdown.open .m3-dropdown-trigger`: bottom corners at 6 px.
   pub const SORT_OPEN_RADIUS: f32 = css(6.0);
   pub const SORT_TEXT: f32 = css(14.0 * FONT_SCALE);
   pub const SORT_ARROW: f32 = 18.0;
-  /// `.m3-dropdown-menu`: `top: calc(100% + 2px)`, `padding: 6px`, 12 px radius, `surface-container-high` background at 76 % (`styles.css:7493-7497`, `11020`).
+  /// `.m3-dropdown-menu`: `top: calc(100% + 2px)`, `padding: 6px`, 12 px radius, `surface-container-high` background at 76 %.
   pub const MENU_GAP: f32 = css(2.0);
   pub const MENU_PADDING: f32 = css(6.0);
   pub const MENU_RADIUS: f32 = css(12.0);
   pub const MENU_SHARE: f32 = 0.76;
-  /// `.m3-dropdown-option`: `min-height: 40px; padding: 9px 12px; border-radius: 12px`; hover `primary` at 18 % (`styles.css:4916-4945`, `7500`).
+  /// `.m3-dropdown-option`: `min-height: 40px; padding: 9px 12px; border-radius: 12px`; hover `primary` at 18 %.
   pub const OPTION_HEIGHT: f32 = css(40.0);
   pub const OPTION_PADDING_X: f32 = css(12.0);
   pub const OPTION_RADIUS: f32 = css(12.0);
@@ -979,14 +960,14 @@ pub mod playlist_detail {
   pub const SEARCH_MARGIN: f32 = local::SEARCH_MARGIN;
 
   /// `.hero-fx` of the detail (`#playlist-hero-fx`): without `clip_fx` (default), the element is moved into `#fx-root` in
-  /// `position: fixed; left: 0; right: 0; top: 0; height: 70vh` (`app.js:1642-1656`, `16111`, `styles.css:8403`).
+  /// `position: fixed; left: 0; right: 0; top: 0; height: 70vh`.
   pub const HERO_HEIGHT_SHARE: f32 = 0.70;
-  /// `transform: scale(1.3)` from top to center, `filter: blur(70px) saturate(1.5) brightness(0.5)` (`styles.css:5017-5031`).
+  /// `transform: scale(1.3)` from top to center, `filter: blur(70px) saturate(1.5) brightness(0.5)`.
   pub const HERO_SCALE: f32 = 1.3;
   pub const HERO_BLUR: f32 = css(70.0) * HERO_SCALE;
   pub const HERO_SATURATE_PERCENT: u32 = 150;
   pub const HERO_BRIGHTNESS: f32 = 0.5;
-  /// `mask-image: linear-gradient(to bottom, #000 0%, #000 45%, transparent 100%)` (`styles.css:5028`).
+  /// `mask-image: linear-gradient(to bottom, #000 0%, #000 45%, transparent 100%)`.
   pub const HERO_MASK_OPAQUE: f32 = 0.45;
 }
 
@@ -994,24 +975,23 @@ pub mod playlist_detail {
 pub mod album_detail {
   use super::{css, playbar::FONT_SCALE};
 
-  /// `#btn-back-album`: 40 px round, 18 CSS px icon, `margin-bottom: 16px` (`styles.css:9588-9595`, `index.html:772`).
+  /// `#btn-back-album`: 40 px round, 18 CSS px icon, `margin-bottom: 16px`.
   pub const BACK_SIZE: f32 = css(40.0);
   pub const BACK_ICON: f32 = 18.0;
   pub const BACK_MARGIN: f32 = css(16.0);
-  /// `.main-content:has(#view-album.active)`: `padding-bottom: 48px` instead of 24 px (`styles.css:8495-8499`).
+  /// `.main-content:has(#view-album.active)`: `padding-bottom: 48px` instead of 24 px.
   pub const PAGE_BOTTOM_EXTRA: f32 = css(48.0 - 24.0);
 
-  /// `.album-layout` : `padding: 8px 24px 32px`, colonnes `minmax(260px, 320px) minmax(0, 1fr)`, `gap: 44px`
-  /// (`styles.css:8527-8534`). Measured: 302 screen px (320 CSS px) on `08-album.png`.
+  /// `.album-layout` : `padding: 8px 24px 32px`, colonnes `minmax(260px, 320px) minmax(0, 1fr)`, `gap: 44px`.
+  /// Measured: 302 screen px (320 CSS px) on `08-album.png`.
   pub const LAYOUT_PADDING_TOP: f32 = css(8.0);
   pub const LAYOUT_PADDING_X: f32 = css(24.0);
   pub const LAYOUT_PADDING_BOTTOM: f32 = css(32.0);
   pub const SIDE_WIDTH: f32 = css(320.0);
-  pub const SIDE_MIN_WIDTH: f32 = css(260.0);
   pub const LAYOUT_GAP: f32 = css(44.0);
 
-  /// `.album-side`: `gap: 14px; padding: 20px; border-radius: 24px`, `surface-container` background at 72 %
-  /// (`styles.css:8535-8548`). The `backdrop-filter: blur(20px)` has no equivalent: the background behind is already blurred.
+  /// `.album-side`: `gap: 14px; padding: 20px; border-radius: 24px`, `surface-container` background at 72 %.
+  /// The `backdrop-filter: blur(20px)` has no equivalent: the background behind is already blurred.
   pub const SIDE_GAP: f32 = css(14.0);
   pub const SIDE_PADDING: f32 = css(20.0);
   pub const SIDE_RADIUS: f32 = css(24.0);
@@ -1037,34 +1017,32 @@ pub mod album_detail {
   pub const COVER_ROOM: f32 = css(400.0);
   pub const COVER_MIN: f32 = css(120.0);
 
-  /// `#album-detail-cover img`: `border-radius: 20px` (`styles.css:8560-8567`), like the flat fill and the mosaic
-  /// `.sp-grid-cover` (`gap: 3px; padding: 3px`, 8 px images, `app.js:9594-9604`).
+  /// `#album-detail-cover img`: `border-radius: 20px`, like the flat fill and the mosaic
+  /// `.sp-grid-cover` (`gap: 3px; padding: 3px`, 8 px images).
   pub const COVER_RADIUS: f32 = css(20.0);
   pub const COVER_GRID_GAP: f32 = css(3.0);
   pub const COVER_GRID_RADIUS: f32 = css(8.0);
 
-  /// `#album-detail-title`: `clamp(26px, 2.6vw, 36px)`, weight 700, `line-height: 1.15`, 3 lines at most
-  /// (`styles.css:8569-8583`). `vw` is the viewport CSS width, i.e. the window width divided by the zoom.
+  /// `#album-detail-title`: `clamp(26px, 2.6vw, 36px)`, weight 700, `line-height: 1.15`, 3 lines at most.
+  /// `vw` is the viewport CSS width, i.e. the window width divided by the zoom.
   pub const TITLE_LINE: f32 = 1.15;
-  pub const TITLE_MAX_LINES: usize = 3;
   #[must_use]
   pub fn title_size(window_width: f32) -> f32 {
     css((window_width / super::ZOOM * 0.026).clamp(26.0, 36.0))
   }
 
-  /// `#album-detail-artist` : 18 px, graisse 600, `primary` (`styles.css:8584-8600`).
+  /// `#album-detail-artist` : 18 px, graisse 600, `primary`.
   pub const ARTIST_TEXT: f32 = css(18.0);
-  /// `#album-detail-count` : 14 px, `line-height: 1.4`, `on-surface-variant` (`styles.css:8606-8612`).
+  /// `#album-detail-count` : 14 px, `line-height: 1.4`, `on-surface-variant`.
   pub const META_TEXT: f32 = css(14.0);
   pub const META_LINE: f32 = 1.4;
 
-  /// `#btn-save-album`: `.btn-icon-pill`, 36 px, 18 CSS px icon (`index.html:778`, `styles.css:3285`).
+  /// `#btn-save-album`: `.btn-icon-pill`, 36 px, 18 CSS px icon.
   pub const SAVE_SIZE: f32 = css(36.0);
   pub const SAVE_ICON: f32 = 18.0;
 
-  /// `.daily-mix-feedback` : `margin-top: 6px; padding: 8px 14px; gap: 12px`, pastille `surface-container`
-  /// (`styles.css:9640`). Label of `13px x --font-scale`, weight 500; 32 px buttons, `gap: 6px`, 16 px icons
-  /// (`styles.css:9643-9646`, `index.html:779`).
+  /// `.daily-mix-feedback` : `margin-top: 6px; padding: 8px 14px; gap: 12px`, pastille `surface-container`.
+  /// Label of `13px x --font-scale`, weight 500; 32 px buttons, `gap: 6px`, 16 px icons.
   pub const MIX_MARGIN_TOP: f32 = css(6.0);
   pub const MIX_PADDING_Y: f32 = css(8.0);
   pub const MIX_PADDING_X: f32 = css(14.0);
@@ -1074,52 +1052,48 @@ pub mod album_detail {
   pub const MIX_BUTTON: f32 = css(32.0);
   pub const MIX_ICON: f32 = 16.0;
 
-  /// `#album-tracks-list .track-row`: `border-radius: 20px`, hover `surface-container-high` (`styles.css:8650-8656`).
-  /// Thumbnails are hidden (`styles.css:8656-8658`).
+  /// `#album-tracks-list .track-row`: `border-radius: 20px`, hover `surface-container-high`.
+  /// Thumbnails are hidden.
   pub const ROW_RADIUS: f32 = css(20.0);
   /// Without a 44 px thumbnail, the row height comes from the title and artist block: 61 CSS px of box (not 65 CSS px
   /// with the 4 px `gap`), measured on `08-album.png` (rows 61.4 px apart).
   pub const ROW_HEIGHT: f32 = css(61.0);
 
-  /// Loading: `.m3-loader-container` inline, `padding: 64px 0`, 40 px `.g-spinner` (`app.js:9612`, `styles.css:6248`).
+  /// Loading: `.m3-loader-container` inline, `padding: 64px 0`, 40 px `.g-spinner`.
   pub const LOADER_PADDING_Y: f32 = css(64.0);
   pub const LOADER_SIZE: f32 = css(40.0);
-  /// Error: `.empty-hint` (`13px x --font-scale`, `padding: 32px 0`, `styles.css:2784`) in `error` color (`app.js:9694`).
+  /// Error: `.empty-hint` (`13px x --font-scale`, `padding: 32px 0`) in `error` color.
   pub const HINT_TEXT: f32 = css(13.0 * FONT_SCALE);
   pub const HINT_PADDING_Y: f32 = css(32.0);
 }
 
-/// Artist page `#view-artist` (`index.html:790-857`, `app.js:11885-12196`), measured in
-/// `ui-reference/screens/09-artiste.png` (1920 x 1080 screen px, zoom 0.945) and `styles.css:1779-2135`,
-/// `9588-9596`, `9661`, `10464`.
+/// Artist page `#view-artist`, measured in
+/// `ui-reference/screens/09-artiste.png` (1920 x 1080 screen px, zoom 0.945) and read from the stylesheet.
 pub mod artist {
   use super::{css, track_row};
 
-  /// `.artist-hero`: `height: clamp(340px, 46vh, 480px)` (`styles.css:1803`). `46vh` is in screen pixels of the window.
+  /// `.artist-hero`: `height: clamp(340px, 46vh, 480px)`. `46vh` is in screen pixels of the window.
   pub const HERO_MIN: f32 = css(340.0);
   pub const HERO_MAX: f32 = css(480.0);
   pub const HERO_VH: f32 = 0.46;
-  /// `.artist-hero-img` : `brightness(.8)`, `object-position: center 25%` (`styles.css:1821-1833`).
+  /// `.artist-hero-img` : `brightness(.8)`, `object-position: center 25%`.
   pub const HERO_BRIGHTNESS: f32 = 0.8;
   pub const HERO_FOCUS_Y: f32 = 0.25;
-  /// Image mask: opaque at the top, `0.85` at 60 %, transparent at the bottom (`styles.css:1830`).
-  pub const HERO_MASK_MID_AT: f32 = 0.6;
-  pub const HERO_MASK_MID: f32 = 0.85;
-  /// `.artist-hero::after`: black at 25 % at the top, 45 % at mid-height, `surface-container-low` at the bottom (`styles.css:1810-1820`).
+  /// `.artist-hero::after`: black at 25 % at the top, 45 % at mid-height, `surface-container-low` at the bottom.
   pub const HERO_SHADE_TOP: f32 = 0.25;
   pub const HERO_SHADE_MID: f32 = 0.45;
 
-  /// `.btn-back-artist`: `left: 24px; top: 20px`, 40 px, round, black at 55 %, 18 px icon (`styles.css:1834`, `9588-9596`).
+  /// `.btn-back-artist`: `left: 24px; top: 20px`, 40 px, round, black at 55 %, 18 px icon.
   pub const BACK_LEFT: f32 = css(24.0);
   pub const BACK_TOP: f32 = css(20.0);
   pub const BACK_SIZE: f32 = css(40.0);
   pub const BACK_ICON: f32 = 18.0;
   pub const BACK_FILL: f32 = 0.55;
-  /// `.artist-hero-info` : `left: 32px; bottom: 32px` (`styles.css:1860`).
+  /// `.artist-hero-info` : `left: 32px; bottom: 32px`.
   pub const INFO_LEFT: f32 = css(32.0);
   pub const INFO_BOTTOM: f32 = css(32.0);
 
-  /// `.artist-action-buttons`: `gap: 8px; margin-bottom: 12px` (`index.html:799`). The buttons have the metrics of
+  /// `.artist-action-buttons`: `gap: 8px; margin-bottom: 12px`. The buttons have the metrics of
   /// the list buttons beside them.
   pub const ACTIONS_GAP: f32 = css(8.0);
   pub const ACTIONS_MARGIN: f32 = css(12.0);
@@ -1132,25 +1106,25 @@ pub mod artist {
   pub const TITLE_MAX: f32 = css(72.0);
   pub const TITLE_VW: f32 = 0.06;
   pub const TITLE_LINE: f32 = 1.0;
-  /// `.artist-title-wrap` : `gap: 12px` ; pastille `.artist-m3-cookie-badge` : 32 px, `margin-left: 4px` (`styles.css:1884`).
+  /// `.artist-title-wrap` : `gap: 12px` ; pastille `.artist-m3-cookie-badge` : 32 px, `margin-left: 4px`.
   pub const TITLE_GAP: f32 = css(12.0);
   pub const BADGE: f32 = css(32.0);
   pub const BADGE_MARGIN: f32 = css(4.0);
-  /// `m3-cookie-8` shape: radius `42 + 4 cos(8a)` in hundredths of the side (`app.js:366`), turn in 14 s (`styles.css:1899`).
+  /// `m3-cookie-8` shape: radius `42 + 4 cos(8a)` in hundredths of the side, turn in 14 s.
   pub const BADGE_RADIUS: f32 = 0.42;
   pub const BADGE_WAVE: f32 = 0.04;
   pub const BADGE_TURN_SECS: f32 = 14.0;
-  /// Check mark: 16 px SVG, 3.5 stroke on 24 (`index.html:812`).
+  /// Check mark: 16 px SVG, 3.5 stroke on 24.
   pub const BADGE_CHECK: f32 = css(16.0);
   pub const BADGE_CHECK_STROKE: f32 = 3.5 / 24.0;
-  /// `.artist-fans-line` : `margin-top: 8px; font-size: 14px` (`styles.css:1919`).
+  /// `.artist-fans-line` : `margin-top: 8px; font-size: 14px`.
   pub const FANS_MARGIN: f32 = css(8.0);
   pub const FANS_TEXT: f32 = css(14.0);
 
-  /// `.artist-content-section` : `gap: 12px` (`styles.css:1994`).
+  /// `.artist-content-section` : `gap: 12px`.
   pub const CONTENT_GAP: f32 = css(12.0);
 
-  /// `.artist-tracks-header`: `padding: 24px 32px 12px`; title 22 px (700), button 14 px (600), `padding: 4px 8px` (`styles.css:2001-2025`).
+  /// `.artist-tracks-header`: `padding: 24px 32px 12px`; title 22 px (700), button 14 px (600), `padding: 4px 8px`.
   pub const HEADER_PADDING_TOP: f32 = css(24.0);
   pub const HEADER_PADDING_X: f32 = css(32.0);
   pub const HEADER_PADDING_BOTTOM: f32 = css(12.0);
@@ -1159,13 +1133,13 @@ pub mod artist {
   pub const TOGGLE_PADDING_X: f32 = css(8.0);
 
   /// `#view-artist .tracks-list` : `padding: 0 16px` ; `.track-row` : `height: 72px; padding: 8px 16px; gap: 16px`.
-  /// The radius stays 10 px: `.track-row { border-radius: 10px !important }` wins (`styles.css:1583`, `2030-2040`).
+  /// The radius stays 10 px: `.track-row { border-radius: 10px !important }` wins.
   pub const LIST_PADDING_X: f32 = css(16.0);
   pub const ROW_HEIGHT: f32 = css(72.0);
   pub const ROW_PADDING_Y: f32 = css(8.0);
   pub const ROW_PADDING_X: f32 = css(16.0);
   pub const ROW_GAP: f32 = css(16.0);
-  /// 56 px thumbnail with 8 px corners; title 16 px (500); artist and duration 14 px (`styles.css:2048-2068`).
+  /// 56 px thumbnail with 8 px corners; title 16 px (500); artist and duration 14 px.
   pub const THUMB: f32 = css(56.0);
   pub const THUMB_RADIUS: f32 = css(8.0);
   pub const TITLE_TEXT_ROW: f32 = css(16.0);
@@ -1173,18 +1147,15 @@ pub mod artist {
   pub const DURATION_TEXT_ROW: f32 = css(14.0);
   /// Row pitch: box and `gap: 4px` of `.tracks-list`.
   pub const ROW_PITCH: f32 = ROW_HEIGHT + track_row::LIST_GAP;
-  /// `#view-artist`: `padding-bottom: 40px`, then `.main-content`: `padding-bottom: 24px` (`styles.css:1791`, `layout.json`).
+  /// `#view-artist`: `padding-bottom: 40px`, then `.main-content`: `padding-bottom: 24px` (`layout.json`).
   pub const PAGE_BOTTOM: f32 = css(40.0 + 24.0);
 
-  /// `.artist-albums-grid` : `repeat(auto-fill, minmax(156px, 1fr)); gap: 20px; padding: 8px 32px 32px` (`styles.css:2130`).
+  /// `.artist-albums-grid` : `repeat(auto-fill, minmax(156px, 1fr)); gap: 20px; padding: 8px 32px 32px`.
   pub const GRID_MIN: f32 = css(156.0);
   pub const GRID_GAP: f32 = css(20.0);
-  pub const GRID_PADDING_TOP: f32 = css(8.0);
   pub const GRID_PADDING_X: f32 = css(32.0);
-  pub const GRID_PADDING_BOTTOM: f32 = css(32.0);
 
-  /// `renderM3Loader`: 52 px canvas, `padding: 48px 0`, shape at 72 % of the side, one shape every 1.2 s, turn in 4 s
-  /// (`app.js:11846-11880`).
+  /// `renderM3Loader`: 52 px canvas, `padding: 48px 0`, shape at 72 % of the side, one shape every 1.2 s, turn in 4 s.
   pub const LOADER_SIZE: f32 = css(52.0);
   pub const LOADER_PADDING_Y: f32 = css(48.0);
   pub const LOADER_SHAPE: f32 = 0.72;
@@ -1193,8 +1164,8 @@ pub mod artist {
   /// A radial profile of `visuals::shapes` fits in 270 units of diameter (`shapes.js`, `samplePathToRadialProfile`).
   pub const LOADER_PROFILE_UNITS: f32 = 270.0;
 
-  /// `.artist-tab-pane:not(.hidden)`: `artistPaneSlideIn 260ms cubic-bezier(0.2, 0, 0, 1) both` (`styles.css:2127-2129`), from
-  /// `opacity: 0; transform: translateY(10px) scale(0.99)` to identity (`styles.css:2083-2086`); default `transform-origin`:
+  /// `.artist-tab-pane:not(.hidden)`: `artistPaneSlideIn 260ms cubic-bezier(0.2, 0, 0, 1) both`, from
+  /// `opacity: 0; transform: translateY(10px) scale(0.99)` to identity; default `transform-origin`:
   /// the center of the panel. A single pair of keyframes: the curve applies to the whole path.
   pub const PANE_MS: f32 = 260.0;
   pub const PANE_CURVE: [f32; 4] = [0.2, 0.0, 0.0, 1.0];
@@ -1214,51 +1185,51 @@ pub mod artist {
   }
 }
 
-/// "History" view `#view-history` (`index.html:696-704`, `app.js:12462-12465`), measured in
+/// "History" view `#view-history`, measured in
 /// `ui-reference/screens/10-historique.png`. The button reuses `tokens::local` (`.btn-outline-pill`).
 pub mod history_view {
   use super::local;
 
-  /// `.view-header`: the `h2` title is hidden (`styles.css:1483-1488`), only `#btn-clear-history`
-  /// (`.btn-outline-pill`, `height: 40px`, `styles.css:3323-3335`) remains, right-aligned (`styles.css:1490-1493`).
+  /// `.view-header`: the `h2` title is hidden, only `#btn-clear-history`
+  /// (`.btn-outline-pill`, `height: 40px`) remains, right-aligned.
   pub const HEADER_HEIGHT: f32 = local::BUTTON_HEIGHT;
-  /// `.view-header` : `margin-bottom: 16px; padding-bottom: 0` (`styles.css:1490-1493`).
+  /// `.view-header` : `margin-bottom: 16px; padding-bottom: 0`.
   pub const HEADER_MARGIN: f32 = local::HEADER_MARGIN;
 }
 
-/// "Next up" rows and the card of the Jam panel, both taken from Riff's `#np-queue-panel` (`app.js:26978-27144`).
+/// "Next up" rows and the card of the Jam panel, both taken from Riff's `#np-queue-panel`.
 /// CSS values in CSS pixels (via [`css`]); control measures on `ui-reference/screens/11a`, `11b`.
 pub mod queue {
   use super::{css, local, playbar::FONT_SCALE};
 
-  /// Outline button of the Jam panel: `.btn-outline-pill`, 40 px (`styles.css:3323-3335`).
+  /// Outline button of the Jam panel: `.btn-outline-pill`, 40 px.
   pub const HEADER_HEIGHT: f32 = local::BUTTON_HEIGHT;
 
-  /// `.np-queue-panel` : `top: 72px; right: 16px; width: 368px; border-radius: 24px` (`styles.css:10908-10927`).
+  /// `.np-queue-panel` : `top: 72px; right: 16px; width: 368px; border-radius: 24px`.
   pub const PANEL_WIDTH: f32 = css(368.0);
   pub const PANEL_TOP: f32 = css(72.0);
   pub const PANEL_RIGHT: f32 = css(16.0);
-  /// `bottom: calc(var(--playbar-space) + 8px)` with `--playbar-space: 130px` (`styles.css:7224`, `10912`).
+  /// `bottom: calc(var(--playbar-space) + 8px)` with `--playbar-space: 130px`.
   pub const PANEL_BOTTOM: f32 = css(130.0 + 8.0);
   pub const PANEL_RADIUS: f32 = css(24.0);
 
-  /// `.np-queue-head` : `gap: 8px; padding: 12px 14px 0 14px` (`styles.css:10942-10950`).
+  /// `.np-queue-head` : `gap: 8px; padding: 12px 14px 0 14px`.
   pub const HEAD_GAP: f32 = css(8.0);
   pub const HEAD_PADDING_TOP: f32 = css(12.0);
   pub const HEAD_PADDING_X: f32 = css(14.0);
-  /// `.np-queue-close`: 32 x 32 px, `margin-bottom: 6px`, 16 px SVG (`styles.css:10954-10962`, `app.js:26995`).
+  /// `.np-queue-close`: 32 x 32 px, `margin-bottom: 6px`, 16 px SVG.
   pub const CLOSE_SIZE: f32 = css(32.0);
   pub const CLOSE_MARGIN_BOTTOM: f32 = css(6.0);
   pub const CLOSE_ICON: f32 = 16.0;
-  /// `.np-queue-close:hover`: `on-surface` at 10 % (`styles.css:10963`).
+  /// `.np-queue-close:hover`: `on-surface` at 10 %.
   pub const CLOSE_HOVER_SHARE: f32 = 0.10;
-  /// `.np-queue-body` : `padding: 10px 12px 16px 12px; gap: 2px` (`styles.css:10964`).
+  /// `.np-queue-body` : `padding: 10px 12px 16px 12px; gap: 2px`.
   pub const BODY_PADDING_X: f32 = css(12.0);
   pub const BODY_PADDING_BOTTOM: f32 = css(16.0);
   pub const BODY_GAP: f32 = css(2.0);
 
-  /// `.np-queue-heading`: `700`, `12.5px x --font-scale`, `padding: 12px 10px 6px` (4 px at the top for the first one)
-  /// (`styles.css:10965-10966`). Line height derived from 11b: 20 CSS px (gap between "Next up" and the next line).
+  /// `.np-queue-heading`: `700`, `12.5px x --font-scale`, `padding: 12px 10px 6px` (4 px at the top for the first one).
+  /// Line height derived from 11b: 20 CSS px (gap between "Next up" and the next line).
   pub const HEADING_TEXT: f32 = css(12.5 * FONT_SCALE);
   pub const HEADING_LINE: f32 = css(20.0);
   pub const HEADING_PADDING_TOP: f32 = css(12.0);
@@ -1266,19 +1237,19 @@ pub mod queue {
   pub const HEADING_PADDING_X: f32 = css(10.0);
   pub const HEADING_PADDING_BOTTOM: f32 = css(6.0);
 
-  /// `.np-queue-row`: `gap: 12px; padding: 8px 10px; border-radius: 12px` (`styles.css:10967`). Deliberate deviation from Riff
+  /// `.np-queue-row`: `gap: 12px; padding: 8px 10px; border-radius: 12px`. Deliberate deviation from Riff
   /// (requested by Hugo): more compact rows, `gap: 10px; padding: 4px 10px`.
   pub const ROW_GAP: f32 = css(10.0);
   pub const ROW_PADDING_Y: f32 = css(4.0);
   pub const ROW_PADDING_X: f32 = css(10.0);
   pub const ROW_RADIUS: f32 = css(12.0);
-  /// `:hover`: `on-surface` at 7 % (`styles.css:10968`).
+  /// `:hover`: `on-surface` at 7 %.
   pub const ROW_HOVER_SHARE: f32 = 0.07;
-  /// `.np-queue-art`: 44 px, `border-radius: 10px` (`styles.css:10971`). Deliberate deviation from Riff (requested by Hugo): 34 px, 8 px.
+  /// `.np-queue-art`: 44 px, `border-radius: 10px`. Deliberate deviation from Riff (requested by Hugo): 34 px, 8 px.
   pub const ART: f32 = css(34.0);
   pub const ART_RADIUS: f32 = css(8.0);
-  /// `.np-queue-info`: `gap: 2px`; title `13.5px x --font-scale` 500, artist `12px x --font-scale`
-  /// (`styles.css:10973-10975`). Line heights derived from 11b (row height 60 CSS px). Deliberate deviation from Riff (requested
+  /// `.np-queue-info`: `gap: 2px`; title `13.5px x --font-scale` 500, artist `12px x --font-scale`.
+  /// Line heights derived from 11b (row height 60 CSS px). Deliberate deviation from Riff (requested
   /// by Hugo): 12.5 px and 11 px.
   pub const INFO_GAP: f32 = css(2.0);
   pub const TITLE_TEXT: f32 = css(12.5 * FONT_SCALE);
@@ -1295,19 +1266,19 @@ pub mod queue {
   /// "Next up" and "Clear" above the rows.
   pub const LIST_HEAD_HEIGHT: f32 = css(40.0);
 
-  /// `.np-queue-empty` : `padding: 36px 16px; font-size: 13px x --font-scale; color: outline` (`styles.css:10976`).
+  /// `.np-queue-empty` : `padding: 36px 16px; font-size: 13px x --font-scale; color: outline`.
   pub const EMPTY_PADDING_Y: f32 = css(36.0);
   pub const EMPTY_PADDING_X: f32 = css(16.0);
   pub const EMPTY_TEXT: f32 = css(13.0 * FONT_SCALE);
 
-  /// `.np-queue-panel`: `transition: opacity 220ms ease, transform 260ms cubic-bezier(0.2, 0, 0, 1)` in both directions
-  /// (`styles.css:10927`, `10934-10940`). Measured on `06-file-attente`: opacity ends at 220 ms, transform at 260 ms.
+  /// `.np-queue-panel`: `transition: opacity 220ms ease, transform 260ms cubic-bezier(0.2, 0, 0, 1)` in both directions.
+  /// Measured on `06-file-attente`: opacity ends at 220 ms, transform at 260 ms.
   pub const OPACITY_MS: f32 = 220.0;
   /// `ease` : `cubic-bezier(0.25, 0.1, 0.25, 1)`.
   pub const OPACITY_CURVE: [f32; 4] = [0.25, 0.1, 0.25, 1.0];
   pub const SHAPE_MS: f32 = 260.0;
   pub const SHAPE_CURVE: [f32; 4] = [0.2, 0.0, 0.0, 1.0];
-  /// Closed rest: `opacity: 0; transform: translateX(16px) scale(0.98)` (`styles.css:10925-10926`), origin at the center
+  /// Closed rest: `opacity: 0; transform: translateX(16px) scale(0.98)`, origin at the center
   /// (`transform-origin` not set; `rect` of `samples.json`: 1667.45 = 1647.77 + 16 + 368 x 0.01).
   pub const CLOSED_OFFSET_X: f32 = css(16.0);
   pub const CLOSED_SCALE: f32 = 0.98;
@@ -1317,38 +1288,37 @@ pub mod queue {
 pub mod context_menu {
   use super::{Color, css};
 
-  /// `.riff-ctx-menu` : `min-width: 216px` (`styles.css:10018`).
+  /// `.riff-ctx-menu` : `min-width: 216px`.
   pub const MIN_WIDTH: f32 = css(216.0);
-  /// `padding: 8px` (`styles.css:10019`).
+  /// `padding: 8px`.
   pub const PADDING: f32 = css(8.0);
-  /// `border-radius: 20px` (`styles.css:10020`).
+  /// `border-radius: 20px`.
   pub const RADIUS: f32 = css(20.0);
-  /// `gap: 2px` (`styles.css:10028`).
+  /// `gap: 2px`.
   pub const GAP: f32 = css(2.0);
   /// Margin of `openTrackContextMenu` with the window edge: 12 px at the right and bottom edge, 8 px at
-  /// minimum at the top and left (`app.js:10891-10894`).
+  /// minimum at the top and left.
   pub const EDGE_FLIP: f32 = css(12.0);
   pub const EDGE_MIN: f32 = css(8.0);
-  /// `.riff-ctx-item` : `padding: 10px 14px`, `gap: 13px`, `border-radius: 13px` (`styles.css:10051-10059`).
+  /// `.riff-ctx-item` : `padding: 10px 14px`, `gap: 13px`, `border-radius: 13px`.
   /// Height measured on 14b: 40 CSS px (42 px step between two entries, `gap` included).
   pub const ITEM_HEIGHT: f32 = css(40.0);
   pub const ITEM_PADDING_X: f32 = css(14.0);
   pub const ITEM_GAP: f32 = css(13.0);
   pub const ITEM_RADIUS: f32 = css(13.0);
-  /// `font-size: calc(14px * var(--font-scale))` with `--font-scale` 1.1875 (`styles.css:10061`), weight 500.
+  /// `font-size: calc(14px * var(--font-scale))` with `--font-scale` 1.1875, weight 500.
   pub const ITEM_TEXT: f32 = css(14.0 * 1.1875);
-  /// `.riff-ctx-item svg` : 20 px (`styles.css:10067-10068`).
+  /// `.riff-ctx-item svg` : 20 px.
   pub const ICON_SIZE: f32 = css(20.0);
-  /// `.riff-ctx-divider` : `height: 1px; margin: 4px 10px` (`styles.css:10107-10110`).
+  /// `.riff-ctx-divider` : `height: 1px; margin: 4px 10px`.
   pub const DIVIDER_HEIGHT: f32 = css(1.0);
   pub const DIVIDER_MARGIN_Y: f32 = css(4.0);
   pub const DIVIDER_MARGIN_X: f32 = css(10.0);
-  /// Share of `--md-sys-color-outline-variant` in the separator (40 %, `styles.css:10110`).
+  /// Share of `--md-sys-color-outline-variant` in the separator (40 %).
   pub const DIVIDER_SHARE: f32 = 0.4;
-  /// Share of `--md-sys-color-on-surface` in the hover background (10 %, `styles.css:10075`).
+  /// Share of `--md-sys-color-on-surface` in the hover background (10 %).
   pub const HOVER_SHARE: f32 = 0.10;
-  /// `.riff-ctx-item.danger:hover`: background `rgba(255, 84, 73, 0.16)`, text and icon `#ffb4ab`
-  /// (`styles.css:10088-10094`).
+  /// `.riff-ctx-item.danger:hover`: background `rgba(255, 84, 73, 0.16)`, text and icon `#ffb4ab`.
   pub const DANGER_BACKGROUND: Color = Color {
     r: 1.0,
     g: 84.0 / 255.0,
@@ -1356,8 +1326,8 @@ pub mod context_menu {
     a: 0.16,
   };
   pub const DANGER_TEXT: Color = Color::from_rgb8(0xff, 0xb4, 0xab);
-  /// `opacity` on opening and closing: `transition: opacity 180ms ease !important` (`styles.css:10035`), without
-  /// `transform`. Animated closing too: `closeTrackContextMenu` only removes `.open` (`app.js:10659-10661`). Measured on
+  /// `opacity` on opening and closing: `transition: opacity 180ms ease !important`, without
+  /// `transform`. Animated closing too: `closeTrackContextMenu` only removes `.open`. Measured on
   /// `05-menu-contextuel`: opacity 0.0294 at 286 ms (start at 277.7 ms), then 0.484 at 1457 ms (closing start at 1402.8 ms),
   /// quadratic error 1e-4 over 180 ms.
   pub const FADE_MS: f32 = 180.0;
@@ -1369,120 +1339,78 @@ pub mod context_menu {
 pub mod karaoke {
   use super::css;
 
-  /// `.tv-karaoke`: `background: #0a0a0e !important` (`styles.css:6297-6299`), under the ambient background. The ambient fill is opaque and
-  /// covers the whole screen: this color is never visible and is not drawn (a second opaque fill under that one
-  /// would multiply the fade of `tvk-in` and `tvk-out`).
-  pub const BASE: [u8; 3] = [0x0a, 0x0a, 0x0e];
   /// Share of an orb's opacity present in a typical screen pixel (the orbs are blurred discs that do not cover everything):
   /// sets the layer opacity during `tvk-in` and `tvk-out`, see `visuals::orbs::GroupOpacity`. Tuned on scene 52a.
   pub const ORB_PRESENCE: f32 = 0.5;
-  /// Typical opacity of the vignette `radial-gradient(circle at 50% 45%, rgba(0,0,0,0.14), rgba(0,0,0,0.48))` (`styles.css:6319`).
+  /// Typical opacity of the vignette `radial-gradient(circle at 50% 45%, rgba(0,0,0,0.14), rgba(0,0,0,0.48))`.
   /// Constant tuned on the measure of scene 52a (like `ORB_PRESENCE`): it is not the gradient's half-radius value (0.31).
   pub const VIGNETTE_TYPICAL: f32 = 0.2;
-  /// `.tv-cover` : `border-radius: 28px` (`styles.css:6486`).
+  /// `.tv-cover` : `border-radius: 28px`.
   pub const COVER_RADIUS: f32 = css(28.0);
-  /// `.tv-cover` : `box-shadow: 0 20px 60px rgba(0, 0, 0, 0.5)` (`styles.css:6487`).
+  /// `.tv-cover` : `box-shadow: 0 20px 60px rgba(0, 0, 0, 0.5)`.
   pub const COVER_SHADOW_OFFSET: f32 = css(20.0);
   pub const COVER_SHADOW_BLUR: f32 = css(60.0);
   pub const COVER_SHADOW_ALPHA: f32 = 0.5;
-  /// `.tv-karaoke-meta`: `opacity: 0.6` at rest with lyrics (`styles.css:6500`, `6835`).
+  /// `.tv-karaoke-meta`: `opacity: 0.6` at rest with lyrics.
   pub const IDLE_META_OPACITY: f32 = 0.6;
-  /// `.tv-karaoke-title` : `clamp(20px, 2.4vw, 30px)`, `font-weight: 700`, `line-height: 1.25` (`styles.css:6503-6511`).
-  pub const TITLE_LINE_HEIGHT: f32 = 1.25;
-  /// `.tv-karaoke-artist` : `clamp(14px, 1.6vw, 18px)`, `rgba(255,255,255,0.75)`, `line-height: 1.3` (`styles.css:6512-6521`).
-  pub const ARTIST_LINE_HEIGHT: f32 = 1.3;
-  pub const ARTIST_ALPHA: f32 = 0.75;
-  /// `.tv-karaoke-meta` : `gap: 8px` (`styles.css:6495`).
-  pub const META_GAP: f32 = css(8.0);
-  /// `.tv-side`: `gap: 24px` (`styles.css:6480`); `16px` without lyrics or in cover mode (`6618`, `6665`).
-  pub const SIDE_GAP: f32 = 24.0;
-  pub const CENTERED_GAP: f32 = 16.0;
-  /// `.tv-nolyrics` and `.tv-cover-mode`: title `28px`, artist `18px` at 70 %, width `min(600px, 90vw)`
-  /// (`styles.css:6640-6648`, `6681-6688`).
-  pub const CENTERED_TITLE: f32 = 28.0;
-  pub const CENTERED_ARTIST: f32 = 18.0;
-  pub const CENTERED_ARTIST_ALPHA: f32 = 0.7;
-  pub const CENTERED_META_WIDTH: f32 = css(600.0);
-  /// `.tvk-output` : `font-size: 13px`, `gap: 8px`, `opacity: 0.8` (`styles.css:6777-6792`).
-  pub const OUTPUT_SIZE: f32 = css(13.0);
-  pub const OUTPUT_GAP: f32 = css(8.0);
-  pub const OUTPUT_ALPHA: f32 = 0.8;
-  /// `#tvk-output-name`: `mask-image` over the last 28 pixels, i.e. about four characters (`styles.css:6798-6807`).
+  /// `#tvk-output-name`: `mask-image` over the last 28 pixels, i.e. about four characters.
   pub const OUTPUT_FADE_CHARS: usize = 4;
-  /// `.tvk-controls .control-btn`: 44 px, `rgba(255,255,255,0.16)`, hover 0.28, press 0.36 (`styles.css:6710-6735`).
-  pub const SKIP_SIZE: f32 = css(44.0);
-  pub const SKIP_ALPHA: f32 = 0.16;
-  pub const SKIP_HOVER_ALPHA: f32 = 0.28;
-  pub const SKIP_PRESS_ALPHA: f32 = 0.36;
   /// `.tvk-controls .btn-play-pause`: 56 px high, 78 px while playing (radius 20) or 56 px when stopped (radius 28), in a
-  /// `.play-pause-wrapper` of 70 px (`styles.css:3027-3029`, `6743-6773`); `gap: 16px` between the three (`6703`).
+  /// `.play-pause-wrapper` of 70 px; `gap: 16px` between the three.
   pub const PLAY_HEIGHT: f32 = 56.0;
   pub const PLAY_WIDTH_PLAYING: f32 = 78.0;
-  pub const PLAY_RADIUS_PLAYING: f32 = 20.0;
-  pub const PLAY_RADIUS_PAUSED: f32 = 28.0;
   pub const PLAY_WRAPPER: f32 = 70.0;
-  pub const CONTROLS_GAP: f32 = 16.0;
   /// `.tvk-controls` : `margin-top: 8px` ; `.tvk-output` : `margin-bottom: -6px` ; `.tvk-progress-row` : `margin-top: 6px`.
   pub const CONTROLS_MARGIN_TOP: f32 = 8.0;
   pub const OUTPUT_MARGIN_BOTTOM: f32 = -6.0;
   pub const PROGRESS_MARGIN_TOP: f32 = 6.0;
-  /// `.tvk-progress-row` : `width: clamp(220px, 28vw, 400px)`, `height: 36px` (`styles.css:8789-8799`).
+  /// `.tvk-progress-row` : `width: clamp(220px, 28vw, 400px)`, `height: 36px`.
   pub const PROGRESS_HEIGHT: f32 = 36.0;
-  /// `.play-pause-wrapper`: `height: 48px` (`styles.css:3029`): the 56 px button overflows by 4 px at the top and bottom.
+  /// `.play-pause-wrapper`: `height: 48px`: the 56 px button overflows by 4 px at the top and bottom.
   pub const CONTROLS_OVERFLOW: f32 = 4.0;
-  /// Width of the progress canvas measured during `tvk-in` (`scale(0.96)`, `app.js:2881`).
+  /// Width of the progress canvas measured during `tvk-in` (`scale(0.96)`).
   pub const PROGRESS_CANVAS_SHARE: f32 = 0.96;
-  /// `#tvk-squiggly-canvas` (`app.js:3546-3600`): margins 10, wavelength 42, amplitude 5, stroke 9.5, ramp of 10 px.
+  /// `#tvk-squiggly-canvas`: margins 10, wavelength 42, amplitude 5, stroke 9.5, ramp of 10 px.
   pub const SCRUB_PAD: f32 = 10.0;
   pub const SCRUB_WAVE_LENGTH: f32 = 42.0;
   pub const SCRUB_AMPLITUDE: f32 = 5.0;
   pub const SCRUB_WIDTH: f32 = 9.5;
-  /// `.tv-karaoke-close`: 44 px, no background, hover `rgba(255,255,255,0.12)`; top right corner at 28 px (`styles.css:6432-6449`,
-  /// `8766-8778`); the cover button is at `right: 80px`, i.e. 8 px before the close button.
-  pub const CORNER_SIZE: f32 = css(44.0);
-  pub const CORNER_MARGIN: f32 = css(28.0);
-  pub const CORNER_GAP: f32 = css(8.0);
-  pub const CORNER_HOVER_ALPHA: f32 = 0.12;
-  /// `#tvk-top-hover-zone`: 320 x 70 px at the top center (`styles.css:8779-8788`).
-  pub const HOVER_ZONE: (f32, f32) = (css(320.0), css(70.0));
-  /// `.tvk-visualizer`: `clamp(52px, 8.5vh, 84px)` high, `min(760, max(360, 64vw))` wide (`app.js:2847-2857`).
-  pub const BARS_MAX_HEIGHT: f32 = 84.0;
 
-  /// `@keyframes tvk-in`: `from { opacity: 0; transform: scale(0.96) translateY(32px) }` (`styles.css:6266-6269`). The `translateY` is
+  /// `@keyframes tvk-in`: `from { opacity: 0; transform: scale(0.96) translateY(32px) }`. The `translateY` is
   /// in the already scaled frame: measured `matrix(0.96, 0, 0, 0.96, 0, 30.72)` at t = 0 of `12-karaoke` (`samples.json`).
   pub const POSE_SCALE_FROM: f32 = 0.96;
   pub const POSE_OFFSET: f32 = css(32.0);
-  /// `.tv-karaoke`: `animation: tvk-in 0.4s cubic-bezier(0.2, 0, 0, 1) both` (`styles.css:6283`). Tuned on `samples.json` (quadratic error
+  /// `.tv-karaoke`: `animation: tvk-in 0.4s cubic-bezier(0.2, 0, 0, 1) both`. Tuned on `samples.json` (quadratic error
   /// 9e-8 on the opacity from 316 to 716 ms).
   pub const ENTER_MS: f32 = 400.0;
   pub const ENTER_CURVE: [f32; 4] = [0.2, 0.0, 0.0, 1.0];
-  /// `.tv-karaoke.closing` : `animation: tvk-out 0.3s cubic-bezier(0.4, 0, 1, 1) both` (`styles.css:6270-6273`, `6288-6292`).
+  /// `.tv-karaoke.closing` : `animation: tvk-out 0.3s cubic-bezier(0.4, 0, 1, 1) both`.
   pub const EXIT_MS: f32 = 300.0;
   pub const EXIT_CURVE: [f32; 4] = [0.4, 0.0, 1.0, 1.0];
-  /// `closeTvKaraoke`: `.closing` is removed and `.hidden` set after 320 ms (`app.js:7109-7113`).
+  /// `closeTvKaraoke`: `.closing` is removed and `.hidden` set after 320 ms.
   pub const HIDE_MS: f32 = 320.0;
   /// `.tv-karaoke .tvk-panel`: `transition` of `clip-path` and `transform` at `380ms cubic-bezier(0.22, 1, 0.36, 1)`, open as
-  /// closed (`styles.css:8863-8866`, `8879-8882`). The curve does not exceed 1 (`y1 = y2 = 1`). `tvk-panel-in` (`styles.css:8868-8871`,
-  /// `8873`) is never visible: `.open` sets `transform` and `opacity` as `!important`, which override an animation (CSS Cascade 4,
+  /// closed. The curve does not exceed 1 (`y1 = y2 = 1`). `tvk-panel-in`
+  ///  is never visible: `.open` sets `transform` and `opacity` as `!important`, which override an animation (CSS Cascade 4,
   /// section 6.1); only the transitions, above the `!important`, play.
   pub const PANEL_SHAPE_MS: f32 = 380.0;
   pub const PANEL_SHAPE_CURVE: [f32; 4] = [0.22, 1.0, 0.36, 1.0];
-  /// `opacity`: `180ms ease` on opening (`styles.css:8881`), `260ms ease 80ms` on closing (`styles.css:8865`).
+  /// `opacity`: `180ms ease` on opening, `260ms ease 80ms` on closing.
   pub const PANEL_OPEN_FADE_MS: f32 = 180.0;
   pub const PANEL_CLOSE_FADE_MS: f32 = 260.0;
   pub const PANEL_CLOSE_FADE_DELAY_MS: f32 = 80.0;
   pub const PANEL_FADE_CURVE: [f32; 4] = [0.25, 0.1, 0.25, 1.0];
-  /// Closed, the panel is at `translate3d(-50%, -18px, 0) scale(0.98)` (`styles.css:8850`), `transform-origin: top center`
-  /// (`styles.css:8829`, not redefined by `.tv-karaoke .tvk-panel`).
+  /// Closed, the panel is at `translate3d(-50%, -18px, 0) scale(0.98)`, `transform-origin: top center`
+  /// (not redefined by `.tv-karaoke .tvk-panel`).
   pub const PANEL_SCALE_FROM: f32 = 0.98;
   pub const PANEL_OFFSET: f32 = css(18.0);
-  /// `clip-path: inset(0 -35px 100% -35px round 0 0 28px 28px)` closed, `inset(0 -35px -20px -35px ...)` open (`styles.css:8862`,
-  /// `8874`): the bottom of the cut goes from `100 %` of the height to `-20px`, i.e. a visible height of `p * (height + 20px)`.
+  /// `clip-path: inset(0 -35px 100% -35px round 0 0 28px 28px)` closed, `inset(0 -35px -20px -35px ...)` open:
+  /// the bottom of the cut goes from `100 %` of the height to `-20px`, i.e. a visible height of `p * (height + 20px)`.
   pub const PANEL_CLIP_SIDE: f32 = css(35.0);
   pub const PANEL_CLIP_BELOW: f32 = css(20.0);
-  /// Placement: `position: fixed; top: 0; left: 50%` and `width: min(380px, calc(100vw - 32px))` (`styles.css:8839-8844`), bottom corners
-  /// 28 px rounded corners (`border-radius: 0 0 28px 28px`, `8846`), background `--drawer-bg` = `surface-container-high-solid` (`8833`), shadow
-  /// `0 8px 32px rgba(0, 0, 0, 0.45)` (`8851`).
+  /// Placement: `position: fixed; top: 0; left: 50%` and `width: min(380px, calc(100vw - 32px))`, bottom corners
+  /// 28 px rounded corners (`border-radius: 0 0 28px 28px`), background `--drawer-bg` = `surface-container-high-solid`, shadow
+  /// `0 8px 32px rgba(0, 0, 0, 0.45)`.
   pub const PANEL_WIDTH: f32 = 380.0;
   pub const PANEL_MARGIN: f32 = 32.0;
   pub const PANEL_RADIUS: f32 = css(28.0);
@@ -1490,26 +1418,26 @@ pub mod karaoke {
   pub const PANEL_SHADOW_BLUR: f32 = css(32.0);
   pub const PANEL_SHADOW_ALPHA: f32 = 0.45;
   /// Concave joints `::before` and `::after`: squares of `--rb: 26px` outside the panel, radial gradient of radius 26 px centered on the
-  /// outer bottom corner (`styles.css:8834`, `8885-8902`). The half-pixel transition of the gradient is the path's antialiasing.
+  /// outer bottom corner. The half-pixel transition of the gradient is the path's antialiasing.
   pub const PANEL_EAR: f32 = css(26.0);
   /// Step, in screen pixels, of the single background image replayed under the panel during its fade (`Orbs::flatten`): the background is blurred
   /// (blurred orbs, gradient vignette), with no detail finer than a few pixels. Implementation choice, with no equivalent in Riff.
   pub const VEIL_STEP: f32 = 8.0;
-  /// `.tvk-panel-inner` : `max-height: min(76vh, 580px)`, `padding: 18px 22px 24px 22px`, `gap: 14px` (`styles.css:8905-8912`).
+  /// `.tvk-panel-inner` : `max-height: min(76vh, 580px)`, `padding: 18px 22px 24px 22px`, `gap: 14px`.
   pub const INNER_MAX_HEIGHT: f32 = css(580.0);
   pub const INNER_MAX_VH: f32 = 0.76;
   pub const INNER_PAD_TOP: f32 = css(18.0);
   pub const INNER_PAD_X: f32 = css(22.0);
   pub const INNER_PAD_BOTTOM: f32 = css(24.0);
   pub const INNER_GAP: f32 = css(14.0);
-  /// `mask-image: linear-gradient(to bottom, #000 0%, #000 calc(100% - 36px), transparent 100%)` (`styles.css:8916-8917`).
+  /// `mask-image: linear-gradient(to bottom, #000 0%, #000 calc(100% - 36px), transparent 100%)`.
   pub const INNER_FADE: f32 = css(36.0);
-  /// `.tvk-panel-inner`: `transform: translateY(-6px)` closed, `translateY(0)` open (`styles.css:8918`, `8923-8925`), `transition:
-  /// transform 220ms cubic-bezier(0.16, 1, 0.3, 1)` (`8919`): in both directions, without delay. The curve does not exceed 1.
+  /// `.tvk-panel-inner`: `transform: translateY(-6px)` closed, `translateY(0)` open, `transition:
+  /// transform 220ms cubic-bezier(0.16, 1, 0.3, 1)`: in both directions, without delay. The curve does not exceed 1.
   pub const INNER_OFFSET: f32 = css(6.0);
   pub const INNER_MS: f32 = 220.0;
   pub const INNER_CURVE: [f32; 4] = [0.16, 1.0, 0.3, 1.0];
-  /// `@keyframes tvk-pop`: `animation: tvk-pop var(--tvk-speed) cubic-bezier(.2,0,0,1)` (`styles.css:9110-9114`, `9160-9167`); the
+  /// `@keyframes tvk-pop`: `animation: tvk-pop var(--tvk-speed) cubic-bezier(.2,0,0,1)`; the
   /// curve applies to each segment between keyframes.
   pub const POP_CURVE: [f32; 4] = [0.2, 0.0, 0.0, 1.0];
 
@@ -1547,10 +1475,10 @@ pub mod karaoke {
     }
   }
 
-  /// `.tvk-ambient-blob`: `border-radius: 50%`, `background-size: cover`, `opacity: 0.67` (`styles.css:6323-6333`). `right` and `bottom`
-  /// of the stylesheet are converted to left and top edges. The keyframes come from `styles.css:6365-6384`.
+  /// `.tvk-ambient-blob`: `border-radius: 50%`, `background-size: cover`, `opacity: 0.67`. `right` and `bottom`
+  /// of the stylesheet are converted to left and top edges. The keyframes are those of Riff.
   pub const ORBS: [Orb; 4] = [
-    // `.b1` : 78 %, `top: -22%`, `left: -18%`, `tvkOrbit1 17s` (`styles.css:6334-6338`).
+    // `.b1` : 78 %, `top: -22%`, `left: -18%`, `tvkOrbit1 17s`.
     Orb {
       width: 0.78,
       height: 0.78,
@@ -1564,7 +1492,7 @@ pub mod karaoke {
         frame(6.0, 18.0, 1.12, -15.0),
       ],
     },
-    // `.b2` : 74 %, `bottom: -24%`, `right: -16%`, `tvkOrbit2 4s` (`styles.css:6339-6343`).
+    // `.b2` : 74 %, `bottom: -24%`, `right: -16%`, `tvkOrbit2 4s`.
     Orb {
       width: 0.74,
       height: 0.74,
@@ -1578,7 +1506,7 @@ pub mod karaoke {
         frame(-8.0, -20.0, 1.10, 18.0),
       ],
     },
-    // `.b3` : 65 %, `top: 12%`, `right: 8%`, `opacity: 0.72`, `tvkOrbit3 6s` (`styles.css:6344-6349`).
+    // `.b3` : 65 %, `top: 12%`, `right: 8%`, `opacity: 0.72`, `tvkOrbit3 6s`.
     Orb {
       width: 0.65,
       height: 0.65,
@@ -1592,7 +1520,7 @@ pub mod karaoke {
         frame(10.0, -12.0, 1.26, -22.0),
       ],
     },
-    // `.b4` : 68 %, `bottom: 8%`, `left: 12%`, `opacity: 0.68`, `tvkOrbit4 22s` (`styles.css:6350-6355`).
+    // `.b4` : 68 %, `bottom: 8%`, `left: 12%`, `opacity: 0.68`, `tvkOrbit4 22s`.
     Orb {
       width: 0.68,
       height: 0.68,
@@ -1609,67 +1537,67 @@ pub mod karaoke {
   ];
 }
 
-/// Compact mode, Riff's `body.mini` (`styles.css:6952-7222`), measured in `ui-reference/screens/17a` and `17b`.
+/// Compact mode, Riff's `body.mini`, measured in `ui-reference/screens/17a` and `17b`.
 ///
-/// The mode activates below 520 CSS px of width (`app.js:18246`). Player sizes follow `vmin`, the smaller
+/// The mode activates below 520 CSS px of width. Player sizes follow `vmin`, the smaller
 /// side of the window in CSS pixels: [`Metrics::of`] computes them from the screen window size.
 pub mod compact {
   use super::{ZOOM, css};
 
-  /// `body.mini` applies when `window.innerWidth <= 520` (`app.js:18247`); 1 CSS px = `ZOOM` logical px, i.e. 491.4.
+  /// `body.mini` applies when `window.innerWidth <= 520`; 1 CSS px = `ZOOM` logical px, i.e. 491.4.
   pub const LAYOUT_MAX_WIDTH: f32 = css(520.0);
 
-  /// `body.mini .titlebar` : `height: 28px; padding: 0 8px` (`styles.css:6961-6964`).
+  /// `body.mini .titlebar` : `height: 28px; padding: 0 8px`.
   pub const TITLEBAR_HEIGHT: f32 = css(28.0);
   pub const TITLEBAR_PADDING: f32 = css(8.0);
-  /// `body.mini .titlebar-controls` : `gap: 2px` (`styles.css:6968`).
+  /// `body.mini .titlebar-controls` : `gap: 2px`.
   pub const BUTTON_GAP: f32 = css(2.0);
-  /// `.win-btn`: `min-width: 42px` (`styles.css:278-285`) wins over `width: 24px` of `body.mini .titlebar-btn`;
-  /// the height is 24 px (`styles.css:6971-6974`).
+  /// `.win-btn`: `min-width: 42px` wins over `width: 24px` of `body.mini .titlebar-btn`;
+  /// the height is 24 px.
   pub const BUTTON_WIDTH: f32 = css(42.0);
   pub const BUTTON_HEIGHT: f32 = css(24.0);
-  /// 14 px SVG (`index.html:335-345`).
+  /// 14 px SVG.
   pub const BUTTON_ICON: f32 = 14.0;
-  /// `.titlebar-btn:hover`: radius `40 %` (`styles.css:7522`).
+  /// `.titlebar-btn:hover`: radius `40 %`.
   pub const BUTTON_HOVER_RADIUS: f32 = BUTTON_HEIGHT * 0.4;
 
-  /// `body.mini .artwork-wrapper` : `margin: 4px` (`styles.css:7021`).
+  /// `body.mini .artwork-wrapper` : `margin: 4px`.
   pub const COVER_MARGIN: f32 = css(4.0);
-  /// `body.mini .track-meta` : `gap: 2px` (`styles.css:7058`).
+  /// `body.mini .track-meta` : `gap: 2px`.
   pub const META_GAP: f32 = css(2.0);
-  /// `body.mini .playback-controls` : `gap: 6px` (`styles.css:7106`).
+  /// `body.mini .playback-controls` : `gap: 6px`.
   pub const CONTROLS_GAP: f32 = css(6.0);
-  /// `#btn-prev` `margin-left: 8px`, `#btn-next` `margin-right: 8px` (`styles.css:3024-3025`).
+  /// `#btn-prev` `margin-left: 8px`, `#btn-next` `margin-right: 8px`.
   pub const SKIP_MARGIN: f32 = css(8.0);
-  /// `.play-pause-wrapper`: 70 px wide (`styles.css:3029`), the button stays centered in it.
+  /// `.play-pause-wrapper`: 70 px wide, the button stays centered in it.
   pub const PLAY_WRAPPER: f32 = css(70.0);
-  /// `.btn-play-pause.playing`: `border-radius: 18px` (`styles.css:3083`); at rest 24 px (`styles.css:3049`).
+  /// `.btn-play-pause.playing`: `border-radius: 18px`; at rest 24 px.
   pub const PLAY_RADIUS_PLAYING: f32 = css(18.0);
   pub const PLAY_RADIUS_PAUSED: f32 = css(24.0);
-  /// `.m3c-canvas`: 120 px and a 70 px shape (`app.js:16768-16769`); in compact mode the canvas is
+  /// `.m3c-canvas`: 120 px and a 70 px shape; in compact mode the canvas is
   /// scaled back to the cover size, the shape keeps that ratio.
   pub const SHAPE_SHARE: f32 = 70.0 / 120.0;
-  /// `body.mini .scrubber-track-container`: `height: 18px` (`styles.css:7145`); the canvas keeps 40 px of bitmap,
-  /// so the wave is squashed vertically by 18/40 (`app.js:2828`).
+  /// `body.mini .scrubber-track-container`: `height: 18px`; the canvas keeps 40 px of bitmap,
+  /// so the wave is squashed vertically by 18/40.
   pub const SCRUBBER_HEIGHT: f32 = css(18.0);
   pub const SCRUBBER_BITMAP_HEIGHT: f32 = 40.0;
-  /// `body.mini .scrubber-bar-wrapper` : `padding-bottom: 2px` (`styles.css:7131`).
+  /// `body.mini .scrubber-bar-wrapper` : `padding-bottom: 2px`.
   pub const SCRUBBER_PADDING: f32 = css(2.0);
 
-  /// `#mini-lyrics-container` : `padding: 8px 0` (`styles.css:7157`).
+  /// `#mini-lyrics-container` : `padding: 8px 0`.
   pub const LYRICS_PADDING: f32 = css(8.0);
-  /// `.mini-lyric-line`: 13 px, line height 1.5, `padding: 3px 0`, opacity 0.38, weight 500 (`styles.css:7174-7186`).
+  /// `.mini-lyric-line`: 13 px, line height 1.5, `padding: 3px 0`, opacity 0.38, weight 500.
   pub const LINE_SIZE: f32 = css(13.0);
   pub const LINE_HEIGHT: f32 = 1.5;
   pub const LINE_PADDING: f32 = css(3.0);
   pub const LINE_OPACITY: f32 = 0.38;
-  /// `.mini-lyric-line.active`: 15 px, weight 700, color `primary` (`styles.css:7187-7192`).
+  /// `.mini-lyric-line.active`: 15 px, weight 700, color `primary`.
   pub const LINE_SIZE_ACTIVE: f32 = css(15.0);
-  /// `.mini-lyric-line.active .lyric-word`: opacity 0.45 for the upcoming words (`styles.css:7197-7199`).
+  /// `.mini-lyric-line.active .lyric-word`: opacity 0.45 for the upcoming words.
   pub const WORD_OPACITY: f32 = 0.45;
-  /// `.mini-lyric-line .lyric-paren`: `font-size: 0.68em`, opacity 0.55 (`styles.css:2623-2631`).
+  /// `.mini-lyric-line .lyric-paren`: `font-size: 0.68em`, opacity 0.55.
   pub const PAREN_SCALE: f32 = 0.68;
-  /// `.mini-lyrics-empty`: 13 px, `outline` at 0.6 (`styles.css:7209-7220`).
+  /// `.mini-lyrics-empty`: 13 px, `outline` at 0.6.
   pub const EMPTY_OPACITY: f32 = 0.6;
 
   /// `clamp(min, per_vmin x vmin, max)` in CSS pixels, rendered in screen pixels.
@@ -1680,19 +1608,19 @@ pub mod compact {
   /// Player dimensions that depend on the window size (`clamp(.., N vmin, ..)`), in screen pixels.
   #[derive(Debug, Clone, Copy, PartialEq)]
   pub struct Metrics {
-    /// `.playbar` : `padding: clamp(8, 2.5vmin, 20) clamp(12, 3.5vmin, 24) clamp(12, 3.5vmin, 22)` (`styles.css:6982`).
+    /// `.playbar` : `padding: clamp(8, 2.5vmin, 20) clamp(12, 3.5vmin, 24) clamp(12, 3.5vmin, 22)`.
     pub pad_top: f32,
     pub pad_x: f32,
     pub pad_bottom: f32,
-    /// `column-gap: clamp(10, 3vmin, 22)` and `row-gap: clamp(6, 2vmin, 14)` (`styles.css:6986-6987`).
+    /// `column-gap: clamp(10, 3vmin, 22)` and `row-gap: clamp(6, 2vmin, 14)`.
     pub col_gap: f32,
     pub row_gap: f32,
-    /// Pochette : `clamp(48, 24vmin, 136)` (`styles.css:7050`).
+    /// Pochette : `clamp(48, 24vmin, 136)`.
     pub cover: f32,
-    /// `.track-title` : `clamp(13, 3.6vmin, 20)` ; `.track-artist` : `clamp(11, 2.8vmin, 15)` (`styles.css:7076`, `7089`).
+    /// `.track-title` : `clamp(13, 3.6vmin, 20)` ; `.track-artist` : `clamp(11, 2.8vmin, 15)`.
     pub title: f32,
     pub artist: f32,
-    /// `.control-btn` : `clamp(32, 8.5vmin, 46)` ; `.btn-play-pause` : `clamp(40, 11vmin, 64)` (`styles.css:7112`, `7118`).
+    /// `.control-btn` : `clamp(32, 8.5vmin, 46)` ; `.btn-play-pause` : `clamp(40, 11vmin, 64)`.
     pub control: f32,
     pub play: f32,
   }
@@ -1726,56 +1654,55 @@ pub mod compact {
 }
 
 /// Settings, `#view-settings` and Riff's `.settings-pane`, measured on `ui-reference/screens/21*.png`.
-/// The values come from `styles.css` (`:7259-7352` and `7356-7480` for the frame, `3476-3530` for the rows).
+/// The values come from Riff's stylesheet.
 pub mod settings {
   use super::{css, playbar::FONT_SCALE};
 
-  /// `#view-settings` : voile `rgba(0, 0, 0, 0.52)` (`styles.css:7361`).
+  /// `#view-settings` : voile `rgba(0, 0, 0, 0.52)`.
   pub const SCRIM_ALPHA: f32 = 0.52;
-  /// `#view-settings .settings-view`: `min(1060px, 94vw)` over `min(750px, 88vh)`, 28 px corners (`styles.css:7389-7398`).
+  /// `#view-settings .settings-view`: `min(1060px, 94vw)` over `min(750px, 88vh)`, 28 px corners.
   pub const MODAL_WIDTH: f32 = css(1060.0);
   pub const MODAL_HEIGHT: f32 = css(750.0);
   pub const MODAL_RADIUS: f32 = css(28.0);
-  /// `#view-settings`: `opacity` of the veil (and so of everything it contains) in `190ms cubic-bezier(0.2, 0, 0, 1)`
-  /// (`styles.css:7377`, `7385`).
+  /// `#view-settings`: `opacity` of the veil (and so of everything it contains) in `190ms cubic-bezier(0.2, 0, 0, 1)`.
   pub const SCRIM_MS: f32 = 190.0;
-  /// `.settings-view`: `opacity 180ms` and `transform 200ms`, same curve (`styles.css:7399-7402`).
+  /// `.settings-view`: `opacity 180ms` and `transform 200ms`, same curve.
   pub const CARD_OPACITY_MS: f32 = 180.0;
   pub const CARD_POSE_MS: f32 = 200.0;
   pub const FADE_CURVE: [f32; 4] = [0.2, 0.0, 0.0, 1.0];
   /// `.settings-section:not(.cat-hidden)` : `animation: settingsIn .2s ease`, `@keyframes settingsIn { from { opacity: 0;
-  /// transform: translateY(6px) } }` (`styles.css:7349-7351`). The only keyframe is `from`: the end state is the current value.
+  /// transform: translateY(6px) } }`. The only keyframe is `from`: the end state is the current value.
   pub const SECTION_MS: f32 = 200.0;
   pub const SECTION_CURVE: [f32; 4] = [0.25, 0.1, 0.25, 1.0];
   pub const SECTION_OFFSET: f32 = css(6.0);
-  /// Closed, the card is `transform: scale(0.95) translateY(8px)` (`styles.css:7399`) around its center (`transform-origin`
+  /// Closed, the card is `transform: scale(0.95) translateY(8px)` around its center (`transform-origin`
   /// default): measured `matrix(0.95, 0, 0, 0.95, 0, 7.6)` on `04-reglages`, so `translateY` in the scaled frame.
   pub const CARD_SCALE_FROM: f32 = 0.95;
   pub const CARD_OFFSET: f32 = css(8.0);
 
-  /// `#view-settings .settings-nav` : `flex: 0 0 240px; padding: 20px 12px` (`styles.css:7418-7427`).
+  /// `#view-settings .settings-nav` : `flex: 0 0 240px; padding: 20px 12px`.
   pub const NAV_WIDTH: f32 = css(240.0);
   pub const NAV_PADDING_Y: f32 = css(20.0);
   pub const NAV_PADDING_X: f32 = css(12.0);
-  /// `.settings-nav` : `gap: 4px` (`styles.css:7260`).
+  /// `.settings-nav` : `gap: 4px`.
   pub const NAV_GAP: f32 = css(4.0);
-  /// `.settings-nav-btn` : `height: 48px; padding: 0 16px; gap: 12px`, 14 px, graisse 500 (`styles.css:7266-7279`).
+  /// `.settings-nav-btn` : `height: 48px; padding: 0 16px; gap: 12px`, 14 px, graisse 500.
   pub const NAV_BUTTON_HEIGHT: f32 = css(48.0);
   pub const NAV_BUTTON_PADDING_X: f32 = css(16.0);
   pub const NAV_BUTTON_GAP: f32 = css(12.0);
   pub const NAV_BUTTON_TEXT: f32 = css(14.0 * FONT_SCALE);
-  /// `.settings-nav-btn:hover:not(.active)`: `on-surface` at 8 % (`styles.css:7288`).
+  /// `.settings-nav-btn:hover:not(.active)`: `on-surface` at 8 %.
   pub const NAV_HOVER_SHARE: f32 = 0.08;
-  /// `.settings-search-box` : `margin: 0 8px 12px; height: 42px; padding: 0 16px` (`styles.css:7296-7305`).
+  /// `.settings-search-box` : `margin: 0 8px 12px; height: 42px; padding: 0 16px`.
   pub const SEARCH_HEIGHT: f32 = css(42.0);
   pub const SEARCH_MARGIN_X: f32 = css(8.0);
   pub const SEARCH_MARGIN_BOTTOM: f32 = css(12.0);
   pub const SEARCH_PADDING_X: f32 = css(16.0);
-  /// `#settings-search-input`: 15 px, weight 500; `.settings-search-icon`: 18 px, 10 px margin (`styles.css:7308-7326`).
+  /// `#settings-search-input`: 15 px, weight 500; `.settings-search-icon`: 18 px, 10 px margin.
   pub const SEARCH_TEXT: f32 = css(15.0);
   pub const SEARCH_ICON_GAP: f32 = css(10.0);
 
-  /// `#view-settings .settings-pane` : `padding: 28px 68px 40px 32px` (`styles.css:7428-7435`).
+  /// `#view-settings .settings-pane` : `padding: 28px 68px 40px 32px`.
   pub const PANE_PADDING_TOP: f32 = css(28.0);
   pub const PANE_PADDING_RIGHT: f32 = css(68.0);
   pub const PANE_PADDING_BOTTOM: f32 = css(40.0);
@@ -1783,32 +1710,30 @@ pub mod settings {
   /// Scroll capture moving to the next one, measured on 21-p1 to p6 (638 screen px).
   pub const PAGE_SCROLL: f32 = 638.0;
 
-  /// `.m3-group`: `padding: 6px; gap: 6px`, 28 px corners at the ends and 6 px between rows (`styles.css:7474-7484`).
+  /// `.m3-group`: `padding: 6px; gap: 6px`, 28 px corners at the ends and 6 px between rows.
   pub const GROUP_PADDING: f32 = css(6.0);
   pub const GROUP_GAP: f32 = css(6.0);
   pub const GROUP_OUTER: f32 = css(28.0);
   pub const GROUP_INNER: f32 = css(6.0);
 
-  /// `.setting-item` without `.setting-hint`: `min-height: 48px; padding: 10px 16px`; with: `min-height: 60px; padding: 14px 18px` (`styles.css:3482-3492`).
-  pub const ROW_MIN_HEIGHT: f32 = css(48.0);
+  /// `.setting-item` without `.setting-hint`: `padding: 10px 16px`; with: `padding: 14px 18px`.
   pub const ROW_PADDING_Y: f32 = css(10.0);
   pub const ROW_PADDING_X: f32 = css(16.0);
-  pub const ROW_HINT_MIN_HEIGHT: f32 = css(60.0);
   pub const ROW_HINT_PADDING_Y: f32 = css(14.0);
   pub const ROW_HINT_PADDING_X: f32 = css(18.0);
-  /// `.setting-item` : `gap: 8px` ; `.setting-item-top` : `gap: 14px`, 13 px (`styles.css:3493-3515`).
+  /// `.setting-item` : `gap: 8px` ; `.setting-item-top` : `gap: 14px`, 13 px.
   pub const ROW_GAP: f32 = css(8.0);
   pub const ROW_TOP_GAP: f32 = css(14.0);
   pub const NAME_TEXT: f32 = css(13.0 * FONT_SCALE);
   /// Sizes in `calc(N px * var(--font-scale))` carry the capture's 1.1875 factor (`playbar::FONT_SCALE`).
-  /// `.setting-hint`: 12 px, `outline` at 78 %, line height 1.35 (`styles.css:3523-3529`).
+  /// `.setting-hint`: 12 px, `outline` at 78 %, line height 1.35.
   pub const HINT_TEXT: f32 = css(12.0 * FONT_SCALE);
   pub const HINT_OPACITY: f32 = 0.78;
   pub const HINT_LINE: f32 = 1.35;
-  /// `.setting-hints` : 11 px, `outline` (`styles.css:3517-3522`).
+  /// `.setting-hints` : 11 px, `outline`.
   pub const SCALE_TEXT: f32 = css(11.0 * FONT_SCALE);
 
-  /// `.effect-switch-btn`: 52 x 32, 2 px border, 16 px knob (24 px when on) (`styles.css:3685-3735`).
+  /// `.effect-switch-btn`: 52 x 32, 2 px border, 16 px knob (24 px when on).
   pub const SWITCH_WIDTH: f32 = css(52.0);
   pub const SWITCH_HEIGHT: f32 = css(32.0);
   pub const SWITCH_BORDER: f32 = css(2.0);
@@ -1818,34 +1743,32 @@ pub mod settings {
   pub const SWITCH_THUMB_LEFT_OFF: f32 = css(6.0);
   pub const SWITCH_THUMB_LEFT_ON: f32 = css(22.0);
 
-  /// `.sl`: 28 px height, 16 px rail, 6 px thumb (`styles.css:7570-7575`).
+  /// `.sl`: 28 px height, 16 px rail, 6 px thumb.
   pub const SLIDER_HEIGHT: f32 = css(28.0);
   pub const SLIDER_RAIL: f32 = css(16.0);
   pub const SLIDER_THUMB: f32 = css(6.0);
-  /// `.sl-inactive`: `on-surface` at 16 % (`styles.css:7571`).
+  /// `.sl-inactive`: `on-surface` at 16 %.
   pub const SLIDER_INACTIVE_SHARE: f32 = 0.16;
-  /// `.slider-ticks`: 24 px height, 6 px ticks (10 px major), 11 px to 14 px labels (`styles.css:7870-7876`).
+  /// `.slider-ticks`: 24 px height, 6 px ticks (10 px major), 11 px to 14 px labels.
   pub const TICKS_HEIGHT: f32 = css(24.0);
   pub const TICK_MINOR: f32 = css(6.0);
   pub const TICK_MAJOR: f32 = css(10.0);
   pub const TICK_WIDTH: f32 = css(2.0);
   pub const TICK_LABEL_TOP: f32 = css(14.0);
 
-  /// `.m3-dropdown-trigger`: `padding: 10px 14px`, 12 px corners, 14 px, weight 500 (`styles.css:4810-4828`).
+  /// `.m3-dropdown-trigger`: `padding: 10px 14px`, 12 px corners, 14 px, weight 500.
   pub const DROPDOWN_PADDING_Y: f32 = css(10.0);
   pub const DROPDOWN_PADDING_X: f32 = css(14.0);
   pub const DROPDOWN_RADIUS: f32 = css(12.0);
   pub const DROPDOWN_TEXT: f32 = css(14.0 * FONT_SCALE);
-  /// `#icon-pack-dropdown` : 236 px (`styles.css:4838`).
-  pub const DROPDOWN_INLINE_WIDTH: f32 = css(236.0);
 
-  /// `.theme-mode-toggle` and `.theme-mode-btn`: `padding: 4px`, `gap: 4px`, `6px 16px` buttons, 12 px (`styles.css:4784-4804`).
+  /// `.theme-mode-toggle` and `.theme-mode-btn`: `padding: 4px`, `gap: 4px`, `6px 16px` buttons, 12 px.
   pub const SEGMENT_PADDING: f32 = css(4.0);
   pub const SEGMENT_BUTTON_PADDING_Y: f32 = css(6.0);
   pub const SEGMENT_BUTTON_PADDING_X: f32 = css(16.0);
   pub const SEGMENT_TEXT: f32 = css(12.0 * FONT_SCALE);
 
-  /// `.settings-modal-close-btn`: `top: 20px; right: 20px`, 36 px circle with 2 px border, "ESC" 10 px weight 700 (`styles.css:7436-7470`).
+  /// `.settings-modal-close-btn`: `top: 20px; right: 20px`, 36 px circle with 2 px border, "ESC" 10 px weight 700.
   pub const CLOSE_OFFSET: f32 = css(20.0);
   pub const CLOSE_CIRCLE: f32 = css(36.0);
   pub const CLOSE_BORDER: f32 = css(2.0);
@@ -1855,11 +1778,6 @@ pub mod settings {
   pub const CLOSE_BORDER_SHARE: f32 = 0.60;
   pub const CLOSE_ESC_OPACITY: f32 = 0.7;
 
-  /// `.btn-outline-pill` of the rows: `padding: 2px 10px`, 12 px, `surface-container-high` background (`styles.css:3323-3335`, `index.html:1127`).
-  pub const PILL_PADDING_Y: f32 = css(2.0);
-  pub const PILL_PADDING_X: f32 = css(10.0);
-  pub const PILL_TEXT: f32 = css(12.0 * FONT_SCALE);
-
   /// Storage, Advanced, About, Custom themes, Plugins and Account categories.
   pub mod system {
     use super::{FONT_SCALE, css};
@@ -1867,25 +1785,23 @@ pub mod settings {
     /// Opaque color in red, green, blue bytes.
     pub type Rgb8 = (u8, u8, u8);
 
-    /// `.btn-outline-pill` and `.btn-pill-primary`: `height: 40px`, 14 px weight 500, inline `padding` `6px 14px` (`styles.css:3303-3335`, `index.html:2203`).
+    /// `.btn-outline-pill` and `.btn-pill-primary`: `height: 40px`, 14 px weight 500, inline `padding` `6px 14px`.
     pub const BTN_HEIGHT: f32 = css(40.0);
     pub const BTN_PADDING_X: f32 = css(14.0);
     pub const BTN_TEXT: f32 = css(12.0 * FONT_SCALE);
-    /// `.ct-head` button without inline style: `padding: 8px 20px` (outline) or `10px 24px` (primary), 14 px (`styles.css:3303-3335`).
+    /// `.ct-head` button without inline style: `padding: 8px 20px` (outline) or `10px 24px` (primary), 14 px.
     pub const HEAD_BTN_PADDING_X: f32 = css(22.0);
     pub const HEAD_BTN_TEXT: f32 = css(14.0 * FONT_SCALE);
-    /// Advanced buttons: `height: 32px; padding: 0 14px; font-size: 13px` (`index.html:2347`), login `0 16px`, 12.5 px (`index.html:2364`).
+    /// Advanced buttons: `height: 32px; padding: 0 14px; font-size: 13px`, login `0 16px`, 12.5 px.
     pub const SMALL_BTN_HEIGHT: f32 = css(32.0);
     pub const SMALL_BTN_TEXT: f32 = css(13.0);
     pub const SIGN_BTN_PADDING_X: f32 = css(16.0);
     pub const SIGN_BTN_TEXT: f32 = css(12.5);
-    /// Proxy buttons: `height: 38px`, "+" 18 px weight 600 on a 42 px mini, "Test" 12 px (`index.html:2385-2387`).
+    /// Proxy buttons: `height: 38px`, "+" 18 px weight 600 on a 42 px mini, "Test" 12 px.
     pub const PROXY_HEIGHT: f32 = css(38.0);
-    pub const PROXY_ADD_MIN_WIDTH: f32 = css(42.0);
     pub const PROXY_ADD_TEXT: f32 = css(18.0);
     pub const PROXY_TEST_TEXT: f32 = css(12.0);
-    /// `.proxy-manager-box`: `margin-top: 12px; gap: 10px`; `.proxy-list-item`: `padding: 8px 12px`, 14 px corners, list with `gap: 6px` (`index.html:2383`, `styles.css:9935-9960`).
-    pub const PROXY_TOP: f32 = css(12.0);
+    /// `.proxy-manager-box`: `gap: 10px`; `.proxy-list-item`: `padding: 8px 12px`, 14 px corners, list with `gap: 6px`.
     pub const PROXY_GAP: f32 = css(10.0);
     pub const PROXY_INPUT_GAP: f32 = css(8.0);
     pub const PROXY_ITEM_PADDING_Y: f32 = css(8.0);
@@ -1896,26 +1812,26 @@ pub mod settings {
     pub const PROXY_EMPTY_OPACITY: f32 = 0.6;
     pub const PROXY_EMPTY_PADDING_Y: f32 = css(6.0);
     pub const PROXY_EMPTY_PADDING_X: f32 = css(4.0);
-    /// Proxy field: `.pill-text-input`, 13 px, `padding: 12px 16px`, `corner-m` corners (12 px) (`styles.css:3892-3900`).
+    /// Proxy field: `.pill-text-input`, 13 px, `padding: 12px 16px`, `corner-m` corners (12 px).
     pub const PROXY_INPUT_TEXT: f32 = css(13.0);
     pub const PROXY_INPUT_PADDING_X: f32 = css(16.0);
     pub const PROXY_INPUT_RADIUS: f32 = css(12.0);
 
-    /// Icon badge of the Storage rows: 32 px, `surface-container-high`, 20 px icon in `primary`, `gap: 12px` (`index.html:2178`).
+    /// Icon badge of the Storage rows: 32 px, `surface-container-high`, 20 px icon in `primary`, `gap: 12px`.
     pub const ICON_CIRCLE: f32 = css(32.0);
     pub const ICON_GLYPH: f32 = 20.0;
     pub const ICON_GAP: f32 = css(12.0);
-    /// YouTube account tile: 34 px, 10 px corners, white background, 20 x 14 px logo (`index.html:2357`).
+    /// YouTube account tile: 34 px, 10 px corners, white background, 20 x 14 px logo.
     pub const YT_TILE: f32 = css(34.0);
     pub const YT_TILE_RADIUS: f32 = css(10.0);
 
-    /// `.adv-section-header`: `padding: 8px 0`, 18 px chevron in `outline` (`styles.css:3804-3821`).
+    /// `.adv-section-header`: `padding: 8px 0`, 18 px chevron in `outline`.
     pub const ADV_HEADER_PADDING_Y: f32 = css(8.0);
-    /// `.settings-section-title` (`styles.css:4774`): 0.85 rem (16 px root scaled like `font-scale`), weight 500, `on-surface-variant` at 70 %.
+    /// `.settings-section-title`: 0.85 rem (16 px root scaled like `font-scale`), weight 500, `on-surface-variant` at 70 %.
     pub const SECTION_TITLE_TEXT: f32 = css(13.6 * FONT_SCALE);
     pub const SECTION_TITLE_OPACITY: f32 = 0.7;
 
-    /// `.ct-head`: `gap: 20px; margin-bottom: 16px`; title 15 px weight 600, description 12 px, line height 1.4 or 1.45 (`styles.css:7880-7884`, `index.html:1344-1357`).
+    /// `.ct-head`: `gap: 20px; margin-bottom: 16px`; title 15 px weight 600, description 12 px, line height 1.4 or 1.45.
     pub const HEAD_GAP: f32 = css(20.0);
     pub const HEAD_MARGIN_BOTTOM: f32 = css(16.0);
     pub const HEAD_TITLE_TEXT: f32 = css(15.0 * FONT_SCALE);
@@ -1924,7 +1840,7 @@ pub mod settings {
     pub const HEAD_LINE_THEMES: f32 = 1.4;
     pub const HEAD_LINE_PLUGINS: f32 = 1.45;
     pub const HEAD_ACTIONS_GAP: f32 = css(8.0);
-    /// `.ct-card`: `padding: 12px 16px 12px 12px`, `gap: 16px`; name 15 px weight 700, meta 12.5 px at 75 % (`styles.css:7887-7890`).
+    /// `.ct-card`: `padding: 12px 16px 12px 12px`, `gap: 16px`; name 15 px weight 700, meta 12.5 px at 75 %.
     pub const CARD_PADDING_Y: f32 = css(12.0);
     pub const CARD_PADDING_RIGHT: f32 = css(16.0);
     pub const CARD_PADDING_LEFT: f32 = css(12.0);
@@ -1935,13 +1851,13 @@ pub mod settings {
     pub const CARD_META_TOP: f32 = css(2.0);
     /// Delete button `.btn-icon-pill`, 22 px icon.
     pub const CARD_DELETE_SIZE: f32 = css(40.0);
-    /// `.ct-empty`: `padding: 28px 16px`, centered, 75 % (`styles.css:7891`).
+    /// `.ct-empty`: `padding: 28px 16px`, centered, 75 %.
     pub const EMPTY_PADDING_Y: f32 = css(28.0);
     pub const EMPTY_PADDING_X: f32 = css(16.0);
     pub const EMPTY_TEXT: f32 = css(14.0 * FONT_SCALE);
     pub const EMPTY_OPACITY: f32 = 0.75;
 
-    /// `.riff-hero-banner-wrap`: `gap: 14px; margin-bottom: 20px`; 148 px banner, corners `28 28 8 8` (`styles.css:9488-9505`).
+    /// `.riff-hero-banner-wrap`: `gap: 14px; margin-bottom: 20px`; 148 px banner, corners `28 28 8 8`.
     pub const HERO_GAP: f32 = css(14.0);
     pub const HERO_MARGIN_BOTTOM: f32 = css(20.0);
     pub const HERO_HEIGHT: f32 = css(148.0);
@@ -1951,14 +1867,13 @@ pub mod settings {
     pub const HERO_TOP: Rgb8 = (0x9E, 0x6B, 0xFF);
     pub const HERO_MIDDLE: Rgb8 = (0x83, 0x4D, 0xF2);
     pub const HERO_BOTTOM: Rgb8 = (0x63, 0x36, 0xB5);
-    /// `.riff-hero-cookie`: 92 px rotated 45° in a 4-lobe `clip-path`, i.e. 70 px measured on 28, `#D7C2FF`; 46 px logo `#36284E` (`styles.css:9512-9532`).
-    /// `Discord RPC`: `color: #5865F2` on the icon (`index.html:2046`).
+    /// `.riff-hero-cookie`: 92 px rotated 45° in a 4-lobe `clip-path`, i.e. 70 px measured on 28, `#D7C2FF`; 46 px logo `#36284E`.
+    /// `Discord RPC`: `color: #5865F2` on the icon.
     pub const DISCORD_BLURPLE: Rgb8 = (0x58, 0x65, 0xF2);
     pub const COOKIE: f32 = css(70.0);
     pub const COOKIE_COLOR: Rgb8 = (0xD7, 0xC2, 0xFF);
-    pub const COOKIE_LOGO: f32 = css(46.0);
     pub const COOKIE_LOGO_COLOR: Rgb8 = (0x36, 0x28, 0x4E);
-    /// `.riff-float-logo`: `#492E7D` at 85 %, sizes 24, 28, 17 px; positions as shares of the banner (`styles.css:9539-9569`).
+    /// `.riff-float-logo`: `#492E7D` at 85 %, sizes 24, 28, 17 px; positions as shares of the banner.
     pub const FLOAT_COLOR: Rgb8 = (0x49, 0x2E, 0x7D);
     pub const FLOAT_OPACITY: f32 = 0.85;
     /// (size, top, left); top and left edges as shares of the banner, derived from `top`/`left`/`right`/`bottom` in percent.
@@ -1967,10 +1882,10 @@ pub mod settings {
     /// `.riff-hero-title` : 24 px graisse 700.
     pub const HERO_TITLE_TEXT: f32 = css(24.0 * FONT_SCALE);
 
-    /// `.tg-account-hero` (narrow window rule, `styles.css:11993`): 236 px, 26 px corners, 96 px avatar, name 21 px weight 700.
+    /// `.tg-account-hero` (narrow window rule): 236 px, 26 px corners, 96 px avatar, name 21 px weight 700.
     pub const ACCOUNT_HEIGHT: f32 = css(236.0);
     pub const ACCOUNT_RADIUS: f32 = css(26.0);
-    /// `#settings-nav-account`: 48 px, 30 px avatar, username 13.5 px and "Account" 11 px (`index.html:14-50`).
+    /// `#settings-nav-account`: 48 px, 30 px avatar, username 13.5 px and "Account" 11 px.
     pub const NAV_ACCOUNT_HEIGHT: f32 = css(48.0);
     pub const NAV_ACCOUNT_AVATAR: f32 = css(30.0);
     pub const NAV_ACCOUNT_NAME_TEXT: f32 = css(13.5 * FONT_SCALE);
@@ -1979,10 +1894,10 @@ pub mod settings {
     pub const ACCOUNT_AVATAR: f32 = css(96.0);
     pub const ACCOUNT_NAME_TEXT: f32 = css(21.0 * FONT_SCALE);
     pub const ACCOUNT_CENTER_GAP: f32 = css(8.0);
-    /// `--acc-c1` and `--acc-c2` for the default icon (hue 268 assumed): `hsl(h, 30 %, 38 %)` and `hsl(h + 8, 22 %, 18 %)` (`app.js:22288`).
+    /// `--acc-c1` and `--acc-c2` for the default icon (hue 268 assumed): `hsl(h, 30 %, 38 %)` and `hsl(h + 8, 22 %, 18 %)`.
     pub const ACCOUNT_C1: Rgb8 = (0x5F, 0x43, 0x79);
     pub const ACCOUNT_C2: Rgb8 = (0x32, 0x1A, 0x42);
-    /// `.tg-pat-icon`: 22 px, black at 28 %; (top, left) as shares, scale, opacity (`styles.css:12030-12039`).
+    /// `.tg-pat-icon`: 22 px, black at 28 %; (top, left) as shares, scale, opacity.
     pub const PATTERN_SIZE: f32 = 22.0;
     pub const PATTERN_ALPHA: f32 = 0.28;
     pub const PATTERN: [(f32, f32, f32, f32); 10] = [
@@ -1997,20 +1912,20 @@ pub mod settings {
       (0.10, 0.76, 0.95, 0.72),
       (0.44, 0.89, 0.84, 0.5),
     ];
-    /// `.acc-btn`: `height: 38px; padding: 0 16px`, 13 px weight 600, 15 px icon (`styles.css:12160-12175`).
+    /// `.acc-btn`: `height: 38px; padding: 0 16px`, 13 px weight 600, 15 px icon.
     pub const ACC_BTN_HEIGHT: f32 = css(38.0);
     pub const ACC_BTN_PADDING_X: f32 = css(16.0);
     pub const ACC_BTN_TEXT: f32 = css(13.0 * FONT_SCALE);
     pub const ACC_BTN_ICON: f32 = 15.0;
     pub const ACC_BTN_GAP: f32 = css(8.0);
-    /// "Connected services" row: `padding: 18px 24px`, name 16 px weight 600, text 380 px at most, 12 px button (`index.html:1428-1436`).
+    /// "Connected services" row: `padding: 18px 24px`, name 16 px weight 600, text 380 px at most, 12 px button.
     pub const SERVICES_PADDING_Y: f32 = css(18.0);
     pub const SERVICES_PADDING_X: f32 = css(24.0);
     pub const SERVICES_NAME_TEXT: f32 = css(16.0 * FONT_SCALE);
     pub const SERVICES_GAP: f32 = css(6.0);
     pub const SERVICES_HINT_WIDTH: f32 = css(380.0);
     pub const SERVICES_BUTTON_TOP: f32 = css(12.0);
-    /// `.acc-orbital-widget`: 190 px; 66 px center; 36 px satellites (`styles.css:12189-12260`).
+    /// `.acc-orbital-widget`: 190 px; 66 px center; 36 px satellites.
     pub const ORBIT: f32 = css(190.0);
     pub const ORBIT_CENTER: f32 = css(66.0);
     pub const SATELLITE: f32 = css(36.0);
@@ -2026,14 +1941,14 @@ pub mod settings {
     ];
   }
 
-  /// `.customizer-box`: `surface-container-low`, 14 px corners, `padding: 14px`; two columns 16 px apart (`styles.css:10496-10503`, `index.html:1325`).
+  /// `.customizer-box`: `surface-container-low`, 14 px corners, `padding: 14px`; two columns 16 px apart.
   pub const CUSTOMIZER_GAP: f32 = css(16.0);
   pub const CUSTOMIZER_BOX_RADIUS: f32 = css(14.0);
   pub const CUSTOMIZER_BOX_PADDING: f32 = css(14.0);
-  /// Column title: 13 px, weight 600, 10 px bottom margin (`index.html:1326`).
+  /// Column title: 13 px, weight 600, 10 px bottom margin.
   pub const CUSTOMIZER_TITLE_TEXT: f32 = css(13.0);
   pub const CUSTOMIZER_TITLE_MARGIN: f32 = css(10.0);
-  /// `.customizer-drag-row`: `gap: 10px; padding: 8px 12px`, 10 px corners, 13 px, list with `gap: 6px` (`styles.css:10505-10523`).
+  /// `.customizer-drag-row`: `gap: 10px; padding: 8px 12px`, 10 px corners, 13 px, list with `gap: 6px`.
   pub const CUSTOMIZER_LIST_GAP: f32 = css(6.0);
   pub const CUSTOMIZER_ROW_GAP: f32 = css(10.0);
   pub const CUSTOMIZER_ROW_PADDING_Y: f32 = css(8.0);
@@ -2043,7 +1958,7 @@ pub mod settings {
   /// Drag handle: six 2.5 px dots.
   pub const CUSTOMIZER_GRIP_DOT: f32 = css(2.5);
   pub const CUSTOMIZER_GRIP_GAP: f32 = css(2.5);
-  /// `#btn-reset-sidebar-order` : `height: 30px; padding: 0 12px; font-size: 12px` (`index.html:1323`).
+  /// `#btn-reset-sidebar-order` : `height: 30px; padding: 0 12px; font-size: 12px`.
   pub const CUSTOMIZER_RESET_HEIGHT: f32 = css(30.0);
   pub const CUSTOMIZER_RESET_PADDING_X: f32 = css(12.0);
   pub const CUSTOMIZER_RESET_TEXT: f32 = css(12.0);
@@ -2051,7 +1966,7 @@ pub mod settings {
   /// `.setting-item` whose help text is inline-styled (no `.setting-hint` class): full `outline` color, without the 0.78 opacity.
   pub const HINT_INLINE_OPACITY: f32 = 1.0;
 
-  /// `.palette-preview-dots`: `gap: 8px; margin-top: 4px; padding: 4px 2px`; `.palette-dot`: 18 px, 1 px `outline-variant` border (`styles.css:3771-3784`).
+  /// `.palette-preview-dots`: `gap: 8px; margin-top: 4px; padding: 4px 2px`; `.palette-dot`: 18 px, 1 px `outline-variant` border.
   pub const PALETTE_DOT: f32 = css(18.0);
   pub const PALETTE_DOT_GAP: f32 = css(8.0);
   pub const PALETTE_DOTS_PADDING_Y: f32 = css(4.0);
@@ -2059,29 +1974,27 @@ pub mod settings {
   pub const PALETTE_DOTS_MARGIN_TOP: f32 = css(4.0);
   pub const PALETTE_DOT_BORDER: f32 = css(1.0);
 
-  /// `.theme-palette-picker`: 36 px swatches, `gap: 10px; margin-top: 4px`; the chosen color has a 3 px ring at 3 px (`styles.css:3614-3646`).
+  /// `.theme-palette-picker`: 36 px swatches, `gap: 10px; margin-top: 4px`; the chosen color has a 3 px ring at 3 px.
   pub const SWATCH_SIZE: f32 = css(36.0);
   pub const SWATCH_GAP: f32 = css(10.0);
   pub const SWATCH_MARGIN_TOP: f32 = css(4.0);
   pub const SWATCH_RING: f32 = css(3.0);
   pub const SWATCH_RING_OFFSET: f32 = css(3.0);
-  /// `.theme-custom-color-btn svg`: 14 px cross (`index.html:1549`).
-  pub const SWATCH_PLUS: f32 = css(14.0);
 
-  /// `.btn-pill-primary` and `.btn-outline-pill`: 40 px high, 14 px, weight 500; `padding` of 24 px (filled) or 20 px (outline) (`styles.css:3303-3345`).
+  /// `.btn-pill-primary` and `.btn-outline-pill`: 40 px high, 14 px, weight 500; `padding` of 24 px (filled) or 20 px (outline).
   pub const BUTTON_HEIGHT: f32 = css(40.0);
   pub const BUTTON_TEXT: f32 = css(14.0 * FONT_SCALE);
   pub const BUTTON_PRIMARY_PADDING_X: f32 = css(24.0);
   pub const BUTTON_OUTLINE_PADDING_X: f32 = css(20.0);
-  /// The two buttons of a media row: `gap: 8px` (`index.html:1654`).
+  /// The two buttons of a media row: `gap: 8px`.
   pub const BUTTON_GAP: f32 = css(8.0);
 
-  /// `.setting-hints` as text only (sliders with more than 20 steps, `app.js:18135-18138`): 11 px, `outline`, `justify-content: space-between` (`styles.css:3517-3522`).
+  /// `.setting-hints` as text only (sliders with more than 20 steps): 11 px, `outline`, `justify-content: space-between`.
   pub const HINTS_TEXT: f32 = css(11.0 * FONT_SCALE);
-  /// Empty "Blocked artists & tracks" row: 12 px, `outline` (`app.js:23547`).
+  /// Empty "Blocked artists & tracks" row: 12 px, `outline`.
   pub const BLOCKED_EMPTY_TEXT: f32 = css(12.0);
 
-  /// `.setting-item.is-disabled`: opacity 0.45, without mouse events (`styles.css:3502-3506`).
+  /// `.setting-item.is-disabled`: opacity 0.45, without mouse events.
   pub const DISABLED_OPACITY: f32 = 0.45;
 }
 
@@ -2092,7 +2005,7 @@ pub mod audio {
   /// `--font-scale`: the window's text sizes are `calc(Npx * var(--font-scale))`.
   const FONT_SCALE: f32 = 1.1875;
 
-  /// `.audio-menu-card.connected-editor` : `width: min(540px, calc(100vw - 80px))` (`styles.css:7589`).
+  /// `.audio-menu-card.connected-editor` : `width: min(540px, calc(100vw - 80px))`.
   pub const CARD_WIDTH: f32 = css(540.0);
   /// Same rule: `height: 460px`.
   pub const CARD_HEIGHT: f32 = css(460.0);
@@ -2100,109 +2013,108 @@ pub mod audio {
   pub const CARD_PADDING: f32 = css(16.0);
   /// Same rule: `border-radius: 24px 24px 0 0`.
   pub const CARD_RADIUS: f32 = css(24.0);
-  /// Same rule: `right: 64px` (`bottom`: on the playbar, `styles.css:10831`).
+  /// Same rule: `right: 64px` (`bottom`: on the playbar).
   pub const CARD_RIGHT: f32 = css(64.0);
-  /// `.settings-card`: `gap: 16px` (`styles.css:3430`), also the `gap` of `.audio-modal-layout` (`styles.css:7597`).
+  /// `.settings-card`: `gap: 16px`, also the `gap` of `.audio-modal-layout`.
   pub const GAP: f32 = css(16.0);
 
-  /// `.audio-menu-card .settings-card-header h3` : `24px x --font-scale`, graisse 500 (`styles.css:4995`).
+  /// `.audio-menu-card .settings-card-header h3` : `24px x --font-scale`, graisse 500.
   pub const TITLE_SIZE: f32 = css(24.0 * FONT_SCALE);
-  /// `.settings-title-group`: 20 px SVG (`index.html:2944`) and `gap: 8px` (`styles.css:3461`).
+  /// `.settings-title-group`: 20 px SVG and `gap: 8px`.
   pub const TITLE_ICON: f32 = css(20.0);
   pub const TITLE_GAP: f32 = css(8.0);
-  /// `.btn-icon-pill`: 36 x 36 (`styles.css:3285`), 16 px SVG (`index.html:2947`).
+  /// `.btn-icon-pill`: 36 x 36, 16 px SVG.
   pub const CLOSE_SIZE: f32 = css(36.0);
-  pub const CLOSE_ICON: f32 = css(16.0);
 
-  /// `.audio-menu-card.connected-editor .audio-tabs` : `flex: 0 0 150px` (`styles.css:7596`).
+  /// `.audio-menu-card.connected-editor .audio-tabs` : `flex: 0 0 150px`.
   pub const TABS_WIDTH: f32 = css(150.0);
-  /// `.audio-tabs` : `gap: 2px` (`styles.css:7598`).
+  /// `.audio-tabs` : `gap: 2px`.
   pub const TABS_GAP: f32 = css(2.0);
-  /// `.audio-tab` : `height: 44px; padding: 0 16px; gap: 10px`, `13px x --font-scale` (`styles.css:7599`).
+  /// `.audio-tab` : `height: 44px; padding: 0 16px; gap: 10px`, `13px x --font-scale`.
   pub const TAB_HEIGHT: f32 = css(44.0);
   pub const TAB_PADDING: f32 = css(16.0);
   pub const TAB_GAP: f32 = css(10.0);
   pub const TAB_TEXT: f32 = css(13.0 * FONT_SCALE);
-  /// `.audio-tab svg` : 18 x 18 (`styles.css:7620`).
+  /// `.audio-tab svg` : 18 x 18.
   pub const TAB_ICON: f32 = css(18.0);
-  /// `.audio-tab:hover:not(.active)`: 8 % of `on-surface` (`styles.css:7625`).
+  /// `.audio-tab:hover:not(.active)`: 8 % of `on-surface`.
   pub const TAB_HOVER_SHARE: f32 = 0.08;
 
-  /// `.audio-menu-card.connected-editor .settings-body` : `padding: 8px 10px 14px` (`styles.css:7742`).
+  /// `.audio-menu-card.connected-editor .settings-body` : `padding: 8px 10px 14px`.
   pub const BODY_PADDING_TOP: f32 = css(8.0);
   pub const BODY_PADDING_X: f32 = css(10.0);
   pub const BODY_PADDING_BOTTOM: f32 = css(14.0);
-  /// `.audio-menu-card.connected-editor .audio-panel` : `padding: 2px 4px 8px` (`styles.css:7743`).
+  /// `.audio-menu-card.connected-editor .audio-panel` : `padding: 2px 4px 8px`.
   pub const PANEL_PADDING_TOP: f32 = css(2.0);
   pub const PANEL_PADDING_X: f32 = css(4.0);
   pub const PANEL_PADDING_BOTTOM: f32 = css(8.0);
-  /// `.audio-panel` : `gap: 2px` (`styles.css:7678`) ; l'onglet Enhancer : `gap: 8px` (`styles.css:7702`).
+  /// `.audio-panel` : `gap: 2px` ; l'onglet Enhancer : `gap: 8px`.
   pub const PANEL_GAP: f32 = css(2.0);
   pub const ENHANCE_GAP: f32 = css(8.0);
-  /// `.audio-panel .setting-item`: `border-radius: 4px`, and 20 px on the outer corners of the first and last row
-  /// (`styles.css:7681-7685`); the Enhancer tab: 16 px everywhere (`styles.css:7736-7739`). Visible only on hover (`--hl`).
+  /// `.audio-panel .setting-item`: `border-radius: 4px`, and 20 px on the outer corners of the first and last row;
+  /// the Enhancer tab: 16 px everywhere. Visible only on hover (`--hl`).
   pub const ITEM_OUTER_RADIUS: f32 = css(20.0);
   pub const ITEM_INNER_RADIUS: f32 = css(4.0);
   pub const ENHANCE_ITEM_RADIUS: f32 = css(16.0);
 
-  /// `.setting-item` without a hint: `padding: 10px 16px` (`styles.css:3482`, `!important`).
+  /// `.setting-item` without a hint: `padding: 10px 16px` (`!important`).
   pub const ITEM_PADDING_Y: f32 = css(10.0);
   pub const ITEM_PADDING_X: f32 = css(16.0);
   /// "Normalize volume": top and bottom `padding` measured at 20 CSS px on `32a-audio-enhance.png` (three-line block).
   pub const ITEM_PADDING_TALL: f32 = css(20.0);
-  /// `.audio-panel .setting-item`: `gap: 6px` between the top line and the slider (`styles.css:7681`).
+  /// `.audio-panel .setting-item`: `gap: 6px` between the top line and the slider.
   pub const ITEM_GAP: f32 = css(6.0);
   /// `.setting-item-top` line of a slider: 20 CSS px measured (`13px x --font-scale`, line height 1.3).
   pub const ROW_HEIGHT: f32 = css(20.0);
-  /// `.setting-item-top` : `font-size: 13px x --font-scale`, `gap: 14px` (`styles.css:3507`, `3514`).
+  /// `.setting-item-top` : `font-size: 13px x --font-scale`, `gap: 14px`.
   pub const NAME_SIZE: f32 = css(13.0 * FONT_SCALE);
   pub const ROW_GAP: f32 = css(14.0);
-  /// Note under a setting: `12px x --font-scale`, `opacity: 0.78` (`index.html:3060`, `styles.css:3523`).
+  /// Note under a setting: `12px x --font-scale`, `opacity: 0.78`.
   pub const HINT_SIZE: f32 = css(12.0 * FONT_SCALE);
   pub const HINT_OPACITY: f32 = 0.78;
   /// Measured line height of the notes (16.5 screen px on `32a-audio-enhance.png`).
   pub const HINT_LINE: f32 = 16.5 / (12.0 * FONT_SCALE * super::ZOOM);
 
-  /// `.sl` : `height: 28px` (`styles.css:7568`).
+  /// `.sl` : `height: 28px`.
   pub const SLIDER_HEIGHT: f32 = css(28.0);
-  /// `.sl-active`, `.sl-inactive` : `top: 6px; height: 16px` (`styles.css:7569`).
+  /// `.sl-active`, `.sl-inactive` : `top: 6px; height: 16px`.
   pub const SLIDER_TRACK_TOP: f32 = css(6.0);
   pub const SLIDER_TRACK_HEIGHT: f32 = css(16.0);
-  /// Radii of the ends and of the slider side (`styles.css:7570`, `7571`).
+  /// Radii of the ends and of the slider side.
   pub const SLIDER_OUTER_RADIUS: f32 = css(8.0);
   pub const SLIDER_INNER_RADIUS: f32 = css(3.0);
-  /// Slider: `width: 6px` at rest, `4px` pressed (`styles.css:7574`, `7575`); iced requires whole pixels.
+  /// Slider: `width: 6px` at rest, `4px` pressed; iced requires whole pixels.
   pub const SLIDER_THUMB: u16 = 6;
   pub const SLIDER_THUMB_PRESSED: u16 = 4;
-  /// The segment stops `8px` from the slider center (`styles.css:7569`, `7570`).
+  /// The segment stops `8px` from the slider center.
   pub const SLIDER_GAP: f32 = css(8.0);
-  /// `.sl-inactive`: 16 % of `on-surface` (`styles.css:7571`).
+  /// `.sl-inactive`: 16 % of `on-surface`.
   pub const SLIDER_INACTIVE_SHARE: f32 = 0.16;
 
-  /// `.beta-badge`: `10px x --font-scale`, weight 700 (`index.html:2999`), `padding: 2px 6px`, `margin-left: 8px`, XS radius (`styles.css:3537`).
+  /// `.beta-badge`: `10px x --font-scale`, weight 700, `padding: 2px 6px`, `margin-left: 8px`, XS radius.
   pub const BADGE_SIZE: f32 = css(10.0 * FONT_SCALE);
   pub const BADGE_PADDING_Y: f32 = css(2.0);
   pub const BADGE_PADDING_X: f32 = css(6.0);
   pub const BADGE_MARGIN: f32 = css(8.0);
   pub const BADGE_RADIUS: f32 = css(4.0);
 
-  /// Panneau Enhancer ouvert : `.hq-panel-content` `gap: 10px; padding-top: 10px` (`styles.css:7730`).
+  /// Panneau Enhancer ouvert : `.hq-panel-content` `gap: 10px; padding-top: 10px`.
   pub const HQ_GAP: f32 = css(10.0);
-  /// `.hq-label` : `12px x --font-scale`, graisse 600 (`styles.css:7741`).
+  /// `.hq-label` : `12px x --font-scale`, graisse 600.
   pub const HQ_LABEL_SIZE: f32 = css(12.0 * FONT_SCALE);
-  /// `.hq-slider-group` : `padding: 8px 12px; border-radius: 12px; gap: 6px` (`styles.css:7765`).
+  /// `.hq-slider-group` : `padding: 8px 12px; border-radius: 12px; gap: 6px`.
   pub const HQ_GROUP_PADDING_Y: f32 = css(8.0);
   pub const HQ_GROUP_PADDING_X: f32 = css(12.0);
   pub const HQ_GROUP_RADIUS: f32 = css(12.0);
   pub const HQ_GROUP_GAP: f32 = css(6.0);
-  /// `#hq-engine-trigger` : `min-height: 44px; padding: 8px 12px; border-radius: 12px` (`styles.css:7763`).
+  /// `#hq-engine-trigger` : `min-height: 44px; padding: 8px 12px; border-radius: 12px`.
   pub const HQ_ENGINE_HEIGHT: f32 = css(44.0);
 
-  /// `.btn-outline-pill` : `height: 40px; padding: 8px 20px`, `14px x --font-scale`, graisse 500 (`styles.css:3323`).
+  /// `.btn-outline-pill` : `height: 40px; padding: 8px 20px`, `14px x --font-scale`, graisse 500.
   pub const PILL_HEIGHT: f32 = css(40.0);
   pub const PILL_PADDING_X: f32 = css(20.0);
   pub const PILL_TEXT: f32 = css(14.0 * FONT_SCALE);
-  /// `.eq-section-header` : `margin-bottom: 8px` (`styles.css:7779`), under the title and under the curves.
+  /// `.eq-section-header` : `margin-bottom: 8px`, under the title and under the curves.
   pub const EQ_HEADER_GAP: f32 = css(8.0);
   /// Curve pills of riff-rs: smaller than `.btn-outline-pill` so that the five hold on one row.
   pub const EQ_CURVE_HEIGHT: f32 = css(30.0);
@@ -2212,9 +2124,9 @@ pub mod audio {
   /// Gain above a slider, shown unless 0: narrow enough for "+12" in a band.
   pub const EQ_VALUE_SIZE: f32 = css(10.0 * FONT_SCALE);
   pub const EQ_VALUE_HEIGHT: f32 = css(16.0);
-  /// `.eq-faders-container` : `gap: 8px` (`styles.css:7780`).
+  /// `.eq-faders-container` : `gap: 8px`.
   pub const EQ_FADERS_GAP: f32 = css(8.0);
-  /// `.eq-scale`: `padding: 6px 4px 6px 0`, `11px x --font-scale` (`styles.css:7781`); width measured on `32d-audio-eq.png`.
+  /// `.eq-scale`: `padding: 6px 4px 6px 0`, `11px x --font-scale`; width measured on `32d-audio-eq.png`.
   /// Height: 180 px in Riff, shortened so that curves, gains and frequencies fit the card without scrolling.
   pub const EQ_FADER_HEIGHT: f32 = css(144.0);
   pub const EQ_SCALE_WIDTH: f32 = css(27.0);
@@ -2225,54 +2137,53 @@ pub mod audio {
   /// 1 px lines behind the middle of a thumb at its stops.
   pub const EQ_GRID_INSET: f32 = (EQ_THUMB_LENGTH as f32 - 1.0) / 2.0;
   pub const EQ_GRID_OPACITY: f32 = 0.5;
-  /// `.eq-bands` : `gap: 6px` (`styles.css:7789`).
+  /// `.eq-bands` : `gap: 6px`.
   pub const EQ_BANDS_GAP: f32 = css(6.0);
-  /// `.eq-band-range`: 4 px track, 6 x 20 px thumb (`styles.css:7796`, `7797`).
+  /// `.eq-band-range`: 4 px track, 6 x 20 px thumb.
   pub const EQ_RAIL: f32 = css(4.0);
   pub const EQ_THUMB_LENGTH: u16 = 6;
   pub const EQ_THUMB_WIDTH: f32 = css(20.0);
   pub const EQ_THUMB_RADIUS: f32 = css(3.0);
-  /// `.eq-band-freq` : `11px x --font-scale`, `margin-top: 4px` (`styles.css:7798`).
+  /// `.eq-band-freq` : `11px x --font-scale`, `margin-top: 4px`.
   pub const EQ_FREQ_SIZE: f32 = css(11.0 * FONT_SCALE);
   pub const EQ_FREQ_MARGIN: f32 = css(4.0);
 
-  /// `.sleep-timer-options` : `gap: 8px; margin-top: 12px` (`styles.css:9865`).
+  /// `.sleep-timer-options` : `gap: 8px; margin-top: 12px`.
   pub const SLEEP_GAP: f32 = css(8.0);
   pub const SLEEP_MARGIN: f32 = css(12.0);
-  /// `.sleep-timer-hint` : `margin-top: 10px` (`styles.css:9871`).
+  /// `.sleep-timer-hint` : `margin-top: 10px`.
   pub const SLEEP_HINT_MARGIN: f32 = css(10.0);
 
-  /// `.audio-menu-card .settings-footer`: `padding: 8px 12px 4px`, right-aligned (`styles.css:7800`).
+  /// `.audio-menu-card .settings-footer`: `padding: 8px 12px 4px`, right-aligned.
   pub const FOOTER_PADDING_TOP: f32 = css(8.0);
   pub const FOOTER_PADDING_X: f32 = css(12.0);
   pub const FOOTER_PADDING_BOTTOM: f32 = css(4.0);
 
-  /// `connectedExpand 320ms cubic-bezier(0.2, 0, 0, 1) both`: the top of the card rises from the bottom (`clip-path: inset(100% ...)` to `inset(0 ...)`,
-  /// `styles.css:7585`, `7589`). Two keyframes: the curve applies to the whole path.
+  /// `connectedExpand 320ms cubic-bezier(0.2, 0, 0, 1) both`: the top of the card rises from the bottom (`clip-path: inset(100% ...)` to `inset(0 ...)`).
+  /// Two keyframes: the curve applies to the whole path.
   pub const EXPAND_MS: f32 = 320.0;
   pub const EXPAND_CURVE: [f32; 4] = [0.2, 0.0, 0.0, 1.0];
-  /// `.connected-closing`: `connectedCollapse 200ms cubic-bezier(0.2, 0, 0, 1) both`, the reverse of the reveal (`styles.css:7586`, `7590`).
-  /// `closeConnected` removes the card 200 ms later (`app.js:14963-14967`).
+  /// `.connected-closing`: `connectedCollapse 200ms cubic-bezier(0.2, 0, 0, 1) both`, the reverse of the reveal.
+  /// `closeConnected` removes the card 200 ms later.
   pub const COLLAPSE_MS: f32 = 200.0;
   pub const COLLAPSE_CURVE: [f32; 4] = [0.2, 0.0, 0.0, 1.0];
   /// `connectedContentIn 320ms cubic-bezier(0.2, 0, 0, 1) both` on the header and `.audio-modal-layout`: `0%, 30%` opacity 0 and `translateY(8px)`,
-  /// `100%` at identity (`styles.css:7587`, `7591`). The curve applies to the 30 % - 100 % segment.
-  pub const CONTENT_IN_MS: f32 = 320.0;
+  /// `100%` at identity. The curve applies to the 30 % - 100 % segment.
   pub const CONTENT_HOLD: f32 = 0.3;
   pub const CONTENT_OFFSET: f32 = css(8.0);
   pub const CONTENT_CURVE: [f32; 4] = [0.2, 0.0, 0.0, 1.0];
-  /// `connectedContentOut 120ms cubic-bezier(0.2, 0, 0, 1) both`: opacity 1 to 0 and `translateY(0)` to `translateY(4px)` (`styles.css:7588`, `7592`).
+  /// `connectedContentOut 120ms cubic-bezier(0.2, 0, 0, 1) both`: opacity 1 to 0 and `translateY(0)` to `translateY(4px)`.
   pub const CONTENT_OUT_MS: f32 = 120.0;
   pub const CONTENT_OUT_OFFSET: f32 = css(4.0);
   pub const CONTENT_OUT_CURVE: [f32; 4] = [0.2, 0.0, 0.0, 1.0];
-  /// `.audio-panel.active`: `audioPanelIn 0.22s cubic-bezier(0.2, 0, 0, 1)`, from `opacity: 0; translateY(6px)` to identity (`styles.css:7679-7680`).
+  /// `.audio-panel.active`: `audioPanelIn 0.22s cubic-bezier(0.2, 0, 0, 1)`, from `opacity: 0; translateY(6px)` to identity.
   pub const PANEL_MS: f32 = 220.0;
   pub const PANEL_OFFSET: f32 = css(6.0);
   pub const PANEL_CURVE: [f32; 4] = [0.2, 0.0, 0.0, 1.0];
-  /// `#sleep-timer-status.active::before`: 6 px dot and `gap: 6px` with the text (`styles.css:9881-9893`).
+  /// `#sleep-timer-status.active::before`: 6 px dot and `gap: 6px` with the text.
   pub const DOT_SIZE: f32 = css(6.0);
   pub const DOT_GAP: f32 = css(6.0);
-  /// `sleepDot 2s ease-in-out infinite` : `0%, 100%` `opacity: 0.35; scale(0.75)`, `50%` `opacity: 1; scale(1)` (`styles.css:9887-9898`).
+  /// `sleepDot 2s ease-in-out infinite` : `0%, 100%` `opacity: 0.35; scale(0.75)`, `50%` `opacity: 1; scale(1)`.
   /// `ease-in-out` applies to each segment.
   pub const DOT_PERIOD_MS: f32 = 2000.0;
   pub const DOT_CURVE: [f32; 4] = [0.42, 0.0, 0.58, 1.0];
@@ -2302,35 +2213,35 @@ pub mod accent {
   pub const ON_REST: Color = Color::from_rgb8(0x2c, 0x1d, 0x49);
 }
 
-/// Startup splash (`runRiffSplash`, `app.js:165-215`; `#splash`, `styles.css:9695-9700`). Durations in ms, `cubic-bezier` curves.
+/// Startup splash (`runRiffSplash`; `#splash`). Durations in ms, `cubic-bezier` curves.
 pub mod splash {
-  /// Duration of the logo stroke and zoom (`app.js:199` and `app.js:206`, `duration: 920`).
+  /// Duration of the logo stroke and zoom (`duration: 920`).
   pub const DRAW_MS: f32 = 920.0;
-  /// Curve of the stroke and zoom, applied to the global progress then linear interpolation between keyframes (`app.js:199`, `easing`).
+  /// Curve of the stroke and zoom, applied to the global progress then linear interpolation between keyframes (`easing`).
   pub const DRAW_CURVE: [f32; 4] = [0.22, 1.0, 0.36, 1.0];
-  /// Position of the intermediate keyframe of the stroke (`app.js:197`, `offset: 0.65`).
+  /// Position of the intermediate keyframe of the stroke (`offset: 0.65`).
   pub const KEY_MIDDLE: f32 = 0.65;
-  /// `fill-opacity` at the intermediate keyframe (`app.js:197`).
+  /// `fill-opacity` at the intermediate keyframe.
   pub const FILL_MIDDLE: f32 = 0.15;
-  /// `stroke-opacity` at the end (`app.js:198`).
+  /// `stroke-opacity` at the end.
   pub const STROKE_END: f32 = 0.25;
-  /// Initial scale of the logo host (`app.js:204`, `scale(1.22)`).
+  /// Initial scale of the logo host (`scale(1.22)`).
   pub const SCALE_FROM: f32 = 1.22;
-  /// Initial opacity of the logo host (`app.js:204`, `opacity: 0.2`).
+  /// Initial opacity of the logo host (`opacity: 0.2`).
   pub const OPACITY_FROM: f32 = 0.2;
-  /// Stroke width, in viewBox units (`app.js:188`, `strokeWidth = '6px'`).
+  /// Stroke width, in viewBox units (`strokeWidth = '6px'`).
   pub const STROKE_WIDTH: f32 = 6.0;
   /// Size of the `riff.svg` viewBox (`assets/riff.svg:1`, `viewBox="0 0 578 555"`).
   pub const VIEW_BOX: [f32; 2] = [578.0, 555.0];
-  /// Path length kept by Riff (`app.js:186`, `Math.ceil(getTotalLength())`, measured at 3716: `MOTION.md`).
+  /// Path length kept by Riff (`Math.ceil(getTotalLength())`, measured at 3716: `MOTION.md`).
   pub const PATH_LENGTH: f32 = 3716.0;
-  /// Logo size, as a share of the smaller side of the window (`styles.css:9697`, `26vmin`).
+  /// Logo size, as a share of the smaller side of the window (`26vmin`).
   pub const LOGO_VMIN: f32 = 0.26;
-  /// Fade-out duration (`styles.css:9695`, `transition: opacity .45s`).
+  /// Fade-out duration (`transition: opacity .45s`).
   pub const FADE_MS: f32 = 450.0;
-  /// Fade-out curve (`styles.css:9695`).
+  /// Fade-out curve.
   pub const FADE_CURVE: [f32; 4] = [0.2, 0.0, 0.0, 1.0];
-  /// Delay between the `hide` class and the removal of the layer (`app.js:174`, `setTimeout(() => splash.remove(), 420)`).
+  /// Delay between the `hide` class and the removal of the layer (`setTimeout(() => splash.remove(), 420)`).
   pub const REMOVE_AFTER_HIDE_MS: f32 = 420.0;
 }
 
@@ -2338,30 +2249,30 @@ pub mod splash {
 pub mod motion {
   use super::css;
 
-  /// `.content-view.active` : `m3ContainerOpen 400ms cubic-bezier(0.2, 0.0, 0, 1.0) both` (`styles.css:1001`).
+  /// `.content-view.active` : `m3ContainerOpen 400ms cubic-bezier(0.2, 0.0, 0, 1.0) both`.
   pub const VIEW_MS: f32 = 400.0;
   pub const VIEW_CURVE: [f32; 4] = [0.2, 0.0, 0.0, 1.0];
-  /// `@keyframes m3ContainerOpen` : `from { opacity: 0; transform: translateY(16px) scale(0.96) }` (`styles.css:1009`).
+  /// `@keyframes m3ContainerOpen` : `from { opacity: 0; transform: translateY(16px) scale(0.96) }`.
   pub const VIEW_OFFSET: f32 = css(16.0);
   pub const VIEW_SCALE_FROM: f32 = 0.96;
 
-  /// `--hl`, `background-color`, `color`: `.18s ease` (`styles.css:7509`, which wins with `!important` over the `70ms`/`100ms` of
-  /// `styles.css:131-147`). Measured on `08b-survol-bouton`: fade ends at 180 ms.
+  /// `--hl`, `background-color`, `color`: `.18s ease` (which wins with `!important` over the general
+  /// `70ms`/`100ms` rule). Measured on `08b-survol-bouton`: fade ends at 180 ms.
   pub const HOVER_MS: f32 = 180.0;
   /// `ease` : `cubic-bezier(0.25, 0.1, 0.25, 1)`.
   pub const HOVER_CURVE: [f32; 4] = [0.25, 0.1, 0.25, 1.0];
-  /// `border-radius .22s cubic-bezier(.2, 0, 0, 1)` (`styles.css:7509`).
+  /// `border-radius .22s cubic-bezier(.2, 0, 0, 1)`.
   pub const RADIUS_MS: f32 = 220.0;
   pub const RADIUS_CURVE: [f32; 4] = [0.2, 0.0, 0.0, 1.0];
-  /// `.sp-card-cover { transition: transform 180ms ease }` (`styles.css:9371-9379`), `translateY(-2px)` on hover (`9380`).
+  /// `.sp-card-cover { transition: transform 180ms ease }`, `translateY(-2px)` on hover.
   pub const CARD_MS: f32 = 180.0;
   pub const CARD_CURVE: [f32; 4] = HOVER_CURVE;
   /// `html` and `body`: `transition: background-color var(--transition-emphasized), color var(--transition-emphasized)`; the variable
-  /// is `400ms cubic-bezier(0.2, 0, 0, 1)` (`styles.css:80`, `112-122`). Measured on `13-theme-titre`: background from `#0f0f0f` to `#0d0d0d`,
+  /// is `400ms cubic-bezier(0.2, 0, 0, 1)`. Measured on `13-theme-titre`: background from `#0f0f0f` to `#0d0d0d`,
   /// start at 308 ms of the `samples.json` clock, end at 708.6 ms.
   pub const THEME_BODY_MS: f32 = 400.0;
   pub const THEME_BODY_CURVE: [f32; 4] = [0.2, 0.0, 0.0, 1.0];
-  /// `.btn-play-pause`: `background-color 150ms ease !important` (`styles.css:3059`). Measured: from `rgb(182, 198, 201)` to
+  /// `.btn-play-pause`: `background-color 150ms ease !important`. Measured: from `rgb(182, 198, 201)` to
   /// `rgb(212, 172, 170)` between 308 and 460 ms.
   pub const THEME_PLAY_MS: f32 = 150.0;
   pub const THEME_PLAY_CURVE: [f32; 4] = [0.25, 0.1, 0.25, 1.0];
@@ -2371,40 +2282,40 @@ pub mod motion {
 pub mod touch {
   use super::css;
 
-  /// `.ripple { animation: rippleOut .55s cubic-bezier(.2, 0, 0, 1) forwards }` (`styles.css:7503`). A single pair of keyframes
-  /// (`0%` and `100%`, `styles.css:7504`): the curve covers the whole path, for the scale as for the opacity.
+  /// `.ripple { animation: rippleOut .55s cubic-bezier(.2, 0, 0, 1) forwards }`. A single pair of keyframes
+  /// (`0%` and `100%`): the curve covers the whole path, for the scale as for the opacity.
   pub const RIPPLE_MS: f32 = 550.0;
   pub const RIPPLE_CURVE: [f32; 4] = [0.2, 0.0, 0.0, 1.0];
-  /// `@keyframes rippleOut` : `0% { transform: scale(0); opacity: .16 }` vers `100% { scale(1); opacity: 0 }` (`styles.css:7504`).
+  /// `@keyframes rippleOut` : `0% { transform: scale(0); opacity: .16 }` vers `100% { scale(1); opacity: 0 }`.
   pub const RIPPLE_ALPHA: f32 = 0.16;
-  /// `.ripple { filter: blur(2px) }` (`styles.css:7503`): standard deviation of the Gaussian blur, in CSS pixels.
+  /// `.ripple { filter: blur(2px) }`: standard deviation of the Gaussian blur, in CSS pixels.
   pub const RIPPLE_BLUR: f32 = css(2.0);
   /// Offsets (in standard deviations) of the five discs approximating the blurred edge: quantiles 10, 30, 50, 70 and 90 % of a normal law,
   /// each disc carrying the same fifth of the opacity.
   pub const RIPPLE_EDGE: [f32; 5] = [-1.2816, -0.5244, 0.0, 0.5244, 1.2816];
-  /// `PRESS_MIN = 180`: minimum duration of the `.pressed` class (`app.js:2607`).
+  /// `PRESS_MIN = 180`: minimum duration of the `.pressed` class.
   pub const PRESS_MIN_MS: f32 = 180.0;
-  /// `.pressed { background-color: on-surface 12 %; transition: background-color 150ms ease }` (`styles.css:6239-6246`, `149-156`) is overridden
-  /// by `:is(.btn-pill-primary, ..., .btn-icon-pill, ...)`: `background-color .18s ease !important` (`styles.css:7508-7509`). All the buttons
+  /// `.pressed { background-color: on-surface 12 %; transition: background-color 150ms ease }` is overridden
+  /// by `:is(.btn-pill-primary, ..., .btn-icon-pill, ...)`: `background-color .18s ease !important`. All the buttons
   /// of riff-rs are in this list, so 180 ms `ease`, like `motion::HOVER`.
   pub const PRESS_MS: f32 = 180.0;
   pub const PRESS_CURVE: [f32; 4] = [0.25, 0.1, 0.25, 1.0];
-  /// `.pressed` background: `on-surface` at 12 % (`styles.css:6244`), then `--hl: 12%` on the layer (`styles.css:7523`).
+  /// `.pressed` background: `on-surface` at 12 %, then `--hl: 12%` on the layer.
   pub const PRESS_SHARE: f32 = 0.12;
-  /// `--hl` on button hover: 8 % (`styles.css:7516`).
+  /// `--hl` on button hover: 8 %.
   pub const HOVER_SHARE: f32 = 0.08;
-  /// `.setting-item:hover { --hl: 4% }` (`styles.css:7520`, in `@media (hover: hover)`, `styles.css:7517`): `on-surface` at 4 % over the background
-  /// of the row. `.setting-item` is in the `:is(...)` list of `styles.css:7507`: `--hl` follows `.18s ease` (`styles.css:7509`, like
-  /// `motion::HOVER`) and `body.perf` cuts the transition (`styles.css:7541`). No animated radius or ripple: the radius list (`7511-7515`)
+  /// `.setting-item:hover { --hl: 4% }` (in `@media (hover: hover)`): `on-surface` at 4 % over the background
+  /// of the row. `.setting-item` is in the `:is(...)` list: `--hl` follows `.18s ease` (like
+  /// `motion::HOVER`) and `body.perf` cuts the transition. No animated radius or ripple: the radius list
   /// does not contain `.setting-item`.
   pub const SETTING_HOVER_SHARE: f32 = 0.04;
-  /// Pill radius: `28px` at rest, `18px` on hover (`styles.css:7511`, `7519`), in CSS pixels.
+  /// Pill radius: `28px` at rest, `18px` on hover, in CSS pixels.
   pub const PILL_REST: f32 = css(28.0);
   pub const PILL_HOVER: f32 = css(18.0);
-  /// Round buttons: `50%` at rest, `40%` on hover (`styles.css:7514`, `7520`).
+  /// Round buttons: `50%` at rest, `40%` on hover.
   pub const ROUND_REST: f32 = 0.5;
   pub const ROUND_HOVER: f32 = 0.4;
-  /// `.btn-pill-primary` and `.btn-outline-pill`: `height: 40px` (`styles.css:3314`, `3329`); `border-radius: 28px` is then capped at 20 px.
+  /// `.btn-pill-primary` and `.btn-outline-pill`: `height: 40px`; `border-radius: 28px` is then capped at 20 px.
   pub const PILL_HEIGHT: f32 = css(40.0);
 }
 
@@ -2420,43 +2331,43 @@ pub mod button_outline {
   pub const HOVER_ALPHA: f32 = 0.6;
 }
 
-/// `m3FadeUp` entries (`styles.css:1016-1019`): `from { opacity: 0; transform: translateY(10px) }` to the rest state, curve
+/// `m3FadeUp` entries: `from { opacity: 0; transform: translateY(10px) }` to the rest state, curve
 /// `cubic-bezier(0.2, 0, 0, 1)` for all uses. Durations in ms.
 pub mod fade_up {
   use super::css;
 
   pub const CURVE: [f32; 4] = [0.2, 0.0, 0.0, 1.0];
-  /// `translateY(10px)` of the start frame (`styles.css:1017`).
+  /// `translateY(10px)` of the start frame.
   pub const OFFSET: f32 = css(10.0);
-  /// `.track-row` : `animation: m3FadeUp 350ms ... backwards` (`styles.css:1590`).
+  /// `.track-row` : `animation: m3FadeUp 350ms ... backwards`.
   pub const ROW_MS: f32 = 350.0;
-  /// `.track-row:nth-child(n) { animation-delay }`: 30 ms per rank, ranks 1 to 8 (`styles.css:1605-1612`), 0 beyond.
+  /// `.track-row:nth-child(n) { animation-delay }`: 30 ms per rank, ranks 1 to 8, 0 beyond.
   pub const ROW_STEP_MS: f32 = 30.0;
   pub const ROW_STAGGERED: usize = 8;
-  /// `.track-row { transform: none !important }` (`styles.css:1588`): an author `!important` declaration overrides an
+  /// `.track-row { transform: none !important }`: an author `!important` declaration overrides an
   /// animation, so the translation is never applied; only the opacity animates.
   pub const ROW_OFFSET: f32 = 0.0;
-  /// `.search-artist-card`: `m3FadeUp 260ms ... both` (`styles.css:1507`), without offset.
+  /// `.search-artist-card`: `m3FadeUp 260ms ... both`, without offset.
   pub const ARTIST_MS: f32 = 260.0;
-  /// `.playlist-pick-item`: `m3FadeUp 200ms ... backwards` (`styles.css:3995`), offset `idx * 25ms` (`app.js:13543`).
+  /// `.playlist-pick-item`: `m3FadeUp 200ms ... backwards`, offset `idx * 25ms`.
   pub const PICK_MS: f32 = 200.0;
   pub const PICK_STEP_MS: f32 = 25.0;
 }
 
 /// Lyrics scrolling and active line transition (`15-paroles`). Durations in ms, `cubic-bezier` curves.
 pub mod lyrics {
-  /// `.lyric-line { opacity: 0.48 }`: opacity of an inactive line (`styles.css:2558`).
+  /// `.lyric-line { opacity: 0.48 }`: opacity of an inactive line.
   pub const LINE_OPACITY: f32 = 0.48;
-  /// `applyLyricsEase`: `--lyric-duration` is `0.48 s` for `inout`, `0.45 s` for the other curves
-  /// (`app.js:6160-6161`); it drives the `transition: opacity, transform` of `.lyric-line` (`styles.css:2562`).
+  /// `applyLyricsEase`: `--lyric-duration` is `0.48 s` for `inout`, `0.45 s` for the other curves;
+  /// it drives the `transition: opacity, transform` of `.lyric-line`.
   pub const DURATION_INOUT_MS: f32 = 480.0;
   pub const DURATION_OTHER_MS: f32 = 450.0;
-  /// `animateLyricsScroll` : `Math.max(160, Math.min(480, 320 + |delta| * 0.28)) / speed` (`app.js:6181`).
+  /// `animateLyricsScroll` : `Math.max(160, Math.min(480, 320 + |delta| * 0.28)) / speed`.
   pub const SCROLL_BASE_MS: f32 = 320.0;
   pub const SCROLL_PER_PX: f32 = 0.28;
   pub const SCROLL_MIN_MS: f32 = 160.0;
   pub const SCROLL_MAX_MS: f32 = 480.0;
-  /// `LYRIC_EASINGS[...].css`: `--lyric-ease` curves applied to the CSS transitions (`app.js:6139-6147`). `linear`: `None`.
+  /// `LYRIC_EASINGS[...].css`: `--lyric-ease` curves applied to the CSS transitions. `linear`: `None`.
   pub const CURVE_INOUT: [f32; 4] = [0.786, 0.648, 0.0, 0.935];
   pub const CURVE_QUAD: [f32; 4] = [0.45, 0.0, 0.55, 1.0];
   pub const CURVE_SINE: [f32; 4] = [0.37, 0.0, 0.63, 1.0];
@@ -2465,31 +2376,31 @@ pub mod lyrics {
   pub const CURVE_EXPO: [f32; 4] = [0.16, 1.0, 0.3, 1.0];
 }
 
-/// Droplet notification (`.riff-toast`, `styles.css:4622-4723`, `app.js:455-549`), in screen pixels.
+/// Droplet notification, in screen pixels.
 pub mod toast {
   use super::{Color, css};
 
   /// Vertical offset of the text, in screen pixels. Measured on `03-toast`: Riff's text occupies rows 12 to 24 of the
   /// capture area, iced's 13 to 25 (Chromium and iced do not place the text line the same way).
   pub const TEXT_NUDGE: f32 = -1.0;
-  /// `--trb`: radius of the concave `::before`/`::after` corners (`styles.css:4648`, `4669-4671`).
+  /// `--trb`: radius of the concave `::before`/`::after` corners.
   pub const FILLET: f32 = css(18.0);
-  /// `padding: 10px 22px 12px 22px` (`styles.css:4653`).
+  /// `padding: 10px 22px 12px 22px`.
   pub const PADDING_TOP: f32 = css(10.0);
   pub const PADDING_BOTTOM: f32 = css(12.0);
   pub const PADDING_X: f32 = css(22.0);
-  /// `min-width` and `max-width` (`styles.css:4651-4652`).
+  /// `min-width` and `max-width`.
   pub const MIN_WIDTH: f32 = css(220.0);
   pub const MAX_WIDTH: f32 = css(460.0);
-  /// `border-radius: 0 0 22px 22px` (`styles.css:4654`).
+  /// `border-radius: 0 0 22px 22px`.
   pub const RADIUS: f32 = css(22.0);
-  /// `gap` between the icon and the text (`styles.css:4660`).
+  /// `gap` between the icon and the text.
   pub const GAP: f32 = css(12.0);
-  /// Icon SVG: 18 px, viewBox 24 (`app.js:488-497`).
+  /// Icon SVG: 18 px, viewBox 24.
   pub const ICON: f32 = css(18.0);
-  /// `.toast-text` : 14 px, graisse 500 (`styles.css:4683-4691`).
+  /// `.toast-text` : 14 px, graisse 500.
   pub const TEXT: f32 = css(14.0);
-  /// `.toast-text { max-width: 420px }` (`styles.css:4689`).
+  /// `.toast-text { max-width: 420px }`.
   pub const TEXT_MAX_WIDTH: f32 = css(420.0);
   /// Word "Undo" after the message: space before it, then padding, radius and opacity of its hover background.
   pub const UNDO_GAP: f32 = css(16.0);
@@ -2497,114 +2408,112 @@ pub mod toast {
   pub const UNDO_PAD_Y: f32 = css(4.0);
   pub const UNDO_RADIUS: f32 = css(8.0);
   pub const UNDO_HOVER_ALPHA: f32 = 0.14;
-  /// Color of the `success` icon (`styles.css:4707`) and `warning` (`4715`).
+  /// Color of the `success` icon and `warning`.
   pub const SUCCESS: Color = Color::from_rgb8(0x38, 0x8e, 0x3c);
   pub const WARNING: Color = Color::from_rgb8(0xf9, 0xa8, 0x25);
-  /// `.riff-share-spinner-toast`: 44 px box, 14 px bottom radius (`styles.css:9707-9714`).
+  /// `.riff-share-spinner-toast`: 44 px box, 14 px bottom radius.
   pub const SPINNER_BOX: f32 = css(44.0);
   pub const SPINNER_RADIUS: f32 = css(14.0);
-  /// Toast `.g-spinner`: 20 px (`app.js:10481`).
+  /// Toast `.g-spinner`: 20 px.
   pub const SPINNER_SIZE: f32 = css(20.0);
-  /// `box-shadow: 0 4px 16px rgba(0, 0, 0, 0.4)` (`styles.css:9715`): offset, blur, opacity.
+  /// `box-shadow: 0 4px 16px rgba(0, 0, 0, 0.4)`: offset, blur, opacity.
   pub const SPINNER_SHADOW_OFFSET: f32 = css(4.0);
   pub const SPINNER_SHADOW_BLUR: f32 = css(16.0);
   pub const SPINNER_SHADOW_ALPHA: f32 = 0.4;
-  /// `dropletToastIn`: 340 ms, `cubic-bezier(0.22, 1.35, 0.36, 1)`, keyframe at 65 % (`styles.css:4666`, `4672`).
+  /// `dropletToastIn`: 340 ms, `cubic-bezier(0.22, 1.35, 0.36, 1)`, keyframe at 65 %.
   pub const ENTER_MS: u64 = 340;
   pub const ENTER_CURVE: [f32; 4] = [0.22, 1.35, 0.36, 1.0];
   pub const ENTER_KEY: f32 = 0.65;
-  /// `dropletToastOut` : 200 ms, `cubic-bezier(0.4, 0, 1, 1)` (`styles.css:4668`, `4673`).
+  /// `dropletToastOut` : 200 ms, `cubic-bezier(0.4, 0, 1, 1)`.
   pub const LEAVE_MS: u64 = 200;
   pub const LEAVE_CURVE: [f32; 4] = [0.4, 0.0, 1.0, 1.0];
-  /// Spinner toast removal, 180 ms after `.leaving` (`app.js:10485`).
+  /// Spinner toast removal, 180 ms after `.leaving`.
   pub const SPINNER_LEAVE_MS: u64 = 180;
-  /// Minimum remaining time after a hover: `if (remaining < 500) remaining = 500` (`app.js:537`).
+  /// Minimum remaining time after a hover: `if (remaining < 500) remaining = 500`.
   pub const HOVER_FLOOR_MS: u64 = 500;
 }
 
-/// Playbar cover halo `#m3c-canvas`: `m3cLoop` loop and `m3cDraw` drawing (`app.js:16768-16990`).
+/// Playbar cover halo `#m3c-canvas`: `m3cLoop` loop and `m3cDraw` drawing.
 pub mod halo {
   /// `m3cLoop` advances one step per screen frame (`requestAnimationFrame`): the hover and speed approaches are
-  /// `value += (target - value) * factor` at each frame (`app.js:16961`, `16968`), independent of the elapsed time.
+  /// `value += (target - value) * factor` at each frame, independent of the elapsed time.
   /// Based on 240 Hz (screen and reference captures, samples every 4.1 ms). riff-rs computes
   /// them over time: after `dt` ms, `rest = (1 - factor)^(dt / FRAME_MS)`, which gives back Riff's step at 240 Hz and
   /// stays consistent at 60 Hz. The stop thresholds (value stuck to the target) are kept.
   pub const FRAME_MS: f64 = 1000.0 / 240.0;
-  /// Hover: `hoverProgress` toward 1 or 0, factor 0.2, stop under 0.002 (`app.js:16958-16964`).
+  /// Hover: `hoverProgress` toward 1 or 0, factor 0.2, stop under 0.002.
   pub const HOVER_FACTOR: f32 = 0.2;
   pub const HOVER_EPSILON: f32 = 0.002;
-  /// `hoverScale = 1 + hoverProgress * 0.16` and `hoverLift = hoverProgress * 4` CSS pixels (`app.js:16863-16864`).
+  /// `hoverScale = 1 + hoverProgress * 0.16` and `hoverLift = hoverProgress * 4` CSS pixels.
   pub const HOVER_SCALE: f32 = 0.16;
   pub const HOVER_LIFT: f32 = 4.0;
-  /// Rotation speed `rotRate` toward `targetRate` (1 when playing, 0.25 when paused), factor 0.1, stop under 0.01
-  /// (`app.js:16791`, `16966-16971`).
+  /// Rotation speed `rotRate` toward `targetRate` (1 when playing, 0.25 when paused), factor 0.1, stop under 0.01.
   pub const RATE_FACTOR: f32 = 0.1;
   pub const RATE_EPSILON: f32 = 0.01;
-  pub const RATE_PLAYING: f32 = 1.0;
   pub const RATE_PAUSED: f32 = 0.25;
-  /// One turn in 14 s at speed 1 (`baseSpeed`, `app.js:16977`), no 64 ms cap (`app.js:16974`).
+  /// One turn in 14 s at speed 1 (`baseSpeed`), no 64 ms cap.
   pub const TURN_MS: f32 = 14_000.0;
   pub const MAX_STEP_MS: f32 = 64.0;
-  /// `phase += 0.0075 * delta`, during playback only (`app.js:16980`).
+  /// `phase += 0.0075 * delta`, during playback only.
   pub const PHASE_PER_MS: f32 = 0.0075;
   /// `shapes.js:305-306`: a shape is held 2000 ms from the start of the period, the transition takes 1250
-  /// (`m3cShapeRadii`, `app.js:16856-16861`). Rounding tolerance on the sum of the 1000/240 ms steps.
+  /// (`m3cShapeRadii`). Rounding tolerance on the sum of the 1000/240 ms steps.
   pub const HOLD_MS: f64 = 2000.0;
   pub const MORPH_MS: f64 = 1250.0;
   pub const CLOCK_TOLERANCE_MS: f64 = 1e-6;
-  /// `m3cDraw`: ring steps, starting at the top, wave of 26 lobes with 1.5 px amplitude (`app.js:16921`, `16926`, `16947`).
+  /// `m3cDraw`: ring steps, starting at the top, wave of 26 lobes with 1.5 px amplitude.
   pub const RING_STEPS: usize = 240;
   pub const WAVE_LOBES: f32 = 26.0;
   pub const WAVE_AMPLITUDE: f32 = 1.5;
-  /// `setLineDash([0.1, 5.5])` at `globalAlpha = 0.4` for the remaining part (`app.js:16930`, `16932`): a round dot every
+  /// `setLineDash([0.1, 5.5])` at `globalAlpha = 0.4` for the remaining part: a round dot every
   /// 5.6 px of the ring, cut by hand (no `LineDash`).
   pub const DASH_LENGTH: f32 = 0.1;
   pub const DASH_PITCH: f32 = 5.6;
   pub const REST_ALPHA: f32 = 0.4;
-  /// Image : `ceil(cover * 1,06)` (`app.js:16910`).
+  /// Image : `ceil(cover * 1,06)`.
   pub const IMAGE_SCALE: f32 = 1.06;
 }
 
-/// Morphing-shape spinners `.m3-btn-shape-spinner` (`app.js:9944-9980`, `shapes.js:465-475`), playback button included.
+/// Morphing-shape spinners `.m3-btn-shape-spinner` (`shapes.js:465-475`), playback button included.
 pub mod shape_spinner {
   use super::css;
 
-  /// `STEP_MS`: a shape fades into the next one in 1.2 s (`app.js:9950`).
+  /// `STEP_MS`: a shape fades into the next one in 1.2 s.
   pub const STEP_MS: u64 = 1200;
-  /// Full turn in 3 s on the page clock: `(now % 3000) / 3000` (`app.js:9963`).
+  /// Full turn in 3 s on the page clock: `(now % 3000) / 3000`.
   pub const TURN_MS: u64 = 3000;
   /// A drawn shape avoids the last 3 of the history, capped at 10 (`shapes.js:467-471`).
   pub const RECENT: usize = 3;
   pub const HISTORY: usize = 10;
-  /// One sample in four is drawn (`app.js:9965`).
+  /// One sample in four is drawn.
   pub const SAMPLE_STEP: usize = 4;
-  /// `viewBox="-180 -180 360 360"` (`index.html:2828`).
+  /// `viewBox="-180 -180 360 360"`.
   pub const VIEW_BOX: f32 = 360.0;
-  /// `#playbar-spinner` : 30 x 30 (`index.html:2828`).
+  /// `#playbar-spinner` : 30 x 30.
   pub const PLAY_SIZE: f32 = css(30.0);
-  /// Debounce before `.buffering` and the spinner (`app.js:14053`).
+  /// Debounce before `.buffering` and the spinner.
   pub const PLAY_DEBOUNCE_MS: u64 = 500;
-  /// `transition: opacity 260ms, transform 260ms cubic-bezier(0.2, 0, 0, 1)` of the icon (`styles.css:3137`, `3147`).
+  /// `transition: opacity 260ms, transform 260ms cubic-bezier(0.2, 0, 0, 1)` of the icon.
   pub const PLAY_FADE_MS: u64 = 260;
   pub const PLAY_FADE_CURVE: [f32; 4] = [0.2, 0.0, 0.0, 1.0];
-  /// `.buffering #play-icon { transform: scale(0.65) }` (`styles.css:3150-3152`).
+  /// `.buffering #play-icon { transform: scale(0.65) }`.
   pub const PLAY_ICON_SCALE: f32 = 0.65;
 }
 
-/// `.g-spinner` (`styles.css:6248-6251`): `g-rot` and `g-dash` values, in Riff's 48 viewBox.
+/// `.g-spinner`: `g-rot` and `g-dash` values, in Riff's 48 viewBox.
 pub mod g_spinner {
-  /// Duration of `g-rot` (linear) and `g-dash`, in milliseconds (`styles.css:6248`, `6249`).
+  /// Duration of `g-rot` (linear) and `g-dash`, in milliseconds.
   pub const PERIOD_MS: u64 = 1400;
-  /// `ease-in-out`: `cubic-bezier(0.42, 0, 0.58, 1)`, applied to each interval of `g-dash` (`styles.css:6249`).
+  /// `ease-in-out`: `cubic-bezier(0.42, 0, 0.58, 1)`, applied to each interval of `g-dash`.
   pub const DASH_CURVE: [f32; 4] = [0.42, 0.0, 0.58, 1.0];
-  /// `viewBox="0 0 48 48"`, `r="20"`, `stroke-width: 4` (`app.js:10481`, `styles.css:6249`).
+  /// `viewBox="0 0 48 48"`, `r="20"`, `stroke-width: 4`.
   pub const VIEW_BOX: f32 = 48.0;
   pub const RADIUS: f32 = 20.0;
   pub const STROKE: f32 = 4.0;
-  /// Keyframes of `g-dash`: `stroke-dasharray` 1 then 90 (`styles.css:6251`).
+  /// Keyframes of `g-dash`: `stroke-dasharray` 1 then 90.
   pub const DASH_START: f32 = 1.0;
   pub const DASH_END: f32 = 90.0;
-  /// `stroke-dashoffset` at 50 % then at 100 % (`styles.css:6251`).
+  /// `stroke-dashoffset` at 50 % then at 100 %.
   pub const OFFSET_MID: f32 = -35.0;
   pub const OFFSET_END: f32 = -124.0;
 }

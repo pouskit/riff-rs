@@ -1,4 +1,4 @@
-//! `rippleOut` ripple of a button (`styles.css:7502-7504`, `app.js:2622-2638`) and press and hover messages of the [`Focus`] widget.
+//! `rippleOut` ripple of a button and press and hover messages of the [`Focus`] widget.
 //!
 //! iced 0.14 only clips to rectangles and blurs nothing: the rounded clip of `.ripple-host` (`overflow: hidden` with
 //! `border-radius: inherit`) is done in geometry, by the exact intersection of the disc and the rounded rectangle, and the
@@ -26,7 +26,7 @@ pub struct Touch<'a, Message> {
   pub(crate) press: Box<dyn Fn(Point, Size) -> Message + 'a>,
   pub(crate) release: Message,
   pub(crate) ripples: Vec<RipplePose>,
-  /// The button's `currentColor` (`styles.css:7503`).
+  /// The button's `currentColor`.
   pub(crate) color: Box<dyn Fn(&Theme) -> Color + 'a>,
   /// Current corner radius of the button: that of `border-radius: inherit`.
   pub(crate) radius: f32,
@@ -69,7 +69,7 @@ impl<'a, Message: Touchable + 'a> Touch<'a, Message> {
     })
   }
 
-  /// Animated hover of `key`: background, `--hl` layer and radius (`styles.css:7505-7524`).
+  /// Animated hover of `key`: background, `--hl` layer and radius.
   #[must_use]
   pub fn hover(mut self, key: ControlKey) -> Self {
     let fallback = self.release.clone();
@@ -247,7 +247,7 @@ pub fn draw_ripples<Renderer>(
     });
     frame.fill(&path, Fill::from(tint));
   }
-  // `.ripple-host` is the button's last child (`app.js:2630`): the ripple is painted over the label and icon. iced paints the
+  // `.ripple-host` is the button's last child: the ripple is painted over the label and icon. iced paints the
   // text after the geometry of the same layer, so the ripple has its own layer; it is opened only if a ripple is visible (rule 8:
   // never an empty layer), and its frame overflows by 1 px so the clip's rounding does not trim the softened edge.
   renderer.with_layer(bounds.expand(1.0), |renderer| {

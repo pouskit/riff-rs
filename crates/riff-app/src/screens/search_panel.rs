@@ -1,5 +1,5 @@
 //! Panel under the search pill: the library, the search history and the ideas of YouTube. It started as Riff's
-//! `#search-history-panel` (`initSearchHistory`, `app.js:10098-10246`, `styles.css:11003-11081`). The dimensions are
+//! `#search-history-panel` (`initSearchHistory`). The dimensions are
 //! pixels CSS convertis par [`tokens::css`] ; voir [`tokens::search`].
 
 use super::chrome::{PLAYER_HEIGHT, tip};

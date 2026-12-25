@@ -1,5 +1,5 @@
-//! View that opens (`m3ContainerOpen`, `styles.css:1009-1011`): translation and scale around the top center (`transform-origin:
-//! center top`, `styles.css:995`), content clipped to the screen area. iced has no group opacity: the fade is a veil of the
+//! View that opens (`m3ContainerOpen`): translation and scale around the top center (`transform-origin:
+//! center top`), content clipped to the screen area. iced has no group opacity: the fade is a veil of the
 //! background color, drawn on top with the remaining opacity, exact on a plain background (see `App::view`).
 //! At rest (`pose` is `None`), the content is drawn as is, without layer or transform.
 //! `pop`: variant for modal windows (settings card, `transform: scale() translateY()` around the center): origin at the

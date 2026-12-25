@@ -1,8 +1,8 @@
-//! Page artiste `#view-artist` de Riff 44.1.1 (`index.html:790-857`, `app.js:11885-12196`,
-//! `styles.css:1779-2135`): full-width banner with the back button, the Follow, Block and Bio buttons,
+//! Page artiste `#view-artist` de Riff 44.1.1:
+//! full-width banner with the back button, the Follow, Block and Bio buttons,
 //! the name, the "verified" badge and the monthly listeners. Below, the sections of the YouTube Music page: "Popular
 //! Songs", "Albums", "Singles & EPs", "Videos", "Playlists" and "Fans might also like". The page scrolls as one
-//! block, with no visible bar (`styles.css:1786`, `1797`). See [`tokens::artist`].
+//! block, with no visible bar. See [`tokens::artist`].
 //!
 //! The back button blur (`backdrop-filter`) and the image mask (`mask-image`) do not exist in iced:
 //! the first is a 55 % black background, the second is approximated by `opacity(0,8)` of the image and the `::after` gradient, opaque at the bottom.

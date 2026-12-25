@@ -432,7 +432,6 @@ pub enum LastfmVaultItem {
 /// Messages for these screens.
 #[derive(Debug, Clone)]
 pub enum ManageMessage {
-  OpenTools,
   InstallTools,
   CopyBrew,
   OpenToolsFolder,
@@ -1243,11 +1242,6 @@ impl App {
   /// Messages of the management screens.
   pub fn update_manage(&mut self, message: ManageMessage) -> Vec<Effect> {
     match message {
-      ManageMessage::OpenTools => {
-        let mut effects = self.open_modal(Modal::Tools);
-        effects.push(tools_status_read());
-        effects
-      }
       ManageMessage::InstallTools => {
         let wanted = self.tools_wanted();
         let names: Vec<&str> = wanted.iter().map(|tool| tool.name()).collect();

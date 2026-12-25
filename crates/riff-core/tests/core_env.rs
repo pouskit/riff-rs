@@ -7,7 +7,7 @@ use riff_core::reply::{Method, Params, Reply};
 use riff_core::secrets::MemoryStore;
 use riff_core::services::playback::PLAYABLE;
 use riff_core::services::spotify;
-use riff_core::{config, dispatch, library, paths, storage};
+use riff_core::{config, dispatch, library, paths};
 use serde_json::{Map, Value, json};
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -35,7 +35,7 @@ fn root() -> PathBuf {
       // macOS resolves the config folder from the home folder: never the real one.
       #[cfg(unix)]
       std::env::set_var("HOME", dir.join("home"));
-      // `storage` goes through the system vault: never the one with the real tokens.
+      // Never the system vault entries that hold the real tokens.
       std::env::set_var(
         "RIFF_KEYRING_SERVICE",
         format!("riff-rs-core-env-{}", std::process::id()),
@@ -60,17 +60,6 @@ fn json_body(reply: Reply) -> Value {
   match reply {
     Reply::Json { body, .. } => body,
     other => panic!("expected Reply::Json, got {other:?}"),
-  }
-}
-
-fn with_query(pairs: &[(&str, &str)]) -> Params {
-  let query: HashMap<String, String> = pairs
-    .iter()
-    .map(|(k, v)| (k.to_string(), v.to_string()))
-    .collect();
-  Params {
-    query,
-    ..Params::default()
   }
 }
 
@@ -111,45 +100,6 @@ async fn invalid_app_state_is_rejected_without_changing_anything() {
     400
   );
   assert_eq!(core.current_app_state(), json!({}));
-}
-
-#[tokio::test]
-async fn spotify_authorize_url_carries_the_oauth_state_and_the_local_redirect() {
-  let core = new_core();
-  let client_id = "0123456789abcdef0123456789abcdef";
-  let body = json_body(
-    spotify::auth_start(&core, with_query(&[("clientId", client_id)]))
-      .await
-      .unwrap(),
-  );
-  let url = body["url"].as_str().unwrap();
-  assert!(url.contains("&state="), "state parameter missing: {url}");
-  assert!(!url.contains("&core="), "parameter renamed: {url}");
-  assert_eq!(
-    body["redirectUri"],
-    json!(format!("{BASE}/api/spotify-callback"))
-  );
-}
-
-#[tokio::test]
-async fn cached_track_url_uses_the_local_base() {
-  let core = new_core();
-  std::fs::create_dir_all(paths::tracks_dir()).unwrap();
-  std::fs::write(
-    paths::tracks_dir().join("cachedtrack1.mp3"),
-    vec![0u8; 70_000],
-  )
-  .unwrap();
-  let body = json_body(
-    library::check_cache(&core, with_query(&[("id", "cachedtrack1")]))
-      .await
-      .unwrap(),
-  );
-  assert_eq!(body["cached"], json!(true));
-  assert_eq!(
-    body["streamUrl"],
-    json!(format!("{BASE}/api/local-track?id=cachedtrack1"))
-  );
 }
 
 /// The old Riff cached WebM and Opus files.
@@ -213,33 +163,6 @@ fn startup_config_merges_patches() {
   let merged = config::read_startup_config();
   assert_eq!(merged["minimized"], json!(true));
   assert_eq!(merged["autostart"], json!(false));
-}
-
-#[test]
-fn storage_round_trips_and_refuses_what_is_not_an_object() {
-  root();
-  let data = json!({ "riff_theme": "dark" });
-  assert!(storage::write_storage_disk(&data));
-  assert_eq!(storage::read_storage_disk(), Some(data));
-  assert!(!storage::write_storage_disk(&json!([1, 2])));
-  storage::write_cache_disk(&json!({ "k": 1 }));
-  assert_eq!(storage::read_cache_disk(), Some(json!({ "k": 1 })));
-}
-
-#[test]
-fn saved_track_metadata_has_a_clean_url() {
-  let core = new_core();
-  let mut extra = Map::new();
-  extra.insert(
-    "url".to_string(),
-    json!("https://www.youtube.com/watch?v=abc&si=x"),
-  );
-  core.save_track_metadata_entry("cleanurltrack", extra);
-  let saved = core.sync_metadata_from_disk();
-  assert_eq!(
-    saved["cleanurltrack"]["url"],
-    json!("https://www.youtube.com/watch?v=abc")
-  );
 }
 
 #[tokio::test]
@@ -315,10 +238,13 @@ async fn start_login_opens_an_ephemeral_loopback_listener_with_pkce_and_state() 
 #[tokio::test]
 async fn start_login_refuses_an_invalid_client_id() {
   let core = new_core();
-  assert_eq!(
-    spotify::start_login(&core, "court").await,
-    Err(spotify::LoginError::InvalidClientId)
-  );
+  for id in ["", "court", "zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz"] {
+    assert_eq!(
+      spotify::start_login(&core, id).await,
+      Err(spotify::LoginError::InvalidClientId),
+      "{id:?}"
+    );
+  }
 }
 
 #[tokio::test]
@@ -341,7 +267,7 @@ async fn dispatch_replies_404_to_a_forbidden_method() {
   let core = new_core();
   for (method, path) in [
     (Method::Get, "/api/state"),
-    (Method::Post, "/api/audio-output-info"),
+    (Method::Post, "/api/ytm/search"),
     (Method::Other, "/api/i18n-batch"),
   ] {
     let reply = dispatch::call(&core, method, path, Params::default())
@@ -409,12 +335,6 @@ async fn library_entries_cannot_reach_files_outside_the_library_folder() {
   lib.insert("evil-b".into(), json!({ "file": "../victim é.txt" }));
   core.save_library(&lib);
 
-  for id in ["evil-a", "evil-b"] {
-    let reply = library::library_file(&core, with_query(&[("id", id)]))
-      .await
-      .expect("reply");
-    assert!(matches!(reply, Reply::Text { status: 404, .. }), "{id}");
-  }
   let params = Params {
     body: Bytes::from_static(br#"{"ids":["evil-a","evil-b"]}"#),
     ..Params::default()

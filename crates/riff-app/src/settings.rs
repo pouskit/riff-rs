@@ -18,17 +18,17 @@ use std::sync::{Mutex, PoisonError};
 
 const FILE_NAME: &str = "native-settings.json";
 const DEFAULT_LANG: &str = "en";
-/// Accent of a fresh Riff: the migration `riff_defaults_v44_hue246` (`app.js:592-597`) sets it, like
-/// the initial value of `state.themeAccent` (`app.js:817`).
+/// Accent of a fresh Riff: the migration `riff_defaults_v44_hue246` sets it, like
+/// the initial value of `state.themeAccent`.
 const DEFAULT_ACCENT: &str = "#5247D1";
-/// Brightness of a fresh Riff (`app.js:595` and `:819`).
+/// Brightness of a fresh Riff.
 const DEFAULT_BRIGHTNESS: u8 = 20;
-/// Intensity of a fresh Riff (`app.js:596` and `:818`).
+/// Intensity of a fresh Riff.
 const DEFAULT_INTENSITY: u8 = 85;
 const DEFAULT_PALETTE_STYLE: &str = "classic";
-/// Bornes de `settings-slider-scale` (`index.html:990`).
+/// Bornes de `settings-slider-scale`.
 pub const UI_SCALE_RANGE: (u32, u32) = (80, 130);
-/// Value of `settings-slider-scale` in `index.html`.
+/// Value of `settings-slider-scale` in Riff.
 const DEFAULT_UI_SCALE: u32 = 105;
 const DEFAULT_NICKNAME: &str = "User";
 const DEFAULT_CATEGORY: &str = "appearance";
@@ -215,11 +215,11 @@ pub struct NativeSettings {
   pub discord_status: DiscordStatus,
   /// Activity kept while paused (`riff_rs_discord_paused`); disabled: cleared, as in Riff.
   pub discord_paused: bool,
-  /// Reduce motion (`riff_adv_reduce_motion`, `app.js:1094`). Absent: the system preference, reread at each launch
+  /// Reduce motion (`riff_adv_reduce_motion`). Absent: the system preference, reread at each launch
   /// (`systemPrefersReducedMotion`), comme un Riff vierge.
   #[serde(skip_serializing_if = "Option::is_none")]
   pub reduce_motion: Option<bool>,
-  /// Performance mode (`riff_perf_mode`, `app.js:17167`): absent or other than `1` = disabled.
+  /// Performance mode (`riff_perf_mode`): absent or other than `1` = disabled.
   pub perf_mode: bool,
   /// `Check for updates` button in `About`. No automatic request, whatever this setting.
   pub update_check: bool,
@@ -751,8 +751,7 @@ impl PartialEq for ReadKeys {
   }
 }
 
-/// Riff's `storage.json`, read-only. Read directly: `riff_core::storage::read_storage_disk` may rewrite
-/// the file and read the vault, and this file belongs to Riff (Tauri), which stays usable in parallel.
+/// Riff's `storage.json`, read-only: this file belongs to Riff (Tauri), which stays usable in parallel.
 /// Each key requested by `get` and `text` is recorded: it is the basis of the import report.
 #[derive(Clone, Default, PartialEq)]
 pub struct LegacyStorage {

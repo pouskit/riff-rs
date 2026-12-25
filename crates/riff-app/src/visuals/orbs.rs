@@ -1,4 +1,4 @@
-//! Background orbs of the full-screen view (`.tvk-ambient-blob.b1-b4`, `tvkOrbit1-4`, `styles.css:6323-6384`): four ellipses of the
+//! Background orbs of the full-screen view (`.tvk-ambient-blob.b1-b4`, `tvkOrbit1-4`): four ellipses of the
 //! cover that drift on the `App` clock. The container blur (`filter: blur`) is precomputed in each orb
 //! (`visuals::blur`): iced does not blur a layer, and a blur redone at each frame would cost too much. The drawing receives the elapsed
 //! time, never a clock of its own: the bench renders any instant.
@@ -100,7 +100,7 @@ struct Sprite {
 }
 
 /// The orbs of the moment: for each, the image that fades out (bottom) and the image shown (top) during the 600 ms fade at
-/// cover change (`transition: background-image 600ms ease`, `styles.css:6333`).
+/// cover change (`transition: background-image 600ms ease`).
 #[derive(Debug, Clone)]
 pub struct Orbs {
   sprites: [[Option<Sprite>; 2]; 4],

@@ -1,4 +1,4 @@
-//! Context menu as an overlay: Riff's `.riff-ctx-menu` (`styles.css:10016-10111`).
+//! Context menu as an overlay: Riff's `.riff-ctx-menu`.
 
 use super::OVERLAY_ID;
 use super::focus::focusable;
@@ -81,7 +81,7 @@ pub struct Menu<Message> {
 /// Menu colors, read from the theme scheme (`--md-sys-color-*`).
 #[derive(Debug, Clone, Copy)]
 pub struct Colors {
-  /// `surface-container-high`: background (`styles.css:11020`, opaque when `--ui-alpha` is 100%).
+  /// `surface-container-high`: background (opaque when `--ui-alpha` is 100%).
   pub surface: Color,
   pub on_surface: Color,
   /// `on-surface-variant`: icons at rest.
@@ -156,7 +156,7 @@ fn shown_size(menu: Size, window: Size) -> Size {
   )
 }
 
-/// Menu position (`openTrackContextMenu`, `app.js:10891-10894`): to the left or above the pointer
+/// Menu position (`openTrackContextMenu`): to the left or above the pointer
 /// when 12 px are missing, never less than 8 px from the top or left edge.
 #[must_use]
 pub fn place(position: Point, menu: Size, window: Size) -> Point {
@@ -317,7 +317,7 @@ fn card_at<'a, Message: Clone + 'a>(
   (card.into(), position)
 }
 
-/// Menu that fades out after closing: drawn at `opacity`, without interaction (`pointer-events: none`, `styles.css:10036`).
+/// Menu that fades out after closing: drawn at `opacity`, without interaction (`pointer-events: none`).
 pub fn fading<'a, Message: Clone + 'a>(
   menu: &'a Menu<Message>,
   window: Size,

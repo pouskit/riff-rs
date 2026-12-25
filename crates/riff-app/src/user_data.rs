@@ -892,7 +892,7 @@ pub struct SearchEntry {
 }
 
 impl SearchEntry {
-  /// Row thumbnail: `entry.thumb || getTrackThumbUrl(entry.track)` (`app.js:10165`).
+  /// Row thumbnail: `entry.thumb || getTrackThumbUrl(entry.track)`.
   #[must_use]
   pub fn thumb_url(&self) -> Option<String> {
     non_empty(self.thumb.as_ref())
@@ -910,7 +910,7 @@ impl SearchEntry {
       .unwrap_or(false)
   }
 
-  /// `E` badge (`entry.explicit`, `app.js:10190`).
+  /// `E` badge (`entry.explicit`).
   #[must_use]
   pub fn is_explicit(&self) -> bool {
     self

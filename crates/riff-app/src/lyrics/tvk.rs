@@ -15,8 +15,8 @@ use iced::{Font, Size};
 use std::sync::OnceLock;
 use std::time::{Duration, Instant};
 
-/// Riff's lyrics font in the application (`lyric_font`), always offered: `TVK_FONTS.default` is `inherit`
-/// (`app.js:7222`), so `--font-family`, Google Sans.
+/// Riff's lyrics font in the application (`lyric_font`), always offered: `TVK_FONTS.default` is `inherit`,
+/// so `--font-family`, Google Sans.
 pub const DEFAULT_FAMILY: &str = fonts::UI_FAMILY;
 /// `translateY(24px)` de l'animation `slide`.
 const SLIDE_OFFSET: f32 = 24.0;
@@ -58,7 +58,7 @@ impl TvkFont {
     Self::Condensed,
   ];
 
-  /// Label of `index.html`.
+  /// Text shown in the panel.
   #[must_use]
   pub const fn label(self) -> &'static str {
     match self {
@@ -71,7 +71,7 @@ impl TvkFont {
     }
   }
 
-  /// `data-value` of `index.html`, written to `riff_tvk`.
+  /// Value written to `riff_tvk`.
   #[must_use]
   pub const fn stored(self) -> &'static str {
     match self {
@@ -220,8 +220,8 @@ pub fn metrics(style: &TvkStyle) -> Metrics {
   }
 }
 
-/// Space between two lines: `margin: var(--tvk-gap) 0` of each line (`styles.css:9096-9100`, without margin collapsing in a
-/// flex column) and `gap: 16px` of the container (`styles.css:2428-2445`), in screen pixels.
+/// Space between two lines: `margin: var(--tvk-gap) 0` of each line (without margin collapsing in a
+/// flex column) and `gap: 16px` of the container, in screen pixels.
 #[must_use]
 pub fn line_spacing(style: &TvkStyle) -> f32 {
   (2.0 * metrics(style).gap + CONTAINER_GAP) * ZOOM
@@ -233,13 +233,13 @@ pub fn cover_side(window_height: f32) -> f32 {
   (window_height / ZOOM * 0.48).clamp(COVER_MIN, COVER_MAX) * ZOOM
 }
 
-/// Side of the cover without lyrics (`.tv-nolyrics .tv-cover`): `clamp(220px, 36vh, 440px)` (`styles.css:6630-6633`).
+/// Side of the cover without lyrics (`.tv-nolyrics .tv-cover`): `clamp(220px, 36vh, 440px)`.
 #[must_use]
 pub fn nolyrics_cover_side(window_height: f32) -> f32 {
   (window_height / ZOOM * 0.36).clamp(220.0, 440.0) * ZOOM
 }
 
-/// Measures of `.tv-karaoke-layout` (`styles.css:6461-6473`, `6477-6491`, `6531-6553`, `9060-9090`) in screen pixels.
+/// Measures of `.tv-karaoke-layout` in screen pixels.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Geometry {
   /// `padding: 40px clamp(32px, 6vw, 96px)` : marge horizontale.
@@ -274,7 +274,7 @@ pub fn geometry(window: Size) -> Geometry {
   }
 }
 
-/// Panel sliders, with the bounds and step of `index.html`.
+/// Panel sliders, with the bounds and step of Riff.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TvkSlider {
   Size,
@@ -369,7 +369,7 @@ impl TvkSlider {
 #[derive(Debug, Clone)]
 pub enum TvkMessage {
   TogglePanel,
-  /// `openTvkPanel` et `closeTvkPanel` (`app.js:7480-7500`).
+  /// `openTvkPanel` et `closeTvkPanel`.
   SetPanel(bool),
   /// Pointer left the top hover zone.
   ZoneExit,
@@ -381,7 +381,7 @@ pub enum TvkMessage {
   Dropdown(bool),
   /// Press on the view, outside the panel (presses inside are captured by the panel).
   ClickOutside,
-  /// Mouvement de souris : `resetTvIdleTimer` (`app.js:6540`).
+  /// Mouvement de souris : `resetTvIdleTimer`.
   Activity,
   /// One second more: after 3 s without movement, the view goes idle, unless the panel is open.
   IdleCheck,
@@ -458,8 +458,8 @@ fn activity(role: LineRole, eased: Option<f32>) -> f32 {
   }
 }
 
-/// Opacity of a line of the panel: `transition: opacity var(--lyric-duration) var(--lyric-ease)` of `.lyric-line` (`styles.css:2562`)
-/// between `opacity: 0.48` and `opacity: 1` (`styles.css:2558`, `2571`). `progress`: raw progress, `None` at rest.
+/// Opacity of a line of the panel: `transition: opacity var(--lyric-duration) var(--lyric-ease)` of `.lyric-line`
+/// between `opacity: 0.48` and `opacity: 1`. `progress`: raw progress, `None` at rest.
 #[must_use]
 pub fn panel_line_opacity(easing: Easing, role: LineRole, progress: Option<f32>) -> f32 {
   let active = activity(
@@ -470,7 +470,7 @@ pub fn panel_line_opacity(easing: Easing, role: LineRole, progress: Option<f32>)
 }
 
 /// `@keyframes tvk-pop` (`scale(1)`, `scale(1.08)` at 50 %, `scale(1)`): the `cubic-bezier(.2,0,0,1)` curve of `animation` applies to
-/// each segment between keyframes, not to the whole (`styles.css:9110-9114`, `9166`). `progress`: raw progress, from 0 to 1.
+/// each segment between keyframes, not to the whole. `progress`: raw progress, from 0 to 1.
 fn pop_scale(progress: f32) -> f32 {
   let (from, to, local) = if progress < 0.5 {
     (1.0, POP_SCALE, progress * 2.0)
@@ -638,7 +638,7 @@ impl App {
     vec![Effect::LyricsScroll(target)]
   }
 
-  /// `.open` set or removed on `#tvk-panel` (`openTvkPanel`, `closeTvkPanel`, `app.js:7482-7494`): no effect if the panel is already
+  /// `.open` set or removed on `#tvk-panel` (`openTvkPanel`, `closeTvkPanel`): no effect if the panel is already
   /// in this state. In the app, the transition starts from the real instant (`now` is dated from the last frame).
   pub(crate) fn set_tvk_panel(&mut self, open: bool) {
     if self.lyrics.tvk_panel == open {
@@ -774,7 +774,7 @@ impl App {
       }
       TvkMessage::Visualizer(on) => visual.tvk_visualizer = on,
       TvkMessage::ToggleCoverMode => visual.tvk_cover_mode = !visual.tvk_cover_mode,
-      // `app.js:7734`: the style and the visualizer. Not the cover mode. Unknown keys stay.
+      // Reset restores the style and the visualizer. Not the cover mode. Unknown keys stay.
       TvkMessage::Reset => {
         visual.tvk = TvkStyle {
           extra: std::mem::take(&mut visual.tvk.extra),

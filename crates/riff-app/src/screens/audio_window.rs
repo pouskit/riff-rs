@@ -82,7 +82,7 @@ impl Roles {
   }
 }
 
-/// `+N` for a positive value, `N` otherwise: `${v > 0 ? '+' : ''}${v}` of `app.js:3746`.
+/// `+N` for a positive value, `N` otherwise.
 fn signed(value: f32) -> String {
   let value = value.round() as i32;
   if value > 0 {
@@ -96,7 +96,7 @@ fn percent(value: f32) -> String {
   format!("{}%", value.round() as i32)
 }
 
-/// Value text of a slider, like `syncSettingsSlidersToState` (`app.js:3738`).
+/// Value text of a slider, like `syncSettingsSlidersToState`.
 fn shown(field: SoundField, value: f32) -> String {
   match field {
     SoundField::Speed | SoundField::SpeedPitch => format!("{value:.2}x"),
@@ -384,7 +384,7 @@ fn sound_slider(roles: Roles, app: &App, field: SoundField) -> Element<'static, 
   )
 }
 
-/// A slider setting: name and value, then the slider (`.setting-item` of `index.html:3067`).
+/// A slider setting: name and value, then the slider (`.setting-item`).
 fn slider_item(
   roles: Roles,
   app: &App,
@@ -454,7 +454,7 @@ fn panel<'a>(items: Vec<Element<'a, Message>>, gap: f32) -> Element<'a, Message>
   Column::with_children(items).spacing(gap).width(Fill).into()
 }
 
-/// Corners of a `.setting-item` row of a panel: `.audio-panel > .setting-item` (`styles.css:7682-7685`), 16 px everywhere in Enhancer.
+/// Corners of a `.setting-item` row of a panel: `.audio-panel > .setting-item`, 16 px everywhere in Enhancer.
 fn item_radius(enhance: bool, index: usize, count: usize) -> border::Radius {
   if enhance {
     return border::radius(t::ENHANCE_ITEM_RADIUS);
@@ -479,7 +479,7 @@ fn item_radius(enhance: bool, index: usize, count: usize) -> border::Radius {
   }
 }
 
-/// Panel of `.setting-item` rows: each takes the `--hl` layer of `.setting-item:hover` (`styles.css:7520`, `on-surface` 4 % on
+/// Panel of `.setting-item` rows: each takes the `--hl` layer of `.setting-item:hover` (`on-surface` 4 % on
 /// `surface-container-high`), animated by `ControlHover`. At rest the row has no background of its own, the rendering is that of [`panel`].
 fn setting_panel(
   roles: Roles,
@@ -929,7 +929,7 @@ fn sleep(roles: Roles, app: &App) -> Element<'static, Message> {
     vec![item(
       column![
         if counting {
-          // `display: inline-flex; gap: 6px`: the dot precedes the text (`styles.css:9881-9886`).
+          // `display: inline-flex; gap: 6px`: the dot precedes the text.
           let value: Element<'static, Message> = row![
             sleep_dot(roles.primary, app.ui.audio.motion.dot_pose(app.now)),
             text(status)
@@ -1000,7 +1000,7 @@ fn this_track(roles: Roles, app: &App) -> Element<'static, Message> {
   )
 }
 
-/// Presets (Riff puts them in the sidebar drawer, `index.html:538`).
+/// Presets (Riff puts them in the sidebar drawer).
 fn presets(roles: Roles, app: &App) -> Element<'static, Message> {
   let active = app.active_preset();
   let chips = app.all_presets().into_iter().map(|preset| {
@@ -1336,7 +1336,7 @@ pub fn overlay(app: &App) -> Element<'_, Message> {
   opaque(stack![outside, anchored].width(Fill).height(Fill))
 }
 
-/// Card closed: `connected-closing` keeps it for 200 ms (`app.js:14961-14967`), visible and non-interactive.
+/// Card closed: `connected-closing` keeps it for 200 ms, visible and non-interactive.
 #[must_use]
 pub fn closing(app: &App) -> Option<Element<'_, Message>> {
   if app.ui.modal == Some(crate::ui::Modal::Audio) || !app.ui.audio.motion.closing(app.now) {

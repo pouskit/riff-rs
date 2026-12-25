@@ -39,7 +39,7 @@ pub enum LayerRole {
   FullScreenBackground,
   Banner,
   CustomBackground,
-  /// `.hero-fx` of the detail pages: `opacity 500ms ease` and `fxFadeIn 500ms ease` (`styles.css:9188-9210`).
+  /// `.hero-fx` of the detail pages: `opacity 500ms ease` and `fxFadeIn 500ms ease`.
   Hero,
 }
 
@@ -60,7 +60,7 @@ impl LayerRole {
   }
 
   /// Rules that cut the fade: the reduction for everyone (declarations without `!important`); `body.perf` removes the transition of
-  /// `.hero-fx` (`styles.css:9211`).
+  /// `.hero-fx`.
   fn gate(self) -> crate::motion::Gate {
     match self {
       Self::Hero => crate::motion::Gate::BOTH,
@@ -138,7 +138,7 @@ impl Layer {
   fn replace(&mut self, role: LayerRole, next: Option<Handle>, now: Instant) {
     self.pending_since = None;
     let previous = self.current.take();
-    // Layer `transition: opacity` (`styles.css:6395`, `8392`): zero duration under the reduction and under `body.perf`.
+    // Layer `transition: opacity`: zero duration under the reduction and under `body.perf`.
     let fades = !role.fade().0.is_zero()
       && !role.gate().instant()
       && (previous.is_some()
@@ -226,8 +226,6 @@ pub struct VisualState {
   pub unthrottled: bool,
   /// Startup frames remaining, see [`DRIVER_WARMUP_FRAMES`].
   pub warmup_frames: u32,
-  /// The bench pins `App::now`: widgets that redraw themselves must draw at that instant, not at the real one.
-  pub pinned_clock: bool,
 }
 
 impl Default for VisualState {
@@ -248,7 +246,6 @@ impl Default for VisualState {
       hero_bg: Layer::default(),
       unthrottled: false,
       warmup_frames: 0,
-      pinned_clock: false,
     }
   }
 }
@@ -449,8 +446,8 @@ impl App {
     ))
   }
 
-  /// Cover of the screen's `.hero-fx` halo: that of the open playlist (`app.js:13417-13424`) or of the open album
-  /// (`app.js:9642-9644`, `backgroundImage` of `#album-hero-fx`, without mosaic or flat fill).
+  /// Cover of the screen's `.hero-fx` halo: that of the open playlist or of the open album
+  /// (`backgroundImage` of `#album-hero-fx`, without mosaic or flat fill).
   #[must_use]
   pub fn hero_url(&self) -> Option<String> {
     self.hero_url_on(self.screen)

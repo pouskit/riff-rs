@@ -157,7 +157,7 @@ pub enum ArtistToken {
   Sep(String),
 }
 
-/// Names and separators of an artist text, as Riff displays them (`splitArtistTokens`, `app.js:11569`).
+/// Names and separators of an artist text, as Riff displays them (`splitArtistTokens`).
 #[must_use]
 pub fn split_artist_tokens(raw: &str) -> Vec<ArtistToken> {
   let raw = strip_youtube_topic(raw);

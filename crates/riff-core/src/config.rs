@@ -1,6 +1,6 @@
-//! Configuration files, startup and tutorial.
+//! Configuration files and startup.
 
-use crate::paths::{config_path, configured_data_dir, home_dir, resolve_data_dir, startup_path};
+use crate::paths::{config_path, configured_data_dir, resolve_data_dir, startup_path};
 use crate::persist::update_object;
 use serde_json::{Map, Value, json};
 use std::fs;
@@ -133,37 +133,4 @@ pub fn write_startup_config(patch: &Map<String, Value>) -> bool {
     }
   })
   .is_ok()
-}
-
-pub fn tutorial_markers() -> Vec<PathBuf> {
-  let primary = if cfg!(target_os = "windows") {
-    PathBuf::from("C:\\Riff\\.rifftutorial")
-  } else {
-    home_dir().join(".rifftutorial")
-  };
-  let fallback = resolve_data_dir().join(".rifftutorial");
-  vec![primary, fallback]
-}
-
-pub fn tutorial_done(app_version: &str) -> bool {
-  for file in tutorial_markers() {
-    if let Ok(content) = fs::read_to_string(file)
-      && content.trim() == app_version
-    {
-      return true;
-    }
-  }
-  false
-}
-
-pub fn mark_tutorial_done(app_version: &str) -> bool {
-  for file in tutorial_markers() {
-    if let Some(parent) = file.parent()
-      && fs::create_dir_all(parent).is_ok()
-      && fs::write(&file, app_version).is_ok()
-    {
-      return true;
-    }
-  }
-  false
 }

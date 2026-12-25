@@ -1,5 +1,5 @@
 //! Riff's `.g-spinner`: circle of radius 20 in a 48 viewBox that rotates in 1.4 s (`g-rot`) while its arc
-//! stretches then shrinks (`g-dash`, `styles.css:6248-6251`). The elapsed time comes from `App`'s clock: the view is
+//! stretches then shrinks (`g-dash`). The elapsed time comes from `App`'s clock: the view is
 //! pure and the render bench can freeze it at a given instant.
 
 use crate::theme::tokens::g_spinner as tokens;

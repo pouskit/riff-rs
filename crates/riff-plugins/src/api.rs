@@ -115,12 +115,6 @@ impl HostCall {
     }
   }
 
-  /// Does the plugin expect a reply?
-  #[must_use]
-  pub const fn expects_reply(&self) -> bool {
-    self.reply.is_some()
-  }
-
   /// Replies. A stopped plugin, or one that no longer waits, blocks nothing.
   pub fn reply(&self, response: HostResponse) {
     if let Some(reply) = &self.reply {

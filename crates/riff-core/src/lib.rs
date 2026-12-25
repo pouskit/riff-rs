@@ -26,7 +26,6 @@ pub mod releases;
 pub mod reply;
 pub mod secrets;
 pub mod services;
-pub mod storage;
 pub mod themes;
 pub mod util;
 

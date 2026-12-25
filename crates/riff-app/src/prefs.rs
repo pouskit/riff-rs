@@ -123,7 +123,7 @@ pub enum IntKey {
 }
 
 impl IntKey {
-  /// Slider bounds of `index.html`.
+  /// Slider bounds of Riff.
   #[must_use]
   pub const fn range(self) -> (i32, i32) {
     match self {
@@ -1109,7 +1109,7 @@ impl App {
       }
     }
     effects.extend(self.save_settings());
-    // `app.js:18512`: an ongoing translation restarts in the new language.
+    // An ongoing translation restarts in the new language.
     if self.lyrics.translate_on {
       effects.extend(self.request_translation());
     }

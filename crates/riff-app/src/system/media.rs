@@ -14,7 +14,7 @@ const DISPLAY_NAME: &str = "Riff";
 const DBUS_NAME: &str = "io.github.rootscripts.riff";
 
 /// Session event to the application. The session's Next and Previous keys skip the track,
-/// as `seekforward` and `seekbackward` in the original (`app.js:1030`).
+/// as `seekforward` and `seekbackward` in the original.
 #[must_use]
 pub fn event_of(event: &MediaControlEvent) -> Option<SystemEvent> {
   let command = match event {

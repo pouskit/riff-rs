@@ -39,7 +39,7 @@ pub enum VisualInt {
 impl VisualInt {
   pub const ALL: [Self; 1] = [Self::BgBlur];
 
-  /// Slider bounds of `index.html`.
+  /// Slider bounds of Riff.
   #[must_use]
   pub const fn range(self) -> (i32, i32) {
     match self {
@@ -47,7 +47,7 @@ impl VisualInt {
     }
   }
 
-  /// Slider step of `index.html`.
+  /// Slider step of Riff.
   #[must_use]
   pub const fn step(self) -> i32 {
     match self {
@@ -93,7 +93,7 @@ impl VisualChoice {
   }
 }
 
-/// Sliders for a track's banner effects (`index.html`, `track-art-modal` window).
+/// Sliders for a track's banner effects (`track-art-modal` window).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ArtSlider {
   Blur,
@@ -503,7 +503,7 @@ mod tests {
     (VisualBool::MiniOnTop, false),
   ];
 
-  /// Key, bounds, step and default from `index.html` and `app.js` (`getItem(...) || 'x'`).
+  /// Key, bounds, step and default of the Riff setting.
   const INT_SPECS: [(VisualInt, i32, i32, i32, i32); 1] = [(VisualInt::BgBlur, 0, 40, 1, 0)];
 
   const CHOICE_DEFAULTS: [(VisualChoice, &str); 2] = [

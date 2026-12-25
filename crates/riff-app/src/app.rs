@@ -162,7 +162,7 @@ pub enum Message {
   UndoLast,
   /// End of the timer `(id, generation)` reached at the given instant; no effect if a hover cancelled it.
   ToastTimeout(u64, u32, Instant),
-  /// The pointer enters the notification `id` (true) or leaves it (false) at the given instant (`mouseenter`, `mouseleave`, `app.js:534-544`).
+  /// The pointer enters the notification `id` (true) or leaves it (false) at the given instant (`mouseenter`, `mouseleave`).
   ToastHover(u64, bool, Instant),
   ImageLoaded(ImageKey, Result<Arc<images::Decoded>, String>),
   Escape,
@@ -584,7 +584,7 @@ pub struct App {
   pub playback: Playback,
   pub last_core_event: Option<CoreEvent>,
   pub menu: Option<Menu<Message>>,
-  /// Closed menu finishing its fade-out (`.riff-ctx-menu` stays in the DOM without `.open`, `app.js:10659`).
+  /// Closed menu finishing its fade-out (`.riff-ctx-menu` stays in the DOM without `.open`).
   pub menu_leaving: Option<Menu<Message>>,
   /// Opening and closing of the context menu and of the settings modal: active in the running application only.
   pub overlay_motion: crate::motion::OverlayMotion,
@@ -638,13 +638,13 @@ pub struct App {
   pub now: Instant,
   /// Creation instant: phase origin of animations without their own start (`.g-spinner` of the album).
   pub epoch: Instant,
-  /// Playback wait: 500 ms debounce before the play button spinner (`app.js:14030-14065`).
+  /// Playback wait: 500 ms debounce before the play button spinner.
   pub play_wait: crate::visuals::spinner::PlayWait,
-  /// Shared loop of the `.m3-btn-shape-spinner` (`startButtonShapeSpinners`, `app.js:9944-9980`): search loader, playback spinner.
+  /// Shared loop of the `.m3-btn-shape-spinner` (`startButtonShapeSpinners`): search loader, playback spinner.
   pub shape_loop: crate::visuals::spinner::ShapeSpinnerLoop,
-  /// Playbar animations: play/pause button, waveform phase, progress tracking (`app.js:3377-3520`, `14030`).
+  /// Playbar animations: play/pause button, waveform phase, progress tracking.
   pub playbar_motion: crate::visuals::playbar::BarMotion,
-  /// Window and play button backgrounds that fade when the theme changes (`13-theme-titre`, `styles.css:112-122`, `3059`).
+  /// Window and play button backgrounds that fade when the theme changes (`13-theme-titre`).
   pub theme_fade: crate::motion::ThemeFade,
   /// Seed of the spinner shape draw (`Math.random` of `nextSpinnerShape`): fixed by the render bench.
   pub spinner_seed: u64,
@@ -652,15 +652,15 @@ pub struct App {
   pub splash: Option<crate::splash::Splash>,
   /// View transition (`.content-view.active`): set by navigation, active only in the running application.
   pub view_motion: crate::motion::ViewMotion,
-  /// `m3FadeUp` entries of the lists, of the artist card and of the playlist choices (`styles.css:1016`).
+  /// `m3FadeUp` entries of the lists, of the artist card and of the playlist choices.
   pub entry_motion: crate::motion::EntryMotion,
-  /// Clock of the circular spinners of the reserved home cards (`m3Rotate`, `m3Dash`), recreated by `renderMadeForYou` (`app.js:25391`).
+  /// Clock of the circular spinners of the reserved home cards (`m3Rotate`, `m3Dash`), recreated by `renderMadeForYou`.
   pub home_spinner: crate::motion::SpinnerClock,
-  /// Clock of the trends spinner, inserted by `renderTrending` (`app.js:25172`) when loading starts.
+  /// Clock of the trends spinner, inserted by `renderTrending` when loading starts.
   pub trending_spinner: crate::motion::SpinnerClock,
-  /// Equalizer bars of the current row (`spBarEq`, `styles.css:1711`).
+  /// Equalizer bars of the current row (`spBarEq`).
   pub bars_motion: crate::motion::BarsMotion,
-  /// "Verified" badge, loader and tab entry of the artist page (`styles.css:1899`, `2083`, `app.js:11846`).
+  /// "Verified" badge, loader and tab entry of the artist page.
   pub artist_motion: crate::motion::ArtistMotion,
   /// Time zone offset, read at launch: the day of the daily mixes is local.
   pub utc_offset_minutes: i64,
@@ -1235,7 +1235,7 @@ impl App {
       Message::ToggleMiniMode => {
         if self.window.enter_mini() {
           let mut effects = vec![Effect::EnterMiniWindow];
-          // `toggleMiniWindow` reopens the lyrics if they were shown (`app.js:18265-18268`).
+          // `toggleMiniWindow` reopens the lyrics if they were shown.
           if self.window.mini_lyrics {
             let (min, size) = self.window.mini_lyrics_bounds(MINI_SIZE);
             effects.push(Effect::ResizeMini(min, size));
@@ -1290,7 +1290,7 @@ impl App {
     }
   }
 
-  /// At least one `.m3-btn-shape-spinner:not(.hidden)` exists at `now` (`app.js:9953`): the search loader, which stays in place on
+  /// At least one `.m3-btn-shape-spinner:not(.hidden)` exists at `now`: the search loader, which stays in place on
   /// the error whatever the view, or `#playbar-spinner` once the 500 ms debounce has passed. The equivalents of the buttons
   /// "Checking..." and "Signing in...", of the `#tvk-play-spinner` and of the download spinner do not exist in riff-rs.
   #[must_use]
@@ -1345,7 +1345,7 @@ impl App {
     }
   }
 
-  /// `renderMadeForYou` has just recreated the reserved cards (`row.innerHTML = ''`, `app.js:25423`): mix plan, mix received,
+  /// `renderMadeForYou` has just recreated the reserved cards (`row.innerHTML = ''`): mix plan, mix received,
   /// end of the generation. The spinners of these cards restart from 0; the trends one is not touched.
   pub(crate) fn recreate_made_spinners(&mut self) {
     self.home_spinner.recreate();
@@ -1413,7 +1413,7 @@ impl App {
       && self.playing_row_shown()
   }
 
-  /// Track rows recreated: their bars restart from zero (`highlightPlayingRow` after `renderTracks`, `app.js:11485`).
+  /// Track rows recreated: their bars restart from zero (`highlightPlayingRow` after `renderTracks`).
   fn restart_bars(&mut self) {
     if self.bars_motion.enabled {
       let running = self.playback.is_playing && !self.is_minimized();
@@ -1549,7 +1549,7 @@ impl App {
     }
   }
 
-  /// Rows appended at the end of the list by "load more" (`app.js:10420`): only the new ones animate, from rank `first`.
+  /// Rows appended at the end of the list by "load more": only the new ones animate, from rank `first`.
   pub(crate) fn entered_more_rows(&mut self, screen: Screen, first: usize) {
     if self.entry_motion.enabled && self.screen == screen {
       self.now = Instant::now();
@@ -1612,7 +1612,7 @@ impl App {
     }
   }
 
-  /// `showSettingsCategory` (`app.js:17555`): the category section loses `cat-hidden` and replays `settingsIn`, unless it was already
+  /// `showSettingsCategory`: the category section loses `cat-hidden` and replays `settingsIn`, unless it was already
   /// shown (the class does not change, the animation does not restart: opening the window on the last category, `04-reglages`).
   pub(crate) fn show_settings_category(&mut self, key: &str) {
     if self.settings.settings_cat == key {
@@ -1625,7 +1625,7 @@ impl App {
     key.clone_into(&mut self.settings.settings_cat);
   }
 
-  /// Search error box recreated by `stopM3SearchLoaderWithError` (`app.js:9982`).
+  /// Search error box recreated by `stopM3SearchLoaderWithError`.
   pub(crate) fn entered_error(&mut self) {
     if self.entry_motion.enabled && self.screen == Screen::Search {
       self.now = Instant::now();
@@ -1634,7 +1634,7 @@ impl App {
     }
   }
 
-  /// Playlist choices recreated when the window opens (`app.js:13543`).
+  /// Playlist choices recreated when the window opens.
   pub(crate) fn entered_picks(&mut self) {
     if self.entry_motion.enabled {
       self.now = Instant::now();
@@ -1642,7 +1642,7 @@ impl App {
     }
   }
 
-  /// Click on a sidebar library tab: `renderSidebarLibraryFeed(true)` recreates the rows without `no-sb-anim` (`app.js:27577`).
+  /// Click on a sidebar library tab: `renderSidebarLibraryFeed(true)` recreates the rows without `no-sb-anim`.
   pub(crate) fn entered_sidebar(&mut self) {
     if self.entry_motion.enabled {
       self.now = Instant::now();
@@ -2010,7 +2010,7 @@ impl App {
     wanted
   }
 
-  /// `checkCompactLayout` (`app.js:18246-18250`): `body.mini` follows the window width (<= 520 px CSS), not the order
+  /// `checkCompactLayout`: `body.mini` follows the window width (<= 520 px CSS), not the order
   /// of entering compact mode. While the size is unknown, the window's compact mode decides.
   #[must_use]
   pub fn compact_layout(&self) -> bool {
@@ -2177,7 +2177,7 @@ impl App {
     chrome::frame(layers.into(), self.window.is_maximized, Message::Chrome)
   }
 
-  /// Startup splash layer, above everything (`z-index: 999999`, `styles.css:9695`). Colour: the settings accent.
+  /// Startup splash layer, above everything (`z-index: 999999`). Colour: the settings accent.
   fn splash_layer(&self) -> Option<Element<'_, Message>> {
     let splash = self.splash.as_ref()?;
     let accent = self
@@ -2201,7 +2201,7 @@ impl App {
   }
 }
 
-/// Timer of the shown notification; the spinner toast has none (`app.js:10474-10487`).
+/// Timer of the shown notification; the spinner toast has none.
 pub(crate) fn toast_timer(shown: Option<&toast::Toast>) -> Vec<Effect> {
   shown
     .filter(|toast| toast.kind != ToastKind::Spinner)
@@ -6367,7 +6367,7 @@ mod tests {
   fn default_theme_comes_from_the_accent() {
     let app = app();
     assert_eq!(app.theme.source, ThemeSource::Accent);
-    // Blank Riff: accent `#5247d1`, `hslToHex(245, 51, 75)` (`app.js:1261`), computed and not measured.
+    // Blank Riff: accent `#5247d1`, `hslToHex(245, 51, 75)`, computed and not measured.
     assert_eq!(app.theme.scheme.primary, Rgb::new(164, 159, 224));
   }
 
@@ -6575,7 +6575,7 @@ mod tests {
     );
   }
 
-  /// `checkCompactLayout` (`app.js:18246-18259`): the layout follows the received width (<= 520 px CSS), not the order of entry.
+  /// `checkCompactLayout`: the layout follows the received width (<= 520 px CSS), not the order of entry.
   #[test]
   fn the_compact_layout_follows_the_window_width_like_riff() {
     let mut app = app();
@@ -6650,7 +6650,7 @@ mod tests {
       )]
     );
     assert!(app.window.mini_lyrics);
-    // The lyrics stay requested on exit, and the window finds them again on return (`app.js:18265`).
+    // The lyrics stay requested on exit, and the window finds them again on return.
     app.update(Message::ToggleMiniMode);
     let effects = app.update(Message::ToggleMiniMode);
     assert_eq!(

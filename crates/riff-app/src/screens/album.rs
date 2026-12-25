@@ -1,5 +1,5 @@
-//! "Album detail" view `#view-album` of Riff 44.1.1 (`index.html:770-790`, `app.js:9518-9760`,
-//! `styles.css:8495-8700`, `9640-9646`): background `#album-hero-fx` (blurred cover), round back button, then the grid
+//! "Album detail" view `#view-album` of Riff 44.1.1:
+//! background `#album-hero-fx` (blurred cover), round back button, then the grid
 //! `.album-layout` with the `.album-side` column (cover, title, clickable artist, details, save button or
 //! rating dot of a mix) and the track list. In a narrow page, the column becomes a card above the list. The page
 //! scrolls as one block. Also serves the daily mix. See [`tokens::album_detail`].
@@ -29,10 +29,10 @@ use iced::widget::{
 use iced::{Background, Color, ContentFit, Element, Fill, Padding, border, mouse};
 
 pub(crate) const PAGE_ID: &str = "view-album";
-/// Name that Riff does not make clickable (`app.js:11607`).
+/// Name that Riff does not make clickable.
 const UNKNOWN_ARTIST: &str = "unknown artist";
 
-/// Details line `#album-detail-count`: type, year, track count (`app.js:9640-9645`).
+/// Details line `#album-detail-count`: type, year, track count.
 fn meta_line(i18n: &I18n, album: &SavedAlbum, count: usize) -> String {
   [
     Some(i18n.t(album.kind.as_deref().unwrap_or("Album"))),
@@ -45,7 +45,7 @@ fn meta_line(i18n: &I18n, album: &SavedAlbum, count: usize) -> String {
   .join(" · ")
 }
 
-/// An artist name opens its page, except "Unknown artist" (`app.js:11607`).
+/// An artist name opens its page, except "Unknown artist".
 fn is_openable(name: &str) -> bool {
   !name.is_empty() && name.to_lowercase() != UNKNOWN_ARTIST
 }

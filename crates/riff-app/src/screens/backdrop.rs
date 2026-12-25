@@ -86,7 +86,7 @@ pub fn layer_image_rounded(
 }
 
 /// `.hero-fx` of detail pages: the blurred cover (`blur(70px) saturate(1.5) brightness(0.5)`, `scale(1.3)`) on the
-/// top 70 % of the window, faded by a mask from top to bottom (`styles.css:5017-5031`, `8403`). `left` is the edge
+/// top 70 % of the window, faded by a mask from top to bottom. `left` is the edge
 /// left of the page: the sidebar stays on top. The blur is precomputed in `visuals::blur`; `brightness(0.5)` is a
 /// black veil and the mask a gradient of the page color, which gives the same result on the page background.
 #[must_use]

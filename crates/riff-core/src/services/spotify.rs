@@ -1,10 +1,8 @@
 use super::*;
 use crate::events::CoreEvent;
-use crate::reply::Reply;
 use crate::secrets::{SecretName, SecretStore};
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
-use bytes::Bytes;
 use sha2::Sha256;
 use std::net::Ipv4Addr;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -20,8 +18,6 @@ const SPOTIFY_UA: &str = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/
 
 #[derive(Default, Clone)]
 pub struct SpotifyAuth {
-  verifier: String,
-  state: String,
   client_id: String,
   pub(super) token: String,
   pub(super) refresh_token: String,
@@ -33,7 +29,7 @@ pub struct SpotifyShared {
   pub(super) auth: SpotifyAuth,
   error: String,
   loaded: bool,
-  // Incremented on each new session (auth-start, logout) to invalidate in-flight requests.
+  // Incremented on each new session (login, logout) to invalidate in-flight requests.
   session: u64,
 }
 
@@ -197,10 +193,6 @@ fn clear_stored_auth(core: &Core) -> Result<(), ()> {
   vault.and(legacy)
 }
 
-fn redirect_uri(core: &Core) -> String {
-  core.local_url(CALLBACK_PATH)
-}
-
 fn random_bytes<const N: usize>() -> Option<[u8; N]> {
   let mut buf = [0u8; N];
   getrandom::fill(&mut buf).ok()?;
@@ -229,16 +221,6 @@ fn authorize_url(client_id: &str, redirect: &str, oauth_state: &str, challenge: 
   )
 }
 
-fn html_response(status: u16, body: &str) -> CoreResult {
-  Ok(Reply::Bytes {
-    status,
-    content_type: "text/html; charset=utf-8".to_string(),
-    body: Bytes::from(format!(
-      "<!DOCTYPE html><html><body><p>{body}</p></body></html>"
-    )),
-  })
-}
-
 async fn request_token(client: &Http, params: &[(&str, &str)]) -> Result<TokenReply, String> {
   let body = url::form_urlencoded::Serializer::new(String::new())
     .extend_pairs(params)
@@ -265,79 +247,6 @@ async fn request_token(client: &Http, params: &[(&str, &str)]) -> Result<TokenRe
   })
 }
 
-pub async fn auth_start(core: &Core, params: Params) -> CoreResult {
-  let query = &params.query;
-  let client_id = query.get("clientId").cloned().unwrap_or_default();
-  if !is_client_id(&client_id) {
-    return json_response(
-      400,
-      &json!({ "success": false, "error": "Invalid Client ID" }),
-    );
-  }
-  let Some((verifier, challenge, oauth_state)) = new_login_secrets() else {
-    return json_response(
-      500,
-      &json!({ "success": false, "error": "No secure random source" }),
-    );
-  };
-  {
-    let mut g = lock(core);
-    load_auth(core, &mut g);
-    g.loaded = true;
-    g.session += 1;
-    g.auth = SpotifyAuth {
-      verifier,
-      state: oauth_state.clone(),
-      client_id: client_id.clone(),
-      ..Default::default()
-    };
-    g.error.clear();
-  }
-  let redirect = redirect_uri(core);
-  let url = authorize_url(&client_id, &redirect, &oauth_state, &challenge);
-  json_response(
-    200,
-    &json!({ "success": true, "url": url, "redirectUri": redirect }),
-  )
-}
-
-pub async fn callback(core: &Core, params: Params) -> CoreResult {
-  let query = &params.query;
-  let code = query.get("code").cloned().unwrap_or_default();
-  let got_state = query.get("state").cloned().unwrap_or_default();
-  let err_param = query.get("error").cloned().unwrap_or_default();
-  let (session, client_id, verifier) = {
-    let mut g = lock(core);
-    if g.auth.state.is_empty() || got_state.is_empty() || got_state != g.auth.state {
-      return html_response(400, "Invalid Spotify login session.");
-    }
-    if !err_param.is_empty() || code.is_empty() {
-      g.error = if err_param == "access_denied" {
-        "Spotify authorization was denied.".to_string()
-      } else {
-        "Spotify login failed. Check the Client ID, allowed account and redirect URI.".to_string()
-      };
-      g.auth.state.clear();
-      return html_response(400, "Spotify login failed. Return to Riff for details.");
-    }
-    (g.session, g.auth.client_id.clone(), g.auth.verifier.clone())
-  };
-  let redirect = redirect_uri(core);
-  let result = request_token(
-    &core.net.http_client,
-    &[
-      ("grant_type", "authorization_code"),
-      ("code", &code),
-      ("redirect_uri", &redirect),
-      ("client_id", &client_id),
-      ("code_verifier", &verifier),
-    ],
-  )
-  .await;
-  let (status, message) = apply_token_result(core, session, result);
-  html_response(status, message)
-}
-
 // Applies the result of the code exchange. Returns the status and the message to display in the browser.
 fn apply_token_result(
   core: &Core,
@@ -347,7 +256,6 @@ fn apply_token_result(
   let mut g = lock(core);
   match result {
     Err(e) => {
-      g.auth.state.clear();
       g.error = format!("Could not reach Spotify: {e}");
       (500, "Spotify login failed. Return to Riff for details.")
     }
@@ -358,7 +266,6 @@ fn apply_token_result(
           "Spotify login session changed. Return to Riff and try again.",
         );
       }
-      g.auth.state.clear();
       let access = s_of(reply.data.get("access_token"));
       if (200..300).contains(&reply.status) && !access.is_empty() {
         g.auth.token = access;

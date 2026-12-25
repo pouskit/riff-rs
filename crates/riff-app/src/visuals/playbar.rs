@@ -173,7 +173,7 @@ impl PlayButton {
 }
 
 /// Wave phase `scrubPhase`: advances at 3.5 rad/s during playback, frozen when paused, never reset by a track change or
-/// a search (`app.js:3453-3455`). It is computed from the resume instant, not from a frame counter.
+/// a search. It is computed from the resume instant, not from a frame counter.
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
 pub struct Wave {
   /// Phase in radians at the last resume or pause. The first observed state takes it from the position (at launch: 0, like Riff).
@@ -233,7 +233,7 @@ impl Wave {
   }
 }
 
-/// Position tracking of the bar: `scrubProgress += (target - scrubProgress) * min(1, dt * k)` (`app.js:3430-3432`), `k` = 45, or 32
+/// Position tracking of the bar: `scrubProgress += (target - scrubProgress) * min(1, dt * k)`, `k` = 45, or 32
 /// during a drag. Riff advances this lerp at each frame: at 60 frames per second it leaves `1 - k/60` of the gap per frame. The exponential approach
 /// with the same time constant, `exp(-r * dt)` with `r = -60 * ln(1 - k/60)`, gives the same value at each frame of 1/60 s
 /// and no longer depends on the frame rate.
@@ -248,7 +248,7 @@ struct FollowState {
   target: f32,
   at: Instant,
   rate: f32,
-  /// Tracked title: a new title resets the tracking to the target (`scrubProgress = 0`, `app.js:4514`).
+  /// Tracked title: a new title resets the tracking to the target (`scrubProgress = 0`).
   key: u64,
 }
 
@@ -308,7 +308,7 @@ impl Follow {
 /// Input values of the tracker, read from `App` after each message.
 #[derive(Debug, Clone, Copy)]
 pub struct BarInput {
-  /// The button has the `.playing` look: playing, or waiting for loading (`app.js:14030`).
+  /// The button has the `.playing` look: playing, or waiting for loading.
   pub button_playing: bool,
   pub playing: bool,
   pub position: f32,
@@ -370,7 +370,7 @@ pub fn scrub_extent(app: &App) -> (f32, f32) {
   (duration, shown)
 }
 
-/// Share of the track reached by `shown` (`targetProgress`, `app.js:3428`).
+/// Share of the track reached by `shown` (`targetProgress`).
 #[must_use]
 pub fn scrub_target(duration: f32, shown: f32) -> f32 {
   if duration > 0.0 {
@@ -422,7 +422,7 @@ impl App {
   }
 }
 
-/// Points of the two paths of `#play-icon` (`index.html:2824-2825`, `styles.css:3119-3130`): play, then pause. Same structure
+/// Points of the two paths of `#play-icon`: play, then pause. Same structure
 /// (four points, closed path), so `d` interpolates point by point.
 const PLAY_PATHS: [[(f32, f32); 4]; 2] = [
   [(8.8, 5.8), (13.5, 8.8), (13.5, 15.2), (8.8, 18.2)],

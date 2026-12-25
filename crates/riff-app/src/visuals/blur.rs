@@ -3,7 +3,6 @@
 use crate::images::Decoded;
 use image::RgbaImage;
 use image::imageops::{self, FilterType};
-use std::sync::Arc;
 
 /// Width of the downscaled image: the blur removes the details, the display stretches it without visible loss.
 pub const TARGET_WIDTH: u32 = 200;
@@ -130,13 +129,13 @@ pub const SHADE_PART: u8 = 4;
 pub const IMMERSIVE_PART: u8 = 5;
 pub const IMMERSIVE_WIDTH: u32 = 320;
 pub const IMMERSIVE_HEIGHT: u32 = 180;
-/// `#tvk-ambient-bg` : `background: #0d0d12` (`styles.css:6300-6313`).
+/// `#tvk-ambient-bg` : `background: #0d0d12`.
 const AMBIENT_BASE: [f32; 3] = [13.0, 13.0, 18.0];
-/// `filter: ... saturate(1.95) contrast(1.12) brightness(0.76)` (`styles.css:6312`).
+/// `filter: ... saturate(1.95) contrast(1.12) brightness(0.76)`.
 const AMBIENT_SATURATE: f32 = 1.95;
 const AMBIENT_CONTRAST: f32 = 1.12;
 const AMBIENT_BRIGHTNESS: f32 = 0.76;
-/// `.tv-karaoke::before` : `radial-gradient(circle at 50% 45%, rgba(0,0,0,0.14) 0%, rgba(0,0,0,0.48) 100%)` (`styles.css:6315-6322`).
+/// `.tv-karaoke::before` : `radial-gradient(circle at 50% 45%, rgba(0,0,0,0.14) 0%, rgba(0,0,0,0.48) 100%)`.
 const VIGNETTE: (f32, f32, f32) = (0.45, 0.14, 0.48);
 
 /// `contrast()` then `brightness()` of a component from 0 to 1.
@@ -299,9 +298,6 @@ fn immersive_canvas(width: u32, height: u32, rgba: &[u8], key: &BlurKey) -> Opti
     rgba: out,
   })
 }
-
-/// Shared result.
-pub type Blurred = Arc<Decoded>;
 
 #[cfg(test)]
 mod tests {

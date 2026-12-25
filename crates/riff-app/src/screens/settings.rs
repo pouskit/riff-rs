@@ -1,4 +1,4 @@
-//! Settings `#view-settings` of Riff 44.1.1: modal window over the open page (`styles.css:7356-7480`),
+//! Settings `#view-settings` of Riff 44.1.1: modal window over the open page,
 //! category navigation on the left, `.settings-pane` panel that scrolls on the right. See [`tokens::settings`].
 
 use super::chrome::{tip, tips};
@@ -72,7 +72,7 @@ pub(super) struct Palette {
 }
 
 impl Palette {
-  /// `.setting-item.is-disabled { opacity: 0.45 }` (`styles.css:3502`): each color placed at `alpha` over the panel background.
+  /// `.setting-item.is-disabled { opacity: 0.45 }`: each color placed at `alpha` over the panel background.
   fn faded(self, alpha: f32) -> Self {
     let fade = |color: Color| home::blend(color, self.low, alpha);
     let r = self.roles;
@@ -324,7 +324,7 @@ fn ticks<'a>(
   .into()
 }
 
-/// `.setting-hints` of the sliders in `index.html`: row label, value under the middle text (the default one, but 6 for
+/// `.setting-hints` of the sliders: row label, value under the middle text (the default one, but 6 for
 /// `Crossfade`, whose default is `Off`) and the three texts.
 const SLIDER_HINTS: &[(&str, i32, [&str; 3])] = &[
   ("UI scale", 105, ["Compact", "Default", "Large"]),
@@ -341,7 +341,7 @@ fn slider_hints(label: &str) -> Option<(i32, [&'static str; 3])> {
     .map(|(_, default, texts)| (*default, *texts))
 }
 
-/// Labels placed on the marks (`addSliderTicks`, `app.js:18108-18126`): minimum, default value, maximum;
+/// Labels placed on the marks (`addSliderTicks`): minimum, default value, maximum;
 /// a label placed on a value already taken replaces it.
 fn tick_labels(range: (i32, i32), default: i32, texts: [&str; 3]) -> Vec<(i32, &str)> {
   let mut labels: Vec<(i32, &str)> = Vec::new();
@@ -358,7 +358,7 @@ fn tick_labels(range: (i32, i32), default: i32, texts: [&str; 3]) -> Vec<(i32, &
   labels
 }
 
-/// Beyond 20 steps, Riff keeps the original `.setting-hints`: the three texts, without marks (`app.js:18135-18138`).
+/// Beyond 20 steps, Riff keeps the original `.setting-hints`: the three texts, without marks.
 fn has_ticks(range: (i32, i32), step: i32) -> bool {
   (range.1 - range.0) / step.max(1) <= 20
 }
@@ -608,7 +608,7 @@ fn languages_options(app: &App, key: TextKey) -> Vec<Option_> {
     .collect()
 }
 
-/// `.theme-swatch` de `index.html:1540-1546` : couleur et titre.
+/// `.theme-swatch`: color and title.
 const ACCENT_SWATCHES: [&str; 7] = [
   "#B69DF8", "#7AA7FF", "#56C5C5", "#6DD58C", "#F5B83D", "#F28B82", "#F48FB1",
 ];
@@ -1451,7 +1451,7 @@ fn wide_control<'a>(app: &'a App, control: Control) -> Element<'a, Message> {
 }
 
 /// `.setting-item` whose description carries the `.setting-hint` class (or that contains an `input[type=text]`):
-/// `padding: 14px 18px` instead of `10px 16px` (`styles.css:3482-3492`, `index.html` for each row).
+/// `padding: 14px 18px` instead of `10px 16px` (set row by row).
 fn has_hint_class(label: &str) -> bool {
   matches!(
     label,
@@ -1603,7 +1603,7 @@ fn entry_body<'a>(app: &'a App, p: Palette, entry: &'static Entry) -> Element<'a
   }
 }
 
-/// `.m3-group > *`: 28 px corners at the ends of the group, 6 px between two rows (`styles.css:7481-7484`).
+/// `.m3-group > *`: 28 px corners at the ends of the group, 6 px between two rows.
 pub(super) fn row_radius(index: usize, count: usize) -> border::Radius {
   let top = if index == 0 {
     metrics::GROUP_OUTER
@@ -1623,7 +1623,7 @@ pub(super) fn row_radius(index: usize, count: usize) -> border::Radius {
   }
 }
 
-/// `.setting-item.is-disabled`: "Intensity" and "Brightness" in automatic or immersive theme mode (`app.js:1819-1827`).
+/// `.setting-item.is-disabled`: "Intensity" and "Brightness" in automatic or immersive theme mode.
 fn is_disabled(label: &str, theme_mode: &str) -> bool {
   (matches!(theme_mode, "auto" | "immersive") && matches!(label, "Intensity" | "Brightness"))
     || (!cfg!(windows) && label == "Sync Windows wallpaper")
@@ -1638,7 +1638,7 @@ fn entry_view<'a>(
 ) -> Element<'a, Message> {
   let radius = row_radius(index, count);
   let disabled = is_disabled(entry.label, app.text_pref(TextKey::ThemeMode));
-  // `.setting-item:hover { --hl: 4% }` (`styles.css:7520`): `on-surface` layer on the row background; `.is-disabled`: `pointer-events: none`.
+  // `.setting-item:hover { --hl: 4% }`: `on-surface` layer on the row background; `.is-disabled`: `pointer-events: none`.
   let key = ControlKey::new(("setting-item", entry.label));
   let background = if disabled {
     p.faded(metrics::DISABLED_OPACITY).roles.container
@@ -1801,8 +1801,8 @@ fn nav_categories() -> impl Iterator<Item = Category> {
     .filter(|category| *category != Category::Account)
 }
 
-/// `.settings-nav { min-height: calc(100vh - 210px) }` (`styles.css:11756`): taller than the window, the navigation scrolls
-/// (bar hidden, `styles.css:7260`) and the account button stays under the edge.
+/// `.settings-nav { min-height: calc(100vh - 210px) }`: taller than the window, the navigation scrolls
+/// (bar hidden) and the account button stays under the edge.
 const NAV_MIN_HEIGHT: f32 = tokens::css(870.0);
 
 /// `#view-settings .settings-nav`: `surface-container-lowest` background, left corners of the window.
@@ -1948,7 +1948,7 @@ fn pane(app: &App, p: Palette, current: Category) -> Element<'_, Message> {
   if let Some(tail) = tail {
     section = section.push(tail);
   }
-  // `settingsIn`: opacity and `translateY(6px)` of the section that just appeared (`styles.css:7349-7351`), card veil under it.
+  // `settingsIn`: opacity and `translateY(6px)` of the section that just appeared, card veil under it.
   let veil = (!app.has_backdrop()).then_some(p.low);
   let section = view_transition(section, app.entry_motion.section_pose(app.now), veil)
     .pop(0.0)
@@ -2003,7 +2003,7 @@ fn close_button<'a>(app: &App, p: Palette) -> Element<'a, Message> {
 }
 
 /// Settings window and its veil, over the page that was open. Opening and closing: `app.overlay_motion`
-/// (`#view-settings` in `opacity`, `.settings-view` in `opacity` and `transform`, `styles.css:7377-7405`). The card fade is a
+/// (`#view-settings` in `opacity`, `.settings-view` in `opacity` and `transform`). The card fade is a
 /// veil of the page color under the black veil, exact on a solid background (no group opacity in iced).
 #[must_use]
 pub fn modal(app: &App) -> Element<'_, Message> {
@@ -2083,7 +2083,7 @@ pub fn view(app: &App) -> Element<'_, Message> {
   behind.view(app)
 }
 
-/// Name of a sidebar entry in the list (`app.js`: `renderSettingsSidebarReplica`).
+/// Name of a sidebar entry in the list (`renderSettingsSidebarReplica`).
 fn replica_label(list: OrderList, id: &str) -> &'static str {
   match (list, id) {
     (OrderList::Sidebar, "favorites") => "Favorites",
@@ -2337,7 +2337,7 @@ mod tests {
 
   #[test]
   fn intensity_and_brightness_are_disabled_only_in_auto_mode() {
-    // `app.js:1819-1827`: `isAuto` disables these two sliders.
+    // `isAuto` disables these two sliders.
     assert!(is_disabled("Intensity", "auto"));
     assert!(is_disabled("Brightness", "auto"));
     assert!(is_disabled("Intensity", "immersive"));
@@ -2371,7 +2371,7 @@ mod tests {
 
   #[test]
   fn a_default_on_an_end_replaces_the_end_label_like_riff() {
-    // `app.js:18115`: the default value overrides the label of the minimum or maximum that carries the same value.
+    // The default value overrides the label of the minimum or maximum that carries the same value.
     assert_eq!(
       tick_labels((20, 100), 100, ["20%", "60%", "100%"]),
       vec![(20, "20%"), (100, "100%")]

@@ -318,7 +318,7 @@ fn preset(id: &str, name: &str, settings: Sound) -> Preset {
   }
 }
 
-/// Seven presets of Riff (`defaultPresets`, `app.js:651`), then the two added by riff-rs.
+/// Seven presets of Riff (`defaultPresets`), then the two added by riff-rs.
 #[must_use]
 pub fn default_presets() -> Vec<Preset> {
   let base = Sound::default();
@@ -671,7 +671,7 @@ pub struct AudioUi {
   pub sleep: SleepTimer,
   /// Number of the current deadline: an older deadline is ignored.
   pub sleep_generation: u64,
-  /// Opening, closing, tab switch and timer point (`styles.css:7585-7592`, `7679`, `9887`).
+  /// Opening, closing, tab switch and timer point.
   pub motion: crate::motion::AudioMotion,
 }
 
@@ -983,7 +983,7 @@ impl App {
     self.persist_sound()
   }
 
-  /// `btn-reset-audio` (`app.js:18980`).
+  /// `btn-reset-audio`.
   fn reset_all(&mut self) -> Vec<Effect> {
     let sound = &mut self.settings.sound;
     sound.hq_enabled = false;

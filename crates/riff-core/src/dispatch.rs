@@ -10,8 +10,7 @@ use crate::{covers, discovery, events, library, radio, releases};
 use std::sync::Arc;
 
 /// Routes reserved to one method: with another, the response is a 404.
-const GET_ONLY: [&str; 12] = [
-  "/api/audio-output-info",
+const GET_ONLY: [&str; 11] = [
   "/api/ytm/search",
   "/api/ytm/suggest",
   "/api/ytm/artist",
@@ -24,16 +23,12 @@ const GET_ONLY: [&str; 12] = [
   "/api/ytm/mood",
   "/api/ytm/new-albums",
 ];
-const POST_ONLY: [&str; 15] = [
+const POST_ONLY: [&str; 11] = [
   "/api/state",
   "/api/proxy-config",
   "/api/vibe",
   "/api/radio",
-  "/api/library-add",
-  "/api/library-update",
   "/api/library-remove",
-  "/api/offline-delete",
-  "/api/clear-offline-library",
   "/api/translate",
   "/api/i18n-batch",
   "/api/save-custom-lyrics",
@@ -55,40 +50,27 @@ pub async fn call(
     return Some(text_response(404, "Not found"));
   }
   Some(match path {
-    "/api/audio-output-info" => playback::audio_output_info().await,
     "/api/state" => events::app_state(core, params).await,
     "/api/proxy-config" => tools::proxy_config(core, params).await,
-    "/api/tmp-file" => download::tmp_file(params).await,
     "/api/brand-icon" => covers::brand_icon(core, params).await,
     "/api/vibe" => discovery::vibe_recommendations(core, params).await,
     "/api/radio" => radio::radio_tracks(core, params).await,
-    "/api/check-cache" => library::check_cache(core, params).await,
     "/api/download" => download::download(core, params).await,
     "/api/downloaded" => download::downloaded(params).await,
     "/api/playlist-import" => playlist::playlist_import(core, params).await,
     "/api/ytm-songs" => takeout::ytm_songs(core, params).await,
-    "/api/tools-status" | "/api/tools/status" => tools::tools_status(core).await,
-    "/api/tools-install" | "/api/tools/install" => tools::tools_install(core, params).await,
+    "/api/tools-status" => tools::tools_status(core).await,
+    "/api/tools-install" => tools::tools_install(core, params).await,
     "/api/proxy-test" => tools::proxy_test(core, method, params).await,
     "/api/local-track" => library::local_track(core, params).await,
-    "/api/library-add" => library::library_add(core, params).await,
-    "/api/library-update" => library::library_update(core, params).await,
-    "/api/library" => library::library(core).await,
-    "/api/library-file" => library::library_file(core, params).await,
     "/api/library-remove" => library::library_remove(core, params).await,
     "/api/image-proxy" => covers::image_proxy(core, params).await,
     "/api/local-thumbnail" => covers::local_thumbnail(params).await,
-    "/api/offline-library" => library::offline_library(core).await,
-    "/api/track-analysis" => library::track_analysis(core, method, params).await,
-    "/api/offline-delete" => library::offline_delete(core, params).await,
-    "/api/clear-offline-library" => library::clear_offline_library(core).await,
     "/api/translate" => translate::translate(core, params).await,
     "/api/i18n-batch" => translate::i18n_batch(core, params).await,
     "/api/spotify-import" => imports::spotify_import(core, params).await,
     "/api/apple-import" => imports::apple_import(core, params).await,
     "/api/yandex-import" => imports::yandex_import(core, params).await,
-    "/api/spotify-auth-start" => spotify::auth_start(core, params).await,
-    "/api/spotify-callback" => spotify::callback(core, params).await,
     "/api/spotify-status" => spotify::status(core).await,
     "/api/spotify-logout" => spotify::logout(core).await,
     "/api/spotify-library" => spotify::library(core, params).await,

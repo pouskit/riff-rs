@@ -23,7 +23,7 @@ const DISCORD_FALLBACK_COVER: &str = "https://cdn.discordapp.com/app-icons/15201
 const VOLUME_SIGN: f32 = 1.0;
 
 /// Messages to apply for a system command. `Play` and `Pause` are idempotent;
-/// `Stop` pauses, as in the original (`handleMediaCommand`, `app.js:1026`).
+/// `Stop` pauses, as in the original (`handleMediaCommand`).
 #[must_use]
 pub fn messages_for(command: Command, playing: bool, has_track: bool) -> Vec<Message> {
   let player = |message| Message::Player(message);

@@ -1,9 +1,8 @@
 //! Secrets: Last.fm public key and system vault for user tokens.
 //!
 //! Fallback if the vault is unavailable (Linux without Secret Service): storing is refused for the Spotify
-//! connection. The user stays logged in until close and a message warns them. The three tokens of
-//! `storage.json` (DeepL, Last.fm) stay in the file, as in original Riff. A file encrypted with a local key stored next to it would protect
-//! nothing more than a plaintext file.
+//! connection. The user stays logged in until close and a message warns them. A file encrypted with a local key
+//! stored next to it would protect nothing more than a plaintext file.
 
 use crate::config;
 use serde_json::Value;

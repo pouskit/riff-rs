@@ -1,8 +1,8 @@
-//! Riff icons: the inline SVGs of `index.html` and `app.js`, copied as-is into
+//! Riff icons: its inline SVGs, copied as-is into
 //! `assets/icons/` (Feather style, `currentColor`), drawn with iced's SVG renderer.
 //!
-//! Only one Riff icon is a Material Symbols glyph: `discover_tune` (audio presets,
-//! `index.html:504`), served by a font reduced to that glyph.
+//! Only one Riff icon is a Material Symbols glyph: `discover_tune` (audio presets),
+//! served by a font reduced to that glyph.
 //!
 //! Each constant is a code point of the private use area that serves as its key: [`glyph`],
 //! [`glyph_px`] and [`is_icon`] recognize it. The color follows the parent's text color (a
@@ -23,7 +23,7 @@ pub const NEXT: &str = "\u{f003}";
 pub const SHUFFLE: &str = "\u{f004}";
 pub const REPEAT: &str = "\u{f005}";
 pub const FAVORITE: &str = "\u{f006}";
-/// Solid heart: `fill="currentColor"` set on `#fav-icon` (`app.js:12284`).
+/// Solid heart: `fill="currentColor"` set on `#fav-icon`.
 pub const FAVORITE_FILLED: &str = "\u{f007}";
 pub const EDIT: &str = "\u{f008}";
 pub const DOWNLOAD: &str = "\u{f009}";
@@ -38,7 +38,7 @@ pub const TUNE: &str = "\u{f00f}";
 pub const VOLUME_UP: &str = "\u{f010}";
 pub const VOLUME_OFF: &str = "\u{f011}";
 pub const SETTINGS: &str = "\u{f012}";
-/// App logo, default icon `02-editor.svg` (`app.js:16652`), original colors.
+/// App logo, default icon `02-editor.svg`, original colors.
 pub const HOME: &str = "\u{f013}";
 pub const HISTORY: &str = "\u{f014}";
 pub const ALBUM: &str = "\u{f015}";
@@ -71,70 +71,70 @@ pub const SECTION_FOR_YOU: &str = "\u{f026}";
 pub const SECTION_HOME: &str = "\u{f027}";
 pub const SECTION_TRENDING: &str = "\u{f028}";
 pub const SECTION_ARTISTS: &str = "\u{f029}";
-/// "Radio" badge of the sidebar banner (`index.html:403`).
+/// "Radio" badge of the sidebar banner.
 pub const RADIO: &str = "\u{f02a}";
 /// Compass of the "Explore" page.
 pub const EXPLORE: &str = "\u{f0fb}";
-/// Pin of the library rows (`app.js:27262`).
+/// Pin of the library rows.
 pub const PIN: &str = "\u{f02b}";
-/// Solid heart of the "Liked songs" cover in the sidebar (`app.js:27322`).
+/// Solid heart of the "Liked songs" cover in the sidebar.
 pub const LIKED_HEART: &str = "\u{f02c}";
-/// `riff.svg` logo of the banner's floating patterns (`styles.css:11304`).
+/// `riff.svg` logo of the banner's floating patterns.
 pub const BANNER_LOGO: &str = "\u{f02d}";
-/// Platform buttons at the top of the window (`platform-yt`, `platform-ytm`, `platform-sc`, `index.html:369-387`).
+/// Platform buttons at the top of the window (`platform-yt`, `platform-ytm`, `platform-sc`).
 pub const PLATFORM_YT: &str = "\u{f02e}";
 pub const PLATFORM_YTM: &str = "\u{f02f}";
 pub const PLATFORM_SC: &str = "\u{f030}";
-/// Buttons of `.right-panel-header-actions` (`index.html:2724-2740`) and empty cover (`index.html:2750`).
+/// Buttons of `.right-panel-header-actions` and empty cover.
 pub const LYRICS_EDIT: &str = "\u{f031}";
 pub const LYRICS_SYNC: &str = "\u{f032}";
 pub const LYRICS_TRANSLATE: &str = "\u{f033}";
 pub const LYRICS_FULLSCREEN: &str = "\u{f034}";
 pub const COVER_FALLBACK: &str = "\u{f035}";
-/// Refresh of the `#btn-regen-mixes` button of "For you" (`index.html:617`).
+/// Refresh of the `#btn-regen-mixes` button of "For you".
 pub const SP_REFRESH: &str = "\u{f036}";
-/// Cover without image for the home cards (`showCoverPlaceholder`, `app.js:25036`).
+/// Cover without image for the home cards (`showCoverPlaceholder`).
 pub const SP_COVER_EMPTY: &str = "\u{f037}";
-/// Triangle of the favorite artists play-count badge (`app.js:11774`).
+/// Triangle of the favorite artists play-count badge.
 pub const SP_PLAYS: &str = "\u{f038}";
-/// Badges of the import promo (`.sp-promo-ico`, `index.html:603-607`), original brand colors.
+/// Badges of the import promo, original brand colors.
 pub const PROMO_SPOTIFY: &str = "\u{f039}";
 pub const PROMO_YTMUSIC: &str = "\u{f03a}";
 pub const PROMO_SOUNDCLOUD: &str = "\u{f03b}";
 pub const PROMO_APPLE: &str = "\u{f03c}";
 pub const PROMO_YANDEX: &str = "\u{f03d}";
-/// Cross of a search history row (`.sh-remove`, `app.js:10211`).
+/// Cross of a search history row.
 pub const SH_REMOVE: &str = "\u{f03e}";
-/// Silhouette of an "artist" row without image (`fallbackSvg`, `app.js:10170`).
+/// Silhouette of an "artist" row without image (`fallbackSvg`).
 pub const SH_ARTIST: &str = "\u{f03f}";
-/// `verified-check` badge (`app.js:10023`): disc, then check mark in the `on-primary` color.
+/// `verified-check` badge: disc, then check mark in the `on-primary` color.
 pub const VERIFIED_DISC: &str = "\u{f040}";
 pub const VERIFIED_TICK: &str = "\u{f041}";
-/// Music note for a missing search thumbnail or cover (`track-row-fallback-icon`, `app.js:11206`, `9876`).
+/// Music note for a missing search thumbnail or cover (`track-row-fallback-icon`).
 pub const ROW_FALLBACK: &str = "\u{f042}";
-/// Error icon of the search loader (`.m3-search-error-icon`, `app.js:9923`).
+/// Error icon of the search loader.
 pub const SEARCH_ERROR: &str = "\u{f043}";
-/// Folder of the "My files" cover in the sidebar (`app.js:27370`): without rounded ends, unlike `nav-local`.
+/// Folder of the "My files" cover in the sidebar: without rounded ends, unlike `nav-local`.
 pub const SB_FOLDER: &str = "\u{f044}";
-/// Folder with "+" of the "Add folder" button of "My files" (`index.html:673`, `app.js:12799`).
+/// Folder with "+" of the "Add folder" button of "My files".
 pub const LOCAL_ADD_FOLDER: &str = "\u{f045}";
 pub const SP_DISCOVER: &str = "\u{f046}";
-/// Arrow of `#btn-back-album` (`index.html:772`).
+/// Arrow of `#btn-back-album`.
 pub const ALBUM_BACK: &str = "\u{f080}";
-/// Thumbs of `#btn-dm-like` and `#btn-dm-dislike` (`index.html:779`).
+/// Thumbs of `#btn-dm-like` and `#btn-dm-dislike`.
 pub const MIX_LIKE: &str = "\u{f081}";
 pub const MIX_DISLIKE: &str = "\u{f082}";
-/// Playlist detail (`index.html:717-760`): back arrow, sort menu arrows, play, download, export and trash.
+/// Playlist detail: back arrow, sort menu arrows, play, download, export and trash.
 pub const PL_BACK: &str = "\u{f070}";
 pub const PL_CHEVRON_DOWN: &str = "\u{f071}";
 pub const PL_CHEVRON_UP: &str = "\u{f072}";
 pub const PL_PLAY: &str = "\u{f073}";
 pub const PL_EXPORT: &str = "\u{f075}";
 pub const PL_DELETE: &str = "\u{f076}";
-/// Back button arrow of the artist page (`#btn-back-artist`, `index.html:793`).
+/// Back button arrow of the artist page.
 pub const ARTIST_BACK: &str = "\u{f090}";
-/// Four squares of the "Albums" tab of the artist page (`index.html:831`).
-/// Track context menu entries (`app.js:10710-10850`), 20 px SVGs (`.riff-ctx-item svg`, `styles.css:10058-10064`).
+/// Four squares of the "Albums" tab of the artist page.
+/// Track context menu entries, 20 px SVGs.
 pub const CTX_FAV: &str = "\u{f0c0}";
 pub const CTX_FAV_FILLED: &str = "\u{f0c1}";
 pub const CTX_PLAYLIST: &str = "\u{f0c2}";
@@ -149,7 +149,7 @@ pub const CTX_TRASH: &str = "\u{f0ca}";
 pub const CTX_X: &str = "\u{f0cb}";
 pub const CTX_BLOCK: &str = "\u{f0cc}";
 pub const CTX_BLOCK_ARTIST: &str = "\u{f0cd}";
-/// Settings: `.settings-nav-btn` categories (`index.html:854-936`), search, close and list arrows.
+/// Settings: `.settings-nav-btn` categories, search, close and list arrows.
 pub const SET_THEME: &str = "\u{f0e1}";
 pub const SET_INTEGRATIONS: &str = "\u{f0e4}";
 pub const SET_STORAGE: &str = "\u{f0e5}";
@@ -165,7 +165,7 @@ pub const SET_ARROW: &str = "\u{f0eb}";
 pub const JAM: &str = "\u{f0ec}";
 /// Only Material Symbols glyph: audio presets at the bottom of the sidebar.
 pub const DISCOVER_TUNE: &str = "\u{e018}";
-/// Size of the `discover_tune` glyph in Riff (`index.html:504`), in CSS pixels.
+/// Size of the `discover_tune` glyph in Riff, in CSS pixels.
 const DISCOVER_TUNE_PX: f32 = 22.0;
 
 /// An SVG icon: file bytes, original CSS size, theme color or its own colors.

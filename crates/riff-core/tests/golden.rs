@@ -1,19 +1,17 @@
 //! References of `tests/golden/` replayed on `riff_core::dispatch::call`, in memory, without an HTTP server.
 //!
-//! The 88 files were recorded on the old HTTP server (`src-tauri/src/server.rs`, since removed), except `82` and `87`,
+//! The 54 files are what is left of those recorded on the old HTTP server (`src-tauri/src/server.rs`, since removed), except `82` and `87`,
 //! written for the pages of YouTube Music (the routes of `74` and `76` follow them). The native app has no
 //! server (`riff://local`, `dispatch` router): only the status and the body are compared, never the recorded
 //! headers (CORS, `content-length`, `accept-ranges`, `content-range`, `content-type`). Binary bodies are
 //! compared by `sha256` and length, as in the old `scripts/golden.ps1`.
 //!
 //! Categories (the `golden_files_are_all_accounted_for` test requires their sum to equal the number of files):
-//! - 68 exact cases: identical status and body, in script order (state shared between cases);
+//! - 40 exact cases: identical status and body, in script order (state shared between cases);
 //! - 2 `None` cases: `05` and `06`, the 501 "pas encore porté" and the 404 "Not found" are produced by the server;
-//! - 1 non-network shape case: `67-spotify-auth-start`;
 //! - 10 network cases `82` to `91`, replayed from `tests/fixtures/http` (shape compared, zero missing fixtures required);
-//! - 6 not-applicable cases: `01` to `04` (OPTIONS, forbidden origin and host: HTTP layer that will not be shipped),
-//!   `09-devsize-memes` (route removed with the old interface) and `12-lyrics-stream` (SSE framing of the server; the core part, `subscribe` and `current_app_state`, is tested
-//!   in `core_env.rs`).
+//! - 2 not-applicable cases: `09-devsize-memes` (route removed with the old interface) and `12-lyrics-stream` (SSE
+//!   framing of the server; the core part, `subscribe` and `current_app_state`, is tested in `core_env.rs`).
 
 use bytes::Bytes;
 use futures_util::StreamExt;
@@ -41,9 +39,7 @@ enum Kind {
   Exact,
   /// `dispatch::call` must return `None`.
   Absent,
-  /// Exact status, JSON shape (keys kept, values replaced by `*`).
-  Shape,
-  /// Like `Shape`, via network replay.
+  /// Exact status, JSON shape (keys kept, values replaced by `*`), via network replay.
   Network,
   /// Produced by the HTTP server only.
   NotApplicable,
@@ -58,8 +54,6 @@ struct Case {
   headers: &'static [(&'static str, &'static str)],
   kind: Kind,
 }
-
-const TRACK: &str = r#"{"items":[{"id":"local_0123456789ab","file":"local_0123456789ab.mp3","name":"01 - Artist A - Song One","ext":"mp3"}]}"#;
 
 const fn c(
   n: u8,
@@ -89,31 +83,14 @@ const fn with_headers(mut case: Case, headers: &'static [(&'static str, &'static
   case
 }
 
-use Kind::{Absent, Exact, Network, NotApplicable, Shape};
+use Kind::{Absent, Exact, Network, NotApplicable};
 
 /// Order and numbers of the old `scripts/golden.ps1`.
 fn cases() -> Vec<Case> {
   vec![
-    c(1, "options", "OPTIONS", "/api/library", NotApplicable),
-    c(2, "origin-interdite", "GET", "/api/library", NotApplicable),
-    c(
-      3,
-      "origin-tauri",
-      "GET",
-      "/api/audio-output-info",
-      NotApplicable,
-    ),
-    c(4, "host-interdit", "GET", "/api/library", NotApplicable),
     c(5, "route-api-inconnue", "GET", "/api/n-existe-pas", Absent),
     c(6, "route-inconnue", "GET", "/autre", Absent),
     c(7, "state-mauvaise-methode", "GET", "/api/state", Exact),
-    c(
-      8,
-      "audio-output-info",
-      "GET",
-      "/api/audio-output-info",
-      Exact,
-    ),
     c(
       9,
       "devsize-memes",
@@ -136,66 +113,10 @@ fn cases() -> Vec<Case> {
       "/api/lyrics-stream",
       NotApplicable,
     ),
-    c(13, "library-vide", "GET", "/api/library", Exact),
-    with_body(
-      c(14, "library-add", "POST", "/api/library-add", Exact),
-      TRACK,
-    ),
-    with_body(
-      c(
-        15,
-        "library-add-invalide",
-        "POST",
-        "/api/library-add",
-        Exact,
-      ),
-      "{pas du json",
-    ),
-    c(16, "library", "GET", "/api/library", Exact),
-    with_body(
-      c(17, "library-update", "POST", "/api/library-update", Exact),
-      r#"{"id":"local_0123456789ab","duration":215}"#,
-    ),
-    c(18, "library-apres-update", "GET", "/api/library", Exact),
-    with_headers(
-      c(
-        19,
-        "library-file-range",
-        "GET",
-        "/api/library-file?id=local_0123456789ab",
-        Exact,
-      ),
-      &[("Range", "bytes=0-15")],
-    ),
-    c(
-      20,
-      "library-file-complet",
-      "GET",
-      "/api/library-file?id=local_0123456789ab",
-      Exact,
-    ),
-    with_headers(
-      c(
-        21,
-        "library-file-416",
-        "GET",
-        "/api/library-file?id=local_0123456789ab",
-        Exact,
-      ),
-      &[("Range", "bytes=999999-")],
-    ),
-    c(
-      22,
-      "library-file-absent",
-      "GET",
-      "/api/library-file?id=local_ffffffffffff",
-      Exact,
-    ),
     with_body(
       c(23, "library-remove", "POST", "/api/library-remove", Exact),
       r#"{"id":"local_0123456789ab"}"#,
     ),
-    c(24, "library-apres-remove", "GET", "/api/library", Exact),
     with_headers(
       c(
         25,
@@ -251,78 +172,7 @@ fn cases() -> Vec<Case> {
       "/api/local-thumbnail?id=inconnu",
       Exact,
     ),
-    c(32, "offline-library", "GET", "/api/offline-library", Exact),
-    c(
-      33,
-      "check-cache",
-      "GET",
-      "/api/check-cache?id=testvid1234",
-      Exact,
-    ),
-    c(
-      34,
-      "check-cache-absent",
-      "GET",
-      "/api/check-cache?id=inconnu",
-      Exact,
-    ),
-    with_body(
-      c(
-        35,
-        "track-analysis-post",
-        "POST",
-        "/api/track-analysis",
-        Exact,
-      ),
-      r#"{"id":"testvid1234","analysis":{"bpm":120}}"#,
-    ),
-    c(
-      36,
-      "track-analysis-get",
-      "GET",
-      "/api/track-analysis?id=testvid1234",
-      Exact,
-    ),
-    with_body(
-      c(
-        37,
-        "track-analysis-invalide",
-        "POST",
-        "/api/track-analysis",
-        Exact,
-      ),
-      "[1]",
-    ),
-    c(
-      38,
-      "offline-delete",
-      "POST",
-      "/api/offline-delete?id=testvid1234",
-      Exact,
-    ),
-    c(
-      39,
-      "check-cache-apres-delete",
-      "GET",
-      "/api/check-cache?id=testvid1234",
-      Exact,
-    ),
-    c(
-      40,
-      "clear-offline-library",
-      "POST",
-      "/api/clear-offline-library",
-      Exact,
-    ),
-    c(
-      41,
-      "offline-library-vide",
-      "GET",
-      "/api/offline-library",
-      Exact,
-    ),
     c(42, "tools-status", "GET", "/api/tools-status", Exact),
-    c(43, "tools-status-alias", "GET", "/api/tools/status", Exact),
     with_body(
       c(44, "proxy-config", "POST", "/api/proxy-config", Exact),
       r#"{"enabled":false}"#,
@@ -355,27 +205,6 @@ fn cases() -> Vec<Case> {
       "/api/lyrics?title=Song%20One&artist=Artist%20A&online=0",
       Exact,
     ),
-    c(
-      49,
-      "tmp-file",
-      "GET",
-      "/api/tmp-file?name=preview.wav",
-      Exact,
-    ),
-    c(
-      50,
-      "tmp-file-nom-invalide",
-      "GET",
-      "/api/tmp-file?name=..%2Fevil.wav",
-      Exact,
-    ),
-    c(
-      51,
-      "tmp-file-absent",
-      "GET",
-      "/api/tmp-file?name=absent.wav",
-      Exact,
-    ),
     c(52, "brand-icon-sans-nom", "GET", "/api/brand-icon", Exact),
     c(
       53,
@@ -402,7 +231,6 @@ fn cases() -> Vec<Case> {
       ),
       "{}",
     ),
-    c(57, "encode-get", "GET", "/api/encode", Exact),
     c(58, "download-sans-id", "GET", "/api/download", Exact),
     c(
       59,
@@ -443,20 +271,6 @@ fn cases() -> Vec<Case> {
       "GET",
       "/api/spotify-library",
       Exact,
-    ),
-    c(
-      66,
-      "spotify-callback-sans-code",
-      "GET",
-      "/api/spotify-callback",
-      Exact,
-    ),
-    c(
-      67,
-      "spotify-auth-start",
-      "GET",
-      "/api/spotify-auth-start",
-      Shape,
     ),
     with_body(
       c(68, "lastfm-inconnue", "POST", "/api/lastfm/inconnue", Exact),
@@ -580,7 +394,6 @@ fn root() -> PathBuf {
     pattern_file(&data.join("tracks/testvid1234.mp3"), 70000);
     pattern_file(&data.join("thumbnails/testvid1234.jpg"), 10);
     pattern_file(&data.join("library/local_0123456789ab.mp3"), 70000);
-    pattern_file(&downloads.join(".tmp/preview.wav"), 16);
     pattern_file(&downloads.join("song.mp3"), 1000);
     pattern_file(&dir.join("tools/yt-dlp"), 4);
     pattern_file(&dir.join("tools/ffmpeg"), 4);
@@ -589,6 +402,12 @@ fn root() -> PathBuf {
       r#"{"testvid1234":{"id":"testvid1234","title":"Song One","artist":"Artist A","duration":215.5,"thumbnail":"","platform":"youtube","lastPlayed":1700000000000}}"#,
     )
     .expect("metadata");
+    // Removed by case 23.
+    fs::write(
+      data.join("library.json"),
+      r#"{"local_0123456789ab":{"id":"local_0123456789ab","file":"local_0123456789ab.mp3"}}"#,
+    )
+    .expect("library");
     let config = paths::config_path();
     fs::create_dir_all(config.parent().expect("parent")).expect("config folder");
     // Translation is off by default (sending text to a third party); case 90 was recorded with it on.
@@ -780,7 +599,7 @@ fn golden_of(case: &Case) -> Value {
   let text = fs::read_to_string(&file).unwrap_or_else(|e| panic!("{} : {e}", file.display()));
   let mut golden: Value = serde_json::from_str(&text).expect("reference JSON");
   // Recorded on Windows (`false`); in production ffmpeg is optional on macOS only.
-  if matches!(case.n, 42 | 43) {
+  if case.n == 42 {
     golden["body"]["ffmpegOptional"] = json!(cfg!(target_os = "macos"));
   }
   golden
@@ -829,7 +648,7 @@ async fn local_cases_match_the_references() {
   let mut diffs = Vec::new();
   let mut compared = 0;
   for case in cases() {
-    if !matches!(case.kind, Exact | Absent | Shape) {
+    if !matches!(case.kind, Exact | Absent) {
       continue;
     }
     let (method, path, params) = params_of(&case);
@@ -844,12 +663,21 @@ async fn local_cases_match_the_references() {
       compared += 1;
       continue;
     }
-    if let Some(diff) = check(&core, &case, case.kind == Shape).await {
+    if let Some(diff) = check(&core, &case, false).await {
       diffs.push(diff);
+    }
+    if case.n == 23 {
+      let data = root().join("data");
+      let index = fs::read_to_string(data.join("library.json")).expect("library.json");
+      assert_eq!(
+        serde_json::from_str::<Value>(&index).expect("JSON"),
+        json!({})
+      );
+      assert!(!data.join("library/local_0123456789ab.mp3").exists());
     }
     compared += 1;
   }
-  assert_eq!(compared, 71, "68 exacts + 2 absents + 1 forme");
+  assert_eq!(compared, 42, "40 exacts + 2 absents");
   assert!(
     diffs.is_empty(),
     "{} difference(s):\n{}",
@@ -905,11 +733,10 @@ network_tests! {
 fn golden_files_are_all_accounted_for() {
   let all = cases();
   let count = |kind: Kind| all.iter().filter(|c| c.kind == kind).count();
-  assert_eq!(count(Exact), 68);
+  assert_eq!(count(Exact), 40);
   assert_eq!(count(Absent), 2);
-  assert_eq!(count(Shape), 1);
   assert_eq!(count(Network), 10);
-  assert_eq!(count(NotApplicable), 6);
+  assert_eq!(count(NotApplicable), 2);
 
   let mut on_disk: Vec<String> = fs::read_dir(golden_dir())
     .expect("tests/golden")
@@ -934,7 +761,7 @@ fn golden_files_are_all_accounted_for() {
     );
     let expected_kind = match case.kind {
       Exact | Absent => "local",
-      Shape | Network => "shape",
+      Network => "shape",
       NotApplicable => {
         assert!(["local", "headers"].contains(&golden["kind"].as_str().unwrap_or("")));
         continue;

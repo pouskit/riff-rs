@@ -13,7 +13,8 @@ use riff_core::events::CoreEvent;
 use riff_core::reply::Reply;
 use riff_core::secrets::MemoryStore;
 use serde_json::json;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Once};
 use std::time::Duration;
 
@@ -91,7 +92,7 @@ async fn resolve_url_refuses_routes_outside_the_resolvable_list() {
     "riff://local/api/spotify-logout",
     "riff://local/api/tools-install",
     "riff://local/api/download?url=x",
-    "riff://local/api/library",
+    "riff://local/api/library-remove",
     "riff://local/api/inconnu",
   ] {
     assert!(
@@ -118,9 +119,9 @@ async fn fetch_bytes_never_reaches_a_write_route() {
 async fn resolve_url_refuses_another_scheme_or_host() {
   let backend = backend();
   for url in [
-    "http://127.0.0.1:38472/api/library",
-    "https://local/api/library",
-    "riff://other/api/library",
+    "http://127.0.0.1:38472/api/local-thumbnail",
+    "https://local/api/local-thumbnail",
+    "riff://other/api/local-thumbnail",
     "not a url",
   ] {
     assert!(
@@ -361,4 +362,57 @@ async fn a_saved_track_and_its_cover_need_no_network() {
     .await
     .expect("cover");
   assert_eq!(bytes, b"cover bytes");
+}
+
+fn rust_sources(dir: &Path, out: &mut Vec<PathBuf>) {
+  for entry in std::fs::read_dir(dir).expect("sources") {
+    let path = entry.expect("entry").path();
+    if path.is_dir() {
+      rust_sources(&path, out);
+    } else if path.extension().is_some_and(|e| e == "rs") {
+      out.push(path);
+    }
+  }
+}
+
+/// A route the app names and the core does not serve would only show as a failure at run time.
+#[test]
+fn every_route_the_app_names_is_dispatched() {
+  let app = Path::new(env!("CARGO_MANIFEST_DIR"));
+  let dispatch = std::fs::read_to_string(app.join("../riff-core/src/dispatch.rs")).expect("table");
+  let arms = dispatch.split_once("match path {").expect("match").1;
+  let served: HashSet<&str> = arms
+    .lines()
+    .filter_map(|line| line.split_once("=>"))
+    .flat_map(|(patterns, _)| patterns.split('"').skip(1).step_by(2))
+    .collect();
+
+  let mut sources = Vec::new();
+  rust_sources(&app.join("src"), &mut sources);
+  let mut named = 0;
+  let mut unknown = Vec::new();
+  for path in sources {
+    if path.to_string_lossy().ends_with("_tests.rs") {
+      continue;
+    }
+    let text = std::fs::read_to_string(&path).expect("source");
+    for (at, _) in text.match_indices("/api/") {
+      // A route opens a literal or follows the `{base}` of a `format!`.
+      if !text[..at].ends_with(['"', '}']) {
+        continue;
+      }
+      let rest = &text[at..];
+      let end = rest
+        .find(|c: char| !(c.is_ascii_alphanumeric() || "/-_".contains(c)))
+        .unwrap_or(rest.len());
+      let route = &rest[..end];
+      named += 1;
+      let prefixed = route.starts_with("/api/lastfm/") && served.contains("/api/lastfm/");
+      if !prefixed && !served.contains(route) {
+        unknown.push(format!("{}: {route}", path.display()));
+      }
+    }
+  }
+  assert!(named > 40, "only {named} routes found: the scan is broken");
+  assert!(unknown.is_empty(), "no arm for:\n{}", unknown.join("\n"));
 }

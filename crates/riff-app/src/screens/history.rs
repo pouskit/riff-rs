@@ -1,5 +1,5 @@
-//! "History" view `#view-history` of Riff 44.1.1 (`index.html:696-704`, `app.js:12462-12465`,
-//! `styles.css:1483-1493`, `3323-3340`): the title and subtitle are hidden (`styles.css:1483-1488`),
+//! "History" view `#view-history` of Riff 44.1.1:
+//! the title and subtitle are hidden,
 //! the header only keeps the right-aligned buttons ("Your listening", "Clear history"), then the list of listened
 //! tracks. The page scrolls as one block. See [`tokens::history_view`].
 
@@ -102,7 +102,7 @@ pub fn view(app: &App) -> Element<'_, Message> {
       .width(Fill)
       .push(header)
       .push(space().height(metrics::HEADER_MARGIN));
-    // `renderTracks`: the `history` context has no message of its own, `app.js:11436-11444`.
+    // `renderTracks`: the `history` context has no message of its own.
     page = page.push(if shown == 0 {
       hint(app, roles, "No tracks to show")
     } else {

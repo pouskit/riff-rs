@@ -1,4 +1,4 @@
-//! Parsing of Spotify (JSON) and Apple Music (CSV, JSON) exports, based on `app.js` of Riff
+//! Parsing of Spotify (JSON) and Apple Music (CSV, JSON) exports, as Riff read them
 //! (`sp-file-input`, `parseAppleCSV`, `parseAppleExportCSV`, `parseAppleExportJSON`).
 //!
 //! No matching against a search: tracks are searched at playback.

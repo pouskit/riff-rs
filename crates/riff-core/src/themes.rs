@@ -1,10 +1,8 @@
 use crate::paths;
-use crate::persist::{parse_json, update_with};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::fs;
 use std::path::PathBuf;
-use std::time::{SystemTime, UNIX_EPOCH};
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 struct ThemeIndexEntry {
@@ -60,106 +58,6 @@ fn read_list() -> Vec<Value> {
   out
 }
 
-/// Read-modify-write of the index. Its root is an array, written as before: `[{id, name, enabled}]`.
-fn update_index(f: impl FnOnce(&mut Vec<ThemeIndexEntry>)) {
-  let _ = ensure_dir();
-  if let Err(err) = update_with(&index_file(), parse_json::<Vec<ThemeIndexEntry>>, f) {
-    tracing::warn!(error = %err, "writing themes index");
-  }
-}
-
-fn parse_theme_name(raw: &str, fallback: &str) -> String {
-  for line in raw.lines() {
-    let lower = line.to_ascii_lowercase();
-    if let Some(pos) = lower.find("@name") {
-      let after = &line[pos + 5..];
-      if after.starts_with(char::is_whitespace) {
-        let name = after.trim().trim_end_matches("*/").trim();
-        if !name.is_empty() {
-          return name.to_string();
-        }
-      }
-    }
-  }
-  fallback.to_string()
-}
-
-fn generate_theme_id() -> String {
-  let ms = SystemTime::now()
-    .duration_since(UNIX_EPOCH)
-    .map(|d| d.as_millis())
-    .unwrap_or(0);
-  let mut rand_bytes = [0u8; 4];
-  let _ = getrandom::fill(&mut rand_bytes);
-  let suffix: String = rand_bytes
-    .iter()
-    .map(|b| {
-      const CHARS: &[u8] = b"0123456789abcdefghijklmnopqrstuvwxyz";
-      CHARS[(*b as usize) % CHARS.len()] as char
-    })
-    .collect();
-  format!("theme_{ms}_{suffix}")
-}
-
 pub fn list_themes() -> Vec<Value> {
   read_list()
-}
-
-/// Imports the themes from the given files and returns the up-to-date list.
-pub fn import_themes_from(paths: Vec<PathBuf>) -> Vec<Value> {
-  let dir = ensure_dir();
-  if paths.is_empty() {
-    return read_list();
-  }
-
-  let mut added = Vec::new();
-  for src in paths {
-    let Ok(raw) = fs::read_to_string(&src) else {
-      continue;
-    };
-    let stem = src.file_stem().and_then(|s| s.to_str()).unwrap_or("Theme");
-    let name = parse_theme_name(&raw, stem);
-    let id = generate_theme_id();
-    if fs::write(dir.join(format!("{id}.css")), &raw).is_ok() {
-      added.push(ThemeIndexEntry {
-        id,
-        name,
-        enabled: true,
-      });
-    }
-  }
-
-  update_index(|list| {
-    list.retain(|item| {
-      sanitize_theme_id(&item.id)
-        .map(|id| dir.join(format!("{id}.css")).is_file())
-        .unwrap_or(false)
-    });
-    list.extend(added);
-  });
-  read_list()
-}
-
-pub fn set_theme_enabled(id: &str, on: bool) {
-  update_index(|list| {
-    if let Some(entry) = list.iter_mut().find(|t| t.id == id) {
-      entry.enabled = on;
-    }
-  });
-}
-
-pub fn disable_all_themes() {
-  update_index(|list| {
-    for entry in list {
-      entry.enabled = false;
-    }
-  });
-}
-
-pub fn remove_theme(id: &str) {
-  let Some(safe_id) = sanitize_theme_id(id) else {
-    return;
-  };
-  update_index(|list| list.retain(|t| t.id != safe_id));
-  let _ = fs::remove_file(paths::themes_dir().join(format!("{safe_id}.css")));
 }

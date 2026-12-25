@@ -1,6 +1,6 @@
-//! "My files" view `#view-local` of Riff 44.1.1 (`index.html:668-690`, `app.js:12653-12814`,
-//! `styles.css:1483-1493`, `1543-1570`, `3303-3340`): header reduced to the two add buttons (title and
-//! subtitle hidden by `styles.css:1483`), search field, album row, then the list of tracks or
+//! "My files" view `#view-local` of Riff 44.1.1:
+//! header reduced to the two add buttons (title and
+//! subtitle hidden), search field, album row, then the list of tracks or
 //! the empty message. The page scrolls as one block. See [`tokens::local`].
 
 use super::common::{action_width, list_actions_fit, list_actions_shown, main_page, track_row};
@@ -33,7 +33,7 @@ const PAGE_ID: &str = "list-local";
 /// Name, artist of the first track, first cover found, track count.
 pub type LocalAlbum = (String, String, Option<String>, usize);
 
-/// Albums of the local files, in order of appearance (`Map` of `renderLocalFiles`, `app.js:12746`). Read from
+/// Albums of the local files, in order of appearance (`Map` of `renderLocalFiles`). Read from
 /// `ui.local_albums`, gathered when the library changes.
 #[must_use]
 pub fn local_albums(files: &[Track]) -> Vec<LocalAlbum> {
@@ -80,7 +80,7 @@ fn ui(message: UiMessage) -> Message {
 }
 
 /// `.btn-outline-pill`: `surface-container-high`, `on-surface-variant` text; on hover `highest` at 8 %,
-/// rayon de 18 px (`styles.css:3323-3340`, `7521`).
+/// rayon de 18 px.
 pub(super) fn outline_style(roles: Roles) -> impl Fn(&Theme, button::Status) -> button::Style {
   move |theme, status| {
     let (fill, label, radius) = match status {
@@ -263,7 +263,7 @@ pub(super) fn search_box<'a>(
     .into()
 }
 
-/// `.search-album-card` of local albums: subtitle "artist · N tracks" (`app.js:12776`).
+/// `.search-album-card` of local albums: subtitle "artist · N tracks".
 fn albums_row<'a>(app: &'a App, roles: Roles) -> Option<Element<'a, Message>> {
   let albums = &app.ui.local_albums;
   if albums.is_empty() {
@@ -348,7 +348,7 @@ pub(super) fn hint<'a>(app: &App, roles: Roles, key: &str) -> Element<'a, Messag
   .into()
 }
 
-/// Empty library: message, then the two add buttons (`app.js:12796-12805`).
+/// Empty library: message, then the two add buttons.
 fn empty<'a>(app: &App, roles: Roles) -> Element<'a, Message> {
   let buttons = row![add_files(app, roles), add_folder(app, roles)]
     .spacing(metrics::EMPTY_BUTTONS_GAP)

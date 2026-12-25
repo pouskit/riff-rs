@@ -390,12 +390,6 @@ impl SystemSide {
     self.cover.file.as_deref()
   }
 
-  pub fn send(&self, request: HostRequest) {
-    if let Some(host) = &self.host {
-      host.send(request);
-    }
-  }
-
   /// Pushes current playback state and configuration to the Windows wallpaper sync worker.
   pub fn sync_wallpaper(&mut self, app: &App, backend: &Arc<Backend>) {
     if !self.wallpaper_allowed {
@@ -458,10 +452,6 @@ impl SystemSide {
 
   pub fn request_stop_wallpaper(&mut self) {
     self.wallpaper.request_stop();
-  }
-
-  pub fn stop_wallpaper(&mut self) {
-    self.wallpaper.stop();
   }
 }
 

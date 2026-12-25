@@ -548,7 +548,6 @@ fn base_app() -> App {
   .with_data(data);
   // Spinner shape draw fixed: without it the seed comes from the clock and 03g, 03i change on every render.
   app.spinner_seed = 1;
-  app.visuals.pinned_clock = true;
   app.ui.home.trending = tracks(16..28);
   app.ui.home.started = true;
   let current = track(0);
@@ -680,7 +679,7 @@ fn karaoke_capture(app: &mut App, lrc: Option<String>) {
     &[0; riff_app::visuals::viz::FREQ_BINS],
   );
   // The Riff capture is in its settled state: the transition of the active line (`transition: opacity` of
-  // `.tv-karaoke[data-tvk-anim="slide"] .lyric-line`, `styles.css:9130-9141`) has ended.
+  // `.tv-karaoke[data-tvk-anim="slide"] .lyric-line`) has ended.
   app.lyrics.transition = None;
   app.lyrics.tvk_idle = true;
 }
@@ -1410,7 +1409,7 @@ const RAM_TRACKS: [(&str, &str, f64); 13] = [
   ("Contact", "Daft Punk", 381.0),
 ];
 
-/// Response of `/api/ytm/album` for the album of `08-album` (`no`: track number, `app.js:9707`).
+/// Response of `/api/ytm/album` for the album of `08-album` (`no`: track number).
 fn ram_reply() -> serde_json::Value {
   let tracks: Vec<_> = RAM_TRACKS
     .iter()
@@ -2839,7 +2838,7 @@ fn motion_scenes() -> Vec<MotionScene> {
       times_ms: &[623, 1106, 1252, 1359, 1464],
       setup: |app, t0| splash_at(app, t0, 100),
     },
-    // 41c: default accent of a blank Riff (`app.js:183`), without capture.
+    // 41c: default accent of a blank Riff, without capture.
     MotionScene {
       name: "41c-splash-default",
       reference: None,
@@ -2890,7 +2889,7 @@ fn motion_scenes() -> Vec<MotionScene> {
     },
     // Anchor 44: settings modal, opening (scenes 44*, motion capture 04-settings).
     // 04-settings: `samples.json` gives the start of the opening at 255.5 ms of the page clock (trigger at 162.7 ms: +92.8 ms)
-    // and that of the closing at 1659.7 ms (+1497 ms), least squares on the three transitions (`styles.css:7377-7405`, gap
+    // and that of the closing at 1659.7 ms (+1497 ms), least squares on the three transitions (gap
     // 1e-6). The capture images do not help realign: the image at 152 ms still shows the page alone (the opening starts at
     // 93 ms) and the one at 1666 ms the page alone too (the closing ends at 1697 ms), i.e. lags of opposite signs. The starts
     // are therefore those of `samples.json` without lag, and the sheets only safely compare the open state (748 ms) and
@@ -3027,7 +3026,7 @@ fn motion_scenes() -> Vec<MotionScene> {
       },
     },
     // 08b-button-hover: `.btn-icon-pill` of the queue. `--hl` and background in `.18s ease`, `border-radius` in `.22s (.2,0,0,1)`
-    // (`styles.css:7509`, longer than the 70/100 ms of `styles.css:131`): enter at +63.25 ms, exit at +788.5 ms (least squares,
+    // (longer than the general 70/100 ms): enter at +63.25 ms, exit at +788.5 ms (least squares,
     // gap 0.008% on the radius). Image lag: 42 ms (gray level of one pixel of the disc: 28 -> 43 at enter, 57 -> 28 at
     // exit, least squares). Starts set here: 63 - 42 = 21 ms and 789 - 42 = 747 ms.
     MotionScene {
@@ -3067,7 +3066,7 @@ fn motion_scenes() -> Vec<MotionScene> {
         toggle_like_at(app, MOTION_AT.with(std::cell::Cell::get), &[8.5, 837.7]);
       },
     },
-    // 49b (without capture): same click on the Liked tracks screen. `toggleFavoriteTrack` calls `renderFavoritesView` (`app.js:12274`):
+    // 49b (without capture): same click on the Liked tracks screen. `toggleFavoriteTrack` calls `renderFavoritesView`:
     // all the rows are recreated and replay `m3FadeUp` (350 ms, 30 ms per rank) from the click. Unlike at t = 0, relike at 1000 ms
     // (the list puts the track back at the top, `unshift`). `entry_motion` is disabled in the bench: the start of the fade is set here.
     MotionScene {
@@ -3181,7 +3180,7 @@ fn motion_scenes() -> Vec<MotionScene> {
       setup: |app, t0| karaoke_opened(app, t0 + Duration::from_millis(TVK_ENTER_MS)),
     },
     // `tvk-out`: same fit on `1 - opacity` from 2570 to 2870 ms, start at 2587.3 ms of the page (2426 ms after the trigger,
-    // `TVK_EXIT_MS`), 300 ms `(0.4, 0, 1, 1)`; `.hidden` comes at 2874.8 ms (320 ms after the click at 2554.8 ms, `app.js:7109`), i.e.
+    // `TVK_EXIT_MS`), 300 ms `(0.4, 0, 1, 1)`; `.hidden` comes at 2874.8 ms (320 ms after the click at 2554.8 ms), i.e.
     // 2713 ms of the bench: at 2760 ms the screen is removed on both sides. Riff removes the screen at an opacity of about 0.07 (the animation is not
     // finished); riff-rs dates the closing at the start of the animation, so the animation ends at 2726 ms (opacity 0) and the removal happens at
     // 2746 ms, 33 ms after Riff: in the capture, `tvk-out` only starts 32.5 ms after the click (long frame), riff-rs confuses them.
@@ -3213,8 +3212,8 @@ fn motion_scenes() -> Vec<MotionScene> {
       times_ms: &[330, 600, 900, 1200, 1500, 1800, 2100, 2390],
       setup: |app, t0| karaoke_opened(app, t0 + Duration::from_millis(TVK_ENTER_MS)),
     },
-    // `pop` animation (`tvk-pop`, `styles.css:9110-9114`): the curve `(.2,0,0,1)` applies to each segment. It is not the default of a
-    // blank Riff (`slide`, 900 ms, `app.js:7331-7332`): without a reference capture. Instants at 0, 11, 25, 50, 75, 89 and 100% of 900 ms.
+    // `pop` animation (`tvk-pop`): the curve `(.2,0,0,1)` applies to each segment. It is not the default of a
+    // blank Riff (`slide`, 900 ms): without a reference capture. Instants at 0, 11, 25, 50, 75, 89 and 100% of 900 ms.
     MotionScene {
       name: "52d-karaoke-pop-default",
       reference: None,
@@ -3237,7 +3236,7 @@ fn motion_scenes() -> Vec<MotionScene> {
     // fit of the two curves on `samples.json`). Injection offset of the reference images: none, their instants are
     // those of `<scene>-reference.txt`. Color sources: `(0, 128, 152)` at intensity 25 gives the starting primary rgb(182, 198, 201),
     // `(224, 16, 0)` at intensity 56 the arriving one rgb(213, 172, 170) (measured: rgb(212, 172, 170)). Riff derives the intensity from the
-    // saturation of the cover (`app.js:1849`), riff-rs reads the setting: hence two intensities. The `body` background does not change in
+    // saturation of the cover, riff-rs reads the setting: hence two intensities. The `body` background does not change in
     // riff-rs (dark theme gray, `scheme.surface`) whereas Riff goes from #0f0f0f to #0d0d0d: only the button transition is visible.
     MotionScene {
       name: "53a-theme-cover",
@@ -3245,7 +3244,7 @@ fn motion_scenes() -> Vec<MotionScene> {
       times_ms: &[0, 168, 195, 230, 270, 330, 421, 560, 659],
       setup: |app, t0| cover_theme_change(app, t0, THEME_START),
     },
-    // Default theme of a blank Riff: accent `#5247d1` (`app.js:817`), `dark` mode (`app.js:814`), at rest. Without capture.
+    // Default theme of a blank Riff: accent `#5247d1`, `dark` mode, at rest. Without capture.
     MotionScene {
       name: "53c-theme-default",
       reference: None,
@@ -3344,7 +3343,7 @@ fn motion_scenes() -> Vec<MotionScene> {
     // fades toward the hexagon from 80 ms. Rotation: the 1st point is at 5.463 rad at 80 ms, i.e. 2608 ms on the page clock.
     // Beyond 500 ms, no reference: 1300 and 2500 ms show the next step and the rotation turn.
     // Size: the loader measures 92.28 px at 134 ms then 95.99 px: it is `m3ContainerOpen` (`scale(0.96)` toward `none`, 400 ms, view
-    // that becomes active, `styles.css:1009`), not the loader's own animation. Not reproduced here (view transition).
+    // that becomes active), not the loader's own animation. Not reproduced here (view transition).
     MotionScene {
       name: "57a-search-loader",
       reference: Some("17-search-loader"),
@@ -3359,10 +3358,10 @@ fn motion_scenes() -> Vec<MotionScene> {
       },
     },
     // Anchor 58: list entries and cards m3FadeUp (scenes 58*-default, without motion capture).
-    // `m3FadeUp` (`styles.css:1016`): opacity 0 and translateY(10px) toward rest, `cubic-bezier(0.2, 0, 0, 1)`. The start of each scene is
+    // `m3FadeUp`: opacity 0 and translateY(10px) toward rest, `cubic-bezier(0.2, 0, 0, 1)`. The start of each scene is
     // set here (`entry_motion`, disabled in the bench): the instant t = 0 is the node insertion, `backwards`/`both` keep it at the start frame.
-    // 58a (`.mix-card`) and 58d (`.track-loading-overlay`) have no scene: no `.mix-card` node is created by `app.js` (the class is
-    // only in two hover and ripple selectors) and `#track-loading-overlay { display: none !important }` (`styles.css:9598`).
+    // 58a (`.mix-card`) and 58d (`.track-loading-overlay`) have no scene: no script creates a `.mix-card` node (the class is
+    // only in two hover and ripple selectors) and `#track-loading-overlay { display: none !important }`.
     // Search artist card: 260 ms without offset. At 260 ms the card is at rest (no pose).
     MotionScene {
       name: "58b-card-artist-default",
@@ -3374,7 +3373,7 @@ fn motion_scenes() -> Vec<MotionScene> {
         app.entry_motion.artist = Some(t0);
       },
     },
-    // Title rows: opacity only (`transform: none !important`, `styles.css:1588`), 350 ms, 30 ms offset per rank up to rank 8.
+    // Title rows: opacity only (`transform: none !important`), 350 ms, 30 ms offset per rank up to rank 8.
     // The 8th row starts at 210 ms and ends at 560 ms; at 45 ms rows 1 and 2 have started, the next ones wait at opacity 0.
     MotionScene {
       name: "58c-lines-default",
@@ -3385,7 +3384,7 @@ fn motion_scenes() -> Vec<MotionScene> {
         app.entry_motion.rows = Some(t0);
       },
     },
-    // Playlist choice: 200 ms, offset `idx * 25 ms` (`app.js:13543`). Six playlists: the last choice starts at 125 ms and ends at 325 ms.
+    // Playlist choice: 200 ms, offset `idx * 25 ms`. Six playlists: the last choice starts at 125 ms and ends at 325 ms.
     MotionScene {
       name: "58e-choice-playlist-default",
       reference: None,
@@ -3408,12 +3407,12 @@ fn motion_scenes() -> Vec<MotionScene> {
       },
     },
     // Anchor 59: cover halo of the playback bar, ring and morphing shape (scenes 59*, without dedicated motion capture).
-    // Clock: the Riff halo advances frame by frame (`m3cLoop`, `app.js:16953`). The bench cannot render the instant t by a
+    // Clock: the Riff halo advances frame by frame (`m3cLoop`). The bench cannot render the instant t by a
     // formula: `setup` therefore replays, from t0, frames at a fixed step of 1000/240 ms (240 Hz base of the scheduling) on
     // `app.visuals.shape`, with the same `CoverShape::advance` as the application. Events (pause, hover) are set on the frames
     // that follow their instant. The number of frames is `floor(t * 240 / 1000)` (`halo_frames`): the rendered state is that of the last
     // frame before t (4.2 ms of lag at most). `t` is read from `MOTION_AT`, set by the bench before each `setup`.
-    // Riff values (recomputed by replaying the loop `app.js:16953-16986` at 240 Hz, see the report): rotation = 2π/14000 *
+    // Riff values (recomputed by replaying Riff's animation loop at 240 Hz, see the report): rotation = 2π/14000 *
     // sum(speed * 4.17 ms), speed 0.25 then * 0.9 gap per frame toward 1; phase = 0.0075 * 4.17 ms per frame during playback.
     // 59a: playback from a new halo (speed 0.25 toward 1, phase 0, shape 0 held 2000 ms then faded in 1250 ms, `shapes.js:305-306`).
     MotionScene {
@@ -3423,8 +3422,8 @@ fn motion_scenes() -> Vec<MotionScene> {
       setup: |app, _t0| halo_replay(app, 0, true, |_| false),
     },
     // 59b: pause at t = 0 after an established playback (2500 ms: speed 1, phase advanced, shape at 40% of its transition). Riff:
-    // `targetRate` goes to 0.25 (`app.js:16791`), the phase no longer moves (`app.js:16980`), the loop stops when `rotRate` is at
-    // 0.25 to within 0.01 (`app.js:16983`, about 130 ms at 240 Hz): the shape stays frozen at the last drawing.
+    // `targetRate` goes to 0.25, the phase no longer moves, the loop stops when `rotRate` is at
+    // 0.25 to within 0.01 (about 130 ms at 240 Hz): the shape stays frozen at the last drawing.
     MotionScene {
       name: "59b-bar-halo-pause-default",
       reference: None,
@@ -3432,7 +3431,7 @@ fn motion_scenes() -> Vec<MotionScene> {
       setup: |app, _t0| halo_replay(app, 600, false, |_| false),
     },
     // 59c: mouse on the cover entered at t = 0 and left at 300 ms, established playback (speed 1). Riff: `hoverProgress += diff * 0.2`
-    // per frame, stop below 0.002 (`app.js:16958-16964`); cover * (1 + 0.16 h), center raised by 4 h px (`app.js:16863-16866`).
+    // per frame, stop below 0.002; cover * (1 + 0.16 h), center raised by 4 h px.
     MotionScene {
       name: "59c-bar-halo-hover-default",
       reference: None,
@@ -3440,7 +3439,7 @@ fn motion_scenes() -> Vec<MotionScene> {
       setup: |app, _t0| halo_replay(app, 120, true, |frame| (1..=72).contains(&frame)),
     },
     // 59d: a full shape change, fixed seed 49_734_321 (`CoverShape`): t = 0 is the frame where `now - start >= 2000` (draw of
-    // the next shape, `app.js:16858`), the `easeInOutCubic` transition lasts 1250 ms (`shapes.js:280`, `306`), the shape is then held
+    // the next shape), the `easeInOutCubic` transition lasts 1250 ms (`shapes.js:280`, `306`), the shape is then held
     // until 2000 ms (next draw).
     MotionScene {
       name: "59d-bar-halo-shape-default",
@@ -3448,7 +3447,7 @@ fn motion_scenes() -> Vec<MotionScene> {
       times_ms: &[0, 300, 625, 950, 1250, 2000],
       setup: |app, _t0| halo_replay(app, 480, true, |_| false),
     },
-    // 59e: compact window in playback from a new halo (`body.mini`, 120 px canvas brought to 24vmin, `styles.css:7031-7050`).
+    // 59e: compact window in playback from a new halo (`body.mini`, 120 px canvas brought to 24vmin).
     MotionScene {
       name: "59e-halo-compact-default",
       reference: None,
@@ -3460,7 +3459,7 @@ fn motion_scenes() -> Vec<MotionScene> {
       },
     },
     // 59f: full hover with a tip of the shape upward (479 playback frames: rotation 0.88 rad, the tip of shape 0 at
-    // -144 degrees goes to -93 degrees). `.playbar` and `.playbar-left` have `overflow: visible` (`styles.css:2862`, `5387`): the enlarged ring
+    // -144 degrees goes to -93 degrees). `.playbar` and `.playbar-left` have `overflow: visible`: the enlarged ring
     // (x 1.16) and raised by 4 px exceeds the top edge of the bar (y 989.3); only the image and its mask are cut at the bar.
     MotionScene {
       name: "59f-bar-halo-hover-tip-default",
@@ -3469,8 +3468,8 @@ fn motion_scenes() -> Vec<MotionScene> {
       setup: |app, _t0| halo_replay(app, 479, true, |_| true),
     },
     // Anchor 61: artist page, cookie badge and loader on the app clock, enter of the tabs artistPaneSlideIn (scenes 61*-default, without motion capture).
-    // 61a: badge `cookieBadgeRotate 14s linear infinite` (`styles.css:1899-1918`), started at t0 (`hidden` removed, `app.js:12060`). Angle = t / 14000 * 360 deg,
-    // clockwise. The shape `m3-cookie-8` has eight lobes (`app.js:366`): it overlaps itself every 45 deg, only instants outside
+    // 61a: badge `cookieBadgeRotate 14s linear infinite`, started at t0 (`hidden` removed). Angle = t / 14000 * 360 deg,
+    // clockwise. The shape `m3-cookie-8` has eight lobes: it overlaps itself every 45 deg, only instants outside
     // multiples of 45 deg distinguish it from rest. Expected: 0 ms 0 deg (rest); 875 ms 22.5 deg (half lobe, lobes and hollows swapped);
     // 3500 ms 90 deg (same as rest); 6125 ms 157.5 deg (half lobe); 10500 ms 270 deg (same as rest); 14000 ms 360 deg (turn finished, rest).
     // The check mark does not rotate (`.m3-cookie-check-icon` outside `.m3-cookie-shape`).
@@ -3483,7 +3482,7 @@ fn motion_scenes() -> Vec<MotionScene> {
         app.artist_motion.badge = Some(t0);
       },
     },
-    // 61b: page entry, `artistPaneSlideIn 260ms cubic-bezier(0.2, 0, 0, 1) both` (`styles.css:2083-2086`, `2127-2129`) started at t0. Origin: center of the panel. Expected values (x = 0.6 s (1-s)^2 + s^3, y = 3 s^2 - 2 s^3, `translateY` = 9.45 px screen
+    // 61b: page entry, `artistPaneSlideIn 260ms cubic-bezier(0.2, 0, 0, 1) both` started at t0. Origin: center of the panel. Expected values (x = 0.6 s (1-s)^2 + s^3, y = 3 s^2 - 2 s^3, `translateY` = 9.45 px screen
     // x (1 - y), scale = 0.99 + 0.01 y): 0 ms y = 0 (opacity 0, 9.45 px, 0.99); 26 ms y = 0.156 (7.97 px, 0.9916); 65 ms y = 0.607 (3.71 px, 0.9961);
     // 130 ms y = 0.878 (1.15 px, 0.9988); 259 ms y = 1.000; 260 ms and 600 ms: rest (no transform).
     MotionScene {
@@ -3495,7 +3494,7 @@ fn motion_scenes() -> Vec<MotionScene> {
         app.artist_motion.pane = Some(t0);
       },
     },
-    // 61c: page loader (`renderM3Loader`, `app.js:11846-11880`) started at t0: one shape per 1200 ms (rank = t / 1200), a turn every 4 s (angle = t / 4000 * 360 deg,
+    // 61c: page loader (`renderM3Loader`) started at t0: one shape per 1200 ms (rank = t / 1200), a turn every 4 s (angle = t / 4000 * 360 deg,
     // Riff phase `now % 4000` on the page clock, not reproducible: here 0 at the start). Expected: 0 ms shape 0, 0 deg; 600 ms shape 0, 54 deg;
     // 1200 ms forme 1, 108 deg ; 2400 ms forme 2, 216 deg ; 3600 ms forme 3, 324 deg ; 4000 ms forme 3, 360 deg.
     MotionScene {
@@ -3525,7 +3524,7 @@ fn motion_scenes() -> Vec<MotionScene> {
     },
     // Anchor 62: lists, equalizer bars spBarEq, row hover, sbRowFadeIn entry of the side library (scenes 62*-default, without motion capture).
     // Liked tracks of capture 05 with the 2nd row playing: its equalizer bars and the hover of the 4th row are visible.
-    // 62a: playing bars (`spBarEq`, `styles.css:1711-1721`). The animation starts at t = 0 (`.playing` set by `highlightPlayingRow`); each bar
+    // 62a: playing bars (`spBarEq`). The animation starts at t = 0 (`.playing` set by `highlightPlayingRow`); each bar
     // stays at 100% during its delay (`fill-mode: none`), then goes from 20% to 100% in `ease-in-out`, alternating. Expected heights in % of 14 px
     // (b1 delay 100 ms/750 ms, b2 300/550, b3 0/850, b4 200/650): t=0 [100,100,20,100]; 150 [21,100,25,100]; 300 [32,20,41,24];
     // 500 [65,42,72,55]; 800 [99,99,99,99]; 1100 [81,66,86,75] (b1 and b3 go back down); 1400 [32,20,41,24]; 1700 [23,66,20,36].
@@ -3560,8 +3559,8 @@ fn motion_scenes() -> Vec<MotionScene> {
           .set_running(true, t0 + Duration::from_millis(1200));
       },
     },
-    // 62c: hover of the 4th row. `.track-row { transition: background-color 140ms ease !important }` (`styles.css:1589`) toward `surface-container`
-    // (`styles.css:1613`), in both directions. Expected background opacity (ease at p = t/140): t=0 0; 35 0.409; 70 0.802; 105 0.961; 140 1.
+    // 62c: hover of the 4th row. `.track-row { transition: background-color 140ms ease !important }` toward `surface-container`,
+    // in both directions. Expected background opacity (ease at p = t/140): t=0 0; 35 0.409; 70 0.802; 105 0.961; 140 1.
     // Enter: pointer arrived at t = 0. Exit (next scene): pointer left at t = 0, background at 1 before, so `1 - ease(p)`:
     // t=0 1 ; 35 0,591 ; 70 0,198 ; 105 0,040 ; 140 0.
     MotionScene {
@@ -3593,7 +3592,7 @@ fn motion_scenes() -> Vec<MotionScene> {
         app.ui.row_fade.set(key, 0.0, t0, motion::ROW_HOVER);
       },
     },
-    // 62d: click on the "Albums" tab of the side library. `sbRowFadeIn 240ms cubic-bezier(0.2, 0, 0, 1) both` (`styles.css:11595`), offset
+    // 62d: click on the "Albums" tab of the side library. `sbRowFadeIn 240ms cubic-bezier(0.2, 0, 0, 1) both`, offset
     // `min(i, 12) * 20ms`, `i` = rank among the `.sb-lib-row` (the three section labels do not count: "Now playing" = rank 0, the tracks
     // next 1, 2, ...). Expected opacity, translateY (CSS px), scale for rank 0: t=0 (0, 8, 0.985); 20 (0.10, 7.2, 0.9865); 60 (0.607, 3.14, 0.9941);
     // 100 (0.817, 1.46, 0.9973); 160 (0.953, 0.37, 0.9993); 240 at rest. Rank 2: t=0 and 20 (0, 8, 0.985); 60 (0.10, 7.2, 0.9865); 100 (0.607,
@@ -3609,8 +3608,8 @@ fn motion_scenes() -> Vec<MotionScene> {
       },
     },
     // Anchor 63: panel entries, settings sections settingsIn, karaoke panel tvk-panel-in, search error m3ErrFadeIn (scenes 63*-default, without motion capture).
-    // 63a: settings category change (Interface to Theme, `app.js:17657`), start at t = 0. `settingsIn`: opacity 0 and
-    // `translateY(6px)` toward rest, 200 ms `ease` on the single segment (`styles.css:7349-7351`). Expected values (opacity, offset in
+    // 63a: settings category change (Interface to Theme), start at t = 0. `settingsIn`: opacity 0 and
+    // `translateY(6px)` toward rest, 200 ms `ease` on the single segment. Expected values (opacity, offset in
     // CSS px): 0 ms 0 and 6; 50 ms 0.41 and 3.55; 100 ms 0.80 and 1.19; 150 ms 0.96 and 0.24; 199 ms and 200 ms 1 and 0; 500 ms rest.
     // The offset stays at 6 px as long as `ease` has not left 0. Only the section moves: neither the left menu nor the page title.
     // Opening the window on the last category (44*) replays nothing: the 04-settings capture keeps the section at opacity 1.
@@ -3627,7 +3626,7 @@ fn motion_scenes() -> Vec<MotionScene> {
         app.entry_motion.section = Some(t0);
       },
     },
-    // 63b: the karaoke panel opens on hover of `#tvk-top-hover-zone` (`app.js:7476`, `7495`), start at t = 0. The values of
+    // 63b: the karaoke panel opens on hover of `#tvk-top-hover-zone`, start at t = 0. The values of
     // `tvk-panel-in` are not seen: `.open` sets `transform` and `opacity` as `!important`, which override the animation. What plays
     // is the 380 ms transition `cubic-bezier(0.22, 1, 0.36, 1)` on `clip-path` and `transform`, of 180 ms `ease` on `opacity`. No
     // overshoot: y1 = y2 = 1, the curve rises without passing 1. Expected values (visible clip, offset in CSS px, scale,
@@ -3645,7 +3644,7 @@ fn motion_scenes() -> Vec<MotionScene> {
       },
     },
     // 63b, closing: `.open` is removed, same transitions in reverse, `opacity 260ms ease 80ms` (the panel stays opaque 80 ms) and
-    // `visibility` holds 380 ms (`styles.css:8863-8866`). Expected values: 0 ms rest; 40 ms clip 0.58, -7.5, 0.992, opacity 1;
+    // `visibility` holds 380 ms. Expected values: 0 ms rest; 40 ms clip 0.58, -7.5, 0.992, opacity 1;
     // 80 ms 0,30, -12,5, 0,986, 1 ; 150 ms 0,09, -16,5, 0,982, 0,55 ; 210 ms 0,02, -17,6, 0,981, 0,20 ; 340 ms 0, -18, 0,98, 0 ; 380 ms absent.
     MotionScene {
       name: "63b-karaoke-panel-close-default",
@@ -3662,8 +3661,8 @@ fn motion_scenes() -> Vec<MotionScene> {
         app.lyrics.tvk_panel = false;
       },
     },
-    // 63c: search error, the box is created at t = 0 by `stopM3SearchLoaderWithError` (`app.js:9982`). `m3ErrFadeIn`: 320 ms `ease`
-    // after a 220 ms delay, the box is invisible before (`opacity: 0` base, `styles.css:10441`). Expected values (opacity, offset
+    // 63c: search error, the box is created at t = 0 by `stopM3SearchLoaderWithError`. `m3ErrFadeIn`: 320 ms `ease`
+    // after a 220 ms delay, the box is invisible before (`opacity: 0` base). Expected values (opacity, offset
     // in CSS px): 0, 219 and 220 ms 0 and 8; 300 ms 0.41 and 4.73; 380 ms 0.80 and 1.58; 460 ms 0.96 and 0.32; 540 ms 1 and 0; 800 ms rest.
     // The error icon and the loader shape are not part of this scene (`m3-search-error-icon`, another transition).
     MotionScene {
@@ -3679,9 +3678,9 @@ fn motion_scenes() -> Vec<MotionScene> {
       },
     },
     // Anchor 64: connected audio editor connectedExpand and connectedCollapse, tabs audioPanelIn, sleep timer dot sleepDot (scenes 64*-default, without motion capture).
-    // 64a: `connectedExpand 320ms (0.2,0,0,1)` (`styles.css:7585`, `7589`): the top of the card rises from the bottom, `connectedContentIn` (`styles.css:7587`,
-    // `7591`) holds the header and `.audio-modal-layout` at opacity 0 and `translateY(8px)` up to 30% (96 ms), then the curve runs from 30% to 100%.
-    // `audioPanelIn 220ms` also replays (the card leaves `display: none`, `app.js:14983-14987`). Start at t0, Speed & Pitch tab (`app.js:14991`).
+    // 64a: `connectedExpand 320ms (0.2,0,0,1)`: the top of the card rises from the bottom, `connectedContentIn`
+    //  holds the header and `.audio-modal-layout` at opacity 0 and `translateY(8px)` up to 30% (96 ms), then the curve runs from 30% to 100%.
+    // `audioPanelIn 220ms` also replays (the card leaves `display: none`). Start at t0, Speed & Pitch tab.
     // Expected values (share of the visible card, content opacity, `translateY` in CSS px):
     //   0 ms : 0 %, 0, 8 ; 48 ms : 35,1 %, 0, 8 ; 96 ms : 68,8 %, 0, 8 ; 144 ms : 84,4 %, 0,534, 3,73 ; 192 ms : 92,9 %, 0,827, 1,38 ;
     //   240 ms: 97.5%, 0.946, 0.44; 288 ms: 99.6%, 0.993, 0.06; 320 ms: whole card at rest (identical to 32b).
@@ -3694,8 +3693,8 @@ fn motion_scenes() -> Vec<MotionScene> {
         app.ui.audio.motion.open(t0);
       },
     },
-    // 64b: `.connected-closing`: `connectedCollapse 200ms (0.2,0,0,1)` (`styles.css:7586`, `7590`) and `connectedContentOut 120ms (0.2,0,0,1)`
-    // (`styles.css:7588`, `7592`), card removed at 200 ms (`app.js:14963-14967`). Start at t0.
+    // 64b: `.connected-closing`: `connectedCollapse 200ms (0.2,0,0,1)` and `connectedContentOut 120ms (0.2,0,0,1)`,
+    // card removed at 200 ms. Start at t0.
     // Expected values (visible share, content opacity, `translateY` in CSS px):
     //   0 ms: 100%, 1, 0; 60 ms: 31.2%, 0.122, 3.51; 120 ms: 7.1%, 0, 4; 200 ms and after: card removed.
     MotionScene {
@@ -3708,8 +3707,8 @@ fn motion_scenes() -> Vec<MotionScene> {
         app.ui.audio.motion.close(t0);
       },
     },
-    // 64c: `.audio-panel.active`: `audioPanelIn 0.22s (0.2,0,0,1)` (`styles.css:7679-7680`), from `opacity: 0; translateY(6px)` to identity, start on the click
-    // of the tab (`app.js:14785-14790`): Speed & Pitch to Audio FX. The card is at rest.
+    // 64c: `.audio-panel.active`: `audioPanelIn 0.22s (0.2,0,0,1)`, from `opacity: 0; translateY(6px)` to identity, start on the click
+    // of the tab: Speed & Pitch to Audio FX. The card is at rest.
     // Expected values (panel opacity, `translateY` in CSS px):
     //   0 ms: 0, 6; 55 ms: 0.607, 2.36; 110 ms: 0.878, 0.73; 165 ms: 0.975, 0.15; 220 ms and after: 1, 0 (identical to 32c).
     MotionScene {
@@ -3721,8 +3720,8 @@ fn motion_scenes() -> Vec<MotionScene> {
         app.ui.audio.motion.switch_panel(t0, false);
       },
     },
-    // 64d: `#sleep-timer-status.active::before`: 6 px dot, `sleepDot 2s ease-in-out infinite` (`styles.css:9887-9898`), `0%, 100%` opacity 0.35 and
-    // scale 0.75, `50%` opacity 1 and scale 1, `ease-in-out` per segment. Start when the timer becomes active (`app.js:15335-15341`): t0. Timer
+    // 64d: `#sleep-timer-status.active::before`: 6 px dot, `sleepDot 2s ease-in-out infinite`, `0%, 100%` opacity 0.35 and
+    // scale 0.75, `50%` opacity 1 and scale 1, `ease-in-out` per segment. Start when the timer becomes active: t0. Timer
     // "End of track" (fixed text, the countdown reads the real clock). Expected values (opacity, scale, diameter in CSS px):
     //   0 ms : 0,35, 0,75, 4,5 ; 500 ms : 0,675, 0,875, 5,25 ; 1000 ms : 1, 1, 6 ; 1500 ms : 0,675, 0,875, 5,25 ; 2000 ms : 0,35, 0,75, 4,5.
     MotionScene {
@@ -3737,8 +3736,8 @@ fn motion_scenes() -> Vec<MotionScene> {
     },
     // Anchor 65: buttons, rippleOut wave on click, `.pressed` state held 180 ms, hover --hl and radius of the generic buttons (scenes 65*-default, without motion capture).
     // 65a: `rippleOut` wave on `#btn-toggle-queue-panel` (`.btn-icon-pill`, 36 px CSS = 34.02 screen px, home, panel open). Left click at
-    // t0 at point (6, 9) of the button (`app.js:2622-2638`): diameter = 2 x distance to the farthest corner (bottom-right corner: dx 28.02, dy 25.02 =
-    // 37.57 px radius). `rippleOut .55s cubic-bezier(.2, 0, 0, 1) forwards` (`styles.css:7503-7504`): scale 0 to 1 and opacity .16 to 0 on the
+    // t0 at point (6, 9) of the button: diameter = 2 x distance to the farthest corner (bottom-right corner: dx 28.02, dy 25.02 =
+    // 37.57 px radius). `rippleOut .55s cubic-bezier(.2, 0, 0, 1) forwards`: scale 0 to 1 and opacity .16 to 0 on the
     // same curve (a single pair of keyframes), removed at `animationend` (550 ms), `filter: blur(2px)`, clipped by `overflow: hidden` at the button radius.
     // Expected values (radius in screen px, opacity at the center, progress of the curve):
     //   0 ms : 0, 0,160, 0 ; 70 ms : 9,94, 0,118, 0,2646 ; 140 ms : 23,12, 0,062, 0,6154 ; 275 ms : 32,98, 0,020, 0,8778 ;
@@ -3758,9 +3757,9 @@ fn motion_scenes() -> Vec<MotionScene> {
         );
       },
     },
-    // 65b: `.pressed` held after a brief click on the same button: `pointerdown` at t0 (`app.js:2610`), `pointerup` at 60 ms, the class starts
-    // `max(0, PRESS_MIN - 60) = 120 ms` after release, i.e. at 180 ms from t0 (`app.js:2615-2616`). `on-surface` background 12% over 180 ms `ease`: the rule
-    // `:is(...)` of `styles.css:7508-7509` (`background-color .18s ease !important`) beats the 150 ms of `.pressed` (`styles.css:6239-6246`). Rise from 0 to 180 ms, class start at 180 ms, fall from 180 to 360 ms. The wave of the same click is set too.
+    // 65b: `.pressed` held after a brief click on the same button: `pointerdown` at t0, `pointerup` at 60 ms, the class starts
+    // `max(0, PRESS_MIN - 60) = 120 ms` after release, i.e. at 180 ms from t0. `on-surface` background 12% over 180 ms `ease`: the `:is(...)`
+    // rule (`background-color .18s ease !important`) beats the 150 ms of `.pressed`. Rise from 0 to 180 ms, class start at 180 ms, fall from 180 to 360 ms. The wave of the same click is set too.
     // Expected progress of the `.pressed` background (0 = rest background, 1 = `on-surface` at 22.56%):
     //   0 ms: 0; 90 ms: 0.802; 179 ms: 1 (still held); 270 ms: 0.198; 359 ms: 0 (0.0003); 360 ms and after: 0.
     MotionScene {
@@ -3778,7 +3777,7 @@ fn motion_scenes() -> Vec<MotionScene> {
       },
     },
     // 65c: hover of a generic pill (`button::filled` "Save" of the rename dialog; `.btn-pill-primary`: `border-radius 28px` capped at
-    // 20 px toward `18px`, `styles.css:7511`, `7519`). Enter at t0: background in `.18s ease`, radius in `.22s (.2, 0, 0, 1)` (`styles.css:7509`).
+    // 20 px toward `18px`). Enter at t0: background in `.18s ease`, radius in `.22s (.2, 0, 0, 1)`.
     // riff-rs keeps the rest radius of `tokens::radius::BUTTON` (13.23 px) and removes the 2 CSS px (1.89 px) that Riff loses.
     // Expected values (progress of `--hl`: `on-surface` 8% on the `primary` rest background, i.e. (180,159,224) toward (183,164,225) for `on-surface` #e2e2e9; radius in screen px):
     //   0 ms: 0, 13.23; 45 ms: 0.4085 (181,161,224), 12.26; 90 ms: 0.8023 (183,163,225), 11.70; 180 ms: 1 (184,164,225), 11.36; 220 ms and after: 1, 11.34.
@@ -3792,8 +3791,8 @@ fn motion_scenes() -> Vec<MotionScene> {
         app.ui.controls.set(key, true, t0);
       },
     },
-    // 65d: hover of a generic round button (`button::icon` "presets" of the collapsed sidebar, 32 px; `.rail-icon-btn`: `50%` toward `40%`,
-    // `styles.css:7514`, `7520`). Same transitions as 65c; the radius loses 10% of the side (3.2 px) on the riff-rs rest radius (13.23 px).
+    // 65d: hover of a generic round button (`button::icon` "presets" of the collapsed sidebar, 32 px; `.rail-icon-btn`: `50%` toward `40%`).
+    // Same transitions as 65c; the radius loses 10% of the side (3.2 px) on the riff-rs rest radius (13.23 px).
     // Expected values (progress of `--hl`: `on-surface` 8% on the transparent rest background, i.e. a rail background going from 26 up to 42; radius in screen px):
     //   0 ms: 0, 26, 13.23; 45 ms: 0.4085, 32.5, 11.59; 90 ms: 0.8023, 38.8, 10.64; 180 ms: 1, 42, 10.07; 220 ms and after: 1, 42, 10.03.
     MotionScene {
@@ -3825,8 +3824,8 @@ fn motion_scenes() -> Vec<MotionScene> {
       },
     },
     // Anchor 66: centered karaoke panel, tvk-panel transition, offset of .tvk-panel-inner, search error icon (scenes 66*-default, without motion capture).
-    // 66a: opening of the karaoke panel (`.open` set, `app.js:7476`, `7495`), start at t = 0. Placement `styles.css:8839-8847`: top of the
-    // window, centered, width `min(380px, 100vw - 32px)`, bottom corners of 28 px, concave joins of 26 px at the top. Transitions `styles.css:8879-8882`
+    // 66a: opening of the karaoke panel (`.open` set), start at t = 0. Placement: top of the
+    // window, centered, width `min(380px, 100vw - 32px)`, bottom corners of 28 px, concave joins of 26 px at the top. Transitions
     // on the `clip-path` clip (share of `height + 20 px` visible from the top), the `transform` (`translate3d(-50%, -18px, 0) scale(0.98)` toward
     // `scale(1)`, origin top center) and the opacity (180 ms `ease`); shape curve `cubic-bezier(0.22, 1, 0.36, 1)` over 380 ms. Expected values
     // (clip, offset in CSS px, scale, opacity): 0 ms 0, -18, 0.980, 0; 95 ms 0.765, -4.23, 0.9953, 0.83; 180 ms 0.952, -0.86, 0.9990, 1;
@@ -3842,7 +3841,7 @@ fn motion_scenes() -> Vec<MotionScene> {
         app.lyrics.tvk_panel = true;
       },
     },
-    // 66a, closing: `.open` removed, `opacity 260ms ease 80ms` (opaque for 80 ms), `visibility` holds 380 ms (`styles.css:8863-8866`). Expected values
+    // 66a, closing: `.open` removed, `opacity 260ms ease 80ms` (opaque for 80 ms), `visibility` holds 380 ms. Expected values
     // (clip, offset, scale, opacity): 0 ms 1, 0, 1, 1; 80 ms 0.305, -12.52, 0.9861, 1; 95 ms 0.235, -13.77, 0.9847, 0.96;
     // 190 ms 0.039, -17.30, 0.9808, 0.29; 285 ms 0.003, -17.94, 0.9801, 0.03; 340 ms 0, -18, 0.980, 0; 379 ms same (still drawn, invisible);
     // 380 ms absent.
@@ -3861,7 +3860,7 @@ fn motion_scenes() -> Vec<MotionScene> {
         app.lyrics.tvk_panel = false;
       },
     },
-    // 66b: `.tvk-panel-inner` alone (`styles.css:8904-8925`): `translateY(-6px)` toward 0 in 220 ms `cubic-bezier(0.16, 1, 0.3, 1)`, in both directions,
+    // 66b: `.tvk-panel-inner` alone: `translateY(-6px)` toward 0 in 220 ms `cubic-bezier(0.16, 1, 0.3, 1)`, in both directions,
     // without delay. The panel is already open and at rest (clip, scale, opacity at 1); only the content slides. Expected values of the offset
     // in CSS px: 0 ms -6.00; 55 ms -1.05; 110 ms -0.17; 220 ms 0; 600 ms rest. Padding 18/22/24 px, gap of 14 px, height
     // `min(76vh, 580px)`, 36 px fade at the bottom by a gradient of the panel background (the mask is impossible in iced).
@@ -3884,8 +3883,8 @@ fn motion_scenes() -> Vec<MotionScene> {
         app.lyrics.tvk_panel = true;
       },
     },
-    // 66c: search error icon (`.m3-search-error-icon`, `styles.css:10417-10432`), `.is-error` set at t = 0 with the box (`app.js:9940`,
-    // `9982`). Transitions of 320 ms after 180 ms: opacity 0 toward 0.85 in `ease`, scale 0.75 toward 1 in `cubic-bezier(0.2, 0.9, 0.2, 1)`, origin at the center.
+    // 66c: search error icon, `.is-error` set at t = 0 with the box.
+    // Transitions of 320 ms after 180 ms: opacity 0 toward 0.85 in `ease`, scale 0.75 toward 1 in `cubic-bezier(0.2, 0.9, 0.2, 1)`, origin at the center.
     // Expected values (opacity, scale): 0 and 180 ms 0 and 0.750; 260 ms 0.347 and 0.9518; 340 ms 0.682 and 0.9906; 420 ms 0.816 and 0.9987;
     // 500 ms 0.85 and 1; 600 ms rest. The error box follows 63c (220 ms delay).
     MotionScene {
@@ -3901,10 +3900,10 @@ fn motion_scenes() -> Vec<MotionScene> {
       },
     },
     // Anchor 67: home, m3FadeUp entry of the mix cards, M3 circular spinner on the app clock (scenes 67*-default, without motion capture).
-    // 67: no mix card scene. `.mix-card` (`styles.css:1426-1431`, `m3FadeUp 400ms` and delays 0, 80, 160 ms) is created nowhere: `app.js` does not
-    // contain the class except in two selectors (`2609`, `2622`) and `index.html` not at all; the home cards are `.sp-card` (`app.js:25101`,
-    // `25437`, `25495`) without `animation`. Nothing to animate, so nothing to carry (same finding as 58a).
-    // 67a: `.m3-circular-progress` (`styles.css:3353-3391`) of the "For you" cards and trends. The start is set here (`home_spinner`, disabled in the bench).
+    // 67: no mix card scene. `.mix-card` (`m3FadeUp 400ms` and delays 0, 80, 160 ms) is created nowhere: the script
+    // only names the class in two selectors and the page not at all; the home cards are `.sp-card`
+    //  without `animation`. Nothing to animate, so nothing to carry (same finding as 58a).
+    // 67a: `.m3-circular-progress` of the "For you" cards and trends. The start is set here (`home_spinner`, disabled in the bench).
     // `m3Rotate`: 1.4 s linear, 360 deg. `m3Dash`: 1.4 s, `ease-in-out` (`cubic-bezier(.42,0,.58,1)`) on each segment 0-50% and 50-100%;
     // dasharray 1 -> 90 then 90, dashoffset 0 -> -35 then -35 -> -125. Circle r = 18 (circumference 113.1), arc start at 3 o'clock, clockwise.
     // Expected values (SVG rotation, arc start from 3 o'clock taking the rotation into account, arc length, in SVG units):
@@ -3977,8 +3976,8 @@ fn motion_scenes() -> Vec<MotionScene> {
         )));
       },
     },
-    // 68e: view transition (Home to Liked tracks, as 47a) with `force-reduced-motion`: `m3ContainerOpen` lasts 0.001 ms
-    // (`styles.css:185`), the view is in its final state from the start. Expected at t = 0, 50 and 400 ms: opacity 1, `scale(1)`, `translateY(0)`,
+    // 68e: view transition (Home to Liked tracks, as 47a) with `force-reduced-motion`: `m3ContainerOpen` lasts 0.001 ms,
+    // the view is in its final state from the start. Expected at t = 0, 50 and 400 ms: opacity 1, `scale(1)`, `translateY(0)`,
     // identical to the stable state (without reduction, 47a: opacity 0 and `scale(0.96)` at t = 0).
     MotionScene {
       name: "68e-view-reduced-default",
@@ -3993,8 +3992,8 @@ fn motion_scenes() -> Vec<MotionScene> {
         app.view_motion.start = Some(t0);
       },
     },
-    // 68g: playing equalizer bars (as 62a) under `body.perf`: `animation-play-state: paused; height: 35% !important`
-    // (`styles.css:1725-1728`): [35, 35, 35, 35]% at all times (62a: [100, 100, 20, 100] at t = 0, [65, 42, 72, 55] at 500 ms).
+    // 68g: playing equalizer bars (as 62a) under `body.perf`: `animation-play-state: paused; height: 35% !important`:
+    // [35, 35, 35, 35]% at all times (62a: [100, 100, 20, 100] at t = 0, [65, 42, 72, 55] at 500 ms).
     MotionScene {
       name: "68g-bars-performance-default",
       reference: None,
@@ -4008,7 +4007,7 @@ fn motion_scenes() -> Vec<MotionScene> {
       },
     },
     // 68h: same bars under `force-reduced-motion`: `spBarEq` (`animation-iteration-count 1`, 0.001 ms) ends without fill and the
-    // height returns to `height: 100%` (`styles.css:1703`), the delays of 0 to 300 ms change nothing: [100, 100, 100, 100]% at all times.
+    // height returns to `height: 100%`, the delays of 0 to 300 ms change nothing: [100, 100, 100, 100]% at all times.
     MotionScene {
       name: "68h-bars-reduced-default",
       reference: None,
@@ -4021,7 +4020,7 @@ fn motion_scenes() -> Vec<MotionScene> {
         motion::set_reduced(true);
       },
     },
-    // 68i: karaoke orbs (as 52e, instants 0 and 5.6 s) under `body.perf`: `animation-play-state: paused` (`styles.css:6359`), so on
+    // 68i: karaoke orbs (as 52e, instants 0 and 5.6 s) under `body.perf`: `animation-play-state: paused`, so on
     // the first keyframe: b1 `scale(1.05)`, b2 `scale(1.1)`, b3 `scale(1)`, b4 `scale(1.15)`, translations and rotations null, at all times.
     MotionScene {
       name: "68i-orbs-performance-default",
@@ -4032,7 +4031,7 @@ fn motion_scenes() -> Vec<MotionScene> {
         motion::set_perf(true);
       },
     },
-    // 68j: progress bar under `body.perf`: `no-wavy` (`app.js:17013`) draws a straight line of the same width (`app.js:3493`) instead
+    // 68j: progress bar under `body.perf`: `no-wavy` draws a straight line of the same width instead
     // of the wave (amplitude 5 px, wavelength 42 px). Home screen, playback in progress at mid-track.
     MotionScene {
       name: "68j-wave-performance-default",
@@ -4045,8 +4044,8 @@ fn motion_scenes() -> Vec<MotionScene> {
     },
     // Anchor 69: button hover and wave, hover key given by the caller, wave above the text, .setting-item hover --hl 4% (scenes 69*-default, without motion capture).
     // 69a: hover of a settings row (`.setting-item` "Interface font", Settings, Interface; background `surface-container`). Pointer entry at
-    // t0: `.setting-item:hover { --hl: 4% }` (`styles.css:7520`, in `@media (hover: hover)`, `styles.css:7517`), `--hl` on the `on-surface` layer
-    // (`styles.css:7507`) and `transition: --hl .18s ease` (`styles.css:7509`, `!important`, beats the 150 ms of `styles.css:3480`).
+    // t0: `.setting-item:hover { --hl: 4% }` (in `@media (hover: hover)`), `--hl` on the `on-surface` layer
+    //  and `transition: --hl .18s ease` (`!important`, beats the 150 ms of the general rule).
     // Progress of `--hl`: `ease` (.25, .1, .25, 1) over t / 180 ms, i.e. 0 at 0 ms, 0.4085 at 45 ms, 0.8023 at 90 ms, 1 at 180 ms and after;
     // row color = background + (on-surface - background) x 4% x progress. Expected values in RGB (row background (33, 33, 33), `on-surface` (226, 226, 226)): 0 ms (33, 33, 33); 45 ms (36, 36, 36); 90 ms (39, 39, 39); 180 ms and 400 ms (41, 41, 41).
     MotionScene {
@@ -4062,8 +4061,8 @@ fn motion_scenes() -> Vec<MotionScene> {
         );
       },
     },
-    // 69b: same hover on a row of the audio window (`.setting-item` "Speed", Tempo tab, 1st row: `border-radius: 20px 20px 4px 4px`,
-    // `styles.css:7682`), background `surface-container-high` (`styles.css:7681`). Same instants and same curve. Expected values in RGB (background (41, 41, 41)): 0 ms (41, 41, 41); 45 ms (44, 44, 44); 90 ms (47, 47, 47); 180 ms and 400 ms (48, 48, 48).
+    // 69b: same hover on a row of the audio window (`.setting-item` "Speed", Tempo tab, 1st row: `border-radius: 20px 20px 4px 4px`),
+    // background `surface-container-high`. Same instants and same curve. Expected values in RGB (background (41, 41, 41)): 0 ms (41, 41, 41); 45 ms (44, 44, 44); 90 ms (47, 47, 47); 180 ms and 400 ms (48, 48, 48).
     MotionScene {
       name: "69b-audio-setting-hover-default",
       reference: None,
@@ -4077,7 +4076,7 @@ fn motion_scenes() -> Vec<MotionScene> {
         );
       },
     },
-    // 69c: `body.perf`: `transition: none !important` (`styles.css:7541`), the row takes `--hl: 4%` on entry: progress 1 at 0 ms.
+    // 69c: `body.perf`: `transition: none !important`, the row takes `--hl: 4%` on entry: progress 1 at 0 ms.
     // Expected values in RGB: (41, 41, 41) at 0 ms and at 90 ms (as 69a at 180 ms).
     MotionScene {
       name: "69c-setting-hover-performance-default",
@@ -4093,7 +4092,7 @@ fn motion_scenes() -> Vec<MotionScene> {
         );
       },
     },
-    // 69d: `.setting-item.is-disabled { pointer-events: none }` (`styles.css:3502-3506`): "Intensity" (Settings, Theme, automatic mode, opacity
+    // 69d: `.setting-item.is-disabled { pointer-events: none }`: "Intensity" (Settings, Theme, automatic mode, opacity
     // 0.45) does not react to hover. Even when the key is set, the color stays at rest at all times: (29, 29, 29) at 0 ms and at 180 ms
     MotionScene {
       name: "69d-setting-disabled-default",
@@ -4113,8 +4112,8 @@ fn motion_scenes() -> Vec<MotionScene> {
       },
     },
     // 69e: `rippleOut` wave above the label of a filled button (`button::filled` "Save", 70 x 36 px measured on 65c). `.ripple-host` is
-    // added as last child of the button (`app.js:2630`), `position: absolute; inset: 0; overflow: hidden; border-radius: inherit`
-    // (`styles.css:7502`): it is painted over the text. Click at the center of the label (35, 18): `reach` = hypot(35, 18) = 39.36 px. Same
+    // added as last child of the button, `position: absolute; inset: 0; overflow: hidden; border-radius: inherit`:
+    // it is painted over the text. Click at the center of the label (35, 18): `reach` = hypot(35, 18) = 39.36 px. Same
     // curve and duration as 65a. Expected values (radius in screen px, opacity at the center): 70 ms: 10.41, 0.118; 140 ms: 24.22, 0.062;
     // 275 ms: 34.55, 0.020; the wave (`on-primary` color, `currentColor`) spreads over the label and the background: at the center of the label the background
     // rises at 70 ms toward (164, 145, 208) 8 px above the center (`primary` (180, 159, 224), `on-primary` ~ (44, 40, 88), 0.118 opacity).
@@ -4147,8 +4146,8 @@ fn motion_scenes() -> Vec<MotionScene> {
     },
     // Anchor 70: karaoke panel, opacity veil, bottom mask and right join of tvk-panel-in (scenes 70*-default, without motion capture).
     // 70a: group opacity veil of the panel during opening (`.open` set at t = 0, same transitions as 66a). `tvk-panel-in`
-    // (`styles.css:8868-8873`) never plays: `.open` sets `opacity` and `transform` as `!important` (`styles.css:8875-8877`), which
-    // override an animation; the opacity comes from the 180 ms `ease` transition (`styles.css:8881`) and the shape from the 380 ms one
+    //  never plays: `.open` sets `opacity` and `transform` as `!important`, which
+    // override an animation; the opacity comes from the 180 ms `ease` transition and the shape from the 380 ms one
     // `cubic-bezier(0.22, 1, 0.36, 1)`. Group opacity `o`: 0 ms 0; 50 ms 0.4682; 95 ms 0.8286; 170 ms 0.9983; 340 ms and 600 ms 1.
     // Clip `r`: 0, 0.5016, 0.7649, 0.9418, 0.9998, rest. Riff composes the group (panel, shadow, `::before` and `::after`) at `o` over
     // what lies beneath: in one pixel of the panel box, RGB = `o * panel background + (1 - o) * background pixel without panel`.
@@ -4169,7 +4168,7 @@ fn motion_scenes() -> Vec<MotionScene> {
         app.lyrics.tvk_panel = true;
       },
     },
-    // 70b: panel open and at rest. Bottom mask (`mask-image` of `.tvk-panel-inner`, `styles.css:8916-8917`): from the ordinate
+    // 70b: panel open and at rest. Bottom mask (`mask-image` of `.tvk-panel-inner`): from the ordinate
     // 548.1 - 34.02 = 514.1 to 548.1 (bottom of the panel, `max-height: min(76vh, 580px)` = 580 CSS px = 548.1 screen px), the content alpha
     // goes from 1 to 0; the opaque panel background `--drawer-bg` appears in its place. Abscissas (`left: 50%`, width 380 CSS px = 359.1 px):
     // left edge 780.45, right edge 1139.55, right edge of the content 1139.55 - 22 CSS px (20.79) = 1118.76, tip of the joins
@@ -4209,7 +4208,7 @@ fn motion_scenes() -> Vec<MotionScene> {
     },
     // Anchor 71: toast, timer pause on hover and resume on exit (scenes 71*-default, without motion capture).
     // `info` toast of 3500 ms set at t0 (enter finished at 340 ms), hover and exit dated by the caller. `dropletToastOut` exit: 200 ms,
-    // `cubic-bezier(0.4, 0, 1, 1)` (`styles.css:4668`, `4673`). Opacity expected at 0, 50, 100, 150 and 200 ms of `.leaving`:
+    // `cubic-bezier(0.4, 0, 1, 1)`. Opacity expected at 0, 50, 100, 150 and 200 ms of `.leaving`:
     // 1.000, 0.901, 0.675, 0.370 and 0 (translateY -9.9%, -32.5%, -63.0% and -100% of the height; scaleX 0.980, 0.935, 0.874, 0.800).
     // 71a: hover at 1000 ms, never left. Closing without hover would start at 3500 ms (end at 3700 ms): at 3400, 3600, 4000 and
     // 9000 ms the toast stays set, opacity 1.000, no transform.
@@ -4237,9 +4236,9 @@ fn motion_scenes() -> Vec<MotionScene> {
       setup: |app, t0| hovered_toast(app, t0, 3300, Some(3400)),
     },
     // Anchor 72: home, each M3 circular spinner's own start according to its insertion (scenes 72*-default, without motion capture).
-    // 72: each spinner has the start of its insertion (`styles.css:3353-3391`, same curves as 67a). The trends start when loading begins
-    // (`row.innerHTML = <spinner>`, `app.js:25172`, `trending_spinner`); the reserved cards start from the last `renderMadeForYou` (`app.js:25391`, mix received `25368`,
-    // plan `25330`, end `25386`, `home_spinner`): "For you" (`25440-25450`) and the "Daily Mix n" (`25500-25510`) are born from the same render and share their start.
+    // 72: each spinner has the start of its insertion (same curves as 67a). The trends start when loading begins
+    // (`row.innerHTML = <spinner>`, `trending_spinner`); the reserved cards start from the last `renderMadeForYou` (mix received,
+    // plan, end, `home_spinner`): "For you" and the "Daily Mix n" are born from the same render and share their start.
     // Arc by elapsed time `e` of the spinner (SVG rotation = 360 deg * e / 1400, 3.183 deg per circle unit, arc start at 3 o'clock, start -> end in degrees):
     //    0 ms : 0 -> 3.   175 ms : 59 -> 99.   350 ms : 146 -> 290.   525 ms : 232 -> 122 (ease 0,871, dash 78,5, offset -30,5).
     //  700 ms: 291 -> 180.   875 ms: 13 -> 225 (dash 90, offset -46.6).   1050 ms: 165 -> 270.   1225 ms and 1399 ms: arc off the circle (ring only).   1400 ms: same as 0.
@@ -4272,7 +4271,7 @@ fn motion_scenes() -> Vec<MotionScene> {
     },
     // Anchor 73: hover on controls purged when the element disappears, stable hover rank, hovered toast as soon as it appears under a still pointer (scenes 73*-default, without motion capture).
     // 73a: a hover does not stay set when the element disappears under the pointer. `.setting-item` row "Interface font" (Settings,
-    // Interface) hovered at t0 (`--hl: 4%`, `styles.css:7520`); the category changes under the pointer (Theme: the row is removed from the DOM, it
+    // Interface) hovered at t0 (`--hl: 4%`); the category changes under the pointer (Theme: the row is removed from the DOM, it
     // loses its state, no exit happens); the pointer leaves the area; back to Interface: the row is recreated, the pointer is not over it,
     // no transition (a `transition` does not start from a new element). Expected values at each instant after the return (0, 45, 90, 180,
     // 400 ms): `--hl` 0, row rest background (33, 33, 33); without the fix the row stayed at `--hl` 4%: (41, 41, 41).
@@ -4298,7 +4297,7 @@ fn motion_scenes() -> Vec<MotionScene> {
     },
     // 73b: button that appears under a still pointer. The rename dialog opens under the pointer, resting on "Save" (`button::filled`,
     // `.btn-pill-primary`): Chromium recomputes the hover after layout and sends the entry to the appearance frame. Start at t0: `--hl` 8%
-    // in `.18s ease` (`styles.css:7509`, `!important`: beats the 70 ms of `--transition-hover`, `styles.css:82` and `146`) and radius in `.22s`. Values
+    // in `.18s ease` (`!important`: beats the 70 ms of `--transition-hover`) and radius in `.22s`. Values
     // expected as 65c: progress of `--hl` 0 at 0 ms, 0.4085 at 45 ms (181, 161, 224), 0.8023 at 90 ms (183, 163, 225), 1 at 180 ms and after (184, 164, 225).
     MotionScene {
       name: "73b-button-appears-on-hover-default",
@@ -4324,10 +4323,10 @@ fn motion_scenes() -> Vec<MotionScene> {
         assert_eq!(apply_hover(app, messages, t0), 1, "row entry");
       },
     },
-    // 73c: toast that appears under a still pointer (top center, `app.js:534-545`): `mouseenter` at the first frame where the box, in
+    // 73c: toast that appears under a still pointer (top center): `mouseenter` at the first frame where the box, in
     // `dropletToastIn`, covers the pointer; the timer is paused. 500 ms toast: without hover `.leaving` would start at 500 ms (end at 700 ms);
-    // the pointer leaves at 2000 ms, it remains `max(500 - entry, 500)` = 500 ms (floor `app.js:537`): `.leaving` at 2500 ms. Opacity expected
-    // (exit `dropletToastOut` 200 ms, `cubic-bezier(0.4, 0, 1, 1)`, `styles.css:4668`, `4673`): 700, 1500 and 2400 ms: 1.000 (set, no transform);
+    // the pointer leaves at 2000 ms, it remains `max(500 - entry, 500)` = 500 ms (Riff's floor): `.leaving` at 2500 ms. Opacity expected
+    // (exit `dropletToastOut` 200 ms, `cubic-bezier(0.4, 0, 1, 1)`): 700, 1500 and 2400 ms: 1.000 (set, no transform);
     // 2500 ms: 1.000; 2550: 0.901; 2600: 0.675; 2650: 0.370; 2700 and 2800: 0.
     MotionScene {
       name: "73c-toast-under-pointer-default",
@@ -4340,8 +4339,8 @@ fn motion_scenes() -> Vec<MotionScene> {
     // 73d: stable hover rank. Settings, Integrations: "Log out" of Spotify and of Last.fm (`manage.rs`, same file and same label), that of
     // Last.fm appears when the account logs in (conditional button). The account panels carry their salt (`motion::keyed`): the key of
     // Spotify's "Log out" no longer depends on the number of "Log out" placed around it. Hovered at t0: that of Spotify; that of Last.fm stays at
-    // rest at all times. Hover of a text button (`.btn-pill-primary`-like `--hl` 8%, `styles.css:7521`) on the row background in `.18s ease`
-    // (`styles.css:7509`): progress 0 at 0 ms, 0.4085 at 45 ms, 0.8023 at 90 ms, 1 at 180 ms and after.
+    // rest at all times. Hover of a text button (`.btn-pill-primary`-like `--hl` 8%) on the row background in `.18s ease`:
+    // progress 0 at 0 ms, 0.4085 at 45 ms, 0.8023 at 90 ms, 1 at 180 ms and after.
     MotionScene {
       name: "73d-settings-rank-stable-default-p2",
       reference: None,
@@ -4357,7 +4356,7 @@ fn motion_scenes() -> Vec<MotionScene> {
     },
     // Anchor 74: spinners with .m3-btn-shape-spinner shapes on a loop shared by the App clock, resumed at the last toIdx after a dead time (scenes 74*-default, without motion capture).
     // Bench seed: 1. `sequence(1, 11, n)` = [0, 7, 6, 4, 8, 3, 7, 9, ...]: arch (7), capsule (6), ghost (4), pentagon (8),
-    // `Clover4Leaf` (3), arch (7). The first step of the loop (`app.js:9952`, inactive page) goes from the 2nd shape of the draw (initial `toIdx`)
+    // `Clover4Leaf` (3), arch (7). The first step of the loop (inactive page) goes from the 2nd shape of the draw (initial `toIdx`)
     // to the 3rd: at the appearance at `s`, arch toward capsule, then one step every 1200 ms. Rotation: `epoch = t0`, i.e. `(t % 3000) / 3000 * 360` degrees.
     // 74a: search loader visible from 0 to 3000 ms, hidden from 3000 to 4500 ms (results shown, no spinner), shown again at 4500 ms.
     // Steps at 0, 1200, 2400 ms; the loop stops at 3000 ms on `fromIdx` = ghost, `toIdx` = pentagon, `stepStart` = 2400 ms. At 4500 ms,

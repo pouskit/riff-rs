@@ -82,7 +82,7 @@ impl<'de> Deserialize<'de> for TvkAnim {
   }
 }
 
-/// `riff_tvk`: full-screen lyrics style. Default values of `TVK_DEFAULTS` (`app.js`), not those of the HTML.
+/// `riff_tvk`: full-screen lyrics style. Default values of `TVK_DEFAULTS`, not those of the HTML.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct TvkStyle {
@@ -118,7 +118,7 @@ impl Default for TvkStyle {
 }
 
 impl TvkStyle {
-  /// Bounds of the sliders of `index.html`.
+  /// Bounds of the sliders of Riff.
   pub const SIZE: (u32, u32) = (60, 160);
   pub const WEIGHT: (u32, u32) = (400, 900);
   pub const GAP: (u32, u32) = (4, 40);
