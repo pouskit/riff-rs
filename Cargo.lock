@@ -5665,6 +5665,7 @@ dependencies = [
  "futures-util",
  "getrandom 0.4.4",
  "http",
+ "hyper-util",
  "jiff",
  "keyring",
  "md-5",
@@ -5680,6 +5681,7 @@ dependencies = [
  "tracing",
  "url",
  "windows 0.62.2",
+ "windows-registry",
  "zeroize",
 ]
 
