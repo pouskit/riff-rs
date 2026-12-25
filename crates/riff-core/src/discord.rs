@@ -167,13 +167,30 @@ async fn open_pipe() -> Option<Conn> {
   None
 }
 
-/// Not tested outside Windows.
+/// Folders where Discord may open its channel: that of the session on Linux, the temporary one on macOS.
+#[cfg(not(windows))]
+fn channel_dirs(var: impl Fn(&str) -> Option<String>) -> Vec<String> {
+  let mut dirs: Vec<String> = Vec::new();
+  for dir in ["XDG_RUNTIME_DIR", "TMPDIR", "TMP", "TEMP"]
+    .into_iter()
+    .filter_map(var)
+    .chain(["/tmp".to_string()])
+  {
+    let dir = dir.trim_end_matches('/').to_string();
+    if !dir.is_empty() && !dirs.contains(&dir) {
+      dirs.push(dir);
+    }
+  }
+  dirs
+}
+
 #[cfg(not(windows))]
 async fn open_pipe() -> Option<Conn> {
-  let base = std::env::var("XDG_RUNTIME_DIR").unwrap_or_else(|_| "/tmp".to_string());
-  for i in 0..10 {
-    if let Ok(c) = Conn::connect(format!("{base}/discord-ipc-{i}")).await {
-      return Some(c);
+  for dir in channel_dirs(|name| std::env::var(name).ok()) {
+    for i in 0..10 {
+      if let Ok(c) = Conn::connect(format!("{dir}/discord-ipc-{i}")).await {
+        return Some(c);
+      }
     }
   }
   None
@@ -429,8 +446,9 @@ impl Worker {
       tokio::time::sleep(SETTLE_DELAY.saturating_sub(t.elapsed())).await;
     }
     match timeout(IO_TIMEOUT * 2, (self.dial)()).await {
-      Ok(Some((conn, user))) => {
-        tracing::info!("[Discord RPC] Connected as {user}");
+      Ok(Some((conn, _user))) => {
+        // Never the account name: the log can be shared.
+        tracing::info!("[Discord RPC] Connected");
         self.conn = Some(conn);
         self.connected.store(true, Ordering::SeqCst);
         if self.is_enabled() {
@@ -438,7 +456,7 @@ impl Worker {
         }
       }
       _ => {
-        tracing::info!("[Discord RPC] Connexion impossible");
+        tracing::info!("[Discord RPC] Could not connect");
         self.connection_lost();
       }
     }
@@ -656,6 +674,27 @@ fn clean(s: &str) -> String {
 mod tests {
   use super::*;
   use std::sync::atomic::AtomicUsize;
+
+  #[cfg(not(windows))]
+  #[test]
+  fn the_channel_is_searched_where_discord_opens_it() {
+    let dirs = |set: &[(&str, &str)]| {
+      channel_dirs(|name| {
+        let found = set.iter().find(|(key, _)| *key == name)?;
+        Some(found.1.to_string())
+      })
+    };
+    // macOS: no `XDG_RUNTIME_DIR`, a temporary folder per user.
+    assert_eq!(
+      dirs(&[("TMPDIR", "/var/folders/x/T/")]),
+      ["/var/folders/x/T", "/tmp"]
+    );
+    assert_eq!(
+      dirs(&[("XDG_RUNTIME_DIR", "/run/user/1000"), ("TMPDIR", "")]),
+      ["/run/user/1000", "/tmp"]
+    );
+    assert_eq!(dirs(&[("TMPDIR", "/tmp/")]), ["/tmp"]);
+  }
 
   #[test]
   fn clean_pads_and_truncates() {
