@@ -73,7 +73,6 @@ const ALLOWED: &[(&str, usize, &str)] = &[
     1,
     "download streamed to a temporary name, checked before use",
   ),
-  ("riff-plugins/src/consent.rs", 1, "temporary then rename"),
   ("riff-plugins/src/runtime.rs", 1, "temporary then rename"),
 ];
 
