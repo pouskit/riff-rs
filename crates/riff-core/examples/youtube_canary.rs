@@ -26,6 +26,7 @@ const ALBUM_ID: &str = "MPREb_K8qWMWVqXGi";
 const SONG_ID: &str = "khnokW3Mw24";
 const SONG_QUERY: &str = "Daft Punk Instant Crush";
 
+const SEARCH_URL: &str = "https://music.youtube.com/youtubei/v1/search?prettyPrint=false";
 const BROWSE_URL: &str = "https://music.youtube.com/youtubei/v1/browse?prettyPrint=false";
 const USER_AGENT: &str = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Safari/537.36";
 const TIMEOUT_MS: u64 = 10_000;
@@ -190,7 +191,7 @@ async fn ask(
 async fn search(core: &Core) -> Outcome {
   let Some(doc) = ytm_search_request(core, SONG_QUERY, Some(YTM_SONGS_PARAMS), TIMEOUT_MS, 0).await
   else {
-    return Outcome::NoAnswer;
+    return unanswered(&core.net.http_client).await;
   };
   let songs = ytm_items::parse_search(&doc)
     .items
@@ -203,13 +204,34 @@ async fn search(core: &Core) -> Outcome {
   counted(&[("songs", songs, 5)])
 }
 
+/// Same body as [`ytm_search_request`].
+fn search_body() -> Value {
+  let context = &ytm_lyrics::next_body(SONG_ID)["context"];
+  json!({ "context": context, "query": SONG_QUERY, "params": YTM_SONGS_PARAMS })
+}
+
+/// Why the probe has no answer, which the app does not tell: a request turned down for what it says (client version
+/// too old) breaks the app everywhere, a machine turned down does not.
+async fn unanswered(http: &Http) -> Outcome {
+  match post(http, SEARCH_URL, &search_body()).await {
+    Err(Unread::Status(status @ 400..=499)) if !matches!(status, 403 | 429) => {
+      Outcome::Failed(format!("HTTP {status}"))
+    }
+    Err(Unread::NotJson) => Outcome::Failed("unreadable answer".to_string()),
+    // An answer this time: a passing failure, for the second attempt to settle.
+    Ok(_) | Err(Unread::NoAnswer | Unread::Status(_)) => Outcome::NoAnswer,
+  }
+}
+
 /// The two requests of the app for the lyrics of YouTube Music.
 async fn lyrics(http: &Http) -> Result<Outcome, String> {
   let next = ytm_radio::ytm_next_request(http, &ytm_lyrics::next_body(SONG_ID), TIMEOUT_MS, 0)
     .await
     .ok_or("next: no answer")?;
   let tab = ytm_lyrics::lyrics_tab(&next).ok_or("no lyrics tab")?;
-  let page = browse(http, &ytm_lyrics::browse_body(tab)).await?;
+  let page = post(http, BROWSE_URL, &ytm_lyrics::browse_body(tab))
+    .await
+    .map_err(|why| format!("browse: {why}"))?;
   let lyrics = ytm_lyrics::parse_lyrics(&page).ok_or("no lyrics in the page")?;
   if !lyrics.synced {
     return Err("lyrics without timing".to_string());
@@ -217,9 +239,19 @@ async fn lyrics(http: &Http) -> Result<Outcome, String> {
   Ok(counted(&[("synced lines", lyrics.text.lines().count(), 5)]))
 }
 
-async fn browse(http: &Http, body: &Value) -> Result<Value, String> {
+#[derive(Debug, thiserror::Error)]
+enum Unread {
+  #[error("no answer")]
+  NoAnswer,
+  #[error("HTTP {0}")]
+  Status(u16),
+  #[error("unreadable answer")]
+  NotJson,
+}
+
+async fn post(http: &Http, url: &str, body: &Value) -> Result<Value, Unread> {
   let response = http
-    .post(BROWSE_URL)
+    .post(url)
     .header(header::ORIGIN, "https://music.youtube.com")
     .header(header::REFERER, "https://music.youtube.com/")
     .header(header::USER_AGENT, USER_AGENT)
@@ -228,15 +260,12 @@ async fn browse(http: &Http, body: &Value) -> Result<Value, String> {
     .json(body)
     .send()
     .await
-    .map_err(|_| "browse: no answer")?;
+    .map_err(|_| Unread::NoAnswer)?;
   let status = response.status();
   if !status.is_success() {
-    return Err(format!("browse: HTTP {}", status.as_u16()));
+    return Err(Unread::Status(status.as_u16()));
   }
-  response
-    .json()
-    .await
-    .map_err(|_| "browse: unreadable answer".to_string())
+  response.json().await.map_err(|_| Unread::NotJson)
 }
 
 fn status(outcome: Option<&Outcome>) -> (&'static str, &str) {
@@ -388,7 +417,6 @@ mod tests {
   use std::path::PathBuf;
   use std::sync::Once;
 
-  const SEARCH_URL: &str = "https://music.youtube.com/youtubei/v1/search?prettyPrint=false";
   const NEXT_URL: &str = "https://music.youtube.com/youtubei/v1/next?prettyPrint=false";
   const SEARCH: &str = include_str!("../tests/fixtures/ytm_search_songs1.json");
   const ARTIST: &str = include_str!("../tests/fixtures/ytm_browse_artist.json");
@@ -414,11 +442,7 @@ mod tests {
     } });
     let browse = |id: &str| json!({ "context": context, "browseId": id });
     [
-      (
-        SEARCH_URL,
-        json!({ "context": context, "query": SONG_QUERY, "params": YTM_SONGS_PARAMS }),
-        SEARCH,
-      ),
+      (SEARCH_URL, search_body(), SEARCH),
       (BROWSE_URL, browse(ARTIST_ID), ARTIST),
       (BROWSE_URL, browse(ALBUM_ID), ALBUM),
       (
@@ -456,6 +480,10 @@ mod tests {
 
   /// A `Core` whose YouTube Music clients answer these exchanges only, from the folder `name`.
   fn core_of(name: &str, exchanges: &[(&str, Value, &str)]) -> Arc<Core> {
+    core_answering(name, 200, exchanges)
+  }
+
+  fn core_answering(name: &str, status: u16, exchanges: &[(&str, Value, &str)]) -> Arc<Core> {
     let dir = root().join(name);
     for (url, body, response) in exchanges {
       let url = url::Url::parse(url).expect("URL");
@@ -463,7 +491,7 @@ mod tests {
       let path = replay::fixture_path(&dir, "POST", &url, &body);
       std::fs::create_dir_all(path.parent().expect("parent")).expect("folder");
       let fixture =
-        json!({ "method": "POST", "url": url.as_str(), "status": 200, "body": response });
+        json!({ "method": "POST", "url": url.as_str(), "status": status, "body": response });
       std::fs::write(path, fixture.to_string()).expect("fixture");
     }
     let mut core = new_core();
@@ -646,10 +674,31 @@ mod tests {
     let results = canary(Duration::ZERO, || core.clone()).await;
     assert_eq!(results, refused());
     let requests = replay::take_requests();
-    assert_eq!(requests.len(), 2, "{requests:?}");
+    // Per attempt, the probe then why it has no answer.
+    assert_eq!(requests.len(), 4, "{requests:?}");
     assert!(
       requests.iter().all(|request| request.contains("/search?")),
       "{requests:?}"
     );
+  }
+
+  #[tokio::test]
+  async fn a_request_turned_down_is_a_change_and_a_machine_turned_down_is_not() {
+    for (status, body, expected) in [
+      (400, "{}", Outcome::Failed("HTTP 400".to_string())),
+      (404, "{}", Outcome::Failed("HTTP 404".to_string())),
+      (
+        200,
+        "<html>",
+        Outcome::Failed("unreadable answer".to_string()),
+      ),
+      (403, "{}", Outcome::NoAnswer),
+      (429, "{}", Outcome::NoAnswer),
+      (503, "{}", Outcome::NoAnswer),
+    ] {
+      let name = format!("status-{status}");
+      let core = core_answering(&name, status, &[(SEARCH_URL, search_body(), body)]);
+      assert_eq!(Check::Search.run(&core).await, expected, "{status}");
+    }
   }
 }
