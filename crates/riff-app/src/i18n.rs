@@ -1289,11 +1289,11 @@ const FR: &str = include_str!("../i18n/fr.json");
 const RU: &str = include_str!("../i18n/ru.json");
 const UK: &str = include_str!("../i18n/uk.json");
 
-/// Titles and artists the data holds in place of a missing one. Compared raw, translated on screen only.
-const PLACEHOLDERS: [&str; 6] = [
+/// Titles and artists the data holds in place of a missing one. Compared raw, translated on screen only. Not
+/// "Untitled": real songs carry that title, and they keep it.
+const PLACEHOLDERS: [&str; 5] = [
   "Unknown artist",
   "Unknown Artist",
-  "Untitled",
   "Untitled track",
   "Untitled album",
   "untitled",
@@ -1644,7 +1644,7 @@ mod tests {
       assert_ne!(french.name(name), name);
       assert_eq!(I18n::default().name(name), name);
     }
-    for name in ["Muse", "Play", "unknown artist", ""] {
+    for name in ["Muse", "Play", "Untitled", "unknown artist", ""] {
       assert_eq!(french.name(name), name);
     }
   }
