@@ -81,6 +81,7 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versioning: [S
 
 ### Fixed
 - **Company proxy:** behind a proxy set on the PC, search, playback, covers and downloads all go through it, including one known by a private name or written per protocol in Windows. Settings shows the proxy in use, or says that an automatic proxy script (PAC) cannot be read.
+- **Proxy typed in Riff:** once Riff is restarted, it now serves the whole app (search, playback, downloads, updates, account page), not `yt-dlp` alone, and comes before the proxy of the PC; its password no longer shows in the arguments of `yt-dlp`. A Jam and the images outside the known cover hosts still go direct. A proxy that does not answer, or an address Riff cannot read, leaves Riff offline and is said; "Test" no longer needs `yt-dlp`.
 - **Chosen version:** the version picked with "Choose another version" is remembered for the track even once it is in no list and has left the history; in a Jam, a track plays the version of who added it.
 - **Local files:** their duration is read from the file header (MP3, FLAC, M4A, WAV, Ogg, Opus) and shown in "My files"; files of followed folders added before are read once more. An unknown duration is left blank.
 - **Expanded player:** the mouse wheel scrolls the sound pills of the track when they do not all fit.
