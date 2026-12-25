@@ -1,16 +1,20 @@
-use super::ytdlp::execute_yt_dlp;
+use super::ytdlp::set_own_proxy;
 use super::*;
+use crate::net::system_proxy::SystemProxy;
 use crate::persist;
 use sha2::Sha256;
 use std::collections::VecDeque;
 use std::io::{Read, Write};
-use tokio::net::TcpStream;
 use tokio::process::Command;
 
 const UA: &str = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) Riff/43.1";
 #[cfg(windows)]
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 const UPDATE_STAMP: &str = ".ytdlp-update-stamp";
+const PROXY_PROBE: &str = "https://www.youtube.com/generate_204";
+const PROXY_PROBE_TIMEOUT: Duration = Duration::from_secs(8);
+const PROXY_CHECK_TIMEOUT: Duration = Duration::from_secs(3);
+const PROXY_CHECK_PAUSE: Duration = Duration::from_secs(5);
 
 /// A program Riff can download into `<data>/bin`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -296,7 +300,7 @@ pub async fn tools_install(core: &Arc<Core>, params: Params) -> CoreResult {
   json_response(200, &json!({ "started": true }))
 }
 
-pub async fn proxy_test(core: &Core, method: Method, params: Params) -> CoreResult {
+pub async fn proxy_test(method: Method, params: Params) -> CoreResult {
   let body = &params.body;
   if method != Method::Post {
     return text_response(404, "Not found");
@@ -308,25 +312,28 @@ pub async fn proxy_test(core: &Core, method: Method, params: Params) -> CoreResu
     );
   }
   let payload = serde_json::from_slice::<Value>(body).unwrap_or_else(|_| json!({}));
-  let proxy_url = value_to_string(payload.get("proxyUrl")).trim().to_string();
+  let proxy_url = value_to_string(payload.get("proxyUrl"));
   let t0 = now_millis();
-  let args: Vec<String> = [
-    "--no-config",
-    "--proxy",
-    proxy_url.as_str(),
-    "--simulate",
-    "--no-warnings",
-    "https://www.youtube.com/watch?v=dQw4w9WgXcQ",
-  ]
-  .iter()
-  .map(|s| s.to_string())
-  .collect();
-  match execute_yt_dlp(core, &args, 8000, true).await {
-    Ok(_) => json_response(
+  match probe_proxy(&proxy_url, PROXY_PROBE).await {
+    Ok(()) => json_response(
       200,
       &json!({ "success": true, "pingMs": now_millis().saturating_sub(t0) }),
     ),
-    Err(e) => json_response(200, &json!({ "success": false, "error": e })),
+    Err(error) => json_response(200, &json!({ "success": false, "error": error })),
+  }
+}
+
+/// Asks `target` through the proxy at `address` only: the way Riff would take, with nothing to install.
+async fn probe_proxy(address: &str, target: &str) -> Result<(), &'static str> {
+  let proxy = Arc::new(SystemProxy::typed(address));
+  let sent = Http::through(Arc::clone(&proxy))
+    .get(target)
+    .timeout(PROXY_PROBE_TIMEOUT)
+    .send()
+    .await;
+  match sent {
+    Ok(answer) if answer.status().is_success() => Ok(()),
+    _ => Err(proxy.trouble().unwrap_or("Proxy test failed")),
   }
 }
 
@@ -920,7 +927,9 @@ pub async fn update_yt_dlp_if_managed(core: Arc<Core>) {
   write_stamp(&stamp);
   net::record_external("github.com");
   let bin_s = bin.to_string_lossy().into_owned();
-  if let Err(e) = run_command(make_command(&bin, &["-U"]), &bin_s, 120_000).await {
+  let mut update = make_command(&bin, &["-U"]);
+  set_own_proxy(&mut update, core.net.system_proxy.as_deref());
+  if let Err(e) = run_command(update, &bin_s, 120_000).await {
     logging::log_entry("ERROR", &format!("yt-dlp update failed: {e}"));
     return;
   }
@@ -932,64 +941,19 @@ pub async fn update_yt_dlp_if_managed(core: Arc<Core>) {
   }
 }
 
-pub async fn check_proxy_alive(proxy_url: &str, timeout: Duration) -> bool {
-  if proxy_url.is_empty() {
-    return false;
-  }
-  let formatted = if proxy_url.contains("://") {
-    proxy_url.to_string()
-  } else {
-    format!("socks5://{proxy_url}")
-  };
-  let Ok(parsed) = Url::parse(&formatted) else {
-    return false;
-  };
-  let Some(port) = parsed.port() else {
-    return false;
-  };
-  if port == 0 {
-    return false;
-  }
-  let host = parsed.host_str().unwrap_or("127.0.0.1");
-  let addr = format!("{host}:{port}");
-  tokio::time::timeout(timeout, TcpStream::connect(addr))
-    .await
-    .map(|res| res.is_ok())
-    .unwrap_or(false)
-}
-
-pub async fn proxy_config(core: &Core, params: Params) -> CoreResult {
-  let body = &params.body;
-  if body.len() > MAX_BODY_BYTES {
-    return json_response(
-      413,
-      &json!({ "success": false, "error": "payload too large" }),
-    );
-  }
-  let text = std::str::from_utf8(body).unwrap_or("");
-  let payload = serde_json::from_str::<Value>(text).unwrap_or_else(|_| json!({}));
-  let enabled = is_truthy(payload.get("enabled"));
-  let candidate = if enabled {
-    value_to_string(payload.get("proxyUrl")).trim().to_string()
-  } else {
-    String::new()
-  };
-
-  let active = if !candidate.is_empty() {
-    if check_proxy_alive(&candidate, Duration::from_millis(1500)).await {
-      candidate
-    } else {
-      String::new()
+/// Whether the proxy of YouTube takes a connection. Asked twice: a local proxy often starts along with Riff at
+/// sign-in.
+pub async fn proxy_check(core: &Core) -> CoreResult {
+  let alive = match &core.net.system_proxy {
+    Some(proxy) => {
+      proxy.answers(PROXY_CHECK_TIMEOUT).await || {
+        tokio::time::sleep(PROXY_CHECK_PAUSE).await;
+        proxy.answers(PROXY_CHECK_TIMEOUT).await
+      }
     }
-  } else {
-    String::new()
+    None => true,
   };
-
-  if let Ok(mut guard) = core.net.server_active_proxy.lock() {
-    *guard = active;
-  }
-
-  json_response(200, &json!({ "success": true }))
+  json_response(200, &json!({ "alive": alive }))
 }
 
 #[cfg(test)]
@@ -998,6 +962,76 @@ mod tests {
 
   /// SHA-256 of "abc" (FIPS 180-4, annex B.1).
   const ABC_SHA256: &str = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad";
+
+  /// Local proxy that answers one request with `reply` and hands over what it was asked.
+  async fn proxy_saying(reply: &'static str) -> (u16, tokio::sync::oneshot::Receiver<String>) {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let (tx, rx) = tokio::sync::oneshot::channel();
+    tokio::spawn(async move {
+      let (mut stream, _) = listener.accept().await.unwrap();
+      let mut buf = [0u8; 4096];
+      let n = stream.read(&mut buf).await.unwrap_or(0);
+      let _ = tx.send(String::from_utf8_lossy(&buf[..n]).into_owned());
+      let _ = stream.write_all(reply.as_bytes()).await;
+      let _ = stream.shutdown().await;
+    });
+    (port, rx)
+  }
+
+  #[tokio::test]
+  async fn the_proxy_test_asks_youtube_through_the_typed_address_only() {
+    const PAGE: &str = "http://www.youtube.com/generate_204";
+    for (reply, result) in [
+      (
+        "HTTP/1.1 204 No Content\r\nConnection: close\r\n\r\n",
+        Ok(()),
+      ),
+      (
+        "HTTP/1.1 502 Bad Gateway\r\nContent-Length: 0\r\n\r\n",
+        Err("Proxy test failed"),
+      ),
+      (
+        "HTTP/1.1 407 Proxy Authentication Required\r\nContent-Length: 0\r\n\r\n",
+        Err("The proxy asks for a user name and a password"),
+      ),
+    ] {
+      let (port, seen) = proxy_saying(reply).await;
+      let address = format!("u:secret@127.0.0.1:{port}");
+      assert_eq!(probe_proxy(&address, PAGE).await, result);
+      let head = seen.await.unwrap();
+      assert!(head.starts_with(&format!("GET {PAGE} HTTP/1.1")), "{head}");
+    }
+    // The real page is asked for through a tunnel: the proxy resolves its name.
+    let (port, seen) = proxy_saying("HTTP/1.1 502 Bad Gateway\r\n\r\n").await;
+    let refused = probe_proxy(&format!("127.0.0.1:{port}"), PROXY_PROBE).await;
+    assert_eq!(refused, Err("Proxy test failed"));
+    assert!(
+      seen
+        .await
+        .unwrap()
+        .starts_with("CONNECT www.youtube.com:443 ")
+    );
+
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    drop(listener);
+    for (address, error) in [
+      (format!("127.0.0.1:{port}"), "The proxy does not answer"),
+      (
+        "not a proxy".to_string(),
+        "The proxy address cannot be read",
+      ),
+      (String::new(), "The proxy address cannot be read"),
+    ] {
+      assert_eq!(
+        probe_proxy(&address, PROXY_PROBE).await,
+        Err(error),
+        "{address}"
+      );
+    }
+  }
 
   #[test]
   fn hash_file_matches_the_known_digest() {

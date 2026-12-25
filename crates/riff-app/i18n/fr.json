@@ -1264,6 +1264,8 @@
  "Title": "Titre",
  "System proxy in use: {proxy}": "Proxy du système utilisé : {proxy}",
  "The proxy asks for a user name and a password": "Le proxy demande un nom d'utilisateur et un mot de passe",
+ "The proxy does not answer": "Le proxy ne répond pas",
+ "The proxy address cannot be read": "L'adresse du proxy est illisible",
  "Your PC uses an automatic proxy script (PAC). Riff cannot read it: ask for a fixed proxy address and set it in Windows.": "Votre PC utilise un script de proxy automatique (PAC). Riff ne sait pas le lire : demandez une adresse de proxy fixe et réglez-la dans Windows.",
  "Riff could not open its window": "Riff n'a pas pu ouvrir sa fenêtre",
  "No usable graphics card was found. Update the graphics driver of this PC, then start Riff again.": "Aucune carte graphique utilisable n'a été trouvée. Mettez à jour le pilote graphique de ce PC, puis relancez Riff.",

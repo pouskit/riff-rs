@@ -330,6 +330,8 @@ pub const UI_KEYS: &[&str] = &[
   "No proxies configured",
   "System proxy in use: {proxy}",
   "The proxy asks for a user name and a password",
+  "The proxy does not answer",
+  "The proxy address cannot be read",
   "Your PC uses an automatic proxy script (PAC). Riff cannot read it: ask for a fixed proxy address and set it in Windows.",
   "Audio bitrate and streaming format selection",
   "Minimize to tray on close",

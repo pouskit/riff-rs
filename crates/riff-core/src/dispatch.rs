@@ -25,7 +25,7 @@ const GET_ONLY: [&str; 11] = [
 ];
 const POST_ONLY: [&str; 11] = [
   "/api/state",
-  "/api/proxy-config",
+  "/api/proxy-check",
   "/api/vibe",
   "/api/radio",
   "/api/library-remove",
@@ -51,7 +51,7 @@ pub async fn call(
   }
   Some(match path {
     "/api/state" => events::app_state(core, params).await,
-    "/api/proxy-config" => tools::proxy_config(core, params).await,
+    "/api/proxy-check" => tools::proxy_check(core).await,
     "/api/brand-icon" => covers::brand_icon(core, params).await,
     "/api/vibe" => discovery::vibe_recommendations(core, params).await,
     "/api/radio" => radio::radio_tracks(core, params).await,
@@ -61,7 +61,7 @@ pub async fn call(
     "/api/ytm-songs" => takeout::ytm_songs(core, params).await,
     "/api/tools-status" => tools::tools_status(core).await,
     "/api/tools-install" => tools::tools_install(core, params).await,
-    "/api/proxy-test" => tools::proxy_test(core, method, params).await,
+    "/api/proxy-test" => tools::proxy_test(method, params).await,
     "/api/local-track" => library::local_track(core, params).await,
     "/api/library-remove" => library::library_remove(core, params).await,
     "/api/image-proxy" => covers::image_proxy(core, params).await,

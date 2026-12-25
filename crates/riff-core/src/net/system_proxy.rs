@@ -1,5 +1,6 @@
-//! Proxy of the machine, the single source for the clients of Riff and for yt-dlp: environment variables, then the
-//! system settings, in the order of reqwest. Read once per process: a change needs a restart of Riff.
+//! Proxy of the process, the single source for the clients of Riff, yt-dlp and the account page: the one typed in
+//! Riff, else the one of the machine (environment variables, then the system settings, in the order of reqwest).
+//! Fixed once per process: a change needs a restart of Riff.
 
 use crate::logging;
 use base64::Engine as _;
@@ -7,12 +8,21 @@ use base64::engine::general_purpose::STANDARD;
 use http::{HeaderValue, Uri};
 use hyper_util::client::proxy::matcher::{Intercept, Matcher};
 use std::fmt;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::net::Ipv6Addr;
+use std::sync::atomic::{AtomicU8, Ordering};
 use std::sync::{Arc, OnceLock};
+use std::time::Duration;
+use tokio::net::TcpStream;
 use url::Url;
 
 /// Address asked to know whether the proxy serves YouTube.
 pub(crate) const YOUTUBE: &str = "https://www.youtube.com/";
+
+/// Longest address read from the settings, in bytes.
+const MAX_TYPED: usize = 2048;
+
+/// Where every request goes when the typed address cannot be read: it fails at once, without DNS. Never direct.
+const BLOCKED: &str = "http://127.0.0.1:0";
 
 /// Settings as read from the machine. No `Debug`: the addresses may hold credentials.
 #[derive(Default)]
@@ -72,22 +82,37 @@ impl Settings {
   }
 }
 
-/// What the settings page and the log say about the proxy of the machine. Never holds credentials.
+/// What the settings page and the log say about the proxy. Never holds credentials.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Notice {
   /// `host:port` of the proxy serving YouTube.
   InUse(String),
+  /// `host:port` of a proxy that did not answer.
+  Silent(String),
   /// The last request through the proxy was refused for want of credentials.
   Credentials,
+  /// The address typed in Riff cannot be read: nothing goes out.
+  Unreadable,
   /// Automatic proxy script without a fixed proxy: Riff cannot read it.
   Script,
+}
+
+/// What the last request through the proxy told of it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum State {
+  Fine,
+  Credentials,
+  Silent,
 }
 
 pub struct SystemProxy {
   matcher: Matcher,
   hosts: Vec<String>,
   script: bool,
-  asks_credentials: AtomicBool,
+  /// Typed in Riff, not read from the machine.
+  own: bool,
+  unreadable: bool,
+  state: AtomicU8,
 }
 
 impl fmt::Debug for SystemProxy {
@@ -95,38 +120,128 @@ impl fmt::Debug for SystemProxy {
     f.debug_struct("SystemProxy")
       .field("hosts", &self.hosts)
       .field("script", &self.script)
+      .field("own", &self.own)
+      .field("unreadable", &self.unreadable)
       .finish_non_exhaustive()
   }
 }
 
-/// Why a service was not reached: a proxy that asks for credentials is not a dead network.
+/// Why a service was not reached: a proxy in the way is not a dead network.
 #[must_use]
 pub fn offline_error(proxy: Option<&SystemProxy>) -> &'static str {
-  if proxy.is_some_and(SystemProxy::asks_credentials) {
-    "The proxy asks for a user name and a password"
-  } else {
-    "Offline: no internet connection"
+  proxy
+    .and_then(SystemProxy::trouble)
+    .unwrap_or("Offline: no internet connection")
+}
+
+static SHARED: OnceLock<Arc<SystemProxy>> = OnceLock::new();
+
+/// Fixes the proxy of the process, before its first client: the address typed in Riff, else that of the machine.
+pub fn start(own: Option<&str>) {
+  let mut first = false;
+  SHARED.get_or_init(|| {
+    first = true;
+    announced(own.map_or_else(SystemProxy::detect, SystemProxy::typed))
+  });
+  if !first {
+    logging::log_entry(
+      "WARN",
+      "proxy chosen after the first network client: restart Riff to apply it",
+    );
   }
 }
 
-/// The proxy of this machine, read on the first call.
+/// The proxy of the process: that of the machine, read on the first call, unless [`start`] came first.
 #[must_use]
 pub fn shared() -> Arc<SystemProxy> {
-  static SHARED: OnceLock<Arc<SystemProxy>> = OnceLock::new();
-  Arc::clone(SHARED.get_or_init(|| {
-    let proxy = SystemProxy::detect();
-    match proxy.notice() {
-      Some(Notice::InUse(label)) => {
-        logging::log_entry("NET", &format!("system proxy in use: {label}"));
-      }
-      Some(Notice::Script) => logging::log_entry(
-        "WARN",
-        "automatic proxy script (PAC) not supported, no fixed system proxy",
-      ),
-      Some(Notice::Credentials) | None => {}
+  Arc::clone(SHARED.get_or_init(|| announced(SystemProxy::detect())))
+}
+
+fn announced(proxy: SystemProxy) -> Arc<SystemProxy> {
+  match proxy.notice() {
+    Some(Notice::InUse(label)) => {
+      let origin = if proxy.own {
+        "proxy set in Riff"
+      } else {
+        "system proxy"
+      };
+      logging::log_entry("NET", &format!("{origin} in use: {label}"));
     }
-    Arc::new(proxy)
-  }))
+    Some(Notice::Unreadable) => logging::log_entry(
+      "WARN",
+      "the proxy address set in Riff cannot be read: nothing goes out",
+    ),
+    Some(Notice::Script) => logging::log_entry(
+      "WARN",
+      "automatic proxy script (PAC) not supported, no fixed system proxy",
+    ),
+    Some(Notice::Silent(_) | Notice::Credentials) | None => {}
+  }
+  Arc::new(proxy)
+}
+
+/// `scheme://[user:password@]host:port` of a typed address. `None` if it is not a proxy address.
+fn parse_typed(address: &str) -> Option<String> {
+  let address = address.trim();
+  if address.len() > MAX_TYPED || address.chars().any(|c| c.is_whitespace() || c.is_control()) {
+    return None;
+  }
+  let (scheme, rest) = address.split_once("://").unwrap_or(("http", address));
+  let (scheme, default_port) = match scheme.to_ascii_lowercase().as_str() {
+    "http" => ("http", 80),
+    "https" => ("https", 443),
+    "socks4" => ("socks4", 1080),
+    "socks4a" => ("socks4a", 1080),
+    // The proxy resolves the names, as for yt-dlp: else each one would reach the local DNS.
+    "socks5" | "socks5h" => ("socks5h", 1080),
+    _ => return None,
+  };
+  let rest = rest.strip_suffix('/').unwrap_or(rest);
+  // The last `@`: a password may hold one, a host cannot.
+  let (user, server) = match rest.rsplit_once('@') {
+    Some((user, server)) => (Some(user), server),
+    None => (None, rest),
+  };
+  let (host, port) = if let Some(bracketed) = server.strip_prefix('[') {
+    let (ip, after) = bracketed.split_once(']')?;
+    ip.parse::<Ipv6Addr>().ok()?;
+    let port = match after {
+      "" => None,
+      _ => Some(after.strip_prefix(':')?),
+    };
+    (&server[..ip.len() + 2], port)
+  } else {
+    let (host, port) = match server.split_once(':') {
+      Some((host, port)) => (host, Some(port)),
+      None => (server, None),
+    };
+    let named = |b: u8| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'-' | b'_');
+    if host.is_empty() || !host.bytes().all(named) {
+      return None;
+    }
+    (host, port)
+  };
+  let port = match port {
+    None => default_port,
+    Some(port) if port.bytes().all(|b| b.is_ascii_digit()) => {
+      port.parse::<u16>().ok().filter(|port| *port != 0)?
+    }
+    Some(_) => return None,
+  };
+  let credentials = user.map_or_else(String::new, |user| {
+    let (user, password) = user.split_once(':').unwrap_or((user, ""));
+    format!("{}:{}@", encode(&decode(user)), encode(&decode(password)))
+  });
+  Some(format!("{scheme}://{credentials}{host}:{port}"))
+}
+
+/// Percent-decoded, `+` and `&` kept as they are.
+fn decode(text: &str) -> String {
+  let pair = format!("k={}", text.replace('+', "%2B").replace('&', "%26"));
+  url::form_urlencoded::parse(pair.as_bytes())
+    .next()
+    .map(|(_, value)| value.into_owned())
+    .unwrap_or_default()
 }
 
 impl SystemProxy {
@@ -171,12 +286,38 @@ impl SystemProxy {
     Self::from_matcher(matcher, settings.script_only())
   }
 
+  /// The proxy typed in Riff: it serves everything, without any exclusion.
+  #[must_use]
+  pub fn typed(address: &str) -> Self {
+    let through = |address: &str| {
+      let mut proxy = Self::from_matcher(Matcher::builder().all(address).build(), false);
+      proxy.own = true;
+      proxy
+    };
+    parse_typed(address)
+      .map(|address| through(&address))
+      // `Url` refuses some hosts the matcher takes: no proxy for a request would mean a direct one.
+      .filter(|proxy| proxy.hosts.len() == 2)
+      .unwrap_or_else(|| Self {
+        unreadable: true,
+        ..through(BLOCKED)
+      })
+  }
+
+  /// Whether `address` can be used as a proxy typed in Riff.
+  #[must_use]
+  pub fn readable(address: &str) -> bool {
+    !Self::typed(address).unreadable
+  }
+
   fn from_matcher(matcher: Matcher, script: bool) -> Self {
     let mut proxy = Self {
       matcher,
       hosts: Vec::new(),
       script,
-      asks_credentials: AtomicBool::new(false),
+      own: false,
+      unreadable: false,
+      state: AtomicU8::new(State::Fine as u8),
     };
     // The matcher does not expose its proxies: ask each for a name no exclusion list holds.
     proxy.hosts = ["http", "https"]
@@ -228,25 +369,102 @@ impl SystemProxy {
     })
   }
 
+  /// Typed in Riff.
   #[must_use]
-  pub fn asks_credentials(&self) -> bool {
-    self.asks_credentials.load(Ordering::Relaxed)
+  pub fn own(&self) -> bool {
+    self.own
   }
 
-  pub(crate) fn set_asks_credentials(&self, asks: bool) {
-    self.asks_credentials.store(asks, Ordering::Relaxed);
+  fn state(&self) -> State {
+    match self.state.load(Ordering::Relaxed) {
+      state if state == State::Credentials as u8 => State::Credentials,
+      state if state == State::Silent as u8 => State::Silent,
+      _ => State::Fine,
+    }
+  }
+
+  pub(crate) fn set_state(&self, state: State) {
+    self.state.store(state as u8, Ordering::Relaxed);
+  }
+
+  /// Why nothing gets through this proxy, if it is known.
+  #[must_use]
+  pub fn trouble(&self) -> Option<&'static str> {
+    if self.unreadable {
+      return Some("The proxy address cannot be read");
+    }
+    match self.state() {
+      State::Fine => None,
+      State::Credentials => Some("The proxy asks for a user name and a password"),
+      State::Silent => Some("The proxy does not answer"),
+    }
   }
 
   #[must_use]
   pub fn notice(&self) -> Option<Notice> {
-    if self.asks_credentials() {
+    if self.unreadable {
+      return Some(Notice::Unreadable);
+    }
+    let state = self.state();
+    if state == State::Credentials {
       return Some(Notice::Credentials);
     }
     let youtube = Url::parse(YOUTUBE).ok()?;
     match self.label(&youtube) {
+      Some(label) if state == State::Silent => Some(Notice::Silent(label)),
       Some(label) => Some(Notice::InUse(label)),
       None => self.script.then_some(Notice::Script),
     }
+  }
+
+  /// Opens a connection to the proxy of YouTube and keeps what it tells. `true` without such a proxy.
+  pub async fn answers(&self, timeout: Duration) -> bool {
+    if self.unreadable {
+      return false;
+    }
+    let Some(proxy) = Url::parse(YOUTUBE)
+      .ok()
+      .and_then(|youtube| self.for_url(&youtube))
+    else {
+      return true;
+    };
+    let Some(host) = proxy.host_str() else {
+      return false;
+    };
+    // Only a SOCKS address has no default port in `Url`.
+    let port = proxy.port_or_known_default().unwrap_or(1080);
+    let connected = TcpStream::connect((host.trim_matches(['[', ']']), port));
+    let answered = matches!(tokio::time::timeout(timeout, connected).await, Ok(Ok(_)));
+    if answered {
+      // A password asked for meanwhile still stands: a connection says nothing of it.
+      let _ = self.state.compare_exchange(
+        State::Silent as u8,
+        State::Fine as u8,
+        Ordering::Relaxed,
+        Ordering::Relaxed,
+      );
+    } else {
+      self.set_state(State::Silent);
+    }
+    answered
+  }
+
+  /// Argument that gives the typed proxy to the browser of the account page, without its credentials.
+  #[must_use]
+  pub fn browser_argument(&self) -> Option<String> {
+    if !self.own {
+      return None;
+    }
+    let proxy = self.for_url(&Url::parse(YOUTUBE).ok()?)?;
+    // Chromium knows neither suffix, and leaves the names to a SOCKS proxy anyway.
+    let scheme = match proxy.scheme() {
+      "socks5h" => "socks5",
+      "socks4a" => "socks4",
+      scheme => scheme,
+    };
+    let host = proxy.host_str()?;
+    let port = proxy.port_or_known_default()?;
+    Some(format!("--proxy-server={scheme}://{host}:{port}"))
   }
 }
 
@@ -328,6 +546,7 @@ pub fn proxy_for(host: &str, settings: &Settings) -> Option<Url> {
 #[cfg(test)]
 mod tests {
   use super::*;
+  use tokio::net::TcpListener;
 
   fn url(s: &str) -> Url {
     Url::parse(s).unwrap()
@@ -475,5 +694,212 @@ mod tests {
       Some(Notice::Script)
     );
     assert_eq!(SystemProxy::new(&script(true)).notice(), None);
+  }
+
+  const BLOCKED: &str = "http://127.0.0.1:0/";
+
+  fn read_as(address: &str) -> Option<String> {
+    SystemProxy::typed(address)
+      .for_url(&url(YOUTUBE))
+      .map(String::from)
+  }
+
+  #[test]
+  fn a_typed_address_gets_its_scheme_and_its_default_port() {
+    for (typed, read, label) in [
+      (
+        "proxy.test:8080",
+        "http://proxy.test:8080/",
+        "proxy.test:8080",
+      ),
+      (
+        " 127.0.0.1:10808 ",
+        "http://127.0.0.1:10808/",
+        "127.0.0.1:10808",
+      ),
+      ("http://proxy.test", "http://proxy.test/", "proxy.test:80"),
+      (
+        "https://proxy.test",
+        "https://proxy.test/",
+        "proxy.test:443",
+      ),
+      (
+        "HTTP://Proxy_1.test:3128/",
+        "http://proxy_1.test:3128/",
+        "proxy_1.test:3128",
+      ),
+      ("socks4://s.test", "socks4://s.test:1080/", "s.test:1080"),
+      ("socks4a://s.test:9", "socks4a://s.test:9/", "s.test:9"),
+      // The proxy resolves the names, as yt-dlp asks it to: none goes to the local DNS.
+      ("socks5://s.test", "socks5h://s.test:1080/", "s.test:1080"),
+      (
+        "socks5h://[::1]:1081",
+        "socks5h://[::1]:1081/",
+        "[::1]:1081",
+      ),
+      ("[fe80::1]", "http://[fe80::1]/", "[fe80::1]:80"),
+    ] {
+      let proxy = SystemProxy::typed(typed);
+      assert_eq!(read_as(typed).as_deref(), Some(read), "{typed:?}");
+      assert_eq!(
+        proxy.notice(),
+        Some(Notice::InUse(label.to_string())),
+        "{typed:?}"
+      );
+      assert!(proxy.own() && SystemProxy::readable(typed), "{typed:?}");
+    }
+    assert!(!SystemProxy::new(&variable("proxy.test:1")).own());
+  }
+
+  #[test]
+  fn a_typed_proxy_serves_everything() {
+    let proxy = SystemProxy::typed("proxy.test:8080");
+    for target in [
+      "http://localhost/",
+      "http://127.0.0.1/",
+      "https://192.168.1.1/",
+      "https://printer.local/",
+      "https://www.youtube.com/",
+      "http://example.com/",
+    ] {
+      assert!(proxy.for_url(&url(target)).is_some(), "{target}");
+    }
+  }
+
+  #[test]
+  fn an_unreadable_address_never_means_a_direct_connection() {
+    let long = format!("{}.test:1", "a".repeat(MAX_TYPED));
+    for hostile in [
+      "",
+      "   ",
+      "\"",
+      "http://\"",
+      "proxy.test:8080\" --no-sandbox",
+      "proxy.test:8080 --proxy-bypass-list=*",
+      "proxy.test\n:80",
+      "proxy.test\0:80",
+      "--proxy-server=x",
+      "http://--proxy-server=x:1",
+      "ftp://proxy.test",
+      "file:///etc/passwd",
+      "://proxy.test",
+      "http://",
+      "http://:80",
+      "proxy.test:0",
+      "proxy.test:65536",
+      "proxy.test:+80",
+      "proxy.test:",
+      "::1",
+      "[::1",
+      "[not-an-ip]:1",
+      "[::1]x",
+      "proxy.test/path",
+      "proxy.test:1?x",
+      "pr\u{f6}xy.test:1",
+      "a,b.test:1",
+      "http://a.1:80",
+      "999.999.999.999:1",
+      long.as_str(),
+    ] {
+      let proxy = SystemProxy::typed(hostile);
+      assert!(!SystemProxy::readable(hostile), "{hostile:?}");
+      for target in [YOUTUBE, "http://example.com/", "http://localhost/"] {
+        assert_eq!(
+          proxy.for_url(&url(target)).map(String::from).as_deref(),
+          Some(BLOCKED),
+          "{hostile:?}"
+        );
+      }
+      assert_eq!(proxy.notice(), Some(Notice::Unreadable), "{hostile:?}");
+      assert_eq!(
+        proxy.browser_argument().as_deref(),
+        Some("--proxy-server=http://127.0.0.1:0"),
+        "{hostile:?}"
+      );
+      assert_eq!(
+        offline_error(Some(&proxy)),
+        "The proxy address cannot be read"
+      );
+    }
+  }
+
+  #[test]
+  fn typed_credentials_reach_the_proxy_and_nothing_else() {
+    for typed in [
+      "http://sentinel@user:sentinel#%:a/ss?+&@proxy.test:8080",
+      "http://sentinel%40user:sentinel%23%25%3Aa%2Fss%3F%2B%26@proxy.test:8080",
+    ] {
+      let proxy = SystemProxy::typed(typed);
+      let address = proxy.for_url(&url(YOUTUBE)).unwrap();
+      // Read back as reqwest reads it.
+      let read = Matcher::builder()
+        .all(address.as_str())
+        .build()
+        .intercept(&Uri::from_static(YOUTUBE))
+        .unwrap();
+      assert_eq!(
+        read.basic_auth().unwrap().to_str().unwrap(),
+        format!(
+          "Basic {}",
+          STANDARD.encode("sentinel@user:sentinel#%:a/ss?+&")
+        ),
+        "{typed}"
+      );
+      let shown = format!(
+        "{proxy:?} {:?} {:?} {:?}",
+        proxy.notice(),
+        proxy.label(&url(YOUTUBE)),
+        proxy.browser_argument()
+      );
+      assert!(!shown.contains("sentinel"), "{shown}");
+    }
+  }
+
+  #[test]
+  fn the_browser_gets_the_typed_proxy_without_its_credentials() {
+    for (typed, argument) in [
+      ("u:secret@proxy.test", "http://proxy.test:80"),
+      ("https://proxy.test:8443", "https://proxy.test:8443"),
+      ("socks5://u:secret@s.test", "socks5://s.test:1080"),
+      ("socks5h://s.test:9", "socks5://s.test:9"),
+      ("socks4a://s.test", "socks4://s.test:1080"),
+      ("socks4://s.test", "socks4://s.test:1080"),
+      ("http://[::1]:3128", "http://[::1]:3128"),
+    ] {
+      assert_eq!(
+        SystemProxy::typed(typed).browser_argument(),
+        Some(format!("--proxy-server={argument}")),
+        "{typed}"
+      );
+    }
+    // The browser reads the proxy of the machine by itself.
+    let machine = SystemProxy::new(&variable("proxy.test:1"));
+    assert_eq!(machine.browser_argument(), None);
+  }
+
+  #[tokio::test]
+  async fn a_proxy_answers_or_not_and_may_come_back() {
+    let wait = Duration::from_secs(2);
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let label = format!("127.0.0.1:{port}");
+    let proxy = SystemProxy::typed(&format!("socks5://u:secret@127.0.0.1:{port}"));
+    assert!(proxy.answers(wait).await);
+    assert_eq!(proxy.notice(), Some(Notice::InUse(label.clone())));
+
+    drop(listener);
+    assert!(!proxy.answers(wait).await);
+    assert_eq!(proxy.notice(), Some(Notice::Silent(label.clone())));
+    assert_eq!(offline_error(Some(&proxy)), "The proxy does not answer");
+
+    let _listener = TcpListener::bind(("127.0.0.1", port)).await.unwrap();
+    assert!(proxy.answers(wait).await);
+    assert_eq!(proxy.notice(), Some(Notice::InUse(label)));
+    // Taking a connection says nothing of the password it may want.
+    proxy.set_state(State::Credentials);
+    assert!(proxy.answers(wait).await);
+    assert_eq!(proxy.notice(), Some(Notice::Credentials));
+    assert!(!SystemProxy::typed("not a proxy").answers(wait).await);
+    assert!(SystemProxy::new(&Settings::default()).answers(wait).await);
   }
 }

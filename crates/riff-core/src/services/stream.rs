@@ -714,6 +714,9 @@ impl Resolver<'_> {
     let v_url = format!("https://www.youtube.com/watch?v={vid}");
     let started = std::time::Instant::now();
     for args in yt_dlp_stream_attempts(&v_url) {
+      if self.core.net.proxy_trouble().is_some() {
+        break;
+      }
       let left = YT_DLP_BUDGET_MS.saturating_sub(started.elapsed().as_millis() as u64);
       if left < YT_DLP_ATTEMPT_MIN_MS {
         break;
@@ -747,8 +750,6 @@ impl Resolver<'_> {
     if !self.force_yt_dlp && !self.refused() {
       match youtube::fetch_direct_yt_stream(self.core, &vid, self.quality).await {
         Ok(s) => return Some(s),
-        // yt-dlp goes through the proxy: YouTube sees another address.
-        Err(Refusal::Refused) if !ytdlp::active_proxy(self.core).is_empty() => {}
         Err(refusal) => {
           self.note(&vid, refusal);
           hopeless = matches!(refusal, Refusal::SignedIn | Refusal::Gone);
@@ -775,6 +776,9 @@ impl Resolver<'_> {
       soundcloud::fetch_direct_sc_stream(self.core, src, "", Wanted::default(), &self.verdict);
     if let Some(s) = direct.await {
       return Some(s);
+    }
+    if self.core.net.proxy_trouble().is_some() {
+      return None;
     }
     let target = ytdlp::allowed_target(&self.core.net.http_client, cand_url)?;
     let args = args_of(&[
@@ -924,10 +928,13 @@ pub async fn stream_info(core: &Arc<Core>, params: Params) -> CoreResult {
   {
     Ok(resp) => resp,
     // The dropped future kills the running yt-dlp processes (kill_on_drop).
-    Err(_) => json_response(
-      504,
-      &json!({ "success": false, "error": "Stream resolution timed out" }),
-    ),
+    Err(_) => {
+      let error = core
+        .net
+        .proxy_trouble()
+        .unwrap_or("Stream resolution timed out");
+      json_response(504, &json!({ "success": false, "error": error }))
+    }
   }
 }
 
@@ -1226,7 +1233,7 @@ async fn resolve_stream_info(core: &Core, req: StreamReq) -> CoreResult {
       return respond(&u.into(), None);
     }
 
-    if !resolver.refused() {
+    if !resolver.refused() && core.net.proxy_trouble().is_none() {
       let target = format!("ytsearch1:{} audio", resolver.sc_query());
       let args = yt_dlp_search_args(&target);
       if let Ok(raw) = ytdlp::execute_yt_dlp(core, &args, 10_000, false).await {
@@ -1247,7 +1254,11 @@ async fn resolve_stream_info(core: &Core, req: StreamReq) -> CoreResult {
 
   let mut stream: Option<String> = None;
   let mut share_web_url = String::new();
-  if for_share && !resolver.refused() && (!title.is_empty() || !artist.is_empty()) {
+  if for_share
+    && !resolver.refused()
+    && core.net.proxy_trouble().is_none()
+    && (!title.is_empty() || !artist.is_empty())
+  {
     let target = format!("ytsearch1:{artist_prefix}{title} audio");
     let args = yt_dlp_share_args(&target);
     if let Ok(raw) = ytdlp::execute_yt_dlp(core, &args, 10_000, false).await {
@@ -1293,15 +1304,22 @@ async fn resolve_stream_info(core: &Core, req: StreamReq) -> CoreResult {
       if title.is_empty() { &track_url } else { &title }
     ),
   );
-  let kind = resolver.failure_kind();
-  let error = match kind {
-    Some("refused") => "YouTube refuses this connection for now",
-    Some("signedIn") => {
-      "YouTube plays this track to signed-in users only, and Riff plays without an account"
+  // Nothing was learnt of the track: the proxy is what to tell.
+  let (kind, error) = match core.net.proxy_trouble() {
+    Some(trouble) => (Some("network"), trouble),
+    None => {
+      let kind = resolver.failure_kind();
+      let error = match kind {
+        Some("refused") => "YouTube refuses this connection for now",
+        Some("signedIn") => {
+          "YouTube plays this track to signed-in users only, and Riff plays without an account"
+        }
+        Some("gone") => "No longer available on YouTube",
+        Some("notFound") => "Not found on YouTube Music",
+        _ => "could not extract audio stream",
+      };
+      (kind, error)
     }
-    Some("gone") => "No longer available on YouTube",
-    Some("notFound") => "Not found on YouTube Music",
-    _ => "could not extract audio stream",
   };
   let mut body = json!({ "success": false, "error": error });
   if let (Some(kind), Some(body)) = (kind, body.as_object_mut()) {

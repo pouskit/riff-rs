@@ -1,13 +1,13 @@
 //! References of `tests/golden/` replayed on `riff_core::dispatch::call`, in memory, without an HTTP server.
 //!
-//! The 54 files are what is left of those recorded on the old HTTP server (`src-tauri/src/server.rs`, since removed), except `82` and `87`,
+//! The 53 files are what is left of those recorded on the old HTTP server (`src-tauri/src/server.rs`, since removed), except `82` and `87`,
 //! written for the pages of YouTube Music (the routes of `74` and `76` follow them). The native app has no
 //! server (`riff://local`, `dispatch` router): only the status and the body are compared, never the recorded
 //! headers (CORS, `content-length`, `accept-ranges`, `content-range`, `content-type`). Binary bodies are
 //! compared by `sha256` and length, as in the old `scripts/golden.ps1`.
 //!
 //! Categories (the `golden_files_are_all_accounted_for` test requires their sum to equal the number of files):
-//! - 40 exact cases: identical status and body, in script order (state shared between cases);
+//! - 39 exact cases: identical status and body, in script order (state shared between cases);
 //! - 2 `None` cases: `05` and `06`, the 501 "pas encore porté" and the 404 "Not found" are produced by the server;
 //! - 10 network cases `82` to `91`, replayed from `tests/fixtures/http` (shape compared, zero missing fixtures required);
 //! - 2 not-applicable cases: `09-devsize-memes` (route removed with the old interface) and `12-lyrics-stream` (SSE
@@ -173,10 +173,6 @@ fn cases() -> Vec<Case> {
       Exact,
     ),
     c(42, "tools-status", "GET", "/api/tools-status", Exact),
-    with_body(
-      c(44, "proxy-config", "POST", "/api/proxy-config", Exact),
-      r#"{"enabled":false}"#,
-    ),
     c(45, "proxy-test-get", "GET", "/api/proxy-test", Exact),
     with_body(
       c(
@@ -679,7 +675,7 @@ async fn local_cases_match_the_references() {
     }
     compared += 1;
   }
-  assert_eq!(compared, 42, "40 exacts + 2 absents");
+  assert_eq!(compared, 41, "39 exacts + 2 absents");
   assert!(
     diffs.is_empty(),
     "{} difference(s):\n{}",
@@ -742,7 +738,7 @@ async fn a_case_whose_route_is_gone_fails_and_names_it() {
 fn golden_files_are_all_accounted_for() {
   let all = cases();
   let count = |kind: Kind| all.iter().filter(|c| c.kind == kind).count();
-  assert_eq!(count(Exact), 40);
+  assert_eq!(count(Exact), 39);
   assert_eq!(count(Absent), 2);
   assert_eq!(count(Network), 10);
   assert_eq!(count(NotApplicable), 2);

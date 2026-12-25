@@ -98,14 +98,13 @@ fn save_index(index: &Mutex<Map<String, Value>>, path: &Path, map: &Map<String, 
   }
 }
 
-/// HTTP clients and active proxy.
+/// HTTP clients and proxy.
 pub struct NetState {
   pub http_client: Http,
   pub yt: Yt,
   pub yt_search: YtSearch,
   pub image_client: Http,
-  pub server_active_proxy: Mutex<String>,
-  /// Proxy of the machine, for what escapes the clients above: covers and yt-dlp.
+  /// Proxy of the process, for what escapes the clients above: covers and yt-dlp.
   pub system_proxy: Option<Arc<SystemProxy>>,
   cover_client: OnceLock<Http>,
 }
@@ -115,6 +114,15 @@ impl NetState {
   #[must_use]
   pub fn offline_error(&self) -> &'static str {
     system_proxy::offline_error(self.system_proxy.as_deref())
+  }
+
+  /// Why YouTube cannot be reached through its proxy, if known: yt-dlp would meet the same.
+  #[must_use]
+  pub fn proxy_trouble(&self) -> Option<&'static str> {
+    let proxy = self.system_proxy.as_deref()?;
+    let youtube = Url::parse(system_proxy::YOUTUBE).ok()?;
+    proxy.for_url(&youtube)?;
+    proxy.trouble()
   }
 
   /// Client of a cover: the known image hosts go through the proxy of the machine when it serves them.
@@ -191,7 +199,6 @@ impl Core {
         yt: Yt::default(),
         yt_search: YtSearch::default(),
         image_client: Http::public_image(),
-        server_active_proxy: Mutex::new(String::new()),
         system_proxy: Some(system_proxy::shared()),
         cover_client: OnceLock::new(),
       },

@@ -21,13 +21,15 @@ use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
-use system_proxy::SystemProxy;
+use system_proxy::{State, SystemProxy};
 use url::{Host, Url};
 
 const MAX_REDIRECTS: usize = 5;
 const DEFAULT_TIMEOUT: Duration = Duration::from_secs(30);
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 const IDLE_TIMEOUT: Duration = Duration::from_secs(30);
+/// Under the total time of the test of an address: a proxy that never answers is told apart from a slow site.
+const PROXY_TRIAL_TIMEOUT: Duration = Duration::from_secs(6);
 const TOOLS_TIMEOUT: Duration = Duration::from_secs(25);
 const SERVICE_MAX_BYTES: u64 = 64 * 1024 * 1024;
 const IMAGE_MAX_BYTES: u64 = 10 * 1024 * 1024;
@@ -135,7 +137,7 @@ pub enum Error {
   Decode(#[from] serde_json::Error),
   #[error("{0}")]
   Request(reqwest::Error),
-  /// The proxy refused the `CONNECT` of an HTTPS request for want of credentials.
+  /// The proxy refused the tunnel of an HTTPS request, or the SOCKS handshake, for want of credentials.
   #[error("{0}")]
   ProxyAuth(reqwest::Error),
   /// Fixture missing, unreadable or rejected at recording. The message carries the URL: reserved for tests.
@@ -168,24 +170,54 @@ impl Error {
   pub fn is_blocked(&self) -> bool {
     matches!(self, Self::Blocked(_))
   }
+
+  /// What the failure of a request sent through a proxy tells of it. `None`: nothing, as when the proxy answered
+  /// that it cannot reach the site.
+  fn proxy_state(&self) -> Option<State> {
+    match self {
+      Self::ProxyAuth(_) => Some(State::Credentials),
+      Self::Request(e) => (e.is_connect() && e.is_timeout() || chain_ends_with(e, &UNANSWERED))
+        .then_some(State::Silent),
+      _ => None,
+    }
+  }
+}
+
+// Messages of `hyper-util` 0.1.21 (`client/legacy/connect`), whose error types `reqwest` does not expose. The tests
+// of this module raise each one with a local server.
+const REFUSED_CREDENTIALS: [&str; 3] = [
+  "proxy authorization required",
+  "credentials not accepted",
+  "server does not support user/pass authentication",
+];
+const UNANSWERED: [&str; 6] = [
+  "failed to create underlying connection",
+  "tcp connect error",
+  "dns error",
+  "tunnel error: unexpected end of file",
+  "io error establishing tunnel",
+  "io error during SOCKS handshake",
+];
+
+fn chain_ends_with(err: &reqwest::Error, endings: &[&str]) -> bool {
+  let first: &(dyn std::error::Error + 'static) = err;
+  std::iter::successors(Some(first), |current| current.source()).any(|current| {
+    let text = current.to_string();
+    endings.iter().any(|ending| text.ends_with(ending))
+  })
 }
 
 impl From<reqwest::Error> for Error {
   // The resolver and redirects signal a refusal by a `Blocked` buried in the reqwest error chain.
   fn from(err: reqwest::Error) -> Self {
     let mut source: Option<&(dyn std::error::Error + 'static)> = Some(&err);
-    let mut proxy_auth = false;
     while let Some(current) = source {
       if let Some(blocked) = current.downcast_ref::<Blocked>() {
         return Self::Blocked(blocked.clone());
       }
-      // `TunnelError::ProxyAuthRequired` of `hyper-util`: the type is not reachable through `reqwest`.
-      proxy_auth |= current
-        .to_string()
-        .ends_with("proxy authorization required");
       source = current.source();
     }
-    if proxy_auth {
+    if chain_ends_with(&err, &REFUSED_CREDENTIALS) {
       Self::ProxyAuth(err.without_url())
     } else {
       Self::Request(err.without_url())
@@ -541,6 +573,14 @@ impl Http {
     Self::build(Config::service_on(family, system_proxy::shared()))
   }
 
+  /// `Service` profile through `proxy` only, to try an address before Riff takes it.
+  pub(crate) fn through(proxy: Arc<SystemProxy>) -> Self {
+    Self::build(Config {
+      connect_timeout: PROXY_TRIAL_TIMEOUT,
+      ..Config::service(proxy)
+    })
+  }
+
   /// Covers of the known image hosts through the given proxy, which `PublicImage` never takes.
   pub(crate) fn covers(proxy: Arc<SystemProxy>) -> Self {
     Self::build(Config::covers(proxy))
@@ -893,13 +933,19 @@ impl RequestBuilder {
     if let Some(proxy) = &self.http.inner.proxy
       && proxy.for_url(&url).is_some()
     {
-      match &response {
-        Err(Error::ProxyAuth(_)) => proxy.set_asks_credentials(true),
+      let state = match &response {
         // A plain HTTP request is answered by the proxy itself, without a tunnel.
-        Ok(answer) => proxy.set_asks_credentials(
-          url.scheme() == "http" && answer.status() == StatusCode::PROXY_AUTHENTICATION_REQUIRED,
-        ),
-        Err(_) => {}
+        Ok(answer)
+          if url.scheme() == "http"
+            && answer.status() == StatusCode::PROXY_AUTHENTICATION_REQUIRED =>
+        {
+          Some(State::Credentials)
+        }
+        Ok(_) => Some(State::Fine),
+        Err(error) => error.proxy_state(),
+      };
+      if let Some(state) = state {
+        proxy.set_state(state);
       }
     }
     let response = response?;
@@ -1655,6 +1701,238 @@ mod tests {
       assert_eq!(http.get(plain).send().await.unwrap().status(), status);
       assert_eq!(&proxy.notice(), notice, "{status}");
     }
+  }
+
+  /// Local proxy that reads each message and answers the next reply, then hangs up.
+  async fn script_proxy(replies: Vec<&'static [u8]>) -> u16 {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    tokio::spawn(async move {
+      while let Ok((mut stream, _)) = listener.accept().await {
+        let replies = replies.clone();
+        tokio::spawn(async move {
+          let mut buf = [0u8; 4096];
+          for reply in replies {
+            let _ = stream.read(&mut buf).await;
+            let _ = stream.write_all(reply).await;
+          }
+          let _ = stream.shutdown().await;
+        });
+      }
+    });
+    port
+  }
+
+  async fn closed_port() -> u16 {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    listener.local_addr().unwrap().port()
+  }
+
+  fn typed(address: &str) -> Arc<SystemProxy> {
+    Arc::new(SystemProxy::typed(address))
+  }
+
+  fn through(proxy: &Arc<SystemProxy>) -> Http {
+    Http::build(Config {
+      resolver: loopback(),
+      ..Config::service(Arc::clone(proxy))
+    })
+  }
+
+  /// Error text of the proxy after a request to `target`, started from `before`.
+  async fn told_after(proxy: &Arc<SystemProxy>, before: State, target: &str) -> &'static str {
+    proxy.set_state(before);
+    let answer = through(proxy).get(target).send().await;
+    if let Err(err) = &answer {
+      assert!(!format!("{err} {err:?}").contains("secret"), "{err:?}");
+    }
+    system_proxy::offline_error(Some(proxy))
+  }
+
+  const HTTPS: &str = "https://www.youtube.com/";
+  const PLAIN: &str = "http://www.youtube.com/";
+  const FINE: &str = "Offline: no internet connection";
+  const SILENT: &str = "The proxy does not answer";
+  const ASKS: &str = "The proxy asks for a user name and a password";
+
+  #[tokio::test]
+  async fn a_socks_proxy_that_wants_a_password_says_so() {
+    // Method chosen, then refusal of the password; no method at all.
+    for (user, replies) in [
+      ("u:secret@", vec![&[5u8, 2][..], &[1, 1]]),
+      ("", vec![&[5, 0xff][..]]),
+    ] {
+      let port = script_proxy(replies).await;
+      let proxy = typed(&format!("socks5://{user}127.0.0.1:{port}"));
+      assert_eq!(told_after(&proxy, State::Fine, HTTPS).await, ASKS, "{user}");
+    }
+  }
+
+  #[tokio::test]
+  async fn a_proxy_that_is_not_there_is_silent() {
+    let port = closed_port().await;
+    for (scheme, target) in [
+      ("http", HTTPS),
+      ("http", PLAIN),
+      ("https", HTTPS),
+      // Not `socks4`: it resolves the site here first, and every name of this test is a refused address.
+      ("socks4a", HTTPS),
+      ("socks5", HTTPS),
+      ("socks5", PLAIN),
+    ] {
+      let proxy = typed(&format!("{scheme}://u:secret@127.0.0.1:{port}"));
+      assert_eq!(
+        told_after(&proxy, State::Fine, target).await,
+        SILENT,
+        "{scheme} {target}"
+      );
+    }
+  }
+
+  #[tokio::test]
+  async fn a_proxy_name_without_an_address_is_silent() {
+    struct NoSuchName;
+    impl Resolve for NoSuchName {
+      fn resolve(&self, _: Name) -> Resolving {
+        Box::pin(async { Err("no such host".into()) })
+      }
+    }
+    for target in [HTTPS, PLAIN] {
+      let proxy = typed("proxy.test:1");
+      let http = Http::build(Config {
+        resolver: Arc::new(NoSuchName),
+        ..Config::service(Arc::clone(&proxy))
+      });
+      assert!(http.get(target).send().await.is_err());
+      assert_eq!(
+        system_proxy::offline_error(Some(&proxy)),
+        SILENT,
+        "{target}"
+      );
+    }
+  }
+
+  #[tokio::test]
+  async fn a_proxy_that_hangs_up_or_says_nothing_is_silent() {
+    for scheme in ["http", "socks4a", "socks5"] {
+      let port = script_proxy(vec![b""]).await;
+      let proxy = typed(&format!("{scheme}://127.0.0.1:{port}"));
+      assert_eq!(
+        told_after(&proxy, State::Fine, HTTPS).await,
+        SILENT,
+        "{scheme}"
+      );
+    }
+    // Takes the connection, never answers.
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    tokio::spawn(async move {
+      let mut held = Vec::new();
+      while let Ok((stream, _)) = listener.accept().await {
+        held.push(stream);
+      }
+    });
+    for scheme in ["http", "socks5"] {
+      let proxy = typed(&format!("{scheme}://127.0.0.1:{port}"));
+      let http = Http::build(Config {
+        connect_timeout: Duration::from_millis(300),
+        ..Config::service(Arc::clone(&proxy))
+      });
+      assert!(http.get(HTTPS).send().await.is_err());
+      assert_eq!(
+        system_proxy::offline_error(Some(&proxy)),
+        SILENT,
+        "{scheme}"
+      );
+    }
+  }
+
+  #[tokio::test]
+  async fn a_refusal_sent_by_the_proxy_leaves_its_state() {
+    let bad_gateway: &[u8] = b"HTTP/1.1 502 Bad Gateway\r\nContent-Length: 0\r\n\r\n";
+    let established: &[u8] = b"HTTP/1.1 200 Connection established\r\n\r\n";
+    for (scheme, replies) in [
+      ("http", vec![bad_gateway]),
+      // Host unreachable.
+      (
+        "socks5",
+        vec![&[5u8, 0][..], &[5, 4, 0, 1, 0, 0, 0, 0, 0, 0]],
+      ),
+      ("socks4a", vec![&[0u8, 0x5b, 0, 0, 0, 0, 0, 0][..]]),
+      // The tunnel is open, what fails is beyond it.
+      ("http", vec![established, b"not TLS"]),
+    ] {
+      let port = script_proxy(replies.clone()).await;
+      let proxy = typed(&format!("{scheme}://127.0.0.1:{port}"));
+      for (before, after) in [(State::Fine, FINE), (State::Silent, SILENT)] {
+        assert_eq!(
+          told_after(&proxy, before, HTTPS).await,
+          after,
+          "{scheme} {replies:?}"
+        );
+      }
+    }
+  }
+
+  #[tokio::test]
+  async fn a_silent_proxy_that_comes_back_is_fine_again() {
+    let port = closed_port().await;
+    let proxy = typed(&format!("127.0.0.1:{port}"));
+    assert_eq!(told_after(&proxy, State::Fine, PLAIN).await, SILENT);
+    let listener = TcpListener::bind(("127.0.0.1", port)).await.unwrap();
+    tokio::spawn(async move {
+      let (mut stream, _) = listener.accept().await.unwrap();
+      let _ = stream.read(&mut [0u8; 4096]).await;
+      let _ = stream.write_all(ok("text/plain", "ok").as_bytes()).await;
+      let _ = stream.shutdown().await;
+    });
+    assert_eq!(told_after(&proxy, State::Silent, PLAIN).await, FINE);
+  }
+
+  #[tokio::test]
+  async fn nothing_goes_out_with_an_unreadable_proxy_address() {
+    let witness = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = witness.local_addr().unwrap().port();
+    let proxy = typed("u:secret@not a proxy");
+    let youtube = "www.youtube.com";
+    let configs = [
+      (Config::service(Arc::clone(&proxy)), youtube),
+      (Config::stream(Family::V4, Arc::clone(&proxy)), youtube),
+      (Config::stream(Family::V6, Arc::clone(&proxy)), youtube),
+      (Config::service_on(Family::V4, Arc::clone(&proxy)), youtube),
+      (Config::service_on(Family::V6, Arc::clone(&proxy)), youtube),
+      (Config::covers(Arc::clone(&proxy)), "i.ytimg.com"),
+      (
+        Config {
+          allowed: allowlist::is_tool_origin,
+          ..Config::service(Arc::clone(&proxy))
+        },
+        "github.com",
+      ),
+    ];
+    for (config, host) in configs {
+      // A direct connection would reach the witness: every name is this machine.
+      let http = Http::build(Config {
+        resolver: loopback(),
+        ..config
+      });
+      for scheme in ["http", "https"] {
+        let err = http
+          .get(format!("{scheme}://{host}:{port}/"))
+          .send()
+          .await
+          .err()
+          .unwrap();
+        assert!(!err.is_blocked(), "{err:?}");
+        assert!(!format!("{err} {err:?}").contains("secret"), "{err:?}");
+      }
+    }
+    let reached = tokio::time::timeout(Duration::from_millis(200), witness.accept()).await;
+    assert!(reached.is_err(), "a request went direct");
+    assert_eq!(
+      system_proxy::offline_error(Some(&proxy)),
+      "The proxy address cannot be read"
+    );
   }
 
   #[tokio::test]

@@ -130,32 +130,18 @@ fn asks_youtube(args: &[String]) -> bool {
   })
 }
 
-/// Proxy given to yt-dlp, empty without one.
-pub(super) fn active_proxy(core: &Core) -> String {
-  core
-    .net
-    .server_active_proxy
-    .lock()
-    .map(|proxy| proxy.trim().to_string())
-    .unwrap_or_default()
-}
-
-/// Proxy yt-dlp goes through. No `Debug`: the system one may hold credentials.
+/// Proxy yt-dlp goes through. No `Debug`: it may hold credentials.
 enum Route {
   Direct,
-  /// The one typed in Riff, given as an argument.
-  Own,
-  /// The one of the machine, given through the variables of the process.
+  /// Given through the variables of the process.
   System(Url),
 }
 
-/// `own`: Riff passes the proxy typed in it, which wins. Else the system one, if it serves the target, last argument.
-fn route(own: bool, system: Option<&SystemProxy>, args: &[String]) -> Route {
-  if own {
-    return Route::Own;
-  }
+/// The proxy typed in Riff takes every target; that of the machine, the one it serves, last argument.
+fn route(system: Option<&SystemProxy>, args: &[String]) -> Route {
   let target = args.last().map_or("", String::as_str);
-  let target = if target.starts_with("ytsearch") {
+  let own = system.is_some_and(SystemProxy::own);
+  let target = if own || target.starts_with("ytsearch") {
     system_proxy::YOUTUBE
   } else if target.starts_with("scsearch") {
     "https://soundcloud.com/"
@@ -168,11 +154,8 @@ fn route(own: bool, system: Option<&SystemProxy>, args: &[String]) -> Route {
     .map_or(Route::Direct, Route::System)
 }
 
-/// The system proxy goes in variables, never in arguments, which other programs can read.
+/// The proxy goes in variables, never in arguments, which other programs can read.
 fn set_proxy_env(cmd: &mut Command, route: &Route) {
-  if matches!(route, Route::Own) {
-    return;
-  }
   for name in [
     "HTTP_PROXY",
     "HTTPS_PROXY",
@@ -190,6 +173,13 @@ fn set_proxy_env(cmd: &mut Command, route: &Route) {
       .env_remove("no_proxy")
       .env("HTTPS_PROXY", proxy.as_str())
       .env("HTTP_PROXY", proxy.as_str());
+  }
+}
+
+/// For a yt-dlp run outside [`execute_yt_dlp`], its self-update: the proxy typed in Riff applies there too.
+pub(super) fn set_own_proxy(cmd: &mut Command, system: Option<&SystemProxy>) {
+  if let Some(typed) = system.filter(|proxy| proxy.own()) {
+    set_proxy_env(cmd, &route(Some(typed), &[]));
   }
 }
 
@@ -252,16 +242,7 @@ pub async fn execute_yt_dlp(
   } else {
     vec!["--no-config".into()]
   };
-  let proxy = active_proxy(core);
-  let has_proxy = args
-    .iter()
-    .any(|a| a == "--proxy" || a.starts_with("--proxy="));
-  let own = has_proxy || !proxy.is_empty();
-  let route = route(own, core.net.system_proxy.as_deref(), args);
-  if !has_proxy && !proxy.is_empty() {
-    final_args.push("--proxy".into());
-    final_args.push(proxy);
-  }
+  let route = route(core.net.system_proxy.as_deref(), args);
   if !has_flag(args, "--ffmpeg-location")
     && let Some(ff) = paths::resolve_binary("ffmpeg")
     && let Some(dir) = ff.parent()
@@ -606,7 +587,7 @@ mod system_proxy_tests {
       "scsearch1:a b",
       "https://www.youtube.com/watch?v=x",
     ] {
-      let route = route(false, Some(&machine), &args(target));
+      let route = route(Some(&machine), &args(target));
       assert!(matches!(route, Route::System(_)), "{target}");
       assert_eq!(
         variables(&route),
@@ -617,10 +598,40 @@ mod system_proxy_tests {
   }
 
   #[test]
-  fn the_proxy_typed_in_riff_wins() {
-    let route = route(true, Some(&machine("")), &args("ytsearch1:a"));
-    assert!(matches!(route, Route::Own));
-    assert_eq!(variables(&route), []);
+  fn the_proxy_typed_in_riff_goes_through_the_variables_whatever_the_target() {
+    let typed = SystemProxy::typed("user:secret@proxy.test:8080");
+    for target in [
+      "ytsearch1:a b",
+      "scsearch1:a b",
+      "https://www.youtube.com/watch?v=x",
+      "http://127.0.0.1/x",
+      "--version",
+    ] {
+      let route = route(Some(&typed), &args(target));
+      assert_eq!(
+        variables(&route),
+        expected(&["HTTPS_PROXY", "HTTP_PROXY"], &["NO_PROXY", "no_proxy"]),
+        "{target}"
+      );
+    }
+  }
+
+  #[test]
+  fn the_self_update_takes_the_typed_proxy_only() {
+    let typed = SystemProxy::typed("user:secret@proxy.test:8080");
+    let machine = machine("");
+    let changed = |system: Option<&SystemProxy>| {
+      let mut cmd = Command::new("yt-dlp");
+      set_own_proxy(&mut cmd, system);
+      cmd.as_std().get_envs().count()
+    };
+    assert_eq!(
+      changed(Some(&typed)),
+      expected(&["HTTPS_PROXY", "HTTP_PROXY"], &["NO_PROXY", "no_proxy"]).len()
+    );
+    // Left to itself, yt-dlp reads the proxy of the machine.
+    assert_eq!(changed(Some(&machine)), 0);
+    assert_eq!(changed(None), 0);
   }
 
   #[test]
@@ -631,7 +642,7 @@ mod system_proxy_tests {
       (Some(&excluded), "ytsearch1:a"),
       (Some(&excluded), "--version"),
     ] {
-      let route = route(false, system, &args(target));
+      let route = route(system, &args(target));
       assert!(matches!(route, Route::Direct), "{target}");
       assert_eq!(variables(&route), expected(&[], &[]), "{target}");
     }
