@@ -6,6 +6,7 @@ use crate::search_bar::Card;
 use crate::stream::{Playable, ResolveError};
 use crate::user_data::{AlbumKind, DailyMixes, SavedAlbum, SongMixes, SortMode, Track};
 use crate::widgets::list::VirtualList;
+use crate::widgets::list_focus::{RowKey, Shown};
 use iced::Point;
 use iced::keyboard::Modifiers;
 use riff_core::services::shared_list::SharedList;
@@ -63,6 +64,27 @@ impl ListId {
       Self::Pinned => "list-pinned",
       Self::SongMixes => "list-song-mixes",
       Self::Listening => "list-listening",
+    }
+  }
+
+  /// Identifier of the stop of Tab around the rows (`widgets/list_focus.rs`).
+  #[must_use]
+  pub const fn focus_id(self) -> &'static str {
+    match self {
+      Self::Favorites => "keys-favorites",
+      Self::History => "keys-history",
+      Self::Queue => "keys-queue",
+      Self::Local => "keys-local",
+      Self::Playlist => "keys-playlist",
+      Self::Search => "keys-search",
+      Self::Album => "keys-album",
+      Self::Artist => "keys-artist",
+      Self::ArtistVideos => "keys-artist-videos",
+      Self::Trending => "keys-trending",
+      Self::Recent => "keys-recent",
+      Self::Pinned => "keys-pinned",
+      Self::SongMixes => "keys-song-mixes",
+      Self::Listening => "keys-listening",
     }
   }
 
@@ -547,6 +569,8 @@ pub enum Modal {
   },
   /// "Create an image": a card to copy or to save.
   ShareCard(Box<crate::share_card::window::ShareWindow>),
+  /// "Keyboard shortcuts", drawn from `shortcuts::GROUPS`.
+  Shortcuts,
 }
 
 /// Results offered by the version window.
@@ -555,6 +579,15 @@ pub enum VersionList {
   Loading,
   Failed(String),
   Found(Vec<Track>),
+}
+
+/// See [`Ui::row_focus`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct RowFocus {
+  pub list: ListId,
+  pub index: usize,
+  /// The list has the keyboard: the ring shows.
+  pub held: bool,
 }
 
 /// Press on a row, waiting for its release.
@@ -834,6 +867,13 @@ pub enum UiMessage {
   SearchEscape,
   /// Arrow down (`true`) or up in the search panel.
   SearchMove(bool),
+  /// An arrow or the like typed outside a list.
+  LooseRowKey(RowKey),
+  /// The same typed in a list, or sent on to it.
+  ListKey(ListId, RowKey, Shown),
+  /// The list has taken or lost the keyboard.
+  ListFocus(ListId, bool, Shown),
+  ShowShortcuts,
   SearchClear,
   SearchFocus,
   HistoryHover(Option<usize>),
@@ -1137,6 +1177,10 @@ pub struct Ui {
   pub hover_rest: HoverRest,
   /// Animated hover background of track rows: one track per row, 0 at rest and 1 when hovered.
   pub row_fade: crate::motion::Tracks<(ListId, usize)>,
+  /// Row the arrow keys are on. Kept once the list has lost the keyboard: the next arrow starts again from it.
+  pub row_focus: Option<RowFocus>,
+  /// Changes when a page shows other rows: its list drops the focus.
+  pub list_epoch: u64,
   pub press: Option<RowPress>,
   pub modifiers: Modifiers,
   pub selection: HashSet<String>,
@@ -1215,6 +1259,12 @@ fn row_height(id: ListId) -> f32 {
 }
 
 impl Ui {
+  /// The page shows other rows: the ring and the focus of its list are gone.
+  pub(crate) fn forget_row_focus(&mut self) {
+    self.row_focus = None;
+    self.list_epoch = self.list_epoch.wrapping_add(1);
+  }
+
   /// Scrolling of a list.
   #[must_use]
   pub fn list(&self, id: ListId) -> VirtualList {
