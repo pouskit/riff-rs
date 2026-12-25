@@ -4237,8 +4237,8 @@ fn motion_scenes() -> Vec<MotionScene> {
     },
     // Anchor 72: home, each M3 circular spinner's own start according to its insertion (scenes 72*-default, without motion capture).
     // 72: each spinner has the start of its insertion (`styles.css:3353-3391`, same curves as 67a). The trends start when loading begins
-    // (`row.innerHTML = <spinner>`, `app.js:25172`, `trending_spinner`); the reserved cards start from the last `renderMadeForYou` (`app.js:25391`, mix received `25368`,
-    // plan `25330`, end `25386`, `home_spinner`): "For you" (`25440-25450`) and the "Daily Mix n" (`25500-25510`) are born from the same render and share their start.
+    // (`row.innerHTML = <spinner>`, `app.js:25172`, `trending_spinner`); the reserved cards start from the last `renderMadeForYou` (mix received,
+    // plan, end, `home_spinner`): "For you" and the "Daily Mix n" are born from the same render and share their start.
     // Arc by elapsed time `e` of the spinner (SVG rotation = 360 deg * e / 1400, 3.183 deg per circle unit, arc start at 3 o'clock, start -> end in degrees):
     //    0 ms : 0 -> 3.   175 ms : 59 -> 99.   350 ms : 146 -> 290.   525 ms : 232 -> 122 (ease 0,871, dash 78,5, offset -30,5).
     //  700 ms: 291 -> 180.   875 ms: 13 -> 225 (dash 90, offset -46.6).   1050 ms: 165 -> 270.   1225 ms and 1399 ms: arc off the circle (ring only).   1400 ms: same as 0.
