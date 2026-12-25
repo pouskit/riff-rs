@@ -9,16 +9,11 @@ use super::tools::{Tool, note_launch};
 use super::ytdlp::{TreeKill, allowed_target, execute_yt_dlp};
 use super::*;
 use crate::core::DownloadOutcome;
-use bytes::Bytes;
-use futures_util::StreamExt;
-use futures_util::stream::BoxStream;
-use std::io::Write;
 use std::sync::atomic::{AtomicU64, Ordering};
 use tokio::process::Command;
 use tokio::sync::watch;
 
 const VALID_FORMATS: [&str; 6] = ["mp3", "m4a", "flac", "opus", "wav", "ogg"];
-const MAX_ENCODE_BYTES: u64 = 500 * 1024 * 1024;
 const YT_DLP_DOWNLOAD_TIMEOUT_MS: u64 = 60_000;
 const FOLDER_READ_TIMEOUT: Duration = Duration::from_secs(10);
 
@@ -947,79 +942,6 @@ impl IfEmptyStr for String {
   }
 }
 
-// ---------------------------------------------------------------------------
-// /api/encode: receives a WAV (up to 500 MB) as a stream, without loading it in memory
-// ---------------------------------------------------------------------------
-
-fn fail(status: u16, error: &str) -> CoreResult {
-  json_response(status, &json!({ "success": false, "error": error }))
-}
-
-/// The WAV arrives as a stream to avoid loading it in memory: hence this separate parameter rather than `Params`.
-pub async fn encode(
-  core: &Core,
-  method: Method,
-  query: HashMap<String, String>,
-  mut stream: BoxStream<'static, Result<Bytes, String>>,
-) -> CoreResult {
-  if method != Method::Post {
-    return text_response(404, "Not found");
-  }
-  let get = |k: &str| query.get(k).cloned().unwrap_or_default();
-  let source_name = get("name");
-  let (_, tmp_dir) = resolve_dirs(&get("customDir"));
-  let render_path = tmp_dir.join(format!("render_{}.wav", unique_suffix()));
-  let render_guard = TempFile(Some(render_path.clone()));
-
-  let mut file = match File::create(&render_path) {
-    Ok(f) => f,
-    Err(e) => return fail(400, &e.to_string()),
-  };
-  let mut received: u64 = 0;
-  while let Some(chunk) = stream.next().await {
-    let chunk = match chunk {
-      Ok(c) => c,
-      Err(e) => return fail(400, &e),
-    };
-    received += chunk.len() as u64;
-    if received > MAX_ENCODE_BYTES {
-      return fail(413, "WAV exceeds 300MB limit");
-    }
-    if let Err(e) = file.write_all(&chunk) {
-      return fail(400, &e.to_string());
-    }
-  }
-  drop(file);
-
-  // The source WAV (rendered by /api/download?raw=1) is deleted in all cases once ffmpeg has started.
-  static RE_WAV: OnceLock<Regex> = OnceLock::new();
-  let re_wav = RE_WAV.get_or_init(|| Regex::new(r"^[A-Za-z0-9_ .\-]+\.wav$").expect("regex"));
-  let _source_guard = TempFile(
-    re_wav
-      .is_match(&source_name)
-      .then(|| tmp_dir.join(&source_name)),
-  );
-  let request = EncodeFile {
-    input: render_path.clone(),
-    title: get("title"),
-    artist: get("artist"),
-    format: get("format"),
-    quality: get("quality"),
-    thumbnail: get("thumbnail"),
-    custom_dir: get("customDir"),
-    start: None,
-    end: None,
-  };
-  let _ = &render_guard;
-  match encode_file(core, &request).await {
-    Ok(done) => json_response(
-      200,
-      &json!({ "success": true, "filename": done.filename, "directory": done.directory.to_string_lossy() }),
-    ),
-    Err(e) => fail(500, &e),
-  }
-}
-
 /// Encoding of a file already on disk.
 #[derive(Debug, Clone, Default)]
 pub struct EncodeFile {
@@ -1261,6 +1183,7 @@ mod downloaded_tests {
   use super::*;
   use crate::reply::Reply;
   use crate::test_temp::TempDir;
+  use bytes::Bytes;
 
   fn check(files: &[&str], format: &str, tracks: Value) -> Vec<Option<String>> {
     let dir = TempDir::new("downloaded");
