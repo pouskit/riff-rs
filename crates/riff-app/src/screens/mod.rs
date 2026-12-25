@@ -5,6 +5,7 @@ pub mod albums;
 pub mod artist;
 pub mod audio_window;
 pub mod backdrop;
+pub mod blind_test;
 pub mod chrome;
 pub mod code_editor;
 pub mod common;
@@ -71,6 +72,8 @@ pub enum Screen {
   Artist,
   /// "Your listening", reached from the history. Never remembered.
   Listening,
+  /// Blind test, reached from a playlist or the liked tracks. Never remembered.
+  BlindTest,
   /// Development screen, behind `--dev`. Never remembered.
   Dev,
   /// Charts, moods and new albums.
@@ -110,6 +113,7 @@ impl Screen {
       Self::Album => "Album",
       Self::Artist => "Artist",
       Self::Listening => "Your listening",
+      Self::BlindTest => "Blind test",
       Self::Dev => "Dev",
       Self::Explore => "Explore",
       Self::Mood => "Mood",
@@ -121,7 +125,13 @@ impl Screen {
   pub const fn is_remembered(self) -> bool {
     !matches!(
       self,
-      Self::Dev | Self::PlaylistDetail | Self::Album | Self::Artist | Self::Listening | Self::Mood
+      Self::Dev
+        | Self::PlaylistDetail
+        | Self::Album
+        | Self::Artist
+        | Self::Listening
+        | Self::BlindTest
+        | Self::Mood
     )
   }
 
@@ -142,6 +152,7 @@ impl Screen {
       Self::Album => album::view(app),
       Self::Artist => artist::view(app),
       Self::Listening => listening::view(app),
+      Self::BlindTest => blind_test::view(app),
       Self::Explore => explore::view(app),
       Self::Mood => mood::view(app),
     }

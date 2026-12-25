@@ -209,6 +209,15 @@ impl App {
     if jam.is_host() {
       return Some(self.jam_apply(0, 0, op));
     }
+    // The host alone moves through a blind test: it would refuse, so nothing is asked.
+    if (op.starts_track() || matches!(op, Op::Seek { .. }))
+      && let Some(refused) = self.blind_unavailable()
+    {
+      return Some(refused);
+    }
+    let Some(jam) = self.jam.as_mut() else {
+      return Some(Vec::new());
+    };
     if jam.phase != Phase::Live {
       return Some(vec![self.jam_toast(RECONNECTING, &[])]);
     }
@@ -461,6 +470,10 @@ impl App {
     let Some(jam) = self.jam.as_ref() else {
       return Ok(Vec::new());
     };
+    // During a blind test, the guests move neither the extract nor the queue's place.
+    if by != 0 && self.blind_active() && (op.starts_track() || matches!(op, Op::Seek { .. })) {
+      return Err(RejectReason::Invalid);
+    }
     let name = jam.name_of(by);
     match op {
       Op::Play => {
@@ -848,12 +861,24 @@ impl App {
     let (shuffle, repeat) = (self.player.shuffle, self.player.repeat);
     let position = self.playback.position;
     let live = self.ui.audio.live;
-    let current = self
-      .player
-      .current
-      .as_ref()
-      .and_then(|track| self.jam_carried(track))
-      .map(|track| Current { uid, track });
+    let holds = self.blind_holds_state();
+    let current = match self.blind_wire() {
+      Some((track, extract)) => Some(Current {
+        uid: None,
+        track,
+        blind: Some(extract),
+      }),
+      None => self
+        .player
+        .current
+        .as_ref()
+        .and_then(|track| self.jam_carried(track))
+        .map(|track| Current {
+          uid,
+          track,
+          blind: None,
+        }),
+    };
     let Some(jam) = self.jam.as_ref() else {
       return effects;
     };
@@ -885,7 +910,7 @@ impl App {
       jam.sent_queue = Some(uids);
       effects.push(Effect::JamSend(JamOut::Queue(queue.clone())));
     }
-    if jam.sent != Some(sent) || jam.force {
+    if !holds && (jam.sent != Some(sent) || jam.force) {
       jam.pv += 1;
       let state = PlaybackState {
         pv: jam.pv,
@@ -1124,10 +1149,15 @@ impl App {
       return Vec::new();
     }
     let name = self.jam_pick_name();
+    // A solo blind test ends here: the jam takes the queue from before it.
+    let mut effects = if self.blind_active() {
+      self.blind_finish()
+    } else {
+      Vec::new()
+    };
     self.player.stop_radio();
     self.player.my_wave = false;
     self.jam_reset_auto();
-    let mut effects = Vec::new();
     let unusable: Vec<usize> = self
       .player
       .queue
@@ -1203,7 +1233,12 @@ impl App {
       return Vec::new();
     }
     let name = self.jam_pick_name();
-    let mut effects = self.leave_track_sound();
+    let mut effects = if self.blind_active() {
+      self.blind_finish()
+    } else {
+      Vec::new()
+    };
+    effects.extend(self.leave_track_sound());
     self.jam = Some(Box::new(JamState::new(Role::Guest, &name)));
     if !self.ui.jam_panel.name.trim().is_empty() && self.settings.jam_name != name {
       self.settings.jam_name.clone_from(&name);
@@ -1262,8 +1297,18 @@ impl App {
         if let Some(jam) = self.jam.as_mut() {
           jam.participants = protocol::sanitized_participants(participants);
         }
-        Vec::new()
+        // Who just left is not waited for.
+        self.blind_check_answered()
       }
+      JamEvent::GuestAnswer {
+        from,
+        n,
+        choice,
+        ms,
+      } if self.jam_is_host() => self.blind_answer_from(from, n, choice, ms),
+      JamEvent::Blind(message) if self.jam_is_guest() => message
+        .sanitized()
+        .map_or_else(Vec::new, |message| self.blind_received(message)),
       JamEvent::GuestOp { from, id, op } if self.jam_is_host() => self.jam_apply(from, id, op),
       JamEvent::GuestReport { from, uid: _ } if self.jam_is_host() => {
         let name = self
@@ -1303,6 +1348,8 @@ impl App {
       JamEvent::Ended(cause) => self.jam_ended(cause),
       JamEvent::CodeChanged { .. }
       | JamEvent::GuestOp { .. }
+      | JamEvent::GuestAnswer { .. }
+      | JamEvent::Blind(_)
       | JamEvent::GuestReport { .. }
       | JamEvent::Queue(_)
       | JamEvent::Playback { .. } => Vec::new(),
@@ -1314,7 +1361,15 @@ impl App {
     let Some(mut jam) = self.jam.take() else {
       return Vec::new();
     };
-    let mut effects = Vec::new();
+    // The game ends with the jam. Alone again, the host gets back what was before it; a guest gets back its
+    // own queue below.
+    let mut effects = if !self.blind_active() {
+      Vec::new()
+    } else if jam.is_guest() {
+      self.blind_abort()
+    } else {
+      self.blind_finish()
+    };
     if let Some(mut personal) = jam.personal.take() {
       // Everyone, host included, gets back their previous effects. Nothing is saved: the disk has always
       // kept the personal sound.
@@ -1419,7 +1474,17 @@ impl App {
       }));
     }
     let host = jam.host_name();
-    let mut effects = self.jam_capture_sound();
+    // Readmitted after the game ended: its last message was missed.
+    let over = playback
+      .current
+      .as_ref()
+      .is_none_or(|current| current.blind.is_none());
+    let mut effects = if over && self.blind_active() {
+      self.blind_abort()
+    } else {
+      Vec::new()
+    };
+    effects.extend(self.jam_capture_sound());
     if first {
       self.player.stop_radio();
       self.player.my_wave = false;
@@ -1614,6 +1679,16 @@ impl App {
       self.playback.is_playing = false;
       return vec![Effect::AudioPause, self.state_effect(false)];
     };
+    // The hidden extract of a blind test is masked before anything reads it.
+    let extract = state
+      .current
+      .as_ref()
+      .and_then(|current| current.blind)
+      .filter(|extract| extract.valid());
+    let (track, mut effects) = match extract {
+      Some(extract) => self.blind_follow(&track, extract),
+      None => (track, Vec::new()),
+    };
     let index = uid.and_then(|uid| self.jam.as_ref().and_then(|jam| jam.index_of(uid)));
     let duration = track
       .duration
@@ -1631,11 +1706,14 @@ impl App {
     if let Some(jam) = self.jam.as_mut() {
       jam.last_correction = None;
     }
-    if state.fade && self.player.crossfade > 0 && self.playback.is_playing {
-      self.start_current(Some(self.player.crossfade))
-    } else {
-      self.start_current_at(expected)
-    }
+    effects.extend(
+      if state.fade && self.player.crossfade > 0 && self.playback.is_playing {
+        self.start_current(Some(self.player.crossfade))
+      } else {
+        self.start_current_at(expected)
+      },
+    );
+    effects
   }
 
   /// `Position` of the engine on the guest: realigns if the gap exceeds the threshold.

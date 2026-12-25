@@ -150,7 +150,8 @@ impl App {
   /// Events to forward since the last call: track change, play, pause.
   /// Without an active plugin, builds nothing.
   pub fn plugin_events(&mut self) -> Vec<PluginEvent> {
-    if !self.plugins.active {
+    // A blind test is not an event: the plugins hear of the track again once it is over.
+    if !self.plugins.active || self.blind_active() {
       return Vec::new();
     }
     let mut events = Vec::new();
@@ -186,7 +187,7 @@ impl App {
       "queue": self.plugin_tracks(self.player.queue.iter()),
       "queue_index": self.player.index,
       "context": self.plugin_context(),
-      "current": self.player.current.as_ref().map(|track| self.plugin_track(track)),
+      "current": self.player.current.as_ref().filter(|_| !self.blind_active()).map(|track| self.plugin_track(track)),
     });
     Some(vec![Effect::PluginPick { id, ctx }])
   }
@@ -275,6 +276,7 @@ impl App {
         .player
         .current
         .as_ref()
+        .filter(|_| !self.blind_active())
         .map_or(Value::Null, |track| self.plugin_track(track)),
       HostRequest::IsPlaying => Value::Bool(self.playback.is_playing),
       HostRequest::ShuffleOn => Value::Bool(self.player.shuffle),

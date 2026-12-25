@@ -2,6 +2,7 @@
 //! history and artist.
 
 use crate::app::{App, Effect, Message};
+use crate::blind_test::BlindMessage;
 use crate::library::{self, FAVORITES_SCOPE};
 use crate::playlist_link;
 use crate::rule_lists::RulesMessage;
@@ -432,6 +433,15 @@ impl App {
       item("Add to queue", icons::CTX_QUEUE, ListCommand::AddToQueue),
       item("Start radio", icons::RADIO, ListCommand::Radio),
     ];
+    if matches!(list, ListRef::Playlist(_) | ListRef::Liked) {
+      items.push(
+        MenuItem::new(
+          self.i18n.t("Blind test"),
+          Message::BlindTest(BlindMessage::Start(Box::new(list.clone()))),
+        )
+        .icon(icons::MUSIC_NOTE),
+      );
+    }
     if let ListRef::Album(album) = &list
       && !is_mix(album)
     {

@@ -12,6 +12,7 @@ use crate::backups;
 use crate::bench::{
   BLUR_MAX_MICROS, LatencyLog, SceneArgs, SceneFrames, ScrollBench, VIEW_COUNT, finish_scene_after,
 };
+use crate::blind_test::BlindMessage;
 use crate::code_editor::EditorError;
 use crate::core_sub;
 use crate::download_ui::{self, DownloadMessage};
@@ -219,6 +220,8 @@ pub enum Message {
   Plugin(crate::plugins::PluginMessage),
   /// Code editor.
   Editor(crate::code_editor::EditorMessage),
+  /// Blind test.
+  BlindTest(crate::blind_test::BlindMessage),
   /// Theme editor.
   ThemeEditor(crate::theme_editor::ThemeEditorMessage),
 }
@@ -292,6 +295,17 @@ pub enum Effect {
   Unfocus,
   /// Notification timer: identifier, generation, duration.
   ToastTimer(u64, u32, Duration),
+  /// Video of a candidate of a blind test.
+  BlindLookup {
+    game: u64,
+    index: usize,
+    track: Box<Track>,
+  },
+  /// [`crate::blind_test::BlindMessage::RevealOver`] after the reveal time.
+  BlindTimer {
+    game: u64,
+    round: usize,
+  },
   AudioPlay,
   AudioPause,
   AudioSeek(Duration),
@@ -599,6 +613,8 @@ pub struct App {
   pub(crate) listen: Option<Listen>,
   /// History entry written by the last start: the track generation, and the listen it replaced.
   pub(crate) history_added: Option<(u64, Option<(usize, Track)>)>,
+  /// Blind test under way, or the score of the last one.
+  pub blind: Option<Box<crate::blind_test::BlindTest>>,
   pub data_generation: u64,
   /// What the search bar matches the typed text with; `None` until needed after a change of the library.
   pub(crate) library_index: Option<crate::library_search::LibraryIndex>,
@@ -738,6 +754,7 @@ impl App {
       months_touched: false,
       listen: None,
       history_added: None,
+      blind: None,
       install: update_install::InstallState::default(),
       plugins: crate::plugins::PluginsState::default(),
       import: ImportState::default(),
@@ -785,7 +802,18 @@ impl App {
     let resume_watch = Self::may_change_queue(&message).then(|| crate::resume::Watch::of(&message));
     let track_before = self.player.track_gen;
     let data_before = self.data_generation;
-    let effects = self.dispatch(message);
+    let mut effects = self.dispatch(message);
+    // The masked track left the player by a way that does not start another: the game cannot go on.
+    if self.blind_active()
+      && !self.jam_is_guest()
+      && self
+        .player
+        .current
+        .as_ref()
+        .is_none_or(|track| !crate::blind_test::is_masked(track))
+    {
+      effects.extend(self.blind_abort());
+    }
     let mut effects = self.jam_after_update(effects);
     effects.extend(self.jam_ask_invite());
     if self.player.track_gen != track_before {
@@ -937,6 +965,7 @@ impl App {
       Message::Settings(message) => self.update_settings(message),
       Message::Plugin(message) => self.update_plugins(message),
       Message::Editor(message) => self.update_editor(message),
+      Message::BlindTest(message) => self.update_blind(message),
       Message::ThemeEditor(message) => self.update_theme_editor(message),
       Message::AudioPrefs(message) => self.update_audio(message),
       Message::Manage(message) => self.update_manage(message),
@@ -1479,7 +1508,12 @@ impl App {
     }
     if matches!(
       self.screen,
-      Screen::Album | Screen::Artist | Screen::Listening | Screen::Settings | Screen::Mood
+      Screen::Album
+        | Screen::Artist
+        | Screen::Listening
+        | Screen::Settings
+        | Screen::Mood
+        | Screen::BlindTest
     ) {
       return self.update(Message::Back);
     }
@@ -1760,6 +1794,13 @@ impl App {
       images::SIZE_CARD,
     );
     add(self.banner_url(), images::SIZE_CARD);
+    // The cover of the right answer, on the page of the game only.
+    if self.screen == Screen::BlindTest {
+      add(
+        self.blind.as_ref().and_then(|game| game.cover.clone()),
+        images::SIZE_CARD,
+      );
+    }
     if self.lyrics.tvk_open && self.settings.visual.tvk_cover_mode {
       add(
         self
@@ -2278,9 +2319,26 @@ pub(crate) fn shortcut(key: &keyboard::Key, modifiers: keyboard::Modifiers) -> O
         ("f", false) => letter(Message::Lyrics(LyricsMessage::OpenTvk)),
         ("p", false) => letter(Message::ToggleMiniMode),
         ("?", false) => letter(Message::Ui(UiMessage::ShowShortcuts)),
+        // Answers of a blind test.
+        (digit @ ("1" | "2" | "3" | "4"), false) => {
+          let choice = digit.parse::<usize>().ok()?.checked_sub(1)?;
+          letter(Message::BlindTest(BlindMessage::Answer(choice)))
+        }
         _ => None,
       }
     }
+    _ => None,
+  }
+}
+
+/// The digit of the keys that answer a blind test, whatever the layout types with them.
+fn digit_key(key: keyboard::key::Physical) -> Option<&'static str> {
+  use keyboard::key::{Code, Physical};
+  match key {
+    Physical::Code(Code::Digit1 | Code::Numpad1) => Some("1"),
+    Physical::Code(Code::Digit2 | Code::Numpad2) => Some("2"),
+    Physical::Code(Code::Digit3 | Code::Numpad3) => Some("3"),
+    Physical::Code(Code::Digit4 | Code::Numpad4) => Some("4"),
     _ => None,
   }
 }
@@ -2316,13 +2374,21 @@ pub fn window_event(event: Event, status: event::Status, id: window::Id) -> Opti
     Event::Keyboard(keyboard::Event::KeyPressed {
       key,
       modified_key,
+      physical_key,
       modifiers,
       ..
     }) if status == event::Status::Ignored => {
       // `key` is the key without its modifiers ("," on AZERTY, "/" on QWERTY): "?" is only in `modified_key`.
       let question =
         matches!(&modified_key, keyboard::Key::Character(text) if text.as_str() == "?");
-      shortcut(if question { &modified_key } else { &key }, modifiers)
+      // The digit row types no digit on AZERTY: the key itself says which answer it is.
+      let digit = digit_key(physical_key).map(|digit| keyboard::Key::Character(digit.into()));
+      let key = match &digit {
+        _ if question => &modified_key,
+        Some(digit) => digit,
+        None => &key,
+      };
+      shortcut(key, modifiers)
     }
     // A focused field keeps Escape: the panel of the search bar closes all the same.
     Event::Keyboard(keyboard::Event::KeyPressed {
@@ -4802,6 +4868,23 @@ fn run(effect: Effect, backend: &Arc<Backend>) -> Task<Message> {
         })
       })
     }
+    Effect::BlindLookup { game, index, track } => {
+      let backend = Arc::clone(backend);
+      Task::future(async move {
+        let video = tokio::time::timeout(
+          stream::RESOLVE_TIMEOUT,
+          stream::youtube_id_of(&backend, &track),
+        )
+        .await
+        .ok()
+        .flatten();
+        Message::BlindTest(BlindMessage::Found { game, index, video })
+      })
+    }
+    Effect::BlindTimer { game, round } => Task::future(async move {
+      tokio::time::sleep(crate::blind_test::REVEAL).await;
+      Message::BlindTest(BlindMessage::RevealOver { game, round })
+    }),
     Effect::ResolveNext { id, track, options } => {
       let backend = Arc::clone(backend);
       Task::future(async move {

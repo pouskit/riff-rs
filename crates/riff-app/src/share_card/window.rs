@@ -239,6 +239,7 @@ impl App {
 
   pub(crate) fn update_share(&mut self, message: ShareMessage) -> Vec<Effect> {
     match message {
+      ShareMessage::Open if self.blind_active() => self.blind_unavailable().unwrap_or_default(),
       ShareMessage::Open => match self.player.current.clone() {
         Some(track) => self.share_track(&track),
         None => Vec::new(),

@@ -93,10 +93,20 @@ pub fn status(app: &App) -> Status {
     title: text(track.title.as_deref().unwrap_or_default()),
     artist: text(&artist_of(track)),
     album: text(track.album.as_deref().unwrap_or_default()),
-    position: seconds(app.playback.position.as_secs_f64()),
-    duration: seconds(app.duration_secs()),
+    position: seconds(shown_position(app).as_secs_f64()),
+    duration: seconds(app.blind_clock().map_or_else(
+      || app.duration_secs(),
+      |(_, duration)| duration.as_secs_f64(),
+    )),
     volume,
   }
+}
+
+/// Position told outside: that of the extract during a blind test.
+fn shown_position(app: &App) -> Duration {
+  app
+    .blind_clock()
+    .map_or(app.playback.position, |(position, _)| position)
 }
 
 fn artist_of(track: &Track) -> String {
@@ -113,14 +123,18 @@ pub fn now_playing(app: &App, cover_file: Option<PathBuf>) -> NowPlaying {
     .duration
     .filter(|seconds| *seconds > 0.0 && seconds.is_finite())
     .map(Duration::from_secs_f64);
-  let duration = app.playback.duration.or(listed);
+  let duration = app
+    .blind_clock()
+    .map(|(_, duration)| duration)
+    .or(app.playback.duration)
+    .or(listed);
   NowPlaying {
     title: track.title.clone().unwrap_or_default(),
     artist: artist_of(track),
     album: track.album.clone().unwrap_or_default(),
     cover_file,
     duration,
-    position: app.playback.position,
+    position: shown_position(app),
     playing: app.playback.is_playing,
   }
 }
@@ -152,7 +166,7 @@ pub fn lyrics_state(app: &App) -> LyricsState {
 /// jump. `unix_ms`: Unix time in milliseconds.
 #[must_use]
 pub fn discord_start(app: &App, unix_ms: i64) -> i64 {
-  let position = (app.playback.position.as_secs_f64() * 1000.0 / discord_rate(app)).round() as i64;
+  let position = (shown_position(app).as_secs_f64() * 1000.0 / discord_rate(app)).round() as i64;
   (unix_ms - position + 500).div_euclid(1000)
 }
 

@@ -265,6 +265,7 @@ impl Guest {
       room: self.target.room.to_hex(),
       name: self.name.clone(),
       app: concat!("riff-rs/", env!("CARGO_PKG_VERSION")).to_string(),
+      blind: true,
     };
     if !send(&mut writer, &hello, self.cfg.handshake_timeout).await {
       return Err(Failure::Lost);
@@ -392,6 +393,7 @@ impl Guest {
         command = commands.recv() => {
           let message = match command {
             Some(JamOut::Command { id, op }) => ClientMsg::Cmd { id, op },
+            Some(JamOut::Answer { n, choice, ms }) => ClientMsg::Answer { n, choice, ms },
             Some(JamOut::Report { uid }) => ClientMsg::Report {
               kind: protocol::ReportKind::ResolveFailed,
               uid,
@@ -434,6 +436,7 @@ impl Guest {
       }
       HostMsg::Participants { list } => self.emit(JamEvent::Participants(list)),
       HostMsg::Notice(notice) => self.emit(JamEvent::Notice(notice)),
+      HostMsg::Blind(blind) => self.emit(JamEvent::Blind(blind)),
       HostMsg::Rejected { id, reason } => self.emit(JamEvent::Rejected { id, reason }),
       HostMsg::Pong { t0, t1 } => {
         let t2 = self.guest_ms();

@@ -126,6 +126,16 @@ pub const PLAYBACK: Group = Group {
     app("L", "Lyrics", &[(Press::Char("l"), NONE)]),
     app("F", "Karaoke view", &[(Press::Char("f"), NONE)]),
     app("P", "Compact window", &[(Press::Char("p"), NONE)]),
+    app(
+      "1 – 4",
+      "Answer in a blind test",
+      &[
+        (Press::Char("1"), NONE),
+        (Press::Char("2"), NONE),
+        (Press::Char("3"), NONE),
+        (Press::Char("4"), NONE),
+      ],
+    ),
   ],
 };
 

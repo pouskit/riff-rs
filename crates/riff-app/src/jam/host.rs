@@ -1,8 +1,9 @@
 //! Host network task: admission, broadcast, guest commands.
 
 use super::protocol::{
-  self, ClientMsg, DecodeError, EndReason, HostMsg, MAX_FRAME, MAX_HELLO_FRAME, Notice, NoticeKind,
-  PROTOCOL_VERSION, Participant, PlaybackState, QueueState, RateLimit, Refusal, RejectReason,
+  self, BlindWire, ClientMsg, DecodeError, EndReason, HostMsg, MAX_FRAME, MAX_HELLO_FRAME, Notice,
+  NoticeKind, PROTOCOL_VERSION, Participant, PlaybackState, QueueState, RateLimit, Refusal,
+  RejectReason,
 };
 use super::transport::{Link, Listener, Room, Transport};
 use super::{
@@ -65,6 +66,7 @@ enum Inner {
 }
 
 struct Admission {
+  blind: bool,
   reader: Reader,
   writer: Writer,
   peer: String,
@@ -73,6 +75,7 @@ struct Admission {
 }
 
 struct Guest {
+  blind: bool,
   name: String,
   identity: String,
   outbox: Outbox,
@@ -99,6 +102,8 @@ struct Host {
   /// States pending broadcast: only the last value counts.
   pending: Pending,
   notices: RateLimit,
+  /// Messages of the blind test under way, for who arrives during it.
+  blind: Vec<BlindWire>,
 }
 
 /// Batching of broadcast states: one frame per window at most, the first without wait.
@@ -195,6 +200,7 @@ pub(super) async fn run(
     playback: PlaybackState::default(),
     pending: Pending::default(),
     notices: RateLimit::new(MAX_NOTICES_PER_SEC),
+    blind: Vec::new(),
   };
   for out in early {
     host.on_out(out);
@@ -275,7 +281,9 @@ async fn handshake(link: Link, room: Room, cfg: HostConfig, inner: mpsc::Unbound
     return;
   };
   let hello = match protocol::decode::<ClientMsg>(&body) {
-    Ok(ClientMsg::Hello { room, name, .. }) => (room, name),
+    Ok(ClientMsg::Hello {
+      room, name, blind, ..
+    }) => (room, name, blind),
     Err(DecodeError::Version(version)) => {
       let version = u32::try_from(version).unwrap_or(PROTOCOL_VERSION);
       return refuse(
@@ -307,6 +315,7 @@ async fn handshake(link: Link, room: Room, cfg: HostConfig, inner: mpsc::Unbound
     peer,
     identity,
     name: protocol::sanitize_name(&hello.1),
+    blind: hello.2,
   };
   let _ = inner.send(Inner::Admit(Box::new(admission)));
 }
@@ -410,6 +419,7 @@ impl Host {
       id: 0,
       name: self.name.clone(),
       host: true,
+      blind: true,
     }];
     let mut guests: Vec<_> = self.guests.iter().collect();
     guests.sort_by_key(|(id, _)| **id);
@@ -417,6 +427,7 @@ impl Host {
       id: *id,
       name: guest.name.clone(),
       host: false,
+      blind: guest.blind,
     }));
     list
   }
@@ -440,6 +451,14 @@ impl Host {
       ClientMsg::Report { uid, .. } => {
         let _ = self.events.send(JamEvent::GuestReport { from, uid });
       }
+      ClientMsg::Answer { n, choice, ms } => {
+        let _ = self.events.send(JamEvent::GuestAnswer {
+          from,
+          n,
+          choice,
+          ms,
+        });
+      }
       ClientMsg::Bye => self.remove_guest(from),
       ClientMsg::Hello { .. } | ClientMsg::Ping { .. } | ClientMsg::Unknown => {}
     }
@@ -452,6 +471,7 @@ impl Host {
       peer,
       identity,
       name,
+      blind,
     } = admission;
     let refusal = if self.kicked.contains(&identity) {
       Some(Refusal::Kicked)
@@ -500,6 +520,7 @@ impl Host {
     self.guests.insert(
       id,
       Guest {
+        blind,
         name: name.clone(),
         identity,
         outbox,
@@ -516,6 +537,10 @@ impl Host {
       playback: self.playback.clone(),
     };
     self.send_to(id, &welcome);
+    // A game under way: its extract, and its answer if already revealed.
+    for message in self.blind.clone() {
+      self.send_to(id, &HostMsg::Blind(message));
+    }
     self.announce(
       Some(id),
       participants,
@@ -629,7 +654,31 @@ impl Host {
         self.send_to(to, &HostMsg::Rejected { id, reason });
       }
       JamOut::Kick(id) => self.kick(id),
-      JamOut::Command { .. } | JamOut::Report { .. } | JamOut::Stop => {}
+      JamOut::Blind(message) => {
+        // A state of the extract before, still waiting for its window, would reach the guests after this and
+        // bring them back to it. A newer one follows.
+        if matches!(message, BlindWire::Round { .. } | BlindWire::End { .. })
+          && self
+            .pending
+            .playback
+            .as_ref()
+            .and_then(|state| state.current.as_ref())
+            .is_some_and(|current| current.blind.is_some())
+        {
+          self.pending.playback = None;
+        }
+        match &message {
+          BlindWire::Round { .. } => self.blind = vec![message.clone()],
+          BlindWire::Reveal { .. } => {
+            self.blind.truncate(1);
+            self.blind.push(message.clone());
+          }
+          BlindWire::End { .. } => self.blind.clear(),
+          BlindWire::Answered { .. } | BlindWire::Unknown => {}
+        }
+        self.broadcast(&HostMsg::Blind(message));
+      }
+      JamOut::Command { .. } | JamOut::Report { .. } | JamOut::Answer { .. } | JamOut::Stop => {}
     }
   }
 
