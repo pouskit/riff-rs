@@ -513,6 +513,8 @@ pub enum Effect {
   ActivatePlugin(Box<riff_plugins::PluginSource>),
   DeactivatePlugin(String),
   RemovePlugin(String),
+  /// Once the last thread of a removed plugin has ended: its `stop()` may write the state again.
+  ErasePluginState(String),
   PickPlugins,
   OpenPluginsFolder,
   OpenToolsFolder,
@@ -4123,14 +4125,14 @@ fn run(effect: Effect, backend: &Arc<Backend>) -> Task<Message> {
         loaded.unwrap_or_else(|err| Err(err.to_string())),
       ))
     }),
+    Effect::ErasePluginState(file) => Task::future(tokio::task::spawn_blocking(move || {
+      riff_plugins::store::erase_state(&crate::plugins::state_dir(), &file);
+    }))
+    .discard(),
     Effect::RemovePlugin(file) => {
       let name = file.clone();
       Task::future(tokio::task::spawn_blocking(move || {
-        riff_plugins::store::remove(
-          &crate::plugins::plugins_dir(),
-          &crate::plugins::state_dir(),
-          &file,
-        )
+        riff_plugins::store::remove(&crate::plugins::plugins_dir(), &file)
       }))
       .map(move |result| {
         Message::Plugin(PluginMessage::Removed(
