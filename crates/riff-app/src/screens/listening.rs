@@ -25,7 +25,7 @@ use iced::widget::text::{LineHeight, Wrapping};
 use iced::widget::{Column, Row, button, column, container, responsive, row, space, text};
 use iced::{Background, Color, Element, Fill, FillPortion, border};
 
-const PAGE_ID: &str = "view-listening";
+pub(crate) const PAGE_ID: &str = "view-listening";
 /// Narrower than this, the artists go under the tracks.
 const TWO_COLUMNS_MIN: f32 = 760.0;
 /// Back button, period chips and figures: only used to know whether the page overflows and shows the scrollbar.
@@ -259,13 +259,9 @@ fn artist_row<'a>(
 
 fn lists<'a>(app: &'a App, roles: Roles, wide: bool) -> Element<'a, Message> {
   let view = &app.ui.listening;
-  let tracks = section(
-    roles,
-    app.i18n.t("Top tracks"),
-    Column::with_children(
-      (0..view.tracks.len()).map(|index| track_row(app, ListId::Listening, index)),
-    ),
-  );
+  let top = (0..view.tracks.len()).map(|index| track_row(app, ListId::Listening, index));
+  let top = crate::list_keys::keyed(app, ListId::Listening, Column::with_children(top));
+  let tracks = section(roles, app.i18n.t("Top tracks"), column![top]);
   let artists = section(
     roles,
     app.i18n.t("Top artists"),

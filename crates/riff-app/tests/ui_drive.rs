@@ -25,6 +25,7 @@ use riff_app::account_worker::{AccountLikes, PageError, Verb};
 use riff_app::app::{Effect, Message};
 use riff_app::audio_prefs::{AudioMessage, AudioTab, EqCurve, SoundField};
 use riff_app::explore::ExploreMessage;
+use riff_app::folders::FolderMessage;
 use riff_app::i18n::{I18n, UI_KEYS};
 use riff_app::jam::code::JamCode;
 use riff_app::jam::state::{EntryMeta, JamState};
@@ -40,8 +41,10 @@ use riff_app::settings::{DiscordStatus, ThemeMode};
 use riff_app::theme::cover::source_from_image;
 use riff_app::theme::fonts::UiFont;
 use riff_app::theme::tokens::playbar;
-use riff_app::ui::{HomeRow, ReplyTag, SearchFilter, TrackCommand, UiMessage};
-use riff_app::user_data::{DailyMix, DailyMixes, SavedAlbum, SongMixes, Track, UserData};
+use riff_app::ui::{
+  HomeRow, ListId, PlayerMessage, ReplyTag, SearchFilter, SidePanel, TrackCommand, UiMessage,
+};
+use riff_app::user_data::{DailyMix, DailyMixes, Playlist, SavedAlbum, SongMixes, Track, UserData};
 use riff_app::visuals::blur;
 use riff_app::visuals::viz::FREQ_BINS;
 use std::collections::BTreeSet;
@@ -4127,6 +4130,508 @@ fn followed_folders() {
   d.click_text("Stop following “Podcasts”");
   assert_eq!(d.app.data.local_folders, folders[..2]);
   assert_eq!(d.app.data.local_files.len(), 3);
+}
+
+#[test]
+#[ignore]
+fn shortcuts_window() {
+  let mut app = drive_app();
+  app.settings.adv_open = true;
+  app.i18n = I18n::load("fr", Path::new("absent")).into();
+  let mut d = Driver::new("shortcuts_window", app);
+  let question = |d: &mut Driver| {
+    d.stroke(
+      keyboard::Key::Character(",".into()),
+      keyboard::Key::Character("?".into()),
+      keyboard::Modifiers::SHIFT,
+    );
+  };
+  for size in [SIZE, Size::new(1280.0, 720.0), Size::new(800.0, 600.0)] {
+    d.resize(size);
+    question(&mut d);
+    assert_eq!(d.app.ui.modal, Some(riff_app::ui::Modal::Shortcuts));
+    d.advance(SETTLE);
+    d.snap(&format!("window-{}", size.height));
+    // The whole card, "Close" included, stays inside the window.
+    let close = place(&mut d, "Fermer");
+    assert!(close.y + close.height <= size.height, "{close:?}");
+    d.escape();
+    assert_eq!(d.app.ui.modal, None);
+  }
+  d.resize(SIZE);
+  open_settings(&mut d);
+  d.send(Message::Settings(SettingsMessage::OpenCategory(
+    Category::Advanced,
+  )));
+  d.advance(SETTLE);
+  d.snap("settings-row");
+  d.click_text("Voir tous les raccourcis");
+  assert_eq!(d.app.ui.modal, Some(riff_app::ui::Modal::Shortcuts));
+  d.advance(SETTLE);
+  d.snap("over-settings");
+}
+
+fn tap(d: &mut Driver, name: key::Named, modifiers: keyboard::Modifiers) {
+  let key = keyboard::Key::Named(name);
+  d.stroke(key.clone(), key, modifiers);
+}
+
+fn hit(d: &mut Driver, name: key::Named) {
+  tap(d, name, keyboard::Modifiers::empty());
+}
+
+fn letter(d: &mut Driver, text: &str, modifiers: keyboard::Modifiers) {
+  let key = keyboard::Key::Character(text.into());
+  d.stroke(key.clone(), key, modifiers);
+}
+
+/// Tab until the focused control holds the text `label`, the leftmost one if it shows twice.
+fn tab_to(d: &mut Driver, label: &str) {
+  for _ in 0..80 {
+    hit(d, key::Named::Tab);
+    let at = d
+      .visible_texts()
+      .into_iter()
+      .filter(|(text, _)| text == label)
+      .map(|(_, bounds)| bounds.center())
+      .min_by(|a, b| a.x.total_cmp(&b.x));
+    if d
+      .focused_bounds()
+      .zip(at)
+      .is_some_and(|(focused, at)| focused.contains(at))
+    {
+      return;
+    }
+  }
+  panic!("Tab never reached {label:?}");
+}
+
+fn ring(d: &Driver) -> Option<(ListId, usize)> {
+  d.app
+    .ui
+    .row_focus
+    .filter(|row| row.held)
+    .map(|row| (row.list, row.index))
+}
+
+/// The ring is on row `index` of `list`, and that row is whole on screen.
+#[track_caller]
+fn ringed(d: &mut Driver, list: ListId, index: usize, page: &'static str) {
+  assert_eq!(ring(d), Some((list, index)));
+  assert!(
+    d.row_on_screen(list, index, page),
+    "row {index} of {list:?} off screen"
+  );
+}
+
+fn many(count: usize) -> Vec<Track> {
+  (0..count)
+    .map(|n| Track {
+      id: Some(format!("many-{n}")),
+      title: Some(format!("Song number {n}")),
+      artist: Some("M83".to_string()),
+      duration: Some(200.0),
+      platform: Some("ytmusic".to_string()),
+      ..Track::default()
+    })
+    .collect()
+}
+
+/// Keyboard only: liked tracks, a playlist and its filter, the queue.
+#[test]
+#[ignore]
+fn keyboard_lists() {
+  let mut app = drive_app();
+  app.i18n = I18n::load("fr", Path::new("absent")).into();
+  app.data.favorites = many(10_000);
+  let mut d = Driver::new("keyboard_lists", app);
+  d.send(Message::Ui(UiMessage::FavoritesQuery(String::new())));
+  let (list, page) = (ListId::Favorites, ListId::Favorites.scroll_id());
+
+  tab_to(&mut d, "Titres aimés");
+  hit(&mut d, key::Named::Enter);
+  assert_eq!(d.app.screen, Screen::Liked);
+  d.advance(SETTLE);
+  assert_eq!(ring(&d), None);
+  hit(&mut d, key::Named::ArrowDown);
+  ringed(&mut d, list, 0, page);
+  hit(&mut d, key::Named::End);
+  ringed(&mut d, list, 9_999, page);
+  hit(&mut d, key::Named::ArrowDown);
+  ringed(&mut d, list, 9_999, page);
+  d.advance(SETTLE);
+  d.snap("end-of-10000");
+  hit(&mut d, key::Named::Home);
+  ringed(&mut d, list, 0, page);
+  for row in 1..=50 {
+    hit(&mut d, key::Named::ArrowDown);
+    ringed(&mut d, list, row, page);
+  }
+  hit(&mut d, key::Named::PageDown);
+  let paged = ring(&d).expect("ring").1;
+  assert!(paged > 55, "{paged}");
+  ringed(&mut d, list, paged, page);
+  hit(&mut d, key::Named::PageUp);
+  ringed(&mut d, list, 50, page);
+  for size in [SIZE, Size::new(1280.0, 720.0)] {
+    d.resize(size);
+    hit(&mut d, key::Named::ArrowDown);
+    hit(&mut d, key::Named::ArrowUp);
+    ringed(&mut d, list, 50, page);
+    d.advance(SETTLE);
+    d.snap(&format!("ring-middle-{}", size.height));
+    letter(&mut d, "?", keyboard::Modifiers::SHIFT);
+    d.advance(SETTLE);
+    d.snap(&format!("shortcuts-{}", size.height));
+    hit(&mut d, key::Named::Escape);
+    d.send(Message::Ui(UiMessage::ModalClose));
+  }
+  d.resize(SIZE);
+  hit(&mut d, key::Named::ArrowDown);
+  let row = ring(&d).expect("ring").1;
+
+  hit(&mut d, key::Named::Enter);
+  assert_eq!(
+    d.app.player.current,
+    Some(d.app.data.favorites[row].clone())
+  );
+  let current = d.app.player.current.clone();
+  hit(&mut d, key::Named::ArrowDown);
+  let space = keyboard::Key::Named(key::Named::Space);
+  let sent = d.stroke(space.clone(), space, keyboard::Modifiers::empty());
+  assert!(
+    matches!(sent, Some(Message::Player(PlayerMessage::TogglePlay))),
+    "Space stays play and pause: {sent:?}"
+  );
+  assert_eq!(d.app.player.current, current, "and does not play the row");
+
+  let (saved, row) = (d.focused_ordinal(), ring(&d));
+  tap(&mut d, key::Named::F10, keyboard::Modifiers::SHIFT);
+  assert!(d.app.menu.is_some(), "Shift+F10 opens the menu of the row");
+  // What the app does of `Effect::FocusOverlay`, run by hand.
+  d.send(Message::Ui(UiMessage::FocusSaved(saved)));
+  d.focus_overlay();
+  d.advance(SETTLE);
+  d.snap("row-menu");
+  assert_eq!(ring(&d), None, "the menu has the keyboard");
+  hit(&mut d, key::Named::Escape);
+  assert_eq!(ring(&d), row, "and gives it back to the same row");
+
+  // Tab leaves the list at once, Shift+Tab comes back to the same row.
+  hit(&mut d, key::Named::ArrowDown);
+  let row = ring(&d).expect("ring").1;
+  hit(&mut d, key::Named::Tab);
+  assert_eq!(ring(&d), None);
+  tap(&mut d, key::Named::Tab, keyboard::Modifiers::SHIFT);
+  assert_eq!(ring(&d), Some((list, row)));
+
+  // A playlist: Delete, Ctrl+Z, then its filter.
+  let (list, page) = (ListId::Playlist, ListId::Playlist.scroll_id());
+  tab_to(&mut d, "Night road");
+  hit(&mut d, key::Named::Enter);
+  assert_eq!(d.app.screen, Screen::PlaylistDetail);
+  d.advance(SETTLE);
+  let tracks = |d: &Driver| {
+    d.app
+      .data
+      .playlist("pl-1")
+      .expect("playlist")
+      .tracks
+      .clone()
+  };
+  let before = tracks(&d);
+  // The playlist page keeps the offset of the liked tracks: Home rather than the first row on screen.
+  hit(&mut d, key::Named::Home);
+  hit(&mut d, key::Named::ArrowDown);
+  ringed(&mut d, list, 1, page);
+  hit(&mut d, key::Named::Delete);
+  assert_eq!(tracks(&d).len(), before.len() - 1);
+  ringed(&mut d, list, 1, page);
+  d.advance(SETTLE);
+  d.snap("removed-with-undo");
+  letter(&mut d, "z", keyboard::Modifiers::COMMAND);
+  assert_eq!(tracks(&d), before);
+  hit(&mut d, key::Named::End);
+  hit(&mut d, key::Named::Delete);
+  ringed(&mut d, list, before.len() - 2, page);
+
+  for _ in 0..80 {
+    hit(&mut d, key::Named::Tab);
+    let field = d.whole_and_visible("playlist-search").0;
+    if d.focused_bounds() == Some(field) {
+      break;
+    }
+  }
+  let (before, playing) = (tracks(&d), d.app.playback.is_playing);
+  let current = d.app.player.current.clone();
+  for name in [key::Named::Delete, key::Named::Home, key::Named::End] {
+    hit(&mut d, name);
+  }
+  for text in ["m", "h", "r", "p", "?"] {
+    d.key(keyboard::Key::Character(text.into()), Some(text));
+  }
+  assert_eq!(tracks(&d), before);
+  assert_eq!(d.app.player.current, current);
+  assert_eq!(d.app.playback.is_playing, playing);
+  assert!(!d.app.player.shuffle && !d.app.data.muted);
+  assert_eq!(d.app.ui.modal, None);
+  assert_eq!(d.app.ui.playlist_query, "mhrp?");
+  // Down goes from the field into the list.
+  for _ in 0..5 {
+    hit(&mut d, key::Named::Backspace);
+  }
+  assert_eq!(d.app.ui.playlist_query, "");
+  hit(&mut d, key::Named::ArrowDown);
+  assert_eq!(ring(&d).map(|(list, _)| list), Some(list));
+
+  // The queue of the right column.
+  d.send(Message::Ui(UiMessage::Side(SidePanel::Next)));
+  d.advance(SETTLE);
+  for _ in 0..80 {
+    hit(&mut d, key::Named::Tab);
+    if ring(&d).map(|(list, _)| list) == Some(ListId::Queue) {
+      break;
+    }
+  }
+  let next = d.app.player.index.expect("playing") + 1;
+  ringed(&mut d, ListId::Queue, next, ListId::Queue.scroll_id());
+  hit(&mut d, key::Named::End);
+  let last = d.app.player.queue.len() - 1;
+  ringed(&mut d, ListId::Queue, last, ListId::Queue.scroll_id());
+  hit(&mut d, key::Named::Delete);
+  assert_eq!(d.app.player.queue.len(), last);
+  ringed(&mut d, ListId::Queue, last - 1, ListId::Queue.scroll_id());
+  d.advance(SETTLE);
+  d.snap("queue");
+}
+
+/// The other pages with a list: an arrow enters it, End reaches its last row.
+#[test]
+#[ignore]
+fn keyboard_other_lists() {
+  let mut app = drive_app();
+  app.data.history = many(200);
+  app.data.local_files = many(200);
+  let mut d = Driver::new("keyboard_other_lists", app);
+  let enter = |d: &mut Driver, list: ListId, count: usize, page: &'static str| {
+    d.advance(SETTLE);
+    hit(d, key::Named::ArrowDown);
+    ringed(d, list, 0, page);
+    hit(d, key::Named::End);
+    ringed(d, list, count - 1, page);
+    d.advance(SETTLE);
+    d.snap(&format!("{}-end", page));
+    hit(d, key::Named::Home);
+    ringed(d, list, 0, page);
+  };
+
+  d.send(Message::Navigate(Screen::History));
+  enter(&mut d, ListId::History, 200, ListId::History.scroll_id());
+
+  d.send(Message::Navigate(Screen::Library));
+  d.send(Message::Ui(UiMessage::LocalQuery(String::new())));
+  enter(&mut d, ListId::Local, 200, ListId::Local.scroll_id());
+
+  d.send(Message::Navigate(Screen::Album));
+  d.app.ui.album.tracks = many(120);
+  d.app.ui.album.loading = false;
+  enter(&mut d, ListId::Album, 120, "view-album");
+
+  d.send(Message::Navigate(Screen::Artist));
+  d.app.ui.artist.name = "M83".to_string();
+  d.app.ui.artist.loading = false;
+  d.app.ui.artist.tracks = many(5);
+  enter(&mut d, ListId::Artist, 5, "page-artist");
+
+  d.send(Message::Navigate(Screen::Listening));
+  d.app.ui.listening.tracks = many(30);
+  d.app.ui.listening.track_plays = vec![3; 30];
+  enter(&mut d, ListId::Listening, 30, "view-listening");
+
+  // The search: typed, Enter, Down, Enter plays. The card and the rows of the response, then "More songs".
+  d.send(Message::Navigate(Screen::Home));
+  letter(&mut d, "k", keyboard::Modifiers::COMMAND);
+  for text in ["a", "b"] {
+    d.key(keyboard::Key::Character(text.into()), Some(text));
+  }
+  hit(&mut d, key::Named::Enter);
+  assert_eq!(d.app.screen, Screen::Search);
+  let page = d.app.ui.search.page_mut(SearchFilter::All);
+  page.asked = true;
+  page.loading = false;
+  page.tracks = many(60);
+  page.head = 4;
+  enter(&mut d, ListId::Search, 60, ListId::Search.scroll_id());
+  for row in 1..=12 {
+    hit(&mut d, key::Named::ArrowDown);
+    ringed(&mut d, ListId::Search, row, ListId::Search.scroll_id());
+  }
+  hit(&mut d, key::Named::Enter);
+  assert_eq!(
+    d.app.player.current.as_ref().and_then(|t| t.id.as_deref()),
+    Some("many-12")
+  );
+}
+
+/// Left edge of the bar, `SIDEBAR` CSS pixels wide, at full resolution.
+fn snap_bar(d: &mut Driver, name: &str, height: f32) {
+  let width = riff_app::theme::tokens::css(d.app.data.sidebar_width as f32) + 40.0;
+  d.snap_crop(
+    name,
+    Rectangle::new(Point::ORIGIN, Size::new(width, height)),
+  );
+}
+
+/// Center of the first text `label`: the sidebar comes first in the tree.
+fn first_text(d: &mut Driver, label: &str) -> Point {
+  d.visible_texts()
+    .into_iter()
+    .find(|(content, _)| content == label)
+    .unwrap_or_else(|| panic!("no visible text {label:?}"))
+    .1
+    .center()
+}
+
+/// Drags the row `label` to `to`. The bench runs no subscription: its messages are sent by hand.
+fn drag_playlist(d: &mut Driver, label: &str, to: Point) {
+  let from = first_text(d, label);
+  let moved = |d: &mut Driver, at| {
+    d.send(Message::Ui(UiMessage::Folder(FolderMessage::DragMoved(at))));
+  };
+  d.hover(from);
+  d.press();
+  moved(d, from);
+  d.hover(to);
+  moved(d, to);
+}
+
+fn drop_playlist(d: &mut Driver) {
+  d.release();
+  d.send(Message::Ui(UiMessage::Folder(FolderMessage::DragEnd)));
+}
+
+#[test]
+#[ignore]
+fn playlist_folders() {
+  let mut app = drive_app();
+  app.i18n = I18n::load("fr", Path::new("absent")).into();
+  app.data.playlists.push(Playlist {
+    id: Some("pl-3".into()),
+    name: Some("夜のドライブで何度も繰り返し聴きたくなる曲を集めた長いプレイリスト".into()),
+    ..Playlist::default()
+  });
+  let mut d = Driver::new("playlist_folders", app);
+
+  // Created from the menu of a playlist: the window holds the field only, focused.
+  d.right_click_text("Night road");
+  d.snap("menu");
+  d.click_text("Déplacer vers un dossier");
+  d.focus_overlay();
+  for letter in ["S", "o", "i", "r"] {
+    d.key(keyboard::Key::Character(letter.into()), Some(letter));
+  }
+  d.snap("window-empty");
+  d.key(keyboard::Key::Named(key::Named::Enter), None);
+  assert_eq!(d.app.data.sidebar_folders[0].name, "Soir");
+  assert_eq!(d.app.data.folder_of("pl-1"), Some(0));
+  assert!(d.app.ui.modal.is_none());
+  d.advance(SETTLE);
+  d.leave();
+  d.snap("filed");
+
+  // The second one is dragged on the folder: ringed while held, filed on release, never opened.
+  let folder = first_text(&mut d, "Soir");
+  let screen = d.app.screen;
+  drag_playlist(&mut d, "Concentration", folder);
+  snap_bar(&mut d, "dragging", 1080.0);
+  drop_playlist(&mut d);
+  assert_eq!(d.app.data.folder_of("pl-2"), Some(0));
+  assert_eq!(d.app.screen, screen, "a drag opens nothing");
+  assert!(d.app.ui.playlist_drag.is_none());
+
+  // A press that barely moves stays a click.
+  let third = d.app.data.playlists[2].name.clone().unwrap_or_default();
+  let row = d
+    .visible_texts()
+    .into_iter()
+    .find(|(content, _)| content.starts_with('夜'))
+    .expect("the long name, cut")
+    .1
+    .center();
+  d.hover(row);
+  d.press();
+  d.send(Message::Ui(UiMessage::Folder(FolderMessage::DragMoved(
+    row,
+  ))));
+  drop_playlist(&mut d);
+  assert_eq!(d.app.ui.playlist_id.as_deref(), Some("pl-3"), "{third}");
+  assert_eq!(d.app.data.folder_of("pl-3"), None);
+
+  // Closed and opened again with a click.
+  d.click_text("Soir");
+  assert!(!d.app.data.sidebar_folders[0].open);
+  assert!(
+    d.visible_texts()
+      .iter()
+      .all(|(text, _)| text != "Night road")
+  );
+  d.leave();
+  d.snap("closed");
+  d.click_text("Soir");
+  assert!(d.app.data.sidebar_folders[0].open);
+
+  // The window with a folder to pick, and a long name in the narrowest bar.
+  d.app.data.sidebar_width = 256;
+  d.app.data.create_folder(
+    "とても長いフォルダの名前をここに書いて幅が足りなくなるまで続ける",
+    1,
+    1,
+  );
+  d.right_click_text("Soir");
+  d.snap("folder-menu");
+  d.escape();
+  for height in [1080.0, 720.0] {
+    d.resize(Size::new(height * 16.0 / 9.0, height));
+    d.advance(SETTLE);
+    d.leave();
+    d.snap(&format!("narrow-{height}"));
+    snap_bar(&mut d, &format!("narrow-crop-{height}"), height);
+  }
+  d.send(Message::Ui(UiMessage::Folder(FolderMessage::ChooseFor(
+    "pl-1".into(),
+  ))));
+  d.advance(SETTLE);
+  d.snap("window-720");
+  d.click_text("Annuler");
+
+  // Deleted without a question, the playlists back at the root; the toast gives it back.
+  d.right_click_text("Soir");
+  d.click_text("Supprimer le dossier");
+  assert_eq!(d.app.data.sidebar_folders.len(), 1);
+  assert_eq!(d.app.data.folder_of("pl-1"), None);
+  assert_eq!(d.app.data.playlists.len(), 3);
+  d.advance(SETTLE);
+  d.snap("deleted");
+  d.click_id("toast-undo");
+  assert_eq!(d.app.data.folder_of("pl-1"), Some(0));
+  assert_eq!(d.app.data.folder_of("pl-2"), Some(0));
+
+  // Collapsed to icons: the same entries with and without folders.
+  d.app.data.sidebar_width = 84;
+  d.advance(SETTLE);
+  let with: Vec<String> = d
+    .visible_names()
+    .into_iter()
+    .map(|(name, _)| name)
+    .collect();
+  d.snap("collapsed");
+  d.app.data.sidebar_folders.clear();
+  let without: Vec<String> = d
+    .visible_names()
+    .into_iter()
+    .map(|(name, _)| name)
+    .collect();
+  assert_eq!(with, without);
 }
 
 fn offline_jobs(d: &mut Driver) -> Vec<SaveJob> {

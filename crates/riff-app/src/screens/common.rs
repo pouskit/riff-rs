@@ -19,6 +19,7 @@ use crate::user_data::{Playlist, SavedAlbum, SortMode, Track};
 use crate::widgets::button::{text_style, tonal_style};
 use crate::widgets::focus::focusable;
 use crate::widgets::hover;
+use crate::widgets::list_focus::RowMark;
 use crate::widgets::view_transition::view_transition;
 use iced::alignment::{Horizontal, Vertical};
 use iced::widget::text::{LineHeight, Wrapping};
@@ -925,7 +926,11 @@ pub fn track_row(app: &App, list: ListId, index: usize) -> Element<'_, Message> 
     .on_activate(Some(ui(UiMessage::RowActivated(list, index))))
     .on_context(move |position| Message::Ui(UiMessage::RowMenu(list, index, position)))
     .ripple_key(ControlKey::new((list, index)), roles.on_surface, radius)
-    .radius(radius);
+    .radius(radius)
+    .list_row(
+      RowMark { list, index },
+      crate::list_keys::cursor(app, list, index),
+    );
   // `m3FadeUp` of `.track-row`: opacity only (see `tokens::fade_up::ROW_OFFSET`), rank = the row's `:nth-child`.
   let entry: Element<'_, Message> = view_transition(
     entry,

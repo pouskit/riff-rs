@@ -430,6 +430,8 @@ fn track_key(track: &Track) -> String {
 pub struct DeletedPlaylist {
   id: String,
   removed: Vec<(usize, Playlist)>,
+  /// Folder of the sidebar and rank in it.
+  folder: Option<(String, usize)>,
   pins: Option<Value>,
   shuffled: bool,
 }
@@ -521,6 +523,29 @@ impl UserData {
       );
       true
     }
+  }
+
+  /// The likes of a track, with their ranks: what [`UserData::restore_favorites`] gives back.
+  pub(crate) fn favorite_entries(&self, track: &Track) -> Vec<(usize, Track)> {
+    let likes = self.favorites.iter().enumerate();
+    likes
+      .filter(|(_, favorite)| favorite.is_same(track, &self.platform))
+      .map(|(at, favorite)| (at, favorite.clone()))
+      .collect()
+  }
+
+  /// Puts back likes just removed, at their ranks and dates. `false`: liked again since, or nothing to put back.
+  pub(crate) fn restore_favorites(&mut self, removed: Vec<(usize, Track)>) -> bool {
+    let Some((_, track)) = removed
+      .first()
+      .filter(|(_, track)| !self.is_favorite(track))
+    else {
+      return false;
+    };
+    let track = track.clone();
+    self.forget_ytm_suppressed(&track);
+    put_back(&mut self.favorites, removed);
+    true
   }
 
   /// Remembers that a like imported from YouTube was removed in Riff, so the sync does not bring it back.
@@ -1079,6 +1104,7 @@ impl UserData {
     let removed = take_where(&mut self.playlists, |playlist| {
       playlist.id.as_deref() == Some(id)
     });
+    let folder = self.take_from_folder(id);
     let scope = format!("pl:{id}");
     let pins = self.pinned_tracks.remove(&scope);
     let shuffled = self.shuffle_on(&scope);
@@ -1086,6 +1112,7 @@ impl UserData {
     (!removed.is_empty()).then_some(DeletedPlaylist {
       id: id.to_string(),
       removed,
+      folder,
       pins,
       shuffled,
     })
@@ -1097,6 +1124,9 @@ impl UserData {
       return;
     }
     put_back(&mut self.playlists, deleted.removed);
+    if let Some(folder) = deleted.folder {
+      self.put_in_folder(&deleted.id, folder);
+    }
     let scope = format!("pl:{}", deleted.id);
     if let Some(pins) = deleted.pins {
       self.pinned_tracks.insert(scope.clone(), pins);

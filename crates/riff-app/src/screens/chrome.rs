@@ -36,7 +36,7 @@ const RAIL_ICON_PX: f32 = 20.0;
 /// Height of the playbar: Riff's `.playbar`, 96 CSS px.
 pub const PLAYER_HEIGHT: f32 = tokens::playbar::HEIGHT;
 const FEED_COVER: f32 = 36.0;
-const MODAL_WIDTH: f32 = 420.0;
+pub(crate) const MODAL_WIDTH: f32 = 420.0;
 const DOWNLOAD_WIDTH: f32 = 560.0;
 const ART_WIDTH: f32 = 460.0;
 const SCRIM: Color = Color::from_rgba(0.0, 0.0, 0.0, 0.5);
@@ -588,6 +588,14 @@ pub fn modal(app: &App) -> Option<Element<'_, Message>> {
         .into(),
       )
     }
+    Modal::MoveToFolder { playlist, name } => modal_frame(
+      app.i18n.t("Move to folder"),
+      crate::folders::move_window(app, playlist, name),
+    ),
+    Modal::RenameFolder { name, .. } => modal_frame(
+      app.i18n.t("Rename folder"),
+      crate::folders::rename_window(app, name),
+    ),
     Modal::Rename { title, artist, .. } => modal_frame(
       app.i18n.t("Rename track"),
       column![
@@ -635,6 +643,11 @@ pub fn modal(app: &App) -> Option<Element<'_, Message>> {
         width,
       )
     }
+    Modal::Shortcuts => sized_modal(
+      app.i18n.t("Keyboard shortcuts"),
+      super::shortcuts_window::body(app),
+      super::shortcuts_window::width(app),
+    ),
     Modal::Biography { title, body } => modal_frame(
       title.clone(),
       column![

@@ -28,7 +28,7 @@ use iced::widget::{
 };
 use iced::{Background, Color, ContentFit, Element, Fill, Padding, border, mouse};
 
-const PAGE_ID: &str = "view-album";
+pub(crate) const PAGE_ID: &str = "view-album";
 /// Name that Riff does not make clickable (`app.js:11607`).
 const UNKNOWN_ARTIST: &str = "unknown artist";
 
@@ -483,6 +483,7 @@ fn tracks<'a>(app: &'a App, roles: Roles) -> Element<'a, Message> {
       .align_x(Horizontal::Center)
       .align_y(Vertical::Center)
   });
+  let rows = crate::list_keys::keyed(app, ListId::Album, rows);
   column![rows].push(more).width(Fill).into()
 }
 

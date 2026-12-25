@@ -435,10 +435,15 @@ pub fn view(app: &App) -> Element<'_, Message> {
         "Your library is empty. Add some music to get started",
       )
     } else {
-      app
-        .ui
-        .list(ListId::Local)
-        .window(shown, move |index| track_row(app, ListId::Local, index))
+      crate::list_keys::keyed(
+        app,
+        ListId::Local,
+        app
+          .ui
+          .list(ListId::Local)
+          .window(shown, move |index| track_row(app, ListId::Local, index)),
+      )
+      .into()
     };
     page = page.push(list);
     let content_height = list_top(has_albums) + shown as f32 * PITCH + page::MAIN_BOTTOM;

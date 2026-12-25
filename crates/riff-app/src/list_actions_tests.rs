@@ -526,7 +526,8 @@ fn the_menu_of_each_list_offers_what_applies_to_it() {
       "Download all",
       "Available offline",
       "Copy link",
-      "Export as JSON"
+      "Export as JSON",
+      "Move to folder"
     ])
   );
   assert_eq!(

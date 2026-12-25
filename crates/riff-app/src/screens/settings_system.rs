@@ -21,6 +21,7 @@ use crate::system::update_install::{self, InstallState};
 use crate::system::updates::{Outcome, UpdateState};
 use crate::theme::tokens::settings::system as t;
 use crate::theme::{fonts, icons, tokens};
+use crate::ui::UiMessage;
 use crate::ui_ids::named_key;
 use crate::user_data::YtmSyncState;
 use crate::widgets::button::outlined;
@@ -970,14 +971,21 @@ fn advanced_row<'a>(
       .align_y(Vertical::Center)
       .into(),
     ),
-    ("Global shortcuts", _) => plain(
+    ("Global shortcuts", _) => plain(icon_row_plain(
+      p,
       column![
         name(p, app.i18n.t(entry.label)),
         container(hint(p, false, shortcuts_text(app))).padding(Padding::ZERO.top(tokens::css(6.0)))
-      ]
-      .width(Fill)
-      .into(),
-    ),
+      ],
+      vec![pill(
+        p,
+        app.i18n.t("See all shortcuts"),
+        Kind::Outline,
+        Size::SMALL,
+        None,
+        Some(Message::Ui(UiMessage::ShowShortcuts)),
+      )],
+    )),
     (_, Control::Panel(Panel::JamServers)) => {
       let addresses = || jam_addresses(app, p);
       hinted(unfold_row(app, p, entry, Panel::JamServers, addresses))
@@ -1057,9 +1065,7 @@ fn icon_row_plain<'a>(
 fn shortcuts_text(app: &App) -> String {
   #[cfg(any(windows, target_os = "linux"))]
   {
-    let failed = crate::system::startup::report()
-      .map(|report| report.failed())
-      .unwrap_or_default();
+    let failed = crate::shortcuts::refused();
     crate::system::hotkeys::bindings()
       .into_iter()
       .map(|(hotkey, command)| {

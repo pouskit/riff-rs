@@ -461,6 +461,9 @@ impl App {
         ListCommand::Export,
       ));
     }
+    if let ListRef::Playlist(id) = &list {
+      items.extend(self.folder_items(id));
+    }
     if let ListRef::Artist(name) = &list {
       let label = if self.data.is_artist_blocked(name) {
         "Unblock artist"

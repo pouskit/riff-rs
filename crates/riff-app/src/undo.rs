@@ -1,9 +1,11 @@
 //! Undo of a removal: what was taken is kept while a toast offers to give it back.
 
+use crate::account_worker::Verb;
 use crate::app::{App, Effect, toast_timer};
+use crate::folders::DeletedFolder;
 use crate::library::{DeletedPlaylist, RemovedLocal};
 use crate::player::SavedQueue;
-use crate::ui::ReplyTag;
+use crate::ui::{ReplyTag, TrackCommand};
 use crate::update::post_json;
 use crate::user_data::Track;
 use serde_json::json;
@@ -17,7 +19,10 @@ pub enum Undo {
     id: String,
     removed: Vec<(usize, Track)>,
   },
+  /// A like taken back with Delete, where one key too many would lose it.
+  Favorite(Vec<(usize, Track)>),
   Playlist(Box<DeletedPlaylist>),
+  Folder(Box<DeletedFolder>),
   Queue(Box<SavedQueue>),
   /// Their files are erased only once the offer is over.
   LocalFiles(RemovedLocal),
@@ -38,6 +43,17 @@ impl App {
       .count(removed.len(), "Removed 1 track", "Removed {count} tracks");
     let mut effects = vec![self.data_changed()];
     effects.extend(self.offer_undo(Undo::PlaylistTracks { id, removed }, &message));
+    effects
+  }
+
+  /// A liked track unliked from the keyboard, with the toast that offers it back.
+  pub(crate) fn remove_favorite(&mut self, track: &Track) -> Vec<Effect> {
+    let removed = self.data.favorite_entries(track);
+    let mut effects = self.track_command(track.clone(), TrackCommand::ToggleFavorite);
+    let message = self
+      .i18n
+      .count(1, "Removed 1 track", "Removed {count} tracks");
+    effects.extend(self.offer_undo(Undo::Favorite(removed), &message));
     effects
   }
 
@@ -66,9 +82,19 @@ impl App {
     // Rows come back: the selection and the menu name them by their place.
     self.clear_selection();
     self.close_menu();
+    let mut effects = Vec::new();
     match undo {
       Undo::PlaylistTracks { id, removed } => self.data.restore_to_playlist(&id, removed),
+      Undo::Favorite(removed) => {
+        let track = removed.first().map(|(_, track)| track.clone());
+        if self.data.restore_favorites(removed)
+          && let Some(track) = track
+        {
+          effects = self.ytm_rate(&track, Verb::Like);
+        }
+      }
       Undo::Playlist(deleted) => self.data.restore_playlist(*deleted),
+      Undo::Folder(deleted) => self.data.restore_folder(*deleted),
       // A jam opened since has its own queue.
       Undo::Queue(saved) => {
         if self.jam.is_none() && self.player.restore_queue(*saved) {
@@ -79,7 +105,8 @@ impl App {
       }
       Undo::LocalFiles(removal) => self.data.restore_local_files(removal),
     }
-    vec![self.data_changed()]
+    effects.push(self.data_changed());
+    effects
   }
 
   /// Gives up the removal whose toast is gone.
