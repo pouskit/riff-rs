@@ -320,8 +320,14 @@ async fn a_video_for_signed_in_users_or_gone_is_not_given_to_yt_dlp() {
 #[tokio::test]
 async fn a_dead_network_is_its_own_kind() {
   let core = core_by_family(|_, _| {});
+  let _ = ytdlp::take_runs();
   let out = failure_of(&core, track("off0000test")).await;
   assert_eq!(out["kind"], "network", "{out}");
+  assert_eq!(out["error"], "Offline: no internet connection", "{out}");
+  assert!(
+    ytdlp::take_runs().is_empty(),
+    "it would only retry until the deadline"
+  );
 }
 
 #[tokio::test]

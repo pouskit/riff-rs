@@ -5,7 +5,7 @@
 
 use crate::common::{
   core_hand_written, core_http_500, core_offline, core_recorded, core_slow, json_of, misses, query,
-  requests, write_fixture, write_fixture_with_body,
+  requests, root, write_fixture, write_fixture_with_body,
 };
 use riff_core::core::Core;
 use riff_core::services::{lyrics, ytm_lyrics};
@@ -107,12 +107,15 @@ async fn ask(core: &Core, pairs: &[(&str, &str)]) -> Value {
 }
 
 fn fetched_path(title: &str, artist: &str, tag: &str) -> PathBuf {
+  root();
   riff_core::paths::resolve_data_dir()
     .join("lyrics")
     .join(format!("{}-{tag}.lrc", lyrics_key(title, artist)))
 }
 
 fn old_path(title: &str, artist: &str) -> PathBuf {
+  // The folder is set by the first call: a file written before it would land elsewhere.
+  root();
   riff_core::paths::resolve_data_dir()
     .join("lyrics")
     .join(format!("{}.lrc", lyrics_key(title, artist)))

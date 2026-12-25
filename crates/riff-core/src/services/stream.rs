@@ -677,6 +677,11 @@ impl Resolver<'_> {
     self.refused.load(Ordering::Relaxed)
   }
 
+  /// YouTube did not answer on any address family: yt-dlp would only retry until the deadline.
+  fn unreachable(&self) -> bool {
+    self.network.load(Ordering::Relaxed)
+  }
+
   /// Keeps why `vid` could not be played. A candidate of the search says nothing of the requested video.
   fn note(&self, vid: &str, refusal: Refusal) {
     let requested = self.video_id.is_empty() || self.video_id == vid;
@@ -752,7 +757,10 @@ impl Resolver<'_> {
         Ok(s) => return Some(s),
         Err(refusal) => {
           self.note(&vid, refusal);
-          hopeless = matches!(refusal, Refusal::SignedIn | Refusal::Gone);
+          hopeless = matches!(
+            refusal,
+            Refusal::SignedIn | Refusal::Gone | Refusal::Network
+          );
         }
       }
     }
@@ -1233,7 +1241,7 @@ async fn resolve_stream_info(core: &Core, req: StreamReq) -> CoreResult {
       return respond(&u.into(), None);
     }
 
-    if !resolver.refused() && core.net.proxy_trouble().is_none() {
+    if !resolver.refused() && !resolver.unreachable() && core.net.proxy_trouble().is_none() {
       let target = format!("ytsearch1:{} audio", resolver.sc_query());
       let args = yt_dlp_search_args(&target);
       if let Ok(raw) = ytdlp::execute_yt_dlp(core, &args, 10_000, false).await {
@@ -1256,6 +1264,7 @@ async fn resolve_stream_info(core: &Core, req: StreamReq) -> CoreResult {
   let mut share_web_url = String::new();
   if for_share
     && !resolver.refused()
+    && !resolver.unreachable()
     && core.net.proxy_trouble().is_none()
     && (!title.is_empty() || !artist.is_empty())
   {
@@ -1316,6 +1325,7 @@ async fn resolve_stream_info(core: &Core, req: StreamReq) -> CoreResult {
         }
         Some("gone") => "No longer available on YouTube",
         Some("notFound") => "Not found on YouTube Music",
+        Some("network") => core.net.offline_error(),
         _ => "could not extract audio stream",
       };
       (kind, error)

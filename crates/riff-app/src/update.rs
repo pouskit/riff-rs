@@ -1109,7 +1109,10 @@ impl App {
     }
     match step {
       NextStep::Nothing => {
-        self.playback.is_playing = false;
+        // "Next" asked mid-track: the engine still plays it.
+        if std::mem::take(&mut self.playback.is_playing) {
+          return vec![Effect::AudioPause, self.state_effect(false)];
+        }
         Vec::new()
       }
       NextStep::Play(_) => {

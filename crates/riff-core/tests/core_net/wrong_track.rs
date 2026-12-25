@@ -96,7 +96,7 @@ fn assert_network_error(status: u16, out: &Value) {
   assert_eq!(status, 500, "{out}");
   assert_eq!(
     out,
-    &json!({ "success": false, "error": "could not extract audio stream", "kind": "network" })
+    &json!({ "success": false, "error": "Offline: no internet connection", "kind": "network" })
   );
 }
 

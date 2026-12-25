@@ -6778,6 +6778,25 @@ fn a_refused_connection_stops_without_a_retry_and_play_asks_again() {
 }
 
 #[test]
+fn next_without_a_radio_to_follow_stops_the_sound_too() {
+  let mut app = app();
+  app.data.autoplay = true;
+  ui(&mut app, UiMessage::RowActivated(ListId::Favorites, 2));
+  loaded(&mut app);
+  audio(&mut app, AudioEvent::Position(Duration::from_secs(6)));
+  player(&mut app, PlayerMessage::Next);
+  assert!(app.playback.is_playing, "heard until the radio answers");
+  let found = crate::ui::AutoplayFound {
+    tracks: Vec::new(),
+    continuation: None,
+    seed: Some(track("c")),
+  };
+  let effects = player(&mut app, PlayerMessage::AutoplayReady(Box::new(found)));
+  assert!(!app.playback.is_playing);
+  assert!(effects.contains(&Effect::AudioPause), "{effects:?}");
+}
+
+#[test]
 fn play_after_the_end_of_the_queue_is_shown_as_playing() {
   let mut app = app();
   ui(&mut app, UiMessage::RowActivated(ListId::Favorites, 2));

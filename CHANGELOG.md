@@ -82,6 +82,8 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versioning: [S
 ### Fixed
 - **Play button:** pressing Play on a track that is no longer loaded (YouTube refused it, a blind test in a Jam just ended) plays it with the bar in the right state. Until then the sound started while Riff said "paused", so it could not be paused and the guests of a Jam stayed silent. After a blind test in a Jam, the track also resumes where it was.
 - **Downloads:** the file carries the title and the artist shown by Riff. A remix had the name of its YouTube channel as artist.
+- **Next at the end of the queue:** when no radio follows, the sound stops with the bar, instead of playing on while Riff said "paused".
+- **Without network:** a track that is not saved says "Offline" within ten seconds, instead of loading for more than a minute; in an offline playlist it is skipped at once.
 - **Joining a Jam:** a guest starts at the position of the host at once. Until then, the guest was late for a few seconds, by the time since the last message of the host, then jumped.
 - **Jam panel:** the name field shows the name the others will see, instead of staying empty.
 - **Audio window in a Jam:** "Only for you" has its own line under "Volume gain", it was cut in French.
