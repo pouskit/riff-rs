@@ -5,9 +5,11 @@ use super::common::{
   wrap_cards,
 };
 use crate::app::{App, Message};
+use crate::rule_lists::RulesMessage;
 use crate::theme::tokens;
 use crate::ui::{ListRef, UiMessage};
-use crate::widgets::button::filled;
+use crate::ui_ids::named;
+use crate::widgets::button::{filled, tonal};
 use iced::widget::{column, row, scrollable, sensor};
 use iced::{Element, Fill, Size};
 use std::ops::Range;
@@ -66,11 +68,22 @@ pub fn view(app: &App) -> Element<'_, Message> {
         .i18n
         .count(lists.len(), "1 playlist", "{count} playlists")
     ),
-    filled(
-      app.i18n.t("Create playlist"),
-      Some(Message::Ui(UiMessage::NewPlaylist))
+    named(
+      "playlists-create",
+      filled(
+        app.i18n.t("Create playlist"),
+        Some(Message::Ui(UiMessage::NewPlaylist))
+      )
     ),
-  ];
+    named(
+      "playlists-smart",
+      tonal(
+        app.i18n.t("Smart playlist"),
+        Some(Message::Ui(UiMessage::Rules(RulesMessage::New)))
+      )
+    ),
+  ]
+  .spacing(8);
   let body = if lists.is_empty() {
     empty_hint(app, "No playlists yet")
   } else {

@@ -946,7 +946,7 @@ impl App {
           .data
           .playlists
           .iter_mut()
-          .find(|playlist| playlist.id.as_deref() == Some(id))
+          .find(|playlist| playlist.id.as_deref() == Some(id) && playlist.rules.is_none())
         {
           let known: Vec<String> = playlist
             .tracks
@@ -1202,6 +1202,8 @@ impl App {
     self.player.repeat = self.data.repeat;
     self.player.crossfade = self.data.crossfade;
     self.refresh_theme();
+    // Its smart playlists came without tracks. The change saved next settles those kept offline.
+    let _ = self.refresh_rule_lists();
     self.refresh_orders();
   }
 
@@ -1373,8 +1375,18 @@ impl App {
       }
       ManageMessage::ImportJsonRead(Err(error)) => vec![Effect::Toast(error, ToastKind::Error)],
       ManageMessage::ExportPlaylists => {
-        let payload =
-          json!({ "playlists": self.data.playlists, "defaultName": "riff-playlists.json" });
+        // The tracks of the moment: a smart playlist leaves as an ordinary one.
+        let lists: Vec<Playlist> = self
+          .data
+          .playlists
+          .iter()
+          .cloned()
+          .map(|playlist| Playlist {
+            rules: None,
+            ..playlist
+          })
+          .collect();
+        let payload = json!({ "playlists": lists, "defaultName": "riff-playlists.json" });
         let (name, content) = riff_core::local_media::playlists_export(&payload);
         vec![Effect::ExportPlaylist { name, content }]
       }

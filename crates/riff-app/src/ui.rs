@@ -571,6 +571,8 @@ pub enum Modal {
   ShareCard(Box<crate::share_card::window::ShareWindow>),
   /// "Keyboard shortcuts", drawn from `shortcuts::GROUPS`.
   Shortcuts,
+  /// Editor of a smart playlist.
+  Rules(Box<crate::rule_lists::RulesDraft>),
 }
 
 /// Results offered by the version window.
@@ -836,6 +838,7 @@ pub enum ReplyTag {
 pub enum UiMessage {
   Reply(ReplyTag, Result<Value, String>),
   SaveDue(u64),
+  Rules(crate::rule_lists::RulesMessage),
   // Track rows.
   RowPressed(ListId, usize),
   RowEntered(ListId, usize),

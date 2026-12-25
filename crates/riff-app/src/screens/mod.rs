@@ -30,6 +30,7 @@ pub mod playlists;
 pub mod plugins;
 pub mod queue_panel;
 pub mod right_panel;
+pub mod rules_window;
 pub mod search;
 pub mod search_panel;
 pub mod settings;

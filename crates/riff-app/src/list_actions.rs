@@ -4,6 +4,7 @@
 use crate::app::{App, Effect, Message};
 use crate::library::{self, FAVORITES_SCOPE};
 use crate::playlist_link;
+use crate::rule_lists::RulesMessage;
 use crate::screens::Screen;
 use crate::theme::icons;
 use crate::ui::{ListCommand, ListId, ListRef, ReplyTag, UiMessage};
@@ -65,8 +66,18 @@ fn album_scope(album: &SavedAlbum) -> String {
 }
 
 impl App {
-  /// A button or a menu entry of a whole list. An album that is not open is asked for its tracks first.
+  /// A button or a menu entry of a whole list. A smart playlist is filled again first.
   pub(crate) fn list_command(&mut self, list: ListRef, command: ListCommand) -> Vec<Effect> {
+    let mut effects = match &list {
+      ListRef::Playlist(id) if self.data.is_smart(id) => self.refresh_rule_lists(),
+      _ => Vec::new(),
+    };
+    effects.extend(self.run_command(list, command));
+    effects
+  }
+
+  /// An album that is not open is asked for its tracks first.
+  fn run_command(&mut self, list: ListRef, command: ListCommand) -> Vec<Effect> {
     if command == ListCommand::Radio
       && let Some(refused) = self.jam_unavailable()
     {
@@ -462,6 +473,19 @@ impl App {
       ));
     }
     if let ListRef::Playlist(id) = &list {
+      if self.data.is_smart(id) {
+        let rules = |label: &str, icon: &'static str, message: RulesMessage| {
+          MenuItem::new(self.i18n.t(label), Message::Ui(UiMessage::Rules(message))).icon(icon)
+        };
+        let edit = RulesMessage::Edit(id.clone());
+        items.push(rules("Edit rules", icons::CTX_RENAME, edit));
+        let convert = RulesMessage::Convert(id.clone());
+        items.push(rules(
+          "Convert to a normal playlist",
+          icons::QUEUE_MUSIC,
+          convert,
+        ));
+      }
       items.extend(self.folder_items(id));
     }
     if let ListRef::Artist(name) = &list {

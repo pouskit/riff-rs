@@ -88,7 +88,7 @@ impl Place {
 }
 
 /// Lowercase words without accents nor punctuation.
-fn fold(text: &str) -> String {
+pub(crate) fn fold(text: &str) -> String {
   let letters = fold_letters(text);
   let mut out = String::with_capacity(letters.len());
   for word in letters.split(|c: char| !c.is_alphanumeric()) {

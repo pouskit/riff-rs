@@ -1913,3 +1913,41 @@ fn an_account_keeps_the_folders_of_this_computer() {
   assert_eq!(app.data.sidebar_folders[0].name, "Night");
   assert_eq!(app.data.sidebar_folders[0].playlists, ["p"]);
 }
+
+#[test]
+fn a_json_export_of_every_playlist_holds_the_tracks_of_the_moment_and_no_rules() {
+  let mut app = app();
+  app.data.playlists.push(Playlist {
+    id: Some("s".into()),
+    name: Some("Smart".into()),
+    tracks: vec![crate::user_data::Track {
+      id: Some("now".into()),
+      ..crate::user_data::Track::default()
+    }],
+    rules: Some(crate::rules::Rules::default()),
+    ..Playlist::default()
+  });
+  let effects = send(&mut app, ManageMessage::ExportPlaylists);
+  let Some(Effect::ExportPlaylist { content, .. }) = effects.first() else {
+    panic!("an export");
+  };
+  let exported: Value = serde_json::from_str(content).unwrap();
+  assert_eq!(exported["playlists"][0]["tracks"][0]["id"], "now");
+  assert!(exported["playlists"][0].get("rules").is_none());
+}
+
+#[test]
+fn a_smart_playlist_takes_no_imported_track() {
+  let mut app = app();
+  app.data.playlists.push(Playlist {
+    id: Some("s".into()),
+    rules: Some(crate::rules::Rules::default()),
+    ..Playlist::default()
+  });
+  let imported = crate::user_data::Track {
+    id: Some("a".into()),
+    ..crate::user_data::Track::default()
+  };
+  app.add_imported("List", None, vec![imported], "s");
+  assert!(app.data.playlists[0].tracks.is_empty());
+}

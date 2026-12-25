@@ -10,6 +10,7 @@ use crate::library::{SIDEBAR_COLLAPSED_WIDTH, format_duration};
 use crate::lyrics::update::LyricsMessage;
 use crate::prefs::SettingsMessage;
 use crate::prefs_visual::{ArtSlider, MediaTarget, VisualMessage};
+use crate::rule_lists::RulesMessage;
 use crate::theme::{icons, tokens};
 use crate::ui::{Modal, SidePanel, SidebarTab, UiMessage, VersionList};
 use crate::ui_ids::{named, named_key};
@@ -499,7 +500,16 @@ pub fn modal(app: &App) -> Option<Element<'_, Message>> {
       super::manage::tools_window(app),
     ),
     Modal::Audio => super::audio_window::overlay(app),
-    Modal::CreatePlaylist { name, .. } => modal_frame(
+    Modal::Rules(draft) => sized_modal(
+      app.i18n.t(if draft.id.is_some() {
+        "Edit rules"
+      } else {
+        "Smart playlist"
+      }),
+      super::rules_window::view(app, draft),
+      super::rules_window::WIDTH,
+    ),
+    Modal::CreatePlaylist { name, tracks } => modal_frame(
       app.i18n.t("Create playlist"),
       column![
         text_field(
@@ -510,6 +520,16 @@ pub fn modal(app: &App) -> Option<Element<'_, Message>> {
           Some(ui(UiMessage::ModalConfirm))
         ),
         row![
+          // Tracks waiting for their playlist cannot go in one that fills itself.
+          tracks.is_empty().then(|| {
+            named(
+              "create-smart",
+              text_button(
+                app.i18n.t("Smart playlist"),
+                Some(ui(UiMessage::Rules(RulesMessage::New))),
+              ),
+            )
+          }),
           space().width(Fill),
           cancel(),
           filled(
@@ -534,6 +554,8 @@ pub fn modal(app: &App) -> Option<Element<'_, Message>> {
         .data
         .playlists
         .iter()
+        // A smart playlist takes no track by hand.
+        .filter(|playlist| playlist.rules.is_none())
         .enumerate()
         .filter_map(|(rank, playlist)| {
           let id = playlist.id.clone()?;

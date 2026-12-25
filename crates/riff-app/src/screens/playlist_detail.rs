@@ -23,11 +23,14 @@ use crate::app::{App, Message};
 use crate::i18n::I18n;
 use crate::images::{ImageKey, SIZE_HERO};
 use crate::library::format_total_duration;
+use crate::rule_lists::RulesMessage;
+use crate::rules::Rules;
 use crate::theme::tokens::home as page;
 use crate::theme::tokens::playlist_detail as metrics;
 use crate::theme::tokens::track_row::PITCH;
 use crate::theme::{fonts, icons, tokens};
 use crate::ui::{ListId, ListRef, UiMessage};
+use crate::ui_ids::named;
 use crate::user_data::SortMode;
 use crate::widgets::button::outline;
 use crate::widgets::focus::focusable;
@@ -117,6 +120,8 @@ struct Subject {
   cover: Option<String>,
   total: usize,
   seconds: f64,
+  /// Rules of a smart playlist: `Some(true)` if a newer version wrote one of them.
+  smart: Option<bool>,
 }
 
 /// 10 px left offset of the elements that are not editable fields (Riff's negative margin).
@@ -247,10 +252,10 @@ fn editable<'a>(
 }
 
 /// `.playlist-type-badge`: uppercase, weight 700, `letter-spacing: .08em` (one cell per letter).
-fn badge<'a>(app: &App, roles: Roles) -> Element<'a, Message> {
+fn badge<'a>(app: &App, roles: Roles, smart: bool) -> Element<'a, Message> {
   let letters = app
     .i18n
-    .t("Playlist")
+    .t(if smart { "Smart playlist" } else { "Playlist" })
     .to_uppercase()
     .chars()
     .map(|letter| {
@@ -437,6 +442,36 @@ fn sort_trigger<'a>(
     .into()
 }
 
+/// "Edit rules" of a smart playlist, in the place and shape of the sort trigger, which its rules replace.
+fn rules_button<'a>(app: &App, roles: Roles, id: &str, width: f32) -> Element<'a, Message> {
+  let message = ui(UiMessage::Rules(RulesMessage::Edit(id.to_string())));
+  let label = text(app.i18n.t("Edit rules"))
+    .size(metrics::SORT_TEXT)
+    .font(fonts::MEDIUM)
+    .wrapping(Wrapping::None);
+  let widget = button(container(label).center(Fill))
+    .padding(0)
+    .width(width)
+    .height(metrics::SORT_HEIGHT)
+    .style(move |theme, status| button::Style {
+      background: Some(Background::Color(if status == button::Status::Hovered {
+        roles.high
+      } else {
+        roles.highest
+      })),
+      text_color: roles.on_surface,
+      border: outline(theme, status, metrics::SORT_RADIUS),
+      ..button::Style::default()
+    })
+    .on_press(message.clone());
+  named(
+    "playlist-edit-rules",
+    focusable(widget)
+      .on_activate(Some(message))
+      .radius(metrics::SORT_RADIUS),
+  )
+}
+
 /// `#playlist-sort-menu`: three options, the current one in `primary`, hover `primary` at 18 %.
 fn sort_menu<'a>(app: &App, roles: Roles, kind: Kind) -> Element<'a, Message> {
   let current = kind.sort_mode(app);
@@ -524,6 +559,7 @@ pub fn view(app: &App) -> Element<'_, Message> {
         .iter()
         .filter_map(|track| track.duration)
         .sum(),
+      smart: playlist.rules.as_ref().map(Rules::from_newer_version),
     },
   )
 }
@@ -552,6 +588,7 @@ pub fn liked_view(app: &App) -> Element<'_, Message> {
         .iter()
         .filter_map(|track| track.duration)
         .sum(),
+      smart: None,
     },
   )
 }
@@ -640,13 +677,17 @@ fn page(app: &App, subject: Subject) -> Element<'_, Message> {
     let shown_actions = list_actions_fit(app, room, gap, metrics::SORT_WIDTH + delete);
     let sort_width = (room - kept_actions_width(app, gap) - delete)
       .clamp(metrics::SORT_MIN_WIDTH, metrics::SORT_WIDTH);
-    let sort = sort_trigger(
-      app,
-      roles,
-      app.ui.playlist_sort_open,
-      kind.sort_mode(app),
-      sort_width,
-    );
+    let sort = if subject.smart.is_some() {
+      rules_button(app, roles, &subject.id, sort_width)
+    } else {
+      sort_trigger(
+        app,
+        roles,
+        app.ui.playlist_sort_open,
+        kind.sort_mode(app),
+        sort_width,
+      )
+    };
     let actions_of = match kind {
       Kind::Playlist => ListRef::Playlist(subject.id.clone()),
       Kind::Liked => ListRef::Liked,
@@ -678,7 +719,7 @@ fn page(app: &App, subject: Subject) -> Element<'_, Message> {
     // Riff's negative margins are reproduced by removing 4 px from the gaps around the editable fields.
     let gap = metrics::META_GAP - metrics::EDIT_PADDING_Y;
     let meta = column![
-      indent(badge(app, roles)),
+      indent(badge(app, roles, subject.smart.is_some())),
       space().height(gap),
       title,
       space().height(metrics::META_GAP - 2.0 * metrics::EDIT_PADDING_Y),
@@ -757,7 +798,15 @@ fn page(app: &App, subject: Subject) -> Element<'_, Message> {
           roles,
           "No favourites yet. Use the heart on a track to save it",
         ),
-        Kind::Playlist => hint(app, roles, "This playlist is empty"),
+        Kind::Playlist => hint(
+          app,
+          roles,
+          match subject.smart {
+            Some(true) => "These rules come from a newer version of Riff.",
+            Some(false) if subject.total == 0 => "No track matches these rules yet.",
+            _ => "This playlist is empty",
+          },
+        ),
       }
     } else {
       crate::list_keys::keyed(

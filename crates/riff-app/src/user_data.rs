@@ -1,5 +1,6 @@
 //! User data in `user-data.json`, one-time import from `storage.json`.
 
+use crate::rules::Rules;
 use crate::settings::LegacyStorage;
 use crate::track_sort;
 use crate::track_sound::{MAX_TRACK_SOUNDS, PinnedSound};
@@ -104,6 +105,46 @@ fn de_vec_lenient<'de, T: serde::de::DeserializeOwned, D: Deserializer<'de>>(
   de: D,
 ) -> Result<Vec<T>, D::Error> {
   Ok(items_from(Value::deserialize(de)?))
+}
+
+fn de_playlists<'de, D: Deserializer<'de>>(de: D) -> Result<Vec<Playlist>, D::Error> {
+  let mut playlists = de_vec_lenient(de)?;
+  end_filled_rules(&mut playlists);
+  Ok(playlists)
+}
+
+/// A smart playlist is written without tracks: found with some, an older version added them. They stay, the rules go.
+fn end_filled_rules(playlists: &mut [Playlist]) {
+  for playlist in playlists {
+    if !playlist.tracks.is_empty() && playlist.rules.take().is_some() {
+      tracing::warn!("user-data.json: tracks found in a smart playlist, its rules are removed");
+    }
+  }
+}
+
+/// Playlists as written: the tracks of a smart one are picked again from the library, never stored.
+fn written_playlists(playlists: &[Playlist]) -> Vec<Cow<'_, Playlist>> {
+  playlists
+    .iter()
+    .map(|playlist| {
+      if playlist.rules.is_none() {
+        return Cow::Borrowed(playlist);
+      }
+      Cow::Owned(Playlist {
+        id: playlist.id.clone(),
+        name: playlist.name.clone(),
+        description: playlist.description.clone(),
+        cover: playlist.cover.clone(),
+        tracks: Vec::new(),
+        rules: playlist.rules.clone(),
+        extra: playlist.extra.clone(),
+      })
+    })
+    .collect()
+}
+
+fn ser_playlists<S: Serializer>(playlists: &[Playlist], ser: S) -> Result<S::Ok, S::Error> {
+  written_playlists(playlists).serialize(ser)
 }
 
 /// Followed folders at most.
@@ -453,8 +494,19 @@ pub struct Playlist {
   pub cover: Option<String>,
   #[serde(default, deserialize_with = "de_vec_lenient")]
   pub tracks: Vec<Track>,
+  /// Makes it a smart playlist: `tracks` is then filled from the library and written empty. riff-rs-specific key.
+  #[serde(
+    default,
+    deserialize_with = "de_rules",
+    skip_serializing_if = "Option::is_none"
+  )]
+  pub rules: Option<Rules>,
   #[serde(flatten)]
   pub extra: Map<String, Value>,
+}
+
+fn de_rules<'de, D: Deserializer<'de>>(de: D) -> Result<Option<Rules>, D::Error> {
+  Ok(Rules::from_value(Value::deserialize(de)?))
 }
 
 /// Saved album, or album to open.
@@ -1009,7 +1061,7 @@ pub struct UserData {
   pub trending_cache: Option<TrackCache>,
   #[serde(deserialize_with = "de_vec_lenient")]
   pub favorites: Vec<Track>,
-  #[serde(deserialize_with = "de_vec_lenient")]
+  #[serde(deserialize_with = "de_playlists", serialize_with = "ser_playlists")]
   pub playlists: Vec<Playlist>,
   /// Folders of the sidebar, in creation order, see [`crate::folders`]. riff-rs-specific key, omitted while empty.
   #[serde(
@@ -1268,6 +1320,7 @@ impl UserData {
     let mut favorites: Vec<Track> = stored_items(storage, "devsize_favorites");
     track_sort::backfill_added_at(&mut favorites, true, now_ms);
     let mut playlists: Vec<Playlist> = stored_items(storage, "devsize_playlists");
+    end_filled_rules(&mut playlists);
     for playlist in &mut playlists {
       track_sort::backfill_added_at(&mut playlist.tracks, false, now_ms);
     }
@@ -1358,7 +1411,10 @@ impl UserData {
     let text = |value: &str| Value::String(value.to_string());
     let mut out = Map::new();
     out.insert("devsize_favorites".to_string(), encoded(&self.favorites));
-    out.insert("devsize_playlists".to_string(), encoded(&self.playlists));
+    out.insert(
+      "devsize_playlists".to_string(),
+      encoded(&written_playlists(&self.playlists)),
+    );
     out.insert("devsize_history".to_string(), encoded(&self.history));
     out.insert("riff_local_files".to_string(), encoded(&self.local_files));
     out.insert(

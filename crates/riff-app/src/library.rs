@@ -1204,9 +1204,25 @@ impl UserData {
     }
   }
 
+  /// A smart playlist is filled from its rules and read-only.
+  #[must_use]
+  pub fn is_smart(&self, id: &str) -> bool {
+    self.playlist(id).is_some_and(|list| list.rules.is_some())
+  }
+
+  /// Sort shared by the playlists; a smart one keeps the order of its rules.
+  #[must_use]
+  pub fn playlist_mode(&self, playlist: &Playlist) -> crate::user_data::SortMode {
+    if playlist.rules.is_some() {
+      crate::user_data::SortMode::Manual
+    } else {
+      self.playlist_sort
+    }
+  }
+
   /// As in Riff, the same track can appear several times in a playlist.
   pub fn add_to_playlist(&mut self, id: &str, tracks: &[Track], now_ms: i64) -> bool {
-    let Some(playlist) = self.playlist_mut(id) else {
+    let Some(playlist) = self.playlist_mut(id).filter(|list| list.rules.is_none()) else {
       return false;
     };
     playlist.tracks.extend(tracks.iter().map(|track| Track {
@@ -1219,7 +1235,8 @@ impl UserData {
   /// `removeTrackFromCurrentPlaylist`: every entry with the id of one of `tracks`. Returns them with their positions.
   pub fn remove_from_playlist(&mut self, id: &str, tracks: &[Track]) -> Vec<(usize, Track)> {
     let gone: HashSet<&Option<String>> = tracks.iter().map(|track| &track.id).collect();
-    self.playlist_mut(id).map_or_else(Vec::new, |playlist| {
+    let playlist = self.playlist_mut(id).filter(|list| list.rules.is_none());
+    playlist.map_or_else(Vec::new, |playlist| {
       take_where(&mut playlist.tracks, |entry| gone.contains(&entry.id))
     })
   }
