@@ -624,7 +624,9 @@ fn short(value: &Value) -> String {
 /// `None` if the case conforms, otherwise the summary of the difference.
 async fn check(core: &Arc<Core>, case: &Case, shape: bool) -> Option<String> {
   let (method, path, params) = params_of(case);
-  let result = dispatch::call(core, method, path, params).await?;
+  let Some(result) = dispatch::call(core, method, path, params).await else {
+    return Some(format!("{:02}-{} : no route for {path}", case.n, case.name));
+  };
   let got = outcome(result, shape).await;
   let golden = golden_of(case);
   let want_status = expected_status(&golden);
@@ -726,6 +728,13 @@ network_tests! {
   net_brand_icon => 89,
   net_translate => 90,
   net_lastfm_token => 91,
+}
+
+#[tokio::test]
+async fn a_case_whose_route_is_gone_fails_and_names_it() {
+  let case = c(99, "gone", "GET", "/api/gone?x=1", Exact);
+  let diff = check(&new_core(), &case, false).await;
+  assert_eq!(diff.as_deref(), Some("99-gone : no route for /api/gone"));
 }
 
 /// A file added or forgotten in `tests/golden/` makes this test fail.
