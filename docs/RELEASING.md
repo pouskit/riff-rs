@@ -41,7 +41,7 @@ Production key embedded since 1.0.0 (key ID `4050AF6BFAC3CAB6`), verified by `th
 
 ## 5. Sign the draft installer
 
-The `.github/workflows/release.yml` workflow (pushed tag `vX.Y.Z`, matching `v` + `[workspace.package].version`) builds the packages in CI and creates a draft release with the installers and `SHA256SUMS`. It holds no key and makes no minisign signature; GitHub signs a keyless provenance attestation of the installers and `SHA256SUMS` (`gh attestation verify <file> -R pouskit/riff-rs`). From an empty directory, download the Windows installer and checksums from the draft:
+The `.github/workflows/release.yml` workflow (pushed tag `vX.Y.Z`, matching `v` + `[workspace.package].version`) builds the packages in CI and creates a draft release with the installers and `SHA256SUMS`. It holds no key and makes no minisign signature; GitHub signs a keyless provenance attestation of the installers and `SHA256SUMS`. From an empty directory, download the Windows installer and checksums from the draft:
 
 ```
 gh release download vX.Y.Z --pattern "riff-app_X.Y.Z_x64-setup.exe" --pattern SHA256SUMS
@@ -60,6 +60,12 @@ Check the installer's SHA-256 against `SHA256SUMS` (Git Bash, Linux, or macOS; P
 
 ```
 sha256sum --ignore-missing -c SHA256SUMS
+```
+
+Check its provenance attestation too, so that only a file built from this repository gets signed:
+
+```
+gh attestation verify riff-app_X.Y.Z_x64-setup.exe -R pouskit/riff-rs
 ```
 
 Sign:
